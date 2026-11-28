@@ -47,6 +47,7 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 	event = r.bindInboundEventIdentity(event)
 	// 账号关联到主人的判定在进门时做一次，之后所有主人判定都走 OwnerIDForEvent。
 	event = r.withLinkedOwner(event)
+	r.observePlatformEventTime(event)
 	if event.Kind == EventKindRequest {
 		return r.handleOneBotRequest(ctx, event)
 	}

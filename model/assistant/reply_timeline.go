@@ -106,7 +106,11 @@ func (r *Runtime) recordReplyTimeline(ctx context.Context, outcome string) {
 	}
 	// 平台时间戳只到秒，差值只说明「进来前已经在路上多久」，不参与阶段计算。
 	if state.event.Time > 0 {
-		metadata["platform_lag_ms"] = state.timeline.received.Sub(time.Unix(state.event.Time, 0)).Milliseconds()
+		receivedAt := r.platformTimeAt(state.event, state.timeline.received)
+		metadata["platform_lag_ms"] = receivedAt.Sub(time.Unix(state.event.Time, 0)).Milliseconds()
+		if offset := r.platformClock.offset(state.event.Platform, state.event.ProfileID, state.timeline.received); offset != 0 {
+			metadata["platform_clock_offset_ms"] = offset.Milliseconds()
+		}
 	}
 	r.recordDebugTrace(state, "回复时间线", metadata)
 }

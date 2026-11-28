@@ -509,7 +509,7 @@ func (r *Runtime) sendNestedForwardPluginResponse(ctx context.Context, event Mes
 		Text:        strings.TrimSpace(summary),
 		ForwardName: firstNonEmpty(strings.TrimSpace(cfg.Name), "Diana"),
 		ForwardUIN:  selfID,
-		ForwardTime: time.Now().Unix(),
+		ForwardTime: r.platformNow(event).Unix(),
 	}}, cfg.Name, selfID)
 	// OneBot clients can create a forged forward containing text and media nodes, but a
 	// forward card nested inside another forged forward becomes unreliable as
@@ -536,7 +536,11 @@ func (r *Runtime) sendNestedForwardPluginResponse(ctx context.Context, event Mes
 	if messageID == "" {
 		log.Printf("diana recall forward cannot schedule cleanup: missing message_id")
 	}
-	r.rememberOutgoingWithMessageID(ctx, event, OutgoingMessage{Text: strings.TrimSpace(summary)}, messageID)
+	sentTime := apiMessageTime(outerResult)
+	if sentTime > 0 {
+		r.observePlatformTimestamp(event, sentTime)
+	}
+	r.rememberOutgoingWithMessageIDAndTime(ctx, event, OutgoingMessage{Text: strings.TrimSpace(summary)}, messageID, sentTime)
 	return []string{messageID}, nil
 }
 

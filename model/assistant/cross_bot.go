@@ -6,7 +6,6 @@ package assistant
 import (
 	"fmt"
 	"strings"
-	"time"
 )
 
 // 跨机器人寻址：一个实例里的多台机器人分布在不同平台上，主人在一个平台上说话，
@@ -79,11 +78,12 @@ func (r *Runtime) crossBotBaseEvent(profileID string) (crossBotTarget, error) {
 	if err != nil {
 		return crossBotTarget{}, err
 	}
+	platform := NormalizePlatformID(cfg.Platform)
 	event := MessageEvent{
-		Platform:  NormalizePlatformID(cfg.Platform),
+		Platform:  platform,
 		ProfileID: cfg.ID,
 		SelfID:    strings.TrimSpace(cfg.BotAccount),
-		Time:      time.Now().Unix(),
+		Time:      r.platformNow(MessageEvent{Platform: platform, ProfileID: cfg.ID}).Unix(),
 	}
 	if status, ok := r.profileChannelStatus(cfg); ok && strings.TrimSpace(status.SelfID) != "" {
 		event.SelfID = strings.TrimSpace(status.SelfID)

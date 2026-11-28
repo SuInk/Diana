@@ -142,13 +142,20 @@ func (r *Runtime) rememberTelegramPhotoResults(ctx context.Context, event Messag
 		part.ImageAlbum = false
 		part.ImageURLs = nil
 		part.Segments = []MessageSegment{{Type: "image", Data: data}}
+		sentTime := apiMessageTime(response)
+		if sentTime > 0 {
+			r.observePlatformTimestamp(event, sentTime)
+		}
 		if data["file"] == "" {
 			history := r.outgoingHistoryEvent(event, part)
 			history.MessageID = apiMessageID(response)
+			if sentTime > 0 {
+				history.Time = sentTime
+			}
 			r.remember(history)
 			continue
 		}
-		r.rememberOutgoingWithMessageID(ctx, event, part, apiMessageID(response))
+		r.rememberOutgoingWithMessageIDAndTime(ctx, event, part, apiMessageID(response), sentTime)
 	}
 	return true
 }

@@ -758,7 +758,12 @@ func (r *Runtime) runtimeClockPrompt(event MessageEvent) string {
 	if !boolValue(cfg.PromptInjectTime, true) {
 		return ""
 	}
-	now := r.clock().In(cfg.Location())
+	now := r.platformNow(event).In(cfg.Location())
+	if !event.Outbound && !event.webChat && event.Time > 0 {
+		if eventTime := time.Unix(event.Time, 0).In(cfg.Location()); eventTime.After(now) && eventTime.Sub(now) <= platformClockMaxSkew {
+			now = eventTime
+		}
+	}
 	zoneName, zoneOffset := now.Zone()
 	var builder strings.Builder
 	builder.WriteString(renderPromptTemplate(cfg.prompt(promptTimeTemplateSpec), map[string]string{

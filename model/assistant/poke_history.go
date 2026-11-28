@@ -69,7 +69,7 @@ func (r *Runtime) rememberSentPoke(source MessageEvent, targetID string) {
 	history.SelfID = selfID
 	history.SenderName = firstNonEmpty(strings.TrimSpace(cfg.Name), "Diana")
 	history.Outbound = true
-	history.Time = time.Now().Unix()
+	history.Time = r.outboundEventTime(source, 0)
 	names := r.eventDisplayNameResolver(source)
 	targetName := r.pokeTargetName(source, names, targetID)
 	if targetID == strings.TrimSpace(source.UserID) {
@@ -102,7 +102,7 @@ func (r *Runtime) pokeHistoryEvent(base MessageEvent, targetID, targetName strin
 		Outbound:         base.Outbound,
 	}
 	if event.Time <= 0 {
-		event.Time = time.Now().Unix()
+		event.Time = r.platformNow(base).Unix()
 	}
 	if event.Kind == EventKindPrivate {
 		event.GroupID = ""

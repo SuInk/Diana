@@ -280,7 +280,7 @@ func (r *Runtime) observeBotMuteNotice(ctx context.Context, event MessageEvent) 
 func (r *Runtime) recordBotMuteNotice(event MessageEvent, text string) {
 	event.RawMessage = "[通知] " + text
 	if event.Time <= 0 {
-		event.Time = time.Now().Unix()
+		event.Time = r.platformNow(event).Unix()
 	}
 	r.recordNoticeEvent(event)
 }
