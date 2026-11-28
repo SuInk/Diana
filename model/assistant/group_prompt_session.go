@@ -319,8 +319,8 @@ func (s *groupPromptSession) rememberAnchor(anchor string) {
 // historyRenderVersion 进渲染缓存的源哈希：历史的渲染形态变了就加一，已存的条目
 // 下一轮按新形态重渲染，不会新旧两种形态混在一份请求里。2 起机器人发言是 send 调用；
 // 3～6 是 v0.9.11 前后试过又退回的形态（表情包一句话标注、同天只写时分秒、雨夹雪格式、
-// 引用不展开），7 起回到 2 的形态，加一是让那几版存下的条目全部重渲染。
-const historyRenderVersion = 7
+// 引用不展开），7 起回到 2 的形态，8 起历史和引用里的 @ 提及补上显示名。
+const historyRenderVersion = 8
 
 // stableGroupHistory reuses each rendered public event across turns/restarts.
 // The previous ordering wins for surviving entries; late backfills append.
@@ -351,6 +351,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	if direct {
 		r.awaitPromptHistoryImages(ctx, event, history, old)
 	}
+	resolveAt := r.atMentionNameResolver(ctx, event, history...)
 	entries := make(map[string]GroupPromptHistoryEntry, len(history))
 	var order []string
 	var volatile []llm.Message
@@ -360,7 +361,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 		}
 		if item.crossGroupContext {
 			if boolValue(cfg.CrossGroupMemoryEnabled, false) {
-				volatile = append(volatile, r.renderPromptHistoryEvent(ctx, event, item, cfg, direct)...)
+				volatile = append(volatile, r.renderPromptHistoryEvent(ctx, event, item, cfg, direct, resolveAt)...)
 			}
 			continue
 		}
@@ -383,7 +384,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 		hash := promptCacheHash(string(source))
 		entry, ok := old[key]
 		if !ok || entry.SourceHash != hash || historyEntryImagePending(entry) {
-			entry = GroupPromptHistoryEntry{Key: key, SourceHash: hash, Messages: r.renderPromptHistoryEvent(ctx, event, item, cfg, direct)}
+			entry = GroupPromptHistoryEntry{Key: key, SourceHash: hash, Messages: r.renderPromptHistoryEvent(ctx, event, item, cfg, direct, resolveAt)}
 		}
 		if _, exists := entries[key]; !exists {
 			order = append(order, key)
@@ -481,7 +482,7 @@ func historyReplyMessages(item MessageEvent, text string) []llm.Message {
 	return append(replyHistoryToolMessages(id, item.ToolCalls), agent.HistoryReplyMessages(id, text)...)
 }
 
-func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item MessageEvent, cfg BotConfig, direct bool) []llm.Message {
+func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item MessageEvent, cfg BotConfig, direct bool, resolvers ...AtMentionNameResolver) []llm.Message {
 	if strings.TrimSpace(item.botReply) != "" {
 		return historyReplyMessages(item, item.botReply)
 	}
@@ -513,6 +514,15 @@ func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item Me
 		if !direct || historicalMediaCount(item) == 0 {
 			return result
 		}
+	}
+	if eventHasUnnamedAt(item) {
+		var resolveAt AtMentionNameResolver
+		if len(resolvers) > 0 {
+			resolveAt = resolvers[0]
+		} else {
+			resolveAt = r.atMentionNameResolver(ctx, current)
+		}
+		item = applyAtMentionNames(item, resolveAt)
 	}
 	text := historyPromptTextAt(item, current.Time, cfg)
 	if direct && historicalMediaCount(item) > 0 {

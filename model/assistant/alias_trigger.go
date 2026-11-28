@@ -96,6 +96,9 @@ func aliasTriggers(text, alias string, mode AliasTriggerMode) bool {
 		if !aliasHasWordBoundary(alias, before, after) {
 			continue
 		}
+		if isASCIIWord(alias) && aliasInsideURLOrPath(text, start, end) {
+			continue
+		}
 		if mode == AliasTriggerLoose {
 			return true
 		}
@@ -168,4 +171,105 @@ func isASCIIWord(value string) bool {
 
 func isASCIIWordRune(char rune) bool {
 	return char < utf8.RuneSelf && (unicode.IsLetter(char) || unicode.IsDigit(char) || char == '_')
+}
+
+// aliasInsideURLOrPath 判断位于 text[start:end] 的 ASCII 称呼是不是网址、域名、邮箱或
+// 路径的一部分，例如 github.com/suink/diana、https://example.com/diana、diana.dev、
+// foo@diana.com、/srv/diana。这类出现不是在呼叫机器人。
+func aliasInsideURLOrPath(text string, start, end int) bool {
+	before, after := text[:start], text[end:]
+	if len(before) > 0 {
+		prev := before[len(before)-1]
+		if (prev == '.' || prev == '@') && len(before) >= 2 && isASCIIWordRune(rune(before[len(before)-2])) {
+			return true
+		}
+	}
+	if len(after) > 0 {
+		next := after[0]
+		if (next == '.' || next == '@') && len(after) >= 2 && isASCIIWordRune(rune(after[1])) {
+			return true
+		}
+	}
+	left := start
+	for left > 0 && isASCIIURLTokenByte(text[left-1]) {
+		left--
+	}
+	right := end
+	for right < len(text) && isASCIIURLTokenByte(text[right]) {
+		right++
+	}
+	token := strings.Trim(text[left:right], ".,;:!?()[]<>\"'")
+	if token == "" || len(token) == end-start {
+		return false
+	}
+	if strings.Contains(token, "://") {
+		return true
+	}
+	if slash := strings.IndexByte(token, '/'); slash > 0 && looksLikeDomainHost(token[:slash]) {
+		return true
+	}
+	if strings.HasPrefix(token, "/") || strings.HasPrefix(token, "./") || strings.HasPrefix(token, "../") || strings.Count(token, "/") >= 2 {
+		return true
+	}
+	return false
+}
+
+func isASCIIURLTokenByte(b byte) bool {
+	if b >= utf8.RuneSelf {
+		return false
+	}
+	if (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') {
+		return true
+	}
+	switch b {
+	case '.', '-', '_', '~', '/', ':', '?', '#', '&', '=', '%', '+', '@':
+		return true
+	}
+	return false
+}
+
+// looksLikeDomainHost 判断不含路径的 host 段是否像域名（如 github.com、docs.example.co.uk）。
+func looksLikeDomainHost(host string) bool {
+	if colon := strings.LastIndexByte(host, ':'); colon > 0 {
+		port := host[colon+1:]
+		allDigits := len(port) > 0
+		for i := 0; i < len(port); i++ {
+			if port[i] < '0' || port[i] > '9' {
+				allDigits = false
+				break
+			}
+		}
+		if allDigits {
+			host = host[:colon]
+		}
+	}
+	if !strings.Contains(host, ".") || strings.HasPrefix(host, ".") || strings.HasSuffix(host, ".") {
+		return false
+	}
+	labels := strings.Split(host, ".")
+	if len(labels) < 2 {
+		return false
+	}
+	for _, label := range labels {
+		if label == "" || strings.HasPrefix(label, "-") || strings.HasSuffix(label, "-") {
+			return false
+		}
+		for i := 0; i < len(label); i++ {
+			b := label[i]
+			if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '-') {
+				return false
+			}
+		}
+	}
+	tld := labels[len(labels)-1]
+	if len(tld) < 2 || len(tld) > 24 {
+		return false
+	}
+	for i := 0; i < len(tld); i++ {
+		b := tld[i]
+		if !((b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')) {
+			return false
+		}
+	}
+	return true
 }

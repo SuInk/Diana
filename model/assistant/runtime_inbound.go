@@ -125,6 +125,7 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 	event, selected = r.routeSharedGroupEvent(ctx, event)
 	if !selected {
 		if r.admitsGroupScope(r.effectiveConfigForEvent(event), event) {
+			event = r.enrichAtMentionNames(ctx, event)
 			r.remember(event)
 		}
 		return nil

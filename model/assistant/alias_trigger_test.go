@@ -163,3 +163,42 @@ func TestReplyDecisionReasonMatchesTriggerGate(t *testing.T) {
 		t.Fatalf("命中称呼时判定理由 = %q", reason)
 	}
 }
+
+// 复现 2026-11-28 生产：发送「github.com/suink/diana」时，斜杠被当成词边界命中了触发词
+// "diana"，绕过接话评分抢答。网址、域名、邮箱和文件路径里的称呼都不应触发。
+func TestMatchedAliasesInTextIgnoresURLsAndPaths(t *testing.T) {
+	aliases := []string{"diana", "Diana"}
+	for _, text := range []string{
+		"github.com/suink/diana",
+		"看看github.com/suink/diana吧",
+		"https://github.com/SuInk/Diana",
+		"https://example.com/diana/issues",
+		"diana.dev",
+		"看看 diana.go 里面",
+		"pkg.diana",
+		"发邮件给 foo@diana.com",
+		"发邮件给 diana@example.com",
+		"/srv/diana",
+		"./diana",
+		"model/assistant/diana",
+	} {
+		for _, mode := range []AliasTriggerMode{AliasTriggerSmart, AliasTriggerLoose} {
+			if got := matchedAliasesInText(text, aliases, mode); len(got) != 0 {
+				t.Errorf("mode=%s 不应在网址或路径中命中：%q（命中 %v）", mode, text, got)
+			}
+		}
+	}
+	// 同一条消息里既有网址又有真实呼叫，或者带正常标点时，仍应命中。
+	for _, text := range []string{
+		"diana 帮我看看 github.com/suink/diana",
+		"看看 github.com/suink/diana 吧 diana",
+		"在吗 diana.",
+		"diana: 帮我查一下",
+		"diana/yuki 谁来答一下",
+		"diana-酱 在吗",
+	} {
+		if got := matchedAliasesInText(text, aliases, AliasTriggerSmart); len(got) == 0 {
+			t.Errorf("正常呼叫被误拦：%q", text)
+		}
+	}
+}
