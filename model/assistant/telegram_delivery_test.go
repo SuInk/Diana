@@ -21,6 +21,7 @@ func TestTelegramIgnoresForwardThresholdWithoutAudit(t *testing.T) {
 				{"over capacity", strings.Repeat("甲", 3000) + notificationSplitMarker + strings.Repeat("乙", 3000), 1, []string{strings.Repeat("甲", 3000), strings.Repeat("乙", 3000)}},
 				{"rich text", "**标题**" + notificationSplitMarker + "```python" + notificationLineMarker + "print(1)" + notificationLineMarker + "```", 1, []string{"标题", "print(1)"}},
 				{"quote and spoiler", "> 原话😀" + notificationSplitMarker + "||结局😀||", 1, []string{"原话😀", "结局😀"}},
+				{"expandable quote", "**> 折叠一😀" + notificationLineMarker + "> 折叠二||", 1, []string{"折叠一😀\n折叠二"}},
 				{"mention capacity", strings.Repeat("甲", 2050) + "<diana-at id=\"10001\"/>" + notificationSplitMarker + strings.Repeat("乙", 2020), 1, []string{strings.Repeat("甲", 2050) + "@" + strings.Repeat("名", 60), strings.Repeat("乙", 2020)}},
 			} {
 				t.Run(tc.name+map[bool]string{false: "/direct", true: "/multi"}[multi]+"/"+string(kind), func(t *testing.T) {
@@ -71,6 +72,12 @@ func TestTelegramIgnoresForwardThresholdWithoutAudit(t *testing.T) {
 							if len(entities) != 1 || entities[0].(map[string]any)["type"] != kind || calls[i].Params["parse_mode"] != nil {
 								t.Fatalf("lost %s entity or unexpected parse mode: %v", kind, calls[i].Params)
 							}
+						}
+					}
+					if tc.name == "expandable quote" {
+						entities, _ := calls[0].Params["entities"].([]any)
+						if len(entities) != 1 || entities[0].(map[string]any)["type"] != "expandable_blockquote" || calls[0].Params["parse_mode"] != nil {
+							t.Fatalf("lost expandable_blockquote entity or unexpected parse mode: %v", calls[0].Params)
 						}
 					}
 				})

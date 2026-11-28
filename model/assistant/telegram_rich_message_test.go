@@ -61,9 +61,10 @@ func TestTelegramRichLiteralMarkers(t *testing.T) {
 	for _, source := range []string{
 		"**@username**", "> ||secret||", "[||secret||](https://example.com)",
 		"`safe` @username", "```sh\nsafe\n```\n\n||secret||",
+		"**> 折叠一\n> 折叠二||", "**> 折叠无结尾\n> 第二行",
 	} {
 		if _, ok := telegramRichBlocks(source); ok {
-			t.Errorf("visible mention/spoiler must retain legacy rendering: %q", source)
+			t.Errorf("visible mention/spoiler/expandable quote must retain legacy rendering: %q", source)
 		}
 	}
 }

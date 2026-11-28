@@ -40,6 +40,17 @@ func TestTelegramOutgoingQuotesAndSpoilers(t *testing.T) {
 		{"spoiler link label", "[||秘密||](https://example.com/)", "秘密", map[string][]string{"text_link": {"秘密"}, "spoiler": {"秘密"}}},
 		{"empty markers", "||||\n> ", "||||\n", nil},
 		{"quote mention", "> <diana-at id=\"10002\"/> **你好**", "@小😀 你好", map[string][]string{"blockquote": {"@小😀 你好"}, "text_mention": {"@小😀"}, "bold": {"你好"}}},
+		{"expandable quote multiline", "前文\n**> 第一行😀\n> 含 **重点** 和 `code`\n> 收尾||\n后文", "前文\n第一行😀\n含 重点 和 code\n收尾\n后文", map[string][]string{"expandable_blockquote": {"第一行😀\n含 重点 和 code\n收尾"}, "bold": {"重点"}, "code": {"code"}}},
+		{"expandable quote single line", "**> 仅一行||", "仅一行", map[string][]string{"expandable_blockquote": {"仅一行"}}},
+		{"expandable quote space before close pipes", "**> 第一行\n> 第二行 ||", "第一行\n第二行", map[string][]string{"expandable_blockquote": {"第一行\n第二行"}}},
+		{"expandable quote with inline spoiler", "**> 第一行\n> 含 ||秘密😀||\n> 结束||", "第一行\n含 秘密😀\n结束", map[string][]string{"expandable_blockquote": {"第一行\n含 秘密😀\n结束"}, "spoiler": {"秘密😀"}}},
+		{"expandable quote ending with spoiler then close", "**> 第一行\n> 含 ||秘密||||", "第一行\n含 秘密", map[string][]string{"expandable_blockquote": {"第一行\n含 秘密"}, "spoiler": {"秘密"}}},
+		{"expandable quote with multiline spoiler", "**> ||跨行\n> 剧透||||", "跨行\n剧透", map[string][]string{"expandable_blockquote": {"跨行\n剧透"}, "spoiler": {"跨行\n剧透"}}},
+		{"expandable quote bold on first line", "**> **加粗标题**\n> 内容||", "加粗标题\n内容", map[string][]string{"expandable_blockquote": {"加粗标题\n内容"}, "bold": {"加粗标题"}}},
+		{"expandable quote adjacent to regular quotes", "> 普通一\n**> 折叠一\n> 折叠二||\n> 普通二", "普通一\n折叠一\n折叠二\n普通二", map[string][]string{"blockquote": {"普通一", "普通二"}, "expandable_blockquote": {"折叠一\n折叠二"}}},
+		{"expandable quote without closing pipes", "**> 第一行\n> 第二行\n正文", "第一行\n第二行\n正文", map[string][]string{"expandable_blockquote": {"第一行\n第二行"}}},
+		{"bold starting with angle bracket stays bold", "**>= 10** 说明", ">= 10 说明", map[string][]string{"bold": {">= 10"}}},
+		{"expandable quote in code stays literal", "```text\n**> 原样\n> 第二行||\n```", "**> 原样\n> 第二行||", map[string][]string{"pre": {"**> 原样\n> 第二行||"}}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -74,6 +85,32 @@ func TestTelegramOutgoingQuoteSpoilerDraftLimit(t *testing.T) {
 		if !ok || entityAt(t, text, entity) == "" {
 			t.Fatalf("missing or invalid %s: %#v", kind, entities)
 		}
+	}
+
+	expText, expEntities := renderTelegramOutgoingText("**> "+strings.Repeat("😀", 2200)+"||", nil, nil)
+	expText, expEntities = truncateTelegramDraft(expText, expEntities)
+	if utf16Length(expText) > telegramTextLimit {
+		t.Fatal("expandable draft exceeds Telegram limit")
+	}
+	if entity, ok := findEntity(expEntities, "expandable_blockquote"); !ok || entityAt(t, expText, entity) == "" {
+		t.Fatalf("missing or invalid expandable_blockquote: %#v", expEntities)
+	}
+}
+
+func TestTelegramPromptTeachesExpandableBlockquote(t *testing.T) {
+	for _, rich := range []bool{false, true} {
+		cfg := BotConfig{Platform: PlatformTelegram, TelegramRichMessages: boolPointer(rich)}.WithDefaults()
+		rules := platformOutputRulesForConfig(cfg)
+		if !strings.Contains(rules, "折叠引用用 **> 开头、> 续行、末尾 || 收尾") {
+			t.Fatalf("rich=%v telegram prompt missing expandable blockquote guidance: %s", rich, rules)
+		}
+	}
+	quote := "**> 1. 检查端口\n> 2. 看日志 ||"
+	if got := splitReplyLinesKeepingLists(quote); len(got) != 1 || got[0] != quote {
+		t.Fatalf("splitReplyLinesKeepingLists split expandable quote: %#v", got)
+	}
+	if got := splitPlainProseLines(quote); len(got) != 1 || got[0] != quote {
+		t.Fatalf("splitPlainProseLines split expandable quote: %#v", got)
 	}
 }
 
