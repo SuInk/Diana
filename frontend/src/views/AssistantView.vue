@@ -573,7 +573,7 @@
                       <AppSelect v-if="roleForm[role.key] && !modelRoleInherited(role.key) && modelRoleRoutes(role.key).length > 1" :id="`model-strategy-${role.key}`" class="model-heading-select" aria-label="调度方式" :title="modelRoutingDescription(role.key)" :model-value="effectiveModelRoutingStrategy(role.key)" :options="modelRoutingStrategiesFor(role.key)" @update:model-value="(value) => setRoleRoutingStrategy(role.key, value)" />
                     </div>
                     <span class="cluster" style="gap: 6px">
-                      <button v-if="isMediaRole(role.key) && roleForm[role.key]" type="button" class="btn ghost small" @click="clearRole(role.key)">停用</button>
+                      <button v-if="(isMediaRole(role.key) || role.key === 'expert') && roleForm[role.key]" type="button" class="btn ghost small" @click="clearRole(role.key)">停用</button>
                       <button v-if="!roleSingleRoute(role.key) || !modelRoleRoutes(role.key).length" class="btn small primary" type="button" @click="openModelRouteEditor(role.key)">
                         <Plus :size="14" aria-hidden="true" />添加
                       </button>
@@ -3521,7 +3521,7 @@ const purposeRoleKeys = ["reply_tone", "reply_assist", "background"] as const;
 const mediaRoleKeys = ["tts", "stt", "video"] as const;
 type MediaRoleKey = (typeof mediaRoleKeys)[number];
 
-type RoleKey = "chat" | "vision" | "intent" | "image" | "media_parse" | "embedding" | (typeof purposeRoleKeys)[number] | MediaRoleKey;
+type RoleKey = "chat" | "vision" | "intent" | "image" | "media_parse" | "embedding" | "expert" | (typeof purposeRoleKeys)[number] | MediaRoleKey;
 type RoleRoute = { profile_id?: string; group?: string; model: string; provider_id?: string; model_id?: string; follow_chat?: boolean; weight?: number; disabled?: boolean; standby?: boolean; reasoning_effort?: string };
 // params 只在音视频插槽的主路由上有，后备沿用同一份。
 // reasoning_effort 随每条模型路由保存；空表示不发，交给模型默认。
@@ -3582,6 +3582,14 @@ const purposeRoleRows: ModelRoleRow[] = [
       "回复前的准备工作：理解指代、总结较早的聊天、回应戳一戳、写出错时的提示语等。它慢回复就慢，选个响应快的模型。不指定时沿用后台生成。"
   }
 ];
+
+const expertRoleRow: ModelRoleRow = {
+  key: "expert",
+  label: "专家推理",
+  sublabel: "可选 · 高难升级",
+  description:
+    "主对话用快模型守前缀缓存时，遇到复杂代码、深度逻辑或工具连错卡住，由 subtask(mode=expert) 打包精炼任务交给这里的强模型做单次求解。不配置时不启用，也不跟随对话。"
+};
 
 // 向量嵌入只给语义检索用，接的是 /embeddings，对话模型顶替不了，所以没有「跟随对话」。
 // 不选时自动取提供商里 embedding 分组的第一个配置档，和这一档出现之前一样。
@@ -3669,15 +3677,15 @@ function clearRole(role: RoleKey): void {
 }
 
 // 细分用途只有这两档，直接和其他用途一起铺开，不再折叠。音视频插槽排在最后。
-const visibleModelRoleRows = [...modelRoleRows, ...purposeRoleRows, embeddingRoleRow, imageRoleRow, ...mediaRoleRows];
+const visibleModelRoleRows = [...modelRoleRows, ...purposeRoleRows, expertRoleRow, embeddingRoleRow, imageRoleRow, ...mediaRoleRows];
 
 function isPurposeRole(role: RoleKey): boolean {
   return purposeRoleKeys.includes(role as (typeof purposeRoleKeys)[number]);
 }
 
-// 媒体解析和细分用途可以不配，不配时模型一栏锁定，占位文字说明它跟着谁走。
+// 媒体解析、专家推理和细分用途可以不配；细分用途留空跟随所属档位，专家推理与音视频留空即不启用。
 function isOptionalRole(role: RoleKey): boolean {
-  return role === "media_parse" || role === "embedding" || isPurposeRole(role) || isMediaRole(role);
+  return role === "media_parse" || role === "embedding" || role === "expert" || isPurposeRole(role) || isMediaRole(role);
 }
 
 // 只能配一个模型的用途：向量嵌入换模型就和库里的向量对不上，不做后备。
@@ -3694,7 +3702,7 @@ function roleModelPlaceholder(role: RoleKey): string {
   if (!roleForm.value[role]) {
     if (role === "media_parse") return "跟随视觉理解模型";
     if (isPurposeRole(role)) return `跟随${purposeRoleFallbackLabel(role)}模型`;
-    if (isMediaRole(role)) return "未配置，不启用";
+    if (isMediaRole(role) || role === "expert") return "未配置，不启用";
     if (role === "embedding") return "自动：embedding 分组优先，没有就用内置模型";
   }
   return roleForm.value[role]?.follow_chat ? "跟随对话模型" : "请选择模型（必填）";
@@ -3765,9 +3773,9 @@ function isPureFollowChat(assignment?: RoleRoute & { fallbacks?: RoleRoute[] }):
   return !!assignment?.follow_chat && !assignment.fallbacks?.length;
 }
 
-// 对话是被跟随的那一档，不能跟随自己；音视频插槽和向量嵌入没有可跟随的对话模型。
+// 对话是被跟随的那一档，不能跟随自己；专家推理、音视频插槽和向量嵌入没有可跟随的对话模型。
 function roleCanFollowChat(role: RoleKey): boolean {
-  return role !== "chat" && role !== "embedding" && !isMediaRole(role);
+  return role !== "chat" && role !== "embedding" && role !== "expert" && !isMediaRole(role);
 }
 
 // 不单独配置时本来就跟着对话走的细分用途：没配时表里那一行就是「跟随对话」，添加模型时把它留下。
@@ -4319,7 +4327,7 @@ function modelPurposeLabel(role: RoleKey): string {
 }
 
 function modelPurposeIcon(role: RoleKey) {
-  return { chat: MessageSquare, vision: Eye, media_parse: ScanLine, intent: Waypoints, image: Image, embedding: Search, background: Layers, reply_tone: MessageSquare, reply_assist: MessageSquare, tts: MessageSquare, stt: MessageSquare, video: Image }[role];
+  return { chat: MessageSquare, vision: Eye, media_parse: ScanLine, intent: Waypoints, image: Image, embedding: Search, background: Layers, reply_tone: MessageSquare, reply_assist: MessageSquare, expert: Waypoints, tts: MessageSquare, stt: MessageSquare, video: Image }[role];
 }
 
 function modelPurposeSummary(role: RoleKey): string {
@@ -4327,7 +4335,7 @@ function modelPurposeSummary(role: RoleKey): string {
   if (isPureFollowChat(assignment)) return "跟随对话";
   if (assignment?.follow_chat) return `跟随对话等 ${modelRoleRoutes(role).length} 个`;
   if (embeddingOff(role)) return "未启用";
-  if (!assignment) return role === "media_parse" ? "跟随视觉理解" : role === "embedding" ? "自动" : isPurposeRole(role) ? `跟随${purposeRoleFallbackLabel(role)}` : isMediaRole(role) ? "未启用" : "尚未配置";
+  if (!assignment) return role === "media_parse" ? "跟随视觉理解" : role === "embedding" ? "自动" : isPurposeRole(role) ? `跟随${purposeRoleFallbackLabel(role)}` : isMediaRole(role) || role === "expert" ? "未启用" : "尚未配置";
   return assignment.model || "请选择模型";
 }
 
@@ -4359,7 +4367,7 @@ function modelPurposeStatus(role: RoleKey): { text: string; problem: boolean } {
   if (embeddingOff(role)) return { text: "未启用", problem: false };
   if (isPureFollowChat(roleForm.value[role])) return { text: "跟随对话", problem: false };
   if (modelRoleInherited(role)) return { text: modelRoleRouteSummary(role).replace("视觉理解", "视觉").replace("后台生成", "后台"), problem: false };
-  if (!roleForm.value[role]) return isMediaRole(role) ? { text: "未启用", problem: false } : { text: "未配置", problem: true };
+  if (!roleForm.value[role]) return isMediaRole(role) || role === "expert" ? { text: "未启用", problem: false } : { text: "未配置", problem: true };
   const routes = modelRoleRoutes(role);
   const bad = routes.map(({ route }) => modelRouteHealth(role, route)).filter((health) => health.className === "warn" || health.className === "err");
   if (!bad.length) return { text: `${routes.length} 个`, problem: false };
@@ -4646,7 +4654,7 @@ function modelCompatibility(model: LLMModelInfo, role: RoleKey): ModelCompatibil
   if (role === "stt") return input.has("audio") ? "compatible" : "unknown";
   if (role === "video") return output.has("video") ? "compatible" : "unknown";
   if (role === "embedding") return output.has("embedding") || output.has("embeddings") ? "compatible" : "unknown";
-  if (role === "chat" || role === "intent" || isPurposeRole(role)) {
+  if (role === "chat" || role === "intent" || role === "expert" || isPurposeRole(role)) {
     return !outputKnown ? "unknown" : output.has("text") ? "compatible" : "incompatible";
   }
   if ((inputKnown && !input.has("image")) || (outputKnown && !output.has("text"))) {
@@ -4739,13 +4747,13 @@ function modelRouteEditorChannelOptions(role: RoleKey): AppSelectOption[] {
 function channelOptionsFor(role: RoleKey): AppSelectOption[] {
   const base: AppSelectOption[] = [];
   if (role === "media_parse") base.push({ value: FOLLOW_VISION, label: "跟随视觉理解", hint: "不单独绑定媒体解析模型" });
-  // 对话是被跟随的那一档，不能跟随自己；音视频插槽没有可跟随的对话模型。
-  if (isMediaRole(role)) base.push({ value: DISABLED, label: "不启用", hint: "不配置这项能力" });
+  // 对话是被跟随的那一档，不能跟随自己；专家推理和音视频插槽没有可跟随的对话模型。
+  if (isMediaRole(role) || role === "expert") base.push({ value: DISABLED, label: "不启用", hint: "不配置这项能力" });
   if (role === "embedding") base.push({ value: AUTO_EMBEDDING, label: "自动", hint: "自动用提供商里第一个向量模型" });
   if (isPurposeRole(role)) {
     base.push({ value: UNSPECIFIED, label: `不指定，跟随${purposeRoleFallbackLabel(role)}`, hint: "不单独绑定，换模型时跟着一起换" });
   }
-  if (role !== "chat" && role !== "reply_tone" && role !== "embedding" && !isMediaRole(role)) {
+  if (role !== "chat" && role !== "reply_tone" && role !== "embedding" && role !== "expert" && !isMediaRole(role)) {
     base.push({
       value: FOLLOW_CHAT,
       label: "跟随对话",
@@ -4902,7 +4910,7 @@ function roleModelValue(role: RoleKey): string {
 
 function roleSelectionValue(role: RoleKey): string {
   if (role === "media_parse" && !roleForm.value[role]) return FOLLOW_VISION;
-  if (isMediaRole(role) && !roleForm.value[role]) return DISABLED;
+  if ((isMediaRole(role) || role === "expert") && !roleForm.value[role]) return DISABLED;
   if (role === "embedding" && !roleForm.value[role]) return AUTO_EMBEDDING;
   if (isPurposeRole(role) && !roleForm.value[role]) return UNSPECIFIED;
   return routeSelectionValue(roleForm.value[role]);
@@ -4919,7 +4927,7 @@ function setRoleChannel(role: RoleKey, value: string): void {
     delete roleForm.value[role];
     return;
   }
-  if ((isMediaRole(role) && value === DISABLED) || (isPurposeRole(role) && value === UNSPECIFIED) || (role === "embedding" && value === AUTO_EMBEDDING)) {
+  if (((isMediaRole(role) || role === "expert") && value === DISABLED) || (isPurposeRole(role) && value === UNSPECIFIED) || (role === "embedding" && value === AUTO_EMBEDDING)) {
     delete roleForm.value[role];
     return;
   }
@@ -5492,8 +5500,8 @@ async function save(): Promise<void> {
   }
   for (const row of visibleModelRoleRows) {
     const role = roleForm.value[row.key];
-    // 细分用途和媒体解析都可以留空：留空表示跟随它所属的那一档。
-    if (!role && (row.key === "media_parse" || row.key === "embedding" || purposeRoleKeys.includes(row.key as (typeof purposeRoleKeys)[number]) || isMediaRole(row.key))) continue;
+    // 细分用途、专家推理和媒体解析都可以留空：细分用途跟随所属档位，专家推理和音视频留空即不启用。
+    if (!role && (row.key === "media_parse" || row.key === "embedding" || row.key === "expert" || purposeRoleKeys.includes(row.key as (typeof purposeRoleKeys)[number]) || isMediaRole(row.key))) continue;
     // 向量嵌入不启用时可以不选模型。
     if (row.key === "embedding" && role?.disabled && !role.model.trim()) continue;
     // 整档跟随对话没有自己的提供商和模型，跳过校验；对话本身没有这个选项。

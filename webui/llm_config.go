@@ -836,12 +836,13 @@ var llmRoleLabels = map[string]string{
 	"reply_tone":   "回复口吻",
 	"background":   "后台生成",
 	"reply_assist": "回复辅助",
+	"expert":       "专家推理",
 	"tts":          "语音合成",
 	"stt":          "语音识别",
 	"video":        "视频生成",
 }
 
-var llmBindingRoles = []string{"chat", "vision", "media_parse", "intent", "image", "reply_tone", "background", "reply_assist", "tts", "stt", "video"}
+var llmBindingRoles = []string{"chat", "vision", "media_parse", "intent", "image", "reply_tone", "background", "reply_assist", "expert", "tts", "stt", "video"}
 
 // 语音插槽可以不选模型（不少语音接口没有模型这一说），只看指没指到这套配置。
 var llmModelOptionalRoles = map[string]bool{"tts": true, "stt": true}
