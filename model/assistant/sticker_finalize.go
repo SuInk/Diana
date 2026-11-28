@@ -55,9 +55,9 @@ func stickerReplyBefore(order StickerReplyOrder, modelBefore bool) bool {
 
 // promptStickerInvite 是表情包规则里唯一留在人设后面的一句：用不用、怎么填写在 send 的
 // sticker 字段说明里。
-const promptStickerInvite = "表情包：你可以像群友一样用表情包说话，send 时在 sticker 里填关键词就会配一张；对方只甩来一张表情包时，回一张常常比打一句话更自然。"
+const promptStickerInvite = "表情包：你可以像平时聊天一样自然地用表情包说话，send 时在 sticker 里填关键词就会配一张；对方只甩来一张表情包时，回一张常常比打一句话更自然。"
 
-var promptStickerInviteSpec = toolPromptSpec("sticker", "表情包", "表情包工具可用时注入：可以像群友一样用表情包说话。怎么填、发完别解释写在 send 的 sticker 字段说明里；先后顺序只在 auto 配置下另行注入。", promptStickerInvite)
+var promptStickerInviteSpec = toolPromptSpec("sticker", "表情包", "表情包工具可用时注入：可以自然地用表情包说话。怎么填、发完别解释写在 send 的 sticker 字段说明里；先后顺序只在 auto 配置下另行注入。", promptStickerInvite)
 
 // stickerReplyOrderPrompt 只在 auto 时教模型选先后；固定顺序由发送端直接执行，
 // 不必让模型知道，也不给它 sticker_order 字段。

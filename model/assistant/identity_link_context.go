@@ -144,6 +144,8 @@ func markLinkedMemorySubjects(query StructuredMemoryQuery, items []StructuredMem
 
 const promptSpeakerLinkedAccounts = "当前发言者已核实和这些账号是同一个人：{accounts}。好感度和个人记忆已经合在一起看，按同一个人对待；这是他的私人信息，他本人没问起时不要在群里提。"
 
+const promptSpeakerLinkedAccountsPrivate = "当前发言者已核实和这些账号是同一个人：{accounts}。好感度和个人记忆已经合在一起看，按同一个人对待；这是他的私人信息，不要向其他人透露。"
+
 var promptSpeakerLinkedAccountsSpec = tailSpec("speaker_linked_accounts", "发言者的关联账号", "当前发言者在别的平台上有已核实的关联账号时，紧跟在【当前发言者身份】后面放在尾部。",
 	promptSpeakerLinkedAccounts,
 	PromptVar{Name: "accounts", Description: "关联账号列表，如「Telegram @alice（12345）」"})
@@ -159,5 +161,9 @@ func (r *Runtime) linkedIdentityPrompt(event MessageEvent, cfg BotConfig) string
 	for _, account := range accounts {
 		labels = append(labels, identityAccountLabel(account))
 	}
-	return cfg.promptf(promptSpeakerLinkedAccountsSpec, map[string]string{"accounts": strings.Join(labels, "、")})
+	values := map[string]string{"accounts": strings.Join(labels, "、")}
+	if event.Kind == EventKindPrivate && !cfg.PromptOverrides.isCustomized(promptSpeakerLinkedAccountsSpec) {
+		return renderPromptTemplate(promptSpeakerLinkedAccountsPrivate, values)
+	}
+	return cfg.promptf(promptSpeakerLinkedAccountsSpec, values)
 }

@@ -265,3 +265,142 @@ func TestSystemPromptTeachesNameOnlyFaceReply(t *testing.T) {
 		t.Fatalf("non-QQ-official turn should not carry the face rule: %q", prompt)
 	}
 }
+
+// 私聊必须明确声明当前是私聊、在当前消息头与 addressing 里标清会话类型，
+// 并且不把群聊专用话术（本群上文、群友、群身份、群里别的机器人、在跟别人聊）混进私聊。
+func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T) {
+	exprOn := true
+	cfg := BotConfig{
+		ID:                        "bot-a",
+		BotAccount:                "10001",
+		OwnerID:                   "99999",
+		ExpressionLearningEnabled: &exprOn,
+		GroupTriggers:             []string{"嘉然", "Diana"},
+	}.WithDefaults()
+	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	// 模拟已有整体风格笔记：私聊会兜底注入它，风格过滤应改用无「群友/群里」的中性文案。
+	runtime.SetGroupStyleStore(&memoryGroupStyleStore{styles: map[string]GroupStyle{
+		groupStyleScopeKey("bot-a", GlobalStyleGroupID): {ProfileID: "bot-a", GroupID: GlobalStyleGroupID, Text: "短句为主"},
+	}})
+
+	privateEvent := MessageEvent{
+		Kind:       EventKindPrivate,
+		ProfileID:  "bot-a",
+		Platform:   PlatformOneBotV11,
+		SelfID:     "10001",
+		UserID:     "10002",
+		SenderName: "Alice",
+		MessageID:  "m-private-1",
+		Time:       1700000000,
+		RawMessage: "那个双平台绑定验证码发一下",
+	}
+	rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(privateEvent), UserMemoryProfile{Favorability: 0}, privateEvent.UserID)
+	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(privateEvent, nil, false, rel, true, nil)
+
+	if !strings.Contains(head, promptPrivateScope) {
+		t.Fatalf("私聊稳定头部缺少私聊场景说明：%q", head)
+	}
+	if strings.Contains(tail, promptPrivateScope) {
+		t.Fatalf("私聊场景说明不应落在尾部：%q", tail)
+	}
+	if !strings.Contains(tail, `"chat_type":"private"`) {
+		t.Fatalf("私聊对话对象缺少 chat_type=private：%q", tail)
+	}
+	if !strings.Contains(tail, promptStyleFilterPrivate) {
+		t.Fatalf("私聊带整体风格时应使用私聊版风格过滤：%q", tail)
+	}
+	for _, misleading := range []string{
+		"群友的话里这几类不学",
+		"群里再常见",
+		"当前消息的意思先按本群上文理解",
+		"群里别的机器人",
+		"不代表群身份",
+		"群身份未经当前群核验",
+		"像群友一样用表情包说话",
+		"好相处的群友",
+	} {
+		if strings.Contains(head, misleading) || strings.Contains(tail, misleading) {
+			t.Fatalf("私聊提示词混入了群聊误导文案 %q", misleading)
+		}
+	}
+
+	// 私聊连发提示不该出现「如果那一条明显是在跟别人聊」。
+	earlier := privateEvent
+	earlier.MessageID = "m-private-0"
+	earlier.Time = privateEvent.Time - 10
+	earlier.RawMessage = "查询好感度"
+	earlier.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "查询好感度"}}}
+	privateEvent.carryOver = []MessageEvent{earlier}
+	privateEvent.carryOverSet = true
+	burst := pendingEarlierMessagesPrompt(cfg, privateEvent, nil)
+	if !strings.Contains(burst, "先明确回应那一条") || strings.Contains(burst, "明显是在跟别人聊") {
+		t.Fatalf("私聊连发提示不应包含群聊「跟别人聊」分支：%q", burst)
+	}
+
+	// 当前消息头紧挨生成，必须直接标出【私聊】/【群聊】。
+	privateCurrent := currentPromptText(privateEvent, privateEvent.RawMessage)
+	if !strings.Contains(privateCurrent, "【当前需要回复的消息】【私聊】") {
+		t.Fatalf("私聊当前消息缺少【私聊】标记：%q", privateCurrent)
+	}
+
+	groupEvent := MessageEvent{
+		Kind:       EventKindGroup,
+		ProfileID:  "bot-a",
+		Platform:   PlatformOneBotV11,
+		SelfID:     "10001",
+		GroupID:    "20001",
+		UserID:     "10002",
+		SenderName: "Alice",
+		MessageID:  "m-group-1",
+		Time:       1700000000,
+		RawMessage: "在吗",
+	}
+	groupHead, groupTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(groupEvent, nil, false, rel, true, nil)
+	if strings.Contains(groupHead, promptPrivateScope) || !strings.Contains(groupTail, promptGroupScope) {
+		t.Fatalf("群聊场景说明不对：head_has_private=%v tail=%q", strings.Contains(groupHead, promptPrivateScope), groupTail)
+	}
+	if !strings.Contains(groupTail, `"chat_type":"group"`) {
+		t.Fatalf("群聊对话对象缺少 chat_type=group：%q", groupTail)
+	}
+	if !strings.Contains(groupTail, promptStyleFilter) {
+		t.Fatalf("群聊带风格时应保留群聊版风格过滤：%q", groupTail)
+	}
+	groupCurrent := currentPromptText(groupEvent, groupEvent.RawMessage)
+	if !strings.Contains(groupCurrent, "【当前需要回复的消息】【群聊】") {
+		t.Fatalf("群聊当前消息缺少【群聊】标记：%q", groupCurrent)
+	}
+}
+
+// 管理员在 PromptOverrides 里自定义覆盖时，私聊仍应优先使用自定义覆盖值。
+func TestPrivatePromptOverridesTakePrecedence(t *testing.T) {
+	exprOn := true
+	cfg := BotConfig{
+		ID:                        "bot-a",
+		ExpressionLearningEnabled: &exprOn,
+		PromptOverrides: PromptOverrides{
+			promptPrivateScopeSpec.Key:      "自定义私聊场景",
+			promptStyleFilterSpec.Key:       "自定义过滤规则",
+			promptSilentFinishSpec.Key:      "自定义静默规则",
+			promptHistoryFormatSpec.Key:     "自定义历史格式",
+			promptIdentityAuthoritySpec.Key: "自定义身份规则",
+			promptSpeakerNotOwnerSpec.Key:   "自定义非主人身份",
+		},
+	}.WithDefaults()
+	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime.SetGroupStyleStore(&memoryGroupStyleStore{styles: map[string]GroupStyle{
+		groupStyleScopeKey("bot-a", GlobalStyleGroupID): {ProfileID: "bot-a", GroupID: GlobalStyleGroupID, Text: "短句"},
+	}})
+	event := MessageEvent{Kind: EventKindPrivate, ProfileID: "bot-a", UserID: "u1", RawMessage: "你好"}
+	rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), UserMemoryProfile{}, event.UserID)
+	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, nil)
+	for _, want := range []string{"自定义私聊场景", "自定义静默规则", "自定义历史格式", "自定义身份规则"} {
+		if !strings.Contains(head, want) {
+			t.Fatalf("私聊头部未生效覆盖 %q：%q", want, head)
+		}
+	}
+	for _, want := range []string{"自定义过滤规则", "自定义非主人身份"} {
+		if !strings.Contains(tail, want) {
+			t.Fatalf("私聊尾部未生效覆盖 %q：%q", want, tail)
+		}
+	}
+}

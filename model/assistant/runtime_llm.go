@@ -955,9 +955,12 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		appendPromptSection(&builder, cfg.prompt(promptChineseSlangSpec))
 	}
 	// 群聊场景说明（被点名 / 主动接话）逐轮切换，在下面的 tail 里注入；head 只留
-	// 群里一直成立的那段。
-	if event.Kind == EventKindGroup {
+	// 同会话里一直成立的那段（群聊留群身份区别，私聊留私聊场景说明）。
+	switch event.Kind {
+	case EventKindGroup:
 		builder.WriteString("\n" + cfg.prompt(promptGroupOwnerDistinctionSpec))
+	case EventKindPrivate:
+		builder.WriteString("\n" + cfg.prompt(promptPrivateScopeSpec))
 	}
 	// 称呼不分群聊私聊：私聊里没有触发这回事，但「别人怎么叫你」仍然是身份的一部分。
 	if aliases := quotedPromptItems(cfg.GroupTriggers); aliases != "" {
@@ -1038,7 +1041,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if agentEnabled && !r.groupToolUsesPlatform(groupEvent) && hasTool(r.groupToolName(groupEvent)) {
 		place(r.groupToolName(groupEvent)).WriteString("\n" + r.groupToolPrompt(groupEvent, cfg))
 	}
-	builder.WriteString("\n" + cfg.prompt(promptRelationshipTierSpec) + cfg.prompt(promptIdentityAuthoritySpec))
+	builder.WriteString("\n" + cfg.prompt(promptRelationshipTierSpec) + identityAuthorityPrompt(event, cfg))
 	builder.WriteString("\n" + cfg.prompt(promptLongTermMemorySpec))
 	// 下面几段原来跟着各自的数据在尾部，逐字不变却每轮重算（10-27 生产 DeepSeek 主回复
 	// 尾部平均 1.9 万字，这几段相邻两轮 100% 相同）。数据留在尾部，说明挪到这里。
@@ -1059,7 +1062,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		// 静默只有 send silent=true 这一个出口，没开 Agent 时说了也做不到。
 		// 它逐字不变，跟着拒答规则一起留在稳定头部：两条规则读在一起，模型才
 		// 分得清「不说话」和「拒绝」不是一回事。
-		builder.WriteString("\n" + cfg.prompt(promptSilentFinishSpec))
+		builder.WriteString("\n" + silentFinishPrompt(event, cfg))
 	}
 	builder.WriteString("\n" + cfg.prompt(promptToolFindingsSpec))
 	builder.WriteString("\n" + cfg.prompt(promptFactVerificationSpec))
@@ -1067,7 +1070,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	builder.WriteString("\n" + cfg.prompt(promptSelfObservationSpec))
 	appendPromptSection(&builder, selfConnectionPromptForConfig(cfg))
 	builder.WriteString("\n" + cfg.prompt(promptCurrentMessageSpec))
-	builder.WriteString("\n" + cfg.prompt(promptHistoryFormatSpec))
+	builder.WriteString("\n" + historyFormatPrompt(event, cfg))
 	builder.WriteString("\n" + cfg.prompt(promptAdjacentSupplementSpec))
 	if boolValue(cfg.PromptInjectPlaintextRules, true) {
 		appendPromptSection(&builder, platformOutputRulesForConfig(cfg))
@@ -1117,7 +1120,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	// 会变的内容全部进 tail，按易变程度从低到高排列：权限档位段落和发送者昵称在
 	// 同一发言者的连续消息之间保持稳定，命中别名则逐条消息都不同。tail 由调用方放
 	// 在历史之后，所以这里怎么变都不影响 head 和历史的前缀缓存。
-	appendPromptSection(&tail, relationshipPermissionContext(relationship, cfg))
+	appendPromptSection(&tail, relationshipPermissionContextForEvent(event, relationship, cfg))
 	// 关联账号紧跟身份那一行：同一个人在别的平台上是谁，随发言者变，只进尾部。
 	appendPromptSection(&tail, r.linkedIdentityPrompt(event, cfg))
 	// github 工具对全群一份定义，谁有授权、授权到哪些仓库按发言者在这里说。
@@ -1156,7 +1159,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	groupVoice := r.groupLengthNormPrompt(event, cfg)
 	appendPromptSection(&tail, groupVoice)
 	// 学群友的段落后面跟一段「这几类不学」，见 group_style_filter.go。
-	appendPromptSection(&tail, styleFilterPrompt(cfg, groupStyle, groupVoice))
+	appendPromptSection(&tail, styleFilterPromptForEvent(event, cfg, groupStyle, groupVoice))
 	appendPromptSection(&tail, r.moodToneForConfig(cfg, event.ProfileID))
 	// 语气锚点必须留在最后：前面的工具规则、权限说明和拒答流程都是公文体，离生成
 	// 最近的一段最容易被模仿，这里重新把语域拉回配置的表达风格。
@@ -1579,7 +1582,18 @@ func currentPromptTextWithSemanticContext(event MessageEvent, text string, sourc
 			text += "\n\n" + note
 		}
 	}
-	return "【当前需要回复的消息】" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + "【当前发言者】" + promptSenderIdentity(event) + "\n" + text
+	return "【当前需要回复的消息】" + currentMessageChatScopeTag(event) + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + "【当前发言者】" + promptSenderIdentity(event) + "\n" + text
+}
+
+func currentMessageChatScopeTag(event MessageEvent) string {
+	switch event.Kind {
+	case EventKindPrivate:
+		return "【私聊】"
+	case EventKindGroup:
+		return "【群聊】"
+	default:
+		return ""
+	}
 }
 
 func quotedPromptText(quoted *QuotedMessage) string {

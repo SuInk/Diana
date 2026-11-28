@@ -197,8 +197,8 @@
       "key": "reply.tool.sticker",
       "group": "reply_tools",
       "title": "表情包",
-      "usage": "表情包工具可用时注入：可以像群友一样用表情包说话。怎么填、发完别解释写在 send 的 sticker 字段说明里；先后顺序只在 auto 配置下另行注入。",
-      "default": "表情包：你可以像群友一样用表情包说话，send 时在 sticker 里填关键词就会配一张；对方只甩来一张表情包时，回一张常常比打一句话更自然。"
+      "usage": "表情包工具可用时注入：可以自然地用表情包说话。怎么填、发完别解释写在 send 的 sticker 字段说明里；先后顺序只在 auto 配置下另行注入。",
+      "default": "表情包：你可以像平时聊天一样自然地用表情包说话，send 时在 sticker 里填关键词就会配一张；对方只甩来一张表情包时，回一张常常比打一句话更自然。"
     },
     {
       "key": "reply.tool.llm_config",
@@ -334,8 +334,8 @@
       "key": "reply.message_addressing",
       "group": "reply_rules",
       "title": "引用与提及关系说明",
-      "usage": "每轮放在历史之前的稳定头部，说明尾部「当前消息的对话对象」各字段的含义；旧版意图路由也会附上。reply_target、mentions 这些字段名和取值由运行时生成，改动时保持原样。",
-      "default": "addressing 是平台引用与提及关系。reply_target=self 表示回复你，other 表示回复其他人，none 表示没有直接引用，unknown 表示无法确认；mentions 的 target 同理。不要把未知当成自己，也不要仅凭正文含 @ 或‘你’断定在喊你。允许旁观接话不代表你是原对话对象；参与别人的对话时，不要冒充被引用者或被提及者。引用别人但另有明确提及自己时，结合用户完整请求判断。"
+      "usage": "每轮放在历史之前的稳定头部，说明尾部「当前消息的对话对象」各字段的含义；旧版意图路由也会附上。chat_type、reply_target、mentions 这些字段名和取值由运行时生成，改动时保持原样。",
+      "default": "addressing 是平台会话类型、引用与提及关系。chat_type=private 表示一对一私聊（消息都是直接发给你的，mentions_self=false 属正常），chat_type=group 表示群聊。reply_target=self 表示回复你，other 表示回复其他人，none 表示没有直接引用，unknown 表示无法确认；mentions 的 target 同理。不要把未知当成自己，也不要仅凭正文含 @ 或‘你’断定在喊你。允许旁观接话不代表你是原对话对象；参与别人的对话时，不要冒充被引用者或被提及者。引用别人但另有明确提及自己时，结合用户完整请求判断。"
     },
     {
       "key": "reply.proactive_tool_result",
@@ -562,6 +562,13 @@
       "title": "群聊场景（主动接话）",
       "usage": "群聊里没人点名、机器人主动插话或闲聊接话的那一轮放在尾部，替代上一条场景说明。",
       "default": "当前是群聊，这一轮是你主动接话，没有人点名你；像群友顺口接一句。"
+    },
+    {
+      "key": "reply.private_scope",
+      "group": "reply_rules",
+      "title": "私聊场景",
+      "usage": "私聊时放在稳定头部，说明当前是一对一私聊、对方发来的消息都是直接对你说的。",
+      "default": "当前是一对一私聊，不是群聊；对方发来的每条消息都是直接对你说的，没有其他群成员，也无需 @ 或点名触发。"
     },
     {
       "key": "reply.group_owner_distinction",
