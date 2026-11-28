@@ -327,3 +327,23 @@ func TestEventGroupAvatarUsesGroupOwnProfile(t *testing.T) {
 		t.Fatalf("group avatar should carry the group's own profile: %+v", items)
 	}
 }
+
+// Telegram 离线且持久化里的 bot_account 还残留旧机器人 ID 时，推头像应优先使用
+// 当前 Bot Token 对应的机器人 ID，不把旧机器人的头像再翻出来。
+func TestProfileAvatarPrefersTelegramTokenBotIDOverStaleBotAccount(t *testing.T) {
+	telegram := assistant.DefaultBotConfig()
+	telegram.ID = "tg"
+	telegram.Platform = assistant.PlatformTelegram
+	telegram.BotAccount = "8738773088"
+	telegram.TelegramBotToken = "8916883923:AANewToken_456"
+	handler := &BotHandler{
+		runtime:  &profileAvatarStatusRuntime{status: assistant.RuntimeStatus{Channels: []assistant.ChannelStatus{{ProfileID: "tg", Platform: assistant.PlatformTelegram, Connected: false, SelfID: ""}}}},
+		profiles: NewMemoryBotProfileStoreFromSet(assistant.ProfileSet{Profiles: []assistant.BotConfig{telegram}}),
+	}
+	payload := assistant.PayloadFromProfileSet(handler.profiles.Profiles(), "tg")
+	got := handler.withConsoleProfileAvatars(payload)
+	want := "/api/assistant/avatars/member/8916883923?bot_profile_id=tg"
+	if got.AvatarURL != want || len(got.Profiles) != 1 || got.Profiles[0].AvatarURL != want {
+		t.Fatalf("avatar URL = %q (profile=%q), want %q", got.AvatarURL, got.Profiles[0].AvatarURL, want)
+	}
+}

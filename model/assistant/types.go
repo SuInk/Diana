@@ -2135,6 +2135,7 @@ type ProfileSet struct {
 var (
 	ErrMissingOneBotEndpoint  = errors.New("diana: onebot reverse websocket endpoint is required")
 	ErrMissingTelegramToken   = errors.New("assistant: telegram bot token is required")
+	ErrInvalidTelegramToken   = errors.New("Telegram Bot Token 格式无效，应为 @BotFather 提供的「数字ID:密钥」格式")
 	ErrInvalidTelegramAPIBase = errors.New("assistant: telegram api base url must be http(s)")
 	ErrInvalidOneBotEndpoint  = errors.New("diana: onebot reverse websocket endpoint must use ws or wss and include a host")
 	ErrBotDisabled            = errors.New("diana: bot is disabled")
@@ -2786,8 +2787,14 @@ func (cfg BotConfig) Validate() error {
 	// 就当 Telegram」——新增平台后那种写法会拿 Telegram 的规则去校验别的平台。
 	switch NormalizePlatformID(cfg.Platform) {
 	case PlatformTelegram:
-		if cfg.Enabled && strings.TrimSpace(cfg.TelegramBotToken) == "" {
+		token := strings.TrimSpace(cfg.TelegramBotToken)
+		if cfg.Enabled && token == "" {
 			return ErrMissingTelegramToken
+		}
+		if token != "" {
+			if err := ValidateTelegramBotToken(token); err != nil {
+				return err
+			}
 		}
 		if base := strings.TrimSpace(cfg.TelegramAPIBaseURL); base != "" {
 			if !isHTTPURL(base) {
@@ -2854,6 +2861,36 @@ func (cfg BotConfig) Validate() error {
 		if err != nil || (parsed.Scheme != "ws" && parsed.Scheme != "wss") || parsed.Host == "" {
 			return ErrInvalidOneBotEndpoint
 		}
+	}
+	return nil
+}
+
+// TelegramBotIDFromToken 从 Telegram Bot Token（格式「数字ID:密钥」）中解析机器人账号 ID。
+// 格式不符合时返回空串，避免把误填的模型 API Key 等字符串当成机器人账号。
+func TelegramBotIDFromToken(token string) string {
+	token = strings.TrimSpace(token)
+	botID, secret, ok := strings.Cut(token, ":")
+	if !ok || botID == "" || secret == "" {
+		return ""
+	}
+	for i := 0; i < len(botID); i++ {
+		if botID[i] < '0' || botID[i] > '9' {
+			return ""
+		}
+	}
+	for i := 0; i < len(secret); i++ {
+		ch := secret[i]
+		if !((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-') {
+			return ""
+		}
+	}
+	return botID
+}
+
+// ValidateTelegramBotToken 校验 Telegram Bot Token 是否为 @BotFather 的「数字ID:密钥」格式。
+func ValidateTelegramBotToken(token string) error {
+	if TelegramBotIDFromToken(token) == "" {
+		return ErrInvalidTelegramToken
 	}
 	return nil
 }
@@ -3344,8 +3381,22 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		// 前端留空 token 表示沿用旧值，不表示删除鉴权。
 		cfg.OneBotAccessToken = existing.OneBotAccessToken
 	}
+	cfg.TelegramBotToken = strings.TrimSpace(cfg.TelegramBotToken)
 	if cfg.TelegramBotToken == "" {
 		cfg.TelegramBotToken = existing.TelegramBotToken
+	}
+	// 切换平台时清掉沿用自旧平台的 bot_account，避免不同平台的账号 ID 串台。
+	if existingPlatform := strings.TrimSpace(existing.Platform); existingPlatform != "" &&
+		NormalizePlatformID(cfg.Platform) != NormalizePlatformID(existingPlatform) &&
+		strings.TrimSpace(cfg.BotAccount) == strings.TrimSpace(existing.BotAccount) {
+		cfg.BotAccount = ""
+	}
+	// Telegram Bot Token 前缀即机器人账号 ID：更换 Token 或保存配置时立即同步，
+	// 避免重新连接前或断线回退时仍指向上一个机器人的旧账号与头像。
+	if NormalizePlatformID(cfg.Platform) == PlatformTelegram {
+		if botID := TelegramBotIDFromToken(cfg.TelegramBotToken); botID != "" {
+			cfg.BotAccount = botID
+		}
 	}
 	// 新增平台的密钥同理：前端为了不回显明文会把这些字段留空，留空一律沿用旧值。
 	// 漏掉任何一个,用户改个无关设置就会把凭据清空,机器人随之掉线。

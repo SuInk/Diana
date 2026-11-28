@@ -283,7 +283,7 @@ func TestNewChannelForConfigReportsRetiredPlatform(t *testing.T) {
 // 运行时也不把它当成启用中的机器人去校验。
 func TestRetiredPlatformProfileDoesNotBlockOtherProfiles(t *testing.T) {
 	retired := BotConfig{ID: "old", Name: "老机器人", Platform: "dingtalk", Enabled: true}.WithDefaults()
-	telegram := BotConfig{ID: "tg", Name: "电报", Platform: PlatformTelegram, Enabled: true, TelegramBotToken: "token"}.WithDefaults()
+	telegram := BotConfig{ID: "tg", Name: "电报", Platform: PlatformTelegram, Enabled: true, TelegramBotToken: "123456:test-token"}.WithDefaults()
 	runtime := NewRuntime(telegram, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	set := ProfileSet{Profiles: []BotConfig{retired, telegram}}
 	if err := runtime.ApplyProfiles(context.Background(), set, nil); err != nil {

@@ -53,9 +53,9 @@
           <div v-if="form.auth !== 'gh'" class="credential-edit-row">
             <input
               v-model="form.token"
-              class="input credential-edit-token"
-              type="password"
-              autocomplete="off"
+              class="input credential-edit-token input-secret-masked"
+              type="text"
+              v-bind="SECRET_INPUT_ATTRS"
               aria-label="GitHub Token"
               :disabled="form.clearing"
               :placeholder="formTokenPlaceholder"
@@ -127,6 +127,7 @@ import { ExternalLink, LoaderCircle, Pencil, Plus, RefreshCw, Trash2, UserCheck 
 import type { CredentialCheck } from "../api";
 import { askConfirm } from "../lib/confirm";
 import { toastError } from "../lib/toast";
+import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 
 export interface CredentialTestInput {
   key: string;

@@ -6,6 +6,7 @@ import AppSelect from "./AppSelect.vue";
 import PluginSizeInput from "./PluginSizeInput.vue";
 import { getConfig, type LLMConfig, type PluginSettingSpec } from "../api";
 import { shownFallbackText, storedFallbackText, usingFallbackText } from "../lib/fallback-text";
+import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 
 // 插件设置项的单个控件。抽出来是为了让 GitHub 仓库这类需要把设置项
 // 分组重排的弹窗能复用同一套渲染，而不是把整段模板复制几份。
@@ -201,9 +202,9 @@ function toggleMultiSelect(option: string, event: Event): void {
         <input
           :id="controlID"
           v-model="form[spec.key]"
-          class="input"
-          type="password"
-          autocomplete="off"
+          class="input input-secret-masked"
+          type="text"
+          v-bind="SECRET_INPUT_ATTRS"
           :disabled="clearing"
           :placeholder="secretPlaceholder"
           @blur="emit('blur', spec.key, $event)"

@@ -386,9 +386,9 @@
             <label class="update-token-field">
               <input
                 v-model="githubToken"
-                class="input"
-                type="password"
-                autocomplete="new-password"
+                class="input input-secret-masked"
+                type="text"
+                v-bind="SECRET_INPUT_ATTRS"
                 :placeholder="githubTokenFromEnvironment ? '已由环境变量提供' : githubTokenConfigured ? '已配置，留空保持不变' : '提高版本查询的 API 限额'"
                 :disabled="githubTokenFromEnvironment"
               />
@@ -539,6 +539,7 @@ import { accentOptions, theme } from "../lib/theme";
 import { formatBytes, formatNumber, formatTime, formatUptime } from "../lib/format";
 import { storageCategorySegments, storageDirectories, storageDiskSegments, storageDiskTotal, storageShareLabel, storageWidth } from "../lib/storage-usage";
 import { toastError, toastSuccess } from "../lib/toast";
+import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 
 // 侧栏菜单按「改的是谁的」分组：账号与安全决定谁能进来，系统是这台服务本身，
 // 个性化只影响当前浏览器。正文一次只显示选中的一项。

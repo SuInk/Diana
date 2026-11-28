@@ -295,8 +295,9 @@
                       id="bot-token"
                       v-model="tokenDraft"
                       class="input"
-                      :type="tokenRevealed.onebot_access_token ? 'text' : 'password'"
-                      autocomplete="off"
+                      :class="{ 'input-secret-masked': !tokenRevealed.onebot_access_token }"
+                      type="text"
+                      v-bind="SECRET_INPUT_ATTRS"
                       :placeholder="form.onebot_access_token_configured ? (form.onebot_access_token_preview ? `已保存 ${form.onebot_access_token_preview}，留空沿用，填写则覆盖` : '已配置 — 留空沿用，填写则覆盖') : ((!form.onebot_transport || form.onebot_transport === 'reverse_ws') ? '反向 WebSocket 必填（启用时），至少 8 位' : '可选，至少 8 位')"
                     />
                     <button
@@ -2570,6 +2571,7 @@ import AccountNameHint from "../components/AccountNameHint.vue";
 import OwnerBindPanel from "../components/OwnerBindPanel.vue";
 import GroupStylePanel from "../components/GroupStylePanel.vue";
 import { builtinSpeechAPIs, mediaParamFields, resolveSpeechAPI, isSpeechBehaviorParam, updateSpeechParam, type MediaParamField } from "../lib/speech-params";
+import { SECRET_INPUT_ATTRS, telegramBotTokenError } from "../lib/secret-input";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import AppNumberInput from "../components/AppNumberInput.vue";
 import AppSwitch from "../components/AppSwitch.vue";
@@ -5500,6 +5502,14 @@ async function save(): Promise<void> {
   ) {
     toastError("反向 WebSocket 模式必须配置 Access Token，需与 OneBot v11 客户端保持一致");
     return;
+  }
+  if (current.platform === "telegram") {
+    const tokenError = telegramBotTokenError(telegramTokenDraft.value);
+    if (tokenError) {
+      editorTab.value = "access";
+      toastError(tokenError);
+      return;
+    }
   }
   const recallDeleteDelay = Number(current.recall_reply_auto_delete_delay_seconds);
   if (

@@ -90,12 +90,12 @@
             <input
               id="wizard-apikey"
               v-model="llmForm.api_key"
-              class="input"
+              class="input input-secret-masked"
               :class="{ invalid: invalidField === 'api_key' }"
               :aria-invalid="invalidField === 'api_key'"
-              type="password"
+              type="text"
               :placeholder="llmConfigured ? '留空表示沿用已保存的 Key' : '粘贴你的 API Key'"
-              autocomplete="off"
+              v-bind="SECRET_INPUT_ATTRS"
               @input="clearInvalid('api_key')"
             />
             <span class="hint">Key 只保存在本机 SQLite，不会上传到其他服务。</span>
@@ -215,14 +215,14 @@
               </div>
               <div class="field wide">
                 <label for="wizard-onebot-secret">HTTP 事件签名密钥</label>
-                <input id="wizard-onebot-secret" v-model="botForm.onebot_http_secret" class="input" type="password" autocomplete="off" placeholder="与接入端的上报 secret 一致；留空沿用已保存值" />
+                <input id="wizard-onebot-secret" v-model="botForm.onebot_http_secret" class="input input-secret-masked" type="text" v-bind="SECRET_INPUT_ATTRS" placeholder="与接入端的上报 secret 一致；留空沿用已保存值" />
               </div>
             </template>
             <p v-if="oneBotMediaOriginWarning" class="hint warn-text">{{ oneBotMediaOriginWarning }}</p>
             <div class="field wide">
               <label for="wizard-token">OneBot Access Token（{{ tokenRequired ? "反向 WebSocket 必填" : "可选" }}，至少 8 位）</label>
               <div class="input-group">
-                <input id="wizard-token" v-model="botForm.onebot_access_token" class="input" type="text" autocomplete="off"
+                <input id="wizard-token" v-model="botForm.onebot_access_token" class="input" type="text" v-bind="SECRET_INPUT_ATTRS"
                   :placeholder="tokenConfigured ? (savedBot?.onebot_access_token_preview ? `已保存 ${savedBot.onebot_access_token_preview}，留空沿用` : '留空表示沿用已保存 token') : '与 OneBot v11 客户端填写的 token 保持一致'" />
                 <button class="btn icon-only" type="button" aria-label="随机生成 Token" title="随机生成" @click="generateToken">
                   <Dices :size="14" aria-hidden="true" />
@@ -235,7 +235,7 @@
           <template v-else-if="botForm.platform === 'telegram'">
             <div class="field wide">
               <label for="wizard-tg-token">Bot Token</label>
-              <input id="wizard-tg-token" v-model="botForm.telegram_bot_token" class="input" type="password" autocomplete="off"
+              <input id="wizard-tg-token" v-model="botForm.telegram_bot_token" class="input input-secret-masked" type="text" v-bind="SECRET_INPUT_ATTRS"
                 :placeholder="secretConfigured('telegram_bot_token_configured') ? '留空表示沿用已保存的 Token' : '从 @BotFather 获取'" />
               <span class="hint">长轮询出站连接，不需要公网地址，也不用配置 webhook。</span>
             </div>
@@ -259,7 +259,7 @@
             </div>
             <div class="field wide">
               <label for="wizard-qq-secret">AppSecret</label>
-              <input id="wizard-qq-secret" v-model="botForm.qq_app_secret" class="input" type="password" autocomplete="off"
+              <input id="wizard-qq-secret" v-model="botForm.qq_app_secret" class="input input-secret-masked" type="text" v-bind="SECRET_INPUT_ATTRS"
                 :placeholder="secretConfigured('qq_app_secret_configured') ? '留空表示沿用已保存的 AppSecret' : '开发设置里的机器人密钥'" />
               <span class="hint">出站 WebSocket 网关接入，不需要公网地址；平台只会推送 @ 机器人的群消息。</span>
             </div>
@@ -294,12 +294,12 @@
             </div>
             <div class="field wide">
               <label for="wizard-imessage-password">服务器密码</label>
-              <input id="wizard-imessage-password" v-model="botForm.imessage_password" class="input" type="password" autocomplete="off"
+              <input id="wizard-imessage-password" v-model="botForm.imessage_password" class="input input-secret-masked" type="text" v-bind="SECRET_INPUT_ATTRS"
                 :placeholder="secretConfigured('imessage_password_configured') ? '留空表示沿用已保存的密码' : 'BlueBubbles Server 设置里的密码'" />
             </div>
             <div class="field wide">
               <label for="wizard-imessage-webhook">Webhook 密钥</label>
-              <input id="wizard-imessage-webhook" v-model="botForm.imessage_webhook_token" class="input" type="password" autocomplete="off"
+              <input id="wizard-imessage-webhook" v-model="botForm.imessage_webhook_token" class="input input-secret-masked" type="text" v-bind="SECRET_INPUT_ATTRS"
                 :placeholder="secretConfigured('imessage_webhook_token_configured') ? '留空表示沿用已保存的密钥' : '留空保存时自动生成'" />
               <span class="hint">回调只认这个密钥，不接受服务器密码。保存后到「机器人」页复制带密钥的完整回调地址，填进 BlueBubbles 的 webhook，事件至少勾选 New Messages。</span>
             </div>
@@ -414,6 +414,7 @@ import {
 import { stream } from "../lib/stream";
 import { navigate } from "../router";
 import { toastError, toastSuccess } from "../lib/toast";
+import { SECRET_INPUT_ATTRS, telegramBotTokenError } from "../lib/secret-input";
 import AccountNameHint from "../components/AccountNameHint.vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import WeixinLoginPanel from "../components/WeixinLoginPanel.vue";
@@ -820,10 +821,12 @@ function credentialError(): string {
     return "";
   }
   switch (form.platform) {
-    case "telegram":
-      return filled(form.telegram_bot_token, "telegram_bot_token_configured")
-        ? ""
-        : "请填写 Telegram Bot Token，找 @BotFather 申请";
+    case "telegram": {
+      if (!filled(form.telegram_bot_token, "telegram_bot_token_configured")) {
+        return "请填写 Telegram Bot Token，找 @BotFather 申请";
+      }
+      return telegramBotTokenError(form.telegram_bot_token);
+    }
     case "qq-official":
       if (form.qq_app_id.trim() === "") return "请填写 QQ 开放平台的 AppID";
       return filled(form.qq_app_secret, "qq_app_secret_configured") ? "" : "请填写 QQ 开放平台的 AppSecret";
