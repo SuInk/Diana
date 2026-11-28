@@ -13,7 +13,7 @@ export type Provider = "openai_responses" | "openai_chat" | "openai_compatible" 
 export interface LLMRoleBinding {
   bot_id?: string;
   bot_name?: string;
-  role: "chat" | "vision" | "media_parse" | "intent" | "image" | "reply_tone" | "background" | "tts" | "stt" | "video";
+  role: "chat" | "vision" | "media_parse" | "intent" | "image" | "reply_tone" | "background" | "expert" | "tts" | "stt" | "video";
   role_label: string;
   model: string;
 }

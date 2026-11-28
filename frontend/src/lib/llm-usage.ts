@@ -11,6 +11,7 @@ const purposeLabels: Record<string, string> = {
   reply_tone: "回复口吻整理",
   subagent: "后台子任务",
   subtask: "子任务",
+  expert: "专家推理",
   proactive_reply_router: "主动回复判断",
   reply_intent_router: "回复意图判断",
   reply_rule_router: "回复规则判断",
