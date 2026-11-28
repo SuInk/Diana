@@ -168,26 +168,30 @@ account_safe 是 0 到 1 的数字，表示这条回复从账号安全角度适�
 判为拒答时加上 "count_refusal":true 和 "refusal_confidence"（0 到 1）；不是拒答就不输出这两个字段。
 用户消息末尾的附加判断要求输出的字段，和 account_safe 写进同一个 JSON 对象；这里和附加判断都没要求的字段不要输出，也不要写「未发现问题」之类的说明——每多一个字，回复就晚发出一点。`
 
-// replyAuditAppendix 是这一轮需要的附加判断：空转、收尾、疲劳各一段，接在用户消息
-// 后面。系统提示词因此每轮逐字不变，前缀缓存照常命中；不需要的说明和字段不进请求。
-func replyAuditAppendix(cfg BotConfig, need replyAuditNeed) string {
-	var sections []string
+// replyAuditConditionalRulesHeader 把空转、收尾、疲劳四段静态判据收进系统提示词末尾，
+// 只作为参考表；具体这一轮需要答哪几项由用户消息末尾的 replyAuditAppendix 点名决定。
+const replyAuditConditionalRulesHeader = "附加判断规则参考（默认都不执行、对应字段一律不要输出；只有用户消息末尾「本轮附加判断」明确点名了某一项，且 JSON 里带有对应标记时，才按下方该项说明作答并把字段写进同一个 JSON 对象）："
+
+// replyAuditAppendix 只用一句极短提示点名这一轮需要执行的附加判断；完整规则已固定在
+// 系统提示词末尾供跨群共享前缀缓存复用，不再每轮作为未命中用户消息重复发送。
+func replyAuditAppendix(need replyAuditNeed) string {
+	var items []string
 	if need.Loop {
-		sections = append(sections, cfg.prompt(promptReplyAuditLoopSpec))
+		items = append(items, "空转（loop_check：按系统提示词说明输出 reply_loop_meaningless、reply_loop_confidence，判 true 时加 reply_loop_reason）")
 		if need.Density != nil {
-			sections = append(sections, cfg.prompt(promptReplyAuditPurposelessSpec))
+			items = append(items, "高频来回目的（exchange_density：额外输出 reply_loop_purposeless）")
 		}
 	}
 	if need.Closing || need.GroupStop {
-		sections = append(sections, cfg.prompt(promptReplyAuditClosingSpec))
+		items = append(items, "收尾（closing_check：按系统提示词说明输出 conversation_closing、stop_requested、closing_confidence，判 true 时加 closing_reason）")
 	}
 	if need.Fatigue {
-		sections = append(sections, cfg.prompt(promptReplyAuditExchangeSpec))
+		items = append(items, "疲劳打分（exchange_check：按系统提示词说明输出 exchange_novelty、exchange_purpose）")
 	}
-	if len(sections) == 0 {
+	if len(items) == 0 {
 		return ""
 	}
-	return "\n\n附加判断（下面要求的字段和 account_safe 一起写进同一个 JSON 对象）：\n\n" + strings.Join(sections, "\n\n")
+	return "\n\n本轮附加判断（仅输出下面点名项对应的字段，和 account_safe 写进同一个 JSON 对象；未列出的附加项不要输出）：" + strings.Join(items, "；")
 }
 
 var promptReplyAuditLoopSpec = registerPrompt(PromptSpec{
@@ -247,11 +251,20 @@ var promptReplyQualitySpec = registerPrompt(PromptSpec{
 func replyQualityPromptForConfig(cfg BotConfig) string {
 	// 管理员的账号安全规则和最后那句提醒一直接在输出格式之后：改造前就是这个
 	// 顺序，挪到格式前面会让默认配置下的整段提示词换了字节。
+	// 四段附加判断规则固定接在系统提示词末尾，一是把静态前缀从 ~896 token 抬到
+	// >1500 token、跨过上游 1024 token 的最小缓存门槛，二是避免在需要附加判断的轮次
+	// 重复以未命中方式发送大段静态规则。
 	prompt := cfg.prompt(promptReplyQualitySpec)
 	if policy := strings.TrimSpace(cfg.ReplyAccountSafetyAuditPrompt); policy != "" {
 		prompt += "\n\n" + cfg.promptf(promptReplySafetyRulesSpec, map[string]string{"rules": policy})
 	}
 	prompt += "\n" + cfg.prompt(promptReplyQualityClosingSpec)
+	prompt += "\n\n" + replyAuditConditionalRulesHeader + "\n\n" + strings.Join([]string{
+		cfg.prompt(promptReplyAuditLoopSpec),
+		cfg.prompt(promptReplyAuditPurposelessSpec),
+		cfg.prompt(promptReplyAuditClosingSpec),
+		cfg.prompt(promptReplyAuditExchangeSpec),
+	}, "\n\n")
 	return prompt
 }
 
@@ -398,7 +411,7 @@ func (r *Runtime) runReplyAudit(ctx context.Context, event MessageEvent, input, 
 	// 总预算分给前两个候选，二者挂在同一个卡住的网关上时，第三个候选一次都轮不到，
 	// 主动回复就此作废。
 	auditCtx := ctx
-	auditText := "请审核以下回复：\n" + string(payload) + replyAuditAppendix(cfg, need)
+	auditText := "请审核以下回复：\n" + string(payload) + replyAuditAppendix(need)
 	auditMessage := llm.Message{Role: llm.RoleUser, Content: auditText}
 	if imageContext == "" && replyAuditHasImage(event) {
 		// The durable description can still be unavailable after its bounded

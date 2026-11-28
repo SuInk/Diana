@@ -326,4 +326,14 @@ func TestRelationshipEvaluationSendsKnownPortrait(t *testing.T) {
 	if !requestMessagesContain(provider.request.Messages, `"known_portrait"`) || !requestMessagesContain(provider.request.Messages, "住在杭州") {
 		t.Fatalf("known portrait missing from payload: %#v", provider.request.Messages)
 	}
+	// portrait_fields 应固定在系统提示词里，不再占动态 user JSON，确保静态前缀超过 1024 token 缓存门槛。
+	if !strings.Contains(provider.request.Messages[0].Content, `"field":"residence"`) {
+		t.Fatalf("portrait_fields 应在系统提示词中: %s", provider.request.Messages[0].Content)
+	}
+	if strings.Contains(provider.request.Messages[1].Content, `"portrait_fields"`) {
+		t.Fatalf("portrait_fields 不应再放进动态用户 JSON: %s", provider.request.Messages[1].Content)
+	}
+	if tokens := llm.EstimateTextTokens(provider.request.Messages[0].Content); tokens < 1024 {
+		t.Fatalf("关系评估系统前缀估算仅 %d token，低于 1024 缓存门槛", tokens)
+	}
 }

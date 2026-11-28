@@ -4,9 +4,11 @@
 package assistant
 
 import (
+	"context"
 	"strings"
 	"testing"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -258,4 +260,111 @@ func TestUsesGeminiImplicitCache(t *testing.T) {
 			t.Fatalf("usesGeminiImplicitCache(%#v) = %v，期望 %v", tc.response, got, tc.want)
 		}
 	}
+}
+
+// 旁路静态前缀调用（审核、关系评估、记忆抽取、联网细节复核等）应跨群共享路由键，
+// 且不写会话分叉日志；系统提示词或工具集变化时自动切槽。
+func TestPromptCacheSharedPrefixPurposesShareKeyAndSkipDivergence(t *testing.T) {
+	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	logs := &captureAppLogs{}
+	runtime.SetAppLogWriter(logs)
+
+	var keys []string
+	base := &capturingKeyProvider{onGenerate: func(req llm.GenerateRequest) {
+		keys = append(keys, req.PromptCacheKey)
+	}}
+	groupA := MessageEvent{Kind: EventKindGroup, ProfileID: "bot-1", GroupID: "g-1", MessageID: "m-1"}
+	groupB := MessageEvent{Kind: EventKindGroup, ProfileID: "bot-1", GroupID: "g-2", MessageID: "m-2"}
+
+	for _, tc := range []struct {
+		event  MessageEvent
+		ctx    context.Context
+		system string
+		user   string
+	}{
+		{groupA, withLLMUsagePurpose(context.Background(), PurposeReplySendAudit), "固定审核规则", "消息 A"},
+		{groupB, withLLMUsagePurpose(context.Background(), PurposeReplySendAudit), "固定审核规则", "消息 B"},
+		{groupB, withLLMUsagePurpose(context.Background(), PurposeReplySendAudit), "自定义审核规则", "消息 C"},
+		// 外层是 reply，但内层用 llm.WithCallPurpose 标成 research_detail_review 时必须走共享槽且不记分叉。
+		{groupA, llm.WithCallPurpose(withLLMUsagePurpose(context.Background(), PurposeReply), agent.ResearchDetailReviewPurpose), "复核规则", "草稿 A"},
+		{groupB, llm.WithCallPurpose(withLLMUsagePurpose(context.Background(), PurposeReply), agent.ResearchDetailReviewPurpose), "复核规则", "草稿 B"},
+	} {
+		p := &promptCacheProbeLLMProvider{runtime: runtime, event: tc.event, provider: base}
+		if _, err := p.Generate(tc.ctx, promptCacheRequest(tc.system, nil, tc.user)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if keys[0] == "" || keys[0] != keys[1] {
+		t.Fatalf("不同群相同审核前缀应共享 PromptCacheKey: %q vs %q", keys[0], keys[1])
+	}
+	if keys[1] == keys[2] {
+		t.Fatalf("系统提示词覆写后应落到不同共享槽: %q", keys[2])
+	}
+	if keys[3] == "" || keys[3] != keys[4] {
+		t.Fatalf("联网细节复核应跨群共享 PromptCacheKey: %q vs %q", keys[3], keys[4])
+	}
+	if keys[3] == promptCacheRoutingKey(groupA, PurposeReply) {
+		t.Fatalf("联网细节复核不该与主回复共用路由键: %q", keys[3])
+	}
+	for _, entry := range logs.entries {
+		if entry.Action == "prompt_cache_divergence" {
+			t.Fatalf("共享前缀旁路调用不应记会话分叉日志: %#v", entry)
+		}
+	}
+}
+
+// 同一条消息并发跑多个 subtask worker 时，带各自 scope 后路由键与探针基线隔离，
+// 交替推进多轮不会刷虚假的 prompt_cache_divergence 日志。
+func TestPromptCacheScopeIsolatesParallelSubtasks(t *testing.T) {
+	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	logs := &captureAppLogs{}
+	runtime.SetAppLogWriter(logs)
+
+	var keys []string
+	base := &capturingKeyProvider{onGenerate: func(req llm.GenerateRequest) {
+		keys = append(keys, req.PromptCacheKey)
+	}}
+	event := MessageEvent{Kind: EventKindPrivate, ProfileID: "bot-1", UserID: "u-1", MessageID: "747"}
+	p := &promptCacheProbeLLMProvider{runtime: runtime, event: event, provider: base}
+
+	ctxA := withPromptCacheScope(withLLMUsagePurpose(context.Background(), PurposeSubtask), "subtask-search:a")
+	ctxB := withPromptCacheScope(withLLMUsagePurpose(context.Background(), PurposeSubtask), "subtask-search:b")
+
+	// 两个 worker 交替跑第 1、第 2 轮，各自内部都是严格追加。
+	if _, err := p.Generate(ctxA, promptCacheRequest("worker", nil, "任务 A")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Generate(ctxB, promptCacheRequest("worker", nil, "任务 B")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Generate(ctxA, promptCacheRequest("worker", nil, "任务 A", "结果 A", "继续 A")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.Generate(ctxB, promptCacheRequest("worker", nil, "任务 B", "结果 B", "继续 B")); err != nil {
+		t.Fatal(err)
+	}
+
+	if keys[0] == keys[1] {
+		t.Fatalf("并行子任务不应共用同一 PromptCacheKey: %q", keys[0])
+	}
+	if keys[0] != keys[2] || keys[1] != keys[3] {
+		t.Fatalf("同一子任务前后轮次应保持相同 PromptCacheKey: %#v", keys)
+	}
+	for _, entry := range logs.entries {
+		if entry.Action == "prompt_cache_divergence" {
+			t.Fatalf("隔离作用域后的并行子任务不应报分叉: %#v", entry)
+		}
+	}
+}
+
+type capturingKeyProvider struct {
+	onGenerate func(req llm.GenerateRequest)
+}
+
+func (p *capturingKeyProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	if p.onGenerate != nil {
+		p.onGenerate(req)
+	}
+	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: "ok"}, nil
 }

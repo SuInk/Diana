@@ -100,11 +100,13 @@ test("总览的缓存命中率剔除发送前审核和回复触发判断，剔�
   const split = splitCacheUsage([
     entry("reply", "a", "m", 100, 1),
     entry("reply_send_audit", "a", "m", 40, 1),
+    entry("research_detail_review", "a", "m", 20, 1),
     entry("proactive_reply_router", "a", "m", 20, 1),
     entry(" reply_fatigue_gate ", "a", "m", 10, 1),
     entry("memory_extract", "a", "m", 30, 1)
   ]);
-  assert.deepEqual(split, { cached_input_tokens: 65, input_tokens: 130, excluded_cached_input_tokens: 35, excluded_input_tokens: 70 });
+  assert.deepEqual(split, { cached_input_tokens: 65, input_tokens: 130, excluded_cached_input_tokens: 45, excluded_input_tokens: 90 });
+  assert.equal(usagePurposeLabel("research_detail_review"), "联网细节复核");
 });
 
 test("记录页按主回复、回复判断、发送前审核、其他四类汇总命中率", () => {

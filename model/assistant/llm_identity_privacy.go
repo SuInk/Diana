@@ -93,9 +93,14 @@ var (
 	// 的这些行原样带着走，短号（Telegram 六位递增 ID）不进全局名单，要是只靠本轮登记，
 	// 同一行这次是别名、下次是真号，前缀从那里断开，真号也发给了上游。
 	identityPrivacyMessageIDLabelPattern = regexp.MustCompile(`message_id=(-?[0-9]{4,19})(?:[^0-9]|$)`)
-	// 提及标记里的 id 也要脱敏。它通常在候选 JSON 里已经登记过，但提示词里
-	// 只出现在标记中的那一个（当前发言者）不该漏网。
-	identityPrivacyMentionMarkerPattern = regexp.MustCompile(`<diana-at id="([1-9][0-9]{4,13})"/>`)
+	// 提及标记里的 id 也要脱敏（兼容纯数字 QQ 号、E.164 手机号和 QQ 官方 32 位 hex openid；
+	// 不放开任意英文词，避免把系统提示词示例里的 <diana-at id="user_id"/> 当成真实账号替换掉 JSON 键名）。
+	identityPrivacyMentionMarkerPattern = regexp.MustCompile(`<diana-at id="([1-9][0-9]{4,13}|\+[0-9]{6,15}|[0-9A-Fa-f]{32})"/>`)
+	// 历史行和提及渲染里的 QQ 官方 32 位十六进制 openid（例如「[历史 ...] 鲁汀（7F1E...）:」
+	// 或「@MilkSU（4E13...）」）。进程重启后从磁盘读回续接前缀时全局名单还是空的，靠这条
+	// 结构化识别保证重启后第一轮也能稳定替换为同一别名，不在原 ID 和别名间翻来覆去。
+	identityPrivacyHistoryOpenIDPattern = regexp.MustCompile(`(?m)^\[(?:历史|跨群历史) [^\]]+\] [^\n]+?（([0-9A-F]{32})）:`)
+	identityPrivacyMentionOpenIDPattern = regexp.MustCompile(`@[^\n（]+?（([0-9A-F]{32})）`)
 )
 
 type identityPrivacyContextKey struct{}
@@ -598,6 +603,14 @@ func isE164PhoneIdentifier(value string) bool {
 }
 
 func (s *identityPrivacyScope) protectRequest(req llm.GenerateRequest) llm.GenerateRequest {
+	// 先扫一遍整份请求里的结构化 ID，避免靠后消息才新出现的账号导致前面消息本轮没换、
+	// 下一轮才翻成别名，撕裂供应商前缀缓存。
+	for _, message := range req.Messages {
+		s.discoverStructuredIDs(message.Content)
+		for _, part := range message.Parts {
+			s.discoverStructuredIDs(part.Text)
+		}
+	}
 	protected := req
 	protected.Messages = make([]llm.Message, len(req.Messages))
 	for index, message := range req.Messages {
@@ -717,6 +730,12 @@ func (s *identityPrivacyScope) discoverStructuredIDs(text string) {
 		s.registerMessageID(match[1])
 	}
 	for _, match := range identityPrivacyMentionMarkerPattern.FindAllStringSubmatch(text, -1) {
+		s.register(match[1], "user")
+	}
+	for _, match := range identityPrivacyHistoryOpenIDPattern.FindAllStringSubmatch(text, -1) {
+		s.register(match[1], "user")
+	}
+	for _, match := range identityPrivacyMentionOpenIDPattern.FindAllStringSubmatch(text, -1) {
 		s.register(match[1], "user")
 	}
 }

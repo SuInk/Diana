@@ -625,6 +625,7 @@ func (r *Runtime) runSubtask(ctx context.Context, cfg BotConfig, group, question
 func (r *Runtime) runSearchSubtask(ctx context.Context, event MessageEvent, task subtaskRequest, observer agent.RunObserver) (*agent.Response, error) {
 	ctx = withLLMUsageContext(ctx, event)
 	ctx = withLLMUsagePurpose(ctx, "subtask")
+	ctx = withPromptCacheScope(ctx, "subtask-search:"+uuid.NewString())
 	// 调研中间文字仅留在 Worker，不进入主回复的流式草稿。
 	ctx = context.WithValue(ctx, textDeltaObserverKey{}, struct{}{})
 	tools, err := r.subtaskSearchTools(event)

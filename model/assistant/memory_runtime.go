@@ -590,7 +590,7 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		if len(grouped[index]) == 0 {
 			continue
 		}
-		_, err = store.ApplyMemoryCandidates(ctx, MemoryWriteRequest{
+		written, err := store.ApplyMemoryCandidates(ctx, MemoryWriteRequest{
 			SubjectUserID:   strings.TrimSpace(source.event.UserID),
 			SubjectName:     strings.TrimSpace(source.event.SenderNameOrID()),
 			Session:         source.payload.Session,
@@ -602,6 +602,21 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		})
 		if err != nil {
 			return fmt.Errorf("apply memory candidates: %w", err)
+		}
+		var forgottenNeedles []string
+		for _, item := range written {
+			if item.Status != MemoryStatusForgotten {
+				continue
+			}
+			if content := strings.TrimSpace(item.Content); content != "" {
+				forgottenNeedles = append(forgottenNeedles, content)
+			}
+			if item.ID != "" {
+				forgottenNeedles = append(forgottenNeedles, "[memory_id="+item.ID+"]")
+			}
+		}
+		if len(forgottenNeedles) > 0 {
+			r.appendContexts.invalidateForForgottenMemories(appendContextKey(source.event), forgottenNeedles...)
 		}
 	}
 	return nil

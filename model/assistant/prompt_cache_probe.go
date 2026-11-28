@@ -311,6 +311,26 @@ func (s *promptCacheProbeStore) swap(key string, observation promptCachePayloadO
 	return previous, ok
 }
 
+type promptCacheScopeKey struct{}
+
+// withPromptCacheScope 给同一条消息下并发运行的独立多轮轨迹（如并行 subtask worker）
+// 分配各自的缓存路由与探针作用域，避免彼此互相覆盖探针基线或争抢同一上游亲和桶。
+func withPromptCacheScope(ctx context.Context, scope string) context.Context {
+	scope = strings.TrimSpace(scope)
+	if ctx == nil || scope == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, promptCacheScopeKey{}, scope)
+}
+
+func promptCacheScopeFromContext(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	scope, _ := ctx.Value(promptCacheScopeKey{}).(string)
+	return scope
+}
+
 // promptCacheProbeKey 决定「这一次该和哪一次比」。
 //
 // 用途必须进键：意图路由、记忆抽取、主回复用的是完全不同的提示词，混在一起比对
@@ -321,11 +341,19 @@ func (s *promptCacheProbeStore) swap(key string, observation promptCachePayloadO
 // 拿主人那轮去比成员那轮，必然报「system 从头就不同」——那不是故障，是两条线各自
 // 都在正常复用。不区分的话，一个爱说话的主人能让这份日志永远在报警。
 func promptCacheProbeKey(event MessageEvent, purpose string, toolsHash string) string {
+	return promptCacheProbeKeyWithScope(event, purpose, toolsHash, "")
+}
+
+func promptCacheProbeKeyWithScope(event MessageEvent, purpose string, toolsHash string, scope string) string {
 	purpose = strings.TrimSpace(purpose)
 	if purpose == "" {
 		purpose = "unknown"
 	}
-	return groupPromptSessionKey(event) + "|" + purpose + "|" + toolsHash
+	key := groupPromptSessionKey(event) + "|" + purpose + "|" + toolsHash
+	if scope = strings.TrimSpace(scope); scope != "" {
+		key += "|" + scope
+	}
+	return key
 }
 
 // withPromptCacheProbeRun 把探针接进 provider 装饰链。
@@ -348,11 +376,18 @@ type promptCacheProbeLLMProvider struct {
 
 func (p *promptCacheProbeLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	purpose := llmCallPurpose(ctx)
+	if isSharedPrefixPromptCachePurpose(purpose) {
+		if req.PromptCacheKey == "" {
+			req.PromptCacheKey = sharedPrefixPromptCacheRoutingKey(p.event, purpose, req)
+		}
+		return p.provider.Generate(ctx, req)
+	}
+	scope := promptCacheScopeFromContext(ctx)
 	if req.PromptCacheKey == "" {
-		req.PromptCacheKey = promptCacheRoutingKey(p.event, purpose)
+		req.PromptCacheKey = promptCacheRoutingKeyWithScope(p.event, purpose, scope)
 	}
 	observation := observePromptCachePayload(req)
-	previous, ok := p.runtime.promptCacheProbe.swap(promptCacheProbeKey(p.event, purpose, observation.ToolsHash), observation)
+	previous, ok := p.runtime.promptCacheProbe.swap(promptCacheProbeKeyWithScope(p.event, purpose, observation.ToolsHash, scope), observation)
 	response, err := p.provider.Generate(ctx, req)
 	if ok {
 		divergence := comparePromptCachePayload(previous, observation)
@@ -366,10 +401,74 @@ func (p *promptCacheProbeLLMProvider) Generate(ctx context.Context, req llm.Gene
 	return response, err
 }
 
+// isSharedPrefixPromptCachePurpose 列出无会话历史前缀、只复用静态系统提示词与工具定义的
+// 旁路调用用途。按群/私聊分片路由键会把同一份静态前缀拆散到几十个冷桶里，且这些调用的
+// 非 system 消息每轮都不同，放进会话分叉探针只会刷噪声日志并挤占探针容量。
+func isSharedPrefixPromptCachePurpose(purpose string) bool {
+	switch strings.TrimSpace(purpose) {
+	case PurposeRelationshipEvaluate,
+		PurposeReplySendAudit,
+		PurposeProactiveReplyRouter,
+		PurposeProactiveReplyQuality,
+		PurposeReplyAccountSafety,
+		PurposeResearchDetailReview,
+		PurposeMemoryExtract,
+		PurposeMemorySummary,
+		PurposeDirectReplyTopic,
+		PurposeReplyRuleRouter,
+		PurposeReplyIntentRouter,
+		PurposeStickerPersonaFit,
+		"sticker_description",
+		"image_description_cache",
+		PurposeBotReplyLoop,
+		PurposeReplyFatigueGate,
+		PurposeForwardContentSafety,
+		PurposeOutboundImageSafety:
+		return true
+	default:
+		return false
+	}
+}
+
+// sharedPrefixPromptCacheRoutingKey 为无会话历史前缀的旁路调用生成跨群共享的匿名路由键。
+// 只哈希配置档、用途、开头连续 system 提示词和工具定义：不同群用相同静态提示词时共用同一个
+// 温暖前缀槽；某个群单独覆写提示词或工具开关时自动落到各自对应的槽位，绝不把用户/群标识
+// 发给供应商。
+func sharedPrefixPromptCacheRoutingKey(event MessageEvent, purpose string, req llm.GenerateRequest) string {
+	var systemBuilder strings.Builder
+	for _, message := range req.Messages {
+		if message.Role != llm.RoleSystem {
+			break
+		}
+		if systemBuilder.Len() > 0 {
+			systemBuilder.WriteString("\x1d")
+		}
+		systemBuilder.WriteString(promptCacheCanonicalMessage(message))
+	}
+	systemHash := promptCacheHash(systemBuilder.String())
+	toolsHash := promptCacheHash(promptCacheCanonicalTools(req.Tools))
+	sum := sha256.Sum256([]byte(
+		"shared\x00" +
+			strings.TrimSpace(event.ProfileID) + "\x00" +
+			strings.TrimSpace(purpose) + "\x00" +
+			systemHash + "\x00" +
+			toolsHash,
+	))
+	return "diana-" + hex.EncodeToString(sum[:24])
+}
+
 func promptCacheRoutingKey(event MessageEvent, purpose string) string {
+	return promptCacheRoutingKeyWithScope(event, purpose, "")
+}
+
+func promptCacheRoutingKeyWithScope(event MessageEvent, purpose string, scope string) string {
 	// Do not put account IDs or group names on the wire. Tool additions must not
 	// change routing; current tool authorization remains enforced by the registry.
-	sum := sha256.Sum256([]byte(groupPromptSessionKey(event) + "\x00" + strings.TrimSpace(purpose)))
+	raw := groupPromptSessionKey(event) + "\x00" + strings.TrimSpace(purpose)
+	if scope = strings.TrimSpace(scope); scope != "" {
+		raw += "\x00" + scope
+	}
+	sum := sha256.Sum256([]byte(raw))
 	return "diana-" + hex.EncodeToString(sum[:24])
 }
 
