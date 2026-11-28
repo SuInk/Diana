@@ -382,9 +382,15 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 	if bareWakeMention(event, currentText, botID, cfg.GroupTriggers) {
 		builder.WriteString("当前这条只是再次叫你一声,应把它理解为催你回应上一条:直接自然回答上一条的实质内容,不要另外输出“在的”“怎么了”“你喊我有什么事”等唤醒回应,也不要在回答前后重复打招呼。")
 	} else if len(earlier) == 1 {
-		builder.WriteString("这一轮把它们一起接住:先明确回应那一条,再回应当前这条,别让对方觉得前一条被跳过。如果那一条明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
+		builder.WriteString("这一轮把它们一起接住:先明确回应那一条,再回应当前这条,别让对方觉得前一条被跳过。")
+		if event.Kind != EventKindPrivate {
+			builder.WriteString("如果那一条明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
+		}
 	} else {
-		builder.WriteString("这一轮只发一份回复,把它们一起接住:前面几条和当前这条合起来理解,别让对方觉得有哪条被跳过。其中明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
+		builder.WriteString("这一轮只发一份回复,把它们一起接住:前面几条和当前这条合起来理解,别让对方觉得有哪条被跳过。")
+		if event.Kind != EventKindPrivate {
+			builder.WriteString("其中明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
+		}
 	}
 	return builder.String()
 }

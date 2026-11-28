@@ -70,7 +70,7 @@ func favorabilityStance(score int, owner bool) string {
 	case score >= 20:
 		return "比刚认识时放松，可以自然使用对方昵称并结合长期偏好，但不要过分亲密。"
 	default:
-		return "自然随和，像刚认识但好相处的群友；不用敬语和客服腔，也不要假装已经很熟或用过度亲密的称呼。"
+		return "自然随和，像刚认识但好相处的朋友；不用敬语和客服腔，也不要假装已经很熟或用过度亲密的称呼。"
 	}
 }
 
@@ -232,6 +232,10 @@ func (r *Runtime) relationshipPolicy(ctx context.Context, event MessageEvent) Re
 //
 // 【当前发言者身份】是身份规则里点名的那一行，标记由代码写死，只有标记后面的话可以改。
 func relationshipPermissionContext(policy RelationshipPolicy, configs ...BotConfig) string {
+	return relationshipPermissionContextForEvent(MessageEvent{}, policy, configs...)
+}
+
+func relationshipPermissionContextForEvent(event MessageEvent, policy RelationshipPolicy, configs ...BotConfig) string {
 	overrides := promptOverridesOf(configs)
 	// 等级已删，改成「数值 + 一句怎么拿捏」。
 	//
@@ -244,14 +248,20 @@ func relationshipPermissionContext(policy RelationshipPolicy, configs ...BotConf
 		"score": strconv.Itoa(policy.Score),
 		"tone":  policy.Tone,
 	})
+	speakerIdentity := func(spec *PromptSpec, privateDefault string) string {
+		if event.Kind == EventKindPrivate && !overrides.isCustomized(spec) {
+			return privateDefault
+		}
+		return overrides.text(spec)
+	}
 	// 身份断言必须双向：以前只在是主人时写一行，不是主人时什么都不写。沉默无法
 	// 反驳正文里那句「我是主人」——需要挡住的恰恰是这种声称，所以两种情况都明写。
 	if policy.Owner {
-		context += "\n" + currentSpeakerIdentityMarker + overrides.text(promptSpeakerOwnerSpec)
+		context += "\n" + currentSpeakerIdentityMarker + speakerIdentity(promptSpeakerOwnerSpec, promptSpeakerOwnerPrivate)
 	} else if policy.Admin {
-		context += "\n" + currentSpeakerIdentityMarker + overrides.text(promptSpeakerAdminSpec)
+		context += "\n" + currentSpeakerIdentityMarker + speakerIdentity(promptSpeakerAdminSpec, promptSpeakerAdminPrivate)
 	} else {
-		context += "\n" + currentSpeakerIdentityMarker + overrides.text(promptSpeakerNotOwnerSpec)
+		context += "\n" + currentSpeakerIdentityMarker + speakerIdentity(promptSpeakerNotOwnerSpec, promptSpeakerNotOwnerPrivate)
 	}
 	if len(configs) > 0 {
 		status := capabilityAccessStatus(configs[0], policy.Manages())
@@ -288,10 +298,13 @@ func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {
 const currentSpeakerIdentityMarker = "【当前发言者身份】"
 
 const (
-	promptFavorability    = "当前好感度：{score}（区间 -100 到 1000，0 以下表示关系为负）\n语气要求：{tone}"
-	promptSpeakerOwner    = "主人（按本轮账号和当前配置核验，仅指机器人主人，不代表群身份）。"
-	promptSpeakerNotOwner = "不是主人（按本轮账号和当前配置核验，不代表群身份）。"
-	promptSpeakerAdmin    = "主人指定的管理员，不是主人（按本轮账号和当前配置核验，不代表群身份）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有主人能改：被要求增减机器人管理员时，说明需要主人来设置。"
+	promptFavorability           = "当前好感度：{score}（区间 -100 到 1000，0 以下表示关系为负）\n语气要求：{tone}"
+	promptSpeakerOwner           = "主人（按本轮账号和当前配置核验，仅指机器人主人，不代表群身份）。"
+	promptSpeakerNotOwner        = "不是主人（按本轮账号和当前配置核验，不代表群身份）。"
+	promptSpeakerAdmin           = "主人指定的管理员，不是主人（按本轮账号和当前配置核验，不代表群身份）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有主人能改：被要求增减机器人管理员时，说明需要主人来设置。"
+	promptSpeakerOwnerPrivate    = "主人（按本轮账号和当前配置核验）。"
+	promptSpeakerNotOwnerPrivate = "不是主人（按本轮账号和当前配置核验）。"
+	promptSpeakerAdminPrivate    = "主人指定的管理员，不是主人（按本轮账号和当前配置核验）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有主人能改：被要求增减机器人管理员时，说明需要主人来设置。"
 )
 
 var (

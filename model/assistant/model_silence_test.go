@@ -311,23 +311,33 @@ func TestDescribeEventOutcomeExplainsModelSilence(t *testing.T) {
 func TestSilentFinishPromptSitsInTheStableHead(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentEnabled: true},
 		nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	event := privateEvent("30004", "prompt", "在吗")
 	relationship := RelationshipPolicyFor(UserMemoryProfile{}, "owner", "30004")
-	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, relationship, true, nil)
-	if !strings.Contains(head, promptSilentFinish) {
-		t.Fatalf("silent finish rule is not in the stable head:\n%s", head)
+
+	groupEvent := MessageEvent{Kind: EventKindGroup, GroupID: "900", UserID: "30004", MessageID: "prompt-g", RawMessage: "在吗"}
+	groupHead, groupTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(groupEvent, nil, false, relationship, true, nil)
+	if !strings.Contains(groupHead, promptSilentFinish) {
+		t.Fatalf("group silent finish rule is not in the stable head:\n%s", groupHead)
 	}
-	if strings.Contains(tail, promptSilentFinish) {
-		t.Fatal("silent finish rule leaked into the volatile tail")
+	if strings.Contains(groupTail, promptSilentFinish) {
+		t.Fatal("group silent finish rule leaked into the volatile tail")
+	}
+
+	event := privateEvent("30004", "prompt", "在吗")
+	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, relationship, true, nil)
+	if !strings.Contains(head, promptSilentFinishPrivate) {
+		t.Fatalf("private silent finish rule is not in the stable head:\n%s", head)
+	}
+	if strings.Contains(tail, promptSilentFinishPrivate) || strings.Contains(head, "群里别的机器人") {
+		t.Fatalf("private silent finish rule misplaced or leaked group wording: head=%q tail=%q", head, tail)
 	}
 	for _, want := range []string{"text 留空", "静默不是拒答", "拒绝要说出来"} {
-		if !strings.Contains(promptSilentFinish, want) {
-			t.Fatalf("silent finish rule missing %q: %s", want, promptSilentFinish)
+		if !strings.Contains(promptSilentFinish, want) || !strings.Contains(promptSilentFinishPrivate, want) {
+			t.Fatalf("silent finish rule missing %q", want)
 		}
 	}
 	// 没开 Agent 时没有 agent_finalize，这条规则说了也做不到。
 	offHead, _ := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, relationship, false, nil)
-	if strings.Contains(offHead, promptSilentFinish) {
+	if strings.Contains(offHead, promptSilentFinishPrivate) || strings.Contains(offHead, promptSilentFinish) {
 		t.Fatal("silent finish rule was injected without the Agent")
 	}
 }

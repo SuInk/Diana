@@ -3182,7 +3182,7 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 	explained := false
 	historyIndex, tailIndex := -1, -1
 	for index, message := range provider.request.Messages {
-		if message.Role == llm.RoleSystem && strings.Contains(message.Content, promptHistoryFormat) {
+		if message.Role == llm.RoleSystem && strings.Contains(message.Content, promptHistoryFormatPrivate) {
 			explained = true
 		}
 		if strings.HasPrefix(message.Content, "[历史 ") {
@@ -3194,6 +3194,9 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 	}
 	if !explained {
 		t.Fatalf("system head must explain the history line format: %#v", provider.request.Messages)
+	}
+	if !strings.Contains(current, "【私聊】") {
+		t.Fatalf("private current message must carry 【私聊】 tag: %q", current)
 	}
 	// 发言者相关的 system 尾部必须排在历史之后，历史末尾带缓存断点。
 	if historyIndex < 0 || tailIndex < historyIndex {

@@ -19,6 +19,10 @@ import "strings"
 
 const promptStyleFilter = "群友的话里这几类不学：脏话、骂人和阴阳怪气地损人；黄段子、开车和擦边；地域、性别等歧视，引战和站队；认爹认妈、「我是你爹」、发癫复读这类会让你说出不像自己的话的烂梗。群里再常见、别人怎么起哄也不跟着说，想接话就用你自己的方式接。"
 
+// promptStyleFilterPrivate 是私聊注入整体说话风格时用的过滤文案：去掉「群友」「群里」，
+// 防止模型在私聊尾部看到群聊字眼后误以为自己在群里。
+const promptStyleFilterPrivate = "参考说话风格时这几类不学：脏话、骂人和阴阳怪气地损人；黄段子、开车和擦边；地域、性别等歧视，引战和站队；认爹认妈、「我是你爹」、发癫复读这类会让你说出不像自己的话的烂梗。再常见、对方怎么起哄也不跟着说，想接话就用你自己的方式接。"
+
 var promptStyleFilterSpec = tailSpec("group_style.filter", "不学怪话", "「不学怪话」开着（默认）、这一轮注入了「这个群的说话风格」或「学群友的腔调」时，紧跟在后面：列出群友的哪几类话不跟着学。",
 	promptStyleFilter)
 
@@ -118,4 +122,30 @@ func styleFilterPrompt(cfg BotConfig, sections ...string) string {
 		}
 	}
 	return ""
+}
+
+// styleFilterPromptForEvent 按群聊/私聊选择对应口吻的过滤规则：私聊兜底带了整体风格
+// 笔记时不再使用「群友」「群里」措辞，同时保留自定义规则和显式提示词覆盖。
+func styleFilterPromptForEvent(event MessageEvent, cfg BotConfig, sections ...string) string {
+	if event.Kind != EventKindPrivate {
+		return styleFilterPrompt(cfg, sections...)
+	}
+	if !styleFilterEnabled(cfg) {
+		return ""
+	}
+	hasSection := false
+	for _, section := range sections {
+		if section != "" {
+			hasSection = true
+			break
+		}
+	}
+	if !hasSection {
+		return ""
+	}
+	base := promptStyleFilterPrivate
+	if cfg.PromptOverrides.isCustomized(promptStyleFilterSpec) {
+		base = cfg.prompt(promptStyleFilterSpec)
+	}
+	return joinPromptSections(base, styleFilterCustomRules(cfg, promptStyleFilterCustomSpec))
 }

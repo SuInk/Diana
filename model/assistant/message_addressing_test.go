@@ -158,3 +158,15 @@ func TestAddressingMarksQQOfficialGroupAtAsSelf(t *testing.T) {
 		t.Fatalf("onebot ToMe without at segment marked self: %+v", got)
 	}
 }
+
+func TestAddressingCarriesChatType(t *testing.T) {
+	if got := addressingForEvent(MessageEvent{Kind: EventKindPrivate, UserID: "u1"}, BotConfig{}); got.ChatType != "private" {
+		t.Fatalf("private chat_type = %q", got.ChatType)
+	}
+	if got := addressingForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"}, BotConfig{}); got.ChatType != "group" {
+		t.Fatalf("group chat_type = %q", got.ChatType)
+	}
+	if got := addressingForEvent(MessageEvent{UserID: "u1"}, BotConfig{}); got.ChatType != "" {
+		t.Fatalf("unknown kind chat_type = %q", got.ChatType)
+	}
+}
