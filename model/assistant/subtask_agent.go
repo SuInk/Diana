@@ -97,6 +97,7 @@ func (r *Runtime) runSubtaskAgent(ctx context.Context, event MessageEvent, finis
 		ctx = context.WithValue(ctx, subtaskAgentRunKey{}, true)
 		ctx = context.WithValue(ctx, subtaskAgentRawResultKey{}, !finish)
 		ctx = withLLMUsageContext(ctx, event)
+		ctx = withPromptCacheScope(ctx, "subtask-agent:"+uuid.NewString())
 		relationship := r.relationshipPolicy(ctx, event)
 		messages := []llm.Message{
 			{Role: llm.RoleSystem, Content: r.systemPromptWithRelationship(event, nil, false, relationship) + "\n" + system},

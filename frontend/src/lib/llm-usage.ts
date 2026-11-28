@@ -16,6 +16,7 @@ const purposeLabels: Record<string, string> = {
   reply_rule_router: "回复规则判断",
   proactive_reply_quality: "回复质量审核",
   reply_send_audit: "发送前审核",
+  research_detail_review: "联网细节复核",
   reply_fatigue_gate: "回复疲劳判断",
   reply_account_safety: "账号安全审核",
   outbound_image_safety: "图片发送前审核",
@@ -203,7 +204,7 @@ export function cacheUtilization(cachedInputTokens: number, inputTokens: number)
 // 规则，请求短、前缀几乎不复用，调用次数却和主回复一个量级，混在一起会把真正要
 // 看的主回复、记忆这些长请求的命中率拉低一截。各自的命中率仍在「按使用方式」明细里。
 const replyJudgePurposes = ["proactive_reply_router", "reply_intent_router", "reply_rule_router", "reply_fatigue_gate"];
-const sendAuditPurposes = ["reply_send_audit", "reply_account_safety", "proactive_reply_quality", "outbound_image_safety"];
+const sendAuditPurposes = ["reply_send_audit", "reply_account_safety", "proactive_reply_quality", "outbound_image_safety", "research_detail_review"];
 
 export const cacheExcludedPurposes: ReadonlySet<string> = new Set([...replyJudgePurposes, ...sendAuditPurposes]);
 

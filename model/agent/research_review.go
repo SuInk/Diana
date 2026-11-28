@@ -43,6 +43,10 @@ func researchedThisRun(steps []Step) bool {
 	return false
 }
 
+// ResearchDetailReviewPurpose 是联网细节复核调用的用途标签，与主回复 reply 区分开，
+// 避免无工具的短提示词复核混进主回复缓存口径或污染主回复会话前缀路由键。
+const ResearchDetailReviewPurpose = "research_detail_review"
+
 // reviewUnsupportedDetails 返回草稿里没有工具原文支持的细节，用顿号连接；没有或复核失败返回空串。
 func (r *Runner) reviewUnsupportedDetails(ctx context.Context, history []llm.Message, draft string, steps []Step) string {
 	draft = strings.TrimSpace(draft)
@@ -51,7 +55,8 @@ func (r *Runner) reviewUnsupportedDetails(ctx context.Context, history []llm.Mes
 		return ""
 	}
 	question := researchReviewQuestionContext(history)
-	resp, err := r.client.Generate(llm.WithHiddenOutput(ctx), llm.GenerateRequest{Messages: []llm.Message{
+	reviewCtx := llm.WithCallPurpose(llm.WithHiddenOutput(ctx), ResearchDetailReviewPurpose)
+	resp, err := r.client.Generate(reviewCtx, llm.GenerateRequest{Messages: []llm.Message{
 		{Role: llm.RoleSystem, Content: researchReviewPrompt},
 		{Role: llm.RoleUser, Content: "【问题】\n" + question + "\n\n【工具内容】\n" + evidence + "\n\n【草稿】\n" + draft},
 	}})

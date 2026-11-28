@@ -305,7 +305,7 @@ type replyRequestRecordProvider struct {
 func (p *replyRequestRecordProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	response, err := p.provider.Generate(ctx, req)
 	recorder, _ := ctx.Value(replyRequestRecorderKey{}).(*replyRequestRecorder)
-	if err == nil && response != nil && recorder != nil {
+	if err == nil && response != nil && recorder != nil && !llm.HiddenOutput(ctx) {
 		recorder.mu.Lock()
 		if !recorder.done {
 			recorder.request, recorder.usage, recorder.done = req, response.Usage, true

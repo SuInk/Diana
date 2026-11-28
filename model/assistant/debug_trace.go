@@ -325,7 +325,11 @@ func platformDebugProtocolMessage(message llm.Message) bool {
 const llmUnlabeledPurpose = "unlabeled"
 
 // llmCallPurpose 返回本次模型调用的用途标签，未标注时返回 unlabeled。
+// 底层单次调用通过 llm.WithCallPurpose 显式覆写的用途（如联网细节复核）优先于外层会话用途。
 func llmCallPurpose(ctx context.Context) string {
+	if purpose := llm.CallPurpose(ctx); purpose != "" {
+		return purpose
+	}
 	if purpose := llmUsagePurposeFromContext(ctx); purpose != "" {
 		return purpose
 	}

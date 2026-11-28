@@ -5185,10 +5185,12 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		var continuation *agent.Continuation
 		var appendDecision appendContextDecision
 		appendKey, appendHeadKey := "", ""
+		var appendGen uint64
 		var redoTools *replyRedoTools
 		if purpose := llmUsagePurposeFromContext(ctx); purpose == "" || purpose == PurposeReply {
 			redoTools = replyRedoToolsFromContext(ctx)
 			appendKey, appendHeadKey = appendContextKey(event), appendContextHeadKey(messages)
+			appendGen = r.appendContexts.generation(appendKey)
 			previous := r.appendContexts.get(appendKey)
 			continuation, appendDecision = appendContextContinuation(previous, messages)
 			appendDecision.previousKey = ""
@@ -5253,8 +5255,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 				if written != nil {
 					written.at, written.model = runStartedAt, resp.Model
 				}
-				r.appendContexts.put(appendKey, written)
-				appendContextUndoFromContext(ctx).note(appendKey, previous, written)
+				if r.appendContexts.putIfNotForgotten(appendKey, appendGen, written) {
+					appendContextUndoFromContext(ctx).note(appendKey, previous, written)
+				}
 			}
 			r.recordAppendContextDecision(ctx, event, appendDecision, continuation, resp, err)
 		}

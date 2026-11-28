@@ -883,3 +883,62 @@ func TestReplyTurnRebuildsWhenCacheMeasuredCold(t *testing.T) {
 		t.Fatal("the rebuilt request must replace the old record")
 	}
 }
+
+// 后台或工具遗忘一条记忆时，只有当该记忆实际出现在当前会话的续接前缀中才作废热缓存；
+// 忘掉一条根本没进入本轮前缀的旧记忆不应无故清空整份 80K 续接前缀，也不应拦下在途回复的写回。
+func TestAppendContextForgetOnlyInvalidatesWhenPresentInPrefix(t *testing.T) {
+	var store appendContextStore
+	const key = "bot\x00group:20001"
+
+	prefixWithMemory := appendTestTurn(
+		[]string{"[历史 10:00] 甲: 早"},
+		appendContextMemoryTitle+"】\n当前发言者：甲\n稳定事实、偏好与长期要求：\n- [偏好｜饮食｜记于 2026-11-28（星期六）] 甲：甲不吃香菜\n- [事实｜项目｜记于 2026-11-28（星期六）] 本会话：摘要过长截断... [memory_id=mem-compact-1]",
+		"【当前需要回复的消息】甲: 午饭吃啥",
+	)
+	hotLog := appendTestLog(t, prefixWithMemory, "去吃拉面吧")
+	store.put(key, hotLog)
+
+	// 模拟一轮在途回复开始前拿到代数。
+	inFlightGen := store.generation(key)
+
+	// 1. 忘掉一条根本不在前缀里的记忆：热缓存必须保留。
+	if invalidated := store.invalidateForForgottenMemories(key, "乙要求使用合并转发"); invalidated {
+		t.Fatal("不在当前前缀里的记忆被遗忘时，不该作废热缓存")
+	}
+	if got := store.get(key); got != hotLog {
+		t.Fatalf("无关记忆遗忘后热缓存被清空了: %#v", got)
+	}
+
+	// 在途回复完成的新前缀也不含那条无关记忆：应当照常写回，不该因代数变化被丢弃。
+	nextLog := appendTestLog(t, prefixWithMemory, "那就去拉面店")
+	if saved := store.putIfNotForgotten(key, inFlightGen, nextLog); !saved {
+		t.Fatal("在途回复的新前缀不含被遗忘记忆，应当允许写回")
+	}
+	if got := store.get(key); got != nextLog {
+		t.Fatalf("写回后的记录不对: %#v", got)
+	}
+
+	// 2. 忘掉一条确实在前缀里的记忆：必须立刻作废，且拦下仍含该记忆的在途旧前缀写回。
+	inFlightStaleGen := store.generation(key)
+	if invalidated := store.invalidateForForgottenMemories(key, "甲不吃香菜"); !invalidated {
+		t.Fatal("当前前缀包含被遗忘记忆时，应当立刻作废")
+	}
+	if got := store.get(key); got != nil {
+		t.Fatalf("包含已删记忆的前缀未被清空: %#v", got)
+	}
+	if saved := store.putIfNotForgotten(key, inFlightStaleGen, nextLog); saved {
+		t.Fatal("在途回复的新前缀仍含刚遗忘的记忆，不能写回覆盖作废")
+	}
+	if got := store.get(key); got != nil {
+		t.Fatalf("被拦截后缓存仍应保持为空: %#v", got)
+	}
+
+	// 3. 紧凑召回截断的记忆通过 [memory_id=...] 也能精准命中并作废。
+	store.put(key, hotLog)
+	if invalidated := store.invalidateForForgottenMemories(key, "[memory_id=mem-compact-1]"); !invalidated {
+		t.Fatal("通过 memory_id 标记应能命中紧凑召回记忆并作废")
+	}
+	if got := store.get(key); got != nil {
+		t.Fatalf("命中 memory_id 后前缀应清空: %#v", got)
+	}
+}

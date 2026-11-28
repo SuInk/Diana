@@ -498,21 +498,30 @@ func TestReplyAuditParsesMinimalAnswer(t *testing.T) {
 	}
 }
 
-// 附加判断只在本轮需要时接上：系统提示词逐字不变，不需要的说明和字段不进请求。
+// 附加判断规则固定在系统提示词末尾以跨过 1024 token 缓存门槛，用户消息末尾只按需带一句短点名。
 func TestReplyAuditAppendixFollowsNeed(t *testing.T) {
 	var cfg BotConfig
-	if got := replyAuditAppendix(cfg, replyAuditNeed{AccountSafety: true}); got != "" {
+	system := replyQualityPromptForConfig(cfg)
+	if tokens := llm.EstimateTextTokens(system); tokens < 1024 {
+		t.Fatalf("发送前审核静态系统前缀估算仅 %d token，低于 1024 缓存门槛", tokens)
+	}
+	for _, want := range []string{"空转（loop_check）", "exchange_density 表示", "收尾（closing_check）", "疲劳打分（exchange_check）"} {
+		if !strings.Contains(system, want) {
+			t.Fatalf("系统提示词缺少固定附加规则 %q", want)
+		}
+	}
+	if got := replyAuditAppendix(replyAuditNeed{AccountSafety: true}); got != "" {
 		t.Fatalf("只审账号安全时不该附加判断：%q", got)
 	}
-	got := replyAuditAppendix(cfg, replyAuditNeed{AccountSafety: true, Fatigue: true, GroupStop: true})
+	got := replyAuditAppendix(replyAuditNeed{AccountSafety: true, Fatigue: true, GroupStop: true})
 	if !strings.Contains(got, "exchange_novelty") || !strings.Contains(got, "stop_requested") || strings.Contains(got, "reply_loop_meaningless") {
-		t.Fatalf("疲劳和叫停应当附加、空转不该：%q", got)
+		t.Fatalf("疲劳和叫停应当点名、空转不该：%q", got)
 	}
-	loop := replyAuditAppendix(cfg, replyAuditNeed{Loop: true})
-	if !strings.Contains(loop, "reply_loop_meaningless") || strings.Contains(loop, "exchange_density 表示") {
-		t.Fatalf("空转说明应当附加，没有密度证据时不附加目的判断：%q", loop)
+	loop := replyAuditAppendix(replyAuditNeed{Loop: true})
+	if !strings.Contains(loop, "reply_loop_meaningless") || strings.Contains(loop, "reply_loop_purposeless") {
+		t.Fatalf("空转应当点名，没有密度证据时不点名目的判断：%q", loop)
 	}
-	if dense := replyAuditAppendix(cfg, replyAuditNeed{Loop: true, Density: &replyDensity{}}); !strings.Contains(dense, "exchange_density 表示") {
-		t.Fatalf("有密度证据时要附加目的判断：%q", dense)
+	if dense := replyAuditAppendix(replyAuditNeed{Loop: true, Density: &replyDensity{}}); !strings.Contains(dense, "reply_loop_purposeless") {
+		t.Fatalf("有密度证据时要点名目的判断：%q", dense)
 	}
 }

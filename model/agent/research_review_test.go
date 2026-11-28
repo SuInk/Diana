@@ -81,3 +81,29 @@ func TestParseUnsupportedDetails(t *testing.T) {
 		}
 	}
 }
+
+type purposeCapturingReviewClient struct {
+	hidden  bool
+	purpose string
+}
+
+func (c *purposeCapturingReviewClient) Generate(ctx context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	c.hidden = llm.HiddenOutput(ctx)
+	c.purpose = llm.CallPurpose(ctx)
+	return &llm.GenerateResponse{Text: `{"unsupported":[]}`}, nil
+}
+
+func TestResearchDetailReviewTagsCallPurpose(t *testing.T) {
+	client := &purposeCapturingReviewClient{}
+	runner, err := NewRunner(client, Config{MaxSteps: 2, ResearchDetailReview: true}, NewToolRegistry(&recordingSearchTool{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []Step{{Tool: WebSearchToolName, Output: `{"results":[{"title":"t","snippet":"王维上线"}]}`}}
+	if got := runner.reviewUnsupportedDetails(context.Background(), []llm.Message{{Role: llm.RoleUser, Content: "更新了啥"}}, "王维上线", steps); got != "" {
+		t.Fatalf("unexpected unsupported details: %q", got)
+	}
+	if !client.hidden || client.purpose != ResearchDetailReviewPurpose {
+		t.Fatalf("hidden=%v purpose=%q, want true %q", client.hidden, client.purpose, ResearchDetailReviewPurpose)
+	}
+}

@@ -263,18 +263,135 @@ func unsentTail(log *appendContextLog, content string) string {
 	return strings.Join(kept, "\n")
 }
 
+type appendContextForgotten struct {
+	gen     uint64
+	needles []string
+}
+
+const appendContextForgottenHistoryLimit = 32
+
 type appendContextStore struct {
 	mu   sync.Mutex
 	logs map[string]*appendContextLog
 	// loaded 记着哪些会话已经试过从磁盘读回，同一个会话只读一次。
 	loaded map[string]bool
+	// gen 和 forgotten 记录每个会话最近被显式遗忘的记忆文本与代数：只有当某个会话当前
+	// 前缀（或在途轮次产出的新前缀）里确实包含被遗忘的记忆时才作废重建，避免后台忘掉
+	// 一条根本没进本轮上下文的旧记忆时把整份 80K 热缓存无故清空。
+	gen       map[string]uint64
+	forgotten map[string][]appendContextForgotten
 	// disk 落盘续接记录，见 append_context_persist.go。零值按 APP_DB_PATH 定位。
 	disk appendContextDisk
+}
+
+func (s *appendContextStore) generation(key string) uint64 {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.gen[key]
+}
+
+// invalidateForForgottenMemories 在长期记忆被显式遗忘时按需作废续接前缀。
+// 只有当前续接前缀实际包含被遗忘记忆的正文（或 compact memory_id 标记）时才立刻清空；
+// 同时推进代数并记下被遗忘内容，防止在途回复结束时把仍含已删记忆的旧前缀写回。
+func (s *appendContextStore) invalidateForForgottenMemories(key string, needles ...string) bool {
+	key = strings.TrimSpace(key)
+	cleaned := normalizeForgottenMemoryNeedles(needles)
+	if key == "" || len(cleaned) == 0 {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.gen == nil {
+		s.gen = map[string]uint64{}
+	}
+	if s.forgotten == nil {
+		s.forgotten = map[string][]appendContextForgotten{}
+	}
+	s.gen[key]++
+	history := append(s.forgotten[key], appendContextForgotten{gen: s.gen[key], needles: cleaned})
+	if len(history) > appendContextForgottenHistoryLimit {
+		history = append([]appendContextForgotten(nil), history[len(history)-appendContextForgottenHistoryLimit:]...)
+	}
+	s.forgotten[key] = history
+
+	current := s.getLocked(key)
+	if current != nil && current.containsAnyMemory(cleaned) {
+		s.setLocked(key, nil)
+		return true
+	}
+	return false
+}
+
+// putIfNotForgotten 写回一轮回复产出的续接记录。若本轮运行期间发生过记忆遗忘，
+// 仅当新前缀确实包含这些被遗忘记忆时拒绝写回，否则照常保留热缓存。
+func (s *appendContextStore) putIfNotForgotten(key string, startGen uint64, log *appendContextLog) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if log != nil && s.gen[key] != startGen {
+		var recent []string
+		for _, event := range s.forgotten[key] {
+			if event.gen > startGen {
+				recent = append(recent, event.needles...)
+			}
+		}
+		if len(recent) > 0 && log.containsAnyMemory(recent) {
+			if current := s.logs[key]; current != nil && current.containsAnyMemory(recent) {
+				s.setLocked(key, nil)
+			}
+			return false
+		}
+	}
+	s.setLocked(key, log)
+	return true
+}
+
+func normalizeForgottenMemoryNeedles(raw []string) []string {
+	var needles []string
+	seen := map[string]bool{}
+	add := func(value string) {
+		value = strings.TrimSpace(value)
+		if value == "" || seen[value] {
+			return
+		}
+		seen[value] = true
+		needles = append(needles, value)
+	}
+	for _, item := range raw {
+		trimmed := strings.TrimSpace(item)
+		if trimmed == "" {
+			continue
+		}
+		add(trimmed)
+		// 记忆渲染在紧凑召回模式下会按 180 字截断正文，取前 48 字作前缀匹配兜底。
+		if runes := []rune(trimmed); len(runes) > 48 {
+			add(string(runes[:48]))
+		}
+	}
+	return needles
+}
+
+// containsAnyMemory 判断续接前缀里是否注入过任意一条目标记忆。
+func (log *appendContextLog) containsAnyMemory(needles []string) bool {
+	if log == nil || len(needles) == 0 || len(log.memory) == 0 {
+		return false
+	}
+	for line := range log.memory {
+		for _, needle := range needles {
+			if needle != "" && strings.Contains(line, needle) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s *appendContextStore) get(key string) *appendContextLog {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	return s.getLocked(key)
+}
+
+func (s *appendContextStore) getLocked(key string) *appendContextLog {
 	if log, ok := s.logs[key]; ok || s.loaded[key] {
 		return log
 	}

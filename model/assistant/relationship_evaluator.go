@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SuInk/diana/model/applog"
@@ -101,11 +102,29 @@ func knownPortraitForEvaluation(traits []UserPortraitTrait) []relationshipKnownP
 }
 
 type relationshipEvaluationPayload struct {
-	Message        proactiveReplyPayload       `json:"message"`
-	CurrentScore   int                         `json:"current_score"`
-	MessageCount   int                         `json:"message_count"`
-	PortraitFields []PortraitFieldSpec         `json:"portrait_fields"`
-	KnownPortrait  []relationshipKnownPortrait `json:"known_portrait,omitempty"`
+	Message       proactiveReplyPayload       `json:"message"`
+	CurrentScore  int                         `json:"current_score"`
+	MessageCount  int                         `json:"message_count"`
+	KnownPortrait []relationshipKnownPortrait `json:"known_portrait,omitempty"`
+}
+
+var (
+	relationshipEvaluationPortraitFieldsOnce   sync.Once
+	relationshipEvaluationPortraitFieldsCached string
+)
+
+// relationshipEvaluationPortraitFieldsPrompt 把完全静态的 portrait_fields 定义表提升到
+// 系统提示词末尾：以前它跟在动态上下文 JSON 后面，单靠规则提示词只有约 900 token，
+// 达不到部分上游 1024 token 的最小前缀缓存门槛；提升后静态前缀超过 1500 token，跨群共享命中。
+func relationshipEvaluationPortraitFieldsPrompt() string {
+	relationshipEvaluationPortraitFieldsOnce.Do(func() {
+		encoded, err := json.Marshal(PortraitFieldSpecs())
+		if err != nil {
+			return
+		}
+		relationshipEvaluationPortraitFieldsCached = "可用人员画像字段定义（portrait_fields）：\n" + string(encoded)
+	})
+	return relationshipEvaluationPortraitFieldsCached
 }
 
 // relationshipEvaluationSystemPrompt 是后台关系与画像评估器的系统提示词。
@@ -173,21 +192,24 @@ func (r *Runtime) evaluateRelationshipUpdateDetailed(ctx context.Context, event 
 	profile, _ := r.loadUserMemoryProfile(ctx, event)
 	cfg := r.effectiveConfigForEvent(event)
 	payload := relationshipEvaluationPayload{
-		Message:        r.proactiveReplyPayload(event, r.cleanInput(event, text)),
-		CurrentScore:   profile.Favorability,
-		MessageCount:   profile.MessageCount,
-		PortraitFields: PortraitFieldSpecs(),
-		KnownPortrait:  knownPortraitForEvaluation(profile.Portrait),
+		Message:       r.proactiveReplyPayload(event, r.cleanInput(event, text)),
+		CurrentScore:  profile.Favorability,
+		MessageCount:  profile.MessageCount,
+		KnownPortrait: knownPortraitForEvaluation(profile.Portrait),
 	}
 	payloadJSON, err := json.Marshal(payload)
 	if err != nil {
 		r.recordRelationshipEvaluationError(ctx, event, err)
 		return relationshipEvaluationResult{profile: profile, err: err}
 	}
+	systemPrompt := strings.TrimSpace(cfg.prompt(promptRelationshipEvaluationSpec))
+	if portraitFieldsBlock := relationshipEvaluationPortraitFieldsPrompt(); portraitFieldsBlock != "" {
+		systemPrompt += "\n\n" + portraitFieldsBlock
+	}
 	messages := []llm.Message{
 		{
 			Role:    llm.RoleSystem,
-			Content: strings.TrimSpace(cfg.prompt(promptRelationshipEvaluationSpec)),
+			Content: systemPrompt,
 		},
 		{
 			Role:    llm.RoleUser,

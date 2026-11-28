@@ -64,9 +64,10 @@ func withLLMUsagePurpose(ctx context.Context, purpose string) context.Context {
 // 下面两个用途只用于记账：它们生成回复走的是主回复同一条路，模型怎么选也跟主回复
 // 以前一样（不进 llmPurposeGroup，界面上不单独绑），只是用量要能和聊天回复分开看。
 const (
-	PurposeScheduledQuery = "scheduled_query"
-	PurposeEventTrigger   = "event_trigger"
-	PurposeFeedReply      = "feed_reply"
+	PurposeScheduledQuery       = "scheduled_query"
+	PurposeEventTrigger         = "event_trigger"
+	PurposeFeedReply            = "feed_reply"
+	PurposeResearchDetailReview = "research_detail_review"
 )
 
 // withDefaultLLMUsagePurpose 只在调用方还没打标签时补上 purpose，已有的标签优先：
