@@ -212,7 +212,7 @@ func (r *Runtime) rememberQQFeedback(chatEvent MessageEvent, phrase string) {
 		Segments:         []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
 	}
 	if history.Time <= 0 {
-		history.Time = time.Now().Unix()
+		history.Time = r.platformNow(chatEvent).Unix()
 	}
 	r.remember(history)
 }

@@ -301,11 +301,19 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 		return nil, err
 	}
 	messageID := apiMessageID(result)
+	sentTime := apiMessageTime(result)
+	echo, hasEcho := r.outboundEchoes.observed(event, messageID)
+	if hasEcho && sentTime == 0 && echo.Time > 0 {
+		sentTime = echo.Time
+	}
+	if sentTime > 0 {
+		r.observePlatformTimestamp(event, sentTime)
+	}
 	if r.outboundResultAcknowledged(event, result) {
 		r.recordInboundDelivery(outboundTurnID(ctx), event, OutboundDeliveryAcknowledged, messageID, "")
 		// 回推常常比发送回执先到，那时还没有 outbound_message_id 可关联，self_echo_at
 		// 就一直空着；回执记下之后补关联一次。
-		if echo, ok := r.outboundEchoes.observed(event, messageID); ok {
+		if hasEcho {
 			r.recordInboundSelfEcho(echo)
 		}
 	}
@@ -321,7 +329,7 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	// errOutboundOutcomeUnconfirmed 另记为结果不明，不能通过补充消息重排而重发。
 	r.noteSenderTurnDelivered(ctx, event)
 	if !r.rememberTelegramPhotoResults(ctx, event, msg, result) {
-		r.rememberOutgoingWithMessageID(ctx, event, msg, messageID)
+		r.rememberOutgoingWithMessageIDAndTime(ctx, event, msg, messageID, sentTime)
 	}
 	return result, nil
 }

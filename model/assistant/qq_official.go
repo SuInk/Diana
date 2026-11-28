@@ -667,6 +667,7 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 	c.mu.RLock()
 	client := c.client
 	c.mu.RUnlock()
+	var firstTimestamp int64
 	// post 发一条消息。同一个 msg_id 下的多条回复要靠递增的 msg_seq 区分，否则第二条起被去重拒收。
 	post := func(body map[string]any) (string, error) {
 		// 单聊没有被动回复可用时（提醒、定时推送这类主动消息）按互动召回发：用户主动
@@ -709,15 +710,21 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 			return "", fmt.Errorf("qq: 发送失败: %w", err)
 		}
 		var envelope struct {
-			Code    int    `json:"code"`
-			Message string `json:"message"`
-			ID      string `json:"id"`
-			ExtInfo *struct {
+			Code      int    `json:"code"`
+			Message   string `json:"message"`
+			ID        string `json:"id"`
+			Timestamp any    `json:"timestamp"`
+			ExtInfo   *struct {
 				RefIdx string `json:"ref_idx"`
 			} `json:"ext_info"`
 		}
 		if err := json.Unmarshal(raw, &envelope); err == nil && envelope.Code != 0 {
 			return "", fmt.Errorf("qq: 发送被拒绝: %s (code %d)", envelope.Message, envelope.Code)
+		}
+		if firstTimestamp == 0 {
+			if ts := platformEventTime(envelope.Timestamp); ts > 0 {
+				firstTimestamp = ts
+			}
 		}
 		// ext_info.ref_idx 是这条自发消息的引用索引键，别人引用这条消息时入站
 		// ref_msg_idx 就会等于它，不登记就无法反查被引用的是自己哪句话。频道消息不登记。
@@ -946,7 +953,11 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 		}
 	}
 	if firstID != "" {
-		return map[string]any{"message_id": firstID}, nil
+		out := map[string]any{"message_id": firstID}
+		if firstTimestamp > 0 {
+			out["timestamp"] = firstTimestamp
+		}
+		return out, nil
 	}
 	return nil, nil
 }

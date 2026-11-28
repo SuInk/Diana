@@ -72,7 +72,12 @@ func elsewherePartner(cfg BotConfig, event MessageEvent, history []MessageEvent)
 		itemUser := strings.TrimSpace(item.UserID)
 		// 本人比那段往来说话更晚，这句多半是接着本人说的。本人的跟进大多不引用也不 @，
 		// 只认「冲着发送者说」会漏掉：回放里群友接着本人刚抛的问题回答，被当成在跟别人说。
+		// 但如果本人这条发言明确引用或 @ 了第三人（不是当前发送者），或者是订阅推送，
+		// 说明本人正在跟别人说话，不能据此截断当前发送者与其他人的往来检测。
 		if item.Outbound || itemUser == selfID {
+			if item.PushKind != "" || botAddressedOtherOnly(item, history, selfID, senderID) {
+				continue
+			}
 			if latest == "" {
 				return ""
 			}
@@ -112,6 +117,22 @@ func elsewherePartner(cfg BotConfig, event MessageEvent, history []MessageEvent)
 		names[latest] = senderNameInHistory(history, latest)
 	}
 	return firstNonEmpty(names[latest], "另一位群友")
+}
+
+// botAddressedOtherOnly 判断机器人这条发言是否明确指向了除自己和当前发送者以外的第三人。
+// 未显式引用或 @ 任何人时返回 false，保留「机器人无指向跟进仍算参与对话」的保守行为。
+func botAddressedOtherOnly(message MessageEvent, history []MessageEvent, selfID, senderID string) bool {
+	hasOther := false
+	for _, id := range addressedUserIDs(message, history) {
+		if id == "" || id == selfID {
+			continue
+		}
+		if id == senderID {
+			return false
+		}
+		hasOther = true
+	}
+	return hasOther
 }
 
 // addressedUserIDs 列出一条消息引用或 @ 的账号。

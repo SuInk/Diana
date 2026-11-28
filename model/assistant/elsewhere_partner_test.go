@@ -74,3 +74,38 @@ func TestElsewherePartnerNeedsRecentRepeatedExchange(t *testing.T) {
 		t.Fatalf("窗口外的往来不该提醒，得到 %q", got)
 	}
 }
+
+// 机器人最近一条发言明确引用或 @ 了第三人（不是当前发送者），说明机器人在跟别人聊，
+// 不应截断对当前发送者与其他人往来的检测；明确指向当前发送者时仍照旧跳过提醒。
+func TestElsewherePartnerIgnoresBotReplyToThirdParty(t *testing.T) {
+	now := int64(1_700_000_000)
+	cfg, history := elsewhereFixture(now)
+	// 机器人插进一条明确引用第三人 30003 的回复。
+	history = append(history, MessageEvent{
+		Kind: EventKindGroup, GroupID: "g", UserID: "90001", Outbound: true, MessageID: "b-other", Time: now - 10,
+		Quoted: &QuotedMessage{UserID: "30003", SenderName: "路人"},
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "10001", MessageID: "m4", Time: now, RawMessage: "他刷到了你的笔记"}
+	if got := elsewherePartner(cfg, event, append(history, event)); got != "简（zero）" {
+		t.Fatalf("机器人只回复了第三人，应仍检出简（zero），得到 %q", got)
+	}
+
+	// 订阅推送（不带引用）同样不是在与当前发送者对话，不截断检测。
+	pushHistory := append(history[:len(history)-1:len(history)-1], MessageEvent{
+		Kind: EventKindGroup, GroupID: "g", UserID: "90001", Outbound: true, MessageID: "b-push", Time: now - 10,
+		PushKind: subscriptionPushRepositoryWatch,
+	})
+	if got := elsewherePartner(cfg, event, append(pushHistory, event)); got != "简（zero）" {
+		t.Fatalf("订阅推送不应截断检测，应检出简（zero），得到 %q", got)
+	}
+
+	// 机器人若同时 @ 了当前发送者和第三人，算作在跟当前发送者说话，跳过提醒。
+	bothHistory := append(history[:len(history)-1:len(history)-1], MessageEvent{
+		Kind: EventKindGroup, GroupID: "g", UserID: "90001", Outbound: true, MessageID: "b-both", Time: now - 10,
+		Quoted:   &QuotedMessage{UserID: "30003", SenderName: "路人"},
+		Segments: []MessageSegment{{Type: "at", Data: map[string]string{"qq": "10001"}}},
+	})
+	if got := elsewherePartner(cfg, event, append(bothHistory, event)); got != "" {
+		t.Fatalf("机器人同时 @ 了当前发送者，应跳过提醒，得到 %q", got)
+	}
+}

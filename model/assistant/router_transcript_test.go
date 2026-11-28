@@ -219,3 +219,48 @@ func TestTaggedTranscriptBodyCannotForgeTags(t *testing.T) {
 		t.Fatalf("privacy marker or escaped tag missing:\n%s", got)
 	}
 }
+
+// 长链接解析消息在路由历史截断时必须保留开头的来源与作者标识，同时保留末尾信息；
+// 此前只留末尾会把「[小红书] … 作者：…」全切掉，让接话路由误当成机器人自己写的笔记。
+func TestProactiveReplyPayloadTruncationPreservesHeaderAndTail(t *testing.T) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", GroupTriggers: []string{"嘉然"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	longParse := "[小红书] 为油气科研打造一套中英学术润色Skill\n作者：柠檬不想酸钠\n" +
+		strings.Repeat("这是一段很长的正文背景说明用来模拟小红书长笔记内容，", 12) +
+		"非常期待大家提出宝贵的批评和反馈意见！点赞 3 · 收藏 2"
+	runtime.remember(MessageEvent{
+		Kind:       EventKindGroup,
+		Time:       100,
+		GroupID:    "123456",
+		UserID:     "42",
+		MessageID:  "m-parse",
+		SenderName: "Diana",
+		Outbound:   true,
+		RawMessage: longParse,
+		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": longParse}}},
+	})
+	current := MessageEvent{
+		Kind:       EventKindGroup,
+		Time:       120,
+		GroupID:    "123456",
+		UserID:     "10001",
+		MessageID:  "m-cur",
+		SenderName: "error",
+		RawMessage: "他刷到了你的笔记",
+		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "他刷到了你的笔记"}}},
+	}
+
+	payload := runtime.proactiveReplyPayload(current, "他刷到了你的笔记")
+	if len(payload.RecentMessages) != 1 {
+		t.Fatalf("recent messages = %d, want 1", len(payload.RecentMessages))
+	}
+	got := payload.RecentMessages[0].Text
+	if !strings.Contains(got, "[小红书] 为油气科研打造一套中英学术润色Skill") || !strings.Contains(got, "作者：柠檬不想酸钠") {
+		t.Fatalf("truncated history dropped header: %q", got)
+	}
+	if !strings.Contains(got, "点赞 3 · 收藏 2") || !strings.Contains(got, "...") {
+		t.Fatalf("truncated history missing ellipsis or tail: %q", got)
+	}
+	if len([]rune(got)) > 180 {
+		t.Fatalf("truncated history rune len = %d, want <= 180", len([]rune(got)))
+	}
+}

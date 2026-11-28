@@ -778,6 +778,7 @@ type Runtime struct {
 	outboundDeliveryMu sync.Mutex
 	outboundDeliveries map[string]*groupOutboundDelivery
 	outboundEchoes     outboundEchoTracker
+	platformClock      platformClockTracker
 	// stickerTagging 是正在后台补标签的表情包哈希，同一张图只跑一份。
 	stickerTagging sync.Map
 	// stickerSends 记每个会话最近一小时发表情包的时间，用于发送频率上限；重启后清零。
@@ -3240,7 +3241,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 			MessageID:  strings.TrimSpace(candidate.Event.MessageID),
 			UserID:     strings.TrimSpace(candidate.Event.UserID),
 			Sender:     strings.TrimSpace(candidate.Event.SenderNameOrID()),
-			Text:       truncateRunesFromStart(strings.TrimSpace(readableEventText(candidate.Event, candidate.Text)), 180),
+			Text:       truncateRunesMiddle(strings.TrimSpace(readableEventText(candidate.Event, candidate.Text)), 180),
 			Images:     imageSegmentCount(candidate.Event.Segments),
 			AgeSeconds: proactiveReplyMessageAge(latest.Event.Time, candidate.Event.Time),
 		}
@@ -3635,7 +3636,7 @@ func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proacti
 		historyItem := proactiveReplyHistoryItem{
 			Addressing: addressingForEvent(item, cfg),
 			Sender:     strings.TrimSpace(item.SenderNameOrID()),
-			Text:       truncateRunesFromStart(text, 180),
+			Text:       truncateRunesMiddle(text, 180),
 			Images:     imageCount,
 			IsBot:      payload.BotAccount != "" && item.UserID == payload.BotAccount,
 			AgeSeconds: ageSeconds,
@@ -3645,7 +3646,7 @@ func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proacti
 		if historyItem.IsBot && payload.LastBotMessage == nil {
 			lastBotMessage := historyItem
 			if botText := proactiveReplyBotMessageText(item, event.UserID); botText != "" {
-				lastBotMessage.Text = truncateRunesFromStart(botText, 180)
+				lastBotMessage.Text = truncateRunesMiddle(botText, 180)
 			}
 			payload.LastBotMessage = &lastBotMessage
 			messagesAfterLastBot := len(payload.RecentMessages)
@@ -5482,7 +5483,7 @@ func (r *Runtime) evaluateReplyRules(ctx context.Context, event MessageEvent, te
 		}
 		payload.RecentMessages = append(payload.RecentMessages, proactiveReplyHistoryItem{
 			Sender: strings.TrimSpace(item.SenderNameOrID()),
-			Text:   truncateRunesFromStart(text, 180),
+			Text:   truncateRunesMiddle(text, 180),
 			Images: imageCount,
 			IsBot:  strings.TrimSpace(cfg.BotAccount) != "" && item.UserID == cfg.BotAccount,
 		})
@@ -7129,6 +7130,31 @@ func truncateRunesFromStart(text string, maxRunes int) string {
 	return "..." + string(runes[len(runes)-maxRunes:])
 }
 
+// truncateRunesMiddle 截断过长消息时同时保留开头和结尾：开头常带来源标识（如
+// 「[小红书] 标题 / 作者：…」）和引用/点名标记，结尾常带提问或结论；只留结尾会把
+// 链接解析裁成机器人第一人称发言，只留开头则会漏掉长消息末尾的追问。
+func truncateRunesMiddle(text string, maxRunes int) string {
+	runes := []rune(strings.TrimSpace(text))
+	if maxRunes <= 0 || len(runes) <= maxRunes {
+		return string(runes)
+	}
+	const ellipsis = "..."
+	ellipsisRunes := len([]rune(ellipsis))
+	if maxRunes <= ellipsisRunes+1 {
+		return string(runes[:maxRunes])
+	}
+	budget := maxRunes - ellipsisRunes
+	head := (budget*3 + 2) / 5
+	if head < 1 {
+		head = 1
+	}
+	tail := budget - head
+	if tail < 1 {
+		return string(runes[:budget]) + ellipsis
+	}
+	return string(runes[:head]) + ellipsis + string(runes[len(runes)-tail:])
+}
+
 // historyLinePrefix 是每条历史行的开头：「[历史 2026-09-03 14:05:00] 」，跨群来源
 // 换成「[跨群历史 …] 」。两种标记的含义由 promptHistoryFormat 在 system 头部说明一次。
 //
@@ -7942,11 +7968,18 @@ func withLaterSenderMessages(skip map[string]bool, history []MessageEvent, event
 }
 
 func (r *Runtime) rememberOutgoingWithMessageID(ctx context.Context, source MessageEvent, msg OutgoingMessage, messageID string) {
+	r.rememberOutgoingWithMessageIDAndTime(ctx, source, msg, messageID, 0)
+}
+
+func (r *Runtime) rememberOutgoingWithMessageIDAndTime(ctx context.Context, source MessageEvent, msg OutgoingMessage, messageID string, sentTime int64) {
 	msg = r.sharedReplyPrefix(msg)
 	ctx = r.withAutomaticMediaPolicy(r.withFileParserVideoLimit(ctx, source), source)
 	event := r.outgoingHistoryEvent(source, msg)
 	if event.MessageID == "" {
 		return
+	}
+	if sentTime > 0 {
+		event.Time = sentTime
 	}
 	if messageID = strings.TrimSpace(messageID); messageID != "" {
 		event.MessageID = messageID
@@ -8015,7 +8048,7 @@ func (r *Runtime) outgoingHistoryEvent(source MessageEvent, msg OutgoingMessage)
 		ProfileID:                source.ProfileID,
 		ContextNamespace:         source.ContextNamespace,
 		Kind:                     source.Kind,
-		Time:                     time.Now().Unix(),
+		Time:                     r.outboundEventTime(source, 0),
 		SelfID:                   selfID,
 		UserID:                   selfID,
 		GroupID:                  source.GroupID,
@@ -8424,8 +8457,12 @@ func (r *Runtime) sendForwardChunksWithResult(ctx context.Context, event Message
 		return "", err
 	}
 	messageID := apiMessageID(result)
+	sentTime := apiMessageTime(result)
+	if sentTime > 0 {
+		r.observePlatformTimestamp(event, sentTime)
+	}
 	r.recordOutboundStep(ctx, stepKey, messageID)
-	r.rememberOutgoingWithMessageID(ctx, event, OutgoingMessage{Text: strings.Join(chunks, "\n")}, messageID)
+	r.rememberOutgoingWithMessageIDAndTime(ctx, event, OutgoingMessage{Text: strings.Join(chunks, "\n")}, messageID, sentTime)
 	return messageID, nil
 }
 
