@@ -9,15 +9,14 @@ import (
 	"strings"
 )
 
-// historyIdentityRoleNotice 只讲角色语义，两种承载方式共用。
-const historyIdentityRoleNotice = "账号 ID 用于确认同一账号；身份可能变化，机器人主人以当前配置为准，群身份以目标群当前核验为准，不从历史称呼、旧成员记录或其它群的身份推断。机器人主人和群主可以是同一账号，必须分别核验。身份标识仅供内部理解，不要在回复里照抄。"
+const historyIdentityRoleNotice = "同账号 ID 即同一人；身份随时间变，不从历史称呼推断，账号标识仅供内部理解，勿在回复里照抄。"
 
 // historyIdentityNotice 对应 chat_history 工具返回的结构化字段。工具结果本来就是
 // JSON，字段名对模型是可见的，照旧说明。
-const historyIdentityNotice = "历史昵称可能是旧昵称或不同群名片；同平台相同 sender_user_id 表示同一账号，不要仅凭昵称拆成不同的人。sender_role=bot 表示你自己，user 表示其他账号；这些字段仅区分消息来源，不表示主人或群管理权限。引用消息按 quoted_sender_user_id 和 quoted_sender_role 识别。" + historyIdentityRoleNotice
+const historyIdentityNotice = "历史昵称可能变更，同平台相同 sender_user_id 为同一人；sender_role=bot 为你自己，user 为他人（不代表权限）；引用按 quoted_sender_user_id/quoted_sender_role 识别。" + historyIdentityRoleNotice
 
 // 历史与当前成员只按账号标识关联；机器人自己的发言保留 [我] 以区别消息来源。
-const historyPromptIdentityNotice = "历史昵称可能是旧昵称或不同群名片；同平台括号里相同的账号标识表示同一账号，不要仅凭昵称拆成不同的人。[我] 只表示机器人的发言来源；其他账号不附带主人、群主或管理员标签。" + historyIdentityRoleNotice
+const historyPromptIdentityNotice = "历史昵称可能变更，同平台括号内相同账号标识为同一人；[我] 仅表示机器人发言，他人不带权限标签。" + historyIdentityRoleNotice
 
 // historyPromptIdentityNoticePrivate 是私聊版历史身份说明，不含群名片和群身份措辞。
 const historyPromptIdentityNoticePrivate = "历史昵称可能是旧昵称；同平台括号里相同的账号标识表示同一账号，不要仅凭昵称拆成不同的人。[我] 只表示机器人的发言来源；其他账号不附带主人标签。账号 ID 用于确认同一账号；身份可能变化，机器人主人以当前配置为准，不从历史称呼或旧记录推断。身份标识仅供内部理解，不要在回复里照抄。"

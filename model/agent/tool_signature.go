@@ -27,11 +27,15 @@ const catalogSignatureFreeForm = "参数不限"
 // toolSignature 把工具的 inputSchema 渲染成「(a: string, b?: number)」。没有参数时是
 // 「()」，放不下时是「(参数多，先 tool_search 取定义)」。
 func toolSignature(tool Tool) string {
+	return toolSignatureLimit(tool, catalogSignatureMaxRunes)
+}
+
+func toolSignatureLimit(tool Tool, maxRunes int) string {
 	schema, err := snapshotToolSchema(tool)
 	if err != nil {
 		return "(" + catalogSignatureOverflow + ")"
 	}
-	return schemaSignature(schema)
+	return schemaSignatureLimit(schema, maxRunes)
 }
 
 // schemaSignature 只认对象 schema 的顶层字段：必填在前、可选在后，各自按名字排序，
