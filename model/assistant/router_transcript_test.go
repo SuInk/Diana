@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -336,5 +337,47 @@ func TestTaggedTranscriptIncludesCachedMediaDescriptions(t *testing.T) {
 	}
 	if !strings.Contains(got, `<quote self="true">[图片: 小猫瘫在沙发上眼神空洞，表达下班后的极度疲惫]</quote>`) {
 		t.Fatalf("transcript missing image-only quote description:\n%s", got)
+	}
+}
+
+func TestProactiveReplyTranscriptCapsHistoryWindowAndPreservesLastBotFact(t *testing.T) {
+	age := func(v int64) *int64 { return &v }
+	recent := make([]proactiveReplyHistoryItem, 0, 30)
+	// 从新到旧构造 30 条，机器人上次发言落在更早的第 25 条。
+	for i := 0; i < 30; i++ {
+		item := proactiveReplyHistoryItem{
+			Sender:     fmt.Sprintf("群友%02d", i),
+			Text:       fmt.Sprintf("历史消息%02d", i),
+			AgeSeconds: age(int64((i + 1) * 15)),
+			MessageID:  fmt.Sprintf("m%02d", i),
+		}
+		if i == 25 {
+			item.Sender = "Diana"
+			item.IsBot = true
+			item.Text = "机器人之前的发言"
+		}
+		recent = append(recent, item)
+	}
+	botMsg := recent[25]
+	payload := proactiveReplyPayload{
+		Addressing:              messageAddressing{ReplyTarget: "none"},
+		CurrentText:             "大家觉得呢",
+		CurrentSender:           "Alice",
+		BotAliases:              []string{"嘉然"},
+		LastBotMessage:          &botMsg,
+		OthersSpokeAfterLastBot: true,
+		RecentMessages:          recent,
+	}
+	got := proactiveReplyTranscript(payload)
+	// 只展开最新 proactiveTranscriptMaxHistory 条 + 1 条 current。
+	if msgCount := strings.Count(got, "<msg "); msgCount != proactiveTranscriptMaxHistory+1 {
+		t.Fatalf("rendered <msg> count = %d, want %d\n%s", msgCount, proactiveTranscriptMaxHistory+1, got)
+	}
+	if strings.Contains(got, "历史消息20") || !strings.Contains(got, "历史消息00") || !strings.Contains(got, fmt.Sprintf("历史消息%02d", proactiveTranscriptMaxHistory-1)) {
+		t.Fatalf("window boundary mismatch:\n%s", got)
+	}
+	// 虽然机器人上次发言滑出了对话稿展示窗，末尾仍保留准确的最近发言事实。
+	if !strings.Contains(got, "（嘉然最近一次发言在6分钟前，之后已有别人说话）") {
+		t.Fatalf("last bot fact missing after window cap:\n%s", got)
 	}
 }

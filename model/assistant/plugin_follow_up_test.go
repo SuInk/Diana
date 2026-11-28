@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
@@ -482,6 +483,62 @@ func TestFollowUpPluginPromptOverrides(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func TestFollowUpTrimsHistoryAndSkipsCrossGroupSearch(t *testing.T) {
+	store := &memoryGateHistoryStore{memoryMessageHistoryStore: newMemoryMessageHistoryStore()}
+	for i := 0; i < 20; i++ {
+		text := fmt.Sprintf("旧消息%02d", i)
+		if i == 19 {
+			text = "超长最新消息" + strings.Repeat("字", 500)
+		}
+		store.events["group:g1"] = append(store.events["group:g1"], MessageEvent{
+			Kind:       EventKindGroup,
+			GroupID:    "g1",
+			UserID:     "u1",
+			SenderName: "Alice",
+			MessageID:  fmt.Sprintf("m%02d", i),
+			Time:       int64(1000 + i*10),
+			RawMessage: text,
+			Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
+		})
+	}
+	provider := &sequenceLLMProvider{replies: []string{"有意思"}}
+	runtime := NewRuntime(BotConfig{
+		BotAccount:              "42",
+		CrossGroupMemoryEnabled: boolPointer(true),
+	}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	runtime.SetMessageHistoryStore(store)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m-cur", Time: 2000}
+	if got := runtime.followUpComment(context.Background(), followUpKindPlugin, event, "【视频】猫猫打滚"); got != "有意思" {
+		t.Fatalf("followUpComment = %q, want 有意思", got)
+	}
+	if store.searches != 0 {
+		t.Fatalf("follow-up should not trigger cross-group search: searches=%d", store.searches)
+	}
+	reqs := provider.requestsSnapshot()
+	if len(reqs) != 1 {
+		t.Fatalf("requests = %d, want 1", len(reqs))
+	}
+	historyMsgs := 0
+	var lastHistory string
+	for _, msg := range reqs[0].Messages {
+		if msg.Priority == llm.MessagePriorityHistory {
+			historyMsgs++
+			lastHistory = msg.Content
+			if strings.Contains(msg.Content, "旧消息00") || strings.Contains(msg.Content, "旧消息11") {
+				t.Fatalf("stale history leaked into follow-up: %q", msg.Content)
+			}
+		}
+	}
+	if historyMsgs != followUpHistoryMaxMessages {
+		t.Fatalf("history messages = %d, want %d", historyMsgs, followUpHistoryMaxMessages)
+	}
+	if runes := len([]rune(lastHistory)); runes > followUpHistoryMaxRunes+4 {
+		t.Fatalf("long history message was not truncated: runes=%d", runes)
 	}
 }
 

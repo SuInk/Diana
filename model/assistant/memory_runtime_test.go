@@ -717,3 +717,55 @@ func setSideHistoryLookback(t *testing.T, n int) {
 	sideHistoryLookback = n
 	t.Cleanup(func() { sideHistoryLookback = old })
 }
+
+func TestMemoryEventEligibleSkipsPureBracketPlaceholders(t *testing.T) {
+	cfg := BotConfig{BotAccount: "42"}
+	ev := MessageEvent{Kind: EventKindGroup, GroupID: "123", UserID: "10001"}
+	for _, skip := range []string{"[撑头]", "[微笑][捂脸]", " [doge] "} {
+		if memoryEventEligible(cfg, ev, skip) {
+			t.Fatalf("pure bracket placeholder %q should not enqueue memory job", skip)
+		}
+	}
+	for _, keep := range []string{"[笔记] 我下周去东京", "今天买了个新键盘", "[撑头] 我明天要去体检"} {
+		if !memoryEventEligible(cfg, ev, keep) {
+			t.Fatalf("substantive message %q should stay eligible", keep)
+		}
+	}
+}
+
+func TestMemoryGateExistingMemoriesCompactPayloadAndLimit(t *testing.T) {
+	items := make([]StructuredMemoryItem, 0, 25)
+	for i := 0; i < 25; i++ {
+		items = append(items, StructuredMemoryItem{
+			ID:            fmt.Sprintf("id-%d", i),
+			SubjectUserID: "u1",
+			Key:           fmt.Sprintf("fact.item.%02d", i),
+			Kind:          MemoryKindFact,
+			Topic:         "主题",
+			Content:       fmt.Sprintf("第%02d条事实", i),
+			Confidence:    0.98,
+			Importance:    0.8,
+			Visibility:    MemoryVisibilitySession,
+			Version:       3,
+		})
+	}
+	got := memoryGateExistingMemoriesWithLimit(items, "u1", memoryGateExistingMax)
+	if len(got) != memoryGateExistingMax {
+		t.Fatalf("len = %d, want %d", len(got), memoryGateExistingMax)
+	}
+	encoded, err := json.Marshal(got[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw := string(encoded)
+	for _, noise := range []string{"confidence", "importance", "visibility", "version"} {
+		if strings.Contains(raw, noise) {
+			t.Fatalf("compact memoryGateMemory should omit %q: %s", noise, raw)
+		}
+	}
+	for _, want := range []string{`"key":"fact.item.00"`, `"content":"第00条事实"`} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("compact memoryGateMemory missing %s: %s", want, raw)
+		}
+	}
+}
