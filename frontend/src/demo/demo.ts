@@ -770,6 +770,12 @@ export const demoStats: StatsSnapshot = {
   today_events: 1284, today_handled: 318, today_errors: 0, by_kind: { group: 1108, private: 176 },
   avg_reply_ms: 5820, last_event_at: demoEvents[0].at,
   bot: { running: true, connected: true, self_id: "100000001", active_workers: 2, plugins_enabled: 7, plugins_total: 8 },
+  server: {
+    collected_at: before(0), os: "linux", arch: "amd64", process_id: 4242, cpu_cores: 4,
+    process_cpu_percent: 1.8, process_memory_bytes: 186 * 1024 * 1024, process_storage_bytes: 412 * 1024 * 1024,
+    process_memory_peak_bytes: 263 * 1024 * 1024, process_memory_peak_at: before(7 * 60 + 12),
+    process_memory_avg_bytes: 174 * 1024 * 1024, process_memory_since: before(24 * 60)
+  },
   by_profile: {
     "bot-onebot": {
       total_events: 9_642, handled_events: 2_480, error_events: 7,

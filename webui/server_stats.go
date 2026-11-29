@@ -23,7 +23,7 @@ func collectDashboardServerStats(now time.Time, storagePaths ...string) storage.
 	}
 	storagePath := dashboardStoragePath(storagePaths...)
 	snapshot := hostinfo.Collect(now, storagePath)
-	return storage.DashboardServerStats{
+	stats := storage.DashboardServerStats{
 		CollectedAt:               snapshot.CollectedAt,
 		Hostname:                  snapshot.Hostname,
 		OS:                        snapshot.OS,
@@ -52,6 +52,13 @@ func collectDashboardServerStats(now time.Time, storagePaths ...string) storage.
 		ProcessMetricsUnavailable: snapshot.ProcessMetricsUnavailable,
 		StorageMetricsUnavailable: snapshot.StorageMetricsUnavailable,
 	}
+	if history := hostinfo.ProcessMemoryHistory(now); history.Samples > 0 {
+		stats.ProcessMemoryPeakBytes = history.PeakBytes
+		stats.ProcessMemoryPeakAt = &history.PeakAt
+		stats.ProcessMemoryAvgBytes = history.AvgBytes
+		stats.ProcessMemorySince = &history.Since
+	}
+	return stats
 }
 
 const dashboardServerStatsCacheTTL = 5 * time.Second

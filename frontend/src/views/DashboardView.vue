@@ -171,7 +171,8 @@
               <div v-for="item in runtimeItems" :key="item.label" class="dashboard-runtime-item">
                 <span class="stat-label"><component :is="item.icon" :size="13" aria-hidden="true" />{{ item.label }}</span>
                 <SkeletonBlock v-if="initialLoading" width="64px" height="20px" />
-                <span v-else class="dashboard-runtime-value" :title="item.value">{{ item.value }}</span>
+                <span v-else class="dashboard-runtime-value" :title="item.title ?? item.value">{{ item.value }}</span>
+                <span v-if="!initialLoading && item.hint" class="dashboard-runtime-hint" :title="item.title">{{ item.hint }}</span>
               </div>
             </div>
             <button
@@ -1176,13 +1177,25 @@ function eventDecisionClass(event: BotEvent): string {
   return "";
 }
 
-const runtimeItems = computed(() => {
+const memoryHistory = computed(() => {
+  const server = stats.value?.server;
+  if (!processMetricsReady.value || !server?.process_memory_peak_bytes || !server.process_memory_since) return null;
+  const hours = Math.max(1, Math.round((Date.now() - new Date(server.process_memory_since).getTime()) / 3_600_000));
+  const span = hours >= 24 ? "24 小时" : `${hours} 小时`;
+  const peakAt = server.process_memory_peak_at ? `（${formatRelative(server.process_memory_peak_at)}）` : "";
+  return {
+    hint: `峰值 ${formatBytes(server.process_memory_peak_bytes)} · 均值 ${formatBytes(server.process_memory_avg_bytes)}`,
+    title: `近 ${span}：峰值 ${formatBytes(server.process_memory_peak_bytes)}${peakAt}，均值 ${formatBytes(server.process_memory_avg_bytes)}。每分钟记一次，重启后重新统计。`
+  };
+});
+
+const runtimeItems = computed<{ label: string; icon: typeof Clock; value: string; hint?: string; title?: string }[]>(() => {
   const server = stats.value?.server;
   return [
     { label: "运行时长", icon: Clock, value: stats.value ? formatUptime(stats.value.uptime_seconds) : "—" },
     { label: "插件", icon: Puzzle, value: stats.value ? `${stats.value.bot.plugins_enabled} / ${stats.value.bot.plugins_total}` : "—" },
     { label: "CPU", icon: Cpu, value: processMetricsReady.value ? formatPercent(server?.process_cpu_percent) : "—" },
-    { label: "内存", icon: MemoryStick, value: processMetricsReady.value ? formatBytes(server?.process_memory_bytes) : "—" },
+    { label: "内存", icon: MemoryStick, value: processMetricsReady.value ? formatBytes(server?.process_memory_bytes) : "—", hint: memoryHistory.value?.hint, title: memoryHistory.value?.title },
     { label: "存储", icon: HardDrive, value: server?.process_storage_bytes ? formatBytes(server.process_storage_bytes) : "统计中…" },
     { label: "最近事件", icon: Activity, value: stats.value?.last_event_at ? formatRelative(stats.value.last_event_at) : "—" }
   ];

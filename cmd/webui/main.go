@@ -38,6 +38,7 @@ import (
 	"github.com/SuInk/diana/model/browserctl"
 	"github.com/SuInk/diana/model/desktopctl"
 	"github.com/SuInk/diana/model/ghmirror"
+	"github.com/SuInk/diana/model/hostinfo"
 	"github.com/SuInk/diana/model/llm"
 	"github.com/SuInk/diana/model/storage"
 	"github.com/SuInk/diana/model/updater"
@@ -284,6 +285,7 @@ func main() {
 	// 所有后台 goroutine 共用这个根 context，收到 Ctrl+C 或 SIGTERM 时统一退出。
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	hostinfo.StartMemoryHistory(ctx)
 
 	llmSeed, llmSeeded, err := appCfg.llmSeedConfig()
 	if err != nil {
