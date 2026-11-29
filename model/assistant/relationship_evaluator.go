@@ -305,6 +305,9 @@ func (r *Runtime) enqueueRelationshipEvaluation(event MessageEvent, text string)
 		traits := evaluation.portraitTraits(time.Now())
 		if delta != 0 || len(traits) > 0 {
 			after, stored = r.applyEvaluatedRelationshipUpdate(event, delta, evaluation.Reason, traits)
+			if stored {
+				after = r.mergeUserMemoryProfileWithLinks(runCtx, event, after)
+			}
 		}
 		if stored {
 			status := relationshipEvaluationStatus(evaluation, before, after)

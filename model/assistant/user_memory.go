@@ -33,6 +33,7 @@ type UserMemoryUpdate struct {
 type UserFavorabilityChange struct {
 	ID         int64     `json:"id"`
 	UserID     string    `json:"user_id"`
+	Platform   string    `json:"platform,omitempty"`
 	Delta      int       `json:"delta"`
 	Before     int       `json:"before_score"`
 	After      int       `json:"after_score"`

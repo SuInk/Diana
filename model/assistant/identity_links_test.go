@@ -100,23 +100,105 @@ func (s *memoryIdentityLinkStore) LinkedIdentityAccounts(_ context.Context, acco
 
 // profileUserMemoryStore 按 机器人+账号 存画像，和真库的归属规则一致。
 type profileUserMemoryStore struct {
-	profiles map[string]UserMemoryProfile
+	mu          sync.Mutex
+	profiles    map[string]UserMemoryProfile
+	changes     map[string][]UserFavorabilityChange
+	nextChange  int64
+	evaluations []RelationshipEvaluationRecord
 }
 
 func (s *profileUserMemoryStore) UpdateUserMemory(_ context.Context, event MessageEvent, update UserMemoryUpdate) (UserMemoryProfile, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.profiles == nil {
+		s.profiles = map[string]UserMemoryProfile{}
+	}
 	key := event.ProfileID + "\x00" + event.UserID
 	profile, ok := s.profiles[key]
 	if !ok {
 		profile = UserMemoryProfile{BotProfileID: event.ProfileID, UserID: event.UserID, Favorability: DefaultUserFavorability}
 	}
-	profile.Favorability += update.FavorabilityDelta
+	before := profile.Favorability
+	if update.SetFavorability != nil {
+		profile.Favorability = *update.SetFavorability
+	} else {
+		profile.Favorability += update.FavorabilityDelta
+	}
+	for _, field := range update.PortraitRemovals {
+		profile.Portrait, _ = RemovePortraitField(profile.Portrait, field)
+	}
+	for _, trait := range update.PortraitValueRemovals {
+		profile.Portrait, _ = RemovePortraitValue(profile.Portrait, trait.Field, trait.Value)
+	}
+	if len(update.PortraitTraits) > 0 {
+		profile.Portrait = MergePortraitTraits(profile.Portrait, update.PortraitTraits, time.Now())
+	}
 	s.profiles[key] = profile
+	if profile.Favorability != before && (update.SetFavorability != nil || update.FavorabilityDelta != 0) {
+		if s.changes == nil {
+			s.changes = map[string][]UserFavorabilityChange{}
+		}
+		s.nextChange++
+		change := UserFavorabilityChange{
+			ID:         s.nextChange,
+			UserID:     event.UserID,
+			Delta:      profile.Favorability - before,
+			Before:     before,
+			After:      profile.Favorability,
+			Source:     firstNonEmpty(update.FavorabilityChangeSource, "interaction"),
+			Reason:     update.FavorabilityChangeReason,
+			OperatorID: update.FavorabilityChangeOperator,
+			GroupID:    event.GroupID,
+			MessageID:  event.MessageID,
+			CreatedAt:  time.Now(),
+		}
+		s.changes[key] = append([]UserFavorabilityChange{change}, s.changes[key]...)
+	}
 	return profile, nil
 }
 
 func (s *profileUserMemoryStore) GetUserMemory(_ context.Context, botProfileID, userID string) (UserMemoryProfile, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	profile, ok := s.profiles[botProfileID+"\x00"+userID]
 	return profile, ok, nil
+}
+
+func (s *profileUserMemoryStore) changesBeforeLocked(botProfileID, userID string, beforeID int64) []UserFavorabilityChange {
+	items := s.changes[botProfileID+"\x00"+userID]
+	if beforeID <= 0 {
+		return append([]UserFavorabilityChange(nil), items...)
+	}
+	out := make([]UserFavorabilityChange, 0, len(items))
+	for _, item := range items {
+		if item.ID < beforeID {
+			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func (s *profileUserMemoryStore) ListUserFavorabilityChanges(_ context.Context, botProfileID, userID string, beforeID int64, limit int) ([]UserFavorabilityChange, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	items := s.changesBeforeLocked(botProfileID, userID, beforeID)
+	if limit > 0 && len(items) > limit {
+		items = items[:limit]
+	}
+	return items, nil
+}
+
+func (s *profileUserMemoryStore) CountUserFavorabilityChanges(_ context.Context, botProfileID, userID string, beforeID int64) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.changesBeforeLocked(botProfileID, userID, beforeID)), nil
+}
+
+func (s *profileUserMemoryStore) RecordRelationshipEvaluation(_ context.Context, record RelationshipEvaluationRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.evaluations = append(s.evaluations, record)
+	return nil
 }
 
 const (
@@ -589,5 +671,244 @@ func TestReminderSourceEventKeepsLinkedOwner(t *testing.T) {
 	}
 	if cfg.IsOwnerEvent(reminderSourceEvent(item)) {
 		t.Fatal("bare rebuilt event carries no link flag; callers must use sourceEventForReminder")
+	}
+}
+
+// relationship 工具的单查、群榜与变动流水都要合并跨平台关联账号，同时在群聊里不泄露另一平台账号与群号。
+func TestRelationshipToolMergesLinkedAccountsGetListAndHistory(t *testing.T) {
+	r, channel, _ := newIdentityLinkTestRuntime(t, nil)
+	now := time.Date(2026, 11, 29, 3, 0, 0, 0, time.UTC)
+	memory := &profileUserMemoryStore{
+		profiles: map[string]UserMemoryProfile{
+			"qq\x00" + identityTestQQOwner: {
+				BotProfileID: "qq", UserID: identityTestQQOwner, DisplayName: "Alice",
+				Favorability: 189, MessageCount: 100,
+				Portrait: []UserPortraitTrait{
+					{Field: PortraitFieldOccupation, Label: "职业", Value: "做后端开发", Source: PortraitSourceStated},
+				},
+			},
+			"tg\x00" + identityTestTGUser: {
+				BotProfileID: "tg", UserID: identityTestTGUser, DisplayName: "AliceTG",
+				Favorability: 21, MessageCount: 25,
+				Portrait: []UserPortraitTrait{
+					{Field: PortraitFieldResidence, Label: "居住地点", Value: "住在杭州", Source: PortraitSourceStated},
+					// 单值栏目在当前账号已有值时，不再把关联账号的旧值并排叠上来。
+					{Field: PortraitFieldOccupation, Label: "职业", Value: "旧职业", Source: PortraitSourceInferred},
+				},
+			},
+			"qq\x00" + identityTestStranger: {
+				BotProfileID: "qq", UserID: identityTestStranger, DisplayName: "Bob",
+				Favorability: 195, MessageCount: 50,
+			},
+		},
+		changes: map[string][]UserFavorabilityChange{
+			"qq\x00" + identityTestQQOwner: {
+				{ID: 30, UserID: identityTestQQOwner, Delta: -1, Before: 190, After: 189, Source: "interaction", Reason: "QQ 扣分", GroupID: "77001", MessageID: "m-30", CreatedAt: now.Add(-1 * time.Hour)},
+				{ID: 10, UserID: identityTestQQOwner, Delta: 2, Before: 188, After: 190, Source: "interaction", Reason: "QQ 加分", GroupID: "77001", MessageID: "m-10", CreatedAt: now.Add(-3 * time.Hour)},
+			},
+			"tg\x00" + identityTestTGUser: {
+				{ID: 20, UserID: identityTestTGUser, Delta: 1, Before: 20, After: 21, Source: "interaction", Reason: "TG 加分", GroupID: "-90001", MessageID: "tg-20", CreatedAt: now.Add(-2 * time.Hour)},
+			},
+		},
+	}
+	r.SetUserMemoryStore(memory)
+	bindQQOwnerToTelegram(t, r, channel)
+
+	ctx := context.Background()
+
+	// 1. QQ 私聊本人单查：好感度 189 + (21 - 10) = 200，消息数 125，画像合并且单值栏目不冲突，变更记录合并且带平台名。
+	qqPrivate := r.withLinkedOwner(identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "好感度多少了"))
+	res := runRelationshipGet(t, ctx, r, qqPrivate, map[string]any{"history_limit": 2})
+	if res.Target.Favorability != 200 || res.Target.MessageCount != 125 || !res.Target.Owner || res.Target.ScheduleLimit != 50 {
+		t.Fatalf("QQ private merged target = %+v", res.Target)
+	}
+	if len(res.Target.Portrait) != 2 {
+		t.Fatalf("QQ private merged portrait should keep 2 traits (no duplicate single-value field), got %+v", res.Target.Portrait)
+	}
+	if res.Target.RecentChangesTotal != 3 || len(res.Target.RecentChanges) != 2 ||
+		res.Target.RecentChanges[0].ID != 30 || res.Target.RecentChanges[1].ID != 20 {
+		t.Fatalf("merged recent changes page 1 = %+v", res.Target.RecentChanges)
+	}
+	tgChange := res.Target.RecentChanges[1]
+	if tgChange.UserID != identityTestQQOwner || tgChange.GroupID != "" || tgChange.MessageID != "" || tgChange.Platform != "Telegram" {
+		t.Fatalf("linked change in private self view = %+v", tgChange)
+	}
+	if res.Target.RecentChangesPage == nil || res.Target.RecentChangesPage.RemainingCount != 1 {
+		t.Fatalf("expected remaining page, got %+v", res.Target.RecentChangesPage)
+	}
+	page2 := runRelationshipGet(t, ctx, r, qqPrivate, map[string]any{"history_limit": 2, "cursor": res.Target.RecentChangesPage.NextCursor})
+	if len(page2.Target.RecentChanges) != 1 || page2.Target.RecentChanges[0].ID != 10 || page2.Target.RecentChangesPage != nil {
+		t.Fatalf("merged recent changes page 2 = %+v", page2.Target)
+	}
+
+	// 2. Telegram 关联主人私聊单查：同样看到合并分 200、bot_owner=true，且禁止自设好感度。
+	tgPrivate := r.withLinkedOwner(identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "好感度多少了"))
+	tgRes := runRelationshipGet(t, ctx, r, tgPrivate, map[string]any{})
+	if tgRes.Target.Favorability != 200 || !tgRes.Target.Owner || tgRes.Target.ScheduleLimit != 50 {
+		t.Fatalf("TG linked owner target = %+v", tgRes.Target)
+	}
+	if _, err := newDianaRelationshipTool(r, tgPrivate).Run(ctx, map[string]any{"operation": "set", "target_user_id": identityTestTGUser, "value": 500}); err == nil || !strings.Contains(err.Error(), "不能自己给自己设置") {
+		t.Fatalf("linked owner must not set own favorability, got err=%v", err)
+	}
+
+	// 3. QQ 群聊中普通成员查别人和查群榜：分数合并（200 > 195 排第一），但变动记录不泄露另一平台名和账号。
+	channel.apiResponses = map[string]map[string]any{
+		"get_group_member_info": {"group_id": 77001, "user_id": 10001, "nickname": "Alice", "role": "member"},
+		"get_group_member_list": {
+			"members": []any{
+				map[string]any{"group_id": "77001", "user_id": identityTestStranger, "nickname": "Bob"},
+				map[string]any{"group_id": "77001", "user_id": identityTestQQOwner, "nickname": "Alice"},
+			},
+		},
+	}
+	groupStranger := identityTestEvent("qq", PlatformOneBotV11, EventKindGroup, identityTestStranger, "查榜")
+	groupGet := runRelationshipGet(t, ctx, r, groupStranger, map[string]any{"target_user_id": identityTestQQOwner, "history_limit": 5})
+	if groupGet.Target.Favorability != 200 || groupGet.Target.MessageCount != 125 || !groupGet.Target.Owner {
+		t.Fatalf("group get merged target = %+v", groupGet.Target)
+	}
+	if len(groupGet.Target.RecentChanges) != 3 || groupGet.Target.RecentChanges[1].Platform != "" || groupGet.Target.RecentChanges[1].UserID != identityTestQQOwner {
+		t.Fatalf("group get must not leak linked platform/account: %+v", groupGet.Target.RecentChanges)
+	}
+	listRaw, err := newDianaRelationshipTool(r, groupStranger).Run(ctx, map[string]any{"operation": "list"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var listRes dianaRelationshipResult
+	if err := json.Unmarshal([]byte(listRaw), &listRes); err != nil {
+		t.Fatal(err)
+	}
+	if len(listRes.Items) != 2 || listRes.Items[0].UserID != identityTestQQOwner || listRes.Items[0].Favorability != 200 {
+		t.Fatalf("group list must rank by merged favorability: %+v", listRes.Items)
+	}
+
+	// 4. 当前平台未建档、仅关联平台有记录时，HasHistory 必须为 true 且返回合并分。
+	delete(memory.profiles, "tg\x00"+identityTestTGUser)
+	freshTG := runRelationshipGet(t, ctx, r, tgPrivate, map[string]any{})
+	if !freshTG.Target.HasHistory || freshTG.Target.Favorability != 189 {
+		t.Fatalf("fresh TG account linked to QQ(189) should report HasHistory=true & Favorability=189, got %+v", freshTG.Target)
+	}
+}
+
+// 主人设分/增减分要对齐合并后的最终分数；画像设置不覆盖关联画像，忘掉画像会同步清理关联账号上的对应条目。
+func TestRelationshipToolSetAdjustAndPortraitForgetWithLinkedAccounts(t *testing.T) {
+	r, _, _ := newIdentityLinkTestRuntime(t, nil)
+	ctx := context.Background()
+	if _, err := r.LinkIdentityAccounts(ctx,
+		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "10005", DisplayName: "MemberQQ"},
+		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "30005", DisplayName: "MemberTG"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	memory := &profileUserMemoryStore{
+		profiles: map[string]UserMemoryProfile{
+			"qq\x0010005": {
+				BotProfileID: "qq", UserID: "10005", DisplayName: "MemberQQ",
+				Favorability: 50, MessageCount: 10,
+				Portrait: []UserPortraitTrait{
+					{Field: PortraitFieldOther, Label: "其他", Value: "左撇子", Source: PortraitSourceManual},
+				},
+			},
+			"tg\x0030005": {
+				BotProfileID: "tg", UserID: "30005", DisplayName: "MemberTG",
+				Favorability: 30, MessageCount: 4,
+				Portrait: []UserPortraitTrait{
+					{Field: PortraitFieldResidence, Label: "居住地点", Value: "住在上海", Source: PortraitSourceStated},
+					{Field: PortraitFieldOther, Label: "其他", Value: "对猫毛过敏", Source: PortraitSourceStated},
+				},
+			},
+		},
+	}
+	r.SetUserMemoryStore(memory)
+
+	// 1. 主人 set value=90：关联偏移为 30-10=+20，应把 QQ 原分写成 70，合并后正好 90，TG 保持 30 不动。
+	ownerQQ := identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "改分")
+	setRaw, err := newDianaRelationshipTool(r, ownerQQ).Run(ctx, map[string]any{"operation": "set", "target_user_id": "10005", "value": 90})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var setRes dianaRelationshipResult
+	if err := json.Unmarshal([]byte(setRaw), &setRes); err != nil {
+		t.Fatal(err)
+	}
+	if setRes.Target.Favorability != 90 || !strings.Contains(setRes.Message, "90") {
+		t.Fatalf("set merged favorability mismatch: %+v", setRes)
+	}
+	if memory.profiles["qq\x0010005"].Favorability != 70 || memory.profiles["tg\x0030005"].Favorability != 30 {
+		t.Fatalf("raw profiles after set: qq=%d tg=%d", memory.profiles["qq\x0010005"].Favorability, memory.profiles["tg\x0030005"].Favorability)
+	}
+
+	// 2. 主人 adjust delta=-15：QQ 70->55，合并后 75，TG 仍为 30。
+	adjRaw, err := newDianaRelationshipTool(r, ownerQQ).Run(ctx, map[string]any{"operation": "adjust", "target_user_id": "10005", "delta": -15})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var adjRes dianaRelationshipResult
+	if err := json.Unmarshal([]byte(adjRaw), &adjRes); err != nil {
+		t.Fatal(err)
+	}
+	if adjRes.Target.Favorability != 75 || memory.profiles["qq\x0010005"].Favorability != 55 || memory.profiles["tg\x0030005"].Favorability != 30 {
+		t.Fatalf("adjust mismatch: res=%+v qq=%d tg=%d", adjRes.Target, memory.profiles["qq\x0010005"].Favorability, memory.profiles["tg\x0030005"].Favorability)
+	}
+
+	// 3. 本人在 QQ 上新增画像条目，返回的 snapshot 必须保留关联 TG 的画像，不被单账号覆盖。
+	memberQQ := identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, "10005", "记一下")
+	pSetRaw, err := newDianaRelationshipTool(r, memberQQ).Run(ctx, map[string]any{"operation": "portrait_set", "portrait_field": "interest", "portrait_value": "打羽毛球"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(pSetRaw, "住在上海") || !strings.Contains(pSetRaw, "打羽毛球") {
+		t.Fatalf("portrait_set lost linked traits: %s", pSetRaw)
+	}
+
+	// 4. 本人在 QQ 上忘掉一条只存在关联 TG 账号里的画像，应同步删掉 TG 里的那条。
+	if _, err := newDianaRelationshipTool(r, memberQQ).Run(ctx, map[string]any{"operation": "portrait_forget", "portrait_field": "other", "portrait_value": "猫毛过敏"}); err != nil {
+		t.Fatal(err)
+	}
+	if portraitHasValue(memory.profiles["tg\x0030005"].Portrait, PortraitFieldOther, "对猫毛过敏") {
+		t.Fatalf("linked TG portrait trait was not forgotten: %+v", memory.profiles["tg\x0030005"].Portrait)
+	}
+	if !portraitHasValue(memory.profiles["qq\x0010005"].Portrait, PortraitFieldOther, "左撇子") {
+		t.Fatalf("unrelated QQ trait should remain: %+v", memory.profiles["qq\x0010005"].Portrait)
+	}
+
+	// 5. 不带 portrait_value 清空整栏时，当前与关联账号该栏一起清空。
+	if _, err := newDianaRelationshipTool(r, memberQQ).Run(ctx, map[string]any{"operation": "portrait_forget", "portrait_field": "residence"}); err != nil {
+		t.Fatal(err)
+	}
+	if portraitHasField(memory.profiles["tg\x0030005"].Portrait, PortraitFieldResidence) {
+		t.Fatalf("linked TG residence field was not cleared: %+v", memory.profiles["tg\x0030005"].Portrait)
+	}
+}
+
+// 后台关系评估写入当前账号后，落库记录里的 before_score / after_score / applied_delta
+// 都要保持跨平台合并口径一致（例如 200 -> 201, +1，而不是 200 -> 190, -10）。
+func TestRelationshipEvaluatorRecordsMergedBeforeAndAfterScores(t *testing.T) {
+	r, channel, _ := newIdentityLinkTestRuntime(t, nil)
+	memory := &profileUserMemoryStore{
+		profiles: map[string]UserMemoryProfile{
+			"qq\x00" + identityTestQQOwner: {BotProfileID: "qq", UserID: identityTestQQOwner, DisplayName: "Alice", Favorability: 189, MessageCount: 100},
+			"tg\x00" + identityTestTGUser:  {BotProfileID: "tg", UserID: identityTestTGUser, DisplayName: "AliceTG", Favorability: 21, MessageCount: 25},
+		},
+	}
+	r.SetUserMemoryStore(memory)
+	r.llmFactory = func() (LLMProvider, error) {
+		return &sequenceLLMProvider{replies: []string{
+			`{"should_update":true,"delta":1,"confidence":0.95,"reason":"夸奖了机器人","portrait":[]}`,
+		}}, nil
+	}
+	bindQQOwnerToTelegram(t, r, channel)
+
+	event := r.withLinkedOwner(identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "干得漂亮"))
+	<-r.enqueueRelationshipEvaluation(event, "干得漂亮")
+
+	if memory.profiles["qq\x00"+identityTestQQOwner].Favorability != 190 || memory.profiles["tg\x00"+identityTestTGUser].Favorability != 21 {
+		t.Fatalf("raw favorability mismatch: qq=%d tg=%d", memory.profiles["qq\x00"+identityTestQQOwner].Favorability, memory.profiles["tg\x00"+identityTestTGUser].Favorability)
+	}
+	if len(memory.evaluations) != 1 {
+		t.Fatalf("expected 1 evaluation record, got %d", len(memory.evaluations))
+	}
+	rec := memory.evaluations[0]
+	if rec.BeforeScore != 200 || rec.AfterScore != 201 || rec.AppliedDelta != 1 || rec.Status != RelationshipEvaluationChanged {
+		t.Fatalf("evaluation record must use merged scores: %+v", rec)
 	}
 }

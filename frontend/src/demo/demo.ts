@@ -533,6 +533,34 @@ const demoIdentityPeople: IdentityPerson[] = [
   }
 ];
 
+const demoLinkedAccountProfiles: Record<string, { favorability: number; message_count: number; portrait_count: number }> = {
+  "bot-telegram:880024": { favorability: 28, message_count: 320, portrait_count: 1 }
+};
+
+function demoLinkedSummaryFor(user: UserMemoryProfile) {
+  const group = demoIdentityPeople.find((person) =>
+    person.accounts.length > 1 && person.accounts.some((account) => account.user_id === user.user_id)
+  );
+  if (!group) return undefined;
+  let score = user.favorability;
+  let messages = user.message_count;
+  let portraits = user.portrait?.length ?? 0;
+  for (const account of group.accounts) {
+    if (account.user_id === user.user_id) continue;
+    const other = demoLinkedAccountProfiles[`${account.profile_id}:${account.user_id}`];
+    if (!other) continue;
+    score += other.favorability - 10;
+    messages += other.message_count;
+    portraits += other.portrait_count;
+  }
+  return {
+    favorability: Math.min(1000, Math.max(-100, score)),
+    message_count: messages,
+    portrait_count: portraits,
+    account_count: group.accounts.length
+  };
+}
+
 const demoUsers: UserMemoryProfile[] = [
   {
     user_id: "100200711", display_name: "青禾", favorability: 62, message_count: 1843, last_seen_at: before(2), updated_at: before(2),
@@ -2518,7 +2546,8 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       portrait: undefined,
       memory_count: user.memories?.length ?? 0,
       structured_memory_count: demoStructuredMemories[user.user_id]?.length ?? 0,
-      portrait_count: user.portrait?.length ?? 0
+      portrait_count: user.portrait?.length ?? 0,
+      merged_favorability: demoLinkedSummaryFor(user)?.favorability
     }));
     return json({ users, total: matched.length, query: keyword || undefined, sort, order, limit: 50, offset: 0 });
   }
@@ -2795,7 +2824,8 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       profile: user,
       favorability_changes: demoFavorabilityChanges[user.user_id] ?? [],
       portrait_fields: demoPortraitFields,
-      structured_memories: demoStructuredMemories[user.user_id] ?? []
+      structured_memories: demoStructuredMemories[user.user_id] ?? [],
+      linked_summary: demoLinkedSummaryFor(user)
     });
   }
 

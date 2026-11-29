@@ -126,3 +126,78 @@ func TestAssistantUserManualPortraitIsNormalized(t *testing.T) {
 		t.Fatalf("手填的时区换算不出来：%v", location)
 	}
 }
+
+func TestAssistantUserListAndDetailExposeMergedLinkedFavorability(t *testing.T) {
+	store, router := newAssistantUsersTestRouter(t)
+	ctx := context.Background()
+	qqScore, tgScore := 189, 21
+	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10001", SenderName: "Alice", RawMessage: "hi"}, assistant.UserMemoryUpdate{SetFavorability: &qqScore}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-b", UserID: "20001", SenderName: "AliceTG", RawMessage: "hello"}, assistant.UserMemoryUpdate{
+		SetFavorability: &tgScore,
+		PortraitTraits:  []assistant.UserPortraitTrait{{Field: assistant.PortraitFieldResidence, Label: "居住地点", Value: "住在杭州", Source: assistant.PortraitSourceStated}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10002", SenderName: "Bob", RawMessage: "yo"}, assistant.UserMemoryUpdate{FavorabilityDelta: 5}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.LinkIdentityAccounts(ctx,
+		assistant.IdentityAccount{ProfileID: "bot-a", Platform: assistant.PlatformOneBotV11, UserID: "10001", DisplayName: "Alice", Source: assistant.IdentityLinkSourceSelfService},
+		assistant.IdentityAccount{ProfileID: "bot-b", Platform: assistant.PlatformTelegram, UserID: "20001", DisplayName: "AliceTG", Source: assistant.IdentityLinkSourceSelfService},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// 列表接口：已关联的账号带 merged_favorability=200，未关联的账号不带。
+	listReq := httptest.NewRequest(http.MethodGet, "/api/assistant/users?profile=bot-a", nil)
+	listRes := httptest.NewRecorder()
+	router.ServeHTTP(listRes, listReq)
+	if listRes.Code != http.StatusOK {
+		t.Fatalf("list status=%d body=%s", listRes.Code, listRes.Body.String())
+	}
+	var listBody assistantUsersResponse
+	if err := json.Unmarshal(listRes.Body.Bytes(), &listBody); err != nil {
+		t.Fatal(err)
+	}
+	byID := map[string]assistantUserSummary{}
+	for _, user := range listBody.Users {
+		byID[user.UserID] = user
+	}
+	if byID["10001"].Favorability != 189 || byID["10001"].MergedFavorability == nil || *byID["10001"].MergedFavorability != 200 {
+		t.Fatalf("linked user list summary = %+v", byID["10001"])
+	}
+	if byID["10002"].MergedFavorability != nil {
+		t.Fatalf("unlinked user must not have merged_favorability: %+v", byID["10002"])
+	}
+
+	// 详情接口：profile 保留单账号原值 189（供编辑表单用），linked_summary 给出合并后的 200、消息数 2、画像 1、账号数 2。
+	detailReq := httptest.NewRequest(http.MethodGet, "/api/assistant/users/10001?profile=bot-a", nil)
+	detailRes := httptest.NewRecorder()
+	router.ServeHTTP(detailRes, detailReq)
+	if detailRes.Code != http.StatusOK {
+		t.Fatalf("detail status=%d body=%s", detailRes.Code, detailRes.Body.String())
+	}
+	var detailBody assistantUserDetailResponse
+	if err := json.Unmarshal(detailRes.Body.Bytes(), &detailBody); err != nil {
+		t.Fatal(err)
+	}
+	if detailBody.Profile.Favorability != 189 || detailBody.LinkedSummary == nil ||
+		detailBody.LinkedSummary.Favorability != 200 || detailBody.LinkedSummary.MessageCount != 2 ||
+		detailBody.LinkedSummary.PortraitCount != 1 || detailBody.LinkedSummary.AccountCount != 2 {
+		t.Fatalf("linked user detail = %+v", detailBody)
+	}
+
+	// 未关联用户详情不返回 linked_summary。
+	unlinkedReq := httptest.NewRequest(http.MethodGet, "/api/assistant/users/10002?profile=bot-a", nil)
+	unlinkedRes := httptest.NewRecorder()
+	router.ServeHTTP(unlinkedRes, unlinkedReq)
+	var unlinkedBody assistantUserDetailResponse
+	if err := json.Unmarshal(unlinkedRes.Body.Bytes(), &unlinkedBody); err != nil {
+		t.Fatal(err)
+	}
+	if unlinkedBody.LinkedSummary != nil {
+		t.Fatalf("unlinked user detail should have nil linked_summary: %+v", unlinkedBody.LinkedSummary)
+	}
+}

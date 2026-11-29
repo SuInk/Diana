@@ -188,13 +188,20 @@ func (r *Runtime) identityAccountForEvent(event MessageEvent) IdentityAccount {
 	}.normalized()
 }
 
-// linkedIdentityAccounts 返回当前发言者关联的其他账号（不含自己）。webChat、机器人
-// 和自己发出的消息一律没有关联：它们不是平台认证过的真人发言。
-func (r *Runtime) linkedIdentityAccounts(event MessageEvent) []IdentityAccount {
-	if r == nil || event.webChat || event.SenderIsBot || event.Outbound || strings.TrimSpace(event.UserID) == "" {
+// linkedIdentityAccountsFor 返回指定账号关联的其他账号（不含自己）。
+func (r *Runtime) linkedIdentityAccountsFor(profileID, platform, userID string) []IdentityAccount {
+	userID = strings.TrimSpace(userID)
+	if r == nil || userID == "" {
 		return nil
 	}
-	self := r.identityAccountForEvent(event)
+	self := IdentityAccount{
+		ProfileID: strings.TrimSpace(profileID),
+		Platform:  NormalizePlatformID(platform),
+		UserID:    userID,
+	}.normalized()
+	if r.identityAccountIsBot(self) {
+		return nil
+	}
 	group := r.identityGroup(self)
 	out := make([]IdentityAccount, 0, len(group))
 	for _, account := range group {
@@ -203,6 +210,16 @@ func (r *Runtime) linkedIdentityAccounts(event MessageEvent) []IdentityAccount {
 		}
 	}
 	return out
+}
+
+// linkedIdentityAccounts 返回当前发言者关联的其他账号（不含自己）。webChat、机器人
+// 和自己发出的消息一律没有关联：它们不是平台认证过的真人发言。
+func (r *Runtime) linkedIdentityAccounts(event MessageEvent) []IdentityAccount {
+	if r == nil || event.webChat || event.SenderIsBot || event.Outbound || strings.TrimSpace(event.UserID) == "" {
+		return nil
+	}
+	self := r.identityAccountForEvent(event)
+	return r.linkedIdentityAccountsFor(self.ProfileID, self.Platform, self.UserID)
 }
 
 // platformHasGlobalUserIDs 报告同一平台上不同机器人看到的用户 ID 是不是同一个号。
@@ -283,7 +300,14 @@ func (r *Runtime) linkedOwnerFor(cfg BotConfig, event MessageEvent) bool {
 	if cfg.IsOwnerEvent(probe) {
 		return false
 	}
-	self := r.identityAccountForEvent(event)
+	return r.linkedOwnerForAccount(cfg, r.identityAccountForEvent(event))
+}
+
+func (r *Runtime) linkedOwnerForAccount(cfg BotConfig, self IdentityAccount) bool {
+	if r == nil || self.UserID == "" {
+		return false
+	}
+	self = self.normalized()
 	group := r.identityGroup(self)
 	if len(group) < 2 || r.identityAccountIsBot(self) {
 		return false
@@ -319,6 +343,46 @@ func (r *Runtime) linkedOwnerFor(cfg BotConfig, event MessageEvent) bool {
 		}
 	}
 	return owned > 0
+}
+
+// isOwnerUserForEvent 判断某个目标用户 ID 在当前事件所属机器人上是否为主人（含跨平台关联主人）。
+func (r *Runtime) isOwnerUserForEvent(cfg BotConfig, event MessageEvent, userID string) bool {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return false
+	}
+	if userID == strings.TrimSpace(event.UserID) {
+		if cfg.IsOwnerEvent(event) {
+			return true
+		}
+		if event.webChat || event.SenderIsBot || event.Outbound {
+			return false
+		}
+	}
+	platform := NormalizePlatformID(firstNonEmpty(event.Platform, r.currentPlatform(event)))
+	profileID := r.eventProfileID(event)
+	probe := MessageEvent{
+		Platform:  platform,
+		ProfileID: profileID,
+		Kind:      event.Kind,
+		UserID:    userID,
+	}
+	if cfg.IsOwnerEvent(probe) {
+		return true
+	}
+	account := IdentityAccount{
+		ProfileID: profileID,
+		Platform:  platform,
+		UserID:    userID,
+	}.normalized()
+	cfgCheck := cfg
+	if cfgCheck.ID == "" {
+		cfgCheck.ID = profileID
+	}
+	if r.accountIsProfileOwner(cfgCheck, account) {
+		return true
+	}
+	return r.linkedOwnerForAccount(cfg, account)
 }
 
 // withLinkedOwner 给入站消息打上「因关联算主人」的标记。只在平台消息进门时调用
@@ -421,16 +485,21 @@ func GroupIdentityLinks(items []IdentityAccount) []IdentityPerson {
 	return out
 }
 
+func identityPlatformDisplayName(platform string) string {
+	normalized := NormalizePlatformID(platform)
+	// OneBot 是协议名，对人和模型说「QQ」才对得上号。
+	if normalized == PlatformOneBotV11 {
+		return "QQ"
+	}
+	if def, ok := PlatformByID(normalized); ok {
+		return def.Name
+	}
+	return strings.TrimSpace(platform)
+}
+
 // identityAccountLabel 把账号写成「Telegram @alice（12345）」这样给人和模型看。
 func identityAccountLabel(account IdentityAccount) string {
-	platform := account.Platform
-	if def, ok := PlatformByID(account.Platform); ok {
-		platform = def.Name
-	}
-	// OneBot 是协议名，对人和模型说「QQ」才对得上号。
-	if account.Platform == PlatformOneBotV11 {
-		platform = "QQ"
-	}
+	platform := identityPlatformDisplayName(account.Platform)
 	name := ""
 	switch {
 	case account.Username != "":

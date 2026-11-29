@@ -234,7 +234,7 @@ func (r *Runtime) loadUserMemoryProfile(ctx context.Context, event MessageEvent)
 		profile = UserMemoryProfile{UserID: userID, DisplayName: event.SenderNameOrID()}
 	}
 	if len(linked) > 0 {
-		profile = mergeLinkedUserProfiles(profile, ok, linked)
+		profile = MergeLinkedUserProfiles(profile, ok, linked)
 		ok = true
 	}
 	if !ok {
