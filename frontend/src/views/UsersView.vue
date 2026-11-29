@@ -70,6 +70,12 @@
                 <span class="muted mono" style="font-size: 11.5px">{{ user.user_id }}</span>
                 <span v-if="!botScope" class="badge">{{ user.bot_profile_id || "旧版记录" }}</span>
                 <span class="badge" :class="favorabilityClass(user.favorability)">好感 {{ user.favorability }}</span>
+                <span
+                  v-if="user.merged_favorability != null"
+                  class="badge"
+                  :class="favorabilityClass(user.merged_favorability)"
+                  title="跨平台关联账号合并后的实际好感度"
+                >合并 {{ user.merged_favorability }}</span>
                 <span v-if="user.ai?.likely" class="badge" title="不作为学说话的参照">机器人</span>
               </div>
               <p class="log-detail">
@@ -140,8 +146,20 @@
         </fieldset>
         <template v-else>
         <div class="cluster" style="gap: 8px">
-          <span class="badge" :class="favorabilityClass(detail.profile.favorability)">好感度 {{ detail.profile.favorability }}</span>
-          <span class="badge">消息 {{ formatNumber(detail.profile.message_count) }} 条</span>
+          <span class="badge" :class="favorabilityClass(detail.profile.favorability)">
+            {{ detail.linked_summary ? "本账号好感" : "好感度" }} {{ detail.profile.favorability }}
+          </span>
+          <span
+            v-if="detail.linked_summary"
+            class="badge"
+            :class="favorabilityClass(detail.linked_summary.favorability)"
+            :title="`跨平台关联共 ${detail.linked_summary.account_count} 个账号合并后的实际好感度`"
+          >
+            合并好感 {{ detail.linked_summary.favorability }}
+          </span>
+          <span class="badge">
+            消息 {{ formatNumber(detail.profile.message_count) }} 条<template v-if="detail.linked_summary">（合并 {{ formatNumber(detail.linked_summary.message_count) }} 条）</template>
+          </span>
           <span v-if="detail.profile.last_seen_at" class="muted" style="font-size: 12.5px">
             最近活跃 {{ formatTime(detail.profile.last_seen_at) }}
           </span>
@@ -675,7 +693,12 @@ async function unlinkAccount(account: IdentityAccount): Promise<void> {
     await unlinkIdentityAccount(account);
     toastSuccess("已解除关联");
     confirmUnlink.value = null;
-    if (user) await loadLinkedAccounts(user);
+    if (user) {
+      await loadLinkedAccounts(user);
+      const response = await getAssistantUser(user.user_id, user.bot_profile_id ?? "");
+      if (selected.value === user) detail.value = response;
+      reload();
+    }
   } catch (error) {
     toastError(error instanceof Error ? error.message : "解除关联失败");
   } finally {

@@ -18,15 +18,16 @@ import (
 // 上限（maxUserMemoryItems）同量级的两倍：本人的排前面，关联账号的补在后面。
 const linkedUserMemoryProfileLimit = 40
 
-// mergeLinkedUserProfiles 把关联账号的画像并进当前账号的画像。
+// MergeLinkedUserProfiles 把关联账号的画像并进当前账号的画像。
 //
 // 好感度：每个账号建档时都自带一份起始分（DefaultUserFavorability），合并时只累加
 // 各账号相对起始分的变化，再夹回可写区间。这样合并后的分数等于「这些互动全发生在
 // 同一个账号上」时的分数：负分不会因为换个平台就洗白，正分也不会因为多一个号就
 // 白送一份起始分。当前账号还没建档时按起始分算。
 //
-// 互动次数相加；画像和旧式记忆以本人的为准，关联账号的只补本人没有的条目。
-func mergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linked []UserMemoryProfile) UserMemoryProfile {
+// 互动次数相加；画像和旧式记忆以本人的为准，关联账号的只补本人没有的条目（单值栏目
+// 如居住地、职业、作息、时区若当前账号已有值，不再叠加关联账号的旧值）。
+func MergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linked []UserMemoryProfile) UserMemoryProfile {
 	if len(linked) == 0 {
 		return current
 	}
@@ -35,8 +36,12 @@ func mergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linke
 		score = DefaultUserFavorability
 	}
 	seenTrait := map[string]bool{}
+	seenSingleField := map[UserPortraitField]bool{}
 	for _, trait := range current.Portrait {
 		seenTrait[string(trait.Field)+"\x00"+trait.Value] = true
+		if spec, ok := portraitFieldSpec(trait.Field); ok && spec.Capacity == 1 {
+			seenSingleField[trait.Field] = true
+		}
 	}
 	seenMemory := map[string]bool{}
 	for _, item := range current.Memories {
@@ -48,6 +53,12 @@ func mergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linke
 		score += profile.Favorability - DefaultUserFavorability
 		current.MessageCount += profile.MessageCount
 		for _, trait := range profile.Portrait {
+			if spec, ok := portraitFieldSpec(trait.Field); ok && spec.Capacity == 1 {
+				if seenSingleField[trait.Field] {
+					continue
+				}
+				seenSingleField[trait.Field] = true
+			}
 			key := string(trait.Field) + "\x00" + trait.Value
 			if !seenTrait[key] {
 				seenTrait[key] = true
@@ -68,10 +79,8 @@ func mergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linke
 	return current
 }
 
-// loadLinkedUserMemoryProfiles 读当前发言者关联账号的画像。每个账号按它自己那台机器人
-// 的归属读：好感度本来就按机器人分开记。
-func (r *Runtime) loadLinkedUserMemoryProfiles(ctx context.Context, store UserMemoryStore, event MessageEvent) []UserMemoryProfile {
-	accounts := r.linkedIdentityAccounts(event)
+// loadLinkedUserMemoryProfilesFor 按指定关联账号列表读取各自机器人的画像档案。
+func (r *Runtime) loadLinkedUserMemoryProfilesFor(ctx context.Context, store UserMemoryStore, accounts []IdentityAccount) []UserMemoryProfile {
 	if len(accounts) == 0 || store == nil {
 		return nil
 	}
@@ -89,6 +98,89 @@ func (r *Runtime) loadLinkedUserMemoryProfiles(ctx context.Context, store UserMe
 		}
 	}
 	return out
+}
+
+// loadLinkedUserMemoryProfiles 读当前发言者关联账号的画像。每个账号按它自己那台机器人
+// 的归属读：好感度本来就按机器人分开记。
+func (r *Runtime) loadLinkedUserMemoryProfiles(ctx context.Context, store UserMemoryStore, event MessageEvent) []UserMemoryProfile {
+	return r.loadLinkedUserMemoryProfilesFor(ctx, store, r.linkedIdentityAccounts(event))
+}
+
+func (r *Runtime) linkedAccountsForTarget(event MessageEvent, userID string) []IdentityAccount {
+	userID = strings.TrimSpace(userID)
+	if r == nil || userID == "" {
+		return nil
+	}
+	if userID == strings.TrimSpace(event.UserID) {
+		return r.linkedIdentityAccounts(event)
+	}
+	return r.linkedIdentityAccountsFor(r.eventProfileID(event), firstNonEmpty(event.Platform, r.currentPlatform(event)), userID)
+}
+
+type targetUserMemoryState struct {
+	merged         UserMemoryProfile
+	current        UserMemoryProfile
+	currentFound   bool
+	found          bool
+	linkedAccounts []IdentityAccount
+	linkedProfiles []UserMemoryProfile
+}
+
+// loadTargetUserMemory 读取目标用户在当前机器人下的单账号档案，并合并其跨平台关联账号。
+func (r *Runtime) loadTargetUserMemory(ctx context.Context, store UserMemoryStore, event MessageEvent, userID string) (targetUserMemoryState, error) {
+	userID = strings.TrimSpace(userID)
+	current, currentFound, err := store.GetUserMemory(ctx, strings.TrimSpace(event.ProfileID), userID)
+	if err != nil {
+		return targetUserMemoryState{}, err
+	}
+	linkedAccounts := r.linkedAccountsForTarget(event, userID)
+	linkedProfiles := r.loadLinkedUserMemoryProfilesFor(ctx, store, linkedAccounts)
+	merged := current
+	found := currentFound
+	if !currentFound {
+		merged = UserMemoryProfile{UserID: userID}
+	}
+	if len(linkedProfiles) > 0 {
+		merged = MergeLinkedUserProfiles(merged, currentFound, linkedProfiles)
+		found = true
+	}
+	merged.UserID = userID
+	if strings.TrimSpace(merged.DisplayName) == "" {
+		for _, linked := range linkedProfiles {
+			if name := strings.TrimSpace(linked.DisplayName); name != "" {
+				merged.DisplayName = name
+				break
+			}
+		}
+	}
+	return targetUserMemoryState{
+		merged:         merged,
+		current:        current,
+		currentFound:   currentFound,
+		found:          found,
+		linkedAccounts: linkedAccounts,
+		linkedProfiles: linkedProfiles,
+	}, nil
+}
+
+// mergeUserMemoryProfileWithLinks 把刚写入当前账号的档案再与关联账号合并，
+// 保证后台好感度评估的 before / after / applied_delta 使用同一合并口径。
+func (r *Runtime) mergeUserMemoryProfileWithLinks(ctx context.Context, event MessageEvent, current UserMemoryProfile) UserMemoryProfile {
+	accounts := r.linkedIdentityAccounts(event)
+	if len(accounts) == 0 {
+		return current
+	}
+	r.mu.RLock()
+	store := r.userMemory
+	r.mu.RUnlock()
+	if store == nil {
+		return current
+	}
+	linked := r.loadLinkedUserMemoryProfilesFor(ctx, store, accounts)
+	if len(linked) == 0 {
+		return current
+	}
+	return MergeLinkedUserProfiles(current, true, linked)
 }
 
 // linkedMemorySubjects 是关联账号的个人记忆所在。多机器人时会话带「机器人 ID:」前缀，

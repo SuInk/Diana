@@ -3687,6 +3687,8 @@ export interface UserMemoryProfile {
   /** 门控器写出来的长期记忆条数，和 memory_count 不是一回事。 */
   structured_memory_count?: number;
   portrait_count?: number;
+  /** 存在跨平台关联账号时，后端按同一个人合并计算出的实际好感度。 */
+  merged_favorability?: number;
   /** 像不像机器人：长期记忆门控顺带打的分，攒够几次才算数；主人可以手动改判。 */
   ai?: UserAIJudgment;
   last_seen_at?: string;
@@ -3849,11 +3851,19 @@ export interface UserStructuredMemory {
   updated_at: string;
 }
 
+export interface AssistantLinkedUserSummary {
+  favorability: number;
+  message_count: number;
+  portrait_count: number;
+  account_count: number;
+}
+
 export interface AssistantUserDetailResponse {
   profile: UserMemoryProfile;
   favorability_changes: UserFavorabilityChange[];
   portrait_fields: PortraitFieldSpec[];
   structured_memories: UserStructuredMemory[];
+  linked_summary?: AssistantLinkedUserSummary;
 }
 
 export function listAssistantUsers(

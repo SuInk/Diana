@@ -93,13 +93,21 @@ func (h *BotHandler) editAssistantUser(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+type assistantLinkedUserSummary struct {
+	Favorability  int `json:"favorability"`
+	MessageCount  int `json:"message_count"`
+	PortraitCount int `json:"portrait_count"`
+	AccountCount  int `json:"account_count"`
+}
+
 type assistantUserSummary struct {
 	assistant.UserMemoryProfile
 	// MemoryCount 数的是原始发言缓冲（profile.Memories），不是长期记忆。真正的
 	// 长期记忆条数在 StructuredMemoryCount 里。
-	MemoryCount           int `json:"memory_count"`
-	StructuredMemoryCount int `json:"structured_memory_count"`
-	PortraitCount         int `json:"portrait_count"`
+	MemoryCount           int  `json:"memory_count"`
+	StructuredMemoryCount int  `json:"structured_memory_count"`
+	PortraitCount         int  `json:"portrait_count"`
+	MergedFavorability    *int `json:"merged_favorability,omitempty"`
 }
 
 type assistantUsersResponse struct {
@@ -121,6 +129,59 @@ type assistantUserDetailResponse struct {
 	// StructuredMemories 才是门控器写出来的长期记忆。Profile.Memories 是原始发言
 	// 的环形缓冲，只留给排查用，控制台按「最近发言」显示。
 	StructuredMemories []assistant.StructuredMemoryItem `json:"structured_memories"`
+	// LinkedSummary 在该账号存在跨平台关联账号时，展示运行时按同一个人合并后的好感度、
+	// 消息总数与画像条数；编辑表单仍只修改当前机器人下这一个账号的原值。
+	LinkedSummary *assistantLinkedUserSummary `json:"linked_summary,omitempty"`
+}
+
+func (h *BotHandler) linkedUserSummary(ctx context.Context, profile assistant.UserMemoryProfile, links []assistant.IdentityAccount) *assistantLinkedUserSummary {
+	if h.sqlite == nil || len(links) == 0 || strings.TrimSpace(profile.UserID) == "" {
+		return nil
+	}
+	var self *assistant.IdentityAccount
+	for i := range links {
+		item := links[i]
+		if strings.TrimSpace(item.UserID) != strings.TrimSpace(profile.UserID) {
+			continue
+		}
+		if strings.TrimSpace(profile.BotProfileID) != "" && strings.TrimSpace(item.ProfileID) != strings.TrimSpace(profile.BotProfileID) {
+			continue
+		}
+		self = &links[i]
+		break
+	}
+	if self == nil || strings.TrimSpace(self.PersonID) == "" {
+		return nil
+	}
+	others := make([]assistant.IdentityAccount, 0)
+	accountCount := 0
+	for _, item := range links {
+		if item.PersonID != self.PersonID {
+			continue
+		}
+		accountCount++
+		if item.ProfileID == self.ProfileID && item.Platform == self.Platform && item.UserID == self.UserID {
+			continue
+		}
+		others = append(others, item)
+	}
+	if accountCount < 2 {
+		return nil
+	}
+	linkedProfiles := make([]assistant.UserMemoryProfile, 0, len(others))
+	for _, account := range others {
+		other, found, err := h.sqlite.GetUserMemoryExact(ctx, account.ProfileID, account.UserID)
+		if err == nil && found {
+			linkedProfiles = append(linkedProfiles, other)
+		}
+	}
+	merged := assistant.MergeLinkedUserProfiles(profile, true, linkedProfiles)
+	return &assistantLinkedUserSummary{
+		Favorability:  merged.Favorability,
+		MessageCount:  merged.MessageCount,
+		PortraitCount: len(merged.Portrait),
+		AccountCount:  accountCount,
+	}
 }
 
 // listAssistantUsers 返回机器人记住的人员画像列表，供控制台人员管理使用。
@@ -151,6 +212,7 @@ func (h *BotHandler) listAssistantUsers(c *gin.Context) {
 			memoryCounts[profileID] = counts
 		}
 	}
+	links, _ := h.sqlite.ListIdentityLinks(c.Request.Context())
 	users := make([]assistantUserSummary, 0, len(profiles))
 	for _, profile := range profiles {
 		summary := assistantUserSummary{
@@ -158,6 +220,10 @@ func (h *BotHandler) listAssistantUsers(c *gin.Context) {
 			MemoryCount:           len(profile.Memories),
 			StructuredMemoryCount: memoryCounts[profile.BotProfileID][profile.UserID],
 			PortraitCount:         len(profile.Portrait),
+		}
+		if linked := h.linkedUserSummary(c.Request.Context(), profile, links); linked != nil {
+			score := linked.Favorability
+			summary.MergedFavorability = &score
 		}
 		// 列表只要条数，正文放在详情接口，避免人员多时响应过大。
 		summary.Memories = nil
@@ -216,11 +282,14 @@ func (h *BotHandler) getAssistantUser(c *gin.Context) {
 	if memories == nil {
 		memories = []assistant.StructuredMemoryItem{}
 	}
+	links, _ := h.sqlite.ListIdentityLinks(c.Request.Context())
+	linkedSummary := h.linkedUserSummary(c.Request.Context(), profile, links)
 	c.JSON(http.StatusOK, assistantUserDetailResponse{
 		Profile:             profile,
 		FavorabilityChanges: changes,
 		PortraitFields:      assistant.PortraitFieldSpecs(),
 		StructuredMemories:  memories,
+		LinkedSummary:       linkedSummary,
 	})
 }
 

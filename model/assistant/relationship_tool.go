@@ -184,8 +184,8 @@ func (t *dianaRelationshipTool) Run(ctx context.Context, input map[string]any) (
 		if targetID == "" {
 			return "", fmt.Errorf("修改好感度时必须提供有效的 target_user_id 或 @ 目标用户")
 		}
-		ownerID := t.runtime.effectiveConfigForEvent(t.event).OwnerIDForEvent(t.event)
-		if targetID == ownerID {
+		cfg := t.runtime.effectiveConfigForEvent(t.event)
+		if t.runtime.isOwnerUserForEvent(cfg, t.event, targetID) {
 			// 主人的好感度现在也照常记录，但只由日常互动攒出来。挡掉自己给自己
 			// 设分有两层理由：自己填的数不叫记录；而且主人说「给他加 5 分」时
 			// 模型偶尔会把目标认成主人自己，这里正好兜住。
@@ -234,6 +234,7 @@ func (t *dianaRelationshipTool) runPortraitOperation(ctx context.Context, operat
 
 	update := UserMemoryUpdate{Administrative: true}
 	message := ""
+	var writeEvents []MessageEvent
 	if operation == "portrait_set" {
 		value := strings.TrimSpace(configToolString(input, "portrait_value"))
 		trait, valid := NormalizePortraitTrait(UserPortraitTrait{
@@ -246,42 +247,75 @@ func (t *dianaRelationshipTool) runPortraitOperation(ctx context.Context, operat
 		}
 		update.PortraitTraits = []UserPortraitTrait{trait}
 		message = fmt.Sprintf("已把「%s」记进画像的%s栏。", trait.Value, trait.Label)
-	} else if value := strings.TrimSpace(configToolString(input, "portrait_value")); value != "" {
-		// 一栏能存好几条（爱好、其他等），用户说「别记牙不好」时只该删那一条；
-		// 早先这里不看 portrait_value 直接清栏，同栏其他条目跟着丢了。
-		current, err := t.currentPortrait(ctx, targetID)
-		if err != nil {
-			return "", err
+		writeEvents = []MessageEvent{t.targetMemoryEvent(targetID, "")}
+	} else {
+		t.runtime.mu.RLock()
+		store := t.runtime.userMemory
+		t.runtime.mu.RUnlock()
+		if store == nil {
+			return "", fmt.Errorf("当前未启用用户关系存储")
 		}
-		matches := MatchPortraitValues(current, field, value)
-		if len(matches) != 1 {
-			existing := make([]string, 0)
-			for _, trait := range current {
-				if trait.Field == field {
-					existing = append(existing, "「"+trait.Value+"」")
+		state, err := t.runtime.loadTargetUserMemory(ctx, store, t.event, targetID)
+		if err != nil {
+			return "", fmt.Errorf("读取人员画像失败: %w", err)
+		}
+		if value := strings.TrimSpace(configToolString(input, "portrait_value")); value != "" {
+			// 一栏能存好几条（爱好、其他等），用户说「别记牙不好」时只该删那一条；
+			// 早先这里不看 portrait_value 直接清栏，同栏其他条目跟着丢了。
+			matches := MatchPortraitValues(state.merged.Portrait, field, value)
+			if len(matches) != 1 {
+				existing := make([]string, 0)
+				for _, trait := range state.merged.Portrait {
+					if trait.Field == field {
+						existing = append(existing, "「"+trait.Value+"」")
+					}
+				}
+				if len(existing) == 0 {
+					return "", fmt.Errorf("画像的%s栏是空的，没有可删的内容", PortraitFieldLabel(field))
+				}
+				return "", fmt.Errorf("%s栏里没有唯一匹配「%s」的条目，现有：%s；portrait_value 请照抄要删的那条", PortraitFieldLabel(field), value, strings.Join(existing, "、"))
+			}
+			matchedValue := matches[0]
+			update.PortraitValueRemovals = []UserPortraitTrait{{Field: field, Value: matchedValue}}
+			message = fmt.Sprintf("已从画像的%s栏删掉「%s」，同栏其他条目保留。", PortraitFieldLabel(field), matchedValue)
+			if portraitHasValue(state.current.Portrait, field, matchedValue) {
+				writeEvents = append(writeEvents, t.targetMemoryEvent(targetID, ""))
+			}
+			for _, account := range state.linkedAccounts {
+				linkedProfile, ok, loadErr := store.GetUserMemory(ctx, account.ProfileID, account.UserID)
+				if loadErr == nil && ok && portraitHasValue(linkedProfile.Portrait, field, matchedValue) {
+					writeEvents = append(writeEvents, t.linkedMemoryEvent(account))
 				}
 			}
-			if len(existing) == 0 {
-				return "", fmt.Errorf("画像的%s栏是空的，没有可删的内容", PortraitFieldLabel(field))
+			if len(writeEvents) == 0 {
+				writeEvents = []MessageEvent{t.targetMemoryEvent(targetID, "")}
 			}
-			return "", fmt.Errorf("%s栏里没有唯一匹配「%s」的条目，现有：%s；portrait_value 请照抄要删的那条", PortraitFieldLabel(field), value, strings.Join(existing, "、"))
+		} else {
+			update.PortraitRemovals = []UserPortraitField{field}
+			message = fmt.Sprintf("已清空画像的%s栏。", PortraitFieldLabel(field))
+			writeEvents = append(writeEvents, t.targetMemoryEvent(targetID, ""))
+			for _, account := range state.linkedAccounts {
+				linkedProfile, ok, loadErr := store.GetUserMemory(ctx, account.ProfileID, account.UserID)
+				if loadErr == nil && ok && portraitHasField(linkedProfile.Portrait, field) {
+					writeEvents = append(writeEvents, t.linkedMemoryEvent(account))
+				}
+			}
 		}
-		update.PortraitValueRemovals = []UserPortraitTrait{{Field: field, Value: matches[0]}}
-		message = fmt.Sprintf("已从画像的%s栏删掉「%s」，同栏其他条目保留。", PortraitFieldLabel(field), matches[0])
-	} else {
-		update.PortraitRemovals = []UserPortraitField{field}
-		message = fmt.Sprintf("已清空画像的%s栏。", PortraitFieldLabel(field))
 	}
 
-	profile, written := t.runtime.writeUserMemory(t.targetMemoryEvent(targetID, ""), update)
-	if !written {
+	writtenAny := false
+	for _, targetEvent := range writeEvents {
+		if _, written := t.runtime.writeUserMemory(targetEvent, update); written {
+			writtenAny = true
+		}
+	}
+	if !writtenAny {
 		return "", fmt.Errorf("保存人员画像失败")
 	}
 	snapshot, err := t.relationshipSnapshot(ctx, targetID, "", true)
 	if err != nil {
 		return "", err
 	}
-	snapshot.Portrait = profile.Portrait
 	return marshalDianaRelationshipResult(dianaRelationshipResult{
 		OK:      true,
 		Action:  operation,
@@ -290,18 +324,32 @@ func (t *dianaRelationshipTool) runPortraitOperation(ctx context.Context, operat
 	})
 }
 
-func (t *dianaRelationshipTool) currentPortrait(ctx context.Context, targetID string) ([]UserPortraitTrait, error) {
-	t.runtime.mu.RLock()
-	store := t.runtime.userMemory
-	t.runtime.mu.RUnlock()
-	if store == nil {
-		return nil, fmt.Errorf("当前未启用用户关系存储")
+func portraitHasField(traits []UserPortraitTrait, field UserPortraitField) bool {
+	for _, trait := range traits {
+		if trait.Field == field {
+			return true
+		}
 	}
-	profile, _, err := store.GetUserMemory(ctx, strings.TrimSpace(t.event.ProfileID), targetID)
-	if err != nil {
-		return nil, fmt.Errorf("读取人员画像失败: %w", err)
+	return false
+}
+
+func portraitHasValue(traits []UserPortraitTrait, field UserPortraitField, value string) bool {
+	for _, trait := range traits {
+		if trait.Field == field && trait.Value == value {
+			return true
+		}
 	}
-	return profile.Portrait, nil
+	return false
+}
+
+func (t *dianaRelationshipTool) linkedMemoryEvent(account IdentityAccount) MessageEvent {
+	return MessageEvent{
+		Platform:  account.Platform,
+		ProfileID: account.ProfileID,
+		Kind:      t.event.Kind,
+		UserID:    account.UserID,
+		MessageID: t.event.MessageID,
+	}
 }
 
 func (t *dianaRelationshipTool) updatedFavorability(ctx context.Context, operation string, targetID string, input map[string]any) (int, error) {
@@ -311,27 +359,48 @@ func (t *dianaRelationshipTool) updatedFavorability(ctx context.Context, operati
 	if store == nil {
 		return 0, fmt.Errorf("当前未启用用户关系存储")
 	}
-	profile, _, err := store.GetUserMemory(ctx, strings.TrimSpace(t.event.ProfileID), targetID)
+	state, err := t.runtime.loadTargetUserMemory(ctx, store, t.event, targetID)
 	if err != nil {
 		return 0, fmt.Errorf("读取用户关系失败: %w", err)
 	}
 	valueKey := "value"
-	value := 0
 	if operation == "adjust" {
 		valueKey = "delta"
-		value = profile.Favorability
 	}
 	change, err := strconv.Atoi(strings.TrimSpace(configToolString(input, valueKey)))
 	if err != nil {
 		return 0, fmt.Errorf("%s 必须是整数", valueKey)
 	}
-	value += change
-	if value < MinimumFavorability || value > MaximumFavorability {
-		return 0, fmt.Errorf("好感度必须在 %d 到 %d 之间", MinimumFavorability, MaximumFavorability)
+	linkedOffset := 0
+	for _, linked := range state.linkedProfiles {
+		linkedOffset += linked.Favorability - DefaultUserFavorability
 	}
-	updated, err := t.runtime.saveUserMemory(ctx, store, t.targetMemoryEvent(targetID, profile.DisplayName), UserMemoryUpdate{
+	var rawTarget int
+	if operation == "adjust" {
+		baseCurrent := state.current.Favorability
+		if !state.currentFound && len(state.linkedProfiles) > 0 {
+			baseCurrent = DefaultUserFavorability
+		}
+		desiredTotal := state.merged.Favorability + change
+		if desiredTotal < MinimumFavorability || desiredTotal > MaximumFavorability {
+			return 0, fmt.Errorf("好感度必须在 %d 到 %d 之间", MinimumFavorability, MaximumFavorability)
+		}
+		rawTarget = baseCurrent + change
+		if rawTarget < MinimumFavorability || rawTarget > MaximumFavorability {
+			return 0, fmt.Errorf("调整后的当前账号好感度超出可写范围（%d 到 %d）", MinimumFavorability, MaximumFavorability)
+		}
+	} else {
+		if change < MinimumFavorability || change > MaximumFavorability {
+			return 0, fmt.Errorf("好感度必须在 %d 到 %d 之间", MinimumFavorability, MaximumFavorability)
+		}
+		rawTarget = change - linkedOffset
+		if rawTarget < MinimumFavorability || rawTarget > MaximumFavorability {
+			return 0, fmt.Errorf("目标好感度 %d 扣除关联账号偏移 %+d 后超出当前账号可写范围（%d 到 %d）", change, linkedOffset, MinimumFavorability, MaximumFavorability)
+		}
+	}
+	updated, err := t.runtime.saveUserMemory(ctx, store, t.targetMemoryEvent(targetID, state.current.DisplayName), UserMemoryUpdate{
 		OwnerID:                    t.runtime.effectiveConfigForEvent(t.event).OwnerID,
-		SetFavorability:            &value,
+		SetFavorability:            &rawTarget,
 		FavorabilityChangeSource:   "owner_" + operation,
 		FavorabilityChangeReason:   relationshipChangeReason(operation, input),
 		FavorabilityChangeOperator: strings.TrimSpace(t.event.UserID),
@@ -340,7 +409,7 @@ func (t *dianaRelationshipTool) updatedFavorability(ctx context.Context, operati
 	if err != nil {
 		return 0, fmt.Errorf("保存用户好感度失败: %w", err)
 	}
-	return updated.Favorability, nil
+	return MergeLinkedUserProfiles(updated, true, state.linkedProfiles).Favorability, nil
 }
 
 // targetMemoryEvent 是主人改别人档案（好感度、画像、恋爱状态）时写库用的事件。
@@ -412,19 +481,19 @@ func (t *dianaRelationshipTool) relationshipSnapshot(ctx context.Context, userID
 	if store == nil {
 		return dianaRelationshipSnapshot{}, fmt.Errorf("当前未启用用户关系存储")
 	}
-	profile, found, err := store.GetUserMemory(ctx, strings.TrimSpace(t.event.ProfileID), userID)
+	state, err := t.runtime.loadTargetUserMemory(ctx, store, t.event, userID)
 	if err != nil {
 		return dianaRelationshipSnapshot{}, fmt.Errorf("读取用户关系失败: %w", err)
 	}
-	if !found {
-		profile = UserMemoryProfile{UserID: userID}
-	}
-	profile.UserID = userID
+	profile := state.merged
 	if strings.TrimSpace(profile.DisplayName) == "" {
 		profile.DisplayName = firstNonEmpty(strings.TrimSpace(fallbackName), relationshipEventDisplayName(t.event, userID), userID)
 	}
 	policyConfig := t.runtime.effectiveConfigForEvent(t.event)
 	policyConfig.OwnerID = policyConfig.OwnerIDForEvent(t.event)
+	if t.runtime.isOwnerUserForEvent(policyConfig, t.event, userID) {
+		policyConfig.OwnerID = userID
+	}
 	policy := RelationshipPolicyForConfig(policyConfig, profile, userID)
 	var portrait []UserPortraitTrait
 	if includePortrait {
@@ -441,7 +510,7 @@ func (t *dianaRelationshipTool) relationshipSnapshot(ctx context.Context, userID
 		CanEditImage:     policy.AllowImageEditing,
 		CanDocumentOCR:   policy.AllowDocumentOCR,
 		Owner:            policy.Owner,
-		HasHistory:       found,
+		HasHistory:       state.found,
 		Portrait:         portrait,
 	}, nil
 }
@@ -517,23 +586,112 @@ func (t *dianaRelationshipTool) marshalWithRecentChanges(ctx context.Context, in
 		}
 	}
 	profileID, userID := strings.TrimSpace(t.event.ProfileID), result.Target.UserID
-	total, err := historyStore.CountUserFavorabilityChanges(ctx, profileID, userID, 0)
-	if err != nil {
-		return "", fmt.Errorf("读取好感度变化记录失败: %w", err)
-	}
-	matched := total
-	if beforeID > 0 {
-		if matched, err = historyStore.CountUserFavorabilityChanges(ctx, profileID, userID, beforeID); err != nil {
+	limit := toolKeysetFetchLimit(ctx, chatHistoryCount(input, "history_limit", defaultRelationshipHistoryLimit))
+	linkedAccounts := t.runtime.linkedAccountsForTarget(t.event, userID)
+
+	var (
+		total   int
+		matched int
+		changes []UserFavorabilityChange
+	)
+	if len(linkedAccounts) == 0 {
+		total, err = historyStore.CountUserFavorabilityChanges(ctx, profileID, userID, 0)
+		if err != nil {
 			return "", fmt.Errorf("读取好感度变化记录失败: %w", err)
 		}
-	}
-	limit := toolKeysetFetchLimit(ctx, chatHistoryCount(input, "history_limit", defaultRelationshipHistoryLimit))
-	changes, err := historyStore.ListUserFavorabilityChanges(ctx, profileID, userID, beforeID, limit)
-	if err != nil {
-		return "", fmt.Errorf("读取好感度变化记录失败: %w", err)
+		matched = total
+		if beforeID > 0 {
+			if matched, err = historyStore.CountUserFavorabilityChanges(ctx, profileID, userID, beforeID); err != nil {
+				return "", fmt.Errorf("读取好感度变化记录失败: %w", err)
+			}
+		}
+		changes, err = historyStore.ListUserFavorabilityChanges(ctx, profileID, userID, beforeID, limit)
+		if err != nil {
+			return "", fmt.Errorf("读取好感度变化记录失败: %w", err)
+		}
+	} else {
+		type historyAccountQuery struct {
+			profileID string
+			platform  string
+			userID    string
+			linked    bool
+		}
+		selfProfileID := firstNonEmpty(profileID, t.runtime.eventProfileID(t.event))
+		queries := make([]historyAccountQuery, 0, 1+len(linkedAccounts))
+		queries = append(queries, historyAccountQuery{
+			profileID: selfProfileID,
+			platform:  firstNonEmpty(t.event.Platform, t.runtime.currentPlatform(t.event)),
+			userID:    userID,
+		})
+		for _, account := range linkedAccounts {
+			queries = append(queries, historyAccountQuery{
+				profileID: account.ProfileID,
+				platform:  account.Platform,
+				userID:    account.UserID,
+				linked:    true,
+			})
+		}
+		showLinkedPlatform := t.event.Kind == EventKindPrivate && userID == strings.TrimSpace(t.event.UserID)
+		seenID := make(map[int64]bool)
+		merged := make([]UserFavorabilityChange, 0, limit)
+		for _, q := range queries {
+			cTotal, countErr := historyStore.CountUserFavorabilityChanges(ctx, q.profileID, q.userID, 0)
+			if countErr != nil {
+				return "", fmt.Errorf("读取好感度变化记录失败: %w", countErr)
+			}
+			total += cTotal
+			if beforeID > 0 {
+				cMatched, matchErr := historyStore.CountUserFavorabilityChanges(ctx, q.profileID, q.userID, beforeID)
+				if matchErr != nil {
+					return "", fmt.Errorf("读取好感度变化记录失败: %w", matchErr)
+				}
+				matched += cMatched
+			} else {
+				matched += cTotal
+			}
+			items, listErr := historyStore.ListUserFavorabilityChanges(ctx, q.profileID, q.userID, beforeID, limit)
+			if listErr != nil {
+				return "", fmt.Errorf("读取好感度变化记录失败: %w", listErr)
+			}
+			for _, item := range items {
+				if item.ID > 0 {
+					if seenID[item.ID] {
+						continue
+					}
+					seenID[item.ID] = true
+				}
+				if q.linked {
+					// 跨平台关联记录统一按目标账号口径返回，不把另一平台的账号、群号和消息 ID 漏进当前会话。
+					item.UserID = userID
+					item.GroupID = ""
+					item.MessageID = ""
+					if showLinkedPlatform {
+						item.Platform = identityPlatformDisplayName(q.platform)
+					}
+				}
+				merged = append(merged, item)
+			}
+		}
+		sort.SliceStable(merged, func(i, j int) bool {
+			if merged[i].ID != merged[j].ID {
+				return merged[i].ID > merged[j].ID
+			}
+			return merged[i].CreatedAt.After(merged[j].CreatedAt)
+		})
+		if len(merged) > limit {
+			merged = merged[:limit]
+		}
+		changes = merged
 	}
 	if result.ReplyGuidance == "" {
 		result.ReplyGuidance = relationshipReplyGuidance
+	}
+	if len(linkedAccounts) > 0 {
+		if t.event.Kind == EventKindPrivate && userID == strings.TrimSpace(t.event.UserID) {
+			result.ReplyGuidance += "目标已关联跨平台账号，好感度、互动次数、画像与 recent_changes 均已合并；recent_changes 中每条记录的 before_score/after_score 为当时单账号分值，增减以 delta 为准。"
+		} else {
+			result.ReplyGuidance += "目标的关系统计与近期增减已按同一个人合并；recent_changes 中每条记录的 before_score/after_score 为当时单账号分值，增减以 delta 为准；不要主动提及对方关联了哪些其他平台或账号。"
+		}
 	}
 	return marshalToolCursorPage(ctx, len(changes), matched, func(i int) KeysetCursor {
 		return KeysetCursor{At: changes[i].CreatedAt, ID: strconv.FormatInt(changes[i].ID, 10)}
