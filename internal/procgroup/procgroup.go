@@ -63,3 +63,25 @@ func Kill(cmd *exec.Cmd) error {
 	}
 	return killProcessGroup(cmd)
 }
+
+// BindToParent 让一个已经 Start、用 Isolate/Configure 放进独立进程组的常驻子进程
+// 在 Diana 退出时跟着整组退出，不管 Diana 是正常退出、被 SIGKILL、崩溃，还是 exec
+// 原地重启。
+//
+// 独立进程组是为了能整组收掉孙进程，代价是 Diana 自己的进程组收到的信号（终端 Ctrl-C、
+// 服务管理器只杀主进程）不再波及它；Diana 被 SIGKILL 或 exec 换掉时 defer 也不跑，
+// Chrome 这类不读 stdin 的进程就被过继给 init 一直活着，一组 headless Chrome 连同
+// 渲染进程常驻几百 MB。Linux 的 Pdeathsig 只管 fork 它的那条线程、macOS 没有对应机制，
+// 所以这里不依赖内核特性：起一个加入子进程那一组的看门狗 sh，stdin 接一条只有 Diana
+// 握着写端的管道。写端带 CLOEXEC，Diana 不论怎么没的（含 exec），内核都会关掉它，
+// 看门狗读到 EOF 就整组 SIGKILL。看门狗本身在组里，调用方用 Kill 收组时它一起走；
+// 子进程自己先退出时，调用方 Wait 返回后再 Kill 一次把看门狗收掉。
+//
+// Windows 上什么也不做（taskkill /T 依赖父子关系，那边另说）。看门狗起不来（没有 sh）
+// 时返回错误，子进程照常运行，只是失去这层兜底。
+func BindToParent(cmd *exec.Cmd) error {
+	if cmd == nil || cmd.Process == nil {
+		return nil
+	}
+	return bindToParent(cmd)
+}

@@ -912,13 +912,19 @@ func (cfg BotConfig) sandboxBrowserEnabled() bool {
 	return !cfg.AgentSandboxBrowserDisabled && !cfg.agentSafeMode() && cfg.AgentBrowserOperationAccess.WithDefaults().Mode != BrowserAccessDisabled
 }
 
+// browserPoolExecutable 是群友沙箱和个人浏览器池在 Runtime 自己建池子时用的浏览器
+// 路径；nil 表示跟着自动查找。测试在 TestMain 里换成不存在的路径：单元测试不该真拉起
+// Chrome，以前用例调到 browser_* 时会起一组 headless Chrome，用例结束没人关，
+// 测试进程被取代或超时杀掉后它们一直挂着。
+var browserPoolExecutable func() string
+
 // sandboxBrowserFor 给群友一个按会话隔离的公网沙箱浏览器：同一个群（或同一个私聊）
 // 前后几轮接着用同一个页面，不同会话互不相干，空闲 5 分钟或进程名额被占满时连 profile
 // 一起删掉。
 func (r *Runtime) sandboxBrowserFor(cfg BotConfig, event MessageEvent) *browserbox.UserBrowserSession {
 	r.mu.Lock()
 	if r.sandboxBrowsers == nil {
-		r.sandboxBrowsers = browserbox.NewSandboxSessionPool(filepath.Dir(AgentWorkspaceDir()), nil)
+		r.sandboxBrowsers = browserbox.NewSandboxSessionPool(filepath.Dir(AgentWorkspaceDir()), browserPoolExecutable)
 	}
 	pool := r.sandboxBrowsers
 	r.mu.Unlock()
@@ -928,7 +934,7 @@ func (r *Runtime) sandboxBrowserFor(cfg BotConfig, event MessageEvent) *browserb
 func (r *Runtime) personalBrowserFor(cfg BotConfig, event MessageEvent, hosts []string) *browserbox.UserBrowserSession {
 	r.mu.Lock()
 	if r.userBrowsers == nil {
-		r.userBrowsers = browserbox.NewUserSessionPool(filepath.Dir(AgentWorkspaceDir()), nil)
+		r.userBrowsers = browserbox.NewUserSessionPool(filepath.Dir(AgentWorkspaceDir()), browserPoolExecutable)
 	}
 	pool := r.userBrowsers
 	r.mu.Unlock()

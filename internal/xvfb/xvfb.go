@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SuInk/diana/internal/procgroup"
 	"github.com/SuInk/diana/internal/termux"
 )
 
@@ -85,7 +86,8 @@ func Start(width, height int) (*Display, error) {
 	defer reader.Close()
 	screen := fmt.Sprintf("%dx%dx%d", width, height, depth)
 	// -nolisten tcp：这块屏只给同一台机器上的 Chromium 用，不对外开 X 端口。
-	cmd := exec.Command("Xvfb", "-displayfd", "3", "-screen", "0", screen, "-nolisten", "tcp")
+	// 自成一组并挂上看门狗：Xvfb 不读 stdin，Diana 被杀或 exec 重启时不这样做就会一直留着。
+	cmd := procgroup.Isolate(exec.Command("Xvfb", "-displayfd", "3", "-screen", "0", screen, "-nolisten", "tcp"))
 	cmd.ExtraFiles = []*os.File{writer}
 	// Xvfb 起不来的理由只写在它自己的输出里（缺 mesa、权限不对、显示号被占），
 	// 不带出来的话用户看到的只是一句「没有报出显示号」。
@@ -97,11 +99,14 @@ func Start(width, height int) (*Display, error) {
 	}
 	// 写端留在父进程里的话，Xvfb 退出后这里的读也不会返回 EOF。
 	writer.Close()
+	_ = procgroup.BindToParent(cmd)
 	exited := make(chan struct{})
 	go func() {
 		defer recoverGoroutinePanic("wait")
 		defer close(exited)
 		_ = cmd.Wait()
+		// Xvfb 自己退出时组里还剩看门狗，一起收掉。
+		_ = procgroup.Kill(cmd)
 	}()
 
 	number := make(chan string, 1)
@@ -119,13 +124,13 @@ func Start(width, height int) (*Display, error) {
 	select {
 	case value := <-number:
 		if _, err := strconv.Atoi(value); err != nil {
-			_ = cmd.Process.Kill()
+			_ = procgroup.Kill(cmd)
 			<-exited
 			return nil, fmt.Errorf("虚拟显示起不来：%s", failureReason(diagnostics))
 		}
 		return &Display{cmd: cmd, name: ":" + value, exited: exited}, nil
 	case <-time.After(startTimeout):
-		_ = cmd.Process.Kill()
+		_ = procgroup.Kill(cmd)
 		<-exited
 		return nil, fmt.Errorf("虚拟显示启动超时：%s", failureReason(diagnostics))
 	}
@@ -171,7 +176,7 @@ func (d *Display) Stop() {
 	if d == nil || d.cmd == nil || d.cmd.Process == nil {
 		return
 	}
-	_ = d.cmd.Process.Kill()
+	_ = procgroup.Kill(d.cmd)
 	if d.exited != nil {
 		<-d.exited
 	}

@@ -23,3 +23,5 @@ func killProcessGroup(cmd *exec.Cmd) error {
 	}
 	return cmd.Process.Kill()
 }
+
+func bindToParent(*exec.Cmd) error { return nil }
