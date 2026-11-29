@@ -2823,6 +2823,12 @@ export interface StatsServerSummary {
   memory_used_bytes?: number;
   memory_usage_percent?: number;
   process_memory_bytes?: number;
+  /** 最近 24 小时（重启清零）本进程常驻内存的峰值、峰值时间和均值，每分钟采一次 */
+  process_memory_peak_bytes?: number;
+  process_memory_peak_at?: string;
+  process_memory_avg_bytes?: number;
+  /** 上面这组统计里最早那个样本的时间 */
+  process_memory_since?: string;
   /** Diana 数据目录体积；首次采样跑完前是 0 */
   process_storage_bytes?: number;
   storage_path?: string;

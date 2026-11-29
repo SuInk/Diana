@@ -31,6 +31,12 @@ type DashboardServerStats struct {
 	MemoryUsedBytes    uint64  `json:"memory_used_bytes,omitempty"`
 	MemoryUsagePercent float64 `json:"memory_usage_percent,omitempty"`
 	ProcessMemoryBytes uint64  `json:"process_memory_bytes,omitempty"`
+	// 最近 24 小时（不跨重启）本进程常驻内存的峰值和均值，每分钟采一次；
+	// ProcessMemorySince 是最早那个样本的时间，前端据此写「近 N 小时」。
+	ProcessMemoryPeakBytes uint64     `json:"process_memory_peak_bytes,omitempty"`
+	ProcessMemoryPeakAt    *time.Time `json:"process_memory_peak_at,omitempty"`
+	ProcessMemoryAvgBytes  uint64     `json:"process_memory_avg_bytes,omitempty"`
+	ProcessMemorySince     *time.Time `json:"process_memory_since,omitempty"`
 	// ProcessStorageBytes 是 Diana 数据目录的体积，也就是它自己占掉的磁盘。
 	// 首次采样还没跑完时是 0，下一次就有值。
 	ProcessStorageBytes       uint64  `json:"process_storage_bytes"`

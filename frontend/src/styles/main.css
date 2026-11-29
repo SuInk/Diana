@@ -6355,6 +6355,15 @@ a.nav-action {
   min-width: 0;
 }
 
+.dashboard-runtime-hint {
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .dashboard-runtime-value {
   overflow: hidden;
   font-size: 17px;
