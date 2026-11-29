@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { codingAgentSetup } from "../api";
 import AppSelect from "./AppSelect.vue";
 import { shownFallbackText, storedFallbackText } from "../lib/fallback-text";
+import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 
 interface AgentProfile {
   id: string;
@@ -111,7 +112,7 @@ function remove(index: number): void {
         </label>
         <label class="check-item"><input type="checkbox" :checked="profile.managed_workspace" @change="update(index, 'managed_workspace', ($event.target as HTMLInputElement).checked)" />自动创建持久工作目录（无需挂载代码仓库）</label>
         <label class="field">API 密钥
-          <input class="input" type="password" autocomplete="off" :value="keys()[profile.id.toLowerCase()] || ''" placeholder="填写新密钥；未输入时保留已保存密钥" @input="setKey(profile.id, text($event))" />
+          <input class="input input-secret-masked" type="text" v-bind="SECRET_INPUT_ATTRS" :value="keys()[profile.id.toLowerCase()] || ''" placeholder="填写新密钥；未输入时保留已保存密钥" @input="setKey(profile.id, text($event))" />
         </label>
         <button type="button" class="btn ghost small" @click="setKey(profile.id, '')">清除已保存密钥（保存后生效）</button>
         <span v-if="keys()[profile.id.toLowerCase()] === ''" class="hint">保存时将清除这份配置的密钥。</span>

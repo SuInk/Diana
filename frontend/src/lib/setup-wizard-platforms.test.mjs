@@ -4,6 +4,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { parse } from "@vue/compiler-sfc";
+import { telegramBotTokenError } from "./secret-input.ts";
 
 const script = parse(readFileSync(new URL("../views/SetupWizard.vue", import.meta.url), "utf8")).descriptor.scriptSetup.content;
 const ast = ts.createSourceFile("view.ts", script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
@@ -35,7 +36,8 @@ function wizard(form, saved = {}) {
     URL, botForm, savedBot: { value: saved },
     isOneBotPlatform: { value: isOneBot },
     wsEndpoint: { value: form.onebot_reverse_ws_endpoint.trim() },
-    tokenRequired: { value: isOneBot && form.onebot_transport === "reverse_ws" && !saved.onebot_access_token_configured }
+    tokenRequired: { value: isOneBot && form.onebot_transport === "reverse_ws" && !saved.onebot_access_token_configured },
+    telegramBotTokenError
   });
   load("validWebSocketURL", context);
   load("secretConfigured", context);
@@ -59,6 +61,12 @@ test("each platform asks for its own credentials, not OneBot's", () => {
 test("already saved secrets satisfy the check when the field is left blank", () => {
   assert.equal(wizard(draft({ platform: "telegram" }), { telegram_bot_token_configured: true }).credentialError(), "");
   assert.equal(wizard(draft({ platform: "qq-official", qq_app_id: "1024" }), { qq_app_secret_configured: true }).credentialError(), "");
+});
+
+test("Telegram rejects malformed tokens such as pasted LLM API keys", () => {
+  assert.match(wizard(draft({ platform: "telegram", telegram_bot_token: "sk-example-key-123456" })).credentialError(), /格式无效/);
+  assert.match(wizard(draft({ platform: "telegram", telegram_bot_token: "sk-example-key-123456" }), { telegram_bot_token_configured: true }).credentialError(), /格式无效/);
+  assert.equal(wizard(draft({ platform: "telegram", telegram_bot_token: "8916883923:AAH_test-token_01" })).credentialError(), "");
 });
 
 test("OneBot keeps its endpoint and reverse-WS token rules", () => {

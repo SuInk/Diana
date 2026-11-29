@@ -84,6 +84,13 @@ func TestValidateTelegramConfig(t *testing.T) {
 		t.Fatalf("有 token 时应通过，实际 %v", err)
 	}
 
+	for _, badToken := range []string{"sk-example-api-key", "not-a-token", "123:", ":abc", "abc:123", "123:a b"} {
+		bad := BotConfig{Platform: PlatformTelegram, Enabled: true, TelegramBotToken: badToken}
+		if err := bad.Validate(); err != ErrInvalidTelegramToken {
+			t.Fatalf("非法 token %q 应返回 ErrInvalidTelegramToken，实际 %v", badToken, err)
+		}
+	}
+
 	badBase := ok
 	badBase.TelegramAPIBaseURL = "ws://nope"
 	if err := badBase.Validate(); err != ErrInvalidTelegramAPIBase {
@@ -126,6 +133,41 @@ func TestTelegramTokenKeptWhenPayloadOmitsIt(t *testing.T) {
 	restored := ConfigFromPayload(payload, existing)
 	if restored.TelegramBotToken != "keep-me" {
 		t.Fatalf("留空提交应沿用旧 token，实际 %q", restored.TelegramBotToken)
+	}
+}
+
+// 更换 Telegram Bot Token（或留空保存但旧 bot_account 与现有 Token 不一致）时，
+// BotAccount 必须立刻同步为当前 Token 对应的机器人 ID。
+func TestConfigFromPayloadSyncsTelegramBotAccountFromToken(t *testing.T) {
+	existing := BotConfig{
+		Platform:         PlatformTelegram,
+		BotAccount:       "8738773088",
+		TelegramBotToken: "8738773088:AAOldToken_123",
+	}
+	payload := PayloadFromConfig(existing)
+	payload.TelegramBotToken = "8916883923:AANewToken_456"
+	updated := ConfigFromPayload(payload, existing)
+	if updated.BotAccount != "8916883923" {
+		t.Fatalf("更换 token 后 BotAccount 应同步为新机器人 ID，实际 %q", updated.BotAccount)
+	}
+
+	// 已存储的 BotAccount 落后于当前有效 Token 时，编辑无关字段也应自动纠偏。
+	stale := BotConfig{
+		Platform:         PlatformTelegram,
+		BotAccount:       "8738773088",
+		TelegramBotToken: "8916883923:AANewToken_456",
+	}
+	healed := ConfigFromPayload(PayloadFromConfig(stale), stale)
+	if healed.BotAccount != "8916883923" {
+		t.Fatalf("留空 token 保存时应按有效 token 自动纠偏 BotAccount，实际 %q", healed.BotAccount)
+	}
+
+	// 从 Telegram 切回 OneBot 时清掉旧 Telegram 账号，避免串台。
+	switchedPayload := PayloadFromConfig(updated)
+	switchedPayload.Platform = PlatformOneBotV11
+	switched := ConfigFromPayload(switchedPayload, updated)
+	if switched.BotAccount != "" {
+		t.Fatalf("切换平台后不应保留旧平台 BotAccount，实际 %q", switched.BotAccount)
 	}
 }
 

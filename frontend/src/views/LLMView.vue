@@ -352,10 +352,10 @@
                   id="llm-apikey"
                   v-model="form.api_key"
                   class="input"
-                  :class="{ invalid: invalidField === 'api_key' }"
+                  :class="{ invalid: invalidField === 'api_key', 'input-secret-masked': !showKey }"
                   :aria-invalid="invalidField === 'api_key'"
-                  :type="showKey ? 'text' : 'password'"
-                  autocomplete="off"
+                  type="text"
+                  v-bind="SECRET_INPUT_ATTRS"
                   :placeholder="apiKeyPlaceholder"
                   @input="clearInvalid('api_key')"
                 />
@@ -536,6 +536,7 @@ import { viewPath, viewQuery } from "../router";
 import SearchProviderManager from "../components/SearchProviderManager.vue";
 import ModelCatalogEditor from "../components/ModelCatalogEditor.vue";
 import { syncModelMetadata } from "../lib/model-metadata";
+import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
 import { AudioLines, Boxes, ChevronDown, ChevronUp, Clapperboard, Copy, Download, Eye, EyeOff, Globe, Image as ImageIcon, Pencil, Play, Plus, RefreshCw, Save, Trash2, Upload } from "@lucide/vue";
 import {

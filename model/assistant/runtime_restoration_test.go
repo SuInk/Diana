@@ -286,7 +286,7 @@ func (s *restoredConfigSaver) SaveBotConfig(cfg BotConfig) {
 	s.calls++
 }
 
-func TestRestoredRuntimeLearnsBotIdentityOnce(t *testing.T) {
+func TestRestoredRuntimeSyncsBotIdentity(t *testing.T) {
 	saver := &restoredConfigSaver{}
 	runtime := NewRuntime(BotConfig{}, restoredStatusChannel{status: ChannelStatus{Connected: true, SelfID: "1784464"}}, NewPluginManager(), nil, nil, saver, nil)
 	runtime.Status()
@@ -298,11 +298,24 @@ func TestRestoredRuntimeLearnsBotIdentityOnce(t *testing.T) {
 		t.Fatalf("saved=%#v calls=%d", saver.saved, saver.calls)
 	}
 
-	explicitSaver := &restoredConfigSaver{}
-	explicit := NewRuntime(BotConfig{BotAccount: "10001"}, restoredStatusChannel{status: ChannelStatus{SelfID: "1784464"}}, NewPluginManager(), nil, nil, explicitSaver, nil)
-	explicit.Status()
-	if got := explicit.ProfileConfig("").BotAccount; got != "10001" || explicitSaver.calls != 0 {
-		t.Fatalf("explicit BotAccount=%q save calls=%d", got, explicitSaver.calls)
+	// 换了 Bot Token 或接入账号后，旧的 bot_account 必须被当前真实账号覆盖，且同步后不再重复落库。
+	replacedSaver := &restoredConfigSaver{}
+	replaced := NewRuntime(BotConfig{BotAccount: "10001"}, restoredStatusChannel{status: ChannelStatus{Connected: true, SelfID: "1784464"}}, NewPluginManager(), nil, nil, replacedSaver, nil)
+	replaced.Status()
+	if got := replaced.ProfileConfig("").BotAccount; got != "1784464" || replacedSaver.calls != 1 || replacedSaver.saved.BotAccount != "1784464" {
+		t.Fatalf("replaced BotAccount=%q saved=%#v save calls=%d", got, replacedSaver.saved, replacedSaver.calls)
+	}
+	replaced.Status()
+	if replacedSaver.calls != 1 {
+		t.Fatalf("expected no duplicate save after sync, calls=%d", replacedSaver.calls)
+	}
+
+	// 通道断开上报空 SelfID 时，不清空已记住的账号。
+	disconnectedSaver := &restoredConfigSaver{}
+	disconnected := NewRuntime(BotConfig{BotAccount: "10001"}, restoredStatusChannel{status: ChannelStatus{Connected: false, SelfID: ""}}, NewPluginManager(), nil, nil, disconnectedSaver, nil)
+	disconnected.Status()
+	if got := disconnected.ProfileConfig("").BotAccount; got != "10001" || disconnectedSaver.calls != 0 {
+		t.Fatalf("disconnected BotAccount=%q save calls=%d", got, disconnectedSaver.calls)
 	}
 }
 

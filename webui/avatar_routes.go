@@ -181,13 +181,24 @@ func (h *BotHandler) profileAvatarAccounts(payload assistant.ConfigPayload) map[
 			selfIDs[payload.Profiles[0].ID] = strings.TrimSpace(status.Channel.SelfID)
 		}
 	}
+	telegramTokenIDs := map[string]string{}
+	if h != nil && h.profiles != nil {
+		for _, stored := range h.profiles.Profiles().Profiles {
+			if assistant.NormalizePlatformID(stored.Platform) != assistant.PlatformTelegram {
+				continue
+			}
+			if botID := assistant.TelegramBotIDFromToken(stored.TelegramBotToken); botID != "" {
+				telegramTokenIDs[strings.TrimSpace(stored.ID)] = botID
+			}
+		}
+	}
 	accounts := map[string]string{}
 	add := func(profile assistant.ConfigPayload) {
 		if stored := strings.TrimSpace(profile.AvatarURL); stored != "" && !isDerivedProfileAvatarURL(stored) {
 			return
 		}
 		profileID := strings.TrimSpace(profile.ID)
-		accounts[profileID] = firstNonEmptyWebUI(selfIDs[profileID], strings.TrimSpace(profile.BotAccount))
+		accounts[profileID] = firstNonEmptyWebUI(selfIDs[profileID], telegramTokenIDs[profileID], strings.TrimSpace(profile.BotAccount))
 	}
 	for _, profile := range payload.Profiles {
 		add(profile)

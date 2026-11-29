@@ -91,7 +91,7 @@
           <label class="field">名称<input v-model.trim="presetName" class="input" /><span class="hint">装上后这条 MCP 的名字，装第二个同类服务时改一下。</span></label>
           <label v-for="field in presetFields" :key="field.key" class="field">
             <span>{{ field.label }}<template v-if="field.required"> *</template></span>
-            <input v-model.trim="presetValues[field.key]" class="input" :type="field.secret ? 'password' : 'text'" :placeholder="field.placeholder" :autocomplete="field.secret ? 'new-password' : 'off'" />
+            <input v-model.trim="presetValues[field.key]" class="input" :class="{ 'input-secret-masked': field.secret }" type="text" :placeholder="field.placeholder" v-bind="field.secret ? SECRET_INPUT_ATTRS : { autocomplete: 'off' }" />
             <span v-if="field.hint" class="hint">{{ field.hint }}</span>
           </label>
           <p v-if="verifyNote" role="status">{{ verifyNote }}</p>
@@ -114,7 +114,7 @@
           <p class="hint">{{ editPresetTransportLabel }}<template v-if="editPreset.docs_url"> · <a :href="editPreset.docs_url" target="_blank" rel="noreferrer noopener">官方文档</a></template></p>
           <label v-for="field in editPresetFields" :key="field.key" class="field">
             <span>{{ field.label }}<template v-if="field.required"> *</template></span>
-            <input v-model.trim="editPresetValues[field.key]" class="input" :type="field.secret && !revealed ? 'password' : 'text'" :placeholder="field.secret ? (editPresetMasks[field.key] ? `已配置 ${editPresetMasks[field.key]}，留空保持原值` : '留空保持原值') : field.placeholder" :autocomplete="field.secret ? 'new-password' : 'off'" :disabled="readonly" />
+            <input v-model.trim="editPresetValues[field.key]" class="input" :class="{ 'input-secret-masked': field.secret && !revealed }" type="text" :placeholder="field.secret ? (editPresetMasks[field.key] ? `已配置 ${editPresetMasks[field.key]}，留空保持原值` : '留空保持原值') : field.placeholder" v-bind="field.secret ? SECRET_INPUT_ATTRS : { autocomplete: 'off' }" :disabled="readonly" />
             <span v-if="field.hint" class="hint">{{ field.hint }}</span>
           </label>
           <p v-if="(Object.keys(editPresetMasks).length || Object.values(editPresetValues).some(v => v.includes('****'))) && !readonly && !revealed" class="hint">令牌只显示掩码，<button type="button" class="link-button" :disabled="revealing" @click="revealSecrets">显示明文</button>。</p>
@@ -172,6 +172,7 @@ import { fetchAssistantUserNames, listMCPPresets, listManagedExtensions, manageE
 import IdChipInput from './IdChipInput.vue';
 import { askConfirm } from '../lib/confirm';
 import { toastError, toastSuccess } from '../lib/toast';
+import { SECRET_INPUT_ATTRS } from '../lib/secret-input';
 
 const props=defineProps<{kind:'skill'|'mcp'}>();
 // 搜索、状态筛选、排列方式都照插件页那一套；排列方式是同一份设置，翻标签不会变。

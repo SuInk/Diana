@@ -1811,8 +1811,9 @@ func (r *Runtime) Status() RuntimeStatus {
 	}
 }
 
-// rememberBotAccount 把连接上报的账号记到对应机器人上，只在没填过账号时写一次，
-// 不覆盖显式配置的身份。
+// rememberBotAccount 把通道实际连上的账号同步到对应机器人上：换了 Bot Token 或
+// 接入账号后用当前真实账号覆盖旧值，避免断线回退或缓存头像继续指向上一个机器人；
+// 账号未变化时不重复落库。
 func (r *Runtime) rememberBotAccount(profileID, selfID string) {
 	selfID = strings.TrimSpace(selfID)
 	if selfID == "" {
@@ -1822,11 +1823,11 @@ func (r *Runtime) rememberBotAccount(profileID, selfID string) {
 	profile, ok := r.lookupProfileLocked(profileID)
 	saver := r.configSaver
 	r.mu.RUnlock()
-	if !ok || strings.TrimSpace(profile.BotAccount) != "" {
+	if !ok || strings.TrimSpace(profile.BotAccount) == selfID {
 		return
 	}
 	_, _ = r.commitProfileChange(profile.ID, func(cfg *BotConfig) error {
-		if strings.TrimSpace(cfg.BotAccount) == "" {
+		if strings.TrimSpace(cfg.BotAccount) != selfID {
 			cfg.BotAccount = selfID
 		}
 		return nil

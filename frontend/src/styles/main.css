@@ -2173,6 +2173,13 @@ code {
   color: var(--muted);
 }
 
+/* 非登录凭据框（API Key、Bot Token 等）用普通文本框加样式遮蔽，不用 type="password"：
+   浏览器和密码管理器会无视 password 框上的 autocomplete="off"，保存其他设置时可能把
+   已存凭据悄悄填进留空的密钥框里。 */
+.input-secret-masked {
+  -webkit-text-security: disc;
+}
+
 /* 数字输入框去掉浏览器自带的上下箭头：它按系统配色渲染，在深色主题里是一块
    跟着走的浅灰，且不跟随字号和圆角。数值都是手输的，单位另有标签。 */
 .input[type="number"] {

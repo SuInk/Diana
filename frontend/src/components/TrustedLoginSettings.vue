@@ -51,7 +51,7 @@
       <div class="stack"><p>将以下信息配置到应用服务端。密钥仅显示这一次，不要放入网页或小程序代码中。</p>
         <div class="field"><label for="trusted-address">Diana 服务地址</label><input id="trusted-address" v-model="serviceURL" class="input mono" /><span class="hint">默认是当前访问地址，请确认应用服务端可以访问。公网部署请使用 HTTPS。</span></div>
         <div class="field"><label>应用标识</label><code>{{ issued.id }}</code></div>
-        <div class="field"><label for="trusted-secret">应用密钥</label><input id="trusted-secret" :value="issued.secret" class="input mono" readonly :type="reveal ? 'text' : 'password'" autocomplete="off" /><div class="cluster"><button class="btn small" @click="reveal = !reveal">{{ reveal ? '隐藏' : '显示' }}</button><button class="btn small" @click="copy(issued.secret)">复制密钥</button></div></div>
+        <div class="field"><label for="trusted-secret">应用密钥</label><input id="trusted-secret" :value="issued.secret" class="input mono" :class="{ 'input-secret-masked': !reveal }" readonly type="text" v-bind="SECRET_INPUT_ATTRS" /><div class="cluster"><button class="btn small" @click="reveal = !reveal">{{ reveal ? '隐藏' : '显示' }}</button><button class="btn small" @click="copy(issued.secret)">复制密钥</button></div></div>
         <AppSwitch v-model="savedSecret">我已安全保存连接信息</AppSwitch>
       </div><template #footer><button class="btn" @click="copyConnection">复制接入配置</button><button class="btn primary" :disabled="!savedSecret" @click="closeSecret">完成</button></template>
     </Modal>
@@ -68,6 +68,7 @@ import {getTrustedLoginSettings,setTrustedLoginEnabled,saveTrustedLoginApp,rotat
 import {askConfirm} from '../lib/confirm';
 import {toastError,toastSuccess} from '../lib/toast';
 import {formatTime} from '../lib/format';
+import {SECRET_INPUT_ATTRS} from '../lib/secret-input';
 const settings=ref<TrustedLoginSettings|null>(null),loading=ref(true),busy=ref(false),error=ref('');
 const editor=ref<Pick<TrustedLoginApp,'id'|'name'|'profile_id'|'disabled'>|null>(null),creating=ref(false);
 const issued=ref<{id:string;secret:string}|null>(null),savedSecret=ref(false),reveal=ref(false),serviceURL=ref(window.location.origin);

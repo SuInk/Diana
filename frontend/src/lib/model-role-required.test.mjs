@@ -9,6 +9,7 @@ import { modelRequestTimeoutMilliseconds } from "./configuration-sync.ts";
 import { effectiveModelInfo, mergeModelMetadata } from "./model-metadata.ts";
 import { FALLBACK_REPLY_TONE, replyToneOverride } from "./reply-tone.ts";
 import { accountSafetyRulesOverride, FALLBACK_ACCOUNT_SAFETY_RULES } from "./account-safety-rules.ts";
+import { telegramBotTokenError } from "./secret-input.ts";
 
 const source = readFileSync(new URL("../views/AssistantView.vue", import.meta.url), "utf8");
 const script = parse(source).descriptor.scriptSetup.content;
@@ -23,6 +24,8 @@ function loadFunction(name, context) {
     context.accountSafetyRulesOverride = accountSafetyRulesOverride;
     context.accountSafetyRulesDraft ??= { value: FALLBACK_ACCOUNT_SAFETY_RULES };
     context.accountSafetyRulesDefault ??= { value: FALLBACK_ACCOUNT_SAFETY_RULES };
+    context.telegramBotTokenError = telegramBotTokenError;
+    context.telegramTokenDraft ??= { value: "" };
     context.page ??= { value: "edit" };
     if (!context.isPureFollowChat) loadFunction("isPureFollowChat", context);
   }
@@ -405,4 +408,23 @@ test("saving writes mixed follow rows as follow_chat_route and keeps whole-role 
   assert.equal(roles.intent.routing_strategy, "failover");
   assert.equal(roles.intent.fallbacks[0].model, "m");
   assert.deepEqual(roles.background.fallbacks[0], { model: "", follow_chat_route: true, standby: true });
+});
+
+test("saving rejects malformed Telegram bot token and switches to access tab", async () => {
+  const errors = [];
+  const editorTab = { value: "model" };
+  let saved = false;
+  const context = vm.createContext({
+    connectionConflict: { value: undefined },
+    form: { value: { id: "tg", platform: "telegram", enabled: true } },
+    telegramTokenDraft: { value: "sk-example-llm-key" },
+    editorTab,
+    toastError: message => errors.push(message),
+    saveBotProfileConfig: async () => { saved = true; }
+  });
+  await loadFunction("save", context)();
+  assert.equal(saved, false);
+  assert.equal(editorTab.value, "access");
+  assert.equal(errors.length, 1);
+  assert.match(errors[0], /格式无效/);
 });

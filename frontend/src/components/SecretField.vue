@@ -6,6 +6,7 @@
  * 抽成一个组件，避免每个平台各抄一遍眼睛按钮和占位文案的判断。
  */
 import { Eye, EyeOff } from "@lucide/vue";
+import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 
 defineProps<{
   /** 输入框 id，供 label 的 for 关联。 */
@@ -33,8 +34,9 @@ const emit = defineEmits<{ (event: "toggle-reveal"): void }>();
         :id="id"
         v-model="model"
         class="input"
-        :type="revealed ? 'text' : 'password'"
-        autocomplete="off"
+        :class="{ 'input-secret-masked': !revealed }"
+        type="text"
+        v-bind="SECRET_INPUT_ATTRS"
         :placeholder="configured ? '已配置 — 留空沿用，填写则覆盖' : placeholder"
       />
       <button
