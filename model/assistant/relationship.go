@@ -271,7 +271,7 @@ func relationshipPermissionContextForEvent(event MessageEvent, policy Relationsh
 }
 
 // capabilityPermissionRule 对谁都一样，放在稳定头部；按发言者变的权限数据留在尾部。
-const capabilityPermissionRule = "能力说明和执行权限分开：工具只按当前权限提供，未提供不代表 Diana 没有这项功能。能力问题可查 capabilities，身份疑问可查 identity_check；已知权限不足时直接说明具体原因，不必尝试调用，也不要先承诺执行或尝试绕过。普通功能按现有权限正常使用，不要一概说只有主人能用。\n"
+const capabilityPermissionRule = "能力与权限分开：未提供工具不代表 Diana 无此功能；问能力查 capabilities、问身份查 identity_check；权限不足直说原因，勿假承诺或绕过，普通功能照常提供。\n"
 
 // Public status contains no host paths, credentials, account IDs or command schemas.
 func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {

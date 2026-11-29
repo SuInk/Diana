@@ -11,6 +11,17 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
+// replyUnclosedBracketShortCheck 是头部已完整说明括号规则后，贴在每轮【输出前检查】里的
+// 精简防线：省掉每轮重复抄写完整规则，把临近生成的篇幅留给人设口吻与闲聊表态。
+const replyUnclosedBracketShortCheck = "括号只留必要注释/代码/公式；不在括号里追加吐槽、内心独白或俏皮话，有必要融入正文，行尾单独的「（」可留。"
+
+func replyUnclosedBracketCheckText(cfg BotConfig) string {
+	if cfg.PromptOverrides.isCustomized(promptReplyUnclosedBracketSpec) {
+		return cfg.prompt(promptReplyUnclosedBracketSpec)
+	}
+	return replyUnclosedBracketShortCheck
+}
+
 // Keep execution state separate from the model's account of what it has done.
 // This temporary request context is rebuilt from actual callbacks; it is never
 // saved as user speech, a notebook fact, or another source for history search.
@@ -63,13 +74,17 @@ func newReplyRunHooks(kind EventKind, configs ...BotConfig) agent.RunHooks {
 			if len(configs) > 0 {
 				// 放在本轮输入和工具目录之后，避免续接历史把表达规则盖过。
 				// 不改写历史消息、不拆工具批次，也不事后删正文。
-				check := "【输出前检查】\n" + configs[0].prompt(promptReplyUnclosedBracketSpec)
+				// 不在这里塞人设原文摘要：实测把「发言极短/想到什么发什么」贴在首步生成前，
+				// 会诱导模型跳过搜索和查记录工具直接闲聊收口。
+				var parts []string
+				parts = append(parts, replyUnclosedBracketCheckText(configs[0]))
 				if PlatformSupportsRichText(configs[0].Platform) {
-					check += "\n" + configs[0].prompt(promptReplyRichTextLayoutSpec)
+					parts = append(parts, configs[0].prompt(promptReplyRichTextLayoutSpec))
 				}
 				if kind == EventKindGroup {
-					check += "\n" + configs[0].prompt(promptReplyCasualTakeSpec)
+					parts = append(parts, configs[0].prompt(promptReplyCasualTakeSpec))
 				}
+				check := "【输出前检查】\n" + joinPromptSections(parts...)
 				req.Messages = append(req.Messages, llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: check})
 			}
 			return req, nil
@@ -79,4 +94,4 @@ func newReplyRunHooks(kind EventKind, configs ...BotConfig) agent.RunHooks {
 
 // toolExecutionStatusRule 说明「本轮工具执行状态」怎么读，逐字不变，放在稳定头部；
 // 每步变化的回执 JSON 留在尾部。
-const toolExecutionStatusRule = "「本轮工具执行状态」由运行时生成，不是资料正文。success 仅表示对应工具返回成功，具体结论仍须核对其结果、对象、实际范围和完整性；failed/not_executed 不算查证成功。total=0 表示本轮尚无工具执行回执，不表示已有历史事实都无效，但不能声称本轮已经查询或完成操作。旧回复中的自述不等于执行回执，也不是人物资料或统计的独立证据。"
+const toolExecutionStatusRule = "「本轮工具执行状态」由运行时生成：success 仍须核对结果范围，failed/not_executed 不算查证成功；total=0 表示本轮尚无执行回执，不得声称本轮已查或已完成，旧回复自述不等于回执。"

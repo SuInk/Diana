@@ -86,9 +86,15 @@ func (l *deferredToolLoader) speakerCatalog() string {
 }
 
 // catalogLine 是目录里这个工具冒号后面的那段说明。
+// 配置了 FeaturedTools 时，特色工具留完整描述，其余非特色低频公共工具压成一句用途，
+// 避免在 120 字处腰斩半句话，同时显著缩小系统提示词体积；用到时 tool_search 或错误返回
+// 会带回完整描述与 inputSchema。
 func (l *deferredToolLoader) catalogLine(name string, tool Tool) string {
 	if l.featured[name] {
 		return strings.Join(strings.Fields(catalogDescription(tool)), " ")
+	}
+	if len(l.featured) > 0 {
+		return compactCatalogPurpose(catalogLineDescription(tool), nonFeaturedCatalogPurposeRunes)
 	}
 	return catalogLineDescription(tool)
 }
@@ -120,10 +126,18 @@ func (l *deferredToolLoader) catalogWhere(shared bool) string {
 		if !shared {
 			// 发言者专属目录只列名字和一句用途，参数定义用到时再 tool_search 取，见
 			// speakerCatalogPurpose。
-			builder.WriteString("- " + name + ": " + speakerCatalogPurpose(l.catalogLine(name, tool)) + "\n")
+			builder.WriteString("- " + name + ": " + speakerCatalogPurpose(catalogLineDescription(tool)) + "\n")
 			continue
 		}
-		builder.WriteString("- " + name + toolSignature(tool) + ": " + l.catalogLine(name, tool) + "\n")
+		signature := toolSignature(tool)
+		if len(l.featured) > 0 && !l.featured[name] {
+			// 低频非特色公共工具：参数少时保留内联签名（如 music(query: string)、version()），
+			// 参数多时折叠成「(参数多，先 tool_search 取定义)」，既保住括号结构又省掉大参数表。
+			// 特色高频工具（relationship、chat_history、subtask 等）保留完整签名，确保
+			// 模型一步直接 tools_execute，不因多走一次 tool_search 而跳过工具。
+			signature = toolSignatureLimit(tool, nonFeaturedCatalogSignatureMaxRunes)
+		}
+		builder.WriteString("- " + name + signature + ": " + l.catalogLine(name, tool) + "\n")
 	}
 	return strings.TrimSpace(builder.String())
 }
@@ -134,18 +148,28 @@ func (l *deferredToolLoader) catalogWhere(shared bool) string {
 // 工具（主人才能用的运维、文件、配置类）一条回复里难得用到一个，用到时先 tool_search
 // 取定义、契约随后留在会话里，下一次直接调。
 func speakerCatalogPurpose(description string) string {
+	return compactCatalogPurpose(description, speakerCatalogPurposeRunes)
+}
+
+func compactCatalogPurpose(description string, maxRunes int) string {
 	description = strings.Join(strings.Fields(description), " ")
 	if index := strings.IndexAny(description, "。；;\n"); index > 0 {
 		description = description[:index]
 	}
-	if runes := []rune(description); len(runes) > speakerCatalogPurposeRunes {
-		description = string(runes[:speakerCatalogPurposeRunes]) + "…"
+	if runes := []rune(description); len(runes) > maxRunes {
+		description = string(runes[:maxRunes]) + "…"
 	}
 	return description
 }
 
-// speakerCatalogPurposeRunes 是发言者专属目录每个工具用途的字数上限。
-const speakerCatalogPurposeRunes = 48
+const (
+	// speakerCatalogPurposeRunes 是发言者专属目录每个工具用途的字数上限。
+	speakerCatalogPurposeRunes = 48
+	// nonFeaturedCatalogPurposeRunes 是公共目录里低频非特色工具的用途字数上限。
+	nonFeaturedCatalogPurposeRunes = 64
+	// nonFeaturedCatalogSignatureMaxRunes 只为参数极简的低频工具保留内联签名。
+	nonFeaturedCatalogSignatureMaxRunes = 80
+)
 
 // filter keeps declarations stable before and after loading any deferred tool.
 func (l *deferredToolLoader) filter(definitions []llm.ToolDefinition) []llm.ToolDefinition {

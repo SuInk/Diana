@@ -5397,6 +5397,8 @@ var replyFeaturedTools = []string{
 	// send_file 只列名字时，swe-2 把 6K 字的 SVG 源码直接贴进正文（11-19 QQ 群拆成 57 条刷屏），
 	// 之后又不调工具就说「文件发好了」。描述里「长代码、SVG 别塞进正文」得让它看得到。
 	dianaFileDeliveryToolName,
+	// tts 描述很短，但第二句「只在用户明确要语音回复或朗读时用」是防误触红线，不能裁掉。
+	voiceTTSToolName,
 }
 
 // speakerVariantTools 是对非主人开放、但描述随发言者不同的工具：放进公共目录会让

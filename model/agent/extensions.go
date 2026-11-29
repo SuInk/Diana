@@ -359,29 +359,37 @@ func RenderExtensionsPrompt(states []ExtensionState) string {
 	if len(states) == 0 {
 		return ""
 	}
-	var builtins, mcps []string
+	var enabledBuiltins, disabledBuiltins, mcps []string
 	for _, state := range states {
-		status := "disabled"
-		if state.Enabled {
-			status = "enabled"
-		}
 		switch state.Kind {
 		case ExtensionKindBuiltin:
-			builtins = append(builtins, state.Name+" ("+status+")")
+			if state.Enabled {
+				enabledBuiltins = append(enabledBuiltins, state.Name)
+			} else {
+				disabledBuiltins = append(disabledBuiltins, state.Name)
+			}
 		case ExtensionKindMCP:
-			mcps = append(mcps, state.Name+" ("+status+")")
+			status := "停用"
+			if state.Enabled {
+				status = "启用"
+			}
+			mcps = append(mcps, state.Name+"("+status+")")
 		}
 	}
-	var lines []string
-	lines = append(lines, "## Capability Extensions", "Diana uses one capability catalog for built-in plugins, Skills, and MCP services.")
-	if len(builtins) > 0 {
-		lines = append(lines, "Default built-in plugins: "+strings.Join(builtins, ", ")+".")
+	if len(enabledBuiltins) == 0 && len(disabledBuiltins) == 0 && len(mcps) == 0 {
+		return ""
+	}
+	var parts []string
+	if len(enabledBuiltins) > 0 {
+		parts = append(parts, "已启用插件："+strings.Join(enabledBuiltins, "、"))
+	}
+	if len(disabledBuiltins) > 0 {
+		parts = append(parts, "未启用插件："+strings.Join(disabledBuiltins, "、"))
 	}
 	if len(mcps) > 0 {
-		lines = append(lines, "Configured MCP services: "+strings.Join(mcps, ", ")+".")
+		parts = append(parts, "MCP："+strings.Join(mcps, "、"))
 	}
-	lines = append(lines, "Call `list_capabilities` when you need the complete current catalog and MCP tool names.")
-	return strings.Join(lines, "\n")
+	return "【扩展状态】" + strings.Join(parts, "；") + "。查完整目录与 MCP 工具名调 `list_capabilities`。"
 }
 
 func normalizeBuiltinExtensions(values []BuiltinExtension) []BuiltinExtension {

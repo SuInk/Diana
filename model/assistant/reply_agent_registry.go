@@ -71,7 +71,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			newDianaHistoryImagesTool(r, event).withImageInput(imageTextOnly, imageMode),
 			newDianaRemoteImageTool(r, event),
 			newDianaMCPMediaTool(r, event),
-			&dianaTelegramImagesTool{runtime: r, event: event},
 			&dianaLocalAttachmentTool{runtime: r, event: event, view: true},
 			&dianaLocalAttachmentTool{runtime: r, event: event},
 			newDianaSubtaskTool(r, event),
@@ -88,6 +87,9 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			// 只读、无参数，但仍是主人专属：主机名、磁盘路径、硬件型号
 			// 不该对群里所有人可见。靠 allowedAgentToolNames 不收录它来实现。
 			newDianaHostStatsTool(r, event),
+		}
+		if NormalizePlatformID(r.currentPlatform(event)) == PlatformTelegram {
+			extraTools = append(extraTools, &dianaTelegramImagesTool{runtime: r, event: event})
 		}
 		if IsOneBotPlatform(r.currentPlatform(event)) {
 			extraTools = append(extraTools, newDianaPokeTool(r, event))

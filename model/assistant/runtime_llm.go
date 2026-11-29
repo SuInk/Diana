@@ -5,6 +5,8 @@ package assistant
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log"
@@ -829,23 +831,20 @@ var (
 	promptChatInNoAgreementSpec = ruleSpec("chat_in_no_agreement", "插话别空口附和", "机器人闲聊插话的那一轮注入：只能附和一个无法核实的判断时就别发。", promptChatInNoAgreement)
 )
 
-// speakerToolRulesTitle 是尾部「当前发言者适用的工具规则」那一段的标题。
-const speakerToolRulesTitle = "【当前发言者适用的工具规则】"
+const (
+	speakerToolRulesTitle         = "【当前发言者适用的工具规则】"
+	speakerToolRulesVersionPrefix = "[版本:"
+	speakerToolRulesRestorePrefix = "切回沿用上文 "
+)
 
-// speakerToolRulesBlock 把随发言者变化的工具规则（主人专属工具、群管动作、仓库订阅、
-// 模型与项目地址的披露）收成尾部最前面单独的一段。
-//
-// 它们以前直接写在「当前消息的对话对象」那一段里。续接时尾部按段标题去重：整段和
-// 上一次逐字相同才不重发，而对话对象段每条消息都不一样，这些规则就跟着每轮重发一遍
-// ——11-06 生产续接轮里，群管规则一条 654 字，122 段里出现 79 次，全是同一段文字。
-// 单独成段后，同一个人或权限相同的人连着说话时只发一次；换了规则不同的人说话，
-// 整段按新的再给一次。没有规则时也要写明，否则模型会沿用上一个人的那一段。
 func speakerToolRulesBlock(rules string) string {
 	rules = strings.TrimSpace(rules)
 	if rules == "" {
 		rules = "当前发言者没有额外的工具规则。"
 	}
-	return speakerToolRulesTitle + "\n这一段只说明当前发言者；没再出现时沿用上面最近的一次，换了规则不同的人说话会重新给出。\n" + rules
+	sum := sha256.Sum256([]byte(rules))
+	ver := hex.EncodeToString(sum[:3])
+	return speakerToolRulesTitle + speakerToolRulesVersionPrefix + ver + "]\n这一段只说明当前发言者；没再出现时沿用上面最近的一次，换了规则不同的人说话会重新给出。\n" + rules
 }
 
 // systemPromptWithRelationshipAndAgentTools 返回整段系统提示词（稳定头部 + 发言者
@@ -880,7 +879,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	var tail strings.Builder
 	// speakerRules 收随发言者变化的工具规则，在尾部单独成段（见 speakerToolRulesBlock）。
 	var speakerRules strings.Builder
-	tail.WriteString(addressingPrompt(event, cfg))
+	var keepIndex string
 	hasTool := func(name string) bool {
 		if registry == nil {
 			return true
@@ -985,9 +984,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	}
 	// 长期保存区清单随机器人、随存了什么而变，进尾部；长期区没变时逐字不变。
 	if agentEnabled && tools.Owner && hasAnyTool(dianaSaveToWorkspaceToolName, agent.ManageFilesToolName, "read_file") {
-		if prompt := keepIndexPrompt(cfg, r.workspaceFiles(event), firstNonEmpty(event.ProfileID, cfg.ID)); prompt != "" {
-			tail.WriteString("\n" + prompt)
-		}
+		keepIndex = strings.TrimSpace(keepIndexPrompt(cfg, r.workspaceFiles(event), firstNonEmpty(event.ProfileID, cfg.ID)))
 	}
 	if agentEnabled && hasAnyTool(dianaChatHistoryToolName, dianaHistoryImagesToolName) {
 		place(dianaChatHistoryToolName, dianaHistoryImagesToolName).WriteString("\n" + cfg.prompt(promptInternalIdentifiersSpec))
@@ -1075,55 +1072,64 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if boolValue(cfg.PromptInjectPlaintextRules, true) {
 		appendPromptSection(&builder, platformOutputRulesForConfig(cfg))
 	}
-	// 主动接话和闲聊插话的说明逐条消息变化：同一个群里这条是被点名、下一条是主动
-	// 接话，以前写在 head 里，head 一变，后面整段历史的前缀缓存就跟着作废。放进
-	// tail，和下面的识图说明一样按「这一轮是什么情况」注入。
-	//
-	// 群聊场景那一句同理：它分「被点名」和「主动接话」两串，以前在 head 里，线上同一
-	// 个群两种轮次交替时，每次切换都让后面约 8 万 token 的历史缓存失效。它打头，
-	// 后面紧跟主动接话的细则，两段读在一起不会打架。
+	// 尾部按「变化频率从低到高」分段，每类带独立「【…】」标题，避免逐条必变的
+	// 【当前消息的对话对象】把上面没变的场景说明、群风格、群腔调和收尾锚点拖着重发。
+	var turnScene strings.Builder
 	if event.Kind == EventKindGroup {
-		tail.WriteString("\n" + groupScopePrompt(event, cfg))
+		appendPromptSection(&turnScene, groupScopePrompt(event, cfg))
 	}
 	if proactiveTriggered {
-		tail.WriteString("\n")
-		tail.WriteString(strings.TrimSpace(cfg.prompt(promptProactiveReplySpec)))
-		tail.WriteString("\n" + cfg.prompt(promptProactiveToolResultSpec))
+		appendPromptSection(&turnScene, strings.TrimSpace(cfg.prompt(promptProactiveReplySpec)))
+		appendPromptSection(&turnScene, cfg.prompt(promptProactiveToolResultSpec))
 	}
 	if event.chatInReply {
-		tail.WriteString("\n" + cfg.prompt(promptChatInPacingSpec))
-		tail.WriteString("\n" + cfg.prompt(promptChatInReplySpec))
-		// 线上 6% 的插话以「确实/没错/对，/是的」开头：模型无话可说时最省力的出路
-		// 就是赞同对方，再给这个无法核实的判断补一段听起来内行的理由。
-		tail.WriteString("\n" + cfg.prompt(promptChatInNoAgreementSpec))
+		appendPromptSection(&turnScene, cfg.prompt(promptChatInPacingSpec))
+		appendPromptSection(&turnScene, cfg.prompt(promptChatInReplySpec))
+		appendPromptSection(&turnScene, cfg.prompt(promptChatInNoAgreementSpec))
 	}
-	// 换行分条的说明在闲聊插话那一轮不出现（那一轮只认显式分条标记），所以也随轮次变，
-	// 跟着进 tail；条件和发送层一致，不变。本轮发送方式和配置默认不同时，分条规则的
-	// 那一句也在这里覆盖 head 里的默认版。
-	appendPromptSection(&tail, replyPresentationOverride(cfg, event))
-	appendPromptSection(&tail, replyLineSplitPrompt(chatSplitLimitsForEvent(cfg, event)))
+	appendPromptSection(&turnScene, replyPresentationOverride(cfg, event))
+	appendPromptSection(&turnScene, replyLineSplitPrompt(chatSplitLimitsForEvent(cfg, event)))
 	if eventCarriesImages(event) {
-		// 逐条消息变化，压到尾部，别把前面几千 token 的稳定规则挤出前缀缓存。
-		tail.WriteString("\n" + cfg.prompt(promptImageReplySpec))
+		appendPromptSection(&turnScene, cfg.prompt(promptImageReplySpec))
 	}
 	if eventHasNameOnlyFace(event) {
-		tail.WriteString("\n" + cfg.prompt(promptFaceNameOnlySpec))
+		appendPromptSection(&turnScene, cfg.prompt(promptFaceNameOnlySpec))
 	}
-	// 插件有没有返回事实结果是这一轮的事，写进 head 会让有插件结果的那轮前缀分叉。
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
 			continue
 		}
-		tail.WriteString("\n" + cfg.prompt(promptPluginAuthoritySpec))
+		appendPromptSection(&turnScene, cfg.prompt(promptPluginAuthoritySpec))
 		break
 	}
-	// 会变的内容全部进 tail，按易变程度从低到高排列：权限档位段落和发送者昵称在
-	// 同一发言者的连续消息之间保持稳定，命中别名则逐条消息都不同。tail 由调用方放
-	// 在历史之后，所以这里怎么变都不影响 head 和历史的前缀缓存。
-	appendPromptSection(&tail, relationshipPermissionContextForEvent(event, relationship, cfg))
-	// 关联账号紧跟身份那一行：同一个人在别的平台上是谁，随发言者变，只进尾部。
+	if scene := strings.TrimSpace(turnScene.String()); scene != "" {
+		appendPromptSection(&tail, "【本轮场景与投递】\n"+scene)
+	}
+	if keepIndex != "" {
+		if strings.HasPrefix(keepIndex, "【") {
+			appendPromptSection(&tail, keepIndex)
+		} else {
+			appendPromptSection(&tail, "【长期保存区清单】\n"+keepIndex)
+		}
+	}
+	groupStyle := r.groupStylePrompt(event, cfg)
+	appendPromptSection(&tail, groupStyle)
+	appendPromptSection(&tail, r.groupRulesPrompt(event, cfg))
+	appendPromptSection(&tail, r.failedSubagentTasksPrompt(event, cfg))
+	groupVoice := r.groupLengthNormPrompt(event, cfg)
+	if voiceBlock := joinPromptSections(groupVoice, styleFilterPromptForEvent(event, cfg, groupStyle, groupVoice)); voiceBlock != "" {
+		appendPromptSection(&tail, "【群聊腔调与过滤】\n"+voiceBlock)
+	}
+	if mood := strings.TrimSpace(r.moodToneForConfig(cfg, event.ProfileID)); mood != "" {
+		appendPromptSection(&tail, "【当前心情】\n"+mood)
+	}
+	if perm := strings.TrimSpace(relationshipPermissionContextForEvent(event, relationship, cfg)); perm != "" {
+		if !strings.HasPrefix(perm, "【") {
+			perm = "【当前发言者好感度】\n" + perm
+		}
+		appendPromptSection(&tail, perm)
+	}
 	appendPromptSection(&tail, r.linkedIdentityPrompt(event, cfg))
-	// github 工具对全群一份定义，谁有授权、授权到哪些仓库按发言者在这里说。
 	if agentEnabled && registry != nil {
 		if tool, ok := registry.Get(dianaGitHubToolName); ok {
 			if github, ok := tool.(*dianaGitHubTool); ok {
@@ -1134,36 +1140,34 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	appendPromptSection(&tail, r.currentSpeakerGroupContext(event, cfg))
 	if event.Kind == EventKindGroup {
 		if boolValue(cfg.PromptInjectGroupSender, true) {
-			appendPromptSection(&tail, renderPromptTemplate(cfg.prompt(promptGroupSenderSpec), map[string]string{
+			if senderLine := strings.TrimSpace(renderPromptTemplate(cfg.prompt(promptGroupSenderSpec), map[string]string{
 				"sender": promptSenderIdentity(event),
-			}))
-		}
-		if matched := quotedPromptItems(matchedGroupAliases(event, cfg, event.RawMessage)); matched != "" {
-			appendPromptSection(&tail, cfg.promptf(promptMatchedAliasSpec, map[string]string{"aliases": matched}))
+			})); senderLine != "" {
+				appendPromptSection(&tail, "【当前发言者】"+senderLine)
+			}
 		}
 	}
-	// 本群消息长度和心情语气紧挨着锚点注入，理由和锚点一样：都是「此刻怎么说」，
-	// 离生成越近越管用。
-	appendPromptSection(&tail, r.persistentVoicePrompt(context.Background(), event, cfg))
+	var voiceCallBlock strings.Builder
+	appendPromptSection(&voiceCallBlock, r.persistentVoicePrompt(context.Background(), event, cfg))
 	if event.roomCall {
-		appendPromptSection(&tail, cfg.prompt(promptLocalRoomCallSpec))
+		appendPromptSection(&voiceCallBlock, cfg.prompt(promptLocalRoomCallSpec))
 	} else if event.voiceCall && event.Kind == EventKindGroup {
-		appendPromptSection(&tail, cfg.prompt(promptBridgeGroupCallSpec))
+		appendPromptSection(&voiceCallBlock, cfg.prompt(promptBridgeGroupCallSpec))
 	} else if event.voiceCall {
-		appendPromptSection(&tail, cfg.prompt(promptVoiceCallSpec))
+		appendPromptSection(&voiceCallBlock, cfg.prompt(promptVoiceCallSpec))
 	}
-	groupStyle := r.groupStylePrompt(event, cfg)
-	appendPromptSection(&tail, groupStyle)
-	appendPromptSection(&tail, r.groupRulesPrompt(event, cfg))
-	appendPromptSection(&tail, r.failedSubagentTasksPrompt(event, cfg))
-	groupVoice := r.groupLengthNormPrompt(event, cfg)
-	appendPromptSection(&tail, groupVoice)
-	// 学群友的段落后面跟一段「这几类不学」，见 group_style_filter.go。
-	appendPromptSection(&tail, styleFilterPromptForEvent(event, cfg, groupStyle, groupVoice))
-	appendPromptSection(&tail, r.moodToneForConfig(cfg, event.ProfileID))
-	// 语气锚点必须留在最后：前面的工具规则、权限说明和拒答流程都是公文体，离生成
-	// 最近的一段最容易被模仿，这里重新把语域拉回配置的表达风格。
-	appendPromptSection(&tail, personaClosingAnchor(cfg))
+	if voiceText := strings.TrimSpace(voiceCallBlock.String()); voiceText != "" {
+		appendPromptSection(&tail, "【语音回复模式】\n"+voiceText)
+	}
+	appendPromptSection(&tail, addressingPrompt(event, cfg))
+	if event.Kind == EventKindGroup {
+		if matched := quotedPromptItems(matchedGroupAliases(event, cfg, event.RawMessage)); matched != "" {
+			appendPromptSection(&tail, "【当前消息命中的配置别名】"+cfg.promptf(promptMatchedAliasSpec, map[string]string{"aliases": matched}))
+		}
+	}
+	// 语气锚点留在尾部最后，带独立标题供续接去重；每轮临近生成的人设口吻由
+	// 【输出前检查】里的 personaVoiceDigest 接力守住。
+	appendPromptSection(&tail, "【收尾人设提醒】\n"+personaClosingAnchor(cfg))
 	return builder.String(), joinPromptSections(speakerToolRulesBlock(speakerRules.String()), strings.TrimSpace(tail.String()))
 }
 
@@ -1216,12 +1220,9 @@ const groupHistoryPrefixRule = "群聊历史消息以“昵称（用户 ID）: �
 // 头部；本轮的候选名单由 replyMentionPrompt 放在尾部。
 func replyMentionRules(cfg BotConfig) string {
 	return strings.TrimSpace(fmt.Sprintf(`【群聊真实提及规则】
-发送层支持真正的 @。正文内容和 @ 对象必须由你在同一次最终回复中统一决定，禁止按姓名关键词机械匹配。本轮可提及的成员在尾部「可提及成员候选 JSON」里给出，没有这一段就不 @ 任何人。
+需真正 @ 时统一写 <diana-at id="user_id"/>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部「可提及成员候选 JSON」中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
 1. %s
-2. 如果当前发言者只是通过触发词或 @ 叫你回应另一位成员，不要为了礼貌额外 @ 当前发言者：可以直接回答；需要明确回应对象时，写 <diana-at id="成员user_id"/> 提及实际对象。%s
-3. 可以同时提及多人、把标记放在不同位置，发送层按标记位置翻译成真正的提及；不要重复提及同一成员。%s
-4. 只能使用候选 JSON 中存在的 user_id，不得根据昵称猜账号；不要把标记放进代码块，也不要自己写平台专用的提及写法。
-5. 标记只有 <diana-at id="user_id"/> 这一种写法：半角尖括号，id 用半角双引号，以 /> 结尾。写成 @diana-at-user_id、[diana-at:user_id]、<diana-at:user_id> 都不是提及。`,
+2. 被叫去回应他人时不必礼貌 @ 触发者，可以直接回答或直接 @ 实际对象。%s%s`,
 		currentSenderMentionRule(cfg),
 		autoDecorationCancelClause(cfg),
 		autoDecorationAvoidClause(cfg)))

@@ -59,6 +59,10 @@ type appendContextLog struct {
 	sent   map[string]bool
 	latest map[string]string
 	memory map[string]bool
+	// speakerRulesSeen / latestSpeakerRulesVer 记录前缀中已完整发过的【当前发言者适用的工具规则】
+	// 版本，主人与普通成员交替说话时切回已发过的长版本只发一行切换提示。
+	speakerRulesSeen      map[string]bool
+	latestSpeakerRulesVer string
 	// pieces 是前缀里出现过的每个段（按「【」切）和每个段落（按空行切），续接时
 	// 不带标题的固定说明逐字一样就不再发。
 	pieces map[string]bool
@@ -230,6 +234,38 @@ func unsentClock(log *appendContextLog, content string) string {
 	return strings.Join(kept, "\n")
 }
 
+// speakerToolRulesRestoreMinRunes 低于此长度的发言者规则块直接原文发，不做版本引用。
+const speakerToolRulesRestoreMinRunes = 160
+
+// clearableTailBlocks 是尾部「有则生效、无则应显式清除」的状态段清单。
+// 续接前缀只增不减：某状态段上一轮存在、本轮消失时补发一句极短清除声明，避免旧状态残留。
+var clearableTailBlocks = map[string]string{
+	"【这个群的说话风格】":    "【这个群的说话风格】\n本群当前不启用群说话风格笔记，按最开头的人设自然说话。",
+	"【你平时的说话风格】":    "【你平时的说话风格】\n本轮不再套用整体说话风格笔记，以最新本群风格或最开头的人设为准。",
+	"【这个群的约定】":      "【这个群的约定】\n本群当前没有生效的额外约定。",
+	"【群聊腔调与过滤】":     "【群聊腔调与过滤】\n本轮无额外群聊腔调或过滤提示，按最开头的人设自然说话。",
+	"【当前心情】":        "【当前心情】\n当前心情已恢复平稳，按平时语气说话即可。",
+	"【本轮场景与投递】":     "【本轮场景与投递】\n本轮为普通直接回复，沿用头部默认投递规则，无额外插话、识图或插件覆盖。",
+	"【语音回复模式】":      "【语音回复模式】\n当前已退出语音回复模式，恢复普通文字回复。",
+	"【当前消息命中的配置别名】": "【当前消息命中的配置别名】\n本条消息未命中额外配置别名。",
+	"【后台任务失败】":      "【后台任务失败】\n近期失败的后台任务记录已清空或已恢复成功。",
+	"【长期保存区清单】":     "【长期保存区清单】\n当前发言者无长期保存区访问清单。",
+	"【GitHub 授权】":   "【GitHub 授权】\n当前发言者的 GitHub 权限以最新工具目录和工具描述为准。",
+}
+
+func parseSpeakerToolRulesVersion(block string) (version string, isRestore bool) {
+	firstLine, body, _ := strings.Cut(block, "\n")
+	rest, ok := strings.CutPrefix(firstLine, speakerToolRulesTitle+speakerToolRulesVersionPrefix)
+	if !ok || !strings.HasSuffix(rest, "]") {
+		return "", false
+	}
+	version = strings.TrimSuffix(rest, "]")
+	if version == "" {
+		return "", false
+	}
+	return version, strings.HasPrefix(body, speakerToolRulesRestorePrefix)
+}
+
 // unsentTail 去掉一条尾部消息里上文已经有的部分，返回空串表示整条都不用发。
 func unsentTail(log *appendContextLog, content string) string {
 	if strings.Contains(content, agent.RuntimeClockMarker) {
@@ -251,6 +287,24 @@ func unsentTail(log *appendContextLog, content string) string {
 			if rest := unsentMemoryBlock(log, block); rest != "" {
 				kept = append(kept, rest)
 			}
+		case title == speakerToolRulesTitle:
+			ver, isRestore := parseSpeakerToolRulesVersion(block)
+			if ver != "" && log.latestSpeakerRulesVer == ver {
+				continue
+			}
+			if ver == "" && log.latest[title] == block {
+				continue
+			}
+			if ver != "" && !isRestore && log.speakerRulesSeen[ver] && len([]rune(block)) > speakerToolRulesRestoreMinRunes {
+				prev := ""
+				if log.latestSpeakerRulesVer != "" {
+					prev = "，不再适用 " + speakerToolRulesVersionPrefix + log.latestSpeakerRulesVer + "]"
+				}
+				kept = append(kept, speakerToolRulesTitle+speakerToolRulesVersionPrefix+ver+"]\n"+
+					speakerToolRulesRestorePrefix+speakerToolRulesVersionPrefix+ver+"] 的工具规则"+prev+"。")
+				continue
+			}
+			kept = append(kept, block)
 		case title != "" && log.latest[title] == block:
 			// 带标题的段是状态（对话对象、当前发言者的工具……）：和上文最近那一版一样就不发，
 			// 变了就发新的一版。不能按「出现过」判断：A、B 交替说话时要发回 A 那一版。
@@ -603,6 +657,7 @@ func sentReplyLines(text string) []string {
 func (log *appendContextLog) index() {
 	log.seen, log.sent, log.latest, log.memory, log.pieces = map[string]bool{}, map[string]bool{}, map[string]string{}, map[string]bool{}, map[string]bool{}
 	log.sentClauses, log.clockSentences = map[string]bool{}, map[string]bool{}
+	log.speakerRulesSeen, log.latestSpeakerRulesVer = map[string]bool{}, ""
 	if log.answered == nil {
 		log.answered = map[string]bool{}
 	}
@@ -643,6 +698,16 @@ func (log *appendContextLog) index() {
 			log.pieces[strings.TrimSpace(block)] = true
 			if title := blockTitle(block); title != "" {
 				log.latest[title] = block
+				if title == speakerToolRulesTitle {
+					if ver, isRestore := parseSpeakerToolRulesVersion(block); ver != "" {
+						log.latestSpeakerRulesVer = ver
+						if !isRestore {
+							log.speakerRulesSeen[ver] = true
+						}
+					} else {
+						log.latestSpeakerRulesVer = ""
+					}
+				}
 			}
 			if head, items := memoryBlockParts(block); len(items) > 0 || strings.HasPrefix(block, appendContextMemoryTitle) {
 				log.memory[head] = true
@@ -705,10 +770,45 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 	// replyTools 攒着排在发言前面的历史工具调用和占位结果：它们跟那条发言同进退，发言
 	// 追加才一起追加。
 	var replyTools []llm.Message
+	// 收集本轮尾部实际出现过的带标题段，以便在某 clearable 状态段本轮彻底消失时补发清除声明。
+	currentTailTitles := map[string]bool{}
+	for index := historyEnd + 1; index < len(messages)-1; index++ {
+		if messages[index].Role == llm.RoleSystem && len(messages[index].Parts) == 0 {
+			for _, block := range splitContextBlocks(messages[index].Content) {
+				if title := blockTitle(block); title != "" {
+					currentTailTitles[title] = true
+				}
+			}
+		}
+	}
+	var clearNotices []string
+	var clearableKeys []string
+	for title := range clearableTailBlocks {
+		clearableKeys = append(clearableKeys, title)
+	}
+	sort.Strings(clearableKeys)
+	for _, title := range clearableKeys {
+		prev, existed := log.latest[title]
+		if !existed || currentTailTitles[title] {
+			continue
+		}
+		notice := clearableTailBlocks[title]
+		if prev == notice {
+			continue
+		}
+		clearNotices = append(clearNotices, notice)
+	}
 	for index, message := range messages[head:] {
 		index += head
 		message.CacheBreakpoint = false
 		if index == len(messages)-1 {
+			if len(clearNotices) > 0 {
+				appended = append(appended, llm.Message{
+					Role:     llm.RoleSystem,
+					Content:  strings.Join(clearNotices, "\n"),
+					Priority: llm.MessagePrioritySystem,
+				})
+			}
 			appended = append(appended, message)
 			continue
 		}
