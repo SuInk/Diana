@@ -70,7 +70,11 @@ func addressingForEvent(event MessageEvent, cfg BotConfig) messageAddressing {
 		if id == "all" {
 			target = "all"
 		}
-		out.Mentions = append(out.Mentions, MessageMention{UserID: id, Target: target})
+		mention := MessageMention{UserID: id, Target: target}
+		if name := neutralizeIdentityMarkers(AtMentionName(segment)); name != "" && name != id {
+			mention.Username = name
+		}
+		out.Mentions = append(out.Mentions, mention)
 	}
 	for _, m := range out.Mentions {
 		out.MentionsSelf = out.MentionsSelf || m.Target == "self"

@@ -1063,10 +1063,12 @@ func (t *dianaChatHistoryTool) items(ctx context.Context, events []MessageEvent)
 	items := make([]dianaChatHistoryItem, 0, len(events))
 	cfg := t.runtime.effectiveConfigForEvent(t.event)
 	cfg.BotAccount = firstNonEmpty(cfg.BotAccount, t.event.SelfID)
+	resolveAt := t.runtime.atMentionNameResolver(ctx, t.event, events...)
 	for _, event := range events {
 		if event.Kind == EventKindNotice {
 			continue
 		}
+		event = applyAtMentionNames(event, resolveAt)
 		item := chatHistoryItem(event, cfg)
 		if item.ImageCount > 0 {
 			item.ImageDescriptions = t.runtime.historyImageCachedSegmentDescriptions(ctx, event.Segments)

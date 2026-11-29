@@ -6,6 +6,7 @@ package assistant
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestProactiveReplyTranscriptReadsOldestFirst 线上漏判最多的形状：机器人刚 @ 某人答完，
@@ -122,6 +123,51 @@ func TestPendingEarlierMessagesStopsAtChatWithOthers(t *testing.T) {
 	history[1] = msg("m2", 105, text("说起来宇树不是开源了机器人模型吗"))
 	if got := pendingEarlierMessages(history, history[2], pendingEarlierMessagesLimit); len(got) != 2 {
 		t.Fatalf("earlier messages = %d, want 2", len(got))
+	}
+}
+
+// 复现生产问题：发送者先「@Alice 帮我调教下」，7 秒后追发「我把仓库权限给你」
+// （未带 @），再发下一条触发机器人。夹在中间的未标记追发属于对别人说的同一串连发，
+// 不能点名要求机器人「先明确回应那一条」。
+func TestPendingEarlierMessagesDropsUnmarkedFollowUpAfterAtOther(t *testing.T) {
+	text := func(s string) MessageSegment { return MessageSegment{Type: "text", Data: map[string]string{"text": s}} }
+	msg := func(id string, at int64, segments ...MessageSegment) MessageEvent {
+		return MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", SelfID: "10000", MessageID: id, Time: at, Segments: segments}
+	}
+	cfg := BotConfig{BotAccount: "10000", GroupTriggers: []string{"嘉然", "Diana"}}
+
+	// 场景 1：@ 别人后紧跟一条无标记追发，应整体舍弃。
+	burstToOther := []MessageEvent{
+		msg("m1", 100, MessageSegment{Type: "at", Data: map[string]string{"qq": "10001"}}, text(" 帮我调教下")),
+		msg("m2", 107, text("我把仓库权限给你")),
+		msg("m3", 122, text("嘉然 你怎么看")),
+	}
+	if got := pendingEarlierMessages(burstToOther, burstToOther[2], pendingEarlierMessagesLimit, cfg); len(got) != 0 {
+		t.Fatalf("对别人连发的追发不应被点名承接：%#v", got)
+	}
+
+	// 场景 2：中间已有明确叫机器人的消息时，只丢掉它之前对别人的追发，保留叫机器人起的连发。
+	switchedToBot := []MessageEvent{
+		msg("m1", 100, MessageSegment{Type: "at", Data: map[string]string{"qq": "10001"}}, text(" 帮我调教下")),
+		msg("m2", 105, text("我把仓库权限给你")),
+		msg("m3", 110, text("嘉然 帮我看个报错")),
+		msg("m4", 112, text("日志在下面")),
+		msg("m5", 115, text("急")),
+	}
+	gotSwitched := pendingEarlierMessages(switchedToBot, switchedToBot[4], pendingEarlierMessagesLimit, cfg)
+	if len(gotSwitched) != 2 || gotSwitched[0].MessageID != "m3" || gotSwitched[1].MessageID != "m4" {
+		t.Fatalf("切回叫机器人后应保留 [m3 m4]，得到 %#v", gotSwitched)
+	}
+
+	// 场景 3：更早的 @ 别人已超出连发时间窗时，不影响新的一串连发。
+	outsideWindow := []MessageEvent{
+		msg("m1", 100, MessageSegment{Type: "at", Data: map[string]string{"qq": "10001"}}, text(" 晚安")),
+		msg("m2", 100+int64(pendingEarlierMessageWindow/time.Second)+10, text("帮我算一下 1+1")),
+		msg("m3", 100+int64(pendingEarlierMessageWindow/time.Second)+15, text("嘉然")),
+	}
+	gotOutside := pendingEarlierMessages(outsideWindow, outsideWindow[2], pendingEarlierMessagesLimit, cfg)
+	if len(gotOutside) != 1 || gotOutside[0].MessageID != "m2" {
+		t.Fatalf("超时窗外的 @ 别人不应截断新连发，得到 %#v", gotOutside)
 	}
 }
 

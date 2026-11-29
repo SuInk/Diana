@@ -167,7 +167,14 @@ const pendingEarlierMessagesLimit = 3
 //
 // 只发了一张图、没有文字的那条也算：图文合并去掉以后，「先发图、再说话」是两条
 // 消息，前一条正是这种。表情不算，那多半只是个反应。
-func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit int) []MessageEvent {
+func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit int, configs ...BotConfig) []MessageEvent {
+	if limit <= 0 {
+		return nil
+	}
+	var cfg BotConfig
+	if len(configs) > 0 {
+		cfg = configs[0]
+	}
 	currentID := strings.TrimSpace(event.MessageID)
 	var picked []MessageEvent
 	anchorTime := event.Time
@@ -182,7 +189,7 @@ func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit in
 			}
 		}
 	}
-	for index := start; index >= 0 && len(picked) < limit; index-- {
+	for index := start; index >= 0; index-- {
 		item := history[index]
 		if strings.TrimSpace(item.MessageID) == currentID && currentID != "" {
 			continue
@@ -198,13 +205,16 @@ func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit in
 		if item.Outbound || strings.TrimSpace(item.UserID) != strings.TrimSpace(event.UserID) {
 			break
 		}
-		// 回复别人或 @ 别人的那条是在跟别人聊，再往前的也多半是同一段对话，都不是「没回
-		// 机器人的话」。以前照样点名要求一并接住，嘉然就把群友跟主人的闲聊当成冲自己说的，
-		// 先回一段旧话题再答当前问题（生产 2026-10-06，「恋爱功能删了就删了…」）。
-		if addressedToOther(item) {
+		if anchorTime > 0 && item.Time > 0 && anchorTime-item.Time > int64(pendingEarlierMessageWindow/time.Second) {
 			break
 		}
-		if anchorTime > 0 && item.Time > 0 && anchorTime-item.Time > int64(pendingEarlierMessageWindow/time.Second) {
+		// 回复别人或 @ 别人的那条是在跟别人聊，紧跟在它后面、同样没点名机器人的追发
+		// 也是那段对别人说的话（生产 2026-11-28：「@Griseo 帮我调教下」后紧跟
+		// 「我把仓库权限给你」），一并舍弃；若后面已有明确点名或回复机器人的消息，则从那条起保留。
+		if addressedToOther(item, cfg) {
+			for len(picked) > 0 && !addressedToSelf(picked[len(picked)-1], cfg) {
+				picked = picked[:len(picked)-1]
+			}
 			break
 		}
 		if strings.TrimSpace(historyPlainText(item)) == "" && !pendingEarlierImageOnly(item) {
@@ -215,6 +225,9 @@ func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit in
 			anchorTime = item.Time
 		}
 	}
+	if len(picked) > limit {
+		picked = picked[:limit]
+	}
 	for left, right := 0, len(picked)-1; left < right; left, right = left+1, right-1 {
 		picked[left], picked[right] = picked[right], picked[left]
 	}
@@ -222,12 +235,24 @@ func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit in
 }
 
 // addressedToOther 判断这条消息是不是在回复或 @ 机器人以外的人，且没有同时 @ 机器人。
-func addressedToOther(item MessageEvent) bool {
-	addressing := addressingForEvent(item, BotConfig{})
+func addressedToOther(item MessageEvent, cfg BotConfig) bool {
+	addressing := addressingForEvent(item, cfg)
 	if addressing.MentionsSelf || addressing.ReplyTarget == "self" {
 		return false
 	}
 	return addressing.ReplyTarget == "other" || addressing.MentionsOther
+}
+
+// addressedToSelf 判断这条连发消息本身是否明确指向机器人（@、引用、ToMe 或命中触发称呼）。
+func addressedToSelf(item MessageEvent, cfg BotConfig) bool {
+	addressing := addressingForEvent(item, cfg)
+	if addressing.MentionsSelf || addressing.ReplyTarget == "self" || item.ToMe {
+		return true
+	}
+	if len(cfg.GroupTriggers) > 0 && len(matchedGroupAliases(item, cfg, item.RawMessage)) > 0 {
+		return true
+	}
+	return false
 }
 
 // pendingEarlierImageOnly 判断这条没有文字的消息是不是一条正经的图(不是表情)。
@@ -349,7 +374,7 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 	// 回复构建时算过的以那一份为准：它去掉了已经交给别的轮次、或者自己正在回答的消息。
 	earlier := event.carryOver
 	if !event.carryOverSet {
-		earlier = pendingEarlierMessages(history, event, pendingEarlierMessagesLimit)
+		earlier = pendingEarlierMessages(history, event, pendingEarlierMessagesLimit, cfg)
 	}
 	if len(earlier) == 0 {
 		return ""

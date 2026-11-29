@@ -25,6 +25,7 @@ type memberInfo struct {
 	Level int
 	Role  string
 	Title string
+	Name  string
 	At    time.Time
 }
 
@@ -98,16 +99,48 @@ func (c *memberCache) Observe(event MessageEvent) {
 	if groupID == "" || userID == "" {
 		return
 	}
-	// 等级和身份都没有就没什么可记的，不要用空值把已有缓存冲掉。
-	if event.SenderLevel <= 0 && strings.TrimSpace(event.SenderRole) == "" {
+	role := strings.TrimSpace(event.SenderRole)
+	title := strings.TrimSpace(event.SenderTitle)
+	name := strings.TrimSpace(event.SenderName)
+	if name == userID {
+		name = ""
+	}
+	// 等级、身份和昵称都没有就没什么可记的，不要用空值把已有缓存冲掉。
+	if event.SenderLevel <= 0 && role == "" && name == "" {
 		return
 	}
-	c.store(groupID, userID, memberInfo{
-		Level: event.SenderLevel,
-		Role:  strings.TrimSpace(event.SenderRole),
-		Title: strings.TrimSpace(event.SenderTitle),
-		At:    c.clock(),
-	})
+	existing, _ := c.lookup(groupID, userID)
+	info := existing
+	if event.SenderLevel > 0 {
+		info.Level = event.SenderLevel
+	}
+	if role != "" {
+		info.Role = role
+	}
+	if title != "" {
+		info.Title = title
+	}
+	if name != "" {
+		info.Name = name
+	}
+	info.At = c.clock()
+	c.store(groupID, userID, info)
+}
+
+// NameFor 返回缓存中该群成员的显示名（群名片或昵称），未命中返回空串。
+func (c *memberCache) NameFor(groupID string, userID string) string {
+	if c == nil {
+		return ""
+	}
+	groupID = strings.TrimSpace(groupID)
+	userID = strings.TrimSpace(userID)
+	if groupID == "" || userID == "" {
+		return ""
+	}
+	if info, ok := c.lookup(groupID, userID); ok {
+		return strings.TrimSpace(info.Name)
+	}
+	return ""
 }
 
 func (c *memberCache) store(groupID string, userID string, info memberInfo) {
@@ -221,17 +254,31 @@ func (c *memberCache) refreshAsync(event MessageEvent) {
 		if err != nil || data == nil {
 			return
 		}
+		existing, _ := c.lookup(groupID, userID)
+		card := strings.TrimSpace(fmt.Sprint(data["card"]))
+		if card == "<nil>" {
+			card = ""
+		}
+		nickname := strings.TrimSpace(fmt.Sprint(data["nickname"]))
+		if nickname == "<nil>" {
+			nickname = ""
+		}
+		name := firstNonEmpty(card, nickname, existing.Name)
+		if name == userID {
+			name = existing.Name
+		}
 		info := memberInfo{
 			Level: parseGroupLevel(data["level"]),
 			Role:  string(NormalizeGroupRole(fmt.Sprint(data["role"]))),
 			Title: strings.TrimSpace(fmt.Sprint(data["title"])),
+			Name:  name,
 			At:    c.clock(),
 		}
 		if info.Title == "<nil>" {
 			info.Title = ""
 		}
-		if info.Level <= 0 && info.Role == "" {
-			// 这个实现就是不给等级，记空值只会让下次继续白跑一趟。
+		if info.Level <= 0 && info.Role == "" && info.Name == "" {
+			// 这个实现就是不给等级和名字，记空值只会让下次继续白跑一趟。
 			return
 		}
 		c.store(groupID, userID, info)

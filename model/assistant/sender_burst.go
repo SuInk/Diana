@@ -486,7 +486,7 @@ func (r *Runtime) markHandoffs(ctx context.Context, absorberID string, refs []In
 // 路由里的接过来。返回的就是提示词逐条点名的那一批：从当前消息往前、同一个人连着发、
 // 机器人还没回的消息，去掉已经被别的轮次接走的和自己那一轮正在回答的。
 func (r *Runtime) claimCarryOver(ctx context.Context, event MessageEvent, history []MessageEvent) []MessageEvent {
-	pending := pendingEarlierMessages(history, event, pendingEarlierMessagesLimit)
+	pending := pendingEarlierMessages(history, event, pendingEarlierMessagesLimit, r.effectiveConfigForEvent(event))
 	key := directReplyMergeKey(event)
 	messageID := strings.TrimSpace(event.MessageID)
 	if len(pending) == 0 || key == "" || messageID == "" {

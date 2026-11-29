@@ -2131,6 +2131,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	}
 	event.Segments = promoteTextQQImageURLs(event.Segments)
 	event = r.enrichReplyReference(ctx, event)
+	event = r.enrichAtMentionNames(ctx, event)
 	event = r.enrichForwardMessages(ctx, event)
 	if !r.skipVoiceTranscriptionWhileMuted(event) {
 		event = r.prepareIncomingVoice(ctx, event)
@@ -2964,6 +2965,7 @@ func (r *Runtime) observeSelfMessage(ctx context.Context, event MessageEvent) {
 	r.mu.RUnlock()
 	event.Segments, _ = resolveSharedVideoPaths(event.Segments, resolver)
 	event = r.enrichReplyReference(ctx, event)
+	event = r.enrichAtMentionNames(ctx, event)
 	event = r.enrichForwardMessages(ctx, event)
 	if r.effectiveConfigForEvent(event).AgentEnabled {
 		event = r.prepareCurrentEventImages(ctx, event)
@@ -3095,6 +3097,11 @@ func directEventText(event MessageEvent, fallback string) string {
 		// 回复段渲染出来的是 Diana 自己的引用标记，同样属于给模型看的上下文，
 		// 不是发送者的直接称呼。
 		if segment.Type == "reply" {
+			continue
+		}
+		// @ 段指向明确账号：@ 本机已由 eventDirectlyMentionsBot 放行，@ 他人时
+		// 其昵称可能包含本机触发词，不能把被 @ 者的显示名当作正文称呼。
+		if segment.Type == "at" {
 			continue
 		}
 		segments = append(segments, segment)
@@ -4149,6 +4156,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	event = r.loadDeferredCrossGroupContext(event)
 	markReplyStage(ctx, replyStageCrossGroupReady, time.Now())
 	replyHistory := r.promptContextHistory(event, cfg)
+	event = r.enrichAtMentionNames(ctx, event, replyHistory...)
 	ctx = r.withReplyIdentityPrivacyContext(ctx, event, replyHistory)
 	// 普通聊天不加整轮 deadline；父取消和每次模型请求的限时仍然有效。
 	ctx, cancel := context.WithCancel(ctx)
@@ -4641,6 +4649,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				continue
 			}
 			candidateEvent := r.prepareHistoricalEventImages(ctx, candidate.Event)
+			candidateEvent = r.enrichAtMentionNames(ctx, candidateEvent, replyHistory...)
 			// Supplements can fall outside replyHistory or arrive after its
 			// privacy scope was created. Register the actual rendered event
 			// before exposing its sender identity to the provider.
