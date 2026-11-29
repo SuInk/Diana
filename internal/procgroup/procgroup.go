@@ -77,8 +77,9 @@ func Kill(cmd *exec.Cmd) error {
 // 看门狗读到 EOF 就整组 SIGKILL。看门狗本身在组里，调用方用 Kill 收组时它一起走；
 // 子进程自己先退出时，调用方 Wait 返回后再 Kill 一次把看门狗收掉。
 //
-// Windows 上什么也不做（taskkill /T 依赖父子关系，那边另说）。看门狗起不来（没有 sh）
-// 时返回错误，子进程照常运行，只是失去这层兜底。
+// Windows 没有进程组，改为把子进程放进一个设了 KILL_ON_JOB_CLOSE 的 Job Object，
+// Diana 退出时系统关掉 Job 句柄、结束里面的进程（见 procgroup_windows.go）。
+// 兜底装不上（没有 sh、建不了 Job）时返回错误，子进程照常运行，只是失去这层兜底。
 func BindToParent(cmd *exec.Cmd) error {
 	if cmd == nil || cmd.Process == nil {
 		return nil
