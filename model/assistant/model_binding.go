@@ -71,6 +71,12 @@ const (
 	// PurposeCallInvite 读来电窗口的 OCR 文字，判断是私聊还是群通话、哪个群，
 	// 见 call_invite.go。
 	PurposeCallInvite = "call_invite"
+	// PurposeMarkedBotPrivate 判断被标记为另一台机器人的账号私聊消息是否确实需要回复，
+	// 见 telegram_bot_suppression.go。
+	PurposeMarkedBotPrivate = "marked_bot_private"
+	// PurposeMarkedBotMention 判断被标记的机器人在群里是否在语义上提到本机，
+	// 见 telegram_bot_suppression.go。
+	PurposeMarkedBotMention = "marked_bot_mention"
 )
 
 // llmPurposeGroup 把用途归到分组。这张表以前是隐式的——某个用途走哪个分组，取决于
@@ -123,6 +129,8 @@ var llmPurposeGroup = map[string]string{
 	PurposeReplyIntentRouter: llm.GroupReplyAssist,
 	PurposeReplyRuleRouter:   llm.GroupReplyAssist,
 	PurposeBotReplyLoop:      llm.GroupReplyAssist,
+	PurposeMarkedBotPrivate:  llm.GroupReplyAssist,
+	PurposeMarkedBotMention:  llm.GroupReplyAssist,
 	// 来电判断时对方在等接听，和回复辅助一样要快；要从群列表里挑出群号，不是是非题。
 	PurposeCallInvite: llm.GroupReplyAssist,
 

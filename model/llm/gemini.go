@@ -43,7 +43,7 @@ func newGeminiClient(cfg ProviderConfig, httpClient *http.Client) (*geminiClient
 	client, err := genai.NewClient(context.Background(), &genai.ClientConfig{
 		APIKey:      cfg.APIKey,
 		Backend:     genai.BackendGeminiAPI,
-		HTTPClient:  withGeminiStreamReadErrors(httpClient),
+		HTTPClient:  withGeminiTransport(httpClient, cfg),
 		HTTPOptions: httpOptions,
 	})
 	if err != nil {
@@ -99,10 +99,11 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 	config.ThinkingConfig = c.thinkingConfig(req)
 
 	contents := geminiContents(messages, req.Tools)
-	resp, err := c.client.Models.GenerateContent(ctx, req.Model, contents, config)
+	callCtx := withGeminiSessionAffinity(ctx, req.PromptCacheKey)
+	resp, err := c.client.Models.GenerateContent(callCtx, req.Model, contents, config)
 	if err != nil && config.ThinkingConfig != nil && geminiReasoningRejected(err) {
 		config.ThinkingConfig = nil
-		resp, err = c.client.Models.GenerateContent(ctx, req.Model, contents, config)
+		resp, err = c.client.Models.GenerateContent(callCtx, req.Model, contents, config)
 		if err == nil {
 			rememberReasoningDowngrade(c.cfg, req.Model)
 		}
@@ -159,6 +160,7 @@ func (c *geminiClient) Stream(ctx context.Context, req GenerateRequest) (streamE
 	config.ToolConfig = geminiToolConfig(req)
 	config.ThinkingConfig = c.thinkingConfig(req)
 	contents := geminiContents(messages, req.Tools)
+	ctx = withGeminiSessionAffinity(ctx, req.PromptCacheKey)
 	out := make(chan ChatEvent, 4)
 	go func() {
 		ctx := ctx
@@ -285,7 +287,7 @@ func (c *geminiClient) streamWithReasoningBackoff(ctx context.Context, model str
 // log 打一行「Error <err>」，然后当作流正常结束。线上日志里那些没头没尾的
 // 「Error context canceled」就是这么来的——看不出是哪次请求，而调用方主动放弃的请求
 // 本来也不该记成错误；调用方这边只看到「stream ended before completion」，不知道为什么。
-// withGeminiStreamReadErrors 在传输层把读错误记下、对 SDK 报 io.EOF，SDK 就不再打那
+// withGeminiTransport 在传输层把读错误记下、对 SDK 报 io.EOF，SDK 就不再打那
 // 行日志；这里读完再带上模型名交回去。取消仍然是 errors.Is(err, context.Canceled)，
 // 上层照处理取消的老路走，不会被当成上游故障。
 func (c *geminiClient) streamContentOnce(ctx context.Context, model string, contents []*genai.Content, config *genai.GenerateContentConfig) iter.Seq2[*genai.GenerateContentResponse, error] {
@@ -340,10 +342,22 @@ func (r *geminiStreamReadRecorder) err() error {
 	return r.first
 }
 
-// withGeminiStreamReadErrors 给 genai 用的 HTTP 客户端套一层传输，见 streamContentOnce。
-// 传进来的客户端（凭据注入等）原样保留在底下，只是多包一层；nil 时和 genai 的缺省一样
-// 用标准传输。
-func withGeminiStreamReadErrors(client *http.Client) *http.Client {
+// geminiSessionAffinityKey 把单次请求的会话亲和键挂在 ctx 上，传输层据此补上
+// sessionAffinityHeaders，让经中转网关转发的 Gemini 会话落到同一上游节点以保隐式缓存。
+type geminiSessionAffinityKey struct{}
+
+func withGeminiSessionAffinity(ctx context.Context, key string) context.Context {
+	key = strings.TrimSpace(key)
+	if ctx == nil || key == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, geminiSessionAffinityKey{}, key)
+}
+
+// withGeminiTransport 给 genai 用的 HTTP 客户端套一层传输：在出站请求上补齐会话亲和头
+// 与配置档自定义头，并在流式读响应体时整理 SSE / 接管读错误（见 streamContentOnce）。
+// 传进来的客户端（凭据注入、限流等）原样保留在底下，只是多包一层；nil 时用标准传输。
+func withGeminiTransport(client *http.Client, cfg ProviderConfig) *http.Client {
 	wrapped := &http.Client{}
 	if client != nil {
 		*wrapped = *client
@@ -352,15 +366,33 @@ func withGeminiStreamReadErrors(client *http.Client) *http.Client {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	wrapped.Transport = geminiStreamTransport{base: base}
+	wrapped.Transport = geminiTransport{
+		base:                base,
+		affinityHeaderNames: sessionAffinityHeaderNames(cfg),
+		configuredHeaders:   normalizeHeaders(cfg.NormalizedHeaders()),
+	}
 	return wrapped
 }
 
-type geminiStreamTransport struct {
-	base http.RoundTripper
+type geminiTransport struct {
+	base                http.RoundTripper
+	affinityHeaderNames []string
+	configuredHeaders   map[string]string
 }
 
-func (t geminiStreamTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+func (t geminiTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	affinity, _ := req.Context().Value(geminiSessionAffinityKey{}).(string)
+	if affinity != "" || len(t.configuredHeaders) > 0 {
+		req = req.Clone(req.Context())
+		if affinity != "" {
+			for _, name := range t.affinityHeaderNames {
+				req.Header.Set(name, affinity)
+			}
+		}
+		for name, value := range t.configuredHeaders {
+			req.Header.Set(name, value)
+		}
+	}
 	resp, err := t.base.RoundTrip(req)
 	if err != nil || resp == nil || resp.Body == nil {
 		return resp, err

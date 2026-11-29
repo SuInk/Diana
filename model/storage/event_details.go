@@ -999,6 +999,8 @@ var cacheRateExcludedPurposes = map[string]bool{
 	"reply_intent_router":    true,
 	"reply_rule_router":      true,
 	"reply_fatigue_gate":     true,
+	"marked_bot_private":     true,
+	"marked_bot_mention":     true,
 	// 发送前审核与联网细节复核
 	"reply_send_audit":        true,
 	"reply_account_safety":    true,

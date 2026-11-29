@@ -117,3 +117,92 @@ func TestSessionAffinityHeaderYieldsToConfiguredHeader(t *testing.T) {
 		t.Fatalf("X-Session-Affinity = %q, 未被占用的头应当照常发出", got)
 	}
 }
+
+func TestGeminiPromptCacheKeySendsSessionAffinityHeaders(t *testing.T) {
+	for _, stream := range []bool{false, true} {
+		for _, key := range []string{"", "diana-gemini-session-key"} {
+			t.Run(fmt.Sprintf("stream=%v/key=%v", stream, key != ""), func(t *testing.T) {
+				server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					for _, name := range sessionAffinityHeaders {
+						header := r.Header.Get(name)
+						if (key == "" && header != "") || (key != "" && header != key) {
+							t.Errorf("wire gemini session affinity header %s=%q, want %q", name, header, key)
+						}
+					}
+					body := `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":1,"totalTokenCount":9}}`
+					if stream {
+						w.Header().Set("Content-Type", "text/event-stream")
+						fmt.Fprintf(w, "data: %s\n\n", body)
+						return
+					}
+					w.Header().Set("Content-Type", "application/json")
+					fmt.Fprint(w, body)
+				}))
+				defer server.Close()
+				registry, selection, err := NewProviderRegistryFromProfiles(NewProfileSet(ProviderConfig{
+					Provider: ProviderGemini,
+					APIKey:   "test",
+					Model:    "gemini-2.5-flash",
+					BaseURL:  server.URL,
+				}))
+				if err != nil {
+					t.Fatal(err)
+				}
+				client := RegistryClient{Registry: registry, Selection: selection}
+				req := GenerateRequest{PromptCacheKey: key, Messages: []Message{{Role: RoleUser, Content: "OK"}}}
+				if stream {
+					events, err := client.Stream(context.Background(), req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for event := range events {
+						if event.Type == ChatEventError {
+							t.Fatal(event.Error)
+						}
+					}
+				} else {
+					if _, err := client.Generate(context.Background(), req); err != nil {
+						t.Fatal(err)
+					}
+				}
+			})
+		}
+	}
+}
+
+func TestGeminiSessionAffinityHeaderYieldsToConfiguredHeader(t *testing.T) {
+	const configured = "deployment-owned-gemini-value"
+	seen := make(chan http.Header, 1)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seen <- r.Header.Clone()
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"candidates":[{"content":{"role":"model","parts":[{"text":"OK"}]},"finishReason":"STOP"}],"usageMetadata":{"promptTokenCount":8,"candidatesTokenCount":1,"totalTokenCount":9}}`)
+	}))
+	defer server.Close()
+
+	registry, selection, err := NewProviderRegistryFromProfiles(NewProfileSet(ProviderConfig{
+		Provider: ProviderGemini,
+		APIKey:   "test",
+		Model:    "gemini-2.5-flash",
+		BaseURL:  server.URL,
+		Headers:  map[string]string{"X-Session-Id": configured},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	client := RegistryClient{Registry: registry, Selection: selection}
+	if _, err := client.Generate(context.Background(), GenerateRequest{
+		PromptCacheKey: "diana-gemini-session-key",
+		Messages:       []Message{{Role: RoleUser, Content: "OK"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	header := <-seen
+	if got := header.Get("X-Session-Id"); got != configured {
+		t.Fatalf("X-Session-Id = %q, 配置档的值应当胜出 (%q)", got, configured)
+	}
+	if got := header.Get("X-Session-Affinity"); got != "diana-gemini-session-key" {
+		t.Fatalf("X-Session-Affinity = %q, 未被占用的头应当照常发出", got)
+	}
+}

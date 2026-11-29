@@ -3,6 +3,8 @@ package assistant
 import (
 	"context"
 	"testing"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestTelegramBotSemanticMentionDecision(t *testing.T) {
@@ -137,5 +139,53 @@ func TestMarkedBotOrdinaryMessageStillNeedsJudgment(t *testing.T) {
 	quoteOther.Quoted = &QuotedMessage{MessageID: "x", UserID: "999"}
 	if !runtime.requiresTelegramBotMentionJudgment(quoteOther) {
 		t.Fatal("引用别人时仍应走语义判定")
+	}
+}
+
+type markedBotGateCaptureProvider struct {
+	keys     []string
+	purposes []string
+}
+
+func (p *markedBotGateCaptureProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.keys = append(p.keys, req.PromptCacheKey)
+	p.purposes = append(p.purposes, llmUsagePurposeFromContext(ctx))
+	return &llm.GenerateResponse{Text: `{"needs_reply":false,"mentions_self":false}`}, nil
+}
+
+func TestMarkedBotGateCallsTagPurposeAndSharePrefixCache(t *testing.T) {
+	if !isSharedPrefixPromptCachePurpose(PurposeMarkedBotPrivate) || !isSharedPrefixPromptCachePurpose(PurposeMarkedBotMention) {
+		t.Fatal("marked bot gate purposes must use shared prefix prompt cache routing")
+	}
+	if ModelBindingGroupOf(PurposeMarkedBotPrivate) == "" || ModelBindingGroupOf(PurposeMarkedBotMention) == "" {
+		t.Fatal("marked bot gate purposes must be registered in llmPurposeGroup")
+	}
+
+	provider := &markedBotGateCaptureProvider{}
+	r := NewRuntime(BotConfig{BotAccount: "8888", GroupTriggers: []string{"Diana"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+
+	g1 := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "1001", UserID: "42", MessageID: "m1"}
+	g2 := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "1002", UserID: "42", MessageID: "m2"}
+	if r.telegramBotMessageMentionsSelf(context.Background(), g1, "Diana 看看这个") {
+		t.Fatal("unexpected true for g1")
+	}
+	if r.telegramBotMessageMentionsSelf(context.Background(), g2, "Diana 看看那个") {
+		t.Fatal("unexpected true for g2")
+	}
+	p1 := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindPrivate, UserID: "42", MessageID: "p1"}
+	if r.markedBotPrivateMessageNeedsReply(context.Background(), p1, "收到") {
+		t.Fatal("unexpected true for p1")
+	}
+
+	if len(provider.purposes) != 3 || provider.purposes[0] != PurposeMarkedBotMention || provider.purposes[1] != PurposeMarkedBotMention || provider.purposes[2] != PurposeMarkedBotPrivate {
+		t.Fatalf("purposes = %#v, want [%s %s %s]", provider.purposes, PurposeMarkedBotMention, PurposeMarkedBotMention, PurposeMarkedBotPrivate)
+	}
+	if provider.keys[0] == "" || provider.keys[0] != provider.keys[1] {
+		t.Fatalf("different groups with same marked_bot_mention prompt must share one cache routing key: %q vs %q", provider.keys[0], provider.keys[1])
+	}
+	if provider.keys[2] == "" || provider.keys[2] == provider.keys[0] {
+		t.Fatalf("marked_bot_private must get its own non-empty shared routing key: %q vs %q", provider.keys[2], provider.keys[0])
 	}
 }

@@ -361,6 +361,11 @@ func finalizeAction(calls []llm.ToolCall, text string) llmAction {
 	return action
 }
 
+// ToolDefinitions 返回这一轮规划步发给模型的工具声明，供调用方估算工具定义占用的输入预算。
+func (r *Runner) ToolDefinitions() []llm.ToolDefinition {
+	return r.turnDefinitions(false)
+}
+
 // turnDefinitions is independent of loaded tools, claim IDs, sources and image state.
 func (r *Runner) turnDefinitions(imagePending bool) []llm.ToolDefinition {
 	definitions := r.registry.Definitions()

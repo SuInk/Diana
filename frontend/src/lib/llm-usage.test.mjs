@@ -68,6 +68,8 @@ test("未报用量和历史空字段照样计数，新增用途原样显示", ()
   assert.equal(usagePurposeLabel("constructor"), "constructor");
   assert.equal(usagePurposeLabel("webui_provider_test"), "控制台提供商测试");
   assert.equal(usagePurposeLabel("reply_fatigue_gate"), "回复疲劳判断");
+  assert.equal(usagePurposeLabel("marked_bot_private"), "机器人私聊触发判断");
+  assert.equal(usagePurposeLabel("marked_bot_mention"), "机器人群聊提及判断");
   assert.deepEqual(groupLLMUsage([], "purpose"), []);
 });
 
@@ -103,9 +105,11 @@ test("总览的缓存命中率剔除发送前审核和回复触发判断，剔�
     entry("research_detail_review", "a", "m", 20, 1),
     entry("proactive_reply_router", "a", "m", 20, 1),
     entry(" reply_fatigue_gate ", "a", "m", 10, 1),
+    entry("marked_bot_mention", "a", "m", 10, 1),
+    entry("marked_bot_private", "a", "m", 10, 1),
     entry("memory_extract", "a", "m", 30, 1)
   ]);
-  assert.deepEqual(split, { cached_input_tokens: 65, input_tokens: 130, excluded_cached_input_tokens: 45, excluded_input_tokens: 90 });
+  assert.deepEqual(split, { cached_input_tokens: 65, input_tokens: 130, excluded_cached_input_tokens: 55, excluded_input_tokens: 110 });
   assert.equal(usagePurposeLabel("research_detail_review"), "联网细节复核");
 });
 

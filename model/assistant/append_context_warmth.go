@@ -4,7 +4,12 @@
 package assistant
 
 import (
+	"encoding/json"
+	"io"
+	"log"
 	"math"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -33,15 +38,38 @@ const cacheWarmthMinSamples = 5
 // cacheWarmthMaxSamples 是每个模型留的样本数，旧的先丢。
 const cacheWarmthMaxSamples = 200
 
-// cacheWarmth 记每个模型续接首步「隔了多久、命中多少」，只在内存里，重启后从头攒。
+const (
+	cacheWarmthFileVersion = 1
+	// cacheWarmthMaxAge 之前的冷热样本不再参考：模型或网关策略跨周可能变化。
+	cacheWarmthMaxAge = 7 * 24 * time.Hour
+)
+
+// cacheWarmth 记每个模型续接首步「隔了多久、命中多少」，并异步落盘到 append-context/cache-warmth.json，
+// 避免每次发版或重启后样本归零、空闲已冷的会话被迫重付整份长前缀。
 type cacheWarmth struct {
 	mu      sync.Mutex
 	samples map[string][]cacheWarmthSample
+	loaded  bool
+	pending map[string][]cacheWarmthSample
+	writing bool
 }
 
 type cacheWarmthSample struct {
 	idle time.Duration
 	hit  float64
+	at   time.Time
+}
+
+type cacheWarmthFile struct {
+	Version int                                `json:"version"`
+	SavedAt time.Time                          `json:"saved_at"`
+	Models  map[string][]cacheWarmthSampleFile `json:"models"`
+}
+
+type cacheWarmthSampleFile struct {
+	IdleMS int64     `json:"idle_ms"`
+	Hit    float64   `json:"hit"`
+	At     time.Time `json:"at,omitempty"`
 }
 
 // observe 记一次续接首步的实测命中。
@@ -52,23 +80,30 @@ func (w *cacheWarmth) observe(model string, idle time.Duration, usage llm.Usage)
 	hit := float64(usage.CachedInputTokens) / float64(usage.InputTokens)
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.loadLocked()
 	if w.samples == nil {
 		w.samples = map[string][]cacheWarmthSample{}
 	}
-	list := append(w.samples[model], cacheWarmthSample{idle: idle, hit: min(1, hit)})
+	list := append(w.samples[model], cacheWarmthSample{idle: idle, hit: min(1, hit), at: time.Now().UTC()})
 	if len(list) > cacheWarmthMaxSamples {
 		list = list[len(list)-cacheWarmthMaxSamples:]
 	}
 	w.samples[model] = list
+	w.saveLocked()
 }
 
 // estimate 返回同一模型、间隔在 idle 两倍以内的续接首步平均命中；样本不够时 ok=false。
 func (w *cacheWarmth) estimate(model string, idle time.Duration) (hit float64, ok bool) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
+	w.loadLocked()
 	var sum float64
 	count := 0
+	now := time.Now()
 	for _, sample := range w.samples[model] {
+		if !sample.at.IsZero() && now.Sub(sample.at) > cacheWarmthMaxAge {
+			continue
+		}
 		if math.Abs(math.Log(float64(sample.idle)/float64(idle))) <= math.Ln2 {
 			sum += sample.hit
 			count++
@@ -78,6 +113,186 @@ func (w *cacheWarmth) estimate(model string, idle time.Duration) (hit float64, o
 		return 0, false
 	}
 	return sum / float64(count), true
+}
+
+func (w *cacheWarmth) loadLocked() {
+	if w.loaded {
+		return
+	}
+	w.loaded = true
+	dir := appendContextDir()
+	if dir == "" {
+		return
+	}
+	stored := readCacheWarmthFile(dir)
+	if len(stored) == 0 {
+		return
+	}
+	if w.samples == nil {
+		w.samples = map[string][]cacheWarmthSample{}
+	}
+	for model, list := range stored {
+		merged := append(list, w.samples[model]...)
+		if len(merged) > cacheWarmthMaxSamples {
+			merged = merged[len(merged)-cacheWarmthMaxSamples:]
+		}
+		w.samples[model] = merged
+	}
+}
+
+func (w *cacheWarmth) saveLocked() {
+	dir := appendContextDir()
+	if dir == "" {
+		return
+	}
+	snapshot := make(map[string][]cacheWarmthSample, len(w.samples))
+	for model, list := range w.samples {
+		if len(list) == 0 {
+			continue
+		}
+		snapshot[model] = append([]cacheWarmthSample(nil), list...)
+	}
+	w.pending = snapshot
+	if w.writing {
+		return
+	}
+	w.writing = true
+	go func() {
+		defer recoverGoroutinePanic("cache_warmth_persist")
+		w.flush(dir)
+	}()
+}
+
+func (w *cacheWarmth) flush(dir string) {
+	finished := false
+	defer func() {
+		if !finished {
+			w.mu.Lock()
+			w.writing = false
+			w.mu.Unlock()
+		}
+	}()
+	for {
+		w.mu.Lock()
+		snapshot := w.pending
+		if snapshot == nil {
+			w.writing = false
+			finished = true
+			w.mu.Unlock()
+			return
+		}
+		w.pending = nil
+		w.mu.Unlock()
+		if err := writeCacheWarmthFile(dir, snapshot); err != nil {
+			log.Printf("diana cache warmth persist failed: %v", err)
+		}
+	}
+}
+
+// waitIdle 等后台落盘写完，测试用。
+func (w *cacheWarmth) waitIdle() {
+	for {
+		w.mu.Lock()
+		busy := w.writing
+		w.mu.Unlock()
+		if !busy {
+			return
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func writeCacheWarmthFile(dir string, samples map[string][]cacheWarmthSample) error {
+	now := time.Now().UTC()
+	file := cacheWarmthFile{
+		Version: cacheWarmthFileVersion,
+		SavedAt: now,
+		Models:  make(map[string][]cacheWarmthSampleFile, len(samples)),
+	}
+	for model, list := range samples {
+		var kept []cacheWarmthSampleFile
+		for _, sample := range list {
+			if sample.idle <= 0 || (!sample.at.IsZero() && now.Sub(sample.at) > cacheWarmthMaxAge) {
+				continue
+			}
+			kept = append(kept, cacheWarmthSampleFile{
+				IdleMS: sample.idle.Milliseconds(),
+				Hit:    min(1, max(0, sample.hit)),
+				At:     sample.at,
+			})
+		}
+		if len(kept) > cacheWarmthMaxSamples {
+			kept = kept[len(kept)-cacheWarmthMaxSamples:]
+		}
+		if len(kept) > 0 {
+			file.Models[model] = kept
+		}
+	}
+	encoded, err := json.Marshal(file)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	tmp, err := os.CreateTemp(dir, ".warmth-*.tmp")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	if _, err := tmp.Write(encoded); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Chmod(0o600); err != nil {
+		_ = tmp.Close()
+		return err
+	}
+	if err := tmp.Close(); err != nil {
+		return err
+	}
+	return os.Rename(tmp.Name(), filepath.Join(dir, cacheWarmthFileName))
+}
+
+func readCacheWarmthFile(dir string) map[string][]cacheWarmthSample {
+	file, err := os.Open(filepath.Join(dir, cacheWarmthFileName))
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	var stored cacheWarmthFile
+	if err := json.NewDecoder(io.LimitReader(file, 4<<20)).Decode(&stored); err != nil {
+		log.Printf("diana cache warmth load failed: %v", err)
+		return nil
+	}
+	if stored.Version != cacheWarmthFileVersion || len(stored.Models) == 0 {
+		return nil
+	}
+	now := time.Now()
+	out := make(map[string][]cacheWarmthSample, len(stored.Models))
+	for model, list := range stored.Models {
+		if model == "" {
+			continue
+		}
+		var kept []cacheWarmthSample
+		for _, item := range list {
+			if item.IdleMS <= 0 || (!item.At.IsZero() && now.Sub(item.At) > cacheWarmthMaxAge) {
+				continue
+			}
+			kept = append(kept, cacheWarmthSample{
+				idle: time.Duration(item.IdleMS) * time.Millisecond,
+				hit:  min(1, max(0, item.Hit)),
+				at:   item.At,
+			})
+		}
+		if len(kept) > cacheWarmthMaxSamples {
+			kept = kept[len(kept)-cacheWarmthMaxSamples:]
+		}
+		if len(kept) > 0 {
+			out[model] = kept
+		}
+	}
+	return out
 }
 
 // cold 判断这一次续接是不是不如重新组装：continued 是续接请求的估算 token，full 是完整

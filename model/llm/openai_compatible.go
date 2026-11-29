@@ -1199,8 +1199,8 @@ func (c *openAICompatibleClient) sessionAffinityRequestOptions(key string) []opt
 
 // sessionAffinityHeaderNames 去掉用户已经在配置档里显式写过的同名头：那是部署方
 // 对自己网关的了解，不该被我们覆盖。
-func (c *openAICompatibleClient) sessionAffinityHeaderNames() []string {
-	configured := normalizeHeaders(c.cfg.NormalizedHeaders())
+func sessionAffinityHeaderNames(cfg ProviderConfig) []string {
+	configured := normalizeHeaders(cfg.NormalizedHeaders())
 	names := make([]string, 0, len(sessionAffinityHeaders))
 	for _, name := range sessionAffinityHeaders {
 		if _, ok := configured[http.CanonicalHeaderKey(name)]; ok {
@@ -1209,6 +1209,10 @@ func (c *openAICompatibleClient) sessionAffinityHeaderNames() []string {
 		names = append(names, name)
 	}
 	return names
+}
+
+func (c *openAICompatibleClient) sessionAffinityHeaderNames() []string {
+	return sessionAffinityHeaderNames(c.cfg)
 }
 
 func (c *openAICompatibleClient) newOpenAIRequest(ctx context.Context, endpoint string, body []byte, sessionAffinity string) (*http.Request, error) {
