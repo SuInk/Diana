@@ -525,6 +525,52 @@ func TestBotJustAnsweredSenderRejectsOtherCases(t *testing.T) {
 	}
 }
 
+// 机器人上一句虽然刚回过这个人，但如果对方显式引用了更早的消息或别人的消息，
+// 说明切回了别的话题，不能再提示「接着上一条往下说」。
+func TestBotJustAnsweredSenderRespectsExplicitQuoteTarget(t *testing.T) {
+	now := int64(1_700_000_000)
+	history := []MessageEvent{
+		{GroupID: "g", UserID: "2", MessageID: "m0", Time: now - 90},
+		{GroupID: "g", UserID: "1", MessageID: "m1", Time: now - 80},
+		{GroupID: "g", UserID: "bot", MessageID: "m2", Time: now - 70, Outbound: true},
+		{GroupID: "g", UserID: "1", MessageID: "m3", Time: now - 40},
+		{GroupID: "g", UserID: "bot", MessageID: "m4a", Time: now - 20, Outbound: true},
+		{GroupID: "g", UserID: "bot", MessageID: "m4b", Time: now - 19, Outbound: true},
+	}
+
+	quoteOlderBot := MessageEvent{
+		Kind: EventKindGroup, GroupID: "g", UserID: "1", SelfID: "bot", MessageID: "m5", Time: now,
+		Segments: []MessageSegment{{Type: "reply", Data: map[string]string{"id": "m2"}}},
+		Quoted:   &QuotedMessage{MessageID: "m2", UserID: "bot", GroupID: "g"},
+	}
+	if botJustAnsweredSender(history, quoteOlderBot) {
+		t.Fatal("显式引用更早的机器人回复 m2 时，不应判为接着最新回复 m4b 往下说")
+	}
+
+	quoteOtherUser := MessageEvent{
+		Kind: EventKindGroup, GroupID: "g", UserID: "1", SelfID: "bot", MessageID: "m6", Time: now,
+		Quoted: &QuotedMessage{MessageID: "m0", UserID: "2", GroupID: "g"},
+	}
+	if botJustAnsweredSender(history, quoteOtherUser) {
+		t.Fatal("显式引用别人的消息 m0 时，不应判为接着最新回复往下说")
+	}
+
+	for name, quoted := range map[string]*QuotedMessage{
+		"quotes_first_bubble":  {MessageID: "m4a", UserID: "bot", GroupID: "g"},
+		"quotes_second_bubble": {MessageID: "m4b", UserID: "bot", GroupID: "g"},
+		"quotes_own_trigger":   {MessageID: "m3", UserID: "1", GroupID: "g"},
+		"semantic_quote_only":  {MessageID: "m2", UserID: "bot", GroupID: "g", Semantic: true},
+	} {
+		followUp := MessageEvent{
+			Kind: EventKindGroup, GroupID: "g", UserID: "1", SelfID: "bot", MessageID: "m7", Time: now,
+			Quoted: quoted,
+		}
+		if !botJustAnsweredSender(history, followUp) {
+			t.Fatalf("%s: 应当仍然判为紧接着的下一句", name)
+		}
+	}
+}
+
 // 刚回过 TA 是唯一答案确定的一档:不该再 @,也不该把上一条讲过的再讲一遍。
 func TestReplyDecorationPromptTellsFollowUpNotToRepeat(t *testing.T) {
 	now := int64(1_700_000_000)

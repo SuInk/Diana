@@ -136,12 +136,17 @@ func (r *Runtime) earlierReplyProgress(event MessageEvent) *replyProgress {
 }
 
 // runningReplyNote 描述同一个人前一轮做到哪了；没有在跑的就返回空。
-func (r *Runtime) runningReplyNote(event MessageEvent) string {
+// quotedDifferent 为真表示当前消息显式引用了另一条消息，不是在催正在处理的那一轮。
+func (r *Runtime) runningReplyNote(event MessageEvent) (string, bool) {
 	progress := r.earlierReplyProgress(event)
 	if progress == nil {
-		return ""
+		return "", false
 	}
-	return progress.describe(time.Now())
+	quotedDifferent := false
+	if quotedID := explicitQuotedMessageID(event); quotedID != "" && progress.messageID != "" && quotedID != progress.messageID {
+		quotedDifferent = true
+	}
+	return progress.describe(time.Now()), quotedDifferent
 }
 
 func (p *replyProgress) observe(event agent.RunEvent) {

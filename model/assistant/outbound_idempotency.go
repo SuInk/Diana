@@ -50,12 +50,16 @@ type outboundTurn struct {
 	forwardNodes atomic.Int64
 	// media 记下发出去的每张图是哪张。只有数量的话，事件里只能看到「发了 1 张
 	// 图片」，说不出发的是哪个表情包。
-	mediaMu sync.Mutex
-	media   []OutboundMedia
+	mediaMu        sync.Mutex
+	media          []OutboundMedia
+	sentMessageIDs []string
 }
 
 // maxOutboundMediaPerTurn 限制一轮记多少张图的来源；超出的只计数，不记来源。
 const maxOutboundMediaPerTurn = 16
+
+// maxOutboundMessageIDsPerTurn 限制一轮记多少条已发消息 ID，防止极端分片无限增长。
+const maxOutboundMessageIDsPerTurn = 32
 
 // OutboundMedia 是一轮里发出去的一张图。Source 是发送时用的本地路径或 URL，
 // 只落库、供控制台按序号取图，不下发给前端；内联的 data URI 不存，Inline 标出来。
@@ -171,6 +175,36 @@ func (t *outboundTurn) mediaSnapshot() []OutboundMedia {
 	t.mediaMu.Lock()
 	defer t.mediaMu.Unlock()
 	return append([]OutboundMedia(nil), t.media...)
+}
+
+func (t *outboundTurn) recordSentMessageID(id string) {
+	if t == nil {
+		return
+	}
+	id = strings.TrimSpace(id)
+	if id == "" {
+		return
+	}
+	t.mediaMu.Lock()
+	defer t.mediaMu.Unlock()
+	if len(t.sentMessageIDs) >= maxOutboundMessageIDsPerTurn {
+		return
+	}
+	for _, existing := range t.sentMessageIDs {
+		if existing == id {
+			return
+		}
+	}
+	t.sentMessageIDs = append(t.sentMessageIDs, id)
+}
+
+func (t *outboundTurn) sentMessageIDsSnapshot() []string {
+	if t == nil {
+		return nil
+	}
+	t.mediaMu.Lock()
+	defer t.mediaMu.Unlock()
+	return append([]string(nil), t.sentMessageIDs...)
 }
 
 // outboundMediaCounts 数一条出站消息里的图片、视频和语音。URL 字段和 segment

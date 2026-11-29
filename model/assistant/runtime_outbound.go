@@ -271,6 +271,7 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	// 同一条入站事件重跑时，已经成功送达的这一步不再发第二遍。
 	stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, outgoingMessageFingerprint(msg))
 	if alreadyDelivered {
+		outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
 		r.noteSenderTurnDelivered(ctx, event)
 		return replayedOutboundResult(replayedMessageID), nil
 	}
@@ -322,6 +323,7 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 		r.rememberImageModels(event, msg, messageID)
 	}
 	outboundTurnFromContext(ctx).recordSentMessage(msg)
+	outboundTurnFromContext(ctx).recordSentMessageID(messageID)
 	r.groupOwnSends.note(event, time.Now())
 	r.sessionSends.note(event, outboundTurnID(ctx), msg, time.Now())
 	// 连发交接据此落定（见 sender_burst.go）。结果不明的发送经回推或历史确认送达后
