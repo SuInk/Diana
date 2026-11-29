@@ -4,10 +4,13 @@
 package assistant
 
 import (
+	"regexp"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 )
+
+var tgExpandableQuotePattern = regexp.MustCompile(`^[ \t]*\*\*>[ \t]?`)
 
 type telegramOpaqueText struct {
 	marker   string
@@ -239,19 +242,86 @@ func (r *telegramOutgoingRenderer) markdown(text string) (string, []telegramEnti
 	return buffer.text, compatibleTelegramEntities(kept)
 }
 
+// matchTelegramExpandableQuotePrefix 识别 Telegram 原生可折叠引用开头「**>」。
+// 若同行剩余部分出现未成对的「**」且不以「||」收尾（例如「**>= 10**」），说明开头
+// 的「**」是在配粗体，不是折叠引用。
+func matchTelegramExpandableQuotePrefix(line string) (int, bool) {
+	loc := tgExpandableQuotePattern.FindStringIndex(line)
+	if loc == nil {
+		return 0, false
+	}
+	rest := line[loc[1]:]
+	if strings.Count(rest, "**")%2 == 1 && !endsWithUnescapedDoublePipe(rest) {
+		return 0, false
+	}
+	return loc[1], true
+}
+
+func countUnescapedDoublePipes(text string) int {
+	count := 0
+	for i := 0; i < len(text); {
+		rel := strings.Index(text[i:], "||")
+		if rel < 0 {
+			break
+		}
+		pos := i + rel
+		slashes := 0
+		for j := pos - 1; j >= 0 && text[j] == '\\'; j-- {
+			slashes++
+		}
+		if slashes%2 == 0 {
+			count++
+		}
+		i = pos + 2
+	}
+	return count
+}
+
+func endsWithUnescapedDoublePipe(line string) bool {
+	trimmed := strings.TrimRight(line, " \t")
+	if !strings.HasSuffix(trimmed, "||") {
+		return false
+	}
+	pos := len(trimmed) - 2
+	slashes := 0
+	for j := pos - 1; j >= 0 && trimmed[j] == '\\'; j-- {
+		slashes++
+	}
+	return slashes%2 == 0
+}
+
+// stripExpandableQuoteClose 判断折叠引用这一行末尾的「||」是不是块收尾标记。
+// 块内行内剧透「||秘密||」的「||」成对出现，不会误判为折叠块收尾；块收尾的「||」
+// 总是使当前未配对剧透奇偶数为偶（即多余出来的那一对）。
+func stripExpandableQuoteClose(line string, spoilerParity int) (bool, string) {
+	if !endsWithUnescapedDoublePipe(line) {
+		return false, line
+	}
+	trimmed := strings.TrimRight(line, " \t")
+	before := trimmed[:len(trimmed)-2]
+	if (spoilerParity+countUnescapedDoublePipes(before))%2 == 0 {
+		return true, strings.TrimRight(before, " \t")
+	}
+	return false, line
+}
+
 // Quote ranges are registered before inline markup is removed so the shared
 // span buffer adjusts their UTF-16 offsets together with all other entities.
 func (b *telegramSpanBuffer) applyBlockquotes() {
 	quoteStart := -1
 	quoteEnd := 0
+	quoteType := "blockquote"
+	spoilerParity := 0
 	flush := func() {
 		if quoteStart >= 0 && quoteEnd > quoteStart {
 			b.entities = append(b.entities, telegramEntitySpec{
-				Type: "blockquote", Offset: utf16Length(b.text[:quoteStart]),
+				Type: quoteType, Offset: utf16Length(b.text[:quoteStart]),
 				Length: utf16Length(b.text[quoteStart:quoteEnd]),
 			})
 		}
 		quoteStart = -1
+		quoteType = "blockquote"
+		spoilerParity = 0
 	}
 	for cursor := 0; cursor < len(b.text); {
 		end := strings.IndexByte(b.text[cursor:], '\n')
@@ -261,18 +331,55 @@ func (b *telegramSpanBuffer) applyBlockquotes() {
 			end += cursor
 		}
 		line := b.text[cursor:end]
+		if expPrefix, ok := matchTelegramExpandableQuotePrefix(line); ok {
+			flush()
+			quoteStart = cursor
+			quoteType = "expandable_blockquote"
+			b.replace(cursor, cursor+expPrefix, "")
+			end -= expPrefix
+			// Telegram cannot nest blockquotes; flatten repeated quote markers.
+			for prefix := tgQuotePattern.FindStringIndex(b.text[cursor:end]); prefix != nil; prefix = tgQuotePattern.FindStringIndex(b.text[cursor:end]) {
+				b.replace(cursor, cursor+prefix[1], "")
+				end -= prefix[1]
+			}
+			lineText := b.text[cursor:end]
+			if closed, stripped := stripExpandableQuoteClose(lineText, spoilerParity); closed {
+				b.replace(cursor+len(stripped), end, "")
+				end = cursor + len(stripped)
+				quoteEnd = end
+				flush()
+			} else {
+				spoilerParity = (spoilerParity + countUnescapedDoublePipes(lineText)) % 2
+				quoteEnd = end
+			}
+			cursor = end + 1
+			continue
+		}
 		prefix := tgQuotePattern.FindStringIndex(line)
 		if prefix == nil {
 			flush()
 		} else {
 			if quoteStart < 0 {
 				quoteStart = cursor
+				quoteType = "blockquote"
 			}
 			// Telegram cannot nest blockquotes; flatten repeated quote markers.
 			for prefix != nil {
 				b.replace(cursor, cursor+prefix[1], "")
 				end -= prefix[1]
 				prefix = tgQuotePattern.FindStringIndex(b.text[cursor:end])
+			}
+			lineText := b.text[cursor:end]
+			if quoteType == "expandable_blockquote" {
+				if closed, stripped := stripExpandableQuoteClose(lineText, spoilerParity); closed {
+					b.replace(cursor+len(stripped), end, "")
+					end = cursor + len(stripped)
+					quoteEnd = end
+					flush()
+					cursor = end + 1
+					continue
+				}
+				spoilerParity = (spoilerParity + countUnescapedDoublePipes(lineText)) % 2
 			}
 			quoteEnd = end
 		}
@@ -423,7 +530,9 @@ func compatibleTelegramEntities(entities []telegramEntitySpec) []telegramEntityS
 				break
 			}
 			if (entity.Type == "text_link" && (other.Type == "mention" || other.Type == "text_mention")) ||
-				(entity.Type != "code" && entity.Type != "pre" && entity.Type != "spoiler" && (other.Type == "code" || other.Type == "pre")) {
+				(entity.Type != "code" && entity.Type != "pre" && entity.Type != "spoiler" &&
+					entity.Type != "blockquote" && entity.Type != "expandable_blockquote" &&
+					(other.Type == "code" || other.Type == "pre")) {
 				conflict = true
 				break
 			}

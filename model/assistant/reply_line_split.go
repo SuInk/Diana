@@ -6,9 +6,17 @@ import (
 	"unicode/utf8"
 )
 
+func isReplyQuoteLine(trimmed string) bool {
+	if strings.HasPrefix(trimmed, ">") {
+		return true
+	}
+	_, ok := matchTelegramExpandableQuotePrefix(trimmed)
+	return ok
+}
+
 // splitReplyLinesKeepingLists 是「换行分条」开关打开后的切法：一行一条消息。
 //
-// 列表除外。连续的项目符号、编号、表格行和「短标签：内容」行是一个整体，拆成一项
+// 列表除外。连续的项目符号、编号、表格行、引用块和「短标签：内容」行是一个整体，拆成一项
 // 一条就没法对照着读了；项目下面缩进的续行跟着它的项目走。引出列表的那一行（以冒号
 // 结尾，或是一个小节标题）也并进列表那条，不单独挂着一句「步骤如下：」。
 // 代码围栏同理整块不拆，引出它的那一行一样并进去。
@@ -16,15 +24,16 @@ func splitReplyLinesKeepingLists(text string) []string {
 	masked, fences := maskFencedCodeBlocks(text)
 	var out, group []string
 	inBlock := false
+	inQuote := false
 	flush := func() {
 		if len(group) > 0 {
 			out = append(out, strings.Join(group, "\n"))
 		}
-		group, inBlock = nil, false
+		group, inBlock, inQuote = nil, false, false
 	}
-	// 当前这组只有一行引导语时，后面的列表或代码块并进来。
+	// 当前这组只有一行引导语时，后面的列表、引用或代码块并进来。
 	leadsIn := func() bool {
-		return !inBlock && len(group) == 1 && isReplyBlockLeadIn(group[0])
+		return !inBlock && !inQuote && len(group) == 1 && isReplyBlockLeadIn(group[0])
 	}
 	for _, line := range strings.Split(masked, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -41,6 +50,12 @@ func splitReplyLinesKeepingLists(text string) []string {
 			continue
 		}
 		switch {
+		case isReplyQuoteLine(trimmed):
+			if !inQuote && !leadsIn() {
+				flush()
+			}
+			group = append(group, line)
+			inQuote = true
 		case isStructuredReplyLine(trimmed):
 			if !inBlock && !leadsIn() {
 				flush()
@@ -131,7 +146,7 @@ func splitReplyBlocks(text string) []string {
 			flush()
 		case len(group) > 0 && isReplyLinkLine(trimmed):
 			group = append(group, line)
-		case strings.HasPrefix(trimmed, ">"):
+		case isReplyQuoteLine(trimmed):
 			if mode != modeQuote {
 				start(line, modeQuote)
 			} else {
@@ -210,7 +225,7 @@ func isPlainProseReplyLine(lines []string, index int) bool {
 	if isReplyListBlockLine(lines, index) || isReplyBlockLeadIn(line) {
 		return false
 	}
-	if strings.HasPrefix(line, ">") || strings.Contains(line, "://") {
+	if isReplyQuoteLine(line) || strings.Contains(line, "://") {
 		return false
 	}
 	return true

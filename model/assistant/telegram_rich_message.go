@@ -107,6 +107,15 @@ func (r *telegramRichBlockRenderer) blocks(parent ast.Node, depth int) []any {
 		var block map[string]any
 		switch n := node.(type) {
 		case *ast.Paragraph, *ast.TextBlock:
+			if lines := node.Lines(); lines != nil {
+				for i := 0; i < lines.Len(); i++ {
+					seg := lines.At(i)
+					if _, ok := matchTelegramExpandableQuotePrefix(string(seg.Value(r.source))); ok {
+						r.valid = false
+						return nil
+					}
+				}
+			}
 			block = map[string]any{"type": "paragraph", "text": r.inline(node)}
 		case *ast.Heading:
 			block = map[string]any{"type": "heading", "size": n.Level, "text": r.inline(node)}
