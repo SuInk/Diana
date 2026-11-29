@@ -8,6 +8,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/SuInk/diana/internal/safego"
 )
 
 // 「越用越卡」靠一次快照看不出来：要知道这段时间内存最高涨到多少、平时在多少。
@@ -80,6 +82,7 @@ func (h *memoryHistory) summary(now time.Time) MemoryHistorySummary {
 // StartMemoryHistory 起后台采样，ctx 结束时停。启动时先采一次，控制台不用等满一分钟。
 func StartMemoryHistory(ctx context.Context) {
 	go func() {
+		defer recoverMemoryHistoryPanic()
 		sample := func() {
 			if _, rss, err := ProcessUsage(os.Getpid()); err == nil && rss > 0 {
 				processMemoryHistory.add(time.Now(), rss)
@@ -103,3 +106,7 @@ func StartMemoryHistory(ctx context.Context) {
 func ProcessMemoryHistory(now time.Time) MemoryHistorySummary {
 	return processMemoryHistory.summary(now)
 }
+
+// recoverMemoryHistoryPanic 是采样协程的 panic 边界：采样出错只停掉历史记录，
+// 不能带走整个 Diana。recover() 必须由这个被 defer 的函数直接调用。
+func recoverMemoryHistoryPanic() { safego.Report("hostinfo.memoryHistory", recover()) }
