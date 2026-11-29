@@ -44,6 +44,11 @@ type replyTurnRecord struct {
 	// finishedAt 为零表示这一轮还在生成中。并发的第二轮看到的正是这种状态。
 	finishedAt time.Time
 	reply      string
+	// triggerMessageID / mergedTriggerIDs / sentMessageIDs 用来核对同一个人紧接着发来的
+	// 下一条如果带了显式引用，到底是在追问这一轮，还是点回了更早的一条消息。
+	triggerMessageID string
+	mergedTriggerIDs []string
+	sentMessageIDs   []string
 }
 
 // inFlight 判断这一轮是不是还没答完。
@@ -80,22 +85,26 @@ func (r *Runtime) beginReplyTurn(event MessageEvent, now time.Time) (replyTurnRe
 		}
 	}
 	previous, found := r.replyTurns[key]
-	r.replyTurns[key] = replyTurnRecord{startedAt: now}
+	r.replyTurns[key] = replyTurnRecord{
+		startedAt:        now,
+		triggerMessageID: strings.TrimSpace(event.MessageID),
+	}
 	if !found || now.Sub(previous.startedAt) > consecutiveReplyWindow {
 		return replyTurnRecord{}, false
 	}
 	return previous, true
 }
 
-// finishReplyTurn 记下这一轮实际说了什么。
+// finishReplyTurn 记下这一轮实际说了什么，以及本轮实际发出的消息 ID。
 //
 // 只记有正文的：空回复说明这一轮最后没开口（被拦下、或只发了媒体），把它当成
 // 「刚答过」会让下一条消息被无故要求从简。
-func (r *Runtime) finishReplyTurn(event MessageEvent, reply string, now time.Time) {
+func (r *Runtime) finishReplyTurn(event MessageEvent, reply string, now time.Time, sentMessageIDs ...string) {
 	key := consecutiveReplyKey(event)
 	if key == "" || r == nil || strings.TrimSpace(reply) == "" {
 		return
 	}
+	triggerID := strings.TrimSpace(event.MessageID)
 	r.replyTurnMu.Lock()
 	defer r.replyTurnMu.Unlock()
 	if r.replyTurns == nil {
@@ -105,18 +114,132 @@ func (r *Runtime) finishReplyTurn(event MessageEvent, reply string, now time.Tim
 	if !ok {
 		return
 	}
+	if record.triggerMessageID != "" && triggerID != "" && record.triggerMessageID != triggerID {
+		return
+	}
 	record.finishedAt = now
 	record.reply = strings.TrimSpace(reply)
+	record.sentMessageIDs = dedupeTrimmedIDs(sentMessageIDs)
+	if len(event.replyQuoteCandidates) > 0 {
+		merged := make([]string, 0, len(event.replyQuoteCandidates))
+		for _, candidate := range event.replyQuoteCandidates {
+			if id := strings.TrimSpace(candidate.MessageID); id != "" && id != triggerID {
+				merged = append(merged, id)
+			}
+		}
+		record.mergedTriggerIDs = dedupeTrimmedIDs(merged)
+	}
 	r.replyTurns[key] = record
+}
+
+func dedupeTrimmedIDs(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(ids))
+	seen := make(map[string]struct{}, len(ids))
+	for _, raw := range ids {
+		id := strings.TrimSpace(raw)
+		if id == "" {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	return out
+}
+
+// explicitQuotedMessageID 返回这条消息里用户显式点击引用的原消息 ID。
+// 语义指代（event.Quoted.Semantic）是运行时推断的，不算用户显式点击的引用。
+func explicitQuotedMessageID(event MessageEvent) string {
+	if event.Quoted != nil && !event.Quoted.Semantic {
+		if id := strings.TrimSpace(event.Quoted.MessageID); id != "" {
+			return id
+		}
+	}
+	if ids := replyReferenceIDs(event.Segments); len(ids) > 0 {
+		return strings.TrimSpace(ids[0])
+	}
+	return ""
+}
+
+// quotesDifferentMessageThanPreviousTurn 判断当前消息是否显式引用了「上一轮之外」
+// 的另一条消息（例如点回更早的一条机器人发言、或引用了别人的消息）。
+func quotesDifferentMessageThanPreviousTurn(previous replyTurnRecord, event MessageEvent) bool {
+	quotedID := explicitQuotedMessageID(event)
+	if quotedID == "" {
+		return false
+	}
+	if previous.triggerMessageID != "" && quotedID == previous.triggerMessageID {
+		return false
+	}
+	for _, id := range previous.mergedTriggerIDs {
+		if quotedID == id {
+			return false
+		}
+	}
+	if previous.inFlight() {
+		if previous.triggerMessageID != "" {
+			return true
+		}
+		if event.Quoted != nil && !event.Quoted.Semantic {
+			if group := strings.TrimSpace(event.Quoted.GroupID); group != "" && strings.TrimSpace(event.GroupID) != "" && group != strings.TrimSpace(event.GroupID) {
+				return true
+			}
+			if quotedUser := strings.TrimSpace(event.Quoted.UserID); quotedUser != "" && strings.TrimSpace(event.UserID) != "" && quotedUser != strings.TrimSpace(event.UserID) {
+				return true
+			}
+		}
+		return false
+	}
+	for _, id := range previous.sentMessageIDs {
+		if quotedID == id {
+			return false
+		}
+	}
+	if len(previous.sentMessageIDs) > 0 {
+		return true
+	}
+	if event.Quoted != nil && !event.Quoted.Semantic {
+		if group := strings.TrimSpace(event.Quoted.GroupID); group != "" && strings.TrimSpace(event.GroupID) != "" && group != strings.TrimSpace(event.GroupID) {
+			return true
+		}
+		quotedUser := strings.TrimSpace(event.Quoted.UserID)
+		botID := strings.TrimSpace(event.SelfID)
+		senderID := strings.TrimSpace(event.UserID)
+		if quotedUser != "" && botID != "" && quotedUser != botID && quotedUser != senderID {
+			return true
+		}
+	}
+	return false
 }
 
 // consecutiveReplyContext 把「刚答过同一个人」写成提示词段落。arrivedAt 是这条
 // 消息到达的时间：早于上一条答案发出，说明对方是在答案出来前补的这句，上一条
 // 答案没看到它（连发补充不打断生成，没赶上的补充交回来单独一轮），不能当成看了
 // 答案以后的追问。
-func consecutiveReplyContext(previous replyTurnRecord, arrivedAt time.Time) string {
+//
+// 如果当前消息显式引用了「上一轮之外」的另一条消息（比如点回更早的一条回复），
+// 则明确提醒模型以被引用消息为对象作答，不要顺着刚发出的上一条回复答偏。
+func consecutiveReplyContext(previous replyTurnRecord, event MessageEvent, arrivedAt time.Time) string {
 	var builder strings.Builder
 	builder.WriteString("【同一个人的连续消息】\n")
+	if quotesDifferentMessageThanPreviousTurn(previous, event) {
+		if previous.inFlight() {
+			builder.WriteString("这个人刚刚还发过另一条你正在处理的消息，但当前这条显式引用了别的消息，不是对正在处理那条的补充。请以当前消息显式引用的那条消息为对象作答，不要混入正在处理的另一件事。")
+			return builder.String()
+		}
+		// 这里刻意不重复上一条回复的正文摘录：339217 现网回放表明，把刚才那条无关回复再贴一遍
+		// 会把低思考模型重新拉回旧话题；直接指明「当前消息显式引用了另一条消息」即可 3/3 命中引用对象。
+		builder.WriteString("虽然你刚刚回过这个人的上一条消息，但当前这条显式引用了另一条消息，不是在追问或回应刚发出的那一条。请直接针对当前消息显式引用的那条消息作答，不要顺着上一条回复的话题答偏。")
+		return builder.String()
+	}
 	if !previous.inFlight() && !arrivedAt.IsZero() && arrivedAt.Before(previous.finishedAt) {
 		builder.WriteString("这条是对方在你回答上一条之前补的，你那条回复生成时没看到它，现在已经发出去了")
 		if excerpt := truncateReplyExcerpt(previous.reply, consecutiveReplyExcerptRunes); excerpt != "" {
@@ -159,7 +282,11 @@ func (r *Runtime) messageSentAt(event MessageEvent) time.Time {
 }
 
 // runningReplyContext 写给「同一个人前一条还没回完」的那一轮。
-func runningReplyContext(note string) string {
+func runningReplyContext(note string, quotedDifferent bool) string {
+	if quotedDifferent {
+		return "【同一个人的上一条还在处理】\n这个人上一条消息你还在处理，" + note + "，做完会由那一轮把结果发出去。" +
+			"\n但当前这条显式引用了另一条消息，不是在催上一条；请以当前消息显式引用的那条消息为对象正常作答，不要替还在处理的那一轮回答。"
+	}
 	return "【同一个人的上一条还在处理】\n这个人上一条消息你还在处理，" + note + "，做完会由那一轮把结果发出去。" +
 		"\n这条如果是在催、问你在不在、怎么不说话，或者把同一个问题再问一遍：根据实际进度简短回答，不要自己回答那个问题，也不要重新去查。" +
 		"这条如果是另一件事，照常回答它。"

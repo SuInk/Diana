@@ -4176,7 +4176,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	// 同一个人紧接着又说了一条时，把上一轮的痕迹取出来交给提示词，让这一轮当追问
 	// 接住而不是把同一件事重答一遍。登记必须在生成之前：并发的两路要能互相看见。
 	previousTurn, hasPreviousTurn := r.beginReplyTurn(event, time.Now())
-	defer func() { r.finishReplyTurn(event, reply, time.Now()) }()
+	defer func() {
+		r.finishReplyTurn(event, reply, time.Now(), outboundTurnFromContext(ctx).sentMessageIDsSnapshot()...)
+	}()
 	cleanText := r.cleanInput(event, text)
 	cleanText = truncateInputText(cleanText, event.MessageID, cfg.MaxInputChars)
 	if reply, handled := r.handleOwnerCommand(event, cleanText); handled {
@@ -4474,19 +4476,19 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 		// 「刚答过同一个人」跟当前消息同级，不跟着历史让位：它约束的是这一轮怎么说，
 		// 被预算挤掉就等于没写——而它要防的恰恰是把上一轮内容重说一遍。
-		if note := r.runningReplyNote(event); note != "" {
+		if note, quotedDifferent := r.runningReplyNote(event); note != "" {
 			// 前一轮还在跑（长调查可能好几分钟，早出了连续消息的时间窗）：
 			// 这一轮该报进度，不该把那个问题自己再答一遍。
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
-				Content:    runningReplyContext(note),
+				Content:    runningReplyContext(note, quotedDifferent),
 				Priority:   llm.MessagePriorityPlugin,
 				AtomicText: true,
 			})
 		} else if hasPreviousTurn {
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
-				Content:    consecutiveReplyContext(previousTurn, r.messageSentAt(event)),
+				Content:    consecutiveReplyContext(previousTurn, event, r.messageSentAt(event)),
 				Priority:   llm.MessagePriorityPlugin,
 				AtomicText: true,
 			})
@@ -8400,6 +8402,7 @@ func (r *Runtime) sendForwardNodesWithResult(ctx context.Context, event MessageE
 		return nil, err
 	}
 	outboundTurnFromContext(ctx).recordSentForward(len(nodes))
+	outboundTurnFromContext(ctx).recordSentMessageID(apiMessageID(result))
 	r.groupOwnSends.note(event, time.Now())
 	r.sessionSends.note(event, outboundTurnID(ctx), OutgoingMessage{Text: forwardNodesSessionSummary(nodes)}, time.Now())
 	// 和逐条发送一样：确认送达（含结果不明后确认到的）才算回出去。

@@ -308,14 +308,53 @@ func botJustAnsweredSender(history []MessageEvent, event MessageEvent) bool {
 		return false
 	}
 	// 机器人上一句在回谁,看它前面紧挨着的那条入站消息是谁发的。
-	for index--; index >= 0; index-- {
+	// 同时记下本轮连续发出的出站消息 ID 和紧贴在前的同一发送者入站消息 ID：
+	// 若当前消息显式引用了这之外的更早消息，说明对方切回了旧话头，不再算「紧接着上一条」。
+	relatedIDs := map[string]struct{}{}
+	for ; index >= 0; index-- {
 		item := history[index]
-		if item.crossGroupContext || item.Outbound || isNarrationHistoryEvent(item) {
+		if item.crossGroupContext || isNarrationHistoryEvent(item) {
 			continue
 		}
-		return strings.TrimSpace(item.UserID) == senderID
+		if !item.Outbound {
+			break
+		}
+		if id := strings.TrimSpace(item.MessageID); id != "" {
+			relatedIDs[id] = struct{}{}
+		}
 	}
-	return false
+	if index < 0 || strings.TrimSpace(history[index].UserID) != senderID {
+		return false
+	}
+	for ; index >= 0; index-- {
+		item := history[index]
+		if item.crossGroupContext || isNarrationHistoryEvent(item) {
+			continue
+		}
+		if item.Outbound || strings.TrimSpace(item.UserID) != senderID {
+			break
+		}
+		if id := strings.TrimSpace(item.MessageID); id != "" {
+			relatedIDs[id] = struct{}{}
+		}
+	}
+	if quotedID := explicitQuotedMessageID(event); quotedID != "" {
+		if len(relatedIDs) > 0 {
+			if _, ok := relatedIDs[quotedID]; !ok {
+				return false
+			}
+		} else if event.Quoted != nil && !event.Quoted.Semantic {
+			if group := strings.TrimSpace(event.Quoted.GroupID); group != "" && strings.TrimSpace(event.GroupID) != "" && group != strings.TrimSpace(event.GroupID) {
+				return false
+			}
+			botID := strings.TrimSpace(firstNonEmpty(event.SelfID, last.SelfID, last.UserID))
+			quotedUser := strings.TrimSpace(event.Quoted.UserID)
+			if quotedUser != "" && botID != "" && quotedUser != botID && quotedUser != senderID {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 func replyDecorationPrompt(cfg BotConfig, event MessageEvent, history []MessageEvent) string {
