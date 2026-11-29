@@ -319,8 +319,14 @@ func (s *groupPromptSession) rememberAnchor(anchor string) {
 // historyRenderVersion 进渲染缓存的源哈希：历史的渲染形态变了就加一，已存的条目
 // 下一轮按新形态重渲染，不会新旧两种形态混在一份请求里。2 起机器人发言是 send 调用；
 // 3～6 是 v0.9.11 前后试过又退回的形态（表情包一句话标注、同天只写时分秒、雨夹雪格式、
-// 引用不展开），7 起回到 2 的形态，8 起历史和引用里的 @ 提及补上显示名。
-const historyRenderVersion = 8
+// 引用不展开），7 起回到 2 的形态，8 起历史和引用里的 @ 提及补上显示名，9 起压短历史
+// 工具调用里过长的参数并把系统报错提示按旁白渲染。
+const historyRenderVersion = 9
+
+// historyReplyCoalesceMaxGapSeconds 是相邻两条机器人纯发言合并回同一次 send 调用的
+// 最大时间间隔。一次 send 拆成多条气泡发出时各段间隔通常在几秒内；超过这个间隔多半是
+// 另一次主动发言或新的一轮，保留为独立调用，避免改写前面已经进前缀缓存的轮次。
+const historyReplyCoalesceMaxGapSeconds int64 = 60
 
 // stableGroupHistory reuses each rendered public event across turns/restarts.
 // The previous ordering wins for surviving entries; late backfills append.
@@ -353,6 +359,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	}
 	resolveAt := r.atMentionNameResolver(ctx, event, history...)
 	entries := make(map[string]GroupPromptHistoryEntry, len(history))
+	eventsByKey := make(map[string]MessageEvent, len(history))
 	var order []string
 	var volatile []llm.Message
 	for _, item := range history {
@@ -390,6 +397,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			order = append(order, key)
 		}
 		entries[key] = entry
+		eventsByKey[key] = item
 	}
 	var next []GroupPromptHistoryEntry
 	for _, entry := range previous {
@@ -415,7 +423,19 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 		s.mu.Unlock()
 	}
 	var stable []llm.Message
+	var prevReplyItem MessageEvent
+	hasPrevReply := false
 	for _, entry := range next {
+		item := eventsByKey[entry.Key]
+		if hasPrevReply && len(stable) >= 2 && canCoalesceHistoryReplyEntry(stable[len(stable)-2], stable[len(stable)-1], prevReplyItem, entry.Messages, item) {
+			stable[len(stable)-2] = appendHistoryReplyText(stable[len(stable)-2], llm.HistoryReplyText(entry.Messages[0]))
+			if recent[entry.Key] {
+				stable[len(stable)-2].Priority = llm.MessagePriorityRecentHistory
+				stable[len(stable)-1].Priority = llm.MessagePriorityRecentHistory
+			}
+			prevReplyItem = item
+			continue
+		}
 		for _, message := range entry.Messages {
 			message.Priority = llm.MessagePriorityHistory
 			if recent[entry.Key] {
@@ -425,8 +445,75 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			message.SourceKey = entry.Key
 			stable = append(stable, message)
 		}
+		hasPrevReply = len(stable) >= 2 && isPureHistoryReplyPair(stable[len(stable)-2], stable[len(stable)-1])
+		if hasPrevReply {
+			prevReplyItem = item
+		}
 	}
 	return stable, volatile
+}
+
+// isPureHistoryReplyPair 报告这两条消息是不是一对单纯的历史 send 调用加「已发送」结果。
+func isPureHistoryReplyPair(assistant, tool llm.Message) bool {
+	if assistant.Role != llm.RoleAssistant || len(assistant.ToolCalls) != 1 {
+		return false
+	}
+	if assistant.Content != "" || len(assistant.Parts) > 0 || len(assistant.ResponsesOutput) > 0 || assistant.ReasoningContent != nil || len(assistant.AnthropicThinking) > 0 {
+		return false
+	}
+	call := assistant.ToolCalls[0]
+	if !strings.HasPrefix(call.ID, llm.HistoryReplyCallIDPrefix) || call.Name != agent.FinalizeToolName || len(call.Arguments) != 1 {
+		return false
+	}
+	text, ok := call.Arguments["text"].(string)
+	if !ok || strings.TrimSpace(text) == "" {
+		return false
+	}
+	return tool.Role == llm.RoleTool && tool.ToolCallID == call.ID && tool.ToolName == agent.FinalizeToolName && !tool.ToolError
+}
+
+// canCoalesceHistoryReplyEntry 判断相邻的两段机器人发言是否应当合并为一次带分条标记的
+// send 调用。一次 send 拆成多条气泡发出后，历史里如果逐条保留成连续多次「send → 已发送」，
+// 模型容易照着模仿成「这一轮只发开场第一句、等下一轮再说后面的」，同时每条气泡都重复一遍
+// 工具调用壳子浪费上下文。
+//
+// 合并只发生在连续纯发言气泡之间：带前置工具调用、带媒体/旁注、以 <diana-quote 开头开启
+// 新回复、主动发言标识变化、或时间间隔超过阈值的条目保持独立。
+func canCoalesceHistoryReplyEntry(prevAssistant, prevTool llm.Message, prevItem MessageEvent, nextMessages []llm.Message, nextItem MessageEvent) bool {
+	if len(nextMessages) != 2 || !isPureHistoryReplyPair(prevAssistant, prevTool) || !isPureHistoryReplyPair(nextMessages[0], nextMessages[1]) {
+		return false
+	}
+	nextText := strings.TrimSpace(llm.HistoryReplyText(nextMessages[0]))
+	if nextText == "" || strings.HasPrefix(nextText, "<diana-quote ") || strings.HasPrefix(nextText, "<diana-quote>") {
+		return false
+	}
+	if strings.TrimSpace(prevItem.Initiative) != strings.TrimSpace(nextItem.Initiative) {
+		return false
+	}
+	if prevItem.Time > 0 && nextItem.Time > 0 {
+		gap := nextItem.Time - prevItem.Time
+		if gap < 0 || gap > historyReplyCoalesceMaxGapSeconds {
+			return false
+		}
+	}
+	return true
+}
+
+// appendHistoryReplyText 返回把 nextText 用分条标记拼进历史 send 调用后的新消息副本，
+// 不改动缓存里原消息持有的 ToolCalls 和 Arguments。
+func appendHistoryReplyText(prev llm.Message, nextText string) llm.Message {
+	merged := prev
+	calls := make([]llm.ToolCall, len(prev.ToolCalls))
+	copy(calls, prev.ToolCalls)
+	args := make(map[string]any, len(calls[0].Arguments))
+	for key, value := range calls[0].Arguments {
+		args[key] = value
+	}
+	prevText, _ := args["text"].(string)
+	args["text"] = strings.TrimSpace(prevText) + notificationSplitMarker + strings.TrimSpace(nextText)
+	calls[0].Arguments = args
+	merged.ToolCalls = calls
+	return merged
 }
 
 // awaitPromptHistoryImages 在回复前把上下文里还没描述的图看完：要渲染进历史、带图

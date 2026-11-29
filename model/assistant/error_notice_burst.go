@@ -224,6 +224,7 @@ func (r *Runtime) sendErrorNoticeSummary(ctx context.Context, event MessageEvent
 		return nil
 	}
 	cfg := r.effectiveConfigForEvent(event)
+	ctx = withSubscriptionPush(ctx, subscriptionPushErrorNotice)
 	_, err := r.deliverChunks(ctx, event, splitReply(text, notificationChunkSize), cfg, outboundDecoration{})
 	return err
 }

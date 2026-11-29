@@ -375,11 +375,10 @@ func anthropicToolChoice(req GenerateRequest) anthropic.ToolChoiceUnionParam {
 	}
 	if name := strings.TrimSpace(req.ToolChoice); name != "" {
 		return anthropic.ToolChoiceUnionParam{OfTool: &anthropic.ToolChoiceToolParam{
-			Name:                   wireToolName(name),
-			DisableParallelToolUse: param.NewOpt(true),
+			Name: wireToolName(name),
 		}}
 	}
-	return anthropic.ToolChoiceUnionParam{OfAuto: &anthropic.ToolChoiceAutoParam{DisableParallelToolUse: param.NewOpt(true)}}
+	return anthropic.ToolChoiceUnionParam{OfAuto: &anthropic.ToolChoiceAutoParam{}}
 }
 
 func anthropicToolCalls(content []anthropic.ContentBlockUnion, definitions []ToolDefinition) []ToolCall {

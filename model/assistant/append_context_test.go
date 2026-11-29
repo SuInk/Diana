@@ -944,3 +944,45 @@ func TestAppendContextForgetOnlyInvalidatesWhenPresentInPrefix(t *testing.T) {
 		t.Fatalf("命中 memory_id 后前缀应清空: %#v", got)
 	}
 }
+
+func TestAppendContextHandlesCoalescedHistoryReplies(t *testing.T) {
+	first := appendTestTurn([]string{"[历史 10:00] 甲: 讲讲看"}, "", "【当前需要回复的消息】甲: 分两条说说")
+	log := appendTestLog(t, first, "第一条"+notificationSplitMarker+"第二条")
+
+	// 1. 合并后的历史回复两段都已经发过：续接时整条跳过，不重复追加。
+	second := appendTestTurn([]string{"[历史 10:00] 甲: 讲讲看"}, "", "【当前需要回复的消息】甲: 好的")
+	alreadyMerged := agent.HistoryReplyMessages("m1", "第一条"+notificationSplitMarker+"第二条")
+	alreadyMerged[len(alreadyMerged)-1].CacheBreakpoint = true
+	second[1].CacheBreakpoint = false
+	reqAllSent := append(append([]llm.Message{second[0], second[1]}, alreadyMerged...), second[2:]...)
+	cont := continueFrom(log, reqAllSent)
+	if cont == nil {
+		t.Fatal("expected continuation")
+	}
+	for _, msg := range cont.Append {
+		if llm.IsHistoryReplyMessage(msg) {
+			t.Fatalf("already-sent coalesced reply should be skipped: %#v", msg)
+		}
+	}
+
+	// 2. 合并后的历史回复前两段已发、第三段是新补发的：续接只追加未发的第三段，且不改动原消息。
+	partial := agent.HistoryReplyMessages("m2", "第一条"+notificationSplitMarker+"第二条"+notificationSplitMarker+"后来新补的第三条")
+	partial[len(partial)-1].CacheBreakpoint = true
+	reqPartial := append(append([]llm.Message{second[0], second[1]}, partial...), second[2:]...)
+	cont = continueFrom(log, reqPartial)
+	if cont == nil {
+		t.Fatal("expected continuation for partial coalesced reply")
+	}
+	var appendedReplies []string
+	for _, msg := range cont.Append {
+		if msg.Role == llm.RoleAssistant && llm.IsHistoryReplyMessage(msg) {
+			appendedReplies = append(appendedReplies, llm.HistoryReplyText(msg))
+		}
+	}
+	if len(appendedReplies) != 1 || appendedReplies[0] != "后来新补的第三条" {
+		t.Fatalf("appendedReplies = %#v, want only unsent third bubble", appendedReplies)
+	}
+	if got := llm.HistoryReplyText(partial[0]); !strings.Contains(got, "第一条") {
+		t.Fatalf("source message mutated in place: %q", got)
+	}
+}

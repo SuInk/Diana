@@ -36,10 +36,6 @@ func (c *openAICompatibleClient) streamChatCompletion(ctx context.Context, req G
 		params := openAIChatCompletionRequest{PromptCacheKey: req.PromptCacheKey, Model: req.Model, Messages: openAIChatCompletionMessages(req.Messages, req.Tools), Temperature: req.Temperature, MaxTokens: req.MaxOutputTokens, Stream: true, Tools: openAIChatTools(req.Tools), ToolChoice: openAIChatToolChoice(req)}
 		params.ReasoningEffort, params.Thinking = c.chatCompletionReasoning(req)
 		params.StreamOptions = map[string]bool{"include_usage": true}
-		if len(req.Tools) > 0 {
-			parallel := false
-			params.ParallelToolCalls = &parallel
-		}
 		body, err := json.Marshal(params)
 		if err != nil {
 			return nil, err

@@ -188,9 +188,6 @@ func (c *openAICompatibleClient) streamResponses(ctx context.Context, req Genera
 		}
 		params.Tools = openAIResponseTools(req.Tools)
 		params.ToolChoice = openAIResponseToolChoice(req)
-		if len(req.Tools) > 0 {
-			params.ParallelToolCalls = param.NewOpt(false)
-		}
 		return c.client.Responses.NewStreaming(ctx, params, c.sessionAffinityRequestOptions(req.PromptCacheKey)...), nil
 	}
 	stream, err := open(req)
@@ -802,9 +799,6 @@ func (c *openAICompatibleClient) generateResponse(ctx context.Context, req Gener
 	}
 	params.Tools = openAIResponseTools(req.Tools)
 	params.ToolChoice = openAIResponseToolChoice(req)
-	if len(req.Tools) > 0 {
-		params.ParallelToolCalls = param.NewOpt(false)
-	}
 
 	resp, err, capture := c.newResponse(ctx, params)
 	if err != nil {
@@ -832,18 +826,17 @@ func (c *openAICompatibleClient) generateResponse(ctx context.Context, req Gener
 }
 
 type openAIChatCompletionRequest struct {
-	PromptCacheKey    string                        `json:"prompt_cache_key,omitempty"`
-	StreamOptions     map[string]bool               `json:"stream_options,omitempty"`
-	Model             string                        `json:"model"`
-	Messages          []openAIChatCompletionMessage `json:"messages"`
-	Temperature       *float64                      `json:"temperature,omitempty"`
-	ReasoningEffort   string                        `json:"reasoning_effort,omitempty"`
-	Thinking          *openAIChatThinking           `json:"thinking,omitempty"`
-	MaxTokens         int64                         `json:"max_tokens,omitempty"`
-	Stream            bool                          `json:"stream"`
-	Tools             []openAIChatTool              `json:"tools,omitempty"`
-	ToolChoice        any                           `json:"tool_choice,omitempty"`
-	ParallelToolCalls *bool                         `json:"parallel_tool_calls,omitempty"`
+	PromptCacheKey  string                        `json:"prompt_cache_key,omitempty"`
+	StreamOptions   map[string]bool               `json:"stream_options,omitempty"`
+	Model           string                        `json:"model"`
+	Messages        []openAIChatCompletionMessage `json:"messages"`
+	Temperature     *float64                      `json:"temperature,omitempty"`
+	ReasoningEffort string                        `json:"reasoning_effort,omitempty"`
+	Thinking        *openAIChatThinking           `json:"thinking,omitempty"`
+	MaxTokens       int64                         `json:"max_tokens,omitempty"`
+	Stream          bool                          `json:"stream"`
+	Tools           []openAIChatTool              `json:"tools,omitempty"`
+	ToolChoice      any                           `json:"tool_choice,omitempty"`
 }
 
 // openAIChatThinking 是 DeepSeek 的思考开关。它的 reasoning_effort 只认
@@ -941,10 +934,6 @@ func (c *openAICompatibleClient) generateChatCompletion(ctx context.Context, req
 		ToolChoice:     openAIChatToolChoice(req),
 	}
 	params.ReasoningEffort, params.Thinking = c.chatCompletionReasoning(req)
-	if len(req.Tools) > 0 {
-		parallel := false
-		params.ParallelToolCalls = &parallel
-	}
 	body, err := json.Marshal(params)
 	if err != nil {
 		return nil, err

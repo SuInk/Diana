@@ -13,7 +13,7 @@ import (
 
 // replyUnclosedBracketShortCheck 是头部已完整说明括号规则后，贴在每轮【输出前检查】里的
 // 精简防线：省掉每轮重复抄写完整规则，把临近生成的篇幅留给人设口吻与闲聊表态。
-const replyUnclosedBracketShortCheck = "括号只留必要注释/代码/公式；不在括号里追加吐槽、内心独白或俏皮话，有必要融入正文，行尾单独的「（」可留。"
+const replyUnclosedBracketShortCheck = "括号只留必要注释/代码/公式；不在括号里追加吐槽、内心独白或俏皮话，有必要融入正文；行尾「（」只在偶尔吐槽时用，不要每条都加，正经解答不加。"
 
 func replyUnclosedBracketCheckText(cfg BotConfig) string {
 	if cfg.PromptOverrides.isCustomized(promptReplyUnclosedBracketSpec) {

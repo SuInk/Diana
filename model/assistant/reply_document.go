@@ -13,7 +13,7 @@ import (
 
 var replyMarkdownParser = goldmark.New(goldmark.WithExtensions(extension.Table)).Parser()
 
-var replySectionHeading = regexp.MustCompile(`(?i)^(?:day[ \t]*[0-9]+|step[ \t]*[0-9]+|第[ \t]*[0-9一二三四五六七八九十百]+[ \t]*(?:天|日|步|章|节|部分|阶段))(?:[ \t:：|｜、.．)）-]|$)`)
+var replySectionHeading = regexp.MustCompile(`(?i)^(?:(?:day|step|part|q)[ \t]*[0-9]+|(?:问题|题目|题)[ \t]*[0-9一二三四五六七八九十百]+|第[ \t]*[0-9一二三四五六七八九十百]+[ \t]*(?:天|日|步|章|节|部分|阶段|题))(?:[ \t:：|｜、.．(（)）-]|$)`)
 
 // This is a formatting check, not a topic classifier. Without positive document
 // structure, ordinary chat keeps its existing newline behavior.

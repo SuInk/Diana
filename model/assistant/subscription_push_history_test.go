@@ -132,3 +132,60 @@ func TestGitHubToolLandedWriteTellsModelNotToPostFeedCard(t *testing.T) {
 		}
 	}
 }
+
+func TestErrorNoticeRecordedAsSystemNoticeNotAssistantSpeech(t *testing.T) {
+	runtime, _, _ := repositoryWatchFollowUpRuntime()
+	current := MessageEvent{Kind: EventKindGroup, GroupID: "g3", UserID: "u2", SelfID: "42", MessageID: "m11", Time: 1700000000}
+	notice := "出错了：上游模型调用超时，请稍后再试"
+	if _, _, err := runtime.sendErrorNoticeWithEvidence(context.Background(), current, notice); err != nil {
+		t.Fatal(err)
+	}
+	recorded := subscriptionPushHistoryItem(t, runtime.contextHistory(current), "上游模型调用超时")
+	if recorded.PushKind != subscriptionPushErrorNotice || !recorded.Outbound {
+		t.Fatalf("报错提示进历史没带标记：%#v", recorded)
+	}
+	cfg := runtime.effectiveConfigForEvent(current)
+	messages := runtime.renderPromptHistoryEvent(context.Background(), current, recorded, cfg, false)
+	if len(messages) != 1 || messages[0].Role != llm.RoleUser || !strings.Contains(messages[0].Content, "[系统报错提示，上游模型调用失败时由系统自动发出，不是你说的话，也并非你答错]") || !strings.Contains(messages[0].Content, notice) {
+		t.Fatalf("报错提示应渲染成系统旁白而非 assistant 发言：%#v", messages)
+	}
+	if summaryLine := compactContextEvent(recorded); !strings.Contains(summaryLine, "（系统报错提示）") {
+		t.Fatalf("压缩历史行未标注系统报错提示：%q", summaryLine)
+	}
+
+	// 连续失败汇总走 sendErrorNoticeSummary，同样带 error_notice 标记。
+	summaryEvent := MessageEvent{Kind: EventKindGroup, GroupID: "g4", UserID: "u2", SelfID: "42", MessageID: "m12", Time: 1700000010}
+	if err := runtime.sendErrorNoticeSummary(context.Background(), summaryEvent, "有 2 条消息没能回复：上游超时"); err != nil {
+		t.Fatal(err)
+	}
+	recordedSummary := subscriptionPushHistoryItem(t, runtime.contextHistory(summaryEvent), "有 2 条消息没能回复")
+	if recordedSummary.PushKind != subscriptionPushErrorNotice {
+		t.Fatalf("报错汇总进历史没带标记：%#v", recordedSummary)
+	}
+
+	// WebChat 界面里仍应展示系统报错提示（只过滤仓库/RSS 等订阅推送卡片）。
+	webRuntime, _, _ := newVoiceCallTestRuntime(t, "")
+	_, webEvent, err := webRuntime.ownerChatEvent("bot")
+	if err != nil {
+		t.Fatal(err)
+	}
+	webEvent.MessageID = "m13"
+	webEvent.Time = 1700000020
+	if _, _, err := webRuntime.sendErrorNoticeWithEvidence(context.Background(), webEvent, notice); err != nil {
+		t.Fatal(err)
+	}
+	webMessages, err := webRuntime.WebChatHistory(context.Background(), "bot", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, msg := range webMessages {
+		if strings.Contains(msg.Text, "上游模型调用超时") {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("WebChat 历史不应隐藏系统报错提示：%#v", webMessages)
+	}
+}

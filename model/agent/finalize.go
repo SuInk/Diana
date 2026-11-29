@@ -117,7 +117,7 @@ func sendText(call llm.ToolCall) string {
 // （#912）；「拒绝要说出来」防把拒答伪装成不说话（8c693bbd）。
 func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolDefinition {
 	properties := map[string]any{
-		"text":          toolStringParam("正文，按会话要求附链接；勿写JSON。拒绝要说出来"),
+		"text":          toolStringParam("本轮完整正文（分多条发时一次写全，勿只写开场一句）；按会话要求附链接，勿写JSON。拒绝要说出来"),
 		"silent":        toolBoolParam("true 则本轮不发消息、text 留空。仅无话可说、已道别或当前消息不是对你说的时用，拒绝要说出来"),
 		"silent_reason": toolStringParam("不回复的原因，只进日志"),
 	}
@@ -132,7 +132,7 @@ func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolD
 	}
 	return llm.ToolDefinition{
 		Name:        finalizeToolName,
-		Description: "发消息给对方，发完本轮结束，一轮只发这一次。要查、要做的先调用工具做完再 send；和其他工具同一步调用的 send 不会发出。工具调用旁的正文不会发出，要说的话都写进 send。按原说法的实际条件核对外部事实是否被已读原文直接支持；不要添加条件来赞同原说法，发现冲突先纠正，证据缺口继续核对或限定对应事实。目录、搜索摘要、页面没有提及均不证明功能存在或不存在，缺证据只说本次未确认。不能补出未读到的工具名、委托或并发机制。具体技术、项目能力、版本与价格先搜索核实。未读取自身项目实现时，架构建议写成条件。",
+		Description: "发消息给对方，发完本轮即结束，一轮只发这一次；多条内容一次写全（可用 <diana-message/> 分条），勿只发开场一句。要查、要做的先调工具做完再 send；和其他工具同一步调用的 send 不会发出。工具调用旁的正文不会发出，要说的话都写进 send。按原说法的实际条件核对外部事实是否被已读原文直接支持；不要添加条件来赞同原说法，发现冲突先纠正，证据缺口继续核对或限定对应事实。目录、搜索摘要、页面没有提及均不证明功能存在或不存在，缺证据只说本次未确认。不能补出未读到的工具名、委托或并发机制。具体技术、项目能力、版本与价格先搜索核实。未读取自身项目实现时，架构建议写成条件。",
 		Parameters:  toolObjectSchema(required, properties),
 		// 畸形的收尾是唯一一种必然要花掉一整轮修复的协议错误，值得在解码层约束。
 		Strict: true,
