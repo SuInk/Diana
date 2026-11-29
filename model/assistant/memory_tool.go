@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -25,21 +26,28 @@ type dianaMemoryTool struct {
 
 func (t *dianaMemoryTool) Name() string { return dianaMemoryToolName }
 func (t *dianaMemoryTool) Description() string {
-	return "查阅已提取的长期记忆：先 search 拿索引，再 read 读全文和证据。未命中可换词，不要编造历史；原始聊天用 chat_history。记忆是后台提炼的，会记错：有人指出某条记错了，核实属实后用 forget 删掉，别只口头认错。"
+	return "查阅已提取的长期记忆：search 可按关键词、时间范围（from_time/days/hours）、类型（kind=summary 等）查索引并支持 order=newest，read 读全文和证据，forget 删掉记错或过时的记忆。记忆只是后台提炼的阶段摘要，不能替代 chat_history 读完整原始聊天。"
 }
 func (t *dianaMemoryTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
-		"operation": toolEnumParam("search 查索引；read 读单条全文；forget 删掉一条记错或过时的记忆", "search", "read", "forget"),
-		"query":     toolStringParam("search 必填：关键词，≤512 字符"),
-		"id":        toolStringParam("read、forget 必填：search 返回的记忆 ID"),
-		"reason":    toolStringParam("forget 必填：哪里记错了、怎么核实的，≤200 字符"),
-		"limit":     toolCountParam("search 条数，默认 8，不设上限；超出单次结果上限时按整条分页", 1),
-		"cursor":    toolStringParam("search 续读：原样填上一页的 next_cursor，query 等其他参数不变"),
+		"operation":    toolEnumParam("search 查索引；read 读单条全文；forget 删掉一条记错或过时的记忆", "search", "read", "forget"),
+		"query":        toolStringParam("关键词，≤512 字符；给了时间范围、kind 或 order=newest/oldest 时可省略"),
+		"from_time":    toolStringParam(`起始时间（按记忆来源时间筛选），Unix 秒或 "2006-01-02 15:04" / "2006-01-02"`),
+		"through_time": toolStringParam("结束时间，格式同 from_time"),
+		"hours":        toolIntParam("只看最近多少小时记下的记忆", 1, 24*365),
+		"days":         toolIntParam("只看最近多少天记下的记忆", 1, 365),
+		"kind":         toolEnumParam("按记忆类型筛选：summary 主题/时间线摘要、fact 事实、preference 偏好、episode 情景、instruction 长期要求", "summary", "fact", "preference", "episode", "instruction"),
+		"order":        toolEnumParam("排序：有 query 默认 relevance，按时间或类型查默认 newest", "relevance", "newest", "oldest"),
+		"id":           toolStringParam("read、forget 必填：search 返回的记忆 ID"),
+		"reason":       toolStringParam("forget 必填：哪里记错了、怎么核实的，≤200 字符"),
+		"limit":        toolCountParam("search 条数，默认 8，不设上限；超出单次结果上限时按整条分页", 1),
+		"cursor":       toolStringParam("search 续读：原样填上一页的 next_cursor，query 等其他参数不变"),
 	})
 }
 
 type memoryToolItem struct {
 	ID              string    `json:"id"`
+	Kind            string    `json:"kind,omitempty"`
 	Topic           string    `json:"topic"`
 	Subject         string    `json:"subject,omitempty"`
 	Recorded        string    `json:"recorded"`
@@ -53,20 +61,106 @@ type memoryToolItem struct {
 	Reason          string    `json:"reason,omitempty"`
 }
 
-// memorySearchCursor 是 search 的键集游标：上一页最后一条的 (得分, id)，加上排序用的
-// 时间点和检索词指纹。续读时用同一个时间点重排，只给严格排在这一条后面的，翻页之间
-// 有新记忆写入、旧记忆被注入路径回写 last_verified_at 也不会跳条或重复。
+// memorySearchCursor 是 search 的键集游标：上一页最后一条的排序键（得分或来源时间）与 id，
+// 加上排序用的时间点、时间窗边界和检索参数指纹。续读时用同一个时间点与窗口重排，只给
+// 严格排在这一条后面的，翻页之间有新记忆写入、旧记忆回写 last_verified_at 也不会跳条或重复。
 type memorySearchCursor struct {
-	Version int     `json:"v"`
-	Now     int64   `json:"t"`
-	Score   float64 `json:"s"`
-	ID      string  `json:"i"`
-	Scope   string  `json:"q"`
+	Version   int     `json:"v"`
+	Now       int64   `json:"t"`
+	Score     float64 `json:"s,omitempty"`
+	EventTime int64   `json:"et,omitempty"`
+	From      int64   `json:"f,omitempty"`
+	Through   int64   `json:"th,omitempty"`
+	ID        string  `json:"i"`
+	Scope     string  `json:"q"`
 }
 
-func memorySearchScope(event MessageEvent, text string) string {
-	sum := sha256.Sum256([]byte(sessionKey(event) + "\x00" + text))
+func memorySearchScope(event MessageEvent, text, kind, order, fromRaw, throughRaw string, days, hours int) string {
+	key := strings.Join([]string{
+		sessionKey(event), text, kind, order, fromRaw, throughRaw,
+		fmt.Sprintf("%d", days), fmt.Sprintf("%d", hours),
+	}, "\x00")
+	sum := sha256.Sum256([]byte(key))
 	return hex.EncodeToString(sum[:8])
+}
+
+func memoryItemEventUnix(item StructuredMemoryItem) int64 {
+	if !item.SourceEventTime.IsZero() {
+		return item.SourceEventTime.Unix()
+	}
+	if !item.CreatedAt.IsZero() {
+		return item.CreatedAt.Unix()
+	}
+	if !item.UpdatedAt.IsZero() {
+		return item.UpdatedAt.Unix()
+	}
+	return 0
+}
+
+func memoryToolRanksBefore(order string, left, right StructuredMemoryItem) bool {
+	switch order {
+	case "newest":
+		lt, rt := memoryItemEventUnix(left), memoryItemEventUnix(right)
+		if lt != rt {
+			return lt > rt
+		}
+		return left.ID < right.ID
+	case "oldest":
+		lt, rt := memoryItemEventUnix(left), memoryItemEventUnix(right)
+		if lt != rt {
+			return lt < rt
+		}
+		return left.ID < right.ID
+	default:
+		return memoryRanksBefore(left, right)
+	}
+}
+
+func resolveMemorySearchTimeWindow(input map[string]any, loc *time.Location, refUnix int64) (fromTime, throughTime int64, hasRange bool, err error) {
+	fromRaw := strings.TrimSpace(configToolString(input, "from_time"))
+	throughRaw := strings.TrimSpace(configToolString(input, "through_time"))
+	if fromRaw != "" {
+		v, _, ok := chatHistoryTimeValue(input, "from_time", loc)
+		if !ok {
+			return 0, 0, false, fmt.Errorf("from_time 格式无效，请使用 Unix 秒或 \"2006-01-02 15:04\" / \"2006-01-02\"")
+		}
+		fromTime = v
+		hasRange = true
+	}
+	if throughRaw != "" {
+		v, dateOnly, ok := chatHistoryTimeValue(input, "through_time", loc)
+		if !ok {
+			return 0, 0, false, fmt.Errorf("through_time 格式无效，请使用 Unix 秒或 \"2006-01-02 15:04\" / \"2006-01-02\"")
+		}
+		if dateOnly {
+			v += int64(24*time.Hour/time.Second) - 1
+		}
+		throughTime = v
+		hasRange = true
+	}
+	days := intFromAny(input["days"])
+	hours := intFromAny(input["hours"])
+	if fromRaw == "" && (days > 0 || hours > 0) {
+		anchor := throughTime
+		if anchor <= 0 {
+			anchor = refUnix
+		}
+		if days > 0 {
+			days = min(days, maximumChatHistorySearchHours/24)
+			fromTime = anchor - int64(time.Duration(days)*24*time.Hour/time.Second)
+		} else {
+			hours = min(hours, maximumChatHistorySearchHours)
+			fromTime = anchor - int64(time.Duration(hours)*time.Hour/time.Second)
+		}
+		if fromTime < 0 {
+			fromTime = 0
+		}
+		hasRange = true
+	}
+	if fromTime > 0 && throughTime > 0 && fromTime > throughTime {
+		return 0, 0, false, fmt.Errorf("起始时间不得晚于结束时间")
+	}
+	return fromTime, throughTime, hasRange, nil
 }
 
 func (c memorySearchCursor) encode() string {
@@ -79,7 +173,7 @@ func decodeMemorySearchCursor(token, scope string) (*memorySearchCursor, error) 
 	if token == "" {
 		return nil, nil
 	}
-	invalid := fmt.Errorf("cursor 无效：请原样传回上一页结果里的 next_cursor（query 不能改），或不传 cursor 从头检索")
+	invalid := fmt.Errorf("cursor 无效：请原样传回上一页结果里的 next_cursor（query 等筛选和排序参数不能改），或不传 cursor 从头检索")
 	if len(token) > 1024 {
 		return nil, invalid
 	}
@@ -107,16 +201,52 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 	}
 	op := strings.TrimSpace(configToolString(input, "operation"))
 	text := strings.TrimSpace(configToolString(input, "query"))
+	kind := strings.ToLower(strings.TrimSpace(configToolString(input, "kind")))
+	order := strings.ToLower(strings.TrimSpace(configToolString(input, "order")))
+	fromRaw := strings.TrimSpace(configToolString(input, "from_time"))
+	throughRaw := strings.TrimSpace(configToolString(input, "through_time"))
+	days := intFromAny(input["days"])
+	hours := intFromAny(input["hours"])
 	var id string
 	var cursor *memorySearchCursor
+	var fromTime, throughTime int64
+	var hasTimeRange bool
+	var scope string
 	limit := chatHistoryCount(input, "limit", 8)
 	switch op {
 	case "search":
-		if text == "" || len([]rune(text)) > 512 {
-			return "", fmt.Errorf("query 必须为 1 到 512 字符")
+		if len([]rune(text)) > 512 {
+			return "", fmt.Errorf("query 必须不超过 512 字符")
 		}
+		if kind != "" {
+			switch MemoryKind(kind) {
+			case MemoryKindSummary, MemoryKindFact, MemoryKindPreference, MemoryKindEpisode, MemoryKindInstruction:
+			default:
+				return "", fmt.Errorf("kind 必须为 summary、fact、preference、episode 或 instruction")
+			}
+		}
+		if order == "" {
+			if text != "" {
+				order = "relevance"
+			} else {
+				order = "newest"
+			}
+		}
+		switch order {
+		case "relevance", "newest", "oldest":
+		default:
+			return "", fmt.Errorf("order 必须为 relevance、newest 或 oldest")
+		}
+		if order == "relevance" && text == "" {
+			return "", fmt.Errorf("order=relevance 需要提供 query；不传 query 时请用 newest 或 oldest")
+		}
+		hasFilter := text != "" || kind != "" || fromRaw != "" || throughRaw != "" || days > 0 || hours > 0 || strings.TrimSpace(configToolString(input, "order")) != ""
+		if !hasFilter {
+			return "", fmt.Errorf("search 至少提供 query、时间范围（from_time/days/hours）、kind 或 order=newest/oldest 之一")
+		}
+		scope = memorySearchScope(t.event, text, kind, order, fromRaw, throughRaw, days, hours)
 		var err error
-		if cursor, err = decodeMemorySearchCursor(configToolString(input, "cursor"), memorySearchScope(t.event, text)); err != nil {
+		if cursor, err = decodeMemorySearchCursor(configToolString(input, "cursor"), scope); err != nil {
 			return "", err
 		}
 	case "read":
@@ -145,6 +275,21 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 		if cursor != nil {
 			query.Now = time.Unix(0, cursor.Now)
 		}
+		refUnix := t.event.Time
+		if refUnix <= 0 {
+			refUnix = query.Now.Unix()
+		}
+		var err error
+		fromTime, throughTime, hasTimeRange, err = resolveMemorySearchTimeWindow(input, profileLocation(t.event.ProfileID), refUnix)
+		if err != nil {
+			return "", err
+		}
+		if cursor != nil && hasTimeRange {
+			fromTime, throughTime = cursor.From, cursor.Through
+		}
+		if kind != "" {
+			query.Kinds = []MemoryKind{MemoryKind(kind)}
+		}
 	}
 	loadCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
@@ -160,16 +305,43 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 				items = mergeRetrievedMemoryCandidates(items, extra)
 			}
 		}
-		items = r.expandMemoryAssociations(loadCtx, store, query, t.event, items)
 		markLinkedMemorySubjects(query, items)
-		items = rankStructuredMemoriesWith(items, t.event, text, query.Now, toolMemoryRank)
+		if text != "" {
+			items = r.expandMemoryAssociations(loadCtx, store, query, t.event, items)
+			markLinkedMemorySubjects(query, items)
+			items = rankStructuredMemoriesWith(items, t.event, text, query.Now, toolMemoryRank)
+		}
+		if kind != "" || hasTimeRange {
+			filtered := items[:0]
+			for _, item := range items {
+				if kind != "" && item.Kind != MemoryKind(kind) {
+					continue
+				}
+				if hasTimeRange {
+					ts := memoryItemEventUnix(item)
+					if ts <= 0 || (fromTime > 0 && ts < fromTime) || (throughTime > 0 && ts > throughTime) {
+						continue
+					}
+				}
+				filtered = append(filtered, item)
+			}
+			items = filtered
+		}
+		if order == "newest" || order == "oldest" {
+			sort.SliceStable(items, func(left, right int) bool {
+				return memoryToolRanksBefore(order, items[left], items[right])
+			})
+		}
 	}
 	total := len(items)
 	if cursor != nil {
-		after := cursor.Score
+		prev := StructuredMemoryItem{ID: cursor.ID, RetrievalScore: cursor.Score}
+		if cursor.EventTime > 0 {
+			prev.SourceEventTime = time.Unix(cursor.EventTime, 0)
+		}
 		rest := items[:0]
 		for _, item := range items {
-			if memoryRanksBefore(StructuredMemoryItem{RetrievalScore: after, ID: cursor.ID}, item) {
+			if memoryToolRanksBefore(order, prev, item) {
 				rest = append(rest, item)
 			}
 		}
@@ -188,7 +360,7 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 		}
 		// 谁的、什么时候记下的：不给这两样，模型只能把「早上吃了布洛芬」安到当前发言者头上、当成今天。
 		// search 也给全文，不再截成片段；read 另外带证据和来源消息。
-		entry := memoryToolItem{ID: item.ID, Topic: item.Topic, Subject: firstNonEmpty(strings.TrimSpace(item.SubjectName), strings.TrimSpace(item.SubjectUserID)), Recorded: memoryRecordedLabel(item.SourceEventTime, item.CreatedAt, time.Now()), Entity: item.Entity, Content: item.Content, Origin: origin, Version: item.Version, UpdatedAt: item.UpdatedAt, Reason: item.RetrievalReason}
+		entry := memoryToolItem{ID: item.ID, Kind: string(item.Kind), Topic: item.Topic, Subject: firstNonEmpty(strings.TrimSpace(item.SubjectName), strings.TrimSpace(item.SubjectUserID)), Recorded: memoryRecordedLabel(item.SourceEventTime, item.CreatedAt, time.Now()), Entity: item.Entity, Content: item.Content, Origin: origin, Version: item.Version, UpdatedAt: item.UpdatedAt, Reason: item.RetrievalReason}
 		if op == "read" {
 			entry.Evidence = item.Evidence
 			if item.SourceSession == query.Session {
@@ -197,23 +369,41 @@ func (t *dianaMemoryTool) Run(ctx context.Context, input map[string]any) (string
 		}
 		entries = append(entries, entry)
 	}
-	const guidance = "检索范围遵循当前记忆开关；空结果可能是不存在、已失效、被新版替代或不可访问。旧记忆不代表当前事实，必要时核对；recorded 是记下的日期，内容里的时间说法相对那一天；证据是提取时的片段，不是完整原始聊天。"
-	scope := memorySearchScope(t.event, text)
+	const guidance = "检索范围遵循当前记忆开关；空结果可能是不存在、已失效、被新版替代或不可访问。旧记忆不代表当前事实，必要时核对；recorded 是记下的日期，内容里的时间说法相对那一天；记忆只是后台阶段摘要，不能替代 chat_history 读完整原始聊天。"
 	budget := agent.ToolOutputBudget(ctx)
 	if budget <= 0 {
 		budget = agent.ToolOutputMaxChars
+	}
+	orderLabel := "按相关度排"
+	switch order {
+	case "newest":
+		orderLabel = "按时间从新到旧排"
+	case "oldest":
+		orderLabel = "按时间从旧到新排"
 	}
 	return marshalToolResultPage(ctx, len(entries), 0, limit, func(n int, _ toolResultPage) any {
 		page := toolCursorPage{ReturnedCount: n, RemainingCount: len(entries) - n}
 		if page.HasMore = page.RemainingCount > 0 && n > 0 && op == "search"; page.HasMore {
 			last := items[n-1]
-			page.NextCursor = memorySearchCursor{Version: 1, Now: query.Now.UnixNano(), Score: last.RetrievalScore, ID: last.ID, Scope: scope}.encode()
+			nextCursor := memorySearchCursor{
+				Version: 1, Now: query.Now.UnixNano(), ID: last.ID, Scope: scope,
+			}
+			if order == "relevance" {
+				nextCursor.Score = last.RetrievalScore
+			} else {
+				nextCursor.EventTime = memoryItemEventUnix(last)
+			}
+			if hasTimeRange {
+				nextCursor.From = fromTime
+				nextCursor.Through = throughTime
+			}
+			page.NextCursor = nextCursor.encode()
 			reason := ""
 			if want := min(limit, len(entries)); n < want {
 				reason = fmt.Sprintf("单次结果上限 %d 字只装下 %d 条，", budget, n)
 			}
-			page.PageNote = fmt.Sprintf("共命中 %d 条，按相关度排，本页 %d 条，%s还剩 %d 条没给：传 cursor=next_cursor、query 等其他参数不变接着读；没读完之前不要断言没有。",
-				total, n, reason, page.RemainingCount)
+			page.PageNote = fmt.Sprintf("共命中 %d 条，%s，本页 %d 条，%s还剩 %d 条没给：传 cursor=next_cursor、其他参数不变接着读；没读完之前不要断言没有。",
+				total, orderLabel, n, reason, page.RemainingCount)
 		}
 		return struct {
 			Items []memoryToolItem `json:"items"`

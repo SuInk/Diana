@@ -75,6 +75,9 @@ type dianaChatHistoryResult struct {
 	// TelegramRecallProbe explains the bounded active check used because the
 	// ordinary Bot API does not push deletion updates for normal group chats.
 	TelegramRecallProbe *telegramRecallProbeSummary `json:"telegram_recall_probe,omitempty"`
+	// PageNote 放在 items 之后、整个结果末尾，确保未读完提醒与 codemode 续读指引
+	// 紧贴模型决策边界，不被上万字的正文淹没。
+	PageNote string `json:"page_note,omitempty"`
 }
 
 type dianaChatHistoryItem struct {
@@ -250,6 +253,7 @@ func (t *dianaChatHistoryTool) Description() string {
 		`时间条件只在对方说了时间时才加，不加就查全部历史；大家常记不准是什么时候说的，别自己估一个范围。` +
 		`例：某人说过的话 {"sender_name":"小明","limit":20}；某人提到某词 {"sender_user_id":"…","query":"部署"}；对方说了「这三天」才加 {"days":3}；跨群加 scope=all_groups；` +
 		`看几条消息原文 {"ids":["…","…"]}；看某条前后文 {"operation":"around","message_id":"…"}；从某条消息往后读 {"from_message_id":"…","order":"oldest"}。` +
+		`总结跨时段或上百条消息时，用 codemode 按 cursor 循环或按时段并行调 chat_history（limit:500）并精简字段，别只读一页或靠旧记忆当完整总结。` +
 		`发言排行用 speakers，点赞/表情回应用 reactions，两者不能互相冒充；撤回用 recalls。`
 }
 
@@ -552,6 +556,7 @@ func (t *dianaChatHistoryTool) messagesByID(ctx context.Context, input map[strin
 	result := dianaChatHistoryResult{
 		OK:      true,
 		Action:  "ids",
+		GroupID: scoped.event.GroupID,
 		Message: "已读取指定消息的原文。",
 		Items:   items,
 		Total:   len(items),
@@ -584,6 +589,7 @@ func (t *dianaChatHistoryTool) recent(ctx context.Context, input map[string]any)
 	return dianaChatHistoryResult{
 		OK:      true,
 		Action:  "recent",
+		GroupID: t.event.GroupID,
 		Message: "已读取当前会话最近的本地聊天记录。",
 		Items:   items,
 		Total:   len(items),
@@ -885,10 +891,10 @@ func (t *dianaChatHistoryTool) window(ctx context.Context, input map[string]any)
 		message = "这个时间段在本地记录里没有消息，可能当时没人说话，或机器人那会儿不在这个会话里；不要凭空编造内容。"
 	}
 	return dianaChatHistoryResult{
-		OK: true, Action: "range", Order: order, Items: items, Total: total,
+		OK: true, Action: "range", GroupID: t.event.GroupID, Order: order, Items: items, Total: total,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page, rangeTimes: times,
 		Message:  message,
-		Guidance: "有 next_cursor 时使用 range 和 cursor 续查，游标固定时间范围且不会跳过同一秒的消息。next_from_time 仅在时间边界无重复时提供。has_more=true 时还没读完，不得据此断言没有其他记录。",
+		Guidance: "有 next_cursor 时使用 range 和 cursor 续查，游标固定时间范围且不会跳过同一秒的消息。next_from_time 仅在时间边界无重复时提供。has_more=true 时还没读完，不得当成完整时段总结，也不得据此断言没有其他记录。",
 	}, nil
 }
 

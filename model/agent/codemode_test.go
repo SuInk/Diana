@@ -379,3 +379,10 @@ func TestCompactCodeModeValue(t *testing.T) {
 		t.Fatal("scalar changed")
 	}
 }
+
+func TestCodeModeDescriptionMentionsChatHistoryParallel(t *testing.T) {
+	desc := (&codeModeTool{}).Description()
+	if !strings.Contains(desc, "chat_history") || !strings.Contains(desc, "Promise.all") {
+		t.Fatalf("codemode description missing chat_history parallel hint: %q", desc)
+	}
+}
