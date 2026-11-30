@@ -683,7 +683,7 @@ run:
 			}
 			if r.cfg.ResearchDetailReview && !detailReviewed && researchedThisRun(steps) {
 				detailReviewed = true
-				if unsupported := r.reviewUnsupportedDetails(ctx, req.Messages, action.Content, steps); unsupported != "" {
+				if unsupported := r.reviewUnsupportedDetails(ctx, messages, action.Content, steps); unsupported != "" {
 					protocolRepairs++
 					emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "联网收尾含工具结果未覆盖的细节")
 					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(unsupported, r.researchToolNames()))

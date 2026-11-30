@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -83,13 +84,21 @@ func TestParseUnsupportedDetails(t *testing.T) {
 }
 
 type purposeCapturingReviewClient struct {
-	hidden  bool
-	purpose string
+	hidden    bool
+	purpose   string
+	fallbacks []string
+	requests  []llm.GenerateRequest
+	failFirst bool
 }
 
-func (c *purposeCapturingReviewClient) Generate(ctx context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+func (c *purposeCapturingReviewClient) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	c.hidden = llm.HiddenOutput(ctx)
 	c.purpose = llm.CallPurpose(ctx)
+	c.fallbacks = append(c.fallbacks, req.ReasoningEffortFallback)
+	c.requests = append(c.requests, req)
+	if c.failFirst && len(c.requests) == 1 {
+		return nil, errors.New("image unsupported")
+	}
 	return &llm.GenerateResponse{Text: `{"unsupported":[]}`}, nil
 }
 
@@ -106,4 +115,149 @@ func TestResearchDetailReviewTagsCallPurpose(t *testing.T) {
 	if !client.hidden || client.purpose != ResearchDetailReviewPurpose {
 		t.Fatalf("hidden=%v purpose=%q, want true %q", client.hidden, client.purpose, ResearchDetailReviewPurpose)
 	}
+	if len(client.fallbacks) != 1 || client.fallbacks[0] != researchReviewReasoningFallback {
+		t.Fatalf("ReasoningEffortFallback = %v, want [%q]", client.fallbacks, researchReviewReasoningFallback)
+	}
+}
+
+func TestResearchDetailReviewPreservesRecentHistoryPartsAndImagesOverMemoryNoise(t *testing.T) {
+	history := []llm.Message{
+		{Role: llm.RoleUser, Content: "[历史 15:25] E：发了图「Pro 和 Ultra 的 Neon 指纹不一样」", Priority: llm.MessagePriorityHistory},
+		{Role: llm.RoleUser, Content: "[历史 17:29] 不协和音程：测出来 Neon 置信度 59.3%，混了 35% Hydrogen", Priority: llm.MessagePriorityRecentHistory},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: llm.HistoryReplyCallIDPrefix + "1", Name: finalizeToolName, Arguments: map[string]any{"text": "我帮你看看"}}}, Priority: llm.MessagePriorityRecentHistory},
+		{Role: llm.RoleTool, ToolCallID: llm.HistoryReplyCallIDPrefix + "1", ToolName: finalizeToolName, Content: historyReplyResult, Priority: llm.MessagePriorityRecentHistory},
+		{Role: llm.RoleUser, Content: "[跨群历史 2026-10-01] 无关跨群发言 " + strings.Repeat("甲", 1800), Priority: llm.MessagePriorityMemory},
+		{Role: llm.RoleUser, Content: "【关系、权限与分层长期记忆】\n" + strings.Repeat("记忆噪声", 900), Priority: llm.MessagePriorityMemory},
+		{Role: llm.RoleUser, Content: "【你的零花钱】\n余额 100", Priority: llm.MessagePriorityMemory},
+		{
+			Role:     llm.RoleUser,
+			Priority: llm.MessagePriorityCurrent,
+			Parts: []llm.ContentPart{
+				{Type: llm.ContentPartText, Text: "【同一发言者稍早发的图（候选）】图1：菜单价格 18 块"},
+				{Type: llm.ContentPartImageURL, ImageURL: "https://example.test/menu.png"},
+			},
+		},
+		{Role: llm.RoleUser, Content: "【你另一条回复刚发到了这里，由运行时告知】\n- 刚发过：推文 @zeddotdev", Priority: llm.MessagePriorityCurrent},
+		{Role: llm.RoleUser, Content: "【当前需要回复的消息】你觉得呢", Priority: llm.MessagePriorityCurrent},
+	}
+
+	question, images := researchReviewQuestionAndImages(history)
+	for _, want := range []string{"Neon 指纹不一样", "59.3%", "我帮你看看", "菜单价格 18 块", "推文 @zeddotdev", "你觉得呢"} {
+		if !strings.Contains(question, want) {
+			t.Fatalf("question missing %q:\n%s", want, question)
+		}
+	}
+	for _, noise := range []string{"无关跨群发言", "记忆噪声", "你的零花钱"} {
+		if strings.Contains(question, noise) {
+			t.Fatalf("question retained noise %q:\n%s", noise, question)
+		}
+	}
+	if len(images) != 1 || images[0].ImageURL != "https://example.test/menu.png" {
+		t.Fatalf("images = %#v", images)
+	}
+
+	// 即使为复核单独配了纯文本模型并在带图请求失败时，也要自动退回纯文本完成复核。
+	client := &purposeCapturingReviewClient{failFirst: true}
+	runner, err := NewRunner(client, Config{MaxSteps: 2, ResearchDetailReview: true}, NewToolRegistry(&recordingSearchTool{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	steps := []Step{{Tool: WebSearchToolName, Output: `{"results":[{"title":"t","snippet":"s"}]}`}}
+	_ = runner.reviewUnsupportedDetails(context.Background(), history, `<diana-quote id="im_message_123"/>就选 18 块的<diana-message/>补充一句`, steps)
+	if len(client.requests) != 2 || len(client.requests[0].Messages[1].Parts) == 0 || len(client.requests[1].Messages[1].Parts) != 0 {
+		t.Fatalf("expected multimodal attempt then text fallback, requests = %#v", client.requests)
+	}
+	// 续接多轮时前缀里保留着前几轮的【当前需要回复的消息】，只能按最后一轮起算 current，
+	// 不能让旧轮次把最新【当前需要回复的消息】和【你另一条回复刚发到了这里】挤出预算。
+	continued := []llm.Message{
+		{Role: llm.RoleUser, Content: "【当前需要回复的消息】" + strings.Repeat("旧轮问题与长图描述", 450)},
+		{Role: llm.RoleUser, Content: "【当前需要回复的消息】" + strings.Repeat("上一轮长图描述", 450)},
+		{Role: llm.RoleUser, Content: "【当前需要回复的消息】小雪看下这是哪个推文"},
+		{Role: llm.RoleUser, Content: "【你另一条回复刚发到了这里，由运行时告知】\n- 刚发过：Twitter @mizorewww 引用推文 @zeddotdev"},
+	}
+	contQuestion, _ := researchReviewQuestionAndImages(continued)
+	if !strings.Contains(contQuestion, "小雪看下这是哪个推文") || !strings.Contains(contQuestion, "引用推文 @zeddotdev") {
+		t.Fatalf("continuation current/interjection squeezed out by older turns:\n%s", contQuestion)
+	}
+}
+
+func TestResearchReviewEvidencePrioritizesRecentStepsAndCompactChatHistory(t *testing.T) {
+	steps := []Step{
+		{Tool: WebSearchToolName, Output: `{"results":[{"title":"早先搜索","snippet":"噪声内容"}]}`},
+		{Tool: browserRenderToolName, Output: `{"pages":[{"title":"JS Bundle","url":"https://x.test","text":"` + strings.Repeat("bundle ", 2000) + `"}]}`},
+		{Tool: WebSearchToolName, Output: `{"results":[{"title":"早先搜索","snippet":"噪声内容"}]}`},
+		{Tool: codeModeToolName, Output: strings.Repeat("codemode聚合", 1500)},
+		{Tool: browserRenderToolName, Output: `{"pages":[{"title":"Winc Issue #551","url":"https://github.com/DEEIX-AI/Winc/issues/551","text":"维护者在 Issue #551 回复后续将模块化支持 LSP"}]}`},
+		{Tool: "chat_history", Output: `{"guidance":"` + strings.Repeat("模板说明", 500) + `","message":"` + strings.Repeat("规则话术", 500) + `","query":"zeddotdev","page_window":"16:00~16:30","items":[{"local_time":"16:20","sender":"雨夹雪","text":"刚发了引用 @zeddotdev 的推文"}]}`},
+	}
+
+	got := researchReviewEvidence(steps)
+	if !strings.Contains(got, "Issue #551") || !strings.Contains(got, "刚发了引用 @zeddotdev 的推文") {
+		t.Fatalf("latest browser/chat_history evidence dropped:\n%s", got)
+	}
+	if strings.Contains(got, "模板说明") || strings.Contains(got, "规则话术") {
+		t.Fatalf("chat_history boilerplate leaked into review evidence:\n%s", got)
+	}
+	if strings.Count(got, "早先搜索") != 1 {
+		t.Fatalf("duplicate search evidence count = %d, want 1", strings.Count(got, "早先搜索"))
+	}
+	// 原始顺序保留（Issue #551 在 chat_history 之前）。
+	if strings.Index(got, "Issue #551") > strings.Index(got, "刚发了引用 @zeddotdev 的推文") {
+		t.Fatalf("chronological order broken:\n%s", got)
+	}
+}
+
+func TestParseUnsupportedDetailsSkipsInternalAliasesAndTags(t *testing.T) {
+	raw := `{"unsupported":["im_message_f4dc16875641","im_user_3bc0ac665dc3","<diana-quote id=\"im_message_1\"/>","<diana-message/>","2027年1月8日"]}`
+	if got := parseUnsupportedDetails(raw); got != "2027年1月8日" {
+		t.Fatalf("parseUnsupportedDetails = %q, want %q", got, "2027年1月8日")
+	}
+}
+
+func TestRunnerPassesMidLoopInterjectionToResearchDetailReview(t *testing.T) {
+	q := &queuedInterjections{}
+	tool := &recordingSearchTool{output: `{"status":"ok","results":[{"title":"zed","snippet":"Zed blog"}]}`}
+	var seenInterjection bool
+	client := &scriptedClient{responses: []string{
+		`{"action":"tool","tool":"web_search","input":{"query":"zed"}}`,
+		`{"action":"final","content":"刚才那条推文是 @zeddotdev 的"}`,
+		`{"unsupported":[]}`,
+	}}
+	// 通过 Interjections 在 tool 结束后、send 前插入运行通知，再让 review 检查请求体是否包含该通知。
+	wrapped := &interjectionCheckingReviewClient{
+		inner: client,
+		onTurn: func(turn int, req llm.GenerateRequest) {
+			if turn == 2 {
+				q.push("【你另一条回复刚发到了这里，由运行时告知】\n- 刚发出：推文 @zeddotdev")
+			}
+			if turn == 3 {
+				seenInterjection = strings.Contains(requestContent(req), "推文 @zeddotdev")
+			}
+		},
+	}
+	runner, err := NewRunner(wrapped, Config{MaxSteps: 4, ResearchDetailReview: true}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "是哪条推文"}}, Interjections: q})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text == "" || !seenInterjection {
+		t.Fatalf("review did not observe mid-loop interjection: seen=%v text=%q", seenInterjection, resp.Text)
+	}
+}
+
+type interjectionCheckingReviewClient struct {
+	inner  *scriptedClient
+	turn   int
+	onTurn func(int, llm.GenerateRequest)
+}
+
+func (c *interjectionCheckingReviewClient) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	c.turn++
+	if c.onTurn != nil {
+		c.onTurn(c.turn, req)
+	}
+	return c.inner.Generate(ctx, req)
 }
