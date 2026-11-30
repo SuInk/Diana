@@ -188,6 +188,7 @@ func telegramFenceLanguage(text string) bool {
 
 func (r *telegramOutgoingRenderer) markdown(text string) (string, []telegramEntitySpec) {
 	text = tgRulePattern.ReplaceAllString(text, "")
+	text = spaceTelegramMarkdownBlocks(text)
 	text = normalizeListLines(text)
 	buffer := newTelegramSpanBuffer(text, nil)
 	buffer.applyBlockquotes()

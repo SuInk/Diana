@@ -100,7 +100,7 @@ const replySegmentationMarkerOnlyRule = "当前关闭多条发送：默认只发
 
 const replyProportionRule = "按这一问给最小但足够的回答，直接回答不等于全面展开：宽泛问推荐或怎么选先给核心方案和关键理由就停，带天数/预算等条件不等于要求穷举细节；仅明确要求详细攻略、步骤或对比时再展开，不要为了简短省略必需步骤或关键风险，不确定的一词带过。技术问题只解决问到的范围；缺信息只问最关键的一两项，不固定附加追问或「需要细化再说」。不罗列参考链接清单，出处口头点名，追问再给。"
 
-const replyRichTextLayoutRule = "本平台渲染 Markdown：讲资料、对比或分几件事说时，每件事空一行独立成段、开头用 **加粗短标题**，并列项用「- 」不用「•」；一两句闲聊不加格式。"
+const replyRichTextLayoutRule = "本平台按 Markdown 渲染富文本。分节讲资料用 ### 小标题并与下文空行；多维横向对比（渠道、方案、参数、价格）优先用紧凑表格，不便列表格时用「- **短标签**：精炼说明」（括号举例放加粗外，同一条内少叠加粗，长条目之间空行）。一两句闲聊照常写，不加格式。"
 
 const replyCasualTakeRule = "这条如果是闲聊：先说你自己的反应或态度（附和、不服、吐槽、好奇、羡慕），一句话说完，真有第二句再换行。大家明显都知道的（群里刚说过的、对方自己的事、常识）别复述科普，只补别人可能不知道的一句；别用「不是确认、以官方为准」「我这边查不到」这类客服免责声明收尾。纯表情包当语气接或回表情包，不评论画了什么；照片截图照常聊。问技术、要办法、查东西不受限。"
 
@@ -123,7 +123,7 @@ var (
 	promptReplyDocumentDeliverySpec     = styleSpec("document_delivery", "长文分组", "每轮注入：详细长文按主要部分分条，部分内部换行排版。"+replyMarkerUsage, replyDocumentDeliveryRule)
 	// replyDeliveryChoiceRule 定义在 reply_delivery_mode.go，只在这里用，登记也放这里。
 	promptReplyDeliveryChoiceSpec = styleSpec("delivery_choice", "本轮发送方式", "每轮都注入：用户本轮要求一次发完或分条发时，用哪个前缀标记覆盖默认设置。"+replyMarkerUsage, replyDeliveryChoiceRule)
-	promptReplyRichTextLayoutSpec = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台每轮注入：讲资料分几件事时分段、加粗小标题、用列表。", replyRichTextLayoutRule)
+	promptReplyRichTextLayoutSpec = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台每轮注入：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
 	promptReplyCasualTakeSpec     = styleSpec("casual_take", "闲聊表态", "只在群聊每轮注入：闲聊先说自己的反应或态度，不讲群里刚说过的和大家都知道的，别人可能不知道的可以补一句；纯表情包当语气接、不评论画面，有实际内容的图照常聊；查资料、要办法不受限。", replyCasualTakeRule)
 	promptReplyProportionSpec     = styleSpec("proportion", "回答的篇幅", "每轮注入：按这一问给最小但足够的回答，不罗列参考链接。", replyProportionRule)
 )

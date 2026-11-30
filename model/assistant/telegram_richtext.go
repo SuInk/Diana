@@ -105,6 +105,7 @@ func telegramRichText(text string, mentions []dianaMentionSpan) (string, []teleg
 	// 标题额外记下来，稍后整行加粗——这是它在 Telegram 上最接近的表达。
 	var headingBodies []string
 	text = tgRulePattern.ReplaceAllString(text, "")
+	text = spaceTelegramMarkdownBlocks(text)
 	text = tgHeadingPattern.ReplaceAllStringFunc(text, func(match string) string {
 		body := strings.TrimSpace(tgHeadingPattern.FindStringSubmatch(match)[1])
 		headingBodies = append(headingBodies, body)

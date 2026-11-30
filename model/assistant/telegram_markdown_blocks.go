@@ -11,9 +11,133 @@ import (
 var (
 	// tgListItemPattern 拆出列表行的缩进、项目符号，以及可选的待办框。
 	tgListItemPattern = regexp.MustCompile(`^([ \t]*)([-*+])[ \t]+(\[([ xX])\][ \t]+)?`)
+	// tgOrderedListItemPattern 认出有序列表行（1. / 2) 等），与无序列表共用长条目分段规则。
+	tgOrderedListItemPattern = regexp.MustCompile(`^([ \t]*)\d+[.)][ \t]+`)
+	// tgVisibleLinkPattern 用于估算列表项可见字数，扣掉加粗、删除线和链接地址。
+	tgVisibleLinkPattern = regexp.MustCompile(`\[([^\]\n]+)\]\([^)\s]+\)`)
 	// tgTableSeparator 认表格的第二行：|---|:--:|---|，它是「上一行是表头」的唯一凭据。
 	tgTableSeparator = regexp.MustCompile(`^[ \t]*\|?[ \t]*:?-{2,}:?[ \t]*(\|[ \t]*:?-{2,}:?[ \t]*)+\|?[ \t]*$`)
 )
+
+// telegramLongListItemRunes 是普通消息里给列表项之间自动留白的字数阈值。
+// Telegram 普通消息的「• 」没有悬挂缩进，单条超过一行半（约 36 字）又紧挨下一条时，
+// 折行会和下一条圆点贴在同一左边界，读起来像一整堵文字墙。
+const telegramLongListItemRunes = 36
+
+// spaceTelegramMarkdownBlocks 在多句长列表与前后文之间、以及顶层长列表项之间补上空行。
+// 短清单（如三步操作、待办勾选项、多级短目录）保持紧凑，不额外拉开。
+func spaceTelegramMarkdownBlocks(text string) string {
+	if !strings.Contains(text, "\n") {
+		return text
+	}
+	lines := strings.Split(text, "\n")
+	type listSpan struct {
+		start, end int
+		topStarts  []int
+		longItem   bool
+	}
+	classifyListLine := func(line string) (isItem bool, depth int, body string) {
+		if m := tgListItemPattern.FindStringSubmatch(line); m != nil {
+			return true, listIndentDepth(m[1]), line[len(m[0]):]
+		}
+		if m := tgOrderedListItemPattern.FindStringSubmatch(line); m != nil {
+			return true, listIndentDepth(m[1]), line[len(m[0]):]
+		}
+		return false, 0, ""
+	}
+	visibleRunes := func(s string) int {
+		s = tgVisibleLinkPattern.ReplaceAllString(s, "$1")
+		s = strings.NewReplacer("**", "", "__", "", "~~", "", "`", "").Replace(s)
+		return len([]rune(strings.TrimSpace(s)))
+	}
+
+	var spans []listSpan
+	for i := 0; i < len(lines); {
+		isItem, depth, body := classifyListLine(lines[i])
+		if !isItem {
+			i++
+			continue
+		}
+		span := listSpan{start: i, end: i}
+		currentRunes := 0
+		if depth == 0 {
+			span.topStarts = append(span.topStarts, i)
+			currentRunes = visibleRunes(body)
+		}
+		j := i + 1
+		for j < len(lines) {
+			trimmed := strings.TrimSpace(lines[j])
+			if trimmed == "" {
+				if j+1 < len(lines) {
+					if nextItem, _, _ := classifyListLine(lines[j+1]); nextItem {
+						j++
+						continue
+					}
+				}
+				break
+			}
+			nextItem, nextDepth, nextBody := classifyListLine(lines[j])
+			if nextItem {
+				if nextDepth == 0 {
+					if currentRunes >= telegramLongListItemRunes {
+						span.longItem = true
+					}
+					span.topStarts = append(span.topStarts, j)
+					currentRunes = visibleRunes(nextBody)
+				} else {
+					currentRunes += visibleRunes(nextBody)
+				}
+				span.end = j
+				j++
+				continue
+			}
+			if lines[j] != strings.TrimLeft(lines[j], " \t") {
+				currentRunes += visibleRunes(trimmed)
+				span.end = j
+				j++
+				continue
+			}
+			break
+		}
+		if currentRunes >= telegramLongListItemRunes {
+			span.longItem = true
+		}
+		spans = append(spans, span)
+		i = span.end + 1
+	}
+	if len(spans) == 0 {
+		return text
+	}
+
+	insertBefore := make(map[int]bool)
+	for _, span := range spans {
+		if !span.longItem || len(span.topStarts) < 2 {
+			continue
+		}
+		if span.start > 0 && strings.TrimSpace(lines[span.start-1]) != "" {
+			insertBefore[span.start] = true
+		}
+		for _, idx := range span.topStarts[1:] {
+			if idx > 0 && strings.TrimSpace(lines[idx-1]) != "" {
+				insertBefore[idx] = true
+			}
+		}
+		if span.end+1 < len(lines) && strings.TrimSpace(lines[span.end+1]) != "" {
+			insertBefore[span.end+1] = true
+		}
+	}
+	if len(insertBefore) == 0 {
+		return text
+	}
+	out := make([]string, 0, len(lines)+len(insertBefore))
+	for i, line := range lines {
+		if insertBefore[i] {
+			out = append(out, "")
+		}
+		out = append(out, line)
+	}
+	return strings.Join(out, "\n")
+}
 
 // tgListBullets 按嵌套层级换符号。Telegram 不认 Markdown 的缩进列表，光靠前导空格
 // 在手机上几乎看不出层级；换个符号比缩进更能表达「这条挂在上一条底下」。

@@ -241,20 +241,41 @@ func TestTelegramRichMessagesDefaultAndExplicitOptOut(t *testing.T) {
 	}
 }
 
-// CommonMark 的定界符规则在中文标点旁失效（「**注意：**别」），goldmark 会把 **
-// 当正文发出去。这类消息要整条退回 entities 路径，由它按字面配对。
+// CommonMark 的定界符规则在中文标点旁失效（「**注意：**别」）。同一文本节点内的成对标记
+// 应补成原生富文本节点；跨节点的未解析标记仍整条退回 entities 路径，绝不漏出星号。
 func TestTelegramRichBlocksFallBackOnUnparsedDelimiters(t *testing.T) {
+	for _, tc := range []struct {
+		text string
+		kind string
+	}{
+		{"**注意：**别这样", "bold"},
+		{"这是**“重点”**内容", "bold"},
+		{"结论：**能用。**然后", "bold"},
+		{"- **步骤一：**打开设置", "bold"},
+		{"机构**备案**（可在公示平台查）", "bold"},
+		{"| 项 | 值 |\n| - | - |\n| a | **“b”**c |", "bold"},
+		{"用 ~~“旧的”~~新的", "strikethrough"},
+		{"语气*“轻一点”*吧", "italic"},
+	} {
+		blocks, ok := telegramRichBlocks(tc.text)
+		if !ok {
+			t.Fatalf("%q should stay on rich path", tc.text)
+		}
+		encoded, err := json.Marshal(blocks)
+		if err != nil {
+			t.Fatal(err)
+		}
+		raw := string(encoded)
+		if strings.ContainsAny(raw, "*~") || !strings.Contains(raw, `"type":"`+tc.kind+`"`) {
+			t.Fatalf("%q leaked delimiters or missed %s span: %s", tc.text, tc.kind, raw)
+		}
+	}
 	for _, text := range []string{
-		"**注意：**别这样",
-		"这是**“重点”**内容",
-		"结论：**能用。**然后",
-		"- **步骤一：**打开设置",
-		"| 项 | 值 |\n| - | - |\n| a | **“b”**c |",
-		"用 ~~“旧的”~~新的",
-		"语气*“轻一点”*吧",
+		"**[链接](https://example.com)：**说明",
+		"~~[旧版](https://example.com)：~~新版",
 	} {
 		if blocks, ok := telegramRichBlocks(text); ok {
-			t.Fatalf("%q should fall back, got %#v", text, blocks)
+			t.Fatalf("%q should fall back on cross-node delimiters, got %#v", text, blocks)
 		}
 		plain, entities := telegramRichText(text, nil)
 		if strings.ContainsAny(plain, "*~") || len(entities) == 0 {

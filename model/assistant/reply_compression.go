@@ -145,12 +145,14 @@ func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, repl
 		intent.LineBreakMode = event.replyLineBreakMode
 	}
 	event.replyLineBreakMode = intent.LineBreakMode
-	if chatSplitLimitsForEvent(cfg, event).SingleMessage {
+	limits := chatSplitLimitsForEvent(cfg, event)
+	if limits.SingleMessage {
 		intent.DeliveryMode = replyDeliverySingle
 		event.replyDeliveryMode = replyDeliverySingle
 	}
+	preserveBlank := limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
 	body = normalizeReply(body, 0)
-	body = normalizeExplicitReplyLayout(body)
+	body = normalizeExplicitReplyLayoutForLimits(body, preserveBlank)
 	body = formatInlineReplyLists(body)
 	if intent.DeliveryMode == replyDeliverySingle {
 		body = strings.ReplaceAll(body, notificationSplitMarker, notificationLineMarker)
@@ -231,7 +233,7 @@ func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, repl
 			}
 			candidate, _ = consumeReplyControlIntent(candidate)
 			candidate = normalizeReply(candidate, 0)
-			candidate = normalizeExplicitReplyLayout(candidate)
+			candidate = normalizeExplicitReplyLayoutForLimits(candidate, preserveBlank)
 			if intent.DeliveryMode == replyDeliverySingle {
 				candidate = strings.ReplaceAll(candidate, notificationSplitMarker, notificationLineMarker)
 			}
