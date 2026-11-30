@@ -98,11 +98,11 @@ func TestPersonaTemplateGroupOverrideAndLibraryPreserveToken(t *testing.T) {
 
 func TestDefaultPersonaUsesNameThroughout(t *testing.T) {
 	cfg := BotConfig{Name: "星河", SystemPrompt: defaultSystemPrompt}
-	if !strings.HasPrefix(defaultSystemPrompt, "# 内置默认") || !strings.Contains(defaultSystemPrompt, "名字：{{name}}") {
+	if !strings.HasPrefix(defaultSystemPrompt, "# 内置默认") || !strings.Contains(defaultSystemPrompt, "你是 {{name}}") {
 		t.Fatal("default persona should retain name tokens")
 	}
 	prompt := cfg.personaPrompt()
-	if !strings.Contains(prompt, "名字：星河") || strings.Contains(prompt, "Diana") || strings.Contains(prompt, "{{name}}") {
+	if !strings.Contains(prompt, "你是 星河") || strings.Contains(prompt, "Diana") || strings.Contains(prompt, "{{name}}") {
 		t.Fatal("default persona should follow the configured identity")
 	}
 }
@@ -117,11 +117,11 @@ func TestEveryBuiltinPersonaUsesNameVariable(t *testing.T) {
 		if persona.Name != wantNames[i] {
 			t.Fatalf("unexpected label: %q", persona.Name)
 		}
-		if !strings.HasPrefix(persona.SystemPrompt, "# "+wantNames[i]+"\n") || !strings.Contains(persona.SystemPrompt, "名字：{{name}}") {
+		if !strings.HasPrefix(persona.SystemPrompt, "# "+wantNames[i]+"\n") || !strings.Contains(persona.SystemPrompt, "你是 {{name}}") {
 			t.Fatalf("%s missing name token", persona.Name)
 		}
 		cfg := BotConfig{Name: "星河", SystemPrompt: persona.SystemPrompt}
-		if !strings.HasPrefix(cfg.personaPrompt(), "# "+wantNames[i]+"\n") || !strings.Contains(cfg.personaPrompt(), "名字：星河") {
+		if !strings.HasPrefix(cfg.personaPrompt(), "# "+wantNames[i]+"\n") || !strings.Contains(cfg.personaPrompt(), "你是 星河") {
 			t.Fatalf("%s did not resolve configured name", persona.Name)
 		}
 	}
