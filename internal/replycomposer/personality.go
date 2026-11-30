@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from MaiBot at Revision; see NOTICE.md.
-package maibotreply
+package replycomposer
 
 import "strings"
 

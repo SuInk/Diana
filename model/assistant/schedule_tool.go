@@ -390,14 +390,6 @@ func firstScheduleTrigger(firstAt time.Time, interval calendarDuration, rule sch
 	return scheduleIntervalSlotAfter(firstAt, interval, now), nil
 }
 
-func (r *Runtime) addScheduledQuery(event MessageEvent, interval calendarDuration, query string) (Reminder, error) {
-	items, err := r.addScheduledQueries(event, []scheduleCreateRequest{{Interval: interval, Query: query}})
-	if err != nil {
-		return Reminder{}, err
-	}
-	return items[0], nil
-}
-
 func (r *Runtime) addScheduledQueries(event MessageEvent, requests []scheduleCreateRequest) ([]Reminder, error) {
 	if r.reminders == nil {
 		return nil, fmt.Errorf("当前未启用定时任务存储")

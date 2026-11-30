@@ -24,7 +24,7 @@ import (
 
 	"github.com/SuInk/diana/model/runtimeconfig"
 
-	"github.com/SuInk/diana/internal/maibotreply"
+	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 	"github.com/SuInk/diana/internal/secretmask"
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/applog"
@@ -759,6 +759,11 @@ type Runtime struct {
 	errorNoticeMaxWait     time.Duration
 	errorNoticeFreshWindow time.Duration
 	replyBatchMu           sync.Mutex
+	sessionControlMu       sync.Mutex
+	sessionRunSeq          uint64
+	sessionRuns            map[string]map[uint64]context.CancelCauseFunc
+	sessionResetting       map[string]bool
+	controlMessageSeen     map[string]time.Time
 	// replyTurns 记「同一个人刚问过」，让紧接着的第二条被当成追问接住而不是重答一遍。
 	replyTurnMu sync.Mutex
 	replyTurns  map[string]replyTurnRecord
@@ -2156,6 +2161,16 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	if text == "" {
 		text = event.RawMessage
 	}
+	if r.isIgnoredSlashCommand(event, text) {
+		return ctx, event, text, false, "ignored"
+	}
+	if r.isSlashControlCommand(event, text) {
+		cfg := r.effectiveConfigForEvent(event)
+		if event.Kind == EventKindGroup && !r.admitsGroupScope(cfg, event) {
+			return ctx, event, text, false, "ignored_policy"
+		}
+		return ctx, event, text, true, "replied"
+	}
 	now := time.Now()
 	// 这里只做本地状态检查：暂停期是否还在。判断「要不要进入暂停」的那次模型调用
 	// 已经挪到回复之后（见 enqueueBotReplyLoopCheck），不再占用户感知的延迟。
@@ -2182,8 +2197,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	// 两档都跳过所有为回复花模型 token 的环节：contextHistory 里那次
 	// 跨群语义检索、Telegram 接话判定、主动回复路由、历史识图，以及回复生成本身。主人的
 	// 响应限制命令是本地控制指令、不花 token，放它照旧落到 shouldHandle 那条老路，不拦。
-	if cfg := r.effectiveConfigForEvent(event); event.Kind == EventKindGroup &&
-		!r.isOwnerReplySuppressionCommand(event, text) && !r.admitsGroupScope(cfg, event) {
+	if cfg := r.effectiveConfigForEvent(event); event.Kind == EventKindGroup && !r.admitsGroupScope(cfg, event) {
 		r.enqueueEventMemory(event, memoryEventText(event))
 		if profile, stored := r.updateUserMemory(event, 0); stored {
 			event.userProfile = profile
@@ -2225,7 +2239,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	// 群额度用完：和「这个群没开放」走同一条路——消息照样进历史、进长期记忆和用户
 	// 画像，但所有要花 token 的环节全部跳过。额度是按窗口滚动的，到点自己恢复，
 	// 不需要任何人来解除。
-	if event.Kind == EventKindGroup && !r.isOwnerReplySuppressionCommand(event, text) {
+	if event.Kind == EventKindGroup {
 		if verdict := r.groupModelQuotaExceeded(ctx, event); verdict.Exceeded {
 			r.enqueueEventMemory(event, memoryEventText(event))
 			if profile, stored := r.updateUserMemory(event, 0); stored {
@@ -2242,10 +2256,6 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	// 触发看的是「发生了什么」，不管机器人这一轮自己回不回。被禁言时只跳过要发回
 	// 本群的任务，发回设置处的照常执行。
 	r.dispatchEventTriggers(ctx, event, text, event.mutedJudgeOnly == "")
-	// 已授权的本地重置无需走语义路由，也不能被积压消息合并吞掉。
-	if (r.isOwnerContextResetCommand(event, text) || r.isRecallCommand(event, text)) && r.admits(r.effectiveConfigForEvent(event), event) {
-		return ctx, event, text, true, "replied"
-	}
 	// 队列积压：消息已经 remember 进历史、做过表达学习，这里补上长期记忆和用户画像，登记进
 	// 积压包后就收住，跳过后面所有花模型 token 的环节，由同会话后面那条一起接话。
 	// 判断和登记挨在一起：判断时后面那条还在排队，登记完它才可能来取，积压包不会落空。
@@ -2656,6 +2666,13 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 			r.record(record)
 			return "ignored_ai_reply_loop", nil
 		}
+		if errors.Is(err, errSessionResetAborted) {
+			setEventRecordOutcome(&record, "superseded_session_reset")
+			record.Reason = "会话已被 /new 重置，放弃旧轮回复"
+			record.Error = ""
+			r.record(record)
+			return "superseded_session_reset", nil
+		}
 		if errors.Is(err, errReplyTriggerSuperseded) {
 			setEventRecordOutcome(&record, "superseded_follow_up")
 			record.Reason = "同一用户随后又发来消息，由新消息一并回答"
@@ -2926,9 +2943,6 @@ func (r *Runtime) replyDecisionReason(event MessageEvent, text string, outcome s
 	if outcome != "replied" {
 		return fallback
 	}
-	if r.isOwnerReplySuppressionCommand(event, text) {
-		return "机器人主人发送了响应限制管理命令"
-	}
 	if event.Kind == EventKindPrivate {
 		return "私聊消息通过当前回复权限规则，默认进入回复流程"
 	}
@@ -2955,6 +2969,10 @@ func (r *Runtime) observeSelfMessage(ctx context.Context, event MessageEvent) {
 	if event.Kind != EventKindGroup && event.Kind != EventKindPrivate {
 		return
 	}
+	if r.isConsumedControlMessage(event) {
+		r.recordInboundSelfEcho(event)
+		return
+	}
 	ctx = r.withAutomaticMediaPolicy(r.withFileParserVideoLimit(ctx, event), event)
 	r.mu.RLock()
 	resolver, _ := r.localMedia.(LocalMediaPathResolver)
@@ -2975,9 +2993,6 @@ func (r *Runtime) observeSelfMessage(ctx context.Context, event MessageEvent) {
 
 // shouldHandle 判断消息是否需要机器人回复。
 func (r *Runtime) shouldHandle(event MessageEvent, text string) bool {
-	if r.isOwnerReplySuppressionCommand(event, text) {
-		return true
-	}
 	cfg := r.effectiveConfigForEvent(event)
 	if !r.admits(cfg, event) {
 		return false
@@ -3027,9 +3042,6 @@ func (r *Runtime) admitsNotice(cfg BotConfig, event MessageEvent) bool {
 }
 
 func (r *Runtime) shouldHandleChat(event MessageEvent, text string) bool {
-	if r.isOwnerReplySuppressionCommand(event, text) {
-		return true
-	}
 	cfg := r.effectiveConfigForEvent(event)
 	return r.admits(cfg, event) && r.shouldHandleChatTrigger(event, text)
 }
@@ -3042,7 +3054,7 @@ func (r *Runtime) shouldHandleChatTrigger(event MessageEvent, text string) bool 
 	if event.Kind != EventKindGroup {
 		return false
 	}
-	if r.isOwnerReplySuppressionCommand(event, text) || r.isOwnerContextResetCommand(event, text) {
+	if r.isSlashControlCommand(event, text) {
 		return true
 	}
 	// @ 它、引用它、回复它的消息，都算直接在叫它，一律进回复流程。
@@ -4122,24 +4134,23 @@ var promptImageGroundingSpec = registerPrompt(PromptSpec{
 // 具名返回值只为了让 defer 拿到这一轮最终说了什么（见 finishReplyTurn），
 // 各处 return 的写法不变。
 func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) (reply string, err error) {
-	// 本地重置命令不需要加载旧上下文、调用模型或登记续聊状态。
-	if r.isOwnerContextResetCommand(event, text) {
-		reply, _ := r.handleOwnerCommand(event, r.cleanInput(event, text))
-		if err := r.send(withoutReplyTriggerGate(ctx), event, reply); err != nil {
-			return "", err
-		}
-		return reply, nil
-	}
-	// /recall 同理：固定动作，不加载上下文也不调模型；成功时不回话。
-	if reply, handled := r.handleRecallCommand(ctx, event, text); handled {
+	if reply, handled := r.handleSlashControlCommand(ctx, event, text); handled {
 		if reply == "" {
 			return "", nil
 		}
-		if err := r.send(withoutReplyTriggerGate(ctx), event, reply); err != nil {
+		if err := r.ReplyPlainText(withoutOutboundContextRemember(withoutReplyTriggerGate(ctx)), event, reply); err != nil {
 			return "", err
 		}
 		return reply, nil
 	}
+	parentCtx := ctx
+	ctx, releaseSessionRun := r.trackSessionReplyRun(ctx, sessionKey(event))
+	defer func() {
+		if err != nil && parentCtx.Err() == nil && errors.Is(context.Cause(ctx), errSessionResetAborted) {
+			err = errSessionResetAborted
+		}
+		releaseSessionRun()
+	}()
 	markReplyStage(ctx, replyStageTurnStarted, time.Now())
 	ctx = withLLMUsageContext(ctx, event)
 	ctx = r.withFileParserVideoLimit(ctx, event)
@@ -4662,6 +4673,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	if annotation := r.avatarMatchAnnotation(ctx, event); annotation != "" {
 		currentText += "\n\n" + annotation
+	}
+	if status := r.turnStatusBlock(event, cfg, replyHistory, proactiveTriggered); status != "" {
+		currentText += "\n\n" + status
 	}
 	currentMessage, currentImageFailures := llmMessageFromEventWithVideoFramesDiagnostics(withPromptOverrides(ctx, cfg.PromptOverrides), messageEvent, currentText, contextImageURLs)
 	if len(currentImageFailures) > 0 {
@@ -6937,7 +6951,43 @@ func bareWakeMention(event MessageEvent, text string, botID string, triggers []s
 	if currentMessageOnlyMentionsOrReplies(event, text) {
 		return eventHasSegmentType(event, "at")
 	}
+	if mentionsBotSelfFor(event, botID) && stripSelfMentionText(event, text, botID) == "" {
+		return true
+	}
 	return bareTriggerWord(text, triggers)
+}
+
+func stripSelfMentionText(event MessageEvent, text, botID string) string {
+	stripped := botMentionStrippedText(event, text, botID)
+	for _, mention := range event.MentionTargets {
+		if mention.Target != "self" {
+			continue
+		}
+		if username := strings.TrimPrefix(strings.TrimSpace(mention.Username), "@"); username != "" {
+			stripped = replaceCaseInsensitive(stripped, "@"+username, "")
+		}
+	}
+	return strings.TrimSpace(stripped)
+}
+
+func replaceCaseInsensitive(s, target, repl string) string {
+	if target == "" {
+		return s
+	}
+	lowerS := strings.ToLower(s)
+	lowerT := strings.ToLower(target)
+	var out strings.Builder
+	for i := 0; i < len(s); {
+		if idx := strings.Index(lowerS[i:], lowerT); idx >= 0 {
+			out.WriteString(s[i : i+idx])
+			out.WriteString(repl)
+			i += idx + len(lowerT)
+			continue
+		}
+		out.WriteString(s[i:])
+		break
+	}
+	return out.String()
 }
 
 // bareTriggerWord 报告整条正文就是一个唤醒词，别的什么都没说。
@@ -6946,12 +6996,13 @@ func bareTriggerWord(text string, triggers []string) bool {
 	if text == "" {
 		return false
 	}
+	plain := strings.TrimPrefix(text, "@")
 	for _, trigger := range triggers {
 		trigger = strings.TrimSpace(trigger)
 		if trigger == "" {
 			continue
 		}
-		if strings.EqualFold(text, trigger) {
+		if strings.EqualFold(text, trigger) || strings.EqualFold(plain, trigger) {
 			return true
 		}
 	}
@@ -8534,36 +8585,12 @@ func sessionKey(event MessageEvent) string {
 	return prefix + "private:" + event.UserID
 }
 
-// handleOwnerCommand 处理 owner 的强格式管理命令。
-
-// renderDisabledGroups 渲染这台机器人的禁用群列表。
-func (r *Runtime) renderDisabledGroups(event MessageEvent) string {
-	profileID := r.eventProfileID(event)
-	groupIDs := r.disabledGroupIDs(profileID)
-	var lines []string
-	if len(groupIDs) == 0 {
-		lines = append(lines, "当前没有被禁用的群。")
-	} else {
-		lines = append(lines, "已禁用群列表：")
-		for _, groupID := range groupIDs {
-			lines = append(lines, "- "+groupID)
-		}
-	}
-	if !r.profileConfig(profileID).GroupAdmission.NewGroupEnabled() {
-		lines = append(lines, "没单独开过的新群默认也不工作。")
-	}
-	return strings.Join(lines, "\n")
-}
-
 // groupConfigLister 是能列出全部群配置的存储，控制台注入的那两种都满足。
 type groupConfigLister interface {
 	Groups() GroupConfigSet
 }
 
 // disabledGroupIDs 列出这台机器人明确停用的群，判据和 isGroupDisabled 同一处。
-//
-// 开关早就挪进群配置了，机器人配置里的 DisabledGroups 迁移后一直是空的；只读它
-// 会让「群 列表」和配置快照在控制台关了群之后仍报「没有被禁用的群」。
 func (r *Runtime) disabledGroupIDs(profileID string) []string {
 	profileID = strings.TrimSpace(profileID)
 	candidates := append([]string(nil), r.profileConfig(profileID).DisabledGroups...)
@@ -8585,84 +8612,6 @@ func (r *Runtime) disabledGroupIDs(profileID string) []string {
 	}
 	slices.Sort(out)
 	return out
-}
-
-// disabledGroupsSaver 只改一台机器人的禁用群列表，和屏蔽名单、机器人标记一样窄。
-type disabledGroupsSaver interface {
-	SaveDisabledGroups(profileID string, groupIDs []string) error
-}
-
-// setGroupDisabled 禁用或恢复这台机器人在指定群的响应。
-//
-// 开关只有群配置里那一份：聊天指令和控制台的群管理改的是同一个 Enabled，
-// 两边看到的状态因此总是一致的。老的 DisabledGroups 只在这里顺手清掉，
-// 它已经不是判据的一部分，留着只会挡住重新启用。
-func (r *Runtime) setGroupDisabled(event MessageEvent, groupID string, disabled bool) string {
-	groupID = strings.TrimSpace(groupID)
-	if groupID == "" {
-		if disabled {
-			return "用法：群 禁用 <群号>"
-		}
-		return "用法：群 启用 <群号>"
-	}
-	profileID := r.eventProfileID(event)
-	r.mu.RLock()
-	store := r.groupConfigs
-	r.mu.RUnlock()
-	writer, ok := store.(GroupConfigWriter)
-	if !ok {
-		return "当前部署不支持在聊天里改群开关，请在控制台的群管理里操作。"
-	}
-	cfg := r.profileConfig(profileID)
-	groupCfg, exists := writer.ConfigForGroup(profileID, groupID)
-	if !exists {
-		groupCfg = DefaultGroupConfig(groupID, cfg)
-		groupCfg.BotProfileID = profileID
-	}
-	groupCfg = groupCfg.WithDefaults(groupID, cfg)
-	stale := slices.Contains(cfg.DisabledGroups, groupID)
-	if exists && groupCfg.Enabled == !disabled && !stale {
-		if disabled {
-			return "这个群已经处于禁用状态。"
-		}
-		return "这个群当前没有被禁用。"
-	}
-	groupCfg.Enabled = !disabled
-	groupCfg.EnabledSet = true
-	if _, err := writer.SaveGroupConfig(groupCfg, cfg); err != nil {
-		return "修改群开关失败：" + err.Error()
-	}
-	if stale {
-		r.forgetDisabledGroup(profileID, groupID)
-	}
-	if disabled {
-		return "已禁用该群的机器人响应。"
-	}
-	return "已恢复该群的机器人响应。"
-}
-
-// forgetDisabledGroup 把一个群从老的 DisabledGroups 里摘掉。迁移会清空整份名单，
-// 这里只管聊天指令当场碰到的那一个，失败了也不影响群配置里已经写好的开关。
-func (r *Runtime) forgetDisabledGroup(profileID, groupID string) {
-	var next []string
-	_, err := r.commitProfileChange(profileID, func(profile *BotConfig) error {
-		if next == nil {
-			next = slices.DeleteFunc(append([]string(nil), profile.DisabledGroups...), func(id string) bool { return id == groupID })
-		}
-		profile.DisabledGroups = append([]string{}, next...)
-		return nil
-	}, func(profile BotConfig) error {
-		if saver, ok := r.configSaver.(disabledGroupsSaver); ok {
-			return saver.SaveDisabledGroups(profileID, next)
-		}
-		if r.configSaver != nil {
-			r.configSaver.SaveBotConfig(profile.WithDefaults())
-		}
-		return nil
-	})
-	if err != nil {
-		log.Printf("diana 清理机器人 %s 的旧禁用群 %s 失败：%v", profileID, groupID, err)
-	}
 }
 
 type rssJudgeDecision struct {

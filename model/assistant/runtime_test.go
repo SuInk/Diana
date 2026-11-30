@@ -1859,7 +1859,7 @@ func TestRuntimeLongPrivateReplyUsesForwardMessage(t *testing.T) {
 // 激活项之后，「当前用哪个」由本次调用的用途和分组顺序决定，不是一个能被切换的
 // 全局状态。
 func TestRuntimeOwnerCommandsListProfilesAndClearHistory(t *testing.T) {
-	reminders := &stubReminderStore{}
+	ctx := context.Background()
 	store := &stubLLMProfileStore{
 		set: llm.ProfileSet{
 			Profiles: []llm.Profile{
@@ -1868,12 +1868,10 @@ func TestRuntimeOwnerCommandsListProfilesAndClearHistory(t *testing.T) {
 			},
 		},
 	}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), store, reminders, nil, nil)
-	// 「群 禁用」写的是群配置，没有存储就没地方落。
-	runtime.SetGroupConfigStore(&testWritableGroupConfigStore{})
-	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001"}
+	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), store, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "cmd-model"}
 
-	reply, handled := runtime.handleOwnerCommand(event, "lllm 列表")
+	reply, handled := runtime.handleSlashControlCommand(ctx, event, "/model")
 	if !handled || !strings.Contains(reply, "主配置") || !strings.Contains(reply, "备用配置") {
 		t.Fatalf("reply=%q handled=%v", reply, handled)
 	}
@@ -1883,32 +1881,13 @@ func TestRuntimeOwnerCommandsListProfilesAndClearHistory(t *testing.T) {
 	}
 
 	runtime.history[sessionKey(event)] = []MessageEvent{{MessageID: "1"}}
-	reply, handled = runtime.handleOwnerCommand(event, "清空上下文")
-	if !handled || !strings.Contains(reply, "已清空") {
+	event.MessageID = "cmd-new"
+	reply, handled = runtime.handleSlashControlCommand(ctx, event, "/new")
+	if !handled || !strings.Contains(reply, "已开启新会话") {
 		t.Fatalf("reply=%q handled=%v", reply, handled)
 	}
 	if history := runtime.contextHistory(event); len(history) != 0 {
 		t.Fatalf("history = %#v", history)
-	}
-
-	reply, handled = runtime.handleOwnerCommand(event, "提醒 添加 1m 记得喝水")
-	if !handled || !strings.Contains(reply, "提醒已创建") || len(reminders.items) != 1 {
-		t.Fatalf("reply=%q handled=%v reminders=%#v", reply, handled, reminders.items)
-	}
-
-	reply, handled = runtime.handleOwnerCommand(event, "提醒 删除 "+reminders.items[0].ID)
-	if !handled || !strings.Contains(reply, "提醒已删除") || len(reminders.items) != 0 {
-		t.Fatalf("reply=%q handled=%v reminders=%#v", reply, handled, reminders.items)
-	}
-
-	reply, handled = runtime.handleOwnerCommand(event, "群 禁用 123456")
-	if !handled || !strings.Contains(reply, "已禁用") || !runtime.isGroupDisabled("", "123456") {
-		t.Fatalf("reply=%q handled=%v disabled=%v", reply, handled, runtime.isGroupDisabled("", "123456"))
-	}
-
-	reply, handled = runtime.handleOwnerCommand(event, "群 启用 123456")
-	if !handled || !strings.Contains(reply, "已恢复") || runtime.isGroupDisabled("", "123456") {
-		t.Fatalf("reply=%q handled=%v disabled=%v", reply, handled, runtime.isGroupDisabled("", "123456"))
 	}
 }
 

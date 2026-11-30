@@ -34,19 +34,20 @@ func newStickerRemoveRuntime(t *testing.T, library ...string) (*Runtime, *sticke
 }
 
 func TestOwnerStickerRemoveDeletesQuotedSticker(t *testing.T) {
+	ctx := context.Background()
 	body := []byte("sticker-bytes")
 	hash := imageBytesSHA256(body)
 	runtime, store := newStickerRemoveRuntime(t, hash)
-	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "10001", Quoted: &QuotedMessage{
+	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "10001", SelfUsername: "diana_bot", Quoted: &QuotedMessage{
 		MessageID: "m1",
 		UserID:    "30001",
 		// 没有 content_sha256，也没有本地缓存：得现读图算哈希，结果要和入库时一致。
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"sub_type": "1", "url": "base64://" + base64.StdEncoding.EncodeToString(body)}}},
 	}}
-	if !runtime.wouldHandleOwnerCommand(event, "/remove") {
+	if !runtime.wouldHandleOwnerCommand(event, "/remove@diana_bot") {
 		t.Fatal("command not recognized")
 	}
-	reply, handled := runtime.handleOwnerCommand(event, "/remove")
+	reply, handled := runtime.handleSlashControlCommand(ctx, event, "/remove@diana_bot")
 	if !handled || !strings.Contains(reply, "移除 1 张") {
 		t.Fatalf("reply=%q handled=%v", reply, handled)
 	}
@@ -56,12 +57,13 @@ func TestOwnerStickerRemoveDeletesQuotedSticker(t *testing.T) {
 }
 
 func TestOwnerStickerRemoveReportsImageOutsideLibrary(t *testing.T) {
+	ctx := context.Background()
 	hash := imageBytesSHA256([]byte("other"))
 	runtime, store := newStickerRemoveRuntime(t)
-	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "10001", Quoted: &QuotedMessage{
+	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "10001", SelfUsername: "diana_bot", Quoted: &QuotedMessage{
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{imageContentSHA256Key: hash}}},
 	}}
-	reply, handled := runtime.handleOwnerCommand(event, "/remove")
+	reply, handled := runtime.handleSlashControlCommand(ctx, event, "/remove@diana_bot")
 	if !handled || !strings.Contains(reply, "不在表情包库") {
 		t.Fatalf("reply=%q handled=%v", reply, handled)
 	}
@@ -71,9 +73,10 @@ func TestOwnerStickerRemoveReportsImageOutsideLibrary(t *testing.T) {
 }
 
 func TestOwnerStickerRemoveNeedsQuotedImage(t *testing.T) {
+	ctx := context.Background()
 	runtime, store := newStickerRemoveRuntime(t)
-	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "10001"}
-	reply, handled := runtime.handleOwnerCommand(event, "/remove")
+	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "10001", SelfUsername: "diana_bot"}
+	reply, handled := runtime.handleSlashControlCommand(ctx, event, "/remove@diana_bot")
 	if !handled || !strings.Contains(reply, "请回复") {
 		t.Fatalf("reply=%q handled=%v", reply, handled)
 	}
@@ -82,14 +85,18 @@ func TestOwnerStickerRemoveNeedsQuotedImage(t *testing.T) {
 	}
 }
 
-func TestStickerRemoveIgnoredForNonOwner(t *testing.T) {
-	runtime, _ := newStickerRemoveRuntime(t)
-	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "30001"}
-	if _, handled := runtime.handleOwnerCommand(event, "/remove"); handled {
-		t.Fatal("non-owner handled")
+func TestStickerRemoveDeniedForNonOwner(t *testing.T) {
+	ctx := context.Background()
+	runtime, store := newStickerRemoveRuntime(t)
+	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "20001", UserID: "30001", SelfUsername: "diana_bot"}
+	if reply, handled := runtime.handleSlashControlCommand(ctx, event, "/remove@diana_bot"); !handled || !strings.Contains(reply, "权限不足") {
+		t.Fatalf("non-owner /remove: reply=%q handled=%v", reply, handled)
+	}
+	if len(store.calls) != 0 {
+		t.Fatalf("calls=%v", store.calls)
 	}
 	event.UserID = "10001"
-	if _, handled := runtime.handleOwnerCommand(event, "删除表情包"); handled {
+	if _, handled := runtime.handleSlashControlCommand(ctx, event, "删除表情包"); handled {
 		t.Fatal("中文说法应交给模型，不是内置指令")
 	}
 }

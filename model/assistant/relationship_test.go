@@ -28,7 +28,7 @@ func TestFavorabilityStanceReplacesTiers(t *testing.T) {
 	}{
 		{"极低分只答必要内容", -60, "只回答被直接问到的必要内容"},
 		{"负分不主动接话", -1, "不主动接话题"},
-		{"新人默认分随和", 10, "刚认识"},
+		{"新人默认分随和", 10, "自然松弛"},
 		{"分高更放松", 60, "朋友"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

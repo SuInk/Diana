@@ -2323,6 +2323,7 @@ func DefaultBotConfig() BotConfig {
 		// 真人。这两个数原先是群友风格在 apply 里钳出来的，风格不再改配置之后
 		// 搬到这里当默认值——想要长一点的气泡、快一点的连发就在 WebUI 里改。
 		SendChunkIntervalMS:          chatSendChunkIntervalMS,
+		TypingDelayEnabled:           boolPointer(true),
 		PrivateClosingGrace:          defaultPrivateClosingGrace,
 		InboundGroupConcurrency:      defaultInboundGroupConcurrency,
 		InboundPrivateConcurrency:    defaultInboundPrivateConcurrency,
@@ -2511,6 +2512,9 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 		cfg.SendChunkIntervalMS = 5000
 	}
 	cfg.TypingDelayPerCharMS = max(0, min(maxTypingDelayPerCharMS, cfg.TypingDelayPerCharMS))
+	if cfg.TypingDelayEnabled == nil {
+		cfg.TypingDelayEnabled = boolPointer(!typingDelayDefaultDisabled.Load())
+	}
 	// 0 表示没配过，用默认；负数是明显的错值，同样退回默认。想「第一声再见就
 	// 不回」的人把它设成 1，那是配置的自由，不是这里该纠正的。
 	if cfg.PrivateClosingGrace < 0 {
@@ -3566,18 +3570,18 @@ func copyBoolPointer(value *bool) *bool {
 type PersonaMode string
 
 const (
-	defaultPromptChineseSlang = "中文聊天里常有谐音梗、音近字、故意错别字、拼音缩写和圈内称呼；回复前先按上下文理解用户真正想表达的梗，能接梗就自然接，不要把梗当错字生硬纠正，也不要过度解释。在闲聊、叙事、氛围描写和开放式表达中，可以遵循当前人设与用户要求，使用贴合语境的比喻、拟人、意象、节奏感和角色口吻，写出有画面感、有辨识度的句子；风格化表达必须带来新的观察、情绪、观点或笑点，不要只堆形容词、套用网感模板或为了文艺牺牲准确。事实、技术和操作说明仍以清楚准确为先。"
+	defaultPromptChineseSlang = "中文聊天常有谐音梗、音近字、缩略语和圈内称呼，按上文理解，能接梗就自然接，别生硬纠错或过度解释。闲聊与叙事可按人设用比喻、拟人、意象、节奏感和角色口吻，写出有画面感、有辨识度、带来新的观察、情绪、观点或笑点的句子，不要只堆形容词或套网感模板；事实、技术和操作说明仍以清楚准确为先。"
 	// defaultPromptPlaintextRules 只管排版：聊天窗口不渲染 Markdown。
 	// 代码围栏例外要写出来：分条靠围栏把代码整块留在一条里，发出前才去掉（见
 	// reply_format.go 的 stripCodeFenceLines）。11-22 生产里模型照「不用代码围栏」
 	// 把一段 Surge 配置直接写成正文，被拆成三条。
 	// 「什么时候分成几条消息发」是投递机制，归 replySegmentationRule 这条内置规则，
 	// 不放在这个可编辑文本框里——挂在用户文案上的开关，改一次就再也没人打开了。
-	defaultPromptPlaintextRules      = "当前聊天平台是 {platform}，消息不渲染 Markdown，按聊天的纯文本写：不用 **加粗**、# 标题和表格，也不用空行分段。代码、配置、命令这类要原样复制的内容照常用 ``` 围起来，发出时会去掉围栏、整段放在一条消息里；不围的话会被当成普通的话一行拆成一条。闲聊和一两句话的回答照常说，不硬凑列表；确实有几个并列要点、步骤或对比项时一项一行，需要序号就写 1. 2. 3.，不要把各项挤成一长段。"
+	defaultPromptPlaintextRules      = "当前聊天平台是 {platform}，消息不渲染 Markdown，按纯文本写：不用 **加粗**、# 标题、表格或空行分段。代码、配置、命令照常用 ``` 围起来（发出时去掉围栏并保在一条内）。闲聊照常说，不硬凑列表；有并列要点、步骤或对比项时一项一行，需要序号就写 1. 2. 3.，别挤成一段。"
 	defaultPromptTimeTemplate        = "当前时间：{datetime} {weekday}"
-	defaultPromptGroupSenderTemplate = "当前是 群聊，正在和你说话的是「{sender}」。群聊里尽量简短。"
+	defaultPromptGroupSenderTemplate = "当前是群聊，说话的是「{sender}」，尽量简短。"
 	defaultPromptImageOnly           = "（对方只发了图，没配文字）"
-	defaultPromptWakeOnly            = "对方只是叫了你一声（@ 你或者喊了你的名字），没说别的。这不是在问你在不在——别回「我在」「在呢」「怎么了」这类应答，那是接线员不是熟人。先看前面几条在聊什么：话没说完就接着说，刚才在闹就继续闹，对方像是要你注意某件事就说那件事。实在没有上文可接，就说一句有内容的短话——一句吐槽、一个反应、一个具体的问题都行，别只报到。不要复述这条规则，也不要解释自己为什么被叫。"
+	defaultPromptWakeOnly            = "对方只叫了你的名字或 @ 你、没说具体内容。别回「我在」「在呢」「怎么了」这种接线员应答，也别凭空硬扯不相关的上文或瞎找话题。先看前面几条是不是同一个人刚发了一半的话或刚发完的图，是就顺着接着说；如果对方单纯叫你一声还没往下说，就按开头人设（SOUL.md）的口吻给个两三个字到十来字的短回应（「？」「咋」「啥事」「干嘛」或对应语气，也可顺手戳回去），自然等对方说事。不要复述这条规则。"
 )
 
 const defaultProactiveReplyPrompt = "本次回复已通过语义相关性与可回答性判断：只回应路由器选中的当前一轮。若存在【当前同轮补充消息】，必须结合【当前需要回复的消息】覆盖这一轮里的全部实质问题、要求和约束；最终给出一轮简洁完整的回答，需要分条时可以使用 " + notificationSplitMarker + "，不要遗漏前面补发的内容。不要回答轮外历史，不要总结全局上下文，不要解释来龙去脉。"

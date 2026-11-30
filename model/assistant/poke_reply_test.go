@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 )
@@ -168,5 +169,45 @@ func TestHandlePokeNoticeCanChooseToPokeBackOnlyOrIgnore(t *testing.T) {
 		if len(channel.sent) != tc.wantSent {
 			t.Fatalf("%s sent = %#v", tc.reply, channel.sent)
 		}
+	}
+}
+
+func TestPokeReactionIncludesAgeTagsStatusAndPersonaDigest(t *testing.T) {
+	channel := &recordingChannel{}
+	provider := &capturingLLMProvider{reply: `{"action":"poke","text":""}`}
+	runtime := NewRuntime(BotConfig{
+		BotAccount:       "10000",
+		Name:             "Diana",
+		PokeReplyEnabled: boolPointer(true),
+		SystemPrompt:     "# Diana\n\n## 怎么说话\n不带呀啦尾词，十来二十字短句。",
+	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	now := int64(1700000200)
+	runtime.remember(MessageEvent{
+		Kind: EventKindGroup, GroupID: "20002", UserID: "10005", SenderName: "群友", SelfID: "10000", MessageID: "m1", Time: now - 125,
+		RawMessage: "羡慕情头", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "羡慕情头"}}},
+	})
+	poke := pokeTestEvent()
+	poke.Time = now
+	if err := runtime.handleNotice(context.Background(), poke); err != nil {
+		t.Fatal(err)
+	}
+	req := provider.requestSnapshot()
+	if len(req.Messages) != 2 {
+		t.Fatalf("messages = %#v", req.Messages)
+	}
+	sys := req.Messages[0].Content
+	usr := req.Messages[1].Content
+	if !strings.Contains(sys, "<instructions>") || !strings.Contains(sys, "Diana") {
+		t.Fatalf("withUserFacingPersona missing XML instructions or name: %s", sys)
+	}
+	for _, want := range []string{"[2分钟前] 群友：羡慕情头", "<system-reminder>", "人设口吻（Diana）：", "动作：被人戳了一下", "SOUL.md"} {
+		if !strings.Contains(usr, want) {
+			t.Fatalf("poke instruction missing %q:\n%s", want, usr)
+		}
+	}
+	if strings.Contains(usr, "结合最近聊天说点具体的") {
+		t.Fatalf("poke instruction still coerces forced topic narration: %s", usr)
 	}
 }

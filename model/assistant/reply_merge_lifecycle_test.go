@@ -17,7 +17,7 @@ import (
 // 对话、解析与指令共用同一套准入规则，根消息和后来消息都检查。
 func TestReplyMergeAdmissionByCapability(t *testing.T) {
 	for _, kind := range []EventKind{EventKindGroup, EventKindPrivate} {
-		for _, text := range []string{"解释 stdout", "#cmd", "Diana #cmd", "#diana", "清空上下文", "https://x.com/example/status/123456789"} {
+		for _, text := range []string{"解释 stdout", "#cmd", "Diana #cmd", "#diana", "[CQ:at,qq=42] /new", "https://x.com/example/status/123456789"} {
 			t.Run(string(kind)+"/"+text, func(t *testing.T) {
 				p := &topicTestProvider{result: `{"relation":"repeat","confidence":0.99}`}
 				plugins := NewPluginManager(prefixCommandPlugin{}, duplicateResolverPlugin{}, NewStatusCommandPlugin())

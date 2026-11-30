@@ -1,5 +1,5 @@
 // Copyright (c) 2025-now SuInk.
-// Diana integration for the separately licensed internal/maibotreply port.
+// Diana integration for the separately licensed internal/replycomposer port.
 package assistant
 
 import (
@@ -9,7 +9,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/SuInk/diana/internal/maibotreply"
+	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 	"github.com/SuInk/diana/model/llm"
 )
 

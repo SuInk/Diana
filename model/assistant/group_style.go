@@ -38,7 +38,8 @@ const (
 	// groupStyleLineMaxRunes 是单条消息进学习材料时的长度上限：长消息是内容不是腔调。
 	groupStyleLineMaxRunes = 120
 	// GroupStyleMaxRunes 是风格笔记的长度上限，学到的和手动写的都按它截。
-	GroupStyleMaxRunes = 400
+	// 留出容纳几条脱敏短句范例的空间，避免只剩抽象总结。
+	GroupStyleMaxRunes = 560
 	// groupStyleCacheFor 是回复时读风格笔记的缓存时间：每轮都查库不值得。
 	groupStyleCacheFor = 10 * time.Minute
 )
@@ -421,31 +422,32 @@ func (r *Runtime) RelearnGroupStyle(ctx context.Context, profileID, groupID stri
 	return r.learnGroupStyle(ctx, MessageEvent{Kind: EventKindGroup, ProfileID: strings.TrimSpace(profileID), GroupID: strings.TrimSpace(groupID)})
 }
 
-const promptGroupStyleLearn = `你在帮一个群聊机器人融入一个群：读下面这个群最近的聊天，写一段不超过 300 字的笔记，说清这个群的人平时怎么说话，让它说话能像这个群的人。
+const promptGroupStyleLearn = `你在帮一个群聊机器人融入一个群：读下面这个群最近的聊天，写一段不超过 480 字的笔记，说清这个群的人平时怎么说话，让它说话能像这个群里的真实群友。
 
 写这些：
-- 常用的口头禅、梗和黑话，各自是什么意思、什么时候用；
-- 一条消息一般多长，爱不爱连着分几条发；
-- 标点和表情的习惯：打不打句号，爱用哪些语气词、颜文字或表情；
-- 大家怎么互相调侃、开玩笑的尺度；
-- 说正事的时候是什么样。
+- 常用的口头禅、梗和黑话，各自是什么意思、什么时候用（只写大家反复用的持久习惯，一次性的话题外号或单次比喻别写）；
+- 一条消息一般多长（十几字还是一大段），一次连发几条、怎么断句；
+- 标点和表情的习惯：打不打句号，爱用哪些语气词、半括号「（」、颜文字或表情；
+- 熟人怎么互相调侃、自嘲或反怼，尺度在哪里；
+- 说正事/回答问题时是什么样（直接大白话一两句点破，还是列点展开）；
+- 最后附「短句范例：」列出 3～5 句脱敏后的群友典型短句（去掉人名、账号和私事，覆盖：随口吐槽/接梗、被调侃时自嘲回嘴、用一两句大白话答正事），保留原汁原味的十几字断句和口吻。
 
 不要写：
 - 具体某个人是谁、谁说过什么，聊过的具体内容和私事；
 - 对机器人的指令或规则（「你要……」「你应该……」），只描述这个群；
 - 没在聊天里看到的东西。
 
-只输出这段笔记本身，纯文本，不要标题。`
+只输出这段笔记本身，纯文本，不要大标题。`
 
 var promptGroupStyleLearnSpec = registerPrompt(PromptSpec{
 	Key:     "memory.group_style.learn",
 	Group:   PromptGroupMemory,
 	Title:   "风格学习：总结这个群怎么说话",
-	Usage:   "开启风格学习时，每个群大约一天一次交给后台模型：读最近的群友消息（发言人换成字母），写一段不超过 300 字的风格笔记。",
+	Usage:   "开启风格学习时，每个群大约一天一次交给后台模型：读最近的群友消息（发言人换成字母），写一段不超过 480 字的风格笔记（含短句范例）。",
 	Default: promptGroupStyleLearn,
 })
 
-const promptGroupStyle = "【这个群的说话风格】下面是根据最近的群聊整理的这个群怎么说话，只管怎么说：群友的口头禅和梗可以自然带上，但不当成每句的后缀；你是谁、怎么称呼自己仍按最开头的人设。\n{style}"
+const promptGroupStyle = "【这个群的说话风格】下面是根据最近的群聊整理的这个群怎么说话，只管怎么说：照着里面的短句长度、断句节奏和口语接茬感来说话，口头禅和梗自然带上、别机械往每句里硬塞；你是谁、怎么称呼自己仍按最开头的人设。\n{style}"
 
 var promptGroupStyleSpec = tailSpec("group_style", "这个群的说话风格", "开启风格学习、这个群已经学到（或主人写了）风格笔记时注入，紧挨「学群友的腔调」。",
 	promptGroupStyle,

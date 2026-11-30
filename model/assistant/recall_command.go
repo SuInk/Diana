@@ -23,55 +23,13 @@ import (
 //
 // 必须同时有引用和真正的 @ 段：光打 /recall 可能只是在聊这个指令，只认引用又会
 // 把回复别人时顺手写的 /recall 当真。
-const recallCommandText = "/recall"
-
-// isRecallCommand 判断这条消息是不是 @机器人 发的 /recall，不看有没有引用：
-// 没引用时也要接住并提示用法，不能交给模型去猜。
+// isRecallCommand 判断这条消息是不是群聊里的无参 /recall 控制指令。
 func (r *Runtime) isRecallCommand(event MessageEvent, text string) bool {
 	if r == nil || event.Kind != EventKindGroup || strings.TrimSpace(event.GroupID) == "" {
 		return false
 	}
-	cfg := r.effectiveConfigForEvent(event)
-	if !eventExplicitlyMentionsBot(event, cfg) {
-		return false
-	}
-	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
-	if mentionsSomeoneElseFor(event, botID) {
-		return false
-	}
-	segments := event.Segments
-	if len(segments) == 0 {
-		segments = CQToSegments(firstNonEmpty(event.RawMessage, text))
-	}
-	// 只允许引用段、@机器人 和文本：带了别的 @、图片之类的就不是这条指令。
-	var body strings.Builder
-	for _, segment := range segments {
-		switch {
-		case segment.Type == "text":
-			body.WriteString(segment.Data["text"])
-		case segment.Type == "reply":
-		case segment.Type == "at" && strings.TrimSpace(segment.Data["qq"]) == botID:
-		default:
-			return false
-		}
-	}
-	cleaned := strings.TrimSpace(body.String())
-	for _, mention := range event.MentionTargets {
-		if mention.Target == "self" && strings.TrimSpace(mention.Username) != "" {
-			cleaned = strings.TrimSpace(strings.ReplaceAll(cleaned, "@"+strings.TrimPrefix(strings.TrimSpace(mention.Username), "@"), ""))
-		}
-	}
-	if strings.EqualFold(cleaned, recallCommandText) {
-		return true
-	}
-	for _, mention := range event.MentionTargets {
-		if mention.Target == "self" && strings.TrimSpace(mention.Username) != "" {
-			if strings.EqualFold(strings.TrimSpace(body.String()), recallCommandText+"@"+strings.TrimPrefix(strings.TrimSpace(mention.Username), "@")) {
-				return true
-			}
-		}
-	}
-	return false
+	parsed, ok := r.parseSlashControlCommand(event, text)
+	return ok && parsed.name == "recall" && parsed.args == ""
 }
 
 // handleRecallCommand 执行 /recall。成功时不回话：被引用的那条消失就是结果，
@@ -80,16 +38,23 @@ func (r *Runtime) handleRecallCommand(ctx context.Context, event MessageEvent, t
 	if !r.isRecallCommand(event, text) {
 		return "", false
 	}
+	return r.executeRecallSlashCommand(ctx, event), true
+}
+
+func (r *Runtime) executeRecallSlashCommand(ctx context.Context, event MessageEvent) string {
+	if event.Kind != EventKindGroup || strings.TrimSpace(event.GroupID) == "" {
+		return "撤回指令仅支持在群聊中使用。"
+	}
 	if event.Quoted == nil || strings.TrimSpace(event.Quoted.MessageID) == "" || event.Quoted.Semantic {
-		return "请先回复要撤回的那条消息，再 @我 发 /recall。", true
+		return "请先回复要撤回的那条消息，再 @我 发 /recall。"
 	}
 	if group := strings.TrimSpace(event.Quoted.GroupID); group != "" && group != strings.TrimSpace(event.GroupID) {
-		return "只能撤回本群的消息。", true
+		return "只能撤回本群的消息。"
 	}
 	if err := r.runRecallCommand(ctx, event); err != nil {
-		return "撤回失败：" + err.Error(), true
+		return "撤回失败：" + err.Error()
 	}
-	return "", true
+	return ""
 }
 
 func (r *Runtime) runRecallCommand(ctx context.Context, event MessageEvent) error {

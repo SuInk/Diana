@@ -385,12 +385,3 @@ func scheduleRuleLabel(item Reminder) string {
 	}
 	return fmt.Sprintf("每 %d 个月的%s", item.IntervalMonths, rule.Describe())
 }
-
-// scheduleEveryLabel 是列表里「多久一次」那一栏：有日期规则的直接写规则，没有的写
-// 「每 1d」这样的间隔。
-func scheduleEveryLabel(item Reminder) string {
-	if label := scheduleRuleLabel(item); label != "" {
-		return label
-	}
-	return "每 " + reminderScheduleInterval(item).String()
-}

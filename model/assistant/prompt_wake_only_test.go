@@ -227,3 +227,27 @@ func TestWakeGuidanceReplacesGenericMentionOnlyNotice(t *testing.T) {
 		t.Fatalf("纯引用的消息丢了提示：%q", got)
 	}
 }
+
+func TestTelegramBareMentionGetsWakeGuidanceAndStatusDistinguishesColdWake(t *testing.T) {
+	cfg := BotConfig{BotAccount: "42", Platform: PlatformTelegram}.WithDefaults()
+	annotation := promptAnnotation{BotID: "42", WakeGuidance: cfg.prompt(promptWakeOnlySpec)}
+	tgBare := MessageEvent{
+		Platform: PlatformTelegram, Kind: EventKindGroup, SelfID: "42", GroupID: "-1001", UserID: "10001", ToMe: true, Time: 1000,
+		MentionTargets: []MessageMention{{UserID: "42", Username: "diana_bot", Target: "self"}},
+		Segments:       []MessageSegment{{Type: "text", Data: map[string]string{"text": "@diana_bot"}}},
+	}
+	got := currentPromptTextWithSemanticContext(tgBare, "@diana_bot", semanticReferenceContext{}, annotation)
+	if !strings.Contains(got, "<system-reminder>\n"+cfg.prompt(promptWakeOnlySpec)) {
+		t.Fatalf("Telegram bare @username did not get <system-reminder> wake guidance:\n%s", got)
+	}
+
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	coldStatus := rt.turnStatusBlock(tgBare, cfg, []MessageEvent{{Kind: EventKindGroup, GroupID: "-1001", UserID: "99999", Time: 990}}, false)
+	if !strings.Contains(coldStatus, "动作：只被叫了一声，对方还没说啥事") {
+		t.Fatalf("cold bare wake status mismatch:\n%s", coldStatus)
+	}
+	followupStatus := rt.turnStatusBlock(tgBare, cfg, []MessageEvent{{Kind: EventKindGroup, GroupID: "-1001", UserID: "10001", Time: 990}}, false)
+	if !strings.Contains(followupStatus, "动作：被叫到接着对方刚才的话") {
+		t.Fatalf("follow-up bare wake status mismatch:\n%s", followupStatus)
+	}
+}

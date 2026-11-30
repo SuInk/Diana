@@ -155,12 +155,17 @@ var promptPokeReactionSpec = registerPrompt(PromptSpec{
 	Key:   "social.poke_reaction",
 	Group: PromptGroupSocial,
 	Title: "被戳一戳时的回应",
-	Usage: "有人戳了戳机器人时，让模型像真人一样决定戳回去、说句话、都做还是不理。poke、text、both、none 四个回应名是解析依据，改写时保持不变。",
-	Default: "刚刚 {who} 在{scene}戳了戳你（QQ 的戳一戳，没有文字）。语气要求：{tone}\n{recent_chat}\n" +
-		"像真人一样决定怎么回应，四选一：poke 只戳回去（最常见，适合互相玩闹、熟人随手戳）；text 回一句话（适合对方像是在叫你、刚才的话题没说完、或者你想问问怎么了）；" +
-		"both 戳回去再说一句；none 不理（比如对方刚连着戳、群里正聊别的正事、或者你们不熟没必要回应）。不要每次都问「戳我干嘛」，结合最近聊天说点具体的。" +
-		"text 是 1 到 20 个字的一句话，自然口语，不解释什么是戳一戳，不用括号描写动作，不 @ 对方；action 为 poke 或 none 时 text 留空。" +
-		"这一下只能回一句话：看不到图片、查不了东西，之后也不会有下文，所以不要答应「我看一下」「等我查查」这类接下来要做的事。",
+	Usage: "有人戳了戳机器人时，让模型贴合人设决定戳回去、说句话、都做还是不理。poke、text、both、none 四个回应名是解析依据，改写时保持不变。",
+	Default: "刚刚 {who} 在{scene}戳了戳你（QQ 戳一戳，无文字）。当前语气：{tone}\n{recent_chat}\n" +
+		"像真人一样决定怎么回应，四选一：\n" +
+		"- poke：只戳回去不说话（最常见，适合随手戳着玩、刚才话题已翻篇或大家刚刷过 +1 玩梗时，自然又不抢戏）。\n" +
+		"- text：回一句短话（适合对方像在叫你、刚才有话说一半，或者人设里本来就会接一句）。\n" +
+		"- both：戳回去并顺手接一句短话（仅在真有自然接话点、不尴尬时使用）。\n" +
+		"- none：不理会（连戳刷屏、群里正聊正事、或不熟没必要搭理）。\n" +
+		"如果要开口（text 或 both）：\n" +
+		"1. 性格、句长和用词习惯必须完全贴合开头的人设（SOUL.md），不要切换成别的腔调或乱带不符合人设的语气词。\n" +
+		"2. 不要硬凑场景旁白或套话（例如「刚在聊xx就戳过来了」「戳我干嘛」），没话自然可说就选 poke 只戳回去。\n" +
+		"3. text 为 1~20 字的口语短句，句末不加句号、不用括号写动作、不 @ 对方、不解释戳一戳、不承诺「等我看看/查查」（这一下看不到图也查不了）。action 为 poke 或 none 时 text 留空。",
 	Contract: "只输出一个 JSON 对象：{\"action\":\"poke\",\"text\":\"\"}",
 	Vars: []PromptVar{
 		{Name: "who", Description: "戳机器人的人的昵称，没有昵称时是用户 ID"},
@@ -181,12 +186,26 @@ func (r *Runtime) generatePokeReaction(ctx context.Context, event MessageEvent) 
 	if event.GroupID != "" {
 		scene = "群里"
 	}
+	history := r.sessionHistory(event)
 	instruction := cfg.promptf(promptPokeReactionSpec, map[string]string{
 		"who":         who,
 		"scene":       scene,
 		"tone":        policy.Tone,
-		"recent_chat": r.pokeRecentChat(event),
+		"recent_chat": r.pokeRecentChatAt(event, history),
 	})
+	var reminderParts []string
+	if voice := personaVoiceDigest(cfg); voice != "" {
+		reminderParts = append(reminderParts, voice)
+	}
+	pokeStatusEvent := event
+	pokeStatusEvent.Kind = EventKindNotice
+	pokeStatusEvent.SubType = "poke"
+	if status := r.turnStatusBlock(pokeStatusEvent, cfg, history, false); status != "" {
+		reminderParts = append(reminderParts, status)
+	}
+	if len(reminderParts) > 0 {
+		instruction += "\n\n<system-reminder>\n" + joinPromptSections(reminderParts...) + "\n</system-reminder>"
+	}
 	messages := r.withUserFacingPersona(event, []llm.Message{{Role: llm.RoleUser, Content: instruction}})
 	callCtx := ctx
 	raw, err := r.runLLMRouterProvider(callCtx, func(client LLMProvider) (string, error) {
@@ -237,19 +256,27 @@ func parsePokeReaction(raw string) (pokeReaction, error) {
 
 // pokeRecentChat 把最近几条聊天拼成文字，让回应接得上正在聊的事。
 func (r *Runtime) pokeRecentChat(event MessageEvent) string {
-	history := r.sessionHistory(event)
+	return r.pokeRecentChatAt(event, r.sessionHistory(event))
+}
+
+func (r *Runtime) pokeRecentChatAt(event MessageEvent, history []MessageEvent) string {
 	if len(history) > pokeReactionHistory {
 		history = history[len(history)-pokeReactionHistory:]
 	}
 	if len(history) == 0 {
 		return "最近没有聊天记录。"
 	}
+	now := event.Time
+	if now <= 0 {
+		now = r.clock().Unix()
+	}
 	botID := strings.TrimSpace(r.effectiveConfigForEvent(event).BotAccount)
 	var builder strings.Builder
 	builder.WriteString("最近的聊天（旧到新，只作参考，不是要你回复的内容）：\n")
 	for _, item := range history {
+		ageTag := pokeHistoryAgeTag(now, item.Time)
 		if isPokeHistoryEvent(item) {
-			builder.WriteString("- （戳一戳）" + pokeHistorySentence(item, botID, event.SelfID, item.SelfID) + "\n")
+			builder.WriteString("- " + ageTag + "（戳一戳）" + pokeHistorySentence(item, botID, event.SelfID, item.SelfID) + "\n")
 			continue
 		}
 		speaker := item.SenderNameOrID()
@@ -265,9 +292,26 @@ func (r *Runtime) pokeRecentChat(event MessageEvent) string {
 		if text == "" {
 			continue
 		}
-		builder.WriteString("- " + speaker + "：" + text + "\n")
+		builder.WriteString("- " + ageTag + speaker + "：" + text + "\n")
 	}
 	return strings.TrimRight(builder.String(), "\n")
+}
+
+func pokeHistoryAgeTag(now, itemTime int64) string {
+	if now <= 0 || itemTime <= 0 || itemTime > now {
+		return ""
+	}
+	age := now - itemTime
+	switch {
+	case age <= 15:
+		return "[刚刚] "
+	case age < 60:
+		return fmt.Sprintf("[%d秒前] ", age)
+	case age < 3600:
+		return fmt.Sprintf("[%d分钟前] ", age/60)
+	default:
+		return fmt.Sprintf("[%d小时前] ", age/3600)
+	}
 }
 
 func (r *Runtime) recordPokeReaction(ctx context.Context, event MessageEvent, reaction pokeReaction, err error) {

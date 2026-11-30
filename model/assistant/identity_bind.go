@@ -40,10 +40,7 @@ const (
 	identityBindCodeSpace           = 100_000_000
 )
 
-var (
-	identityBindIssuePattern  = regexp.MustCompile(`^/?绑定账号$`)
-	identityBindRedeemPattern = regexp.MustCompile(`^/?绑定账号\s*(\d{8})$`)
-)
+var identityBindCodePattern = regexp.MustCompile(`^\d{8}$`)
 
 type identityBindCode struct {
 	account   IdentityAccount
@@ -58,15 +55,7 @@ type identityBindState struct {
 	windowStart time.Time
 }
 
-func identityBindText(event MessageEvent) string {
-	text := strings.TrimSpace(PlainText(event.Segments))
-	if text == "" {
-		text = strings.TrimSpace(event.RawMessage)
-	}
-	return text
-}
-
-// handleIdentityBind 处理「绑定账号」和「绑定账号 12345678」两条命令，处理了就返回 true。
+// handleIdentityBind 处理「/bind」和「/bind 12345678」两条命令，处理了就返回 true。
 func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bool {
 	if r == nil || event.webChat || event.SenderIsBot || event.Outbound || strings.TrimSpace(event.UserID) == "" {
 		return false
@@ -74,33 +63,54 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 	if event.Kind != EventKindGroup && event.Kind != EventKindPrivate {
 		return false
 	}
-	text := identityBindText(event)
-	issue := identityBindIssuePattern.MatchString(text)
-	redeem := identityBindRedeemPattern.FindStringSubmatch(text)
-	if !issue && redeem == nil {
+	if event.Kind == EventKindGroup && event.Quoted == nil && len(replyReferenceIDs(event.Segments)) > 0 && mayContainRegisteredSlashCommand(event) {
+		event = r.enrichReplyReference(ctx, event)
+	}
+	probe := event
+	if r.isSelfMessage(probe) {
+		probe.UserID = "__identity_bind_probe__"
+	}
+	parsed, addressedSelf, isRegistered := r.inspectSlashControlCommand(probe, "")
+	if !isRegistered || parsed.name != "bind" {
 		return false
 	}
 	if r.identityLinkStore() == nil {
 		return false
 	}
+	arg := strings.TrimSpace(parsed.args)
+	issue := arg == ""
+	codeArg := ""
+	if identityBindCodePattern.MatchString(arg) {
+		codeArg = arg
+	}
 	cfg := r.effectiveConfigForEvent(event)
 	if event.Kind == EventKindGroup {
-		revoked := redeem != nil && r.revokeIdentityBindCode(redeem[1])
-		// 没冲机器人说的、或机器人在这个群里关着的群消息不回话，码照样作废。
-		if !event.ToMe || !r.admitsGroupScope(cfg, event) {
-			return false
+		revoked := codeArg != "" && r.revokeIdentityBindCode(codeArg)
+		// 群里未显式指向本机（单独发 /bind）或机器人在该群关闭时静默忽略，不进上下文；但泄露的验证码照常作废。
+		if !addressedSelf || !r.admitsGroupScope(cfg, event) {
+			return true
 		}
-		reply := "账号绑定只能在私聊里进行：请私聊我发「绑定账号」。"
+		reply := "账号绑定只能在私聊里进行：请私聊我发「/bind」。"
 		if revoked {
-			reply = "这个验证码已经发到群里，已作废。账号绑定只能在私聊里进行：请私聊我重新发「绑定账号」。"
+			reply = "这个验证码已经发到群里，已作废。账号绑定只能在私聊里进行：请私聊我重新发「/bind」。"
 		}
 		r.replyIdentityBind(ctx, event, "群里不发绑定验证码", reply)
+		return true
+	}
+	if !addressedSelf {
 		return true
 	}
 	if cfg.PrivateAdmission.WithDefaults().Mode == PrivateAdmissionDisabled {
 		return false
 	}
 	admitted := privateAdmissionAllowsConfig(cfg, event)
+	if !issue && codeArg == "" {
+		if !admitted {
+			return false
+		}
+		r.replyIdentityBind(ctx, event, "跨平台账号绑定参数错误", "用法：/bind 或 /bind <8位验证码>")
+		return true
+	}
 	if issue && !admitted {
 		return false
 	}
@@ -115,14 +125,14 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 	if issue {
 		reply := "生成验证码失败，请稍后再试。"
 		if code, err := r.issueIdentityBindCode(self); err == nil {
-			reply = fmt.Sprintf("绑定验证码：%s（%d 分钟内有效）。请用你在另一个平台上的账号私聊那边的机器人，发「绑定账号 %s」，两个账号就会被认作同一个人。不要把验证码发到群里或告诉别人。", code, int(identityBindCodeTTL.Minutes()), code)
+			reply = fmt.Sprintf("绑定验证码：%s（%d 分钟内有效）。请用你在另一个平台上的账号私聊那边的机器人，发「/bind %s」，两个账号就会被认作同一个人。不要把验证码发到群里或告诉别人。", code, int(identityBindCodeTTL.Minutes()), code)
 		}
 		r.replyIdentityBind(ctx, event, "跨平台账号绑定验证码", reply)
 		return true
 	}
-	issuer, err := r.takeIdentityBindCode(self, redeem[1])
+	issuer, err := r.takeIdentityBindCode(self, codeArg)
 	if err != nil && !admitted {
-		record := r.decisionEventRecord(event, "[绑定账号]", "ignored_private_admission")
+		record := r.decisionEventRecord(event, "[/bind]", "ignored_private_admission")
 		record.Reason = "私聊准入没放行的用户兑码失败，不回话"
 		r.record(record)
 		return true
@@ -131,17 +141,18 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 	if err != nil {
 		reply = err.Error()
 	} else {
-		reply = r.redeemIdentityBindCode(ctx, event, self, issuer, redeem[1])
+		reply = r.redeemIdentityBindCode(ctx, event, self, issuer, codeArg)
 	}
 	r.replyIdentityBind(ctx, event, "跨平台账号绑定", reply)
 	return true
 }
 
 func (r *Runtime) replyIdentityBind(ctx context.Context, event MessageEvent, reason, reply string) {
-	record := r.decisionEventRecord(event, "[绑定账号]", "replied")
+	record := r.decisionEventRecord(event, "[/bind]", "replied")
 	record.Reason = reason
 	r.record(record)
-	_ = r.sendOutgoing(ctx, event, OutgoingMessage{Text: reply, LiteralText: true})
+	sendCtx := withoutOutboundContextRemember(withoutReplyTriggerGate(ctx))
+	_ = r.sendOutgoing(sendCtx, event, OutgoingMessage{Text: reply, LiteralText: true})
 }
 
 // issueIdentityBindCode 给账号生成验证码，它之前拿到的码同时作废。
@@ -201,7 +212,7 @@ func (r *Runtime) takeIdentityBindCode(redeemer IdentityAccount, code string) (I
 			state.failures = map[string]int{}
 		}
 		state.failures[redeemer.key()]++
-		return IdentityAccount{}, errors.New("验证码不对或已过期，请在另一台机器人的私聊里重新发「绑定账号」获取")
+		return IdentityAccount{}, errors.New("验证码不对或已过期，请在另一台机器人的私聊里重新发「/bind」获取")
 	}
 	delete(state.codes, code)
 	return pending.account, nil
@@ -209,10 +220,10 @@ func (r *Runtime) takeIdentityBindCode(redeemer IdentityAccount, code string) (I
 
 func (r *Runtime) redeemIdentityBindCode(ctx context.Context, event MessageEvent, self, issuer IdentityAccount, code string) string {
 	if issuer.key() == self.key() {
-		return "这个验证码是发给这个账号的，要用你在另一个平台上的账号私聊那边的机器人发「绑定账号 " + code + "」。验证码已作废，请重新获取。"
+		return "这个验证码是发给这个账号的，要用你在另一个平台上的账号私聊那边的机器人发「/bind " + code + "」。验证码已作废，请重新获取。"
 	}
 	if issuer.ProfileID == self.ProfileID {
-		return "两个账号要在不同的机器人上各走一步：请在另一台机器人的私聊里发「绑定账号 " + code + "」。验证码已作废，请重新获取。"
+		return "两个账号要在不同的机器人上各走一步：请在另一台机器人的私聊里发「/bind " + code + "」。验证码已作废，请重新获取。"
 	}
 	issuer.Source, self.Source = IdentityLinkSourceSelfService, IdentityLinkSourceSelfService
 	if _, err := r.LinkIdentityAccounts(ctx, issuer, self); err != nil {

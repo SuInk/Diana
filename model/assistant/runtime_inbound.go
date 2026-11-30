@@ -170,6 +170,10 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 		}
 	}
 
+	if handled, err := r.handleInboundSlashCommand(ctx, event); handled {
+		return err
+	}
+
 	// 在入队之前登记直呼消息，保证旧消息处理时能看到更新的直呼。
 	r.noteDirectedInbound(event)
 	// 连发登记同理：在路由和任何模型调用之前就登记，后到的那条才看得见前一条。

@@ -314,7 +314,7 @@ func paragraphAt(prompt string, offset int) string {
 // 回放，模型模仿它们的力度远大于模仿开头那份 SOUL.md。人设换过一次，旧口吻就会
 // 借着历史一轮轮延续下去——换掉猫娘人设两周后，一台机器人仍有六成回复带「喵」。
 // 这一句明说历史里的旧口吻不算数，把判断拉回开头那份人设。
-const promptPersonaClosingAnchor = "最后：保持最开头那份人设（SOUL.md）里的身份和口吻，能力、安全和回答范围的规则仍然有效。聊天记录里你自己以前的回复可能是旧的口吻，照人设说话，不照着以前的回复学。"
+const promptPersonaClosingAnchor = "最后：说话性格、语气和句长完全回到开头的人设（SOUL.md，能力、安全与核验边界仍有效）；聊天记录里你自己以前的回复可能是旧口吻，照人设说话，不照着以前的回复学。"
 
 var promptPersonaClosingAnchorSpec = registerPrompt(PromptSpec{
 	Key:     "reply.style.closing_anchor",
@@ -328,4 +328,101 @@ var promptPersonaClosingAnchorSpec = registerPrompt(PromptSpec{
 func personaClosingAnchor(configs ...BotConfig) string {
 	overrides := promptOverridesOf(configs)
 	return overrides.text(promptPersonaClosingAnchorSpec) + "\n" + overrides.text(promptReplyDepthAnchorSpec)
+}
+
+const personaVoiceDigestMaxRunes = 72
+
+// personaVoiceDigest 从当前生效的 SOUL.md 里提炼极短的一行口吻锚点，贴进每轮
+// 临近生成的【输出前检查】里。头部人设后面隔着上万字公文规则与数百条历史，
+// 临门一脚放一句从人设原文摘出的具象口吻，比空泛地写「照人设说话」更能守住真人感。
+func personaVoiceDigest(cfg BotConfig) string {
+	prompt := strings.TrimSpace(cfg.personaPrompt())
+	if prompt == "" {
+		return ""
+	}
+	preferred := extractPersonaDigestSentences(prompt, []string{"她是谁", "怎么说话", "性格", "说话风格", "口吻"})
+	if len(preferred) == 0 {
+		preferred = extractPersonaDigestSentences(prompt, nil)
+	}
+	if len(preferred) == 0 {
+		return ""
+	}
+	var body strings.Builder
+	for _, sentence := range preferred {
+		if body.Len() > 0 && len([]rune(body.String()))+len([]rune(sentence)) > personaVoiceDigestMaxRunes {
+			break
+		}
+		body.WriteString(sentence)
+		if len([]rune(body.String())) >= personaVoiceDigestMaxRunes-15 {
+			break
+		}
+	}
+	digest := strings.TrimSpace(truncateRunes(body.String(), personaVoiceDigestMaxRunes))
+	if digest == "" {
+		return ""
+	}
+	name := strings.TrimSpace(cfg.Name)
+	if name == "" {
+		name = SoulTitle(prompt)
+	}
+	if name != "" && name != "内置默认" {
+		return "人设口吻（" + name + "）：" + digest + " 严格照上面人设（SOUL.md）的语气与句长接话，不被规则或历史旧回复带偏。"
+	}
+	return "人设口吻：" + digest + " 严格照上面人设（SOUL.md）的语气与句长接话，不被规则或历史旧回复带偏。"
+}
+
+func extractPersonaDigestSentences(prompt string, headings []string) []string {
+	var chosen []string
+	inTarget := len(headings) == 0
+	for _, rawLine := range strings.Split(strings.ReplaceAll(prompt, "\r\n", "\n"), "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" {
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			if len(headings) == 0 {
+				continue
+			}
+			title := strings.TrimSpace(strings.TrimLeft(line, "#"))
+			inTarget = false
+			for _, want := range headings {
+				if strings.Contains(title, want) {
+					inTarget = true
+					break
+				}
+			}
+			continue
+		}
+		if !inTarget {
+			continue
+		}
+		if strings.HasPrefix(line, "- ") || strings.HasPrefix(line, "* ") {
+			continue
+		}
+		for _, sentence := range splitChineseSentences(line) {
+			if len([]rune(sentence)) < 4 {
+				continue
+			}
+			chosen = append(chosen, sentence)
+			if len(chosen) >= 4 {
+				return chosen
+			}
+		}
+	}
+	return chosen
+}
+
+func splitChineseSentences(line string) []string {
+	var out []string
+	for rest := strings.TrimSpace(line); rest != ""; {
+		end := strings.Index(rest, "。")
+		if end < 0 {
+			out = append(out, rest)
+			break
+		}
+		end += len("。")
+		out = append(out, strings.TrimSpace(rest[:end]))
+		rest = strings.TrimSpace(rest[end:])
+	}
+	return out
 }

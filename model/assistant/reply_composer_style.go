@@ -6,7 +6,7 @@ package assistant
 import (
 	"strings"
 
-	"github.com/SuInk/diana/internal/maibotreply"
+	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 )
 
 const maiBotCleanVocabulary = "不说粗口、谐音粗口或辱骂，包括用‘草’‘卧槽’‘我靠’‘tmd’表达惊讶；不模仿历史中的脏话。正常词语、代码和客观释义不受影响，不解释这条规则。"

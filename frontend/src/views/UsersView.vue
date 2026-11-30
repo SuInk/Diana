@@ -168,7 +168,7 @@
         <section>
           <h3 class="detail-section-title">跨平台关联账号</h3>
           <p class="muted" style="font-size: 12.5px; margin: 0 0 8px">
-            同一个人在不同机器人上的号。关联后好感度合并计算、个人记忆互通；关联到主人的号也算主人。本人在一台机器人私聊发「绑定账号」取验证码，再到另一台机器人私聊发「绑定账号 验证码」即可关联。
+            同一个人在不同机器人上的号。关联后好感度合并计算、个人记忆互通；关联到主人的号也算主人。本人在一台机器人私聊发「/bind」取验证码，再到另一台机器人私聊发「/bind 验证码」即可关联。
           </p>
           <div v-if="linkedAccounts.length > 0" class="linked-accounts">
             <div v-for="account in linkedAccounts" :key="`${account.profile_id}:${account.platform}:${account.user_id}`" class="linked-account">

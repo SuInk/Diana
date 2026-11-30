@@ -174,29 +174,18 @@ func TestReviewRepro11_MultiBotChecksUseEventProfile(t *testing.T) {
 		return r
 	}
 
-	t.Run("B 的主人能用主人命令", func(t *testing.T) {
+	t.Run("B 的主人能用斜杠管理命令", func(t *testing.T) {
 		r := newRuntime()
-		event := MessageEvent{Kind: EventKindPrivate, ProfileID: "b", UserID: "901"}
-		if _, handled := r.handleOwnerCommand(event, "群 列表"); !handled {
-			t.Error("机器人 B 的主人被当成普通用户")
+		event := MessageEvent{Kind: EventKindPrivate, ProfileID: "b", MessageID: "b-1", UserID: "901"}
+		if reply, handled := r.handleSlashControlCommand(context.Background(), event, "/status"); !handled || strings.Contains(reply, "权限不足") {
+			t.Errorf("机器人 B 的主人被拒：reply=%q handled=%v", reply, handled)
 		}
 	})
 	t.Run("A 的主人不能操控 B", func(t *testing.T) {
 		r := newRuntime()
-		event := MessageEvent{Kind: EventKindPrivate, ProfileID: "b", UserID: "900"}
-		if _, handled := r.handleOwnerCommand(event, "群 列表"); handled {
-			t.Error("主配置的主人能在机器人 B 上执行主人命令")
-		}
-	})
-	t.Run("A 禁用群不影响 B", func(t *testing.T) {
-		r := newRuntime()
-		event := MessageEvent{Kind: EventKindGroup, ProfileID: "a", GroupID: "100", UserID: "900"}
-		_, _ = r.handleOwnerCommand(event, "群 禁用 100")
-		if !r.isGroupDisabled("a", "100") {
-			t.Fatal("A 自己都没禁用上")
-		}
-		if r.isGroupDisabled("b", "100") {
-			t.Error("A 的主人「群 禁用」把 B 在这个群也关了")
+		event := MessageEvent{Kind: EventKindPrivate, ProfileID: "b", MessageID: "b-2", UserID: "900"}
+		if reply, handled := r.handleSlashControlCommand(context.Background(), event, "/status"); !handled || !strings.Contains(reply, "权限不足") {
+			t.Errorf("主配置的主人能在机器人 B 上执行管理指令：reply=%q handled=%v", reply, handled)
 		}
 	})
 	t.Run("B 的屏蔽用户生效", func(t *testing.T) {

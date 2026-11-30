@@ -202,11 +202,11 @@ func (r *Runtime) recentWelcomeTexts(profileID string) []string {
 	return append([]string(nil), r.welcomeRecent[strings.TrimSpace(profileID)]...)
 }
 
-const welcomeGeneratorPrompt = `有新成员刚进群，按你平时在这个群里说话的样子欢迎一下。
-- 像群里的老成员随口打个招呼，不是客服或管理员致辞；长短、语气、带不带表情都照你平时的习惯。
-- 能接就接：顺着群里正在聊的事、群名或对方的昵称说点具体的；没什么好接的就简单招呼一声，别硬凑，也别播报「群里正聊某某呢」。
-- 别说「欢迎你来，随便聊聊」这类谁都能说的套话。开头、句式和收尾都换着来：不必以「欢迎」或「某某来啦」开头，也不必句句带「欢迎」两个字；你最近说过的欢迎里用过的开头和收尾（比如「来得正是时候」）这次别再用。
-- 不介绍自己的功能、触发方式或群规，不复述这条通知，不写 QQ 号或群号。
+const welcomeGeneratorPrompt = `有新人刚进群，照开头人设（SOUL.md）平时的口吻随口打个招呼。
+- 像熟人顺嘴招呼一声，简短自然（5~20 字一句就够，不必强行拉话题，别写成管理员致辞或客服迎宾）。
+- 只有群里此刻正好在聊某件事、且顺口就能带一句时再顺带提；没聊什么或话题已翻篇时，简单自然打招呼就行，别硬扯群名、点评对方网名或播报刚才在聊啥。
+- 别说「欢迎加入」「随便聊聊」「有事 @ 我」这类套话；开头和句式换着来，不必非要带「欢迎」二字，也避开最近用过的欢迎句。
+- 不介绍自己的功能、触发方式或群规，不复述这条通知，不写 QQ 号或群号，句末不加句号。
 - 直接给出要发的话。系统会自动 @ 对方，正文里不用再写 @。`
 
 // welcomeOwnerPrompt 在进群的是机器人主人时接在欢迎要求后面。入群通知只说「有新成员」，
@@ -237,6 +237,7 @@ const welcomeHistoryLimit = 20
 // 输出做基本清洗，非法输出由调用方回落。
 func (r *Runtime) generateWelcomeWithLLM(ctx context.Context, cfg BotConfig, event MessageEvent) (string, error) {
 	source := eventTriggerDeliveryEvent(event)
+	source.proactiveReply = true
 	ctx = withLLMUsagePurpose(withLLMUsageContext(ctx, source), PurposeWelcomeGenerator)
 	if strings.TrimSpace(source.GroupName) == "" {
 		lookupCtx, lookupCancel := context.WithTimeout(ctx, 5*time.Second)
@@ -248,7 +249,7 @@ func (r *Runtime) generateWelcomeWithLLM(ctx context.Context, cfg BotConfig, eve
 	relationship := r.relationshipPolicy(ctx, source)
 	messages := []llm.Message{{
 		Role:     llm.RoleSystem,
-		Content:  r.systemPromptWithRelationship(source, nil, false, relationship),
+		Content:  r.systemPromptWithRelationship(source, nil, true, relationship),
 		Priority: llm.MessagePrioritySystem,
 	}}
 	history := sessionOnlyHistory(r.promptContextHistory(source, cfg))
@@ -264,9 +265,23 @@ func (r *Runtime) generateWelcomeWithLLM(ctx context.Context, cfg BotConfig, eve
 	if clock := r.runtimeClockPrompt(source); clock != "" {
 		messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: clock, Priority: llm.MessagePrioritySystem})
 	}
+	reqText := r.welcomeRequestText(cfg, source)
+	var reminderParts []string
+	if voice := personaVoiceDigest(cfg); voice != "" {
+		reminderParts = append(reminderParts, voice)
+	}
+	statusEvent := source
+	statusEvent.Kind = EventKindNotice
+	statusEvent.SubType = "welcome"
+	if status := r.turnStatusBlock(statusEvent, cfg, history, true); status != "" {
+		reminderParts = append(reminderParts, status)
+	}
+	if len(reminderParts) > 0 {
+		reqText += "\n\n<system-reminder>\n" + joinPromptSections(reminderParts...) + "\n</system-reminder>"
+	}
 	messages = append(messages, llm.Message{
 		Role:     llm.RoleUser,
-		Content:  r.welcomeRequestText(cfg, source),
+		Content:  reqText,
 		Priority: llm.MessagePriorityCurrent,
 	})
 	raw, err := r.generatePlainReply(ctx, cfg, source, messages)
@@ -293,7 +308,7 @@ func (r *Runtime) welcomeRequestText(cfg BotConfig, event MessageEvent) string {
 	// 正文又拿名字开头，发出去就成了「@肥鱼 肥鱼来啦」。写在这里而不是提示词默认值里，
 	// 主人改过提示词也照样生效。
 	if name := strings.TrimSpace(event.SenderName); name != "" {
-		builder.WriteString("\n- 发出去时你的话前面已经带着「@" + name + " 」，对方的名字出现过一次了。正文直接接着往下说，别再用这个名字（或它的简称）开头、也别再叫一遍；想聊这个名字本身有什么意思可以，但别先把名字念出来。")
+		builder.WriteString("\n- 发出去时你的话前面已经带着「@" + name + " 」，对方的名字出现过一次了。正文直接接着往下说，别再用这个名字（或它的简称）开头、也别再叫一遍。")
 	}
 	if recent := r.recentWelcomeTexts(event.ProfileID); len(recent) > 0 {
 		builder.WriteString("\n\n你最近说过的欢迎（这次换个开头和句式）：")

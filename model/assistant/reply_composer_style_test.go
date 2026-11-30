@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SuInk/diana/internal/maibotreply"
+	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )

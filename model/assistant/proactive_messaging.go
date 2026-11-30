@@ -553,19 +553,15 @@ func (r *Runtime) proactiveRecentHistory(event MessageEvent) []MessageEvent {
 	return visible
 }
 
-const proactiveGroupPrompt = `群里已经安静了一阵，现在没人在找你。想一想要不要自己开个口，像群里的老成员那样随口说一句。
-- 只在真有话想说时才开口：接着之前没聊完的话题、问一句之前有人提过的事后来怎么样了、说一件和这个群聊过的东西相关的小事。
-- 不要「大家好」「有人在吗」「好安静啊」「大家在干嘛」这类空喊，不要总结或播报之前的聊天，不要介绍自己的功能。
-- 一两句就够，长短和语气照你平时在这个群里的习惯。
-- 想不出自然的话、或者现在开口显得突兀，就只输出 [SKIP]，这次不说话。不说话完全没问题。
-- 直接给出要发的话，不要解释你为什么开口。`
+const proactiveGroupPrompt = `群里安静了一阵，现在没人找你，按开头人设（SOUL.md）的性格决定要不要随口冒个泡。
+- 只在真有自然话茬时才发：比如此刻冒出适合丢进群里的轻念头，或者刚才没聊完的事还没隔太久、顺手接着问一句；别硬翻几个小时前已经翻篇的闲聊来盘问或点名。
+- 严禁群发套话、总结和播报腔（「大家好」「有人在吗」「好安静啊」「刚才大家聊了…」），也别用「大家觉得呢」「你怎么看」强行抛问收尾，不介绍自己功能。
+- 1~2 句口语短句，长短与用词完全照人设平时的习惯，句末不加句号。
+- 想不出自然的话、或者开口显得突兀，就只输出 [SKIP]（不说话最自然）。不要解释为什么开口。`
 
-const proactiveOwnerPrompt = `主人有一阵没来找你了，现在是你自己决定要不要先给主人发条私聊。
-- 像熟人之间随手发一句：接着上次聊到的事、关心一下主人之前提过的安排、或者分享一个你觉得主人会感兴趣的小念头。
-- 不要写成问候模板或客服回访，不要「在吗」「好久不见，最近怎么样」这类套话，也不要罗列自己能做什么。
-- 一到三句，口吻照你和主人平时的相处。
-- 想不出自然的话、或者现在找主人显得打扰，就只输出 [SKIP]，这次不说话。
-- 直接给出要发的话，不要解释你为什么开口。`
+const proactiveOwnerPrompt = `主人有一阵没找你了，照开头人设（SOUL.md）平时跟主人相处的口吻，决定要不要随手发条私聊。
+- 像熟人顺手发一句：想起一件之前提到过的具体事、或者突然冒出的小念头；别写成问候模板、客服回访（「在吗」「好久不见，最近怎么样」）或功能清单。
+- 一两句口语短话，口吻和句长完全照平时跟主人相处的样子。觉得打扰或没话可说就只输出 [SKIP]，不解释原因。`
 
 var promptProactiveGroupSpec = registerPrompt(PromptSpec{
 	Key:     "social.proactive_group",
@@ -716,6 +712,7 @@ func (r *Runtime) runProactiveInitiative(parent context.Context, target proactiv
 func (r *Runtime) generateProactiveMessage(ctx context.Context, cfg BotConfig, event MessageEvent, plan proactivePlan, news proactiveNews) (string, error) {
 	ctx = withLLMUsagePurpose(withLLMUsageContext(ctx, event), PurposeProactiveMessage)
 	source := event
+	source.proactiveReply = true
 	if source.Kind == EventKindGroup && strings.TrimSpace(source.GroupName) == "" {
 		lookupCtx, lookupCancel := context.WithTimeout(ctx, 5*time.Second)
 		if info, err := r.getGroupInfoForEvent(lookupCtx, source, source.GroupID); err == nil {
@@ -726,7 +723,7 @@ func (r *Runtime) generateProactiveMessage(ctx context.Context, cfg BotConfig, e
 	relationship := r.relationshipPolicy(ctx, source)
 	messages := []llm.Message{{
 		Role:     llm.RoleSystem,
-		Content:  r.systemPromptWithRelationship(source, nil, false, relationship),
+		Content:  r.systemPromptWithRelationship(source, nil, true, relationship),
 		Priority: llm.MessagePrioritySystem,
 	}}
 	history := sessionOnlyHistory(r.promptContextHistory(source, cfg))
@@ -742,9 +739,22 @@ func (r *Runtime) generateProactiveMessage(ctx context.Context, cfg BotConfig, e
 	if clock := r.runtimeClockPrompt(source); clock != "" {
 		messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: clock, Priority: llm.MessagePrioritySystem})
 	}
+	reqText := proactiveRequestText(cfg, source, plan, news)
+	var reminderParts []string
+	if voice := personaVoiceDigest(cfg); voice != "" {
+		reminderParts = append(reminderParts, voice)
+	}
+	statusEvent := source
+	statusEvent.SubType = "proactive_initiative"
+	if status := r.turnStatusBlock(statusEvent, cfg, history, true); status != "" {
+		reminderParts = append(reminderParts, status)
+	}
+	if len(reminderParts) > 0 {
+		reqText += "\n\n<system-reminder>\n" + joinPromptSections(reminderParts...) + "\n</system-reminder>"
+	}
 	messages = append(messages, llm.Message{
 		Role:     llm.RoleUser,
-		Content:  proactiveRequestText(cfg, source, plan, news),
+		Content:  reqText,
 		Priority: llm.MessagePriorityCurrent,
 	})
 	raw, err := r.generatePlainReply(ctx, cfg, source, messages)

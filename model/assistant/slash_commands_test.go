@@ -1,0 +1,208 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestSlashCommandsHelpStatusStopCompactBoxAndTask(t *testing.T) {
+	ctx := context.Background()
+	blocker := &blockingResetTestLLM{started: make(chan struct{})}
+	disabled := false
+	channel := &recordingChannel{}
+	cfg := BotConfig{
+		ID:                           "tg-bot",
+		Platform:                     PlatformTelegram,
+		Enabled:                      true,
+		BotAccount:                   "10001",
+		OwnerID:                      "owner-1",
+		BotReplyLoopDetectionEnabled: &disabled,
+	}
+	runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return blocker, nil
+	})
+	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+
+	groupBase := MessageEvent{
+		Kind:         EventKindGroup,
+		Platform:     PlatformTelegram,
+		ProfileID:    "tg-bot",
+		SelfID:       "10001",
+		SelfUsername: "diana_bot",
+		GroupID:      "-10077",
+		UserID:       "owner-1",
+		Time:         time.Now().Unix(),
+	}
+
+	// 1. 群里所有已注册 /指令 在未带 @本机 且未引用本机时，一律静默忽略。
+	for idx, bare := range []string{"/help", "/status", "/stop", "/compact", "/box reset", "/task", "/model", "/remove", "/recall"} {
+		ev := groupBase
+		ev.MessageID = fmt.Sprintf("bare-%d", idx)
+		ev.RawMessage = bare
+		ev.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": bare}}}
+		if err := runtime.HandleEvent(ctx, ev); err != nil {
+			t.Fatalf("bare %s HandleEvent: %v", bare, err)
+		}
+	}
+	if len(channel.sentSnapshot()) != 0 || len(runtime.contextHistory(groupBase)) != 0 {
+		t.Fatalf("bare group slash commands must be silently ignored, sent=%+v history=%+v", channel.sentSnapshot(), runtime.contextHistory(groupBase))
+	}
+
+	// 2. /help 与 /status（群聊点名本机）。
+	helpEv := groupBase
+	helpEv.MessageID = "cmd-help"
+	helpEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/help@diana_bot"}}}
+	if err := runtime.HandleEvent(ctx, helpEv); err != nil {
+		t.Fatalf("/help HandleEvent: %v", err)
+	}
+	sent := channel.sentSnapshot()
+	if len(sent) != 1 || !strings.Contains(sent[0].Text, "/stop") || !strings.Contains(sent[0].Text, "/compact") || !strings.Contains(sent[0].Text, "/bind") {
+		t.Fatalf("unexpected /help reply: %+v", sent)
+	}
+
+	// 写入 6 条历史，验证 /status 计数与 /compact 压缩（保留尾部，不清空会话）。
+	for i := 1; i <= 6; i++ {
+		msg := groupBase
+		msg.UserID = "member-1"
+		msg.MessageID = fmt.Sprintf("h-%d", i)
+		msg.Time = time.Now().Unix() + int64(i)
+		msg.RawMessage = fmt.Sprintf("第 %d 条聊天内容", i)
+		msg.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": msg.RawMessage}}}
+		runtime.remember(msg)
+	}
+
+	statusEv := groupBase
+	statusEv.MessageID = "cmd-status"
+	statusEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/status@diana_bot"}}}
+	if err := runtime.HandleEvent(ctx, statusEv); err != nil {
+		t.Fatalf("/status HandleEvent: %v", err)
+	}
+	sent = channel.sentSnapshot()
+	if len(sent) != 2 || !strings.Contains(sent[1].Text, "本会话上下文消息：6 条") {
+		t.Fatalf("unexpected /status reply: %+v", sent)
+	}
+
+	compactEv := groupBase
+	compactEv.MessageID = "cmd-compact"
+	compactEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/compact@diana_bot"}}}
+	if err := runtime.HandleEvent(ctx, compactEv); err != nil {
+		t.Fatalf("/compact HandleEvent: %v", err)
+	}
+	sent = channel.sentSnapshot()
+	if len(sent) != 3 || !strings.Contains(sent[2].Text, "归并 3 条较早消息，保留最近 3 条") {
+		t.Fatalf("unexpected /compact reply: %+v", sent)
+	}
+	if got := runtime.contextHistory(groupBase); len(got) != 3 || got[0].MessageID != "h-4" {
+		t.Fatalf("expected kept tail starting at h-4, got %+v", got)
+	}
+	if summary := runtime.contextSummary(groupBase); !strings.Contains(summary, "第 1 条聊天内容") {
+		t.Fatalf("expected compressed summary to retain early message, got %q", summary)
+	}
+
+	// 3. /box 参数校验与 /box reset（保留上下文）。
+	boxUsageEv := groupBase
+	boxUsageEv.MessageID = "cmd-box-usage"
+	boxUsageEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/box@diana_bot"}}}
+	if err := runtime.HandleEvent(ctx, boxUsageEv); err != nil {
+		t.Fatalf("/box usage HandleEvent: %v", err)
+	}
+	boxResetEv := groupBase
+	boxResetEv.MessageID = "cmd-box-reset"
+	boxResetEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/box@diana_bot reset"}}}
+	if err := runtime.HandleEvent(ctx, boxResetEv); err != nil {
+		t.Fatalf("/box reset HandleEvent: %v", err)
+	}
+	sent = channel.sentSnapshot()
+	if len(sent) != 5 || sent[3].Text != "用法：/box reset" || sent[4].Text != "已重置当前会话的工作区容器，聊天上下文保留。" {
+		t.Fatalf("unexpected /box replies: %+v", sent)
+	}
+	if len(runtime.contextHistory(groupBase)) != 3 {
+		t.Fatal("/box reset must preserve session context")
+	}
+
+	// 4. /task 列表与取消，以及 /stop 仅中断在途轮次但保留已有上下文。
+	session := sessionKey(groupBase)
+	subCtx1, subCancel1 := context.WithCancel(ctx)
+	defer subCancel1()
+	subCtx2, subCancel2 := context.WithCancel(ctx)
+	defer subCancel2()
+	runtime.subagentMu.Lock()
+	runtime.subagentTasks = map[string]activeSubagentTask{
+		session + "\x00sub-1": {status: SubagentTaskStatus{ID: "sub-1", Phase: "running", Name: "检索资料", StartedAt: time.Now().Add(-5 * time.Second)}, cancel: subCancel1},
+		session + "\x00sub-2": {status: SubagentTaskStatus{ID: "sub-2", Phase: "running", Name: "整理表格", StartedAt: time.Now().Add(-3 * time.Second)}, cancel: subCancel2},
+	}
+	runtime.subagentMu.Unlock()
+
+	taskListEv := groupBase
+	taskListEv.MessageID = "cmd-task-list"
+	taskListEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/task@diana_bot"}}}
+	if err := runtime.HandleEvent(ctx, taskListEv); err != nil {
+		t.Fatalf("/task HandleEvent: %v", err)
+	}
+	taskCancelOneEv := groupBase
+	taskCancelOneEv.MessageID = "cmd-task-cancel-1"
+	taskCancelOneEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/task@diana_bot cancel sub-1"}}}
+	if err := runtime.HandleEvent(ctx, taskCancelOneEv); err != nil {
+		t.Fatalf("/task cancel sub-1 HandleEvent: %v", err)
+	}
+	if subCtx1.Err() == nil || subCtx2.Err() != nil {
+		t.Fatalf("expected only sub-1 cancelled: sub1=%v sub2=%v", subCtx1.Err(), subCtx2.Err())
+	}
+
+	// 启动一轮卡住的生成，再用引用本机消息发 /stop 打断，确认旧上下文 3 条仍在。
+	botBubble := groupBase
+	botBubble.UserID = "10001"
+	botBubble.Outbound = true
+	botBubble.MessageID = "bot-msg-for-stop"
+	botBubble.RawMessage = "上一句回复"
+	runtime.remember(botBubble)
+
+	inFlight := groupBase
+	inFlight.UserID = "member-1"
+	inFlight.MessageID = "in-flight-stop"
+	inFlight.ToMe = true
+	inFlight.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "慢问题"}}}
+	doneCh := make(chan string, 1)
+	go func() {
+		outcome, _ := runtime.replyAndRecordTurn(ctx, inFlight, "慢问题", "replied")
+		doneCh <- outcome
+	}()
+	select {
+	case <-blocker.started:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for in-flight LLM")
+	}
+
+	stopEv := groupBase
+	stopEv.MessageID = "cmd-stop"
+	stopEv.Quoted = &QuotedMessage{MessageID: "bot-msg-for-stop", UserID: "10001", GroupID: groupBase.GroupID}
+	stopEv.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "/stop"}}}
+	if err := runtime.HandleEvent(ctx, stopEv); err != nil {
+		t.Fatalf("/stop HandleEvent: %v", err)
+	}
+	select {
+	case outcome := <-doneCh:
+		if outcome != "superseded_session_reset" {
+			t.Fatalf("expected aborted outcome superseded_session_reset, got %q", outcome)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("timed out waiting for /stop to abort in-flight turn")
+	}
+	if subCtx2.Err() == nil {
+		t.Fatal("expected /stop to cancel remaining session subagent sub-2")
+	}
+	if got := len(runtime.contextHistory(groupBase)); got != 4 {
+		t.Fatalf("expected /stop to preserve existing 4 context messages (3 + botBubble) without control leak, got %d", got)
+	}
+	sent = channel.sentSnapshot()
+	last := sent[len(sent)-1].Text
+	if last != "已中断当前会话正在执行的任务，已有上下文保留。" {
+		t.Fatalf("unexpected /stop reply: %q", last)
+	}
+}

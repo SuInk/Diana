@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Adapted from MaiBot official_configs.py and maisaka_generator_base.py at
 // f9ec3670a3638d6a4708ee5253f7ffe2838c9415. See NOTICE.md.
-package maibotreply
+package replycomposer
 
 import "strings"
 
