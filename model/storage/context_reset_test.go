@@ -144,3 +144,46 @@ func TestContextHistoryMigratesExistingDatabase(t *testing.T) {
 		t.Fatalf("reset migrated context=%v err=%v", got, err)
 	}
 }
+
+func TestContextResetCancelsPendingInboundEventsForTargetSessionOnly(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "reset-inbound.db")
+	store, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	now := time.Now()
+	sessionA := "tg:group:-1001"
+	sessionB := "tg:group:-1002"
+	queuedA := assistant.MessageEvent{
+		Kind:      assistant.EventKindGroup,
+		GroupID:   "-1001",
+		UserID:    "u1",
+		MessageID: "q-a-1",
+		Time:      now.Unix(),
+		Segments:  []assistant.MessageSegment{{Type: "text", Data: map[string]string{"text": "旧排队消息"}}},
+	}
+	queuedB := queuedA
+	queuedB.GroupID = "-1002"
+	queuedB.MessageID = "q-b-1"
+
+	if _, inserted, err := store.EnqueueInboundEvent(ctx, sessionA, queuedA); err != nil || !inserted {
+		t.Fatalf("enqueue A: inserted=%v err=%v", inserted, err)
+	}
+	if _, inserted, err := store.EnqueueInboundEvent(ctx, sessionB, queuedB); err != nil || !inserted {
+		t.Fatalf("enqueue B: inserted=%v err=%v", inserted, err)
+	}
+
+	if err := store.ResetContextHistory(ctx, sessionA, now); err != nil {
+		t.Fatalf("reset A: %v", err)
+	}
+	item, ok, err := store.ClaimNextInboundEvent(ctx, "worker", time.Now().Add(time.Minute))
+	if err != nil || !ok || item.Session != sessionB {
+		t.Fatalf("expected only sessionB to remain claimable, claimed=%+v ok=%v err=%v", item, ok, err)
+	}
+	if next, more, err := store.ClaimNextInboundEvent(ctx, "worker-2", time.Now().Add(time.Minute)); err != nil || more {
+		t.Fatalf("expected sessionA pending item to be cleared, claimed=%+v ok=%v err=%v", next, more, err)
+	}
+}

@@ -468,6 +468,8 @@ func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, gener
 	flight := r.beginProactiveRouteFlightLocked(key, candidates)
 	r.routeParkMu.Unlock()
 	defer r.endProactiveRouteFlight(key, flight)
+	ctx, releaseSessionRun := r.trackSessionReplyRun(ctx, sessionKey(candidates[0].Event))
+	defer releaseSessionRun()
 	// 等的这几秒里，发送者可能刚被叫停。
 	eligible := candidates[:0:0]
 	for _, candidate := range candidates {

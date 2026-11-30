@@ -48,11 +48,35 @@ func (r *Runtime) claimSourceRecallEnabled(event MessageEvent) bool {
 
 func (r *Runtime) withUserFacingPersona(event MessageEvent, messages []llm.Message) []llm.Message {
 	cfg := r.effectiveConfigForEvent(event)
-	// 语气锚点和风格描述一起注入，让这条旁路的说话方式与主回复链路保持一致。
 	limits := chatSplitLimitsForEvent(cfg, event)
-	// 心情这条旁路也要带上：主链路蔫着、旁路却活蹦乱跳，一台机器人像两个人。
 	groupVoice := r.groupLengthNormPrompt(event, cfg)
-	persona := strings.TrimSpace(cfg.personaPrompt() + "\n" + replyPresentationPrompt(!limits.SingleMessage, cfg) + "\n" + replyLineBreakPrompt(cfg) + "\n" + replyLineSplitPrompt(limits) + "\n" + groupVoice + "\n" + styleFilterPrompt(cfg, groupVoice) + "\n" + r.moodToneForConfig(cfg, event.ProfileID) + "\n" + personaClosingAnchor(cfg))
+
+	var head strings.Builder
+	head.WriteString(strings.TrimSpace(cfg.personaPrompt()))
+	if name := strings.TrimSpace(cfg.Name); name != "" {
+		appendPromptSection(&head, cfg.promptf(promptBotNameSpec, map[string]string{"name": name}))
+	}
+	if aliases := quotedPromptItems(cfg.GroupTriggers); aliases != "" {
+		appendPromptSection(&head, cfg.promptf(promptAliasSpec, map[string]string{"aliases": aliases}))
+	}
+
+	var delivery strings.Builder
+	appendPromptSection(&delivery, replyPresentationPrompt(!limits.SingleMessage, cfg))
+	appendPromptSection(&delivery, replyLineBreakPrompt(cfg))
+	appendPromptSection(&delivery, replyLineSplitPrompt(limits))
+
+	var groupCtx strings.Builder
+	appendPromptSection(&groupCtx, groupVoice)
+	appendPromptSection(&groupCtx, styleFilterPrompt(cfg, groupVoice))
+
+	var instructions strings.Builder
+	wrapXMLSection(&instructions, "delivery_and_format", delivery.String())
+	wrapXMLSection(&instructions, "group_context", groupCtx.String())
+	wrapXMLSection(&instructions, "mood", r.moodToneForConfig(cfg, event.ProfileID))
+	wrapXMLSection(&instructions, "persona_anchor", personaClosingAnchor(cfg))
+	wrapXMLSection(&head, "instructions", instructions.String())
+
+	persona := strings.TrimSpace(head.String())
 	if persona == "" {
 		return messages
 	}

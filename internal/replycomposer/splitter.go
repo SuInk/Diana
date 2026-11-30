@@ -3,7 +3,7 @@
 // _merge_processed_segments_to_max_count, _finish_response) and
 // src/config/official_configs.py (ResponseSplitterConfig) at
 // b7f36825463413c47e61d44fe8a93427f6fe5a6f. See NOTICE.md.
-package maibotreply
+package replycomposer
 
 import (
 	"regexp"

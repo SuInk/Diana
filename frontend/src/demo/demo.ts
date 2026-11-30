@@ -522,7 +522,7 @@ function demoMemorySource(memory: UserStructuredMemory): AssistantMemorySource {
 }
 
 
-// 青禾在 QQ 和 Telegram 上各有一个号，用「绑定账号」验证码自助关联过。
+// 青禾在 QQ 和 Telegram 上各有一个号，用「/bind」验证码自助关联过。
 const demoIdentityPeople: IdentityPerson[] = [
   {
     person_id: "demo-person-qinghe",

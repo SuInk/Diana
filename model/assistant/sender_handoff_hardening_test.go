@@ -73,7 +73,7 @@ func TestSenderBurstNeverAbsorbsUnpreprocessedVoice(t *testing.T) {
 
 // 主人命令和编码任务确认码必须在自己那一轮生效：后一条不能把它们接走。
 func TestSenderBurstNeverAbsorbsOwnerCommands(t *testing.T) {
-	for _, command := range []string{"提醒 列表", "清空上下文", "订阅 取消 abc"} {
+	for _, command := range []string{"/help", "/new", "/task status"} {
 		t.Run(command, func(t *testing.T) {
 			provider := &burstReplyProvider{}
 			disabled := false
@@ -84,7 +84,7 @@ func TestSenderBurstNeverAbsorbsOwnerCommands(t *testing.T) {
 			first.Time, second.Time = 1_800_000_000, 1_800_000_002
 			arriveTogether(runtime, first, second)
 			if !runtime.wouldHandleOwnerCommand(first, command) {
-				t.Fatalf("%q should be recognised as an owner command", command)
+				t.Fatalf("%q should be recognised as a control command", command)
 			}
 			if outcome, err := runtime.replyAndRecord(context.Background(), second, "今天天气怎么样", "replied"); err != nil || outcome != "replied" {
 				t.Fatalf("second outcome=%q err=%v", outcome, err)
@@ -97,10 +97,10 @@ func TestSenderBurstNeverAbsorbsOwnerCommands(t *testing.T) {
 			}
 		})
 	}
-	// 别人发同样的字不是主人命令，照常能接。
+	// 普通话术不是控制命令，照常能接。
 	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	if runtime.wouldHandleOwnerCommand(privateEvent("10002", "20223", "提醒 列表"), "提醒 列表") {
-		t.Fatal("a non-owner message is not an owner command")
+	if runtime.wouldHandleOwnerCommand(privateEvent("10002", "20223", "随便聊聊"), "随便聊聊") {
+		t.Fatal("ordinary message must not match owner/control command")
 	}
 }
 

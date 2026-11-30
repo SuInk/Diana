@@ -245,32 +245,6 @@ func twoBotReminderStore() *stubReminderStore {
 	}}
 }
 
-// 提醒 列表 / 提醒 删除 是主人命令，只管这台机器人名下的条目。
-func TestReminderOwnerCommandsStayOnOwnBot(t *testing.T) {
-	store := twoBotReminderStore()
-	rt := sharedDirRuntime(t, store)
-
-	listed, handled := rt.handleOwnerCommand(ownerEventA(), "提醒 列表")
-	if !handled || !strings.Contains(listed, "rem-a") {
-		t.Fatalf("A 的列表缺了自己的提醒：%q", listed)
-	}
-	if strings.Contains(listed, "rem-b") || strings.Contains(listed, "B 的提醒原文") {
-		t.Fatalf("A 的主人看到了 B 的提醒：%q", listed)
-	}
-
-	reply, _ := rt.handleOwnerCommand(ownerEventA(), "提醒 删除 repo-b")
-	if !strings.Contains(reply, "没有找到") {
-		t.Fatalf("A 的主人删掉了 B 的仓库订阅：%q", reply)
-	}
-	if len(store.items) != 6 {
-		t.Fatalf("B 的条目被删了：%#v", store.items)
-	}
-	reply, _ = rt.handleOwnerCommand(ownerEventB(), "提醒 删除 repo-b")
-	if reply != "提醒已删除。" || len(store.items) != 5 {
-		t.Fatalf("B 的主人删自己的订阅：%q items=%d", reply, len(store.items))
-	}
-}
-
 // 聊天工具里的「查全部」「查指定用户」、RSS 和仓库订阅的主人视角同样只到本机器人为止。
 func TestOwnerTaskToolsStayOnOwnBot(t *testing.T) {
 	store := twoBotReminderStore()

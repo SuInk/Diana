@@ -54,7 +54,7 @@ var behaviorSettings = []behaviorSetting{
 		func(g *GroupConfig) **bool { return &g.ReplyLineSplitEnabled }, func(c *BotConfig) **bool { return &c.ReplyLineSplitEnabled }),
 	boolBehavior("natural_reply_split_enabled", "长回复按语义自然拆成几个气泡", true,
 		func(g *GroupConfig) **bool { return &g.NaturalReplySplitEnabled }, func(c *BotConfig) **bool { return &c.NaturalReplySplitEnabled }),
-	boolBehavior("typing_delay_enabled", "按字数模拟打字延迟再发出", false,
+	boolBehavior("typing_delay_enabled", "按字数模拟打字延迟再发出", true,
 		func(g *GroupConfig) **bool { return &g.TypingDelayEnabled }, func(c *BotConfig) **bool { return &c.TypingDelayEnabled }),
 	withGroupClear(boolBehavior("forward_reply_enabled", "超长回复改用合并转发卡片发送", false,
 		func(g *GroupConfig) **bool { return &g.ForwardReplyEnabled }, func(c *BotConfig) **bool { return &c.ForwardReplyEnabled }),

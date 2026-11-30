@@ -84,7 +84,7 @@ func newReplyRunHooks(kind EventKind, configs ...BotConfig) agent.RunHooks {
 				if kind == EventKindGroup {
 					parts = append(parts, configs[0].prompt(promptReplyCasualTakeSpec))
 				}
-				check := "【输出前检查】\n" + joinPromptSections(parts...)
+				check := "【输出前检查】\n<system-reminder>\n" + joinPromptSections(parts...) + "\n</system-reminder>"
 				req.Messages = append(req.Messages, llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: check})
 			}
 			return req, nil

@@ -67,8 +67,8 @@ func (r *Runtime) removeQuotedStickers(ctx context.Context, event MessageEvent) 
 
 // runOwnerStickerRemove 是主人的内置指令 /remove：回复那张表情包发这句，直接执行，
 // 不过模型。别的说法交给 Agent 的 sticker_remove 工具去理解。
-func runOwnerStickerRemove(r *Runtime, event MessageEvent, _ string) string {
-	result, err := r.removeQuotedStickers(context.Background(), event)
+func runOwnerStickerRemove(ctx context.Context, r *Runtime, event MessageEvent) string {
+	result, err := r.removeQuotedStickers(ctx, event)
 	switch {
 	case errors.Is(err, errStickerRemoveNoStore):
 		return err.Error() + "。"

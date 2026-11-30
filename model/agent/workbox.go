@@ -1001,7 +1001,7 @@ func (u BoxDiskUsage) Message() string {
 	if u.Refused {
 		action = "这次没有执行"
 	}
-	return fmt.Sprintf("本会话的工作区%s，上限 %s，%s。可以用 box_reset（主人发「清空上下文」也会清空）清空工作区，或者先删掉不要的文件（比如 rm -rf 用不上的仓库、.home/.cache）再试。", used, FormatBoxBytes(u.LimitBytes), action)
+	return fmt.Sprintf("本会话的工作区%s，上限 %s，%s。可以用 box_reset（或主人发「/box reset」「/new」）清空工作区，或者先删掉不要的文件（比如 rm -rf 用不上的仓库、.home/.cache）再试。", used, FormatBoxBytes(u.LimitBytes), action)
 }
 
 // FormatBoxBytes 把字节数写成人读的 MB / GB。

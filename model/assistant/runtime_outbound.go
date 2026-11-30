@@ -250,6 +250,9 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	// 图片审核放在抑制分支之后：那个分支会带着新 ctx 重进本函数一次，放在前面就会
 	// 为同一组图跑两遍模型（和 sendForwardNodesWithResult 的文字审核同理）。
 	msg = r.auditOutgoingImages(ctx, event, msg)
+	if replyTriggerGateEnabled(ctx) && errors.Is(context.Cause(ctx), errSessionResetAborted) {
+		return nil, errSessionResetAborted
+	}
 	if err := r.interruptedReplyError(ctx, event); err != nil {
 		return nil, err
 	}
@@ -325,13 +328,17 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	outboundTurnFromContext(ctx).recordSentMessage(msg)
 	outboundTurnFromContext(ctx).recordSentMessageID(messageID)
 	r.groupOwnSends.note(event, time.Now())
-	r.sessionSends.note(event, outboundTurnID(ctx), msg, time.Now())
-	// 连发交接据此落定（见 sender_burst.go）。结果不明的发送经回推或历史确认送达后
-	// 也走到这里（confirmOutboundOutcome 返回成功）；确认不了的是
-	// errOutboundOutcomeUnconfirmed 另记为结果不明，不能通过补充消息重排而重发。
-	r.noteSenderTurnDelivered(ctx, event)
-	if !r.rememberTelegramPhotoResults(ctx, event, msg, result) {
-		r.rememberOutgoingWithMessageIDAndTime(ctx, event, msg, messageID, sentTime)
+	if outboundContextRememberEnabled(ctx) {
+		r.sessionSends.note(event, outboundTurnID(ctx), msg, time.Now())
+		// 连发交接据此落定（见 sender_burst.go）。结果不明的发送经回推或历史确认送达后
+		// 也走到这里（confirmOutboundOutcome 返回成功）；确认不了的是
+		// errOutboundOutcomeUnconfirmed 另记为结果不明，不能通过补充消息重排而重发。
+		r.noteSenderTurnDelivered(ctx, event)
+		if !r.rememberTelegramPhotoResults(ctx, event, msg, result) {
+			r.rememberOutgoingWithMessageIDAndTime(ctx, event, msg, messageID, sentTime)
+		}
+	} else {
+		r.markConsumedControlMessageID(sessionKey(event), messageID)
 	}
 	return result, nil
 }

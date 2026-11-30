@@ -106,8 +106,8 @@ func TestLegacySoulFoldsIntoSoulMarkdown(t *testing.T) {
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1", ProfileID: "bot-a"}
 	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, false, nil)
-	if !strings.HasPrefix(head, cfg.SystemPrompt) {
-		t.Fatal("SOUL.md is not at the very front of the stable head")
+	if !strings.HasPrefix(head, cfg.SystemPrompt) || !strings.Contains(head, "<instructions>") {
+		t.Fatal("SOUL.md is not at the very front of the stable head ahead of <instructions>")
 	}
 	if strings.Contains(tail, "【你的品格】") {
 		t.Fatalf("soul leaked into the per-speaker tail: %s", tail)
@@ -198,5 +198,40 @@ func TestSelfAvatarPromptFollowsSoulWhenAvatarToolExists(t *testing.T) {
 	head, _ = runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, false, nil)
 	if strings.Contains(head, "你的样子就是自己的头像") {
 		t.Fatal("without the agent there is no tool to look at the avatar; the line must not be injected")
+	}
+}
+
+func TestSystemPromptUsesXMLPartitionsAndKeepsRulesPersonaNeutral(t *testing.T) {
+	cfg := BotConfig{
+		ID:           "bot-xml",
+		Name:         "星野",
+		Platform:     PlatformOneBotV11,
+		SystemPrompt: "# 星野\n\n## 她是谁\n说话非常克制，几乎不接玩笑。",
+	}
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	head, _ := rt.systemPromptPartsWithRelationshipAndAgentTools(
+		MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", ProfileID: "bot-xml"},
+		nil, false, RelationshipPolicy{}, true, nil,
+	)
+	orderedTags := []string{
+		cfg.SystemPrompt,
+		"<instructions>",
+		"<delivery_and_format>", "</delivery_and_format>",
+		"<tool_guidelines>", "</tool_guidelines>",
+		"<history_and_identity>", "</history_and_identity>",
+		"<verification>", "</verification>",
+		"<safety_and_refusal>", "</safety_and_refusal>",
+		"</instructions>",
+	}
+	prev := -1
+	for _, tag := range orderedTags {
+		idx := strings.Index(head, tag)
+		if idx <= prev {
+			t.Fatalf("XML section %q missing or out of order in head:\n%s", tag, head)
+		}
+		prev = idx
+	}
+	if strings.Contains(replyCasualTakeRule, "少用「呀/啦/诶」") || strings.Contains(personaVoiceDigest(cfg), "始终保持真实情绪") {
+		t.Fatalf("built-in hooks still coerce persona tone: casual=%q digest=%q", replyCasualTakeRule, personaVoiceDigest(cfg))
 	}
 }

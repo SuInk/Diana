@@ -1422,8 +1422,8 @@ async function load(showFeedback = false): Promise<void> {
         ...(config.profiles ?? []).map((profile) => [profile.id, profile.reply_line_split_enabled ?? false])
       ]);
       typingDelayDefaults.value = Object.fromEntries([
-        ["", current.typing_delay_enabled ?? false],
-        ...(config.profiles ?? []).map((profile) => [profile.id, profile.typing_delay_enabled ?? false])
+        ["", current.typing_delay_enabled ?? true],
+        ...(config.profiles ?? []).map((profile) => [profile.id, profile.typing_delay_enabled ?? true])
       ]);
       styleFilterDefaults.value = Object.fromEntries([
         ["", current.style_filter_enabled ?? true],

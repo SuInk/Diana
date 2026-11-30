@@ -58,9 +58,9 @@ var promptProactiveNewsTopicSpec = registerPrompt(PromptSpec{
 
 // proactiveNewsMaterialGuide 接在搜索结果后面，告诉生成那一步怎么用。只说「都不合适就
 // 照上面的规则」时，模型会拿冷场规则里「真有话想说才开口」去卡新闻，对得上的也全 SKIP。
-const proactiveNewsMaterialGuide = `这些是按群里最近在聊的东西搜到的。和群里聊过的东西对得上、群友多半还不知道的新鲜事（新版本、新 DLC、比赛结果、官宣），本身就是开口的好理由，不用再等别的契机：挑一条用你自己的口吻随口聊起来，像刚刷到一样，说说你的看法或者问问群友怎么看。
-- 只说一件事，不要播报腔、不要列清单、不要贴链接，新闻里没写的细节不要编。
-- 搜到的是旧闻、和群里聊的对不上、或者只是资料文档，就别用，照上面的规则来。`
+const proactiveNewsMaterialGuide = `这些是顺着群里最近聊过的东西搜到的近期动态。只有真的跟群友兴趣对得上、且值得闲聊的新鲜事（新版本、新 DLC、比赛结果、官宣），才用你自己的人设口吻顺手聊一句（像平日在群里甩一句近况或吐槽一样）。
+- 只挑一件事、1~2 句短话，不要播报新闻腔（「我刚刷到…」）、不要用「大家怎么看」收尾、不要列清单或贴链接，新闻里没写的细节不要编。
+- 搜到的是旧闻、和群里聊的对不上，或者只是资料文档，就别用；没别的话想说就直接 [SKIP]。`
 
 var promptProactiveNewsMaterialSpec = registerPrompt(PromptSpec{
 	Key:     "social.proactive_news_material",

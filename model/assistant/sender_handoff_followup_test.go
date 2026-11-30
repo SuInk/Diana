@@ -168,22 +168,13 @@ func TestSenderBurstNeverAbsorbsPrefixedPluginCommands(t *testing.T) {
 // 执行那边也确实接得住（这里只跑没有副作用的几条）。
 func TestOwnerCommandTableDrivesBothPaths(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	for _, owner := range ownerCommands {
-		text := owner.exact
-		if text == "" {
-			text = owner.prefix + "abc"
-		}
-		event := privateEvent("10001", "20321", text)
+	for _, text := range []string{"/help", "/status", "/new", "/stop", "/compact", "/box reset", "/task", "/model", "/remove"} {
+		event := privateEvent("10001", "20321-"+text, text)
 		if !runtime.wouldHandleOwnerCommand(event, text) {
-			t.Fatalf("owner command %q is not recognised by the pure check", text)
+			t.Fatalf("slash command %q is not recognised by the pure check", text)
 		}
-		if runtime.wouldHandleOwnerCommand(privateEvent("10002", "20322", text), text) {
-			t.Fatalf("%q from a non-owner must not count as an owner command", text)
-		}
-	}
-	for _, text := range []string{"帮助", "菜单", "群 列表"} {
-		if _, handled := runtime.handleOwnerCommand(privateEvent("10001", "20323", text), text); !handled {
-			t.Fatalf("handleOwnerCommand did not handle %q", text)
+		if _, handled := runtime.handleSlashControlCommand(context.Background(), privateEvent("10001", "20323-"+text, text), text); !handled {
+			t.Fatalf("handleSlashControlCommand did not handle %q", text)
 		}
 	}
 	if runtime.wouldHandleOwnerCommand(privateEvent("10001", "20324", "今天天气怎么样"), "今天天气怎么样") {

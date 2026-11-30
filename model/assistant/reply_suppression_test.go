@@ -575,33 +575,6 @@ func TestReplySuppressionBlocksReplyActivatedDuringGeneration(t *testing.T) {
 	}
 }
 
-func TestReplySuppressionOwnerCanReleaseInDisabledGroup(t *testing.T) {
-	runtime := NewRuntime(BotConfig{
-		OwnerID: "10001", BotAccount: "42", DisabledGroups: []string{"123456"},
-	}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	targetEvent := MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "20002", MessageID: "blocked"}
-	if _, ok := runtime.activateReplySuppression(targetEvent, "test", time.Now()); !ok {
-		t.Fatal("activateReplySuppression() = false")
-	}
-	ownerEvent := MessageEvent{
-		Kind: EventKindGroup, GroupID: "123456", UserID: "10001", MessageID: "release",
-		Segments: []MessageSegment{
-			{Type: "at", Data: map[string]string{"qq": "20002"}},
-			{Type: "text", Data: map[string]string{"text": " 解除响应限制"}},
-		},
-	}
-	if !runtime.shouldHandleChat(ownerEvent, "解除响应限制") {
-		t.Fatal("owner release command should work even when the group is disabled")
-	}
-	reply, handled := runtime.handleOwnerCommand(ownerEvent, "解除响应限制")
-	if !handled || !strings.Contains(reply, "已解除账号 20002") {
-		t.Fatalf("owner release handled=%v reply=%q", handled, reply)
-	}
-	if _, active := runtime.activeReplySuppression(targetEvent, time.Now()); active {
-		t.Fatal("owner release did not clear response suppression")
-	}
-}
-
 func TestReplySuppressionPersistsAcrossRuntimeRestart(t *testing.T) {
 	store := &memoryReplySuppressionStore{}
 	first := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)

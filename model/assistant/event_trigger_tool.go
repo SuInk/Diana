@@ -507,21 +507,6 @@ func EventTriggerConsumesQuota(item Reminder) bool {
 	return ok && eventTriggerArmed(item, spec, time.Now())
 }
 
-func eventTriggerStatusLabel(status string) string {
-	switch status {
-	case "expired":
-		return "已到期"
-	case "cancelled":
-		return "已取消"
-	case "used":
-		return "已触发"
-	case "retrying":
-		return "上次失败"
-	default:
-		return "等待触发"
-	}
-}
-
 func eventTriggerForTool(item Reminder) *dianaEventTrigger {
 	spec, ok := EventTriggerSpec(item)
 	if !ok {

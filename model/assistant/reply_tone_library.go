@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SuInk/diana/internal/maibotreply"
+	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 	"github.com/google/uuid"
 )
 

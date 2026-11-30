@@ -920,56 +920,51 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if registry != nil {
 		shared = r.allowedAgentToolNamesForEvent(event, RelationshipPolicy{})
 	}
-	place := func(names ...string) *strings.Builder {
+	var deliveryBuf, toolRulesBuf, historyBuf, verifyBuf, safetyBuf strings.Builder
+	placeInto := func(dst *strings.Builder, names ...string) *strings.Builder {
 		if shared == nil {
-			return &builder
+			return dst
 		}
 		for _, name := range names {
 			if !shared[name] {
 				return &speakerRules
 			}
 		}
-		return &builder
+		return dst
 	}
-	// SOUL.md 排在整条系统提示词的最前面，不加任何包装：她是谁、在乎什么、为什么，
-	// 后面所有规则都在它的框架里读。
+	// SOUL.md 直接排在整条系统提示词最前面，不破坏前缀截取契约（resident_context.go）；
+	// 紧接着用 <instructions> 里的 XML 分区把系统运行规范与上方人设完全隔开。
 	builder.WriteString(cfg.personaPrompt())
 	if name := strings.TrimSpace(cfg.Name); name != "" {
 		appendPromptSection(&builder, cfg.promptf(promptBotNameSpec, map[string]string{"name": name}))
 	}
-	// 长相默认照自己的头像（见 self_avatar.go）；看不了头像时说了也没用，不加。
-	if agentEnabled && registry != nil && hasTool(dianaRemoteImageToolName) {
-		appendPromptSection(place(dianaRemoteImageToolName), cfg.prompt(promptSelfAvatarSpec))
-	}
-	appendPromptSection(&builder, replyLineBreakPrompt(cfg))
-	// 回复形式规则（约 5K 字：节奏、emoji、分条、长文分组、发送方式标记）只随机器人配置
-	// 变，按配置的默认分条方式进 head。10-27 生产 DeepSeek 主回复的尾部平均 1.9 万字、
-	// 每轮重算，这段占四分之一以上。#1054 把它挪去尾部是因为本轮要求「一次发完」时
-	// 整段会换成另一版，前缀从这里分叉；现在 head 只放默认版，本轮不同的那一句在
-	// 尾部单独覆盖（replyPresentationOverride）。
-	appendPromptSection(&builder, replyPresentationPrompt(!chatSplitLimitsFrom(cfg).SingleMessage, cfg))
-	// 实时时钟不再拼进人设提示词：它每秒都不同，会让这段最长的 system 提示词永远
-	// 无法命中供应商的前缀缓存。改由 runtimeClockPrompt 作为尾部独立 system 消息注入。
-	if cfg.ReplyComposer != "maibot" && boolValue(cfg.PromptChineseSlangHint, true) {
-		appendPromptSection(&builder, cfg.prompt(promptChineseSlangSpec))
-	}
-	// 群聊场景说明（被点名 / 主动接话）逐轮切换，在下面的 tail 里注入；head 只留
-	// 同会话里一直成立的那段（群聊留群身份区别，私聊留私聊场景说明）。
-	switch event.Kind {
-	case EventKindGroup:
-		builder.WriteString("\n" + cfg.prompt(promptGroupOwnerDistinctionSpec))
-	case EventKindPrivate:
-		builder.WriteString("\n" + cfg.prompt(promptPrivateScopeSpec))
-	}
 	// 称呼不分群聊私聊：私聊里没有触发这回事，但「别人怎么叫你」仍然是身份的一部分。
 	if aliases := quotedPromptItems(cfg.GroupTriggers); aliases != "" {
-		builder.WriteString("\n" + cfg.promptf(promptAliasSpec, map[string]string{"aliases": aliases}))
+		appendPromptSection(&builder, cfg.promptf(promptAliasSpec, map[string]string{"aliases": aliases}))
 	}
+	// 长相默认照自己的头像（见 self_avatar.go）；看不了头像时说了也没用，不加。
+	if agentEnabled && registry != nil && hasTool(dianaRemoteImageToolName) {
+		appendPromptSection(placeInto(&builder, dianaRemoteImageToolName), cfg.prompt(promptSelfAvatarSpec))
+	}
+
+	// <delivery_and_format> 只管排版和投递标记，不改变上方人设（SOUL.md）的性格与说话口吻。
+	appendPromptSection(&deliveryBuf, "以下是投递格式、事实核验、安全与工具边界规则；它们只约束能做什么和怎么排版，不改变上方人设（SOUL.md）里的性格、语气与说话习惯。")
+	appendPromptSection(&deliveryBuf, replyLineBreakPrompt(cfg))
+	// 回复形式规则（节奏、emoji、分条、长文分组、发送方式标记）只随机器人配置变，按默认分条方式进 head；
+	// 本轮不同的那一句在尾部单独覆盖（replyPresentationOverride）。
+	appendPromptSection(&deliveryBuf, replyPresentationPrompt(!chatSplitLimitsFrom(cfg).SingleMessage, cfg))
+	if cfg.ReplyComposer != "maibot" && boolValue(cfg.PromptChineseSlangHint, true) {
+		appendPromptSection(&deliveryBuf, cfg.prompt(promptChineseSlangSpec))
+	}
+	if boolValue(cfg.PromptInjectPlaintextRules, true) {
+		appendPromptSection(&deliveryBuf, platformOutputRulesForConfig(cfg))
+	}
+
 	if agentEnabled && tools.Owner && hasTool("llm_config") {
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolLLMConfigSpec))
 	}
 	if agentEnabled && hasTool(dianaGitHubToolName) {
-		place(dianaGitHubToolName).WriteString("\n" + cfg.prompt(promptToolRepositoryIssuesSpec))
+		appendPromptSection(placeInto(&toolRulesBuf, dianaGitHubToolName), cfg.prompt(promptToolRepositoryIssuesSpec))
 	}
 	// 群管动作只对主人、群主和群管理员出现在工具 schema 里；提示词跟着 schema 走，且必须
 	// 进随发言者变化的尾部，不能写进按前缀缓存的稳定头部（否则不同身份的提示词会提前分叉）。
@@ -987,10 +982,11 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		keepIndex = strings.TrimSpace(keepIndexPrompt(cfg, r.workspaceFiles(event), firstNonEmpty(event.ProfileID, cfg.ID)))
 	}
 	if agentEnabled && hasAnyTool(dianaChatHistoryToolName, dianaHistoryImagesToolName) {
-		place(dianaChatHistoryToolName, dianaHistoryImagesToolName).WriteString("\n" + cfg.prompt(promptInternalIdentifiersSpec))
+		dst := placeInto(&toolRulesBuf, dianaChatHistoryToolName, dianaHistoryImagesToolName)
+		appendPromptSection(dst, cfg.prompt(promptInternalIdentifiersSpec))
 		// 引用被管理员关掉时不教这一手：那是「永不带引用」的明确配置。
 		if replyReferenceMode(cfg) != ReplyDecorationOff {
-			place(dianaChatHistoryToolName, dianaHistoryImagesToolName).WriteString("\n" + cfg.prompt(promptQuoteHistoryMessageSpec))
+			appendPromptSection(dst, cfg.prompt(promptQuoteHistoryMessageSpec))
 		}
 	}
 	if agentEnabled && tools.Owner && hasTool("relationship") {
@@ -1011,7 +1007,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		speakerRules.WriteString("\n" + cfg.prompt(promptModelUndisclosedSpec))
 	case !agentEnabled || !hasTool(dianaRuntimeModelToolName):
 	case everyone:
-		place(dianaRuntimeModelToolName).WriteString("\n" + cfg.prompt(promptToolRuntimeModelSpec))
+		appendPromptSection(placeInto(&toolRulesBuf, dianaRuntimeModelToolName), cfg.prompt(promptToolRuntimeModelSpec))
 	default:
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolRuntimeModelSpec))
 	}
@@ -1021,57 +1017,66 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolVersionNoRepositorySpec))
 	}
 	if agentEnabled && hasTool(dianaCodingToolName) {
-		place(dianaCodingToolName).WriteString("\n" + cfg.prompt(promptToolCodingSpec))
+		appendPromptSection(placeInto(&toolRulesBuf, dianaCodingToolName), cfg.prompt(promptToolCodingSpec))
 	}
 	// 单个工具怎么用写在它自己的描述和参数说明里（docs/tool-descriptions.md），这里只留
-	// 跨工具的规则。表情包是她说话方式的一部分（send 的 sticker 字段），只留一句邀请：
-	// 整段挪进字段说明后回放里配图率从 10/38 掉到 7/38。配图顺序随机器人配置变，也在这里说。
+	// 跨工具的规则。表情包是她说话方式的一部分（send 的 sticker 字段），只留一句邀请。
 	if agentEnabled && hasTool(dianaStickerToolName) {
-		place(dianaStickerToolName).WriteString("\n" + cfg.prompt(promptStickerInviteSpec))
+		dst := placeInto(&toolRulesBuf, dianaStickerToolName)
+		appendPromptSection(dst, cfg.prompt(promptStickerInviteSpec))
 		if rule := stickerReplyOrderPrompt(cfg.StickerReplyOrder); rule != "" {
-			place(dianaStickerToolName).WriteString("\n" + rule)
+			appendPromptSection(dst, rule)
 		}
 	}
 	// 走 platform 的平台上群资料的说明都在 platform、match_avatar 的描述里；其余平台的
 	// group_directory 描述就是这段规则本身，目录只截一行，仍放一份在头部。
 	groupEvent := groupToolEventForConfig(event, cfg)
 	if agentEnabled && !r.groupToolUsesPlatform(groupEvent) && hasTool(r.groupToolName(groupEvent)) {
-		place(r.groupToolName(groupEvent)).WriteString("\n" + r.groupToolPrompt(groupEvent, cfg))
+		appendPromptSection(placeInto(&toolRulesBuf, r.groupToolName(groupEvent)), r.groupToolPrompt(groupEvent, cfg))
 	}
-	builder.WriteString("\n" + cfg.prompt(promptRelationshipTierSpec) + identityAuthorityPrompt(event, cfg))
-	builder.WriteString("\n" + cfg.prompt(promptLongTermMemorySpec))
-	// 下面几段原来跟着各自的数据在尾部，逐字不变却每轮重算（10-27 生产 DeepSeek 主回复
-	// 尾部平均 1.9 万字，这几段相邻两轮 100% 相同）。数据留在尾部，说明挪到这里。
-	builder.WriteString("\n" + structuredMemoryTimeRule)
-	builder.WriteString(capabilityPermissionRule)
-	builder.WriteString("\n" + cfg.prompt(promptMessageAddressingSpec))
+	if agentEnabled {
+		appendPromptSection(&toolRulesBuf, toolExecutionStatusRule)
+	}
+
+	// <history_and_identity> 收敛历史格式、身份区分与记忆读法。
+	switch event.Kind {
+	case EventKindGroup:
+		appendPromptSection(&historyBuf, cfg.prompt(promptGroupOwnerDistinctionSpec))
+	case EventKindPrivate:
+		appendPromptSection(&historyBuf, cfg.prompt(promptPrivateScopeSpec))
+	}
+	appendPromptSection(&historyBuf, cfg.prompt(promptRelationshipTierSpec)+identityAuthorityPrompt(event, cfg))
+	appendPromptSection(&historyBuf, cfg.prompt(promptLongTermMemorySpec))
+	historyBuf.WriteString("\n" + structuredMemoryTimeRule + capabilityPermissionRule)
+	appendPromptSection(&historyBuf, cfg.prompt(promptMessageAddressingSpec))
 	if event.Kind == EventKindGroup {
-		// 历史行格式和群身份段的含义逐字不变，以前跟着尾部的发言者、群身份数据每换一个人
-		// 说话重发一遍。
-		appendPromptSection(&builder, groupHistoryPrefixRule+speakerGroupIdentityRule)
-		appendPromptSection(&builder, replyMentionRules(cfg))
+		appendPromptSection(&historyBuf, groupHistoryPrefixRule+speakerGroupIdentityRule)
+		appendPromptSection(&historyBuf, replyMentionRules(cfg))
 	}
+	appendPromptSection(&historyBuf, cfg.prompt(promptCurrentMessageSpec))
+	appendPromptSection(&historyBuf, historyFormatPrompt(event, cfg))
+	appendPromptSection(&historyBuf, cfg.prompt(promptAdjacentSupplementSpec))
+
+	// <verification> 统一放事实验证与自我核查底线。
+	appendPromptSection(&verifyBuf, cfg.prompt(promptToolFindingsSpec))
+	appendPromptSection(&verifyBuf, cfg.prompt(promptFactVerificationSpec))
+	appendPromptSection(&verifyBuf, cfg.prompt(promptSelfCharacterizationSpec))
+	appendPromptSection(&verifyBuf, cfg.prompt(promptSelfObservationSpec))
+	appendPromptSection(&verifyBuf, selfConnectionPromptForConfig(cfg))
+
+	// <safety_and_refusal> 放拒答阶梯与静默出口。
+	appendPromptSection(&safetyBuf, refusalStrategyPrompt(cfg.RefusalStrategy, cfg))
 	if agentEnabled {
-		appendPromptSection(&builder, toolExecutionStatusRule)
+		appendPromptSection(&safetyBuf, silentFinishPrompt(event, cfg))
 	}
-	builder.WriteString("\n" + refusalStrategyPrompt(cfg.RefusalStrategy, cfg))
-	if agentEnabled {
-		// 静默只有 send silent=true 这一个出口，没开 Agent 时说了也做不到。
-		// 它逐字不变，跟着拒答规则一起留在稳定头部：两条规则读在一起，模型才
-		// 分得清「不说话」和「拒绝」不是一回事。
-		builder.WriteString("\n" + silentFinishPrompt(event, cfg))
-	}
-	builder.WriteString("\n" + cfg.prompt(promptToolFindingsSpec))
-	builder.WriteString("\n" + cfg.prompt(promptFactVerificationSpec))
-	builder.WriteString("\n" + cfg.prompt(promptSelfCharacterizationSpec))
-	builder.WriteString("\n" + cfg.prompt(promptSelfObservationSpec))
-	appendPromptSection(&builder, selfConnectionPromptForConfig(cfg))
-	builder.WriteString("\n" + cfg.prompt(promptCurrentMessageSpec))
-	builder.WriteString("\n" + historyFormatPrompt(event, cfg))
-	builder.WriteString("\n" + cfg.prompt(promptAdjacentSupplementSpec))
-	if boolValue(cfg.PromptInjectPlaintextRules, true) {
-		appendPromptSection(&builder, platformOutputRulesForConfig(cfg))
-	}
+
+	var instructions strings.Builder
+	wrapXMLSection(&instructions, "delivery_and_format", deliveryBuf.String())
+	wrapXMLSection(&instructions, "tool_guidelines", toolRulesBuf.String())
+	wrapXMLSection(&instructions, "history_and_identity", historyBuf.String())
+	wrapXMLSection(&instructions, "verification", verifyBuf.String())
+	wrapXMLSection(&instructions, "safety_and_refusal", safetyBuf.String())
+	wrapXMLSection(&builder, "instructions", instructions.String())
 	// 尾部按「变化频率从低到高」分段，每类带独立「【…】」标题，避免逐条必变的
 	// 【当前消息的对话对象】把上面没变的场景说明、群风格、群腔调和收尾锚点拖着重发。
 	var turnScene strings.Builder
@@ -1245,6 +1250,17 @@ func appendPromptSection(builder *strings.Builder, section string) {
 	}
 	builder.WriteString("\n")
 	builder.WriteString(section)
+}
+
+func wrapXMLSection(builder *strings.Builder, tag, content string) {
+	content = strings.TrimSpace(content)
+	if content == "" {
+		return
+	}
+	if builder.Len() > 0 {
+		builder.WriteByte('\n')
+	}
+	builder.WriteString("<" + tag + ">\n" + content + "\n</" + tag + ">")
 }
 
 func renderPromptTemplate(template string, values map[string]string) string {
@@ -1528,8 +1544,8 @@ func currentPromptTextWithSemanticContext(event MessageEvent, text string, sourc
 		text = annotation.wakeGuidance()
 		wakeGuidanceAttached = true
 	} else if bareWakeMention(event, text, botID, annotation.TriggerWords) {
-		// 只是叫了一声：原话照留，接话方式作为注解跟在后面。
-		text += "\n\n" + annotation.wakeGuidance()
+		// 只是叫了一声：原话照留，接话方式放在 <system-reminder> 注解里，避免和用户原话混在一起。
+		text += "\n\n<system-reminder>\n" + annotation.wakeGuidance() + "\n</system-reminder>"
 		wakeGuidanceAttached = true
 	}
 	if currentMessageOnlyMentionsOrReplies(event, text) && !wakeGuidanceAttached {
@@ -1898,4 +1914,86 @@ func (r *Runtime) renderLLMProfiles() string {
 		lines = append(lines, fmt.Sprintf("- %s [%s] (%s / %s)", profile.Name, llm.NormalizeProfileGroup(profile.Group), profile.Config.Provider, profile.Config.Model))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// turnStatusBlock 生成贴近当前消息的极短即时状态块，从既有历史时间戳与触发方式
+// 直接派生（不改 system 前缀，不额外调用模型）。
+func (r *Runtime) turnStatusBlock(event MessageEvent, cfg BotConfig, history []MessageEvent, proactive bool) string {
+	now := event.Time
+	if now <= 0 {
+		now = r.clock().Unix()
+	}
+	atmosphere := "刚安静了一阵"
+	if event.Kind == EventKindPrivate {
+		atmosphere = "私聊说话"
+	} else {
+		recent2m := 0
+		recent10m := 0
+		for _, item := range history {
+			if item.Time <= 0 || item.Time > now {
+				continue
+			}
+			age := now - item.Time
+			if age <= 120 {
+				recent2m++
+			}
+			if age <= 600 {
+				recent10m++
+			}
+		}
+		switch {
+		case recent2m >= 5 || recent10m >= 12:
+			atmosphere = "群里正刷得热闹"
+		case recent10m >= 2:
+			atmosphere = "刚有人在聊"
+		}
+	}
+	action := "顺手看了一眼消息"
+	switch {
+	case event.Kind == EventKindNotice && event.SubType == "poke":
+		action = "被人戳了一下"
+	case event.Kind == EventKindNotice && event.SubType == "welcome":
+		action = "看到有新人进群"
+	case event.SubType == "proactive_initiative":
+		action = "群里安静了一阵，考虑要不要冒个泡"
+	case event.chatInReply || proactive:
+		action = "路过顺口插一嘴"
+	case strings.Contains(event.RawMessage, "<diana-quote") || event.Quoted != nil:
+		action = "顺着引用看上一句"
+	case bareWakeMention(event, readableEventText(event, event.RawMessage), firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)), cfg.GroupTriggers):
+		if hasRecentSameSenderMessage(history, event.UserID, now, 120) {
+			action = "被叫到接着对方刚才的话"
+		} else {
+			action = "只被叫了一声，对方还没说啥事"
+		}
+	case event.Kind == EventKindGroup:
+		action = "被叫到凑过来看消息"
+	}
+	lines := []string{"<status>"}
+	if boolValue(cfg.MoodEnabled, false) {
+		if r.moodScore(event.ProfileID, r.clock()) >= moodHappyThreshold {
+			lines = append(lines, "心情：不错")
+		} else {
+			lines = append(lines, "心情：平稳")
+		}
+	}
+	lines = append(lines, "气氛："+atmosphere, "动作："+action, "</status>")
+	return strings.Join(lines, "\n")
+}
+
+func hasRecentSameSenderMessage(history []MessageEvent, userID string, now, windowSec int64) bool {
+	userID = strings.TrimSpace(userID)
+	if userID == "" {
+		return false
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		item := history[i]
+		if item.Outbound || strings.TrimSpace(item.UserID) != userID {
+			continue
+		}
+		if item.Time > 0 && now > 0 && now-item.Time <= windowSec && now-item.Time >= 0 {
+			return true
+		}
+	}
+	return false
 }

@@ -7,7 +7,11 @@ import (
 )
 
 func TestChunkSendIntervalSimulatesTyping(t *testing.T) {
-	off := BotConfig{SendChunkIntervalMS: 500}
+	oldJitter := typingDelayJitter
+	typingDelayJitter = func() float64 { return 1.0 }
+	t.Cleanup(func() { typingDelayJitter = oldJitter })
+
+	off := BotConfig{SendChunkIntervalMS: 500, TypingDelayEnabled: boolPointer(false)}
 	if got := chunkSendInterval(off, strings.Repeat("字", 40)); got != 500*time.Millisecond {
 		t.Fatalf("typing delay off: got %v, want fixed interval", got)
 	}
@@ -16,17 +20,17 @@ func TestChunkSendIntervalSimulatesTyping(t *testing.T) {
 		next string
 		want time.Duration
 	}{
-		{"好", 500 * time.Millisecond},                            // 短消息不低于分段间隔
-		{strings.Repeat("字", 20), 2 * time.Second},               // 按字数
-		{"  " + strings.Repeat("字", 20) + "\n", 2 * time.Second}, // 首尾空白不算
-		{strings.Repeat("字", 500), maxTypingDelay},               // 长消息封顶
+		{"好", defaultTypingBaseDelay + 100*time.Millisecond},
+		{strings.Repeat("字", 20), defaultTypingBaseDelay + 2*time.Second},
+		{"  " + strings.Repeat("字", 20) + "\n", defaultTypingBaseDelay + 2*time.Second},
+		{strings.Repeat("字", 500), maxTypingDelay}, // 长消息封顶
 	} {
 		if got := chunkSendInterval(on, tc.next); got != tc.want {
 			t.Fatalf("next=%d runes: got %v, want %v", len([]rune(tc.next)), got, tc.want)
 		}
 	}
 	defaultSpeed := BotConfig{SendChunkIntervalMS: 1, TypingDelayEnabled: boolPointer(true)}
-	if got := chunkSendInterval(defaultSpeed, strings.Repeat("字", 10)); got != 10*defaultTypingDelayPerCharMS*time.Millisecond {
+	if got := chunkSendInterval(defaultSpeed, strings.Repeat("字", 10)); got != defaultTypingBaseDelay+10*defaultTypingDelayPerCharMS*time.Millisecond {
 		t.Fatalf("default speed: got %v", got)
 	}
 }

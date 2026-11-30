@@ -263,11 +263,11 @@ func identityBindCodeFrom(t *testing.T, reply string) string {
 func bindQQOwnerToTelegram(t *testing.T, r *Runtime, channel *recordingChannel) string {
 	t.Helper()
 	ctx := context.Background()
-	if !r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "绑定账号")) {
+	if !r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind")) {
 		t.Fatal("issue command not handled")
 	}
 	code := identityBindCodeFrom(t, lastIdentityReply(t, channel))
-	redeem := identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号 "+code)
+	redeem := identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind "+code)
 	redeem.SenderUsername = "alice_tg"
 	if !r.handleIdentityBind(ctx, redeem) {
 		t.Fatal("redeem command not handled")
@@ -350,10 +350,10 @@ func TestIdentityBindCodeExpiresAndIsSingleUse(t *testing.T) {
 	now := time.Unix(1_790_000_000, 0)
 	r.now = func() time.Time { return now }
 	ctx := context.Background()
-	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "绑定账号"))
+	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind"))
 	code := identityBindCodeFrom(t, lastIdentityReply(t, channel))
 	now = now.Add(identityBindCodeTTL + time.Second)
-	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号 "+code))
+	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind "+code))
 	if reply := lastIdentityReply(t, channel); !strings.Contains(reply, "已过期") {
 		t.Fatalf("expired code reply %q", reply)
 	}
@@ -362,13 +362,13 @@ func TestIdentityBindCodeExpiresAndIsSingleUse(t *testing.T) {
 	}
 
 	// 同一台机器人上兑自己的码不行，码同时作废。
-	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "绑定账号"))
+	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind"))
 	code = identityBindCodeFrom(t, lastIdentityReply(t, channel))
-	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "绑定账号 "+code))
+	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind "+code))
 	if reply := lastIdentityReply(t, channel); !strings.Contains(reply, "另一个平台") {
 		t.Fatalf("self redeem reply %q", reply)
 	}
-	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号 "+code))
+	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind "+code))
 	if reply := lastIdentityReply(t, channel); !strings.Contains(reply, "已过期") {
 		t.Fatalf("used code must be gone, reply %q", reply)
 	}
@@ -377,13 +377,13 @@ func TestIdentityBindCodeExpiresAndIsSingleUse(t *testing.T) {
 func TestIdentityBindRateLimitsWrongCodes(t *testing.T) {
 	r, channel, _ := newIdentityLinkTestRuntime(t, nil)
 	ctx := context.Background()
-	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "绑定账号"))
+	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind"))
 	code := identityBindCodeFrom(t, lastIdentityReply(t, channel))
 	wrong := identityBindWrongCode(code)
 	for range identityBindAccountFailureLimit {
-		r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestStranger, "绑定账号 "+wrong))
+		r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestStranger, "/bind "+wrong))
 	}
-	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestStranger, "绑定账号 "+code))
+	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestStranger, "/bind "+code))
 	if reply := lastIdentityReply(t, channel); !strings.Contains(reply, "次数太多") {
 		t.Fatalf("guessing account should be locked out, reply %q", reply)
 	}
@@ -402,7 +402,7 @@ func TestIdentityBindWrongCodesFromManyAccountsDoNotLockOthers(t *testing.T) {
 	ctx := context.Background()
 	for i := range 300 {
 		guesser := fmt.Sprintf("%d", 70000+i)
-		r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, guesser, "绑定账号 00000000"))
+		r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, guesser, "/bind 00000000"))
 	}
 	if reply := bindQQOwnerToTelegram(t, r, channel); !strings.Contains(reply, "已关联") {
 		t.Fatalf("bind after others' wrong guesses reply %q", reply)
@@ -418,10 +418,10 @@ func TestIdentityBindHonorsPrivateAdmission(t *testing.T) {
 	r, channel, _ := newIdentityLinkTestRuntime(t, func(qq, tg *BotConfig) {
 		tg.PrivateAdmission.Mode = PrivateAdmissionDisabled
 	})
-	if r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号")) {
+	if r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind")) {
 		t.Fatal("bot with private chat disabled must not handle the issue command")
 	}
-	if r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号 00000000")) {
+	if r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind 00000000")) {
 		t.Fatal("bot with private chat disabled must not handle the redeem command")
 	}
 	if sent := channel.sentSnapshot(); len(sent) != 0 {
@@ -431,19 +431,19 @@ func TestIdentityBindHonorsPrivateAdmission(t *testing.T) {
 	r, channel, store := newIdentityLinkTestRuntime(t, func(qq, tg *BotConfig) {
 		tg.PrivateAdmission.Mode = PrivateAdmissionOwnerOnly
 	})
-	if r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号")) {
+	if r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind")) {
 		t.Fatal("non-admitted user must not get a code")
 	}
-	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "绑定账号"))
+	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind"))
 	code := identityBindCodeFrom(t, lastIdentityReply(t, channel))
 	before := len(channel.sentSnapshot())
-	if !r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号 "+identityBindWrongCode(code))) {
+	if !r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind "+identityBindWrongCode(code))) {
 		t.Fatal("wrong code from non-admitted user should be consumed")
 	}
 	if len(channel.sentSnapshot()) != before {
 		t.Fatal("wrong code from non-admitted user must not get a reply")
 	}
-	if !r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号 "+code)) {
+	if !r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind "+code)) {
 		t.Fatal("valid code from non-admitted user should be redeemed")
 	}
 	if reply := lastIdentityReply(t, channel); !strings.Contains(reply, "已关联") || !strings.Contains(reply, "主人") {
@@ -457,27 +457,35 @@ func TestIdentityBindHonorsPrivateAdmission(t *testing.T) {
 func TestIdentityBindNotIssuedInGroupAndLeakedCodeRevoked(t *testing.T) {
 	r, channel, store := newIdentityLinkTestRuntime(t, nil)
 	ctx := context.Background()
-	if !r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindGroup, identityTestQQOwner, "绑定账号")) {
+	groupAddressed := identityTestEvent("qq", PlatformOneBotV11, EventKindGroup, identityTestQQOwner, "/bind")
+	groupAddressed.SelfID = identityTestQQBot
+	groupAddressed.Segments = []MessageSegment{
+		{Type: "at", Data: map[string]string{"qq": identityTestQQBot}},
+		{Type: "text", Data: map[string]string{"text": " /bind"}},
+	}
+	if !r.handleIdentityBind(ctx, groupAddressed) {
 		t.Fatal("group command addressed to the bot should be answered")
 	}
 	if reply := lastIdentityReply(t, channel); regexp.MustCompile(`\d{6}`).MatchString(reply) || !strings.Contains(reply, "私聊") {
 		t.Fatalf("group reply must not carry a code: %q", reply)
 	}
-	// 没 @ 机器人的群消息不回话。
+	// 没点名机器人的群内单独 /bind 静默吞掉，不回话。
 	before := len(channel.sentSnapshot())
-	quiet := identityTestEvent("qq", PlatformOneBotV11, EventKindGroup, identityTestQQOwner, "绑定账号")
+	quiet := identityTestEvent("qq", PlatformOneBotV11, EventKindGroup, identityTestQQOwner, "/bind")
 	quiet.ToMe = false
-	if r.handleIdentityBind(ctx, quiet) || len(channel.sentSnapshot()) != before {
-		t.Fatal("unaddressed group message must pass through silently")
+	if !r.handleIdentityBind(ctx, quiet) || len(channel.sentSnapshot()) != before {
+		t.Fatal("unaddressed group /bind must be silently ignored without replying")
 	}
 
-	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "绑定账号"))
+	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind"))
 	code := identityBindCodeFrom(t, lastIdentityReply(t, channel))
-	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindGroup, identityTestTGUser, "绑定账号 "+code))
+	leaked := identityTestEvent("tg", PlatformTelegram, EventKindGroup, identityTestTGUser, "/bind@tg_bot "+code)
+	leaked.SelfUsername = "tg_bot"
+	r.handleIdentityBind(ctx, leaked)
 	if reply := lastIdentityReply(t, channel); !strings.Contains(reply, "已作废") {
 		t.Fatalf("leaked code reply %q", reply)
 	}
-	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "绑定账号 "+code))
+	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind "+code))
 	if rows, _ := store.ListIdentityLinks(ctx); len(rows) != 0 {
 		t.Fatalf("code leaked in a group must not link, rows=%#v", rows)
 	}
@@ -487,7 +495,7 @@ func TestIdentityBindRejectsBotAccounts(t *testing.T) {
 	r, channel, store := newIdentityLinkTestRuntime(t, nil)
 	ctx := context.Background()
 	for _, id := range []string{identityTestQQBot, identityTestMarkedBot} {
-		r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, id, "绑定账号"))
+		r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, id, "/bind"))
 		if reply := lastIdentityReply(t, channel); !strings.Contains(reply, "机器人账号") {
 			t.Fatalf("bot account %s got reply %q", id, reply)
 		}

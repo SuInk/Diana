@@ -163,11 +163,11 @@ func TestOwnerCommandDoesNotAbsorbEarlierQuestion(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001", GroupTriggers: []string{"Diana"}, BotReplyLoopDetectionEnabled: &disabled},
 		channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	first := privateEvent("10001", "20161", "明天几点开会")
-	command := privateEvent("10001", "20162", "群 列表")
+	command := privateEvent("10001", "20162", "/status")
 	first.Time, command.Time = 1_800_000_000, 1_800_000_002
 	arriveTogether(runtime, first, command)
 
-	if outcome, err := runtime.replyAndRecord(context.Background(), command, "群 列表", "replied"); err != nil || outcome != "replied" {
+	if outcome, err := runtime.replyAndRecord(context.Background(), command, "/status", "replied"); err != nil || outcome != "replied" {
 		t.Fatalf("owner command outcome=%q err=%v", outcome, err)
 	}
 	if _, superseded := runtime.senderTurnSupersededBy(first); superseded {

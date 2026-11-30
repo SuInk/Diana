@@ -361,8 +361,31 @@ func TestWelcomeLLMModeFollowsReplyLayout(t *testing.T) {
 				t.Fatalf("%q: chunk %d = %q", tc.output, index, msg.Text)
 			}
 			if wantMention := index == 0; (msg.MentionUserID == "u1") != wantMention {
-				t.Fatalf("%q: chunk %d mention = %q", tc.output, index, msg.MentionUserID)
+				t.Fatalf("%q: chunk %d mention = %q", tc.output, index, msg.Text)
 			}
 		}
+	}
+}
+
+func TestWelcomeLLMModeUsesProactiveScopeStatusAndVoiceReminder(t *testing.T) {
+	channel := &recordingChannel{}
+	stub := &welcomeStubLLM{text: "来啦"}
+	runtime := newLLMWelcomeRuntime(BotConfig{
+		WelcomeEnabled: true,
+		WelcomeMode:    WelcomeModeLLM,
+		Name:           "Diana",
+		SystemPrompt:   "# Diana\n\n## 怎么说话\n短句自然打招呼。",
+	}, channel, stub)
+	if err := runtime.handleNotice(context.Background(), welcomeNoticeEvent("u1")); err != nil {
+		t.Fatal(err)
+	}
+	dump := welcomeRequestDump(stub.lastRequest())
+	for _, want := range []string{promptGroupScopeProactive, "<system-reminder>", "人设口吻（Diana）：", "动作：看到有新人进群"} {
+		if !strings.Contains(dump, want) {
+			t.Fatalf("welcome request missing %q:\n%s", want, dump)
+		}
+	}
+	if strings.Contains(dump, promptGroupScope) || strings.Contains(dump, "想聊这个名字本身有什么意思可以") {
+		t.Fatalf("welcome request still uses mention-only scope or forced name chatter:\n%s", dump)
 	}
 }

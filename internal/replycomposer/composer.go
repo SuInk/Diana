@@ -3,9 +3,9 @@
 // f9ec3670a3638d6a4708ee5253f7ffe2838c9415.
 // See NOTICE.md and LICENSE in this directory.
 
-// Package maibotreply ports MaiBot's text reply composition, not its planner,
+// Package replycomposer ports MaiBot's text reply composition, not its planner,
 // database, model client or delivery service. It has no runtime dependencies.
-package maibotreply
+package replycomposer
 
 import (
 	"strings"

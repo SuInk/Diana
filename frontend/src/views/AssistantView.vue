@@ -5216,7 +5216,7 @@ function setForm(config: BotProfileConfig): void {
     natural_reply_split_enabled: config.natural_reply_split_enabled ?? true,
     reply_preserve_line_breaks: config.reply_preserve_line_breaks ?? true,
     reply_line_split_enabled: config.reply_line_split_enabled ?? false,
-    typing_delay_enabled: config.typing_delay_enabled ?? false,
+    typing_delay_enabled: config.typing_delay_enabled ?? true,
     // 旧后端不回这个字段：按阈值推出实际状态，和后端的迁移规则一致。
     forward_reply_enabled: config.forward_reply_enabled ?? ((config.forward_reply_threshold ?? 0) > 0 || (config.forward_reply_chunk_threshold ?? 0) > 0),
     social_reply_enabled: config.social_reply_enabled ?? false,

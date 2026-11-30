@@ -575,6 +575,50 @@ func (r *Runtime) cancelSessionSubagentTask(event MessageEvent, id string) bool 
 	return false
 }
 
+// cancelAllSessionSubagentTasks 取消并清空指定会话里所有排队中和运行中的后台子代理任务，返回涉及的任务数。
+func (r *Runtime) cancelAllSessionSubagentTasks(session string) int {
+	if r == nil || strings.TrimSpace(session) == "" {
+		return 0
+	}
+	prefix := session + "\x00"
+	var cancels []context.CancelFunc
+	removedQueued := 0
+	r.subagentMu.Lock()
+	for key, active := range r.subagentTasks {
+		if !strings.HasPrefix(key, prefix) {
+			continue
+		}
+		if active.cancel == nil {
+			delete(r.subagentTasks, key)
+			removedQueued++
+		} else {
+			cancels = append(cancels, active.cancel)
+		}
+	}
+	r.subagentMu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+	return removedQueued + len(cancels)
+}
+
+func (r *Runtime) sessionSubagentStatuses(session string) []SubagentTaskStatus {
+	if r == nil || strings.TrimSpace(session) == "" {
+		return nil
+	}
+	prefix := session + "\x00"
+	r.subagentMu.Lock()
+	defer r.subagentMu.Unlock()
+	var statuses []SubagentTaskStatus
+	for key, active := range r.subagentTasks {
+		if strings.HasPrefix(key, prefix) {
+			statuses = append(statuses, active.status)
+		}
+	}
+	sort.Slice(statuses, func(i, j int) bool { return statuses[i].StartedAt.Before(statuses[j].StartedAt) })
+	return statuses
+}
+
 func (r *Runtime) removeSubagentTask(key string, id string) {
 	r.subagentMu.Lock()
 	defer r.subagentMu.Unlock()

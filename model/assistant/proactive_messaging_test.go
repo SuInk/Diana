@@ -308,3 +308,27 @@ func TestProactiveInitiativeNotSentWhenSafetyAuditFails(t *testing.T) {
 		t.Fatalf("events = %+v", runtime.recent)
 	}
 }
+
+func TestProactiveInitiativeUsesProactiveScopeAndStatusReminder(t *testing.T) {
+	runtime, _, stub := newProactiveRuntime(t, "[SKIP]")
+	now := time.Now()
+	rememberWarmGroup(runtime, now)
+	target := proactiveTarget{
+		event: MessageEvent{Kind: EventKindGroup, MessageType: "group", GroupID: "10001", Time: now.Unix()},
+		rules: groupRules(),
+	}
+	plan, ok := runtime.proactivePlanFor(target, now)
+	if !ok {
+		t.Fatal("should be due")
+	}
+	runtime.runProactiveInitiative(context.Background(), target, plan)
+	dump := welcomeRequestDump(stub.lastRequest())
+	for _, want := range []string{promptGroupScopeProactive, "<system-reminder>", "动作：群里安静了一阵，考虑要不要冒个泡"} {
+		if !strings.Contains(dump, want) {
+			t.Fatalf("proactive request missing %q:\n%s", want, dump)
+		}
+	}
+	if strings.Contains(dump, promptGroupScope) {
+		t.Fatalf("proactive initiative still injects mention-only group scope:\n%s", dump)
+	}
+}

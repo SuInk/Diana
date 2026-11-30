@@ -42,7 +42,8 @@ ON CONFLICT(session) DO UPDATE SET generation = generation + 1, reset_at = exclu
 `, session, at.Unix()); err != nil {
 		return err
 	}
-	if _, err := tx.ExecContext(ctx, `UPDATE thread_states SET status = 'cancelled', updated_at = ?, version = version + 1 WHERE session = ? AND status = 'active'`, at.UnixNano(), session); err != nil {
+	nowNano := at.UTC().UnixNano()
+	if _, err := tx.ExecContext(ctx, `UPDATE thread_states SET status = 'cancelled', updated_at = ?, version = version + 1 WHERE session = ? AND status = 'active'`, nowNano, session); err != nil {
 		return err
 	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM group_prompt_sessions WHERE session = ?`, session); err != nil {
@@ -51,5 +52,40 @@ ON CONFLICT(session) DO UPDATE SET generation = generation + 1, reset_at = exclu
 	if _, err := tx.ExecContext(ctx, `UPDATE memory_items SET status = 'forgotten', updated_at = ? WHERE source_session = ? AND kind = 'thread' AND status = 'active'`, at.Unix(), session); err != nil {
 		return err
 	}
+	if _, err := tx.ExecContext(ctx, `
+UPDATE inbound_events
+SET status = ?,
+    outcome = 'superseded_session_reset',
+    last_error = NULL,
+    lease_owner = NULL,
+    lease_until = NULL,
+    completed_at = ?,
+    updated_at = ?
+WHERE session = ? AND status = ?
+`, inboundStatusDone, nowNano, nowNano, session, inboundStatusPending); err != nil {
+		return err
+	}
 	return tx.Commit()
+}
+
+// CancelSessionPendingInboundEvents drops not-yet-started queued inbound items
+// for session when a session reset clears pending turns.
+func (s *SQLiteStore) CancelSessionPendingInboundEvents(ctx context.Context, session string, at time.Time) error {
+	session = strings.TrimSpace(session)
+	if session == "" {
+		return nil
+	}
+	nowNano := at.UTC().UnixNano()
+	_, err := s.db.ExecContext(ctx, `
+UPDATE inbound_events
+SET status = ?,
+    outcome = 'superseded_session_reset',
+    last_error = NULL,
+    lease_owner = NULL,
+    lease_until = NULL,
+    completed_at = ?,
+    updated_at = ?
+WHERE session = ? AND status = ?
+`, inboundStatusDone, nowNano, nowNano, session, inboundStatusPending)
+	return err
 }

@@ -252,29 +252,21 @@ func TestModelSilenceRefusedReasons(t *testing.T) {
 
 // TestOwnerSuppressionCommandNeverReachesTheModel：主人的响应限制命令在生成之前
 // 就被处理并回话了，模型根本没有机会对它按下静默。
-func TestOwnerSuppressionCommandNeverReachesTheModel(t *testing.T) {
+func TestSlashCommandNeverReachesTheModel(t *testing.T) {
 	provider := &silentFinishProvider{finals: []string{silentFinal("我不想回")}}
 	channel := &recordingChannel{}
 	runtime := newSilentFinishRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, channel, provider)
-	now := time.Now()
-	target := privateEvent("30004", "target", "在吗")
-	if _, ok := runtime.activateReplySuppression(target, "test", now); !ok {
-		t.Fatal("activateReplySuppression() = false")
-	}
 
-	event := privateEvent("10001", "owner-cmd", "解除响应限制 30004")
+	event := privateEvent("10001", "owner-cmd", "/status")
 	reply, err := runtime.replyTo(context.Background(), event, event.RawMessage)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.TrimSpace(reply) == "" {
-		t.Fatal("owner suppression command got no answer")
+		t.Fatal("slash command got no answer")
 	}
 	if _, agentCalls := provider.counts(); agentCalls != 0 {
-		t.Fatalf("agent calls = %d, want 0; owner commands answer before the model runs", agentCalls)
-	}
-	if _, blocked := runtime.activeReplySuppression(target, time.Now()); blocked {
-		t.Fatal("owner suppression command did not take effect")
+		t.Fatalf("agent calls = %d, want 0; slash commands answer before the model runs", agentCalls)
 	}
 }
 

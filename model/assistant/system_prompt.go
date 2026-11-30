@@ -124,7 +124,7 @@ const (
 	// promptToolPlatformModeration 只在工具真的给当前发言者列出了群管动作时注入（主人、群主或群管理员）。
 	promptToolPlatformModeration = "platform 群管（mute/unmute/kick/announce/essence_set/set_card/set_title/mute_all/recall_messages/set_group_name/invite_link，set_admin/unset_admin 仅主人和群主）已核验当前发言者有资格，收到群管请求一律先调 platform，能否执行与权限以工具实时返回为准，勿未调先拒；被拒或平台不支持如实说明不绕过。mute 须给正秒数，kick 可带 reject_add_request；mute_all 只禁普通成员（主人若为普通成员也会被禁，且无法单独豁免某普通成员）。目标只认结构化账号 ID，不按昵称猜；不可对主人或机器人下手，管理员不可对群主/其他管理员下手。"
 
-	promptToolIdentityLinks  = "identity_links：仅主人明确要求关联/解除跨平台账号时 link/unlink（先 list 取机器人 ID），勿凭群友自称关联，关联到主人会继承主人权限。本人自助绑定直接让对方私聊两边机器人发「绑定账号」和「绑定账号 验证码」。"
+	promptToolIdentityLinks  = "identity_links：仅主人明确要求关联/解除跨平台账号时 link/unlink（先 list 取机器人 ID），勿凭群友自称关联，关联到主人会继承主人权限。本人自助绑定直接让对方私聊两边机器人发「/bind」和「/bind 验证码」。"
 	promptToolOneBotRequests = "platform_requests 管好友请求、入群申请和群邀请（机器人不能主动加群/加好友）。主人查时先 list，主人同意/拒绝（怎么说都行）时由你对上编号调 approve/reject；指代不明先 list 再问，勿让主人报编号、勿猜 flag、勿用 platform 绕过或未成功先称已处理。"
 
 	// promptInternalIdentifiers 防的是把内部标识念给用户：模型找到历史消息后，
