@@ -177,8 +177,16 @@ func (r *telegramRichBlockRenderer) blocks(parent ast.Node, depth int) []any {
 }
 
 func (r *telegramRichBlockRenderer) inline(parent ast.Node) []any {
-	out := make([]any, 0)
-	var literal strings.Builder
+	raw := make([]any, 0)
+	appendString := func(s string) {
+		if n := len(raw); n > 0 {
+			if prev, ok := raw[n-1].(string); ok {
+				raw[n-1] = prev + s
+				return
+			}
+		}
+		raw = append(raw, s)
+	}
 	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
 		switch n := node.(type) {
 		case *ast.Text:
@@ -195,26 +203,24 @@ func (r *telegramRichBlockRenderer) inline(parent ast.Node) []any {
 				r.valid = false
 				return nil
 			}
-			out = append(out, value)
-			literal.WriteString(value)
+			appendString(value)
 			if n.SoftLineBreak() || n.HardLineBreak() {
-				out = append(out, "\n")
+				appendString("\n")
 			}
 		case *ast.String:
 			if strings.Contains(string(n.Value), "@") || strings.Contains(string(n.Value), "||") {
 				r.valid = false
 				return nil
 			}
-			out = append(out, string(n.Value))
-			literal.WriteString(string(n.Value))
+			appendString(string(n.Value))
 		case *ast.Emphasis:
 			kind := "italic"
 			if n.Level == 2 {
 				kind = "bold"
 			}
-			out = append(out, map[string]any{"type": kind, "text": r.inline(node)})
+			raw = append(raw, map[string]any{"type": kind, "text": r.inline(node)})
 		case *extast.Strikethrough:
-			out = append(out, map[string]any{"type": "strikethrough", "text": r.inline(node)})
+			raw = append(raw, map[string]any{"type": "strikethrough", "text": r.inline(node)})
 		case *ast.CodeSpan:
 			var body strings.Builder
 			for part := n.FirstChild(); part != nil; part = part.NextSibling() {
@@ -222,35 +228,103 @@ func (r *telegramRichBlockRenderer) inline(parent ast.Node) []any {
 					body.Write(t.Value(r.source))
 				}
 			}
-			out = append(out, map[string]any{"type": "code", "text": body.String()})
+			raw = append(raw, map[string]any{"type": "code", "text": body.String()})
 		case *ast.Link:
 			url := telegramRichInlineText(n.Destination)
 			if normalizedHTTPURL(url) == "" {
 				r.valid = false
 				return nil
 			}
-			out = append(out, map[string]any{"type": "url", "url": url, "text": r.inline(node)})
+			raw = append(raw, map[string]any{"type": "url", "url": url, "text": r.inline(node)})
 		case *ast.AutoLink:
 			url := string(n.URL(r.source))
 			if normalizedHTTPURL(url) == "" {
 				r.valid = false
 				return nil
 			}
-			out = append(out, map[string]any{"type": "url", "url": url, "text": string(n.Label(r.source))})
+			raw = append(raw, map[string]any{"type": "url", "url": url, "text": string(n.Label(r.source))})
 		default:
 			r.valid = false
 			return nil
 		}
 	}
-	// CommonMark 的左右侧定界规则不认中文标点：「**注意：**别这样」里闭合的 **
-	// 前面是标点、后面是汉字，不算右侧定界，goldmark 就把两对 ** 当正文留下了。
-	// 模型常这么写，富消息又会原样显示星号，所以只要正文里还能配出成对标记，
-	// 就整条退回 entities 路径——那边按字面配对，中文标点旁也能正确加粗。
+	// CommonMark 的左右侧定界规则不认中文标点：「**注意：**别这样」里未配对的 ** 会拆成
+	// 相邻文本节点。先合并相邻纯文本并补成富文本节点；若仍有跨非文本节点残留的成对标记
+	// （如 **[链接](url)：**），整条退回 entities 路径，绝不把星号原样发出去。
+	out := make([]any, 0, len(raw))
+	var literal strings.Builder
+	for _, item := range raw {
+		s, ok := item.(string)
+		if !ok {
+			out = append(out, item)
+			continue
+		}
+		if telegramRichLeakedDelimiters(s) {
+			spans, plain := renderTelegramRichFallbackSpans(s)
+			out = append(out, spans...)
+			literal.WriteString(plain)
+		} else {
+			out = append(out, s)
+			literal.WriteString(s)
+		}
+	}
 	if telegramRichLeakedDelimiters(literal.String()) {
 		r.valid = false
 		return nil
 	}
 	return out
+}
+
+func renderTelegramRichFallbackSpans(text string) ([]any, string) {
+	type spanMatch struct {
+		openStart, openEnd   int
+		closeStart, closeEnd int
+		kind                 string
+	}
+	findEarliest := func(s string) (spanMatch, bool) {
+		var best spanMatch
+		found := false
+		consider := func(cand spanMatch) {
+			if !found || cand.openStart < best.openStart {
+				best = cand
+				found = true
+			}
+		}
+		if m := tgBoldPattern.FindStringSubmatchIndex(s); m != nil {
+			consider(spanMatch{m[0], m[2], m[3], m[1], "bold"})
+		}
+		if m := tgStrikePattern.FindStringSubmatchIndex(s); m != nil {
+			consider(spanMatch{m[0], m[2], m[3], m[1], "strikethrough"})
+		}
+		if m := tgItalicStar.FindStringSubmatchIndex(s); m != nil {
+			consider(spanMatch{m[4] - 1, m[4], m[5], m[5] + 1, "italic"})
+		}
+		if m := tgItalicUnderscore.FindStringSubmatchIndex(s); m != nil {
+			consider(spanMatch{m[4] - 1, m[4], m[5], m[5] + 1, "italic"})
+		}
+		return best, found
+	}
+
+	var out []any
+	var plain strings.Builder
+	for len(text) > 0 {
+		m, ok := findEarliest(text)
+		if !ok {
+			out = append(out, text)
+			plain.WriteString(text)
+			break
+		}
+		if m.openStart > 0 {
+			prefix := text[:m.openStart]
+			out = append(out, prefix)
+			plain.WriteString(prefix)
+		}
+		innerNodes, innerPlain := renderTelegramRichFallbackSpans(text[m.openEnd:m.closeStart])
+		out = append(out, map[string]any{"type": m.kind, "text": innerNodes})
+		plain.WriteString(innerPlain)
+		text = text[m.closeEnd:]
+	}
+	return out, plain.String()
 }
 
 func telegramRichLeakedDelimiters(text string) bool {

@@ -228,3 +228,38 @@ func TestRichTextSplitsLoneLabeledSentence(t *testing.T) {
 		t.Fatalf("labeled list was split: %q", got)
 	}
 }
+
+func TestTelegramLineSplitPreservesSectionSpacingAndIndentedContinuations(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformTelegram, ReplyLineSplitEnabled: boolPointer(true), MaxReplyChars: 8000}.WithDefaults()
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001"}
+	raw := strings.Join([]string{
+		"先说结论：**自己 DIY 最靠谱**，找代办只认持牌旅行社或大 OTA。",
+		"",
+		"### 渠道怎么选",
+		"",
+		"- **老牌旅行社**：资质透明、签正规合同。",
+		"  背景复杂选含材料审核的档位更稳。",
+		"",
+		"- **大 OTA 平台**：线上流程省事，适合背景简单的情况。",
+		"",
+		"### 常见避坑",
+		"",
+		"- **自己终审**：提交前逐项核对。",
+		"",
+		"自己填可参考 [DIY 指南](https://example.com/diy)。",
+	}, "\n")
+	prepared, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, raw, event)
+	if err != nil {
+		t.Fatalf("prepareGeneratedReply() error = %v", err)
+	}
+	got := splitEventChatReply(prepared, cfg, event)
+	want := []string{
+		"先说结论：**自己 DIY 最靠谱**，找代办只认持牌旅行社或大 OTA",
+		"### 渠道怎么选\n\n- **老牌旅行社**：资质透明、签正规合同\n  背景复杂选含材料审核的档位更稳\n\n- **大 OTA 平台**：线上流程省事，适合背景简单的情况",
+		"### 常见避坑\n\n- **自己终审**：提交前逐项核对",
+		"自己填可参考 [DIY 指南](https://example.com/diy)。",
+	}
+	if len(got) != len(want) || strings.Join(got, "\n---\n") != strings.Join(want, "\n---\n") {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}

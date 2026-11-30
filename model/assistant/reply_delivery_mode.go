@@ -128,10 +128,13 @@ func replyDeliveryLimits(limits chatSplitLimits, mode replyDeliveryMode) chatSpl
 	return limits
 }
 
-func singleChatReply(reply string, chunkSize int) []string {
-	reply = normalizeExplicitReplyLayout(reply)
+func singleChatReply(reply string, chunkSize int, preserveBlankLines bool) []string {
+	reply = normalizeExplicitReplyLayoutForLimits(reply, preserveBlankLines)
 	reply = strings.ReplaceAll(reply, notificationSplitMarker, notificationLineMarker)
 	reply = strings.TrimSpace(restoreExplicitReplyLines(reply))
+	if preserveBlankLines {
+		reply = mdExtraBlankPattern.ReplaceAllString(reply, "\n\n")
+	}
 	return chunkTextByLength(reply, chunkSize)
 }
 
@@ -144,7 +147,8 @@ func prepareReplyDelivery(reply string, event MessageEvent) (string, MessageEven
 		event.replyDeliveryMode = mode
 	}
 	if event.replyDeliveryMode == replyDeliverySingle {
-		reply = normalizeExplicitReplyLayout(reply)
+		preserveBlank := PlatformSupportsRichText(event.Platform) || event.replyLineBreakMode == replyLinesPreserve
+		reply = normalizeExplicitReplyLayoutForLimits(reply, preserveBlank)
 		reply = strings.ReplaceAll(reply, notificationSplitMarker, notificationLineMarker)
 	}
 	return reply, event

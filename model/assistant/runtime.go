@@ -9360,25 +9360,60 @@ const (
 // 一次请求，而重写的结果几乎都是把换行原样换成 <diana-message/>。模型写换行的本意就是
 // 分开说，这里直接按这个意思发。
 func normalizeExplicitReplyLayout(text string) string {
+	return normalizeExplicitReplyLayoutForLimits(text, false)
+}
+
+// normalizeExplicitReplyLayoutForLimits 把模型写的真实换行并进标记协议。
+//
+// 纯文本平台收掉空行；富文本平台（或显式要求保留换行时）把连续空行压成单个空行保留，
+// 避免小标题与列表、长条目之间的段落间距在进入发送层之前被抹平。列表项下的嵌套子项
+// 和缩进续行保留前导缩进，否则按行分条会把缩进续行误判成独立新消息。
+func normalizeExplicitReplyLayoutForLimits(text string, preserveBlankLines bool) string {
 	text = normalizeLegacyLayoutMarkers(text)
 	text = strings.ReplaceAll(strings.ReplaceAll(text, "\r\n", "\n"), "\r", "\n")
 	text = preserveMarkdownTableLines(text)
 	lines := strings.Split(text, "\n")
 	kept := make([]string, 0, len(lines))
 	inFence := false
+	inList := false
 	for _, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if strings.HasPrefix(trimmed, "```") {
 			inFence = !inFence
+			inList = false
 			kept = append(kept, trimmed)
 			continue
 		}
 		// 代码块里的缩进和空行是代码的一部分，原样留着。
 		if inFence {
 			kept = append(kept, strings.TrimRight(line, " \t"))
-		} else if trimmed != "" {
-			kept = append(kept, trimmed)
+			continue
 		}
+		if trimmed == "" {
+			if preserveBlankLines && len(kept) > 0 && kept[len(kept)-1] != "" {
+				kept = append(kept, "")
+			}
+			continue
+		}
+		indented := line != strings.TrimLeft(line, " \t")
+		if isListReplyLine(trimmed) {
+			inList = true
+			if indented {
+				kept = append(kept, strings.TrimRight(line, " \t"))
+			} else {
+				kept = append(kept, trimmed)
+			}
+			continue
+		}
+		if inList && indented {
+			kept = append(kept, strings.TrimRight(line, " \t"))
+			continue
+		}
+		inList = false
+		kept = append(kept, trimmed)
+	}
+	for len(kept) > 0 && kept[len(kept)-1] == "" {
+		kept = kept[:len(kept)-1]
 	}
 	return strings.Join(kept, notificationLineMarker)
 }
@@ -9460,11 +9495,12 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	if lines == replyLinesPreserve {
 		limits.KeepProseLines = true
 	}
+	preserveBlank := limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
 	if limits.SingleMessage {
-		body := strings.Join(singleChatReply(reply, 0), "\n")
+		body := strings.Join(singleChatReply(reply, 0, preserveBlank), "\n")
 		return chunkTextByLength(formatReplyLineBreaks(body, limits.LineBreakMode), limits.ChunkSize)
 	}
-	reply = normalizeExplicitReplyLayout(applyReplySplitRules(limits.SplitRules, reply))
+	reply = normalizeExplicitReplyLayoutForLimits(applyReplySplitRules(limits.SplitRules, reply), preserveBlank)
 	if reply == "" {
 		return nil
 	}
@@ -9478,7 +9514,7 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 		pieces := []string{part}
 		switch {
 		case limits.LineSplit && !limits.MarkerOnly:
-			pieces = splitReplyLinesKeepingLists(part)
+			pieces = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
 		case !limits.KeepProseLines && limits.LineBreakMode != replyLinesCompact:
 			// 配置成「收拢换行」时由 formatReplyLineBreaks 把普通话连成一段，不在这里拆。
 			if limits.PreserveBlankLines {

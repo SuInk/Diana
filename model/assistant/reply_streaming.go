@@ -96,10 +96,12 @@ func replyPreviewChunks(cfg BotConfig, event MessageEvent, text string, intent r
 	if intent.LineBreakMode != "" {
 		event.replyLineBreakMode = intent.LineBreakMode
 	}
-	if chatSplitLimitsForEvent(cfg, event).SingleMessage {
+	limits := chatSplitLimitsForEvent(cfg, event)
+	if limits.SingleMessage {
 		event.replyDeliveryMode = replyDeliverySingle
 	}
-	text = formatInlineReplyLists(normalizeExplicitReplyLayout(normalizeReply(text, 0)))
+	preserveBlank := limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
+	text = formatInlineReplyLists(normalizeExplicitReplyLayoutForLimits(normalizeReply(text, 0), preserveBlank))
 	if event.replyDeliveryMode == replyDeliverySingle {
 		text = strings.ReplaceAll(text, notificationSplitMarker, notificationLineMarker)
 	}

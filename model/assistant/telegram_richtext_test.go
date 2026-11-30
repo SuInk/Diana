@@ -778,3 +778,37 @@ func TestTelegramTableInlineFormattingKeepsValidEntities(t *testing.T) {
 		}
 	}
 }
+
+func TestTelegramSpacesHeadingsAndLongListParagraphs(t *testing.T) {
+	dense := strings.Join([]string{
+		"**渠道怎么选**",
+		"- **老牌持牌旅行社**（中青旅、国旅等）：资质透明、签正规合同对公收款，背景复杂选含材料审核的档位更稳，市价大概 800～1500 元",
+		"- **大 OTA 平台**（携程、飞猪）：线上流程省事，底层多是第三方旅行社履约，适合背景简单只想省填表功夫的人，一般在 300～500 元",
+	}, "\n")
+	text, entities := renderTelegramOutgoingText(dense, nil, nil)
+	want := strings.Join([]string{
+		"渠道怎么选",
+		"",
+		"• 老牌持牌旅行社（中青旅、国旅等）：资质透明、签正规合同对公收款，背景复杂选含材料审核的档位更稳，市价大概 800～1500 元",
+		"",
+		"• 大 OTA 平台（携程、飞猪）：线上流程省事，底层多是第三方旅行社履约，适合背景简单只想省填表功夫的人，一般在 300～500 元",
+	}, "\n")
+	if text != want {
+		t.Fatalf("dense list layout =\n%q\nwant:\n%q", text, want)
+	}
+	var bolds []string
+	for _, entity := range entities {
+		if entity.Type == "bold" {
+			bolds = append(bolds, entityAt(t, text, entity))
+		}
+	}
+	if !reflect.DeepEqual(bolds, []string{"渠道怎么选", "老牌持牌旅行社", "大 OTA 平台"}) {
+		t.Fatalf("bold entities = %#v", bolds)
+	}
+
+	shortList := "## 渠道怎么选\n- 旅行社\n- OTA 平台"
+	shortText, _ := renderTelegramOutgoingText(shortList, nil, nil)
+	if shortText != "渠道怎么选\n• 旅行社\n• OTA 平台" {
+		t.Fatalf("short list = %q", shortText)
+	}
+}
