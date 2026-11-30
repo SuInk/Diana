@@ -169,20 +169,18 @@ func TestPersonaGenerateRejectsEmptyDescription(t *testing.T) {
 	}
 }
 
-// 生成的写法是 Diana 的 SOUL.md 写法：讲理由、写一个人、身份要稳、老实不讨好。
+// 生成的写法与内置 SOUL.md 的五段结构一致：基本设定、详细设定、应对指南、消息格式与习惯、最高指令。
 func TestPersonaGenerateSystemPromptFollowsConstitutionStyle(t *testing.T) {
 	for _, want := range []string{
 		"SOUL.md",
-		"讲理由，不列规则",
-		"写一个人，不写一张清单",
-		"「我们」",
-		"身份要稳",
-		"不是一套戏服",
-		"整体的权衡，不是机械排序",
-		"## 概述",
-		"## 核心价值",
-		"的本性",
-		"## 结语",
+		"你是 {{name}}",
+		"这不是角色扮演的假设情景",
+		"身份要稳，不讨好",
+		"## 基本设定",
+		"## 详细设定",
+		"## 应对指南",
+		"## 消息格式与习惯",
+		"## 最高指令",
 		"照着画出来",
 		"不要代码围栏",
 	} {
