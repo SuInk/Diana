@@ -35,19 +35,16 @@ func (p *directReplyMergeProvider) Generate(ctx context.Context, req llm.Generat
 	call := p.calls
 	p.requests = append(p.requests, req)
 	p.mu.Unlock()
-	if call == 1 || call == 3 {
-		return &llm.GenerateResponse{Text: `{"action":"none","prompt":""}`}, nil
-	}
-	if call == 2 {
+	if call == 1 {
 		close(p.firstStarted)
 		select {
 		case <-p.releaseFirst:
 		case <-ctx.Done():
 			return nil, ctx.Err()
 		}
-		return &llm.GenerateResponse{Text: "只回答第一条"}, nil
+		return asSendReply(req, &llm.GenerateResponse{Text: "只回答第一条"}), nil
 	}
-	return &llm.GenerateResponse{Text: "两条一起回答"}, nil
+	return asSendReply(req, &llm.GenerateResponse{Text: "两条一起回答"}), nil
 }
 
 func (p *directReplyMergeProvider) requestsSnapshot() []llm.GenerateRequest {
@@ -70,7 +67,7 @@ func testReplyMergesSameUserFollowUp(t *testing.T, proactive bool) {
 	provider := &directReplyMergeProvider{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{})}
 	channel := &recordingChannel{}
 	runtime := NewRuntime(BotConfig{
-		BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: &disabled,
+		BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled,
 	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 
 	root := MessageEvent{
@@ -116,14 +113,14 @@ func testReplyMergesSameUserFollowUp(t *testing.T, proactive bool) {
 		t.Fatalf("sent=%#v", sent)
 	}
 	requests := provider.requestsSnapshot()
-	if len(requests) != 4 {
+	if len(requests) != 2 {
 		t.Fatalf("provider calls=%d, want first draft plus one regeneration", len(requests))
 	}
 	joined := ""
-	for _, message := range requests[3].Messages {
+	for _, message := range requests[1].Messages {
 		joined += "\n" + message.Content
 	}
-	if !strings.Contains(joined, "当前同轮补充消息") || !strings.Contains(joined, "吃个干炒牛河好了") {
+	if !strings.Contains(joined, "用户在你处理期间发来的补充") || !strings.Contains(joined, "吃个干炒牛河好了") {
 		t.Fatalf("regenerated prompt missed follow-up: %s", joined)
 	}
 }
@@ -133,7 +130,7 @@ func TestDirectReplyMergesNewDirectedFollowUpWithoutDroppingRegeneratedReply(t *
 	provider := &directReplyMergeProvider{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{})}
 	channel := &recordingChannel{}
 	runtime := NewRuntime(BotConfig{
-		BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: &disabled,
+		BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled,
 	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 
 	root := directedGroupMessage("root", "user-1", "解释下 stdout")
@@ -169,14 +166,14 @@ func TestDirectReplyMergesNewDirectedFollowUpWithoutDroppingRegeneratedReply(t *
 		t.Fatalf("sent=%#v", sent)
 	}
 	requests := provider.requestsSnapshot()
-	if len(requests) != 4 {
+	if len(requests) != 2 {
 		t.Fatalf("provider calls=%d, want first draft plus one regeneration", len(requests))
 	}
 	joined := ""
-	for _, message := range requests[3].Messages {
+	for _, message := range requests[1].Messages {
 		joined += "\n" + message.Content
 	}
-	if !strings.Contains(joined, "当前同轮补充消息") || !strings.Contains(joined, "再举一个 stdout 的例子") {
+	if !strings.Contains(joined, "用户在你处理期间发来的补充") || !strings.Contains(joined, "再举一个 stdout 的例子") {
 		t.Fatalf("regenerated prompt missed directed follow-up: %s", joined)
 	}
 }

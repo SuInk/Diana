@@ -206,12 +206,3 @@ func privacyAliasForDisplayName(req llm.GenerateRequest, displayName string) str
 	}
 	return match[1]
 }
-
-func privacyAliasForIdentitySource(req llm.GenerateRequest, source string) string {
-	pattern := regexp.MustCompile(`"source"\s*:\s*"` + regexp.QuoteMeta(source) + `"\s*,\s*"user_id"\s*:\s*"(im_[a-z_]+_[0-9a-f]+)"`)
-	match := pattern.FindStringSubmatch(requestTextForPrivacyTest(req))
-	if len(match) < 2 {
-		return ""
-	}
-	return match[1]
-}

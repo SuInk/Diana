@@ -21,7 +21,7 @@ func TestAdminChatInstallsSkillAndMCPOnlyAfterConfirmation(t *testing.T) {
 	call, _ := json.Marshal(map[string]any{"action": "tool", "tool": "install_skill", "input": input})
 	mcpCall := `{"action":"tool","tool":"mcp_install","input":{"name":"offline-fixture","url":"https://example.com/mcp","enabled":false}}`
 	provider := &agentSequenceLLMProvider{responses: []string{string(call), `{"action":"final","content":"需要确认"}`, string(call), `{"action":"final","content":"完成"}`, mcpCall, `{"action":"final","content":"需要确认"}`, mcpCall, `{"action":"final","content":"完成"}`}}
-	r := NewRuntime(BotConfig{ID: "bot", AgentEnabled: false}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	r := NewRuntime(BotConfig{ID: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	defer r.closeAgentRegistryCache()
 	codePattern := regexp.MustCompile(`确认码 ([0-9a-f]{6})`)
 	run := func(text string) *agent.Response {
@@ -217,7 +217,7 @@ func TestAdminChatUsesOwnerToolSurfaceWithoutSessionTools(t *testing.T) {
 	}}
 	tool := &echoAgentTool{}
 	var loaded []string
-	r := NewRuntime(BotConfig{ID: "bot", OwnerID: "owner", AgentEnabled: false}, nilChannel{}, NewPluginManager(&echoAgentToolPlugin{tool: tool}), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	r := NewRuntime(BotConfig{ID: "bot", OwnerID: "owner"}, nilChannel{}, NewPluginManager(&echoAgentToolPlugin{tool: tool}), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	defer r.closeAgentRegistryCache()
 	resp, err := r.RunAdminChat(context.Background(), "bot", agent.Request{
 		Messages:    AdminChatMessages([]llm.Message{{Role: llm.RoleUser, Content: "调用插件"}}),

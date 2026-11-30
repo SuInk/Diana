@@ -51,6 +51,18 @@ const (
 	// semanticIndexDescriptionTimeout 限制入库路径上读图片描述的那次点查：
 	// 索引是尽力而为的后台活，不该拖住消息处理。
 	semanticIndexDescriptionTimeout = 2 * time.Second
+
+	// 对话窗口语义切分参数：群聊单条消息往往只有半句（「绝味轩」「重启就好了」），
+	// 单条向量化既丢失上文问题，命中后也看不见紧跟的回答。参照雨夹雪（小雪）的窗口召回：
+	// 同一会话内相邻间隔不超过 30 分钟的连续发言归入同一对话窗口（最多 800 字 / 8 条消息），
+	// 索引时将当前消息与紧邻上文及引用、缓存图片/表情包描述拼成窗口文本送入 embedding；
+	// 相关性检索命中锚点消息后，按同一 30 分钟静默边界自动带出该窗口内的前后相邻对话。
+	semanticWindowMaxGapSeconds = 30 * 60
+	semanticWindowMaxRunes      = 800
+	semanticWindowMaxMessages   = 8
+	semanticWindowExpandBefore  = 2
+	semanticWindowExpandAfter   = 3
+	semanticWindowMaxAnchors    = 5
 )
 
 type semanticIndexItem struct {
@@ -227,9 +239,16 @@ func (r *Runtime) enqueueSemanticIndexForSession(event MessageEvent, session str
 	}
 }
 
-// semanticIndexText 是一条消息进向量库时的文本：正文加上已经生成的图片描述。
-func semanticIndexText(ctx context.Context, r *Runtime, event MessageEvent) string {
+// semanticSingleEventText 提取单条消息进向量窗口的文本：正文、引用原文与已缓存的图片/表情包描述。
+func semanticSingleEventText(ctx context.Context, r *Runtime, event MessageEvent) string {
 	text := strings.TrimSpace(historyPlainText(event))
+	if quoted := strings.TrimSpace(quotedPlainText(event.Quoted)); quoted != "" && !strings.Contains(text, quoted) {
+		if text == "" {
+			text = quoted
+		} else {
+			text = "引用(" + quoted + ")\n" + text
+		}
+	}
 	descriptions := r.messageImageDescriptionText(ctx, event)
 	if descriptions == "" {
 		return text
@@ -238,6 +257,68 @@ func semanticIndexText(ctx context.Context, r *Runtime, event MessageEvent) stri
 		return descriptions
 	}
 	return text + "\n" + descriptions
+}
+
+func semanticWindowLine(text string, event MessageEvent) string {
+	text = strings.TrimSpace(text)
+	if text == "" {
+		return ""
+	}
+	if sender := strings.TrimSpace(event.SenderNameOrID()); sender != "" {
+		return sender + ": " + text
+	}
+	return text
+}
+
+// semanticIndexText 构建一条消息进向量库时的对话窗口文本：当前消息正文及图片描述达到最低字数时，
+// 向前吸收同一会话 30 分钟静默边界内的紧邻对话（最多 8 条、800 字），让提问与简短接话落在同一向量里。
+func semanticIndexText(ctx context.Context, r *Runtime, event MessageEvent) string {
+	ownText := semanticSingleEventText(ctx, r, event)
+	if len([]rune(ownText)) < semanticMinTextRunes || r == nil || event.Time <= 0 {
+		return ownText
+	}
+	history := r.sessionHistory(event)
+	if len(history) == 0 {
+		return ownText
+	}
+	currentLine := semanticWindowLine(ownText, event)
+	totalRunes := len([]rune(currentLine))
+	lines := make([]string, 0, semanticWindowMaxMessages)
+	nextTime := event.Time
+	for i := len(history) - 1; i >= 0 && len(lines)+1 < semanticWindowMaxMessages; i-- {
+		item := history[i]
+		if item.MessageID == event.MessageID || item.Kind == EventKindNotice || isPokeHistoryEvent(item) || isQQFeedbackHistoryEvent(item) {
+			continue
+		}
+		if item.Time <= 0 || item.Time > nextTime {
+			continue
+		}
+		if nextTime-item.Time > semanticWindowMaxGapSeconds {
+			break
+		}
+		itemText := semanticSingleEventText(ctx, r, item)
+		if itemText == "" {
+			continue
+		}
+		line := semanticWindowLine(itemText, item)
+		lineRunes := len([]rune(line))
+		if totalRunes+1+lineRunes > semanticWindowMaxRunes {
+			break
+		}
+		lines = append(lines, line)
+		totalRunes += 1 + lineRunes
+		nextTime = item.Time
+	}
+	if len(lines) == 0 {
+		return ownText
+	}
+	var builder strings.Builder
+	for i := len(lines) - 1; i >= 0; i-- {
+		builder.WriteString(lines[i])
+		builder.WriteByte('\n')
+	}
+	builder.WriteString(currentLine)
+	return builder.String()
 }
 
 // runSemanticIndexer 攒批调用 embedding 接口,把向量写回存储。

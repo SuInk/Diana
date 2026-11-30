@@ -291,7 +291,7 @@ func topicJudgeCalled(provider *capturingLLMProvider) bool {
 // 话题判断认定文字那条「不是同一件事」时，依赖图那条路不接走正在回的图。
 func TestDependencyImageNotClaimedWhenJudgedIndependent(t *testing.T) {
 	provider := &scriptedReplyProvider{description: "一只橘猫"}
-	runtime, base := dependencyTestRuntime(t, provider, false, nil)
+	runtime, base := dependencyTestRuntime(t, provider, nil)
 	photo := historyEventByID(t, runtime, base, "photo-1")
 	runtime.noteSenderTurnArrival(photo)
 	runtime.enterSenderTurnReply(photo, true)

@@ -39,10 +39,7 @@ func (r *Runtime) RunAdminChat(ctx context.Context, profileID string, req agent.
 	adminCfg.CoreTools = adminChatCoreTools
 	// 工具面和主人私聊走同一套装配（插件工具、llm_usage、llm_config、github、notebook 等），以前这里
 	// 自己拼了一份只有文件、浏览器和扩展管理的注册表，问到别的就只能说「没有这个工具」。
-	// 管理会话不挂 Agent 开关：机器人关了 Agent，管理员照样要能排查。
-	registryCfg := cfg
-	registryCfg.AgentEnabled = true
-	registry, err := r.newReplyAgentRegistry(ctx, registryCfg, event, adminChatRelationship(), nil)
+	registry, err := r.newReplyAgentRegistry(ctx, cfg, event, adminChatRelationship(), nil)
 	if err != nil {
 		return nil, err
 	}

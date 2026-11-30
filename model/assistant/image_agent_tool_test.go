@@ -795,8 +795,7 @@ func TestDianaImageStartedMessageCarriesSubject(t *testing.T) {
 // 「已受理」。现在两处提示词都必须同时要求：说清准备画什么，但不许描述成品。
 func TestImagePromptsRequireSubjectWithoutClaimingResult(t *testing.T) {
 	prompts := map[string]string{
-		"imagePendingNote":           imagePendingNote,
-		"asyncImageReplyInstruction": asyncImageReplyInstruction(dianaImageToolResult{OK: true, TaskID: "img-1"}),
+		"imagePendingNote": imagePendingNote,
 	}
 	for name, prompt := range prompts {
 		t.Run(name, func(t *testing.T) {

@@ -64,9 +64,9 @@ func (p *parallelToneProvider) Generate(ctx context.Context, req llm.GenerateReq
 		}
 		return &llm.GenerateResponse{Text: "改写后的回答"}, nil
 	case purpose == PurposeReply:
-		return &llm.GenerateResponse{Text: "草稿回答"}, nil
+		return asSendReply(req, &llm.GenerateResponse{Text: "草稿回答"}), nil
 	}
-	return &llm.GenerateResponse{Text: `{"action":"none","prompt":""}`}, nil
+	return &llm.GenerateResponse{Text: `{}`}, nil
 }
 
 func runParallelToneReply(t *testing.T, provider *parallelToneProvider) ([]OutgoingMessage, error) {
@@ -74,7 +74,7 @@ func runParallelToneReply(t *testing.T, provider *parallelToneProvider) ([]Outgo
 	disabled := false
 	channel := &recordingChannel{}
 	runtime := NewRuntime(BotConfig{
-		BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: &disabled, ReplyComposer: "maibot",
+		BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled, ReplyComposer: "maibot",
 	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{
 		Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "m1", ToMe: true,

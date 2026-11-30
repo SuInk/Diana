@@ -72,14 +72,14 @@ func newPersistentVoiceFixture(t *testing.T, reply string, ttsStatus int, sendMo
 	t.Setenv("DIANA_TTS_OUTPUT_DIR", t.TempDir())
 
 	// 普通文本会获得一次续跑机会；两次都返回同一正文，避免落入桩的默认回复。
-	provider := &sequenceLLMProvider{replies: []string{`{"action":"none","prompt":""}`, reply, reply}}
+	provider := &sequenceLLMProvider{replies: []string{reply, reply}}
 	channel := &recordingChannel{}
 	params := map[string]string{}
 	if sendMode != "" {
 		params[mediaParamSendMode] = sendMode
 	}
 	store := &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{gptSoVITSProfile(server.URL)}}}
-	runtime := NewRuntime(BotConfig{AgentEnabled: false, ModelRoles: gptSoVITSRole(params)}, channel, NewDefaultPluginManager(), store, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{ModelRoles: gptSoVITSRole(params)}, channel, NewDefaultPluginManager(), store, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: "http://127.0.0.1:18080/api/assistant/media/persistent-voice"})

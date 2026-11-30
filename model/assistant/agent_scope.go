@@ -12,17 +12,8 @@ import (
 	"strings"
 
 	"github.com/SuInk/diana/model/agent"
-	"github.com/SuInk/diana/model/applog"
 	"github.com/SuInk/diana/model/browserbox"
 )
-
-type agentReplyScope struct {
-	Routed                bool
-	ToolNames             []string
-	ContextMessageIDs     []string
-	KeepContextSummary    bool
-	KeepContextSummarySet bool
-}
 
 func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event MessageEvent, relationship RelationshipPolicy, extraTools ...agent.Tool) (*agent.ToolRegistry, error) {
 	// 管理员按主人装配工具；每个管理工具执行时还会再按 IsManagerEvent 核一次身份。
@@ -616,7 +607,7 @@ func logCommandExecutionPosture(configs []BotConfig) {
 	logged := map[string]bool{}
 	for _, cfg := range configs {
 		cfg = cfg.WithDefaults()
-		if !cfg.Enabled || !cfg.AgentEnabled {
+		if !cfg.Enabled {
 			continue
 		}
 		if cfg.agentSafeMode() {
@@ -659,7 +650,7 @@ func (r *Runtime) prewarmAgentRegistries(ctx context.Context, configs []BotConfi
 	for _, cfg := range configs {
 		cfg = cfg.WithDefaults()
 		// 安全模式的机器人不预热：预热就是把 MCP 服务提前拉起来，见 newAgentRegistry。
-		if !cfg.Enabled || !cfg.AgentEnabled || cfg.agentSafeMode() || strings.TrimSpace(cfg.OwnerID) == "" {
+		if !cfg.Enabled || cfg.agentSafeMode() || strings.TrimSpace(cfg.OwnerID) == "" {
 			continue
 		}
 		event := MessageEvent{Kind: EventKindPrivate, ProfileID: cfg.ID, UserID: cfg.OwnerID}
@@ -716,31 +707,6 @@ func (r *Runtime) agentBuiltinExtensions(event MessageEvent) []agent.BuiltinExte
 		})
 	}
 	return extensions
-}
-
-func (r *Runtime) recordAgentScope(ctx context.Context, event MessageEvent, scope agentReplyScope, toolsBefore, contextBefore, contextAfter int) {
-	writer := r.appLogWriter()
-	if writer == nil || !scope.Routed {
-		return
-	}
-	_ = writer.AppendLog(ctx, applog.Entry{
-		Kind:    applog.KindOperation,
-		Level:   applog.LevelInfo,
-		Action:  "intent_recognition",
-		Message: "Intent Recognition 已完成意图识别，工具和上下文建议仅供 Agent 参考",
-		Actor:   oneBotEventActor(event),
-		Target:  event.MessageID,
-		Metadata: map[string]any{
-			"group_id":           event.GroupID,
-			"user_id":            event.UserID,
-			"selected_tools":     append([]string(nil), scope.ToolNames...),
-			"tools_before":       toolsBefore,
-			"tools_after":        toolsBefore,
-			"context_before":     contextBefore,
-			"context_after":      contextAfter,
-			"keep_older_summary": scope.KeepContextSummary,
-		},
-	})
 }
 
 // AgentResidencyEntry 是常驻档位界面里的一行：一个内置工具，或者一条 MCP 服务。

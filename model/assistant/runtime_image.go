@@ -89,30 +89,6 @@ func (r *Runtime) replyRuleVoiceCQ(ctx context.Context, event MessageEvent, rule
 	return cq, nil
 }
 
-func (r *Runtime) visualIntentIdentityImages(event MessageEvent) []visualIntentIdentityImage {
-	if event.Kind != EventKindGroup {
-		return nil
-	}
-	cfg := r.effectiveConfigForEvent(event)
-	botIDs := map[string]bool{}
-	for _, id := range []string{event.SelfID, cfg.BotAccount} {
-		if id = strings.TrimSpace(id); id != "" {
-			botIDs[id] = true
-		}
-	}
-	var images []visualIntentIdentityImage
-	for _, userID := range mentionedUserIDs(event.Segments) {
-		if botIDs[userID] {
-			continue
-		}
-		images = append(images, visualIntentIdentityImage{
-			Source: "mentioned_member_avatar",
-			UserID: userID,
-		})
-	}
-	return images
-}
-
 func (r *Runtime) recordImageOperation(ctx context.Context, event MessageEvent, action string, message string, intentPrompt string, submittedPrompt string, model string, imageCount int, sourceCount int) {
 	writer := r.appLogWriter()
 	if writer == nil {

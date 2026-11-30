@@ -63,7 +63,6 @@ func TestReplyGenerationBudgetReachesFirstCallWithoutCompression(t *testing.T) {
 			var err error
 			switch entry {
 			case "plain":
-				cfg.AgentEnabled = false
 				reply, err = rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, nil)
 			case "follow_up":
 				reply = rt.followUpComment(context.Background(), followUpKindPlugin, event, "已发送正文")

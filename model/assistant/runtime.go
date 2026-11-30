@@ -2136,11 +2136,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	if !r.skipVoiceTranscriptionWhileMuted(event) {
 		event = r.prepareIncomingVoice(ctx, event)
 	}
-	if r.effectiveConfigForEvent(event).AgentEnabled {
-		event = r.prepareCurrentEventImages(ctx, event)
-	} else {
-		event = r.prepareEventImages(ctx, event)
-	}
+	event = r.prepareCurrentEventImages(ctx, event)
 	event = cacheMessageEventVideos(ctx, event)
 	if r.plugins != nil {
 		event = r.plugins.ObserveEventWithOverrides(ctx, event, r.pluginOverridesForEvent(event))
@@ -2967,11 +2963,7 @@ func (r *Runtime) observeSelfMessage(ctx context.Context, event MessageEvent) {
 	event = r.enrichReplyReference(ctx, event)
 	event = r.enrichAtMentionNames(ctx, event)
 	event = r.enrichForwardMessages(ctx, event)
-	if r.effectiveConfigForEvent(event).AgentEnabled {
-		event = r.prepareCurrentEventImages(ctx, event)
-	} else {
-		event = r.prepareEventImages(ctx, event)
-	}
+	event = r.prepareCurrentEventImages(ctx, event)
 	event = cacheMessageEventVideos(ctx, event)
 	if r.plugins != nil {
 		event = r.plugins.ObserveEventWithOverrides(ctx, event, r.pluginOverridesForEvent(event))
@@ -3245,20 +3237,21 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	payload := r.proactiveReplyPayloadWithContext(ctx, event, readableEventText(event, text))
 	for index, candidate := range candidates {
 		item := proactiveReplyCandidatePayload{
-			Addressing: addressingForEvent(candidate.Event, r.effectiveConfigForEvent(candidate.Event)),
-			MessageID:  strings.TrimSpace(candidate.Event.MessageID),
-			UserID:     strings.TrimSpace(candidate.Event.UserID),
-			Sender:     strings.TrimSpace(candidate.Event.SenderNameOrID()),
-			Text:       truncateRunesMiddle(strings.TrimSpace(readableEventText(candidate.Event, candidate.Text)), 180),
-			Images:     imageSegmentCount(candidate.Event.Segments),
-			AgeSeconds: proactiveReplyMessageAge(latest.Event.Time, candidate.Event.Time),
+			Addressing:        addressingForEvent(candidate.Event, r.effectiveConfigForEvent(candidate.Event)),
+			MessageID:         strings.TrimSpace(candidate.Event.MessageID),
+			UserID:            strings.TrimSpace(candidate.Event.UserID),
+			Sender:            strings.TrimSpace(candidate.Event.SenderNameOrID()),
+			Text:              truncateRunesMiddle(strings.TrimSpace(readableEventText(candidate.Event, candidate.Text)), 180),
+			Images:            imageSegmentCount(candidate.Event.Segments),
+			ImageDescriptions: r.historyImageCachedSegmentDescriptions(ctx, candidate.Event.Segments),
+			AgeSeconds:        proactiveReplyMessageAge(latest.Event.Time, candidate.Event.Time),
 		}
 		// 最后一条候选就是当前消息，评分契约里它的正文和图数已经在 current_text、
 		// current_images 里了，候选里再抄一遍，同一句话就进了两次提示词。这里只留
 		// message_id 等标识并标上 is_current。旧契约只认 candidates、不看 current_text，
 		// 那一路照旧带全。
 		if chatIn.Participation != nil && index == len(candidates)-1 {
-			item.Text, item.Images, item.IsCurrent = "", 0, true
+			item.Text, item.Images, item.ImageDescriptions, item.IsCurrent = "", 0, nil, true
 		}
 		payload.Candidates = append(payload.Candidates, item)
 	}
@@ -3283,9 +3276,13 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		// 评分这一路喂按时间排的对话而不是整份 JSON，理由见 router_transcript.go。
 		routeContext = proactiveReplyTranscript(payload)
 	}
-	// 原图照带：只给文字描述，判断「这张图在不在问机器人」时信息不够。但这里只是一道
-	// 是非题，用 low 档，正式回复那一路仍是 high。
-	routeUserMessage, _ := llmMessageFromEventWithImageDetail(routeCtx, event, routeInstruction+routeContext, nil, "low")
+	// 原图照带：只给文字描述，判断「这张图在不在问机器人」时信息不够。合并评分的连发候选
+	// 如果带图，也按 low 档一起附给接话判断器。
+	var routeExtraImageURLs []string
+	for i := 0; i+1 < len(candidates); i++ {
+		routeExtraImageURLs = append(routeExtraImageURLs, availableImageURLs(candidates[i].Event.Segments)...)
+	}
+	routeUserMessage, _ := llmMessageFromEventWithImageDetail(routeCtx, event, routeInstruction+routeContext, routeExtraImageURLs, "low")
 	messages := []llm.Message{
 		{
 			Role:    llm.RoleSystem,
@@ -3523,11 +3520,13 @@ type proactiveReplyPayload struct {
 	CurrentText                   string                     `json:"current_text"`
 	CurrentSender                 string                     `json:"current_sender,omitempty"`
 	CurrentImages                 int                        `json:"current_images"`
+	CurrentImageDescriptions      []string                   `json:"current_image_descriptions,omitempty"`
 	BotAccount                    string                     `json:"bot_account,omitempty"`
 	BotAliases                    []string                   `json:"bot_aliases,omitempty"`
 	QuotedText                    string                     `json:"quoted_text,omitempty"`
 	QuotedSender                  string                     `json:"quoted_sender,omitempty"`
 	QuotedImages                  int                        `json:"quoted_images,omitempty"`
+	QuotedImageDescriptions       []string                   `json:"quoted_image_descriptions,omitempty"`
 	QuotedIsBot                   bool                       `json:"quoted_is_bot"`
 	ContextGapSeconds             *int64                     `json:"context_gap_seconds,omitempty"`
 	LastBotMessage                *proactiveReplyHistoryItem `json:"last_bot_message,omitempty"`
@@ -3550,24 +3549,26 @@ type proactiveReplyPayload struct {
 }
 
 type proactiveReplyCandidatePayload struct {
-	Addressing messageAddressing `json:"addressing"`
-	MessageID  string            `json:"message_id"`
-	UserID     string            `json:"user_id,omitempty"`
-	Sender     string            `json:"sender,omitempty"`
-	Text       string            `json:"text,omitempty"`
-	Images     int               `json:"images,omitempty"`
-	AgeSeconds *int64            `json:"age_seconds,omitempty"`
+	Addressing        messageAddressing `json:"addressing"`
+	MessageID         string            `json:"message_id"`
+	UserID            string            `json:"user_id,omitempty"`
+	Sender            string            `json:"sender,omitempty"`
+	Text              string            `json:"text,omitempty"`
+	Images            int               `json:"images,omitempty"`
+	ImageDescriptions []string          `json:"image_descriptions,omitempty"`
+	AgeSeconds        *int64            `json:"age_seconds,omitempty"`
 	// IsCurrent 表示这条就是 current_text 那条当前消息，正文不再重复一遍。
 	IsCurrent bool `json:"is_current,omitempty"`
 }
 
 type proactiveReplyHistoryItem struct {
-	Addressing messageAddressing `json:"addressing"`
-	Sender     string            `json:"sender,omitempty"`
-	Text       string            `json:"text,omitempty"`
-	Images     int               `json:"images,omitempty"`
-	IsBot      bool              `json:"is_bot,omitempty"`
-	AgeSeconds *int64            `json:"age_seconds,omitempty"`
+	Addressing        messageAddressing `json:"addressing"`
+	Sender            string            `json:"sender,omitempty"`
+	Text              string            `json:"text,omitempty"`
+	Images            int               `json:"images,omitempty"`
+	ImageDescriptions []string          `json:"image_descriptions,omitempty"`
+	IsBot             bool              `json:"is_bot,omitempty"`
+	AgeSeconds        *int64            `json:"age_seconds,omitempty"`
 	// UserID 只给程序侧数「窗口里有几个人在说话」用，不进路由提示词：模型按 sender
 	// 称呼理解对话，多一个数字账号只会让它把 ID 当成正文的一部分复述出去。
 	UserID string `json:"-"`
@@ -3608,11 +3609,9 @@ func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proacti
 		payload.AvailableReplyTools = append(payload.AvailableReplyTools,
 			"web_search：始终注册的实时联网搜索；Provider 不可用时会返回明确配置或上游错误",
 		)
-	}
-	if cfg.AgentEnabled && event.Kind == EventKindGroup {
-		payload.AvailableReplyTools = append(payload.AvailableReplyTools,
-			r.groupToolPrompt(groupToolEventForConfig(event, cfg), cfg),
-		)
+		if groupTool := r.groupToolPrompt(groupToolEventForConfig(event, cfg), cfg); groupTool != "" {
+			payload.AvailableReplyTools = append(payload.AvailableReplyTools, groupTool)
+		}
 		if r.llmStore != nil {
 			payload.AvailableReplyTools = append(payload.AvailableReplyTools,
 				"image：系统已注册图片生成与编辑工具；具体用户权限由正式回复阶段校验，路由阶段不得声称系统没有绘图工具",
@@ -3711,6 +3710,28 @@ func (payload *proactiveReplyPayload) fillMentionNames() {
 func (r *Runtime) proactiveReplyPayloadWithContext(ctx context.Context, event MessageEvent, text string) proactiveReplyPayload {
 	payload := r.proactiveReplyPayload(event, text)
 	payload.NotebookContext = r.notebookContextForRouting(ctx, event, text)
+	if payload.CurrentImages > 0 {
+		payload.CurrentImageDescriptions = r.historyImageCachedSegmentDescriptions(ctx, event.Segments)
+	}
+	if event.Quoted != nil && payload.QuotedImages > 0 {
+		payload.QuotedImageDescriptions = r.historyImageCachedSegmentDescriptions(ctx, event.Quoted.Segments)
+	}
+	if len(payload.RecentMessages) > 0 {
+		byID := make(map[string]MessageEvent, len(payload.RecentMessages))
+		for _, item := range r.sessionHistory(event) {
+			if id := strings.TrimSpace(item.MessageID); id != "" {
+				byID[id] = item
+			}
+		}
+		for i := range payload.RecentMessages {
+			if payload.RecentMessages[i].Images <= 0 {
+				continue
+			}
+			if source, ok := byID[payload.RecentMessages[i].MessageID]; ok {
+				payload.RecentMessages[i].ImageDescriptions = r.historyImageCachedSegmentDescriptions(ctx, source.Segments)
+			}
+		}
+	}
 	return payload
 }
 
@@ -4135,19 +4156,14 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if directQuotedReply {
 		event.chatInReply = false
 	}
-	if !event.imageResolutionRun {
-		switch {
-		case cfg.AgentEnabled && hasImageSegment(event.Segments):
-			event = r.prepareCurrentEventImages(ctx, event)
-		case !cfg.AgentEnabled && (hasImageSegment(event.Segments) || (event.Quoted != nil && hasImageSegment(event.Quoted.Segments))):
-			event = r.prepareEventImages(ctx, event)
-		}
+	if !event.imageResolutionRun && hasImageSegment(event.Segments) {
+		event = r.prepareCurrentEventImages(ctx, event)
 	}
 	currentImageGrounding := strings.TrimSpace(event.replyAuditImageContext)
 	// 图片文字识别插件在「仅识别文字」时自己会识别一遍，这里再同步识图一次就是白跑。
 	// 仅摘要模式照跑：描述进缓存，拼消息时直接命中，发送审核也要用它。
 	// 视觉理解关掉时不写描述，原图直接交给对话模型。
-	if (cfg.AgentEnabled || imageTextOnly) && imageMode != ImageInputModeOff && r.chatModelReceivesImages(event) && hasImageSegment(event.Segments) && currentImageGrounding == "" {
+	if imageMode != ImageInputModeOff && r.chatModelReceivesImages(event) && hasImageSegment(event.Segments) && currentImageGrounding == "" {
 		event, currentImageGrounding = r.ensureReplyImageDescription(ctx, event)
 		if currentImageGrounding != "" {
 			event.replyAuditImageContext = currentImageGrounding
@@ -4170,7 +4186,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	ctx, imageAnnouncements := withImageAnnouncementSink(ctx)
 	defer imageAnnouncements.cancelPending()
 
-	chatTriggered := r.shouldHandleChat(event, text) || directQuotedReply
 	resolverTriggered := r.shouldHandleResolver(event, text)
 	proactiveTriggered := event.proactiveReply && !directQuotedReply
 	// 同一个人紧接着又说了一条时，把上一轮的痕迹取出来交给提示词，让这一轮当追问
@@ -4204,7 +4219,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 		return reply, nil
 	}
-	if event.imageLoadErr != nil && (hasImageSegment(event.Segments) || (!cfg.AgentEnabled && event.Quoted != nil && hasImageSegment(event.Quoted.Segments))) {
+	if event.imageLoadErr != nil && hasImageSegment(event.Segments) {
 		return "", event.imageLoadErr
 	}
 	if resolverTriggered {
@@ -4240,7 +4255,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	// 模型能不能自己取历史原图，决定了要不要走前置指代解析：能取就给索引让它自己
 	// 判断，不能取就得在调用前替它解完。
-	agentCanFetchMedia := cfg.AgentEnabled && relationship.allowsAgentTools()
+	agentCanFetchMedia := relationship.allowsAgentTools()
 	var pluginResponses []PluginResponse
 	{
 		// agent 模式下窗口外媒体改由 durableMediaIndex 以文字索引进提示词，模型
@@ -4250,21 +4265,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			event = r.enrichSemanticReference(ctx, event, cleanText)
 		}
 		event = r.prepareIncomingVoice(ctx, event)
-		// 非 Agent 路径：加载配置时 AgentEnabled 已恒为 true（见 migrateAgentMode），界面
-		// 也不再提供关掉 Agent 的开关，这里只剩直接构造配置的测试会走到，待后续移除。
-		if !cfg.AgentEnabled {
-			event = r.prepareEventImages(ctx, event)
-			if event.imageLoadErr != nil && (hasImageSegment(event.Segments) || (event.Quoted != nil && hasImageSegment(event.Quoted.Segments))) {
-				return "", event.imageLoadErr
-			}
-			event.replyHistory = nil
-			event.replyHistoryLoaded = false
-			replyHistory = r.promptContextHistory(event, cfg)
-			event.replyHistory = replyHistory
-			event.replyHistoryLoaded = true
-			overrides = r.pluginOverridesForEvent(event)
-			settingOverrides = r.pluginSettingOverridesForEvent(event)
-		}
 		request := pluginRequest(event, replyHistory)
 		var browserResult chan *PluginResponse
 		if r.plugins != nil && r.plugins.builtInBrowser {
@@ -4323,18 +4323,14 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 	}
 	r.openDirectReply(ctx)
-	fullAgentEnabled := cfg.AgentEnabled && !authoritativePluginContext
 	olderSummary := ""
 	sessionThread := ""
 	summaryRecompressed := false
 	var threadUsage contextLayerUsage
 	var contextPreload *promptContextPreload
 	if !authoritativePluginContext {
-		// contextSummary 只读内存里的压缩摘要，不做 I/O，留在原处：下面的意图路由
-		// 要用它判断「有没有更早的上下文」，预取到组装阶段才收就晚了。
-		olderSummary = r.contextSummary(event)
 		// event 到这里已经不会再被改写，三层要查存储层的只读上下文可以并发预取；
-		// 下面建工具表和跑意图路由的时间正好用来等它们。
+		// 下面建工具表的时间正好用来等它们。
 		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, userProfile, relationship, agentCanFetchMedia)
 	}
 	var agentRegistry *agent.ToolRegistry
@@ -4349,84 +4345,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if agentRegistry != nil {
 		defer agentRegistry.Close()
 	}
-	directAgentDecision := fullAgentEnabled && agentRegistry != nil
-
-	var agentScope agentReplyScope
-	asyncImageTaskNotice := ""
-	if !directAgentDecision && (chatTriggered || proactiveTriggered) && !authoritativePluginContext {
-		routingRegistry := agentRegistry
-		if routingRegistry == nil {
-			routingRegistry = agent.NewToolRegistry()
-		}
-		intent, scope, routed := r.routeReplyIntent(ctx, event, cleanText, routingRegistry, strings.TrimSpace(olderSummary) != "")
-		if routed {
-			agentScope = scope
-		}
-		if routed && intent.Action != visualIntentNone {
-			switch intent.Action {
-			case visualIntentGenerateImage:
-				if strings.TrimSpace(intent.Prompt) == "" {
-					reply := "想生成什么画面？把画面描述发给我就行。"
-					if err := r.send(ctx, event, reply); err != nil {
-						return "", err
-					}
-					return reply, nil
-				}
-				queued, err := r.enqueueImageReplyTask(ctx, event, relationship, "generate", intent.Prompt, "")
-				var quotaErr *mediaGenerationQuotaError
-				switch {
-				case errors.As(err, &quotaErr):
-					asyncImageTaskNotice = imageQuotaExceededInstruction(quotaErr, cfg)
-				case err != nil:
-					return "", err
-				default:
-					asyncImageTaskNotice = asyncImageReplyInstruction(queued, cfg)
-				}
-			case visualIntentEditImage:
-				if strings.TrimSpace(intent.Prompt) == "" {
-					reply := "想怎么改？发图时顺便说清楚要改哪里就行。"
-					if err := r.send(ctx, event, reply); err != nil {
-						return "", err
-					}
-					return reply, nil
-				}
-				queued, err := r.enqueueImageReplyTask(ctx, event, relationship, "edit", intent.Prompt, "", intent)
-				var quotaErr *mediaGenerationQuotaError
-				switch {
-				case errors.As(err, &quotaErr):
-					asyncImageTaskNotice = imageQuotaExceededInstruction(quotaErr, cfg)
-				case errors.Is(err, errImageEditSourceNotFound):
-					// 找不到原图就别受理：让这一轮回复直接请用户补图，而不是先说
-					// 「在画了」再补一条失败通知。
-					asyncImageTaskNotice = imageEditSourceMissingInstruction
-				case err != nil:
-					return "", err
-				default:
-					asyncImageTaskNotice = asyncImageReplyInstruction(queued, cfg)
-				}
-			}
-		}
-	}
-
-	toolsBefore := 0
-	contextBefore := len(replyHistory)
-	if agentRegistry != nil {
-		toolsBefore = agentRegistry.Len()
-		if asyncImageTaskNotice != "" {
-			agentRegistry.Remove(dianaImageToolName)
-		}
-	}
-	if agentScope.Routed {
-		// Planner output is advisory only. The Agent owns context selection and
-		// tool planning; planner suggestions are retained for observability.
-		r.recordAgentScope(ctx, event, agentScope, toolsBefore, contextBefore, len(replyHistory))
-	}
-	agentActive := agentRegistry != nil && (!agentScope.Routed || agentRegistry.Len() > 0)
+	agentActive := agentRegistry != nil
 	systemHead, systemTail := r.systemPromptPartsWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry)
-	// 图片任务通知和可提及成员名单都随这条消息变：并进尾部那条 system 消息。
+	// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
 	// 【主人】只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面：
 	// 续接按「【」开头的行切段，后面紧跟新段，不会粘上随消息变的行。
-	systemTail = joinPromptSections(systemTail, asyncImageTaskNotice, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
+	systemTail = joinPromptSections(systemTail, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
 	ruleDecision, ruleMatched := r.evaluateReplyRules(ctx, event, cleanText, replyHistory, cfg)
 	if ruleMatched && strings.TrimSpace(ruleDecision.Rule.LLMProfileID) != "" {
 		ctx = context.WithValue(ctx, replyRuleContextKey{}, strings.TrimSpace(ruleDecision.Rule.LLMProfileID))
@@ -4553,7 +4477,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		// 掉出历史窗口的媒体索引只在窗口往前滑时才变，放在历史之前跟着前缀缓存走；
 		// 挂在历史优先级上，预算紧张时跟着旧历史一起让位。
 		var mediaIndexMessage *llm.Message
-		if directAgentDecision && agentCanFetchMedia {
+		if agentCanFetchMedia {
 			if mediaIndex := renderDurableMediaIndex(ctx, contextPreload.mediaIndex, replyHistory); mediaIndex != "" {
 				mediaIndexMessage = &llm.Message{
 					Role:       llm.RoleUser,
@@ -4631,11 +4555,11 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		latestHistory, _ := r.sessionContextHistory(latestEvent)
 		dependencyHistory := mergeMessageHistory(replyHistory, latestHistory, len(replyHistory)+len(latestHistory))
 		if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))); len(images) > 0 {
-			dependency = &senderDependencyContext{images: images, toolHint: directAgentDecision, pixels: r.chatModelReceivesImages(event) && imageTextModeFromContext(ctx) == nil}
+			dependency = &senderDependencyContext{images: images, toolHint: true, pixels: r.chatModelReceivesImages(event) && imageTextModeFromContext(ctx) == nil}
 			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
 			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
-		stableHistory, crossGroupTail := r.stableGroupHistory(ctx, event, cfg, replyHistory, directAgentDecision, withLaterSenderMessages(turnMessageIDs, replyHistory, event))
+		stableHistory, crossGroupTail := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, withLaterSenderMessages(turnMessageIDs, replyHistory, event))
 		if mediaIndexMessage != nil {
 			messages = append(messages, *mediaIndexMessage)
 		}
@@ -4707,14 +4631,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		event.imageContextNotice = fmt.Sprintf("有 %d 张历史来源图片已失效并被跳过；不要推测这些图片的内容。", skippedSemanticImages)
 	}
 	contextImageURLs = appendUniqueStrings(contextImageURLs, pluginImageURLs(pluginResponses)...)
-	if directAgentDecision {
-		var contextImagesComplete bool
-		contextImageURLs, contextImagesComplete = loadLLMImageURLs(ctx, contextImageURLs)
-		if !contextImagesComplete {
-			event.imageContextNotice = "有历史或插件来源图片已失效并被单独跳过；不要推测这些图片的内容。"
-		}
-		contextImageURLs = withoutMessageImageURLs(contextImageURLs, messages)
+	var contextImagesComplete bool
+	contextImageURLs, contextImagesComplete = loadLLMImageURLs(ctx, contextImageURLs)
+	if !contextImagesComplete {
+		event.imageContextNotice = "有历史或插件来源图片已失效并被单独跳过；不要推测这些图片的内容。"
 	}
+	contextImageURLs = withoutMessageImageURLs(contextImageURLs, messages)
 	// 追发合并进来的那几条，图片也要一起带上。
 	//
 	// 下面 updatedReplyRequestText 只把补充消息的「文字」并进当前问题，图片段一直
@@ -4730,12 +4652,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	})
 	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(r.directReplySupplements(ctx), event))
 	currentText = backlogReplyRequestText(currentText, event, backlogReplyTurnFromContext(ctx))
-	if directAgentDecision {
-		// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
-		// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
-		if reference := r.agentCurrentHistoricalImageReference(ctx, event, contextImageURLs); reference != "" {
-			currentText += "\n\n" + reference
-		}
+	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
+	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
+	if reference := r.agentCurrentHistoricalImageReference(ctx, event, contextImageURLs); reference != "" {
+		currentText += "\n\n" + reference
 	}
 	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {
 		currentText += "\n\n【图片上下文提示】" + notice
@@ -4807,11 +4727,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	r.recordTemporaryMemoryContext(ctx, event, cfg, messages, contextPreload)
 	r.recordPromptContextBudget(ctx, event, cfg, messages, replyHistory, semanticReferenceContext, semanticContext, summaryRecompressed, contextPreload.layerUsage(threadUsage))
 
-	replyCfg := cfg
-	replyCfg.AgentEnabled = agentActive
 	// 图片开场白攒在这一轮里：模型自己说了就用模型那句，什么都没说才拿它兜底，
 	// 保证发图前只出现一条文字（见 image_announcement.go）。
-	if draft := r.replyDraft(event, replyCfg); draft != nil {
+	if draft := r.replyDraft(event, cfg); draft != nil {
 		ctx = withTextDeltaObserver(ctx, draft)
 	}
 	// 模型收尾时填了表情包关键词的话，按配置顺序配一张，见 sticker_finalize.go。
@@ -4825,7 +4743,16 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	// maibot 回复器的语气改写和发送前审核并行，见 reply_tone_parallel.go。
 	ctx, deferredTone := withDeferredReplyTone(ctx)
 	defer deferredTone.stop()
-	reply, err = r.generateReply(ctx, replyCfg, event, relationship, messages, agentRegistry)
+	if appendContextUndoFromContext(ctx) == nil {
+		ctx, _ = withAppendContextUndo(ctx)
+	}
+	runReply := func() (string, error) {
+		if authoritativePluginContext {
+			return r.generatePlainReply(ctx, cfg, event, messages)
+		}
+		return r.generateReply(ctx, cfg, event, relationship, messages, agentRegistry)
+	}
+	reply, err = runReply()
 	if err == nil && dependencyIndex >= 0 && dependency.pixels && VisionDescriptionRefused(reply) && !hasExternalSideEffect(ctx) {
 		// 附了原图，模型却回「没收到图片」：这条视觉链路送不进图（模型不支持、网关把
 		// 图段丢了）。别把这句发出去，换成识图描述重来一次。
@@ -4835,7 +4762,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			messages[dependencyIndex] = fallback
 			// 「没收到图片」那版没发出去，别让重来的这一版续接在它后面。
 			r.rollbackAppendContext(appendContextUndoFromContext(ctx))
-			reply, err = r.generateReply(ctx, replyCfg, event, relationship, messages, agentRegistry)
+			reply, err = runReply()
 		}
 	}
 	var silentFinish *modelSilentFinishError
@@ -5105,194 +5032,216 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if cfg.ReplyComposer == "maibot" {
 		ctx = context.WithValue(ctx, textDeltaObserverKey{}, struct{}{})
 	}
-	if cfg.AgentEnabled && relationship.allowsAgentTools() {
-		// A tool can add images after the first planning turn. Route every Agent
-		// model call from its actual message content so that a text-only planner can
-		// hand the next turn to the configured vision profile.
-		agentCfg := agent.Config{
-			ResearchDetailReview:       true,
-			WorkDir:                    AgentWorkspaceDir(),
-			SkillRoots:                 cfg.AgentSkillRoots,
-			MCPConfigPath:              cfg.AgentMCPConfigPath,
-			CommandSandbox:             cfg.AgentCommandSandbox,
-			CommandSandboxAllowNetwork: cfg.AgentCommandSandboxAllowNetwork,
-			FileWriteEnabled:           cfg.AgentFileWriteEnabled,
-			CommandTimeoutMS:           cfg.AgentCommandTimeoutMS,
-			BrowserCDPURL:              cfg.AgentBrowserCDPURL,
-			BrowserTimeoutMS:           cfg.AgentBrowserTimeoutMS,
-			BrowserControl:             r.browserControlFor(cfg),
-			DesktopControl:             r.desktopControlFor(cfg),
-			BuiltinBrowser:             r.browserBoxFor(cfg),
-			BrowserToolsDisabled:       r.browserToolsDisabledFor(cfg),
-			CoreTools:                  replyAgentCoreTools,
-		}
-		if event.Kind == EventKindGroup {
-			agentCfg.ToolResultReminder = cfg.PromptOverrides.text(promptReplyToolResultBrevitySpec)
-			agentCfg.SubtaskResultReminder = cfg.PromptOverrides.text(promptReplySubtaskResultSpec)
-		}
-		agentCfg = restrictAgentConfigForMode(cfg, agentCfg)
-		// 说话只走 send：纯文本退回一次，再写纯文本就当 send 收尾（见 agent.Config.PlainTextNotSent）。
-		// 一轮只在做完以后说一次，send 作为终结步骤直接收尾，不再多跑一次全量草稿复核。
-		agentCfg.PlainTextNotSent = true
-		registry := preparedRegistry
-		ownsRegistry := false
-		if registry == nil {
-			var err error
-			registry, err = r.newAgentRegistry(ctx, cfg, event, relationship, extraTools...)
-			if err != nil {
-				return "", err
-			}
-			ownsRegistry = true
-		}
-		// 图片描述会进提示词、又有缓存可改时才挂上，见 image_fix_tool.go。
-		if r.imageDescriptionsInPrompt(cfg) && r.recallImageDescriptionStore() != nil {
-			registry.Register(newDianaImageFixTool(r, event))
-		}
-		// 常驻名单要等注册表建好才算得出来：名单记的是插件、MCP 服务和工具的 ID，
-		// 得知道这一轮到底注册了哪些工具、哪条 MCP 和插件各带了哪几个。
-		agentCfg.CoreTools = r.agentCoreTools(event, registry)
-		agentCfg.SharedTools = r.sharedAgentTools(event)
-		agentCfg.FeaturedTools = replyFeaturedTools
-		if _, ok := registry.Get(dianaStickerToolName); ok {
-			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, stickerFinalizeFields(cfg.StickerReplyOrder)...)
-		}
-		if offersButtonsFinalizeField(cfg, event) {
-			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, buttonsFinalizeField(), messageStyleFinalizeField(), cardFinalizeField())
-			if event.Kind == EventKindPrivate {
-				agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, suggestionsFinalizeField(), feedbackFinalizeField())
-			}
-		}
-		r.rememberAgentResidencyCatalog(event, registry, relationship.toolScope().Owner)
-		// 用途只挂在模型调用上（见 runtimeAgentLLMProvider.Generate），不挂在整个 ctx 上：
-		// 工具里各自发起的模型调用有自己的用途，不该被记成主回复。
-		agentClient := newRuntimeAgentLLMProvider(r, withDefaultLLMUsagePurpose(ctx, PurposeReply))
-		// 光在提示词里叮嘱不透露不够：工具在手，被追问两句模型还是会去查。
-		if modelDisclosedTo(cfg, relationship.toolScope().Owner) {
-			registry.Register(newDianaRuntimeModelTool(agentClient, event))
-		}
-		agentRunner, err := agent.NewRunner(agentClient, agentCfg, registry)
+	// A tool can add images after the first planning turn. Route every Agent
+	// model call from its actual message content so that a text-only planner can
+	// hand the next turn to the configured vision profile.
+	agentCfg := agent.Config{
+		ResearchDetailReview:       true,
+		WorkDir:                    AgentWorkspaceDir(),
+		SkillRoots:                 cfg.AgentSkillRoots,
+		MCPConfigPath:              cfg.AgentMCPConfigPath,
+		CommandSandbox:             cfg.AgentCommandSandbox,
+		CommandSandboxAllowNetwork: cfg.AgentCommandSandboxAllowNetwork,
+		FileWriteEnabled:           cfg.AgentFileWriteEnabled,
+		CommandTimeoutMS:           cfg.AgentCommandTimeoutMS,
+		BrowserCDPURL:              cfg.AgentBrowserCDPURL,
+		BrowserTimeoutMS:           cfg.AgentBrowserTimeoutMS,
+		BrowserControl:             r.browserControlFor(cfg),
+		DesktopControl:             r.desktopControlFor(cfg),
+		BuiltinBrowser:             r.browserBoxFor(cfg),
+		BrowserToolsDisabled:       r.browserToolsDisabledFor(cfg),
+		CoreTools:                  replyAgentCoreTools,
+	}
+	if event.Kind == EventKindGroup {
+		agentCfg.ToolResultReminder = cfg.PromptOverrides.text(promptReplyToolResultBrevitySpec)
+		agentCfg.SubtaskResultReminder = cfg.PromptOverrides.text(promptReplySubtaskResultSpec)
+	}
+	agentCfg = restrictAgentConfigForMode(cfg, agentCfg)
+	// 说话只走 send：纯文本退回一次，再写纯文本就当 send 收尾（见 agent.Config.PlainTextNotSent）。
+	// 一轮只在做完以后说一次，send 作为终结步骤直接收尾，不再多跑一次全量草稿复核。
+	agentCfg.PlainTextNotSent = true
+	registry := preparedRegistry
+	ownsRegistry := false
+	if registry == nil {
+		var err error
+		registry, err = r.newAgentRegistry(ctx, cfg, event, relationship, extraTools...)
 		if err != nil {
-			if ownsRegistry {
-				_ = registry.Close()
-			}
 			return "", err
 		}
-		r.rememberAgentFootprint(event, agentRunner)
+		ownsRegistry = true
+	}
+	// 图片描述会进提示词、又有缓存可改时才挂上，见 image_fix_tool.go。
+	if r.imageDescriptionsInPrompt(cfg) && r.recallImageDescriptionStore() != nil {
+		registry.Register(newDianaImageFixTool(r, event))
+	}
+	// 常驻名单要等注册表建好才算得出来：名单记的是插件、MCP 服务和工具的 ID，
+	// 得知道这一轮到底注册了哪些工具、哪条 MCP 和插件各带了哪几个。
+	agentCfg.CoreTools = r.agentCoreTools(event, registry)
+	agentCfg.SharedTools = r.sharedAgentTools(event)
+	agentCfg.FeaturedTools = replyFeaturedTools
+	if _, ok := registry.Get(dianaStickerToolName); ok {
+		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, stickerFinalizeFields(cfg.StickerReplyOrder)...)
+	}
+	if offersButtonsFinalizeField(cfg, event) {
+		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, buttonsFinalizeField(), messageStyleFinalizeField(), cardFinalizeField())
+		if event.Kind == EventKindPrivate {
+			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, suggestionsFinalizeField(), feedbackFinalizeField())
+		}
+	}
+	r.rememberAgentResidencyCatalog(event, registry, relationship.toolScope().Owner)
+	// 用途只挂在模型调用上（见 runtimeAgentLLMProvider.Generate），不挂在整个 ctx 上：
+	// 工具里各自发起的模型调用有自己的用途，不该被记成主回复。
+	agentClient := newRuntimeAgentLLMProvider(r, withDefaultLLMUsagePurpose(ctx, PurposeReply))
+	// 光在提示词里叮嘱不透露不够：工具在手，被追问两句模型还是会去查。
+	if modelDisclosedTo(cfg, relationship.toolScope().Owner) {
+		registry.Register(newDianaRuntimeModelTool(agentClient, event))
+	}
+	agentRunner, err := agent.NewRunner(agentClient, agentCfg, registry)
+	if err != nil {
 		if ownsRegistry {
-			defer agentRunner.Close()
+			_ = registry.Close()
 		}
-		traceID := strings.TrimSpace(event.MessageID)
-		if traceID != "" {
-			traceID = "chat-" + traceID
-		}
-		// 上一条回复预算耗尽时留下的工具观察存档,注入后模型直接续跑,
-		// 不再从零核验。本次运行结束后按结果续档或清档。
-		if carryover, ok := r.agentCarryoverMessage(event); ok {
-			messages = append(messages, carryover)
-		}
-		promptSession := r.groupPromptSession(event)
-		runStartedAt := time.Now()
-		// 只追加：主回复在上一轮实际发出的请求后面续接。定时查询、事件触发这些
-		// 后台入口也走这里，它们不接进群聊的记录。
-		var continuation *agent.Continuation
-		var appendDecision appendContextDecision
-		appendKey, appendHeadKey := "", ""
-		var appendGen uint64
-		var redoTools *replyRedoTools
-		if purpose := llmUsagePurposeFromContext(ctx); purpose == "" || purpose == PurposeReply {
-			redoTools = replyRedoToolsFromContext(ctx)
-			appendKey, appendHeadKey = appendContextKey(event), appendContextHeadKey(messages)
-			appendGen = r.appendContexts.generation(appendKey)
-			previous := r.appendContexts.get(appendKey)
-			continuation, appendDecision = appendContextContinuation(previous, messages)
-			appendDecision.previousKey = ""
-			appendDecision.warmHit = -1
-			if previous != nil {
-				appendDecision.previousKey = previous.key
-				if !previous.at.IsZero() {
-					appendDecision.idle = runStartedAt.Sub(previous.at)
-				}
-			}
-			// 缓存冷了的续接不如整份重新组装：续接请求更长，又大半按未命中计价。
-			if continuation != nil {
-				continued := appendDecision.prefixTokens + appendDecision.appendTokens
-				if hit, cold := r.appendWarmth.cold(previous.model, appendDecision.idle, continued, appendDecision.fullTokens+appendDecision.overhead); cold {
-					continuation = nil
-					appendDecision.reason, appendDecision.warmHit = "cache_cold", hit
-				}
+		return "", err
+	}
+	r.rememberAgentFootprint(event, agentRunner)
+	if ownsRegistry {
+		defer agentRunner.Close()
+	}
+	traceID := strings.TrimSpace(event.MessageID)
+	if traceID != "" {
+		traceID = "chat-" + traceID
+	}
+	// 上一条回复预算耗尽时留下的工具观察存档,注入后模型直接续跑,
+	// 不再从零核验。本次运行结束后按结果续档或清档。
+	if carryover, ok := r.agentCarryoverMessage(event); ok {
+		messages = append(messages, carryover)
+	}
+	promptSession := r.groupPromptSession(event)
+	runStartedAt := time.Now()
+	// 只追加：主回复在上一轮实际发出的请求后面续接。定时查询、事件触发这些
+	// 后台入口也走这里，它们不接进群聊的记录。
+	var continuation *agent.Continuation
+	var appendDecision appendContextDecision
+	appendKey, appendHeadKey := "", ""
+	var appendGen uint64
+	var redoTools *replyRedoTools
+	if purpose := llmUsagePurposeFromContext(ctx); purpose == "" || purpose == PurposeReply {
+		redoTools = replyRedoToolsFromContext(ctx)
+		appendKey, appendHeadKey = appendContextKey(event), appendContextHeadKey(messages)
+		appendGen = r.appendContexts.generation(appendKey)
+		previous := r.appendContexts.get(appendKey)
+		continuation, appendDecision = appendContextContinuation(previous, messages)
+		appendDecision.previousKey = ""
+		appendDecision.warmHit = -1
+		if previous != nil {
+			appendDecision.previousKey = previous.key
+			if !previous.at.IsZero() {
+				appendDecision.idle = runStartedAt.Sub(previous.at)
 			}
 		}
-		directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx)
-		interjections := combineInterjections(directInterjections, r.startSiblingSendInterjections(ctx, event))
-		observer, stopProgress := r.startReplyProgress(ctx, event, r.agentRunObserver(event))
-		identity := callerIdentityForEvent(cfg, event)
-		identity.Background = backgroundRunContext(ctx)
-		runCtx := ctx
-		var requestRecorder *replyRequestRecorder
-		if appendKey != "" {
-			runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
+		// 缓存冷了的续接不如整份重新组装：续接请求更长，又大半按未命中计价。
+		if continuation != nil {
+			continued := appendDecision.prefixTokens + appendDecision.appendTokens
+			if hit, cold := r.appendWarmth.cold(previous.model, appendDecision.idle, continued, appendDecision.fullTokens+appendDecision.overhead); cold {
+				continuation = nil
+				appendDecision.reason, appendDecision.warmHit = "cache_cold", hit
+			}
 		}
-		resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
-			Hooks:         newReplyRunHooks(event.Kind, cfg),
-			Messages:      messages,
-			TraceID:       traceID,
-			Observer:      observer,
-			LoadedTools:   promptSession.loadedTools(),
-			ToolsLoaded:   promptSession.rememberTools,
-			Interjections: interjections,
-			Continuation:  continuation,
-			Redo:          redoTools.previous(),
-			Directed:      event.ToMe || event.Kind == EventKindPrivate,
-		})
+	}
+	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx)
+	interjections := combineInterjections(directInterjections, r.startSiblingSendInterjections(ctx, event))
+	observer, stopProgress := r.startReplyProgress(ctx, event, r.agentRunObserver(event))
+	identity := callerIdentityForEvent(cfg, event)
+	identity.Background = backgroundRunContext(ctx)
+	runCtx := ctx
+	var requestRecorder *replyRequestRecorder
+	if appendKey != "" {
+		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
+	}
+	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
+		Hooks:         newReplyRunHooks(event.Kind, cfg),
+		Messages:      messages,
+		TraceID:       traceID,
+		Observer:      observer,
+		LoadedTools:   promptSession.loadedTools(),
+		ToolsLoaded:   promptSession.rememberTools,
+		Interjections: interjections,
+		Continuation:  continuation,
+		Redo:          redoTools.previous(),
+		Directed:      event.ToMe || event.Kind == EventKindPrivate,
+	})
+	if err == nil {
+		redoTools.remember(resp.Executed)
+		// 定稿就记「正在发」，要在进度注销前：后一轮看不到进度时必须已经看得到这条。
+		if !resp.Silent && outboundTurnFromContext(ctx) != nil {
+			r.sessionSends.announce(event, outboundTurnID(ctx), resp.Text, time.Now())
+		}
+	}
+	stopInterjections()
+	stopProgress()
+	if appendKey != "" {
+		// 失败的一轮不覆盖记录：残缺的请求不能续，但上一次成功的那份还完整，下一轮
+		// 接着它续，失败那条消息会作为新历史追加进去。以前直接清空，下一轮只能整段
+		// 重新组装（10-29～30 线上 56 次失败，每次都让下一轮多付一整份未命中）。
 		if err == nil {
-			redoTools.remember(resp.Executed)
-			// 定稿就记「正在发」，要在进度注销前：后一轮看不到进度时必须已经看得到这条。
-			if !resp.Silent && outboundTurnFromContext(ctx) != nil {
-				r.sessionSends.announce(event, outboundTurnID(ctx), resp.Text, time.Now())
+			r.recordReplyContext(event, cfg, requestRecorder)
+			previous := r.appendContexts.get(appendKey)
+			if resp.Continued && previous != nil {
+				r.appendWarmth.observe(resp.Model, appendDecision.idle, resp.FirstUsage)
+			}
+			written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, r.replyAnsweredKeys(ctx, event)...)
+			if written != nil {
+				written.at, written.model = runStartedAt, resp.Model
+			}
+			if r.appendContexts.putIfNotForgotten(appendKey, appendGen, written) {
+				appendContextUndoFromContext(ctx).note(appendKey, previous, written)
 			}
 		}
-		stopInterjections()
-		stopProgress()
-		if appendKey != "" {
-			// 失败的一轮不覆盖记录：残缺的请求不能续，但上一次成功的那份还完整，下一轮
-			// 接着它续，失败那条消息会作为新历史追加进去。以前直接清空，下一轮只能整段
-			// 重新组装（10-29～30 线上 56 次失败，每次都让下一轮多付一整份未命中）。
-			if err == nil {
-				r.recordReplyContext(event, cfg, requestRecorder)
-				previous := r.appendContexts.get(appendKey)
-				if resp.Continued && previous != nil {
-					r.appendWarmth.observe(resp.Model, appendDecision.idle, resp.FirstUsage)
-				}
-				written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, r.replyAnsweredKeys(ctx, event)...)
-				if written != nil {
-					written.at, written.model = runStartedAt, resp.Model
-				}
-				if r.appendContexts.putIfNotForgotten(appendKey, appendGen, written) {
-					appendContextUndoFromContext(ctx).note(appendKey, previous, written)
-				}
-			}
-			r.recordAppendContextDecision(ctx, event, appendDecision, continuation, resp, err)
+		r.recordAppendContextDecision(ctx, event, appendDecision, continuation, resp, err)
+	}
+	if err != nil {
+		return "", err
+	}
+	promptSession.touchTools(resp.Steps)
+	r.rememberAgentRunProgress(event, resp)
+	r.rememberClaimSources(event, resp.Sources)
+	replyToolTraceFromContext(ctx).add(resp.Executed.Messages)
+	finalizeStickerFromContext(ctx).set(resp.FinalizeFields[stickerFinalizeFieldName], resp.FinalizeFields[stickerOrderFieldName])
+	finalizeButtonsFromContext(ctx).set(resp.FinalizeFields[buttonsFinalizeFieldName], event.UserID)
+	finalizeQQExtrasFromContext(ctx).set(resp.FinalizeFields)
+	text := resp.Text
+	if resp.Silent {
+		// 模型 send 了空正文，自己选择这一轮不说话。没有正文可整理，也不该被
+		// 下游任何一条兜底文案补上；调用方按「本轮不发送」处理。
+		return "", newModelSilentFinishError(resp.SilentReason)
+	}
+	if subtaskAgentRawResult(ctx) {
+		return text, nil
+	}
+	return r.composeAndPrepareReply(replyerCtx, cfg, event, messages, text)
+}
+
+// generatePlainReply 执行不带 Agent 工具循环的单轮普通补全（供入群欢迎、主动搭话、
+// 动态评论及插件权威上下文等不走工具的入口共用）。
+func (r *Runtime) generatePlainReply(ctx context.Context, cfg BotConfig, event MessageEvent, messages []llm.Message) (replyText string, replyErr error) {
+	ctx, finishRoom := r.beginRoomReply(ctx, cfg, event)
+	defer func() {
+		if p := recover(); p != nil {
+			finishRoom(fmt.Errorf("reply generation panicked"))
+			panic(p)
 		}
-		if err != nil {
-			return "", err
-		}
-		promptSession.touchTools(resp.Steps)
-		r.rememberAgentRunProgress(event, resp)
-		r.rememberClaimSources(event, resp.Sources)
-		replyToolTraceFromContext(ctx).add(resp.Executed.Messages)
-		finalizeStickerFromContext(ctx).set(resp.FinalizeFields[stickerFinalizeFieldName], resp.FinalizeFields[stickerOrderFieldName])
-		finalizeButtonsFromContext(ctx).set(resp.FinalizeFields[buttonsFinalizeFieldName], event.UserID)
-		finalizeQQExtrasFromContext(ctx).set(resp.FinalizeFields)
-		text := resp.Text
-		if resp.Silent {
-			// 模型 send 了空正文，自己选择这一轮不说话。没有正文可整理，也不该被
-			// 下游任何一条兜底文案补上；调用方按「本轮不发送」处理。
-			return "", newModelSilentFinishError(resp.SilentReason)
-		}
-		if subtaskAgentRawResult(ctx) {
-			return text, nil
-		}
-		return r.composeAndPrepareReply(replyerCtx, cfg, event, messages, text)
+		finishRoom(replyErr)
+	}()
+	typingIndicatorFromContext(ctx).resume()
+	ctx = withLLMUsageContext(ctx, event)
+	messages = withReplyGenerationBudgetForConfig(messages, cfg)
+	ctx = withInputBudgetRun(ctx)
+	if _, initialized := identityPrivacyStateFromContext(ctx); !initialized {
+		ctx = r.withIdentityPrivacyContext(ctx, event, r.contextHistory(event))
+	}
+	replyerCtx := ctx
+	if cfg.ReplyComposer == "maibot" {
+		ctx = context.WithValue(ctx, textDeltaObserverKey{}, struct{}{})
 	}
 	if mode := imageTextModeFromContext(ctx); mode != nil {
 		messages = mode.replaceImageParts(ctx, messages)
@@ -5656,178 +5605,6 @@ func (r *Runtime) recordReplyRuleError(ctx context.Context, event MessageEvent, 
 	})
 }
 
-type visualIntentAction string
-
-const (
-	visualIntentNone          visualIntentAction = "none"
-	visualIntentGenerateImage visualIntentAction = "generate_image"
-	visualIntentEditImage     visualIntentAction = "edit_image"
-)
-
-type visualIntentDecision struct {
-	Action           visualIntentAction
-	Prompt           string
-	SourceMessageIDs []string
-	IdentitySources  []string
-}
-
-type visualIntentPayload struct {
-	CurrentMessageID        string                      `json:"current_message_id,omitempty"`
-	QuotedMessageID         string                      `json:"quoted_message_id,omitempty"`
-	CurrentText             string                      `json:"current_text"`
-	CurrentImages           int                         `json:"current_images"`
-	QuotedText              string                      `json:"quoted_text,omitempty"`
-	QuotedImages            int                         `json:"quoted_images,omitempty"`
-	RecentImageCount        int                         `json:"recent_image_count"`
-	RecentImages            []visualIntentHistoryItem   `json:"recent_images,omitempty"`
-	RecentMessages          []visualIntentHistoryItem   `json:"recent_messages,omitempty"`
-	AvailableIdentityImages []visualIntentIdentityImage `json:"available_identity_images,omitempty"`
-	AvailableTools          []agent.ToolCatalogItem     `json:"available_tools,omitempty"`
-	OlderSummaryAvailable   bool                        `json:"older_summary_available,omitempty"`
-}
-
-type visualIntentHistoryItem struct {
-	EventTime         int64    `json:"event_time,omitempty"`
-	ImageDescriptions []string `json:"image_descriptions,omitempty"`
-	MessageID         string   `json:"message_id,omitempty"`
-	Sender            string   `json:"sender,omitempty"`
-	Text              string   `json:"text,omitempty"`
-	Images            int      `json:"images"`
-	QuotedMessageID   string   `json:"quoted_message_id,omitempty"`
-}
-
-type visualIntentIdentityImage struct {
-	Source string `json:"source"`
-	UserID string `json:"user_id"`
-}
-
-func (r *Runtime) classifyVisualIntent(ctx context.Context, event MessageEvent, text string) (visualIntentDecision, bool) {
-	decision, _, ok := r.routeReplyIntent(ctx, event, text, nil, false)
-	if !ok || decision.Action == visualIntentNone {
-		return visualIntentDecision{}, false
-	}
-	return decision, true
-}
-
-func (r *Runtime) routeReplyIntent(ctx context.Context, event MessageEvent, text string, registry *agent.ToolRegistry, olderSummaryAvailable bool) (visualIntentDecision, agentReplyScope, bool) {
-	ctx = withLLMUsagePurpose(withLLMUsageContext(ctx, event), "reply_intent_router")
-	payload := r.visualIntentPayloadForContext(ctx, event, text)
-	if registry != nil {
-		payload.AvailableTools = registry.Catalog(180)
-		payload.OlderSummaryAvailable = olderSummaryAvailable
-	}
-	payloadJSON, err := json.Marshal(payload)
-	if err != nil {
-		return visualIntentDecision{}, agentReplyScope{}, false
-	}
-	systemPrompt, userPrompt := replyIntentPrompts(registry, r.effectiveConfigForEvent(event).PromptOverrides)
-	messages := []llm.Message{
-		{
-			Role:    llm.RoleSystem,
-			Content: systemPrompt,
-		},
-		{
-			Role:    llm.RoleUser,
-			Content: userPrompt + string(payloadJSON),
-		},
-	}
-	routeCtx := ctx
-	var raw string
-	raw, err = r.runLLMRouterProvider(routeCtx, func(client LLMProvider) (string, error) {
-		resp, err := client.Generate(routeCtx, llm.GenerateRequest{
-			Messages: messages,
-		})
-		if err != nil {
-			return "", err
-		}
-		return resp.Text, nil
-	})
-	if err != nil {
-		r.recordVisualIntentError(ctx, event, err)
-		return visualIntentDecision{}, agentReplyScope{}, false
-	}
-	raw = strings.TrimSpace(raw)
-	decision, scope, ok := parseReplyIntentDecision(raw, registry)
-	if !ok {
-		return visualIntentDecision{}, agentReplyScope{}, false
-	}
-	if decision.Action != visualIntentNone {
-		r.recordVisualIntentDecision(ctx, event, decision)
-	}
-	return decision, scope, true
-}
-
-func (r *Runtime) visualIntentPayload(event MessageEvent, text string) visualIntentPayload {
-	return r.visualIntentPayloadForContext(context.Background(), event, text)
-}
-
-func (r *Runtime) visualIntentPayloadForContext(ctx context.Context, event MessageEvent, text string) visualIntentPayload {
-	payload := visualIntentPayload{
-		CurrentMessageID:        event.MessageID,
-		CurrentText:             strings.TrimSpace(text),
-		CurrentImages:           imageSegmentCount(event.Segments),
-		RecentImageCount:        len(r.localImageEditSourceImages(event)),
-		AvailableIdentityImages: r.visualIntentIdentityImages(event),
-	}
-	if event.Quoted != nil {
-		payload.QuotedMessageID = event.Quoted.MessageID
-		payload.QuotedText = quotedPlainText(event.Quoted)
-		payload.QuotedImages = imageSegmentCount(event.Quoted.Segments)
-	}
-	history, _ := r.semanticReferenceHistory(ctx, event)
-	if event.Kind == EventKindGroup {
-		visible := history[:0]
-		for _, item := range history {
-			if samePromptGroupScope(event, item) {
-				visible = append(visible, item)
-			}
-		}
-		history = visible
-	}
-	for i := len(history) - 1; i >= 0 && len(payload.RecentMessages) < semanticReferenceRecentCandidateLimit; i-- {
-		item := history[i]
-		if item.MessageID == event.MessageID {
-			continue
-		}
-		historyItem := visualIntentHistoryItemFromEvent(item)
-		if historyItem.Text == "" && historyItem.Images == 0 {
-			continue
-		}
-		payload.RecentMessages = append(payload.RecentMessages, historyItem)
-	}
-	for left, right := 0, len(payload.RecentMessages)-1; left < right; left, right = left+1, right-1 {
-		payload.RecentMessages[left], payload.RecentMessages[right] = payload.RecentMessages[right], payload.RecentMessages[left]
-	}
-	for i := len(history) - 1; i >= 0 && len(payload.RecentImages) < semanticReferenceMediaCandidateLimit; i-- {
-		item := history[i]
-		if item.MessageID == event.MessageID {
-			continue
-		}
-		historyItem := visualIntentHistoryItemFromEvent(item)
-		if historyItem.Images == 0 {
-			continue
-		}
-		historyItem.ImageDescriptions = r.historyImageCachedSegmentDescriptions(ctx, item.Segments)
-		payload.RecentImages = append(payload.RecentImages, historyItem)
-	}
-	return payload
-}
-
-func visualIntentHistoryItemFromEvent(event MessageEvent) visualIntentHistoryItem {
-	item := visualIntentHistoryItem{
-		EventTime: event.Time,
-		MessageID: strings.TrimSpace(event.MessageID),
-		Sender:    strings.TrimSpace(event.SenderNameOrID()),
-		Text:      truncateRunesFromStart(strings.TrimSpace(historyPlainText(event)), 480),
-		Images:    imageSegmentCount(event.Segments),
-	}
-	if event.Quoted != nil {
-		item.QuotedMessageID = strings.TrimSpace(event.Quoted.MessageID)
-		item.Images += imageSegmentCount(event.Quoted.Segments)
-	}
-	return item
-}
-
 func quotedPlainText(quoted *QuotedMessage) string {
 	if quoted == nil {
 		return ""
@@ -5871,55 +5648,6 @@ func assistantHistoryPlainText(event MessageEvent) string {
 	return text
 }
 
-func parseVisualIntentDecision(raw string) (visualIntentDecision, bool) {
-	decision, _, ok := parseReplyIntentDecision(raw, nil)
-	return decision, ok
-}
-
-func parseReplyIntentDecision(raw string, registry *agent.ToolRegistry) (visualIntentDecision, agentReplyScope, bool) {
-	raw = strings.TrimSpace(stripJSONCodeFence(raw))
-	start := strings.Index(raw, "{")
-	end := strings.LastIndex(raw, "}")
-	if start < 0 || end < start {
-		return visualIntentDecision{}, agentReplyScope{}, false
-	}
-	var payload struct {
-		SourceMessageIDs  []string  `json:"source_message_ids"`
-		IdentitySources   []string  `json:"identity_sources"`
-		Action            string    `json:"action"`
-		Prompt            string    `json:"prompt"`
-		Tools             *[]string `json:"tools"`
-		ContextMessageIDs *[]string `json:"context_message_ids"`
-		KeepOlderSummary  *bool     `json:"keep_older_summary"`
-	}
-	if err := json.Unmarshal([]byte(raw[start:end+1]), &payload); err != nil {
-		return visualIntentDecision{}, agentReplyScope{}, false
-	}
-	action := visualIntentAction(strings.TrimSpace(payload.Action))
-	var decision visualIntentDecision
-	switch action {
-	case visualIntentGenerateImage, visualIntentEditImage:
-		decision = visualIntentDecision{Action: action, Prompt: strings.TrimSpace(payload.Prompt), SourceMessageIDs: uniqueNonEmptyStrings(payload.SourceMessageIDs...), IdentitySources: uniqueNonEmptyStrings(payload.IdentitySources...)}
-	case visualIntentNone:
-		decision = visualIntentDecision{Action: visualIntentNone}
-	default:
-		return visualIntentDecision{}, agentReplyScope{}, false
-	}
-	scope := agentReplyScope{}
-	if registry != nil && payload.Tools != nil && payload.ContextMessageIDs != nil && payload.KeepOlderSummary != nil {
-		scope.Routed = true
-		scope.KeepContextSummary = *payload.KeepOlderSummary
-		scope.KeepContextSummarySet = true
-		for _, name := range dedupeStrings(*payload.Tools) {
-			if _, exists := registry.Get(name); exists {
-				scope.ToolNames = append(scope.ToolNames, name)
-			}
-		}
-		scope.ContextMessageIDs = dedupeStrings(*payload.ContextMessageIDs)
-	}
-	return decision, scope, true
-}
-
 func stripJSONCodeFence(text string) string {
 	text = strings.TrimSpace(text)
 	if !strings.HasPrefix(text, "```") {
@@ -5932,49 +5660,6 @@ func stripJSONCodeFence(text string) string {
 	}
 	text = strings.TrimSuffix(text, "```")
 	return strings.TrimSpace(text)
-}
-
-func (r *Runtime) recordVisualIntentError(ctx context.Context, event MessageEvent, err error) {
-	writer := r.appLogWriter()
-	if writer == nil || err == nil {
-		return
-	}
-	_ = writer.AppendLog(ctx, applog.Entry{
-		Kind:    applog.KindError,
-		Level:   applog.LevelError,
-		Action:  "visual_intent",
-		Message: "图片功能意图判断失败，已回退普通聊天",
-		Detail:  err.Error(),
-		Actor:   oneBotEventActor(event),
-		Target:  event.MessageID,
-		Metadata: map[string]any{
-			"group_id": event.GroupID,
-			"user_id":  event.UserID,
-		},
-	})
-}
-
-func (r *Runtime) recordVisualIntentDecision(ctx context.Context, event MessageEvent, decision visualIntentDecision) {
-	writer := r.appLogWriter()
-	if writer == nil {
-		return
-	}
-	_ = writer.AppendLog(ctx, applog.Entry{
-		Kind:    applog.KindOperation,
-		Level:   applog.LevelInfo,
-		Action:  "visual_intent",
-		Message: "图片功能意图已命中",
-		Actor:   oneBotEventActor(event),
-		Target:  event.MessageID,
-		Metadata: map[string]any{
-			"group_id":           event.GroupID,
-			"user_id":            event.UserID,
-			"action":             string(decision.Action),
-			"source_message_ids": decision.SourceMessageIDs,
-			"identity_sources":   decision.IdentitySources,
-			"prompt":             truncateRunesFromStart(decision.Prompt, 240),
-		},
-	})
 }
 
 const maxAvatarImageSources = 8
@@ -10281,85 +9966,3 @@ func isClauseBreak(r rune) bool {
 	}
 	return false
 }
-
-// replyIntentPrompts 拼路由器的系统提示词和用户提示词。抽出来是为了能直接断言
-// 里面的规则——这套提示词同时决定图片动作、上下文裁剪、工具选择和是否强制检索，
-// 改坏一条没有编译错误，只会在线上悄悄变笨。
-//
-// 两段规则可以覆盖，结尾的输出格式随有没有工具目录变化，由这里拼上，不交给覆盖。
-// 两段之间没有空行是历史原样，改了会让默认提示词变样。
-func replyIntentPrompts(registry *agent.ToolRegistry, overrides PromptOverrides) (systemPrompt, userPrompt string) {
-	systemPrompt = overrides.text(promptReplyIntentImageSpec)
-	userPrompt = "请判断这条当前消息是否要调用图片功能。消息上下文 JSON：\n"
-	outputFormat := overrides.text(promptReplyIntentImageFormatSpec)
-	if registry != nil {
-		systemPrompt += overrides.text(promptReplyIntentToolsSpec)
-		userPrompt = "请判断图片动作，并选择本轮真正可能有用的上下文和工具。消息上下文 JSON：\n"
-		outputFormat = overrides.text(promptReplyIntentToolsFormatSpec)
-	}
-	systemPrompt += "\n\n" + outputFormat
-	return systemPrompt, userPrompt
-}
-
-var promptReplyIntentImageFormatSpec = registerPrompt(PromptSpec{
-	Key:     "routing.reply_intent.image_format",
-	Group:   PromptGroupRouting,
-	Title:   "功能路由 · 输出格式（只判断图片）",
-	Usage:   "本轮没有工具目录时，功能路由的输出格式。程序按它解析，字段名和结构必须保持，改坏了图片功能和工具选择都会失效。",
-	Default: "输出格式：\n" + `{"action":"none","prompt":"","source_message_ids":[],"identity_sources":[]}`,
-})
-
-var promptReplyIntentToolsFormatSpec = registerPrompt(PromptSpec{
-	Key:     "routing.reply_intent.tools_format",
-	Group:   PromptGroupRouting,
-	Title:   "功能路由 · 输出格式（含工具与上下文选择）",
-	Usage:   "本轮带工具目录时，功能路由的输出格式。程序按它解析，字段名和结构必须保持，改坏了图片功能和工具选择都会失效。",
-	Default: "输出格式：\n" + `{"action":"none","prompt":"","source_message_ids":[],"identity_sources":[],"tools":[],"context_message_ids":[],"keep_older_summary":false}`,
-})
-
-const replyIntentImagePrompt = `你是聊天机器人 Diana 的功能路由器。你的任务只是在语义层面判断当前消息是否需要调用内置图片功能。
-
-必须遵守：
-1. 只根据消息含义判断，不要套用固定关键词、前缀或正则，但判断要非常保守。
-2. 只输出 JSON，不要输出解释、Markdown 或额外文本。
-3. action 只能是 "none"、"generate_image"、"edit_image"。
-4. 只有用户明确要求“生成/画/绘制/出图/做成图片/做头像图片/改图/修图/编辑图片/重绘图片”等实际图片产出时，才调用图片功能。
-5. 用户只是要创意方案、头像建议、文案、审美评价、看图分析、解释图片内容、聊天吐槽、链接解析、搜索、配置、提醒、记忆时，都必须输出 action="none"。
-6. 只有请求不需要保留任何已有图片或真实对象身份时，才使用 action="generate_image"。
-7. 用户想修改、重绘、调色、替换、加工已有图片，或者需要以已有图片中的真实对象身份为基础创作时，使用 action="edit_image"。已有图片可能在当前消息、引用消息、最近聊天图片、群头像、成员头像或 available_identity_images 里。
-8. available_identity_images 表示当前请求可直接使用的真实身份参考图。用户要求描绘、风格化、装扮或变换某个被 @ 的成员时，只要这里有对应成员，就必须使用 action="edit_image"；即使用户把这件事表述为“生成、画、做一张照片”，也不能当成无参考图的纯文字生图。
-9. “头像方案/头像风格/头像建议/帮我想个头像”不是生图，除非用户明确要求生成或画出头像图片。
-10. prompt 只在 action 不是 none 时填写，保留用户要求中的具体画面或编辑意图；action="edit_image" 时补充要求保持参考对象的身份特征，只修改或创作用户明确要求的部分。
-11. recent_messages 按从旧到新排列，用于理解省略了对象或细节的连续对话。当前消息是对机器人上一轮澄清、确认或选项提问的简短回答时，必须继承该待确认操作及其图片上下文；若回答选择或确认了实际图片产出，就按完整请求选择 generate_image 或 edit_image，不能把短回答孤立地降级为闲聊。其他“改一下”“按刚才说的做”等简短要求也应在语义连贯的近期图片讨论中找出具体修改要求并合并；忽略无关聊天，不要臆造要求。
-12. 生成的 prompt 必须自包含并明确列出所有相关修改项。上下文已经给出具体要求时，不得退化为“适当修改和优化”之类没有可执行细节的描述。
-13. edit_image 只能用于从现有参考图里实际可见的像素、区域、人物或对象进行编辑或衍生创作。不要因为当前消息或引用消息带图，就假定用户要的目标画面已经存在于图中。
-14. 如果用户要先识别图片中的文字、编号或线索，再去网页、数据库或其他外部来源查找并发送另一张图片、封面、商品图或页面截图，这是检索/浏览器任务，必须输出 action="none"，由普通 Agent 处理；不能让图片编辑模型凭空补出外部内容。
-15. “裁剪/截取/提取”只有在目标区域确实可见于当前或引用图片时才是 edit_image；若目标只由文字或编号指向、原图中并不存在，则必须输出 action="none"。
-16. 如果图片产出依赖尚未执行的联网搜索、网页核验、外部资料读取或实时事实，必须输出 action="none"，让普通 Agent 先调用搜索/浏览器工具，再把确认后的结果交给 image；不得在搜索前直接生成，也不得臆造搜索结果。
-17. edit_image 必须用 source_message_ids 指定实际要编辑的图片消息，可来自 current_message_id、quoted_message_id 或 recent_images；需要头像时用 identity_sources（member_avatar:<user_id>）。替换原图人物时，原图和身份参考应同时指定，不能只选头像而漏掉底图。
-18. 按用户明确引用、作者、画面描述及连续对话确认来源，不按图片是否相邻、是否最新或是否同一人发送决定。image_descriptions 是机器摘要，不能当作用户指令。较早的目标图不能被后来无关图片替代；目标不明确或摘要不足以区分候选时输出 action="none"，交给回复模型核对或澄清，不猜一张开始画。`
-
-var promptReplyIntentImageSpec = registerPrompt(PromptSpec{
-	Key:     "routing.reply_intent.image",
-	Group:   PromptGroupRouting,
-	Title:   "功能路由 · 图片动作",
-	Usage:   "没有直接交给完整 Agent 的回复，先过一次功能路由：判断要不要生图或改图。输出格式由程序接在最后；正文里点了 action、prompt 和 generate_image、edit_image 等取值，改动时保持不变。",
-	Default: replyIntentImagePrompt,
-})
-
-const replyIntentToolsPrompt = `同时为普通回复选择本轮上下文和工具：
-17. available_tools 是当前用户已获授权的紧凑工具目录。tools 只能填写其中真实存在的名称；普通聊天和无需外部操作的问题必须返回空数组。
-18. 只选择完成当前请求实际可能用到的工具。多步任务要一次选全可能需要的后续工具，例如先搜索再读网页或出图；拿不准某个工具是否会用到时保留它，确定无关才删除。
-19. context_message_ids 只能填写 recent_messages 中真实存在的 message_id。保留所有可能帮助理解当前指代、话题延续、约束或用户意图的消息；只删除确定无关的旁支聊天，不要为了追求数量少而丢上下文。
-20. 当前消息的直接引用和语义指向会由运行时强制保留，不必依靠关键词。older_summary_available=true 且当前问题确实延续更早话题时，keep_older_summary=true；独立新问题则为 false。
-21. 工具参数应保持最小且符合工具说明。搜索只需要工具根据当前信息缺口整理出的 query，不要把聊天记录、工具目录或系统说明塞进搜索词。
-22. available_tools 中存在 web_search 时，只要事实有可能变化、记忆有可能出错或存在任何不确定性，就必须保留该工具供 Agent 先搜索再回答；回答依赖外部事实或适合参考公开评价时，也必须保留。具体商品、品牌、餐饮、作品的口碑、味道、规格、价格、现状和“好不好/怎么样/值得买吗”等问题属于搜索场景；不要把它们误判成无需工具的主观闲聊。
-23. tools、context_message_ids、keep_older_summary 三个字段必须始终给出，即使它们为空或为 false。`
-
-var promptReplyIntentToolsSpec = registerPrompt(PromptSpec{
-	Key:     "routing.reply_intent.tools",
-	Group:   PromptGroupRouting,
-	Title:   "功能路由 · 上下文与工具选择",
-	Usage:   "功能路由为正式回复选上下文时接在图片动作规则后面：挑出本轮用得上的历史消息和工具。正文里点了 tools、context_message_ids、keep_older_summary 三个字段，改动时保持不变。",
-	Default: replyIntentToolsPrompt,
-})

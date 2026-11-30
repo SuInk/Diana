@@ -128,7 +128,7 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 		items = kept
 	}
 	for index := range items {
-		items[index].CompactRecall = cfg.AgentEnabled
+		items[index].CompactRecall = true
 		if crossGroup && items[index].SubjectUserID == "" && items[index].SourceSession != sessionKey(event) && strings.HasPrefix(items[index].SourceSession, groupHistorySessionPrefix(event)) {
 			items[index].SubjectName = "其他群公共记忆"
 		}

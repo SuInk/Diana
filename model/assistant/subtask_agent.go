@@ -91,9 +91,6 @@ func (r *Runtime) runSubtaskAgent(ctx context.Context, event MessageEvent, finis
 	}
 	return r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
 		cfg := r.effectiveConfigForEvent(event)
-		if !cfg.AgentEnabled {
-			return "", errors.New("Agent 已禁用")
-		}
 		ctx = context.WithValue(ctx, subtaskAgentRunKey{}, true)
 		ctx = context.WithValue(ctx, subtaskAgentRawResultKey{}, !finish)
 		ctx = withLLMUsageContext(ctx, event)
@@ -243,9 +240,6 @@ func (t *dianaSubtaskTool) startAgents(ctx context.Context, tasks []subtaskReque
 	}
 	if isSubtaskAgentRun(ctx) || isBackgroundAgentRun(ctx) {
 		return fail("子 agent 和后台任务里不能再派子 agent，这部分自己做完")
-	}
-	if !t.runtime.effectiveConfigForEvent(t.event).AgentEnabled {
-		return fail("Agent 已禁用，派不了子 agent")
 	}
 	session := sessionKey(t.event)
 	if !t.runtime.reserveSubtaskAgentBatch(session) {

@@ -43,7 +43,7 @@ func (p *stickerFinalizeLLMProvider) Generate(ctx context.Context, req llm.Gener
 		}
 	}
 	response, err := p.capturingLLMProvider.Generate(ctx, req)
-	if err != nil || response.Text != p.reply {
+	if err != nil {
 		return response, err
 	}
 	for _, tool := range req.Tools {
@@ -57,7 +57,7 @@ func (p *stickerFinalizeLLMProvider) Generate(ctx context.Context, req llm.Gener
 			enum, _ := order["enum"].([]string)
 			p.sawOrder = len(enum) == 2 && enum[0] == stickerOrderBefore && enum[1] == stickerOrderAfter
 		}
-		arguments := map[string]any{"content": response.Text}
+		arguments := map[string]any{"content": p.reply}
 		if p.silent {
 			arguments = map[string]any{"content": "", "silent": true, "silent_reason": "一张图就够了"}
 		}

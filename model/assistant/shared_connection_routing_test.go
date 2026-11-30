@@ -183,7 +183,6 @@ func TestLiveSharedConnectionRouting(t *testing.T) {
 	base := sharedRoutingRuntime(t)
 	a, b := base.ProfileConfig("main"), base.ProfileConfig("whale")
 	b.SystemPrompt = mustBuiltinSoul("whalegirl.md")
-	a.AgentEnabled, b.AgentEnabled = false, false
 	channel := &recordingChannel{}
 	r := NewRuntime(a, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return sharedReplayProvider{LLMProvider: client}, nil })
 	r.SetProfiles(ProfileSet{Profiles: []BotConfig{a, b}})

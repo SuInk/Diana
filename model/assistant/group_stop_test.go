@@ -40,7 +40,7 @@ func groupPlainEvent(userID, messageID, text string) MessageEvent {
 
 func newGroupStopRuntime(provider *privateClosingProvider, channel Channel) *Runtime {
 	return NewRuntime(BotConfig{
-		BotAccount: "42", OwnerID: "owner", AgentEnabled: false, BotReplyLoopDetectionEnabled: boolPointer(false),
+		BotAccount: "42", OwnerID: "owner", BotReplyLoopDetectionEnabled: boolPointer(false),
 		Participation: &ParticipationPreferences{Desire: 100},
 	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 }

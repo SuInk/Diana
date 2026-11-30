@@ -70,9 +70,6 @@ func (p *lifecycleDialogueProvider) Generate(ctx context.Context, req llm.Genera
 	if strings.Contains(body, "发送前审核器") {
 		return &llm.GenerateResponse{Text: `{"send_confidence":0.99,"account_safe":true}`}, nil
 	}
-	if strings.Contains(body, `"action":"none"`) {
-		return &llm.GenerateResponse{Text: `{"action":"none","prompt":""}`}, nil
-	}
 	p.mu.Lock()
 	p.requests = append(p.requests, req)
 	call := len(p.requests)
@@ -89,7 +86,7 @@ func (p *lifecycleDialogueProvider) Generate(ctx context.Context, req llm.Genera
 	if p.sideEffect {
 		markExternalSideEffect(ctx)
 	}
-	return &llm.GenerateResponse{Text: firstNonEmpty(p.reply, "回答全部已接受的追问")}, nil
+	return asSendReply(req, &llm.GenerateResponse{Text: firstNonEmpty(p.reply, "回答全部已接受的追问")}), nil
 }
 
 func (p *lifecycleDialogueProvider) wait(t *testing.T, want int) {
@@ -109,7 +106,7 @@ func TestReplyMergeRetriesAreBoundedAndFinalDraftCoversAcceptedRequests(t *testi
 	p := &lifecycleDialogueProvider{started: make(chan int, 4), release: make(chan struct{})}
 	disabled := false
 	channel := &recordingChannel{}
-	r := NewRuntime(BotConfig{BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
+	r := NewRuntime(BotConfig{BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 	root := directedGroupMessage("root", "user", "解释 stdout")
 	done := make(chan error, 1)
 	go func() {
@@ -161,7 +158,7 @@ func TestReplyMergeGenerationFailuresRestoreRequest(t *testing.T) {
 				p.sideEffect = true
 			}
 			disabled := false
-			r := NewRuntime(BotConfig{BotAccount: "42", AgentEnabled: false, ErrorNotifyEnabled: &disabled, BotReplyLoopDetectionEnabled: &disabled}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
+			r := NewRuntime(BotConfig{BotAccount: "42", ErrorNotifyEnabled: &disabled, BotReplyLoopDetectionEnabled: &disabled}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 			store := newHandoffInboundStore()
 			r.SetInboundEventStore(store)
 			root := directedGroupMessage("root", "user", "解释 stdout")
@@ -405,7 +402,7 @@ func TestReplyMergePartialDeliveryDoesNotSettleQuestion(t *testing.T) {
 	p := &lifecycleDialogueProvider{started: make(chan int, 4), release: make(chan struct{}), reply: "我分两条说明" + notificationSplitMarker + "这里才是 stdout 和例子的完整解答"}
 	channel := &lifecyclePartialChannel{recordingChannel: &recordingChannel{}}
 	disabled := false
-	r := NewRuntime(BotConfig{BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
+	r := NewRuntime(BotConfig{BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 	store := newHandoffInboundStore()
 	r.SetInboundEventStore(store)
 	root, follow := privateEvent("user", "root", "解释 stdout"), privateEvent("user", "follow", "举个例子")
@@ -592,7 +589,7 @@ func TestReplyMergeDoesNotOpenBeforePluginDispatchFinishes(t *testing.T) {
 	p := &lifecycleFollowUpProvider{}
 	disabled := false
 	channel := &recordingChannel{}
-	r := NewRuntime(BotConfig{BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(plugin), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
+	r := NewRuntime(BotConfig{BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(plugin), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 	root := directedGroupMessage("root", "user", "查一下这个")
 	r.noteDirectedInbound(root)
 	done := make(chan error, 1)
@@ -651,10 +648,7 @@ func (p *lifecycleFollowUpProvider) Generate(ctx context.Context, req llm.Genera
 	if strings.Contains(body, "发送前审核器") {
 		return &llm.GenerateResponse{Text: `{"send_confidence":0.99,"account_safe":true}`}, nil
 	}
-	if strings.Contains(body, "action") && strings.Contains(body, "prompt") {
-		return &llm.GenerateResponse{Text: `{"action":"none","prompt":""}`}, nil
-	}
-	return &llm.GenerateResponse{Text: "与 TV 的区别：电影是重新剪辑的总集篇。"}, nil
+	return asSendReply(req, &llm.GenerateResponse{Text: "与 TV 的区别：电影是重新剪辑的总集篇。"}), nil
 }
 
 // 完整插件链路：事实投递不能被追问取消；可选跟评不会吞追问，也不会在追问后抢答。
@@ -663,7 +657,7 @@ func TestResolverFollowUpLeavesNewQuestionToDialogue(t *testing.T) {
 	p := &lifecycleFollowUpProvider{started: make(chan struct{}), release: make(chan struct{})}
 	channel := &recordingChannel{}
 	disabled := false
-	r := NewRuntime(BotConfig{BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(lifecycleResolverPlugin{}), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
+	r := NewRuntime(BotConfig{BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled}, channel, NewPluginManager(lifecycleResolverPlugin{}), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 	root := directedGroupMessage("root", "user", "https://x.com/example/status/123456789")
 	r.noteDirectedInbound(root)
 	done := make(chan error, 1)

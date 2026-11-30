@@ -80,9 +80,6 @@ func newConcurrentBurstProvider(wantParallel int, wait time.Duration) *concurren
 }
 
 func (p *concurrentBurstProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	if requestMessagesContain(req.Messages, "功能路由器") {
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"action":"none","prompt":""}`}, nil
-	}
 	if requestMessagesContain(req.Messages, "你是机器人回复的发送前审核器") {
 		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"send_confidence":0.99,"account_safe":true}`}, nil
 	}
@@ -103,7 +100,7 @@ func (p *concurrentBurstProvider) Generate(_ context.Context, req llm.GenerateRe
 	}
 	p.active--
 	p.mu.Unlock()
-	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: "回复"}, nil
+	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: "回复"}), nil
 }
 
 func (p *concurrentBurstProvider) stats() (int, int) {

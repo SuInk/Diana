@@ -412,9 +412,6 @@ func (r *Runtime) generateEventTriggerReply(ctx context.Context, item Reminder, 
 		source = r.sourceEventForReminder(item)
 	}
 	cfg := r.effectiveConfigForEvent(source)
-	if !cfg.AgentEnabled {
-		return "", fmt.Errorf("Agent 已禁用，无法执行事件触发任务")
-	}
 	relationship := r.relationshipPolicy(ctx, eventTriggerDeliveryEvent(event))
 	who := firstNonEmpty(strings.TrimSpace(event.SenderName), strings.TrimSpace(event.UserID))
 	happened := fmt.Sprintf("%s（%s）发了一条消息：\n%s", who, strings.TrimSpace(event.UserID), strings.TrimSpace(text))

@@ -164,7 +164,7 @@ func runBoxMaintenance(ctx context.Context, configs []BotConfig) {
 	enabled := false
 	for _, cfg := range configs {
 		cfg = cfg.WithDefaults()
-		enabled = enabled || (cfg.Enabled && cfg.AgentEnabled && NormalizeBoxAccess(cfg.AgentBoxAccess) != BoxAccessOff && !cfg.agentSafeMode())
+		enabled = enabled || (cfg.Enabled && NormalizeBoxAccess(cfg.AgentBoxAccess) != BoxAccessOff && !cfg.agentSafeMode())
 	}
 	if enabled && boxAvailable() {
 		if err := agent.PrewarmBoxImage(ctx); err != nil {

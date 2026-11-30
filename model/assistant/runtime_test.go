@@ -155,7 +155,6 @@ func TestRuntimeDirectTriggersBypassProactiveRouter(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			channel := &recordingChannel{}
 			provider := &sequenceLLMProvider{replies: []string{
-				`{"action":"none","prompt":""}`,
 				"直接触发成功",
 			}}
 			runtime := NewRuntime(BotConfig{BotAccount: "42", GroupTriggers: []string{"Diana"}}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -169,8 +168,8 @@ func TestRuntimeDirectTriggersBypassProactiveRouter(t *testing.T) {
 			})
 			requests := provider.requestsSnapshot()
 			sent := channel.sentSnapshot()
-			// 意图路由 + 正文生成 + 发送前审核（这条消息够得上空转候选）。
-			if len(requests) != 3 || sent[0].Text != "直接触发成功" {
+			// 正文生成 + 发送前审核（这条消息够得上空转候选）。
+			if len(requests) != 2 || sent[0].Text != "直接触发成功" {
 				t.Fatalf("requests=%d sent=%#v", len(requests), sent)
 			}
 			for _, request := range requests {
@@ -758,8 +757,8 @@ func TestRuntimeAddsUserMemoryContextToLLMPrompt(t *testing.T) {
 	if provider.request.Messages[0].Priority != llm.MessagePrioritySystem {
 		t.Fatalf("system priority = %d", provider.request.Messages[0].Priority)
 	}
-	if provider.request.Messages[len(provider.request.Messages)-1].Priority != llm.MessagePriorityCurrent {
-		t.Fatalf("current priority = %d", provider.request.Messages[len(provider.request.Messages)-1].Priority)
+	if lastUser := lastUserRequestMessage(provider.request); lastUser.Priority != llm.MessagePriorityCurrent {
+		t.Fatalf("current priority = %d", lastUser.Priority)
 	}
 	for _, message := range provider.request.Messages {
 		if strings.Contains(message.Content, "【当前发言者长期记忆，仅用于理解语气和关系") && message.Priority != llm.MessagePriorityMemory {
@@ -1991,7 +1990,7 @@ func TestRuntimeKeepsMentionAndGroupTriggerInPrompt(t *testing.T) {
 	if reply != provider.reply || len(channel.sent) != 1 {
 		t.Fatalf("reply=%q sent=%#v", reply, channel.sent)
 	}
-	got := provider.request.Messages[len(provider.request.Messages)-1].Content
+	got := lastUserRequestMessage(provider.request).Content
 	if !strings.Contains(got, "【当前需要回复的消息】") || !strings.Contains(got, "Diana") {
 		t.Fatalf("last message content = %q", got)
 	}
@@ -2096,7 +2095,7 @@ func TestRuntimeGroupLLMCanChooseMultipleMentionTargets(t *testing.T) {
 
 func TestRuntimeGroupLLMDefaultsMentionToCurrentSender(t *testing.T) {
 	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{`{"action":"none"}`, "这是面向全群的说明。"}}
+	provider := &sequenceLLMProvider{replies: []string{"这是面向全群的说明。"}}
 	// 这条看的是「运行时自动补的装饰件指向谁」，所以要显式打开；默认档是 auto，
 	// 由模型自己在正文里写，运行时一个都不补。
 	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplyReferenceMode: ReplyDecorationOn, MentionUserMode: ReplyDecorationOn}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -2247,7 +2246,7 @@ func TestRuntimeMentionOnlyUsesFallbackPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replyTo() error = %v", err)
 	}
-	got := provider.request.Messages[len(provider.request.Messages)-1].Content
+	got := lastUserRequestMessage(provider.request).Content
 	// 纯 @ 会附上唤醒指引：它明确禁止「我在」这类报到，并要求接住上文；
 	// 原话（那个 @）仍然留在正文里。
 	if !strings.Contains(got, "【当前需要回复的消息】") || !strings.Contains(got, "@42") {
@@ -2280,7 +2279,7 @@ func TestRuntimeKeepsReplyAndMentionInCurrentPrompt(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replyTo() error = %v", err)
 	}
-	got := provider.request.Messages[len(provider.request.Messages)-1].Content
+	got := lastUserRequestMessage(provider.request).Content
 	// 引用标记和 @ 都是原话的一部分，一并留着；注解只负责说明它们各指什么。
 	for _, want := range []string{"【当前需要回复的消息】", "<diana-quote id=\"abc\"/>", "@42", "那个 @ 指的就是你", "当前消息包含引用/回复标记"} {
 		if !strings.Contains(got, want) {
@@ -2293,8 +2292,6 @@ func TestRuntimeKeepsReplyAndMentionInCurrentPrompt(t *testing.T) {
 func TestRuntimeCarriesRecentImageIntoFollowup(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"message_id":"img-1","confidence":0.96,"reason":"当前问题指向上一张图片"}`,
-		`{"action":"none","prompt":""}`,
 		"这是一张测试图片。",
 	}}
 	// 发送前审核默认会多一次模型调用，这条只数带图请求的归属，把它关掉。
@@ -2876,9 +2873,6 @@ func TestRuntimeProactiveReplyUsesRoutingProfile(t *testing.T) {
 		if len(attempts) == 1 {
 			return &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.98,"category":"needs_response","directed_at_bot":false,"answerable":true}`}, nil
 		}
-		if len(attempts) == 2 {
-			return &capturingLLMProvider{reply: `{"action":"none"}`}, nil
-		}
 		return &capturingLLMProvider{reply: "我也插一句。"}, nil
 	})
 	event := MessageEvent{
@@ -2904,7 +2898,7 @@ func TestRuntimeProactiveReplyUsesRoutingProfile(t *testing.T) {
 	attemptsMu.Lock()
 	attemptsSnapshot := append([]string(nil), attempts...)
 	attemptsMu.Unlock()
-	wantAttempts := []string{"routing-model", "routing-model", "main-model", "routing-model"}
+	wantAttempts := []string{"routing-model", "main-model", "routing-model"}
 	if len(attemptsSnapshot) != len(wantAttempts) {
 		t.Fatalf("attempts = %#v, want %#v", attemptsSnapshot, wantAttempts)
 	}
@@ -2920,7 +2914,6 @@ func TestRuntimeProactiveReplySplitsBeforeCompression(t *testing.T) {
 	completeReply := strings.Repeat("先检查端口占用，再看启动日志。", 20)
 	provider := &compressionTestProvider{capturingLLMProvider: capturingLLMProvider{reply: completeReply}}
 	runtime := NewRuntime(BotConfig{
-		AgentEnabled:        false,
 		MaxReplyChars:       120,
 		SendChunkIntervalMS: 1,
 		PromptOverrides:     PromptOverrides{promptProactiveReplySpec.Key: "custom concise proactive instruction"},
@@ -3170,7 +3163,7 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 			break
 		}
 	}
-	current := provider.request.Messages[len(provider.request.Messages)-1].Content
+	current := lastUserRequestMessage(provider.request).Content
 	if !strings.HasPrefix(history, "[历史 "+time.Unix(1000, 0).Local().Format("2006-01-02 15:04:05")+"] Alice（im_user_") || !strings.Contains(history, "）: 旧问题是什么") {
 		t.Fatalf("history content = %q", history)
 	}
@@ -3653,8 +3646,8 @@ func TestRuntimeImageGenerationCommandSendsImage(t *testing.T) {
 	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
 	runtime.SetUserMemoryStore(memory)
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"generate_image","prompt":"一只猫"}`,
-		"好，我先陪你聊着，图片生成后会自动发来。",
+		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"一只猫"}}`,
+		`{"action":"final","task_state":"pending","content":"好，我先陪你聊着，图片生成后会自动发来。"}`,
 	}}
 	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
 		return provider, nil
@@ -3728,8 +3721,8 @@ func TestRuntimeImageGenerationRepliesWhileImageRunsInBackground(t *testing.T) {
 		ImageModel: "gpt-image-2",
 	})}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"generate_image","prompt":"一张异步测试海报"}`,
-		"我先把构思发给你：画面会用醒目的几何构图，成图稍后自动跟上。",
+		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"一张异步测试海报"}}`,
+		`{"action":"final","task_state":"pending","content":"我先把构思发给你：画面会用醒目的几何构图，成图稍后自动跟上。"}`,
 	}}
 	runtime := NewRuntime(BotConfig{PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, OwnerID: "owner"}, channel, NewPluginManager(), store, nil, nil, nil)
 	memory := newMemoryUserMemoryStore()
@@ -3798,51 +3791,6 @@ func TestRuntimeImageGenerationRepliesWhileImageRunsInBackground(t *testing.T) {
 	}
 }
 
-func TestRuntimeImageEditWithoutSourceAsksForImageInsteadOfQueueing(t *testing.T) {
-	channel := &recordingChannel{}
-	store := &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
-		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", BaseURL: "https://example.test/v1",
-		Model: "gpt-test", ImageModel: "gpt-image-2",
-	})}
-	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"edit_image","prompt":"把他画成室内自拍"}`,
-		"没找到要改的图，重新发一下或者直接引用那张图吧",
-	}}
-	runtime := NewRuntime(BotConfig{PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, OwnerID: "owner"}, channel, NewPluginManager(), store, nil, nil, nil)
-	memory := newMemoryUserMemoryStore()
-	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
-	runtime.SetUserMemoryStore(memory)
-	runtime.SetLLMProviderConfigFactory(func(llm.ProviderConfig) (LLMProvider, error) { return provider, nil })
-
-	reply, err := runtime.replyTo(context.Background(), MessageEvent{
-		Kind: EventKindPrivate, UserID: "10001", MessageID: "missing-edit-source",
-		RawMessage: "生成一张他的自拍照",
-		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "生成一张他的自拍照"}}},
-	}, "生成一张他的自拍照")
-	if err != nil {
-		t.Fatalf("replyTo() error = %v", err)
-	}
-	waitForCondition(t, 2*time.Second, func() bool { return runtime.activeSubagentTaskCount() == 0 })
-	// 找不到原图时不受理任务：只发这一轮回复，不再跟一条「后台任务执行失败」。
-	sent := channel.sentSnapshot()
-	if len(sent) != 1 || sent[0].Text != reply {
-		t.Fatalf("sent = %#v, reply = %q", sent, reply)
-	}
-	provider.mu.Lock()
-	defer provider.mu.Unlock()
-	instructed := false
-	for _, req := range provider.requests {
-		for _, message := range req.Messages {
-			if strings.Contains(message.Content, imageEditSourceMissingInstruction) {
-				instructed = true
-			}
-		}
-	}
-	if !instructed {
-		t.Fatal("reply generation was not told that the edit source is missing")
-	}
-}
-
 func TestRuntimeProactiveImageGenerationSendsImage(t *testing.T) {
 	var gotPrompt string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -3875,8 +3823,8 @@ func TestRuntimeProactiveImageGenerationSendsImage(t *testing.T) {
 	})}
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, channel, NewPluginManager(), store, nil, nil, nil)
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"generate_image","prompt":"番茄在街机厅玩 maimaiDX"}`,
-		"这个画面挺有意思，我先回你，图好了会接着发。",
+		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"番茄在街机厅玩 maimaiDX"}}`,
+		`{"action":"final","task_state":"pending","content":"这个画面挺有意思，我先回你，图好了会接着发。"}`,
 	}}
 	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
 		return provider, nil
@@ -3957,9 +3905,8 @@ func TestRuntimeImageEditCommandUsesRecentImageAndSendsImage(t *testing.T) {
 	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
 	runtime.SetUserMemoryStore(memory)
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"message_id":"img-source","confidence":0.99,"reason":"用户在接续修改最近发送的图片"}`,
-		`{"action":"edit_image","prompt":"请编辑这张图片：肤色再深一点。保持原图主体、构图和身份一致，只修改用户明确要求的部分。"}`,
-		"收到，我先回你，编辑后的图片稍后补上。",
+		`{"action":"tool","tool":"image","input":{"operation":"edit","prompt":"请编辑这张图片：肤色再深一点。保持原图主体、构图和身份一致，只修改用户明确要求的部分。","source_message_ids":["img-source"]}}`,
+		`{"action":"final","task_state":"pending","content":"收到，我先回你，编辑后的图片稍后补上。"}`,
 	}}
 	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
 		return provider, nil
@@ -4170,134 +4117,6 @@ func TestRuntimeImageEditSourcePriority(t *testing.T) {
 	}
 }
 
-func TestRuntimeVisualIntentTreatsMentionedMemberAvatarAsAvailableIdentityImage(t *testing.T) {
-	provider := &privacyAwareTestProvider{}
-	var identityAlias string
-	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
-		if call != 1 {
-			return "", fmt.Errorf("unexpected LLM call %d", call)
-		}
-		identityAlias = privacyAliasForIdentitySource(req, "mentioned_member_avatar")
-		if identityAlias == "" {
-			return "", fmt.Errorf("mentioned member privacy alias missing")
-		}
-		return fmt.Sprintf(`{"action":"edit_image","prompt":"以 @%s 的头像为身份参考，创作宇航员主题头像，并保持身份特征。"}`, identityAlias), nil
-	}
-	runtime := NewRuntime(BotConfig{BotAccount: "10000"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{
-		Kind:       EventKindGroup,
-		SelfID:     "10000",
-		GroupID:    "20003",
-		UserID:     "10010",
-		MessageID:  "30003",
-		RawMessage: "Diana 生成[CQ:at,qq=10001] 的宇航员主题头像",
-		Segments: []MessageSegment{
-			{Type: "text", Data: map[string]string{"text": "Diana 生成"}},
-			{Type: "at", Data: map[string]string{"qq": "10001"}},
-			{Type: "text", Data: map[string]string{"text": " 的宇航员主题头像"}},
-		},
-		ToMe: true,
-	}
-
-	decision, ok := runtime.classifyVisualIntent(context.Background(), event, "Diana 生成@10001 的宇航员主题头像")
-	if !ok || decision.Action != visualIntentEditImage {
-		t.Fatalf("decision = %#v, ok = %v", decision, ok)
-	}
-	if len(provider.requests) != 1 || len(provider.requests[0].Messages) != 2 {
-		t.Fatalf("requests = %#v", provider.requests)
-	}
-	request := provider.requests[0]
-	const payloadPrefix = "请判断这条当前消息是否要调用图片功能。消息上下文 JSON：\n"
-	payloadJSON := strings.TrimPrefix(request.Messages[1].Content, payloadPrefix)
-	if payloadJSON == request.Messages[1].Content {
-		t.Fatalf("unexpected router request = %q", request.Messages[1].Content)
-	}
-	var payload visualIntentPayload
-	if err := json.Unmarshal([]byte(payloadJSON), &payload); err != nil {
-		t.Fatalf("Unmarshal(payload) error = %v; payload = %s", err, payloadJSON)
-	}
-	if len(payload.AvailableIdentityImages) != 1 {
-		t.Fatalf("available identity images = %#v", payload.AvailableIdentityImages)
-	}
-	identity := payload.AvailableIdentityImages[0]
-	if identity.Source != "mentioned_member_avatar" || identity.UserID != identityAlias || !strings.HasPrefix(identity.UserID, "im_user_") {
-		t.Fatalf("identity image = %#v", identity)
-	}
-	if strings.Contains(requestTextForPrivacyTest(request), "10001") {
-		t.Fatalf("router request leaked real member ID: %#v", request.Messages)
-	}
-	if !strings.Contains(request.Messages[0].Content, "available_identity_images") {
-		t.Fatalf("router system prompt does not describe identity images: %q", request.Messages[0].Content)
-	}
-	if !strings.Contains(decision.Prompt, "@10001") {
-		t.Fatalf("restored decision prompt = %q", decision.Prompt)
-	}
-	sources := runtime.imageEditSourceImages(context.Background(), event, defaultAvatarIdentitySources(event, "10000"))
-	if len(sources) != 1 || sources[0] != OneBotMemberAvatarURL("10001") {
-		t.Fatalf("sources = %#v", sources)
-	}
-}
-
-func TestRuntimeVisualIntentPromptPreservesConfirmedImageOperation(t *testing.T) {
-	provider := &capturingLLMProvider{reply: `{"action":"none","prompt":""}`}
-	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	_, _ = runtime.classifyVisualIntent(context.Background(), MessageEvent{Kind: EventKindGroup}, "确认")
-	request := provider.requestSnapshot()
-	if len(request.Messages) == 0 {
-		t.Fatalf("request = %#v", request)
-	}
-	prompt := request.Messages[0].Content
-	for _, expected := range []string{"对机器人上一轮澄清、确认或选项提问的简短回答", "必须继承该待确认操作及其图片上下文", "不能把短回答孤立地降级为闲聊"} {
-		if !strings.Contains(prompt, expected) {
-			t.Fatalf("visual intent prompt does not contain %q: %s", expected, prompt)
-		}
-	}
-}
-
-func TestRuntimeVisualIntentRoutesExternalImageLookupToAgent(t *testing.T) {
-	provider := &privacyAwareTestProvider{}
-	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
-		if call != 1 {
-			return "", fmt.Errorf("unexpected LLM call %d", call)
-		}
-		if len(req.Messages) != 2 {
-			return "", fmt.Errorf("messages = %#v", req.Messages)
-		}
-		systemPrompt := req.Messages[0].Content
-		for _, rule := range []string{"外部来源查找并发送另一张图片", "目标区域确实可见", `action="none"`} {
-			if !strings.Contains(systemPrompt, rule) {
-				return "", fmt.Errorf("visual router system prompt is missing %q", rule)
-			}
-		}
-		return `{"action":"none","prompt":""}`, nil
-	}
-	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{
-		Kind:      EventKindGroup,
-		GroupID:   "20005",
-		UserID:    "10009",
-		MessageID: "external-cover-lookup",
-		Quoted: &QuotedMessage{
-			MessageID: "source-screenshot",
-			Segments: []MessageSegment{
-				{Type: "text", Data: map[string]string{"text": "JM1451939"}},
-				{Type: "image", Data: map[string]string{"url": "https://example.test/chat-screenshot.png"}},
-			},
-		},
-	}
-
-	decision, ok := runtime.classifyVisualIntent(context.Background(), event, "看看这是什么本子，找到封面后发出来")
-	if ok || decision.Action != "" {
-		t.Fatalf("decision = %#v, ok = %v; external lookup must continue through the normal agent", decision, ok)
-	}
-}
-
 func TestRuntimeImageOperationLogsSubmittedAndIntentPrompts(t *testing.T) {
 	logs := &captureAppLogs{}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -4324,82 +4143,6 @@ func TestRuntimeImageOperationLogsSubmittedAndIntentPrompts(t *testing.T) {
 	submitted, _ := metadata["prompt"].(string)
 	if !strings.Contains(submitted, "参考图按传入顺序") || !strings.Contains(submitted, "Alice") {
 		t.Fatalf("submitted prompt = %#v", metadata["prompt"])
-	}
-}
-
-func TestRuntimeVisualIntentIncludesRecentTextEditRequirements(t *testing.T) {
-	setSideHistoryLookback(t, 20)
-	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	image := MessageEvent{
-		Kind:       EventKindGroup,
-		GroupID:    "20005",
-		UserID:     "10009",
-		MessageID:  "image-1",
-		SenderName: "Alice",
-		Segments: []MessageSegment{
-			{Type: "image", Data: map[string]string{"url": "https://example.test/codex.png"}},
-		},
-	}
-	runtime.remember(image)
-	runtime.remember(MessageEvent{
-		Kind:       EventKindGroup,
-		GroupID:    "20005",
-		UserID:     "10011",
-		MessageID:  "reply-1",
-		SenderName: "Bob",
-		Segments: []MessageSegment{
-			{Type: "reply", Data: map[string]string{"id": "image-1"}},
-			{Type: "text", Data: map[string]string{"text": "太整洁太干净了"}},
-		},
-		Quoted: &QuotedMessage{
-			MessageID: "image-1",
-			Segments:  image.Segments,
-		},
-	})
-	for index, requirement := range []string{
-		"右下角弹窗，浮窗，全屏unity广告都可以加",
-		"贷款，短视频，分期，精选好物推荐",
-	} {
-		runtime.remember(MessageEvent{
-			Kind:       EventKindGroup,
-			GroupID:    "20005",
-			UserID:     "10011",
-			MessageID:  fmt.Sprintf("requirement-%d", index),
-			SenderName: "Bob",
-			Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": requirement}}},
-		})
-	}
-
-	event := MessageEvent{
-		Kind:       EventKindGroup,
-		GroupID:    "20005",
-		UserID:     "10001",
-		MessageID:  "edit-1",
-		SenderName: "TestOwner",
-		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "Diana改一下"}}},
-	}
-	payload := runtime.visualIntentPayload(event, "Diana改一下")
-
-	if len(payload.RecentMessages) != 4 {
-		t.Fatalf("recent messages = %#v", payload.RecentMessages)
-	}
-	if payload.RecentMessages[0].MessageID != "image-1" || payload.RecentMessages[3].MessageID != "requirement-1" {
-		t.Fatalf("recent messages are not ordered oldest to newest: %#v", payload.RecentMessages)
-	}
-	joined, err := json.Marshal(payload.RecentMessages)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, requirement := range []string{
-		"右下角弹窗，浮窗，全屏unity广告都可以加",
-		"贷款，短视频，分期，精选好物推荐",
-	} {
-		if !strings.Contains(string(joined), requirement) {
-			t.Fatalf("recent messages do not contain %q: %s", requirement, joined)
-		}
-	}
-	if len(payload.RecentImages) != 2 || payload.RecentImages[0].QuotedMessageID != "image-1" {
-		t.Fatalf("recent images = %#v", payload.RecentImages)
 	}
 }
 
@@ -4513,7 +4256,6 @@ func TestRuntimeReplyRuleUsesSpecificLLMProfile(t *testing.T) {
 	}
 	runtime := NewRuntime(BotConfig{
 		PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll},
-		AgentEnabled:     false,
 		ReplyRules: []ReplyRule{{
 			ID:           "rule-special",
 			Name:         "严肃问题走强模型",
@@ -4527,7 +4269,6 @@ func TestRuntimeReplyRuleUsesSpecificLLMProfile(t *testing.T) {
 	}, channel, NewPluginManager(), store, nil, nil, nil)
 	var attempts []string
 	main := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
 		`{"matched":true,"rule_id":"rule-special","confidence":0.96,"reason":"需要严肃分析"}`,
 	}}
 	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
@@ -4550,7 +4291,7 @@ func TestRuntimeReplyRuleUsesSpecificLLMProfile(t *testing.T) {
 	if reply != "special reply" || len(channel.sent) != 1 || channel.sent[0].Text != "special reply" {
 		t.Fatalf("reply=%q sent=%#v", reply, channel.sent)
 	}
-	want := []string{"main-model", "main-model", "special-model"}
+	want := []string{"main-model", "special-model"}
 	if len(attempts) != len(want) {
 		t.Fatalf("attempts=%#v want %#v", attempts, want)
 	}
@@ -4567,12 +4308,10 @@ func TestRuntimeReplyRuleConvertsReplyToVoice(t *testing.T) {
 
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
 		`{"matched":true,"rule_id":"voice-rule","confidence":0.99,"reason":"用户要求语音风格回复"}`,
 		"晚安，做个好梦。",
 	}}
 	runtime := NewRuntime(BotConfig{
-		AgentEnabled: false,
 		ReplyRules: []ReplyRule{{
 			ID:      "voice-rule",
 			Name:    "语音回复",
@@ -4980,14 +4719,23 @@ func (c *recordingChannel) callsSnapshot() []recordingAPICall {
 	return append([]recordingAPICall(nil), c.calls...)
 }
 
+func lastUserRequestMessage(req llm.GenerateRequest) llm.Message {
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		if req.Messages[i].Role == llm.RoleUser {
+			return req.Messages[i]
+		}
+	}
+	if len(req.Messages) == 0 {
+		return llm.Message{}
+	}
+	return req.Messages[len(req.Messages)-1]
+}
+
 type capturingLLMProvider struct {
-	mu    sync.Mutex
-	reply string
-	// sendWhenTools 让它像真模型一样：请求带工具定义时用 send 回复，不写纯文本
-	// （主回复里带工具时纯文本不发，见 agent.Config.PlainTextNotSent）。
-	sendWhenTools bool
-	request       llm.GenerateRequest
-	calls         int
+	mu      sync.Mutex
+	reply   string
+	request llm.GenerateRequest
+	calls   int
 }
 
 // Generate 记录请求并返回固定回复。
@@ -5001,14 +4749,7 @@ func (p *capturingLLMProvider) Generate(ctx context.Context, req llm.GenerateReq
 	p.request = cloneGenerateRequestForTest(req)
 	p.calls++
 	p.mu.Unlock()
-	if p.sendWhenTools && len(req.Tools) > 0 {
-		for _, tool := range req.Tools {
-			if tool.Name == "send" {
-				return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", ToolCalls: []llm.ToolCall{{ID: "call_send", Name: "send", Arguments: map[string]any{"text": p.reply}}}}, nil
-			}
-		}
-	}
-	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: p.reply}, nil
+	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: p.reply}), nil
 }
 
 func (p *capturingLLMProvider) requestSnapshot() llm.GenerateRequest {

@@ -49,11 +49,11 @@ func (*restoredRichImageTool) ToolResultParts(string) []llm.ContentPart {
 	return []llm.ContentPart{{Type: llm.ContentPartImageURL, ImageURL: "data:image/png;base64,YQ==", Detail: "auto"}}
 }
 
-func (p restoredModelProvider) Generate(context.Context, llm.GenerateRequest) (*llm.GenerateResponse, error) {
+func (p restoredModelProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	if p.err != nil {
 		return nil, p.err
 	}
-	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: "ok from " + p.model}, nil
+	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: "ok from " + p.model}), nil
 }
 
 // 带图的回复照样交给对话模型，不再整轮切到视觉理解（见 image_input_mode.go）。

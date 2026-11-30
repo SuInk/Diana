@@ -34,15 +34,12 @@ func (p *privateClosingProvider) Generate(_ context.Context, req llm.GenerateReq
 		p.auditCalls++
 		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: text}, nil
 	}
-	if requestMessagesContain(req.Messages, "功能路由器") {
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"action":"none","prompt":""}`}, nil
-	}
 	text := "好的，拜拜~"
 	if p.replyCalls < len(p.replies) {
 		text = p.replies[p.replyCalls]
 	}
 	p.replyCalls++
-	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: text}, nil
+	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: text}), nil
 }
 
 func (p *privateClosingProvider) counts() (int, int) {

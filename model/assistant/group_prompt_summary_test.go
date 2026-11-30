@@ -84,24 +84,13 @@ func TestGroupPromptSummaryTakeoverClearsCheckpoint(t *testing.T) {
 	}
 }
 
-// The routing call happens after the early availability snapshot. Changing the
-// source here verifies the complete reply request does not publish that snapshot.
 type summaryRequestProvider struct {
 	requests []llm.GenerateRequest
-	onRoute  func()
 }
 
 func (p *summaryRequestProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	p.requests = append(p.requests, req)
-	for _, msg := range req.Messages {
-		if strings.Contains(msg.Content, "older_summary_available") {
-			if p.onRoute != nil {
-				p.onRoute()
-			}
-			return &llm.GenerateResponse{Text: `{"action":"none","prompt":"","tools":[],"context_message_ids":[],"keep_older_summary":true}`}, nil
-		}
-	}
-	return &llm.GenerateResponse{Text: "收到。"}, nil
+	return asSendReply(req, &llm.GenerateResponse{Text: "收到。"}), nil
 }
 
 func TestGroupPromptSummaryFullRequestStablePrefix(t *testing.T) {
@@ -118,15 +107,11 @@ func TestGroupPromptSummaryFullRequestStablePrefix(t *testing.T) {
 		r.history[sessionKey(event)] = []MessageEvent{old}
 		r.groupPromptHistory[groupPromptSessionKey(event)] = groupPromptHistoryBuffer{Session: sessionKey(event), Events: []MessageEvent{old}}
 		r.mu.Unlock()
-		setPromptSummary(r, event, "意图路由前的过期摘要")
-		routed := false
-		provider.onRoute = func() { routed = true; setPromptSummary(r, event, latest) }
+		r.appendContexts.put(appendContextKey(event), nil)
+		setPromptSummary(r, event, latest)
 		provider.requests = nil
 		if _, err := r.replyTo(context.Background(), event, event.RawMessage); err != nil {
 			t.Fatal(err)
-		}
-		if !routed {
-			t.Fatal("fixture did not exercise routing-time summary update")
 		}
 		var request *llm.GenerateRequest
 		for i := range provider.requests {
@@ -143,9 +128,6 @@ func TestGroupPromptSummaryFullRequestStablePrefix(t *testing.T) {
 		for i, msg := range request.Messages {
 			if msg.CacheBreakpoint && boundary < 0 {
 				boundary = i
-			}
-			if strings.Contains(msg.Content, "意图路由前的过期摘要") {
-				t.Fatal("early routing summary leaked into reply")
 			}
 			if strings.HasPrefix(msg.Content, "【较早上下文压缩摘要") {
 				summaryIndex, summaries = i, summaries+1

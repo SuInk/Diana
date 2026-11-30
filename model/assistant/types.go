@@ -2679,6 +2679,7 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	}
 	// 空值留空：那表示还没迁移过，由加载路径按旧开关换算，这里不替它做决定。
 	cfg.AgentMode = NormalizeAgentMode(cfg.AgentMode)
+	cfg.AgentEnabled = true
 	if cfg.SubtaskMaxTasks <= 0 {
 		cfg.SubtaskMaxTasks = defaults.SubtaskMaxTasks
 	}

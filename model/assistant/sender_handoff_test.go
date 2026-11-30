@@ -100,7 +100,7 @@ func TestSenderBurstGateNeverWaitsUnderOutboundLock(t *testing.T) {
 		}
 		return "好的"
 	}}
-	runtime, question := dependencyTestRuntime(t, provider, false, nil)
+	runtime, question := dependencyTestRuntime(t, provider, nil)
 	question.RawMessage = "橘猫叫什么名字"
 	question.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": question.RawMessage}}}
 	photo := historyEventByID(t, runtime, question, "photo-1")
@@ -187,7 +187,7 @@ func TestOwnerCommandDoesNotAbsorbEarlierQuestion(t *testing.T) {
 // N3：只从旧往新接。早的文字不会把晚到的图当依赖图接走；两张图之间只能是晚的接早的。
 func TestSenderBurstOnlyAbsorbsOlderMessages(t *testing.T) {
 	provider := &scriptedReplyProvider{description: "一只橘猫"}
-	runtime, base := dependencyTestRuntime(t, provider, false, nil)
+	runtime, base := dependencyTestRuntime(t, provider, nil)
 	photo := historyEventByID(t, runtime, base, "photo-1")
 	text := base
 	text.MessageID, text.Time = "t-early", photo.Time+20

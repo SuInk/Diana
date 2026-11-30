@@ -26,7 +26,7 @@ func TestScheduledQueryFailureNotifiesAndSchedulesRetry(t *testing.T) {
 		CreatedAt:       now.Add(-7 * time.Hour),
 	}}}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", AgentEnabled: false}, channel, NewPluginManager(), nil, store, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, channel, NewPluginManager(), nil, store, nil, nil)
 
 	// 到阈值之前只重试、不出声：网络抖一下就往群里吼一嗓子，真出事时没人再看这类消息。
 	runtime.fireDueReminders(context.Background())
@@ -34,7 +34,7 @@ func TestScheduledQueryFailureNotifiesAndSchedulesRetry(t *testing.T) {
 		t.Fatalf("first failure should stay quiet, sent = %#v", channel.sent)
 	}
 	item := store.items[0]
-	if item.LastRunAt.IsZero() || item.ConsecutiveFailures != 1 || !strings.Contains(item.LastError, "Agent 已禁用") {
+	if item.LastRunAt.IsZero() || item.ConsecutiveFailures != 1 || strings.TrimSpace(item.LastError) == "" {
 		t.Fatalf("failure state = %#v", item)
 	}
 	if retryIn := time.Until(item.TriggerAt); retryIn < 5*time.Minute-2*time.Second || retryIn > 6*time.Minute+2*time.Second {

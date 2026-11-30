@@ -19,7 +19,7 @@ import (
 func newVoiceCallTestRuntime(t *testing.T, reply string) (*Runtime, *recordingChannel, *capturingLLMProvider) {
 	t.Helper()
 	channel := &recordingChannel{}
-	provider := &capturingLLMProvider{reply: reply, sendWhenTools: true}
+	provider := &capturingLLMProvider{reply: reply}
 	runtime := NewRuntime(BotConfig{ID: "bot", OwnerID: "10001"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})

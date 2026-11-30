@@ -1258,9 +1258,6 @@ func (r *Runtime) runOneTimeReminderQuery(ctx context.Context, item Reminder) (s
 	if pending := strings.TrimSpace(item.PendingDelivery); pending != "" {
 		return pending, nil
 	}
-	if !r.effectiveConfigForEvent(r.sourceEventForReminder(item)).AgentEnabled {
-		return "提醒你：" + item.Message, nil
-	}
 	reply, err := r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
 		return r.runTaskQuery(ctx, item, promptReminderQuerySystemSpec, promptReminderQueryRequestSpec)
 	})
@@ -2273,9 +2270,6 @@ func (r *Runtime) runTaskQueryWithSlot(ctx context.Context, run func(context.Con
 }
 
 func (r *Runtime) generateScheduledQueryMessage(ctx context.Context, item Reminder) (string, error) {
-	if !r.effectiveConfigForEvent(r.sourceEventForReminder(item)).AgentEnabled {
-		return "", fmt.Errorf("Agent 已禁用，无法执行周期查询")
-	}
 	reply, err := r.runTaskQuery(ctx, item, promptScheduledQuerySystemSpec, promptScheduledQueryRequestSpec)
 	if err != nil {
 		return "", err

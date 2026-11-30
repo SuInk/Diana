@@ -70,21 +70,17 @@ func (p *quotedCorrectionProvider) Generate(ctx context.Context, req llm.Generat
 		}
 	}
 	resp, err := p.base.Generate(ctx, req)
-	if err == nil && resp != nil && resp.Text == "两条一起回答" {
+	if err == nil && resp != nil && !strings.Contains(resp.Text, "send_confidence") && len(p.base.requestsSnapshot()) == 2 {
 		var found bool
 		for _, m := range req.Messages {
-			if strings.Contains(m.Content, "当前同轮补充消息") && strings.Contains(m.Content, "按80W算吧") {
+			if (strings.Contains(m.Content, "当前同轮补充消息") || strings.Contains(m.Content, "用户在你处理期间发来的补充")) && strings.Contains(m.Content, "按80W算吧") {
 				found = true
 			}
 		}
 		if !found {
 			p.t.Error("regenerated request lost quoted 80W correction")
 		}
-		last := req.Messages[len(req.Messages)-1].Content
-		if !strings.Contains(last, "本轮已接受的后续请求") || !strings.Contains(last, "按80W算吧") {
-			p.t.Error("final user message reverted to the original parameters")
-		}
-		resp.Text = "按80W计算，一小时耗电0.08度"
+		return asSendReply(req, &llm.GenerateResponse{Text: "按80W计算，一小时耗电0.08度"}), nil
 	}
 	return resp, err
 }

@@ -378,7 +378,7 @@ func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
 		RequestTimeoutMS:                cfg.RequestTimeout.Milliseconds(),
 		ModelRequestTimeoutMS:           cfg.ModelRequestTimeout.Milliseconds(),
 		Agent: dianaAgentConfigSnapshot{
-			Enabled:                 cfg.AgentEnabled,
+			Enabled:                 true,
 			Mode:                    cfg.effectiveAgentMode(),
 			SafeModeDisabled:        agentSafeModeDisabledList(cfg),
 			WorkDir:                 AgentWorkspaceDir(),

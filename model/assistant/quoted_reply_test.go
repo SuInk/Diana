@@ -56,17 +56,17 @@ func TestExplicitQuoteUsesDirectAuditPolicy(t *testing.T) {
 
 type quotedReplyProvider struct{}
 
-func (quotedReplyProvider) Generate(ctx context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+func (quotedReplyProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	text := "这里是核对后的回答"
 	if llmUsagePurposeFromContext(ctx) == "reply_send_audit" {
 		text = `{"send_confidence":0.06,"reason":"主动回复准确度不足","account_safe":true}`
 	}
-	return &llm.GenerateResponse{Text: text}, nil
+	return asSendReply(req, &llm.GenerateResponse{Text: text}), nil
 }
 
 func TestExplicitQuotedRequestProducesDirectReplyOutcome(t *testing.T) {
 	channel := &recordingChannel{}
-	r := NewRuntime(BotConfig{BotAccount: "42", AgentEnabled: false, BotReplyLoopDetectionEnabled: boolPointer(false)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return quotedReplyProvider{}, nil })
+	r := NewRuntime(BotConfig{BotAccount: "42", BotReplyLoopDetectionEnabled: boolPointer(false)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return quotedReplyProvider{}, nil })
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", SelfID: "42", UserID: "u", MessageID: "new", RawMessage: "你上网查一下", Quoted: &QuotedMessage{MessageID: "old", UserID: "42", RawMessage: "之前的答复"}, proactiveReply: true, chatInReply: true}
 	outcome, err := r.replyAndRecord(context.Background(), event, event.RawMessage, "replied_proactive")
 	if err != nil || outcome != "replied_direct_followup" {

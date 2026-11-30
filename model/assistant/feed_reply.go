@@ -173,9 +173,7 @@ func (r *Runtime) feedReplyOnce(profileID, postID string) error {
 
 	event := MessageEvent{Platform: cfg.Platform, ProfileID: cfg.ID, Kind: EventKindPrivate}
 	relationship := RelationshipPolicyFor(UserMemoryProfile{}, "webui", "webui")
-	replyCfg := cfg
 	// 不开 Agent：一次普通补全，没有工具可调。
-	replyCfg.AgentEnabled = false
 	messages := []llm.Message{
 		{
 			Role: llm.RoleSystem,
@@ -185,7 +183,7 @@ func (r *Runtime) feedReplyOnce(profileID, postID string) error {
 		},
 		{Role: llm.RoleUser, Content: feedReplyPrompt(post, *pending)},
 	}
-	reply, err := r.generateReply(withLLMUsagePurpose(ctx, PurposeFeedReply), replyCfg, event, relationship, messages, nil)
+	reply, err := r.generatePlainReply(withLLMUsagePurpose(ctx, PurposeFeedReply), cfg, event, messages)
 	if err != nil {
 		return err
 	}

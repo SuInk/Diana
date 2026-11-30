@@ -172,11 +172,10 @@ func TestRuntimeAppliesNaturalInteractionFavorability(t *testing.T) {
 
 func TestRelationshipQuestionUsesNormalLLMReply(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
 		"按我们最近的相处来看，现在是朋友；你离下一阶段还差一点稳定互动。",
 	}}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{AgentEnabled: false, OwnerID: "owner", PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, ReplySafetyMasterEnabled: boolPointer(false)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, ReplySafetyMasterEnabled: boolPointer(false)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	memory := newMemoryUserMemoryStore()
@@ -194,10 +193,10 @@ func TestRelationshipQuestionUsesNormalLLMReply(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(provider.requests) != 2 || reply != "按我们最近的相处来看，现在是朋友；你离下一阶段还差一点稳定互动" {
+	if len(provider.requests) != 1 || reply != "按我们最近的相处来看，现在是朋友；你离下一阶段还差一点稳定互动" {
 		t.Fatalf("reply=%q requests=%#v", reply, provider.requests)
 	}
-	if !requestMessagesContain(provider.requests[1].Messages, "好感度：60") {
+	if !requestMessagesContain(provider.requests[0].Messages, "好感度：60") {
 		t.Fatalf("relationship context missing: %#v", provider.requests[1].Messages)
 	}
 }

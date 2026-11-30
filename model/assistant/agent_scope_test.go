@@ -5,7 +5,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -15,29 +14,6 @@ import (
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
-
-func TestParseReplyIntentDecisionKeepsOnlyRegisteredTools(t *testing.T) {
-	registry := agent.NewToolRegistry(
-		&scopeTestTool{name: "web_search"},
-		&scopeTestTool{name: "browser_render"},
-	)
-	decision, scope, ok := parseReplyIntentDecision(`{
-		"action":"none",
-		"prompt":"",
-		"tools":["web_search","missing.tool","web_search"],
-		"context_message_ids":["m2","m2","m4"],
-		"keep_older_summary":true
-	}`, registry)
-	if !ok || decision.Action != visualIntentNone || !scope.Routed {
-		t.Fatalf("decision = %#v scope = %#v ok = %v", decision, scope, ok)
-	}
-	if strings.Join(scope.ToolNames, ",") != "web_search" {
-		t.Fatalf("tools = %#v", scope.ToolNames)
-	}
-	if strings.Join(scope.ContextMessageIDs, ",") != "m2,m4" || !scope.KeepContextSummary {
-		t.Fatalf("scope = %#v", scope)
-	}
-}
 
 func TestOwnerAgentExtensionCatalogIncludesDefaultPlugins(t *testing.T) {
 	plugins := NewDefaultPluginManager()
@@ -156,53 +132,6 @@ func TestOwnerAgentRegistryReusesSharedExtensionsAcrossRequests(t *testing.T) {
 	}
 }
 
-func TestRouteReplyIntentUsesCompactToolCatalog(t *testing.T) {
-	provider := &scopeRouteProvider{response: `{
-		"action":"none",
-		"prompt":"",
-		"tools":["web_search"],
-		"context_message_ids":["m1"],
-		"keep_older_summary":false
-	}`}
-	runtime := NewRuntime(BotConfig{}, nil, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1", RawMessage: "之前在聊长鑫存储"})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m2", RawMessage: "搜索一下具体 IPO 时间"}
-	registry := agent.NewToolRegistry(&scopeTestTool{
-		name:        "web_search",
-		description: `实时搜索。input: {"query":"keywords","num_results":10}`,
-	})
-
-	decision, scope, ok := runtime.routeReplyIntent(context.Background(), event, event.RawMessage, registry, false)
-	if !ok || decision.Action != visualIntentNone || !scope.Routed || strings.Join(scope.ToolNames, ",") != "web_search" {
-		t.Fatalf("decision = %#v scope = %#v ok = %v", decision, scope, ok)
-	}
-	if len(provider.request.Messages) != 2 {
-		t.Fatalf("request messages = %#v", provider.request.Messages)
-	}
-	content := provider.request.Messages[1].Content
-	start := strings.Index(content, "{")
-	if start < 0 {
-		t.Fatalf("router payload missing JSON: %s", content)
-	}
-	var payload visualIntentPayload
-	if err := json.Unmarshal([]byte(content[start:]), &payload); err != nil {
-		t.Fatalf("decode router payload: %v\n%s", err, content)
-	}
-	if len(payload.AvailableTools) != 1 || payload.AvailableTools[0].Name != "web_search" {
-		t.Fatalf("available tools = %#v", payload.AvailableTools)
-	}
-	if strings.Contains(strings.ToLower(payload.AvailableTools[0].Description), "input:") || strings.Contains(payload.AvailableTools[0].Description, "num_results") {
-		t.Fatalf("router catalog leaked schema: %#v", payload.AvailableTools[0])
-	}
-	for _, expected := range []string{"具体商品", "口碑", "味道", "好不好", "web_search"} {
-		if !strings.Contains(provider.request.Messages[0].Content, expected) {
-			t.Fatalf("router search guidance missing %q: %s", expected, provider.request.Messages[0].Content)
-		}
-	}
-}
-
 func TestSystemPromptOmitsUnselectedToolRules(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nil, NewPluginManager(), nil, nil, nil, nil)
 	registry := agent.NewToolRegistry(&scopeTestTool{name: "web_search"})
@@ -222,19 +151,12 @@ func TestSystemPromptOmitsUnselectedToolRules(t *testing.T) {
 }
 
 func TestReplyToUsesSingleAgentDecisionWithoutPreRouter(t *testing.T) {
-	provider := &scopeRouteProvider{response: `{
-		"action":"none",
-		"prompt":"",
-		"tools":[],
-		"context_message_ids":[],
-		"keep_older_summary":false
-	}`}
+	provider := &scopeRouteProvider{}
 	channel := &recordingChannel{}
 	workDir := t.TempDir()
 	runtime := NewRuntime(BotConfig{
 		BotAccount:         "42",
 		OwnerID:            "owner",
-		AgentEnabled:       true,
 		AgentSkillRoots:    []string{filepath.Join(workDir, "skills")},
 		AgentMCPConfigPath: filepath.Join(workDir, "missing-mcp.json"),
 		// 这条只数 Agent 决策的调用次数，发送前审核的额外往返不在断言范围里，显式关掉。
@@ -254,9 +176,6 @@ func TestReplyToUsesSingleAgentDecisionWithoutPreRouter(t *testing.T) {
 	}
 	if len(channel.sent) != 1 || channel.sent[0].Text != "普通自然语言回复" {
 		t.Fatalf("sent = %#v", channel.sent)
-	}
-	if len(provider.request.Messages) != 0 {
-		t.Fatalf("legacy pre-router was called: %#v", provider.request.Messages)
 	}
 	foundProtocol := false
 	for _, message := range provider.replyRequest.Messages {
@@ -284,18 +203,12 @@ func (t *scopeTestTool) Description() string {
 func (t *scopeTestTool) Run(context.Context, map[string]any) (string, error) { return "", nil }
 
 type scopeRouteProvider struct {
-	request      llm.GenerateRequest
-	response     string
 	replyRequest llm.GenerateRequest
 	reply        string
 	replyCalls   int
 }
 
 func (p *scopeRouteProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	if requestMessagesContain(req.Messages, "功能路由器") {
-		p.request = req
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: p.response}, nil
-	}
 	p.replyCalls++
 	p.replyRequest = req
 	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: p.reply}, nil

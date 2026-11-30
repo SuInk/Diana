@@ -111,14 +111,12 @@ type deliveryModeLLMProvider struct {
 
 func (p *deliveryModeLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	response, err := p.capturingLLMProvider.Generate(ctx, req)
-	if err != nil || response.Text != p.reply {
+	if err != nil {
 		return response, err
 	}
-	for _, tool := range req.Tools {
-		if tool.Name == "send" {
+	for _, call := range response.ToolCalls {
+		if call.Name == "send" {
 			p.finalized = true
-			response.ToolCalls = []llm.ToolCall{{ID: "choice", Name: tool.Name, Arguments: map[string]any{"content": response.Text}}}
-			response.Text = ""
 		}
 	}
 	return response, nil
@@ -126,26 +124,56 @@ func (p *deliveryModeLLMProvider) Generate(ctx context.Context, req llm.Generate
 
 func TestReplyToCarriesSingleModeWithoutLeakingIntoHistory(t *testing.T) {
 	withFastSendTiming(t)
-	testReplyToSingleMode(t, true)
+	channel := &recordingChannel{}
+	provider := &deliveryModeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: replySingleMarker + "## 第一部分" + notificationLineMarker + "内容" + notificationSplitMarker + "## 第二部分" + notificationLineMarker + "内容"}}
+	rt := NewRuntime(BotConfig{ForwardReplyThreshold: 1}.WithDefaults(), channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	input := "请放在一条消息里发完，不要分条"
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "single-choice", RawMessage: input}
+	reply, err := rt.replyTo(context.Background(), event, input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(reply, replySingleMarker) || strings.Contains(reply, notificationSplitMarker) || len(channel.sentSnapshot()) != 1 || len(channel.callsSnapshot()) != 0 {
+		t.Fatalf("reply=%q sent=%v calls=%v", reply, channel.sentSnapshot(), channel.callsSnapshot())
+	}
+	if got := channel.sentSnapshot()[0].Text; got != reply {
+		t.Fatalf("returned reply differs from sent text: %q vs %q", reply, got)
+	}
+	if !provider.finalized {
+		t.Fatal("finalize=false, want true")
+	}
+	history := rt.contextHistory(event)
+	if len(history) == 0 {
+		t.Fatal("outgoing history is empty")
+	}
+	for _, item := range history {
+		if strings.Contains(item.RawMessage+item.botReply, replySingleMarker) {
+			t.Fatal("delivery metadata leaked into history")
+		}
+	}
+	raw, err := json.Marshal(event)
+	if err != nil || strings.Contains(string(raw), "replyDeliveryMode") {
+		t.Fatal("per-turn delivery metadata was persisted")
+	}
 }
 
-func TestNonAgentReplyRetainsUserDeliveryChoice(t *testing.T) {
+func TestPlainReplyRetainsUserDeliveryChoice(t *testing.T) {
 	provider := &capturingLLMProvider{reply: replySingleMarker + "第一段" + notificationLineMarker + "第二段"}
 	channel := &recordingChannel{}
 	rt := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001"}
-	reply, err := rt.generateReply(context.Background(), BotConfig{AgentEnabled: false}, event, RelationshipPolicy{}, []llm.Message{{Role: llm.RoleUser, Content: "一次发完"}}, nil)
+	reply, err := rt.generatePlainReply(context.Background(), BotConfig{}, event, []llm.Message{{Role: llm.RoleUser, Content: "一次发完"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, mode := consumeReplyDeliveryMode(reply); mode != replyDeliverySingle {
-		t.Fatal("non-Agent generation lost the delivery choice")
+		t.Fatal("plain generation lost the delivery choice")
 	}
 	if len(provider.requestSnapshot().Tools) != 0 {
-		t.Fatal("non-Agent probe unexpectedly used tools")
+		t.Fatal("plain probe unexpectedly used tools")
 	}
 	if _, err := rt.sendDecorated(context.Background(), event, reply, outboundDecoration{}); err != nil || len(channel.sentSnapshot()) != 1 {
-		t.Fatalf("non-Agent single delivery failed: %v", err)
+		t.Fatalf("plain single delivery failed: %v", err)
 	}
 }
 
@@ -170,41 +198,6 @@ func TestDeliveryChoiceDoesNotLeakInStreamingDrafts(t *testing.T) {
 		if len(channel.messages) != 1 || channel.messages[0].Text != "正文" {
 			t.Fatalf("draft did not strip the control prefix: %+v", channel.messages)
 		}
-	}
-}
-
-func testReplyToSingleMode(t *testing.T, agentEnabled bool) {
-	t.Helper()
-	channel := &recordingChannel{}
-	provider := &deliveryModeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: replySingleMarker + "## 第一部分" + notificationLineMarker + "内容" + notificationSplitMarker + "## 第二部分" + notificationLineMarker + "内容"}}
-	rt := NewRuntime(BotConfig{AgentEnabled: agentEnabled, ForwardReplyThreshold: 1}.WithDefaults(), channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-	input := "请放在一条消息里发完，不要分条"
-	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "single-choice", RawMessage: input}
-	reply, err := rt.replyTo(context.Background(), event, input)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(reply, replySingleMarker) || strings.Contains(reply, notificationSplitMarker) || len(channel.sentSnapshot()) != 1 || len(channel.callsSnapshot()) != 0 {
-		t.Fatalf("reply=%q sent=%v calls=%v", reply, channel.sentSnapshot(), channel.callsSnapshot())
-	}
-	if got := channel.sentSnapshot()[0].Text; got != reply {
-		t.Fatalf("returned reply differs from sent text: %q vs %q", reply, got)
-	}
-	if provider.finalized != agentEnabled {
-		t.Fatalf("finalize=%v, agentEnabled=%v", provider.finalized, agentEnabled)
-	}
-	history := rt.contextHistory(event)
-	if len(history) == 0 {
-		t.Fatal("outgoing history is empty")
-	}
-	for _, item := range history {
-		if strings.Contains(item.RawMessage+item.botReply, replySingleMarker) {
-			t.Fatal("delivery metadata leaked into history")
-		}
-	}
-	raw, err := json.Marshal(event)
-	if err != nil || strings.Contains(string(raw), "replyDeliveryMode") {
-		t.Fatal("per-turn delivery metadata was persisted")
 	}
 }
 

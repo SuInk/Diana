@@ -827,8 +827,12 @@ func TestRuntimeRepositoryWatchSummarizesAndAdvancesCursors(t *testing.T) {
 			t.Fatalf("follow-up prompt leaked %q: %#v", unwanted, followUp.Messages)
 		}
 	}
-	if len(followUp.Tools) != 0 {
-		t.Fatalf("follow-up should not carry tools: %#v", followUp.Tools)
+	for _, tool := range followUp.Tools {
+		switch tool.Name {
+		case "chat_history", "version", "tool_search", "tools_execute", "send":
+		default:
+			t.Fatalf("follow-up carried unexpected tool %q: %#v", tool.Name, followUp.Tools)
+		}
 	}
 }
 
