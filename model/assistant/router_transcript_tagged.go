@@ -78,27 +78,29 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 		if !item.IsBot {
 			extra = burstAttrs(item.MessageID)
 		}
-		lines = append(lines, taggedMessage(item.AgeSeconds, item.Sender, item.IsBot, item.Addressing, item.Text, item.Images, extra, "", botName))
+		lines = append(lines, taggedMessage(item.AgeSeconds, item.Sender, item.IsBot, item.Addressing, item.Text, item.Images, item.ImageDescriptions, extra, "", botName))
 	}
 	for i := 0; i+1 < len(payload.Candidates); i++ {
 		candidate := payload.Candidates[i]
 		if candidate.IsCurrent || (candidate.MessageID != "" && seen[candidate.MessageID]) {
 			continue
 		}
-		lines = append(lines, taggedMessage(candidate.AgeSeconds, candidate.Sender, false, candidate.Addressing, candidate.Text, candidate.Images, burstAttrs(candidate.MessageID), "", botName))
+		lines = append(lines, taggedMessage(candidate.AgeSeconds, candidate.Sender, false, candidate.Addressing, candidate.Text, candidate.Images, candidate.ImageDescriptions, burstAttrs(candidate.MessageID), "", botName))
 	}
 	quote := ""
-	if quoted := strings.TrimSpace(payload.QuotedText); quoted != "" {
+	if quoted := strings.TrimSpace(payload.QuotedText); quoted != "" || payload.QuotedImages > 0 || len(payload.QuotedImageDescriptions) > 0 {
 		attrs := []string{}
 		if payload.QuotedIsBot {
 			attrs = append(attrs, taggedAttr("self", "true"))
 		} else if who := strings.TrimSpace(payload.QuotedSender); who != "" {
 			attrs = append(attrs, taggedAttr("from", who))
 		}
-		quote = "<quote" + taggedAttrList(attrs) + ">" + taggedBody(truncateRunes(strings.Join(strings.Fields(quoted), " "), 80)) + "</quote>"
+		quoteBody := taggedBody(truncateRunes(strings.Join(strings.Fields(quoted), " "), 80))
+		quoteBody = appendTaggedMediaSummary(quoteBody, payload.QuotedImages, payload.QuotedImageDescriptions)
+		quote = "<quote" + taggedAttrList(attrs) + ">" + quoteBody + "</quote>"
 	}
 	now := int64(0)
-	lines = append(lines, taggedMessage(&now, payload.CurrentSender, false, payload.Addressing, payload.CurrentText, payload.CurrentImages, []string{taggedAttr("current", "true")}, quote, botName))
+	lines = append(lines, taggedMessage(&now, payload.CurrentSender, false, payload.Addressing, payload.CurrentText, payload.CurrentImages, payload.CurrentImageDescriptions, []string{taggedAttr("current", "true")}, quote, botName))
 	if n := len(burst); n > 0 {
 		lines = append(lines, fmt.Sprintf("（burst=\"1\" 到 burst=\"%d\" 和当前消息是几秒内接连发出的，合并成一次评分，但话题可能不同，要逐条分开判断：relevance 和 chat_in 只评 current 那条；每条 burst=\"k\" 必须另外输出字段 burst_k: {\"reason\": \"先写明 burst=k 这条谁在跟谁说话、是否在接本人（%s）的话\", \"directed\": true 或 false}，按与 relevance 相同的判据独立判断 burst=\"k\" 这一条本身是不是在跟本人（%s）说话，不要被 current 或前后几条带偏：即使没 @ 没点名，只要是在回答本人（self=\"true\"）刚才的追问、承接本人的调侃或延续与本人的对话，directed 填 true；若只标了 at/reply_to 而没标 at_self/reply_self，则是在找别人，哪怕对方名字像本人别名，directed 也填 false；标了 bot_replied=\"true\" 的已经回过，directed 填 false）", n, botName, botName))
 	}
@@ -118,7 +120,7 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 
 // taggedMessage 渲染一条 <msg>。机器人自己的发言 from 写本人的称呼并标 self：只标 self
 // 不写名字时，判断模型看不出「本人刚说完、对方紧接着回一句」，回放里这类漏判明显变多。
-func taggedMessage(age *int64, sender string, isBot bool, addressing messageAddressing, text string, images int, extra []string, inner, botName string) string {
+func taggedMessage(age *int64, sender string, isBot bool, addressing messageAddressing, text string, images int, imageDescriptions []string, extra []string, inner, botName string) string {
 	var attrs []string
 	if a := strings.Trim(strings.TrimSpace(transcriptAge(age)), "[]"); a != "" {
 		attrs = append(attrs, taggedAttr("age", a))
@@ -154,10 +156,29 @@ func taggedMessage(age *int64, sender string, isBot bool, addressing messageAddr
 	}
 	attrs = append(attrs, extra...)
 	body := taggedBody(strings.Join(strings.Fields(text), " "))
-	if images > 0 {
-		body = strings.TrimSpace(body + fmt.Sprintf(" [图片×%d]", images))
-	}
+	body = appendTaggedMediaSummary(body, images, imageDescriptions)
 	return "<msg" + taggedAttrList(attrs) + ">" + body + inner + "</msg>"
+}
+
+func appendTaggedMediaSummary(body string, images int, descriptions []string) string {
+	var cleaned []string
+	for _, desc := range descriptions {
+		desc = strings.TrimSpace(strings.Join(strings.Fields(desc), " "))
+		if desc != "" && !strings.Contains(desc, "尚无缓存描述") {
+			cleaned = append(cleaned, truncateRunes(desc, 80))
+		}
+	}
+	if len(cleaned) > 0 {
+		summary := "[图片: " + taggedBody(strings.Join(cleaned, "；")) + "]"
+		if images > len(cleaned) {
+			summary += fmt.Sprintf(" [图片×%d]", images-len(cleaned))
+		}
+		return strings.TrimSpace(body + " " + summary)
+	}
+	if images > 0 {
+		return strings.TrimSpace(body + fmt.Sprintf(" [图片×%d]", images))
+	}
+	return body
 }
 
 func taggedAttr(name, value string) string {

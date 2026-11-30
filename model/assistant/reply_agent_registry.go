@@ -17,7 +17,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 	settingOverrides := r.pluginSettingOverridesForEvent(event)
 	imageMode := normalizeImageInputMode(cfg.ImageInputMode)
 	imageTextOnly := r.imageDescriptionsInPrompt(cfg)
-	fullAgentEnabled := cfg.AgentEnabled
 	var agentRegistry *agent.ToolRegistry
 
 	var pluginTools []agent.Tool
@@ -58,7 +57,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 	if r.platformInterfaceEnabled(event) {
 		pluginTools = append(pluginTools, newDianaPlatformTool(ctx, r, event))
 	}
-	if fullAgentEnabled {
+	{
 		// 因为权限不够而没挂上的工具名。它们不构造、不注册，只是让注册表知道
 		// 「有过这个名字，但这次会话没权限」，取不到时才说得出正确的那句话。
 		var deniedTools []string
@@ -287,12 +286,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			return nil, err
 		}
 		agentRegistry.DenyTools(deniedTools...)
-	} else if len(pluginTools) > 0 && relationship.allowsAgentTools() {
-		// Plugin-contributed model tools stay usable without granting the local
-		// filesystem, shell, browser, skills, or MCP surface behind AgentEnabled.
-		agentRegistry = agent.NewToolRegistry(pluginTools...)
-		agentRegistry.Retain(r.allowedAgentToolNamesForEvent(event, relationship))
-		r.wrapScreenshotTools(agentRegistry, event)
 	}
 	attachCapabilityRegistry(pluginTools, agentRegistry)
 	return agentRegistry, nil

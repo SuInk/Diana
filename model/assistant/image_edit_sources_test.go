@@ -277,12 +277,13 @@ func TestRoutedEditUsesNamedNonAdjacentImage(t *testing.T) {
 	current := editSourceText("question", editSourceUserID, "把之前那个人发的照片改成黑白")
 	current.Time = 1015
 	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", current.UserID)
-	decision, ok := parseVisualIntentDecision(`{"action":"edit_image","prompt":"将原图变为黑白","source_message_ids":["old-photo"]}`)
-	if !ok {
-		t.Fatal("intent parse failed")
-	}
+	tool := &dianaImageTool{runtime: runtime, event: current, relationship: policy}
 	ctx, _ := withImageAnnouncementSink(context.Background())
-	result, err := runtime.enqueueImageReplyTask(ctx, current, policy, "edit", decision.Prompt, "", decision)
+	req, err := tool.prepareRequest(map[string]any{"operation": "edit", "prompt": "将原图变为黑白", "source_message_ids": []any{"old-photo"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := tool.enqueue(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -290,12 +291,12 @@ func TestRoutedEditUsesNamedNonAdjacentImage(t *testing.T) {
 		t.Fatalf("wrong source: %+v", result.SourcesUsed)
 	}
 	// 没有选定来源时，不能悄悄拿同一人的最近图片开始画。
-	_, err = runtime.enqueueImageReplyTask(ctx, current, policy, "edit", "改成黑白", "")
+	_, err = tool.Run(ctx, map[string]any{"operation": "edit", "prompt": "改成黑白"})
 	if !errors.Is(err, errImageEditSourceNotFound) {
 		t.Fatalf("unresolved source should not enqueue: %v", err)
 	}
 	// 点名失败也不能退回较新的图。
-	_, err = runtime.enqueueImageReplyTask(ctx, current, policy, "edit", "改成黑白", "", visualIntentDecision{SourceMessageIDs: []string{"missing"}})
+	_, err = tool.Run(ctx, map[string]any{"operation": "edit", "prompt": "改成黑白", "source_message_ids": []any{"missing"}})
 	if err == nil {
 		t.Fatal("invalid selected source silently replaced")
 	}
@@ -307,33 +308,5 @@ func TestExplicitCurrentImageDoesNotNeedHistory(t *testing.T) {
 	urls, used, err := runtime.imageEditSourcesFromMessagesDetailed(context.Background(), current, []string{"current"})
 	if err != nil || len(urls) != 1 || urls[0] != editSourceOriginal || len(used) != 1 {
 		t.Fatalf("current source: %v %v %v", urls, used, err)
-	}
-}
-
-func TestVisualIntentPayloadKeepsOlderImageContent(t *testing.T) {
-	old := gateImageEvent("target", 9000)
-	old.Segments[0].Data[recallImageDescriptionKey] = "红色跑车停在桥边"
-	events := []MessageEvent{old}
-	for i := 0; i < 8; i++ {
-		events = append(events, gateImageEvent("newer-"+strconv.Itoa(i), 9010+int64(i)))
-	}
-	runtime := mediaGateRuntime(t, events...)
-	current := gateCurrentEvent()
-	current.Quoted = quotedFrom(old)
-	payload := runtime.visualIntentPayload(current, "把桥边那辆红色跑车改成蓝色")
-	if payload.CurrentMessageID != current.MessageID || payload.QuotedMessageID != "target" {
-		t.Fatalf("missing explicit IDs: %+v", payload)
-	}
-	found := false
-	for _, item := range payload.RecentImages {
-		if item.MessageID == "target" {
-			found = true
-			if !strings.Contains(strings.Join(item.ImageDescriptions, " "), "红色跑车") {
-				t.Fatal("router lacks image content")
-			}
-		}
-	}
-	if !found {
-		t.Fatal("non-adjacent target disappeared behind newer images")
 	}
 }

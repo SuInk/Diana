@@ -250,9 +250,6 @@ func (r *Runtime) runBackgroundAgentRound(ctx context.Context, state backgroundA
 	return r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
 		event := state.Event
 		cfg := r.effectiveConfigForEvent(event)
-		if !cfg.AgentEnabled {
-			return "", errors.New("Agent 已禁用")
-		}
 		roundCtx, cancel := context.WithTimeout(ctx, backgroundAgentRoundLimit)
 		defer cancel()
 		roundCtx = withLLMUsageContext(roundCtx, event)

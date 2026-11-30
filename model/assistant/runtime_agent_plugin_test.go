@@ -13,9 +13,8 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-func TestReplyPathRunsInstalledPluginToolWhenAgentDisabled(t *testing.T) {
+func TestReplyPathRunsInstalledPluginTool(t *testing.T) {
 	provider := &agentSequenceLLMProvider{responses: []string{
-		`{"action":"none","prompt":"","tools":["plugin.echo"],"context_message_ids":[],"keep_older_summary":false}`,
 		`{"action":"tool","tool":"tools_load","input":{"names":["plugin.echo"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"plugin.echo","input":{"text":"hello"}}}`,
 		`{"action":"final","content":"search result used"}`,
@@ -23,8 +22,7 @@ func TestReplyPathRunsInstalledPluginToolWhenAgentDisabled(t *testing.T) {
 	tool := &echoAgentTool{}
 	plugins := NewPluginManager(&echoAgentToolPlugin{tool: tool})
 	runtime := NewRuntime(BotConfig{
-		OwnerID:      "owner",
-		AgentEnabled: false,
+		OwnerID: "owner",
 		// 只验证插件工具路径，发送前审核的额外模型往返与本断言无关，关掉保持序列模型刚好够用。
 		ReplySafetyMasterEnabled: boolPointer(false),
 	}, nilChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) {
@@ -42,8 +40,8 @@ func TestReplyPathRunsInstalledPluginToolWhenAgentDisabled(t *testing.T) {
 	if reply != "search result used" || tool.calls != 1 {
 		t.Fatalf("reply=%q calls=%d", reply, tool.calls)
 	}
-	if len(provider.requests) != 4 {
-		t.Fatalf("provider requests = %d, want route + load + tool + final", len(provider.requests))
+	if len(provider.requests) != 3 {
+		t.Fatalf("provider requests = %d, want load + tool + final", len(provider.requests))
 	}
 }
 

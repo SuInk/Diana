@@ -124,13 +124,6 @@ func TestJudgementPayloadsExcludeCrossGroupReferences(t *testing.T) {
 	if leaked(proactiveTexts...) || leaked(proactiveReplyTranscript(proactive)) || len(proactive.RecentMessages) != 1 {
 		t.Fatalf("接话评分混入了跨群消息：%+v", proactive.RecentMessages)
 	}
-	var visualTexts []string
-	for _, item := range runtime.visualIntentPayload(event, text).RecentMessages {
-		visualTexts = append(visualTexts, item.Text)
-	}
-	if leaked(visualTexts...) {
-		t.Fatalf("识图意图混入了跨群消息：%v", visualTexts)
-	}
 	evidence := runtime.collectBotReplyLoopEvidence(event, sessionOnlyHistory(runtime.contextHistory(event)))
 	if leaked(evidence.RecentSameSenderMessages...) {
 		t.Fatalf("空转证据把别的群的发言算成了同一发送者的近期消息：%v", evidence.RecentSameSenderMessages)

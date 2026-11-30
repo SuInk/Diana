@@ -170,7 +170,7 @@ func (r *Runtime) resumeAfterBrowserHandoff(job browserHandoffJob, outcome strin
 	runCtx := ctx
 	relationship := r.relationshipPolicy(runCtx, job.event)
 	// 工具只挂给主人；这里再核一遍，配置在这期间改过也不会让别人借到这一轮。
-	if !cfg.AgentEnabled || !relationship.Owner {
+	if !relationship.Owner {
 		return
 	}
 	result := fmt.Sprintf("主人已经在内置浏览器里做完了「%s」，浏览器交还给你了。先确认页面确实到了该到的状态（比如已经登录），再接着把待办做完，最后把结果告诉主人。", job.reason)

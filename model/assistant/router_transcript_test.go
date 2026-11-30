@@ -310,3 +310,31 @@ func TestProactiveReplyPayloadTruncationPreservesHeaderAndTail(t *testing.T) {
 		t.Fatalf("truncated history rune len = %d, want <= 180", len([]rune(got)))
 	}
 }
+
+func TestTaggedTranscriptIncludesCachedMediaDescriptions(t *testing.T) {
+	age := int64(8)
+	payload := proactiveReplyPayload{
+		Addressing:              messageAddressing{ReplyTarget: "self"},
+		CurrentSender:           "小黑",
+		CurrentText:             "这张也太真实了",
+		QuotedIsBot:             true,
+		QuotedImages:            1,
+		QuotedImageDescriptions: []string{"小猫瘫在沙发上眼神空洞，表达下班后的极度疲惫"},
+		BotAliases:              []string{"嘉然"},
+		RecentMessages: []proactiveReplyHistoryItem{
+			{
+				Sender:            "小蓝",
+				Images:            1,
+				ImageDescriptions: []string{"终端报错 502 Bad Gateway"},
+				AgeSeconds:        &age,
+			},
+		},
+	}
+	got := proactiveReplyTranscript(payload)
+	if !strings.Contains(got, "[图片: 终端报错 502 Bad Gateway]") {
+		t.Fatalf("transcript missing recent image description:\n%s", got)
+	}
+	if !strings.Contains(got, `<quote self="true">[图片: 小猫瘫在沙发上眼神空洞，表达下班后的极度疲惫]</quote>`) {
+		t.Fatalf("transcript missing image-only quote description:\n%s", got)
+	}
+}

@@ -25,6 +25,8 @@ type directReplyInterjections struct {
 	pending []proactiveReplyCandidate
 	// covered 指向这一版的覆盖版本号，取走补充时推进，发送前的检查据此判断有没有落后。
 	covered *uint64
+	active  *activeDirectReply
+	waves   int
 	r       *Runtime
 }
 
@@ -40,7 +42,7 @@ func (r *Runtime) startDirectReplyInterjections(ctx context.Context) (agent.Inte
 	if active == nil || active.token != run.token {
 		return nil, func() {}
 	}
-	j := &directReplyInterjections{covered: run.covered, r: r}
+	j := &directReplyInterjections{covered: run.covered, active: active, r: r}
 	active.interjections = j
 	return j, func() {
 		r.replyInterruptMu.Lock()
@@ -72,6 +74,12 @@ func (j *directReplyInterjections) Take() []llm.Message {
 	j.pending = nil
 	for _, candidate := range taken {
 		*j.covered = max(*j.covered, candidate.Generation)
+	}
+	if len(taken) > 0 {
+		j.waves++
+		if j.waves >= 2 && j.active != nil {
+			j.active.decideLocked(false)
+		}
 	}
 	j.r.replyInterruptMu.Unlock()
 	if len(taken) == 0 {

@@ -64,9 +64,9 @@ func TestPermanentSendRejectionDropsWithoutRegenerating(t *testing.T) {
 	store := newMemoryInboundEventStore()
 	channel := &rejectingQueueChannel{queueTestChannel: newQueueTestChannel(), err: errors.New(friendRejection)}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`, "第一次回复",
-		`{"action":"none","prompt":""}`, "不该有的第二次回复",
-		`{"action":"none","prompt":""}`, "不该有的第三次回复",
+		"第一次回复",
+		"不该有的第二次回复",
+		"不该有的第三次回复",
 	}}
 	runtime := newQueuedTestRuntime(channel, store, provider)
 

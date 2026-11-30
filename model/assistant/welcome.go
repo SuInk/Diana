@@ -269,9 +269,7 @@ func (r *Runtime) generateWelcomeWithLLM(ctx context.Context, cfg BotConfig, eve
 		Content:  r.welcomeRequestText(cfg, source),
 		Priority: llm.MessagePriorityCurrent,
 	})
-	replyCfg := cfg
-	replyCfg.AgentEnabled = false
-	raw, err := r.generateReply(ctx, replyCfg, source, relationship, messages, nil)
+	raw, err := r.generatePlainReply(ctx, cfg, source, messages)
 	if err != nil {
 		return "", err
 	}

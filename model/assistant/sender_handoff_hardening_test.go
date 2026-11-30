@@ -164,22 +164,22 @@ func (p *sideEffectProvider) Generate(ctx context.Context, req llm.GenerateReque
 		if err := <-p.questionGate; err != nil {
 			return nil, err
 		}
-		return &llm.GenerateResponse{Model: "test", Text: "这是一只橘猫"}, nil
+		return asSendReply(req, &llm.GenerateResponse{Model: "test", Text: "这是一只橘猫"}), nil
 	case !strings.Contains(body, "橘猫叫什么名字") && !strings.Contains(body, "model down"):
 		p.photoOnce.Do(func() { close(p.photoEntered) })
 		<-p.photoGate
 		// 图那一轮调了一个会写外部系统的工具。
 		markExternalSideEffect(ctx)
-		return &llm.GenerateResponse{Model: "test", Text: "已经帮你存好这张图"}, nil
+		return asSendReply(req, &llm.GenerateResponse{Model: "test", Text: "已经帮你存好这张图"}), nil
 	}
-	return &llm.GenerateResponse{Model: "test", Text: "好的"}, nil
+	return asSendReply(req, &llm.GenerateResponse{Model: "test", Text: "好的"}), nil
 }
 
 // 被依赖图接走的图那一轮，后来写了外部系统、绕过闸门把回复发了出去：它不是交出去的。
 // 文字那一轮没回出去时，图那一轮不能被重新排队再来一遍（工具会再调一次）。
 func TestSideEffectTurnIsNeverHandedOff(t *testing.T) {
 	provider := &sideEffectProvider{photoEntered: make(chan struct{}), photoGate: make(chan struct{}), questionReady: make(chan struct{}), questionGate: make(chan error, 1)}
-	runtime, question := dependencyTestRuntime(t, provider, false, nil)
+	runtime, question := dependencyTestRuntime(t, provider, nil)
 	question.RawMessage = "橘猫叫什么名字"
 	question.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": question.RawMessage}}}
 	photo := historyEventByID(t, runtime, question, "photo-1")

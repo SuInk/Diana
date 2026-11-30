@@ -12,7 +12,7 @@ import (
 )
 
 func TestMaiBotStyleLivesInIsolatedReplyerRequest(t *testing.T) {
-	cfg := (BotConfig{ReplyComposer: "maibot", SystemPrompt: "# 测试人设\n保留完整身份", AgentEnabled: false}).WithDefaults()
+	cfg := (BotConfig{ReplyComposer: "maibot", SystemPrompt: "# 测试人设\n保留完整身份"}).WithDefaults()
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(MessageEvent{Kind: EventKindGroup}, nil, false, RelationshipPolicy{}, false, nil)
 	joined := head + "\n" + tail
@@ -61,12 +61,11 @@ func (p *maiBotStyleTestProvider) Generate(_ context.Context, request llm.Genera
 	if index >= len(p.responses) {
 		return nil, fmt.Errorf("unexpected model call %d", index+1)
 	}
-	return &llm.GenerateResponse{Text: p.responses[index]}, nil
+	return asSendReply(request, &llm.GenerateResponse{Text: p.responses[index]}), nil
 }
 
 func TestMaiBotReplyerRunsAfterContentPassAndKeepsDeliveryMarkers(t *testing.T) {
 	cfg := (BotConfig{ReplyComposer: "maibot", SystemPrompt: "身份", BotAccount: "bot"}).WithDefaults()
-	cfg.AgentEnabled = false
 	provider := &maiBotStyleTestProvider{responses: []string{
 		"<diana-quote id=\"12345\"/><diana-at id=\"10002\"/> 在海边基站会来回切<diana-message/>别优化我，我少说两句",
 		"<diana-quote id=\"99999\"/><diana-at id=\"99999\"/>别优化我，我少说两句呜呜<diana-message/>",
@@ -119,7 +118,6 @@ func TestMaiBotStyleConfigRoundTripAndCustomStyle(t *testing.T) {
 // 还得是三条，句子之间的句号也不能被换成空格。
 func TestMaiBotReplyerKeepsDraftMessagesAndLayout(t *testing.T) {
 	cfg := (BotConfig{ReplyComposer: "maibot", SystemPrompt: "身份", BotAccount: "bot"}).WithDefaults()
-	cfg.AgentEnabled = false
 	draft := "Mac Studio 各代内存带宽：<diana-br/>- 2022 款：M1 Max 400GB/s<diana-br/>- 2023 款：M2 Max 400GB/s<diana-message/>规律很明显。<diana-message/>来源：<diana-br/>https://support.apple.com/en-us/111900"
 	rendered := "查了下 Apple 官方规格页，Mac Studio 各代内存带宽：\n\n- 2022 款：M1 Max 400GB/s\n- 2023 款：M2 Max 400GB/s\n\n规律挺明显，Max 档一直卡在 400 上下，Ultra 双芯拼接直接翻倍到 800 档；M4 Max 高配涨到 546，还是被丐版 M3 Ultra 的 819 压着。跑大模型吃带宽的话 Ultra 依然独一档\n\n来源：\nhttps://support.apple.com/en-us/111900"
 	provider := &maiBotStyleTestProvider{responses: []string{draft, rendered}}
@@ -174,7 +172,7 @@ func TestMaiBotReplyLinesAlignsParagraphsToDraftMessages(t *testing.T) {
 
 // 历史里自己的发言是 send 调用，润色模型不带工具，要拿到调用里的正文当普通发言。
 func TestMaiBotReplyerReadsHistoryReplyCalls(t *testing.T) {
-	cfg := (BotConfig{ReplyComposer: "maibot", AgentEnabled: false}).WithDefaults()
+	cfg := (BotConfig{ReplyComposer: "maibot"}).WithDefaults()
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, MessageID: "m2", UserID: "u2", SenderName: "群友", RawMessage: "然后呢"}
 	source := []llm.Message{{Role: llm.RoleUser, Content: "真实群聊", Priority: llm.MessagePriorityHistory}}

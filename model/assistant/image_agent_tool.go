@@ -33,10 +33,6 @@ const (
 // 不会先答应「在画了」。
 var errImageEditSourceNotFound = errors.New("没有找到可编辑的图片：当前消息、引用链和明确指定的历史消息里都没有可用原图。这次没有开始画，不要对用户说「在画了」；要改的图在聊天记录或「稍早发的图」里的话，把它的 message_id 填进 source_message_ids 重新调用，否则请让用户重新发送图片，或直接引用那张图片再说要怎么改")
 
-// imageEditSourceMissingInstruction 是意图路由判定要改图、却找不到原图时给正文
-// 生成的提示。
-const imageEditSourceMissingInstruction = "【本轮图片任务】用户想改图，但当前消息、引用链和明确指定的历史消息里都没有找到原图，这次没有开始画。不要说「在画了」「马上发出来」，也不要假装已经受理；用一句话请用户重新发送图片，或直接引用那张图片再说要怎么改。"
-
 const (
 	dianaImageToolName       = "image"
 	dianaImageMediaTTL       = 10 * time.Minute
@@ -844,34 +840,6 @@ func dianaImageTaskKey(event MessageEvent, request dianaImageToolRequest) string
 	return fmt.Sprintf("image:%x", digest[:12])
 }
 
-// 明确堵住几种常见的推脱说法：任务其实已经在后台跑了，这时回一句「做不到」或
-// 「你没有权限」，用户看到的就只剩这句话。
-const (
-	promptAsyncImageReply     = "【本轮图片任务】{status}。{announced}立即继续回复用户的文字部分，不要等待图片，不要再调用 image。这一轮只是把任务提交了，图还没画出来：用「在画了」「马上发出来」这类进行中的说法，不要说成「已经生成好了」。同时要用一句话讲清这次准备画什么（prompt 里的主体、动作、场景），不能只回一句「已受理」「在画了」就完事，用户得知道你要画的是不是他想要的；但只说打算画的内容，不要描述成品的构图、配色、画风细节或图上写了什么——那张图你还没看到。挂按钮的话也一样，写等图时能说的话（补充要求、换个方向），不要写「好可爱」「再来一张」这类看过成品才会说的话。不要向用户提及任务编号等内部标识。不得声称无法生图、无法直接修改、需要用户自己操作或用户没有权限——任务已经受理，图片完成后会由运行时自动补发。"
-	promptAsyncImageAnnounced = "运行时已经把「开始处理」发给用户了，不要再说一遍。"
-)
-
-var (
-	promptAsyncImageReplySpec = registerPrompt(PromptSpec{
-		Key:     "media.image_async",
-		Group:   PromptGroupMedia,
-		Title:   "后台生图已受理",
-		Usage:   "意图识别判定要生图、任务已提交到后台时，告诉正式回复这一轮只说准备画什么，别说成已经画好。",
-		Default: promptAsyncImageReply,
-		Vars: []PromptVar{
-			{Name: "status", Description: "「已在后台启动」或复用已有任务时的「已在后台处理」"},
-			{Name: "announced", Description: "运行时已经发过开始提示时填入下一条说明，否则为空"},
-		},
-	})
-	promptAsyncImageAnnouncedSpec = registerPrompt(PromptSpec{
-		Key:     "media.image_async.announced",
-		Group:   PromptGroupMedia,
-		Title:   "生图开始提示已发出",
-		Usage:   "运行时已经替机器人发过「开始处理」时，填进上一段的 {announced}，避免重复说。",
-		Default: promptAsyncImageAnnounced,
-	})
-)
-
 // 次数用完时最容易出的两种岔子：模型照样说「在画了」，或者换个工具（搜图、HTML
 // 渲染、插件）变相交一张图。两样都要明确堵住。
 const promptImageQuotaExceeded = "【本轮图片任务】{notice}。这次没有开始画，之后也不会补发。照实把这句话告诉用户，不要说「在画了」「马上发出来」，不要再调用 image，也不要改用搜图、HTML 渲染、浏览器、插件或其他任何途径变相出图。"
@@ -887,42 +855,9 @@ var promptImageQuotaExceededSpec = registerPrompt(PromptSpec{
 	},
 })
 
-// imageQuotaExceededInstruction 生成次数用完时的说明，工具结果和意图路由两条路共用。
+// imageQuotaExceededInstruction 生成次数用完时的说明。
 func imageQuotaExceededInstruction(err *mediaGenerationQuotaError, configs ...BotConfig) string {
 	return promptOverridesOf(configs).render(promptImageQuotaExceededSpec, map[string]string{"notice": err.Notice()})
-}
-
-// asyncImageReplyInstruction 生成本轮图片任务的说明。configs 传机器人配置时读它的覆盖值。
-func asyncImageReplyInstruction(result dianaImageToolResult, configs ...BotConfig) string {
-	overrides := promptOverridesOf(configs)
-	status := "已在后台启动"
-	if result.Reused {
-		status = "已在后台处理"
-	}
-	announced := ""
-	if result.Announced {
-		announced = overrides.text(promptAsyncImageAnnouncedSpec)
-	}
-	return overrides.render(promptAsyncImageReplySpec, map[string]string{"status": status, "announced": announced})
-}
-
-func (r *Runtime) enqueueImageReplyTask(ctx context.Context, event MessageEvent, relationship RelationshipPolicy, operation string, prompt string, caption string, selections ...visualIntentDecision) (dianaImageToolResult, error) {
-	tool := &dianaImageTool{runtime: r, event: event, relationship: relationship}
-	if err := ctx.Err(); err != nil {
-		return dianaImageToolResult{}, err
-	}
-	input := map[string]any{"operation": operation, "prompt": prompt, "caption": caption}
-	if len(selections) > 0 {
-		input["source_message_ids"] = selections[0].SourceMessageIDs
-		input["identity_sources"] = selections[0].IdentitySources
-	}
-	request, err := tool.prepareRequest(input)
-	if err != nil {
-		return dianaImageToolResult{}, err
-	}
-	// 路由选择的来源原样交给工具；未点名时仅保留当前图片、明确引用和头像等来源，
-	// 不按发送者或相邻位置找一张历史图替代。
-	return tool.enqueue(ctx, request)
 }
 
 func (r *Runtime) shareAgentImages(ctx context.Context, platform string, images []string) ([]string, []string, error) {
@@ -1004,7 +939,7 @@ func (t *dianaImageTool) persistsToWorkspace() bool {
 		return false
 	}
 	cfg := t.runtime.effectiveConfigForEvent(t.event)
-	return cfg.AgentEnabled && cfg.agentFileWriteAllowed()
+	return cfg.agentFileWriteAllowed()
 }
 
 // dianaImageWorkspaceStem 给一次出图任务定文件名前缀：时间方便人认，任务键的一段

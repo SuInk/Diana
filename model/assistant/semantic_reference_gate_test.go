@@ -57,13 +57,9 @@ func TestSemanticReferenceSkippedForTextOnlySessions(t *testing.T) {
 	ctx := context.Background()
 	event := gateCurrentEvent()
 
-	// 纯文字会话没有任何可解析的媒体，两种模式都不该付一次前置调用。
-	// 非 agent 模式以前是短路成「每条消息都跑」，这正是要修掉的固定开销。
-	for _, agentEnabled := range []bool{true, false} {
-		cfg := BotConfig{AgentEnabled: agentEnabled}.WithDefaults()
-		if runtime.shouldResolveSemanticReference(ctx, cfg, event, false) {
-			t.Fatalf("router fired on a text-only session (agent=%v)", agentEnabled)
-		}
+	cfg := BotConfig{}.WithDefaults()
+	if runtime.shouldResolveSemanticReference(ctx, cfg, event, false) {
+		t.Fatal("router fired on a text-only session")
 	}
 }
 
@@ -76,15 +72,8 @@ func TestSemanticReferenceStillRunsWithoutAgentToolAccess(t *testing.T) {
 	ctx := context.Background()
 	event := gateCurrentEvent()
 
-	// 非 agent 模式下 historyPromptTextAt 会整条丢掉纯图片历史，模型连图存在都不
-	// 知道，所以只要历史里有媒体就必须前置解析。
-	nonAgent := BotConfig{AgentEnabled: false}.WithDefaults()
-	if !runtime.shouldResolveSemanticReference(ctx, nonAgent, event, false) {
-		t.Fatal("non-agent mode skipped resolution while history still holds media")
-	}
-
-	// agent 模式但工具被关系等级挡掉时同样没有取图手段，仍要回退到路由器。
-	agent := BotConfig{AgentEnabled: true}.WithDefaults()
+	// 工具被关系等级挡掉时没有取图手段，仍要回退到路由器。
+	agent := BotConfig{}.WithDefaults()
 	if !runtime.shouldResolveSemanticReference(ctx, agent, event, false) {
 		t.Fatal("agent without tool access skipped resolution")
 	}

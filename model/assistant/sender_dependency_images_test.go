@@ -203,13 +203,13 @@ func firstPartText(message llm.Message) string {
 	return message.Parts[0].Text
 }
 
-func dependencyTestRuntime(t *testing.T, provider LLMProvider, agent bool, plugins *PluginManager) (*Runtime, MessageEvent) {
+func dependencyTestRuntime(t *testing.T, provider LLMProvider, plugins *PluginManager) (*Runtime, MessageEvent) {
 	t.Helper()
 	imagePath, hash := writeRecallImageFixture(t)
 	if plugins == nil {
 		plugins = NewPluginManager()
 	}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot", AgentEnabled: agent}, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(newRecallImageTestStore())
@@ -228,40 +228,35 @@ func dependencyTestRuntime(t *testing.T, provider LLMProvider, agent bool, plugi
 }
 
 // 对话模型能看图时，依赖图以原图单独附上、标明来历，当前消息本身不带图。
-// agent 和非 agent 两条路都一样。
 func TestSenderDependencyImagesAttachLabeledPixels(t *testing.T) {
-	for _, agent := range []bool{false, true} {
-		t.Run(fmt.Sprintf("agent=%v", agent), func(t *testing.T) {
-			provider := &scriptedReplyProvider{description: "一只橘猫"}
-			runtime, question := dependencyTestRuntime(t, provider, agent, nil)
-			if _, err := runtime.replyTo(context.Background(), question, question.RawMessage); err != nil {
-				t.Fatal(err)
-			}
-			messages := provider.dependencyMessages()
-			if len(messages) == 0 {
-				t.Fatal("dependency image block never reached the reply model")
-			}
-			block := messages[len(messages)-1]
-			if !llmMessageHasImagePart(block) {
-				t.Fatalf("dependency block has no pixels: %#v", block)
-			}
-			var labels strings.Builder
-			for _, part := range block.Parts {
-				labels.WriteString(part.Text)
-			}
-			for _, want := range []string{"不是本条消息自带的", "图1：", time.Unix(1_800_000_000, 0).In(profileLocation("")).Format("15:04:05") + "发的图（原图", "message_id="} {
-				if !strings.Contains(labels.String(), want) {
-					t.Fatalf("label missing %q:\n%s", want, labels.String())
-				}
-			}
-			provider.mu.Lock()
-			last := provider.replies[len(provider.replies)-1]
-			provider.mu.Unlock()
-			current := last.Messages[len(last.Messages)-1]
-			if llmMessageHasImagePart(current) {
-				t.Fatal("dependency pixels leaked into the current message")
-			}
-		})
+	provider := &scriptedReplyProvider{description: "一只橘猫"}
+	runtime, question := dependencyTestRuntime(t, provider, nil)
+	if _, err := runtime.replyTo(context.Background(), question, question.RawMessage); err != nil {
+		t.Fatal(err)
+	}
+	messages := provider.dependencyMessages()
+	if len(messages) == 0 {
+		t.Fatal("dependency image block never reached the reply model")
+	}
+	block := messages[len(messages)-1]
+	if !llmMessageHasImagePart(block) {
+		t.Fatalf("dependency block has no pixels: %#v", block)
+	}
+	var labels strings.Builder
+	for _, part := range block.Parts {
+		labels.WriteString(part.Text)
+	}
+	for _, want := range []string{"不是本条消息自带的", "图1：", time.Unix(1_800_000_000, 0).In(profileLocation("")).Format("15:04:05") + "发的图（原图", "message_id="} {
+		if !strings.Contains(labels.String(), want) {
+			t.Fatalf("label missing %q:\n%s", want, labels.String())
+		}
+	}
+	provider.mu.Lock()
+	last := provider.replies[len(provider.replies)-1]
+	provider.mu.Unlock()
+	current := last.Messages[len(last.Messages)-1]
+	if llmMessageHasImagePart(current) {
+		t.Fatal("dependency pixels leaked into the current message")
 	}
 }
 
@@ -272,7 +267,7 @@ func TestSenderDependencyImagesTextOnlyDeliveryWaitsForDescriptions(t *testing.T
 	if _, err := manager.UpdateSettings(imageOCRPluginID, map[string]any{"backend": imageOCRBackendDisabled, "delivery": imageOCRDeliveryText, "describe_enabled": true}); err != nil {
 		t.Fatal(err)
 	}
-	runtime, question := dependencyTestRuntime(t, provider, false, manager)
+	runtime, question := dependencyTestRuntime(t, provider, manager)
 	if runtime.chatModelReceivesImages(question) {
 		t.Fatal("text-only delivery should mean the chat model cannot see images")
 	}
@@ -295,7 +290,7 @@ func TestSenderDependencyImagesTextOnlyDeliveryWaitsForDescriptions(t *testing.T
 // 描述没等到：照样回复，但写明哪张还没读到。
 func TestSenderDependencyImagesTimeoutNotesUnreadImages(t *testing.T) {
 	provider := &scriptedReplyProvider{describeErr: errors.New("vision down")}
-	runtime, question := dependencyTestRuntime(t, provider, false, nil)
+	runtime, question := dependencyTestRuntime(t, provider, nil)
 	images := senderDependencyImages(runtime.contextHistory(question), question, nil, "bot")
 	if len(images) != 1 {
 		t.Fatalf("images = %s", dependencyIDs(images))
@@ -322,7 +317,7 @@ func TestSenderDependencyImagesRefusalFallsBackToDescriptions(t *testing.T) {
 		}
 		return "是一只橘猫"
 	}
-	runtime, question := dependencyTestRuntime(t, provider, false, nil)
+	runtime, question := dependencyTestRuntime(t, provider, nil)
 	reply, err := runtime.replyTo(context.Background(), question, question.RawMessage)
 	if err != nil {
 		t.Fatal(err)
@@ -588,7 +583,7 @@ func TestReplyWaitsForFollowUpImageDescription(t *testing.T) {
 	for _, otherSender := range []bool{false, true} {
 		t.Run(fmt.Sprintf("other_sender=%v", otherSender), func(t *testing.T) {
 			provider := &scriptedReplyProvider{description: "七个动漫人物在室内合照"}
-			runtime, question := dependencyTestRuntime(t, provider, false, nil)
+			runtime, question := dependencyTestRuntime(t, provider, nil)
 			photo := runtime.contextHistory(question)[0]
 			question.Time = photo.Time - 4
 			if otherSender {

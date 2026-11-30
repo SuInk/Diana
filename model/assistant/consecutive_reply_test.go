@@ -380,7 +380,6 @@ func TestReplyToExplicitQuoteEarlierMessageEndToEnd(t *testing.T) {
 	cfg := BotConfig{
 		Platform:                     PlatformTelegram,
 		BotAccount:                   "90001",
-		AgentEnabled:                 false,
 		BotReplyLoopDetectionEnabled: &disabled,
 		ReplyReferenceMode:           ReplyDecorationAuto,
 	}.WithDefaults()

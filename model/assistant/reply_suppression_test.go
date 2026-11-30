@@ -119,8 +119,8 @@ func TestReplyRefusalFourthSuccessfulSendActivatesSilentCooldown(t *testing.T) {
 				}
 			}
 
-			if provider.mainRequests != defaultReplyRefusalThreshold || provider.visualRequests != defaultReplyRefusalThreshold {
-				t.Fatalf("main requests=%d visual requests=%d", provider.mainRequests, provider.visualRequests)
+			if provider.mainRequests != defaultReplyRefusalThreshold {
+				t.Fatalf("main requests=%d", provider.mainRequests)
 			}
 			// 暂停不再通报：四条可见的拒答照旧，后面没有那条「已累计拒绝 4 次」。
 			if len(channel.sent) != defaultReplyRefusalThreshold {
@@ -417,18 +417,13 @@ type failNthSendChannel struct {
 }
 
 type refusalLLMProvider struct {
-	replies        []string
-	requests       []llm.GenerateRequest
-	mainRequests   int
-	visualRequests int
+	replies      []string
+	requests     []llm.GenerateRequest
+	mainRequests int
 }
 
 func (p *refusalLLMProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	p.requests = append(p.requests, req)
-	if requestMessagesContain(req.Messages, "功能路由器") {
-		p.visualRequests++
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"action":"none","prompt":""}`}, nil
-	}
 	if requestMessagesContain(req.Messages, replyRefusalMarker) {
 		p.mainRequests++
 		if len(p.replies) == 0 {
@@ -436,7 +431,7 @@ func (p *refusalLLMProvider) Generate(_ context.Context, req llm.GenerateRequest
 		}
 		reply := p.replies[0]
 		p.replies = p.replies[1:]
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: reply}, nil
+		return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: reply}), nil
 	}
 	// Semantic-reference and other routing requests must not consume a main reply.
 	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{}`}, nil
@@ -446,12 +441,10 @@ type fixedRefusalLLMProvider struct{}
 
 func (fixedRefusalLLMProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	text := `{}`
-	if requestMessagesContain(req.Messages, "功能路由器") {
-		text = `{"action":"none","prompt":""}`
-	} else if requestMessagesContain(req.Messages, replyRefusalMarker) {
+	if requestMessagesContain(req.Messages, replyRefusalMarker) {
 		text = "这条消息我拒绝回答。" + replyRefusalMarker
 	}
-	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: text}, nil
+	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: text}), nil
 }
 
 func (c *failNthSendChannel) Send(ctx context.Context, msg OutgoingMessage) error {
@@ -472,7 +465,6 @@ func (c *failNthSendChannel) SendWithResult(ctx context.Context, msg OutgoingMes
 func TestReplySuppressionBlocksFollowingMentionAndQuote(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
 		"收到，这轮就到这里，我不再接机器人复读啦。" + replySuppressionMarker,
 	}}
 	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -516,16 +508,14 @@ func TestReplySuppressionBlocksFollowingMentionAndQuote(t *testing.T) {
 	if handled || outcome != "ignored_response_suppression" {
 		t.Fatalf("following mention/quote handled=%v outcome=%q", handled, outcome)
 	}
-	// 第一条：意图路由 + 正文生成 + 发送前审核。第二条已在暂停期，本地状态直接
-	// 拦掉，不再产生任何调用。
-	if len(provider.requests) != 3 {
+	// 第一条：正文生成 + 发送前审核。第二条已在暂停期，本地状态直接拦掉，不再产生任何调用。
+	if len(provider.requests) != 2 {
 		t.Fatalf("suppressed message unexpectedly called LLM: requests=%d", len(provider.requests))
 	}
 }
 
 func TestReplySuppressionMarkerSurvivesReplyLimit(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
 		strings.Repeat("较长拒绝说明", 20) + replySuppressionMarker,
 		"暂停自动回复",
 	}}
@@ -575,8 +565,8 @@ func TestReplySuppressionBlocksReplyActivatedDuringGeneration(t *testing.T) {
 			if err != nil || outcome != "ignored_response_suppression" {
 				t.Fatalf("outcome=%q err=%v", outcome, err)
 			}
-			if provider.calls != 2 {
-				t.Fatalf("provider calls = %d, want visual routing and reply generation", provider.calls)
+			if provider.calls != 1 {
+				t.Fatalf("provider calls = %d, want reply generation", provider.calls)
 			}
 			if len(channel.sent) != 0 || len(channel.calls) != 0 {
 				t.Fatalf("in-flight reply bypassed response suppression: sent=%#v calls=%#v", channel.sent, channel.calls)
@@ -1036,11 +1026,8 @@ type generationTimeSuppressionProvider struct {
 
 func (p *generationTimeSuppressionProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	p.calls++
-	if requestMessagesContain(req.Messages, "功能路由器") {
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"action":"none","prompt":""}`}, nil
-	}
 	p.runtime.activateReplySuppression(p.event, "threshold reached during generation", time.Now())
-	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: "这条回复不应发送"}, nil
+	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: "这条回复不应发送"}), nil
 }
 
 // 拒答暂停统一跟随总开关；旧子开关即使关闭，也不能再单独绕过暂停。

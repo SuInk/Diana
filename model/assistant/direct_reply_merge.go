@@ -56,6 +56,9 @@ type activeDirectReply struct {
 // decideLocked 记下这一轮能不能再接补充，并叫醒等它表态的后到消息；调用方持有 replyInterruptMu。
 func (active *activeDirectReply) decideLocked(accepting bool) {
 	active.accepting, active.opened = accepting, true
+	if !accepting && active.interjections != nil {
+		active.interjections.pending = nil
+	}
 	if active.undecided != nil {
 		close(active.undecided)
 		active.undecided = nil

@@ -32,12 +32,9 @@ var followUpReadOnlyTools = []string{
 // followUpMaxToolSteps 限制跟评的工具轮数：它是推送后顺口一句，不是一次调研。
 const followUpMaxToolSteps = 4
 
-// followUpReadOnlyRegistry 装配跟评用的只读工具；Agent 没开或一个都装不上时返回 nil，
+// followUpReadOnlyRegistry 装配跟评用的只读工具；一个都装不上时返回 nil，
 // 调用方退回不带工具的单次生成。
 func (r *Runtime) followUpReadOnlyRegistry(ctx context.Context, cfg BotConfig, source MessageEvent) *agent.ToolRegistry {
-	if !cfg.AgentEnabled {
-		return nil
-	}
 	registry, err := r.newReplyAgentRegistry(ctx, cfg, source, RelationshipPolicy{}, nil)
 	if err != nil {
 		log.Printf("diana follow-up tools unavailable: %v", err)

@@ -156,7 +156,7 @@ func TestDirectReplyRepeatReusesPendingGeneration(t *testing.T) {
 				if sent := r.channel.(*recordingChannel).sentSnapshot(); len(sent) != 1 || sent[0].Text != "只回答第一条" {
 					t.Errorf("repeat changed delivery: %#v", sent)
 				}
-				if calls := len(base.requestsSnapshot()); calls != 2 {
+				if calls := len(base.requestsSnapshot()); calls != 1 {
 					t.Errorf("repeat regenerated: %d calls", calls)
 				}
 			}()

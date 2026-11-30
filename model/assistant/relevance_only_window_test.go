@@ -12,7 +12,7 @@ import (
 
 func newRelevanceOnlyRuntime(provider *privateClosingProvider, chatLevel string) *Runtime {
 	return NewRuntime(BotConfig{
-		BotAccount: "42", OwnerID: "owner", AgentEnabled: false, BotReplyLoopDetectionEnabled: boolPointer(false),
+		BotAccount: "42", OwnerID: "owner", BotReplyLoopDetectionEnabled: boolPointer(false),
 		Participation: &ParticipationPreferences{Desire: 100, RelevanceLevel: "on", ChatLevel: chatLevel},
 	}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 }

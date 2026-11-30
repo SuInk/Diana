@@ -329,9 +329,6 @@ func (r *Runtime) addEventTrigger(ctx context.Context, event MessageEvent, spec 
 	if r.reminders == nil {
 		return Reminder{}, fmt.Errorf("当前未启用提醒功能")
 	}
-	if spec.Action == eventTriggerActionAgent && !r.effectiveConfigForEvent(event).AgentEnabled {
-		return Reminder{}, fmt.Errorf("Agent 已禁用，不能创建 agent 动作的触发任务")
-	}
 	limit := r.relationshipPolicy(ctx, event).personalScheduleLimit()
 	now := time.Now()
 	r.reminderMu.Lock()

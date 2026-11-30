@@ -148,34 +148,6 @@ func TestQueryReminderSendFailureRetriesWithoutRerunningAgent(t *testing.T) {
 	}
 }
 
-// 关了 Agent 的机器人没法执行，一次性提醒照原样念出来，不挂着无限重试。
-func TestQueryReminderFallsBackToPlainNoticeWithoutAgent(t *testing.T) {
-	store := &stubReminderStore{items: []Reminder{{
-		ID:        "rq-3",
-		Kind:      ReminderKindMessage,
-		OwnerID:   "10001",
-		UserID:    "10001",
-		Message:   "查天气",
-		RunQuery:  true,
-		TriggerAt: time.Now().Add(-time.Second),
-		CreatedAt: time.Now().Add(-time.Hour),
-	}}}
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{`{"action":"final","content":"不该被调用"}`}}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", RequestTimeout: 5 * time.Second}, channel, NewPluginManager(), nil, store, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-
-	runtime.fireDueReminders(context.Background())
-
-	if len(provider.requests) != 0 {
-		t.Fatalf("agent disabled but LLM called: %d", len(provider.requests))
-	}
-	if len(channel.sent) != 1 || channel.sent[0].Text != "提醒你：查天气" || store.items[0].LastRunAt.IsZero() {
-		t.Fatalf("sent = %#v item = %#v", channel.sent, store.items[0])
-	}
-}
-
 // 没跑出结果就失败：挂起重试，通知里说的是执行失败而不是发送失败。
 func TestQueryReminderExecutionFailureRetries(t *testing.T) {
 	store := &stubReminderStore{items: []Reminder{{

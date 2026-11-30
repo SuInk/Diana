@@ -31,7 +31,7 @@ func TestRuntimeDurableInboxSurvivesRestartAndDeduplicates(t *testing.T) {
 	}
 
 	channel := newQueueTestChannel()
-	provider := &sequenceLLMProvider{replies: []string{`{"action":"none","prompt":""}`, "恢复成功"}}
+	provider := &sequenceLLMProvider{replies: []string{"恢复成功"}}
 	runtime := newQueuedTestRuntime(channel, store, provider)
 	startTestRuntime(t, runtime)
 	waitForCondition(t, 3*time.Second, func() bool { return channel.sentCount() == 1 })
@@ -63,7 +63,7 @@ func TestRuntimeBackfillsMissedHistoryIntoDurableQueue(t *testing.T) {
 		historyTestMessage(900, watermark-1, "Diana 已处理的旧水位"),
 		historyTestMessage(901, watermark+1, "Diana 重启时漏掉的消息"),
 	}}
-	provider := &sequenceLLMProvider{replies: []string{`{"action":"none","prompt":""}`, "补回成功"}}
+	provider := &sequenceLLMProvider{replies: []string{"补回成功"}}
 	runtime := newQueuedTestRuntime(channel, store, provider)
 	if err := runtime.backfillInboundHistory(context.Background(), store); err != nil {
 		t.Fatal(err)
@@ -489,8 +489,8 @@ func TestRuntimeBackfillsAgainWhenConnectionEpochChangesWithoutDisconnectEdge(t 
 		historyTestMessage(910, watermark+1, "Diana 第一次连接漏掉的消息"),
 	}}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`, "第一次补回成功",
-		`{"action":"none","prompt":""}`, "第二次补回成功",
+		"第一次补回成功",
+		"第二次补回成功",
 	}}
 	runtime := newQueuedTestRuntime(channel, store, provider)
 	startTestRuntime(t, runtime)
@@ -583,8 +583,8 @@ func TestRuntimeManualBackfillDoesNotReplyToDuplicates(t *testing.T) {
 		historyTestMessage(920, watermark+1, "Diana 只应回复一次的消息"),
 	}}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`, "第一次回复",
-		`{"action":"none","prompt":""}`, "不应出现的第二次回复",
+		"第一次回复",
+		"不应出现的第二次回复",
 	}}
 	logs := &captureAppLogs{}
 	runtime := newQueuedTestRuntime(channel, store, provider)
@@ -709,7 +709,7 @@ func TestRuntimeDrainsPendingWhileHistoryBackfillIsSlow(t *testing.T) {
 		t.Fatalf("enqueue inserted=%v err=%v", inserted, err)
 	}
 	channel := newBlockingHistoryChannel()
-	provider := &sequenceLLMProvider{replies: []string{`{"action":"none","prompt":""}`, "队列先恢复"}}
+	provider := &sequenceLLMProvider{replies: []string{"队列先恢复"}}
 	runtime := newQueuedTestRuntime(channel, store, provider)
 	startTestRuntime(t, runtime)
 	go func() { _ = runtime.backfillInboundHistory(context.Background(), store) }()
@@ -732,7 +732,7 @@ func TestRuntimeRecoversProcessingMessageWithinReplayWindowAfterRestart(t *testi
 		t.Fatalf("pre-restart claim ok=%v err=%v", ok, err)
 	}
 	channel := newQueueTestChannel()
-	runtime := newQueuedTestRuntime(channel, store, &sequenceLLMProvider{replies: []string{`{"action":"none","prompt":""}`, "旧消息恢复成功"}})
+	runtime := newQueuedTestRuntime(channel, store, &sequenceLLMProvider{replies: []string{"旧消息恢复成功"}})
 	startTestRuntime(t, runtime)
 	waitForCondition(t, 3*time.Second, func() bool {
 		return channel.sentCount() == 1 && store.isDone("group:123:old-processing")
@@ -1521,7 +1521,7 @@ func TestInboundBacklogDoesNotHandOverDirectTrigger(t *testing.T) {
 		t.Fatalf("积压的 @ outcome=%q err=%v, want replied", outcome, err)
 	}
 	request := provider.requestSnapshot()
-	if last := request.Messages[len(request.Messages)-1].Content; !strings.Contains(last, "积压的问题") || strings.Contains(last, "积压期间一起到达的消息") {
+	if last := lastUserRequestMessage(request).Content; !strings.Contains(last, "积压的问题") || strings.Contains(last, "积压期间一起到达的消息") {
 		t.Fatalf("积压的 @ 应当单独作答：%q", last)
 	}
 	store.records[questionID].state = "done"
@@ -1536,7 +1536,7 @@ func TestInboundBacklogDoesNotHandOverDirectTrigger(t *testing.T) {
 		t.Fatalf("两条 @ 各回一次，sent=%d", channel.sentCount())
 	}
 	request = provider.requestSnapshot()
-	if last := request.Messages[len(request.Messages)-1].Content; !strings.Contains(last, "第二个问题") || strings.Contains(last, "积压期间一起到达的消息") {
+	if last := lastUserRequestMessage(request).Content; !strings.Contains(last, "第二个问题") || strings.Contains(last, "积压期间一起到达的消息") {
 		t.Fatalf("第二条 @ 不该带着前一条的积压包：%q", last)
 	}
 }

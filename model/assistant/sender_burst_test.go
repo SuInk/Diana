@@ -202,7 +202,7 @@ func TestSenderBurstDoesNotCancelTurnAlreadySending(t *testing.T) {
 // 哪怕已经在生成，也让位；文字那一轮回出去之后交接才落定。
 func TestDependencyImageTurnIsSupersededByTextTurn(t *testing.T) {
 	provider := &scriptedReplyProvider{description: "一只橘猫"}
-	runtime, question := dependencyTestRuntime(t, provider, false, nil)
+	runtime, question := dependencyTestRuntime(t, provider, nil)
 	store := newHandoffInboundStore()
 	runtime.SetInboundEventStore(store)
 	photo := historyEventByID(t, runtime, question, "photo-1")

@@ -83,9 +83,9 @@ func TestTypingLifecyclePublicGenerationResumes(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool { return typingLifecycleCount(channel) > 0 })
 	indicator.pause()
 	before := typingLifecycleCount(channel)
-	provider := typingLifecycleProvider(func(ctx context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	provider := typingLifecycleProvider(func(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 		waitForCondition(t, time.Second, func() bool { return typingLifecycleCount(channel) > before })
-		return &llm.GenerateResponse{Text: "后续回复"}, nil
+		return asSendReply(req, &llm.GenerateResponse{Text: "后续回复"}), nil
 	})
 	cfg := BotConfig{}.WithDefaults()
 	runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })

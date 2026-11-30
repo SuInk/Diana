@@ -50,7 +50,7 @@ func (p *silentFinishProvider) Generate(_ context.Context, req llm.GenerateReque
 		p.agentCalls++
 		return reply(text)
 	}
-	return reply(`{"action":"none","prompt":""}`)
+	return reply(`{}`)
 }
 
 func (p *silentFinishProvider) counts() (int, int) {

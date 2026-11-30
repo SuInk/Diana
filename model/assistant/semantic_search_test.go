@@ -517,3 +517,42 @@ func TestSemanticIndexBatchEmbedsPerModel(t *testing.T) {
 		t.Fatalf("embed calls = %v, want one per model", models)
 	}
 }
+
+func TestSemanticWindowIndexingAndRecallExpansion(t *testing.T) {
+	q1 := semanticTestEvent(1000, "q1", "深井烧鹅旁边那家吃凤爪的店叫什么来着")
+	a1 := semanticTestEvent(1020, "a1", "绝味轩，他们家虎皮凤爪辣得过瘾")
+	a1.SenderName, a1.UserID = "乙", "u2"
+	far := semanticTestEvent(1020+semanticWindowMaxGapSeconds+60, "far", "下午去打球吗")
+	far.SenderName, far.UserID = "丙", "u3"
+
+	store := &semanticFakeStore{
+		semantic: []MessageEvent{q1},
+	}
+	runtime := newSemanticRuntime(t, true, store, nil)
+	runtime.semanticIndexQueue = make(chan semanticIndexItem, 8)
+	runtime.semanticIndexOnce.Do(func() {})
+	for _, ev := range []MessageEvent{q1, a1, far} {
+		runtime.remember(ev)
+	}
+	indexed := semanticIndexText(context.Background(), runtime, a1)
+	if !strings.Contains(indexed, "甲: 深井烧鹅旁边那家吃凤爪的店叫什么来着") || !strings.Contains(indexed, "乙: 绝味轩") {
+		t.Fatalf("semanticIndexText missed preceding window context: %q", indexed)
+	}
+	farIndexed := semanticIndexText(context.Background(), runtime, far)
+	if strings.Contains(farIndexed, "绝味轩") {
+		t.Fatalf("semanticIndexText crossed 30-minute silence boundary: %q", farIndexed)
+	}
+
+	tool := &dianaChatHistoryTool{runtime: runtime, event: semanticTestEvent(5000, "now", "凤爪店推荐")}
+	result, err := tool.search(context.Background(), map[string]any{"query": "凤爪店推荐", "order": "relevance"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var ids []string
+	for _, item := range result.Items {
+		ids = append(ids, item.MessageID)
+	}
+	if got := strings.Join(ids, ","); got != "q1,a1" {
+		t.Fatalf("expanded semantic window ids = %q, want q1,a1 (excluding far message across silence gap)", got)
+	}
+}

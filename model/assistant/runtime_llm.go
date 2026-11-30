@@ -712,7 +712,7 @@ func (r *Runtime) systemPromptWithMode(event MessageEvent, pluginResponses []Plu
 }
 
 func (r *Runtime) systemPromptWithRelationship(event MessageEvent, pluginResponses []PluginResponse, proactiveTriggered bool, relationship RelationshipPolicy) string {
-	return r.systemPromptWithRelationshipAndAgent(event, pluginResponses, proactiveTriggered, relationship, r.effectiveConfigForEvent(event).AgentEnabled)
+	return r.systemPromptWithRelationshipAndAgent(event, pluginResponses, proactiveTriggered, relationship, true)
 }
 
 func (r *Runtime) systemPromptWithRelationshipAndAgent(event MessageEvent, pluginResponses []PluginResponse, proactiveTriggered bool, relationship RelationshipPolicy, agentEnabled bool) string {

@@ -70,8 +70,6 @@ func TestLiveFollowUpReleaseReplay(t *testing.T) {
 						t.Error(err)
 						return
 					}
-					// 回放只看措辞：工具要连真实插件和凭据，这里不装。
-					cfg.AgentEnabled = false
 					cfg = cfg.WithDefaults()
 					runtime := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return client, nil })
 					runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})

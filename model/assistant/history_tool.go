@@ -248,13 +248,14 @@ func (t *dianaChatHistoryTool) Description() string {
 	// 「对方说了时间才加」：11-20 生产 56 次检索里模型自己加了 19 次 days/hours，「你在
 	// 雨夹雪群里找找」照着参数说明里的「默认 24 小时」填了 hours=24，用户追问「查久一点」
 	// 才放宽；以前示例里的 "days":3 也在教它限时。
-	return `读取本地聊天记录，或做群发言/表情统计。引用指代、上文不够或问长期历史时先查，别说看不到；最近几十条已经在上下文里，不用再读最近消息。` +
-		`查消息不用选 operation：sender_user_id/sender_name、query、from_time/through_time 或 hours/days、ids 这些条件叠加取交集，一次写全。` +
-		`时间条件只在对方说了时间时才加，不加就查全部历史；大家常记不准是什么时候说的，别自己估一个范围。` +
-		`例：某人说过的话 {"sender_name":"小明","limit":20}；某人提到某词 {"sender_user_id":"…","query":"部署"}；对方说了「这三天」才加 {"days":3}；跨群加 scope=all_groups；` +
-		`看几条消息原文 {"ids":["…","…"]}；看某条前后文 {"operation":"around","message_id":"…"}；从某条消息往后读 {"from_message_id":"…","order":"oldest"}。` +
-		`总结跨时段或上百条消息时，用 codemode 按 cursor 循环或按时段并行调 chat_history（limit:500）并精简字段，别只读一页或靠旧记忆当完整总结。` +
-		`发言排行用 speakers，点赞/表情回应用 reactions，两者不能互相冒充；撤回用 recalls。`
+	return `读取本地聊天记录，或做群发言/表情统计。引用指代、上文不够或问长期历史时先查，别说看不到；最近几十条已在上下文，不用重读。` +
+		`查消息不用选 operation：sender_user_id/sender_name、query、from_time/through_time、hours/days、ids 叠加取交集。` +
+		`对方说了时间才加时间条件，不加查全部历史。` +
+		`例：某人发言 {"sender_name":"小明","limit":20}；某人提某词 {"sender_user_id":"…","query":"部署"}；跨群加 scope=all_groups；` +
+		`查黑话/老梗或来龙去脉：先升序找最早出处 {"query":"词","order":"oldest","limit":10}，再用 {"from_message_id":"最早ID","order":"oldest"} 或 around 往后读，或用 {"query":"描述","order":"relevance"} 按对话窗口召回；` +
+		`读原文 {"ids":["…"]}；看前后文 {"operation":"around","message_id":"…"}。` +
+		`跨时段或上百条总结用 codemode 按 cursor 循环或并行调 chat_history（limit:500）。` +
+		`发言排行用 speakers，点赞/表情回应用 reactions，撤回用 recalls。`
 }
 
 // InputSchema 声明参数契约。哪个 operation 配哪些参数写在字段说明里，
@@ -746,6 +747,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 	if order == "relevance" {
 		if semantic := t.runtime.semanticSearchEvents(ctx, t.event, query, page.From, page.Through, crossGroup); len(semantic) > 0 {
 			matched = mergeSearchResultsRRF(matched, semantic, limit)
+			matched = t.expandSemanticConversationWindows(ctx, matched, semantic, page.From, page.Through, senders, crossGroup, limit)
 			total = max(total, len(matched))
 		}
 	}
@@ -800,6 +802,104 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		result.Guidance = "相关性召回不可穷尽，search_complete=false、total_is_exact=false；不要断言最早或没有更多。追溯起点改用 oldest 配合 all_time，按 next_cursor 继续；查看所选候选用 around。"
 	}
 	return result, nil
+}
+
+// expandSemanticConversationWindows 把语义命中的锚点消息扩展成闭合的对话窗口：
+// 沿时间线向前后取同一会话 30 分钟静默边界内的相邻对话（前 2 条、后 3 条，单窗口不超过 800 字），
+// 让「前一条提问、后一条回答」在一次相关性检索里成段返回，避免只拿到孤立半句话。
+func (t *dianaChatHistoryTool) expandSemanticConversationWindows(
+	ctx context.Context,
+	matched []MessageEvent,
+	semantic []MessageEvent,
+	fromTime, throughTime int64,
+	senders []string,
+	crossGroup bool,
+	limit int,
+) []MessageEvent {
+	if crossGroup || len(senders) > 0 || len(matched) == 0 || len(semantic) == 0 {
+		return matched
+	}
+	semanticIDs := make(map[string]bool, len(semantic))
+	for _, item := range semantic {
+		if id := strings.TrimSpace(item.MessageID); id != "" {
+			semanticIDs[id] = true
+		}
+	}
+	expanded := make([]MessageEvent, 0, min(limit, len(matched)*3))
+	seen := make(map[string]bool, len(matched)*3)
+	appendEvent := func(event MessageEvent) {
+		if limit > 0 && len(expanded) >= limit {
+			return
+		}
+		id := strings.TrimSpace(event.MessageID)
+		if id != "" {
+			if seen[id] {
+				return
+			}
+			seen[id] = true
+		}
+		expanded = append(expanded, event)
+	}
+	anchorsExpanded := 0
+	for _, hit := range matched {
+		hitID := strings.TrimSpace(hit.MessageID)
+		if hitID == "" || !semanticIDs[hitID] || hit.Time <= 0 || anchorsExpanded >= semanticWindowMaxAnchors {
+			appendEvent(hit)
+			continue
+		}
+		windowFrom := max(fromTime, hit.Time-semanticWindowMaxGapSeconds)
+		windowThrough := min(throughTime, hit.Time+semanticWindowMaxGapSeconds)
+		timeline, err := t.timeline(ctx, windowFrom, windowThrough)
+		if err != nil || len(timeline) <= 1 {
+			appendEvent(hit)
+			continue
+		}
+		anchorIndex := -1
+		for idx := range timeline {
+			if strings.TrimSpace(timeline[idx].MessageID) == hitID {
+				anchorIndex = idx
+				break
+			}
+		}
+		if anchorIndex < 0 {
+			appendEvent(hit)
+			continue
+		}
+		anchorsExpanded++
+		windowRunes := len([]rune(historyToolEventText(timeline[anchorIndex])))
+		left := anchorIndex
+		for step := 0; step < semanticWindowExpandBefore && left > 0; step++ {
+			prev := timeline[left-1]
+			curr := timeline[left]
+			if prev.Time <= 0 || curr.Time <= 0 || curr.Time-prev.Time > semanticWindowMaxGapSeconds {
+				break
+			}
+			runes := len([]rune(historyToolEventText(prev)))
+			if windowRunes+runes > semanticWindowMaxRunes {
+				break
+			}
+			windowRunes += runes
+			left--
+		}
+		right := anchorIndex
+		for step := 0; step < semanticWindowExpandAfter && right+1 < len(timeline); step++ {
+			curr := timeline[right]
+			next := timeline[right+1]
+			if curr.Time <= 0 || next.Time <= 0 || next.Time-curr.Time > semanticWindowMaxGapSeconds {
+				break
+			}
+			runes := len([]rune(historyToolEventText(next)))
+			if windowRunes+runes > semanticWindowMaxRunes {
+				break
+			}
+			windowRunes += runes
+			right++
+		}
+		for idx := left; idx <= right; idx++ {
+			appendEvent(timeline[idx])
+		}
+	}
+	return expanded
 }
 
 // window 按时间段完整列出当前会话的消息。search 只能按关键词命中，回答
