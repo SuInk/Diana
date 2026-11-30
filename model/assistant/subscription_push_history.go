@@ -25,6 +25,9 @@ const (
 	subscriptionPushRSSWatch        = "rss_watch"
 	// 对外 API 已下线，库里旧历史仍带这个标记，标签照旧渲染，免得老前缀缓存失效。
 	subscriptionPushExternal = "external_push"
+	// 系统报错提示（上游模型超时/报错等自动发出的提示）：同样不按机器人自己说的话渲染，
+	// 避免下一轮模型以为是自己乱报了一句错而反复道歉。
+	subscriptionPushErrorNotice = "error_notice"
 )
 
 type subscriptionPushContextKey struct{}
@@ -57,17 +60,22 @@ func subscriptionPushLabel(event MessageEvent) string {
 		return "RSS 订阅推送"
 	case subscriptionPushExternal:
 		return "外部接口推送"
+	case subscriptionPushErrorNotice:
+		return "系统报错提示"
 	default:
 		return "订阅推送"
 	}
 }
 
-// subscriptionPushHistoryPromptText 把推送渲染成旁白。只依赖事件自身的时间和正文，
-// 同一条推送每一轮渲染出来都一样，不破坏前缀缓存。
+// subscriptionPushHistoryPromptText 把推送或系统报错提示渲染成旁白。只依赖事件自身的
+// 时间和正文，同一条消息每一轮渲染出来都一样，不破坏前缀缓存。
 func subscriptionPushHistoryPromptText(event MessageEvent) string {
 	text := strings.TrimSpace(historyPlainText(event))
 	if text == "" {
 		return ""
+	}
+	if strings.TrimSpace(event.PushKind) == subscriptionPushErrorNotice {
+		return historyLinePrefix(event) + "[系统报错提示，上游模型调用失败时由系统自动发出，不是你说的话，也并非你答错] " + text
 	}
 	return historyLinePrefix(event) + "[" + subscriptionPushLabel(event) + "，系统自动发出，不是你说的话，回复里不要模仿这种卡片] " + text
 }

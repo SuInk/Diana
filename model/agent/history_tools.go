@@ -5,6 +5,7 @@ package agent
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/SuInk/diana/model/llm"
 )
@@ -46,6 +47,11 @@ func SucceededToolCalls(executed []llm.Message) []llm.ToolCall {
 	return calls
 }
 
+// historyToolArgMaxRunes 是历史工具调用参数里单个字符串保留的上限。历史调用只用来
+// 表明「那一轮确实调了工具、操作了什么目标」，防止模型空口承诺或忘了自己查过；动辄
+// 几千字的 codemode 脚本或长正文每轮原样重喂进上下文只会白占预算。
+const historyToolArgMaxRunes = 160
+
 // HistoryToolMessages 把一轮里执行成功的工具调用写成一条调用消息加各自的占位结果，放在
 // 那一轮的发言前面。id 在同一份请求里要唯一且逐轮稳定；calls 为空时返回 nil。
 func HistoryToolMessages(id string, calls []llm.ToolCall) []llm.Message {
@@ -56,9 +62,55 @@ func HistoryToolMessages(id string, calls []llm.ToolCall) []llm.Message {
 	messages := make([]llm.Message, 1, len(calls)+1)
 	for index, call := range calls {
 		callID := llm.HistoryToolCallIDPrefix + id + "_" + strconv.Itoa(index)
-		assistant.ToolCalls = append(assistant.ToolCalls, llm.ToolCall{ID: callID, Name: call.Name, Arguments: call.Arguments})
+		assistant.ToolCalls = append(assistant.ToolCalls, llm.ToolCall{ID: callID, Name: call.Name, Arguments: compactHistoryToolArguments(call.Arguments)})
 		messages = append(messages, llm.Message{Role: llm.RoleTool, ToolCallID: callID, ToolName: call.Name, Content: historyToolResult})
 	}
 	messages[0] = assistant
 	return messages
+}
+
+// compactHistoryToolArguments 压短历史工具调用里过长或带换行的字符串参数，并始终返回
+// 新拷贝，不改动调用方持有的原始参数。
+func compactHistoryToolArguments(arguments map[string]any) map[string]any {
+	if arguments == nil {
+		return nil
+	}
+	compacted := make(map[string]any, len(arguments))
+	for key, value := range arguments {
+		compacted[key] = compactHistoryToolArgValue(value)
+	}
+	return compacted
+}
+
+func compactHistoryToolArgValue(value any) any {
+	switch typed := value.(type) {
+	case string:
+		return compactHistoryToolArgString(typed)
+	case map[string]any:
+		return compactHistoryToolArguments(typed)
+	case []any:
+		if typed == nil {
+			return nil
+		}
+		out := make([]any, len(typed))
+		for index, item := range typed {
+			out[index] = compactHistoryToolArgValue(item)
+		}
+		return out
+	default:
+		return value
+	}
+}
+
+func compactHistoryToolArgString(text string) string {
+	runes := []rune(text)
+	if len(runes) <= historyToolArgMaxRunes && !strings.ContainsAny(text, "\r\n") {
+		return text
+	}
+	collapsed := strings.Join(strings.Fields(text), " ")
+	collapsedRunes := []rune(collapsed)
+	if len(collapsedRunes) <= historyToolArgMaxRunes {
+		return collapsed
+	}
+	return string(collapsedRunes[:historyToolArgMaxRunes]) + "…"
 }

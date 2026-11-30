@@ -188,7 +188,7 @@ func (r *Runtime) WebChatHistory(ctx context.Context, profileID string, limit in
 	bot := firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))
 	out := make([]WebChatMessage, 0, len(history))
 	for _, item := range history {
-		if item.crossGroupContext || isPokeHistoryEvent(item) || isSubscriptionPushEvent(item) {
+		if item.crossGroupContext || isPokeHistoryEvent(item) || (isSubscriptionPushEvent(item) && strings.TrimSpace(item.PushKind) != subscriptionPushErrorNotice) {
 			continue
 		}
 		msg := WebChatMessage{ID: item.MessageID, Role: "user", At: item.Time}

@@ -310,3 +310,69 @@ func TestGroupLoadedToolsExpireAndCap(t *testing.T) {
 		t.Fatalf("cap kept %v, want %v", got, want)
 	}
 }
+
+func TestStableGroupHistoryCoalescesConsecutiveBotReplies(t *testing.T) {
+	ctx := context.Background()
+	cfg := BotConfig{BotAccount: "10000"}.WithDefaults()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	current := MessageEvent{Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "30001", MessageID: "cur", Time: 500}
+
+	userMsg := MessageEvent{Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "30001", SenderName: "甲", MessageID: "u1", RawMessage: "说说看", Time: 100}
+	// 同一次回复拆成 3 条气泡：第一条带工具调用和引用，后两条纯气泡，应合并进同一次 send。
+	b1 := MessageEvent{
+		Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "10000", Outbound: true, MessageID: "b1", Time: 102,
+		Segments:  []MessageSegment{{Type: "reply", Data: map[string]string{"id": "u1"}}, {Type: "text", Data: map[string]string{"text": "先说结论"}}},
+		ToolCalls: []ReplyToolCall{{Tool: "web_search", Summary: "测试", Call: "web_search", Arguments: map[string]any{"query": "测试"}}},
+	}
+	b2 := MessageEvent{Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "10000", Outbound: true, MessageID: "b2", RawMessage: "第一点细节", Time: 104}
+	b3 := MessageEvent{Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "10000", Outbound: true, MessageID: "b3", RawMessage: "第二点细节", Time: 106}
+	// 新的一轮主动发言（带 Initiative）或隔了很久的发言、带新引用的发言都不能被并进前面。
+	proactive := MessageEvent{Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "10000", Outbound: true, Initiative: "follow_up", MessageID: "p1", RawMessage: "顺便提一句", Time: 110}
+	later := MessageEvent{Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "10000", Outbound: true, Initiative: "follow_up", MessageID: "p2", RawMessage: "过了很久又补一句", Time: 250}
+	otherQuote := MessageEvent{
+		Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "10000", Outbound: true, Initiative: "follow_up", MessageID: "p3", Time: 255,
+		Segments: []MessageSegment{{Type: "reply", Data: map[string]string{"id": "u1"}}, {Type: "text", Data: map[string]string{"text": "再回前面那条"}}},
+	}
+
+	history := []MessageEvent{userMsg, b1, b2, b3, proactive, later, otherQuote}
+	stable, _ := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
+
+	var sendTexts []string
+	toolCalls := 0
+	for _, msg := range stable {
+		if msg.Role == llm.RoleAssistant && llm.IsHistoryToolMessage(msg) {
+			toolCalls++
+		}
+		if msg.Role == llm.RoleAssistant && llm.IsHistoryReplyMessage(msg) {
+			sendTexts = append(sendTexts, llm.HistoryReplyText(msg))
+		}
+	}
+	if toolCalls != 1 {
+		t.Fatalf("toolCalls = %d, want 1", toolCalls)
+	}
+	wantFirst := `<diana-quote id="u1"/>先说结论` + notificationSplitMarker + "第一点细节" + notificationSplitMarker + "第二点细节"
+	if len(sendTexts) != 4 || sendTexts[0] != wantFirst || sendTexts[1] != "顺便提一句" || sendTexts[2] != "过了很久又补一句" || !strings.HasPrefix(sendTexts[3], `<diana-quote id="u1"/>`) {
+		t.Fatalf("sendTexts = %#v", sendTexts)
+	}
+
+	// 再次渲染必须保持稳定，且合并过程没有污染会话缓存里的单条原始条目。
+	s := r.groupPromptSession(current)
+	for _, entry := range s.data.History {
+		if entry.Key == messageHistoryDedupeKey(b1) {
+			for _, msg := range entry.Messages {
+				if msg.Role == llm.RoleAssistant && llm.IsHistoryReplyMessage(msg) && strings.Contains(llm.HistoryReplyText(msg), "第一点细节") {
+					t.Fatalf("cached entry for b1 was mutated in place: %q", llm.HistoryReplyText(msg))
+				}
+			}
+		}
+	}
+	again, _ := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
+	if len(again) != len(stable) {
+		t.Fatalf("second render drifted: %d vs %d", len(again), len(stable))
+	}
+	for i := range stable {
+		if promptCacheCanonicalMessage(stable[i]) != promptCacheCanonicalMessage(again[i]) {
+			t.Fatalf("message %d drifted across renders", i)
+		}
+	}
+}

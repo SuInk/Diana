@@ -626,6 +626,43 @@ func (log *appendContextLog) alreadySent(text string) bool {
 	return len(clauses) > 0
 }
 
+// unsentHistoryReplyText 从一条历史回复正文里滤掉上文已经出现过的分条段落。全部发过
+// 返回空串；都没有发过原样返回；合并后的多条里只有后几段是新发的时，只留新发出的部分。
+func unsentHistoryReplyText(log *appendContextLog, text string) string {
+	if log.alreadySent(text) {
+		return ""
+	}
+	if !strings.Contains(text, notificationSplitMarker) {
+		return text
+	}
+	var kept []string
+	for _, part := range strings.Split(text, notificationSplitMarker) {
+		part = strings.TrimSpace(part)
+		if part == "" || log.alreadySent(part) {
+			continue
+		}
+		kept = append(kept, part)
+	}
+	return strings.Join(kept, notificationSplitMarker)
+}
+
+func replaceHistoryReplyText(message llm.Message, text string) llm.Message {
+	if len(message.ToolCalls) == 0 {
+		return message
+	}
+	updated := message
+	calls := make([]llm.ToolCall, len(message.ToolCalls))
+	copy(calls, message.ToolCalls)
+	args := make(map[string]any, len(calls[0].Arguments))
+	for key, value := range calls[0].Arguments {
+		args[key] = value
+	}
+	args["text"] = text
+	calls[0].Arguments = args
+	updated.ToolCalls = calls
+	return updated
+}
+
 // sentReplyClauses 把一段回复按行、再按 MaiBot 的断句点拆成最细的小句。拆条时
 // 气泡的分界只会落在这些断句点上，所以一条气泡的每一小句都在原回复的小句里。
 func sentReplyClauses(text string) []string {
@@ -819,9 +856,15 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 		if index <= historyEnd && llm.IsHistoryReplyMessage(message) {
 			if message.Role == llm.RoleAssistant {
 				// 机器人自己的发言：记录里已经有了（上一轮真实的 send，或重新组装时拼的
-				// 发言调用，或老记录里的普通发言）就不再追加。
-				keepReply = !log.alreadySent(llm.HistoryReplyText(message))
+				// 发言调用，或老记录里的普通发言）就不再追加。连续气泡合并后若只有后半段
+				// 是新发出来的，只保留未发过的部分，不重复追加前段。
+				fullText := llm.HistoryReplyText(message)
+				unsentText := unsentHistoryReplyText(log, fullText)
+				keepReply = unsentText != ""
 				if keepReply {
+					if unsentText != fullText {
+						message = replaceHistoryReplyText(message, unsentText)
+					}
 					appended = append(appended, replyTools...)
 				}
 				replyTools = nil

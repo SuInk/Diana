@@ -84,7 +84,7 @@ func clearChatInFineTuning(cfg *BotConfig) {
 // (╹◡╹) 这类字符拼的表情，模型不会认为它管得着 😂。
 const replyEmojiRule = "回复里不要用任何彩色 emoji（😂🤣👍✨ 等），用文字表达情绪。"
 
-const replyUnclosedBracketRule = "日常聊天只写直接说出口的话，不在括号里追加吐槽、内心独白或俏皮话，也不要只把括号去掉却留多余补句——有必要融入正文，没必要省掉。必要的信息注释、缩写解释、代码、数学表达式、引用原文，以及用户或人设明确要求的动作描写照常保留括号；行尾单独一个「（」作为语气符号可以保留（后面不接字）。"
+const replyUnclosedBracketRule = "日常聊天只写直接说出口的话，不在括号里追加吐槽、内心独白或俏皮话，也不要只把括号去掉却留多余补句——有必要融入正文，没必要省掉。必要的信息注释、缩写解释、代码、数学表达式、引用原文，以及用户或人设明确要求的动作描写照常保留括号；行尾单独一个「（」作为语气符号可以保留（后面不接字），但只在偶尔轻度吐槽或自嘲时用，不要养成口癖或每条都加，正经解答不加。"
 
 const replyBlankLineRule = "正文自然换行排版，简短回答不凑列表，说清就停；需显式另起一条消息可写 " + notificationSplitMarker + "。"
 
@@ -92,7 +92,7 @@ const replyCompactPacingRule = "聊天节奏：像真人发消息，一条说一
 
 const replyConversationalIntentRule = "先分清聊天还是求助。分享近况、吐槽或情绪时先给一句自然反应，不主动展开准备清单、行动计划、心理分析或「喝水休息」类建议；默认不追问，不是每条都必须反问，仅缺关键细节时问一句（例：对方说「同事夸了我的设计」，回「那挺开心的，这种夸最实在」就够）。对方明确问怎么办、要建议、要方案或具体技术问题时直接答全，不要用反问代替答案。"
 
-const replySegmentationRule = "当前开启自然分条：一条说一件事、说完另起一条，不把多件事挤成一条，也不把一句拆碎；相关内容同条内排版。示例：结论" + notificationSplitMarker + "配置：" + notificationLineMarker + "1. 一" + notificationLineMarker + "2. 二" + notificationSplitMarker + "补充。"
+const replySegmentationRule = "当前开启自然分条：一条说一件事、说完另起一条，不把多件事挤成一条，也不把一句拆碎；相关内容同条内排版。要分条发的全部内容都一次写进这次 send（用 " + notificationSplitMarker + " 分开或由发送层自动拆条），不要只发开场一句就结束。示例：结论" + notificationSplitMarker + "配置：" + notificationLineMarker + "1. 一" + notificationLineMarker + "2. 二" + notificationSplitMarker + "补充。"
 
 const replyDocumentDeliveryRule = "详细长文按主要部分分条（如多天行程按天、教程按阶段），每部分内换行排版、标题带正文，省掉多余开场。示例：## 第一天" + notificationLineMarker + "当天安排与交通" + notificationSplitMarker + "## 第二天" + notificationLineMarker + "当天安排与交通。闲聊和简短问答照自然节奏。"
 

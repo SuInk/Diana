@@ -379,3 +379,39 @@ func TestSucceededToolCallsSkipsFailedAndUnexecuted(t *testing.T) {
 		t.Fatal("no calls should render nothing")
 	}
 }
+
+func TestHistoryToolMessagesCompactsOversizedArguments(t *testing.T) {
+	longScript := "const a = 1;\n" + strings.Repeat("console.log('line');\n", 40)
+	longNested := strings.Repeat("长参数", 80)
+	original := map[string]any{
+		"name": "codemode",
+		"input": map[string]any{
+			"code":   longScript,
+			"short":  "保持原样",
+			"items":  []any{"短项", longNested},
+			"limit":  10,
+			"enable": true,
+		},
+	}
+	messages := HistoryToolMessages("c1", []llm.ToolCall{{ID: "x1", Name: ToolsExecuteToolName, Arguments: original}})
+	if len(messages) != 2 {
+		t.Fatalf("messages = %#v", messages)
+	}
+	args := messages[0].ToolCalls[0].Arguments
+	input := args["input"].(map[string]any)
+	code := input["code"].(string)
+	if strings.ContainsAny(code, "\r\n") || !strings.HasSuffix(code, "…") || len([]rune(code)) != historyToolArgMaxRunes+1 {
+		t.Fatalf("code not compacted properly (len=%d): %q", len([]rune(code)), code)
+	}
+	if input["short"] != "保持原样" || input["limit"] != 10 || input["enable"] != true {
+		t.Fatalf("short/non-string args altered: %#v", input)
+	}
+	items := input["items"].([]any)
+	if items[0] != "短项" || !strings.HasSuffix(items[1].(string), "…") {
+		t.Fatalf("nested slice args = %#v", items)
+	}
+	// 调用方持有的原始参数映射不能被原地改写。
+	if original["input"].(map[string]any)["code"] != longScript {
+		t.Fatal("caller arguments map was mutated in place")
+	}
+}

@@ -7130,7 +7130,11 @@ func compactContextEvent(event MessageEvent) string {
 	if event.Outbound {
 		// 私聊出站消息的 UserID 记的是对方（见 outgoingHistoryEvent），照常渲染就成了
 		// 「用户说了机器人的话」，摘要会把机器人的劝告记成用户自述。
-		return formatPromptIdentity(event.SenderName, "") + "（机器人自己）: " + strings.Join(strings.Fields(text), " ")
+		role := "机器人自己"
+		if label := subscriptionPushLabel(event); label != "" {
+			role = label
+		}
+		return formatPromptIdentity(event.SenderName, "") + "（" + role + "）: " + strings.Join(strings.Fields(text), " ")
 	}
 	sender := promptSenderIdentity(event)
 	if label := subscriptionPushLabel(event); label != "" {
@@ -7657,8 +7661,10 @@ func (r *Runtime) sendWithMessageIDs(ctx context.Context, event MessageEvent, re
 // 处理，只按平台长度兜底。
 func (r *Runtime) sendErrorNoticeWithEvidence(ctx context.Context, event MessageEvent, text string) ([]string, bool, error) {
 	cfg := r.effectiveConfigForEvent(event)
-	// 错误提示不是模型对这条消息的回答，不能让连发交接据此落定（见 sender_burst.go）。
+	// 错误提示不是模型对这条消息的回答，不能让连发交接据此落定（见 sender_burst.go），
+	// 落库后也按系统报错提示渲染，不当作机器人自己说的话。
 	ctx = withoutCarryOverDelivery(ctx)
+	ctx = withSubscriptionPush(ctx, subscriptionPushErrorNotice)
 	// 错误提示是对当前这条消息的回应，引用照旧、不额外 @：真正要点名的是订阅推送。
 	messageIDs, err := r.deliverChunks(ctx, event, splitReply(text, notificationChunkSize), cfg, outboundDecoration{ReplyToCurrent: true})
 	if err != nil {
@@ -9778,8 +9784,9 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 		return nil
 	}
 	var out []string
-	// 模型自己写了 <diana-message/> 就是它定好的分条，照着发，不再按 MaiBot 细拆：
-	// 11-20 线上一条回复分成两段，每段又各拆两三条，最后发了五条。
+	// 模型自己写了 <diana-message/> 就是它定好的分条，不再跑 MaiBot 二次拆句（11-20 线上
+	// 一条回复分成两段，每段又各拆两三条，最后发了五条）；普通话之间的 <diana-br/> 仍按
+	// splitReplyBlocks / splitPlainProseLines 走，与流式预览和提示词保持一致。
 	explicitSplit := strings.Contains(reply, notificationSplitMarker)
 	for _, part := range strings.Split(reply, notificationSplitMarker) {
 		part = strings.TrimSpace(restoreExplicitReplyLines(part))
@@ -10096,11 +10103,69 @@ func isListReplyLine(line string) bool {
 			return strings.TrimSpace(string(runes[digits+1:])) != ""
 		}
 	}
+	// 括号序号与中文顿号序号：「(1) …」「（1）…」「（一）…」「(a) …」「一、…」归为列表行，
+	// 避免题干下的小问或并列条文被按行拆成单独气泡。
+	if isParenthesizedListPrefix(runes) || isChineseNumeralListPrefix(runes) {
+		return true
+	}
 	// 「第 1 代 …」「第二步 …」这类自带序号的行：纯文本降级会去掉它们前面的列表符号。
 	if loc := inlineReplyOrdinal.FindStringIndex(line); loc != nil && loc[0] == 0 && strings.TrimSpace(line[loc[1]:]) != "" {
 		return true
 	}
 	return false
+}
+
+func isParenthesizedListPrefix(runes []rune) bool {
+	if len(runes) < 4 {
+		return false
+	}
+	var closeRune rune
+	switch runes[0] {
+	case '(':
+		closeRune = ')'
+	case '（':
+		closeRune = '）'
+	default:
+		return false
+	}
+	closeIdx := -1
+	for i := 1; i < len(runes) && i <= 4; i++ {
+		if runes[i] == closeRune {
+			closeIdx = i
+			break
+		}
+	}
+	if closeIdx <= 1 || strings.TrimSpace(string(runes[closeIdx+1:])) == "" {
+		return false
+	}
+	inner := runes[1:closeIdx]
+	if len(inner) == 1 && ((inner[0] >= 'a' && inner[0] <= 'z') || (inner[0] >= 'A' && inner[0] <= 'Z')) {
+		return true
+	}
+	allDigits, allCN := true, true
+	for _, r := range inner {
+		if !unicode.IsDigit(r) {
+			allDigits = false
+		}
+		if !strings.ContainsRune("一二三四五六七八九十", r) {
+			allCN = false
+		}
+	}
+	return allDigits || allCN
+}
+
+func isChineseNumeralListPrefix(runes []rune) bool {
+	if len(runes) < 3 {
+		return false
+	}
+	count := 0
+	for count < len(runes) && count < 3 && strings.ContainsRune("一二三四五六七八九十", runes[count]) {
+		count++
+	}
+	if count == 0 || count >= len(runes) || runes[count] != '、' {
+		return false
+	}
+	return strings.TrimSpace(string(runes[count+1:])) != ""
 }
 
 // isLabeledReplyLine 认出「变装皇后：+1」这类标签行：冒号靠前，冒号两侧都有内容，

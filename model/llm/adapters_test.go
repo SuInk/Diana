@@ -2300,3 +2300,72 @@ func TestResponsesInputBoundsToolCallIDs(t *testing.T) {
 		t.Fatal("IDs sharing a long prefix collided")
 	}
 }
+
+func TestToolRequestsDoNotDisableParallelToolCalls(t *testing.T) {
+	tools := []ToolDefinition{{Name: "lookup", Parameters: map[string]any{"type": "object"}}}
+
+	// Anthropic: 不再强制关闭 parallel tool use。
+	for _, choice := range []string{"", "lookup"} {
+		data, err := json.Marshal(anthropicToolChoice(GenerateRequest{Tools: tools, ToolChoice: choice}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(data), "disable_parallel_tool_use") {
+			t.Fatalf("choice=%q unexpectedly disabled parallel tool use: %s", choice, data)
+		}
+	}
+
+	// OpenAI-compatible Chat Completions（非流式与流式）和 Responses API 都不再强制发送 parallel_tool_calls:false。
+	var capturedBodies []string
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		capturedBodies = append(capturedBodies, string(body))
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/chat/completions"):
+			var req map[string]any
+			_ = json.Unmarshal(body, &req)
+			if stream, _ := req["stream"].(bool); stream {
+				writeChatEvents(w, `{"model":"test","choices":[{"index":0,"delta":{"content":"ok"},"finish_reason":"stop"}]}`)
+				return
+			}
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"model":"test","choices":[{"index":0,"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}]}`))
+		case strings.HasSuffix(r.URL.Path, "/responses"):
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"id":"resp_1","model":"test","output":[{"type":"message","role":"assistant","content":[{"type":"output_text","text":"ok"}]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer server.Close()
+
+	req := GenerateRequest{Messages: []Message{{Role: RoleUser, Content: "hi"}}, Tools: tools}
+	chatClient, err := NewClient(ProviderConfig{Provider: ProviderOpenAICompatible, APIKey: "k", Model: "test", BaseURL: server.URL + "/v1", APIFormat: APIFormatChatCompletions})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := chatClient.Generate(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	stream, err := chatClient.(*openAICompatibleClient).Stream(context.Background(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for range stream {
+	}
+	respClient, err := NewClient(ProviderConfig{Provider: ProviderOpenAICompatible, APIKey: "k", Model: "test", BaseURL: server.URL + "/v1", APIFormat: APIFormatResponses})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := respClient.Generate(context.Background(), req); err != nil {
+		t.Fatal(err)
+	}
+	if len(capturedBodies) != 3 {
+		t.Fatalf("captured %d requests, want 3", len(capturedBodies))
+	}
+	for i, body := range capturedBodies {
+		if strings.Contains(body, "parallel_tool_calls") {
+			t.Fatalf("request %d unexpectedly sent parallel_tool_calls: %s", i, body)
+		}
+	}
+}
