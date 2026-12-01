@@ -858,6 +858,8 @@ func TestReplyTurnRebuildsWhenCacheMeasuredCold(t *testing.T) {
 	if log == nil || log.at.IsZero() {
 		t.Fatalf("first turn must record when it ran: %#v", log)
 	}
+	// 模拟前缀比新一轮完整组装更长（多轮累积后的典型场景），此时缓存变冷续接比重组更贵。
+	log.prefix = append(append([]llm.Message(nil), log.prefix...), llm.Message{Role: llm.RoleUser, Content: strings.Repeat("旧历史背景。", 400)})
 	log.at = log.at.Add(-45 * time.Minute)
 	runtime.appendWarmth.samples = map[string][]cacheWarmthSample{}
 	for range cacheWarmthMinSamples {

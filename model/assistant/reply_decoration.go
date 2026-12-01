@@ -359,7 +359,7 @@ func botJustAnsweredSender(history []MessageEvent, event MessageEvent) bool {
 
 // replyAutoQuoteHeadRule 是群聊自动引用模式的静态规则，写在稳定系统头只发一次；
 // 每轮尾部只附当前消息（或连发候选）的引用标记，避免每轮重复 300 多字。
-const replyAutoQuoteHeadRule = "群聊引用：话题跳转、隔轮回应或多话题并行时在开头写本轮 <diana-quote id=\"...\"/>（正文不写、逐字复制、不确认就省略）；连续对话不引用。"
+const replyAutoQuoteHeadRule = "群聊引用：跳话题、隔轮或多话题时开头写本轮 <diana-quote id=\"...\"/>（正文不写、逐字复制、不确认就省）；连聊不引用。"
 
 func replyDecorationPrompt(cfg BotConfig, event MessageEvent, history []MessageEvent) string {
 	if event.Kind == EventKindPrivate {
