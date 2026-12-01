@@ -380,6 +380,7 @@ func TestAppendContextSendsOnlyWhatChanged(t *testing.T) {
 	}
 	first := turn(memoryHead+"\n稳定事实、偏好与长期要求：\n"+oldItem, "主动接话", "甲: 在吗")
 	log := appendTestLog(t, first, "在的")
+	log.overhead = 1 << 20
 
 	joined := appended(continueFrom(log, turn(memoryHead+"\n稳定事实、偏好与长期要求：\n"+newItem+"\n"+oldItem, "主动接话", "甲: 喝咖啡吗")))
 	for _, want := range []string{memoryTitle + "\n稳定事实、偏好与长期要求：\n" + newItem, "甲: 喝咖啡吗"} {
