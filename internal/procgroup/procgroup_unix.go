@@ -11,6 +11,8 @@ import (
 	"os/exec"
 	"strconv"
 	"syscall"
+
+	"github.com/SuInk/diana/internal/safego"
 )
 
 func setProcessGroup(cmd *exec.Cmd) {
@@ -71,8 +73,13 @@ func bindToParent(cmd *exec.Cmd) error {
 	// 写端必须一直被引用着：被 GC 回收时 finalizer 会关掉它，看门狗就会提前动手。
 	// 由这条 goroutine 握到看门狗退出为止，顺带回收它。
 	go func() {
+		defer recoverWatchPanic()
 		_ = watch.Wait()
 		_ = writer.Close()
 	}()
 	return nil
 }
+
+// recoverWatchPanic 是看门狗回收协程的 panic 边界，崩了只丢掉这一条，不带走 Diana。
+// recover() 必须由这个被 defer 的函数直接调用。
+func recoverWatchPanic() { safego.Report("procgroup.parentWatch", recover()) }
