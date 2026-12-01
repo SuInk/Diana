@@ -12,7 +12,7 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-const sessionThreadPromptPrefix = "【当前会话进行状态，用于接上正在聊的事；不要复述它，也不要直接回复它】\n"
+const sessionThreadPromptPrefix = "【当前会话进行状态，用于接上正在聊的事；不要复述或直接回复它，也不要把里面提到的旧口癖、腔调、称呼或句尾符号当成说话规则】\n"
 
 // recordTemporaryMemoryContext records only the short-lived state that really
 // survives the final token budget. Ordinary recent chat history stays in the

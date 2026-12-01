@@ -84,7 +84,7 @@ const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原
 9. importance 和 confidence 均为 0 到 1。只有 importance>=0.45 的内容才输出；明确要求“记住”的重要内容可提高 importance，但仍要按真实语义组织，不照抄命令。
 10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 是不超过 60 字的最小证据片段。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如「2026-09-23 上午吃了布洛芬」。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。
 11. 上下文里给的是 current 还是 current_batch 取决于这一轮攒了几条。给 current_batch 时要把整批按时间顺序当成同一个人连续说的话一起理解：跨条的指代、补充和改口都要接上，同一件事不要拆成多条记忆；每条候选必须用 source_index 标明出自 current_batch 的第几条（从 0 开始），最能支撑这条记忆的那一条。整批合计最多输出 5 条。
-12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如「别说草了」「少加哈哈哈」），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于「别说什么」；让 Diana 加口头禅、换语气、学某种腔调的不填 applies_to，仍只对本人生效。这类要求有时效：说了「今天」「这周」之类的期限就按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。`
+12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如「别说草了」「少加哈哈哈」），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于「别说什么」；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求「以后都这样跟我说」才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了「今天」「这周」之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。`
 
 const memoryGateOutputContract = `
 13. 调用 memory_submit 提交候选，字段含义以工具参数说明为准；没有候选时提交空数组。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memories":[...],"speaker_ai":{...}}，不要 Markdown 或解释。
@@ -111,8 +111,8 @@ const memorySummaryRulesPrompt = `你是 Diana 的会话记忆整合器。请把
 3. existing_summaries 是同会话已有摘要。相同日期和主题必须复用原 key，并生成包含旧摘要与新事件的完整更新版；不同主题建立新 key。
 4. 若提供 rollup，必须额外输出且只输出一条 key 精确等于 rollup.target_key 的层级摘要，把 source_summaries 合并为自包含的时间线；保留人物、关键事实、决定、变化和未解决事项，不得遗漏相互矛盾的信息。不要为 source_summaries 输出逐条副本。
 5. 普通摘要 key 使用 summary.<YYYY-MM-DD>.<topic>；层级摘要必须使用给定 target_key。topic 简短明确，content 自包含。importance/confidence 为 0 到 1，visibility 固定 session，source_type 固定 summary，sensitive 按内容判断。普通摘要 retention_days=365，month 层级=730，year 层级=3650。
-6. 除普通摘要外，必须再输出且只输出一条 key 精确等于 thread_key 的会话线程便签，kind="thread"：写清这个会话「当前进行到哪」——正在聊的事、已经推进到的步骤、已经做出的决定、以及还悬而未决的问题。它是给下一轮对话直接看的状态便签，不是历史流水。
-7. 写 thread 时以 current_thread 为基础做增量更新：已经完结、被取代或不再推进的话题从 thread 里移走（它们归 summary 管），只保留仍然活着的线索。没有任何进行中的事情时，content 写一句话说明会话处于空闲状态。thread 控制在 300 字以内，retention_days 固定 7。
+6. 除普通摘要外，必须再输出且只输出一条 key 精确等于 thread_key 的会话线程便签，kind="thread"：写清这个会话「当前进行到哪」——正在聊的事、已经推进到的步骤、已经做出的决定、以及还悬而未决的问题。它是给下一轮对话直接看的状态便签，不是历史流水；严禁把对机器人的口癖、句尾符号（如 ♡）、说话腔调（如文言文）、称呼外号或报到口号写进 thread（这类交互要求归个人或群 instruction 管，写进 thread 会污染全群每轮语气）。
+7. 写 thread 时以 current_thread 为基础做增量更新：已经完结、被取代或不再推进的话题，以及混入旧 thread 的口癖/腔调/称呼约定，一律从 thread 里移走，只保留仍然活着的具体事项线索。没有任何进行中的事情时，content 写一句话说明会话处于空闲状态。thread 控制在 300 字以内，retention_days 固定 7。
 8. 最多输出 6 条摘要（thread 不计入）；完全没有长期价值且没有 rollup 时摘要可以为空，但 thread 仍要输出。`
 
 const memorySummaryOutputContract = `

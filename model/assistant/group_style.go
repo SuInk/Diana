@@ -447,7 +447,7 @@ var promptGroupStyleLearnSpec = registerPrompt(PromptSpec{
 	Default: promptGroupStyleLearn,
 })
 
-const promptGroupStyle = "【这个群的说话风格】下面是根据最近的群聊整理的这个群怎么说话，只管怎么说：照着里面的短句长度、断句节奏和口语接茬感来说话，口头禅和梗自然带上、别机械往每句里硬塞；你是谁、怎么称呼自己仍按最开头的人设。\n{style}"
+const promptGroupStyle = "【这个群的说话风格】下面是根据最近的群聊整理的这个群怎么说话，只管怎么说：照着里面的短句长度、断句节奏和口语接茬感来说话，一句话够用就只发一条短句，别因为群友爱连发就把每轮都硬凑成两三条长句；口头禅和梗自然带上、别机械往每句里硬塞；你是谁、怎么称呼自己仍按最开头的人设。\n{style}"
 
 var promptGroupStyleSpec = tailSpec("group_style", "这个群的说话风格", "开启风格学习、这个群已经学到（或主人写了）风格笔记时注入，紧挨「学群友的腔调」。",
 	promptGroupStyle,

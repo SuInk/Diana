@@ -90,7 +90,7 @@ type appendContextLog struct {
 // 不发」。查证规则写在头部，续接后离当前消息隔着好几轮对话，前几轮又多是直接回答，
 // 模型容易照着接着凭印象答。10-27 回放「我当时不是说过…」那一轮：现布局 5 次查了
 // 2 次，续接不加提醒 3 次查 1 次，加了提醒 6 次都先查聊天记录。
-const appendContextVerifyReminder = "【本轮提醒】对方提到以前说过、做过的事，或者涉及你拿不准的事实时，先用聊天记录、记忆或搜索查一下再回答，别凭印象。"
+const appendContextVerifyReminder = "【本轮提醒】只有对方明确提到以前聊过/做过的具体事，或问需要核实的外部事实时，才先查聊天记录、记忆或搜索再答；日常接梗、谐音调侃或随口闲聊直接回，不用翻历史记录，也别算着几点几分报精确时间差。"
 
 // appendContextMemoryTitle 是长期记忆块的开头，见 formatStructuredMemoryContextWithTokenBudgetDetailed。
 const appendContextMemoryTitle = "【关系、权限与分层长期记忆"

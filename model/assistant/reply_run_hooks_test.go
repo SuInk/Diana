@@ -88,20 +88,40 @@ func TestReplyRunHooksAddRichTextLayoutOnlyWhereRendered(t *testing.T) {
 	}
 }
 
-// 闲聊表态只贴在群聊的尾部检查里，私聊不加。
+// 闲聊表态只贴在群聊的尾部检查里，私聊走独立的私聊闲聊检查。
 func TestReplyRunHooksAddCasualTakeOnlyInGroups(t *testing.T) {
 	for _, tc := range []struct {
-		kind EventKind
-		want bool
-	}{{EventKindGroup, true}, {EventKindPrivate, false}} {
+		kind        EventKind
+		wantGroup   bool
+		wantPrivate bool
+	}{
+		{EventKindGroup, true, false},
+		{EventKindPrivate, false, true},
+		{"", false, false},
+	} {
 		hooks := newReplyRunHooks(tc.kind, BotConfig{Platform: PlatformTelegram})
 		got, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "current"}}})
 		if err != nil {
 			t.Fatal(err)
 		}
 		last := got.Messages[len(got.Messages)-1].Content
-		if strings.Contains(last, replyCasualTakeRule) != tc.want {
-			t.Fatalf("%s: casual take present=%v, want %v", tc.kind, !tc.want, tc.want)
+		if strings.Contains(last, replyCasualTakeRule) != tc.wantGroup {
+			t.Fatalf("%s: group casual take present=%v, want %v", tc.kind, !tc.wantGroup, tc.wantGroup)
 		}
+		if strings.Contains(last, replyPrivateCasualTakeRule) != tc.wantPrivate {
+			t.Fatalf("%s: private casual take present=%v, want %v", tc.kind, !tc.wantPrivate, tc.wantPrivate)
+		}
+	}
+}
+
+func TestHumanlikeNaturalnessPromptContracts(t *testing.T) {
+	if !strings.Contains(appendContextVerifyReminder, "不用翻历史记录") || !strings.Contains(appendContextVerifyReminder, "精确时间差") {
+		t.Fatalf("verify reminder should exempt casual banter from history grep and timestamp math: %q", appendContextVerifyReminder)
+	}
+	if !strings.Contains(replyConversationalIntentRule, "裸缩写") || !strings.Contains(replyCasualTakeRule, "裸缩写") {
+		t.Fatal("conversational intent and group pre-output check should ask to disambiguate bare abbreviations without context")
+	}
+	if !strings.Contains(memorySummaryRulesPrompt, "口癖") || !strings.Contains(sessionThreadPromptPrefix, "旧口癖") {
+		t.Fatal("session thread rules must prevent speech quirks from leaking into standing group rules")
 	}
 }

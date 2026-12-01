@@ -81,8 +81,11 @@ func newReplyRunHooks(kind EventKind, configs ...BotConfig) agent.RunHooks {
 				if PlatformSupportsRichText(configs[0].Platform) {
 					parts = append(parts, configs[0].prompt(promptReplyRichTextLayoutSpec))
 				}
-				if kind == EventKindGroup {
+				switch kind {
+				case EventKindGroup:
 					parts = append(parts, configs[0].prompt(promptReplyCasualTakeSpec))
+				case EventKindPrivate:
+					parts = append(parts, configs[0].prompt(promptReplyPrivateCasualTakeSpec))
 				}
 				check := "【输出前检查】\n<system-reminder>\n" + joinPromptSections(parts...) + "\n</system-reminder>"
 				req.Messages = append(req.Messages, llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: check})
