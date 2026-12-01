@@ -12,55 +12,6 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// replyClosedConfig 是「回应提问」和「闲聊」都关掉的机器人配置。
-func replyClosedConfig() BotConfig {
-	return BotConfig{
-		BotAccount:              "90001",
-		CrossGroupMemoryEnabled: boolPointer(true),
-		Participation:           &ParticipationPreferences{RelevanceLevel: "off", ChatLevel: "off"},
-	}
-}
-
-func atBotEvent(event MessageEvent, botID string) MessageEvent {
-	event.Segments = append([]MessageSegment{{Type: "at", Data: map[string]string{"qq": botID}}}, event.Segments...)
-	return event
-}
-
-// 同样的消息也不该跑跨群检索：它的结果只给回复用。@ 了机器人的照旧检索。
-func TestReplyClosedUndirectedMessageSkipsCrossGroupRetrieval(t *testing.T) {
-	store := &crossGroupSearchCounter{memoryMessageHistoryStore: newMemoryMessageHistoryStore()}
-	runtime := NewRuntime(replyClosedConfig(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return &capturingLLMProvider{reply: `{}`}, nil
-	})
-	runtime.SetMessageHistoryStore(store)
-
-	undirected := crossGroupProbeEvent()
-	undirected.SelfID = "90001"
-	_, _, handled, outcome := runtime.prepareMessageEvent(context.Background(), undirected)
-	if handled {
-		t.Fatalf("两个开关都关、没点名的消息不该进回复，outcome = %s", outcome)
-	}
-	if store.count() != 0 {
-		t.Fatalf("注定不回的消息不该跑跨群检索，实际 %d 次", store.count())
-	}
-
-	directed := atBotEvent(crossGroupProbeEvent(), "90001")
-	directed.MessageID, directed.Time, directed.SelfID = "m3", 210, "90001"
-	prepared, _, handled, outcome := runtime.prepareMessageEvent(context.Background(), directed)
-	if !handled {
-		t.Fatalf("@ 机器人的消息应进回复，outcome = %s", outcome)
-	}
-	// 决定要回后路由会在后台预取，回复时等它的结果：预取和回复合计只查一次。
-	prepared = runtime.loadDeferredCrossGroupContext(prepared)
-	if store.count() != 1 {
-		t.Fatalf("@ 机器人的消息应只检索一次跨群上下文（预取与回复共用），实际 %d 次", store.count())
-	}
-	runtime.loadDeferredCrossGroupContext(prepared)
-	if store.count() != 1 {
-		t.Fatalf("同一轮回复不该重复检索，实际 %d 次", store.count())
-	}
-}
-
 // 路由请求里当前消息只出现一次，标着 current="true"。
 func TestProactiveRouterPayloadCarriesCurrentTextOnce(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{

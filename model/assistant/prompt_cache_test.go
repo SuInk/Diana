@@ -42,11 +42,6 @@ func TestHistoryLineIsByteStableAcrossTurns(t *testing.T) {
 	if strings.Contains(first, "距当前") {
 		t.Fatalf("history line must not carry request-relative timing: %q", first)
 	}
-	cross := event
-	cross.crossGroupContext = true
-	if got := historyPromptTextAt(cross, 1100); !strings.HasPrefix(got, "[跨群历史 ") {
-		t.Fatalf("cross-group history line = %q", got)
-	}
 	media := agentImageHistoryPromptTextWithDescriptions(MessageEvent{
 		Time:       1000,
 		SenderName: "轩诺",

@@ -71,7 +71,7 @@ function apply(): void {
   root.dataset.accent = theme.accent;
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
-    meta.setAttribute("content", resolvedMode() === "dark" ? "#17151a" : "#faf7f8");
+    meta.setAttribute("content", resolvedMode() === "dark" ? "#17151a" : "#f5f7f9");
   }
   updateFavicon();
 }

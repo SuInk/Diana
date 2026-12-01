@@ -22,9 +22,11 @@ function seenAt(profile: string): number {
 }
 
 export function markSpaceSeen(profile: string): void {
+  const scope = profile.trim();
   spaceUnread.value = false;
+  if (!scope) return;
   try {
-    localStorage.setItem(`${SEEN_KEY}:${profile}`, String(Date.now()));
+    localStorage.setItem(`${SEEN_KEY}:${scope}`, String(Date.now()));
   } catch {
     // 存不下就下次再亮，不影响使用。
   }
@@ -36,7 +38,12 @@ function time(value?: string): number {
 }
 
 export async function refreshSpaceUnread(profile: string): Promise<void> {
-  const [space, feed, notes] = await Promise.allSettled([getOwnSpace(profile), listFeed(profile), listSelfNotes(profile)]);
+  const scope = profile.trim();
+  if (!scope) {
+    spaceUnread.value = false;
+    return;
+  }
+  const [space, feed, notes] = await Promise.allSettled([getOwnSpace(scope), listFeed(scope), listSelfNotes(scope)]);
   let latest = 0;
   if (space.status === "fulfilled") {
     for (const entry of space.value.wallet.recent) {

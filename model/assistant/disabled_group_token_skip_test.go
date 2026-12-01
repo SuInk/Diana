@@ -41,7 +41,6 @@ func (p *countingRouterProvider) callCount() int {
 
 type disabledGroupSkipHarness struct {
 	runtime  *Runtime
-	history  *crossGroupSearchCounter
 	memory   *testStructuredMemoryStore
 	style    *stubGroupStyleStore
 	provider *countingRouterProvider
@@ -75,14 +74,11 @@ func newDisabledGroupSkipHarness(t *testing.T, base BotConfig, groupEnabled bool
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil,
 		func() (LLMProvider, error) { return provider, nil })
 
-	history := &crossGroupSearchCounter{memoryMessageHistoryStore: newMemoryMessageHistoryStore()}
-	runtime.SetMessageHistoryStore(history)
+	runtime.SetMessageHistoryStore(newMemoryMessageHistoryStore())
 	memory := &testStructuredMemoryStore{}
 	runtime.SetStructuredMemoryStore(memory)
 	style := &stubGroupStyleStore{}
 	runtime.SetGroupStyleStore(style)
-	// 群消息会触发后台风格学习，用例结束前等它收尾，别让它读写到下一个用例的时间里。
-	t.Cleanup(runtime.groupStyles.learning.Wait)
 
 	store := &testWritableGroupConfigStore{}
 	if _, err := store.SaveGroupConfig(GroupConfig{
@@ -92,24 +88,12 @@ func newDisabledGroupSkipHarness(t *testing.T, base BotConfig, groupEnabled bool
 	}
 	runtime.SetGroupConfigStore(store)
 
-	return disabledGroupSkipHarness{runtime: runtime, history: history, memory: memory, style: style, provider: provider, groups: store, base: base}
+	return disabledGroupSkipHarness{runtime: runtime, memory: memory, style: style, provider: provider, groups: store, base: base}
 }
 
 // disabledGroupPhraseEvent 用一句短口癖：一条正常群消息。
 func disabledGroupPhraseEvent() MessageEvent {
 	text := "这个转发功能后来修好了吗"
-	return MessageEvent{
-		Kind: EventKindGroup, Platform: PlatformTelegram,
-		ProfileID: "a", GroupID: "g1", UserID: "u1", MessageID: "m1", Time: time.Now().Unix(),
-		RawMessage: text,
-		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
-	}
-}
-
-// disabledGroupSignalEvent 用一句更长、词信号充足的消息，确保开启的群一定会发起
-// 跨群检索——短口癖有时凑不够检索词，反而说不清是被跳过还是没命中。
-func disabledGroupSignalEvent() MessageEvent {
-	text := "上次说的那个转发合并功能后来到底修好了吗"
 	return MessageEvent{
 		Kind: EventKindGroup, Platform: PlatformTelegram,
 		ProfileID: "a", GroupID: "g1", UserID: "u1", MessageID: "m1", Time: time.Now().Unix(),
@@ -160,9 +144,6 @@ func TestDisabledGroupKeepsBookkeepingSkipsModelCalls(t *testing.T) {
 	if got := h.provider.callCount(); got != 0 {
 		t.Fatalf("disabled group made %d model calls, want 0", got)
 	}
-	if h.history.count() != 0 {
-		t.Fatalf("disabled group ran %d cross-group searches, want 0", h.history.count())
-	}
 	// 仍然进历史。
 	if got := len(h.runtime.history[sessionKey(event)]); got == 0 {
 		t.Fatal("disabled group message was not persisted to history")
@@ -178,26 +159,17 @@ func TestDisabledGroupKeepsBookkeepingSkipsModelCalls(t *testing.T) {
 	}
 }
 
-// TestEnabledGroupRunsCrossGroupSearchAndRouter 反向对照：同一条消息，群开着时
-// 主动回复路由要照常跑，别把开着的群一起省掉了。跨群检索挪到了确定回复之后：
-// 路由判了不回，就不该再查；要回复时照常能查到。
-func TestEnabledGroupRunsCrossGroupSearchAndRouter(t *testing.T) {
+// TestEnabledGroupRunsRouter 反向对照：同一条消息，群开着时主动回复路由要照常跑。
+func TestEnabledGroupRunsRouter(t *testing.T) {
 	h := newDisabledGroupSkipHarness(t, BotConfig{}, true)
 
-	prepared, _, handled, _ := h.runtime.prepareMessageEvent(context.Background(), disabledGroupSignalEvent())
+	_, _, handled, _ := h.runtime.prepareMessageEvent(context.Background(), disabledGroupPhraseEvent())
 
 	if handled {
 		t.Fatal("router returned {} but the message was still handled")
 	}
-	if h.history.count() != 0 {
-		t.Fatalf("路由判了不回，不该再跑跨群检索，实际 %d 次", h.history.count())
-	}
 	if h.provider.callCount() == 0 {
 		t.Fatal("enabled group never reached the proactive reply router")
-	}
-	h.runtime.loadDeferredCrossGroupContext(prepared)
-	if h.history.count() == 0 {
-		t.Fatal("enabled group skipped the cross-group search at reply time")
 	}
 }
 
@@ -219,9 +191,6 @@ func TestDisabledGroupIgnoresDirectMention(t *testing.T) {
 	if got := h.provider.callCount(); got != 0 {
 		t.Fatalf("mention in a disabled group made %d model calls, want 0", got)
 	}
-	if h.history.count() != 0 {
-		t.Fatalf("mention in a disabled group ran %d cross-group searches, want 0", h.history.count())
-	}
 }
 
 // TestNotAdmittedGroupSkipsModelCalls 新群默认关时还没有群配置的群，和被关掉的
@@ -240,9 +209,6 @@ func TestNotAdmittedGroupSkipsModelCalls(t *testing.T) {
 	}
 	if got := h.provider.callCount(); got != 0 {
 		t.Fatalf("non-admitted group made %d model calls, want 0", got)
-	}
-	if h.history.count() != 0 {
-		t.Fatalf("non-admitted group ran %d cross-group searches, want 0", h.history.count())
 	}
 	// 没有群配置就没处选档位，按休眠算。
 	if got := len(h.memory.enqueued); got != 0 {

@@ -23,8 +23,8 @@ func batchJob(session, userID, messageID string, at int64) assistant.MemoryJobPa
 	}}
 }
 
-// 攒批只能把同会话同发言者的事件任务凑在一起：别人的消息混进来会让候选的归属出错。
-func TestClaimMemoryJobBatchGroupsBySessionAndSpeaker(t *testing.T) {
+// 短窗攒批把同一会话、同一机器人的多人对话合进同一次调用；别的群或别的机器人的消息仍严格隔离。
+func TestClaimMemoryJobBatchGroupsBySessionAndProfileAcrossSpeakers(t *testing.T) {
 	ctx := context.Background()
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "memory.db"))
 	if err != nil {
@@ -33,9 +33,13 @@ func TestClaimMemoryJobBatchGroupsBySessionAndSpeaker(t *testing.T) {
 	defer func() { _ = store.Close() }()
 	store.SetMemoryEventJobDelay(0)
 
+	otherBot := batchJob("group:123", "charlie", "m-other-bot", 250)
+	otherBot.ProfileID = "bot-b"
+	otherBot.Event.ProfileID = "bot-b"
 	for _, payload := range []assistant.MemoryJobPayload{
 		batchJob("group:123", "alice", "m1", 100),
 		batchJob("group:123", "bob", "m2", 200),
+		otherBot,
 		batchJob("group:123", "alice", "m3", 300),
 		batchJob("group:456", "alice", "m4", 400),
 	} {
@@ -48,24 +52,27 @@ func TestClaimMemoryJobBatchGroupsBySessionAndSpeaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 2 {
-		t.Fatalf("claimed = %d, want 2 (alice 在 group:123 的两条)", len(jobs))
+	if len(jobs) != 3 {
+		t.Fatalf("claimed = %d, want 3 (group:123 同机器人的 m1, m2, m3)", len(jobs))
+	}
+	if jobs[0].Payload.Event.MessageID != "m1" || jobs[1].Payload.Event.MessageID != "m2" || jobs[2].Payload.Event.MessageID != "m3" {
+		t.Fatalf("unexpected order or items: %#v", jobs)
 	}
 	for _, job := range jobs {
-		if job.Payload.Event.UserID != "alice" || job.Payload.Session != "group:123" {
-			t.Fatalf("批次里混进了别人的任务：%#v", job.Payload.Event)
+		if job.Payload.Session != "group:123" || job.Payload.Event.ProfileID != "" {
+			t.Fatalf("批次混进了其他会话或机器人：%#v", job.Payload)
 		}
 		if job.Attempts != 1 {
 			t.Fatalf("attempts = %d", job.Attempts)
 		}
 	}
 
-	// 剩下的两条仍可被领走，且不会跟上一批重复。
+	// 不同机器人的同群任务和另一群的任务各自独立领走。
 	next, err := store.ClaimMemoryJobBatch(ctx, "worker", time.Now().Add(time.Minute), 6)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(next) != 1 || next[0].Payload.Event.UserID != "bob" {
+	if len(next) != 1 || next[0].Payload.Event.MessageID != "m-other-bot" {
 		t.Fatalf("second batch = %#v", next)
 	}
 }
@@ -131,9 +138,9 @@ func TestEventMemoryJobsWaitForBatchWindow(t *testing.T) {
 	}
 }
 
-// 第一条到期时，窗口内已入队、自己还没到期的同发言者消息也要一起领走，
-// 否则等待窗口攒不到批。
-func TestClaimMemoryJobBatchPullsInNotYetDueSameSpeaker(t *testing.T) {
+// 第一条到期时，窗口内已入队、自己还没到期的同会话同机器人消息一起领走；
+// 别的群还没到期的消息不被提前领走。
+func TestClaimMemoryJobBatchPullsInNotYetDueSameSession(t *testing.T) {
 	ctx := context.Background()
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "memory.db"))
 	if err != nil {
@@ -153,6 +160,7 @@ func TestClaimMemoryJobBatchPullsInNotYetDueSameSpeaker(t *testing.T) {
 	for _, payload := range []assistant.MemoryJobPayload{
 		batchJob("group:123", "alice", "m2", 200),
 		batchJob("group:123", "bob", "m3", 300),
+		batchJob("group:999", "bob", "m4", 400),
 	} {
 		if _, _, err := store.EnqueueMemoryJob(ctx, payload); err != nil {
 			t.Fatal(err)
@@ -162,10 +170,34 @@ func TestClaimMemoryJobBatchPullsInNotYetDueSameSpeaker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(jobs) != 2 || jobs[1].Payload.Event.MessageID != "m2" {
-		t.Fatalf("claimed = %#v, want alice 的 m1 和还没到期的 m2", jobs)
+	if len(jobs) != 3 || jobs[1].Payload.Event.MessageID != "m2" || jobs[2].Payload.Event.MessageID != "m3" {
+		t.Fatalf("claimed = %#v, want 同会话的 m1, m2, m3", jobs)
 	}
 	if next, err := store.ClaimMemoryJobBatch(ctx, "worker", time.Now().Add(time.Minute), 6); err != nil || len(next) != 0 {
-		t.Fatalf("bob 的任务还没到期，不该被单独领走：%#v, %v", next, err)
+		t.Fatalf("group:999 的任务还没到期，不该被领走：%#v, %v", next, err)
+	}
+}
+
+func TestEventMemoryJobsFlushImmediatelyAtWindowCap(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "memory.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	store.SetMemoryEventJobDelay(time.Hour)
+
+	for i := 0; i < assistant.MemoryWindowBatchMax; i++ {
+		msgID := "cap-" + string(rune('a'+i))
+		if _, _, err := store.EnqueueMemoryJob(ctx, batchJob("group:busy", "alice", msgID, int64(100+i))); err != nil {
+			t.Fatal(err)
+		}
+	}
+	jobs, err := store.ClaimMemoryJobBatch(ctx, "worker", time.Now().Add(time.Minute), assistant.MemoryWindowBatchMax)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != assistant.MemoryWindowBatchMax {
+		t.Fatalf("claimed = %d, want immediate flush of %d", len(jobs), assistant.MemoryWindowBatchMax)
 	}
 }

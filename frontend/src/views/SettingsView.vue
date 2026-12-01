@@ -142,7 +142,7 @@
           </div>
           <div class="card-body">
             <p v-if="storageError" class="error" role="alert">{{ storageError }}</p>
-            <LoadingSkeleton v-if="!storage" kind="chart" label="正在统计存储占用" />
+            <LoadingSkeleton v-if="!storage || (storage.scanning && !storage.scanned_at && storage.diana_bytes === 0)" kind="chart" label="正在统计存储占用" />
             <template v-else>
               <div class="storage-overview">
                 <StorageDonut
@@ -195,35 +195,38 @@
                   <h3>按目录</h3>
                   <div class="cluster"><span class="muted">占比以数据目录为分母</span><button class="btn small ghost" type="button" @click="storageCleanup = 'cache'">清理下载缓存</button></div>
                 </div>
-                <table class="table storage-dir-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">目录</th>
-                      <th scope="col" class="storage-dir-num">大小</th>
-                      <th scope="col" class="storage-dir-num">占比</th>
-                      <th scope="col" class="storage-dir-num">文件数</th>
-                      <th scope="col">操作</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    <tr v-for="directory in directoryRows" :key="directory.key">
-                      <td>
-                        {{ directory.label }}
-                        <code class="mono muted storage-dir-key">{{ directory.key }}</code>
-                      </td>
-                      <td class="storage-dir-num">{{ formatBytes(directory.bytes) }}</td>
-                      <td class="storage-dir-num muted">{{ storageShareLabel(directory.bytes, storage.diana_bytes) }}</td>
-                      <td class="storage-dir-num muted">{{ formatNumber(directory.files) }}</td>
-                      <td>
-                        <button v-if="directory.key === 'history-media'" class="btn small ghost" type="button" @click="storageCleanup = 'history'">清理原件</button>
-                        <button v-else-if="directory.key === 'download-cache'" class="btn small ghost" type="button" @click="storageCleanup = 'cache'">清理缓存</button>
-                        <button v-else-if="directory.key === 'workspace/.trash'" class="btn small ghost danger" type="button" :disabled="storageTrashBusy" @click="clearStorageTrash">{{ storageTrashBusy ? '清理中…' : '清空回收站' }}</button>
-                        <button v-else-if="directory.key.startsWith('workspace/')" class="btn small ghost" type="button" @click="navigate('workspace')">管理文件</button>
-                        <span v-else class="muted">—</span>
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
+                <div class="storage-dir-scroll">
+                  <table class="table storage-dir-table">
+                    <thead>
+                      <tr>
+                        <th scope="col">目录</th>
+                        <th scope="col" class="storage-dir-num">大小</th>
+                        <th scope="col" class="storage-dir-num">占比</th>
+                        <th scope="col" class="storage-dir-num">文件数</th>
+                        <th scope="col">操作</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="directory in directoryRows" :key="directory.key">
+                        <td>
+                          {{ directory.label }}
+                          <code class="mono muted storage-dir-key">{{ directory.key }}</code>
+                        </td>
+                        <td class="storage-dir-num">{{ formatBytes(directory.bytes) }}</td>
+                        <td class="storage-dir-num muted">{{ storageShareLabel(directory.bytes, storage.diana_bytes) }}</td>
+                        <td class="storage-dir-num muted">{{ formatNumber(directory.files) }}</td>
+                        <td>
+                          <button v-if="directory.key === 'history-media'" class="btn small ghost" type="button" @click="storageCleanup = 'history'">清理原件</button>
+                          <button v-else-if="directory.key === 'download-cache'" class="btn small ghost" type="button" @click="storageCleanup = 'cache'">清理缓存</button>
+                          <button v-else-if="directory.key === '.diana-updates'" class="btn small ghost danger" type="button" :disabled="storageBackupsBusy" @click="clearUpdateBackups">{{ storageBackupsBusy ? '清理中…' : '清理备份' }}</button>
+                          <button v-else-if="directory.key === 'workspace/.trash'" class="btn small ghost danger" type="button" :disabled="storageTrashBusy" @click="clearStorageTrash">{{ storageTrashBusy ? '清理中…' : '清空回收站' }}</button>
+                          <button v-else-if="directory.key.startsWith('workspace/')" class="btn small ghost" type="button" @click="navigate('workspace')">管理文件</button>
+                          <span v-else class="muted">—</span>
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
               </div>
 
               <p v-if="storage.disk_unavailable" class="hint">
@@ -522,6 +525,7 @@ import {
   getMediaCachePolicy,
   saveMediaCachePolicy,
   getStorageUsage,
+  cleanupUpdateBackups,
   emptyWorkspaceTrash,
   type StorageUsage,
   type MediaCachePolicy,
@@ -578,12 +582,29 @@ const storage = ref<StorageUsage | null>(null);
 const storageLoading = ref(false);
 const storageCleanup = ref<'history' | 'cache' | null>(null);
 const storageTrashBusy = ref(false);
+const storageBackupsBusy = ref(false);
 const storageRefreshAfter = ref(0);
 async function afterStorageCleanup() {
   storageRefreshAfter.value = Date.now();
   await loadStorageUsage();
   void loadCachePolicy();
   void loadHistoryMediaPolicy();
+}
+async function clearUpdateBackups() {
+  if (storageBackupsBusy.value) return;
+  if (!await askConfirm({
+    title: '清理自动更新备份',
+    message: '删除自动升级前留下的旧版本数据库快照备份（不影响当前正在运行的数据库与配置）。确认当前版本运行正常后即可安全释放空间。',
+    confirmLabel: '清理备份',
+    danger: true
+  })) return;
+  storageBackupsBusy.value = true;
+  try {
+    const result = await cleanupUpdateBackups();
+    toastSuccess(`已清理 ${result.deleted_backups} 份更新备份，释放 ${formatBytes(result.deleted_bytes)}`);
+    await afterStorageCleanup();
+  } catch (e) { toastError(e instanceof Error ? e.message : '清理失败'); }
+  finally { storageBackupsBusy.value = false; }
 }
 async function clearStorageTrash() {
   if (storageTrashBusy.value) return;
@@ -1173,6 +1194,14 @@ onBeforeUnmount(() => {
 
 .storage-legend-size {
   font-variant-numeric: tabular-nums;
+}
+
+.storage-dir-scroll {
+  overflow-x: auto;
+}
+
+.storage-dir-table td {
+  vertical-align: middle;
 }
 
 .storage-dir-table .storage-dir-num {

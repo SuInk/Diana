@@ -55,10 +55,73 @@ func NewStorageUsageHandler(dbPath string) *StorageUsageHandler {
 
 func (h *StorageUsageHandler) Register(router gin.IRouter) {
 	router.GET("/api/system/storage", h.get)
+	router.POST("/api/system/storage/update-backups/cleanup", h.cleanupUpdateBackups)
 }
 
 func (h *StorageUsageHandler) get(c *gin.Context) {
 	c.JSON(http.StatusOK, collectStorageUsage(h.path, time.Now()))
+}
+
+type StorageUpdateBackupCleanupResponse struct {
+	DeletedBackups int    `json:"deleted_backups"`
+	DeletedFiles   int    `json:"deleted_files"`
+	DeletedBytes   uint64 `json:"deleted_bytes"`
+}
+
+func (h *StorageUsageHandler) cleanupUpdateBackups(c *gin.Context) {
+	resp, err := cleanupUpdateBackupsDirectory(h.path)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	invalidateStorageBreakdownCache(h.path)
+	c.JSON(http.StatusOK, resp)
+}
+
+func cleanupUpdateBackupsDirectory(dataDir string) (StorageUpdateBackupCleanupResponse, error) {
+	var out StorageUpdateBackupCleanupResponse
+	dataDir = strings.TrimSpace(dataDir)
+	if dataDir == "" {
+		return out, nil
+	}
+	backupsDir := filepath.Join(dataDir, ".diana-updates", "backups")
+	entries, err := os.ReadDir(backupsDir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return out, err
+	}
+	for _, entry := range entries {
+		target := filepath.Join(backupsDir, entry.Name())
+		_ = filepath.WalkDir(target, func(_ string, item os.DirEntry, walkErr error) error {
+			if walkErr != nil || item.IsDir() {
+				return nil
+			}
+			if info, infoErr := item.Info(); infoErr == nil {
+				out.DeletedFiles++
+				out.DeletedBytes += uint64(info.Size())
+			}
+			return nil
+		})
+		if err := os.RemoveAll(target); err != nil {
+			return out, err
+		}
+		out.DeletedBackups++
+	}
+	return out, nil
+}
+
+func invalidateStorageBreakdownCache(dir string) {
+	dir = strings.TrimSpace(dir)
+	if dir == "" {
+		return
+	}
+	storageBreakdownCache.Lock()
+	if entry := storageBreakdownCache.byPath[dir]; entry != nil {
+		entry.measuredAt = time.Time{}
+	}
+	storageBreakdownCache.Unlock()
 }
 
 func collectStorageUsage(dir string, now time.Time) StorageUsageResponse {
@@ -240,13 +303,23 @@ func walkDirectoryBreakdown(dir string) storageBreakdown {
 			return nil
 		}
 		size := uint64(info.Size())
+		rel, relErr := filepath.Rel(dir, path)
+		slashRel := ""
+		if relErr == nil {
+			slashRel = filepath.ToSlash(rel)
+		}
 		key := storageCategoryKey(path)
+		// 自动更新快照（.diana-updates/backups）与手动备份里的 .db 不是当前运行数据库，
+		// 混进 database 会让用户误以为数据库本身膨胀了几倍。
+		if strings.HasPrefix(slashRel, ".diana-updates/") || strings.HasPrefix(slashRel, "manual-backups/") {
+			key = "other"
+		}
 		result.total += size
 		result.files++
 		result.bytesByKey[key] += size
 		result.filesByKey[key]++
-		if rel, err := filepath.Rel(dir, path); err == nil {
-			dirKey := storageDirectoryKey(filepath.ToSlash(rel), key)
+		if relErr == nil {
+			dirKey := storageDirectoryKey(slashRel, key)
 			result.dirBytes[dirKey] += size
 			result.dirFiles[dirKey]++
 		}
@@ -279,7 +352,7 @@ var storageDirectoryLabels = map[string]string{
 	"browser-box":     "内置浏览器",
 	"browser":         "浏览器数据",
 	"plugin-sources":  "插件源码",
-	".diana-updates":  "更新包",
+	".diana-updates":  "更新备份",
 	"debug-traces":    "调试轨迹",
 	"database":        "数据库",
 	"files":           "数据目录根下的其他文件",

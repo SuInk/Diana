@@ -292,7 +292,7 @@
       </details>
 
       <p v-if="settingsSpecs.length" class="hint">所有机器人共用此插件配置，启用状态各自独立。</p>
-      <p v-if="settingsTarget.shared_config_source" class="hint">这份共用设置是从机器人 {{ settingsTarget.shared_config_source }} 的设置迁过来的，原来那份还保留着。</p>
+      <p v-if="settingsTarget.shared_config_source" class="hint">这份共用设置是从机器人「{{ formatBotProfileLabel(settingsTarget.shared_config_source) }}」的设置迁过来的，原来那份还保留着。</p>
       <div v-if="isGitHubSettings" class="segmented github-settings-tabs" role="tablist" aria-label="GitHub 仓库设置">
         <button type="button" role="tab" :aria-selected="githubSettingsTab === 'config'" :class="{ active: githubSettingsTab === 'config' }" @click="githubSettingsTab = 'config'">配置信息</button>
         <button type="button" role="tab" :aria-selected="githubSettingsTab === 'repositories'" :class="{ active: githubSettingsTab === 'repositories' }" @click="githubSettingsTab = 'repositories'">仓库管理</button>
@@ -964,7 +964,7 @@ import RSSWatchManager from "../components/RSSWatchManager.vue";
 import QQJoinStrategyPanel from "../components/QQJoinStrategyPanel.vue";
 import PluginDependencyList from "../components/PluginDependencyList.vue";
 import { navigate, viewQuery } from "../router";
-import { botScope } from "../lib/bot-scope";
+import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { extensionLayout, setExtensionLayout } from "../lib/extension-layout";
 import { pluginForBot } from "../lib/plugin-settings";
 import { toggleResolverChip, createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, type ResolverCredentialKey } from "../lib/resolver-credentials";

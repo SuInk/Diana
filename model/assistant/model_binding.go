@@ -31,6 +31,7 @@ const (
 	PurposeContextSummary        = "context_summary_compaction"
 	PurposeMemoryExtract         = "memory_extract"
 	PurposeMemorySummary         = "memory_summary"
+	PurposeMemoryDream           = "memory_dream"
 	PurposeRelationshipEvaluate  = "relationship_evaluate"
 	// PurposeGroupStyle 是风格学习：读群聊写一段「这个群怎么说话」。
 	PurposeGroupStyle           = "group_style"
@@ -87,6 +88,8 @@ var llmPurposeGroup = map[string]string{
 	PurposeWelcomeGenerator: llm.GroupChat,
 	// 主动开口也是她在说话，和普通回复用同一个模型。
 	PurposeProactiveMessage: llm.GroupChat,
+	// 做梦深整在会话空闲时低频运行，需要全局判断力做纠错、去重与群百科提纯，默认用主对话模型。
+	PurposeMemoryDream: llm.GroupChat,
 
 	// 意图识别：判定当前这一轮该不该说话、说出去的这句能不能发。问的都是是非、
 	// 单选和打分，发请求时带着判断题表，所以这一档可以绑只做判断的模型。

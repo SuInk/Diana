@@ -158,7 +158,7 @@ func TestStableHistoryAndChatHistoryToolResolveLegacyUnnamedAt(t *testing.T) {
 		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "嘉然看看"}}},
 	}
 
-	stable, _ := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), []MessageEvent{legacyAt}, true, nil)
+	stable := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), []MessageEvent{legacyAt}, true, nil)
 	if len(stable) != 1 {
 		t.Fatalf("stable len = %d, want 1", len(stable))
 	}

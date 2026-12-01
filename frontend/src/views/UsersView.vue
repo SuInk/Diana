@@ -68,7 +68,7 @@
               <div class="cluster" style="gap: 6px; margin-bottom: 2px">
                 <strong>{{ user.display_name || "（未记录昵称）" }}</strong>
                 <span class="muted mono" style="font-size: 11.5px">{{ user.user_id }}</span>
-                <span v-if="!botScope" class="badge">{{ user.bot_profile_id || "旧版记录" }}</span>
+                <span v-if="!botScope" class="badge">{{ formatBotProfileLabel(user.bot_profile_id) }}</span>
                 <span class="badge" :class="favorabilityClass(user.favorability)">好感 {{ user.favorability }}</span>
                 <span
                   v-if="user.merged_favorability != null"
@@ -175,7 +175,7 @@
               <span class="badge">{{ subscriptionPlatformLabel(account.platform) }}</span>
               <span>{{ account.display_name || account.user_id }}</span>
               <span class="muted" style="font-size: 12.5px">
-                {{ account.username ? `@${account.username} · ` : "" }}{{ account.user_id }} · 机器人 {{ account.profile_id }}
+                {{ account.username ? `@${account.username} · ` : "" }}{{ account.user_id }} · {{ formatBotProfileLabel(account.profile_id) }}
               </span>
               <span v-if="isCurrentAccount(account)" class="badge">当前</span>
               <button class="btn ghost" type="button" :disabled="unlinking !== ''" @click="confirmUnlink = account">
@@ -238,7 +238,7 @@
             </button>
           </h3>
           <div v-if="structuredMemories.length > 0" class="stack" style="gap: 8px">
-            <article v-for="memory in structuredMemories" :key="memory.id" class="memory-item">
+            <article v-for="memory in visibleStructuredMemories" :key="memory.id" class="memory-item">
               <div class="cluster" style="gap: 6px">
                 <span class="badge">{{ memoryKindLabel(memory.kind) }}</span>
                 <strong style="font-size: 13px">{{ memory.topic || memory.entity || "未命名记忆" }}</strong>
@@ -295,6 +295,11 @@
                 </template>
               </div>
             </article>
+            <div v-if="structuredMemories.length > DEFAULT_MEMORY_PREVIEW" class="cluster" style="justify-content: center; padding-top: 4px">
+              <button class="btn ghost small" type="button" @click="memoryShowAll = !memoryShowAll">
+                {{ memoryShowAll ? "收起较早的长期记忆" : `展开其余 ${structuredMemories.length - DEFAULT_MEMORY_PREVIEW} 条长期记忆` }}
+              </button>
+            </div>
           </div>
           <EmptyState
             v-else
@@ -415,7 +420,7 @@
 <script setup lang="ts">
 import { computed, onMounted, reactive, ref, watch } from "vue";
 import AppSelect from "../components/AppSelect.vue";
-import { botScope } from "../lib/bot-scope";
+import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { navigate, viewQuery } from "../router";
 import { ChevronDown, ChevronRight, ChevronUp, MessageSquareQuote, Pencil, RefreshCw, Save, Trash2, Unlink } from "@lucide/vue";
 import {
@@ -544,9 +549,12 @@ async function clearMemories(memoryID = ""): Promise<void> {
 const sourceOpen = ref<Record<string, boolean>>({});
 const sourceLoading = ref<Record<string, boolean>>({});
 const memorySources = ref<Record<string, AssistantMemorySource>>({});
+const DEFAULT_MEMORY_PREVIEW = 60;
+const memoryShowAll = ref(false);
 watch(() => detail.value?.profile.user_id, () => {
   sourceOpen.value = {};
   memorySources.value = {};
+  memoryShowAll.value = false;
 });
 
 async function toggleMemorySource(memory: UserStructuredMemory): Promise<void> {
@@ -593,6 +601,9 @@ async function saveAIOverride(): Promise<void> {
 const recentOpen = ref(false);
 
 const structuredMemories = computed<UserStructuredMemory[]>(() => detail.value?.structured_memories ?? []);
+const visibleStructuredMemories = computed<UserStructuredMemory[]>(() =>
+  memoryShowAll.value ? structuredMemories.value : structuredMemories.value.slice(0, DEFAULT_MEMORY_PREVIEW)
+);
 
 const hasMore = computed(() => users.value.length < total.value);
 

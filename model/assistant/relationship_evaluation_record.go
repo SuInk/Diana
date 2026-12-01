@@ -23,14 +23,11 @@ const (
 	RelationshipEvaluationLowConfidence = "low_confidence"
 	// RelationshipEvaluationFailed 评估调用失败、返回格式不对，或者写库失败。
 	RelationshipEvaluationFailed = "failed"
-	// RelationshipEvaluationSkipped 后台评估排满了，这一轮没评。
+	// RelationshipEvaluationSkipped 后台评估排满了，这一轮没评（兼容历史记录展示）。
 	RelationshipEvaluationSkipped = "skipped"
 )
 
-var (
-	errRelationshipEvaluationSaturated = errors.New("后台评估同时进行的数量已满，这一轮跳过")
-	errRelationshipEvaluationStore     = errors.New("评估完成，但好感度写入失败")
-)
+var errRelationshipEvaluationStore = errors.New("评估完成，但好感度写入失败")
 
 // relationshipEvaluationTextLimit 是记录里保留的原话长度。只是给人认出是哪句话，
 // 完整内容在事件明细里。

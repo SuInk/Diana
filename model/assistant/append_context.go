@@ -30,12 +30,12 @@ import (
 //   - 新群消息和当前消息照发；
 //   - 尾部每一段（以「【标题】」开头）和上文里同一标题最近的那一版比，一样就不发。
 //     对话对象、本轮路由说明这类状态段在切换时会补上，连着几轮一样就不重复；
-//   - 长期记忆按条、跨群历史按条，只发上文里还没有的；同一发言者的画像不重发；
+//   - 长期记忆按条，只发上文里还没有的；同一发言者的画像不重发；
 //   - 可提及成员候选不发：按最近发言排序、几乎每轮都变，同样的 ID 历史行里都有。
 //   - 实时时钟那条按句比：时间每轮都变，后面「这是可信实时时间……」「按他的当地时间说……」
 //     这些说明逐字不变，发过就只发带时间的那几句（见 unsentClock）。
 // 段和条目都整块保留，不按行删，免得读起来缺头少尾。10-27 生产三个群各 12 轮模拟，
-// 每轮增长从约 1.05 万字降到约 5000 字，主要是新记忆、新群消息和新跨群条目。
+// 每轮增长从约 1.05 万字降到约 5000 字，主要是新记忆和新群消息。
 //
 // 请求仍逐轮变长，超过这一轮完整组装的两倍就重新开一份；头部（人设、配置）或
 // Runner 的系统提示、契约、工具定义变了也重开。记录只在内存里，进程重启后第一轮重新组装。
@@ -107,11 +107,6 @@ func blockTitle(block string) string {
 		return block[:end+len("】")]
 	}
 	return ""
-}
-
-// isCrossGroupLine 认出跨群历史（historyLinePrefix 给跨群来源打的标记）。
-func isCrossGroupLine(content string) bool {
-	return strings.HasPrefix(content, "[跨群历史")
 }
 
 func isMemoryItemLine(line string) bool {
@@ -270,12 +265,6 @@ func parseSpeakerToolRulesVersion(block string) (version string, isRestore bool)
 func unsentTail(log *appendContextLog, content string) string {
 	if strings.Contains(content, agent.RuntimeClockMarker) {
 		return unsentClock(log, content)
-	}
-	if isCrossGroupLine(content) {
-		if log.seen[content] {
-			return ""
-		}
-		return content
 	}
 	var kept []string
 	for _, block := range splitContextBlocks(content) {

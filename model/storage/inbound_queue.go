@@ -832,6 +832,63 @@ SELECT COUNT(*) FROM inbound_events WHERE status IN (?, ?)
 	return count, nil
 }
 
+func (s *SQLiteStore) PendingInboundCountForProfiles(ctx context.Context, profileIDs []string) (int, error) {
+	defer s.observeStorage(ctx, "PendingInboundCountForProfiles", "read")()
+	if s == nil || s.db == nil {
+		return 0, errors.New("count scoped pending inbound events: sqlite store is not configured")
+	}
+	if len(profileIDs) == 0 {
+		return s.PendingInboundCount(ctx)
+	}
+	placeholders := make([]string, 0, len(profileIDs))
+	args := make([]any, 0, 2+len(profileIDs))
+	args = append(args, inboundStatusPending, inboundStatusProcessing)
+	for _, id := range profileIDs {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			continue
+		}
+		placeholders = append(placeholders, "?")
+		args = append(args, id)
+	}
+	if len(placeholders) == 0 {
+		return s.PendingInboundCount(ctx)
+	}
+	var count int
+	query := `SELECT COUNT(*) FROM inbound_events WHERE status IN (?, ?) AND (COALESCE(TRIM(profile_id), '') = '' OR profile_id IN (` + strings.Join(placeholders, ",") + `))`
+	if err := s.eventReader().QueryRowContext(ctx, query, args...).Scan(&count); err != nil {
+		return 0, fmt.Errorf("count scoped pending inbound events: %w", err)
+	}
+	return count, nil
+}
+
+// ExpireStalePendingInboundEvents 将超过截止时间仍无人认领的陈旧排队消息归档为已过期，
+// 防止已删除机器人或数周前离线的遗留行长期挂在 pending 里。
+func (s *SQLiteStore) ExpireStalePendingInboundEvents(ctx context.Context, cutoff time.Time) (int64, error) {
+	defer s.observeStorage(ctx, "ExpireStalePendingInboundEvents", "write")()
+	if s == nil || s.db == nil || cutoff.IsZero() {
+		return 0, nil
+	}
+	nowNano := time.Now().UTC().UnixNano()
+	res, err := s.db.ExecContext(ctx, `
+UPDATE inbound_events
+SET status = ?,
+    outcome = 'expired_stale_queue',
+    decision = 'not_replied',
+    decision_reason = '排队超过保留时效或原所属机器人已下线，自动归档跳过补发',
+    lease_owner = NULL,
+    lease_until = NULL,
+    completed_at = ?,
+    updated_at = ?
+WHERE status = ? AND event_time > 0 AND event_time < ?
+`, inboundStatusDone, nowNano, nowNano, inboundStatusPending, cutoff.UTC().Unix())
+	if err != nil {
+		return 0, fmt.Errorf("expire stale pending inbound events: %w", err)
+	}
+	n, _ := res.RowsAffected()
+	return n, nil
+}
+
 // GroupHistoryWatermark returns the newest persisted event timestamp for one
 // group, including history that predates the durable queue migration.
 func (s *SQLiteStore) GroupHistoryWatermark(ctx context.Context, groupID string) (int64, bool, error) {
@@ -1056,4 +1113,79 @@ func requireInboundLeaseUpdate(result sql.Result, action string, id string) erro
 		return fmt.Errorf("%s inbound event %q: %w", action, id, assistant.ErrInboundLeaseNotHeld)
 	}
 	return nil
+}
+
+// CompactOldInboundEventPayloads 将早于 before 且已在 message_events 留存完整副本的
+// 已完成入站事件的 payload 瘦身为仅保留展示所需的轻量元信息（group_name / sender_name / profile_id），
+// 避免在数月运行后重复占用数百 MB 的原始消息段 JSON。
+func (s *SQLiteStore) CompactOldInboundEventPayloads(ctx context.Context, before time.Time) (int64, error) {
+	defer s.observeStorage(ctx, "CompactOldInboundEventPayloads", "write")()
+	if s == nil || s.db == nil || before.IsZero() {
+		return 0, nil
+	}
+	cutoff := before.UTC().UnixNano()
+	var compacted int64
+	for {
+		result, err := s.db.ExecContext(ctx, `UPDATE inbound_events
+SET payload = json_object(
+  'group_name', COALESCE(json_extract(payload, '$.group_name'), ''),
+  'sender_name', COALESCE(json_extract(payload, '$.sender_name'), ''),
+  'profile_id', COALESCE(json_extract(payload, '$.profile_id'), '')
+)
+WHERE id IN (
+  SELECT i.id FROM inbound_events AS i
+  WHERE i.status = 'done'
+    AND i.created_at < ?
+    AND LENGTH(i.payload) > 256
+    AND json_valid(i.payload)
+    AND EXISTS (SELECT 1 FROM message_events AS m WHERE m.id = i.id)
+  ORDER BY i.created_at ASC
+  LIMIT 500
+)`, cutoff)
+		if err != nil {
+			return compacted, fmt.Errorf("compact inbound event payloads: %w", err)
+		}
+		n, err := result.RowsAffected()
+		compacted += n
+		if err != nil || n < 500 {
+			return compacted, err
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return compacted, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+// PruneCompletedInboundEvents 分批清理早于 before 的已完成入站事件审计行。
+func (s *SQLiteStore) PruneCompletedInboundEvents(ctx context.Context, before time.Time) (int64, error) {
+	defer s.observeStorage(ctx, "PruneCompletedInboundEvents", "write")()
+	if s == nil || s.db == nil || before.IsZero() {
+		return 0, nil
+	}
+	cutoff := before.UTC().UnixNano()
+	var deleted int64
+	for {
+		result, err := s.db.ExecContext(ctx, `DELETE FROM inbound_events WHERE id IN (
+  SELECT id FROM inbound_events WHERE status = 'done' AND created_at < ? ORDER BY created_at ASC LIMIT 500
+)`, cutoff)
+		if err != nil {
+			return deleted, fmt.Errorf("prune completed inbound events: %w", err)
+		}
+		n, err := result.RowsAffected()
+		deleted += n
+		if err != nil || n < 500 {
+			return deleted, err
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return deleted, ctx.Err()
+		case <-timer.C:
+		}
+	}
 }

@@ -341,15 +341,21 @@ func TestContextCompressionEnqueuesStructuredSummary(t *testing.T) {
 			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
 		})
 	}
-	if len(memory.enqueued) != 1 {
-		t.Fatalf("summary jobs = %#v", memory.enqueued)
+	// 日常滑出窗口的消息先挂到做梦缓冲里，不再每滑出两三条就立刻起一次独立摘要模型调用。
+	if len(memory.enqueued) != 0 {
+		t.Fatalf("routine remember should defer summary to dream, got %#v", memory.enqueued)
 	}
-	job := memory.enqueued[0]
-	if job.Kind != MemoryJobSummary || job.Session != "group:123" || len(job.Events) != 2 || job.Events[0].MessageID != "第一条" || job.Events[1].MessageID != "第二条" {
-		t.Fatalf("summary job = %#v", job)
+	targets := runtime.DreamTargetsForProfile(context.Background(), "")
+	if len(targets) != 1 || targets[0].Session != "group:123" || targets[0].PendingCount != 4 {
+		t.Fatalf("dream targets = %#v", targets)
 	}
 	if runtime.contextSummary(MessageEvent{Kind: EventKindGroup, GroupID: "123"}) != "" {
 		t.Fatal("raw concatenated summary should be hidden when structured memory is enabled")
+	}
+	// 显式调用 enqueueContextSummary（如 /compact 命令）仍立即入队摘要任务。
+	runtime.enqueueContextSummary("group:123", []MessageEvent{{Kind: EventKindGroup, GroupID: "123", UserID: "user", MessageID: "第一条"}})
+	if len(memory.enqueued) != 1 || memory.enqueued[0].Kind != MemoryJobSummary {
+		t.Fatalf("explicit summary job = %#v", memory.enqueued)
 	}
 }
 

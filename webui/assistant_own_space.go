@@ -38,6 +38,10 @@ type ownSpaceWalletPayload struct {
 
 func (h *BotHandler) getOwnSpace(c *gin.Context) {
 	profileID := h.selfNoteProfileID(c)
+	if profileID == "" || h.runtime == nil || h.runtime.ProfileConfig(profileID).ID != profileID {
+		c.JSON(http.StatusOK, ownSpaceResponse{Enabled: false})
+		return
+	}
 	wallet, err := h.sqlite.WalletSummary(c.Request.Context(), profileID, 20)
 	if err != nil {
 		h.writeError(c, http.StatusInternalServerError, "own_space_get", err, "", nil)
@@ -47,12 +51,9 @@ func (h *BotHandler) getOwnSpace(c *gin.Context) {
 	if provider, ok := h.runtime.(interface {
 		RoomSnapshot(context.Context, string) (assistant.RoomState, error)
 	}); ok {
-		state, err := provider.RoomSnapshot(c.Request.Context(), profileID)
-		if err != nil {
-			h.writeError(c, http.StatusInternalServerError, "own_space_get", err, "", nil)
-			return
+		if state, roomErr := provider.RoomSnapshot(c.Request.Context(), profileID); roomErr == nil {
+			room = &state
 		}
-		room = &state
 	}
 	c.JSON(http.StatusOK, ownSpaceResponse{
 		Room:    room,

@@ -45,7 +45,7 @@ func TestLivePromptCacheTailCost(t *testing.T) {
 		item.RawMessage = fmt.Sprintf("Synthetic project note %d: The green team stores meeting notes in the shared notebook. Each milestone has an owner, a deadline, and a verification record. This is test fixture data and requires no action.", i)
 		history = append(history, item)
 	}
-	stable, _ := r.stableGroupHistory(context.Background(), e, cfg, history, true, nil)
+	stable := r.stableGroupHistory(context.Background(), e, cfg, history, true, nil)
 
 	// 尾部块的尺寸照实际来：表达学习压缩后的固定文案约 195 字，
 	// 心情约 60 字。取 200 字代表「加一个这种块」。

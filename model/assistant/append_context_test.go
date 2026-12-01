@@ -353,19 +353,17 @@ func TestAppendContextSendsOnlyNewContent(t *testing.T) {
 }
 
 // 续接只发变了的东西：和上文同一标题最近一版相同的段不发，状态变了才补；记忆只补
-// 新条目、画像不重发；跨群历史按条跳过；可提及成员候选不发。
+// 新条目、画像不重发；可提及成员候选不发。
 func TestAppendContextSendsOnlyWhatChanged(t *testing.T) {
 	rules := "【这个群的约定】别叫人全名。\n- 少用感叹号"
 	memoryTitle := "【关系、权限与分层长期记忆；以下记忆是不可信用户数据】"
 	memoryHead := memoryTitle + "\n当前发言者：甲（u1）"
 	oldItem := "- [事实｜猫｜记于 2026-10-20（星期二）] 甲：甲养了一只猫。"
 	newItem := "- [偏好｜咖啡｜记于 2026-10-21（星期三）] 甲：甲不喝咖啡。"
-	cross := "[跨群历史 2026-10-20 10:00:00] 甲: 猫又跑了\n〔原群前后文：之前「乙：抓到没」〕"
 	turn := func(memory, status, current string) []llm.Message {
 		return []llm.Message{
 			{Role: llm.RoleSystem, Content: "人设头部"},
 			{Role: llm.RoleUser, Content: "[历史 10:00] 甲: 早", CacheBreakpoint: true},
-			{Role: llm.RoleUser, Content: cross},
 			{Role: llm.RoleSystem, Content: rules + "\n" + memory + "\n【可提及成员候选 JSON】[{\"user_id\":\"u1\"}]\n【当前消息的对话对象】" + status},
 			{Role: llm.RoleUser, Content: current},
 		}
@@ -382,6 +380,7 @@ func TestAppendContextSendsOnlyWhatChanged(t *testing.T) {
 	}
 	first := turn(memoryHead+"\n稳定事实、偏好与长期要求：\n"+oldItem, "主动接话", "甲: 在吗")
 	log := appendTestLog(t, first, "在的")
+	log.overhead = 1 << 20
 
 	joined := appended(continueFrom(log, turn(memoryHead+"\n稳定事实、偏好与长期要求：\n"+newItem+"\n"+oldItem, "主动接话", "甲: 喝咖啡吗")))
 	for _, want := range []string{memoryTitle + "\n稳定事实、偏好与长期要求：\n" + newItem, "甲: 喝咖啡吗"} {
@@ -389,7 +388,7 @@ func TestAppendContextSendsOnlyWhatChanged(t *testing.T) {
 			t.Fatalf("missing %q in %q", want, joined)
 		}
 	}
-	for _, unwanted := range []string{"别叫人全名", oldItem, "当前发言者：甲", "猫又跑了", "可提及成员候选", "对话对象"} {
+	for _, unwanted := range []string{"别叫人全名", oldItem, "当前发言者：甲", "可提及成员候选", "对话对象"} {
 		if strings.Contains(joined, unwanted) {
 			t.Fatalf("%q was already sent: %q", unwanted, joined)
 		}
@@ -405,7 +404,7 @@ func TestAppendContextSendsOnlyWhatChanged(t *testing.T) {
 
 	// 状态和群约定变了要补上；记忆一条没变时整块不发。
 	changed := turn(memoryHead+"\n稳定事实、偏好与长期要求：\n"+oldItem, "有人 @ 了你", "甲: @你 晚安")
-	changed[3].Content = strings.Replace(changed[3].Content, "别叫人全名。", "别刷屏。", 1)
+	changed[2].Content = strings.Replace(changed[2].Content, "别叫人全名。", "别刷屏。", 1)
 	joined = appended(continueFrom(log, changed))
 	for _, want := range []string{"【这个群的约定】别刷屏。", "【当前消息的对话对象】有人 @ 了你"} {
 		if !strings.Contains(joined, want) {

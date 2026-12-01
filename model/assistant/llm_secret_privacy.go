@@ -620,6 +620,7 @@ func secretPrivacyLocalFromContext(ctx context.Context) map[string]bool {
 var secretPrivacyDataPurposes = map[string]bool{
 	PurposeMemoryExtract:        true,
 	PurposeMemorySummary:        true,
+	PurposeMemoryDream:          true,
 	PurposeContextSummary:       true,
 	PurposeRelationshipEvaluate: true,
 	PurposeGroupStyle:           true,

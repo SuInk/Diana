@@ -19,7 +19,7 @@ func TestMemoryAndSocialPromptSpecsKeepOriginalBytes(t *testing.T) {
 	}{
 		{promptMemoryGateSpec, memoryGateSystemPrompt},
 		{promptMemorySummarySpec, memorySummarySystemPrompt},
-		{promptRelationshipEvaluationSpec, relationshipEvaluationSystemPrompt},
+		{promptMemoryDreamSpec, memoryDreamSystemPrompt},
 		{promptImageOCRSpec, strings.Replace(promptImageOCRSpec.Default, "代码块。", "代码块。图片没有可辨文字时只返回“[无可辨文字]”。", 1)},
 		{promptWelcomeGeneratorSpec, welcomeGeneratorPrompt},
 	} {
@@ -30,13 +30,13 @@ func TestMemoryAndSocialPromptSpecsKeepOriginalBytes(t *testing.T) {
 }
 
 // 解析输出的提示词被改写后，锁定的输出格式仍然跟在后面。
-func TestRelationshipPromptOverrideKeepsJSONContract(t *testing.T) {
-	cfg := BotConfig{PromptOverrides: PromptOverrides{promptRelationshipEvaluationSpec.Key: "只看对方有没有骂人。"}}
-	got := cfg.prompt(promptRelationshipEvaluationSpec)
-	if !strings.HasPrefix(got, "只看对方有没有骂人。\n15. 只输出一个合法 JSON 对象") {
+func TestMemoryDreamPromptOverrideKeepsJSONContract(t *testing.T) {
+	cfg := BotConfig{PromptOverrides: PromptOverrides{promptMemoryDreamSpec.Key: "优先合并重复记忆并清理谣言。"}}
+	got := cfg.prompt(promptMemoryDreamSpec)
+	if !strings.HasPrefix(got, "优先合并重复记忆并清理谣言。\n8. 调用 dream_submit") {
 		t.Fatalf("override lost the contract: %q", got)
 	}
-	if strings.Contains(got, "关系变化评估器") {
+	if strings.Contains(got, "离线记忆巩固器") {
 		t.Fatalf("default body leaked into override: %q", got)
 	}
 }

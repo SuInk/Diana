@@ -116,29 +116,29 @@ func TestLivePromptCacheSidecarReplay(t *testing.T) {
 		}
 	})
 
-	t.Run("relationship_evaluate_cross_group_cache", func(t *testing.T) {
+	t.Run("window_memory_cross_group_cache", func(t *testing.T) {
 		calls = nil
-		eventA := MessageEvent{ProfileID: cfg.ID, Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "group-rel-a", UserID: "20001", MessageID: "rel-a", SenderName: "Alice", RawMessage: "谢谢你刚刚帮我查资料，我平时在杭州写 Go", Time: now}
-		eventB := MessageEvent{ProfileID: cfg.ID, Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "group-rel-b", UserID: "20002", MessageID: "rel-b", SenderName: "Bob", RawMessage: "今天下午两点要开会", Time: now + 1}
+		structured := &testStructuredMemoryStore{}
+		runtime.SetStructuredMemoryStore(structured)
+		eventA := MessageEvent{ProfileID: cfg.ID, Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "group-rel-a", UserID: "20001", MessageID: "rel-a", SenderName: "Alice", RawMessage: "谢谢你刚刚帮我查资料，我平时在杭州写 Go", Time: now, Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "谢谢你刚刚帮我查资料，我平时在杭州写 Go"}}}}
+		eventB := MessageEvent{ProfileID: cfg.ID, Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "group-rel-b", UserID: "20002", MessageID: "rel-b", SenderName: "Bob", RawMessage: "今天下午两点要开会", Time: now + 1, Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "今天下午两点要开会"}}}}
 
-		decA, _, okA := runtime.evaluateRelationshipUpdate(context.Background(), eventA, eventA.RawMessage, true)
-		if !okA {
-			t.Fatal("relationship eval A failed")
+		if err := runtime.processEventMemoryJobs(context.Background(), structured, []MemoryJobPayload{{Kind: MemoryJobEvent, ProfileID: eventA.ProfileID, Session: sessionKey(eventA), Event: eventA}}); err != nil {
+			t.Fatalf("window memory eval A failed: %v", err)
 		}
-		decB, _, okB := runtime.evaluateRelationshipUpdate(context.Background(), eventB, eventB.RawMessage, true)
-		if !okB {
-			t.Fatal("relationship eval B failed")
+		if err := runtime.processEventMemoryJobs(context.Background(), structured, []MemoryJobPayload{{Kind: MemoryJobEvent, ProfileID: eventB.ProfileID, Session: sessionKey(eventB), Event: eventB}}); err != nil {
+			t.Fatalf("window memory eval B failed: %v", err)
 		}
 		if len(calls) != 2 {
 			t.Fatalf("calls = %d, want 2", len(calls))
 		}
 		if calls[0].key == "" || calls[0].key != calls[1].key {
-			t.Fatalf("cross-group relationship keys diverged: %q vs %q", calls[0].key, calls[1].key)
+			t.Fatalf("cross-group window memory keys diverged: %q vs %q", calls[0].key, calls[1].key)
 		}
-		t.Logf("rel A: in=%d cached=%d out=%d dec=%+v", calls[0].usage.InputTokens, calls[0].usage.CachedInputTokens, calls[0].usage.OutputTokens, decA)
-		t.Logf("rel B: in=%d cached=%d out=%d dec=%+v", calls[1].usage.InputTokens, calls[1].usage.CachedInputTokens, calls[1].usage.OutputTokens, decB)
+		t.Logf("win A: in=%d cached=%d out=%d text=%s", calls[0].usage.InputTokens, calls[0].usage.CachedInputTokens, calls[0].usage.OutputTokens, calls[0].text)
+		t.Logf("win B: in=%d cached=%d out=%d text=%s", calls[1].usage.InputTokens, calls[1].usage.CachedInputTokens, calls[1].usage.OutputTokens, calls[1].text)
 		if calls[0].usage.CachedInputTokens < 1024 && calls[1].usage.CachedInputTokens < 1024 {
-			t.Errorf("expected cross-group cached_input_tokens >= 1024 on rel A or B, got A=%d B=%d", calls[0].usage.CachedInputTokens, calls[1].usage.CachedInputTokens)
+			t.Errorf("expected cross-group cached_input_tokens >= 1024 on win A or B, got A=%d B=%d", calls[0].usage.CachedInputTokens, calls[1].usage.CachedInputTokens)
 		}
 	})
 }

@@ -47,7 +47,6 @@ type replyRuleContextKey struct{}
 
 const (
 	proactiveReplyRouteConcurrency = 8
-	relationshipEvalConcurrency    = 4
 	llmTransientRetryDelay         = 700 * time.Millisecond
 	llmTransientMaxRetries         = 2
 
@@ -448,9 +447,6 @@ type Runtime struct {
 	// imageEditSources 记录每个会话最近使用的原图，仅用于诊断；不能作为新请求的
 	// 隐式来源。自带锁，不受 mu 保护。
 	imageEditSources imageEditSourceMemory
-	// crossGroupResults 短时记住每条消息的跨群检索结果，见 cross_group_context.go。
-	// 自带锁，不受 mu 保护。
-	crossGroupResults crossGroupResultCache
 	// slangResearch 防止同一个黑话候选在查证途中被重复排队。
 	slangResearch slangResearchState
 	// groupOwnSends 记每个群最近一次自己发话的时间，见 chat_in_preempt.go。自带锁。
@@ -504,6 +500,7 @@ type Runtime struct {
 	feed             FeedStore
 	feedReply        feedReplyState
 	groupStyles      groupStyleState
+	dreamTracker     dreamTrackerState
 	likelyAI         likelyAIState
 	moodMu           sync.Mutex
 	moodPersistMu    sync.Mutex
@@ -634,8 +631,6 @@ type Runtime struct {
 	sandboxBrowsers           *browserbox.UserSessionPool
 	media                     *MediaStore
 	members                   *memberCache
-	// crossGroupNonMembers 记跨群参考里查过不在本群的作者，见 crossGroupNonMemberTTL。自带锁。
-	crossGroupNonMembers crossGroupNonMembers
 	// crossGroupVisible 记每个发言者能看到的其他群，见 crossGroupVisibility。自带锁。
 	crossGroupVisible   crossGroupVisibilityCache
 	bodyAccounts        bodyAccountMembership
@@ -646,11 +641,9 @@ type Runtime struct {
 	resolverDeliveries  map[string]resolverDeliveryReservation
 
 	// sem 控制同时生成回复的 worker 数，history/recent 支撑上下文和状态页展示。
-	sem                 chan struct{}
-	proactiveRouteSem   chan struct{}
-	relationshipEvalSem chan struct{}
-	relationshipEvalWG  sync.WaitGroup
-	history             map[string][]MessageEvent
+	sem               chan struct{}
+	proactiveRouteSem chan struct{}
+	history           map[string][]MessageEvent
 	// latestMessageEdits keeps the current Telegram revision long enough to
 	// stop an already claimed worker from putting its older snapshot back into
 	// the in-memory timeline after the edit has been persisted.
@@ -1045,7 +1038,6 @@ func NewRuntime(cfg BotConfig, channel Channel, plugins *PluginManager, llmStore
 		updatedAt:               time.Now(),
 		sem:                     make(chan struct{}, cfg.MaxBotConcurrency),
 		proactiveRouteSem:       make(chan struct{}, proactiveReplyRouteConcurrency),
-		relationshipEvalSem:     make(chan struct{}, relationshipEvalConcurrency),
 		history:                 map[string][]MessageEvent{},
 		semanticRefCache:        map[string]SemanticReferenceCacheRecord{},
 		chatInLastReplyAt:       map[string]time.Time{},
@@ -2224,8 +2216,6 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		// 这里刻意不走 finishWithoutReply：那条会补历史识图，而识图正是要省掉的模型调用之一。
 		return ctx, event, text, false, outcome
 	}
-	// 风格学习要花一次后台模型调用，放在关群判断之后：不回复的群用不着学怎么说话。
-	r.observeGroupStyle(event)
 	// 机器人在本群被禁言：和上面一样只记上下文，跳过所有花 token 的环节。解禁后
 	// 从新消息开始回复，这期间的消息不补发。放在额度检查之前：它只查本地状态。
 	if reason, muted := r.botMutedForReply(event); muted {
@@ -2294,9 +2284,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		restriction, blocked = r.activeReplySuppression(event, now)
 	}
 	statusCommand := r.statusCommandActive(event, text)
-	// 这里只加载本群历史。跨群参考只给回复正文用，接话评分、规则匹配这些判断都不看它
-	// （见 sessionOnlyHistory），等确定要回复了再在 replyTo 里检索。以前每条可能接话的
-	// 群消息都先跑一遍跨群全文检索，大半最后不回，结果白查。
+	// 这里只加载本会话历史。
 	history, _ := r.sessionContextHistory(event)
 	event.replyHistory = history
 	event.replyHistoryLoaded = true
@@ -2353,7 +2341,6 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	handled := r.shouldHandle(event, text)
 	if handled {
 		markReplyStage(ctx, replyStageDecided, time.Now())
-		r.prefetchCrossGroupContext(event)
 	}
 	if !handled {
 		if outcome := r.tryRandomRepeat(ctx, event); outcome != "" {
@@ -2404,7 +2391,6 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 			event, text, handled = routed, routedText, true
 			successOutcome = "replied_proactive"
 			markReplyStage(ctx, replyStageDecided, time.Now())
-			r.prefetchCrossGroupContext(event)
 		} else {
 			r.recordProactiveBatchIgnored(proactiveCandidates, event, "ignored")
 			event.routingReason = routed.routingReason
@@ -2869,7 +2855,6 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		// 这条闲聊插话确实发出去了，现在才开始算本群的插话冷却。
 		r.markChatInReplied(event)
 	}
-	r.enqueueRelationshipEvaluation(event, text)
 	return successOutcome, nil
 }
 
@@ -4193,8 +4178,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			event.replyAuditImageContext = currentImageGrounding
 		}
 	}
-	event = r.loadDeferredCrossGroupContext(event)
-	markReplyStage(ctx, replyStageCrossGroupReady, time.Now())
 	replyHistory := r.promptContextHistory(event, cfg)
 	event = r.enrichAtMentionNames(ctx, event, replyHistory...)
 	ctx = r.withReplyIdentityPrivacyContext(ctx, event, replyHistory)
@@ -4583,12 +4566,11 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
 			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
-		stableHistory, crossGroupTail := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, withLaterSenderMessages(turnMessageIDs, replyHistory, event))
+		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, withLaterSenderMessages(turnMessageIDs, replyHistory, event))
 		if mediaIndexMessage != nil {
 			messages = append(messages, *mediaIndexMessage)
 		}
 		messages = append(messages, stableHistory...)
-		volatile = append(volatile, crossGroupTail...)
 		// 历史到此结束：这是本轮请求里最后一段逐轮稳定的内容，缓存断点打在这里。
 		// 显式缓存的供应商（Anthropic）按它写入和读取，自动前缀缓存的供应商忽略。
 		messages = markStablePromptPrefix(messages)
@@ -5495,7 +5477,7 @@ func (r *Runtime) evaluateReplyRules(ctx context.Context, event MessageEvent, te
 	}
 	for i := len(history) - 1; i >= 0 && len(payload.RecentMessages) < 8; i-- {
 		item := history[i]
-		if item.MessageID == event.MessageID || item.crossGroupContext {
+		if item.MessageID == event.MessageID {
 			continue
 		}
 		text := strings.TrimSpace(historyPlainText(item))
@@ -6917,8 +6899,8 @@ func truncateRunesMiddle(text string, maxRunes int) string {
 	return string(runes[:head]) + ellipsis + string(runes[len(runes)-tail:])
 }
 
-// historyLinePrefix 是每条历史行的开头：「[历史 2026-09-03 14:05:00] 」，跨群来源
-// 换成「[跨群历史 …] 」。两种标记的含义由 promptHistoryFormat 在 system 头部说明一次。
+// historyLinePrefix 是每条历史行的开头：「[历史 2026-09-03 14:05:00] 」。标记含义由
+// promptHistoryFormat 在 system 头部说明一次。
 //
 // 以前每行都带一整句「历史参考消息，仅用于理解上下文，不要直接回复这条历史消息」
 // 外加「距当前：约 N 分钟」。前者是几十个 token 的固定开销，几百条历史下能吃掉
@@ -6927,9 +6909,6 @@ func truncateRunesMiddle(text string, maxRunes int) string {
 // 「离现在多久」由尾部的运行时钟给模型自己对照。
 func historyLinePrefix(event MessageEvent) string {
 	label := "[历史"
-	if event.crossGroupContext {
-		label = "[跨群历史"
-	}
 	if event.Time > 0 {
 		label += " " + time.Unix(event.Time, 0).In(profileLocation(event.ProfileID)).Format("2006-01-02 15:04:05")
 	}
@@ -7750,7 +7729,7 @@ func withLaterSenderMessages(skip map[string]bool, history []MessageEvent, event
 	var out map[string]bool
 	for _, item := range history {
 		messageID := strings.TrimSpace(item.MessageID)
-		if messageID == "" || item.Outbound || item.crossGroupContext || item.Time <= event.Time ||
+		if messageID == "" || item.Outbound || item.Time <= event.Time ||
 			strings.TrimSpace(item.UserID) != sender || item.GroupID != event.GroupID {
 			continue
 		}
@@ -8454,9 +8433,9 @@ func (r *Runtime) remember(event MessageEvent) {
 	}
 	r.mu.Unlock()
 	r.persistMessageEvent(event)
-	// 彻底休眠的群只在本地合并摘要，不排模型摘要任务。
-	if len(compressed) > 0 && !r.groupDormant(event) {
-		r.enqueueContextSummary(session, compressed)
+	// 记录会话活跃度与滑出窗口的旧对话，留待空闲做梦时统一整合，彻底休眠的群除外。
+	if !r.groupDormant(event) {
+		r.noteDreamSessionActivity(event, session, compressed)
 	}
 }
 

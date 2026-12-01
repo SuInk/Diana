@@ -7,6 +7,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"strings"
@@ -154,7 +155,7 @@ CREATE TABLE IF NOT EXISTS memory_sources (
 
 CREATE TABLE IF NOT EXISTS memory_jobs (
   id TEXT PRIMARY KEY,
-  kind TEXT NOT NULL CHECK (kind IN ('event', 'summary')),
+  kind TEXT NOT NULL CHECK (kind IN ('event', 'summary', 'dream')),
   session TEXT NOT NULL,
   payload TEXT NOT NULL,
   status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'done')),
@@ -543,6 +544,71 @@ SELECT ?, user_id, display_name, favorability, message_count, memories, '', last
 		return err
 	}
 	if _, err := tx.Exec(`ALTER TABLE user_profiles_scoped RENAME TO user_profiles`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// migrateMemoryJobsDreamKind 为旧库的 memory_jobs.kind 放开 'dream' 枚举。
+// 存量库的表定义里带 CHECK (kind IN ('event', 'summary'))，SQLite 改不了已有表的
+// CHECK 约束，只能在检测到旧定义时原位重建表并保留全部待跑与已完成记录。
+// 一次性升级迁移代码自加入起保留 6 个月。
+func (s *SQLiteStore) migrateMemoryJobsDreamKind() error {
+	var createSQL sql.NullString
+	err := s.db.QueryRow(`SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'memory_jobs'`).Scan(&createSQL)
+	if errors.Is(err, sql.ErrNoRows) || !createSQL.Valid {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect memory_jobs schema: %w", err)
+	}
+	if strings.Contains(createSQL.String, "'dream'") {
+		return nil
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.Exec(`
+CREATE TABLE IF NOT EXISTS memory_jobs_v2 (
+  id TEXT PRIMARY KEY,
+  kind TEXT NOT NULL CHECK (kind IN ('event', 'summary', 'dream')),
+  session TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending', 'processing', 'done')),
+  attempts INTEGER NOT NULL DEFAULT 0 CHECK (attempts >= 0),
+  available_at INTEGER NOT NULL,
+  lease_owner TEXT,
+  lease_until INTEGER,
+  last_error TEXT,
+  consecutive_timeouts INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL,
+  updated_at INTEGER NOT NULL,
+  completed_at INTEGER
+)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`
+INSERT INTO memory_jobs_v2 (
+  id, kind, session, payload, status, attempts, available_at, lease_owner, lease_until,
+  last_error, consecutive_timeouts, created_at, updated_at, completed_at
+)
+SELECT id, kind, session, payload, status, attempts, available_at, lease_owner, lease_until,
+       last_error, COALESCE(consecutive_timeouts, 0), created_at, updated_at, completed_at
+FROM memory_jobs`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DROP TABLE memory_jobs`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`ALTER TABLE memory_jobs_v2 RENAME TO memory_jobs`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_memory_jobs_claim ON memory_jobs(status, available_at, created_at, id)`); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`CREATE INDEX IF NOT EXISTS idx_memory_jobs_lease ON memory_jobs(status, lease_until)`); err != nil {
 		return err
 	}
 	return tx.Commit()

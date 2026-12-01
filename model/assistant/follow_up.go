@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"log"
 	"regexp"
 	"strings"
@@ -368,19 +369,28 @@ func (r *Runtime) recordFollowUpFailure(ctx context.Context, kind followUpKind, 
 	if err == nil {
 		return
 	}
-	log.Printf("diana %s follow-up %s failed: %v", kind, stage, err)
+	superseded := errors.Is(err, errReplyTriggerSuperseded) || errors.Is(err, context.Canceled)
+	log.Printf("diana %s follow-up %s failed (superseded=%t): %v", kind, stage, superseded, err)
 	writer := r.appLogWriter()
 	if writer == nil {
 		return
+	}
+	logKind := applog.KindError
+	level := applog.LevelError
+	message := kind.label() + "失败"
+	if superseded {
+		logKind = applog.KindOperation
+		level = applog.LevelInfo
+		message = kind.label() + "已让位"
 	}
 	// 失败本身不该再被上游取消卡住，审计用自己的短超时。
 	auditCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()
 	_ = writer.AppendLog(auditCtx, applog.Entry{
-		Kind:    applog.KindError,
-		Level:   applog.LevelError,
+		Kind:    logKind,
+		Level:   level,
 		Action:  "follow_up",
-		Message: kind.label() + "失败",
+		Message: message,
 		Detail:  stage + ": " + err.Error(),
 		Actor:   strings.TrimSpace(source.UserID),
 		Target:  strings.TrimSpace(firstNonEmpty(source.GroupID, source.UserID)),

@@ -1558,15 +1558,33 @@ func (r *Runtime) wakeInboundWorkers() {
 	}
 }
 
+// ScopedPendingInboundStore 只统计当前仍在配置中的机器人队列积压，排除已删除机器人的历史孤儿事件。
+type ScopedPendingInboundStore interface {
+	PendingInboundCountForProfiles(ctx context.Context, profileIDs []string) (int, error)
+}
+
 func (r *Runtime) pendingInboundCount() int {
 	r.mu.RLock()
 	store := r.inboundStore
+	profiles := make([]string, 0, len(r.profileOrder))
+	for _, id := range r.profileOrder {
+		if id = strings.TrimSpace(id); id != "" {
+			profiles = append(profiles, id)
+		}
+	}
 	r.mu.RUnlock()
 	if store == nil {
 		return 0
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 250*time.Millisecond)
 	defer cancel()
+	if scoped, ok := store.(ScopedPendingInboundStore); ok && len(profiles) > 0 {
+		count, err := scoped.PendingInboundCountForProfiles(ctx, profiles)
+		if err != nil {
+			return 0
+		}
+		return count
+	}
 	count, err := store.PendingInboundCount(ctx)
 	if err != nil {
 		return 0

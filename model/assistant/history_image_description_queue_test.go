@@ -439,7 +439,7 @@ func TestPromptHistoryWaitsForUndescribedImages(t *testing.T) {
 	runtime.beginHistoryImageDescriptionForeground()
 	defer runtime.endHistoryImageDescriptionForeground()
 
-	stable, _ := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), []MessageEvent{item}, true, nil)
+	stable := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), []MessageEvent{item}, true, nil)
 	var text strings.Builder
 	for _, message := range stable {
 		text.WriteString(message.Content)

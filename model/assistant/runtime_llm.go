@@ -1816,23 +1816,19 @@ func runtimeLLMMessageEmpty(msg llm.Message) bool {
 
 // contextHistory 返回当前会话历史副本。
 func (r *Runtime) contextHistory(event MessageEvent) []MessageEvent {
-	current, store := r.sessionContextHistory(event)
-	if store == nil {
-		return current
-	}
-	crossGroup := r.crossGroupContextEvents(event, store)
-	return mergeCrossGroupContextHistory(current, crossGroup)
+	current, _ := r.sessionContextHistory(event)
+	return current
 }
 
-// sessionContextHistory returns only the current conversation. Background
-// memory extraction uses this path because its recent-message prompt does not
-// need an expensive cross-group semantic search for every queued event.
+// sessionHistory 返回当前会话历史副本。
+func (r *Runtime) sessionHistory(event MessageEvent) []MessageEvent {
+	current, _ := r.sessionContextHistory(event)
+	return current
+}
+
+// sessionContextHistory returns only the current conversation.
 func (r *Runtime) sessionContextHistory(event MessageEvent) ([]MessageEvent, MessageHistoryStore) {
 	if event.replyHistoryLoaded {
-		// 历史已经在本轮更早的地方加载过，直接用缓存并且不返回 store：
-		// 返回 store 会让 contextHistory 顺手补一次跨群检索，而这条正是回复
-		// 热路径，每轮会走好几次，等于凭空多出好几次全表文本搜索。跨群上下文
-		// 在历史首次加载时就已经并进去了。
 		return append([]MessageEvent(nil), event.replyHistory...), nil
 	}
 	session := sessionKey(event)

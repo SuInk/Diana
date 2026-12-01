@@ -546,7 +546,7 @@ func (r *Runtime) proactiveRecentHistory(event MessageEvent) []MessageEvent {
 	// 「没人接就别再说」也就跟着失效。
 	visible := history[:0]
 	for _, item := range history {
-		if !item.crossGroupContext && (event.Kind != EventKindGroup || item.GroupID == "" || item.GroupID == event.GroupID) {
+		if event.Kind != EventKindGroup || item.GroupID == "" || item.GroupID == event.GroupID {
 			visible = append(visible, item)
 		}
 	}
@@ -726,7 +726,7 @@ func (r *Runtime) generateProactiveMessage(ctx context.Context, cfg BotConfig, e
 		Content:  r.systemPromptWithRelationship(source, nil, true, relationship),
 		Priority: llm.MessagePrioritySystem,
 	}}
-	history := sessionOnlyHistory(r.promptContextHistory(source, cfg))
+	history := r.promptContextHistory(source, cfg)
 	if len(history) > proactivePromptHistoryLimit {
 		history = history[len(history)-proactivePromptHistoryLimit:]
 	}

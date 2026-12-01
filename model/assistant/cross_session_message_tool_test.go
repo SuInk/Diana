@@ -815,7 +815,7 @@ func TestCrossSessionForwardRecoversHistoricalQuote(t *testing.T) {
 				}
 				items := []MessageEvent{{MessageID: "70002", Quoted: quote}}
 				if persisted {
-					runtime.messageStore = &crossGroupHistoryStore{recent: map[string][]MessageEvent{session: items}}
+					runtime.messageStore = &memoryMessageHistoryStore{events: map[string][]MessageEvent{session: items}}
 				} else {
 					runtime.history[session] = items
 				}

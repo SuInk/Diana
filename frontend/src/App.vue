@@ -223,6 +223,7 @@ import {
   CalendarClock,
   FileClock,
   Heart,
+  BookOpenCheck,
   FolderOpen,
   LayoutGrid,
   MessageCircle,
@@ -313,6 +314,7 @@ const viewComponents: Record<ViewID, Component> = {
   workspace: WorkspaceView,
   logs: RecordsView,
   favorability: RecordsView,
+  ledger: RecordsView,
   settings: SettingsView
 };
 
@@ -434,6 +436,7 @@ const viewTitles: Record<ViewID, string> = {
   "self-notes": "小窝",
   logs: "运行记录",
   favorability: "运行记录",
+  ledger: "运行记录",
   settings: "设置"
 };
 
@@ -568,6 +571,7 @@ function navIcon(id: ViewID): Component {
     workspace: FolderOpen,
     logs: FileClock,
     favorability: Heart,
+    ledger: BookOpenCheck,
     settings: Wrench
   };
   return icons[id] ?? LayoutGrid;

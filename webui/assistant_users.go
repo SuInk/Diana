@@ -274,7 +274,7 @@ func (h *BotHandler) getAssistantUser(c *gin.Context) {
 	if profile.Portrait == nil {
 		profile.Portrait = []assistant.UserPortraitTrait{}
 	}
-	memories, err := h.sqlite.ListStructuredMemoriesBySubject(c.Request.Context(), profile.BotProfileID, userID, 100)
+	memories, err := h.sqlite.ListStructuredMemoriesBySubject(c.Request.Context(), profile.BotProfileID, userID, 500)
 	if err != nil {
 		h.writeError(c, http.StatusInternalServerError, "users_get", err, userID, nil)
 		return

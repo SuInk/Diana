@@ -77,18 +77,17 @@ func TestGlobalStyleNeedsTwoGroups(t *testing.T) {
 	}
 }
 
-// 群消息进来时顺带检查整体风格：过期的自动重新归纳，手动写的不动。
+// 做梦刷新群风格后顺带检查整体风格：过期的自动重新归纳，手动写的不动。
 func TestObserveRefreshesStaleGlobalStyleButKeepsManual(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{"重新归纳的整体风格"}}
-	runtime, styles, event := groupStyleTestRuntime(t, 0, provider)
+	runtime, styles, _ := groupStyleTestRuntime(t, 0, provider)
 	ctx := context.Background()
 	now := time.Now()
 	_ = styles.SaveGroupStyle(ctx, GroupStyle{ProfileID: "bot", GroupID: "g1", Text: "一群", UpdatedAt: now})
 	_ = styles.SaveGroupStyle(ctx, GroupStyle{ProfileID: "bot", GroupID: "g2", Text: "二群", UpdatedAt: now})
 	_ = styles.SaveGroupStyle(ctx, GroupStyle{ProfileID: "bot", GroupID: GlobalStyleGroupID, Text: "旧的", UpdatedAt: now.Add(-2 * groupStyleRefreshAfter)})
 
-	runtime.observeGroupStyle(event)
-	runtime.groupStyles.learning.Wait()
+	runtime.refreshGlobalStyle(ctx, "bot", now)
 	if saved, _, _ := styles.GroupStyle(ctx, "bot", GlobalStyleGroupID); saved.Text != "重新归纳的整体风格" {
 		t.Fatalf("stale global style not refreshed: %#v", saved)
 	}
@@ -97,10 +96,7 @@ func TestObserveRefreshesStaleGlobalStyleButKeepsManual(t *testing.T) {
 	manual, _, _ := styles.GroupStyle(ctx, "bot", GlobalStyleGroupID)
 	manual.UpdatedAt = now.Add(-2 * groupStyleRefreshAfter)
 	_ = styles.SaveGroupStyle(ctx, manual)
-	other := event
-	other.GroupID = "g2"
-	runtime.observeGroupStyle(other)
-	runtime.groupStyles.learning.Wait()
+	runtime.refreshGlobalStyle(ctx, "bot", now)
 	if saved, _, _ := styles.GroupStyle(ctx, "bot", GlobalStyleGroupID); saved.Text != "主人写的整体风格" || len(provider.requests) != 1 {
 		t.Fatalf("manual global style overwritten: %#v calls=%d", saved, len(provider.requests))
 	}

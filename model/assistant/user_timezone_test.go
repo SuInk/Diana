@@ -134,7 +134,7 @@ func TestRuntimeClockPromptAddsSpeakerTimezoneOnlyWhenRecorded(t *testing.T) {
 // 画像：等对方专门报一句「我在 Europe/Berlin」是等不到的，而这一栏一旦空着，
 // 模型就只能拿机器人自己的时钟去猜对方几点。
 func TestRelationshipEvaluatorDerivesTimezoneFromResidence(t *testing.T) {
-	prompt := relationshipEvaluationSystemPrompt
+	prompt := memoryGateSystemPrompt
 	for _, want := range []string{
 		"不用等对方专门报时区",
 		"记下了能唯一确定时区的居住地",

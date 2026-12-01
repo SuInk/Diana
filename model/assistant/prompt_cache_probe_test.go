@@ -358,6 +358,30 @@ func TestPromptCacheScopeIsolatesParallelSubtasks(t *testing.T) {
 	}
 }
 
+func TestSystemBreakpointSuppressesExpectedSingleShotDivergence(t *testing.T) {
+	prev := observePromptCachePayload(llm.GenerateRequest{
+		Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "静态系统规则", CacheBreakpoint: true},
+			{Role: llm.RoleUser, Content: "动态输入 A"},
+		},
+	})
+	curr := observePromptCachePayload(llm.GenerateRequest{
+		Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "静态系统规则", CacheBreakpoint: true},
+			{Role: llm.RoleUser, Content: "动态输入 B"},
+		},
+	})
+	div := comparePromptCachePayload(prev, curr)
+	if !div.Expected(prev) {
+		t.Fatalf("expected SystemBreakpoint to treat messages[0] change as expected, got %+v", div)
+	}
+	for _, purpose := range []string{PurposeGroupStyle, PurposeRSSWatchJudge, "image_question", "mobile_social_curate"} {
+		if !isSharedPrefixPromptCachePurpose(purpose) {
+			t.Errorf("purpose %q should use shared prefix cache routing", purpose)
+		}
+	}
+}
+
 type capturingKeyProvider struct {
 	onGenerate func(req llm.GenerateRequest)
 }

@@ -235,13 +235,3 @@ func TestReviewRepro12_ConfigSaveDoesNotBlockMessageHandling(t *testing.T) {
 		t.Error("配置落盘期间读取机器人配置被阻塞（写锁内做磁盘 I/O）")
 	}
 }
-
-// mutateTestProfile 改掉只有一台机器人的测试运行时里那台的配置。
-func mutateTestProfile(r *Runtime, mutate func(*BotConfig)) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	for id, profile := range r.profileConfigs {
-		mutate(&profile)
-		r.profileConfigs[id] = profile
-	}
-}

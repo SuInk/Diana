@@ -15,7 +15,7 @@
           :style="{ gridTemplateColumns: `${labelWidth}px repeat(${columns.length}, minmax(${cellSize}px, 1fr))` }"
           @mouseleave="pointed = null"
         >
-          <span />
+          <span class="calendar-corner" />
           <span v-for="(week, index) in columns" :key="`m${index}`" class="calendar-month muted">{{ week.month ? `${week.month}月` : "" }}</span>
           <template v-for="weekday in 7" :key="`r${weekday}`">
             <span class="calendar-weekday muted">{{ weekday % 2 === 1 && weekday < 7 ? weekdayShort[weekday - 1] : "" }}</span>
@@ -190,6 +190,15 @@ const footnote = computed(() => {
   white-space: nowrap;
 }
 
+.calendar-corner,
+.calendar-weekday {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding-right: 4px;
+  background: var(--surface);
+}
+
 .calendar-weekday {
   align-self: center;
   font-size: 10px;
@@ -202,8 +211,8 @@ const footnote = computed(() => {
   padding: 0;
   border: none;
   border-radius: 2px;
-  /* GitHub 给每格描一圈很淡的边，空格子在深色底上也认得出是格子。 */
-  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.08);
+  /* 给每格描一圈细边，浅色和深色底上空格子都清晰成列。 */
+  box-shadow: inset 0 0 0 1px var(--border);
   cursor: pointer;
 }
 

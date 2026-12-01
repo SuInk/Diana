@@ -797,7 +797,7 @@ function openLogsWithRange(extra: {
 }
 
 function openEventsWithRange(extra: {
-  result?: "all" | "replied" | "not_replied" | "pending" | "error" | "notice";
+  result?: "all" | "replied" | "not_replied" | "processing" | "pending" | "error" | "notice";
   group?: string;
   q?: string;
   event?: string;

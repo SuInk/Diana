@@ -899,15 +899,21 @@ func TestRelationshipEvaluatorRecordsMergedBeforeAndAfterScores(t *testing.T) {
 		},
 	}
 	r.SetUserMemoryStore(memory)
+	structured := &testStructuredMemoryStore{}
+	r.SetStructuredMemoryStore(structured)
 	r.llmFactory = func() (LLMProvider, error) {
 		return &sequenceLLMProvider{replies: []string{
-			`{"should_update":true,"delta":1,"confidence":0.95,"reason":"夸奖了机器人","portrait":[]}`,
+			`{"memories":[],"relationships":[{"user_id":"` + identityTestQQOwner + `","should_update":true,"delta":1,"confidence":0.95,"reason":"夸奖了机器人","portrait":[]}]}`,
 		}}, nil
 	}
 	bindQQOwnerToTelegram(t, r, channel)
 
 	event := r.withLinkedOwner(identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "干得漂亮"))
-	<-r.enqueueRelationshipEvaluation(event, "干得漂亮")
+	if err := r.processEventMemoryJobs(context.Background(), structured, []MemoryJobPayload{{
+		Kind: MemoryJobEvent, ProfileID: event.ProfileID, Session: sessionKey(event), Event: event,
+	}}); err != nil {
+		t.Fatal(err)
+	}
 
 	if memory.profiles["qq\x00"+identityTestQQOwner].Favorability != 190 || memory.profiles["tg\x00"+identityTestTGUser].Favorability != 21 {
 		t.Fatalf("raw favorability mismatch: qq=%d tg=%d", memory.profiles["qq\x00"+identityTestQQOwner].Favorability, memory.profiles["tg\x00"+identityTestTGUser].Favorability)

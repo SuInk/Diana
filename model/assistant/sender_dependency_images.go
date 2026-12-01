@@ -112,7 +112,7 @@ func senderDependencyImages(history []MessageEvent, event MessageEvent, skip map
 		if event.Time > 0 && item.Time > event.Time {
 			continue
 		}
-		if item.crossGroupContext || isPokeHistoryEvent(item) {
+		if isPokeHistoryEvent(item) {
 			continue
 		}
 		if windowStart > 0 && item.Time > 0 && item.Time < windowStart {
@@ -168,7 +168,7 @@ func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEve
 		if item.Time < windowStart {
 			break
 		}
-		if item.Time > event.Time+int64(senderImageFollowUpWindow/time.Second) || item.crossGroupContext || isPokeHistoryEvent(item) {
+		if item.Time > event.Time+int64(senderImageFollowUpWindow/time.Second) || isPokeHistoryEvent(item) {
 			continue
 		}
 		if event.Kind == EventKindGroup && !samePromptGroupScope(event, item) {
@@ -207,7 +207,7 @@ func botMessageAnswersUser(history []MessageEvent, index int, message MessageEve
 	}
 	for previous := index - 1; previous >= 0; previous-- {
 		item := history[previous]
-		if item.crossGroupContext || isPokeHistoryEvent(item) {
+		if isPokeHistoryEvent(item) {
 			continue
 		}
 		if strings.TrimSpace(item.botReply) != "" || assistantHistoryEvent(item, botID) {
