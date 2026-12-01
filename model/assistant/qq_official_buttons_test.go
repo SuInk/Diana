@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -261,5 +262,19 @@ func TestParseFinalizeButtonsCutsLongLabel(t *testing.T) {
 	rows := parseFinalizeButtons("一二三四五六七八九十十一十二=完整的话")
 	if len(rows) != 1 || rows[0][0].Label != "一二三四五六七八九十" || rows[0][0].Data != "完整的话" {
 		t.Fatalf("rows = %#v", rows)
+	}
+}
+
+func TestButtonsFinalizeFieldOnlyDescribesFormat(t *testing.T) {
+	desc := buttonsFinalizeField().Description
+	for _, want := range []string{"|", "https://", "回调:", "仅他:", "小号"} {
+		if !strings.Contains(desc, want) {
+			t.Fatalf("buttons description missing format syntax %q: %s", want, desc)
+		}
+	}
+	for _, unwanted := range []string{"默认就填", "讲解、推荐、查资料", "对方多半会接着问"} {
+		if strings.Contains(desc, unwanted) {
+			t.Fatalf("buttons description still nudges scenarios %q: %s", unwanted, desc)
+		}
 	}
 }

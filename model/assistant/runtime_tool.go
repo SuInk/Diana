@@ -321,9 +321,21 @@ func (r *Runtime) sendForwardPluginResponse(ctx context.Context, event MessageEv
 	}
 	if !IsOneBotPlatform(platform) {
 		event.Platform = platform
-		if err := r.sendResolverMessagesDirect(ctx, event, messages); err != nil {
+		stepKey, _, alreadyDelivered := r.claimOutboundStep(ctx, resolverDeliveryFingerprint(event, resp, messages))
+		if alreadyDelivered {
+			for _, message := range messages {
+				if !outgoingMessageEmpty(message) {
+					outboundTurnFromContext(ctx).recordSentMessage(message)
+				}
+			}
+			r.noteSenderTurnDelivered(ctx, event)
+			cleanupLocalMediaFilesLater(resolverPluginResponseVideoURLs(resp, messages), resolverLocalMediaTTL)
+			return nil
+		}
+		if err := r.sendResolverMessagesDirect(withoutOutboundStepLedger(ctx), event, messages); err != nil {
 			return err
 		}
+		r.recordOutboundStep(ctx, stepKey, "")
 		cleanupLocalMediaFilesLater(resolverPluginResponseVideoURLs(resp, messages), resolverLocalMediaTTL)
 		return nil
 	}
@@ -332,58 +344,52 @@ func (r *Runtime) sendForwardPluginResponse(ctx context.Context, event MessageEv
 	if len(forwardMessages) > 0 {
 		// 合并转发要先逐条暂存再打包，一次成功要花掉多个请求；入站事件因为后续
 		// 任何一步失败而整条重跑时，没有账本就会把同一份图集再发一遍。
-		fingerprintParts := make([]string, 0, len(forwardMessages)+1)
-		fingerprintParts = append(fingerprintParts, "resolver-forward")
-		for _, forwardMessage := range forwardMessages {
-			fingerprintParts = append(fingerprintParts, outgoingMessageFingerprint(forwardMessage))
-		}
-		stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, fingerprintOf(fingerprintParts...))
+		stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, resolverDeliveryFingerprint(event, resp, forwardMessages))
 		if alreadyDelivered {
+			outboundTurnFromContext(ctx).recordSentForward(len(forwardMessages))
+			outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
 			r.rememberForwardOutgoing(ctx, event, forwardMessages, replayedMessageID)
-			return nil
-		}
-		var err error
-		forwardCtx := ctx
-		if len(sharedUploads) > 0 {
-			forwardCtx = withAlternativeOutboundDelivery(ctx)
-		}
-		forwardMessageID, err = r.sendRealForwardMessages(forwardCtx, event, forwardMessages, cfg)
-		if err != nil {
-			var safetyErr *replyAccountSafetyRejectedError
-			if errors.As(err, &safetyErr) {
-				return err
-			}
-			if errors.Is(err, errGroupSendUnavailable) {
-				return err
-			}
-			// 超时或取消时打包请求可能已经被平台投递，只是回执没等到；此时再
-			// 直发一遍就是用户看到的「同一个图集来了两份」。交给入站队列按
-			// 账本重跑，而不是立刻盲发。
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				return err
-			}
-			// Some OneBot implementations (notably SnowLuma) can send the
-			// staged media directly but cannot reconstruct image elements inside
-			// a merged-forward node. Fall back to ordinary media messages so a
-			// resolver result is still delivered instead of losing the whole turn.
-			// 兜底散装是「合并转发看起来没生效」的唯一入口，必须留痕，否则用户
-			// 只看到刷屏、日志里什么都查不到。
-			log.Printf("diana resolver merged forward failed, attempting %d messages separately: %v", len(forwardMessages), err)
-			directErr := r.sendResolverMessagesDirect(ctx, event, forwardMessages)
-			r.recordResolverForwardFallback(ctx, event, len(forwardMessages), err, directErr)
-			if directErr != nil {
-				return errors.Join(err, directErr)
-			}
-			// 散装兜底送达后同样记账：重跑时若不记，这里会再试一次合并转发，
-			// 群里就是兜底一份加转发一份。
-			r.recordOutboundStep(ctx, stepKey, "")
-			forwardMessages = nil
 		} else {
-			r.recordOutboundStep(ctx, stepKey, forwardMessageID)
+			var err error
+			forwardCtx := ctx
+			if len(sharedUploads) > 0 {
+				forwardCtx = withAlternativeOutboundDelivery(ctx)
+			}
+			forwardMessageID, err = r.sendRealForwardMessages(forwardCtx, event, forwardMessages, cfg)
+			if err != nil {
+				var safetyErr *replyAccountSafetyRejectedError
+				if errors.As(err, &safetyErr) {
+					return err
+				}
+				if errors.Is(err, errGroupSendUnavailable) {
+					return err
+				}
+				// 超时或取消时打包请求可能已经被平台投递，只是回执没等到；此时再
+				// 直发一遍就是用户看到的「同一个图集来了两份」。交给入站队列按
+				// 账本重跑，而不是立刻盲发。
+				if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+					return err
+				}
+				// Some OneBot implementations (notably SnowLuma) can send the
+				// staged media directly but cannot reconstruct image elements inside
+				// a merged-forward node. Fall back to ordinary media messages so a
+				// resolver result is still delivered instead of losing the whole turn.
+				// 兜底散装是「合并转发看起来没生效」的唯一入口，必须留痕，否则用户
+				// 只看到刷屏、日志里什么都查不到。
+				log.Printf("diana resolver merged forward failed, attempting %d messages separately: %v", len(forwardMessages), err)
+				directErr := r.sendResolverMessagesDirect(withoutOutboundStepLedger(ctx), event, forwardMessages)
+				r.recordResolverForwardFallback(ctx, event, len(forwardMessages), err, directErr)
+				if directErr != nil {
+					return errors.Join(err, directErr)
+				}
+				// 散装兜底送达后同样记账：重跑时若不记，这里会再试一次合并转发，
+				// 群里就是兜底一份加转发一份。
+				r.recordOutboundStep(ctx, stepKey, "")
+			} else {
+				r.recordOutboundStep(ctx, stepKey, forwardMessageID)
+				r.rememberForwardOutgoing(ctx, event, forwardMessages, forwardMessageID)
+			}
 		}
-	}
-	if len(forwardMessages) > 0 {
-		r.rememberForwardOutgoing(ctx, event, forwardMessages, forwardMessageID)
 	}
 	for _, upload := range uploadVideos {
 		notice := resolverVideoUploadNotice(upload)
