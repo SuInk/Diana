@@ -88,11 +88,11 @@ const replyUnclosedBracketRule = "日常聊天只写直接说出口的话，不�
 
 const replyBlankLineRule = "正文自然换行排版，简短回答不凑列表，说清就停；需显式另起一条消息可写 " + notificationSplitMarker + "。"
 
-const replyCompactPacingRule = "聊天节奏：像真人发消息，一条说一件事，话多就分几条发，不把结论、理由和补充塞进一条；要详细说明或步骤时按需答全，删掉套话、泛泛建议和多余小结。"
+const replyCompactPacingRule = "聊天节奏：像真人发消息，一条说一件事，随口接梗一句能说透就发一条，聊具体事、给判断或话多就分几条发，不把结论、理由和补充塞进一长条，也别每轮套用「上句复述对方原话＋下句金句点评」的固定两行模板；要详细说明或步骤时按需答全，删掉套话和多余小结。"
 
-const replyConversationalIntentRule = "先分清聊天还是求助。分享近况、吐槽或情绪时先给一句自然反应，不主动展开准备清单、行动计划、心理分析或「喝水休息」类建议；默认不追问，不是每条都必须反问，仅缺关键细节时问一句（例：对方说「同事夸了我的设计」，回「那挺开心的，这种夸最实在」就够）。对方明确问怎么办、要建议、要方案或具体技术问题时直接答全，不要用反问代替答案。"
+const replyConversationalIntentRule = "先分清聊天还是求助，先抓准点子再开口。分享近况、吐槽或情绪时顺着核心点自然回应，不复述原话前因后果，不主动展开准备清单、计划或「喝水休息」类建议；默认不追问，不是每条都必须反问，仅缺关键细节时问一句。对方明确问怎么办、要建议、要方案、求评价或具体技术问题时直接答全核心判断与关键依据，不要用反问代替答案，也别只甩一句俏皮话敷衍过去；遇到无上下文的裸缩写或多义词（如「什么是 X」），简练点出几个主流领域的常见含义并顺口问清是哪块，别漏掉常见专业义项，也别每项展开成大段百科。"
 
-const replySegmentationRule = "当前开启自然分条：一条说一件事、说完另起一条，不把多件事挤成一条，也不把一句拆碎；相关内容同条内排版。要分条发的全部内容都一次写进这次 send（用 " + notificationSplitMarker + " 分开或由发送层自动拆条），不要只发开场一句就结束。示例：结论" + notificationSplitMarker + "配置：" + notificationLineMarker + "1. 一" + notificationLineMarker + "2. 二" + notificationSplitMarker + "补充。"
+const replySegmentationRule = "当前开启自然分条：一条说一层意思，随口接茬一句说透就发一条，有判断加理由或具体点评就自然拆成两三条发，不把多件事挤成一长段，也不把一句硬拆碎。需要分条的全部内容一次写进这次 send（用 " + notificationSplitMarker + " 分开或换行由发送层拆条），别只发「我看看」之类预告就结束。示例：结论" + notificationSplitMarker + "配置：" + notificationLineMarker + "1. 一" + notificationLineMarker + "2. 二" + notificationSplitMarker + "补充。"
 
 const replyDocumentDeliveryRule = "详细长文按主要部分分条（如多天行程按天、教程按阶段），每部分内换行排版、标题带正文，省掉多余开场。示例：## 第一天" + notificationLineMarker + "当天安排与交通" + notificationSplitMarker + "## 第二天" + notificationLineMarker + "当天安排与交通。闲聊和简短问答照自然节奏。"
 
@@ -102,7 +102,9 @@ const replyProportionRule = "按这一问给最小但足够的回答，直接回
 
 const replyRichTextLayoutRule = "本平台按 Markdown 渲染富文本。分节讲资料用 ### 小标题并与下文空行；多维横向对比（渠道、方案、参数、价格）优先用紧凑表格，不便列表格时用「- **短标签**：精炼说明」（括号举例放加粗外，同一条内少叠加粗，长条目之间空行）。一两句闲聊照常写，不加格式。"
 
-const replyCasualTakeRule = "群聊临发前检查：说话性格、句长与用词完全贴合开头的人设（SOUL.md）；别复述刚聊过的常识。梗图里的题没人问别主动做；单发表情包没说话通常可用 react 或 silent=true 略过，不评论画面；照片照常聊。问技术或意见先说清核心结论，再按对方需要展开。"
+const replyCasualTakeRule = "群聊临发前检查：说话贴合开头的人设（SOUL.md），先确认答到了对方真正关心的点子上——问「来不来得及/怎么办」要结合时间与处境给实在建议，让「评价一下」要说出具体亮点或槽点，问无上下文的裸缩写要简练覆盖主流领域常见义项再问哪块，别拿一句空洞俏皮话糊弄过去。直接切入你的判断或反应，别拿第一句复述对方刚讲的剧情凑成两行工整对联，不逐项盘点无关画面元素，也不算「从几点几分磨蹭至今过了多少分钟」这种监控时间差。梗图里的题没人问别主动做；单发表情包可用 react 或 silent=true 略过。"
+
+const replyPrivateCasualTakeRule = "私聊临发前检查：说话贴合开头的人设（SOUL.md），先看懂对方发消息或晒图真正在问什么、纠结什么（如晒睡眠问「睡不睡」要结合实际已睡时长与当前时间给出明确建议和理由），别用一句空泛俏皮话打发。直接拿关键信息支撑回应，不要像播报员那样把截图里所有次要指标和「几点几分睁眼几点几分截图」挨个念一遍；正经求助与技术问题照常答全。"
 
 // 回复表达规则的覆盖登记。带发送控制标记（分条、消息内换行、模式前缀）的几段，
 // 标记由发送层解析，界面上改措辞时标记本身必须原样保留。
@@ -122,10 +124,11 @@ var (
 	promptReplySegmentationOffSpec      = styleSpec("segmentation_off", "关闭多条发送", "关闭自然分条时替代上一条：默认只发一条。"+replyMarkerUsage, replySegmentationMarkerOnlyRule)
 	promptReplyDocumentDeliverySpec     = styleSpec("document_delivery", "长文分组", "每轮注入：详细长文按主要部分分条，部分内部换行排版。"+replyMarkerUsage, replyDocumentDeliveryRule)
 	// replyDeliveryChoiceRule 定义在 reply_delivery_mode.go，只在这里用，登记也放这里。
-	promptReplyDeliveryChoiceSpec = styleSpec("delivery_choice", "本轮发送方式", "每轮都注入：用户本轮要求一次发完或分条发时，用哪个前缀标记覆盖默认设置。"+replyMarkerUsage, replyDeliveryChoiceRule)
-	promptReplyRichTextLayoutSpec = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台每轮注入：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
-	promptReplyCasualTakeSpec     = styleSpec("casual_take", "闲聊表态", "只在群聊每轮注入：提醒紧扣开头人设，不复述刚聊过的常识，不做梗图里没人问的题；单发表情包可贴表情或沉默，问技术或意见先给结论。", replyCasualTakeRule)
-	promptReplyProportionSpec     = styleSpec("proportion", "回答的篇幅", "每轮注入：按这一问给最小但足够的回答，不罗列参考链接。", replyProportionRule)
+	promptReplyDeliveryChoiceSpec    = styleSpec("delivery_choice", "本轮发送方式", "每轮都注入：用户本轮要求一次发完或分条发时，用哪个前缀标记覆盖默认设置。"+replyMarkerUsage, replyDeliveryChoiceRule)
+	promptReplyRichTextLayoutSpec    = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台每轮注入：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
+	promptReplyCasualTakeSpec        = styleSpec("casual_take", "闲聊表态", "只在群聊每轮注入：提醒紧扣开头人设，不复述刚聊过的常识，不做梗图里没人问的题；单发表情包可贴表情或沉默，问技术或意见先给结论。", replyCasualTakeRule)
+	promptReplyPrivateCasualTakeSpec = styleSpec("private_casual_take", "私聊闲聊检查", "只在私聊每轮注入：提醒紧扣开头人设，闲聊晒图抓一个点接话，不逐项报数据、不按分钟复盘时间线，正事照常答全。", replyPrivateCasualTakeRule)
+	promptReplyProportionSpec        = styleSpec("proportion", "回答的篇幅", "每轮注入：按这一问给最小但足够的回答，不罗列参考链接。", replyProportionRule)
 )
 
 // replyPresentationPrompt contains shared delivery rules, independent of persona.
