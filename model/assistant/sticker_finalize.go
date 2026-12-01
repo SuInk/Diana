@@ -55,7 +55,7 @@ func stickerReplyBefore(order StickerReplyOrder, modelBefore bool) bool {
 
 // promptStickerInvite 是表情包规则里唯一留在人设后面的一句：用不用、怎么填写在 send 的
 // sticker 字段说明里。
-const promptStickerInvite = "表情包：你可以像平时聊天一样自然地用表情包说话，send 时在 sticker 里填关键词就会配一张；别人只甩来表情包时不必每张都硬回，想接时用 react 贴表情或回一张表情包就行。"
+const promptStickerInvite = "表情包：你可以像平时聊天一样自然地用表情包说话，send 时在 sticker 里填贴纸短 ID 或关键词就能配图；别人只甩来表情包时不必每张都硬回，想接时用 reaction 贴表情或回一张表情包就行。"
 
 var promptStickerInviteSpec = toolPromptSpec("sticker", "表情包", "表情包工具可用时注入：可以自然地用表情包说话。怎么填、发完别解释写在 send 的 sticker 字段说明里；先后顺序只在 auto 配置下另行注入。", promptStickerInvite)
 
@@ -84,7 +84,7 @@ func stickerFinalizeField() agent.FinalizeField {
 		Delivers: true,
 		// 「配不配由你判断」「挑不到就不发」是回放里触发率和误发的平衡点，别删。
 		// 以前「像群友一样用」「只甩表情包就回一张」「发完不解释」写在系统提示词 promptToolSticker 里。
-		Description: "想配表情包时像群友一样填 2～6 个空格分隔的短关键词，如「得意 叉腰」；对方只甩来表情包时回一张常更自然。有正文时一起发，只回图就 text 留空。挑不到就不发，配不配由你按聊天判断。发完不解释，正文不写[狗头]这类文字表情。",
+		Description: "像群友一样自然配表情包：优先直接填上方【可用贴纸目录】或【近期群友贴纸】里的短 ID（如 st_a22a6d3c，零延迟精准命中），也可填 2～6 个空格分隔的短关键词模糊搜图（如「得意 叉腰」）；对方只甩来表情包或纯情绪起哄时可只发贴纸（text 留空）。自己最近刚发过的同一张贴纸不再连发。挑不到就不发，配不配由你按聊天判断。发完不解释，正文不写[狗头]这类文字表情。",
 	}
 }
 
@@ -143,7 +143,7 @@ func (f *finalizeSticker) take() (string, bool) {
 }
 
 const (
-	stickerBeforeReplyTimeout = 3 * time.Second
+	stickerBeforeReplyTimeout = 6 * time.Second
 	stickerReplySendReserve   = 5 * time.Second
 )
 

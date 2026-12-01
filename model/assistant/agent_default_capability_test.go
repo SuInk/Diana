@@ -264,3 +264,43 @@ func TestBoxDiskLimitDefaults(t *testing.T) {
 		}
 	}
 }
+
+// 工作区容器对所有人开放时，run_command 与 send_file 直接晋升本轮常驻工具；仅主人模式
+// 不晋升以免前缀按发言者分叉，但 run_command 仍在 replyFeaturedTools 展示完整说明。
+func TestBoxAllPromotesCommandAndFileDeliveryToCoreTools(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
+	forceBox(t, true)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "30001", ProfileID: "bot-a"}
+	plugins := NewPluginManager(NewFileDeliveryPlugin())
+
+	makeCore := func(access string, owner bool) []string {
+		t.Helper()
+		cfg := standardModeBotConfig()
+		cfg.OwnerID = "owner"
+		cfg.AgentBoxAccess = access
+		rt := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)
+		defer rt.closeAgentRegistryCache()
+		policy := RelationshipPolicy{Owner: owner, Score: 60}
+		reg, err := rt.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, policy, newDianaFileDeliveryTool(rt, event, nil, policy))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer reg.Close()
+		return rt.agentCoreTools(event, reg)
+	}
+
+	allMember := makeCore(BoxAccessAll, false)
+	allOwner := makeCore(BoxAccessAll, true)
+	for _, tool := range []string{boxCommandToolName, dianaFileDeliveryToolName} {
+		if !slicesContains(allMember, tool) || !slicesContains(allOwner, tool) {
+			t.Fatalf("BoxAccessAll 缺少常驻工具 %s: member=%v owner=%v", tool, allMember, allOwner)
+		}
+	}
+	ownerOnly := makeCore(BoxAccessOwner, true)
+	if slicesContains(ownerOnly, boxCommandToolName) {
+		t.Fatalf("BoxAccessOwner 不应把 %s 晋升进常驻名单: %v", boxCommandToolName, ownerOnly)
+	}
+	if !slicesContains(replyFeaturedTools, boxCommandToolName) {
+		t.Fatalf("replyFeaturedTools 缺少 %s", boxCommandToolName)
+	}
+}

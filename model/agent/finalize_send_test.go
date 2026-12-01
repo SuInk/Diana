@@ -181,3 +181,82 @@ func TestExplicitSilentSendFinishesImmediately(t *testing.T) {
 		t.Fatalf("silent = %v, reason = %q, requests = %d", resp.Silent, resp.SilentReason, len(client.requests))
 	}
 }
+
+func TestConcurrentSendWithToolDeliversBeforeToolAndContinues(t *testing.T) {
+	var events []string
+	client := &stepsClient{steps: [][]llm.ToolCall{
+		{
+			{ID: "mid-send-1", Name: finalizeToolName, Arguments: map[string]any{"text": "我先查一下", "reaction": "👀"}},
+			{ID: "lookup-1", Name: "lookup", Arguments: map[string]any{}},
+		},
+		{{ID: "final-1", Name: finalizeToolName, Arguments: map[string]any{"text": "查到了"}}},
+	}}
+	cfg := Config{
+		WorkDir:        t.TempDir(),
+		MaxSteps:       4,
+		FinalizeFields: []FinalizeField{{Name: "reaction", Delivers: true}},
+		MidTurnSend: func(_ context.Context, in MidTurnSendInput) (string, error) {
+			events = append(events, "mid:"+in.Text+"|"+in.FinalizeFields["reaction"])
+			return "已发送", nil
+		},
+	}
+	cmTool, err := newCodeModeTool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewRunner(client, cfg, NewToolRegistry(cmTool, &orderTool{name: "lookup", events: &events}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "帮我查一下"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "查到了" || !resp.MidTurnSent || len(client.requests) != 2 {
+		t.Fatalf("resp = %#v, requests = %d", resp, len(client.requests))
+	}
+	if got := strings.Join(events, " -> "); got != "mid:我先查一下|👀 -> run:lookup" {
+		t.Fatalf("expected mid-turn send before tool execution, got %q", got)
+	}
+}
+
+func TestCodeModeSendDeliversWithoutEndingRun(t *testing.T) {
+	var events []string
+	client := &stepsClient{steps: [][]llm.ToolCall{
+		{{
+			ID:   "cm-1",
+			Name: CodeModeToolName,
+			Arguments: map[string]any{
+				"code": `await tools.send({ text: "先跑脚本看下", reaction: "🔥" }); const r = await tools.lookup({}); return r;`,
+			},
+		}},
+		{{ID: "final-1", Name: finalizeToolName, Arguments: map[string]any{"text": "脚本跑完了"}}},
+	}}
+	cfg := Config{
+		WorkDir:        t.TempDir(),
+		MaxSteps:       4,
+		FinalizeFields: []FinalizeField{{Name: "reaction", Delivers: true}},
+		MidTurnSend: func(_ context.Context, in MidTurnSendInput) (string, error) {
+			events = append(events, "mid:"+in.Text+"|"+in.FinalizeFields["reaction"])
+			return "已发送", nil
+		},
+	}
+	cmTool, err := newCodeModeTool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner, err := NewRunner(client, cfg, NewToolRegistry(cmTool, &orderTool{name: "lookup", events: &events}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "跑一下脚本"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "脚本跑完了" || !resp.MidTurnSent || len(client.requests) != 2 {
+		t.Fatalf("resp = %#v, requests = %d", resp, len(client.requests))
+	}
+	if got := strings.Join(events, " -> "); got != "mid:先跑脚本看下|🔥 -> run:lookup" {
+		t.Fatalf("expected codemode tools.send before lookup, got %q", got)
+	}
+}

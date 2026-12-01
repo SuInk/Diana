@@ -21,7 +21,7 @@ import (
 const (
 	fileDeliveryPluginID       = "official.file-delivery"
 	dianaFileDeliveryToolName  = "send_file"
-	defaultFileDeliveryMaxSize = 1 << 20
+	defaultFileDeliveryMaxSize = 10 << 20
 	fileDeliveryMaxNameRunes   = 100
 
 	fileDeliverySettingMaxFileBytes = "max_file_bytes"
@@ -57,7 +57,7 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileDeliveryPluginID,
 		Name:        "文件交付",
-		Version:     "0.1.1",
+		Version:     "0.1.2",
 		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。SVG、Mermaid、Markdown、HTML 和代码可附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
 		Official:    true,
 		BuiltIn:     true,
@@ -70,7 +70,7 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 				Type:        PluginSettingTypeSize,
 				Default:     defaultFileDeliveryMaxSize,
 				Min:         settingRange(4 * 1024),
-				Max:         settingRange(16 * 1024 * 1024),
+				Max:         settingRange(50 * 1024 * 1024),
 			},
 			{
 				Key:         fileDeliverySettingPreview,

@@ -134,6 +134,7 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		// 主人在场时存在。清空全部是主人专属，由工具自己判身份。
 		dianaSelfNoteToolName:    true,
 		dianaStickerToolName:     true,
+		dianaReactionToolName:    true,
 		dianaPluginMediaToolName: true,
 		// 钱包查余额和发提议都不动钱，成交要主人回确认码。
 		dianaWalletToolName: true,

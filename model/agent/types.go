@@ -160,6 +160,16 @@ type Config struct {
 	// SubtaskResultReminder 非空时，本轮成功跑过 subtask 调研后用它代替 ToolResultReminder：
 	// 委派调研的人要的是整理好的结果，按闲聊篇幅压成一两句就白查了。
 	SubtaskResultReminder string
+	// MidTurnSend 允许「同一步伴随其他工具的 send」以及「codemode 脚本内的 tools.send」
+	// 立即发出而不结束本轮（all-terminate 规则：单独只调 send 仍直接收尾）。
+	// 留空时保持旧行为：混合步里的 send 不发、codemode 内禁用 send。
+	MidTurnSend func(ctx context.Context, input MidTurnSendInput) (string, error) `json:"-"`
+}
+
+// MidTurnSendInput 是本轮未结束时通过并发 send 或 codemode 内 tools.send 发出的中途内容。
+type MidTurnSendInput struct {
+	Text           string
+	FinalizeFields map[string]string
 }
 
 type Request struct {
@@ -241,6 +251,8 @@ type Response struct {
 	// FinalizeFields 是模型在 send 上填的 Config.FinalizeFields 字段，没填的不出现。
 	// Silent 时同样会带：调用方可以据此「不说话、只做字段表达的事」。
 	FinalizeFields map[string]string `json:"finalize_fields,omitempty"`
+	// MidTurnSent 报告本轮是否已通过中途 send（同一步并发或 codemode）发过内容。
+	MidTurnSent bool `json:"mid_turn_sent,omitempty"`
 }
 
 // FinalizeField 是 send 上一个由调用方定义的可选字符串字段。
