@@ -84,6 +84,129 @@ func TestResolverForwardIsNotResentOnInboundReplay(t *testing.T) {
 	}
 }
 
+// 进程在跟评阶段重启重跑时，推文重新抓取后实时互动数上涨、媒体重新下载到新的随机
+// 临时目录，同一轮合并转发和关闭合并转发后的直发都不能发第二遍。
+func TestResolverReplaySkipsWhenStatsAndTempMediaPathsChange(t *testing.T) {
+	t.Run("merged_forward_with_resource_keys", func(t *testing.T) {
+		channel := resolverForwardChannel()
+		store := &memoryInboundEventStore{}
+		runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+		runtime.SetInboundEventStore(store)
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001", MessageID: "m-x-1", SelfID: "42"}
+
+		first := PluginResponse{
+			Handled: true,
+			Reply:   "识别：小蓝鸟学习版\n作者：Author (@author)\n文案：第一版翻译\n浏览 1.7万 · 点赞 84 · 转推 8 · 收藏 123 · 回复 8",
+			Forward: true,
+			ForwardMessages: []OutgoingMessage{
+				{Text: "识别：小蓝鸟学习版\n作者：Author (@author)\n文案：第一版翻译\n浏览 1.7万 · 点赞 84 · 转推 8 · 收藏 123 · 回复 8"},
+				{ImageURLs: []string{"/tmp/diana-resolver-image-attempt1/image.jpg"}},
+			},
+			ImageURLs:            []string{"/tmp/diana-resolver-image-attempt1/image.jpg"},
+			ResolverResourceKeys: []string{"x:100001"},
+		}
+		ctx1 := withOutboundTurn(context.Background(), "turn-x-1")
+		if _, err := runtime.deliverResolverResponse(ctx1, event, first); err != nil {
+			t.Fatalf("first delivery failed: %v", err)
+		}
+		firstSends := countRecordingSends(channel)
+		if firstSends == 0 {
+			t.Fatal("first delivery did not send")
+		}
+
+		replayed := PluginResponse{
+			Handled: true,
+			Reply:   "识别：小蓝鸟学习版\n作者：Author (@author)\n文案：第二版重译\n浏览 1.8万 · 点赞 87 · 转推 8 · 收藏 128 · 回复 9",
+			Forward: true,
+			ForwardMessages: []OutgoingMessage{
+				{Text: "识别：小蓝鸟学习版\n作者：Author (@author)\n文案：第二版重译\n浏览 1.8万 · 点赞 87 · 转推 8 · 收藏 128 · 回复 9"},
+				{ImageURLs: []string{"/tmp/diana-resolver-image-attempt2/image.jpg"}},
+			},
+			ImageURLs:            []string{"/tmp/diana-resolver-image-attempt2/image.jpg"},
+			ResolverResourceKeys: []string{"x:100001"},
+		}
+		ctx2 := withOutboundTurn(context.Background(), "turn-x-1")
+		if _, err := runtime.deliverResolverResponse(ctx2, event, replayed); err != nil {
+			t.Fatalf("replay delivery failed: %v", err)
+		}
+		if got := countRecordingSends(channel); got != firstSends {
+			t.Fatalf("replay produced %d extra outbound sends (%d -> %d)", got-firstSends, firstSends, got)
+		}
+		if delivery := outboundTurnFromContext(ctx2).delivery(); delivery.ForwardCards != 1 || delivery.ForwardNodes != 2 {
+			t.Fatalf("replayed turn delivery stats = %#v, want 1 card / 2 nodes", delivery)
+		}
+	})
+
+	t.Run("merged_forward_without_resource_keys", func(t *testing.T) {
+		channel := resolverForwardChannel()
+		store := &memoryInboundEventStore{}
+		runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+		runtime.SetInboundEventStore(store)
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001", MessageID: "m2", SelfID: "42"}
+
+		makeResp := func(stats, imagePath string) PluginResponse {
+			text := "识别：图集标题\n" + stats
+			return PluginResponse{
+				Handled: true,
+				Reply:   text,
+				Forward: true,
+				ForwardMessages: []OutgoingMessage{
+					{Text: text},
+					{ImageURLs: []string{imagePath}},
+				},
+				ImageURLs: []string{imagePath},
+			}
+		}
+		if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-no-key"), event, makeResp("播放 1.2万 · 点赞 300", "/var/folders/xx/diana-resolver-image-a/image.jpg")); err != nil {
+			t.Fatalf("first delivery failed: %v", err)
+		}
+		firstSends := countRecordingSends(channel)
+		if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-no-key"), event, makeResp("播放 1.3万 · 点赞 315", "/var/folders/xx/diana-resolver-image-b/image.jpg")); err != nil {
+			t.Fatalf("replay delivery failed: %v", err)
+		}
+		if got := countRecordingSends(channel); got != firstSends {
+			t.Fatalf("replay without resource keys produced %d extra sends", got-firstSends)
+		}
+	})
+
+	t.Run("direct_delivery_and_follow_up_step_order", func(t *testing.T) {
+		channel := resolverForwardChannel()
+		store := &memoryInboundEventStore{}
+		runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+		runtime.SetInboundEventStore(store)
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001", MessageID: "m3", SelfID: "42"}
+
+		makeDirect := func(stats, imagePath string) PluginResponse {
+			return PluginResponse{
+				Handled:              true,
+				Reply:                "识别：小蓝鸟学习版\n作者：A (@a)\n" + stats,
+				Forward:              false,
+				ImageURLs:            []string{imagePath},
+				ResolverResourceKeys: []string{"x:999"},
+			}
+		}
+		ctx1 := withOutboundTurn(context.Background(), "turn-direct")
+		if _, err := runtime.deliverResolverResponse(ctx1, event, makeDirect("浏览 500 · 点赞 10", "/tmp/diana-resolver-image-1/image.jpg")); err != nil {
+			t.Fatalf("first direct delivery failed: %v", err)
+		}
+		firstSends := countRecordingSends(channel)
+
+		ctx2 := withOutboundTurn(context.Background(), "turn-direct")
+		if _, err := runtime.deliverResolverResponse(ctx2, event, makeDirect("浏览 600 · 点赞 12", "/tmp/diana-resolver-image-2/image.jpg")); err != nil {
+			t.Fatalf("replay direct delivery failed: %v", err)
+		}
+		if got := countRecordingSends(channel); got != firstSends {
+			t.Fatalf("direct replay produced %d extra sends", got-firstSends)
+		}
+		if err := runtime.sendOutgoing(ctx2, event, OutgoingMessage{GroupID: "20001", Text: "后续跟评"}); err != nil {
+			t.Fatalf("follow-up send after replay failed: %v", err)
+		}
+		if got := countRecordingSends(channel); got != firstSends+1 {
+			t.Fatalf("follow-up send was not delivered, total sends = %d, want %d", got, firstSends+1)
+		}
+	})
+}
+
 // 打包请求超时时消息可能已被平台投递，此时兜底直发就是「图集来两份」。
 // 超时错误必须原样上抛，交给入站队列按账本重跑。
 func TestResolverForwardDoesNotFallBackToDirectSendOnTimeout(t *testing.T) {

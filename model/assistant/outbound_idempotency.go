@@ -300,6 +300,118 @@ func fingerprintOf(parts ...string) string {
 	return hex.EncodeToString(sum[:16])
 }
 
+var resolverStatLabels = []string{
+	"浏览 ", "播放 ", "点赞 ", "转推 ", "转发 ", "收藏 ", "评论 ",
+	"回复 ", "投币 ", "分享 ", "弹幕 ", "观看 ", "人气 ", "热度 ",
+}
+
+// resolverDeliveryFingerprint 为链接解析投递生成稳定的重跑幂等指纹。
+// 重跑时会重新请求上游并把图片/视频下到新的随机临时目录，实时互动数和模型翻译措辞也
+// 可能变化；有规范资源键时直接按目标会话和资源键去重，无资源键时剔除实时计数行并归
+// 一化本地临时路径。
+func resolverDeliveryFingerprint(event MessageEvent, resp PluginResponse, messages []OutgoingMessage) string {
+	parts := []string{
+		"resolver-delivery",
+		"kind=" + string(event.Kind),
+		"group=" + strings.TrimSpace(event.GroupID),
+		"user=" + strings.TrimSpace(event.UserID),
+		"forward=" + strconv.FormatBool(resp.Forward && len(resp.ForwardMessages) > 0),
+	}
+	if keys := normalizeResolverResourceKeys(resp.ResolverResourceKeys); len(keys) > 0 {
+		parts = append(parts, "keys="+strings.Join(keys, "|"))
+		return fingerprintOf(parts...)
+	}
+	for _, msg := range messages {
+		parts = append(parts, "msg="+resolverMessageFingerprint(msg))
+	}
+	return fingerprintOf(parts...)
+}
+
+func resolverMessageFingerprint(msg OutgoingMessage) string {
+	return fingerprintOf(
+		"text="+stripResolverStatsLines(msg.Text),
+		"images="+strings.Join(normalizeResolverMediaSources(msg.ImageURLs, "local-image"), "|"),
+		"videos="+strings.Join(normalizeResolverMediaSources(msg.VideoURLs, "local-video"), "|"),
+		"audios="+strings.Join(normalizeResolverMediaSources(msg.AudioURLs, "local-audio"), "|"),
+	)
+}
+
+func stripResolverStatsLines(text string) string {
+	if strings.TrimSpace(text) == "" {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(text, "\r\n", "\n"), "\n")
+	kept := lines[:0]
+	for _, line := range lines {
+		if isResolverStatsLine(line) {
+			continue
+		}
+		kept = append(kept, line)
+	}
+	return strings.TrimSpace(strings.Join(kept, "\n"))
+}
+
+func isResolverStatsLine(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	if trimmed == "" {
+		return false
+	}
+	items := strings.Split(trimmed, " · ")
+	for _, item := range items {
+		item = strings.TrimSpace(item)
+		matched := false
+		for _, prefix := range resolverStatLabels {
+			if rest, ok := strings.CutPrefix(item, prefix); ok && strings.TrimSpace(rest) != "" {
+				matched = true
+				break
+			}
+		}
+		if !matched {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeResolverMediaSources(sources []string, localPlaceholder string) []string {
+	if len(sources) == 0 {
+		return nil
+	}
+	out := make([]string, 0, len(sources))
+	for _, raw := range sources {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			continue
+		}
+		lower := strings.ToLower(trimmed)
+		if strings.HasPrefix(lower, "https://") || strings.HasPrefix(lower, "http://") {
+			out = append(out, trimmed)
+			continue
+		}
+		out = append(out, localPlaceholder)
+	}
+	return out
+}
+
+type outboundStepLedgerDisabledKey struct{}
+
+// withoutOutboundStepLedger 在外层已按整步登记幂等时屏蔽内层逐条发送的步骤记账，
+// 保持出站计数正常更新，同时避免重跑跳过外层步骤后改变后续步骤序号。
+func withoutOutboundStepLedger(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, outboundStepLedgerDisabledKey{}, true)
+}
+
+func outboundStepLedgerDisabled(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	disabled, _ := ctx.Value(outboundStepLedgerDisabledKey{}).(bool)
+	return disabled
+}
+
 // outboundStepLedger 返回当前配置的账本；入站存储没有实现时返回 nil，调用方
 // 退回「每次都真的发送」的旧行为。
 func (r *Runtime) outboundStepLedger() OutboundStepLedger {
@@ -312,6 +424,9 @@ func (r *Runtime) outboundStepLedger() OutboundStepLedger {
 // claimOutboundStep 在真正调用发送接口前判断这一步是否已经送达过。
 // 返回的 stepKey 为空表示本次不参与幂等（没有 turn 或没有账本）。
 func (r *Runtime) claimOutboundStep(ctx context.Context, fingerprint string) (stepKey, deliveredMessageID string, delivered bool) {
+	if outboundStepLedgerDisabled(ctx) {
+		return "", "", false
+	}
 	turn := outboundTurnFromContext(ctx)
 	if turn == nil {
 		return "", "", false
@@ -332,7 +447,7 @@ func (r *Runtime) claimOutboundStep(ctx context.Context, fingerprint string) (st
 }
 
 func (r *Runtime) recordOutboundStep(ctx context.Context, stepKey, messageID string) {
-	if strings.TrimSpace(stepKey) == "" {
+	if outboundStepLedgerDisabled(ctx) || strings.TrimSpace(stepKey) == "" {
 		return
 	}
 	turn := outboundTurnFromContext(ctx)

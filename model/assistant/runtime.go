@@ -5001,22 +5001,31 @@ func (r *Runtime) replyWithResolverOnly(ctx context.Context, event MessageEvent,
 // deliverResolverResponse 按插件声明的形式投递解析结果。
 func (r *Runtime) deliverResolverResponse(ctx context.Context, event MessageEvent, resp PluginResponse) (string, error) {
 	reply := resolverVisibleReply(resp)
-	switch {
-	case resp.Forward && len(resp.ForwardMessages) > 0:
+	if resp.Forward && len(resp.ForwardMessages) > 0 {
 		if err := r.sendForwardPluginResponse(ctx, event, resp, r.effectiveConfigForEvent(event)); err != nil {
 			return "", err
 		}
-	case len(resp.ForwardMessages) > 0:
-		// 关闭合并转发时恢复原来的普通消息投递：正文和图集作为一条消息发送，
-		// 不继续逐条发送转发节点，否则开关前后的视觉差异很小且仍会刷屏。
-		if err := r.sendDirectPluginResponse(ctx, event, reply, resp.ImageURLs, resp.VideoURLs); err != nil {
-			return "", err
-		}
-	default:
-		if err := r.sendDirectPluginResponse(ctx, event, reply, resp.ImageURLs, resp.VideoURLs); err != nil {
-			return "", err
-		}
+		return reply, nil
 	}
+	// 关闭合并转发时恢复原来的普通消息投递：正文和图集作为一条消息发送，
+	// 不继续逐条发送转发节点，否则开关前后的视觉差异很小且仍会刷屏。
+	directMsg := OutgoingMessage{
+		Text:      reply,
+		ImageURLs: append([]string(nil), resp.ImageURLs...),
+		VideoURLs: append([]string(nil), resp.VideoURLs...),
+	}
+	stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, resolverDeliveryFingerprint(event, resp, []OutgoingMessage{directMsg}))
+	if alreadyDelivered {
+		outboundTurnFromContext(ctx).recordSentMessage(directMsg)
+		outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
+		r.noteSenderTurnDelivered(ctx, event)
+		cleanupLocalMediaFilesLater(resp.VideoURLs, resolverLocalMediaTTL)
+		return reply, nil
+	}
+	if err := r.sendDirectPluginResponse(withoutOutboundStepLedger(ctx), event, reply, resp.ImageURLs, resp.VideoURLs); err != nil {
+		return "", err
+	}
+	r.recordOutboundStep(ctx, stepKey, "")
 	return reply, nil
 }
 
