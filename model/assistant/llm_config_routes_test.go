@@ -116,3 +116,19 @@ func TestChatModelGroupRouteAndInheritedControls(t *testing.T) {
 		t.Fatal("ignored config switch")
 	}
 }
+
+func TestLLMConfigToolScopesDefaultRoleToChatUnlessNamed(t *testing.T) {
+	tool := newDianaLLMConfigTool(nil, MessageEvent{})
+	if !strings.Contains(tool.Description(), "只改 role=chat") || !strings.Contains(tool.Description(), "scope=bot") {
+		t.Fatalf("Description() = %s", tool.Description())
+	}
+	props, _ := tool.InputSchema()["properties"].(map[string]any)
+	roleProp, _ := props["role"].(map[string]any)
+	roleDesc, _ := roleProp["description"].(string)
+	if !strings.Contains(roleDesc, "未明确点名其他用途时只填 chat") {
+		t.Fatalf("role description = %s", roleDesc)
+	}
+	if !strings.Contains(promptToolLLMConfig, "未明确点名识图/意图/生图等用途时只改 chat") {
+		t.Fatalf("promptToolLLMConfig = %s", promptToolLLMConfig)
+	}
+}
