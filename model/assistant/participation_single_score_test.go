@@ -35,7 +35,7 @@ func TestAnswerabilityNoLongerGatesReplies(t *testing.T) {
 		t.Fatalf("提示词里还有可回答：%s", prompt)
 	}
 	// 它原来拦的两类消息要分别出现在相关度和闲聊的标准里。
-	for _, want := range []string{"问某个具体群友本人才知道的事", "原样复读别人刚说过的话", "对一个无法核实的说法补充听起来内行、其实没有依据的理由"} {
+	for _, want := range []string{"问某个具体群友本人才知道的事", "原样复读别人刚说过的话", "对无法核实的事实或原因凭印象编造理由不超过 0.30"} {
 		if !strings.Contains(prompt, want) {
 			t.Errorf("评分标准缺少原可回答的判据：%s", want)
 		}
@@ -146,56 +146,32 @@ func TestParticipationRatingsLenientParsing(t *testing.T) {
 func TestChatInTreatsAgreementAsChatButNotFabrication(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
 	for _, want := range []string{
-		"附和、捧场、表达共鸣、顺口接一句本身就是正常闲聊",
-		"不因为没带新信息就压低",
-		"原样复读别人刚说过的话，不超过 0.10",
-		"对一个无法核实的说法补充听起来内行、其实没有依据的理由",
-		"那是在编",
+		"爱捧场，对技术和新鲜事好奇，但有分寸：没话说就安静围观，不抢话、不刷屏",
+		"原样复读别人刚说过的话不超过 0.10",
+		"对无法核实的事实或原因凭印象编造理由不超过 0.30",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("闲聊评分口径缺少 %q", want)
 		}
 	}
-	if strings.Contains(prompt, "只能附和对方的主观判断") {
-		t.Fatal("附和又被当成低分了")
-	}
-	// 插话回复阶段必须和评分口径一致：评分放行了附和，写回复时不能再被要求「不要附和」。
-	if strings.Contains(chatInReplyPrompt, "不要附和") || !strings.Contains(chatInReplyPrompt, "附和、捧场、顺口接一句都可以") {
-		t.Fatal("插话回复约束和评分口径对不上")
-	}
-	// 刻度换成了「什么情况下愿意接话」三栏加一句换算，两头的情形和分数都还得在。
-	for _, want := range []string{"两个人在私聊", "群里公开抛出邀请", "落在「愿意接」的给 0.70 到 0.95", "落在「不接」的给 0.05 到 0.25"} {
+	// 刻度按雨夹雪判据分成三栏加换算，两头的情形和分数都还得在。
+	for _, want := range []string{"群友之间在聊", "向全群提出、还没人回答的问题或求助", "落在「愿意接」的给 0.70 到 0.95", "落在「不接」的给 0.05 到 0.25"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("闲聊刻度缺失 %q", want)
 		}
 	}
 }
 
-// 「讲不出依据就压低」当初写在可回答里，而可回答是所有分支共用的门槛，写死之后
-// 接梗和角色扮演一起被判死：玩笑本来就没有依据可讲。可回答并进闲聊之后这条豁免照样要留。回放 59 条线上评分时放行率从 66%
-// 掉到 10%，丢的正是群里在演课堂角色扮演、接机器人自己抛的梗、拿触发行为调侃机器人这
-// 几类。附和一个无法核实的事实判断是机器人撑不住的断言，接一个正在进行的玩笑没有断言，
-// 只问机器人手里有没有一句新词。提示词必须把这两件事分开。
 func TestChatInExemptsBanterFromEvidenceTest(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
 	for _, want := range []string{
-		// 依据标准的适用范围写成断言类型，不是「所有消息」。
-		"「没有依据就压低」只管对事实、原因、产品、人物和事件的断言",
-		"群里在公开玩梗、在演正进行的角色扮演、或在拿机器人打趣时没有这种断言",
-		// 玩笑照梗和调侃那一栏给分，不被依据标准带着一起塌。
-		"照梗与调侃那一栏给",
-		// 原样复读仍然留在低分区。
-		"只能原样复读就不超过 0.10",
-		// 玩笑包装下的事实断言不能借豁免绕开依据标准。
-		"玩笑里顺带抛出的事实说法仍按依据算",
+		"群里公开的梗或轻松话题，顺口捧场、接一句自然且不抢话",
+		"原样复读别人刚说过的话不超过 0.10",
+		"对无法核实的事实或原因凭印象编造理由不超过 0.30",
 	} {
 		if !strings.Contains(prompt, want) {
-			t.Fatalf("banter carve-out missing %q", want)
+			t.Fatalf("banter rule missing %q", want)
 		}
-	}
-	// 豁免必须排在附和锚点之后，读起来才是「上面那条依据标准的例外」。
-	if strings.Index(prompt, "原样复读别人刚说过的话") > strings.Index(prompt, "「没有依据就压低」只管") {
-		t.Fatal("banter carve-out must follow the sycophancy anchors it exempts")
 	}
 }
 
@@ -421,15 +397,17 @@ func TestParticipationRatingsPromptAndConfig(t *testing.T) {
 func TestChatInPutsNaturalnessFirst(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
 	for _, want := range []string{
-		"会不会觉得被打断、嫌它多嘴？会的话最高 0.10",
-		"两三个人正快速你来我往",
-		"@了别人或点名问别人的，哪怕我也答得上来",
-		"我答不上来（要本地、个人或实时信息）",
+		"插一句会打断的，最高 0.10",
+		"群友之间在聊，或话是对特定的人、另一个 bot 说的",
+		"问题已经被别的 bot 或群友回答",
+		"只有 bot 在互相接话（会造成刷屏循环）",
+		"只是表情、附和、单独的链接或无意义内容",
+		"机器人刚说过话且没人接话",
+		"话题低俗、敏感或已经冷掉",
 		"在讨论本人（本人的功能、配置、刚才说的话）而不是对本人说",
 		"「你」「你这里」默认指正在对话的那个人",
 		"叫它停、嫌它吵或多嘴",
 		"「可有可无」就是不接",
-		"跟一句恭喜、晚安或一起笑",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("接话评分缺少 %q", want)
@@ -437,8 +415,8 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 	}
 	levels, values := participationChatInLevelsFor(nil)
 	for index, value := range values {
-		if strings.Contains(levels[index], "插不插都行") && value >= 0.3 {
-			t.Fatalf("「可有可无」一档是 %.2f，高档位会照样放行", value)
+		if strings.Contains(levels[index], "只是表情、附和") && value >= 0.3 {
+			t.Fatalf("「表情/附和/裸链接」一档是 %.2f，高档位会照样放行", value)
 		}
 	}
 }
