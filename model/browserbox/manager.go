@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -876,6 +877,11 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 	if err := cmd.Start(); err != nil {
 		return fmt.Errorf("启动浏览器失败：%w", err)
 	}
+	// 独立进程组收不到 Diana 自己的信号，Diana 被杀或 exec 重启时就成了孤儿，
+	// 一组 Chrome 连同渲染进程常驻几百 MB。挂上看门狗，父进程一没整组跟着走。
+	if err := procgroup.BindToParent(cmd); err != nil {
+		log.Printf("browser box: 浏览器没能绑定到 Diana 进程，Diana 异常退出时可能残留：%v", err)
+	}
 
 	found := make(chan string, 1)
 	diagnostics := &diagnosticTail{limit: 2048}
@@ -960,6 +966,8 @@ func (m *Manager) stop(id string) {
 // 浏览器崩掉之后静悄悄地没了，比崩掉本身更难排查。
 func (m *Manager) waitProcess(inst *instance, cmd *exec.Cmd, generation uint64, diagnostics *diagnosticTail, exited chan<- struct{}) {
 	err := cmd.Wait()
+	// 浏览器自己退出时组里还剩看门狗（和没跟着走的子进程），一起收掉。
+	_ = procgroup.Kill(cmd)
 	close(exited)
 	m.mu.Lock()
 	current := inst.generation == generation && inst.cmd == cmd

@@ -46,6 +46,12 @@ func TestMain(m *testing.M) {
 		panic(err)
 	}
 	_ = os.Setenv("APP_DB_PATH", filepath.Join(workspaceRoot, "app.db"))
+	// 沙箱/个人浏览器池默认指向不存在的浏览器：用例走到 browser_* 时拿到「找不到浏览器」，
+	// 不会真起一组 Chrome。要真浏览器的回放用例设 DIANA_TEST_REAL_BROWSER=1。
+	if os.Getenv("DIANA_TEST_REAL_BROWSER") == "" {
+		missing := filepath.Join(workspaceRoot, "no-browser-in-tests")
+		browserPoolExecutable = func() string { return missing }
+	}
 	// 续接记录落盘对整包关掉，见 appendContextPersistDisabled。
 	appendContextPersistDisabled.Store(true)
 	// 分词词典是后台异步加载的,不等它就绪的话,选词结果会随测试时序漂移:

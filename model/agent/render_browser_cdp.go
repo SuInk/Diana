@@ -438,6 +438,8 @@ func launchChromeProcessWithEnv(ctx context.Context, executable, root string, ar
 		cancel()
 		return nil, err
 	}
+	// 进程组独立于 Diana，Diana 被杀时收不到信号；看门狗让它跟着父进程走。
+	_ = procgroup.BindToParent(cmd)
 
 	wsURL := make(chan string, 1)
 	go func() {
@@ -447,7 +449,10 @@ func launchChromeProcessWithEnv(ctx context.Context, executable, root string, ar
 	done := make(chan error, 1)
 	go func() {
 		defer recoverGoroutinePanic("render_browser_cdp.waitChromeProcess")
-		done <- cmd.Wait()
+		err := cmd.Wait()
+		// 浏览器自己退出时组里还剩看门狗，一起收掉。
+		_ = procgroup.Kill(cmd)
+		done <- err
 	}()
 
 	timer := time.NewTimer(browserStartupTimeout)

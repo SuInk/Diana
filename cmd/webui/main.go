@@ -897,6 +897,9 @@ func main() {
 	// 要等租约过期才接得回那些任务。原地重启走 exec，不跑 defer，同样要先停。
 	stopBotRuntime(botRuntime)
 	if restartRequested.Load() {
+		// exec 不跑 defer：主人的内置浏览器要在这里先停，否则新进程再起一个 Chrome
+		// 抢同一个 profile，旧的那组留着占内存（看门狗也会收，这里是正常路径）。
+		browserBoxManager.Stop()
 		log.Printf("webui restarting")
 		instance.Release()
 		if err := relaunchSelf(closeLog); err != nil {

@@ -102,3 +102,83 @@ func waitGone(t *testing.T, pid int) {
 	_ = syscall.Kill(pid, syscall.SIGKILL)
 	t.Fatalf("grandchild %d survived the group kill", pid)
 }
+
+// 常驻子进程在独立进程组里，Diana 被 SIGKILL 时不会收到任何信号。BindToParent 之后，
+// 父进程一没，子进程整组都要跟着没：这里把测试二进制自己当成「Diana」拉起来，让它起一个
+// 绑定过的 sleep 后直接被 SIGKILL。
+func TestBindToParentKillsGroupWhenParentIsKilled(t *testing.T) {
+	if os.Getenv("DIANA_PROCGROUP_BIND_HELPER") == "1" {
+		runBindToParentHelper()
+		return
+	}
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	parent := exec.Command(os.Args[0], "-test.run=^TestBindToParentKillsGroupWhenParentIsKilled$")
+	parent.Env = append(os.Environ(), "DIANA_PROCGROUP_BIND_HELPER=1")
+	stdout, err := parent.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := parent.Start(); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = parent.Process.Kill(); _ = parent.Wait() }()
+	buf := make([]byte, 32)
+	n, _ := stdout.Read(buf)
+	pid, convErr := strconv.Atoi(strings.TrimSpace(string(buf[:n])))
+	if convErr != nil || pid <= 0 {
+		t.Fatalf("child pid not printed: %q", buf[:n])
+	}
+	if err := syscall.Kill(pid, 0); err != nil {
+		t.Fatalf("bound child is not running before the parent dies: %v", err)
+	}
+	if err := parent.Process.Signal(syscall.SIGKILL); err != nil {
+		t.Fatal(err)
+	}
+	_ = parent.Wait()
+	waitGone(t, pid)
+}
+
+func runBindToParentHelper() {
+	child := Isolate(exec.Command("sleep", "30"))
+	if err := child.Start(); err != nil {
+		os.Exit(2)
+	}
+	if err := BindToParent(child); err != nil {
+		_ = Kill(child)
+		os.Exit(3)
+	}
+	_, _ = os.Stdout.WriteString(strconv.Itoa(child.Process.Pid) + "\n")
+	_ = child.Wait()
+	os.Exit(0)
+}
+
+// 正常收组时看门狗在组里一起走，不留 sh；子进程自己先退出时再 Kill 一次也能收掉它。
+func TestBindToParentWatcherLeavesWithGroup(t *testing.T) {
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not available")
+	}
+	child := Isolate(exec.Command("sh", "-c", "exit 0"))
+	if err := child.Start(); err != nil {
+		t.Fatal(err)
+	}
+	if err := BindToParent(child); err != nil {
+		// 子进程退得比看门狗加组还快时 setpgid 会失败，这一轮测不了，不算错。
+		_ = child.Wait()
+		t.Skipf("child exited before the watcher joined: %v", err)
+	}
+	_ = child.Wait()
+	// 组长退了，组里只剩看门狗：组还在，Kill 要能收到它。
+	if err := Kill(child); err != nil && !errors.Is(err, os.ErrProcessDone) {
+		t.Fatalf("Kill after exit: %v", err)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if err := syscall.Kill(-child.Process.Pid, 0); errors.Is(err, syscall.ESRCH) {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("watcher survived the group kill")
+}
