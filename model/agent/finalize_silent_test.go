@@ -260,7 +260,7 @@ func TestFinalizeToolDefinitionIsSend(t *testing.T) {
 	if _, ok := properties["content"]; ok {
 		t.Fatalf("send still declares the legacy content field: %#v", properties)
 	}
-	for _, want := range []string{"silent", "silent_reason"} {
+	for _, want := range []string{"messages", "silent", "silent_reason"} {
 		if _, ok := properties[want]; !ok {
 			t.Fatalf("send must declare %s: %#v", want, properties)
 		}
@@ -272,8 +272,38 @@ func TestFinalizeToolDefinitionIsSend(t *testing.T) {
 	for _, name := range definition.Parameters["required"].([]string) {
 		required[name] = true
 	}
-	if !required["text"] {
+	if !required["messages"] {
 		t.Fatalf("required = %#v", definition.Parameters["required"])
+	}
+}
+
+func TestFinalizeActionSupportsMessagesArray(t *testing.T) {
+	action := finalizeAction([]llm.ToolCall{{
+		Name: finalizeToolName,
+		Arguments: map[string]any{
+			"messages": []any{"第一条", "第二条\n保留气泡内换行"},
+		},
+	}}, "")
+	if action.Silent || action.Content != "第一条<diana-message/>第二条\n保留气泡内换行" {
+		t.Fatalf("action = %#v", action)
+	}
+	empty := finalizeAction([]llm.ToolCall{{
+		Name:      finalizeToolName,
+		Arguments: map[string]any{"messages": []any{}},
+	}}, "旁边的思考不能发出去")
+	if !empty.Silent || !empty.emptySend || empty.Content != "" {
+		t.Fatalf("empty messages action = %#v", empty)
+	}
+	silent := finalizeAction([]llm.ToolCall{{
+		Name:      finalizeToolName,
+		Arguments: map[string]any{"messages": []any{}, "silent": true, "silent_reason": "已道别"},
+	}}, "")
+	if !silent.Silent || silent.emptySend || silent.SilentReason != "已道别" {
+		t.Fatalf("silent messages action = %#v", silent)
+	}
+	env, ok := finalizeEnvelopeFromText(`{"messages":["甲","乙"],"silent":false}`)
+	if !ok || env.Silent || env.Content != "甲<diana-message/>乙" {
+		t.Fatalf("envelope = (%#v, %v)", env, ok)
 	}
 }
 

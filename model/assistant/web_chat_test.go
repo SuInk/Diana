@@ -67,7 +67,7 @@ func TestWebChatSendRepliesInPageNotPlatform(t *testing.T) {
 // 一两秒，前面那句短的就得陪着干等，用户听着就是半天没声。
 func TestWebChatDeliversChunksWithoutSendInterval(t *testing.T) {
 	channel := &recordingChannel{}
-	provider := &capturingLLMProvider{reply: "在呢\n刚吃完饭，你呢"}
+	provider := &capturingLLMProvider{reply: "在呢" + notificationSplitMarker + "刚吃完饭，你呢"}
 	cfg := BotConfig{ID: "bot", OwnerID: "10001", SendChunkIntervalMS: 5000, TypingDelayEnabled: boolPtr(true)}
 	runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil

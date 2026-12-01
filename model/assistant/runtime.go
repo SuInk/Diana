@@ -10,7 +10,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"math/rand/v2"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -20,11 +19,9 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
-	"unicode/utf8"
 
 	"github.com/SuInk/diana/model/runtimeconfig"
 
-	maibotreply "github.com/SuInk/diana/internal/replycomposer"
 	"github.com/SuInk/diana/internal/secretmask"
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/applog"
@@ -9441,8 +9438,9 @@ func splitVerbatimReply(reply string) []string {
 
 // splitChatReply 是聊天发言的分条：把一条回复切成几次发言。
 //
-// 消息边界是 <diana-message/>；真实换行等同 <diana-br/>（见 normalizeExplicitReplyLayout），
-// 普通话之间的换行再由 splitReplyBlocks（纯文本）或 splitPlainProseLines（富文本）拆成几条。
+// 消息边界由模型自己决定（send 工具的 messages 数组、同一步多次 send、或显式
+// <diana-message/> 标记）；元素内部的真实换行保留在同一条气泡里，不再按标点或
+// 启发式行分类自动猜分条。只有在主人显式开启「换行分条」开关时才按行拆条。
 //
 // 聊天配置不再限制条数或单条长度；是否收进合并转发由独立阈值决定。
 // splitChatReply 把回复切成实际要发的几条，每条去掉句号（见 chat_periods.go）和行尾的
@@ -9463,9 +9461,6 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	if lines != "" {
 		limits.LineBreakMode = lines
 	}
-	if lines == replyLinesPreserve {
-		limits.KeepProseLines = true
-	}
 	preserveBlank := limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
 	if limits.SingleMessage {
 		body := strings.Join(singleChatReply(reply, 0, preserveBlank), "\n")
@@ -9476,40 +9471,22 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 		return nil
 	}
 	var out []string
-	// 模型自己写了 <diana-message/> 就是它定好的分条，不再跑 MaiBot 二次拆句（11-20 线上
-	// 一条回复分成两段，每段又各拆两三条，最后发了五条）；普通话之间的 <diana-br/> 仍按
-	// splitReplyBlocks / splitPlainProseLines 走，与流式预览和提示词保持一致。
-	explicitSplit := strings.Contains(reply, notificationSplitMarker)
 	for _, part := range strings.Split(reply, notificationSplitMarker) {
 		part = strings.TrimSpace(restoreExplicitReplyLines(part))
 		pieces := []string{part}
-		switch {
-		case limits.LineSplit && !limits.MarkerOnly:
+		if limits.LineSplit && !limits.MarkerOnly {
 			pieces = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
-		case !limits.KeepProseLines && limits.LineBreakMode != replyLinesCompact:
-			// 配置成「收拢换行」时由 formatReplyLineBreaks 把普通话连成一段，不在这里拆。
-			if limits.PreserveBlankLines {
-				pieces = splitPlainProseLines(part)
-			} else {
-				pieces = splitReplyBlocks(part)
-			}
 		}
-		var bubbles []string
 		for _, segment := range pieces {
 			segment = formatReplyLineBreaks(segment, limits.LineBreakMode)
 			if !limits.PreserveBlankLines && limits.LineBreakMode != replyLinesPreserve {
 				segment = collapseReplyBlankLinesOutsideCode(segment)
 			}
-			if segment != "" {
-				bubbles = append(bubbles, segment)
+			if segment == "" {
+				continue
 			}
-		}
-		if maiBotSplitApplies(limits) && !explicitSplit {
-			bubbles = maiBotSplitReply(bubbles)
-		}
-		for _, bubble := range bubbles {
 			// 长度兜底不受条数上限约束：它守的是平台发不发得出去，不是好不好看。
-			out = append(out, chunkTextByLength(bubble, limits.ChunkSize)...)
+			out = append(out, chunkTextByLength(segment, limits.ChunkSize)...)
 		}
 	}
 	return out
@@ -9518,7 +9495,7 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 // Forward cards package the same messages; they do not infer new boundaries.
 func splitForwardReply(reply string, limits chatSplitLimits) []string {
 	limits.PreserveBlankLines = true
-	limits.KeepProseLines = true
+	limits.LineSplit = false
 	return splitChatReply(reply, limits)
 }
 
@@ -9534,8 +9511,7 @@ type chatSplitLimits struct {
 	SingleMessage bool // 本轮用户要求一条发送，优先于自然分条和显式分条标记。
 	ChunkSize     int  // 单条消息的硬上限，撞上了在最近的标点处切开
 	MaxBubbles    int  // 分出来最多几条，超了就退回粗一档
-	// MarkerOnly 关掉自然分条：只认模型显式写的 <diana-message/>，换行只当排版。
-	// 取反着写（默认值是「开」）：自然分条是默认行为，零值应该等于默认行为。
+	// MarkerOnly 关掉额外分条开关（如「换行分条」）：只认模型显式分条，换行只当排版。
 	MarkerOnly bool
 	// PreserveSoftNewlines 关闭发送层的软换行整理。它跟自然分条开关一起变化，
 	// 也会被用户本轮的「一条发送 / 按内容分条」选择临时覆盖。
@@ -9543,11 +9519,8 @@ type chatSplitLimits struct {
 	// PreserveBlankLines keeps Markdown paragraph spacing on rich-text
 	// transports. Plain-text chat bubbles collapse repeated blank lines.
 	PreserveBlankLines bool
-	// Document 表示这条回复是一份行程、清单或方案：按小节分条，不按行分。
+	// Document 表示这条回复是一份行程、清单或方案。
 	Document bool
-	// KeepProseLines 关掉「普通话之间的换行拆成两条」的兜底：本轮用户明确要求保留
-	// 换行，或者这是一张合并转发卡片（卡片里本来就是一整篇）。
-	KeepProseLines bool
 	// LineSplit 让消息内的每次换行另起一条，列表、表格和代码块整块不拆。
 	// 单条发送和闲聊插话（MarkerOnly）下不生效。
 	LineSplit bool
@@ -9555,10 +9528,6 @@ type chatSplitLimits struct {
 	KeepPeriods bool
 	// SplitRules 是主人配置的分条正则，命中处另起一条，见 reply_split_rules.go。
 	SplitRules []string
-	// MaiBotSplit 照 MaiBot 的规则断句：在逗号、句号、分号、空格和换行处拆开，越长越
-	// 倾向拆，一条回复最多三条。模型很少自己写空行或分条标记，只按那些拆的话群里全是一整段
-	// 的长消息，不像人说话。只在纯文本平台、允许多条发送时打开，见 maiBotSplitApplies。
-	MaiBotSplit bool
 }
 
 func chatSplitLimitsFrom(cfg BotConfig) chatSplitLimits {
@@ -9572,174 +9541,7 @@ func chatSplitLimitsFrom(cfg BotConfig) chatSplitLimits {
 		PreserveBlankLines:   PlatformSupportsRichText(cfg.Platform),
 		LineSplit:            boolValue(cfg.ReplyLineSplitEnabled, false),
 		SplitRules:           cfg.ReplySplitRules,
-		MaiBotSplit:          natural && !PlatformSupportsRichText(cfg.Platform),
 	}
-}
-
-// maiBotSplitRandom 决定 MaiBot 断句时相邻两句合不合，测试换成固定值。
-var maiBotSplitRandom = rand.Float64
-
-// maiBotSplitDisabled 整包测试关掉 MaiBot 断句：大量用例按整句比对发出的文本，和分条
-// 无关。测分条的用例自己打开，见 withMaiBotSplit。
-var maiBotSplitDisabled atomic.Bool
-
-// maiBotProtectedSpan 是断句时不能从中间切开的片段，连同两边的空格——@ 和引用后面
-// 跟着的那句话要和它留在同一条里。MaiBot 用同样的办法保护颜文字；它的 @ 和引用不在
-// 正文里，不用管这些。逐项：
-//
-//	[CQ:…]、[文字](链接) 的方括号    CQ 码参数用逗号分隔；链接文字里常有逗号
-//	<diana-…>                        内嵌标记，属性之间有空格
-//	网址                             查询串里有逗号、分号
-//	`行内代码`                       「a, b := f()」从逗号断开就不是代码了
-//	@名字                            连同后面的空格，「@嘉然 你看」不拆出一条光秃秃的 @
-//	()（）《》〈〉【】〔〕            括号、书名里的话。11-21 线上书名《反派，我把女二养成
-//	                                 病娇》在逗号处拆成两条，逗号还被当分隔符吞掉了
-//
-// 引号（“”‘’「」『』和英文引号）由 maibotreply 自己按引号内不拆处理。
-var maiBotProtectedSpan = regexp.MustCompile(`[ \t]*(?:\[[^\[\]\n]*\]|<diana-[^>]*>|https?://[^\s，。、；！？）」』】》]+|` + "`[^`\n]+`" + `|@[^\s@，。、；！？,;!?]+|\([^()\n]*\)|（[^（）\n]*）|《[^《》\n]*》|〈[^〈〉\n]*〉|【[^【】\n]*】|〔[^〔〕\n]*〕)[ \t]*`)
-
-// maiBotKeptSpace 是断句时不当分隔符的空格。MaiBot 把空格当停顿，只在两边都是字母
-// 数字、或挨着破折号时不拆。可模型写中文时习惯在英文词、数字和符号两边留空格：「你问
-// 的是 Ice 吧」会把一个词单独发成一条，11-20 线上「邀请制 + 考核制」拆成了以「+ 考核
-// 制」开头的一条。所以这里只有两边都是汉字（或假名、谚文）的空格才算停顿，其余不拆。
-const maiBotKeptSpace = '\u00a0'
-
-// maiBotSplitReply 照 MaiBot 对整条回复断一次句。前面按换行、空行切出来的每一块
-// 在 MaiBot 那里本来就是换行处断开的句子，所以一起计数，整条回复合到最多
-// MaxSplitNum 条，分界尽量落在换行处。11-20 线上一条讲 LCS 的四行回复先按行切成
-// 四块、每块各自再拆，最后发了九条，连 max(a, b) 都从逗号处断开了。多行的块（清单、
-// 代码、引出它们的那一行）当一句，不从中间拆。
-func maiBotSplitReply(bubbles []string) []string {
-	var segments []maibotreply.Segment
-	for _, bubble := range bubbles {
-		parts := []maibotreply.Segment{{Text: bubble}}
-		if !strings.Contains(bubble, "\n") {
-			parts = maiBotSplitSentences(bubble)
-		}
-		if len(parts) == 0 {
-			continue
-		}
-		parts[len(parts)-1].Separator = "\n"
-		segments = append(segments, parts...)
-	}
-	return maibotreply.Merge(segments)
-}
-
-// maiBotToneMarkCut 是句末语气记号（空括号「（）」、笑声「ww」）后面断开时的分隔符：
-// 记号留在前一条末尾，分界处不吞任何字符。合并时按句末停顿算（见 maibotreply.cutPenalty）。
-const maiBotToneMarkCut = ""
-
-// maiBotToneMark 认出句末语气记号：空括号，以及 ww、hhh、233 这类笑声。半角「()」
-// 前面是字母数字时是函数调用（f()就行），笑声前面是字母数字时是单词的一部分
-// （aww、Ohh），都不算。
-var maiBotToneMark = regexp.MustCompile(`（）|\(\)|[wW]{2,}|h{2,}|23{2,}`)
-
-// maiBotSplitSentences 先在句末语气记号后面断开（记号留在前一句），再逐段断句。11-21
-// 线上「已经验证过两次了（）这次要是还想要……」整段挤在一个气泡里：空括号是模型的
-// 句末语气，后面另起一句，用户要的是在这里分条、但别删括号。11-22 线上「是不是你
-// 自己 ww 还免费洗涤服务」同理：笑声两边的空格挨着字母，按 maiBotKeptSpace 不算
-// 停顿，整句没拆开。
-func maiBotSplitSentences(text string) []maibotreply.Segment {
-	return maiBotSplitSentencesWith(text, maiBotSplitRandom)
-}
-
-// maiBotSplitSentencesWith 是 maiBotSplitSentences，相邻两句合不合由 random 决定；
-// 恒返回 1 时一句也不合，拿到的是所有可能的分界都断开的最细切法。
-func maiBotSplitSentencesWith(text string, random func() float64) []maibotreply.Segment {
-	var segments []maibotreply.Segment
-	pieces := splitAfterToneMarks(text)
-	for index, piece := range pieces {
-		parts := maiBotSplitSentencePiece(piece, random)
-		if len(parts) > 0 && index < len(pieces)-1 {
-			parts[len(parts)-1].Separator = maiBotToneMarkCut
-		}
-		segments = append(segments, parts...)
-	}
-	return segments
-}
-
-// splitAfterToneMarks 在后面还接着话的语气记号处切开，记号留在前一段。空括号要紧跟
-// 着字才切，后面是标点、空白或已到结尾的不切：那里本来就有断句点，或者没有下一句。
-// 笑声习惯两边留空格（「自己 ww 还免费」），隔着空格接字也切；不隔空格时只在后面是
-// 汉字时切，「hh2」这类不动。
-func splitAfterToneMarks(text string) []string {
-	var pieces []string
-	start := 0
-	for _, match := range maiBotToneMark.FindAllStringIndex(text, -1) {
-		mark := text[match[0]:match[1]]
-		previous, _ := utf8.DecodeLastRuneInString(text[:match[0]])
-		if mark != "（）" && match[0] > 0 && previous < utf8.RuneSelf && (unicode.IsLetter(previous) || unicode.IsDigit(previous) || previous == '_') {
-			continue
-		}
-		rest := text[match[1]:]
-		next, _ := utf8.DecodeRuneInString(rest)
-		if mark == "（）" || mark == "()" {
-			if rest == "" || !(unicode.IsLetter(next) || unicode.IsDigit(next)) {
-				continue
-			}
-		} else {
-			trimmed := strings.TrimLeft(rest, " \t")
-			after, _ := utf8.DecodeRuneInString(trimmed)
-			spaced := len(trimmed) < len(rest)
-			if trimmed == "" || spaced && !(unicode.IsLetter(after) || unicode.IsDigit(after)) || !spaced && !maiBotCJKLetter(after) {
-				continue
-			}
-		}
-		pieces = append(pieces, text[start:match[1]])
-		start = match[1]
-	}
-	return append(pieces, text[start:])
-}
-
-// maiBotSplitSentencePiece 先把不能切的片段换成单个私用区字符，断完句再换回来。
-func maiBotSplitSentencePiece(text string, random func() float64) []maibotreply.Segment {
-	var spans []string
-	masked := maiBotProtectedSpan.ReplaceAllStringFunc(text, func(span string) string {
-		spans = append(spans, span)
-		return string(rune(0xF0000 + len(spans) - 1))
-	})
-	runes := []rune(masked)
-	for index, r := range runes {
-		if r != ' ' {
-			continue
-		}
-		if index == 0 || index+1 == len(runes) || !maiBotCJKLetter(runes[index-1]) || !maiBotCJKLetter(runes[index+1]) {
-			runes[index] = maiBotKeptSpace
-		}
-	}
-	restore := func(text string) string {
-		var restored strings.Builder
-		for _, r := range text {
-			if slot := int(r) - 0xF0000; slot >= 0 && slot < len(spans) {
-				restored.WriteString(spans[slot])
-				continue
-			}
-			if r == maiBotKeptSpace {
-				r = ' '
-			}
-			restored.WriteRune(r)
-		}
-		return restored.String()
-	}
-	segments := maibotreply.SplitSentences(string(runes), random)
-	for index := range segments {
-		segments[index].Text = strings.TrimSpace(restore(segments[index].Text))
-		segments[index].Separator = restore(segments[index].Separator)
-	}
-	return segments
-}
-
-// maiBotCJKLetter 报告 r 是不是汉字、假名或谚文：这几种文字之间的空格才是停顿。
-func maiBotCJKLetter(r rune) bool {
-	return unicode.In(r, unicode.Han, unicode.Hiragana, unicode.Katakana, unicode.Hangul)
-}
-
-// maiBotSplitApplies 排除不该按句拆的回复：本轮要求一条发、语音通话（要念出来）、
-// 行程清单这类文档、合并转发卡片、保留原样换行的回复，以及主人开了「换行分条」的
-// （一行一条，不再合并或细拆）。
-func maiBotSplitApplies(limits chatSplitLimits) bool {
-	return limits.MaiBotSplit && !maiBotSplitDisabled.Load() && !limits.SingleMessage && !limits.KeepPeriods && !limits.Document &&
-		!limits.KeepProseLines && !limits.LineSplit
 }
 
 // boundaryPositions returns positions immediately after top-level matching

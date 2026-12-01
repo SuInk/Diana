@@ -109,8 +109,8 @@ func TestTelegramPromptTeachesExpandableBlockquote(t *testing.T) {
 	if got := splitReplyLinesKeepingLists(quote); len(got) != 1 || got[0] != quote {
 		t.Fatalf("splitReplyLinesKeepingLists split expandable quote: %#v", got)
 	}
-	if got := splitPlainProseLines(quote); len(got) != 1 || got[0] != quote {
-		t.Fatalf("splitPlainProseLines split expandable quote: %#v", got)
+	if got := splitChatReply(quote, chatSplitLimits{PreserveBlankLines: true}); len(got) != 1 || got[0] != quote {
+		t.Fatalf("splitChatReply split expandable quote: %#v", got)
 	}
 }
 

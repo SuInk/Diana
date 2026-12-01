@@ -457,8 +457,7 @@ func isPureHistoryReplyPair(assistant, tool llm.Message) bool {
 	if !strings.HasPrefix(call.ID, llm.HistoryReplyCallIDPrefix) || call.Name != agent.FinalizeToolName || len(call.Arguments) != 1 {
 		return false
 	}
-	text, ok := call.Arguments["text"].(string)
-	if !ok || strings.TrimSpace(text) == "" {
+	if len(agent.SendMessages(call)) == 0 {
 		return false
 	}
 	return tool.Role == llm.RoleTool && tool.ToolCallID == call.ID && tool.ToolName == agent.FinalizeToolName && !tool.ToolError
@@ -491,7 +490,7 @@ func canCoalesceHistoryReplyEntry(prevAssistant, prevTool llm.Message, prevItem 
 	return true
 }
 
-// appendHistoryReplyText 返回把 nextText 用分条标记拼进历史 send 调用后的新消息副本，
+// appendHistoryReplyText 返回把 nextText 追加进历史 send 调用 messages 数组后的新消息副本，
 // 不改动缓存里原消息持有的 ToolCalls 和 Arguments。
 func appendHistoryReplyText(prev llm.Message, nextText string) llm.Message {
 	merged := prev
@@ -501,8 +500,12 @@ func appendHistoryReplyText(prev llm.Message, nextText string) llm.Message {
 	for key, value := range calls[0].Arguments {
 		args[key] = value
 	}
-	prevText, _ := args["text"].(string)
-	args["text"] = strings.TrimSpace(prevText) + notificationSplitMarker + strings.TrimSpace(nextText)
+	parts := agent.SendMessages(calls[0])
+	if trimmed := strings.TrimSpace(nextText); trimmed != "" {
+		parts = append(parts, trimmed)
+	}
+	delete(args, "text")
+	args["messages"] = parts
 	calls[0].Arguments = args
 	merged.ToolCalls = calls
 	return merged

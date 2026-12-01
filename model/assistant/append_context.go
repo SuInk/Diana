@@ -613,27 +613,38 @@ func (log *appendContextLog) alreadySent(text string) bool {
 	return len(clauses) > 0
 }
 
-// unsentHistoryReplyText 从一条历史回复正文里滤掉上文已经出现过的分条段落。全部发过
-// 返回空串；都没有发过原样返回；合并后的多条里只有后几段是新发的时，只留新发出的部分。
-func unsentHistoryReplyText(log *appendContextLog, text string) string {
-	if log.alreadySent(text) {
-		return ""
+// unsentHistoryReplyMessage 从一条历史回复调用里滤掉上文已经出现过的气泡。全部发过
+// 返回 false；部分未发时返回只留未发气泡的新消息副本，不改动原消息。
+func unsentHistoryReplyMessage(log *appendContextLog, message llm.Message) (llm.Message, bool) {
+	fullText := llm.HistoryReplyText(message)
+	if log.alreadySent(fullText) {
+		return llm.Message{}, false
 	}
-	if !strings.Contains(text, notificationSplitMarker) {
-		return text
+	if len(message.ToolCalls) == 0 {
+		return message, strings.TrimSpace(fullText) != ""
+	}
+	parts := agent.SendMessages(message.ToolCalls[0])
+	if len(parts) <= 1 {
+		return message, len(parts) > 0
 	}
 	var kept []string
-	for _, part := range strings.Split(text, notificationSplitMarker) {
+	for _, part := range parts {
 		part = strings.TrimSpace(part)
 		if part == "" || log.alreadySent(part) {
 			continue
 		}
 		kept = append(kept, part)
 	}
-	return strings.Join(kept, notificationSplitMarker)
+	if len(kept) == 0 {
+		return llm.Message{}, false
+	}
+	if len(kept) == len(parts) {
+		return message, true
+	}
+	return replaceHistoryReplyMessages(message, kept), true
 }
 
-func replaceHistoryReplyText(message llm.Message, text string) llm.Message {
+func replaceHistoryReplyMessages(message llm.Message, parts []string) llm.Message {
 	if len(message.ToolCalls) == 0 {
 		return message
 	}
@@ -644,24 +655,16 @@ func replaceHistoryReplyText(message llm.Message, text string) llm.Message {
 	for key, value := range calls[0].Arguments {
 		args[key] = value
 	}
-	args["text"] = text
+	delete(args, "text")
+	args["messages"] = parts
 	calls[0].Arguments = args
 	updated.ToolCalls = calls
 	return updated
 }
 
-// sentReplyClauses 把一段回复按行、再按 MaiBot 的断句点拆成最细的小句。拆条时
-// 气泡的分界只会落在这些断句点上，所以一条气泡的每一小句都在原回复的小句里。
+// sentReplyClauses 把一段回复拆成去掉首尾空白的非空行，用于匹配分条发出的气泡。
 func sentReplyClauses(text string) []string {
-	var clauses []string
-	for _, line := range sentReplyLines(text) {
-		for _, segment := range maiBotSplitSentencesWith(line, func() float64 { return 1 }) {
-			if clause := strings.TrimSpace(segment.Text); clause != "" {
-				clauses = append(clauses, clause)
-			}
-		}
-	}
-	return clauses
+	return sentReplyLines(text)
 }
 
 // sentReplyLines 把一段回复拆成去掉首尾空白的非空行，分条标记也算换行。
@@ -697,8 +700,13 @@ func (log *appendContextLog) index() {
 		log.seen[content] = true
 		for _, call := range message.ToolCalls {
 			if call.Name == agent.FinalizeToolName {
-				if text, _ := call.Arguments["text"].(string); strings.TrimSpace(text) != "" {
-					markSent(text)
+				if parts := agent.SendMessages(call); len(parts) > 0 {
+					for _, part := range parts {
+						markSent(part)
+					}
+					if len(parts) > 1 {
+						markSent(strings.Join(parts, notificationSplitMarker))
+					}
 				}
 			}
 		}
@@ -845,13 +853,10 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 				// 机器人自己的发言：记录里已经有了（上一轮真实的 send，或重新组装时拼的
 				// 发言调用，或老记录里的普通发言）就不再追加。连续气泡合并后若只有后半段
 				// 是新发出来的，只保留未发过的部分，不重复追加前段。
-				fullText := llm.HistoryReplyText(message)
-				unsentText := unsentHistoryReplyText(log, fullText)
-				keepReply = unsentText != ""
+				filtered, keep := unsentHistoryReplyMessage(log, message)
+				keepReply = keep
 				if keepReply {
-					if unsentText != fullText {
-						message = replaceHistoryReplyText(message, unsentText)
-					}
+					message = filtered
 					appended = append(appended, replyTools...)
 				}
 				replyTools = nil

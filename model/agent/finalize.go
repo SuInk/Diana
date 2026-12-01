@@ -89,9 +89,18 @@ func HistoryReplyMessages(id, text string) []llm.Message {
 	if text == "" {
 		return nil
 	}
+	var parts []string
+	for _, part := range strings.Split(text, "<diana-message/>") {
+		if trimmed := strings.TrimSpace(part); trimmed != "" {
+			parts = append(parts, trimmed)
+		}
+	}
+	if len(parts) == 0 {
+		return nil
+	}
 	callID := llm.HistoryReplyCallIDPrefix + id
 	return []llm.Message{
-		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: callID, Name: finalizeToolName, Arguments: map[string]any{"text": text}}}},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: callID, Name: finalizeToolName, Arguments: map[string]any{"messages": parts}}}},
 		{Role: llm.RoleTool, ToolCallID: callID, ToolName: finalizeToolName, Content: historyReplyResult},
 	}
 }
@@ -133,33 +142,70 @@ func onlySendCalls(calls []llm.ToolCall) bool {
 	return len(calls) > 0
 }
 
-// sendText 取出一次 send 调用的正文；老会话历史里的 content 也认。
-func sendText(call llm.ToolCall) string {
+// SendMessages 取出一次 send 调用要发出的消息数组；优先读 messages 数组，老历史或
+// 兼容调用里的 text / content 字符串也认。
+func SendMessages(call llm.ToolCall) []string {
 	if silent, _ := call.Arguments["silent"].(bool); silent {
-		return ""
+		return nil
+	}
+	if raw, ok := call.Arguments["messages"]; ok {
+		if parts := stringSliceArgument(raw); len(parts) > 0 {
+			return parts
+		}
 	}
 	for _, key := range []string{"text", "content"} {
 		if text, ok := call.Arguments[key].(string); ok && strings.TrimSpace(text) != "" {
-			return strings.TrimSpace(text)
+			return []string{strings.TrimSpace(text)}
 		}
 	}
-	return ""
+	return nil
 }
 
-// finalizeToolDefinition 构造本轮的 send 工具。text 必填：部分供应商在调用工具的
+func stringSliceArgument(raw any) []string {
+	switch typed := raw.(type) {
+	case []string:
+		var out []string
+		for _, item := range typed {
+			if trimmed := strings.TrimSpace(item); trimmed != "" {
+				out = append(out, trimmed)
+			}
+		}
+		return out
+	case []any:
+		var out []string
+		for _, item := range typed {
+			if text, ok := item.(string); ok {
+				if trimmed := strings.TrimSpace(text); trimmed != "" {
+					out = append(out, trimmed)
+				}
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+// sendText 取出一次 send 调用的正文；多条消息用 <diana-message/> 连接。
+func sendText(call llm.ToolCall) string {
+	return strings.Join(SendMessages(call), "<diana-message/>")
+}
+
+// finalizeToolDefinition 构造本轮的 send 工具。messages 必填：每个元素直接对应一条
+// 气泡，由模型自己决定是否分条，发送层不再按换行或标点猜分条；部分供应商在调用工具的
 // 同一轮里不会输出普通文本，正文若允许留在信封之外，就会出现完全为空的收尾（见
-// errEmptyFinalize）。Runner 解码时仍接受写在调用之外的正文作为兼容。
+// errEmptyFinalize）。Runner 解码时仍接受写在调用之外的正文以及旧 text/content 字段作为兼容。
 //
 // 参数说明里压成短句的几条都是事故规则：「勿写成 JSON」防整个信封被当正文发出（见
 // finalizeEnvelopeFromText）；「工具调用旁的正文不会发出」防模型以为已说过而吞掉回复
 // （#912）；「拒绝要说出来」防把拒答伪装成不说话（8c693bbd）。
 func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolDefinition {
 	properties := map[string]any{
-		"text":          toolStringParam("本轮完整正文（分多条发时一次写全，勿只写开场一句）；按会话要求附链接，勿写JSON。拒绝要说出来"),
-		"silent":        toolBoolParam("true 则本轮不发消息、text 留空。仅无话可说、已道别或当前消息不是对你说的时用，拒绝要说出来"),
+		"messages":      toolStringArrayParam("要发出的消息数组：每个元素原样发成一条独立气泡，元素内换行保留在同一条里（不自动拆条）；只发一条就放 1 个元素，静默时留空数组 []。按会话要求附链接，勿写 JSON，拒绝要说出来"),
+		"silent":        toolBoolParam("true 则本轮不发消息、messages 留空数组 []。仅无话可说、已道别或当前消息不是对你说的时用，拒绝要说出来"),
 		"silent_reason": toolStringParam("不回复的原因，只进日志"),
 	}
-	required := []string{"text"}
+	required := []string{"messages"}
 	// Runtime guards enforce conditional requirements without mutating schemas.
 	properties["task_state"] = toolEnumParam("图片任务 queued 后必须填 pending", imageTaskPendingState)
 	for _, field := range extra {
@@ -170,30 +216,32 @@ func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolD
 	}
 	return llm.ToolDefinition{
 		Name:        finalizeToolName,
-		Description: "发消息给对方，发完本轮即结束，一轮只发这一次；多条内容一次写全（可用 <diana-message/> 分条），勿只发开场一句。要查、要做的先调工具做完再 send；和其他工具同一步调用的 send 不会发出。工具调用旁的正文不会发出，要说的话都写进 send。按原说法的实际条件核对外部事实是否被已读原文直接支持；不要添加条件来赞同原说法，发现冲突先纠正，证据缺口继续核对或限定对应事实。目录、搜索摘要、页面没有提及均不证明功能存在或不存在，缺证据只说本次未确认。不能补出未读到的工具名、委托或并发机制。具体技术、项目能力、版本与价格先搜索核实。未读取自身项目实现时，架构建议写成条件。",
+		Description: "发消息给对方，发完本轮即结束，一轮只发这一次；按气泡把内容放进 messages 数组（每项一条消息，项内换行不拆），一次写全、勿只发开场一句。要查、要做的先调工具再 send；同一步有其他工具时 send 不会发。调用旁的正文不会发出。按原说法条件核对外部事实，有冲突先纠正，缺证据只说未确认；不补未读到的工具名、委托或并发机制。具体技术、能力、版本与价格先搜核实；未读自身实现时架构建议写成条件。",
 		Parameters:  toolObjectSchema(required, properties),
 		// 畸形的收尾是唯一一种必然要花掉一整轮修复的协议错误，值得在解码层约束。
 		Strict: true,
 	}
 }
 
-// finalizeBuiltinFields 是信封自带的字段；调用方追加的字段不能和它们重名。content、
-// silent、silent_reason 是改名前 agent_finalize 的字段，老历史和文本信封里还会出现。
-var finalizeBuiltinFields = map[string]struct{}{"text": {}, "content": {}, "task_state": {}, "silent": {}, "silent_reason": {}, "claims": {}}
+// finalizeBuiltinFields 是信封自带的字段；调用方追加的字段不能和它们重名。text、content、
+// silent、silent_reason 是改名前或兼容字段，老历史和文本信封里还会出现。
+var finalizeBuiltinFields = map[string]struct{}{"messages": {}, "text": {}, "content": {}, "task_state": {}, "silent": {}, "silent_reason": {}, "claims": {}}
 
-// finalizeAction 把一步里的 send 调用合成内部的 final 动作：几次 send 各成一条消息，
-// 附加字段取第一次填写的值。正文为空且不是图片任务时就是这一轮不说话：silent=true
-// 是正路；只留空 text 没填 silent 的记为 emptySend，主循环会先让模型补正文或表态一次。调用里根本没有
-// text 键时用调用之外的文本——供应商在同一轮里既输出正文又调用工具时就是这个形态。
+// finalizeAction 把一步里的 send 调用合成内部的 final 动作：messages 里的每个元素以及
+// 同一步多次 send 各成一条消息，附加字段取第一次填写的值。正文为空且不是图片任务时就是这一轮不说话：silent=true
+// 是正路；只留空 messages/text 没填 silent 的记为 emptySend，主循环会先让模型补正文或表态一次。调用里根本没有
+// messages/text 键时用调用之外的文本——供应商在同一轮里既输出正文又调用工具时就是这个形态。
 func finalizeAction(calls []llm.ToolCall, text string) llmAction {
 	action := llmAction{Action: "final"}
 	silentHint, textGiven := false, false
 	var parts []string
 	for _, call := range calls {
-		if body := sendText(call); body != "" {
-			parts = append(parts, body)
+		if bodies := SendMessages(call); len(bodies) > 0 {
+			parts = append(parts, bodies...)
 		}
-		if _, ok := call.Arguments["text"].(string); ok {
+		if _, ok := call.Arguments["messages"]; ok {
+			textGiven = true
+		} else if _, ok := call.Arguments["text"].(string); ok {
 			textGiven = true
 		}
 		if silent, _ := call.Arguments["silent"].(bool); silent {
@@ -273,15 +321,28 @@ func finalizeEnvelopeFromText(text string, declared ...FinalizeField) (llmAction
 	if err := decoderFromString(candidate).Decode(&fields); err != nil {
 		return llmAction{}, false
 	}
-	raw, ok := fields["text"]
-	if !ok {
-		raw, ok = fields["content"]
+	hasBody := false
+	if raw, ok := fields["messages"]; ok {
+		var list []string
+		if err := json.Unmarshal(raw, &list); err != nil {
+			return llmAction{}, false
+		}
+		hasBody = true
+	} else {
+		raw, ok := fields["text"]
+		if !ok {
+			raw, ok = fields["content"]
+		}
+		if !ok {
+			return llmAction{}, false
+		}
+		var content string
+		if err := json.Unmarshal(raw, &content); err != nil {
+			return llmAction{}, false
+		}
+		hasBody = true
 	}
-	if !ok {
-		return llmAction{}, false
-	}
-	var content string
-	if err := json.Unmarshal(raw, &content); err != nil {
+	if !hasBody {
 		return llmAction{}, false
 	}
 	extras := 0
@@ -289,7 +350,7 @@ func finalizeEnvelopeFromText(text string, declared ...FinalizeField) (llmAction
 		if !finalizeEnvelopeKey(key, declared) {
 			return llmAction{}, false
 		}
-		if key != "content" && key != "text" {
+		if key != "content" && key != "text" && key != "messages" {
 			extras++
 		}
 	}

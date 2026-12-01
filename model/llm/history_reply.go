@@ -68,12 +68,32 @@ func IsHistoryReplyMessage(msg Message) bool {
 	return false
 }
 
-// HistoryReplyText 取出历史发言调用里的正文，几次调用按换行拼起来。
+// HistoryReplyText 取出历史发言调用里的正文，多条消息按换行拼起来。
 func HistoryReplyText(msg Message) string {
 	var parts []string
 	for _, call := range msg.ToolCalls {
 		if !IsHistoryReplyCall(call) {
 			continue
+		}
+		if raw, ok := call.Arguments["messages"]; ok {
+			switch typed := raw.(type) {
+			case []string:
+				for _, item := range typed {
+					if trimmed := strings.TrimSpace(item); trimmed != "" {
+						parts = append(parts, trimmed)
+					}
+				}
+				continue
+			case []any:
+				for _, item := range typed {
+					if text, ok := item.(string); ok {
+						if trimmed := strings.TrimSpace(text); trimmed != "" {
+							parts = append(parts, trimmed)
+						}
+					}
+				}
+				continue
+			}
 		}
 		if text, _ := call.Arguments["text"].(string); strings.TrimSpace(text) != "" {
 			parts = append(parts, strings.TrimSpace(text))

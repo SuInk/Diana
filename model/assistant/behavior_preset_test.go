@@ -757,9 +757,9 @@ func TestLayoutProtocolIsStatedOnce(t *testing.T) {
 			t.Fatalf("%s 又把换行协议重复了一遍：%q", name, rule)
 		}
 	}
-	// 长文示例最多两行：分组规律一行就看得出来，例子比它要教的规则还长就没意义了。
-	if got := strings.Count(replyDocumentDeliveryRule, notificationSplitMarker); got != 1 {
-		t.Fatalf("长文示例不是两行（%d 处分条标记）：%q", got, replyDocumentDeliveryRule)
+	// 长文示例用 messages 数组展示两节分组，避免写得比规则本身还长。
+	if !strings.Contains(replyDocumentDeliveryRule, "messages=") {
+		t.Fatalf("长文示例缺少 messages 数组用法：%q", replyDocumentDeliveryRule)
 	}
 	// 标记本身和它们的语义一个字都不许动：发送层只认这两串。
 	if notificationSplitMarker != "<diana-message/>" || notificationLineMarker != "<diana-br/>" {

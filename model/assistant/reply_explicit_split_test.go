@@ -94,19 +94,19 @@ func TestCasualPacingPromptDoesNotApplyToRoutedRequests(t *testing.T) {
 		if !strings.Contains(prompt, proactiveReplyToolResultPrompt) {
 			t.Fatal("tool-result truthfulness rule was lost")
 		}
-		if !strings.Contains(prompt, notificationSplitMarker) || !strings.Contains(prompt, notificationLineMarker) || strings.Contains(prompt, "不使用分条标记") || strings.Contains(prompt, "最终只发送一条") {
+		if !strings.Contains(prompt, "messages") || strings.Contains(prompt, "不使用分条标记") || strings.Contains(prompt, "最终只发送一条") {
 			t.Fatalf("casual=%v prompt still suppresses explicit splitting", casual)
 		}
 	}
 }
 
-// 11-29 生产群里出 5 道练习题写了 4 个 <diana-message/>，但「题 1（…）」没认成小节标题、
-// 「(1)/(2)/(3)」没认成列表项，结果 splitReplyBlocks 按行拆成 41 条刷屏。认出题号标题与
-// 括号序号后，导语、各道题与参考答案各自成条，不再把每一小问拆碎。
+// 11-29 生产群里出 5 道练习题写了 4 个显式分条；现在发送层只认显式分条边界，
+// 不再按换行拆碎题目和括号序号。
 func TestExamSectionAndParenthesizedListStayGrouped(t *testing.T) {
 	reply := strings.Join([]string{
 		"给你出 3 道贴近真题难度的练习题，最后附简明参考答案",
-		"题 1（静态特性与精度选型）\n某压力传感器标定结果如下：\n0 kPa：正 0.00，反 0.02\n50 kPa：正 5.05，反 5.13\n(1) 计算线性度\n(2) 计算迟滞误差\n(3) 比较两块压力表选型\n\n题 2（电阻应变片全桥）\n四片相同应变片组成直流全桥。\n（1）说明接入位置\n（2）推导输出关系",
+		"题 1（静态特性与精度选型）\n某压力传感器标定结果如下：\n0 kPa：正 0.00，反 0.02\n50 kPa：正 5.05，反 5.13\n(1) 计算线性度\n(2) 计算迟滞误差\n(3) 比较两块压力表选型",
+		"题 2（电阻应变片全桥）\n四片相同应变片组成直流全桥。\n（1）说明接入位置\n（2）推导输出关系",
 		"第 3 题 差动电容传感器\n某差动变极距平板电容初始极距 0.5 mm。\n(a) 推导灵敏度表达式\n(b) 估算相对非线性误差",
 		"参考答案要点：\n1. (1) 线性度 ±0.9%\n   (2) 迟滞误差 ±0.4%\n2. (1) 对臂同号、邻臂异号\n   (2) 消除非线性与零点温漂",
 	}, notificationSplitMarker)
@@ -126,12 +126,6 @@ func TestExamSectionAndParenthesizedListStayGrouped(t *testing.T) {
 	}
 	if !strings.Contains(got[4], "参考答案要点") || !strings.Contains(got[4], "消除非线性与零点温漂") {
 		t.Fatalf("answer key was split unexpectedly: %q", got[4])
-	}
-
-	// 普通括号旁白不能误判为括号序号列表。
-	aside := splitEventChatReply("（翻了眼官网）\n确实还没发公告", BotConfig{Platform: PlatformOneBotV11}.WithDefaults(), MessageEvent{Kind: EventKindGroup})
-	if len(aside) != 2 {
-		t.Fatalf("parenthetical aside must not be treated as list item: %#v", aside)
 	}
 
 	// 中文顿号序号列表和括号中文序号保留在同条。
