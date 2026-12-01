@@ -49,10 +49,14 @@ func TestGroupLengthNormPromptOnlyForGroupsWithEnoughHistory(t *testing.T) {
 	if !strings.Contains(got, "学的是上面群友的消息") {
 		t.Fatalf("the group voice line is missing: %q", got)
 	}
-	// 默认开着自然分条，换行就是拆条：要让模型换行，不能说「一条只写一行」，
-	// 否则它拿空格把两句硬接起来。
-	if !strings.Contains(got, "直接换行，会拆成两条发出") || strings.Contains(got, "一条消息只写一行") {
-		t.Fatalf("a group that never breaks lines should be told to split by newline: %q", got)
+	// 默认模式换行只做气泡内排版，不拆条；只有显式打开「换行分条」时才提示直接换行拆条。
+	if !strings.Contains(got, "一条消息只写一行") {
+		t.Fatalf("default mode should keep the one-line rule: %q", got)
+	}
+	lineSplitCfg := cfg
+	lineSplitCfg.ReplyLineSplitEnabled = boolPointer(true)
+	if got := runtime.groupLengthNormPrompt(event, lineSplitCfg); !strings.Contains(got, "直接换行，会拆成两条发出") || strings.Contains(got, "一条消息只写一行") {
+		t.Fatalf("line-split mode should tell model to split by newline: %q", got)
 	}
 	single := cfg
 	single.NaturalReplySplitEnabled = boolPointer(false)

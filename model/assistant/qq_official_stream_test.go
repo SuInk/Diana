@@ -277,16 +277,14 @@ func TestQQReplyDraftStreamsEachBubbleAndFinalClaimsThem(t *testing.T) {
 		seq, state float64
 		content    string
 	}
-	// 默认配置下换行也分条，所以这一轮是三条气泡。
-	lineOne, lineTwo := "哼哼，本来也没多累", "就那条审核老卡着烦人"
+	// 默认配置下换行留在同一条气泡里（QQ Markdown 预览按双换行渲染），只有 <diana-message/> 分条，所以这一轮是两条气泡。
+	firstBubble := "哼哼，本来也没多累\n\n就那条审核老卡着烦人"
 	want := []frame{
-		{1, qqStreamStateGenerating, lineOne},
-		{1, qqStreamStateDone, lineOne},
-		{2, qqStreamStateGenerating, strings.TrimSuffix(lineTwo, "人")},
+		{1, qqStreamStateGenerating, strings.TrimSuffix(firstBubble, "人")},
 		// 下一条攒够首帧字数后，这一条补一帧全文再发结束帧定住。
-		{2, qqStreamStateGenerating, lineTwo},
-		{2, qqStreamStateDone, lineTwo},
-		{3, qqStreamStateGenerating, second},
+		{1, qqStreamStateGenerating, firstBubble},
+		{1, qqStreamStateDone, firstBubble},
+		{2, qqStreamStateGenerating, second},
 	}
 	if len(api.frames) != len(want) {
 		t.Fatalf("frames = %#v", api.frames)
@@ -297,8 +295,8 @@ func TestQQReplyDraftStreamsEachBubbleAndFinalClaimsThem(t *testing.T) {
 			t.Fatalf("frame %d = %#v, want %#v", i, got, w)
 		}
 	}
-	// 定稿：前两条和定住的预览一样，不再发；第三条给还在流的那条发结束帧。
-	for _, text := range []string{lineOne, lineTwo, second + "，等它缓过来"} {
+	// 定稿：第一条和定住的预览一样，不再发；第二条给还在流的那条发结束帧。
+	for _, text := range []string{firstBubble, second + "，等它缓过来"} {
 		if _, err := channel.SendWithResult(ctx, OutgoingMessage{UserID: "U2345", PassiveReplyMessageID: "in1", Text: text}); err != nil {
 			t.Fatal(err)
 		}
@@ -306,7 +304,7 @@ func TestQQReplyDraftStreamsEachBubbleAndFinalClaimsThem(t *testing.T) {
 	if len(api.messages) != 0 || len(api.deletes) != 0 || len(api.frames) != len(want)+1 {
 		t.Fatalf("messages = %#v, deletes = %#v, frames = %d", api.messages, api.deletes, len(api.frames))
 	}
-	if last := api.frames[len(want)]; last["msg_seq"] != float64(3) || last["input_state"] != float64(qqStreamStateDone) || last["content_raw"] != second+"，等它缓过来" {
+	if last := api.frames[len(want)]; last["msg_seq"] != float64(2) || last["input_state"] != float64(qqStreamStateDone) || last["content_raw"] != second+"，等它缓过来" {
 		t.Fatalf("closing frame = %#v", last)
 	}
 	runtime.abandonReplyStream(ctx, event)

@@ -74,11 +74,79 @@ func (s *replyPreviewSource) toolInput(ctx context.Context, input *llm.ToolInput
 	} else if input.ID != s.callID {
 		return false
 	}
-	speech, ok := partialJSONStringField(input.Arguments, "text")
+	speech, ok := partialJSONStringArrayField(input.Arguments, "messages")
+	if !ok || strings.TrimSpace(speech) == "" {
+		speech, ok = partialJSONStringField(input.Arguments, "text")
+	}
 	if !ok || strings.TrimSpace(speech) == "" {
 		return false
 	}
 	return s.observer.ObserveTextDelta(ctx, speech)
+}
+
+// partialJSONStringArrayField 从还没收完的 JSON 对象里读出顶层字符串数组字段 key 目前收到的部分，
+// 用消息分条标记拼起以便预览层按气泡渲染。
+func partialJSONStringArrayField(raw, key string) (string, bool) {
+	p := partialJSONScanner{s: raw}
+	p.space()
+	if !p.take('{') {
+		return "", false
+	}
+	for {
+		p.space()
+		if p.done() || p.peek() == '}' {
+			return "", false
+		}
+		name, complete := p.str()
+		if !complete {
+			return "", false
+		}
+		p.space()
+		if !p.take(':') {
+			return "", false
+		}
+		p.space()
+		if p.done() {
+			return "", false
+		}
+		if name == key {
+			if !p.take('[') {
+				return "", false
+			}
+			var parts []string
+			for {
+				p.space()
+				if p.done() || p.peek() == ']' {
+					break
+				}
+				if p.peek() != '"' {
+					return "", false
+				}
+				item, itemComplete := p.str()
+				if item != "" {
+					parts = append(parts, item)
+				}
+				if !itemComplete {
+					break
+				}
+				p.space()
+				if !p.take(',') {
+					break
+				}
+			}
+			if len(parts) == 0 {
+				return "", false
+			}
+			return strings.Join(parts, notificationSplitMarker), true
+		}
+		if !p.skipValue() {
+			return "", false
+		}
+		p.space()
+		if !p.take(',') {
+			return "", false
+		}
+	}
 }
 
 // partialJSONStringField 从还没收完的 JSON 对象里读出顶层字符串字段 key 目前收到的部分。

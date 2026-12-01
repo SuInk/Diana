@@ -69,8 +69,8 @@ func TestDefaultSystemPromptCarriesNoFormattingRules(t *testing.T) {
 	if strings.Contains(defaultPromptPlaintextRules, notificationSplitMarker) {
 		t.Fatalf("plaintext rules should not own the split marker: %q", defaultPromptPlaintextRules)
 	}
-	if !strings.Contains(replySegmentationRule, notificationSplitMarker) {
-		t.Fatalf("built-in segmentation rule should teach the split marker: %q", replySegmentationRule)
+	if !strings.Contains(replySegmentationRule, "messages") {
+		t.Fatalf("built-in segmentation rule should teach the messages array: %q", replySegmentationRule)
 	}
 }
 

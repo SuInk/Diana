@@ -7,8 +7,8 @@ import (
 )
 
 func promptTeachesSegmentation(prompt string) bool {
-	// 排版和发送协议由 replyBlankLineRule 统一说明。
-	for _, want := range []string{notificationSplitMarker, notificationLineMarker, replyBlankLineRule} {
+	// 排版和发送协议由 replyBlankLineRule 统一说明，分条通过 send 的 messages 数组表达。
+	for _, want := range []string{"messages", replyBlankLineRule} {
 		if !strings.Contains(prompt, want) {
 			return false
 		}
@@ -40,10 +40,10 @@ func TestExplicitReplyLayoutMarkers(t *testing.T) {
 	}
 }
 
-// 真实换行等同 <diana-br/>：普通的话一行一条，列表自成一块（见 splitReplyBlocks）。
+// 真实换行留在同一条气泡里（纯文本收拢空行），不再被启发式规则拆条。
 func TestLiteralNewlinesActAsLineMarkers(t *testing.T) {
 	input := "第一段\r\n第二段\n\n1. 项目"
-	want := []string{"第一段", "第二段", "1. 项目"}
+	want := []string{"第一段\n第二段\n1. 项目"}
 	if got := splitChatReply(input, chatSplitLimits{}); !reflect.DeepEqual(got, want) {
 		t.Fatalf("literal newlines = %#v, want %#v", got, want)
 	}
@@ -90,15 +90,15 @@ func TestLiteralNewlinesKeepCodeIndentation(t *testing.T) {
 	}
 }
 
-// 模型写真实换行的本意是分开说：几句普通话之间的换行拆成几条，不再打回重写。
-func TestRawProseNewlinesSplitIntoMessages(t *testing.T) {
+// 默认不再按普通换行猜分条，换行一律保留在当前气泡内。
+func TestRawProseNewlinesStayInSingleMessage(t *testing.T) {
 	for _, tc := range []struct {
 		in   string
 		want []string
 	}{
-		{"前面说得对\n这里只靠提示词不稳定", []string{"前面说得对", "这里只靠提示词不稳定"}},
-		{"Check logs\n\nRestart service", []string{"Check logs", "Restart service"}},
-		{"已经说完。\r\n继续下一句", []string{"已经说完", "继续下一句"}},
+		{"前面说得对\n这里只靠提示词不稳定", []string{"前面说得对\n这里只靠提示词不稳定"}},
+		{"Check logs\n\nRestart service", []string{"Check logs\nRestart service"}},
+		{"已经说完。\r\n继续下一句", []string{"已经说完\n继续下一句"}},
 	} {
 		if got := splitChatReply(tc.in, chatSplitLimits{}); !reflect.DeepEqual(got, tc.want) {
 			t.Fatalf("%q => %#v, want %#v", tc.in, got, tc.want)
@@ -120,8 +120,8 @@ func TestGroupNaturalSplitSettingStillReachesPromptMode(t *testing.T) {
 		t.Fatalf("split setting did not select prompt mode: on=%q off=%q", on, off)
 	}
 	for _, prompt := range []string{on, off} {
-		if !strings.Contains(prompt, notificationSplitMarker) || !strings.Contains(prompt, notificationLineMarker) {
-			t.Fatalf("prompt missing explicit markers: %q", prompt)
+		if !strings.Contains(prompt, "messages") {
+			t.Fatalf("prompt missing messages array guidance: %q", prompt)
 		}
 	}
 }

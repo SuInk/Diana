@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"slices"
@@ -52,10 +51,6 @@ func TestLiveContextSessionReplay(t *testing.T) {
 		t.Logf("LLM calls=%d aux_calls=%d refused=%d rate_limited=%v", client.calls, client.auxCalls, client.refused, client.limited)
 	}()
 	withFastSendTiming(t)
-	// 回放要看生产上真实的分条：打开整包关着的 MaiBot 断句，换回真随机数。
-	withMaiBotSplit(t)
-	maiBotSplitRandom = rand.Float64
-	t.Cleanup(func() { maiBotSplitRandom = func() float64 { return 0.5 } })
 	gapCap := time.Duration(envInt("DIANA_SESSION_GAP_CAP", 15)) * time.Second
 
 	var groups map[string][]struct {

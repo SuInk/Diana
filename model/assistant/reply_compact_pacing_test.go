@@ -30,7 +30,7 @@ func TestEveryStylePrefersCompactChatWithoutHardLimit(t *testing.T) {
 					t.Errorf("style=%q still encourages excessive splitting: %s", style, obsolete)
 				}
 			}
-			if !strings.Contains(prompt, "按需答全") || !strings.Contains(prompt, notificationLineMarker) {
+			if !strings.Contains(prompt, "按需答全") || !strings.Contains(prompt, "messages") {
 				t.Fatal("pacing must preserve complete answers and structured formatting")
 			}
 			if strings.Contains(prompt, replySegmentationRule) != natural {

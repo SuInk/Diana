@@ -333,7 +333,7 @@ func TestStableGroupHistoryCoalescesConsecutiveBotReplies(t *testing.T) {
 	if toolCalls != 1 {
 		t.Fatalf("toolCalls = %d, want 1", toolCalls)
 	}
-	wantFirst := `<diana-quote id="u1"/>先说结论` + notificationSplitMarker + "第一点细节" + notificationSplitMarker + "第二点细节"
+	wantFirst := "<diana-quote id=\"u1\"/>先说结论\n第一点细节\n第二点细节"
 	if len(sendTexts) != 4 || sendTexts[0] != wantFirst || sendTexts[1] != "顺便提一句" || sendTexts[2] != "过了很久又补一句" || !strings.HasPrefix(sendTexts[3], `<diana-quote id="u1"/>`) {
 		t.Fatalf("sendTexts = %#v", sendTexts)
 	}
