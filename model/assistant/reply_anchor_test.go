@@ -73,15 +73,15 @@ func TestReplyDecorationPromptOffersEveryMergedMessage(t *testing.T) {
 	}
 }
 
-// 没有补充时仍是原来那句：指向当前这条消息。
+// 没有补充时给出精简的当前消息引用标记，不列多条候选清单。
 func TestReplyDecorationPromptSingleCandidateUnchanged(t *testing.T) {
 	r, _ := replyAnchorTestRuntime(ReplyDecorationAuto)
 	root := directedGroupMessage("10001", "user", "我听到了")
 	root.replyQuoteCandidates = r.replyQuoteCandidates(context.Background(), root)
 
 	prompt := replyDecorationPrompt(r.effectiveConfigForEvent(root), root, nil)
-	if !strings.Contains(prompt, replyMarkerFor(root.MessageID)+" 来指向当前这条消息") || strings.Contains(prompt, "候选按时间") {
-		t.Fatalf("single-message turn should keep the plain prompt:\n%s", prompt)
+	if !strings.Contains(prompt, "本条引用标记："+replyMarkerFor(root.MessageID)) || strings.Contains(prompt, "本轮引用候选") {
+		t.Fatalf("single-message turn should keep the compact single-marker prompt:\n%s", prompt)
 	}
 }
 

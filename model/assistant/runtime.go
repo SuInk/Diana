@@ -5196,7 +5196,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
-		Hooks:         newReplyRunHooks(event.Kind, cfg),
+		Hooks:         newReplyRunHooks(),
 		Messages:      messages,
 		TraceID:       traceID,
 		Observer:      observer,

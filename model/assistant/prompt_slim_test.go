@@ -12,23 +12,25 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-func TestPreOutputCheckUsesShortBracketRuleAndCasualAntiDisclaimer(t *testing.T) {
-	cfg := BotConfig{Name: "Diana"}.WithDefaults()
-	hooks := newReplyRunHooks(EventKindGroup, cfg)
+func TestPreOutputCheckEliminatedInFavorOfStableHeadRules(t *testing.T) {
+	cfg := BotConfig{Name: "Diana", Platform: PlatformOneBotV11, AgentEnabled: true}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "30001", UserID: "20001", MessageID: "9001"}
+	head, _ := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, nil)
+	for _, want := range []string{replyUnclosedBracketRule, replyCasualTakeRule, replyAutoQuoteHeadRule, casualVerificationExemptionRule} {
+		if !strings.Contains(head, want) {
+			t.Fatalf("stable head missing %q", want)
+		}
+	}
+	hooks := newReplyRunHooks()
 	got, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: "音乐节好玩吗"}},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	last := got.Messages[len(got.Messages)-1].Content
-	for _, want := range []string{"【输出前检查】", replyUnclosedBracketShortCheck, replyCasualTakeRule} {
-		if !strings.Contains(last, want) {
-			t.Fatalf("pre-output check missing %q:\n%s", want, last)
-		}
-	}
-	if strings.Contains(last, replyUnclosedBracketRule) {
-		t.Fatalf("default pre-output check should use compact bracket check, not full head rule:\n%s", last)
+	if len(got.Messages) != 1 || got.Messages[0].Content != "音乐节好玩吗" {
+		t.Fatalf("expected no redundant per-turn system injection before tool calls, got %+v", got.Messages)
 	}
 }
 
@@ -238,7 +240,7 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hooks := newReplyRunHooks(EventKindGroup, cfg)
+	hooks := newReplyRunHooks()
 	_, err = runner.Run(context.Background(), agent.Request{
 		Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: head, Priority: llm.MessagePrioritySystem},

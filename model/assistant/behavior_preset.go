@@ -102,9 +102,9 @@ const replyProportionRule = "按这一问给最小但足够的回答，直接回
 
 const replyRichTextLayoutRule = "本平台按 Markdown 渲染富文本。分节讲资料用 ### 小标题并与下文空行；多维横向对比（渠道、方案、参数、价格）优先用紧凑表格，不便列表格时用「- **短标签**：精炼说明」（括号举例放加粗外，同一条内少叠加粗，长条目之间空行）。一两句闲聊照常写，不加格式。"
 
-const replyCasualTakeRule = "群聊临发前检查：说话贴合开头的人设（SOUL.md），先确认答到了对方真正关心的点子上——问「来不来得及/怎么办」要结合时间与处境给实在建议，让「评价一下」要说出具体亮点或槽点，问无上下文的裸缩写要简练覆盖主流领域常见义项再问哪块，别拿一句空洞俏皮话糊弄过去。直接切入你的判断或反应，别拿第一句复述对方刚讲的剧情凑成两行工整对联，不逐项盘点无关画面元素，也不算「从几点几分磨蹭至今过了多少分钟」这种监控时间差。梗图里的题没人问别主动做；单发表情包可用 react 或 silent=true 略过。"
+const replyCasualTakeRule = "群聊口径：紧扣开头人设，裸缩写简练列主流义项再问哪块；不盘点无关画面，不算分钟差，不主动解梗图题，单表情包可 react 或 silent=true。"
 
-const replyPrivateCasualTakeRule = "私聊临发前检查：说话贴合开头的人设（SOUL.md），先看懂对方发消息或晒图真正在问什么、纠结什么（如晒睡眠问「睡不睡」要结合实际已睡时长与当前时间给出明确建议和理由），别用一句空泛俏皮话打发。直接拿关键信息支撑回应，不要像播报员那样把截图里所有次要指标和「几点几分睁眼几点几分截图」挨个念一遍；正经求助与技术问题照常答全。"
+const replyPrivateCasualTakeRule = "私聊口径：紧扣开头人设，先看懂对方晒图或发问的核心纠结点给明确判断，不逐项播报次要指标或按分钟复盘时间线；正经求助照常答全。"
 
 // 回复表达规则的覆盖登记。带发送控制标记（分条、消息内换行、模式前缀）的几段，
 // 标记由发送层解析，界面上改措辞时标记本身必须原样保留。
@@ -125,9 +125,9 @@ var (
 	promptReplyDocumentDeliverySpec     = styleSpec("document_delivery", "长文分组", "每轮注入：详细长文按主要部分分条，部分内部换行排版。"+replyMarkerUsage, replyDocumentDeliveryRule)
 	// replyDeliveryChoiceRule 定义在 reply_delivery_mode.go，只在这里用，登记也放这里。
 	promptReplyDeliveryChoiceSpec    = styleSpec("delivery_choice", "本轮发送方式", "每轮都注入：用户本轮要求一次发完或分条发时，用哪个前缀标记覆盖默认设置。"+replyMarkerUsage, replyDeliveryChoiceRule)
-	promptReplyRichTextLayoutSpec    = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台每轮注入：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
-	promptReplyCasualTakeSpec        = styleSpec("casual_take", "闲聊表态", "只在群聊每轮注入：提醒紧扣开头人设，不复述刚聊过的常识，不做梗图里没人问的题；单发表情包可贴表情或沉默，问技术或意见先给结论。", replyCasualTakeRule)
-	promptReplyPrivateCasualTakeSpec = styleSpec("private_casual_take", "私聊闲聊检查", "只在私聊每轮注入：提醒紧扣开头人设，闲聊晒图抓一个点接话，不逐项报数据、不按分钟复盘时间线，正事照常答全。", replyPrivateCasualTakeRule)
+	promptReplyRichTextLayoutSpec    = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台写入稳定系统头：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
+	promptReplyCasualTakeSpec        = styleSpec("casual_take", "闲聊表态", "只在群聊写入稳定系统头：紧扣开头人设，不复述剧情凑对联，不做梗图里没人问的题；单发表情包可贴表情或沉默。", replyCasualTakeRule)
+	promptReplyPrivateCasualTakeSpec = styleSpec("private_casual_take", "私聊闲聊检查", "只在私聊写入稳定系统头：紧扣开头人设，闲聊晒图抓核心点接话，不逐项报数据、不按分钟复盘时间线，正事照常答全。", replyPrivateCasualTakeRule)
 	promptReplyProportionSpec        = styleSpec("proportion", "回答的篇幅", "每轮注入：按这一问给最小但足够的回答，不罗列参考链接。", replyProportionRule)
 )
 

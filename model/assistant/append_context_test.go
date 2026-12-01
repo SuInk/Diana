@@ -163,15 +163,14 @@ func TestReplyTurnsContinueAppendOnly(t *testing.T) {
 		result.Role != llm.RoleTool || result.ToolCallID != reply.ToolCalls[0].ID {
 		t.Fatalf("first reply missing after the prefix: %#v / %#v", reply, result)
 	}
-	// 请求级表达提醒在当前消息之后；上一轮的提醒仍原样留在缓存前缀里。贴着生成的规则
-	// 每轮照发，见 appendContextContinuation 里的说明。
-	if last := after[len(after)-1]; last.Role != llm.RoleSystem || !strings.HasPrefix(last.Content, "【输出前检查】\n") ||
-		!strings.Contains(last.Content, replyUnclosedBracketShortCheck) ||
-		!strings.Contains(last.Content, replyCasualTakeRule) {
-		t.Fatalf("current expression reminder missing: %#v", last)
+	// 精简后不再每轮在尾部堆叠【输出前检查】或空工具状态；最后一条应直接是当前用户消息。
+	if current := after[len(after)-1]; current.Role != llm.RoleUser || !strings.Contains(appendContextText(current), "吃了吗") {
+		t.Fatalf("current message should be last without redundant pre-output check: %#v", current)
 	}
-	if current := after[len(after)-2]; current.Role != llm.RoleUser || !strings.Contains(appendContextText(current), "吃了吗") {
-		t.Fatalf("current message is not immediately before the reminder: %#v", current)
+	for _, msg := range after {
+		if msg.Role == llm.RoleSystem && strings.HasPrefix(msg.Content, "【输出前检查】") {
+			t.Fatalf("unexpected per-turn pre-output check accumulated in continuation: %#v", msg)
+		}
 	}
 }
 
@@ -394,11 +393,16 @@ func TestAppendContextSendsOnlyWhatChanged(t *testing.T) {
 		}
 	}
 
-	// 查证提醒每轮都插在当前消息前面，即使上文已经有一模一样的一条。
+	// 查证豁免规则已一次性写在稳定系统头，续接不再每轮重复追加【本轮提醒】。
 	for _, continuation := range []*agent.Continuation{continueFrom(log, first)} {
 		n := len(continuation.Append)
-		if n < 2 || continuation.Append[n-2].Content != appendContextVerifyReminder || continuation.Append[n-1].Content != "甲: 在吗" {
-			t.Fatalf("verify reminder must sit right before the current message: %q", appended(continuation))
+		if n < 1 || continuation.Append[n-1].Content != "甲: 在吗" {
+			t.Fatalf("current message must stay last in continuation append: %q", appended(continuation))
+		}
+		for _, msg := range continuation.Append {
+			if strings.HasPrefix(msg.Content, "【本轮提醒】") {
+				t.Fatalf("continuation should not repeat per-turn verify reminder: %q", msg.Content)
+			}
 		}
 	}
 
@@ -854,6 +858,8 @@ func TestReplyTurnRebuildsWhenCacheMeasuredCold(t *testing.T) {
 	if log == nil || log.at.IsZero() {
 		t.Fatalf("first turn must record when it ran: %#v", log)
 	}
+	// 模拟前缀比新一轮完整组装更长（多轮累积后的典型场景），此时缓存变冷续接比重组更贵。
+	log.prefix = append(append([]llm.Message(nil), log.prefix...), llm.Message{Role: llm.RoleUser, Content: strings.Repeat("旧历史背景。", 400)})
 	log.at = log.at.Add(-45 * time.Minute)
 	runtime.appendWarmth.samples = map[string][]cacheWarmthSample{}
 	for range cacheWarmthMinSamples {
