@@ -1692,6 +1692,9 @@ func llmMessageFromEventWithVideoFramesDiagnostics(ctx context.Context, event Me
 			} else {
 				text += "\n\n【当前视频的关键帧如下】" + overrides.text(promptNoteVideoFramesSpec)
 			}
+			if transcript := videoAudioTranscripts(event); transcript != "" {
+				text += "\n\n【当前视频音轨转写】\n" + transcript + "\n（以上是视频音轨的语音转写，可结合画面自然回应；纯音乐或未转出的部分不要臆测。）"
+			}
 		} else {
 			// 原因照实说出来。以前这里只写「读取或抽帧失败」，模型只能照着复述，
 			// 用户得到一句「我暂时读不了这个视频」——既不知道是这台机器没装

@@ -290,7 +290,7 @@ func (r *Runtime) synthesizeCallSpeech(ctx context.Context, route mediaSlotRoute
 		r.recordMediaSlotUsage(ctx, route, "tts", started)
 		return nil
 	}
-	resp, err := llm.SynthesizeSpeech(ctx, route.Config, req)
+	resp, err := r.synthesizeRouteSpeech(ctx, route, req)
 	if err != nil {
 		return err
 	}

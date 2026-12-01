@@ -121,7 +121,9 @@ func (r *Runtime) voiceSTTConfigForEvent(ctx context.Context, event MessageEvent
 }
 
 func (r *Runtime) prepareIncomingVoice(ctx context.Context, event MessageEvent) MessageEvent {
-	if !hasRecordSegment(event.Segments) && (event.Quoted == nil || !hasRecordSegment(event.Quoted.Segments)) {
+	hasVoice := hasRecordSegment(event.Segments) || (event.Quoted != nil && hasRecordSegment(event.Quoted.Segments))
+	hasVideo := hasVideoSegment(event.Segments) || (event.Quoted != nil && hasVideoSegment(event.Quoted.Segments))
+	if !hasVoice && !hasVideo {
 		return event
 	}
 	// 彻底休眠的群不转写：转写要花钱，而这条消息既不会被回复，也不会进记忆提取。
@@ -135,6 +137,13 @@ func (r *Runtime) prepareIncomingVoice(ctx context.Context, event MessageEvent) 
 	}
 	for i := range event.Segments {
 		segment := &event.Segments[i]
+		if videoFileSegment(*segment) && strings.TrimSpace(segment.Data[videoAudioTranscriptKey]) == "" {
+			if transcript := r.transcribeVideoContextAudio(ctx, videoSourceCandidates([]MessageSegment{*segment})); transcript != "" {
+				segment.Data = cloneSegmentData(segment.Data)
+				segment.Data[videoAudioTranscriptKey] = transcript
+			}
+			continue
+		}
 		if segment.Type != "record" || strings.TrimSpace(segment.Data[voiceSTTTranscriptKey]) != "" || strings.TrimSpace(segment.Data["stt_error_code"]) != "" {
 			continue
 		}
@@ -159,7 +168,7 @@ func (r *Runtime) prepareIncomingVoice(ctx context.Context, event MessageEvent) 
 		delete(segment.Data, voiceSTTBlobHashKey)
 		r.recordVoiceSTT(ctx, event, *segment, cfg, duration, time.Since(started), cacheHit, "")
 	}
-	if event.Quoted != nil && hasRecordSegment(event.Quoted.Segments) {
+	if event.Quoted != nil && (hasRecordSegment(event.Quoted.Segments) || hasVideoSegment(event.Quoted.Segments)) {
 		quoted := *event.Quoted
 		quotedEvent := event
 		quotedEvent.MessageID = quoted.MessageID
@@ -541,7 +550,7 @@ func (r *Runtime) slotVoiceTranscription(ctx context.Context, wav string, cfg vo
 
 // transcribeWithWhisperCLI 调本机的 whisper.cpp 命令（whisper-cli）转写一段音频。
 // 转写流程送进来的已经是 ffmpeg 规整过的 16kHz 单声道 WAV，正是它要的格式。
-func transcribeWithWhisperCLI(ctx context.Context, route mediaSlotRoute, audio []byte) (*llm.TranscriptionResponse, error) {
+func transcribeWithWhisperCLI(ctx context.Context, route mediaSlotRoute, audio []byte, localEngine LocalVoiceEngine) (*llm.TranscriptionResponse, error) {
 	dir, err := os.MkdirTemp("", "diana-whisper-")
 	if err != nil {
 		return nil, err
@@ -551,23 +560,35 @@ func transcribeWithWhisperCLI(ctx context.Context, route mediaSlotRoute, audio [
 	if err := os.WriteFile(wav, audio, 0o600); err != nil {
 		return nil, err
 	}
-	text, err := localVoiceTranscription(ctx, wav, dir, route)
+	text, err := localVoiceTranscription(ctx, wav, dir, route, localEngine)
 	if err != nil {
 		return nil, err
 	}
 	return &llm.TranscriptionResponse{API: llm.SpeechAPIWhisperCLI, Model: route.Model, Text: text}, nil
 }
 
-func localVoiceTranscription(ctx context.Context, wav, dir string, route mediaSlotRoute) (string, error) {
+func localVoiceTranscription(ctx context.Context, wav, dir string, route mediaSlotRoute, localEngine LocalVoiceEngine) (string, error) {
 	prefix := filepath.Join(dir, "transcript")
 	args := []string{"-f", wav, "-otxt", "-of", prefix}
-	if model := route.param(mediaParamModelPath); model != "" {
-		args = append([]string{"-m", model}, args...)
+	cmdPath := route.param(mediaParamCommand)
+	modelPath := route.param(mediaParamModelPath)
+	if (cmdPath == "" || modelPath == "") && localEngine != nil {
+		if managedCmd, managedModel, ok := localEngine.WhisperRouteDefaults(); ok {
+			if cmdPath == "" {
+				cmdPath = managedCmd
+			}
+			if modelPath == "" {
+				modelPath = managedModel
+			}
+		}
+	}
+	if modelPath != "" {
+		args = append([]string{"-m", modelPath}, args...)
 	}
 	if language := route.param(mediaParamLanguage); language != "" && language != "auto" {
 		args = append(args, "-l", language)
 	}
-	out, err := procgroup.CommandContext(ctx, firstNonEmpty(route.param(mediaParamCommand), "whisper-cli"), args...).CombinedOutput()
+	out, err := procgroup.CommandContext(ctx, firstNonEmpty(cmdPath, "whisper-cli"), args...).CombinedOutput()
 	if err != nil {
 		return "", fmt.Errorf("local whisper: %w: %s", err, strings.TrimSpace(string(out)))
 	}

@@ -69,6 +69,7 @@ type builtinSpeechProfile struct {
 }
 
 var builtinSpeechProfiles = []builtinSpeechProfile{
+	{ID: "builtin:cosyvoice", Name: "本机 CosyVoice 2（零样本克隆）", Slot: mediaSlotTTS, API: llm.SpeechAPICosyVoiceLocal, Model: "cosyvoice2-0.5b"},
 	{ID: "builtin:edge-tts", Name: "Edge 朗读（免费）", Slot: mediaSlotTTS, API: llm.SpeechAPIEdge, Model: "edge-tts"},
 	{ID: "builtin:google-translate-tts", Name: "谷歌翻译朗读（免费）", Slot: mediaSlotTTS, API: llm.SpeechAPIGoogleTranslate, BaseURL: "https://translate.google.com", Model: "google-translate"},
 	{ID: "builtin:whisper-cli", Name: "本机 Whisper（whisper.cpp）", Slot: mediaSlotSTT, API: llm.SpeechAPIWhisperCLI, Model: "whisper-cli"},
@@ -290,16 +291,21 @@ func (r *Runtime) recordMediaSlotUsage(ctx context.Context, route mediaSlotRoute
 // synthesizeSpeech 用语音合成插槽把文字合成为音频。format 非空时盖过插槽上的格式，
 // 给那些只收得下某种格式的调用方用。
 func (r *Runtime) synthesizeSpeech(ctx context.Context, text, format string) (*llm.SpeechResponse, error) {
+	return r.synthesizeSpeechWithStyle(ctx, text, format, "")
+}
+
+func (r *Runtime) synthesizeSpeechWithStyle(ctx context.Context, text, format, style string) (*llm.SpeechResponse, error) {
 	resp, _, err := runMediaSlot(ctx, r.resolveMediaSlotRoutes(ctx, mediaSlotTTS, true), "语音合成", r.mediaRouteNoter(ctx, mediaSlotTTS), func(route mediaSlotRoute) (*llm.SpeechResponse, error) {
 		started := time.Now()
-		resp, err := llm.SynthesizeSpeech(ctx, route.Config, llm.SpeechRequest{
+		instructions := firstNonEmpty(strings.TrimSpace(style), route.param(mediaParamInstructions))
+		resp, err := r.synthesizeRouteSpeech(ctx, route, llm.SpeechRequest{
 			API:          route.speechAPI(),
 			Model:        route.Model,
 			Input:        text,
 			Voice:        route.param(mediaParamVoice),
 			Format:       firstNonEmpty(format, route.param(mediaParamFormat)),
 			Speed:        route.paramFloat(mediaParamSpeed),
-			Instructions: route.param(mediaParamInstructions),
+			Instructions: instructions,
 			Timeout:      route.paramSeconds(mediaParamTimeout),
 			Options:      route.Params,
 		})
@@ -317,7 +323,11 @@ func (r *Runtime) transcribeAudio(ctx context.Context, audio []byte, filename, l
 	return runMediaSlot(ctx, r.resolveMediaSlotRoutes(ctx, mediaSlotSTT, true), "语音识别", r.mediaRouteNoter(ctx, mediaSlotSTT), func(route mediaSlotRoute) (*llm.TranscriptionResponse, error) {
 		started := time.Now()
 		if route.speechAPI() == llm.SpeechAPIWhisperCLI {
-			return transcribeWithWhisperCLI(ctx, route, audio)
+			resp, err := transcribeWithWhisperCLI(ctx, route, audio, r.localVoiceEngine())
+			if err == nil {
+				r.recordMediaSlotUsage(ctx, route, "stt", started)
+			}
+			return resp, err
 		}
 		resp, err := llm.TranscribeAudio(ctx, route.Config, llm.TranscriptionRequest{
 			API:      route.speechAPI(),

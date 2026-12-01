@@ -4745,6 +4745,7 @@ function channelGroups(): { name: string; count: number }[] {
 // model/assistant/media_slots.go 的 builtinSpeechProfiles 一一对应。
 const builtinSpeechChannels: Record<"tts" | "stt", LLMConfig[]> = {
   tts: [
+    { id: "builtin:cosyvoice", name: "本机 CosyVoice 2（零样本克隆）", group: "tts", provider: "openai_compatible", model: "cosyvoice2-0.5b", models: [{ id: "cosyvoice2-0.5b", output_modalities: ["audio"] }] },
     { id: "builtin:edge-tts", name: "Edge 朗读（免费）", group: "tts", provider: "openai_compatible", model: "edge-tts", models: [{ id: "edge-tts", output_modalities: ["audio"] }] },
     { id: "builtin:google-translate-tts", name: "谷歌翻译朗读（免费）", group: "tts", provider: "openai_compatible", model: "google-translate", base_url: "https://translate.google.com", models: [{ id: "google-translate", output_modalities: ["audio"] }] }
   ],

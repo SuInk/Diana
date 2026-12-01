@@ -43,6 +43,7 @@ import (
 	"github.com/SuInk/diana/model/storage"
 	"github.com/SuInk/diana/model/updater"
 	"github.com/SuInk/diana/model/version"
+	"github.com/SuInk/diana/model/voiceengine"
 	"github.com/SuInk/diana/webui"
 
 	"github.com/gin-gonic/gin"
@@ -654,6 +655,19 @@ func main() {
 	// 聊天里 bot_config 改设置走和 WebUI 设置页同一套校验与重连。
 	botRuntime.SetConfigFieldsSaver(botHandler)
 	botHandler.SetSQLiteStore(sqliteStore)
+	voiceEngineManager := voiceengine.NewManager(voiceengine.Options{
+		RootDir: filepath.Join(dataDir, "voice-engines"),
+		GitHubMirror: func(ctx context.Context, rawURL string) string {
+			return ghmirror.Rewrite(mirrorSelector.Base(ctx, rawURL), rawURL)
+		},
+		OnEngineReady: func(engine voiceengine.EngineID) {
+			webui.AutoBindEngineOnInstall(botHandler, engine)
+		},
+	})
+	defer voiceEngineManager.Close()
+	botRuntime.SetLocalVoiceEngine(voiceEngineManager)
+	voiceEngineHandler := webui.NewVoiceEngineHandler(voiceEngineManager, botHandler)
+	voiceEngineHandler.SetLogStore(sqliteStore)
 	repoPluginInstaller := assistant.NewRepoPluginInstaller(dataDir, &http.Client{Timeout: 3 * time.Minute})
 	repoPluginInstaller.MirrorBase = func(ctx context.Context) string {
 		return mirrorSelector.Base(ctx, "https://raw.githubusercontent.com/SuInk/diana/main/model/version/VERSION")
@@ -724,6 +738,7 @@ func main() {
 		log.Printf("已信任反向代理 %s，客户端 IP 取自 X-Forwarded-For", strings.Join(trustedProxies, ", "))
 	}
 	handler.Register(router)
+	voiceEngineHandler.Register(router)
 	systemHandler.Register(router)
 	mediaCacheHandler.Register(router)
 	historyMediaHandler.Register(router)
@@ -896,6 +911,7 @@ func main() {
 	// 还在收尾，关机日志里一串 sql: database is closed，租约留在库里，下次启动
 	// 要等租约过期才接得回那些任务。原地重启走 exec，不跑 defer，同样要先停。
 	stopBotRuntime(botRuntime)
+	voiceEngineManager.Close()
 	if restartRequested.Load() {
 		// exec 不跑 defer：主人的内置浏览器要在这里先停，否则新进程再起一个 Chrome
 		// 抢同一个 profile，旧的那组留着占内存（看门狗也会收，这里是正常路径）。

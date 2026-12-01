@@ -247,10 +247,15 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .app-select-search {
+  position: sticky;
+  top: -4px;
+  z-index: 2;
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 6px 8px;
+  margin: -4px -4px 4px;
+  padding: 10px 12px 8px;
+  background: var(--surface);
   border-bottom: 1px solid var(--border);
   color: var(--muted);
 }

@@ -110,6 +110,7 @@
     </div>
 
     <div v-show="providerTab === 'voice'" id="provider-panel-voice" role="tabpanel" aria-labelledby="provider-tab-voice" class="stack">
+      <LocalVoiceEnginePanel @changed="reload().catch(() => undefined)" />
       <section class="card provider-list-card">
         <div class="card-header">
           <div>
@@ -534,6 +535,7 @@ import { useConfigurationRefresh } from "../lib/configuration-sync";
 import { computed, onActivated, onMounted, ref, watch } from "vue";
 import { viewPath, viewQuery } from "../router";
 import SearchProviderManager from "../components/SearchProviderManager.vue";
+import LocalVoiceEnginePanel from "../components/LocalVoiceEnginePanel.vue";
 import ModelCatalogEditor from "../components/ModelCatalogEditor.vue";
 import { syncModelMetadata } from "../lib/model-metadata";
 import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
@@ -965,9 +967,10 @@ const voiceSections = computed(() => {
 const voiceProfileCount = computed(() => profiles.value.filter((profile) => profile.speech_params?.tts || profile.speech_params?.stt || voiceGroups.has(groupOf(profile))).length);
 
 const builtinVoiceServices = [
+  { label: "本机 CosyVoice 2", role: "tts", hint: "由上方「本机引擎」托管，零样本克隆说话" },
   { label: "Edge 朗读", role: "tts", hint: "免费，不要 Key，不用建提供商；音色用 zh-CN-XiaoxiaoNeural 这类名字" },
   { label: "谷歌翻译朗读", role: "tts", hint: "免费，不要 Key，不用建提供商；只能选语言不能选音色" },
-  { label: "本机 Whisper（whisper.cpp）", role: "stt", hint: "在本机识别，需要自己安装 whisper.cpp 并下载模型文件" }
+  { label: "本机 Whisper（whisper.cpp）", role: "stt", hint: "由上方「本机引擎」托管，按需下载模型档位" }
 ];
 
 const speechRoleLabels: Record<string, string> = { tts: "语音合成", stt: "语音识别", video: "视频生成" };

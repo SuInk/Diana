@@ -49,6 +49,8 @@ const (
 	// SpeechAPIWhisperCLI 只用于语音识别，调本机的 whisper.cpp 命令，由
 	// assistant 包执行，这里只占个名字。
 	SpeechAPIWhisperCLI SpeechAPI = "whisper_cli"
+	// SpeechAPICosyVoiceLocal 调 voice-engines/ 下按需拉起的本机 CosyVoice 2 守护进程。
+	SpeechAPICosyVoiceLocal SpeechAPI = "cosyvoice_local"
 )
 
 // speechAPIHosts 按服务地址认出私有协议，配置档填了官方地址时不用再手选接口。
@@ -80,7 +82,7 @@ func KnownSpeechAPI(name string) bool {
 	switch SpeechAPI(name) {
 	case SpeechAPIOpenAI, SpeechAPIElevenLabs, SpeechAPIBreeze, SpeechAPIGPTSoVITS, SpeechAPIGSVI, SpeechAPIAzure, SpeechAPIEdge,
 		SpeechAPIGemini, SpeechAPIDashScope, SpeechAPIFishAudio, SpeechAPIMiniMax, SpeechAPIVolcengine, SpeechAPIMiMo,
-		SpeechAPIDeepSeek, SpeechAPIGoogleTranslate, SpeechAPINovelAI, SpeechAPICustomHTTP, SpeechAPIWhisperCLI:
+		SpeechAPIDeepSeek, SpeechAPIGoogleTranslate, SpeechAPINovelAI, SpeechAPICustomHTTP, SpeechAPIWhisperCLI, SpeechAPICosyVoiceLocal:
 		return true
 	}
 	return false

@@ -29,6 +29,8 @@ const (
 
 	// voiceTTSSendModeOnDemand 是默认：模型判断用户要语音时才调 tts 工具。
 	voiceTTSSendModeOnDemand = "on_demand"
+	// voiceTTSSendModeMirror 是跟随对方：对方发语音消息时自动用语音回复，发文字时回文字。
+	voiceTTSSendModeMirror = "mirror"
 	// voiceTTSSendModeAlways 是常驻语音：每条能念出来的回复都在发送前合成成语音。
 	voiceTTSSendModeAlways = "always"
 
@@ -57,8 +59,11 @@ type voiceTTSSettings struct {
 // voiceTTSSettingsFromParams 读插槽参数；没配或写错时落到默认值。
 func voiceTTSSettingsFromParams(params map[string]string) voiceTTSSettings {
 	settings := voiceTTSSettings{SendMode: voiceTTSSendModeOnDemand, MaxChars: defaultVoiceTTSMaxChars}
-	if strings.TrimSpace(params[mediaParamSendMode]) == voiceTTSSendModeAlways {
+	switch strings.TrimSpace(params[mediaParamSendMode]) {
+	case voiceTTSSendModeAlways:
 		settings.SendMode = voiceTTSSendModeAlways
+	case voiceTTSSendModeMirror:
+		settings.SendMode = voiceTTSSendModeMirror
 	}
 	if value, err := strconv.Atoi(strings.TrimSpace(params[mediaParamMaxChars])); err == nil && value > 0 {
 		settings.MaxChars = value
@@ -94,7 +99,7 @@ func (t *dianaTTSTool) Name() string {
 func (t *dianaTTSTool) Description() string {
 	// 这个工具没有 InputSchema，参数只能写在说明里。普通聊天、讨论 TTS 功能时
 	// 模型曾误调，所以「只在明确要语音时用」要留。
-	return fmt.Sprintf(`把最终回复合成为%s音色的语音直接发送。只在用户明确要语音回复或朗读时用，普通聊天、讨论语音功能时不用。工具会完成本次回复，不再重复发文字。input: {"text":"要说的纯文本，不含 Markdown、CQ 码"}`, voiceTTSVoiceName())
+	return fmt.Sprintf(`把最终回复合成为%s音色的语音直接发送。只在用户明确要语音回复或朗读时用，普通聊天、讨论语音功能时不用。工具会完成本次回复，不再重复发文字。input: {"text":"要说或清唱的纯文本，不含 Markdown、CQ 码","style":"可选语气或风格，如 唱歌 / 开心 / 温柔"}`, voiceTTSVoiceName())
 }
 
 func (t *dianaTTSTool) Run(ctx context.Context, input map[string]any) (string, error) {
@@ -111,7 +116,8 @@ func (t *dianaTTSTool) Run(ctx context.Context, input map[string]any) (string, e
 	if text == "" {
 		return "", fmt.Errorf("text 不能为空")
 	}
-	resp, err := t.runtime.synthesizeSpeech(ctx, text, "")
+	style := strings.TrimSpace(configToolString(input, "style"))
+	resp, err := t.runtime.synthesizeSpeechWithStyle(ctx, text, "", style)
 	if err != nil {
 		return "", err
 	}

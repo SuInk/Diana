@@ -351,6 +351,7 @@ var storageDirectoryLabels = map[string]string{
 	"manual-backups":  "手动备份",
 	"browser-box":     "内置浏览器",
 	"browser":         "浏览器数据",
+	"voice-engines":   "本地语音引擎",
 	"plugin-sources":  "插件源码",
 	".diana-updates":  "更新备份",
 	"debug-traces":    "调试轨迹",
