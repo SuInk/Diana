@@ -30,15 +30,16 @@ func (t *dianaLLMConfigTool) Description() string {
 	return `管理 Diana 模型切换、启停与调度策略，不改供应商地址和密钥。` +
 		`仅主人明确要求修改机器人配置时调用，讨论或推荐模型不调用。` +
 		`本群用 scope=group，整个机器人用 bot；reset 恢复本群继承。` +
-		`先 list 获取准确供应商和模型，同名不猜。enable/disable/set_strategy 仅支持 bot，不调顺序、不测试上游。` +
-		`切换将目标置首并保留其他后备；更新前实测，失败保留原配置，image 会生成不发送的测试图。`
+		`未明确点名视觉、意图、生图等用途时只改 role=chat，「全局/全都切过去」指 scope=bot 而非所有用途。` +
+		`先 list 取准确供应商和模型，同名不猜；enable/disable/set_strategy 仅支持 bot。` +
+		`切换将目标置首并保留后备；更新前实测，失败保留原配置，image 会生成不发送的测试图。`
 }
 
 func (t *dianaLLMConfigTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
 		"operation": toolEnumParam("list 看供应商和模型清单，update 修改指定范围，reset 恢复本群跟随机器人；enable/disable 启停已有模型；set_strategy 切换调度策略。", "list", "update", "reset", "enable", "disable", "set_strategy"),
 		"scope":     toolEnumParam("group 仅当前群（仅 chat）；bot 整个机器人（默认）。", "group", "bot"),
-		"role": toolEnumParam("chat 对话（默认）、vision 识图、intent 意图识别、image 生图。",
+		"role": toolEnumParam("chat 对话（默认）、vision 识图、intent 意图识别、image 生图；未明确点名其他用途时只填 chat。",
 			"chat", "vision", "intent", "image"),
 		"provider":         toolEnumParam("目标 provider 类型，不改则省略。", "openai_compatible", "gemini", "anthropic", "typesafe", "openai_decisions"),
 		"provider_id":      toolStringParam("供应商 ID（不是机器人 ID），取自 list。"),
