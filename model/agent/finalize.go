@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"strings"
@@ -42,6 +43,43 @@ const FinalizeToolName = finalizeToolName
 
 // historyReplyResult 是历史发言调用的工具结果，和续接记录里真实 send 的结果一致。
 const historyReplyResult = "已发送"
+
+// maxMidTurnSendsPerRun 限制单轮内通过并发 send 或 codemode 触发的中途发送次数，防止脚本循环刷屏。
+const maxMidTurnSendsPerRun = 6
+
+// executeMidTurnSend 执行一次中途 send（同一步伴随其他工具，或在 codemode 脚本内调用）。
+// 仅当 Config.MidTurnSend 非空时启用；单独只调 send 仍走终结收尾路径。
+func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, sentCount *int) (string, bool) {
+	if r == nil || r.cfg.MidTurnSend == nil {
+		return "这次 send 没有发出：同一步还有其他工具。看过结果后再 send。", false
+	}
+	if silent, _ := args["silent"].(bool); silent {
+		return "这次中途 send 设为 silent=true，未发送。", false
+	}
+	action := finalizeAction([]llm.ToolCall{{Name: finalizeToolName, Arguments: args}}, "")
+	fields := r.finalizeFieldValues(action)
+	text := strings.TrimSpace(action.Content)
+	if text == "" && !r.deliversFinalizeField(fields) {
+		return "这次中途 send 正文和可投递字段都为空，未发送。", false
+	}
+	if sentCount != nil && *sentCount >= maxMidTurnSendsPerRun {
+		return "本轮中途发送次数已达上限，请完成剩余工具调用后在最后一步统一 send 收尾。", false
+	}
+	ack, err := r.cfg.MidTurnSend(ctx, MidTurnSendInput{
+		Text:           text,
+		FinalizeFields: fields,
+	})
+	if err != nil {
+		return "中途 send 失败：" + err.Error(), false
+	}
+	if sentCount != nil {
+		*sentCount++
+	}
+	if strings.TrimSpace(ack) == "" {
+		ack = historyReplyResult
+	}
+	return ack, true
+}
 
 // HistoryReplyMessages 把机器人以前发出去的一句话写成 send 调用加「已发送」结果，
 // 供调用方拼历史用；id 在同一份请求里要唯一且逐轮稳定。为什么不写成 assistant

@@ -172,6 +172,9 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if _, settings, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event); enabled {
 			extraTools = append(extraTools, newDianaStickerTool(r, event, settings))
 		}
+		if offersReactionFinalizeField(r.currentPlatform(event), event) {
+			extraTools = append(extraTools, newDianaReactionTool(r, event))
+		}
 		_, _, resolverEnabled := r.pluginWithSettingsForEvent(resolverPluginID, event)
 		_, _, fileParserEnabled := r.pluginWithSettingsForEvent(fileParserPluginID, event)
 		if resolverEnabled || fileParserEnabled {

@@ -603,17 +603,24 @@ func isE164PhoneIdentifier(value string) bool {
 }
 
 func (s *identityPrivacyScope) protectRequest(req llm.GenerateRequest) llm.GenerateRequest {
-	// 先扫一遍整份请求里的结构化 ID，避免靠后消息才新出现的账号导致前面消息本轮没换、
-	// 下一轮才翻成别名，撕裂供应商前缀缓存。
-	for _, message := range req.Messages {
-		s.discoverStructuredIDs(message.Content)
-		for _, part := range message.Parts {
-			s.discoverStructuredIDs(part.Text)
+	// 找到最后一个缓存断点：断点之前的消息是跨轮复用的已缓存前缀，必须先只基于前缀内
+	// 已有的结构化 ID 保护，不能让断点之后新发言者或工具输出里的 ID 倒灌改写前面消息，
+	// 撕裂供应商前缀缓存（实机曾在历史第 152 条把裸号翻成别名导致整段缓存失效）。
+	cacheEnd := -1
+	for index, message := range req.Messages {
+		if message.CacheBreakpoint {
+			cacheEnd = index
 		}
 	}
-	protected := req
-	protected.Messages = make([]llm.Message, len(req.Messages))
-	for index, message := range req.Messages {
+	discoverSlice := func(msgs []llm.Message) {
+		for _, message := range msgs {
+			s.discoverStructuredIDs(message.Content)
+			for _, part := range message.Parts {
+				s.discoverStructuredIDs(part.Text)
+			}
+		}
+	}
+	protectMessage := func(message llm.Message) llm.Message {
 		protectedMessage := message
 		protectedMessage.Content = s.protectText(message.Content)
 		if len(message.Parts) > 0 {
@@ -628,7 +635,25 @@ func (s *identityPrivacyScope) protectRequest(req llm.GenerateRequest) llm.Gener
 		// 还原成真实 QQ 号，不在这里重新替换回别名，真实标识就会从历史里漏回模型，
 		// 隐私代理等于白做。
 		protectedMessage.ToolCalls = s.protectToolCalls(message.ToolCalls)
-		protected.Messages[index] = protectedMessage
+		return protectedMessage
+	}
+
+	protected := req
+	protected.Messages = make([]llm.Message, len(req.Messages))
+	if cacheEnd >= 0 && cacheEnd < len(req.Messages)-1 {
+		discoverSlice(req.Messages[:cacheEnd+1])
+		for index := 0; index <= cacheEnd; index++ {
+			protected.Messages[index] = protectMessage(req.Messages[index])
+		}
+		discoverSlice(req.Messages[cacheEnd+1:])
+		for index := cacheEnd + 1; index < len(req.Messages); index++ {
+			protected.Messages[index] = protectMessage(req.Messages[index])
+		}
+	} else {
+		discoverSlice(req.Messages)
+		for index, message := range req.Messages {
+			protected.Messages[index] = protectMessage(message)
+		}
 	}
 	privacyPrompt := s.overrides.text(promptIdentityPrivacySpec)
 	for index := range protected.Messages {

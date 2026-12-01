@@ -1,0 +1,94 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"github.com/SuInk/diana/model/agent"
+)
+
+// makeMidTurnSendFunc 为主回复 Agent 提供中途发送能力（all-terminate 规则）：
+// 同一步把 send 和其他工具并发调用，或在 codemode 脚本内 await tools.send({...}) 时，
+// 立刻把进展文字、贴表情回应或贴纸发到当前会话而不结束本轮；单独只调 send 仍直接收尾。
+func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event MessageEvent) func(context.Context, agent.MidTurnSendInput) (string, error) {
+	holder := finalizeReactionFromContext(ctx)
+	return func(callCtx context.Context, input agent.MidTurnSendInput) (string, error) {
+		if r == nil {
+			return "", fmt.Errorf("runtime 未初始化")
+		}
+		if err := callCtx.Err(); err != nil {
+			return "", err
+		}
+		if holder != nil && r.groupStopDropsReply(event, holder.proactiveTriggered, time.Now()) != nil {
+			return "", fmt.Errorf("本群已要求暂停发言")
+		}
+		reactionEmoji := strings.TrimSpace(input.FinalizeFields[reactionFinalizeFieldName])
+		reactionTarget := strings.TrimSpace(input.FinalizeFields[reactionTargetFinalizeFieldName])
+		stickerQuery := strings.TrimSpace(input.FinalizeFields[stickerFinalizeFieldName])
+		stickerOrder := strings.TrimSpace(input.FinalizeFields[stickerOrderFieldName])
+		rawText := strings.TrimSpace(input.Text)
+
+		var preparedText string
+		if rawText != "" {
+			var err error
+			preparedText, err = r.prepareGeneratedReply(callCtx, cfg, rawText, event)
+			if err != nil {
+				var silentErr *modelSilentFinishError
+				if errors.As(err, &silentErr) {
+					preparedText = ""
+				} else {
+					return "", err
+				}
+			}
+			preparedText = strings.TrimSpace(preparedText)
+		}
+		if preparedText == "" && reactionEmoji == "" && stickerQuery == "" {
+			return "", fmt.Errorf("没有可发送的正文、表情回应或贴纸")
+		}
+
+		delivered := false
+		err := r.withReplySuppressionOutboundGate(callCtx, event, func(sendCtx context.Context) error {
+			if reactionEmoji != "" {
+				if res := r.deliverReaction(sendCtx, event, reactionEmoji, reactionTarget); res.sent {
+					delivered = true
+				}
+			}
+			stickerFirst := stickerReplyBefore(cfg.StickerReplyOrder, strings.EqualFold(stickerOrder, stickerOrderBefore))
+			if stickerQuery != "" && stickerFirst {
+				r.sendFinalizeSticker(sendCtx, event, stickerQuery, true)
+				delivered = true
+				stickerQuery = ""
+			}
+			if preparedText != "" {
+				if err := sendCtx.Err(); err != nil {
+					return err
+				}
+				if _, sendErr := r.sendGeneratedReplyWithMessageIDs(sendCtx, event, preparedText); sendErr != nil {
+					return sendErr
+				}
+				delivered = true
+			}
+			if stickerQuery != "" {
+				r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
+				delivered = true
+			}
+			return nil
+		})
+		if err != nil {
+			return "", err
+		}
+		if !delivered {
+			return "", fmt.Errorf("未产生实际发送")
+		}
+		if holder != nil {
+			holder.markMidTurn()
+		}
+		return "已发送", nil
+	}
+}

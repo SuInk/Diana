@@ -140,17 +140,17 @@ func (t *dianaStickerTool) Name() string { return dianaStickerToolName }
 // 后面几条是早期事故：模型把普通历史图片当表情包发、把候选内部 id 念给用户、
 // 发完说「还要上传」；matched=false 的随机补位曾被硬发出去。
 func (t *dianaStickerTool) Description() string {
-	return `发一张表情包。接梗、调侃、吐槽、安慰、撒娇、庆祝等带情绪的接话适合时单发或配短话；被要表情包时必用。` +
-		`先 search 再 send 原样传回 sticker_id；matched=false 只是随机补位，都不合适就不发。` +
+	return `中途立刻发一张表情包（不结束本轮）。接梗、调侃、吐槽、安慰、撒娇、庆祝等带情绪的接话适合时单发或配短话；被要表情包时必用。` +
+		`目录或近期群友贴纸里的短 ID（如 st_a22a6d3c）可直接 operation="send" 传 sticker_id 零延迟中途直发；需要搜图时先 search 再 send 原样传回 sticker_id；matched=false 只是随机补位，都不合适就不发。` +
 		`不把普通历史图片当表情包，不向用户提候选 id；返回 limited 时这轮改用文字。`
 }
 
 func (t *dianaStickerTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
-		"operation":  toolEnumParam("search 只返回候选；send 发送一张", "search", "send"),
+		"operation":  toolEnumParam("search 只返回候选；send 立刻发送一张（不结束本轮）", "search", "send"),
 		"query":      toolStringParam("2～6 个空格分隔的短关键词（情绪、动作、场景、同义词），不写整句；留空随机"),
 		"more":       toolBoolParam("search 时 true 只给本轮还没给过的候选；结果 has_more 时用同样的 query 加 more=true 接着看剩下的命中"),
-		"sticker_id": toolStringParam("本轮 search 返回过的候选 id，原样传"),
+		"sticker_id": toolStringParam("【可用贴纸目录】/【近期群友贴纸】里的短 ID（如 st_a22a6d3c，免 search 直接发），或本轮 search 返回过的候选 id"),
 	})
 }
 
@@ -221,10 +221,25 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 		if stickerID != "" {
 			if candidate, ok := t.searchedCandidate(stickerID); ok {
 				selected = &candidate
+			} else if hexPrefix, ok := parseStickerShortID(stickerID); ok {
+				cand, err := t.prepareByShortID(ctx, hexPrefix)
+				if err != nil {
+					return "", err
+				}
+				selected = cand
 			}
 			if selected == nil {
-				return marshalStickerResult(stickerToolResult{Action: "not_sent", Message: "这个 sticker_id 不属于本轮搜索候选；请重新 search。", Query: query})
+				return marshalStickerResult(stickerToolResult{Action: "not_sent", Message: "这个 sticker_id 不属于本轮搜索候选或可用贴纸目录（或近期刚发过）；请换目录短 ID 或重新 search。", Query: query})
 			}
+		} else if hexPrefix, ok := parseStickerShortID(query); ok {
+			cand, err := t.prepareByShortID(ctx, hexPrefix)
+			if err != nil {
+				return "", err
+			}
+			if cand == nil {
+				return marshalStickerResult(stickerToolResult{Action: "not_sent", Message: "这个短 ID 未命中或近期刚发过；请换目录里的短 ID 或用关键词 search。", Query: query})
+			}
+			selected = cand
 		} else {
 			candidates, err := t.candidates(ctx, query)
 			if err != nil {
@@ -352,6 +367,9 @@ func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (
 	query = strings.TrimSpace(query)
 	if ctx.Err() != nil || query == "" || t.sendLimitReason(time.Now()) != "" {
 		return nil, ctx.Err()
+	}
+	if hexPrefix, ok := parseStickerShortID(query); ok {
+		return t.prepareByShortID(ctx, hexPrefix)
 	}
 	candidates, err := t.candidates(ctx, query)
 	if err != nil {

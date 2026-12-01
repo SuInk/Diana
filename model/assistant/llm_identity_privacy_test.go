@@ -187,6 +187,30 @@ func TestLLMIdentityMaskingDefaultsOnAndCanBeDisabled(t *testing.T) {
 	}
 }
 
+func TestIdentityPrivacyDoesNotMutateCachedPrefixFromSuffix(t *testing.T) {
+	const salt = "fixed-salt-for-cache-test"
+	prefix := []llm.Message{
+		{Role: llm.RoleSystem, Content: "系统前缀"},
+		{Role: llm.RoleUser, Content: "历史记录：只有用户 576951401 可以创建 Issue", CacheBreakpoint: true},
+	}
+	turn1 := newIdentityPrivacyScopeWithSalt(salt).protectRequest(llm.GenerateRequest{
+		Messages: append(append([]llm.Message(nil), prefix...), llm.Message{
+			Role: llm.RoleUser, Content: "[历史] Alice（QQ 10002）: 今天天气不错",
+		}),
+	})
+	turn2 := newIdentityPrivacyScopeWithSalt(salt).protectRequest(llm.GenerateRequest{
+		Messages: append(append([]llm.Message(nil), prefix...), llm.Message{
+			Role: llm.RoleUser, Content: "[历史] Ghost（QQ 576951401）: 我来提个 Issue",
+		}),
+	})
+	if turn1.Messages[1].Content != turn2.Messages[1].Content {
+		t.Fatalf("cached prefix mutated by new suffix ID:\nturn1=%q\nturn2=%q", turn1.Messages[1].Content, turn2.Messages[1].Content)
+	}
+	if strings.Contains(turn2.Messages[2].Content, "576951401") {
+		t.Fatalf("suffix message should still mask new user ID: %q", turn2.Messages[2].Content)
+	}
+}
+
 func requestTextForPrivacyTest(req llm.GenerateRequest) string {
 	var chunks []string
 	for _, message := range req.Messages {

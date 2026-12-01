@@ -175,6 +175,7 @@
                 <span v-if="event.edited" class="badge" :title="event.edit_time ? `编辑于 ${formatTime(event.edit_time)}` : '消息已编辑'">已编辑</span>
                 <span v-if="event.recalls?.length" class="badge warn">{{ eventHasTelegramProbeRecall(event) ? "已不可访问" : "已撤回" }}</span>
                 <span v-if="event.duration_ms" class="muted">{{ formatDuration(event.duration_ms) }}</span>
+                <span v-else-if="pendingElapsedText(event)" class="muted mono">{{ pendingElapsedText(event) }}</span>
                 <div class="event-sender-row">
                   <span class="event-sender" :title="senderTitle(event)">
                     <img
@@ -259,7 +260,10 @@
               <div v-if="!isNoticeEvent(event)" class="event-decision" :class="decisionClass(event)">
                 <component :is="decisionIcon(event)" :size="16" aria-hidden="true" />
                 <div>
-                  <strong>{{ decisionReasonLabel(event) }}</strong>
+                  <div class="event-decision-heading">
+                    <strong>{{ decisionReasonLabel(event) }}</strong>
+                    <span v-if="pendingElapsedText(event)" class="muted mono event-decision-elapsed">{{ pendingElapsedText(event) }}</span>
+                  </div>
                   <p>{{ event.reason || fallbackDecisionReason(event) }}</p>
                 </div>
               </div>
@@ -1771,11 +1775,55 @@ function subtaskProgress(task: AssistantEventSubtask): string {
   return `${task.completed || 0}/${task.total}`;
 }
 
+// 未完成的主任务和子任务共享每秒刷新的时钟，只在页面有进行中条目时启动，避免闲置空转。
+const liveNow = ref(Date.now());
+let elapsedTimer: ReturnType<typeof setInterval> | null = null;
+const hasInFlightEvents = computed(() =>
+  visibleEvents.value.some(
+    (event) =>
+      event.decision === "pending" ||
+      (event.subtasks ?? []).some((task) => !task.finished_at)
+  )
+);
+
+function syncElapsedTimer(): void {
+  if (hasInFlightEvents.value) {
+    if (elapsedTimer !== null) return;
+    liveNow.value = Date.now();
+    elapsedTimer = setInterval(() => {
+      liveNow.value = Date.now();
+    }, 1000);
+    return;
+  }
+  if (elapsedTimer !== null) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
+}
+
+function stopElapsedTimer(): void {
+  if (elapsedTimer !== null) {
+    clearInterval(elapsedTimer);
+    elapsedTimer = null;
+  }
+}
+
+watch(hasInFlightEvents, () => syncElapsedTimer(), { immediate: true });
+
+// 进行中的主任务按「已经跑了多久」显示，与下方子任务保持同一口径，卡住时一眼看得出来。
+function pendingElapsedText(event: AssistantEventDetail): string {
+  if (event.decision !== "pending" || event.duration_ms) return "";
+  const started = Date.parse(event.at);
+  if (Number.isNaN(started)) return "";
+  const elapsed = Math.max(0, liveNow.value - started);
+  return `已运行 ${formatDuration(elapsed)}`;
+}
+
 // 未完成的任务按「已经跑了多久」显示：卡住的任务正是要在这里一眼看出来的。
 function subtaskDuration(task: AssistantEventSubtask): string {
   const started = Date.parse(task.started_at);
   if (Number.isNaN(started)) return "";
-  const end = task.finished_at ? Date.parse(task.finished_at) : Date.now();
+  const end = task.finished_at ? Date.parse(task.finished_at) : liveNow.value;
   if (Number.isNaN(end) || end < started) return "";
   const elapsed = end - started;
   const text = formatDuration(elapsed);
@@ -2287,6 +2335,7 @@ onMounted(() => {
   void load(true);
 });
 onActivated(() => {
+  syncElapsedTimer();
   const seeded = seedQueryFromLocation();
   if (seeded) {
     events.value = [];
@@ -2301,6 +2350,7 @@ onActivated(() => {
   }
 });
 onDeactivated(() => {
+  stopElapsedTimer();
   // Ignore requests started before leaving this cached view.
   loadGeneration++;
   eventsAbort?.abort();
@@ -2308,6 +2358,7 @@ onDeactivated(() => {
   loadingMore.value = false;
 });
 onBeforeUnmount(() => {
+  stopElapsedTimer();
   stopLiveEvents();
   liveSync.dispose();
   loadGeneration++;
@@ -3304,11 +3355,24 @@ onBeforeUnmount(() => {
   background: var(--surface-2);
 }
 
+.event-decision-heading,
 .event-reply-heading {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 6px 12px;
+}
+
+.event-decision-heading {
+  margin-bottom: 4px;
+}
+
+.event-decision-heading strong {
+  margin-bottom: 0;
+}
+
+.event-decision-elapsed {
+  font-size: 12px;
 }
 
 .event-delivery-inline {

@@ -290,6 +290,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	var usage, firstUsage llm.Usage
 	toolLoadCalls := 0
 	introspectionCalls := 0
+	midTurnSends := 0
 	modelTurns := 0
 	toolCalls := 0
 	// toolsDuration 是本轮实际执行工具的墙钟耗时之和（并行检索按整批墙钟算）。工具是逐个串行执行的，
@@ -352,6 +353,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		duration := time.Since(startedAt)
 		response := &Response{
 			FinalizeFields:  finalizeFields,
+			MidTurnSent:     midTurnSends > 0,
 			Text:            strings.TrimSpace(text),
 			Steps:           steps,
 			Provider:        lastProvider,
@@ -520,6 +522,35 @@ run:
 			}
 			ok = true
 		}
+		// all-terminate 规则：同一步里 send 和其他工具一起发来时，若调用方开启了 MidTurnSend，
+		// 在跑耗时工具之前先把 send 立即发出去（不结束本轮），让对方立刻看到进展/贴表情/贴纸。
+		type midTurnSendOutcome struct {
+			content string
+			failed  bool
+		}
+		var midTurnResults map[int]midTurnSendOutcome
+		if nativeToolCall && r.cfg.MidTurnSend != nil {
+			for index, call := range resp.ToolCalls {
+				if call.Name != finalizeToolName {
+					continue
+				}
+				if midTurnResults == nil {
+					midTurnResults = map[int]midTurnSendOutcome{}
+				}
+				sendStarted := time.Now()
+				content, sentOK := r.executeMidTurnSend(ctx, call.Arguments, &midTurnSends)
+				midTurnResults[index] = midTurnSendOutcome{content: content, failed: !sentOK}
+				record := Step{Index: len(steps) + 1, Tool: finalizeToolName, Input: call.Arguments, DurationMS: time.Since(sendStarted).Milliseconds()}
+				if !sentOK {
+					record.Error = secretmask.Text(content)
+					record.Skipped = true
+				} else {
+					record.Output = content
+				}
+				steps = append(steps, record)
+				hooks.after(ctx, record)
+			}
+		}
 		// 同一步里的几次只读检索并行执行，见 runner_parallel.go。
 		if nativeToolCall && len(resp.ToolCalls) > 1 && !imageTaskQueued {
 			if batch, parallel := r.parallelReadBatch(resp.ToolCalls); parallel {
@@ -553,6 +584,7 @@ run:
 				for index, call := range resp.ToolCalls {
 					read, executed := results[index]
 					var content string
+					toolErr := !executed || read.err != nil
 					switch {
 					case executed:
 						modelOutput := read.output
@@ -561,11 +593,16 @@ run:
 						}
 						content = toolObservationMessage(read.action.Tool, modelOutput, read.err == nil, r.remainingToolCalls(toolCalls))
 					case call.Name == finalizeToolName:
-						content = "这次 send 没有发出：同一步还有其他工具。看过结果后再 send。"
+						if mr, hasMid := midTurnResults[index]; hasMid {
+							content = mr.content
+							toolErr = mr.failed
+						} else {
+							content = "这次 send 没有发出：同一步还有其他工具。看过结果后再 send。"
+						}
 					default:
 						content = "本次调用没有执行：本轮工具步数已用完。"
 					}
-					messages = append(messages, llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, ToolError: !executed || read.err != nil})
+					messages = append(messages, llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, ToolError: toolErr})
 				}
 				if guidance := parallelReadGuidance(reads, steps, r.remainingToolCalls(toolCalls)); guidance != "" {
 					messages = append(messages, llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: guidance})
@@ -921,7 +958,7 @@ run:
 			}
 			if err == nil {
 				if script, ok := tool.(*codeModeTool); ok {
-					output, err = r.runCodeMode(toolCtx, script, action.Input, req, hooks, traceID, modelTurns, &toolCalls, &introspectionCalls, &toolLoadCalls, &lastToolSignature, &steps)
+					output, err = r.runCodeMode(toolCtx, script, action.Input, req, hooks, traceID, modelTurns, &toolCalls, &introspectionCalls, &toolLoadCalls, &midTurnSends, &lastToolSignature, &steps)
 					for _, child := range steps {
 						if child.Tool == dianaImageToolName && child.Error == "" && imageToolResultQueued(child.Output) {
 							imageTaskQueued = true
@@ -1046,14 +1083,20 @@ run:
 			for index, call := range resp.ToolCalls {
 				result, handled := results[index]
 				content := result.observation.Content
+				toolErr := !handled || result.failed
 				switch {
 				case handled:
 				case call.Name == finalizeToolName:
-					content = "这次 send 没有发出：同一步还有其他工具。看过结果后再 send。"
+					if mr, hasMid := midTurnResults[index]; hasMid {
+						content = mr.content
+						toolErr = mr.failed
+					} else {
+						content = "这次 send 没有发出：同一步还有其他工具。看过结果后再 send。"
+					}
 				default:
 					content = "本次调用没有执行：本轮工具步数已用完。"
 				}
-				messages = append(messages, llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, ToolError: !handled || result.failed, Priority: result.observation.Priority})
+				messages = append(messages, llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, ToolError: toolErr, Priority: result.observation.Priority})
 			}
 			for _, index := range callOrder {
 				if result := results[index]; len(result.observation.Parts) > 0 {
@@ -1597,9 +1640,13 @@ func (r *Runner) systemPrompt() string {
 		return false
 	}
 	rules := r.toolRules(hasTool, r.cfg.SharedTools == nil)
+	sendProtocol := "本轮最后一步必须是 send：只调 send 就把消息发出并结束本轮，给用户看的完整正文写进 text（不写成 JSON），工具调用旁的正文不会发出。无需回复时 send 填 silent=true、text 留空并写 silent_reason（静默不是拒答）。仅当 Provider 不支持原生 function calling 时才兼容输出 {\"action\":\"final\",\"content\":\"...\"} 或 {\"action\":\"tool\",\"tool\":\"工具名\",\"input\":{...}}。"
+	if r.cfg.MidTurnSend != nil {
+		sendProtocol += "同一步把 send 和其他工具一起调用，或在 codemode 脚本内 await tools.send({...})，会先发出去但不结束本轮（适合耗时操作前先贴表情或报一句进展；普通聊天别拆成多轮）；只调 send 仍直接结束本轮。"
+	}
 	sections := []string{
 		"你是 Diana 的内置 Agent：需要核实事实或执行动作时必须先通过原生 function calling 调工具（不要把工具调用写进正文），观察结果后再答；讨论技术或架构也要先核实具体外部事实前提。",
-		"本轮最后一步必须是 send：只调 send 就把消息发出并结束本轮，给用户看的完整正文写进 text（不写成 JSON），工具调用旁的正文不会发出。无需回复时 send 填 silent=true、text 留空并写 silent_reason（静默不是拒答）。仅当 Provider 不支持原生 function calling 时才兼容输出 {\"action\":\"final\",\"content\":\"...\"} 或 {\"action\":\"tool\",\"tool\":\"工具名\",\"input\":{...}}。",
+		sendProtocol,
 	}
 	if hasAnyTool(webSearchToolName, "browser_render", "browser_open") {
 		// 联网决策先于收尾协议，避免模型先把观点类问题归入直接回答。

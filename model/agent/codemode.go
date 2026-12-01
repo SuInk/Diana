@@ -91,7 +91,7 @@ func newCodeModeTool() (*codeModeTool, error) {
 
 func (*codeModeTool) Name() string { return codeModeToolName }
 func (*codeModeTool) Description() string {
-	return "异步 JS 编排：多步、循环或筛选大结果时用；单次直接调原工具。await tools.<名>({参数}) 调按需工具，参数照目录签名填，不用 tool_search；返回已解析 JSON，结构不明先 return Object.keys(r)，只 return 所需字段。例：const p=await tools.browser_render({url}); return p.title; store/load 存小状态。web_search/browser_render/chat_history 等只读检索可 Promise.all 并发。无 Node/联网；发消息和图片在脚本外调用。"
+	return "异步 JS 编排：多步、循环或筛选大结果时用；单次直接调原工具。await tools.<名>({参数}) 调按需工具，不用 tool_search；只 return 所需字段。store/load 存状态；web_search/browser_render/chat_history 等只读可 Promise.all 并发；有 send 时可 await tools.send({text,reaction,sticker}) 中途先发。无 Node/联网。"
 }
 func (*codeModeTool) InputSchema() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{"code": map[string]any{"type": "string", "description": "Async JavaScript function body; return the relevant fields, not entire tool responses."}, "fresh": map[string]any{"type": "boolean", "description": "Bypass this request's two-minute successful webpage-result cache."}, "max_output_tokens": map[string]any{"type": "integer", "minimum": 1, "description": "结果给你的上限，默认 10000 token；超出时只给首尾"}}, "required": []string{"code"}, "additionalProperties": false}
@@ -122,13 +122,13 @@ func (*codeModeTool) Run(context.Context, map[string]any) (string, error) {
 
 // runCodeMode keeps child evidence in Steps, not in model tool messages. State
 // transitions are serialized; only the existing read-only allowlist may overlap.
-func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, introspectionCalls, loadCalls *int, lastSignature *string, steps *[]Step) (string, error) {
+func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, introspectionCalls, loadCalls, midTurnSends *int, lastSignature *string, steps *[]Step) (string, error) {
 	if err := validateToolInput(tool.InputSchema(), input); err != nil {
 		return "", err
 	}
 	names := r.registry.PresentedNames()
 	// 脚本里 ALL_TOOLS 和「tools.X 不存在」的提示用得上签名：和按需目录同一份。
-	descriptions := make(map[string]string, len(names)+1)
+	descriptions := make(map[string]string, len(names)+2)
 	parallelTools := []string{WebSearchToolName, browserRenderToolName}
 	for _, name := range names {
 		if child, ok := r.registry.Get(name); ok {
@@ -141,6 +141,11 @@ func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[
 	if r.loader != nil {
 		names = append(names, ToolsLoadToolName)
 		descriptions[ToolsLoadToolName] = ToolsLoadToolName + schemaSignature(r.loader.InputSchema()) + ": " + r.loader.Description()
+	}
+	if r.cfg.MidTurnSend != nil {
+		names = append(names, finalizeToolName)
+		sendDef := finalizeToolDefinition(false, r.cfg.FinalizeFields...)
+		descriptions[finalizeToolName] = finalizeToolName + schemaSignature(sendDef.Parameters) + ": 中途立即发送文字、贴表情或贴纸而不结束脚本或本轮"
 	}
 	var mu sync.Mutex
 	stepsBefore := len(*steps)
@@ -162,6 +167,34 @@ func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[
 		}
 		if err := callCtx.Err(); err != nil {
 			return deny(err)
+		}
+		if name == finalizeToolName && r.cfg.MidTurnSend != nil {
+			sendStarted := time.Now()
+			// 保持在互斥锁外执行网络投递，但先检查上限并在成功后原子加计数。
+			if midTurnSends != nil && *midTurnSends >= maxMidTurnSendsPerRun {
+				return deny(errors.New("本轮中途发送次数已达上限，请完成剩余工作后在最后一步统一 send 收尾"))
+			}
+			mu.Unlock()
+			var localCount int
+			content, sentOK := r.executeMidTurnSend(callCtx, action.Input, &localCount)
+			mu.Lock()
+			if sentOK && midTurnSends != nil {
+				*midTurnSends += localCount
+			}
+			record := Step{Index: len(*steps) + 1, Tool: finalizeToolName, Input: action.Input, DurationMS: time.Since(sendStarted).Milliseconds()}
+			if !sentOK {
+				record.Error = secretmask.Text(content)
+				record.Skipped = true
+				*steps = append(*steps, record)
+				mu.Unlock()
+				hooks.after(callCtx, record)
+				return nil, errors.New(record.Error)
+			}
+			record.Output = content
+			*steps = append(*steps, record)
+			mu.Unlock()
+			hooks.after(callCtx, record)
+			return map[string]any{"ok": true, "message": content}, nil
 		}
 		if name == codeModeToolName || name == finalizeToolName || name == ToolsExecuteToolName {
 			return deny(errors.New("nested dispatch and send are not available inside codemode"))

@@ -250,6 +250,19 @@ func (r *Runtime) agentCoreTools(event MessageEvent, registry *agent.ToolRegistr
 	if err == nil && len(overrides) > 0 {
 		core = agent.ResolveCoreTools(replyAgentCoreTools, registry.ToolOwners(), overrides)
 	}
+	// 工作区容器对所有人开放时，run_command 与 send_file 对同一会话里所有发言者都可用且
+	// 定义完全一致，直接放进常驻工具一跳直调（零 tools_execute 摩擦），不破坏前缀缓存。
+	if registry != nil && r != nil && NormalizeBoxAccess(r.effectiveConfigForEvent(event).AgentBoxAccess) == BoxAccessAll {
+		var promoted []string
+		for _, name := range []string{boxCommandToolName, dianaFileDeliveryToolName} {
+			if _, ok := registry.Get(name); ok && !slicesContains(core, name) {
+				promoted = append(promoted, name)
+			}
+		}
+		if len(promoted) > 0 {
+			core = append(append([]string(nil), core...), promoted...)
+		}
+	}
 	// 通话里挂断要一步到位：放进按需目录就得先 tools_execute 再收尾，多一轮调用。
 	if event.voiceCall && registry != nil {
 		if _, ok := registry.Get(voiceCallHangupToolName); ok {

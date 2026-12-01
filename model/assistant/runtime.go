@@ -518,6 +518,13 @@ type Runtime struct {
 	qqFeedbackLastReply map[string]time.Time
 	pokeLastSent        map[string]time.Time
 	pokeSessionSent     map[string][]time.Time
+	// 贴表情回应（reaction）的防重与限流账本，见 reaction_finalize.go。自带锁，不受 mu 保护。
+	reactionMu          sync.Mutex
+	reactionMessageSent map[string]time.Time
+	reactionSessionSent map[string][]time.Time
+	// 按会话冻结的贴纸目录缓存（保前缀缓存稳定），见 sticker_catalog.go。自带锁，不受 mu 保护。
+	stickerCatalogMu    sync.Mutex
+	stickerCatalogCache map[string]stickerCatalogCacheEntry
 	// 跨会话发送的限流账本：按「来源会话×目标」记冷却，按来源会话记窗口内总量。
 	// 自带锁，不受 mu 保护。
 	crossSessionMu          sync.Mutex
@@ -4748,6 +4755,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	// 模型收尾时填了表情包关键词的话，按配置顺序配一张，见 sticker_finalize.go。
 	ctx, finalizeSticker := withFinalizeSticker(ctx)
+	// 模型收尾时填了表情回应（reaction）或中途触发并发/codemode send 时，经此处共享状态，见 reaction_finalize.go / mid_turn_send.go。
+	ctx, finalizeReaction := withFinalizeReaction(ctx, proactiveTriggered)
 	// QQ 官方机器人收尾时填了按钮的话，挂在这一轮最后一条文字消息上，见 qq_official_buttons.go。
 	ctx, _ = withFinalizeButtons(ctx)
 	// 版式、推荐回复、图文卡片同理，见 qq_official_extras.go。
@@ -4790,16 +4799,22 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			log.Printf("diana model silent finish refused: %s", refused)
 			reply, err = "", nil
 		} else {
-			// 不说话、只回一张表情包：静默收尾时填了 sticker。挑不到、到了上限或者被叫停
-			// 都不补文字，这一轮就是安静的。
+			// 不说话、只回一张表情包或只贴一个 reaction：静默收尾时填了 sticker/reaction。
+			// 挑不到、到了上限或者被叫停都不补文字，这一轮就是安静的。
 			stickerQuery, _ := finalizeSticker.take()
-			// 用一张表情包接了话时不算机器人沉默收尾，不能把私聊收尾计数顶满。
-			if stickerQuery == "" {
+			reactionEmoji, reactionTarget := finalizeReaction.take()
+			// 用表情包或贴表情（中途或收尾）接了话时不算机器人沉默收尾，不能把私聊收尾计数顶满。
+			if stickerQuery == "" && reactionEmoji == "" && !finalizeReaction.hadMidTurn() {
 				r.notePrivateClosingSilence(event, cfg, time.Now())
 			}
-			if stickerQuery != "" && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
+			if (stickerQuery != "" || reactionEmoji != "") && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
 				_ = r.withReplySuppressionOutboundGate(ctx, event, func(sendCtx context.Context) error {
-					r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
+					if reactionEmoji != "" {
+						r.sendFinalizeReaction(sendCtx, event, reactionEmoji, reactionTarget)
+					}
+					if stickerQuery != "" {
+						r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
+					}
 					return nil
 				})
 			}
@@ -4918,6 +4933,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	err = r.withReplySuppressionOutboundGate(sendBaseCtx, event, func(sendCtx context.Context) error {
 		// 固定配置优先；auto 才沿用模型的 sticker_order（缺省为 after）。
 		stickerAllowed := !controlIntent.RefuseCurrent && !controlIntent.SuppressCurrentUser
+		reactionEmoji, reactionTarget := finalizeReaction.take()
+		if stickerAllowed && reactionEmoji != "" {
+			r.sendFinalizeReaction(sendCtx, event, reactionEmoji, reactionTarget)
+		}
 		stickerQuery, stickerFirst := finalizeSticker.take()
 		stickerFirst = stickerReplyBefore(cfg.StickerReplyOrder, stickerFirst)
 		if stickerAllowed && stickerFirst {
@@ -5105,6 +5124,12 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if _, ok := registry.Get(dianaStickerToolName); ok {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, stickerFinalizeFields(cfg.StickerReplyOrder)...)
 	}
+	if platform := r.currentPlatform(event); offersReactionFinalizeField(platform, event) {
+		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, reactionFinalizeFields(platform)...)
+	}
+	if finalizeReactionFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
+		agentCfg.MidTurnSend = r.makeMidTurnSendFunc(ctx, cfg, event)
+	}
 	if offersButtonsFinalizeField(cfg, event) {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, buttonsFinalizeField(), messageStyleFinalizeField(), cardFinalizeField())
 		if event.Kind == EventKindPrivate {
@@ -5230,6 +5255,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	r.rememberClaimSources(event, resp.Sources)
 	replyToolTraceFromContext(ctx).add(resp.Executed.Messages)
 	finalizeStickerFromContext(ctx).set(resp.FinalizeFields[stickerFinalizeFieldName], resp.FinalizeFields[stickerOrderFieldName])
+	finalizeReactionFromContext(ctx).set(resp.FinalizeFields[reactionFinalizeFieldName], resp.FinalizeFields[reactionTargetFinalizeFieldName])
 	finalizeButtonsFromContext(ctx).set(resp.FinalizeFields[buttonsFinalizeFieldName], event.UserID)
 	finalizeQQExtrasFromContext(ctx).set(resp.FinalizeFields)
 	text := resp.Text
@@ -5343,12 +5369,11 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 // 「搜不到」「看了眼」。11-20～21 生产 swe-2 主回复只有 19% 的轮次调过工具，「说了没做」
 // 19/340 全出在它身上。同批里查过事实的 swe-2 请求回放，见 PR 正文。雨夹雪的 search
 // 也是直接给的原生工具。
-var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.WebSearchToolName, dianaImageFixToolName, agent.CodeModeToolName}
+var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.WebSearchToolName, dianaImageFixToolName, dianaReactionToolName, dianaStickerToolName, agent.CodeModeToolName}
 
 // replyFeaturedTools 在按需目录里写完整描述，见 replyAgentCoreTools。
 var replyFeaturedTools = []string{
 	dianaPluginMediaToolName,
-	dianaStickerToolName,
 	dianaHistoryImagesToolName,
 	dianaImageToolName,
 	dianaChatHistoryToolName,
@@ -5371,6 +5396,8 @@ var replyFeaturedTools = []string{
 	// send_file 只列名字时，swe-2 把 6K 字的 SVG 源码直接贴进正文（11-19 QQ 群拆成 57 条刷屏），
 	// 之后又不调工具就说「文件发好了」。描述里「长代码、SVG 别塞进正文」得让它看得到。
 	dianaFileDeliveryToolName,
+	// run_command 在仅主人模式下放按需目录时也要写完整描述（含 uv 临时依赖与产物交付）。
+	boxCommandToolName,
 	// tts 描述很短，但第二句「只在用户明确要语音回复或朗读时用」是防误触红线，不能裁掉。
 	voiceTTSToolName,
 }
