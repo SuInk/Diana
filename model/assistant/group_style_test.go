@@ -60,7 +60,6 @@ func groupStyleTestRuntime(t *testing.T, messages int, provider *sequenceLLMProv
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	styles := &memoryGroupStyleStore{}
 	runtime.SetGroupStyleStore(styles)
-	t.Cleanup(runtime.groupStyles.learning.Wait)
 	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "g1", SelfID: "42"}
 	for i := 0; i < messages; i++ {
 		item := event
@@ -119,7 +118,7 @@ func TestLearnGroupStyleNeedsEnoughMessages(t *testing.T) {
 	}
 }
 
-// 手动写的不被自动学习覆盖；「重新学习」覆盖；清空正文交回自动。
+// 手动写的不被做梦自动刷新覆盖；「重新学习」覆盖；清空正文交回自动。
 func TestManualGroupStyleSurvivesObserveButNotRelearn(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{"重新学到的风格"}}
 	runtime, styles, event := groupStyleTestRuntime(t, groupStyleMinMessages, provider)
@@ -127,11 +126,9 @@ func TestManualGroupStyleSurvivesObserveButNotRelearn(t *testing.T) {
 	if _, found, err := runtime.SaveGroupStyleForProfile(ctx, "bot", "g1", "主人写的风格"); err != nil || !found {
 		t.Fatalf("save manual: found=%v err=%v", found, err)
 	}
-	message := event
-	message.MessageID, message.UserID = "new", "10001"
-	message.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "来了"}}}
-	runtime.observeGroupStyle(message)
-	runtime.groupStyles.learning.Wait()
+	if allow, _, _ := runtime.prepareDreamGroupStyle(ctx, event, runtime.effectiveConfigForEvent(event), time.Now(), false); allow {
+		t.Fatal("manual style must block auto dream refresh")
+	}
 	if saved, _, _ := styles.GroupStyle(ctx, "bot", "g1"); saved.Text != "主人写的风格" || !saved.Manual {
 		t.Fatalf("manual style was overwritten by auto learning: %#v", saved)
 	}
@@ -171,11 +168,9 @@ func TestGroupStyleDisabledPerGroup(t *testing.T) {
 	stale, _, _ := styles.GroupStyle(ctx, "bot", "g1")
 	stale.UpdatedAt = time.Now().Add(-2 * groupStyleRefreshAfter)
 	_ = styles.SaveGroupStyle(ctx, stale)
-	message := event
-	message.MessageID, message.UserID = "new", "10001"
-	message.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "来了"}}}
-	runtime.observeGroupStyle(message)
-	runtime.groupStyles.learning.Wait()
+	if allow, _, _ := runtime.prepareDreamGroupStyle(ctx, event, cfg, time.Now(), false); allow {
+		t.Fatal("disabled group must block auto dream refresh")
+	}
 	if len(provider.requests) != 1 {
 		t.Fatalf("disabled group was auto-learned: %d model calls", len(provider.requests))
 	}
@@ -194,5 +189,20 @@ func TestGroupStyleDisabledPerGroup(t *testing.T) {
 
 	if _, found, err := runtime.SetGroupStyleEnabledForProfile(ctx, "bot", "g1", true); err != nil || found {
 		t.Fatalf("enabling an empty note should leave nothing: found=%v err=%v", found, err)
+	}
+}
+
+func TestCleanGroupStyleTextStripsCQAndTruncatesAtSentence(t *testing.T) {
+	raw := "群里说话短促[CQ:face,id=178]，常发表情[CQ:image,file=abc.png]吐槽。"
+	if got := cleanGroupStyleText(raw); strings.Contains(got, "[CQ:") || got != "群里说话短促，常发表情吐槽。" {
+		t.Fatalf("cleanGroupStyleText(%q) = %q", raw, got)
+	}
+	longSentence := strings.Repeat("大家平时习惯用简短口语互相接梗，不爱写长篇书面解释。", 24) + "最后这半句如果超长应当在前面的句号处自然收尾而不是断在半截字中间"
+	got := cleanGroupStyleText(longSentence)
+	if len([]rune(got)) > GroupStyleMaxRunes {
+		t.Fatalf("len(runes) = %d, want <= %d", len([]rune(got)), GroupStyleMaxRunes)
+	}
+	if !strings.HasSuffix(got, "。") {
+		t.Fatalf("expected clean sentence ending, got %q", got)
 	}
 }

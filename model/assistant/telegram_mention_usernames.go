@@ -84,8 +84,7 @@ func resolveTelegramMentionUsernames(current MessageEvent, history []MessageEven
 }
 
 func sameTelegramMentionScope(current, event MessageEvent) bool {
-	return !event.crossGroupContext &&
-		NormalizePlatformID(event.Platform) == PlatformTelegram &&
+	return NormalizePlatformID(event.Platform) == PlatformTelegram &&
 		sessionKey(event) == sessionKey(current) &&
 		strings.TrimSpace(event.ProfileID) == strings.TrimSpace(current.ProfileID) &&
 		strings.TrimSpace(event.SelfID) == strings.TrimSpace(current.SelfID) &&

@@ -72,6 +72,41 @@ func startStorageMaintenance(parent context.Context, store *storage.SQLiteStore,
 				log.Printf("storage maintenance: deleted %d expired relationship evaluations", count)
 			}
 			stopEval()
+			ledgerCtx, stopLedger := context.WithTimeout(ctx, 2*time.Minute)
+			if count, err := store.PruneMemoryLedger(ledgerCtx, logRetentionCutoff(now, cfg.LogRetentionDays, defaultAppLogRetentionDays)); err != nil && ctx.Err() == nil {
+				log.Printf("storage maintenance: prune memory ledger: %v", err)
+			} else if count > 0 {
+				log.Printf("storage maintenance: deleted %d expired memory ledger entries", count)
+			}
+			stopLedger()
+			staleInboundCtx, stopStaleInbound := context.WithTimeout(ctx, time.Minute)
+			if count, err := store.ExpireStalePendingInboundEvents(staleInboundCtx, now.Add(-7*24*time.Hour)); err != nil && ctx.Err() == nil {
+				log.Printf("storage maintenance: expire stale pending inbound events: %v", err)
+			} else if count > 0 {
+				log.Printf("storage maintenance: archived %d stale pending inbound events", count)
+			}
+			stopStaleInbound()
+			compactInboundCtx, stopCompactInbound := context.WithTimeout(ctx, 2*time.Minute)
+			if count, err := store.CompactOldInboundEventPayloads(compactInboundCtx, now.AddDate(0, 0, -30)); err != nil && ctx.Err() == nil {
+				log.Printf("storage maintenance: compact old inbound event payloads: %v", err)
+			} else if count > 0 {
+				log.Printf("storage maintenance: compacted %d old inbound event payloads", count)
+			}
+			stopCompactInbound()
+			pruneInboundCtx, stopPruneInbound := context.WithTimeout(ctx, 2*time.Minute)
+			if count, err := store.PruneCompletedInboundEvents(pruneInboundCtx, logRetentionCutoff(now, cfg.LogRetentionDays, defaultAppLogRetentionDays)); err != nil && ctx.Err() == nil {
+				log.Printf("storage maintenance: prune completed inbound events: %v", err)
+			} else if count > 0 {
+				log.Printf("storage maintenance: deleted %d expired inbound events", count)
+			}
+			stopPruneInbound()
+			memPruneCtx, stopMemPrune := context.WithTimeout(ctx, 2*time.Minute)
+			if expired, deleted, err := store.PruneStructuredMemories(memPruneCtx, now, now.AddDate(0, 0, -30)); err != nil && ctx.Err() == nil {
+				log.Printf("storage maintenance: prune structured memories: %v", err)
+			} else if expired > 0 || deleted > 0 {
+				log.Printf("storage maintenance: expired %d active memories, deleted %d forgotten/superseded memories", expired, deleted)
+			}
+			stopMemPrune()
 			// 工具调用记录同样每条回复好几条，按普通日志的保留天数清理。
 			callsCtx, stopCalls := context.WithTimeout(ctx, 2*time.Minute)
 			if count, err := store.PruneAgentToolCalls(callsCtx, logRetentionCutoff(now, cfg.LogRetentionDays, 30)); err != nil && ctx.Err() == nil {

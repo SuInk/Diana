@@ -29,8 +29,6 @@ import (
 const (
 	// groupStyleRefreshAfter 是自动重学的间隔：梗和腔调一天变不了多少。
 	groupStyleRefreshAfter = 24 * time.Hour
-	// groupStyleCheckEvery 是同一个群两次「要不要学」的检查间隔，挡住每条消息都去查库。
-	groupStyleCheckEvery = 30 * time.Minute
 	// groupStyleMinMessages 是学一次至少要的群友消息数：太少写出来的只是几句话的印象。
 	groupStyleMinMessages = 60
 	// groupStyleSampleLimit 是一次最多读多少条最近消息。
@@ -79,15 +77,12 @@ type groupStyleCacheEntry struct {
 	loadedAt time.Time
 }
 
-// groupStyleState 是风格学习的进程内状态：检查节流、正在学的群、回复时的缓存。
+// groupStyleState 是风格学习的进程内状态：正在学的群与回复时的缓存。
 type groupStyleState struct {
 	mu      sync.Mutex
 	store   GroupStyleStore
-	checked map[string]time.Time
 	running map[string]bool
 	cache   map[string]groupStyleCacheEntry
-	// learning 跟踪 observeGroupStyle 起的后台学习协程，测试靠它等学完再断言、不把协程漏到下一个用例。
-	learning sync.WaitGroup
 }
 
 // SetGroupStyleStore 注入风格笔记存储。
@@ -109,55 +104,6 @@ func (r *Runtime) groupStyleStore() GroupStyleStore {
 
 func groupStyleScopeKey(profileID, groupID string) string {
 	return strings.TrimSpace(profileID) + "|" + strings.TrimSpace(groupID)
-}
-
-// observeGroupStyle 在群消息进来时判断要不要学一次。只做本地检查，真正去学走后台。
-func (r *Runtime) observeGroupStyle(event MessageEvent) {
-	if event.Kind != EventKindGroup || strings.TrimSpace(event.GroupID) == "" {
-		return
-	}
-	store := r.groupStyleStore()
-	if store == nil {
-		return
-	}
-	cfg := r.effectiveConfigForEvent(event)
-	if !boolValue(cfg.ExpressionLearningEnabled, false) {
-		return
-	}
-	if assistantHistoryEvent(event, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))) {
-		return
-	}
-	scope := groupStyleScopeKey(event.ProfileID, event.GroupID)
-	now := time.Now()
-	r.groupStyles.mu.Lock()
-	if r.groupStyles.checked == nil {
-		r.groupStyles.checked = map[string]time.Time{}
-	}
-	if last, ok := r.groupStyles.checked[scope]; ok && now.Sub(last) < groupStyleCheckEvery {
-		r.groupStyles.mu.Unlock()
-		return
-	}
-	r.groupStyles.checked[scope] = now
-	r.groupStyles.mu.Unlock()
-	r.groupStyles.learning.Add(1)
-	go func() {
-		defer r.groupStyles.learning.Done()
-		defer recoverGoroutinePanic("group_style.observe")
-		// 不设总期限：这里只有本地库读写和一次模型请求，后者有统一的单次上限。
-		ctx := context.Background()
-		style, found, err := store.GroupStyle(ctx, event.ProfileID, event.GroupID)
-		if err != nil {
-			log.Printf("diana group style load failed: %v", err)
-			return
-		}
-		if !found || !style.Disabled && !style.Manual && now.Sub(style.UpdatedAt) >= groupStyleRefreshAfter {
-			if _, err := r.learnGroupStyle(ctx, event); err != nil && !errors.Is(err, ErrGroupStyleNotEnoughMessages) && !errors.Is(err, ErrGroupStyleBusy) {
-				log.Printf("diana group style learn failed: %v", err)
-			}
-		}
-		// 本群学完（或不用学）再看整体风格要不要重新归纳，见 global_style.go。
-		r.refreshGlobalStyle(ctx, event.ProfileID, now)
-	}()
 }
 
 // learnGroupStyle 读这个群最近的群友消息，让模型写一段风格笔记并存下来。
@@ -254,10 +200,10 @@ func groupStyleSampleLines(events []MessageEvent, botID string, isOtherBot func(
 	aliases := map[string]string{}
 	lines := make([]string, 0, len(events))
 	for _, event := range events {
-		if assistantHistoryEvent(event, botID) || event.crossGroupContext || isOtherBot != nil && isOtherBot(event) {
+		if assistantHistoryEvent(event, botID) || isOtherBot != nil && isOtherBot(event) {
 			continue
 		}
-		text := strings.Join(strings.Fields(strings.TrimSpace(historyPlainText(event))), " ")
+		text := strings.Join(strings.Fields(strings.TrimSpace(stripStyleCQMarkup(historyPlainText(event)))), " ")
 		if text == "" {
 			continue
 		}
@@ -282,17 +228,44 @@ func groupStyleAlias(index int) string {
 	return fmt.Sprintf("%c%d", letters[index%len(letters)], index/len(letters))
 }
 
-// cleanGroupStyleText 收拾模型写的风格笔记：去掉代码围栏和首尾空白，按上限截断。
+// cleanGroupStyleText 收拾模型写的风格笔记：去掉代码围栏、CQ 转义码和首尾空白，超长时优先在句末截断。
 func cleanGroupStyleText(raw string) string {
 	text := strings.TrimSpace(raw)
 	text = strings.TrimPrefix(text, "```markdown")
 	text = strings.TrimPrefix(text, "```")
 	text = strings.TrimSuffix(text, "```")
-	text = strings.TrimSpace(text)
+	text = strings.TrimSpace(stripStyleCQMarkup(text))
 	if runes := []rune(text); len(runes) > GroupStyleMaxRunes {
-		text = string(runes[:GroupStyleMaxRunes])
+		cut := GroupStyleMaxRunes
+		floor := max(0, GroupStyleMaxRunes-120)
+		for i := GroupStyleMaxRunes - 1; i >= floor; i-- {
+			switch runes[i] {
+			case '\n', '。', '！', '？', '；':
+				if runes[i] == '\n' {
+					cut = i
+				} else {
+					cut = i + 1
+				}
+				i = -1
+			}
+		}
+		text = strings.TrimSpace(string(runes[:cut]))
 	}
 	return text
+}
+
+func stripStyleCQMarkup(text string) string {
+	for {
+		start := strings.Index(text, "[CQ:")
+		if start < 0 {
+			return text
+		}
+		end := strings.IndexByte(text[start:], ']')
+		if end < 0 {
+			return text
+		}
+		text = text[:start] + text[start+end+1:]
+	}
 }
 
 func (r *Runtime) rememberGroupStyle(style GroupStyle, found bool) {

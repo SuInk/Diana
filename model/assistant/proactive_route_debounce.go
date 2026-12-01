@@ -527,7 +527,6 @@ func (r *Runtime) executeProactiveRouteTarget(baseCtx context.Context, batchLate
 	}
 	event.replyHistory, event.replyHistoryLoaded = history, true
 	markReplyStage(ctx, replyStageDecided, time.Now())
-	r.prefetchCrossGroupContext(event)
 	if blocked, reason := r.replyFatigueBlocks(ctx, event, text); blocked {
 		event.routingReason = reason
 		r.record(r.decisionEventRecord(event, text, "ignored_reply_fatigue"))

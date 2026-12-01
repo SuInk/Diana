@@ -109,7 +109,7 @@ func groupMessageNorm(history []MessageEvent, botID string, isOtherBot func(Mess
 	lengths := make([]int, 0, len(history))
 	newlines := 0
 	for _, event := range history {
-		if assistantHistoryEvent(event, botID) || event.crossGroupContext || isOtherBot != nil && isOtherBot(event) {
+		if assistantHistoryEvent(event, botID) || isOtherBot != nil && isOtherBot(event) {
 			continue
 		}
 		text := strings.TrimSpace(historyPlainText(event))

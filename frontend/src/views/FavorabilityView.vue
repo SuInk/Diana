@@ -77,7 +77,7 @@
                 </span>
                 <span v-if="item.group_id" class="muted" style="font-size: 11.5px">群 {{ item.group_id }}</span>
               </div>
-              <p v-if="item.message_text" class="log-message">「{{ item.message_text }}」</p>
+              <p v-if="item.message_text" class="log-message">「{{ displayMessageText(item.message_text) }}」</p>
               <p v-if="item.portrait?.length" class="log-detail">
                 记下画像：<template v-for="(trait, index) in item.portrait" :key="trait.field + index"><template v-if="index > 0">；</template>{{ trait.label }} {{ trait.value }}<span v-if="trait.source === 'inferred'" class="muted">（推断）</span></template>
               </p>
@@ -192,6 +192,7 @@ import {
 } from "../api";
 import { botScope } from "../lib/bot-scope";
 import { formatTime } from "../lib/format";
+import { displayMessageText } from "../lib/message-display";
 import { navigate, viewQuery } from "../router";
 import { recordsActionsHost } from "../lib/records-actions";
 import { toastError } from "../lib/toast";
@@ -377,31 +378,40 @@ function applyAdvanced(): void {
   if (changed) void reload();
 }
 
+let loadSeq = 0;
+
 async function reload(): Promise<void> {
+  const seq = ++loadSeq;
   loading.value = true;
+  nextBeforeID.value = 0;
   try {
     const response = await listRelationshipEvaluations(query());
+    if (seq !== loadSeq) return;
     evaluations.value = response.evaluations;
     nextBeforeID.value = response.next_before_id ?? 0;
     if (response.portrait_fields?.length) portraitFields.value = response.portrait_fields;
   } catch (error) {
+    if (seq !== loadSeq) return;
     toastError(error instanceof Error ? error.message : "加载好感与画像失败");
   } finally {
-    loading.value = false;
+    if (seq === loadSeq) loading.value = false;
   }
 }
 
 async function loadMore(): Promise<void> {
   if (!nextBeforeID.value || loadingMore.value) return;
+  const seq = loadSeq;
   loadingMore.value = true;
   try {
     const response = await listRelationshipEvaluations(query(nextBeforeID.value));
+    if (seq !== loadSeq) return;
     evaluations.value = [...evaluations.value, ...response.evaluations];
     nextBeforeID.value = response.next_before_id ?? 0;
   } catch (error) {
+    if (seq !== loadSeq) return;
     toastError(error instanceof Error ? error.message : "加载更早的记录失败");
   } finally {
-    loadingMore.value = false;
+    if (seq === loadSeq) loadingMore.value = false;
   }
 }
 

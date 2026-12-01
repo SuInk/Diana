@@ -44,8 +44,23 @@ func (h *BotHandler) selfNoteProfileID(c *gin.Context) string {
 	if profileID := botProfileScope(c); strings.TrimSpace(profileID) != "" {
 		return strings.TrimSpace(profileID)
 	}
-	// 没带机器人参数时落到当前这台：单机器人部署不该被逼着先去查一个 ID。
-	return strings.TrimSpace(h.runtime.ProfileConfig("").ID)
+	// 没带机器人参数（例如「全部机器人」视图）时落到第一台启用的机器人，避免多机器人部署下
+	// ProfileConfig("") 返回无实例的默认占位 ID 导致小窝/自述接口报 500。
+	if h.runtime != nil {
+		profiles := h.runtime.ProfileConfigs()
+		for _, p := range profiles {
+			if p.Enabled && strings.TrimSpace(p.ID) != "" {
+				return strings.TrimSpace(p.ID)
+			}
+		}
+		for _, p := range profiles {
+			if strings.TrimSpace(p.ID) != "" {
+				return strings.TrimSpace(p.ID)
+			}
+		}
+		return strings.TrimSpace(h.runtime.ProfileConfig("").ID)
+	}
+	return ""
 }
 
 func (h *BotHandler) listSelfNotes(c *gin.Context) {

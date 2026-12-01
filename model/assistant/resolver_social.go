@@ -751,14 +751,26 @@ func resolverDownloadFailureHint(ctx context.Context, raw string) string {
 	return "下载器未返回媒体文件，未提供具体错误"
 }
 
+func isExpectedResolverMediaSkip(detail string) bool {
+	trimmed := strings.TrimSpace(detail)
+	return strings.HasPrefix(trimmed, "platform_disabled:") ||
+		trimmed == "duration limit" ||
+		trimmed == "live_link" ||
+		strings.HasPrefix(trimmed, "unsupported_link:")
+}
+
 func recordResolverMediaLog(ctx context.Context, req PluginRequest, raw, platform string, success bool, detail string) {
 	level := applog.LevelInfo
 	kind := applog.KindOperation
 	message := "社交媒体解析完成"
 	if !success {
-		level = applog.LevelError
-		kind = applog.KindError
-		message = "社交媒体解析失败"
+		if isExpectedResolverMediaSkip(detail) {
+			message = "社交媒体解析已跳过"
+		} else {
+			level = applog.LevelError
+			kind = applog.KindError
+			message = "社交媒体解析失败"
+		}
 	}
 	log.Printf("resolver media platform=%s success=%t url=%s detail=%s", platform, success, redactURLQuery(raw), detail)
 	if req.AppLogs == nil {

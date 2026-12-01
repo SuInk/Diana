@@ -40,6 +40,7 @@ type assistantEventsResponse struct {
 	FilteredTotal     int64                  `json:"filtered_total"`
 	Replied           int64                  `json:"replied"`
 	NotReplied        int64                  `json:"not_replied"`
+	Processing        int64                  `json:"processing"`
 	Pending           int64                  `json:"pending"`
 	Errors            int64                  `json:"errors"`
 	Notices           int64                  `json:"notices"`
@@ -398,11 +399,17 @@ func (h *BotHandler) listEvents(c *gin.Context) {
 			reason = "消息处理失败：" + item.Error
 		}
 		if item.Status != "done" {
-			decision, handled = "pending", false
+			handled = false
+			if item.Status == "processing" {
+				decision = "processing"
+				if item.Reason == "" && item.Error == "" {
+					reason = "机器人正在处理这条消息"
+				}
+			} else {
+				decision = "pending"
+			}
 			if item.Error != "" {
 				reason = "处理失败，正在等待自动重试：" + item.Error
-			} else if item.Status == "processing" {
-				reason = "机器人正在处理这条消息"
 			}
 		}
 		item.Decision = decision
@@ -463,6 +470,7 @@ func (h *BotHandler) listEvents(c *gin.Context) {
 		FilteredTotal:     stored.FilteredTotal,
 		Replied:           stored.Replied,
 		NotReplied:        stored.NotReplied,
+		Processing:        stored.Processing,
 		Pending:           stored.Pending,
 		Errors:            stored.Errors,
 		Notices:           stored.Notices,

@@ -90,8 +90,8 @@ func TestTelegramAuthorityAndCrossGroupMembershipIgnoreStaleCache(t *testing.T) 
 	if _, err := r.canConfigureGroup(context.Background(), event); err == nil {
 		t.Fatal("stale administrator role granted permission")
 	}
-	allowed := r.crossGroupCurrentMembers(event, map[string][]MessageEvent{"12345": nil})
-	if allowed["12345"] {
+	guard := newCrossGroupReadGuard(context.Background(), newDianaChatHistoryTool(r, MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1002", UserID: "12345"}))
+	if guard.allows(context.Background(), "-1001") {
 		t.Fatal("stale cache allowed cross-group memory disclosure")
 	}
 	if len(api.callsOf("getChatMember")) != 2 {

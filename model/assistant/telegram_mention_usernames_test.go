@@ -196,7 +196,6 @@ func TestTelegramMentionUsernamesScopeAndBots(t *testing.T) {
 		{"namespace", func(e *MessageEvent) { e.ContextNamespace = "other" }},
 		{"platform scope", func(e *MessageEvent) { e.PlatformScope = "other" }},
 		{"guild", func(e *MessageEvent) { e.GuildID = "other" }},
-		{"cross group", func(e *MessageEvent) { e.crossGroupContext = true }},
 		{"outbound", func(e *MessageEvent) { e.Outbound = true }},
 	} {
 		t.Run(tt.name, func(t *testing.T) {

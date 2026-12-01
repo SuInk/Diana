@@ -102,8 +102,7 @@ func groupPromptSessionKey(event MessageEvent) string {
 }
 
 func samePromptGroupScope(current, item MessageEvent) bool {
-	return !item.crossGroupContext &&
-		(item.GroupID == "" || item.GroupID == current.GroupID) &&
+	return (item.GroupID == "" || item.GroupID == current.GroupID) &&
 		(item.ProfileID == "" || item.ProfileID == current.ProfileID) &&
 		(item.Platform == "" || item.Platform == current.Platform) &&
 		(item.SelfID == "" || item.SelfID == current.SelfID) &&
@@ -332,7 +331,7 @@ const historyReplyCoalesceMaxGapSeconds int64 = 60
 // The previous ordering wins for surviving entries; late backfills append.
 // Removed/edited events deliberately invalidate the prefix instead of retaining
 // withdrawn content. Memory retrieval is never part of this journal.
-func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cfg BotConfig, history []MessageEvent, direct bool, skip map[string]bool) ([]llm.Message, []llm.Message) {
+func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cfg BotConfig, history []MessageEvent, direct bool, skip map[string]bool) []llm.Message {
 	s := r.groupPromptSession(event)
 	var previous []GroupPromptHistoryEntry
 	var revision uint64
@@ -349,7 +348,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	}
 	var localHistory []MessageEvent
 	for _, item := range history {
-		if !item.crossGroupContext && (event.Kind != EventKindGroup || samePromptGroupScope(event, item)) {
+		if event.Kind != EventKindGroup || samePromptGroupScope(event, item) {
 			localHistory = append(localHistory, item)
 		}
 	}
@@ -361,15 +360,8 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	entries := make(map[string]GroupPromptHistoryEntry, len(history))
 	eventsByKey := make(map[string]MessageEvent, len(history))
 	var order []string
-	var volatile []llm.Message
 	for _, item := range history {
 		if item.MessageID != "" && (item.MessageID == event.MessageID || skip[item.MessageID]) {
-			continue
-		}
-		if item.crossGroupContext {
-			if boolValue(cfg.CrossGroupMemoryEnabled, false) {
-				volatile = append(volatile, r.renderPromptHistoryEvent(ctx, event, item, cfg, direct, resolveAt)...)
-			}
 			continue
 		}
 		if event.Kind == EventKindGroup && !samePromptGroupScope(event, item) {
@@ -450,7 +442,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			prevReplyItem = item
 		}
 	}
-	return stable, volatile
+	return stable
 }
 
 // isPureHistoryReplyPair 报告这两条消息是不是一对单纯的历史 send 调用加「已发送」结果。
@@ -525,7 +517,7 @@ func appendHistoryReplyText(prev llm.Message, nextText string) llm.Message {
 func (r *Runtime) awaitPromptHistoryImages(ctx context.Context, event MessageEvent, history []MessageEvent, rendered map[string]GroupPromptHistoryEntry) {
 	var pending []MessageEvent
 	for _, item := range history {
-		if item.crossGroupContext || historicalStillImageCount(item) == 0 || (item.MessageID != "" && item.MessageID == event.MessageID) {
+		if historicalStillImageCount(item) == 0 || (item.MessageID != "" && item.MessageID == event.MessageID) {
 			continue
 		}
 		if entry, ok := rendered[messageHistoryDedupeKey(item)]; ok && !historyEntryImagePending(entry) {
@@ -591,7 +583,7 @@ func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item Me
 		return nil
 	}
 	var result []llm.Message
-	if !item.crossGroupContext && assistantHistoryEvent(item, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(current.SelfID))) {
+	if assistantHistoryEvent(item, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(current.SelfID))) {
 		if text := strings.TrimSpace(assistantHistoryPlainText(item)); text != "" {
 			result = append(result, historyReplyMessages(item, text)...)
 			if note, ok := replyToolTraceNote(item.ToolCalls); ok {

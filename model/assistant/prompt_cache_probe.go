@@ -52,9 +52,12 @@ type promptCachePayloadObservation struct {
 	MessagesTokens int64
 	// StableBoundary 是「本轮期望能复用到哪」的下标，取调用方标出的缓存断点
 	//（markStablePromptPrefix 打在历史末尾）。它之后的消息本来就每轮都变：
-	// 发言者尾部、实时时钟、当前消息。-1 表示调用方没标断点。
+	// 发言者尾部、实时时钟、当前消息。-1 表示非 system 消息里没标断点。
+	// SystemBreakpoint 表示断点标在开头连续的 system 段上（即整条静态前缀只有 system + tools，
+	// 第 0 条非 system 消息本就每轮动态变化）。
 	// 这个「期望」只对最长公共前缀型缓存成立；Gemini 另看尾部规模，见 GeminiTailOverflow。
-	StableBoundary int
+	StableBoundary   int
+	SystemBreakpoint bool
 	// 明文快照只活在内存里，用来算字节偏移；不落库、不进日志。
 	systemText  string
 	toolsText   string
@@ -115,8 +118,11 @@ func (d promptCacheDivergence) Expected(previous promptCachePayloadObservation) 
 	if d.Clean() {
 		return true
 	}
-	if d.Segment != "messages" || previous.StableBoundary < 0 {
+	if d.Segment != "messages" {
 		return false
+	}
+	if previous.StableBoundary < 0 {
+		return previous.SystemBreakpoint
 	}
 	return d.MessageIndex > previous.StableBoundary
 }
@@ -178,6 +184,9 @@ func observePromptCachePayload(req llm.GenerateRequest) promptCachePayloadObserv
 	leadingSystem := true
 	for _, message := range req.Messages {
 		if message.Role == llm.RoleSystem && leadingSystem {
+			if message.CacheBreakpoint {
+				observation.SystemBreakpoint = true
+			}
 			if systemBuilder.Len() > 0 {
 				systemBuilder.WriteString("\x1d")
 			}
@@ -414,12 +423,30 @@ func isSharedPrefixPromptCachePurpose(purpose string) bool {
 		PurposeResearchDetailReview,
 		PurposeMemoryExtract,
 		PurposeMemorySummary,
+		PurposeMemoryDream,
+		PurposeGroupStyle,
+		PurposeRSSWatchJudge,
 		PurposeDirectReplyTopic,
 		PurposeReplyRuleRouter,
 		PurposeReplyIntentRouter,
 		PurposeStickerPersonaFit,
 		"sticker_description",
 		"image_description_cache",
+		"image_description",
+		"image_describe",
+		"emoji_description",
+		"emoji_description_cache",
+		"image_question",
+		"media_parse",
+		"ocr",
+		"image_ocr",
+		"mobile_social_curate",
+		"semantic_reference",
+		"semantic_text_reference",
+		"inbound_media_reference",
+		"reply_semantic_dedup",
+		"reply_compression",
+		"reply_tone",
 		PurposeBotReplyLoop,
 		PurposeReplyFatigueGate,
 		PurposeForwardContentSafety,

@@ -25,7 +25,7 @@ import (
 const (
 	defaultStructuredMemoryCandidates = 80
 	maxStructuredMemoryCandidates     = 200
-	maxMemoryCandidatesPerWrite       = 8
+	maxMemoryCandidatesPerWrite       = 16
 	// maxActiveMemoriesPerSubject 是单个主体在一个作用域里能同时活跃的长期记忆
 	// 条数上限。
 	//
@@ -42,7 +42,7 @@ func (s *SQLiteStore) EnqueueMemoryJob(ctx context.Context, payload assistant.Me
 		return "", false, nil
 	}
 	payload.Session = strings.TrimSpace(payload.Session)
-	if payload.Session == "" || (payload.Kind != assistant.MemoryJobEvent && payload.Kind != assistant.MemoryJobSummary) {
+	if payload.Session == "" || (payload.Kind != assistant.MemoryJobEvent && payload.Kind != assistant.MemoryJobSummary && payload.Kind != assistant.MemoryJobDream) {
 		return "", false, fmt.Errorf("invalid memory job payload")
 	}
 	raw, err := json.Marshal(payload)
@@ -50,12 +50,39 @@ func (s *SQLiteStore) EnqueueMemoryJob(ctx context.Context, payload assistant.Me
 		return "", false, err
 	}
 	id := memoryJobID(payload)
-	now := time.Now().UTC().UnixNano()
+	nowTime := time.Now().UTC()
+	now := nowTime.UnixNano()
 	availableAt := now
-	if payload.Kind == assistant.MemoryJobEvent {
-		// 事件任务压一会儿再可领：同一个人连着说几句时，这个窗口让它们并进同
-		// 一次门控调用。摘要任务本来就是攒好一批才入队，不再延迟。
-		availableAt = time.Now().UTC().Add(s.memoryEventDelay()).UnixNano()
+	delay := s.memoryEventDelay()
+	flushSessionNow := false
+	slideSessionUntil := int64(0)
+	if payload.Kind == assistant.MemoryJobEvent && delay > 0 {
+		var pendingCount int
+		var earliestCreated int64
+		_ = s.eventReader().QueryRowContext(ctx, `
+SELECT COUNT(*), COALESCE(MIN(created_at), 0)
+FROM memory_jobs
+WHERE status = 'pending' AND kind = 'event' AND session = ?`, payload.Session).Scan(&pendingCount, &earliestCreated)
+		switch {
+		case pendingCount+1 >= assistant.MemoryWindowBatchMax:
+			// 会话攒满短窗条数上限时立即触发整批提取，不再等静默期。
+			availableAt = now
+			flushSessionNow = true
+		case pendingCount > 0 && earliestCreated > 0:
+			// 会话仍在活跃发言：顺延静默窗口，但最晚不超过首条入队后的 2 倍静默期，防止长聊饿死。
+			quietAt := nowTime.Add(delay).UnixNano()
+			maxWaitAt := earliestCreated + int64(2*delay)
+			if quietAt > maxWaitAt {
+				quietAt = maxWaitAt
+			}
+			if quietAt < now {
+				quietAt = now
+			}
+			availableAt = quietAt
+			slideSessionUntil = quietAt
+		default:
+			availableAt = nowTime.Add(delay).UnixNano()
+		}
 	}
 	result, err := s.db.ExecContext(ctx, `
 INSERT OR IGNORE INTO memory_jobs
@@ -66,7 +93,26 @@ VALUES (?, ?, ?, ?, 'pending', 0, ?, ?, ?)
 		return "", false, err
 	}
 	rows, err := result.RowsAffected()
-	return id, rows > 0, err
+	if err != nil {
+		return id, false, err
+	}
+	if rows > 0 {
+		switch {
+		case flushSessionNow:
+			_, _ = s.db.ExecContext(ctx, `
+UPDATE memory_jobs
+SET available_at = ?, updated_at = ?
+WHERE status = 'pending' AND kind = 'event' AND session = ? AND available_at > ?`,
+				now, now, payload.Session, now)
+		case slideSessionUntil > 0:
+			_, _ = s.db.ExecContext(ctx, `
+UPDATE memory_jobs
+SET available_at = ?, updated_at = ?
+WHERE status = 'pending' AND kind = 'event' AND session = ? AND available_at > 0 AND available_at < ?`,
+				slideSessionUntil, now, payload.Session, slideSessionUntil)
+		}
+	}
+	return id, rows > 0, nil
 }
 
 func (s *SQLiteStore) ClaimNextMemoryJob(ctx context.Context, leaseOwner string, leaseUntil time.Time) (assistant.MemoryJob, bool, error) {
@@ -127,9 +173,9 @@ WHERE id = ? AND status = 'pending'
 
 // ClaimMemoryJobBatch 一次领走可以合并处理的一批任务。
 //
-// 合并只发生在「同一会话、同一发言者的事件任务」之间：记忆门控是按发言者写入
-// 的，混进别人的消息会让候选的归属出错；摘要任务的输入形状也完全不同。所以第
-// 一条是摘要时就单独返回，第一条是事件时才继续凑。
+// 短窗合批按「同一会话、同一机器人」聚合整段对话（不再按单个发言者拆单），让一次
+// 模型调用同时看清多人互动并产出好感度、画像、长期记忆与会话线程；摘要与做梦任务
+// 各自独立，单独返回。
 func (s *SQLiteStore) ClaimMemoryJobBatch(ctx context.Context, leaseOwner string, leaseUntil time.Time, max int) ([]assistant.MemoryJob, error) {
 	defer s.observeStorage(ctx, "ClaimMemoryJobBatch", "write")()
 	if s == nil || s.db == nil {
@@ -173,22 +219,20 @@ LIMIT 1
 		return nil, err
 	}
 	claimed := []assistant.MemoryJob{first}
-	// 同发言者后来的消息要一起带上，哪怕它们自己还没到期。以前只取已到期的：每条
-	// 都等同样久，第一条到期时后面的都还差一截，等待窗口几乎攒不到批（生产一周
-	// 3.8 万条消息开了 2.6 万次门控）。现在第一条到期时，窗口内已入队的同发言者
-	// 消息都在，一起领走。
 	if firstKind == string(assistant.MemoryJobEvent) && max > 1 {
+		// 第一条到期时，把同会话、同机器人窗口内已入队的其余事件任务一并领走，
+		// 按消息时间与入队顺序合进同一次短窗调用。
 		rows, err := tx.QueryContext(ctx, `
 SELECT id, payload, attempts, COALESCE(last_error, ''), consecutive_timeouts
 FROM memory_jobs
 WHERE status = 'pending' AND available_at <= ? AND kind = 'event' AND session = ? AND id <> ?
-ORDER BY available_at, created_at, id
+ORDER BY created_at, id
 LIMIT ?
-`, now+int64(s.memoryEventDelay()), first.Payload.Session, first.ID, max*4)
+`, now+int64(2*s.memoryEventDelay()), first.Payload.Session, first.ID, max*4)
 		if err != nil {
 			return nil, err
 		}
-		subject := strings.TrimSpace(first.Payload.Event.UserID)
+		profile := firstNonEmptyMemory(first.Payload.ProfileID, first.Payload.Event.ProfileID)
 		for rows.Next() {
 			var id, raw, lastError string
 			var attempts, timeouts int
@@ -201,7 +245,7 @@ LIMIT ?
 				rows.Close()
 				return nil, err
 			}
-			if strings.TrimSpace(job.Payload.Event.UserID) != subject {
+			if firstNonEmptyMemory(job.Payload.ProfileID, job.Payload.Event.ProfileID) != profile {
 				continue
 			}
 			claimed = append(claimed, job)
@@ -318,6 +362,117 @@ SELECT id FROM memory_jobs WHERE status = 'done' AND completed_at < ? LIMIT 500)
 		case <-timer.C:
 		}
 	}
+}
+
+// PruneStructuredMemories 先将已过 expires_at 但仍标为 active 的长期记忆（如过期 episode）
+// 转为 forgotten，再分批物理清理早于 deadBefore 的 forgotten/superseded 记录。
+// 删除前先解除后继版本的 supersedes_id 外键引用，避免触发自引用约束报错。
+func (s *SQLiteStore) PruneStructuredMemories(ctx context.Context, now, deadBefore time.Time) (int64, int64, error) {
+	defer s.observeStorage(ctx, "PruneStructuredMemories", "write")()
+	if s == nil || s.db == nil {
+		return 0, 0, nil
+	}
+	if now.IsZero() {
+		now = time.Now()
+	}
+	nowUnix := now.UTC().Unix()
+	var expired int64
+	for {
+		result, err := s.db.ExecContext(ctx, `UPDATE memory_items
+SET status = 'forgotten', updated_at = ?
+WHERE id IN (
+  SELECT id FROM memory_items
+  WHERE status = 'active' AND expires_at IS NOT NULL AND expires_at > 0 AND expires_at <= ?
+  LIMIT 500
+)`, nowUnix, nowUnix)
+		if err != nil {
+			return expired, 0, fmt.Errorf("expire structured memories: %w", err)
+		}
+		n, err := result.RowsAffected()
+		expired += n
+		if err != nil || n < 500 {
+			if err != nil {
+				return expired, 0, err
+			}
+			break
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return expired, 0, ctx.Err()
+		case <-timer.C:
+		}
+	}
+	if deadBefore.IsZero() {
+		return expired, 0, nil
+	}
+	cutoffUnix := deadBefore.UTC().Unix()
+	var deleted int64
+	for {
+		n, err := s.pruneDeadMemoryBatch(ctx, cutoffUnix)
+		deleted += n
+		if err != nil || n < 500 {
+			return expired, deleted, err
+		}
+		timer := time.NewTimer(10 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return expired, deleted, ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (s *SQLiteStore) pruneDeadMemoryBatch(ctx context.Context, cutoffUnix int64) (int64, error) {
+	tx, err := s.beginWriteTx(ctx, "PruneStructuredMemories")
+	if err != nil {
+		return 0, fmt.Errorf("begin prune structured memories: %w", err)
+	}
+	defer observeTransaction("PruneStructuredMemories")()
+	defer func() { _ = tx.Rollback() }()
+
+	rows, err := tx.QueryContext(ctx, `SELECT id FROM memory_items
+WHERE status IN ('forgotten', 'superseded') AND updated_at > 0 AND updated_at < ?
+ORDER BY updated_at ASC LIMIT 500`, cutoffUnix)
+	if err != nil {
+		return 0, fmt.Errorf("select dead structured memories: %w", err)
+	}
+	var ids []any
+	for rows.Next() {
+		var id string
+		if scanErr := rows.Scan(&id); scanErr != nil {
+			_ = rows.Close()
+			return 0, scanErr
+		}
+		ids = append(ids, id)
+	}
+	if err := rows.Close(); err != nil {
+		return 0, err
+	}
+	if len(ids) == 0 {
+		return 0, nil
+	}
+	inClause := placeholders(len(ids))
+	if _, err := tx.ExecContext(ctx, `UPDATE memory_items SET supersedes_id = NULL WHERE supersedes_id IN (`+inClause+`)`, ids...); err != nil {
+		return 0, fmt.Errorf("unlink superseded structured memories: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM memory_sources WHERE memory_id IN (`+inClause+`)`, ids...); err != nil {
+		return 0, fmt.Errorf("delete dead memory sources: %w", err)
+	}
+	result, err := tx.ExecContext(ctx, `DELETE FROM memory_items WHERE id IN (`+inClause+`)`, ids...)
+	if err != nil {
+		return 0, fmt.Errorf("delete dead structured memories: %w", err)
+	}
+	n, err := result.RowsAffected()
+	if err != nil {
+		return 0, err
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("commit prune structured memories: %w", err)
+	}
+	return n, nil
 }
 
 func (s *SQLiteStore) RetryMemoryJob(ctx context.Context, id string, leaseOwner string, availableAt time.Time, lastError string) error {
@@ -1075,13 +1230,23 @@ func memorySourceMessageID(request assistant.MemoryWriteRequest, candidate assis
 }
 
 func memoryJobID(payload assistant.MemoryJobPayload) string {
-	parts := []string{string(payload.Kind), strings.TrimSpace(payload.Session)}
-	if payload.Kind == assistant.MemoryJobEvent {
+	parts := []string{string(payload.Kind), strings.TrimSpace(payload.ProfileID), strings.TrimSpace(payload.Session)}
+	switch payload.Kind {
+	case assistant.MemoryJobEvent:
 		parts = append(parts, payload.Event.MessageID, payload.Event.UserID, fmt.Sprint(payload.Event.Time), payload.Event.RawMessage)
-	} else if len(payload.Events) > 0 {
-		first := payload.Events[0]
-		last := payload.Events[len(payload.Events)-1]
-		parts = append(parts, first.MessageID, fmt.Sprint(first.Time), last.MessageID, fmt.Sprint(last.Time), fmt.Sprint(len(payload.Events)))
+	case assistant.MemoryJobDream:
+		parts = append(parts, strings.TrimSpace(payload.Nonce))
+		if len(payload.Events) > 0 {
+			first := payload.Events[0]
+			last := payload.Events[len(payload.Events)-1]
+			parts = append(parts, first.MessageID, fmt.Sprint(first.Time), last.MessageID, fmt.Sprint(last.Time), fmt.Sprint(len(payload.Events)))
+		}
+	default:
+		if len(payload.Events) > 0 {
+			first := payload.Events[0]
+			last := payload.Events[len(payload.Events)-1]
+			parts = append(parts, first.MessageID, fmt.Sprint(first.Time), last.MessageID, fmt.Sprint(last.Time), fmt.Sprint(len(payload.Events)))
+		}
 	}
 	return uuid.NewSHA1(uuid.NameSpaceURL, []byte(strings.Join(parts, "|"))).String()
 }

@@ -64,15 +64,44 @@ export async function requestBotScope(profileID: string): Promise<void> {
   setBotScope(profileID);
 }
 
+const knownBotProfiles = ref<BotProfileConfig[]>([]);
+
+const botPlatformLabels: Record<string, string> = {
+  "onebot-v11": "OneBot",
+  "qq-official": "QQ 官方",
+  qq: "QQ",
+  telegram: "Telegram",
+  weixin: "微信",
+  imessage: "iMessage",
+  discord: "Discord"
+};
+
 // reconcileBotScope 在配置档列表变化后校正作用域：选中的机器人被删掉时退回「全部」，
 // 否则页面会一直按一个不存在的 ID 过滤，看起来像「什么都没有」。
 export function reconcileBotScope(profiles: BotProfileConfig[]): void {
+  knownBotProfiles.value = profiles.filter((profile) => Boolean(profile.id));
   if (botScope.value === ALL_PROFILES) {
     return;
   }
   if (!profiles.some((profile) => profile.id === botScope.value)) {
     setBotScope(ALL_PROFILES);
   }
+}
+
+export function formatBotProfileLabel(profileID?: string): string {
+  const id = (profileID ?? "").trim();
+  if (!id) return "旧版记录";
+  const matched = knownBotProfiles.value.find((profile) => profile.id === id);
+  if (!matched) {
+    return id.length > 16 ? `已删除机器人（${id.slice(0, 8)}）` : id;
+  }
+  const name = (matched.name ?? "").trim();
+  const platform = botPlatformLabels[matched.platform ?? ""] || (matched.platform ?? "").trim();
+  if (name) {
+    const duplicateName = knownBotProfiles.value.some((other) => other.id !== id && (other.name ?? "").trim() === name);
+    return duplicateName && platform ? `${name}（${platform}）` : name;
+  }
+  return platform || id.slice(0, 8);
 }
 
 // matchesBotScope 判断一条带 profile_id 的记录是否属于当前作用域。留空的记录

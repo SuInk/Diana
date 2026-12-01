@@ -46,22 +46,24 @@ const (
 	// 卷叠超时后的冷却起点和上限，见 noteMemoryRollupTimeout。
 	memoryRollupCooldownBase = 6 * time.Hour
 	memoryRollupCooldownMax  = 7 * 24 * time.Hour
-	// memoryEventBatchMax 是一次记忆门控最多带几条新消息。
+	// memoryEventBatchMax 是一次短窗合批最多带几条新消息。
 	//
-	// 攒批的动机是缓存：门控的固定前缀约 600 token，够不到供应商 1024 token 的
-	// 最低可缓存长度，所以每次调用都是全价——实测这条链路缓存命中率恒为 0%。
-	// 一条消息一次调用时，system、existing_memories、recent_messages 会被重复
-	// 付费 N 遍；攒成一次就只付一遍。
-	memoryEventBatchMax = 10
+	// 按整个会话合批能同时看清多人接力、当场辟谣与机器人回复反应，一次调用合并产出
+	// 长期记忆、好感度、人员画像、AI 账号判定与会话进行状态，摊薄固定前缀开销。
+	memoryEventBatchMax = MemoryWindowBatchMax
+	// 门控附带已有记忆的检索与上限：相关性召回保住改口复用原 key，重要度兜底收窄
+	// 以控制老用户的动态输入体积。
+	memoryGateRelevantLimit  = 14
+	memoryGateImportantLimit = 10
+	memoryGateExistingMax    = 24
+	memoryGateRecentMax      = 8
+	memoryGateRecentTextCap  = 240
+	memoryGateRecentQuoteCap = 160
 )
 
-// MemoryEventJobDelay 是事件记忆任务入队后的等待时间，用来把同一会话同一发言者
-// 的连续消息攒进一次门控调用。
-//
-// 代价是长期记忆晚成形这一会儿。可以接受：这段时间里那几条消息本来就还在最近
-// 历史里，回复时看得到；长期记忆负责的是跨会话那部分，不差这几分钟。按生产一周的
-// 消息回放，45 秒窗口理想情况下也要 2 万次调用，3 分钟、每批最多 10 条约 1.2 万次。
-const MemoryEventJobDelay = 3 * time.Minute
+// MemoryEventJobDelay 是短窗任务入队后的静默等待时间：会话安静满这段时间或攒满
+// MemoryWindowBatchMax 条消息时，合并成一次后台提取调用。
+const MemoryEventJobDelay = 6 * time.Minute
 
 // memoryGateSystemPrompt 是记忆门控的固定前缀。单条和攒批共用同一份，缓存才有
 // 可能在两种形状之间互相命中。
@@ -83,12 +85,13 @@ const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原
 8. visibility=session 表示只在当前私聊或群可见；visibility=user 只适用于当前发言者明确陈述、非敏感且跨会话确有帮助的稳定事实/偏好。医疗、心理、财务、身份凭证、住址、联系方式、隐私关系等 sensitive=true，且必须 visibility=session。
 9. importance 和 confidence 均为 0 到 1。只有 importance>=0.45 的内容才输出；明确要求“记住”的重要内容可提高 importance，但仍要按真实语义组织，不照抄命令。
 10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 是不超过 60 字的最小证据片段。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如「2026-09-23 上午吃了布洛芬」。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。
-11. 上下文里给的是 current 还是 current_batch 取决于这一轮攒了几条。给 current_batch 时要把整批按时间顺序当成同一个人连续说的话一起理解：跨条的指代、补充和改口都要接上，同一件事不要拆成多条记忆；每条候选必须用 source_index 标明出自 current_batch 的第几条（从 0 开始），最能支撑这条记忆的那一条。整批合计最多输出 5 条。
-12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如「别说草了」「少加哈哈哈」），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于「别说什么」；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求「以后都这样跟我说」才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了「今天」「这周」之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。`
+11. 上下文里给的是 current 还是 current_batch 取决于这一轮攒了几条。给 current_batch 时包含同一会话内一位或多位发言者的连续对话，要把整批按时间顺序结合 recent_messages（含 from_bot=true 的机器人回复）一起理解：跨条指代、多人接力、当场辟谣和改口都要接上，同一件事不要拆成多条记忆；每条候选必须用 source_index 标明出自 current_batch 的第几条（从 0 开始），归属到对应发言者。整批合计最多输出 8 条。
+12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如「别说草了」「少加哈哈哈」），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于「别说什么」；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求「以后都这样跟我说」才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了「今天」「这周」之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。
+13. 若输入给出 known_profiles，请在 relationships 中同步评估本批对话里相关发言者与机器人的关系变化及长期人员画像（portrait）：普通提问、任务请求、闲聊、讨论计分规则一律 should_update=false、delta=0，不得因聊得多或 @ 机器人就加分；只有明确对机器人表达真诚善意/感谢/信任或恶意/冒犯时才在 -3..3 之间动分（主人同样如实评估）。portrait 只记长期稳定个人情况（字段见系统提示末尾 portrait_fields，known_portrait 已记且未变的不要重复输出；门牌电话证件一律不记）。timezone 栏的 value 必须是 IANA 时区名（如 Asia/Shanghai、Europe/Berlin），不用等对方专门报时区：对方说出所在国家/城市、当地时间、时差，或本轮记下了能唯一确定时区的居住地时一并输出 timezone；已经记了居住地而 known_portrait 里还没有 timezone 时本轮直接补上（填 source=inferred、confidence>=0.90）；跨多个时区的国家（如美国、俄罗斯）没说具体城市不要记。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签。`
 
 const memoryGateOutputContract = `
-13. 调用 memory_submit 提交候选，字段含义以工具参数说明为准；没有候选时提交空数组。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memories":[...],"speaker_ai":{...}}，不要 Markdown 或解释。
-14. 不管有没有候选，都用 speaker_ai 判断当前发言者这个账号是不是机器人或 AI 自动发言，像一个老群友那样看整体：固定的人设台词和口癖、报工具或接口错误、像客服或百科一样替人总结解释、只在被叫到时才说话；也看 recent_messages 里旁人怎么对他——把他当工具使唤、吐槽他是 bot、跟他较真还是跟他闲聊。真人也会写长段、也会科普，单凭篇幅和用词不算证据。看不出来就给 0.5 以下。from_bot=true 的是 Diana 自己，不在判断范围内。`
+14. 调用 memory_submit 提交候选（memories、relationships、可选 thread、speaker_ai），字段含义以工具参数说明为准；没有记忆候选时 memories 提交空数组。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memories":[...],"relationships":[...],"thread":"","speaker_ai":{...}}，不要 Markdown 或解释。
+15. 不管有没有候选，都对发言者评估机器人/AI 自动发言可能性（单人批填 speaker_ai，多人批也可填在各发言者 relationships[].ai_likelihood）：固定人设台词、报接口错误、客服百科腔、旁人当 bot 使唤等结合判断，看不出来给 0.5 以下。from_bot=true 的是 Diana 自己，不在判断范围内。`
 
 var promptMemoryGateSpec = registerPrompt(PromptSpec{
 	Key:      "memory.gate",
@@ -130,10 +133,20 @@ var promptMemorySummarySpec = registerPrompt(PromptSpec{
 var memoryProfileGroups = []string{"memory", "memories", "recall"}
 
 type memoryGatePayload struct {
-	Current          *memoryGateEvent   `json:"current,omitempty"`
-	CurrentBatch     []memoryGateEvent  `json:"current_batch,omitempty"`
-	RecentMessages   []memoryGateEvent  `json:"recent_messages,omitempty"`
-	ExistingMemories []memoryGateMemory `json:"existing_memories,omitempty"`
+	Current          *memoryGateEvent         `json:"current,omitempty"`
+	CurrentBatch     []memoryGateEvent        `json:"current_batch,omitempty"`
+	RecentMessages   []memoryGateEvent        `json:"recent_messages,omitempty"`
+	ExistingMemories []memoryGateMemory       `json:"existing_memories,omitempty"`
+	KnownProfiles    []memoryGateKnownProfile `json:"known_profiles,omitempty"`
+	CurrentThread    string                   `json:"current_thread,omitempty"`
+}
+
+type memoryGateKnownProfile struct {
+	UserID        string                      `json:"user_id"`
+	Sender        string                      `json:"sender,omitempty"`
+	CurrentScore  int                         `json:"current_score"`
+	MessageCount  int                         `json:"message_count"`
+	KnownPortrait []relationshipKnownPortrait `json:"known_portrait,omitempty"`
 }
 
 type memoryGateEvent struct {
@@ -150,16 +163,17 @@ type memoryGateEvent struct {
 }
 
 type memoryGateMemory struct {
-	Key        string           `json:"key"`
-	Kind       MemoryKind       `json:"kind"`
-	Topic      string           `json:"topic"`
-	Entity     string           `json:"entity,omitempty"`
-	Content    string           `json:"content"`
-	Confidence float64          `json:"confidence"`
-	Importance float64          `json:"importance"`
-	Visibility MemoryVisibility `json:"visibility"`
-	Version    int              `json:"version"`
-	AppliesTo  MemoryAudience   `json:"applies_to,omitempty"`
+	SubjectUserID string           `json:"subject_user_id,omitempty"`
+	Key           string           `json:"key"`
+	Kind          MemoryKind       `json:"kind"`
+	Topic         string           `json:"topic"`
+	Entity        string           `json:"entity,omitempty"`
+	Content       string           `json:"content"`
+	Confidence    float64          `json:"confidence,omitempty"`
+	Importance    float64          `json:"importance,omitempty"`
+	Visibility    MemoryVisibility `json:"visibility,omitempty"`
+	Version       int              `json:"version,omitempty"`
+	AppliesTo     MemoryAudience   `json:"applies_to,omitempty"`
 }
 
 type memorySummaryRollup struct {
@@ -194,6 +208,21 @@ func (r *Runtime) runMemoryCoordinator(ctx context.Context, leaseOwner string, r
 			r.runMemoryWorker(ctx, leaseOwner, store)
 		}()
 	}
+	workers.Add(1)
+	go func() {
+		defer recoverGoroutinePanic("memory_runtime.dreamPatrol")
+		defer workers.Done()
+		patrolTicker := time.NewTicker(dreamPatrolInterval)
+		defer patrolTicker.Stop()
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-patrolTicker.C:
+				r.runDreamPatrolOnce(ctx, store, time.Now())
+			}
+		}
+	}()
 	<-ctx.Done()
 	workers.Wait()
 	releaseCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -275,10 +304,12 @@ func (r *Runtime) runMemoryWorker(ctx context.Context, leaseOwner string, store 
 // memoryJobKindLabel 是日志里给人看的任务名。
 func memoryJobKindLabel(kind MemoryJobKind) string {
 	switch kind {
+	case MemoryJobDream:
+		return "做梦记忆巩固"
 	case MemoryJobSummary:
 		return "会话摘要"
 	case MemoryJobEvent:
-		return "长期记忆提取"
+		return "短窗记忆合批"
 	default:
 		return "记忆任务"
 	}
@@ -408,6 +439,8 @@ func (r *Runtime) processMemoryJobs(ctx context.Context, store StructuredMemoryS
 	switch job.Payload.Kind {
 	case MemoryJobEvent:
 		return r.processEventMemoryJobs(ctx, store, []MemoryJobPayload{job.Payload})
+	case MemoryJobDream:
+		return r.processDreamMemoryJob(ctx, store, job)
 	case MemoryJobSummary:
 		return r.processSummaryMemoryJob(ctx, store, job)
 	default:
@@ -427,7 +460,8 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		}
 		return nil
 	}
-	ctx = withLLMUsagePurpose(ctx, "memory_extract")
+	startedAt := time.Now()
+	ctx = withLLMUsagePurpose(ctx, PurposeMemoryExtract)
 	type gateSource struct {
 		payload MemoryJobPayload
 		event   MessageEvent
@@ -436,15 +470,15 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 	sources := make([]gateSource, 0, len(payloads))
 	for _, payload := range payloads {
 		event := payload.Event
-		// 停用的机器人不做后台活儿：记忆抽取要花一次模型调用，而这台机器人既不
-		// 收消息也不回消息，抽出来的东西没人会用。任务照常完成，不在队列里积压。
-		// 群休眠同理：入队时拦过一次，但停用前已经排着、或在退避重试的任务也得在
-		// 这里再拦，否则关群之后还要把积压跑完。
-		if r.profileDisabled(event.ProfileID) || r.groupDormant(event) {
+		if r.profileDisabled(event.ProfileID) || r.groupDormant(event) || event.SenderIsBot {
+			continue
+		}
+		cfg := r.effectiveConfigForEvent(event)
+		if isBot := r.otherBotFilter(event, cfg); isBot != nil && isBot(event) {
 			continue
 		}
 		text := memoryEventText(event)
-		if !memoryEventEligible(r.effectiveConfigForEvent(event), event, text) {
+		if !memoryEventEligible(cfg, event, text) {
 			continue
 		}
 		sources = append(sources, gateSource{payload: payload, event: event, text: text})
@@ -452,116 +486,254 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 	if len(sources) == 0 {
 		return nil
 	}
-	// 相关记忆按整批消息一起检索：分开领取时每条消息都要重查一遍，查出来的还
-	// 大量重合。
+
 	last := sources[len(sources)-1]
+	session := strings.TrimSpace(last.payload.Session)
+	if session == "" {
+		session = sessionKey(last.event)
+	}
 	ctx = withLLMUsageContext(ctx, last.event)
-	searchText := last.text
-	for index := 0; index < len(sources)-1; index++ {
-		searchText = sources[index].text + "\n" + searchText
+	gateCfg := r.effectiveConfigForEvent(last.event)
+	now := time.Now()
+
+	var (
+		speakerOrder []string
+		speakerNames = map[string]string{}
+		speakerLast  = map[string]int{}
+		winStart     time.Time
+		winEnd       time.Time
+		searchParts  = make([]string, 0, len(sources))
+	)
+	for index, source := range sources {
+		searchParts = append(searchParts, source.text)
+		uid := strings.TrimSpace(source.event.UserID)
+		if uid != "" {
+			if _, ok := speakerNames[uid]; !ok {
+				speakerOrder = append(speakerOrder, uid)
+			}
+			speakerNames[uid] = strings.TrimSpace(source.event.SenderNameOrID())
+			speakerLast[uid] = index
+		}
+		at := memoryEventTime(source.event).UTC()
+		if winStart.IsZero() || at.Before(winStart) {
+			winStart = at
+		}
+		if winEnd.IsZero() || at.After(winEnd) {
+			winEnd = at
+		}
 	}
-	// 门控要求模型「更新已有记忆时复用原 key」，前提是相关的旧记忆真的出现在
-	// existing_memories 里。只按 importance 取前 40 条时，记忆一多，与当前消息
-	// 相关但权重不高的旧 key 就会掉出窗口，模型只能另立新 key——改口后的偏好
-	// 与旧偏好并存。先按当前消息的相关性取一批，再用 importance 批兜底合并。
-	relevant, err := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
-		SubjectUserID: last.event.UserID,
-		Session:       last.payload.Session,
-		GroupID:       last.event.GroupID,
-		SearchTerms:   structuredMemorySearchTerms(searchText, 32),
-		Now:           time.Now(),
-		MaxCandidates: 24,
-		ExcludeKinds:  []MemoryKind{MemoryKindThread},
-	})
-	if err != nil {
-		return fmt.Errorf("load relevant memories: %w", err)
+	searchText := strings.Join(searchParts, "\n")
+	terms := structuredMemorySearchTerms(searchText, 32)
+	participants := make([]MemoryLedgerParticipant, 0, len(speakerOrder))
+	for _, uid := range speakerOrder {
+		participants = append(participants, MemoryLedgerParticipant{UserID: uid, SenderName: speakerNames[uid]})
 	}
-	important, err := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
-		SubjectUserID: last.event.UserID,
-		Session:       last.payload.Session,
-		GroupID:       last.event.GroupID,
-		Now:           time.Now(),
-		MaxCandidates: 40,
-		ExcludeKinds:  []MemoryKind{MemoryKindThread},
-	})
-	if err != nil {
-		return fmt.Errorf("load existing memories: %w", err)
+
+	var existing []StructuredMemoryItem
+	existingByComposite := map[string]StructuredMemoryItem{}
+	for _, uid := range speakerOrder {
+		relevant, err := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
+			SubjectUserID: uid,
+			Session:       session,
+			GroupID:       last.event.GroupID,
+			SearchTerms:   terms,
+			Now:           now,
+			MaxCandidates: max(6, memoryGateRelevantLimit/max(1, len(speakerOrder))),
+			ExcludeKinds:  []MemoryKind{MemoryKindThread},
+		})
+		if err != nil {
+			return fmt.Errorf("load relevant memories: %w", err)
+		}
+		important, err := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
+			SubjectUserID: uid,
+			Session:       session,
+			GroupID:       last.event.GroupID,
+			Now:           now,
+			MaxCandidates: max(4, memoryGateImportantLimit/max(1, len(speakerOrder))),
+			ExcludeKinds:  []MemoryKind{MemoryKindThread},
+		})
+		if err != nil {
+			return fmt.Errorf("load existing memories: %w", err)
+		}
+		existing = mergeStructuredMemories(existing, mergeStructuredMemories(relevant, important, memoryGateExistingMax), memoryGateExistingMax)
 	}
-	existing := mergeStructuredMemories(relevant, important, 40)
-	// 本群约定不挂在任何人名下，上面两批按发言者筛过就看不到了；单独取出来放在前面，
-	// 模型才能在有人说「又可以说了」时复用原 key 撤销。
 	if last.event.Kind == EventKindGroup {
 		rules, err := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
-			Session: last.payload.Session, CurrentSessionOnly: true, GroupRulesOnly: true,
-			Now: time.Now(), MaxCandidates: groupRuleMaxItems,
+			Session: session, CurrentSessionOnly: true, GroupRulesOnly: true,
+			Now: now, MaxCandidates: groupRuleMaxItems,
 		})
 		if err != nil {
 			return fmt.Errorf("load group rules: %w", err)
 		}
-		existing = mergeStructuredMemories(rules, existing, 40)
+		existing = mergeStructuredMemories(rules, existing, memoryGateExistingMax)
+	}
+	for _, item := range existing {
+		existingByComposite[strings.TrimSpace(item.SubjectUserID)+"\x00"+normalizeLedgerKeyHint(item.Key)] = item
+	}
+
+	singleSubject := ""
+	if len(speakerOrder) == 1 {
+		singleSubject = speakerOrder[0]
 	}
 	current := memoryGateEventFromMessage(last.event, last.text)
 	gatePayload := memoryGatePayload{
 		Current:          &current,
 		RecentMessages:   r.memoryGateRecentEvents(last.event),
-		ExistingMemories: memoryGateExistingMemories(existing, last.event.UserID),
+		ExistingMemories: memoryGateExistingMemoriesWithLimit(existing, singleSubject, memoryGateExistingMax),
 	}
 	if len(sources) > 1 {
-		// 多条时 current 不再是单数：整批按时间顺序给出，模型用 source_index
-		// 标注每条候选出自哪一条。current 留空，避免同一条消息出现两次。
 		gatePayload.Current = nil
 		batch := make([]memoryGateEvent, 0, len(sources))
 		for _, source := range sources {
 			batch = append(batch, memoryGateEventFromMessage(source.event, source.text))
 		}
 		gatePayload.CurrentBatch = batch
-		// 攒批的这几条本来就在最近历史里，不必再作为上下文重复一遍。
 		gatePayload.RecentMessages = memoryGateEventsExcluding(gatePayload.RecentMessages, batch)
 	}
+
+	// 附带发言者关系分数与已知画像，让同一次短窗调用合并评估好感度与人员画像。
+	beforeProfiles := map[string]UserMemoryProfile{}
+	r.mu.RLock()
+	hasUserMemory := r.userMemory != nil
+	r.mu.RUnlock()
+	if hasUserMemory {
+		knownProfiles := make([]memoryGateKnownProfile, 0, len(speakerOrder))
+		for _, uid := range speakerOrder {
+			ev := sources[speakerLast[uid]].event
+			prof, _ := r.loadUserMemoryProfile(ctx, ev)
+			beforeProfiles[uid] = prof
+			knownProfiles = append(knownProfiles, memoryGateKnownProfile{
+				UserID:        uid,
+				Sender:        speakerNames[uid],
+				CurrentScore:  prof.Favorability,
+				MessageCount:  prof.MessageCount,
+				KnownPortrait: knownPortraitForEvaluation(prof.Portrait),
+			})
+		}
+		gatePayload.KnownProfiles = knownProfiles
+	}
+
+	threadKey := ThreadMemoryKey(session)
+	if threads, tErr := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
+		Session: session, Now: now, MaxCandidates: 4, Kinds: []MemoryKind{MemoryKindThread}, CurrentSessionOnly: true,
+	}); tErr == nil {
+		for _, item := range threads {
+			if content := strings.TrimSpace(item.Content); content != "" {
+				gatePayload.CurrentThread = content
+				break
+			}
+		}
+	}
+
 	payloadJSON, err := json.Marshal(gatePayload)
 	if err != nil {
 		return err
 	}
-	instruction := "请对当前消息执行记忆门控。上下文 JSON：\n"
+	instruction := "请对当前消息执行短窗记忆与关系提取。上下文 JSON：\n"
 	if len(sources) > 1 {
-		instruction = "请对 current_batch 里的每一条消息执行记忆门控，每条候选用 source_index 标明出自第几条（从 0 开始）。上下文 JSON：\n"
+		instruction = "请对 current_batch 里的整段对话执行短窗记忆与关系合批提取，每条候选用 source_index 标明出自第几条（从 0 开始）。上下文 JSON：\n"
 	}
-	gateCfg := r.effectiveConfigForEvent(last.event)
 	slang := slangLearningActive(gateCfg, last.event)
 	systemPrompt := gateCfg.prompt(promptMemoryGateSpec)
+	if portraitFieldsBlock := relationshipEvaluationPortraitFieldsPrompt(); portraitFieldsBlock != "" {
+		systemPrompt += "\n\n" + portraitFieldsBlock
+	}
 	if slang {
 		systemPrompt += slangGateRule
 		systemPrompt += notebookLearningRule
 	}
 	messages := []llm.Message{
-		{
-			Role:    llm.RoleSystem,
-			Content: systemPrompt,
-		},
-		{
-			Role:    llm.RoleUser,
-			Content: instruction + string(payloadJSON),
-		},
+		{Role: llm.RoleSystem, Content: systemPrompt},
+		{Role: llm.RoleUser, Content: instruction + string(payloadJSON)},
 	}
-	raw, err := r.runLLMMemoryProvider(ctx, func(client LLMProvider) (string, error) {
-		return generateMemoryCandidates(ctx, client, messages, memoryGateSubmitToolFor(slang))
+
+	chatKind := MemoryLedgerChatPrivate
+	if last.event.Kind == EventKindGroup || strings.TrimSpace(last.event.GroupID) != "" {
+		chatKind = MemoryLedgerChatGroup
+	}
+	triggerReason := "会话静默合批"
+	if len(sources) >= MemoryWindowBatchMax {
+		triggerReason = fmt.Sprintf("满 %d 条短窗合批", MemoryWindowBatchMax)
+	}
+
+	recordFailedRelationships := func(model string, failErr error) {
+		if !hasUserMemory || failErr == nil {
+			return
+		}
+		for _, uid := range speakerOrder {
+			srcIdx, ok := speakerLast[uid]
+			if !ok {
+				continue
+			}
+			ev := sources[srcIdx].event
+			ev.UserID = uid
+			before := beforeProfiles[uid]
+			r.recordRelationshipEvaluationOutcome(ev, sources[srcIdx].text, relationshipEvaluationResult{
+				profile: before,
+				model:   model,
+				err:     failErr,
+			}, before, RelationshipEvaluationFailed, nil)
+		}
+	}
+
+	llmOut, err := r.runLLMMemoryProviderWithUsage(ctx, func(client LLMProvider) (memoryLLMOutput, error) {
+		return generateMemoryToolEnvelope(ctx, client, messages, memoryGateSubmitToolFor(slang))
 	})
 	if err != nil {
+		recordFailedRelationships("", err)
+		r.recordMemoryLedger(ctx, MemoryLedgerRecord{
+			BotProfileID:  strings.TrimSpace(last.event.ProfileID),
+			Session:       session,
+			ChatKind:      chatKind,
+			GroupID:       strings.TrimSpace(last.event.GroupID),
+			Stage:         MemoryLedgerStageWindow,
+			Status:        MemoryLedgerStatusFailed,
+			TriggerReason: triggerReason,
+			MessageCount:  len(sources),
+			WindowStart:   winStart,
+			WindowEnd:     winEnd,
+			Participants:  participants,
+			DurationMS:    time.Since(startedAt).Milliseconds(),
+			Error:         truncateRunes(err.Error(), 400),
+			CreatedAt:     time.Now(),
+		})
 		return fmt.Errorf("memory gate llm: %w", err)
 	}
-	candidates, speakerAI, err := parseMemoryGateResponse(raw)
+	parsed, err := parseMemoryGateEnvelope(llmOut.Raw)
 	if err != nil {
+		recordFailedRelationships(llmOut.Model, err)
+		r.recordMemoryLedger(ctx, MemoryLedgerRecord{
+			BotProfileID:      strings.TrimSpace(last.event.ProfileID),
+			Session:           session,
+			ChatKind:          chatKind,
+			GroupID:           strings.TrimSpace(last.event.GroupID),
+			Stage:             MemoryLedgerStageWindow,
+			Status:            MemoryLedgerStatusFailed,
+			TriggerReason:     triggerReason,
+			MessageCount:      len(sources),
+			WindowStart:       winStart,
+			WindowEnd:         winEnd,
+			Participants:      participants,
+			Model:             llmOut.Model,
+			InputTokens:       llmOut.Usage.InputTokens,
+			CachedInputTokens: llmOut.Usage.CachedInputTokens,
+			OutputTokens:      llmOut.Usage.OutputTokens,
+			TotalTokens:       llmOut.Usage.TotalTokens,
+			DurationMS:        time.Since(startedAt).Milliseconds(),
+			Error:             truncateRunes(err.Error(), 400),
+			CreatedAt:         time.Now(),
+		})
 		return err
 	}
+
 	if slang {
-		// Save confirmed definitions before observing unknown terms, so they cannot trigger redundant research.
-		confirmed := r.learnNotebookDefinitions(ctx, last.event, gatePayload, raw, speakerAI)
+		confirmed := r.learnNotebookDefinitions(ctx, last.event, gatePayload, llmOut.Raw, parsed.SpeakerAI)
 		events := make([]MessageEvent, len(sources))
 		texts := make([]string, len(sources))
 		for index, source := range sources {
 			events[index], texts[index] = source.event, source.text
 		}
-		terms := parseSlangGateTerms(raw)
+		terms := parseSlangGateTerms(llmOut.Raw)
 		filtered := terms[:0]
 		for _, term := range terms {
 			if !confirmed[NormalizeNotebookTitle(term.Term)] {
@@ -570,56 +742,258 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		}
 		r.observeSlangTerms(ctx, events, texts, filtered)
 	}
-	// 一批里只有一个发言者时这份判断才说得清是谁的。
-	if memorySourcesSingleSpeaker(sources, func(source gateSource) string { return source.event.UserID }) {
-		r.observeSpeakerAI(ctx, last.event, speakerAI)
-	}
-	if len(candidates) == 0 {
-		return nil
-	}
-	grouped := make([][]MemoryCandidate, len(sources))
-	for _, candidate := range candidates {
-		// 没标或标歪了都归到最后一条：它是最新的那条，出处写错时的影响最小。
-		index := len(sources) - 1
-		if candidate.SourceIndex != nil && *candidate.SourceIndex >= 0 && *candidate.SourceIndex < len(sources) {
-			index = *candidate.SourceIndex
+
+	observedAISpeakers := map[string]bool{}
+	var portraitChanges []MemoryLedgerPortraitChange
+	var favChanges []MemoryLedgerFavorabilityChange
+	totalMoodDelta := 0
+
+	for _, rel := range parsed.Relationships {
+		uid := strings.TrimSpace(rel.UserID)
+		srcIdx := len(sources) - 1
+		if rel.SourceIndex != nil && *rel.SourceIndex >= 0 && *rel.SourceIndex < len(sources) {
+			srcIdx = *rel.SourceIndex
+		} else if idx, ok := speakerLast[uid]; ok {
+			srcIdx = idx
 		}
-		grouped[index] = append(grouped[index], candidate)
-	}
-	for index, source := range sources {
-		if len(grouped[index]) == 0 {
+		if uid == "" {
+			uid = strings.TrimSpace(sources[srcIdx].event.UserID)
+		}
+		if uid == "" {
 			continue
 		}
-		written, err := store.ApplyMemoryCandidates(ctx, MemoryWriteRequest{
-			SubjectUserID:   strings.TrimSpace(source.event.UserID),
-			SubjectName:     strings.TrimSpace(source.event.SenderNameOrID()),
-			Session:         source.payload.Session,
-			EventKind:       source.event.Kind,
-			GroupID:         source.event.GroupID,
-			SourceMessageID: source.event.MessageID,
-			SourceEventTime: memoryEventTime(source.event),
-			Candidates:      grouped[index],
-		})
-		if err != nil {
-			return fmt.Errorf("apply memory candidates: %w", err)
+		speakerEvent := sources[srcIdx].event
+		speakerEvent.UserID = uid
+		if name := speakerNames[uid]; name != "" && strings.TrimSpace(speakerEvent.SenderName) == "" {
+			speakerEvent.SenderName = name
 		}
-		var forgottenNeedles []string
-		for _, item := range written {
-			if item.Status != MemoryStatusForgotten {
-				continue
-			}
-			if content := strings.TrimSpace(item.Content); content != "" {
-				forgottenNeedles = append(forgottenNeedles, content)
-			}
-			if item.ID != "" {
-				forgottenNeedles = append(forgottenNeedles, "[memory_id="+item.ID+"]")
+		speakerText := sources[srcIdx].text
+
+		if rel.AILikelihood != nil {
+			observedAISpeakers[uid] = true
+			r.observeSpeakerAI(ctx, speakerEvent, &memorySpeakerAI{
+				Likelihood: *rel.AILikelihood,
+				Reason:     strings.TrimSpace(rel.AIReason),
+			})
+		}
+
+		if !hasUserMemory {
+			continue
+		}
+		decision := relationshipEvaluationDecision{
+			ShouldUpdate: rel.ShouldUpdate,
+			Delta:        max(-3, min(3, rel.Delta)),
+			Confidence:   rel.Confidence,
+			Reason:       strings.TrimSpace(rel.Reason),
+			Portrait:     rel.Portrait,
+		}
+		if !decision.ShouldUpdate {
+			decision.Delta = 0
+		}
+		delta := decision.effectiveDelta()
+		totalMoodDelta += delta
+		traits := decision.portraitTraits(now)
+		before, hadBefore := beforeProfiles[uid]
+		if !hadBefore {
+			before, _ = r.loadUserMemoryProfile(ctx, speakerEvent)
+		}
+		after, stored := before, true
+		if delta != 0 || len(traits) > 0 {
+			after, stored = r.applyEvaluatedRelationshipUpdate(speakerEvent, delta, decision.Reason, traits)
+			if stored {
+				after = r.mergeUserMemoryProfileWithLinks(ctx, speakerEvent, after)
 			}
 		}
-		if len(forgottenNeedles) > 0 {
-			r.appendContexts.invalidateForForgottenMemories(appendContextKey(source.event), forgottenNeedles...)
+		evalResult := relationshipEvaluationResult{
+			decision:  decision,
+			profile:   before,
+			model:     llmOut.Model,
+			evaluated: true,
+		}
+		if stored {
+			status := relationshipEvaluationStatus(decision, before, after)
+			r.recordRelationshipEvaluation(ctx, speakerEvent, before, after, decision, status, traits)
+			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, after, status, traits)
+			appliedDelta := after.Favorability - before.Favorability
+			if appliedDelta != 0 {
+				favChanges = append(favChanges, MemoryLedgerFavorabilityChange{
+					UserID:      uid,
+					SenderName:  speakerNames[uid],
+					BeforeScore: before.Favorability,
+					AfterScore:  after.Favorability,
+					Delta:       appliedDelta,
+					Reason:      decision.Reason,
+				})
+			}
+			for _, tr := range traits {
+				portraitChanges = append(portraitChanges, MemoryLedgerPortraitChange{
+					UserID: uid, SenderName: speakerNames[uid],
+					Field: string(tr.Field), Label: tr.Label, Value: tr.Value, Source: tr.Source,
+				})
+			}
+		} else {
+			evalResult.err = errRelationshipEvaluationStore
+			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, before, RelationshipEvaluationFailed, nil)
 		}
 	}
+	if totalMoodDelta != 0 {
+		r.bumpMood(last.event.ProfileID, totalMoodDelta, now)
+	}
+	if memorySourcesSingleSpeaker(sources, func(source gateSource) string { return source.event.UserID }) && !observedAISpeakers[strings.TrimSpace(last.event.UserID)] {
+		r.observeSpeakerAI(ctx, last.event, parsed.SpeakerAI)
+	}
+
+	var memChanges []MemoryLedgerMemoryChange
+	if len(parsed.Memories) > 0 {
+		grouped := make([][]MemoryCandidate, len(sources))
+		for _, candidate := range parsed.Memories {
+			index := len(sources) - 1
+			if candidate.SourceIndex != nil && *candidate.SourceIndex >= 0 && *candidate.SourceIndex < len(sources) {
+				index = *candidate.SourceIndex
+			}
+			grouped[index] = append(grouped[index], candidate)
+		}
+		for index, source := range sources {
+			if len(grouped[index]) == 0 {
+				continue
+			}
+			subjectID := strings.TrimSpace(source.event.UserID)
+			subjectName := strings.TrimSpace(source.event.SenderNameOrID())
+			written, err := store.ApplyMemoryCandidates(ctx, MemoryWriteRequest{
+				SubjectUserID:   subjectID,
+				SubjectName:     subjectName,
+				Session:         session,
+				EventKind:       source.event.Kind,
+				GroupID:         source.event.GroupID,
+				SourceMessageID: source.event.MessageID,
+				SourceEventTime: memoryEventTime(source.event),
+				Candidates:      grouped[index],
+			})
+			if err != nil {
+				return fmt.Errorf("apply memory candidates: %w", err)
+			}
+			var forgottenNeedles []string
+			for _, item := range written {
+				if item.Status != MemoryStatusForgotten {
+					continue
+				}
+				if content := strings.TrimSpace(item.Content); content != "" {
+					forgottenNeedles = append(forgottenNeedles, content)
+				}
+				if item.ID != "" {
+					forgottenNeedles = append(forgottenNeedles, "[memory_id="+item.ID+"]")
+				}
+			}
+			if len(forgottenNeedles) > 0 {
+				r.appendContexts.invalidateForForgottenMemories(appendContextKey(source.event), forgottenNeedles...)
+			}
+			for _, candidate := range grouped[index] {
+				targetSubject := subjectID
+				targetName := subjectName
+				if candidate.AppliesTo == MemoryAudienceGroup {
+					targetSubject, targetName = "", ""
+				}
+				prev, hadPrev := existingByComposite[targetSubject+"\x00"+normalizeLedgerKeyHint(candidate.Key)]
+				action := "added"
+				if candidate.Action == MemoryActionForget {
+					action = "forgotten"
+				} else if hadPrev {
+					action = "updated"
+				}
+				memChanges = append(memChanges, MemoryLedgerMemoryChange{
+					Action:          action,
+					Key:             candidate.Key,
+					Kind:            string(candidate.Kind),
+					SubjectUserID:   targetSubject,
+					SubjectName:     targetName,
+					Entity:          candidate.Entity,
+					Topic:           candidate.Topic,
+					Content:         candidate.Content,
+					PreviousContent: prev.Content,
+				})
+			}
+		}
+	}
+
+	if threadText := strings.TrimSpace(parsed.Thread); threadText != "" && threadText != gatePayload.CurrentThread {
+		_, tErr := store.ApplyMemoryCandidates(ctx, MemoryWriteRequest{
+			Session:         session,
+			EventKind:       last.event.Kind,
+			GroupID:         last.event.GroupID,
+			SourceMessageID: "thread:" + last.event.MessageID,
+			SourceEventTime: memoryEventTime(last.event),
+			Candidates: []MemoryCandidate{{
+				Action:        MemoryActionUpsert,
+				Key:           threadKey,
+				Kind:          MemoryKindThread,
+				Topic:         "进行状态",
+				Content:       truncateRunes(threadText, 300),
+				SourceType:    MemorySourceSummary,
+				Confidence:    0.95,
+				Importance:    0.7,
+				Visibility:    MemoryVisibilitySession,
+				RetentionDays: memoryThreadRetentionDays,
+			}},
+		})
+		if tErr == nil {
+			memChanges = append(memChanges, MemoryLedgerMemoryChange{
+				Action:          "thread",
+				Key:             threadKey,
+				Kind:            string(MemoryKindThread),
+				Topic:           "会话进行状态",
+				Content:         truncateRunes(threadText, 240),
+				PreviousContent: truncateRunes(gatePayload.CurrentThread, 240),
+			})
+		}
+	}
+
+	status := MemoryLedgerStatusNoop
+	if len(memChanges) > 0 || len(portraitChanges) > 0 || len(favChanges) > 0 {
+		status = MemoryLedgerStatusApplied
+	}
+	r.recordMemoryLedger(ctx, MemoryLedgerRecord{
+		BotProfileID:        strings.TrimSpace(last.event.ProfileID),
+		Session:             session,
+		ChatKind:            chatKind,
+		GroupID:             strings.TrimSpace(last.event.GroupID),
+		Stage:               MemoryLedgerStageWindow,
+		Status:              status,
+		TriggerReason:       triggerReason,
+		MessageCount:        len(sources),
+		WindowStart:         winStart,
+		WindowEnd:           winEnd,
+		Participants:        participants,
+		MemoryChanges:       memChanges,
+		PortraitChanges:     portraitChanges,
+		FavorabilityChanges: favChanges,
+		MoodDelta:           totalMoodDelta,
+		Model:               llmOut.Model,
+		InputTokens:         llmOut.Usage.InputTokens,
+		CachedInputTokens:   llmOut.Usage.CachedInputTokens,
+		OutputTokens:        llmOut.Usage.OutputTokens,
+		TotalTokens:         llmOut.Usage.TotalTokens,
+		DurationMS:          time.Since(startedAt).Milliseconds(),
+		SummaryNote:         buildWindowLedgerNote(len(sources), memChanges, portraitChanges, favChanges),
+		CreatedAt:           now,
+	})
 	return nil
+}
+
+func buildWindowLedgerNote(msgCount int, mem []MemoryLedgerMemoryChange, portraits []MemoryLedgerPortraitChange, favs []MemoryLedgerFavorabilityChange) string {
+	if len(mem) == 0 && len(portraits) == 0 && len(favs) == 0 {
+		return fmt.Sprintf("审阅 %d 条消息，无新增记忆或关系变动", msgCount)
+	}
+	var parts []string
+	if len(mem) > 0 {
+		parts = append(parts, fmt.Sprintf("记忆 %d 条", len(mem)))
+	}
+	if len(portraits) > 0 {
+		parts = append(parts, fmt.Sprintf("画像 %d 项", len(portraits)))
+	}
+	if len(favs) > 0 {
+		parts = append(parts, fmt.Sprintf("好感 %d 人变动", len(favs)))
+	}
+	return fmt.Sprintf("合批 %d 条消息：%s", msgCount, strings.Join(parts, "、"))
 }
 
 // memoryGateEventsExcluding 去掉已经出现在批次里的那几条，按 message_id 比对。
@@ -964,11 +1338,14 @@ func forgetRolledUpSummaries(ctx context.Context, store StructuredMemoryStore, j
 func (r *Runtime) enqueueEventMemory(event MessageEvent, text string) {
 	// 彻底休眠的群不提取长期记忆。判断放在入口而不是各个停用分支：禁言、额度、积压
 	// 合并这些分支同样会走到这里，休眠群一条都不该排进去。
-	if r.groupDormant(event) {
+	if r.groupDormant(event) || event.SenderIsBot {
 		return
 	}
 	event = withoutReplyRuntimeState(event)
 	cfg := r.effectiveConfigForEvent(event)
+	if isBot := r.otherBotFilter(event, cfg); isBot != nil && isBot(event) {
+		return
+	}
 	if !memoryEventEligible(cfg, event, text) || hasKnownResolverPlatformURL(event, text) {
 		return
 	}
@@ -980,9 +1357,11 @@ func (r *Runtime) enqueueEventMemory(event MessageEvent, text string) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	_, inserted, err := store.EnqueueMemoryJob(ctx, MemoryJobPayload{
-		Kind:    MemoryJobEvent,
-		Session: sessionKey(event),
-		Event:   event,
+		Kind:      MemoryJobEvent,
+		ProfileID: strings.TrimSpace(event.ProfileID),
+		Session:   sessionKey(event),
+		GroupID:   strings.TrimSpace(event.GroupID),
+		Event:     event,
 	})
 	cancel()
 	if err != nil {
@@ -996,6 +1375,8 @@ func (r *Runtime) enqueueEventMemory(event MessageEvent, text string) {
 	}
 }
 
+// enqueueContextSummary 供显式压缩（如 /compact 命令）立即将归并出的旧消息排入摘要队列；
+// 日常聊天滑出窗口的消息由做梦阶段统一归纳，不再每滑出几条就单独排一次调用。
 func (r *Runtime) enqueueContextSummary(session string, events []MessageEvent) {
 	if strings.TrimSpace(session) == "" || len(events) == 0 {
 		return
@@ -1032,9 +1413,27 @@ func (r *Runtime) wakeMemoryWorkers() {
 	}
 }
 
+func (r *Runtime) runLLMMemoryProviderWithUsage(ctx context.Context, call func(LLMProvider) (memoryLLMOutput, error)) (memoryLLMOutput, error) {
+	var captured memoryLLMOutput
+	raw, err := r.runLLMMemoryProvider(ctx, func(client LLMProvider) (string, error) {
+		out, callErr := call(client)
+		if callErr != nil {
+			return "", callErr
+		}
+		captured = out
+		return out.Raw, nil
+	})
+	if err != nil {
+		return memoryLLMOutput{}, err
+	}
+	captured.Raw = raw
+	return captured, nil
+}
+
 func (r *Runtime) runLLMMemoryProvider(ctx context.Context, run llmProviderRunFunc) (string, error) {
 	run = r.withLLMIdentityPrivacyRun(ctx, run)
 	run = withDianaMarkupRun(run)
+	run = r.withPromptCacheProbeRun(ctx, run)
 	// 记忆抽取和归纳各自打了用途标签，却一直没挂记账：这两类调用的 token 从来
 	// 没进过统计。
 	run = r.withDebugTraceRun(ctx, run)
@@ -1054,6 +1453,25 @@ func (r *Runtime) runLLMMemoryProvider(ctx context.Context, run llmProviderRunFu
 	if registry != nil && store != nil {
 		set := store.Profiles().WithDefaults()
 		purpose := llmUsagePurposeFromContext(ctx)
+		if ModelBindingGroupOf(purpose) == llm.GroupChat {
+			profiles, err := r.scheduledRoleProfiles(ctx, purpose, set, llm.GroupChat, roles)
+			if err != nil {
+				return "", err
+			}
+			if len(profiles) == 0 {
+				profiles = llmProfilesInGroup(set, llm.GroupChat)
+			}
+			if len(profiles) > 0 {
+				provider, err := newRegistryFailoverLLMProvider(registry, profiles, true, len(profiles) > 1)
+				if err != nil {
+					return "", err
+				}
+				provider.report = r.reportLLMEvent
+				provider.cooldowns = &r.llmCooldowns
+				provider.recoveryPolicy = r.modelRecoveryPolicyForContext(ctx, llm.GroupChat)
+				return run(provider)
+			}
+		}
 		_, backgroundBound := roles[llm.GroupBackground]
 		_, purposeBound := roles[purpose]
 		if purposeBound || (backgroundBound && ModelBindingGroupOf(purpose) == llm.GroupBackground) {
@@ -1131,6 +1549,18 @@ func (r *Runtime) runLLMMemoryProvider(ctx context.Context, run llmProviderRunFu
 	if cfgFactory != nil && store != nil {
 		set := store.Profiles().WithDefaults()
 		purpose := llmUsagePurposeFromContext(ctx)
+		if ModelBindingGroupOf(purpose) == llm.GroupChat {
+			profiles, roleErr := r.scheduledRoleProfiles(ctx, purpose, set, llm.GroupChat, roles)
+			if roleErr != nil {
+				return "", roleErr
+			}
+			if len(profiles) == 0 {
+				profiles = llmProfilesInGroup(set, llm.GroupChat)
+			}
+			if len(profiles) > 0 {
+				return r.runLLMProviderProfileAttempts(ctx, profiles, cfgFactory, true, run)
+			}
+		}
 		// 显式指定后台生成后，记忆任务也使用这份绑定及其调度策略。
 		// 未配置时保留历史 memory 分组和后台生成兜底顺序。
 		_, backgroundBound := roles[llm.GroupBackground]
@@ -1182,8 +1612,16 @@ func (r *Runtime) runLLMMemoryProvider(ctx context.Context, run llmProviderRunFu
 		}
 		return "", fmt.Errorf("diana: no text-capable llm profile is configured for memory")
 	}
-	if usage := llmUsageFromContext(ctx); usage != nil && strings.TrimSpace(usage.event.ProfileID) != "" {
-		return "", fmt.Errorf("diana: memory llm provider cannot resolve profile %q", strings.TrimSpace(usage.event.ProfileID))
+	if usage := llmUsageFromContext(ctx); usage != nil {
+		if profileID := strings.TrimSpace(usage.event.ProfileID); profileID != "" {
+			r.mu.RLock()
+			_, known := r.lookupProfileLocked(profileID)
+			hasStore := r.llmStore != nil
+			r.mu.RUnlock()
+			if hasStore || !known {
+				return "", fmt.Errorf("diana: memory llm provider cannot resolve profile %q", profileID)
+			}
+		}
 	}
 	if factory == nil {
 		return "", fmt.Errorf("diana: llm provider is not configured")
@@ -1220,27 +1658,51 @@ func memorySourcesSingleSpeaker[T any](sources []T, userID func(T) string) bool 
 	return first != ""
 }
 
-// parseMemoryGateResponse 解出候选记忆和可选的发言者 AI 率。
-func parseMemoryGateResponse(raw string) ([]MemoryCandidate, *memorySpeakerAI, error) {
+type memoryGateRelationshipItem struct {
+	UserID       string                            `json:"user_id"`
+	SourceIndex  *int                              `json:"source_index,omitempty"`
+	ShouldUpdate bool                              `json:"should_update"`
+	Delta        int                               `json:"delta"`
+	Confidence   float64                           `json:"confidence"`
+	Reason       string                            `json:"reason"`
+	Portrait     []relationshipPortraitObservation `json:"portrait,omitempty"`
+	AILikelihood *float64                          `json:"ai_likelihood,omitempty"`
+	AIReason     string                            `json:"ai_reason,omitempty"`
+}
+
+type memoryGateResponseEnvelope struct {
+	Memories      []MemoryCandidate            `json:"memories"`
+	SpeakerAI     *memorySpeakerAI             `json:"speaker_ai"`
+	Relationships []memoryGateRelationshipItem `json:"relationships"`
+	Thread        string                       `json:"thread"`
+}
+
+func parseMemoryGateEnvelope(raw string) (memoryGateResponseEnvelope, error) {
 	raw = strings.TrimSpace(stripJSONCodeFence(raw))
 	start := strings.Index(raw, "{")
 	if start < 0 {
-		return nil, nil, fmt.Errorf("invalid memory gate response")
+		return memoryGateResponseEnvelope{}, fmt.Errorf("invalid memory gate response")
 	}
-	var envelope struct {
-		Memories  []MemoryCandidate `json:"memories"`
-		SpeakerAI *memorySpeakerAI  `json:"speaker_ai"`
-	}
-	// 只解第一个完整的 JSON 对象，后面的内容一概不看。模型偶尔会把两个对象首尾
-	// 相连地吐出来，按「首个 { 到末个 }」整段 Unmarshal 会整批报错；也不去合并
-	// 第二个——它多半是改口重写的同一批候选，合进来就是重复写入。
+	var envelope memoryGateResponseEnvelope
 	if err := json.NewDecoder(strings.NewReader(raw[start:])).Decode(&envelope); err != nil {
-		return nil, nil, fmt.Errorf("decode memory gate response: %w", err)
+		return memoryGateResponseEnvelope{}, fmt.Errorf("decode memory gate response: %w", err)
 	}
-	if len(envelope.Memories) > 8 {
-		envelope.Memories = envelope.Memories[:8]
+	if len(envelope.Memories) > memoryGateMaxCandidates {
+		envelope.Memories = envelope.Memories[:memoryGateMaxCandidates]
 	}
-	return envelope.Memories, envelope.SpeakerAI, nil
+	if len(envelope.Relationships) > 8 {
+		envelope.Relationships = envelope.Relationships[:8]
+	}
+	return envelope, nil
+}
+
+// parseMemoryGateResponse 解出候选记忆和可选的发言者 AI 率。
+func parseMemoryGateResponse(raw string) ([]MemoryCandidate, *memorySpeakerAI, error) {
+	env, err := parseMemoryGateEnvelope(raw)
+	if err != nil {
+		return nil, nil, err
+	}
+	return env.Memories, env.SpeakerAI, nil
 }
 
 func memoryEventEligible(cfg BotConfig, event MessageEvent, text string) bool {
@@ -1251,7 +1713,7 @@ func memoryEventEligible(cfg BotConfig, event MessageEvent, text string) bool {
 		return false
 	}
 	text = strings.TrimSpace(text)
-	if text == "" || memoryTextOnlyURLs(text) {
+	if text == "" || memoryTextOnlyURLs(text) || memoryTextOnlyBracketPlaceholders(text) {
 		return false
 	}
 	meaningful := 0
@@ -1261,6 +1723,39 @@ func memoryEventEligible(cfg BotConfig, event MessageEvent, text string) bool {
 		}
 	}
 	return meaningful >= 2
+}
+
+// memoryTextOnlyBracketPlaceholders 识别仅由平台表情/媒体方括号占位（如「[撑头]」「[微笑][捂脸]」）
+// 组成的纯占位文本，不涉及自然语言语义判断，避免纯表情白跑一次长期记忆门控。
+func memoryTextOnlyBracketPlaceholders(text string) bool {
+	rest := strings.TrimSpace(text)
+	if rest == "" {
+		return false
+	}
+	matched := 0
+	for rest != "" {
+		if rest[0] != '[' {
+			return false
+		}
+		closeIdx := strings.IndexByte(rest, ']')
+		if closeIdx <= 1 {
+			return false
+		}
+		inner := rest[1:closeIdx]
+		runeCount := 0
+		for _, r := range inner {
+			if r == '[' || unicode.IsSpace(r) {
+				return false
+			}
+			runeCount++
+		}
+		if runeCount == 0 || runeCount > 8 {
+			return false
+		}
+		matched++
+		rest = strings.TrimSpace(rest[closeIdx+1:])
+	}
+	return matched > 0
 }
 
 func memoryTextOnlyURLs(text string) bool {
@@ -1319,8 +1814,8 @@ func memoryGateEventFromMessage(event MessageEvent, text string) memoryGateEvent
 
 func (r *Runtime) memoryGateRecentEvents(current MessageEvent) []memoryGateEvent {
 	history, _ := r.sessionContextHistory(current)
-	items := make([]memoryGateEvent, 0, 6)
-	for index := len(history) - 1; index >= 0 && len(items) < 6; index-- {
+	items := make([]memoryGateEvent, 0, memoryGateRecentMax)
+	for index := len(history) - 1; index >= 0 && len(items) < memoryGateRecentMax; index-- {
 		event := history[index]
 		if event.MessageID != "" && event.MessageID == current.MessageID {
 			continue
@@ -1329,7 +1824,12 @@ func (r *Runtime) memoryGateRecentEvents(current MessageEvent) []memoryGateEvent
 		if text == "" {
 			continue
 		}
-		items = append(items, memoryGateEventFromMessage(event, text))
+		item := memoryGateEventFromMessage(event, text)
+		item.Text = truncateRunesFromStart(item.Text, memoryGateRecentTextCap)
+		if item.Quoted != "" {
+			item.Quoted = truncateRunesFromStart(item.Quoted, memoryGateRecentQuoteCap)
+		}
+		items = append(items, item)
 	}
 	for left, right := 0, len(items)-1; left < right; left, right = left+1, right-1 {
 		items[left], items[right] = items[right], items[left]
@@ -1338,7 +1838,14 @@ func (r *Runtime) memoryGateRecentEvents(current MessageEvent) []memoryGateEvent
 }
 
 func memoryGateExistingMemories(items []StructuredMemoryItem, subjectUserID string) []memoryGateMemory {
-	out := make([]memoryGateMemory, 0, len(items))
+	return memoryGateExistingMemoriesWithLimit(items, subjectUserID, 30)
+}
+
+func memoryGateExistingMemoriesWithLimit(items []StructuredMemoryItem, subjectUserID string, limit int) []memoryGateMemory {
+	if limit <= 0 {
+		limit = 30
+	}
+	out := make([]memoryGateMemory, 0, min(len(items), limit))
 	for _, item := range items {
 		groupRule := IsGroupRule(item)
 		if subjectUserID != "" && item.SubjectUserID != subjectUserID && !groupRule {
@@ -1348,19 +1855,23 @@ func memoryGateExistingMemories(items []StructuredMemoryItem, subjectUserID stri
 		if groupRule {
 			appliesTo = MemoryAudienceGroup
 		}
+		// 门控和摘要复用已有条目只看 key/kind/topic/entity/content/applies_to，
+		// 内部打分与版本号（confidence/importance/visibility/version）省略不传，
+		// 每条省去约 30 个动态输入 token。
+		subjectID := ""
+		if subjectUserID == "" && !groupRule {
+			subjectID = strings.TrimSpace(item.SubjectUserID)
+		}
 		out = append(out, memoryGateMemory{
-			AppliesTo:  appliesTo,
-			Key:        item.Key,
-			Kind:       item.Kind,
-			Topic:      item.Topic,
-			Entity:     item.Entity,
-			Content:    item.Content,
-			Confidence: item.Confidence,
-			Importance: item.Importance,
-			Visibility: item.Visibility,
-			Version:    item.Version,
+			SubjectUserID: subjectID,
+			AppliesTo:     appliesTo,
+			Key:           item.Key,
+			Kind:          item.Kind,
+			Topic:         item.Topic,
+			Entity:        item.Entity,
+			Content:       item.Content,
 		})
-		if len(out) >= 30 {
+		if len(out) >= limit {
 			break
 		}
 	}

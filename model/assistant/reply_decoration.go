@@ -198,7 +198,7 @@ func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit in
 		if event.Time > 0 && item.Time > event.Time {
 			continue
 		}
-		if item.crossGroupContext || isNarrationHistoryEvent(item) {
+		if isNarrationHistoryEvent(item) {
 			continue
 		}
 		// 紧挨着的上一条不是同一个人的入站消息,就没有「连发未回」这回事。
@@ -289,7 +289,7 @@ func botJustAnsweredSender(history []MessageEvent, event MessageEvent) bool {
 	index := len(history) - 1
 	for ; index >= 0; index-- {
 		item := history[index]
-		if item.crossGroupContext || isNarrationHistoryEvent(item) {
+		if isNarrationHistoryEvent(item) {
 			continue
 		}
 		if currentID != "" && strings.TrimSpace(item.MessageID) == currentID {
@@ -313,7 +313,7 @@ func botJustAnsweredSender(history []MessageEvent, event MessageEvent) bool {
 	relatedIDs := map[string]struct{}{}
 	for ; index >= 0; index-- {
 		item := history[index]
-		if item.crossGroupContext || isNarrationHistoryEvent(item) {
+		if isNarrationHistoryEvent(item) {
 			continue
 		}
 		if !item.Outbound {
@@ -328,7 +328,7 @@ func botJustAnsweredSender(history []MessageEvent, event MessageEvent) bool {
 	}
 	for ; index >= 0; index-- {
 		item := history[index]
-		if item.crossGroupContext || isNarrationHistoryEvent(item) {
+		if isNarrationHistoryEvent(item) {
 			continue
 		}
 		if item.Outbound || strings.TrimSpace(item.UserID) != senderID {
@@ -482,7 +482,7 @@ func otherSpeakersBefore(history []MessageEvent, event MessageEvent) int {
 	scanned := 0
 	for index := len(history) - 1; index >= 0 && scanned < mentionCrowdLookback; index-- {
 		item := history[index]
-		if item.crossGroupContext || isNarrationHistoryEvent(item) {
+		if isNarrationHistoryEvent(item) {
 			continue
 		}
 		if currentID != "" && strings.TrimSpace(item.MessageID) == currentID {

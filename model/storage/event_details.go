@@ -151,6 +151,7 @@ type InboundEventDetailPage struct {
 	FilteredTotal     int64
 	Replied           int64
 	NotReplied        int64
+	Processing        int64
 	Pending           int64
 	Errors            int64
 	Notices           int64
@@ -179,6 +180,7 @@ const (
 	InboundEventResultAll        InboundEventResultFilter = "all"
 	InboundEventResultReplied    InboundEventResultFilter = "replied"
 	InboundEventResultNotReplied InboundEventResultFilter = "not_replied"
+	InboundEventResultProcessing InboundEventResultFilter = "processing"
 	InboundEventResultPending    InboundEventResultFilter = "pending"
 	InboundEventResultError      InboundEventResultFilter = "error"
 	InboundEventResultNotice     InboundEventResultFilter = "notice"
@@ -188,7 +190,8 @@ const (
 	inboundEventRepliedCondition    = `(i.status = 'done' AND ((COALESCE(i.outcome, '') = 'error_replied' AND COALESCE(i.delivery_stage, '') IN ('acknowledged', 'echo_persisted')) OR (COALESCE(i.outcome, '') != 'error_replied' AND (COALESCE(i.decision, '') = 'replied' OR (COALESCE(i.decision, '') = '' AND (COALESCE(i.outcome, '') = 'replied' OR COALESCE(i.outcome, '') LIKE 'replied_%'))))))`
 	inboundEventErrorCondition      = `(i.status = 'done' AND NOT ` + inboundEventRepliedCondition + ` AND (COALESCE(i.decision, '') = 'error' OR COALESCE(i.outcome, '') IN ('error_send_unconfirmed', 'processing_error', 'dropped_outbound_delivery', 'dropped_outbound_unconfirmed', 'dropped_send_rejected', 'dropped_retries_exhausted') OR (COALESCE(i.outcome, '') = 'error_replied' AND COALESCE(i.delivery_stage, '') NOT IN ('acknowledged', 'echo_persisted')) OR (COALESCE(i.decision, '') = '' AND (NULLIF(TRIM(i.processing_error), '') IS NOT NULL OR NULLIF(TRIM(i.last_error), '') IS NOT NULL))))`
 	inboundEventNoticeCondition     = `(i.status = 'done' AND COALESCE(i.decision, '') = 'notice')`
-	inboundEventPendingCondition    = `(i.status != 'done' OR (i.status = 'done' AND COALESCE(i.decision, '') = 'pending'))`
+	inboundEventProcessingCondition = `(i.status = 'processing')`
+	inboundEventPendingCondition    = `((i.status != 'done' AND i.status != 'processing') OR (i.status = 'done' AND COALESCE(i.decision, '') = 'pending'))`
 	inboundEventNotRepliedCondition = `(i.status = 'done' AND COALESCE(i.decision, '') != 'pending' AND NOT ` + inboundEventRepliedCondition + ` AND NOT ` + inboundEventErrorCondition + ` AND NOT ` + inboundEventNoticeCondition + `)`
 )
 
@@ -200,7 +203,7 @@ func ParseInboundEventResultFilter(raw string) (InboundEventResultFilter, bool) 
 		filter = InboundEventResultAll
 	}
 	switch filter {
-	case InboundEventResultAll, InboundEventResultReplied, InboundEventResultNotReplied, InboundEventResultPending, InboundEventResultError, InboundEventResultNotice:
+	case InboundEventResultAll, InboundEventResultReplied, InboundEventResultNotReplied, InboundEventResultProcessing, InboundEventResultPending, InboundEventResultError, InboundEventResultNotice:
 		return filter, true
 	default:
 		return "", false
@@ -215,6 +218,8 @@ func inboundEventResultCondition(filter InboundEventResultFilter) (string, bool)
 		return inboundEventRepliedCondition, true
 	case InboundEventResultNotReplied:
 		return inboundEventNotRepliedCondition, true
+	case InboundEventResultProcessing:
+		return inboundEventProcessingCondition, true
 	case InboundEventResultPending:
 		return inboundEventPendingCondition, true
 	case InboundEventResultError:
@@ -331,12 +336,13 @@ SELECT
   COUNT(*),
 	COALESCE(SUM(CASE WHEN `+inboundEventRepliedCondition+` THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN `+inboundEventNotRepliedCondition+` THEN 1 ELSE 0 END), 0),
+	COALESCE(SUM(CASE WHEN `+inboundEventProcessingCondition+` THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN `+inboundEventPendingCondition+` THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN `+inboundEventErrorCondition+` THEN 1 ELSE 0 END), 0),
 	COALESCE(SUM(CASE WHEN `+inboundEventNoticeCondition+` THEN 1 ELSE 0 END), 0)
 FROM inbound_events AS i
 WHERE i.event_time >= ?`+groupCondition+`
-`, scopeArgs...).Scan(&page.Total, &page.Replied, &page.NotReplied, &page.Pending, &page.Errors, &page.Notices); err != nil {
+`, scopeArgs...).Scan(&page.Total, &page.Replied, &page.NotReplied, &page.Processing, &page.Pending, &page.Errors, &page.Notices); err != nil {
 			return InboundEventDetailPage{}, fmt.Errorf("count inbound event details: %w", err)
 		}
 		page.FilteredTotal = page.Total

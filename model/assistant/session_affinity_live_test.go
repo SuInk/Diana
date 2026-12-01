@@ -49,7 +49,7 @@ func TestLiveSessionAffinityHeader(t *testing.T) {
 		history = append(history, item)
 	}
 	tools := []llm.ToolDefinition{{Name: "fixture_lookup", Description: "Read synthetic fixture data; not needed for this request.", Parameters: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}}}
-	stable, _ := r.stableGroupHistory(context.Background(), e, cfg, history, true, nil)
+	stable := r.stableGroupHistory(context.Background(), e, cfg, history, true, nil)
 	nonce := time.Now().UnixNano()
 
 	warm := map[string][2]int64{}

@@ -2450,6 +2450,16 @@ export function getStorageUsage(): Promise<StorageUsage> {
   return requestJSON<StorageUsage>("/api/system/storage");
 }
 
+export interface StorageUpdateBackupCleanupResult {
+  deleted_backups: number;
+  deleted_files: number;
+  deleted_bytes: number;
+}
+
+export function cleanupUpdateBackups(): Promise<StorageUpdateBackupCleanupResult> {
+  return requestJSON<StorageUpdateBackupCleanupResult>("/api/system/storage/update-backups/cleanup", { method: "POST" });
+}
+
 /**
  * 工作区里的一项。kind 为 link 表示目标已经不在了的符号链接，打不开；external 表示链接
  * 指到了工作区外面，照样能进能看，只是标出来。
@@ -3182,7 +3192,7 @@ export function getStatsActivity(profileID = "", groupID = ""): Promise<StatsAct
 }
 
 export type AssistantEventRange = "today" | "1h" | "12h" | "24h" | "7d" | "30d" | "90d" | "365d" | "custom" | "all";
-export type AssistantEventResultFilter = "all" | "replied" | "not_replied" | "pending" | "error" | "notice";
+export type AssistantEventResultFilter = "all" | "replied" | "not_replied" | "processing" | "pending" | "error" | "notice";
 
 export interface AssistantEventImage {
   index: number;
@@ -3363,6 +3373,7 @@ export interface AssistantEventsResponse {
   filtered_total: number;
   replied: number;
   not_replied: number;
+  processing?: number;
   pending: number;
   errors: number;
   notices: number;
@@ -3797,6 +3808,162 @@ export function listRelationshipEvaluations(query: RelationshipEvaluationsQuery 
   if (query.model) params.set("model", query.model);
   if (query.beforeID) params.set("before_id", String(query.beforeID));
   return requestJSON<RelationshipEvaluationsResponse>(`/api/assistant/favorability/evaluations?${params.toString()}`);
+}
+
+export type MemoryLedgerStage = "window" | "dream";
+export type MemoryLedgerStatus = "applied" | "noop" | "failed";
+
+export interface MemoryLedgerParticipant {
+  user_id: string;
+  sender_name?: string;
+}
+
+export interface MemoryLedgerMemoryChange {
+  action: "added" | "updated" | "merged" | "corrected" | "forgotten" | "public_wiki" | "summary" | "thread" | string;
+  key: string;
+  kind?: string;
+  subject_user_id?: string;
+  subject_name?: string;
+  entity?: string;
+  topic?: string;
+  content?: string;
+  previous_content?: string;
+  reason?: string;
+}
+
+export interface MemoryLedgerPortraitChange {
+  user_id: string;
+  sender_name?: string;
+  field: string;
+  label: string;
+  value: string;
+  source?: string;
+}
+
+export interface MemoryLedgerFavorabilityChange {
+  user_id: string;
+  sender_name?: string;
+  before_score: number;
+  after_score: number;
+  delta: number;
+  reason?: string;
+}
+
+export interface MemoryLedgerRecord {
+  id: number;
+  bot_profile_id?: string;
+  session: string;
+  chat_kind: "group" | "private" | string;
+  group_id?: string;
+  stage: MemoryLedgerStage;
+  manual?: boolean;
+  status: MemoryLedgerStatus;
+  trigger_reason?: string;
+  message_count: number;
+  window_start?: string;
+  window_end?: string;
+  participants: MemoryLedgerParticipant[];
+  memory_changes: MemoryLedgerMemoryChange[];
+  memory_change_count: number;
+  portrait_changes: MemoryLedgerPortraitChange[];
+  portrait_change_count: number;
+  favorability_changes: MemoryLedgerFavorabilityChange[];
+  favorability_change_count: number;
+  mood_delta?: number;
+  style_updated?: boolean;
+  style_preview?: string;
+  model?: string;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  duration_ms: number;
+  summary_note?: string;
+  error?: string;
+  created_at: string;
+}
+
+export interface MemoryLedgerSummary {
+  total_runs: number;
+  window_runs: number;
+  dream_runs: number;
+  applied_runs: number;
+  failed_runs: number;
+  memory_changes: number;
+  portrait_changes: number;
+  favorability_changes: number;
+  style_updates: number;
+  input_tokens: number;
+  cached_input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface MemoryLedgerResponse {
+  records: MemoryLedgerRecord[];
+  summary: MemoryLedgerSummary;
+  group_names?: Record<string, string>;
+  next_before_id?: number;
+}
+
+export interface MemoryLedgerQuery {
+  profile?: string;
+  stage?: "" | MemoryLedgerStage;
+  statuses?: MemoryLedgerStatus[];
+  chat?: "" | "group" | "private";
+  groupID?: string;
+  person?: string;
+  search?: string;
+  model?: string;
+  since?: number;
+  manualOnly?: boolean;
+  memoryChangesOnly?: boolean;
+  styleUpdatedOnly?: boolean;
+  beforeID?: number;
+  limit?: number;
+}
+
+export function listMemoryLedger(query: MemoryLedgerQuery = {}): Promise<MemoryLedgerResponse> {
+  const params = new URLSearchParams({ limit: String(query.limit ?? 40) });
+  if (query.profile) params.set("profile", query.profile);
+  if (query.stage) params.set("stage", query.stage);
+  if (query.statuses) params.set("status", query.statuses.join(","));
+  if (query.chat) params.set("chat", query.chat);
+  if (query.groupID) params.set("group_id", query.groupID);
+  if (query.person) params.set("person", query.person);
+  if (query.search) params.set("q", query.search);
+  if (query.model) params.set("model", query.model);
+  if (query.since) params.set("since", String(query.since));
+  if (query.manualOnly) params.set("manual", "1");
+  if (query.memoryChangesOnly) params.set("memory_changes", "1");
+  if (query.styleUpdatedOnly) params.set("style_updated", "1");
+  if (query.beforeID) params.set("before_id", String(query.beforeID));
+  return requestJSON<MemoryLedgerResponse>(`/api/assistant/ledger?${params.toString()}`);
+}
+
+export interface DreamTargetItem {
+  profile_id: string;
+  session?: string;
+  chat_kind: "group" | "private" | string;
+  group_id?: string;
+  group_name?: string;
+  pending_count?: number;
+  last_activity_at?: string;
+  last_dream_at?: string;
+}
+
+export function listDreamTargets(profile?: string): Promise<{ targets: DreamTargetItem[] }> {
+  const params = new URLSearchParams();
+  if (profile) params.set("profile", profile);
+  const qs = params.toString();
+  return requestJSON<{ targets: DreamTargetItem[] }>(`/api/assistant/ledger/dream-targets${qs ? `?${qs}` : ""}`);
+}
+
+export function runMemoryDream(payload: { profile_id?: string; group_id?: string; session?: string } = {}): Promise<{ record: MemoryLedgerRecord }> {
+  return requestJSON<{ record: MemoryLedgerRecord }>("/api/assistant/ledger/dream", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
 }
 
 export interface UserFavorabilityChange {

@@ -252,7 +252,7 @@ func (r *Runtime) generateWelcomeWithLLM(ctx context.Context, cfg BotConfig, eve
 		Content:  r.systemPromptWithRelationship(source, nil, true, relationship),
 		Priority: llm.MessagePrioritySystem,
 	}}
-	history := sessionOnlyHistory(r.promptContextHistory(source, cfg))
+	history := r.promptContextHistory(source, cfg)
 	if len(history) > welcomeHistoryLimit {
 		history = history[len(history)-welcomeHistoryLimit:]
 	}

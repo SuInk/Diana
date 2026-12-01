@@ -138,4 +138,7 @@ test("memory and home routes belong to separate navigation entries", async () =>
   }
   assert.equal(router.navItems.find(item => item.id === "users")?.label, "记忆");
   assert.equal(router.navItems.find(item => item.id === "space")?.label, "小窝");
+  router.navigate("ledger");
+  assert.equal(router.currentView.value, "ledger");
+  assert.equal(router.navItemForView("ledger"), "events");
 });

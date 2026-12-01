@@ -222,13 +222,23 @@ type MemoryJobKind string
 const (
 	MemoryJobEvent   MemoryJobKind = "event"
 	MemoryJobSummary MemoryJobKind = "summary"
+	MemoryJobDream   MemoryJobKind = "dream"
+
+	// MemoryWindowBatchMax 是单次短窗合批消息上限：会话积攒满这么多条待提取消息时
+	// 立即触发合批，不再继续等静默窗口。
+	MemoryWindowBatchMax = 25
 )
 
 type MemoryJobPayload struct {
-	Kind    MemoryJobKind  `json:"kind"`
-	Session string         `json:"session"`
-	Event   MessageEvent   `json:"event,omitempty"`
-	Events  []MessageEvent `json:"events,omitempty"`
+	Kind          MemoryJobKind  `json:"kind"`
+	ProfileID     string         `json:"profile_id,omitempty"`
+	Session       string         `json:"session"`
+	GroupID       string         `json:"group_id,omitempty"`
+	TriggerReason string         `json:"trigger_reason,omitempty"`
+	Manual        bool           `json:"manual,omitempty"`
+	Nonce         string         `json:"nonce,omitempty"`
+	Event         MessageEvent   `json:"event,omitempty"`
+	Events        []MessageEvent `json:"events,omitempty"`
 }
 
 type MemoryJob struct {
@@ -254,8 +264,8 @@ type StructuredMemoryStore interface {
 	ListStructuredMemories(ctx context.Context, query StructuredMemoryQuery) ([]StructuredMemoryItem, error)
 }
 
-// MemoryJobBatchClaimer 是可选能力：一次领走同一会话、同一发言者的多条事件任务，
-// 交给一次记忆门控调用处理。存储没实现它时退回一条一条领，行为不变。
+// MemoryJobBatchClaimer 是可选能力：一次领走同一会话、同一机器人的多条事件任务，
+// 交给一次短窗合批调用统一处理。存储没实现它时退回一条一条领。
 type MemoryJobBatchClaimer interface {
 	ClaimMemoryJobBatch(ctx context.Context, leaseOwner string, leaseUntil time.Time, max int) ([]MemoryJob, error)
 }

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SuInk/diana/model/llm"
 )
@@ -72,16 +71,12 @@ func TestHistoryIdentityToolContextAndQuotesSurvivePrivacy(t *testing.T) {
 	}
 }
 
-func TestHistoryIdentityAutomaticCrossGroupAndMediaPrompts(t *testing.T) {
+func TestHistoryIdentityAndMediaPrompts(t *testing.T) {
 	cfg := BotConfig{OwnerID: "100001", BotAccount: "200002"}
-	event := MessageEvent{UserID: "100001", SenderName: "old owner card", GroupID: "500005", Time: 1, RawMessage: "context", crossGroupContext: true}
-	cross, ok := crossGroupTextContext(event)
-	if !ok {
-		t.Fatal("missing cross-group text")
-	}
-	text := historyPromptTextAt(cross, 2, cfg)
-	if !strings.HasPrefix(text, "[跨群历史 ") || strings.Contains(text, "500005") {
-		t.Fatalf("wrong cross-group identity or source-group leak: %s", text)
+	event := MessageEvent{UserID: "100001", SenderName: "old owner card", GroupID: "500005", Time: 1, RawMessage: "context"}
+	text := historyPromptTextAt(event, 2, cfg)
+	if !strings.HasPrefix(text, "[历史 ") || strings.Contains(text, "500005") {
+		t.Fatalf("wrong history identity or group leak: %s", text)
 	}
 	// 角色跟在发送者后面、正文之前，不再是行尾单独一段 JSON。
 	if !strings.Contains(text, "（100001）"+": ") {
@@ -102,38 +97,6 @@ func TestHistoryIdentityAutomaticCrossGroupAndMediaPrompts(t *testing.T) {
 	if got := scope.protectText(quote); !strings.Contains(got, alias) || strings.Contains(got, cfg.OwnerID) {
 		t.Fatalf("quote identity not masked: %s", got)
 	}
-}
-
-func TestHistoryIdentityRuntimeKeepsCrossGroupSelfNickname(t *testing.T) {
-	now := time.Now().Unix()
-	legacy := crossGroupTestEvent(now-60, "500005", "200002", "700007", "历史身份记录")
-	legacy.SenderName = "old bot card"
-	legacy.SelfID = "200002"
-	store := &crossGroupHistoryStore{candidates: []MessageEvent{legacy}}
-	channel := &crossGroupMembershipChannel{allowed: map[string]bool{"400004|200002": true}}
-	provider := &privacyAwareTestProvider{generate: func(_ int, _ llm.GenerateRequest) (string, error) { return "已确认", nil }}
-	r := NewRuntime(BotConfig{OwnerID: "100001", BotAccount: "200002", CrossGroupMemoryEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-	r.SetMessageHistoryStore(store)
-	event := crossGroupTestEvent(now, "400004", "300003", "800008", "历史身份记录是谁")
-	event.SelfID = "200002"
-	if _, err := r.replyTo(context.Background(), event, PlainText(event.Segments)); err != nil {
-		t.Fatal(err)
-	}
-	for _, request := range provider.requests {
-		for _, message := range request.Messages {
-			if strings.Contains(message.Content, "old bot card") && strings.Contains(message.Content, historySenderTagBot) && strings.Contains(message.Content, "im_bot_") {
-				return
-			}
-		}
-	}
-	for _, request := range provider.requests {
-		for _, message := range request.Messages {
-			if message.Role != llm.RoleSystem {
-				t.Logf("%s: %s", message.Role, message.Content)
-			}
-		}
-	}
-	t.Fatalf("runtime lost nickname or self identity: requests=%d searches=%d", len(provider.requests), store.searches())
 }
 
 func TestCurrentPromptIdentifiesSenderWithoutGroupRoleTags(t *testing.T) {

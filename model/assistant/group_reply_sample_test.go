@@ -30,7 +30,7 @@ func TestLegacyReplySampleConfigIgnored(t *testing.T) {
 		}
 	}
 	h := newDisabledGroupSkipHarness(t, bot, true)
-	h.runtime.prepareMessageEvent(context.Background(), disabledGroupSignalEvent())
+	h.runtime.prepareMessageEvent(context.Background(), disabledGroupPhraseEvent())
 	if h.provider.callCount() == 0 {
 		t.Fatal("ordinary group message did not reach the router")
 	}

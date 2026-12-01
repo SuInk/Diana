@@ -7,7 +7,9 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -968,4 +970,57 @@ func TestDianaChatHistoryToolHonorsFiltersAndBoundsEverywhere(t *testing.T) {
 	if ids(around) != "a-old,b-mid,a-new" {
 		t.Fatalf("around 应当放宽时间窗凑够条数：ids=%s", ids(around))
 	}
+}
+
+func TestCrossGroupMoreHintLivesInChatHistory(t *testing.T) {
+	if desc := (&dianaChatHistoryTool{}).Description(); !strings.Contains(desc, "scope=all_groups") {
+		t.Fatalf("chat_history description = %q", desc)
+	}
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "20001"}
+	r := NewRuntime(BotConfig{CrossGroupMemoryEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	if head, _ := r.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, nil); strings.Contains(head, "标着「跨群历史」的行") {
+		t.Fatal("系统提示词里不该再另写跨群历史查更多")
+	}
+}
+
+type crossGroupMembershipChannel struct {
+	mu      sync.Mutex
+	allowed map[string]bool
+	calls   []string
+	// placeholder 模拟 SnowLuma：群外账号不报错，回显 user_id 配空资料。
+	placeholder bool
+}
+
+func (*crossGroupMembershipChannel) Connect(context.Context, EventHandler) error { return nil }
+func (*crossGroupMembershipChannel) Send(context.Context, OutgoingMessage) error { return nil }
+func (*crossGroupMembershipChannel) Status() ChannelStatus                       { return ChannelStatus{} }
+func (*crossGroupMembershipChannel) Close() error                                { return nil }
+
+func (c *crossGroupMembershipChannel) CallAPI(_ context.Context, action string, params map[string]any) (map[string]any, error) {
+	if action != "get_group_member_info" {
+		return nil, fmt.Errorf("unexpected action %s", action)
+	}
+	groupID := stringFromAny(params["group_id"])
+	userID := stringFromAny(params["user_id"])
+	key := groupID + "|" + userID
+	c.mu.Lock()
+	c.calls = append(c.calls, key)
+	allowed := c.allowed[key]
+	placeholder := c.placeholder
+	c.mu.Unlock()
+	if !allowed && placeholder {
+		return map[string]any{"group_id": params["group_id"], "user_id": params["user_id"], "nickname": "", "card": "", "join_time": 0, "last_sent_time": 0, "level": "0", "role": "member"}, nil
+	}
+	if !allowed {
+		return nil, fmt.Errorf("member not found")
+	}
+	return map[string]any{"group_id": groupID, "user_id": params["user_id"]}, nil
+}
+
+func (c *crossGroupMembershipChannel) callsSnapshot() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	calls := append([]string(nil), c.calls...)
+	sort.Strings(calls)
+	return calls
 }

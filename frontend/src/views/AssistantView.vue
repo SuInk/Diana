@@ -1934,7 +1934,7 @@
             <div class="card-body form-grid">
               <div class="field wide memory-settings">
                 <label class="switch">
-                  <input v-model="form.cross_group_memory_enabled" type="checkbox" title="公共事实和摘要按相关性跨群召回，无需共同成员；原始聊天仍要求原发言者也在当前群" />
+                  <input v-model="form.cross_group_memory_enabled" type="checkbox" title="公共事实和摘要按相关性跨群召回，无需共同成员；原始聊天可由模型按需用聊天记录工具跨群检索（需提问者也在目标群）" />
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">跨群记忆</span>
                 </label>
@@ -3948,7 +3948,10 @@ function modelRouteProviderLabel(route: RoleRoute): string {
   }
   if (route.group) return route.group === "default" ? "默认分组" : route.group;
   const provider = [...llmChannels.value, ...builtinSpeechChannels.tts, ...builtinSpeechChannels.stt].find((channel) => channel.id === route.profile_id);
-  return provider ? provider.name || llmProviderLabel(provider.provider) : route.profile_id || "尚未选择提供商";
+  if (provider) return provider.name || llmProviderLabel(provider.provider);
+  const rawID = (route.profile_id ?? "").trim();
+  if (!rawID) return "尚未选择提供商";
+  return rawID.length > 16 ? `已删除提供商（${rawID.slice(0, 8)}）` : rawID;
 }
 
 type ModelRouteHealth = { label: string; className: "ok" | "warn" | "err" | ""; title: string; cooling: boolean; degraded: boolean };

@@ -317,16 +317,11 @@ type MessageEvent struct {
 	webChat   bool
 	voiceCall bool
 	// roomCall 是本地群的群通话：同样要念出来，但没有 hang_up，提示词换成群通话的。
-	roomCall            bool
-	voiceSTTTransient   bool
-	recentTextReference *recentTextReference
-	replyHistory        []MessageEvent
-	replyHistoryLoaded  bool
-	crossGroupContext   bool
-	// crossGroupAgeSeconds 是这条跨群参考比当前消息早多少秒，渲染成「约N小时前」。
-	crossGroupAgeSeconds int64
-	// crossGroupLoaded 表示这一轮的跨群参考已经检索过（可能一条都没有），别再查一次。
-	crossGroupLoaded       bool
+	roomCall               bool
+	voiceSTTTransient      bool
+	recentTextReference    *recentTextReference
+	replyHistory           []MessageEvent
+	replyHistoryLoaded     bool
 	historyRecallCandidate bool
 	userProfile            UserMemoryProfile
 	userProfileLoaded      bool

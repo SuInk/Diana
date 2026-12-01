@@ -192,7 +192,7 @@ import {
   type NotebookKindOption
 } from "../api";
 import { formatRelative, formatTime } from "../lib/format";
-import { botScope } from "../lib/bot-scope";
+import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
 import AppSelect from "../components/AppSelect.vue";
@@ -285,10 +285,17 @@ function scopeLabel(key: string): string {
     const owner = key.slice("bot:".length);
     return multipleNamespaces.value ? `全局笔记本 · ${profileLabel(owner)}` : "全局笔记本";
   }
+  if (key.endsWith(":global")) {
+    const owner = key.slice(0, -":global".length);
+    return multipleNamespaces.value ? `全局笔记本 · ${profileLabel(owner)}` : "全局笔记本";
+  }
   const parts = key.split(":");
   const id = parts[parts.length - 1] ?? "";
   const kind = parts[parts.length - 2] ?? "";
   if (kind !== "group" && kind !== "private") {
+    if (profileNames.value[key] || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(key)) {
+      return multipleNamespaces.value ? `全局笔记本 · ${profileLabel(key)}` : "全局笔记本";
+    }
     return key;
   }
   const namespace = parts.slice(0, parts.length - 2).join(":");
@@ -305,10 +312,10 @@ function groupLabel(groupID: string): string {
   return name ? `${name}（${groupID}）` : `群 ${groupID}`;
 }
 
-// 配置档同样优先显示名字；名字缺失时 UUID 只留前 8 位，够区分又不占地方。
+// 配置档同样优先显示名字；名字缺失时走统一机器人标签兜底。
 function profileLabel(profileID: string): string {
   const name = profileNames.value[profileID]?.trim();
-  return name || profileID.slice(0, 8);
+  return name || formatBotProfileLabel(profileID);
 }
 
 // 只有真的跨多个配置档时才把配置档摆出来。单机器人部署里它是恒定的噪音。
@@ -319,9 +326,15 @@ const multipleNamespaces = computed(() => {
       seen.add(item.scope_key.slice("bot:".length));
       continue;
     }
+    if (item.scope_key.endsWith(":global")) {
+      seen.add(item.scope_key.slice(0, -":global".length));
+      continue;
+    }
     const parts = item.scope_key.split(":");
     if (parts.length > 2) {
       seen.add(parts.slice(0, parts.length - 2).join(":"));
+    } else if (profileNames.value[item.scope_key] || /^[0-9a-f]{8}-[0-9a-f-]{27}$/i.test(item.scope_key)) {
+      seen.add(item.scope_key);
     }
   }
   return seen.size > 1;

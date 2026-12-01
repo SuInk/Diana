@@ -363,3 +363,18 @@ func TestMemoryGateCarriesSlangFieldOnlyWhenEnabled(t *testing.T) {
 		t.Fatal("a term absent from the message must be dropped")
 	}
 }
+
+func TestIsNoisyAutoSlangTerm(t *testing.T) {
+	noisy := []string{"666", "233", "114514", "MC", "MJ", "PT", "TG", "www", "WWWW", "hhhhh", "a"}
+	for _, term := range noisy {
+		if !isNoisyAutoSlangTerm(term) {
+			t.Errorf("isNoisyAutoSlangTerm(%q) = false, want true", term)
+		}
+	}
+	valid := []string{"开盒", "急了", "草生", "yyds", "v50", "绷不住"}
+	for _, term := range valid {
+		if isNoisyAutoSlangTerm(term) {
+			t.Errorf("isNoisyAutoSlangTerm(%q) = true, want false", term)
+		}
+	}
+}

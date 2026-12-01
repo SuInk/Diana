@@ -128,3 +128,29 @@ func TestStorageDirectoryKeys(t *testing.T) {
 		t.Fatalf("按目录统计 = %+v", measured.dirBytes)
 	}
 }
+
+func TestStorageBackupDatabasesDoNotInflateDatabaseCategoryAndCanCleanup(t *testing.T) {
+	dir := t.TempDir()
+	writeStorageSample(t, filepath.Join(dir, "diana.db"), 1000)
+	writeStorageSample(t, filepath.Join(dir, ".diana-updates", "last-run-version"), 12)
+	writeStorageSample(t, filepath.Join(dir, ".diana-updates", "backups", "20261130T182506Z-v0.9.15", "database", "diana.db"), 4000)
+
+	measured := walkDirectoryBreakdown(dir)
+	if got := measured.bytesByKey["database"]; got != 1000 {
+		t.Fatalf("database category bytes = %d, want 1000 (excluding update backup db)", got)
+	}
+	if got := measured.dirBytes[".diana-updates"]; got != 4012 {
+		t.Fatalf(".diana-updates dir bytes = %d, want 4012", got)
+	}
+
+	cleaned, err := cleanupUpdateBackupsDirectory(dir)
+	if err != nil {
+		t.Fatalf("cleanupUpdateBackupsDirectory: %v", err)
+	}
+	if cleaned.DeletedBackups != 1 || cleaned.DeletedFiles != 1 || cleaned.DeletedBytes != 4000 {
+		t.Fatalf("unexpected cleanup result: %+v", cleaned)
+	}
+	if _, err := os.Stat(filepath.Join(dir, ".diana-updates", "last-run-version")); err != nil {
+		t.Fatalf("last-run-version marker must remain intact: %v", err)
+	}
+}

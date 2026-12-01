@@ -49,7 +49,7 @@ func TestMutedGroupRecordsContextButSkipsModelCalls(t *testing.T) {
 	if !h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("42", "ban", "600")) {
 		t.Fatal("bot's own ban notice was not consumed")
 	}
-	event := disabledGroupSignalEvent()
+	event := disabledGroupPhraseEvent()
 	event.ToMe = true
 
 	_, _, handled, outcome := h.runtime.prepareMessageEvent(context.Background(), event)
@@ -58,9 +58,6 @@ func TestMutedGroupRecordsContextButSkipsModelCalls(t *testing.T) {
 	}
 	if got := h.provider.callCount(); got != 0 {
 		t.Fatalf("muted group made %d model calls, want 0", got)
-	}
-	if h.history.count() != 0 {
-		t.Fatalf("muted group ran %d cross-group searches, want 0", h.history.count())
 	}
 	if got := len(h.runtime.history[sessionKey(event)]); got == 0 {
 		t.Fatal("muted group message was not kept in history")
@@ -81,7 +78,7 @@ func TestMutedGroupRecordsContextButSkipsModelCalls(t *testing.T) {
 func TestMutedReplyPauseCanBeTurnedOff(t *testing.T) {
 	h := newDisabledGroupSkipHarness(t, BotConfig{MutedReplyPauseEnabled: boolPointer(false)}, true)
 	h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("42", "ban", "600"))
-	_, _, _, outcome := h.runtime.prepareMessageEvent(context.Background(), disabledGroupSignalEvent())
+	_, _, _, outcome := h.runtime.prepareMessageEvent(context.Background(), disabledGroupPhraseEvent())
 	if outcome == "ignored_bot_muted" {
 		t.Fatal("pause switched off but the muted group was still skipped")
 	}
@@ -100,7 +97,7 @@ func TestGroupOverridesMutedReplyPause(t *testing.T) {
 	}
 	h.runtime.SetGroupConfigStore(store)
 	h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("42", "ban", "600"))
-	if _, muted := h.runtime.botMutedForReply(disabledGroupSignalEvent()); muted {
+	if _, muted := h.runtime.botMutedForReply(disabledGroupPhraseEvent()); muted {
 		t.Fatal("group turned the pause off but it still applied")
 	}
 }
@@ -111,10 +108,10 @@ func TestBotMuteIgnoresOtherMembersAndExpires(t *testing.T) {
 	if h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("u1", "ban", "600")) {
 		t.Fatal("another member's ban was treated as the bot's")
 	}
-	if _, muted := h.runtime.botMutedForReply(disabledGroupSignalEvent()); muted {
+	if _, muted := h.runtime.botMutedForReply(disabledGroupPhraseEvent()); muted {
 		t.Fatal("another member's ban paused the bot")
 	}
-	event := disabledGroupSignalEvent()
+	event := disabledGroupPhraseEvent()
 	target := event
 	// 禁言期给足余量：20ms 的禁言在 CI 卡一下就已经过期，「刚禁言就该生效」
 	// 这条断言会假失败。到期那一步按实际截止时间等，不靠固定睡眠猜。
@@ -133,7 +130,7 @@ func TestBotMuteIgnoresOtherMembersAndExpires(t *testing.T) {
 func TestWholeGroupMuteWithoutVerifiedRoleDoesNotPause(t *testing.T) {
 	h := newDisabledGroupSkipHarness(t, BotConfig{}, true)
 	h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("0", "ban", "-1"))
-	if _, muted := h.runtime.botMutedForReply(disabledGroupSignalEvent()); muted {
+	if _, muted := h.runtime.botMutedForReply(disabledGroupPhraseEvent()); muted {
 		t.Fatal("whole-group mute paused a bot whose role was never verified")
 	}
 }
@@ -323,7 +320,7 @@ func TestBotMuteChangesAreRecordedAsNotices(t *testing.T) {
 
 // 暂停期间转不转写语音可配置：默认照转，关掉才跳过；没被禁言时一律照转。
 func TestMutedVoiceTranscriptionIsConfigurable(t *testing.T) {
-	event := disabledGroupSignalEvent()
+	event := disabledGroupPhraseEvent()
 
 	h := newDisabledGroupSkipHarness(t, BotConfig{}, true)
 	h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("42", "ban", "600"))
@@ -359,7 +356,7 @@ func TestMutedReplyJudgmentRecordsWouldReply(t *testing.T) {
 	h := newDisabledGroupSkipHarness(t, BotConfig{MutedReplyJudgmentEnabled: boolPointer(true)}, true)
 	h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("42", "ban", "600"))
 
-	direct := disabledGroupSignalEvent()
+	direct := disabledGroupPhraseEvent()
 	direct.ToMe = true
 	_, _, handled, outcome := h.runtime.prepareMessageEvent(context.Background(), direct)
 	if handled || outcome != "ignored_bot_muted_judged" {
@@ -367,7 +364,7 @@ func TestMutedReplyJudgmentRecordsWouldReply(t *testing.T) {
 	}
 
 	// 不点名的消息要走接话路由：判断这一步真的调了模型。
-	chatter := disabledGroupSignalEvent()
+	chatter := disabledGroupPhraseEvent()
 	chatter.MessageID = "m2"
 	_, _, handled, _ = h.runtime.prepareMessageEvent(context.Background(), chatter)
 	if handled {
@@ -392,7 +389,7 @@ func TestMutedImageDescriptionIsConfigurable(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newDisabledGroupSkipHarness(t, tc.cfg, true)
 			h.runtime.observeBotMuteNotice(context.Background(), botMuteNotice("42", "ban", "600"))
-			event, _, _, _ := h.runtime.prepareMessageEvent(context.Background(), disabledGroupSignalEvent())
+			event, _, _, _ := h.runtime.prepareMessageEvent(context.Background(), disabledGroupPhraseEvent())
 			if event.mutedSkipImages != tc.wantSkip {
 				t.Fatalf("mutedSkipImages=%v, want %v", event.mutedSkipImages, tc.wantSkip)
 			}

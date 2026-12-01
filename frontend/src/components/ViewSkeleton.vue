@@ -93,6 +93,7 @@ const kinds: Partial<Record<ViewID, SkeletonKind>> = {
   events: "logs",
   logs: "logs",
   favorability: "logs",
+  ledger: "logs",
   users: "users",
   notebook: "notebook",
   tasks: "tasks",

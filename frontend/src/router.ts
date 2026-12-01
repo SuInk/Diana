@@ -24,6 +24,7 @@ export type ViewID =
   | "workspace"
   | "logs"
   | "favorability"
+  | "ledger"
   | "settings";
 
 // NavGroupID 是侧边栏的分组。分组本来就存在，只是以前只写在下面这段注释里：
@@ -70,8 +71,8 @@ export const navItems: NavItem[] = [
   { id: "chat", label: "聊天", hint: "和机器人私聊、语音通话", group: "operate" },
   { id: "users", label: "记忆", hint: "人员、笔记本与世界书", group: "operate", covers: ["notebook", "world-book"] },
   { id: "space", label: "小窝", hint: "机器人的房间、钱包、自述与动态", group: "operate", covers: ["self-notes", "feed"] },
-  { id: "events", label: "记录", hint: "消息处理、回复决策、运行日志与好感与画像", group: "operate", covers: ["logs", "favorability"] },
-  { id: "settings", label: "设置", hint: "主题与系统更新", group: "system" }
+  { id: "events", label: "记录", hint: "消息处理、回复决策、运行日志、好感画像与记忆账本", group: "operate", covers: ["logs", "favorability", "ledger"] },
+  { id: "settings", label: "设置", hint: "主题与系统更新", footer: true }
 ];
 
 // navItemCovers 判断某个视图该由哪一个侧边栏条目代表。
@@ -100,7 +101,7 @@ export function navSections(): { group?: NavGroup; items: NavItem[] }[] {
   return sections;
 }
 
-const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "notebook", "world-book", "feed", "space", "self-notes", "plugins", "browser", "workspace", "logs", "favorability", "settings"]);
+const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "notebook", "world-book", "feed", "space", "self-notes", "plugins", "browser", "workspace", "logs", "favorability", "ledger", "settings"]);
 
 // 首页：地址栏里是根路径，也是所有认不出来的地址的落点。
 const homeView: ViewID = "dashboard";

@@ -96,6 +96,9 @@ func (r *Runtime) observeSlangTerms(ctx context.Context, events []MessageEvent, 
 	}
 	now := time.Now()
 	for _, item := range terms {
+		if isNoisyAutoSlangTerm(item.Term) {
+			continue
+		}
 		index := len(events) - 1
 		if item.SourceIndex != nil && *item.SourceIndex >= 0 && *item.SourceIndex < len(events) {
 			index = *item.SourceIndex
@@ -181,4 +184,47 @@ func nextSlangThreshold(current int) int {
 		current = slangResearchFirstThreshold
 	}
 	return current * 2
+}
+
+// isNoisyAutoSlangTerm 拦截联网自动查证最容易误判的噪音候选：纯数字（666、233）、
+// 重复语气字母（www、hhh）和 1～2 位纯英文缩写（MC、MJ、PT、TG 等全网多义词）。
+// 群友在对话里明确解释过的词走 learnNotebookDefinitions，不受这里影响。
+func isNoisyAutoSlangTerm(raw string) bool {
+	term := strings.TrimSpace(raw)
+	if term == "" {
+		return true
+	}
+	allDigits := true
+	allASCII := true
+	for _, r := range term {
+		if r < '0' || r > '9' {
+			allDigits = false
+		}
+		if r > 0x7f {
+			allASCII = false
+		}
+	}
+	if allDigits {
+		return true
+	}
+	if allASCII {
+		lower := strings.ToLower(term)
+		if len(lower) <= 2 {
+			return true
+		}
+		same := true
+		for i := 1; i < len(lower); i++ {
+			if lower[i] != lower[0] {
+				same = false
+				break
+			}
+		}
+		if same && (lower[0] == 'w' || lower[0] == 'h' || lower[0] == 'a' || lower[0] == 'x') {
+			return true
+		}
+		if strings.TrimLeft(lower, "2") != lower && strings.Trim(lower, "23") == "" {
+			return true
+		}
+	}
+	return false
 }

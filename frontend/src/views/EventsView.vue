@@ -258,7 +258,7 @@
               </div>
 
               <div v-if="!isNoticeEvent(event)" class="event-decision" :class="decisionClass(event)">
-                <component :is="decisionIcon(event)" :size="16" aria-hidden="true" />
+                <component :is="decisionIcon(event)" :class="{ 'spin-icon': isProcessingEvent(event) }" :size="16" aria-hidden="true" />
                 <div>
                   <div class="event-decision-heading">
                     <strong>{{ decisionReasonLabel(event) }}</strong>
@@ -797,12 +797,13 @@ const extraRangeOptions: AppSelectOption[] = [
 
 const extraRangeSet = new Set<AssistantEventRange>(["1h", "12h", "90d", "365d", "custom", "all"]);
 const validEventRanges = new Set<AssistantEventRange>(["today", "1h", "12h", "24h", "7d", "30d", "90d", "365d", "custom", "all"]);
-const validEventResults = new Set<AssistantEventResultFilter>(["all", "replied", "not_replied", "pending", "error", "notice"]);
+const validEventResults = new Set<AssistantEventResultFilter>(["all", "replied", "not_replied", "processing", "pending", "error", "notice"]);
 
 const resultOptions: Array<{ value: AssistantEventResultFilter; label: string }> = [
   { value: "all", label: "全部" },
   { value: "replied", label: "已回复" },
   { value: "not_replied", label: "未回复" },
+  { value: "processing", label: "处理中" },
   { value: "pending", label: "等待处理" },
   { value: "error", label: "处理异常" },
   { value: "notice", label: "通知" }
@@ -896,6 +897,7 @@ const summary = computed(() => ({
   total: summaryResponse.value?.total ?? 0,
   replied: summaryResponse.value?.replied ?? 0,
   not_replied: summaryResponse.value?.not_replied ?? 0,
+  processing: summaryResponse.value?.processing ?? 0,
   pending: summaryResponse.value?.pending ?? 0,
   errors: summaryResponse.value?.errors ?? 0,
   notices: summaryResponse.value?.notices ?? 0,
@@ -945,6 +947,7 @@ const eventBreakdown = computed(() => {
   if (messageTotal <= 0) return `${rangeDescription.value} · 暂无处理记录`;
   const rate = Math.round((summary.value.replied / messageTotal) * 100);
   const parts = [rangeDescription.value, `回复率 ${rate}%`];
+  if (summary.value.processing > 0) parts.push(`${formatNumber(summary.value.processing)} 条处理中`);
   if (summary.value.pending > 0) parts.push(`${formatNumber(summary.value.pending)} 条等待处理`);
   return parts.join(" · ");
 });
@@ -1105,6 +1108,7 @@ function resultOptionCount(result: AssistantEventResultFilter): number {
   if (result === "all") return summary.value.total;
   if (result === "replied") return summary.value.replied;
   if (result === "not_replied") return summary.value.not_replied;
+  if (result === "processing") return summary.value.processing;
   if (result === "pending") return summary.value.pending;
   if (result === "notice") return summary.value.notices;
   return summary.value.errors;
@@ -1702,10 +1706,15 @@ function senderLevelTitle(event: AssistantEventDetail): string {
   return parts.join(" · ");
 }
 
+function isProcessingEvent(event: AssistantEventDetail): boolean {
+  return event.decision === "processing" || (event.status === "processing" && event.decision === "pending");
+}
+
 function decisionLabel(event: AssistantEventDetail): string {
   if (isNoticeEvent(event)) return "已记录";
   if (event.outcome === "merged_into_reply") return "已并入";
   if (event.decision === "replied" || event.handled) return "已回复";
+  if (isProcessingEvent(event)) return "处理中";
   if (event.decision === "pending") return "等待处理";
   if (event.decision === "error") return "处理异常";
   return "未回复";
@@ -1715,7 +1724,7 @@ function decisionClass(event: AssistantEventDetail): string {
   if (isNoticeEvent(event)) return "quiet";
   if (event.outcome === "merged_into_reply") return "ok";
   if (event.decision === "replied" || event.handled) return "ok";
-  if (event.decision === "pending") return "warn";
+  if (isProcessingEvent(event) || event.decision === "pending") return "warn";
   if (event.decision === "error") return "err";
   return "quiet";
 }
@@ -1723,6 +1732,7 @@ function decisionClass(event: AssistantEventDetail): string {
 function decisionIcon(event: AssistantEventDetail): Component {
   if (event.outcome === "merged_into_reply") return MessageCircleReply;
   if (event.decision === "replied" || event.handled) return CheckCircle2;
+  if (isProcessingEvent(event)) return LoaderCircle;
   if (event.decision === "pending") return TimerReset;
   if (event.decision === "error") return TriangleAlert;
   return MessageCircleOff;
@@ -1731,12 +1741,13 @@ function decisionIcon(event: AssistantEventDetail): Component {
 // 结论已经写在 badge 上了，这行只说「原因」就够，省下的宽度留给原因本身。
 function decisionReasonLabel(event: AssistantEventDetail): string {
   if (event.outcome === "merged_into_reply") return "状态";
-  if (event.decision === "pending") return "状态";
+  if (isProcessingEvent(event) || event.decision === "pending") return "状态";
   return "原因";
 }
 
 function fallbackDecisionReason(event: AssistantEventDetail): string {
-  if (event.decision === "pending") return "消息仍在等待机器人处理";
+  if (isProcessingEvent(event)) return "机器人正在处理这条消息";
+  if (event.decision === "pending") return "消息仍在排队等待机器人处理";
   if (event.decision === "error") return event.error?.trim() || "消息处理发生异常，但没有保存更详细的错误";
   if (event.decision === "replied" || event.handled) return "消息已通过回复路由并完成回答";
   if (event.outcome) return `消息未回复，处理结果为 ${event.outcome}`;
@@ -2486,19 +2497,23 @@ onBeforeUnmount(() => {
 }
 
 .budget-slice-session_thread {
-  background: color-mix(in srgb, var(--accent) 62%, transparent);
+  background: color-mix(in srgb, var(--accent) 68%, var(--surface-2));
 }
 
 .budget-slice-retrieved_memory {
-  background: color-mix(in srgb, var(--accent) 38%, transparent);
+  background: color-mix(in srgb, var(--accent) 46%, var(--surface-2));
 }
 
 .budget-slice-core_memory {
-  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  background: color-mix(in srgb, var(--accent) 30%, var(--surface-2));
+}
+
+.budget-slice-wallet {
+  background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
 }
 
 .budget-slice-self_notes {
-  background: color-mix(in srgb, var(--accent) 12%, transparent);
+  background: color-mix(in srgb, var(--accent) 16%, var(--border-strong));
 }
 
 /* 人设、固定规则、世界书和 Agent 的工具与 Skill 不在比例条的分层里（系统提示和
@@ -2511,7 +2526,7 @@ onBeforeUnmount(() => {
 .budget-dot.budget-slice-agent_protocol,
 .budget-dot.budget-slice-agent_tools,
 .budget-dot.budget-slice-skills {
-  background: var(--border);
+  background: color-mix(in srgb, var(--muted) 55%, var(--surface-2));
 }
 
 .budget-slice-headroom {

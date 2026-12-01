@@ -17,18 +17,17 @@ import (
 // 整轮结束写一条 reply_timeline 记录。
 
 const (
-	replyStageDecided         = "reply_decided"
-	replyStageTurnStarted     = "turn_started"
-	replyStageCrossGroupReady = "cross_group_ready"
-	replyStagePluginsDone     = "plugins_done"
-	replyStageToolsReady      = "tools_ready"
-	replyStageAgentStarted    = "agent_started"
-	replyStageFirstRequest    = "reply_request_started"
-	replyStageFirstToken      = "reply_first_token"
-	replyStageAgentDone       = "agent_done"
-	replyStageAuditStarted    = "audit_started"
-	replyStageAuditDone       = "audit_done"
-	replyStageFirstSent       = "first_sent"
+	replyStageDecided      = "reply_decided"
+	replyStageTurnStarted  = "turn_started"
+	replyStagePluginsDone  = "plugins_done"
+	replyStageToolsReady   = "tools_ready"
+	replyStageAgentStarted = "agent_started"
+	replyStageFirstRequest = "reply_request_started"
+	replyStageFirstToken   = "reply_first_token"
+	replyStageAgentDone    = "agent_done"
+	replyStageAuditStarted = "audit_started"
+	replyStageAuditDone    = "audit_done"
+	replyStageFirstSent    = "first_sent"
 )
 
 type replyTimeline struct {

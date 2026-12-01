@@ -257,7 +257,7 @@ const (
 
 	promptCurrentMessage = "只回复最后一条【当前需要回复的消息】（短问或指代结合引用与上下文还原）；历史、媒体与引用仅作参考，不要主动回复旧消息。" + replyAfterAnswerRule + promptStandYourGround
 
-	promptHistoryFormat = "「[历史 时间] 发送者:」是参考历史，勿直接回复；「[跨群历史 时间]」来自对方也在的他群，先看〔原群前后文〕确认同题再参考，不透露来源群或他群旁支。距今多久对照尾部时钟自算。" + historyPromptIdentityNotice
+	promptHistoryFormat = "「[历史 时间] 发送者:」是参考历史，勿直接回复。距今多久对照尾部时钟自算。" + historyPromptIdentityNotice
 
 	// promptHistoryFormatPrivate 是私聊版历史说明：私聊不会注入跨群历史，也不存在
 	// 「本群上文」或群身份，避免把私聊语境污染成群聊。
@@ -294,7 +294,7 @@ var (
 	promptSelfCharacterizationSpec = ruleSpec("self_characterization", "别人对你的评价", "每轮都注入：被说笨、被夸无所不能时先自查，不顺着认下没做过的事。", promptSelfCharacterization)
 	promptSelfObservationSpec      = ruleSpec("self_observation", "别人说你变了", "每轮都注入，紧跟「别人对你的评价」：别人说你头像、名字、资料变了时先查或说不确定，不断然否认，被工具结果推翻就改口。", promptSelfObservation)
 	promptCurrentMessageSpec       = ruleSpec("current_message", "只回当前消息", "每轮都注入：回复目标只看最后那条当前消息，历史只作参考。", promptCurrentMessage)
-	promptHistoryFormatSpec        = ruleSpec("history_format", "历史消息格式", "每轮都注入：说明历史行的写法、跨群历史和发送者角色标记的含义。标记写法和运行时生成的一致，改动时保持原样。", promptHistoryFormat)
+	promptHistoryFormatSpec        = ruleSpec("history_format", "历史消息格式", "每轮都注入：说明历史行的写法和发送者角色标记的含义。标记写法和运行时生成的一致，改动时保持原样。", promptHistoryFormat)
 	promptAdjacentSupplementSpec   = ruleSpec("adjacent_supplement", "紧邻补发合并理解", "每轮都注入：同一人紧接着补发的内容合起来理解，但只回一条。", promptAdjacentSupplement)
 	promptPluginAuthoritySpec      = ruleSpec("plugin_authority", "插件结果为准", "本轮有插件返回事实结果时放在尾部：以插件结果为权威依据。", promptPluginAuthority)
 	promptFaceNameOnlySpec         = ruleSpec("face_name_only", "只有名字的表情", "当前消息有只拿到名字的表情时放在尾部：按名字当语气接话，不提看不到画面。", promptFaceNameOnly)

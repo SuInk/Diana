@@ -43,6 +43,9 @@ import type {
   UpdateStatus,
   UserFavorabilityChange,
   RelationshipEvaluation,
+  MemoryLedgerRecord,
+  MemoryLedgerSummary,
+  DreamTargetItem,
   UserAIOverride,
   UserMemoryProfile,
   UserStructuredMemory,
@@ -736,6 +739,202 @@ const demoRelationshipEvaluations: RelationshipEvaluation[] = [
   { id: 5, bot_profile_id: "bot-onebot", user_id: "100200913", sender_name: "星野", group_id: "100200519", message_text: "刚才那张图太好看了！", status: "skipped", proposed_delta: 0, applied_delta: 0, before_score: 0, after_score: 0, confidence: 0, error: "后台评估同时进行的数量已满，这一轮跳过", created_at: before(120) },
   { id: 4, bot_profile_id: "bot-onebot", user_id: "100200888", sender_name: "路人甲", group_id: "100200519", message_text: "加群领福利，私聊我", status: "changed", proposed_delta: -3, applied_delta: -3, before_score: -5, after_score: -8, confidence: 0.97, reason: "重复发送广告内容", model: "gpt-5.6-terra", created_at: before(3000) },
   { id: 3, bot_profile_id: "bot-onebot", user_id: "100200711", sender_name: "青禾", group_id: "100200301", message_text: "部署好了，多亏你", status: "failed", proposed_delta: 0, applied_delta: 0, before_score: 60, after_score: 60, confidence: 0, error: "context deadline exceeded（模拟数据）", created_at: before(3200) }
+];
+
+let demoLedgerSeq = 20;
+const demoMemoryLedger: MemoryLedgerRecord[] = [
+  {
+    id: 12,
+    bot_profile_id: "bot-onebot",
+    session: "bot-onebot:group:100200301",
+    chat_kind: "group",
+    group_id: "100200301",
+    stage: "dream",
+    manual: false,
+    status: "applied",
+    trigger_reason: "会话空闲 48 分钟自动做梦",
+    message_count: 34,
+    participants: [
+      { user_id: "100200711", sender_name: "青禾" },
+      { user_id: "100201014", sender_name: "白榆" },
+      { user_id: "100200777", sender_name: "小汐" }
+    ],
+    memory_changes: [
+      {
+        action: "public_wiki",
+        key: "wiki.group.release_window",
+        kind: "fact",
+        entity: "周四灰度发版",
+        topic: "发版约定",
+        content: "核心研发群约定每周四晚九点做 Canary 灰度验证，周五前不推破坏性迁移",
+        reason: "提炼多人共识形成的群内固定协作规则，供跨群公共检索按需召回"
+      },
+      {
+        action: "merged",
+        key: "preference.drink.coffee",
+        kind: "preference",
+        subject_user_id: "100200711",
+        subject_name: "青禾",
+        topic: "饮品偏好",
+        content: "青禾习惯早上喝不加糖的冰美式，下午改喝乌龙茶",
+        reason: "合并淘汰重复碎片键 pref.coffee 与 preference.afternoon_tea"
+      },
+      {
+        action: "forgotten",
+        key: "fact.job.resigned",
+        kind: "fact",
+        subject_user_id: "100201014",
+        subject_name: "白榆",
+        topic: "工作近况",
+        previous_content: "白榆已经辞职去环游世界了",
+        reason: "对照完整上下文确认是群友加班时的玩梗反话，本人随后已辟谣"
+      },
+      {
+        action: "summary",
+        key: "summary.2026-11-30.memory_pipeline",
+        kind: "summary",
+        topic: "后台记忆合并讨论",
+        content: "2026-11-30 群内梳理了跨群 Token 消耗问题，决定移除主回复自动跨群历史拼接，改用做梦提纯公共词条。"
+      },
+      {
+        action: "thread",
+        key: "thread.bot-onebot:group:100200301",
+        kind: "thread",
+        topic: "会话进展",
+        content: "正在核对 v0.9 记忆账本界面与 Canary 灰度计划。"
+      }
+    ],
+    memory_change_count: 5,
+    portrait_changes: [
+      { user_id: "100200711", sender_name: "青禾", field: "routine", label: "作息", value: "常在晚十点后集中合代码", source: "inferred" }
+    ],
+    portrait_change_count: 1,
+    favorability_changes: [],
+    favorability_change_count: 0,
+    style_updated: true,
+    style_preview: "偏工程师节奏，短句直奔结论，常拿「开摆」「上灰度」互怼调侃，句末少用句号。",
+    model: "claude-opus-4-6",
+    input_tokens: 4680,
+    cached_input_tokens: 2304,
+    output_tokens: 612,
+    total_tokens: 5292,
+    duration_ms: 3420,
+    summary_note: "提纯周四灰度发版群词条、合并青禾饮品重复记忆、清除白榆玩梗误记并刷新群说话风格",
+    created_at: before(14)
+  },
+  {
+    id: 11,
+    bot_profile_id: "bot-onebot",
+    session: "bot-onebot:group:100200301",
+    chat_kind: "group",
+    group_id: "100200301",
+    stage: "window",
+    manual: false,
+    status: "applied",
+    trigger_reason: "会话静默合批",
+    message_count: 9,
+    participants: [
+      { user_id: "100200711", sender_name: "青禾" },
+      { user_id: "100201014", sender_name: "白榆" }
+    ],
+    memory_changes: [
+      {
+        action: "added",
+        key: "instruction.group.no_spam_night",
+        kind: "instruction",
+        subject_user_id: "100200711",
+        subject_name: "青禾",
+        topic: "群内回复约束",
+        content: "青禾要求 Diana 晚上十一点后在本群回复尽量控制在两行以内"
+      }
+    ],
+    memory_change_count: 1,
+    portrait_changes: [
+      { user_id: "100200711", sender_name: "青禾", field: "occupation", label: "职业", value: "后端工程师", source: "stated" }
+    ],
+    portrait_change_count: 1,
+    favorability_changes: [
+      { user_id: "100200711", sender_name: "青禾", before_score: 61, after_score: 62, delta: 1, reason: "真诚感谢帮忙汇总今日发布变更" }
+    ],
+    favorability_change_count: 1,
+    mood_delta: 1,
+    model: "gpt-5.6-terra",
+    input_tokens: 2140,
+    cached_input_tokens: 1664,
+    output_tokens: 245,
+    total_tokens: 2385,
+    duration_ms: 1280,
+    summary_note: "单次合批提取 9 条群聊：新增 1 条指令记忆、更新青禾画像并好感 +1",
+    created_at: before(38)
+  },
+  {
+    id: 10,
+    bot_profile_id: "bot-onebot",
+    session: "bot-onebot:group:100200519",
+    chat_kind: "group",
+    group_id: "100200519",
+    stage: "window",
+    manual: false,
+    status: "noop",
+    trigger_reason: "会话静默合批",
+    message_count: 6,
+    participants: [{ user_id: "100200913", sender_name: "星野" }],
+    memory_changes: [],
+    memory_change_count: 0,
+    portrait_changes: [],
+    portrait_change_count: 0,
+    favorability_changes: [],
+    favorability_change_count: 0,
+    model: "gpt-5.6-terra",
+    input_tokens: 1790,
+    cached_input_tokens: 1536,
+    output_tokens: 68,
+    total_tokens: 1858,
+    duration_ms: 820,
+    summary_note: "审阅 6 条日常生图讨论，无新增长期记忆或关系变动",
+    created_at: before(95)
+  },
+  {
+    id: 9,
+    bot_profile_id: "bot-telegram",
+    session: "bot-telegram:group:-100200620",
+    chat_kind: "group",
+    group_id: "-100200620",
+    stage: "dream",
+    manual: true,
+    status: "applied",
+    trigger_reason: "控制台手动触发",
+    message_count: 22,
+    participants: [{ user_id: "880031", sender_name: "Kana" }],
+    memory_changes: [
+      {
+        action: "corrected",
+        key: "fact.proxy.region",
+        kind: "fact",
+        subject_user_id: "880031",
+        subject_name: "Kana",
+        topic: "网络路由",
+        content: "Kana 的 AI 接口分流出口固定走美西节点",
+        previous_content: "Kana 的接口全部走东京节点",
+        reason: "根据最新排查对话纠正旧节点记录"
+      }
+    ],
+    memory_change_count: 1,
+    portrait_changes: [
+      { user_id: "880031", sender_name: "Kana", field: "timezone", label: "时区", value: "Asia/Tokyo", source: "inferred" }
+    ],
+    portrait_change_count: 1,
+    favorability_changes: [],
+    favorability_change_count: 0,
+    model: "claude-sonnet-5",
+    input_tokens: 3120,
+    cached_input_tokens: 1536,
+    output_tokens: 340,
+    total_tokens: 3460,
+    duration_ms: 2650,
+    summary_note: "纠正 Kana 分流出口记忆并补齐常住时区画像",
+    created_at: before(240)
+  }
 ];
 
 export const demoEvents: AssistantEventDetail[] = [
@@ -1553,6 +1752,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         { key: "history-media", label: "历史媒体原件", bytes: 7516192768, files: 44102 },
         { key: "download-cache", label: "下载缓存", bytes: 1073741824, files: 3380 },
         { key: "database", label: "数据库", bytes: 704643072, files: 3 },
+        { key: ".diana-updates", label: "更新备份", bytes: 209715200, files: 3 },
         { key: "workspace/coding", label: "工作目录 · 编码工作区", bytes: 188743680, files: 612 },
         { key: "manual-backups", label: "手动备份", bytes: 104857600, files: 4 },
         { key: "browser-box", label: "浏览器盒子", bytes: 41943040, files: 96 },
@@ -1565,6 +1765,10 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       scanned_at: new Date().toISOString(),
       scanning: false
     });
+  }
+
+  if (path === "/api/system/storage/update-backups/cleanup" && method === "POST") {
+    return json({ deleted_backups: 1, deleted_files: 3, deleted_bytes: 209715200 });
   }
 
   if (path === "/api/workspace/files") return json(demoWorkspaceOverview());
@@ -2533,6 +2737,183 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json({ evaluations, portrait_fields: portraitFields });
   }
 
+  if (path === "/api/assistant/ledger/dream-targets") {
+    const profile = url.searchParams.get("profile") ?? "";
+    const allTargets: DreamTargetItem[] = [
+      {
+        profile_id: "bot-onebot",
+        session: "bot-onebot:group:100200301",
+        chat_kind: "group",
+        group_id: "100200301",
+        group_name: "核心研发群",
+        pending_count: 18,
+        last_activity_at: before(2),
+        last_dream_at: before(14)
+      },
+      {
+        profile_id: "bot-onebot",
+        session: "bot-onebot:group:100200519",
+        chat_kind: "group",
+        group_id: "100200519",
+        group_name: "创作水群",
+        pending_count: 11,
+        last_activity_at: before(31)
+      },
+      {
+        profile_id: "bot-telegram",
+        session: "bot-telegram:group:-100200620",
+        chat_kind: "group",
+        group_id: "-100200620",
+        group_name: "Telegram 频道群",
+        pending_count: 9,
+        last_activity_at: before(12),
+        last_dream_at: before(240)
+      }
+    ];
+    return json({
+      targets: allTargets.filter((t) => !profile || t.profile_id === profile)
+    });
+  }
+
+  if (path === "/api/assistant/ledger/dream" && method === "POST") {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { profile_id?: string; group_id?: string; session?: string };
+    const groupID = (body?.group_id || "100200301").trim();
+    const profileID = (body?.profile_id || (groupID.startsWith("-") ? "bot-telegram" : "bot-onebot")).trim();
+    const created: MemoryLedgerRecord = {
+      id: ++demoLedgerSeq,
+      bot_profile_id: profileID,
+      session: body?.session || `${profileID}:group:${groupID}`,
+      chat_kind: "group",
+      group_id: groupID,
+      stage: "dream",
+      manual: true,
+      status: "applied",
+      trigger_reason: "控制台手动触发",
+      message_count: 18,
+      participants: [
+        { user_id: "100200711", sender_name: "青禾" },
+        { user_id: "100200913", sender_name: "星野" }
+      ],
+      memory_changes: [
+        {
+          action: "public_wiki",
+          key: `wiki.group.digest_${demoLedgerSeq}`,
+          kind: "fact",
+          entity: "记忆账本验收",
+          topic: "群内技术共识",
+          content: "本群启用两阶段后台记忆流水线：短窗按会话合批，空闲时通过做梦统一纠错与提纯公共词条",
+          reason: "手动做梦即时提炼最新群聊共识（演示数据）"
+        }
+      ],
+      memory_change_count: 1,
+      portrait_changes: [],
+      portrait_change_count: 0,
+      favorability_changes: [],
+      favorability_change_count: 0,
+      model: "claude-opus-4-6",
+      input_tokens: 3560,
+      cached_input_tokens: 2048,
+      output_tokens: 290,
+      total_tokens: 3850,
+      duration_ms: 2180,
+      summary_note: "手动做梦：提纯群内两阶段记忆流水线共识词条并同步会话线索",
+      created_at: new Date().toISOString()
+    };
+    demoMemoryLedger.unshift(created);
+    return json({ record: created });
+  }
+
+  if (path === "/api/assistant/ledger") {
+    const profile = url.searchParams.get("profile") ?? "";
+    const stage = url.searchParams.get("stage") ?? "";
+    const statusGiven = url.searchParams.has("status");
+    const statuses = (url.searchParams.get("status") ?? "").split(",").filter(Boolean);
+    const chat = url.searchParams.get("chat") ?? "";
+    const groupID = (url.searchParams.get("group_id") ?? "").trim();
+    const person = (url.searchParams.get("person") ?? "").trim();
+    const search = (url.searchParams.get("q") ?? "").trim();
+    const model = (url.searchParams.get("model") ?? "").trim();
+    const since = Number(url.searchParams.get("since") ?? 0) * 1000;
+    const manualOnly = url.searchParams.get("manual") === "1";
+    const memoryChangesOnly = url.searchParams.get("memory_changes") === "1";
+    const styleUpdatedOnly = url.searchParams.get("style_updated") === "1";
+    const beforeID = Number(url.searchParams.get("before_id") ?? 0);
+    const limit = Number(url.searchParams.get("limit") ?? 40);
+
+    const searchable = (item: MemoryLedgerRecord) =>
+      [
+        item.session,
+        item.group_id,
+        item.summary_note,
+        item.model,
+        item.trigger_reason,
+        item.style_preview,
+        ...item.participants.flatMap((p) => [p.user_id, p.sender_name]),
+        ...item.memory_changes.flatMap((c) => [c.key, c.topic, c.entity, c.content, c.reason])
+      ].join("\n");
+
+    const matchedAll = demoMemoryLedger.filter(
+      (item) =>
+        (!profile || item.bot_profile_id === profile) &&
+        (!stage || item.stage === stage) &&
+        (!statusGiven || statuses.includes(item.status)) &&
+        (!chat || item.chat_kind === chat) &&
+        (!groupID || item.group_id === groupID) &&
+        (!person || item.participants.some((p) => p.user_id.includes(person) || (p.sender_name ?? "").includes(person))) &&
+        (!search || searchable(item).includes(search)) &&
+        (!model || (item.model ?? "").includes(model)) &&
+        (!since || Date.parse(item.created_at) >= since) &&
+        (!manualOnly || Boolean(item.manual)) &&
+        (!memoryChangesOnly || item.memory_change_count > 0) &&
+        (!styleUpdatedOnly || Boolean(item.style_updated))
+    );
+
+    const summary: MemoryLedgerSummary = matchedAll.reduce<MemoryLedgerSummary>(
+      (acc, item) => {
+        acc.total_runs += 1;
+        if (item.stage === "dream") acc.dream_runs += 1;
+        else acc.window_runs += 1;
+        if (item.status === "applied") acc.applied_runs += 1;
+        if (item.status === "failed") acc.failed_runs += 1;
+        acc.memory_changes += item.memory_change_count;
+        acc.portrait_changes += item.portrait_change_count;
+        acc.favorability_changes += item.favorability_change_count;
+        if (item.style_updated) acc.style_updates += 1;
+        acc.input_tokens += item.input_tokens;
+        acc.cached_input_tokens += item.cached_input_tokens;
+        acc.output_tokens += item.output_tokens;
+        acc.total_tokens += item.total_tokens;
+        return acc;
+      },
+      {
+        total_runs: 0,
+        window_runs: 0,
+        dream_runs: 0,
+        applied_runs: 0,
+        failed_runs: 0,
+        memory_changes: 0,
+        portrait_changes: 0,
+        favorability_changes: 0,
+        style_updates: 0,
+        input_tokens: 0,
+        cached_input_tokens: 0,
+        output_tokens: 0,
+        total_tokens: 0
+      }
+    );
+
+    const pagedSource = beforeID > 0 ? matchedAll.filter((item) => item.id < beforeID) : matchedAll;
+    const records = pagedSource.slice(0, limit);
+    const next_before_id = pagedSource.length > limit ? records[records.length - 1]?.id : undefined;
+    const group_names: Record<string, string> = {
+      "100200301": "核心研发群",
+      "100200519": "创作水群",
+      "100200418": "测试沙盒群",
+      "-100200620": "Telegram 频道群"
+    };
+    return json({ records, summary, group_names, next_before_id });
+  }
+
   if (path === "/api/assistant/users") {
     const keyword = (url.searchParams.get("q") ?? "").trim();
     const matched = demoUsers.filter((user) => !keyword || user.user_id.includes(keyword) || (user.display_name ?? "").includes(keyword));
@@ -2917,7 +3298,8 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       // 这种一眼假的数字。
       replied: hasScope ? scopedBase.filter((event) => event.decision === "replied").length : 50,
       not_replied: hasScope ? scopedBase.filter((event) => event.decision === "not_replied").length : 602,
-      pending: 0, errors: hasScope ? scopedBase.filter((event) => event.decision === "error").length : 1, llm_calls: hasScope ? scopedBase.reduce((sum, item) => sum + (item.llm_calls ?? 0), 0) : 49, input_tokens: hasScope ? scopedBase.reduce((sum, item) => sum + (item.input_tokens ?? 0), 0) : 232_773, output_tokens: hasScope ? scopedBase.reduce((sum, item) => sum + (item.output_tokens ?? 0), 0) : 10_732, total_tokens: hasScope ? scopedBase.reduce((sum, item) => sum + (item.total_tokens ?? 0), 0) : 243_505, page: 1, limit: 50, has_more: false,
+      processing: hasScope ? scopedBase.filter((event) => event.decision === "processing").length : 0,
+      pending: hasScope ? scopedBase.filter((event) => event.decision === "pending").length : 0, errors: hasScope ? scopedBase.filter((event) => event.decision === "error").length : 1, llm_calls: hasScope ? scopedBase.reduce((sum, item) => sum + (item.llm_calls ?? 0), 0) : 49, input_tokens: hasScope ? scopedBase.reduce((sum, item) => sum + (item.input_tokens ?? 0), 0) : 232_773, output_tokens: hasScope ? scopedBase.reduce((sum, item) => sum + (item.output_tokens ?? 0), 0) : 10_732, total_tokens: hasScope ? scopedBase.reduce((sum, item) => sum + (item.total_tokens ?? 0), 0) : 243_505, page: 1, limit: 50, has_more: false,
       // 演示里也带上会话筛选器：以前这里没有 groups，下拉框永远只有「全部会话」，
       // 看不出真实排版。
       group: url.searchParams.get("group") ?? "",

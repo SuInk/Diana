@@ -67,7 +67,7 @@ func TestGroupPromptRejectsForeignBotWithoutContextNamespace(t *testing.T) {
 	if history := r.promptContextHistory(second, r.effectiveConfigForEvent(second)); len(history) != 0 {
 		t.Fatal("foreign profile leaked through short history fallback")
 	}
-	stable, _ := r.stableGroupHistory(context.Background(), second, r.effectiveConfigForEvent(second), []MessageEvent{first}, true, nil)
+	stable := r.stableGroupHistory(context.Background(), second, r.effectiveConfigForEvent(second), []MessageEvent{first}, true, nil)
 	if len(stable) != 0 {
 		t.Fatal("foreign profile persisted")
 	}
@@ -116,7 +116,7 @@ func TestGroupPromptCheckpointPersistsAndRestores(t *testing.T) {
 	}
 }
 
-func TestGroupPromptSurvivesRestartAndKeepsCrossGroupInTail(t *testing.T) {
+func TestGroupPromptSurvivesRestart(t *testing.T) {
 	ctx := context.Background()
 	store := &promptSessionTestStore{memoryMessageHistoryStore: newMemoryMessageHistoryStore(), states: map[string]GroupPromptSession{}}
 	cfg := BotConfig{BotAccount: "bot", CrossGroupMemoryEnabled: boolPointer(true)}.WithDefaults()
@@ -131,14 +131,9 @@ func TestGroupPromptSurvivesRestartAndKeepsCrossGroupInTail(t *testing.T) {
 	first.MessageID = "old"
 	first.Time = 50
 	first.RawMessage = "共享旧消息"
-	cross := first
-	cross.GroupID = "two"
-	cross.MessageID = "cross"
-	cross.crossGroupContext = true
-	cross.RawMessage = "外群资料"
-	a, tail := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{cross, first}, true, nil)
-	if len(a) != 1 || len(tail) != 1 || strings.Contains(a[0].Content, "外群") {
-		t.Fatalf("stable=%v tail=%v", a, tail)
+	a := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first}, true, nil)
+	if len(a) != 1 {
+		t.Fatalf("stable=%v", a)
 	}
 	s := r.groupPromptSession(current)
 	s.rememberTools([]string{"read_file", "search"})
@@ -147,20 +142,14 @@ func TestGroupPromptSurvivesRestartAndKeepsCrossGroupInTail(t *testing.T) {
 	if store.loads != 1 {
 		t.Fatalf("loaded %d times", store.loads)
 	}
-	for _, entry := range s.data.History {
-		if strings.Contains(entry.Messages[0].Content, "外群") {
-			t.Fatal("cross-group memory persisted")
-		}
-	}
 	r = newRuntime()
 	current.UserID = "bob" // public group history/tool discovery belongs to the group
 	second := first
 	second.MessageID = "new"
 	second.Time = 75
 	second.RawMessage = "新增群消息"
-	cross.RawMessage = "本轮其他检索结果"
-	b, tail := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first, cross, second}, true, nil)
-	if len(b) != 2 || len(tail) != 1 || promptCacheCanonicalMessage(a[0]) != promptCacheCanonicalMessage(b[0]) {
+	b := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first, second}, true, nil)
+	if len(b) != 2 || promptCacheCanonicalMessage(a[0]) != promptCacheCanonicalMessage(b[0]) {
 		t.Fatalf("prefix changed: %v %v", a, b)
 	}
 	s = r.groupPromptSession(current)
@@ -173,11 +162,6 @@ func TestGroupPromptSurvivesRestartAndKeepsCrossGroupInTail(t *testing.T) {
 		if len(r.groupPromptSession(other).loadedTools()) != 0 {
 			t.Fatal("session leaked tools")
 		}
-	}
-	cfg.CrossGroupMemoryEnabled = boolPointer(false)
-	_, tail = r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first, cross, second}, true, nil)
-	if len(tail) != 0 {
-		t.Fatal("disabled cross-group data retained")
 	}
 }
 
@@ -195,8 +179,7 @@ func TestGroupPromptLateHistoryAppendsAndDeletedOrEditedHistoryInvalidates(t *te
 	b := makeEvent("b", "second", 60)
 	late := makeEvent("late", "backfill", 40)
 	project := func(items ...MessageEvent) []llm.Message {
-		out, _ := r.stableGroupHistory(context.Background(), e, r.effectiveConfigForEvent(e), items, true, nil)
-		return out
+		return r.stableGroupHistory(context.Background(), e, r.effectiveConfigForEvent(e), items, true, nil)
 	}
 	first := project(a, b)
 	next := project(late, a, b)
@@ -252,7 +235,7 @@ func TestTurnHistorySkipsSenderMessagesAfterTrigger(t *testing.T) {
 	if !skip["50004"] || !skip["50009"] || skip["50001"] || skip["50003"] {
 		t.Fatalf("skip = %v", skip)
 	}
-	stable, _ := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
+	stable := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
 	var joined strings.Builder
 	for _, message := range stable {
 		joined.WriteString(message.Content)
@@ -335,7 +318,7 @@ func TestStableGroupHistoryCoalescesConsecutiveBotReplies(t *testing.T) {
 	}
 
 	history := []MessageEvent{userMsg, b1, b2, b3, proactive, later, otherQuote}
-	stable, _ := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
+	stable := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
 
 	var sendTexts []string
 	toolCalls := 0
@@ -366,7 +349,7 @@ func TestStableGroupHistoryCoalescesConsecutiveBotReplies(t *testing.T) {
 			}
 		}
 	}
-	again, _ := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
+	again := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
 	if len(again) != len(stable) {
 		t.Fatalf("second render drifted: %d vs %d", len(again), len(stable))
 	}

@@ -7,7 +7,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 )
 
 // recordingEvaluationMemory 在内存画像之外记下每一次评估。
@@ -48,12 +47,20 @@ func runEvaluationForTest(t *testing.T, reply string, score int) RelationshipEva
 	provider := &capturingLLMProvider{reply: reply}
 	memory := &recordingEvaluationMemory{memoryUserMemoryStore: newMemoryUserMemoryStore()}
 	memory.profiles["user"] = UserMemoryProfile{UserID: "user", Favorability: score}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	structured := &testStructuredMemoryStore{}
+	runtime := NewRuntime(BotConfig{ID: "bot-a", BotAccount: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetUserMemoryStore(memory)
+	runtime.SetStructuredMemoryStore(structured)
 	event := evaluationTestEvent()
-	<-runtime.enqueueRelationshipEvaluation(event, PlainText(event.Segments))
+	_ = runtime.processEventMemoryJobs(context.Background(), structured, []MemoryJobPayload{{
+		Kind:      MemoryJobEvent,
+		ProfileID: event.ProfileID,
+		Session:   sessionKey(event),
+		GroupID:   event.GroupID,
+		Event:     event,
+	}})
 	records := memory.snapshot()
 	if len(records) != 1 {
 		t.Fatalf("records = %#v", records)
@@ -61,9 +68,9 @@ func runEvaluationForTest(t *testing.T, reply string, score int) RelationshipEva
 	return records[0]
 }
 
-// 每一次后台评估都要留下记录，不只是分数真的变了的那些。
+// 每一次短窗合批里的关系评估都要留下记录，不只是分数真的变了的那些。
 func TestRelationshipEvaluationRecordsEveryOutcome(t *testing.T) {
-	changed := runEvaluationForTest(t, `{"should_update":true,"delta":2,"confidence":0.9,"reason":"真诚感谢"}`, 10)
+	changed := runEvaluationForTest(t, `{"memories":[],"relationships":[{"user_id":"user","should_update":true,"delta":2,"confidence":0.9,"reason":"真诚感谢"}]}`, 10)
 	if changed.Status != RelationshipEvaluationChanged || changed.ProposedDelta != 2 || changed.AppliedDelta != 2 ||
 		changed.BeforeScore != 10 || changed.AfterScore != 12 || changed.Reason != "真诚感谢" || changed.Model != "test" {
 		t.Fatalf("changed = %#v", changed)
@@ -73,12 +80,12 @@ func TestRelationshipEvaluationRecordsEveryOutcome(t *testing.T) {
 		t.Fatalf("changed identity = %#v", changed)
 	}
 
-	low := runEvaluationForTest(t, `{"should_update":true,"delta":3,"confidence":0.5,"reason":"不太确定"}`, 10)
+	low := runEvaluationForTest(t, `{"memories":[],"relationships":[{"user_id":"user","should_update":true,"delta":3,"confidence":0.5,"reason":"不太确定"}]}`, 10)
 	if low.Status != RelationshipEvaluationLowConfidence || low.ProposedDelta != 3 || low.AppliedDelta != 0 || low.AfterScore != 10 {
 		t.Fatalf("low confidence = %#v", low)
 	}
 
-	unchanged := runEvaluationForTest(t, `{"should_update":false,"delta":0,"confidence":0.95,"reason":"普通闲聊"}`, 10)
+	unchanged := runEvaluationForTest(t, `{"memories":[],"relationships":[{"user_id":"user","should_update":false,"delta":0,"confidence":0.95,"reason":"普通闲聊"}]}`, 10)
 	if unchanged.Status != RelationshipEvaluationUnchanged || unchanged.AppliedDelta != 0 {
 		t.Fatalf("unchanged = %#v", unchanged)
 	}
@@ -89,43 +96,16 @@ func TestRelationshipEvaluationRecordsEveryOutcome(t *testing.T) {
 	}
 }
 
-// 同一次评估记下的画像跟着这条记录走，分数没动也要看得到。
+// 同一次短窗评估记下的画像跟着这条记录走，分数没动也要看得到。
 func TestRelationshipEvaluationRecordsPortrait(t *testing.T) {
-	record := runEvaluationForTest(t, `{"should_update":false,"delta":0,"confidence":0.95,"reason":"自我介绍",`+
+	record := runEvaluationForTest(t, `{"memories":[],"relationships":[{"user_id":"user","should_update":false,"delta":0,"confidence":0.95,"reason":"自我介绍",`+
 		`"portrait":[{"field":"occupation","value":"程序员","source":"stated","confidence":0.9},`+
-		`{"field":"hobbies","value":"可能喜欢猫","source":"inferred","confidence":0.5}]}`, 10)
+		`{"field":"hobbies","value":"可能喜欢猫","source":"inferred","confidence":0.5}]}]}`, 10)
 	if record.Status != RelationshipEvaluationUnchanged || len(record.Portrait) != 1 {
 		t.Fatalf("record = %#v", record)
 	}
 	if got := record.Portrait[0]; got.Field != "occupation" || got.Value != "程序员" || got.Label == "" || got.Source != "stated" {
 		t.Fatalf("portrait = %#v", got)
-	}
-}
-
-// 后台评估排满时这一轮跳过，不拖慢回复，但也得有一条记录。
-func TestRelationshipEvaluationRecordsSaturationSkip(t *testing.T) {
-	memory := &recordingEvaluationMemory{memoryUserMemoryStore: newMemoryUserMemoryStore()}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return &capturingLLMProvider{reply: `{"should_update":true,"delta":1,"confidence":0.9,"reason":"x"}`}, nil
-	})
-	runtime.SetUserMemoryStore(memory)
-	logs := &captureAppLogs{}
-	runtime.SetAppLogWriter(logs)
-	for range cap(runtime.relationshipEvalSem) {
-		runtime.relationshipEvalSem <- struct{}{}
-	}
-	event := evaluationTestEvent()
-	<-runtime.enqueueRelationshipEvaluation(event, PlainText(event.Segments))
-	deadline := time.Now().Add(2 * time.Second)
-	for (len(memory.snapshot()) == 0 || !hasAppLogAction(logs.entriesSnapshot(), "relationship_evaluation_skipped")) && time.Now().Before(deadline) {
-		time.Sleep(10 * time.Millisecond)
-	}
-	records := memory.snapshot()
-	if len(records) != 1 || records[0].Status != RelationshipEvaluationSkipped || records[0].Error == "" || records[0].UserID != "user" {
-		t.Fatalf("records = %#v", records)
-	}
-	if !hasAppLogAction(logs.entriesSnapshot(), "relationship_evaluation_skipped") {
-		t.Fatalf("skip not in the run log: %v", appLogActions(logs.entriesSnapshot()))
 	}
 }
 
