@@ -86,11 +86,9 @@ type appendContextLog struct {
 	model string
 }
 
-// appendContextVerifyReminder 每轮续接都插在当前消息前面，不参与「和上一版一样就
-// 不发」。查证规则写在头部，续接后离当前消息隔着好几轮对话，前几轮又多是直接回答，
-// 模型容易照着接着凭印象答。10-27 回放「我当时不是说过…」那一轮：现布局 5 次查了
-// 2 次，续接不加提醒 3 次查 1 次，加了提醒 6 次都先查聊天记录。
-const appendContextVerifyReminder = "【本轮提醒】只有对方明确提到以前聊过/做过的具体事，或问需要核实的外部事实时，才先查聊天记录、记忆或搜索再答；日常接梗、谐音调侃或随口闲聊直接回，不用翻历史记录，也别算着几点几分报精确时间差。"
+// casualVerificationExemptionRule 写在稳定系统头 <verification> 里，避免每轮续接重复
+// 追加【本轮提醒】导致前缀膨胀，同时防止日常闲聊被过度拉去翻历史或算时间差。
+const casualVerificationExemptionRule = "仅提及往事或需核实的外部事实时才先查；日常接梗闲聊直接回，不用翻历史记录，也不算精确时间差。"
 
 // appendContextMemoryTitle 是长期记忆块的开头，见 formatStructuredMemoryContextWithTokenBudgetDetailed。
 const appendContextMemoryTitle = "【关系、权限与分层长期记忆"
@@ -894,11 +892,6 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 		}
 		appended = append(appended, message)
 	}
-	// 当前消息带的注解（群聊篇幅等）、查证提醒和 Runner 加的输出前检查每轮照发，不走
-	// 「发过的不再发」：11-11 回放（swe-2，24 条，terra 盲评）连它们也去掉后回复中位字数
-	// 37 → 59、人设分 3.50 → 2.67，只多省约 540 token。贴着当前消息才压得住篇幅。
-	appended = append(appended[:len(appended)-1:len(appended)-1],
-		llm.Message{Role: llm.RoleSystem, Content: appendContextVerifyReminder}, appended[len(appended)-1])
 	decision.prefixTokens, decision.appendTokens = estimateMessagesTokens(log.prefix), estimateMessagesTokens(appended)
 	decision.overhead = log.overhead
 	if decision.fullTokens > 0 && decision.prefixTokens+decision.appendTokens > appendContextGrowthLimit*(decision.fullTokens+log.overhead) {

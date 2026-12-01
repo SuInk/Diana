@@ -959,6 +959,18 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if boolValue(cfg.PromptInjectPlaintextRules, true) {
 		appendPromptSection(&deliveryBuf, platformOutputRulesForConfig(cfg))
 	}
+	if PlatformSupportsRichText(cfg.Platform) {
+		appendPromptSection(&deliveryBuf, cfg.prompt(promptReplyRichTextLayoutSpec))
+	}
+	switch event.Kind {
+	case EventKindGroup:
+		appendPromptSection(&deliveryBuf, cfg.prompt(promptReplyCasualTakeSpec))
+		if replyReferenceMode(cfg) == ReplyDecorationAuto {
+			appendPromptSection(&deliveryBuf, replyAutoQuoteHeadRule)
+		}
+	case EventKindPrivate:
+		appendPromptSection(&deliveryBuf, cfg.prompt(promptReplyPrivateCasualTakeSpec))
+	}
 
 	if agentEnabled && tools.Owner && hasTool("llm_config") {
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolLLMConfigSpec))
@@ -1063,6 +1075,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	// <verification> 统一放事实验证与自我核查底线。
 	appendPromptSection(&verifyBuf, cfg.prompt(promptToolFindingsSpec))
 	appendPromptSection(&verifyBuf, cfg.prompt(promptFactVerificationSpec))
+	appendPromptSection(&verifyBuf, casualVerificationExemptionRule)
 	appendPromptSection(&verifyBuf, cfg.prompt(promptSelfCharacterizationSpec))
 	appendPromptSection(&verifyBuf, cfg.prompt(promptSelfObservationSpec))
 	appendPromptSection(&verifyBuf, selfConnectionPromptForConfig(cfg))
@@ -1176,8 +1189,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 			appendPromptSection(&tail, "【当前消息命中的配置别名】"+cfg.promptf(promptMatchedAliasSpec, map[string]string{"aliases": matched}))
 		}
 	}
-	// 语气锚点留在尾部最后，带独立标题供续接去重；每轮临近生成的人设口吻由
-	// 【输出前检查】里的 personaVoiceDigest 接力守住。
+	// 语气锚点留在尾部最后，带独立标题供续接去重。
 	appendPromptSection(&tail, "【收尾人设提醒】\n"+personaClosingAnchor(cfg))
 	return builder.String(), joinPromptSections(speakerToolRulesBlock(speakerRules.String()), strings.TrimSpace(tail.String()))
 }

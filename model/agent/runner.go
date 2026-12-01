@@ -273,9 +273,10 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		promptTokens += llm.EstimateMessageTokens(message)
 	}
 
-	// lastResponse 是最后一次实际发出的请求的回复。turnBase 是这一轮第一次实际发出的
-	// 请求，laterInterjections 是那之后补进来的同一人发言；收尾时和 lastResponse 拼成
-	// Response.Transcript 给下一轮续接，这一轮的工具步骤不进去，见 transcriptAfter。
+	// lastResponse 是最后一次实际发出的请求的回复。turnBase 是这一轮进入 PrepareRequest
+	// 之前的稳定请求快照（不含每轮临时附在末尾的状态/提醒），laterInterjections 是那之后补
+	// 进来的同一人发言；收尾时和 lastResponse 拼成 Response.Transcript 给下一轮续接，这一
+	// 轮的工具步骤和临时尾部提示都不进历史前缀，见 transcriptAfter。
 	var lastResponse *llm.GenerateResponse
 	var turnBase, laterInterjections []llm.Message
 	var steps []Step
@@ -445,7 +446,7 @@ run:
 		if err == nil && resp != nil {
 			lastResponse = resp
 			if turnBase == nil {
-				turnBase = append([]llm.Message(nil), planningRequest.Messages...)
+				turnBase = append([]llm.Message(nil), messages...)
 			}
 		}
 		if err == nil && resp != nil && len(resp.ToolCalls) == 0 {
@@ -1152,7 +1153,7 @@ run:
 		if err == nil && resp != nil {
 			lastResponse = resp
 			if turnBase == nil {
-				turnBase = append([]llm.Message(nil), prepared.Messages...)
+				turnBase = append([]llm.Message(nil), messages...)
 			}
 		}
 		if err == nil && resp != nil && len(resp.ToolCalls) == 0 {
