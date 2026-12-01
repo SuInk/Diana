@@ -40,6 +40,7 @@ const speechAPIHosts: [string, string][] = [
   ["novelai.net", "novelai"]
 ];
 export const builtinSpeechAPIs: Record<string, string> = {
+  "builtin:cosyvoice": "cosyvoice_local",
   "builtin:edge-tts": "edge",
   "builtin:google-translate-tts": "google_translate",
   "builtin:whisper-cli": "whisper_cli"
@@ -149,8 +150,8 @@ export function mediaParamFields(role: string, api: string, builtin = false): Me
     if (!builtin) fields.push({ key: "api", label: "接口", placeholder: "按地址自动", options: transcriptionAPIOptions });
     if (api === "whisper_cli") {
       fields.push(
-        { key: "command", label: "命令", placeholder: "whisper-cli" },
-        { key: "model_path", label: "模型文件", placeholder: "/path/to/ggml-small.bin" }
+        { key: "command", label: "命令", placeholder: "留空自动使用本地语音引擎中心的 whisper-cli" },
+        { key: "model_path", label: "模型文件", placeholder: "留空自动使用本地语音引擎中心已选档位" }
       );
     }
     fields.push({ key: "language", label: "语言", placeholder: "留空自动识别，如 zh" });
@@ -168,6 +169,7 @@ export function mediaParamFields(role: string, api: string, builtin = false): Me
     openai: "alloy / 说话人", elevenlabs: "voice_id", breeze: "voice_id，如 voc_kgj4fsfnqmf4", mimo: "mimo_default / 冰糖 / 茉莉", deepseek: "stella（女，默认）/ tide（男）", minimax: "voice_id，如 female-shaonv",
     volcengine: "音色代号，如 BV001_streaming", dashscope: "Cherry / longxiaochun", fishaudio: "声音模型 reference_id",
     azure: "zh-CN-XiaoxiaoNeural", gemini: "Kore / Puck", novelai: "Aini", edge: "zh-CN-XiaoxiaoNeural",
+    cosyvoice_local: "留空用本地引擎中心默认激活音色，或填声音卡名称/ID",
     google_translate: "语言代码，如 zh-CN", gsvi: "整合包里的角色名", custom_http: "填进模板的 {{voice}}"
   };
   if (api !== "gpt_sovits") fields.push({ key: "voice", label: api === "google_translate" ? "语言" : "音色", placeholder: voicePlaceholder[api] ?? "音色" });
@@ -179,7 +181,7 @@ export function mediaParamFields(role: string, api: string, builtin = false): Me
   const fallbackFormat: Record<string, string> = { mimo: "wav", custom_http: "wav" };
   if (formats[api]) fields.push({ key: "format", label: "格式", placeholder: "默认", options: formatOptions(formats[api], fallbackFormat[api] ?? "mp3") });
   if (!["google_translate", "novelai", "deepseek"].includes(api)) fields.push({ key: "speed", label: "语速", placeholder: api === "breeze" ? "0.5–2.0，默认 1.0" : "1.0" });
-  if (["openai", "breeze", "mimo", "gemini", "azure"].includes(api)) fields.push({ key: "instructions", label: api === "azure" ? "说话风格" : "语气说明", placeholder: api === "azure" ? "cheerful / sad" : "可选" });
+  if (["openai", "breeze", "mimo", "gemini", "azure", "cosyvoice_local"].includes(api)) fields.push({ key: "instructions", label: api === "azure" ? "说话风格" : "语气说明", placeholder: api === "azure" ? "cheerful / sad" : api === "cosyvoice_local" ? "可选，如 温柔 / 开心 / 唱歌" : "可选" });
   const extra: Record<string, MediaParamField[]> = {
     breeze: [{ key: "language", label: "语言", placeholder: "可选，如 zh / en" }],
     gpt_sovits: [
@@ -222,7 +224,7 @@ export function mediaParamFields(role: string, api: string, builtin = false): Me
   fields.push(...(extra[api] ?? []));
   fields.push(
     { key: "timeout_seconds", label: "超时（秒）", placeholder: "60" },
-    { key: "send_mode", label: "发送模式", placeholder: "按需", options: [{ value: "", label: "按需：用户要语音时才发" }, { value: "always", label: "常驻：回复都用语音发" }], hint: "常驻时带链接、图片、@ 的回复仍发文字；仅 QQ。" },
+    { key: "send_mode", label: "发送模式", placeholder: "按需", options: [{ value: "", label: "按需：用户要语音时才发" }, { value: "mirror", label: "跟随：对方发语音时自动回语音" }, { value: "always", label: "常驻：回复都用语音发" }], hint: "带链接、图片、@ 的回复仍发文字；仅 QQ。" },
     { key: "max_chars", label: "单次字数上限", placeholder: "500" }
   );
   return fields;
@@ -253,6 +255,7 @@ export const speechServices: SpeechServiceOption[] = [
 // speechAPILabel 是接口形态的显示名，不带括号里的路径说明，供列表摘要用。
 export function speechAPILabel(role: "tts" | "stt", api: string): string {
   if (api === "whisper_cli") return "本机 Whisper";
+  if (api === "cosyvoice_local") return "本机 CosyVoice 2";
   const option = (role === "stt" ? transcriptionAPIOptions : speechAPIOptions).find((item) => item.value === api);
   return (option?.label ?? api).replace(/（\/audio\/[a-z]+）$/, "");
 }

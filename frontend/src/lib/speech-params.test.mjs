@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { speechServiceFields, mediaParamFields, resolveSpeechAPI, updateSpeechParam } from "./speech-params.ts";
+import { builtinSpeechAPIs, speechAPILabel, speechServiceFields, mediaParamFields, resolveSpeechAPI, updateSpeechParam } from "./speech-params.ts";
 
 test("provider speech settings expose service fields without robot behavior", () => {
   const fields = speechServiceFields("tts", {}, "https://api.breeze.blue/v1");
@@ -53,4 +53,15 @@ test("video slot shows only the fields the selected vendor needs", () => {
   // 提供商页的视频服务参数用同一套字段，不按地址猜接口。
   assert.deepEqual(speechServiceFields("video", { api: "kling" }, "https://api.minimax.io").map(field => field.key), keys("kling"));
   assert.deepEqual(speechServiceFields("video", {}, "https://api.minimax.io").map(field => field.key), keys(""));
+});
+
+test("builtin local cosyvoice and whisper expose managed-friendly fields", () => {
+  assert.equal(builtinSpeechAPIs["builtin:cosyvoice"], "cosyvoice_local");
+  assert.equal(speechAPILabel("tts", "cosyvoice_local"), "本机 CosyVoice 2");
+  const cosyKeys = mediaParamFields("tts", "cosyvoice_local", true).map(field => field.key);
+  assert.deepEqual(cosyKeys, ["voice", "speed", "instructions", "timeout_seconds", "send_mode", "max_chars"]);
+  const whisperFields = mediaParamFields("stt", "whisper_cli", true);
+  assert.match(whisperFields.find(field => field.key === "model_path").placeholder, /自动使用/);
+  const sendMode = mediaParamFields("tts", "cosyvoice_local", true).find(field => field.key === "send_mode");
+  assert.ok(sendMode.options.some(option => option.value === "mirror"));
 });

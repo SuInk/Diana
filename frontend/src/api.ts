@@ -1332,12 +1332,13 @@ async function performRequestJSON<T>(url: string, init?: RequestInit): Promise<T
   const pending = (async () => {
     let response: Response;
     try {
+      const isFormData = typeof FormData !== "undefined" && init?.body instanceof FormData;
       response = await fetch(url, {
+        ...init,
         headers: {
-          "Content-Type": "application/json",
+          ...(isFormData ? {} : { "Content-Type": "application/json" }),
           ...(init?.headers ?? {})
-        },
-        ...init
+        }
       });
     } catch {
       // fetch 只在网络层失败时抛：服务没起、端口不通、被拦下来了。
@@ -1592,6 +1593,165 @@ export interface BuiltinEmbeddingStatus {
 
 export function getBuiltinEmbeddingStatus(): Promise<BuiltinEmbeddingStatus> {
   return requestJSON<BuiltinEmbeddingStatus>("/api/llm/builtin-embedding");
+}
+
+export type VoiceEngineID = "whisper" | "cosyvoice" | "seedvc";
+export type VoiceEngineMirrorMode = "auto" | "mirror" | "huggingface";
+export type VoiceEngineState = "not_installed" | "installing" | "sleeping" | "ready" | "starting" | "running" | "failed";
+
+export interface WhisperTierStatus {
+  id: string;
+  label: string;
+  file_name: string;
+  approx_bytes: number;
+  description: string;
+  installed: boolean;
+  size_bytes?: number;
+  active: boolean;
+}
+
+export interface VoiceEngineSettings {
+  mirror_mode: VoiceEngineMirrorMode;
+  idle_timeout_minutes: number;
+  whisper_tier: string;
+  active_voice_id?: string;
+}
+
+export interface VoicePackItem {
+  id: string;
+  name: string;
+  prompt_text?: string;
+  duration_seconds?: number;
+  size_bytes: number;
+  created_at: string;
+}
+
+export interface VoiceEngineStatus {
+  id: VoiceEngineID;
+  name: string;
+  role: "stt" | "tts" | "sing";
+  summary: string;
+  vram_hint: string;
+  state: VoiceEngineState;
+  installed: boolean;
+  daemon_managed: boolean;
+  stage?: string;
+  downloaded_bytes?: number;
+  total_bytes?: number;
+  percent?: number;
+  device?: string;
+  endpoint?: string;
+  pid?: number;
+  active_requests?: number;
+  last_used_at?: string;
+  idle_sleep_at?: string;
+  disk_bytes?: number;
+  binary_ready?: boolean;
+  binary_source?: string;
+  selected_tier?: string;
+  tiers?: WhisperTierStatus[];
+  error?: string;
+}
+
+export interface VoiceSlotBindingSummary {
+  bot_id: string;
+  bot_name: string;
+  tts_profile?: string;
+  stt_profile?: string;
+}
+
+export interface VoiceEngineSnapshot {
+  root_dir: string;
+  platform: string;
+  settings: VoiceEngineSettings;
+  engines: VoiceEngineStatus[];
+  voices: VoicePackItem[];
+  slot_bindings: VoiceSlotBindingSummary[];
+}
+
+export function getVoiceEngines(): Promise<VoiceEngineSnapshot> {
+  return requestJSON<VoiceEngineSnapshot>("/api/llm/voice-engines");
+}
+
+export function saveVoiceEngineSettings(settings: VoiceEngineSettings): Promise<VoiceEngineSnapshot> {
+  return requestJSON<VoiceEngineSnapshot>("/api/llm/voice-engines/settings", {
+    method: "POST",
+    body: JSON.stringify(settings)
+  });
+}
+
+export function runVoiceEngineAction(payload: {
+  engine: VoiceEngineID;
+  action: "install" | "cancel" | "uninstall" | "wakeup" | "sleep";
+  tier?: string;
+}): Promise<VoiceEngineSnapshot> {
+  return requestJSON<VoiceEngineSnapshot>("/api/llm/voice-engines/action", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function uploadVoiceEnginePack(formData: FormData): Promise<VoiceEngineSnapshot> {
+  return requestJSON<VoiceEngineSnapshot>("/api/llm/voice-engines/voices", {
+    method: "POST",
+    body: formData
+  });
+}
+
+export function deleteVoiceEnginePack(id: string): Promise<VoiceEngineSnapshot> {
+  return requestJSON<VoiceEngineSnapshot>("/api/llm/voice-engines/voices/delete", {
+    method: "POST",
+    body: JSON.stringify({ id })
+  });
+}
+
+export function applyVoiceEngineSlot(payload: {
+  engine: VoiceEngineID;
+  bot_id?: string;
+  overwrite?: boolean;
+}): Promise<VoiceEngineSnapshot> {
+  return requestJSON<VoiceEngineSnapshot>("/api/llm/voice-engines/apply-slot", {
+    method: "POST",
+    body: JSON.stringify(payload)
+  });
+}
+
+export function voiceEngineAudioURL(id: string): string {
+  return `/api/llm/voice-engines/voices/${encodeURIComponent(id)}/audio`;
+}
+
+export interface VoiceEngineTestResult {
+  engine: VoiceEngineID;
+  ok: boolean;
+  duration_ms: number;
+  device?: string;
+  detail?: string;
+  transcript?: string;
+  audio_base64?: string;
+  media_type?: string;
+}
+
+export function testVoiceEngine(payload: {
+  engine: VoiceEngineID;
+  text?: string;
+  instruct?: string;
+  file?: File | null;
+}): Promise<VoiceEngineTestResult> {
+  if (payload.file) {
+    const fd = new FormData();
+    fd.append("engine", payload.engine);
+    if (payload.text) fd.append("text", payload.text);
+    if (payload.instruct) fd.append("instruct", payload.instruct);
+    fd.append("file", payload.file);
+    return requestJSON<VoiceEngineTestResult>("/api/llm/voice-engines/test", {
+      method: "POST",
+      body: fd
+    });
+  }
+  return requestJSON<VoiceEngineTestResult>("/api/llm/voice-engines/test", {
+    method: "POST",
+    body: JSON.stringify({ engine: payload.engine, text: payload.text, instruct: payload.instruct })
+  });
 }
 
 export function exportConfig(): Promise<LLMConfig> {

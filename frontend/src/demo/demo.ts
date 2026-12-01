@@ -4,6 +4,7 @@
 import { trustedLoginDemoResponse } from './trusted-login-demo';
 import { extensionDemoResponse } from './extension-demo';
 import { adminChatDemoResponse } from './admin-chat-demo';
+import { voiceEngineDemoResponse } from './voice-engine-demo';
 import { mergeResolverDemoSettings, resolverDemoManifest, resolverDemoTestResponse } from './resolver-demo';
 // 和后端登记表逐字相同的提示词目录，由 webui/demo_prompt_catalog_test.go 生成并校验。
 import demoPromptCatalogData from './demo-prompt-catalog.json';
@@ -257,7 +258,7 @@ let plugins: PluginState[] = [
   { manifest: resolverDemoManifest, installed: true, enabled: false },
   {
     manifest: {
-      id: "official.music", name: "音乐增强", version: "0.3.5", description: "群里分享的音乐链接直接下成一条语音发出来；开启点歌后，模型也能按用户要求搜歌并发送。网易云、QQ 音乐并列，一家放不出来自动换下一家。仅 OneBot v11 支持语音。", official: true, built_in: true, permissions: ["模型工具", "网络请求", "文件写入", "消息发送"],
+      id: "official.music", name: "音乐增强", version: "0.3.6", description: "支持网易云和 QQ 音乐点歌、链接解析及本地 Seed-VC 机器人音色 AI 翻唱。OneBot QQ 和 QQ 官方机器人发送语音，Telegram 上传歌曲并使用原生音乐播放器，其他平台发送歌曲来源链接。", official: true, built_in: true, permissions: ["模型工具", "网络请求", "文件写入", "消息发送"],
       settings: [
         { key: "enabled_sources", label: "启用曲库", type: "multi_select", default: ["netease", "qq"], options: [{ value: "netease", label: "网易云音乐" }, { value: "qq", label: "QQ 音乐" }], description: "一首歌在这家是会员专享、在那家能试听是常事。勾多几家，一家放不出来就自动换下一家。" },
         { key: "preferred_source", label: "曲库优先级", type: "select", default: "", options: [{ value: "", label: "自动" }, { value: "netease", label: "网易云音乐" }, { value: "qq", label: "QQ 音乐" }], description: "点歌时先问哪家。自动按实测登录态排：会员有效的先问，登录但不是会员的其次，没填或失效的最后。选了某家就固定先问它。分享链接始终用链接自己的平台。" },
@@ -273,6 +274,7 @@ let plugins: PluginState[] = [
         { key: "max_file_mb", label: "最大文件", type: "number", default: 20, min: 1, max: 100, step: 1, unit: "MB" },
         { key: "timeout_seconds", label: "请求超时", type: "number", default: 45, min: 5, max: 180, step: 5, unit: "秒" },
         { key: "send_song_info", label: "同时发送歌曲信息", type: "bool", default: true, description: "在语音前补一条「歌名 - 歌手」，否则群里只看到一条不知道是什么的语音。" },
+        { key: "cover_mode", label: "机器人音色 AI 翻唱", type: "select", default: "on_demand", options: [{ value: "on_demand", label: "按需翻唱（用户要求自己唱时翻唱，普通点歌放原曲）" }, { value: "always", label: "全部翻唱（点歌一律用机器人音色唱）" }, { value: "off", label: "关闭翻唱（始终播放原曲）" }], description: "需先在「模型提供商 → 本地语音与唱歌引擎」一键安装 Seed-VC 并上传角色参考音频，推理闲置后自动休眠释放显存。" },
         { key: "silk_encoder_path", label: "Silk 编码器路径", type: "string", default: "", description: "填了就把音频转成 Tencent Silk 再发，只适合自己不做转码的 OneBot 客户端；SnowLuma 请留空。" }
       ]
     },
@@ -1620,6 +1622,8 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (trustedLogin) return trustedLogin;
   const adminChat = adminChatDemoResponse(url, method, body);
   if (adminChat) return adminChat;
+  const voiceEngine = voiceEngineDemoResponse(path, method, body, init);
+  if (voiceEngine) return voiceEngine;
 
   if (path === "/api/system/history-media") {
     if (method === "POST") {

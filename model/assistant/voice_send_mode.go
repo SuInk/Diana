@@ -31,14 +31,23 @@ func synthesizeVoiceReply(ctx context.Context, tool *dianaTTSTool, reply string)
 	return cq, nil
 }
 
-// persistentVoiceConfig 返回常驻语音模式下这条消息的合成工具和设置。只有语音合成
-// 插槽配了、发送模式是「常驻」、平台能发 QQ 语音时才生效。
+// persistentVoiceConfig 返回当前消息是否应自动合成为语音回复：
+//   - always（常驻）：所有可朗读回复均自动发语音；
+//   - mirror（跟随）：对方发语音或引用语音消息时自动切语音回复，发纯文字时保持文字回复。
 func (r *Runtime) persistentVoiceConfig(ctx context.Context, event MessageEvent) (*dianaTTSTool, voiceTTSSettings, bool) {
 	tool, settings, ok := r.voiceTTSToolForEvent(ctx, event)
-	if !ok || settings.SendMode != voiceTTSSendModeAlways {
+	if !ok {
 		return nil, voiceTTSSettings{}, false
 	}
-	return tool, settings, true
+	switch settings.SendMode {
+	case voiceTTSSendModeAlways:
+		return tool, settings, true
+	case voiceTTSSendModeMirror:
+		if hasRecordSegment(event.Segments) || (event.Quoted != nil && hasRecordSegment(event.Quoted.Segments)) {
+			return tool, settings, true
+		}
+	}
+	return nil, voiceTTSSettings{}, false
 }
 
 // persistentVoicePrompt 在常驻语音模式下提醒模型：回复会被念出来。

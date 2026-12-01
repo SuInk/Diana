@@ -46,7 +46,12 @@ const (
 	musicSettingMaxMB       = "max_file_mb"
 	musicSettingTimeout     = "timeout_seconds"
 	musicSettingSendInfo    = "send_song_info"
+	musicSettingCoverMode   = "cover_mode"
 	musicSettingSilkEncoder = "silk_encoder_path"
+
+	musicCoverOnDemand = "on_demand"
+	musicCoverAlways   = "always"
+	musicCoverOff      = "off"
 
 	defaultMusicBitrate     = 320000
 	defaultMusicMaxDuration = 600
@@ -171,6 +176,7 @@ type musicConfig struct {
 	MaxBytes        int64
 	Timeout         time.Duration
 	SendSongInfo    bool
+	CoverMode       string
 	OutputDir       string
 	FFmpegPath      string
 	SilkEncoder     string
@@ -265,8 +271,8 @@ func (p *MusicPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          musicPluginID,
 		Name:        "音乐增强",
-		Version:     "0.3.5",
-		Description: "支持网易云和 QQ 音乐点歌及链接解析。OneBot QQ 和 QQ 官方机器人发送语音，Telegram 上传歌曲并使用原生音乐播放器，其他平台发送歌曲来源链接。",
+		Version:     "0.3.6",
+		Description: "支持网易云和 QQ 音乐点歌、链接解析及本地 Seed-VC 机器人音色 AI 翻唱。OneBot QQ 和 QQ 官方机器人发送语音，Telegram 上传歌曲并使用原生音乐播放器，其他平台发送歌曲来源链接。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"agent:tool", "network:http", "file:write", "process:execute", "message:read", "message:send"},
@@ -407,6 +413,18 @@ func (p *MusicPlugin) Manifest() PluginManifest {
 				Description: "在语音前补一条「歌名 - 歌手」，否则群里只看到一条不知道是什么的语音。",
 			},
 			{
+				Key:     musicSettingCoverMode,
+				Label:   "机器人音色 AI 翻唱",
+				Type:    PluginSettingTypeSelect,
+				Default: musicCoverOnDemand,
+				Options: []PluginSettingOption{
+					{Value: musicCoverOnDemand, Label: "按需翻唱（用户要求自己唱时翻唱，普通点歌放原曲）"},
+					{Value: musicCoverAlways, Label: "全部翻唱（点歌一律用机器人音色唱）"},
+					{Value: musicCoverOff, Label: "关闭翻唱（始终播放原曲）"},
+				},
+				Description: "需先在「模型提供商 → 本地语音与唱歌引擎」一键安装 Seed-VC 并上传角色参考音频，推理闲置后自动休眠释放显存。",
+			},
+			{
 				Key:         musicSettingSilkEncoder,
 				Label:       "Silk 编码器路径",
 				Type:        PluginSettingTypeString,
@@ -493,13 +511,13 @@ func (p *MusicPlugin) Handle(ctx context.Context, req PluginRequest) (*PluginRes
 		}
 		return musicNoticeResponse(found, reason), nil
 	}
-	record, err := p.prepareSongVoice(ctx, cfg, playable, req.Event.Platform)
+	record, covered, err := p.prepareSongVoiceWithCover(ctx, cfg, playable, cfg.CoverMode == musicCoverAlways, false, 0, req.Event.Platform)
 	if err != nil {
 		return musicNoticeResponse(playable, err.Error()), nil
 	}
 	return &PluginResponse{
 		Handled: true,
-		Reply:   musicVoiceReply(cfg, playable, record),
+		Reply:   musicVoiceReplyWithCover(cfg, playable, record, covered),
 		Context: musicSongContext(p, playable, "已准备音频，按当前平台发送"),
 	}, nil
 }
@@ -580,11 +598,11 @@ func musicPlatformSendsAudio(platform string) bool {
 	return IsOneBotPlatform(platform)
 }
 
-// musicVoiceReply 把歌名和语音拼成一条待分条的回复。
+// musicVoiceReplyWithCover 把歌名和语音拼成一条待分条的回复，翻唱曲目附带 AI 翻唱标记。
 //
 // 中间那个换行是有用的：语音气泡不显示任何文字，自然分条会把它拆成「先一条歌名、
 // 再一条语音」两条消息，否则群里只看到一条不知道是什么的语音。
-func musicVoiceReply(cfg musicConfig, item song, record string) string {
+func musicVoiceReplyWithCover(cfg musicConfig, item song, record string, covered bool) string {
 	if !cfg.SendSongInfo {
 		return record
 	}
@@ -592,7 +610,11 @@ func musicVoiceReply(cfg musicConfig, item song, record string) string {
 	if title == "" {
 		return record
 	}
-	return "🎵 " + title + notificationSplitMarker + record
+	prefix := "🎵 "
+	if covered {
+		prefix = "🎤 AI 翻唱 · "
+	}
+	return prefix + title + notificationSplitMarker + record
 }
 
 // musicVoiceUnavailableReason 返回不发语音的原因，可以发就返回空串。
@@ -603,28 +625,70 @@ func musicVoiceUnavailableReason(cfg musicConfig, item song) string {
 	return ""
 }
 
-// prepareSongVoice 把一首歌做成可以直接发出去的 CQ record，下载、转码、共享
-// 都在这里，链接解析和点歌走的是同一条路。
-func (p *MusicPlugin) prepareSongVoice(ctx context.Context, cfg musicConfig, item song, platforms ...string) (string, error) {
-	if strings.TrimSpace(item.PlayURL) == "" {
-		return "", fmt.Errorf("拿不到可播放的音频")
+func (p *MusicPlugin) localVoiceEngine() LocalVoiceEngine {
+	p.mu.RLock()
+	rt := p.runtime
+	p.mu.RUnlock()
+	if rt == nil {
+		return nil
 	}
-	path, err := p.downloadAudio(ctx, cfg, item)
+	return rt.localVoiceEngine()
+}
+
+func (p *MusicPlugin) prepareSongVoice(ctx context.Context, cfg musicConfig, item song, platforms ...string) (string, error) {
+	record, _, err := p.prepareSongVoiceWithCover(ctx, cfg, item, false, false, 0, platforms...)
+	return record, err
+}
+
+// prepareSongVoiceWithCover 把一首歌做成可以直接发出去的 CQ record，下载、可选 AI 翻唱、转码、共享
+// 都在这里，链接解析和点歌走的是同一条路。
+func (p *MusicPlugin) prepareSongVoiceWithCover(ctx context.Context, cfg musicConfig, item song, wantCover, explicitCover bool, pitchShift int, platforms ...string) (string, bool, error) {
+	if strings.TrimSpace(item.PlayURL) == "" {
+		return "", false, fmt.Errorf("拿不到可播放的音频")
+	}
+	dlCtx, dlCancel := context.WithTimeout(ctx, cfg.Timeout)
+	path, err := p.downloadAudio(dlCtx, cfg, item)
+	dlCancel()
 	if err != nil {
 		log.Printf("music download failed: source=%s song=%s: %v", item.Source, item.ID, err)
 		// 代理没配好、出口不在大陆这类提示要带出去，聊天里才知道该去改代理；其余错误
 		// 带着本机缓存路径，只进日志。
 		if diagnostics, _ := ctx.Value(musicDiagnosticsKey{}).(*musicDiagnostics); diagnostics.proxyProblem() != "" {
-			return "", fmt.Errorf("下载音频失败：%s", diagnostics.proxyProblem())
+			return "", false, fmt.Errorf("下载音频失败：%s", diagnostics.proxyProblem())
 		}
-		return "", fmt.Errorf("下载音频失败")
+		return "", false, fmt.Errorf("下载音频失败")
+	}
+	covered := false
+	if wantCover && cfg.CoverMode != musicCoverOff {
+		engine := p.localVoiceEngine()
+		if engine == nil || !engine.SeedVCInstalled() {
+			if explicitCover {
+				cleanupLocalMediaFile(path)
+				return "", false, fmt.Errorf("本地 Seed-VC 翻唱引擎尚未安装，请先在控制台「模型提供商 → 本地语音与唱歌引擎」一键安装并上传角色参考音频")
+			}
+		} else {
+			coverCtx, coverCancel := context.WithTimeout(ctx, 6*time.Minute)
+			coverPath, coverErr := engine.ConvertSongCover(coverCtx, path, "", pitchShift)
+			coverCancel()
+			if coverErr != nil {
+				cleanupLocalMediaFile(path)
+				return "", false, fmt.Errorf("AI 翻唱失败：%w", coverErr)
+			}
+			cleanupLocalMediaFile(path)
+			path = coverPath
+			covered = true
+		}
 	}
 	if len(platforms) > 0 && NormalizePlatformID(platforms[0]) == PlatformTelegram {
 		encoded := path + ".telegram.mp3"
-		if _, err := p.runCommand(ctx, cfg.FFmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vn", "-codec:a", "libmp3lame", "-q:a", "0", "-metadata", "title="+item.Name, "-metadata", "artist="+item.Artists, encoded); err != nil {
+		artist := item.Artists
+		if covered {
+			artist = "AI 翻唱（原唱：" + item.Artists + "）"
+		}
+		if _, err := p.runCommand(ctx, cfg.FFmpegPath, "-hide_banner", "-loglevel", "error", "-y", "-i", path, "-vn", "-codec:a", "libmp3lame", "-q:a", "0", "-metadata", "title="+item.Name, "-metadata", "artist="+artist, encoded); err != nil {
 			cleanupLocalMediaFile(path)
 			cleanupLocalMediaFile(encoded)
-			return "", fmt.Errorf("转换 Telegram 音频失败，请检查 ffmpeg")
+			return "", false, fmt.Errorf("转换 Telegram 音频失败，请检查 ffmpeg")
 		}
 		cleanupLocalMediaFile(path)
 		path = encoded
@@ -637,10 +701,10 @@ func (p *MusicPlugin) prepareSongVoice(ctx context.Context, cfg musicConfig, ite
 	sharedURL, shared := p.share(path)
 	if !shared {
 		cleanupLocalMediaFile(path)
-		return "", fmt.Errorf("本地媒体共享未配置，语音发不出去")
+		return "", false, fmt.Errorf("本地媒体共享未配置，语音发不出去")
 	}
 	cleanupLocalMediaFilesLater([]string{path}, musicMediaTTL)
-	return "[CQ:record,file=" + escapeCQParameter(sharedURL) + "]", nil
+	return "[CQ:record,file=" + escapeCQParameter(sharedURL) + "]", covered, nil
 }
 
 // downloadAudio 把音频落到本地缓存文件。
@@ -750,7 +814,7 @@ type musicToolResult struct {
 func (t *dianaMusicTool) Name() string { return musicToolName }
 
 func (t *dianaMusicTool) Description() string {
-	return `按歌名或歌手点播歌曲：QQ 发语音，Telegram 发音频，其他平台发链接。只在用户要放歌、点歌时用，聊音乐、问歌词不用。工具会完成本次回复，不再重复发文字；没有可用音频时如实说明，不说播放成功。`
+	return `按歌名或歌手点播歌曲，或用机器人自己的音色 AI 翻唱歌曲：QQ 发语音，Telegram 发音频，其他平台发链接。当用户说「唱一首…」「用你的声音唱…」时将 sing_cover 设为 true；普通「放首…」设为 false。聊音乐、问歌词不用。工具会完成本次回复，不再重复发文字；没有可用音频时如实说明，不说播放成功。`
 }
 
 func (t *dianaMusicTool) InputSchema() map[string]any {
@@ -760,6 +824,14 @@ func (t *dianaMusicTool) InputSchema() map[string]any {
 			"query": map[string]any{
 				"type":        "string",
 				"description": "「歌名 歌手」",
+			},
+			"sing_cover": map[string]any{
+				"type":        "boolean",
+				"description": "是否使用机器人自己的音色做 AI 翻唱（用户要求「你唱」时为 true，普通点歌放原曲为 false）",
+			},
+			"pitch_shift": map[string]any{
+				"type":        "integer",
+				"description": "翻唱升降调半音数（可选，默认 0，范围 -12 到 12，跨性别翻唱时可调整）",
 			},
 		},
 		"required": []string{"query"},
@@ -774,12 +846,19 @@ func (t *dianaMusicTool) Run(ctx context.Context, input map[string]any) (string,
 	if query == "" {
 		return "", fmt.Errorf("query 不能为空")
 	}
+	singCover := musicToolBool(input, "sing_cover")
+	pitchShift := musicToolInt(input, "pitch_shift")
+	if pitchShift < -12 {
+		pitchShift = -12
+	} else if pitchShift > 12 {
+		pitchShift = 12
+	}
 	cfg := musicConfigFromSettings(t.settings)
-	ctx, cancel := context.WithTimeout(ctx, cfg.Timeout)
+	searchCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 	defer cancel()
 
-	ctx, diagnostics := withMusicDiagnostics(ctx)
-	found, ok, matched := t.plugin.pickSongWithStatus(ctx, cfg, query)
+	searchCtx, diagnostics := withMusicDiagnostics(searchCtx)
+	found, ok, matched := t.plugin.pickSongWithStatus(searchCtx, cfg, query)
 	if !ok {
 		if matched {
 			if problem := diagnostics.credentialProblem(); problem != "" {
@@ -788,7 +867,7 @@ func (t *dianaMusicTool) Run(ctx context.Context, input map[string]any) (string,
 			if problem := diagnostics.proxyProblem(); problem != "" {
 				return "", fmt.Errorf("已找到《%s》，但启用的曲库都没有返回可播放地址；%s", query, problem)
 			}
-			if notes := t.plugin.membershipNotes(ctx, cfg); notes != "" {
+			if notes := t.plugin.membershipNotes(searchCtx, cfg); notes != "" {
 				return "", fmt.Errorf("已找到《%s》，但启用的曲库都没有返回可播放地址：%s", query, notes)
 			}
 			return "", fmt.Errorf("已找到《%s》，但启用的曲库都没有返回可播放地址；可能需要对应平台的有效会员 Cookie，或该曲目受版权/地区限制", query)
@@ -808,22 +887,52 @@ func (t *dianaMusicTool) Run(ctx context.Context, input map[string]any) (string,
 	if reason := musicVoiceUnavailableReason(cfg, found); reason != "" {
 		return "", fmt.Errorf("《%s》%s", found.Title(), reason)
 	}
-	record, err := t.plugin.prepareSongVoice(ctx, cfg, found, t.platform)
+	wantCover := cfg.CoverMode == musicCoverAlways || (cfg.CoverMode == musicCoverOnDemand && singCover)
+	record, covered, err := t.plugin.prepareSongVoiceWithCover(ctx, cfg, found, wantCover, singCover && cfg.CoverMode != musicCoverOff, pitchShift, t.platform)
 	if err != nil {
 		return "", fmt.Errorf("《%s》%w", found.Title(), err)
 	}
+	action := "song_ready"
+	if covered {
+		action = "song_cover_ready"
+	}
 	body, err := json.Marshal(musicToolResult{
 		OK:       true,
-		Action:   "song_ready",
+		Action:   action,
 		Song:     found.Title(),
 		Source:   found.Source,
 		CQRecord: record,
-		Reply:    musicVoiceReply(cfg, found, record),
+		Reply:    musicVoiceReplyWithCover(cfg, found, record, covered),
 	})
 	if err != nil {
 		return "", err
 	}
 	return string(body), nil
+}
+
+func musicToolBool(input map[string]any, key string) bool {
+	switch v := input[key].(type) {
+	case bool:
+		return v
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true")
+	default:
+		return false
+	}
+}
+
+func musicToolInt(input map[string]any, key string) int {
+	switch v := input[key].(type) {
+	case int:
+		return v
+	case float64:
+		return int(v)
+	case string:
+		n, _ := strconv.Atoi(strings.TrimSpace(v))
+		return n
+	default:
+		return 0
+	}
 }
 
 // TerminalResult 让点歌成功后直接结束这一轮：歌已经发出去了，
@@ -857,6 +966,10 @@ func musicConfigFromSettings(settings SettingValues) musicConfig {
 	if maxDuration < 0 {
 		maxDuration = defaultMusicMaxDuration
 	}
+	coverMode := strings.ToLower(strings.TrimSpace(settings.String(musicSettingCoverMode, musicCoverOnDemand)))
+	if coverMode != musicCoverAlways && coverMode != musicCoverOff {
+		coverMode = musicCoverOnDemand
+	}
 	return musicConfig{
 		EnabledSources:  musicEnabledSourcesFromSettings(settings),
 		PreferredSource: musicPreferredSourceFromSettings(settings),
@@ -866,6 +979,7 @@ func musicConfigFromSettings(settings SettingValues) musicConfig {
 		MaxBytes:        int64(maxMB) << 20,
 		Timeout:         time.Duration(timeout) * time.Second,
 		SendSongInfo:    settings.Bool(musicSettingSendInfo, true),
+		CoverMode:       coverMode,
 		OutputDir:       musicOutputDir(),
 		FFmpegPath:      firstNonEmpty(strings.TrimSpace(os.Getenv("DIANA_TTS_FFMPEG_PATH")), "ffmpeg"),
 		SilkEncoder:     strings.TrimSpace(settings.String(musicSettingSilkEncoder, "")),
