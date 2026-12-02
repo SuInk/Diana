@@ -26,7 +26,7 @@ type dianaMemoryTool struct {
 
 func (t *dianaMemoryTool) Name() string { return dianaMemoryToolName }
 func (t *dianaMemoryTool) Description() string {
-	return "查阅已提取的长期记忆：search 可按关键词、时间范围（from_time/days/hours）、类型（kind=summary 等）查索引并支持 order=newest，read 读全文和证据，forget 删掉记错或过时的记忆。记忆只是后台提炼的阶段摘要，不能替代 chat_history 读完整原始聊天。"
+	return "按需查阅已提取的长期记忆（长期记忆不会每轮自动注入上下文）：search 可按关键词、时间范围（from_time/days/hours）、类型（kind=summary 等）查索引并支持 order=newest，read 读全文和证据，forget 删掉记错或过时的记忆。记忆只是后台提炼的阶段摘要，不能替代 chat_history 读完整原始聊天。"
 }
 func (t *dianaMemoryTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{

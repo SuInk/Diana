@@ -79,7 +79,7 @@
                 <span v-if="user.ai?.likely" class="badge" title="不作为学说话的参照">机器人</span>
               </div>
               <p class="log-detail">
-                画像 {{ user.portrait_count ?? 0 }} 条 · 长期记忆 {{ user.structured_memory_count ?? 0 }} 条 · 消息 {{ formatNumber(user.message_count) }} 条
+                长期记忆 {{ user.structured_memory_count ?? 0 }} 条 · 消息 {{ formatNumber(user.message_count) }} 条
                 <template v-if="user.last_seen_at"> · 最近活跃 {{ formatRelative(user.last_seen_at) }}</template>
               </p>
             </div>
@@ -116,27 +116,6 @@
           <div class="field">
             <label for="user-score">好感度</label>
             <input id="user-score" v-model.number="draft.favorability" class="input" type="number" min="-100" max="1000" step="1" />
-          </div>
-          <h3 class="detail-section-title">人员画像</h3>
-          <p class="muted" style="font-size: 12.5px">每一栏都常驻在这里，没推断出来的留空。手填的按「当面记下」保存，机器人后面自己观察到的会接着往上叠。</p>
-          <div v-for="(trait, index) in draft.portrait" :key="index" class="edit-row">
-            <label :for="`trait-${index}`">{{ trait.label }}</label>
-            <input
-              :id="`trait-${index}`"
-              v-model="trait.value"
-              class="input"
-              maxlength="1000"
-              :placeholder="portraitHint(trait.field)"
-              @input="trait.source = 'manual'"
-            />
-            <button
-              v-if="trait.value.trim() !== ''"
-              class="btn ghost small"
-              :aria-label="`清空画像 ${trait.label}`"
-              title="清空这一栏"
-              @click="trait.value = ''; trait.source = 'manual'"
-            ><Trash2 :size="15" /></button>
-            <span v-else class="edit-row-spacer" aria-hidden="true"></span>
           </div>
           <h3 class="detail-section-title">最近发言（排查缓冲）</h3>
           <div v-for="(memory, index) in draft.memories" :key="index" class="edit-row">
@@ -200,28 +179,6 @@
             <span v-else class="muted" style="font-size: 12.5px">还没判断过</span>
           </div>
           <p v-if="detail.profile.ai?.reason" class="muted" style="font-size: 12.5px; margin: 6px 0 0">最近理由：{{ detail.profile.ai.reason }}</p>
-        </section>
-
-        <section>
-          <h3 class="detail-section-title">人员画像（{{ detail.profile.portrait?.length ?? 0 }} 条）</h3>
-          <div v-if="portraitGroups.length > 0" class="portrait-table">
-            <div v-for="group in portraitGroups" :key="group.field" class="portrait-row">
-              <span class="portrait-label">{{ group.label }}</span>
-              <div class="portrait-values">
-                <span v-for="(trait, index) in group.traits" :key="index" class="portrait-value">
-                  {{ trait.value }}
-                  <span v-if="trait.source === 'inferred'" class="badge" title="机器人根据聊天推断，不是本人明说">推断</span>
-                  <span v-else-if="trait.source === 'manual'" class="badge" title="在这里手动标上的，不是机器人推断的">手动</span>
-                </span>
-                <span v-if="group.traits.length === 0" class="portrait-value muted">未记录</span>
-              </div>
-            </div>
-          </div>
-          <EmptyState
-            v-else
-            title="还没有画像"
-            description="聊天里提到居住地点、职业、作息、生活习惯这类长期情况时，会被记进这里。"
-          />
         </section>
 
         <section>
@@ -443,7 +400,6 @@ import {
   type AssistantUsersSort,
   type UserAIOverride,
   type UserMemoryProfile,
-  type UserPortraitTrait,
   type UserStructuredMemory
 } from "../api";
 import { formatNumber, formatRelative, formatTime } from "../lib/format";
@@ -481,38 +437,15 @@ const confirmForget = ref<UserStructuredMemory | null>(null);
 const clearingMemory = ref(false);
 let listRequest = 0;
 
-// 编辑态把每一栏都摆出来：栏目表由后端给，没值的留一个空行。这样「手动标上时区」
-// 不需要先等机器人自己推断出来，也不用去别处新增一条。
 function startEdit(): void {
   const profile = detail.value?.profile;
   if (!profile) return;
-  const copy: UserMemoryProfile = JSON.parse(JSON.stringify(profile));
-  const specs = detail.value?.portrait_fields ?? [];
-  const existing = copy.portrait ?? [];
-  const rows: UserPortraitTrait[] = [];
-  for (const spec of specs) {
-    const matched = existing.filter((trait) => trait.field === spec.field);
-    rows.push(...matched);
-    // 栏位还没满就留一个空行；满了再加一行，填了也会被后端挤掉最旧的那条。
-    if (matched.length < (spec.capacity || 1)) {
-      rows.push({ field: spec.field, label: spec.label, value: "", source: "manual" });
-    }
-  }
-  // 栏目表里没有的字段（旧数据）照样留着，不能因为改版把人家的记录吃掉。
-  rows.push(...existing.filter((trait) => !specs.some((spec) => spec.field === trait.field)));
-  copy.portrait = rows;
-  draft.value = copy;
+  draft.value = JSON.parse(JSON.stringify(profile));
 }
-
-const portraitHint = (field: string): string => detail.value?.portrait_fields?.find((spec) => spec.field === field)?.hint ?? "";
 
 async function saveUser(remove = false): Promise<void> {
   const profile = remove ? detail.value?.profile : draft.value;
   if (!profile || saving.value) return;
-  if (!remove && profile.portrait) {
-    // 空行是「这一栏没有」，不是一条画像：留着会被后端按内容为空打回来。
-    profile.portrait = profile.portrait.filter((trait) => trait.value.trim() !== "");
-  }
   if (!remove && (!Number.isInteger(profile.favorability) || profile.favorability < -100 || profile.favorability > 1000)) {
     toastError("好感度请输入 -100 到 1000 之间的整数");
     return;
@@ -611,29 +544,11 @@ const visibleStructuredMemories = computed<UserStructuredMemory[]>(() =>
 
 const hasMore = computed(() => users.value.length < total.value);
 
-// 栏目常驻：后端给的每一栏都占一行，没推断出来的留空。空栏原先是藏起来的，但那样
-// 看不出「这一栏是还没记，还是根本没有这一栏」，也就看不出哪一栏该自己手动标上。
-const portraitGroups = computed<{ field: string; label: string; traits: UserPortraitTrait[] }[]>(() => {
-  const traits = detail.value?.profile.portrait ?? [];
-  const specs = detail.value?.portrait_fields ?? [];
-  const order = specs.length > 0 ? specs : traits.map((trait) => ({ field: trait.field, label: trait.label }));
-  const groups: { field: string; label: string; traits: UserPortraitTrait[] }[] = [];
-  for (const spec of order) {
-    groups.push({ field: spec.field, label: spec.label, traits: traits.filter((trait) => trait.field === spec.field) });
-  }
-  // 栏目表里没有的字段（旧数据）排在后面，不能因为改版就从页面上消失。
-  for (const trait of traits) {
-    if (!order.some((spec) => spec.field === trait.field)) {
-      groups.push({ field: trait.field, label: trait.label, traits: [trait] });
-    }
-  }
-  return groups;
-});
 const detailTitle = computed(() => {
   if (!selected.value) return "";
   // 从别的页面按账号直接打开时，列表项里还没有名字，等详情回来再用档案里的。
   const name = selected.value.display_name || detail.value?.profile.display_name || selected.value.user_id;
-  return `${name} 的画像与记忆`;
+  return `${name} 的好感与记忆`;
 });
 
 async function fetchUsers(offset: number): Promise<void> {
@@ -943,42 +858,6 @@ onMounted(() => {
 
 .memory-forget:hover:not(:disabled) {
   color: var(--danger, #d64545);
-}
-
-.edit-row-spacer {
-  width: 32px;
-}
-.portrait-table {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-}
-
-.portrait-row {
-  display: flex;
-  gap: 12px;
-  align-items: baseline;
-}
-
-.portrait-label {
-  flex: 0 0 76px;
-  font-size: 12.5px;
-  color: var(--text-secondary);
-}
-
-.portrait-values {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px 10px;
-  font-size: 13px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
-
-.portrait-value {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .linked-accounts {

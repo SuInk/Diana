@@ -30,15 +30,11 @@ func TestPromptContextPreloadFetchesLayersConcurrently(t *testing.T) {
 	event := gateCurrentEvent()
 	event.UserID = "u2"
 
-	preload := runtime.startPromptContextPreload(context.Background(), event, "哈哈哈",
-		UserMemoryProfile{UserID: "u2", DisplayName: "当前用户"}, RelationshipPolicy{Score: 30, Tone: "自然"}, true)
+	preload := runtime.startPromptContextPreload(context.Background(), event, "哈哈哈", true)
 	preload.wait()
 
 	if !strings.Contains(preload.sessionThread, "排查上下文变短") {
 		t.Fatalf("session thread = %q", preload.sessionThread)
-	}
-	if !strings.Contains(preload.memoryContext, "颜文字") {
-		t.Fatalf("memory context = %q", preload.memoryContext)
 	}
 	if index := renderDurableMediaIndex(context.Background(), preload.mediaIndex, runtime.contextHistory(event)); !strings.Contains(index, "message_id=img-old") {
 		t.Fatalf("media index = %q", index)
@@ -51,8 +47,7 @@ func TestPromptContextPreloadSkipsMediaIndexWhenAgentCannotFetch(t *testing.T) {
 		gateTextEvent("m2", 2, "第二条"),
 		gateTextEvent("m3", 3, "第三条"),
 	)
-	preload := runtime.startPromptContextPreload(context.Background(), gateCurrentEvent(), "哈哈哈",
-		UserMemoryProfile{UserID: "u2"}, RelationshipPolicy{Score: 30}, false)
+	preload := runtime.startPromptContextPreload(context.Background(), gateCurrentEvent(), "哈哈哈", false)
 	preload.wait()
 
 	// 取不到原图的部署走的是前置指代解析，索引白算一次就是白花的开销。

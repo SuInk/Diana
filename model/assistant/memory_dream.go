@@ -34,19 +34,18 @@ const memoryDreamRulesPrompt = `你是 Diana 的离线记忆巩固器（Dreaming
 1. 【纠错与辟谣清理（correct / forget）】：把 existing_memories 与 events 完整对话逐项核对。凡是当初把玩梗、反话、气话、假设、机器人自己的话（标有「机器人自己」）误记成事实的，或已被后续群友辟谣、本人改口推翻的旧记忆，用 action="forget" 清理，或用 action="correct" 复用原 key 改写成准确表述，并在 reason 写明原因。
 2. 【同义合并与时间归一化（merge）】：若同一个人名下有多条意思重叠、颗粒度过碎的 key（例如多条同类饮食偏好或重复工作描述），选保留最规范的一个 key 用 action="merge" 输出合并后的自包含第三人称事实，并把被合并淘汰的其余旧 key 列入 obsolete_keys。所有模糊相对时间（今天、昨天、上周）必须换算成具体日期。
 3. 【群公共词条 / 梗词典提纯（public_wiki）】：群聊（chat_kind="group"）中多人反复讨论形成的本群共识、黑话梗含义、共享项目/服务器代号与配置结论，提炼为 action="public_wiki"（subject_user_id 留空，kind="fact"，visibility="session"，sensitive=false），填写清晰的 entity 与 topic（便于跨会话关联检索与跨群公共召回），绝不把个人隐私或私聊内容放进公共词条。
-4. 【晋升人员画像（portraits）】：将对话和记忆中多次印证、长期稳定的个人情况（居住城市、职业、作息、习惯、爱好、家庭宠物、IANA 时区如 Asia/Shanghai）提炼进 portraits；已存在于 known_portraits 且未变化的不要重复提交。
-5. 【阶段摘要与进行状态（summaries & thread）】：按时间和主题把本周期有长期价值的讨论整理成 summaries（key 格式 summary.<YYYY-MM-DD>.<topic>；同日同主题复用 existing_summaries 原 key；若输入给出 rollup，额外输出一条 key 精确等于 rollup.target_key 的层级合并摘要）。同时输出 300 字以内的 thread，增量更新当前未完结事项；已完结话题移出 thread。
-6. 【群说话风格刷新（group_style）】：当输入中 refresh_group_style=true 且 style_samples 样本充足时，顺带输出一段 560 字以内的本群说话风格笔记（概括句长、标点、语气、常用口癖与脱敏短句范例，不出现任何具体人名、昵称或账号）。
-7. 宁缺毋滥：记忆库已经干净准确时 memory_ops 可为空数组，不要为了凑数改写本来正确的条目。`
+4. 【阶段摘要与进行状态（summaries & thread）】：按时间和主题把本周期有长期价值的讨论整理成 summaries（key 格式 summary.<YYYY-MM-DD>.<topic>；同日同主题复用 existing_summaries 原 key；若输入给出 rollup，额外输出一条 key 精确等于 rollup.target_key 的层级合并摘要）。同时输出 300 字以内的 thread，增量更新当前未完结事项；已完结话题移出 thread。
+5. 【群说话风格刷新（group_style）】：当输入中 refresh_group_style=true 且 style_samples 样本充足时，顺带输出一段 560 字以内的本群说话风格笔记（概括句长、标点、语气、常用口癖与脱敏短句范例，不出现任何具体人名、昵称或账号）。
+6. 宁缺毋滥：记忆库已经干净准确时 memory_ops 可为空数组，不要为了凑数改写本来正确的条目。`
 
 const memoryDreamOutputContract = `
-8. 调用 dream_submit 提交整理结果；summary_note 用一句简短中文概括本次做梦做了什么（供控制台账本展示）。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memory_ops":[],"portraits":[],"summaries":[],"thread":"","group_style":"","summary_note":""}。`
+7. 调用 dream_submit 提交整理结果；summary_note 用一句简短中文概括本次做梦做了什么（供控制台账本展示）。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memory_ops":[],"summaries":[],"thread":"","group_style":"","summary_note":""}。`
 
 var promptMemoryDreamSpec = registerPrompt(PromptSpec{
 	Key:      "memory.dream",
 	Group:    PromptGroupMemory,
 	Title:    "做梦（离线记忆巩固）",
-	Usage:    "会话长空闲或控制台手动触发时运行，对照近期对话与已有记忆库执行纠错清理、同义合并、群公共词条提纯、画像晋升、阶段摘要及群说话风格刷新。规则里的 action 枚举与字段名是落库依据，改写时保持不变。",
+	Usage:    "会话长空闲或控制台手动触发时运行，对照近期对话与已有记忆库执行纠错清理、同义合并、群公共词条提纯、阶段摘要及群说话风格刷新。规则里的 action 枚举与字段名是落库依据，改写时保持不变。",
 	Default:  memoryDreamRulesPrompt,
 	Contract: memoryDreamOutputContract,
 })
@@ -427,13 +426,6 @@ type dreamMemoryOp struct {
 	Reason        string           `json:"reason,omitempty"`
 }
 
-type dreamPortraitGroup struct {
-	UserID     string                            `json:"user_id"`
-	SenderName string                            `json:"sender_name,omitempty"`
-	Traits     []relationshipPortraitObservation `json:"traits"`
-	Portrait   []relationshipPortraitObservation `json:"portrait,omitempty"`
-}
-
 type dreamSummaryCandidate struct {
 	Key        string  `json:"key"`
 	Topic      string  `json:"topic"`
@@ -446,7 +438,6 @@ type dreamSummaryCandidate struct {
 
 type dreamEnvelope struct {
 	MemoryOps   []dreamMemoryOp         `json:"memory_ops"`
-	Portraits   []dreamPortraitGroup    `json:"portraits"`
 	Summaries   []dreamSummaryCandidate `json:"summaries"`
 	Thread      string                  `json:"thread"`
 	GroupStyle  string                  `json:"group_style"`
@@ -612,25 +603,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		}
 	}
 
-	type speakerPortrait struct {
-		UserID     string                      `json:"user_id"`
-		SenderName string                      `json:"sender_name,omitempty"`
-		Portrait   []relationshipKnownPortrait `json:"portrait,omitempty"`
-	}
-	var knownPortraits []speakerPortrait
-	for _, p := range participants {
-		ev := sample
-		ev.UserID = p.UserID
-		ev.SenderName = p.SenderName
-		if prof, ok := r.loadUserMemoryProfile(ctx, ev); ok && len(prof.Portrait) > 0 {
-			knownPortraits = append(knownPortraits, speakerPortrait{
-				UserID:     p.UserID,
-				SenderName: p.SenderName,
-				Portrait:   knownPortraitForEvaluation(prof.Portrait),
-			})
-		}
-	}
-
 	lines := make([]string, 0, len(events))
 	var winStart, winEnd time.Time
 	for _, ev := range events {
@@ -664,7 +636,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		ChatKind          string               `json:"chat_kind"`
 		Events            []string             `json:"events,omitempty"`
 		ExistingMemories  []promptMemory       `json:"existing_memories,omitempty"`
-		KnownPortraits    []speakerPortrait    `json:"known_portraits,omitempty"`
 		ExistingSummaries []memoryGateMemory   `json:"existing_summaries,omitempty"`
 		Rollup            *memorySummaryRollup `json:"rollup,omitempty"`
 		CurrentThread     string               `json:"current_thread,omitempty"`
@@ -676,7 +647,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		ChatKind:          chatKind,
 		Events:            lines,
 		ExistingMemories:  existingPrompt,
-		KnownPortraits:    knownPortraits,
 		ExistingSummaries: memoryGateExistingMemories(memorySummaryPromptExisting(existingSummaries, rollup, job.Attempts), ""),
 		Rollup:            rollup,
 		CurrentThread:     currentThread,
@@ -689,9 +659,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		return MemoryLedgerRecord{}, err
 	}
 	systemPrompt := strings.TrimSpace(cfg.prompt(promptMemoryDreamSpec))
-	if portraitBlock := relationshipEvaluationPortraitFieldsPrompt(); portraitBlock != "" {
-		systemPrompt += "\n\n" + portraitBlock
-	}
 	if allowStyle {
 		if filter := styleFilterLearnPrompt(cfg); filter != "" {
 			systemPrompt += "\n\n" + filter
@@ -980,47 +947,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		r.appendContexts.invalidateForForgottenMemories(appendContextKey(sample), forgottenNeedles...)
 	}
 
-	// 3. 晋升人员画像。
-	var portraitChanges []MemoryLedgerPortraitChange
-	for _, group := range env.Portraits {
-		uid := strings.TrimSpace(group.UserID)
-		rawTraits := group.Traits
-		if len(rawTraits) == 0 {
-			rawTraits = group.Portrait
-		}
-		if uid == "" || len(rawTraits) == 0 {
-			continue
-		}
-		decision := relationshipEvaluationDecision{Portrait: rawTraits}
-		traits := decision.portraitTraits(now)
-		if len(traits) == 0 {
-			continue
-		}
-		senderName := firstNonEmpty(strings.TrimSpace(group.SenderName), participantMap[uid], uid)
-		ev := sample
-		ev.UserID = uid
-		ev.SenderName = senderName
-		before, _ := r.loadUserMemoryProfile(ctx, ev)
-		after, stored := r.applyEvaluatedRelationshipUpdate(ev, 0, "做梦巩固画像", traits)
-		if stored {
-			after = r.mergeUserMemoryProfileWithLinks(ctx, ev, after)
-			evalRes := relationshipEvaluationResult{
-				decision:  relationshipEvaluationDecision{Reason: "做梦巩固画像", Confidence: 0.95},
-				profile:   before,
-				model:     llmOut.Model,
-				evaluated: true,
-			}
-			r.recordRelationshipEvaluationOutcome(ev, "做梦离线巩固", evalRes, after, RelationshipEvaluationUnchanged, traits)
-			for _, tr := range traits {
-				portraitChanges = append(portraitChanges, MemoryLedgerPortraitChange{
-					UserID: uid, SenderName: senderName,
-					Field: string(tr.Field), Label: tr.Label, Value: tr.Value, Source: tr.Source,
-				})
-			}
-		}
-	}
-
-	// 4. 顺带刷新群说话风格并联动整体风格。
+	// 3. 顺带刷新群说话风格并联动整体风格。
 	styleUpdated := false
 	stylePreview := ""
 	if allowStyle && strings.TrimSpace(env.GroupStyle) != "" {
@@ -1033,12 +960,12 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 	r.markDreamCompleted(profileID, session, now)
 
 	status := MemoryLedgerStatusNoop
-	if len(memChanges) > 0 || len(portraitChanges) > 0 || styleUpdated {
+	if len(memChanges) > 0 || styleUpdated {
 		status = MemoryLedgerStatusApplied
 	}
 	note := strings.TrimSpace(env.SummaryNote)
 	if note == "" {
-		note = buildDreamLedgerDefaultNote(memChanges, portraitChanges, styleUpdated)
+		note = buildDreamLedgerDefaultNote(memChanges, nil, styleUpdated)
 	}
 	ledgerRecord := MemoryLedgerRecord{
 		BotProfileID:      profileID,
@@ -1054,7 +981,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		WindowEnd:         winEnd,
 		Participants:      participants,
 		MemoryChanges:     memChanges,
-		PortraitChanges:   portraitChanges,
 		StyleUpdated:      styleUpdated,
 		StylePreview:      stylePreview,
 		Model:             llmOut.Model,

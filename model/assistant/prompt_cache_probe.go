@@ -183,7 +183,7 @@ func observePromptCachePayload(req llm.GenerateRequest) promptCachePayloadObserv
 	observation := promptCachePayloadObservation{StableBoundary: -1}
 	leadingSystem := true
 	for _, message := range req.Messages {
-		if message.Role == llm.RoleSystem && leadingSystem {
+		if message.Role == llm.RoleSystem && !message.TrailingSystem && leadingSystem {
 			if message.CacheBreakpoint {
 				observation.SystemBreakpoint = true
 			}

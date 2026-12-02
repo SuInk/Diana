@@ -114,6 +114,12 @@ type Message struct {
 	// Providers with explicit prompt caching place a cache breakpoint after this
 	// message; providers with automatic prefix caching ignore it.
 	CacheBreakpoint bool `json:"-"`
+	// TrailingSystem marks a RoleSystem message as a per-turn trailing instruction
+	// (such as speaker state, runtime clock, or reply decoration) rather than part
+	// of the static leading system prompt. Even when no history precedes it,
+	// adapters and prefix splitters keep it out of the leading system section so
+	// the static prefix stays byte-identical across turns.
+	TrailingSystem bool `json:"-"`
 	// AtomicText marks a message whose text is a single semantic unit. A
 	// compressed summary cut in the middle still reads as complete while having
 	// lost its conclusions, entity relations or time bounds, so the budgeter
@@ -859,9 +865,10 @@ func inlineTrailingSystemMessages(messages []Message) []Message {
 			leading = false
 			continue
 		}
-		if leading {
+		if leading && !message.TrailingSystem {
 			continue
 		}
+		leading = false
 		if !copied {
 			converted = append([]Message(nil), messages...)
 			copied = true
@@ -918,7 +925,7 @@ func splitSystemPrompt(messages []Message) (string, []Message) {
 	chat := make([]Message, 0, len(messages))
 	leading := true
 	for _, msg := range messages {
-		if msg.Role == RoleSystem && leading {
+		if msg.Role == RoleSystem && !msg.TrailingSystem && leading {
 			system = append(system, messageTextContent(msg))
 			continue
 		}

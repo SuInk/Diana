@@ -1006,7 +1006,7 @@ func TestUpdateUserMemoryAndReplyUseMergedLinkedProfile(t *testing.T) {
 	if strings.Contains(promptText, "当前好感度：-17") {
 		t.Fatalf("chat prompt leaked raw unmerged favorability -17; got:\n%s", promptText)
 	}
-	if !strings.Contains(promptText, "Asia/Tokyo") {
-		t.Fatalf("chat prompt missing linked timezone Asia/Tokyo; got:\n%s", promptText)
+	if strings.Contains(promptText, "Asia/Tokyo") {
+		t.Fatalf("chat prompt must not auto-inject portrait timezone Asia/Tokyo; got:\n%s", promptText)
 	}
 }

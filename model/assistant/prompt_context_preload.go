@@ -23,13 +23,10 @@ type promptContextPreload struct {
 	sessionThreadMemory *StructuredMemoryItem
 	threadState         string
 	threadStates        []ThreadState
-	memoryContext       string
-	// memoryUsage 是检索记忆层进入全局预算之前的自有账。
-	memoryUsage      contextLayerUsage
-	notebookContext  string
-	worldBookContext string
-	selfNoteContext  string
-	walletContext    string
+	notebookContext     string
+	worldBookContext    string
+	selfNoteContext     string
+	walletContext       string
 	// selfFactContext 是按触发词带上的「关于自己的事实」，纯本地匹配，不需要并发。
 	selfFactContext string
 	// selfNoteUsage 是自述层进入全局预算之前的自有账。
@@ -39,19 +36,18 @@ type promptContextPreload struct {
 
 // startPromptContextPreload 并发预取几层只读上下文。调用方必须在使用结果前调用
 // wait，并且只能在 event 不会再被改写之后调用本函数。
+// 长期记忆与人员画像不再每轮自动注入上下文，需要时由模型按需调用 memory 工具检索。
 func (r *Runtime) startPromptContextPreload(
 	ctx context.Context,
 	event MessageEvent,
 	queryText string,
-	profile UserMemoryProfile,
-	policy RelationshipPolicy,
 	wantMediaIndex bool,
 ) *promptContextPreload {
 	preload := &promptContextPreload{
 		selfFactContext: capabilitySelfFactContext(memoryRetrievalText(event, queryText)),
 	}
 
-	preload.wg.Add(7)
+	preload.wg.Add(6)
 	go func() {
 		defer recoverGoroutinePanic("prompt_context_preload.go:48")
 		defer preload.wg.Done()
@@ -61,11 +57,6 @@ func (r *Runtime) startPromptContextPreload(
 		defer recoverGoroutinePanic("prompt_context_preload.go:52")
 		defer preload.wg.Done()
 		preload.threadState, preload.threadStates = r.privateThreadStateContextDetailed(ctx, event)
-	}()
-	go func() {
-		defer recoverGoroutinePanic("prompt_context_preload.go:56")
-		defer preload.wg.Done()
-		preload.memoryContext, preload.memoryUsage = r.memoryContextWithProfile(ctx, event, queryText, profile, policy)
 	}()
 	go func() {
 		defer recoverGoroutinePanic("prompt_context_preload.go:60")
@@ -108,14 +99,11 @@ func (p *promptContextPreload) wait() {
 // layerUsage 汇总各层的自有账。authoritativePluginContext 那条路径上 preload 为
 // nil，此时只有便签那份（也多半是零值），照样要能取。
 func (p *promptContextPreload) layerUsage(extra ...contextLayerUsage) []contextLayerUsage {
-	layers := make([]contextLayerUsage, 0, len(extra)+2)
+	layers := make([]contextLayerUsage, 0, len(extra)+1)
 	for _, usage := range extra {
 		if usage.Layer != "" {
 			layers = append(layers, usage)
 		}
-	}
-	if p != nil && p.memoryUsage.Layer != "" {
-		layers = append(layers, p.memoryUsage)
 	}
 	if p != nil && p.selfNoteUsage.Layer != "" {
 		layers = append(layers, p.selfNoteUsage)

@@ -106,7 +106,7 @@ func TestNaturalCasualChatGuardrailsKeepColloquialCadence(t *testing.T) {
 	if strings.Contains(defaultPromptChineseSlang, "用比喻、拟人、意象") || !strings.Contains(defaultPromptChineseSlang, "不硬拗比喻") {
 		t.Errorf("defaultPromptChineseSlang should encourage punchy colloquial banter instead of literary metaphors: %q", defaultPromptChineseSlang)
 	}
-	if !strings.Contains(promptLongTermMemory, "绝大多数闲聊里都不必主动提起") {
-		t.Errorf("promptLongTermMemory missing casual restraint wording: %q", promptLongTermMemory)
+	if !strings.Contains(promptLongTermMemory, "长期记忆不会每轮自动带入上下文") || !strings.Contains(promptLongTermMemory, "按需用 memory") {
+		t.Errorf("promptLongTermMemory missing on-demand memory wording: %q", promptLongTermMemory)
 	}
 }

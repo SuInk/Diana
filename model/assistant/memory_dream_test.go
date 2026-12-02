@@ -166,7 +166,7 @@ func TestMergedShortWindowMultiSpeakerBatchWritesLedger(t *testing.T) {
 	if provider.calls != 1 {
 		t.Fatalf("expected 1 merged LLM call for multi-speaker session batch, got %d", provider.calls)
 	}
-	if got := userMem.profiles["u2"]; got.Favorability != 22 || len(got.Portrait) != 1 || got.Portrait[0].Field != PortraitFieldOccupation {
+	if got := userMem.profiles["u2"]; got.Favorability != 22 || len(got.Portrait) != 0 {
 		t.Fatalf("u2 profile = %#v", got)
 	}
 	if len(store.ledgers) != 1 {
@@ -179,7 +179,7 @@ func TestMergedShortWindowMultiSpeakerBatchWritesLedger(t *testing.T) {
 	if rec.Model != "gemini-3-flash" || rec.InputTokens != 1820 || rec.CachedInputTokens != 1400 || rec.OutputTokens != 210 {
 		t.Fatalf("ledger token usage = %#v", rec)
 	}
-	if len(rec.Participants) != 2 || len(rec.MemoryChanges) != 2 || len(rec.PortraitChanges) != 1 || len(rec.FavorabilityChanges) != 1 || rec.MoodDelta != 2 {
+	if len(rec.Participants) != 2 || len(rec.MemoryChanges) != 2 || len(rec.PortraitChanges) != 0 || len(rec.FavorabilityChanges) != 1 || rec.MoodDelta != 2 {
 		t.Fatalf("ledger details = %#v", rec)
 	}
 }
@@ -321,8 +321,8 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 	if !found || savedStyle.Manual || savedStyle.Text == "" {
 		t.Fatalf("saved group style = %#v found=%v", savedStyle, found)
 	}
-	if got, ok, _ := userMem.GetUserMemory(context.Background(), "bot-main", "u1"); !ok || len(got.Portrait) != 1 || got.Portrait[0].Field != PortraitFieldResidence {
-		t.Fatalf("dream portrait promotion failed: %#v ok=%v", got, ok)
+	if got, ok, _ := userMem.GetUserMemory(context.Background(), "bot-main", "u1"); ok && len(got.Portrait) != 0 {
+		t.Fatalf("dream must not auto-promote portrait: %#v", got)
 	}
 
 	// 验证公共词条写入满足跨群公共记忆契约：SubjectUserID 为空、Visibility=session、Sensitive=false、带 GroupID。

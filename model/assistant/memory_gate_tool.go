@@ -81,17 +81,7 @@ func memorySpeakerAISchema() map[string]any {
 }
 
 func memoryRelationshipObservationSchema() map[string]any {
-	portraitItem := toolObjectSchema(
-		[]string{"field", "value", "source", "confidence"},
-		map[string]any{
-			"field":      toolEnumParam("人员画像栏目", PortraitFieldIDs()...),
-			"value":      toolStringParam("不超过 30 字的第三人称稳定事实短语；timezone 必须为 IANA 时区名"),
-			"evidence":   toolStringParam("不超过 30 字的原话依据片段"),
-			"source":     toolEnumParam("stated=本人明说；inferred=上下文推断（需 confidence>=0.85）", PortraitSourceStated, PortraitSourceInferred),
-			"confidence": toolNumberParam("0 到 1", 0, 1),
-		},
-	)
-	return toolItemsParam("本批对话里各发言者的关系好感度变化、长期画像与 AI 发言判定；无变化或普通闲聊可只填 delta=0 或省略", 8,
+	return toolItemsParam("本批对话里各发言者的关系好感度变化与 AI 发言判定；无变化或普通闲聊可只填 delta=0 或省略", 8,
 		[]string{"user_id", "should_update", "delta", "confidence", "reason"},
 		map[string]any{
 			"user_id":       toolStringParam("发言者 user_id，必须来自 current/current_batch"),
@@ -100,12 +90,6 @@ func memoryRelationshipObservationSchema() map[string]any {
 			"delta":         toolIntParam("好感度变化：-3 到 3，普通对话填 0", -3, 3),
 			"confidence":    toolNumberParam("关系判断把握度，0 到 1", 0, 1),
 			"reason":        toolStringParam("不超过 40 字的原因说明"),
-			"portrait": map[string]any{
-				"type":        "array",
-				"description": "新观察到或发生变化的长期人员画像，最多 3 条；已有未变的不要重复输出",
-				"maxItems":    maxPortraitObservationsPerTurn,
-				"items":       portraitItem,
-			},
 			"ai_likelihood": toolNumberParam("该账号是机器人或 AI 自动发言的可能性，0 到 1", 0, 1),
 			"ai_reason":     toolStringParam("AI 判定的简短依据"),
 		},
@@ -114,7 +98,7 @@ func memoryRelationshipObservationSchema() map[string]any {
 
 func memoryGateSubmitTool() llm.ToolDefinition {
 	return memorySubmitTool(
-		"提交本次短窗合批的候选长期记忆、发言者关系与画像观察，以及当前会话进行状态。",
+		"提交本次短窗合批的候选长期记忆、发言者关系观察，以及当前会话进行状态。",
 		memoryGateMaxCandidates,
 		memoryCandidateSchema(
 			[]string{string(MemoryActionUpsert), string(MemoryActionForget)},
@@ -165,23 +149,6 @@ func dreamSubmitTool(allowStyle bool) llm.ToolDefinition {
 			"sensitive":  toolBoolParam("是否含敏感内容"),
 		},
 	)
-	portraitGroupSchema := toolItemsParam("经过多轮对话印证后晋升或修正的人员固定画像", 8,
-		[]string{"user_id", "traits"},
-		map[string]any{
-			"user_id":     toolStringParam("人员 user_id"),
-			"sender_name": toolStringParam("昵称，可选"),
-			"traits": toolItemsParam("该人员的画像条目，最多 3 条", maxPortraitObservationsPerTurn,
-				[]string{"field", "value", "source", "confidence"},
-				map[string]any{
-					"field":      toolEnumParam("人员画像栏目", PortraitFieldIDs()...),
-					"value":      toolStringParam("不超过 30 字的稳定事实；timezone 必须为 IANA 时区名"),
-					"evidence":   toolStringParam("依据片段"),
-					"source":     toolEnumParam("来源", PortraitSourceStated, PortraitSourceInferred),
-					"confidence": toolNumberParam("0 到 1", 0, 1),
-				},
-			),
-		},
-	)
 	props := map[string]any{
 		"memory_ops": map[string]any{
 			"type":        "array",
@@ -189,7 +156,6 @@ func dreamSubmitTool(allowStyle bool) llm.ToolDefinition {
 			"maxItems":    dreamMaxMemoryOps,
 			"items":       opSchema,
 		},
-		"portraits": portraitGroupSchema,
 		"summaries": map[string]any{
 			"type":        "array",
 			"description": "本周期按日期和主题整理的长期会话摘要（含可选 rollup），无实质内容时传空数组",

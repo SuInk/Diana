@@ -97,15 +97,11 @@ func TestRelationshipEvaluationRecordsEveryOutcome(t *testing.T) {
 }
 
 // 同一次短窗评估记下的画像跟着这条记录走，分数没动也要看得到。
-func TestRelationshipEvaluationRecordsPortrait(t *testing.T) {
+func TestRelationshipEvaluationIgnoresPortrait(t *testing.T) {
 	record := runEvaluationForTest(t, `{"memories":[],"relationships":[{"user_id":"user","should_update":false,"delta":0,"confidence":0.95,"reason":"自我介绍",`+
-		`"portrait":[{"field":"occupation","value":"程序员","source":"stated","confidence":0.9},`+
-		`{"field":"hobbies","value":"可能喜欢猫","source":"inferred","confidence":0.5}]}]}`, 10)
-	if record.Status != RelationshipEvaluationUnchanged || len(record.Portrait) != 1 {
-		t.Fatalf("record = %#v", record)
-	}
-	if got := record.Portrait[0]; got.Field != "occupation" || got.Value != "程序员" || got.Label == "" || got.Source != "stated" {
-		t.Fatalf("portrait = %#v", got)
+		`"portrait":[{"field":"occupation","value":"程序员","source":"stated","confidence":0.9}]}]}`, 10)
+	if record.Status != RelationshipEvaluationUnchanged || len(record.Portrait) != 0 {
+		t.Fatalf("record must not auto-extract portrait: %#v", record)
 	}
 }
 

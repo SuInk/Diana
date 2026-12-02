@@ -1745,6 +1745,36 @@ func TestTrailingSystemMessagesStayInPlace(t *testing.T) {
 	}
 }
 
+// TestTrailingSystemMessagesStayOutOfLeadingSystemWithoutHistory 验证在无历史、无前置
+// volatile 消息的首轮里，显式标为 TrailingSystem 的逐轮系统提示（发言者状态、时钟）
+// 不会被并进开头的静态 system 段，保证各适配层首轮与续接轮的静态前缀逐字一致。
+func TestTrailingSystemMessagesStayOutOfLeadingSystemWithoutHistory(t *testing.T) {
+	messages := []Message{
+		{Role: RoleSystem, Content: "固定协议"},
+		{Role: RoleSystem, Content: "固定人设"},
+		{Role: RoleSystem, Content: "当前发言者：路人甲", TrailingSystem: true},
+		{Role: RoleSystem, Content: "当前运行时钟：2026-09-03 12:00:00", TrailingSystem: true},
+		{Role: RoleUser, Content: "当前消息"},
+	}
+	system, chat := splitSystemPrompt(messages)
+	if system != "固定协议\n\n固定人设" {
+		t.Fatalf("system = %q", system)
+	}
+	if len(chat) != 3 || chat[0].Content != "当前发言者：路人甲" || chat[1].Content != "当前运行时钟：2026-09-03 12:00:00" || chat[2].Content != "当前消息" {
+		t.Fatalf("chat = %#v", chat)
+	}
+	inlined := inlineTrailingSystemMessages(messages)
+	if inlined[0].Role != RoleSystem || inlined[1].Role != RoleSystem {
+		t.Fatalf("leading system messages altered: %#v", inlined[:2])
+	}
+	if inlined[2].Role != RoleUser || !strings.HasPrefix(inlined[2].Content, inlineSystemPromptPrefix) {
+		t.Fatalf("first trailing system not inlined: %#v", inlined[2])
+	}
+	if inlined[3].Role != RoleUser || !strings.HasPrefix(inlined[3].Content, inlineSystemPromptPrefix) {
+		t.Fatalf("second trailing system not inlined: %#v", inlined[3])
+	}
+}
+
 func TestLoadedContractsStayAfterStablePrefixOnWire(t *testing.T) {
 	for _, shape := range []string{"history", "no_history", "current_only"} {
 		t.Run(shape, func(t *testing.T) {

@@ -4360,7 +4360,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if !authoritativePluginContext {
 		// event 到这里已经不会再被改写，三层要查存储层的只读上下文可以并发预取；
 		// 下面建工具表的时间正好用来等它们。
-		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, userProfile, relationship, agentCanFetchMedia)
+		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, agentCanFetchMedia)
 	}
 	var agentRegistry *agent.ToolRegistry
 	if !authoritativePluginContext {
@@ -4420,13 +4420,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		// 便签填上：被裁掉的历史不该只剩离散事实点，叙事线索也要有人接。两者互斥，
 		// 没有存储层的部署仍然走旧的流水摘要。
 		sessionThread = contextPreload.sessionThread
-		if memoryContext := contextPreload.memoryContext; memoryContext != "" {
-			volatile = append(volatile, llm.Message{
-				Role:     llm.RoleUser,
-				Content:  memoryContext,
-				Priority: llm.MessagePriorityMemory,
-			})
-		}
 		// 「刚答过同一个人」跟当前消息同级，不跟着历史让位：它约束的是这一轮怎么说，
 		// 被预算挤掉就等于没写——而它要防的恰恰是把上一轮内容重说一遍。
 		if note, quotedDifferent := r.runningReplyNote(event); note != "" {
@@ -4757,16 +4750,18 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	currentMessage.Priority = llm.MessagePriorityCurrent
 	if systemTail != "" {
 		messages = append(messages, llm.Message{
-			Role:     llm.RoleSystem,
-			Content:  systemTail,
-			Priority: llm.MessagePrioritySystem,
+			Role:           llm.RoleSystem,
+			Content:        systemTail,
+			Priority:       llm.MessagePrioritySystem,
+			TrailingSystem: true,
 		})
 	}
 	if clockPrompt := r.runtimeClockPrompt(event); clockPrompt != "" {
 		messages = append(messages, llm.Message{
-			Role:     llm.RoleSystem,
-			Content:  clockPrompt,
-			Priority: llm.MessagePrioritySystem,
+			Role:           llm.RoleSystem,
+			Content:        clockPrompt,
+			Priority:       llm.MessagePrioritySystem,
+			TrailingSystem: true,
 		})
 	}
 	// 点名承接哪几条连发由这里决定，同时把还卡在路由里的那几条接过来：提示词里
@@ -4775,9 +4770,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	event.replyQuoteCandidates = r.replyQuoteCandidates(ctx, event)
 	if decorationPrompt := replyDecorationPrompt(cfg, event, replyHistory); decorationPrompt != "" {
 		messages = append(messages, llm.Message{
-			Role:     llm.RoleSystem,
-			Content:  decorationPrompt,
-			Priority: llm.MessagePrioritySystem,
+			Role:           llm.RoleSystem,
+			Content:        decorationPrompt,
+			Priority:       llm.MessagePrioritySystem,
+			TrailingSystem: true,
 		})
 	}
 	messages = append(messages, currentMessage)
@@ -6108,19 +6104,6 @@ func fallbackProfilesForGroup(set llm.ProfileSet, groupKey string) []llm.Profile
 		return nil
 	}
 	return llmProfilesInGroup(set, first.Group)
-}
-
-// formatApproximateAge 用「N 天 / N 个月」描述记录的新旧，精确到天没有意义。
-func formatApproximateAge(age time.Duration) string {
-	days := int(age.Hours() / 24)
-	switch {
-	case days <= 0:
-		return "不到 1 天"
-	case days < 30:
-		return strconv.Itoa(days) + " 天"
-	default:
-		return strconv.Itoa(days/30) + " 个月"
-	}
 }
 
 type replyMentionCandidate struct {
