@@ -759,6 +759,23 @@ func isExpectedResolverMediaSkip(detail string) bool {
 		strings.HasPrefix(trimmed, "unsupported_link:")
 }
 
+func resolverLogURL(raw string) string {
+	if canonical := heyboxCanonicalURL(raw); canonical != "" {
+		return canonical
+	}
+	if parsed, err := url.Parse(strings.TrimSpace(raw)); err == nil &&
+		hostMatchesDomain(parsed.Hostname(), "youtube.com") &&
+		strings.EqualFold(parsed.Path, "/watch") {
+		if id := strings.TrimSpace(parsed.Query().Get("v")); id != "" {
+			return parsed.Scheme + "://" + parsed.Host + parsed.Path + "?v=" + url.QueryEscape(id)
+		}
+	}
+	if id := weiboStatusID(raw); id != "" && strings.Contains(raw, "/tv/show/") {
+		return "https://m.weibo.cn/detail/" + id
+	}
+	return redactURLQuery(raw)
+}
+
 func recordResolverMediaLog(ctx context.Context, req PluginRequest, raw, platform string, success bool, detail string) {
 	level := applog.LevelInfo
 	kind := applog.KindOperation
@@ -772,7 +789,8 @@ func recordResolverMediaLog(ctx context.Context, req PluginRequest, raw, platfor
 			message = "社交媒体解析失败"
 		}
 	}
-	log.Printf("resolver media platform=%s success=%t url=%s detail=%s", platform, success, redactURLQuery(raw), detail)
+	target := resolverLogURL(raw)
+	log.Printf("resolver media platform=%s success=%t url=%s detail=%s", platform, success, target, detail)
 	if req.AppLogs == nil {
 		return
 	}
@@ -783,7 +801,7 @@ func recordResolverMediaLog(ctx context.Context, req PluginRequest, raw, platfor
 		Message: message,
 		Detail:  detail,
 		Actor:   strings.TrimSpace(req.Event.UserID),
-		Target:  redactURLQuery(raw),
+		Target:  target,
 		Metadata: map[string]any{
 			"platform": platform,
 			"group_id": req.Event.GroupID,
@@ -795,10 +813,11 @@ func recordResolverVideoLog(ctx context.Context, req PluginRequest, raw, videoPa
 	if req.AppLogs == nil || strings.TrimSpace(videoPath) == "" {
 		return
 	}
+	target := resolverLogURL(raw)
 	metadata := map[string]any{
 		"user_id":    req.Event.UserID,
 		"kind":       string(req.Event.Kind),
-		"url":        raw,
+		"url":        target,
 		"video_path": videoPath,
 	}
 	if req.Event.GroupID != "" {
@@ -810,7 +829,7 @@ func recordResolverVideoLog(ctx context.Context, req PluginRequest, raw, videoPa
 		Action:   "resolver_video_download",
 		Message:  "链接解析插件已下载视频",
 		Actor:    oneBotEventActor(req.Event),
-		Target:   raw,
+		Target:   target,
 		Metadata: metadata,
 	})
 }
