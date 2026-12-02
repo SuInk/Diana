@@ -648,7 +648,7 @@ func TestLiveCodeModeOutputSchemaReplay(t *testing.T) {
 			rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return recorder, nil })
 			event := MessageEvent{
 				ProfileID: cfg.ID, ContextNamespace: cfg.ID, Platform: cfg.Platform,
-				Kind: EventKindGroup, GroupID: "902811542", SelfID: cfg.BotAccount,
+				Kind: EventKindGroup, GroupID: "30001", SelfID: cfg.BotAccount,
 				UserID: "replay-user", SenderName: "群友", MessageID: "replay-" + tc.name,
 				Time: time.Now().Unix(), RawMessage: tc.question,
 				Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": tc.question}}},
@@ -699,7 +699,7 @@ func TestLiveCodeModeOutputSchemaReplay(t *testing.T) {
 		question := "用 codemode 写一段脚本一步串起来做完：先搜 Go 1.24 和 Go 1.23 的官方 Release Notes 地址，筛出 go.dev 的两篇官方链接后并行调用 browser_render 读取正文（find 填 Language|语言 或读开头），返回两边语言特性的变化再给我对比。"
 		event := MessageEvent{
 			ProfileID: cfg.ID, ContextNamespace: cfg.ID, Platform: cfg.Platform,
-			Kind: EventKindGroup, GroupID: "902811542", SelfID: cfg.BotAccount,
+			Kind: EventKindGroup, GroupID: "30001", SelfID: cfg.BotAccount,
 			UserID: "replay-user", SenderName: "群友", MessageID: "replay-cm-chain",
 			Time: time.Now().Unix(), RawMessage: question,
 			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": question}}},

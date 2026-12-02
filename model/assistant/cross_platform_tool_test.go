@@ -333,16 +333,16 @@ func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
 	disabled := false
 	qqCfg := BotConfig{
 		ID: "qq", Name: "Diana", Platform: PlatformOneBotV11, Enabled: true,
-		OwnerID: "160867498", BotAccount: "625059815", AgentEnabled: true,
+		OwnerID: "10001", BotAccount: "20001", AgentEnabled: true,
 	}.WithDefaults()
 	tgCfg := BotConfig{
 		ID: "tg", Name: "Diana", Platform: PlatformTelegram, Enabled: true,
-		OwnerID: "1061423117", BotAccount: "8916883923", TelegramBotToken: "t",
+		OwnerID: "10002", BotAccount: "20002", TelegramBotToken: "t",
 		AgentEnabled: true, CrossGroupMemoryEnabled: &disabled,
 	}.WithDefaults()
 	otherCfg := BotConfig{
 		ID: "other", Name: "虹夏", Platform: PlatformQQOfficial, Enabled: true,
-		OwnerID: "99999999", BotAccount: "12321351",
+		OwnerID: "10003", BotAccount: "20003",
 	}.WithDefaults()
 
 	recorder := &liveResearchRecordedClient{client: client}
@@ -352,8 +352,8 @@ func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{qqCfg, tgCfg, otherCfg}})
 	rt.SetIdentityLinkStore(newMemoryIdentityLinkStore())
 	if _, err := rt.LinkIdentityAccounts(context.Background(),
-		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "160867498"},
-		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "1061423117"}); err != nil {
+		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "10001"},
+		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "10002"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -365,34 +365,34 @@ func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
 	}
 	addEvent(MessageEvent{
 		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
-		GroupID: "1085708921", GroupName: "比赛群", UserID: "1290264120", SenderName: "Γαβριήλ",
+		GroupID: "30001", GroupName: "比赛群", UserID: "40001", SenderName: "甲同学",
 		MessageID: "g1", RawMessage: "cn#99", Time: dayStart.Add(64 * time.Minute).Unix(),
 	})
 	addEvent(MessageEvent{
 		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
-		GroupID: "1081572710", GroupName: "Diana种子用户", UserID: "1811584423", SenderName: "不协和音程",
+		GroupID: "30002", GroupName: "测试一群", UserID: "40002", SenderName: "乙同学",
 		MessageID: "g2", RawMessage: "你的ttft很长", Time: dayStart.Add(69 * time.Minute).Unix(),
 	})
 	addEvent(MessageEvent{
 		Kind: EventKindGroup, ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram,
-		GroupID: "-1004402809405", GroupName: "TG炼丹群", UserID: "9299446978", SenderName: "kati",
+		GroupID: "-10010001", GroupName: "TG测试群", UserID: "40003", SenderName: "丙同学",
 		MessageID: "g3", RawMessage: "小模型玩玩还行，大的趁早去抢 T4", Time: dayStart.Add(154 * time.Minute).Unix(),
 	})
 	addEvent(MessageEvent{
 		Kind: EventKindPrivate, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
-		UserID: "3083158904", SenderName: "Winter",
-		MessageID: "p1", RawMessage: "宝宝好累", Time: dayStart.Add(212 * time.Minute).Unix(),
+		UserID: "40004", SenderName: "丁同学",
+		MessageID: "p1", RawMessage: "今天好累", Time: dayStart.Add(212 * time.Minute).Unix(),
 	})
 	addEvent(MessageEvent{
 		Kind: EventKindPrivate, ProfileID: "other", ContextNamespace: "other", Platform: PlatformQQOfficial,
-		UserID: "88888888", SenderName: "隔壁群友",
+		UserID: "40005", SenderName: "隔壁群友",
 		MessageID: "p2", RawMessage: "虹夏在吗", Time: dayStart.Add(215 * time.Minute).Unix(),
 	})
 
 	askTime := dayStart.Add(220*time.Minute + 40*time.Second)
 	event := MessageEvent{
 		Kind: EventKindPrivate, MessageType: "private", ProfileID: "tg", ContextNamespace: "tg",
-		Platform: PlatformTelegram, UserID: "1061423117", SelfID: "8916883923", SenderName: "error",
+		Platform: PlatformTelegram, UserID: "10002", SelfID: "20002", SenderName: "主人",
 		MessageID: "1157", Time: askTime.Unix(), RawMessage: "今天谁给你发消息了",
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "今天谁给你发消息了"}}},
 	}
@@ -403,7 +403,7 @@ func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
 	}
 	defer registry.Close()
 	head, tail := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, registry)
-	userLine := "【当前需要回复的消息】【私聊】【消息时间：2026-12-02 03:40:40（UTC+08:00）】【当前发言者】error（1061423117）\n今天谁给你发消息了"
+	userLine := "【当前需要回复的消息】【私聊】【消息时间：2026-12-02 03:40:40（UTC+08:00）】【当前发言者】主人（10002）\n今天谁给你发消息了"
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: head},
 		{Role: llm.RoleSystem, Content: tail},
@@ -424,7 +424,7 @@ func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
 	recorder.mu.Unlock()
 	t.Logf("elapsed=%s model_turns=%d reply:\n%s", elapsed.Round(time.Millisecond), turns, reply)
 
-	for _, want := range []string{"Winter", "不协和音程", "kati"} {
+	for _, want := range []string{"丁同学", "乙同学", "丙同学"} {
 		if !strings.Contains(reply, want) {
 			t.Errorf("reply missed active sender %q:\n%s", want, reply)
 		}
