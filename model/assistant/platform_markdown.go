@@ -47,15 +47,12 @@ func platformTextHasMarkdown(text string) bool {
 
 // downgradeMarkdownFor 把文本降级成目标平台认得的 Markdown 子集。
 func downgradeMarkdownFor(text string, features platformMarkdownFeatures) string {
-	// 表格谁都不支持，先转成等宽对齐的行。平台认代码块就裹一层，让它保持等宽；
-	// 不认就退化成纯文本——列还是对齐的，只是字体不一定等宽。
-	text = convertMarkdownTables(text, func(body string) string {
-		if features.CodeFence {
-			return "```\n" + body + "\n```"
-		}
-		return body
-	})
-
+	var blocks []string
+	if features.CodeFence {
+		// 平台保留代码块时先摘出围栏原文，避免行内代码、标题、斜体等降级正则
+		// 误伤代码块内部的反引号、注释井号或星号。
+		text, blocks = maskFencedCodeBlocks(text)
+	}
 	if !features.CodeFence {
 		// 去掉围栏但留下代码本身：代码是内容，围栏只是标记。
 		text = pmFencePattern.ReplaceAllString(text, "$1")
@@ -63,6 +60,15 @@ func downgradeMarkdownFor(text string, features platformMarkdownFeatures) string
 	if !features.InlineCode {
 		text = pmInlineCode.ReplaceAllString(text, "$1")
 	}
+	// 表格谁都不支持，先转成等宽对齐的行。平台认代码块就裹一层并加入围栏保护，
+	// 避免后续降级正则改写表格正文；不认就退化成纯文本。
+	text = convertMarkdownTables(text, func(body string) string {
+		if features.CodeFence {
+			blocks = append(blocks, "```\n"+body+"\n```")
+			return codeFencePlaceholder(len(blocks) - 1)
+		}
+		return body
+	})
 	if !features.Headings {
 		// 标题降级成粗体，这是它在这些平台上最接近的表达；粗体也不支持就只剩正文。
 		text = pmHeadingPattern.ReplaceAllStringFunc(text, func(match string) string {
@@ -100,6 +106,9 @@ func downgradeMarkdownFor(text string, features platformMarkdownFeatures) string
 		text = pmOrderedListItem.ReplaceAllStringFunc(text, func(match string) string {
 			return strings.TrimLeft(match, " \t")
 		})
+	}
+	for index, block := range blocks {
+		text = strings.ReplaceAll(text, codeFencePlaceholder(index), block)
 	}
 	return text
 }

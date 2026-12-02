@@ -84,3 +84,13 @@ func TestDowngradeMarkdownKeepsSupportedMarkup(t *testing.T) {
 		t.Fatalf("支持的标记被改写了：%q", out)
 	}
 }
+
+// 平台保留代码块但降级行内代码/标题/斜体时，代码块里的反引号、井号和星号必须原样保留。
+func TestDowngradeMarkdownProtectsFencedCodeBlocks(t *testing.T) {
+	source := "行内 `x` 会去掉反引号\n```go\n// # 注释 *ptr\ns := `keep`\n```"
+	out := downgradeMarkdownFor(source, platformMarkdownFeatures{CodeFence: true, Bold: true})
+	want := "行内 x 会去掉反引号\n```go\n// # 注释 *ptr\ns := `keep`\n```"
+	if out != want {
+		t.Fatalf("代码块内容被降级破坏：\ngot:  %q\nwant: %q", out, want)
+	}
+}

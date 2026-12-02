@@ -154,3 +154,72 @@ func TestTelegramLineSplitPreservesSectionSpacingAndIndentedContinuations(t *tes
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
+
+func TestLineSplitNeverEmitsOrphanHeadingBeforeLeadInAndList(t *testing.T) {
+	raw := strings.Join([]string{
+		"### 接口与扩展",
+		"两者的官方文档列出了：",
+		"",
+		"- HDMI、千兆网口",
+		"- 40-pin GPIO",
+	}, "\n")
+	got := splitReplyLinesKeepingListsWithBlankLines(raw, true)
+	want := []string{
+		"### 接口与扩展\n两者的官方文档列出了：\n\n- HDMI、千兆网口\n- 40-pin GPIO",
+	}
+	if len(got) != len(want) || got[0] != want[0] {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
+
+func TestQQOfficialLineSplitKeepsMarkdownDocumentUnifiedButSplitsCasualChat(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformQQOfficial, ReplyLineSplitEnabled: boolPointer(true), MaxReplyChars: 8000}.WithDefaults()
+	event := MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate, UserID: "U1"}
+
+	report := strings.Join([]string{
+		"收紧后这样比：",
+		"### 核心规格",
+		"",
+		"| 项目 | VIM3 | VIM3L |",
+		"|---|---|---|",
+		"| SoC | Amlogic A311D | Amlogic S905D3 |",
+		"### 接口与扩展",
+		"两者的官方文档列出了：",
+		"",
+		"- HDMI、千兆网口",
+		"- 40-pin GPIO",
+		"M.2 与 USB 3.0 是可切换的 combo interface",
+		"### 怎么选",
+		"",
+		"- **AI/机器人：选 VIM3**",
+		"- **HTPC/影音：选 VIM3L**",
+	}, "\n")
+	prepared, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, report, event)
+	if err != nil {
+		t.Fatalf("prepareGeneratedReply() error = %v", err)
+	}
+	got := splitEventChatReply(prepared, cfg, event)
+	if len(got) != 1 {
+		t.Fatalf("QQ 官方结构化 Markdown 文档被拆成了 %d 条：%#v", len(got), got)
+	}
+	if !strings.Contains(got[0], "### 接口与扩展") || !strings.Contains(got[0], "### 怎么选") {
+		t.Fatalf("文档内容缺失：%q", got[0])
+	}
+
+	// 普通两句闲聊依然按换行拆成两条。
+	casual, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, "今天见到你很开心～\n希望你今天也有好心情", event)
+	if err != nil {
+		t.Fatalf("prepareGeneratedReply() casual error = %v", err)
+	}
+	casualParts := splitEventChatReply(casual, cfg, event)
+	if len(casualParts) != 2 {
+		t.Fatalf("QQ 官方普通闲聊换行分条 = %#v, want 2 parts", casualParts)
+	}
+
+	// 模型显式分条时依然尊重 <diana-message/>。
+	explicit := "先给结论" + notificationSplitMarker + "### 详细对比\n\n- **VIM3**：6 核"
+	explicitParts := splitEventChatReply(explicit, cfg, event)
+	if len(explicitParts) != 2 {
+		t.Fatalf("显式分条被吞了：%#v", explicitParts)
+	}
+}
