@@ -747,13 +747,10 @@ func (r *Runtime) systemPromptWithRelationshipAndAgent(event MessageEvent, plugi
 	return r.systemPromptWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentEnabled, nil)
 }
 
-// 尾部实时时钟与时区的几段文案。时钟那句的开头 agent.RuntimeClockMarker 是 agent
+// 尾部实时时钟文案。时钟那句的开头 agent.RuntimeClockMarker 是 agent
 // 用来认出「调用方已经自带时钟」的标记，由代码拼在前面，不进可覆盖的正文。
 const (
-	promptRuntimeClock            = "{datetime}（时区 {zone}，UTC{utc_offset}）。这是机器人所在机器提供的可信实时时间；用户询问当前日期或几点时直接据此回答，不要猜测训练数据日期，也不要声称无法访问实时时钟。"
-	promptSpeakerTimezone         = "当前发言者所在时区：{timezone}（{zone}，UTC{utc_offset}，{offset}）；他那边现在是 {local_time}。跟他说时间点时按他的当地时间说并标明是他那边的时间，必要时再补一句你这边的时间；换算由你来做，不要让对方自己换。你自己的「现在」仍以上面的运行时钟为准。{recorded_note}对方说出自己那边的当地时间、或说自己在别的地方，和这条记录对不上时，以他当下说的为准，不要拿旧记录纠正他。"
-	promptSpeakerTimezoneRecorded = "这条时区记于 {recorded_date}（{age}前），不是实时位置。"
-	promptSpeakerTimezoneStale    = "记录较旧，约具体时间前先自然地确认一句他现在在哪个时区。"
+	promptRuntimeClock = "{datetime}（时区 {zone}，UTC{utc_offset}）。这是机器人所在机器提供的可信实时时间；用户询问当前日期或几点时直接据此回答，不要猜测训练数据日期，也不要声称无法访问实时时钟。"
 )
 
 func tailSpec(key, title, usage, text string, vars ...PromptVar) *PromptSpec {
@@ -766,19 +763,6 @@ var (
 		PromptVar{Name: "datetime", Description: "机器人所在机器的当前时间，如 2026-09-23 14:05:00"},
 		PromptVar{Name: "zone", Description: "时区缩写，如 CST"},
 		PromptVar{Name: "utc_offset", Description: "相对 UTC 的偏移，如 +08:00"})
-	promptSpeakerTimezoneSpec = tailSpec("speaker_timezone", "发言者的时区", "画像里记过发言者时区时注入，给出他那边的当地时间，要求按他的时间说话。",
-		promptSpeakerTimezone,
-		PromptVar{Name: "timezone", Description: "时区名，如 America/New_York"},
-		PromptVar{Name: "zone", Description: "时区缩写，如 EDT"},
-		PromptVar{Name: "utc_offset", Description: "相对 UTC 的偏移，如 -04:00"},
-		PromptVar{Name: "offset", Description: "和机器人这边的时差说明"},
-		PromptVar{Name: "local_time", Description: "他那边的当前时间，如 2026-09-23 02:05"},
-		PromptVar{Name: "recorded_note", Description: "「时区记于何时」那一句，没有记录时间时为空"})
-	promptSpeakerTimezoneRecordedSpec = tailSpec("speaker_timezone.recorded", "发言者时区的记录时间", "发言者时区有记录时间时，填进上一段的 {recorded_note}，提醒这不是实时位置。",
-		promptSpeakerTimezoneRecorded,
-		PromptVar{Name: "recorded_date", Description: "记下时区的日期，如 2026-03-01"},
-		PromptVar{Name: "age", Description: "距今多久，如 3 个月"})
-	promptSpeakerTimezoneStaleSpec = tailSpec("speaker_timezone.stale", "发言者时区记录较旧", "时区记录超过一定时间时接在记录时间后面，提醒约时间前先确认。", promptSpeakerTimezoneStale)
 )
 
 // runtimeClockPrompt 返回本轮的可信实时时间提示。返回值每次调用都不同，只能作为尾部
@@ -805,47 +789,7 @@ func (r *Runtime) runtimeClockPrompt(event MessageEvent) string {
 		"zone":       zoneName,
 		"utc_offset": formatUTCOffset(zoneOffset),
 	}))
-	if speaker := r.speakerTimezonePrompt(event, now); speaker != "" {
-		appendPromptSection(&builder, speaker)
-	}
 	return strings.TrimSpace(builder.String())
-}
-
-// speakerTimezonePrompt 在画像里记过对方时区时，给出他那边的当地时间和时差。
-// 机器人自己的「现在几点」仍然只看运行时钟，也就是机器人时区。
-func (r *Runtime) speakerTimezonePrompt(event MessageEvent, now time.Time) string {
-	if !event.userProfileLoaded {
-		return ""
-	}
-	location, recordedAt := PortraitTimezoneWithRecordedAt(event.userProfile.Portrait)
-	if location == nil {
-		return ""
-	}
-	cfg := r.effectiveConfigForEvent(event)
-	local := now.In(location)
-	zoneName, zoneOffset := local.Zone()
-	// 人会搬家、会出差：这条时区是过去某一次对话记下的，不是实时定位。
-	recorded := ""
-	if !recordedAt.IsZero() {
-		recorded = cfg.promptf(promptSpeakerTimezoneRecordedSpec, map[string]string{
-			"recorded_date": recordedAt.In(now.Location()).Format("2006-01-02"),
-			"age":           formatApproximateAge(now.Sub(recordedAt)),
-		})
-		if now.Sub(recordedAt) >= PortraitTimezoneStaleAfter {
-			// 「记录较旧」接在记录时间那句里、不单独成句：续接时实时时钟按句去重（见
-			// unsentClock），单独一句的固定话发过一次就不再发，换成另一位记录同样过期的
-			// 人说话时模型就看不到这条提醒了。
-			recorded = strings.TrimSuffix(strings.TrimSpace(recorded), "。") + "；" + cfg.prompt(promptSpeakerTimezoneStaleSpec)
-		}
-	}
-	return cfg.promptf(promptSpeakerTimezoneSpec, map[string]string{
-		"timezone":      location.String(),
-		"zone":          zoneName,
-		"utc_offset":    formatUTCOffset(zoneOffset),
-		"offset":        FormatTimezoneOffset(now, location, now.Location()),
-		"local_time":    local.Format("2006-01-02 15:04"),
-		"recorded_note": recorded,
-	})
 }
 
 // 闲聊插话那一轮追加在主动接话说明后面的两段。

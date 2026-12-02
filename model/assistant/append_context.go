@@ -547,7 +547,7 @@ func appendContextKey(event MessageEvent) string {
 func appendContextHeadKey(messages []llm.Message) string {
 	hash := sha256.New()
 	for _, message := range messages {
-		if message.Role != llm.RoleSystem {
+		if message.Role != llm.RoleSystem || message.TrailingSystem {
 			break
 		}
 		hash.Write([]byte(message.Content))
@@ -791,9 +791,10 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 			historyEnd = index
 		}
 	}
-	// 开头连续的 system 是头部，已经由 headKey 核对过、就在前缀里。
+	// 开头连续的静态 system 是头部，已经由 headKey 核对过、就在前缀里；遇到逐轮易变的
+	// TrailingSystem 即止，避免历史为空且无自动注入记忆块时把尾部易变 system 一并跳过。
 	head := 0
-	for head < len(messages)-1 && messages[head].Role == llm.RoleSystem {
+	for head < len(messages)-1 && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem {
 		head++
 	}
 	var appended []llm.Message
@@ -837,9 +838,10 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 		if index == len(messages)-1 {
 			if len(clearNotices) > 0 {
 				appended = append(appended, llm.Message{
-					Role:     llm.RoleSystem,
-					Content:  strings.Join(clearNotices, "\n"),
-					Priority: llm.MessagePrioritySystem,
+					Role:           llm.RoleSystem,
+					Content:        strings.Join(clearNotices, "\n"),
+					Priority:       llm.MessagePrioritySystem,
+					TrailingSystem: true,
 				})
 			}
 			appended = append(appended, message)

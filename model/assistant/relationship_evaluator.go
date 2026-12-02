@@ -5,23 +5,14 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"strings"
-	"sync"
-	"time"
 
 	"github.com/SuInk/diana/model/applog"
 )
 
 const (
 	relationshipEvaluationMinConfidence = 0.75
-	// maxPortraitObservationsPerTurn 限制一条消息能带来几条画像。画像是慢慢攒
-	// 的，一次说出三件稳定的事已经很多；不封顶的话模型会把整段话拆成一堆条目。
-	maxPortraitObservationsPerTurn = 3
-	// portraitInferredMinConfidence 只管推断来的条目：本人明说的照收，推断的必须
-	// 很有把握——画像会被当成事实用出去，记错比不记更糟。
-	portraitInferredMinConfidence = 0.85
 )
 
 type relationshipEvaluationDecision struct {
@@ -29,27 +20,6 @@ type relationshipEvaluationDecision struct {
 	Delta        int     `json:"delta"`
 	Confidence   float64 `json:"confidence"`
 	Reason       string  `json:"reason"`
-	// Portrait 是这一轮观察到的人员画像。它和好感度共用同一次评估调用：两者问
-	// 的都是「这个人是谁、我们处得怎么样」，各跑一次模型等于每条消息付两遍钱。
-	Portrait []relationshipPortraitObservation `json:"portrait,omitempty"`
-}
-
-// relationshipPortraitObservation 是模型给出的一条画像观察，落库前还要经过
-// NormalizePortraitTrait 的字段、长度和置信度校验。
-type relationshipPortraitObservation struct {
-	Field      string  `json:"field"`
-	Value      string  `json:"value"`
-	Evidence   string  `json:"evidence,omitempty"`
-	Source     string  `json:"source,omitempty"`
-	Confidence float64 `json:"confidence,omitempty"`
-}
-
-// relationshipKnownPortrait 是喂回给模型的已知画像，只带栏目和值：模型要用它避免
-// 重复上报，不需要证据和时间。
-type relationshipKnownPortrait struct {
-	Field string `json:"field"`
-	Label string `json:"label"`
-	Value string `json:"value"`
 }
 
 func (decision relationshipEvaluationDecision) effectiveDelta() int {
@@ -57,65 +27,6 @@ func (decision relationshipEvaluationDecision) effectiveDelta() int {
 		return 0
 	}
 	return decision.Delta
-}
-
-// portraitTraits 把模型的观察整理成可入库的画像条目。
-func (decision relationshipEvaluationDecision) portraitTraits(now time.Time) []UserPortraitTrait {
-	observations := decision.Portrait
-	if len(observations) > maxPortraitObservationsPerTurn {
-		observations = observations[:maxPortraitObservationsPerTurn]
-	}
-	traits := make([]UserPortraitTrait, 0, len(observations))
-	for _, observation := range observations {
-		source := strings.ToLower(strings.TrimSpace(observation.Source))
-		if source != PortraitSourceStated && observation.Confidence < portraitInferredMinConfidence {
-			continue
-		}
-		trait, ok := NormalizePortraitTrait(UserPortraitTrait{
-			Field:      UserPortraitField(observation.Field),
-			Value:      observation.Value,
-			Evidence:   observation.Evidence,
-			Source:     source,
-			Confidence: observation.Confidence,
-			UpdatedAt:  now,
-		}, now)
-		if !ok {
-			continue
-		}
-		traits = append(traits, trait)
-	}
-	return traits
-}
-
-// knownPortraitForEvaluation 压缩已有画像，喂回给模型做去重参考。
-func knownPortraitForEvaluation(traits []UserPortraitTrait) []relationshipKnownPortrait {
-	known := make([]relationshipKnownPortrait, 0, len(traits))
-	for _, trait := range traits {
-		known = append(known, relationshipKnownPortrait{
-			Field: string(trait.Field),
-			Label: trait.Label,
-			Value: trait.Value,
-		})
-	}
-	return known
-}
-
-var (
-	relationshipEvaluationPortraitFieldsOnce   sync.Once
-	relationshipEvaluationPortraitFieldsCached string
-)
-
-// relationshipEvaluationPortraitFieldsPrompt 把完全静态的 portrait_fields 定义表提升到
-// 系统提示词末尾：提升后静态前缀超过 1500 token，跨群共享命中前缀缓存。
-func relationshipEvaluationPortraitFieldsPrompt() string {
-	relationshipEvaluationPortraitFieldsOnce.Do(func() {
-		encoded, err := json.Marshal(PortraitFieldSpecs())
-		if err != nil {
-			return
-		}
-		relationshipEvaluationPortraitFieldsCached = "可用人员画像字段定义（portrait_fields）：\n" + string(encoded)
-	})
-	return relationshipEvaluationPortraitFieldsCached
 }
 
 // relationshipEvaluationResult 是一次评估的完整结果。除了决定本身，还带着用了

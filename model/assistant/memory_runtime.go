@@ -87,7 +87,7 @@ const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原
 10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 是不超过 60 字的最小证据片段。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如「2026-09-23 上午吃了布洛芬」。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。
 11. 上下文里给的是 current 还是 current_batch 取决于这一轮攒了几条。给 current_batch 时包含同一会话内一位或多位发言者的连续对话，要把整批按时间顺序结合 recent_messages（含 from_bot=true 的机器人回复）一起理解：跨条指代、多人接力、当场辟谣和改口都要接上，同一件事不要拆成多条记忆；每条候选必须用 source_index 标明出自 current_batch 的第几条（从 0 开始），归属到对应发言者。整批合计最多输出 8 条。
 12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如「别说草了」「少加哈哈哈」），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于「别说什么」；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求「以后都这样跟我说」才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了「今天」「这周」之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。
-13. 若输入给出 known_profiles，请在 relationships 中同步评估本批对话里相关发言者与机器人的关系变化及长期人员画像（portrait）：普通提问、任务请求、闲聊、讨论计分规则一律 should_update=false、delta=0，不得因聊得多或 @ 机器人就加分；只有明确对机器人表达真诚善意/感谢/信任或恶意/冒犯时才在 -3..3 之间动分（主人同样如实评估）。portrait 只记长期稳定个人情况（字段见系统提示末尾 portrait_fields，known_portrait 已记且未变的不要重复输出；门牌电话证件一律不记）。timezone 栏的 value 必须是 IANA 时区名（如 Asia/Shanghai、Europe/Berlin），不用等对方专门报时区：对方说出所在国家/城市、当地时间、时差，或本轮记下了能唯一确定时区的居住地时一并输出 timezone；已经记了居住地而 known_portrait 里还没有 timezone 时本轮直接补上（填 source=inferred、confidence>=0.90）；跨多个时区的国家（如美国、俄罗斯）没说具体城市不要记。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签。`
+13. 若输入给出 known_profiles，请在 relationships 中同步评估本批对话里相关发言者与机器人的关系变化：普通提问、任务请求、闲聊、讨论计分规则一律 should_update=false、delta=0，不得因聊得多或 @ 机器人就加分；只有明确对机器人表达真诚善意/感谢/信任或恶意/冒犯时才在 -3..3 之间动分（主人同样如实评估）。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签。`
 
 const memoryGateOutputContract = `
 14. 调用 memory_submit 提交候选（memories、relationships、可选 thread、speaker_ai），字段含义以工具参数说明为准；没有记忆候选时 memories 提交空数组。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memories":[...],"relationships":[...],"thread":"","speaker_ai":{...}}，不要 Markdown 或解释。
@@ -142,11 +142,10 @@ type memoryGatePayload struct {
 }
 
 type memoryGateKnownProfile struct {
-	UserID        string                      `json:"user_id"`
-	Sender        string                      `json:"sender,omitempty"`
-	CurrentScore  int                         `json:"current_score"`
-	MessageCount  int                         `json:"message_count"`
-	KnownPortrait []relationshipKnownPortrait `json:"known_portrait,omitempty"`
+	UserID       string `json:"user_id"`
+	Sender       string `json:"sender,omitempty"`
+	CurrentScore int    `json:"current_score"`
+	MessageCount int    `json:"message_count"`
 }
 
 type memoryGateEvent struct {
@@ -603,11 +602,10 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 			prof, _ := r.loadUserMemoryProfile(ctx, ev)
 			beforeProfiles[uid] = prof
 			knownProfiles = append(knownProfiles, memoryGateKnownProfile{
-				UserID:        uid,
-				Sender:        speakerNames[uid],
-				CurrentScore:  prof.Favorability,
-				MessageCount:  prof.MessageCount,
-				KnownPortrait: knownPortraitForEvaluation(prof.Portrait),
+				UserID:       uid,
+				Sender:       speakerNames[uid],
+				CurrentScore: prof.Favorability,
+				MessageCount: prof.MessageCount,
 			})
 		}
 		gatePayload.KnownProfiles = knownProfiles
@@ -635,9 +633,6 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 	}
 	slang := slangLearningActive(gateCfg, last.event)
 	systemPrompt := gateCfg.prompt(promptMemoryGateSpec)
-	if portraitFieldsBlock := relationshipEvaluationPortraitFieldsPrompt(); portraitFieldsBlock != "" {
-		systemPrompt += "\n\n" + portraitFieldsBlock
-	}
 	if slang {
 		systemPrompt += slangGateRule
 		systemPrompt += notebookLearningRule
@@ -785,21 +780,19 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 			Delta:        max(-3, min(3, rel.Delta)),
 			Confidence:   rel.Confidence,
 			Reason:       strings.TrimSpace(rel.Reason),
-			Portrait:     rel.Portrait,
 		}
 		if !decision.ShouldUpdate {
 			decision.Delta = 0
 		}
 		delta := decision.effectiveDelta()
 		totalMoodDelta += delta
-		traits := decision.portraitTraits(now)
 		before, hadBefore := beforeProfiles[uid]
 		if !hadBefore {
 			before, _ = r.loadUserMemoryProfile(ctx, speakerEvent)
 		}
 		after, stored := before, true
-		if delta != 0 || len(traits) > 0 {
-			after, stored = r.applyEvaluatedRelationshipUpdate(speakerEvent, delta, decision.Reason, traits)
+		if delta != 0 {
+			after, stored = r.applyEvaluatedRelationshipUpdate(speakerEvent, delta, decision.Reason, nil)
 			if stored {
 				after = r.mergeUserMemoryProfileWithLinks(ctx, speakerEvent, after)
 			}
@@ -812,8 +805,8 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		}
 		if stored {
 			status := relationshipEvaluationStatus(decision, before, after)
-			r.recordRelationshipEvaluation(ctx, speakerEvent, before, after, decision, status, traits)
-			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, after, status, traits)
+			r.recordRelationshipEvaluation(ctx, speakerEvent, before, after, decision, status, nil)
+			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, after, status, nil)
 			appliedDelta := after.Favorability - before.Favorability
 			if appliedDelta != 0 {
 				favChanges = append(favChanges, MemoryLedgerFavorabilityChange{
@@ -823,12 +816,6 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 					AfterScore:  after.Favorability,
 					Delta:       appliedDelta,
 					Reason:      decision.Reason,
-				})
-			}
-			for _, tr := range traits {
-				portraitChanges = append(portraitChanges, MemoryLedgerPortraitChange{
-					UserID: uid, SenderName: speakerNames[uid],
-					Field: string(tr.Field), Label: tr.Label, Value: tr.Value, Source: tr.Source,
 				})
 			}
 		} else {
@@ -1659,15 +1646,14 @@ func memorySourcesSingleSpeaker[T any](sources []T, userID func(T) string) bool 
 }
 
 type memoryGateRelationshipItem struct {
-	UserID       string                            `json:"user_id"`
-	SourceIndex  *int                              `json:"source_index,omitempty"`
-	ShouldUpdate bool                              `json:"should_update"`
-	Delta        int                               `json:"delta"`
-	Confidence   float64                           `json:"confidence"`
-	Reason       string                            `json:"reason"`
-	Portrait     []relationshipPortraitObservation `json:"portrait,omitempty"`
-	AILikelihood *float64                          `json:"ai_likelihood,omitempty"`
-	AIReason     string                            `json:"ai_reason,omitempty"`
+	UserID       string   `json:"user_id"`
+	SourceIndex  *int     `json:"source_index,omitempty"`
+	ShouldUpdate bool     `json:"should_update"`
+	Delta        int      `json:"delta"`
+	Confidence   float64  `json:"confidence"`
+	Reason       string   `json:"reason"`
+	AILikelihood *float64 `json:"ai_likelihood,omitempty"`
+	AIReason     string   `json:"ai_reason,omitempty"`
 }
 
 type memoryGateResponseEnvelope struct {

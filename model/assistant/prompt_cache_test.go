@@ -341,7 +341,7 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 			builder.WriteString("\n")
 		}
 		for _, message := range req.Messages {
-			if message.Role != llm.RoleSystem {
+			if message.Role != llm.RoleSystem || message.TrailingSystem {
 				break
 			}
 			builder.WriteString(message.Content + "\n")

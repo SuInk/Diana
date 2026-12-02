@@ -222,7 +222,7 @@ func contractDelta(current []loadedContract, prefix, appended []llm.Message) []l
 		}
 	}
 	if notice != latest && (len(blocked) > 0 || latest != "") {
-		out = append(out, llm.Message{Role: llm.RoleSystem, Content: notice, Priority: llm.MessagePrioritySystem})
+		out = append(out, llm.Message{Role: llm.RoleSystem, Content: notice, Priority: llm.MessagePrioritySystem, TrailingSystem: true})
 	}
 	return out
 }

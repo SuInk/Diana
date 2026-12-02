@@ -158,7 +158,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	}
 	// 按发言者变化的工具段（预算、专属工具目录、规则和契约）放在历史之后。
 	if speaker := r.speakerToolPrompt(); speaker != "" {
-		volatile = append(volatile, llm.Message{Role: llm.RoleSystem, Content: speaker, Priority: llm.MessagePrioritySystem})
+		volatile = append(volatile, llm.Message{Role: llm.RoleSystem, Content: speaker, Priority: llm.MessagePrioritySystem, TrailingSystem: true})
 	}
 	// skills 目录和常驻正文只随机器人、群的 skill 配置变，放在历史之前跟着前缀缓存走；
 	// 只有本轮按关键词命中的正文逐轮变，留在尾部。以前整段都在尾部：10-27 生产
@@ -185,16 +185,18 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// one only wastes tokens and risks the two disagreeing.
 	if !messagesCarryRuntimeClock(req.Messages) {
 		volatile = append(volatile, llm.Message{
-			Role:     llm.RoleSystem,
-			Content:  trustedRuntimeClockPrompt(time.Now()),
-			Priority: llm.MessagePrioritySystem,
+			Role:           llm.RoleSystem,
+			Content:        trustedRuntimeClockPrompt(time.Now()),
+			Priority:       llm.MessagePrioritySystem,
+			TrailingSystem: true,
 		})
 	}
 	if skillHint := r.explicitSkillPrompt(req, deliveredSkills); skillHint != "" {
 		volatile = append(volatile, llm.Message{
-			Role:     llm.RoleSystem,
-			Content:  skillHint,
-			Priority: llm.MessagePrioritySystem,
+			Role:           llm.RoleSystem,
+			Content:        skillHint,
+			Priority:       llm.MessagePrioritySystem,
+			TrailingSystem: true,
 		})
 	}
 	// 联网调研要求逐字不变，只看本轮有没有 web_search，同样放在历史之前。
@@ -2215,11 +2217,11 @@ func withToolResultReminder(messages []llm.Message, reminder string, directed bo
 	return messages
 }
 
-// leadingSystemCount 数调用方消息开头连续的 system 条数：人设和固定规则到此为止，
-// 后面是历史。
+// leadingSystemCount 数调用方消息开头连续的静态 system 条数：人设和固定规则到此为止，
+// 后面是历史或逐轮变化的尾部系统消息（TrailingSystem）。
 func leadingSystemCount(messages []llm.Message) int {
 	for index, message := range messages {
-		if message.Role != llm.RoleSystem {
+		if message.Role != llm.RoleSystem || message.TrailingSystem {
 			return index
 		}
 	}

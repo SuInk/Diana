@@ -699,7 +699,7 @@ func TestRuntimeUpdatesUserMemoryForProactiveGroupMessage(t *testing.T) {
 	}
 }
 
-func TestRuntimeAddsUserMemoryContextToLLMPrompt(t *testing.T) {
+func TestRuntimeDoesNotAutoInjectUserMemoryContextToLLMPrompt(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &capturingLLMProvider{reply: "记住啦"}
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -711,6 +711,9 @@ func TestRuntimeAddsUserMemoryContextToLLMPrompt(t *testing.T) {
 		DisplayName:  "Alice",
 		Favorability: 16,
 		MessageCount: 7,
+		Portrait: []UserPortraitTrait{
+			{Field: PortraitFieldResidence, Label: "居住地点", Value: "住在上海", Source: PortraitSourceStated},
+		},
 		Memories: []UserMemoryItem{
 			{Text: "我最近在看漫展"},
 		},
@@ -730,40 +733,19 @@ func TestRuntimeAddsUserMemoryContextToLLMPrompt(t *testing.T) {
 	if len(provider.request.Messages) < 3 {
 		t.Fatalf("messages = %#v", provider.request.Messages)
 	}
-	var memoryPrompt string
 	for _, message := range provider.request.Messages {
-		if strings.Contains(message.Content, "【当前发言者长期记忆，仅用于理解语气和关系") {
-			memoryPrompt = message.Content
-			break
+		if strings.Contains(message.Content, "【当前发言者长期记忆") || strings.Contains(message.Content, "住在上海") || strings.Contains(message.Content, "我最近在看漫展") {
+			t.Fatalf("user memory or portrait must not be auto-injected into prompt: %q", message.Content)
 		}
-	}
-	if !strings.Contains(memoryPrompt, "Alice") {
-		t.Fatalf("memory prompt = %q", memoryPrompt)
-	}
-	// 好感度数值不再写进这一段：它每轮都会变，摆在长期记忆里会推动后面的内容、
-	// 切断前缀缓存。整轮里仍然要出现一次，由系统尾部的
-	// relationshipPermissionContext 给出。
-	if strings.Contains(memoryPrompt, "当前好感度：") {
-		t.Fatalf("favorability leaked into memory block: %q", memoryPrompt)
 	}
 	if !requestMessagesContain(provider.request.Messages, "当前好感度：16") {
 		t.Fatalf("favorability missing from prompt: %#v", provider.request.Messages)
-	}
-	// 原始发言缓冲不再进提示词：它和最近历史逐条重复，真正的长期记忆走结构化
-	// 记忆检索。
-	if strings.Contains(memoryPrompt, "我最近在看漫展") {
-		t.Fatalf("raw message buffer leaked into prompt: %q", memoryPrompt)
 	}
 	if provider.request.Messages[0].Priority != llm.MessagePrioritySystem {
 		t.Fatalf("system priority = %d", provider.request.Messages[0].Priority)
 	}
 	if lastUser := lastUserRequestMessage(provider.request); lastUser.Priority != llm.MessagePriorityCurrent {
 		t.Fatalf("current priority = %d", lastUser.Priority)
-	}
-	for _, message := range provider.request.Messages {
-		if strings.Contains(message.Content, "【当前发言者长期记忆，仅用于理解语气和关系") && message.Priority != llm.MessagePriorityMemory {
-			t.Fatalf("memory priority = %d", message.Priority)
-		}
 	}
 }
 

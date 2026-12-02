@@ -9,13 +9,12 @@ import (
 	"fmt"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SuInk/diana/model/applog"
 	"github.com/SuInk/diana/model/llm"
 )
 
-func TestRelationshipEvaluationEffectiveDeltaAndPortrait(t *testing.T) {
+func TestRelationshipEvaluationEffectiveDelta(t *testing.T) {
 	low := relationshipEvaluationDecision{ShouldUpdate: true, Delta: 3, Confidence: 0.5, Reason: "不确定"}
 	if got := low.effectiveDelta(); got != 0 {
 		t.Fatalf("low confidence effectiveDelta = %d, want 0", got)
@@ -25,24 +24,9 @@ func TestRelationshipEvaluationEffectiveDeltaAndPortrait(t *testing.T) {
 		Delta:        2,
 		Confidence:   0.92,
 		Reason:       "真诚感谢",
-		Portrait: []relationshipPortraitObservation{
-			{Field: "residence", Value: "住在杭州", Evidence: "我在杭州", Source: "stated", Confidence: 0.98},
-			{Field: "occupation", Value: "做后端开发", Source: "inferred", Confidence: 0.6},
-			{Field: "habit", Value: "习惯早睡", Source: "inferred", Confidence: 0.92},
-		},
 	}
 	if got := high.effectiveDelta(); got != 2 {
 		t.Fatalf("effectiveDelta = %d, want 2", got)
-	}
-	traits := high.portraitTraits(time.Now())
-	if len(traits) != 2 {
-		t.Fatalf("traits = %#v, want low-confidence inference dropped", traits)
-	}
-	if traits[0].Field != PortraitFieldResidence || traits[0].Label != "居住地点" {
-		t.Fatalf("first trait = %#v", traits[0])
-	}
-	if traits[1].Field != PortraitFieldHabit {
-		t.Fatalf("second trait = %#v", traits[1])
 	}
 }
 
@@ -211,11 +195,11 @@ func TestMergedWindowScoresOwnerLikeAnyoneElse(t *testing.T) {
 	if after.Favorability != 103 {
 		t.Fatalf("owner favorability should move like anyone else: %#v", after)
 	}
-	if len(after.Portrait) != 1 || after.Portrait[0].Field != PortraitFieldOccupation {
-		t.Fatalf("owner portrait = %#v", after.Portrait)
+	if len(after.Portrait) != 0 {
+		t.Fatalf("owner portrait must not be auto-extracted: %#v", after.Portrait)
 	}
-	if !requestMessagesContain(provider.request.Messages, `"field":"residence"`) {
-		t.Fatalf("system prompt did not carry hoisted portrait field table: %#v", provider.request.Messages)
+	if requestMessagesContain(provider.request.Messages, `"field":"residence"`) {
+		t.Fatalf("system prompt must not include portrait_fields: %#v", provider.request.Messages)
 	}
 }
 
@@ -285,14 +269,11 @@ func TestMergedWindowSendsKnownPortraitAndSharesCacheKey(t *testing.T) {
 		t.Fatalf("requests = %d, want 2", len(provider.requests))
 	}
 	reqA, reqB := provider.requests[0], provider.requests[1]
-	if !strings.Contains(reqA.Messages[0].Content, `"field":"residence"`) {
-		t.Fatalf("static portrait_fields must be hoisted into system prompt: %q", reqA.Messages[0].Content)
+	if strings.Contains(reqA.Messages[0].Content, `"field":"residence"`) {
+		t.Fatalf("system prompt must not carry portrait_fields: %q", reqA.Messages[0].Content)
 	}
-	if !strings.Contains(reqA.Messages[1].Content, `"known_portrait"`) || !strings.Contains(reqA.Messages[1].Content, "住在杭州") {
-		t.Fatalf("known portrait missing from payload: %q", reqA.Messages[1].Content)
-	}
-	if tokens := llm.EstimateMessageTokens(reqA.Messages[0]); tokens < 1024 {
-		t.Fatalf("hoisted static system prompt tokens = %d, want >= 1024 for prefix cache eligibility", tokens)
+	if strings.Contains(reqA.Messages[1].Content, `"known_portrait"`) || strings.Contains(reqA.Messages[1].Content, "住在杭州") {
+		t.Fatalf("payload must not carry known_portrait: %q", reqA.Messages[1].Content)
 	}
 	if reqA.PromptCacheKey == "" || reqA.PromptCacheKey != reqB.PromptCacheKey {
 		t.Fatalf("different groups should share memory_extract cache key: A=%q B=%q", reqA.PromptCacheKey, reqB.PromptCacheKey)
