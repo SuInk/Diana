@@ -500,7 +500,7 @@ func (r *Runtime) recordDirectReplyTopicRule(ctx context.Context, root, event Me
 	case senderQuickFollowUpRule:
 		reason = "前一条还没回完，同一个人紧接着又说了一句"
 	case senderQuickRepeatRule:
-		reason = "前一条还没回完，同一个人紧接着重复、附和或催了一句，没有新内容"
+		reason = "前一条还没回完，同一个人紧接着重复了前文或只发了标点/表情，没有新内容"
 	}
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Second)
 	defer cancel()

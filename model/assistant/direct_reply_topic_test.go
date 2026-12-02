@@ -474,10 +474,11 @@ func TestQuickFollowUpRepeatsByRule(t *testing.T) {
 		{"粉蓝白安排一下@机器人", true},
 		{"粉蓝白", true},
 		{"？？", true},
-		{"在吗", true},
-		{"666", true},
-		{"哈哈哈", true},
-		{"嗯嗯", true},
+		{"在吗", false},
+		{"嗯嗯", false},
+		{"6", false},
+		{"666", false},
+		{"哈哈哈", false},
 		{"表格", false},
 		{"再加个黑色", false},
 		{"粉蓝白安排一下，要竖版", false},
@@ -488,15 +489,15 @@ func TestQuickFollowUpRepeatsByRule(t *testing.T) {
 			t.Errorf("%q repeat=%v, want %v", tc.text, got, tc.repeat)
 		}
 	}
-	// 带图、带引用的追发有新内容，哪怕文字是「在吗」也不算重复。
-	withImage := directedGroupMessage("img", "user", "在吗")
+	// 带图、带引用的追发有新内容，哪怕文字重复前文也不算重复。
+	withImage := directedGroupMessage("img", "user", "粉蓝白")
 	withImage.Segments = append(withImage.Segments, MessageSegment{Type: "image", Data: map[string]string{"file": "a.png"}})
-	if quickFollowUpRepeats(root, nil, withImage, "在吗") {
+	if quickFollowUpRepeats(root, nil, withImage, "粉蓝白") {
 		t.Error("image follow-up treated as repeat")
 	}
-	quoting := directedGroupMessage("quote", "user", "在吗")
+	quoting := directedGroupMessage("quote", "user", "粉蓝白")
 	quoting.Quoted = &QuotedMessage{MessageID: "q", UserID: "other", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "这个"}}}}
-	if quickFollowUpRepeats(root, nil, quoting, "在吗") {
+	if quickFollowUpRepeats(root, nil, quoting, "粉蓝白") {
 		t.Error("quoting follow-up treated as repeat")
 	}
 }
