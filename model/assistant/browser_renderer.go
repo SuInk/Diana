@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/url"
 	"path"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -25,6 +26,8 @@ type BuiltInBrowserRenderer struct {
 	// fetchers 是按搜索路由排好序的快速读取接口（TinyFish、DeepSeek）：依次试，
 	// 都失败才起本地浏览器。
 	fetchers []agent.PageFetchSource
+	// skipCurrentURL 标记本轮已由链接解析原生接管的当前消息链接，避免再并发起一次无头浏览器预读。
+	skipCurrentURL func(string) bool
 }
 
 // NewBuiltInBrowserRenderer creates Diana's disposable-browser renderer.
@@ -51,8 +54,33 @@ func (p *BuiltInBrowserRenderer) rendererFor() agent.PageRenderer {
 func (r *Runtime) builtInBrowserRenderer(event MessageEvent) *BuiltInBrowserRenderer {
 	renderer := NewBuiltInBrowserRenderer()
 	if r != nil && r.plugins != nil {
-		if _, settings, ok := r.plugins.PluginWithSettingsForGroup(webSearchPluginID, r.pluginOverridesForEvent(event), r.pluginSettingOverridesForEvent(event)); ok {
+		overrides := r.pluginOverridesForEvent(event)
+		settingOverrides := r.pluginSettingOverridesForEvent(event)
+		if _, settings, ok := r.plugins.PluginWithSettingsForGroup(webSearchPluginID, overrides, settingOverrides); ok {
 			renderer.fetchers = pageFetchSources(settings)
+		}
+		if _, resolverSettings, ok := r.plugins.PluginWithSettingsForGroup(resolverPluginID, overrides, settingOverrides); ok &&
+			r.plugins.EnabledWithOverrides(resolverPluginID, overrides) {
+			enabledPlatforms := resolverSettings.StringSlice(resolverSettingEnabledPlatforms)
+			if _, configured := resolverSettings[resolverSettingEnabledPlatforms]; !configured {
+				enabledPlatforms = resolverDefaultPlatformKeys()
+			}
+			downloadMedia := len(resolverSettings) == 0 || resolverSettings.Bool(resolverSettingDownloadMedia, true)
+			fetchTitle := resolverSettings.Bool(resolverSettingFetchTitle, true)
+			renderer.skipCurrentURL = func(rawURL string) bool {
+				parsed, err := url.Parse(strings.TrimSpace(rawURL))
+				if err != nil {
+					return false
+				}
+				platform, _ := platformKeyAndLabel(parsed.Hostname())
+				if platform == "" || !slices.Contains(enabledPlatforms, platform) {
+					return false
+				}
+				if isGitHubURL(rawURL) {
+					return downloadMedia || fetchTitle
+				}
+				return downloadMedia && isKnownResolverPlatformURL(rawURL)
+			}
 		}
 	}
 	return renderer
@@ -84,7 +112,7 @@ func pageFetchSources(settings SettingValues) []agent.PageFetchSource {
 
 func (p *BuiltInBrowserRenderer) Handle(ctx context.Context, req PluginRequest) (*PluginResponse, error) {
 	renderer := p.rendererFor()
-	urls := extractBrowserRenderURLs(req)
+	urls := extractBrowserRenderURLsWithSkip(req, p.skipCurrentURL)
 	if len(urls) == 0 {
 		return nil, nil
 	}
@@ -122,7 +150,18 @@ func (p *BuiltInBrowserRenderer) AgentTools() []agent.Tool {
 }
 
 func extractBrowserRenderURLs(req PluginRequest) []string {
-	urls := extractResolverRequestURLs(req)
+	return extractBrowserRenderURLsWithSkip(req, nil)
+}
+
+func extractBrowserRenderURLsWithSkip(req PluginRequest, skipCurrent func(string) bool) []string {
+	currentURLs := extractResolverRequestURLs(req)
+	var urls []string
+	for _, rawURL := range currentURLs {
+		if skipCurrent != nil && skipCurrent(rawURL) {
+			continue
+		}
+		urls = append(urls, rawURL)
+	}
 	mediaURLs := browserMediaTransportURLSet(req.Event.Segments)
 	if req.Event.Quoted != nil {
 		quotedURLs := extractURLs(req.Event.Quoted.RawMessage)
@@ -324,12 +363,30 @@ func browserRenderFailureText(err error) string {
 	}
 }
 
+func sanitizeBrowserRenderLogURL(rawURL string) string {
+	if canonical := heyboxCanonicalURL(rawURL); canonical != "" {
+		return canonical
+	}
+	parsed, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil || parsed.RawQuery == "" {
+		return rawURL
+	}
+	query := parsed.Query()
+	if query.Has("h_session_id") {
+		query.Del("h_session_id")
+		parsed.RawQuery = query.Encode()
+		return parsed.String()
+	}
+	return rawURL
+}
+
 func recordBrowserRenderLog(ctx context.Context, req PluginRequest, rawURL string, page agent.RenderedPage, renderErr error) {
 	if req.AppLogs == nil {
 		return
 	}
+	logURL := sanitizeBrowserRenderLogURL(rawURL)
 	metadata := map[string]any{
-		"url":       rawURL,
+		"url":       logURL,
 		"kind":      string(req.Event.Kind),
 		"user_id":   req.Event.UserID,
 		"sandboxed": page.Sandboxed,
@@ -343,7 +400,7 @@ func recordBrowserRenderLog(ctx context.Context, req PluginRequest, rawURL strin
 		Action:   "browser_render",
 		Message:  "一次性隔离浏览器已渲染网页",
 		Actor:    oneBotEventActor(req.Event),
-		Target:   rawURL,
+		Target:   logURL,
 		Metadata: metadata,
 	}
 	if renderErr != nil {

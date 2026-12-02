@@ -4,9 +4,12 @@
 package assistant
 
 import (
+	"context"
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 func TestWeiboStatusID(t *testing.T) {
@@ -147,5 +150,103 @@ func TestWeiboAndHeyboxResourceKeys(t *testing.T) {
 	}
 	if got := resolverResourceKeyFromURL("heybox", "https://www.xiaoheihe.cn/app/bbs/link/abc123"); got != "heybox:abc123" {
 		t.Fatalf("heybox key = %q", got)
+	}
+}
+
+func TestHeyboxContextOmitsZeroClicks(t *testing.T) {
+	var link heyboxLink
+	link.Title = "Claude被曝破解RSA-2048"
+	link.User.Username = "Honglizi"
+	link.Click = 0
+	link.LikeNum = 101
+	link.CommentNum = 62
+	got := heyboxContext(link, "正文内容")
+	if strings.Contains(got, "浏览 0") {
+		t.Fatalf("zero click count should be omitted:\n%s", got)
+	}
+	if !strings.Contains(got, "赞 101 · 评论 62") {
+		t.Fatalf("missing like/comment stats:\n%s", got)
+	}
+}
+
+func TestHeyboxAndWeiboKnownResolverRoutingAndLogs(t *testing.T) {
+	shareURL := "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&h_session_id=testSessionToken1&h_src=YXBwX3NoYXJl&link_id=abc123def456&new_post_share_style_v2=1"
+	postURL := "https://www.xiaoheihe.cn/app/bbs/link/abc123def456?h_camp=link&h_src=YXBwX3NoYXJl"
+	gameURL := "https://www.xiaoheihe.cn/app/topic/game/pc/12345"
+	weiboPost := "https://m.weibo.cn/detail/5234367615996775"
+	weiboArticle := "https://weibo.com/ttarticle/p/show?id=2309404962180771742222"
+
+	for _, valid := range []string{shareURL, postURL, weiboPost} {
+		if !isKnownResolverPlatformURL(valid) {
+			t.Fatalf("expected known resolver URL: %s", valid)
+		}
+	}
+	for _, nonPost := range []string{gameURL, weiboArticle} {
+		if isKnownResolverPlatformURL(nonPost) {
+			t.Fatalf("non-post URL must stay on generic/browser path: %s", nonPost)
+		}
+	}
+
+	// 同一篇小黑盒帖子的 api 分享地址与网页地址去重为同一条。
+	if got := dedupeURLs([]string{shareURL, postURL}); len(got) != 1 {
+		t.Fatalf("dedupeURLs = %#v, want 1", got)
+	}
+
+	// 运行日志保留规范帖子地址并去掉 h_session_id。
+	const wantCanonical = "https://www.xiaoheihe.cn/app/bbs/link/abc123def456"
+	if got := resolverLogURL(shareURL); got != wantCanonical {
+		t.Fatalf("resolverLogURL = %q, want %q", got, wantCanonical)
+	}
+	if got := sanitizeBrowserRenderLogURL(shareURL); got != wantCanonical {
+		t.Fatalf("sanitizeBrowserRenderLogURL = %q, want %q", got, wantCanonical)
+	}
+	if got := resolverLogURL("https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=secret"); got != "https://www.youtube.com/watch?v=dQw4w9WgXcQ" {
+		t.Fatalf("youtube resolverLogURL = %q", got)
+	}
+
+	// QQ 分享卡片与普通链接都能直接触发链接解析，且启用解析时内置浏览器不再重复渲染同一条小黑盒链接。
+	manager := enableResolverForTest(NewDefaultPluginManager())
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, manager, nil, nil, nil, nil)
+	cardEvent := MessageEvent{
+		Kind:       EventKindGroup,
+		GroupID:    "20001",
+		UserID:     "10001",
+		RawMessage: `[CQ:json,data={"meta":{"news":{"jumpUrl":"https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&amp;h_session_id=testSessionToken2&amp;link_id=abc123def456","tag":"小黑盒"}}}]`,
+	}
+	if !runtime.shouldHandleResolver(cardEvent, "[卡片·小黑盒] 示例音箱预售") {
+		t.Fatal("QQ Xiaoheihe share card should trigger resolver")
+	}
+
+	rendered := 0
+	browser := runtime.builtInBrowserRenderer(cardEvent)
+	browser.renderer = agent.PageRendererFunc(func(_ context.Context, _ string) (agent.RenderedPage, error) {
+		rendered++
+		return agent.RenderedPage{Sandboxed: true}, nil
+	})
+	if resp, err := browser.Handle(context.Background(), PluginRequest{
+		Text:  shareURL + "\n\n然然 锐评一下",
+		Event: MessageEvent{Kind: EventKindGroup, GroupID: "20001", RawMessage: shareURL},
+	}); err != nil || resp != nil || rendered != 0 {
+		t.Fatalf("enabled resolver URL should not also trigger browser_render: rendered=%d resp=%#v err=%v", rendered, resp, err)
+	}
+
+	// 停用链接解析插件时（例如未开启链接解析的机器人），内置浏览器照常接手并脱敏日志地址。
+	disabledRuntime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	logs := &captureAppLogs{}
+	browserWhenDisabled := disabledRuntime.builtInBrowserRenderer(cardEvent)
+	browserWhenDisabled.renderer = agent.PageRendererFunc(func(_ context.Context, raw string) (agent.RenderedPage, error) {
+		rendered++
+		return agent.RenderedPage{RequestedURL: raw, URL: wantCanonical, Title: "测试", Sandboxed: true, Stable: true}, nil
+	})
+	if resp, err := browserWhenDisabled.Handle(context.Background(), PluginRequest{
+		Text:    shareURL,
+		Event:   MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001", RawMessage: shareURL},
+		AppLogs: logs,
+	}); err != nil || resp == nil || rendered != 1 {
+		t.Fatalf("disabled resolver should fall back to browser_render: rendered=%d resp=%#v err=%v", rendered, resp, err)
+	}
+	entries := logs.entriesSnapshot()
+	if len(entries) != 1 || entries[0].Target != wantCanonical || strings.Contains(entries[0].Target, "h_session_id") {
+		t.Fatalf("browser_render log target was not canonicalized: %#v", entries)
 	}
 }

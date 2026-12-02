@@ -245,12 +245,23 @@ func heyboxPlainText(raw string) string {
 	return strings.TrimSpace(text)
 }
 
+func heyboxCanonicalURL(raw string) string {
+	if id := heyboxLinkID(raw); id != "" {
+		return "https://www.xiaoheihe.cn/app/bbs/link/" + id
+	}
+	return ""
+}
+
 func heyboxContext(link heyboxLink, body string) string {
 	lines := []string{"[小黑盒] " + strings.TrimSpace(link.Title)}
 	if name := strings.TrimSpace(link.User.Username); name != "" {
 		lines = append(lines, "作者："+name)
 	}
-	lines = append(lines, fmt.Sprintf("浏览 %d · 赞 %d · 评论 %d", link.Click, link.LikeNum, link.CommentNum))
+	if link.Click > 0 {
+		lines = append(lines, fmt.Sprintf("浏览 %d · 赞 %d · 评论 %d", link.Click, link.LikeNum, link.CommentNum))
+	} else {
+		lines = append(lines, fmt.Sprintf("赞 %d · 评论 %d", link.LikeNum, link.CommentNum))
+	}
 	if body = firstNonEmpty(body, strings.TrimSpace(link.Description)); body != "" {
 		lines = append(lines, truncateRunes(body, heyboxBodyMaxRunes))
 	}
