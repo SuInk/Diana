@@ -1298,7 +1298,7 @@ func TestRuntimeSystemPromptMentionsHomophoneJokes(t *testing.T) {
 	if !strings.Contains(prompt, "谐音梗") || !strings.Contains(prompt, "能接梗就自然接") {
 		t.Fatalf("system prompt missing homophone guidance: %q", prompt)
 	}
-	for _, want := range []string{"比喻、拟人、意象、节奏感和角色口吻", "有画面感、有辨识度", "新的观察、情绪、观点或笑点", "事实、技术和操作说明仍以清楚准确为先"} {
+	for _, want := range []string{"自然接梗、抛观点或随口吐槽", "短平快、像真群友说话", "不硬拗比喻", "事实、技术和操作说明仍以清楚准确为先"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("system prompt missing expressive writing guidance %q: %q", want, prompt)
 		}
@@ -1328,7 +1328,7 @@ func TestPromptChineseSlangKeepsCustomTextAndDefaultsWhenEmpty(t *testing.T) {
 		t.Fatalf("custom Chinese context prompt was overwritten: %q", got)
 	}
 	filled := (BotConfig{}).WithDefaults().prompt(promptChineseSlangSpec)
-	for _, want := range []string{"比喻、拟人、意象、节奏感和角色口吻", "不要只堆形容词", "事实、技术和操作说明仍以清楚准确为先"} {
+	for _, want := range []string{"自然接梗、抛观点或随口吐槽", "不硬拗比喻", "事实、技术和操作说明仍以清楚准确为先"} {
 		if !strings.Contains(filled, want) {
 			t.Fatalf("default Chinese context prompt is missing %q: %q", want, filled)
 		}

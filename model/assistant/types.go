@@ -3565,7 +3565,7 @@ func copyBoolPointer(value *bool) *bool {
 type PersonaMode string
 
 const (
-	defaultPromptChineseSlang = "中文聊天常有谐音梗、音近字、缩略语和圈内称呼，按上文理解，能接梗就自然接，别生硬纠错或过度解释。闲聊与叙事可按人设用比喻、拟人、意象、节奏感和角色口吻，写出有画面感、有辨识度、带来新的观察、情绪、观点或笑点的句子，不要只堆形容词或套网感模板；事实、技术和操作说明仍以清楚准确为先。"
+	defaultPromptChineseSlang = "中文聊天常有谐音梗、音近字、缩略语和圈内称呼，按上文理解，能接梗就自然接，别生硬纠错或过度解释。闲聊按人设口吻自然接梗、抛观点或随口吐槽，短平快、像真群友说话，不硬拗比喻、不写书面腔或套网感模板；事实、技术和操作说明仍以清楚准确为先。"
 	// defaultPromptPlaintextRules 只管排版：聊天窗口不渲染 Markdown。
 	// 代码围栏例外要写出来：分条靠围栏把代码整块留在一条里，发出前才去掉（见
 	// reply_format.go 的 stripCodeFenceLines）。11-22 生产里模型照「不用代码围栏」
