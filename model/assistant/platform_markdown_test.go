@@ -74,6 +74,10 @@ func TestDowngradeMarkdownConvertsTables(t *testing.T) {
 	if !strings.Contains(plain, "Telegram") || !strings.Contains(plain, "待办") {
 		t.Fatalf("表格内容丢了：%q", plain)
 	}
+	native := downgradeMarkdownFor(table, platformMarkdownFeatures{Tables: true, CodeFence: true})
+	if native != table {
+		t.Fatalf("支持原生表格的平台不应改写表格：%q", native)
+	}
 }
 
 // 支持什么就原样留着，别做多余的改写。

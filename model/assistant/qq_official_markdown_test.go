@@ -42,65 +42,35 @@ func TestQQOfficialMarkdownContentLineBreaksAndLatex(t *testing.T) {
 	}
 }
 
-func TestQQOfficialMarkdownFormatsTablesAsNativeLists(t *testing.T) {
-	t.Run("wide 3-column comparison table", func(t *testing.T) {
-		raw := strings.Join([]string{
-			"### 核心规格",
-			"",
-			"| 项目 | VIM3 | VIM3L |",
-			"|---|---|---|",
-			"| SoC | Amlogic A311D | Amlogic S905D3 |",
-			"| CPU | 4×Cortex-A73 2.2GHz + 2×Cortex-A53 1.8GHz，共 6 核 | 4×Cortex-A55 1.9GHz |",
-			"| 官方页面展示的重点 | NPU、双屏、双摄、M.2、机器人和数字标牌 | HTPC、CoreELEC/Kodi、Android 9.0、4K 播放 |",
-		}, "\n")
-		got, ok := qqOfficialMarkdownContent(raw)
-		if !ok {
-			t.Fatal("expected markdown content")
-		}
-		if strings.Contains(got, "```") || strings.Contains(got, "───") {
-			t.Fatalf("QQ 表格不应塞进等宽代码块：%q", got)
-		}
-		want := strings.Join([]string{
-			"### 核心规格",
-			"",
-			"- **SoC**",
-			"    - VIM3：Amlogic A311D",
-			"    - VIM3L：Amlogic S905D3",
-			"- **CPU**",
-			"    - VIM3：4×Cortex-A73 2.2GHz + 2×Cortex-A53 1.8GHz，共 6 核",
-			"    - VIM3L：4×Cortex-A55 1.9GHz",
-			"- **官方页面展示的重点**",
-			"    - VIM3：NPU、双屏、双摄、M.2、机器人和数字标牌",
-			"    - VIM3L：HTPC、CoreELEC/Kodi、Android 9.0、4K 播放",
-		}, "\n")
-		if got != want {
-			t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
-		}
-	})
-
-	t.Run("compact 3-column table stays single-line per row", func(t *testing.T) {
-		raw := "| 型号 | 核数 | NPU |\n|---|---|---|\n| **VIM3** | 6核 | 5T |\n| VIM3L | 4核 | 1.2T |"
-		got, ok := qqOfficialMarkdownContent(raw)
-		if !ok {
-			t.Fatal("expected markdown content")
-		}
-		want := "- **VIM3**：核数 6核 ｜ NPU 5T\n- **VIM3L**：核数 4核 ｜ NPU 1.2T"
-		if got != want {
-			t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
-		}
-	})
-
-	t.Run("2-column table formats cleanly without duplicate bold", func(t *testing.T) {
-		raw := "| 参数 | 说明 |\n|---|---|\n| **端口** | 8080 |\n| 协议 | [HTTPS](https://example.com) |"
-		got, ok := qqOfficialMarkdownContent(raw)
-		if !ok {
-			t.Fatal("expected markdown content")
-		}
-		want := "- **端口**：8080\n- **协议**：[HTTPS](https://example.com)"
-		if got != want {
-			t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
-		}
-	})
+func TestQQOfficialMarkdownPreservesNativeTables(t *testing.T) {
+	raw := strings.Join([]string{
+		"### 核心规格",
+		"| 项目 | VIM3 | VIM3L |",
+		"|---|---|---|",
+		"| SoC | `A311D` | **S905D3** |",
+		"| 文档 | [VIM3](https://www.khadas.com/vim3) | [VIM3L](https://www.khadas.com/vim3l) |",
+		"结尾补充",
+	}, "\n")
+	got, ok := qqOfficialMarkdownContent(raw)
+	if !ok {
+		t.Fatal("expected markdown content")
+	}
+	if strings.Contains(got, "```") || strings.Contains(got, "───") {
+		t.Fatalf("QQ 原生表格不应被改写成等宽代码块：%q", got)
+	}
+	want := strings.Join([]string{
+		"### 核心规格",
+		"",
+		"| 项目 | VIM3 | VIM3L |",
+		"|---|---|---|",
+		"| SoC | A311D | **S905D3** |",
+		"| 文档 | [VIM3](https://www.khadas.com/vim3) | [VIM3L](https://www.khadas.com/vim3l) |",
+		"",
+		"结尾补充",
+	}, "\n")
+	if got != want {
+		t.Fatalf("got:\n%s\n\nwant:\n%s", got, want)
+	}
 }
 
 func TestQQOfficialMarkdownPreservesCodeBackticksAndFixesCjkBold(t *testing.T) {

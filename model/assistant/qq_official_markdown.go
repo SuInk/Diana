@@ -21,168 +21,25 @@ var (
 // 免得「$5 和 $10」这种价格被当成公式。
 var qqMarkdownLatex = regexp.MustCompile(`\$\$|\$[^$\n]*\\[A-Za-z]+[^$\n]*\$`)
 
-// qqCompactTableRowMaxWidth 是三列以上表格转成单行分项时的宽度上限（按等宽格数计）。
-// 超过这个宽度改成「主项 + 四空格子项」的嵌套列表，避免在手机 QQ 气泡里折行混乱。
-const qqCompactTableRowMaxWidth = 36
-
 // qqOfficialMarkdownContent 在文本确实带 Markdown 或 LaTeX 公式时给出要发的
 // markdown.content。
 //
 // 大白话照旧走纯文本：换成 Markdown 消息会改变气泡样式，却什么也没渲染。群友实测
-// QQ 的原生 Markdown 能渲染 $…$ 和 $$…$$ 公式，官方文档没写，但只有公式的回复也
-// 得走 Markdown 才看得到排版。
-//
-// QQ 原生 Markdown 不渲染表格；把宽表硬塞进代码块会在窄屏气泡里爆宽折行、且把
-// 单元格里的加粗和链接变回字面量，所以这里先将表格转成原生 Markdown 列表，再做
-// 子集降级、中文标点加粗边界修复与段落换行整理。
+// QQ 的原生 Markdown 能渲染 $…$ / $$…$$ 公式和标准 GFM 表格，官方文档没写，但只有
+// 公式或表格的回复也走 Markdown 才能看到排版；发送前做子集降级、中文标点加粗边界
+// 修复与段落换行整理（表格行之间不插空行、表格前后补空行）。
 func qqOfficialMarkdownContent(text string) (string, bool) {
 	if !platformTextHasMarkdown(text) && !qqMarkdownLatex.MatchString(text) {
 		return "", false
 	}
-	formatted := qqFormatMarkdownTables(text)
-	formatted = downgradeMarkdownFor(formatted, qqOfficialMarkdownFeatures)
+	formatted := downgradeMarkdownFor(text, qqOfficialMarkdownFeatures)
 	formatted = qqMarkdownFixCjkBoldBoundaries(formatted)
 	return qqMarkdownLineBreaks(formatted), true
 }
 
-// qqFormatMarkdownTables 把 Markdown 表格改写成适配 QQ 窄屏气泡的原生 Markdown 列表。
-// 围栏代码块里的管道符保持原样。
-func qqFormatMarkdownTables(text string) string {
-	if !strings.Contains(text, "|") {
-		return text
-	}
-	masked, blocks := maskFencedCodeBlocks(text)
-	converted := convertMarkdownTableRows(masked, renderQQMarkdownTable)
-	for index, block := range blocks {
-		converted = strings.ReplaceAll(converted, codeFencePlaceholder(index), block)
-	}
-	return converted
-}
-
-func renderQQMarkdownTable(rows [][]string) string {
-	if len(rows) == 0 {
-		return ""
-	}
-	headers := make([]string, len(rows[0]))
-	for i, cell := range rows[0] {
-		headers[i] = stripOuterMarkdownBold(cell)
-	}
-	if len(rows) == 1 {
-		var parts []string
-		for _, h := range headers {
-			if h != "" {
-				parts = append(parts, h)
-			}
-		}
-		if len(parts) == 0 {
-			return ""
-		}
-		return "- " + strings.Join(parts, " ｜ ")
-	}
-
-	dataRows := rows[1:]
-	maxCols := len(headers)
-	for _, row := range dataRows {
-		if len(row) > maxCols {
-			maxCols = len(row)
-		}
-	}
-
-	// 两列表直接写成「- **第一列**：第二列」，紧凑直观。
-	if maxCols <= 2 {
-		out := make([]string, 0, len(dataRows))
-		for _, row := range dataRows {
-			first := stripOuterMarkdownBold(qqTableCell(row, 0))
-			second := qqTableCell(row, 1)
-			switch {
-			case first != "" && second != "":
-				out = append(out, "- **"+first+"**："+second)
-			case first != "":
-				out = append(out, "- **"+first+"**")
-			case second != "":
-				out = append(out, "- "+second)
-			}
-		}
-		return strings.Join(out, "\n")
-	}
-
-	// 三列及以上按整表最宽数据行决定统一风格：短表用单行对比，宽表用四空格嵌套子项。
-	compact := true
-	for _, row := range dataRows {
-		parts := qqTableSecondaryParts(headers, row, " ")
-		if displayWidth(strings.Join(parts, " ｜ ")) > qqCompactTableRowMaxWidth {
-			compact = false
-			break
-		}
-	}
-
-	out := make([]string, 0, len(dataRows)*maxCols)
-	for _, row := range dataRows {
-		first := stripOuterMarkdownBold(qqTableCell(row, 0))
-		if compact {
-			parts := qqTableSecondaryParts(headers, row, " ")
-			switch {
-			case first != "" && len(parts) > 0:
-				out = append(out, "- **"+first+"**："+strings.Join(parts, " ｜ "))
-			case first != "":
-				out = append(out, "- **"+first+"**")
-			case len(parts) > 0:
-				out = append(out, "- "+strings.Join(parts, " ｜ "))
-			}
-			continue
-		}
-		parts := qqTableSecondaryParts(headers, row, "：")
-		if first != "" {
-			out = append(out, "- **"+first+"**")
-			for _, part := range parts {
-				out = append(out, "    - "+part)
-			}
-		} else {
-			for _, part := range parts {
-				out = append(out, "- "+part)
-			}
-		}
-	}
-	return strings.Join(out, "\n")
-}
-
-func qqTableCell(row []string, index int) string {
-	if index < 0 || index >= len(row) {
-		return ""
-	}
-	return strings.TrimSpace(row[index])
-}
-
-func qqTableSecondaryParts(headers, row []string, sep string) []string {
-	limit := max(len(headers), len(row))
-	parts := make([]string, 0, max(0, limit-1))
-	for col := 1; col < limit; col++ {
-		val := qqTableCell(row, col)
-		if val == "" {
-			continue
-		}
-		header := qqTableCell(headers, col)
-		if header != "" {
-			parts = append(parts, header+sep+val)
-		} else {
-			parts = append(parts, val)
-		}
-	}
-	return parts
-}
-
-func stripOuterMarkdownBold(cell string) string {
-	cell = strings.TrimSpace(cell)
-	for {
-		switch {
-		case len(cell) >= 4 && strings.HasPrefix(cell, "**") && strings.HasSuffix(cell, "**"):
-			cell = strings.TrimSpace(cell[2 : len(cell)-2])
-		case len(cell) >= 4 && strings.HasPrefix(cell, "__") && strings.HasSuffix(cell, "__"):
-			cell = strings.TrimSpace(cell[2 : len(cell)-2])
-		default:
-			return cell
-		}
-	}
+// qqMarkdownTableLine 认出 Markdown 表格行（含分隔行），避免在表行之间插空行拆散表格。
+func qqMarkdownTableLine(line string) bool {
+	return isTableRow(line) || tgTableSeparator.MatchString(line)
 }
 
 // qqMarkdownFixCjkBoldBoundaries 修复 CommonMark 在中文全角标点与汉字紧贴 ** 时
@@ -381,6 +238,9 @@ func qqMarkdownLineBreaks(text string) string {
 func qqMarkdownLinesJoin(prev, line string) bool {
 	if qqMarkdownHeading.MatchString(line) || qqMarkdownRule.MatchString(line) {
 		return false
+	}
+	if qqMarkdownTableLine(prev) && qqMarkdownTableLine(line) {
+		return true
 	}
 	if qqMarkdownListItem.MatchString(prev) || strings.HasPrefix(prev, "  ") || strings.HasPrefix(prev, "\t") {
 		// 列表项后面跟列表项或缩进的续行，仍属于同一个列表。

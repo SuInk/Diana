@@ -22,6 +22,7 @@ type platformMarkdownFeatures struct {
 	Strike     bool // ~~删除线~~
 	InlineCode bool // `行内代码`
 	CodeFence  bool // ``` 代码块
+	Tables     bool // | 表格 |
 	Links      bool // [文字](地址)
 	Quote      bool // > 引用
 	Lists      bool // - 列表
@@ -60,15 +61,17 @@ func downgradeMarkdownFor(text string, features platformMarkdownFeatures) string
 	if !features.InlineCode {
 		text = pmInlineCode.ReplaceAllString(text, "$1")
 	}
-	// 表格谁都不支持，先转成等宽对齐的行。平台认代码块就裹一层并加入围栏保护，
-	// 避免后续降级正则改写表格正文；不认就退化成纯文本。
-	text = convertMarkdownTables(text, func(body string) string {
-		if features.CodeFence {
-			blocks = append(blocks, "```\n"+body+"\n```")
-			return codeFencePlaceholder(len(blocks) - 1)
-		}
-		return body
-	})
+	if !features.Tables {
+		// 不支持原生表格的平台先把表格转成等宽对齐的行。平台认代码块就裹一层并加入围栏保护，
+		// 避免后续降级正则改写表格正文；不认就退化成纯文本。
+		text = convertMarkdownTables(text, func(body string) string {
+			if features.CodeFence {
+				blocks = append(blocks, "```\n"+body+"\n```")
+				return codeFencePlaceholder(len(blocks) - 1)
+			}
+			return body
+		})
+	}
 	if !features.Headings {
 		// 标题降级成粗体，这是它在这些平台上最接近的表达；粗体也不支持就只剩正文。
 		text = pmHeadingPattern.ReplaceAllStringFunc(text, func(match string) string {
