@@ -850,12 +850,12 @@ func (r *Runtime) speakerTimezonePrompt(event MessageEvent, now time.Time) strin
 
 // 闲聊插话那一轮追加在主动接话说明后面的两段。
 const (
-	promptChatInReply       = "本次回复是主动插话，已根据用户发言偏好决定参与。顺着当前话题自然回应，可以接梗、表达感受或回答问题，不要求增加新知识。遵守人设和用户要求，不复读、不编造事实。"
+	promptChatInReply       = "本次回复是主动插话。顺着当前话题自然回应，值得查证或展开细节时可以主动去查再说，遵守人设和用户要求，不复读、不编造事实。"
 	promptChatInNoAgreement = "如果这一轮唯一能做的事只是赞同一个你无法核实的判断，就别发：要么说出一件你确实知道的具体的事，要么放弃这次插话。不要用「确实」「没错」开头去附和一个无法核实的判断，也不要给它补充听起来内行但没有依据的理由。别人凭印象下的结论，你没有证据就是没有证据，说不清楚就直说不确定。"
 )
 
 var (
-	promptChatInReplySpec       = ruleSpec("chat_in_reply", "闲聊插话说明", "机器人闲聊插话的那一轮注入：顺着话题自然回应，不要求新知识。", promptChatInReply)
+	promptChatInReplySpec       = ruleSpec("chat_in_reply", "闲聊插话说明", "机器人闲聊插话的那一轮注入：顺着话题自然回应，值得查证时可主动探索。", promptChatInReply)
 	promptChatInNoAgreementSpec = ruleSpec("chat_in_no_agreement", "插话别空口附和", "机器人闲聊插话的那一轮注入：只能附和一个无法核实的判断时就别发。", promptChatInNoAgreement)
 )
 

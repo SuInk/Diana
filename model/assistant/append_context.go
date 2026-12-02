@@ -87,8 +87,9 @@ type appendContextLog struct {
 }
 
 // casualVerificationExemptionRule 写在稳定系统头 <verification> 里，避免每轮续接重复
-// 追加【本轮提醒】导致前缀膨胀，同时防止日常闲聊被过度拉去翻历史或算时间差。
-const casualVerificationExemptionRule = "仅提及往事或需核实的外部事实时才先查；日常接梗闲聊直接回，不用翻历史记录，也不算精确时间差。"
+// 追加【本轮提醒】导致前缀膨胀：纯随口闲聊不必硬翻历史或算时间差，但遇到值得弄明白的
+// 项目、链接、截图或外部事实时不压制主动查证与探索。
+const casualVerificationExemptionRule = "日常随口闲聊不必硬翻历史记录或算精确时间差；但遇到值得弄明白的项目、链接、截图或外部事实时，鼓励主动查证原文再开口。"
 
 // appendContextMemoryTitle 是长期记忆块的开头，见 formatStructuredMemoryContextWithTokenBudgetDetailed。
 const appendContextMemoryTitle = "【关系、权限与分层长期记忆"

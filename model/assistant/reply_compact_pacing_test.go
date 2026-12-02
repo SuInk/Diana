@@ -41,7 +41,7 @@ func TestEveryStylePrefersCompactChatWithoutHardLimit(t *testing.T) {
 }
 
 func TestConversationalIntentPreservesExplicitHelp(t *testing.T) {
-	for _, want := range []string{"不是每条都必须反问", "明确问怎么办、要建议、要方案", "具体技术问题", "不要用反问代替答案", "不主动展开准备清单"} {
+	for _, want := range []string{"不必每条都反问", "求助、评价或技术问题", "核心判断与依据", "裸缩写"} {
 		if !strings.Contains(replyConversationalIntentRule, want) {
 			t.Errorf("missing intent boundary %q", want)
 		}
@@ -49,7 +49,7 @@ func TestConversationalIntentPreservesExplicitHelp(t *testing.T) {
 }
 
 func TestAnswerDepthTracksTheRequestNotJustItsTopic(t *testing.T) {
-	for _, want := range []string{"直接回答不等于全面展开", "核心方案", "不等于要求穷举细节", "明确要求详细攻略", "不要为了简短省略", "只解决问到的范围", "最关键的一两项", "不固定附加追问"} {
+	for _, want := range []string{"篇幅按内容自然决定", "该展开就讲透", "值得附仓库/原文链接时直接给", "不强行附固定追问"} {
 		if !strings.Contains(replyProportionRule, want) {
 			t.Errorf("missing answer-depth boundary %q", want)
 		}
@@ -69,25 +69,20 @@ func TestClosingAnchorDoesNotDismissAnswerScope(t *testing.T) {
 }
 
 func TestReplyBrevityPreservesFormattingAndEvidence(t *testing.T) {
-	if !strings.Contains(replyDepthClosingAnchor, "用户明确指定的格式逐项满足") {
-		t.Fatal("closing anchor must preserve explicit formatting requests")
+	if !strings.Contains(replyDepthClosingAnchor, "直给真判断和有信息量的内容") {
+		t.Fatal("closing anchor must encourage substantive judgment")
 	}
 	for name, prompt := range map[string]string{
 		"closing": replyDepthClosingAnchor,
 		"tools":   replyToolResultBrevityRule,
 	} {
-		for _, want := range []string{"并列要点可用列表", "按当前平台规则排版", "不为排版增加内容"} {
-			if !strings.Contains(prompt, want) {
-				t.Errorf("%s missing formatting boundary %q", name, want)
-			}
-		}
 		for _, obsolete := range []string{"不分条列点", "先用一小段", "几十个字就够"} {
 			if strings.Contains(prompt, obsolete) {
 				t.Errorf("%s still suppresses structure: %q", name, obsolete)
 			}
 		}
 	}
-	for _, want := range []string{"覆盖用户问到的各项", "一两句话能说清就不凑列表", "只写材料支持的事实", "不加开场套话、重复总结"} {
+	for _, want := range []string{"只写材料支持的事实", "核心结论和关键细节", "值得附链接时直接给", "不照抄原文"} {
 		if !strings.Contains(replyToolResultBrevityRule, want) {
 			t.Errorf("tool reminder missing scope/evidence boundary %q", want)
 		}

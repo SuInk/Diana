@@ -77,14 +77,14 @@ func TestStyleFilterFollowsGroupVoiceInReplyTail(t *testing.T) {
 		runtime.remember(item)
 	}
 	got := tail(event)
-	voice := strings.Index(got, "学的是上面群友的消息")
+	voice := strings.Index(got, "学的是上面群友的自然表达")
 	filter := strings.Index(got, promptStyleFilter)
 	if voice < 0 || filter < voice || strings.Count(got, promptStyleFilter) != 1 {
 		t.Fatalf("filter must follow the group voice exactly once: %q", got)
 	}
 
 	runtime.SetGroupConfigStore(styleFilterGroupConfigs{"g1": {GroupID: "g1", StyleFilterEnabled: boolPointer(false)}})
-	if got := tail(event); strings.Contains(got, promptStyleFilter) || !strings.Contains(got, "学的是上面群友的消息") {
+	if got := tail(event); strings.Contains(got, promptStyleFilter) || !strings.Contains(got, "学的是上面群友的自然表达") {
 		t.Fatalf("a group with the filter off keeps the voice line but no filter: %q", got)
 	}
 

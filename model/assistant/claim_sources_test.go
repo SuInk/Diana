@@ -96,7 +96,7 @@ func TestReplyLinkPolicyStaysSilentOnDefaultAndOverridesOtherwise(t *testing.T) 
 	if _, err := plugins.UpdateSettings(webSearchPluginID, map[string]any{webSearchSettingLinkPolicy: replyLinkPolicyAlways}); err != nil {
 		t.Fatal(err)
 	}
-	if rule := runtime.replyLinkPolicyContext(event); !strings.Contains(rule, "最多一条") {
+	if rule := runtime.replyLinkPolicyContext(event); !strings.Contains(rule, "附上相关的 URL 原文") {
 		t.Fatalf("附带链接档应给出明确规则：%q", rule)
 	}
 	if _, err := plugins.UpdateSettings(webSearchPluginID, map[string]any{webSearchSettingLinkPolicy: replyLinkPolicyNever}); err != nil {

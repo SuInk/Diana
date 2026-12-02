@@ -256,8 +256,7 @@ func TestChatInReplyPromptOnlyAppearsForInterjections(t *testing.T) {
 	prompt := runtime.systemPrompt(event, nil)
 	for _, want := range []string{
 		"本次回复是主动插话",
-		"已根据用户发言偏好决定参与",
-		"不要求增加新知识",
+		"值得查证或展开细节时可以主动去查再说",
 		"不复读、不编造事实",
 		// 反附和：无法核实的判断不许用「确实」开头顺着往下编理由。
 		"不要用「确实」「没错」开头去附和一个无法核实的判断",

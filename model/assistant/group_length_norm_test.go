@@ -46,7 +46,7 @@ func TestGroupLengthNormPromptOnlyForGroupsWithEnoughHistory(t *testing.T) {
 	if strings.Contains(got, "尽量不超过") {
 		t.Fatalf("the group norm must not cap reply length any more: %q", got)
 	}
-	if !strings.Contains(got, "学的是上面群友的消息") {
+	if !strings.Contains(got, "学的是上面群友的自然表达") {
 		t.Fatalf("the group voice line is missing: %q", got)
 	}
 	// 默认模式换行只做气泡内排版，不拆条；只有显式打开「换行分条」时才提示直接换行拆条。
@@ -101,7 +101,7 @@ func TestGroupLengthNormPromptFallsBackToStoreAfterRestart(t *testing.T) {
 		t.Fatalf("without a store the thin history must stay silent: %q", got)
 	}
 	runtime.SetMessageHistoryStore(store)
-	if got := runtime.groupLengthNormPrompt(event, cfg); !strings.Contains(got, "学的是上面群友的消息") {
+	if got := runtime.groupLengthNormPrompt(event, cfg); !strings.Contains(got, "学的是上面群友的自然表达") {
 		t.Fatalf("the group voice line should come back from stored history: %q", got)
 	}
 }
