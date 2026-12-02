@@ -38,7 +38,7 @@ func TestFactVerificationAppliesToDirectQuestionsAndInterjections(t *testing.T) 
 		if strings.Count(prompt, promptFactVerification) != 1 {
 			t.Fatalf("fact rule missing or duplicated for kind=%s chatIn=%v", event.Kind, event.chatInReply)
 		}
-		for _, rule := range []string{"先利用上下文已有的主页", "不把提问者画像里的账号套给他正在问的人", "继续读取主页近期活动", "比较范围跟随问题", "不能先断言全局最新", "他人的答复可作查询线索"} {
+		for _, rule := range []string{"先利用上下文已有的主页", "不把提问者本人的账号套给他正在问的人", "继续读取主页近期活动", "比较范围跟随问题", "不能先断言全局最新", "他人的答复可作查询线索"} {
 			if !strings.Contains(prompt, rule) {
 				t.Fatalf("research discovery rule %q missing for kind=%s chatIn=%v", rule, event.Kind, event.chatInReply)
 			}
@@ -77,7 +77,7 @@ func TestDefaultSystemPromptCarriesNoFormattingRules(t *testing.T) {
 // 兜底的 SOUL.md 只写她是谁、怎么说话和几条硬线；名字用变量引用配置。
 // 这条测试钉住结构齐全，长度没有滑回一句话，也没有重新长回讲道理的长文。
 func TestDefaultSystemPromptTeachesHowToSpeak(t *testing.T) {
-	for _, section := range []string{"# 内置默认", "## 基本设定", "## 详细设定", "## 应对指南", "## 消息格式与习惯", "## 最高指令"} {
+	for _, section := range []string{"# 内置默认", "## 基本设定", "## 详细设定", "## 应对指南", "## 消息格式与习惯", "## 发言风格示例", "## 常见黑话与语境", "## 最高指令"} {
 		if !strings.Contains(defaultSystemPrompt, section) {
 			t.Fatalf("default SOUL.md should carry the %q section: %q", section, defaultSystemPrompt)
 		}

@@ -314,7 +314,7 @@ func paragraphAt(prompt string, offset int) string {
 // 回放，模型模仿它们的力度远大于模仿开头那份 SOUL.md。人设换过一次，旧口吻就会
 // 借着历史一轮轮延续下去——换掉猫娘人设两周后，一台机器人仍有六成回复带「喵」。
 // 这一句明说历史里的旧口吻不算数，把判断拉回开头那份人设。
-const promptPersonaClosingAnchor = "最后：说话性格、语气和句长完全回到开头的人设（SOUL.md，能力、安全与核验边界仍有效）；聊天记录里你自己以前的回复可能是旧口吻，照人设说话，不照着以前的回复学。"
+const promptPersonaClosingAnchor = "最后：语气、性格和句长回到开头人设（SOUL.md，安全与核验边界仍有效），不照着历史里的旧回复学。"
 
 var promptPersonaClosingAnchorSpec = registerPrompt(PromptSpec{
 	Key:     "reply.style.closing_anchor",
