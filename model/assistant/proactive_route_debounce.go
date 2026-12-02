@@ -527,13 +527,7 @@ func (r *Runtime) executeProactiveRouteTarget(baseCtx context.Context, batchLate
 	}
 	event.replyHistory, event.replyHistoryLoaded = history, true
 	markReplyStage(ctx, replyStageDecided, time.Now())
-	if blocked, reason := r.replyFatigueBlocks(ctx, event, text); blocked {
-		event.routingReason = reason
-		r.record(r.decisionEventRecord(event, text, "ignored_reply_fatigue"))
-		r.recordProactiveBatchIgnored(event.backlogTurn, event, "ignored_reply_fatigue")
-		return
-	}
-	// 评分和疲劳判断都要调模型，这几秒里被同发送者直接触发的那一轮接走了就不必再生成。
+	// 评分要调模型，这几秒里被同发送者直接触发的那一轮接走了就不必再生成。
 	if r.proactiveRouteFlightTakenFor(flight, event) {
 		r.record(r.decisionEventRecord(event, text, proactiveRouteTakenOutcome))
 		for _, candidate := range event.backlogTurn {

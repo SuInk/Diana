@@ -137,16 +137,13 @@ func (r *Runtime) abandonReplyStream(ctx context.Context, event MessageEvent) {
 }
 
 // replyAuditMayRun 估计这一轮私聊回复会不会走发送前审核（见 prepareReplyAudit）。
-// 疲劳打分要等回复出来才知道，这里只要最近回过这个人就按会审处理。
 func (r *Runtime) replyAuditMayRun(event MessageEvent, cfg BotConfig) bool {
 	need := r.replyAuditNeed(event, event.RawMessage, cfg, false)
-	if need.Quality || need.AccountSafety || need.Loop || need.Closing {
+	if need.AccountSafety || need.Loop || need.Closing {
 		return true
 	}
-	if _, blocked := r.activeReplySuppression(event, time.Now()); blocked {
-		return true
-	}
-	return r.replyDensityApplies(event) && r.replyDensityRecent(event, time.Now()) > 0
+	_, blocked := r.activeReplySuppression(event, time.Now())
+	return blocked
 }
 
 // previewLayout 把分条和换行标记换成预览里看得见的排版。定稿由发送层消费这两种

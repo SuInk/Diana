@@ -469,8 +469,6 @@ type Runtime struct {
 	// llmDowngrades 落盘「哪个端点的哪个模型拒过哪些请求字段」，重启后
 	// 不必重新学。
 	llmDowngrades LLMDowngradeStore
-	// replyFatigueStore 落盘回复疲劳，重启后接着算，见 reply_fatigue_store.go。
-	replyFatigueStore ReplyFatigueStore
 
 	modelLister LLMModelLister
 	appLogs     applog.Writer
@@ -731,7 +729,6 @@ type Runtime struct {
 	replyRefusalByUser  map[string]replyRefusalState
 	botReplyLoopMu      sync.Mutex
 	replyDensity        replyDensityTracker
-	replyFatigue        replyFatigueTracker
 	botReplyLoopByKey   map[string]botReplyLoopState
 	// privateClosingBySession 记录每个私聊会话已经互相道别了几轮。只在内存里：
 	// 重启后重新给足宽限次数，方向上偏「多答一句」而不是「误闭嘴」。
@@ -1260,10 +1257,6 @@ func (r *Runtime) Start(parent context.Context) error {
 		go func() {
 			defer recoverGoroutinePanic("runtime.llmDowngradeMemoLoop")
 			r.runLLMDowngradeMemoLoop(ctx)
-		}()
-		go func() {
-			defer recoverGoroutinePanic("runtime.replyFatiguePersistLoop")
-			r.runReplyFatiguePersistLoop(ctx)
 		}()
 		go func() {
 			defer recoverGoroutinePanic("runtime.pendingDirectMessagePurgeLoop")
@@ -2414,15 +2407,6 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		r.record(r.decisionEventRecord(event, text, ignoredOutcome))
 		return finishWithoutReply(ignoredOutcome)
 	}
-	// 回复疲劳：对这个人回得又多又没新意，疲劳攒满后这条若不是在推进一件事就不回，
-	// @ 和引用也一样。放在触发这一层，拦下的这一轮连回复都不用生成。见 reply_fatigue.go。
-	if !statusCommand {
-		if blocked, reason := r.replyFatigueBlocks(ctx, event, text); blocked {
-			event.routingReason = reason
-			r.record(r.decisionEventRecord(event, text, "ignored_reply_fatigue"))
-			return finishWithoutReply("ignored_reply_fatigue")
-		}
-	}
 	return ctx, event, text, true, successOutcome
 }
 
@@ -2670,16 +2654,6 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 			record.Reason = "同一用户随后又发来消息，由新消息一并回答"
 			r.record(record)
 			return "superseded_follow_up", nil
-		}
-		var qualityErr *proactiveReplyQualityRejectedError
-		if errors.As(err, &qualityErr) {
-			setEventRecordOutcome(&record, "ignored_proactive_reply_quality")
-			if reason := strings.TrimSpace(qualityErr.reason); reason != "" {
-				record.Reason = reason
-			}
-			record.Error = ""
-			r.record(record)
-			return "ignored_proactive_reply_quality", nil
 		}
 		if errors.Is(err, errProactiveRouteTaken) {
 			setEventRecordOutcome(&record, proactiveRouteTakenOutcome)
@@ -4842,10 +4816,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 						r.sendFinalizeReaction(sendCtx, event, reactionEmoji, reactionTarget)
 					}
 					if stickerQuery != "" {
-						r.sendFinalizeStickerWithContext(sendCtx, event, stickerQuery, stickerSelectContext{
-							UserText: stickerSelectUserSummary(cleanText, currentImageGrounding),
-							Active:   true,
-						})
+						r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
 					}
 					if len(pendingFiles) > 0 {
 						r.sendFinalizeFiles(sendCtx, event, relationship.toolScope().Owner, pendingFiles)
@@ -4913,19 +4884,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if r.sessionSends.repeatsRecentSibling(ctx, event, reply, time.Now()) {
 		return "", newModelSilentFinishError("收尾和并发另一轮刚发的话重复")
 	}
-	// 回复疲劳只管正常生成的回复；插件直发的内容（链接解析之类）是对方要的东西，不走这一项。
-	ctx = withReplyFatigueAudit(ctx)
-	// 提前启动表情包检索与看图选图，和发送前审核、语气改写并行跑，不额外拉长首包耗时。
+	// 提前启动表情包关键词检索，和发送前审核、语气改写并行跑，不额外拉长首包耗时。
 	stickerQuery, stickerModelBefore := finalizeSticker.take()
 	stickerFirst := stickerReplyBefore(cfg.StickerReplyOrder, stickerModelBefore)
 	var preparedSticker *preparedFinalizeSticker
 	if stickerQuery != "" && !controlIntent.RefuseCurrent && !controlIntent.SuppressCurrentUser && nestedForwardPluginResponse(pluginResponses) == nil {
-		preparedSticker = r.startFinalizeSticker(ctx, event, stickerQuery, stickerSelectContext{
-			UserText:  stickerSelectUserSummary(cleanText, currentImageGrounding),
-			ReplyText: reply,
-			Before:    stickerFirst,
-			Active:    true,
-		})
+		preparedSticker = r.startFinalizeSticker(ctx, event, stickerQuery, stickerFirst)
 		defer preparedSticker.stop()
 	}
 	// maibot 的语气改写此时在后台跑着，审核拿草稿同时进行，放行后再换上改写稿。
@@ -4948,7 +4912,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		sendBaseCtx = withReplyAccountSafetyAudited(sendBaseCtx, reply)
 	}
 	controlIntent.RefuseCurrent = controlIntent.RefuseCurrent || auditIntent.RefuseCurrent
-	controlIntent.fatigue = auditIntent.fatigue
 	// 挪后的审核要审语气改写之后、转语音之前的这一版文字。
 	deferredAuditReply := reply
 	if ruleMatched && ruleDecision.Rule.Action == ReplyRuleActionVoice {

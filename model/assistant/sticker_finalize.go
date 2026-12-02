@@ -143,7 +143,7 @@ func (f *finalizeSticker) take() (string, bool) {
 }
 
 const (
-	stickerBeforeReplyTimeout = 10 * time.Second
+	stickerBeforeReplyTimeout = 3 * time.Second
 	stickerReplySendReserve   = 5 * time.Second
 )
 
@@ -160,28 +160,15 @@ type preparedFinalizeSticker struct {
 	ready      <-chan stickerPreparationResult
 }
 
-func stickerSelectUserSummary(text, imageGrounding string) string {
-	text = strings.TrimSpace(text)
-	imageGrounding = strings.TrimSpace(imageGrounding)
-	switch {
-	case text != "" && imageGrounding != "":
-		return text + "\n（对方消息附图：" + truncateRunes(imageGrounding, 160) + "）"
-	case imageGrounding != "":
-		return "（对方发来图片/表情包：" + truncateRunes(imageGrounding, 200) + "）"
-	default:
-		return text
-	}
-}
-
-// startFinalizeSticker 提前启动候选检索与视觉挑图，供主回复与审核/润色并行重叠；
+// startFinalizeSticker 提前启动候选检索，供主回复与审核/润色并行重叠；
 // 真正发送仍由持有出站门锁的调用方调 deliver。
-func (r *Runtime) startFinalizeSticker(ctx context.Context, event MessageEvent, query string, chatCtx stickerSelectContext) *preparedFinalizeSticker {
+func (r *Runtime) startFinalizeSticker(ctx context.Context, event MessageEvent, query string, before bool) *preparedFinalizeSticker {
 	if ctx.Err() != nil || strings.TrimSpace(query) == "" {
 		return nil
 	}
 	prepareCtx := ctx
 	var cancel context.CancelFunc
-	if chatCtx.Before {
+	if before {
 		deadline := time.Now().Add(stickerBeforeReplyTimeout)
 		if parentDeadline, ok := ctx.Deadline(); ok {
 			latest := parentDeadline.Add(-stickerReplySendReserve)
@@ -202,12 +189,12 @@ func (r *Runtime) startFinalizeSticker(ctx context.Context, event MessageEvent, 
 		return nil
 	}
 	tool := newDianaStickerTool(r, event, settings)
-	// 准备放进 goroutine：选图和审核里有模型调用，不一定及时响应取消。
+	// 准备放进 goroutine：补标或人设判定里可能有模型调用，不一定及时响应取消。
 	ready := make(chan stickerPreparationResult, 1)
 	go func() {
 		defer close(ready)
 		defer recoverGoroutinePanic("sticker.prepare")
-		candidate, err := tool.prepareBestMatchWithContext(prepareCtx, query, chatCtx)
+		candidate, err := tool.prepareBestMatch(prepareCtx, query)
 		ready <- stickerPreparationResult{candidate: candidate, err: err}
 	}()
 	return &preparedFinalizeSticker{
@@ -253,8 +240,8 @@ func (p *preparedFinalizeSticker) deliver(ctx context.Context) {
 	}
 }
 
-func (r *Runtime) sendFinalizeStickerWithContext(ctx context.Context, event MessageEvent, query string, chatCtx stickerSelectContext) {
-	prepared := r.startFinalizeSticker(ctx, event, query, chatCtx)
+func (r *Runtime) sendFinalizeSticker(ctx context.Context, event MessageEvent, query string, before bool) {
+	prepared := r.startFinalizeSticker(ctx, event, query, before)
 	if prepared == nil {
 		return
 	}

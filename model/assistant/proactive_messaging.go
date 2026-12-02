@@ -770,7 +770,7 @@ func (r *Runtime) proactiveSafetyBlocked(ctx context.Context, cfg BotConfig, eve
 	if event.Kind != EventKindGroup {
 		return false, ""
 	}
-	enabled := boolValue(cfg.ReplySafetyMasterEnabled, true)
+	enabled := boolValue(cfg.ReplySafetyMasterEnabled, defaultReplySafetyMasterEnabled(firstNonEmpty(cfg.Platform, event.Platform)))
 	if cfg.groupReplyAccountSafetyAuditOverride != nil {
 		enabled = *cfg.groupReplyAccountSafetyAuditOverride
 	}

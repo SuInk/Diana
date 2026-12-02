@@ -9,7 +9,7 @@ import (
 )
 
 func TestReplyAuditDecisionSpecDefaultsUnchanged(t *testing.T) {
-	need := replyAuditNeed{Quality: true, AccountSafety: true, Loop: true, Density: &replyDensity{}, Closing: true, Fatigue: true}
+	need := replyAuditNeed{AccountSafety: true, Loop: true, Density: &replyDensity{}, Closing: true}
 	cfg := BotConfig{PromptOverrides: PromptOverrides{"audit.quality": "x"}}
 	if got, want := replyAuditDecisionSpecForConfig(need, cfg), replyAuditDecisionSpec(need); !reflect.DeepEqual(got, want) {
 		t.Fatalf("判断表默认文字被改写了")

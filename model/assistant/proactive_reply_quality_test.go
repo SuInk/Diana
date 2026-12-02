@@ -127,7 +127,7 @@ func TestReplyAuditReceivesImageDescriptionWithoutFabricatingUserText(t *testing
 				event.Segments[0].Data[recallImageDescriptionKey] = description
 			}
 			candidate := "这是一款黑茶"
-			if _, err := rt.runReplyAudit(context.Background(), event, "", candidate, rt.ProfileConfig(""), botReplyLoopEvidence{}, replyAuditNeed{Quality: true}); err != nil {
+			if _, err := rt.runReplyAudit(context.Background(), event, "", candidate, rt.ProfileConfig(""), botReplyLoopEvidence{}, replyAuditNeed{AccountSafety: true}); err != nil {
 				t.Fatal(err)
 			}
 			if len(provider.requests) != 1 {
@@ -168,7 +168,7 @@ func TestDirectImageReplyNeedsNoGatingAudit(t *testing.T) {
 	}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "data:image/png;base64,YQ=="}}}}
 	need := runtime.replyAuditNeed(event, "看图", runtime.ProfileConfig(""), false)
-	if need.Quality || need.AccountSafety || need.Loop || need.Closing {
+	if need.AccountSafety || need.Loop || need.Closing {
 		t.Fatalf("直接带图回复不该触发任何门禁项：%#v", need)
 	}
 	// 图片本身仍然要进审核载荷——取消的是门禁，不是事实核对。
@@ -184,7 +184,7 @@ func TestReplyAuditFallsBackToOriginalImageWhenDescriptionIsUnavailable(t *testi
 		Kind: EventKindGroup, RawMessage: "[CQ:image,file=tea.jpg]",
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "data:image/png;base64,YQ=="}}},
 	}
-	if _, err := runtime.runReplyAudit(context.Background(), event, "看下这个", "这是一款黑茶", runtime.ProfileConfig(""), botReplyLoopEvidence{}, replyAuditNeed{Quality: true}); err != nil {
+	if _, err := runtime.runReplyAudit(context.Background(), event, "看下这个", "这是一款黑茶", runtime.ProfileConfig(""), botReplyLoopEvidence{}, replyAuditNeed{AccountSafety: true}); err != nil {
 		t.Fatal(err)
 	}
 	if len(provider.requests) != 1 || len(provider.requests[0].Messages) != 2 {
@@ -490,10 +490,10 @@ func TestPrivateRepliesSkipAccountSafetyByDefault(t *testing.T) {
 // 精简后的审核只回本轮需要的字段：只有 account_safe 也是完整结论，缺的各项按「没问题」。
 func TestReplyAuditParsesMinimalAnswer(t *testing.T) {
 	decision, ok := parseProactiveReplyQualityDecision(`{"account_safe":0.98}`)
-	if !ok || !decision.accountSafe() || decision.CountRefusal || decision.ReplyLoopMeaningless || decision.ConversationClosing || decision.StopRequested || decision.ExchangeScored {
+	if !ok || !decision.accountSafe() || decision.CountRefusal || decision.ReplyLoopMeaningless || decision.ConversationClosing || decision.StopRequested {
 		t.Fatalf("minimal answer = %#v ok=%v", decision, ok)
 	}
-	if _, ok := parseProactiveReplyQualityDecision(`{"exchange_novelty":0.5}`); ok {
+	if _, ok := parseProactiveReplyQualityDecision(`{"reason":"only"}`); ok {
 		t.Fatal("没有 account_safe 也没有 send_confidence 的 JSON 不算审核结论")
 	}
 }
@@ -505,7 +505,7 @@ func TestReplyAuditAppendixFollowsNeed(t *testing.T) {
 	if tokens := llm.EstimateTextTokens(system); tokens < 1024 {
 		t.Fatalf("发送前审核静态系统前缀估算仅 %d token，低于 1024 缓存门槛", tokens)
 	}
-	for _, want := range []string{"空转（loop_check）", "exchange_density 表示", "收尾（closing_check）", "疲劳打分（exchange_check）"} {
+	for _, want := range []string{"空转（loop_check）", "exchange_density 表示", "收尾（closing_check）"} {
 		if !strings.Contains(system, want) {
 			t.Fatalf("系统提示词缺少固定附加规则 %q", want)
 		}
@@ -513,9 +513,9 @@ func TestReplyAuditAppendixFollowsNeed(t *testing.T) {
 	if got := replyAuditAppendix(replyAuditNeed{AccountSafety: true}); got != "" {
 		t.Fatalf("只审账号安全时不该附加判断：%q", got)
 	}
-	got := replyAuditAppendix(replyAuditNeed{AccountSafety: true, Fatigue: true, GroupStop: true})
-	if !strings.Contains(got, "exchange_novelty") || !strings.Contains(got, "stop_requested") || strings.Contains(got, "reply_loop_meaningless") {
-		t.Fatalf("疲劳和叫停应当点名、空转不该：%q", got)
+	got := replyAuditAppendix(replyAuditNeed{AccountSafety: true, GroupStop: true})
+	if !strings.Contains(got, "stop_requested") || strings.Contains(got, "reply_loop_meaningless") {
+		t.Fatalf("叫停应当点名、空转不该：%q", got)
 	}
 	loop := replyAuditAppendix(replyAuditNeed{Loop: true})
 	if !strings.Contains(loop, "reply_loop_meaningless") || strings.Contains(loop, "reply_loop_purposeless") {

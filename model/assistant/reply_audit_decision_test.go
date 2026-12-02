@@ -13,7 +13,7 @@ import (
 // 判断模型答完之后，渲染出来的 JSON 必须能被审核解析器原样读回去——两边对不上
 // 的话，绑上判断模型就等于把审核悄悄变成了「全部默认值」。
 func TestReplyAuditDecisionSpecRoundTrips(t *testing.T) {
-	spec := replyAuditDecisionSpec(replyAuditNeed{Quality: true, AccountSafety: true, Loop: true, Closing: true, Density: &replyDensity{}})
+	spec := replyAuditDecisionSpec(replyAuditNeed{AccountSafety: true, Loop: true, Closing: true, Density: &replyDensity{}})
 	answers := map[string]llm.DecisionAnswer{
 		// Score 是档位下标（0 起），不是最终分值：这里选最高档。
 		"send_confidence":        {Kind: llm.DecisionScore, Score: 2, Confidence: 0.9},

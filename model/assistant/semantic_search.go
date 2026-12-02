@@ -457,22 +457,6 @@ func (r *Runtime) embedTextsFunc() func(context.Context, llm.ProviderConfig, []s
 	}
 }
 
-type semanticSearchPurposeKey struct{}
-
-// withSemanticSearchPurpose 让调用方给这次检索的 embedding 标上自己的用途（比如
-// 表情包搜索）。不能直接沿用 ctx 里的用量用途：主回复的 ctx 带着 reply，照抄的话
-// embedding 模型会被当成主对话模型。
-func withSemanticSearchPurpose(ctx context.Context, purpose string) context.Context {
-	return context.WithValue(ctx, semanticSearchPurposeKey{}, strings.TrimSpace(purpose))
-}
-
-func semanticSearchPurpose(ctx context.Context) string {
-	if purpose, _ := ctx.Value(semanticSearchPurposeKey{}).(string); purpose != "" {
-		return purpose
-	}
-	return "semantic_search"
-}
-
 // semanticSearchEvents 把查询转成向量后按相似度召回历史消息。
 // 任一环节失败都返回 nil,调用方只用词面结果。
 func (r *Runtime) semanticSearchEvents(ctx context.Context, event MessageEvent, query string, fromTime, throughTime int64, crossSession bool) []MessageEvent {
@@ -493,7 +477,7 @@ func (r *Runtime) semanticSearchEvents(ctx context.Context, event MessageEvent, 
 		return nil
 	}
 	embedCtx, cancel := context.WithTimeout(ctx, semanticQueryTimeout)
-	embedCtx = withLLMUsagePurpose(withLLMUsageContext(embedCtx, event), semanticSearchPurpose(ctx))
+	embedCtx = withLLMUsagePurpose(withLLMUsageContext(embedCtx, event), "semantic_search")
 	vector, err := r.embedQueryText(embedCtx, cfg, query)
 	cancel()
 	if err != nil {
