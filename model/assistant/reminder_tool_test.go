@@ -324,7 +324,7 @@ func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	foundReminderTool := false
 	foundNoCommandTimerRule := false
 	for _, msg := range provider.requests[1].Messages {
-		if strings.Contains(msg.Content, "reminder") {
+		if strings.Contains(msg.Content, "reminder") || (strings.Contains(msg.Content, dianaCronFamilyName) && strings.Contains(msg.Content, "定时提醒")) {
 			foundReminderTool = true
 		}
 		// 「不许用命令和后台进程代替提醒」留在 Agent 规则里（人设里那句重复的已删）。
