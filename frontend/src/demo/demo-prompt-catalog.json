@@ -289,7 +289,7 @@
       "group": "reply_tools",
       "title": "长期保存区清单",
       "usage": "当前发言者是主人、文件工具可用、且这台机器人的长期保存区 keep/ 里有文件时放在尾部：列出最近保存的文件和说明，主人问起存过的东西时先看这里。",
-      "default": "这台机器人的长期保存区是 {keep_dir}/（不会自动清理，删除用 manage_files delete 进回收站），现有 {count} 个文件，最近保存的：\n{entries}\n主人问起以前存过的东西时先对照这份清单，用 read 或 send_attachment 按路径取用；清单里没有的再用 files(action=list) 查 {keep_dir}/。",
+      "default": "这台机器人的长期保存区是 {keep_dir}/（不会自动清理，删除用 manage_files delete 进回收站），现有 {count} 个文件，最近保存的：\n{entries}\n主人问起以前存过的东西时先对照这份清单，用 read 或 send（files 参数）按路径取用；清单里没有的再用 files(action=list) 查 {keep_dir}/。",
       "vars": [
         {
           "name": "keep_dir",

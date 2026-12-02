@@ -54,7 +54,7 @@ func TestLocalAttachmentAcceptsModelPathForms(t *testing.T) {
 	}))
 	defer api.Close()
 	r := NewRuntime(BotConfig{Platform: PlatformTelegram}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
-	tool := &dianaLocalAttachmentTool{runtime: r, event: MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}}
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}
 	ctx := context.Background()
 
 	for _, path := range []string{
@@ -67,11 +67,15 @@ func TestLocalAttachmentAcceptsModelPathForms(t *testing.T) {
 	} {
 		t.Run(path, func(t *testing.T) {
 			received, filename = nil, ""
-			if _, err := tool.Run(ctx, map[string]any{"path": path, "mode": "file"}); err != nil {
-				t.Fatalf("send_attachment(%q): %v", path, err)
+			prepared, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: path, As: "document"}})
+			if err != nil {
+				t.Fatalf("send.files(%q) prepare: %v", path, err)
+			}
+			if err := r.deliverPreparedFinalizeFiles(ctx, event, prepared); err != nil {
+				t.Fatalf("send.files(%q) deliver: %v", path, err)
 			}
 			if !bytes.Equal(received, content) || filename != "report.txt" {
-				t.Fatalf("send_attachment(%q) uploaded %q as %q", path, received, filename)
+				t.Fatalf("send.files(%q) uploaded %q as %q", path, received, filename)
 			}
 		})
 	}
@@ -86,9 +90,9 @@ func TestLocalAttachmentAcceptsModelPathForms(t *testing.T) {
 	}
 	for _, tc := range rejects {
 		t.Run("拒绝/"+tc.path, func(t *testing.T) {
-			_, err := tool.Run(ctx, map[string]any{"path": tc.path, "mode": "file"})
+			_, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: tc.path, As: "document"}})
 			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Fatalf("send_attachment(%q) error = %v, want %q", tc.path, err, tc.want)
+				t.Fatalf("send.files(%q) error = %v, want %q", tc.path, err, tc.want)
 			}
 		})
 	}

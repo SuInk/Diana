@@ -69,7 +69,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			newDianaChatHistoryTool(r, event).withRecallSink(recallSink),
 			newDianaHistoryImagesTool(r, event).withImageInput(imageTextOnly, imageMode),
 			newDianaMCPMediaTool(r, event),
-			&dianaLocalAttachmentTool{runtime: r, event: event},
 			newDianaSubtaskTool(r, event),
 			newDianaRelationshipTool(r, event),
 			newDianaNotebookTool(r, event, relationship),

@@ -58,8 +58,9 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 	}
 	action := finalizeAction([]llm.ToolCall{{Name: finalizeToolName, Arguments: args}}, "")
 	fields := r.finalizeFieldValues(action)
+	files := r.finalizeFileValues(action)
 	text := strings.TrimSpace(action.Content)
-	if text == "" && !r.deliversFinalizeField(fields) {
+	if text == "" && !r.deliversFinalizeField(fields) && len(files) == 0 {
 		return "这次中途 send 正文和可投递字段都为空，未发送。", false
 	}
 	if sentCount != nil && *sentCount >= maxMidTurnSendsPerRun {
@@ -68,6 +69,7 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 	ack, err := r.cfg.MidTurnSend(ctx, MidTurnSendInput{
 		Text:           text,
 		FinalizeFields: fields,
+		FinalizeFiles:  files,
 	})
 	if err != nil {
 		return "中途 send 失败：" + err.Error(), false
@@ -223,9 +225,69 @@ func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolD
 	}
 }
 
+// finalizeToolDefinitionForConfig 按 Runner 配置构造本轮 send 定义（可选带 files）。
+func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefinition {
+	def := finalizeToolDefinition(imagePending, cfg.FinalizeFields...)
+	if !cfg.FinalizeFilesEnabled {
+		return def
+	}
+	props, _ := def.Parameters["properties"].(map[string]any)
+	if props == nil {
+		return def
+	}
+	props["files"] = map[string]any{
+		"type":        "array",
+		"description": "工作区中已生成的文件或图片（最多 10 个，先生成再填）：as=auto（默认）把 jpg/png/webp/gif 自动当图片发（多图合发）、其余当文件发；要发无损原图填 as=document",
+		"items": map[string]any{
+			"type":                 "object",
+			"additionalProperties": false,
+			"required":             []string{"path"},
+			"properties": map[string]any{
+				"path": toolStringParam("工作区相对路径，如 outputs/fix.patch 或 out/chart.png"),
+				"as":   toolEnumParam("auto 自动分流（默认），photo 按图片发，document 按原文件发", "auto", "photo", "document"),
+			},
+		},
+	}
+	return def
+}
+
 // finalizeBuiltinFields 是信封自带的字段；调用方追加的字段不能和它们重名。text、content、
 // silent、silent_reason 是改名前或兼容字段，老历史和文本信封里还会出现。
-var finalizeBuiltinFields = map[string]struct{}{"messages": {}, "text": {}, "content": {}, "task_state": {}, "silent": {}, "silent_reason": {}, "claims": {}}
+var finalizeBuiltinFields = map[string]struct{}{"messages": {}, "text": {}, "content": {}, "task_state": {}, "silent": {}, "silent_reason": {}, "claims": {}, "files": {}}
+
+const maxFinalizeFilesPerSend = 10
+
+func parseFinalizeFiles(raw any) []FinalizeFile {
+	items, ok := raw.([]any)
+	if !ok || len(items) == 0 {
+		return nil
+	}
+	var out []FinalizeFile
+	for _, item := range items {
+		if len(out) >= maxFinalizeFilesPerSend {
+			break
+		}
+		switch typed := item.(type) {
+		case string:
+			if path := strings.TrimSpace(typed); path != "" {
+				out = append(out, FinalizeFile{Path: path})
+			}
+		case map[string]any:
+			path, _ := typed["path"].(string)
+			path = strings.TrimSpace(path)
+			if path == "" {
+				continue
+			}
+			as, _ := typed["as"].(string)
+			as = strings.ToLower(strings.TrimSpace(as))
+			if as != "photo" && as != "document" && as != "auto" {
+				as = ""
+			}
+			out = append(out, FinalizeFile{Path: path, As: as})
+		}
+	}
+	return out
+}
 
 // finalizeAction 把一步里的 send 调用合成内部的 final 动作：messages 里的每个元素以及
 // 同一步多次 send 各成一条消息，附加字段取第一次填写的值。正文为空且不是图片任务时就是这一轮不说话：silent=true
@@ -255,6 +317,14 @@ func finalizeAction(calls []llm.ToolCall, text string) llmAction {
 		}
 		if reason, _ := call.Arguments["silent_reason"].(string); action.SilentReason == "" {
 			action.SilentReason = strings.TrimSpace(reason)
+		}
+		if files := parseFinalizeFiles(call.Arguments["files"]); len(files) > 0 {
+			for _, f := range files {
+				if len(action.Files) >= maxFinalizeFilesPerSend {
+					break
+				}
+				action.Files = append(action.Files, f)
+			}
 		}
 		for key, value := range call.Arguments {
 			value, isString := value.(string)
@@ -298,7 +368,7 @@ func (r *Runner) turnDefinitions(imagePending bool) []llm.ToolDefinition {
 		return nil
 	}
 	definitions = r.loader.filter(definitions)
-	return append(definitions, finalizeToolDefinition(imagePending, r.cfg.FinalizeFields...))
+	return append(definitions, finalizeToolDefinitionForConfig(r.cfg, imagePending))
 }
 
 // finalizeEnvelopeFromText 把「正文位置上的收尾信封」当成收尾动作。

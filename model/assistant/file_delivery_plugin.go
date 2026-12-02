@@ -128,9 +128,8 @@ func (t *dianaFileDeliveryTool) Name() string { return dianaFileDeliveryToolName
 // 「只发送不留存」来自 #811：模型拿它发完文件就说「存好了」，工作目录里却没有。
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {
-	return `把文本打包成文件发到当前会话，适合代码、SVG、Markdown、配置、CSV，别把几百行塞进正文；翻译或整理 PDF 优先用 render_media(output="pdf") 发 PDF，除非要求文本。` +
-		`交付工作目录文件直接传 path（与 content 二选一），filename 为文件名。` +
-		`只发送不留存，存文件用 write 或 files(action=save)。调用后一句话交代，不重贴内容。`
+	return `发工作区已有文件或图片优先用 send 的 files 参数一跳发出；翻译或整理 PDF 优先用 render_media(output="pdf") 发 PDF，除非要求文本。` +
+		`本工具用于把内存正文 content 打包成文件（代码/SVG/Markdown/配置/CSV）、合并多个文本文件（paths）或附带代码预览图；只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
 }
 
 func (t *dianaFileDeliveryTool) InputSchema() map[string]any {

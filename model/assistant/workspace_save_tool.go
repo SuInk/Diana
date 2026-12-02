@@ -246,10 +246,10 @@ func (r *Runtime) saveWorkspacePayloadWith(event MessageEvent, payload workspace
 	if err != nil {
 		return saveToWorkspaceResult{}, err
 	}
-	message := "已原样存进工作目录；path 以这里返回的为准。出图用 render_media 或 render，原样交付文件用 send_file 的 path（文本、二进制都行），主人也可用 send_attachment。这一步本身没有发送任何东西。"
+	message := "已原样存进工作目录；path 以这里返回的为准。发给用户直接用 send 的 files 参数（图片和文件一跳发出，as=auto 自动分流）；合并多文件或需预览再用 send_file。这一步本身没有发送任何东西。"
 	if box != nil {
 		// 容器里的范围目录只有本会话进得来，用不着另记访问权限。
-		message = "已原样存进本会话的工作区；path 以这里返回的为准，bash 在同一个目录里，命令里直接写这个相对路径。出图用 render_media 或 render，原样交付文件用 send_file 的 path（文本、二进制都行），主人也可用 send_attachment。这一步本身没有发送任何东西。"
+		message = "已原样存进本会话的工作区；path 以这里返回的为准，bash 在同一个目录里，命令里直接写这个相对路径。发给用户直接用 send 的 files 参数（图片和文件一跳发出，as=auto 自动分流）；合并多文件或需预览再用 send_file。这一步本身没有发送任何东西。"
 	} else if err := r.grantWorkspaceGroupFile(event, filepath.Clean(filepath.FromSlash(saved)), payload.data); err != nil {
 		return saveToWorkspaceResult{}, fmt.Errorf("文件已保存，但登记本群访问权限失败：%w", err)
 	}

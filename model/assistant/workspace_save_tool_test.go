@@ -308,11 +308,11 @@ func TestLocalAttachmentValidatesSniffedImageType(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "logo.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"></svg>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	send := &dianaLocalAttachmentTool{}
-	if _, err := send.Run(context.Background(), map[string]any{"path": "fake.png", "mode": "image"}); err == nil || !strings.Contains(err.Error(), "mode=file") {
-		t.Fatalf("send_attachment mode=image 发假图片应被拒绝: %v", err)
+	var nilRT *Runtime
+	if _, err := nilRT.prepareFinalizeFiles(context.Background(), MessageEvent{Platform: PlatformTelegram}, true, []agent.FinalizeFile{{Path: "fake.png", As: "photo"}}); err == nil || !strings.Contains(err.Error(), `as="document"`) {
+		t.Fatalf("send.files as=photo 发假图片应被拒绝: %v", err)
 	}
-	if _, err := send.Run(context.Background(), map[string]any{"path": "logo.png", "mode": "image"}); err == nil || !strings.Contains(err.Error(), "logo.svg") {
+	if _, err := nilRT.prepareFinalizeFiles(context.Background(), MessageEvent{Platform: PlatformTelegram}, true, []agent.FinalizeFile{{Path: "logo.png", As: "photo"}}); err == nil || !strings.Contains(err.Error(), "logo.svg") {
 		t.Fatalf("找不到时应提示同名文件: %v", err)
 	}
 }
@@ -342,13 +342,16 @@ func TestLocalAttachmentImageSendsOriginalBytes(t *testing.T) {
 	}))
 	defer api.Close()
 	r := NewRuntime(BotConfig{Platform: PlatformTelegram}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
-	tool := &dianaLocalAttachmentTool{runtime: r, event: MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}}
-	out, err := tool.Run(context.Background(), map[string]any{"path": "wide.png", "mode": "image"})
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}
+	prepared, err := r.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{{Path: "wide.png", As: "photo"}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, `"original":true`) || !bytes.Equal(received, original) {
-		t.Fatalf("发出去的不是原图: out=%s received=%d bytes want=%d", out, len(received), len(original))
+	if err := r.deliverPreparedFinalizeFiles(context.Background(), event, prepared); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(received, original) {
+		t.Fatalf("发出去的不是原图: received=%d bytes want=%d", len(received), len(original))
 	}
 }
 
