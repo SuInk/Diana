@@ -258,7 +258,7 @@
               </div>
 
               <div v-if="!isNoticeEvent(event)" class="event-decision" :class="decisionClass(event)">
-                <component :is="decisionIcon(event)" :class="{ 'spin-icon': isProcessingEvent(event) }" :size="16" aria-hidden="true" />
+                <component :is="decisionIcon(event)" :class="{ spin: isProcessingEvent(event) }" :size="16" aria-hidden="true" />
                 <div>
                   <div class="event-decision-heading">
                     <strong>{{ decisionReasonLabel(event) }}</strong>
@@ -1793,6 +1793,7 @@ const hasInFlightEvents = computed(() =>
   visibleEvents.value.some(
     (event) =>
       event.decision === "pending" ||
+      isProcessingEvent(event) ||
       (event.subtasks ?? []).some((task) => !task.finished_at)
   )
 );
@@ -1823,7 +1824,7 @@ watch(hasInFlightEvents, () => syncElapsedTimer(), { immediate: true });
 
 // 进行中的主任务按「已经跑了多久」显示，与下方子任务保持同一口径，卡住时一眼看得出来。
 function pendingElapsedText(event: AssistantEventDetail): string {
-  if (event.decision !== "pending" || event.duration_ms) return "";
+  if ((!isProcessingEvent(event) && event.decision !== "pending") || event.duration_ms) return "";
   const started = Date.parse(event.at);
   if (Number.isNaN(started)) return "";
   const elapsed = Math.max(0, liveNow.value - started);

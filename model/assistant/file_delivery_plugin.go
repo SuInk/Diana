@@ -128,7 +128,7 @@ func (t *dianaFileDeliveryTool) Name() string { return dianaFileDeliveryToolName
 // 「只发送不留存」来自 #811：模型拿它发完文件就说「存好了」，工作目录里却没有。
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {
-	return `把你写好的文本内容打包成文件发到当前会话供下载，适合长代码、脚本、SVG、Markdown、配置、CSV，别把几百行塞进正文。` +
+	return `把你写好的文本内容打包成文件发到当前会话供下载，适合长代码、脚本、SVG、Markdown、配置、CSV，别把几百行塞进正文；翻译或整理 PDF 文档时若要交付成品文档，优先用 render_media(output="pdf") 发 PDF，除非用户要求 Markdown 或纯文本。` +
 		`交付有权使用的工作目录文件（文本或二进制，如 .mid）时直接传 path，与 content 二选一，无需读取后复制全文；filename 是交付文件名。` +
 		`它只发送不留存，存进工作目录用 write_file（文本）或 save_to_workspace（二进制），不拿它冒充「存好了」。` +
 		`调用后一句话交代，不在正文再贴内容。`
@@ -226,9 +226,6 @@ func (t *dianaFileDeliveryTool) sendPreview(ctx context.Context, name, content s
 	format, source := fileDeliveryPreviewSource(name, content)
 	if format == "" {
 		return "skipped: 该类型没有预览"
-	}
-	if len([]rune(source)) > renderImageMaxContent {
-		return fmt.Sprintf("skipped: 内容超过 %d 字，只发文件", renderImageMaxContent)
 	}
 	if !t.runtime.sandboxedBrowserEnabled(t.event) {
 		return "skipped: 内置网页渲染不可用"

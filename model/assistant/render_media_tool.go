@@ -81,7 +81,7 @@ func (t *dianaRenderMediaTool) Name() string { return dianaRenderMediaToolName }
 func (t *dianaRenderMediaTool) Description() string {
 	return `把 HTML 页面或 SVG 渲染成图片、PDF、视频或 GIF 发到当前会话。` + renderPreviewDescription +
 		`已有文件直接传 path，不必 read_file 复制正文；content 与 path 二选一。` +
-		`仅在用户明确要求图片、PDF、视频或 GIF 等成品时使用；普通回复默认文字，修改界面或配色不等于要求发效果图，不得用渲染图代替实际修改。要源码文件用 send_file。` +
+		`适用于用户要求图片、PDF、视频或 GIF 等成品，以及翻译或整理 PDF 文档后默认交付排版好的 PDF（除非用户明确要求 Markdown 或纯文本）；复杂图表或可视化也可直接出图。普通回复默认文字，修改界面或配色不等于要求发效果图，不得用渲染图代替实际修改。要源码或纯文本文件用 send_file。` +
 		`页面离线运行，外链脚本、样式、字体、图片都加载不到，资源须内联；svg 不能有脚本。` +
 		`成品由运行时发送，调用后一句话交代即可。`
 }

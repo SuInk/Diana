@@ -23,9 +23,8 @@ import (
 const dianaRenderToolName = "render"
 
 const (
-	renderImageWidth      = 1000
-	renderImageMaxHeight  = 2600
-	renderImageMaxContent = 12000
+	renderImageWidth     = 1000
+	renderImageMaxHeight = 2600
 	// mermaid 是异步画的，拍照前要留给脚本一段虚拟时间。Markdown 和 SVG
 	// 加载完就定型，用不着。
 	renderMermaidTimeBudget = 6 * time.Second
@@ -49,7 +48,7 @@ func (t *dianaRenderTool) Name() string { return dianaRenderToolName }
 func (t *dianaRenderTool) Description() string {
 	return `把表格、流程图、结构图或 SVG 渲染成一张图片发到当前会话。` + renderPreviewDescription +
 		`渲染有权使用的工作目录文件时直接传 path，与 content 二选一，不必读取后复制全文。` +
-		`仅在用户明确要求图片、图表或棋盘等画面时使用；普通问答、榜单、参数对比默认文字，不为美化排版自行出图，也不拿效果图冒充改了界面或代码。五子棋盘用 svg。` +
+		`适用于用户要求图片、图表、棋盘等画面，以及多列复杂表格、流程图、结构图、公式推导等纯文本难以看清的复杂内容；简单问答和简短列表默认文字，不为普通文字美化排版出图，也不拿效果图冒充改了界面或代码。五子棋盘用 svg。` +
 		`图由运行时发送，调用后一句话交代，不复述图里的内容。`
 }
 
@@ -93,13 +92,9 @@ func (t *dianaRenderTool) Run(ctx context.Context, input map[string]any) (string
 	if strings.TrimSpace(configToolString(input, "path")) != "" && t.runtime != nil {
 		owner = t.runtime.relationshipPolicy(ctx, t.event).Owner
 	}
-	content, sourceErr := toolTextSource(t.runtime, t.event, owner, input, renderImageMaxContent*4)
+	content, sourceErr := toolTextSource(t.runtime, t.event, owner, input, defaultFileDeliveryMaxSize)
 	if sourceErr != nil {
 		return t.fail(ctx, format, sourceErr.Error(), "")
-	}
-	if runes := []rune(content); len(runes) > renderImageMaxContent {
-		// 截断了再画只会得到一张半截图，不如直接说清楚让模型自己拆。
-		return t.fail(ctx, format, fmt.Sprintf("内容超过 %d 字，画不下；拆成几张或者精简一下。", renderImageMaxContent), "")
 	}
 	// 出图使用内置的一次性隔离浏览器。
 	if !t.runtime.sandboxedBrowserEnabled(t.event) {
