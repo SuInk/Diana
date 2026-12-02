@@ -120,12 +120,17 @@ type toolReply struct {
 	payload *string
 }
 
+const (
+	maxCodeModeCalls   = 128
+	maxCodeModeTimeout = 60 * time.Minute
+)
+
 func (r Runtime) Execute(ctx context.Context, req Request, call Call) (Result, error) {
-	if len(req.Code) > 64*1024 || req.MaxCalls < 0 || req.MaxCalls > 32 || call == nil || !validTools(req.Tools) {
+	if len(req.Code) > 64*1024 || req.MaxCalls < 0 || req.MaxCalls > maxCodeModeCalls || call == nil || !validTools(req.Tools) {
 		return Result{}, errors.New("invalid codemode configuration")
 	}
-	if req.Timeout <= 0 || req.Timeout > 120*time.Second {
-		return Result{}, errors.New("codemode timeout must be within 1ms..120s")
+	if req.Timeout <= 0 || req.Timeout > maxCodeModeTimeout {
+		return Result{}, errors.New("codemode timeout must be within 1ms..60m")
 	}
 	storeJSON, err := json.Marshal(storeText(req.Store))
 	if err != nil || len(storeJSON) > maxStoreBytes*2 {

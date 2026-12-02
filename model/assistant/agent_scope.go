@@ -250,13 +250,19 @@ func (r *Runtime) agentCoreTools(event MessageEvent, registry *agent.ToolRegistr
 	if err == nil && len(overrides) > 0 {
 		core = agent.ResolveCoreTools(replyAgentCoreTools, registry.ToolOwners(), overrides)
 	}
-	// 工作区容器对所有人开放时，run_command 与 send_file 对同一会话里所有发言者都可用且
-	// 定义完全一致，直接放进常驻工具一跳直调（零 tools_execute 摩擦），不破坏前缀缓存。
-	if registry != nil && r != nil && NormalizeBoxAccess(r.effectiveConfigForEvent(event).AgentBoxAccess) == BoxAccessAll {
+	if registry != nil {
 		var promoted []string
-		for _, name := range []string{boxCommandToolName, dianaFileDeliveryToolName} {
-			if _, ok := registry.Get(name); ok && !slicesContains(core, name) {
-				promoted = append(promoted, name)
+		// 后台任务子会话的 report 工具直接放进常驻名单，避免子会话多花一轮 tool_search。
+		if _, ok := registry.Get(backgroundReportToolName); ok && !slicesContains(core, backgroundReportToolName) {
+			promoted = append(promoted, backgroundReportToolName)
+		}
+		// 工作区容器对所有人开放时，run_command 与 send_file 对同一会话里所有发言者都可用且
+		// 定义完全一致，直接放进常驻工具一跳直调（零 tools_execute 摩擦），不破坏前缀缓存。
+		if r != nil && NormalizeBoxAccess(r.effectiveConfigForEvent(event).AgentBoxAccess) == BoxAccessAll {
+			for _, name := range []string{boxCommandToolName, dianaFileDeliveryToolName} {
+				if _, ok := registry.Get(name); ok && !slicesContains(core, name) {
+					promoted = append(promoted, name)
+				}
 			}
 		}
 		if len(promoted) > 0 {

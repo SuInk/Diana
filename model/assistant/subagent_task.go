@@ -264,6 +264,8 @@ func shortSubagentTaskID(kind string) string {
 		prefix = "ocr"
 	} else if strings.Contains(kind, "image") {
 		prefix = "img"
+	} else if strings.Contains(kind, "job") {
+		prefix = "job"
 	}
 	return prefix + "-" + strings.ReplaceAll(uuid.NewString()[:8], "-", "")
 }

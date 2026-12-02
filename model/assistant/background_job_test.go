@@ -1,0 +1,136 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func TestBackgroundJobRunsZeroLLMAndHandsOffToMainSession(t *testing.T) {
+	runtime, channel, event := backgroundTestRuntime()
+	event.Kind = EventKindGroup
+	event.GroupID = "group-job"
+	event.MessageID = "98765"
+	event.SenderName = "Alice"
+
+	var mu sync.Mutex
+	var handoffReq string
+	var handoffPhase string
+
+	jobTool := newDianaBackgroundJobTool(runtime, event)
+	jobTool.handoff = func(_ context.Context, state backgroundAgentState, phase, body string) (string, error) {
+		mu.Lock()
+		handoffPhase = phase
+		handoffReq = renderBackgroundHandoffRequest(state, phase, body)
+		mu.Unlock()
+		return "脚本跑完啦：" + body, nil
+	}
+
+	// 不替换 jobTool.run，直接走真实 runBackgroundJobScript + agent.RunCodeModeScript（零 LLM）！
+	out, err := jobTool.Run(context.Background(), map[string]any{
+		"title": "统计简单算术",
+		"code":  `const sum = [10, 20, 12].reduce((a, b) => a + b, 0); return {sum};`,
+	})
+	if err != nil {
+		t.Fatalf("start background_job failed: %v", err)
+	}
+	var started struct {
+		ID     string `json:"id"`
+		Status string `json:"status"`
+	}
+	_ = json.Unmarshal([]byte(out), &started)
+	if !strings.HasPrefix(started.ID, "job-") || started.Status != "started" {
+		t.Fatalf("unexpected started payload: %s", out)
+	}
+
+	waitForCondition(t, 5*time.Second, func() bool {
+		return strings.Contains(sentText(channel), `"sum":42`)
+	})
+
+	mu.Lock()
+	gotPhase, gotReq := handoffPhase, handoffReq
+	mu.Unlock()
+	if gotPhase != "completed" {
+		t.Fatalf("handoff phase = %q, want completed", gotPhase)
+	}
+	if !strings.Contains(gotReq, fmt.Sprintf("[job %s done ↪ #98765] 统计简单算术", started.ID)) {
+		t.Fatalf("handoff request = %q", gotReq)
+	}
+
+	// 通过 background_task(status) 能统一查到这个 job，且 message 会明确拒绝 job。
+	taskTool := newDianaBackgroundTaskTool(runtime, event)
+	statusOut, err := taskTool.Run(context.Background(), map[string]any{"operation": "status", "id": started.ID})
+	if err != nil || !strings.Contains(statusOut, `"kind":"job"`) || !strings.Contains(statusOut, `"phase":"completed"`) {
+		t.Fatalf("job status = %s, %v", statusOut, err)
+	}
+	if _, err := taskTool.Run(context.Background(), map[string]any{"operation": "message", "id": started.ID, "text": "追加"}); err == nil {
+		t.Fatal("message on background job should fail")
+	}
+}
+
+func TestBackgroundJobFailureHandoffAndCancelAndConcurrencyLimit(t *testing.T) {
+	runtime, channel, event := backgroundTestRuntime()
+
+	// 1. 失败时回流 failed 状态。
+	failTool := newDianaBackgroundJobTool(runtime, event)
+	failTool.run = func(context.Context, backgroundAgentState) (string, error) {
+		return "", errors.New("script boom")
+	}
+	if _, err := failTool.Run(context.Background(), map[string]any{"title": "必败脚本", "code": "return 1;"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		return strings.Contains(sentText(channel), "执行失败") && strings.Contains(sentText(channel), "script boom")
+	})
+
+	// 2. 并发上限（4 个）且可由 background_task(cancel) 取消。
+	release := make(chan struct{})
+	defer close(release)
+	blockTool := newDianaBackgroundJobTool(runtime, event)
+	blockTool.run = func(ctx context.Context, _ backgroundAgentState) (string, error) {
+		select {
+		case <-ctx.Done():
+			return "", ctx.Err()
+		case <-release:
+			return "ok", nil
+		}
+	}
+	ids := make([]string, 0, backgroundJobPerSession)
+	for i := range backgroundJobPerSession {
+		out, err := blockTool.Run(context.Background(), map[string]any{
+			"title": fmt.Sprintf("长脚本-%d", i+1),
+			"code":  "return 1;",
+		})
+		if err != nil {
+			t.Fatalf("start job %d: %v", i+1, err)
+		}
+		var started struct{ ID string }
+		_ = json.Unmarshal([]byte(out), &started)
+		ids = append(ids, started.ID)
+	}
+	if _, err := blockTool.Run(context.Background(), map[string]any{"title": "超出上限", "code": "return 1;"}); err == nil {
+		t.Fatal("expected 5th concurrent background_job to hit limit")
+	}
+
+	// 通过 background_task(cancel) 取消其中一个 job。
+	taskTool := newDianaBackgroundTaskTool(runtime, event)
+	if _, err := taskTool.Run(context.Background(), map[string]any{"operation": "cancel", "id": ids[0]}); err != nil {
+		t.Fatalf("cancel job failed: %v", err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		for _, st := range runtime.backgroundAgentsFor(event) {
+			if st.ID == ids[0] && st.Phase == "cancelled" {
+				return true
+			}
+		}
+		return false
+	})
+}

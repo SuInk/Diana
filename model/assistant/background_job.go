@@ -1,0 +1,164 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/SuInk/diana/model/agent"
+	"github.com/google/uuid"
+)
+
+const (
+	backgroundJobTimeout   = 60 * time.Minute
+	backgroundJobMaxCalls  = 128
+	backgroundJobCodeRunes = 20000
+)
+
+// backgroundJobRunner 在后台执行一段纯 codemode 脚本，不调用 LLM；测试可替换它。
+type backgroundJobRunner func(ctx context.Context, state backgroundAgentState) (string, error)
+
+// startBackgroundJob 预约并启动一个零模型调用的后台 codemode 脚本任务，返回任务号。
+func (r *Runtime) startBackgroundJob(ctx context.Context, event MessageEvent, title, code string, run backgroundJobRunner, handoff backgroundHandoffRunner) (string, error) {
+	title = strings.TrimSpace(title)
+	if title == "" {
+		return "", errors.New("title is required")
+	}
+	if utf8.RuneCountInString(title) > backgroundAgentTitleRunes {
+		title = truncateRunes(title, backgroundAgentTitleRunes)
+	}
+	code = strings.TrimSpace(code)
+	if code == "" {
+		return "", errors.New("code is required")
+	}
+	if utf8.RuneCountInString(code) > backgroundJobCodeRunes {
+		return "", fmt.Errorf("code 超过 %d 字，请把大块数据放进工作区文件里再处理", backgroundJobCodeRunes)
+	}
+
+	r.backgroundStartMu.Lock()
+	defer r.backgroundStartMu.Unlock()
+	session := sessionKey(event)
+	now := time.Now()
+	r.subagentMu.Lock()
+	r.pruneBackgroundAgentsLocked(now)
+	running := 0
+	for _, state := range r.backgroundAgents {
+		if state.Session == session && state.effectiveKind() == backgroundKindJob && !backgroundAgentFinished(state.Phase) {
+			running++
+		}
+	}
+	r.subagentMu.Unlock()
+	if running >= backgroundJobPerSession {
+		return "", fmt.Errorf("这个会话已有 %d 个后台脚本 job 在跑，等它们结束或先取消一个", running)
+	}
+	if run == nil {
+		run = r.runBackgroundJobScript
+	}
+	if handoff == nil {
+		handoff = r.runBackgroundHandoff
+	}
+
+	state := &backgroundAgentState{
+		Kind:      backgroundKindJob,
+		Title:     title,
+		Session:   session,
+		Event:     event,
+		Goal:      code,
+		Phase:     "queued",
+		StartedAt: now,
+		UpdatedAt: now,
+	}
+	task := PluginTask{
+		Kind:        backgroundJobKind,
+		Name:        "后台脚本：" + truncateRunes(title, 24),
+		Request:     title,
+		Key:         "bg-job-" + uuid.NewString(),
+		Timeout:     backgroundJobTimeout,
+		Unthrottled: true,
+		Run: func(taskCtx context.Context, _ PluginTaskServices) (PluginTaskResult, error) {
+			return r.runBackgroundJob(taskCtx, state, run, handoff)
+		},
+	}
+	reservation := r.reservePluginTasksForTurn(ctx, event, []PluginTask{task})
+	if len(reservation.reserved) == 0 {
+		return "", errors.New("后台脚本 job 没能登记")
+	}
+	id := reservation.reserved[0].id
+	r.subagentMu.Lock()
+	state.ID = id
+	if r.backgroundAgents == nil {
+		r.backgroundAgents = map[string]*backgroundAgentState{}
+	}
+	r.backgroundAgents[id] = state
+	r.subagentMu.Unlock()
+	r.startPluginTaskReservation(reservation)
+	return id, nil
+}
+
+func (r *Runtime) runBackgroundJob(ctx context.Context, state *backgroundAgentState, run backgroundJobRunner, handoff backgroundHandoffRunner) (PluginTaskResult, error) {
+	ctx = context.WithValue(ctx, backgroundAgentRunKey{}, true)
+	snapshot := r.updateBackgroundAgent(state, func(s *backgroundAgentState) {
+		s.Phase = "running"
+	})
+	output, err := run(ctx, snapshot)
+	if ctx.Err() != nil {
+		reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
+		return PluginTaskResult{Reply: reply}, nil
+	}
+	if err != nil {
+		reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "failed", publicTaskErrorMessage(err), handoff)
+		return PluginTaskResult{Reply: reply}, nil
+	}
+	reply := r.finalizeBackgroundTaskDelivery(ctx, state, "completed", output, handoff)
+	return PluginTaskResult{Reply: reply}, nil
+}
+
+// runBackgroundJobScript 直接执行 codemode JS 脚本，不调用任何 LLM；
+// 工具表严格按发起人权限构建，并剥离外发与嵌套开任务工具。
+func (r *Runtime) runBackgroundJobScript(ctx context.Context, state backgroundAgentState) (string, error) {
+	event := state.Event
+	cfg := r.effectiveConfigForEvent(event)
+	jobCtx := context.WithValue(ctx, backgroundAgentRunKey{}, true)
+	jobCtx = withLLMUsageContext(jobCtx, event)
+	relationship := r.relationshipPolicy(jobCtx, event)
+
+	registry, err := r.newReplyAgentRegistry(jobCtx, cfg, event, relationship, nil)
+	if err != nil {
+		return "", err
+	}
+	if registry != nil {
+		defer registry.Close()
+		stripBackgroundWorkerTools(registry)
+	}
+	agentCfg := restrictAgentConfigForMode(cfg, agent.Config{
+		WorkDir:                    AgentWorkspaceDir(),
+		SkillRoots:                 cfg.AgentSkillRoots,
+		MCPConfigPath:              cfg.AgentMCPConfigPath,
+		CommandSandbox:             cfg.AgentCommandSandbox,
+		CommandSandboxAllowNetwork: cfg.AgentCommandSandboxAllowNetwork,
+		FileWriteEnabled:           cfg.AgentFileWriteEnabled,
+		CommandTimeoutMS:           cfg.AgentCommandTimeoutMS,
+		BrowserCDPURL:              cfg.AgentBrowserCDPURL,
+		BrowserTimeoutMS:           cfg.AgentBrowserTimeoutMS,
+		BrowserControl:             r.browserControlFor(cfg),
+		DesktopControl:             r.desktopControlFor(cfg),
+		BuiltinBrowser:             r.browserBoxFor(cfg),
+		BrowserToolsDisabled:       r.browserToolsDisabledFor(cfg),
+	})
+	res, err := agent.RunCodeModeScript(jobCtx, agentCfg, registry, agent.CodeModeScriptRequest{
+		Code:     state.Goal,
+		MaxCalls: backgroundJobMaxCalls,
+		Timeout:  backgroundJobTimeout,
+		TraceID:  "bg-job-" + state.ID,
+	})
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(res.Output), nil
+}
