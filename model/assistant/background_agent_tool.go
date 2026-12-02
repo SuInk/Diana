@@ -12,7 +12,7 @@ import (
 	"unicode/utf8"
 )
 
-const dianaBackgroundTaskToolName = "background_task"
+const dianaBackgroundTaskToolName = "task"
 
 type dianaBackgroundTaskTool struct {
 	runtime *Runtime
@@ -29,7 +29,7 @@ func newDianaBackgroundTaskTool(runtime *Runtime, event MessageEvent) *dianaBack
 func (t *dianaBackgroundTaskTool) Name() string { return dianaBackgroundTaskToolName }
 
 func (t *dianaBackgroundTaskTool) Description() string {
-	return fmt.Sprintf(`后台带模型子会话（调研、clone 改代码出补丁等耗时活，不阻塞群聊，按发起人权限限权）。start 启动（最多 %d 轮，goal 须自包含，启动后先 send 告知）；message 转交补充/回答；status 查本会话 task/job 记录；cancel 停止。完成后回流主会话回复并发文件。纯确定性脚本用 background_job。`, backgroundAgentMaxRounds)
+	return fmt.Sprintf(`后台带模型子会话（调研、clone 改代码出补丁等耗时活，不阻塞群聊，按发起人权限限权）。start 启动（最多 %d 轮，goal 须自包含，启动后先 send 告知）；message 转交补充/回答；status 查本会话 task/job 记录；cancel 停止。完成后回流主会话回复并发文件。纯确定性脚本用 job。`, backgroundAgentMaxRounds)
 }
 
 func (t *dianaBackgroundTaskTool) InputSchema() map[string]any {

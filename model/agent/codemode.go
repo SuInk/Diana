@@ -128,8 +128,8 @@ func (*codeModeTool) Run(context.Context, map[string]any) (string, error) {
 }
 
 // CodeModeScriptRequest configures a direct, zero-LLM codemode script run
-// (used by background_job to execute deterministic long-running tool pipelines
-// in the background without spending model turns).
+// (used by the background job tool to execute deterministic long-running tool
+// pipelines in the background without spending model turns).
 type CodeModeScriptRequest struct {
 	Code            string
 	MaxCalls        int

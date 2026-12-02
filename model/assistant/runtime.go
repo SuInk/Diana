@@ -5483,7 +5483,7 @@ var replyFeaturedTools = []string{
 	dianaThreadStateToolName,
 	dianaSelfNoteToolName,
 	"relationship",
-	// subtask / background_task / background_job 都在按需目录里保留全文，让模型分清
+	// subtask / task / job 都在按需目录里保留全文，让模型分清
 	// 同步并行调研、带模型后台长任务、零模型后台脚本的边界。
 	dianaSubtaskToolName,
 	dianaBackgroundTaskToolName,

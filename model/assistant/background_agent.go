@@ -599,7 +599,7 @@ func renderBackgroundHandoffRequest(state backgroundAgentState, phase, body stri
 func backgroundHandoffSystemPrompt(kind, phase string) string {
 	switch phase {
 	case "need_input":
-		return "【后台任务回流·等待补充】你之前派到后台的子任务停下来向发起人确认问题了。用自然口吻转达下面的问题，请对方补充；等对方下一条回复后，再调用 background_task(operation=\"message\", id=..., text=...) 转交给该任务继续执行。不要在这轮重做任务。"
+		return "【后台任务回流·等待补充】你之前派到后台的子任务停下来向发起人确认问题了。用自然口吻转达下面的问题，请对方补充；等对方下一条回复后，再调用 task(operation=\"message\", id=..., text=...) 转交给该任务继续执行。不要在这轮重做任务。"
 	case "failed", "exhausted", "cancelled":
 		return fmt.Sprintf("【后台%s回流·未完成】你之前派到后台执行的任务已结束（状态：%s）。用自然口吻如实转告发起人目前进展、遇到的问题或未完成原因，不要编造没做成的结果；若工作区里已经生成了可交付文件，可调用 send_file 一并发出。", backgroundKindLabel(kind), phase)
 	default:

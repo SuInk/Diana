@@ -5,7 +5,7 @@ package assistant
 
 import "context"
 
-const dianaBackgroundJobToolName = "background_job"
+const dianaBackgroundJobToolName = "job"
 
 type dianaBackgroundJobTool struct {
 	runtime *Runtime
@@ -22,7 +22,7 @@ func newDianaBackgroundJobTool(runtime *Runtime, event MessageEvent) *dianaBackg
 func (t *dianaBackgroundJobTool) Name() string { return dianaBackgroundJobToolName }
 
 func (t *dianaBackgroundJobTool) Description() string {
-	return "后台运行耗时 codemode 异步 JS 脚本（不调模型、零推理开销、不阻塞群聊）。适合步骤已确定的批量拉取/文件命令流水线，内无 send/开任务工具；启动后先 send 告知，跑完回流主会话回复并发文件。查状态或取消用 background_task。"
+	return "后台运行耗时 codemode 异步 JS 脚本（不调模型、零推理开销、不阻塞群聊）。适合步骤已确定的批量拉取/文件命令流水线，内无 send/开任务工具；启动后先 send 告知，跑完回流主会话回复并发文件。查状态或取消用 task。"
 }
 
 func (t *dianaBackgroundJobTool) InputSchema() map[string]any {

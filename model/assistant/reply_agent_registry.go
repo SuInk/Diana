@@ -246,7 +246,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if relationship.Owner && !cfg.agentSafeMode() && cfg.AgentFileWriteEnabled {
 			extraTools = append(extraTools, newDianaInstallPackageTool(r, event, cfg))
 		}
-		// 后台任务（background_task）与后台纯脚本（background_job）在标准模式下对发起人开放：
+		// 后台任务（task）与后台纯脚本（job）在标准模式下对发起人开放：
 		// 后台执行时工具表仍按发起人权限严格裁剪，不越权；任务自己的运行里不再挂，免得任务套任务。
 		if !cfg.agentSafeMode() && !isBackgroundAgentRun(ctx) && !isSubtaskAgentRun(ctx) {
 			extraTools = append(extraTools, newDianaBackgroundTaskTool(r, event), newDianaBackgroundJobTool(r, event))

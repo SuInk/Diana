@@ -334,7 +334,7 @@ func TestBackgroundAgentNeedInputMessageAndHandoff(t *testing.T) {
 	}
 }
 
-// 群友在标准模式下能拿到 background_task 与 background_job，安全模式下隐藏，后台运行内部剥离。
+// 群友在标准模式下能拿到 task 与 job，安全模式下隐藏，后台运行内部剥离。
 func TestBackgroundToolsRegistrationAndScoping(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.BotAccount = "42"
@@ -349,11 +349,11 @@ func TestBackgroundToolsRegistrationAndScoping(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
-	if _, ok := reg.Get(dianaBackgroundTaskToolName); !ok {
-		t.Fatal("non-owner in standard mode should see background_task")
+	if _, ok := reg.Get("task"); !ok {
+		t.Fatal("non-owner in standard mode should see task")
 	}
-	if _, ok := reg.Get(dianaBackgroundJobToolName); !ok {
-		t.Fatal("non-owner in standard mode should see background_job")
+	if _, ok := reg.Get("job"); !ok {
+		t.Fatal("non-owner in standard mode should see job")
 	}
 
 	// 后台运行内部不再注册开任务工具，防止嵌套。
@@ -363,11 +363,11 @@ func TestBackgroundToolsRegistrationAndScoping(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer bgReg.Close()
-	if _, ok := bgReg.Get(dianaBackgroundTaskToolName); ok {
-		t.Fatal("background run must not expose background_task")
+	if _, ok := bgReg.Get("task"); ok {
+		t.Fatal("background run must not expose task")
 	}
-	if _, ok := bgReg.Get(dianaBackgroundJobToolName); ok {
-		t.Fatal("background run must not expose background_job")
+	if _, ok := bgReg.Get("job"); ok {
+		t.Fatal("background run must not expose job")
 	}
 
 	// 安全模式下隐藏。
@@ -378,11 +378,11 @@ func TestBackgroundToolsRegistrationAndScoping(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer safeReg.Close()
-	if _, ok := safeReg.Get(dianaBackgroundTaskToolName); ok {
-		t.Fatal("safe mode must not expose background_task")
+	if _, ok := safeReg.Get("task"); ok {
+		t.Fatal("safe mode must not expose task")
 	}
-	if _, ok := safeReg.Get(dianaBackgroundJobToolName); ok {
-		t.Fatal("safe mode must not expose background_job")
+	if _, ok := safeReg.Get("job"); ok {
+		t.Fatal("safe mode must not expose job")
 	}
 }
 
