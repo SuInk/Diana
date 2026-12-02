@@ -264,8 +264,11 @@ type PluginResponse struct {
 	Tasks                []PluginTask      `json:"-"`
 	// FollowUp 让插件在内容发出后，请机器人像真人那样再自然接一句。
 	// 只是一个开关：刚发出的内容已经写进历史，模型从历史里就能看到自己发了什么。
-	FollowUp         bool `json:"-"`
-	RecallDisclosure bool `json:"-"`
+	FollowUp bool `json:"-"`
+	// ContextOnlyInChat 标记 Reply 只供插件专属直发入口（如独立链接解析卡片）使用；
+	// 落在普通对话回复链路时只把 Context 与媒体交给模型，不直接短路整轮对话回复。
+	ContextOnlyInChat bool `json:"-"`
+	RecallDisclosure  bool `json:"-"`
 	// ThirdParty 标记内容来自第三方插件作者，不是 Diana 查到的事实：它以「第三方插件
 	// 说明」的名义进入对话，不享有插件事实结果的权威地位。
 	ThirdParty          bool           `json:"-"`
@@ -1589,7 +1592,7 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          resolverPluginID,
 		Name:        "链接解析",
-		Version:     "0.3.16",
+		Version:     "0.3.17",
 		Description: "官方内置 Go 社交媒体解析器，可提取并发送 B 站、YouTube、X、小红书、抖音、微博和小黑盒的图片或视频，展开 X 站内长文正文，并读取 GitHub 仓库、Issue 和 PR 的正文摘要，并解析微博和小黑盒帖子的图文与视频。",
 		Official:    true,
 		BuiltIn:     true,
@@ -1988,6 +1991,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 	mergedForward := len(req.Settings) == 0 || req.Settings.Bool(resolverSettingMergedForward, true)
 	response := &PluginResponse{
 		Handled:              true,
+		ContextOnlyInChat:    true,
 		Context:              "链接解析结果：\n" + strings.Join(parts, "\n"),
 		ImageURLs:            dedupeMediaURLs(imageURLs),
 		VideoURLs:            dedupeMediaURLs(videoURLs),
