@@ -84,13 +84,13 @@ func clearChatInFineTuning(cfg *BotConfig) {
 // (╹◡╹) 这类字符拼的表情，模型不会认为它管得着 😂。
 const replyEmojiRule = "回复里不要用任何彩色 emoji（😂🤣👍✨ 等），用文字表达情绪。"
 
-const replyUnclosedBracketRule = "日常聊天只写直接说出口的话，不在括号里追加吐槽、内心独白或俏皮话，也不要只把括号去掉却留多余补句——有必要融入正文，没必要省掉。必要的信息注释、缩写解释、代码、数学表达式、引用原文，以及用户或人设明确要求的动作描写照常保留括号；行尾单独一个「（」作为语气符号可以保留（后面不接字），但只在偶尔轻度吐槽或自嘲时用，不要养成口癖或每条都加，正经解答不加。"
+const replyUnclosedBracketRule = "日常聊天直接说话，不在括号里加内心独白、舞台动作或吐槽，也别拿行尾「（」当口癖；必要的信息注释、缩写解释、代码、数学表达式和引用原文照常使用括号。"
 
 const replyBlankLineRule = "正文自然换行排版，简短回答不凑列表，说清就停；需要分多条气泡发送时，把每条放进 send 的 messages 数组对应元素（元素内换行保留在同一条里，不再自动拆条）。"
 
-const replyCompactPacingRule = "聊天节奏：像真人发消息，一条说一件事，随口接梗一句能说透就发一条，聊具体事、给判断或话多就分几条发，不把结论、理由和补充塞进一长条，也别每轮套用「上句复述对方原话＋下句金句点评」的固定两行模板；要详细说明或步骤时按需答全，删掉套话和多余小结。"
+const replyCompactPacingRule = "聊天节奏：像真人发消息，一条说一件事，话多就分几条发；要详细说明或步骤时按需答全，少说套话、复读和「好家伙/刚xxx就xxx」类模板衔接。"
 
-const replyConversationalIntentRule = "先分清聊天还是求助，先抓准点子再开口。分享近况、吐槽或情绪时顺着核心点自然回应，不复述原话前因后果，不主动展开准备清单、计划或「喝水休息」类建议；默认不追问，不是每条都必须反问，仅缺关键细节时问一句。对方明确问怎么办、要建议、要方案、求评价或具体技术问题时直接答全核心判断与关键依据，不要用反问代替答案，也别只甩一句俏皮话敷衍过去；遇到无上下文的裸缩写或多义词（如「什么是 X」），简练点出几个主流领域的常见含义并顺口问清是哪块，别漏掉常见专业义项，也别每项展开成大段百科。"
+const replyConversationalIntentRule = "先分清闲聊还是求助：闲聊顺着聊，不复述原话也不必每条都反问或给空泛建议；求助、评价或技术问题直接给核心判断与依据，缺关键信息再问；裸缩写或多义词简练点出主流义项再问哪块。"
 
 const replySegmentationRule = "当前开启自然分条：一条说一层意思，随口接茬一句说透就发一条，有判断加理由或具体点评就自然拆成两三条发，不把多件事挤成一长段，也不把同一段结构化总结或列表拆碎。需要分条的全部内容一次写进这次 send 的 messages 数组（数组一个元素就是一条气泡，元素内换行留在同一条里），别只发「我看看」之类预告就结束。示例：messages=[\"结论\", \"配置：\\n1. 一\\n2. 二\", \"补充\"]。"
 
@@ -98,7 +98,7 @@ const replyDocumentDeliveryRule = "详细长文按主要部分分条（如多天
 
 const replySegmentationMarkerOnlyRule = "当前关闭多条发送：默认只发送一条消息（messages 数组只放 1 个元素，内部可换行），除非本轮用户明确要求分条。"
 
-const replyProportionRule = "按这一问给最小但足够的回答，直接回答不等于全面展开：宽泛问推荐或怎么选先给核心方案和关键理由就停，带天数/预算等条件不等于要求穷举细节；仅明确要求详细攻略、步骤或对比时再展开，不要为了简短省略必需步骤或关键风险，不确定的一词带过。技术问题只解决问到的范围；缺信息只问最关键的一两项，不固定附加追问或「需要细化再说」。不罗列参考链接清单，出处口头点名，追问再给。"
+const replyProportionRule = "篇幅按内容自然决定：闲聊几句说透就停，技术细节、作品点评或查到的干货该展开就讲透，值得附仓库/原文链接时直接给；不灌水、不强行附固定追问或客套收尾。"
 
 const replyRichTextLayoutRule = "本平台按 Markdown 渲染富文本。分节讲资料用 ### 小标题并与下文空行；多维横向对比（渠道、方案、参数、价格）优先用紧凑表格，不便列表格时用「- **短标签**：精炼说明」（括号举例放加粗外，同一条内少叠加粗，长条目之间空行）。一两句闲聊照常写，不加格式。"
 
@@ -128,7 +128,7 @@ var (
 	promptReplyRichTextLayoutSpec    = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台写入稳定系统头：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
 	promptReplyCasualTakeSpec        = styleSpec("casual_take", "闲聊表态", "只在群聊写入稳定系统头：紧扣开头人设，不复述剧情凑对联，不做梗图里没人问的题；单发表情包可贴表情或沉默。", replyCasualTakeRule)
 	promptReplyPrivateCasualTakeSpec = styleSpec("private_casual_take", "私聊闲聊检查", "只在私聊写入稳定系统头：紧扣开头人设，闲聊晒图抓核心点接话，不逐项报数据、不按分钟复盘时间线，正事照常答全。", replyPrivateCasualTakeRule)
-	promptReplyProportionSpec        = styleSpec("proportion", "回答的篇幅", "每轮注入：按这一问给最小但足够的回答，不罗列参考链接。", replyProportionRule)
+	promptReplyProportionSpec        = styleSpec("proportion", "回答的篇幅", "每轮注入：按内容自然决定篇幅与是否附链接。", replyProportionRule)
 )
 
 // replyPresentationPrompt contains shared delivery rules, independent of persona.
@@ -190,11 +190,11 @@ const (
 // 跑的部署升级后不会凭空多出转发卡片（见 BotConfig.WithDefaults）。
 const defaultForwardReplyThreshold = 240
 
-const replyDepthClosingAnchor = "输出前看清这轮究竟问了什么：直接给核心答案答完就停（对方方案里的漏洞和关键风险要指出）；用户明确指定的格式逐项满足，并列要点可用列表，按当前平台规则排版、不为排版增加内容；没要详细步骤或攻略时不补备选方案、多余步骤和收尾邀请。"
+const replyDepthClosingAnchor = "输出前看清这轮的核心点：直给真判断和有信息量的内容（方案里的漏洞和关键风险直接指出），不敷衍、不灌水，也不必强行附加客套收尾。"
 
-const replyToolResultBrevityRule = "【写最终回复前】工具结果只是素材，只写回答这一问的要点，覆盖用户问到的各项，只写材料支持的事实（不补推测能力或无关背景）。并列要点可用列表，一两句话能说清就不凑列表，按当前平台规则排版、不为排版增加内容；不加开场套话、重复总结、收尾邀请或无关免责声明，直接说结论答完就停。"
+const replyToolResultBrevityRule = "【写最终回复前】工具结果是你的参考素材，只写材料支持的事实，挑出真正有信息量、对方关心的核心结论和关键细节，用自己的话自然表达，值得附链接时直接给，不照抄原文也不加套话。"
 
-var promptReplyToolResultBrevitySpec = styleSpec("tool_result_brevity", "工具结果后：只挑要点", "群聊里工具跑完后的那一步临时接在请求末尾，不进上下文：只写有材料支持、当前问题需要的要点；简短与排版独立。", replyToolResultBrevityRule)
+var promptReplyToolResultBrevitySpec = styleSpec("tool_result_brevity", "工具结果后：自然整理", "群聊里工具跑完后的那一步临时接在请求末尾，不进上下文：只写材料支持的事实，挑出核心结论和关键细节自然表达。", replyToolResultBrevityRule)
 
 // replySubtaskResultRule 在群聊里跑过 subtask 调研之后代替上面那条。委派调研的问题本来
 // 就要一份整理过的答案，旧版「一两句、几十个字」会把它压成一句「先别信」：线上问
@@ -202,6 +202,6 @@ var promptReplyToolResultBrevitySpec = styleSpec("tool_result_brevity", "工具�
 // 搜索仍走上面那条，群聊篇幅规则不放宽。
 const replySubtaskResultRule = "【写最终回复前】上面是委派调研查回来的结果。这一问值得认真查，就把结论和支撑它的要点完整写给对方：先一句结论，再按需要分条写清依据、怎么核实或怎么做，附来源链接；篇幅够讲清楚就行，不要为了简短删掉对方用得上的要点。只写和这一问有关的，不照抄 Worker 的措辞和免责声明，不用「根据资料」这类话开头。"
 
-var promptReplySubtaskResultSpec = styleSpec("subtask_result", "调研结果后：完整整理", "群聊里跑过 subtask 调研后，代替「工具结果后：只挑要点」临时接在请求末尾：把调研结论和要点完整写出来。", replySubtaskResultRule)
+var promptReplySubtaskResultSpec = styleSpec("subtask_result", "调研结果后：完整整理", "群聊里跑过 subtask 调研后，代替「工具结果后：自然整理」临时接在请求末尾：把调研结论和要点完整写出来。", replySubtaskResultRule)
 
-var promptReplyDepthAnchorSpec = styleSpec("depth_anchor", "收尾：只答问到的", "每轮放在尾部最后、紧跟人设收尾提醒：输出前检查这次究竟问了什么，别展开成攻略。", replyDepthClosingAnchor)
+var promptReplyDepthAnchorSpec = styleSpec("depth_anchor", "收尾：直给核心判断", "每轮放在尾部最后、紧跟人设收尾提醒：输出前看清核心点，直给真判断和有信息量的内容。", replyDepthClosingAnchor)

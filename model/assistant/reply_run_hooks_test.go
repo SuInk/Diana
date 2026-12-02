@@ -83,8 +83,8 @@ func TestHeadIncludesPlatformRichTextAndKindSpecificCasualTake(t *testing.T) {
 }
 
 func TestHumanlikeNaturalnessPromptContracts(t *testing.T) {
-	if !strings.Contains(casualVerificationExemptionRule, "不用翻历史记录") || !strings.Contains(casualVerificationExemptionRule, "精确时间差") {
-		t.Fatalf("casual verification rule should exempt casual banter from history grep and timestamp math: %q", casualVerificationExemptionRule)
+	if !strings.Contains(casualVerificationExemptionRule, "硬翻历史记录") || !strings.Contains(casualVerificationExemptionRule, "精确时间差") || !strings.Contains(casualVerificationExemptionRule, "主动查证原文") {
+		t.Fatalf("casual verification rule should avoid history grep/timestamp math while encouraging exploration: %q", casualVerificationExemptionRule)
 	}
 	if !strings.Contains(replyConversationalIntentRule, "裸缩写") || !strings.Contains(replyCasualTakeRule, "裸缩写") {
 		t.Fatal("conversational intent and group casual rule should ask to disambiguate bare abbreviations without context")
