@@ -339,12 +339,16 @@
 
         <section>
           <h3 class="detail-section-title">好感度变更（最近 {{ detail.favorability_changes.length }} 条）</h3>
+          <p v-if="detail.linked_summary" class="muted" style="font-size: 12.5px; margin-bottom: 6px">
+            包含跨平台关联账号变更；箭头内为对应账号当时的单号分值，聊天实际按顶部「合并好感」生效。
+          </p>
           <p class="muted" style="font-size: 12.5px; margin-bottom: 8px">
             <button type="button" class="btn ghost small" @click="openEvaluations(detail.profile)">查看每一次后台评估</button>
           </p>
           <div v-if="detail.favorability_changes.length > 0" class="stack" style="gap: 8px">
             <article v-for="change in detail.favorability_changes" :key="change.id" class="memory-item">
               <div class="cluster" style="gap: 6px">
+                <span v-if="change.platform" class="badge">{{ change.platform }}</span>
                 <span class="badge" :class="change.delta >= 0 ? 'ok' : 'err'">
                   {{ change.delta >= 0 ? "+" : "" }}{{ change.delta }}
                 </span>
