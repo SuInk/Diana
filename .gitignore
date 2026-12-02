@@ -21,5 +21,5 @@ logs/*
 !logs/.gitkeep
 data/*
 *.log
-cmd/webui/webdist/*
-!cmd/webui/webdist/README.md
+cmd/diana/webdist/*
+!cmd/diana/webdist/README.md

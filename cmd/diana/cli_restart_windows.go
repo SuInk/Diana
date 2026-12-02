@@ -11,12 +11,24 @@ import (
 	"strings"
 )
 
+func windowsInstalledExecutable(root string) string {
+	preferred := filepath.Join(root, "diana.exe")
+	if _, err := os.Stat(preferred); err == nil {
+		return preferred
+	}
+	legacy := filepath.Join(root, "diana-webui.exe")
+	if _, err := os.Stat(legacy); err == nil {
+		return legacy
+	}
+	return preferred
+}
+
 func restartInstalledService(root, configPath string) error {
 	pid, err := os.ReadFile(filepath.Join(root, ".diana.pid"))
 	if err != nil || strings.TrimSpace(string(pid)) == "" {
 		return fmt.Errorf("no installer-managed Diana process was found in %s", root)
 	}
-	executable := filepath.Join(root, "diana-webui.exe")
+	executable := windowsInstalledExecutable(root)
 	script := `$process = Get-CimInstance Win32_Process -Filter ("ProcessId = " + $env:DIANA_CLI_PID); if (-not $process -or -not $process.ExecutablePath -or -not $process.ExecutablePath.StartsWith($env:DIANA_CLI_ROOT, [StringComparison]::OrdinalIgnoreCase)) { throw "PID does not belong to this Diana installation" }; Stop-Process -Id $env:DIANA_CLI_PID -Force; Start-Sleep -Milliseconds 400; $started=Start-Process -FilePath $env:DIANA_CLI_EXE -ArgumentList @('--config', ('"' + $env:DIANA_CLI_CONFIG + '"')) -WorkingDirectory $env:DIANA_CLI_ROOT -WindowStyle Hidden -PassThru; Set-Content -Encoding ASCII -Path (Join-Path $env:DIANA_CLI_ROOT ".diana.pid") -Value $started.Id`
 	command := exec.Command("powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", script)
 	command.Env = append(os.Environ(), "DIANA_CLI_PID="+strings.TrimSpace(string(pid)), "DIANA_CLI_ROOT="+root, "DIANA_CLI_CONFIG="+configPath, "DIANA_CLI_EXE="+executable)
@@ -33,7 +45,7 @@ func findInstalledService(root, dbPath, configPath string) *installedService {
 	if !ok {
 		return nil
 	}
-	executable := filepath.Join(root, "diana-webui.exe")
+	executable := windowsInstalledExecutable(root)
 	return &installedService{
 		name: "background process",
 		stop: func() error {

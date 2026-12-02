@@ -54,9 +54,9 @@ CI 自动将 Beta/RC 标记为 GitHub Prerelease，不设置为最新正式 Rele
 
 ```json
 {"os": "windows", "arch": "amd64", "asset": "diana-windows-amd64.exe", "sha256": "e703…e227",
- "format": "exe", "install_as": "diana-webui.exe"}
+ "format": "exe", "install_as": "diana.exe"}
 {"os": "linux", "arch": "amd64", "asset": "diana-linux-amd64.tar.gz", "sha256": "b13f…ce8f",
- "format": "tar.gz", "binary": "diana-linux-amd64/diana-webui", "install_as": "diana-webui"}
+ "format": "tar.gz", "binary": "diana-linux-amd64/diana", "install_as": "diana"}
 ```
 
 - `asset`：要下载的文件，必须出现在同一版本的资产列表里，下载地址取自资产列表，不拿规则拼。

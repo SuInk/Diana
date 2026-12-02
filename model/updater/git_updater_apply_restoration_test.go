@@ -256,7 +256,7 @@ func TestApplyUpdateScriptEmbedsFrontendAndRemovesBackups(t *testing.T) {
 	fixtureRoot := t.TempDir()
 	sourceRoot := filepath.Join(fixtureRoot, "source")
 	frontendBin := filepath.Join(sourceRoot, "frontend", "node_modules", ".bin")
-	webdist := filepath.Join(sourceRoot, "cmd", "webui", "webdist")
+	webdist := filepath.Join(sourceRoot, "cmd", "diana", "webdist")
 	binDir := filepath.Join(fixtureRoot, "bin")
 	executable := filepath.Join(fixtureRoot, "application", "diana-webui")
 	for _, path := range []string{sourceRoot, frontendBin, webdist, binDir, filepath.Dir(executable)} {
@@ -295,7 +295,7 @@ while [ "$#" -gt 0 ]; do
   if [ "$1" = "-o" ]; then shift; out="$1"; fi
   shift
 done
-printf 'new-binary:%s' "$(cat cmd/webui/webdist/index.html)" > "$out"
+printf 'new-binary:%s' "$(cat cmd/diana/webdist/index.html)" > "$out"
 chmod 700 "$out"
 `)
 

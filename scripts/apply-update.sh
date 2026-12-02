@@ -33,11 +33,13 @@ fi
 
 TARGET_APP=""
 TARGET_EXECUTABLE="${DIANA_APP_EXECUTABLE:-$RUNNING_EXECUTABLE}"
-if [[ "$TARGET_EXECUTABLE" == */Contents/MacOS/diana-webui ]]; then
+if [[ "$TARGET_EXECUTABLE" == */Contents/MacOS/diana ]]; then
+	TARGET_APP="${TARGET_EXECUTABLE%/Contents/MacOS/diana}"
+elif [[ "$TARGET_EXECUTABLE" == */Contents/MacOS/diana-webui ]]; then
 	TARGET_APP="${TARGET_EXECUTABLE%/Contents/MacOS/diana-webui}"
 fi
 if [[ -z "$TARGET_EXECUTABLE" || "$TARGET_EXECUTABLE" == *"/go-build"* ]]; then
-	TARGET_EXECUTABLE="$ROOT/dist/diana-webui"
+	TARGET_EXECUTABLE="$ROOT/dist/diana"
 	TARGET_APP=""
 fi
 
@@ -50,7 +52,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-# 前端编进程序：先构建到 frontend/dist，下面的构建步骤把它复制进 cmd/webui/webdist。
+# 前端编进程序：先构建到 frontend/dist，下面的构建步骤把它复制进 cmd/diana/webdist。
 echo "Installing frontend-next dependencies..."
 (
 	cd "$ROOT/frontend"
@@ -78,7 +80,7 @@ else
 		(
 			cd "$ROOT"
 			sh "$SCRIPT_DIR/embed-frontend.sh" "$ROOT"
-			"$GO_BIN" build -trimpath -ldflags "-X main.buildVersion=$BUILD_VERSION" -o "$STAGED_EXECUTABLE" ./cmd/webui
+			"$GO_BIN" build -trimpath -ldflags "-X main.buildVersion=$BUILD_VERSION" -o "$STAGED_EXECUTABLE" ./cmd/diana
 		)
 	fi
 fi

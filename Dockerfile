@@ -20,8 +20,8 @@ RUN go mod download
 COPY . .
 RUN sh scripts/sync-models-dev.sh
 # 前端编进二进制，镜像里和发布包一样只有一个程序。
-COPY --from=frontend-next /src/frontend/dist/ ./cmd/webui/webdist/
-RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.buildVersion=${BUILD_VERSION}" -o /out/diana-webui ./cmd/webui
+COPY --from=frontend-next /src/frontend/dist/ ./cmd/diana/webdist/
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w -X main.buildVersion=${BUILD_VERSION}" -o /out/diana ./cmd/diana
 
 # 随镜像发布的 yt-dlp：同样只收官方产物并校验 SHA-256。不用发行版的包是因为
 # 它必须新——Debian stable 把它冻在发布那天的版本，视频站解析会成片失效。
@@ -100,14 +100,16 @@ COPY --from=yt-dlp /out/yt-dlp /usr/local/bin/yt-dlp
 # WebUI 里的一键安装会因进程非 root 失败，报错会附上同样的命令；无包管理器的
 # glibc Linux 裸机部署则会自动改用 Chrome for Testing 无 root 下载。
 FROM runtime-base AS runtime-slim
-COPY --from=backend /out/diana-webui /app/diana-webui
+COPY --from=backend /out/diana /app/diana
+RUN ln -sf /app/diana /app/diana-webui
 # 浏览器控制扩展的源码。容器用户没有仓库检出，WebUI 的「下载扩展」就是从这里打包。
 COPY packaging/browser-control-extension /app/browser-control-extension
 EXPOSE 18080
-ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/diana-entrypoint", "/app/diana-webui"]
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/diana-entrypoint", "/app/diana"]
 
 FROM runtime-full AS runtime
-COPY --from=backend /out/diana-webui /app/diana-webui
+COPY --from=backend /out/diana /app/diana
+RUN ln -sf /app/diana /app/diana-webui
 COPY packaging/browser-control-extension /app/browser-control-extension
 EXPOSE 18080
-ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/diana-entrypoint", "/app/diana-webui"]
+ENTRYPOINT ["/usr/bin/tini", "-s", "--", "/usr/local/bin/diana-entrypoint", "/app/diana"]

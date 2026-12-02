@@ -5,7 +5,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-OUTPUT="${1:-$ROOT/dist/diana-webui}"
+OUTPUT="${1:-$ROOT/dist/diana}"
 IDENTIFIER="${DIANA_MACOS_CODE_IDENTIFIER:-com.suink.diana}"
 GO_BIN="${GO:-go}"
 BUILD_VERSION="${DIANA_BUILD_VERSION:-}"
@@ -34,13 +34,13 @@ if [[ "$OUTPUT" == *.app ]]; then
 	APP_NAME="$(basename "$OUTPUT")"
 	mkdir -p "$APP_PARENT"
 	TEMP_APP="$APP_PARENT/.$APP_NAME.new.$$"
-	APP_BINARY="$TEMP_APP/Contents/MacOS/diana-webui"
+	APP_BINARY="$TEMP_APP/Contents/MacOS/diana"
 	PDF_HELPER="$TEMP_APP/Contents/MacOS/diana-pdf-vision"
 	mkdir -p "$TEMP_APP/Contents/MacOS"
 	trap 'rm -rf "$TEMP_APP"' EXIT
 
 	cp "$ROOT/packaging/macos/Info.plist" "$TEMP_APP/Contents/Info.plist"
-	"$GO_BIN" build -trimpath -ldflags "$BUILD_LDFLAGS" -o "$APP_BINARY" ./cmd/webui
+	"$GO_BIN" build -trimpath -ldflags "$BUILD_LDFLAGS" -o "$APP_BINARY" ./cmd/diana
 	MACOS_ARCH="$(uname -m)"
 	xcrun swiftc -O -target "${MACOS_ARCH}-apple-macos12.0" \
 		-framework AppKit -framework PDFKit -framework Vision \
@@ -62,7 +62,7 @@ fi
 mkdir -p "$(dirname "$OUTPUT")"
 TEMP_OUTPUT="$(dirname "$OUTPUT")/.$(basename "$OUTPUT").new.$$"
 trap 'rm -f "$TEMP_OUTPUT"' EXIT
-"$GO_BIN" build -trimpath -ldflags "$BUILD_LDFLAGS" -o "$TEMP_OUTPUT" ./cmd/webui
+"$GO_BIN" build -trimpath -ldflags "$BUILD_LDFLAGS" -o "$TEMP_OUTPUT" ./cmd/diana
 codesign --force --sign - --identifier "$IDENTIFIER" \
 	--requirements "=designated => identifier \"$IDENTIFIER\"" "$TEMP_OUTPUT"
 codesign --verify --strict "$TEMP_OUTPUT"

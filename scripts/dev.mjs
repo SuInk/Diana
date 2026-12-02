@@ -47,7 +47,7 @@ async function main() {
   process.on("SIGINT", () => shutdown(0));
   process.on("SIGTERM", () => shutdown(0));
 
-  startService("backend", "go", ["run", "./cmd/webui"], {
+  startService("backend", "go", ["run", "./cmd/diana"], {
     cwd: rootDir,
     env: {
       ...process.env,

@@ -1,4 +1,4 @@
-# Copyright (c) 2025-now SuInk.
+﻿# Copyright (c) 2025-now SuInk.
 # Licensed under the Limited Redistribution License in the repository root.
 
 #Requires -Version 5.1
@@ -66,6 +66,7 @@ Remove-Item -LiteralPath `$MyInvocation.MyCommand.Path -Force -ErrorAction Silen
 }
 
 @(
+    "diana.exe",
     "diana-webui.exe",
     "diana-webui-windows-amd64.exe",
     "frontend-next",

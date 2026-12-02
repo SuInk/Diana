@@ -108,7 +108,7 @@ func fetchGitHubReleases(ctx context.Context, client *http.Client, apiBase, owne
 		return githubReleaseFetchResult{}, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "diana-webui")
+	req.Header.Set("User-Agent", "diana")
 	if token = strings.TrimSpace(token); token != "" {
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -226,7 +226,7 @@ func fetchGitHubChangelog(ctx context.Context, client *http.Client, apiBase, own
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/vnd.github+json")
-	req.Header.Set("User-Agent", "diana-webui")
+	req.Header.Set("User-Agent", "diana")
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err

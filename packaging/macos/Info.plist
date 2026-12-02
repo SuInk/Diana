@@ -7,7 +7,7 @@
 	<key>CFBundleDisplayName</key>
 	<string>Diana</string>
 	<key>CFBundleExecutable</key>
-	<string>diana-webui</string>
+	<string>diana</string>
 	<key>CFBundleIdentifier</key>
 	<string>com.suink.diana</string>
 	<key>CFBundleInfoDictionaryVersion</key>

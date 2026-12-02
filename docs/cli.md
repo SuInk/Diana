@@ -22,4 +22,4 @@ Docker 部署在宿主机用 `docker exec diana diana <命令>`，例如 `docker
 
 ## 为什么单独写一页
 
-README 里早就有这几条命令，但能力知识库不收录 README（见[能力知识库](capability-knowledge.md)）。2026-10-01 有人问机器人「你终端能敲 diana 命令吗」，`capabilities` 检索不到，机器人就连着两轮说 Diana 没有 CLI 子命令。所以命令行单独成页，编进程序供检索；增减子命令时同步改这里、`cmd/webui/cli.go` 里的帮助文本和能力条目 `core:cli`。
+README 里早就有这几条命令，但能力知识库不收录 README（见[能力知识库](capability-knowledge.md)）。2026-10-01 有人问机器人「你终端能敲 diana 命令吗」，`capabilities` 检索不到，机器人就连着两轮说 Diana 没有 CLI 子命令。所以命令行单独成页，编进程序供检索；增减子命令时同步改这里、`cmd/diana/cli.go` 里的帮助文本和能力条目 `core:cli`。

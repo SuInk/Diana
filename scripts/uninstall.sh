@@ -56,7 +56,7 @@ printf 'Uninstall target: %s\n' "$install_dir"
 printf '%s\n' 'This removes only this native installation. Docker containers, images, and bind-mounted data are not removed.'
 for other_install in /opt/diana "$service_home/.local/share/diana"; do
   [ "$other_install" != "$install_dir" ] || continue
-  if [ -f "$other_install/.installed-version" ] || [ -f "$other_install/diana-webui" ]; then
+  if [ -f "$other_install/.installed-version" ] || [ -f "$other_install/diana" ] || [ -f "$other_install/diana-webui" ]; then
     printf 'Other Diana installation remains: %s (program and data are untouched)\n' "$other_install"
   elif [ -f "$other_install/config.yaml" ]; then
     printf 'Other Diana configuration/data remains: %s\n' "$other_install"
@@ -145,7 +145,7 @@ if [ "$purge" = true ]; then
 fi
 
 for item in \
-  diana-webui diana-webui-linux-amd64 diana-webui-linux-arm64 \
+  diana diana-webui diana-webui-linux-amd64 diana-webui-linux-arm64 \
   diana-webui-darwin-amd64 diana-webui-darwin-arm64 \
   Diana.app frontend-next run.sh run.bat start-installed.sh \
   gitea-mcp gitea-mcp.LICENSE \

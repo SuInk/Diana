@@ -1,7 +1,7 @@
 // Copyright (c) 2025-now SuInk.
 // Licensed under the Limited Redistribution License in the repository root.
 
-// 本机 Diana：桌面端默认自己带一个服务端。安装包里放着内嵌了 WebUI 的 diana-webui，
+// 本机 Diana：桌面端默认自己带一个服务端。安装包里放着内嵌了 WebUI 的 diana，
 // 打开 App 时在用户数据目录里拉起来，只监听 127.0.0.1，退出 App 时一起停。管理员账号
 // 首次启动时随机生成，存在数据目录里，桌面端拿它自动登录，用户不用知道。
 
@@ -37,7 +37,7 @@ function serverDir(): string {
 /** 安装包里的程序放在 resources/bin；开发时用 `npm run server` 编到 desktop/resources/bin/<系统>-<架构>。 */
 export function serverBinary(): string {
   if (process.env.DIANA_DESKTOP_SERVER_BIN) return process.env.DIANA_DESKTOP_SERVER_BIN
-  const name = process.platform === 'win32' ? 'diana-webui.exe' : 'diana-webui'
+  const name = process.platform === 'win32' ? 'diana.exe' : 'diana'
   if (app.isPackaged) return join(process.resourcesPath, 'bin', name)
   return join(app.getAppPath(), 'resources', 'bin', `${builderOS()}-${process.arch}`, name)
 }
@@ -147,7 +147,8 @@ function isOurs(pid: number, binary: string): boolean {
   try {
     if (process.platform === 'win32') {
       const row = execFileSync('tasklist', ['/FI', `PID eq ${pid}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8', windowsHide: true })
-      return row.toLowerCase().includes('"diana-webui.exe"')
+      const lower = row.toLowerCase()
+      return lower.includes('"diana.exe"') || lower.includes('"diana-webui.exe"')
     }
     return execFileSync('ps', ['-p', String(pid), '-o', 'command='], { encoding: 'utf8' }).includes(binary)
   } catch {

@@ -227,7 +227,7 @@ func (h *SystemUpdateHandler) fetchStaticReleaseManifest(ctx context.Context) ([
 		return nil, err
 	}
 	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "diana-webui")
+	req.Header.Set("User-Agent", "diana")
 	resp, err := h.httpClient.Do(req)
 	if err != nil {
 		return nil, err

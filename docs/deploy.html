@@ -73,7 +73,7 @@ shasum -a 256 diana-macos-arm64.tar.gz
 tar -xzf diana-macos-arm64.tar.gz
 cd diana-macos-arm64
 ./run.sh</code></pre>
-        <div class="callout"><strong>旧版首次迁移</strong><p>Windows 改发 exe 后，过渡期内 Release 仍附带旧版控制台要用的 <code>diana-windows-amd64.zip</code> 和 <code>SHA256SUMS</code>，v0.8.91 起的控制台可以在 WebUI 里直接升级。v0.8.90 及更早只认 <code>diana-webui-…</code> 包名，首次请重跑上方一键安装命令或手工下载安装。</p></div>
+        <div class="callout"><strong>旧版首次迁移</strong><p>Windows 改发 exe 后，过渡期内 Release 仍附带旧版控制台要用的 <code>diana-windows-amd64.zip</code> 和 <code>SHA256SUMS</code>，v0.8.91 起的控制台可以在 WebUI 里直接升级。v0.8.90 及更早只认 <code>diana-…</code> 包名，首次请重跑上方一键安装命令或手工下载安装。</p></div>
       </section>
 
       <section class="section searchable" id="docker">
@@ -102,8 +102,8 @@ go mod download
 cd frontend && npm ci && npm run build && cd ..
 sh scripts/embed-frontend.sh
 mkdir -p dist
-go build -trimpath -o dist/diana-webui ./cmd/webui
-./dist/diana-webui</code></pre>
+go build -trimpath -o dist/diana ./cmd/diana
+./dist/diana</code></pre>
       </section>
 
       <section class="section searchable" id="first-run">

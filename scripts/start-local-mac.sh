@@ -108,7 +108,9 @@ if [[ -n "${DIANA_APP_EXECUTABLE:-}" ]]; then
 	executables+=("$DIANA_APP_EXECUTABLE")
 fi
 executables+=(
+	"$HOME/Applications/Diana.app/Contents/MacOS/diana"
 	"$HOME/Applications/Diana.app/Contents/MacOS/diana-webui"
+	"$ROOT/dist/diana"
 	"$ROOT/dist/diana-webui"
 )
 for executable in "${executables[@]}"; do
