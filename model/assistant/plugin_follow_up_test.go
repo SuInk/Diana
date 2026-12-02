@@ -3,6 +3,8 @@ package assistant
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -524,5 +526,258 @@ func TestLiveFollowUpStaysOnDeliveredContent(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+type stubHeyboxResolverPlugin struct {
+	title  string
+	author string
+	body   string
+}
+
+func (p stubHeyboxResolverPlugin) Manifest() PluginManifest {
+	return NewResolverPlugin(nil).Manifest()
+}
+
+func (p stubHeyboxResolverPlugin) Handle(_ context.Context, req PluginRequest) (*PluginResponse, error) {
+	urls := extractResolverRequestURLs(req)
+	if len(urls) == 0 {
+		return nil, nil
+	}
+	id := heyboxLinkID(urls[0])
+	if id == "" {
+		return nil, nil
+	}
+	text := "[小黑盒] " + p.title + "\n作者：" + p.author + "\n赞 101 · 评论 62\n" + p.body
+	return &PluginResponse{
+		Handled:              true,
+		ContextOnlyInChat:    true,
+		Context:              text,
+		Reply:                text,
+		Forward:              true,
+		ForwardMessages:      []OutgoingMessage{{Text: text}},
+		ResolverResourceKeys: []string{"heybox:" + id},
+		FollowUp:             req.Settings.Bool(resolverSettingFollowUpComment, true),
+	}, nil
+}
+
+func TestResolverFollowUpIncludesSenderAccompanyingRequest(t *testing.T) {
+	withFastSendTiming(t)
+	plugin := stubHeyboxResolverPlugin{
+		title:  "Claude被曝破解RSA-2048，真的假的？",
+		author: "Honglizi",
+		body:   "网传消息并无密码学论文实证",
+	}
+	manager := enableResolverForTest(NewPluginManager(plugin))
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"这明显是标题党谣言喵"}}
+	runtime := NewRuntime(BotConfig{
+		BotAccount:    "42",
+		GroupTriggers: []string{"嘉然", "然然", "Diana"},
+	}, channel, manager, nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+
+	rawText := "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&h_session_id=testsession&h_src=YXBwX3NoYXJl&link_id=b8fd72e6ecdb&new_post_share_style_v2=1\n\n然然 锐评一下"
+	event := MessageEvent{
+		Kind:       EventKindGroup,
+		SelfID:     "42",
+		GroupID:    "20001",
+		UserID:     "10001",
+		MessageID:  "heybox-review-1",
+		RawMessage: rawText,
+		Segments: []MessageSegment{
+			{Type: "text", Data: map[string]string{"text": rawText}},
+		},
+	}
+	if err := runtime.HandleEvent(context.Background(), event); err != nil {
+		t.Fatalf("HandleEvent() error = %v", err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		return len(channel.callsSnapshot()) == 1 && len(channel.sentSnapshot()) == 1
+	})
+	if got := channel.sentSnapshot()[0].Text; got != "这明显是标题党谣言喵" {
+		t.Fatalf("follow-up reply = %q", got)
+	}
+
+	var currentPrompt string
+	for _, req := range provider.requestsSnapshot() {
+		for _, msg := range req.Messages {
+			if msg.Role == llm.RoleUser && msg.Priority == llm.MessagePriorityCurrent && strings.Contains(msg.Content, "Claude被曝破解RSA-2048") {
+				currentPrompt = msg.Content
+			}
+		}
+	}
+	for _, want := range []string{
+		"Claude被曝破解RSA-2048",
+		"发送这条链接的用户同时对你说",
+		"然然 锐评一下",
+		"不属于历史里尚未回答的旧问题",
+	} {
+		if !strings.Contains(currentPrompt, want) {
+			t.Fatalf("follow-up prompt missing %q: %s", want, currentPrompt)
+		}
+	}
+	if strings.Contains(currentPrompt, "SKIP") || strings.Contains(currentPrompt, "一句话") {
+		t.Fatalf("follow-up prompt leaked forbidden gate words: %s", currentPrompt)
+	}
+
+	// 纯分享卡片（CQ:json）展开的标题不是用户手打附言，不应被当成用户提问注入。
+	cardOnly := MessageEvent{
+		Kind:       EventKindGroup,
+		SelfID:     "42",
+		GroupID:    "20001",
+		UserID:     "10001",
+		MessageID:  "heybox-card-only",
+		RawMessage: `[CQ:json,data={"app":"com.tencent.mannounce","meta":{"detail_1":{"qqdocurl":"https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=b8fd72e6ecdb"}}}]`,
+		Segments: []MessageSegment{
+			{Type: "json", Data: map[string]string{"data": `{"meta":{"detail_1":{"title":"标题","qqdocurl":"https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=b8fd72e6ecdb"}}}`}},
+		},
+	}
+	if got := runtime.pluginFollowUpUserRequest(followUpKindPlugin, cardOnly); got != "" {
+		t.Fatalf("card-only follow-up user request = %q, want empty", got)
+	}
+}
+
+func TestResolverDuplicateLinkStillAnswersDirectedReviewRequest(t *testing.T) {
+	withFastSendTiming(t)
+	plugin := stubHeyboxResolverPlugin{
+		title:  "小米蓝牙音箱 Max 开启预售",
+		author: "竹本青青青",
+		body:   "150W音效，到手1199元",
+	}
+	manager := enableResolverForTest(NewPluginManager(plugin))
+	if _, err := manager.UpdateSettings(resolverPluginID, map[string]any{resolverSettingFollowUpComment: false}); err != nil {
+		t.Fatalf("UpdateSettings() error = %v", err)
+	}
+	channel := &recordingChannel{}
+	logs := &captureAppLogs{}
+	provider := &sequenceLLMProvider{replies: []string{"1199元给到150W规格还挺能打喵"}}
+	runtime := NewRuntime(BotConfig{
+		BotAccount:    "42",
+		GroupTriggers: []string{"嘉然", "然然", "Diana"},
+	}, channel, manager, nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	runtime.SetAppLogWriter(logs)
+
+	shareURL := "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&h_session_id=first&link_id=5d3c72e6cd93&new_post_share_style_v2=1"
+	first := MessageEvent{
+		Kind:       EventKindGroup,
+		SelfID:     "42",
+		GroupID:    "20001",
+		UserID:     "10001",
+		MessageID:  "dup-first",
+		RawMessage: shareURL,
+		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": shareURL}}},
+	}
+	if err := runtime.HandleEvent(context.Background(), first); err != nil {
+		t.Fatalf("first HandleEvent() error = %v", err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		return len(channel.callsSnapshot()) == 1
+	})
+
+	secondText := "然然 点评一下 " + shareURL
+	second := MessageEvent{
+		Kind:       EventKindGroup,
+		SelfID:     "42",
+		GroupID:    "20001",
+		UserID:     "10001",
+		MessageID:  "dup-second",
+		RawMessage: secondText,
+		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": secondText}}},
+	}
+	if err := runtime.HandleEvent(context.Background(), second); err != nil {
+		t.Fatalf("second HandleEvent() error = %v", err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		return len(channel.sentSnapshot()) == 1
+	})
+	if len(channel.callsSnapshot()) != 1 {
+		t.Fatalf("duplicate forward card should stay suppressed, calls = %#v", channel.callsSnapshot())
+	}
+	if got := channel.sentSnapshot()[0].Text; got != "1199元给到150W规格还挺能打喵" {
+		t.Fatalf("agent reply after duplicate link = %q", got)
+	}
+}
+
+func TestResolverInChatTurnDoesNotShortCircuitAgentReply(t *testing.T) {
+	withFastSendTiming(t)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		_, _ = w.Write([]byte(`<!doctype html><html><head><title>密码学周刊：后量子迁移进展</title><meta name="description" content="梳理 NIST 标准落地进度"></head><body>正文内容</body></html>`))
+	}))
+	defer server.Close()
+
+	plugin := NewResolverPlugin(server.Client())
+	manager := enableResolverForTest(NewPluginManager(plugin))
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"这篇梳理得很清楚，重点在迁移时间表喵"}}
+	runtime := NewRuntime(BotConfig{
+		BotAccount:    "42",
+		GroupTriggers: []string{"嘉然", "然然", "Diana"},
+	}, channel, manager, nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+
+	text := server.URL + "/post\n\n然然 点评一下"
+	event := MessageEvent{
+		Kind:       EventKindGroup,
+		SelfID:     "42",
+		GroupID:    "20001",
+		UserID:     "10001",
+		MessageID:  "chat-resolver-1",
+		RawMessage: text,
+		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
+	}
+	if err := runtime.HandleEvent(context.Background(), event); err != nil {
+		t.Fatalf("HandleEvent() error = %v", err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		return len(channel.sentSnapshot()) == 1
+	})
+	if got := channel.sentSnapshot()[0].Text; got != "这篇梳理得很清楚，重点在迁移时间表喵" {
+		t.Fatalf("sent reply = %q, resolver Reply short-circuited the agent", got)
+	}
+}
+
+func TestResolverLowLevelBlockedPlatformCannotBypassViaReviewPrompt(t *testing.T) {
+	withFastSendTiming(t)
+	plugin := NewResolverPlugin(nil)
+	plugin.twitterPostFetcher = func(context.Context, string) (twitterPost, bool) {
+		t.Fatal("low-level blocked X link should not fetch metadata")
+		return twitterPost{}, false
+	}
+	channel := &recordingChannel{}
+	llmCalls := 0
+	runtime := NewRuntime(BotConfig{
+		BotAccount:    "42",
+		OwnerID:       "90001",
+		GroupTriggers: []string{"嘉然", "然然", "Diana"},
+	}, channel, enableResolverForTest(NewPluginManager(plugin)), nil, nil, nil, func() (LLMProvider, error) {
+		llmCalls++
+		return &capturingLLMProvider{reply: "不应回复"}, nil
+	})
+	event := MessageEvent{
+		Kind:             EventKindGroup,
+		SelfID:           "42",
+		GroupID:          "20001",
+		UserID:           "10001",
+		SenderLevel:      39,
+		SenderLevelLabel: "39",
+		ToMe:             true,
+		RawMessage:       "[CQ:at,qq=42] 锐评一下 https://x.com/example/status/123456",
+		Segments: []MessageSegment{
+			{Type: "at", Data: map[string]string{"qq": "42"}},
+			{Type: "text", Data: map[string]string{"text": " 锐评一下 https://x.com/example/status/123456"}},
+		},
+	}
+	reply, err := runtime.replyTo(context.Background(), event, PlainText(event.Segments))
+	if err != nil {
+		t.Fatalf("replyTo() error = %v", err)
+	}
+	if reply != "" || llmCalls != 0 || len(channel.callsSnapshot()) != 0 || len(channel.sentSnapshot()) != 0 {
+		t.Fatalf("low-level member bypassed platform gate: reply=%q llm=%d calls=%#v sent=%#v", reply, llmCalls, channel.callsSnapshot(), channel.sentSnapshot())
 	}
 }

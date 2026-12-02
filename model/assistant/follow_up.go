@@ -177,11 +177,23 @@ func followUpInstructionWithReference(notice, reference string, configs ...BotCo
 // followUpInstructionWithTools 在 followUpInstructionWithReference 之外，装上只读工具时
 // 告诉模型可以先查。
 func followUpInstructionWithTools(notice, reference string, toolsAvailable bool, configs ...BotConfig) string {
+	return followUpInstructionWithUserRequest(notice, reference, "", toolsAvailable, configs...)
+}
+
+const followUpSenderRequestGuidance = "注意：上面「发送这条链接的用户同时对你说」来自触发本次解析的同一条消息，不属于历史里尚未回答的旧问题。若其中包含提问、点评要求或具体关注点，请结合刚刚发送的解析内容与附带媒体直接回应，不要略过；若只是平台分享自带的标题文案，则按常规自然跟评即可。"
+
+func followUpInstructionWithUserRequest(notice, reference, userRequest string, toolsAvailable bool, configs ...BotConfig) string {
 	overrides := promptOverridesOf(configs)
+	userRequest = strings.TrimSpace(userRequest)
 	var builder strings.Builder
 	if strings.TrimSpace(notice) != "" {
 		builder.WriteString("你刚刚把下面这条内容发到了这个会话里：\n\n")
 		builder.WriteString(strings.TrimSpace(notice))
+		builder.WriteString("\n\n")
+	}
+	if userRequest != "" {
+		builder.WriteString("发送这条链接的用户同时对你说：\n\n")
+		builder.WriteString(userRequest)
 		builder.WriteString("\n\n")
 	}
 	if strings.TrimSpace(reference) != "" {
@@ -202,7 +214,122 @@ func followUpInstructionWithTools(notice, reference string, toolsAvailable bool,
 	if strings.TrimSpace(notice) != "" || strings.TrimSpace(reference) != "" {
 		builder.WriteString(overrides.text(promptFollowUpUntrustedSpec))
 	}
+	if userRequest != "" {
+		builder.WriteString("\n\n")
+		builder.WriteString(followUpSenderRequestGuidance)
+	}
 	return builder.String()
+}
+
+// pluginFollowUpUserRequest 在插件跟评阶段取出发送者随链接一并发出的点名附言。
+// 群聊里只认明确唤醒机器人的消息，避免把普通转发里夹带的平台分享口令当成对机器人的提问。
+func (r *Runtime) pluginFollowUpUserRequest(kind followUpKind, source MessageEvent) string {
+	if kind != followUpKindPlugin {
+		return ""
+	}
+	switch source.Kind {
+	case EventKindPrivate:
+		return r.resolverAccompanyingRequestText(source)
+	case EventKindGroup:
+		if !r.shouldHandleChatTrigger(source, directEventText(source, source.RawMessage)) {
+			return ""
+		}
+		return r.resolverAccompanyingRequestText(source)
+	default:
+		return ""
+	}
+}
+
+// resolverAccompanyingRequestText 提取链接消息里除 URL、分享卡片和纯称呼以外的用户附言。
+//
+// 纯分享卡片（CQ:json / CQ:xml）展开后的 PlainText 是「[卡片·平台] 标题…」，并非用户手打的附言；
+// 因此有 Segments 时只拼 text 与非本机的 at 段，无 Segments 时才剥除 CQ 码读取 RawMessage。
+func (r *Runtime) resolverAccompanyingRequestText(event MessageEvent) string {
+	cfg := r.effectiveConfigForEvent(event)
+	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
+	raw := resolverHumanTextWithoutBotMention(event, botID)
+	if raw == "" {
+		return ""
+	}
+	cleaned := stripResolverURLTokens(raw, event.SelfUsername)
+	if cleaned == "" {
+		return ""
+	}
+	if resolverTextAfterAliases(cleaned, cfg.GroupTriggers) == "" {
+		return ""
+	}
+	return cleaned
+}
+
+func resolverHumanTextWithoutBotMention(event MessageEvent, botID string) string {
+	botID = strings.TrimSpace(botID)
+	if len(event.Segments) > 0 {
+		var parts []string
+		for _, segment := range event.Segments {
+			if segment.Type == "forward" || segment.Data["source_type"] == "forward" {
+				continue
+			}
+			switch segment.Type {
+			case "text":
+				if text := segment.Data["text"]; text != "" {
+					parts = append(parts, text)
+				}
+			case "at":
+				qq := strings.TrimSpace(segment.Data["qq"])
+				if qq == "" || qq == botID {
+					continue
+				}
+				if name := strings.TrimSpace(segment.Data["name"]); name != "" {
+					parts = append(parts, "@"+name)
+				} else {
+					parts = append(parts, "@"+qq)
+				}
+			}
+		}
+		return strings.TrimSpace(strings.Join(parts, " "))
+	}
+	stripped := wordCloudCQCode.ReplaceAllString(event.RawMessage, " ")
+	return strings.TrimSpace(stripBotMentions(stripped, botID))
+}
+
+func stripResolverURLTokens(text string, selfUsername string) string {
+	text = urlPattern.ReplaceAllString(text, " ")
+	text = bareXiaohongshuURLPattern.ReplaceAllString(text, "$1 ")
+	text = bilibiliVideoIDPattern.ReplaceAllString(text, " ")
+	if username := strings.TrimPrefix(strings.TrimSpace(selfUsername), "@"); username != "" {
+		mentionPattern := regexp.MustCompile(`(?i)@` + regexp.QuoteMeta(username) + `\b`)
+		text = mentionPattern.ReplaceAllString(text, " ")
+	}
+	return strings.TrimSpace(normalizeChatWhitespace(text))
+}
+
+func resolverTextAfterAliases(text string, triggers []string) string {
+	const trimCutset = " \t\r\n,，.。!！?？:：;；、~～"
+	restRunes := []rune(strings.Trim(text, trimCutset))
+	for len(restRunes) > 0 {
+		changed := false
+		for _, raw := range triggers {
+			aliasRunes := []rune(strings.TrimSpace(raw))
+			if len(aliasRunes) == 0 || len(restRunes) < len(aliasRunes) {
+				continue
+			}
+			if strings.EqualFold(string(restRunes[:len(aliasRunes)]), string(aliasRunes)) {
+				restRunes = []rune(strings.Trim(string(restRunes[len(aliasRunes):]), trimCutset))
+				changed = true
+				break
+			}
+			tailStart := len(restRunes) - len(aliasRunes)
+			if strings.EqualFold(string(restRunes[tailStart:]), string(aliasRunes)) {
+				restRunes = []rune(strings.Trim(string(restRunes[:tailStart]), trimCutset))
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return string(restRunes)
 }
 
 // followUpComment 按目标会话的历史和全局回复风格生成跟评；生成失败时返回空串。
@@ -273,10 +400,11 @@ func (r *Runtime) followUpCommentWithReference(ctx context.Context, kind followU
 	}
 	// 只读工具在拼提示词之前装好：装不上（Agent 没开、插件都停了）就不提工具。
 	registry := r.followUpReadOnlyRegistry(ctx, cfg, source)
+	userRequest := r.pluginFollowUpUserRequest(kind, source)
 	messages = append(messages, llm.Message{
 		Role:     llm.RoleUser,
 		Priority: llm.MessagePriorityCurrent,
-		Content:  followUpInstructionWithTools(notice, reference, registry != nil, cfg),
+		Content:  followUpInstructionWithUserRequest(notice, reference, userRequest, registry != nil, cfg),
 	})
 
 	// 插件内容已经在跟评前送达，history 里可能比入站阶段多出一条外层卡片。

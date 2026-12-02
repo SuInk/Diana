@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -4228,7 +4229,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		return "", event.imageLoadErr
 	}
 	if resolverTriggered {
-		return r.replyWithResolverOnly(ctx, event, cleanText)
+		reply, delivered, err := r.tryReplyWithResolverOnly(ctx, event, cleanText)
+		if err != nil || delivered || !r.resolverShouldFallbackToChat(ctx, event, text, cleanText) {
+			return reply, err
+		}
 	}
 	userProfile := event.userProfile
 	if !event.userProfileLoaded {
@@ -4307,8 +4311,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		return ack, nil
 	}
 	for _, resp := range pluginResponses {
-		if resp.Reply != "" && !resp.RecallDisclosure {
-			// 插件如果直接给出回复，就不再调用 LLM；只给 Context 时继续作为提示词补充。
+		if resp.Reply != "" && !resp.RecallDisclosure && !resp.ContextOnlyInChat {
+			// 插件如果直接给出回复，就不再调用 LLM；只给 Context（或标记了对话中仅作上下文）时继续作为提示词补充。
 			// 撤回记录属于敏感披露，必须先由 LLM 结合当前请求整理，不能走插件直发。
 			if proactiveTriggered {
 				if err := r.judgeProactiveReplyQuality(ctx, event, cleanText, resp.Reply, cfg); err != nil {
@@ -4957,8 +4961,58 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 }
 
 func (r *Runtime) replyWithResolverOnly(ctx context.Context, event MessageEvent, text string) (string, error) {
+	reply, _, err := r.tryReplyWithResolverOnly(ctx, event, text)
+	return reply, err
+}
+
+// resolverShouldFallbackToChat 判断独立链接解析未投递卡片（如 10 分钟去重抑制、未启用平台或未提取到可发媒体）时，
+// 是否应当继续走正式对话回复，避免用户点名附带的「锐评一下」「点评一下」等提问被一并静默吞掉。
+// 被平台群等级规则拦截的链接绝不回退，防止低等级成员附带一句「锐评一下」绕过受限平台门禁。
+func (r *Runtime) resolverShouldFallbackToChat(ctx context.Context, event MessageEvent, text, cleanText string) bool {
+	if r.resolverAccompanyingRequestText(event) == "" {
+		return false
+	}
+	switch event.Kind {
+	case EventKindGroup:
+		if !r.shouldHandleChatTrigger(event, text) {
+			return false
+		}
+	case EventKindPrivate:
+	default:
+		return false
+	}
+	return !r.resolverBlockedByPlatformLevelRule(ctx, event, cleanText)
+}
+
+func (r *Runtime) resolverBlockedByPlatformLevelRule(ctx context.Context, event MessageEvent, cleanText string) bool {
+	urls := knownResolverPlatformURLs(resolverSourceText(event, cleanText))
+	if len(urls) == 0 {
+		return false
+	}
+	_, settings, _ := r.pluginWithSettingsForEvent(resolverPluginID, event)
+	req := PluginRequest{
+		Event:    event,
+		Text:     cleanText,
+		OwnerID:  r.effectiveConfigForEvent(event).OwnerIDForEvent(event),
+		Channel:  r.channel,
+		Settings: settings,
+	}
+	for _, raw := range urls {
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		platform, _ := platformKeyAndLabel(parsed.Hostname())
+		if platform != "" && !resolverPlatformRequestAllowed(ctx, req, platform) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runtime) tryReplyWithResolverOnly(ctx context.Context, event MessageEvent, text string) (string, bool, error) {
 	if r.plugins == nil {
-		return "", nil
+		return "", false, nil
 	}
 	// 摘掉回复闸门：那道闸门的含义是「这次发送是模型对这条消息的回复」，
 	// 追发时丢掉回复是安全的——新的一轮会把两条一起答。解析结果不是回复，
@@ -4976,31 +5030,31 @@ func (r *Runtime) replyWithResolverOnly(ctx context.Context, event MessageEvent,
 		AppLogs:           r.appLogWriter(),
 	}, r.pluginOverridesForEvent(event), r.pluginSettingOverridesForEvent(event))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	if resp == nil {
-		return "", nil
+		return "", false, nil
 	}
 	reply := resolverVisibleReply(*resp)
 	hasMedia := len(resp.ImageURLs) > 0 || len(resp.VideoURLs) > 0 || len(resp.ForwardMessages) > 0
 	if reply == "" && !hasMedia {
 		// 插件触发了却什么都没提取到，这是诊断信息，不该当成发言播报到群里。
 		log.Printf("diana resolver produced no sendable content: message_id=%s", event.MessageID)
-		return "", nil
+		return "", false, nil
 	}
 	reservation, duplicate := r.reserveResolverDelivery(event, resp.ResolverResourceKeys)
 	if duplicate {
 		r.recordResolverDuplicateSuppressed(ctx, event, resp.ResolverResourceKeys)
-		return "", nil
+		return "", false, nil
 	}
 	delivered := false
 	defer func() { r.finishResolverDelivery(reservation, delivered) }()
 	if _, err := r.deliverResolverResponse(deliveryCtx, event, *resp); err != nil {
-		return "", err
+		return "", false, err
 	}
 	delivered = true
 	r.maybeSendPluginFollowUp(ctx, event, *resp)
-	return reply, nil
+	return reply, true, nil
 }
 
 // deliverResolverResponse 按插件声明的形式投递解析结果。
