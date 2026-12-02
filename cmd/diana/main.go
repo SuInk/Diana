@@ -882,7 +882,7 @@ func main() {
 		return frontendRoot.Open(name)
 	}))
 	if !frontendEmbedded {
-		log.Printf("webui frontend warning: this build has no embedded frontend; build it with `make build` (copies frontend/dist into cmd/webui/webdist)")
+		log.Printf("webui frontend warning: this build has no embedded frontend; build it with `make build` (copies frontend/dist into cmd/diana/webdist)")
 	}
 	router.NoRoute(spaHandler(frontendRoot))
 

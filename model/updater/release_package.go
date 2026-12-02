@@ -264,11 +264,22 @@ func ExpectedReleaseAssetName(goos, goarch string) string {
 }
 
 func expectedReleaseBinaryName(goos, _ string) string {
-	name := "diana-webui"
+	name := "diana"
 	if goos == "windows" {
 		name += ".exe"
 	}
 	return name
+}
+
+func isAcceptedReleaseBinaryName(base, goos string) bool {
+	if base == expectedReleaseBinaryName(goos, "") {
+		return true
+	}
+	legacy := "diana-webui"
+	if goos == "windows" {
+		legacy += ".exe"
+	}
+	return base == legacy
 }
 
 // resolveUpdatesRoot 选出更新工作目录。容器里 /app 通常对运行用户只读，而数据
@@ -314,6 +325,9 @@ func NewReleasePackageUpdater(options ReleasePackageOptions) (*ReleasePackageUpd
 	absExecutable = resolveRenamedEntry(absExecutable)
 	installRoot := filepath.Dir(absExecutable)
 	binaryName := expectedReleaseBinaryName(goos, goarch)
+	if isAcceptedReleaseBinaryName(filepath.Base(absExecutable), goos) {
+		binaryName = filepath.Base(absExecutable)
+	}
 	databasePath := strings.TrimSpace(options.DatabasePath)
 	if databasePath != "" {
 		databasePath, err = filepath.Abs(databasePath)
@@ -368,7 +382,7 @@ func NewReleasePackageUpdater(options ReleasePackageOptions) (*ReleasePackageUpd
 		u.unsupportedWhy = "Docker images are updated by pulling a new image"
 	case goos != "darwin" && goos != "linux" && goos != "windows":
 		u.unsupportedWhy = "unsupported operating system " + goos
-	case filepath.Base(absExecutable) != u.binaryName:
+	case !isAcceptedReleaseBinaryName(filepath.Base(absExecutable), goos):
 		u.unsupportedWhy = fmt.Sprintf("running executable %q is not the packaged binary %q", filepath.Base(absExecutable), u.binaryName)
 	case databasePath == "" || !regularFileExists(databasePath):
 		u.unsupportedWhy = "SQLite database is missing"

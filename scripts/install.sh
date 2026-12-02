@@ -363,7 +363,7 @@ if [ "$is_termux" = true ] && [ "$arch" != "arm64" ]; then
 fi
 package_name="diana-$package_os-$arch"
 compat_binary_name="diana-webui-$os-$arch"
-binary_name="diana-webui"
+binary_name="diana"
 archive_name="$package_name.tar.gz"
 base_url="https://github.com/$repo/releases/download/$version"
 temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/diana-install.XXXXXX")
@@ -378,10 +378,16 @@ trap cleanup EXIT HUP INT TERM
 
 download "Download → latest.json" "$base_url/latest.json" "$manifest_path"
 
-# 摘要写在 latest.json 的 packages 里。不依赖 jq：去掉空白后按 } 切成对象，
-# 找 asset 是本平台包的那一个，取它的 sha256。
+# 摘要和安装文件名写在 latest.json 的 packages 里。不依赖 jq：去掉空白后按 } 切成对象，
+# 找 asset 是本平台包的那一个，取它的 sha256 与 install_as。
 expected=$(tr -d ' \t\r\n' <"$manifest_path" |
   awk -v RS='}' -v key="\"asset\":\"$archive_name\"" 'index($0, key) && match($0, /"sha256":"[0-9a-fA-F]*"/) { print substr($0, RSTART + 10, RLENGTH - 11); exit }')
+manifest_install_as=$(tr -d ' \t\r\n' <"$manifest_path" |
+  awk -v RS='}' -v key="\"asset\":\"$archive_name\"" 'index($0, key) && match($0, /"install_as":"[^"]*"/) { print substr($0, RSTART + 14, RLENGTH - 15); exit }')
+case "$manifest_install_as" in
+  ""|*/*|*\\*|.|..) ;;
+  *) binary_name="$manifest_install_as" ;;
+esac
 case "$expected" in
   ""|*[!0-9a-fA-F]*) fail "SHA-256 entry for $archive_name was not found" ;;
 esac
@@ -844,7 +850,7 @@ stop_service() {
 stop_other_diana_instances() {
   stop_service
   if command -v pgrep >/dev/null 2>&1; then
-    for existing_pid in $(pgrep -f '(^|/)diana-webui(-[A-Za-z0-9_-]+)?([[:space:]]|$)' 2>/dev/null || true); do
+    for existing_pid in $(pgrep -f '(^|/)(diana|diana-webui)(-[A-Za-z0-9_-]+)?([[:space:]]|$)' 2>/dev/null || true); do
       [ "$existing_pid" = "$$" ] && continue
       info "Single instance → stopping existing Diana PID $existing_pid"
       kill "$existing_pid" 2>/dev/null || true
@@ -856,7 +862,7 @@ stop_other_diana_instances() {
   for listener_pid in $listeners; do
     listener_command=$(ps -p "$listener_pid" -o command= 2>/dev/null || true)
     case "$listener_command" in
-      *diana-webui*)
+      *diana-webui*|*/diana|*/diana\ *)
         info "Single instance → stopping existing Diana PID $listener_pid"
         kill "$listener_pid" 2>/dev/null || true
         ;;

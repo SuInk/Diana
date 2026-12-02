@@ -13,7 +13,7 @@ import (
 var embeddedFrontendFiles embed.FS
 
 // embeddedFrontend 返回编进二进制的前端。前端只从这里来：构建时先把
-// frontend/dist 复制进 cmd/webui/webdist（make build 会做），没复制就返回 false。
+// frontend/dist 复制进 cmd/diana/webdist（make build 会做），没复制就返回 false。
 func embeddedFrontend() (fs.FS, bool) {
 	sub, err := fs.Sub(embeddedFrontendFiles, "webdist")
 	if err != nil {

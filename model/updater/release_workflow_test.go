@@ -80,8 +80,8 @@ func TestReleaseWorkflowPublishesOnlyCompletePackages(t *testing.T) {
 		`package_suffix="${package_suffix/darwin-/macos-}"`,
 		`package_name="diana-${package_suffix}"`,
 		`-o "dist/${package_name}.exe"`,
-		`-o "${package_dir}/diana-webui"`,
-		`cp -R release/frontend-next-dist/. cmd/webui/webdist/`,
+		`-o "${package_dir}/diana"`,
+		`cp -R release/frontend-next-dist/. cmd/diana/webdist/`,
 		`"${package_dir}/run.sh"`, `"${package_dir}/uninstall.sh"`,
 	} {
 		if !strings.Contains(buildScript, fragment) {
@@ -94,6 +94,14 @@ func TestReleaseWorkflowPublishesOnlyCompletePackages(t *testing.T) {
 
 	if !strings.Contains(manifestScript, "for file in diana-*.tar.gz diana-windows-*.exe; do") {
 		t.Fatal("update rules must cover only the platform downloads")
+	}
+	for _, fragment := range []string{
+		`install_as=diana.exe`,
+		`binary="${name}/diana" install_as=diana`,
+	} {
+		if !strings.Contains(manifestScript, fragment) {
+			t.Errorf("manifest missing rename target: %s", fragment)
+		}
 	}
 	// 摘要只写进 latest.json，更新器和安装脚本都从这里取。
 	if !strings.Contains(manifestScript, `sha256=$(sha256sum "$file" | cut -d ' ' -f 1)`) {

@@ -31,7 +31,7 @@ make frontend  # 终端 2：Vite 前端
 
 ```sh
 make build
-./dist/diana-webui
+./dist/diana
 ```
 
 或：
@@ -40,7 +40,7 @@ make build
 make run-next
 ```
 
-前端只以内嵌方式提供：`make build` 先构建 `frontend/dist`，再用 `scripts/embed-frontend.sh` 复制进 `cmd/webui/webdist`，由 `go:embed` 编进 `diana-webui`。直接 `go build` 而没复制前端时，程序打不开页面，启动日志和 `diana doctor` 会提示。
+前端只以内嵌方式提供：`make build` 先构建 `frontend/dist`，再用 `scripts/embed-frontend.sh` 复制进 `cmd/diana/webdist`，由 `go:embed` 编进 `diana`。直接 `go build` 而没复制前端时，程序打不开页面，启动日志和 `diana doctor` 会提示。
 
 ## 依赖的新后端接口
 

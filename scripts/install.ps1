@@ -1,4 +1,4 @@
-# Copyright (c) 2025-now SuInk.
+﻿# Copyright (c) 2025-now SuInk.
 # Licensed under the Limited Redistribution License in the repository root.
 
 #Requires -Version 5.1
@@ -165,9 +165,10 @@ if ($version -notmatch '^v\d') {
     throw "Invalid release version: $version"
 }
 
-# Windows 发布的就是程序本身（diana-windows-amd64.exe），下载校验后改名放进安装目录。
+# Windows 发布的就是程序本身（diana-windows-amd64.exe），下载校验后按 latest.json 的 install_as 改名放进安装目录。
 $compatBinaryName = "diana-webui-windows-amd64.exe"
-$binaryName = "diana-webui.exe"
+$legacyBinaryName = "diana-webui.exe"
+$binaryName = "diana.exe"
 $archiveName = "diana-windows-amd64.exe"
 $baseUrl = "https://github.com/$repository/releases/download/$version"
 $tempDir = Join-Path ([IO.Path]::GetTempPath()) ("diana-install-" + [guid]::NewGuid().ToString("N"))
@@ -178,10 +179,16 @@ try {
     New-Item -ItemType Directory -Force -Path $tempDir | Out-Null
     Get-DianaDownload "$baseUrl/latest.json" $manifestPath "latest.json"
 
-    # 摘要写在 latest.json 的 packages 里，取 asset 是本平台包的那一条。
+    # 摘要与安装文件名写在 latest.json 的 packages 里，取 asset 是本平台包的那一条。
     $manifest = Get-Content -Raw -LiteralPath $manifestPath | ConvertFrom-Json
     $rule = @($manifest.releases | ForEach-Object { $_.packages } | Where-Object { $_.asset -eq $archiveName }) | Select-Object -First 1
     if (-not $rule -or -not $rule.sha256) { throw "SHA-256 entry for $archiveName was not found." }
+    if ($rule.install_as) {
+        $candidate = [string]$rule.install_as
+        if ($candidate -notmatch '[/\\]' -and $candidate -ne '.' -and $candidate -ne '..') {
+            $binaryName = $candidate
+        }
+    }
     $expected = ([string]$rule.sha256).ToLowerInvariant()
     if ($expected -notmatch '^[0-9a-f]{64}$') { throw "Invalid SHA-256 entry for $archiveName." }
     Get-DianaDownload "$baseUrl/$archiveName" $archivePath "Diana $version for windows/amd64"
@@ -299,7 +306,7 @@ try {
     if ($startAfterInstall) {
         Write-Host "==> Start -> enforcing one Diana instance"
         Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-            Where-Object { $_.Name -eq $binaryName -or $_.Name -eq $compatBinaryName -or $_.Name -like "diana-webui-*.exe" } |
+            Where-Object { $_.Name -eq $binaryName -or $_.Name -eq $legacyBinaryName -or $_.Name -eq $compatBinaryName -or $_.Name -like "diana-webui-*.exe" } |
             ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
 
         $occupied = Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue

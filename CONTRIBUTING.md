@@ -20,7 +20,7 @@
 
 | 路径 | 内容 |
 | --- | --- |
-| `cmd/webui` | 主程序入口（`diana-webui`），前端产物在构建时嵌入 `cmd/webui/webdist` |
+| `cmd/diana` | 主程序入口（`diana`），前端产物在构建时嵌入 `cmd/diana/webdist` |
 | `webui/` | HTTP 接口、控制台后端、各平台机器人接入 |
 | `model/` | 核心逻辑：`assistant`（回复决策链路）、`agent`、`llm`、`storage`、`updater` 等 |
 | `internal/` | 内部工具包（Code Mode、沙盒、日志等） |

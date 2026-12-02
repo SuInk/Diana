@@ -10,6 +10,6 @@ set -eu
 
 if [ "$(id -u)" = 0 ]; then
   export HOME=/app/data/home USER=diana LOGNAME=diana
-  exec setpriv --reuid=diana --regid=diana --init-groups -- /app/diana-webui "$@"
+  exec setpriv --reuid=diana --regid=diana --init-groups -- /app/diana "$@"
 fi
-exec /app/diana-webui "$@"
+exec /app/diana "$@"

@@ -27,7 +27,7 @@ else
 BIN_EXT :=
 endif
 
-DIST_BIN := dist/diana-webui$(BIN_EXT)
+DIST_BIN := dist/diana$(BIN_EXT)
 
 # 本地构建默认注入当前提交对应的 tag；没有 tag 时留空，
 # 由 model/version 回落到 VERSION 声明的源码基线。
@@ -51,7 +51,7 @@ dev:
 	$(NODE) scripts/dev.mjs
 
 backend:
-	$(GO) run ./cmd/webui
+	$(GO) run ./cmd/diana
 
 frontend:
 	cd frontend && $(NPM) run dev -- --host $(FRONTEND_HOST) --port $(FRONTEND_PORT) --strictPort
@@ -89,10 +89,10 @@ build-go:
 	GO="$(GO)" sh scripts/sync-models-dev.sh
 	sh scripts/embed-frontend.sh
 	$(NODE) -e "require('fs').mkdirSync('dist', { recursive: true })"
-	$(GO) build -ldflags "$(GO_LDFLAGS)" -o $(DIST_BIN) ./cmd/webui
+	$(GO) build -ldflags "$(GO_LDFLAGS)" -o $(DIST_BIN) ./cmd/diana
 
 build-local-mac: build-web
-	GO="$(GO)" ./scripts/build-local-mac.sh "$(CURDIR)/dist/diana-webui"
+	GO="$(GO)" ./scripts/build-local-mac.sh "$(CURDIR)/dist/diana"
 
 install-local-mac-app: build-web
 	GO="$(GO)" ./scripts/build-local-mac.sh "$(HOME)/Applications/Diana.app"
@@ -107,7 +107,7 @@ build-web-next: build-web
 
 run: build-web
 	sh scripts/embed-frontend.sh
-	$(GO) run ./cmd/webui
+	$(GO) run ./cmd/diana
 
 run-next: run
 
@@ -115,7 +115,7 @@ preview:
 	cd frontend && $(NPM) run preview -- --host $(FRONTEND_HOST)
 
 clean:
-	$(NODE) -e "const fs=require('fs'); for (const p of ['dist','frontend/dist','frontend-next/dist']) fs.rmSync(p,{recursive:true,force:true}); for (const f of fs.readdirSync('cmd/webui/webdist')) if (f !== 'README.md') fs.rmSync('cmd/webui/webdist/'+f,{recursive:true,force:true})"
+	$(NODE) -e "const fs=require('fs'); for (const p of ['dist','frontend/dist','frontend-next/dist']) fs.rmSync(p,{recursive:true,force:true}); for (const f of fs.readdirSync('cmd/diana/webdist')) if (f !== 'README.md') fs.rmSync('cmd/diana/webdist/'+f,{recursive:true,force:true})"
 
 docker-build:
 	$(DOCKER) build -t diana:local .
