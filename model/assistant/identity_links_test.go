@@ -926,3 +926,87 @@ func TestRelationshipEvaluatorRecordsMergedBeforeAndAfterScores(t *testing.T) {
 		t.Fatalf("evaluation record must use merged scores: %+v", rec)
 	}
 }
+
+// 收到消息先走 updateUserMemory 写缓存，再进 replyTo 拼系统提示词：
+// 缓存下来的 event.userProfile 必须是跨平台合并后的结果，不能把单账号旧分（例如 TG -17）
+// 塞进发言者好感度与语气指引，同时要带上关联账号的画像与时区。
+func TestUpdateUserMemoryAndReplyUseMergedLinkedProfile(t *testing.T) {
+	r, _, _ := newIdentityLinkTestRuntime(t, func(qq, tg *BotConfig) {
+		*qq = qq.WithDefaults()
+		*tg = tg.WithDefaults()
+	})
+	ctx := context.Background()
+	if _, err := r.LinkIdentityAccounts(ctx,
+		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "10011", DisplayName: "AliceQQ"},
+		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "30011", DisplayName: "AliceTG"},
+	); err != nil {
+		t.Fatal(err)
+	}
+	memory := &profileUserMemoryStore{
+		profiles: map[string]UserMemoryProfile{
+			"qq\x0010011": {
+				BotProfileID: "qq", UserID: "10011", DisplayName: "AliceQQ",
+				Favorability: 105, MessageCount: 40,
+				Portrait: []UserPortraitTrait{
+					{Field: PortraitFieldTimezone, Label: "所在时区", Value: "Asia/Tokyo", Source: PortraitSourceStated},
+					{Field: PortraitFieldInterest, Label: "兴趣爱好", Value: "喜欢摄影", Source: PortraitSourceStated},
+				},
+			},
+			"tg\x0030011": {
+				BotProfileID: "tg", UserID: "30011", DisplayName: "AliceTG",
+				Favorability: -17, MessageCount: 5,
+			},
+		},
+	}
+	r.SetUserMemoryStore(memory)
+	provider := &capturingLLMProvider{reply: "收到啦"}
+	r.llmFactory = func() (LLMProvider, error) { return provider, nil }
+
+	tgEvent := identityTestEvent("tg", PlatformTelegram, EventKindPrivate, "30011", "摸摸头")
+	profile, stored := r.updateUserMemory(tgEvent, 0)
+	if !stored {
+		t.Fatal("expected updateUserMemory to store event")
+	}
+	// 合并公式：105 + (-17 - 10) = 78，消息数 40 + 5 = 45（memory store 未递增 MessageCount 时保留两者之和）。
+	if profile.Favorability != 78 {
+		t.Fatalf("updateUserMemory merged favorability = %d, want 78", profile.Favorability)
+	}
+	if !portraitHasValue(profile.Portrait, PortraitFieldTimezone, "Asia/Tokyo") || !portraitHasValue(profile.Portrait, PortraitFieldInterest, "喜欢摄影") {
+		t.Fatalf("updateUserMemory lost linked portrait traits: %+v", profile.Portrait)
+	}
+	// 底层存储里两个单账号原始分数不能被覆盖成合并分。
+	if memory.profiles["qq\x0010011"].Favorability != 105 || memory.profiles["tg\x0030011"].Favorability != -17 {
+		t.Fatalf("raw stored favorability mutated: qq=%d tg=%d", memory.profiles["qq\x0010011"].Favorability, memory.profiles["tg\x0030011"].Favorability)
+	}
+
+	// 端到端走 prepareMessageEventWithContext -> replyTo（与 HandleEvent 同一链路）：
+	// prepare 阶段把 updateUserMemory 结果写进 prepared.userProfile 并置 userProfileLoaded=true，
+	// replyTo 复用该缓存时，系统提示词里必须是合并分 78 和关联时区，不能退化成单账号的 -17。
+	tgEvent.MessageID = "m-tg-reply-merged"
+	reqCtx, prepared, text, handled, _ := r.prepareMessageEventWithContext(ctx, tgEvent)
+	if !handled {
+		t.Fatal("expected prepareMessageEventWithContext to handle private event")
+	}
+	if !prepared.userProfileLoaded || prepared.userProfile.Favorability != 78 {
+		t.Fatalf("prepared userProfile = (loaded=%v fav=%d), want (true, 78)", prepared.userProfileLoaded, prepared.userProfile.Favorability)
+	}
+	if _, err := r.replyTo(reqCtx, prepared, text); err != nil {
+		t.Fatalf("replyTo() error = %v", err)
+	}
+	req := provider.requestSnapshot()
+	var fullPrompt strings.Builder
+	for _, msg := range req.Messages {
+		fullPrompt.WriteString(msg.Content)
+		fullPrompt.WriteByte('\n')
+	}
+	promptText := fullPrompt.String()
+	if !strings.Contains(promptText, "当前好感度：78") {
+		t.Fatalf("chat prompt did not use merged favorability 78; got:\n%s", promptText)
+	}
+	if strings.Contains(promptText, "当前好感度：-17") {
+		t.Fatalf("chat prompt leaked raw unmerged favorability -17; got:\n%s", promptText)
+	}
+	if !strings.Contains(promptText, "Asia/Tokyo") {
+		t.Fatalf("chat prompt missing linked timezone Asia/Tokyo; got:\n%s", promptText)
+	}
+}

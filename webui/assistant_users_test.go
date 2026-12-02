@@ -332,3 +332,105 @@ func TestProfileScopedEndpointsRejectMissingProfileInMixedDeployment(t *testing.
 		}
 	}
 }
+
+// 关联了跨平台账号时，人员详情里的好感度变更要把关联账号的变更一并按时间倒序合并并标注平台，
+// 同时保持未关联用户的原有行为（不加平台标签、只看本号）。
+func TestAssistantUserDetailMergesLinkedFavorabilityChanges(t *testing.T) {
+	ctx := context.Background()
+	store, router := newAssistantUsersTestRouter(t)
+
+	qqEvent := assistant.MessageEvent{
+		ProfileID: "qq", Platform: assistant.PlatformOneBotV11,
+		Kind: assistant.EventKindPrivate, UserID: "10011", SenderName: "AliceQQ",
+		MessageID: "qq-m1", RawMessage: "你好", Time: 1_700_000_000,
+	}
+	tgEvent := assistant.MessageEvent{
+		ProfileID: "tg", Platform: assistant.PlatformTelegram,
+		Kind: assistant.EventKindPrivate, UserID: "30011", SenderName: "AliceTG",
+		MessageID: "tg-m1", RawMessage: "hi", Time: 1_700_000_010,
+	}
+	soloEvent := assistant.MessageEvent{
+		ProfileID: "qq", Platform: assistant.PlatformOneBotV11,
+		Kind: assistant.EventKindPrivate, UserID: "10022", SenderName: "Bob",
+		MessageID: "qq-m2", RawMessage: "hello", Time: 1_700_000_020,
+	}
+	for _, ev := range []assistant.MessageEvent{qqEvent, tgEvent, soloEvent} {
+		if _, err := store.UpdateUserMemory(ctx, ev, assistant.UserMemoryUpdate{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// 按顺序写入：TG -3 -> QQ +3 -> TG +2 -> solo +3
+	if _, err := store.UpdateUserMemory(ctx, tgEvent, assistant.UserMemoryUpdate{
+		FavorabilityDelta: -3, FavorabilityChangeSource: "interaction", FavorabilityChangeReason: "TG 惹生气了", Administrative: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if _, err := store.UpdateUserMemory(ctx, qqEvent, assistant.UserMemoryUpdate{
+		FavorabilityDelta: 3, FavorabilityChangeSource: "interaction", FavorabilityChangeReason: "QQ 认真道歉", Administrative: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(15 * time.Millisecond)
+	if _, err := store.UpdateUserMemory(ctx, tgEvent, assistant.UserMemoryUpdate{
+		FavorabilityDelta: 2, FavorabilityChangeSource: "interaction", FavorabilityChangeReason: "TG 顺手帮忙", Administrative: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.UpdateUserMemory(ctx, soloEvent, assistant.UserMemoryUpdate{
+		FavorabilityDelta: 3, FavorabilityChangeSource: "interaction", FavorabilityChangeReason: "单账号变化", Administrative: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := store.LinkIdentityAccounts(ctx,
+		assistant.IdentityAccount{ProfileID: "qq", Platform: assistant.PlatformOneBotV11, UserID: "10011", DisplayName: "AliceQQ"},
+		assistant.IdentityAccount{ProfileID: "tg", Platform: assistant.PlatformTelegram, UserID: "30011", DisplayName: "AliceTG"},
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	// 查看 TG 详情页：应包含 3 条跨平台合并变更，按最新优先排序，并带上来源平台标签。
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/assistant/users/30011?profile=tg", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("tg detail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var tgDetail assistantUserDetailResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &tgDetail); err != nil {
+		t.Fatal(err)
+	}
+	if tgDetail.LinkedSummary == nil || tgDetail.LinkedSummary.Favorability != 12 {
+		// QQ: 10+3=13, TG: 10-3+2=9 => merged = 13 + (9 - 10) = 12
+		t.Fatalf("linked_summary=%+v, want merged favorability 12", tgDetail.LinkedSummary)
+	}
+	if len(tgDetail.FavorabilityChanges) != 3 {
+		t.Fatalf("changes len=%d, want 3: %+v", len(tgDetail.FavorabilityChanges), tgDetail.FavorabilityChanges)
+	}
+	wantReasons := []string{"TG 顺手帮忙", "QQ 认真道歉", "TG 惹生气了"}
+	wantPlatforms := []string{"Telegram", "QQ", "Telegram"}
+	for i := range wantReasons {
+		got := tgDetail.FavorabilityChanges[i]
+		if got.Reason != wantReasons[i] || got.Platform != wantPlatforms[i] {
+			t.Fatalf("change[%d] = (platform=%q reason=%q), want (%q, %q)", i, got.Platform, got.Reason, wantPlatforms[i], wantReasons[i])
+		}
+	}
+
+	// 未关联用户只返回本号记录，不附带平台标签。
+	rec = httptest.NewRecorder()
+	router.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/assistant/users/10022?profile=qq", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("solo detail status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	var soloDetail assistantUserDetailResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &soloDetail); err != nil {
+		t.Fatal(err)
+	}
+	if soloDetail.LinkedSummary != nil {
+		t.Fatalf("solo user must not have linked_summary: %+v", soloDetail.LinkedSummary)
+	}
+	if len(soloDetail.FavorabilityChanges) != 1 || soloDetail.FavorabilityChanges[0].Platform != "" {
+		t.Fatalf("solo changes = %+v", soloDetail.FavorabilityChanges)
+	}
+}

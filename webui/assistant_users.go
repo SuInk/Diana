@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -134,9 +135,9 @@ type assistantUserDetailResponse struct {
 	LinkedSummary *assistantLinkedUserSummary `json:"linked_summary,omitempty"`
 }
 
-func (h *BotHandler) linkedUserSummary(ctx context.Context, profile assistant.UserMemoryProfile, links []assistant.IdentityAccount) *assistantLinkedUserSummary {
-	if h.sqlite == nil || len(links) == 0 || strings.TrimSpace(profile.UserID) == "" {
-		return nil
+func linkedIdentityGroup(profile assistant.UserMemoryProfile, links []assistant.IdentityAccount) (*assistant.IdentityAccount, []assistant.IdentityAccount) {
+	if len(links) == 0 || strings.TrimSpace(profile.UserID) == "" {
+		return nil, nil
 	}
 	var self *assistant.IdentityAccount
 	for i := range links {
@@ -151,21 +152,30 @@ func (h *BotHandler) linkedUserSummary(ctx context.Context, profile assistant.Us
 		break
 	}
 	if self == nil || strings.TrimSpace(self.PersonID) == "" {
-		return nil
+		return nil, nil
 	}
 	others := make([]assistant.IdentityAccount, 0)
-	accountCount := 0
 	for _, item := range links {
 		if item.PersonID != self.PersonID {
 			continue
 		}
-		accountCount++
 		if item.ProfileID == self.ProfileID && item.Platform == self.Platform && item.UserID == self.UserID {
 			continue
 		}
 		others = append(others, item)
 	}
-	if accountCount < 2 {
+	if len(others) == 0 {
+		return nil, nil
+	}
+	return self, others
+}
+
+func (h *BotHandler) linkedUserSummary(ctx context.Context, profile assistant.UserMemoryProfile, links []assistant.IdentityAccount) *assistantLinkedUserSummary {
+	if h.sqlite == nil {
+		return nil
+	}
+	_, others := linkedIdentityGroup(profile, links)
+	if len(others) == 0 {
 		return nil
 	}
 	linkedProfiles := make([]assistant.UserMemoryProfile, 0, len(others))
@@ -180,8 +190,78 @@ func (h *BotHandler) linkedUserSummary(ctx context.Context, profile assistant.Us
 		Favorability:  merged.Favorability,
 		MessageCount:  merged.MessageCount,
 		PortraitCount: len(merged.Portrait),
-		AccountCount:  accountCount,
+		AccountCount:  1 + len(others),
 	}
+}
+
+// mergedFavorabilityChanges 读取当前账号及其跨平台关联账号的好感度变更明细，
+// 附带来源平台标签按时间新到旧合并，方便在人员详情页对照顶部「合并好感」排查。
+func (h *BotHandler) mergedFavorabilityChanges(ctx context.Context, profile assistant.UserMemoryProfile, links []assistant.IdentityAccount, limit int) ([]assistant.UserFavorabilityChange, error) {
+	self, others := linkedIdentityGroup(profile, links)
+	if len(others) == 0 {
+		changes, err := h.sqlite.ListUserFavorabilityChangesExact(ctx, profile.BotProfileID, profile.UserID, limit)
+		if err != nil {
+			return nil, err
+		}
+		if changes == nil {
+			return []assistant.UserFavorabilityChange{}, nil
+		}
+		return changes, nil
+	}
+	type changeSource struct {
+		profileID string
+		userID    string
+		platform  string
+	}
+	sources := make([]changeSource, 0, 2+len(others))
+	sources = append(sources, changeSource{
+		profileID: profile.BotProfileID,
+		userID:    profile.UserID,
+		platform:  self.Platform,
+	})
+	if strings.TrimSpace(self.ProfileID) != strings.TrimSpace(profile.BotProfileID) {
+		sources = append(sources, changeSource{
+			profileID: self.ProfileID,
+			userID:    self.UserID,
+			platform:  self.Platform,
+		})
+	}
+	for _, account := range others {
+		sources = append(sources, changeSource{
+			profileID: account.ProfileID,
+			userID:    account.UserID,
+			platform:  account.Platform,
+		})
+	}
+	seen := make(map[int64]bool)
+	merged := make([]assistant.UserFavorabilityChange, 0, limit)
+	for _, source := range sources {
+		items, err := h.sqlite.ListUserFavorabilityChangesExact(ctx, source.profileID, source.userID, limit)
+		if err != nil {
+			return nil, err
+		}
+		platform := assistant.IdentityPlatformDisplayName(source.platform)
+		for _, item := range items {
+			if item.ID > 0 {
+				if seen[item.ID] {
+					continue
+				}
+				seen[item.ID] = true
+			}
+			item.Platform = platform
+			merged = append(merged, item)
+		}
+	}
+	sort.SliceStable(merged, func(i, j int) bool {
+		if !merged[i].CreatedAt.Equal(merged[j].CreatedAt) {
+			return merged[i].CreatedAt.After(merged[j].CreatedAt)
+		}
+		return merged[i].ID > merged[j].ID
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	return merged, nil
 }
 
 // listAssistantUsers 返回机器人记住的人员画像列表，供控制台人员管理使用。
@@ -260,13 +340,11 @@ func (h *BotHandler) getAssistantUser(c *gin.Context) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "人员不存在或还没有画像记录"})
 		return
 	}
-	changes, err := h.sqlite.ListUserFavorabilityChangesExact(c.Request.Context(), profile.BotProfileID, userID, 50)
+	links, _ := h.sqlite.ListIdentityLinks(c.Request.Context())
+	changes, err := h.mergedFavorabilityChanges(c.Request.Context(), profile, links, 50)
 	if err != nil {
 		h.writeError(c, http.StatusInternalServerError, "users_get", err, userID, nil)
 		return
-	}
-	if changes == nil {
-		changes = []assistant.UserFavorabilityChange{}
 	}
 	if profile.Memories == nil {
 		profile.Memories = []assistant.UserMemoryItem{}
@@ -282,7 +360,6 @@ func (h *BotHandler) getAssistantUser(c *gin.Context) {
 	if memories == nil {
 		memories = []assistant.StructuredMemoryItem{}
 	}
-	links, _ := h.sqlite.ListIdentityLinks(c.Request.Context())
 	linkedSummary := h.linkedUserSummary(c.Request.Context(), profile, links)
 	c.JSON(http.StatusOK, assistantUserDetailResponse{
 		Profile:             profile,

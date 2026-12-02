@@ -170,7 +170,14 @@ func (r *Runtime) updateUserMemory(event MessageEvent, favorabilityDelta int) (U
 	if event.backlogHeld && favorabilityDelta == 0 && event.userProfileLoaded {
 		return event.userProfile, true
 	}
-	return r.writeUserMemory(event, UserMemoryUpdate{FavorabilityDelta: favorabilityDelta})
+	profile, stored := r.writeUserMemory(event, UserMemoryUpdate{FavorabilityDelta: favorabilityDelta})
+	if stored {
+		// 写入只落当前单账号，但返回值会直接缓存在 event.userProfile 里供主回复语气、
+		// 跨平台画像与时区使用；必须立刻与关联账号合并，避免 replyTo 跳过 loadUserMemoryProfile
+		// 后误用未合并的单号分数。
+		profile = r.mergeUserMemoryProfileWithLinks(context.Background(), event, profile)
+	}
+	return profile, stored
 }
 
 // applyEvaluatedRelationshipUpdate 落库一次后台评估的结果：好感度增减和这一轮

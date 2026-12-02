@@ -485,7 +485,8 @@ func GroupIdentityLinks(items []IdentityAccount) []IdentityPerson {
 	return out
 }
 
-func identityPlatformDisplayName(platform string) string {
+// IdentityPlatformDisplayName 把平台 ID 转成面向人和模型的中文显示名（如 onebot-v11 → QQ）。
+func IdentityPlatformDisplayName(platform string) string {
 	normalized := NormalizePlatformID(platform)
 	// OneBot 是协议名，对人和模型说「QQ」才对得上号。
 	if normalized == PlatformOneBotV11 {
@@ -499,7 +500,7 @@ func identityPlatformDisplayName(platform string) string {
 
 // identityAccountLabel 把账号写成「Telegram @alice（12345）」这样给人和模型看。
 func identityAccountLabel(account IdentityAccount) string {
-	platform := identityPlatformDisplayName(account.Platform)
+	platform := IdentityPlatformDisplayName(account.Platform)
 	name := ""
 	switch {
 	case account.Username != "":

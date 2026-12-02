@@ -666,7 +666,7 @@ func (t *dianaRelationshipTool) marshalWithRecentChanges(ctx context.Context, in
 					item.GroupID = ""
 					item.MessageID = ""
 					if showLinkedPlatform {
-						item.Platform = identityPlatformDisplayName(q.platform)
+						item.Platform = IdentityPlatformDisplayName(q.platform)
 					}
 				}
 				merged = append(merged, item)

@@ -4129,6 +4129,7 @@ export function runMemoryDream(payload: { profile_id?: string; group_id?: string
 export interface UserFavorabilityChange {
   id: number;
   user_id: string;
+  platform?: string;
   delta: number;
   before_score: number;
   after_score: number;
