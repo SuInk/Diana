@@ -60,8 +60,14 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 				}
 			}
 			stickerFirst := stickerReplyBefore(cfg.StickerReplyOrder, strings.EqualFold(stickerOrder, stickerOrderBefore))
+			userSummary := stickerSelectUserSummary(event.RawMessage, event.replyAuditImageContext)
 			if stickerQuery != "" && stickerFirst {
-				r.sendFinalizeSticker(sendCtx, event, stickerQuery, true)
+				r.sendFinalizeStickerWithContext(sendCtx, event, stickerQuery, stickerSelectContext{
+					UserText:  userSummary,
+					ReplyText: preparedText,
+					Before:    true,
+					Active:    true,
+				})
 				delivered = true
 				stickerQuery = ""
 			}
@@ -75,7 +81,12 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 				delivered = true
 			}
 			if stickerQuery != "" {
-				r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
+				r.sendFinalizeStickerWithContext(sendCtx, event, stickerQuery, stickerSelectContext{
+					UserText:  userSummary,
+					ReplyText: preparedText,
+					Before:    false,
+					Active:    true,
+				})
 				delivered = true
 			}
 			return nil

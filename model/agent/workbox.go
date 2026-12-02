@@ -1093,15 +1093,18 @@ func lastLines(text string, n int) string {
 
 // boxAvailability 是「这台机器能不能起 work box」的缓存结论。
 var boxAvailability struct {
-	mu        sync.Mutex
-	checked   time.Time
-	cfg       BoxConfig
-	docker    dockerRunner
-	reason    string
-	available bool
+	mu         sync.Mutex
+	checked    time.Time
+	cfg        BoxConfig
+	docker     dockerRunner
+	reason     string
+	refreshing bool
 }
 
-const boxAvailabilityTTL = 30 * time.Second
+const (
+	boxAvailabilityTTL        = 30 * time.Second
+	boxHealthyAvailabilityTTL = 5 * time.Minute
+)
 
 // boxProbe 返回 docker runner 或者不可用原因；测试里替换它。
 var boxProbe = probeBoxRuntime
@@ -1202,14 +1205,47 @@ func BoxStatus() (bool, string) {
 
 func boxRuntime() (dockerRunner, string) {
 	boxAvailability.mu.Lock()
-	defer boxAvailability.mu.Unlock()
 	cfg := BoxConfigFromEnv()
-	if time.Since(boxAvailability.checked) < boxAvailabilityTTL && boxAvailability.cfg == cfg {
-		return boxAvailability.docker, boxAvailability.reason
+	if !boxAvailability.checked.IsZero() && boxAvailability.cfg == cfg {
+		age := time.Since(boxAvailability.checked)
+		ttl := boxAvailabilityTTL
+		if boxAvailability.reason == "" {
+			ttl = boxHealthyAvailabilityTTL
+		}
+		if age < ttl {
+			docker, reason := boxAvailability.docker, boxAvailability.reason
+			if reason == "" && age >= boxAvailabilityTTL && !boxAvailability.refreshing && !testing.Testing() {
+				boxAvailability.refreshing = true
+				go func() {
+					defer recoverGoroutinePanic("workbox_probe_refresh")
+					refreshBoxAvailabilityAsync(cfg)
+				}()
+			}
+			boxAvailability.mu.Unlock()
+			return docker, reason
+		}
 	}
+	boxAvailability.mu.Unlock()
+
 	docker, reason := boxProbe(cfg)
+	boxAvailability.mu.Lock()
 	boxAvailability.checked, boxAvailability.cfg, boxAvailability.docker, boxAvailability.reason = time.Now(), cfg, docker, reason
+	boxAvailability.mu.Unlock()
 	return docker, reason
+}
+
+func refreshBoxAvailabilityAsync(cfg BoxConfig) {
+	defer func() {
+		boxAvailability.mu.Lock()
+		boxAvailability.refreshing = false
+		boxAvailability.mu.Unlock()
+	}()
+	docker, reason := boxProbe(cfg)
+	boxAvailability.mu.Lock()
+	defer boxAvailability.mu.Unlock()
+	if BoxConfigFromEnv() == cfg {
+		boxAvailability.checked, boxAvailability.cfg, boxAvailability.docker, boxAvailability.reason = time.Now(), cfg, docker, reason
+	}
 }
 
 // sharedBox 是本进程唯一的共享容器。部署方改了 DIANA_BOX_* 设置要重启 Diana 才生效：

@@ -254,6 +254,7 @@ func (r *Runtime) runLLMProvider(ctx context.Context, run llmProviderRunFunc) (s
 func (r *Runtime) runLLMProviderForGroup(ctx context.Context, group string, run llmProviderRunFunc) (string, error) {
 	run = withEmojiSemanticsRun(run)
 	run = withDecisionOnlyNoticeRun(ctx, run)
+	run = withRouterReasoningFallbackRun(group, run)
 	run = r.withLLMIdentityPrivacyRun(ctx, run)
 	run = r.withLLMSecretPrivacyRun(ctx, run)
 	run = withDianaMarkupRun(run)
@@ -531,6 +532,32 @@ func (r *Runtime) runLLMRouterProviderOnce(ctx context.Context, run llmProviderR
 	return r.runLLMRouterProviderWithRetry(ctx, false, run)
 }
 
+// routerReasoningEffortFallback 给回复关键路径上的判定与辅助调用（intent / reply_assist）
+// 兜底低思考强度：路由或提供商明确设了档位时仍按配置走，都没设时不再落到推理模型默认的
+// 高思考档（线上 proactive_reply_router / reply_send_audit / direct_reply_topic 曾耗时 20～120 秒）。
+const routerReasoningEffortFallback = "low"
+
+type reasoningFallbackLLMProvider struct {
+	provider LLMProvider
+	fallback string
+}
+
+func (p *reasoningFallbackLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	if strings.TrimSpace(req.ReasoningEffort) == "" && strings.TrimSpace(req.ReasoningEffortFallback) == "" {
+		req.ReasoningEffortFallback = p.fallback
+	}
+	return p.provider.Generate(ctx, req)
+}
+
+func withRouterReasoningFallbackRun(group string, run llmProviderRunFunc) llmProviderRunFunc {
+	if group != llm.GroupIntent && group != llm.GroupReplyAssist {
+		return run
+	}
+	return func(provider LLMProvider) (string, error) {
+		return run(&reasoningFallbackLLMProvider{provider: provider, fallback: routerReasoningEffortFallback})
+	}
+}
+
 func (r *Runtime) runLLMRouterProviderWithRetry(ctx context.Context, retryTransient bool, run llmProviderRunFunc) (string, error) {
 	roles := r.modelRolesForContext(ctx)
 	// 旁路调用以前一律按 intent 分组取候选，用途自己归在哪一组不起作用——因为
@@ -542,6 +569,7 @@ func (r *Runtime) runLLMRouterProviderWithRetry(ctx context.Context, retryTransi
 	}
 	run = withEmojiSemanticsRun(run)
 	run = withDecisionOnlyNoticeRun(ctx, run)
+	run = withRouterReasoningFallbackRun(group, run)
 	run = r.withLLMIdentityPrivacyRun(ctx, run)
 	run = r.withLLMSecretPrivacyRun(ctx, run)
 	run = withDianaMarkupRun(run)

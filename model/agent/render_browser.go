@@ -1226,6 +1226,31 @@ func (t *BrowserRenderTool) InputSchema() map[string]any {
 	})
 }
 
+func (t *BrowserRenderTool) OutputSchema() map[string]any {
+	single := toolObjectSchema([]string{"url"}, map[string]any{
+		"url":          map[string]any{"type": "string"},
+		"title":        map[string]any{"type": "string"},
+		"text":         map[string]any{"type": "string"},
+		"links":        map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"find_matches": map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"find_offsets": map[string]any{"type": "array", "items": map[string]any{"type": "integer"}},
+		"next_offset":  map[string]any{"type": "integer"},
+	})
+	batchItem := toolObjectSchema([]string{"requested_url"}, map[string]any{
+		"requested_url": map[string]any{"type": "string"},
+		"url":           map[string]any{"type": "string"},
+		"title":         map[string]any{"type": "string"},
+		"text":          map[string]any{"type": "string"},
+		"links":         map[string]any{"type": "array", "items": map[string]any{"type": "string"}},
+		"pending":       map[string]any{"type": "boolean"},
+		"error":         map[string]any{"type": "string"},
+	})
+	batch := toolObjectSchema([]string{"pages"}, map[string]any{
+		"pages": map[string]any{"type": "array", "items": batchItem},
+	})
+	return map[string]any{"anyOf": []any{single, batch}}
+}
+
 func (t *BrowserRenderTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	rawURL := stringFromInput(input, "url")
 	if strings.TrimSpace(rawURL) == "" {

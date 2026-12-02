@@ -224,6 +224,17 @@ type loadedContract struct {
 	raw  string
 }
 
+func (l *deferredToolLoader) catalogShowsOutputSignature(name string, tool Tool) bool {
+	if l.core[name] || !l.isShared(name) || !slices.Contains(l.registry.PresentedNames(), name) {
+		return false
+	}
+	maxRunes := catalogSignatureMaxRunes
+	if len(l.featured) > 0 && !l.featured[name] {
+		maxRunes = nonFeaturedCatalogSignatureMaxRunes
+	}
+	return strings.Contains(toolSignatureLimit(tool, maxRunes), ") => ")
+}
+
 // loadedContractList 按加载顺序列出已加载工具的完整契约。shared=true 只收公共工具（放在
 // 历史之前），shared=false 只收发言者专属的（放在尾部）。当前发言者用不了的工具不在内。
 // catalogShown 表示同一份请求里带着对应的按需目录：调用方换了自己的系统提示词时公共
@@ -233,9 +244,10 @@ func (l *deferredToolLoader) loadedContractList(shared, catalogShown bool) []loa
 		return nil
 	}
 	type contract struct {
-		Name        string         `json:"name"`
-		Description string         `json:"description,omitempty"`
-		InputSchema map[string]any `json:"inputSchema"`
+		Name         string         `json:"name"`
+		Description  string         `json:"description,omitempty"`
+		InputSchema  map[string]any `json:"inputSchema"`
+		OutputSchema map[string]any `json:"outputSchema,omitempty"`
 	}
 	contracts := make([]loadedContract, 0, len(l.order))
 	for _, name := range l.order {
@@ -250,7 +262,11 @@ func (l *deferredToolLoader) loadedContractList(shared, catalogShown bool) []loa
 		if catalogShown && l.catalogShowsFullDescription(name, tool) {
 			description = ""
 		}
-		raw, err := json.Marshal(contract{Name: name, Description: description, InputSchema: l.loaded[name]})
+		var outputSchema map[string]any
+		if !catalogShown || !l.catalogShowsOutputSignature(name, tool) {
+			outputSchema = snapshotToolOutputSchema(tool)
+		}
+		raw, err := json.Marshal(contract{Name: name, Description: description, InputSchema: l.loaded[name], OutputSchema: outputSchema})
 		if err != nil {
 			continue
 		}
@@ -333,9 +349,10 @@ func (l *deferredToolLoader) Run(ctx context.Context, input map[string]any) (str
 		}
 	}
 	type contract struct {
-		Name        string         `json:"name"`
-		Description string         `json:"description"`
-		InputSchema map[string]any `json:"inputSchema"`
+		Name         string         `json:"name"`
+		Description  string         `json:"description"`
+		InputSchema  map[string]any `json:"inputSchema"`
+		OutputSchema map[string]any `json:"outputSchema,omitempty"`
 	}
 	contracts := []contract{}
 	skills := []json.RawMessage{}
@@ -359,7 +376,7 @@ func (l *deferredToolLoader) Run(ctx context.Context, input map[string]any) (str
 		if err != nil {
 			return "", fmt.Errorf("工具 %q 的 inputSchema 无效", name)
 		}
-		contracts = append(contracts, contract{name, tool.Description(), schema})
+		contracts = append(contracts, contract{name, tool.Description(), schema, snapshotToolOutputSchema(tool)})
 		if !l.core[name] {
 			snapshots[name] = schema
 		}

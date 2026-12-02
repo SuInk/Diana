@@ -79,14 +79,85 @@ func TestDeferredCatalogLineCarriesSignature(t *testing.T) {
 
 type schemaTool struct {
 	name, description string
-	schema            map[string]any
+	schema, outSchema map[string]any
 }
 
-func (t *schemaTool) Name() string                { return t.name }
-func (t *schemaTool) Description() string         { return t.description }
-func (t *schemaTool) InputSchema() map[string]any { return t.schema }
+func (t *schemaTool) Name() string                 { return t.name }
+func (t *schemaTool) Description() string          { return t.description }
+func (t *schemaTool) InputSchema() map[string]any  { return t.schema }
+func (t *schemaTool) OutputSchema() map[string]any { return t.outSchema }
 func (t *schemaTool) Run(_ context.Context, _ map[string]any) (string, error) {
 	return "", nil
+}
+
+func TestToolSignatureRendersOutputSchemaAndGracefulFallback(t *testing.T) {
+	tool := &schemaTool{
+		name:        "lookup",
+		description: "查条目",
+		schema: map[string]any{
+			"type": "object", "required": []string{"q"},
+			"properties": map[string]any{"q": map[string]any{"type": "string"}},
+		},
+		outSchema: map[string]any{
+			"type": "object", "required": []string{"total"},
+			"properties": map[string]any{
+				"total": map[string]any{"type": "integer"},
+				"items": map[string]any{"type": "array", "items": map[string]any{"type": "object", "required": []string{"url"}, "properties": map[string]any{"url": map[string]any{"type": "string"}, "title": map[string]any{"type": "string"}}}},
+			},
+		},
+	}
+	wantFull := "(q: string) => { total: number; items?: { url: string; title?: string }[] }"
+	if got := toolSignature(tool); got != wantFull {
+		t.Fatalf("full signature = %q, want %q", got, wantFull)
+	}
+	// 非特色低频公共目录预算只有 80 字：输入参数保留内联，超预算的返回类型省略而不是误标「参数多」。
+	if got := toolSignatureLimit(tool, 30); got != "(q: string)" {
+		t.Fatalf("compact signature = %q, want (q: string)", got)
+	}
+
+	// 内置只读检索工具的返回签名必须落在 catalogOutputSignatureMaxRunes 之内，不能因超长被静默丢弃。
+	ws := &WebSearchTool{}
+	if out := toolOutputSignature(ws); !strings.Contains(out, "results?:") || !strings.Contains(out, "url: string") {
+		t.Fatalf("web_search output signature missing fields: %q", out)
+	}
+	br := NewBrowserRenderTool(PageRendererFunc(func(context.Context, string) (RenderedPage, error) { return RenderedPage{}, nil }))
+	if out := toolOutputSignature(br); !strings.Contains(out, "links?: string[]") || !strings.Contains(out, "pages:") {
+		t.Fatalf("browser_render output signature missing single/batch union: %q", out)
+	}
+}
+
+func TestCoreToolReturnSignatureSurfacedWithCodeModeAndDeferredSearch(t *testing.T) {
+	ws := &WebSearchTool{}
+	br := NewBrowserRenderTool(PageRendererFunc(func(context.Context, string) (RenderedPage, error) { return RenderedPage{}, nil }))
+	cm, err := newCodeModeTool()
+	if err != nil {
+		t.Fatal(err)
+	}
+	customOut := &schemaTool{
+		name: "mcp__demo__stats", description: "统计",
+		schema:    map[string]any{"type": "object", "properties": map[string]any{"id": map[string]any{"type": "string"}}},
+		outSchema: map[string]any{"type": "object", "required": []string{"count"}, "properties": map[string]any{"count": map[string]any{"type": "integer"}}},
+	}
+	registry := NewToolRegistry(ws, br, cm, customOut)
+	runner, err := NewRunner(&scriptedClient{}, Config{
+		CoreTools:     []string{WebSearchToolName, CodeModeToolName},
+		FeaturedTools: []string{"browser_render"},
+	}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runner.loader = newDeferredToolLoader(registry, runner.cfg.CoreTools, nil, runner.cfg.FeaturedTools)
+	system := runner.systemPrompt()
+	if !strings.Contains(system, "常驻工具返回：web_search => {") {
+		t.Fatalf("system prompt missing core tool output signature:\n%s", system)
+	}
+	if !strings.Contains(system, "- browser_render(") || !strings.Contains(system, ") => { url: string;") {
+		t.Fatalf("deferred catalog missing browser_render output signature:\n%s", system)
+	}
+	loaded, err := runner.loader.Run(context.Background(), map[string]any{"names": []any{"mcp__demo__stats"}})
+	if err != nil || !strings.Contains(loaded, `"outputSchema":{"properties":{"count":{"type":"integer"}}`) {
+		t.Fatalf("tool_search missing outputSchema: %s (err=%v)", loaded, err)
+	}
 }
 
 // 临时核对：DIANA_SIGNATURE_DUMP 指向一份 {name: {name, description, inputSchema}} 的

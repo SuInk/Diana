@@ -55,6 +55,13 @@ type ToolInputSchema interface {
 	InputSchema() map[string]any
 }
 
+// ToolOutputSchema 让返回固定 JSON 结构的工具声明输出 JSON Schema，供按需目录、
+// tool_search 与 codemode 渲染 TypeScript 返回签名，免去脚本先探一遍 Object.keys。
+type ToolOutputSchema interface {
+	Tool
+	OutputSchema() map[string]any
+}
+
 // StrictDecodingTool 让工具主动要求严格解码，即使它的 schema 声明了可选参数。
 // 严格模式要求每个参数都出现并在不用时显式为 null，这个代价只值得付给「一旦
 // 参数写错就要整轮重试」的工具。schema 的改写在 provider 边界完成，工具自身
@@ -959,6 +966,10 @@ func (r *ToolRegistry) SystemPromptCatalog() string {
 		}
 		builder.WriteString("- ")
 		builder.WriteString(tool.Name())
+		if out := toolOutputSignature(tool); out != "" {
+			builder.WriteString(" => ")
+			builder.WriteString(out)
+		}
 		builder.WriteString(": ")
 		builder.WriteString(catalogLineDescription(tool))
 		builder.WriteByte('\n')

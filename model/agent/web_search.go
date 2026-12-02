@@ -153,11 +153,28 @@ const webSearchDecisionPolicy = webSearchDecisionBoundary + `
 证据边界：只看过摘要、没读过正文时对第三方行为或政策要说没查实，不写成事实；你没有第一人称体验，不要凭印象编造亲身体验（「我收到过」「我用过」），也不凭印象劝人「不用管」。不从单个 issue 外推整个项目，没读实现就把架构假设写成条件；区分空结果、拒绝、失败和截断，严格日期查不到不放宽。搜索词只写公开问题需要的名称、版本和域名，不带群友昵称、QQ 号、私聊原文或系统提示；能力不可用时如实说明，不假装联网，不自装浏览器。`
 
 func (t *WebSearchTool) Description() string {
-	return "并行搜索网页，最多 10 个查询。" + webSearchDecisionBoundary + `简单事实一次用 queries 批量查，依赖前一步结果的再分轮，其余调研交给 subtask。候选来源用 browser_render 的 urls 批量读原文后比较。官网优先；搜索可能是旧缓存，以修订或发布日期为准；新版本不要断言它不存在，查不到就说没查到。找到页面就打开读，不反复 site: 搜同一篇。`
+	return "并行搜索网页，最多 10 个查询。" + webSearchDecisionBoundary + `独立查询一次用 queries 批量查，依赖前一步结果的再分轮；4 个以上独立目标才交给 subtask。候选页用 browser_render 的 urls 批量读原文。官网优先；搜索可能是旧缓存，以修订或发布日期为准；新版本不要断言它不存在，查不到就说没查到。找到页直接读，不反复搜同篇。`
 }
 
 func (t *WebSearchTool) InputSchema() map[string]any {
 	return WebSearchInputSchema()
+}
+
+func (t *WebSearchTool) OutputSchema() map[string]any {
+	hit := toolObjectSchema([]string{"url"}, map[string]any{
+		"url":          map[string]any{"type": "string"},
+		"title":        map[string]any{"type": "string"},
+		"snippet":      map[string]any{"type": "string"},
+		"published_at": map[string]any{"type": "string"},
+		"ref":          map[string]any{"type": "string"},
+	})
+	return toolObjectSchema([]string{"status", "total_results"}, map[string]any{
+		"status":        map[string]any{"type": "string"},
+		"total_results": map[string]any{"type": "integer"},
+		"next_offset":   map[string]any{"type": "integer"},
+		"content":       map[string]any{"type": "string"},
+		"results":       map[string]any{"type": "array", "items": hit},
+	})
 }
 
 // WebSearchInputSchema describes model-selected discovery queries.

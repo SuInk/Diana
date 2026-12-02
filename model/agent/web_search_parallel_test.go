@@ -68,7 +68,7 @@ func TestWebSearchTenQueriesRunBothLanesWithTenConcurrentJobs(t *testing.T) {
 
 func TestWebSearchDescribesIndependentBatchDiscovery(t *testing.T) {
 	description := (&WebSearchTool{}).Description()
-	for _, want := range []string{"一次用 queries 批量查", "最多 10 个", "依赖前一步结果", "urls 批量读原文", "其余调研交给 subtask"} {
+	for _, want := range []string{"一次用 queries 批量查", "最多 10 个", "依赖前一步结果", "urls 批量读原文", "4 个以上独立目标才交给 subtask"} {
 		if !strings.Contains(description, want) {
 			t.Fatalf("missing batching guidance %q", want)
 		}

@@ -18,14 +18,19 @@ import (
 
 const catalogSignatureMaxRunes = 600
 
+// catalogOutputSignatureMaxRunes 限制目录里内联的「=> 返回类型」长度；超长的外部 schema
+// 只通过 tool_search 返回完整 outputSchema，不撑大前缀缓存。
+const catalogOutputSignatureMaxRunes = 320
+
 // catalogSignatureOverflow 是签名放不下时目录里写的那句。
 const catalogSignatureOverflow = "参数多，先 tool_search 取定义"
 
 // catalogSignatureFreeForm 是没有声明字段、什么参数都收的工具在目录里写的那句。
 const catalogSignatureFreeForm = "参数不限"
 
-// toolSignature 把工具的 inputSchema 渲染成「(a: string, b?: number)」。没有参数时是
-// 「()」，放不下时是「(参数多，先 tool_search 取定义)」。
+// toolSignature 把工具的 inputSchema（及可选 outputSchema）渲染成「(a: string, b?: number)」
+// 或「(a: string) => { ok: boolean }」。没有参数时是「()」，放不下时是
+// 「(参数多，先 tool_search 取定义)」。
 func toolSignature(tool Tool) string {
 	return toolSignatureLimit(tool, catalogSignatureMaxRunes)
 }
@@ -35,7 +40,38 @@ func toolSignatureLimit(tool Tool, maxRunes int) string {
 	if err != nil {
 		return "(" + catalogSignatureOverflow + ")"
 	}
-	return schemaSignatureLimit(schema, maxRunes)
+	signature := schemaSignatureLimit(schema, maxRunes)
+	if signature == "("+catalogSignatureOverflow+")" {
+		return signature
+	}
+	out := toolOutputSignature(tool)
+	if out == "" {
+		return signature
+	}
+	if maxRunes < catalogSignatureMaxRunes && len([]rune(signature))+4+len([]rune(out)) > maxRunes {
+		return signature
+	}
+	return signature + " => " + out
+}
+
+// toolOutputSignature 把工具声明的 outputSchema 渲染成单行 TypeScript 返回类型；未声明、
+// 看不懂或超出内联上限时返回空串。
+func toolOutputSignature(tool Tool) string {
+	return schemaOutputSignature(snapshotToolOutputSchema(tool))
+}
+
+func schemaOutputSignature(schema map[string]any) string {
+	if len(schema) == 0 {
+		return ""
+	}
+	rendered := schemaType(schema, 0)
+	if rendered == "" || rendered == "unknown" || rendered == "object" {
+		return ""
+	}
+	if len([]rune(rendered)) > catalogOutputSignatureMaxRunes {
+		return ""
+	}
+	return rendered
 }
 
 // schemaSignature 只认对象 schema 的顶层字段：必填在前、可选在后，各自按名字排序，

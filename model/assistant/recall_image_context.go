@@ -49,6 +49,10 @@ const (
 	historyImageDescriptionMaxAge = 24 * time.Hour
 )
 
+// replyImageGroundingWaitBudget 是对话模型本身已直收原图时，前台最多顺带等识图描述多久：
+// 视觉槽卡在慢模型或重试时不再拖住主回复几十秒，后台仍把描述写进缓存供后续消息复用。
+var replyImageGroundingWaitBudget = 6 * time.Second
+
 // ensureReplyImageDescription makes the durable description a foreground
 // dependency of an image reply. Background indexing deliberately yields while
 // a visible reply is running, so merely polling the cache here would deadlock

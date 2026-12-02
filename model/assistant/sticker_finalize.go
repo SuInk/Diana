@@ -84,7 +84,7 @@ func stickerFinalizeField() agent.FinalizeField {
 		Delivers: true,
 		// 「配不配由你判断」「挑不到就不发」是回放里触发率和误发的平衡点，别删。
 		// 以前「像群友一样用」「只甩表情包就回一张」「发完不解释」写在系统提示词 promptToolSticker 里。
-		Description: "像群友一样自然配表情包：优先直接填上方【可用贴纸目录】或【近期群友贴纸】里的短 ID（如 st_a22a6d3c，零延迟精准命中），也可填 2～6 个空格分隔的短关键词模糊搜图（如「得意 叉腰」）；对方只甩来表情包或纯情绪起哄时可只发贴纸（text 留空）。自己最近刚发过的同一张贴纸不再连发。挑不到就不发，配不配由你按聊天判断。发完不解释，正文不写[狗头]这类文字表情。",
+		Description: "像群友一样自然配表情包：上方【可用贴纸目录】或【近期群友贴纸】里有完全贴合本轮语气与立场的图时填短 ID（如 st_a22a6d3c），目录无贴切项就填 2～6 个空格分隔的短关键词搜全库（如「得意 叉腰」），切勿拿目录里立场或轻重不符的图硬凑；对方只甩来表情包或纯情绪起哄时可只发贴纸（text 留空）。自己最近刚发过的同一张不再连发。挑不到就不发，配不配由你按聊天判断。发完不解释，正文不写[狗头]这类文字表情。",
 	}
 }
 
@@ -143,59 +143,103 @@ func (f *finalizeSticker) take() (string, bool) {
 }
 
 const (
-	stickerBeforeReplyTimeout = 6 * time.Second
+	stickerBeforeReplyTimeout = 10 * time.Second
 	stickerReplySendReserve   = 5 * time.Second
 )
 
-// sendFinalizeSticker 按收尾关键词配一张表情包。before 表示它排在正文前面：这时
-// 只短暂等待准备，免得拖住正文；预留预算是进入投递前的判断，不保证平台投递耗时。
-// 配不上、到了上限或普通发送错误只记日志，不阻断正文；父上下文取消由调用方尊重。
-func (r *Runtime) sendFinalizeSticker(ctx context.Context, event MessageEvent, query string, before bool) {
+type stickerPreparationResult struct {
+	candidate *stickerCandidate
+	err       error
+}
+
+type preparedFinalizeSticker struct {
+	event      MessageEvent
+	tool       *dianaStickerTool
+	prepareCtx context.Context
+	cancel     context.CancelFunc
+	ready      <-chan stickerPreparationResult
+}
+
+func stickerSelectUserSummary(text, imageGrounding string) string {
+	text = strings.TrimSpace(text)
+	imageGrounding = strings.TrimSpace(imageGrounding)
+	switch {
+	case text != "" && imageGrounding != "":
+		return text + "\n（对方消息附图：" + truncateRunes(imageGrounding, 160) + "）"
+	case imageGrounding != "":
+		return "（对方发来图片/表情包：" + truncateRunes(imageGrounding, 200) + "）"
+	default:
+		return text
+	}
+}
+
+// startFinalizeSticker 提前启动候选检索与视觉挑图，供主回复与审核/润色并行重叠；
+// 真正发送仍由持有出站门锁的调用方调 deliver。
+func (r *Runtime) startFinalizeSticker(ctx context.Context, event MessageEvent, query string, chatCtx stickerSelectContext) *preparedFinalizeSticker {
 	if ctx.Err() != nil || strings.TrimSpace(query) == "" {
-		return
+		return nil
 	}
 	prepareCtx := ctx
-	if before {
+	var cancel context.CancelFunc
+	if chatCtx.Before {
 		deadline := time.Now().Add(stickerBeforeReplyTimeout)
 		if parentDeadline, ok := ctx.Deadline(); ok {
 			latest := parentDeadline.Add(-stickerReplySendReserve)
 			if !latest.After(time.Now()) {
-				return
+				return nil
 			}
 			if latest.Before(deadline) {
 				deadline = latest
 			}
 		}
-		var cancel context.CancelFunc
 		prepareCtx, cancel = context.WithDeadline(ctx, deadline)
-		defer cancel()
+	} else {
+		prepareCtx, cancel = context.WithCancel(ctx)
 	}
 	_, settings, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event)
 	if !enabled {
-		return
+		cancel()
+		return nil
 	}
 	tool := newDianaStickerTool(r, event, settings)
-	type preparation struct {
-		candidate *stickerCandidate
-		err       error
-	}
 	// 准备放进 goroutine：选图和审核里有模型调用，不一定及时响应取消。
-	ready := make(chan preparation, 1)
+	ready := make(chan stickerPreparationResult, 1)
 	go func() {
 		defer close(ready)
 		defer recoverGoroutinePanic("sticker.prepare")
-		candidate, err := tool.prepareBestMatch(prepareCtx, query)
-		ready <- preparation{candidate: candidate, err: err}
+		candidate, err := tool.prepareBestMatchWithContext(prepareCtx, query, chatCtx)
+		ready <- stickerPreparationResult{candidate: candidate, err: err}
 	}()
-	select {
-	case <-prepareCtx.Done():
+	return &preparedFinalizeSticker{
+		event:      event,
+		tool:       tool,
+		prepareCtx: prepareCtx,
+		cancel:     cancel,
+		ready:      ready,
+	}
+}
+
+func (p *preparedFinalizeSticker) stop() {
+	if p != nil && p.cancel != nil {
+		p.cancel()
+	}
+}
+
+func (p *preparedFinalizeSticker) deliver(ctx context.Context) {
+	if p == nil || ctx.Err() != nil {
 		return
-	case result, ok := <-ready:
-		if !ok || prepareCtx.Err() != nil {
+	}
+	select {
+	case <-p.prepareCtx.Done():
+		return
+	case <-ctx.Done():
+		return
+	case result, ok := <-p.ready:
+		if !ok || p.prepareCtx.Err() != nil || ctx.Err() != nil {
 			return
 		}
 		if result.err != nil {
-			log.Printf("diana finalize sticker prepare failed: message_id=%s err=%v", event.MessageID, result.err)
+			log.Printf("diana finalize sticker prepare failed: message_id=%s err=%v", p.event.MessageID, result.err)
 			return
 		}
 		if result.candidate == nil {
@@ -203,8 +247,17 @@ func (r *Runtime) sendFinalizeSticker(ctx context.Context, event MessageEvent, q
 		}
 		// 只有持有发送门锁的调用方可以发送；超时后 worker 的结果只能丢弃。
 		// 投递沿用父上下文与平台确认语义，准备 deadline 不撤回已经开始的发送。
-		if _, err := tool.deliver(ctx, *result.candidate); err != nil {
-			log.Printf("diana finalize sticker failed: message_id=%s err=%v", event.MessageID, err)
+		if _, err := p.tool.deliver(ctx, *result.candidate); err != nil {
+			log.Printf("diana finalize sticker failed: message_id=%s err=%v", p.event.MessageID, err)
 		}
 	}
+}
+
+func (r *Runtime) sendFinalizeStickerWithContext(ctx context.Context, event MessageEvent, query string, chatCtx stickerSelectContext) {
+	prepared := r.startFinalizeSticker(ctx, event, query, chatCtx)
+	if prepared == nil {
+		return
+	}
+	defer prepared.stop()
+	prepared.deliver(ctx)
 }

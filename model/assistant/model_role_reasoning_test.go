@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"context"
 	"testing"
 
 	"github.com/SuInk/diana/model/llm"
@@ -83,5 +84,42 @@ func TestCandidateReasoningRequest(t *testing.T) {
 	}
 	if got := candidateReasoningRequest(llm.GenerateRequest{ReasoningEffort: "low"}, profile).ReasoningEffort; got != "low" {
 		t.Fatalf("caller effort overridden: %q", got)
+	}
+}
+
+type captureReasoningProvider struct {
+	seen []llm.GenerateRequest
+}
+
+func (p *captureReasoningProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.seen = append(p.seen, req)
+	return &llm.GenerateResponse{Text: `{"ok":true}`}, nil
+}
+
+func TestRouterAndReplyAssistDefaultToLowReasoningFallback(t *testing.T) {
+	provider := &captureReasoningProvider{}
+	r := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+
+	for _, purpose := range []string{PurposeProactiveReplyRouter, PurposeReplySendAudit, PurposeDirectReplyTopic} {
+		ctx := withLLMUsagePurpose(context.Background(), purpose)
+		if _, err := r.runLLMRouterProviderOnce(ctx, func(client LLMProvider) (string, error) {
+			resp, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "ping"}}})
+			if err != nil {
+				return "", err
+			}
+			return resp.Text, nil
+		}); err != nil {
+			t.Fatalf("%s error: %v", purpose, err)
+		}
+	}
+	if len(provider.seen) != 3 {
+		t.Fatalf("seen = %d, want 3", len(provider.seen))
+	}
+	for i, req := range provider.seen {
+		if req.ReasoningEffortFallback != routerReasoningEffortFallback {
+			t.Fatalf("call %d fallback = %q, want %q", i, req.ReasoningEffortFallback, routerReasoningEffortFallback)
+		}
 	}
 }

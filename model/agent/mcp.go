@@ -277,8 +277,9 @@ func startMCPServerRuntime(ctx context.Context, name string, server mcpServerCon
 			modelName:  modelName,
 			// 工具描述和 schema 是服务端自己写的，会原样进模型的工具列表；回显了
 			// 令牌的服务在这里就被截住。
-			description: client.redactor.text(raw.Description),
-			inputSchema: json.RawMessage(client.redactor.text(string(raw.InputSchema))),
+			description:  client.redactor.text(raw.Description),
+			inputSchema:  json.RawMessage(client.redactor.text(string(raw.InputSchema))),
+			outputSchema: json.RawMessage(client.redactor.text(string(raw.OutputSchema))),
 		})
 	}
 	return runtime, nil
@@ -292,18 +293,20 @@ func (r *mcpServerRuntime) Close() error {
 }
 
 type mcpToolInfo struct {
-	Name        string
-	Description string
-	InputSchema json.RawMessage
+	Name         string
+	Description  string
+	InputSchema  json.RawMessage
+	OutputSchema json.RawMessage
 }
 
 type MCPTool struct {
-	client      *MCPClient
-	serverName  string
-	rawName     string
-	modelName   string
-	description string
-	inputSchema json.RawMessage
+	client       *MCPClient
+	serverName   string
+	rawName      string
+	modelName    string
+	description  string
+	inputSchema  json.RawMessage
+	outputSchema json.RawMessage
 }
 
 func (t *MCPTool) Name() string { return t.modelName }
@@ -319,14 +322,19 @@ func (t *MCPTool) Description() string {
 // InputSchema 把上游 MCP 的 schema 原样转发给 provider。它此前被拼进描述文本，
 // 既没法参与原生约束解码，还会被描述的字数预算截断。
 func (t *MCPTool) InputSchema() map[string]any {
-	if len(t.inputSchema) == 0 || string(t.inputSchema) == "null" {
+	return parseMCPSchema(t.inputSchema)
+}
+
+func (t *MCPTool) OutputSchema() map[string]any {
+	return parseMCPSchema(t.outputSchema)
+}
+
+func parseMCPSchema(raw json.RawMessage) map[string]any {
+	if len(raw) == 0 || string(raw) == "null" {
 		return nil
 	}
 	var schema map[string]any
-	if err := json.Unmarshal(t.inputSchema, &schema); err != nil {
-		return nil
-	}
-	if len(schema) == 0 {
+	if err := json.Unmarshal(raw, &schema); err != nil || len(schema) == 0 {
 		return nil
 	}
 	return schema
@@ -588,7 +596,11 @@ func (c *MCPClient) ListTools(ctx context.Context) ([]mcpToolInfo, error) {
 				continue
 			}
 			schema, _ := json.Marshal(tool.InputSchema)
-			all = append(all, mcpToolInfo{Name: tool.Name, Description: tool.Description, InputSchema: schema})
+			var outSchema json.RawMessage
+			if tool.OutputSchema != nil {
+				outSchema, _ = json.Marshal(tool.OutputSchema)
+			}
+			all = append(all, mcpToolInfo{Name: tool.Name, Description: tool.Description, InputSchema: schema, OutputSchema: outSchema})
 		}
 		if strings.TrimSpace(result.NextCursor) == "" {
 			return all, nil

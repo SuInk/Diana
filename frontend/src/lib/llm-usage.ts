@@ -36,6 +36,8 @@ const purposeLabels: Record<string, string> = {
   emoji_description: "表情包描述",
   emoji_description_cache: "表情包描述缓存",
   sticker_description: "表情包描述",
+  sticker_select: "表情包看图选图",
+  sticker_persona_fit: "表情包人设判断",
   sticker_search: "表情包搜索向量化",
   ocr: "文字识别（OCR）",
   image_ocr: "文字识别（OCR）",

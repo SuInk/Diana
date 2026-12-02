@@ -22,6 +22,9 @@ import (
 	"sync"
 	"time"
 	"unicode"
+
+	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 const (
@@ -48,14 +51,17 @@ const (
 )
 
 type dianaStickerTool struct {
-	runtime  *Runtime
-	event    MessageEvent
-	settings SettingValues
-	searchMu sync.Mutex
-	searched map[string]stickerCandidate
+	runtime      *Runtime
+	event        MessageEvent
+	settings     SettingValues
+	searchMu     sync.Mutex
+	searched     map[string]stickerCandidate
+	previewParts []llm.ContentPart
 	// sentThisTurn 是这一轮已经发出（或正在发）的张数；工具实例每轮新建。
 	sentThisTurn int
 }
+
+var _ agent.ToolResultPartsTool = (*dianaStickerTool)(nil)
 
 // StickerHistoryQuery is the storage boundary for the optional cross-conversation library.
 // Shared reads remain inside one profile/namespace and never expose source identifiers.
@@ -105,14 +111,15 @@ type stickerCandidate struct {
 }
 
 type stickerSearchItem struct {
-	ID          string   `json:"id"`
-	Name        string   `json:"name"`
-	Tags        []string `json:"tags,omitempty"`
-	Category    string   `json:"category,omitempty"`
-	Description string   `json:"description,omitempty"`
-	Matched     bool     `json:"matched"`
-	MessageID   string   `json:"-"`
-	Scope       string   `json:"scope"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Tags         []string `json:"tags,omitempty"`
+	Category     string   `json:"category,omitempty"`
+	Description  string   `json:"description,omitempty"`
+	PreviewImage int      `json:"preview_image,omitempty"`
+	Matched      bool     `json:"matched"`
+	MessageID    string   `json:"-"`
+	Scope        string   `json:"scope"`
 }
 
 type stickerToolResult struct {
@@ -154,10 +161,29 @@ func (t *dianaStickerTool) InputSchema() map[string]any {
 	})
 }
 
+func (t *dianaStickerTool) ToolResultParts(_ string) []llm.ContentPart {
+	if t == nil {
+		return nil
+	}
+	t.searchMu.Lock()
+	defer t.searchMu.Unlock()
+	if len(t.previewParts) == 0 {
+		return nil
+	}
+	return append([]llm.ContentPart(nil), t.previewParts...)
+}
+
+func (t *dianaStickerTool) setPreviewParts(parts []llm.ContentPart) {
+	t.searchMu.Lock()
+	t.previewParts = parts
+	t.searchMu.Unlock()
+}
+
 func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("sticker tool: runtime is not configured")
 	}
+	t.setPreviewParts(nil)
 	operation := strings.ToLower(strings.TrimSpace(configToolString(input, "operation")))
 	query := strings.TrimSpace(configToolString(input, "query"))
 	stickerID := strings.TrimSpace(configToolString(input, "sticker_id"))
@@ -192,6 +218,30 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 		picked, matched := selectStickerCandidates(candidates, limit, now, secureRandomIndex)
 		t.enrichCandidateDescriptions(ctx, picked)
 		items := stickerSearchItems(picked)
+		var candidateParts [][]llm.ContentPart
+		if normalizeImageInputMode(t.runtime.effectiveConfigForEvent(t.event).ImageInputMode) != ImageInputModeOff && t.runtime.chatModelReceivesImages(t.event) {
+			candidateParts = make([][]llm.ContentPart, len(items))
+			previewCount := 0
+			for index := range picked {
+				if previewCount >= stickerVisualPickLimit {
+					break
+				}
+				urls, previewErr := stickerPreviewDataURLs(picked[index].Path)
+				if previewErr != nil || len(urls) == 0 {
+					continue
+				}
+				parts := make([]llm.ContentPart, 0, len(urls))
+				for _, u := range urls {
+					parts = append(parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: u, Detail: "auto"})
+				}
+				candidateParts[index] = parts
+				previewCount += len(parts)
+				items[index].PreviewImage = previewCount
+				if len(parts) > 1 {
+					items[index].PreviewImage = previewCount - len(parts) + 1
+				}
+			}
+		}
 		// 候选多到装不下单次结果上限时整条留到下一页：只记下真正给出去的那几张。
 		body, err := marshalToolResultPage(ctx, len(items), 0, 0, func(n int, _ toolResultPage) any {
 			remaining := len(unshownMatched)
@@ -212,6 +262,13 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 			return "", err
 		}
 		given := picked[:len(shown.Candidates)]
+		if len(candidateParts) > 0 {
+			var attached []llm.ContentPart
+			for index := 0; index < len(shown.Candidates) && index < len(candidateParts); index++ {
+				attached = append(attached, candidateParts[index]...)
+			}
+			t.setPreviewParts(attached)
+		}
 		t.rememberSearchCandidates(given)
 		// 只给真正给出去的那几张打标签。
 		t.tagCandidatesInBackground(ctx, given)
@@ -289,6 +346,12 @@ func stickerSearchResult(query string, items []stickerSearchItem, matched, total
 			result.Message += "，命中的都给过了。"
 		}
 	}
+	for _, item := range items {
+		if item.PreviewImage > 0 {
+			result.Message += "已附上候选预览图（对应 preview_image 序号，动图为带编号分镜），请看清画面与图中文字再选。"
+			break
+		}
+	}
 	return result
 }
 
@@ -364,20 +427,34 @@ func (t *dianaStickerTool) sendBestMatch(ctx context.Context, query string) (boo
 
 // prepareBestMatch 只选图和审核，不发送，也不占用发送额度。
 func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (*stickerCandidate, error) {
+	return t.prepareBestMatchWithContext(ctx, query, stickerSelectContext{})
+}
+
+func (t *dianaStickerTool) prepareBestMatchWithContext(ctx context.Context, query string, chatCtx stickerSelectContext) (*stickerCandidate, error) {
 	query = strings.TrimSpace(query)
 	if ctx.Err() != nil || query == "" || t.sendLimitReason(time.Now()) != "" {
 		return nil, ctx.Err()
 	}
 	if hexPrefix, ok := parseStickerShortID(query); ok {
-		return t.prepareByShortID(ctx, hexPrefix)
+		cand, err := t.prepareByShortID(ctx, hexPrefix)
+		if err != nil || cand == nil || !chatCtx.Active {
+			return cand, err
+		}
+		return t.verifyOrReplaceShortIDCandidate(ctx, *cand, chatCtx)
 	}
 	candidates, err := t.candidates(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	// 命中的前几张依次过人设这一关，返回第一张合适的。
-
-	picked, matched := selectStickerCandidates(candidates, stickerPersonaAttempts, time.Now().Unix(), secureRandomIndex)
+	limit := stickerPersonaAttempts
+	if chatCtx.Active && stickerVisualPickLimit > limit {
+		limit = stickerVisualPickLimit
+	}
+	picked, matched := selectStickerCandidates(candidates, limit, time.Now().Unix(), secureRandomIndex)
+	if matched == 0 {
+		return nil, ctx.Err()
+	}
+	shortlist := make([]stickerCandidate, 0, matched)
 	for _, candidate := range picked[:matched] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -389,6 +466,25 @@ func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (
 				continue
 			}
 		}
+		shortlist = append(shortlist, candidate)
+	}
+	if len(shortlist) == 0 {
+		return nil, ctx.Err()
+	}
+	if chosen, handled, pickErr := t.pickContextualSticker(ctx, query, chatCtx, shortlist); handled {
+		if pickErr != nil {
+			return nil, pickErr
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		return chosen, nil
+	}
+	// 命中的前几张依次过人设这一关，返回第一张合适的。
+	for _, candidate := range shortlist {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if fit, _ := t.fitsPersona(ctx, candidate); !fit {
 			continue
 		}
@@ -398,6 +494,45 @@ func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (
 		return &candidate, nil
 	}
 	return nil, ctx.Err()
+}
+
+// verifyOrReplaceShortIDCandidate 在有本轮对话语境且图片可读时，把模型从简表里点名的贴纸
+// 连同最多 3 张按回复语境补搜的备选一起做一次看图核验：贴切就保留，立场/轻重/配字打架就换备选或放弃。
+// 注意不把初选贴纸自身的标签当「本轮意图关键词」传给选图器，避免自证循环。单测占位字节解不开图时原样放行。
+func (t *dianaStickerTool) verifyOrReplaceShortIDCandidate(ctx context.Context, primary stickerCandidate, chatCtx stickerSelectContext) (*stickerCandidate, error) {
+	if urls, err := stickerPreviewDataURLs(primary.Path); err != nil || len(urls) == 0 {
+		return &primary, nil
+	}
+	altQuery := strings.TrimSpace(truncateRunes(chatCtx.ReplyText, 60))
+	if altQuery == "" {
+		altQuery = strings.TrimSpace(truncateRunes(chatCtx.UserText, 40))
+	}
+	shortlist := []stickerCandidate{primary}
+	if altQuery != "" && stickerVisualPickLimit > 1 {
+		if all, err := t.candidates(ctx, altQuery); err == nil {
+			botID := firstNonEmpty(strings.TrimSpace(t.runtime.effectiveConfigForEvent(t.event).BotAccount), strings.TrimSpace(t.event.SelfID))
+			recent := t.runtime.recentBotStickerHashes(t.event, botID, stickerRecentNoRepeat)
+			primarySig := newStickerSignature(primary)
+			picked, matched := selectStickerCandidates(all, stickerVisualPickLimit, time.Now().Unix(), secureRandomIndex)
+			for _, cand := range picked[:matched] {
+				if len(shortlist) >= stickerVisualPickLimit {
+					break
+				}
+				if strings.EqualFold(cand.Hash, primary.Hash) || recent[strings.ToLower(cand.Hash)] || newStickerSignature(cand).duplicates(primarySig) {
+					continue
+				}
+				shortlist = append(shortlist, cand)
+			}
+		}
+	}
+	chosen, handled, err := t.pickContextualSticker(ctx, "", chatCtx, shortlist)
+	if !handled {
+		return &primary, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	return chosen, ctx.Err()
 }
 
 // annotateNow 当场给一张候选重做表情包标注（动图按多帧分镜看），更新候选并存下标签。
@@ -783,13 +918,23 @@ func rankStickerCandidates(candidates []stickerCandidate, query string, now int6
 	wholeQuery := strings.ToLower(strings.TrimSpace(query))
 	for index := range candidates {
 		score := float64(candidates[index].SemanticScore)
+		fullHits := 0
 		for termIndex, term := range terms {
 			switch {
 			case strings.Contains(docs[index].strong, term.text):
 				score += 30 * term.weight * idf[termIndex]
+				if term.weight >= 1 {
+					fullHits++
+				}
 			case strings.Contains(docs[index].weak, term.text):
 				score += 10 * term.weight * idf[termIndex]
+				if term.weight >= 1 {
+					fullHits++
+				}
 			}
+		}
+		if fullHits > 1 {
+			score += 20 * float64(fullHits-1)
 		}
 		if wholeQuery != "" && strings.ToLower(candidates[index].Summary) == wholeQuery {
 			score += 50

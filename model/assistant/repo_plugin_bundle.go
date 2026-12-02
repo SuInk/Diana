@@ -437,21 +437,30 @@ func (t *repoBundleTool) Description() string {
 }
 func (t *repoBundleTool) InputSchema() map[string]any {
 	if tool, ok := t.delegate.(agent.ToolInputSchema); ok {
-		schema := tool.InputSchema()
-		if len(t.secrets) == 0 {
-			return schema
-		}
-		body, err := json.Marshal(schema)
-		if err != nil {
-			return nil
-		}
-		var redacted map[string]any
-		if json.Unmarshal([]byte(redactBundleText(string(body), t.secrets)), &redacted) != nil {
-			return nil
-		}
-		return redacted
+		return redactBundleSchema(tool.InputSchema(), t.secrets)
 	}
 	return map[string]any{"type": "object"}
+}
+func (t *repoBundleTool) OutputSchema() map[string]any {
+	if tool, ok := t.delegate.(agent.ToolOutputSchema); ok {
+		return redactBundleSchema(tool.OutputSchema(), t.secrets)
+	}
+	return nil
+}
+
+func redactBundleSchema(schema map[string]any, secrets []string) map[string]any {
+	if len(schema) == 0 || len(secrets) == 0 {
+		return schema
+	}
+	body, err := json.Marshal(schema)
+	if err != nil {
+		return nil
+	}
+	var redacted map[string]any
+	if json.Unmarshal([]byte(redactBundleText(string(body), secrets)), &redacted) != nil {
+		return nil
+	}
+	return redacted
 }
 func (t *repoBundleTool) Introspection(input map[string]any) bool {
 	if tool, ok := t.delegate.(agent.IntrospectionTool); ok {

@@ -5,6 +5,8 @@ package assistant
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"os"
 	"sort"
 	"strings"
@@ -12,13 +14,14 @@ import (
 )
 
 const (
-	stickerShortIDPrefix     = "st_"
-	stickerShortIDHexLen     = 8
-	stickerCatalogMaxEntries = 32
-	stickerCatalogTTL        = 6 * time.Hour
-	stickerRecentNoRepeat    = 10
-	stickerPeerWindowMsgs    = 8
-	stickerPeerMaxEntries    = 6
+	stickerShortIDPrefix       = "st_"
+	stickerShortIDHexLen       = 8
+	stickerCatalogMaxEntries   = 32
+	stickerCatalogGistMaxRunes = 110
+	stickerCatalogTTL          = 6 * time.Hour
+	stickerRecentNoRepeat      = 10
+	stickerPeerWindowMsgs      = 8
+	stickerPeerMaxEntries      = 6
 )
 
 type stickerCatalogCacheEntry struct {
@@ -60,7 +63,7 @@ func stickerBriefLine(hash string, tags []string, desc, summary string) string {
 	}
 	var tagPart string
 	if len(tags) > 0 {
-		limit := min(3, len(tags))
+		limit := min(5, len(tags))
 		clean := make([]string, 0, limit)
 		for _, tag := range tags[:limit] {
 			if s := strings.TrimSpace(tag); s != "" {
@@ -71,7 +74,7 @@ func stickerBriefLine(hash string, tags []string, desc, summary string) string {
 	}
 	gist := strings.TrimSpace(firstNonEmpty(desc, summary))
 	gist = strings.ReplaceAll(gist, "\n", " ")
-	gist = truncateRunesPlain(gist, 42)
+	gist = truncateRunesPlain(gist, stickerCatalogGistMaxRunes)
 	switch {
 	case tagPart != "" && gist != "":
 		return "- " + shortID + ": " + tagPart + " — " + gist
@@ -173,15 +176,19 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 			remoteOther = append(remoteOther, a)
 		}
 	}
-	sortByHash := func(items []StickerAsset) {
+	orderKey := func(item StickerAsset) string {
+		sum := sha256.Sum256([]byte(session + "\x00" + strings.ToLower(strings.TrimSpace(item.ContentSHA256))))
+		return hex.EncodeToString(sum[:8])
+	}
+	sortBySessionKey := func(items []StickerAsset) {
 		sort.Slice(items, func(i, j int) bool {
-			return strings.ToLower(strings.TrimSpace(items[i].ContentSHA256)) < strings.ToLower(strings.TrimSpace(items[j].ContentSHA256))
+			return orderKey(items[i]) < orderKey(items[j])
 		})
 	}
-	sortByHash(localFit)
-	sortByHash(localOther)
-	sortByHash(remoteFit)
-	sortByHash(remoteOther)
+	sortBySessionKey(localFit)
+	sortBySessionKey(localOther)
+	sortBySessionKey(remoteFit)
+	sortBySessionKey(remoteOther)
 	ordered := make([]StickerAsset, 0, len(localFit)+len(localOther)+len(remoteFit)+len(remoteOther))
 	ordered = append(ordered, localFit...)
 	ordered = append(ordered, localOther...)
@@ -224,7 +231,7 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 	}
 	text := ""
 	if len(lines) > 0 {
-		text = "【可用贴纸目录】以下短 ID 可在收尾填进 send.sticker，也可中途直接调 sticker(operation=\"send\", sticker_id=\"st_...\") 零延迟直发（禁止编造目录外 ID；自己最近刚发过的同一张贴纸不再连发）：\n" + strings.Join(lines, "\n")
+		text = "【可用贴纸目录】以下短 ID 可在完全贴合本轮语气与立场时填进 send.sticker（或中途调 sticker(operation=\"send\", sticker_id=\"st_...\") 直发）；目录无贴切项时改填 2～6 个短关键词搜全库，勿硬凑目录 ID（禁止编造目录外 ID；自己最近刚发过的同一张不再连发）：\n" + strings.Join(lines, "\n")
 	}
 
 	r.stickerCatalogMu.Lock()
