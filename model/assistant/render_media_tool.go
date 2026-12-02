@@ -81,7 +81,7 @@ func (t *dianaRenderMediaTool) Name() string { return dianaRenderMediaToolName }
 func (t *dianaRenderMediaTool) Description() string {
 	return `把 HTML 或 SVG 渲染成图片、PDF、视频或 GIF 发到会话。` + renderPreviewDescription +
 		`已有文件直接传 path（与 content 二选一）。` +
-		`适用于图片/PDF/视频/GIF 成品、翻译或整理 PDF 后默认交付 PDF（除非要求纯文本），以及复杂图表可视化；普通回复默认文字，不得用效果图代替修改。源码用 send_file。` +
+		`适用于图片/PDF/视频/GIF 成品、翻译或整理 PDF 后默认交付 PDF（除非要求纯文本），以及复杂图表可视化；普通回复默认文字，不得用效果图代替实际修改。源码用 send_file。` +
 		`离线运行，资源须内联；svg 禁脚本。调用后一句话交代。`
 }
 
