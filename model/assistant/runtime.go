@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/url"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -4229,7 +4230,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	if resolverTriggered {
 		reply, delivered, err := r.tryReplyWithResolverOnly(ctx, event, cleanText)
-		if err != nil || delivered || !r.resolverShouldFallbackToChat(event, text) {
+		if err != nil || delivered || !r.resolverShouldFallbackToChat(ctx, event, text, cleanText) {
 			return reply, err
 		}
 	}
@@ -4966,15 +4967,47 @@ func (r *Runtime) replyWithResolverOnly(ctx context.Context, event MessageEvent,
 
 // resolverShouldFallbackToChat 判断独立链接解析未投递卡片（如 10 分钟去重抑制、未启用平台或未提取到可发媒体）时，
 // 是否应当继续走正式对话回复，避免用户点名附带的「锐评一下」「点评一下」等提问被一并静默吞掉。
-func (r *Runtime) resolverShouldFallbackToChat(event MessageEvent, text string) bool {
+// 被平台群等级规则拦截的链接绝不回退，防止低等级成员附带一句「锐评一下」绕过受限平台门禁。
+func (r *Runtime) resolverShouldFallbackToChat(ctx context.Context, event MessageEvent, text, cleanText string) bool {
+	if r.resolverAccompanyingRequestText(event) == "" {
+		return false
+	}
 	switch event.Kind {
 	case EventKindGroup:
-		return r.shouldHandleChatTrigger(event, text)
+		if !r.shouldHandleChatTrigger(event, text) {
+			return false
+		}
 	case EventKindPrivate:
-		return r.resolverAccompanyingRequestText(event) != ""
 	default:
 		return false
 	}
+	return !r.resolverBlockedByPlatformLevelRule(ctx, event, cleanText)
+}
+
+func (r *Runtime) resolverBlockedByPlatformLevelRule(ctx context.Context, event MessageEvent, cleanText string) bool {
+	urls := knownResolverPlatformURLs(resolverSourceText(event, cleanText))
+	if len(urls) == 0 {
+		return false
+	}
+	_, settings, _ := r.pluginWithSettingsForEvent(resolverPluginID, event)
+	req := PluginRequest{
+		Event:    event,
+		Text:     cleanText,
+		OwnerID:  r.effectiveConfigForEvent(event).OwnerIDForEvent(event),
+		Channel:  r.channel,
+		Settings: settings,
+	}
+	for _, raw := range urls {
+		parsed, err := url.Parse(raw)
+		if err != nil {
+			continue
+		}
+		platform, _ := platformKeyAndLabel(parsed.Hostname())
+		if platform != "" && !resolverPlatformRequestAllowed(ctx, req, platform) {
+			return true
+		}
+	}
+	return false
 }
 
 func (r *Runtime) tryReplyWithResolverOnly(ctx context.Context, event MessageEvent, text string) (string, bool, error) {

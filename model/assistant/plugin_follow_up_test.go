@@ -741,3 +741,43 @@ func TestResolverInChatTurnDoesNotShortCircuitAgentReply(t *testing.T) {
 		t.Fatalf("sent reply = %q, resolver Reply short-circuited the agent", got)
 	}
 }
+
+func TestResolverLowLevelBlockedPlatformCannotBypassViaReviewPrompt(t *testing.T) {
+	withFastSendTiming(t)
+	plugin := NewResolverPlugin(nil)
+	plugin.twitterPostFetcher = func(context.Context, string) (twitterPost, bool) {
+		t.Fatal("low-level blocked X link should not fetch metadata")
+		return twitterPost{}, false
+	}
+	channel := &recordingChannel{}
+	llmCalls := 0
+	runtime := NewRuntime(BotConfig{
+		BotAccount:    "42",
+		OwnerID:       "90001",
+		GroupTriggers: []string{"嘉然", "然然", "Diana"},
+	}, channel, enableResolverForTest(NewPluginManager(plugin)), nil, nil, nil, func() (LLMProvider, error) {
+		llmCalls++
+		return &capturingLLMProvider{reply: "不应回复"}, nil
+	})
+	event := MessageEvent{
+		Kind:             EventKindGroup,
+		SelfID:           "42",
+		GroupID:          "20001",
+		UserID:           "10001",
+		SenderLevel:      39,
+		SenderLevelLabel: "39",
+		ToMe:             true,
+		RawMessage:       "[CQ:at,qq=42] 锐评一下 https://x.com/example/status/123456",
+		Segments: []MessageSegment{
+			{Type: "at", Data: map[string]string{"qq": "42"}},
+			{Type: "text", Data: map[string]string{"text": " 锐评一下 https://x.com/example/status/123456"}},
+		},
+	}
+	reply, err := runtime.replyTo(context.Background(), event, PlainText(event.Segments))
+	if err != nil {
+		t.Fatalf("replyTo() error = %v", err)
+	}
+	if reply != "" || llmCalls != 0 || len(channel.callsSnapshot()) != 0 || len(channel.sentSnapshot()) != 0 {
+		t.Fatalf("low-level member bypassed platform gate: reply=%q llm=%d calls=%#v sent=%#v", reply, llmCalls, channel.callsSnapshot(), channel.sentSnapshot())
+	}
+}
