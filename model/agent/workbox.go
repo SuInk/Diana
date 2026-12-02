@@ -1216,7 +1216,10 @@ func boxRuntime() (dockerRunner, string) {
 			docker, reason := boxAvailability.docker, boxAvailability.reason
 			if reason == "" && age >= boxAvailabilityTTL && !boxAvailability.refreshing && !testing.Testing() {
 				boxAvailability.refreshing = true
-				go refreshBoxAvailabilityAsync(cfg)
+				go func() {
+					defer recoverGoroutinePanic("workbox_probe_refresh")
+					refreshBoxAvailabilityAsync(cfg)
+				}()
 			}
 			boxAvailability.mu.Unlock()
 			return docker, reason
@@ -1232,11 +1235,14 @@ func boxRuntime() (dockerRunner, string) {
 }
 
 func refreshBoxAvailabilityAsync(cfg BoxConfig) {
-	defer recoverGoroutinePanic("workbox_probe_refresh")
+	defer func() {
+		boxAvailability.mu.Lock()
+		boxAvailability.refreshing = false
+		boxAvailability.mu.Unlock()
+	}()
 	docker, reason := boxProbe(cfg)
 	boxAvailability.mu.Lock()
 	defer boxAvailability.mu.Unlock()
-	boxAvailability.refreshing = false
 	if BoxConfigFromEnv() == cfg {
 		boxAvailability.checked, boxAvailability.cfg, boxAvailability.docker, boxAvailability.reason = time.Now(), cfg, docker, reason
 	}
