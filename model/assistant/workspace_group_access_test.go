@@ -121,8 +121,8 @@ func TestWorkspaceGroupSaveAndRenderSharedByMembers(t *testing.T) {
 	}
 	// All three consumers use the same authorization; the sender uses a local fake API.
 	textResult, err := newDianaRenderTool(restarted, event).Run(context.Background(), map[string]any{"format": "markdown", "path": saved.Path})
-	if err != nil || !strings.Contains(textResult, "12000") {
-		t.Fatalf("render should reach the existing length limit: %s %v", textResult, err)
+	if err != nil || !strings.Contains(textResult, "内置网页渲染不可用") {
+		t.Fatalf("render should pass group file auth and reach browser check: %s %v", textResult, err)
 	}
 	sender, uploads := newFileDeliveryTestRuntime(t)
 	raw, err := newDianaFileDeliveryTool(sender, event, nil, RelationshipPolicy{}).Run(context.Background(), map[string]any{"filename": "page.html", "path": saved.Path, "preview": false})

@@ -224,7 +224,6 @@ func TestRenderToolRejectsBadInputBeforeRendering(t *testing.T) {
 	cases := map[string]map[string]any{
 		"未知格式": {"format": "html", "content": "<b>x</b>"},
 		"内容为空": {"format": renderFormatMarkdown, "content": "   "},
-		"内容过长": {"format": renderFormatMarkdown, "content": strings.Repeat("字", renderImageMaxContent+1)},
 		"缺少格式": {"content": "文字"},
 	}
 	for name, input := range cases {
@@ -237,6 +236,11 @@ func TestRenderToolRejectsBadInputBeforeRendering(t *testing.T) {
 				t.Fatalf("output = %s", output)
 			}
 		})
+	}
+	longSVG := `<svg xmlns="http://www.w3.org/2000/svg">` + strings.Repeat(`<rect x="0" y="0" width="1" height="1"/>`, 500) + `</svg>`
+	output, err := tool.Run(context.Background(), map[string]any{"format": renderFormatSVG, "content": longSVG})
+	if err != nil || !strings.Contains(output, "内置网页渲染不可用") {
+		t.Fatalf("长 SVG 不应被字数上限拦截，实际 output = %s, err = %v", output, err)
 	}
 }
 
