@@ -501,8 +501,8 @@ backup_dir="$install_dir/.installer/backups/$timestamp"
 mkdir -p "$backup_dir/runtime" "$backup_dir/data"
 
 had_previous=false
-for item in "$binary_name" "$compat_binary_name" run.sh uninstall.sh frontend-next desktopctl-helper; do
-  if [ -e "$install_dir/$item" ]; then
+for item in "$binary_name" diana-webui "$compat_binary_name" run.sh uninstall.sh frontend-next desktopctl-helper; do
+  if [ -e "$install_dir/$item" ] || [ -L "$install_dir/$item" ]; then
     had_previous=true
     mv "$install_dir/$item" "$backup_dir/runtime/$item"
   fi
@@ -517,6 +517,9 @@ done
 
 cp -R "$package_dir/." "$install_dir/"
 chmod +x "$install_dir/run.sh" "$install_dir/$binary_name"
+if [ "$binary_name" != "diana-webui" ]; then
+  ln -sf "$binary_name" "$install_dir/diana-webui"
+fi
 if [ -f "$install_dir/uninstall.sh" ]; then
   chmod +x "$install_dir/uninstall.sh"
 fi
