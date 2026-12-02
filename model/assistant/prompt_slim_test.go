@@ -270,11 +270,14 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 	t.Logf("SLIM_METRICS: sys_count=%d total_sys_runes=%d m0_runes=%d m1_runes=%d tail_runes=%d",
 		sysCount, totalSysRunes, m0Runes, m1Runes, len([]rune(tail)))
 
-	if m1Runes > 6800 {
-		t.Fatalf("assistant head grew over slim budget: %d runes > 6800", m1Runes)
+	if m1Runes > 6000 {
+		t.Fatalf("assistant head grew over slim budget: %d runes > 6000", m1Runes)
 	}
-	if m0Runes > 12500 {
-		t.Fatalf("agent head grew over slim budget: %d runes > 12500", m0Runes)
+	if len([]rune(tail)) > 560 {
+		t.Fatalf("assistant tail grew over slim budget: %d runes > 560", len([]rune(tail)))
+	}
+	if m0Runes > 12000 {
+		t.Fatalf("agent head grew over slim budget: %d runes > 12000", m0Runes)
 	}
 }
 

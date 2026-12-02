@@ -750,7 +750,7 @@ func (r *Runtime) systemPromptWithRelationshipAndAgent(event MessageEvent, plugi
 // 尾部实时时钟文案。时钟那句的开头 agent.RuntimeClockMarker 是 agent
 // 用来认出「调用方已经自带时钟」的标记，由代码拼在前面，不进可覆盖的正文。
 const (
-	promptRuntimeClock = "{datetime}（时区 {zone}，UTC{utc_offset}）。这是机器人所在机器提供的可信实时时间；用户询问当前日期或几点时直接据此回答，不要猜测训练数据日期，也不要声称无法访问实时时钟。"
+	promptRuntimeClock = "{datetime}（{zone}，UTC{utc_offset}），可信实时时间；问当前日期或几点直接据此回答，不猜训练日期，不要声称无法访问实时时钟。"
 )
 
 func tailSpec(key, title, usage, text string, vars ...PromptVar) *PromptSpec {
@@ -816,7 +816,7 @@ func speakerToolRulesBlock(rules string) string {
 	}
 	sum := sha256.Sum256([]byte(rules))
 	ver := hex.EncodeToString(sum[:3])
-	return speakerToolRulesTitle + speakerToolRulesVersionPrefix + ver + "]\n这一段只说明当前发言者；没再出现时沿用上面最近的一次，换了规则不同的人说话会重新给出。\n" + rules
+	return speakerToolRulesTitle + speakerToolRulesVersionPrefix + ver + "]\n" + rules
 }
 
 // systemPromptWithRelationshipAndAgentTools 返回整段系统提示词（稳定头部 + 发言者
@@ -920,7 +920,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	}
 
 	// <delivery_and_format> 只管排版和投递标记，不改变上方人设（SOUL.md）的性格与说话口吻。
-	appendPromptSection(&deliveryBuf, "以下是投递格式、事实核验、安全与工具边界规则；它们只约束能做什么和怎么排版，不改变上方人设（SOUL.md）里的性格、语气与说话习惯。")
+	appendPromptSection(&deliveryBuf, "以下只约束投递格式、核验、安全与工具边界，不改变上方人设（SOUL.md）的性格与口吻。")
 	appendPromptSection(&deliveryBuf, replyLineBreakPrompt(cfg))
 	// 回复形式规则（节奏、emoji、分条、长文分组、发送方式标记）只随机器人配置变，按默认分条方式进 head；
 	// 本轮不同的那一句在尾部单独覆盖（replyPresentationOverride）。

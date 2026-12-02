@@ -199,10 +199,6 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 			TrailingSystem: true,
 		})
 	}
-	// 联网调研要求逐字不变，只看本轮有没有 web_search，同样放在历史之前。
-	if _, available := r.registry.Get(webSearchToolName); available && strings.TrimSpace(r.cfg.SystemPrompt) == "" {
-		stableNotes = append(stableNotes, webSearchTurnPolicy)
-	}
 	stableNotesText := strings.Join(stableNotes, "\n\n")
 	if stableNotesText != "" {
 		note := llm.Message{Role: llm.RoleUser, Content: systemNoteHeader + stableNotesText, Priority: llm.MessagePrioritySystem}
