@@ -92,3 +92,13 @@ func TestAgentToolDescriptionsDropInlineJSONExamples(t *testing.T) {
 		}
 	}
 }
+
+func TestChatHistoryToolDeclaresCompactOutputSchema(t *testing.T) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "1"}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	history := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"})
+	registry := agent.NewToolRegistry(history)
+	catalog := registry.SystemPromptCatalog()
+	if !strings.Contains(catalog, "chat_history => { action: string; total: number;") || !strings.Contains(catalog, "items?:") {
+		t.Fatalf("chat_history return signature missing from catalog:\n%s", catalog)
+	}
+}

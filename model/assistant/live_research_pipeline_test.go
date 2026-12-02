@@ -44,6 +44,12 @@ func (r liveResearchRecordedTool) InputSchema() map[string]any {
 	}
 	return nil
 }
+func (r liveResearchRecordedTool) OutputSchema() map[string]any {
+	if typed, ok := r.Tool.(agent.ToolOutputSchema); ok {
+		return typed.OutputSchema()
+	}
+	return nil
+}
 func (r liveResearchRecordedTool) PrefersStrictDecoding() bool {
 	if strict, ok := r.Tool.(interface{ PrefersStrictDecoding() bool }); ok {
 		return strict.PrefersStrictDecoding()
@@ -417,4 +423,410 @@ func TestLiveSearchSubtaskProduction(t *testing.T) {
 	if !parent && (strings.Contains(resp.Text, "假的") || strings.Contains(resp.Text, "均未报道") || strings.Contains(resp.Text, "均未刊发")) {
 		t.Fatal("repeated unsupported denial; inspect captured evidence")
 	}
+}
+
+type firstTurnProbeProvider struct {
+	client llm.LLMClient
+	resp   *llm.GenerateResponse
+}
+
+func (p *firstTurnProbeProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	resp, err := p.client.Generate(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	p.resp = resp
+	return nil, fmt.Errorf("stop_after_first_turn")
+}
+
+// 生产慢调研同题回放对照：验证 search Worker 步数/简报压缩收敛，以及主代理按规模选工具。
+func TestLiveSearchSubtaskLatencyReplay(t *testing.T) {
+	if os.Getenv("DIANA_LIVE_LATENCY_REPLAY") != "1" {
+		t.Skip("requires DIANA_LIVE_LATENCY_REPLAY=1 and scratch replay files")
+	}
+	client := liveLLMClient(t)
+	botRaw, err := os.ReadFile(os.Getenv("DIANA_TEST_BOT_CONFIG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cfg BotConfig
+	if err := json.Unmarshal(botRaw, &cfg); err != nil {
+		t.Fatal(err)
+	}
+	pluginRaw, err := os.ReadFile(os.Getenv("DIANA_TEST_PLUGIN_STATES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states map[string]PersistedPluginState
+	if err := json.Unmarshal(pluginRaw, &states); err != nil || len(states) == 0 {
+		t.Fatal("missing production plugin states")
+	}
+	subtaskRaw, err := os.ReadFile(os.Getenv("DIANA_TEST_SUBTASK_INPUT"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batchInput map[string]any
+	if err := json.Unmarshal(subtaskRaw, &batchInput); err != nil {
+		t.Fatal(err)
+	}
+	tasks, _, err := parseSubtaskRequests(batchInput, defaultSubtaskMaxTasks)
+	if err != nil || len(tasks) == 0 {
+		t.Fatalf("parse subtask input: %v", err)
+	}
+
+	plugins := NewPluginManager(NewWebSearchPlugin(nil))
+	plugins.builtInBrowser = true
+	plugins.Restore(states)
+	cfg.ModelRoles = nil
+	recorder := &liveResearchRecordedClient{client: client}
+	rt := NewRuntime(cfg.WithDefaults(), &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return recorder, nil })
+	event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindGroup, GroupID: "latency-replay", UserID: "replay-user"}
+
+	t.Run("bounded_search_worker", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+		defer cancel()
+		started := time.Now()
+		resp, err := rt.runSearchSubtask(ctx, event, tasks[0], nil)
+		elapsed := time.Since(started)
+		if err != nil {
+			t.Fatal(err)
+		}
+		executed := 0
+		for _, step := range resp.Steps {
+			if !step.Skipped {
+				executed++
+			}
+			t.Logf("worker step tool=%s err=%q dur=%dms", step.Tool, step.Error, step.DurationMS)
+		}
+		runes := len([]rune(strings.TrimSpace(resp.Text)))
+		t.Logf("worker summary: elapsed=%s model_turns=%d tool_calls=%d usage=%+v output_runes=%d\n%s",
+			elapsed.Round(time.Millisecond), resp.ModelTurns, executed, resp.Usage, runes, resp.Text)
+		if executed == 0 || executed > searchSubtaskMaxSteps {
+			t.Fatalf("executed tool calls = %d, want 1..%d", executed, searchSubtaskMaxSteps)
+		}
+		if runes == 0 || runes > 2500 {
+			t.Fatalf("worker brief runes = %d, want concise summary (1..2500)", runes)
+		}
+	})
+
+	t.Run("effort_scaling_first_step", func(t *testing.T) {
+		for _, tc := range []struct {
+			name     string
+			question string
+			wantSub  bool
+		}{
+			{"narrow_fact", "新版cursor用什么写的", false},
+			{"medium_direct_search", "那去谷歌的哪个团队？最有可能摸到大量的卡和无论是做infra还是运维还是说做模型预训练或者后训练", false},
+			{"broad_fanout_5_targets", "分别调研对比 Linear、Jira、Plane、Shortcut、YouTrack 这 5 款项目管理工具在 2026 年各自最新的自托管支持情况、免费版人数上限和 MCP 官方集成现状，不要猜。", true},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				tools, err := plugins.AgentToolsForPlatformWithGroupOverrides(cfg.Platform, plugins.ProfileOverrides(cfg.ID), PluginSettingOverrides{pluginSettingsProfileKey: {"profile_id": cfg.ID}})
+				if err != nil {
+					t.Fatal(err)
+				}
+				tools = append(NewBuiltInBrowserRenderer().AgentTools(), tools...)
+				tools = append(tools, newDianaSubtaskTool(rt, event))
+				registry := agent.NewToolRegistry(tools...)
+				defer registry.Close()
+				system := rt.systemPromptWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, registry)
+				probe := &firstTurnProbeProvider{client: client}
+				probeRT := NewRuntime(cfg.WithDefaults(), &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return probe, nil })
+				ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+				defer cancel()
+				started := time.Now()
+				_, _ = probeRT.generateReply(ctx, cfg.WithDefaults(), event, RelationshipPolicy{}, []llm.Message{
+					{Role: llm.RoleSystem, Content: system},
+					{Role: llm.RoleUser, Content: tc.question},
+				}, registry)
+				if probe.resp == nil {
+					t.Fatal("first planning turn did not return a response")
+				}
+				var chosen []string
+				usedSubtask := false
+				for _, call := range probe.resp.ToolCalls {
+					chosen = append(chosen, fmt.Sprintf("%s(%v)", call.Name, call.Arguments))
+					if call.Name == dianaSubtaskToolName {
+						usedSubtask = true
+					}
+					if call.Name == "tools_execute" && fmt.Sprint(call.Arguments["name"]) == dianaSubtaskToolName {
+						usedSubtask = true
+					}
+				}
+				t.Logf("case=%s elapsed=%s usedSubtask=%v calls=%v", tc.name, time.Since(started).Round(time.Millisecond), usedSubtask, chosen)
+				if usedSubtask != tc.wantSub {
+					t.Errorf("usedSubtask = %v, want %v (calls=%v)", usedSubtask, tc.wantSub, chosen)
+				}
+			})
+		}
+	})
+}
+
+// 全链路生产回放：验证取消默认 subtask 委派 + ToolOutputSchema 返回签名后，
+// 主代理在慢调研题、双来源对比调研与长历史 codemode 分页汇总中的耗时、轮数及零 Object.keys 探测。
+func TestLiveCodeModeOutputSchemaReplay(t *testing.T) {
+	if os.Getenv("DIANA_LIVE_CODEMODE_REPLAY") != "1" {
+		t.Skip("requires DIANA_LIVE_CODEMODE_REPLAY=1 and scratch replay files")
+	}
+	client := liveLLMClient(t)
+	botRaw, err := os.ReadFile(os.Getenv("DIANA_TEST_BOT_CONFIG"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var baseCfg BotConfig
+	if err := json.Unmarshal(botRaw, &baseCfg); err != nil {
+		t.Fatal(err)
+	}
+	pluginRaw, err := os.ReadFile(os.Getenv("DIANA_TEST_PLUGIN_STATES"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var states map[string]PersistedPluginState
+	if err := json.Unmarshal(pluginRaw, &states); err != nil || len(states) == 0 {
+		t.Fatal("missing production plugin states")
+	}
+
+	summarizeCalls := func(t *testing.T, label string, elapsed time.Duration, calls []map[string]any, reply string) (replyTurns int, usedSubtask, usedCodeMode, probedObjectKeys bool) {
+		t.Helper()
+		var seq []string
+		for idx, call := range calls {
+			purpose := fmt.Sprint(call["purpose"])
+			if purpose != "" && purpose != string(PurposeReply) {
+				continue
+			}
+			replyTurns++
+			tcs, _ := call["tool_calls"].([]llm.ToolCall)
+			for _, tc := range tcs {
+				argSummary := fmt.Sprint(tc.Arguments)
+				if tc.Name == agent.CodeModeToolName {
+					usedCodeMode = true
+					code := fmt.Sprint(tc.Arguments["code"])
+					if strings.Contains(code, "Object.keys") {
+						probedObjectKeys = true
+					}
+					t.Logf("[%s] turn=%d codemode script:\n%s", label, idx+1, code)
+					argSummary = fmt.Sprintf("code(%d chars)", len(code))
+				}
+				if tc.Name == dianaSubtaskToolName || (tc.Name == agent.ToolsExecuteToolName && fmt.Sprint(tc.Arguments["name"]) == dianaSubtaskToolName) {
+					usedSubtask = true
+				}
+				if len(argSummary) > 180 {
+					argSummary = argSummary[:180] + "..."
+				}
+				seq = append(seq, fmt.Sprintf("T%d:%s(%s)", replyTurns, tc.Name, argSummary))
+			}
+		}
+		t.Logf("[%s] elapsed=%s reply_turns=%d used_codemode=%v used_subtask=%v probed_object_keys=%v sequence=%v\nreply(%d runes):\n%s",
+			label, elapsed.Round(time.Millisecond), replyTurns, usedCodeMode, usedSubtask, probedObjectKeys, seq, len([]rune(reply)), reply)
+		return
+	}
+
+	for _, tc := range []struct {
+		name     string
+		prior    []llm.Message
+		question string
+	}{
+		{
+			name: "miku_google_teams_e2e",
+			prior: []llm.Message{
+				{Role: llm.RoleUser, Content: "想以后在大厂接触大规模算力集群做大模型训练或者底层基础架构"},
+				{Role: llm.RoleAssistant, Content: "那得瞄准核心训练和算力底座部门，很多外围业务组其实只调 API 摸不到大集群。"},
+			},
+			question: "那去谷歌的哪个团队？最有可能摸到大量的卡和无论是做infra还是运维还是说做模型预训练或者后训练",
+		},
+		{
+			name:     "codemode_two_docs_pipeline_e2e",
+			question: "帮我联网查一下 Cloudflare Agents SDK 的 Code Mode 和 @earendil-works/pi-codemode 各自是怎么把工具的参数与返回类型交给模型的，核对两边的官方文档或仓库说明后对比回答。",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := baseCfg.WithDefaults()
+			cfg.ModelRoles = nil
+			plugins := NewPluginManager(NewWebSearchPlugin(nil))
+			plugins.builtInBrowser = true
+			plugins.Restore(states)
+			recorder := &liveResearchRecordedClient{client: client}
+			rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return recorder, nil })
+			event := MessageEvent{
+				ProfileID: cfg.ID, ContextNamespace: cfg.ID, Platform: cfg.Platform,
+				Kind: EventKindGroup, GroupID: "902811542", SelfID: cfg.BotAccount,
+				UserID: "replay-user", SenderName: "群友", MessageID: "replay-" + tc.name,
+				Time: time.Now().Unix(), RawMessage: tc.question,
+				Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": tc.question}}},
+			}
+			rel := RelationshipPolicy{}
+			registry, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, rel, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer registry.Close()
+			head, tail := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, registry)
+			messages := []llm.Message{{Role: llm.RoleSystem, Content: head}}
+			messages = append(messages, tc.prior...)
+			messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: tail}, llm.Message{Role: llm.RoleUser, Content: tc.question})
+
+			ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+			defer cancel()
+			started := time.Now()
+			reply, err := rt.generateReply(ctx, cfg, event, rel, messages, registry)
+			elapsed := time.Since(started)
+			if err != nil {
+				t.Fatalf("generateReply failed: %v", err)
+			}
+			recorder.mu.Lock()
+			calls := append([]map[string]any(nil), recorder.calls...)
+			recorder.mu.Unlock()
+			_, usedSubtask, _, probedKeys := summarizeCalls(t, tc.name, elapsed, calls, reply)
+			if usedSubtask {
+				t.Errorf("%s unexpectedly delegated to subtask", tc.name)
+			}
+			if probedKeys {
+				t.Errorf("%s still wasted a turn probing Object.keys despite ToolOutputSchema", tc.name)
+			}
+			if strings.TrimSpace(reply) == "" {
+				t.Errorf("%s returned empty reply", tc.name)
+			}
+		})
+	}
+
+	t.Run("codemode_chained_search_render_script", func(t *testing.T) {
+		cfg := baseCfg.WithDefaults()
+		cfg.ModelRoles = nil
+		plugins := NewPluginManager(NewWebSearchPlugin(nil))
+		plugins.builtInBrowser = true
+		plugins.Restore(states)
+		recorder := &liveResearchRecordedClient{client: client}
+		rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return recorder, nil })
+		question := "用 codemode 写一段脚本一步串起来做完：先搜 Go 1.24 和 Go 1.23 的官方 Release Notes 地址，筛出 go.dev 的两篇官方链接后并行调用 browser_render 读取正文（find 填 Language|语言 或读开头），返回两边语言特性的变化再给我对比。"
+		event := MessageEvent{
+			ProfileID: cfg.ID, ContextNamespace: cfg.ID, Platform: cfg.Platform,
+			Kind: EventKindGroup, GroupID: "902811542", SelfID: cfg.BotAccount,
+			UserID: "replay-user", SenderName: "群友", MessageID: "replay-cm-chain",
+			Time: time.Now().Unix(), RawMessage: question,
+			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": question}}},
+		}
+		rel := RelationshipPolicy{}
+		registry, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, rel, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer registry.Close()
+		head, tail := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, registry)
+		messages := []llm.Message{
+			{Role: llm.RoleSystem, Content: head},
+			{Role: llm.RoleSystem, Content: tail},
+			{Role: llm.RoleUser, Content: question},
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		started := time.Now()
+		reply, err := rt.generateReply(ctx, cfg, event, rel, messages, registry)
+		elapsed := time.Since(started)
+		if err != nil {
+			t.Fatalf("generateReply failed: %v", err)
+		}
+		recorder.mu.Lock()
+		calls := append([]map[string]any(nil), recorder.calls...)
+		recorder.mu.Unlock()
+		_, usedSubtask, usedCodeMode, probedKeys := summarizeCalls(t, "codemode_chained_search_render_script", elapsed, calls, reply)
+		if !usedCodeMode {
+			t.Errorf("expected codemode to be invoked")
+		}
+		if usedSubtask {
+			t.Errorf("unexpected subtask delegation")
+		}
+		if probedKeys {
+			t.Errorf("codemode script probed Object.keys despite web_search/browser_render OutputSchema")
+		}
+	})
+
+	t.Run("codemode_chat_history_no_object_keys", func(t *testing.T) {
+		cfg := baseCfg.WithDefaults()
+		cfg.ModelRoles = nil
+		plugins := NewPluginManager()
+		recorder := &liveResearchRecordedClient{client: client}
+		rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return recorder, nil })
+		historyStore := newSemanticTimelineStore()
+		rt.SetMessageHistoryStore(historyStore)
+
+		loc := time.FixedZone("CST", 8*3600)
+		now := time.Now().In(loc)
+		morning := now.Add(-9 * time.Hour)
+		noon := now.Add(-6 * time.Hour)
+		afternoon := now.Add(-3 * time.Hour)
+		recent := now.Add(-30 * time.Minute)
+		groupID := "902811543"
+		addMsg := func(at time.Time, idx int, uid, name, text string) {
+			rt.remember(MessageEvent{
+				ProfileID: cfg.ID, ContextNamespace: cfg.ID, Platform: cfg.Platform,
+				Kind: EventKindGroup, GroupID: groupID, SelfID: cfg.BotAccount,
+				UserID: uid, SenderName: name, MessageID: fmt.Sprintf("hm-%d", idx),
+				Time: at.Unix(), RawMessage: text,
+				Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
+			})
+		}
+		seqID := 1
+		for i := 0; i < 150; i++ {
+			addMsg(morning.Add(time.Duration(i)*time.Minute), seqID, "u1", "阿凯", fmt.Sprintf("早上在排查 Cilium eBPF 跨节点路由丢包（第 %d 条），定位到编码隧道 MTU 1450 不一致导致大包分片被丢弃。", i+1))
+			seqID++
+		}
+		for i := 0; i < 150; i++ {
+			addMsg(noon.Add(time.Duration(i)*time.Minute), seqID, "u2", "小凛", fmt.Sprintf("中午大家在拼单买云南保山手冲咖啡豆水洗瑰夏和厌氧日晒豆（第 %d 条）。", i+1))
+			seqID++
+		}
+		for i := 0; i < 120; i++ {
+			addMsg(afternoon.Add(time.Duration(i)*time.Minute), seqID, "u5", "大卫", fmt.Sprintf("下午在测 PostgreSQL 18 异步 IO 子系统在 NVMe 上的随机读吞吐（第 %d 条）。", i+1))
+			seqID++
+		}
+		var recentCtx []llm.Message
+		for i := 0; i < 30; i++ {
+			at := recent.Add(time.Duration(i) * time.Minute)
+			txt := fmt.Sprintf("傍晚在聊周末去不去打羽毛球男双（第 %d 条）。", i+1)
+			addMsg(at, seqID, "u3", "老陈", txt)
+			if i >= 20 {
+				recentCtx = append(recentCtx, llm.Message{Role: llm.RoleUser, Content: fmt.Sprintf("[历史 %s] 老陈（u3）: %s", at.Format("2006-01-02 15:04:05"), txt)})
+			}
+			seqID++
+		}
+
+		question := "嘉然，把今天群里从早到晚完整的聊天记录全部翻完，精确统计阿凯、小凛、大卫、老陈各自发了多少条消息，并汇总早、中、下午、傍晚四个时段的话题"
+		event := MessageEvent{
+			ProfileID: cfg.ID, ContextNamespace: cfg.ID, Platform: cfg.Platform,
+			Kind: EventKindGroup, GroupID: groupID, SelfID: cfg.BotAccount,
+			UserID: "u4", SenderName: "路人甲", MessageID: "hm-cur",
+			Time: now.Unix(), RawMessage: question,
+			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": question}}},
+		}
+		rel := RelationshipPolicy{}
+		registry, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, rel, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer registry.Close()
+		head, tail := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, registry)
+		messages := []llm.Message{{Role: llm.RoleSystem, Content: head}}
+		messages = append(messages, recentCtx...)
+		messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: tail}, llm.Message{Role: llm.RoleUser, Content: question})
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+		defer cancel()
+		started := time.Now()
+		reply, err := rt.generateReply(ctx, cfg, event, rel, messages, registry)
+		elapsed := time.Since(started)
+		if err != nil {
+			t.Fatalf("generateReply failed: %v", err)
+		}
+		recorder.mu.Lock()
+		calls := append([]map[string]any(nil), recorder.calls...)
+		recorder.mu.Unlock()
+		_, _, _, probedKeys := summarizeCalls(t, "codemode_chat_history_no_object_keys", elapsed, calls, reply)
+		if probedKeys {
+			t.Errorf("chat_history codemode script probed Object.keys despite OutputSchema")
+		}
+		if !strings.Contains(reply, "Cilium") && !strings.Contains(reply, "MTU") && !strings.Contains(reply, "丢包") {
+			t.Errorf("summary missed morning Cilium/MTU topic:\n%s", reply)
+		}
+		if !strings.Contains(reply, "咖啡") && !strings.Contains(reply, "瑰夏") {
+			t.Errorf("summary missed noon coffee topic:\n%s", reply)
+		}
+	})
 }

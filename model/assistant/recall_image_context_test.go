@@ -328,6 +328,86 @@ func TestHistoryImageDescriptionWaitsForVisibleReplyWorker(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool { return provider.callCount() == 1 })
 }
 
+type slowVisionFastChatProvider struct {
+	visionRelease chan struct{}
+	mu            sync.Mutex
+	chatSawImage  bool
+}
+
+func (p *slowVisionFastChatProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	if llmUsagePurposeFromContext(ctx) == "image_description_cache" {
+		<-p.visionRelease
+		return &llm.GenerateResponse{Text: "慢速视觉模型后来补完的图片缓存描述"}, nil
+	}
+	for _, msg := range req.Messages {
+		for _, part := range msg.Parts {
+			if part.Type == llm.ContentPartImageURL {
+				p.mu.Lock()
+				p.chatSawImage = true
+				p.mu.Unlock()
+			}
+		}
+	}
+	return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "s1", Name: "send", Arguments: map[string]any{"text": "我已经直接看到原图啦"}}}}, nil
+}
+
+func TestMultimodalReplyBoundsForegroundImageDescriptionWaitAndPersistsAsync(t *testing.T) {
+	oldBudget := replyImageGroundingWaitBudget
+	replyImageGroundingWaitBudget = 40 * time.Millisecond
+	t.Cleanup(func() { replyImageGroundingWaitBudget = oldBudget })
+
+	imagePath, hash := writeRecallImageFixture(t)
+	store := newRecallImageTestStore()
+	provider := &slowVisionFastChatProvider{visionRelease: make(chan struct{})}
+	cfg := BotConfig{BotAccount: "bot", AgentEnabled: true, ImageInputMode: ImageInputModeAuto}
+	runtime := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	runtime.SetMessageHistoryStore(store)
+
+	event := MessageEvent{
+		Kind:       EventKindPrivate,
+		SelfID:     "bot",
+		UserID:     "u1",
+		MessageID:  "img-fast-reply",
+		RawMessage: "看看这张图",
+		Segments: []MessageSegment{
+			{Type: "text", Data: map[string]string{"text": "看看这张图"}},
+			{Type: "image", Data: map[string]string{"cached_file": imagePath, imageContentSHA256Key: hash}},
+		},
+	}
+
+	started := time.Now()
+	reply, err := runtime.replyTo(context.Background(), event, "看看这张图")
+	elapsed := time.Since(started)
+	if err != nil {
+		close(provider.visionRelease)
+		t.Fatalf("replyTo failed: %v", err)
+	}
+	if !strings.Contains(reply, "看到原图") {
+		close(provider.visionRelease)
+		t.Fatalf("unexpected reply = %q", reply)
+	}
+	if elapsed > 2*time.Second {
+		close(provider.visionRelease)
+		t.Fatalf("replyTo blocked on slow image description: elapsed=%s", elapsed)
+	}
+	provider.mu.Lock()
+	sawImage := provider.chatSawImage
+	provider.mu.Unlock()
+	if !sawImage {
+		close(provider.visionRelease)
+		t.Fatal("chat model did not receive raw image attachment")
+	}
+
+	// 放行后台识图后，描述仍会写入缓存库供后续历史与审核直接命中。
+	close(provider.visionRelease)
+	waitForCondition(t, 2*time.Second, func() bool {
+		rec, ok, _ := store.GetImageDescription(context.Background(), hash)
+		return ok && strings.Contains(rec.Description, "后来补完")
+	})
+}
+
 func recallImageEvent(messageID, path string) MessageEvent {
 	return MessageEvent{
 		Kind:      EventKindNotice,

@@ -565,3 +565,71 @@ func TestSubtaskBatchPagesAndReadIDContinues(t *testing.T) {
 		t.Fatal("没有的 id 应报错")
 	}
 }
+
+type runawaySearchSubtaskProvider struct {
+	mu       sync.Mutex
+	requests []llm.GenerateRequest
+}
+
+func (p *runawaySearchSubtaskProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.mu.Lock()
+	p.requests = append(p.requests, req)
+	call := len(p.requests)
+	p.mu.Unlock()
+	if req.ToolChoice == agent.FinalizeToolName {
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
+			ID:        fmt.Sprintf("send-%d", call),
+			Name:      agent.FinalizeToolName,
+			Arguments: map[string]any{"text": "达到步数预算后的核验简报：https://example.com/page-1"},
+		}}}, nil
+	}
+	return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
+		ID:        fmt.Sprintf("read-%d", call),
+		Name:      "browser_render",
+		Arguments: map[string]any{"url": fmt.Sprintf("https://example.com/page-%d", call)},
+	}}}, nil
+}
+
+// search Worker 遇到死磕检索时在 searchSubtaskMaxSteps 处停下，走无工具 send 收尾，
+// 不无限滚大上下文，也不把已拿到的证据丢成空错。
+func TestSearchSubtaskCapsToolCallsAndFinalizes(t *testing.T) {
+	provider := &runawaySearchSubtaskProvider{}
+	runtime := NewRuntime(BotConfig{BotAccount: "42", MaxBotConcurrency: 2}.WithDefaults(), nilChannel{}, NewPluginManager(&subtaskSearchFixturePlugin{}), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	out, err := tool.Run(ctx, map[string]any{"tasks": []any{
+		map[string]any{"id": "bounded", "mode": "search", "objective": "查证持续翻页任务"},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var batch subtaskBatchResult
+	if err := json.Unmarshal([]byte(out), &batch); err != nil {
+		t.Fatal(err)
+	}
+	if len(batch.Results) != 1 {
+		t.Fatalf("results = %#v", batch.Results)
+	}
+	got := batch.Results[0]
+	if got.Status != "completed" || !strings.Contains(got.Output, "核验简报") {
+		t.Fatalf("bounded result = %#v", got)
+	}
+	if got.ToolCalls != searchSubtaskMaxSteps {
+		t.Fatalf("tool calls = %d, want %d", got.ToolCalls, searchSubtaskMaxSteps)
+	}
+	if got.ModelTurns != searchSubtaskMaxSteps+1 {
+		t.Fatalf("model turns = %d, want %d", got.ModelTurns, searchSubtaskMaxSteps+1)
+	}
+	provider.mu.Lock()
+	last := provider.requests[len(provider.requests)-1]
+	provider.mu.Unlock()
+	if last.ToolChoice != agent.FinalizeToolName || len(last.Tools) != 1 || last.Tools[0].Name != agent.FinalizeToolName {
+		t.Fatalf("finalization request should force send only: choice=%q tools=%#v", last.ToolChoice, last.Tools)
+	}
+	if len(last.Messages) == 0 || !strings.Contains(last.Messages[len(last.Messages)-1].Content, searchSubtaskFinalizationPrompt) {
+		t.Fatalf("finalization prompt did not enforce compact brief: %#v", last.Messages[len(last.Messages)-1])
+	}
+}

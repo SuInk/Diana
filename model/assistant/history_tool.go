@@ -290,6 +290,31 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 	})
 }
 
+func (t *dianaChatHistoryTool) OutputSchema() map[string]any {
+	item := toolObjectSchema([]string{"sender"}, map[string]any{
+		"message_id":     map[string]any{"type": "string"},
+		"local_time":     map[string]any{"type": "string"},
+		"sender":         map[string]any{"type": "string"},
+		"sender_user_id": map[string]any{"type": "string"},
+		"text":           map[string]any{"type": "string"},
+	})
+	rank := toolObjectSchema([]string{"rank", "user_id", "count"}, map[string]any{
+		"rank":      map[string]any{"type": "integer"},
+		"user_id":   map[string]any{"type": "string"},
+		"user_name": map[string]any{"type": "string"},
+		"count":     map[string]any{"type": "integer"},
+	})
+	return toolObjectSchema([]string{"action", "total"}, map[string]any{
+		"action":         map[string]any{"type": "string"},
+		"total":          map[string]any{"type": "integer"},
+		"has_more":       map[string]any{"type": "boolean"},
+		"next_cursor":    map[string]any{"type": "string"},
+		"next_from_time": map[string]any{"type": "integer"},
+		"items":          map[string]any{"type": "array", "items": item},
+		"ranks":          map[string]any{"type": "array", "items": rank},
+	})
+}
+
 // chatHistoryFiltered 报告调用里有没有按条件查消息的参数。没写 operation 时，有就按
 // 条件查（search），没有才读最近消息或引用前后文。
 func chatHistoryFiltered(input map[string]any) bool {
@@ -1269,6 +1294,9 @@ func chatHistoryItem(event MessageEvent, configs ...BotConfig) dianaChatHistoryI
 func (t *dianaChatHistoryTool) crossGroupSearchError(ctx context.Context) error {
 	cfg := t.runtime.effectiveConfigForEvent(t.event)
 	if !boolValue(cfg.CrossGroupMemoryEnabled, false) {
+		if t.runtime.relationshipPolicy(ctx, t.event).Owner {
+			return fmt.Errorf("跨群记忆未开启，不能检索其他群；主人查看当前及跨平台机器人的活跃群与私聊请调 cross_platform(operation=\"sessions\")")
+		}
 		return fmt.Errorf("跨群记忆未开启，不能检索其他群")
 	}
 	switch t.event.Kind {

@@ -4168,13 +4168,33 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		event = r.prepareCurrentEventImages(ctx, event)
 	}
 	currentImageGrounding := strings.TrimSpace(event.replyAuditImageContext)
+	type asyncImageGrounding struct {
+		segments    []MessageSegment
+		description string
+	}
+	var (
+		groundingCh       chan asyncImageGrounding
+		groundingDeadline time.Time
+	)
 	// 图片文字识别插件在「仅识别文字」时自己会识别一遍，这里再同步识图一次就是白跑。
-	// 仅摘要模式照跑：描述进缓存，拼消息时直接命中，发送审核也要用它。
-	// 视觉理解关掉时不写描述，原图直接交给对话模型。
+	// 对话模型已经直收原图时，先读缓存，未命中则转后台识图与插件/预取/工具构建并行，
+	// 拼消息前只做有限时间等待（超时直接带原图先回，后台继续把描述落入缓存）。
 	if imageMode != ImageInputModeOff && r.chatModelReceivesImages(event) && hasImageSegment(event.Segments) && currentImageGrounding == "" {
-		event, currentImageGrounding = r.ensureReplyImageDescription(ctx, event)
-		if currentImageGrounding != "" {
-			event.replyAuditImageContext = currentImageGrounding
+		if cached := r.messageImageDescriptionText(ctx, event); cached != "" {
+			currentImageGrounding = cached
+			event.replyAuditImageContext = cached
+		} else if r.recallImageDescriptionStore() != nil {
+			groundingCh = make(chan asyncImageGrounding, 1)
+			groundingDeadline = time.Now().Add(replyImageGroundingWaitBudget)
+			bgEvent := cloneRecallEvents([]MessageEvent{event})[0]
+			parentNoCancel := context.WithoutCancel(ctx)
+			go func() {
+				defer recoverGoroutinePanic("runtime.asyncReplyImageDescription")
+				bgCtx, bgCancel := context.WithTimeout(parentNoCancel, time.Minute)
+				defer bgCancel()
+				enriched, desc := r.ensureReplyImageDescription(bgCtx, bgEvent)
+				groundingCh <- asyncImageGrounding{segments: enriched.Segments, description: desc}
+			}()
 		}
 	}
 	replyHistory := r.promptContextHistory(event, cfg)
@@ -4691,6 +4711,32 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 	}
 	currentMessage, imageOCRContext := r.imageOCRAdjustMessageWithContext(ctx, event, currentMessage)
+	if imageOCRContext == "" && imageTextModeFromContext(ctx) == nil && currentImageGrounding == "" && groundingCh != nil {
+		if wait := time.Until(groundingDeadline); wait <= 0 {
+			select {
+			case res := <-groundingCh:
+				event.Segments = res.segments
+				currentImageGrounding = strings.TrimSpace(res.description)
+				if currentImageGrounding != "" {
+					event.replyAuditImageContext = currentImageGrounding
+				}
+			default:
+			}
+		} else {
+			timer := time.NewTimer(wait)
+			select {
+			case res := <-groundingCh:
+				event.Segments = res.segments
+				currentImageGrounding = strings.TrimSpace(res.description)
+				if currentImageGrounding != "" {
+					event.replyAuditImageContext = currentImageGrounding
+				}
+			case <-timer.C:
+			case <-ctx.Done():
+			}
+			timer.Stop()
+		}
+	}
 	if imageOCRContext != "" {
 		event.replyAuditImageContext = imageOCRContext
 	} else if imageTextModeFromContext(ctx) != nil {
@@ -4803,7 +4849,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 						r.sendFinalizeReaction(sendCtx, event, reactionEmoji, reactionTarget)
 					}
 					if stickerQuery != "" {
-						r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
+						r.sendFinalizeStickerWithContext(sendCtx, event, stickerQuery, stickerSelectContext{
+							UserText: stickerSelectUserSummary(cleanText, currentImageGrounding),
+							Active:   true,
+						})
 					}
 					return nil
 				})
@@ -4870,6 +4919,19 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	// 回复疲劳只管正常生成的回复；插件直发的内容（链接解析之类）是对方要的东西，不走这一项。
 	ctx = withReplyFatigueAudit(ctx)
+	// 提前启动表情包检索与看图选图，和发送前审核、语气改写并行跑，不额外拉长首包耗时。
+	stickerQuery, stickerModelBefore := finalizeSticker.take()
+	stickerFirst := stickerReplyBefore(cfg.StickerReplyOrder, stickerModelBefore)
+	var preparedSticker *preparedFinalizeSticker
+	if stickerQuery != "" && !controlIntent.RefuseCurrent && !controlIntent.SuppressCurrentUser && nestedForwardPluginResponse(pluginResponses) == nil {
+		preparedSticker = r.startFinalizeSticker(ctx, event, stickerQuery, stickerSelectContext{
+			UserText:  stickerSelectUserSummary(cleanText, currentImageGrounding),
+			ReplyText: reply,
+			Before:    stickerFirst,
+			Active:    true,
+		})
+		defer preparedSticker.stop()
+	}
 	// maibot 的语气改写此时在后台跑着，审核拿草稿同时进行，放行后再换上改写稿。
 	// 没有要拦当前这条的判断时（关了账号安全审核），审核挪到发送之后，见
 	// prepareReplyAuditOrDefer。转发卡片那条路自己收尾，不挪。
@@ -4927,11 +4989,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		if stickerAllowed && reactionEmoji != "" {
 			r.sendFinalizeReaction(sendCtx, event, reactionEmoji, reactionTarget)
 		}
-		stickerQuery, stickerFirst := finalizeSticker.take()
-		stickerFirst = stickerReplyBefore(cfg.StickerReplyOrder, stickerFirst)
 		if stickerAllowed && stickerFirst {
-			r.sendFinalizeSticker(sendCtx, event, stickerQuery, true)
-			stickerQuery = ""
+			preparedSticker.deliver(sendCtx)
 		}
 		if err := sendCtx.Err(); err != nil {
 			return err
@@ -4942,8 +5001,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			return sendErr
 		}
 		r.applyReplyControlAfterSend(sendCtx, event, reply, controlIntent)
-		if stickerAllowed {
-			r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
+		if stickerAllowed && !stickerFirst {
+			preparedSticker.deliver(sendCtx)
 		}
 		return nil
 	})
@@ -5372,17 +5431,22 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 		req.Messages = mode.replaceImageParts(ctx, req.Messages)
 	}
 	// 工具中途带回的图也照样交给对话模型；只有语音还要走多模态那条路由。
+	// 联网细节复核只做证据核对，优先走回复辅助分组（未单独绑定时仍自动回落到对话分组）。
 	group := llm.GroupChat
 	if messagesContainAudio(req.Messages) {
 		group = llm.GroupVision
+	} else if llm.CallPurpose(ctx) == agent.ResearchDetailReviewPurpose {
+		group = llm.GroupReplyAssist
 	}
 	provider, err := p.providerForGroup(group)
 	if err != nil {
 		return nil, err
 	}
-	p.mu.Lock()
-	p.lastGroup = group
-	p.mu.Unlock()
+	if group == llm.GroupChat || group == llm.GroupVision {
+		p.mu.Lock()
+		p.lastGroup = group
+		p.mu.Unlock()
+	}
 	// Agent 每一轮的 ctx 来自 Runner，不带创建这个 provider 时的用途；补上它，
 	// 记账、调试轨迹和缓存键才认得出这是主回复，而不是落进 unlabeled。
 	ctx = withDefaultLLMUsagePurpose(ctx, llmUsagePurposeFromContext(p.ctx))

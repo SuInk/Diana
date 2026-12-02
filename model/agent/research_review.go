@@ -31,7 +31,7 @@ const (
 	researchReviewCurrentContextBudget = 6000
 	researchReviewHistoryContextBudget = 6000
 	researchReviewMaxImages            = 4
-	researchReviewReasoningFallback    = "low"
+	researchReviewReasoningFallback    = "minimal"
 )
 
 const researchReviewPrompt = `你在核对一条群聊机器人回复草稿的具体细节有没有出处。输入是近期上文、当前问题（含附带的图片/图片描述）与运行通知、本轮工具读到的内容（搜索候选、网页正文及其他工具结果）以及草稿。

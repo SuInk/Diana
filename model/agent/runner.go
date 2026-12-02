@@ -1130,7 +1130,7 @@ run:
 	}
 	messages = append(messages, llm.Message{
 		Role:    llm.RoleUser,
-		Content: finalizationInstruction(finishReason),
+		Content: finalizationInstruction(finishReason, r.cfg.FinalizationPrompt),
 	})
 	markLoopCacheBreakpoint(messages, stableCacheIndex)
 	finalizationRequest := llm.GenerateRequest{Messages: messages}
@@ -1416,7 +1416,7 @@ func toolObservationMessage(tool, output string, success bool, remaining int) st
 	return fmt.Sprintf("工具 %s 执行%s（剩余工具预算 %d）：\n%s\n\n%s", tool, status, max(remaining, 0), output, guidance)
 }
 
-func finalizationInstruction(reason string) string {
+func finalizationInstruction(reason, customTail string) string {
 	prefix := "当前阶段需要结束工具循环。"
 	switch reason {
 	case "tool_budget_exhausted":
@@ -1425,6 +1425,9 @@ func finalizationInstruction(reason string) string {
 		prefix = "动作协议连续多次无效，修正预算已经耗尽。"
 	case "finalization_reserved":
 		prefix = "剩余请求时间已保留给最终答复。"
+	}
+	if tail := strings.TrimSpace(customTail); tail != "" {
+		return prefix + tail
 	}
 	requirement := "现在禁止再调用任何工具；请仅根据已有工具结果 send 结束本轮"
 	return prefix + requirement + "。即使信息不完整，也要说明已确认的结果和限制；不要输出 tool 动作。content 只写面向用户的自然回答；用户询问观点是否正确时，应区分可直接判断的逻辑或措辞与需要外部证据的事实，不要因为部分事实未核实而拒绝回答整个问题。"
@@ -1462,12 +1465,16 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	// 描述里讲怎么写，这里讲什么时候该用。以前只写在描述里，生产上 codemode 只占工具
 	// 调用的 2～7%，模型一步一个调用地查历史、读网页，每步都要等它想一遍。
 	if hasTool(codeModeToolName) {
-		rules = append(rules, "- 用 codemode 合并多个独立调用（Promise.allSettled）、串起连续步骤或过滤大结果，别逐个单调。")
+		rule := "- 用 codemode 合并多个独立调用（Promise.allSettled）、串起连续步骤（如先搜再筛 URL 并行读页）或过滤大结果，别逐个单调。"
+		if coreReturns := r.coreToolOutputCatalog(hasTool); coreReturns != "" {
+			rule += "常驻工具返回：" + coreReturns + "。"
+		}
+		rules = append(rules, rule)
 	}
 	// 单个工具怎么用写在它自己的描述和参数说明里（docs/tool-descriptions.md）；这里只留
 	// 跨工具的选择和流程。
 	if hasTool(subtaskToolName) {
-		rules = append(rules, "- 调研默认交给 subtask（mode=search）：多方向一次 tasks 并行，只有一个方向也派一个 Worker，你只综合结论；仅一两个简单事实、前后依赖或需专属权限/上下文时才自己 web_search。")
+		rules = append(rules, "- 联网查证默认直接用 web_search（独立查询合进 queries 一次并行）和 browser_render（候选页合进 url+urls 一次并行读）；仅当同时盘点 4 个以上互不相关的独立目标、单轮读页会撑满上下文时，才交给 subtask（mode=search）按独立方向并行分摊。")
 	}
 	if hasTool("read_skill") {
 		// 条件只看工具在不在,不看当前有几个 skill:按 len(Skills()) 判定会让这一行
@@ -1563,6 +1570,28 @@ func (r *Runner) sharedToolPredicate() func(string) bool {
 		}
 		return r.cfg.SharedTools == nil || r.cfg.SharedTools[name] || r.loader == nil || r.loader.core[name]
 	}
+}
+
+// coreToolOutputCatalog 列出当前在场、且声明了返回结构的常驻工具（它们不在按需目录里，
+// 原生工具定义又只带 inputSchema，挂在 codemode 规则旁供脚本首轮直接按字段取）。
+func (r *Runner) coreToolOutputCatalog(hasTool func(string) bool) string {
+	if r.loader == nil {
+		return ""
+	}
+	var items []string
+	for _, name := range r.registry.PresentedNames() {
+		if !r.loader.core[name] || !hasTool(name) {
+			continue
+		}
+		tool, ok := r.registry.Get(name)
+		if !ok {
+			continue
+		}
+		if out := toolOutputSignature(tool); out != "" {
+			items = append(items, name+" => "+out)
+		}
+	}
+	return strings.Join(items, "；")
 }
 
 // speakerToolPrompt 是按发言者变化、放在历史之后的那一段：本轮工具预算、只有这位

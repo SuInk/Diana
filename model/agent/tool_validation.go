@@ -33,6 +33,26 @@ func snapshotToolSchema(tool Tool) (map[string]any, error) {
 	return snapshot, err
 }
 
+func snapshotToolOutputSchema(tool Tool) map[string]any {
+	typed, ok := tool.(ToolOutputSchema)
+	if !ok {
+		return nil
+	}
+	provided := typed.OutputSchema()
+	if len(provided) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(provided)
+	if err != nil {
+		return nil
+	}
+	var snapshot map[string]any
+	if json.Unmarshal(raw, &snapshot) != nil || len(snapshot) == 0 {
+		return nil
+	}
+	return snapshot
+}
+
 // Validate with a full JSON Schema implementation. External references fail closed:
 // loading a contract must never cause network requests to untrusted schema URLs.
 func validateToolInput(schema map[string]any, input map[string]any) error {

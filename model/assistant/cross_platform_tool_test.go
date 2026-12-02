@@ -6,8 +6,13 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 // crossPlatformFixture 是一个实例里同时跑 QQ 和 Telegram 两台机器人的运行时，
@@ -187,5 +192,244 @@ func TestCrossBotOperationsRequireTargetOwnership(t *testing.T) {
 	output, err := crossTool.Run(context.Background(), map[string]any{"operation": "bots"})
 	if err != nil || !strings.Contains(output, `"profile_id":"tg"`) || !strings.Contains(output, `"owned":false`) {
 		t.Fatalf("bots output=%s err=%v", output, err)
+	}
+}
+
+func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T) {
+	qq := newModerationTestChannel("owner")
+	tg := newModerationTestChannel("administrator")
+	other := newModerationTestChannel("other-owner")
+	multi := NewMultiChannel([]ChannelBinding{
+		{ProfileID: "qq", Platform: PlatformOneBotV11, Channel: qq},
+		{ProfileID: "tg", Platform: PlatformTelegram, Channel: tg},
+		{ProfileID: "other", Platform: PlatformOneBotV11, Channel: other},
+	})
+	qqCfg := BotConfig{ID: "qq", Name: "嘉然QQ", Platform: PlatformOneBotV11, Enabled: true, OwnerID: "owner", BotAccount: "10000"}
+	tgCfg := BotConfig{ID: "tg", Name: "嘉然TG", Platform: PlatformTelegram, Enabled: true, OwnerID: "77777", BotAccount: "20000", TelegramBotToken: "t"}
+	otherCfg := BotConfig{ID: "other", Name: "虹夏", Platform: PlatformOneBotV11, Enabled: true, OwnerID: "someone-else", BotAccount: "30000"}
+	r := NewRuntime(qqCfg, multi, NewDefaultPluginManager(), nil, nil, nil, nil)
+	r.SetProfiles(ProfileSet{Profiles: []BotConfig{qqCfg, tgCfg, otherCfg}})
+	r.SetIdentityLinkStore(newMemoryIdentityLinkStore())
+	if _, err := r.LinkIdentityAccounts(context.Background(),
+		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "owner"},
+		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "77777"}); err != nil {
+		t.Fatal(err)
+	}
+
+	loc := profileLocation("tg")
+	dayStart := time.Date(2026, 12, 2, 0, 0, 0, 0, loc)
+	yesterday := dayStart.Add(-3 * time.Hour).Unix()
+	t1 := dayStart.Add(70 * time.Minute).Unix()
+	t2 := dayStart.Add(155 * time.Minute).Unix()
+	t3 := dayStart.Add(210 * time.Minute).Unix()
+
+	r.remember(MessageEvent{
+		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
+		GroupID: "99999", GroupName: "昨日安静群", UserID: "u-old", SenderName: "老张", MessageID: "old-1", RawMessage: "昨天的话", Time: yesterday,
+	})
+	r.remember(MessageEvent{
+		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
+		GroupID: "10815", GroupName: "技术群", UserID: "u-1", SenderName: "不协和音程", MessageID: "m-1", RawMessage: "你的ttft很长", Time: t1,
+	})
+	r.remember(MessageEvent{
+		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
+		GroupID: "10815", GroupName: "技术群", UserID: "10000", SelfID: "10000", SenderName: "嘉然QQ", MessageID: "m-2", RawMessage: "冤枉啊", Time: t1 + 5,
+	})
+	r.remember(MessageEvent{
+		Kind: EventKindGroup, ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram,
+		GroupID: "-100440", GroupName: "TG 炼丹群", UserID: "u-tg", SenderName: "kati", MessageID: "m-3", RawMessage: "抢不到 T4", Time: t2,
+	})
+	r.remember(MessageEvent{
+		Kind: EventKindPrivate, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
+		UserID: "30831", SenderName: "Winter", MessageID: "m-4", RawMessage: "宝宝好累", Time: t3,
+	})
+	// 不属于当前主人的机器人消息不得漏出。
+	r.remember(MessageEvent{
+		Kind: EventKindPrivate, ProfileID: "other", ContextNamespace: "other", Platform: PlatformOneBotV11,
+		UserID: "secret-u", SenderName: "陌生人", MessageID: "m-5", RawMessage: "私密内容", Time: t3 + 10,
+	})
+
+	tgOwnerAsk := MessageEvent{
+		Kind: EventKindPrivate, MessageType: "private", ProfileID: "tg", ContextNamespace: "tg",
+		Platform: PlatformTelegram, UserID: "77777", SelfID: "20000", Time: dayStart.Add(220 * time.Minute).Unix(),
+	}
+	tool := newDianaCrossPlatformTool(r, tgOwnerAsk)
+
+	var _ agent.ToolOutputSchema = tool
+	schemaProps, _ := tool.OutputSchema()["properties"].(map[string]any)
+	for _, key := range []string{"bots", "sessions", "groups", "items"} {
+		if _, ok := schemaProps[key]; !ok {
+			t.Fatalf("OutputSchema missing %q", key)
+		}
+	}
+
+	raw, err := tool.Run(context.Background(), map[string]any{
+		"operation": "sessions",
+		"from_time": "2026-12-02 00:00:00",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var res struct {
+		OK           bool                        `json:"ok"`
+		SessionCount int                         `json:"session_count"`
+		Sessions     []dianaCrossPlatformSession `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(raw), &res); err != nil {
+		t.Fatalf("unmarshal=%v raw=%s", err, raw)
+	}
+	if !res.OK || res.SessionCount != 3 || len(res.Sessions) != 3 {
+		t.Fatalf("expected 3 active owned sessions today, got %d: %s", len(res.Sessions), raw)
+	}
+	if res.Sessions[0].Kind != "private" || res.Sessions[0].UserID != "30831" || res.Sessions[0].PeerName != "Winter" {
+		t.Fatalf("newest session = %#v", res.Sessions[0])
+	}
+	if res.Sessions[1].GroupID != "-100440" || res.Sessions[1].Platform != PlatformTelegram {
+		t.Fatalf("second session = %#v", res.Sessions[1])
+	}
+	if res.Sessions[2].GroupID != "10815" || !res.Sessions[2].BotReplied || res.Sessions[2].WindowMessageCount != 1 || len(res.Sessions[2].ActiveSenders) != 1 || res.Sessions[2].ActiveSenders[0].Sender != "不协和音程" {
+		t.Fatalf("third session = %#v", res.Sessions[2])
+	}
+	if strings.Contains(raw, "secret-u") || strings.Contains(raw, "陌生人") || strings.Contains(raw, "昨日安静群") {
+		t.Fatalf("sessions leaked unowned or out-of-window data: %s", raw)
+	}
+
+	// kind=private 只返回私聊。
+	privRaw, err := tool.Run(context.Background(), map[string]any{
+		"operation": "sessions",
+		"kind":      "private",
+		"from_time": "2026-12-02 00:00:00",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var privRes struct {
+		Sessions []dianaCrossPlatformSession `json:"sessions"`
+	}
+	if err := json.Unmarshal([]byte(privRaw), &privRes); err != nil || len(privRes.Sessions) != 1 || privRes.Sessions[0].UserID != "30831" {
+		t.Fatalf("private sessions = %s err=%v", privRaw, err)
+	}
+
+	// 指定不属于自己的机器人时直接拒绝。
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "sessions", "profile_id": "other"}); err == nil || !strings.Contains(err.Error(), "不是机器人 other 的主人") {
+		t.Fatalf("unowned sessions should fail, got %v", err)
+	}
+}
+
+func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
+	if os.Getenv("DIANA_LIVE_CROSS_PLATFORM_REPLAY") != "1" {
+		t.Skip("set DIANA_LIVE_CROSS_PLATFORM_REPLAY=1 and DIANA_LIVE_LLM=1 to run live cross_platform replay")
+	}
+	client := liveLLMClient(t)
+
+	qq := newModerationTestChannel("owner")
+	tg := newModerationTestChannel("administrator")
+	other := newModerationTestChannel("other-owner")
+	multi := NewMultiChannel([]ChannelBinding{
+		{ProfileID: "qq", Platform: PlatformOneBotV11, Channel: qq},
+		{ProfileID: "tg", Platform: PlatformTelegram, Channel: tg},
+		{ProfileID: "other", Platform: PlatformOneBotV11, Channel: other},
+	})
+	disabled := false
+	qqCfg := BotConfig{
+		ID: "qq", Name: "Diana", Platform: PlatformOneBotV11, Enabled: true,
+		OwnerID: "160867498", BotAccount: "625059815", AgentEnabled: true,
+	}.WithDefaults()
+	tgCfg := BotConfig{
+		ID: "tg", Name: "Diana", Platform: PlatformTelegram, Enabled: true,
+		OwnerID: "1061423117", BotAccount: "8916883923", TelegramBotToken: "t",
+		AgentEnabled: true, CrossGroupMemoryEnabled: &disabled,
+	}.WithDefaults()
+	otherCfg := BotConfig{
+		ID: "other", Name: "虹夏", Platform: PlatformQQOfficial, Enabled: true,
+		OwnerID: "99999999", BotAccount: "12321351",
+	}.WithDefaults()
+
+	recorder := &liveResearchRecordedClient{client: client}
+	rt := NewRuntime(tgCfg, multi, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return recorder, nil
+	})
+	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{qqCfg, tgCfg, otherCfg}})
+	rt.SetIdentityLinkStore(newMemoryIdentityLinkStore())
+	if _, err := rt.LinkIdentityAccounts(context.Background(),
+		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "160867498"},
+		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "1061423117"}); err != nil {
+		t.Fatal(err)
+	}
+
+	loc := time.FixedZone("CST", 8*3600)
+	dayStart := time.Date(2026, 12, 2, 0, 0, 0, 0, loc)
+	addEvent := func(ev MessageEvent) {
+		ev.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": ev.RawMessage}}}
+		rt.remember(ev)
+	}
+	addEvent(MessageEvent{
+		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
+		GroupID: "1085708921", GroupName: "比赛群", UserID: "1290264120", SenderName: "Γαβριήλ",
+		MessageID: "g1", RawMessage: "cn#99", Time: dayStart.Add(64 * time.Minute).Unix(),
+	})
+	addEvent(MessageEvent{
+		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
+		GroupID: "1081572710", GroupName: "Diana种子用户", UserID: "1811584423", SenderName: "不协和音程",
+		MessageID: "g2", RawMessage: "你的ttft很长", Time: dayStart.Add(69 * time.Minute).Unix(),
+	})
+	addEvent(MessageEvent{
+		Kind: EventKindGroup, ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram,
+		GroupID: "-1004402809405", GroupName: "TG炼丹群", UserID: "9299446978", SenderName: "kati",
+		MessageID: "g3", RawMessage: "小模型玩玩还行，大的趁早去抢 T4", Time: dayStart.Add(154 * time.Minute).Unix(),
+	})
+	addEvent(MessageEvent{
+		Kind: EventKindPrivate, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
+		UserID: "3083158904", SenderName: "Winter",
+		MessageID: "p1", RawMessage: "宝宝好累", Time: dayStart.Add(212 * time.Minute).Unix(),
+	})
+	addEvent(MessageEvent{
+		Kind: EventKindPrivate, ProfileID: "other", ContextNamespace: "other", Platform: PlatformQQOfficial,
+		UserID: "88888888", SenderName: "隔壁群友",
+		MessageID: "p2", RawMessage: "虹夏在吗", Time: dayStart.Add(215 * time.Minute).Unix(),
+	})
+
+	askTime := dayStart.Add(220*time.Minute + 40*time.Second)
+	event := MessageEvent{
+		Kind: EventKindPrivate, MessageType: "private", ProfileID: "tg", ContextNamespace: "tg",
+		Platform: PlatformTelegram, UserID: "1061423117", SelfID: "8916883923", SenderName: "error",
+		MessageID: "1157", Time: askTime.Unix(), RawMessage: "今天谁给你发消息了",
+		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "今天谁给你发消息了"}}},
+	}
+	rel := rt.relationshipPolicy(context.Background(), event)
+	registry, err := rt.newReplyAgentRegistry(context.Background(), tgCfg, event, rel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	head, tail := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, registry)
+	userLine := "【当前需要回复的消息】【私聊】【消息时间：2026-12-02 03:40:40（UTC+08:00）】【当前发言者】error（1061423117）\n今天谁给你发消息了"
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: head},
+		{Role: llm.RoleSystem, Content: tail},
+		{Role: llm.RoleUser, Content: userLine},
+	}
+	ctx := rt.withReplyIdentityPrivacyContext(context.Background(), event, nil)
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+
+	started := time.Now()
+	reply, err := rt.generateReply(ctx, tgCfg, event, rel, messages, registry)
+	elapsed := time.Since(started)
+	if err != nil {
+		t.Fatalf("generateReply failed: %v", err)
+	}
+	recorder.mu.Lock()
+	turns := len(recorder.calls)
+	recorder.mu.Unlock()
+	t.Logf("elapsed=%s model_turns=%d reply:\n%s", elapsed.Round(time.Millisecond), turns, reply)
+
+	for _, want := range []string{"Winter", "不协和音程", "kati"} {
+		if !strings.Contains(reply, want) {
+			t.Errorf("reply missed active sender %q:\n%s", want, reply)
+		}
+	}
+	if strings.Contains(reply, "一条消息都没有") || strings.Contains(reply, "隔壁群友") {
+		t.Errorf("reply either hallucinated empty groups or leaked unowned bot:\n%s", reply)
 	}
 }

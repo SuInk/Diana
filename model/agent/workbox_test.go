@@ -1078,3 +1078,41 @@ func TestScopeLegacyWorkPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestBoxRuntimeKeepsHealthyAvailabilityPastShortTTL(t *testing.T) {
+	previous := boxProbe
+	calls := 0
+	boxProbe = func(BoxConfig) (dockerRunner, string) {
+		calls++
+		return func(context.Context, dockerCall) dockerResult { return dockerResult{} }, ""
+	}
+	reset := func() {
+		boxAvailability.mu.Lock()
+		boxAvailability.checked = time.Time{}
+		boxAvailability.refreshing = false
+		boxAvailability.mu.Unlock()
+	}
+	reset()
+	t.Cleanup(func() {
+		boxProbe = previous
+		reset()
+	})
+
+	if ok, _ := BoxStatus(); !ok || calls != 1 {
+		t.Fatalf("first BoxStatus ok=%v calls=%d", ok, calls)
+	}
+	// 超过 30 秒但在 5 分钟健康窗口内时，不应在聊天关键路径再次同步阻塞起 docker 进程。
+	boxAvailability.mu.Lock()
+	boxAvailability.checked = time.Now().Add(-2 * time.Minute)
+	boxAvailability.mu.Unlock()
+	if ok, _ := BoxStatus(); !ok || calls != 1 {
+		t.Fatalf("healthy BoxStatus within 5m re-probed synchronously: ok=%v calls=%d", ok, calls)
+	}
+	// 超过 5 分钟后重新同步探测。
+	boxAvailability.mu.Lock()
+	boxAvailability.checked = time.Now().Add(-6 * time.Minute)
+	boxAvailability.mu.Unlock()
+	if ok, _ := BoxStatus(); !ok || calls != 2 {
+		t.Fatalf("expired healthy BoxStatus did not re-probe: ok=%v calls=%d", ok, calls)
+	}
+}

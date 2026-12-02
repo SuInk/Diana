@@ -315,7 +315,7 @@ let plugins: PluginState[] = [
     installed: true, enabled: true, settings: { default_interval_seconds: 60 }, secrets_configured: { github_token: true }
   },
   {
-    manifest: { id: "official.sticker-sender", name: "表情包发送", version: "0.2.4", description: "启用内置 Agent 后，从持久表情资产库中检索候选，按当前语义选一张发送。", official: true, built_in: true, permissions: ["message:read", "message:send"], settings: [{ key: "history_limit", label: "每个范围候选上限", type: "number", default: 1000 }, { key: "search_results", label: "候选返回数量", type: "number", default: 8 }, { key: "share_groups", label: "跨群共享表情包", description: "在一个群里收到的表情包，到别的群也能发。默认开启，不会跨机器人配置。", type: "bool", default: true }, { key: "share_private", label: "跨私聊共享表情包", description: "私聊里收到的表情包，到群里和别的私聊也能发。默认开启，不会暴露来源用户。", type: "bool", default: true }] },
+    manifest: { id: "official.sticker-sender", name: "表情包发送", version: "0.2.5", description: "启用内置 Agent 后，从持久表情资产库中检索候选，按当前语义选一张发送。", official: true, built_in: true, permissions: ["message:read", "message:send"], settings: [{ key: "history_limit", label: "每个范围候选上限", type: "number", default: 1000 }, { key: "search_results", label: "候选返回数量", type: "number", default: 8 }, { key: "share_groups", label: "跨群共享表情包", description: "在一个群里收到的表情包，到别的群也能发。默认开启，不会跨机器人配置。", type: "bool", default: true }, { key: "share_private", label: "跨私聊共享表情包", description: "私聊里收到的表情包，到群里和别的私聊也能发。默认开启，不会暴露来源用户。", type: "bool", default: true }] },
     installed: true, enabled: true
   },
   {

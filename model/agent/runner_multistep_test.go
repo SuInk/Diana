@@ -41,7 +41,7 @@ func TestSystemPromptExplicitlyTriggersParallelSubtasks(t *testing.T) {
 		t.Fatal(err)
 	}
 	prompt := runner.systemPrompt()
-	for _, want := range []string{"调研默认交给 subtask（mode=search）", "一次 tasks 并行", "只有一个方向也派一个 Worker", "才自己 web_search"} {
+	for _, want := range []string{"联网查证默认直接用 web_search", "browser_render", "4 个以上互不相关的独立目标", "subtask（mode=search）"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("subtask trigger rule missing %q: %s", want, prompt)
 		}
