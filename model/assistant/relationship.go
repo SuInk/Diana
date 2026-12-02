@@ -119,7 +119,6 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		dianaChatHistoryToolName:   true,
 		dianaMemoryToolName:        true,
 		dianaHistoryImagesToolName: true,
-		dianaRemoteImageToolName:   true,
 		// 只发 MCP 这一轮交出来的媒体，不碰本机文件；能调哪些 MCP 另有成员放行名单管。
 		dianaMCPMediaToolName: true,
 		"telegram_images":     true,
@@ -143,8 +142,6 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		dianaFileDeliveryToolName: true,
 		// 同插件的渲染：页面在断网的一次性浏览器里跑，碰不到本地文件和命令。
 		dianaRenderMediaToolName: true,
-		// 查图是不是 AI 生成的只读图片元数据，不碰本地文件和命令；群里人人都会问。
-		dianaAIImageDetectToolName: true,
 		// 下面三个出图工具要不要给群里用，都由按群生效的插件开关决定，不必再按
 		// 身份挡一次：render 要「网页渲染」开着才画得出来，和 render_media 共用同一套
 		// 净化与沙盒；关系图插件停用时不挂，且只读本群数据；以图搜图会把图片传给
@@ -165,7 +162,6 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		// 屏蔽名单和回复门槛一样按群管理：工具里自己核验主人或实时核验的群管理员，
 		// 名单外的人调用只会被拒绝。不收录的话群主想屏蔽人就得去找机器人主人。
 		replyBlockToolName:     true,
-		avatarMatchToolName:    true,
 		groupDirectoryToolName: true,
 		dianaPlatformToolName:  true,
 		dianaImageToolName:     true,

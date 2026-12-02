@@ -4,13 +4,25 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
+	"image"
+	"image/png"
 	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/llm"
 )
+
+func minimalTestPNG(t *testing.T) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
 
 // 路由请求里当前消息只出现一次，标着 current="true"。
 func TestProactiveRouterPayloadCarriesCurrentTextOnce(t *testing.T) {
@@ -69,7 +81,7 @@ func TestProactiveRouterAttachesImageAtLowDetail(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
-	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(aiImageTestPNG(t))
+	dataURL := "data:image/png;base64," + base64.StdEncoding.EncodeToString(minimalTestPNG(t))
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "message-1",
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": dataURL}}}}
 	runtime.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: event, Text: "[图片]"}})

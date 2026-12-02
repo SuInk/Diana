@@ -308,23 +308,11 @@ func TestLocalAttachmentValidatesSniffedImageType(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "logo.svg"), []byte(`<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"></svg>`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	view := &dianaLocalAttachmentTool{view: true}
-	_, err := view.Run(context.Background(), map[string]any{"path": "fake.png"})
-	if err == nil || !strings.Contains(err.Error(), "不是图片") {
-		t.Fatalf("内容不是图片的 .png 应被拒绝: %v", err)
-	}
-	if len(view.ToolResultParts("")) != 0 {
-		t.Fatal("被拒绝时不能附上任何画面")
-	}
 	send := &dianaLocalAttachmentTool{}
 	if _, err := send.Run(context.Background(), map[string]any{"path": "fake.png", "mode": "image"}); err == nil || !strings.Contains(err.Error(), "mode=file") {
 		t.Fatalf("send_attachment mode=image 发假图片应被拒绝: %v", err)
 	}
-	// SVG 看图走栅格化；「网页渲染」没开时给出清楚的报错，而不是把源码当图片塞给模型。
-	if _, err := view.Run(context.Background(), map[string]any{"path": "logo.svg"}); err == nil || !strings.Contains(err.Error(), "网页渲染") {
-		t.Fatalf("svg 看图: %v", err)
-	}
-	if _, err := view.Run(context.Background(), map[string]any{"path": "logo.png"}); err == nil || !strings.Contains(err.Error(), "logo.svg") {
+	if _, err := send.Run(context.Background(), map[string]any{"path": "logo.png", "mode": "image"}); err == nil || !strings.Contains(err.Error(), "logo.svg") {
 		t.Fatalf("找不到时应提示同名文件: %v", err)
 	}
 }

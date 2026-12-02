@@ -18,8 +18,8 @@ import (
 // 隔离全交给容器（见 agent/workbox.go）。要动宿主机的事走 host_access。
 
 const (
-	boxCommandToolName = "run_command"
-	boxResetToolName   = "box_reset"
+	boxCommandToolName = "bash"
+	boxResetToolName   = "sh_reset"
 )
 
 // boxAvailable 判断这台机器能不能起 work box。测试里替换它，免得结果取决于跑测试的

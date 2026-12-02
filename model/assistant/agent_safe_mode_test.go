@@ -261,7 +261,7 @@ func TestSafeModeDisablesEveryRuleForOwner(t *testing.T) {
 			t.Fatalf("%s 的只读操作被拦了: %v", tool, err)
 		}
 	}
-	if summary := registry.DisabledSummary(); !strings.Contains(summary, "run_command") || !strings.Contains(summary, agentSafeModeDisabledMessage) {
+	if summary := registry.DisabledSummary(); !strings.Contains(summary, "bash") || !strings.Contains(summary, agentSafeModeDisabledMessage) {
 		t.Fatalf("提示词里的停用清单 = %q", summary)
 	}
 }

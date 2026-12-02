@@ -167,14 +167,6 @@ func flattenLLMImageGroups(groups [][]string) []string {
 	return out
 }
 
-func fetchImageAsDataURL(ctx context.Context, imageURL string) (string, error) {
-	urls, err := fetchImageAsDataURLs(ctx, imageURL)
-	if err != nil || len(urls) == 0 {
-		return "", err
-	}
-	return urls[0], nil
-}
-
 func fetchImageAsDataURLs(ctx context.Context, imageURL string) ([]string, error) {
 	body, contentType, err := downloadImageBytesWithLimit(ctx, imageURL, maxLLMImageSourceBytes)
 	if err != nil {

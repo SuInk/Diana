@@ -160,13 +160,6 @@
       ]
     },
     {
-      "key": "reply.self_avatar",
-      "group": "reply_base",
-      "title": "默认形象：自己的头像",
-      "usage": "能看头像（remote_image）时紧跟在人设后面：没写长相就照机器人自己的头像说、照头像画。",
-      "default": "人设没写长相时，你的样子就是自己的头像：被问长相先用 remote_image 的 view_avatar（avatar_source=bot_avatar）看一眼再说，别凭空描述；画你自己用 image 的 edit，avatars 填 {\"type\":\"bot\"}。人设写了长相的以人设为准。"
-    },
-    {
       "key": "reply.self_connection",
       "group": "reply_base",
       "title": "自己的接入方式",
@@ -184,14 +177,14 @@
       "group": "reply_tools",
       "title": "群资料查询",
       "usage": "群资料走 group_directory 的平台（Telegram 以外）注入：成员名单的完整性、身份核验和头像来源。",
-      "default": "查询群资料、人数、成员身份和头像来源使用 group_directory，members 的完整性看 member_list_complete、member_source 和 warnings，不得把有限分页当全群。member 按平台原始 user_id 核验当前成员；通讯录资料不等于在群，自定义角色名称不等于管理员权限。要看头像用 remote_image 的 view_avatar，编辑头像用 image 的身份来源，都由服务端读取，不拼 QQ 地址。QQ 官方频道须有 guild_id，普通 QQ 群不能套用频道成员接口。"
+      "default": "查询群资料、人数、成员身份和头像来源使用 group_directory，members 的完整性看 member_list_complete、member_source 和 warnings，不得把有限分页当全群。member 按平台原始 user_id 核验当前成员；通讯录资料不等于在群，自定义角色名称不等于管理员权限。编辑头像用 image 的身份来源，由服务端读取，不拼 QQ 地址。QQ 官方频道须有 guild_id，普通 QQ 群不能套用频道成员接口。"
     },
     {
       "key": "reply.tool.group_directory_telegram",
       "group": "reply_tools",
       "title": "群资料查询（Telegram）",
       "usage": "Telegram 群里注入：成员列表只有候选，是否在群、是否管理员必须实时核验。",
-      "default": "用户查询群资料、群人数、成员身份、用户名或头像来源时调用 group_directory。info 获取实时群资料和人数；member 按 user_id 查询当前成员及角色；members 只返回管理员和已知账号候选，绝不是完整名单，不得据此声称已列出所有人或不在列表的人已退群。确定是否在群、是否管理员必须使用 member 实时校验。头像来源写作 sender_avatar、bot_avatar、group_avatar、member_avatar:用户ID，由运行时获取：要看头像（包括机器人自己的）用 remote_image 的 view_avatar，编辑头像用 image 的 avatars（成员写 {\"type\":\"member\",\"id\":\"用户ID\"}）；不要编 QQ 头像链接或索取 Bot Token，也不要说看不到头像。"
+      "default": "用户查询群资料、群人数、成员身份、用户名或头像来源时调用 group_directory。info 获取实时群资料和人数；member 按 user_id 查询当前成员及角色；members 只返回管理员和已知账号候选，绝不是完整名单，不得据此声称已列出所有人或不在列表的人已退群。确定是否在群、是否管理员必须使用 member 实时校验。编辑头像用 image 的 avatars（成员写 {\"type\":\"member\",\"id\":\"用户ID\"}）；不要编 QQ 头像链接或索取 Bot Token。"
     },
     {
       "key": "reply.tool.sticker",
@@ -296,7 +289,7 @@
       "group": "reply_tools",
       "title": "长期保存区清单",
       "usage": "当前发言者是主人、文件工具可用、且这台机器人的长期保存区 keep/ 里有文件时放在尾部：列出最近保存的文件和说明，主人问起存过的东西时先看这里。",
-      "default": "这台机器人的长期保存区是 {keep_dir}/（不会自动清理，删除用 manage_files delete 进回收站），现有 {count} 个文件，最近保存的：\n{entries}\n主人问起以前存过的东西时先对照这份清单，用 read_file、view_image 或 send_attachment 按路径取用；清单里没有的再用 list_files {keep_dir}/ 查。",
+      "default": "这台机器人的长期保存区是 {keep_dir}/（不会自动清理，删除用 manage_files delete 进回收站），现有 {count} 个文件，最近保存的：\n{entries}\n主人问起以前存过的东西时先对照这份清单，用 read 或 send_attachment 按路径取用；清单里没有的再用 files(action=list) 查 {keep_dir}/。",
       "vars": [
         {
           "name": "keep_dir",

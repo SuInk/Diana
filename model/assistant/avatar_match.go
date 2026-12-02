@@ -365,7 +365,7 @@ func (r *Runtime) avatarMatchAnnotation(ctx context.Context, event MessageEvent)
 		storeAvatarAnnotation(cacheKey, event.GroupID, "")
 		return ""
 	}
-	annotation := fmt.Sprintf("【头像匹配】当前图片与群成员 %s（user_id=%s）的头像本地逐像素比对一致（分数 %.2f，第二名 %.2f）。这是本地比对结果，不是看图猜的；要复核可调 match_avatar。",
+	annotation := fmt.Sprintf("【头像匹配】当前图片与群成员 %s（user_id=%s）的头像本地逐像素比对一致（分数 %.2f，第二名 %.2f）。这是本地比对结果，不是看图猜的。",
 		match.DisplayName, match.UserID, match.Score, match.RunnerUpScore)
 	storeAvatarAnnotation(cacheKey, event.GroupID, annotation)
 	return annotation

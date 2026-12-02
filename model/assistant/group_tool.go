@@ -19,19 +19,18 @@ type dianaGroupTool struct {
 }
 
 type dianaGroupResult struct {
-	MemberListComplete *bool                   `json:"member_list_complete,omitempty"`
-	MemberSource       string                  `json:"member_source,omitempty"`
-	MemberCountKnown   *bool                   `json:"member_count_known,omitempty"`
-	Warnings           []string                `json:"warnings,omitempty"`
-	OK                 bool                    `json:"ok"`
-	Action             string                  `json:"action"`
-	Message            string                  `json:"message,omitempty"`
-	Group              *OneBotGroupInfo        `json:"group,omitempty"`
-	Members            []dianaGroupMemberItem  `json:"members,omitempty"`
-	AvatarMatch        *groupMemberAvatarMatch `json:"avatar_match,omitempty"`
-	Total              int                     `json:"total,omitempty"`
-	GroupTotal         int                     `json:"group_total,omitempty"`
-	Limited            bool                    `json:"limited,omitempty"`
+	MemberListComplete *bool                  `json:"member_list_complete,omitempty"`
+	MemberSource       string                 `json:"member_source,omitempty"`
+	MemberCountKnown   *bool                  `json:"member_count_known,omitempty"`
+	Warnings           []string               `json:"warnings,omitempty"`
+	OK                 bool                   `json:"ok"`
+	Action             string                 `json:"action"`
+	Message            string                 `json:"message,omitempty"`
+	Group              *OneBotGroupInfo       `json:"group,omitempty"`
+	Members            []dianaGroupMemberItem `json:"members,omitempty"`
+	Total              int                    `json:"total,omitempty"`
+	GroupTotal         int                    `json:"group_total,omitempty"`
+	Limited            bool                   `json:"limited,omitempty"`
 	// Page 是 members 的分页：Total 是匹配人数，装不下的整条留到下一页。
 	Page *toolResultPage `json:"page,omitempty"`
 }
@@ -60,24 +59,18 @@ func newDianaGroupTool(runtime *Runtime, event MessageEvent) *dianaGroupTool {
 }
 
 func (t *dianaGroupTool) Name() string {
-	return t.runtime.groupToolName(t.event)
+	return groupDirectoryToolName
 }
 
 func (t *dianaGroupTool) Description() string {
-	if !t.runtime.groupToolUsesPlatform(t.event) {
-		return t.runtime.groupToolPrompt(t.event, t.runtime.effectiveConfigForEvent(t.event)) + " 只读；回复设置用 bot_config。match_avatar 只比对能核验的成员头像，不代表全群。"
-	}
-	return `把当前或被引用消息里的图与本地群成员头像做模式比对，找出是谁的头像，不凭视觉猜身份；没附原图也照调，没调过不能说匹配失败。只读；群资料和成员人数以 platform 实时结果为准，回复设置用 bot_config。`
+	return t.runtime.groupToolPrompt(t.event, t.runtime.effectiveConfigForEvent(t.event)) + " 只读；回复设置用 bot_config。"
 }
 
 // InputSchema 声明参数契约。取值范围引用与校验同一份常量。
 func (t *dianaGroupTool) InputSchema() map[string]any {
-	if t.runtime.groupToolUsesPlatform(t.event) {
-		return toolObjectSchema([]string{"operation"}, map[string]any{"operation": toolEnumParam("本地头像匹配", "match_avatar")})
-	}
 	return toolObjectSchema([]string{"operation"}, map[string]any{
-		"operation": toolEnumParam("info 群资料；members 检索成员；member 实时核验；match_avatar 头像比对",
-			"info", "members", "member", "match_avatar"),
+		"operation": toolEnumParam("info 群资料；members 检索成员；member 实时核验",
+			"info", "members", "member"),
 		"user_id":                toolStringParam("member：要核验的账号，勿凭昵称猜"),
 		"query":                  toolStringParam("members：按群名片、昵称或账号筛选"),
 		"exclude_current_sender": toolBoolParam("members：排除当前发言者"),
@@ -98,7 +91,7 @@ func (t *dianaGroupTool) Run(ctx context.Context, input map[string]any) (string,
 	if operation == "" {
 		operation = "members"
 	}
-	if t.runtime.groupToolUsesPlatform(t.event) && operation != "match_avatar" && operation != "avatar_match" {
+	if t.runtime.groupToolUsesPlatform(t.event) {
 		return "", fmt.Errorf("群资料和成员查询请使用 platform；回复设置请使用 bot_config")
 	}
 	switch operation {
@@ -125,24 +118,8 @@ func (t *dianaGroupTool) Run(ctx context.Context, input map[string]any) (string,
 		})
 	case "members", "list", "search", "resolve":
 		return t.listMembers(ctx, input)
-	case "match_avatar", "avatar_match":
-		match, err := t.runtime.matchCurrentGroupMemberAvatar(ctx, t.event)
-		if err != nil {
-			return "", err
-		}
-		subject := "当前图片"
-		if match.ImageSource == "quoted_message" {
-			subject = "被引用消息里的图片"
-		}
-		message := subject + "未达到可靠的群成员头像匹配阈值。"
-		if match.Matched {
-			message = fmt.Sprintf("%s与群成员 %s 的头像匹配。", subject, match.DisplayName)
-		}
-		return marshalDianaGroupResult(dianaGroupResult{
-			OK: true, Action: "match_avatar", Message: message, AvatarMatch: &match, Limited: !match.CandidatesComplete,
-		})
 	default:
-		return "", fmt.Errorf("operation 必须是 info、members、member 或 match_avatar；回复设置使用 bot_config")
+		return "", fmt.Errorf("operation 必须是 info、members 或 member；回复设置使用 bot_config")
 	}
 }
 

@@ -83,9 +83,9 @@ func TestCodeModeToolIsResident(t *testing.T) {
 	}
 }
 
-// web_search 直接给：按需时要套一层 tools_execute，swe-2 常常干脆不搜就答。
+// search 族（含 web_search 和 browser_render）直接常驻，避免套一层 tools_execute。
 func TestWebSearchToolIsResident(t *testing.T) {
-	if !slices.Contains(replyAgentCoreTools, agent.WebSearchToolName) || slices.Contains(replyFeaturedTools, agent.WebSearchToolName) {
+	if !slices.Contains(replyAgentCoreTools, agent.SearchFamilyName) || slices.Contains(replyFeaturedTools, agent.WebSearchToolName) {
 		t.Fatalf("core=%v featured=%v", replyAgentCoreTools, replyFeaturedTools)
 	}
 }

@@ -165,18 +165,27 @@ func TestLocalAttachmentViewAndDocumentUpload(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "photo.png"), img.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	view := &dianaLocalAttachmentTool{view: true}
-	ctx := context.Background()
-	if _, err := view.Run(ctx, map[string]any{"path": "photo.png"}); err != nil {
+	reg, err := agent.NewDefaultToolRegistry(agent.Config{WorkDir: root})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if len(view.ToolResultParts("")) != 1 {
+	defer reg.Close()
+	readTool, ok := reg.Get("read")
+	if !ok {
+		t.Fatal("read tool missing")
+	}
+	reader := readTool.(agent.ToolResultPartsTool)
+	ctx := context.Background()
+	if _, err := readTool.Run(ctx, map[string]any{"path": "photo.png"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(reader.ToolResultParts("")) != 1 {
 		t.Fatal("missing visual attachment")
 	}
-	if _, err := view.Run(ctx, map[string]any{"path": "missing.png"}); err == nil {
+	if _, err := readTool.Run(ctx, map[string]any{"path": "missing.png"}); err == nil {
 		t.Fatal("missing file accepted")
 	}
-	if len(view.ToolResultParts("")) != 0 {
+	if len(reader.ToolResultParts("")) != 0 {
 		t.Fatal("stale image after failure")
 	}
 	var received []byte
@@ -322,10 +331,7 @@ func TestLocalAttachmentUncommonFileTypeUploads(t *testing.T) {
 
 func TestLocalAttachmentToolsRemainOwnerOnly(t *testing.T) {
 	allowed := (RelationshipPolicy{}).allowedAgentToolNames()
-	if allowed["view_image"] || allowed["send_attachment"] {
+	if allowed["read"] || allowed["send_attachment"] {
 		t.Fatal("local tools exposed to group members")
-	}
-	if !allowed[dianaRemoteImageToolName] {
-		t.Fatal("remote image tool missing")
 	}
 }

@@ -241,16 +241,15 @@ func TestTelegramPrivateGroupAvatarRequiresRequesterMembership(t *testing.T) {
 	}
 }
 
-// 平台接口开着时群资料和成员只走 platform：群工具只剩头像匹配，名字也随之变成
-// match_avatar，模型不会同时看到两个能查群成员的工具。
+// 平台接口开着时群资料和成员只走 platform：不再注册 group_directory，模型不会同时看到两个能查群成员的工具。
 func TestGroupToolDefersToPlatformInterface(t *testing.T) {
 	for _, platform := range []string{PlatformTelegram, PlatformOneBotV11} {
 		r := NewRuntime(BotConfig{Platform: platform}, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 		event := MessageEvent{Platform: platform, Kind: EventKindGroup, GroupID: "-1001"}
-		tool := newDianaGroupTool(r, event)
-		if tool.Name() != avatarMatchToolName {
-			t.Fatalf("%s group tool = %q, want %q", platform, tool.Name(), avatarMatchToolName)
+		if !r.groupToolUsesPlatform(event) {
+			t.Fatalf("%s expected groupToolUsesPlatform = true", platform)
 		}
+		tool := newDianaGroupTool(r, event)
 		if _, err := tool.Run(context.Background(), map[string]any{"operation": "members"}); err == nil || !strings.Contains(err.Error(), "platform") {
 			t.Fatalf("%s members err = %v, want redirect to platform", platform, err)
 		}

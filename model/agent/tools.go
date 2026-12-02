@@ -6,6 +6,7 @@ package agent
 import (
 	"bufio"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -582,7 +583,7 @@ func (r *ToolRegistry) RegisterBrowserTools(root string, cfg Config) {
 // sandboxBrowserFamilyDescription 是群友拿到的 browser：不带登录态的公网沙箱，同一个
 // 会话里前后几轮共用同一个页面。browser_render 只读一次、不能点，答题、小游戏、翻页
 // 这类要在页面上一步步操作的事要用它。
-const sandboxBrowserFamilyDescription = "操作不带登录态的公网沙箱浏览器，同一个会话里一直是同一个页面，可以一步步点下去：测试题、小游戏、表单、要点「下一页」「展开」的页面都用它，browser_render 只能读一次、不能点。每步结果带 elements 清单，形如 [3]<button>开始测试</button>，click/type 填 index 按编号操作；截图上的编号框和清单对应，画在 canvas 上的内容看截图按 x/y 点。嵌入的 iframe 也会列出来。"
+const sandboxBrowserFamilyDescription = "操作不带登录态的公网沙箱浏览器，同一个会话里一直是同一个页面，可以一步步点下去：测试题、小游戏、表单、要点「下一页」「展开」的页面都用它，search(action=read) 只能读一次、不能点。每步结果带 elements 清单，形如 [3]<button>开始测试</button>，click/type 填 index 按编号操作；截图上的编号框和清单对应，画在 canvas 上的内容看截图按 x/y 点。嵌入的 iframe 也会列出来。"
 
 // BrowserToolFamilyName 是交互式浏览器对模型呈现的工具名。
 const BrowserToolFamilyName = "browser"
@@ -602,7 +603,7 @@ func BrowserToolFamily() ToolFamily {
 	}
 	return ToolFamily{
 		Name:        BrowserToolFamilyName,
-		Description: "操作带登录态的交互式浏览器：打开页面、读正文、点击、输入、截图、管理标签页。只是读公开网页用 browser_render，要登录态或要在页面上操作时才用这个。",
+		Description: "操作带登录态的交互式浏览器：打开页面、读正文、点击、输入、截图、管理标签页。只是读公开网页用 search(action=read)，要登录态或要在页面上操作时才用这个。",
 		Members: []ToolFamilyMember{
 			{Action: "open", Tool: "browser_open"},
 			{Action: "text", Tool: "browser_text"},
@@ -634,6 +635,24 @@ var InteractiveBrowserToolNames = []string{
 	"browser_select", "browser_wait", "browser_eval",
 }
 
+// legacyToolAliases 把旧工具名平滑映射到对齐雨夹雪后的短名，保证老对话历史、
+// 旧扩展覆盖配置和模型惯性调用不报错；目录和定义只呈现新短名。
+var legacyToolAliases = map[string]string{
+	"run_command": "bash",
+	"box_reset":   "sh_reset",
+	"read_file":   "read",
+	"write_file":  "write",
+	"edit_file":   "edit",
+}
+
+func canonicalToolName(name string) string {
+	trimmed := strings.TrimSpace(name)
+	if alias, ok := legacyToolAliases[trimmed]; ok {
+		return alias
+	}
+	return trimmed
+}
+
 // Get 按名称查找工具。名字是工具族时，返回按当前可用成员拼出来的族工具。
 func (r *ToolRegistry) Get(name string) (Tool, bool) {
 	if tool, ok := r.getRegistered(name); ok {
@@ -647,11 +666,15 @@ func (r *ToolRegistry) getRegistered(name string) (Tool, bool) {
 	if r == nil {
 		return nil, false
 	}
+	resolved := canonicalToolName(name)
 	r.mu.RLock()
-	tool, ok := r.tools[name]
+	tool, ok := r.tools[resolved]
+	if !ok && resolved != name {
+		tool, ok = r.tools[name]
+	}
 	parent := r.parent
 	allowed := r.parentOnly
-	hidden := r.hidden[name]
+	hidden := r.hidden[resolved] || r.hidden[name]
 	r.mu.RUnlock()
 	if ok {
 		if !r.extensionToolAllowed(tool) {
@@ -659,10 +682,10 @@ func (r *ToolRegistry) getRegistered(name string) (Tool, bool) {
 		}
 		return tool, true
 	}
-	if parent == nil || hidden || (allowed != nil && !allowed[name]) {
+	if parent == nil || hidden || (allowed != nil && !allowed[resolved] && !allowed[name]) {
 		return nil, false
 	}
-	tool, ok = parent.Get(name)
+	tool, ok = parent.Get(resolved)
 	if ok && !r.extensionToolAllowed(tool) {
 		return nil, false
 	}
@@ -685,7 +708,7 @@ func (r *ToolRegistry) DenyTools(names ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, name := range names {
-		if name = strings.TrimSpace(name); name != "" {
+		if name = canonicalToolName(name); name != "" {
 			if r.denied == nil {
 				r.denied = map[string]bool{}
 			}
@@ -701,6 +724,7 @@ func (r *ToolRegistry) PolicyDenied(name string) bool {
 	if r == nil || name == "" {
 		return false
 	}
+	name = canonicalToolName(name)
 	// 拿得到就不是权限问题：这个判断要能独立回答，不能依赖调用方先试过 Get。
 	if _, ok := r.Get(name); ok {
 		return false
@@ -748,11 +772,17 @@ func (r *ToolRegistry) Retain(allowed map[string]bool) {
 	if r == nil || allowed == nil {
 		return
 	}
+	expanded := cloneToolAllowlist(allowed)
+	for legacy, target := range legacyToolAliases {
+		if expanded[legacy] {
+			expanded[target] = true
+		}
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	order := make([]string, 0, len(r.order))
 	for _, name := range r.order {
-		if allowed[name] {
+		if expanded[name] {
 			order = append(order, name)
 			continue
 		}
@@ -763,8 +793,8 @@ func (r *ToolRegistry) Retain(allowed map[string]bool) {
 		delete(r.tools, name)
 	}
 	r.order = order
-	r.parentOnly = cloneToolAllowlist(allowed)
-	if !allowed["read_skill"] {
+	r.parentOnly = expanded
+	if !expanded["read_skill"] {
 		r.skills = nil
 		r.skillsSet = true
 	}
@@ -778,20 +808,27 @@ func (r *ToolRegistry) Remove(name string) {
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	name = strings.TrimSpace(name)
+	raw := strings.TrimSpace(name)
+	canonical := canonicalToolName(raw)
 	if r.hidden == nil {
 		r.hidden = map[string]bool{}
 	}
-	r.hidden[name] = true
-	delete(r.tools, name)
+	if raw != "" {
+		r.hidden[raw] = true
+		delete(r.tools, raw)
+	}
+	if canonical != "" && canonical != raw {
+		r.hidden[canonical] = true
+		delete(r.tools, canonical)
+	}
 	order := r.order[:0]
 	for _, current := range r.order {
-		if current != name {
+		if current != raw && current != canonical {
 			order = append(order, current)
 		}
 	}
 	r.order = order
-	if name == "read_skill" {
+	if canonical == "read_skill" {
 		r.skills = nil
 		r.skillsSet = true
 	}
@@ -1273,6 +1310,8 @@ type ReadFileTool struct {
 	root      string
 	protected protectedFiles
 	store     FileStore
+	mu        sync.Mutex
+	parts     []llm.ContentPart
 }
 
 type RunCommandTool struct {
@@ -1295,7 +1334,7 @@ type RunCommandTool struct {
 
 // Name 返回命令执行工具名称。
 func (t *RunCommandTool) Name() string {
-	return "run_command"
+	return "bash"
 }
 
 // Description 返回命令执行工具说明。
@@ -1521,17 +1560,18 @@ func commandEnvironmentFor(environ []string, mcpConfigPath string) []string {
 	return environmentWithout(environ, drop)
 }
 
+const readImageMaxBytes = 32 << 20
+
 // Name 返回读文件工具名称。
 func (t *ReadFileTool) Name() string {
-	return "read_file"
+	return "read"
 }
 
 func (t *ReadFileTool) CodeModeParallel() bool { return true }
 
 // Description 返回读文件工具说明。
-// 二进制和超大文件代码会拒绝，并在错误里指向 view_image / grep / manage_files stat。
 func (t *ReadFileTool) Description() string {
-	return `按行读取工作目录内的文本文件，默认从第 1 行读到单次结果上限为止；没读完时结果会给出续读的 offset。`
+	return `按行读取工作目录内的文本文件，或直接查看工作目录里的图片（返回真实画面）。读文本默认从第 1 行到单次上限，没读完给出续读 offset；看图成功不代表已发到聊天，发给用户用 send。`
 }
 
 func (t *ReadFileTool) InputSchema() map[string]any {
@@ -1543,15 +1583,45 @@ func (t *ReadFileTool) InputSchema() map[string]any {
 	})
 }
 
-// Run 按行读取 Agent 工作目录内的文本文件。
-//
-// 以前只有 max_bytes、永远从头读：runner 又会把工具结果统一截到 ToolOutputMaxChars，
-// 于是一个几千行的文件，模型只看得到开头那几百行，剩下的再也够不着——既浪费了上下文
-// 又没读到东西。改成 offset/limit 的分段读，并在结果里写明总行数和下一段从哪开始。
-//
-// 正文不加行号：Diana 的 Agent 没有按行改文件的工具，行号只会白占预算，
-// 位置信息放表头一行就够，模型据此算下一个 offset。
+func (t *ReadFileTool) ToolResultParts(string) []llm.ContentPart {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return append([]llm.ContentPart(nil), t.parts...)
+}
+
+func (t *ReadFileTool) clearImageParts() {
+	t.mu.Lock()
+	t.parts = nil
+	t.mu.Unlock()
+}
+
+func (t *ReadFileTool) readImageFile(ctx context.Context, store FileStore, storeRel, rel, mediaType string) (string, error) {
+	if isCodeModeChild(ctx) {
+		return "", fmt.Errorf("%s 是图片（%s），请直接调用 read 查看画面，不要在 codemode 脚本里读取图片", rel, mediaType)
+	}
+	_, data, err := ReadStoreFile(ctx, store, storeRel, readImageMaxBytes)
+	if err != nil {
+		return "", err
+	}
+	if sniffed := SniffMediaType(data); strings.HasPrefix(sniffed, "image/") {
+		mediaType = sniffed
+	}
+	imageURL := "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data)
+	t.mu.Lock()
+	t.parts = []llm.ContentPart{{Type: llm.ContentPartImageURL, ImageURL: imageURL, Detail: "high"}}
+	t.mu.Unlock()
+	return marshalToolResult(map[string]any{
+		"status":     "loaded",
+		"path":       rel,
+		"media_type": mediaType,
+		"bytes":      len(data),
+		"message":    "真实画面已附加到工具结果；尚未发送到聊天。",
+	})
+}
+
+// Run 按行读取 Agent 工作目录内的文本文件，或直接加载图片画面。
 func (t *ReadFileTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	t.clearImageParts()
 	rel := stringFromInput(input, "path")
 	if rel == "" {
 		return "", errors.New("path is required")
@@ -1576,14 +1646,18 @@ func (t *ReadFileTool) Run(ctx context.Context, input map[string]any) (string, e
 		return "", err
 	}
 	defer file.Close()
-	// 先看开头认类型：图片、压缩包按行读出来只是一屏乱码，还会被当成文本塞进上下文。
+	// 先看开头认类型：图片直接按视觉附件加载；其他二进制拒绝并提示用 files stat。
 	head := make([]byte, 8<<10)
 	headLen, err := io.ReadFull(file, head)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, io.ErrUnexpectedEOF) {
 		return "", err
 	}
+	mediaType := SniffMediaType(head[:headLen])
+	if strings.HasPrefix(mediaType, "image/") && mediaType != "image/svg+xml" {
+		return t.readImageFile(ctx, store, storeRel, rel, mediaType)
+	}
 	if looksBinaryContent(head[:headLen]) {
-		return "", fmt.Errorf("%s 是二进制文件（%s），read_file 只读文本；图片用 view_image 看画面，其他文件用 manage_files stat 看大小和类型", rel, SniffMediaType(head[:headLen]))
+		return "", fmt.Errorf("%s 是二进制文件（%s），read 支持文本和位图图片；其他二进制文件用 files(action=stat) 看大小和类型", rel, mediaType)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", err

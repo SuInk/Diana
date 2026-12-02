@@ -1507,13 +1507,7 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	if hasTool("browser_render") {
 		rules = append(rules, "- 价格、套餐、版本与支持范围以官方定价/文档/更新日志为准；首页/摘要未提或浏览器失败不等于不存在或被拦截。")
 	}
-	// 10-15「发下标普500的k线」：搜到 Yahoo 行情页后直接说「没接行情插件发不了」。
-	// 网上现有的图优先下载原图发送，截图只是拿不到直链时的退路。直链去哪找写在
-	// remote_image 的 url 参数里。
-	switch {
-	case hasTool("remote_image"):
-		rules = append(rules, "- 发网上现有图（K 线、走势、照片、海报）：找直链并用 remote_image view 确认画面后 send；拿不到直链再用 webpage_screenshot，别以无行情/绘图插件推脱。")
-	case hasTool("webpage_screenshot"):
+	if hasTool("webpage_screenshot") {
 		rules = append(rules, "- 发网页可见画面（K 线、行情、页面）就是截图任务，直接用 webpage_screenshot（不知网址先搜再截），别以无行情/绘图插件推脱。")
 	}
 	if hasTool("browser_eval") {
@@ -1540,21 +1534,21 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 		"- 涉及当前状态、动态数据或受控信息，或用户要求执行/修改/重试时，必须先调用最相关的工具并按真实返回作答，不得用提示词、历史消息、记忆摘要或先前回复代替；未成功调用不得声称已完成或正在执行，也不得以「接下来会去查/做」结束本轮。",
 		"- 工具结果立刻更新判断，不连发相同调用；TOOL_EXECUTION_ERROR 代表工具已注册但本次失败，按 error 原文区分参数/权限/配置/超时/上游错误，严禁说成工具不存在或未接入。成功调用有副作用，勿重复创建/发送/修改/删除。",
 	)
-	if hasAnyTool("list_files", "read_file", "run_command") {
+	if hasAnyTool("list_files", "read", "bash") {
 		rules = append(rules, "- 本地文件工具仅限访问 Agent 工作目录内文件。")
 	}
-	if hasTool("run_command") && hasAnyTool("write_file", "edit_file") {
+	if hasTool("bash") && hasAnyTool("write", "edit") {
 		rules = append(rules, "- 编写或修复代码时须按要求验证真实入口与边界（语法通过不等于行为正确）；测试失败须保留原失败用例查因修复并重跑，不得削弱断言，未验证项须说明。")
 	}
-	// 线上出过：主人让把生成的图存进工作目录，模型手里只有 write_file，就存了一份
+	// 线上出过：主人让把生成的图存进工作目录，模型手里只有 write，就存了一份
 	// 文字描述，然后在没有任何成功调用的情况下回了一句「存好了」。
-	if hasAnyTool("write_file", "save_to_workspace", ManageFilesToolName, "send_attachment") {
-		rules = append(rules, "- 声称文件「存好了」「发过去了」前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 save_to_workspace，勿用 write_file 写文字描述冒充。")
+	if hasAnyTool("write", "save_to_workspace", ManageFilesToolName, "send_attachment") {
+		rules = append(rules, "- 声称文件「存好了」「发过去了」前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 files(action=save)，勿用 write 写文字描述冒充。")
 	}
 	// 工作目录以前没有分区，模型把文件都丢在根下；主人要「放持久目录」时也没有地方
 	// 可去。约定写进规则，清理任务按同一套目录名清。
-	if hasAnyTool("write_file", "save_to_workspace") {
-		rules = append(rules, "- 工作区产物优先放用户指定路径；未指定时按分区放："+WorkspaceTmpDir+"/（草稿，1天）、"+WorkspaceDownloadsDir+"/（下载/存档，7天）、"+WorkspaceOutputsDir+"/（产出，30天）；"+WorkspaceKeepDir+"/（长期保存，仅主人要求持久化时用 save_to_workspace keep=true 或 manage_files 移入并写 description）。")
+	if hasAnyTool("write", "save_to_workspace") {
+		rules = append(rules, "- 工作区产物优先放用户指定路径；未指定时按分区放："+WorkspaceTmpDir+"/（草稿，1天）、"+WorkspaceDownloadsDir+"/（下载/存档，7天）、"+WorkspaceOutputsDir+"/（产出，30天）；"+WorkspaceKeepDir+"/（长期保存，仅主人要求持久化时用 files(action=save, keep=true) 或 files(action=move) 移入并写 description）。")
 	}
 	rules = append(rules, "- 已经足够回答时只调 send，发出回复并结束本轮。")
 	return rules

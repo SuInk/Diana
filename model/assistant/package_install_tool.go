@@ -38,7 +38,7 @@ func newDianaInstallPackageTool(runtime *Runtime, event MessageEvent, cfg BotCon
 func (t *dianaInstallPackageTool) Name() string { return dianaInstallPackageToolName }
 
 func (t *dianaInstallPackageTool) Description() string {
-	return `缺 npm 包时直接装进 Agent 工作区的 node_modules，装好后工作区里的 Node.js 脚本可直接 require/import，仅主人可用。会先在会话里发一条提醒再安装，不需要等主人确认。只收 npm 注册表包名（可带 @版本），不支持 URL、git 地址或全局安装；运行脚本仍用 run_command。`
+	return `缺 npm 包时直接装进 Agent 工作区的 node_modules，装好后工作区里的 Node.js 脚本可直接 require/import，仅主人可用。会先在会话里发一条提醒再安装，不需要等主人确认。只收 npm 注册表包名（可带 @版本），不支持 URL、git 地址或全局安装；运行脚本仍用 bash。`
 }
 
 func (t *dianaInstallPackageTool) InputSchema() map[string]any {
@@ -76,7 +76,7 @@ func (t *dianaInstallPackageTool) Run(ctx context.Context, input map[string]any)
 		result["error"] = err.Error()
 	} else {
 		result["status"] = "installed"
-		result["next"] = "用 run_command 运行工作区里的 node 脚本，require 可直接找到这些包"
+		result["next"] = "用 bash 运行工作区里的 node 脚本，require 可直接找到这些包"
 	}
 	body, marshalErr := json.Marshal(result)
 	if marshalErr != nil {

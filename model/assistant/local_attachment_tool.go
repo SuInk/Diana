@@ -7,10 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/SuInk/diana/model/agent"
-	"github.com/SuInk/diana/model/llm"
 )
 
 const localAttachmentMaxBytes = 32 << 20
@@ -35,68 +33,49 @@ const (
 type dianaLocalAttachmentTool struct {
 	runtime *Runtime
 	event   MessageEvent
-	view    bool
-	mu      sync.Mutex
-	parts   []llm.ContentPart
 }
 
 func (t *dianaLocalAttachmentTool) Name() string {
-	if t.view {
-		return "view_image"
-	}
 	return "send_attachment"
 }
 
 func (t *dianaLocalAttachmentTool) Description() string {
-	if t.view {
-		// 「文件名不是画面证据」「读取不等于已发送」都是早期事故：模型按文件名编画面，
-		// 或看完图就说发过去了。svg 栅格化、类型校验的细节由 Run 的报错给出。
-		return "查看 Agent 工作目录里的图片，画面作为附件交给下一轮模型。文件名不能当画面证据；读取成功不代表已发到聊天。"
-	}
 	// 「存进工作目录不等于用户收到」是事故规则：模型存好文件就宣称已发送。svg 需要
 	// 内置网页渲染、可执行文件拒发、超限发缩放版，这些都由 Run 的报错或结果说明。
-	return "把 Agent 工作目录里的文件发到当前会话，仅主人。存进工作目录不等于用户收到，交付要调本工具。聊天图片、网上文件先用 save_to_workspace 存进来；描述图片前先用 view_image 看。"
+	return "把 Agent 工作目录里的文件发到当前会话，仅主人。存进工作目录不等于用户收到，交付要调本工具。聊天图片、网上文件先用 files(action=save) 存进来；描述图片前先用 read 看。"
 }
 
 func (t *dianaLocalAttachmentTool) InputSchema() map[string]any {
-	properties := map[string]any{"path": toolStringParam("工作目录相对路径，如 downloads/photo.jpg")}
-	required := []string{"path"}
-	if !t.view {
-		properties["mode"] = toolEnumParam("image 按图片发，file 按原文件附件发", "image", "file")
-		required = append(required, "mode")
-	}
-	return toolObjectSchema(required, properties)
+	return toolObjectSchema([]string{"path", "mode"}, map[string]any{
+		"path": toolStringParam("工作目录相对路径，如 downloads/photo.jpg"),
+		"mode": toolEnumParam("image 按图片发，file 按原文件附件发", "image", "file"),
+	})
 }
 
 func (t *dianaLocalAttachmentTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	t.parts = nil
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	// 先按 read_file 同一套规则整理路径：扩展名校验和附件文件名都要用整理后的形式。
+	// 先按 read 同一套规则整理路径：扩展名校验和附件文件名都要用整理后的形式。
 	store := t.runtime.workspaceFiles(t.event)
 	path, err := store.Resolve(configToolString(input, "path"))
 	if err != nil {
 		return "", err
 	}
 	mode := configToolString(input, "mode")
-	if !t.view && mode != "image" && mode != "file" {
+	if mode != "image" && mode != "file" {
 		return "", fmt.Errorf("mode must be image or file")
 	}
 	// 类型前置校验：先拦扩展名，再读文件、再走平台接口。
-	if !t.view {
-		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
-		if mode == "image" {
-			if _, ok := localAttachmentImageExts[ext]; !ok {
-				return "", fmt.Errorf("mode=image 只支持位图（png/jpg/gif/webp/bmp）和 svg，收到 .%s；文本或文档请用 mode=file", ext)
-			}
-		} else if _, blocked := fileDeliveryBlockedExts[ext]; blocked {
-			return "", fmt.Errorf("不发送 .%s 这类可执行或安装文件", ext)
+	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
+	if mode == "image" {
+		if _, ok := localAttachmentImageExts[ext]; !ok {
+			return "", fmt.Errorf("mode=image 只支持位图（png/jpg/gif/webp/bmp）和 svg，收到 .%s；文本或文档请用 mode=file", ext)
 		}
+	} else if _, blocked := fileDeliveryBlockedExts[ext]; blocked {
+		return "", fmt.Errorf("不发送 .%s 这类可执行或安装文件", ext)
 	}
-	// 和 read_file 用同一份凭据名单：工作目录是几台机器人共用的，MCP 配置和编码代理登录态里的令牌
+	// 和 read 用同一份凭据名单：工作目录是几台机器人共用的，MCP 配置和编码代理登录态里的令牌
 	// 不能换个工具就当附件发出去。
 	if store.Blocked(path) {
 		return "", fmt.Errorf("%s 是 Diana 的运行时配置，里面可能有 MCP 或编码代理的访问令牌，不能作为附件发送或查看", path)
@@ -105,7 +84,7 @@ func (t *dianaLocalAttachmentTool) Run(ctx context.Context, input map[string]any
 	if err != nil {
 		return "", err
 	}
-	if !t.view && mode == "file" {
+	if mode == "file" {
 		if err := t.runtime.sendFileAttachment(ctx, t.event, filepath.Base(path), data); err != nil {
 			return "", err
 		}
@@ -118,29 +97,12 @@ func (t *dianaLocalAttachmentTool) Run(ctx context.Context, input map[string]any
 		if mediaType != "image/svg+xml" {
 			return "", fmt.Errorf("%s 扩展名是 .svg，内容却是 %s，不是 SVG 图片", path, mediaType)
 		}
-		if t.view {
-			return t.viewSVGImage(ctx, data)
-		}
 		// SVG 不走通用图片链：Telegram sendPhoto 不收 SVG，OneBot 图片段
 		// 对 SVG 的渲染取决于桥端实现。栅格化成 PNG 是各平台都稳的路径。
 		return t.sendSVGImage(ctx, data)
 	}
 	if !strings.HasPrefix(mediaType, "image/") {
-		hint := "要当附件发请用 send_attachment mode=file"
-		if t.view {
-			hint = "要看它的大小和类型用 manage_files stat，文本用 read_file"
-		}
-		return "", fmt.Errorf("%s 的内容是 %s，不是图片；%s", path, mediaType, hint)
-	}
-	if t.view {
-		images, err := normalizeLLMImageParts(data, mediaType)
-		if err != nil {
-			return "", err
-		}
-		for _, image := range images {
-			t.parts = append(t.parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: image, Detail: "high"})
-		}
-		return `{"status":"loaded","message":"真实画面已附加到工具结果；尚未发送到聊天。"}`, nil
+		return "", fmt.Errorf("%s 的内容是 %s，不是图片；要当附件发请用 send_attachment mode=file", path, mediaType)
 	}
 	image, original, err := outgoingLocalImage(t.event.Platform, data, mediaType)
 	if err != nil {
@@ -196,25 +158,6 @@ func localImageFitsPlatform(platform string, data []byte) bool {
 	return width+height <= telegramPhotoMaxDimensionSum && long <= short*telegramPhotoMaxAspect
 }
 
-// viewSVGImage 把 SVG 栅格化成 PNG 交给模型看，和 send_attachment 发 SVG 走同一条路。
-func (t *dianaLocalAttachmentTool) viewSVGImage(ctx context.Context, data []byte) (string, error) {
-	if t.runtime == nil || !t.runtime.sandboxedBrowserEnabled(t.event) {
-		return "", fmt.Errorf("svg 要先栅格化成 PNG 才能看，但内置网页渲染不可用；可以用 read_file 读 SVG 源码")
-	}
-	png, err := t.runtime.renderContentPNG(ctx, t.event, renderFormatSVG, string(data), "")
-	if err != nil {
-		return "", err
-	}
-	images, err := normalizeLLMImageParts(png, "image/png")
-	if err != nil {
-		return "", err
-	}
-	for _, image := range images {
-		t.parts = append(t.parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: image, Detail: "high"})
-	}
-	return `{"status":"loaded","message":"SVG 已栅格化，真实画面已附加到工具结果；尚未发送到聊天。"}`, nil
-}
-
 // sendSVGImage 把 SVG 文件经一次性浏览器栅格化成 PNG 发到当前会话。
 // 数据已经整体读进内存，命令进程在截图期间改不了它。
 func (t *dianaLocalAttachmentTool) sendSVGImage(ctx context.Context, data []byte) (string, error) {
@@ -256,10 +199,4 @@ func (r *Runtime) sendFileAttachment(ctx context.Context, event MessageEvent, na
 		return r.sendOutgoing(ctx, event, OutgoingMessage{Segments: []MessageSegment{{Type: "file", Data: map[string]string{"file": snapshot, "name": name}}}})
 	}
 	return r.uploadResolverVideoFile(ctx, event, resolverVideoUpload{Path: snapshot, Name: name})
-}
-
-func (t *dianaLocalAttachmentTool) ToolResultParts(string) []llm.ContentPart {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	return append([]llm.ContentPart(nil), t.parts...)
 }

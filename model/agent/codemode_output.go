@@ -60,9 +60,9 @@ func (r *Runner) codeModeModelOutput(output string, budget int) string {
 	return text + "\n完整输出没有保存：要看中间部分，就让脚本只返回需要的字段，或调大 max_output_tokens 再跑。"
 }
 
-// spillCodeModeOutput 把完整输出存进 read_file 读得到的工作区；没有 read_file 时不存。
+// spillCodeModeOutput 把完整输出存进 read 读得到的工作区；没有 read 时不存。
 func (r *Runner) spillCodeModeOutput(output string) (string, string) {
-	tool, ok := r.registry.Get("read_file")
+	tool, ok := r.registry.Get("read")
 	if !ok {
 		return "", ""
 	}
@@ -71,12 +71,12 @@ func (r *Runner) spillCodeModeOutput(output string) (string, string) {
 		return "", ""
 	}
 	if reader.store != nil {
-		// 工作区在别处（容器里的会话范围）：存到那里的 tmp/，read_file 才读得回来。
+		// 工作区在别处（容器里的会话范围）：存到那里的 tmp/，read 才读得回来。
 		rel := path.Join(WorkspaceTmpDir, "command-output", commandOutputFileName())
 		if err := reader.store.WriteFile(context.Background(), rel, []byte(output), true); err != nil {
 			return "", ""
 		}
-		return rel, fmt.Sprintf("用 read_file path=%s 加 offset/limit 按行读，或用 grep 在里面查", rel)
+		return rel, fmt.Sprintf("用 read path=%s 加 offset/limit 按行读，或用 files(action=grep) 在里面查", rel)
 	}
 	if reader.root == "" {
 		return "", ""

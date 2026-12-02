@@ -16,7 +16,7 @@ import (
 // BoxCommandDescription 是 run_command 在 work box 里的说明，对所有人同一份。工具目录里
 // 只放得下开头一百来字，所以「当前目录就是工作区、存的文件就在这里」写在最前面：模型
 // 常在同一段脚本里先存附件再跑命令，还没看到保存结果就要写路径。
-const BoxCommandDescription = `在本会话的工作区目录里用 bash 运行命令（工作区容器，Linux，可联网）；save_to_workspace、write_file 存的文件就在这里，路径写相对路径（如 downloads/a.mp4）。` +
+const BoxCommandDescription = `在本会话的工作区目录里用 bash 运行命令（工作区容器，Linux，可联网）；files(action=save)、write 存的文件就在这里，路径写相对路径（如 downloads/a.mp4）。` +
 	`git clone、curl 下载、rg/grep 检索、python3/node 跑脚本、ffmpeg/imagemagick 处理文件都在这里做；Python 临时依赖直接用 uv run --no-project --with <包名> python（如 gmpy2、numpy、pillow），项目用 uv add / uv run，独立 CLI 用 uvx。` +
 	`遇到大数计算、代码验证、给公开仓库打补丁（git format-patch）或处理文件，直接动手跑并把产物路径交给 send_file、render_media 交付实际文件，别把几百行刷进正文。` +
 	`目录持久保存但有大小上限（结果里的 cwd），别的会话看不到；pip/npm/uv 装的包落在 .home。` +
@@ -67,7 +67,7 @@ func RunBoxCommand(ctx context.Context, b *WorkBox, command string, timeout time
 	text := string(tail)
 	page := commandOutputPage{Output: strings.ToValidUTF8(text, "\uFFFD")}
 	if start > 0 || TextCost(text, true) > avail {
-		howToRead := fmt.Sprintf("用 run_command 跑 sed -n '1,200p' %s 这类命令按行读，或用 rg 在里面查", res.OutputPath)
+		howToRead := fmt.Sprintf("用 bash 跑 sed -n '1,200p' %s 这类命令按行读，或用 rg 在里面查", res.OutputPath)
 		page = pageOutputTail(text, start, size, lines, avail, true, res.OutputPath, howToRead)
 	}
 	result["output"], result["truncated"] = page.Output, page.Truncated

@@ -55,16 +55,7 @@ func TestSystemPromptRoutesChartRequests(t *testing.T) {
 		t.Fatal("chart rule should only appear when an image tool is registered")
 	}
 	screenshot := NewWebpageScreenshotTool(NewSandboxedBrowser(SandboxedBrowserConfig{}))
-	if got := prompt(screenshot); !strings.Contains(got, "就是截图任务") || strings.Contains(got, "remote_image 的 view") {
+	if got := prompt(screenshot); !strings.Contains(got, "就是截图任务") {
 		t.Fatal("screenshot-only prompt should treat charts as screenshots")
-	}
-	got := prompt(screenshot, &countingTool{name: "remote_image"})
-	for _, want := range []string{"remote_image view 确认画面", "拿不到直链再用 webpage_screenshot"} {
-		if !strings.Contains(got, want) {
-			t.Fatalf("system prompt missing %q", want)
-		}
-	}
-	if strings.Contains(got, "就是截图任务") {
-		t.Fatal("with remote_image the prompt should prefer direct download over screenshots")
 	}
 }

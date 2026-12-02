@@ -130,7 +130,7 @@ func (t *dianaFileDeliveryTool) Name() string { return dianaFileDeliveryToolName
 func (t *dianaFileDeliveryTool) Description() string {
 	return `把文本打包成文件发到当前会话，适合代码、SVG、Markdown、配置、CSV，别把几百行塞进正文；翻译或整理 PDF 优先用 render_media(output="pdf") 发 PDF，除非要求文本。` +
 		`交付工作目录文件直接传 path（与 content 二选一），filename 为文件名。` +
-		`只发送不留存，存文件用 write_file 或 save_to_workspace。调用后一句话交代，不重贴内容。`
+		`只发送不留存，存文件用 write 或 files(action=save)。调用后一句话交代，不重贴内容。`
 }
 
 func (t *dianaFileDeliveryTool) InputSchema() map[string]any {

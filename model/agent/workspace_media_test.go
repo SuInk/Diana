@@ -112,11 +112,11 @@ func TestWriteFileRejectsBinaryExtensions(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool, _ := registry.Get("write_file")
+	tool, _ := registry.Get("write")
 	for _, name := range []string{"image.png", "photo.JPG", "doc.pdf", "clip.mp4", "bundle.zip"} {
 		_, err := tool.Run(context.Background(), map[string]any{"path": name, "content": "一段文字描述"})
-		if err == nil || !strings.Contains(err.Error(), "save_to_workspace") {
-			t.Fatalf("write_file 写 %s 应被拒绝并指向 save_to_workspace，得到 %v", name, err)
+		if err == nil || !strings.Contains(err.Error(), "files(action=save)") {
+			t.Fatalf("write 写 %s 应被拒绝并指向 files(action=save)，得到 %v", name, err)
 		}
 		if _, statErr := os.Stat(filepath.Join(workDir, name)); statErr == nil {
 			t.Fatalf("%s 被拒绝了却还是建出了文件", name)
@@ -127,9 +127,12 @@ func TestWriteFileRejectsBinaryExtensions(t *testing.T) {
 	}
 }
 
-func TestReadFileRejectsBinary(t *testing.T) {
+func TestReadLoadsImagesAndRejectsOtherBinary(t *testing.T) {
 	workDir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(workDir, "photo.png"), testPNG(t, 4, 4), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(workDir, "blob.bin"), []byte{0x00, 0x01, 0x02, 0x03, 0x04}, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(workDir, "notes.txt"), []byte("a\r\nb\nc\n"), 0o600); err != nil {
@@ -139,17 +142,96 @@ func TestReadFileRejectsBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool, _ := registry.Get("read_file")
-	_, err = tool.Run(context.Background(), map[string]any{"path": "photo.png"})
-	if err == nil || !strings.Contains(err.Error(), "view_image") || !strings.Contains(err.Error(), "image/png") {
-		t.Fatalf("read_file 读图片应被拒绝并提示 view_image，得到 %v", err)
+	tool, ok := registry.Get("read")
+	if !ok {
+		t.Fatal("read tool missing")
 	}
-	out, err := tool.Run(context.Background(), map[string]any{"path": "notes.txt", "offset": 2, "limit": 1})
+	// 旧名 read_file 仍可兼容查找。
+	if alias, ok := registry.Get("read_file"); !ok || alias.Name() != "read" {
+		t.Fatalf("legacy alias read_file failed: ok=%v", ok)
+	}
+	// 位图直接加载为视觉附件。
+	out, err := tool.Run(context.Background(), map[string]any{"path": "photo.png"})
+	if err != nil || !strings.Contains(out, `"status": "loaded"`) {
+		t.Fatalf("read 图片失败: out=%q err=%v", out, err)
+	}
+	parts := tool.(ToolResultPartsTool).ToolResultParts(out)
+	if len(parts) != 1 || !strings.HasPrefix(parts[0].ImageURL, "data:image/png;base64,") {
+		t.Fatalf("read 图片附件不对: %+v", parts)
+	}
+	// codemode 内允许读文本，但拒绝读图片（图片视觉帧无法经脚本返回值传给模型）。
+	cmCtx := context.WithValue(context.Background(), codeModeChildContextKey{}, true)
+	if _, err := tool.Run(cmCtx, map[string]any{"path": "photo.png"}); err == nil || !strings.Contains(err.Error(), "codemode") {
+		t.Fatalf("codemode 内 read 图片应被拒绝: %v", err)
+	}
+	if got, err := tool.Run(cmCtx, map[string]any{"path": "notes.txt", "offset": 2, "limit": 1}); err != nil || !strings.HasSuffix(got, "\n\nb") {
+		t.Fatalf("codemode 内 read 文本失败: got=%q err=%v", got, err)
+	}
+	// 非图片二进制仍被拒绝并提示 files(action=stat)。
+	_, err = tool.Run(context.Background(), map[string]any{"path": "blob.bin"})
+	if err == nil || !strings.Contains(err.Error(), "files(action=stat)") {
+		t.Fatalf("read 读非图片二进制应提示 files(action=stat)，得到 %v", err)
+	}
+	out, err = tool.Run(context.Background(), map[string]any{"path": "notes.txt", "offset": 2, "limit": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(out, "第 2-2 行（共 3 行）") || !strings.HasSuffix(out, "\n\nb") {
 		t.Fatalf("按行读取结果不对: %q", out)
+	}
+}
+
+func TestBuiltinToolFamiliesAndLegacyAliases(t *testing.T) {
+	workDir := t.TempDir()
+	registry, err := NewDefaultToolRegistry(Config{WorkDir: workDir, FileWriteEnabled: true, CommandEnabled: true}.WithDefaults())
+	if err != nil {
+		t.Fatal(err)
+	}
+	registry.Register(&countingTool{name: WebSearchToolName})
+	registry.Register(&countingTool{name: browserRenderToolName})
+	registry.Register(&countingTool{name: "save_to_workspace"})
+	registry.RegisterFamily(SearchToolFamily())
+	registry.RegisterFamily(FilesToolFamily())
+
+	// 兼容旧名映射。
+	for legacy, canonical := range map[string]string{
+		"run_command": "bash",
+		"read_file":   "read",
+		"write_file":  "write",
+		"edit_file":   "edit",
+	} {
+		tool, ok := registry.Get(legacy)
+		if !ok || tool.Name() != canonical {
+			t.Fatalf("Get(%q) = (%v, %v), want %q", legacy, tool, ok, canonical)
+		}
+	}
+
+	// PresentedNames 把族成员折叠成 search / files，不再平铺旧名。
+	presented := map[string]bool{}
+	for _, name := range registry.PresentedNames() {
+		presented[name] = true
+	}
+	for _, want := range []string{"bash", "read", "write", "edit", SearchFamilyName, FilesFamilyName} {
+		if !presented[want] {
+			t.Fatalf("PresentedNames missing %q: %v", want, registry.PresentedNames())
+		}
+	}
+	for _, hidden := range []string{"web_search", "browser_render", "list_files", "find_files", "grep", "manage_files", "extract_archive", "save_to_workspace"} {
+		if presented[hidden] {
+			t.Fatalf("PresentedNames leaked family member %q: %v", hidden, registry.PresentedNames())
+		}
+	}
+
+	// search 族在 codemode 中允许并发，并按 action 路由到对应成员。
+	searchTool, ok := registry.familyTool(SearchFamilyName)
+	if !ok {
+		t.Fatal("search family missing")
+	}
+	if parallel, ok := searchTool.(interface{ CodeModeParallel() bool }); !ok || !parallel.CodeModeParallel() {
+		t.Fatalf("search family should be CodeModeParallel")
+	}
+	if _, err := searchTool.Run(context.Background(), map[string]any{"action": "web"}); err != nil {
+		t.Fatalf("search(action=web) failed: %v", err)
 	}
 }
 
@@ -165,7 +247,7 @@ func TestSystemPromptRequiresToolEvidenceForSavedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prompt := runner.systemPrompt(); !strings.Contains(prompt, "本轮必须有工具真的返回了路径或发送成功") || !strings.Contains(prompt, "save_to_workspace") {
+	if prompt := runner.systemPrompt(); !strings.Contains(prompt, "本轮必须有工具真的返回了路径或发送成功") || !strings.Contains(prompt, "files(action=save)") {
 		t.Fatalf("系统提示词缺少文件存发的证据规则:\n%s", prompt)
 	}
 	bare, err := NewRunner(&scriptedClient{}, Config{WorkDir: workDir}, NewToolRegistry())
