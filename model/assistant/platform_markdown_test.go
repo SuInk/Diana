@@ -74,6 +74,10 @@ func TestDowngradeMarkdownConvertsTables(t *testing.T) {
 	if !strings.Contains(plain, "Telegram") || !strings.Contains(plain, "待办") {
 		t.Fatalf("表格内容丢了：%q", plain)
 	}
+	native := downgradeMarkdownFor(table, platformMarkdownFeatures{Tables: true, CodeFence: true})
+	if native != table {
+		t.Fatalf("支持原生表格的平台不应改写表格：%q", native)
+	}
 }
 
 // 支持什么就原样留着，别做多余的改写。
@@ -82,5 +86,15 @@ func TestDowngradeMarkdownKeepsSupportedMarkup(t *testing.T) {
 	full := platformMarkdownFeatures{Bold: true, Strike: true, CodeFence: true, Lists: true}
 	if out := downgradeMarkdownFor(source, full); out != source {
 		t.Fatalf("支持的标记被改写了：%q", out)
+	}
+}
+
+// 平台保留代码块但降级行内代码/标题/斜体时，代码块里的反引号、井号和星号必须原样保留。
+func TestDowngradeMarkdownProtectsFencedCodeBlocks(t *testing.T) {
+	source := "行内 `x` 会去掉反引号\n```go\n// # 注释 *ptr\ns := `keep`\n```"
+	out := downgradeMarkdownFor(source, platformMarkdownFeatures{CodeFence: true, Bold: true})
+	want := "行内 x 会去掉反引号\n```go\n// # 注释 *ptr\ns := `keep`\n```"
+	if out != want {
+		t.Fatalf("代码块内容被降级破坏：\ngot:  %q\nwant: %q", out, want)
 	}
 }

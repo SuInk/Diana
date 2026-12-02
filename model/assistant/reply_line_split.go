@@ -32,9 +32,19 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 		}
 		group, inBlock, inQuote, pendingBlank = nil, false, false, false
 	}
-	// 当前这组只有一行引导语时，后面的列表、引用或代码块并进来。
+	// 当前这组只有一行引导语，或「小节标题 + 引导语」时，后面的列表、引用或代码块并进来。
 	leadsIn := func() bool {
-		return !inBlock && !inQuote && len(group) == 1 && isReplyBlockLeadIn(group[0])
+		if inBlock || inQuote {
+			return false
+		}
+		if len(group) == 1 && isReplyBlockLeadIn(group[0]) {
+			return true
+		}
+		return len(group) == 2 && isDocumentSectionLabel(group[0]) && isReplyBlockLeadIn(group[1])
+	}
+	// 当前这组只有一个小节标题时，紧跟它的非标题正文并进来，避免拆出孤零零的光杆标题气泡。
+	loneHeading := func() bool {
+		return !inBlock && !inQuote && len(group) == 1 && isDocumentSectionLabel(group[0])
 	}
 	for _, line := range strings.Split(masked, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -82,6 +92,12 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			}
 			pendingBlank = false
 			group = append(group, line)
+		case loneHeading() && !isDocumentSectionLabel(trimmed):
+			if pendingBlank {
+				group = append(group, "")
+			}
+			pendingBlank = false
+			group = append(group, line)
 		default:
 			flush()
 			group = append(group, line)
@@ -103,12 +119,35 @@ func replyLineSplitPrompt(limits chatSplitLimits) string {
 		return ""
 	}
 	if limits.LineSplit && !limits.MarkerOnly {
+		if limits.KeepMarkdownDocument {
+			return "当前开启换行分条：普通闲聊句子每次换行都会拆成单独一条发出；带 Markdown 小标题或表格的结构化长文整篇留在同一条气泡里排版（想按部分拆成多条时通过 send 的 messages 数组显式分条）。想让几句普通话留在同一条里，就写在同一行。"
+		}
 		if limits.PreserveBlankLines {
 			return "当前开启换行分条：普通句子每次换行都会拆成单独一条发出；小标题/引导语连同紧跟的列表、表格或代码块作为一条发送（标题与列表、较长的列表项之间可空行排版）。想让几句普通话留在同一条里，就写在同一行。"
 		}
 		return "当前开启换行分条：同一条消息里的每个 " + notificationLineMarker + " 都会拆成单独一条发出。列表、表格和代码块内部的换行不拆，整块连同引出它的那一行作为一条发送；想让几句话留在同一条里，就写在同一行，不要用空行分段。"
 	}
 	return ""
+}
+
+// isStructuredMarkdownDocument 判断这段消息本身是不是一篇带 Markdown 小标题或表格的
+// 结构化文档。代码块内部不计入，普通两三句闲聊也不命中。
+func isStructuredMarkdownDocument(text string) bool {
+	if !strings.Contains(text, "\n") {
+		return false
+	}
+	masked, _ := maskFencedCodeBlocks(text)
+	lines := strings.Split(masked, "\n")
+	for i, line := range lines {
+		trimmed := strings.TrimSpace(line)
+		if replyDocumentHeading.MatchString(trimmed) {
+			return true
+		}
+		if isTableRow(line) && i+1 < len(lines) && tgTableSeparator.MatchString(lines[i+1]) {
+			return true
+		}
+	}
+	return false
 }
 
 // newlineSplitsProse 报告两句普通的话之间换行会不会拆成两条发出，判断和

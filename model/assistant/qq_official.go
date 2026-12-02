@@ -845,6 +845,7 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 		if err != nil && markdown && !qqOfficialRetryUseless(err) {
 			// Markdown 被拒（没开权限、链接域名未报备等）就降成纯文本再发一次，
 			// 宁可丢格式也不能丢整条回复。
+			log.Printf("qq: Markdown 消息被拒，降级纯文本重发: %v", err)
 			plain := map[string]any{"content": stripCodeFenceLines(markdownToPlain(text)), "msg_type": 0}
 			if ref, ok := body["message_reference"]; ok {
 				plain["message_reference"] = ref
@@ -2005,13 +2006,15 @@ func qqOfficialQuotedPayloadWithSelf(elements []qqOfficialMsgElement, mentions [
 }
 
 // qqOfficialMarkdownFeatures 是原生 Markdown（msg_type 2）认的子集：官方文档列了
-// 标题、加粗、斜体、删除线、链接、引用、列表和代码块；行内代码和表格不渲染。
+// 标题、加粗、斜体、删除线、链接、引用、列表和代码块；实测新版 QQ 客户端也能直接渲染
+// 标准 GFM 表格（与 LaTeX 公式相同），不再强制转成爆宽的代码块；行内代码仍不渲染。
 var qqOfficialMarkdownFeatures = platformMarkdownFeatures{
 	Headings:  true,
 	Bold:      true,
 	Italic:    true,
 	Strike:    true,
 	CodeFence: true,
+	Tables:    true,
 	Links:     true,
 	Quote:     true,
 	Lists:     true,

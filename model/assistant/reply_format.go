@@ -191,7 +191,7 @@ func platformMarkdownSyntaxNote(platform string) string {
 	case PlatformTelegram:
 		return "加粗、斜体、删除线、行内代码、代码块、链接、引用和列表都能显示；剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；表格会转成等宽块"
 	case PlatformQQOfficial:
-		return "标题、加粗、斜体、删除线、代码块、链接、引用和列表都能显示，公式、算式用 $…$ 或 $$…$$ 写 LaTeX 会排成数学公式；不认行内代码和表格，表格会转成对齐的文字行"
+		return "标题、加粗、斜体、删除线、代码块、表格、链接、引用和列表都能显示，公式、算式用 $…$ 或 $$…$$ 写 LaTeX 会排成数学公式；不认行内代码；结构化长文优先放在同一条消息内排版，不要把标题和正文拆成多条"
 	default:
 		return "常见 Markdown 都能显示，不兼容的写法会自动降级"
 	}

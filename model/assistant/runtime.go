@@ -9474,7 +9474,7 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	for _, part := range strings.Split(reply, notificationSplitMarker) {
 		part = strings.TrimSpace(restoreExplicitReplyLines(part))
 		pieces := []string{part}
-		if limits.LineSplit && !limits.MarkerOnly {
+		if limits.LineSplit && !limits.MarkerOnly && !(limits.KeepMarkdownDocument && isStructuredMarkdownDocument(part)) {
 			pieces = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
 		}
 		for _, segment := range pieces {
@@ -9519,6 +9519,9 @@ type chatSplitLimits struct {
 	// PreserveBlankLines keeps Markdown paragraph spacing on rich-text
 	// transports. Plain-text chat bubbles collapse repeated blank lines.
 	PreserveBlankLines bool
+	// KeepMarkdownDocument 在 QQ 官方机器人上避免「换行分条」把整篇带标题/表格的
+	// Markdown 报告拆成大量碎气泡（且在纯文本与 Markdown 气泡样式之间反复横跳）。
+	KeepMarkdownDocument bool
 	// Document 表示这条回复是一份行程、清单或方案。
 	Document bool
 	// LineSplit 让消息内的每次换行另起一条，列表、表格和代码块整块不拆。
@@ -9539,6 +9542,7 @@ func chatSplitLimitsFrom(cfg BotConfig) chatSplitLimits {
 		LineBreakMode:        configuredReplyLineBreakMode(cfg),
 		PreserveSoftNewlines: !natural,
 		PreserveBlankLines:   PlatformSupportsRichText(cfg.Platform),
+		KeepMarkdownDocument: NormalizePlatformID(cfg.Platform) == PlatformQQOfficial,
 		LineSplit:            boolValue(cfg.ReplyLineSplitEnabled, false),
 		SplitRules:           cfg.ReplySplitRules,
 	}
