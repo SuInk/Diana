@@ -88,3 +88,25 @@ func TestReplyBrevityPreservesFormattingAndEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestNaturalCasualChatGuardrailsKeepColloquialCadence(t *testing.T) {
+	for _, want := range []string{"只抛一个点", "句末通常不加句号", "不凑 1. 2. 3. 清单", "不端水", "不主动解梗图题"} {
+		if !strings.Contains(replyCasualTakeRule, want) {
+			t.Errorf("replyCasualTakeRule missing %q: %q", want, replyCasualTakeRule)
+		}
+	}
+	for _, want := range []string{"干脆表态", "不两头端水", "自曝 AI 能力限制"} {
+		if !strings.Contains(replyConversationalIntentRule, want) {
+			t.Errorf("replyConversationalIntentRule missing %q: %q", want, replyConversationalIntentRule)
+		}
+	}
+	if !strings.Contains(replySegmentationRule, "闲聊示例：messages=[") || !strings.Contains(replySegmentationRule, "末尾通常不加句号") {
+		t.Errorf("replySegmentationRule should include casual multi-bubble example and trailing-period hint: %q", replySegmentationRule)
+	}
+	if strings.Contains(defaultPromptChineseSlang, "用比喻、拟人、意象") || !strings.Contains(defaultPromptChineseSlang, "不硬拗比喻") {
+		t.Errorf("defaultPromptChineseSlang should encourage punchy colloquial banter instead of literary metaphors: %q", defaultPromptChineseSlang)
+	}
+	if !strings.Contains(promptLongTermMemory, "绝大多数闲聊里都不必主动提起") {
+		t.Errorf("promptLongTermMemory missing casual restraint wording: %q", promptLongTermMemory)
+	}
+}
