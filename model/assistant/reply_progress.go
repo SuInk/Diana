@@ -27,6 +27,8 @@ type replyProgress struct {
 	sender   string
 	senderID string
 	text     string
+	// flight 是主动接话评分对应的飞行批次；已被触发轮接走时不再向其他轮宣称「这轮会把结果发出去」。
+	flight *proactiveRouteFlight
 }
 
 // startReplyProgress 返回要挂到 Runner 上的观察者（包着原观察者）和停止函数。
@@ -35,6 +37,7 @@ func (r *Runtime) startReplyProgress(ctx context.Context, event MessageEvent, in
 	if outboundTurnFromContext(ctx) == nil {
 		return inner, func() {}
 	}
+	flight, _ := ctx.Value(proactiveRouteFlightContextKey{}).(*proactiveRouteFlight)
 	progress := &replyProgress{
 		started:   time.Now(),
 		counts:    map[string]int{},
@@ -42,6 +45,7 @@ func (r *Runtime) startReplyProgress(ctx context.Context, event MessageEvent, in
 		sender:    promptSenderIdentity(event),
 		senderID:  strings.TrimSpace(event.UserID),
 		text:      truncateReplyExcerpt(PlainText(event.Segments), 60),
+		flight:    flight,
 	}
 	key := consecutiveReplyKey(event)
 	session := sessionSendLogKey(event)
@@ -122,10 +126,17 @@ func (r *Runtime) earlierReplyProgress(event MessageEvent) *replyProgress {
 	}
 	self := strings.TrimSpace(event.MessageID)
 	r.replyProgressMu.Lock()
-	defer r.replyProgressMu.Unlock()
-	var found *replyProgress
+	candidates := make([]*replyProgress, 0, len(r.replyProgresses[key]))
 	for progress := range r.replyProgresses[key] {
 		if progress.messageID == self {
+			continue
+		}
+		candidates = append(candidates, progress)
+	}
+	r.replyProgressMu.Unlock()
+	var found *replyProgress
+	for _, progress := range candidates {
+		if r.proactiveRouteFlightTaken(progress.flight) {
 			continue
 		}
 		if found == nil || progress.started.Before(found.started) {

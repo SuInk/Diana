@@ -285,88 +285,99 @@ func (r *Runtime) mergeIntoActiveDirectReply(ctx context.Context, event MessageE
 		return "", false
 	}
 	store := r.inboundHandoffStore()
-	r.replyInterruptMu.Lock()
-	active := r.activeDirectReplies[key]
-	if active == nil || !active.accepting || active.root.MessageID == event.MessageID || time.Since(active.startedAt) > directReplyMergeRetention {
-		r.replyInterruptMu.Unlock()
-		return "", false
-	}
-	root, generation, rootArrived := active.root, active.generation, active.startedAt
-	supplements := append([]proactiveReplyCandidate(nil), active.supplements...)
-	eventArrived := time.Now()
-	if turn := r.senderTurnLocked(key, strings.TrimSpace(event.MessageID)); turn != nil {
-		eventArrived = turn.arrivedAt
-	}
-	interleaved := r.senderSpokeOutsideTurnLocked(key, root, supplements, event)
-	r.replyInterruptMu.Unlock()
-	var relation string
-	if rule, ok := r.imageFollowUpBySameSender(root, rootArrived, event, eventArrived, text); ok {
-		relation = "supplement"
-		r.recordDirectReplyTopicRule(ctx, root, event, relation, rule)
-	} else if !interleaved && r.quickFollowUpBySameSender(root, rootArrived, supplements, event, eventArrived, text) {
-		// 人紧接着说的话不再先问判断器：它平均要十来秒，等它说「补充」时旧版往往已经
-		// 生成完，只能整轮重来。规则当场认定，赶得上 Agent 的下一步规划。
-		relation = "supplement"
-		quickRule := senderQuickFollowUpRule
-		if quickFollowUpRepeats(root, supplements, event, text) {
-			relation, quickRule = "repeat", senderQuickRepeatRule
-		}
-		r.recordDirectReplyTopicRule(ctx, root, event, relation, quickRule)
-	} else {
-		relation = r.classifyDirectReplyTopic(ctx, root, supplements, event, text)
-	}
-	mergeable := relation == "repeat" || relation == "supplement" || relation == "correction"
-	r.noteSenderTurnMergeChecked(event, root.MessageID, mergeable)
-	if !mergeable {
-		return "", false
-	}
-	// Classification does not hold the send lock. A finished, replaced or changed
-	// turn must not consume a message using a stale decision.
-	r.replyInterruptMu.Lock()
-	if r.activeDirectReplies[key] != active || !active.accepting || active.generation != generation || time.Since(active.startedAt) > directReplyMergeRetention {
-		r.replyInterruptMu.Unlock()
-		return "", false
-	}
-	current := r.ensureSenderTurnLocked(key, root, active.startedAt)
-	turn := r.ensureSenderTurnLocked(key, event, eventArrived)
-	if turn.supersededBy != "" || turn.sideEffect || turn.stage == senderTurnSending || len(turn.absorbed) > 0 {
-		r.replyInterruptMu.Unlock()
-		return "", false
-	}
-	current.turnID = active.turnID
-	ref := InboundHandoffRef{ID: turn.inboundID, Event: event}
-	if store != nil {
-		// 先持久化再公开合并；同一把锁阻止发送/结算抢先于这次写入。
-		// 写入失败则让新消息继续自己的处理流程，不能只吞消息并打印日志。
-		mergeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-		err := store.MarkInboundHandoff(mergeCtx, ref, active.turnID)
-		cancel()
-		if err != nil {
+	const maxDirectReplyMergeAttempts = 3
+	for mergeAttempt := 0; mergeAttempt < maxDirectReplyMergeAttempts; mergeAttempt++ {
+		r.replyInterruptMu.Lock()
+		active := r.activeDirectReplies[key]
+		if active == nil || !active.accepting || active.root.MessageID == event.MessageID || time.Since(active.startedAt) > directReplyMergeRetention {
 			r.replyInterruptMu.Unlock()
-			log.Printf("diana record inbound reply merge failed: %v", err)
 			return "", false
 		}
+		root, generation, rootArrived := active.root, active.generation, active.startedAt
+		supplements := append([]proactiveReplyCandidate(nil), active.supplements...)
+		eventArrived := time.Now()
+		if turn := r.senderTurnLocked(key, strings.TrimSpace(event.MessageID)); turn != nil {
+			eventArrived = turn.arrivedAt
+		}
+		interleaved := r.senderSpokeOutsideTurnLocked(key, root, supplements, event)
+		r.replyInterruptMu.Unlock()
+		var relation string
+		if rule, ok := r.imageFollowUpBySameSender(root, rootArrived, event, eventArrived, text); ok {
+			relation = "supplement"
+			r.recordDirectReplyTopicRule(ctx, root, event, relation, rule)
+		} else if !interleaved && r.quickFollowUpBySameSender(root, rootArrived, supplements, event, eventArrived, text) {
+			// 人紧接着说的话不再先问判断器：它平均要十来秒，等它说「补充」时旧版往往已经
+			// 生成完，只能整轮重来。规则当场认定，赶得上 Agent 的下一步规划。
+			relation = "supplement"
+			quickRule := senderQuickFollowUpRule
+			if quickFollowUpRepeats(root, supplements, event, text) {
+				relation, quickRule = "repeat", senderQuickRepeatRule
+			}
+			r.recordDirectReplyTopicRule(ctx, root, event, relation, quickRule)
+		} else {
+			relation = r.classifyDirectReplyTopic(ctx, root, supplements, event, text)
+		}
+		mergeable := relation == "repeat" || relation == "supplement" || relation == "correction"
+		r.noteSenderTurnMergeChecked(event, root.MessageID, mergeable)
+		if !mergeable {
+			return "", false
+		}
+		// Classification does not hold the send lock. A finished or replaced turn
+		// must not consume a message using a stale decision; if the same turn is
+		// still accepting and only advanced generation because another follow-up
+		// from the same sender merged first, re-evaluate with the updated context
+		// instead of spawning a competing turn.
+		r.replyInterruptMu.Lock()
+		if r.activeDirectReplies[key] != active || !active.accepting || time.Since(active.startedAt) > directReplyMergeRetention {
+			r.replyInterruptMu.Unlock()
+			return "", false
+		}
+		if active.generation != generation {
+			r.replyInterruptMu.Unlock()
+			continue
+		}
+		current := r.ensureSenderTurnLocked(key, root, active.startedAt)
+		turn := r.ensureSenderTurnLocked(key, event, eventArrived)
+		if turn.supersededBy != "" || turn.sideEffect || turn.stage == senderTurnSending || len(turn.absorbed) > 0 {
+			r.replyInterruptMu.Unlock()
+			return "", false
+		}
+		current.turnID = active.turnID
+		ref := InboundHandoffRef{ID: turn.inboundID, Event: event}
+		if store != nil {
+			// 先持久化再公开合并；同一把锁阻止发送/结算抢先于这次写入。
+			// 写入失败则让新消息继续自己的处理流程，不能只吞消息并打印日志。
+			mergeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			err := store.MarkInboundHandoff(mergeCtx, ref, active.turnID)
+			cancel()
+			if err != nil {
+				r.replyInterruptMu.Unlock()
+				log.Printf("diana record inbound reply merge failed: %v", err)
+				return "", false
+			}
+		}
+		r.absorbLocked(current, turn, false)
+		// 接受补充不等于已经回答；发送确认时按实际生成的版本标记覆盖范围。
+		current.covered[strings.TrimSpace(event.MessageID)] = false
+		turn.event = event
+		turn.handedOff, turn.replayText, turn.replayOutcome = true, text, "replied"
+		// Repeats share the pending answer without invalidating its generation.
+		if relation != "repeat" {
+			active.generation++
+		}
+		candidate := proactiveReplyCandidate{Event: event, Text: text, QueuedAt: time.Now(), Generation: active.generation}
+		active.supplements = append(active.supplements, candidate)
+		// 不打断正在生成的这一版：Agent 在跑就接进它的下一步（收尾那一步还没发出就带着
+		// 补充重做，见 agent.Runner），接不进（没在跑、带媒体）的等这一版跑完，发送前发现
+		// 落后就整轮重来；这一版已经对外发过东西才照发，补充结算时交回队列另起一轮。
+		if relation != "repeat" {
+			active.interjections.offerLocked(candidate)
+		}
+		rootMessageID := active.root.MessageID
+		r.replyInterruptMu.Unlock()
+		return strings.TrimSpace(rootMessageID), true
 	}
-	r.absorbLocked(current, turn, false)
-	// 接受补充不等于已经回答；发送确认时按实际生成的版本标记覆盖范围。
-	current.covered[strings.TrimSpace(event.MessageID)] = false
-	turn.event = event
-	turn.handedOff, turn.replayText, turn.replayOutcome = true, text, "replied"
-	// Repeats share the pending answer without invalidating its generation.
-	if relation != "repeat" {
-		active.generation++
-	}
-	candidate := proactiveReplyCandidate{Event: event, Text: text, QueuedAt: time.Now(), Generation: active.generation}
-	active.supplements = append(active.supplements, candidate)
-	// 不打断正在生成的这一版：Agent 在跑就接进它的下一步（收尾那一步还没发出就带着
-	// 补充重做，见 agent.Runner），接不进（没在跑、带媒体）的等这一版跑完，发送前发现
-	// 落后就整轮重来；这一版已经对外发过东西才照发，补充结算时交回队列另起一轮。
-	if relation != "repeat" {
-		active.interjections.offerLocked(candidate)
-	}
-	rootMessageID := active.root.MessageID
-	r.replyInterruptMu.Unlock()
-	return strings.TrimSpace(rootMessageID), true
+	return "", false
 }
 
 const directReplyTopicPrompt = directReplyTopicBody + directReplyTopicContract

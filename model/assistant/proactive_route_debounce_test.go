@@ -434,6 +434,45 @@ func TestProactiveRouteFlightTakenByDirectMessage(t *testing.T) {
 	}
 }
 
+// 已被直接触发轮接走（taken=true）的主动接话轮注定不会对外发送，不能再通过
+// runningReplyNote 或 siblingRepliesNote 误导其他轮以为「那一轮做完会把结果发出去」。
+func TestTakenProactiveFlightExcludedFromRunningReplyNote(t *testing.T) {
+	runtime, _, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8})
+	now := time.Now()
+	proactive := debounceTestEvent("message-1", "user-1", "大家好啊我们来玩压缩雪球", now)
+	key := proactiveRouteParkKey(proactive)
+	runtime.routeParkMu.Lock()
+	flight := runtime.beginProactiveRouteFlightLocked(key, []proactiveReplyCandidate{{Event: proactive, Text: "大家好啊我们来玩压缩雪球"}})
+	runtime.routeParkMu.Unlock()
+	defer runtime.endProactiveRouteFlight(key, flight)
+
+	flightCtx := withOutboundTurn(context.WithValue(context.Background(), proactiveRouteFlightContextKey{}, flight), "turn-proactive")
+	_, stopProgress := runtime.startReplyProgress(flightCtx, proactive, nil)
+	defer stopProgress()
+
+	sameUser := debounceTestEvent("message-2", "user-1", "你们怎么看", now.Add(10*time.Second))
+	otherUser := debounceTestEvent("message-3", "user-2", "啥是压缩雪球", now.Add(11*time.Second))
+	if got, _ := runtime.runningReplyNote(sameUser); got == "" {
+		t.Fatal("接走前应能看到同发送者进行中的进度")
+	}
+	if got := runtime.siblingRepliesNote(otherUser); got == "" {
+		t.Fatal("接走前应能看到同会话其他人在跑的进度")
+	}
+
+	sameUser.Segments = append([]MessageSegment{{Type: "at", Data: map[string]string{"qq": "42"}}}, sameUser.Segments...)
+	sameUser = enqueueParkTestEvent(t, store, sameUser)
+	_, _, handled, _ := runtime.prepareMessageEvent(context.Background(), sameUser)
+	if !handled || !runtime.proactiveRouteFlightTaken(flight) {
+		t.Fatal("@ 消息应接走主动接话飞行批次")
+	}
+	if got, _ := runtime.runningReplyNote(sameUser); got != "" {
+		t.Fatalf("被接走的主动接话轮不应再进 runningReplyNote：%q", got)
+	}
+	if got := runtime.siblingRepliesNote(otherUser); got != "" {
+		t.Fatalf("被接走的主动接话轮不应再进 siblingRepliesNote：%q", got)
+	}
+}
+
 // 评分那一轮已经开始往外发了，就不再被接走：@ 那一轮不带它，它后面的几条照常发完。
 func TestProactiveRouteFlightCommittedIsNotTaken(t *testing.T) {
 	runtime, _, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8})

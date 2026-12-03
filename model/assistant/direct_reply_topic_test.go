@@ -303,6 +303,45 @@ func TestDirectReplyTopicRechecksAfterClassification(t *testing.T) {
 	}
 }
 
+// 分类期间同一个人另一条追发先并进了同一轮（推进了 generation），当前追发应带着最新
+// supplements 重新判定并合入同一轮，不再因为版本号变化而被拒、另起并发任务。
+func TestDirectReplyMergeRetriesWhenSameTurnGenerationAdvances(t *testing.T) {
+	p := &topicTestProvider{result: `{"relation":"supplement","confidence":0.9}`}
+	r := topicTestRuntime(p)
+	root := directedGroupMessage("root", "user", "我们来玩压缩雪球")
+	root.Time = 1_800_000_000
+	ctx, finish := r.beginDirectReply(context.Background(), root)
+	defer finish()
+
+	other := directedGroupMessage("other", "user", "收集50个雪球冻一晚上")
+	other.Time = root.Time + 2
+	calls := 0
+	p.onTopic = func(llm.GenerateRequest) {
+		calls++
+		if calls > 1 {
+			return
+		}
+		r.replyInterruptMu.Lock()
+		active := r.activeDirectReplies[directReplyMergeKey(root)]
+		active.generation++
+		active.supplements = append(active.supplements, proactiveReplyCandidate{Event: other, Text: other.RawMessage, Generation: active.generation})
+		r.replyInterruptMu.Unlock()
+	}
+
+	follow := directedGroupMessage("follow", "user", "@Diana 你们怎么看")
+	follow.Time = root.Time + int64(senderQuickFollowUpWindow/time.Second) + 30
+	rootID, merged := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage)
+	if !merged || rootID != root.MessageID {
+		t.Fatalf("merged=%v rootID=%q, want true and %q", merged, rootID, root.MessageID)
+	}
+	if calls != 2 {
+		t.Fatalf("classifier calls = %d, want 2 (initial + retry with updated supplements)", calls)
+	}
+	if !r.directReplyIncludesMessage(ctx, follow.MessageID) {
+		t.Fatal("retried follow-up missing from active supplements")
+	}
+}
+
 func TestDirectReplyConcurrentTurnsKeepSupplements(t *testing.T) {
 	p := &topicTestProvider{result: `{"relation":"supplement","confidence":0.99}`}
 	r := topicTestRuntime(p)
