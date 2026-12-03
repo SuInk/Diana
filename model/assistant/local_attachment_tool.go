@@ -12,12 +12,6 @@ import (
 
 const localAttachmentMaxBytes = 32 << 20
 
-// send.files 按图片发送的类型白名单：只收平台能当图片发的位图，外加 SVG——SVG 不能直接当图片发，
-// 经一次性浏览器栅格化成 PNG。按文件发送不设白名单，只拦 fileDeliveryBlockedExts 里的可执行与安装文件。
-var localAttachmentImageExts = map[string]struct{}{
-	"png": {}, "jpg": {}, "jpeg": {}, "jfif": {}, "gif": {}, "webp": {}, "bmp": {}, "svg": {},
-}
-
 // telegramPhotoMaxBytes / telegramPhotoMaxDimensionSum / telegramPhotoMaxAspect 是
 // Bot API sendPhoto 对照片的限制：最大 10MB，宽高之和不超过 10000，长宽比不超过 20。
 // 超了 Telegram 直接拒收，这时才退回给模型用的那份缩放版。
