@@ -186,7 +186,7 @@ func TestTranscriptAfterKeepsSendOnlyFinishAsCalls(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			transcript := transcriptAfter(request.Messages, nil, &llm.GenerateResponse{ToolCalls: tc.calls, ResponsesOutput: []json.RawMessage{json.RawMessage(`{"type":"function_call"}`)}}, "")
+			transcript := transcriptAfter(request.Messages, &llm.GenerateResponse{ToolCalls: tc.calls, ResponsesOutput: []json.RawMessage{json.RawMessage(`{"type":"function_call"}`)}}, "")
 			added := transcript[len(request.Messages):]
 			if tc.want == nil {
 				if len(added) != 0 {
@@ -218,21 +218,20 @@ func TestTranscriptAfterDropsNonSendCallsInFinishStep(t *testing.T) {
 		{ID: "s1", Name: finalizeToolName, Arguments: map[string]any{"text": "我去查一下"}},
 		{ID: "t1", Name: "web_search", Arguments: map[string]any{"query": "x"}},
 	}
-	added := transcriptAfter(request.Messages, nil, &llm.GenerateResponse{ToolCalls: calls, ResponsesOutput: []json.RawMessage{json.RawMessage(`{"type":"function_call"}`)}}, "")[len(request.Messages):]
+	added := transcriptAfter(request.Messages, &llm.GenerateResponse{ToolCalls: calls, ResponsesOutput: []json.RawMessage{json.RawMessage(`{"type":"function_call"}`)}}, "")[len(request.Messages):]
 	if len(added) != 2 || len(added[0].ToolCalls) != 1 || added[0].ToolCalls[0].ID != "s1" || len(added[0].ResponsesOutput) != 0 || added[1].ToolCallID != "s1" {
 		t.Fatalf("only the send call may stay: %#v", added)
 	}
 }
 
-// 上一轮调过工具，下一轮的前缀里是这一轮开始时的请求、执行成功的调用加占位结果、收尾的
-// send。结果不留：11-22 续接把上一轮 relationship 的调用和结果留在前缀里，下一轮被问
-// 「详细记录」时照抄旧结果没再查。调用要留：只剩 send 时模型照着历史只说不做，11-23 线上
-// 5 次回「正在画」却没调 image。
-func TestRunnerTranscriptKeepsToolCallsWithoutResults(t *testing.T) {
-	search := &recordingSearchTool{output: `{"results":[{"title":"旧结果"}]}`}
+// 对齐 pi-agent 全量纯追加：上一轮调过工具时，Transcript 完整保留最后一次规划请求
+// （含真实的 tool_call 和 tool_result）再接上收尾的 send。下一轮续接时是上一轮末尾的
+// 严格纯追加，不在工具调用处分叉，避免 Gemini 隐式缓存因尾部超限导致整段历史全 miss。
+func TestRunnerTranscriptKeepsFullToolStepsForPrefixCache(t *testing.T) {
+	search := &recordingSearchTool{output: `{"results":[{"title":"查证结果"}]}`}
 	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
-		{ToolCalls: []llm.ToolCall{{ID: "w1", Name: WebSearchToolName, Arguments: map[string]any{"query": "x"}}}},
-		{ToolCalls: []llm.ToolCall{{ID: "s1", Name: finalizeToolName, Arguments: map[string]any{"text": "查到了"}}}},
+		{ToolCalls: []llm.ToolCall{{ID: "w1", Name: WebSearchToolName, Arguments: map[string]any{"query": "x"}}}, Usage: llm.Usage{InputTokens: 1200}},
+		{ToolCalls: []llm.ToolCall{{ID: "s1", Name: finalizeToolName, Arguments: map[string]any{"text": "查到了"}}}, Usage: llm.Usage{InputTokens: 1650}},
 	}}
 	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4, SharedTools: map[string]bool{}}, NewToolRegistry(search))
 	if err != nil {
@@ -245,28 +244,30 @@ func TestRunnerTranscriptKeepsToolCallsWithoutResults(t *testing.T) {
 	if search.calls != 1 || len(client.requests) != 2 {
 		t.Fatalf("calls=%d requests=%d", search.calls, len(client.requests))
 	}
-	first := client.requests[0].Messages
-	if len(resp.Transcript) != len(first)+4 {
-		t.Fatalf("transcript = %#v", resp.Transcript)
+	if resp.LastInputTokens != 1650 {
+		t.Fatalf("LastInputTokens = %d, want 1650", resp.LastInputTokens)
 	}
-	for index, message := range first {
-		got, want := resp.Transcript[index], message
+	lastReq := client.requests[1].Messages
+	// 最后一次规划请求末尾可能附有临时工具结果提醒，去掉该提醒后应与 Transcript 前缀完全一致。
+	baseLen := len(resp.Transcript) - 2
+	if baseLen > len(lastReq) || baseLen < len(client.requests[0].Messages)+2 {
+		t.Fatalf("unexpected transcript length %d (lastReq=%d)", len(resp.Transcript), len(lastReq))
+	}
+	for index := 0; index < baseLen; index++ {
+		got, want := resp.Transcript[index], lastReq[index]
 		got.CacheBreakpoint, want.CacheBreakpoint = false, false
 		if !reflect.DeepEqual(got, want) {
-			t.Fatalf("prefix differs from the first request at %d:\n got %#v\nwant %#v", index, got, want)
+			t.Fatalf("prefix differs from last planning request at %d:\n got %#v\nwant %#v", index, got, want)
 		}
 	}
+	sawRealResult := false
 	for _, message := range resp.Transcript {
-		if strings.Contains(message.Content, "旧结果") {
-			t.Fatalf("tool result leaked into the next prefix: %#v", message)
+		if message.Role == llm.RoleTool && message.ToolCallID == "w1" && strings.Contains(message.Content, "查证结果") {
+			sawRealResult = true
 		}
 	}
-	kept, placeholder := resp.Transcript[len(first)], resp.Transcript[len(first)+1]
-	if !llm.IsHistoryToolMessage(kept) || len(kept.ToolCalls) != 1 || kept.ToolCalls[0].Name != WebSearchToolName || kept.ToolCalls[0].Arguments["query"] != "x" {
-		t.Fatalf("executed call missing from the next prefix: %#v", kept)
-	}
-	if !llm.IsHistoryToolMessage(placeholder) || placeholder.ToolCallID != kept.ToolCalls[0].ID || placeholder.Content != historyToolResult {
-		t.Fatalf("placeholder result not paired: %#v", placeholder)
+	if !sawRealResult {
+		t.Fatalf("real tool result missing from transcript: %#v", resp.Transcript)
 	}
 	call := resp.Transcript[len(resp.Transcript)-2]
 	if len(call.ToolCalls) != 1 || sendText(call.ToolCalls[0]) != "查到了" || resp.Transcript[len(resp.Transcript)-1].Content != historyReplyResult {

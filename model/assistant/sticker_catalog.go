@@ -87,7 +87,7 @@ func stickerBriefLine(hash string, tags []string, desc, summary string) string {
 	}
 }
 
-// stickerCatalogPrompt 按会话冻结一份精简的可用贴纸目录（放进稳定系统前缀，1 小时不变以保前缀缓存）。
+// stickerCatalogPrompt 按会话冻结一份精简的可用贴纸目录（放进尾部按【可用贴纸目录】标题去重，6 小时不变以保前缀缓存且刷新时不触发 head_changed）。
 // 主模型直接看得到情绪与短 ID，在 send.sticker 填 st_xxxxxxxx 即可零延迟精准发图。
 func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string {
 	if r == nil {
