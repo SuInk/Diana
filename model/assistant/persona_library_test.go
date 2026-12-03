@@ -56,8 +56,11 @@ func TestBuiltinPersonasAreSoulDocuments(t *testing.T) {
 		t.Fatalf("default builtin must come first and match the fallback: %#v", personas[0].ID)
 	}
 	for _, persona := range personas {
-		if !persona.Builtin || persona.Name == "" || !strings.HasPrefix((BotConfig{Name: persona.Name, SystemPrompt: persona.SystemPrompt}).personaPrompt(), "# "+persona.Name) {
+		if !persona.Builtin || persona.Name == "" || !strings.HasPrefix(persona.SystemPrompt, "# "+persona.Name) {
 			t.Fatalf("builtin %s is not a titled SOUL.md", persona.ID)
+		}
+		if resolved := (BotConfig{Name: persona.Name, SystemPrompt: persona.SystemPrompt}).personaPrompt(); strings.HasPrefix(resolved, "# ") {
+			t.Fatalf("builtin %s leaked leading H1 title into runtime prompt: %.80q", persona.ID, resolved)
 		}
 		if runes := len([]rune(persona.SystemPrompt)); runes > personaPromptMaxRunes {
 			t.Fatalf("builtin %s is %d runes, over the %d limit", persona.ID, runes, personaPromptMaxRunes)

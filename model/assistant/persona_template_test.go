@@ -15,12 +15,12 @@ import (
 func TestPersonaTemplateUsesConfiguredNameWithoutMutatingSource(t *testing.T) {
 	const source = "# {{name}}\n{{name}}喜欢星空，{{other}}保持原样。"
 	cfg := BotConfig{Name: "星河", GroupTriggers: []string{"小助手"}, SystemPrompt: source}
-	if got := cfg.personaPrompt(); got != "# 星河\n星河喜欢星空，{{other}}保持原样。" {
+	if got := cfg.personaPrompt(); got != "星河喜欢星空，{{other}}保持原样。" {
 		t.Fatal(got)
 	}
 	oldKey := stickerPersonaKey(cfg)
 	cfg.Name = "月光"
-	if got := cfg.personaPrompt(); !strings.HasPrefix(got, "# 月光\n月光") {
+	if got := cfg.personaPrompt(); !strings.HasPrefix(got, "月光喜欢星空") {
 		t.Fatal(got)
 	}
 	if stickerPersonaKey(cfg) == oldKey {
@@ -30,11 +30,11 @@ func TestPersonaTemplateUsesConfiguredNameWithoutMutatingSource(t *testing.T) {
 		t.Fatal("stored template changed")
 	}
 	cfg.Name = "{{name}}的朋友"
-	if got := cfg.personaPrompt(); !strings.HasPrefix(got, "# {{name}}的朋友\n") {
+	if got := cfg.personaPrompt(); !strings.HasPrefix(got, "{{name}}的朋友喜欢星空") {
 		t.Fatal(got)
 	}
 	cfg.Name = " "
-	if got := cfg.personaPrompt(); !strings.HasPrefix(got, "# "+DefaultProfileName) {
+	if got := cfg.personaPrompt(); !strings.HasPrefix(got, DefaultProfileName+"喜欢星空") {
 		t.Fatal(got)
 	}
 	cfg.SystemPrompt = "固定名字"
@@ -43,17 +43,58 @@ func TestPersonaTemplateUsesConfiguredNameWithoutMutatingSource(t *testing.T) {
 	}
 }
 
+func TestStripLeadingPersonaTitle(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "strips builtin h1 and blank lines",
+			in:   "# 内置默认\n\n## 基本设定\n\n你是 Diana。",
+			want: "## 基本设定\n\n你是 Diana。",
+		},
+		{
+			name: "handles crlf and leading blanks",
+			in:   "\r\n# 猫娘\r\n   \r\n## 基本设定\r\n正文",
+			want: "## 基本设定\r\n正文",
+		},
+		{
+			name: "keeps h2 heading untouched",
+			in:   "## 基本设定\n\n你是 Diana。",
+			want: "## 基本设定\n\n你是 Diana。",
+		},
+		{
+			name: "keeps hashtag without space untouched",
+			in:   "#标签\n正文",
+			want: "#标签\n正文",
+		},
+		{
+			name: "keeps single title line when no body exists",
+			in:   "# 只有标题\n   \n",
+			want: "# 只有标题\n   \n",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := stripLeadingPersonaTitle(tc.in); got != tc.want {
+				t.Fatalf("stripLeadingPersonaTitle(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
 func TestPersonaTemplateRuntimeAndResidentPreviewFollowRename(t *testing.T) {
 	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	for _, name := range []string{"星河", "月光"} {
 		r.SetProfiles(ProfileSet{Profiles: []BotConfig{{ID: "bot-a", Name: name, Platform: PlatformOneBotV11, BotAccount: "42", GroupTriggers: []string{"小助手"}, SystemPrompt: "# {{name}}\n{{name}}喜欢星空。"}}})
 		prompt := r.systemPrompt(MessageEvent{ProfileID: "bot-a", Kind: EventKindGroup, GroupID: "123"}, nil)
-		if !strings.HasPrefix(prompt, "# "+name) || strings.Contains(prompt, "{{name}}") {
+		if !strings.HasPrefix(prompt, name+"喜欢星空。") || strings.Contains(prompt, "{{name}}") || strings.HasPrefix(prompt, "# ") {
 			t.Fatalf("unresolved runtime persona: %.200s", prompt)
 		}
 		snapshot := r.ResidentContextForGroup(context.Background(), "bot-a", "123")
 		persona := residentBlock(snapshot, ResidentBlockPersona)
-		if persona.Content != "# "+name+"\n"+name+"喜欢星空。" {
+		if persona.Content != name+"喜欢星空。" {
 			t.Fatal(persona.Content)
 		}
 		if strings.Contains(residentBlock(snapshot, ResidentBlockPromptRules).Content, "喜欢星空") {
@@ -87,7 +128,7 @@ func TestPersonaTemplateGroupOverrideAndLibraryPreserveToken(t *testing.T) {
 	const source = "# {{name}}\n{{name}}喜欢星空。"
 	r := NewRuntime(BotConfig{Name: "星河", SystemPrompt: "机器人默认人设"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{"123": {GroupID: "123", SystemPrompt: source}}})
-	if prompt := r.systemPrompt(MessageEvent{Kind: EventKindGroup, GroupID: "123"}, nil); !strings.HasPrefix(prompt, "# 星河\n星河喜欢星空。") {
+	if prompt := r.systemPrompt(MessageEvent{Kind: EventKindGroup, GroupID: "123"}, nil); !strings.HasPrefix(prompt, "星河喜欢星空。") || strings.HasPrefix(prompt, "# ") {
 		t.Fatalf("group override unresolved: %.200s", prompt)
 	}
 	_, result := (PersonaSet{}).Import([]Persona{{Name: "星空人设", SystemPrompt: source}}, time.Now())
@@ -102,6 +143,9 @@ func TestDefaultPersonaUsesNameThroughout(t *testing.T) {
 		t.Fatal("default persona should retain name tokens")
 	}
 	prompt := cfg.personaPrompt()
+	if strings.Contains(prompt, "# 内置默认") || !strings.HasPrefix(prompt, "## 基本设定") {
+		t.Fatalf("default persona should strip leading H1 title: %.80q", prompt)
+	}
 	if !strings.Contains(prompt, "你是 星河") || strings.Contains(prompt, "Diana") || strings.Contains(prompt, "{{name}}") {
 		t.Fatal("default persona should follow the configured identity")
 	}
@@ -121,8 +165,9 @@ func TestEveryBuiltinPersonaUsesNameVariable(t *testing.T) {
 			t.Fatalf("%s missing name token", persona.Name)
 		}
 		cfg := BotConfig{Name: "星河", SystemPrompt: persona.SystemPrompt}
-		if !strings.HasPrefix(cfg.personaPrompt(), "# "+wantNames[i]+"\n") || !strings.Contains(cfg.personaPrompt(), "你是 星河") {
-			t.Fatalf("%s did not resolve configured name", persona.Name)
+		resolved := cfg.personaPrompt()
+		if strings.HasPrefix(resolved, "# ") || !strings.HasPrefix(resolved, "## ") || !strings.Contains(resolved, "你是 星河") {
+			t.Fatalf("%s did not strip H1 title or resolve configured name: %.80q", persona.Name, resolved)
 		}
 	}
 }

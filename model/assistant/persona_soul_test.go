@@ -195,7 +195,7 @@ func TestSystemPromptUsesXMLPartitionsAndKeepsRulesPersonaNeutral(t *testing.T) 
 		nil, false, RelationshipPolicy{}, true, nil,
 	)
 	orderedTags := []string{
-		cfg.SystemPrompt,
+		cfg.personaPrompt(),
 		"<instructions>",
 		"<delivery_and_format>", "</delivery_and_format>",
 		"<tool_guidelines>", "</tool_guidelines>",
@@ -203,6 +203,9 @@ func TestSystemPromptUsesXMLPartitionsAndKeepsRulesPersonaNeutral(t *testing.T) 
 		"<verification>", "</verification>",
 		"<safety_and_refusal>", "</safety_and_refusal>",
 		"</instructions>",
+	}
+	if strings.Contains(head, "# 星野") {
+		t.Fatalf("leading H1 persona title should not appear in system head:\n%s", head)
 	}
 	prev := -1
 	for _, tag := range orderedTags {

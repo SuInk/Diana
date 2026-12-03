@@ -139,7 +139,10 @@ func TestUserFacingPersonaCarriesStylePromptAndClosingAnchor(t *testing.T) {
 		t.Fatalf("persona was not prepended: %#v", messages)
 	}
 	persona := messages[0].Content
-	for _, want := range []string{strings.ReplaceAll(base.SystemPrompt, "{{name}}", base.Name), replyPresentationPrompt(true), personaClosingAnchor()} {
+	if strings.Contains(persona, "# 内置默认") {
+		t.Fatalf("persona leaked leading H1 title: %q", persona)
+	}
+	for _, want := range []string{base.personaPrompt(), replyPresentationPrompt(true), personaClosingAnchor()} {
 		if !strings.Contains(persona, want) {
 			t.Fatalf("persona missing %q: %q", want, persona)
 		}
