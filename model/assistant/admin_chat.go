@@ -119,7 +119,7 @@ var adminChatSessionBoundTools = []string{
 	// 出图的结果要随回复发进会话，WebUI 这边只收文字，生成了也看不到。
 	dianaImageToolName, dianaVideoToolName, dianaRenderToolName, dianaGroupRelationsToolName,
 	dianaGroupWordCloudToolName,
-	"reminder", dianaEventTriggerToolName, dianaSubscriptionToolName, dianaBackgroundTaskToolName,
+	"reminder", dianaEventTriggerToolName, dianaSubscriptionToolName, dianaBackgroundTaskToolName, dianaBackgroundJobToolName,
 	replyBlockToolName,
 }
 

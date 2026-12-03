@@ -127,9 +127,89 @@ func (*codeModeTool) Run(context.Context, map[string]any) (string, error) {
 	return "", errors.New("codemode requires the Runner permission bridge")
 }
 
+// CodeModeScriptRequest configures a direct, zero-LLM codemode script run
+// (used by the background job tool to execute deterministic long-running tool
+// pipelines in the background without spending model turns).
+type CodeModeScriptRequest struct {
+	Code            string
+	MaxCalls        int
+	Timeout         time.Duration
+	MaxOutputTokens int
+	Fresh           bool
+	TraceID         string
+	Observer        RunObserver
+	Hooks           RunHooks
+}
+
+// CodeModeScriptResult carries the formatted JSON output and recorded tool
+// steps produced by RunCodeModeScript.
+type CodeModeScriptResult struct {
+	Output string
+	Steps  []Step
+}
+
+// RunCodeModeScript executes a codemode JS script directly against registry
+// without invoking any LLM. MidTurnSend is always disabled so background jobs
+// cannot emit chat messages on their own; they return their result to the
+// caller for handoff.
+func RunCodeModeScript(ctx context.Context, cfg Config, registry *ToolRegistry, req CodeModeScriptRequest) (CodeModeScriptResult, error) {
+	code := strings.TrimSpace(req.Code)
+	if code == "" {
+		return CodeModeScriptResult{}, errors.New("codemode: code is required")
+	}
+	if registry == nil {
+		return CodeModeScriptResult{}, errors.New("codemode: tool registry is required")
+	}
+	tool, err := newCodeModeTool()
+	if err != nil {
+		return CodeModeScriptResult{}, err
+	}
+	cfg = cfg.WithDefaults()
+	cfg.MidTurnSend = nil
+	maxCalls := req.MaxCalls
+	if maxCalls <= 0 {
+		maxCalls = 64
+	}
+	if cfg.MaxSteps < maxCalls {
+		cfg.MaxSteps = maxCalls
+	}
+	timeout := req.Timeout
+	if timeout <= 0 {
+		timeout = 120 * time.Second
+	}
+	runner := &Runner{cfg: cfg, registry: registry}
+	input := map[string]any{"code": code}
+	if req.Fresh {
+		input["fresh"] = true
+	}
+	if req.MaxOutputTokens > 0 {
+		input["max_output_tokens"] = req.MaxOutputTokens
+	}
+	var (
+		toolCalls          int
+		introspectionCalls int
+		loadCalls          int
+		midTurnSends       int
+		lastSignature      string
+		steps              []Step
+	)
+	hooks := &runHookState{hooks: req.Hooks}
+	agentReq := Request{TraceID: req.TraceID, Observer: req.Observer, Hooks: req.Hooks}
+	output, err := runner.runCodeModeWithOptions(
+		ctx, tool, input, agentReq, hooks, req.TraceID, 1,
+		&toolCalls, &introspectionCalls, &loadCalls, &midTurnSends, &lastSignature, &steps,
+		maxCalls, timeout,
+	)
+	return CodeModeScriptResult{Output: output, Steps: steps}, err
+}
+
 // runCodeMode keeps child evidence in Steps, not in model tool messages. State
 // transitions are serialized; only the existing read-only allowlist may overlap.
 func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, introspectionCalls, loadCalls, midTurnSends *int, lastSignature *string, steps *[]Step) (string, error) {
+	return r.runCodeModeWithOptions(ctx, tool, input, req, hooks, traceID, modelTurn, toolCalls, introspectionCalls, loadCalls, midTurnSends, lastSignature, steps, 32, 120*time.Second)
+}
+
+func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, introspectionCalls, loadCalls, midTurnSends *int, lastSignature *string, steps *[]Step, maxCalls int, timeout time.Duration) (string, error) {
 	if err := validateToolInput(tool.InputSchema(), input); err != nil {
 		return "", err
 	}
@@ -158,7 +238,7 @@ func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[
 	stepsBefore := len(*steps)
 	cacheHits := 0
 	fresh, _ := input["fresh"].(bool)
-	result, err := tool.runtime.Execute(ctx, codemode.Request{Code: input["code"].(string), Store: r.codeModeStore, Tools: names, Descriptions: descriptions, ParallelTools: parallelTools, MaxCalls: 32, Timeout: 120 * time.Second}, func(callCtx context.Context, name string, raw json.RawMessage) (any, error) {
+	result, err := tool.runtime.Execute(ctx, codemode.Request{Code: input["code"].(string), Store: r.codeModeStore, Tools: names, Descriptions: descriptions, ParallelTools: parallelTools, MaxCalls: maxCalls, Timeout: timeout}, func(callCtx context.Context, name string, raw json.RawMessage) (any, error) {
 		mu.Lock()
 		action := llmAction{Action: "tool", Tool: name}
 		if err := json.Unmarshal(raw, &action.Input); err != nil {
