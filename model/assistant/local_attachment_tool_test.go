@@ -47,8 +47,11 @@ func TestQQOfficialFileDeliveryTools(t *testing.T) {
 					if err := os.WriteFile(filepath.Join(root, name), data, 0600); err != nil {
 						t.Fatal(err)
 					}
-					tool := &dianaLocalAttachmentTool{runtime: r, event: event}
-					result, err = tool.Run(context.Background(), map[string]any{"path": name, "mode": "file"})
+					var prepared preparedFinalizeFiles
+					prepared, err = r.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{{Path: name, As: "document"}})
+					if err == nil {
+						err = r.deliverPreparedFinalizeFiles(context.Background(), event, prepared)
+					}
 				case "send_file":
 					name = "main.go"
 					tool := newDianaFileDeliveryTool(r, event, SettingValues{}, RelationshipPolicy{Owner: true})
@@ -143,8 +146,8 @@ func TestQQOfficialLocalAttachmentSizeLimit(t *testing.T) {
 	}
 	api := newQQFakeAPI(t)
 	r := NewRuntime(BotConfig{Platform: PlatformQQOfficial}, api.channel(), NewPluginManager(), nil, nil, nil, nil)
-	tool := &dianaLocalAttachmentTool{runtime: r, event: MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate, UserID: "U"}}
-	if _, err := tool.Run(context.Background(), map[string]any{"path": "large.zip", "mode": "file"}); err == nil {
+	event := MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate, UserID: "U"}
+	if _, err := r.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{{Path: "large.zip", As: "document"}}); err == nil {
 		t.Fatal("oversized local attachment accepted")
 	}
 	if len(api.paths) != 0 {
@@ -212,8 +215,12 @@ func TestLocalAttachmentViewAndDocumentUpload(t *testing.T) {
 	}))
 	defer api.Close()
 	r := NewRuntime(BotConfig{Platform: PlatformTelegram}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
-	tool := &dianaLocalAttachmentTool{runtime: r, event: MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123", MessageThreadID: "77"}}
-	if _, err := tool.Run(ctx, map[string]any{"path": "photo.png", "mode": "file"}); err != nil {
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123", MessageThreadID: "77"}
+	prepared, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "photo.png", As: "document"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.deliverPreparedFinalizeFiles(ctx, event, prepared); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(received, img.Bytes()) || filename != "photo.png" || chat != "-100123" || topic != "77" || method != "sendDocument" {
@@ -237,20 +244,19 @@ func TestLocalAttachmentRejectsUnsupportedTypes(t *testing.T) {
 	write("notes.txt", "hello")
 	write("chart.svg", `<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>`)
 
-	tool := &dianaLocalAttachmentTool{}
+	var r *Runtime
 	ctx := context.Background()
-	if _, err := tool.Run(ctx, map[string]any{"path": "evil.exe", "mode": "file"}); err == nil {
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}
+	if _, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "evil.exe", As: "document"}}); err == nil {
 		t.Fatal("executable accepted as file attachment")
 	}
-	if _, err := tool.Run(ctx, map[string]any{"path": "missing.exe", "mode": "file"}); err == nil {
+	if _, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "missing.exe", As: "document"}}); err == nil {
 		t.Fatal("missing executable accepted")
 	}
-	if _, err := tool.Run(ctx, map[string]any{"path": "notes.txt", "mode": "image"}); err == nil {
+	if _, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "notes.txt", As: "photo"}}); err == nil {
 		t.Fatal("text file accepted as image")
 	}
-	// 无 runtime 的 image 分支在读完位图后才用到 runtime；svg 在发送前就需要 runtime，
-	// 走到这里说明 svg 通过了类型白名单。
-	if _, err := tool.Run(ctx, map[string]any{"path": "chart.svg", "mode": "image"}); err == nil {
+	if _, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: "chart.svg", As: "photo"}}); err == nil {
 		t.Fatal("svg without runtime accepted")
 	}
 }
@@ -272,13 +278,13 @@ func TestLocalAttachmentSVGImageModeNeedsCoreBrowser(t *testing.T) {
 	}))
 	defer api.Close()
 	r := NewRuntime(BotConfig{Platform: PlatformTelegram}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
-	tool := &dianaLocalAttachmentTool{runtime: r, event: MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}}
-	_, err := tool.Run(context.Background(), map[string]any{"path": "chart.svg", "mode": "image"})
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}
+	_, err := r.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{{Path: "chart.svg", As: "photo"}})
 	if err == nil {
 		t.Fatal("svg image send without core browser accepted")
 	}
-	if !strings.Contains(err.Error(), "mode=file") {
-		t.Fatalf("error should point to mode=file, got: %v", err)
+	if !strings.Contains(err.Error(), `as="document"`) {
+		t.Fatalf("error should point to as=\"document\", got: %v", err)
 	}
 	if apiCalls != 0 {
 		t.Fatalf("unexpected api calls: %d", apiCalls)
@@ -320,8 +326,12 @@ func TestLocalAttachmentUncommonFileTypeUploads(t *testing.T) {
 	}))
 	defer api.Close()
 	r := NewRuntime(BotConfig{Platform: PlatformTelegram}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
-	tool := &dianaLocalAttachmentTool{runtime: r, event: MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}}
-	if _, err := tool.Run(context.Background(), map[string]any{"path": "song.mid", "mode": "file"}); err != nil {
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}
+	prepared, err := r.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{{Path: "song.mid"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.deliverPreparedFinalizeFiles(context.Background(), event, prepared); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(received, content) || filename != "song.mid" || method != "sendDocument" {

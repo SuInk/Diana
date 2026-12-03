@@ -231,7 +231,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 	}
 	if r.cfg.MidTurnSend != nil {
 		names = append(names, finalizeToolName)
-		sendDef := finalizeToolDefinition(false, r.cfg.FinalizeFields...)
+		sendDef := finalizeToolDefinitionForConfig(r.cfg, false)
 		descriptions[finalizeToolName] = finalizeToolName + schemaSignature(sendDef.Parameters) + ": 中途立即发送文字、贴表情或贴纸而不结束脚本或本轮"
 	}
 	var mu sync.Mutex

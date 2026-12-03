@@ -16,7 +16,7 @@ import (
 // makeMidTurnSendFunc 为主回复 Agent 提供中途发送能力（all-terminate 规则）：
 // 同一步把 send 和其他工具并发调用，或在 codemode 脚本内 await tools.send({...}) 时，
 // 立刻把进展文字、贴表情回应或贴纸发到当前会话而不结束本轮；单独只调 send 仍直接收尾。
-func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event MessageEvent) func(context.Context, agent.MidTurnSendInput) (string, error) {
+func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event MessageEvent, owner bool) func(context.Context, agent.MidTurnSendInput) (string, error) {
 	holder := finalizeReactionFromContext(ctx)
 	return func(callCtx context.Context, input agent.MidTurnSendInput) (string, error) {
 		if r == nil {
@@ -34,6 +34,15 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 		stickerOrder := strings.TrimSpace(input.FinalizeFields[stickerOrderFieldName])
 		rawText := strings.TrimSpace(input.Text)
 
+		var preparedFiles preparedFinalizeFiles
+		if len(input.FinalizeFiles) > 0 {
+			var err error
+			preparedFiles, err = r.prepareFinalizeFiles(callCtx, event, owner, input.FinalizeFiles)
+			if err != nil {
+				return "", err
+			}
+		}
+
 		var preparedText string
 		if rawText != "" {
 			var err error
@@ -48,8 +57,8 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 			}
 			preparedText = strings.TrimSpace(preparedText)
 		}
-		if preparedText == "" && reactionEmoji == "" && stickerQuery == "" {
-			return "", fmt.Errorf("没有可发送的正文、表情回应或贴纸")
+		if preparedText == "" && reactionEmoji == "" && stickerQuery == "" && preparedFiles.empty() {
+			return "", fmt.Errorf("没有可发送的正文、表情回应、贴纸或文件")
 		}
 
 		delivered := false
@@ -77,6 +86,12 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 				}
 				if _, sendErr := r.sendGeneratedReplyWithMessageIDs(sendCtx, event, preparedText); sendErr != nil {
 					return sendErr
+				}
+				delivered = true
+			}
+			if !preparedFiles.empty() {
+				if fileErr := r.deliverPreparedFinalizeFiles(sendCtx, event, preparedFiles); fileErr != nil {
+					return fileErr
 				}
 				delivered = true
 			}

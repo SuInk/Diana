@@ -29,7 +29,7 @@ var promptWorkspaceKeepIndexSpec = registerPrompt(PromptSpec{
 	Title: "长期保存区清单",
 	Usage: "当前发言者是主人、文件工具可用、且这台机器人的长期保存区 keep/ 里有文件时放在尾部：列出最近保存的文件和说明，主人问起存过的东西时先看这里。",
 	Default: "这台机器人的长期保存区是 {keep_dir}/（不会自动清理，删除用 manage_files delete 进回收站），现有 {count} 个文件，最近保存的：\n{entries}\n" +
-		"主人问起以前存过的东西时先对照这份清单，用 read 或 send_attachment 按路径取用；清单里没有的再用 files(action=list) 查 {keep_dir}/。",
+		"主人问起以前存过的东西时先对照这份清单，用 read 或 send（files 参数）按路径取用；清单里没有的再用 files(action=list) 查 {keep_dir}/。",
 	Vars: []PromptVar{
 		{Name: "keep_dir", Description: "这台机器人长期区的相对路径，形如 keep/<机器人>"},
 		{Name: "count", Description: "长期区里登记过、文件仍在的条目数"},

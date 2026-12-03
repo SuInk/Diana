@@ -6,20 +6,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
 
 	"github.com/SuInk/diana/model/agent"
 )
 
 const localAttachmentMaxBytes = 32 << 20
-
-// mode=image 的类型白名单：只收平台能当图片发的位图，外加 SVG——SVG 不能直接当图片发，
-// 走 sendSVGImage 栅格化成 PNG。mode=file 不设白名单，只拦 fileDeliveryBlockedExts 里的
-// 可执行与安装文件：Telegram sendDocument 和 OneBot 上传文件都接受任意格式，白名单只会逼
-// 模型把 .mid 之类打成 zip 再发。
-var localAttachmentImageExts = map[string]struct{}{
-	"png": {}, "jpg": {}, "jpeg": {}, "jfif": {}, "gif": {}, "webp": {}, "bmp": {}, "svg": {},
-}
 
 // telegramPhotoMaxBytes / telegramPhotoMaxDimensionSum / telegramPhotoMaxAspect 是
 // Bot API sendPhoto 对照片的限制：最大 10MB，宽高之和不超过 10000，长宽比不超过 20。
@@ -30,105 +21,8 @@ const (
 	telegramPhotoMaxAspect       = 20
 )
 
-type dianaLocalAttachmentTool struct {
-	runtime *Runtime
-	event   MessageEvent
-}
-
-func (t *dianaLocalAttachmentTool) Name() string {
-	return "send_attachment"
-}
-
-func (t *dianaLocalAttachmentTool) Description() string {
-	// 「存进工作目录不等于用户收到」是事故规则：模型存好文件就宣称已发送。svg 需要
-	// 内置网页渲染、可执行文件拒发、超限发缩放版，这些都由 Run 的报错或结果说明。
-	return "把 Agent 工作目录里的文件发到当前会话，仅主人。存进工作目录不等于用户收到，交付要调本工具。聊天图片、网上文件先用 files(action=save) 存进来；描述图片前先用 read 看。"
-}
-
-func (t *dianaLocalAttachmentTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"path", "mode"}, map[string]any{
-		"path": toolStringParam("工作目录相对路径，如 downloads/photo.jpg"),
-		"mode": toolEnumParam("image 按图片发，file 按原文件附件发", "image", "file"),
-	})
-}
-
-func (t *dianaLocalAttachmentTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	if err := ctx.Err(); err != nil {
-		return "", err
-	}
-	// 先按 read 同一套规则整理路径：扩展名校验和附件文件名都要用整理后的形式。
-	store := t.runtime.workspaceFiles(t.event)
-	path, err := store.Resolve(configToolString(input, "path"))
-	if err != nil {
-		return "", err
-	}
-	mode := configToolString(input, "mode")
-	if mode != "image" && mode != "file" {
-		return "", fmt.Errorf("mode must be image or file")
-	}
-	// 类型前置校验：先拦扩展名，再读文件、再走平台接口。
-	ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(path), "."))
-	if mode == "image" {
-		if _, ok := localAttachmentImageExts[ext]; !ok {
-			return "", fmt.Errorf("mode=image 只支持位图（png/jpg/gif/webp/bmp）和 svg，收到 .%s；文本或文档请用 mode=file", ext)
-		}
-	} else if _, blocked := fileDeliveryBlockedExts[ext]; blocked {
-		return "", fmt.Errorf("不发送 .%s 这类可执行或安装文件", ext)
-	}
-	// 和 read 用同一份凭据名单：工作目录是几台机器人共用的，MCP 配置和编码代理登录态里的令牌
-	// 不能换个工具就当附件发出去。
-	if store.Blocked(path) {
-		return "", fmt.Errorf("%s 是 Diana 的运行时配置，里面可能有 MCP 或编码代理的访问令牌，不能作为附件发送或查看", path)
-	}
-	_, data, err := agent.ReadStoreFile(ctx, store, path, localAttachmentMaxBytes)
-	if err != nil {
-		return "", err
-	}
-	if mode == "file" {
-		if err := t.runtime.sendFileAttachment(ctx, t.event, filepath.Base(path), data); err != nil {
-			return "", err
-		}
-		return `{"status":"sent","message":"附件已发送到当前会话。"}`, nil
-	}
-	// 按内容认类型，不按扩展名：以前一份写成 .png 的文本会以 data:text/plain 的
-	// 身份当作图片交给模型，模型要么报错要么对着一张不存在的图编内容。
-	mediaType := agent.SniffMediaType(data)
-	if mediaType == "image/svg+xml" || strings.EqualFold(filepath.Ext(path), ".svg") {
-		if mediaType != "image/svg+xml" {
-			return "", fmt.Errorf("%s 扩展名是 .svg，内容却是 %s，不是 SVG 图片", path, mediaType)
-		}
-		// SVG 不走通用图片链：Telegram sendPhoto 不收 SVG，OneBot 图片段
-		// 对 SVG 的渲染取决于桥端实现。栅格化成 PNG 是各平台都稳的路径。
-		return t.sendSVGImage(ctx, data)
-	}
-	if !strings.HasPrefix(mediaType, "image/") {
-		return "", fmt.Errorf("%s 的内容是 %s，不是图片；要当附件发请用 send_attachment mode=file", path, mediaType)
-	}
-	image, original, err := outgoingLocalImage(t.event.Platform, data, mediaType)
-	if err != nil {
-		return "", err
-	}
-	shared, paths, err := t.runtime.shareAgentImages(ctx, t.event.Platform, []string{image})
-	if err != nil {
-		return "", err
-	}
-	defer func() {
-		for _, p := range paths {
-			cleanupLocalMediaFile(p)
-		}
-	}()
-	if err := t.runtime.sendOutgoing(ctx, t.event, OutgoingMessage{ImageURLs: shared}); err != nil {
-		return "", err
-	}
-	if original {
-		return `{"status":"sent","original":true,"message":"原图已发送到当前会话。"}`, nil
-	}
-	return `{"status":"sent","original":false,"message":"原图超出平台对图片的限制，已发送缩放后的版本；要原画质请改用 mode=file。"}`, nil
-}
-
-// outgoingLocalImage 决定发哪一份字节：默认发原文件。以前发的是给模型看的那份——
-// 超过 2000px 就缩、重新编码、GIF 只剩第一帧——用户要的「把原图发我」拿到的是缩略版。
-// 只有原图超出平台的照片限制时才退回缩放版，第二个返回值说明发的是不是原图。
+// outgoingLocalImage 决定发哪一份字节：默认发原文件。只有原图超出平台的照片限制时才退回缩放版，
+// 第二个返回值说明发的是不是原图。
 func outgoingLocalImage(platform string, data []byte, mediaType string) (string, bool, error) {
 	if localImageFitsPlatform(platform, data) {
 		return "data:" + mediaType + ";base64," + base64.StdEncoding.EncodeToString(data), true, nil
@@ -156,22 +50,6 @@ func localImageFitsPlatform(platform string, data []byte) bool {
 	}
 	long, short := max(width, height), min(width, height)
 	return width+height <= telegramPhotoMaxDimensionSum && long <= short*telegramPhotoMaxAspect
-}
-
-// sendSVGImage 把 SVG 文件经一次性浏览器栅格化成 PNG 发到当前会话。
-// 数据已经整体读进内存，命令进程在截图期间改不了它。
-func (t *dianaLocalAttachmentTool) sendSVGImage(ctx context.Context, data []byte) (string, error) {
-	if t.runtime == nil || !t.runtime.sandboxedBrowserEnabled(t.event) {
-		return "", fmt.Errorf("svg 作为图片发送需要先栅格化成 PNG，但内置网页渲染不可用；可以改用 mode=file 直接发送原始 SVG 文件")
-	}
-	png, err := t.runtime.renderContentPNG(ctx, t.event, renderFormatSVG, string(data), "")
-	if err != nil {
-		return "", err
-	}
-	if err := t.runtime.sendPNGImage(ctx, t.event, png); err != nil {
-		return "", err
-	}
-	return `{"status":"sent","message":"SVG 已栅格化为 PNG 并发送到当前会话。"}`, nil
 }
 
 // sendFileAttachment 把内存里的数据作为原文件附件发到当前会话。先写成私有

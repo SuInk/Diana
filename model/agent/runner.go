@@ -311,9 +311,10 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		MaxToolCalls:   r.cfg.MaxSteps,
 		AvailableTools: r.registry.Catalog(0),
 	})
-	// finalizeFields 是最后一次收尾动作带的调用方字段。静默收尾也照样交出去：
-	// 「这一轮不说话，只回一张表情包」是静默加字段表达的，要不要用由调用方决定。
+	// finalizeFields / finalizeFiles 是最后一次收尾动作带的调用方字段与文件。
+	// 静默收尾（例如只回一张表情包或只发文件）也照样交出去，要不要用由调用方决定。
 	var finalizeFields map[string]string
+	var finalizeFiles []FinalizeFile
 	finishRetries := 0
 	finalApproved := false
 	reviewFinish := func(text, reason string, canContinue bool) (string, error) {
@@ -352,6 +353,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		duration := time.Since(startedAt)
 		response := &Response{
 			FinalizeFields:  finalizeFields,
+			FinalizeFiles:   finalizeFiles,
 			MidTurnSent:     midTurnSends > 0,
 			Text:            strings.TrimSpace(text),
 			Steps:           steps,
@@ -691,6 +693,7 @@ run:
 		}
 		if action.Action == "final" {
 			finalizeFields = r.finalizeFieldValues(action)
+			finalizeFiles = r.finalizeFileValues(action)
 			if action.Silent {
 				// 图片任务已经受理时不许闭嘴：这一轮必须让用户知道图在画。
 				if imageTaskQueued {
@@ -707,7 +710,7 @@ run:
 				}
 				// 空正文但没填 silent=true：先退回去一次，要么补上正文，要么明确表态不回复。
 				// 只退一次，再空就按不说话收尾，不会来回转圈。
-				if action.emptySend && !formatRejected && !r.deliversFinalizeField(finalizeFields) {
+				if action.emptySend && !formatRejected && !r.deliversFinalizeField(finalizeFields) && len(finalizeFiles) == 0 {
 					formatRejected = true
 					emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "send 正文为空且未填 silent")
 					messages = appendFinishFeedback(messages, resp, lastText, emptySendFeedback)
@@ -1135,7 +1138,7 @@ run:
 	if nativeProtocol {
 		// 故意不带其他工具，模型无法再开新工作；同时强制收尾工具，让这一轮的
 		// 结构由供应商的解码语法保证，而不是靠手写 JSON 信封。
-		finalizationRequest.Tools = []llm.ToolDefinition{finalizeToolDefinition(imageTaskQueued, r.cfg.FinalizeFields...)}
+		finalizationRequest.Tools = []llm.ToolDefinition{finalizeToolDefinitionForConfig(r.cfg, imageTaskQueued)}
 		finalizationRequest.ToolChoice = finalizeToolName
 	}
 	var resp *llm.GenerateResponse
@@ -1191,6 +1194,7 @@ run:
 		}
 		action := finalizeAction(sends, finalText)
 		finalizeFields = r.finalizeFieldValues(action)
+		finalizeFiles = r.finalizeFileValues(action)
 		if action.Silent && !imageTaskQueued {
 			return finishSilent(action, finishReason)
 		}
@@ -1542,7 +1546,7 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	}
 	// 线上出过：主人让把生成的图存进工作目录，模型手里只有 write，就存了一份
 	// 文字描述，然后在没有任何成功调用的情况下回了一句「存好了」。
-	if hasAnyTool("write", "save_to_workspace", ManageFilesToolName, "send_attachment") {
+	if hasAnyTool("write", "save_to_workspace", ManageFilesToolName) {
 		rules = append(rules, "- 声称文件「存好了」「发过去了」前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 files(action=save)，勿用 write 写文字描述冒充。")
 	}
 	// 工作目录以前没有分区，模型把文件都丢在根下；主人要「放持久目录」时也没有地方
@@ -1839,6 +1843,14 @@ func (r *Runner) finalizeFieldValues(action llmAction) map[string]string {
 	return values
 }
 
+// finalizeFileValues 仅在 Config.FinalizeFilesEnabled 开启时保留 send 的 files 参数。
+func (r *Runner) finalizeFileValues(action llmAction) []FinalizeFile {
+	if !r.cfg.FinalizeFilesEnabled || len(action.Files) == 0 {
+		return nil
+	}
+	return append([]FinalizeFile(nil), action.Files...)
+}
+
 // deliversFinalizeField 报告这次 send 有没有填调用方会单独发出去的字段（见 FinalizeField.Delivers）。
 func (r *Runner) deliversFinalizeField(values map[string]string) bool {
 	for _, field := range r.cfg.FinalizeFields {
@@ -1869,6 +1881,8 @@ type llmAction struct {
 	emptySend bool
 	// Fields 是原生 send 调用里信封以外的非空字符串字段，按 Config.FinalizeFields 过滤后交给调用方。
 	Fields map[string]string `json:"-"`
+	// Files 是原生 send 调用里附带的工作区文件列表，按 Config.FinalizeFilesEnabled 过滤后交给调用方。
+	Files []FinalizeFile `json:"-"`
 }
 
 // parseAction 解析模型输出的 Agent JSON 动作。declared 是调用方追加的收尾字段，

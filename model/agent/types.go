@@ -145,6 +145,9 @@ type Config struct {
 	// 表情包）。让模型「多填一个字段」比让它先加载、再调用一个工具容易得多。
 	// 字段集合要在同一个会话里保持稳定：它是工具定义的一部分，变了就打断前缀缓存。
 	FinalizeFields []FinalizeField
+	// FinalizeFilesEnabled 为 true 时，给 send 追加可选的 files 数组，允许模型在发消息
+	// 的同一跳顺手把工作区里已生成的图片或文件一并发出（as: auto/photo/document）。
+	FinalizeFilesEnabled bool `json:"-"`
 	// CoreTools 是每一步都带完整定义的工具；其余工具按需加载，见 deferred_tools.go。
 	// 留空时全部工具都带完整定义。
 	CoreTools []string
@@ -172,6 +175,13 @@ type Config struct {
 type MidTurnSendInput struct {
 	Text           string
 	FinalizeFields map[string]string
+	FinalizeFiles  []FinalizeFile
+}
+
+// FinalizeFile 是模型在 send 的 files 数组里附带的工作区文件或图片。
+type FinalizeFile struct {
+	Path string `json:"path"`
+	As   string `json:"as,omitempty"`
 }
 
 type Request struct {
@@ -253,6 +263,9 @@ type Response struct {
 	// FinalizeFields 是模型在 send 上填的 Config.FinalizeFields 字段，没填的不出现。
 	// Silent 时同样会带：调用方可以据此「不说话、只做字段表达的事」。
 	FinalizeFields map[string]string `json:"finalize_fields,omitempty"`
+	// FinalizeFiles 是模型在 send 的 files 参数里附带的工作区文件或图片列表，
+	// 仅在 Config.FinalizeFilesEnabled 为 true 时保留并交给调用方交付。
+	FinalizeFiles []FinalizeFile `json:"finalize_files,omitempty"`
 	// MidTurnSent 报告本轮是否已通过中途 send（同一步并发或 codemode）发过内容。
 	MidTurnSent bool `json:"mid_turn_sent,omitempty"`
 }

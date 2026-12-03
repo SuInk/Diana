@@ -4783,6 +4783,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	ctx, finalizeSticker := withFinalizeSticker(ctx)
 	// 模型收尾时填了表情回应（reaction）或中途触发并发/codemode send 时，经此处共享状态，见 reaction_finalize.go / mid_turn_send.go。
 	ctx, finalizeReaction := withFinalizeReaction(ctx, proactiveTriggered)
+	// 模型收尾时随 send.files 附带工作区文件或图片，见 files_finalize.go。
+	ctx, finalizeFiles := withFinalizeFiles(ctx)
 	// QQ 官方机器人收尾时填了按钮的话，挂在这一轮最后一条文字消息上，见 qq_official_buttons.go。
 	ctx, _ = withFinalizeButtons(ctx)
 	// 版式、推荐回复、图文卡片同理，见 qq_official_extras.go。
@@ -4825,15 +4827,16 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			log.Printf("diana model silent finish refused: %s", refused)
 			reply, err = "", nil
 		} else {
-			// 不说话、只回一张表情包或只贴一个 reaction：静默收尾时填了 sticker/reaction。
+			// 不说话、只回一张表情包、只贴一个 reaction 或只发工作区文件：静默收尾时填了 sticker/reaction/files。
 			// 挑不到、到了上限或者被叫停都不补文字，这一轮就是安静的。
 			stickerQuery, _ := finalizeSticker.take()
 			reactionEmoji, reactionTarget := finalizeReaction.take()
-			// 用表情包或贴表情（中途或收尾）接了话时不算机器人沉默收尾，不能把私聊收尾计数顶满。
-			if stickerQuery == "" && reactionEmoji == "" && !finalizeReaction.hadMidTurn() {
+			pendingFiles := finalizeFiles.take()
+			// 用表情包、贴表情或发文件（中途或收尾）接了话时不算机器人沉默收尾，不能把私聊收尾计数顶满。
+			if stickerQuery == "" && reactionEmoji == "" && len(pendingFiles) == 0 && !finalizeReaction.hadMidTurn() {
 				r.notePrivateClosingSilence(event, cfg, time.Now())
 			}
-			if (stickerQuery != "" || reactionEmoji != "") && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
+			if (stickerQuery != "" || reactionEmoji != "" || len(pendingFiles) > 0) && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
 				_ = r.withReplySuppressionOutboundGate(ctx, event, func(sendCtx context.Context) error {
 					if reactionEmoji != "" {
 						r.sendFinalizeReaction(sendCtx, event, reactionEmoji, reactionTarget)
@@ -4843,6 +4846,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 							UserText: stickerSelectUserSummary(cleanText, currentImageGrounding),
 							Active:   true,
 						})
+					}
+					if len(pendingFiles) > 0 {
+						r.sendFinalizeFiles(sendCtx, event, relationship.toolScope().Owner, pendingFiles)
 					}
 					return nil
 				})
@@ -4993,6 +4999,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		r.applyReplyControlAfterSend(sendCtx, event, reply, controlIntent)
 		if stickerAllowed && !stickerFirst {
 			preparedSticker.deliver(sendCtx)
+		}
+		if pendingFiles := finalizeFiles.take(); stickerAllowed && len(pendingFiles) > 0 {
+			r.sendFinalizeFiles(sendCtx, event, relationship.toolScope().Owner, pendingFiles)
 		}
 		return nil
 	})
@@ -5216,8 +5225,13 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if platform := r.currentPlatform(event); offersReactionFinalizeField(platform, event) {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, reactionFinalizeFields(platform)...)
 	}
+	if finalizeFilesFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
+		if _, ok := registry.Get(dianaFileDeliveryToolName); ok || relationship.toolScope().Owner {
+			agentCfg.FinalizeFilesEnabled = true
+		}
+	}
 	if finalizeReactionFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
-		agentCfg.MidTurnSend = r.makeMidTurnSendFunc(ctx, cfg, event)
+		agentCfg.MidTurnSend = r.makeMidTurnSendFunc(ctx, cfg, event, relationship.toolScope().Owner)
 	}
 	if offersButtonsFinalizeField(cfg, event) {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, buttonsFinalizeField(), messageStyleFinalizeField(), cardFinalizeField())
@@ -5345,6 +5359,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	replyToolTraceFromContext(ctx).add(resp.Executed.Messages)
 	finalizeStickerFromContext(ctx).set(resp.FinalizeFields[stickerFinalizeFieldName], resp.FinalizeFields[stickerOrderFieldName])
 	finalizeReactionFromContext(ctx).set(resp.FinalizeFields[reactionFinalizeFieldName], resp.FinalizeFields[reactionTargetFinalizeFieldName])
+	finalizeFilesFromContext(ctx).set(resp.FinalizeFiles)
 	finalizeButtonsFromContext(ctx).set(resp.FinalizeFields[buttonsFinalizeFieldName], event.UserID)
 	finalizeQQExtrasFromContext(ctx).set(resp.FinalizeFields)
 	text := resp.Text

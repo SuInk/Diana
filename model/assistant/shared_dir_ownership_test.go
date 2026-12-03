@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 // 这组用例都是同一个场景：两台机器人 bot-a、bot-b 跑在同一个 Runtime 里，共用一个
@@ -369,9 +371,8 @@ func TestLocalAttachmentRefusesRuntimeCredentialFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		tool := &dianaLocalAttachmentTool{runtime: rt, event: ownerEventB()}
-		if _, err := tool.Run(context.Background(), map[string]any{"path": rel, "mode": "file"}); err == nil || !strings.Contains(err.Error(), "运行时配置") {
-			t.Fatalf("%s 放过了 %s：%v", tool.Name(), rel, err)
+		if _, err := rt.prepareFinalizeFiles(context.Background(), ownerEventB(), true, []agent.FinalizeFile{{Path: rel, As: "document"}}); err == nil || !strings.Contains(err.Error(), "运行时配置") {
+			t.Fatalf("send.files 放过了 %s：%v", rel, err)
 		}
 	}
 }
