@@ -1318,7 +1318,6 @@ function mutateLLM(action: string, body: Record<string, unknown>): LLMConfig {
 // 档位演示数据：真实目录是每轮对话攒出来的，演示站没有对话，就按一份典型的目录
 // 摆出来——两档的 token 差距照着线上量级给，不然这一页最要紧的那组数字失真。
 const residencyEntries: AgentResidencyEntry[] = [
-  {id: "tool:ai_image_detect", kind: "tool", name: "ai_image_detect", description: "检测一张聊天图片是不是 AI 生成的：解析图片里的 AI 生成标识（C2PA 内容凭证、IPTC 数字来源类型、Google SynthID）。", detail: "检测一张聊天图片是不是 AI 生成的：解析图片里的 AI 生成标识（C2PA 内容凭证、IPTC 数字来源类型、Google SynthID/［Made with Google AI］标注、国内 AIGC 隐式标识、Stable Diffusion 等常见生成器写进 EXIF 的参数），命中就直接给出来源；都没有只说「没查到标识」，不做画风猜测。input: {url?: string}", default: false, resident_tokens: 412, deferred_tokens: 44},
   {id: "tool:bot_config", kind: "tool", name: "bot_config", description: "读取或修改 Diana 的相关度、闲聊门槛及闲聊冷却。get 读取，update 局部修改。", detail: "读取或修改 Diana 的相关度、闲聊门槛及闲聊冷却。get 读取，update 局部修改；scope=group 只改当前群（主人或实时核验的群管理员），scope=bot 仅主人修改当前机器人。关闭所有主动接话同时设置 relevance=0 与 idle_chat=off。input: {action: \"get\"|\"update\", scope?: \"group\"|\"bot\"}", default: true, resident_tokens: 588, deferred_tokens: 38},
   {id: "tool:browser_click", kind: "tool", name: "browser_click", description: "点击当前页面中的元素。", detail: "点击当前页面中的元素。input: {selector: string}", default: false, resident_tokens: 96, deferred_tokens: 14},
   {id: "tool:web_search", kind: "tool", name: "web_search", description: "联网搜索，返回标题、摘要和链接。", detail: "联网搜索，返回标题、摘要和链接。input: {query: string, limit?: number}", default: true, resident_tokens: 168, deferred_tokens: 18},

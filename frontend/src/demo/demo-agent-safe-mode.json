@@ -2,7 +2,7 @@
   {
     "id": "host_exec",
     "label": "本机代码执行",
-    "impact": "主机访问（host_access）、工作区命令（run_command）和编码代理停用，浏览器里也不能执行脚本",
+    "impact": "主机访问（host_access）、工作区命令（bash）和编码代理停用，浏览器里也不能执行脚本",
     "rules": [
       {
         "category": "host_exec",
@@ -11,7 +11,7 @@
       },
       {
         "category": "host_exec",
-        "tool": "run_command",
+        "tool": "bash",
         "reason": "在工作区容器里执行命令"
       },
       {
@@ -302,12 +302,12 @@
     "rules": [
       {
         "category": "file_write",
-        "tool": "write_file",
+        "tool": "write",
         "reason": "写入工作区文件"
       },
       {
         "category": "file_write",
-        "tool": "edit_file",
+        "tool": "edit",
         "reason": "修改工作区文件"
       },
       {

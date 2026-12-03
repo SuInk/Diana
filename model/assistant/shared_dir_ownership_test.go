@@ -369,17 +369,9 @@ func TestLocalAttachmentRefusesRuntimeCredentialFiles(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, tool := range []*dianaLocalAttachmentTool{
-			{runtime: rt, event: ownerEventB()},
-			{runtime: rt, event: ownerEventB(), view: true},
-		} {
-			input := map[string]any{"path": rel, "mode": "file"}
-			if tool.view {
-				input = map[string]any{"path": rel}
-			}
-			if _, err := tool.Run(context.Background(), input); err == nil || !strings.Contains(err.Error(), "运行时配置") {
-				t.Fatalf("%s 放过了 %s：%v", tool.Name(), rel, err)
-			}
+		tool := &dianaLocalAttachmentTool{runtime: rt, event: ownerEventB()}
+		if _, err := tool.Run(context.Background(), map[string]any{"path": rel, "mode": "file"}); err == nil || !strings.Contains(err.Error(), "运行时配置") {
+			t.Fatalf("%s 放过了 %s：%v", tool.Name(), rel, err)
 		}
 	}
 }

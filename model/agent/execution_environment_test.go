@@ -37,18 +37,18 @@ func TestExecutionEnvironmentPermissionsAndRequestIsolation(t *testing.T) {
 		t.Fatal("execution:false must omit diagnostics")
 	}
 	ownerExecution := environmentPayload(t, owner, map[string]any{"execution": true})["execution"].(map[string]any)
-	if ownerExecution["run_command"] != true || ownerExecution["write_file"] != true || ownerExecution["extract_archive"] != false {
+	if ownerExecution["bash"] != true || ownerExecution["write"] != true || ownerExecution["extract_archive"] != false {
 		t.Fatal(ownerExecution)
 	}
 	guestExecution := environmentPayload(t, guest, map[string]any{"execution": true})["execution"].(map[string]any)
-	if guestExecution["run_command"] != false || guestExecution["write_file"] != false {
+	if guestExecution["bash"] != false || guestExecution["write"] != false {
 		t.Fatal(guestExecution)
 	}
 	body, _ := json.Marshal(guestExecution)
 	if strings.Contains(string(body), root) || strings.Contains(string(body), `"path"`) {
 		t.Fatalf("unauthorized paths: %s", body)
 	}
-	if environmentPayload(t, owner, map[string]any{"execution": true})["execution"].(map[string]any)["run_command"] != true {
+	if environmentPayload(t, owner, map[string]any{"execution": true})["execution"].(map[string]any)["bash"] != true {
 		t.Fatal("guest contaminated owner")
 	}
 }
@@ -75,7 +75,7 @@ func TestExecutionEnvironmentNewViewBindsFinalRegistry(t *testing.T) {
 			t.Fatal("missing list_capabilities")
 		}
 		payload := environmentPayload(t, tool.(*ExtensionsListTool), nil)["execution"].(map[string]any)
-		for _, name := range []string{"run_command", "write_file", "extract_archive"} {
+		for _, name := range []string{"bash", "write", "extract_archive"} {
 			if payload[name] != test.authorized {
 				t.Fatalf("%s: %v", name, payload)
 			}

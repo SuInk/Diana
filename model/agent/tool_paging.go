@@ -371,7 +371,7 @@ func workspaceSpill(root string) commandOutputSpill {
 			return "", "", err
 		}
 		rel := relPathForOutput(root, target)
-		return rel, fmt.Sprintf("用 read_file path=%s 加 offset/limit 按行读，或用 grep 在里面查", rel), nil
+		return rel, fmt.Sprintf("用 read path=%s 加 offset/limit 按行读，或用 files(action=grep) 在里面查", rel), nil
 	}
 }
 

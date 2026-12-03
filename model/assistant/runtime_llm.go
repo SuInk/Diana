@@ -914,10 +914,6 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if aliases := quotedPromptItems(cfg.GroupTriggers); aliases != "" {
 		appendPromptSection(&builder, cfg.promptf(promptAliasSpec, map[string]string{"aliases": aliases}))
 	}
-	// 长相默认照自己的头像（见 self_avatar.go）；看不了头像时说了也没用，不加。
-	if agentEnabled && registry != nil && hasTool(dianaRemoteImageToolName) {
-		appendPromptSection(placeInto(&builder, dianaRemoteImageToolName), cfg.prompt(promptSelfAvatarSpec))
-	}
 
 	// <delivery_and_format> 只管排版和投递标记，不改变上方人设（SOUL.md）的性格与说话口吻。
 	appendPromptSection(&deliveryBuf, "以下只约束投递格式、核验、安全与工具边界，不改变上方人设（SOUL.md）的性格与口吻。")
@@ -962,7 +958,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolIdentityLinksSpec))
 	}
 	// 长期保存区清单随机器人、随存了什么而变，进尾部；长期区没变时逐字不变。
-	if agentEnabled && tools.Owner && hasAnyTool(dianaSaveToWorkspaceToolName, agent.ManageFilesToolName, "read_file") {
+	if agentEnabled && tools.Owner && hasAnyTool(dianaSaveToWorkspaceToolName, agent.ManageFilesToolName, "read") {
 		keepIndex = strings.TrimSpace(keepIndexPrompt(cfg, r.workspaceFiles(event), firstNonEmpty(event.ProfileID, cfg.ID)))
 	}
 	if agentEnabled && hasAnyTool(dianaChatHistoryToolName, dianaHistoryImagesToolName) {
@@ -1015,11 +1011,11 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 			appendPromptSection(dst, catalog)
 		}
 	}
-	// 走 platform 的平台上群资料的说明都在 platform、match_avatar 的描述里；其余平台的
+	// 走 platform 的平台上群资料的说明都在 platform 自己的描述里；其余平台的
 	// group_directory 描述就是这段规则本身，目录只截一行，仍放一份在头部。
 	groupEvent := groupToolEventForConfig(event, cfg)
-	if agentEnabled && !r.groupToolUsesPlatform(groupEvent) && hasTool(r.groupToolName(groupEvent)) {
-		appendPromptSection(placeInto(&toolRulesBuf, r.groupToolName(groupEvent)), r.groupToolPrompt(groupEvent, cfg))
+	if agentEnabled && !r.groupToolUsesPlatform(groupEvent) && hasTool(groupDirectoryToolName) {
+		appendPromptSection(placeInto(&toolRulesBuf, groupDirectoryToolName), r.groupToolPrompt(groupEvent, cfg))
 	}
 	if agentEnabled {
 		appendPromptSection(&toolRulesBuf, toolExecutionStatusRule)

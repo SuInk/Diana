@@ -205,13 +205,13 @@ func replyProgressDoing(tool string) string {
 	switch tool {
 	case "":
 		return ""
-	case "web_search":
+	case "search", "web_search":
 		return "搜索"
 	case "browser_render":
 		return "读网页"
 	case dianaCodingToolName:
 		return "派编码任务"
-	case "run_command":
+	case "bash", "run_command":
 		return "跑命令"
 	default:
 		if strings.Contains(tool, "image") {

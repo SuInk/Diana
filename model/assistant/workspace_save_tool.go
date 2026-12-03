@@ -58,7 +58,7 @@ func (t *dianaSaveToWorkspaceTool) Name() string { return dianaSaveToWorkspaceTo
 func (t *dianaSaveToWorkspaceTool) Description() string {
 	return "把会话附件或公网文件原样存进 Agent 工作目录，支持 HTML、图片、视频、PDF 等。按内容纠正扩展名，返回实际 path。" +
 		"群成员可保存本群附件或公网文件，本群成员共享使用返回的 path，可直接交给 render_media、render 或 send_file；不能访问其他群或主人私有文件。" +
-		"普通成员仅能指定文件名，不能覆盖、存长期区或读取 MCP 暂存；主人可指定工作目录路径。新写文本用 write_file，整理用 manage_files。"
+		"普通成员仅能指定文件名，不能覆盖、存长期区或读取 MCP 暂存；主人可指定工作目录路径。新写文本用 write，整理用 files。"
 }
 
 func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
@@ -249,7 +249,7 @@ func (r *Runtime) saveWorkspacePayloadWith(event MessageEvent, payload workspace
 	message := "已原样存进工作目录；path 以这里返回的为准。出图用 render_media 或 render，原样交付文件用 send_file 的 path（文本、二进制都行），主人也可用 send_attachment。这一步本身没有发送任何东西。"
 	if box != nil {
 		// 容器里的范围目录只有本会话进得来，用不着另记访问权限。
-		message = "已原样存进本会话的工作区；path 以这里返回的为准，run_command 在同一个目录里，命令里直接写这个相对路径。出图用 render_media 或 render，原样交付文件用 send_file 的 path（文本、二进制都行），主人也可用 send_attachment。这一步本身没有发送任何东西。"
+		message = "已原样存进本会话的工作区；path 以这里返回的为准，bash 在同一个目录里，命令里直接写这个相对路径。出图用 render_media 或 render，原样交付文件用 send_file 的 path（文本、二进制都行），主人也可用 send_attachment。这一步本身没有发送任何东西。"
 	} else if err := r.grantWorkspaceGroupFile(event, filepath.Clean(filepath.FromSlash(saved)), payload.data); err != nil {
 		return saveToWorkspaceResult{}, fmt.Errorf("文件已保存，但登记本群访问权限失败：%w", err)
 	}

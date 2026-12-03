@@ -68,9 +68,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		extraTools := []agent.Tool{
 			newDianaChatHistoryTool(r, event).withRecallSink(recallSink),
 			newDianaHistoryImagesTool(r, event).withImageInput(imageTextOnly, imageMode),
-			newDianaRemoteImageTool(r, event),
 			newDianaMCPMediaTool(r, event),
-			&dianaLocalAttachmentTool{runtime: r, event: event, view: true},
 			&dianaLocalAttachmentTool{runtime: r, event: event},
 			newDianaSubtaskTool(r, event),
 			newDianaRelationshipTool(r, event),
@@ -117,7 +115,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		} else if len(r.runnableProfiles()) > 1 {
 			deniedTools = append(deniedTools, dianaCrossPlatformToolName)
 		}
-		if supportsOneBotGroupTool(cfg, event) {
+		if supportsOneBotGroupTool(cfg, event) && !r.groupToolUsesPlatform(event) {
 			extraTools = append(extraTools, newDianaGroupTool(r, event))
 		}
 		if r.threadStateStore() != nil {
@@ -198,13 +196,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			// 回一句「查不了」，白费一轮。
 			if plugin, ok := pluginValue.(*ImageSourcePlugin); ok && imageSourceConfigFromSettings(settings).anyProviderUsable() {
 				extraTools = append(extraTools, newDianaImageSourceTool(r, event, plugin, settings))
-			}
-		}
-		// AI 图片检测默认只在本地解析元数据，图片不出网；配了 SynthID 检测服务
-		// 才会上传。插件停用时模型看不到这个工具。
-		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(aiImageDetectPluginID, event); enabled {
-			if plugin, ok := pluginValue.(*AIImageDetectPlugin); ok {
-				extraTools = append(extraTools, newDianaAIImageDetectTool(r, event, plugin, settings))
 			}
 		}
 		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(repositoryPublishPluginID, event); enabled {
@@ -288,6 +279,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if err != nil {
 			return nil, err
 		}
+		registerAssistantToolFamilies(agentRegistry)
 		agentRegistry.DenyTools(deniedTools...)
 	}
 	attachCapabilityRegistry(pluginTools, agentRegistry)

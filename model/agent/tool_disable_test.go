@@ -34,7 +34,7 @@ func TestDisabledToolReportsConfiguredReason(t *testing.T) {
 		t.Fatal("没关掉的工具不该受影响")
 	}
 	summary := registry.DisabledSummary()
-	if !strings.Contains(summary, "run_command") || !strings.Contains(summary, "write_file") || !strings.Contains(summary, testDisableReason) {
+	if !strings.Contains(summary, "bash") || !strings.Contains(summary, "write") || !strings.Contains(summary, testDisableReason) {
 		t.Fatalf("提示词里的停用清单 = %q", summary)
 	}
 }

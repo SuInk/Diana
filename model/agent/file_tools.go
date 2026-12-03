@@ -33,12 +33,12 @@ type WriteFileTool struct {
 	store     FileStore
 }
 
-func (t *WriteFileTool) Name() string { return "write_file" }
+func (t *WriteFileTool) Name() string { return "write" }
 
 // 分区约定（tmp/outputs/keep 各自的保留期）在 runner 的规则段里；二进制会被代码拒绝并
-// 指向 save_to_workspace，这里只留一句防止模型写一份文字描述冒充文件。
+// 指向 files(action=save)，这里只留一句防止模型写一份文字描述冒充文件。
 func (t *WriteFileTool) Description() string {
-	return `在工作目录内写文本文件，整体覆盖，父目录自动创建。改其中一段用 edit_file。只能写文本，二进制用 save_to_workspace。`
+	return `在工作目录内写文本文件，整体覆盖，父目录自动创建。改其中一段用 edit。只能写文本，二进制用 files(action=save)。`
 }
 
 func (t *WriteFileTool) InputSchema() map[string]any {
@@ -56,7 +56,7 @@ func (t *WriteFileTool) Run(ctx context.Context, input map[string]any) (string, 
 	// content 只能是字符串，写进 .png 的永远是一段文本：文件建出来了、工具也说成功了，
 	// 可谁都打不开。线上就出过「把图存进工作目录」被存成一份文字描述的事。
 	if IsBinaryFileExtension(rel) {
-		return "", fmt.Errorf("write_file 只能写文本，%s 是二进制格式（图片、音视频、PDF、压缩包之类），写进去只会是一份打不开的文件；要把聊天里的图片或文件、网址上的文件、MCP 产物存进工作目录，请用 save_to_workspace", rel)
+		return "", fmt.Errorf("write 只能写文本，%s 是二进制格式（图片、音视频、PDF、压缩包之类），写进去只会是一份打不开的文件；要把聊天里的图片或文件、网址上的文件、MCP 产物存进工作目录，请用 files(action=save)", rel)
 	}
 	content, ok := input["content"]
 	if !ok {
@@ -138,7 +138,7 @@ type EditFileTool struct {
 	store     FileStore
 }
 
-func (t *EditFileTool) Name() string { return "edit_file" }
+func (t *EditFileTool) Name() string { return "edit" }
 
 func (t *EditFileTool) Description() string {
 	return `用精确文本替换修改工作目录内的文件。每个 old_text 须唯一命中，否则整批拒绝；各替换按原文件匹配、不能重叠。`
@@ -316,7 +316,7 @@ func (t *GrepTool) Name() string           { return "grep" }
 func (t *GrepTool) CodeModeParallel() bool { return true }
 
 func (t *GrepTool) Description() string {
-	return `在工作目录内按内容检索文件，返回「路径:行号: 内容」。定位代码或配置比逐个 read_file 快。`
+	return `在工作目录内按内容检索文件，返回「路径:行号: 内容」。定位代码或配置比逐个 read 快。`
 }
 
 func (t *GrepTool) InputSchema() map[string]any {
@@ -510,7 +510,7 @@ func grepDisplayLine(scan grepScan, lineNo int, marker, text string, lineBytes i
 	}
 	cut := fitLeadingLines(text, scan.lineBudget, false)
 	shown := utf8.RuneCountInString(text[:cut])
-	return fmt.Sprintf("%s%s…[这一行共 %d 字节，只给了前 %d 字；用 read_file path=%s offset=%d char_offset=%d 接着读]", prefix, text[:cut], lineBytes, shown, scan.rel, lineNo, shown)
+	return fmt.Sprintf("%s%s…[这一行共 %d 字节，只给了前 %d 字；用 read path=%s offset=%d char_offset=%d 接着读]", prefix, text[:cut], lineBytes, shown, scan.rel, lineNo, shown)
 }
 
 // restOfLine 把 reader 里当前这一行剩下的部分（含换行）当成一个 Reader，读到换行或文件末尾为止。

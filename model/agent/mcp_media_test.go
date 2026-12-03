@@ -156,8 +156,8 @@ func TestMCPResourceLinkFileIsKeptButNotExecutablesOrSecrets(t *testing.T) {
 	if media, _ := LookupMCPMedia(ids[0]); media.Name != "notes.txt" {
 		t.Fatalf("取回的不对：%+v", media)
 	}
-	if !strings.Contains(output, "remote_image") {
-		t.Fatalf("网上的图片应提示走 remote_image：%s", output)
+	if !strings.Contains(output, "files(action=save)") || !strings.Contains(output, "read") {
+		t.Fatalf("网上的图片应提示先用 files(action=save) 保存再用 read 查看：%s", output)
 	}
 }
 

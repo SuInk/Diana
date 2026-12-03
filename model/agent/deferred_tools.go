@@ -501,6 +501,10 @@ func (l *deferredToolLoader) dispatch(action llmAction) (llmAction, error) {
 			action.Input = coerceToolInputArrays(l.InputSchema(), action.Input)
 			return action, validateToolInput(l.InputSchema(), action.Input)
 		}
+		// 旧名（如 read_file、run_command）和族成员名（如 web_search、reminder）先统一成
+		// 规范名或「族名 + action」，避免常驻族（如 search）或已加载族被当成未加载工具拦截。
+		action.Tool = canonicalToolName(action.Tool)
+		action.Tool, action.Input = l.registry.normalizeFamilyCall(action.Tool, action.Input)
 		if !l.core[action.Tool] {
 			return l.dispatchDirect(action)
 		}

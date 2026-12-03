@@ -40,6 +40,13 @@ type CodeModeParallelTool interface {
 	CodeModeParallel() bool
 }
 
+type codeModeChildContextKey struct{}
+
+func isCodeModeChild(ctx context.Context) bool {
+	v, _ := ctx.Value(codeModeChildContextKey{}).(bool)
+	return v
+}
+
 type codeModeTool struct {
 	runtime codemode.Runtime
 }
@@ -214,7 +221,7 @@ func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[
 		if _, terminal := child.(TerminalResultTool); terminal {
 			return deny(errors.New("terminal tools must run outside codemode"))
 		}
-		if _, rich := child.(ToolResultPartsTool); rich {
+		if _, rich := child.(ToolResultPartsTool); rich && child.Name() != "read" {
 			return deny(errors.New("rich-result tools must run outside codemode"))
 		}
 		if typed, ok := child.(ToolInputSchema); ok {
@@ -269,7 +276,7 @@ func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[
 			read.cachedOutput = &cached.output
 		}
 		mu.Unlock()
-		r.runParallelRead(callCtx, hooks, req.Observer, traceID, modelTurn, ordinal, &read)
+		r.runParallelRead(context.WithValue(callCtx, codeModeChildContextKey{}, true), hooks, req.Observer, traceID, modelTurn, ordinal, &read)
 		mu.Lock()
 		read.record.Index = len(*steps) + 1
 		*steps = append(*steps, read.record)

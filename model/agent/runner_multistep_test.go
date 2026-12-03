@@ -178,10 +178,10 @@ func TestCodingRulesFollowAvailableTools(t *testing.T) {
 		tools []Tool
 		want  bool
 	}{
-		{"coding", []Tool{&countingTool{name: "run_command"}, &countingTool{name: "write_file"}}, true},
-		{"edit", []Tool{&countingTool{name: "run_command"}, &countingTool{name: "edit_file"}}, true},
-		{"read_only", []Tool{&countingTool{name: "run_command"}}, false},
-		{"write_only", []Tool{&countingTool{name: "write_file"}}, false},
+		{"coding", []Tool{&countingTool{name: "bash"}, &countingTool{name: "write"}}, true},
+		{"edit", []Tool{&countingTool{name: "bash"}, &countingTool{name: "edit"}}, true},
+		{"read_only", []Tool{&countingTool{name: "bash"}}, false},
+		{"write_only", []Tool{&countingTool{name: "write"}}, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runner := &Runner{cfg: Config{}.WithDefaults(), registry: NewToolRegistry(tc.tools...)}

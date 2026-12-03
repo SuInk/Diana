@@ -2048,7 +2048,7 @@
                   <label class="switch">
                     <input v-model="form.agent_file_write_enabled" type="checkbox" />
                     <span class="track" aria-hidden="true"></span>
-                    <span class="switch-label">允许写入文件（write_file / edit_file / save_to_workspace / manage_files）</span>
+                    <span class="switch-label">允许写入文件（write / edit / files）</span>
                   </label>
                   <span class="hint">
                     默认打开。只能写 Diana 工作区里的文件，碰不到配置和数据库；删除的文件先进回收站。读文件不受这个开关影响。
@@ -2118,7 +2118,7 @@
                   <span class="hint">默认关闭。插件脚本和装软件时能不能联网。</span>
                 </div>
                 <div class="field wide">
-                  <label for="agent-box-access">工作区容器（run_command）</label>
+                  <label for="agent-box-access">工作区容器（bash）</label>
                   <AppSelect
                     id="agent-box-access"
                     v-model="boxAccess"
@@ -2129,7 +2129,7 @@
                     ]"
                   />
                   <span v-if="agentBoxStatus && !agentBoxStatus.available" class="hint warn-text">
-                    这台机器用不了工作区容器，哪一档都不提供 run_command：{{ agentBoxStatus.reason }}
+                    这台机器用不了工作区容器，哪一档都不提供 bash：{{ agentBoxStatus.reason }}
                   </span>
                   <span class="hint">
                     让机器人在隔离的 Docker 容器里执行命令（下载、跑脚本等），碰不到这台电脑的文件和内网。每个群、每个私聊各用一个容器；选「所有人」时群成员也能用。需要本机装好 Docker（Linux 只支持 rootless Docker），Termux 不支持；第一次使用要等几分钟构建。

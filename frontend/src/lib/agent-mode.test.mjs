@@ -52,6 +52,6 @@ test("unknown or empty live impact is left out, and a missing catalog still warn
 
 test("rule labels name the tool and only the disabled operations", () => {
   const rules = catalog.flatMap((category) => category.rules);
-  assert.equal(safeModeRuleLabel(rules.find((rule) => rule.tool === "run_command")), "run_command");
+  assert.equal(safeModeRuleLabel(rules.find((rule) => rule.tool === "bash")), "bash");
   assert.match(safeModeRuleLabel(rules.find((rule) => rule.tool === "platform")), /^platform（.*kick.*）$/);
 });

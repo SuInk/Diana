@@ -76,7 +76,7 @@ func TestSpeakerToolsStayOutOfSharedPrefix(t *testing.T) {
 		return client.requests[0]
 	}
 	member := capture(20, &describedTool{"tts", "语音"}, &describedTool{"say", "中途说一句"})
-	owner := capture(32, &describedTool{"tts", "语音"}, &describedTool{"say", "中途说一句"}, &describedTool{"coding", "把编码工作交给外部 CLI，仅主人"}, &describedTool{"run_command", "执行白名单命令"}, &describedTool{"write_file", "写文件"})
+	owner := capture(32, &describedTool{"tts", "语音"}, &describedTool{"say", "中途说一句"}, &describedTool{"coding", "把编码工作交给外部 CLI，仅主人"}, &describedTool{"bash", "执行白名单命令"}, &describedTool{"write", "写文件"})
 	prefix := func(req llm.GenerateRequest) string {
 		var builder strings.Builder
 		for _, definition := range req.Tools {

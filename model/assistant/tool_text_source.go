@@ -31,7 +31,7 @@ func toolFileSource(runtime *Runtime, event MessageEvent, owner bool, input map[
 	path := strings.TrimSpace(configToolString(input, "path"))
 	if path != "" {
 		if strings.TrimSpace(content) != "" {
-			return nil, fmt.Errorf("content 和 path 只能提供一个；已有文件直接用 path，无需 read_file 后复制正文")
+			return nil, fmt.Errorf("content 和 path 只能提供一个；已有文件直接用 path，无需 read 后复制正文")
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
 		defer cancel()

@@ -246,6 +246,23 @@ type toolFamilyTool struct {
 
 func (t *toolFamilyTool) Name() string { return t.family.Name }
 
+func (t *toolFamilyTool) CodeModeParallel() bool {
+	if len(t.members) == 0 {
+		return false
+	}
+	for _, member := range t.members {
+		name := member.tool.Name()
+		if name == WebSearchToolName || name == browserRenderToolName {
+			continue
+		}
+		if p, ok := member.tool.(CodeModeParallelTool); ok && p.CodeModeParallel() {
+			continue
+		}
+		return false
+	}
+	return true
+}
+
 // CatalogDescription 是目录里那一行：族的定位，加上各动作和它的必填参数。
 //
 // 只写定位的话，模型要先 tool_search 取契约才敢调——回放里 12 条该用浏览器的请求有

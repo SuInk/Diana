@@ -12,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 // TestLocalAttachmentAcceptsModelPathForms 模型常把路径写成 /workspace/x、带 workspace/
@@ -101,8 +103,17 @@ func TestLocalAttachmentAcceptsModelPathForms(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(root, "outputs", "x.png"), img.Bytes(), 0600); err != nil {
 		t.Fatal(err)
 	}
-	view := &dianaLocalAttachmentTool{view: true}
-	if _, err := view.Run(ctx, map[string]any{"path": "/workspace/outputs/x.png"}); err != nil || len(view.ToolResultParts("")) != 1 {
-		t.Fatalf("view_image with /workspace prefix: %v", err)
+	reg, err := agent.NewDefaultToolRegistry(agent.Config{WorkDir: root})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	readTool, ok := reg.Get("read")
+	if !ok {
+		t.Fatal("read tool missing")
+	}
+	reader := readTool.(agent.ToolResultPartsTool)
+	if _, err := readTool.Run(ctx, map[string]any{"path": "/workspace/outputs/x.png"}); err != nil || len(reader.ToolResultParts("")) != 1 {
+		t.Fatalf("read image with /workspace prefix: %v", err)
 	}
 }

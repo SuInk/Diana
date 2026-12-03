@@ -941,7 +941,7 @@ func TestBoxExecDiskLimit(t *testing.T) {
 	b = fakeTestBox(fake)
 	b.SetDiskLimit(5 << 20)
 	body, err := RunBoxCommand(context.Background(), b, "git clone huge", 0)
-	if err == nil || body != "" || !strings.Contains(err.Error(), `"used": "6.0 GB"`) || !strings.Contains(err.Error(), `"limit": "5 MB"`) || !strings.Contains(err.Error(), "box_reset") {
+	if err == nil || body != "" || !strings.Contains(err.Error(), `"used": "6.0 GB"`) || !strings.Contains(err.Error(), `"limit": "5 MB"`) || !strings.Contains(err.Error(), "sh_reset") {
 		t.Fatalf("refused: %v", err)
 	}
 	code = 137

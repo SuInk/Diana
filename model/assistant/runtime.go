@@ -450,10 +450,7 @@ type Runtime struct {
 	// groupOwnSends 记每个群最近一次自己发话的时间，见 chat_in_preempt.go。自带锁。
 	groupOwnSends groupOwnSendClock
 	// sessionSends 记各会话最近发出去的消息和是哪一轮发的，见 sibling_turns.go。自带锁。
-	sessionSends sessionSendLog
-	// botAvatars 记每台机器人上一次看到的自己头像指纹，见 avatar_freshness.go。
-	// 自带锁，不受 mu 保护。
-	botAvatars     botAvatarMemory
+	sessionSends   sessionSendLog
 	profileConfigs map[string]BotConfig
 	// profileAliases 把种子机器人以前每次重启换过的旧档案 ID 对到它现在的固定 ID，
 	// 只用来认领按旧 ID 记下的编码任务。见 SetProfileAliases。
@@ -771,18 +768,15 @@ type Runtime struct {
 	replyProgresses map[string]map[*replyProgress]struct{}
 	// sessionReplyProgresses 按会话记还在跑的回复，给同群别的轮看（sibling_turns.go）。
 	sessionReplyProgresses map[string]map[*replyProgress]struct{}
-	// recentImageSends 记各会话刚发出的图，见 recent_image_send.go。
-	recentImageSendMu  sync.Mutex
-	recentImageSends   map[string]recentImageSend
-	replyBatches       map[string]*replyBatchGate
-	unavailableGroupMu sync.RWMutex
-	botMuteMu          sync.RWMutex
-	botMutes           map[string]botMuteState
-	unavailableGroups  map[string]unavailableGroupSend
-	outboundDeliveryMu sync.Mutex
-	outboundDeliveries map[string]*groupOutboundDelivery
-	outboundEchoes     outboundEchoTracker
-	platformClock      platformClockTracker
+	replyBatches           map[string]*replyBatchGate
+	unavailableGroupMu     sync.RWMutex
+	botMuteMu              sync.RWMutex
+	botMutes               map[string]botMuteState
+	unavailableGroups      map[string]unavailableGroupSend
+	outboundDeliveryMu     sync.Mutex
+	outboundDeliveries     map[string]*groupOutboundDelivery
+	outboundEchoes         outboundEchoTracker
+	platformClock          platformClockTracker
 	// stickerTagging 是正在后台补标签的表情包哈希，同一张图只跑一份。
 	stickerTagging sync.Map
 	// stickerSends 记每个会话最近一小时发表情包的时间，用于发送频率上限；重启后清零。
@@ -5469,7 +5463,7 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 // 「搜不到」「看了眼」。11-20～21 生产 swe-2 主回复只有 19% 的轮次调过工具，「说了没做」
 // 19/340 全出在它身上。同批里查过事实的 swe-2 请求回放，见 PR 正文。雨夹雪的 search
 // 也是直接给的原生工具。
-var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.WebSearchToolName, dianaImageFixToolName, dianaReactionToolName, dianaStickerToolName, agent.CodeModeToolName}
+var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.SearchFamilyName, dianaImageFixToolName, dianaReactionToolName, dianaStickerToolName, agent.CodeModeToolName}
 
 // replyFeaturedTools 在按需目录里写完整描述，见 replyAgentCoreTools。
 var replyFeaturedTools = []string{
@@ -5480,7 +5474,6 @@ var replyFeaturedTools = []string{
 	// tasks 也查后台任务和之前的工具调用：工具调用不跨轮，模型要接着上一轮的图或
 	// 查询做时，得在目录里看得到「上一轮调过什么去这里查」。
 	"tasks",
-	"browser_render",
 	"capabilities",
 	dianaPokeToolName,
 	dianaPlatformToolName,
@@ -5496,7 +5489,7 @@ var replyFeaturedTools = []string{
 	// send_file 只列名字时，swe-2 把 6K 字的 SVG 源码直接贴进正文（11-19 QQ 群拆成 57 条刷屏），
 	// 之后又不调工具就说「文件发好了」。描述里「长代码、SVG 别塞进正文」得让它看得到。
 	dianaFileDeliveryToolName,
-	// run_command 在仅主人模式下放按需目录时也要写完整描述（含 uv 临时依赖与产物交付）。
+	// bash 在仅主人模式下放按需目录时也要写完整描述（含 uv 临时依赖与产物交付）。
 	boxCommandToolName,
 	// tts 描述很短，但第二句「只在用户明确要语音回复或朗读时用」是防误触红线，不能裁掉。
 	voiceTTSToolName,

@@ -217,7 +217,7 @@ func (c *mcpMediaCollector) resourceLink(link *mcpsdk.ResourceLink) string {
 		return fmt.Sprintf("[MCP 给了本机文件 %s，但读不出来或不允许发送]", path)
 	case "http", "https":
 		if strings.HasPrefix(strings.ToLower(link.MIMEType), "image/") {
-			return fmt.Sprintf("[MCP 给了网上的图片 %s；要发就用 remote_image 先 view 再 send]", link.URI)
+			return fmt.Sprintf("[MCP 给了网上的图片 %s；可先用 files(action=save) 保存到工作区并用 read 查看]", link.URI)
 		}
 	}
 	return ""

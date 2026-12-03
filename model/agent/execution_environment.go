@@ -60,21 +60,21 @@ func (t *RunCommandTool) resolveCommand(name string) (string, error) {
 
 func executionEnvironment(ctx context.Context, registry *ToolRegistry) map[string]any {
 	result := map[string]any{}
-	for _, name := range []string{"run_command", "write_file", "extract_archive"} {
+	for _, name := range []string{"bash", "write", "extract_archive"} {
 		_, ok := registry.Get(name)
 		result[name] = ok
 	}
-	tool, ok := registry.Get("run_command")
+	tool, ok := registry.Get("bash")
 	runner, concrete := tool.(*RunCommandTool)
 	if ok && !concrete {
-		// 工作区容器里的 run_command：程序由 deploy/box/Dockerfile 装好，跟宿主机无关。
+		// 工作区容器里的 bash：程序由 deploy/box/Dockerfile 装好，跟宿主机无关。
 		programs := make([]map[string]any, 0, 4)
 		for _, name := range []string{"node", "npm", "tar", "unzip"} {
 			programs = append(programs, map[string]any{"name": name, "authorized": true, "installed": true})
 		}
 		result["programs"] = programs
 		result["sandbox"] = map[string]any{"effective": "container", "kind": "work box", "network": BoxConfigFromEnv().Network, "network_scope": "public internet only"}
-		result["work_dir"] = BoxWorkDir + "/<本会话范围>（run_command 结果里的 cwd）"
+		result["work_dir"] = BoxWorkDir + "/<本会话范围>（bash 结果里的 cwd）"
 		return result
 	}
 	programs := make([]map[string]any, 0, 4)
@@ -96,7 +96,7 @@ func executionEnvironment(ctx context.Context, registry *ToolRegistry) map[strin
 	}
 	result["programs"] = programs
 	if !ok || !concrete {
-		result["sandbox"] = map[string]any{"effective": "blocked", "network": false, "reason": "run_command is not authorized"}
+		result["sandbox"] = map[string]any{"effective": "blocked", "network": false, "reason": "bash is not authorized"}
 		return result
 	}
 	mode := normalizeCommandSandboxMode(runner.sandboxMode)
