@@ -341,7 +341,7 @@ func TestBackgroundToolsRegistrationAndScoping(t *testing.T) {
 	cfg.OwnerID = "99999"
 	cfg.AgentMode = "standard"
 	rt := NewRuntime(cfg, &concurrentRecordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	memberEvent := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "5507133248"}
+	memberEvent := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "20002"}
 	memberRel := RelationshipPolicy{}
 
 	reg, err := rt.newReplyAgentRegistry(context.Background(), cfg, memberEvent, memberRel, nil)
