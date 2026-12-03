@@ -16,8 +16,8 @@ import (
 const (
 	stickerShortIDPrefix       = "st_"
 	stickerShortIDHexLen       = 8
-	stickerCatalogMaxEntries   = 32
-	stickerCatalogGistMaxRunes = 110
+	stickerCatalogMaxEntries   = 24
+	stickerCatalogGistMaxRunes = 56
 	stickerCatalogTTL          = 6 * time.Hour
 	stickerRecentNoRepeat      = 10
 	stickerPeerWindowMsgs      = 8

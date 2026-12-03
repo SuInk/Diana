@@ -293,7 +293,7 @@ func mentionIDAcceptable(platform, id string) bool {
 	if id == "" {
 		return false
 	}
-	if strings.Contains(strings.ToLower(id), "diana") || strings.HasPrefix(id, identityAliasPrefix) {
+	if strings.Contains(strings.ToLower(id), "diana") || isIdentityAliasToken(id) {
 		return false
 	}
 	switch NormalizePlatformID(platform) {

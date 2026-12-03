@@ -56,7 +56,8 @@ func TestLoadedContractsSitBeforeHistory(t *testing.T) {
 				} else if string(head) != string(headBytes) || string(schema) != string(schemaBytes) {
 					t.Fatalf("LoadedTools=%v changed Agent/persona prefix or provider schema", loaded)
 				}
-				if !strings.Contains(messages[0].Content, "- alpha(") || !strings.Contains(messages[0].Content, "- beta(") {
+				agentHead := messages[tc.head-1].Content
+				if !strings.Contains(agentHead, "- alpha(") || !strings.Contains(agentHead, "- beta(") {
 					t.Fatal("fixed deferred catalog lost")
 				}
 				if messages[len(messages)-1].Content != current.Content || !messages[len(messages)-1].CacheBreakpoint {
@@ -92,12 +93,12 @@ func TestLoadedContractsSitBeforeHistory(t *testing.T) {
 						for _, loadedName := range loaded {
 							want = want || loadedName == name
 						}
-						if strings.Contains(message.Content, `"name":"`+name+`"`) != want {
+						if strings.Contains(message.Content, "- "+name+"(") != want {
 							t.Fatalf("contracts disagree with LoadedTools=%v: %s", loaded, message.Content)
 						}
 					}
-					if !strings.Contains(message.Content, `"inputSchema":`) {
-						t.Fatal("restored tool contract lost its schema")
+					if !strings.Contains(message.Content, "(") {
+						t.Fatal("restored tool contract lost its signature")
 					}
 				}
 				if (len(loaded) > 0 && contractCount != 1) || (len(loaded) == 0 && contractCount != 0) {
@@ -139,10 +140,12 @@ func TestLoadedContractsRespectCurrentAuthorization(t *testing.T) {
 			}
 			found := false
 			for _, message := range client.requests[0].Messages {
-				if strings.Contains(message.Content, `"name":"beta"`) || strings.Contains(message.Content, `"name":"gone"`) {
-					t.Fatal("revoked or missing contract restored")
+				if strings.Contains(message.Content, sharedContractsLead) {
+					if strings.Contains(message.Content, "- beta(") || strings.Contains(message.Content, "- gone(") {
+						t.Fatal("revoked or missing contract restored")
+					}
+					found = found || strings.Contains(message.Content, "- alpha(")
 				}
-				found = found || strings.Contains(message.Content, `"name":"alpha"`)
 			}
 			if !found || len(client.requests) != 3 {
 				t.Fatalf("allowed contract missing or unexpected model turns: found=%v turns=%d", found, len(client.requests))

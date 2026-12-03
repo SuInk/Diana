@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"encoding/json"
 	"fmt"
 	"log"
 	"sort"
@@ -750,7 +749,7 @@ func (r *Runtime) systemPromptWithRelationshipAndAgent(event MessageEvent, plugi
 // 尾部实时时钟文案。时钟那句的开头 agent.RuntimeClockMarker 是 agent
 // 用来认出「调用方已经自带时钟」的标记，由代码拼在前面，不进可覆盖的正文。
 const (
-	promptRuntimeClock = "{datetime}（{zone}，UTC{utc_offset}），可信实时时间；问当前日期或几点直接据此回答，不猜训练日期，不要声称无法访问实时时钟。"
+	promptRuntimeClock = "时区 {zone}（UTC{utc_offset}），可信实时时间，问当前日期或几点直接据此回答，不要声称无法访问实时时钟。"
 )
 
 func tailSpec(key, title, usage, text string, vars ...PromptVar) *PromptSpec {
@@ -760,24 +759,28 @@ func tailSpec(key, title, usage, text string, vars ...PromptVar) *PromptSpec {
 var (
 	promptRuntimeClockSpec = tailSpec("clock", "可信实时时钟", "「注入时间」打开时紧跟在当前时间那行后面，告诉模型这是可信的实时时间。",
 		promptRuntimeClock,
-		PromptVar{Name: "datetime", Description: "机器人所在机器的当前时间，如 2026-09-23 14:05:00"},
 		PromptVar{Name: "zone", Description: "时区缩写，如 CST"},
 		PromptVar{Name: "utc_offset", Description: "相对 UTC 的偏移，如 +08:00"})
 )
 
 // runtimeClockPrompt 返回本轮的可信实时时间提示。返回值每次调用都不同，只能作为尾部
 // 独立 system 消息注入；拼进人设提示词会让那段最长的前缀每秒失效一次。
-func (r *Runtime) runtimeClockPrompt(event MessageEvent) string {
-	cfg := r.effectiveConfigForEvent(event)
-	if !boolValue(cfg.PromptInjectTime, true) {
-		return ""
-	}
+func (r *Runtime) replyClockNow(cfg BotConfig, event MessageEvent) time.Time {
 	now := r.platformNow(event).In(cfg.Location())
 	if !event.Outbound && !event.webChat && event.Time > 0 {
 		if eventTime := time.Unix(event.Time, 0).In(cfg.Location()); eventTime.After(now) && eventTime.Sub(now) <= platformClockMaxSkew {
 			now = eventTime
 		}
 	}
+	return now
+}
+
+func (r *Runtime) runtimeClockPrompt(event MessageEvent) string {
+	cfg := r.effectiveConfigForEvent(event)
+	if !boolValue(cfg.PromptInjectTime, true) {
+		return ""
+	}
+	now := r.replyClockNow(cfg, event)
 	zoneName, zoneOffset := now.Zone()
 	var builder strings.Builder
 	builder.WriteString(renderPromptTemplate(cfg.prompt(promptTimeTemplateSpec), map[string]string{
@@ -785,7 +788,6 @@ func (r *Runtime) runtimeClockPrompt(event MessageEvent) string {
 		"weekday":  chineseWeekday(now.Weekday()),
 	}))
 	appendPromptSection(&builder, agent.RuntimeClockMarker+cfg.promptf(promptRuntimeClockSpec, map[string]string{
-		"datetime":   now.Format("2006-01-02 15:04:05"),
 		"zone":       zoneName,
 		"utc_offset": formatUTCOffset(zoneOffset),
 	}))
@@ -793,15 +795,9 @@ func (r *Runtime) runtimeClockPrompt(event MessageEvent) string {
 }
 
 // 闲聊插话那一轮追加在主动接话说明后面的两段。
-const (
-	promptChatInReply       = "本次回复是主动插话。顺着当前话题自然回应，值得查证或展开细节时可以主动去查再说，遵守人设和用户要求，不复读、不编造事实。"
-	promptChatInNoAgreement = "如果这一轮唯一能做的事只是赞同一个你无法核实的判断，就别发：要么说出一件你确实知道的具体的事，要么放弃这次插话。不要用「确实」「没错」开头去附和一个无法核实的判断，也不要给它补充听起来内行但没有依据的理由。别人凭印象下的结论，你没有证据就是没有证据，说不清楚就直说不确定。"
-)
+const ()
 
-var (
-	promptChatInReplySpec       = ruleSpec("chat_in_reply", "闲聊插话说明", "机器人闲聊插话的那一轮注入：顺着话题自然回应，值得查证时可主动探索。", promptChatInReply)
-	promptChatInNoAgreementSpec = ruleSpec("chat_in_no_agreement", "插话别空口附和", "机器人闲聊插话的那一轮注入：只能附和一个无法核实的判断时就别发。", promptChatInNoAgreement)
-)
+var ()
 
 const (
 	speakerToolRulesTitle         = "【当前发言者适用的工具规则】"
@@ -812,7 +808,7 @@ const (
 func speakerToolRulesBlock(rules string) string {
 	rules = strings.TrimSpace(rules)
 	if rules == "" {
-		rules = "当前发言者没有额外的工具规则。"
+		return ""
 	}
 	sum := sha256.Sum256([]byte(rules))
 	ver := hex.EncodeToString(sum[:3])
@@ -851,7 +847,6 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	var tail strings.Builder
 	// speakerRules 收随发言者变化的工具规则，在尾部单独成段（见 speakerToolRulesBlock）。
 	var speakerRules strings.Builder
-	var keepIndex string
 	hasTool := func(name string) bool {
 		if registry == nil {
 			return true
@@ -915,29 +910,15 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		appendPromptSection(&builder, cfg.promptf(promptAliasSpec, map[string]string{"aliases": aliases}))
 	}
 
-	// <delivery_and_format> 只管排版和投递标记，不改变上方人设（SOUL.md）的性格与说话口吻。
-	appendPromptSection(&deliveryBuf, "以下只约束投递格式、核验、安全与工具边界，不改变上方人设（SOUL.md）的性格与口吻。")
-	appendPromptSection(&deliveryBuf, replyLineBreakPrompt(cfg))
-	// 回复形式规则（节奏、emoji、分条、长文分组、发送方式标记）只随机器人配置变，按默认分条方式进 head；
-	// 本轮不同的那一句在尾部单独覆盖（replyPresentationOverride）。
-	appendPromptSection(&deliveryBuf, replyPresentationPrompt(!chatSplitLimitsFrom(cfg).SingleMessage, cfg))
-	if cfg.ReplyComposer != "maibot" && boolValue(cfg.PromptChineseSlangHint, true) {
-		appendPromptSection(&deliveryBuf, cfg.prompt(promptChineseSlangSpec))
+	// <delivery_and_format> 只保留平台硬约束（纯文本/富文本与单条开关），说话风格归 SOUL.md、气泡与引用归 send 参数定义。
+	if chatSplitLimitsFrom(cfg).SingleMessage {
+		appendPromptSection(&deliveryBuf, replySegmentationMarkerOnlyRule)
 	}
 	if boolValue(cfg.PromptInjectPlaintextRules, true) {
 		appendPromptSection(&deliveryBuf, platformOutputRulesForConfig(cfg))
 	}
 	if PlatformSupportsRichText(cfg.Platform) {
 		appendPromptSection(&deliveryBuf, cfg.prompt(promptReplyRichTextLayoutSpec))
-	}
-	switch event.Kind {
-	case EventKindGroup:
-		appendPromptSection(&deliveryBuf, cfg.prompt(promptReplyCasualTakeSpec))
-		if replyReferenceMode(cfg) == ReplyDecorationAuto {
-			appendPromptSection(&deliveryBuf, replyAutoQuoteHeadRule)
-		}
-	case EventKindPrivate:
-		appendPromptSection(&deliveryBuf, cfg.prompt(promptReplyPrivateCasualTakeSpec))
 	}
 
 	if agentEnabled && tools.Owner && hasTool("llm_config") {
@@ -957,17 +938,9 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if agentEnabled && tools.Owner && hasTool(dianaIdentityLinksToolName) {
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolIdentityLinksSpec))
 	}
-	// 长期保存区清单随机器人、随存了什么而变，进尾部；长期区没变时逐字不变。
-	if agentEnabled && tools.Owner && hasAnyTool(dianaSaveToWorkspaceToolName, agent.ManageFilesToolName, "read") {
-		keepIndex = strings.TrimSpace(keepIndexPrompt(cfg, r.workspaceFiles(event), firstNonEmpty(event.ProfileID, cfg.ID)))
-	}
 	if agentEnabled && hasAnyTool(dianaChatHistoryToolName, dianaHistoryImagesToolName) {
 		dst := placeInto(&toolRulesBuf, dianaChatHistoryToolName, dianaHistoryImagesToolName)
 		appendPromptSection(dst, cfg.prompt(promptInternalIdentifiersSpec))
-		// 引用被管理员关掉时不教这一手：那是「永不带引用」的明确配置。
-		if replyReferenceMode(cfg) != ReplyDecorationOff {
-			appendPromptSection(dst, cfg.prompt(promptQuoteHistoryMessageSpec))
-		}
 	}
 	if agentEnabled && tools.Owner && hasTool("relationship") {
 		speakerRules.WriteString("\n" + cfg.prompt(promptOwnerRelationshipTargetSpec))
@@ -1061,29 +1034,10 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	wrapXMLSection(&instructions, "verification", verifyBuf.String())
 	wrapXMLSection(&instructions, "safety_and_refusal", safetyBuf.String())
 	wrapXMLSection(&builder, "instructions", instructions.String())
-	// 尾部按「变化频率从低到高」分段，每类带独立「【…】」标题，避免逐条必变的
-	// 【当前消息的对话对象】把上面没变的场景说明、群风格、群腔调和收尾锚点拖着重发。
+	// 尾部只保留确有必要的覆盖指令，不再按主动插话/闲聊接话动态切换大段场景差异块。
 	var turnScene strings.Builder
-	if event.Kind == EventKindGroup {
-		appendPromptSection(&turnScene, groupScopePrompt(event, cfg))
-	}
-	if proactiveTriggered {
-		appendPromptSection(&turnScene, strings.TrimSpace(cfg.prompt(promptProactiveReplySpec)))
-		appendPromptSection(&turnScene, cfg.prompt(promptProactiveToolResultSpec))
-	}
-	if event.chatInReply {
-		appendPromptSection(&turnScene, cfg.prompt(promptChatInPacingSpec))
-		appendPromptSection(&turnScene, cfg.prompt(promptChatInReplySpec))
-		appendPromptSection(&turnScene, cfg.prompt(promptChatInNoAgreementSpec))
-	}
 	appendPromptSection(&turnScene, replyPresentationOverride(cfg, event))
 	appendPromptSection(&turnScene, replyLineSplitPrompt(chatSplitLimitsForEvent(cfg, event)))
-	if eventCarriesImages(event) {
-		appendPromptSection(&turnScene, cfg.prompt(promptImageReplySpec))
-	}
-	if eventHasNameOnlyFace(event) {
-		appendPromptSection(&turnScene, cfg.prompt(promptFaceNameOnlySpec))
-	}
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
 			continue
@@ -1093,16 +1047,6 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	}
 	if scene := strings.TrimSpace(turnScene.String()); scene != "" {
 		appendPromptSection(&tail, "【本轮场景与投递】\n"+scene)
-	}
-	if agentEnabled && hasTool(dianaStickerToolName) {
-		appendPromptSection(&tail, r.recentPeerStickersPrompt(event, cfg))
-	}
-	if keepIndex != "" {
-		if strings.HasPrefix(keepIndex, "【") {
-			appendPromptSection(&tail, keepIndex)
-		} else {
-			appendPromptSection(&tail, "【长期保存区清单】\n"+keepIndex)
-		}
 	}
 	groupStyle := r.groupStylePrompt(event, cfg)
 	appendPromptSection(&tail, groupStyle)
@@ -1116,28 +1060,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		appendPromptSection(&tail, "【当前心情】\n"+mood)
 	}
 	if perm := strings.TrimSpace(relationshipPermissionContextForEvent(event, relationship, cfg)); perm != "" {
-		if !strings.HasPrefix(perm, "【") {
-			perm = "【当前发言者好感度】\n" + perm
-		}
 		appendPromptSection(&tail, perm)
-	}
-	appendPromptSection(&tail, r.linkedIdentityPrompt(event, cfg))
-	if agentEnabled && registry != nil {
-		if tool, ok := registry.Get(dianaGitHubToolName); ok {
-			if github, ok := tool.(*dianaGitHubTool); ok {
-				appendPromptSection(&tail, github.accessPrompt())
-			}
-		}
-	}
-	appendPromptSection(&tail, r.currentSpeakerGroupContext(event, cfg))
-	if event.Kind == EventKindGroup {
-		if boolValue(cfg.PromptInjectGroupSender, true) {
-			if senderLine := strings.TrimSpace(renderPromptTemplate(cfg.prompt(promptGroupSenderSpec), map[string]string{
-				"sender": promptSenderIdentity(event),
-			})); senderLine != "" {
-				appendPromptSection(&tail, "【当前发言者】"+senderLine)
-			}
-		}
 	}
 	var voiceCallBlock strings.Builder
 	appendPromptSection(&voiceCallBlock, r.persistentVoicePrompt(context.Background(), event, cfg))
@@ -1151,14 +1074,6 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if voiceText := strings.TrimSpace(voiceCallBlock.String()); voiceText != "" {
 		appendPromptSection(&tail, "【语音回复模式】\n"+voiceText)
 	}
-	appendPromptSection(&tail, addressingPrompt(event, cfg))
-	if event.Kind == EventKindGroup {
-		if matched := quotedPromptItems(matchedGroupAliases(event, cfg, event.RawMessage)); matched != "" {
-			appendPromptSection(&tail, "【当前消息命中的配置别名】"+cfg.promptf(promptMatchedAliasSpec, map[string]string{"aliases": matched}))
-		}
-	}
-	// 语气锚点留在尾部最后，带独立标题供续接去重。
-	appendPromptSection(&tail, "【收尾人设提醒】\n"+personaClosingAnchor(cfg))
 	return builder.String(), joinPromptSections(speakerToolRulesBlock(speakerRules.String()), strings.TrimSpace(tail.String()))
 }
 
@@ -1197,11 +1112,18 @@ func (r *Runtime) replyMentionPrompt(cfg BotConfig, event MessageEvent, history 
 	if len(candidates) == 0 {
 		return ""
 	}
-	payload, err := json.Marshal(candidates)
-	if err != nil {
-		return ""
+	items := make([]string, 0, len(candidates))
+	for _, c := range candidates {
+		entry := c.UserID
+		if name := strings.ReplaceAll(c.DisplayName, "\n", " "); name != "" {
+			entry += "=" + name
+		}
+		if c.CurrentSender {
+			entry += "(当前发言者)"
+		}
+		items = append(items, entry)
 	}
-	return "【可提及成员候选 JSON】" + string(payload)
+	return "【可提及成员候选】" + strings.Join(items, ", ")
 }
 
 // groupHistoryPrefixRule 说明群聊历史行的发言者前缀，以前写在尾部「群聊发言者」模板里。
@@ -1211,7 +1133,7 @@ const groupHistoryPrefixRule = "群聊历史消息以“昵称（用户 ID）: �
 // 头部；本轮的候选名单由 replyMentionPrompt 放在尾部。
 func replyMentionRules(cfg BotConfig) string {
 	return strings.TrimSpace(fmt.Sprintf(`【群聊真实提及规则】
-需真正 @ 时统一写 <diana-at id="user_id"/>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部「可提及成员候选 JSON」中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
+需真正 @ 时统一写 <diana-at id="user_id"/>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部「可提及成员候选」中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
 1. %s
 2. 被叫去回应他人时不必礼貌 @ 触发者，可以直接回答或直接 @ 实际对象。%s%s`,
 		currentSenderMentionRule(cfg),
@@ -1347,27 +1269,6 @@ var (
 		Usage:   "当前消息里的 @ 只指向机器人自己时，补在正文后面。",
 		Default: "正文里那个 @ 指的就是你，等于有人直接叫了你一声。",
 	})
-	// promptNoteGroupBrevitySpec 钉在群聊当前消息的最后。篇幅和语气的要求在人设、
-	// 聊天节奏、闲聊意图和尾部「群聊里尽量简短」里都写过，gemini 照样一回近两百字、
-	// 分四条，或者对群友的大话讲道理劝休息；同一句话挪到当前消息末尾，taueval 的
-	// persona 用例才明显变短。离生成越近越管用。
-	//
-	// 正因为离生成最近，它也最能把回复压成附和。原来写的是「闲聊、问你看法时随口一两句，
-	// 不讲道理」，看法和闲聊被一起压掉：10-27 群主连着讲 termcp 的架构设想，gpt-6.1-sol
-	// 几乎每轮都是把他的话换个说法复述一遍，没有一句自己的判断。看法单独拎出来：有
-	// 不同意见、看到没提的风险就直说，带一句理由；不说教只管闲聊。
-	//
-	// 群友顺口猜一句「X 了？」，模型会当成待核实的说法，用「图里看不出是谁弄的，不能确定是
-	// 安检人员砸的」这种辟谣句收尾。10-29 的样本删掉整段系统提示、send 描述、视觉答案里的
-	// 推测和历史都还是 5/6 以上带这句，是模型自己的倾向，只有在这里点名才压得住（8/8 → 0/8）。
-	// 只管顺口的猜测；正经问「是真的吗」照样先去查，回放里召回传闻 4/4 仍然先搜。
-	promptNoteGroupBrevitySpec = registerPrompt(PromptSpec{
-		Key:     "reply.note.group_brevity",
-		Group:   PromptGroupReplyRules,
-		Title:   "当前消息注解 · 群聊篇幅",
-		Usage:   "群聊里每条当前消息都补在最后，紧挨生成：闲聊压篇幅、不说教；讲方案、问看法时说自己的判断，不复述附和；顺口的猜测按常理接，不辟谣；正事照常答全。",
-		Default: "群聊接话：先接准对方话里的重点和真实意图——随口抛梗就干脆接梗；问可不可行、来不来得及、求评价或聊具体事时，结合上下文把你的判断、理由或实在建议说透（一两句或拆两三条短消息都自然），别用一句没信息量的抖机灵敷衍，也别拿第一句复述对方刚说的剧情凑工整对仗、别算精确到分钟的监控时间差；不说教，不空劝休息。问技术、要办法时照常答全；单问无上下文的裸缩写或多义词时，简练点出几个主流领域的常见意思再问是哪块。有人讲方案、问看法时直说你的判断和理由；群友顺口猜「X 了？」「是不是 Y」时按常理直接接，别拿「图里看不出」「没有证据说明」这类辟谣句收尾。",
-	})
 	promptNoteReplySpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.reply",
 		Group:   PromptGroupReplyRules,
@@ -1490,6 +1391,14 @@ func promptNoteSourceVars(names ...string) []PromptVar {
 	return vars
 }
 
+func currentMessageIDTag(event MessageEvent) string {
+	id := strings.TrimSpace(event.MessageID)
+	if id == "" || !replyMarkerIDAcceptable(event.Platform, id) {
+		return ""
+	}
+	return "【message_id=" + id + "】"
+}
+
 func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentTime int64, overrides PromptOverrides) string {
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" && !hasImageSegment(event.Segments) {
@@ -1501,7 +1410,7 @@ func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentT
 	if quoted := quotedPromptText(event.Quoted); quoted != "" {
 		text += "\n" + quoted
 	}
-	return "【当前同轮补充消息，" + overrides.text(promptNoteSupplementSpec) + "】" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + promptSenderIdentity(event) + ": " + text
+	return "【当前同轮补充消息，" + overrides.text(promptNoteSupplementSpec) + "】" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + promptSenderIdentity(event) + ": " + text
 }
 
 func currentPromptText(event MessageEvent, text string) string {
@@ -1580,12 +1489,7 @@ func currentPromptTextWithSemanticContext(event MessageEvent, text string, sourc
 	if reference := recentTextReferencePrompt(event.recentTextReference); reference != "" {
 		text += "\n\n" + reference
 	}
-	if event.Kind == EventKindGroup {
-		if note := annotation.Overrides.text(promptNoteGroupBrevitySpec); note != "" {
-			text += "\n\n" + note
-		}
-	}
-	return "【当前需要回复的消息】" + currentMessageChatScopeTag(event) + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + "【当前发言者】" + promptSenderIdentity(event) + "\n" + text
+	return "【当前需要回复的消息】" + currentMessageChatScopeTag(event) + currentMessageTiming(event.Time, annotation.Now, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + "【当前发言者】" + promptSenderIdentity(event) + "\n" + text
 }
 
 func currentMessageChatScopeTag(event MessageEvent) string {

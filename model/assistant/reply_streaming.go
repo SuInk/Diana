@@ -174,7 +174,7 @@ func (d *replyDraft) ObserveTextDelta(ctx context.Context, text string) bool {
 	if scope := identityPrivacyScopeFromContext(ctx); scope != nil {
 		text = scope.restoreText(text)
 	}
-	if strings.Contains(text, identityAliasPrefix) {
+	if containsIdentityAliasToken(text) {
 		return false
 	}
 	if d.qqStream && d.chunks != nil {

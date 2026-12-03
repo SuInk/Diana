@@ -159,6 +159,10 @@ func (t *dianaCapabilitiesTool) Name() string {
 // 从本地能力知识库检索，问的是「我会什么」，不改任何东西。
 func (t *dianaCapabilitiesTool) Introspection(map[string]any) bool { return true }
 
+func (t *dianaCapabilitiesTool) CatalogDescription() string {
+	return "检索 Diana 自身能力、权限门槛、插件状态及内置设计文档；被问能做什么、某功能怎么运作或归哪个插件时先查，别凭记忆猜"
+}
+
 func (t *dianaCapabilitiesTool) Description() string {
 	return `检索 Diana 自身能力、工具、权限门槛和插件状态，以及功能的设计文档、内置提示词。问能做什么、某功能怎么运作、质疑有没有某能力或归哪个插件时先查，别凭记忆猜。没解锁的如实说门槛，资料没写的细节不编。`
 }
@@ -310,7 +314,6 @@ var coreCapabilityDocuments = []capabilityDocument{
 	{ID: "core:web-search", Title: "实时联网搜索", Content: "可使用 web_search 通过有预算的候选查询探索、多 provider 回退和空结果恢复检索实时新闻、IPO 时间、价格和网页资料；支持别名、语言及宽松查询候选，并会返回来源和证据状态供后续核验。", Source: "core", Enabled: true},
 	{ID: "core:browser", Title: "网页浏览与渲染", Content: "内置网页渲染使用独立临时浏览器读取和截图公网网页，不带登录态，只用有头浏览器（窗口隐藏在屏幕外），显示环境不可用时直接报错，不使用无头；登录浏览器截图默认仅主人，普通用户需同时具备操作和截图的用户、网站白名单，仅私聊使用本人隔离的登录态。个人账号不向群聊开放，不能接入主人浏览器；登录跳转域名也需授权。截图可查看并发送到当前会话。", Source: "core", Enabled: true},
 	{ID: "core:media", Title: "图片视频与链接解析", Content: "能理解聊天图片上下文，下载并抽取视频多帧；链接解析插件支持 B站、YouTube、X、小红书、抖音、微博、小黑盒、GitHub 等平台并发送解析结果。", Source: "core", Enabled: true},
-	{ID: "core:image-source", Title: "图片溯源", Content: "可调用 image_source 查聊天里图片的出处：SauceNAO 覆盖插画、同人志和表情包并给出 pixiv、Danbooru 等原链，trace.moe 认番剧截图并给出集数和出现时间。只能查聊天里已有的图片，反查会把图片上传到对应的第三方图库。", Source: "core", Enabled: true},
 	{ID: "core:image", Title: "图片生成与编辑", Content: "熟悉等级可生成和编辑图片；可结合群成员头像、用户提供的图片以及 Agent 联网搜索或网页核验后的结果。", Source: "core", Enabled: true, Required: "熟悉"},
 	{ID: "core:voice", Title: "配置音色语音回复", Content: "用户明确要求语音回复、朗读或念出文字时，可调用 tts 用模型分配里配置的语音合成服务生成语音并直接发送；没配语音合成时没有这个工具。普通文字回复不会自动转语音，除非语音合成的发送模式设为常驻。", Source: "core", Enabled: true},
 	{ID: "core:ocr", Title: "文件与 OCR", Content: "能解析 PDF 和文件；macOS 使用 PDFKit/Vision，本地原生路径不可用时回退 PDFium 与视觉 LLM。", Source: "core", Enabled: true, Required: "熟悉"},

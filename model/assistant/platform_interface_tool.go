@@ -187,6 +187,10 @@ func newDianaPlatformTool(ctx context.Context, runtime *Runtime, event MessageEv
 
 func (t *dianaPlatformTool) Name() string { return dianaPlatformToolName }
 
+func (t *dianaPlatformTool) CatalogDescription() string {
+	return "读群资料、核验成员、拉名单、撤回我自己的消息（说错话要撤回必调 recall）及群管操作；只在用户明确要求时调用，被拒勿绕过"
+}
+
 func (t *dianaPlatformTool) Description() string {
 	// recall 那句来自 #690：模型说错话后只写「当我没说」，消息其实还在。
 	// requester_access 那句来自 #877：模型把请求人的权限当成机器人自己的群身份。
@@ -675,7 +679,7 @@ func marshalMapListPage[T any](ctx context.Context, input, base map[string]any, 
 // 同一套判断：@ 结构化信息、引用消息发送者或成员查询给出的都是 ID。
 func validatePlatformTargetID(target string) error {
 	trimmed := strings.TrimSpace(target)
-	if strings.HasPrefix(strings.ToLower(trimmed), identityAliasPrefix) {
+	if isIdentityAliasToken(strings.ToLower(trimmed)) {
 		return fmt.Errorf("目标账号标识无法还原为真实账号，请从本轮上下文逐字复制别名或先用 identity_check 核实")
 	}
 	for _, char := range trimmed {

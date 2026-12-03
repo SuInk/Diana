@@ -166,6 +166,12 @@ func newDianaThreadStateTool(runtime *Runtime, event MessageEvent) *dianaThreadS
 
 func (*dianaThreadStateTool) Name() string { return dianaThreadStateToolName }
 
+func (*dianaThreadStateTool) CollapseCatalogSignature() bool { return true }
+
+func (*dianaThreadStateTool) CatalogDescription() string {
+	return "保存、读取、结束自建多轮任务状态（猜谜、棋局、跨轮计划）；暗定谜底或跨轮中间态必须先 set 成功再说「准备好了」"
+}
+
 func (*dianaThreadStateTool) Description() string {
 	// thread_state 在 replyFeaturedTools 里，目录写全文：「先 set 成功再说准备好了」
 	// 要在模型想到加载它之前就看得到。

@@ -98,12 +98,12 @@ func TestEnrichAtMentionNamesReachesHistoryAddressingAndPrivacyMask(t *testing.T
 		{Role: llm.RoleSystem, Content: addressingPrompt(enriched, r.effectiveConfigForEvent(enriched))},
 	}})
 	historyLine := protected.Messages[0].Content
-	if strings.Contains(historyLine, "10001") || !strings.Contains(historyLine, "@Alice（im_user_") {
-		t.Fatalf("脱敏后历史行 = %q，期望 @Alice（im_user_…）且不含真实账号", historyLine)
+	if strings.Contains(historyLine, "10001") || !strings.Contains(historyLine, "@Alice（u_") {
+		t.Fatalf("脱敏后历史行 = %q，期望 @Alice（u_…）且不含真实账号", historyLine)
 	}
 	addrLine := protected.Messages[1].Content
-	if strings.Contains(addrLine, "10001") || !strings.Contains(addrLine, `"username":"Alice"`) {
-		t.Fatalf("脱敏后 addressing = %q，期望保留 username=Alice 且脱敏账号", addrLine)
+	if strings.Contains(addrLine, "10001") || !strings.Contains(addrLine, "Alice(") {
+		t.Fatalf("脱敏后 addressing = %q，期望保留 Alice 且脱敏账号", addrLine)
 	}
 }
 

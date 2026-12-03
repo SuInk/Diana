@@ -313,7 +313,7 @@ func TestAgentSystemMessageExplainsSilentFinish(t *testing.T) {
 		t.Fatal(err)
 	}
 	message := runner.systemPrompt()
-	for _, want := range []string{"最后一步必须是 send", "silent=true", "text 留空", "不是拒答"} {
+	for _, want := range []string{"最后一步必须是 send", "silent=true", "messages 留空", "不是拒答"} {
 		if !strings.Contains(message, want) {
 			t.Fatalf("agent system message missing %q:\n%s", want, message)
 		}

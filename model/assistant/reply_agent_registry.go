@@ -188,15 +188,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 				}
 			}
 		}
-		// 图片溯源同样按插件开关走：反查要把图片上传给第三方图库，不是每个
-		// 群都愿意，插件停用时模型看不到这个工具。
-		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(imageSourcePluginID, event); enabled {
-			// 一条线路都没配好时不挂这个工具：模型看得到就会去调，然后只能
-			// 回一句「查不了」，白费一轮。
-			if plugin, ok := pluginValue.(*ImageSourcePlugin); ok && imageSourceConfigFromSettings(settings).anyProviderUsable() {
-				extraTools = append(extraTools, newDianaImageSourceTool(r, event, plugin, settings))
-			}
-		}
 		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(repositoryPublishPluginID, event); enabled {
 			if plugin, ok := pluginValue.(*RepositoryPublishPlugin); ok {
 				if relationship.Owner || r.repositoryPublishToolExposedForEvent(event, settings) {

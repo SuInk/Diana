@@ -29,8 +29,8 @@ func TestReplyPromptOverridesReachSystemPrompt(t *testing.T) {
 	if !strings.Contains(head, `大家叫你 "Diana"。`) {
 		t.Fatalf("别名占位符没有渲染：\n%s", head)
 	}
-	if !strings.Contains(tail, "最后：别忘了你是谁。\n"+replyDepthClosingAnchor) {
-		t.Fatalf("尾部锚点没有被覆盖：\n%s", tail)
+	if strings.Contains(tail, "【收尾人设提醒】") {
+		t.Fatalf("尾部不应再残留收尾人设提醒：\ntail=%s", tail)
 	}
 }
 

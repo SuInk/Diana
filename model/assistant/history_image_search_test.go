@@ -202,9 +202,8 @@ func TestHistoryToolKeepsMessageIDsOutOfReplies(t *testing.T) {
 	if !strings.Contains(prompt, promptInternalIdentifiers) {
 		t.Fatalf("system prompt is missing the internal identifier rule: %q", prompt)
 	}
-
-	if !strings.Contains(prompt, promptQuoteHistoryMessage) {
-		t.Fatalf("system prompt is missing the quote-instead-of-ID rule: %q", prompt)
+	if strings.Contains(prompt, replyMarkerPrefix) {
+		t.Fatalf("legacy <diana-quote> rule should no longer be injected into system prompt: %q", prompt)
 	}
 
 	// 工具结果里就近再提醒一次：禁令 + 该怎么做。
@@ -220,7 +219,7 @@ func TestHistoryToolKeepsMessageIDsOutOfReplies(t *testing.T) {
 		t.Fatalf("reply-off notice = %q", notice)
 	}
 	offPrompt := off.systemPromptWithRelationshipAndAgentTools(event, nil, false, relationship, true, nil)
-	if strings.Contains(offPrompt, promptQuoteHistoryMessage) {
+	if strings.Contains(offPrompt, replyMarkerPrefix) {
 		t.Fatalf("reply-off prompt should not teach quoting: %q", offPrompt)
 	}
 }

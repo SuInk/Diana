@@ -122,7 +122,7 @@ func (p *privacyRoundTripProvider) Generate(_ context.Context, req llm.GenerateR
 	}
 	switch p.calls {
 	case 1:
-		p.alias = regexp.MustCompile(`im_user_[0-9a-f]+`).FindString(requestText)
+		p.alias = regexp.MustCompile(`u_[0-9a-z]{5}`).FindString(requestText)
 		if p.alias == "" {
 			return nil, fmt.Errorf("current speaker alias missing from request: %s", requestText)
 		}
@@ -223,7 +223,7 @@ func requestTextForPrivacyTest(req llm.GenerateRequest) string {
 }
 
 func privacyAliasForDisplayName(req llm.GenerateRequest, displayName string) string {
-	pattern := regexp.MustCompile(`"user_id"\s*:\s*"(im_[a-z_]+_[0-9a-f]+)"\s*,\s*"display_name"\s*:\s*"` + regexp.QuoteMeta(displayName) + `"`)
+	pattern := regexp.MustCompile(`([bugm]_[0-9a-z]{5})=` + regexp.QuoteMeta(displayName))
 	match := pattern.FindStringSubmatch(requestTextForPrivacyTest(req))
 	if len(match) < 2 {
 		return ""

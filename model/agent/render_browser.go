@@ -1209,6 +1209,10 @@ func NewBrowserRenderTool(renderer PageRenderer) *BrowserRenderTool {
 
 func (t *BrowserRenderTool) Name() string { return "browser_render" }
 
+func (t *BrowserRenderTool) CatalogDescription() string {
+	return "无登录态读取公网网页正文与链接（links）；搜索定位出处后核对一手原文（urls 可并行开 3 页，find 整页定位，next_offset 续读，勿猜网址）"
+}
+
 func (t *BrowserRenderTool) Description() string {
 	return `用一次性沙箱浏览器读取公网网页，不带用户登录态。技术、项目能力、价格或版本调研，在搜索定位到出处后用本工具核对一手原文，不能只靠搜索摘要收尾。返回正文和页面上的链接（links），要看站内别的页面就从 links 里取真实网址再打开，不要猜网址。` +
 		`装不下的页面会分页，照结果里的 next_offset 续读；找特定段落填 find 在整页定位，不能把目录标题当实现依据。GitHub Release 地址改读官方 API 的版本与发布时间。` +

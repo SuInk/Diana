@@ -472,7 +472,6 @@ func NewDefaultPluginManager() *PluginManager {
 		NewPlatformInterfacePlugin(),
 		NewMusicPlugin(nil),
 		NewImageOCRPlugin(nil),
-		NewImageSourcePlugin(nil),
 		NewWebSearchPlugin(nil),
 		NewRepositoryWatchPlugin(nil),
 		NewRepositoryPublishPlugin(nil),

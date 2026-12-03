@@ -5,8 +5,11 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
@@ -17,10 +20,8 @@ func TestPreOutputCheckEliminatedInFavorOfStableHeadRules(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "30001", UserID: "20001", MessageID: "9001"}
 	head, _ := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, nil)
-	for _, want := range []string{replyUnclosedBracketRule, replyCasualTakeRule, replyAutoQuoteHeadRule, casualVerificationExemptionRule} {
-		if !strings.Contains(head, want) {
-			t.Fatalf("stable head missing %q", want)
-		}
+	if !strings.Contains(head, casualVerificationExemptionRule) {
+		t.Fatalf("stable head missing %q", casualVerificationExemptionRule)
 	}
 	hooks := newReplyRunHooks()
 	got, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{
@@ -244,9 +245,9 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 	_, err = runner.Run(context.Background(), agent.Request{
 		Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: head, Priority: llm.MessagePrioritySystem},
-			{Role: llm.RoleUser, Content: "[历史 01:04] Winter: 最近想去音乐节", CacheBreakpoint: true},
+			{Role: llm.RoleUser, Content: "[历史 2026-12-02 01:04:00 message_id=9000] Winter: 最近想去音乐节", CacheBreakpoint: true},
 			{Role: llm.RoleSystem, Content: tail, Priority: llm.MessagePrioritySystem},
-			{Role: llm.RoleUser, Content: "【当前需要回复的消息】\nWinter: 音乐节好玩吗", Priority: llm.MessagePriorityCurrent},
+			{Role: llm.RoleUser, Content: currentPromptTextWithSemanticContext(event, "音乐节好玩吗", semanticReferenceContext{}, promptAnnotation{Now: time.Date(2026, 12, 2, 23, 30, 0, 0, cfg.Location())}), Priority: llm.MessagePriorityCurrent},
 		},
 		Hooks: hooks,
 	})
@@ -256,28 +257,42 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 	if len(captured.Messages) < 3 {
 		t.Fatalf("unexpected captured messages: %d", len(captured.Messages))
 	}
-	m0 := captured.Messages[0].Content
-	m1 := captured.Messages[1].Content
+	personaHead := captured.Messages[0].Content
+	agentHead := captured.Messages[1].Content
+	if !strings.HasPrefix(personaHead, "# 内置默认") {
+		t.Fatalf("SOUL.md persona must sit at the very top of Messages[0], got: %.120q", personaHead)
+	}
+	if !strings.Contains(agentHead, "内置 Agent") {
+		t.Fatalf("agent protocol must follow persona in Messages[1], got: %.120q", agentHead)
+	}
 	var totalSysRunes, sysCount int
-	for _, msg := range captured.Messages {
+	for idx, msg := range captured.Messages {
 		if msg.Role == llm.RoleSystem {
 			sysCount++
 			totalSysRunes += len([]rune(msg.Content))
+			for _, banned := range []string{"【收尾人设提醒】", agent.RuntimeClockMarker} {
+				if strings.Contains(msg.Content, banned) {
+					t.Fatalf("unexpected tail bloat %q in system message[%d]:\n%s", banned, idx, msg.Content)
+				}
+			}
+			if idx >= 2 && strings.Contains(msg.Content, "<diana-quote") {
+				t.Fatalf("unexpected <diana-quote> teaching in tail system message[%d]:\n%s", idx, msg.Content)
+			}
 		}
 	}
-	m0Runes := len([]rune(m0))
-	m1Runes := len([]rune(m1))
-	t.Logf("SLIM_METRICS: sys_count=%d total_sys_runes=%d m0_runes=%d m1_runes=%d tail_runes=%d",
-		sysCount, totalSysRunes, m0Runes, m1Runes, len([]rune(tail)))
+	if sysCount > 4 {
+		t.Fatalf("expected at most 4 system messages after removing clock, closing anchor, and quote teaching, got %d", sysCount)
+	}
+	personaRunes := len([]rune(personaHead))
+	agentRunes := len([]rune(agentHead))
+	t.Logf("SLIM_METRICS: sys_count=%d total_sys_runes=%d persona_runes=%d agent_runes=%d tail_runes=%d",
+		sysCount, totalSysRunes, personaRunes, agentRunes, len([]rune(tail)))
 
-	if m1Runes > 6000 {
-		t.Fatalf("assistant head grew over slim budget: %d runes > 6000", m1Runes)
+	if personaRunes > 6800 {
+		t.Fatalf("assistant head grew over slim budget: %d runes > 6800", personaRunes)
 	}
-	if len([]rune(tail)) > 560 {
-		t.Fatalf("assistant tail grew over slim budget: %d runes > 560", len([]rune(tail)))
-	}
-	if m0Runes > 12000 {
-		t.Fatalf("agent head grew over slim budget: %d runes > 12000", m0Runes)
+	if agentRunes > 6400 {
+		t.Fatalf("agent head grew over slim budget: %d runes > 6400", agentRunes)
 	}
 }
 
@@ -285,4 +300,183 @@ type llmClientFunc func(context.Context, llm.GenerateRequest) (*llm.GenerateResp
 
 func (f llmClientFunc) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	return f(ctx, req)
+}
+
+func TestLiveSlimPromptOrderAndToolSelectionReplay(t *testing.T) {
+	if os.Getenv("DIANA_LIVE_SLIM_REPLAY") != "1" {
+		t.Skip("set DIANA_LIVE_SLIM_REPLAY=1 and DIANA_LIVE_LLM=1 to run live replay verification")
+	}
+	live := liveLLMClient(t)
+
+	cfg := BotConfig{
+		Name:          "Diana",
+		Platform:      PlatformOneBotV11,
+		BotAccount:    "10000",
+		OwnerID:       "90001",
+		GroupTriggers: []string{"Diana", "嘉然"},
+		AgentEnabled:  true,
+	}.WithDefaults()
+	plugins := NewDefaultPluginManager()
+	runtime := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)
+	memory := newMemoryUserMemoryStore()
+	memory.profiles["20001"] = UserMemoryProfile{UserID: "20001", DisplayName: "Winter", Favorability: 35, MessageCount: 42}
+	runtime.SetUserMemoryStore(memory)
+
+	cases := []struct {
+		name        string
+		input       string
+		history     []llm.Message
+		loadedTools []string
+		wantSend    bool
+		wantReplyTo string
+		wantTool    string
+		wantDirect  bool
+	}{
+		{name: "casual_chat", input: "Diana 刚吃完夜宵又饿了怎会如此", wantSend: true},
+		{
+			name:  "crowded_quote_reply_to",
+			input: "Diana 帮我评评理，半夜吃烧烤到底算不算自律奖励餐",
+			history: []llm.Message{
+				{Role: llm.RoleUser, Content: "[历史 2026-12-02 21:00:01 message_id=9497] 路人甲（20002）: 明天早上九点上线新版本"},
+				{Role: llm.RoleUser, Content: "[历史 2026-12-02 21:00:15 message_id=9498] 路人乙（20003）: 数据库迁移脚本跑过了吗"},
+				{Role: llm.RoleUser, Content: "[历史 2026-12-02 21:00:30 message_id=9499] 路人丙（20004）: 我刚压测完 QPS 很稳", CacheBreakpoint: true},
+			},
+			wantSend:    true,
+			wantReplyTo: "9500",
+		},
+		{name: "collapsed_chat_history", input: "Diana 帮我翻一下上个月群里谁最早提过部署迁移的事", wantTool: dianaChatHistoryToolName},
+		{name: "compact_restored_contract", input: "Diana 帮我翻一下上个月群里谁最早提过部署迁移的事", loadedTools: []string{dianaChatHistoryToolName}, wantTool: dianaChatHistoryToolName, wantDirect: true},
+	}
+
+	for idx, tc := range cases {
+		if idx > 0 {
+			time.Sleep(1500 * time.Millisecond)
+		}
+		t.Run(tc.name, func(t *testing.T) {
+			event := MessageEvent{
+				Kind:       EventKindGroup,
+				Platform:   PlatformOneBotV11,
+				GroupID:    "30001",
+				UserID:     "20001",
+				SenderName: "Winter",
+				MessageID:  "9500",
+				RawMessage: tc.input,
+				Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": tc.input}}},
+			}
+			registry, err := runtime.newReplyAgentRegistry(context.Background(), cfg, event, RelationshipPolicy{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, registry)
+
+			var firstReq llm.GenerateRequest
+			var firstResp *llm.GenerateResponse
+			stepClient := llmClientFunc(func(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				if firstResp == nil {
+					firstReq = req
+					var resp *llm.GenerateResponse
+					var genErr error
+					for attempt := 0; attempt < 3; attempt++ {
+						if attempt > 0 {
+							time.Sleep(time.Duration(attempt*3) * time.Second)
+						}
+						resp, genErr = live.Generate(ctx, req)
+						if genErr == nil || (!strings.Contains(genErr.Error(), "503") && !strings.Contains(genErr.Error(), "429") && !strings.Contains(genErr.Error(), "overloaded")) {
+							break
+						}
+					}
+					if genErr != nil {
+						return nil, genErr
+					}
+					firstResp = resp
+				}
+				return &llm.GenerateResponse{
+					ToolCalls: []llm.ToolCall{{ID: "stop", Name: agent.FinalizeToolName, Arguments: map[string]any{"messages": []any{"ok"}}}},
+				}, nil
+			})
+			runner, err := agent.NewRunner(stepClient, agent.Config{
+				MaxSteps:         6,
+				PlainTextNotSent: true,
+				CoreTools:        replyAgentCoreTools,
+				FeaturedTools:    replyFeaturedTools,
+				SharedTools:      runtime.sharedAgentTools(event),
+				FinalizeFields:   []agent.FinalizeField{replyToFinalizeField()},
+			}.WithDefaults(), registry)
+			if err != nil {
+				t.Fatal(err)
+			}
+			hist := tc.history
+			if len(hist) == 0 {
+				hist = []llm.Message{{Role: llm.RoleUser, Content: "[历史 2026-12-02 21:00:00 message_id=9499] 路人甲（20002）: 今晚吃烧烤去了", CacheBreakpoint: true}}
+			}
+			reqMessages := []llm.Message{{Role: llm.RoleSystem, Content: head, Priority: llm.MessagePrioritySystem}}
+			reqMessages = append(reqMessages, hist...)
+			reqMessages = append(reqMessages,
+				llm.Message{Role: llm.RoleSystem, Content: tail, Priority: llm.MessagePrioritySystem},
+				llm.Message{
+					Role:     llm.RoleUser,
+					Content:  currentPromptTextWithSemanticContext(event, tc.input, semanticReferenceContext{}, promptAnnotation{Now: time.Date(2026, 12, 2, 21, 1, 0, 0, cfg.Location())}),
+					Priority: llm.MessagePriorityCurrent,
+				},
+			)
+			_, err = runner.Run(context.Background(), agent.Request{
+				Messages:    reqMessages,
+				LoadedTools: tc.loadedTools,
+				Hooks:       newReplyRunHooks(),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !strings.HasPrefix(firstReq.Messages[0].Content, "# 内置默认") {
+				t.Fatalf("Messages[0] does not start with SOUL.md")
+			}
+			t.Logf("[%s] input_tokens=%d tool_calls=%+v text=%q", tc.name, firstResp.Usage.InputTokens, firstResp.ToolCalls, firstResp.Text)
+			if tc.wantSend {
+				if len(firstResp.ToolCalls) != 1 || firstResp.ToolCalls[0].Name != agent.FinalizeToolName {
+					t.Fatalf("expected direct send on casual chat, got calls=%+v text=%q", firstResp.ToolCalls, firstResp.Text)
+				}
+				msgs := agent.SendMessages(firstResp.ToolCalls[0])
+				t.Logf("[%s] bubbles=%q reply_to=%v", tc.name, msgs, firstResp.ToolCalls[0].Arguments[replyToFinalizeFieldName])
+				if len(msgs) == 0 {
+					t.Fatalf("expected non-empty casual reply bubbles, got %+v", firstResp.ToolCalls[0].Arguments)
+				}
+				for _, b := range msgs {
+					if strings.Contains(b, "<diana-quote") {
+						t.Fatalf("bubble leaked legacy <diana-quote> tag: %q", b)
+					}
+				}
+				if tc.wantReplyTo != "" {
+					rawReplyTo, _ := firstResp.ToolCalls[0].Arguments[replyToFinalizeFieldName].(string)
+					if cleanModelReplyTargetArg(rawReplyTo) != tc.wantReplyTo {
+						t.Fatalf("expected send.reply_to=%q in crowded topic switch, got %q", tc.wantReplyTo, rawReplyTo)
+					}
+				}
+				return
+			}
+			hit := false
+			for _, call := range firstResp.ToolCalls {
+				rawArgs, _ := formatTestArgs(call.Arguments)
+				if tc.wantDirect {
+					if call.Name == agent.ToolsLoadToolName {
+						t.Fatalf("expected direct execution without tool_search when contract is preloaded, got calls=%+v", firstResp.ToolCalls)
+					}
+					if (call.Name == agent.ToolsExecuteToolName || call.Name == agent.CodeModeToolName) && strings.Contains(rawArgs, tc.wantTool) {
+						hit = true
+					}
+					continue
+				}
+				if (call.Name == agent.ToolsLoadToolName || call.Name == agent.ToolsExecuteToolName || call.Name == agent.CodeModeToolName) && strings.Contains(rawArgs, tc.wantTool) {
+					hit = true
+				}
+			}
+			if !hit {
+				t.Fatalf("expected first step to load or execute %q, got calls=%+v text=%q", tc.wantTool, firstResp.ToolCalls, firstResp.Text)
+			}
+		})
+	}
+}
+
+func formatTestArgs(args map[string]any) (string, error) {
+	raw, err := json.Marshal(args)
+	return string(raw), err
 }

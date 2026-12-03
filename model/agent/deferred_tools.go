@@ -130,11 +130,10 @@ func (l *deferredToolLoader) catalogWhere(shared bool) string {
 			continue
 		}
 		signature := toolSignature(tool)
-		if len(l.featured) > 0 && !l.featured[name] {
-			// 低频非特色公共工具：参数少时保留内联签名（如 music(query: string)、version()），
-			// 参数多时折叠成「(参数多，先 tool_search 取定义)」，既保住括号结构又省掉大参数表。
-			// 特色高频工具（relationship、chat_history、subtask 等）保留完整签名，确保
-			// 模型一步直接 tools_execute，不因多走一次 tool_search 而跳过工具。
+		if collapsed, ok := tool.(ToolCatalogSignatureCollapsed); ok && collapsed.CollapseCatalogSignature() {
+			signature = "(" + catalogSignatureOverflow + ")"
+		} else if len(l.featured) > 0 && !l.featured[name] {
+			// 低频非特色公共工具：参数极简时保留内联签名（如 music(query: string)、version()），其余折叠。
 			signature = toolSignatureLimit(tool, nonFeaturedCatalogSignatureMaxRunes)
 		}
 		builder.WriteString("- " + name + signature + ": " + l.catalogLine(name, tool) + "\n")
@@ -164,11 +163,11 @@ func compactCatalogPurpose(description string, maxRunes int) string {
 
 const (
 	// speakerCatalogPurposeRunes 是发言者专属目录每个工具用途的字数上限。
-	speakerCatalogPurposeRunes = 48
+	speakerCatalogPurposeRunes = 40
 	// nonFeaturedCatalogPurposeRunes 是公共目录里低频非特色工具的用途字数上限。
-	nonFeaturedCatalogPurposeRunes = 64
+	nonFeaturedCatalogPurposeRunes = 36
 	// nonFeaturedCatalogSignatureMaxRunes 只为参数极简的低频工具保留内联签名。
-	nonFeaturedCatalogSignatureMaxRunes = 80
+	nonFeaturedCatalogSignatureMaxRunes = 40
 )
 
 // filter keeps declarations stable before and after loading any deferred tool.
@@ -243,12 +242,6 @@ func (l *deferredToolLoader) loadedContractList(shared, catalogShown bool) []loa
 	if l == nil || len(l.order) == 0 {
 		return nil
 	}
-	type contract struct {
-		Name         string         `json:"name"`
-		Description  string         `json:"description,omitempty"`
-		InputSchema  map[string]any `json:"inputSchema"`
-		OutputSchema map[string]any `json:"outputSchema,omitempty"`
-	}
 	contracts := make([]loadedContract, 0, len(l.order))
 	for _, name := range l.order {
 		if l.isShared(name) != shared {
@@ -266,16 +259,13 @@ func (l *deferredToolLoader) loadedContractList(shared, catalogShown bool) []loa
 		if !catalogShown || !l.catalogShowsOutputSignature(name, tool) {
 			outputSchema = snapshotToolOutputSchema(tool)
 		}
-		raw, err := json.Marshal(contract{Name: name, Description: description, InputSchema: l.loaded[name], OutputSchema: outputSchema})
-		if err != nil {
-			continue
-		}
-		contracts = append(contracts, loadedContract{name: name, raw: string(raw)})
+		rendered := renderCompactToolContract(name, description, l.loaded[name], outputSchema)
+		contracts = append(contracts, loadedContract{name: name, raw: rendered})
 	}
 	return contracts
 }
 
-// loadedContracts 把 loadedContractList 渲染成一个 JSON 数组，没有契约时返回空串。
+// loadedContracts 把 loadedContractList 按行拼成紧凑契约块，没有契约时返回空串。
 func (l *deferredToolLoader) loadedContracts(shared, catalogShown bool) string {
 	return renderLoadedContracts(l.loadedContractList(shared, catalogShown))
 }
@@ -288,7 +278,7 @@ func renderLoadedContracts(contracts []loadedContract) string {
 	for index, contract := range contracts {
 		raws[index] = contract.raw
 	}
-	return "[" + strings.Join(raws, ",") + "]"
+	return strings.Join(raws, "\n")
 }
 
 func executeInputSchema() map[string]any {

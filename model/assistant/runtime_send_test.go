@@ -395,13 +395,12 @@ func TestSystemPromptInjectsRulesTimeAndSender(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "123", UserID: "10001", SenderName: "小明"}
 
 	prompt := runtime.systemPrompt(event, nil)
-	for _, want := range []string{
-		"不渲染 Markdown",
-		"「小明（10001）」",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("prompt missing %q:\n%s", want, prompt)
-		}
+	if !strings.Contains(prompt, "不渲染 Markdown") {
+		t.Fatalf("prompt missing platform rule:\n%s", prompt)
+	}
+	// 发言者身份放在当前消息头里，不再在尾部重复一行【当前发言者】。
+	if cur := currentPromptText(event, "hi"); !strings.Contains(cur, "小明（10001）") {
+		t.Fatalf("current prompt missing sender:\n%s", cur)
 	}
 	// 时间已移出人设提示词，改由尾部独立 system 消息承载。
 	if clock := runtime.runtimeClockPrompt(event); !strings.Contains(clock, "当前时间："+time.Now().In(DefaultBotLocation()).Format("2006-01-02")) {
@@ -472,7 +471,7 @@ func TestSystemPromptUsesCustomTemplates(t *testing.T) {
 	}
 	prompt := runtime.systemPrompt(event, nil)
 
-	for _, want := range []string{"自定义人设", "自定义中文语境", "自定义输出规则", "当前发言者=小明"} {
+	for _, want := range []string{"自定义人设", "自定义输出规则"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
 		}

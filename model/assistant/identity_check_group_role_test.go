@@ -127,11 +127,17 @@ func TestCurrentSpeakerGroupContext(t *testing.T) {
 	r := identityCheckRuntime(t)
 	cfg := BotConfig{}
 	event := identityCheckEvent("100001", "群主", "我是群主")
-	for raw, want := range map[string]string{"owner": "群主", "admin": "管理员", "member": "群成员", "": "未知", "invalid": "未知"} {
+	for raw, want := range map[string]string{"owner": "群主", "admin": "管理员", "member": "群成员"} {
 		event.SenderRole = raw
 		got := r.currentSpeakerGroupContext(event, cfg)
 		if !strings.Contains(got, "群身份："+want) || !strings.Contains(got, "账号：100001；当前群：500005") {
 			t.Fatalf("role=%s prompt=%s", raw, got)
+		}
+	}
+	for _, raw := range []string{"", "invalid"} {
+		event.SenderRole = raw
+		if got := r.currentSpeakerGroupContext(event, cfg); got != "" {
+			t.Fatalf("unknown role=%q should omit empty speaker group block, got %q", raw, got)
 		}
 	}
 	event.SenderRole = ""
@@ -146,13 +152,13 @@ func TestCurrentSpeakerGroupContext(t *testing.T) {
 	}
 	event.SenderRole = ""
 	event.GroupID = "other"
-	if got := r.currentSpeakerGroupContext(event, cfg); !strings.Contains(got, "群身份：未知") {
-		t.Fatal(got)
+	if got := r.currentSpeakerGroupContext(event, cfg); got != "" {
+		t.Fatalf("other group should not inherit cached role, got %q", got)
 	}
 	event.GroupID = "500005"
 	r.groupRoles.put(key, GroupRoleOwner, r.clock().Add(-2*groupRoleCacheTTL))
-	if got := r.currentSpeakerGroupContext(event, cfg); !strings.Contains(got, "群身份：未知") {
-		t.Fatal(got)
+	if got := r.currentSpeakerGroupContext(event, cfg); got != "" {
+		t.Fatalf("expired role should omit empty block, got %q", got)
 	}
 	event.Kind = EventKindPrivate
 	if got := r.currentSpeakerGroupContext(event, cfg); got != "" {

@@ -14,12 +14,26 @@ import (
 )
 
 const (
-	speakerToolPromptMarker = "【当前发言者工具环境】"
-	speakerEnvVersionPrefix = "[版本:"
-	speakerEnvRestorePrefix = "当前发言者切回沿用上文 "
+	speakerToolPromptMarker      = "<speaker_tools>"
+	speakerToolPromptCloseTag    = "</speaker_tools>"
+	speakerToolPromptClearNotice = speakerToolPromptMarker + "\n当前发言者仅使用公共工具，上文发言者专属工具不再适用。\n" + speakerToolPromptCloseTag
+	speakerEnvVersionPrefix      = "[版本:"
+	speakerEnvRestorePrefix      = "当前发言者切回沿用上文 "
 	// speakerEnvRestoreMinRunes 低于此长度的短环境块直接原文发送，不做版本引用。
 	speakerEnvRestoreMinRunes = 240
 )
+
+func hasActiveSpeakerToolEnv(prefix, appended []llm.Message) bool {
+	active := false
+	for _, messages := range [][]llm.Message{prefix, appended} {
+		for _, message := range messages {
+			if message.Role == llm.RoleSystem && strings.HasPrefix(message.Content, speakerToolPromptMarker+"\n") {
+				active = message.Content != speakerToolPromptClearNotice && strings.TrimSpace(strings.TrimPrefix(message.Content, speakerToolPromptMarker)) != ""
+			}
+		}
+	}
+	return active
+}
 
 func speakerEnvVersionLine(version string) string {
 	return speakerEnvVersionPrefix + version + "]"
@@ -86,7 +100,7 @@ func continuationVolatile(prefix, appended, volatile []llm.Message) []llm.Messag
 					}
 					restored := message
 					restored.Content = speakerToolPromptMarker + "\n" + speakerEnvVersionLine(ver) + "\n" +
-						speakerEnvRestorePrefix + speakerEnvVersionLine(ver) + " 的工具目录、工具规则与扩展状态" + prev + "。"
+						speakerEnvRestorePrefix + speakerEnvVersionLine(ver) + " 的工具目录、工具规则与扩展状态" + prev + "。\n" + speakerToolPromptCloseTag
 					record(restored.Content)
 					out = append(out, restored)
 					continue
@@ -146,8 +160,8 @@ func sharedContractsMessage(contracts string) string {
 	return systemNoteHeader + "当前群会话已经加载、" + sharedContractsLead + contracts
 }
 
-// deliveredContracts 找出这些消息里已经交给模型的公共契约：工具名对应它当时的 JSON。
-// 同一个工具交过几次时以最后一次为准。
+// deliveredContracts 找出这些消息里已经交给模型的公共契约：工具名对应它当时的声明文本
+// （同时兼容旧持久化前缀里的单行 JSON 数组格式）。同一个工具交过几次时以最后一次为准。
 func deliveredContracts(groups ...[]llm.Message) map[string]string {
 	delivered := make(map[string]string)
 	for _, messages := range groups {
@@ -162,17 +176,47 @@ func deliveredContracts(groups ...[]llm.Message) map[string]string {
 					break
 				}
 				rest = rest[index+len(sharedContractsLead):]
-				line, _, _ := strings.Cut(rest, "\n")
-				var contracts []json.RawMessage
-				if json.Unmarshal([]byte(line), &contracts) != nil {
+				if strings.HasPrefix(rest, "[") {
+					line, remain, _ := strings.Cut(rest, "\n")
+					rest = remain
+					var contracts []json.RawMessage
+					if json.Unmarshal([]byte(line), &contracts) != nil {
+						continue
+					}
+					for _, raw := range contracts {
+						var named struct {
+							Name string `json:"name"`
+						}
+						if json.Unmarshal(raw, &named) == nil && named.Name != "" {
+							delivered[named.Name] = string(raw)
+						}
+					}
 					continue
 				}
-				for _, raw := range contracts {
-					var named struct {
-						Name string `json:"name"`
+				for {
+					var line string
+					var hasMore bool
+					line, rest, hasMore = strings.Cut(rest, "\n")
+					trimmed := strings.TrimSpace(line)
+					if strings.HasPrefix(trimmed, "- ") {
+						paren := strings.IndexByte(trimmed[2:], '(')
+						if paren > 0 {
+							if name := strings.TrimSpace(trimmed[2 : 2+paren]); name != "" {
+								delivered[name] = trimmed
+							}
+						}
+					} else if strings.HasPrefix(trimmed, "{") {
+						var named struct {
+							Name string `json:"name"`
+						}
+						if json.Unmarshal([]byte(trimmed), &named) == nil && named.Name != "" {
+							delivered[named.Name] = trimmed
+						}
+					} else {
+						break
 					}
-					if json.Unmarshal(raw, &named) == nil && named.Name != "" {
-						delivered[named.Name] = string(raw)
+					if !hasMore {
+						break
 					}
 				}
 			}
@@ -232,8 +276,9 @@ func shortFingerprint(data []byte) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// continuationMessages 在前缀后接上本轮追加的消息，Runner 自己的逐轮消息插在当前
-// 消息之前，和完整组装时的位置一致。返回值里前缀末尾的下标用作缓存断点。
+// continuationMessages 在前缀后接上本轮追加的消息，Runner 自己的逐轮环境块插在调用方
+// 尾部收尾锚点（场景、人设提醒、时钟、引用标记）与当前消息之前，和完整组装时的顺序一致。
+// 返回值里前缀末尾的下标用作缓存断点。
 func continuationMessages(continuation *Continuation, volatile []llm.Message) ([]llm.Message, int) {
 	volatile = continuationVolatile(continuation.Prefix, continuation.Append, volatile)
 	messages := make([]llm.Message, 0, len(continuation.Prefix)+len(continuation.Append)+len(volatile))
@@ -244,9 +289,10 @@ func continuationMessages(continuation *Continuation, volatile []llm.Message) ([
 	stable := len(messages) - 1
 	appended := continuation.Append
 	if len(appended) > 0 {
-		messages = append(messages, appended[:len(appended)-1]...)
+		anchor := trailingCallerSystemAnchorStart(appended, 0, len(appended)-1)
+		messages = append(messages, appended[:anchor]...)
 		messages = append(messages, volatile...)
-		messages = append(messages, appended[len(appended)-1])
+		messages = append(messages, appended[anchor:]...)
 	} else {
 		messages = append(messages, volatile...)
 	}

@@ -56,20 +56,10 @@ func TestReplySuppressionPromptLeavesAccountControlToSendAudit(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	prompt := runtime.systemPrompt(MessageEvent{Kind: EventKindPrivate}, nil)
 	for _, want := range []string{
-		"拒绝回答任何一条消息",
-		"不限于机器人自动回复",
-		"对方是普通用户还是机器人都可以",
-		"群聊私聊都可以",
-		// 措辞从「说明」改成了「话」：拒答阶梯的第③档明确要求不解释原因，
-		// 再叫它「说明」会和那一档打架。这条断言要保的是「必须出声」，没变。
-		"非空、简短、自然、用户看得见的话",
+		"拒绝任何消息",
+		"简短自然的回复",
 		replyRefusalMarker,
-		replySuppressionMarker,
-		"已停用",
-		"明确拒绝当前请求时，必须在回复末尾追加一次",
 		"不向用户展示",
-		"暂停账号由运行时按短时间内的拒答次数决定",
-		"严禁输出",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("system prompt missing %q: %s", want, prompt)

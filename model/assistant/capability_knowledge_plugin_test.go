@@ -200,9 +200,10 @@ func TestCapabilityDiscoveryExplainsHostAccessWithoutGrantingIt(t *testing.T) {
 			if !want && !registry.PolicyDenied(hostAccessToolName) {
 				t.Fatal("unavailable tool reported as nonexistent")
 			}
+			// 宿主机权限说明已统一走 capabilities 工具与稳定头部静态规则，不再每轮动态注入尾部。
 			prompt := relationshipPermissionContext(policy, r.ProfileConfig(""))
-			if !strings.Contains(prompt, tc.reason) {
-				t.Fatal(prompt)
+			if strings.Contains(prompt, "宿主机访问能力存在") {
+				t.Fatalf("dynamic host_access line should not be injected per turn: %s", prompt)
 			}
 		})
 	}

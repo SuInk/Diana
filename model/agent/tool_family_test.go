@@ -5,7 +5,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"reflect"
 	"strings"
 	"testing"
@@ -224,11 +223,10 @@ func TestDeferredLoaderRestoresMemberNamesAsFamily(t *testing.T) {
 	if !reflect.DeepEqual(loader.order, []string{"page"}) {
 		t.Fatalf("restored as %v", loader.order)
 	}
-	var contracts []struct {
-		Name string `json:"name"`
-	}
-	if err := json.Unmarshal([]byte(loader.loadedContracts(true, false)), &contracts); err != nil || len(contracts) != 1 || contracts[0].Name != "page" {
-		t.Fatalf("contracts = %s (%v)", loader.loadedContracts(true, false), err)
+	rendered := strings.TrimSpace(loader.loadedContracts(true, false))
+	lines := strings.Split(rendered, "\n")
+	if len(lines) != 1 || !strings.HasPrefix(lines[0], "- page(") {
+		t.Fatalf("contracts = %s", rendered)
 	}
 	if catalog := loader.catalog(); strings.Contains(catalog, "page_open") || !strings.Contains(catalog, "- page(action: ") {
 		t.Fatalf("deferred catalog = %q", catalog)

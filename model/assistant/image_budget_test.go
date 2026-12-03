@@ -12,6 +12,9 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
+const imageSourceTestDataURL = "data:image/png;base64," +
+	"iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+
 func imageBudgetRequest(count int) llm.GenerateRequest {
 	message := llm.Message{Role: llm.RoleUser, Content: "请比较这些图片", Priority: llm.MessagePriorityCurrent}
 	message.Parts = append(message.Parts, llm.ContentPart{Type: llm.ContentPartText, Text: message.Content})

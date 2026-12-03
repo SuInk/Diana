@@ -119,7 +119,7 @@ func plausibleSecretValue(value string) bool {
 	if len(value) < 6 || strings.Contains(value, secretmask.Marker) || strings.Contains(value, "REDACTED") {
 		return false
 	}
-	if strings.HasPrefix(value, secretmask.PlaceholderPrefix) || strings.HasPrefix(value, identityAliasPrefix) {
+	if strings.HasPrefix(value, secretmask.PlaceholderPrefix) || isIdentityAliasToken(value) {
 		return false
 	}
 	if strings.ContainsAny(value, "<>{}$%`\"',;") {
@@ -423,14 +423,31 @@ func (s *secretPrivacyScope) protectRequest(req llm.GenerateRequest) llm.Generat
 		protected.Messages[index] = protectedMessage
 	}
 	privacyPrompt := s.overrides.text(promptSecretPrivacySpec)
-	for index := range protected.Messages {
-		if protected.Messages[index].Role == llm.RoleSystem {
-			protected.Messages[index].Content = privacyPrompt + "\n\n" + protected.Messages[index].Content
-			return protected
+	protected.Messages = appendLeadingSystemNotice(protected.Messages, privacyPrompt)
+	return protected
+}
+
+// appendLeadingSystemNotice 把隐私占位符规则挂在开头连续 system 消息的最后一条上，
+// 保持 Messages[0] 的 SOUL.md 人设在整份系统提示词最顶端，同时兼容单条 system 的尾部规则。
+func appendLeadingSystemNotice(messages []llm.Message, notice string) []llm.Message {
+	lastLeading := -1
+	for index := range messages {
+		if messages[index].Role != llm.RoleSystem {
+			break
+		}
+		lastLeading = index
+	}
+	if lastLeading >= 0 {
+		messages[lastLeading].Content = notice + "\n\n" + messages[lastLeading].Content
+		return messages
+	}
+	for index := range messages {
+		if messages[index].Role == llm.RoleSystem {
+			messages[index].Content = notice + "\n\n" + messages[index].Content
+			return messages
 		}
 	}
-	protected.Messages = append([]llm.Message{{Role: llm.RoleSystem, Content: privacyPrompt}}, protected.Messages...)
-	return protected
+	return append([]llm.Message{{Role: llm.RoleSystem, Content: notice}}, messages...)
 }
 
 // restoreForTool 把占位符换回原值，给工具执行用。

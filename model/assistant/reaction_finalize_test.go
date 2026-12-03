@@ -113,12 +113,13 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 	}
 
 	qqFields := reactionFinalizeFields(PlatformOneBotV11)
-	if len(qqFields) == 0 || qqFields[0].Description == "" {
-		t.Fatal("expected OneBot reaction finalize field description")
+	if len(qqFields) == 0 || !strings.Contains(qqFields[0].Description, "QQ 表情回应") {
+		t.Fatalf("expected OneBot reaction finalize field description, got %#v", qqFields)
 	}
+	reactDesc := newDianaReactionTool(nil, MessageEvent{Platform: PlatformOneBotV11}).Description()
 	for _, want := range []string{"10068问号", "265辣眼睛", "424续标识", "123NO"} {
-		if !strings.Contains(qqFields[0].Description, want) {
-			t.Fatalf("expected OneBot finalize field to include %q, got %q", want, qqFields[0].Description)
+		if !strings.Contains(reactDesc, want) {
+			t.Fatalf("expected OneBot react tool to include %q, got %q", want, reactDesc)
 		}
 	}
 	tgFields := reactionFinalizeFields(PlatformTelegram)

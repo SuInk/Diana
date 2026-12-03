@@ -29,6 +29,10 @@ type dianaPluginMediaTool struct {
 
 func (t *dianaPluginMediaTool) Name() string { return dianaPluginMediaToolName }
 
+func (t *dianaPluginMediaTool) CatalogDescription() string {
+	return "主动解析社交链接、下载视频/图集、抽帧看公网视频画面（view_video）或发送解析结果（历史视频用 history_media，勿凭标题猜视频）"
+}
+
 func (t *dianaPluginMediaTool) Description() string {
 	return "主动解析社交链接、下载视频或图集、抽帧读取视频、发送解析结果。resolve 下载但不发送，返回 media_id；view_video 用该 ID 或公网视频直链读取真实画面；send 用 ID 发到当前会话。历史视频用 history_media；获取和发表情包用 sticker。遵守插件开关和大小限制，画面不含音轨，不能凭标题猜视频内容。"
 }

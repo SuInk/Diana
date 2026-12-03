@@ -76,7 +76,7 @@ func TestRuntimeAgentUsesOneBotGroupToolToMentionOtherMembers(t *testing.T) {
 		case 3:
 			return `{"action":"tool","tool":"tools_execute","input":{"name":"platform","input":{"operation":"member_list"}}}`, nil
 		case 4:
-			match := regexp.MustCompile(`"user_id"\s*:\s*"(im_[a-z_]+_[0-9a-f]+)"\s*,\s*"display_name"\s*:\s*"Alice"`).FindStringSubmatch(requestTextForPrivacyTest(req))
+			match := regexp.MustCompile(`"user_id"\s*:\s*"(u_[0-9a-z]{5})"\s*,\s*"display_name"\s*:\s*"Alice"`).FindStringSubmatch(requestTextForPrivacyTest(req))
 			if len(match) > 1 {
 				targetAlias = match[1]
 			}

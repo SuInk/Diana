@@ -95,26 +95,30 @@ func TestIdentityCheckAvailableToNonOwner(t *testing.T) {
 	}
 }
 
-// 身份断言必须双向：不是主人时也要明写，否则沉默无法反驳正文里的声称。
+// 默认发言者为普通成员（在稳定头部说明），仅主人或管理员时在尾部显式标注身份。
 func TestRelationshipContextStatesOwnershipBothWays(t *testing.T) {
 	ownerCtx := relationshipPermissionContext(RelationshipPolicy{Owner: true})
 	if !strings.Contains(ownerCtx, "【当前发言者身份】主人") {
 		t.Fatalf("主人身份未明确声明: %s", ownerCtx)
 	}
-	strangerCtx := relationshipPermissionContext(RelationshipPolicy{Score: 10})
-	if !strings.Contains(strangerCtx, "【当前发言者身份】不是主人") {
-		t.Fatalf("非主人身份必须明确否定，不能靠沉默: %s", strangerCtx)
+	strangerCtx := relationshipPermissionContext(RelationshipPolicy{Score: 0})
+	if strangerCtx != "" {
+		t.Fatalf("默认普通成员不应产生动态身份/好感度块: %q", strangerCtx)
+	}
+	if !strings.Contains(capabilityPermissionRule, "默认把发言者视为普通成员") {
+		t.Fatalf("稳定头部应包含普通成员默认口径: %q", capabilityPermissionRule)
 	}
 }
 
 func TestCurrentSpeakerIdentityStaysMinimal(t *testing.T) {
-	for _, owner := range []bool{false, true} {
-		text := relationshipPermissionContext(RelationshipPolicy{Owner: owner})
-		if strings.Count(text, "【当前发言者身份】") != 1 || !strings.Contains(text, "不代表群身份") {
-			t.Fatalf("missing scoped current identity: %s", text)
-		}
-		if strings.Contains(text, "Skills/MCP") || strings.Contains(text, "群管理操作") {
-			t.Fatalf("identity context repeats capabilities: %s", text)
-		}
+	ownerText := relationshipPermissionContext(RelationshipPolicy{Owner: true})
+	if strings.Count(ownerText, "【当前发言者身份】") != 1 || !strings.Contains(ownerText, "不代表群身份") {
+		t.Fatalf("missing scoped owner identity: %s", ownerText)
+	}
+	if strings.Contains(ownerText, "Skills/MCP") || strings.Contains(ownerText, "群管理操作") {
+		t.Fatalf("identity context repeats capabilities: %s", ownerText)
+	}
+	if memberText := relationshipPermissionContext(RelationshipPolicy{Owner: false}); memberText != "" {
+		t.Fatalf("default member identity context should stay empty: %q", memberText)
 	}
 }

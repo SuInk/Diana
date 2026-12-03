@@ -98,6 +98,12 @@ func newDianaSubtaskTool(runtime *Runtime, event MessageEvent) *dianaSubtaskTool
 
 func (t *dianaSubtaskTool) Name() string { return dianaSubtaskToolName }
 
+func (t *dianaSubtaskTool) CollapseCatalogSignature() bool { return true }
+
+func (t *dianaSubtaskTool) CatalogDescription() string {
+	return "隔离 Worker：拆读长材料用 mode=analyze，4+ 独立目标调研用 search，跨轮耗时大活用 agent（做完按 then 自动发回）"
+}
+
 func (t *dianaSubtaskTool) Description() string {
 	return `把大规模多目标调研和长材料分块分析交给隔离 Worker。日常与中等联网查证直接自己用 web_search 和 browser_render 并行完成，不必派 Worker；同时盘点 4 个以上互不相关的独立目标时才用 mode=search 并行分摊，拆读长材料用 mode=analyze。这两种 Worker 无聊天历史且只读，objective 要中性、自足并带必要背景；最终由你综合结论并保留来源与不确定性。一轮做不完的大活（长文档翻译、批量处理文件）用 mode=agent 派后台子 agent 并行处理，结束后按 then 自动收尾发回会话。`
 }

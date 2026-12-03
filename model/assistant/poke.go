@@ -177,6 +177,10 @@ func newDianaPokeTool(runtime *Runtime, event MessageEvent) *dianaPokeTool {
 
 func (t *dianaPokeTool) Name() string { return dianaPokeToolName }
 
+func (t *dianaPokeTool) CatalogDescription() string {
+	return "戳一戳（QQ 拍一拍）：日常互动顺手用；严肃/吵架/心情差/不熟/刚戳过勿用，正文不提戳了谁"
+}
+
 func (t *dianaPokeTool) Description() string {
 	// 关键词由 TestPokeToolDescriptionUsesItNaturally 守护：鼓励自然地用，同时
 	// 列出不该用的场合，且不在正文里描述「我戳了你」。

@@ -380,12 +380,12 @@ func TestWelcomeLLMModeUsesProactiveScopeStatusAndVoiceReminder(t *testing.T) {
 		t.Fatal(err)
 	}
 	dump := welcomeRequestDump(stub.lastRequest())
-	for _, want := range []string{promptGroupScopeProactive, "<system-reminder>", "人设口吻（Diana）：", "动作：看到有新人进群"} {
+	for _, want := range []string{"<system-reminder>", "人设口吻（Diana）：", "动作：看到有新人进群"} {
 		if !strings.Contains(dump, want) {
 			t.Fatalf("welcome request missing %q:\n%s", want, dump)
 		}
 	}
-	if strings.Contains(dump, promptGroupScope) || strings.Contains(dump, "想聊这个名字本身有什么意思可以") {
-		t.Fatalf("welcome request still uses mention-only scope or forced name chatter:\n%s", dump)
+	if strings.Contains(dump, promptGroupScope) || strings.Contains(dump, promptGroupScopeProactive) || strings.Contains(dump, "想聊这个名字本身有什么意思可以") {
+		t.Fatalf("welcome request still uses dynamic group scope or forced name chatter:\n%s", dump)
 	}
 }

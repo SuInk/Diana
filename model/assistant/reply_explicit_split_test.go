@@ -19,11 +19,12 @@ func TestReplyPromptsUseTheActualEventSplitMode(t *testing.T) {
 		} {
 			wantsNatural := natural
 			mainPrompt := r.systemPromptWithMode(event, nil, event.proactiveReply)
+			if strings.Contains(mainPrompt, replySegmentationMarkerOnlyRule) == wantsNatural {
+				t.Fatalf("natural=%v kind=%s casual=%v mainPrompt disagrees with delivery", natural, event.Kind, event.chatInReply)
+			}
 			persona := r.withUserFacingPersona(event, []llm.Message{{Role: llm.RoleUser, Content: "test"}})
-			for _, prompt := range []string{mainPrompt, persona[0].Content} {
-				if strings.Contains(prompt, replySegmentationRule) != wantsNatural || strings.Contains(prompt, replySegmentationMarkerOnlyRule) == wantsNatural {
-					t.Fatalf("natural=%v kind=%s casual=%v prompt disagrees with delivery", natural, event.Kind, event.chatInReply)
-				}
+			if strings.Contains(persona[0].Content, replySegmentationRule) != wantsNatural || strings.Contains(persona[0].Content, replySegmentationMarkerOnlyRule) == wantsNatural {
+				t.Fatalf("natural=%v kind=%s casual=%v persona disagrees with delivery", natural, event.Kind, event.chatInReply)
 			}
 		}
 	}
@@ -88,13 +89,10 @@ func TestCasualPacingPromptDoesNotApplyToRoutedRequests(t *testing.T) {
 	for _, casual := range []bool{true, false} {
 		event := MessageEvent{Kind: EventKindGroup, GroupID: "100", UserID: "200", proactiveReply: true, chatInReply: casual}
 		prompt := r.systemPromptWithMode(event, nil, true)
-		if strings.Contains(prompt, proactiveReplyPacingPrompt) != casual {
-			t.Fatalf("casual=%v pacing prompt applied to wrong route", casual)
+		if strings.Contains(prompt, "本次回复是主动插话") {
+			t.Fatalf("casual=%v should not inject dynamic proactive/chat-in blocks", casual)
 		}
-		if !strings.Contains(prompt, proactiveReplyToolResultPrompt) {
-			t.Fatal("tool-result truthfulness rule was lost")
-		}
-		if !strings.Contains(prompt, "messages") || strings.Contains(prompt, "不使用分条标记") || strings.Contains(prompt, "最终只发送一条") {
+		if strings.Contains(prompt, "不使用分条标记") || strings.Contains(prompt, "最终只发送一条") {
 			t.Fatalf("casual=%v prompt still suppresses explicit splitting", casual)
 		}
 	}

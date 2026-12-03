@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestSystemPromptConstrainsParentheticalAsides(t *testing.T) {
+func TestSystemPromptDoesNotOverridePersonaBracketStyle(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	for _, event := range []MessageEvent{
 		{Kind: EventKindPrivate, UserID: "u"},
@@ -16,13 +16,8 @@ func TestSystemPromptConstrainsParentheticalAsides(t *testing.T) {
 		{Kind: EventKindGroup, GroupID: "g", UserID: "u", chatInReply: true},
 	} {
 		prompt := runtime.systemPromptWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, nil)
-		if strings.Count(prompt, replyUnclosedBracketRule) != 1 {
-			t.Fatalf("bracket rule missing or duplicated for kind=%s chatIn=%v", event.Kind, event.chatInReply)
-		}
-	}
-	for _, boundary := range []string{"内心独白、舞台动作或吐槽", "别拿行尾「（」当口癖", "信息注释", "代码", "数学表达式", "引用原文"} {
-		if !strings.Contains(replyUnclosedBracketRule, boundary) {
-			t.Errorf("bracket rule lost boundary %q", boundary)
+		if strings.Contains(prompt, replyUnclosedBracketRule) {
+			t.Fatalf("bracket override rule should not conflict with SOUL.md for kind=%s chatIn=%v", event.Kind, event.chatInReply)
 		}
 	}
 }
@@ -130,33 +125,7 @@ func TestCustomPlaintextRulesAreKept(t *testing.T) {
 	}
 }
 
-// 用户发图（尤其是表情包）时，模型很容易把画面解说当成回复发出去。带图这轮
-// 必须注入自然回应的规则，纯文字那轮不注入，免得白占提示词。
-func TestSystemPromptTeachesNaturalImageReply(t *testing.T) {
-	base := BotConfig{}.WithDefaults()
-	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, "1")
-
-	withImage := MessageEvent{Kind: EventKindPrivate, UserID: "1", Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "https://example.com/a.png"}}}}
-	prompt := runtime.systemPromptWithRelationshipAndAgentTools(withImage, nil, false, relationship, true, nil)
-	if !strings.Contains(prompt, promptImageReply) {
-		t.Fatalf("image turn is missing the natural-reply rule: %q", prompt)
-	}
-
-	textOnly := MessageEvent{Kind: EventKindPrivate, UserID: "1", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "在吗"}}}}
-	if prompt := runtime.systemPromptWithRelationshipAndAgentTools(textOnly, nil, false, relationship, true, nil); strings.Contains(prompt, promptImageReply) {
-		t.Fatalf("text-only turn should not carry the image rule: %q", prompt)
-	}
-
-	// 引用里的图片同样要触发：用户回一张图时也不该收到图解。
-	quoted := MessageEvent{Kind: EventKindPrivate, UserID: "1", Quoted: &QuotedMessage{Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "https://example.com/b.png"}}}}}
-	if prompt := runtime.systemPromptWithRelationshipAndAgentTools(quoted, nil, false, relationship, true, nil); !strings.Contains(prompt, promptImageReply) {
-		t.Fatalf("quoted-image turn is missing the natural-reply rule: %q", prompt)
-	}
-}
-
-// 主动接话那一轮不能再说「只有被提到才回复」：同一段提示词后面就写着「本次回复
-// 是主动插话」，两句话正面打架，线上抓到的表现是模型一边接话一边解释自己不该说话。
+// 群聊不再按被点名/主动接话注入动态场景差异块，所有轮次提示词保持一致。
 func TestGroupScopeFollowsWhoStartedTheTurn(t *testing.T) {
 	base := BotConfig{}.WithDefaults()
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -166,8 +135,8 @@ func TestGroupScopeFollowsWhoStartedTheTurn(t *testing.T) {
 	}
 
 	triggered := prompt(MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "1", RawMessage: "Diana 在吗"})
-	if !strings.Contains(triggered, promptGroupScope) || strings.Contains(triggered, promptGroupScopeProactive) {
-		t.Fatalf("被点名那轮的场景说明不对：%q", triggered)
+	if strings.Contains(triggered, promptGroupScope) || strings.Contains(triggered, promptGroupScopeProactive) {
+		t.Fatalf("被点名那轮不应再注入动态群聊场景块：%q", triggered)
 	}
 
 	for name, event := range map[string]MessageEvent{
@@ -176,8 +145,8 @@ func TestGroupScopeFollowsWhoStartedTheTurn(t *testing.T) {
 		"both":      {Kind: EventKindGroup, GroupID: "g", UserID: "1", proactiveReply: true, chatInReply: true},
 	} {
 		got := prompt(event)
-		if !strings.Contains(got, promptGroupScopeProactive) || strings.Contains(got, promptGroupScope) {
-			t.Fatalf("%s 那轮仍在说「只有被提到才回复」：%q", name, got)
+		if strings.Contains(got, promptGroupScope) || strings.Contains(got, promptGroupScopeProactive) {
+			t.Fatalf("%s 那轮不应再注入动态群聊场景块：%q", name, got)
 		}
 	}
 
@@ -240,32 +209,6 @@ func TestAliasPromptReachesPrivateChatToo(t *testing.T) {
 	}
 }
 
-// QQ 官方的商城表情只给名字：这一轮要教模型按名字当语气接，不去解释看不到画面。
-// 带图的表情包、其他平台的同样文字都不注入。
-func TestSystemPromptTeachesNameOnlyFaceReply(t *testing.T) {
-	base := BotConfig{}.WithDefaults()
-	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, "1")
-	faceText := []MessageSegment{{Type: "text", Data: map[string]string{"text": "[表情:[m4]]"}}}
-
-	nameOnly := MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate, UserID: "1", RawMessage: "[表情:[m4]]", Segments: faceText}
-	if prompt := runtime.systemPromptWithRelationshipAndAgentTools(nameOnly, nil, false, relationship, true, nil); !strings.Contains(prompt, promptFaceNameOnly) {
-		t.Fatalf("name-only face turn is missing the face rule: %q", prompt)
-	}
-
-	withImage := nameOnly
-	withImage.Segments = append(append([]MessageSegment(nil), faceText...), MessageSegment{Type: "image", Data: map[string]string{"url": "https://example.com/a.png"}})
-	if prompt := runtime.systemPromptWithRelationshipAndAgentTools(withImage, nil, false, relationship, true, nil); strings.Contains(prompt, promptFaceNameOnly) {
-		t.Fatalf("sticker with image should use the image rule only: %q", prompt)
-	}
-
-	otherPlatform := nameOnly
-	otherPlatform.Platform = ""
-	if prompt := runtime.systemPromptWithRelationshipAndAgentTools(otherPlatform, nil, false, relationship, true, nil); strings.Contains(prompt, promptFaceNameOnly) {
-		t.Fatalf("non-QQ-official turn should not carry the face rule: %q", prompt)
-	}
-}
-
 // 私聊必须明确声明当前是私聊、在当前消息头与 addressing 里标清会话类型，
 // 并且不把群聊专用话术（本群上文、群友、群身份、群里别的机器人、在跟别人聊）混进私聊。
 func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T) {
@@ -303,8 +246,8 @@ func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T
 	if strings.Contains(tail, promptPrivateScope) {
 		t.Fatalf("私聊场景说明不应落在尾部：%q", tail)
 	}
-	if !strings.Contains(tail, `"chat_type":"private"`) {
-		t.Fatalf("私聊对话对象缺少 chat_type=private：%q", tail)
+	if strings.Contains(tail, "chat_type=private") {
+		t.Fatalf("无引用无提及的普通私聊不应输出空壳对话对象：%q", tail)
 	}
 	if !strings.Contains(tail, promptStyleFilterPrivate) {
 		t.Fatalf("私聊带整体风格时应使用私聊版风格过滤：%q", tail)
@@ -356,11 +299,11 @@ func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T
 		RawMessage: "在吗",
 	}
 	groupHead, groupTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(groupEvent, nil, false, rel, true, nil)
-	if strings.Contains(groupHead, promptPrivateScope) || !strings.Contains(groupTail, promptGroupScope) {
+	if strings.Contains(groupHead, promptPrivateScope) || strings.Contains(groupTail, promptGroupScope) {
 		t.Fatalf("群聊场景说明不对：head_has_private=%v tail=%q", strings.Contains(groupHead, promptPrivateScope), groupTail)
 	}
-	if !strings.Contains(groupTail, `"chat_type":"group"`) {
-		t.Fatalf("群聊对话对象缺少 chat_type=group：%q", groupTail)
+	if strings.Contains(groupTail, "chat_type=group") {
+		t.Fatalf("无引用无提及的普通群聊不应输出空壳对话对象：%q", groupTail)
 	}
 	if !strings.Contains(groupTail, promptStyleFilter) {
 		t.Fatalf("群聊带风格时应保留群聊版风格过滤：%q", groupTail)

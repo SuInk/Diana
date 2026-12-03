@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"encoding/json"
 	"strings"
 )
 
@@ -89,13 +88,62 @@ func addressingForEvent(event MessageEvent, cfg BotConfig) messageAddressing {
 	return out
 }
 
-const messageAddressingRule = "addressing 为会话类型、引用与提及关系：chat_type 区分 private（私聊，mentions_self=false 正常）与 group；reply_target 与 mentions.target 取 self/other/none/unknown。勿把 unknown 当自己，也勿仅凭正文 @ 或「你」断定在喊你；旁观接话不冒充被引用或被提及者，引用他人同时提及自己时结合完整请求判断。"
+const messageAddressingRule = "【当前消息的对话对象】标明会话类型（chat_type=private 一对一私聊，无需点名；group 群聊）、引用对象（reply_target=self 你 / other 他人 / none 无 / unknown 未知）与本条 @ 提及（mentions）。勿把 unknown 当自己，勿仅凭正文含“你”或 @ 断定在喊你；旁观接话时勿冒充被引用或被提及的人。"
 
 // 这段同时附在旧版意图路由的运行时约束末尾，两处读同一个覆盖值。
 var promptMessageAddressingSpec = ruleSpec("message_addressing", "引用与提及关系说明", "每轮放在历史之前的稳定头部，说明尾部「当前消息的对话对象」各字段的含义；旧版意图路由也会附上。chat_type、reply_target、mentions 这些字段名和取值由运行时生成，改动时保持原样。", messageAddressingRule)
 
-// addressingPrompt 只放本轮的引用与提及数据；字段说明逐字不变，在头部（promptMessageAddressingSpec）。
+// addressingPrompt 以紧凑键值对渲染本轮的引用与提及关系，省去冗余空字段与 JSON 语法噪音。
 func addressingPrompt(event MessageEvent, cfg BotConfig) string {
-	body, _ := json.Marshal(addressingForEvent(event, cfg))
-	return "\n【当前消息的对话对象】\n" + string(body)
+	addr := addressingForEvent(event, cfg)
+	if firstNonEmpty(addr.ReplyTarget, "none") == "none" && len(addr.Mentions) == 0 && !addr.MentionsSelf && !addr.MentionsOther {
+		return ""
+	}
+	var parts []string
+	if addr.ChatType != "" {
+		parts = append(parts, "chat_type="+addr.ChatType)
+	}
+	replyPart := "reply_target=" + firstNonEmpty(addr.ReplyTarget, "none")
+	var replyMeta []string
+	if addr.ReplySender != "" {
+		replyMeta = append(replyMeta, addr.ReplySender)
+	}
+	if addr.ReplyUserID != "" {
+		replyMeta = append(replyMeta, "id="+addr.ReplyUserID)
+	}
+	if addr.ReplyMessageID != "" {
+		replyMeta = append(replyMeta, "msg="+addr.ReplyMessageID)
+	}
+	if len(replyMeta) > 0 {
+		replyPart += "(" + strings.Join(replyMeta, ", ") + ")"
+	}
+	parts = append(parts, replyPart)
+	if addr.MentionsSelf {
+		parts = append(parts, "mentions_self=true")
+	}
+	if addr.MentionsOther {
+		parts = append(parts, "mentions_other=true")
+	}
+	if len(addr.Mentions) > 0 {
+		items := make([]string, 0, len(addr.Mentions))
+		for _, m := range addr.Mentions {
+			label := m.Username
+			var detail []string
+			if m.UserID != "" {
+				detail = append(detail, "id="+m.UserID)
+			}
+			if m.Target != "" {
+				detail = append(detail, "target="+m.Target)
+			}
+			if label != "" && len(detail) > 0 {
+				items = append(items, label+"("+strings.Join(detail, ", ")+")")
+			} else if label != "" {
+				items = append(items, label)
+			} else {
+				items = append(items, strings.Join(detail, ", "))
+			}
+		}
+		parts = append(parts, "mentions=["+strings.Join(items, "; ")+"]")
+	}
+	return "\n【当前消息的对话对象】\n" + strings.Join(parts, "; ")
 }

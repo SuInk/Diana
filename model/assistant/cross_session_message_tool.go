@@ -78,6 +78,10 @@ func newDianaCrossSessionTool(runtime *Runtime, event MessageEvent, owner bool) 
 
 func (t *dianaCrossSessionTool) Name() string { return dianaCrossSessionToolName }
 
+func (t *dianaCrossSessionTool) CatalogDescription() string {
+	return "把内容、原消息或附件发到另一条会话（私聊发给当前说话人；主人可指定他人或群）"
+}
+
 func (t *dianaCrossSessionTool) Description() string {
 	// 发完怎么交代、pending（未加好友、内容已存）时怎么说，都由 Run 的结果
 	// Message 现场给出，这里不重复。

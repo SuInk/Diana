@@ -1182,7 +1182,7 @@ func validReplyMarkerPayload(id string) bool {
 	if id == "" || len(id) > 200 {
 		return false
 	}
-	if strings.Contains(strings.ToLower(id), "diana") || strings.HasPrefix(id, identityAliasPrefix) {
+	if strings.Contains(strings.ToLower(id), "diana") || isIdentityAliasToken(id) {
 		return false
 	}
 	if validOutgoingReplyMessageID(id) {
