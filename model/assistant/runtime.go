@@ -5253,10 +5253,18 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 				appendDecision.idle = runStartedAt.Sub(previous.at)
 			}
 		}
-		// 缓存冷了的续接不如整份重新组装：续接请求更长，又大半按未命中计价。
+		// 续接逼近输入预算时会落入预裁剪连环切头，不如在越线前整份重新组装；
+		// 缓存冷了的续接同理：请求更长，又大半按未命中计价。
 		if continuation != nil {
+			window, reserve := r.imageRequestBudget(ctx, llm.GroupChat, llm.GenerateRequest{})
+			inputBudget := llm.InputTokenBudget(window, reserve)
+			toolsTokens := llm.PlanInputBudget(llm.GenerateRequest{Tools: agentRunner.ToolDefinitions()}, 0).TextTokens
 			continued := appendDecision.prefixTokens + appendDecision.appendTokens
-			if hit, cold := r.appendWarmth.cold(previous.model, appendDecision.idle, continued, appendDecision.fullTokens+appendDecision.overhead); cold {
+			fullTotal := appendDecision.fullTokens + appendDecision.overhead
+			if appendContextExceedsBudget(continued+toolsTokens, fullTotal+toolsTokens, inputBudget) {
+				continuation = nil
+				appendDecision.reason, appendDecision.inputBudget = "over_budget", inputBudget
+			} else if hit, cold := r.appendWarmth.cold(previous.model, appendDecision.idle, continued, fullTotal); cold {
 				continuation = nil
 				appendDecision.reason, appendDecision.warmHit = "cache_cold", hit
 			}

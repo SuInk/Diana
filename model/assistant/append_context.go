@@ -48,6 +48,28 @@ import (
 // 首步命中 swe-2 从续接时的 53% 掉到 19%、terra 从 74% 掉到 34%。
 const appendContextGrowthLimit = 2
 
+// appendContextBudgetTargetPercent 是续接请求相对模型输入预算的触发重组水位。
+// 发送层的预裁剪（pretrimBudgetText）只裁发出去的副本，续接记录留的仍是未裁剪原件；
+// 一旦续接前缀越过输入预算却未触发两倍上限，此后每轮都会从头部切历史且裁剪点随新消息
+// 不断挪动，把后段热缓存连环劈断（11-29 生产单群 2 分钟内 5 次骤降到 24%–46%）。
+// 取与 budgetPretrimTargetPercent 一致的 85%，给工具定义和本轮多步工具留足余量；
+// 若整份重组本身也高于这条水位，则只在续接实际超出预算且重组能缩短时才重组。
+const appendContextBudgetTargetPercent int64 = budgetPretrimTargetPercent
+
+func appendContextExceedsBudget(continued, full, budget int64) bool {
+	if budget <= 0 || continued <= 0 {
+		return false
+	}
+	if full > 0 && full >= continued {
+		return false
+	}
+	softLimit := budget * appendContextBudgetTargetPercent / 100
+	if continued > softLimit && (full <= 0 || full <= softLimit) {
+		return true
+	}
+	return continued > budget
+}
+
 type appendContextLog struct {
 	prefix  []llm.Message
 	key     string
@@ -919,8 +941,9 @@ type appendContextDecision struct {
 	appendTokens int64
 	overhead     int64
 	// idle 是距上一轮第一次请求多久；warmHit 是按同模型相近间隔估的续接命中，没估时为负。
-	idle    time.Duration
-	warmHit float64
+	idle        time.Duration
+	warmHit     float64
+	inputBudget int64
 }
 
 // recordAppendContextDecision 在 Runner 跑完后补上 Runner 那一侧的结论：assistant 交了
@@ -941,6 +964,9 @@ func (r *Runtime) recordAppendContextDecision(ctx context.Context, event Message
 	}
 	if decision.warmHit >= 0 && decision.reason == "cache_cold" {
 		metadata["estimated_hit"] = math.Round(decision.warmHit*1000) / 1000
+	}
+	if decision.inputBudget > 0 && decision.reason == "over_budget" {
+		metadata["input_budget"] = decision.inputBudget
 	}
 	switch {
 	case runErr != nil:

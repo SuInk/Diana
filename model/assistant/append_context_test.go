@@ -962,3 +962,106 @@ func TestAppendContextHandlesCoalescedHistoryReplies(t *testing.T) {
 		t.Fatalf("source message mutated in place: %q", got)
 	}
 }
+
+func TestAppendContextExceedsBudget(t *testing.T) {
+	// 128K 模型（inputBudget=126848，85% 软水位=107820）：
+	// 续接还没触及 85% 时继续续接；一旦超过 85% 且重组后能落回软水位内，提前干净重组。
+	const budget = int64(126848)
+	if appendContextExceedsBudget(100000, 75000, budget) {
+		t.Fatal("below 85% soft limit must continue")
+	}
+	if !appendContextExceedsBudget(110000, 75000, budget) {
+		t.Fatal("above 85% soft limit with much shorter rebuild must rebuild before pretrim")
+	}
+	// 小窗口模型（如 32K，budget=27648，85%=23500）：重组本身 25K 已高于 85%，
+	// 此时在 26K 处不该每轮误重组，只有真的越过 100% 硬预算且重组更短时才换新。
+	const smallBudget = int64(27648)
+	if appendContextExceedsBudget(26000, 25000, smallBudget) {
+		t.Fatal("tight window where full rebuild is also above 85% must not rebuild prematurely")
+	}
+	if !appendContextExceedsBudget(28000, 25000, smallBudget) {
+		t.Fatal("exceeding hard budget when rebuild is shorter must rebuild")
+	}
+	// 重组不比续接短时不换新，免得白付冷前缀。
+	if appendContextExceedsBudget(28000, 29000, smallBudget) {
+		t.Fatal("must not rebuild when full assembly is not shorter than continuation")
+	}
+	if appendContextExceedsBudget(100000, 75000, 0) {
+		t.Fatal("zero budget must be ignored")
+	}
+}
+
+// 续接前缀还没到两倍上限，但已经逼近模型输入预算（85% 软水位）时，必须提前干净重组，
+// 避免落入 pretrimBudgetText 每轮切头导致缓存连环劈断。
+func TestReplyTurnRebuildsBeforeInputBudgetPretrim(t *testing.T) {
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{
+		`tool_calls:[{"id":"s1","name":"send","arguments":{"text":"在的"}}]`,
+		`tool_calls:[{"id":"s2","name":"send","arguments":{"text":"吃过了"}}]`,
+	}}
+	runtime := NewRuntime(BotConfig{AgentEnabled: true, BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	first := appendContextTestEvent()
+	first.MessageID, first.RawMessage = "budget-1", "在吗"
+	first.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "在吗"}}}
+	if _, err := runtime.replyTo(t.Context(), first, first.RawMessage); err != nil {
+		t.Fatal(err)
+	}
+	log := runtime.appendContexts.get(appendContextKey(first))
+	if log == nil {
+		t.Fatal("first turn must record append context")
+	}
+	var firstReq llm.GenerateRequest
+	for _, req := range provider.requestsSnapshot() {
+		if len(req.Tools) > 0 {
+			firstReq = req
+		}
+	}
+	fullWithTools := llm.PlanInputBudget(firstReq, 0).TextTokens
+	// 往前缀里塞一段历史，使其仍远低于两倍上限（不触发 too_long），但超过 85% 预算水位。
+	padding := llm.Message{Role: llm.RoleUser, Content: strings.Repeat("群聊旧历史。", 800), Priority: llm.MessagePriorityHistory}
+	log.prefix = append(append([]llm.Message(nil), log.prefix...), padding)
+	log.index()
+	paddedTokens := estimateMessagesTokens(log.prefix) + llm.PlanInputBudget(llm.GenerateRequest{Tools: firstReq.Tools}, 0).TextTokens
+	if paddedTokens >= appendContextGrowthLimit*fullWithTools {
+		t.Fatalf("test setup error: padded=%d must stay below 2x full=%d so too_long does not trigger", paddedTokens, fullWithTools)
+	}
+	// 选一个输入预算：让 fullWithTools <= 85% budget，而 paddedTokens > 85% budget。
+	targetBudget := (fullWithTools*100/appendContextBudgetTargetPercent + paddedTokens*100/appendContextBudgetTargetPercent) / 2
+	if !appendContextExceedsBudget(paddedTokens, fullWithTools, targetBudget) {
+		t.Fatalf("test setup error: targetBudget=%d full=%d padded=%d", targetBudget, fullWithTools, paddedTokens)
+	}
+	// InputTokenBudget = window - reserve - safetyReserve，反推 contextBudgetCap。
+	capWindow := targetBudget + llm.DefaultMaxOutputTokens + 1024
+	if actual := llm.InputTokenBudget(capWindow, llm.DefaultMaxOutputTokens); actual != targetBudget {
+		capWindow += targetBudget - actual
+	}
+
+	second := appendContextTestEvent()
+	second.MessageID, second.RawMessage, second.Time = "budget-2", "吃了吗", first.Time+30
+	second.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "吃了吗"}}}
+	if _, err := runtime.replyTo(withContextBudgetCap(t.Context(), capWindow), second, second.RawMessage); err != nil {
+		t.Fatal(err)
+	}
+	var replies []llm.GenerateRequest
+	for _, request := range provider.requestsSnapshot() {
+		if len(request.Tools) > 0 {
+			replies = append(replies, request)
+		}
+	}
+	if len(replies) != 2 {
+		t.Fatalf("reply requests = %d, want 2", len(replies))
+	}
+	for _, message := range replies[1].Messages {
+		if message.Content == budgetPretrimMarker {
+			t.Fatal("over_budget rebuild must avoid triggering pretrimBudgetText")
+		}
+		if strings.Contains(message.Content, "群聊旧历史。") {
+			t.Fatal("over_budget must rebuild fresh instead of continuing with the padded prefix")
+		}
+	}
+	if rebuilt := runtime.appendContexts.get(appendContextKey(second)); rebuilt == nil || rebuilt == log {
+		t.Fatal("the rebuilt request must replace the oversized append context log")
+	}
+}

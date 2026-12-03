@@ -37,6 +37,8 @@ const (
 	// appendContextFileMaxAge 之前的记录不读回：隔了这么久供应商缓存早就过期，群里
 	// 也聊了很多，接着续只会让请求一下子很长。
 	appendContextFileMaxAge = 24 * time.Hour
+	// cacheWarmthFileName 放在同一目录下保存各模型的续接冷热样本，24 小时会话清理跳过它。
+	cacheWarmthFileName = "cache-warmth.json"
 )
 
 type appendContextDisk struct {
@@ -273,7 +275,7 @@ func (d *appendContextDisk) cleanOnce(dir string) {
 	}
 	for _, entry := range entries {
 		info, err := entry.Info()
-		if err != nil || entry.IsDir() {
+		if err != nil || entry.IsDir() || entry.Name() == cacheWarmthFileName {
 			continue
 		}
 		if time.Since(info.ModTime()) > appendContextFileMaxAge {
