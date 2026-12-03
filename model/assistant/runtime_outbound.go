@@ -144,7 +144,14 @@ func (r *Runtime) deliverChunks(ctx context.Context, event MessageEvent, chunks 
 				anchor := r.replyAnchorEvent(ctx, event)
 				mode := replyReferenceMode(cfg)
 				forceBacklogReference := mode == ReplyDecorationAuto && r.autoReferenceBackloggedReply(anchor)
-				if decoration.ReplyToCurrent && (mode == ReplyDecorationOn || forceBacklogReference) && !r.inboundTriggerRecalled(anchor) {
+				if mode == ReplyDecorationAuto {
+					if modelReplyTo := finalizeReplyToFromContext(ctx).take(); modelReplyTo != "" {
+						if targetID := r.resolveModelReplyTargetID(ctx, event, modelReplyTo); targetID != "" {
+							msg.ReplyMessageID = targetID
+						}
+					}
+				}
+				if msg.ReplyMessageID == "" && decoration.ReplyToCurrent && (mode == ReplyDecorationOn || forceBacklogReference) && !r.inboundTriggerRecalled(anchor) {
 					msg.ReplyMessageID = anchor.MessageID
 				}
 				if decoration.mentionEnabled(cfg) {

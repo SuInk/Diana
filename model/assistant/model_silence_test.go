@@ -322,7 +322,7 @@ func TestSilentFinishPromptSitsInTheStableHead(t *testing.T) {
 	if strings.Contains(tail, promptSilentFinishPrivate) || strings.Contains(head, "群里别的机器人") {
 		t.Fatalf("private silent finish rule misplaced or leaked group wording: head=%q tail=%q", head, tail)
 	}
-	for _, want := range []string{"text 留空", "静默不是拒答", "拒绝要说出来"} {
+	for _, want := range []string{"messages=[]", "silent=true", "须说话"} {
 		if !strings.Contains(promptSilentFinish, want) || !strings.Contains(promptSilentFinishPrivate, want) {
 			t.Fatalf("silent finish rule missing %q", want)
 		}

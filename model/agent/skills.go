@@ -282,14 +282,12 @@ func renderSkillsCatalog(skills []SkillMetadata, budget int) (string, map[string
 		budget = DefaultSkillsListBudget
 	}
 	var builder strings.Builder
-	builder.WriteString("## Skills\n")
-	builder.WriteString("A skill is a set of instructions provided through a `SKILL.md` source. The entries below are only names and descriptions; a skill's body is included only where it appears in full further down.\n")
-	builder.WriteString("### Available skills\n")
+	builder.WriteString("## Skills（任务匹配或用户以 `$SkillName` 点名时，未展开正文的先调 `read_skill` 读全文；相对路径按返回的 `path` 目录解析）\n")
 	var resident []SkillMetadata
 	for _, skill := range skills {
 		line := fmt.Sprintf("- %s: %s\n", skill.Name, skill.Description)
 		if builder.Len()+len(line) > budget {
-			builder.WriteString("- ... additional skills omitted because the skills context budget was reached.\n")
+			builder.WriteString("- ...（超出预算已省略其余 skills）\n")
 			break
 		}
 		builder.WriteString(line)
@@ -297,10 +295,6 @@ func renderSkillsCatalog(skills []SkillMetadata, budget int) (string, map[string
 			resident = append(resident, skill)
 		}
 	}
-	builder.WriteString("### How to use skills\n")
-	builder.WriteString("- If the user names a skill with `$SkillName`, or the task clearly matches a skill description, use that skill for this turn.\n")
-	builder.WriteString("- A catalog entry is not the skill: unless its full `SKILL.md` appears below, call `read_skill` with its name first, then follow those instructions.\n")
-	builder.WriteString("- When a `SKILL.md` references relative files, resolve them relative to the directory of the `path` returned by `read_skill`.\n")
 	// 常驻 skill 的正文直接跟在目录后面:用户把它配成常驻,就是因为「要用时再读」
 	// 在长上下文里读不到。正文在这里给全,模型不必再 read_skill。
 	remaining := ResidentSkillBodyBudget

@@ -390,8 +390,8 @@ func TestPendingEarlierMessageAcceptsImageOnly(t *testing.T) {
 	if len(earlier) != 1 || earlier[0].MessageID != "photo" {
 		t.Fatalf("image-only earlier message not pending: %#v", earlier)
 	}
-	if prompt := replyDecorationPrompt(BotConfig{}, question, []MessageEvent{photo, question}); !strings.Contains(prompt, "他刚发了一张图") {
-		t.Fatalf("decoration prompt = %q", prompt)
+	if prompt := turnCarryOverNote(BotConfig{}, question, []MessageEvent{photo, question}); !strings.Contains(prompt, "他刚发了一张图") {
+		t.Fatalf("carry-over note = %q", prompt)
 	}
 	if got := pendingEarlierMessages([]MessageEvent{stickerEvent("s", "irony", 1000), question}, question, pendingEarlierMessagesLimit); len(got) != 0 {
 		t.Fatal("a sticker is a reaction, not a pending message")

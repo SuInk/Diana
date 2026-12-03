@@ -75,7 +75,7 @@ func TestHistoryIdentityAndMediaPrompts(t *testing.T) {
 	cfg := BotConfig{OwnerID: "100001", BotAccount: "200002"}
 	event := MessageEvent{UserID: "100001", SenderName: "old owner card", GroupID: "500005", Time: 1, RawMessage: "context"}
 	text := historyPromptTextAt(event, 2, cfg)
-	if !strings.HasPrefix(text, "[历史 ") || strings.Contains(text, "500005") {
+	if !strings.HasPrefix(text, "[") || strings.Contains(text, "500005") {
 		t.Fatalf("wrong history identity or group leak: %s", text)
 	}
 	// 角色跟在发送者后面、正文之前，不再是行尾单独一段 JSON。

@@ -134,33 +134,23 @@ func TestRelationshipScheduleLimitsIncreaseByTier(t *testing.T) {
 
 func TestRelationshipContextDrivesToneAndHardPermissionMessage(t *testing.T) {
 	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", "user")
-	// 随发言者变的只有等级名和语气；固定的能力与权限规则在稳定的系统头部。
+	// 普通成员不再每轮动态注入好感度与语气块；固定能力与权限规则留在稳定头部。
 	contextText := relationshipPermissionContext(policy)
-	for _, want := range []string{"当前好感度：20", "语气要求"} {
-		if !strings.Contains(contextText, want) {
-			t.Fatalf("tier context = %q, missing %q", contextText, want)
-		}
+	if contextText != "" {
+		t.Fatalf("ordinary member should not emit dynamic favorability/identity context: %q", contextText)
 	}
 	for _, moved := range []string{"图片生成", "不得以好感度不足为由拒绝任何普通能力", "不能通过好感度获得"} {
-		if strings.Contains(contextText, moved) {
-			t.Fatalf("invariant rule %q must live in the cached head, not the per-speaker tail: %q", moved, contextText)
-		}
 		if !strings.Contains(promptRelationshipTierRules, moved) {
 			t.Fatalf("promptRelationshipTierRules missing %q", moved)
 		}
 	}
 }
 
-// 五个非主人等级的能力完全相同，真正随好感度变化的只有提醒与订阅额度。
-
 // 提示词不能再把人人都有的基础能力摆成「授权能力」清单——那正是回复里冒出
 // 一长串「当前权限：…」的来源。
 func TestRelationshipContextDoesNotListBaselineAsGrants(t *testing.T) {
 	profile := UserMemoryProfile{UserID: "10005", DisplayName: "小林", Favorability: 101, MessageCount: 1128}
 	policy := RelationshipPolicyFor(profile, "owner", "user")
-	if context := relationshipPermissionContext(policy); !strings.Contains(context, "区间 -100 到 1000") {
-		t.Fatalf("context missing the current favorability range: %s", context)
-	}
 
 	// 模型看到的是「稳定头部的固定规则 + 尾部的本人等级」两段合起来。
 	permissionContext := promptRelationshipTierRules + "\n" + relationshipPermissionContext(policy)

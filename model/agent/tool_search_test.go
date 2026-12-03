@@ -98,11 +98,11 @@ func TestSpeakerToolsStayOutOfSharedPrefix(t *testing.T) {
 	}
 	var tail string
 	for _, message := range owner.Messages {
-		if strings.Contains(message.Content, "【本轮工具预算】") {
+		if strings.Contains(message.Content, speakerToolPromptMarker) {
 			tail = message.Content
 		}
 	}
-	for _, want := range []string{"最多可调用 32 次", "- coding: 把编码工作交给外部 CLI，仅主人", "编写或修复代码时", "当前发言者已经加载"} {
+	for _, want := range []string{"- coding: 把编码工作交给外部 CLI，仅主人", "编写或修复代码时", "<loaded_contracts>"} {
 		if !strings.Contains(tail, want) {
 			t.Fatalf("owner tail misses %q:\n%s", want, tail)
 		}

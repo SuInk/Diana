@@ -151,7 +151,7 @@ func (t *dianaImageTool) Name() string {
 //   - 用户要求先查资料再画时，模型曾凭空编 prompt 内容。
 //   - sources_used 是实际用到的原图，模型曾把没用上的候选图说成用了（#816）。
 //   - 次数用完后模型曾换搜图/HTML 渲染等途径变相出图（#851）。
-func (t *dianaImageTool) Description() string {
+func (t *dianaImageTool) availableOperationsText() string {
 	operations := make([]string, 0, 2)
 	if t.relationship.AllowImageGeneration {
 		operations = append(operations, "generate")
@@ -160,12 +160,22 @@ func (t *dianaImageTool) Description() string {
 		operations = append(operations, "edit")
 	}
 	if len(operations) == 0 {
-		operations = append(operations, "无")
+		return "无"
 	}
+	return strings.Join(operations, "、")
+}
+
+func (t *dianaImageTool) CollapseCatalogSignature() bool { return true }
+
+func (t *dianaImageTool) CatalogDescription() string {
+	return "异步生成或编辑图片（可用：" + t.availableOperationsText() + "），后台完后自动发；插画要 SVG 也填 format=svg；用户要先查资料的，先查完；受理后勿重发正在处理"
+}
+
+func (t *dianaImageTool) Description() string {
 	// SVG 那句要排在目录截断前：用户说「画个 xx 的 svg」时模型默认手写 SVG，只拼得出
 	// 几何图形。只在 format 枚举里加 svg 时回放 0/9；加上这句后明说要 svg 的请求 3/3 改用
 	// 生图转矢量，历史里一直手写、或点名比赛手写的仍会手写。
-	return `异步生成或编辑图片，后台完成后自动发送。人物、动物、场景这类插画要 SVG 时也用它，填 format=svg 先出图再描成矢量文件；手写 SVG 只适合图表、图标和简单几何。当前可用：` + strings.Join(operations, "、") + `。受理后运行时会告诉用户开始处理，你直接写文字回复，不等图、不重复调用、不再说「正在处理」。用户要先查资料的，先查完，prompt 只写已确认的事实。说用了哪些原图以结果 sources_used 为准。quota_exceeded 为 true 时照 notice 转告，不换途径出图。`
+	return `异步生成或编辑图片，后台完成后自动发送。人物、动物、场景这类插画要 SVG 时也用它，填 format=svg 先出图再描成矢量文件；手写 SVG 只适合图表、图标和简单几何。当前可用：` + t.availableOperationsText() + `。受理后运行时会告诉用户开始处理，你直接写文字回复，不等图、不重复调用、不再说「正在处理」。用户要先查资料的，先查完，prompt 只写已确认的事实。说用了哪些原图以结果 sources_used 为准。quota_exceeded 为 true 时照 notice 转告，不换途径出图。`
 }
 
 // imageAnnouncementSubjectMaxRunes 是开场白里能带上的画面描述长度上限。

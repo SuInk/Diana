@@ -75,8 +75,68 @@ func TestRunnerContinuationIsPureAppend(t *testing.T) {
 			environments++
 		}
 	}
-	if environments != 1 {
-		t.Fatalf("unchanged environment repeated: %d blocks", environments)
+	if environments != 0 {
+		t.Fatalf("ordinary speaker without extra tools should emit 0 speaker env blocks, got %d", environments)
+	}
+}
+
+func TestRunnerContinuationClearsOwnerSpeakerEnvOnMemberTurn(t *testing.T) {
+	ownerClient := &silentFinalizeClient{arguments: map[string]any{"text": "好"}}
+	ownerReg := NewToolRegistry(&countingTool{name: "common"}, &countingTool{name: "owner_only"})
+	shared := map[string]bool{"common": true}
+	ownerRunner, err := NewRunner(ownerClient, Config{WorkDir: t.TempDir(), MaxSteps: 8, CoreTools: []string{"common"}, SharedTools: shared}, ownerReg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ownerRunner.Run(context.Background(), Request{Messages: continuationTestMessages("主人第一问")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	memberClient := &silentFinalizeClient{arguments: map[string]any{"text": "好"}}
+	memberRunner, err := NewRunner(memberClient, Config{WorkDir: t.TempDir(), MaxSteps: 4, CoreTools: []string{"common"}, SharedTools: shared}, NewToolRegistry(&countingTool{name: "common"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := memberRunner.Run(context.Background(), Request{
+		Messages: continuationTestMessages("群友第二问"),
+		Continuation: &Continuation{
+			Prefix: first.Transcript,
+			Append: []llm.Message{{Role: llm.RoleUser, Content: "群友第二问"}},
+			Key:    first.ConversationKey,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var sawClear bool
+	for _, msg := range memberClient.requests[0].Messages {
+		if msg.Content == speakerToolPromptClearNotice {
+			sawClear = true
+		}
+	}
+	if !sawClear {
+		t.Fatalf("expected member turn after owner turn to clear speaker tool env:\n%+v", memberClient.requests[0].Messages)
+	}
+	// 下一位普通群友继续说话时，已经清过就不再重复发空壳环境块。
+	_, err = memberRunner.Run(context.Background(), Request{
+		Messages: continuationTestMessages("群友第三问"),
+		Continuation: &Continuation{
+			Prefix: second.Transcript,
+			Append: []llm.Message{{Role: llm.RoleUser, Content: "群友第三问"}},
+			Key:    second.ConversationKey,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearCount := 0
+	for _, msg := range memberClient.requests[1].Messages {
+		if msg.Content == speakerToolPromptClearNotice {
+			clearCount++
+		}
+	}
+	if clearCount != 1 {
+		t.Fatalf("clear notice must not repeat on subsequent member turn, got %d", clearCount)
 	}
 }
 
@@ -277,7 +337,7 @@ func TestRunnerContinuationAppendsNewlyLoadedContract(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if blocks := contractMessagesIn(first.Transcript); len(blocks) != 1 || !strings.Contains(blocks[0], `"name":"platform"`) || strings.Contains(blocks[0], "bot_config") {
+	if blocks := contractMessagesIn(first.Transcript); len(blocks) != 1 || !strings.Contains(blocks[0], "- platform(") || strings.Contains(blocks[0], "bot_config") {
 		t.Fatalf("first contract blocks = %q", blocks)
 	}
 	next := func(prefix []llm.Message, key, current string) *Response {
@@ -305,7 +365,7 @@ func TestRunnerContinuationAppendsNewlyLoadedContract(t *testing.T) {
 		}
 	}
 	blocks := contractMessagesIn(sent)
-	if len(blocks) != 2 || !strings.Contains(blocks[1], `"name":"bot_config"`) || strings.Contains(blocks[1], `"name":"platform"`) {
+	if len(blocks) != 2 || !strings.Contains(blocks[1], "- bot_config(") || strings.Contains(blocks[1], "- platform(") {
 		t.Fatalf("the new contract must be appended alone: %q", blocks)
 	}
 	if sent[len(sent)-1].Content != "第二问" {

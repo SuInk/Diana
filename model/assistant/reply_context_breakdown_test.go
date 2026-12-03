@@ -13,8 +13,8 @@ import (
 
 func replyContextTestRequest(history ...string) llm.GenerateRequest {
 	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: "Runner 协议"},
 		{Role: llm.RoleSystem, Content: "人设和规则"},
+		{Role: llm.RoleSystem, Content: "Runner 协议"},
 	}
 	for _, line := range history {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史 12:00] " + line})
@@ -40,7 +40,7 @@ func TestReplyContextStoreSegmentsAndCountsNewTokens(t *testing.T) {
 	for _, segment := range breakdown.Segments {
 		names, kinds = append(names, segment.Name), append(kinds, segment.Kind)
 	}
-	wantNames := []string{replyContextToolsName, "Runner 系统提示", "头部（人设、规则）", replyContextHistoryName, "【当前消息的对话对象】", replyContextCurrentName}
+	wantNames := []string{replyContextToolsName, "头部（人设、规则）", "Runner 系统提示", replyContextHistoryName, "【当前消息的对话对象】", replyContextCurrentName}
 	wantKinds := []string{"prefix", "prefix", "prefix", "history", "changing", "changing"}
 	if len(names) != len(wantNames) {
 		t.Fatalf("segments = %v", names)

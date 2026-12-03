@@ -87,6 +87,13 @@ type ToolCatalogDescription interface {
 	CatalogDescription() string
 }
 
+// ToolCatalogSignatureCollapsed 让可选参数繁多的按需工具在系统提示词目录里折叠为
+// 「(参数多，先 tool_search 取定义)」，仅保留完整触发说明，避免几百字裸参数名撑大前缀。
+type ToolCatalogSignatureCollapsed interface {
+	Tool
+	CollapseCatalogSignature() bool
+}
+
 // catalogDescription 是工具在目录里的说明：声明了 CatalogDescription 就用它，否则是
 // 完整的 Description。
 func catalogDescription(tool Tool) string {

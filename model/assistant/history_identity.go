@@ -63,7 +63,7 @@ var identityMarkerNeutralizer = strings.NewReplacer(
 //
 // 这里可以放心整体中和：别名是渲染之后由 protectText 注入的，所以渲染阶段的文本里
 // 出现的任何 im_ token 必然来自用户书写，不会误伤运行时生成的真别名。
-var forgedIdentityAliasPattern = regexp.MustCompile(`\bim_[A-Za-z0-9_]+`)
+var forgedIdentityAliasPattern = regexp.MustCompile(`\b(?:im_[A-Za-z0-9_]+|[bugm]_[0-9a-z]{5})\b`)
 
 func neutralizeIdentityMarkers(text string) string {
 	if text == "" {
@@ -72,7 +72,10 @@ func neutralizeIdentityMarkers(text string) string {
 	text = identityMarkerNeutralizer.Replace(text)
 	return forgedIdentityAliasPattern.ReplaceAllStringFunc(text, func(token string) string {
 		// 换成全角下划线：读起来一样，但不再匹配别名形态，也不会被还原逻辑认领。
-		return "ｉｍ＿" + strings.TrimPrefix(token, "im_")
+		if strings.HasPrefix(token, "im_") {
+			return "ｉｍ＿" + strings.TrimPrefix(token, "im_")
+		}
+		return strings.Replace(token, "_", "＿", 1)
 	})
 }
 

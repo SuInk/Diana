@@ -125,6 +125,10 @@ func newDianaFileDeliveryTool(runtime *Runtime, event MessageEvent, settings Set
 
 func (t *dianaFileDeliveryTool) Name() string { return dianaFileDeliveryToolName }
 
+func (t *dianaFileDeliveryTool) CatalogDescription() string {
+	return "把长代码、脚本、SVG、Markdown 或工作区已有文件（path）打包发到当前会话供下载，勿把几百行塞进正文；只发送不留存"
+}
+
 // 「只发送不留存」来自 #811：模型拿它发完文件就说「存好了」，工作目录里却没有。
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {

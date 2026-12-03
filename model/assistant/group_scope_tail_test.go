@@ -60,7 +60,7 @@ func TestGroupScopeSwitchOnlyChangesTheRequestTail(t *testing.T) {
 		}
 	}
 
-	// 两种说法都得还在，只是挪到了历史之后。
+	// 主动接话和被点名不再在尾部塞不同的动态场景块，整段前缀与尾部保持一致。
 	tailOf := func(req llm.GenerateRequest) string {
 		var tail strings.Builder
 		for _, message := range req.Messages[lastHistory+1:] {
@@ -68,16 +68,16 @@ func TestGroupScopeSwitchOnlyChangesTheRequestTail(t *testing.T) {
 		}
 		return tail.String()
 	}
-	if tail := tailOf(triggered); !strings.Contains(tail, promptGroupScope) || strings.Contains(tail, promptGroupScopeProactive) {
-		t.Fatalf("被点名那轮的尾部缺少场景说明：%q", tail)
+	if tail := tailOf(triggered); strings.Contains(tail, promptGroupScope) || strings.Contains(tail, promptGroupScopeProactive) {
+		t.Fatalf("被点名那轮不应再在尾部注入动态群聊场景块：%q", tail)
 	}
-	if tail := tailOf(proactive); !strings.Contains(tail, promptGroupScopeProactive) || strings.Contains(tail, promptGroupScope) {
-		t.Fatalf("主动接话那轮的尾部缺少场景说明：%q", tail)
+	if tail := tailOf(proactive); strings.Contains(tail, promptGroupScopeProactive) || strings.Contains(tail, promptGroupScope) {
+		t.Fatalf("主动接话那轮不应再在尾部注入动态群聊场景块：%q", tail)
 	}
 }
 
-// 按轮次变化的段落（场景说明、闲聊插话时消失的换行分条说明、插件结果为准）都不进
-// head；head 在被点名、主动接话、闲聊插话、带插件结果这几种轮次之间逐字相同。
+// 按轮次变化的段落（插件结果为准、换行分条开关）都不进 head；
+// head 在被点名、主动接话、闲聊插话、带插件结果这几种轮次之间逐字相同。
 func TestSystemHeadIsStableAcrossTurnKinds(t *testing.T) {
 	lineSplit := true
 	runtime := NewRuntime(BotConfig{OwnerID: "10001", ReplyLineSplitEnabled: &lineSplit}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -102,9 +102,6 @@ func TestSystemHeadIsStableAcrossTurnKinds(t *testing.T) {
 		if got[0] != triggeredHead {
 			t.Fatalf("%s 那轮的 head 和被点名那轮不同：\n%q\n%q", name, triggeredHead, got[0])
 		}
-		if got[1] == triggeredTail {
-			t.Fatalf("%s 那轮的 tail 应该有差别：%q", name, got[1])
-		}
 	}
 	lineSplitRule := replyLineSplitPrompt(chatSplitLimitsForEvent(runtime.effectiveConfigForEvent(base), base))
 	if lineSplitRule == "" || strings.Contains(triggeredHead, lineSplitRule) || !strings.Contains(triggeredTail, lineSplitRule) {
@@ -118,13 +115,12 @@ func TestSystemHeadIsStableAcrossTurnKinds(t *testing.T) {
 	}
 }
 
-// 场景说明进了尾部，WebUI 里改过的文案照样生效。
+// 群聊场景说明已从动态尾部移除，不再按轮次注入。
 func TestGroupScopeOverrideStillAppliesInTail(t *testing.T) {
-	const custom = "当前是群聊，有人叫你。"
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", PromptOverrides: PromptOverrides{promptGroupScopeSpec.Key: custom}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", RawMessage: "在吗"}
-	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), UserMemoryProfile{}, event.UserID), true, nil)
-	if strings.Contains(head, custom) || !strings.Contains(tail, custom) {
-		t.Fatalf("覆盖后的场景说明应在尾部：head=%q tail=%q", head, tail)
+	_, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), UserMemoryProfile{}, event.UserID), true, nil)
+	if strings.Contains(tail, promptGroupScope) || strings.Contains(tail, promptGroupScopeProactive) {
+		t.Fatalf("默认群聊不再注入动态场景块：tail=%q", tail)
 	}
 }

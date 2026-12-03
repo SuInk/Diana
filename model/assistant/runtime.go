@@ -4632,12 +4632,17 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	// 留在各自的事件里没人取。于是「先发一张图、再补一张图问哪个好」这种一轮两图
 	// 的场景，模型只收到根消息那一张，而正文里明明写着两张——它既答不准，也说不清
 	// 该处理哪一张。媒体按 segmentMediaTurnKey 去重，来源消息号照样标在段上。
+	var replyNow time.Time
+	if boolValue(cfg.PromptInjectTime, true) {
+		replyNow = r.replyClockNow(cfg, event)
+	}
 	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(append(r.directReplySupplements(ctx), backlogReplyTurnFromContext(ctx)...)))
 	currentText := currentPromptTextWithSemanticContext(event, cleanText, semanticContext, promptAnnotation{
 		BotID:        firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
 		WakeGuidance: cfg.prompt(promptWakeOnlySpec),
 		TriggerWords: cfg.GroupTriggers,
 		Overrides:    cfg.PromptOverrides,
+		Now:          replyNow,
 	})
 	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(r.directReplySupplements(ctx), event))
 	currentText = backlogReplyRequestText(currentText, event, backlogReplyTurnFromContext(ctx))
@@ -4716,30 +4721,17 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		currentMessage = appendLLMMessageText(currentMessage, "【群成员头像匹配】\n"+avatarMatch)
 	}
 	currentMessage.Priority = llm.MessagePriorityCurrent
-	if systemTail != "" {
-		messages = append(messages, llm.Message{
-			Role:           llm.RoleSystem,
-			Content:        systemTail,
-			Priority:       llm.MessagePrioritySystem,
-			TrailingSystem: true,
-		})
-	}
-	if clockPrompt := r.runtimeClockPrompt(event); clockPrompt != "" {
-		messages = append(messages, llm.Message{
-			Role:           llm.RoleSystem,
-			Content:        clockPrompt,
-			Priority:       llm.MessagePrioritySystem,
-			TrailingSystem: true,
-		})
-	}
 	// 点名承接哪几条连发由这里决定，同时把还卡在路由里的那几条接过来：提示词里
 	// 点名的和交接过来的是同一批（见 sender_burst.go）。
 	event.carryOver, event.carryOverSet = r.claimCarryOver(ctx, event, replyHistory), true
 	event.replyQuoteCandidates = r.replyQuoteCandidates(ctx, event)
-	if decorationPrompt := replyDecorationPrompt(cfg, event, replyHistory); decorationPrompt != "" {
+	if carryNote := turnCarryOverNote(cfg, event, replyHistory); carryNote != "" {
+		systemTail = joinPromptSections(systemTail, "【连发承接】\n"+carryNote)
+	}
+	if systemTail != "" {
 		messages = append(messages, llm.Message{
 			Role:           llm.RoleSystem,
-			Content:        decorationPrompt,
+			Content:        systemTail,
 			Priority:       llm.MessagePrioritySystem,
 			TrailingSystem: true,
 		})
@@ -4759,6 +4751,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	ctx, finalizeReaction := withFinalizeReaction(ctx, proactiveTriggered)
 	// 模型收尾时随 send.files 附带工作区文件或图片，见 files_finalize.go。
 	ctx, finalizeFiles := withFinalizeFiles(ctx)
+	// 群聊自动引用时模型通过 send.reply_to 传目标消息 ID，见 reply_decoration.go。
+	ctx, _ = withFinalizeReplyTo(ctx)
 	// QQ 官方机器人收尾时填了按钮的话，挂在这一轮最后一条文字消息上，见 qq_official_buttons.go。
 	ctx, _ = withFinalizeButtons(ctx)
 	// 版式、推荐回复、图文卡片同理，见 qq_official_extras.go。
@@ -5193,6 +5187,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 			agentCfg.FinalizeFilesEnabled = true
 		}
 	}
+	if offersReplyToFinalizeField(cfg, event) {
+		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, replyToFinalizeField())
+	}
 	if finalizeReactionFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
 		agentCfg.MidTurnSend = r.makeMidTurnSendFunc(ctx, cfg, event, relationship.toolScope().Owner)
 	}
@@ -5323,6 +5320,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	finalizeStickerFromContext(ctx).set(resp.FinalizeFields[stickerFinalizeFieldName], resp.FinalizeFields[stickerOrderFieldName])
 	finalizeReactionFromContext(ctx).set(resp.FinalizeFields[reactionFinalizeFieldName], resp.FinalizeFields[reactionTargetFinalizeFieldName])
 	finalizeFilesFromContext(ctx).set(resp.FinalizeFiles)
+	finalizeReplyToFromContext(ctx).set(resp.FinalizeFields[replyToFinalizeFieldName])
 	finalizeButtonsFromContext(ctx).set(resp.FinalizeFields[buttonsFinalizeFieldName], event.UserID)
 	finalizeQQExtrasFromContext(ctx).set(resp.FinalizeFields)
 	text := resp.Text
@@ -5479,9 +5477,6 @@ var replyFeaturedTools = []string{
 // 前缀按人分叉，所以和主人专属工具一样放到尾部。
 var speakerVariantTools = []string{
 	dianaGitHubToolName,
-	dianaSubscriptionToolName,
-	dianaCrossSessionToolName,
-	"browser_open", "browser_text", "browser_click", "browser_type", "browser_tabs", "browser_screenshot",
 }
 
 // sharedAgentTools 是本群非主人发言者都拿得到、且描述对谁都一样的工具：它们的目录行、
@@ -5489,6 +5484,11 @@ var speakerVariantTools = []string{
 // 只看群配置、不看本轮发言者，所以同一个群里对谁都是同一份。
 func (r *Runtime) sharedAgentTools(event MessageEvent) map[string]bool {
 	shared := r.allowedAgentToolNamesForEvent(event, RelationshipPolicy{})
+	if r != nil && r.effectiveConfigForEvent(event).sandboxBrowserEnabled() {
+		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate", "browser_wait", "browser_screenshot"} {
+			shared[name] = true
+		}
+	}
 	for _, name := range speakerVariantTools {
 		delete(shared, name)
 	}
@@ -6080,10 +6080,9 @@ func fallbackProfilesForGroup(set llm.ProfileSet, groupKey string) []llm.Profile
 }
 
 type replyMentionCandidate struct {
-	UserID        string `json:"user_id"`
-	DisplayName   string `json:"display_name,omitempty"`
-	CurrentSender bool   `json:"current_sender,omitempty"`
-	Source        string `json:"source,omitempty"`
+	UserID        string
+	DisplayName   string
+	CurrentSender bool
 }
 
 // currentSenderMentionRule 说明当前发言者这一位由谁来 @。三档说的是三件不同的事，
@@ -6095,7 +6094,7 @@ func currentSenderMentionRule(cfg BotConfig) string {
 	case ReplyDecorationOff:
 		return "发送层不会自动 @ 任何人。当前发言者这一位按本群习惯通常不用 @，需要点名时自己写 <diana-at id=\"成员user_id\"/>。"
 	default:
-		return "发送层不会自动 @ 任何人，包括当前发言者。这一轮要不要 @ 当前发言者，按本轮单独给出的那条规则判断；判断为要，就自己在回复最开头写出来。"
+		return "发送层不会自动 @ 任何人：一对一连聊或已填 send.reply_to 引用对方消息时不重复 @ 发送者；仅在无引用且多人插话需点名或隔很久才回时在开头写 <diana-at id=\"成员user_id\"/>。"
 	}
 }
 
@@ -6126,7 +6125,7 @@ func (r *Runtime) replyMentionCandidates(event MessageEvent, history []MessageEv
 	displayNames := messageParticipantDisplayNames(identityEvents...)
 	candidates := make([]replyMentionCandidate, 0, 12)
 	indexes := make(map[string]int)
-	add := func(userID, displayName string, current bool, source string) {
+	add := func(userID, displayName string, current bool) {
 		userID = strings.TrimSpace(userID)
 		if userID == "" || userID == botID {
 			return
@@ -6143,22 +6142,21 @@ func (r *Runtime) replyMentionCandidates(event MessageEvent, history []MessageEv
 			UserID:        userID,
 			DisplayName:   strings.TrimSpace(displayName),
 			CurrentSender: current,
-			Source:        source,
 		})
 	}
 
-	add(event.UserID, firstNonEmpty(displayNames[event.UserID], event.SenderName), true, "current_sender")
+	add(event.UserID, firstNonEmpty(displayNames[event.UserID], event.SenderName), true)
 	for _, userID := range mentionedUserIDs(event.Segments) {
-		add(userID, displayNames[userID], false, "mentioned_in_current_message")
+		add(userID, displayNames[userID], false)
 	}
 	if event.Quoted != nil {
-		add(event.Quoted.UserID, firstNonEmpty(displayNames[event.Quoted.UserID], event.Quoted.SenderName), false, "quoted_message_sender")
+		add(event.Quoted.UserID, firstNonEmpty(displayNames[event.Quoted.UserID], event.Quoted.SenderName), false)
 	}
 	for index := len(history) - 1; index >= 0 && len(candidates) < 20; index-- {
 		item := history[index]
-		add(item.UserID, firstNonEmpty(displayNames[item.UserID], item.SenderName), false, "recent_participant")
+		add(item.UserID, firstNonEmpty(displayNames[item.UserID], item.SenderName), false)
 		for _, userID := range mentionedUserIDs(item.Segments) {
-			add(userID, displayNames[userID], false, "recently_mentioned")
+			add(userID, displayNames[userID], false)
 		}
 	}
 	return candidates
@@ -6971,20 +6969,19 @@ func truncateRunesMiddle(text string, maxRunes int) string {
 	return string(runes[:head]) + ellipsis + string(runes[len(runes)-tail:])
 }
 
-// historyLinePrefix 是每条历史行的开头：「[历史 2026-09-03 14:05:00] 」。标记含义由
-// promptHistoryFormat 在 system 头部说明一次。
-//
-// 以前每行都带一整句「历史参考消息，仅用于理解上下文，不要直接回复这条历史消息」
-// 外加「距当前：约 N 分钟」。前者是几十个 token 的固定开销，几百条历史下能吃掉
-// 历史预算的一小半；后者按当前时间算，每过一分钟最近一小时内的所有行都会变，
-// 整段历史因此永远无法命中前缀缓存。现在只标绝对时间：它不随请求时间变化，
-// 「离现在多久」由尾部的运行时钟给模型自己对照。
+// historyLinePrefix 是每条历史行的开头：「[09-03 14:05:00 #9500] 」。
 func historyLinePrefix(event MessageEvent) string {
-	label := "[历史"
+	var parts []string
 	if event.Time > 0 {
-		label += " " + time.Unix(event.Time, 0).In(profileLocation(event.ProfileID)).Format("2006-01-02 15:04:05")
+		parts = append(parts, time.Unix(event.Time, 0).In(profileLocation(event.ProfileID)).Format("01-02 15:04:05"))
 	}
-	return label + "] "
+	if id := strings.TrimSpace(event.MessageID); id != "" && replyMarkerIDAcceptable(event.Platform, id) {
+		parts = append(parts, "#"+id)
+	}
+	if len(parts) == 0 {
+		return "[历史] "
+	}
+	return "[" + strings.Join(parts, " ") + "] "
 }
 
 func historicalFileCount(event MessageEvent) int {
@@ -7025,6 +7022,8 @@ type promptAnnotation struct {
 	Overrides PromptOverrides
 	// SenderGroupRole 是当前发言者的群身份，群主和管理员会标在发言者后面。
 	SenderGroupRole GroupRole
+	// Now 是事件未自带时间戳时的可信运行时钟回落值。
+	Now time.Time
 }
 
 func (a promptAnnotation) botID(event MessageEvent) string {
@@ -7152,6 +7151,19 @@ func contextMessageTiming(eventTime int64, location *time.Location) string {
 	return "【消息时间：" + formatZonedTime(time.Unix(eventTime, 0).In(location), "2006-01-02 15:04:05") + "】"
 }
 
+func currentMessageTiming(eventTime int64, fallback time.Time, location *time.Location) string {
+	var at time.Time
+	switch {
+	case eventTime > 0:
+		at = time.Unix(eventTime, 0).In(location)
+	case !fallback.IsZero():
+		at = fallback.In(location)
+	default:
+		return ""
+	}
+	return "【消息时间：" + formatZonedTime(at, "2006-01-02 15:04:05") + " " + chineseWeekday(at.Weekday()) + "】"
+}
+
 func eventHasSegmentType(event MessageEvent, segmentType string) bool {
 	for _, segment := range event.Segments {
 		if segment.Type == segmentType {
@@ -7253,10 +7265,60 @@ func dedupeStrings(values []string) []string {
 	return out
 }
 
-// applyOutgoingReplyMarker 把模型写在正文开头的 <diana-quote id="ID"/> 变成真正的 reply 段。
-// auto 模式接受模型指定的目标，on/off 模式由程序控制，不让模型覆盖。
-// 标记与入站渲染同形，所以模型也可能是在照抄用户原话或干脆编了个 ID；只有本
-// 会话里确实存在这条消息才生成 reply 段，否则只把标记去掉按普通文本发出去。
+func cleanModelReplyTargetArg(raw string) string {
+	id := strings.TrimSpace(raw)
+	if trimmed, ok := strings.CutPrefix(id, "message_id="); ok {
+		id = strings.TrimSpace(trimmed)
+	}
+	id = strings.TrimPrefix(id, "#")
+	return strings.TrimSpace(id)
+}
+
+func (r *Runtime) resolveModelReplyTargetID(ctx context.Context, event MessageEvent, rawID string) string {
+	id := cleanModelReplyTargetArg(rawID)
+	if id == "" {
+		return ""
+	}
+	if scope := identityPrivacyScopeFromContext(ctx); scope != nil {
+		id = cleanModelReplyTargetArg(scope.restoreText(id))
+	}
+	if !replyMarkerIDAcceptable(event.Platform, id) {
+		r.recordOutgoingReplyDiscard(ctx, event, "invalid_target")
+		return ""
+	}
+	knownCandidate := id == strings.TrimSpace(event.MessageID) || r.directReplyIncludesMessage(ctx, id)
+	if !knownCandidate {
+		for _, candidate := range event.replyQuoteCandidates {
+			if strings.TrimSpace(candidate.MessageID) == id {
+				knownCandidate = true
+				break
+			}
+		}
+	}
+	if !knownCandidate {
+		quoted, err := r.lookupQuotedMessageWithError(ctx, event, id)
+		if err != nil {
+			reason := "storage_error"
+			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+				reason = "storage_timeout_or_canceled"
+			}
+			r.recordOutgoingReplyDiscard(ctx, event, reason)
+			return ""
+		}
+		if quoted == nil {
+			r.recordOutgoingReplyDiscard(ctx, event, "history_not_found")
+			return ""
+		}
+	}
+	target := event
+	target.MessageID = id
+	if r.inboundTriggerRecalled(target) {
+		return ""
+	}
+	return id
+}
+
+// applyOutgoingReplyMarker 兼容模型在正文开头遗留的 <diana-quote id="ID"/> 写法并剥掉标记。
 func (r *Runtime) applyOutgoingReplyMarker(ctx context.Context, event MessageEvent, msg OutgoingMessage) OutgoingMessage {
 	// 扶正写歪的外壳和分隔符，消费的还是正规标记，见 normalizeDianaReplyVariants。
 	msg.Text = normalizeDianaReplyVariants(msg.Text)
@@ -7272,35 +7334,7 @@ func (r *Runtime) applyOutgoingReplyMarker(ctx context.Context, event MessageEve
 		msg.ReplyMessageID = ""
 		return msg
 	}
-	msg.ReplyMessageID = ""
-	if scope := identityPrivacyScopeFromContext(ctx); scope != nil {
-		id = scope.restoreText(id)
-	}
-	// 平台感知：QQ 官方的 ROBOT1.0_/REFIDX_ 不是纯数字，数字校验会把模型自发
-	// 写的标记消费后丢弃。目标存在性由下面的历史回查把关。
-	if !replyMarkerIDAcceptable(event.Platform, id) {
-		r.recordOutgoingReplyDiscard(ctx, event, "invalid_target")
-		return msg
-	}
-	// 指向当前这条消息或这一轮并进来的补充时不必再查一次：它们一定存在，而历史查询
-	// 可能因为存储未接入或消息尚未落库而落空，auto 档下会让模型自己写的引用悄悄失效。
-	if id != strings.TrimSpace(event.MessageID) && !r.directReplyIncludesMessage(ctx, id) {
-		quoted, err := r.lookupQuotedMessageWithError(ctx, event, id)
-		if err != nil {
-			reason := "storage_error"
-			if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
-				reason = "storage_timeout_or_canceled"
-			}
-			r.recordOutgoingReplyDiscard(ctx, event, reason)
-			return msg
-		}
-		if quoted == nil {
-			r.recordOutgoingReplyDiscard(ctx, event, "history_not_found")
-			return msg
-		}
-	}
-
-	msg.ReplyMessageID = id
+	msg.ReplyMessageID = r.resolveModelReplyTargetID(ctx, event, id)
 	return msg
 }
 

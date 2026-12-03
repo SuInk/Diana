@@ -226,7 +226,7 @@ func (r *Runtime) currentSpeakerGroupContext(event MessageEvent, cfg BotConfig) 
 	}
 	label := GroupRoleLabel(role)
 	if label == "" {
-		label = "未知"
+		return ""
 	}
 	return renderPromptTemplate(cfg.prompt(promptCurrentSpeakerGroupSpec), map[string]string{
 		"group_id": event.GroupID, "user_id": event.UserID, "role": label, "source": source,

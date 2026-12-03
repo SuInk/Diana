@@ -102,10 +102,6 @@ const replyProportionRule = "篇幅按内容自然决定：闲聊说透就停，
 
 const replyRichTextLayoutRule = "本平台按 Markdown 渲染富文本。分节讲资料用 ### 小标题并与下文空行；多维横向对比（渠道、方案、参数、价格）优先用紧凑表格，不便列表格时用「- **短标签**：精炼说明」（括号举例放加粗外，同一条内少叠加粗，长条目之间空行）。一两句闲聊照常写，不加格式。"
 
-const replyCasualTakeRule = "群聊口径：紧扣开头人设，日常闲聊/接梗只抛一个点、一两条短句说完，句末通常不加句号、不凑 1. 2. 3. 清单，二选一不端水，裸缩写简列主流义项；不盘点无关画面，不算分钟差，不主动解梗图题，单表情包可 react 或 silent=true。"
-
-const replyPrivateCasualTakeRule = "私聊口径：紧扣开头人设，先看懂对方晒图或发问的核心纠结点给明确判断，不逐项播报次要指标或按分钟复盘时间线；正经求助照常答全。"
-
 // 回复表达规则的覆盖登记。带发送控制标记（分条、消息内换行、模式前缀）的几段，
 // 标记由发送层解析，界面上改措辞时标记本身必须原样保留。
 const replyMarkerUsage = "里面的发送控制标记要原样保留，写错了分条和换行会失效。"
@@ -124,11 +120,9 @@ var (
 	promptReplySegmentationOffSpec      = styleSpec("segmentation_off", "关闭多条发送", "关闭自然分条时替代上一条：默认只发一条。"+replyMarkerUsage, replySegmentationMarkerOnlyRule)
 	promptReplyDocumentDeliverySpec     = styleSpec("document_delivery", "长文分组", "每轮注入：详细长文按主要部分分条，部分内部换行排版。"+replyMarkerUsage, replyDocumentDeliveryRule)
 	// replyDeliveryChoiceRule 定义在 reply_delivery_mode.go，只在这里用，登记也放这里。
-	promptReplyDeliveryChoiceSpec    = styleSpec("delivery_choice", "本轮发送方式", "每轮都注入：用户本轮要求一次发完或分条发时，用哪个前缀标记覆盖默认设置。"+replyMarkerUsage, replyDeliveryChoiceRule)
-	promptReplyRichTextLayoutSpec    = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台写入稳定系统头：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
-	promptReplyCasualTakeSpec        = styleSpec("casual_take", "闲聊表态", "只在群聊写入稳定系统头：紧扣开头人设，不复述剧情凑对联，不做梗图里没人问的题；单发表情包可贴表情或沉默。", replyCasualTakeRule)
-	promptReplyPrivateCasualTakeSpec = styleSpec("private_casual_take", "私聊闲聊检查", "只在私聊写入稳定系统头：紧扣开头人设，闲聊晒图抓核心点接话，不逐项报数据、不按分钟复盘时间线，正事照常答全。", replyPrivateCasualTakeRule)
-	promptReplyProportionSpec        = styleSpec("proportion", "回答的篇幅", "每轮注入：按内容自然决定篇幅与是否附链接。", replyProportionRule)
+	promptReplyDeliveryChoiceSpec = styleSpec("delivery_choice", "本轮发送方式", "每轮都注入：用户本轮要求一次发完或分条发时，用哪个前缀标记覆盖默认设置。"+replyMarkerUsage, replyDeliveryChoiceRule)
+	promptReplyRichTextLayoutSpec = styleSpec("rich_text_layout", "富文本排版", "只在 Telegram 这类会渲染 Markdown 的平台写入稳定系统头：分节用 ### 小标题并空行，多维对比优先用表格，长列表只加粗短标签并留空行。", replyRichTextLayoutRule)
+	promptReplyProportionSpec     = styleSpec("proportion", "回答的篇幅", "每轮注入：按内容自然决定篇幅与是否附链接。", replyProportionRule)
 )
 
 // replyPresentationPrompt contains shared delivery rules, independent of persona.

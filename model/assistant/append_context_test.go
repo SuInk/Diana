@@ -334,7 +334,7 @@ func TestAppendContextSendsOnlyWhatChanged(t *testing.T) {
 		return []llm.Message{
 			{Role: llm.RoleSystem, Content: "人设头部"},
 			{Role: llm.RoleUser, Content: "[历史 10:00] 甲: 早", CacheBreakpoint: true},
-			{Role: llm.RoleSystem, Content: rules + "\n" + memory + "\n【可提及成员候选 JSON】[{\"user_id\":\"u1\"}]\n【当前消息的对话对象】" + status},
+			{Role: llm.RoleSystem, Content: rules + "\n" + memory + "\n【可提及成员候选】u1\n【当前消息的对话对象】" + status},
 			{Role: llm.RoleUser, Content: current},
 		}
 	}

@@ -504,7 +504,7 @@ func TestRunnerSkillsCatalogSitsBeforeHistory(t *testing.T) {
 	messages := client.requests[0].Messages
 	catalogIndex := -1
 	for index, message := range messages {
-		if strings.Contains(message.Content, "### Available skills") {
+		if strings.Contains(message.Content, "## Skills") {
 			catalogIndex = index
 		}
 	}
@@ -514,9 +514,9 @@ func TestRunnerSkillsCatalogSitsBeforeHistory(t *testing.T) {
 	if !strings.Contains(messages[catalogIndex].Content, "demo-skill") {
 		t.Fatalf("catalog = %q", messages[catalogIndex].Content)
 	}
-	// 目录逐轮不变：排在调用方的人设之后、历史之前，跟着前缀缓存走。
-	if catalogIndex != 2 || !strings.Contains(messages[1].Content, "人设提示词") || !strings.Contains(messages[3].Content, "旧问题") {
-		t.Fatalf("catalog should sit between the persona and history, got %d: %#v", catalogIndex, messages)
+	// 人设排最前，紧跟 Agent 协议，再接 skills 目录与历史，全部跟着前缀缓存走。
+	if catalogIndex != 2 || !strings.Contains(messages[0].Content, "人设提示词") || !strings.Contains(messages[1].Content, "内置 Agent") || !strings.Contains(messages[3].Content, "旧问题") {
+		t.Fatalf("catalog should sit after persona+agent system and before history, got %d: %#v", catalogIndex, messages)
 	}
 	if !strings.Contains(messages[len(messages)-1].Content, "【当前需要回复的消息】") {
 		t.Fatalf("current turn is no longer last: %#v", messages)
@@ -558,7 +558,7 @@ func TestRunnerSkillCatalogIsSameForEverySpeaker(t *testing.T) {
 	if member[2].Content != owner[2].Content {
 		t.Fatalf("历史之前的 skill 目录应当是同一份：\nmember=%q\nowner=%q", member[2].Content, owner[2].Content)
 	}
-	if !strings.Contains(member[2].Content, "- another-skill: Owner only.〔只对主人开放〕") || !strings.Contains(member[2].Content, "- demo-skill: Use demo.\n") {
+	if !strings.Contains(member[2].Content, "- another-skill: Owner only.〔只对主人开放〕") || !strings.Contains(member[2].Content, "- demo-skill: Use demo.") {
 		t.Fatalf("目录应当列出全部 skill 并注明开放范围：%q", member[2].Content)
 	}
 	read := func(registry *ToolRegistry) (string, error) {
@@ -622,8 +622,8 @@ func TestRunnerAppendsVolatileClockAfterCallerPrompt(t *testing.T) {
 		t.Fatal(err)
 	}
 	messages := client.requests[0].Messages
-	// 时钟必须排在调用方的稳定提示词和历史之后，否则前缀缓存从第二条起就断了。
-	if !strings.Contains(messages[1].Content, "人设提示词") || !strings.Contains(messages[2].Content, "【历史参考消息】") {
+	// 时钟必须排在调用方的人设、Agent 协议和历史之后，否则前缀缓存从开头就断了。
+	if !strings.Contains(messages[0].Content, "人设提示词") || !strings.Contains(messages[1].Content, "内置 Agent") || !strings.Contains(messages[2].Content, "【历史参考消息】") {
 		t.Fatalf("caller prompt was displaced: %#v", messages)
 	}
 	if !strings.Contains(messages[3].Content, RuntimeClockMarker) {
@@ -632,6 +632,87 @@ func TestRunnerAppendsVolatileClockAfterCallerPrompt(t *testing.T) {
 	// 当前消息必须仍是最后一条，下游按最后下标判定当前轮。
 	if !strings.Contains(messages[len(messages)-1].Content, "【当前需要回复的消息】") {
 		t.Fatalf("current turn is no longer last: %#v", messages)
+	}
+}
+
+func TestRunnerOrdersPersonaFirstAndCallerTailAnchorsAdjacentToCurrentTurn(t *testing.T) {
+	client := &scriptedClient{responses: []string{`{"action":"final","content":"好的"}`}}
+	registry := NewToolRegistry(&countingTool{name: "common"}, &countingTool{name: "owner_only"})
+	runner, err := NewRunner(client, Config{
+		WorkDir:     t.TempDir(),
+		MaxSteps:    6,
+		CoreTools:   []string{"common"},
+		SharedTools: map[string]bool{"common": true},
+	}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller := []llm.Message{
+		{Role: llm.RoleSystem, Content: "# 内置默认\n你是 Diana"},
+		{Role: llm.RoleUser, Content: "[历史 10:00] 甲: 你好", CacheBreakpoint: true},
+		{Role: llm.RoleUser, Content: "【关系、权限与分层长期记忆】…"},
+		{Role: llm.RoleSystem, Content: "【收尾人设提醒】\n温柔自然"},
+		{Role: llm.RoleSystem, Content: RuntimeClockMarker + "2026-12-02 20:00:00"},
+		{Role: llm.RoleSystem, Content: `本条引用标记：<diana-quote id="m1"/>`},
+		{Role: llm.RoleUser, Content: "【当前需要回复的消息】甲: 帮我看看"},
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: caller})
+	if err != nil {
+		t.Fatal(err)
+	}
+	msgs := client.requests[0].Messages
+	if !strings.HasPrefix(msgs[0].Content, "# 内置默认") {
+		t.Fatalf("persona must be first leading system message, got msgs[0]=%q", msgs[0].Content)
+	}
+	if !strings.Contains(msgs[1].Content, "内置 Agent") {
+		t.Fatalf("agent protocol must follow persona as msgs[1], got %q", msgs[1].Content)
+	}
+	speakerIdx, reminderIdx, quoteIdx := -1, -1, -1
+	for i, m := range msgs {
+		if strings.HasPrefix(m.Content, speakerToolPromptMarker) {
+			speakerIdx = i
+		}
+		if strings.Contains(m.Content, "【收尾人设提醒】") {
+			reminderIdx = i
+		}
+		if strings.Contains(m.Content, "<diana-quote") {
+			quoteIdx = i
+		}
+	}
+	if speakerIdx < 0 || reminderIdx < 0 || quoteIdx < 0 {
+		t.Fatalf("missing expected tail blocks: speaker=%d reminder=%d quote=%d msgs=%#v", speakerIdx, reminderIdx, quoteIdx, msgs)
+	}
+	if !(speakerIdx < reminderIdx && reminderIdx < quoteIdx && quoteIdx == len(msgs)-2) {
+		t.Fatalf("speaker tool env must sit before caller closing anchors: speaker=%d reminder=%d quote=%d total=%d", speakerIdx, reminderIdx, quoteIdx, len(msgs))
+	}
+
+	// Continuation turn with a new speaker environment must also keep caller closing anchors adjacent to current message.
+	runner2, err := NewRunner(client, Config{
+		WorkDir:     t.TempDir(),
+		MaxSteps:    8,
+		CoreTools:   []string{"common"},
+		SharedTools: map[string]bool{"common": true},
+	}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	client.responses = append(client.responses, `{"action":"final","content":"收到"}`)
+	cont := &Continuation{
+		Prefix: resp.Transcript,
+		Key:    resp.ConversationKey,
+		Append: []llm.Message{
+			{Role: llm.RoleUser, Content: "【新记忆差量】…"},
+			{Role: llm.RoleSystem, Content: "【收尾人设提醒】\n第二轮提醒"},
+			{Role: llm.RoleSystem, Content: RuntimeClockMarker + "2026-12-02 20:01:00"},
+			{Role: llm.RoleUser, Content: "【当前需要回复的消息】乙: 轮到我了"},
+		},
+	}
+	if _, err := runner2.Run(context.Background(), Request{Messages: caller, Continuation: cont}); err != nil {
+		t.Fatal(err)
+	}
+	msgs2 := client.requests[1].Messages
+	if !strings.Contains(msgs2[len(msgs2)-3].Content, "第二轮提醒") || !strings.Contains(msgs2[len(msgs2)-2].Content, "20:01:00") || !strings.Contains(msgs2[len(msgs2)-1].Content, "轮到我了") {
+		t.Fatalf("continuation displaced caller closing anchors from current turn: tail=%#v", msgs2[len(msgs2)-4:])
 	}
 }
 

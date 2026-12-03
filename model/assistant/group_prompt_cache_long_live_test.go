@@ -65,7 +65,7 @@ func stableTailLongHistoryFixtures(t *testing.T, nonce string) []stableTailLongH
 		t.Fatal("missing real stable history boundary")
 	}
 	for pass := 0; llm.EstimateRequestInputTokens(base) < stableTailLongHistoryEstimate; pass++ {
-		for i := first; i <= boundary; i++ {
+		for i := first; i <= boundary && llm.EstimateRequestInputTokens(base) < stableTailLongHistoryEstimate; i++ {
 			base.Messages[i].Content += fmt.Sprintf("\nSynthetic archive section %05d record %05d: The green team keeps a notebook of sample project milestones. Alice records the owner and target date, Bob checks the verification notes, and the blue team reviews the completed checklist. These fictional records describe routine planning and require no external action.", pass, i-first)
 		}
 	}
@@ -356,7 +356,7 @@ func TestStableTailLongHistoryFixtures(t *testing.T) {
 		cfg := llm.ProviderConfig{Provider: llm.ProviderGemini, Model: "synthetic-gemini", MaxOutputTokens: 1024, ContextWindowTokens: 128000}
 		budgets, err := traceReplayPreflight(pair, cfg)
 		if err != nil || budgets[0].Estimated != budgets[1].Estimated || budgets[0].Estimated < stableTailLongHistoryEstimate || budgets[0].Estimated > 90000 {
-			t.Fatal("unequal, short or over-budget long fixture")
+			t.Fatalf("unequal, short or over-budget long fixture: err=%v budgets=%+v", err, budgets)
 		}
 		for _, fixture := range []stableTailLongHistoryFixture{left, right} {
 			if fixture.request.PromptCacheKey != "" {

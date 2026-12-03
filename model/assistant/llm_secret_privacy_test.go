@@ -273,3 +273,24 @@ func TestSecretPrivacyDoesNotCaptureJSONFragmentsAsContextSecrets(t *testing.T) 
 		t.Fatalf("subsequent interim JSON corrupted: %q", got)
 	}
 }
+
+func TestPrivacyPromptsAppendToLastLeadingSystemKeepingPersonaFirst(t *testing.T) {
+	idScope := newIdentityPrivacyScope()
+	secScope := newSecretPrivacyScope("salt", nil, nil)
+	req := llm.GenerateRequest{Messages: []llm.Message{
+		{Role: llm.RoleSystem, Content: "# 内置默认\n你是 Diana"},
+		{Role: llm.RoleSystem, Content: "你是 Diana 的内置 Agent"},
+		{Role: llm.RoleUser, Content: "你好"},
+	}}
+	req = idScope.protectRequest(req)
+	req = secScope.protectRequest(req)
+	if !strings.HasPrefix(req.Messages[0].Content, "# 内置默认") {
+		t.Fatalf("persona displaced from top of Messages[0]: %q", req.Messages[0].Content)
+	}
+	if strings.Contains(req.Messages[0].Content, "隐私代理") {
+		t.Fatalf("privacy prompt leaked into persona message: %q", req.Messages[0].Content)
+	}
+	if !strings.Contains(req.Messages[1].Content, "【会话标识隐私代理】") || !strings.Contains(req.Messages[1].Content, "【敏感信息隐私代理】") {
+		t.Fatalf("privacy prompts missing from trailing leading system message: %q", req.Messages[1].Content)
+	}
+}

@@ -107,6 +107,7 @@ func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, repl
 	// 整段是收尾信封时救回信封里的正文，别把 {"content": 发出去。表情包字段不论
 	// 当前顺序设置都认：模型照历史写出 sticker_order 也还是信封。
 	envelopeFields := append(stickerFinalizeFields(StickerReplyOrderAuto), reactionFinalizeFields(cfg.Platform)...)
+	envelopeFields = append(envelopeFields, replyToFinalizeField())
 	if content, silent, envelope := agent.FinalizeEnvelopeFromText(body, envelopeFields...); envelope {
 		log.Printf("diana reply: unwrapped agent_finalize envelope leaked into the reply body (platform=%s profile=%s)", cfg.Platform, cfg.ID)
 		if silent || strings.TrimSpace(content) == "" {

@@ -130,7 +130,7 @@ func pokeDisplayName(names AtMentionNameResolver, userID string) string {
 
 // pokeHistoryPromptText 把戳一戳历史渲染成给模型看的一行历史旁白。
 func pokeHistoryPromptText(event MessageEvent, botIDs ...string) string {
-	return historyLinePrefix(event) + "[戳一戳，没有文字] " + pokeHistorySentence(event, botIDs...)
+	return historyLinePrefix(event) + "[戳一戳] " + pokeHistorySentence(event, botIDs...)
 }
 
 // pokeHistorySentence 是「谁戳了戳谁」这一句，机器人一方写成「你」。

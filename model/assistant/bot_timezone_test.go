@@ -70,7 +70,7 @@ func TestRuntimeUsesBotTimezoneInsteadOfContainerUTC(t *testing.T) {
 	if got := contextMessageTiming(event.Time, profileLocation(event.ProfileID)); !strings.Contains(got, "2026-10-01 10:30:00（UTC+09:00）") {
 		t.Fatalf("消息时间应按机器人时区并带偏移：%s", got)
 	}
-	if got := historyLinePrefix(event); !strings.Contains(got, "2026-10-01 10:30:00") {
+	if got := historyLinePrefix(event); !strings.Contains(got, "10-01 10:30:00") {
 		t.Fatalf("历史行应按机器人时区：%s", got)
 	}
 

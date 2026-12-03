@@ -159,7 +159,7 @@ func TestIdentityPrivacyProtectRequestPreScansLaterMessages(t *testing.T) {
 		{Role: llm.RoleSystem, Content: `示例：<diana-at id="user_id"/>`},
 		{Role: llm.RoleUser, Content: `{"user_id":"10002","display_name":"Alice"}`},
 	}})
-	if !strings.Contains(placeholderReq.Messages[1].Content, `"user_id":"im_user_`) {
+	if !strings.Contains(placeholderReq.Messages[1].Content, `"user_id":"u_`) {
 		t.Fatalf("占位符误匹配破坏了 JSON user_id 键名: %s", placeholderReq.Messages[1].Content)
 	}
 }

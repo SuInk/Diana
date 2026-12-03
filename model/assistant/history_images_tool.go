@@ -97,6 +97,15 @@ func (t *dianaHistoryImagesTool) Name() string {
 	return dianaHistoryImagesToolName
 }
 
+func (t *dianaHistoryImagesTool) CollapseCatalogSignature() bool { return true }
+
+func (t *dianaHistoryImagesTool) CatalogDescription() string {
+	if t.describesOnly() {
+		return "读取历史消息里图片/视频关键帧的文字描述及文件/PDF 正文；已有描述够用时不调"
+	}
+	return "查看历史消息里的原图/视频关键帧或读取历史文件/PDF 正文；摘要够用时别调，认小字、核对画面视频细节时必调（未调不算看过原图）"
+}
+
 func (t *dianaHistoryImagesTool) Description() string {
 	if t.describesOnly() {
 		return `读取历史消息里图片/视频关键帧的文字描述和文件正文。你看不到原图；消息已带描述就不必调用。PDF 用 pdf_page 按页续读，加 pdf_page_end 一次读连续多页；每次指定一个文件。相关消息一次传齐；一次装不下时按整张分页，把返回的 next_items 原样传给 items 接着读。`

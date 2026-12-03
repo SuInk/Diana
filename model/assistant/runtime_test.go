@@ -738,8 +738,9 @@ func TestRuntimeDoesNotAutoInjectUserMemoryContextToLLMPrompt(t *testing.T) {
 			t.Fatalf("user memory or portrait must not be auto-injected into prompt: %q", message.Content)
 		}
 	}
-	if !requestMessagesContain(provider.request.Messages, "当前好感度：16") {
-		t.Fatalf("favorability missing from prompt: %#v", provider.request.Messages)
+	// 好感度数值不再每轮动态塞进记忆块或尾部。
+	if requestMessagesContain(provider.request.Messages, "当前好感度：") {
+		t.Fatalf("favorability leaked into prompt: %#v", provider.request.Messages)
 	}
 	if provider.request.Messages[0].Priority != llm.MessagePrioritySystem {
 		t.Fatalf("system priority = %d", provider.request.Messages[0].Priority)
@@ -1273,18 +1274,9 @@ func TestBotConfigDiagnosticsReturnsRedactedBotConfigAndSkills(t *testing.T) {
 	}
 }
 
-// TestRuntimeSystemPromptMentionsHomophoneJokes 验证系统提示包含中文谐音梗处理要求。
 func TestRuntimeSystemPromptMentionsHomophoneJokes(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	prompt := runtime.systemPrompt(MessageEvent{Kind: EventKindGroup}, nil)
-	if !strings.Contains(prompt, "谐音梗") || !strings.Contains(prompt, "能接梗就自然接") {
-		t.Fatalf("system prompt missing homophone guidance: %q", prompt)
-	}
-	for _, want := range []string{"自然接梗、抛观点或随口吐槽", "短平快、像真群友说话", "不硬拗比喻", "事实、技术和操作说明仍以清楚准确为先"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("system prompt missing expressive writing guidance %q: %q", want, prompt)
-		}
-	}
 	if !strings.Contains(prompt, "当前需要回复的消息") || !strings.Contains(prompt, "不要主动回复旧消息") {
 		t.Fatalf("system prompt missing current-message guidance: %q", prompt)
 	}
@@ -1293,10 +1285,6 @@ func TestRuntimeSystemPromptMentionsHomophoneJokes(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "消息不渲染 Markdown") || strings.Contains(prompt, "主动使用 Markdown") {
 		t.Fatalf("system prompt missing QQ plain-text guidance: %q", prompt)
-	}
-	// 分条规则来自内置的 replySegmentationRule，不再依赖可编辑的纯文本规则文本框。
-	if !promptTeachesSegmentation(prompt) {
-		t.Fatalf("system prompt missing reply segmentation guidance: %q", prompt)
 	}
 	if strings.Contains(prompt, "需要分段时直接使用换行") {
 		t.Fatalf("system prompt still asks the model to split with newlines: %q", prompt)
@@ -1326,14 +1314,15 @@ func TestRuntimeSystemPromptExplainsMatchedAliasRoles(t *testing.T) {
 	}, nil)
 	for _, want := range []string{
 		`"小满"、"Diana"`,
-		`当前消息命中的配置别名："小满"`,
-		"命中只说明这条消息的触发来源",
 		"以第一人称理解和回应",
 		"固定词组",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("system prompt missing %q: %q", want, prompt)
 		}
+	}
+	if strings.Contains(prompt, "当前消息命中的配置别名") {
+		t.Fatalf("matched alias should no longer be dynamically injected into tail: %q", prompt)
 	}
 }
 
@@ -2036,7 +2025,7 @@ func TestRuntimeGroupLLMCanChooseMultipleMentionTargets(t *testing.T) {
 		}
 	}
 	// 这份配置是默认档（auto），所以第 1 条应当是「发送层不会自动 @」那一版。
-	for _, want := range []string{"群聊真实提及规则", `"user_id":"` + milkAlias + `"`, `"display_name":"Alice"`, `"user_id":"` + currentAlias + `"`, "可以同时提及多人", "发送层不会自动 @ 任何人", "可以直接回答", "按标记位置翻译成真正的提及"} {
+	for _, want := range []string{"群聊真实提及规则", milkAlias + "=Alice", currentAlias + "=Bob(当前发言者)", "可以同时提及多人", "发送层不会自动 @ 任何人", "可以直接回答", "按标记位置翻译成真正的提及"} {
 		if !strings.Contains(systemPrompt.String(), want) {
 			t.Fatalf("system prompt missing %q: %s", want, systemPrompt.String())
 		}
@@ -2877,7 +2866,6 @@ func TestRuntimeProactiveReplySplitsBeforeCompression(t *testing.T) {
 	runtime := NewRuntime(BotConfig{
 		MaxReplyChars:       120,
 		SendChunkIntervalMS: 1,
-		PromptOverrides:     PromptOverrides{promptProactiveReplySpec.Key: "custom concise proactive instruction"},
 	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
@@ -2895,8 +2883,7 @@ func TestRuntimeProactiveReplySplitsBeforeCompression(t *testing.T) {
 	if err != nil {
 		t.Fatalf("replyTo() error = %v", err)
 	}
-	allPrompts := requestTextForPrivacyTest(provider.request)
-	if len(provider.request.Messages) == 0 || !strings.Contains(allPrompts, "custom concise proactive instruction") {
+	if len(provider.request.Messages) == 0 {
 		t.Fatalf("system prompt = %#v", provider.request.Messages)
 	}
 	if len(provider.requests) != 0 {
@@ -3063,7 +3050,7 @@ func TestSystemPromptHeadIsStableAcrossSpeakers(t *testing.T) {
 	if ownerTail == memberTail {
 		t.Fatalf("speaker tail should differ between owner and member: %q", ownerTail)
 	}
-	for _, want := range []string{"主人", promptOwnerRelationshipTarget, "当前好感度："} {
+	for _, want := range []string{"主人", promptOwnerRelationshipTarget} {
 		if !strings.Contains(ownerTail, want) {
 			t.Fatalf("owner tail missing %q: %q", want, ownerTail)
 		}
@@ -3117,15 +3104,16 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 		t.Fatalf("messages = %#v", provider.request.Messages)
 	}
 	// 当前消息之前还夹着尾部时钟等 system 消息，历史行必须按内容定位而不是固定下标。
+	wantHistPrefix := "[" + time.Unix(1000, 0).Local().Format("01-02 15:04:05") + "] "
 	history := ""
 	for _, message := range provider.request.Messages {
-		if strings.HasPrefix(message.Content, "[历史 ") {
+		if strings.HasPrefix(message.Content, wantHistPrefix) {
 			history = message.Content
 			break
 		}
 	}
 	current := lastUserRequestMessage(provider.request).Content
-	if !strings.HasPrefix(history, "[历史 "+time.Unix(1000, 0).Local().Format("2006-01-02 15:04:05")+"] Alice（im_user_") || !strings.Contains(history, "）: 旧问题是什么") {
+	if !strings.HasPrefix(history, wantHistPrefix+"Alice（u_") || !strings.Contains(history, "）: 旧问题是什么") {
 		t.Fatalf("history content = %q", history)
 	}
 	// 历史行只标绝对时间：「距当前」随请求时间变化，会让整段历史无法命中前缀缓存。
@@ -3134,16 +3122,13 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 	}
 	// 历史行的写法只在稳定的 system 头部说明一次，不再逐行重复。
 	explained := false
-	historyIndex, tailIndex := -1, -1
+	historyIndex := -1
 	for index, message := range provider.request.Messages {
 		if message.Role == llm.RoleSystem && strings.Contains(message.Content, promptHistoryFormatPrivate) {
 			explained = true
 		}
-		if strings.HasPrefix(message.Content, "[历史 ") {
+		if strings.HasPrefix(message.Content, wantHistPrefix) {
 			historyIndex = index
-		}
-		if message.Role == llm.RoleSystem && strings.Contains(message.Content, "当前好感度：") {
-			tailIndex = index
 		}
 	}
 	if !explained {
@@ -3152,9 +3137,8 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 	if !strings.Contains(current, "【私聊】") {
 		t.Fatalf("private current message must carry 【私聊】 tag: %q", current)
 	}
-	// 发言者相关的 system 尾部必须排在历史之后，历史末尾带缓存断点。
-	if historyIndex < 0 || tailIndex < historyIndex {
-		t.Fatalf("speaker tail must follow history: history=%d tail=%d", historyIndex, tailIndex)
+	if historyIndex < 0 {
+		t.Fatalf("history missing from request: %#v", provider.request.Messages)
 	}
 	if !provider.request.Messages[historyIndex].CacheBreakpoint {
 		t.Fatalf("last history message must carry the stable cache breakpoint: %#v", provider.request.Messages[historyIndex])

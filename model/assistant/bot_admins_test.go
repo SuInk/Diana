@@ -58,7 +58,7 @@ func TestAdminIdentityIsSeparateFromOwner(t *testing.T) {
 	}{
 		{adminTestOwner, true, false, true, 50, promptSpeakerOwner},
 		{adminTestAdmin, false, true, true, 10, promptSpeakerAdmin},
-		{adminTestUser, false, false, false, 10, promptSpeakerNotOwner},
+		{adminTestUser, false, false, false, 10, ""},
 	} {
 		event := adminTestEvent(test.user)
 		if cfg.IsOwnerEvent(event) != test.owner || cfg.IsAdminEvent(event) != test.admin || cfg.IsManagerEvent(event) != test.manager {
@@ -72,7 +72,12 @@ func TestAdminIdentityIsSeparateFromOwner(t *testing.T) {
 		if policy.toolScope().Owner != test.manager || policy.personalScheduleLimit() != test.scheduleLimit {
 			t.Fatalf("%s: toolScope owner=%v limit=%d", test.user, policy.toolScope().Owner, policy.personalScheduleLimit())
 		}
-		if !strings.Contains(relationshipPermissionContext(policy), test.speakerMarker) {
+		got := relationshipPermissionContext(policy)
+		if test.speakerMarker == "" {
+			if strings.Contains(got, currentSpeakerIdentityMarker) {
+				t.Fatalf("%s: ordinary member should not emit dynamic speaker identity line: %q", test.user, got)
+			}
+		} else if !strings.Contains(got, test.speakerMarker) {
 			t.Fatalf("%s: speaker identity line missing %q", test.user, test.speakerMarker)
 		}
 	}

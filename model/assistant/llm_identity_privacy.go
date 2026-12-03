@@ -67,39 +67,73 @@ var promptIdentityPrivacySpec = registerPrompt(PromptSpec{
 	Contract: llmIdentityPrivacyContract,
 })
 
-// identityAlias 拼出某个角色的别名前缀，例如 im_message_。
+// identityAlias 拼出某个角色的别名前缀：b_、u_、g_、m_。
 func identityAlias(role string) string {
-	return identityAliasPrefix + role + "_"
+	switch role {
+	case "bot":
+		return "b_"
+	case "group":
+		return "g_"
+	case "message":
+		return "m_"
+	default:
+		return "u_"
+	}
 }
 
 // identityAliasRoleList 把角色前缀连成提示词里那串顿号分隔的列举。
 func identityAliasRoleList() string {
 	parts := make([]string, 0, len(identityAliasRoles))
 	for _, role := range identityAliasRoles {
-		parts = append(parts, identityAliasPrefix+role)
+		parts = append(parts, identityAlias(role))
 	}
 	return strings.Join(parts, "、")
 }
 
+// shortBase36Hash 把 32 位哈希压缩成固定 5 位 base36（容量 6046 万，比 6 位 hex 更大且更短）。
+func shortBase36Hash(sum [32]byte) string {
+	const alphabet = "0123456789abcdefghijklmnopqrstuvwxyz"
+	const space = 36 * 36 * 36 * 36 * 36
+	n := (uint32(sum[0])<<24 | uint32(sum[1])<<16 | uint32(sum[2])<<8 | uint32(sum[3])) % space
+	var out [5]byte
+	for i := 4; i >= 0; i-- {
+		out[i] = alphabet[n%36]
+		n /= 36
+	}
+	return string(out[:])
+}
+
 var (
-	identityPrivacyAliasTokenPattern = regexp.MustCompile(`im_[A-Za-z0-9_]+`)
-	identityPrivacyJSONIDPattern     = regexp.MustCompile(`(?i)"([a-z0-9_]*(?:user_id|group_id|qq|uin)|owner_id|operator_id|self_id)"\s*:\s*(?:"([^"\\]+)"|([1-9][0-9]{4,13}))`)
-	identityPrivacyCQIDPattern       = regexp.MustCompile(`(?i)\[CQ:(?:at|contact),[^\]]*(?:qq|id)=([1-9][0-9]{4,13})`)
-	identityPrivacyLabelPattern      = regexp.MustCompile(`(?i)(?:QQ号|QQ群号|QQ|UIN)\s*[:：=为]?\s*([1-9][0-9]{4,13})`)
+	identityPrivacyAliasTokenPattern = regexp.MustCompile(`\b(?:im_[A-Za-z0-9_]+|[bugm]_[0-9a-z]{5,})\b`)
+	identityShortAliasPrefixPattern  = regexp.MustCompile(`^[bugm]_[0-9a-z]{5,}`)
+)
+
+func isIdentityAliasToken(value string) bool {
+	return strings.HasPrefix(value, identityAliasPrefix) || identityShortAliasPrefixPattern.MatchString(value)
+}
+
+func containsIdentityAliasToken(text string) bool {
+	return strings.Contains(text, identityAliasPrefix) || identityPrivacyAliasTokenPattern.MatchString(text)
+}
+
+var (
+	identityPrivacyJSONIDPattern = regexp.MustCompile(`(?i)"([a-z0-9_]*(?:user_id|group_id|qq|uin)|owner_id|operator_id|self_id)"\s*:\s*(?:"([^"\\]+)"|([1-9][0-9]{4,13}))`)
+	identityPrivacyCQIDPattern   = regexp.MustCompile(`(?i)\[CQ:(?:at|contact),[^\]]*(?:qq|id)=([1-9][0-9]{4,13})`)
+	identityPrivacyLabelPattern  = regexp.MustCompile(`(?i)(?:QQ号|QQ群号|QQ|UIN)\s*[:：=为]?\s*([1-9][0-9]{4,13})`)
 	// 消息 ID 单独匹配：它允许负号，长度范围也和 QQ 号不同。
 	identityPrivacyMessageIDPattern   = regexp.MustCompile(`(?i)"([a-z0-9_]*message_ids?)"\s*:\s*(?:"(-?[0-9]{4,19})"|(-?[0-9]{4,19}))`)
 	identityPrivacyReplyMarkerPattern = regexp.MustCompile(`<diana-quote id="(-?[0-9]{4,19})"/>|\[回复:(-?[0-9]{4,19})\]`)
 	// 媒体索引、history_media 结果这类行写的是 message_id=<号>。只追加续接会把前几轮
 	// 的这些行原样带着走，短号（Telegram 六位递增 ID）不进全局名单，要是只靠本轮登记，
 	// 同一行这次是别名、下次是真号，前缀从那里断开，真号也发给了上游。
-	identityPrivacyMessageIDLabelPattern = regexp.MustCompile(`message_id=(-?[0-9]{4,19})(?:[^0-9]|$)`)
+	identityPrivacyMessageIDLabelPattern = regexp.MustCompile(`(?:message_id=|#)(-?[0-9]{4,19})(?:[^0-9]|$)`)
 	// 提及标记里的 id 也要脱敏（兼容纯数字 QQ 号、E.164 手机号和 QQ 官方 32 位 hex openid；
 	// 不放开任意英文词，避免把系统提示词示例里的 <diana-at id="user_id"/> 当成真实账号替换掉 JSON 键名）。
 	identityPrivacyMentionMarkerPattern = regexp.MustCompile(`<diana-at id="([1-9][0-9]{4,13}|\+[0-9]{6,15}|[0-9A-Fa-f]{32})"/>`)
 	// 历史行和提及渲染里的 QQ 官方 32 位十六进制 openid（例如「[历史 ...] 鲁汀（7F1E...）:」
 	// 或「@MilkSU（4E13...）」）。进程重启后从磁盘读回续接前缀时全局名单还是空的，靠这条
 	// 结构化识别保证重启后第一轮也能稳定替换为同一别名，不在原 ID 和别名间翻来覆去。
-	identityPrivacyHistoryOpenIDPattern = regexp.MustCompile(`(?m)^\[(?:历史|跨群历史) [^\]]+\] [^\n]+?（([0-9A-F]{32})）:`)
+	identityPrivacyHistoryOpenIDPattern = regexp.MustCompile(`(?m)^\[(?:(?:历史|跨群历史) )?[^\]]+\] [^\n]+?（([0-9A-F]{32})）:`)
 	identityPrivacyMentionOpenIDPattern = regexp.MustCompile(`@[^\n（]+?（([0-9A-F]{32})）`)
 )
 
@@ -397,7 +431,7 @@ func (s *identityPrivacyScope) restoreToolCalls(calls []llm.ToolCall) []llm.Tool
 //
 // 只对这些键做严格校验：自由文本参数（要发送的正文、搜索词）里出现别名形态的字符串
 // 是正常的——用户就在聊这个——整段拒绝会把正常功能一起拒掉。
-var identityArgumentKeyPattern = regexp.MustCompile(`(?i)(^|_)(user|group|owner|operator|target|sender|member|message)_?ids?$|^(user|group|target|qq|uin)$`)
+var identityArgumentKeyPattern = regexp.MustCompile(`(?i)(^|_)(user|group|owner|operator|target|sender|member|message)_?ids?$|^(user|group|target|qq|uin|reply_to|reaction_target)$`)
 
 // rejectUnresolvableIdentityArgument 在工具拿到参数之前清掉还原不出来的身份标识。
 //
@@ -499,7 +533,7 @@ func (s *identityPrivacyScope) register(realID string, role string) string {
 		return alias
 	}
 	sum := sha256.Sum256([]byte(s.salt + "\x00" + role + "\x00" + realID))
-	alias := identityAlias(role) + hex.EncodeToString(sum[:6])
+	alias := identityAlias(role) + shortBase36Hash(sum)
 	s.realToAlias[realID] = alias
 	s.aliasToReal[alias] = realID
 	s.known.remember(realID, role)
@@ -548,7 +582,7 @@ func (s *identityPrivacyScope) registerMessageID(realID string) string {
 		return alias
 	}
 	sum := sha256.Sum256([]byte(s.salt + "\x00message\x00" + realID))
-	alias := identityAlias("message") + hex.EncodeToString(sum[:6])
+	alias := identityAlias("message") + shortBase36Hash(sum)
 	s.realToAlias[realID] = alias
 	s.aliasToReal[alias] = realID
 	s.known.remember(realID, "message")
@@ -571,7 +605,7 @@ func isLikelyChatIdentifier(value string) bool {
 // are trusted when supplied by an event or an explicit identity field. Keep
 // the existing numeric-ID heuristic and never register an already masked ID.
 func isOpaqueChatIdentifier(value string) bool {
-	if value == "" || value == "all" || strings.HasPrefix(value, identityAliasPrefix) {
+	if value == "" || value == "all" || isIdentityAliasToken(value) {
 		return false
 	}
 	// iMessage 用手机号当账号（+8613800000000），没有字母也超出 QQ 号的位数，
@@ -656,13 +690,7 @@ func (s *identityPrivacyScope) protectRequest(req llm.GenerateRequest) llm.Gener
 		}
 	}
 	privacyPrompt := s.overrides.text(promptIdentityPrivacySpec)
-	for index := range protected.Messages {
-		if protected.Messages[index].Role == llm.RoleSystem {
-			protected.Messages[index].Content = privacyPrompt + "\n\n" + protected.Messages[index].Content
-			return protected
-		}
-	}
-	protected.Messages = append([]llm.Message{{Role: llm.RoleSystem, Content: privacyPrompt}}, protected.Messages...)
+	protected.Messages = appendLeadingSystemNotice(protected.Messages, privacyPrompt)
 	return protected
 }
 

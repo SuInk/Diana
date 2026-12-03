@@ -65,9 +65,10 @@ var replyContextBlockTitle = regexp.MustCompile(`^【([^】]{1,24})】`)
 func replyContextBlock(index, last int, message llm.Message, headEnd int) (name, kind string) {
 	content := appendContextText(message)
 	switch {
-	case index == 0 && headEnd > 0:
-		return "Runner 系统提示", "prefix"
 	case index < headEnd:
+		if strings.Contains(content, "内置 Agent") || strings.HasPrefix(content, "Runner ") || (headEnd >= 2 && index > 0) {
+			return "Runner 系统提示", "prefix"
+		}
 		return "头部（人设、规则）", "prefix"
 	case index == last:
 		return replyContextCurrentName, "changing"

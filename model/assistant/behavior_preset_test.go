@@ -124,9 +124,8 @@ func TestSystemPromptEndsWithReplyStyleClosingAnchor(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"}
 	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, event.UserID)
 	prompt := runtime.systemPromptWithRelationshipAndAgentTools(event, nil, true, relationship, true, nil)
-	anchor := personaClosingAnchor()
-	if !strings.HasSuffix(prompt, anchor) {
-		t.Fatalf("system prompt does not end with the closing anchor: %q", prompt)
+	if !strings.HasPrefix(prompt, "# 内置默认") || strings.Contains(prompt, "【收尾人设提醒】") {
+		t.Fatalf("system prompt should lead with SOUL.md without closing anchor bloat: %q", prompt)
 	}
 }
 
@@ -280,8 +279,8 @@ func TestSystemPromptKeepsPerMessageContentOutOfTheCacheablePrefix(t *testing.T)
 			t.Fatal("group role changed cacheable head")
 		}
 		stableHead = head
-		if strings.Contains(head, "【当前发言者群身份】") || !strings.Contains(tail, "群身份："+GroupRoleLabel(NormalizeGroupRole(role))) {
-			t.Fatal("current group identity must stay in dynamic tail")
+		if strings.Contains(head, "【当前发言者群身份】") || strings.Contains(tail, "【当前发言者群身份】") {
+			t.Fatal("current group identity should no longer be dynamically injected")
 		}
 		// 历史行格式和群身份段的含义说明逐字不变，放在头部，尾部只留数据。
 		if !strings.Contains(head, groupHistoryPrefixRule) || !strings.Contains(head, speakerGroupIdentityRule) ||
@@ -318,15 +317,9 @@ func TestSystemPromptKeepsPerMessageContentOutOfTheCacheablePrefix(t *testing.T)
 		}
 	}
 
-	// 内容不能因为挪位置而丢失或串档。
-	if !strings.Contains(alice, "Alice") || !strings.Contains(bob, "Bob") {
-		t.Fatal("sender name missing from the prompt")
-	}
-	if !strings.Contains(alice, "当前消息命中的配置别名") {
-		t.Fatal("matched alias notice missing from the prompt")
-	}
-	if strings.Contains(bob, "当前消息命中的配置别名") {
-		t.Fatal("a message without an alias hit must not carry the notice")
+	// 命中的配置别名不再每轮动态注入尾部（全部别名已在稳定头部声明）。
+	if strings.Contains(alice, "当前消息命中的配置别名") || strings.Contains(bob, "当前消息命中的配置别名") {
+		t.Fatal("matched alias notice should no longer be dynamically injected into tail")
 	}
 	if !strings.Contains(owner, "llm_config") {
 		t.Fatal("owner-only tool rules missing after the move")
@@ -335,11 +328,11 @@ func TestSystemPromptKeepsPerMessageContentOutOfTheCacheablePrefix(t *testing.T)
 		t.Fatal("owner-only tool rules leaked to an ordinary member")
 	}
 	for _, item := range []string{alice, bob, owner} {
-		if !strings.Contains(item, promptRelationshipTierRules) || !strings.Contains(item, "当前好感度：") {
+		if !strings.Contains(item, promptRelationshipTierRules) {
 			t.Fatal("relationship permission context missing from the prompt")
 		}
-		if !strings.HasSuffix(item, personaClosingAnchor()) {
-			t.Fatal("closing anchor must stay last")
+		if strings.Contains(item, "当前好感度：") || strings.Contains(item, "【收尾人设提醒】") {
+			t.Fatal("dynamic favorability or closing persona reminder should no longer sit in tail")
 		}
 	}
 }
@@ -682,9 +675,6 @@ func TestCatgirlSystemPromptEndsWithClosingAnchor(t *testing.T) {
 	cfg := BotConfig{ReplyStyle: ReplyStyleCatgirl, ActionDescriptionEnabled: boolPointer(true)}.WithDefaults()
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	prompt := runtime.systemPrompt(MessageEvent{Kind: EventKindPrivate, UserID: "1"}, nil)
-	if !strings.HasSuffix(prompt, personaClosingAnchor()) {
-		t.Fatalf("最终提示词没有以语气锚点收尾：%q", prompt)
-	}
 	if strings.Contains(prompt, catgirlNoActionRule) {
 		t.Fatalf("最终提示词同时要求并禁止动作描写：%q", prompt)
 	}

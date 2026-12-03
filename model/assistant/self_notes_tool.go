@@ -42,6 +42,10 @@ func newDianaSelfNoteTool(runtime *Runtime, event MessageEvent, relationship Rel
 
 func (*dianaSelfNoteTool) Name() string { return dianaSelfNoteToolName }
 
+func (*dianaSelfNoteTool) CatalogDescription() string {
+	return "维护对自己的自述：反复注意到的说话习惯、常犯毛病、自定做法发现了就 add，过时就 revise/delete；他人评价、用户偏好与人设权限不记"
+}
+
 func (*dianaSelfNoteTool) Description() string {
 	// 模型自己做不对的两件事：把别人随口的评价当成自我认知，把自述当成给自己放权的
 	// 地方。self_note 在 replyFeaturedTools 里，目录写全文。

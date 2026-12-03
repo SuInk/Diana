@@ -160,8 +160,7 @@ func reactionFinalizeFields(platform string) []agent.FinalizeField {
 		"看到好笑、牛逼、离谱或纯表情包不想刷屏打字时，可只填 reaction 且 text 留空（只贴表情不发消息）；" +
 		"也可配 text 边回边贴。被 @、点名或直接提问时不能只用 reaction 代替文字回复。"
 	if IsOneBotPlatform(platform) {
-		desc = "给消息贴一个 QQ 表情回应（直接传数字 ID；不想打字可只填 reaction 且 text 留空，被 @/点名/提问时不能代替文字）。" +
-			"推荐表态：" + oneBotReactionPalette
+		desc = "给消息贴一个 QQ 表情回应（传数字 ID，推荐表态见 react 工具说明；不想打字可只填 reaction 且 messages 留空，被 @/点名/提问时不能代替文字）。"
 	}
 	return []agent.FinalizeField{
 		{

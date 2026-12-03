@@ -35,7 +35,7 @@ func TestHistoryLineIsByteStableAcrossTurns(t *testing.T) {
 	if first != second {
 		t.Fatalf("history line drifted between turns: %q vs %q", first, second)
 	}
-	want := "[历史 " + time.Unix(1000, 0).Local().Format("2006-01-02 15:04:05") + "] 轩诺: 旧问题"
+	want := "[" + time.Unix(1000, 0).Local().Format("01-02 15:04:05") + "] 轩诺: 旧问题"
 	if first != want {
 		t.Fatalf("history line = %q, want %q", first, want)
 	}
@@ -48,7 +48,7 @@ func TestHistoryLineIsByteStableAcrossTurns(t *testing.T) {
 		MessageID:  "m-2",
 		Segments:   []MessageSegment{{Type: "image", Data: map[string]string{}}},
 	}, 1100, nil)
-	if !strings.HasPrefix(media, "[历史 ") || strings.Contains(media, "距当前") {
+	if !strings.HasPrefix(media, "[") || strings.Contains(media, "距当前") {
 		t.Fatalf("media history line = %q", media)
 	}
 }
@@ -111,10 +111,7 @@ func TestReplyPresentationChangesOnlyPromptTail(t *testing.T) {
 	for index, mode := range []replyDeliveryMode{replyDeliveryAuto, replyDeliverySingle} {
 		event.replyDeliveryMode = mode
 		head, tail := r.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, policy, true, nil)
-		// 默认版回复规则固定在 head；本轮要求一次发完时只在尾部覆盖分条那一句。
-		if presentation := replyPresentationPrompt(true, cfg); !strings.Contains(head, presentation) || strings.Contains(tail, presentation) {
-			t.Fatalf("mode %s: default presentation must sit in head only", mode)
-		}
+		// 默认版不再把长格式墙放进 head；本轮要求一次发完时只在尾部覆盖单条规则。
 		if index == 0 {
 			firstHead = head
 		} else if head != firstHead {
@@ -300,11 +297,8 @@ func TestReplyToolDefinitionsStableAcrossGroupSpeakers(t *testing.T) {
 	if granted != stranger {
 		t.Fatalf("tool definitions differ between speakers:\n%s\n%s", granted, stranger)
 	}
-	if !strings.Contains(grantedTail, "当前会话有写入授权的仓库：acme/demo") {
-		t.Fatalf("granted tail misses repository list: %s", grantedTail)
-	}
-	if strings.Contains(strangerTail, "acme/demo") || !strings.Contains(strangerTail, "当前会话无写入授权") {
-		t.Fatalf("stranger tail = %s", strangerTail)
+	if strings.Contains(grantedTail, "【GitHub 授权】") || strings.Contains(strangerTail, "【GitHub 授权】") {
+		t.Fatalf("github auth should be enforced at execution time, not dynamically injected into tail: granted=%q stranger=%q", grantedTail, strangerTail)
 	}
 }
 
@@ -363,7 +357,7 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 	}
 	foundTail := false
 	for _, message := range ownerReq.Messages {
-		foundTail = foundTail || strings.Contains(message.Content, "【当前发言者另有的按需工具】")
+		foundTail = foundTail || strings.Contains(message.Content, "<speaker_tools>")
 	}
 	if !foundTail {
 		var names []string

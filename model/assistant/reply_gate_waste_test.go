@@ -114,48 +114,22 @@ func TestProactiveRouterAttachesImageAtLowDetail(t *testing.T) {
 	}
 }
 
-// 主动接话和闲聊插话说明逐条变化，必须落在 tail：同一个群里「主动回应提问」和
-// 「闲聊插话」两种轮次的 head 要逐字节相同，历史的前缀缓存才接得上。
+// 主动接话和闲聊插话不再在头尾产生动态差异块，head 与 tail 均保持一致。
 func TestProactiveAndChatInRulesLandInTail(t *testing.T) {
 	base := BotConfig{}.WithDefaults()
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, "1")
 
+	triggeredHead, triggeredTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "1"}, nil, false, relationship, true, nil)
 	related := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "1", proactiveReply: true}
 	chatIn := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "1", proactiveReply: true, chatInReply: true}
 	relatedHead, relatedTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(related, nil, true, relationship, true, nil)
 	chatInHead, chatInTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(chatIn, nil, true, relationship, true, nil)
 
-	proactive := strings.TrimSpace(base.prompt(promptProactiveReplySpec))
-	toolResult := base.prompt(promptProactiveToolResultSpec)
-	pacing := base.prompt(promptChatInPacingSpec)
-	chatInReply := base.prompt(promptChatInReplySpec)
-	noAgreement := base.prompt(promptChatInNoAgreementSpec)
-	for _, section := range []string{proactive, toolResult, pacing, chatInReply, noAgreement} {
-		if strings.Contains(relatedHead, section) || strings.Contains(chatInHead, section) {
-			t.Fatalf("per-turn section leaked into cached head: %q", section)
-		}
+	if triggeredHead != relatedHead || relatedHead != chatInHead {
+		t.Fatal("head differs across triggered, proactive-related, and chat-in turns; prefix cache breaks")
 	}
-	if relatedHead != chatInHead {
-		t.Fatal("head differs between proactive-related and chat-in turns; prefix cache breaks")
-	}
-	if !strings.Contains(relatedTail, proactive) || !strings.Contains(relatedTail, toolResult) || strings.Contains(relatedTail, chatInReply) {
-		t.Fatalf("related tail = %q", relatedTail)
-	}
-	// 相对顺序保持：主动说明 → 工具结果 → 插话节奏 → 插话说明 → 别空口附和，语气锚点仍在最后。
-	order := []string{proactive, toolResult, pacing, chatInReply, noAgreement, personaClosingAnchor(base)}
-	last := -1
-	for _, section := range order {
-		index := strings.Index(chatInTail, strings.TrimSpace(section))
-		if index <= last {
-			t.Fatalf("tail order broken at %q (index %d, previous %d): %q", section, index, last, chatInTail)
-		}
-		last = index
-	}
-
-	// 被点名的那一轮一段都不带。
-	_, triggeredTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "1"}, nil, false, relationship, true, nil)
-	if strings.Contains(triggeredTail, proactive) || strings.Contains(triggeredTail, chatInReply) {
-		t.Fatalf("triggered turn carries proactive sections: %q", triggeredTail)
+	if triggeredTail != relatedTail || relatedTail != chatInTail {
+		t.Fatalf("tail differs across triggered/proactive/chat-in turns:\ntriggered=%q\nrelated=%q\nchatIn=%q", triggeredTail, relatedTail, chatInTail)
 	}
 }

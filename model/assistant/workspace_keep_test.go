@@ -94,15 +94,15 @@ func TestKeepIndexPromptIsBoundedAndStable(t *testing.T) {
 	}
 }
 
-// 清单只进主人的尾部，不进头部，普通成员拿不到。
+// 长期保存区清单不再每轮动态注入系统提示词，需要时由工具按需列出。
 func TestKeepIndexPromptOnlyInOwnerTail(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
 	writeKeepIndexForPrompt(t, 2)
 	runtime := NewRuntime(BotConfig{ID: "bot-a"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "owner", ProfileID: "bot-a"}
 	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{Owner: true}, true, nil)
-	if strings.Contains(head, "keep/bot-a/") || !strings.Contains(tail, "keep/bot-a/file-01.txt  第 1 份") {
-		t.Fatalf("清单位置不对:\nhead=%q\ntail=%q", head, tail)
+	if strings.Contains(head, "keep/bot-a/") || strings.Contains(tail, "keep/bot-a/") {
+		t.Fatalf("长期区清单不应动态注入提示词:\nhead=%q\ntail=%q", head, tail)
 	}
 	_, memberTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, nil)
 	if strings.Contains(memberTail, "keep/bot-a/") {

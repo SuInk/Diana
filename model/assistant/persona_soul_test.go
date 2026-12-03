@@ -212,7 +212,7 @@ func TestSystemPromptUsesXMLPartitionsAndKeepsRulesPersonaNeutral(t *testing.T) 
 		}
 		prev = idx
 	}
-	if strings.Contains(replyCasualTakeRule, "少用「呀/啦/诶」") || strings.Contains(personaVoiceDigest(cfg), "始终保持真实情绪") {
-		t.Fatalf("built-in hooks still coerce persona tone: casual=%q digest=%q", replyCasualTakeRule, personaVoiceDigest(cfg))
+	if strings.Contains(personaVoiceDigest(cfg), "始终保持真实情绪") {
+		t.Fatalf("built-in hooks still coerce persona tone: digest=%q", personaVoiceDigest(cfg))
 	}
 }

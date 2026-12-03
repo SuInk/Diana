@@ -81,6 +81,12 @@ func (t *dianaRelationshipTool) Name() string {
 	return "relationship"
 }
 
+func (t *dianaRelationshipTool) CollapseCatalogSignature() bool { return true }
+
+func (t *dianaRelationshipTool) CatalogDescription() string {
+	return "查好感度、关系等级、互动与人员画像（榜单和画像对群成员公开，不以隐私拒绝；问及好感/关系变化必须先查目标本人，不编「隐藏数据」）；记改住处职业等用 portrait_set/forget；主人可设改好感"
+}
+
 func (t *dianaRelationshipTool) Description() string {
 	// 「别猜、别说查不了」防模型凭上下文编好感度，或以隐藏数据为由拒查。
 	// 能力问题转 capabilities：本工具早年带过权限清单，模型拿它当能力边界（d9b73dbe）。

@@ -48,16 +48,60 @@ func toolSignatureLimit(tool Tool, maxRunes int) string {
 	if out == "" {
 		return signature
 	}
-	if maxRunes < catalogSignatureMaxRunes && len([]rune(signature))+4+len([]rune(out)) > maxRunes {
+	if maxRunes <= nonFeaturedCatalogSignatureMaxRunes && len([]rune(signature))+4+len([]rune(out)) > maxRunes {
 		return signature
 	}
 	return signature + " => " + out
 }
 
-// toolOutputSignature 把工具声明的 outputSchema 渲染成单行 TypeScript 返回类型；未声明、
+// schemaOutputSignature 把工具声明的 outputSchema 渲染成单行 TypeScript 返回类型；未声明、
 // 看不懂或超出内联上限时返回空串。
 func toolOutputSignature(tool Tool) string {
 	return schemaOutputSignature(snapshotToolOutputSchema(tool))
+}
+
+// renderCompactToolContract 将已加载工具契约渲染成单行紧凑声明（替代冗长的单行 JSON Schema），
+// 完整保留输入类型签名、返回类型、工具描述与各参数说明，供后续轮次直接填参且节省约 65% token。
+func renderCompactToolContract(name, description string, inputSchema, outputSchema map[string]any) string {
+	sig := schemaSignatureLimit(inputSchema, 1<<20)
+	if out := schemaOutputSignature(outputSchema); out != "" {
+		sig += " => " + out
+	}
+	var line strings.Builder
+	line.WriteString("- ")
+	line.WriteString(name)
+	line.WriteString(sig)
+	if desc := strings.Join(strings.Fields(description), " "); desc != "" {
+		line.WriteString(": ")
+		line.WriteString(desc)
+	}
+	if params := compactSchemaParamDocs(inputSchema); params != "" {
+		line.WriteString(" | 参数: ")
+		line.WriteString(params)
+	}
+	return line.String()
+}
+
+func compactSchemaParamDocs(schema map[string]any) string {
+	properties, _ := schema["properties"].(map[string]any)
+	if len(properties) == 0 {
+		return ""
+	}
+	required := schemaRequired(schema)
+	var docs []string
+	for _, key := range orderedProperties(properties, required) {
+		prop, ok := properties[key].(map[string]any)
+		if !ok {
+			continue
+		}
+		desc, _ := prop["description"].(string)
+		desc = strings.Join(strings.Fields(desc), " ")
+		if desc == "" {
+			continue
+		}
+		docs = append(docs, key+"("+desc+")")
+	}
+	return strings.Join(docs, "；")
 }
 
 func schemaOutputSignature(schema map[string]any) string {

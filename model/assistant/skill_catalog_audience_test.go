@@ -77,7 +77,7 @@ func TestGroupSkillCatalogIsIdenticalForEverySpeaker(t *testing.T) {
 		}
 		catalog := ""
 		for _, message := range provider.requests[0].Messages {
-			if strings.Contains(message.Content, "### Available skills") {
+			if strings.Contains(message.Content, "## Skills") {
 				catalog = message.Content
 			}
 		}

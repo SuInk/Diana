@@ -319,8 +319,8 @@ func (s *groupPromptSession) rememberAnchor(anchor string) {
 // 下一轮按新形态重渲染，不会新旧两种形态混在一份请求里。2 起机器人发言是 send 调用；
 // 3～6 是 v0.9.11 前后试过又退回的形态（表情包一句话标注、同天只写时分秒、雨夹雪格式、
 // 引用不展开），7 起回到 2 的形态，8 起历史和引用里的 @ 提及补上显示名，9 起压短历史
-// 工具调用里过长的参数并把系统报错提示按旁白渲染。
-const historyRenderVersion = 9
+// 工具调用里过长的参数并把系统报错提示按旁白渲染，10 起历史行补上 message_id 供 send.reply_to 引用。
+const historyRenderVersion = 13
 
 // historyReplyCoalesceMaxGapSeconds 是相邻两条机器人纯发言合并回同一次 send 调用的
 // 最大时间间隔。一次 send 拆成多条气泡发出时各段间隔通常在几秒内；超过这个间隔多半是

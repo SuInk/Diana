@@ -102,6 +102,9 @@ type boxCommandTool struct {
 
 func (t *boxCommandTool) Name() string        { return boxCommandToolName }
 func (t *boxCommandTool) Description() string { return agent.BoxCommandDescription }
+func (t *boxCommandTool) CatalogDescription() string {
+	return "在隔离沙箱工作区执行 Shell 命令或脚本（Python 临时包可用 uv run --with）；产物要发给对方须调 send_file"
+}
 
 func (t *boxCommandTool) InputSchema() map[string]any { return agent.BoxCommandSchema() }
 

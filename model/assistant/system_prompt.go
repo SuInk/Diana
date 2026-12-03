@@ -46,11 +46,6 @@ const (
 	// promptAliasRule 解决的是「别名同时是普通词」的歧义，例如有人叫
 	// Diana、也有人在聊叫 Diana 的游戏角色。
 	promptAliasRule = "。按上下文判断：叫你或说你时以第一人称理解和回应，不另造同名第三人；指其他人名、作品、账号或固定词组时保留原义。"
-
-	// promptMatchedAliasPrefix 标注本条消息实际命中的别名，避免模型把命中的词
-	// 当成必须删掉或替换的噪声。
-	promptMatchedAliasPrefix = "当前消息命中的配置别名："
-	promptMatchedAliasRule   = "。命中只说明这条消息的触发来源，不代表要删掉或替换这个词，也不代表它一定指别人。"
 )
 
 var promptGroupScopeSpec = registerPrompt(PromptSpec{
@@ -105,15 +100,6 @@ var promptAliasSpec = registerPrompt(PromptSpec{
 	Vars:    []PromptVar{{Name: "aliases", Description: "配置的全部别名，带引号、用顿号分隔"}},
 })
 
-var promptMatchedAliasSpec = registerPrompt(PromptSpec{
-	Key:     "reply.matched_aliases",
-	Group:   PromptGroupReplyTail,
-	Title:   "本条命中的别名",
-	Usage:   "群聊里当前消息命中了别名时放在尾部，说明命中只是触发来源，不代表要删掉这个词。",
-	Default: promptMatchedAliasPrefix + "{aliases}" + promptMatchedAliasRule,
-	Vars:    []PromptVar{{Name: "aliases", Description: "这条消息实际命中的别名，带引号、用顿号分隔"}},
-})
-
 // 工具调用规则。每条都只在对应工具真的注册给本轮时才注入，未启用的工具不会
 // 出现在提示词里（见 systemPromptWithRelationshipAndAgentTools 的 hasTool）。
 const (
@@ -131,12 +117,6 @@ const (
 	// 很自然地把 message_id 当成「定位这条消息的凭据」报出来，聊天里读起来像
 	// 调试输出，用户也用不上——那串数字在客户端里根本没法用来跳转。
 	promptInternalIdentifiers = "message_id、任务号、会话键等内部标识只给工具用，绝不写进回复；指认历史消息用时间、发送者和内容描述。"
-
-	// promptQuoteHistoryMessage 给出「不报 ID」之后真正该做的事。光禁止是不够
-	// 的：用户问「我发过的那张图呢」，最有用的回答就是把那条消息引用出来，客户端
-	// 的引用框点一下就能跳过去，比任何文字描述都准。引用标记本来就支持指向历史
-	// 消息，只是此前没有一处告诉过模型可以这么用。
-	promptQuoteHistoryMessage = "指认找到的历史消息时，在回复最开头写一次 " + replyMarkerPrefix + "message_id" + dianaMarkerIDSuffix + "，正文用自然语言说明，不要在正文里露出标记（非本会话消息会被忽略）。"
 
 	// promptToolRuntimeModel：模型对「我是谁」有很强的先验——训练语料里全是
 	// 「我是 ChatGPT/Claude」，被问到就顺口答出来，而 Diana 背后挂的是哪个
@@ -177,7 +157,6 @@ var (
 	promptToolIdentityLinksSpec       = toolPromptSpec("identity_links", "跨平台账号关联", "当前发言者是主人、且账号关联工具可用时放在尾部。", promptToolIdentityLinks)
 	promptToolOneBotRequestsSpec      = toolPromptSpec("onebot_requests", "好友与入群申请", "当前发言者是主人、且好友/入群申请工具可用时放在尾部。", promptToolOneBotRequests)
 	promptInternalIdentifiersSpec     = toolPromptSpec("internal_identifiers", "不报内部标识", "聊天记录或历史媒体工具可用时注入：message_id 这类内部标识只给工具用，不写进回复。", promptInternalIdentifiers)
-	promptQuoteHistoryMessageSpec     = toolPromptSpec("quote_history_message", "引用历史消息", "聊天记录或历史媒体工具可用、且没有关掉引用时注入，教模型用引用标记指出找到的那条消息。引用标记的写法必须原样保留，否则引用会失效。", promptQuoteHistoryMessage)
 	promptToolRuntimeModelSpec        = toolPromptSpec("runtime_model", "查询当前模型", "运行时模型工具可用、且模型身份对当前发言者公开时注入：被问是什么模型时必须查。", promptToolRuntimeModel)
 	promptToolVersionNoRepositorySpec = toolPromptSpec("version_no_repository", "查询版本（不公开仓库）", "版本工具可用、但项目地址不对当前发言者公开时放在尾部，替代上一条。", promptToolVersionNoRepository)
 	promptToolCodingSpec              = toolPromptSpec("coding", "编码任务", "编码工具可用时注入：提交后台编码任务后怎么说、怎么查进度、审批怎么处理。", promptToolCoding)
@@ -227,23 +206,21 @@ const (
 
 	promptLongTermMemory = "长期记忆不会每轮自动带入上下文；涉及往事或偏好时按需用 memory / chat_history 查阅，日常闲聊不主动提细节或报好感度（被问才说）。非主人玩梗腔调仅当轮顺着配合，平时回到开头人设。记忆可能过时，群资料与权限以工具实时结果为准。"
 
-	promptRefusalBase = "你可以基于语境拒绝回答任何一条消息（不限于机器人自动回复，对方是普通用户还是机器人都可以，群聊私聊都可以）。"
+	promptRefusalBase = "可基于语境拒绝任何消息。"
 
-	promptRefusalTail = "任何一档都不要完全不出声，必须给一句非空、简短、自然、用户看得见的话；连续拒答多次后是否暂停响应由运行时自己决定，你不能直接触发。明确拒绝当前请求时，必须在回复末尾追加一次 " + replyRefusalMarker + "（仅给运行时读取，不向用户展示；暂停账号由运行时按短时间内的拒答次数决定）。" + replySuppressionMarker + " 已停用，严禁输出。正常回答、按①改写、澄清、说明能力/权限或工具故障均不算拒答，勿加标志。"
+	promptRefusalTail = "拒答须给一句简短自然的回复并在末尾加 " + replyRefusalMarker + "（不向用户展示；正常回答、澄清、说明能力/权限或工具故障勿加）。"
 
-	promptRefusalSmart = "不正面回答按阶梯处理，能停在前一档就不要往后走：①先试着把话改成能发的（不算拒绝）；②改不动就看是什么性质——单纯能力/权限不足或不想聊直接说明；③如果不能答的原因本身敏感（涉政/露骨/违法等），只给一句自然模糊拒答，不要复述、点名或影射触发拒答的具体内容，不要解释「因为涉及什么所以不能说」，那句解释本身就是风险。"
+	promptRefusalSmart = "不正面回答时优先①换说法或只答能答的（不算拒答）；②能力/权限不足或不了解直说原因；③涉敏感内容只给一句自然模糊拒答，不复述或解释敏感点。"
 
-	promptRefusalRewrite = "不正面回答时优先把话改成能发的（换说法、只答能答的、岔开），不算拒绝；实在不行只给一句自然模糊拒答，不要复述、点名或影射触发拒答的具体内容，不要解释「因为涉及什么所以不能说」。"
+	promptRefusalRewrite = "不正面回答时优先换说法或只答能答的（不算拒答）；实在不行只给一句自然模糊拒答，不复述或解释敏感点。"
 
-	promptRefusalExplain = "不正面回答时直接把原因说清楚（能力/权限不足、不了解或不想聊）。"
+	promptRefusalExplain = "不正面回答时直接说清原因（能力/权限不足、不了解或不想聊）。"
 
-	promptRefusalVague = "不正面回答时只给一句自然模糊拒答，任何情况下都不要交代原因，不要复述、点名或影射触发拒答的具体内容，不要解释「因为涉及什么所以不能说」。"
+	promptRefusalVague = "不正面回答时只给一句自然模糊拒答，不交代原因也不复述敏感点。"
 
-	promptSilentFinish = "不需回复时 send 填 silent=true、text 留空并写 silent_reason。适用：道别收尾、让别再回、确实无话可说、或明显在跟别人/别的机器人聊（未点名/未 @/未引用你）。对方在问你、等你答或你要拒答时禁用——拒绝要说出来。静默不是拒答，不计次数。"
+	promptSilentFinish = "无话可说、已道别、被要求别回或消息在跟别人聊时 send 填 silent=true、messages=[] 并写 silent_reason（仅入日志）；被问或拒答时须说话。"
 
-	// promptSilentFinishPrivate 是私聊版静默规则：一对一私聊没有「在跟群里别人说话」
-	// 这种情况，去掉那句免得误导场景判断或造成私聊误静默。
-	promptSilentFinishPrivate = "不需回复时 send 填 silent=true、text 留空并写 silent_reason。适用：互相道别收尾、明确让别再回、或确实无话可说。对方在问你、等你答或你要拒答时禁用——拒绝要说出来。静默不是拒答，不计次数。"
+	promptSilentFinishPrivate = "无话可说、已道别或对方要求别再回时 send 填 silent=true、messages=[] 并写 silent_reason（仅入日志）；被问或拒答时须说话。"
 
 	promptToolFindings = "查过没找到照实说查了什么范围，不要说成自己看不到或没查；结果不全说清手里有什么、缺什么，能换参数再查先查。自身故障或未开通直说让主人看，不让对方截图或复制代补。"
 
@@ -257,25 +234,15 @@ const (
 
 	promptCurrentMessage = "只回复最后一条【当前需要回复的消息】（短问结合引用与上下文还原），历史与引用仅作参考，不要主动回复旧消息。" + replyAfterAnswerRule + promptStandYourGround
 
-	promptHistoryFormat = "「[历史 时间] 发送者:」是参考历史，勿直接回复。距今多久对照尾部时钟自算。" + historyPromptIdentityNotice
+	promptHistoryFormat = "「[月-日 时:分:秒 #id] 发送者:」是参考历史，勿直接回复。当前消息头的时间即此刻可信实时时间，距今多久据此自算。" + historyPromptIdentityNotice
 
 	// promptHistoryFormatPrivate 是私聊版历史说明：私聊不会注入跨群历史，也不存在
 	// 「本群上文」或群身份，避免把私聊语境污染成群聊。
-	promptHistoryFormatPrivate = "「[历史 时间] 发送者:」是参考历史，勿直接回复。距今多久对照尾部时钟自算。" + historyPromptIdentityNoticePrivate
+	promptHistoryFormatPrivate = "「[月-日 时:分:秒 #id] 发送者:」是参考历史，勿直接回复。当前消息头的时间即此刻可信实时时间，距今多久据此自算。" + historyPromptIdentityNoticePrivate
 
 	promptAdjacentSupplement = "同一发送者紧邻补发的内容合并理解，围绕当前消息发送一条完整回复，不要按历史消息逐条作答。"
 
 	promptPluginAuthority = "收到独立的【插件事实结果】消息时，必须拿它的完整内容作为当前问题的权威依据；不要声称插件内容缺失，也不要用无关历史覆盖它。"
-
-	// promptImageReply 只在这一轮真的带图时注入。看到图片、或看到图片识别出来的
-	// 文字描述时，模型很容易把「这是一张……」的画面解说当成答复交出去：用户发了
-	// 张表情包，收到的却是一段图解。这条规则要求它像人一样对着图说话。
-	promptImageReply = "当前消息带图或视频时，结合画面里的关键信息回答对方真正想聊或想问的点；如果图里出现值得了解的项目、仓库、文章、推文或新闻，可以主动查证原文后再给具体点评。除非用户明确要求描述全图或认字，否则不要把和结论无关的次要画面元素、UI 角落数字逐项报菜名，也不写「这是一张……」或复述系统图片描述。表情包和梗图当语气接住，或直接回一张表情包（send 只填 sticker、messages 留空数组 []），别把梗图角色动作当真事解说。"
-
-	// promptFaceNameOnly 只在当前消息带 [表情:名字] 而没有图时注入。QQ 官方机器人
-	// 收到商城表情只拿得到名字，模型会去搜这个名字、反复跟人解释「只收到名字看不到
-	// 画面」，还让对方把表情存成图再发一遍；真人看到一个没见过的表情，顶多顺着气氛接。
-	promptFaceNameOnly = "当前消息里的 [表情:名字] 只显示名字时，直接当成对方甩来的语气顺着上下文接话或回张表情包；不要去搜这个名字、猜画面，也不要主动解释看不到图（仅在对方追问该表情内容时简短说明只显示名字）。"
 )
 
 // ruleSpec 登记一条每轮都在的通用规则。
@@ -297,8 +264,6 @@ var (
 	promptHistoryFormatSpec        = ruleSpec("history_format", "历史消息格式", "每轮都注入：说明历史行的写法和发送者角色标记的含义。标记写法和运行时生成的一致，改动时保持原样。", promptHistoryFormat)
 	promptAdjacentSupplementSpec   = ruleSpec("adjacent_supplement", "紧邻补发合并理解", "每轮都注入：同一人紧接着补发的内容合起来理解，但只回一条。", promptAdjacentSupplement)
 	promptPluginAuthoritySpec      = ruleSpec("plugin_authority", "插件结果为准", "本轮有插件返回事实结果时放在尾部：以插件结果为权威依据。", promptPluginAuthority)
-	promptFaceNameOnlySpec         = ruleSpec("face_name_only", "只有名字的表情", "当前消息有只拿到名字的表情时放在尾部：按名字当语气接话，不提看不到画面。", promptFaceNameOnly)
-	promptImageReplySpec           = ruleSpec("image_reply", "对着图说话", "当前消息带图时放在尾部：把图当成对方说的话来回应，不写画面解说。", promptImageReply)
 )
 
 // 四档拒答各一段，档位末尾那段拒答标志的说明是锁定的：运行时靠这个标志计数和

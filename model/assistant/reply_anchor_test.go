@@ -56,32 +56,30 @@ func TestReplyReferenceSkipsRecalledFollowUp(t *testing.T) {
 	}
 }
 
-// auto 档把触发消息和并进来的补充都列成候选，让模型挑回复第一句接的那条。
-func TestReplyDecorationPromptOffersEveryMergedMessage(t *testing.T) {
-	r, _ := replyAnchorTestRuntime(ReplyDecorationAuto)
+// auto 档通过消息头 message_id + send.reply_to 暴露触发消息和同轮补充消息 ID，不再在尾部发 <diana-quote> 候选清单。
+func TestReplyToFieldAndMessageHeadersOfferMergedMessages(t *testing.T) {
+	r, channel := replyAnchorTestRuntime(ReplyDecorationAuto)
 	ctx, root, follow := mergedReplyTurn(t, r)
 	root.replyQuoteCandidates = r.replyQuoteCandidates(ctx, root)
 
-	prompt := replyDecorationPrompt(r.effectiveConfigForEvent(root), root, nil)
-	rootAt := strings.Index(prompt, replyMarkerFor(root.MessageID))
-	followAt := strings.Index(prompt, replyMarkerFor(follow.MessageID))
-	if rootAt < 0 || followAt < 0 || rootAt > followAt {
-		t.Fatalf("auto prompt should list the trigger and the follow-up oldest first:\n%s", prompt)
+	cfg := r.effectiveConfigForEvent(root)
+	if !offersReplyToFinalizeField(cfg, root) {
+		t.Fatal("auto group reply should offer send.reply_to field")
 	}
-	if !strings.Contains(prompt, "opus 那版最难听」") || !strings.Contains(prompt, "第一句接的那一条") {
-		t.Fatalf("candidates should carry a snippet and the pick rule:\n%s", prompt)
+	cur := currentPromptText(root, root.RawMessage)
+	sup := proactiveTurnPromptTextAt(follow, follow.RawMessage, follow.Time, cfg.PromptOverrides)
+	if !strings.Contains(cur, "【message_id="+root.MessageID+"】") || !strings.Contains(sup, "【message_id="+follow.MessageID+"】") {
+		t.Fatalf("expected message_id tags on both root and supplement:\ncur=%s\nsup=%s", cur, sup)
 	}
-}
 
-// 没有补充时给出精简的当前消息引用标记，不列多条候选清单。
-func TestReplyDecorationPromptSingleCandidateUnchanged(t *testing.T) {
-	r, _ := replyAnchorTestRuntime(ReplyDecorationAuto)
-	root := directedGroupMessage("10001", "user", "我听到了")
-	root.replyQuoteCandidates = r.replyQuoteCandidates(context.Background(), root)
-
-	prompt := replyDecorationPrompt(r.effectiveConfigForEvent(root), root, nil)
-	if !strings.Contains(prompt, "本条引用标记："+replyMarkerFor(root.MessageID)) || strings.Contains(prompt, "本轮引用候选") {
-		t.Fatalf("single-message turn should keep the compact single-marker prompt:\n%s", prompt)
+	withFastSendTiming(t)
+	sendCtx, holder := withFinalizeReplyTo(ctx)
+	holder.set(follow.MessageID)
+	if err := r.send(sendCtx, root, "opus 这波编曲翻车了"); err != nil {
+		t.Fatalf("send() error = %v", err)
+	}
+	if len(channel.sent) != 1 || channel.sent[0].ReplyMessageID != follow.MessageID {
+		t.Fatalf("send.reply_to for merged follow-up was dropped: %#v", channel.sent)
 	}
 }
 

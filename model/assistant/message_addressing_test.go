@@ -124,9 +124,9 @@ func TestAddressingReachesRoutingAndFinalPromptWithoutLeakingIDs(t *testing.T) {
 	if !strings.Contains(string(raw), `"quoted_is_bot":false`) || !strings.Contains(string(raw), `"reply_target":"other"`) {
 		t.Fatalf("routing lost explicit false: %s", raw)
 	}
-	prompt := r.systemPromptWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, false, nil)
-	if !strings.Contains(prompt, `"reply_target":"other"`) || !strings.Contains(prompt, messageAddressingRule) {
-		t.Fatal("main reply missed recipient context")
+	_, tail := r.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, false, nil)
+	if strings.Contains(tail, "reply_target=other") || strings.Contains(tail, "【当前消息的对话对象】") {
+		t.Fatalf("main reply should not inject floating addressing block into tail: %q", tail)
 	}
 	scope := newIdentityPrivacyScope()
 	scope.registerEvent(event)

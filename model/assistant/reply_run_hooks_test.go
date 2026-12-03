@@ -73,11 +73,8 @@ func TestHeadIncludesPlatformRichTextAndKindSpecificCasualTake(t *testing.T) {
 		if strings.Contains(head, replyRichTextLayoutRule) != tc.wantRich {
 			t.Fatalf("%s/%s: rich text layout in head=%v, want %v", tc.platform, tc.kind, !tc.wantRich, tc.wantRich)
 		}
-		if strings.Contains(head, replyCasualTakeRule) != tc.wantGroup {
-			t.Fatalf("%s/%s: group casual take in head=%v, want %v", tc.platform, tc.kind, !tc.wantGroup, tc.wantGroup)
-		}
-		if strings.Contains(head, replyPrivateCasualTakeRule) != tc.wantPrivate {
-			t.Fatalf("%s/%s: private casual take in head=%v, want %v", tc.platform, tc.kind, !tc.wantPrivate, tc.wantPrivate)
+		if strings.Contains(head, "群聊口径：") || strings.Contains(head, "私聊口径：") {
+			t.Fatalf("%s/%s: legacy casual-take wall should no longer bloat head", tc.platform, tc.kind)
 		}
 	}
 }
@@ -86,8 +83,8 @@ func TestHumanlikeNaturalnessPromptContracts(t *testing.T) {
 	if !strings.Contains(casualVerificationExemptionRule, "硬翻历史记录") || !strings.Contains(casualVerificationExemptionRule, "精确时间差") || !strings.Contains(casualVerificationExemptionRule, "主动查证原文") {
 		t.Fatalf("casual verification rule should avoid history grep/timestamp math while encouraging exploration: %q", casualVerificationExemptionRule)
 	}
-	if !strings.Contains(replyConversationalIntentRule, "裸缩写") || !strings.Contains(replyCasualTakeRule, "裸缩写") {
-		t.Fatal("conversational intent and group casual rule should ask to disambiguate bare abbreviations without context")
+	if !strings.Contains(replyConversationalIntentRule, "裸缩写") {
+		t.Fatal("conversational intent rule should ask to disambiguate bare abbreviations without context")
 	}
 	if !strings.Contains(memorySummaryRulesPrompt, "口癖") || !strings.Contains(sessionThreadPromptPrefix, "旧口癖") {
 		t.Fatal("session thread rules must prevent speech quirks from leaking into standing group rules")

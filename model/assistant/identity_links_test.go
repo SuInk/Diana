@@ -627,10 +627,10 @@ func TestIdentityLinksMergeFavorabilityAndPrompt(t *testing.T) {
 	if r.linkedIdentityPrompt(stranger, r.effectiveConfigForEvent(stranger)) != "" {
 		t.Fatal("unlinked speakers get no linked-account line")
 	}
-	// 只进尾部：头部不随关联变化。
+	// 关联账号不再每轮动态注入系统提示词，头部和尾部均不随关联变化。
 	head, tail := r.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, r.relationshipPolicy(context.Background(), event), false, nil)
-	if strings.Contains(head, identityTestQQOwner) || !strings.Contains(tail, "QQ Alice（"+identityTestQQOwner+"）") {
-		t.Fatalf("linked accounts must live in the tail only")
+	if strings.Contains(head, identityTestQQOwner) || strings.Contains(tail, "QQ Alice（"+identityTestQQOwner+"）") {
+		t.Fatalf("linked accounts should not bloat per-turn system prompt")
 	}
 }
 
@@ -1000,11 +1000,8 @@ func TestUpdateUserMemoryAndReplyUseMergedLinkedProfile(t *testing.T) {
 		fullPrompt.WriteByte('\n')
 	}
 	promptText := fullPrompt.String()
-	if !strings.Contains(promptText, "当前好感度：78") {
-		t.Fatalf("chat prompt did not use merged favorability 78; got:\n%s", promptText)
-	}
-	if strings.Contains(promptText, "当前好感度：-17") {
-		t.Fatalf("chat prompt leaked raw unmerged favorability -17; got:\n%s", promptText)
+	if strings.Contains(promptText, "当前好感度：") {
+		t.Fatalf("dynamic favorability block should no longer be injected; got:\n%s", promptText)
 	}
 	if strings.Contains(promptText, "Asia/Tokyo") {
 		t.Fatalf("chat prompt must not auto-inject portrait timezone Asia/Tokyo; got:\n%s", promptText)

@@ -30,6 +30,7 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 		}
 		reactionEmoji := strings.TrimSpace(input.FinalizeFields[reactionFinalizeFieldName])
 		reactionTarget := strings.TrimSpace(input.FinalizeFields[reactionTargetFinalizeFieldName])
+		replyToTarget := strings.TrimSpace(input.FinalizeFields[replyToFinalizeFieldName])
 		stickerQuery := strings.TrimSpace(input.FinalizeFields[stickerFinalizeFieldName])
 		stickerOrder := strings.TrimSpace(input.FinalizeFields[stickerOrderFieldName])
 		rawText := strings.TrimSpace(input.Text)
@@ -78,7 +79,13 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 				if err := sendCtx.Err(); err != nil {
 					return err
 				}
-				if _, sendErr := r.sendGeneratedReplyWithMessageIDs(sendCtx, event, preparedText); sendErr != nil {
+				textCtx := sendCtx
+				if replyToTarget != "" {
+					var midReplyTo *finalizeReplyTo
+					textCtx, midReplyTo = withFinalizeReplyTo(sendCtx)
+					midReplyTo.set(replyToTarget)
+				}
+				if _, sendErr := r.sendGeneratedReplyWithMessageIDs(textCtx, event, preparedText); sendErr != nil {
 					return sendErr
 				}
 				delivered = true

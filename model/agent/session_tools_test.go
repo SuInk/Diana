@@ -24,7 +24,7 @@ func TestSessionToolDefinitionsAppendAndRestoreOnlyAllowedTools(t *testing.T) {
 		t.Fatal(got)
 	}
 	contracts := loader.loadedContracts(true, false)
-	if !strings.Contains(contracts, `"name":"rare"`) || !strings.Contains(contracts, `"name":"admin"`) {
+	if !strings.Contains(contracts, "- rare(") || !strings.Contains(contracts, "- admin(") {
 		t.Fatalf("restored contracts = %s", contracts)
 	}
 	member := newDeferredToolLoader(NewToolRegistry(&countingTool{name: "common"}, &countingTool{name: "rare"}), []string{"common"}, nil, nil)
@@ -75,7 +75,7 @@ func TestRunnerRestoresDiscoveredToolsOnNewRun(t *testing.T) {
 	}
 	found := false
 	for _, message := range messages[1 : len(messages)-1] {
-		if strings.Contains(message.Content, `"name":"rare"`) && strings.Contains(message.Content, `"inputSchema":`) {
+		if strings.Contains(message.Content, sharedContractsLead) && strings.Contains(message.Content, "- rare(") {
 			found = true
 			if message.Role != llm.RoleUser || message.Priority != llm.MessagePrioritySystem {
 				t.Fatalf("restored contract must stay inline and retain system budget priority: %#v", message)
@@ -111,21 +111,25 @@ func TestLoadedContractsSkipDescriptionTheCatalogAlreadyShows(t *testing.T) {
 		t.Fatalf("catalog = %s", loader.catalog())
 	}
 	descriptions := func(catalogShown bool) map[string]string {
-		var contracts []struct {
-			Name        string         `json:"name"`
-			Description *string        `json:"description"`
-			InputSchema map[string]any `json:"inputSchema"`
-		}
-		if err := json.Unmarshal([]byte(loader.loadedContracts(true, catalogShown)), &contracts); err != nil {
-			t.Fatal(err)
-		}
 		out := map[string]string{}
-		for _, contract := range contracts {
-			if contract.InputSchema == nil {
-				t.Fatalf("contract %s lost its inputSchema", contract.Name)
+		for _, line := range strings.Split(loader.loadedContracts(true, catalogShown), "\n") {
+			line = strings.TrimSpace(line)
+			if !strings.HasPrefix(line, "- ") {
+				continue
 			}
-			if contract.Description != nil {
-				out[contract.Name] = *contract.Description
+			paren := strings.IndexByte(line[2:], '(')
+			closeParen := strings.IndexByte(line, ')')
+			if paren <= 0 || closeParen <= 0 {
+				t.Fatalf("contract %q lost its signature", line)
+			}
+			name := strings.TrimSpace(line[2 : 2+paren])
+			after := strings.TrimSpace(line[closeParen+1:])
+			if strings.HasPrefix(after, ":") {
+				desc := strings.TrimSpace(strings.TrimPrefix(after, ":"))
+				if cut, _, ok := strings.Cut(desc, " | 参数:"); ok {
+					desc = strings.TrimSpace(cut)
+				}
+				out[name] = desc
 			}
 		}
 		return out

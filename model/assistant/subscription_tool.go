@@ -67,6 +67,10 @@ func newDianaSubscriptionTool(backends ...subscriptionBackend) *dianaSubscriptio
 
 func (t *dianaSubscriptionTool) Name() string { return dianaSubscriptionToolName }
 
+func (t *dianaSubscriptionTool) CatalogDescription() string {
+	return "管理持久化订阅（schedule 重复提醒或周期查询、rss 订阅；有仓库权限时含 github）"
+}
+
 func (t *dianaSubscriptionTool) kinds() []string {
 	kinds := make([]string, 0, len(t.backends))
 	for _, backend := range t.backends {

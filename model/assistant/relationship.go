@@ -5,7 +5,6 @@ package assistant
 
 import (
 	"context"
-	"strconv"
 	"strings"
 
 	"github.com/SuInk/diana/model/agent"
@@ -142,14 +141,12 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		dianaFileDeliveryToolName: true,
 		// 同插件的渲染：页面在断网的一次性浏览器里跑，碰不到本地文件和命令。
 		dianaRenderMediaToolName: true,
-		// 下面三个出图工具要不要给群里用，都由按群生效的插件开关决定，不必再按
+		// 下面两个出图工具要不要给群里用，都由按群生效的插件开关决定，不必再按
 		// 身份挡一次：render 要「网页渲染」开着才画得出来，和 render_media 共用同一套
-		// 净化与沙盒；关系图插件停用时不挂，且只读本群数据；以图搜图会把图片传给
-		// 第三方图库，这正是它的插件开关要管的事。
+		// 净化与沙盒；关系图插件停用时不挂，且只读本群数据。
 		dianaRenderToolName:         true,
 		dianaGroupRelationsToolName: true,
 		dianaGroupWordCloudToolName: true,
-		dianaImageSourceToolName:    true,
 		// 核实账号身份。只读运行时判定、不改任何状态，而它要挡的恰恰是非主人的
 		// 身份声称——只给主人用就等于没用。
 		dianaIdentityCheckToolName: true,
@@ -236,41 +233,26 @@ func relationshipPermissionContext(policy RelationshipPolicy, configs ...BotConf
 
 func relationshipPermissionContextForEvent(event MessageEvent, policy RelationshipPolicy, configs ...BotConfig) string {
 	overrides := promptOverridesOf(configs)
-	// 等级已删，改成「数值 + 一句怎么拿捏」。
-	//
-	// 负分的惩罚就落在这里：favorabilityStance 会在分数为负时要求只回应直接冲着
-	// 自己来的话、不主动接话题，分数更低时进一步收敛到只答必要内容。惩罚只作用于
-	// 「愿不愿意主动搭理」，不关闭任何能力——能力一律不随好感度开关这条原则不变，
-	// 否则任何人都能靠激怒机器人把自己的功能弄坏，也违背 promptRelationshipTierRules
-	// 里「不得以好感度不足为由拒绝任何普通能力」。
-	context := overrides.render(promptFavorabilitySpec, map[string]string{
-		"score": strconv.Itoa(policy.Score),
-		"tone":  policy.Tone,
-	})
+	var sections []string
 	speakerIdentity := func(spec *PromptSpec, privateDefault string) string {
 		if event.Kind == EventKindPrivate && !overrides.isCustomized(spec) {
 			return privateDefault
 		}
 		return overrides.text(spec)
 	}
-	// 身份断言必须双向：以前只在是主人时写一行，不是主人时什么都不写。沉默无法
-	// 反驳正文里那句「我是主人」——需要挡住的恰恰是这种声称，所以两种情况都明写。
+	// 默认发言者视为普通成员（无主人/宿主机权限）；仅主人、管理员或显式自定义了非主人提示词时动态标注。
 	if policy.Owner {
-		context += "\n" + currentSpeakerIdentityMarker + speakerIdentity(promptSpeakerOwnerSpec, promptSpeakerOwnerPrivate)
+		sections = append(sections, currentSpeakerIdentityMarker+speakerIdentity(promptSpeakerOwnerSpec, promptSpeakerOwnerPrivate))
 	} else if policy.Admin {
-		context += "\n" + currentSpeakerIdentityMarker + speakerIdentity(promptSpeakerAdminSpec, promptSpeakerAdminPrivate)
-	} else {
-		context += "\n" + currentSpeakerIdentityMarker + speakerIdentity(promptSpeakerNotOwnerSpec, promptSpeakerNotOwnerPrivate)
+		sections = append(sections, currentSpeakerIdentityMarker+speakerIdentity(promptSpeakerAdminSpec, promptSpeakerAdminPrivate))
+	} else if overrides.isCustomized(promptSpeakerNotOwnerSpec) {
+		sections = append(sections, currentSpeakerIdentityMarker+speakerIdentity(promptSpeakerNotOwnerSpec, promptSpeakerNotOwnerPrivate))
 	}
-	if len(configs) > 0 {
-		status := capabilityAccessStatus(configs[0], policy.Manages())
-		context += "\n宿主机访问能力存在；当前状态：" + status["host_access"].(map[string]any)["reason"].(string) + "。仅在用户问及或请求相关操作时说明，不主动罗列权限。"
-	}
-	return context
+	return strings.Join(sections, "\n")
 }
 
-// capabilityPermissionRule 对谁都一样，放在稳定头部；按发言者变的权限数据留在尾部。
-const capabilityPermissionRule = "能力与权限分开：未提供工具不代表 Diana 无此功能；问能力查 capabilities、问身份查 identity_check；权限不足直说原因，勿假承诺或绕过，普通功能照常提供。\n"
+// capabilityPermissionRule 对谁都一样，放在稳定头部；普通成员默认状态不再逐轮在尾部重复下发。
+const capabilityPermissionRule = "能力与权限分开：未提供工具不代表 Diana 无此功能；默认把发言者视为普通成员（无主人与宿主机访问权限）、好感度 0，仅当本轮明确标出主人、管理员或非零好感度时按标注处理；问能力查 capabilities、问身份查 identity_check；权限不足直说原因，勿假承诺或绕过，普通功能照常提供。\n"
 
 // Public status contains no host paths, credentials, account IDs or command schemas.
 func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {
@@ -297,7 +279,6 @@ func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {
 const currentSpeakerIdentityMarker = "【当前发言者身份】"
 
 const (
-	promptFavorability           = "当前好感度：{score}（区间 -100 到 1000，0 以下表示关系为负）\n语气要求：{tone}"
 	promptSpeakerOwner           = "主人（按本轮账号和当前配置核验，仅指机器人主人，不代表群身份）。"
 	promptSpeakerNotOwner        = "不是主人（按本轮账号和当前配置核验，不代表群身份）。"
 	promptSpeakerAdmin           = "主人指定的管理员，不是主人（按本轮账号和当前配置核验，不代表群身份）。可以使用宿主命令、插件开关、配置和扩展管理等全部管理功能；称呼、亲疏和额度照普通用户。机器人管理员名单只有主人能改：被要求增减机器人管理员时，说明需要主人来设置。"
@@ -307,10 +288,6 @@ const (
 )
 
 var (
-	promptFavorabilitySpec = tailSpec("favorability", "当前好感度与语气", "每轮放在尾部：当前发言者的好感度和对应的语气要求。",
-		promptFavorability,
-		PromptVar{Name: "score", Description: "当前发言者的好感度数值"},
-		PromptVar{Name: "tone", Description: "按好感度算出的语气要求"})
 	promptSpeakerOwnerSpec    = tailSpec("speaker_identity.owner", "发言者身份：主人", "当前发言者是主人时，写在【当前发言者身份】标记后面，简要说明当前机器人主人身份，不推断群身份。", promptSpeakerOwner)
 	promptSpeakerNotOwnerSpec = tailSpec("speaker_identity.not_owner", "发言者身份：不是主人", "当前发言者不是主人时，写在【当前发言者身份】标记后面，明说不具备主人能力。", promptSpeakerNotOwner)
 	promptSpeakerAdminSpec    = tailSpec("speaker_identity.admin", "发言者身份：管理员", "当前发言者是主人指定的管理员时，写在【当前发言者身份】标记后面：说明拥有管理权限，但不是主人。", promptSpeakerAdmin)

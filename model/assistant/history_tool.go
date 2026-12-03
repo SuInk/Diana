@@ -238,6 +238,12 @@ func (t *dianaChatHistoryTool) Name() string {
 
 func (t *dianaChatHistoryTool) CodeModeParallel() bool { return true }
 
+func (t *dianaChatHistoryTool) CollapseCatalogSignature() bool { return true }
+
+func (t *dianaChatHistoryTool) CatalogDescription() string {
+	return "读取本地聊天记录或群发言/表情/撤回统计；引用指代、上文不够或问长期历史时必先查（勿说看不到，最近几十条已在上下文勿重读，对方说时间才限时）"
+}
+
 func (t *dianaChatHistoryTool) Description() string {
 	// 照参考 bot（mizorewww/pi-extension-telegram-agent 的 tg_messages）写：一个工具、
 	// 筛选条件叠加取交集、给可照抄的参数示例。以前要先选 operation，一次只能做一件事，

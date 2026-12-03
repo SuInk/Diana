@@ -51,6 +51,12 @@ func (t *dianaNotebookTool) Name() string {
 	return dianaNotebookToolName
 }
 
+func (t *dianaNotebookTool) CollapseCatalogSignature() bool { return true }
+
+func (t *dianaNotebookTool) CatalogDescription() string {
+	return "维护笔记本（梗黑话、群规、偏好、事件、待办、人物）；命中自动注入，有人解释新说法或异义时不等吩咐就 upsert，问词义或翻本子时 get/list"
+}
+
 func (t *dianaNotebookTool) Description() string {
 	// 以前这些写在系统提示词 promptToolNotebook 里；只写「可以查笔记本」的话，模型会查
 	// 不会写，更不会改，所以「不等吩咐就记」「一个人说不对先记成补充」都要写明。

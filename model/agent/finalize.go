@@ -218,7 +218,7 @@ func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolD
 	}
 	return llm.ToolDefinition{
 		Name:        finalizeToolName,
-		Description: "发消息给对方，发完本轮即结束，一轮只发这一次；按气泡把内容放进 messages 数组（每项一条消息，项内换行不拆），一次写全、勿只发开场一句。要查、要做的先调工具再 send；同一步有其他工具时 send 不会发。调用旁的正文不会发出。按原说法条件核对外部事实，有冲突先纠正，缺证据只说未确认；不补未读到的工具名、委托或并发机制。具体技术、能力、版本与价格先搜核实；未读自身实现时架构建议写成条件。",
+		Description: "发消息给对方，发完本轮即结束，一轮只发这一次；按气泡把内容放进 messages 数组（每项一条消息，项内换行不拆），一次写全、勿只发开场一句。要查、要做的先调工具再 send；同一步有其他工具时 send 不会发，调用旁的正文不会发出。",
 		Parameters:  toolObjectSchema(required, properties),
 		// 畸形的收尾是唯一一种必然要花掉一整轮修复的协议错误，值得在解码层约束。
 		Strict: true,

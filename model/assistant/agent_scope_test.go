@@ -179,7 +179,7 @@ func TestReplyToUsesSingleAgentDecisionWithoutPreRouter(t *testing.T) {
 	}
 	foundProtocol := false
 	for _, message := range provider.replyRequest.Messages {
-		if strings.Contains(message.Content, "Diana 的内置 Agent") && strings.Contains(message.Content, `{"action":"tool"`) {
+		if strings.Contains(message.Content, "Diana 的内置 Agent") && strings.Contains(message.Content, "本轮最后一步必须是 send") {
 			foundProtocol = true
 		}
 	}
