@@ -325,7 +325,7 @@ export interface BotProfileConfig extends SendRetrySettings {
     reasoning_effort?: string;
   }>;
   model_recovery_policy?: ModelRecoveryPolicy;
-  /** 空转检测与回复疲劳共用开关；累计空转达到阈值后是否暂停由临时响应屏蔽决定；默认开启。 */
+  /** 空转检测开关；累计空转达到阈值后是否暂停由临时响应屏蔽决定；默认开启。 */
   bot_reply_loop_detection_enabled?: boolean;
   /** 仅兼容旧配置；运行时不再执行发送前语义去重。 */
   reply_semantic_dedup_enabled?: boolean;
@@ -336,8 +336,6 @@ export interface BotProfileConfig extends SendRetrySettings {
   reply_suppression_max_minutes?: number;
   /** 30 分钟内判中几次空转就屏蔽；0 或缺省用默认 3。 */
   bot_reply_loop_threshold?: number;
-  /** 回复疲劳攒到多少算满，满了才问这条还回不回；0 或缺省用默认 1.0，不设上限。 */
-  reply_fatigue_limit?: number;
   /** 30 分钟内拒答几次就屏蔽；0 或缺省用默认 4。 */
   reply_refusal_threshold?: number;
   /** 机器人级账号安全审核总开关；开启后主动和直接回复都审核，关闭后都不审核。 */

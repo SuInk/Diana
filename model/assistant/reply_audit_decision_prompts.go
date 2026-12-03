@@ -29,7 +29,7 @@ type auditDecisionPrompts struct {
 var auditDecisionPromptsByKey = registerAuditDecisionPrompts()
 
 func registerAuditDecisionPrompts() map[string]auditDecisionPrompts {
-	full := replyAuditDecisionSpec(replyAuditNeed{Quality: true, AccountSafety: true, Loop: true, Density: &replyDensity{}, Closing: true, Fatigue: true})
+	full := replyAuditDecisionSpec(replyAuditNeed{AccountSafety: true, Loop: true, Density: &replyDensity{}, Closing: true})
 	byKey := make(map[string]auditDecisionPrompts, len(full.Questions))
 	for _, q := range full.Questions {
 		base := auditDecisionPromptPrefix + q.Key

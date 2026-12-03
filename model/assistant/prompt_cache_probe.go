@@ -448,7 +448,6 @@ func isSharedPrefixPromptCachePurpose(purpose string) bool {
 		"reply_compression",
 		"reply_tone",
 		PurposeBotReplyLoop,
-		PurposeReplyFatigueGate,
 		PurposeForwardContentSafety,
 		PurposeOutboundImageSafety:
 		return true

@@ -229,31 +229,31 @@ func TestRuleChatChanceAdjustsByLocalSignals(t *testing.T) {
 	current := msg("cur", "u1", 0, "")
 	// 一段普通节奏：三个人隔几十秒说一句，上一条 40 秒前。
 	normal := []MessageEvent{msg("a", "u2", 200, "x"), msg("b", "u3", 120, "y"), msg("c", "u2", 40, "z")}
-	chance := func(text string, history []MessageEvent, fatigue float64) float64 {
-		got, _ := ruleChatChance(30, current, text, history, "bot", fatigue, defaultReplyFatigueLimit, now)
+	chance := func(text string, history []MessageEvent) float64 {
+		got, _ := ruleChatChance(30, current, text, history, "bot", now)
 		return got
 	}
 
-	if got := chance("今天食堂的菜还行", normal, 0); math.Abs(got-0.3) > 1e-9 {
+	if got := chance("今天食堂的菜还行", normal); math.Abs(got-0.3) > 1e-9 {
 		t.Fatalf("plain message should keep base chance, got %v", got)
 	}
 	for _, text := range []string{"今天去哪吃饭？", "有人在吗", "你呢~"} {
-		if got := chance(text, normal, 0); got <= 0.3 {
+		if got := chance(text, normal); got <= 0.3 {
 			t.Fatalf("question %q should raise chance, got %v", text, got)
 		}
 	}
 	for _, text := range []string{"哈哈哈", "hhhh", "666", "好的", "[图片]", "😂😂😂", "👍🏻", "草。", "OK!"} {
-		if got := chance(text, normal, 0); got >= 0.3 {
+		if got := chance(text, normal); got >= 0.3 {
 			t.Fatalf("low-content %q should lower chance, got %v", text, got)
 		}
 	}
-	if got := chance("下班了", normal, 0); math.Abs(got-0.3) > 1e-9 {
+	if got := chance("下班了", normal); math.Abs(got-0.3) > 1e-9 {
 		t.Fatalf("three distinct characters is not low content, got %v", got)
 	}
-	if got := chance("今天食堂的菜还行", nil, 0); got <= 0.3 {
+	if got := chance("今天食堂的菜还行", nil); got <= 0.3 {
 		t.Fatalf("first message after silence should raise chance, got %v", got)
 	}
-	if got := chance("今天食堂的菜还行", []MessageEvent{msg("old", "u2", 900, "x")}, 0); got <= 0.3 {
+	if got := chance("今天食堂的菜还行", []MessageEvent{msg("old", "u2", 900, "x")}); got <= 0.3 {
 		t.Fatalf("quiet gap should raise chance, got %v", got)
 	}
 
@@ -261,55 +261,44 @@ func TestRuleChatChanceAdjustsByLocalSignals(t *testing.T) {
 	for i := 0; i < 23; i++ {
 		busy = append(busy, msg(fmt.Sprintf("b%d", i), fmt.Sprintf("u%d", 2+i%5), int64(100-i*4), "刷"))
 	}
-	if got := chance("今天食堂的菜还行", busy, 0); math.Abs(got-0.3*0.25) > 1e-9 {
+	if got := chance("今天食堂的菜还行", busy); math.Abs(got-0.3*0.25) > 1e-9 {
 		t.Fatalf("24 messages in 2 minutes should scale to 6/24, got %v", got)
 	}
 
 	duo := []MessageEvent{msg("d1", "u2", 60, "x"), msg("d2", "u1", 45, "y"), msg("d3", "u2", 30, "z")}
-	if got := chance("今天食堂的菜还行", duo, 0); got >= 0.3 {
+	if got := chance("今天食堂的菜还行", duo); got >= 0.3 {
 		t.Fatalf("two-person exchange should lower chance, got %v", got)
 	}
 
 	// 机器人刚回了 u1，u1 没引用、接着说：接着跟机器人对话。
 	partner := []MessageEvent{msg("p1", "u2", 100, "x"), msg("p2", "u1", 60, "那个怎么弄"), bot("p3", 40), msg("p4", "u3", 20, "插一句")}
-	if got := chance("1TB", partner, 0); math.Abs(got-0.75) > 1e-9 {
+	if got := chance("1TB", partner); math.Abs(got-0.75) > 1e-9 {
 		t.Fatalf("continuing a conversation with the bot should reach 2.5x, got %v", got)
 	}
 	// 机器人引用了 u1 回复：即使中间最近的真人是别人，也认 u1。
 	quotedBot := bot("q2", 30)
 	quotedBot.Quoted = &QuotedMessage{UserID: "u1"}
-	if got := chance("1TB", []MessageEvent{msg("q1", "u2", 50, "x"), quotedBot}, 0); got <= 0.6 {
+	if got := chance("1TB", []MessageEvent{msg("q1", "u2", 50, "x"), quotedBot}); got <= 0.6 {
 		t.Fatalf("bot quoting this user should count as continuation, got %v", got)
 	}
 	// 机器人刚说过话，但回的是别人：只略微抬高。
 	other := []MessageEvent{msg("o1", "u3", 200, "x"), msg("o2", "u2", 60, "y"), bot("o3", 30)}
-	if got := chance("今天食堂的菜还行", other, 0); got <= 0.3 || got > 0.4 {
+	if got := chance("今天食堂的菜还行", other); got <= 0.3 || got > 0.4 {
 		t.Fatalf("bot spoke to someone else should only nudge chance, got %v", got)
 	}
 	// 太久以前的对话不算。
 	stale := []MessageEvent{msg("s1", "u1", 400, "x"), bot("s2", 300), msg("s3", "u2", 100, "y")}
-	if got := chance("今天食堂的菜还行", stale, 0); math.Abs(got-0.3) > 1e-9 {
+	if got := chance("今天食堂的菜还行", stale); math.Abs(got-0.3) > 1e-9 {
 		t.Fatalf("stale conversation should not count, got %v", got)
 	}
 
-	if got := chance("今天食堂的菜还行", normal, 1); got >= 0.3*0.31 {
-		t.Fatalf("full fatigue should cut chance to 30%%, got %v", got)
-	}
-	// 疲劳按机器人的阈值归一化：阈值 3 时 1.5 只算半满，压到 65%；攒到 3 才压到底。
-	if got, _ := ruleChatChance(30, current, "今天食堂的菜还行", normal, "bot", 1.5, 3, now); math.Abs(got-0.3*0.65) > 1e-9 {
-		t.Fatalf("fatigue 1.5 under limit 3 should cut chance to 65%%, got %v", got)
-	}
-	if got, _ := ruleChatChance(30, current, "今天食堂的菜还行", normal, "bot", 3, 3, now); math.Abs(got-0.3*0.3) > 1e-9 {
-		t.Fatalf("fatigue at limit 3 should cut chance to 30%%, got %v", got)
-	}
-
-	if got := chance("今天去哪吃饭？", nil, 0); got > 0.6+1e-9 {
+	if got := chance("今天去哪吃饭？", nil); got > 0.6+1e-9 {
 		t.Fatalf("chance must be capped at twice the base, got %v", got)
 	}
-	if got, _ := ruleChatChance(100, current, "哈哈", busy, "bot", 1, defaultReplyFatigueLimit, now); got != 1 {
+	if got, _ := ruleChatChance(100, current, "哈哈", busy, "bot", now); got != 1 {
 		t.Fatalf("100%% means always, got %v", got)
 	}
-	if got, _ := ruleChatChance(0, current, "在吗？", nil, "bot", 0, defaultReplyFatigueLimit, now); got != 0 {
+	if got, _ := ruleChatChance(0, current, "在吗？", nil, "bot", now); got != 0 {
 		t.Fatalf("0%% means never, got %v", got)
 	}
 }

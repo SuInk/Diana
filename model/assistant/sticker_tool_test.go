@@ -90,7 +90,7 @@ func (s *stickerHistoryStore) ListRecentStickerEvents(_ context.Context, query S
 
 func TestDefaultPluginManagerIncludesStickerSender(t *testing.T) {
 	state, ok := NewDefaultPluginManager().Get(stickerPluginID)
-	if !ok || !state.Enabled || !state.Manifest.BuiltIn || state.Manifest.Version != "0.2.5" {
+	if !ok || !state.Enabled || !state.Manifest.BuiltIn || state.Manifest.Version != "0.2.6" {
 		t.Fatalf("sticker plugin state=%#v ok=%v", state, ok)
 	}
 	if len(state.Manifest.Settings) != 8 {
@@ -192,17 +192,6 @@ func TestStickerToolKeepsCandidatesForSemanticSelectionWithoutLiteralMatch(t *te
 	}
 	if !strings.Contains(output, `"action":"not_sent"`) || !strings.Contains(output, "sticker_id") {
 		t.Fatalf("semantic direct send should require search selection: %s", output)
-	}
-}
-
-func TestRankStickerCandidatesPrefersSemanticMatchOverRecency(t *testing.T) {
-	candidates := []stickerCandidate{
-		{ID: "recent", Summary: "动画表情", EventTime: 20},
-		{ID: "semantic", Summary: "抱抱", EventTime: 10, SemanticScore: 80},
-	}
-	rankStickerCandidates(candidates, "她今天很难过，安慰一下", 100)
-	if candidates[0].ID != "semantic" || candidates[0].Score != 80 {
-		t.Fatalf("semantic ranking=%#v", candidates)
 	}
 }
 
@@ -316,18 +305,6 @@ func TestOutboundTurnRecordsImageSourcesWithinLimit(t *testing.T) {
 	turn.recordSentMessage(OutgoingMessage{ImageURLs: many})
 	if got := turn.delivery(); len(got.Media) != maxOutboundMediaPerTurn || got.Images != 3+len(many) {
 		t.Fatalf("media = %d images = %d", len(got.Media), got.Images)
-	}
-}
-
-// 主回复的 ctx 带着 reply 用途；检索的 embedding 不能照抄，否则 embedding 模型会被
-// 当成主对话模型。只有调用方显式指定时才换成自己的用途。
-func TestSemanticSearchPurposeDoesNotInheritReply(t *testing.T) {
-	ctx := withLLMUsagePurpose(context.Background(), "reply")
-	if got := semanticSearchPurpose(ctx); got != "semantic_search" {
-		t.Fatalf("purpose = %q", got)
-	}
-	if got := semanticSearchPurpose(withSemanticSearchPurpose(ctx, "sticker_search")); got != "sticker_search" {
-		t.Fatalf("purpose = %q", got)
 	}
 }
 

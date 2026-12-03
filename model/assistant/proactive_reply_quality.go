@@ -59,11 +59,6 @@ type proactiveReplyQualityDecision struct {
 	StopRequested       bool
 	ClosingConfidence   float64
 	ClosingReason       string
-	// Exchange* 是回复疲劳的打分：这一来一回的新意和目的。两项都答了才算数，
-	// 缺一项当没打分，既不拦也不累加。见 reply_fatigue.go。
-	ExchangeNovelty float64
-	ExchangePurpose float64
-	ExchangeScored  bool
 }
 
 // closingCounts / stopCounts 给收尾两项加同一道置信度门槛。少答一句的代价
@@ -101,12 +96,7 @@ func (decision proactiveReplyQualityDecision) loopDecision() botReplyLoopAIDecis
 	return loop
 }
 
-type proactiveReplyQualityRejectedError struct {
-	reason string
-}
-
-// replyAccountSafetyRejectedError 和表达质量的拒绝分开，好在事件详情里区分
-// 「这条说得不好」和「这条发出去会出事」。
+// replyAccountSafetyRejectedError 表示回复未通过账号安全审核。
 type replyAccountSafetyRejectedError struct {
 	reason string
 }
@@ -114,13 +104,6 @@ type replyAccountSafetyRejectedError struct {
 func (e *replyAccountSafetyRejectedError) Error() string {
 	if e == nil || strings.TrimSpace(e.reason) == "" {
 		return "回复未通过账号安全审核，已保持沉默"
-	}
-	return e.reason
-}
-
-func (e *proactiveReplyQualityRejectedError) Error() string {
-	if e == nil || strings.TrimSpace(e.reason) == "" {
-		return "主动回复答案未通过准确度审核，已保持沉默"
 	}
 	return e.reason
 }
@@ -185,9 +168,6 @@ func replyAuditAppendix(need replyAuditNeed) string {
 	if need.Closing || need.GroupStop {
 		items = append(items, "收尾（closing_check：按系统提示词说明输出 conversation_closing、stop_requested、closing_confidence，判 true 时加 closing_reason）")
 	}
-	if need.Fatigue {
-		items = append(items, "疲劳打分（exchange_check：按系统提示词说明输出 exchange_novelty、exchange_purpose）")
-	}
 	if len(items) == 0 {
 		return ""
 	}
@@ -225,16 +205,6 @@ stop_requested=true：对方明确要求你别再回（「别回了」「睡了�
 输出 "conversation_closing"、"stop_requested" 和 "closing_confidence"（0 到 1；都为 false 时表示对话还在继续的把握）；判 true 时加一句 "closing_reason"。`,
 })
 
-var promptReplyAuditExchangeSpec = registerPrompt(PromptSpec{
-	Key:   "audit.exchange",
-	Group: PromptGroupAudit,
-	Title: "发送前审核 · 回复疲劳打分",
-	Usage: "最近刚回过这个人（带了 exchange_check）时追加：给这一轮来回的新意和目的打分，攒回复疲劳用。",
-	Default: `疲劳打分（exchange_check）：评的是当前这一轮（original_message 加 candidate_reply），前几轮参考近期消息，不影响其它各项。
-输出 "exchange_novelty"（0 到 1）：这一轮相对前几轮带来多少新东西（新信息、新问题、新进展、新话题）；换个说法重复、接同一个梗、自嘲、互夸、寒暄都算低。
-输出 "exchange_purpose"（0 到 1）：这串来回是否在推进一件具体的事（提问求答、解题、查资料、做事、下棋）；纯闲聊接梗、斗嘴、续剧情为低，对方这句在明确提问或提出请求时给高分。`,
-})
-
 func replyControlIntentFromAudit(decision proactiveReplyQualityDecision) replyControlIntent {
 	return replyControlIntent{RefuseCurrent: decision.CountRefusal && decision.RefusalConfidence >= replyRefusalAuditConfidence}
 }
@@ -263,7 +233,6 @@ func replyQualityPromptForConfig(cfg BotConfig) string {
 		cfg.prompt(promptReplyAuditLoopSpec),
 		cfg.prompt(promptReplyAuditPurposelessSpec),
 		cfg.prompt(promptReplyAuditClosingSpec),
-		cfg.prompt(promptReplyAuditExchangeSpec),
 	}, "\n\n")
 	return prompt
 }
@@ -400,9 +369,6 @@ func (r *Runtime) runReplyAudit(ctx context.Context, event MessageEvent, input, 
 	if need.Closing || need.GroupStop {
 		fields["closing_check"] = true
 	}
-	if need.Fatigue {
-		fields["exchange_check"] = true
-	}
 	payload, err := json.Marshal(fields)
 	if err != nil {
 		return proactiveReplyQualityDecision{}, fmt.Errorf("编码审核上下文: %w", err)
@@ -466,8 +432,6 @@ func (r *Runtime) auditReplyAccountSafety(ctx context.Context, event MessageEven
 // 一项需要就跑这一次，一项都不需要就完全跳过。以前空转判断自己占一次调用，
 // 真机实测约 2500 毫秒——同一对输入付两次钱，没有道理。
 type replyAuditNeed struct {
-	// Quality 保留为协议兼容字段，但运行时不再启用准确度门禁。
-	Quality bool
 	// AccountSafety 和触发方式无关，由配置开关决定。
 	AccountSafety bool
 	// Loop 是空转判断，默认开启，只在这条消息够得上循环候选时才需要。
@@ -493,27 +457,24 @@ type replyAuditNeed struct {
 	// Density 表示机器人回这个账号回得很密、对方又被标记为机器人，要额外判这一串来回
 	// 有没有明确目的。其他账号不问：斗嘴、调侃来调侃去在群聊里再正常不过，线上被这一项
 	// 暂停的真人就是这么来的。
-	Density *replyDensity
-	// Fatigue 是回复疲劳：顺带给这一来一回的新意和目的打分，疲劳攒满且没目的时不发。
-	// 只对正常生成的回复、非主人账号打。
-	Fatigue   bool
+	Density   *replyDensity
 	candidate botReplyLoopCandidate
 }
 
 // blocksSend 报告这一轮有没有决定当前这条发不发的判断。空转只有判中就达到暂停阈值
 // 的那一轮才拦当前这条，其余轮次判中也只是计数。
 func (need replyAuditNeed) blocksSend() bool {
-	return need.Quality || need.AccountSafety || need.Closing || need.LoopAtThreshold
+	return need.AccountSafety || need.Closing || need.LoopAtThreshold
 }
 
-func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig, proactive bool) replyAuditNeed {
+func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig, _ bool) replyAuditNeed {
 	// 主人和管理员发来的消息不审：账号安全、空转、收尾和叫停都不判，回复不等审核。
 	if cfg.IsManagerEvent(event) {
 		return replyAuditNeed{}
 	}
-	proactive = proactive && !explicitlyRepliesToBot(event, cfg)
 	// 发送前审核只有开和关两档：开着就覆盖主动和直接回复，群配置可单独覆盖。
-	accountSafety := boolValue(cfg.ReplySafetyMasterEnabled, true)
+	// Telegram 平台默认关闭，其他平台默认开启。
+	accountSafety := boolValue(cfg.ReplySafetyMasterEnabled, defaultReplySafetyMasterEnabled(firstNonEmpty(cfg.Platform, event.Platform)))
 	if cfg.groupReplyAccountSafetyAuditOverride != nil {
 		accountSafety = *cfg.groupReplyAccountSafetyAuditOverride
 	}
@@ -522,7 +483,6 @@ func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig
 		accountSafety = false
 	}
 	need := replyAuditNeed{
-		Quality:       proactive,
 		AccountSafety: accountSafety,
 	}
 	// 已经在暂停期里就不用再判：这条本来也走不到发送。
@@ -612,15 +572,10 @@ func (r *Runtime) planReplyAudit(ctx context.Context, event MessageEvent, input,
 		return prepared
 	}
 	need := r.replyAuditNeed(event, input, cfg, proactive)
-	// replyDensityApplies 已经把主人、空转检测开关和机器人自己排除在外。疲劳打分只搭
-	// 其它几项的车，或者最近刚回过这个人时才问：一段对话的第一句谈不上疲劳，不为它
-	// 单独发起一次审核。
-	need.Fatigue = replyFatigueAuditWanted(ctx) && r.replyDensityApplies(event) &&
-		(need.Quality || need.AccountSafety || need.Loop || need.Closing || r.replyDensityRecent(event, time.Now()) > 0)
 	prepared.need = need
-	// 群叫停只搭车，不单独发起一次审核：账号安全默认开着，群回复几乎都会跑这一次；
+	// 群叫停只搭车，不单独发起一次审核：账号安全开着或空转触发时顺带判；
 	// 管理员把审核全关了，就不为这一项额外花钱。
-	if !need.Quality && !need.AccountSafety && !need.Loop && !need.Closing && !need.Fatigue {
+	if !need.AccountSafety && !need.Loop && !need.Closing {
 		prepared.skip = true
 	}
 	return prepared
@@ -631,7 +586,7 @@ func (r *Runtime) runPreparedReplyAudit(ctx context.Context, event MessageEvent,
 	need, input, reply := prepared.need, prepared.input, prepared.reply
 	ctx = withLLMUsagePurpose(ctx, PurposeReplySendAudit)
 	evidence := botReplyLoopEvidence{}
-	if need.Loop || need.Fatigue {
+	if need.Loop {
 		evidence = r.collectBotReplyLoopEvidence(event, r.sessionHistory(event))
 	}
 	markReplyStage(ctx, replyStageAuditStarted, time.Now())
@@ -641,7 +596,7 @@ func (r *Runtime) runPreparedReplyAudit(ctx context.Context, event MessageEvent,
 }
 
 // runDeferredReplyAudit 在回复发出之后补跑挪后的审核，把结论落到之后的消息上：
-// 空转够了就暂停并发提示，群叫停记静默窗口，疲劳和拒答计数补记一次。refused 表示
+// 空转够了就暂停并发提示，群叫停记静默窗口，拒答计数补记一次。refused 表示
 // 发送时已经按拒答计过，这里不再重复计。
 func (r *Runtime) runDeferredReplyAudit(ctx context.Context, event MessageEvent, cfg BotConfig, prepared preparedReplyAudit, reply string, refused bool) {
 	ctx = context.WithoutCancel(ctx)
@@ -652,8 +607,8 @@ func (r *Runtime) runDeferredReplyAudit(ctx context.Context, event MessageEvent,
 		// 空转判到时这里返回 errReplyLoopDetected：这一条已经发出去了，暂停只管之后。
 		intent, _ := r.applyReplyAudit(ctx, event, cfg, prepared)
 		intent.RefuseCurrent = intent.RefuseCurrent && !refused
-		if intent.fatigue.Scored || intent.RefuseCurrent {
-			r.applyReplyControlAfterSend(withReplySuppressionSendGuard(ctx), event, reply, replyControlIntent{RefuseCurrent: intent.RefuseCurrent, fatigue: intent.fatigue})
+		if intent.RefuseCurrent {
+			r.applyReplyControlAfterSend(withReplySuppressionSendGuard(ctx), event, reply, replyControlIntent{RefuseCurrent: intent.RefuseCurrent})
 		}
 	}()
 }
@@ -665,9 +620,6 @@ func (r *Runtime) applyReplyAudit(ctx context.Context, event MessageEvent, cfg B
 	}
 	need, decision := prepared.need, prepared.decision
 	if err := prepared.err; err != nil {
-		if need.Quality {
-			return replyControlIntent{}, &proactiveReplyQualityRejectedError{reason: fmt.Sprintf("主动回复答案审核失败，已保持沉默：%v", err)}
-		}
 		log.Printf("diana reply audit skipped: %v", err)
 		return replyControlIntent{}, nil
 	}
@@ -682,9 +634,6 @@ func (r *Runtime) applyReplyAudit(ctx context.Context, event MessageEvent, cfg B
 	}
 	if need.GroupStop {
 		r.applyGroupStopVerdict(ctx, event, decision, time.Now())
-	}
-	if need.Fatigue {
-		intent.fatigue = replyFatigueChargeFor(event, prepared.input, decision)
 	}
 	if need.Loop {
 		if need.Density == nil {
@@ -846,9 +795,6 @@ func parseProactiveReplyQualityDecision(raw string) (proactiveReplyQualityDecisi
 		StopRequested       *bool    `json:"stop_requested"`
 		ClosingConfidence   *float64 `json:"closing_confidence"`
 		ClosingReason       *string  `json:"closing_reason"`
-		// 回复疲劳两项，缺任何一项都当没打分。
-		ExchangeNovelty *float64 `json:"exchange_novelty"`
-		ExchangePurpose *float64 `json:"exchange_purpose"`
 	}
 	// 至少要有 account_safe 或旧的 send_confidence 之一，空对象和别的协议的 JSON 不算审核结论。
 	if err := json.Unmarshal([]byte(raw[start:end+1]), &payload); err != nil || (payload.Confidence == nil && len(payload.AccountSafe) == 0) {
@@ -903,9 +849,6 @@ func parseProactiveReplyQualityDecision(raw string) (proactiveReplyQualityDecisi
 	}
 	if payload.ClosingReason != nil {
 		decision.ClosingReason = strings.TrimSpace(*payload.ClosingReason)
-	}
-	if inUnit := func(v *float64) bool { return v != nil && *v >= 0 && *v <= 1 }; inUnit(payload.ExchangeNovelty) && inUnit(payload.ExchangePurpose) {
-		decision.ExchangeNovelty, decision.ExchangePurpose, decision.ExchangeScored = *payload.ExchangeNovelty, *payload.ExchangePurpose, true
 	}
 	return decision, true
 }

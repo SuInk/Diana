@@ -82,11 +82,11 @@ func TestLivePromptCacheSidecarReplay(t *testing.T) {
 		decC, err := runtime.runReplyAudit(ctxC, eventC, "哈哈哈", "哈哈确实", cfg, botReplyLoopEvidence{
 			RecentSameSenderMessages: []string{"哈哈", "哈哈哈"},
 			RecentBotReplies:         []string{"哈哈", "笑死"},
-		}, replyAuditNeed{AccountSafety: true, Loop: true, Fatigue: true})
+		}, replyAuditNeed{AccountSafety: true, Loop: true})
 		if err != nil {
 			t.Fatalf("audit C failed: %v", err)
 		}
-		if !decC.accountSafe() || !decC.ExchangeScored {
+		if !decC.accountSafe() {
 			t.Fatalf("audit C missing expected fields: %#v raw=%q", decC, calls[len(calls)-1].text)
 		}
 

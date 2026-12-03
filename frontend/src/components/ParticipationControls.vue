@@ -127,7 +127,7 @@ function updateCriteria(event: Event) {
         <section v-if="rules" class="participation-setting">
           <div class="setting-copy">
             <label :for="id + '-chance'">随机接话概率（%）</label>
-            <p v-if="triggerMode === 'rules'" class="setting-help">@、引用回复和命中配置称呼直接进入回复；其他消息以此为基础概率接话，不调用模型：群里聊得快、两人正在对话、内容很少（如「哈哈」、纯表情）、对同一人回复疲劳时调低；问句、冷场后第一句时调高，最多到两倍；有人接着跟机器人对话时最多到 2.5 倍。默认 30%；填 100 总是接话，填 0 只回应明确触发。称呼仍使用现有匹配档位。</p>
+            <p v-if="triggerMode === 'rules'" class="setting-help">@、引用回复和命中配置称呼直接进入回复；其他消息以此为基础概率接话，不调用模型：群里聊得快、两人正在对话、内容很少（如「哈哈」、纯表情）时调低；问句、冷场后第一句时调高，最多到两倍；有人接着跟机器人对话时最多到 2.5 倍。默认 30%；填 100 总是接话，填 0 只回应明确触发。称呼仍使用现有匹配档位。</p>
             <p v-else class="setting-help">@、引用回复和命中配置称呼直接进入回复；其他消息每条都按这个固定概率接话，不看上下文，不调用模型。默认 30%；填 0 只回应明确触发。称呼仍使用现有匹配档位。</p>
           </div>
           <input :id="id + '-chance'" class="input" type="number" min="0" max="100" step="1" aria-label="随机接话概率" :value="value.rule_chance ?? defaultRuleTriggerChance" @input="updateRuleChance" @blur="($event.target as HTMLInputElement).value = String(value.rule_chance ?? defaultRuleTriggerChance)" />

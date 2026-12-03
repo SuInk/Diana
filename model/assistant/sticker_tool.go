@@ -102,7 +102,6 @@ type stickerCandidate struct {
 	// RecentlySent 是这张或和它算同一张的图刚在本会话发过，见 rankStickerCandidates。
 	RecentlySent  bool
 	Score         float64
-	SemanticScore int
 	SourceEvent   MessageEvent
 	SharedGroup   bool
 	SharedPrivate bool
@@ -427,34 +426,19 @@ func (t *dianaStickerTool) sendBestMatch(ctx context.Context, query string) (boo
 
 // prepareBestMatch 只选图和审核，不发送，也不占用发送额度。
 func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (*stickerCandidate, error) {
-	return t.prepareBestMatchWithContext(ctx, query, stickerSelectContext{})
-}
-
-func (t *dianaStickerTool) prepareBestMatchWithContext(ctx context.Context, query string, chatCtx stickerSelectContext) (*stickerCandidate, error) {
 	query = strings.TrimSpace(query)
 	if ctx.Err() != nil || query == "" || t.sendLimitReason(time.Now()) != "" {
 		return nil, ctx.Err()
 	}
 	if hexPrefix, ok := parseStickerShortID(query); ok {
-		cand, err := t.prepareByShortID(ctx, hexPrefix)
-		if err != nil || cand == nil || !chatCtx.Active {
-			return cand, err
-		}
-		return t.verifyOrReplaceShortIDCandidate(ctx, *cand, chatCtx)
+		return t.prepareByShortID(ctx, hexPrefix)
 	}
 	candidates, err := t.candidates(ctx, query)
 	if err != nil {
 		return nil, err
 	}
-	limit := stickerPersonaAttempts
-	if chatCtx.Active && stickerVisualPickLimit > limit {
-		limit = stickerVisualPickLimit
-	}
-	picked, matched := selectStickerCandidates(candidates, limit, time.Now().Unix(), secureRandomIndex)
-	if matched == 0 {
-		return nil, ctx.Err()
-	}
-	shortlist := make([]stickerCandidate, 0, matched)
+	// 命中的前几张依次过人设这一关，返回第一张合适的。
+	picked, matched := selectStickerCandidates(candidates, stickerPersonaAttempts, time.Now().Unix(), secureRandomIndex)
 	for _, candidate := range picked[:matched] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -466,25 +450,6 @@ func (t *dianaStickerTool) prepareBestMatchWithContext(ctx context.Context, quer
 				continue
 			}
 		}
-		shortlist = append(shortlist, candidate)
-	}
-	if len(shortlist) == 0 {
-		return nil, ctx.Err()
-	}
-	if chosen, handled, pickErr := t.pickContextualSticker(ctx, query, chatCtx, shortlist); handled {
-		if pickErr != nil {
-			return nil, pickErr
-		}
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		return chosen, nil
-	}
-	// 命中的前几张依次过人设这一关，返回第一张合适的。
-	for _, candidate := range shortlist {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
 		if fit, _ := t.fitsPersona(ctx, candidate); !fit {
 			continue
 		}
@@ -494,45 +459,6 @@ func (t *dianaStickerTool) prepareBestMatchWithContext(ctx context.Context, quer
 		return &candidate, nil
 	}
 	return nil, ctx.Err()
-}
-
-// verifyOrReplaceShortIDCandidate 在有本轮对话语境且图片可读时，把模型从简表里点名的贴纸
-// 连同最多 3 张按回复语境补搜的备选一起做一次看图核验：贴切就保留，立场/轻重/配字打架就换备选或放弃。
-// 注意不把初选贴纸自身的标签当「本轮意图关键词」传给选图器，避免自证循环。单测占位字节解不开图时原样放行。
-func (t *dianaStickerTool) verifyOrReplaceShortIDCandidate(ctx context.Context, primary stickerCandidate, chatCtx stickerSelectContext) (*stickerCandidate, error) {
-	if urls, err := stickerPreviewDataURLs(primary.Path); err != nil || len(urls) == 0 {
-		return &primary, nil
-	}
-	altQuery := strings.TrimSpace(truncateRunes(chatCtx.ReplyText, 60))
-	if altQuery == "" {
-		altQuery = strings.TrimSpace(truncateRunes(chatCtx.UserText, 40))
-	}
-	shortlist := []stickerCandidate{primary}
-	if altQuery != "" && stickerVisualPickLimit > 1 {
-		if all, err := t.candidates(ctx, altQuery); err == nil {
-			botID := firstNonEmpty(strings.TrimSpace(t.runtime.effectiveConfigForEvent(t.event).BotAccount), strings.TrimSpace(t.event.SelfID))
-			recent := t.runtime.recentBotStickerHashes(t.event, botID, stickerRecentNoRepeat)
-			primarySig := newStickerSignature(primary)
-			picked, matched := selectStickerCandidates(all, stickerVisualPickLimit, time.Now().Unix(), secureRandomIndex)
-			for _, cand := range picked[:matched] {
-				if len(shortlist) >= stickerVisualPickLimit {
-					break
-				}
-				if strings.EqualFold(cand.Hash, primary.Hash) || recent[strings.ToLower(cand.Hash)] || newStickerSignature(cand).duplicates(primarySig) {
-					continue
-				}
-				shortlist = append(shortlist, cand)
-			}
-		}
-	}
-	chosen, handled, err := t.pickContextualSticker(ctx, "", chatCtx, shortlist)
-	if !handled {
-		return &primary, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return chosen, ctx.Err()
 }
 
 // annotateNow 当场给一张候选重做表情包标注（动图按多帧分镜看），更新候选并存下标签。
@@ -731,14 +657,13 @@ func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stic
 	inMemory := append([]MessageEvent(nil), t.runtime.history[sessionKey(t.event)]...)
 	t.runtime.mu.RUnlock()
 	includeGeneric := t.settings.Bool(stickerSettingIncludeGeneric, true)
-	semanticScores := t.semanticCandidateScores(ctx, query, shareGroups)
 	var candidates []stickerCandidate
 	if assetStore, ok := store.(StickerAssetStore); ok {
 		assets, err := assetStore.ListStickerAssets(ctx, assetQuery)
 		if err != nil {
 			return nil, fmt.Errorf("读取表情包资产失败: %w", err)
 		}
-		candidates = stickerCandidatesFromAssets(assets, assetQuery.Session, includeGeneric, semanticScores)
+		candidates = stickerCandidatesFromAssets(assets, assetQuery.Session, includeGeneric)
 	} else {
 		events := inMemory
 		if store != nil {
@@ -757,7 +682,7 @@ func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stic
 		if len(events) > limit {
 			events = events[len(events)-limit:]
 		}
-		candidates = stickerCandidatesFromEvents(events, assetQuery.Session, includeGeneric, semanticScores)
+		candidates = stickerCandidatesFromEvents(events, assetQuery.Session, includeGeneric)
 		// 资产库一次查询就带出了简介；只有退回到聊天记录时才逐张回查。
 		for index := range candidates {
 			lines := t.runtime.historyImageCachedSegmentDescriptions(ctx, []MessageSegment{{Type: "image", Data: map[string]string{
@@ -777,7 +702,7 @@ func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stic
 	return candidates, nil
 }
 
-func stickerCandidatesFromAssets(assets []StickerAsset, currentSession string, includeGeneric bool, semanticScores map[string]int) []stickerCandidate {
+func stickerCandidatesFromAssets(assets []StickerAsset, currentSession string, includeGeneric bool) []stickerCandidate {
 	candidates := make([]stickerCandidate, 0, len(assets))
 	seen := map[string]bool{}
 	for _, asset := range assets {
@@ -806,7 +731,7 @@ func stickerCandidatesFromAssets(assets []StickerAsset, currentSession string, i
 			StickerFileID: strings.TrimSpace(asset.StickerFileID), StickerProfileID: asset.ProfileID,
 			Description: strings.TrimSpace(firstNonEmpty(asset.Gist, asset.Description)),
 			Tags:        asset.Tags, Tagged: asset.Tagged, Category: asset.Category, CategoryKnown: asset.CategoryKnown, FromAssets: true, LastSentAt: asset.LastSentAt, SentCount: asset.SentCount, ElsewhereLastSentAt: asset.ElsewhereLastSentAt,
-			SemanticScore: semanticScores[stickerCandidateEventKey(source)], SourceEvent: source,
+			SourceEvent:   source,
 			SharedGroup:   asset.Kind == EventKindGroup && asset.Session != currentSession,
 			SharedPrivate: asset.Kind == EventKindPrivate && asset.Session != currentSession,
 			Imported:      asset.Kind == StickerImportKind,
@@ -815,7 +740,7 @@ func stickerCandidatesFromAssets(assets []StickerAsset, currentSession string, i
 	return candidates
 }
 
-func stickerCandidatesFromEvents(events []MessageEvent, currentSession string, includeGeneric bool, semanticScores map[string]int) []stickerCandidate {
+func stickerCandidatesFromEvents(events []MessageEvent, currentSession string, includeGeneric bool) []stickerCandidate {
 	seen := map[string]bool{}
 	candidates := make([]stickerCandidate, 0)
 	for eventIndex := len(events) - 1; eventIndex >= 0; eventIndex-- {
@@ -848,7 +773,7 @@ func stickerCandidatesFromEvents(events []MessageEvent, currentSession string, i
 			candidates = append(candidates, stickerCandidate{
 				ID: id, Summary: summary, Path: path, Hash: hash, MessageID: event.MessageID, EventTime: event.Time,
 				StickerFileID: strings.TrimSpace(segment.Data["sticker_file_id"]), StickerProfileID: event.ProfileID,
-				SemanticScore: semanticScores[stickerCandidateEventKey(event)], SourceEvent: event,
+				SourceEvent:   event,
 				SharedGroup:   event.Kind == EventKindGroup && sessionKey(event) != currentSession,
 				SharedPrivate: event.Kind == EventKindPrivate && sessionKey(event) != currentSession,
 			})
@@ -917,7 +842,7 @@ func rankStickerCandidates(candidates []stickerCandidate, query string, now int6
 	markRecentlySentStickers(candidates)
 	wholeQuery := strings.ToLower(strings.TrimSpace(query))
 	for index := range candidates {
-		score := float64(candidates[index].SemanticScore)
+		score := 0.0
 		fullHits := 0
 		for termIndex, term := range terms {
 			switch {
@@ -1084,29 +1009,6 @@ func weightedStickerIndex(pool []stickerCandidate, randomIndex func(int) int) in
 		}
 	}
 	return len(pool) - 1
-}
-
-func (t *dianaStickerTool) semanticCandidateScores(ctx context.Context, query string, shareGroups bool) map[string]int {
-	scores := map[string]int{}
-	if strings.TrimSpace(query) == "" {
-		return scores
-	}
-	crossGroups := shareGroups && t.event.Kind == EventKindGroup
-	ctx = withSemanticSearchPurpose(ctx, "sticker_search")
-	for rank, event := range t.runtime.semanticSearchEvents(ctx, t.event, query, 0, time.Now().Unix(), crossGroups) {
-		// Keep exact sticker-name matches stronger while making semantic neighbors
-		// outrank merely recent candidates.
-		score := 80 - rank
-		if score < 40 {
-			score = 40
-		}
-		scores[stickerCandidateEventKey(event)] = score
-	}
-	return scores
-}
-
-func stickerCandidateEventKey(event MessageEvent) string {
-	return sessionKey(event) + "\x00" + strings.TrimSpace(event.MessageID)
 }
 
 // parseStickerAnnotation 从表情包标注里拆出简介、「分类：」行的画风大类和末尾「标签：」行。

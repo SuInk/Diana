@@ -19,8 +19,8 @@ func TestReplyAuditDefersWhenNothingBlocksSend(t *testing.T) {
 	cfg.ReplySafetyMasterEnabled = boolPointer(false)
 
 	prepared := runtime.prepareReplyAuditOrDefer(context.Background(), event, "哈哈", "哈哈哈", cfg, false, true)
-	if !prepared.deferred || !(prepared.need.Loop || prepared.need.Fatigue) {
-		t.Fatalf("关了账号安全、只剩空转或疲劳时应当挪到发送后：deferred=%v need=%+v", prepared.deferred, prepared.need)
+	if !prepared.deferred || !prepared.need.Loop {
+		t.Fatalf("关了账号安全、只剩空转时应当挪到发送后：deferred=%v need=%+v", prepared.deferred, prepared.need)
 	}
 	if len(provider.requests) != 0 {
 		t.Fatalf("挪后的审核不该在发送前调模型：%d 次", len(provider.requests))
@@ -38,13 +38,34 @@ func TestReplyAuditDefersWhenNothingBlocksSend(t *testing.T) {
 	}
 }
 
-// 私聊收尾决定这一条发不发（对方说了别回），不挪。
+// 私聊收尾和账号安全决定这一条发不发，不挪；主动插话不再因 Quality 阻塞发送。
 func TestPrivateClosingStaysBeforeSend(t *testing.T) {
-	if !(replyAuditNeed{Closing: true}).blocksSend() || !(replyAuditNeed{Quality: true}).blocksSend() || !(replyAuditNeed{AccountSafety: true}).blocksSend() {
-		t.Fatal("账号安全、主动插话、私聊收尾都要在发送前判")
+	if !(replyAuditNeed{Closing: true}).blocksSend() || !(replyAuditNeed{AccountSafety: true}).blocksSend() {
+		t.Fatal("账号安全、私聊收尾都要在发送前判")
 	}
-	if (replyAuditNeed{Loop: true, Fatigue: true, GroupStop: true}).blocksSend() {
-		t.Fatal("空转、疲劳、群叫停只影响以后的消息，不该挡发送")
+	if (replyAuditNeed{Loop: true, GroupStop: true}).blocksSend() {
+		t.Fatal("空转、群叫停只影响以后的消息，不该挡发送")
+	}
+}
+
+func TestTelegramAccountSafetyDefaultsOffAndProactiveDoesNotBlock(t *testing.T) {
+	tgCfg := (BotConfig{Platform: PlatformTelegram}).WithDefaults()
+	if boolValue(tgCfg.ReplySafetyMasterEnabled, true) {
+		t.Fatal("Telegram 平台账号安全审核应当默认关闭")
+	}
+	qqCfg := (BotConfig{Platform: PlatformOneBotV11}).WithDefaults()
+	if !boolValue(qqCfg.ReplySafetyMasterEnabled, false) {
+		t.Fatal("非 Telegram 平台账号安全审核应当默认开启")
+	}
+	provider := &qualityTestProvider{reply: `{"account_safe":0.98}`}
+	runtime := NewRuntime(tgCfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "user-1", MessageID: "m1"}
+	prepared := runtime.prepareReplyAuditOrDefer(context.Background(), event, "聊聊", "好呀", tgCfg, true, true)
+	if !prepared.skip {
+		t.Fatalf("Telegram 默认关闭账号安全审核时，主动插话不应触发阻塞审核：skip=%v deferred=%v need=%+v", prepared.skip, prepared.deferred, prepared.need)
+	}
+	if len(provider.requests) != 0 {
+		t.Fatalf("不应调用审核模型：%d 次", len(provider.requests))
 	}
 }
 
