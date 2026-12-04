@@ -18,21 +18,20 @@ func TestPromptNoteOverridesReachCurrentMessage(t *testing.T) {
 	sources := semanticReferenceContext{RequestedSourceCount: 3, TextSourceCount: 2, MissingSourceCount: 1}
 
 	defaults := currentPromptTextWithSemanticContext(event, "看看这几条", sources, promptAnnotation{})
-	for _, want := range []string{promptNoteAtOtherSpec.Default, "语义指代已定位到 3 条历史来源，其中 2 条包含文字", "其中 1 条来源未能从持久化历史解析"} {
+	for _, want := range []string{"语义指代已定位到 3 条历史来源，其中 2 条包含文字", "其中 1 条来源未能从持久化历史解析"} {
 		if !strings.Contains(defaults, want) {
 			t.Fatalf("零值注解没有渲染默认文案 %q：\n%s", want, defaults)
 		}
 	}
+	if strings.Contains(defaults, "当前消息包含 @ 标记") || strings.Contains(defaults, "那个 @ 指的就是你") {
+		t.Fatalf("不应再附冗余 @ 模板注解：\n%s", defaults)
+	}
 
 	overrides := PromptOverrides{
-		promptNoteAtOtherSpec.Key:        "别漏了那个 @。",
 		promptNoteSourcesTextSpec.Key:    "共 {sources} 条来源，{text_sources} 条有字。",
 		promptNoteSourcesMissingSpec.Key: "缺 {missing} 条。",
 	}
 	got := currentPromptTextWithSemanticContext(event, "看看这几条", sources, promptAnnotation{Overrides: overrides})
-	if !strings.Contains(got, "\n\n别漏了那个 @。") || strings.Contains(got, promptNoteAtOtherSpec.Default) {
-		t.Fatalf("@ 注解的覆盖没有生效：\n%s", got)
-	}
 	if !strings.Contains(got, "\n\n共 3 条来源，2 条有字。缺 1 条。") {
 		t.Fatalf("来源注解的占位符没有渲染：\n%s", got)
 	}
@@ -55,7 +54,7 @@ func TestPromptNoteOverridesReachSupplementAndImageOnly(t *testing.T) {
 	}
 }
 
-func TestCurrentPromptTextKeepsSelfNoteWhenMentioningBothSelfAndOther(t *testing.T) {
+func TestCurrentPromptTextKeepsMentionsCleanWithoutBoilerplateNotes(t *testing.T) {
 	both := MessageEvent{
 		Kind: EventKindGroup, SelfID: "42", GroupID: "g", UserID: "10001",
 		Segments: []MessageSegment{
@@ -65,17 +64,12 @@ func TestCurrentPromptTextKeepsSelfNoteWhenMentioningBothSelfAndOther(t *testing
 		},
 	}
 	got := currentPromptTextWithSemanticContext(both, "@虹夏（42） @Diana（10002） 禁止讨论什么", semanticReferenceContext{}, promptAnnotation{})
-	if !strings.Contains(got, promptNoteAtSelfSpec.Default) || !strings.Contains(got, promptNoteAtOtherSpec.Default) {
-		t.Fatalf("同时 @ 本机和他人时两条注解都必须保留：\n%s", got)
+	if !strings.Contains(got, "@虹夏（42） @Diana（10002） 禁止讨论什么") {
+		t.Fatalf("原话中的 @ 与正文应完整保留：\n%s", got)
 	}
-
-	tgSelf := MessageEvent{
-		Platform: PlatformTelegram, Kind: EventKindGroup, SelfID: "42", GroupID: "-1001", UserID: "10001",
-		MentionTargets: []MessageMention{{UserID: "42", Username: "diana_bot", Target: "self"}},
-		Segments:       []MessageSegment{{Type: "text", Data: map[string]string{"text": "@diana_bot 帮我看看"}}},
-	}
-	gotTG := currentPromptTextWithSemanticContext(tgSelf, "@diana_bot 帮我看看", semanticReferenceContext{}, promptAnnotation{})
-	if !strings.Contains(gotTG, promptNoteAtSelfSpec.Default) {
-		t.Fatalf("Telegram MentionTargets @ 本机应附上 at_self 注解：\n%s", gotTG)
+	for _, unwanted := range []string{"正文里那个 @ 指的就是你", "当前消息包含 @ 标记", "当前消息包含引用/回复标记", "<status>"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("当前消息不应附加冗余注解 %q：\n%s", unwanted, got)
+		}
 	}
 }

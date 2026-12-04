@@ -331,34 +331,6 @@
       "default": "必须与最后的当前消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求"
     },
     {
-      "key": "reply.note.mention_only",
-      "group": "reply_rules",
-      "title": "当前消息注解 · 只有 @ 或引用",
-      "usage": "当前消息除了 @ 和引用没有别的正文、又没附「只叫一声」指引时，补在正文后面。",
-      "default": "这条当前消息主要由 @ 或引用组成，没有额外正文，也要把它当成一次有效唤醒并自然回复。"
-    },
-    {
-      "key": "reply.note.at_other",
-      "group": "reply_rules",
-      "title": "当前消息注解 · @ 了别人",
-      "usage": "当前消息里 @ 了机器人以外的人时，补在正文后面，提醒 @ 关系也是消息的一部分。",
-      "default": "当前消息包含 @ 标记，@ 是当前消息的一部分，不要忽略。"
-    },
-    {
-      "key": "reply.note.at_self",
-      "group": "reply_rules",
-      "title": "当前消息注解 · @ 了机器人",
-      "usage": "当前消息里的 @ 只指向机器人自己时，补在正文后面。",
-      "default": "正文里那个 @ 指的就是你，等于有人直接叫了你一声。"
-    },
-    {
-      "key": "reply.note.reply",
-      "group": "reply_rules",
-      "title": "当前消息注解 · 带引用",
-      "usage": "当前消息引用或回复了某条消息时，补在正文后面。",
-      "default": "当前消息包含引用/回复标记，引用关系是当前消息的一部分；如果引用内容能从历史参考中看出，可以结合它回复。"
-    },
-    {
       "key": "reply.note.sources_text_images",
       "group": "reply_rules",
       "title": "当前消息注解 · 多条指代来源（文字和图片）",

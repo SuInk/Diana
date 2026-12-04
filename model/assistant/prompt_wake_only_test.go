@@ -132,8 +132,7 @@ func TestCleanInputKeepsNamedMentionsOfOthers(t *testing.T) {
 	}
 }
 
-// @ 的注解要和正文对得上：正文里的 @ 指向自己时说「这是在叫你」，
-// 还 @ 了别人时保留「别忽略 @」的提醒。
+// @ 原文照样保留在正文里，不再额外追加「那个 @ 指的就是你」或「@ 是当前消息的一部分」等废话注解。
 func TestMentionAnnotationMatchesWhatIsInTheText(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "90001"}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	self := MessageEvent{
@@ -141,11 +140,11 @@ func TestMentionAnnotationMatchesWhatIsInTheText(t *testing.T) {
 		Segments: []MessageSegment{{Type: "at", Data: map[string]string{"qq": "90001", "name": "Diana"}}},
 	}
 	got := currentPromptText(self, runtime.cleanInput(self, ""))
-	if !strings.Contains(got, "那个 @ 指的就是你") {
-		t.Fatalf("没有告诉模型它被 @ 了：%q", got)
+	if !strings.Contains(got, "@Diana（90001）") {
+		t.Fatalf("自己的 @ 应当留在正文里：%q", got)
 	}
-	if strings.Contains(got, "@ 是当前消息的一部分") {
-		t.Fatalf("只 @ 了自己时不该用「别忽略别人」的那句：%q", got)
+	if strings.Contains(got, "那个 @ 指的就是你") || strings.Contains(got, "@ 是当前消息的一部分") {
+		t.Fatalf("不应附加冗余 @ 注解：%q", got)
 	}
 
 	withOther := self
@@ -153,9 +152,6 @@ func TestMentionAnnotationMatchesWhatIsInTheText(t *testing.T) {
 		MessageSegment{Type: "text", Data: map[string]string{"text": " 看看 "}},
 		MessageSegment{Type: "at", Data: map[string]string{"qq": "10002", "name": "老王"}})
 	got = currentPromptText(withOther, runtime.cleanInput(withOther, ""))
-	if !strings.Contains(got, "@ 是当前消息的一部分") {
-		t.Fatalf("@ 了别人时应当保留原来的提醒：%q", got)
-	}
 	if !strings.Contains(got, "老王") {
 		t.Fatalf("别人的 @ 应当留在正文里：%q", got)
 	}
@@ -206,7 +202,7 @@ func TestBareTriggerWordAlsoGetsWakeGuidance(t *testing.T) {
 	}
 }
 
-// 唤醒指引已经把「这是一次有效唤醒」说清楚了，不要再叠一句泛泛的重复。
+// 纯 @ 唤醒只附唤醒指引，不再叠加泛泛的「主要由 @ 或引用组成」废话。
 func TestWakeGuidanceReplacesGenericMentionOnlyNotice(t *testing.T) {
 	cfg := BotConfig{BotAccount: "42"}.WithDefaults()
 	annotation := promptAnnotation{BotID: "42", WakeGuidance: cfg.prompt(promptWakeOnlySpec)}
@@ -219,16 +215,15 @@ func TestWakeGuidanceReplacesGenericMentionOnlyNotice(t *testing.T) {
 		t.Fatalf("唤醒指引之外还叠了泛泛的那句：%q", got)
 	}
 
-	// 只有引用、没有 @ 的消息走不到唤醒指引，那句仍然要留着。
 	quoted := event
 	quoted.Segments = []MessageSegment{{Type: "reply", Data: map[string]string{"id": "abc"}}}
 	got = currentPromptTextWithSemanticContext(quoted, "<diana-quote id=\"abc\"/>", semanticReferenceContext{}, annotation)
-	if !strings.Contains(got, "主要由 @ 或引用组成") {
-		t.Fatalf("纯引用的消息丢了提示：%q", got)
+	if !strings.Contains(got, "<diana-quote id=\"abc\"/>") || strings.Contains(got, "主要由 @ 或引用组成") {
+		t.Fatalf("纯引用应保留引用标记且不附废话注解：%q", got)
 	}
 }
 
-func TestTelegramBareMentionGetsWakeGuidanceAndStatusDistinguishesColdWake(t *testing.T) {
+func TestTelegramBareMentionGetsWakeGuidance(t *testing.T) {
 	cfg := BotConfig{BotAccount: "42", Platform: PlatformTelegram}.WithDefaults()
 	annotation := promptAnnotation{BotID: "42", WakeGuidance: cfg.prompt(promptWakeOnlySpec)}
 	tgBare := MessageEvent{
@@ -239,15 +234,5 @@ func TestTelegramBareMentionGetsWakeGuidanceAndStatusDistinguishesColdWake(t *te
 	got := currentPromptTextWithSemanticContext(tgBare, "@diana_bot", semanticReferenceContext{}, annotation)
 	if !strings.Contains(got, "<system-reminder>\n"+cfg.prompt(promptWakeOnlySpec)) {
 		t.Fatalf("Telegram bare @username did not get <system-reminder> wake guidance:\n%s", got)
-	}
-
-	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	coldStatus := rt.turnStatusBlock(tgBare, cfg, []MessageEvent{{Kind: EventKindGroup, GroupID: "-1001", UserID: "99999", Time: 990}}, false)
-	if !strings.Contains(coldStatus, "动作：只被叫了一声，对方还没说啥事") {
-		t.Fatalf("cold bare wake status mismatch:\n%s", coldStatus)
-	}
-	followupStatus := rt.turnStatusBlock(tgBare, cfg, []MessageEvent{{Kind: EventKindGroup, GroupID: "-1001", UserID: "10001", Time: 990}}, false)
-	if !strings.Contains(followupStatus, "动作：被叫到接着对方刚才的话") {
-		t.Fatalf("follow-up bare wake status mismatch:\n%s", followupStatus)
 	}
 }

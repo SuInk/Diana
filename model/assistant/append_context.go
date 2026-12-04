@@ -820,7 +820,13 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 	for head < len(messages)-1 && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem {
 		head++
 	}
-	var appended []llm.Message
+	// 续接追加分三层拼装：
+	//   1. metaAppended：本轮发生变化的尾部系统状态段、清除声明及背景增量；
+	//   2. historyAppended：上一轮之后新到达的群聊历史消息；
+	//   3. turnAppended：本轮专属补充、候选依赖图、语义指代来源与当前需要回复的消息。
+	// 把系统状态/背景增量排在新到达的群聊历史之前，让「刚发生的群聊上文」紧贴着「当前 @ 消息」，
+	// 避免中间硬塞几千字系统说明导致模型答非所问，同时前缀缓存仍保持严格纯追加。
+	var metaAppended, historyAppended, turnAppended []llm.Message
 	// keepReply 记着上一条历史发言调用追加了没有：它的「已发送」结果跟着走，两半要么
 	// 都追加、要么都不追加，否则留下不成对的调用，供应商整轮拒绝。
 	keepReply := false
@@ -855,19 +861,19 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 		}
 		clearNotices = append(clearNotices, notice)
 	}
+	if len(clearNotices) > 0 {
+		metaAppended = append(metaAppended, llm.Message{
+			Role:           llm.RoleSystem,
+			Content:        strings.Join(clearNotices, "\n"),
+			Priority:       llm.MessagePrioritySystem,
+			TrailingSystem: true,
+		})
+	}
 	for index, message := range messages[head:] {
 		index += head
 		message.CacheBreakpoint = false
 		if index == len(messages)-1 {
-			if len(clearNotices) > 0 {
-				appended = append(appended, llm.Message{
-					Role:           llm.RoleSystem,
-					Content:        strings.Join(clearNotices, "\n"),
-					Priority:       llm.MessagePrioritySystem,
-					TrailingSystem: true,
-				})
-			}
-			appended = append(appended, message)
+			turnAppended = append(turnAppended, message)
 			continue
 		}
 		if index <= historyEnd && llm.IsHistoryToolMessage(message) {
@@ -883,23 +889,32 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 				keepReply = keep
 				if keepReply {
 					message = filtered
-					appended = append(appended, replyTools...)
+					historyAppended = append(historyAppended, replyTools...)
 				}
 				replyTools = nil
 			}
 			if keepReply {
-				appended = append(appended, message)
+				historyAppended = append(historyAppended, message)
 			}
 			continue
 		}
 		if index > historyEnd {
+			// 续接时完整对话历史已在前缀与新历史里，不再重塞后台滚动写的会话便签，
+			// 免得旧话题摘要把本轮 @ 提问带偏。
+			if len(message.Parts) == 0 && strings.HasPrefix(message.Content, sessionThreadPromptPrefix) {
+				continue
+			}
 			if len(message.Parts) == 0 {
 				message.Content = unsentTail(log, message.Content)
 				if strings.TrimSpace(message.Content) == "" {
 					continue
 				}
 			}
-			appended = append(appended, message)
+			if message.Role == llm.RoleSystem || message.Priority == llm.MessagePrioritySystem || message.Priority == llm.MessagePriorityMemory || message.Priority == llm.MessagePrioritySummary {
+				metaAppended = append(metaAppended, message)
+			} else {
+				turnAppended = append(turnAppended, message)
+			}
 			continue
 		}
 		if message.SourceKey != "" && log.answered[message.SourceKey] {
@@ -921,8 +936,12 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 			// 历史区里的摘要、媒体索引这类块随窗口滑动变化，续接时历史不滑动，用不着。
 			continue
 		}
-		appended = append(appended, message)
+		historyAppended = append(historyAppended, message)
 	}
+	appended := make([]llm.Message, 0, len(metaAppended)+len(historyAppended)+len(turnAppended))
+	appended = append(appended, metaAppended...)
+	appended = append(appended, historyAppended...)
+	appended = append(appended, turnAppended...)
 	decision.prefixTokens, decision.appendTokens = estimateMessagesTokens(log.prefix), estimateMessagesTokens(appended)
 	decision.overhead = log.overhead
 	if decision.fullTokens > 0 && decision.prefixTokens+decision.appendTokens > appendContextGrowthLimit*(decision.fullTokens+log.overhead) {

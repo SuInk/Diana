@@ -266,18 +266,8 @@ func (r *Runtime) generateWelcomeWithLLM(ctx context.Context, cfg BotConfig, eve
 		messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: clock, Priority: llm.MessagePrioritySystem})
 	}
 	reqText := r.welcomeRequestText(cfg, source)
-	var reminderParts []string
 	if voice := personaVoiceDigest(cfg); voice != "" {
-		reminderParts = append(reminderParts, voice)
-	}
-	statusEvent := source
-	statusEvent.Kind = EventKindNotice
-	statusEvent.SubType = "welcome"
-	if status := r.turnStatusBlock(statusEvent, cfg, history, true); status != "" {
-		reminderParts = append(reminderParts, status)
-	}
-	if len(reminderParts) > 0 {
-		reqText += "\n\n<system-reminder>\n" + joinPromptSections(reminderParts...) + "\n</system-reminder>"
+		reqText += "\n\n<system-reminder>\n" + voice + "\n</system-reminder>"
 	}
 	messages = append(messages, llm.Message{
 		Role:     llm.RoleUser,

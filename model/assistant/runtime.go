@@ -4445,8 +4445,13 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				AtomicText: true,
 			})
 		}
-		// 零花钱是关于她自己的事实，和自述同级，按记忆优先级让位。
-		if walletContext := contextPreload.walletContext; walletContext != "" {
+		// 零花钱在开启 Agent 且注册了 wallet 工具时改为按需调用工具查余额/账目，
+		// 不再每轮塞进上下文夹心墙；非 Agent 模式保留自动注入。
+		hasWalletTool := false
+		if agentRegistry != nil {
+			_, hasWalletTool = agentRegistry.Get(dianaWalletToolName)
+		}
+		if walletContext := contextPreload.walletContext; walletContext != "" && (!agentActive || !hasWalletTool) {
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
 				Content:    walletContext,
@@ -4559,6 +4564,17 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		messages = markStablePromptPrefix(messages)
 		messages = append(messages, volatile...)
 		volatile = nil
+		// 尾部系统状态（说话风格、工具规则、群约定等）放在本轮补充消息、候选图片和语义指代之前，
+		// 避免把本轮的同轮追发、刚发的图片与当前 @ 消息硬生生隔开。
+		if systemTail != "" {
+			messages = append(messages, llm.Message{
+				Role:           llm.RoleSystem,
+				Content:        systemTail,
+				Priority:       llm.MessagePrioritySystem,
+				TrailingSystem: true,
+			})
+			systemTail = ""
+		}
 		for _, candidate := range turnCandidates {
 			if strings.TrimSpace(candidate.Event.MessageID) == "" || candidate.Event.MessageID == event.MessageID {
 				continue
@@ -4600,6 +4616,15 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	// 插件事实占据权威地位时没有历史那一段，攒下的块直接跟在 system 头部后面。
 	messages = append(messages, volatile...)
+	if systemTail != "" {
+		messages = append(messages, llm.Message{
+			Role:           llm.RoleSystem,
+			Content:        systemTail,
+			Priority:       llm.MessagePrioritySystem,
+			TrailingSystem: true,
+		})
+		systemTail = ""
+	}
 	semanticContext := r.semanticReferenceContext(ctx, event)
 	if sourceMessage := semanticReferenceContextMessage(semanticContext); !runtimeLLMMessageEmpty(sourceMessage) {
 		messages = append(messages, sourceMessage)
@@ -4656,9 +4681,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	if annotation := r.avatarMatchAnnotation(ctx, event); annotation != "" {
 		currentText += "\n\n" + annotation
-	}
-	if status := r.turnStatusBlock(event, cfg, replyHistory, proactiveTriggered); status != "" {
-		currentText += "\n\n" + status
 	}
 	currentMessage, currentImageFailures := llmMessageFromEventWithVideoFramesDiagnostics(withPromptOverrides(ctx, cfg.PromptOverrides), messageEvent, currentText, contextImageURLs)
 	if len(currentImageFailures) > 0 {
@@ -4726,12 +4748,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	event.carryOver, event.carryOverSet = r.claimCarryOver(ctx, event, replyHistory), true
 	event.replyQuoteCandidates = r.replyQuoteCandidates(ctx, event)
 	if carryNote := turnCarryOverNote(cfg, event, replyHistory); carryNote != "" {
-		systemTail = joinPromptSections(systemTail, "【连发承接】\n"+carryNote)
-	}
-	if systemTail != "" {
 		messages = append(messages, llm.Message{
 			Role:           llm.RoleSystem,
-			Content:        systemTail,
+			Content:        "【连发承接】\n" + carryNote,
 			Priority:       llm.MessagePrioritySystem,
 			TrailingSystem: true,
 		})

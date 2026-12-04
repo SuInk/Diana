@@ -1637,9 +1637,6 @@ func (r *Runner) speakerToolPrompt() string {
 	if len(extra) > 0 {
 		sections = append(sections, "<extra_rules>\n"+strings.Join(extra, "\n")+"\n</extra_rules>")
 	}
-	if extensions := RenderExtensionsPrompt(r.registry.Extensions()); extensions != "" {
-		sections = append(sections, extensions)
-	}
 	if r.loader != nil {
 		if contracts := r.loader.loadedContracts(false, true); contracts != "" {
 			sections = append(sections, "<loaded_contracts>\n"+contracts+"\n</loaded_contracts>")
