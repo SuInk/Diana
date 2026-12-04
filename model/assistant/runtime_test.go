@@ -168,8 +168,8 @@ func TestRuntimeDirectTriggersBypassProactiveRouter(t *testing.T) {
 			})
 			requests := provider.requestsSnapshot()
 			sent := channel.sentSnapshot()
-			// 正文生成 + 发送前审核（这条消息够得上空转候选）。
-			if len(requests) != 2 || sent[0].Text != "直接触发成功" {
+			// 默认关闭审核与空转检测后，直接触发仅调用一次主回复生成。
+			if len(requests) != 1 || sent[0].Text != "直接触发成功" {
 				t.Fatalf("requests=%d sent=%#v", len(requests), sent)
 			}
 			for _, request := range requests {
@@ -2848,7 +2848,7 @@ func TestRuntimeProactiveReplyUsesRoutingProfile(t *testing.T) {
 	attemptsMu.Lock()
 	attemptsSnapshot := append([]string(nil), attempts...)
 	attemptsMu.Unlock()
-	wantAttempts := []string{"routing-model", "main-model", "routing-model"}
+	wantAttempts := []string{"routing-model", "main-model"}
 	if len(attemptsSnapshot) != len(wantAttempts) {
 		t.Fatalf("attempts = %#v, want %#v", attemptsSnapshot, wantAttempts)
 	}
@@ -3281,10 +3281,9 @@ func TestRuntimeResolverOnlySendsAndRecordsWithoutLLM(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool {
 		return len(channel.callsSnapshot()) == 1
 	})
-	// 卡片过账号安全审核那一次（见 outbound_forward_gate.go）。
-	// 链接解析本身仍旧不喊模型生成回复——这里数到的 1 次是审核，不是回复。
-	if got := llmCalls.Load(); got != 1 {
-		t.Fatalf("llm calls = %d, want 1 (forward safety audit)", got)
+	// 账号安全审核默认关闭，链接解析转发卡片不再额外调用审核模型。
+	if got := llmCalls.Load(); got != 0 {
+		t.Fatalf("llm calls = %d, want 0", got)
 	}
 	sent := channel.sentSnapshot()
 	if len(sent) != 0 {
@@ -3375,10 +3374,9 @@ func TestRuntimeResolverPrivateLinkSkipsLLM(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool {
 		return len(channel.callsSnapshot()) == 1
 	})
-	// 卡片过账号安全审核那一次（见 outbound_forward_gate.go）。
-	// 链接解析本身仍旧不喊模型生成回复——这里数到的 1 次是审核，不是回复。
-	if got := llmCalls.Load(); got != 1 {
-		t.Fatalf("llm calls = %d, want 1 (forward safety audit)", got)
+	// 账号安全审核默认关闭，链接解析转发卡片不再额外调用审核模型。
+	if got := llmCalls.Load(); got != 0 {
+		t.Fatalf("llm calls = %d, want 0", got)
 	}
 	calls := channel.callsSnapshot()
 	if calls[0].action != "send_private_forward_msg" {
@@ -3445,10 +3443,9 @@ func TestRuntimeResolverMentionedGroupLinkSkipsLLM(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool {
 		return len(channel.callsSnapshot()) == 1
 	})
-	// 卡片过账号安全审核那一次（见 outbound_forward_gate.go）。
-	// 链接解析本身仍旧不喊模型生成回复——这里数到的 1 次是审核，不是回复。
-	if got := llmCalls.Load(); got != 1 {
-		t.Fatalf("llm calls = %d, want 1 (forward safety audit)", got)
+	// 账号安全审核默认关闭，链接解析转发卡片不再额外调用审核模型。
+	if got := llmCalls.Load(); got != 0 {
+		t.Fatalf("llm calls = %d, want 0", got)
 	}
 	calls := channel.callsSnapshot()
 	if calls[0].action != "send_group_forward_msg" {

@@ -18,6 +18,9 @@ func densityTestRuntime(cfg BotConfig, provider LLMProvider) *Runtime {
 	if len(cfg.GroupTriggers) == 0 {
 		cfg.GroupTriggers = []string{"Diana"}
 	}
+	if cfg.BotReplyLoopDetectionEnabled == nil {
+		cfg.BotReplyLoopDetectionEnabled = boolPointer(true)
+	}
 	var factory LLMProviderFactory
 	if provider != nil {
 		factory = func() (LLMProvider, error) { return provider, nil }

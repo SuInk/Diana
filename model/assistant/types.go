@@ -2336,14 +2336,14 @@ func DefaultBotConfig() BotConfig {
 		LLMIdentityMaskingEnabled:    boolPointer(true),
 		LLMIdentityBodyAccounts:      boolPointer(true),
 		LLMSecretMaskingEnabled:      boolPointer(true),
-		BotReplyLoopDetectionEnabled: boolPointer(true),
+		BotReplyLoopDetectionEnabled: boolPointer(false),
 		ReplySemanticDedupEnabled:    boolPointer(true),
 		ReplySuppressionEnabled:      boolPointer(true),
 		ReplySuppressionMinMinutes:   defaultReplySuppressionMinMinutes,
 		ReplySuppressionMaxMinutes:   defaultReplySuppressionMaxMinutes,
 		BotReplyLoopThreshold:        defaultBotReplyLoopThreshold,
 		ReplyRefusalThreshold:        defaultReplyRefusalThreshold,
-		ReplySafetyMasterEnabled:     boolPointer(true),
+		ReplySafetyMasterEnabled:     boolPointer(false),
 		TelegramRichMessages:         boolPointer(false),
 		TelegramSuppressBotMessages:  boolPointer(true),
 		QQTypingEnabled:              boolPointer(true),
@@ -2580,13 +2580,13 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 		cfg.LLMIdentityBodyAccounts = boolPointer(true)
 	}
 	if cfg.ReplySafetyMasterEnabled == nil {
-		cfg.ReplySafetyMasterEnabled = boolPointer(defaultReplySafetyMasterEnabled(cfg.Platform))
+		cfg.ReplySafetyMasterEnabled = boolPointer(false)
 	}
 	if cfg.NotebookSharedScopeEnabled == nil {
 		cfg.NotebookSharedScopeEnabled = boolPointer(true)
 	}
 	if cfg.BotReplyLoopDetectionEnabled == nil {
-		cfg.BotReplyLoopDetectionEnabled = boolPointer(true)
+		cfg.BotReplyLoopDetectionEnabled = boolPointer(false)
 	}
 	if cfg.ReplySemanticDedupEnabled == nil {
 		cfg.ReplySemanticDedupEnabled = boolPointer(true)
@@ -3684,7 +3684,18 @@ func NormalizeGroupChatModel(model *GroupChatModel) *GroupChatModel {
 	return &copy
 }
 
-// defaultReplySafetyMasterEnabled 返回各平台账号安全审核的默认开关：Telegram 默认关闭，其余平台默认开启。
-func defaultReplySafetyMasterEnabled(platform string) bool {
-	return NormalizePlatformID(platform) != PlatformTelegram
+// replyAccountSafetyEnabled 判断当前事件是否启用账号安全审核。
+// 全平台默认关闭；主人和管理员免审；群级覆盖优先于机器人总开关；私聊需额外开启私聊开关。
+func replyAccountSafetyEnabled(event MessageEvent, cfg BotConfig) bool {
+	if cfg.IsManagerEvent(event) {
+		return false
+	}
+	enabled := boolValue(cfg.ReplySafetyMasterEnabled, false)
+	if cfg.groupReplyAccountSafetyAuditOverride != nil {
+		enabled = *cfg.groupReplyAccountSafetyAuditOverride
+	}
+	if event.Kind == EventKindPrivate && !boolValue(cfg.ReplySafetyPrivateEnabled, false) {
+		return false
+	}
+	return enabled
 }

@@ -150,7 +150,6 @@ func TestRuntimeAgentAnswersPromotedGroupCountFollowupWithOneBotGroupTool(t *tes
 		`{"action":"tool","tool":"tools_load","input":{"names":["platform"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"platform","input":{"operation":"member_list"}}}`,
 		`{"action":"final","content":"群里现在有 3 个人。"}`,
-		`{"send_confidence":0.99,"reason":"准确回答群成员数量"}`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		AgentEnabled: true,
@@ -179,7 +178,7 @@ func TestRuntimeAgentAnswersPromotedGroupCountFollowupWithOneBotGroupTool(t *tes
 	if calls := channel.callsSnapshot(); len(calls) != 1 || calls[0].action != "get_group_member_list" {
 		t.Fatalf("OneBot calls=%#v", calls)
 	}
-	if len(provider.requests) != 4 || !requestMessagesContain(provider.requests[2].Messages, "member_list") {
+	if len(provider.requests) != 3 || !requestMessagesContain(provider.requests[2].Messages, "member_list") {
 		t.Fatalf("provider requests=%#v", provider.requests)
 	}
 }

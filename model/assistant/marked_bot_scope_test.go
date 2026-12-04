@@ -21,7 +21,7 @@ func markedBotRuntime(t *testing.T, provider LLMProvider) *Runtime {
 	}, BotConfig{ID: "a", BotAccount: "42"}); err != nil {
 		t.Fatal(err)
 	}
-	runtime := NewRuntime(BotConfig{PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, ID: "a", BotAccount: "42", OwnerID: "owner", MarkedBotIDs: []string{"30004"}},
+	runtime := NewRuntime(BotConfig{PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, ID: "a", BotAccount: "42", OwnerID: "owner", MarkedBotIDs: []string{"30004"}, BotReplyLoopDetectionEnabled: boolPointer(true)},
 		nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	runtime.SetGroupConfigStore(store)
 	return runtime

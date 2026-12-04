@@ -38,7 +38,7 @@ func TestExplicitBotQuoteRequiresVerifiedIdentity(t *testing.T) {
 
 func TestExplicitQuoteUsesDirectAuditPolicy(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.06,"reason":"需要更正年份","account_safe":true}`}
-	r := NewRuntime(BotConfig{BotAccount: "42", BotReplyLoopDetectionEnabled: boolPointer(false)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	r := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true), BotReplyLoopDetectionEnabled: boolPointer(false)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", SelfID: "42", UserID: "u", Quoted: &QuotedMessage{MessageID: "old", UserID: "42"}, proactiveReply: true}
 	if _, err := r.evaluateProactiveReplyQuality(context.Background(), event, "你上网查一下", "答复", r.ProfileConfig("")); err != nil {
 		t.Fatalf("explicit reply silently rejected as proactive: %v", err)

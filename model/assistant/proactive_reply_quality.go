@@ -472,16 +472,8 @@ func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig
 	if cfg.IsManagerEvent(event) {
 		return replyAuditNeed{}
 	}
-	// 发送前审核只有开和关两档：开着就覆盖主动和直接回复，群配置可单独覆盖。
-	// Telegram 平台默认关闭，其他平台默认开启。
-	accountSafety := boolValue(cfg.ReplySafetyMasterEnabled, defaultReplySafetyMasterEnabled(firstNonEmpty(cfg.Platform, event.Platform)))
-	if cfg.groupReplyAccountSafetyAuditOverride != nil {
-		accountSafety = *cfg.groupReplyAccountSafetyAuditOverride
-	}
-	// 私聊另有开关，默认不审账号安全，见 ReplySafetyPrivateEnabled。
-	if event.Kind == EventKindPrivate && !boolValue(cfg.ReplySafetyPrivateEnabled, false) {
-		accountSafety = false
-	}
+	// 发送前审核只有开和关两档：全平台默认关闭，开启后覆盖主动、直接回复与转发卡片，群配置可单独覆盖。
+	accountSafety := replyAccountSafetyEnabled(event, cfg)
 	need := replyAuditNeed{
 		AccountSafety: accountSafety,
 	}
@@ -496,7 +488,7 @@ func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig
 		need.ClosingSuppress = nonOwner
 	}
 	need.GroupStop = r.groupStopAuditDue(event, cfg, input, time.Now())
-	if !boolValue(cfg.BotReplyLoopDetectionEnabled, true) {
+	if !boolValue(cfg.BotReplyLoopDetectionEnabled, false) {
 		return need
 	}
 	need.candidate, need.Loop = r.botReplyLoopCandidate(event, input)
@@ -516,8 +508,7 @@ func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig
 // auditReplyBeforeSend 是发送前的唯一一次审核：表达质量、账号安全、拒答计数和
 // 空转判断都由它一次做完。
 //
-// 三项里只要有一项需要就跑这一次，一项都不需要就完全跳过。空转判断默认开启，
-// 所以群里够得上循环候选的消息（含主人）都会走到这里。
+// 三项里只要有一项需要就跑这一次，一项都不需要就完全跳过。账号安全审核与空转判断均默认关闭。
 //
 // 审核失败按放行处理：模型不可用时让机器人集体哑火，比偶尔漏放一条更糟。主动
 // 插话是例外——那条路径本来就以「拿不准就别说」为准，失败即沉默。

@@ -74,7 +74,7 @@ func runParallelToneReply(t *testing.T, provider *parallelToneProvider) ([]Outgo
 	disabled := false
 	channel := &recordingChannel{}
 	runtime := NewRuntime(BotConfig{
-		BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled, ReplyComposer: "maibot",
+		BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true), BotReplyLoopDetectionEnabled: &disabled, ReplyComposer: "maibot",
 	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{
 		Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "m1", ToMe: true,

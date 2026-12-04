@@ -214,19 +214,19 @@ func TestOwnerLLMConfigSettingRoundTripsThroughPayload(t *testing.T) {
 
 func TestBotReplyLoopDetectionSettingDefaultsAndRoundTripsThroughPayload(t *testing.T) {
 	defaultPayload := PayloadFromConfig(BotConfig{})
-	if defaultPayload.BotReplyLoopDetectionEnabled == nil || !*defaultPayload.BotReplyLoopDetectionEnabled {
-		t.Fatalf("default setting = %#v, want true", defaultPayload.BotReplyLoopDetectionEnabled)
+	if defaultPayload.BotReplyLoopDetectionEnabled == nil || *defaultPayload.BotReplyLoopDetectionEnabled {
+		t.Fatalf("default setting = %#v, want false", defaultPayload.BotReplyLoopDetectionEnabled)
 	}
 
-	disabled := false
-	existing := BotConfig{BotReplyLoopDetectionEnabled: &disabled}
+	enabled := true
+	existing := BotConfig{BotReplyLoopDetectionEnabled: &enabled}
 	payload := PayloadFromConfig(existing)
-	if payload.BotReplyLoopDetectionEnabled == nil || *payload.BotReplyLoopDetectionEnabled {
-		t.Fatalf("payload setting = %#v, want false", payload.BotReplyLoopDetectionEnabled)
+	if payload.BotReplyLoopDetectionEnabled == nil || !*payload.BotReplyLoopDetectionEnabled {
+		t.Fatalf("payload setting = %#v, want true", payload.BotReplyLoopDetectionEnabled)
 	}
 	restored := ConfigFromPayload(payload, existing)
-	if restored.BotReplyLoopDetectionEnabled == nil || *restored.BotReplyLoopDetectionEnabled {
-		t.Fatalf("restored setting = %#v, want false", restored.BotReplyLoopDetectionEnabled)
+	if restored.BotReplyLoopDetectionEnabled == nil || !*restored.BotReplyLoopDetectionEnabled {
+		t.Fatalf("restored setting = %#v, want true", restored.BotReplyLoopDetectionEnabled)
 	}
 }
 
