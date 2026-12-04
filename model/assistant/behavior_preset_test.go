@@ -124,8 +124,8 @@ func TestSystemPromptEndsWithReplyStyleClosingAnchor(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"}
 	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, event.UserID)
 	prompt := runtime.systemPromptWithRelationshipAndAgentTools(event, nil, true, relationship, true, nil)
-	if !strings.HasPrefix(prompt, "# 内置默认") || strings.Contains(prompt, "【收尾人设提醒】") {
-		t.Fatalf("system prompt should lead with SOUL.md without closing anchor bloat: %q", prompt)
+	if !strings.HasPrefix(prompt, "## 基本设定") || strings.Contains(prompt, "# 内置默认") || strings.Contains(prompt, "【收尾人设提醒】") {
+		t.Fatalf("system prompt should lead with SOUL.md without leading H1 title or closing anchor bloat: %q", prompt)
 	}
 }
 
