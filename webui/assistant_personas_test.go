@@ -125,8 +125,14 @@ func TestPersonaLibraryImportMergesWithoutOverwriting(t *testing.T) {
 
 	// 同名但正文不同：改名导入，不覆盖本地那份。
 	var result personaImportResponse
-	for _, source := range []string{"# 猫娘\n\n别人机器上的那一版", "# 技术群管\n\n话不多"} {
-		rec = personaRequest(t, router, http.MethodPost, "/api/assistant/personas/import", personaImportPayload{Source: source, Filename: "x.md"})
+	for _, item := range []struct {
+		filename string
+		source   string
+	}{
+		{filename: "猫娘.md", source: "## 基本设定\n\n别人机器上的那一版"},
+		{filename: "技术群管.md", source: "## 基本设定\n\n话不多"},
+	} {
+		rec = personaRequest(t, router, http.MethodPost, "/api/assistant/personas/import", personaImportPayload{Source: item.source, Filename: item.filename})
 		if rec.Code != http.StatusOK {
 			t.Fatalf("import status=%d body=%s", rec.Code, rec.Body.String())
 		}
@@ -143,18 +149,18 @@ func TestPersonaLibraryImportMergesWithoutOverwriting(t *testing.T) {
 		}
 	}
 	// 同一份再导一次：跳过，不攒副本。
-	rec = personaRequest(t, router, http.MethodPost, "/api/assistant/personas/import", personaImportPayload{Source: "# 技术群管\n\n话不多", Filename: "x.md"})
+	rec = personaRequest(t, router, http.MethodPost, "/api/assistant/personas/import", personaImportPayload{Source: "## 基本设定\n\n话不多", Filename: "技术群管.md"})
 	if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil || result.Skipped != 1 || result.Imported != 0 {
 		t.Fatalf("duplicate import = %#v err=%v", result, err)
 	}
 }
 
-// 现在的格式是一份 SOUL.md：按文件名认格式，名字取一级标题。
+// 现在的格式是一份 SOUL.md：名字取文件名，并剥离旧文件开头的一级标题。
 func TestPersonaLibraryImportsSoulMarkdown(t *testing.T) {
 	_, router := newAssistantUsersTestRouter(t)
 	rec := personaRequest(t, router, http.MethodPost, "/api/assistant/personas/import", personaImportPayload{
-		Source:   "# 小满\n\n## 概述\n\n她说话很慢。",
-		Filename: "xiaoman.md",
+		Source:   "# 旧标题\n\n## 概述\n\n她说话很慢。",
+		Filename: "小满.md",
 	})
 	if rec.Code != http.StatusOK {
 		t.Fatalf("import status=%d body=%s", rec.Code, rec.Body.String())
@@ -164,7 +170,7 @@ func TestPersonaLibraryImportsSoulMarkdown(t *testing.T) {
 		t.Fatal(err)
 	}
 	mine := userPersonas(result.Personas)
-	if result.Imported != 1 || len(mine) != 1 || mine[0].Name != "小满" || !strings.HasPrefix(mine[0].SystemPrompt, "# 小满") {
+	if result.Imported != 1 || len(mine) != 1 || mine[0].Name != "小满" || strings.HasPrefix(mine[0].SystemPrompt, "# ") || !strings.HasPrefix(mine[0].SystemPrompt, "## 概述") {
 		t.Fatalf("result = %#v", result)
 	}
 }

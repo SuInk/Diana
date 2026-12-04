@@ -139,12 +139,12 @@ func TestPersonaTemplateGroupOverrideAndLibraryPreserveToken(t *testing.T) {
 
 func TestDefaultPersonaUsesNameThroughout(t *testing.T) {
 	cfg := BotConfig{Name: "星河", SystemPrompt: defaultSystemPrompt}
-	if !strings.HasPrefix(defaultSystemPrompt, "# 内置默认") || !strings.Contains(defaultSystemPrompt, "你是 {{name}}") {
-		t.Fatal("default persona should retain name tokens")
+	if strings.HasPrefix(defaultSystemPrompt, "# ") || !strings.HasPrefix(defaultSystemPrompt, "## 基本设定") || !strings.Contains(defaultSystemPrompt, "你是 {{name}}") {
+		t.Fatalf("default persona should start from H2 and retain name tokens: %.80q", defaultSystemPrompt)
 	}
 	prompt := cfg.personaPrompt()
 	if strings.Contains(prompt, "# 内置默认") || !strings.HasPrefix(prompt, "## 基本设定") {
-		t.Fatalf("default persona should strip leading H1 title: %.80q", prompt)
+		t.Fatalf("default persona should start from H2 without H1 title: %.80q", prompt)
 	}
 	if !strings.Contains(prompt, "你是 星河") || strings.Contains(prompt, "Diana") || strings.Contains(prompt, "{{name}}") {
 		t.Fatal("default persona should follow the configured identity")
@@ -161,13 +161,13 @@ func TestEveryBuiltinPersonaUsesNameVariable(t *testing.T) {
 		if persona.Name != wantNames[i] {
 			t.Fatalf("unexpected label: %q", persona.Name)
 		}
-		if !strings.HasPrefix(persona.SystemPrompt, "# "+wantNames[i]+"\n") || !strings.Contains(persona.SystemPrompt, "你是 {{name}}") {
-			t.Fatalf("%s missing name token", persona.Name)
+		if strings.HasPrefix(persona.SystemPrompt, "# ") || !strings.HasPrefix(persona.SystemPrompt, "## 基本设定\n") || !strings.Contains(persona.SystemPrompt, "你是 {{name}}") {
+			t.Fatalf("%s should start with H2 and retain name token: %.80q", persona.Name, persona.SystemPrompt)
 		}
 		cfg := BotConfig{Name: "星河", SystemPrompt: persona.SystemPrompt}
 		resolved := cfg.personaPrompt()
 		if strings.HasPrefix(resolved, "# ") || !strings.HasPrefix(resolved, "## ") || !strings.Contains(resolved, "你是 星河") {
-			t.Fatalf("%s did not strip H1 title or resolve configured name: %.80q", persona.Name, resolved)
+			t.Fatalf("%s did not resolve configured name cleanly: %.80q", persona.Name, resolved)
 		}
 	}
 }
