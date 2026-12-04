@@ -40,16 +40,16 @@ func (s *neteaseSource) freshCredentials(ctx context.Context, f *musicFetcher, c
 	if s.refreshedFrom == cookie && s.refreshedTo != "" {
 		return cfg.withSourceCookie(s.Key(), s.refreshedTo)
 	}
-	if s.renewedCookie == cookie && time.Now().Before(s.nextRenew) {
+	if s.renewedCookie == cookie && (s.failedPermanent || time.Now().Before(s.nextRenew)) {
 		return cfg
 	}
-	fresh, err := s.refreshCredential(ctx, f, cfg)
+	fresh, permanent, err := s.refreshCredential(ctx, f, cfg)
 	if err != nil {
 		log.Printf("music netease credential refresh failed: %v", err)
-		s.renewedCookie, s.nextRenew = cookie, time.Now().Add(neteaseCredentialRetryInterval)
+		s.renewedCookie, s.nextRenew, s.failedPermanent = cookie, time.Now().Add(neteaseCredentialRetryInterval), permanent
 		return cfg
 	}
-	s.renewedCookie, s.nextRenew = fresh, time.Now().Add(neteaseCredentialRenewInterval)
+	s.renewedCookie, s.nextRenew, s.failedPermanent = fresh, time.Now().Add(neteaseCredentialRenewInterval), false
 	if fresh == cookie {
 		return cfg
 	}
@@ -63,7 +63,9 @@ func (s *neteaseSource) freshCredentials(ctx context.Context, f *musicFetcher, c
 }
 
 // refreshCredential 返回续期后的 MUSIC_U；服务端没下发新值时原样返回旧的。
-func (s *neteaseSource) refreshCredential(ctx context.Context, f *musicFetcher, cfg musicConfig) (string, error) {
+// permanent 为 true 表示服务端已明确拒绝当前登录态（如 301 未登录 / 401），
+// 同一份 MUSIC_U 在用户更换前不再重复请求续期接口。
+func (s *neteaseSource) refreshCredential(ctx context.Context, f *musicFetcher, cfg musicConfig) (string, bool, error) {
 	ctx, diagnostics := withMusicDiagnostics(ctx)
 	headers := s.songURLHeaders(cfg)
 	headers["Content-Type"] = "application/x-www-form-urlencoded"
@@ -73,17 +75,18 @@ func (s *neteaseSource) refreshCredential(ctx context.Context, f *musicFetcher, 
 	header, ok := f.postJSON(ctx, cfg, s.refreshAPI, nil, true, headers, &payload)
 	if !ok {
 		if diagnostics.failed() {
-			return "", errors.New(diagnostics.failures[len(diagnostics.failures)-1])
+			return "", false, errors.New(diagnostics.failures[len(diagnostics.failures)-1])
 		}
-		return "", errors.New("请求续期接口失败")
+		return "", false, errors.New("请求续期接口失败")
 	}
 	if payload.Code != http.StatusOK {
-		return "", fmt.Errorf("续期接口返回 code %d", payload.Code)
+		permanent := payload.Code == http.StatusMovedPermanently || payload.Code == http.StatusUnauthorized
+		return "", permanent, fmt.Errorf("续期接口返回 code %d", payload.Code)
 	}
 	for _, cookie := range (&http.Response{Header: header}).Cookies() {
 		if cookie.Name == "MUSIC_U" && strings.TrimSpace(cookie.Value) != "" {
-			return strings.TrimSpace(cookie.Value), nil
+			return strings.TrimSpace(cookie.Value), false, nil
 		}
 	}
-	return cfg.sourceOptions(s.Key()).Cookie, nil
+	return cfg.sourceOptions(s.Key()).Cookie, false, nil
 }

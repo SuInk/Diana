@@ -45,11 +45,12 @@ type neteaseSource struct {
 	refreshAPI string
 
 	// credentialMu 串起 MUSIC_U 续期，下面几个字段都归它管，见 netease_credential.go。
-	credentialMu  sync.Mutex
-	renewedCookie string
-	nextRenew     time.Time
-	refreshedFrom string
-	refreshedTo   string
+	credentialMu    sync.Mutex
+	renewedCookie   string
+	nextRenew       time.Time
+	failedPermanent bool
+	refreshedFrom   string
+	refreshedTo     string
 }
 
 func newNeteaseSource() *neteaseSource {
