@@ -983,9 +983,6 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		if rule := stickerReplyOrderPrompt(cfg.StickerReplyOrder); rule != "" {
 			appendPromptSection(dst, rule)
 		}
-		if catalog := r.stickerCatalogPrompt(event, cfg); catalog != "" {
-			appendPromptSection(dst, catalog)
-		}
 	}
 	// 走 platform 的平台上群资料的说明都在 platform 自己的描述里；其余平台的
 	// group_directory 描述就是这段规则本身，目录只截一行，仍放一份在头部。
@@ -1050,6 +1047,11 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	}
 	if scene := strings.TrimSpace(turnScene.String()); scene != "" {
 		appendPromptSection(&tail, "【本轮场景与投递】\n"+scene)
+	}
+	if agentEnabled && hasTool(dianaStickerToolName) {
+		// 贴纸目录会按 TTL 刷新，放进尾部由续接按【可用贴纸目录】标题去重：未变时 0 token，
+		// 刷新时只在尾部追加新目录，不再触发 head_changed 把整份前缀缓存作废。
+		appendPromptSection(&tail, r.stickerCatalogPrompt(event, cfg))
 	}
 	groupStyle := r.groupStylePrompt(event, cfg)
 	appendPromptSection(&tail, groupStyle)

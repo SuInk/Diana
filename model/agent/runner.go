@@ -278,12 +278,13 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		promptTokens += llm.EstimateMessageTokens(message)
 	}
 
-	// lastResponse 是最后一次实际发出的请求的回复。turnBase 是这一轮进入 PrepareRequest
-	// 之前的稳定请求快照（不含每轮临时附在末尾的状态/提醒），laterInterjections 是那之后补
-	// 进来的同一人发言；收尾时和 lastResponse 拼成 Response.Transcript 给下一轮续接，这一
-	// 轮的工具步骤和临时尾部提示都不进历史前缀，见 transcriptAfter。
+	// lastResponse 是最后一次实际发出的请求的回复；lastPlanningMessages 是那次请求
+	// 之前完整的对话切片（含本轮已执行的真实工具调用、结果与中途补充，不含临时尾部提醒），
+	// 收尾时接上最后一次 send 形成 Response.Transcript，让下一轮成为上一轮末尾的纯追加
+	// （对齐 pi-agent 缓存前缀，避免在第一个工具调用处分叉导致 Gemini 隐式缓存失效）。
 	var lastResponse *llm.GenerateResponse
-	var turnBase, laterInterjections []llm.Message
+	var lastPlanningMessages []llm.Message
+	var lastInputTokens int64
 	var steps []Step
 	if req.Redo != nil {
 		// 上一版的步骤照样算本轮已做：复核、来源和「本轮工具执行状态」都看得到。
@@ -373,11 +374,12 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 			FinishReason:    reason,
 			DurationMS:      duration.Milliseconds(),
 			Sources:         responseSources(text, steps),
-			Transcript:      transcriptAfter(withoutRedoTools(append(turnBase, laterInterjections...), req.Redo), executedTools, lastResponse, lastText),
+			Transcript:      transcriptAfter(withoutRedoTools(lastPlanningMessages, req.Redo), lastResponse, lastText),
 			Executed:        ExecutedTools{Messages: executedTools, Steps: steps},
 			ConversationKey: convKey,
 			Continued:       continued,
 			PromptTokens:    promptTokens,
+			LastInputTokens: lastInputTokens,
 		}
 		emitRunEvent(ctx, req.Observer, RunEvent{
 			TraceID:         traceID,
@@ -437,9 +439,6 @@ run:
 		if req.Interjections != nil {
 			taken := req.Interjections.Take()
 			messages = append(messages, taken...)
-			if turnBase != nil {
-				laterInterjections = append(laterInterjections, taken...)
-			}
 		}
 		definitions := r.turnDefinitions(imageTaskQueued)
 		markLoopCacheBreakpoint(messages, stableCacheIndex)
@@ -452,8 +451,9 @@ run:
 		resp, err := r.client.Generate(planningCtx, planningRequest)
 		if err == nil && resp != nil {
 			lastResponse = resp
-			if turnBase == nil {
-				turnBase = append([]llm.Message(nil), messages...)
+			lastPlanningMessages = append([]llm.Message(nil), messages...)
+			if resp.Usage.InputTokens > 0 {
+				lastInputTokens = resp.Usage.InputTokens
 			}
 		}
 		if err == nil && resp != nil && len(resp.ToolCalls) == 0 {
@@ -1177,8 +1177,9 @@ run:
 		resp, err = r.client.Generate(ctx, prepared)
 		if err == nil && resp != nil {
 			lastResponse = resp
-			if turnBase == nil {
-				turnBase = append([]llm.Message(nil), messages...)
+			lastPlanningMessages = append([]llm.Message(nil), messages...)
+			if resp.Usage.InputTokens > 0 {
+				lastInputTokens = resp.Usage.InputTokens
 			}
 		}
 		if err == nil && resp != nil && len(resp.ToolCalls) == 0 {

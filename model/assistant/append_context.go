@@ -40,12 +40,8 @@ import (
 // 请求仍逐轮变长，超过这一轮完整组装的两倍就重新开一份；头部（人设、配置）或
 // Runner 的系统提示、契约、工具定义变了也重开。记录只在内存里，进程重启后第一轮重新组装。
 
-// appendContextGrowthLimit 是续接请求相对这一轮完整组装的长度上限倍数。
-//
-// 「完整组装」要算上 Runner 自己加的系统提示、已加载工具契约和发言者工具段（记在
-// overhead 里）。以前只拿助手这一侧的消息比，而续接前缀是整份请求：11-02 生产里
-// 这两块各占一半，前缀续一两轮就超过「两倍」，46% 的主回复因 too_long 重新组装，
-// 首步命中 swe-2 从续接时的 53% 掉到 19%、terra 从 74% 掉到 34%。
+// appendContextGrowthLimit 是未传入窗口上限（如旧单测）时的兜底长度上限倍数。
+// 生产路径传入模型上下文窗口后，按下方窗口百分比触发 Pi 式 Compaction，不再用 2x 粗暴重建。
 const appendContextGrowthLimit = 2
 
 // appendContextBudgetTargetPercent 是续接请求相对模型输入预算的触发重组水位。
@@ -55,6 +51,15 @@ const appendContextGrowthLimit = 2
 // 取与 budgetPretrimTargetPercent 一致的 85%，给工具定义和本轮多步工具留足余量；
 // 若整份重组本身也高于这条水位，则只在续接实际超出预算且重组能缩短时才重组。
 const appendContextBudgetTargetPercent int64 = budgetPretrimTargetPercent
+
+// appendContextEarlyCompactPercent 是估算前缀达到模型可用窗口的比例触发线（70%）。
+const appendContextEarlyCompactPercent int64 = 70
+
+// appendContextRealCompactPercent 是有供应商真实 LastInputTokens 反馈时的压缩触发线（76%）。
+const appendContextRealCompactPercent int64 = 76
+
+// appendContextAppendSafetyPercent 对本轮增量做保守放大，覆盖分词器差异。
+const appendContextAppendSafetyPercent int64 = 135
 
 func appendContextExceedsBudget(continued, full, budget int64) bool {
 	if budget <= 0 || continued <= 0 {
@@ -102,6 +107,9 @@ type appendContextLog struct {
 	// overhead 是 Runner 在助手消息之外加的部分（估算 token），在重新组装的那一轮
 	// 由两边之差得出，续接期间沿用。
 	overhead int64
+	// actualPrefixTokens 是上一轮最后一次实际请求经供应商真实分词后的 input_tokens
+	// 加上收尾回复的保守估算增量；用于和本地估算取双重保底触发 Compaction。
+	actualPrefixTokens int64
 	// at、model 是写下这份记录的那一轮什么时候发的第一次请求、实际由哪个模型答的：
 	// 下一轮据此估前缀还在不在缓存里，见 append_context_warmth.go。
 	at    time.Time
@@ -597,6 +605,10 @@ func newAppendContextLog(resp *agent.Response, headKey string, fullTokens int64,
 			log.answered[key] = true
 		}
 	}
+	if resp.LastInputTokens > 0 {
+		// LastInputTokens 已含工具定义与目标模型真实分词；收尾 send 调用与结果只增加少量 token。
+		log.actualPrefixTokens = resp.LastInputTokens + 128
+	}
 	for _, key := range answered {
 		if key != "" {
 			log.answered[key] = true
@@ -792,9 +804,13 @@ func isHistoryLine(content string) bool {
 }
 
 // appendContextContinuation 从这一轮完整组装的消息里挑出要接在记录后面的部分。
-// 历史区（缓存断点及之前）只取记录里还没有的群消息；之后的尾部去掉上文已有的
-// 参考资料；当前消息原样放最后。返回 nil 表示这一轮不能续接、应当重新组装。
+// 未传入窗口上限时沿用 appendContextGrowthLimit；生产路径应调用 appendContextContinuationWithLimit。
 func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*agent.Continuation, appendContextDecision) {
+	return appendContextContinuationWithLimit(log, messages, 0)
+}
+
+// appendContextContinuationWithLimit 按模型上下文窗口决定续接或触发 Compaction（reason="context_limit"）。
+func appendContextContinuationWithLimit(log *appendContextLog, messages []llm.Message, maxContextTokens int64) (*agent.Continuation, appendContextDecision) {
 	decision := appendContextDecision{fullTokens: estimateMessagesTokens(messages)}
 	switch {
 	case len(messages) == 0:
@@ -944,7 +960,16 @@ func appendContextContinuation(log *appendContextLog, messages []llm.Message) (*
 	appended = append(appended, turnAppended...)
 	decision.prefixTokens, decision.appendTokens = estimateMessagesTokens(log.prefix), estimateMessagesTokens(appended)
 	decision.overhead = log.overhead
-	if decision.fullTokens > 0 && decision.prefixTokens+decision.appendTokens > appendContextGrowthLimit*(decision.fullTokens+log.overhead) {
+	if maxContextTokens > 0 {
+		estLimit := maxContextTokens * appendContextEarlyCompactPercent / 100
+		realLimit := maxContextTokens * appendContextRealCompactPercent / 100
+		realTotal := log.actualPrefixTokens + decision.appendTokens*appendContextAppendSafetyPercent/100
+		if (estLimit > 0 && decision.prefixTokens+decision.appendTokens > estLimit) ||
+			(log.actualPrefixTokens > 0 && realLimit > 0 && realTotal > realLimit) {
+			decision.reason = "context_limit"
+			return nil, decision
+		}
+	} else if decision.fullTokens > 0 && decision.prefixTokens+decision.appendTokens > appendContextGrowthLimit*(decision.fullTokens+log.overhead) {
 		decision.reason = "too_long"
 		return nil, decision
 	}
@@ -964,6 +989,11 @@ type appendContextDecision struct {
 	idle        time.Duration
 	warmHit     float64
 	inputBudget int64
+	// compacted 记录本轮是否触发了 Pi 式上下文压缩。
+	compacted           bool
+	compactedMessages   int
+	compactedFromTokens int64
+	compactedToTokens   int64
 }
 
 // recordAppendContextDecision 在 Runner 跑完后补上 Runner 那一侧的结论：assistant 交了
@@ -987,6 +1017,12 @@ func (r *Runtime) recordAppendContextDecision(ctx context.Context, event Message
 	}
 	if decision.inputBudget > 0 && decision.reason == "over_budget" {
 		metadata["input_budget"] = decision.inputBudget
+	}
+	if decision.compacted {
+		metadata["compacted"] = true
+		metadata["compacted_messages"] = decision.compactedMessages
+		metadata["compacted_from_tokens"] = decision.compactedFromTokens
+		metadata["compacted_to_tokens"] = decision.compactedToTokens
 	}
 	switch {
 	case runErr != nil:
@@ -1015,24 +1051,31 @@ func (r *Runtime) recordAppendContextLog(ctx context.Context, event MessageEvent
 	if writer == nil {
 		return
 	}
+	meta := map[string]any{
+		"group_id":      event.GroupID,
+		"profile_id":    event.ProfileID,
+		"message_id":    event.MessageID,
+		"session_kind":  string(event.Kind),
+		"continued":     decision["continued"],
+		"reason":        decision["reason"],
+		"prefix_tokens": decision["prefix_tokens"],
+		"append_tokens": decision["append_tokens"],
+		"full_tokens":   decision["full_tokens"],
+	}
+	if decision["compacted"] == true {
+		meta["compacted"] = true
+		meta["compacted_messages"] = decision["compacted_messages"]
+		meta["compacted_from_tokens"] = decision["compacted_from_tokens"]
+		meta["compacted_to_tokens"] = decision["compacted_to_tokens"]
+	}
 	entry := applog.Entry{
-		Kind:    applog.KindOperation,
-		Level:   applog.LevelInfo,
-		Action:  "append_context",
-		Message: "主回复上下文续接结论",
-		Actor:   oneBotEventActor(event),
-		Target:  event.MessageID,
-		Metadata: map[string]any{
-			"group_id":      event.GroupID,
-			"profile_id":    event.ProfileID,
-			"message_id":    event.MessageID,
-			"session_kind":  string(event.Kind),
-			"continued":     decision["continued"],
-			"reason":        decision["reason"],
-			"prefix_tokens": decision["prefix_tokens"],
-			"append_tokens": decision["append_tokens"],
-			"full_tokens":   decision["full_tokens"],
-		},
+		Kind:     applog.KindOperation,
+		Level:    applog.LevelInfo,
+		Action:   "append_context",
+		Message:  "主回复上下文续接结论",
+		Actor:    oneBotEventActor(event),
+		Target:   event.MessageID,
+		Metadata: meta,
 	}
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()

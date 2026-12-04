@@ -5262,7 +5262,23 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		appendKey, appendHeadKey = appendContextKey(event), appendContextHeadKey(messages)
 		appendGen = r.appendContexts.generation(appendKey)
 		previous := r.appendContexts.get(appendKey)
-		continuation, appendDecision = appendContextContinuation(previous, messages)
+		maxContextTokens := r.promptContextWindowTokens(event, cfg)
+		continuation, appendDecision = appendContextContinuationWithLimit(previous, messages, maxContextTokens)
+		if continuation == nil && appendDecision.reason == "context_limit" && previous != nil {
+			// 对齐 pi-agent Compaction：逼近窗口上限时压缩较早对话与工具记录、保留近期原文，
+			// 不粗暴扔掉前缀导致跨轮工作状态与工具结论全部失忆；压缩失败再退回整份重建。
+			if compacted, info, ok := r.compactAppendContext(ctx, event, previous, maxContextTokens); ok {
+				if nextCont, nextDecision := appendContextContinuationWithLimit(compacted, messages, maxContextTokens); nextCont != nil {
+					previous = compacted
+					continuation = nextCont
+					appendDecision = nextDecision
+					appendDecision.compacted = true
+					appendDecision.compactedMessages = info.compactedMessages
+					appendDecision.compactedFromTokens = info.beforeTokens
+					appendDecision.compactedToTokens = info.afterTokens
+				}
+			}
+		}
 		appendDecision.previousKey = ""
 		appendDecision.warmHit = -1
 		if previous != nil {
@@ -5272,8 +5288,8 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 			}
 		}
 		// 续接逼近输入预算时会落入预裁剪连环切头，不如在越线前整份重新组装；
-		// 缓存冷了的续接同理：请求更长，又大半按未命中计价。
-		if continuation != nil {
+		// 缓存冷了的续接同理：请求更长，又大半按未命中计价；刚压缩完的新 epoch 除外。
+		if continuation != nil && !appendDecision.compacted {
 			window, reserve := r.imageRequestBudget(ctx, llm.GroupChat, llm.GenerateRequest{})
 			inputBudget := llm.InputTokenBudget(window, reserve)
 			toolsTokens := llm.PlanInputBudget(llm.GenerateRequest{Tools: agentRunner.ToolDefinitions()}, 0).TextTokens
