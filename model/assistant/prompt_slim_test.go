@@ -259,8 +259,8 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 	}
 	personaHead := captured.Messages[0].Content
 	agentHead := captured.Messages[1].Content
-	if !strings.HasPrefix(personaHead, "# 内置默认") {
-		t.Fatalf("SOUL.md persona must sit at the very top of Messages[0], got: %.120q", personaHead)
+	if !strings.HasPrefix(personaHead, "## 基本情况") || strings.Contains(personaHead, "# 内置默认") {
+		t.Fatalf("SOUL.md persona must sit at the very top of Messages[0] without leading H1 title, got: %.120q", personaHead)
 	}
 	if !strings.Contains(agentHead, "内置 Agent") {
 		t.Fatalf("agent protocol must follow persona in Messages[1], got: %.120q", agentHead)

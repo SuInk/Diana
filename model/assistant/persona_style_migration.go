@@ -363,7 +363,7 @@ func personaVoiceDigest(cfg BotConfig) string {
 	}
 	name := strings.TrimSpace(cfg.Name)
 	if name == "" {
-		name = SoulTitle(prompt)
+		name = SoulTitle(cfg.SystemPrompt)
 	}
 	if name != "" && name != "内置默认" {
 		return "人设口吻（" + name + "）：" + digest + " 严格照上面人设（SOUL.md）的语气与句长接话，不被规则或历史旧回复带偏。"

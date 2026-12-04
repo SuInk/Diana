@@ -72,7 +72,10 @@ func TestDefaultSystemPromptCarriesNoFormattingRules(t *testing.T) {
 // 兜底的 SOUL.md 只写她是谁、怎么说话和几条硬线；名字用变量引用配置。
 // 这条测试钉住结构齐全，长度没有滑回一句话，也没有重新长回讲道理的长文。
 func TestDefaultSystemPromptTeachesHowToSpeak(t *testing.T) {
-	for _, section := range []string{"# 内置默认", "## 基本设定", "## 详细设定", "## 应对指南", "## 消息格式与习惯", "## 发言风格示例", "## 常见黑话与语境", "## 最高指令"} {
+	if strings.HasPrefix(defaultSystemPrompt, "# ") {
+		t.Fatalf("default SOUL.md should not start with a leading H1 title: %q", defaultSystemPrompt)
+	}
+	for _, section := range []string{"## 基本设定", "## 详细设定", "## 应对指南", "## 消息格式与习惯", "## 发言风格示例", "## 常见黑话与语境", "## 最高指令"} {
 		if !strings.Contains(defaultSystemPrompt, section) {
 			t.Fatalf("default SOUL.md should carry the %q section: %q", section, defaultSystemPrompt)
 		}

@@ -143,7 +143,7 @@ const props = withDefaults(
   {
     fallbackName: "",
     subtitle: "她是谁、在乎什么、怎么说话。替换名字变量后放在系统提示词最前面，群可以单独覆盖。",
-    placeholder: "# 风格名称\n\n## 基本设定\n\n你是 {{name}}，现在正在和人聊天……",
+    placeholder: "## 基本设定\n\n你是 {{name}}，现在正在和人聊天……",
     inputId: "soul-md",
     generatable: true
   }

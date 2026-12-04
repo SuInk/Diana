@@ -124,8 +124,8 @@ func TestSystemPromptEndsWithReplyStyleClosingAnchor(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"}
 	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, event.UserID)
 	prompt := runtime.systemPromptWithRelationshipAndAgentTools(event, nil, true, relationship, true, nil)
-	if !strings.HasPrefix(prompt, "# 内置默认") || strings.Contains(prompt, "【收尾人设提醒】") {
-		t.Fatalf("system prompt should lead with SOUL.md without closing anchor bloat: %q", prompt)
+	if !strings.HasPrefix(prompt, "## 基本设定") || strings.Contains(prompt, "# 内置默认") || strings.Contains(prompt, "【收尾人设提醒】") {
+		t.Fatalf("system prompt should lead with SOUL.md without leading H1 title or closing anchor bloat: %q", prompt)
 	}
 }
 
@@ -139,7 +139,10 @@ func TestUserFacingPersonaCarriesStylePromptAndClosingAnchor(t *testing.T) {
 		t.Fatalf("persona was not prepended: %#v", messages)
 	}
 	persona := messages[0].Content
-	for _, want := range []string{strings.ReplaceAll(base.SystemPrompt, "{{name}}", base.Name), replyPresentationPrompt(true), personaClosingAnchor()} {
+	if strings.Contains(persona, "# 内置默认") {
+		t.Fatalf("persona leaked leading H1 title: %q", persona)
+	}
+	for _, want := range []string{base.personaPrompt(), replyPresentationPrompt(true), personaClosingAnchor()} {
 		if !strings.Contains(persona, want) {
 			t.Fatalf("persona missing %q: %q", want, persona)
 		}

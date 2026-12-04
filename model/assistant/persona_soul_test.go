@@ -132,23 +132,27 @@ func TestGroupSoulOverrideReplacesWholeDocument(t *testing.T) {
 	}
 }
 
-// 现在的格式：一份 SOUL.md，名字取一级标题，没有标题就用文件名。
+// 现在的格式：一份 SOUL.md，名字优先取文件名，无文件名时回退到开头一级标题并剥离标题行。
 func TestParsePersonaMarkdown(t *testing.T) {
 	raw, err := os.ReadFile("souls/human.md")
 	if err != nil {
 		t.Fatal(err)
 	}
-	document, err := ParsePersonaMarkdown(raw, "ignored")
+	document, err := ParsePersonaMarkdown(raw, "真人感")
 	if err != nil {
 		t.Fatal(err)
 	}
 	persona := document.Personas[0]
-	if persona.Name != "真人感" || !strings.HasPrefix(persona.SystemPrompt, "# 真人感") {
+	if persona.Name != "真人感" || strings.HasPrefix(persona.SystemPrompt, "# ") || !strings.HasPrefix(persona.SystemPrompt, "## 基本设定") {
 		t.Fatalf("persona = %#v", persona)
 	}
-	untitled, err := ParsePersonaMarkdown([]byte("她说话很短。"), "短句")
-	if err != nil || untitled.Personas[0].Name != "短句" {
-		t.Fatalf("untitled = %#v err=%v", untitled, err)
+	legacyWithFile, err := ParsePersonaMarkdown([]byte("# 旧标题\n\n## 基本设定\n\n她说话很短。"), "新文件名")
+	if err != nil || legacyWithFile.Personas[0].Name != "新文件名" || strings.HasPrefix(legacyWithFile.Personas[0].SystemPrompt, "# ") {
+		t.Fatalf("legacyWithFile = %#v err=%v", legacyWithFile, err)
+	}
+	legacyNoFile, err := ParsePersonaMarkdown([]byte("# 旧标题\n\n她说话很短。"), "")
+	if err != nil || legacyNoFile.Personas[0].Name != "旧标题" || legacyNoFile.Personas[0].SystemPrompt != "她说话很短。" {
+		t.Fatalf("legacyNoFile = %#v err=%v", legacyNoFile, err)
 	}
 	if _, err := ParsePersonaMarkdown([]byte("  \n "), "空"); err == nil {
 		t.Fatal("empty markdown should fail")
@@ -195,7 +199,7 @@ func TestSystemPromptUsesXMLPartitionsAndKeepsRulesPersonaNeutral(t *testing.T) 
 		nil, false, RelationshipPolicy{}, true, nil,
 	)
 	orderedTags := []string{
-		cfg.SystemPrompt,
+		cfg.personaPrompt(),
 		"<instructions>",
 		"<delivery_and_format>", "</delivery_and_format>",
 		"<tool_guidelines>", "</tool_guidelines>",
@@ -203,6 +207,9 @@ func TestSystemPromptUsesXMLPartitionsAndKeepsRulesPersonaNeutral(t *testing.T) 
 		"<verification>", "</verification>",
 		"<safety_and_refusal>", "</safety_and_refusal>",
 		"</instructions>",
+	}
+	if strings.Contains(head, "# 星野") {
+		t.Fatalf("leading H1 persona title should not appear in system head:\n%s", head)
 	}
 	prev := -1
 	for _, tag := range orderedTags {
