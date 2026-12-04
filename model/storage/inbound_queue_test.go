@@ -1523,6 +1523,40 @@ func TestGroupHistoryAnchorsListsRecentSeqMessagesNewestFirst(t *testing.T) {
 	if len(anchors) != len(want) || anchors[0] != want[0] || anchors[1] != want[1] {
 		t.Fatalf("anchors = %#v, want %#v", anchors, want)
 	}
+
+	// 验证执行计划必须走 idx_message_events_kind_group_time，不能退化成全群扫描 + TEMP B-TREE 排序。
+	planRows, err := store.db.QueryContext(ctx, `
+EXPLAIN QUERY PLAN
+SELECT message_id, seq
+FROM (
+  SELECT COALESCE(NULLIF(message_id, ''), CASE WHEN json_valid(payload) THEN json_extract(payload, '$.message_id') END) AS message_id,
+         CASE WHEN json_valid(payload) THEN CAST(json_extract(payload, '$.message_seq') AS INTEGER) END AS seq,
+         event_time,
+         created_at
+  FROM message_events INDEXED BY idx_message_events_kind_group_time
+  WHERE kind = 'group' AND group_id = '1' AND id NOT LIKE '%:notice:%'
+    AND ('profile-a' = '' OR COALESCE(profile_id, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.profile_id') END, '') IN ('profile-a', ''))
+  ORDER BY event_time DESC, created_at DESC
+)
+WHERE seq > 0 AND COALESCE(message_id, '') != ''
+LIMIT 2`)
+	if err != nil {
+		t.Fatalf("EXPLAIN QUERY PLAN failed: %v", err)
+	}
+	defer func() { _ = planRows.Close() }()
+	var planDetails []string
+	for planRows.Next() {
+		var id, parent, notUsed int
+		var detail string
+		if err := planRows.Scan(&id, &parent, &notUsed, &detail); err != nil {
+			t.Fatal(err)
+		}
+		planDetails = append(planDetails, detail)
+	}
+	joinedPlan := strings.Join(planDetails, " | ")
+	if !strings.Contains(joinedPlan, "idx_message_events_kind_group_time") || strings.Contains(joinedPlan, "TEMP B-TREE") {
+		t.Fatalf("GroupHistoryAnchors plan regressed: %s", joinedPlan)
+	}
 }
 
 // 发送结果不明、在等回推确认时会延长租约：只有持有者能延，且只往后推不缩短。

@@ -29,11 +29,14 @@ func ensureMessageHistoryVectors(db *sql.DB) bool {
 	if db == nil {
 		return false
 	}
-	_, err := db.Exec(`CREATE TABLE IF NOT EXISTS ` + messageHistoryVectorTable + ` (
+	if _, err := db.Exec(`CREATE TABLE IF NOT EXISTS ` + messageHistoryVectorTable + ` (
   id TEXT PRIMARY KEY,
   model TEXT NOT NULL,
   vector BLOB NOT NULL
-)`)
+)`); err != nil {
+		return false
+	}
+	_, err := db.Exec(`CREATE INDEX IF NOT EXISTS idx_message_event_vectors_model ON ` + messageHistoryVectorTable + `(model, id)`)
 	return err == nil
 }
 

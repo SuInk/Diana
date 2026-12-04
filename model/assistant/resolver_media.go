@@ -181,7 +181,9 @@ func downloadYTDLPVideoFile(ctx context.Context, raw string) string {
 	outputPattern := filepath.Join(workDir, "video.%(ext)s")
 	cmdCtx, cancel := context.WithTimeout(ctx, resolverSocialBudget)
 	defer cancel()
-	cmd := procgroup.CommandContext(cmdCtx, ytDLPPath, ytDLPFullVideoDownloadArgs(ctx, outputPattern, raw)...)
+	args, cleanup := ytDLPFullVideoDownloadArgs(ctx, outputPattern, raw)
+	defer cleanup()
+	cmd := procgroup.CommandContext(cmdCtx, ytDLPPath, args...)
 	// yt-dlp 会自己去调 ffmpeg，子进程也得能找到这些目录。
 	cmd.Env = resolverCommandEnv()
 	if output, err := cmd.CombinedOutput(); err != nil {
@@ -205,7 +207,7 @@ func downloadYTDLPVideoFile(ctx context.Context, raw string) string {
 	return path
 }
 
-func ytDLPFullVideoDownloadArgs(ctx context.Context, outputPattern, raw string) []string {
+func ytDLPFullVideoDownloadArgs(ctx context.Context, outputPattern, raw string) ([]string, func()) {
 	args := []string{
 		"--no-playlist",
 		"--quiet",
@@ -217,19 +219,23 @@ func ytDLPFullVideoDownloadArgs(ctx context.Context, outputPattern, raw string) 
 	if maxMB := resolverVideoDownloadMaxMB(ctx); maxMB > 0 {
 		args = append(args, "--max-filesize", fmt.Sprintf("%dM", maxMB))
 	}
-	args = appendYTDLPResolverArgs(ctx, args, raw)
-	return append(args, raw)
+	args, cleanup := prepareYTDLPResolverArgs(ctx, args, raw)
+	return append(args, raw), cleanup
 }
 
-func appendYTDLPResolverArgs(ctx context.Context, args []string, raw string) []string {
+func prepareYTDLPResolverArgs(ctx context.Context, args []string, raw string) ([]string, func()) {
+	cleanup := func() {}
+	hasCookieFile := false
 	// cookies 文件是站点登录态，路径来自插件设置或环境变量，用到时登记给 Agent 的
 	// 挡读清单：run_command 的沙箱只限写不限读。
 	if cookies := resolverYTDLPCookies(ctx); cookies != "" {
 		agent.ProtectRuntimeFiles(cookies)
 		args = append(args, "--cookies", cookies)
+		hasCookieFile = true
 	} else if cookies := defaultYTDLPCookiesPath(); cookies != "" && !hasResolverCredentials(ctx) {
 		agent.ProtectRuntimeFiles(cookies)
 		args = append(args, "--cookies", cookies)
+		hasCookieFile = true
 	}
 	browser := credentialFromContext(ctx, func(c resolverCredentials) string { return c.CookiesBrowser })
 	if !hasResolverCredentials(ctx) {
@@ -241,13 +247,79 @@ func appendYTDLPResolverArgs(ctx context.Context, args []string, raw string) []s
 	if proxy := resolverProxyURL(ctx); proxy != "" {
 		args = append(args, "--proxy", proxy)
 	}
+	// yt-dlp 已废弃通过 --add-header 传递 Cookie，改为写入临时 Netscape cookie 文件，
+	// 既消除 Deprecated Feature 警告，也避免 Cookie 跨重定向域泄漏。
+	if !hasCookieFile {
+		if domain, cookieHeader := ytDLPPlatformCookie(ctx, raw); domain != "" && cookieHeader != "" {
+			if tmpFile, err := writeTempNetscapeCookieFile(domain, cookieHeader); err == nil {
+				args = append(args, "--cookies", tmpFile)
+				cleanup = func() { _ = os.Remove(tmpFile) }
+			}
+		}
+	}
+	return args, cleanup
+}
+
+func ytDLPPlatformCookie(ctx context.Context, raw string) (domain string, cookieHeader string) {
 	if sessdata := bilibiliSessdata(ctx); sessdata != "" && isBilibiliURL(raw) {
-		args = append(args, "--add-header", "Cookie: SESSDATA="+sessdata)
+		return ".bilibili.com", "SESSDATA=" + sessdata
 	}
-	if cookie := platformCookieHeader(ctx, raw); cookie != "" {
-		args = append(args, "--add-header", "Cookie: "+cookie)
+	cookie := platformCookieHeader(ctx, raw)
+	if cookie == "" {
+		return "", ""
 	}
-	return args
+	parsed, err := url.Parse(raw)
+	if err != nil {
+		return "", ""
+	}
+	host := strings.ToLower(parsed.Hostname())
+	switch {
+	case hostMatchesDomain(host, "douyin.com"):
+		return ".douyin.com", cookie
+	case hostMatchesDomain(host, xiaohongshuHosts...):
+		return ".xiaohongshu.com", cookie
+	default:
+		return "", ""
+	}
+}
+
+func writeTempNetscapeCookieFile(domain, cookieHeader string) (string, error) {
+	var b strings.Builder
+	b.WriteString("# Netscape HTTP Cookie File\n")
+	written := 0
+	for _, part := range strings.Split(cookieHeader, ";") {
+		name, value, ok := strings.Cut(part, "=")
+		name = strings.TrimSpace(name)
+		value = strings.TrimSpace(value)
+		if !ok || name == "" || strings.ContainsAny(name+value, "\r\n\t") {
+			continue
+		}
+		fmt.Fprintf(&b, "%s\tTRUE\t/\tTRUE\t0\t%s\t%s\n", domain, name, value)
+		written++
+	}
+	if written == 0 {
+		return "", fmt.Errorf("no valid cookie pairs")
+	}
+	file, err := os.CreateTemp("", "diana-ytdlp-cookies-*.txt")
+	if err != nil {
+		return "", err
+	}
+	path := file.Name()
+	if err := file.Chmod(0o600); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if _, err := file.WriteString(b.String()); err != nil {
+		_ = file.Close()
+		_ = os.Remove(path)
+		return "", err
+	}
+	if err := file.Close(); err != nil {
+		_ = os.Remove(path)
+		return "", err
+	}
+	return path, nil
 }
 
 // Robot contexts never inherit environment credentials. The context-free path
@@ -834,7 +906,8 @@ func ytdlpDumpInfo(ctx context.Context, raw string) (ytdlpInfo, bool) {
 	cmdCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	args := []string{"--simulate", "--dump-json", "--no-warnings"}
-	args = appendYTDLPResolverArgs(ctx, args, raw)
+	args, cleanup := prepareYTDLPResolverArgs(ctx, args, raw)
+	defer cleanup()
 	args = append(args, raw)
 	cmd := procgroup.CommandContext(cmdCtx, ytDLPPath, args...)
 	cmd.Env = resolverCommandEnv()

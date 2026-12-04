@@ -300,3 +300,13 @@ func TestDotMessageVectorBytesRejectsDimensionMismatch(t *testing.T) {
 		t.Fatalf("mismatched dims = %v, want -1", got)
 	}
 }
+
+func TestMessageEventVectorModelIndexCreated(t *testing.T) {
+	store := vectorStore(t)
+	var name string
+	err := store.db.QueryRowContext(context.Background(),
+		`SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_message_event_vectors_model'`).Scan(&name)
+	if err != nil || name != "idx_message_event_vectors_model" {
+		t.Fatalf("expected idx_message_event_vectors_model to exist, got name=%q err=%v", name, err)
+	}
+}

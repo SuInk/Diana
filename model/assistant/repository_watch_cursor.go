@@ -5,8 +5,16 @@ import (
 	"log"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
+
+var loggedRepositoryCursorRetained sync.Map
+
+func shouldLogRepositoryCursorRetained(key string) bool {
+	_, loaded := loggedRepositoryCursorRetained.LoadOrStore(key, struct{}{})
+	return !loaded
+}
 
 // Issue and PR cursors share the ordered (updated_at, number) format.
 // Empty and __none__ are initialization states, never a reset of a watermark.
@@ -53,13 +61,17 @@ func parseRepositoryWatchCursor(cursor string) (time.Time, int, bool) {
 func observedRepositoryWatchCursor(repository, kind, current, candidate string) string {
 	next := advanceRepositoryWatchCursor(current, candidate)
 	if candidate != "" && next != candidate {
-		log.Printf("diana repository_watch cursor retained: repository=%q kind=%s previous=%q observed=%q retained=%q", repository, kind, current, candidate, next)
+		if shouldLogRepositoryCursorRetained(repository + "\x00" + kind + "\x00" + current + "\x00" + candidate + "\x00" + next) {
+			log.Printf("diana repository_watch cursor retained: repository=%q kind=%s previous=%q observed=%q retained=%q", repository, kind, current, candidate, next)
+		}
 	}
 	return next
 }
 
 func logRepositoryOpaqueCursorRetained(repository, kind, current, candidate, reason string) {
-	log.Printf("diana repository_watch cursor retained: repository=%q kind=%s previous=%q observed=%q reason=%q", repository, kind, current, candidate, reason)
+	if shouldLogRepositoryCursorRetained(repository + "\x00" + kind + "\x00" + current + "\x00" + candidate + "\x00" + reason) {
+		log.Printf("diana repository_watch cursor retained: repository=%q kind=%s previous=%q observed=%q reason=%q", repository, kind, current, candidate, reason)
+	}
 }
 
 // repositoryWatchCursorFields 是一条仓库订阅里会随轮询前移的全部游标。

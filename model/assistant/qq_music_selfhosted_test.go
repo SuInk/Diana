@@ -332,3 +332,54 @@ func TestMusicPluginSavesRefreshedCookie(t *testing.T) {
 		t.Fatalf("persisted %d times, want 1", persisted)
 	}
 }
+
+func TestQQMusicPermanentRefreshFailureStopsPollingUntilCookieChanges(t *testing.T) {
+	refreshCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/login/check_expired":
+			fmt.Fprint(w, `{"code":0,"data":{"expired":true}}`)
+		case "/login/refresh_credential":
+			refreshCalls++
+			if strings.Contains(r.Header.Get("Cookie"), "musickey=new-key") {
+				fmt.Fprint(w, `{"code":0,"data":{"musicid":10001,"musickey":"refreshed-key","refresh_token":"rt-new"}}`)
+				return
+			}
+			fmt.Fprint(w, `{"code":1000,"msg":"expired"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	src := newQQSource()
+	src.dialects.Store(server.URL, qqDialectL1124)
+	fetcher := &musicFetcher{client: server.Client()}
+	expiredCookie := "musicid=10001; musickey=dead-key; refresh_token=rt-dead; musickey_create_time=1000; key_expires_in=10"
+	cfg := qqSelfHostedTestConfig(server.URL, expiredCookie)
+
+	if _, err := src.freshCredentials(context.Background(), fetcher, cfg); err == nil {
+		t.Fatal("first refresh expected error on code 1000")
+	}
+	// 即使超过 qqCredentialRecheckInterval，同一份被业务拒绝的 Cookie 也不再重复打续期接口。
+	src.failedAt = time.Now().Add(-2 * qqCredentialRecheckInterval)
+	if _, err := src.freshCredentials(context.Background(), fetcher, cfg); err == nil {
+		t.Fatal("second refresh expected cached permanent error")
+	}
+	if refreshCalls != 1 {
+		t.Fatalf("refreshCalls = %d, want 1 for unchanged dead cookie", refreshCalls)
+	}
+
+	// 用户更换 Cookie 后立即恢复续期。
+	cfg = qqSelfHostedTestConfig(server.URL, "musicid=10001; musickey=new-key; refresh_token=rt-ok; musickey_create_time=1000; key_expires_in=10")
+	updated, err := src.freshCredentials(context.Background(), fetcher, cfg)
+	if err != nil {
+		t.Fatalf("freshCredentials after cookie change error = %v", err)
+	}
+	if !strings.Contains(updated.sourceOptions("qq").Cookie, "musickey=refreshed-key") {
+		t.Fatalf("updated cookie = %q, want refreshed-key", updated.sourceOptions("qq").Cookie)
+	}
+	if refreshCalls != 2 {
+		t.Fatalf("refreshCalls = %d, want 2", refreshCalls)
+	}
+}

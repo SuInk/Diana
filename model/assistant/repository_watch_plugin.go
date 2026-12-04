@@ -64,6 +64,10 @@ type RepositoryWatchPlugin struct {
 	paceMu         sync.Mutex
 	lastRequestAt  time.Time
 	requestSpacing time.Duration
+	// divergedMu / diverged 跟踪上游 force-push 或分支重写导致的持久分叉，连续确认多次后
+	// 自动重定基线，避免游标永久卡死。
+	divergedMu sync.Mutex
+	diverged   map[string]repositoryDivergedCommit
 	// ghAuthToken 只给凭据检测用（订阅轮询本身不调 gh）；测试注入桩，为空时调服务器上的 gh。
 	ghAuthToken func(context.Context) (string, error)
 }
@@ -752,11 +756,19 @@ func (p *RepositoryWatchPlugin) fetchCommits(ctx context.Context, repository, br
 	limit := settings.Int(repositoryWatchSettingLimit, repositoryWatchDefaultLimit)
 	verifiedTotal := 0
 	if !found {
-		verified, total, forward, err := p.forwardCommitRange(ctx, repository, cursor, latest, limit, settings)
-		if err != nil || !forward {
+		verified, total, forward, rebased, err := p.forwardCommitRange(ctx, repository, branch, cursor, latest, limit, settings)
+		if err != nil {
 			return nil, cursor, false, err
 		}
+		if rebased {
+			return nil, latest, false, nil
+		}
+		if !forward {
+			return nil, cursor, false, nil
+		}
 		payload, verifiedTotal = verified, total
+	} else {
+		p.clearDivergedCommit(repository, branch, cursor)
 	}
 	commits := make([]repositoryWatchCommit, 0, min(limit, len(payload)))
 	newCommitCount := 0

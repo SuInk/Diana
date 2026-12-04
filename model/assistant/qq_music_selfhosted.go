@@ -173,7 +173,8 @@ func (s *qqSource) freshCredentials(ctx context.Context, f *musicFetcher, cfg mu
 	// 刚续失败过的同一份 Cookie 直接报同样的错：再拿作废的 token 去换也是失败，
 	// 而「检查过、没过期」的缓存又会让它被当成好凭据悄悄用下去。
 	// failedErr 为空是网页 Cookie 续期失败但 musickey 还没到期：先照用旧的，过一阵再试。
-	if s.failedCookie == cookie && time.Since(s.failedAt) < qqCredentialRecheckInterval {
+	// 若服务端已返回明确的业务失效码（如 code 1000），在用户更换新 Cookie 之前不再重复请求续期接口。
+	if s.failedCookie == cookie && (s.failedPermanent || time.Since(s.failedAt) < qqCredentialRecheckInterval) {
 		if s.failedErr == nil {
 			return cfg, nil
 		}
@@ -181,12 +182,13 @@ func (s *qqSource) freshCredentials(ctx context.Context, f *musicFetcher, cfg mu
 		return cfg, s.failedErr
 	}
 	var fresh string
+	var permanent bool
 	var err error
 	if selfHosted {
 		if !s.credentialExpired(ctx, f, cfg, options.APIBase, cookie) {
 			return cfg, nil
 		}
-		fresh, err = s.refreshCredential(ctx, f, cfg, options.APIBase, cookie)
+		fresh, permanent, err = s.refreshCredential(ctx, f, cfg, options.APIBase, cookie)
 	} else {
 		if !qqWebCredentialOlder(cookie, qqWebCredentialRenewAge, time.Now()) {
 			return cfg, nil
@@ -194,18 +196,19 @@ func (s *qqSource) freshCredentials(ctx context.Context, f *musicFetcher, cfg mu
 		fresh, err = s.refreshWebCredential(ctx, f, cfg, cookie)
 		if err != nil && !qqWebCredentialOlder(cookie, qqWebCredentialLifetime, time.Now()) {
 			log.Printf("music qq web credential refresh failed, musickey still valid: %v", err)
-			s.failedCookie, s.failedAt, s.failedErr = cookie, time.Now(), nil
+			s.failedCookie, s.failedAt, s.failedErr, s.failedPermanent = cookie, time.Now(), nil, false
 			return cfg, nil
 		}
 	}
 	if err != nil {
 		log.Printf("music qq credential refresh failed: %v", err)
 		problem := fmt.Errorf("QQ 音乐 Cookie 已过期，自动续期失败（%v），请重新登录 QQ 音乐后复制 Cookie", err)
-		s.failedCookie, s.failedAt, s.failedErr = cookie, time.Now(), problem
+		s.failedCookie, s.failedAt, s.failedErr, s.failedPermanent = cookie, time.Now(), problem, permanent
 		recordMusicFailure(ctx, "%v", problem)
 		recordMusicCredentialProblem(ctx, problem.Error())
 		return cfg, problem
 	}
+	s.failedCookie, s.failedAt, s.failedErr, s.failedPermanent = "", time.Time{}, nil, false
 	s.refreshedFrom, s.refreshedTo = cookie, fresh
 	s.checkedCookie, s.checkedAt = fresh, time.Now()
 	if f != nil && f.saveCookie != nil {
@@ -280,23 +283,25 @@ type qqSelfHostedCredential struct {
 	CamelExpiresIn     int64  `json:"keyExpiresIn"`
 }
 
-func (s *qqSource) refreshCredential(ctx context.Context, f *musicFetcher, cfg musicConfig, base, cookie string) (string, error) {
+func (s *qqSource) refreshCredential(ctx context.Context, f *musicFetcher, cfg musicConfig, base, cookie string) (string, bool, error) {
 	ctx, diagnostics := withMusicDiagnostics(ctx)
 	var payload qqL1124Envelope[*qqSelfHostedCredential]
 	if !f.fetchJSON(ctx, cfg, base+"/login/refresh_credential", false, s.headers(cfg), &payload) {
 		if diagnostics.failed() {
-			return "", errors.New(diagnostics.failures[len(diagnostics.failures)-1])
+			return "", false, errors.New(diagnostics.failures[len(diagnostics.failures)-1])
 		}
-		return "", errors.New("请求续期接口失败")
+		return "", false, errors.New("请求续期接口失败")
 	}
 	if payload.Code != 0 {
-		return "", fmt.Errorf("续期接口返回 code %d：%s", payload.Code, strings.TrimSpace(payload.Msg))
+		// 服务端明确返回业务码（如 code 1000 表示登录态已失效），同一份 Cookie 再次续期
+		// 不会自行恢复，标记为永久失效直至用户更新 Cookie。
+		return "", true, fmt.Errorf("续期接口返回 code %d：%s", payload.Code, strings.TrimSpace(payload.Msg))
 	}
 	credential := payload.Data
 	if credential == nil || credential.MusicID <= 0 || strings.TrimSpace(credential.MusicKey) == "" {
-		return "", errors.New("续期接口没有返回新的 musicid/musickey")
+		return "", false, errors.New("续期接口没有返回新的 musicid/musickey")
 	}
-	return qqMergeRefreshedCookie(cookie, *credential), nil
+	return qqMergeRefreshedCookie(cookie, *credential), false, nil
 }
 
 // qqMergeRefreshedCookie 把新凭据写进原 Cookie：已有的键原地替换、保留原来的

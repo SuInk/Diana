@@ -7,9 +7,13 @@ import (
 	"log"
 	"slices"
 	"strings"
+	"sync"
 )
 
-var reasoningEffortOrder = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+var (
+	reasoningEffortOrder           = []string{"none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"}
+	loggedReasoningEffortAdjustSet sync.Map
+)
 
 func knownReasoningEfforts(values []string) []string {
 	var out []string
@@ -98,7 +102,9 @@ func (cfg ProviderConfig) ResolveReasoningEffort(model, requested string) string
 			break
 		}
 	}
-	log.Printf("llm: reasoning effort adjusted model=%q requested=%q effective=%q", model, requested, effective)
+	if _, loaded := loggedReasoningEffortAdjustSet.LoadOrStore(model+"\x00"+requested+"\x00"+effective, struct{}{}); !loaded {
+		log.Printf("llm: reasoning effort adjusted model=%q requested=%q effective=%q", model, requested, effective)
+	}
 	return effective
 }
 
