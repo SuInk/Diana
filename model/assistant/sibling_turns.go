@@ -406,14 +406,21 @@ func (r *Runtime) siblingRepliesNote(event MessageEvent) string {
 	sender := strings.TrimSpace(event.UserID)
 	now := time.Now()
 	r.replyProgressMu.Lock()
-	running := make([]*replyProgress, 0, len(r.sessionReplyProgresses[session]))
+	candidates := make([]*replyProgress, 0, len(r.sessionReplyProgresses[session]))
 	for progress := range r.sessionReplyProgresses[session] {
 		if progress.messageID == self || (sender != "" && progress.senderID == sender) {
 			continue
 		}
-		running = append(running, progress)
+		candidates = append(candidates, progress)
 	}
 	r.replyProgressMu.Unlock()
+	running := make([]*replyProgress, 0, len(candidates))
+	for _, progress := range candidates {
+		if r.proactiveRouteFlightTaken(progress.flight) {
+			continue
+		}
+		running = append(running, progress)
+	}
 	if len(running) == 0 {
 		return ""
 	}

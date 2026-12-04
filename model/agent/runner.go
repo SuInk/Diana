@@ -784,11 +784,18 @@ run:
 		}
 		results := make(map[int]stepCallResult, len(callOrder))
 		stopReason, stoppedAt := "", len(callOrder)
+		steered := false
 	calls:
 		for callPos, callIndex := range callOrder {
 			if callPos > 0 {
 				if r.remainingToolCalls(toolCalls) == 0 {
 					break
+				}
+				// 对齐 pi-agent steer：前一个工具刚跑完、同一步里还有排队的串行工具时，
+				// 若用户发来了新补充，跳过剩余工具立刻回到下一轮规划，把新补充接进上下文。
+				if req.Interjections != nil && req.Interjections.Pending() {
+					steered = true
+					break calls
 				}
 				nativeCall, nativeCallIndex = resp.ToolCalls[callIndex], callIndex
 				action = llmAction{Action: "tool", Tool: nativeCall.Name, Input: nativeCall.Arguments}
@@ -1069,7 +1076,17 @@ run:
 			results[callIndex] = result
 			stoppedAt = callPos + 1
 		}
-		if stopReason != "" {
+		if steered {
+			for pos := stoppedAt; pos < len(callOrder); pos++ {
+				results[callOrder[pos]] = stepCallResult{
+					observation: llm.Message{
+						Role:    llm.RoleUser,
+						Content: "本次调用已跳过：用户在处理期间发来了新补充，请先结合新消息决定后续动作。",
+					},
+					failed: true,
+				}
+			}
+		} else if stopReason != "" {
 			for pos := stoppedAt; pos < len(callOrder); pos++ {
 				content := "本次调用未执行：" + stopReason
 				if pos > stoppedAt {

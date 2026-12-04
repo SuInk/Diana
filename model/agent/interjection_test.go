@@ -213,3 +213,96 @@ func TestRunnerRedoesFinalWhenInterjectionArrivesDuringResearchReview(t *testing
 		t.Fatal("redo step did not see the sibling reply")
 	}
 }
+
+type steerSerialTool struct {
+	name   string
+	calls  int
+	onRun  func()
+	output string
+}
+
+func (s *steerSerialTool) Name() string        { return s.name }
+func (s *steerSerialTool) Description() string { return "serial tool for steer test" }
+func (s *steerSerialTool) Run(context.Context, map[string]any) (string, error) {
+	s.calls++
+	if s.onRun != nil {
+		s.onRun()
+	}
+	return s.output, nil
+}
+
+type steerTestClient struct {
+	mu        sync.Mutex
+	requests  []llm.GenerateRequest
+	responses []*llm.GenerateResponse
+}
+
+func (c *steerTestClient) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	c.mu.Lock()
+	c.requests = append(c.requests, req)
+	idx := len(c.requests) - 1
+	c.mu.Unlock()
+	if idx < len(c.responses) {
+		return c.responses[idx], nil
+	}
+	return &llm.GenerateResponse{Text: "done"}, nil
+}
+
+// 对齐 pi-agent steer：模型同一步吐出多个串行工具时，前一个刚跑完就收到用户补充，
+// 跳过同批剩余未跑的工具（各配一条跳过结果），立刻进入下一轮把补充接进上下文。
+func TestRunnerSteerSkipsRemainingSerialTools(t *testing.T) {
+	q := &queuedInterjections{}
+	first := &steerSerialTool{
+		name:   "step_one",
+		output: `{"ok":true}`,
+		onRun: func() {
+			q.push("别查第二个了，直接按第一个回答")
+		},
+	}
+	second := &steerSerialTool{
+		name:   "step_two",
+		output: `{"ok":true}`,
+	}
+	client := &steerTestClient{responses: []*llm.GenerateResponse{
+		{ToolCalls: []llm.ToolCall{
+			{ID: "c1", Name: "step_one", Arguments: map[string]any{}},
+			{ID: "c2", Name: "step_two", Arguments: map[string]any{}},
+		}},
+		{ToolCalls: []llm.ToolCall{{ID: "s1", Name: finalizeToolName, Arguments: map[string]any{"text": "好的，直接按第一个回答"}}}},
+	}}
+	runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextNotSent: true}, NewToolRegistry(first, second))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{
+		Messages:      []llm.Message{{Role: llm.RoleUser, Content: "帮我查两件事"}},
+		Interjections: q,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "好的，直接按第一个回答" {
+		t.Fatalf("reply = %q", resp.Text)
+	}
+	if first.calls != 1 || second.calls != 0 {
+		t.Fatalf("first.calls=%d second.calls=%d, want 1 and 0", first.calls, second.calls)
+	}
+	if len(client.requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(client.requests))
+	}
+	var skippedToolResult, sawSteer bool
+	for _, msg := range client.requests[1].Messages {
+		if msg.Role == llm.RoleTool && msg.ToolCallID == "c2" && msg.ToolError && strings.Contains(msg.Content, "新补充") {
+			skippedToolResult = true
+		}
+		if msg.Role == llm.RoleUser && strings.Contains(msg.Content, "别查第二个了") {
+			sawSteer = true
+		}
+	}
+	if !skippedToolResult {
+		t.Fatalf("skipped tool call c2 missing paired error result: %#v", client.requests[1].Messages)
+	}
+	if !sawSteer {
+		t.Fatalf("next planning step did not receive steer message: %#v", client.requests[1].Messages)
+	}
+}
