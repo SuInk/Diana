@@ -193,7 +193,7 @@ func (s *qqSource) freshCredentials(ctx context.Context, f *musicFetcher, cfg mu
 		if !qqWebCredentialOlder(cookie, qqWebCredentialRenewAge, time.Now()) {
 			return cfg, nil
 		}
-		fresh, err = s.refreshWebCredential(ctx, f, cfg, cookie)
+		fresh, permanent, err = s.refreshWebCredential(ctx, f, cfg, cookie)
 		if err != nil && !qqWebCredentialOlder(cookie, qqWebCredentialLifetime, time.Now()) {
 			log.Printf("music qq web credential refresh failed, musickey still valid: %v", err)
 			s.failedCookie, s.failedAt, s.failedErr, s.failedPermanent = cookie, time.Now(), nil, false
