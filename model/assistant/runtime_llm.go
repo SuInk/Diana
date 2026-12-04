@@ -920,6 +920,9 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if PlatformSupportsRichText(cfg.Platform) {
 		appendPromptSection(&deliveryBuf, cfg.prompt(promptReplyRichTextLayoutSpec))
 	}
+	if tgBudget := telegramBudgetPrompt(cfg); tgBudget != "" {
+		appendPromptSection(&deliveryBuf, tgBudget)
+	}
 
 	if agentEnabled && tools.Owner && hasTool("llm_config") {
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolLLMConfigSpec))
@@ -1248,34 +1251,6 @@ var (
 		Usage:   "同一轮里用户补发的每条消息前都带这句，放在「【当前同轮补充消息，」之后、「】」之前，要求和最后那条当前消息合起来一并回答。",
 		Default: "必须与最后的当前消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求",
 	})
-	promptNoteMentionOnlySpec = registerPrompt(PromptSpec{
-		Key:     "reply.note.mention_only",
-		Group:   PromptGroupReplyRules,
-		Title:   "当前消息注解 · 只有 @ 或引用",
-		Usage:   "当前消息除了 @ 和引用没有别的正文、又没附「只叫一声」指引时，补在正文后面。",
-		Default: "这条当前消息主要由 @ 或引用组成，没有额外正文，也要把它当成一次有效唤醒并自然回复。",
-	})
-	promptNoteAtOtherSpec = registerPrompt(PromptSpec{
-		Key:     "reply.note.at_other",
-		Group:   PromptGroupReplyRules,
-		Title:   "当前消息注解 · @ 了别人",
-		Usage:   "当前消息里 @ 了机器人以外的人时，补在正文后面，提醒 @ 关系也是消息的一部分。",
-		Default: "当前消息包含 @ 标记，@ 是当前消息的一部分，不要忽略。",
-	})
-	promptNoteAtSelfSpec = registerPrompt(PromptSpec{
-		Key:     "reply.note.at_self",
-		Group:   PromptGroupReplyRules,
-		Title:   "当前消息注解 · @ 了机器人",
-		Usage:   "当前消息里的 @ 只指向机器人自己时，补在正文后面。",
-		Default: "正文里那个 @ 指的就是你，等于有人直接叫了你一声。",
-	})
-	promptNoteReplySpec = registerPrompt(PromptSpec{
-		Key:     "reply.note.reply",
-		Group:   PromptGroupReplyRules,
-		Title:   "当前消息注解 · 带引用",
-		Usage:   "当前消息引用或回复了某条消息时，补在正文后面。",
-		Default: "当前消息包含引用/回复标记，引用关系是当前消息的一部分；如果引用内容能从历史参考中看出，可以结合它回复。",
-	})
 	promptNoteSourcesTextImagesSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.sources_text_images",
 		Group:   PromptGroupReplyRules,
@@ -1427,35 +1402,15 @@ func currentPromptText(event MessageEvent, text string) string {
 func currentPromptTextWithSemanticContext(event MessageEvent, text string, sourceContext semanticReferenceContext, annotation promptAnnotation) string {
 	text = strings.TrimSpace(text)
 	botID := annotation.botID(event)
-	wakeGuidanceAttached := false
-	mentionsSelf := mentionsBotSelfFor(event, botID)
-	mentionsOther := mentionsSomeoneElseFor(event, botID)
-	hasReplySegment := eventHasSegmentType(event, "reply")
 	if text == "" {
 		// 这里曾经又抄了一遍那句「用户只唤醒了你」的字面量，和 cleanInput 用的
 		// 配置项各写各的：改了配置这条路径上不生效，改了默认值这里也不跟着变。
 		// cleanInput 正常情况下已经把空文本换成了配置值，走到这儿说明是别的
 		// 调用路径，至少要和内置默认值保持同一份。
 		text = annotation.wakeGuidance()
-		wakeGuidanceAttached = true
 	} else if bareWakeMention(event, text, botID, annotation.TriggerWords) {
 		// 只是叫了一声：原话照留，接话方式放在 <system-reminder> 注解里，避免和用户原话混在一起。
 		text += "\n\n<system-reminder>\n" + annotation.wakeGuidance() + "\n</system-reminder>"
-		wakeGuidanceAttached = true
-	}
-	if currentMessageOnlyMentionsOrReplies(event, text) && !wakeGuidanceAttached {
-		// 唤醒指引已经把「这是一次有效唤醒、该怎么接」说全了，不再补这句泛泛的。
-		text += "\n\n" + annotation.Overrides.text(promptNoteMentionOnlySpec)
-	}
-	// 同时 @ 自己和别人时两条注解都要附：以前互斥导致 @自己 的那句被吞掉，模型误判成只叫了别人。
-	if mentionsSelf {
-		text += "\n\n" + annotation.Overrides.text(promptNoteAtSelfSpec)
-	}
-	if mentionsOther {
-		text += "\n\n" + annotation.Overrides.text(promptNoteAtOtherSpec)
-	}
-	if hasReplySegment {
-		text += "\n\n" + annotation.Overrides.text(promptNoteReplySpec)
 	}
 	if sourceContext.RequestedSourceCount > 1 {
 		overrides := annotation.Overrides
@@ -1803,86 +1758,4 @@ func (r *Runtime) renderLLMProfiles() string {
 		lines = append(lines, fmt.Sprintf("- %s [%s] (%s / %s)", profile.Name, llm.NormalizeProfileGroup(profile.Group), profile.Config.Provider, profile.Config.Model))
 	}
 	return strings.Join(lines, "\n")
-}
-
-// turnStatusBlock 生成贴近当前消息的极短即时状态块，从既有历史时间戳与触发方式
-// 直接派生（不改 system 前缀，不额外调用模型）。
-func (r *Runtime) turnStatusBlock(event MessageEvent, cfg BotConfig, history []MessageEvent, proactive bool) string {
-	now := event.Time
-	if now <= 0 {
-		now = r.clock().Unix()
-	}
-	atmosphere := "刚安静了一阵"
-	if event.Kind == EventKindPrivate {
-		atmosphere = "私聊说话"
-	} else {
-		recent2m := 0
-		recent10m := 0
-		for _, item := range history {
-			if item.Time <= 0 || item.Time > now {
-				continue
-			}
-			age := now - item.Time
-			if age <= 120 {
-				recent2m++
-			}
-			if age <= 600 {
-				recent10m++
-			}
-		}
-		switch {
-		case recent2m >= 5 || recent10m >= 12:
-			atmosphere = "群里正刷得热闹"
-		case recent10m >= 2:
-			atmosphere = "刚有人在聊"
-		}
-	}
-	action := "顺手看了一眼消息"
-	switch {
-	case event.Kind == EventKindNotice && event.SubType == "poke":
-		action = "被人戳了一下"
-	case event.Kind == EventKindNotice && event.SubType == "welcome":
-		action = "看到有新人进群"
-	case event.SubType == "proactive_initiative":
-		action = "群里安静了一阵，考虑要不要冒个泡"
-	case event.chatInReply || proactive:
-		action = "路过顺口插一嘴"
-	case strings.Contains(event.RawMessage, "<diana-quote") || event.Quoted != nil:
-		action = "顺着引用看上一句"
-	case bareWakeMention(event, readableEventText(event, event.RawMessage), firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)), cfg.GroupTriggers):
-		if hasRecentSameSenderMessage(history, event.UserID, now, 120) {
-			action = "被叫到接着对方刚才的话"
-		} else {
-			action = "只被叫了一声，对方还没说啥事"
-		}
-	case event.Kind == EventKindGroup:
-		action = "被叫到凑过来看消息"
-	}
-	lines := []string{"<status>"}
-	if boolValue(cfg.MoodEnabled, false) {
-		if r.moodScore(event.ProfileID, r.clock()) >= moodHappyThreshold {
-			lines = append(lines, "心情：不错")
-		} else {
-			lines = append(lines, "心情：平稳")
-		}
-	}
-	lines = append(lines, "气氛："+atmosphere, "动作："+action, "</status>")
-	return strings.Join(lines, "\n")
-}
-
-func hasRecentSameSenderMessage(history []MessageEvent, userID string, now, windowSec int64) bool {
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return false
-	}
-	for i := len(history) - 1; i >= 0; i-- {
-		item := history[i]
-		if item.Outbound || strings.TrimSpace(item.UserID) != userID {
-			continue
-		}
-		if item.Time > 0 && now > 0 && now-item.Time <= windowSec && now-item.Time >= 0 {
-			return true
-		}
-	}
-	return false
 }

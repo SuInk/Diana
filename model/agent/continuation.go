@@ -100,7 +100,7 @@ func continuationVolatile(prefix, appended, volatile []llm.Message) []llm.Messag
 					}
 					restored := message
 					restored.Content = speakerToolPromptMarker + "\n" + speakerEnvVersionLine(ver) + "\n" +
-						speakerEnvRestorePrefix + speakerEnvVersionLine(ver) + " 的工具目录、工具规则与扩展状态" + prev + "。\n" + speakerToolPromptCloseTag
+						speakerEnvRestorePrefix + speakerEnvVersionLine(ver) + " 的工具目录与工具规则" + prev + "。\n" + speakerToolPromptCloseTag
 					record(restored.Content)
 					out = append(out, restored)
 					continue
@@ -276,8 +276,9 @@ func shortFingerprint(data []byte) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// continuationMessages 在前缀后接上本轮追加的消息，Runner 自己的逐轮环境块插在调用方
-// 尾部收尾锚点（场景、人设提醒、时钟、引用标记）与当前消息之前，和完整组装时的顺序一致。
+// continuationMessages 在前缀后接上本轮追加的消息。Runner 自己的逐轮环境块（如发言者
+// 工具差量、契约增量）放在前缀之后、本轮新增群聊历史与当前消息之前，既不破坏前缀缓存，
+// 又避免在「刚发生的群聊上文」与「当前 @ 消息」之间硬插系统夹心块。
 // 返回值里前缀末尾的下标用作缓存断点。
 func continuationMessages(continuation *Continuation, volatile []llm.Message) ([]llm.Message, int) {
 	volatile = continuationVolatile(continuation.Prefix, continuation.Append, volatile)
@@ -287,15 +288,8 @@ func continuationMessages(continuation *Continuation, volatile []llm.Message) ([
 		messages[index].CacheBreakpoint = false
 	}
 	stable := len(messages) - 1
-	appended := continuation.Append
-	if len(appended) > 0 {
-		anchor := trailingCallerSystemAnchorStart(appended, 0, len(appended)-1)
-		messages = append(messages, appended[:anchor]...)
-		messages = append(messages, volatile...)
-		messages = append(messages, appended[anchor:]...)
-	} else {
-		messages = append(messages, volatile...)
-	}
+	messages = append(messages, volatile...)
+	messages = append(messages, continuation.Append...)
 	return messages, stable
 }
 

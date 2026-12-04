@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"strconv"
+	"strings"
 
 	"github.com/SuInk/diana/model/llm"
 )
@@ -44,11 +45,31 @@ func withReplyGenerationBudget(messages []llm.Message, limit int, platforms ...s
 	return insertReplyGenerationBudget(messages, limit, platform, nil)
 }
 
+func telegramBudgetPrompt(cfg BotConfig) string {
+	if NormalizePlatformID(cfg.Platform) != PlatformTelegram {
+		return ""
+	}
+	return cfg.promptf(promptReplyBudgetTelegramSpec, map[string]string{"limit": strconv.Itoa(telegramTextLimit)})
+}
+
+func messagesContainPromptSnippet(messages []llm.Message, snippet string) bool {
+	snippet = strings.TrimSpace(snippet)
+	if snippet == "" {
+		return false
+	}
+	for _, msg := range messages {
+		if msg.Role == llm.RoleSystem && strings.Contains(msg.Content, snippet) {
+			return true
+		}
+	}
+	return false
+}
+
 func insertReplyGenerationBudget(messages []llm.Message, limit int, platform string, overrides PromptOverrides) []llm.Message {
-	cfg := BotConfig{PromptOverrides: overrides}
+	cfg := BotConfig{Platform: platform, PromptOverrides: overrides}
 	prompt := replyGenerationBudgetPrompt(limit, cfg)
-	if NormalizePlatformID(platform) == PlatformTelegram {
-		prompt = joinPromptSections(prompt, cfg.promptf(promptReplyBudgetTelegramSpec, map[string]string{"limit": strconv.Itoa(telegramTextLimit)}))
+	if tgPrompt := telegramBudgetPrompt(cfg); tgPrompt != "" && !messagesContainPromptSnippet(messages, tgPrompt) {
+		prompt = joinPromptSections(prompt, tgPrompt)
 	}
 	if prompt == "" {
 		return messages

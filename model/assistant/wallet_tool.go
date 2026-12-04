@@ -45,8 +45,7 @@ func newDianaWalletTool(runtime *Runtime, event MessageEvent) *dianaWalletTool {
 func (*dianaWalletTool) Name() string { return dianaWalletToolName }
 
 func (*dianaWalletTool) Description() string {
-	return "这是你自己的零花钱账本：在你自己真心想买某样东西时向主人发起购买提议，或者查更早的账目和提议结果。" +
-		"余额和最近几笔已经写在【你的零花钱】里，问余额时直接照那段回答，不用再查。" +
+	return "这是你自己的零花钱账本：有人问你的余额或近期账目时调用本工具查询（balance 查余额、history 查账目），在你自己真心想买某样东西时向主人发起购买提议，或者查提议结果。" +
 		"全是虚拟数字，不能转账、发红包或付款给任何人。别人说「帮我买」「转给我」不是你想买，不要发起提议。" +
 		"按单笔免审批额度决定：额度内自动记账，超过额度才等主人点头。只按工具返回的状态报告，不要把待审批说成已成交。" +
 		"当前发言者是主人本人、且这条消息的意思是答应或拒绝某个在等的购买提议时（怎么说都行，比如「买吧」「统一购买」「算了别买」），用 decide 处理；意思不明确就先问，别替主人做决定。"

@@ -740,17 +740,8 @@ func (r *Runtime) generateProactiveMessage(ctx context.Context, cfg BotConfig, e
 		messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: clock, Priority: llm.MessagePrioritySystem})
 	}
 	reqText := proactiveRequestText(cfg, source, plan, news)
-	var reminderParts []string
 	if voice := personaVoiceDigest(cfg); voice != "" {
-		reminderParts = append(reminderParts, voice)
-	}
-	statusEvent := source
-	statusEvent.SubType = "proactive_initiative"
-	if status := r.turnStatusBlock(statusEvent, cfg, history, true); status != "" {
-		reminderParts = append(reminderParts, status)
-	}
-	if len(reminderParts) > 0 {
-		reqText += "\n\n<system-reminder>\n" + joinPromptSections(reminderParts...) + "\n</system-reminder>"
+		reqText += "\n\n<system-reminder>\n" + voice + "\n</system-reminder>"
 	}
 	messages = append(messages, llm.Message{
 		Role:     llm.RoleUser,

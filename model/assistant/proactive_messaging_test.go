@@ -323,10 +323,8 @@ func TestProactiveInitiativeUsesProactiveScopeAndStatusReminder(t *testing.T) {
 	}
 	runtime.runProactiveInitiative(context.Background(), target, plan)
 	dump := welcomeRequestDump(stub.lastRequest())
-	for _, want := range []string{"<system-reminder>", "动作：群里安静了一阵，考虑要不要冒个泡"} {
-		if !strings.Contains(dump, want) {
-			t.Fatalf("proactive request missing %q:\n%s", want, dump)
-		}
+	if !strings.Contains(dump, "<system-reminder>") || strings.Contains(dump, "<status>") {
+		t.Fatalf("proactive request should carry voice reminder without <status>:\n%s", dump)
 	}
 	if strings.Contains(dump, promptGroupScope) || strings.Contains(dump, promptGroupScopeProactive) {
 		t.Fatalf("proactive initiative should not inject dynamic group scope blocks:\n%s", dump)

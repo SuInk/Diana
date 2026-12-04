@@ -139,30 +139,3 @@ func TestMoodSurvivesRestart(t *testing.T) {
 		t.Fatalf("restored mood should keep decaying from its saved time, got %v", got)
 	}
 }
-
-func TestTurnStatusBlockReflectsActivityMoodAndTrigger(t *testing.T) {
-	now := time.Date(2026, 11, 30, 12, 0, 0, 0, time.UTC)
-	rt := NewRuntime(BotConfig{ID: "bot", MoodEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	rt.now = func() time.Time { return now }
-
-	var busy []MessageEvent
-	for i := 0; i < 6; i++ {
-		busy = append(busy, MessageEvent{Kind: EventKindGroup, GroupID: "g1", Time: now.Unix() - int64(i*15)})
-	}
-	gotBusy := rt.turnStatusBlock(MessageEvent{Kind: EventKindGroup, GroupID: "g1", Time: now.Unix(), RawMessage: "在干嘛"}, rt.ProfileConfig(""), busy, false)
-	for _, want := range []string{"<status>", "心情：不错", "气氛：群里正刷得热闹", "动作：被叫到凑过来看消息", "</status>"} {
-		if !strings.Contains(gotBusy, want) {
-			t.Fatalf("busy status missing %q: %s", want, gotBusy)
-		}
-	}
-
-	gotQuiet := rt.turnStatusBlock(MessageEvent{Kind: EventKindGroup, GroupID: "g1", Time: now.Unix(), RawMessage: "<diana-quote id=\"1\"/> 是吗"}, BotConfig{ID: "bot", MoodEnabled: boolPointer(false)}, nil, true)
-	if strings.Contains(gotQuiet, "心情：") {
-		t.Fatalf("mood disabled should omit mood line: %s", gotQuiet)
-	}
-	for _, want := range []string{"气氛：刚安静了一阵", "动作：路过顺口插一嘴"} {
-		if !strings.Contains(gotQuiet, want) {
-			t.Fatalf("quiet proactive status missing %q: %s", want, gotQuiet)
-		}
-	}
-}

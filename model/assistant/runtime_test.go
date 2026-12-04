@@ -1947,9 +1947,8 @@ func TestRuntimeKeepsMentionAndGroupTriggerInPrompt(t *testing.T) {
 	if !strings.Contains(got, "@42") {
 		t.Fatalf("机器人自己的 @ 应当留在原文里：%q", got)
 	}
-	// 「这个 @ 指的是你」由注解点明，正文照旧。
-	if !strings.Contains(got, "那个 @ 指的就是你") {
-		t.Fatalf("没有告诉模型这条消息 @ 了它：%q", got)
+	if strings.Contains(got, "那个 @ 指的就是你") || strings.Contains(got, "<status>") {
+		t.Fatalf("当前消息不应附加冗余注解或 status 块：%q", got)
 	}
 }
 
@@ -2230,10 +2229,15 @@ func TestRuntimeKeepsReplyAndMentionInCurrentPrompt(t *testing.T) {
 		t.Fatalf("replyTo() error = %v", err)
 	}
 	got := lastUserRequestMessage(provider.request).Content
-	// 引用标记和 @ 都是原话的一部分，一并留着；注解只负责说明它们各指什么。
-	for _, want := range []string{"【当前需要回复的消息】", "<diana-quote id=\"abc\"/>", "@42", "那个 @ 指的就是你", "当前消息包含引用/回复标记"} {
+	// 引用标记和 @ 都是原话的一部分，一并留着，不再附加废话注解。
+	for _, want := range []string{"【当前需要回复的消息】", "<diana-quote id=\"abc\"/>", "@42"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("last message content = %q, missing %q", got, want)
+		}
+	}
+	for _, unwanted := range []string{"那个 @ 指的就是你", "当前消息包含引用/回复标记"} {
+		if strings.Contains(got, unwanted) {
+			t.Fatalf("last message content should not carry boilerplate %q: %q", unwanted, got)
 		}
 	}
 }

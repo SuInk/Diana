@@ -193,18 +193,8 @@ func (r *Runtime) generatePokeReaction(ctx context.Context, event MessageEvent) 
 		"tone":        policy.Tone,
 		"recent_chat": r.pokeRecentChatAt(event, history),
 	})
-	var reminderParts []string
 	if voice := personaVoiceDigest(cfg); voice != "" {
-		reminderParts = append(reminderParts, voice)
-	}
-	pokeStatusEvent := event
-	pokeStatusEvent.Kind = EventKindNotice
-	pokeStatusEvent.SubType = "poke"
-	if status := r.turnStatusBlock(pokeStatusEvent, cfg, history, false); status != "" {
-		reminderParts = append(reminderParts, status)
-	}
-	if len(reminderParts) > 0 {
-		instruction += "\n\n<system-reminder>\n" + joinPromptSections(reminderParts...) + "\n</system-reminder>"
+		instruction += "\n\n<system-reminder>\n" + voice + "\n</system-reminder>"
 	}
 	messages := r.withUserFacingPersona(event, []llm.Message{{Role: llm.RoleUser, Content: instruction}})
 	callCtx := ctx
