@@ -334,7 +334,7 @@ func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
 		PromptWakeOnlyConfigured:        cfg.PromptOverrides.isCustomized(promptWakeOnlySpec),
 		ModelRoles:                      normalizeModelRoles(cfg.ModelRoles),
 		ModelRecoveryPolicy:             normalizeModelRecoveryPolicy(cfg.ModelRecoveryPolicy),
-		BotReplyLoopDetectionEnabled:    boolValue(cfg.BotReplyLoopDetectionEnabled, true),
+		BotReplyLoopDetectionEnabled:    boolValue(cfg.BotReplyLoopDetectionEnabled, false),
 		ReplySemanticDedupEnabled:       boolValue(cfg.ReplySemanticDedupEnabled, true),
 		ReplySuppressionEnabled:         replySuppressionEnabled(cfg),
 		ReplySuppressionMinMinutes:      replySuppressionMinMinutes(cfg),

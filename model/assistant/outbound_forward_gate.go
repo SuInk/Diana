@@ -19,13 +19,12 @@ import (
 // 一个字都没经过模型。审核函数收的又是「模型写的那段话」，转发节点在它眼里
 // 根本不存在，于是站外内容一路直达群里。
 //
-// 这里不跟机器人级的审核总开关走。总开关管的是回复链路；转发卡片走的是
-// sendForwardNodesWithResult，那条路把封群、回复抑制、打断这几道守卫都各自
-// 复制了一遍，唯独没有内容审核——卡片里装的恰恰是最该看一眼的东西。
+// 这里同样跟随账号安全审核开关（机器人总开关、群级覆盖、私聊开关与管理员免审）：
+// 审核关闭时不额外发起模型调用；审核开启时，未经回复链路审过的转发卡片在这里补审。
 
 // 同一段话只审一次：回复链路上已经实际审过账号安全的回复，改成合并转发发出时卡片
-// 不再审第二遍。只认「审过的就是这段文字」，别的一律照审——审核开关关着、审核调用
-// 挂掉放行的、子任务和编程报告这类没走回复链路的长文，卡片这道仍是它们唯一的审核。
+// 不再审第二遍。只认「审过的就是这段文字」，开启审核且未在回复链路审过的内容（如
+// 链接解析卡片、子任务和编程报告）仍会走卡片审核。
 type replyAccountSafetyAuditedContextKey struct{}
 
 func withReplyAccountSafetyAudited(ctx context.Context, reply string) context.Context {
@@ -129,6 +128,9 @@ func (r *Runtime) auditForwardNodesSafety(ctx context.Context, event MessageEven
 		return nil
 	}
 	cfg := r.effectiveConfigForEvent(event)
+	if !replyAccountSafetyEnabled(event, cfg) {
+		return nil
+	}
 	ctx = withLLMUsagePurpose(ctx, "forward_content_safety")
 	// 转发卡片只审账号安全，不判空转也不判收尾：它不是一来一回的对话。
 	decision, err := r.runReplyAudit(ctx, event, readableEventText(event, event.RawMessage), text, cfg, botReplyLoopEvidence{}, replyAuditNeed{AccountSafety: true})

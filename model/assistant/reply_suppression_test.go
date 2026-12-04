@@ -498,8 +498,8 @@ func TestReplySuppressionBlocksFollowingMentionAndQuote(t *testing.T) {
 	if handled || outcome != "ignored_response_suppression" {
 		t.Fatalf("following mention/quote handled=%v outcome=%q", handled, outcome)
 	}
-	// 第一条：正文生成 + 发送前审核。第二条已在暂停期，本地状态直接拦掉，不再产生任何调用。
-	if len(provider.requests) != 2 {
+	// 第一条：仅正文生成（默认关闭审核）。第二条已在暂停期，本地状态直接拦掉，不再产生任何调用。
+	if len(provider.requests) != 1 {
 		t.Fatalf("suppressed message unexpectedly called LLM: requests=%d", len(provider.requests))
 	}
 }
@@ -604,7 +604,7 @@ func TestBotReplyLoopSuppressesAfterThirdMeaninglessReply(t *testing.T) {
 		replies: []string{`那我先去忙点别的啦，晚点再聊喵`},
 	}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42", BotReplyLoopDetectionEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	start := time.Now().Add(-25 * time.Minute).Truncate(time.Second)
@@ -672,7 +672,7 @@ func TestBotReplyLoopJudgementCostsNoExtraCall(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
 		`{"should_reply":false,"confidence":0.99,"category":"none","directed_at_bot":true,"answerable":false,"reason":"不需要回复"}`,
 	}}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42", BotReplyLoopDetectionEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	prepareBotReplyLoopRound(t, runtime, "no-extra-call", "20002", 0, time.Now().Add(-time.Minute), time.Minute, "喵～本喵一直在待命～")
@@ -690,7 +690,7 @@ func TestBotReplyLoopJudgesOwnerButNeverSuppresses(t *testing.T) {
 		`"reply_loop_meaningless":true,"reply_loop_confidence":0.98,"reply_loop_reason":"一直在空转"}`
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{auditReplies: []string{loopVerdict, loopVerdict, loopVerdict, loopVerdict}}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42", BotReplyLoopDetectionEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	start := time.Now().Add(-25 * time.Minute).Truncate(time.Second)
@@ -777,7 +777,7 @@ func TestBotReplyLoopDoesNotCountHumanClassifiedMessages(t *testing.T) {
 	for i := 0; i < defaultBotReplyLoopThreshold+2; i++ {
 		provider.auditReplies = append(provider.auditReplies, `{"send_confidence":0.9,"account_safe":true,"count_refusal":false,"reply_loop_meaningless":false,"reply_loop_confidence":0.99,"reply_loop_reason":"普通真人连续聊天"}`)
 	}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42", BotReplyLoopDetectionEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	start := time.Now().Add(-20 * time.Minute).Truncate(time.Second)
@@ -872,7 +872,7 @@ func TestBotReplyLoopNeverClassifiesOwner(t *testing.T) {
 	for i := 0; i < defaultBotReplyLoopThreshold+1; i++ {
 		provider.replies = append(provider.replies, `{"should_reply":false,"confidence":0.99,"category":"none","directed_at_bot":true,"answerable":false,"reason":"没有需要继续回答的内容"}`)
 	}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "42", BotReplyLoopDetectionEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	start := time.Now().Add(-time.Minute).Truncate(time.Second)

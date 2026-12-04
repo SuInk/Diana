@@ -162,6 +162,7 @@ func TestQQReplyDraftOnlyForUnauditedPrivateChats(t *testing.T) {
 		t.Fatal("private QQ chat without audit should stream")
 	}
 	audited := cfg
+	audited.ReplySafetyMasterEnabled = boolPointer(true)
 	audited.ReplySafetyPrivateEnabled = boolPointer(true)
 	if runtime.replyDraft(event, audited) != nil {
 		t.Fatal("audited private reply must not stream before the audit")

@@ -1380,8 +1380,8 @@
                   <span class="switch-label">启用账号安全审核</span>
                 </label>
                 <span class="hint">
-                  检查主动和直接回复是否存在账号风险，群配置可单独覆盖。安全置信度低于 10% 时拦下不发，拿不准时放行。
-                  关闭只停用账号安全检查，空转、拒答和对话收尾仍按各自规则处理；其中空转和群里叫停改在回复发出后再判，不再拖慢回复。Telegram 默认关闭；发送前审核不检查准确度或答非所问。
+                  默认关闭。开启后检查主动、直接回复和合并转发卡片是否存在账号风险，群配置可单独覆盖；安全置信度低于 10% 时拦下不发，拿不准时放行。
+                  关闭后不再发起账号安全审核（含转发卡片），仅在额外开启空转检测或私聊连续对话收尾时按各自规则处理；发送前审核不检查准确度或答非所问。
                 </span>
               </div>
               <div class="field wide">
@@ -1482,7 +1482,7 @@
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">空转检测</span>
                 </label>
-                <span class="hint">检测机器人与其他账号（尤其是其他机器人）之间无实质内容的反复接茬与循环。</span>
+                <span class="hint">默认关闭。开启后在回复发出后额外调用模型检测与其他账号（尤其是其他机器人）之间无实质内容的反复接茬与循环。</span>
                 <span class="hint">空转累计达标时，是否暂停回复由下面的开关决定。</span>
               </div>
               <div class="field wide">
@@ -5189,13 +5189,13 @@ function setForm(config: BotProfileConfig): void {
     profiles: undefined,
     // 可选布尔字段先归一化成具体值供开关绑定；少数安全行为默认关闭。
     owner_llm_config_enabled: config.owner_llm_config_enabled ?? true,
-    bot_reply_loop_detection_enabled: config.bot_reply_loop_detection_enabled ?? true,
+    bot_reply_loop_detection_enabled: config.bot_reply_loop_detection_enabled ?? false,
     reply_suppression_enabled: config.reply_suppression_enabled ?? true,
     reply_suppression_min_minutes: config.reply_suppression_min_minutes || defaultReplySuppressionMinMinutes,
     reply_suppression_max_minutes: config.reply_suppression_max_minutes || defaultReplySuppressionMaxMinutes,
     bot_reply_loop_threshold: config.bot_reply_loop_threshold || defaultBotReplyLoopThreshold,
     reply_refusal_threshold: config.reply_refusal_threshold || defaultReplyRefusalThreshold,
-    reply_account_safety_audit_master_enabled: config.reply_account_safety_audit_master_enabled ?? config.platform !== "telegram",
+    reply_account_safety_audit_master_enabled: config.reply_account_safety_audit_master_enabled ?? false,
     reply_account_safety_audit_private_enabled: config.reply_account_safety_audit_private_enabled ?? false,
     reply_image_audit_enabled: config.reply_image_audit_enabled ?? false,
     natural_reply_split_enabled: config.natural_reply_split_enabled ?? true,

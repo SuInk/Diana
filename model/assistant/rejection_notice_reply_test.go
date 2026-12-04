@@ -305,7 +305,7 @@ func TestProactiveReplyFailureStaysSilent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			channel := &recordingChannel{}
 			provider := &proactiveFailureProvider{modelDown: tc.modelDown}
-			runtime := NewRuntime(BotConfig{BotAccount: "42", ErrorNotifyEnabled: boolPointer(false), ErrorPersonaReplyEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true), ErrorNotifyEnabled: boolPointer(false), ErrorPersonaReplyEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", SelfID: "42", UserID: "10001", MessageID: "m1", RawMessage: "怎么看这事", proactiveReply: tc.proactive, chatInReply: tc.proactive}
 			outcome, err := runtime.replyAndRecord(context.Background(), event, "怎么看这事", "replied")
 			if err != nil || outcome != tc.want {

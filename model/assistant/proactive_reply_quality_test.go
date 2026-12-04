@@ -39,8 +39,9 @@ func TestJudgeProactiveReplyQualityIgnoresLowConfidence(t *testing.T) {
 func TestJudgeProactiveReplyQualityAllowsQualifiedReply(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.95,"reason":"回答直接且有依据"}`}
 	runtime := NewRuntime(BotConfig{
-		BotAccount:              "42",
-		ProactiveReplyThreshold: 0.9,
+		BotAccount:               "42",
+		ProactiveReplyThreshold:  0.9,
+		ReplySafetyMasterEnabled: boolPointer(true),
 	}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
@@ -221,8 +222,9 @@ func TestReplySafetyPromptScopesPoliticsToMainlandChina(t *testing.T) {
 func TestJudgeProactiveReplyRejectsAccountUnsafeContent(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.99,"reason":"口吻自然","account_safe":false,"account_risk":"politics","account_risk_reason":"评价中国大陆现实政治人物"}`}
 	runtime := NewRuntime(BotConfig{
-		BotAccount:              "42",
-		ProactiveReplyThreshold: 0.9,
+		BotAccount:               "42",
+		ProactiveReplyThreshold:  0.9,
+		ReplySafetyMasterEnabled: boolPointer(true),
 	}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
@@ -282,7 +284,7 @@ func TestReplyAuditParsesHighConfidenceRefusal(t *testing.T) {
 
 func TestDirectReplyAuditReturnsRefusalControlWithSafetyResult(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.99,"reason":"自然拒绝","account_safe":true,"count_refusal":true,"refusal_confidence":0.98,"refusal_reason":"明确拒绝当前请求"}`}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	cfg := runtime.ProfileConfig("")
@@ -312,7 +314,7 @@ func TestReplyAuditTreatsMissingAccountSafeAsSafe(t *testing.T) {
 	}
 }
 
-// 直接回复的安全审核跟着总开关走：总开关默认开，直接回复也审；关了才不审。
+// 直接回复的安全审核跟着总开关走：默认关闭不审，开启总开关后直接回复也审。
 func TestAuditReplyAccountSafetyFollowsMasterSwitchForDirectReplies(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.99,"reason":"ok","account_safe":false,"account_risk":"explicit"}`}
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -320,21 +322,20 @@ func TestAuditReplyAccountSafetyFollowsMasterSwitchForDirectReplies(t *testing.T
 	})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u"}
 
-	if err := runtime.auditReplyAccountSafety(context.Background(), event, "在吗", "任何内容", runtime.ProfileConfig("")); err == nil || !strings.Contains(err.Error(), "露骨内容") {
-		t.Fatalf("default-on audit should reject explicit content: %v", err)
-	}
-	if len(provider.requests) != 1 {
-		t.Fatalf("default-on audit should make exactly one call: %d", len(provider.requests))
-	}
-
-	provider.requests = nil
-	cfg := runtime.ProfileConfig("")
-	cfg.ReplySafetyMasterEnabled = boolPointer(false)
-	if err := runtime.auditReplyAccountSafety(context.Background(), event, "在吗", "任何内容", cfg); err != nil {
-		t.Fatalf("master-off audit must not reject: %v", err)
+	if err := runtime.auditReplyAccountSafety(context.Background(), event, "在吗", "任何内容", runtime.ProfileConfig("")); err != nil {
+		t.Fatalf("default-off audit must not reject: %v", err)
 	}
 	if len(provider.requests) != 0 {
-		t.Fatalf("master-off audit must not call the model: %d requests", len(provider.requests))
+		t.Fatalf("default-off audit must not call the model: %d requests", len(provider.requests))
+	}
+
+	cfg := runtime.ProfileConfig("")
+	cfg.ReplySafetyMasterEnabled = boolPointer(true)
+	if err := runtime.auditReplyAccountSafety(context.Background(), event, "在吗", "任何内容", cfg); err == nil || !strings.Contains(err.Error(), "露骨内容") {
+		t.Fatalf("master-on audit should reject explicit content: %v", err)
+	}
+	if len(provider.requests) != 1 {
+		t.Fatalf("master-on audit should make exactly one call: %d", len(provider.requests))
 	}
 }
 
@@ -350,7 +351,7 @@ func TestGroupAccountSafetyOverrideControlsProactiveAndDirectReplies(t *testing.
 	}{
 		{group: "off", proactive: true, want: false}, {group: "off", proactive: false, want: false},
 		{group: "on", proactive: true, want: true}, {group: "on", proactive: false, want: true},
-		{group: "inherit", proactive: true, want: true}, {group: "inherit", proactive: false, want: true},
+		{group: "inherit", proactive: true, want: false}, {group: "inherit", proactive: false, want: false},
 	} {
 		event := MessageEvent{Kind: EventKindGroup, GroupID: test.group, UserID: "u"}
 		need := runtime.replyAuditNeed(event, "普通消息", runtime.effectiveConfigForEvent(event), test.proactive)
@@ -394,7 +395,7 @@ func TestGroupAccountSafetyPromptOverridesRobotPrompt(t *testing.T) {
 // 审核本身失败时放行：模型不可用不该让机器人整个哑掉。
 func TestAuditReplyAccountSafetyFailsOpen(t *testing.T) {
 	provider := &qualityTestProvider{reply: "not json at all"}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	cfg := runtime.ProfileConfig("")
@@ -442,7 +443,7 @@ func TestReplyAuditParsesAccountSafeConfidence(t *testing.T) {
 // 实测给过 0.02，一条只是涉政的回复就被整条丢掉。
 func TestLowSendConfidenceDoesNotBlockDirectReply(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.02,"reason":"未发现冲突","account_safe":0.98}`}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	cfg := runtime.ProfileConfig("")
@@ -464,9 +465,9 @@ func TestReplyAuditPromptDeclaresAccountSafeConfidence(t *testing.T) {
 	}
 }
 
-// 私聊默认不审账号安全，开了私聊开关才审；群聊不受这个开关影响。
+// 开启总开关后，私聊默认仍不审账号安全，开了私聊开关才审；群聊不受私聊开关影响。
 func TestPrivateRepliesSkipAccountSafetyByDefault(t *testing.T) {
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	cfg := runtime.ProfileConfig("")
 	private := MessageEvent{Kind: EventKindPrivate, UserID: "23456"}
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "12345", UserID: "23456"}
@@ -475,7 +476,7 @@ func TestPrivateRepliesSkipAccountSafetyByDefault(t *testing.T) {
 		t.Fatal("私聊默认不该审账号安全")
 	}
 	if !runtime.replyAuditNeed(group, "在吗", cfg, false).AccountSafety {
-		t.Fatal("群聊默认要审账号安全")
+		t.Fatal("总开关开启时群聊要审账号安全")
 	}
 	cfg.ReplySafetyPrivateEnabled = boolPointer(true)
 	if !runtime.replyAuditNeed(private, "在吗", cfg, false).AccountSafety {

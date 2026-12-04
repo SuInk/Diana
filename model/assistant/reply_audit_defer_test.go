@@ -17,6 +17,7 @@ func TestReplyAuditDefersWhenNothingBlocksSend(t *testing.T) {
 	event := botReplyLoopEvent(runtime, "defer", "23456", 0, time.Now().Add(-time.Minute), time.Second, "哈哈")
 	cfg := runtime.effectiveConfigForEvent(event)
 	cfg.ReplySafetyMasterEnabled = boolPointer(false)
+	cfg.BotReplyLoopDetectionEnabled = boolPointer(true)
 
 	prepared := runtime.prepareReplyAuditOrDefer(context.Background(), event, "哈哈", "哈哈哈", cfg, false, true)
 	if !prepared.deferred || !prepared.need.Loop {
@@ -48,24 +49,25 @@ func TestPrivateClosingStaysBeforeSend(t *testing.T) {
 	}
 }
 
-func TestTelegramAccountSafetyDefaultsOffAndProactiveDoesNotBlock(t *testing.T) {
-	tgCfg := (BotConfig{Platform: PlatformTelegram}).WithDefaults()
-	if boolValue(tgCfg.ReplySafetyMasterEnabled, true) {
-		t.Fatal("Telegram 平台账号安全审核应当默认关闭")
-	}
-	qqCfg := (BotConfig{Platform: PlatformOneBotV11}).WithDefaults()
-	if !boolValue(qqCfg.ReplySafetyMasterEnabled, false) {
-		t.Fatal("非 Telegram 平台账号安全审核应当默认开启")
-	}
-	provider := &qualityTestProvider{reply: `{"account_safe":0.98}`}
-	runtime := NewRuntime(tgCfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "user-1", MessageID: "m1"}
-	prepared := runtime.prepareReplyAuditOrDefer(context.Background(), event, "聊聊", "好呀", tgCfg, true, true)
-	if !prepared.skip {
-		t.Fatalf("Telegram 默认关闭账号安全审核时，主动插话不应触发阻塞审核：skip=%v deferred=%v need=%+v", prepared.skip, prepared.deferred, prepared.need)
-	}
-	if len(provider.requests) != 0 {
-		t.Fatalf("不应调用审核模型：%d 次", len(provider.requests))
+func TestAccountSafetyAndLoopDetectionDefaultOffAcrossPlatforms(t *testing.T) {
+	for _, platform := range []string{PlatformTelegram, PlatformOneBotV11, PlatformQQOfficial} {
+		cfg := (BotConfig{Platform: platform}).WithDefaults()
+		if boolValue(cfg.ReplySafetyMasterEnabled, true) {
+			t.Fatalf("%s 平台账号安全审核应当默认关闭", platform)
+		}
+		if boolValue(cfg.BotReplyLoopDetectionEnabled, true) {
+			t.Fatalf("%s 平台空转检测应当默认关闭", platform)
+		}
+		provider := &qualityTestProvider{reply: `{"account_safe":0.98}`}
+		runtime := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+		event := MessageEvent{Platform: platform, Kind: EventKindGroup, GroupID: "-1001", UserID: "user-1", MessageID: "m1"}
+		prepared := runtime.prepareReplyAuditOrDefer(context.Background(), event, "聊聊", "好呀", cfg, true, true)
+		if !prepared.skip {
+			t.Fatalf("%s 默认关闭审核时，主动插话不应触发审核：skip=%v deferred=%v need=%+v", platform, prepared.skip, prepared.deferred, prepared.need)
+		}
+		if len(provider.requests) != 0 {
+			t.Fatalf("%s 不应调用审核模型：%d 次", platform, len(provider.requests))
+		}
 	}
 }
 
@@ -73,7 +75,7 @@ func TestTelegramAccountSafetyDefaultsOffAndProactiveDoesNotBlock(t *testing.T) 
 // 当前这条并开暂停，和原来先审后发时拦下的是同一条。
 func TestDeferredLoopAuditBlocksAtThreshold(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"account_safe":0.98,"reply_loop_meaningless":true,"reply_loop_purposeless":false,"reply_loop_confidence":0.99,"reply_loop_reason":"机械复读"}`}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(false)}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(false), BotReplyLoopDetectionEnabled: boolPointer(true)}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	start := time.Now().Add(-25 * time.Minute).Truncate(time.Second)
 	for i := 0; i < defaultBotReplyLoopThreshold-1; i++ {
 		event := botReplyLoopEvent(runtime, "deferloop", "23456", i, start.Add(time.Duration(i)*5*time.Minute), time.Minute, "在吗")
@@ -110,7 +112,7 @@ func TestDeferredLoopAuditBlocksAtThreshold(t *testing.T) {
 // 主人和管理员发来的消息不过发送前审核：账号安全、空转、收尾、叫停都不判，也不调模型。
 func TestManagerMessagesSkipSendAudit(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"account_safe":0.02,"account_risk":"explicit"}`}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001", AdminIDs: []string{"10002"}}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001", AdminIDs: []string{"10002"}, ReplySafetyMasterEnabled: boolPointer(true)}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	for _, userID := range []string{"10001", "10002"} {
 		event := MessageEvent{Kind: EventKindGroup, GroupID: "12345", UserID: userID, MessageID: "m-" + userID}
 		cfg := runtime.effectiveConfigForEvent(event)

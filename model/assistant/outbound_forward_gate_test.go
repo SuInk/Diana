@@ -94,7 +94,7 @@ func TestAuditForwardNodesSafetySkipsEmpty(t *testing.T) {
 func TestSendForwardNodesBlocksUnsafeCard(t *testing.T) {
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.99,"reason":"ok","account_safe":false,"account_risk":"politics"}`}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "100200301", UserID: "100200711"}
@@ -114,10 +114,54 @@ func TestSendForwardNodesBlocksUnsafeCard(t *testing.T) {
 	}
 }
 
+// 账号安全审核关闭时，转发卡片不再额外调用审核模型；主人、未开私聊审核的私聊同样跳过；
+// 群级显式开启覆盖时照旧审。
+func TestSendForwardNodesFollowsSafetyAuditSwitch(t *testing.T) {
+	provider := &qualityTestProvider{reply: `{"send_confidence":0.99,"reason":"ok","account_safe":false,"account_risk":"politics"}`}
+	channel := &recordingChannel{}
+	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	groupEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "100200301", UserID: "100200711"}
+	nodes := buildCustomForwardNodes([]OutgoingMessage{
+		{ForwardName: "路人", Text: "站外正文"},
+	}, "Diana", "42")
+
+	// 默认关闭账号安全审核时直接放行，不调模型。
+	if _, err := runtime.sendForwardNodesWithResult(t.Context(), groupEvent, nodes); err != nil {
+		t.Fatalf("默认关闭安全审核时卡片不该被拦：%v", err)
+	}
+	if len(provider.requests) != 0 {
+		t.Fatalf("默认关闭安全审核时不该调审核模型：%d 次", len(provider.requests))
+	}
+
+	// 群级显式开启覆盖时照审并拦下。
+	runtime.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{
+		"100200301": {GroupID: "100200301", ReplyAccountSafetyAuditEnabled: boolPointer(true)},
+	}})
+	if _, err := runtime.sendForwardNodesWithResult(t.Context(), groupEvent, nodes); err == nil {
+		t.Fatal("群级显式开启安全审核时应拦截不安全卡片")
+	}
+	if len(provider.requests) != 1 {
+		t.Fatalf("群级开启覆盖时应调用 1 次审核模型，实际 %d 次", len(provider.requests))
+	}
+
+	// 即使群级开启，主人触发也不审。
+	provider.requests = nil
+	ownerEvent := groupEvent
+	ownerEvent.UserID = "10001"
+	if err := runtime.auditForwardNodesSafety(t.Context(), ownerEvent, nodes); err != nil {
+		t.Fatalf("主人触发的转发卡片不该审：%v", err)
+	}
+	if len(provider.requests) != 0 {
+		t.Fatalf("主人触发的转发卡片不该调模型：%d 次", len(provider.requests))
+	}
+}
+
 // 审核挂掉时放行，和 auditReplyAccountSafety 的既有取舍一致。
 func TestSendForwardNodesFailsOpenWhenAuditBreaks(t *testing.T) {
 	provider := &qualityTestProvider{reply: "not json at all"}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "100200301", UserID: "100200711"}
@@ -128,14 +172,13 @@ func TestSendForwardNodesFailsOpenWhenAuditBreaks(t *testing.T) {
 	}
 }
 
-// 长回复走合并转发卡片，卡片审核拦下后不能退回逐条发送：逐条发的是被拦下的
-// 同一段文字，而那条路不再审核。卡片审核不跟审核总开关走，所以总开关关着时
-// 这条回复在这之前一次审核都没过。
+// 长回复走合并转发卡片，审核开启且卡片审核拦下后不能退回逐条发送：逐条发的是被拦下的
+// 同一段文字，而那条路不再审核。
 func TestSendDecoratedDoesNotFallBackToChunksAfterUnsafeCard(t *testing.T) {
 	withFastSendTiming(t)
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.99,"reason":"ok","account_safe":false,"account_risk":"politics"}`}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", ForwardReplyThreshold: 10}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ForwardReplyThreshold: 10, ReplySafetyMasterEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "100200301", UserID: "100200711"}
@@ -156,7 +199,7 @@ func TestSendDecoratedForwardReplyAuditedOnce(t *testing.T) {
 	withFastSendTiming(t)
 	provider := &qualityTestProvider{reply: `{"send_confidence":0.99,"reason":"ok","account_safe":false,"account_risk":"politics"}`}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", ForwardReplyThreshold: 10}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", ForwardReplyThreshold: 10, ReplySafetyMasterEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "30003", UserID: "10001"}

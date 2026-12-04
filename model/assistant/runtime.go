@@ -5133,7 +5133,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	// model call from its actual message content so that a text-only planner can
 	// hand the next turn to the configured vision profile.
 	agentCfg := agent.Config{
-		ResearchDetailReview:       true,
+		// 主回复链路关闭联网收尾细节复核：该复核每次额外发起 0% 缓存命中的模型调用，
+		// 且在部分响应接口上容易触发 400。
+		ResearchDetailReview:       false,
 		WorkDir:                    AgentWorkspaceDir(),
 		SkillRoots:                 cfg.AgentSkillRoots,
 		MCPConfigPath:              cfg.AgentMCPConfigPath,

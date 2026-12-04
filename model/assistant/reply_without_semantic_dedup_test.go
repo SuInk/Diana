@@ -34,7 +34,7 @@ func TestRepeatedReplyAfterCompletedTurnIsDeliveredUnchanged(t *testing.T) {
 		}
 		t.Run(name, func(t *testing.T) {
 			p := &noSemanticDedupProvider{t: t}
-			r := topicTestRuntime(p)
+			r := NewRuntime(BotConfig{BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true)}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 			for _, id := range []string{"first", "second"} {
 				event := directedGroupMessage(id, "user", "再说一次")
 				if proactive {

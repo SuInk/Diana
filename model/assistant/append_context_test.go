@@ -631,7 +631,7 @@ func TestSupplementedReplyDoesNotContinueFromDiscardedDraft(t *testing.T) {
 		auditStarted: make(chan struct{}), releaseAudit: make(chan struct{}),
 	}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{AgentEnabled: true, BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled},
+	runtime := NewRuntime(BotConfig{AgentEnabled: true, BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true), BotReplyLoopDetectionEnabled: &disabled},
 		channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 
 	root := directedGroupMessage("root", "user-1", "你是什么模型")
@@ -698,7 +698,7 @@ func TestSupplementedReplyCarriesExecutedTools(t *testing.T) {
 		auditStarted: make(chan struct{}), releaseAudit: make(chan struct{}),
 	}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{AgentEnabled: true, BotAccount: "42", BotReplyLoopDetectionEnabled: &disabled},
+	runtime := NewRuntime(BotConfig{AgentEnabled: true, BotAccount: "42", ReplySafetyMasterEnabled: boolPointer(true), BotReplyLoopDetectionEnabled: &disabled},
 		channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 
 	root := directedGroupMessage("root", "user-1", "GTA6 算是烂了")
