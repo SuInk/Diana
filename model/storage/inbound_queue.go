@@ -983,17 +983,20 @@ func (s *SQLiteStore) GroupHistoryAnchors(ctx context.Context, profileID, groupI
 		return nil, nil
 	}
 	profileID = strings.TrimSpace(profileID)
-	// 走 idx_message_events_kind_group_time 按时间倒着扫，凑够 limit 条就停。
+	// 强制走 idx_message_events_kind_group_time 按时间倒着扫，凑够 limit 条就停：
+	// 不加 INDEXED BY 时 SQLite 会因 WHERE 里的 COALESCE(profile_id, ...) 误选
+	// idx_message_events_history_sessions，把整群几十万行拉出来建 TEMP B-TREE 排序。
 	rows, err := s.eventReader().QueryContext(ctx, `
 SELECT message_id, seq
 FROM (
   SELECT COALESCE(NULLIF(message_id, ''), CASE WHEN json_valid(payload) THEN json_extract(payload, '$.message_id') END) AS message_id,
          CASE WHEN json_valid(payload) THEN CAST(json_extract(payload, '$.message_seq') AS INTEGER) END AS seq,
-         event_time
-  FROM message_events
+         event_time,
+         created_at
+  FROM message_events INDEXED BY idx_message_events_kind_group_time
   WHERE kind = ? AND group_id = ? AND id NOT LIKE '%:notice:%'
     AND (? = '' OR COALESCE(profile_id, CASE WHEN json_valid(payload) THEN json_extract(payload, '$.profile_id') END, '') IN (?, ''))
-  ORDER BY event_time DESC
+  ORDER BY event_time DESC, created_at DESC
 )
 WHERE seq > 0 AND COALESCE(message_id, '') != ''
 LIMIT ?

@@ -135,7 +135,8 @@ func TestNewRobotUsesMigratedSharedCredentials(t *testing.T) {
 	if resolverDouyinCookie(ctx) != "environment-cookie" {
 		t.Fatal("new robot used process credential")
 	}
-	args := appendYTDLPResolverArgs(ctx, nil, "https://example.com/video")
+	args, cleanup := prepareYTDLPResolverArgs(ctx, nil, "https://example.com/video")
+	defer cleanup()
 	if !strings.Contains(strings.Join(args, " "), "cookies") {
 		t.Fatal("new robot used shared browser credentials")
 	}

@@ -44,14 +44,15 @@ type qqSource struct {
 	dialects sync.Map
 
 	// credentialMu 串起自建接口的凭据检查和续期，下面几个字段都归它管。
-	credentialMu  sync.Mutex
-	checkedCookie string
-	checkedAt     time.Time
-	refreshedFrom string
-	refreshedTo   string
-	failedCookie  string
-	failedAt      time.Time
-	failedErr     error
+	credentialMu    sync.Mutex
+	checkedCookie   string
+	checkedAt       time.Time
+	refreshedFrom   string
+	refreshedTo     string
+	failedCookie    string
+	failedAt        time.Time
+	failedErr       error
+	failedPermanent bool
 }
 
 func newQQSource() *qqSource {

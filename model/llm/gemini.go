@@ -119,7 +119,7 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 		return nil, err
 	}
 
-	text := strings.TrimSpace(resp.Text())
+	text := strings.TrimSpace(geminiResponseText(resp))
 	toolCalls := geminiToolCalls(resp, req.Tools)
 	if text == "" && len(toolCalls) == 0 {
 		return nil, geminiEmptyOutputError(resp, config.MaxOutputTokens)
@@ -132,6 +132,22 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 		ToolCalls: toolCalls,
 		Usage:     geminiUsage(resp),
 	}, nil
+}
+
+// geminiResponseText 提取首个候选里的非思考文本段，避免调用 genai.GenerateContentResponse.Text()
+// 在响应同时包含 FunctionCall 等非文本段时向标准日志打印 Warning。
+func geminiResponseText(resp *genai.GenerateContentResponse) string {
+	if resp == nil || len(resp.Candidates) == 0 || resp.Candidates[0] == nil || resp.Candidates[0].Content == nil {
+		return ""
+	}
+	var b strings.Builder
+	for _, part := range resp.Candidates[0].Content.Parts {
+		if part == nil || part.Thought || part.Text == "" {
+			continue
+		}
+		b.WriteString(part.Text)
+	}
+	return b.String()
 }
 
 func (c *geminiClient) Stream(ctx context.Context, req GenerateRequest) (streamEvents <-chan ChatEvent, resultErr error) {

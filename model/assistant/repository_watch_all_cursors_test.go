@@ -98,6 +98,32 @@ func TestRepositoryCommitCursorRejectsBackwardAndUnverifiedHistory(t *testing.T)
 	}
 }
 
+func TestRepositoryCommitCursorRebasesAfterSustainedDivergence(t *testing.T) {
+	f, p := newRepositoryCursorFixture(t)
+	const list = "/repos/acme/demo/commits"
+	f.set(list, []any{repositoryWatchCommitPayload("rewritten-head", "force pushed")})
+	f.set("/repos/acme/demo/compare/old-base...rewritten-head", map[string]any{"status": "diverged"})
+
+	// 前两次观察到分叉仍保留旧游标，避免上游短暂脏缓存引发回退。
+	for attempt := 1; attempt < repositoryWatchDivergedRebaseThreshold; attempt++ {
+		got, next, _, err := p.fetchCommits(context.Background(), "acme/demo", "", "old-base", nil)
+		if err != nil || len(got) != 0 || next != "old-base" {
+			t.Fatalf("attempt %d: got=%v next=%s err=%v, want retained old-base", attempt, got, next, err)
+		}
+	}
+	// 连续第 3 次确认同一分叉 HEAD 后，静默重定基线到新 HEAD，不补发历史提交。
+	got, next, _, err := p.fetchCommits(context.Background(), "acme/demo", "", "old-base", nil)
+	if err != nil || len(got) != 0 || next != "rewritten-head" {
+		t.Fatalf("rebase attempt: got=%v next=%s err=%v, want silent rebase to rewritten-head", got, next, err)
+	}
+	// 重定基线后，新的正常提交可以继续推送。
+	f.set(list, []any{repositoryWatchCommitPayload("next-commit", "after rebase"), repositoryWatchCommitPayload("rewritten-head", "force pushed")})
+	got, next, _, err = p.fetchCommits(context.Background(), "acme/demo", "", "rewritten-head", nil)
+	if err != nil || next != "next-commit" || len(got) != 1 || got[0].SHA != "next-commit" {
+		t.Fatalf("post-rebase commit: got=%v next=%s err=%v", got, next, err)
+	}
+}
+
 func TestRepositoryCommitCursorUsesNewestComparePages(t *testing.T) {
 	f, p := newRepositoryCursorFixture(t)
 	f.set("/repos/acme/demo/commits", []any{repositoryWatchCommitPayload("c205", "latest")})

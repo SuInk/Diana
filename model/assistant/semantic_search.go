@@ -385,10 +385,7 @@ func (r *Runtime) flushSemanticIndexBatch(batch []semanticIndexItem) {
 		if !r.semanticIndexBreaker.allow(breakerKey, time.Now()) {
 			continue
 		}
-		embedCtx, cancel := context.WithTimeout(context.Background(), semanticIndexTimeout)
-		embedCtx = withLLMUsagePurpose(embedCtx, "semantic_index")
-		vectors, err := r.embedTextsFunc()(embedCtx, group.cfg, group.texts)
-		cancel()
+		vectors, err := r.embedTextsWithRetry(group.cfg, group.texts)
 		r.semanticIndexBreaker.record(breakerKey, err == nil && len(vectors) == len(group.texts), time.Now())
 		if err != nil {
 			log.Printf("semantic index embed failed (%d items dropped): %v", len(group.texts), err)
@@ -423,6 +420,49 @@ func (r *Runtime) flushSemanticIndexBatch(batch []semanticIndexItem) {
 			r.recordBackgroundFailure("semantic_index_failed", "语义检索的向量写入失败，这条消息以后按语义搜不到", "semantic_index_save_failed", err,
 				map[string]any{"message_id": item.messageID, "model": item.embedding.Model})
 		}
+	}
+}
+
+var semanticIndexRetryBackoffs = []time.Duration{time.Second, 3 * time.Second}
+
+func isRetryableSemanticEmbedError(err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return true
+	}
+	msg := strings.ToLower(err.Error())
+	for _, token := range []string{
+		"429", "resource exhausted", "rate limit", "too many requests",
+		"502", "503", "504", "overloaded", "unavailable",
+		"tls handshake timeout", "unexpected eof", "eof", "connection reset", "broken pipe", "timeout",
+	} {
+		if strings.Contains(msg, token) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *Runtime) embedTextsWithRetry(cfg llm.ProviderConfig, texts []string) ([][]float32, error) {
+	fn := r.embedTextsFunc()
+	var vectors [][]float32
+	var err error
+	for attempt := 0; ; attempt++ {
+		embedCtx, cancel := context.WithTimeout(context.Background(), semanticIndexTimeout)
+		embedCtx = withLLMUsagePurpose(embedCtx, "semantic_index")
+		vectors, err = fn(embedCtx, cfg, texts)
+		cancel()
+		if err == nil || attempt >= len(semanticIndexRetryBackoffs) || !isRetryableSemanticEmbedError(err) {
+			return vectors, err
+		}
+		delay := semanticIndexRetryBackoffs[attempt]
+		if delay <= 0 {
+			continue
+		}
+		timer := time.NewTimer(delay)
+		<-timer.C
 	}
 }
 

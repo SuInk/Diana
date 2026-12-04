@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -257,6 +258,39 @@ func TestSemanticIndexerDistinguishesFirstSeenAndKnownEdits(t *testing.T) {
 	}
 	if _, ok := store.vector(firstSeen.MessageID); ok {
 		t.Fatal("known edit left the prior semantic vector in place")
+	}
+}
+
+func TestSemanticIndexRetriesTransientEmbedFailure(t *testing.T) {
+	origBackoffs := semanticIndexRetryBackoffs
+	semanticIndexRetryBackoffs = []time.Duration{0, 0}
+	t.Cleanup(func() { semanticIndexRetryBackoffs = origBackoffs })
+
+	store := newSemanticRevisionStore()
+	attempts := 0
+	runtime := newSemanticRuntime(t, true, store, &attempts)
+	runtime.embedTexts = func(_ context.Context, _ llm.ProviderConfig, texts []string) ([][]float32, error) {
+		attempts++
+		if attempts == 1 {
+			return nil, errors.New("Error 429, Message: Resource exhausted")
+		}
+		out := make([][]float32, len(texts))
+		for i := range texts {
+			out[i] = []float32{1, 0}
+		}
+		return out, nil
+	}
+	runtime.flushSemanticIndexBatch([]semanticIndexItem{{
+		session:   "bot:group:1",
+		messageID: "m-retry",
+		text:      "需要重试的语义消息",
+		embedding: llm.ProviderConfig{Provider: llm.ProviderGemini, Model: "embed-v1"},
+	}})
+	if attempts != 2 {
+		t.Fatalf("embed attempts = %d, want 2", attempts)
+	}
+	if _, ok := store.vector("m-retry"); !ok {
+		t.Fatal("vector was not saved after transient retry succeeded")
 	}
 }
 

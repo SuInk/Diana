@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 type neteaseRefreshServer struct {
@@ -98,6 +99,24 @@ func TestNeteaseRefreshFailureKeepsCookie(t *testing.T) {
 	}
 	if hits := srv.refreshHits.Load(); hits != 1 {
 		t.Fatalf("refresh called %d times, want 1", hits)
+	}
+	// 即使超过重试间隔，同一份已被 301 拒绝的 MUSIC_U 也不应继续轮询续期接口。
+	source.nextRenew = time.Now().Add(-time.Hour)
+	if _, ok := source.Search(context.Background(), fetcher, cfg, "晴天"); !ok {
+		t.Fatal("Search() after cooldown failed")
+	}
+	if hits := srv.refreshHits.Load(); hits != 1 {
+		t.Fatalf("dead MUSIC_U kept polling refresh: hits=%d, want 1", hits)
+	}
+	// 用户更换新 MUSIC_U 后立即恢复正常续期。
+	srv.code.Store(200)
+	newFetcher := &musicFetcher{client: srv.Client()}
+	newCfg := musicConfigFromSettings(SettingValues{musicSourceCookieSetting("netease"): "music-u-fresh"})
+	if _, ok := source.Search(context.Background(), newFetcher, newCfg, "晴天"); !ok {
+		t.Fatal("Search() with new cookie failed")
+	}
+	if hits := srv.refreshHits.Load(); hits != 2 {
+		t.Fatalf("new MUSIC_U did not resume refresh: hits=%d, want 2", hits)
 	}
 }
 

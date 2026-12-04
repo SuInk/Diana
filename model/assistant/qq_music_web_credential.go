@@ -64,7 +64,7 @@ type qqWebLoginData struct {
 	EncryptUin         string `json:"encryptUin"`
 }
 
-func (s *qqSource) refreshWebCredential(ctx context.Context, f *musicFetcher, cfg musicConfig, cookie string) (string, error) {
+func (s *qqSource) refreshWebCredential(ctx context.Context, f *musicFetcher, cfg musicConfig, cookie string) (string, bool, error) {
 	ctx, diagnostics := withMusicDiagnostics(ctx)
 	values := musicCookieValues(cookie)
 	uin := qqUINFromCookie(cookie)
@@ -87,7 +87,7 @@ func (s *qqSource) refreshWebCredential(ctx context.Context, f *musicFetcher, cf
 		"encryptUin":          values["euin"],
 	}))
 	if err != nil {
-		return "", err
+		return "", false, err
 	}
 	var payload struct {
 		Req0 struct {
@@ -100,17 +100,19 @@ func (s *qqSource) refreshWebCredential(ctx context.Context, f *musicFetcher, cf
 	endpoint, _, _ := strings.Cut(s.musicuAPI, "?")
 	if _, ok := f.postJSON(ctx, cfg, endpoint, body, true, headers, &payload); !ok {
 		if diagnostics.failed() {
-			return "", errors.New(diagnostics.failures[len(diagnostics.failures)-1])
+			return "", false, errors.New(diagnostics.failures[len(diagnostics.failures)-1])
 		}
-		return "", errors.New("请求续期接口失败")
+		return "", false, errors.New("请求续期接口失败")
 	}
 	if payload.Req0.Code != 0 {
-		return "", fmt.Errorf("续期接口返回 code %d", payload.Req0.Code)
+		// 网页续期返回非 0 业务码（如 code 1000 表示 refresh_token 已失效）时，
+		// 同一份 Cookie 不会自行恢复，标记永久失效直至用户更换 Cookie。
+		return "", true, fmt.Errorf("续期接口返回 code %d", payload.Req0.Code)
 	}
 	if strings.TrimSpace(payload.Req0.Data.MusicKey) == "" {
-		return "", errors.New("续期接口没有返回新的 musickey")
+		return "", false, errors.New("续期接口没有返回新的 musickey")
 	}
-	return qqMergeWebCredential(cookie, payload.Req0.Data), nil
+	return qqMergeWebCredential(cookie, payload.Req0.Data), false, nil
 }
 
 // qqMergeWebCredential 把续出来的凭据写回网页 Cookie，其余键原样留着。
