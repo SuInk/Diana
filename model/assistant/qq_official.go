@@ -44,8 +44,17 @@ const (
 	// msg_id 下连发多条时偶发命中，换一个 msg_seq 重发一次即可通过。
 	qqDedupErrorCode = "40054005"
 
-	// qqQuotaExhaustedErrorCode 是「被动回复时间或次数超过限制」的错误码，重试无益。
-	qqQuotaExhaustedErrorCode = "40034128"
+	// qqQuotaExhaustedErrorCode、qqPassiveExpiredErrorCode、qqPassiveMsgIDExpiredErrorCode
+	// 是被动回复超时或次数耗尽的错误码；群聊/单聊遇到时会摘掉 msg_id 改试一次普通主动消息。
+	qqQuotaExhaustedErrorCode      = "40034128"
+	qqPassiveExpiredErrorCode      = "40034005"
+	qqPassiveMsgIDExpiredErrorCode = "40034031"
+
+	// qqProactiveNoPermErrorCode 等是普通主动消息被拒（无权限、用户/群关闭主动推送等）的错误码；
+	// 单聊主动推送遇到时会退回互动召回（is_wakeup=true）再试一次。
+	qqProactiveNoPermErrorCode  = "40034105"
+	qqProactiveRefusedErrorCode = "40034102"
+	qqProactiveLimitErrorCode   = "40034101"
 
 	// qqMessageTypeQuote 标记入站消息是引用消息：被引用的正文与附件直接放在顶层
 	// msg_elements 里，引用索引在 message_scene.ext 的 ref_msg_idx，入站不出现
@@ -620,8 +629,8 @@ func (c *QQOfficialChannel) gatewayURL(ctx context.Context) (string, error) {
 
 // Send 把出站消息投递到群或单聊。
 //
-// 开放平台的主动推送有严格额度，被动回复（带上收到那条消息的 msg_id）不占额度，
-// 所以这里只要拿得到 ReplyMessageID 就一定带上。
+// 开放平台的被动回复（带触发本轮入站消息的 PassiveReplyMessageID）不占主动推送额度；
+// 无入站触发消息的定时推送走主动消息，不再把引用目标 ReplyMessageID 当成被动回复 msg_id。
 func (c *QQOfficialChannel) Send(ctx context.Context, msg OutgoingMessage) error {
 	_, err := c.SendWithResult(ctx, msg)
 	return err
@@ -661,22 +670,25 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 	if err != nil {
 		return nil, err
 	}
-	// 群里的主动消息能力已被平台关闭，不带 msg_id 会被 40034105 拒收；被动回复
-	// 用触发这轮的入站消息 ID，拿不到才退回引用目标。
-	replyID := firstNonEmpty(strings.TrimSpace(msg.PassiveReplyMessageID), strings.TrimSpace(msg.ReplyMessageID))
+	// 被动回复只使用触发本轮的入站消息/事件 ID（PassiveReplyMessageID），不再回落到引用
+	// 目标 ReplyMessageID：定时推送（如仓库订阅）没有入站触发消息，即便带了引用锚点也必须
+	// 走主动消息，否则会把旧锚点 ID 当成被动回复 msg_id，触发 40034005 过期拒收。
+	replyID := strings.TrimSpace(msg.PassiveReplyMessageID)
+	// passiveExpired 记录本轮被动回复是否已过期或超次：触发 40034005/40034031/40034128 后，
+	// 同一 SendWithResult 里的后续卡片/富媒体也直接按普通主动消息发，不再重复撞过期 msg_id。
+	passiveExpired := false
 	c.mu.RLock()
 	client := c.client
 	c.mu.RUnlock()
 	var firstTimestamp int64
 	// post 发一条消息。同一个 msg_id 下的多条回复要靠递增的 msg_seq 区分，否则第二条起被去重拒收。
 	post := func(body map[string]any) (string, error) {
-		// 单聊没有被动回复可用时（提醒、定时推送这类主动消息）按互动召回发：用户主动
-		// 对话后 30 天内分四个周期各能召回一条。不能召回或额度用完就按普通主动消息再发一次。
-		wakeup := replyID == "" && !isGroup && !isGuild
-		if wakeup {
-			body["is_wakeup"] = true
-		}
-		if replyID != "" {
+		delete(body, "msg_id")
+		delete(body, "event_id")
+		delete(body, "msg_seq")
+		delete(body, "is_wakeup")
+		passive := replyID != "" && !passiveExpired
+		if passive {
 			if strings.HasPrefix(replyID, qqInteractionEventPrefix) {
 				body["event_id"] = replyID
 			} else {
@@ -693,16 +705,30 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 		}
 		raw, err := request()
 		c.noteTokenRejected(err)
-		if err != nil && wakeup && qqWakeupRefused(err) {
-			log.Printf("qq: 互动召回不可用，改发普通主动消息: %v", err)
-			delete(body, "is_wakeup")
-			raw, err = request()
-			c.noteTokenRejected(err)
-		}
-		if err != nil && strings.Contains(err.Error(), qqDedupErrorCode) && replyID != "" && !isGuild {
+		if err != nil && strings.Contains(err.Error(), qqDedupErrorCode) && passive && !isGuild {
 			// 40054005「消息被去重」：换一个 msg_seq 重发一次可通过，原样重发
 			// 只会再次被拒。
 			body["msg_seq"] = c.nextPassiveSeq(replyID)
+			raw, err = request()
+			c.noteTokenRejected(err)
+		}
+		if err != nil && passive && !isGuild && qqPassiveRejected(err) {
+			// 被动回复已过期或超过回复次数上限（40034005/40034031/40034128）：
+			// 摘掉 msg_id/event_id 和 msg_seq 改试一次普通主动消息（单聊不消耗 is_wakeup
+			// 召回额度）；若群主或用户关闭了主动推送，平台会返回 40034105/40034102 随即终止。
+			log.Printf("qq: 被动回复已过期或超限，改发普通主动消息: %v", err)
+			passiveExpired = true
+			delete(body, "msg_id")
+			delete(body, "event_id")
+			delete(body, "msg_seq")
+			raw, err = request()
+			c.noteTokenRejected(err)
+		}
+		if err != nil && replyID == "" && !isGroup && !isGuild && qqProactiveRefused(err) {
+			// 单聊主动推送优先走普通主动消息（每天 1000 条），避免高频订阅耗尽 30 天 4 次的
+			// 互动召回额度；当用户关闭主动推送或普通主动消息被拒时，再退回 is_wakeup 互动召回。
+			log.Printf("qq: 普通主动消息被拒，改用互动召回发送: %v", err)
+			body["is_wakeup"] = true
 			raw, err = request()
 			c.noteTokenRejected(err)
 		}
@@ -840,6 +866,12 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 			// 素材图校验没过：去掉校验照旧发一次，平台会尽力而为，至少正文能到。
 			log.Printf("qq: 素材图校验失败，去掉校验重发: %v", err)
 			delete(body, "force_verify_image_resource")
+			id, err = post(body)
+		}
+		if _, has := body["message_reference"]; err != nil && has && !qqOfficialRetryUseless(err) {
+			// 引用卡片被平台拒收（索引失效或主动消息场景不接受引用）：去掉引用重发，保住正文。
+			log.Printf("qq: 带引用的消息被拒，去掉引用重发: %v", err)
+			delete(body, "message_reference")
 			id, err = post(body)
 		}
 		if err != nil && markdown && !qqOfficialRetryUseless(err) {
@@ -1172,7 +1204,7 @@ func (c *QQOfficialChannel) nextPassiveSeq(msgID string) int {
 		c.passiveSeq = map[string]qqPassiveSeq{}
 	}
 	for id, entry := range c.passiveSeq {
-		// 群聊被动回复窗口 5 分钟、单聊 60 分钟，超过一小时的记录不会再被用到。
+		// 群聊与单聊被动回复窗口均为 60 分钟，超过一小时的记录不会再被用到。
 		if now.Sub(entry.at) > time.Hour {
 			delete(c.passiveSeq, id)
 		}
@@ -2010,14 +2042,34 @@ var qqOfficialMarkdownFeatures = platformMarkdownFeatures{
 	Lists:     true,
 }
 
-// qqOfficialRetryUseless 判断 Markdown 发送失败后还值不值得换纯文本重发：鉴权、
-// 被动回复额度和请求取消这几类与消息格式无关，重发只会再失败一次并白占 msg_seq。
+// qqOfficialRetryUseless 判断发送失败后还值不值得换格式/去装饰重发：鉴权、被动回复
+// 过期或超限、主动消息/互动召回被拒和请求取消都与消息格式无关，重发只会白占额度或再次被拒。
 func qqOfficialRetryUseless(err error) bool {
 	message := err.Error()
 	return strings.Contains(message, "http 401") ||
-		strings.Contains(message, qqQuotaExhaustedErrorCode) ||
+		qqPassiveRejected(err) ||
+		qqProactiveRefused(err) ||
+		qqWakeupRefused(err) ||
 		strings.Contains(message, context.Canceled.Error()) ||
 		strings.Contains(message, context.DeadlineExceeded.Error())
+}
+
+// qqPassiveRejected 判断错误是不是被动回复已过期或回复次数耗尽（40034005 / 40034031 / 40034128）。
+func qqPassiveRejected(err error) bool {
+	message := err.Error()
+	return strings.Contains(message, qqPassiveExpiredErrorCode) ||
+		strings.Contains(message, qqPassiveMsgIDExpiredErrorCode) ||
+		strings.Contains(message, qqQuotaExhaustedErrorCode)
+}
+
+// qqProactiveRefused 判断普通主动消息是不是被平台或接收方开关拒收（40034105 / 40034102 / 40034101 等）。
+func qqProactiveRefused(err error) bool {
+	message := err.Error()
+	return strings.Contains(message, qqProactiveNoPermErrorCode) ||
+		strings.Contains(message, qqProactiveRefusedErrorCode) ||
+		strings.Contains(message, qqProactiveLimitErrorCode) ||
+		strings.Contains(message, "主动消息失败") ||
+		strings.Contains(message, "不允许主动")
 }
 
 // qqWakeupRefused 判断互动召回是不是被平台拒了：40034122 本周期召回已用完，

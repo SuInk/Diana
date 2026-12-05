@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -103,25 +104,41 @@ func TestQQOfficialRetriesWithoutExtrasWhenRejected(t *testing.T) {
 	}
 }
 
-// 单聊没有被动回复可用时按互动召回发，不支持召回就退回普通主动消息。
+// 单聊主动推送先走普通主动消息（每天 1000 条），避免高频推送耗尽 30 天 4 次的互动召回；
+// 普通主动消息被用户关闭或无权限拒收时，再退回 is_wakeup 互动召回；被动回复不带 is_wakeup。
 func TestQQOfficialProactiveC2CUsesWakeup(t *testing.T) {
 	api := newQQFakeAPI(t)
 	if err := api.channel().Send(context.Background(), OutgoingMessage{UserID: "U", Text: "提醒你喝水"}); err != nil {
 		t.Fatal(err)
 	}
-	if api.messages[0]["is_wakeup"] != true {
-		t.Fatalf("message = %#v", api.messages[0])
+	if len(api.messagePosts) != 1 || len(api.messages) != 1 {
+		t.Fatalf("posts = %#v", api.messagePosts)
+	}
+	if _, has := api.messages[0]["is_wakeup"]; has {
+		t.Fatalf("普通主动消息可用时不该消耗 is_wakeup：%#v", api.messages[0])
 	}
 	api = newQQFakeAPI(t)
-	api.rejectWakeup = true
+	api.rejectProactive = true
 	if err := api.channel().Send(context.Background(), OutgoingMessage{UserID: "U", Text: "提醒你喝水"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(api.messagePosts) != 2 || len(api.messages) != 1 {
 		t.Fatalf("posts = %#v", api.messagePosts)
 	}
-	if _, has := api.messages[0]["is_wakeup"]; has {
-		t.Fatalf("退回的主动消息不该再带 is_wakeup：%#v", api.messages[0])
+	if _, has := api.messagePosts[0]["is_wakeup"]; has {
+		t.Fatalf("首次尝试应为普通主动消息：%#v", api.messagePosts[0])
+	}
+	if api.messages[0]["is_wakeup"] != true {
+		t.Fatalf("普通主动消息被拒后应退回 is_wakeup：%#v", api.messages[0])
+	}
+	api = newQQFakeAPI(t)
+	api.rejectProactive = true
+	api.rejectWakeup = true
+	if err := api.channel().Send(context.Background(), OutgoingMessage{UserID: "U", Text: "**提醒你喝水**"}); err == nil || !strings.Contains(err.Error(), "40034123") {
+		t.Fatalf("err = %v, want 40034123", err)
+	}
+	if len(api.messagePosts) != 2 {
+		t.Fatalf("召回也被拒时不该降级格式白发请求：%#v", api.messagePosts)
 	}
 	api = newQQFakeAPI(t)
 	if err := api.channel().Send(context.Background(), OutgoingMessage{UserID: "U", Text: "好", PassiveReplyMessageID: "in1"}); err != nil {

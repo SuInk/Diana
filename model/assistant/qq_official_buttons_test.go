@@ -100,7 +100,7 @@ func TestQQOfficialKeyboardGroupsCommandRows(t *testing.T) {
 func TestQQOfficialSendsButtonsOnMarkdownMessage(t *testing.T) {
 	api := newQQFakeAPI(t)
 	if err := api.channel().Send(context.Background(), OutgoingMessage{
-		GroupID: "G", Text: "想听哪个", ReplyMessageID: "in1",
+		GroupID: "G", Text: "想听哪个", PassiveReplyMessageID: "in1",
 		Buttons: [][]OutgoingButton{{{Label: "A", Data: "A"}, {Label: "B", Data: "B"}}},
 	}); err != nil {
 		t.Fatal(err)
@@ -161,7 +161,7 @@ func TestQQOfficialRetriesWithPlainStyleWhenStyleRejected(t *testing.T) {
 	api := newQQFakeAPI(t)
 	api.rejectKeyboardStyle = true
 	if err := api.channel().Send(context.Background(), OutgoingMessage{
-		GroupID: "G", Text: "选一个", ReplyMessageID: "in1",
+		GroupID: "G", Text: "选一个", PassiveReplyMessageID: "in1",
 		Buttons:        parseFinalizeButtons("主要:好 | 危险:不好"),
 		ButtonFontSize: "small",
 	}); err != nil {
@@ -181,7 +181,7 @@ func TestQQOfficialRetriesWithoutButtonsWhenKeyboardRejected(t *testing.T) {
 	api := newQQFakeAPI(t)
 	api.rejectKeyboard = true
 	if err := api.channel().Send(context.Background(), OutgoingMessage{
-		GroupID: "G", Text: "**选一个**", ReplyMessageID: "in1",
+		GroupID: "G", Text: "**选一个**", PassiveReplyMessageID: "in1",
 		Buttons: [][]OutgoingButton{{{Label: "A", Data: "A"}}},
 	}); err != nil {
 		t.Fatal(err)
