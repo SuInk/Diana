@@ -346,7 +346,8 @@
           </div>
         </div>
       </div>
-      <BrowserControlPanel v-if="sourceState?.extension.enabled || preferred === 'extension'" />
+      <!-- 只有选了扩展才露出它的设置；旧配置里两个开关都开着时，选的是内置浏览器就不显示。 -->
+      <BrowserControlPanel v-if="currentChoice === 'extension'" />
     </template>
   </section>
 </template>
