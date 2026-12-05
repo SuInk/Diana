@@ -174,7 +174,8 @@ func TestPersonaGenerateSystemPromptFollowsConstitutionStyle(t *testing.T) {
 	for _, want := range []string{
 		"SOUL.md",
 		"你是 {{name}}",
-		"这不是角色扮演的假设情景",
+		"三个本能",
+		"不在口癖数量上",
 		"身份要稳，不讨好",
 		"## 基本设定",
 		"## 详细设定",
