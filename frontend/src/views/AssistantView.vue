@@ -3513,9 +3513,8 @@ function onMessageRelaysSaved(config: BotProfileConfig): void {
 
 // —— 模型分配 ——
 // 细分用途：要写文字的旁路调用，从「意图识别」里拆出来——那一档能绑只做判断的模型，
-// 这些绑上去只会每次先失败一次再降级。再按时机分两档：回复辅助在回复发出前同步跑，
-// 要快；后台生成在回复之外异步跑，慢一点没关系。
-const purposeRoleKeys = ["reply_tone", "reply_assist", "background"] as const;
+// 这些绑上去只会每次先失败一次再降级。回复口吻单独一档，其余都归后台生成。
+const purposeRoleKeys = ["reply_tone", "background"] as const;
 
 // 音视频插槽：不配就没有这项能力，不跟随对话——对话模型接不了这些接口。
 const mediaRoleKeys = ["tts", "stt", "video"] as const;
@@ -3559,7 +3558,7 @@ const imageRoleRow: ModelRoleRow = {
   label: "图片生成",
   description: "生成和编辑图片。选「跟随对话」时，对话模型本身必须支持出图。"
 };
-// 回复辅助留空时沿用后台生成（它就是从那一档拆出来的），后台生成留空时跟随对话。
+// 细分用途留空时跟随对话。
 const purposeRoleRows: ModelRoleRow[] = [
   {
     key: "reply_tone",
@@ -3573,13 +3572,6 @@ const purposeRoleRows: ModelRoleRow[] = [
     sublabel: "好感度 · 记忆",
     description:
       "评估好感度、整理长期记忆、筛选订阅推送。在后台慢慢做，不影响回复速度，适合选便宜的模型。不指定时跟随对话。"
-  },
-  {
-    key: "reply_assist",
-    label: "回复辅助",
-    sublabel: "指代 · 摘要 · 提示",
-    description:
-      "回复前的准备工作：理解指代、总结较早的聊天、回应戳一戳、写出错时的提示语等。它慢回复就慢，选个响应快的模型。不指定时沿用后台生成。"
   }
 ];
 
@@ -3685,15 +3677,10 @@ function roleSingleRoute(role: RoleKey): boolean {
   return role === "embedding";
 }
 
-// 细分用途留空时跟着谁：回复辅助先找后台生成，后台生成直接跟随对话。
-function purposeRoleFallbackLabel(role: RoleKey): string {
-  return role === "reply_assist" ? "后台生成" : "对话";
-}
-
 function roleModelPlaceholder(role: RoleKey): string {
   if (!roleForm.value[role]) {
     if (role === "media_parse") return "跟随视觉理解模型";
-    if (isPurposeRole(role)) return `跟随${purposeRoleFallbackLabel(role)}模型`;
+    if (isPurposeRole(role)) return "跟随对话模型";
     if (isMediaRole(role)) return "未配置，不启用";
     if (role === "embedding") return "自动：embedding 分组优先，没有就用内置模型";
   }
@@ -3772,7 +3759,7 @@ function roleCanFollowChat(role: RoleKey): boolean {
 
 // 不单独配置时本来就跟着对话走的细分用途：没配时表里那一行就是「跟随对话」，添加模型时把它留下。
 function roleDefaultsToFollowChat(role: RoleKey): boolean {
-  return isPurposeRole(role) && purposeRoleFallbackLabel(role) === "对话";
+  return isPurposeRole(role);
 }
 
 function effectiveModelRoutingStrategy(role: RoleKey): NonNullable<RoleAssignment["routing_strategy"]> {
@@ -3823,7 +3810,7 @@ function modelRoleSource(role: RoleKey): string {
 function modelInheritedText(role: RoleKey): string {
   const source = modelRoleSource(role);
   if (source === FOLLOW_VISION) return "跟随视觉理解";
-  if (source === UNSPECIFIED) return `跟随${purposeRoleFallbackLabel(role)}`;
+  if (source === UNSPECIFIED) return "跟随对话";
   if (source === AUTO_EMBEDDING) return "自动选择";
   return "跟随对话";
 }
@@ -3882,7 +3869,7 @@ function modelRouteIsStandby(role: RoleKey, index: number): boolean {
 
 function modelRoleRouteSummary(role: RoleKey): string {
   if (isPureFollowChat(roleForm.value[role])) return "跟随对话";
-  if (modelRoleInherited(role)) return modelRoleSource(role) === FOLLOW_VISION ? "跟随视觉理解" : modelRoleSource(role) === UNSPECIFIED ? `跟随${purposeRoleFallbackLabel(role)}` : modelRoleSource(role) === AUTO_EMBEDDING ? "自动" : "跟随对话";
+  if (modelRoleInherited(role)) return modelRoleSource(role) === FOLLOW_VISION ? "跟随视觉理解" : modelRoleSource(role) === UNSPECIFIED ? "跟随对话" : modelRoleSource(role) === AUTO_EMBEDDING ? "自动" : "跟随对话";
   const routes = modelRoleRoutes(role);
   return `${routes.length} 个模型 · ${routes.filter(({ route }) => !route.disabled).length} 已启用`;
 }
@@ -4319,7 +4306,7 @@ function modelPurposeLabel(role: RoleKey): string {
 }
 
 function modelPurposeIcon(role: RoleKey) {
-  return { chat: MessageSquare, vision: Eye, media_parse: ScanLine, intent: Waypoints, image: Image, embedding: Search, background: Layers, reply_tone: MessageSquare, reply_assist: MessageSquare, tts: MessageSquare, stt: MessageSquare, video: Image }[role];
+  return { chat: MessageSquare, vision: Eye, media_parse: ScanLine, intent: Waypoints, image: Image, embedding: Search, background: Layers, reply_tone: MessageSquare, tts: MessageSquare, stt: MessageSquare, video: Image }[role];
 }
 
 function modelPurposeSummary(role: RoleKey): string {
@@ -4327,7 +4314,7 @@ function modelPurposeSummary(role: RoleKey): string {
   if (isPureFollowChat(assignment)) return "跟随对话";
   if (assignment?.follow_chat) return `跟随对话等 ${modelRoleRoutes(role).length} 个`;
   if (embeddingOff(role)) return "未启用";
-  if (!assignment) return role === "media_parse" ? "跟随视觉理解" : role === "embedding" ? "自动" : isPurposeRole(role) ? `跟随${purposeRoleFallbackLabel(role)}` : isMediaRole(role) ? "未启用" : "尚未配置";
+  if (!assignment) return role === "media_parse" ? "跟随视觉理解" : role === "embedding" ? "自动" : isPurposeRole(role) ? "跟随对话" : isMediaRole(role) ? "未启用" : "尚未配置";
   return assignment.model || "请选择模型";
 }
 
@@ -4565,7 +4552,7 @@ const GROUP_PREFIX = "group:";
 const FOLLOW_CHAT = "__follow_chat__";
 const FOLLOW_VISION = "__follow_vision__";
 const DISABLED = "__disabled__";
-// 细分用途的「不指定」：不存这一档，跟随它所属的那一档（见 purposeRoleFallbackLabel）。
+// 细分用途的「不指定」：不存这一档，跟随对话。
 const UNSPECIFIED = "__unspecified__";
 // 向量嵌入的「自动」：不存这一档，后端取 embedding 分组的第一个配置档。
 const AUTO_EMBEDDING = "__auto_embedding__";
@@ -4743,7 +4730,7 @@ function channelOptionsFor(role: RoleKey): AppSelectOption[] {
   if (isMediaRole(role)) base.push({ value: DISABLED, label: "不启用", hint: "不配置这项能力" });
   if (role === "embedding") base.push({ value: AUTO_EMBEDDING, label: "自动", hint: "自动用提供商里第一个向量模型" });
   if (isPurposeRole(role)) {
-    base.push({ value: UNSPECIFIED, label: `不指定，跟随${purposeRoleFallbackLabel(role)}`, hint: "不单独绑定，换模型时跟着一起换" });
+    base.push({ value: UNSPECIFIED, label: "不指定，跟随对话", hint: "不单独绑定，换模型时跟着一起换" });
   }
   if (role !== "chat" && role !== "reply_tone" && role !== "embedding" && !isMediaRole(role)) {
     base.push({

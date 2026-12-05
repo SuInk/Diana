@@ -52,7 +52,7 @@ const (
 	PurposeErrorNotice             = "error_notice"
 	// 下面几个以前只是调用点里的字面量，没进这张表：界面上指不了，也没法单独绑，
 	// 实际跟着「本次调用的分组」跑。它们问的都要写出成段文字（RSS 那个还要写出
-	// 发给用户的通知正文），归后台生成或回复辅助。
+	// 发给用户的通知正文），归后台生成。
 	PurposeRSSWatchJudge    = "rss_watch_judge"
 	PurposeDirectReplyTopic = "direct_reply_topic"
 	// 下面两个也是写给用户看的话，以前不在表里：旁路调用查不到归属就按意图识别
@@ -105,38 +105,32 @@ var llmPurposeGroup = map[string]string{
 	// 出站图片审核要看图，意图识别那档可能绑着看不了图的判断模型，所以跟识图走。
 	PurposeOutboundImageSafety: llm.GroupVision,
 
-	// 回复辅助：这一轮回复发出之前同步跑的旁路调用，模型慢，回复就跟着慢。
-	// 语义指代、话题合并、语义去重和上下文摘要要写出文字；提示改写的结果直接
-	// 发进聊天，而且往往是对话模型刚出错的时候——再绕回对话模型最不稳，所以也
-	// 留在这里，人设由 withUserFacingPersona 补上。
-	PurposeSemanticReference:       llm.GroupReplyAssist,
-	PurposeDirectReplyTopic:        llm.GroupReplyAssist,
-	PurposeContextSummary:          llm.GroupReplyAssist,
-	PurposeForwardContentSafety:    llm.GroupReplyAssist,
-	PurposeReplyAccountSafety:      llm.GroupReplyAssist,
-	PurposeReplySuppression:        llm.GroupReplyAssist,
-	PurposeUpstreamRejectionNotice: llm.GroupReplyAssist,
-	PurposeAccountSafetyNotice:     llm.GroupReplyAssist,
-	PurposeErrorNotice:             llm.GroupReplyAssist,
-	// 戳一戳的回应就是一次回复，对方戳完在等。
-	PurposePokeReply: llm.GroupReplyAssist,
-	// 被赞踩后回的那一句同理。
-	PurposeQQFeedbackReply: llm.GroupReplyAssist,
-	// 合不合人设要模型写出一句「会」或「不会：原因」，只做判断的模型答不了，归回复辅助。
-	PurposeStickerPersonaFit: llm.GroupReplyAssist,
-
-	// 下面这些也是判定，但眼下还没有各自的判断题表，先留在回复辅助：归进意图
-	// 识别只会让它们在绑判断模型时每次先失败一次再降级。题表补上再挪过去。
-	PurposeReplyIntentRouter: llm.GroupReplyAssist,
-	PurposeReplyRuleRouter:   llm.GroupReplyAssist,
-	PurposeBotReplyLoop:      llm.GroupReplyAssist,
-	PurposeMarkedBotPrivate:  llm.GroupReplyAssist,
-	PurposeMarkedBotMention:  llm.GroupReplyAssist,
-	// 来电判断时对方在等接听，和回复辅助一样要快；要从群列表里挑出群号，不是是非题。
-	PurposeCallInvite: llm.GroupReplyAssist,
-
-	// 后台生成：好感度、长期记忆、RSS 判定和主动问候都要写出成段文字，判断模型答不了；
-	// 它们也都在回复之外异步跑，可以指一个便宜的慢模型。
+	// 后台生成：要写出成段文字、判断模型答不了的旁路调用都归这一档。好感度、长期记忆、
+	// RSS 判定在回复之外异步跑；语义指代、上下文摘要、提示改写、戳一戳回应这些在回复
+	// 发出前同步跑，见 replyPathPurposes。提示改写的结果直接发进聊天，往往是对话模型
+	// 刚出错的时候，再绕回对话模型最不稳，人设由 withUserFacingPersona 补上。
+	PurposeSemanticReference:       llm.GroupBackground,
+	PurposeDirectReplyTopic:        llm.GroupBackground,
+	PurposeContextSummary:          llm.GroupBackground,
+	PurposeForwardContentSafety:    llm.GroupBackground,
+	PurposeReplyAccountSafety:      llm.GroupBackground,
+	PurposeReplySuppression:        llm.GroupBackground,
+	PurposeUpstreamRejectionNotice: llm.GroupBackground,
+	PurposeAccountSafetyNotice:     llm.GroupBackground,
+	PurposeErrorNotice:             llm.GroupBackground,
+	PurposePokeReply:               llm.GroupBackground,
+	PurposeQQFeedbackReply:         llm.GroupBackground,
+	// 合不合人设要模型写出一句「会」或「不会：原因」，只做判断的模型答不了。
+	PurposeStickerPersonaFit: llm.GroupBackground,
+	// 下面这些也是判定，但眼下还没有各自的判断题表：归进意图识别只会让它们在绑判断
+	// 模型时每次先失败一次再降级。题表补上再挪过去。
+	PurposeReplyIntentRouter: llm.GroupBackground,
+	PurposeReplyRuleRouter:   llm.GroupBackground,
+	PurposeBotReplyLoop:      llm.GroupBackground,
+	PurposeMarkedBotPrivate:  llm.GroupBackground,
+	PurposeMarkedBotMention:  llm.GroupBackground,
+	// 来电判断要从群列表里挑出群号，不是是非题。
+	PurposeCallInvite:           llm.GroupBackground,
 	PurposeRelationshipEvaluate: llm.GroupBackground,
 	PurposeMemoryExtract:        llm.GroupBackground,
 	PurposeMemorySummary:        llm.GroupBackground,
@@ -148,17 +142,24 @@ var llmPurposeGroup = map[string]string{
 // modelBindingGroups 是所有分组。它们就是「用途的归属地」，缺一个就有一批用途没有
 // 模型可用。
 var modelBindingGroups = []string{
-	llm.GroupChat, llm.GroupVision, llm.GroupIntent, llm.GroupReplyAssist, llm.GroupBackground, llm.GroupImage, llm.GroupEmbedding,
+	llm.GroupChat, llm.GroupVision, llm.GroupIntent, llm.GroupBackground, llm.GroupImage, llm.GroupEmbedding,
 	llm.GroupTTS, llm.GroupSTT, llm.GroupVideo,
 }
 
-// modelBindingGroupParent 是分组没绑定时先去找的上一档，找不到才落到 chat。
-//
-// 回复辅助是从后台生成里拆出来的：拆之前给后台生成指过模型的，升级后这些用途
-// 还该用那个模型，不能悄悄换成对话模型。
-var modelBindingGroupParent = map[string]string{
-	llm.GroupReplyAssist: llm.GroupBackground,
+// replyPathPurposes 是后台生成里在这一轮回复发出前同步跑的用途：对方在等，没设思考
+// 强度时按低档兜底，见 withRouterReasoningFallbackRun。
+var replyPathPurposes = map[string]bool{
+	PurposeSemanticReference: true, PurposeDirectReplyTopic: true, PurposeContextSummary: true,
+	PurposeForwardContentSafety: true, PurposeReplyAccountSafety: true, PurposeReplySuppression: true,
+	PurposeUpstreamRejectionNotice: true, PurposeAccountSafetyNotice: true, PurposeErrorNotice: true,
+	PurposePokeReply: true, PurposeQQFeedbackReply: true, PurposeStickerPersonaFit: true,
+	PurposeReplyIntentRouter: true, PurposeReplyRuleRouter: true, PurposeBotReplyLoop: true,
+	PurposeMarkedBotPrivate: true, PurposeMarkedBotMention: true, PurposeCallInvite: true,
 }
+
+// legacyReplyAssistRoleKey 是已并回后台生成的「回复辅助」那一档在 model_roles 里的键。
+// 2026-12-06 加入的读取兼容，按 AGENTS.md 保留 6 个月，见 normalizeModelRoles。
+const legacyReplyAssistRoleKey = "reply_assist"
 
 // modelRoleKeyForGroup 返回分组在 model_roles 里用的键。默认分组的键历史上是
 // "chat" 而不是 "default"，存量配置都按这个写，不能改。
@@ -204,7 +205,7 @@ func isModelBindingKey(key string) bool {
 	return false
 }
 
-// modelRoleFor 按「用途 → 本次调用的分组 → 用途归属的分组 → 上一档分组 → chat」
+// modelRoleFor 按「用途 → 本次调用的分组 → 用途归属的分组 → chat」
 // 的顺序找绑定。
 //
 // 用途排在最前：单独给某个用途指了模型，就该盖过一切。
@@ -240,24 +241,11 @@ func modelRoleFor(roles map[string]ModelRole, purpose string, group string) (Mod
 	if role, ok := roles[groupKey]; ok {
 		return resolveIfFollowChat(roles, role)
 	}
-	if role, ok := inheritedGroupRole(roles, purpose, groupKey); ok {
+	if role, ok := roles[ModelBindingGroupOf(purpose)]; ok {
 		return resolveIfFollowChat(roles, role)
 	}
 	role, ok := roles["chat"]
 	return role, ok
-}
-
-// inheritedGroupRole 顺着「用途归属的分组 → 它的上一档」和「本次调用的分组 → 它的
-// 上一档」找绑定。都没绑时返回 false，由调用方落到 chat。
-func inheritedGroupRole(roles map[string]ModelRole, purpose, groupKey string) (ModelRole, bool) {
-	for _, key := range []string{ModelBindingGroupOf(purpose), groupKey} {
-		for ; key != ""; key = modelBindingGroupParent[key] {
-			if role, ok := roles[key]; ok {
-				return role, true
-			}
-		}
-	}
-	return ModelRole{}, false
 }
 
 // resolveIfFollowChat 把「跟随对话」翻成实际的对话绑定，其余原样返回。

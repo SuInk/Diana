@@ -60,7 +60,7 @@ func TestParticipationDecisionRoundTrips(t *testing.T) {
 }
 
 // 写成段文字的用途绝不能被误挂上判断题表——挂了只会让判断模型答一堆是非题，
-// 正文却是空的。异步的归后台生成，回复前同步跑的归回复辅助。
+// 正文却是空的。不论异步还是回复前同步跑，都归后台生成。
 func TestTextPurposesStayOffIntent(t *testing.T) {
 	writers := map[string]string{
 		PurposeRSSWatchJudge:        llm.GroupBackground,
@@ -68,12 +68,12 @@ func TestTextPurposesStayOffIntent(t *testing.T) {
 		PurposeMemoryExtract:        llm.GroupBackground,
 		PurposeMemorySummary:        llm.GroupBackground,
 		PurposeRelationshipEvaluate: llm.GroupBackground,
-		PurposeContextSummary:       llm.GroupReplyAssist,
-		PurposeDirectReplyTopic:     llm.GroupReplyAssist,
-		PurposeErrorNotice:          llm.GroupReplyAssist,
-		PurposeReplySuppression:     llm.GroupReplyAssist,
-		PurposePokeReply:            llm.GroupReplyAssist,
-		PurposeQQFeedbackReply:      llm.GroupReplyAssist,
+		PurposeContextSummary:       llm.GroupBackground,
+		PurposeDirectReplyTopic:     llm.GroupBackground,
+		PurposeErrorNotice:          llm.GroupBackground,
+		PurposeReplySuppression:     llm.GroupBackground,
+		PurposePokeReply:            llm.GroupBackground,
+		PurposeQQFeedbackReply:      llm.GroupBackground,
 	}
 	for purpose, want := range writers {
 		if got := ModelBindingGroupOf(purpose); got != want {
