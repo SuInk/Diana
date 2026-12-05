@@ -145,7 +145,7 @@ func assistantSearchToolFamily() agent.ToolFamily {
 			{
 				Action:  "recall",
 				Tool:    dianaRecallToolName,
-				Summary: "并发回忆聊天记录（含跨群）、长期记忆、人物画像与笔记本/黑话",
+				Summary: "并发回忆聊天记录（含跨群）、长期记忆、人物画像与笔记本/黑话；陌生人名、外号、梗或以前聊过的事拿不准先查，别凭读音或印象猜",
 			},
 			{
 				Action:       "chat",
@@ -156,7 +156,7 @@ func assistantSearchToolFamily() agent.ToolFamily {
 			{
 				Action:  "image",
 				Tool:    dianaImageSearchToolName,
-				Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）",
+				Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）；看不懂或不知出处的图先用这个，别把截图里的界面碎字拿去 web 搜",
 			},
 		},
 	}
