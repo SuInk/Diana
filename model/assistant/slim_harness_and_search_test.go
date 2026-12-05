@@ -100,9 +100,17 @@ func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
 	}
 	defer reg.Close()
 
-	core := chatGatewayCoreTools(reg)
-	if strings.Join(core, ",") != agent.FinalizeToolName+","+agent.SearchFamilyName {
-		t.Fatalf("primary core tools = %#v, want [send search]", core)
+	// 核心层：send、search 族，加上回放里放进来才真被调用的 codemode / read / work；
+	// cron 一族留在目录里。
+	core := chatGatewayCoreTools(reg, nil)
+	want := []string{agent.FinalizeToolName, agent.SearchFamilyName, agent.CodeModeToolName, "read", dianaWorkFamilyName}
+	if strings.Join(core, ",") != strings.Join(want, ",") {
+		t.Fatalf("primary core tools = %#v, want %v", core, want)
+	}
+	// 发言者专属的工具（不在 SharedTools 里）不进核心层，留在尾部目录，保持前缀对谁都一样。
+	shared := map[string]bool{agent.FinalizeToolName: true, agent.SearchFamilyName: true, agent.CodeModeToolName: true, dianaWorkFamilyName: true}
+	if got := chatGatewayCoreTools(reg, shared); strings.Join(got, ",") != agent.FinalizeToolName+","+agent.SearchFamilyName+","+agent.CodeModeToolName+","+dianaWorkFamilyName {
+		t.Fatalf("speaker-only tools leaked into core: %#v", got)
 	}
 
 	privHead, _ := rt.chatGatewaySystemPromptParts(event, nil, rt.effectiveConfigForEvent(event), RelationshipPolicy{Owner: true})
@@ -397,13 +405,15 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	defs := runner.ToolDefinitions()
-	// search 族 + send + 按需目录的 tool_search / tools_execute；其余工具都只在目录里占一行。
+	// 核心层：codemode、read、search 族、work 族、send，加按需目录的 tool_search /
+	// tools_execute；cron 等其余工具都只在目录里占一行。这里没开放工作区，bash/write/edit 不在。
 	var names []string
 	for _, def := range defs {
 		names = append(names, def.Name)
 	}
-	if strings.Join(names, ",") != agent.SearchFamilyName+","+agent.ToolsLoadToolName+","+agent.ToolsExecuteToolName+","+agent.FinalizeToolName {
-		t.Fatalf("primary tool definitions = %v, want [search tool_search tools_execute send]", names)
+	want := []string{agent.CodeModeToolName, "read", agent.SearchFamilyName, dianaWorkFamilyName, agent.ToolsLoadToolName, agent.ToolsExecuteToolName, agent.FinalizeToolName}
+	if strings.Join(names, ",") != strings.Join(want, ",") {
+		t.Fatalf("primary tool definitions = %v, want %v", names, want)
 	}
 	raw, err := json.Marshal(defs)
 	if err != nil {
@@ -411,8 +421,8 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 	}
 	runeCount := len([]rune(string(raw)))
 	t.Logf("primary tool definitions size: %d runes (%d bytes)", runeCount, len(raw))
-	if runeCount > 5600 {
-		t.Fatalf("primary tool schema bloated to %d runes (want <= 5600): %s", runeCount, string(raw))
+	if runeCount > 9000 {
+		t.Fatalf("primary tool schema bloated to %d runes (want <= 9000): %s", runeCount, string(raw))
 	}
 }
 
