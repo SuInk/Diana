@@ -221,11 +221,17 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
 	}
-	crossCfg := cfg
-	crossCfg.CrossGroupMemoryEnabled = boolPointer(true)
-	headCross, _ := rt.chatGatewaySystemPromptParts(eventA, nil, crossCfg, RelationshipPolicy{})
-	if !strings.Contains(headCross, `search(action="recall")`) || !strings.Contains(headCross, `search(action="image")`) {
-		t.Fatalf("chat gateway head should guide search(action=recall) and search(action=image): %q", headCross)
+	// 「拿不准的名字/梗先 recall、看不懂的图先 image」写在 search 族成员说明里，不在 <rules>。
+	if strings.Contains(headA, `search(action="recall")`) {
+		t.Fatalf("search routing should live in the search tool description, not <rules>: %q", headA)
+	}
+	for _, member := range assistantSearchToolFamily().Members {
+		if member.Action == "recall" && !strings.Contains(member.Summary, "别凭读音") {
+			t.Fatalf("recall summary should say when to use it: %q", member.Summary)
+		}
+		if member.Action == "image" && !strings.Contains(member.Summary, "界面碎字") {
+			t.Fatalf("image summary should say when to use it: %q", member.Summary)
+		}
 	}
 	_, tailA := rt.chatGatewaySystemPromptParts(eventA, nil, cfg, RelationshipPolicy{})
 	// 「没调工具不许说已设好」放在紧挨当前消息的 tail：放进 head 的 <rules> 在回放里几乎不起作用。
