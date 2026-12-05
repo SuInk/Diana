@@ -22,7 +22,7 @@ func newSlashStatusMemberRuntime(t *testing.T, botEnabled, groupEnabled *bool) *
 		BotAccount:                 "10000",
 		OwnerID:                    "10001",
 		AdminIDs:                   []string{"10002"},
-		StatusCommandMemberEnabled: botEnabled,
+		MemberSlashCommandsEnabled: botEnabled,
 		ModelRoles: map[string]ModelRole{
 			llm.GroupChat: {ProfileID: "secret-prof", Model: "k3"},
 		},
@@ -45,7 +45,7 @@ func newSlashStatusMemberRuntime(t *testing.T, botEnabled, groupEnabled *bool) *
 		GroupID:                    "20000",
 		Enabled:                    true,
 		EnabledSet:                 true,
-		StatusCommandMemberEnabled: groupEnabled,
+		MemberSlashCommandsEnabled: groupEnabled,
 	}, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -55,10 +55,9 @@ func newSlashStatusMemberRuntime(t *testing.T, botEnabled, groupEnabled *bool) *
 
 var slashStatusMessageSeq int
 
-func runGroupSlashStatus(t *testing.T, rt *Runtime, userID string) string {
-	t.Helper()
+func groupSlashEvent(userID, command string) MessageEvent {
 	slashStatusMessageSeq++
-	ev := MessageEvent{
+	return MessageEvent{
 		Kind:      EventKindGroup,
 		Platform:  PlatformOneBotV11,
 		ProfileID: "onebot-diana",
@@ -69,14 +68,23 @@ func runGroupSlashStatus(t *testing.T, rt *Runtime, userID string) string {
 		Time:      time.Now().Unix(),
 		Segments: []MessageSegment{
 			{Type: "at", Data: map[string]string{"qq": "10000"}},
-			{Type: "text", Data: map[string]string{"text": " /status"}},
+			{Type: "text", Data: map[string]string{"text": " " + command}},
 		},
 	}
-	reply, handled := rt.handleSlashControlCommand(context.Background(), ev, "")
+}
+
+func runGroupSlash(t *testing.T, rt *Runtime, userID, command string) string {
+	t.Helper()
+	reply, handled := rt.handleSlashControlCommand(context.Background(), groupSlashEvent(userID, command), "")
 	if !handled {
-		t.Fatalf("/status from %s not handled", userID)
+		t.Fatalf("%s from %s not handled", command, userID)
 	}
 	return reply
+}
+
+func runGroupSlashStatus(t *testing.T, rt *Runtime, userID string) string {
+	t.Helper()
+	return runGroupSlash(t, rt, userID, "/status")
 }
 
 func TestSlashStatusMemberSeesRedactedStatus(t *testing.T) {
@@ -93,6 +101,10 @@ func TestSlashStatusMemberSeesRedactedStatus(t *testing.T) {
 			t.Fatalf("member /status must not contain %q:\n%s", hidden, member)
 		}
 	}
+	// 开关开着时，其它管理指令对普通成员照旧回权限不足。
+	if denied := runGroupSlash(t, rt, "30000", "/new"); denied != "权限不足：此操作仅限主人或管理员。" {
+		t.Fatalf("member /new reply = %q", denied)
+	}
 
 	for _, manager := range []string{"10001", "10002"} {
 		full := runGroupSlashStatus(t, rt, manager)
@@ -104,7 +116,7 @@ func TestSlashStatusMemberSeesRedactedStatus(t *testing.T) {
 	}
 }
 
-func TestSlashStatusMemberToggle(t *testing.T) {
+func TestMemberSlashCommandsToggle(t *testing.T) {
 	enabled, disabled := true, false
 	tests := []struct {
 		name  string
@@ -124,8 +136,13 @@ func TestSlashStatusMemberToggle(t *testing.T) {
 			if got := strings.Contains(member, "Diana 状态"); got != tt.allow {
 				t.Fatalf("member allowed=%v, want %v:\n%s", got, tt.allow, member)
 			}
-			if !tt.allow && member != "权限不足：此操作仅限主人或管理员。" {
-				t.Fatalf("disabled member reply = %q", member)
+			if !tt.allow {
+				// 关掉后普通成员的任何指令都当没看见，连权限不足也不回。
+				for _, command := range []string{"/status", "/new", "/help", "/recall"} {
+					if reply := runGroupSlash(t, rt, "30000", command); reply != "" {
+						t.Fatalf("member %s should be silently ignored, got %q", command, reply)
+					}
+				}
 			}
 			// 开关只管普通成员：主人和管理员始终能看完整版。
 			for _, manager := range []string{"10001", "10002"} {
@@ -134,5 +151,28 @@ func TestSlashStatusMemberToggle(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// 走完整入站链路：关掉后普通成员的指令不回复、不进上下文，像没看见一样。
+func TestMemberSlashCommandsDisabledIgnoredThroughHandleEvent(t *testing.T) {
+	disabled := false
+	rt := newSlashStatusMemberRuntime(t, &disabled, nil)
+	channel := rt.channel.(*recordingChannel)
+	ev := groupSlashEvent("30000", "/status")
+	if !rt.isIgnoredSlashCommand(ev, "") {
+		t.Fatal("member /status should be ignored when member slash commands are disabled")
+	}
+	if err := rt.HandleEvent(context.Background(), ev); err != nil {
+		t.Fatalf("HandleEvent: %v", err)
+	}
+	if sent := channel.sentSnapshot(); len(sent) != 0 {
+		t.Fatalf("ignored member command must not reply, sent=%+v", sent)
+	}
+	if history := rt.contextHistory(ev); len(history) != 0 {
+		t.Fatalf("ignored member command must not enter context, history=%+v", history)
+	}
+	if rt.isIgnoredSlashCommand(groupSlashEvent("10002", "/status"), "") {
+		t.Fatal("admin /status must not be ignored")
 	}
 }

@@ -915,9 +915,10 @@ type BotConfig struct {
 	LLMStreamingEnabled          *bool `json:"llm_streaming_enabled,omitempty"`
 	RecallReplyAutoDeleteEnabled *bool `json:"recall_reply_auto_delete_enabled,omitempty"`
 	RecallReplyTTLSeconds        int   `json:"recall_reply_auto_delete_delay_seconds,omitempty"`
-	// StatusCommandMemberEnabled 允许普通成员用 /status 查看裁剪版运行状态，默认开启。
-	// 只管普通成员：主人和管理员始终能看完整版。关掉后普通成员发 /status 照旧回权限不足。
-	StatusCommandMemberEnabled *bool `json:"status_command_member_enabled,omitempty"`
+	// MemberSlashCommandsEnabled 决定理不理普通成员发的斜杠指令，默认开启：普通成员能用
+	// /status（裁剪版）和 /recall，其它管理指令回权限不足。关掉后普通成员发给本机的斜杠
+	// 指令一律静默忽略（不回复、不进上下文），机器人可以装成真人。主人和管理员不受影响。
+	MemberSlashCommandsEnabled *bool `json:"member_slash_commands_enabled,omitempty"`
 	LLMIdentityMaskingEnabled  *bool `json:"llm_identity_masking_enabled,omitempty"`
 	// LLMIdentityBodyAccounts 让隐私代理连正文里直接写的账号数字一起换成别名：只换
 	// 核实过是本群成员的号，其余数字原样保留。隐私代理关掉时它不起作用。
@@ -1436,7 +1437,7 @@ type GroupConfig struct {
 	MinimumReplyMemberLevel      int                       `json:"minimum_reply_member_level,omitempty"`
 	RecallReplyAutoDeleteEnabled *bool                     `json:"recall_reply_auto_delete_enabled,omitempty"`
 	RecallReplyTTLSeconds        int                       `json:"recall_reply_auto_delete_delay_seconds,omitempty"`
-	StatusCommandMemberEnabled   *bool                     `json:"status_command_member_enabled,omitempty"`
+	MemberSlashCommandsEnabled   *bool                     `json:"member_slash_commands_enabled,omitempty"`
 	// nil 跟随机器人；true/false 在本群对主动和直接回复统一开启/关闭账号安全审核。
 	ReplyAccountSafetyAuditEnabled *bool  `json:"reply_account_safety_audit_enabled,omitempty"`
 	ReplyAccountSafetyAuditPrompt  string `json:"reply_account_safety_audit_prompt,omitempty"`
@@ -1656,9 +1657,10 @@ type ConfigPayload struct {
 	LLMStreamingEnabled          *bool `json:"llm_streaming_enabled,omitempty"`
 	RecallReplyAutoDeleteEnabled *bool `json:"recall_reply_auto_delete_enabled,omitempty"`
 	RecallReplyTTLSeconds        int   `json:"recall_reply_auto_delete_delay_seconds,omitempty"`
-	// StatusCommandMemberEnabled 允许普通成员用 /status 查看裁剪版运行状态，默认开启。
-	// 只管普通成员：主人和管理员始终能看完整版。关掉后普通成员发 /status 照旧回权限不足。
-	StatusCommandMemberEnabled *bool `json:"status_command_member_enabled,omitempty"`
+	// MemberSlashCommandsEnabled 决定理不理普通成员发的斜杠指令，默认开启：普通成员能用
+	// /status（裁剪版）和 /recall，其它管理指令回权限不足。关掉后普通成员发给本机的斜杠
+	// 指令一律静默忽略（不回复、不进上下文），机器人可以装成真人。主人和管理员不受影响。
+	MemberSlashCommandsEnabled *bool `json:"member_slash_commands_enabled,omitempty"`
 	LLMIdentityMaskingEnabled  *bool `json:"llm_identity_masking_enabled,omitempty"`
 	LLMIdentityBodyAccounts    *bool `json:"llm_identity_body_account_mapping_enabled,omitempty"`
 	LLMSecretMaskingEnabled    *bool `json:"llm_secret_masking_enabled,omitempty"`
@@ -1860,8 +1862,8 @@ func (cfg GroupConfig) clearInheritedSnapshots(base BotConfig) GroupConfig {
 	if sameBool(cfg.RecallReplyAutoDeleteEnabled, func(c BotConfig) bool { return boolValue(c.RecallReplyAutoDeleteEnabled, false) }) {
 		cfg.RecallReplyAutoDeleteEnabled = nil
 	}
-	if sameBool(cfg.StatusCommandMemberEnabled, func(c BotConfig) bool { return boolValue(c.StatusCommandMemberEnabled, true) }) {
-		cfg.StatusCommandMemberEnabled = nil
+	if sameBool(cfg.MemberSlashCommandsEnabled, func(c BotConfig) bool { return boolValue(c.MemberSlashCommandsEnabled, true) }) {
+		cfg.MemberSlashCommandsEnabled = nil
 	}
 	cfg.InheritanceMigrated = true
 	return cfg
@@ -1951,7 +1953,7 @@ func (cfg GroupConfig) WithDefaults(groupID string, base BotConfig) GroupConfig 
 		cfg.MinimumReplyMemberLevel = maximumReplyMemberLevel
 	}
 	cfg.RecallReplyAutoDeleteEnabled = copyBoolPointer(cfg.RecallReplyAutoDeleteEnabled)
-	cfg.StatusCommandMemberEnabled = copyBoolPointer(cfg.StatusCommandMemberEnabled)
+	cfg.MemberSlashCommandsEnabled = copyBoolPointer(cfg.MemberSlashCommandsEnabled)
 	cfg.RecallReplyTTLSeconds = max(0, min(maximumRecallReplyTTLSeconds, cfg.RecallReplyTTLSeconds))
 	if cfg.PluginOverrides == nil {
 		cfg.PluginOverrides = map[string]bool{}
@@ -2327,7 +2329,7 @@ func DefaultBotConfig() BotConfig {
 		LLMStreamingEnabled:          boolPointer(true),
 		RecallReplyAutoDeleteEnabled: boolPointer(false),
 		RecallReplyTTLSeconds:        defaultRecallReplyTTLSeconds,
-		StatusCommandMemberEnabled:   boolPointer(true),
+		MemberSlashCommandsEnabled:   boolPointer(true),
 		LLMIdentityMaskingEnabled:    boolPointer(true),
 		LLMIdentityBodyAccounts:      boolPointer(true),
 		LLMSecretMaskingEnabled:      boolPointer(true),
@@ -2558,8 +2560,8 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	if cfg.RecallReplyAutoDeleteEnabled == nil {
 		cfg.RecallReplyAutoDeleteEnabled = copyBoolPointer(defaults.RecallReplyAutoDeleteEnabled)
 	}
-	if cfg.StatusCommandMemberEnabled == nil {
-		cfg.StatusCommandMemberEnabled = copyBoolPointer(defaults.StatusCommandMemberEnabled)
+	if cfg.MemberSlashCommandsEnabled == nil {
+		cfg.MemberSlashCommandsEnabled = copyBoolPointer(defaults.MemberSlashCommandsEnabled)
 	}
 	if cfg.RecallReplyTTLSeconds <= 0 {
 		cfg.RecallReplyTTLSeconds = defaults.RecallReplyTTLSeconds
@@ -3041,7 +3043,7 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		RefusalStrategy:                 cfg.RefusalStrategy,
 		LLMStreamingEnabled:             copyBoolPointer(cfg.LLMStreamingEnabled),
 		RecallReplyAutoDeleteEnabled:    copyBoolPointer(cfg.RecallReplyAutoDeleteEnabled),
-		StatusCommandMemberEnabled:      copyBoolPointer(cfg.StatusCommandMemberEnabled),
+		MemberSlashCommandsEnabled:      copyBoolPointer(cfg.MemberSlashCommandsEnabled),
 		RecallReplyTTLSeconds:           cfg.RecallReplyTTLSeconds,
 		LLMIdentityMaskingEnabled:       copyBoolPointer(cfg.LLMIdentityMaskingEnabled),
 		LLMIdentityBodyAccounts:         copyBoolPointer(cfg.LLMIdentityBodyAccounts),
@@ -3297,7 +3299,7 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		RefusalStrategy:                 payload.RefusalStrategy,
 		LLMStreamingEnabled:             copyBoolPointer(payload.LLMStreamingEnabled),
 		RecallReplyAutoDeleteEnabled:    copyBoolPointer(payload.RecallReplyAutoDeleteEnabled),
-		StatusCommandMemberEnabled:      copyBoolPointer(payload.StatusCommandMemberEnabled),
+		MemberSlashCommandsEnabled:      copyBoolPointer(payload.MemberSlashCommandsEnabled),
 		RecallReplyTTLSeconds:           payload.RecallReplyTTLSeconds,
 		LLMIdentityMaskingEnabled:       copyBoolPointer(payload.LLMIdentityMaskingEnabled),
 		LLMIdentityBodyAccounts:         copyBoolPointer(payload.LLMIdentityBodyAccounts),

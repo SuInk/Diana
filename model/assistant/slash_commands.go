@@ -54,7 +54,8 @@ func (r *Runtime) isSlashControlCommand(event MessageEvent, fallbackText string)
 }
 
 // isIgnoredSlashCommand 报告这条消息是不是应当静默忽略的已注册斜杠指令（例如群聊里未点名本机的
-// 单独 /new、/status，或发给其它机器人的 /cmd@other_bot）：不执行、不回权限提示、不进上下文或主动接话。
+// 单独 /new、/status，发给其它机器人的 /cmd@other_bot，或关掉「理会普通成员的斜杠指令」后普通成员
+// 发的指令）：不执行、不回权限提示、不进上下文或主动接话。
 func (r *Runtime) isIgnoredSlashCommand(event MessageEvent, fallbackText string) bool {
 	if r == nil || event.Outbound || event.selfSent || r.isSelfMessage(event) {
 		return false
@@ -73,7 +74,17 @@ func (r *Runtime) isIgnoredSlashCommand(event MessageEvent, fallbackText string)
 	if parsed.name == "bind" {
 		return false
 	}
-	return !addressedSelf
+	if !addressedSelf {
+		return true
+	}
+	return r.ignoresMemberSlashCommand(event)
+}
+
+// ignoresMemberSlashCommand 报告这条点名本机的斜杠指令是不是该当没看见：关掉「理会普通成员
+// 的斜杠指令」后，普通成员发的一律不理——回一句权限不足就等于承认自己是机器人。
+func (r *Runtime) ignoresMemberSlashCommand(event MessageEvent) bool {
+	cfg := r.effectiveConfigForEvent(event)
+	return !memberSlashCommandsEnabled(cfg) && !cfg.IsManagerEvent(event)
 }
 
 func (r *Runtime) inspectSlashControlCommand(event MessageEvent, fallbackText string) (parsed parsedSlashCommand, addressedSelf bool, isRegistered bool) {
@@ -319,6 +330,9 @@ func (r *Runtime) handleSlashControlCommand(ctx context.Context, event MessageEv
 	if !ok || parsed.name == "bind" {
 		return "", false
 	}
+	if r.ignoresMemberSlashCommand(event) {
+		return "", true
+	}
 	if !r.claimControlMessageID(sessionKey(event), event.MessageID) {
 		return "", true
 	}
@@ -337,10 +351,8 @@ func (r *Runtime) executeSlashControlCommand(ctx context.Context, event MessageE
 		}
 		return renderSlashHelp()
 	case "status":
+		// 普通成员也能用，看裁剪版；关掉成员指令时根本走不到这里（见 isIgnoredSlashCommand）。
 		manager := cfg.IsManagerEvent(event)
-		if !manager && !statusCommandMemberEnabled(cfg) {
-			return slashManagerDeniedReply(cfg)
-		}
 		if parsed.args != "" {
 			return "用法：/status"
 		}
@@ -428,7 +440,7 @@ func renderSlashHelp() string {
 	return strings.Join([]string{
 		"可用指令（私聊直接发；群聊需 @我、/指令@机器人 或引用我的消息）：",
 		"- /help：查看指令列表",
-		"- /status：查看运行状态、当前模型、缓存命中率与上下文占用（群成员可用，可在设置里关闭）",
+		"- /status：查看运行状态、当前模型、缓存命中率与上下文占用（群成员可用）",
 		"- /new：中断在途任务并开启新会话（清空上下文与工作区容器）",
 		"- /stop：中断本会话正在进行的回复与后台任务（保留上下文）",
 		"- /compact：将当前会话较早消息压缩为摘要",
@@ -441,9 +453,9 @@ func renderSlashHelp() string {
 	}, "\n")
 }
 
-// statusCommandMemberEnabled 报告普通成员能不能用 /status；未配置时默认开启。
-func statusCommandMemberEnabled(cfg BotConfig) bool {
-	return boolValue(cfg.StatusCommandMemberEnabled, true)
+// memberSlashCommandsEnabled 报告理不理普通成员发的斜杠指令；未配置时默认开启。
+func memberSlashCommandsEnabled(cfg BotConfig) bool {
+	return boolValue(cfg.MemberSlashCommandsEnabled, true)
 }
 
 // configuredChatModelLabel 返回「配置名 / 模型 ID」，给主人和管理员看。
