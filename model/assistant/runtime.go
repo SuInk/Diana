@@ -901,10 +901,10 @@ func (r *Runtime) SetUserBrowsers(pool *browserbox.UserSessionPool) {
 	r.mu.Unlock()
 }
 
-// sandboxBrowserEnabled：沙箱默认开；单独关掉、安全模式，或浏览器操作权限整个停用
-// （「包括主人」都不让操作网页）时不开。
+// sandboxBrowserEnabled：沙箱默认关，主人打开这台机器人的开关才给群友；打开了也在
+// 安全模式，或浏览器操作权限整个停用（「包括主人」都不让操作网页）时不开。
 func (cfg BotConfig) sandboxBrowserEnabled() bool {
-	return !cfg.AgentSandboxBrowserDisabled && !cfg.agentSafeMode() && cfg.AgentBrowserOperationAccess.WithDefaults().Mode != BrowserAccessDisabled
+	return cfg.AgentSandboxBrowserEnabled && !cfg.agentSafeMode() && cfg.AgentBrowserOperationAccess.WithDefaults().Mode != BrowserAccessDisabled
 }
 
 // browserPoolExecutable 是群友沙箱和个人浏览器池在 Runtime 自己建池子时用的浏览器

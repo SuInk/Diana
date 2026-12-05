@@ -21,12 +21,12 @@ func TestGroupMembersGetPublicSandboxBrowser(t *testing.T) {
 		owner   bool
 		sandbox bool
 	}{
-		{"member-group", BotConfig{AgentMode: AgentModeStandard}, group, false, true},
-		{"member-private", BotConfig{AgentMode: AgentModeStandard}, MessageEvent{Kind: EventKindPrivate, UserID: "member"}, false, true},
-		{"switched-off", BotConfig{AgentMode: AgentModeStandard, AgentSandboxBrowserDisabled: true}, group, false, false},
-		{"safe-mode", BotConfig{AgentMode: AgentModeSafe}, group, false, false},
-		{"operations-disabled", BotConfig{AgentMode: AgentModeStandard, AgentBrowserOperationAccess: BrowserOperationAccess{Mode: BrowserAccessDisabled}}, group, false, false},
-		{"owner", BotConfig{AgentMode: AgentModeStandard}, group, true, false},
+		{"member-group", BotConfig{AgentMode: AgentModeStandard, AgentSandboxBrowserEnabled: true}, group, false, true},
+		{"member-private", BotConfig{AgentMode: AgentModeStandard, AgentSandboxBrowserEnabled: true}, MessageEvent{Kind: EventKindPrivate, UserID: "member"}, false, true},
+		{"off-by-default", BotConfig{AgentMode: AgentModeStandard}, group, false, false},
+		{"safe-mode", BotConfig{AgentMode: AgentModeSafe, AgentSandboxBrowserEnabled: true}, group, false, false},
+		{"operations-disabled", BotConfig{AgentMode: AgentModeStandard, AgentSandboxBrowserEnabled: true, AgentBrowserOperationAccess: BrowserOperationAccess{Mode: BrowserAccessDisabled}}, group, false, false},
+		{"owner", BotConfig{AgentMode: AgentModeStandard, AgentSandboxBrowserEnabled: true}, group, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			registry, err := runtime.newAgentRegistry(context.Background(), tc.cfg.WithDefaults(), tc.event, RelationshipPolicy{Owner: tc.owner})
