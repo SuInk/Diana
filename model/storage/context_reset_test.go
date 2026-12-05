@@ -187,3 +187,92 @@ func TestContextResetCancelsPendingInboundEventsForTargetSessionOnly(t *testing.
 		t.Fatalf("expected sessionA pending item to be cleared, claimed=%+v ok=%v err=%v", next, more, err)
 	}
 }
+
+// 清空过上下文的会话里，入站队列落库的群友发言也要进当前代：以前这条路径不写
+// context_generation，清空之后的群友发言全被上下文历史滤掉，只剩机器人自己的回复。
+func TestInboundMessagesAfterResetStayInContext(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "inbound-reset.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	now := time.Now()
+	session := "bot:group:one"
+	if err := store.ResetContextHistory(ctx, session, now.Add(-time.Minute)); err != nil {
+		t.Fatal(err)
+	}
+	inbound := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "one", UserID: "u1", MessageID: "after", Time: now.Unix(), RawMessage: "清空之后的发言"}
+	if _, inserted, err := store.EnqueueInboundEvent(ctx, session, inbound); err != nil || !inserted {
+		t.Fatalf("enqueue: inserted=%v err=%v", inserted, err)
+	}
+	stale := inbound
+	stale.MessageID = "before"
+	stale.Time = now.Add(-time.Hour).Unix()
+	if _, inserted, err := store.EnqueueInboundEvent(ctx, session, stale); err != nil || !inserted {
+		t.Fatalf("enqueue stale: inserted=%v err=%v", inserted, err)
+	}
+	got, err := store.ListContextMessageEvents(ctx, session, 20)
+	if err != nil || len(got) != 1 || got[0].MessageID != "after" {
+		t.Fatalf("context=%v err=%v", got, err)
+	}
+}
+
+// 生产上手工写进去的文本 reset_at 让之后的每条消息都被记成 -1；入站队列又曾把
+// 群友发言记成 0。启动迁移把 reset_at 转回 Unix 秒，并把清空之后的消息改回当前代。
+func TestContextGenerationRepairMigratesMisfiledMessages(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "repair.db")
+	store, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reset := time.Date(2026, 12, 5, 4, 53, 31, 0, time.UTC)
+	session := "bot:group:one"
+	if _, err := store.db.Exec(`INSERT INTO session_contexts(session, generation, reset_at) VALUES (?, 3, ?)`, session, "2026-12-05T04:53:31Z"); err != nil {
+		t.Fatal(err)
+	}
+	for _, item := range []struct {
+		id  string
+		at  time.Time
+		gen int
+	}{
+		{"before", reset.Add(-time.Hour), 2},
+		{"bot-after", reset.Add(time.Hour), -1},
+		{"user-after", reset.Add(2 * time.Hour), 0},
+	} {
+		event := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "one", UserID: "u1", MessageID: item.id, Time: item.at.Unix(), RawMessage: item.id}
+		if err := store.AppendMessageEvent(ctx, session, event); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := store.db.Exec(`UPDATE message_events SET context_generation = ? WHERE session = ? AND message_id = ?`, item.gen, session, item.id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	store, err = NewSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	var resetAt any
+	if err := store.db.QueryRow(`SELECT reset_at FROM session_contexts WHERE session = ?`, session).Scan(&resetAt); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := resetAt.(int64); !ok || got != reset.Unix() {
+		t.Fatalf("reset_at=%#v, want %d", resetAt, reset.Unix())
+	}
+	got, err := store.ListContextMessageEvents(ctx, session, 20)
+	if err != nil || len(got) != 2 || got[0].MessageID != "bot-after" || got[1].MessageID != "user-after" {
+		t.Fatalf("context=%v err=%v", got, err)
+	}
+	later := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "one", UserID: "u2", MessageID: "later", Time: reset.Add(3 * time.Hour).Unix(), RawMessage: "later"}
+	if err := store.AppendMessageEvent(ctx, session, later); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = store.ListContextMessageEvents(ctx, session, 20); err != nil || len(got) != 3 {
+		t.Fatalf("after repair append context=%v err=%v", got, err)
+	}
+}
