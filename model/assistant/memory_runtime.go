@@ -727,98 +727,6 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		r.observeSlangTerms(ctx, events, texts, filtered)
 	}
 
-	observedAISpeakers := map[string]bool{}
-	var portraitChanges []MemoryLedgerPortraitChange
-	var favChanges []MemoryLedgerFavorabilityChange
-	totalMoodDelta := 0
-
-	for _, rel := range parsed.Relationships {
-		uid := strings.TrimSpace(rel.UserID)
-		srcIdx := len(sources) - 1
-		if rel.SourceIndex != nil && *rel.SourceIndex >= 0 && *rel.SourceIndex < len(sources) {
-			srcIdx = *rel.SourceIndex
-		} else if idx, ok := speakerLast[uid]; ok {
-			srcIdx = idx
-		}
-		if uid == "" {
-			uid = strings.TrimSpace(sources[srcIdx].event.UserID)
-		}
-		if uid == "" {
-			continue
-		}
-		speakerEvent := sources[srcIdx].event
-		speakerEvent.UserID = uid
-		if name := speakerNames[uid]; name != "" && strings.TrimSpace(speakerEvent.SenderName) == "" {
-			speakerEvent.SenderName = name
-		}
-		speakerText := sources[srcIdx].text
-
-		if rel.AILikelihood != nil {
-			observedAISpeakers[uid] = true
-			r.observeSpeakerAI(ctx, speakerEvent, &memorySpeakerAI{
-				Likelihood: *rel.AILikelihood,
-				Reason:     strings.TrimSpace(rel.AIReason),
-			})
-		}
-
-		if !hasUserMemory {
-			continue
-		}
-		decision := relationshipEvaluationDecision{
-			ShouldUpdate: rel.ShouldUpdate,
-			Delta:        max(-3, min(3, rel.Delta)),
-			Confidence:   rel.Confidence,
-			Reason:       strings.TrimSpace(rel.Reason),
-		}
-		if !decision.ShouldUpdate {
-			decision.Delta = 0
-		}
-		delta := decision.effectiveDelta()
-		totalMoodDelta += delta
-		before, hadBefore := beforeProfiles[uid]
-		if !hadBefore {
-			before, _ = r.loadUserMemoryProfile(ctx, speakerEvent)
-		}
-		after, stored := before, true
-		if delta != 0 {
-			after, stored = r.applyEvaluatedRelationshipUpdate(speakerEvent, delta, decision.Reason, nil)
-			if stored {
-				after = r.mergeUserMemoryProfileWithLinks(ctx, speakerEvent, after)
-			}
-		}
-		evalResult := relationshipEvaluationResult{
-			decision:  decision,
-			profile:   before,
-			model:     llmOut.Model,
-			evaluated: true,
-		}
-		if stored {
-			status := relationshipEvaluationStatus(decision, before, after)
-			r.recordRelationshipEvaluation(ctx, speakerEvent, before, after, decision, status, nil)
-			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, after, status, nil)
-			appliedDelta := after.Favorability - before.Favorability
-			if appliedDelta != 0 {
-				favChanges = append(favChanges, MemoryLedgerFavorabilityChange{
-					UserID:      uid,
-					SenderName:  speakerNames[uid],
-					BeforeScore: before.Favorability,
-					AfterScore:  after.Favorability,
-					Delta:       appliedDelta,
-					Reason:      decision.Reason,
-				})
-			}
-		} else {
-			evalResult.err = errRelationshipEvaluationStore
-			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, before, RelationshipEvaluationFailed, nil)
-		}
-	}
-	if totalMoodDelta != 0 {
-		r.bumpMood(last.event.ProfileID, totalMoodDelta, now)
-	}
-	if memorySourcesSingleSpeaker(sources, func(source gateSource) string { return source.event.UserID }) && !observedAISpeakers[strings.TrimSpace(last.event.UserID)] {
-		r.observeSpeakerAI(ctx, last.event, parsed.SpeakerAI)
-	}
-
 	var memChanges []MemoryLedgerMemoryChange
 	if len(parsed.Memories) > 0 {
 		grouped := make([][]MemoryCandidate, len(sources))
@@ -920,6 +828,95 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		}
 	}
 
+	// 关系分与心情放在记忆写入之后：记忆写入失败会整批重试并重跑模型，先改分的话
+	// 同一批消息的好感度和心情会被重复加减。
+	observedAISpeakers := map[string]bool{}
+	var portraitChanges []MemoryLedgerPortraitChange
+	var favChanges []MemoryLedgerFavorabilityChange
+	totalMoodDelta := 0
+
+	sourceUserIDs := make([]string, len(sources))
+	for index, source := range sources {
+		sourceUserIDs[index] = strings.TrimSpace(source.event.UserID)
+	}
+	for _, rel := range parsed.Relationships {
+		uid, srcIdx, ok := resolveMemoryGateRelationshipSource(rel, sourceUserIDs, speakerLast)
+		if !ok {
+			continue
+		}
+		speakerEvent := sources[srcIdx].event
+		speakerEvent.UserID = uid
+		if name := speakerNames[uid]; name != "" && strings.TrimSpace(speakerEvent.SenderName) == "" {
+			speakerEvent.SenderName = name
+		}
+		speakerText := sources[srcIdx].text
+
+		if rel.AILikelihood != nil {
+			observedAISpeakers[uid] = true
+			r.observeSpeakerAI(ctx, speakerEvent, &memorySpeakerAI{
+				Likelihood: *rel.AILikelihood,
+				Reason:     strings.TrimSpace(rel.AIReason),
+			})
+		}
+
+		if !hasUserMemory {
+			continue
+		}
+		decision := relationshipEvaluationDecision{
+			ShouldUpdate: rel.ShouldUpdate,
+			Delta:        max(-3, min(3, rel.Delta)),
+			Confidence:   rel.Confidence,
+			Reason:       strings.TrimSpace(rel.Reason),
+		}
+		if !decision.ShouldUpdate {
+			decision.Delta = 0
+		}
+		delta := decision.effectiveDelta()
+		totalMoodDelta += delta
+		before, hadBefore := beforeProfiles[uid]
+		if !hadBefore {
+			before, _ = r.loadUserMemoryProfile(ctx, speakerEvent)
+		}
+		after, stored := before, true
+		if delta != 0 {
+			after, stored = r.applyEvaluatedRelationshipUpdate(speakerEvent, delta, decision.Reason, nil)
+			if stored {
+				after = r.mergeUserMemoryProfileWithLinks(ctx, speakerEvent, after)
+			}
+		}
+		evalResult := relationshipEvaluationResult{
+			decision:  decision,
+			profile:   before,
+			model:     llmOut.Model,
+			evaluated: true,
+		}
+		if stored {
+			status := relationshipEvaluationStatus(decision, before, after)
+			r.recordRelationshipEvaluation(ctx, speakerEvent, before, after, decision, status, nil)
+			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, after, status, nil)
+			appliedDelta := after.Favorability - before.Favorability
+			if appliedDelta != 0 {
+				favChanges = append(favChanges, MemoryLedgerFavorabilityChange{
+					UserID:      uid,
+					SenderName:  speakerNames[uid],
+					BeforeScore: before.Favorability,
+					AfterScore:  after.Favorability,
+					Delta:       appliedDelta,
+					Reason:      decision.Reason,
+				})
+			}
+		} else {
+			evalResult.err = errRelationshipEvaluationStore
+			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, before, RelationshipEvaluationFailed, nil)
+		}
+	}
+	if totalMoodDelta != 0 {
+		r.bumpMood(last.event.ProfileID, totalMoodDelta, now)
+	}
+	if memorySourcesSingleSpeaker(sources, func(source gateSource) string { return source.event.UserID }) && !observedAISpeakers[strings.TrimSpace(last.event.UserID)] {
+		r.observeSpeakerAI(ctx, last.event, parsed.SpeakerAI)
+	}
+
 	status := MemoryLedgerStatusNoop
 	if len(memChanges) > 0 || len(portraitChanges) > 0 || len(favChanges) > 0 {
 		status = MemoryLedgerStatusApplied
@@ -950,6 +947,36 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		CreatedAt:           now,
 	})
 	return nil
+}
+
+// resolveMemoryGateRelationshipSource 把模型给的一条关系评估对回本批里的发言者和消息。
+// user_id 必须是本批实际发言的人：模型可能写出 recent_messages 里的旁人、昵称或编造的
+// ID，原样采用会给不相干的人改分、建档。source_index 指向的消息不是这个人说的时，
+// 退回他在本批的最后一条。
+func resolveMemoryGateRelationshipSource(rel memoryGateRelationshipItem, sourceUserIDs []string, speakerLast map[string]int) (string, int, bool) {
+	validIndex := rel.SourceIndex != nil && *rel.SourceIndex >= 0 && *rel.SourceIndex < len(sourceUserIDs)
+	uid := strings.TrimSpace(rel.UserID)
+	if uid == "" {
+		switch {
+		case validIndex:
+			uid = sourceUserIDs[*rel.SourceIndex]
+		case len(speakerLast) == 1:
+			// 单人批次里没写归属也只可能是这一个人。
+			for only := range speakerLast {
+				uid = only
+			}
+		default:
+			return "", 0, false
+		}
+	}
+	last, ok := speakerLast[uid]
+	if uid == "" || !ok {
+		return "", 0, false
+	}
+	if validIndex && sourceUserIDs[*rel.SourceIndex] == uid {
+		return uid, *rel.SourceIndex, true
+	}
+	return uid, last, true
 }
 
 func buildWindowLedgerNote(msgCount int, mem []MemoryLedgerMemoryChange, portraits []MemoryLedgerPortraitChange, favs []MemoryLedgerFavorabilityChange) string {
