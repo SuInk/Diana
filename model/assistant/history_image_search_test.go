@@ -290,4 +290,10 @@ func TestHistoryToolQuoteNoticeOnlyInAutoMode(t *testing.T) {
 			t.Fatalf("mode=%s notice=%q", mode, got)
 		}
 	}
+	// 私聊里引用跨群搜到的群消息，出站时会被丢掉：提示必须写明只能引用当前会话里的消息。
+	for _, want := range []string{"只能引用当前会话里的消息", "从别的群或私聊查到的消息引用不了", "引用不了"} {
+		if !strings.Contains(chatHistoryQuoteNotice, want) {
+			t.Fatalf("quote notice missing %q: %q", want, chatHistoryQuoteNotice)
+		}
+	}
 }
