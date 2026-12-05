@@ -87,6 +87,11 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			want: "这边跑命令的沙箱坏掉了",
 		},
 		{
+			name: "silent paragraph with a reason after blank line is dropped",
+			in:   "先说一句\n\n<silent/>图还在画，等出图",
+			want: "先说一句",
+		},
+		{
 			name: "silent tag between bubbles is dropped",
 			in:   "先说一句\n\n<silent/>\n\n再说一句",
 			want: "先说一句" + notificationSplitMarker + "再说一句",
@@ -125,6 +130,26 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			name: "send wrapper around silent collapses to empty",
 			in:   "<send><silent/></send>",
 			want: "",
+		},
+		{
+			name: "leading silent with a trailing reason stays silent",
+			in:   "<silent/>图还在画，等出图",
+			want: "",
+		},
+		{
+			name: "leading silent after reply tag stays silent",
+			in:   `<reply id="12345"/><silent/>不跟我说话`,
+			want: "",
+		},
+		{
+			name: "silent tag in the middle is stripped and the rest is sent",
+			in:   "好的，图画好了<silent/>",
+			want: "好的，图画好了",
+		},
+		{
+			name: "silent tag inside inline code preserved",
+			in:   "静默就输出 `<silent/>` 这个标记",
+			want: "静默就输出 `<silent/>` 这个标记",
 		},
 		{
 			name: "reply tag on single plain text",
