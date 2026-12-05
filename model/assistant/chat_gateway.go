@@ -376,7 +376,8 @@ func chatGatewayNormalizeReply(text string) string {
 	return cleaned
 }
 
-// sanitizeChatGatewayHistoryMessages 在极简聊天模式入口自动清洗历史上下文中的三类旧协议残留：
+// sanitizeChatGatewayHistoryMessages 在极简聊天模式入口自动清洗历史上下文中的三类旧协议残留
+// （stripEmoji 时另把机器人历史发言里的彩色 emoji 抹掉）：
 //  1. 历史发言调用（llm.IsHistoryReplyMessage，即 renderPromptHistoryEvent 为完整模式拼出的
 //     send 工具调用 + 「已发送」工具结果）压平回纯文本 assistant 消息，避免极简模式下主模型
 //     看到满屏不存在的 send 工具调用而模仿手写 <send> 标签或误把发消息塞给别的工具；
@@ -384,7 +385,7 @@ func chatGatewayNormalizeReply(text string) string {
 //  3. 机器人历史回复正文中误发残留的 <send> / </send> / <message> / </message> 标签，避免 few-shot 滚雪球。
 //
 // 保留代码块与行内代码中的字面示例，并传递被跳过消息上的 CacheBreakpoint；纯确定性变换，不影响前缀缓存命中。
-func sanitizeChatGatewayHistoryMessages(messages []llm.Message, allowedTools map[string]bool) []llm.Message {
+func sanitizeChatGatewayHistoryMessages(messages []llm.Message, allowedTools map[string]bool, stripEmoji bool) []llm.Message {
 	if len(messages) == 0 {
 		return messages
 	}
@@ -412,6 +413,9 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, allowedTools map
 			}
 			if strings.ContainsAny(msg.Content, "<>") {
 				msg.Content = strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(msg.Content))
+			}
+			if stripEmoji && msg.Role == llm.RoleAssistant {
+				msg.Content = stripColorEmoji(msg.Content)
 			}
 			if strings.TrimSpace(msg.Content) == "" && len(msg.Parts) == 0 {
 				passCacheBreakpoint(msg)
@@ -454,6 +458,12 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, allowedTools map
 				changed = true
 			}
 		}
+		if stripEmoji && msg.Role == llm.RoleAssistant {
+			if cleaned := stripColorEmoji(msg.Content); cleaned != msg.Content {
+				msg.Content = cleaned
+				changed = true
+			}
+		}
 		out = append(out, msg)
 	}
 	if !changed {
@@ -465,7 +475,7 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, allowedTools map
 // prepareChatGatewayRun 把主回复的完整工具表和配置收成主聊天的运行形态：纯文本直出，
 // 常驻工具只有 search 族、send（通话中加 hang_up），其余工具都进按需目录，由主模型用
 // tools_execute 直接调用（零额外模型调用，见 docs/deferred-tools.md）。
-func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, registry *agent.ToolRegistry) (agent.Config, []llm.Message) {
+func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, registry *agent.ToolRegistry, stripEmoji bool) (agent.Config, []llm.Message) {
 	runCfg := agentCfg
 	runCfg.PlainTextReplyMode = true
 	runCfg.PlainTextAllowSendTool = true
@@ -480,7 +490,7 @@ func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, regist
 	for _, name := range runCfg.CoreTools {
 		allowed[name] = true
 	}
-	return runCfg, sanitizeChatGatewayHistoryMessages(messages, allowed)
+	return runCfg, sanitizeChatGatewayHistoryMessages(messages, allowed, stripEmoji)
 }
 
 // chatGatewayCoreTools 是主聊天每轮都带完整定义的工具，顺序固定以保持前缀缓存稳定。

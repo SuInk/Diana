@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestExtractChatGatewayExpressions(t *testing.T) {
@@ -90,5 +91,34 @@ func TestChatGatewayHeadAdvertisesInlineExpressions(t *testing.T) {
 	head, _ = rt.chatGatewaySystemPromptParts(private, nil, cfg, RelationshipPolicy{})
 	if strings.Contains(head, "<react") || !strings.Contains(head, "<sticker>") {
 		t.Fatalf("QQ 私聊 head 的内联标记说明不对：%q", head)
+	}
+}
+
+func TestStripColorEmoji(t *testing.T) {
+	cases := map[string]string{
+		"谁能想到正主是岛娘😂":        "谁能想到正主是岛娘",
+		"发不了😿\n下次吧 🥺":       "发不了\n下次吧",
+		"点赞👍🏻 爱心❤️ 家庭👨‍👩‍👧": "点赞 爱心 家庭",
+		"对勾✓ 星星★ 音符♪ (╹◡╹)": "对勾✓ 星星★ 音符♪ (╹◡╹)",
+		"按 1️⃣ 继续":          "按  继续",
+	}
+	for in, want := range cases {
+		if got := stripColorEmoji(in); got != want {
+			t.Errorf("stripColorEmoji(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestChatGatewayHistoryStripsBotEmojiOnlyWhenAsked(t *testing.T) {
+	in := []llm.Message{
+		{Role: llm.RoleUser, Content: "群友说的话😂"},
+		{Role: llm.RoleAssistant, Content: "机器人以前的回复😏"},
+	}
+	out := sanitizeChatGatewayHistoryMessages(in, nil, true)
+	if out[0].Content != "群友说的话😂" || out[1].Content != "机器人以前的回复" {
+		t.Fatalf("只该抹机器人自己的 emoji：%+v", out)
+	}
+	if kept := sanitizeChatGatewayHistoryMessages(in, nil, false); kept[1].Content != "机器人以前的回复😏" {
+		t.Fatalf("没要求时不该改历史：%+v", kept)
 	}
 }

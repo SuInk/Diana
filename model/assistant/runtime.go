@@ -5285,7 +5285,10 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	gatewayMode := chatGatewayActive(ctx)
 	runCfg := agentCfg
 	if gatewayMode {
-		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry)
+		// 机器人自己以前发过的 emoji 留在历史里，模型会照着学：k3 回放里只加规则 38→28 条带 emoji，
+		// 再把历史里的抹掉就是 0/185。界面上改过「不用 emoji」的措辞时不动历史，那可能就是想要 emoji。
+		stripEmoji := cfg.prompt(promptReplyEmojiSpec) == promptReplyEmojiSpec.Default
+		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry, stripEmoji)
 	}
 	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
 	if err != nil {
@@ -5385,7 +5388,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		Redo:          redoTools.previous(),
 		Directed:      event.ToMe || event.Kind == EventKindPrivate,
 	})
-	if err == nil && gatewayTool != nil {
+	if err == nil && gatewayMode {
 		// 纯文本里的 <sticker>/<react> 先摘成收尾字段，后面的播报、续接记录和静默判断都只看正文。
 		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields)
 	}

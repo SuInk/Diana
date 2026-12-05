@@ -151,3 +151,19 @@ func (r *Runtime) chatGatewayExpressionRules(event MessageEvent) []string {
 	}
 	return rules
 }
+
+// colorEmojiPattern 只认彩色 emoji：图形区、国旗、带 FE0F 变体选择符的符号，以及连接用的
+// ZWJ、肤色修饰。✓★♪ 这类不带 FE0F 的文字符号和颜文字不动。
+var colorEmojiPattern = regexp.MustCompile(`[\x{1F300}-\x{1FAFF}\x{1F1E6}-\x{1F1FF}\x{1F000}-\x{1F2FF}][\x{FE0F}\x{1F3FB}-\x{1F3FF}]?|[\x{2190}-\x{2BFF}\x{00A9}\x{00AE}\x{203C}\x{2049}\x{2122}\x{2139}0-9#*]?\x{FE0F}\x{20E3}?|\x{200D}`)
+
+// stripColorEmoji 去掉彩色 emoji，顺带收掉因此留在行尾的空格。
+func stripColorEmoji(text string) string {
+	if text == "" || !colorEmojiPattern.MatchString(text) {
+		return text
+	}
+	lines := strings.Split(colorEmojiPattern.ReplaceAllString(text, ""), "\n")
+	for i, line := range lines {
+		lines[i] = strings.TrimRight(line, " \t")
+	}
+	return strings.Join(lines, "\n")
+}

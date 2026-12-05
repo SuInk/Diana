@@ -396,7 +396,7 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 		historySendResult,
 		{Role: llm.RoleUser, Content: "现在呢"},
 	}
-	out := sanitizeChatGatewayHistoryMessages(in, map[string]bool{agent.ToolsExecuteToolName: true})
+	out := sanitizeChatGatewayHistoryMessages(in, map[string]bool{agent.ToolsExecuteToolName: true}, false)
 	if len(out) != 6 {
 		t.Fatalf("expected legacy web_search pair and history send tool result removed, got len=%d: %#v", len(out), out)
 	}
