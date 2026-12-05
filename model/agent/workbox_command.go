@@ -89,6 +89,40 @@ func RunBoxCommand(ctx context.Context, b *WorkBox, command string, timeout time
 	return string(body), nil
 }
 
+// BoxCheckResult 是一条后台检查命令的结果：退出码、是否超时，以及合并输出的末尾。
+type BoxCheckResult struct {
+	ExitCode int
+	TimedOut bool
+	// Output 是合并的 stdout/stderr 末尾最多 outputBytes 字节，按 UTF-8 修整过。
+	Output string
+}
+
+// RunBoxCheck 和 RunBoxCommand 走同一条执行路径（同一个会话范围、同一套超时和磁盘
+// 上限），但不给模型排版：调用方要的是退出码本身，拿它决定要不要叫醒模型。范围目录
+// 超限没跑成的算错误；跑了但退出码非 0 不算，照实交回去。
+func RunBoxCheck(ctx context.Context, b *WorkBox, command string, timeout time.Duration, outputBytes int64) (BoxCheckResult, error) {
+	command = strings.TrimSpace(command)
+	if command == "" {
+		return BoxCheckResult{}, errors.New("command is required")
+	}
+	res, err := b.Exec(ctx, scopeLegacyWorkPaths(command, b.Root()), timeout)
+	if err != nil {
+		return BoxCheckResult{}, err
+	}
+	if res.DiskFull != nil {
+		return BoxCheckResult{}, errors.New(res.DiskFull.Message())
+	}
+	tail, _, _, _, err := b.OutputTail(ctx, res.OutputPath, max(outputBytes, 1))
+	if err != nil {
+		return BoxCheckResult{}, err
+	}
+	return BoxCheckResult{
+		ExitCode: res.ExitCode,
+		TimedOut: res.TimedOut,
+		Output:   strings.ToValidUTF8(string(tail), "�"),
+	}, nil
+}
+
 func boxDiskFields(u *BoxDiskUsage) map[string]any {
 	return map[string]any{"used": FormatBoxBytes(u.UsedBytes), "limit": FormatBoxBytes(u.LimitBytes), "used_bytes": u.UsedBytes, "limit_bytes": u.LimitBytes}
 }

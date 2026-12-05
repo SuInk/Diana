@@ -6770,6 +6770,17 @@ a.nav-action {
   overflow-wrap: anywhere;
 }
 
+/* 周期查询的前置检查命令：等宽显示，长命令照常折行。 */
+.task-check-command,
+.task-check-input {
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace);
+  font-size: 12.5px;
+}
+
+.task-check-input {
+  white-space: pre-wrap;
+}
+
 .task-facts {
   gap: 8px 18px;
   color: var(--muted);

@@ -47,6 +47,9 @@ type dianaSchedule struct {
 	ConsecutiveFailures int       `json:"consecutive_failures,omitempty"`
 	PendingDelivery     bool      `json:"pending_delivery,omitempty"`
 	PendingSince        time.Time `json:"pending_since,omitempty"`
+	CheckCommand        string    `json:"check_command,omitempty"`
+	PausedAt            time.Time `json:"paused_at,omitempty"`
+	PauseReason         string    `json:"pause_reason,omitempty"`
 	GroupID             string    `json:"group_id,omitempty"`
 	UserID              string    `json:"user_id,omitempty"`
 }
@@ -67,28 +70,30 @@ func (t *dianaScheduleTool) Description() string {
 // 避免文案和校验代码各写一份数字然后漂移。
 func (t *dianaScheduleTool) InputSchema() map[string]any {
 	item := map[string]any{
-		"interval":   toolStringParam(scheduleIntervalDescription),
-		"query":      toolStringParam(scheduleQueryDescription),
-		"at":         toolStringParam(scheduleAtDescription),
-		"weekdays":   toolEnumArrayParam(scheduleWeekdaysDescription, scheduleWeekdayOrder...),
-		"month_days": toolIntArrayParam(scheduleMonthDaysDescription, -31, 31),
-		"date":       toolStringParam("首次日期，系统换算：" + taskDateDescription),
-		"time":       toolStringParam("每次触发时刻，可代替 at；" + taskTimeDescription),
-		"weekday":    toolEnumParam(scheduleWeekdayDescription, scheduleWeekdayOrder...),
-		"week":       toolIntParam(scheduleWeekDescription, -5, 5),
+		"interval":      toolStringParam(scheduleIntervalDescription),
+		"query":         toolStringParam(scheduleQueryDescription),
+		"check_command": toolStringParam(scheduleCheckCommandDescription),
+		"at":            toolStringParam(scheduleAtDescription),
+		"weekdays":      toolEnumArrayParam(scheduleWeekdaysDescription, scheduleWeekdayOrder...),
+		"month_days":    toolIntArrayParam(scheduleMonthDaysDescription, -31, 31),
+		"date":          toolStringParam("首次日期，系统换算：" + taskDateDescription),
+		"time":          toolStringParam("每次触发时刻，可代替 at；" + taskTimeDescription),
+		"weekday":       toolEnumParam(scheduleWeekdayDescription, scheduleWeekdayOrder...),
+		"week":          toolIntParam(scheduleWeekDescription, -5, 5),
 	}
 	return toolObjectSchema([]string{"operation"}, map[string]any{
-		"operation": toolEnumParam("cancel 停止并保留记录，delete 彻底删除",
-			"create", "list", "update", "cancel", "delete"),
-		"interval":   item["interval"],
-		"query":      item["query"],
-		"at":         item["at"],
-		"weekdays":   item["weekdays"],
-		"month_days": item["month_days"],
-		"date":       item["date"],
-		"time":       item["time"],
-		"weekday":    item["weekday"],
-		"week":       item["week"],
+		"operation": toolEnumParam("cancel 停止并保留记录，delete 彻底删除，resume 恢复已暂停的",
+			"create", "list", "update", "cancel", "resume", "delete"),
+		"interval":      item["interval"],
+		"query":         item["query"],
+		"check_command": item["check_command"],
+		"at":            item["at"],
+		"weekdays":      item["weekdays"],
+		"month_days":    item["month_days"],
+		"date":          item["date"],
+		"time":          item["time"],
+		"weekday":       item["weekday"],
+		"week":          item["week"],
 		"items": toolItemsParam("create 批量创建，最多 "+itoa(maximumTasksPerToolCall)+" 项",
 			maximumTasksPerToolCall, []string{"interval", "query"}, item),
 		"id":             toolStringParam("订阅 ID，可用 list 查"),
@@ -96,7 +101,7 @@ func (t *dianaScheduleTool) InputSchema() map[string]any {
 	})
 }
 
-func (t *dianaScheduleTool) Run(_ context.Context, input map[string]any) (string, error) {
+func (t *dianaScheduleTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("diana schedule: runtime is not configured")
 	}
@@ -123,6 +128,14 @@ func (t *dianaScheduleTool) Run(_ context.Context, input map[string]any) (string
 		requests, err := parseScheduleCreateRequests(input)
 		if err != nil {
 			return "", err
+		}
+		for _, request := range requests {
+			if request.CheckCommand != "" {
+				if err := t.checkCommandAllowed(ctx); err != nil {
+					return "", err
+				}
+				break
+			}
 		}
 		items, err := t.runtime.addScheduledQueries(targetEvent, requests)
 		if err != nil {
@@ -169,14 +182,38 @@ func (t *dianaScheduleTool) Run(_ context.Context, input map[string]any) (string
 		if id == "" {
 			return "", fmt.Errorf("修改定时订阅时必须提供 id")
 		}
+		if command, present, _ := parseScheduleCheckCommand(input); present && command != "" {
+			if err := t.checkCommandAllowed(ctx); err != nil {
+				return "", err
+			}
+		}
 		item, err := t.runtime.updateScheduledQuery(targetID, id, input)
+		if err != nil {
+			return "", err
+		}
+		message := "定时订阅已更新。"
+		if !item.PausedAt.IsZero() {
+			message += " 订阅仍处于暂停状态（" + item.PauseReason + "），确认问题修好后用 resume 恢复。"
+		}
+		return marshalDianaScheduleResult(dianaScheduleResult{
+			OK:       true,
+			Action:   "updated",
+			Message:  strings.TrimSpace(message + " " + strings.Join(dateNotes, " ")),
+			Schedule: scheduleForTool(item),
+		})
+	case "resume":
+		id := strings.TrimSpace(configToolString(input, "id"))
+		if id == "" {
+			return "", fmt.Errorf("恢复定时订阅时必须提供 id")
+		}
+		item, err := t.runtime.resumeScheduledQuery(targetID, id)
 		if err != nil {
 			return "", err
 		}
 		return marshalDianaScheduleResult(dianaScheduleResult{
 			OK:       true,
-			Action:   "updated",
-			Message:  strings.TrimSpace("定时订阅已更新。 " + strings.Join(dateNotes, " ")),
+			Action:   "resumed",
+			Message:  "定时订阅已恢复，失败计数清零，按原周期继续执行。",
 			Schedule: scheduleForTool(item),
 		})
 	case "cancel":
@@ -212,8 +249,18 @@ func (t *dianaScheduleTool) Run(_ context.Context, input map[string]any) (string
 			Message: "定时订阅已删除。",
 		})
 	default:
-		return "", fmt.Errorf("operation 必须是 create、list、update、cancel 或 delete")
+		return "", fmt.Errorf("operation 必须是 create、list、update、cancel、resume 或 delete")
 	}
+}
+
+// checkCommandAllowed 检查发起人能不能给任务设前置检查命令。检查命令到点在工作区
+// 容器里跑，等于替发起人调了一次 bash，所以和 bash 工具同一道闸：工作区档位放行这个
+// 人、不在安全模式、Docker 可用。
+func (t *dianaScheduleTool) checkCommandAllowed(ctx context.Context) error {
+	if t.runtime.boxExposed(t.event, t.runtime.relationshipPolicy(ctx, t.event).Owner) {
+		return nil
+	}
+	return fmt.Errorf("前置检查命令要在工作区容器里跑，当前会话没有开放 bash（工作区没打开、只对主人开放或 Docker 不可用），不能设置 check_command")
 }
 
 // scheduleQueryDescription 是 query 参数的说明，schedule 和 subscription 两处共用。
@@ -225,6 +272,13 @@ const scheduleQueryDescription = "每次触发要做的事，一句完整指令�
 // 其他单位、超出上下限都由 parseScheduleInterval 返回具体原因。
 var scheduleIntervalDescription = "重复间隔，如 1h、1d、1w、1mo、1y；月写 mo 不是 m，最短 " + formatDurationUnits(minimumScheduleInterval)
 
+// scheduleCheckCommandDescription 是 check_command 参数的说明，schedule 和 subscription
+// 两处共用。「接口出错别用 1」要留：最顺手的写法 curl -s | jq -e 会把鉴权失败的报错
+// 正文判成「没轮到」，任务就此悄无声息地停在原地。
+var scheduleCheckCommandDescription = "可选前置 bash 命令，到点先在本会话工作区跑、不调模型：退出 0 才执行并附上输出，" +
+	itoa(scheduleCheckSkipExitCode) + " 跳过本轮，其他码或超 " + formatDurationUnits(scheduleCheckTimeout) +
+	"算失败；接口或鉴权出错须用别的码（curl 加 -f）。适合分钟级轮询，update 填 " + scheduleCheckClearValue + " 清除"
+
 // scheduleAtDescription 是 at 参数的说明，schedule 和 subscription 两处共用。
 // 有固定时间点却不传 at，就会从「现在起过一个 interval」开始，每天八点的提醒变成
 // 每天此刻；所以「固定时刻必传」要留着。已过去的时间按 interval 顺延，返回里会写明。
@@ -233,6 +287,8 @@ const scheduleAtDescription = "首次触发 RFC3339；固定时刻必传（可�
 type scheduleCreateRequest struct {
 	Interval calendarDuration
 	Query    string
+	// CheckCommand 是前置检查命令，空表示每次到点直接叫模型。
+	CheckCommand string
 	// FirstAt 是用户指定的首次触发时间，零值表示从现在起过一个 Interval。
 	FirstAt time.Time
 	// Rule 是按月重复时的日期规则，零值表示沿用起点那天的日子。
@@ -271,7 +327,11 @@ func parseScheduleCreateRequests(input map[string]any) ([]scheduleCreateRequest,
 		if _, err := firstScheduleTrigger(firstAt, interval, rule, time.Now()); err != nil {
 			return nil, fmt.Errorf("第 %d 个周期任务: %w", index+1, err)
 		}
-		requests = append(requests, scheduleCreateRequest{Interval: interval, Query: query, FirstAt: firstAt, Rule: rule})
+		checkCommand, _, err := parseScheduleCheckCommand(item)
+		if err != nil {
+			return nil, fmt.Errorf("第 %d 个周期任务: %w", index+1, err)
+		}
+		requests = append(requests, scheduleCreateRequest{Interval: interval, Query: query, CheckCommand: checkCommand, FirstAt: firstAt, Rule: rule})
 	}
 	return requests, nil
 }
@@ -441,6 +501,7 @@ func (r *Runtime) addScheduledQueries(event MessageEvent, requests []scheduleCre
 			UserID:           event.UserID,
 			RequestedBy:      firstNonEmpty(event.taskRequester, event.UserID),
 			Message:          query,
+			CheckCommand:     strings.TrimSpace(request.CheckCommand),
 			TriggerAt:        triggerAt,
 			ScheduleAnchorAt: triggerAt,
 			Timezone:         timezone,
@@ -537,8 +598,12 @@ func (r *Runtime) updateScheduledQuery(ownerID string, id string, input map[stri
 	if err != nil {
 		return Reminder{}, err
 	}
-	if rawInterval == "" && query == "" && firstAt.IsZero() && !rulePresent {
-		return Reminder{}, fmt.Errorf("修改定时订阅时至少提供 interval、at、日期规则或 query")
+	checkCommand, checkPresent, err := parseScheduleCheckCommand(input)
+	if err != nil {
+		return Reminder{}, err
+	}
+	if rawInterval == "" && query == "" && firstAt.IsZero() && !rulePresent && !checkPresent {
+		return Reminder{}, fmt.Errorf("修改定时订阅时至少提供 interval、at、日期规则、query 或 check_command")
 	}
 	var interval calendarDuration
 	if rawInterval != "" {
@@ -572,8 +637,14 @@ func (r *Runtime) updateScheduledQuery(ownerID string, id string, input map[stri
 			item.Message = query
 			item.PendingDelivery = ""
 			item.PendingSince = time.Time{}
-			item.LastError = ""
-			item.ConsecutiveFailures = 0
+		}
+		if checkPresent {
+			item.CheckCommand = checkCommand
+		}
+		if query != "" || checkPresent {
+			// 改了要做的事或怎么判断要不要做，就当重新开始：旧的失败流水说明不了新配置，
+			// 因凭证失效被自动暂停的也一并恢复——换凭证正是改这两处。
+			clearScheduleFailureState(item)
 		}
 		switch {
 		case !firstAt.IsZero() || rawInterval != "" || rulePresent:
@@ -632,6 +703,9 @@ func scheduleForTool(item Reminder) *dianaSchedule {
 		ConsecutiveFailures: item.ConsecutiveFailures,
 		PendingDelivery:     strings.TrimSpace(item.PendingDelivery) != "",
 		PendingSince:        item.PendingSince,
+		CheckCommand:        item.CheckCommand,
+		PausedAt:            item.PausedAt,
+		PauseReason:         item.PauseReason,
 		GroupID:             item.GroupID,
 		UserID:              item.UserID,
 	}
@@ -640,6 +714,9 @@ func scheduleForTool(item Reminder) *dianaSchedule {
 func scheduleStatus(item Reminder) string {
 	if !item.CancelledAt.IsZero() {
 		return "cancelled"
+	}
+	if !item.PausedAt.IsZero() {
+		return "paused"
 	}
 	if item.ConsecutiveFailures > 0 {
 		return "retrying"

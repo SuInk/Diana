@@ -217,7 +217,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if subscription := newDianaSubscriptionTool(
 			subscriptionBackend{
 				kind: subscriptionKindSchedule, label: "重复提醒或周期查询",
-				operations: []string{"create", "list", "update", "cancel", "delete"},
+				operations: []string{"create", "list", "update", "cancel", "resume", "delete"},
 				delegate:   newDianaScheduleTool(r, event),
 			},
 			subscriptionBackend{

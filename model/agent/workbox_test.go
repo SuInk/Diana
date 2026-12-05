@@ -1116,3 +1116,53 @@ func TestBoxRuntimeKeepsHealthyAvailabilityPastShortTTL(t *testing.T) {
 		t.Fatalf("expired healthy BoxStatus did not re-probe: ok=%v calls=%d", ok, calls)
 	}
 }
+
+// RunBoxCheck 把退出码和输出末尾原样交回，不排版、不把非 0 退出码当错误：调用方拿退出码
+// 决定要不要叫醒模型。/work 写法照 RunBoxCommand 换成本会话目录；磁盘超限没跑成才是错误。
+func TestRunBoxCheckReturnsExitCodeAndOutputTail(t *testing.T) {
+	exitCode, diskMarker := 1, ""
+	var command string
+	var b *WorkBox
+	fake := &fakeDocker{reply: func(args []string, _ []byte) dockerResult {
+		switch args[0] {
+		case "inspect":
+			return boxInspectReply("x", "c1", "s")
+		case "exec":
+			if slices.Contains(args, boxExecScript) {
+				for index, arg := range args {
+					if arg == boxExecScript {
+						command = args[index+4]
+					}
+				}
+				return dockerResult{code: exitCode}
+			}
+			if slices.Contains(args, boxExecCleanupScript) {
+				return dockerResult{stdout: []byte(diskMarker)}
+			}
+			if slices.Contains(args, boxOutputTailScript) {
+				return dockerResult{stdout: []byte("14 1\n{\"turn\":\"r\"}\n")}
+			}
+		}
+		return dockerResult{}
+	}}
+	b = fakeTestBox(fake)
+
+	res, err := RunBoxCheck(context.Background(), b, " jq -e '.turn == \"b\"' /work/state.json ", time.Minute, 4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.ExitCode != 1 || res.TimedOut || res.Output != "{\"turn\":\"r\"}\n" {
+		t.Fatalf("result = %+v", res)
+	}
+	if !strings.Contains(command, b.Root()+"/state.json") || strings.HasPrefix(command, " ") {
+		t.Fatalf("command = %q, want legacy /work rewritten into %s and trimmed", command, b.Root())
+	}
+
+	exitCode, diskMarker = boxDiskRefusedExit, "6291456\n"
+	if _, err := RunBoxCheck(context.Background(), b, "true", time.Minute, 4096); err == nil {
+		t.Fatal("disk-full refusal must be an error")
+	}
+	if _, err := RunBoxCheck(context.Background(), b, "  ", time.Minute, 4096); err == nil {
+		t.Fatal("empty command must be an error")
+	}
+}

@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 )
@@ -82,8 +83,9 @@ func recurringSubscriptionKindLabel(item Reminder) string {
 
 // markReminderFailureAlerted 记下「这轮故障已经报过警了」，让后续失败保持安静。
 // 只有当失败状态没变（仍然连续失败到阈值、还没标记过）时才落库，
-// 否则说明中途已经恢复又坏了，那是新的一轮，应当重新计数。
-func (r *Runtime) markReminderFailureAlerted(id string, threshold int, alertedAt time.Time) (Reminder, error) {
+// 否则说明中途已经恢复又坏了，那是新的一轮，应当重新计数。pauseReason 非空时同一次
+// 落库把任务暂停：告警里已经说了「已暂停」，两件事不能一半成一半不成。
+func (r *Runtime) markReminderFailureAlerted(id string, threshold int, alertedAt time.Time, pauseReason string) (Reminder, error) {
 	r.reminderMu.Lock()
 	defer r.reminderMu.Unlock()
 	items := r.reminders.Reminders()
@@ -97,6 +99,10 @@ func (r *Runtime) markReminderFailureAlerted(id string, threshold int, alertedAt
 		}
 		if item.FailureAlertedAt.IsZero() {
 			item.FailureAlertedAt = alertedAt
+		}
+		if pauseReason != "" && item.PausedAt.IsZero() {
+			item.PausedAt = alertedAt
+			item.PauseReason = pauseReason
 		}
 		if err := r.reminders.SaveReminders(items); err != nil {
 			return *item, fmt.Errorf("保存周期订阅失败告警状态: %w", err)
@@ -134,18 +140,40 @@ func (r *Runtime) clearReminderRecoveryNotice(id string) error {
 	return fmt.Errorf("没有找到周期订阅 %s", id)
 }
 
+// reminderPausesOnAuthFailure 判断这次告警要不要顺带把任务停掉：只停周期查询，而且
+// 只在任务自己的执行因鉴权失败而失败时停。凭证坏了等多久都不会自己好，退避到 6 小时
+// 也还是每天白叫几次模型；停下来等人换好凭证再恢复。结果发不出去（errOutboundSend）
+// 是机器人这头的问题，不归任务管，不停。RSS 和仓库订阅的 401/403 只退避不停：它们
+// 常是反爬或匿名额度，过一阵会自己好。
+func reminderPausesOnAuthFailure(item Reminder, cause error) bool {
+	return cause != nil && reminderIsScheduledQuery(item) && !errors.Is(cause, errOutboundSend) && reminderAuthFailure(cause.Error())
+}
+
+// reminderAuthPauseNotice 是鉴权失败到阈值、任务被自动暂停时发的那条告警。
+func reminderAuthPauseNotice(item Reminder, cause error) string {
+	return fmt.Sprintf("%s连续 %d 次执行失败，看起来是凭证失效了：%s 已自动暂停，不再重试；修好凭证后恢复（让我恢复这条订阅，或在管理界面的任务页点「恢复」）。",
+		recurringSubscriptionKindLabel(item), item.ConsecutiveFailures, publicTaskErrorMessage(cause))
+}
+
 // reportRecurringReminderFailure 处理一次周期订阅失败：够不够报警、报了要不要标记、
 // 以及无论报没报都得留下的运行日志。日志一直写，安静的是群里那条消息，不是排查线索。
+// 鉴权失败的周期查询在告警送达后自动暂停，见 reminderPausesOnAuthFailure；告警关着时
+// 不暂停，免得任务没人知道地停了。
 func (r *Runtime) reportRecurringReminderFailure(ctx context.Context, item Reminder, cause error) {
 	var noticeErr error
 	noticeAttempted := false
 	threshold := r.recurringFailureAlertThreshold(item)
 	if ctx.Err() == nil && recurringFailureShouldAlert(item, threshold) {
 		noticeAttempted = true
-		noticeErr = r.notifyReminderFailure(ctx, item, cause)
+		notice, pauseReason := reminderFailureNotice(item, cause), ""
+		if reminderPausesOnAuthFailure(item, cause) {
+			notice = reminderAuthPauseNotice(item, cause)
+			pauseReason = fmt.Sprintf("连续 %d 次鉴权失败，修好凭证后恢复", item.ConsecutiveFailures)
+		}
+		noticeErr = r.sendReminderFailureNotice(ctx, item, cause, notice)
 		if noticeErr == nil {
 			// 发出去了才记标记：发送失败时留着零值，下个周期还会再试一次。
-			if alerted, markErr := r.markReminderFailureAlerted(item.ID, threshold, time.Now()); markErr != nil {
+			if alerted, markErr := r.markReminderFailureAlerted(item.ID, threshold, time.Now(), pauseReason); markErr != nil {
 				noticeErr = markErr
 			} else {
 				item = alerted
