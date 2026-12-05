@@ -19,6 +19,13 @@ import (
 // 改参数重调的余量。
 const chatGatewayPrimaryMaxSteps = 8
 
+// chatGatewayClaimReminder 管「说做了但没做」。k3 回放里，群友让它「20s 看一次」棋盘时，
+// 一个工具都没调就回「定时器挂上了」「每 15 分钟我会自动醒来检查」；纯文本直出下这句
+// 话会原样发进群，群友以为真有人在盯。同一句英文规则放进 head 的 <rules> 几乎不起作用
+// （6 次里仍有 4 次空口答应），放在紧挨当前消息的 tail 后，6 次里 5 次真去调工具。
+// 等外部状态的正规出口是 work 族的 job 轮询或 cron。
+const chatGatewayClaimReminder = "说「已设好/已开始/会自动…/每隔多久看一次」之前，本轮必须有工具结果确认；没调用就先调用（等对面落子、等构建这类用 work 的 job 轮询或 cron），做不到就直说做不到，别口头答应以后会去看。"
+
 var (
 	chatGatewayMessageTagPattern     = regexp.MustCompile(`(?is)<message\b[^>]*>(.*?)</message>`)
 	chatGatewaySendTagPattern        = regexp.MustCompile(`(?is)<send\b[^>]*>(.*?)</send>`)
@@ -89,6 +96,7 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	appendPromptSection(&head, rules.String())
 
 	var tail strings.Builder
+	appendPromptSection(&tail, chatGatewayClaimReminder)
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
 			continue
