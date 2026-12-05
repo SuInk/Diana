@@ -1,0 +1,144 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package agent
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	"github.com/SuInk/diana/model/llm"
+)
+
+type plainTextModeStubTool struct {
+	name   string
+	calls  int
+	output string
+}
+
+func (t *plainTextModeStubTool) Name() string { return t.name }
+func (t *plainTextModeStubTool) Description() string {
+	return "delegate external actions"
+}
+func (t *plainTextModeStubTool) InputSchema() map[string]any {
+	return map[string]any{
+		"type": "object",
+		"properties": map[string]any{
+			"task": map[string]any{"type": "string"},
+		},
+		"required": []string{"task"},
+	}
+}
+func (t *plainTextModeStubTool) Run(_ context.Context, _ map[string]any) (string, error) {
+	t.calls++
+	return t.output, nil
+}
+
+type plainTextModeClient struct {
+	requests  []llm.GenerateRequest
+	responses []*llm.GenerateResponse
+}
+
+func (c *plainTextModeClient) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	c.requests = append(c.requests, req)
+	idx := len(c.requests) - 1
+	if idx < len(c.responses) {
+		return c.responses[idx], nil
+	}
+	return &llm.GenerateResponse{Text: "fallback"}, nil
+}
+
+func TestPlainTextReplyModeOmitsSendToolAndAgentSystemPrompt(t *testing.T) {
+	tool := &plainTextModeStubTool{name: "use_tool", output: "ok"}
+	client := &plainTextModeClient{
+		responses: []*llm.GenerateResponse{
+			{Text: "<think>先想一下</think>早 周六怎么起这么早"},
+		},
+	}
+	runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextReplyMode: true}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{
+		Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是 Diana，一个群友。", Priority: llm.MessagePrioritySystem},
+			{Role: llm.RoleUser, Content: "你好", Priority: llm.MessagePriorityCurrent},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Silent || resp.Text != "早 周六怎么起这么早" {
+		t.Fatalf("resp = %q silent=%v, want plain text without think block", resp.Text, resp.Silent)
+	}
+	if len(client.requests) != 1 {
+		t.Fatalf("requests = %d, want 1", len(client.requests))
+	}
+	req := client.requests[0]
+	if len(req.Tools) != 1 || req.Tools[0].Name != "use_tool" {
+		t.Fatalf("tools = %#v, want only use_tool without send", req.Tools)
+	}
+	for _, msg := range req.Messages {
+		if strings.Contains(msg.Content, "内置 Agent") {
+			t.Fatalf("PlainTextReplyMode must not inject built-in Agent prompt: %q", msg.Content)
+		}
+	}
+}
+
+func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
+	t.Run("silent tag", func(t *testing.T) {
+		tool := &plainTextModeStubTool{name: "use_tool", output: "ok"}
+		client := &plainTextModeClient{
+			responses: []*llm.GenerateResponse{{Text: "<think>不用回</think>\n<silent/>"}},
+		}
+		runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextReplyMode: true}, NewToolRegistry(tool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := runner.Run(context.Background(), Request{
+			Messages: []llm.Message{
+				{Role: llm.RoleSystem, Content: "你是 Diana。", Priority: llm.MessagePrioritySystem},
+				{Role: llm.RoleUser, Content: "[篮球]", Priority: llm.MessagePriorityCurrent},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !resp.Silent {
+			t.Fatalf("expected silent finish, got text=%q", resp.Text)
+		}
+	})
+
+	t.Run("tool call then plain text reply", func(t *testing.T) {
+		tool := &plainTextModeStubTool{name: "use_tool", output: "Go 最新稳定版是 1.24.2"}
+		client := &plainTextModeClient{
+			responses: []*llm.GenerateResponse{
+				{ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "use_tool", Arguments: map[string]any{"task": "查 Go 版本"}}}},
+				{Text: "查了下，现在最新稳定版是 Go 1.24.2"},
+			},
+		}
+		runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextReplyMode: true}, NewToolRegistry(tool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := runner.Run(context.Background(), Request{
+			Messages: []llm.Message{
+				{Role: llm.RoleSystem, Content: "你是 Diana。", Priority: llm.MessagePrioritySystem},
+				{Role: llm.RoleUser, Content: "Go 最新版是啥", Priority: llm.MessagePriorityCurrent},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tool.calls != 1 {
+			t.Fatalf("tool calls = %d, want 1", tool.calls)
+		}
+		if resp.Text != "查了下，现在最新稳定版是 Go 1.24.2" {
+			t.Fatalf("resp.Text = %q", resp.Text)
+		}
+		if len(client.requests) != 2 {
+			t.Fatalf("requests = %d, want 2", len(client.requests))
+		}
+	})
+}

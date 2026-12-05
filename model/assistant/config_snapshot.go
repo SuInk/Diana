@@ -60,6 +60,7 @@ type dianaBotConfigSnapshot struct {
 	WelcomeLLMCooldownSeconds       int                  `json:"welcome_llm_cooldown_seconds,omitempty"`
 	SystemPromptConfigured          bool                 `json:"system_prompt_configured"`
 	SystemPromptChars               int                  `json:"system_prompt_chars,omitempty"`
+	ChatGatewayEnabled              bool                 `json:"chat_gateway_enabled"`
 	ReplyReferenceMode              ReplyDecorationMode  `json:"reply_reference_mode"`
 	MentionUserMode                 ReplyDecorationMode  `json:"mention_user_mode"`
 	MarkdownToPlain                 bool                 `json:"markdown_to_plain"`
@@ -302,6 +303,7 @@ func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
 		WelcomeLLMCooldownSeconds:       cfg.WelcomeLLMCooldownSeconds,
 		SystemPromptConfigured:          strings.TrimSpace(cfg.SystemPrompt) != "",
 		SystemPromptChars:               len([]rune(cfg.SystemPrompt)),
+		ChatGatewayEnabled:              boolValue(cfg.ChatGatewayEnabled, false),
 		ReplyReferenceMode:              replyReferenceMode(cfg),
 		MentionUserMode:                 mentionUserMode(cfg),
 		MarkdownToPlain:                 markdownToPlainForConfig(cfg),

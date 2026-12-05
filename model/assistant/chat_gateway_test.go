@@ -1,0 +1,328 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
+)
+
+type chatGatewayScriptCall struct {
+	purpose string
+	req     llm.GenerateRequest
+}
+
+type chatGatewayScriptProvider struct {
+	mu      sync.Mutex
+	handler func(ctx context.Context, callIndex int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error)
+	calls   []chatGatewayScriptCall
+}
+
+func (p *chatGatewayScriptProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.mu.Lock()
+	idx := len(p.calls)
+	purpose := llmUsagePurposeFromContext(ctx)
+	p.calls = append(p.calls, chatGatewayScriptCall{purpose: purpose, req: req})
+	handler := p.handler
+	p.mu.Unlock()
+	return handler(ctx, idx, purpose, req)
+}
+
+type chatGatewayStubTool struct {
+	name   string
+	output string
+	called int
+	mu     sync.Mutex
+}
+
+func (t *chatGatewayStubTool) Name() string        { return t.name }
+func (t *chatGatewayStubTool) Description() string { return "stub backend tool for testing" }
+func (t *chatGatewayStubTool) Run(_ context.Context, _ map[string]any) (string, error) {
+	t.mu.Lock()
+	t.called++
+	t.mu.Unlock()
+	return t.output, nil
+}
+
+func TestChatGatewayConfigDefaultsAndRoundTrip(t *testing.T) {
+	defaults := DefaultBotConfig()
+	if boolValue(defaults.ChatGatewayEnabled, true) {
+		t.Fatal("ChatGatewayEnabled should default to false")
+	}
+	if group := ModelBindingGroupOf(PurposeChatGatewayWorker); group != "chat" {
+		t.Fatalf("PurposeChatGatewayWorker group = %q, want chat", group)
+	}
+
+	cfg := DefaultBotConfig()
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	payload := PayloadFromConfig(cfg)
+	if !boolValue(payload.ChatGatewayEnabled, false) {
+		t.Fatal("PayloadFromConfig lost ChatGatewayEnabled=true")
+	}
+	restored := ConfigFromPayload(payload, DefaultBotConfig())
+	if !boolValue(restored.ChatGatewayEnabled, false) {
+		t.Fatal("ConfigFromPayload lost ChatGatewayEnabled=true")
+	}
+	snap := dianaBotConfigFromConfig(restored)
+	if !snap.ChatGatewayEnabled {
+		t.Fatal("dianaBotConfigFromConfig lost ChatGatewayEnabled=true")
+	}
+}
+
+func TestChatGatewayNormalizeReply(t *testing.T) {
+	cases := []struct {
+		name string
+		in   string
+		want string
+	}{
+		{
+			name: "plain text unchanged",
+			in:   "  晚上好呀  ",
+			want: "晚上好呀",
+		},
+		{
+			name: "chatluna message tags split into bubbles",
+			in:   "<message>诶……这个嘛</message><message>这我就不知道了（）</message>",
+			want: "诶……这个嘛" + notificationSplitMarker + "这我就不知道了（）",
+		},
+		{
+			name: "empty message tags collapse to empty",
+			in:   "<message>   </message>",
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := chatGatewayNormalizeReply(tc.in); got != tc.want {
+				t.Fatalf("chatGatewayNormalizeReply(%q) = %q, want %q", tc.in, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Name = "迷路哭"
+	cfg.SystemPrompt = "你是迷路哭，QQ群里的普通群友。"
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+
+	eventA := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001", SenderName: "甲"}
+	eventB := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2002", SenderName: "乙"}
+	headA, _ := rt.chatGatewaySystemPromptParts(eventA, nil, cfg, RelationshipPolicy{})
+	headB, _ := rt.chatGatewaySystemPromptParts(eventB, nil, cfg, RelationshipPolicy{Owner: true})
+
+	if headA != headB {
+		t.Fatalf("chat gateway head should stay byte-identical across speakers for prefix cache:\nA=%q\nB=%q", headA, headB)
+	}
+	if !strings.Contains(headA, "你是迷路哭") {
+		t.Fatalf("head missing persona: %q", headA)
+	}
+	if !strings.Contains(headA, "use_tool") {
+		t.Fatalf("head missing use_tool guidance: %q", headA)
+	}
+	for _, bloat := range []string{"内置 Agent", "【可用贴纸目录】", "<tool_guidelines>"} {
+		if strings.Contains(headA, bloat) {
+			t.Fatalf("chat gateway head should not contain %q", bloat)
+		}
+	}
+}
+
+func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Name = "迷路哭"
+	cfg.SystemPrompt = "你是迷路哭，说话简短自然。"
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	cfg.ReplySplitRules = []string{}
+
+	provider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, _ int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			if len(req.Tools) != 1 || req.Tools[0].Name != chatGatewayToolName {
+				t.Fatalf("primary chat tools = %#v, want only %q", req.Tools, chatGatewayToolName)
+			}
+			for _, msg := range req.Messages {
+				if msg.Role == llm.RoleSystem && strings.Contains(msg.Content, "内置 Agent") {
+					t.Fatalf("unexpected built-in agent system prompt injected: %q", msg.Content)
+				}
+			}
+			return &llm.GenerateResponse{
+				Text:  "<think>打个招呼</think><message>在呢</message><message>怎么啦</message>",
+				Model: "test-chat",
+			}, nil
+		},
+	}
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", SenderName: "小明", MessageID: "m1", ToMe: true}
+	head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: head, Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleUser, Content: "在吗", Priority: llm.MessagePriorityCurrent},
+	}
+	reply, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, agent.NewToolRegistry())
+	if err != nil {
+		t.Fatalf("generateReply failed: %v", err)
+	}
+	want := "在呢" + notificationSplitMarker + "怎么啦"
+	if reply != want {
+		t.Fatalf("reply = %q, want %q", reply, want)
+	}
+	if len(provider.calls) != 1 {
+		t.Fatalf("provider calls = %d, want 1", len(provider.calls))
+	}
+}
+
+func TestChatGatewaySilentDirective(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	provider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, _ int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			return &llm.GenerateResponse{Text: "<silent/>", Model: "test-chat"}, nil
+		},
+	}
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m2"}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "你是迷路哭", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleUser, Content: "哈哈哈", Priority: llm.MessagePriorityCurrent},
+	}
+	_, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, agent.NewToolRegistry())
+	var silentErr *modelSilentFinishError
+	if !errors.As(err, &silentErr) {
+		t.Fatalf("err = %v, want *modelSilentFinishError", err)
+	}
+}
+
+func TestChatGatewayDelegatesToolAndPropagatesSideEffects(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.Name = "迷路哭"
+	cfg.SystemPrompt = "你是迷路哭。"
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	cfg.NaturalReplySplitEnabled = boolPointer(false)
+	cfg.ReplySplitRules = []string{}
+
+	stub := &chatGatewayStubTool{
+		name:   "demo_lookup",
+		output: "Go 1.24 默认启用 SwissTable map 实现。",
+	}
+	fullRegistry := agent.NewToolRegistry(stub)
+
+	provider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, _ int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			if purpose == PurposeChatGatewayWorker {
+				// 后台代理第一轮调 demo_lookup，第二轮用 send 返回事实结论并附带表情回应。
+				hasToolResult := false
+				for _, msg := range req.Messages {
+					if msg.Role == llm.RoleTool && msg.ToolName == "demo_lookup" {
+						hasToolResult = true
+						break
+					}
+				}
+				if !hasToolResult {
+					return &llm.GenerateResponse{
+						Model: "test-worker",
+						ToolCalls: []llm.ToolCall{{
+							ID:        "worker-call-1",
+							Name:      "demo_lookup",
+							Arguments: map[string]any{"q": "Go 1.24 map"},
+						}},
+					}, nil
+				}
+				return &llm.GenerateResponse{
+					Model: "test-worker",
+					ToolCalls: []llm.ToolCall{{
+						ID:   "worker-send-1",
+						Name: "send",
+						Arguments: map[string]any{
+							"text":     "查到了：Go 1.24 默认启用 SwissTable map 实现。",
+							"reaction": "赞",
+						},
+					}},
+				}, nil
+			}
+			// 主聊天第一轮触发 use_tool，第二轮基于代理返回的事实自然口吻回答。
+			hasGatewayResult := false
+			for _, msg := range req.Messages {
+				if msg.Role == llm.RoleTool && msg.ToolName == chatGatewayToolName {
+					if !strings.Contains(msg.Content, "SwissTable") {
+						t.Fatalf("gateway tool result missing worker fact: %q", msg.Content)
+					}
+					hasGatewayResult = true
+					break
+				}
+			}
+			if !hasGatewayResult {
+				return &llm.GenerateResponse{
+					Model: "test-chat",
+					ToolCalls: []llm.ToolCall{{
+						ID:   "gw-call-1",
+						Name: chatGatewayToolName,
+						Arguments: map[string]any{
+							"category": "search",
+							"task":     "查一下 Go 1.24 map 的底层实现",
+						},
+					}},
+				}, nil
+			}
+			return &llm.GenerateResponse{
+				Model: "test-chat",
+				Text:  "查到了，Go 1.24 默认换成 SwissTable 了",
+			}, nil
+		},
+	}
+
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", SenderName: "小明", MessageID: "m3", ToMe: true}
+	ctx, reactionSlot := withFinalizeReaction(context.Background(), false)
+	ctx = withReplyToolTrace(ctx)
+
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "你是迷路哭", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleUser, Content: "Go 1.24 的 map 改成啥了", Priority: llm.MessagePriorityCurrent},
+	}
+	reply, err := rt.generateReply(ctx, cfg, event, RelationshipPolicy{}, messages, fullRegistry)
+	if err != nil {
+		t.Fatalf("generateReply failed: %v", err)
+	}
+	if !strings.Contains(reply, "SwissTable") {
+		t.Fatalf("reply = %q, want SwissTable", reply)
+	}
+	if stub.called != 1 {
+		t.Fatalf("backend tool called = %d, want 1", stub.called)
+	}
+	reaction, _ := reactionSlot.take()
+	if reaction != "赞" {
+		t.Fatalf("propagated finalize reaction = %q, want 赞", reaction)
+	}
+	if len(replyToolTraceFromContext(ctx).take()) == 0 {
+		t.Fatal("expected reply tool trace to capture gateway + worker tool messages")
+	}
+	// 验证有 2 次主聊天调用 + 2 次后台代理调用，且用途清晰区分。
+	primaryCalls, workerCalls := 0, 0
+	for _, call := range provider.calls {
+		switch call.purpose {
+		case PurposeReply:
+			primaryCalls++
+		case PurposeChatGatewayWorker:
+			workerCalls++
+		default:
+			t.Fatalf("unexpected purpose %q", call.purpose)
+		}
+	}
+	if primaryCalls != 2 || workerCalls != 2 {
+		t.Fatalf("primaryCalls=%d workerCalls=%d, want 2 and 2", primaryCalls, workerCalls)
+	}
+}

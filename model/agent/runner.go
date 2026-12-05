@@ -135,9 +135,11 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// injecting them up front would change the prefix on every request and make
 	// the whole cached span unusable.
 	messages := make([]llm.Message, 0, len(req.Messages)+5)
+	agentSystemText := r.systemPrompt()
+	hasAgentSystem := strings.TrimSpace(agentSystemText) != ""
 	agentSystem := llm.Message{
 		Role:     llm.RoleSystem,
-		Content:  r.systemPrompt(),
+		Content:  agentSystemText,
 		Priority: llm.MessagePrioritySystem,
 	}
 	var volatile []llm.Message
@@ -227,7 +229,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		head := leadingSystemCount(req.Messages[:split])
 		anchorStart := trailingCallerSystemAnchorStart(req.Messages, max(head, stable+1), split)
 		messages = append(messages, req.Messages[:head]...)
-		messages = append(messages, agentSystem)
+		if hasAgentSystem {
+			messages = append(messages, agentSystem)
+		}
 		if contractMessage != nil {
 			messages = append(messages, *contractMessage)
 		}
@@ -237,14 +241,23 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		}
 		if stable >= 0 {
 			if stable < head {
-				stableCacheIndex = head
+				if hasAgentSystem {
+					stableCacheIndex = head
+				} else if head > 0 {
+					stableCacheIndex = head - 1
+				}
 			} else {
-				stableCacheIndex = stable + 1
+				stableCacheIndex = stable
+				if hasAgentSystem {
+					stableCacheIndex++
+				}
 				if contractMessage != nil {
 					stableCacheIndex++
 				}
 			}
-			messages[stableCacheIndex].CacheBreakpoint = true
+			if stableCacheIndex >= 0 && stableCacheIndex < len(messages) {
+				messages[stableCacheIndex].CacheBreakpoint = true
+			}
 		}
 		messages = append(messages, volatile...)
 		for index := anchorStart; index < split; index++ {
@@ -254,7 +267,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		}
 		messages = append(messages, req.Messages[split:]...)
 	} else {
-		messages = append(messages, agentSystem)
+		if hasAgentSystem {
+			messages = append(messages, agentSystem)
+		}
 		if contractMessage != nil {
 			messages = append(messages, *contractMessage)
 		}
@@ -497,9 +512,20 @@ run:
 		})
 		// 收尾这一步回来时同一个人又补了一句：答案还没发出去，带着补充重做这一步，
 		// 合成一份答案，不先发一条没看到补充的回复。下一圈开头会把补充接进上下文。
-		if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() && finalStep(resp, lastText, r.cfg.FinalizeFields...) {
+		isFinalStep := finalStep(resp, lastText, r.cfg.FinalizeFields...)
+		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 {
+			isFinalStep = true
+		}
+		if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() && isFinalStep {
 			interjectionRedos++
 			continue
+		}
+		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 {
+			text, silent, silentReason := parsePlainTextReplyOutput(lastText)
+			if silent {
+				return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: silentReason}, "silent")
+			}
+			return finish(text, "plain_text")
 		}
 		action, ok := parseAction(lastText, r.cfg.FinalizeFields...)
 		nativeToolCall := len(resp.ToolCalls) > 0
@@ -1159,7 +1185,7 @@ run:
 	})
 	markLoopCacheBreakpoint(messages, stableCacheIndex)
 	finalizationRequest := llm.GenerateRequest{Messages: messages}
-	if nativeProtocol {
+	if nativeProtocol && !r.cfg.PlainTextReplyMode {
 		// 故意不带其他工具，模型无法再开新工作；同时强制收尾工具，让这一轮的
 		// 结构由供应商的解码语法保证，而不是靠手写 JSON 信封。
 		finalizationRequest.Tools = []llm.ToolDefinition{finalizeToolDefinitionForConfig(r.cfg, imageTaskQueued)}
@@ -1209,6 +1235,13 @@ run:
 		})
 
 		break
+	}
+	if r.cfg.PlainTextReplyMode {
+		text, silent, silentReason := parsePlainTextReplyOutput(finalText)
+		if silent {
+			return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: silentReason}, finishReason)
+		}
+		return finish(text, finishReason)
 	}
 	if _, found := findFinalizeCall(resp.ToolCalls); found {
 		var sends []llm.ToolCall
@@ -1665,6 +1698,9 @@ func (r *Runner) dispatchAction(action llmAction) (llmAction, error) {
 func (r *Runner) systemPrompt() string {
 	if prompt := strings.TrimSpace(r.cfg.SystemPrompt); prompt != "" {
 		return prompt
+	}
+	if r.cfg.PlainTextReplyMode {
+		return ""
 	}
 	extensionsPrompt := RenderExtensionsPrompt(r.registry.Extensions())
 	hasTool := r.sharedToolPredicate()

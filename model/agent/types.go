@@ -140,6 +140,10 @@ type Config struct {
 	// 告诉模型这段没发出去、只有 send 会发；再写纯文本就当作 send 收尾。只给主回复开：
 	// 子任务和别的调用方要的正是 Runner 交回的那段文本。见 plainTextNotSentPrompt。
 	PlainTextNotSent bool `json:"-"`
+	// PlainTextReplyMode 开启纯文本直出模式：不注入 send 收尾工具，也不要求把日常回复
+	// 写进 send JSON；普通 Assistant 正文直接作为本轮回复，空正文或 <silent/> 按静默收尾。
+	// 若同时留空 SystemPrompt，则不再插入内置 Agent 协议系统消息，把上下文完全交给调用方控制。
+	PlainTextReplyMode bool `json:"-"`
 	// FinalizeFields 给 send 追加可选的字符串字段，模型在收尾时顺手填写，
 	// 值原样出现在 Response.FinalizeFields 里，由调用方决定怎么用（例如按关键词配一张
 	// 表情包）。让模型「多填一个字段」比让它先加载、再调用一个工具容易得多。

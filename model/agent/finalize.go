@@ -373,6 +373,9 @@ func (r *Runner) turnDefinitions(imagePending bool) []llm.ToolDefinition {
 		return nil
 	}
 	definitions = r.loader.filter(definitions)
+	if r.cfg.PlainTextReplyMode {
+		return definitions
+	}
 	return append(definitions, finalizeToolDefinitionForConfig(r.cfg, imagePending))
 }
 

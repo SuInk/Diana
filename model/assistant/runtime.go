@@ -4343,7 +4343,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		defer agentRegistry.Close()
 	}
 	agentActive := agentRegistry != nil
-	systemHead, systemTail := r.systemPromptPartsWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry)
+	var systemHead, systemTail string
+	if agentActive && chatGatewayActive(ctx, cfg) {
+		systemHead, systemTail = r.chatGatewaySystemPromptParts(event, pluginResponses, cfg, relationship)
+	} else {
+		systemHead, systemTail = r.systemPromptPartsWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry)
+	}
 	// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
 	// 【主人】只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面：
 	// 续接按「【」开头的行切段，后面紧跟新段，不会粘上随消息变的行。
@@ -5227,6 +5232,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	// 光在提示词里叮嘱不透露不够：工具在手，被追问两句模型还是会去查。
 	if modelDisclosedTo(cfg, relationship.toolScope().Owner) {
 		registry.Register(newDianaRuntimeModelTool(agentClient, event))
+	}
+	if chatGatewayActive(ctx, cfg) {
+		return r.runChatGatewayReply(ctx, replyerCtx, cfg, event, messages, agentCfg, registry, ownsRegistry)
 	}
 	agentRunner, err := agent.NewRunner(agentClient, agentCfg, registry)
 	if err != nil {
