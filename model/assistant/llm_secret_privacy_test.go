@@ -18,7 +18,6 @@ import (
 var (
 	testSecretKey = "sk-" + "proj-" + strings.Repeat("Ab3_xY9-", 19) + "upkA"
 	testIDCard    = "110105199003071239"
-	testBankCard  = "6222021000000005"
 	testPhone     = "13912340000"
 )
 
@@ -39,8 +38,8 @@ func (p *recordingSecretProvider) Generate(_ context.Context, req llm.GenerateRe
 	return p.reply(all.String()), nil
 }
 
-func newTestSecretPrivacyProvider(inner LLMProvider, local map[string]bool) *secretPrivacyProvider {
-	return &secretPrivacyProvider{provider: inner, salt: "test-salt", local: local, known: &secretContextRegistry{}}
+func newTestSecretPrivacyProvider(inner LLMProvider) *secretPrivacyProvider {
+	return &secretPrivacyProvider{provider: inner, salt: "test-salt", known: &secretContextRegistry{}}
 }
 
 // 线上：模型第二次重抄 164 位密钥时漏了一个字符，接口回 401。换成占位符后模型只抄
@@ -60,7 +59,7 @@ func TestSecretPrivacyRestoresExactValueForToolsAndMasksReply(t *testing.T) {
 			}},
 		}
 	}}
-	provider := newTestSecretPrivacyProvider(inner, nil)
+	provider := newTestSecretPrivacyProvider(inner)
 	response, err := provider.Generate(context.Background(), llm.GenerateRequest{Messages: []llm.Message{
 		{Role: llm.RoleSystem, Content: "你是助手"},
 		{Role: llm.RoleUser, Content: testSecretKey + " 帮忙测试下这个 apikey"},
@@ -88,8 +87,8 @@ func TestSecretPrivacyRestoresExactValueForToolsAndMasksReply(t *testing.T) {
 
 // 同一个值换哪都是同一个占位符，历史逐字不变，前缀缓存才能命中。
 func TestSecretPrivacyPlaceholderIsStable(t *testing.T) {
-	first := newSecretPrivacyScope("test-salt", nil, nil).protectText("key " + testSecretKey)
-	second := newSecretPrivacyScope("test-salt", nil, nil).protectText("又发了一次 " + testSecretKey)
+	first := newSecretPrivacyScope("test-salt", nil).protectText("key " + testSecretKey)
+	second := newSecretPrivacyScope("test-salt", nil).protectText("又发了一次 " + testSecretKey)
 	placeholder := secretmask.PlaceholderPattern.FindString(first)
 	if placeholder == "" || !strings.Contains(second, placeholder) {
 		t.Fatalf("placeholder changed between scopes: %q vs %q", first, second)
@@ -100,7 +99,7 @@ func TestSecretPrivacyPlaceholderIsStable(t *testing.T) {
 }
 
 func TestSecretPrivacyFindsPersonalDataAndSkipsLookalikes(t *testing.T) {
-	scope := newSecretPrivacyScope("test-salt", nil, nil)
+	scope := newSecretPrivacyScope("test-salt", nil)
 	text := strings.Join([]string{
 		"身份证 " + testIDCard,
 		"卡号 6222 0210 0000 0005",
@@ -129,7 +128,7 @@ func TestSecretPrivacyFindsPersonalDataAndSkipsLookalikes(t *testing.T) {
 // 「密码是 xxx」只能靠上下文认出来；同一个值出现在别处（工具输出、下一条命令）
 // 也得换成同一个占位符。
 func TestSecretPrivacyMasksContextSecretEverywhereInRequest(t *testing.T) {
-	scope := newSecretPrivacyScope("test-salt", nil, &secretContextRegistry{})
+	scope := newSecretPrivacyScope("test-salt", &secretContextRegistry{})
 	protected := scope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{
 		{Role: llm.RoleUser, Content: "数据库密码是 Hunter2pass"},
 		{Role: llm.RoleTool, Content: "mysql -pHunter2pass 连接成功；Hunter2pass"},
@@ -140,7 +139,7 @@ func TestSecretPrivacyMasksContextSecretEverywhereInRequest(t *testing.T) {
 		}
 	}
 	// 进程级名单记住了它：下一次请求里它单独出现也认得。
-	next := newSecretPrivacyScope("test-salt", nil, scope.known).protectText("结果：Hunter2pass")
+	next := newSecretPrivacyScope("test-salt", scope.known).protectText("结果：Hunter2pass")
 	if strings.Contains(next, "Hunter2pass") {
 		t.Fatalf("remembered secret not masked in a later request: %q", next)
 	}
@@ -148,7 +147,7 @@ func TestSecretPrivacyMasksContextSecretEverywhereInRequest(t *testing.T) {
 
 // Agent 回放上一轮的工具调用时，参数已经换回了原值，重新发给模型前要再换回去。
 func TestSecretPrivacyRemasksReplayedToolCalls(t *testing.T) {
-	scope := newSecretPrivacyScope("test-salt", nil, nil)
+	scope := newSecretPrivacyScope("test-salt", nil)
 	protected := scope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{{
 		Role: llm.RoleAssistant,
 		ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "host_access", Arguments: map[string]any{
@@ -161,38 +160,27 @@ func TestSecretPrivacyRemasksReplayedToolCalls(t *testing.T) {
 	}
 }
 
-// 说给人看的话：个人信息本会话里出现过的给原文，别处带进来的给掩码；send 工具的
-// 参数按回复处理，其余工具一律换回原值。
-func TestSecretPrivacyReplyRestoresOnlyLocalPersonalData(t *testing.T) {
-	scope := newSecretPrivacyScope("test-salt", map[string]bool{testPhone: true}, nil)
-	protected := scope.protectText("本群 " + testPhone + "，记忆里 " + testIDCard)
+// 说给人看的话：个人信息不管从哪来都给原文（联网搜到的电话、记忆里的号码以前被打成
+// 138****1234），密钥只给掩码；send 工具的参数按回复处理，其余工具一律换回原值。
+func TestSecretPrivacyReplyRestoresPersonalDataAndMasksSecrets(t *testing.T) {
+	scope := newSecretPrivacyScope("test-salt", nil)
+	protected := scope.protectText("搜到 " + testPhone + "，记忆里 " + testIDCard + "，密钥 " + testSecretKey)
 	reply := scope.restoreForReply(protected)
-	if !strings.Contains(reply, testPhone) {
-		t.Fatalf("local phone should be restored: %q", reply)
+	if !strings.Contains(reply, testPhone) || !strings.Contains(reply, testIDCard) {
+		t.Fatalf("personal data should be restored: %q", reply)
 	}
-	if strings.Contains(reply, testIDCard) || !strings.Contains(reply, "110"+secretmask.Marker+"1239") {
-		t.Fatalf("foreign id card should be masked: %q", reply)
+	if strings.Contains(reply, testSecretKey) || !strings.Contains(reply, secretmask.Mask(testSecretKey)) {
+		t.Fatalf("secret should be masked: %q", reply)
 	}
 	calls := scope.restoreToolCalls([]llm.ToolCall{
 		{Name: agent.FinalizeToolName, Arguments: map[string]any{"text": protected}},
 		{Name: "reminder", Arguments: map[string]any{"note": protected}},
 	})
-	if text := calls[0].Arguments["text"].(string); strings.Contains(text, testIDCard) {
+	if text := calls[0].Arguments["text"].(string); strings.Contains(text, testSecretKey) || !strings.Contains(text, testPhone) {
 		t.Fatalf("send text should follow the reply policy: %q", text)
 	}
-	if note := calls[1].Arguments["note"].(string); !strings.Contains(note, testIDCard) {
+	if note := calls[1].Arguments["note"].(string); !strings.Contains(note, testSecretKey) || !strings.Contains(note, testIDCard) {
 		t.Fatalf("other tools get the original value: %q", note)
-	}
-}
-
-func TestWithSecretPrivacyLocalCollectsConversationValues(t *testing.T) {
-	ctx := withSecretPrivacyLocal(context.Background(),
-		MessageEvent{RawMessage: "我手机 " + testPhone},
-		[]MessageEvent{{Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "卡 " + testBankCard}}}}},
-	)
-	local := secretPrivacyLocalFromContext(ctx)
-	if !local[testPhone] || !local[testBankCard] {
-		t.Fatalf("local values = %v", local)
 	}
 }
 
@@ -219,18 +207,18 @@ func TestMaskSecretsForTraceUsesModelPlaceholders(t *testing.T) {
 }
 
 // 记忆提取这类输出要存起来再用，换回原值；按回复规则给掩码的话，记忆里存的就是
-// 139****0000，以后问起来答不上。
+// sk-p****upkA，以后要用这个密钥时还原不出来。
 func TestSecretPrivacyDataPurposeRestoresFullText(t *testing.T) {
 	inner := &recordingSecretProvider{reply: func(request string) *llm.GenerateResponse {
-		return &llm.GenerateResponse{Text: "用户手机号是 " + secretmask.PlaceholderPattern.FindString(request)}
+		return &llm.GenerateResponse{Text: "用户的密钥是 " + secretmask.PlaceholderPattern.FindString(request)}
 	}}
-	provider := newTestSecretPrivacyProvider(inner, nil)
+	provider := newTestSecretPrivacyProvider(inner)
 	ctx := withLLMUsagePurpose(withLLMUsageContext(context.Background(), MessageEvent{}), PurposeMemoryExtract)
-	response, err := provider.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "我手机 " + testPhone}}})
+	response, err := provider.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "我的密钥 " + testSecretKey}}})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if response.Text != "用户手机号是 "+testPhone {
+	if response.Text != "用户的密钥是 "+testSecretKey {
 		t.Fatalf("memory output should keep the original value: %q", response.Text)
 	}
 }
@@ -239,9 +227,9 @@ func TestSecretPrivacyDataPurposeRestoresFullText(t *testing.T) {
 // 跟着变，历史缓存就断了。逗号隔开的两个证件号都要认出来。
 func TestSecretPrivacyKindIsDeterministicAndAdjacentValuesFound(t *testing.T) {
 	text := "api_key=" + testSecretKey + "\n证件 " + testIDCard + ",440304200111294567"
-	want := newSecretPrivacyScope("test-salt", nil, nil).protectText(text)
+	want := newSecretPrivacyScope("test-salt", nil).protectText(text)
 	for i := 0; i < 20; i++ {
-		if got := newSecretPrivacyScope("test-salt", nil, nil).protectText(text); got != want {
+		if got := newSecretPrivacyScope("test-salt", nil).protectText(text); got != want {
 			t.Fatalf("placeholders changed between runs:\n%s\n%s", want, got)
 		}
 	}
@@ -257,7 +245,7 @@ func TestSecretPrivacyKindIsDeterministicAndAdjacentValuesFound(t *testing.T) {
 // `,"remaining":2,"message":` 记入全局密码表，导致之后每次 send 工具结果 JSON 都被替换成坏串。
 func TestSecretPrivacyDoesNotCaptureJSONFragmentsAsContextSecrets(t *testing.T) {
 	registry := &secretContextRegistry{}
-	scope := newSecretPrivacyScope("test-salt", nil, registry)
+	scope := newSecretPrivacyScope("test-salt", registry)
 	poisonCandidate := `{"ok":true,"sent":"看下token:","remaining":2,"message":"已经发出去了，对方看得到。"}`
 	protected := scope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{
 		{Role: llm.RoleTool, Content: poisonCandidate},
@@ -269,14 +257,14 @@ func TestSecretPrivacyDoesNotCaptureJSONFragmentsAsContextSecrets(t *testing.T) 
 		t.Fatalf("JSON fragment leaked into global secret registry: %#v", remembered)
 	}
 	laterJSON := `{"ok":true,"sent":"看下记录 别真是Blonde（","remaining":2,"message":"已经发出去了，对方看得到。"}`
-	if got := newSecretPrivacyScope("test-salt", nil, registry).protectText(laterJSON); got != laterJSON {
+	if got := newSecretPrivacyScope("test-salt", registry).protectText(laterJSON); got != laterJSON {
 		t.Fatalf("subsequent interim JSON corrupted: %q", got)
 	}
 }
 
 func TestPrivacyPromptsAppendToLastLeadingSystemKeepingPersonaFirst(t *testing.T) {
 	idScope := newIdentityPrivacyScope()
-	secScope := newSecretPrivacyScope("salt", nil, nil)
+	secScope := newSecretPrivacyScope("salt", nil)
 	req := llm.GenerateRequest{Messages: []llm.Message{
 		{Role: llm.RoleSystem, Content: "# 内置默认\n你是 Diana"},
 		{Role: llm.RoleSystem, Content: "你是 Diana 的内置 Agent"},
