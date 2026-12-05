@@ -100,3 +100,63 @@ func TestTelegramUsernameOwnerCanChangeModel(t *testing.T) {
 		t.Fatal("display-name impostor changed model")
 	}
 }
+
+// 主人配成 @用户名时，主人本人一在 Telegram 上开口就把主人字段改写成数字 ID 落盘：
+// 用户名能改，改名以后旧配置对不上任何人；数字 ID 不变。
+func TestTelegramUsernameOwnerIsPinnedToNumericID(t *testing.T) {
+	saver := &testOwnerIDSaver{}
+	cfg := BotConfig{ID: "tg", Platform: PlatformTelegram, Enabled: true, OwnerID: "@Owner_Handle"}
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, saver, nil)
+	r.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+
+	// 只是同名昵称、或别人的消息，不改配置。
+	r.rememberTelegramOwnerID(MessageEvent{Kind: EventKindPrivate, ProfileID: "tg", Platform: PlatformTelegram, UserID: "55555", SenderName: "owner_handle", SenderUsername: "someone"})
+	if len(saver.owners) != 0 {
+		t.Fatalf("pinned from a non-owner message: %#v", saver.owners)
+	}
+
+	owner := MessageEvent{Kind: EventKindPrivate, ProfileID: "tg", Platform: PlatformTelegram, UserID: "77777", SenderUsername: "owner_handle"}
+	r.rememberTelegramOwnerID(owner)
+	if saver.owners["tg"] != "77777" {
+		t.Fatalf("saved owners = %#v", saver.owners)
+	}
+	if got := r.effectiveConfigForEvent(owner).OwnerID; got != "77777" {
+		t.Fatalf("runtime owner = %q, want numeric id", got)
+	}
+
+	// 改名以后照样是主人；别人抢注旧用户名也顶替不了。
+	renamed := owner
+	renamed.SenderUsername = "new_name"
+	if !r.effectiveConfigForEvent(renamed).IsOwnerEvent(renamed) {
+		t.Fatal("owner lost after renaming")
+	}
+	squatter := MessageEvent{Kind: EventKindPrivate, ProfileID: "tg", Platform: PlatformTelegram, UserID: "66666", SenderUsername: "owner_handle"}
+	if r.effectiveConfigForEvent(squatter).IsOwnerEvent(squatter) {
+		t.Fatal("new holder of the old username became owner")
+	}
+	r.rememberTelegramOwnerID(squatter)
+	if saver.owners["tg"] != "77777" {
+		t.Fatalf("pinned owner overwritten: %#v", saver.owners)
+	}
+}
+
+// 落盘失败时配置不变，内存里记下的 ID 照常可用，下次主人开口再试。
+func TestTelegramOwnerPinFailureKeepsUsername(t *testing.T) {
+	saver := &testOwnerIDSaver{fail: true}
+	cfg := BotConfig{ID: "tg", Platform: PlatformTelegram, Enabled: true, OwnerID: "owner_handle"}
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, saver, nil)
+	r.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	owner := MessageEvent{Kind: EventKindPrivate, ProfileID: "tg", Platform: PlatformTelegram, UserID: "77777", SenderUsername: "owner_handle"}
+	r.rememberTelegramOwnerID(owner)
+	if got := r.effectiveConfigForEvent(owner).OwnerID; got != "owner_handle" {
+		t.Fatalf("runtime owner changed without persisting: %q", got)
+	}
+	if id, ok := r.telegramOwnerID("tg", "owner_handle"); !ok || id != "77777" {
+		t.Fatalf("remembered id = %q, %v", id, ok)
+	}
+	saver.fail = false
+	r.rememberTelegramOwnerID(owner)
+	if saver.owners["tg"] != "77777" {
+		t.Fatalf("retry did not pin: %#v", saver.owners)
+	}
+}
