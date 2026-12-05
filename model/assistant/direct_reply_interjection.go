@@ -28,6 +28,28 @@ type directReplyInterjections struct {
 	active  *activeDirectReply
 	waves   int
 	r       *Runtime
+	// answered 是已经接进这一轮的补充（历史去重键）。它们以【用户在你处理期间发来的
+	// 补充】进了续接前缀，下一轮不该再作为历史行排到这一轮回复后面。
+	answered []string
+}
+
+// answeredKeys 返回已经接进这一轮的补充的历史去重键。
+func (j *directReplyInterjections) answeredKeys() []string {
+	if j == nil {
+		return nil
+	}
+	j.r.replyInterruptMu.Lock()
+	defer j.r.replyInterruptMu.Unlock()
+	return append([]string(nil), j.answered...)
+}
+
+// interjectionAnsweredKeys 取 Agent 运行期间接进来的补充的去重键；不是补充接入器时为空。
+func interjectionAnsweredKeys(interjections agent.Interjections) []string {
+	j, ok := interjections.(*directReplyInterjections)
+	if !ok {
+		return nil
+	}
+	return j.answeredKeys()
 }
 
 // startDirectReplyInterjections 在 Agent 运行期间开放补充接入，返回的函数结束后关闭。
@@ -74,6 +96,9 @@ func (j *directReplyInterjections) Take() []llm.Message {
 	j.pending = nil
 	for _, candidate := range taken {
 		*j.covered = max(*j.covered, candidate.Generation)
+		if key := messageHistoryDedupeKey(candidate.Event); key != "" {
+			j.answered = append(j.answered, key)
+		}
 	}
 	if len(taken) > 0 {
 		j.waves++

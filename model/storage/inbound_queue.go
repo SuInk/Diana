@@ -110,9 +110,10 @@ WHERE id = ? AND status = ?
 
 	createdAt := now.Format(time.RFC3339Nano)
 	historyResult, err := tx.ExecContext(ctx, `
-INSERT OR IGNORE INTO message_events (id, session, kind, group_id, user_id, message_id, sender_name, event_time, text, payload, created_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`, id, session, string(event.Kind), event.GroupID, event.UserID, event.MessageID, event.SenderName, event.Time, text, string(payload), createdAt)
+INSERT OR IGNORE INTO message_events (id, session, kind, group_id, user_id, message_id, sender_name, event_time, text, payload, created_at, context_generation)
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+contextGenerationForEventSQL+`)
+`, id, session, string(event.Kind), event.GroupID, event.UserID, event.MessageID, event.SenderName, event.Time, text, string(payload), createdAt,
+		contextGenerationEventTime(event.Time, now), session)
 	if err != nil {
 		return "", false, fmt.Errorf("persist inbound message history: %w", err)
 	}

@@ -266,6 +266,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 	if len(terms) == 0 {
 		return ""
 	}
+	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
 	loadCtx, cancel := context.WithTimeout(ctx, memoryCueFetchTimeout)
 	defer cancel()
 
@@ -312,6 +313,12 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		}
 		lexical, _, exactField := structuredMemoryLexicalScore(item, analysis, nil, len(items))
 		exactMatched := memoryCueExactFieldValue(item, exactField)
+		if selfNames[strings.ToLower(exactMatched)] {
+			// 有人 @ 机器人时查询文本里总带着它自己的名字，实体是「Diana」的记忆就每轮
+			// 精确命中：12-05 生产「Diana（12-05）：irony 询问一份 AI 基础设施产品简历」
+			// 几乎每轮都出现在线索里，和当前在聊的毫无关系。自己的名字不算命中。
+			exactMatched = ""
+		}
 		directHit := memoryCueDirectTermHit(item, terms)
 		// 必须命中经过停用词与弱虚词过滤后的实词（directHit）或有效实体（exactMatched），
 		// 避免未过滤停用词经 lexical 评分把无关旧摘要误拉进记忆线索；lexical 仅作排序加权。
@@ -406,15 +413,7 @@ func memoryCueDistinctTerms(text string, botName string, botAliases ...string) [
 	if len(rawTerms) == 0 {
 		return nil
 	}
-	ignoredNames := map[string]bool{}
-	if name := strings.ToLower(strings.TrimSpace(botName)); name != "" {
-		ignoredNames[name] = true
-	}
-	for _, alias := range botAliases {
-		if a := strings.ToLower(strings.TrimSpace(alias)); a != "" {
-			ignoredNames[a] = true
-		}
-	}
+	ignoredNames := memoryCueSelfNames(botName, botAliases...)
 	seen := map[string]bool{}
 	var out []string
 	for _, raw := range rawTerms {
@@ -446,6 +445,17 @@ func memoryCueDistinctTerms(text string, botName string, botAliases ...string) [
 	return out
 }
 
+// memoryCueSelfNames 是机器人自己的名字和唤醒别名（小写），它们不算记忆线索的命中词。
+func memoryCueSelfNames(botName string, botAliases ...string) map[string]bool {
+	names := map[string]bool{}
+	for _, name := range append([]string{botName}, botAliases...) {
+		if name = strings.ToLower(strings.TrimSpace(name)); name != "" {
+			names[name] = true
+		}
+	}
+	return names
+}
+
 // isWeakTwoCharCJKTerm 过滤以高频虚助词开头或结尾的 2 字中文切词碎片（如「在的」「不能」「是的」「我的」「人的」），
 // 避免日常闲聊里的虚词切片把不相关的旧摘要误拉进记忆线索。
 func isWeakTwoCharCJKTerm(runes []rune) bool {
@@ -467,6 +477,9 @@ func isMemoryCueStopTerm(term string) bool {
 		"这么", "那么", "应该", "可能", "一直", "已经", "自己", "别人", "大家", "我们", "你们", "他们", "她们", "这里", "那里", "哪里", "怎样", "多少", "几个",
 		"非常", "特别", "比较", "一般", "主要", "直接", "基本", "完全", "需要", "使用", "进行", "出现", "开始", "结束", "继续", "支持", "提供", "显示", "看到",
 		"东西", "问题", "时候", "地方", "办法", "情况", "结果", "网站", "网页", "链接", "消息", "内容", "时间", "功能", "系统", "软件", "工具", "模型", "回复", "聊天",
+		// 让机器人干活的动作词不是话题：12-05 生产有人 @ 一句「生图」，线索里注入了
+		// 主题带「生图」的另一个群的旧摘要（蟹堡王换图），就放在当前消息前面。
+		"生图", "画图", "作图", "出图", "改图", "修图", "识图", "搜图", "找图", "发图", "截图", "画画", "生成", "翻译", "总结", "搜索", "查查",
 		"什么意思", "what", "who", "how", "why", "the", "is", "are", "you", "for", "and", "not", "can", "all", "this", "that", "with", "from":
 		return true
 	default:

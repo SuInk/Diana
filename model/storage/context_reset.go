@@ -16,11 +16,59 @@ func (s *SQLiteStore) migrateContextHistory() error {
 		return err
 	}
 	has, err := s.hasColumn("message_events", "context_generation")
-	if err != nil || has {
+	if err != nil {
 		return err
 	}
-	_, err = s.db.Exec(`ALTER TABLE message_events ADD COLUMN context_generation INTEGER NOT NULL DEFAULT 0`)
-	return err
+	if !has {
+		if _, err := s.db.Exec(`ALTER TABLE message_events ADD COLUMN context_generation INTEGER NOT NULL DEFAULT 0`); err != nil {
+			return err
+		}
+	}
+	return s.repairContextGenerations()
+}
+
+// contextGenerationForEventSQL 是新写入的消息所属的上下文代：会话没清空过记 0；
+// 时间早于最近一次清空的记 -1，不进上下文；其余记当前代。两个占位符依次是消息时间
+// （Unix 秒，见 contextGenerationEventTime）和会话。
+//
+// 入站队列落库以前不写这一列，入站消息一律是默认的 0：会话一旦 /new 过（代数 ≥1），
+// 群友的发言就全被 ListContextMessageEvents 滤掉，提示词里只剩机器人自己的回复和
+// 进程内存里那一小段缓冲（2026-12-05 生产 group-1081572710 整份组装时历史为空）。
+const contextGenerationForEventSQL = `COALESCE((SELECT CASE WHEN ? < reset_at THEN -1 ELSE generation END FROM session_contexts WHERE session = ?), 0)`
+
+// contextGenerationEventTime 是和 reset_at 比较用的消息时间；没有时间的按落库时刻算。
+func contextGenerationEventTime(eventTime int64, now time.Time) int64 {
+	if eventTime > 0 {
+		return eventTime
+	}
+	return now.Unix()
+}
+
+// repairContextGenerations 修补两类错记的上下文代。一次性数据迁移，2026-12-06 加入，
+// 按仓库约定保留 6 个月：
+//   - reset_at 存成了 RFC3339 文本（生产上手工修数据留下的）。整数和文本比较时
+//     整数永远更小，之后写入的每条消息都被记成 -1、不进上下文。转回 Unix 秒。
+//   - 最近一次清空之后的消息记成了别的代：入站队列以前不写这一列（见
+//     contextGenerationForEventSQL），或者被上面那条文本 reset_at 记成 -1。
+//     清空之后到达的消息本来就属于当前代，改回来。清空之前的不动。
+func (s *SQLiteStore) repairContextGenerations() error {
+	if _, err := s.db.Exec(`
+UPDATE session_contexts
+SET reset_at = CAST(strftime('%s', reset_at) AS INTEGER)
+WHERE typeof(reset_at) = 'text' AND strftime('%s', reset_at) IS NOT NULL
+`); err != nil {
+		return fmt.Errorf("normalize context reset time: %w", err)
+	}
+	if _, err := s.db.Exec(`
+UPDATE message_events
+SET context_generation = (SELECT c.generation FROM session_contexts c WHERE c.session = message_events.session)
+WHERE session IN (SELECT session FROM session_contexts WHERE typeof(reset_at) = 'integer')
+  AND event_time > (SELECT c.reset_at FROM session_contexts c WHERE c.session = message_events.session)
+  AND context_generation != (SELECT c.generation FROM session_contexts c WHERE c.session = message_events.session)
+`); err != nil {
+		return fmt.Errorf("repair context generations: %w", err)
+	}
+	return nil
 }
 
 // ResetContextHistory starts a new prompt generation without deleting the chat
