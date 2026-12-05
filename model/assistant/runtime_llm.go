@@ -253,7 +253,7 @@ func (r *Runtime) runLLMProvider(ctx context.Context, run llmProviderRunFunc) (s
 func (r *Runtime) runLLMProviderForGroup(ctx context.Context, group string, run llmProviderRunFunc) (string, error) {
 	run = withEmojiSemanticsRun(run)
 	run = withDecisionOnlyNoticeRun(ctx, run)
-	run = withRouterReasoningFallbackRun(group, run)
+	run = withRouterReasoningFallbackRun(ctx, group, run)
 	run = r.withLLMIdentityPrivacyRun(ctx, run)
 	run = r.withLLMSecretPrivacyRun(ctx, run)
 	run = withDianaMarkupRun(run)
@@ -531,8 +531,8 @@ func (r *Runtime) runLLMRouterProviderOnce(ctx context.Context, run llmProviderR
 	return r.runLLMRouterProviderWithRetry(ctx, false, run)
 }
 
-// routerReasoningEffortFallback 给回复关键路径上的判定与辅助调用（intent / reply_assist）
-// 兜底低思考强度：路由或提供商明确设了档位时仍按配置走，都没设时不再落到推理模型默认的
+// routerReasoningEffortFallback 给回复关键路径上的判定与辅助调用（意图识别，以及
+// replyPathPurposes 里回复前同步跑的用途）兜底低思考强度：路由或提供商明确设了档位时仍按配置走，都没设时不再落到推理模型默认的
 // 高思考档（线上 proactive_reply_router / reply_send_audit / direct_reply_topic 曾耗时 20～120 秒）。
 const routerReasoningEffortFallback = "low"
 
@@ -548,8 +548,8 @@ func (p *reasoningFallbackLLMProvider) Generate(ctx context.Context, req llm.Gen
 	return p.provider.Generate(ctx, req)
 }
 
-func withRouterReasoningFallbackRun(group string, run llmProviderRunFunc) llmProviderRunFunc {
-	if group != llm.GroupIntent && group != llm.GroupReplyAssist {
+func withRouterReasoningFallbackRun(ctx context.Context, group string, run llmProviderRunFunc) llmProviderRunFunc {
+	if group != llm.GroupIntent && !replyPathPurposes[llmUsagePurposeFromContext(ctx)] {
 		return run
 	}
 	return func(provider LLMProvider) (string, error) {
@@ -568,7 +568,7 @@ func (r *Runtime) runLLMRouterProviderWithRetry(ctx context.Context, retryTransi
 	}
 	run = withEmojiSemanticsRun(run)
 	run = withDecisionOnlyNoticeRun(ctx, run)
-	run = withRouterReasoningFallbackRun(group, run)
+	run = withRouterReasoningFallbackRun(ctx, group, run)
 	run = r.withLLMIdentityPrivacyRun(ctx, run)
 	run = r.withLLMSecretPrivacyRun(ctx, run)
 	run = withDianaMarkupRun(run)

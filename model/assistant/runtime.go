@@ -5517,12 +5517,12 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 		req.Messages = mode.replaceImageParts(ctx, req.Messages)
 	}
 	// 工具中途带回的图也照样交给对话模型；只有语音还要走多模态那条路由。
-	// 联网细节复核只做证据核对，优先走回复辅助分组（未单独绑定时仍自动回落到对话分组）。
+	// 联网细节复核只做证据核对，优先走后台生成分组（未单独绑定时仍自动回落到对话分组）。
 	group := llm.GroupChat
 	if messagesContainAudio(req.Messages) {
 		group = llm.GroupVision
 	} else if llm.CallPurpose(ctx) == agent.ResearchDetailReviewPurpose {
-		group = llm.GroupReplyAssist
+		group = llm.GroupBackground
 	}
 	provider, err := p.providerForGroup(group)
 	if err != nil {

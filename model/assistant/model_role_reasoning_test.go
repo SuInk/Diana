@@ -96,13 +96,16 @@ func (p *captureReasoningProvider) Generate(_ context.Context, req llm.GenerateR
 	return &llm.GenerateResponse{Text: `{"ok":true}`}, nil
 }
 
-func TestRouterAndReplyAssistDefaultToLowReasoningFallback(t *testing.T) {
+// 意图识别和回复前同步跑的旁路调用没设思考强度时按低档兜底；同在后台生成里、
+// 回复之外异步跑的记忆抽取不受影响。
+func TestRouterAndReplyPathDefaultToLowReasoningFallback(t *testing.T) {
 	provider := &captureReasoningProvider{}
 	r := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 
-	for _, purpose := range []string{PurposeProactiveReplyRouter, PurposeReplySendAudit, PurposeDirectReplyTopic} {
+	purposes := []string{PurposeProactiveReplyRouter, PurposeReplySendAudit, PurposeDirectReplyTopic, PurposeMemoryExtract}
+	for _, purpose := range purposes {
 		ctx := withLLMUsagePurpose(context.Background(), purpose)
 		if _, err := r.runLLMRouterProviderOnce(ctx, func(client LLMProvider) (string, error) {
 			resp, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "ping"}}})
@@ -114,12 +117,16 @@ func TestRouterAndReplyAssistDefaultToLowReasoningFallback(t *testing.T) {
 			t.Fatalf("%s error: %v", purpose, err)
 		}
 	}
-	if len(provider.seen) != 3 {
-		t.Fatalf("seen = %d, want 3", len(provider.seen))
+	if len(provider.seen) != len(purposes) {
+		t.Fatalf("seen = %d, want %d", len(provider.seen), len(purposes))
 	}
 	for i, req := range provider.seen {
-		if req.ReasoningEffortFallback != routerReasoningEffortFallback {
-			t.Fatalf("call %d fallback = %q, want %q", i, req.ReasoningEffortFallback, routerReasoningEffortFallback)
+		want := routerReasoningEffortFallback
+		if purposes[i] == PurposeMemoryExtract {
+			want = ""
+		}
+		if req.ReasoningEffortFallback != want {
+			t.Fatalf("%s fallback = %q, want %q", purposes[i], req.ReasoningEffortFallback, want)
 		}
 	}
 }
