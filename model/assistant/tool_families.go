@@ -77,11 +77,11 @@ func socialToolFamily() agent.ToolFamily {
 func workToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaWorkFamilyName,
-		Description: "派发同步调研子代理、后台长任务/脚本作业，或查看 schedule 提醒订阅、后台任务与工具调用状态。",
+		Description: "派发同步调研子代理、后台长任务/脚本作业（等对面落子、等构建这类外部状态也用 job 轮询，到了自动回流），或查看 schedule 提醒订阅、后台任务与工具调用状态。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "subtask", Tool: dianaSubtaskToolName, Summary: "发起同步并行分析、调研或子代理任务"},
 			{Action: "task", Tool: dianaBackgroundTaskToolName, Summary: "启动、查看、消息交互或取消带模型的后台长任务"},
-			{Action: "job", Tool: dianaBackgroundJobToolName, Summary: "启动零模型异步 JavaScript 后台脚本作业"},
+			{Action: "job", Tool: dianaBackgroundJobToolName, Summary: "启动零模型异步 JavaScript 后台脚本作业；等外部状态时在脚本里循环查询，没到就 tools.bash 跑 sleep 再查"},
 			{Action: "status", Tool: "tasks", Summary: "查看提醒、订阅、后台任务及近期工具调用状态"},
 		},
 	}

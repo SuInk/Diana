@@ -183,6 +183,10 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 		t.Fatalf("chat gateway head should guide search(action=recall) and search(action=image): %q", headCross)
 	}
 	_, tailA := rt.chatGatewaySystemPromptParts(eventA, nil, cfg, RelationshipPolicy{})
+	// 「没调工具不许说已设好」放在紧挨当前消息的 tail：放进 head 的 <rules> 在回放里几乎不起作用。
+	if !strings.Contains(tailA, "本轮必须有工具结果确认") || strings.Contains(headA, "本轮必须有工具结果确认") {
+		t.Fatalf("claim reminder must live in the tail only: head=%q tail=%q", headA, tailA)
+	}
 	if strings.Contains(tailA, "【当前心情】") {
 		t.Fatalf("chat gateway tail should not inject mood instruction block: %q", tailA)
 	}

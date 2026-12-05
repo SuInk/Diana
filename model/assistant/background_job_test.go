@@ -134,3 +134,25 @@ func TestBackgroundJobFailureHandoffAndCancelAndConcurrencyLimit(t *testing.T) {
 		return false
 	})
 }
+
+// job 是等外部状态（对面落子、构建跑完）的正规出口：描述里要教会模型在脚本里
+// 用 bash sleep 隔一段再查，到了再 return 回流，而不是在主会话里一轮轮空等。
+func TestBackgroundJobDescriptionTeachesPollingWithBashSleep(t *testing.T) {
+	tool := newDianaBackgroundJobTool(nil, MessageEvent{})
+	for _, want := range []string{"等外部状态", `tools.bash({command: "sleep`, "return", "回流主会话"} {
+		if !strings.Contains(tool.Description(), want) {
+			t.Fatalf("job description missing %q: %s", want, tool.Description())
+		}
+	}
+	// 按需目录里显示的是 work 族那一行（族定位 + 动作名），job 自己的说明进不去：
+	// 「等外部状态用 job」必须写在族定位里，模型才会在目录里看到它。
+	work := workToolFamily()
+	if !strings.Contains(work.Description, "外部状态") || !strings.Contains(work.Description, "job") {
+		t.Fatalf("work family description does not route waiting to job: %s", work.Description)
+	}
+	for _, member := range work.Members {
+		if member.Action == "job" && !strings.Contains(member.Summary, "sleep") {
+			t.Fatalf("job member summary missing polling usage: %s", member.Summary)
+		}
+	}
+}
