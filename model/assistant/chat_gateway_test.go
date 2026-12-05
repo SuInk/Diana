@@ -188,7 +188,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "use_tool") {
 		t.Fatalf("head missing use_tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"System rules:", "search", "chat_history", "relationship", "memory", "history_media", "Never call use_tool to send a regular chat reply", `<reply id="MESSAGE_ID"/>`} {
+	for _, wantHint := range []string{"Rules:", "send(...)", "never call use_tool to send a regular chat reply", `<reply id="MSG_ID"/>`, "<silent/>"} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -200,7 +200,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	offCfg := cfg
 	offCfg.ReplyReferenceMode = ReplyDecorationOff
 	headOff, _ := rt.chatGatewaySystemPromptParts(eventA, nil, offCfg, RelationshipPolicy{})
-	if strings.Contains(headOff, `<reply id="MESSAGE_ID"/>`) {
+	if strings.Contains(headOff, `<reply id="MSG_ID"/>`) {
 		t.Fatalf("reply_reference_mode=off should not advertise <reply id=.../>: %q", headOff)
 	}
 	for _, bloat := range []string{"内置 Agent", "【可用贴纸目录】", "<tool_guidelines>"} {
@@ -857,5 +857,110 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 	}
 	if replyTo := replyToSlot.take(); replyTo != "10001" {
 		t.Fatalf("replyTo = %q, want 10001", replyTo)
+	}
+}
+
+func TestChatGatewayCompactSystemPromptAndPrivacyNotices(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.Name = "Diana"
+	cfg.BotAccount = "10000"
+	cfg.GroupTriggers = []string{"嘉然", "然然"}
+	cfg.Enabled = true
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	cfg.LLMIdentityMaskingEnabled = boolPointer(true)
+	cfg.LLMSecretMaskingEnabled = boolPointer(true)
+	cfg.ReplyReferenceMode = ReplyDecorationAuto
+
+	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "hi", ToMe: true}
+
+	head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+	if strings.Contains(head, "chat_history for past messages") || strings.Contains(head, "history_media for past images") {
+		t.Fatalf("chat gateway head should not duplicate tool catalog: %q", head)
+	}
+	for _, want := range []string{"send(...)", `<reply id="MSG_ID"/>`, "<silent/>", "use_tool"} {
+		if !strings.Contains(head, want) {
+			t.Fatalf("chat gateway head missing %q: %q", want, head)
+		}
+	}
+
+	var captured llm.GenerateRequest
+	captureProvider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, _ int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			captured = req
+			return &llm.GenerateResponse{Model: "k3", Text: "ok"}, nil
+		},
+	}
+	ctx := rt.withIdentityPrivacyContext(context.Background(), event, nil)
+	run := func(provider LLMProvider) (string, error) {
+		resp, err := provider.Generate(ctx, llm.GenerateRequest{
+			Messages: []llm.Message{
+				{Role: llm.RoleSystem, Content: head, Priority: llm.MessagePrioritySystem},
+				{Role: llm.RoleUser, Content: "hello", Priority: llm.MessagePriorityCurrent},
+			},
+		})
+		if err != nil {
+			return "", err
+		}
+		return resp.Text, nil
+	}
+	wrapped := rt.withLLMSecretPrivacyRun(ctx, rt.withLLMIdentityPrivacyRun(ctx, run))
+	if _, err := wrapped(captureProvider); err != nil {
+		t.Fatalf("wrapped privacy run failed: %v", err)
+	}
+	sysMsg := captured.Messages[0].Content
+	if !strings.Contains(sysMsg, "Privacy proxy:") || !strings.Contains(sysMsg, "ID proxy:") {
+		t.Fatalf("expected compact English privacy notices in chat gateway mode, got: %q", sysMsg)
+	}
+	if strings.Contains(sysMsg, "【敏感信息隐私代理】") || strings.Contains(sysMsg, "【会话标识隐私代理】") {
+		t.Fatalf("chat gateway mode should not inject verbose Chinese privacy notices: %q", sysMsg)
+	}
+}
+
+func TestChatGatewayRejectsTruncatedMarkupReply(t *testing.T) {
+	for _, raw := range []string{`<reply id="m_`, `<diana-quote id="m_abc`, `<message`, `<send`, `<silent`} {
+		if !isChatGatewayTruncatedMarkupOnly(raw) {
+			t.Fatalf("isChatGatewayTruncatedMarkupOnly(%q) = false, want true", raw)
+		}
+		if got := chatGatewayNormalizeReply(raw); got != "" {
+			t.Fatalf("chatGatewayNormalizeReply(%q) = %q, want empty", raw, got)
+		}
+	}
+	for _, valid := range []string{`<reply id="m_123"/>你好`, `<silent/>`, `你好呀`} {
+		if isChatGatewayTruncatedMarkupOnly(valid) {
+			t.Fatalf("isChatGatewayTruncatedMarkupOnly(%q) = true, want false", valid)
+		}
+	}
+
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.Name = "嘉然"
+	cfg.BotAccount = "10000"
+	cfg.Enabled = true
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	cfg.ReplyReferenceMode = ReplyDecorationAuto
+
+	provider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, _ int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			return &llm.GenerateResponse{Model: "k3", Text: `<reply id="m_`}, nil
+		},
+	}
+	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "hi", ToMe: true}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "You are Diana.", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleUser, Content: "hi", Priority: llm.MessagePriorityCurrent},
+	}
+	reply, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, agent.NewToolRegistry())
+	if err == nil || reply != "" {
+		t.Fatalf("expected truncated markup error and empty reply, got reply=%q err=%v", reply, err)
+	}
+	var silentErr *modelSilentFinishError
+	if errors.As(err, &silentErr) {
+		t.Fatalf("truncated markup error should not be misclassified as silent finish: %v", err)
 	}
 }

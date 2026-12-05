@@ -336,7 +336,7 @@
                     </div>
                     <div v-if="subtaskTraceOpen[task.task_id]" class="debug-trace-panel subtask-debug-panel">
                       <div v-if="traceLoading[event.id]" class="debug-trace-empty muted">正在读取调试记录</div>
-                      <div v-else-if="!subtaskTraceSteps(event.id, task.task_id).length" class="debug-trace-empty muted">{{ traceEmptyReason[event.id] || "此子任务暂无调试记录。需在任务执行前开启调试记录；旧记录无法补回。" }}</div>
+                      <div v-else-if="!subtaskTraceSteps(event.id, task.task_id).length" class="debug-trace-empty muted">{{ subtaskTraceEmptyMessage(event, task) }}</div>
                   <ol v-else class="debug-trace-list">
                     <li v-for="(step, index) in visibleTraceSteps(subtaskTraceSteps(event.id, task.task_id))" :key="step.id" class="debug-trace-step">
                       <div class="debug-step-header">
@@ -1775,6 +1775,16 @@ function subtaskPhaseLabel(task: AssistantEventSubtask): string {
     default:
       return task.phase || "进行中";
   }
+}
+
+function subtaskTraceEmptyMessage(event: AssistantEventDetail, task: AssistantEventSubtask): string {
+  if (task.phase === "queued") {
+    return "子任务排队中，开始执行并完成请求后会显示调试记录。";
+  }
+  if (task.phase === "running") {
+    return "子任务正在执行中，等待模型返回后会显示调试记录。";
+  }
+  return traceEmptyReason.value[event.id] || "此子任务暂无调试记录。需在任务执行前开启调试记录；旧记录无法补回。";
 }
 
 function subtaskClass(task: AssistantEventSubtask): string {
