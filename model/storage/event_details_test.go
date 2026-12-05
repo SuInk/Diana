@@ -1341,7 +1341,7 @@ func TestListInboundEventDetailsScopesTokensByProfileAndCollisionSafeMessageID(t
 	}
 }
 
-func TestListInboundEventDetailsCountsParkedProactiveGeneratingAsPending(t *testing.T) {
+func TestListInboundEventDetailsSplitsParkedProactiveQueuedAndGenerating(t *testing.T) {
 	ctx := context.Background()
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "parked-pending.db"))
 	if err != nil {
@@ -1369,7 +1369,7 @@ func TestListInboundEventDetailsCountsParkedProactiveGeneratingAsPending(t *test
 	if err := store.CompleteInboundEvent(ctx, id, "worker-1", parkedProactiveRouteOutcome); err != nil {
 		t.Fatal(err)
 	}
-	// 防抖批评中目标、进入 Agent 生成前记为 decision=pending。
+	// 刚挂进接话评分等待批、还没评：decision=pending，算「等待处理」。
 	if err := store.RecordInboundEventAudit(ctx, assistant.EventRecord{
 		Kind:      assistant.EventKindGroup,
 		GroupID:   "g1",
@@ -1377,6 +1377,26 @@ func TestListInboundEventDetailsCountsParkedProactiveGeneratingAsPending(t *test
 		MessageID: "m-parked",
 		Outcome:   parkedProactiveRouteOutcome,
 		Decision:  "pending",
+		Reason:    "排队等接话判断：等群里安静下来，和前后几条一起判断一次要不要接话。评完这里会换成结论",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := store.ListInboundEventDetails(ctx, InboundEventQuery{Since: now.Add(-time.Hour), Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued.Total != 1 || queued.Pending != 1 || queued.Processing != 0 || queued.NotReplied != 0 {
+		t.Fatalf("counts while queued = %+v, want total/pending/processing/not 1/1/0/0", queued)
+	}
+
+	// 评中目标、进入 Agent 生成前记为 decision=processing，算「处理中」。
+	if err := store.RecordInboundEventAudit(ctx, assistant.EventRecord{
+		Kind:      assistant.EventKindGroup,
+		GroupID:   "g1",
+		UserID:    "u1",
+		MessageID: "m-parked",
+		Outcome:   parkedProactiveRouteOutcome,
+		Decision:  "processing",
 		Reason:    "已通过接话评分，正在生成回复",
 	}); err != nil {
 		t.Fatal(err)
@@ -1386,15 +1406,15 @@ func TestListInboundEventDetailsCountsParkedProactiveGeneratingAsPending(t *test
 	if err != nil {
 		t.Fatal(err)
 	}
-	if page.Total != 1 || page.Pending != 1 || page.NotReplied != 0 || page.Replied != 0 {
-		t.Fatalf("counts during generation = %+v, want total/pending/not/replied 1/1/0/0", page)
+	if page.Total != 1 || page.Processing != 1 || page.Pending != 0 || page.NotReplied != 0 || page.Replied != 0 {
+		t.Fatalf("counts during generation = %+v, want total/processing/pending/not/replied 1/1/0/0/0", page)
 	}
-	pendingPage, err := store.ListInboundEventDetails(ctx, InboundEventQuery{Since: now.Add(-time.Hour), Limit: 10, Result: InboundEventResultPending})
+	processingPage, err := store.ListInboundEventDetails(ctx, InboundEventQuery{Since: now.Add(-time.Hour), Limit: 10, Result: InboundEventResultProcessing})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pendingPage.Events) != 1 || pendingPage.Events[0].MessageID != "m-parked" || pendingPage.Events[0].Decision != "pending" {
-		t.Fatalf("pending filter events = %#v", pendingPage.Events)
+	if len(processingPage.Events) != 1 || processingPage.Events[0].MessageID != "m-parked" || processingPage.Events[0].Decision != "processing" {
+		t.Fatalf("processing filter events = %#v", processingPage.Events)
 	}
 	notRepliedPage, err := store.ListInboundEventDetails(ctx, InboundEventQuery{Since: now.Add(-time.Hour), Limit: 10, Result: InboundEventResultNotReplied})
 	if err != nil {

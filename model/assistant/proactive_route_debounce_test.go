@@ -205,6 +205,10 @@ func TestProactiveRouteParkMergesBurstIntoOneRoute(t *testing.T) {
 	if got := len(provider.requestsSnapshot()); got != 0 {
 		t.Fatalf("还在等待窗口里就评分了：%d", got)
 	}
+	// 排队等评分的占位算「等待处理」，不能记成「未回复」。
+	if record := latestEventRecord(runtime, "message-1"); record.Decision != "pending" || !strings.Contains(record.Reason, "排队等接话判断") {
+		t.Fatalf("等待批占位应记成 pending：%+v", record)
+	}
 	if got := waitRouterCalls(provider, 1, 3*time.Second); got != 1 {
 		t.Fatalf("router calls=%d, want 1", got)
 	}
@@ -580,15 +584,15 @@ func TestFlushProactiveRouteParkRebindsTraceProgressOutboundAndPendingOnBurstTar
 	if len(m1Records) == 0 || m1Records[len(m1Records)-1].Outcome != "replied_proactive" {
 		t.Fatalf("m1 records = %#v, want final replied_proactive", m1Records)
 	}
-	sawPending := false
+	sawProcessing := false
 	for _, rec := range m1Records {
-		if rec.Outcome == "merged_into_backlog_turn" && rec.Decision == "pending" && strings.Contains(rec.Reason, "正在生成回复") {
-			sawPending = true
+		if rec.Outcome == "merged_into_backlog_turn" && rec.Decision == "processing" && strings.Contains(rec.Reason, "正在生成回复") {
+			sawProcessing = true
 			break
 		}
 	}
-	if !sawPending {
-		t.Fatalf("m1 should emit pending progress record before final reply, got: %#v", m1Records)
+	if !sawProcessing {
+		t.Fatalf("m1 should emit processing progress record before final reply, got: %#v", m1Records)
 	}
 
 	// 检查调试轨迹：批尾 m2 只记录自己的收件与路由器调用；真正回复的 m1 必须拿到切换节点和 reply 模型轨迹，不能漏到 m2 名下。

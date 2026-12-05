@@ -1971,7 +1971,7 @@ async function toggleTrace(event: AssistantEventDetail): Promise<void> {
   }
   traceOpen.value = { ...traceOpen.value, [event.id]: true };
   // 还在处理的消息，调用链每跑一步都在变长，收起再展开得重新读，不能拿第一次的缓存。
-  if (traceLoaded.value[event.id] && event.decision !== "pending") return;
+  if (traceLoaded.value[event.id] && event.decision !== "pending" && !isProcessingEvent(event)) return;
   await fetchTrace(event, !traceLoaded.value[event.id]);
 }
 

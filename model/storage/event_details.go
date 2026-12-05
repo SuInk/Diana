@@ -190,9 +190,9 @@ const (
 	inboundEventRepliedCondition    = `(i.status = 'done' AND ((COALESCE(i.outcome, '') = 'error_replied' AND COALESCE(i.delivery_stage, '') IN ('acknowledged', 'echo_persisted')) OR (COALESCE(i.outcome, '') != 'error_replied' AND (COALESCE(i.decision, '') = 'replied' OR (COALESCE(i.decision, '') = '' AND (COALESCE(i.outcome, '') = 'replied' OR COALESCE(i.outcome, '') LIKE 'replied_%'))))))`
 	inboundEventErrorCondition      = `(i.status = 'done' AND NOT ` + inboundEventRepliedCondition + ` AND (COALESCE(i.decision, '') = 'error' OR COALESCE(i.outcome, '') IN ('error_send_unconfirmed', 'processing_error', 'dropped_outbound_delivery', 'dropped_outbound_unconfirmed', 'dropped_send_rejected', 'dropped_retries_exhausted') OR (COALESCE(i.outcome, '') = 'error_replied' AND COALESCE(i.delivery_stage, '') NOT IN ('acknowledged', 'echo_persisted')) OR (COALESCE(i.decision, '') = '' AND (NULLIF(TRIM(i.processing_error), '') IS NOT NULL OR NULLIF(TRIM(i.last_error), '') IS NOT NULL))))`
 	inboundEventNoticeCondition     = `(i.status = 'done' AND COALESCE(i.decision, '') = 'notice')`
-	inboundEventProcessingCondition = `(i.status = 'processing')`
+	inboundEventProcessingCondition = `(i.status = 'processing' OR (i.status = 'done' AND COALESCE(i.decision, '') = 'processing'))`
 	inboundEventPendingCondition    = `((i.status != 'done' AND i.status != 'processing') OR (i.status = 'done' AND COALESCE(i.decision, '') = 'pending'))`
-	inboundEventNotRepliedCondition = `(i.status = 'done' AND COALESCE(i.decision, '') != 'pending' AND NOT ` + inboundEventRepliedCondition + ` AND NOT ` + inboundEventErrorCondition + ` AND NOT ` + inboundEventNoticeCondition + `)`
+	inboundEventNotRepliedCondition = `(i.status = 'done' AND COALESCE(i.decision, '') NOT IN ('pending', 'processing') AND NOT ` + inboundEventRepliedCondition + ` AND NOT ` + inboundEventErrorCondition + ` AND NOT ` + inboundEventNoticeCondition + `)`
 )
 
 // ParseInboundEventResultFilter accepts only the stable result categories

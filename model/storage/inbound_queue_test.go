@@ -1624,8 +1624,32 @@ func TestReleaseInboundLeasesSettlesInterruptedParkedProactiveReplies(t *testing
 		UserID:    event.UserID,
 		MessageID: event.MessageID,
 		Outcome:   parkedProactiveRouteOutcome,
-		Decision:  "pending",
+		Decision:  "processing",
 		Reason:    "已通过接话评分，正在生成回复",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 另一条还在等待批里排队等评分（pending），重启后同样不会再评。
+	queued := inboundTestEvent("m-queued", "还在排队等评分就重启", time.Now().Unix())
+	queuedID, inserted, err := store.EnqueueInboundEvent(ctx, "group:100", queued)
+	if err != nil || !inserted {
+		t.Fatalf("enqueue queued inserted=%v err=%v", inserted, err)
+	}
+	if _, ok, err := store.ClaimNextInboundEvent(ctx, "worker-1", time.Now().Add(time.Minute)); err != nil || !ok {
+		t.Fatalf("claim queued ok=%v err=%v", ok, err)
+	}
+	if err := store.CompleteInboundEvent(ctx, queuedID, "worker-1", parkedProactiveRouteOutcome); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordInboundEventAudit(ctx, assistant.EventRecord{
+		Kind:      queued.Kind,
+		GroupID:   queued.GroupID,
+		UserID:    queued.UserID,
+		MessageID: queued.MessageID,
+		Outcome:   parkedProactiveRouteOutcome,
+		Decision:  "pending",
+		Reason:    "排队等接话判断",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -1638,8 +1662,8 @@ func TestReleaseInboundLeasesSettlesInterruptedParkedProactiveReplies(t *testing
 	if err := store.db.QueryRowContext(ctx, `SELECT decision, decision_reason FROM inbound_events WHERE id = ?`, id).Scan(&decision, &reason); err != nil {
 		t.Fatal(err)
 	}
-	if decision != "pending" {
-		t.Fatalf("worker-scoped release altered decision = %q, want pending", decision)
+	if decision != "processing" {
+		t.Fatalf("worker-scoped release altered decision = %q, want processing", decision)
 	}
 
 	// 启动全量恢复（leaseOwner == ""）时，应把上次进程退出前挂在「处理中」的防抖主动回复结清。
@@ -1649,7 +1673,13 @@ func TestReleaseInboundLeasesSettlesInterruptedParkedProactiveReplies(t *testing
 	if err := store.db.QueryRowContext(ctx, `SELECT decision, decision_reason FROM inbound_events WHERE id = ?`, id).Scan(&decision, &reason); err != nil {
 		t.Fatal(err)
 	}
-	if decision != "not_replied" || !strings.Contains(reason, "进程重启") {
+	if decision != "not_replied" || !strings.Contains(reason, "生成期间进程重启") {
 		t.Fatalf("startup recovery = decision:%q reason:%q, want not_replied with restart reason", decision, reason)
+	}
+	if err := store.db.QueryRowContext(ctx, `SELECT decision, decision_reason FROM inbound_events WHERE id = ?`, queuedID).Scan(&decision, &reason); err != nil {
+		t.Fatal(err)
+	}
+	if decision != "not_replied" || !strings.Contains(reason, "等待接话判断期间进程重启") {
+		t.Fatalf("startup recovery queued = decision:%q reason:%q, want not_replied with queued restart reason", decision, reason)
 	}
 }
