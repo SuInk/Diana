@@ -117,3 +117,52 @@ func TestReplyQuoteCandidatesSkipStickerOnlyFollowUp(t *testing.T) {
 		t.Fatalf("anchor = %q, want the latest worded follow-up %q", got, follow.MessageID)
 	}
 }
+
+// 生产 2026-12-06：「@Diana 你先获取头像再那个」之后，同一人 12 秒内对别人说「哦你们
+// 一个学校的」，按快速追发并进这一轮。回复讲的是头像，引用该挂在 @ 机器人那条上。
+func TestReplyAnchorPrefersMessageAddressedToBot(t *testing.T) {
+	withFastSendTiming(t)
+	r, channel := replyAnchorTestRuntime(ReplyDecorationOn)
+	root := directedGroupMessage("20001", "user", "你先获取头像再那个")
+	root.Time = 100
+	ctx, finish := r.beginDirectReply(context.Background(), root)
+	t.Cleanup(finish)
+	aside := MessageEvent{
+		Kind: EventKindGroup, GroupID: root.GroupID, UserID: root.UserID, MessageID: "20002", Time: 112,
+		RawMessage: "哦你们一个学校的",
+		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "哦你们一个学校的"}}},
+	}
+	if _, merged := r.mergeIntoActiveDirectReply(ctx, aside, aside.RawMessage); !merged {
+		t.Fatal("aside not merged")
+	}
+	if got := r.replyAnchorEvent(ctx, root).MessageID; got != root.MessageID {
+		t.Fatalf("anchor = %q, want the message addressed to the bot %q", got, root.MessageID)
+	}
+	if err := r.send(ctx, root, "已经拿到头像了，正在重新合成"); err != nil {
+		t.Fatalf("send() error = %v", err)
+	}
+	if len(channel.sent) != 1 || channel.sent[0].ReplyMessageID != root.MessageID {
+		t.Fatalf("reply should quote the request addressed to the bot: %#v", channel.sent)
+	}
+}
+
+// 几条都没找机器人（主动接话后连发点评）时，仍挂最晚一条。
+func TestReplyAnchorKeepsLatestWhenNoneAddressBot(t *testing.T) {
+	r, _ := replyAnchorTestRuntime(ReplyDecorationOn)
+	plain := func(id, text string, at int64) MessageEvent {
+		return MessageEvent{
+			Kind: EventKindGroup, GroupID: "123456", UserID: "user", MessageID: id, Time: at, RawMessage: text,
+			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
+		}
+	}
+	root := plain("30001", "我听到了", 100)
+	ctx, finish := r.beginDirectReply(context.Background(), root)
+	t.Cleanup(finish)
+	follow := plain("30002", "感觉就 opus 最难听", 110)
+	if _, merged := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !merged {
+		t.Fatal("follow-up not merged")
+	}
+	if got := r.replyAnchorEvent(ctx, root).MessageID; got != follow.MessageID {
+		t.Fatalf("anchor = %q, want latest %q", got, follow.MessageID)
+	}
+}

@@ -125,12 +125,32 @@ func (r *Runtime) replyQuoteCandidates(ctx context.Context, event MessageEvent) 
 	return candidates
 }
 
-// replyAnchorEvent 是 on 档程序自动引用时挂的那条：候选里最晚的一条。程序不看回复
-// 内容，只能按回复回答的是合并后的整轮来挂（生产 2026-11-03：「我听到了」之后连发
-// 四条点评 opus，回复讲 opus，引用的却是「我听到了」）。
+// replyAnchorEvent 是程序自动引用时挂的那条（on 档，或 auto 档群聊积压时兜底）。
+// 程序不看回复内容，只能按回复回答的是合并后的整轮来挂：默认取候选里最晚的一条
+// （生产 2026-11-03：「我听到了」之后连发四条点评 opus，回复讲 opus，引用的却是
+// 「我听到了」）。
+//
+// 但候选里有明确找机器人的消息（@、引用机器人、叫名字），而最晚那条不是时，挂在
+// 最晚那条找机器人的消息上。快速追发规则不分话题，把同一个人随口对别人说的话也
+// 并进这一轮（生产 2026-12-06：「@Diana 你先获取头像再那个」之后，同一人对别人说
+// 「哦你们一个学校的」，回复讲头像，引用却挂在后一句上）。11-03 那轮几条都没找
+// 机器人，仍按最晚一条挂。
 func (r *Runtime) replyAnchorEvent(ctx context.Context, event MessageEvent) MessageEvent {
 	candidates := r.replyQuoteCandidates(ctx, event)
-	return candidates[len(candidates)-1]
+	latest := candidates[len(candidates)-1]
+	if len(candidates) == 1 || event.Kind != EventKindGroup {
+		return latest
+	}
+	cfg := r.effectiveConfigForEvent(event)
+	if addressedToSelf(latest, cfg) {
+		return latest
+	}
+	for index := len(candidates) - 2; index >= 0; index-- {
+		if addressedToSelf(candidates[index], cfg) {
+			return candidates[index]
+		}
+	}
+	return latest
 }
 
 const replyToFinalizeFieldName = "reply_to"
