@@ -132,6 +132,31 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			in:   "<send><silent/></send>",
 			want: "",
 		},
+		{
+			name: "reply tag on single plain text",
+			in:   `<reply id="12345"/>收到啦`,
+			want: `<diana-quote id="12345"/>收到啦`,
+		},
+		{
+			name: "leading reply tag before multiple message tags",
+			in:   `<reply id="12345"/><message>第一句</message><message>第二句</message>`,
+			want: `<diana-quote id="12345"/>第一句` + notificationSplitMarker + "第二句",
+		},
+		{
+			name: "per-message reply tags preserved on each bubble",
+			in:   `<message><reply id="111"/>回第一条</message><message><reply id="222"/>回第二条</message>`,
+			want: `<diana-quote id="111"/>回第一条` + notificationSplitMarker + `<diana-quote id="222"/>回第二条`,
+		},
+		{
+			name: "leading reply tag with blank-line split attaches to first bubble",
+			in:   "<reply id=\"12345\"/>第一句\n\n第二句",
+			want: `<diana-quote id="12345"/>第一句` + notificationSplitMarker + "第二句",
+		},
+		{
+			name: "bare reply tag without body collapses to empty",
+			in:   `<reply id="12345"/>   `,
+			want: "",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -163,10 +188,16 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "use_tool") {
 		t.Fatalf("head missing use_tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"长期记忆", "好感度", "当前模型", "绝对不要调用 use_tool 来发送当前聊天的普通文字回复"} {
+	for _, wantHint := range []string{"长期记忆", "好感度", "当前模型", "绝对不要调用 use_tool 来发送当前聊天的普通文字回复", `<reply id="消息ID"/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
+	}
+	offCfg := cfg
+	offCfg.ReplyReferenceMode = ReplyDecorationOff
+	headOff, _ := rt.chatGatewaySystemPromptParts(eventA, nil, offCfg, RelationshipPolicy{})
+	if strings.Contains(headOff, `<reply id="消息ID"/>`) {
+		t.Fatalf("reply_reference_mode=off should not advertise <reply id=.../>: %q", headOff)
 	}
 	for _, bloat := range []string{"内置 Agent", "【可用贴纸目录】", "<tool_guidelines>"} {
 		if strings.Contains(headA, bloat) {
@@ -511,4 +542,104 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 	if out[4].Content != "干嘛\n手滑了" {
 		t.Fatalf("sanitized assistant history = %q, want %q", out[4].Content, "干嘛\n手滑了")
 	}
+}
+
+func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
+	t.Run("multi-bubble per-message reply tags", func(t *testing.T) {
+		cfg := DefaultBotConfig()
+		cfg.Platform = PlatformOneBotV11
+		cfg.Name = "嘉然"
+		cfg.BotAccount = "10000"
+		cfg.Enabled = true
+		cfg.ChatGatewayEnabled = boolPointer(true)
+		cfg.ReplyReferenceMode = ReplyDecorationAuto
+		cfg.NaturalReplySplitEnabled = boolPointer(true)
+		cfg.ReplySplitRules = []string{}
+
+		channel := &recordingChannel{}
+		provider := &chatGatewayScriptProvider{
+			handler: func(_ context.Context, _ int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				return &llm.GenerateResponse{
+					Model: "k3",
+					Text:  `<reply id="10001"/><message>回前一条</message><message><reply id="10002"/>顺便回后一条</message>`,
+				}, nil
+			},
+		}
+		rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+			return provider, nil
+		})
+		rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+
+		m1 := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "前一条", Time: 100}
+		m2 := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10003", MessageID: "10002", RawMessage: "后一条", Time: 101, ToMe: true}
+		rt.remember(m1)
+		rt.remember(m2)
+
+		messages := []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是嘉然", Priority: llm.MessagePrioritySystem},
+			{Role: llm.RoleUser, Content: "后一条", Priority: llm.MessagePriorityCurrent},
+		}
+		reply, err := rt.generateReply(context.Background(), cfg, m2, RelationshipPolicy{}, messages, agent.NewToolRegistry())
+		if err != nil {
+			t.Fatalf("generateReply failed: %v", err)
+		}
+		if _, err := rt.sendDecorated(context.Background(), m2, reply, outboundDecoration{}); err != nil {
+			t.Fatalf("sendDecorated failed: %v", err)
+		}
+		sent := channel.sentSnapshot()
+		if len(sent) != 2 {
+			t.Fatalf("expected 2 bubbles sent, got %d: %+v", len(sent), sent)
+		}
+		if sent[0].ReplyMessageID != "10001" || sent[0].Text != "回前一条" {
+			t.Fatalf("bubble 0 = {ReplyMessageID:%q Text:%q}, want {10001 回前一条}", sent[0].ReplyMessageID, sent[0].Text)
+		}
+		if sent[1].ReplyMessageID != "10002" || sent[1].Text != "顺便回后一条" {
+			t.Fatalf("bubble 1 = {ReplyMessageID:%q Text:%q}, want {10002 顺便回后一条}", sent[1].ReplyMessageID, sent[1].Text)
+		}
+	})
+
+	t.Run("single-message mode still honors reply tag", func(t *testing.T) {
+		cfg := DefaultBotConfig()
+		cfg.Platform = PlatformOneBotV11
+		cfg.Name = "嘉然"
+		cfg.BotAccount = "10000"
+		cfg.Enabled = true
+		cfg.ChatGatewayEnabled = boolPointer(true)
+		cfg.ReplyReferenceMode = ReplyDecorationAuto
+		cfg.NaturalReplySplitEnabled = boolPointer(false)
+		cfg.ReplySplitRules = []string{}
+
+		channel := &recordingChannel{}
+		provider := &chatGatewayScriptProvider{
+			handler: func(_ context.Context, _ int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				return &llm.GenerateResponse{
+					Model: "k3",
+					Text:  `<reply id="10001"/>来啦来啦`,
+				}, nil
+			},
+		}
+		rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+			return provider, nil
+		})
+		rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+
+		m1 := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "出来", Time: 100, ToMe: true}
+		rt.remember(m1)
+
+		messages := []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是嘉然", Priority: llm.MessagePrioritySystem},
+			{Role: llm.RoleUser, Content: "出来", Priority: llm.MessagePriorityCurrent},
+		}
+		reply, err := rt.generateReply(context.Background(), cfg, m1, RelationshipPolicy{}, messages, agent.NewToolRegistry())
+		if err != nil {
+			t.Fatalf("generateReply failed: %v", err)
+		}
+		if _, err := rt.sendDecorated(context.Background(), m1, reply, outboundDecoration{}); err != nil {
+			t.Fatalf("sendDecorated failed: %v", err)
+		}
+		sent := channel.sentSnapshot()
+		if len(sent) != 1 || sent[0].ReplyMessageID != "10001" || sent[0].Text != "来啦来啦" {
+			t.Fatalf("unexpected single-message delivery: %+v", sent)
+		}
+	})
 }
