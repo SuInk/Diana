@@ -69,6 +69,42 @@ func TestPluginFollowUpUsesExplicitChatSegmentation(t *testing.T) {
 	}
 }
 
+func TestPluginFollowUpNormalizesChatMarkup(t *testing.T) {
+	// 生产 2026-12-06：跟评模型照着主聊天写了 <message>，标记原样发进了群。
+	withFastSendTiming(t)
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"翻译过来就是「联合声明」<message>两家对头突然联手，还挺少见的</message>"}}
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
+
+	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "插件事实内容"})
+
+	waitForCondition(t, time.Second, func() bool { return len(channel.sentSnapshot()) == 2 })
+	sent := channel.sentSnapshot()
+	if len(sent) != 2 || sent[0].Text != "翻译过来就是「联合声明」" || sent[1].Text != "两家对头突然联手，还挺少见的" {
+		t.Fatalf("跟评没有去掉聊天标记：%#v", sent)
+	}
+}
+
+func TestPluginFollowUpStaysQuietOnSilentMarkup(t *testing.T) {
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"<silent reason=\"没什么好说\"/>"}}
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
+
+	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "插件事实内容"})
+
+	waitForCondition(t, time.Second, func() bool { return len(provider.requestsSnapshot()) > 0 })
+	time.Sleep(100 * time.Millisecond)
+	if sent := channel.sentSnapshot(); len(sent) != 0 {
+		t.Fatalf("静默标记不该发出任何消息：%#v", sent)
+	}
+}
+
 func TestPluginFollowUpUsesBilibiliVideoFramesAsFallback(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is not installed")
@@ -268,7 +304,7 @@ func TestFollowUpPromptUsesGlobalReplyStyleWithoutSkipGate(t *testing.T) {
 	if prompt == "" {
 		t.Fatal("follow-up prompt not found")
 	}
-	for _, want := range []string{"表达方式、语气和篇幅完全遵循全局回复风格", "不要把推测写成事实"} {
+	for _, want := range []string{"语气和长度照平时聊天", "拿不准的别说成事实"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("follow-up prompt missing %q: %s", want, prompt)
 		}
@@ -367,7 +403,7 @@ func TestFollowUpFailureIsAudited(t *testing.T) {
 
 func TestFollowUpInstructionCarriesDeliveredContentAndTrustBoundary(t *testing.T) {
 	prompt := followUpInstruction("【动态】xxx")
-	if !strings.Contains(prompt, "【动态】xxx") || !strings.Contains(prompt, "完全遵循全局回复风格") {
+	if !strings.Contains(prompt, "【动态】xxx") || !strings.Contains(prompt, "语气和长度照平时聊天") {
 		t.Fatalf("follow-up content or global style instruction missing: %q", prompt)
 	}
 	if strings.Contains(prompt, "SKIP") || strings.Contains(prompt, "一句话") {
@@ -392,11 +428,9 @@ func TestFollowUpInstructionAnchorsCurrentContent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			prompt := followUpInstructionWithReference(tc.notice, tc.reference)
 			for _, want := range []string{
-				"只对刚刚发送的正文及其附带媒体自然跟评",
-				"历史会话仅用于理解本轮内容中确实相关的背景",
-				"不要补答历史里尚未回答的问题",
-				"之前的链接、仓库动态及评论当成本轮跟评对象",
-				"即使本轮信息有限，也不要转而评论旧消息",
+				"只聊这条内容",
+				"历史只当背景",
+				"别接旧话题、别补答旧问题",
 				tc.notice, tc.reference,
 			} {
 				if !strings.Contains(prompt, want) {
@@ -669,7 +703,8 @@ func TestResolverFollowUpIncludesSenderAccompanyingRequest(t *testing.T) {
 		"Claude被曝破解RSA-2048",
 		"发送这条链接的用户同时对你说",
 		"然然 锐评一下",
-		"不属于历史里尚未回答的旧问题",
+		"这一轮就是回应它",
+		"标题不算正文",
 	} {
 		if !strings.Contains(currentPrompt, want) {
 			t.Fatalf("follow-up prompt missing %q: %s", want, currentPrompt)

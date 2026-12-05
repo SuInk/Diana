@@ -275,31 +275,48 @@ func stripChatGatewayEnvelopeTagsOutsideCode(text string) string {
 }
 
 // extractChatGatewayTaggedBubbles 提取由一个或多个 <message>...</message> 或 <send>...</send>
-// 包裹的气泡正文；仅当整段文本属于标签包裹结构（标签之外无实质正文）时触发，避免误截断
-// 正文中普通提及的示例标签。
+// 包裹的气泡正文，标签之外的正文按顺序另成气泡。文本里有行内代码且标签外还有正文时不触发，
+// 避免把正文中用反引号举例的标签当成真的气泡。
 func extractChatGatewayTaggedBubbles(text string, pattern *regexp.Regexp) ([]string, bool) {
 	if strings.Contains(text, "```") {
 		return nil, false
 	}
-	matches := pattern.FindAllStringSubmatch(text, -1)
+	matches := pattern.FindAllStringSubmatchIndex(text, -1)
 	if len(matches) == 0 {
 		return nil, false
 	}
-	outside := strings.TrimSpace(pattern.ReplaceAllString(text, ""))
-	outside = strings.TrimSpace(chatGatewayStrayEnvelopeTagRegex.ReplaceAllString(outside, ""))
-	if outside != "" {
+	if strings.Contains(text, "`") && strings.TrimSpace(chatGatewayStrayEnvelopeTagRegex.ReplaceAllString(pattern.ReplaceAllString(text, ""), "")) != "" {
 		return nil, false
 	}
-	parts := make([]string, 0, len(matches))
-	for _, match := range matches {
-		if len(match) < 2 {
+	// 标签外的文字按出现顺序各自成气泡（内部空行再拆）：模型偶尔先写一段普通正文再接
+	// <message>（生产 2026-12-06：「…声明」<message>两家对头…</message>），以前整条判为
+	// 未匹配，后面只去掉标签，两句话被硬拼成一句。
+	parts := make([]string, 0, len(matches)+1)
+	addOutside := func(segment string) {
+		segment = strings.TrimSpace(chatGatewayStrayEnvelopeTagRegex.ReplaceAllString(segment, ""))
+		if segment == "" {
+			return
+		}
+		for _, p := range chatGatewayBlankLinePattern.Split(segment, -1) {
+			if body := strings.TrimSpace(p); body != "" && !chatGatewayLeadingSilentPattern.MatchString(body) {
+				parts = append(parts, body)
+			}
+		}
+	}
+	last := 0
+	for _, m := range matches {
+		addOutside(text[last:m[0]])
+		last = m[1]
+		if len(m) < 4 || m[2] < 0 {
 			continue
 		}
-		body := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(match[1]))
-		if body != "" && !chatGatewayLeadingSilentPattern.MatchString(strings.TrimSpace(match[1])) {
+		raw := text[m[2]:m[3]]
+		body := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(raw))
+		if body != "" && !chatGatewayLeadingSilentPattern.MatchString(strings.TrimSpace(raw)) {
 			parts = append(parts, body)
 		}
 	}
+	addOutside(text[last:])
 	return parts, true
 }
 
