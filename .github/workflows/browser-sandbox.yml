@@ -1,0 +1,76 @@
+# Copyright (c) 2025-now SuInk.
+# Licensed under the Limited Redistribution License in the repository root.
+
+# 群友和个人浏览器在 Linux 上整个关进 bubblewrap 盒子（model/browserbox/outer_sandbox_linux.go）。
+# 普通的 Go Test 没装 bwrap，这些测试会跳过；这里装上 bwrap、放开用户命名空间，分三遍跑：
+# 普通用户、root 降到专用账号、真 Chrome。DIANA_REQUIRE_OUTER_SANDBOX=1 让「跳过」变成失败。
+name: Browser Outer Sandbox
+
+on:
+  pull_request:
+    paths:
+      - "model/browserbox/**"
+      - "internal/browseruser/**"
+      - "model/agent/browser_*.go"
+      - ".github/workflows/browser-sandbox.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "model/browserbox/**"
+      - "internal/browseruser/**"
+      - ".github/workflows/browser-sandbox.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux bubblewrap
+    runs-on: ubuntu-24.04
+    env:
+      DIANA_REQUIRE_OUTER_SANDBOX: "1"
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.6"
+          cache-dependency-path: go.sum
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu 23.10+ 默认用 AppArmor 拦非特权用户命名空间，Diana 的文档也要求主人放开。
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --version
+          uname -r
+          cat /sys/kernel/security/lsm || true
+
+      - name: Confinement tests (regular user)
+        run: go test -count=1 -v -run 'OuterSandbox|Bubblewrap|InnerChrome|OuterEnvironment|RealChrome|OuterLaunch' ./model/browserbox/
+
+      - name: Confinement tests (root, dropping to a dedicated account)
+        run: |
+          sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin diana-test
+          go test -c -o "$RUNNER_TEMP/browserbox.test" ./model/browserbox/
+          # 放进只有 root 进得去的目录：diana-test 够不着测试程序，验证小助手会复制一份过去。
+          sudo install -d -m 700 /opt/root-only
+          sudo install -m 755 "$RUNNER_TEMP/browserbox.test" /opt/root-only/browserbox.test
+          cd model/browserbox
+          sudo env DIANA_REQUIRE_OUTER_SANDBOX=1 DIANA_TEST_BROWSER_ACCOUNT=diana-test \
+            /opt/root-only/browserbox.test -test.count=1 -test.v \
+            -test.run 'TestOuterSandboxManagerLaunchLinux|TestOuterSandboxBubblewrapConfinesProcess'
+
+      - name: Real Chrome inside the box
+        run: |
+          which google-chrome chromium chromium-browser || true
+          go test -count=1 -v -tags browser_integration -timeout 10m -run 'Integration' ./model/browserbox/

@@ -17,6 +17,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 const personalBrowserIdleTimeout = 5 * time.Minute
@@ -25,7 +27,9 @@ const personalBrowserIdleTimeout = 5 * time.Minute
 // Reply leases serialize a user's tools; idle browsers briefly remain alive so
 // QR login polling can finish after the reply containing the image is sent.
 type UserSessionPool struct {
-	root       string
+	root string
+	// dataDir 是 Diana 的数据目录，外层系统沙箱整个挡住它。
+	dataDir    string
 	executable func() string
 	// sandbox 是给群友用的公网沙箱：按人分 profile、任何公网网站都能开、关掉就删
 	// profile，不留登录态。个人浏览器那种按发送者长期保存 profile 的池子这里是 false。
@@ -54,22 +58,48 @@ type userBrowserProfile struct {
 }
 
 func NewUserSessionPool(dataDir string, executable func() string) *UserSessionPool {
-	return &UserSessionPool{root: filepath.Join(dataDir, "user-browsers"), executable: executable, profiles: map[string]*userBrowserProfile{}, active: map[*UserBrowserSession]bool{}, slots: make(chan struct{}, 4), changed: make(chan struct{}, 1)}
+	return &UserSessionPool{root: userBrowsersRoot(dataDir, "user-browsers", false), dataDir: dataDir, executable: executable, profiles: map[string]*userBrowserProfile{}, active: map[*UserBrowserSession]bool{}, slots: make(chan struct{}, 4), changed: make(chan struct{}, 1)}
 }
 
 // NewSandboxSessionPool 是群友沙箱浏览器的池子。profile 只活在一次会话里：进程关掉
 // 就删目录，启动时也先清掉上次异常退出留下的目录。进程数单独限 3 个，不和个人浏览器
 // 抢名额。
 func NewSandboxSessionPool(dataDir string, executable func() string) *UserSessionPool {
-	root := filepath.Join(dataDir, "sandbox-browsers")
-	_ = os.RemoveAll(root)
-	return &UserSessionPool{root: root, executable: executable, sandbox: true, profiles: map[string]*userBrowserProfile{}, active: map[*UserBrowserSession]bool{}, slots: make(chan struct{}, 3), changed: make(chan struct{}, 1)}
+	root := userBrowsersRoot(dataDir, "sandbox-browsers", true)
+	return &UserSessionPool{root: root, dataDir: dataDir, executable: executable, sandbox: true, profiles: map[string]*userBrowserProfile{}, active: map[*UserBrowserSession]bool{}, slots: make(chan struct{}, 3), changed: make(chan struct{}, 1)}
 }
 
 // NewSandboxRequest 按「机器人 + 平台 + 发消息的人」取沙箱：每个人一份，自己前后几轮
 // 接着操作同一页（「下一题选 B」），别人看不到也碰不到他的页面。
 func (p *UserSessionPool) NewSandboxRequest(profile, platform, user string) *UserBrowserSession {
 	return p.NewRequest(profile, platform, user, nil)
+}
+
+// userBrowsersRoot 是群友和个人浏览器 profile 的根目录。root 运行时浏览器换成 diana
+// 用户启动（见 internal/browseruser），它进不去 root 的数据目录，就放到它自己的目录下，
+// 按数据目录分开，免得同一台机器上的几份 Diana 互相串。fresh 时先清空（沙箱浏览器
+// 不留上次的 profile）。
+func userBrowsersRoot(dataDir, name string, fresh bool) string {
+	account, ok := agent.BrowserRootAccount()
+	if !ok || account.CanTraverse(dataDir) {
+		root := filepath.Join(dataDir, name)
+		if fresh {
+			_ = os.RemoveAll(root)
+		}
+		return root
+	}
+	sum := sha256.Sum256([]byte(filepath.Clean(dataDir)))
+	root := filepath.Join(account.Home, "user-data", hex.EncodeToString(sum[:8]), name)
+	if fresh {
+		_ = os.RemoveAll(root)
+	}
+	// 这几层由 root 建、要让 diana 用户走得进去；下面各人的目录启动时整个交给它
+	// （见 Manager.launch）。
+	for dir := root; dir != account.Home && dir != filepath.Dir(dir); dir = filepath.Dir(dir) {
+		_ = os.MkdirAll(dir, 0o755)
+		_ = os.Chmod(dir, 0o755)
+	}
+	return root
 }
 
 func userBrowserScope(profile, platform, user string) string {
@@ -259,7 +289,7 @@ func (s *UserBrowserSession) Endpoint(ctx context.Context) (string, error) {
 	}
 	// 系统沙箱只放开这个浏览器自己的目录：同一 Diana 数据目录下的配置、记忆和别人的
 	// 浏览器都读不到。
-	outer, err := newOuterSandbox(filepath.Dir(s.pool.root), s.dataDir, proxy.url)
+	outer, err := newOuterSandbox(s.pool.dataDir, s.dataDir, proxy.url)
 	if err != nil {
 		proxy.Close()
 		<-s.pool.slots

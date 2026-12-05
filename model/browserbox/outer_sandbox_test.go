@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/SuInk/diana/internal/termux"
 )
 
 // 用系统自带的小程序代替 Chrome 跑同一套 Seatbelt 规则：程序目录换成 /bin，
@@ -56,13 +58,14 @@ func TestOuterSandboxProfileConfinesProcess(t *testing.T) {
 	}
 	run := func(program string, args ...string) error {
 		t.Helper()
-		name, wrapped, err := box.wrap(program, args, tmpDir)
+		boxed, err := box.wrap(program, args, tmpDir, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
+		defer boxed.release()
 		// wrap 会补 --no-sandbox，给 Chrome 用；这里的小程序不认，去掉。
-		wrapped = wrapped[:len(wrapped)-1]
-		return exec.Command(name, wrapped...).Run()
+		wrapped := boxed.args[:len(boxed.args)-1]
+		return exec.Command(boxed.program, wrapped...).Run()
 	}
 
 	cases := []struct {
@@ -93,15 +96,22 @@ func TestOuterSandboxProfileConfinesProcess(t *testing.T) {
 
 func TestOuterSandboxOnlyWrapsWhenConfigured(t *testing.T) {
 	var none *outerSandbox
-	program, args, err := none.wrap("/chrome", []string{"--a"}, t.TempDir())
-	if err != nil || program != "/chrome" || strings.Join(args, " ") != "--a" {
-		t.Fatalf("nil sandbox changed the launch: %q %q %v", program, args, err)
+	boxed, err := none.wrap("/chrome", []string{"--a"}, t.TempDir(), nil)
+	if err != nil || boxed.program != "/chrome" || strings.Join(boxed.args, " ") != "--a" {
+		t.Fatalf("nil sandbox changed the launch: %q %q %v", boxed.program, boxed.args, err)
 	}
-	if runtime.GOOS != "darwin" {
-		box, err := newOuterSandbox(t.TempDir(), t.TempDir(), "http://127.0.0.1:1")
-		if box != nil || err != nil {
-			t.Fatalf("non-darwin should run without the outer sandbox, got %v %v", box, err)
-		}
+	if got := boxed.cdpEndpoint("http://127.0.0.1:9"); got != "http://127.0.0.1:9" {
+		t.Fatalf("nil sandbox rewrote the endpoint: %s", got)
+	}
+	box, err := newOuterSandbox(t.TempDir(), t.TempDir(), "http://127.0.0.1:1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := OuterSandboxSupported(); (box != nil) != want {
+		t.Fatalf("outer sandbox = %v, supported = %v", box, want)
+	}
+	if want := runtime.GOOS == "darwin" || (runtime.GOOS == "linux" && !termux.Detected()); OuterSandboxSupported() != want {
+		t.Fatalf("OuterSandboxSupported() = %v on %s", OuterSandboxSupported(), runtime.GOOS)
 	}
 }
 
@@ -134,4 +144,19 @@ func listen(t *testing.T) string {
 func port(hostport string) string {
 	_, p, _ := net.SplitHostPort(hostport)
 	return p
+}
+
+// Termux 没有可用的系统沙箱，照旧只靠 Chrome 自带的沙箱，浏览器页继续提示。
+func TestOuterSandboxSkipsTermux(t *testing.T) {
+	if runtime.GOOS == "darwin" {
+		t.Skip("macOS 不会是 Termux")
+	}
+	t.Setenv("PREFIX", "/data/data/com.termux/files/usr")
+	if OuterSandboxSupported() {
+		t.Fatal("Termux 上不该声称有系统沙箱")
+	}
+	box, err := newOuterSandbox(t.TempDir(), t.TempDir(), "http://127.0.0.1:1")
+	if box != nil || err != nil {
+		t.Fatalf("Termux 上不该套外层沙箱：%v %v", box, err)
+	}
 }
