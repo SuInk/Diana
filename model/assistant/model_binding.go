@@ -20,9 +20,12 @@ const (
 	PurposeReply      = "reply"
 	// PurposeReplyTone 只负责把已经完整的草稿整理成最终口吻，因此可以单独绑定
 	// 一个更快、更便宜的文字模型。
-	PurposeReplyTone             = "reply_tone"
-	PurposeSubagent              = "subagent"
-	PurposeSubtask               = "subtask"
+	PurposeReplyTone = "reply_tone"
+	PurposeSubagent  = "subagent"
+	PurposeSubtask   = "subtask"
+	// PurposeExpert 是按需强推理专家槽位：主对话锁在快模型守前缀缓存，遇到复杂代码、
+	// 深度逻辑或工具连错时，通过 subtask(mode=expert) 打包精炼上下文向这里的强模型求助。
+	PurposeExpert                = "expert"
 	PurposeReplyIntentRouter     = "reply_intent_router"
 	PurposeReplyRuleRouter       = "reply_rule_router"
 	PurposeProactiveReplyRouter  = "proactive_reply_router"
@@ -86,6 +89,7 @@ var llmPurposeGroup = map[string]string{
 	PurposeReplyTone:  llm.GroupChat,
 	PurposeSubagent:   llm.GroupChat,
 	PurposeSubtask:    llm.GroupChat,
+	PurposeExpert:     llm.GroupChat,
 	// 入群欢迎和普通回复一样带人设和群聊上下文，用对话模型说话才像同一个人。
 	PurposeWelcomeGenerator: llm.GroupChat,
 	// 主动开口也是她在说话，和普通回复用同一个模型。
@@ -195,6 +199,25 @@ func isModelBindingKey(key string) bool {
 	}
 	for _, group := range modelBindingGroups {
 		if modelRoleKeyForGroup(group) == key {
+			return true
+		}
+	}
+	return false
+}
+
+// botHasExpertModel 判断机器人是否显式配置了可用的专家推理模型（model_roles["expert"]）。
+// 未配置、整档停用或仅填写「跟随对话」均视为未启用：未启用时 subtask 不暴露 mode=expert，
+// 零额外工具说明与误调用风险。
+func botHasExpertModel(cfg BotConfig) bool {
+	role, ok := cfg.ModelRoles[PurposeExpert]
+	if !ok {
+		return false
+	}
+	for _, route := range modelRoleRouteList(role) {
+		if route.Disabled || route.FollowChat || route.FollowChatRoute {
+			continue
+		}
+		if strings.TrimSpace(route.Model) != "" && (strings.TrimSpace(route.ProfileID) != "" || strings.TrimSpace(route.Group) != "" || strings.TrimSpace(route.ProviderID) != "") {
 			return true
 		}
 	}
