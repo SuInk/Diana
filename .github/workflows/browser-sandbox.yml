@@ -1,0 +1,142 @@
+# Copyright (c) 2025-now SuInk.
+# Licensed under the Limited Redistribution License in the repository root.
+
+# 群友和个人浏览器的外层系统沙箱（model/browserbox/outer_sandbox*.go）：Linux 上能用 bubblewrap
+# 就用，用不了（Docker、限制了用户命名空间的宿主机）改用 Landlock。普通的 Go Test 没装 bwrap，
+# 这些测试大多跳过；这里分两处真跑：
+#   - linux：宿主机上装 bwrap、放开用户命名空间，bubblewrap 和 Landlock 两层各跑一遍逐项检查，
+#     分普通用户、root 降到专用账号、真 Chrome 三遍。
+#   - docker：用仓库的镜像和 seccomp 起容器，不改宿主机配置，验证试跑落到 Landlock、规则真的生效。
+# DIANA_REQUIRE_OUTER_SANDBOX=1 / DIANA_REQUIRE_LANDLOCK=1 让「跳过」变成失败。
+name: Browser Outer Sandbox
+
+on:
+  pull_request:
+    paths:
+      - "model/browserbox/**"
+      - "internal/browseruser/**"
+      - "model/agent/browser_*.go"
+      - "Dockerfile"
+      - "scripts/docker/**"
+      - ".github/workflows/browser-sandbox.yml"
+  push:
+    branches:
+      - main
+    paths:
+      - "model/browserbox/**"
+      - "internal/browseruser/**"
+      - ".github/workflows/browser-sandbox.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux bubblewrap
+    runs-on: ubuntu-24.04
+    env:
+      DIANA_REQUIRE_OUTER_SANDBOX: "1"
+      DIANA_REQUIRE_LANDLOCK: "1"
+      DIANA_EXPECT_OUTER_SANDBOX: bubblewrap
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.6"
+          cache-dependency-path: go.sum
+
+      - name: Install bubblewrap
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y bubblewrap
+          # Ubuntu 23.10+ 默认用 AppArmor 拦非特权用户命名空间，Diana 的文档也要求主人放开。
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --version
+          uname -r
+          cat /sys/kernel/security/lsm || true
+
+      - name: Confinement tests (regular user)
+        run: go test -count=1 -v -run 'OuterSandbox|Bubblewrap|Landlock|InnerChrome|OuterEnvironment|RealChrome|OuterLaunch' ./model/browserbox/
+
+      - name: Confinement tests (root, dropping to a dedicated account)
+        run: |
+          sudo useradd --system --user-group --no-create-home --shell /usr/sbin/nologin diana-test
+          go test -c -o "$RUNNER_TEMP/browserbox.test" ./model/browserbox/
+          # 放进只有 root 进得去的目录：diana-test 够不着测试程序，验证小助手会复制一份过去。
+          sudo install -d -m 700 /opt/root-only
+          sudo install -m 755 "$RUNNER_TEMP/browserbox.test" /opt/root-only/browserbox.test
+          cd model/browserbox
+          sudo env DIANA_REQUIRE_OUTER_SANDBOX=1 DIANA_REQUIRE_LANDLOCK=1 DIANA_TEST_BROWSER_ACCOUNT=diana-test \
+            /opt/root-only/browserbox.test -test.count=1 -test.v \
+            -test.run 'TestOuterSandboxManagerLaunchLinux|TestOuterSandboxBubblewrapConfinesProcess|TestOuterSandboxLandlockConfinesProcess|TestOuterSandboxRefusesRootWithoutAccount'
+
+      - name: Real Chrome inside the box
+        run: |
+          which google-chrome chromium chromium-browser || true
+          go test -count=1 -v -tags browser_integration -timeout 10m -run 'Integration' ./model/browserbox/
+
+  docker:
+    name: Docker Landlock
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.6"
+          cache-dependency-path: go.sum
+
+      - name: Build test binaries
+        run: |
+          mkdir -p "$RUNNER_TEMP/tests"
+          CGO_ENABLED=0 go test -c -o "$RUNNER_TEMP/tests/browserbox.test" ./model/browserbox/
+          CGO_ENABLED=0 go test -c -tags browser_integration -o "$RUNNER_TEMP/tests/browserbox-integration.test" ./model/browserbox/
+          chmod -R a+rX "$RUNNER_TEMP/tests"
+
+      # 只要带 Chromium 的运行层，前端和主程序用不着：测试程序挂进去跑。
+      - name: Build runtime image
+        run: docker build --target runtime-full -t diana-runtime-full .
+
+      # 宿主机保持 GitHub runner 的默认配置（AppArmor 限制用户命名空间、Docker 默认 AppArmor），
+      # 容器只用仓库自带的 seccomp。bwrap 在容器里起不来，试跑应当落到 Landlock。
+      - name: Landlock confinement inside the container
+        run: |
+          docker run --rm \
+            --security-opt seccomp="$PWD/scripts/docker/chromium-seccomp.json" \
+            --user 10001:10001 \
+            -e HOME=/app/data/home \
+            -e DIANA_REQUIRE_LANDLOCK=1 \
+            -e DIANA_EXPECT_OUTER_SANDBOX=landlock \
+            -e DIANA_TEST_DATA_DIR=/app/data \
+            -v "$RUNNER_TEMP/tests:/opt/tests:ro" \
+            --workdir /app \
+            --entrypoint /opt/tests/browserbox.test \
+            diana-runtime-full \
+            -test.count=1 -test.v \
+            -test.run 'TestOuterSandboxLevelProbesThisMachine|TestOuterSandboxLandlockConfinesProcess|TestOuterSandboxManagerLaunchLinux|TestLandlockSpecLayout'
+
+      # 真 Chromium：Chrome 自带的沙箱要用户命名空间，这一项和外层无关，照文档放开宿主机限制。
+      - name: Real Chromium under Landlock inside the container
+        run: |
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          docker run --rm \
+            --security-opt seccomp="$PWD/scripts/docker/chromium-seccomp.json" \
+            --user 10001:10001 \
+            -e HOME=/app/data/home \
+            -e DIANA_EXPECT_OUTER_SANDBOX=landlock \
+            -v "$RUNNER_TEMP/tests:/opt/tests:ro" \
+            --workdir /app \
+            --entrypoint /opt/tests/browserbox-integration.test \
+            diana-runtime-full \
+            -test.count=1 -test.v -test.timeout 10m \
+            -test.run 'TestSandboxBrowserRunsInsideOuterSandboxIntegration|TestUserBrowserProfileIsolationIntegration|TestUserBrowserPageCannotNavigateToFileIntegration'

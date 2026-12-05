@@ -4,8 +4,10 @@
 package browserbox
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"log"
 	"net"
 	"net/url"
 	"os"
@@ -14,20 +16,30 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
+	"time"
+
+	"github.com/SuInk/diana/internal/browseruser"
+	"github.com/SuInk/diana/internal/termux"
 )
 
 // outerSandbox 把群友沙箱和个人浏览器的整个 Chrome 进程关进系统沙箱，照 Claude Code
 // 的做法：文件只能读写它自己那份目录（读不到家目录和 Diana 的数据），网络只能连我们那个
 // 只放行公网的代理，除了 Chrome 自己不许执行别的程序。
 //
-// macOS 不让已经在沙箱里的进程再开一层沙箱，所以外层一套上，Chrome 自带的网页进程
-// 沙箱只能关掉（--no-sandbox）——Claude Code 在自己的沙箱里跑 Chromium 也是这么要求的。
-// 最后一道墙放在外层：Chrome 被整个攻破也出不了这个盒子。
+// 每个平台用它能用的最强一层，用不了就降一级（见 OuterSandboxLevel）：
 //
-// 目前只有 macOS（Seatbelt）。Linux 的 bubblewrap 版本要把网络收进单独的命名空间、
-// 再转发到代理，还没做；安卓（Termux）没有可用的系统沙箱。没有外层时照旧用 Chrome
-// 自带的沙箱。
+//   - Seatbelt（macOS）和 bubblewrap（Linux）把 Chrome 整个关进盒子，Chrome 自带的网页
+//     进程沙箱关掉（--no-sandbox）：macOS 不让已经在沙箱里的进程再开一层沙箱，Claude
+//     Code 在自己的沙箱里跑 Chromium 也是这么要求的；bubblewrap 的盒子里不给 Chrome 再开
+//     用户命名空间。最后一道墙放在外层。
+//   - Landlock（Linux，bubblewrap 起不来时，比如 Docker）：Diana 给自己套上 Landlock
+//     规则再 exec Chrome，文件和执行权限照样只放开自己那份；内核 6.7+ 时 TCP 只能连代理。
+//     Chrome 自带的沙箱照开。
+//   - 都没有（Windows、Termux、太老的内核）：只剩 Chrome 自带的沙箱、公网代理和禁下载。
 type outerSandbox struct {
+	// tier 是这次用的那一层（OuterSandbox* 常量之一，不会是 none）。
+	tier string
 	// dataRoot 是 Diana 的数据目录：整个读不到，只放开 profileRoot。
 	dataRoot string
 	// profileRoot 是这个浏览器自己的目录（profile、缓存、崩溃转储都在里面）。
@@ -36,15 +48,119 @@ type outerSandbox struct {
 	proxy string
 }
 
-// errOuterSandboxUnavailable 表示这个平台本该有外层沙箱，却起不来（找不到 sandbox-exec）。
-// 这时不交出浏览器，不悄悄退回没有外层的跑法。
-var errOuterSandboxUnavailable = errors.New("系统沙箱不可用（找不到 sandbox-exec），不启动群友浏览器")
+// 外层系统沙箱的几层，从强到弱。值直接给浏览器页显示用。
+const (
+	OuterSandboxSeatbelt   = "seatbelt"
+	OuterSandboxBubblewrap = "bubblewrap"
+	// OuterSandboxLandlock 是 Landlock 管住文件、执行和 TCP 连接（ABI 4+，内核 6.7+）。
+	OuterSandboxLandlock = "landlock"
+	// OuterSandboxLandlockFS 是 Landlock 只管得住文件和执行，网络只靠代理。
+	OuterSandboxLandlockFS = "landlock-fs"
+	OuterSandboxNone       = "none"
+)
 
-// OuterSandboxSupported 回答这个平台上群友浏览器有没有外层系统沙箱，给浏览器页显示用。
-func OuterSandboxSupported() bool { return runtime.GOOS == "darwin" }
+// boxedLaunch 是套上外层沙箱之后实际要启动的命令，以及它带出来的几样东西。
+type boxedLaunch struct {
+	program string
+	args    []string
+	// endpoint 把 Chrome 自己报出的调试地址换成 Diana 在盒子外连得到的地址。Linux 上
+	// Chrome 在单独的网络命名空间里，调试端口要经转发才出得来。
+	endpoint func(string) string
+	// env 过滤交给盒子里的环境变量。
+	env func([]string) []string
+	// close 收掉为这次启动开的转发，进程退出或起不来时调用。
+	close func()
+}
 
+func (l boxedLaunch) cdpEndpoint(httpURL string) string {
+	if l.endpoint == nil {
+		return httpURL
+	}
+	return l.endpoint(httpURL)
+}
+
+func (l boxedLaunch) environment(env []string) []string {
+	if l.env == nil {
+		return env
+	}
+	return l.env(env)
+}
+
+func (l boxedLaunch) release() {
+	if l.close != nil {
+		l.close()
+	}
+}
+
+// errOuterSandboxUnavailable 表示试跑时能用的那一层这次起不来（sandbox-exec 或 bwrap
+// 不见了）。这时照旧报错，不悄悄降到更弱的一层。
+var errOuterSandboxUnavailable = errors.New(outerSandboxUnavailableMessage)
+
+var outerLevel struct {
+	sync.Once
+	tier   string
+	reason string
+}
+
+// outerLevelOverride 给测试固定层级。
+var outerLevelOverride func() string
+
+// WarmOuterSandbox 在 Diana 启动时就在后台试跑一次，决定群友和个人浏览器用哪一层。
+func WarmOuterSandbox() {
+	go func() {
+		defer recoverGoroutinePanic("warmOuterSandbox")
+		OuterSandboxLevel()
+	}()
+}
+
+// OuterSandboxLevel 返回这台机器上群友和个人浏览器实际用的那一层：按平台从强到弱逐层
+// 真跑一次，第一层跑得通的就是。结果在进程里缓存：这是宿主的属性，不会中途变化。
+func OuterSandboxLevel() string {
+	if outerLevelOverride != nil {
+		return outerLevelOverride()
+	}
+	outerLevel.Do(func() {
+		outerLevel.tier, outerLevel.reason = probeOuterSandbox()
+		if outerLevel.reason != "" {
+			log.Printf("INFO 群友和个人浏览器的系统沙箱：%s（%s）", outerLevel.tier, outerLevel.reason)
+		} else {
+			log.Printf("INFO 群友和个人浏览器的系统沙箱：%s", outerLevel.tier)
+		}
+	})
+	return outerLevel.tier
+}
+
+// probeOuterSandbox 按平台从强到弱试跑，返回能用的那一层，以及更强的几层为什么用不了。
+func probeOuterSandbox() (string, string) {
+	switch {
+	case runtime.GOOS == "darwin":
+		if err := probeSeatbelt(); err != nil {
+			return OuterSandboxNone, "sandbox-exec 跑不起来：" + err.Error()
+		}
+		return OuterSandboxSeatbelt, ""
+	case runtime.GOOS == "linux" && termux.Detected():
+		return OuterSandboxNone, "Termux 没有可用的系统沙箱"
+	case runtime.GOOS == "linux":
+		return probeLinuxOuterSandbox()
+	}
+	return OuterSandboxNone, runtime.GOOS + " 上没有系统沙箱"
+}
+
+func probeSeatbelt() error {
+	sandboxExec, err := exec.LookPath("sandbox-exec")
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return exec.CommandContext(ctx, sandboxExec, "-p", "(version 1)(allow default)", "/usr/bin/true").Run()
+}
+
+// newOuterSandbox 按这台机器的层级给一个浏览器配外层沙箱；没有可用的一层时返回 nil，
+// 只用 Chrome 自带的沙箱。
 func newOuterSandbox(dataRoot, profileRoot, proxyURL string) (*outerSandbox, error) {
-	if !OuterSandboxSupported() {
+	tier := OuterSandboxLevel()
+	if tier == OuterSandboxNone || tier == "" {
 		return nil, nil
 	}
 	parsed, err := url.Parse(proxyURL)
@@ -54,27 +170,44 @@ func newOuterSandbox(dataRoot, profileRoot, proxyURL string) (*outerSandbox, err
 	if _, port, err := net.SplitHostPort(parsed.Host); err != nil || port == "" {
 		return nil, fmt.Errorf("代理地址缺端口：%q", proxyURL)
 	}
-	return &outerSandbox{dataRoot: dataRoot, profileRoot: profileRoot, proxy: parsed.Host}, nil
+	return &outerSandbox{tier: tier, dataRoot: dataRoot, profileRoot: profileRoot, proxy: parsed.Host}, nil
 }
 
-// wrap 把「executable args...」改成在沙箱里启动，并给 Chrome 加上 --no-sandbox。
-func (o *outerSandbox) wrap(executable string, args []string, tmpDir string) (string, []string, error) {
+// disablesChromeSandbox 表示这一层把 Chrome 自带的沙箱关掉了（--no-sandbox）。这时
+// Chrome 沙箱起不来的「自动」降级没有意义，也不能因此把主人浏览器的档位一起拉下来。
+func (o *outerSandbox) disablesChromeSandbox() bool {
+	return o != nil && (o.tier == OuterSandboxSeatbelt || o.tier == OuterSandboxBubblewrap)
+}
+
+// wrap 把「executable args...」改成在沙箱里启动。runAs 非空时以这个账号启动（root
+// 运行时降到 diana 用户，见 Manager.launch）。
+func (o *outerSandbox) wrap(executable string, args []string, tmpDir string, runAs *browseruser.Account) (boxedLaunch, error) {
 	if o == nil {
-		return executable, args, nil
+		return boxedLaunch{program: executable, args: args}, nil
+	}
+	switch o.tier {
+	case OuterSandboxBubblewrap:
+		return o.wrapBubblewrap(executable, args, tmpDir, runAs)
+	case OuterSandboxLandlock, OuterSandboxLandlockFS:
+		return o.wrapLandlock(executable, args, tmpDir, runAs)
 	}
 	sandboxExec, err := exec.LookPath("sandbox-exec")
 	if err != nil {
-		return "", nil, errOuterSandboxUnavailable
+		return boxedLaunch{}, errOuterSandboxUnavailable
 	}
 	profile, err := o.seatbeltProfile(executable, tmpDir)
 	if err != nil {
-		return "", nil, err
+		return boxedLaunch{}, err
 	}
-	if !slices.Contains(args, "--no-sandbox") {
-		args = append(args, "--no-sandbox")
+	wrapped := append([]string{"-p", profile, executable}, withNoSandbox(args)...)
+	return boxedLaunch{program: sandboxExec, args: wrapped}, nil
+}
+
+func withNoSandbox(args []string) []string {
+	if slices.Contains(args, "--no-sandbox") {
+		return args
 	}
-	wrapped := append([]string{"-p", profile, executable}, args...)
-	return sandboxExec, wrapped, nil
+	return append(args, "--no-sandbox")
 }
 
 // seatbeltProfile 生成这个浏览器的 Seatbelt 规则。Seatbelt 里后写的规则优先，所以先整片

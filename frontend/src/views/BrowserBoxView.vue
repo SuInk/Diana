@@ -332,7 +332,9 @@
                 </button>
               </div>
               <span v-if="!sourceState.sandbox.active" class="warn-text" :title="sourceState.sandbox.reason">当前没有沙箱</span>
-              <span v-else-if="!sourceState.guest_outer_sandbox" class="warn-text" :title="guestOuterHint">群友浏览器没有系统沙箱</span>
+              <span v-else :class="sourceState.guest_outer_sandbox === 'none' ? 'warn-text' : 'muted'" :title="guestOuterHint">
+                群友浏览器系统沙箱：{{ guestOuterLabels[sourceState.guest_outer_sandbox] ?? sourceState.guest_outer_sandbox }}
+              </span>
             </div>
           </div>
           <div v-if="sourceState?.box.enabled && botID" class="browser-setting-row" :title="`默认按本机条件自动选；无头也有实时画面。这台机器人的登录态在 ${status.profile_dir ?? ''}`">
@@ -371,6 +373,7 @@ import {
   type BrowserSource,
   type BrowserSandboxMode,
   type BrowserSourceState,
+  type GuestOuterSandbox,
   installResolverDependency,
   listPluginDependencies,
   type ResolverDependency,
@@ -418,8 +421,15 @@ const sourceMeta: Record<SourceKey, { label: string; title: string; desc: string
 };
 const sandboxHint =
   "网页渲染、浏览器搜索和内置浏览器这些会打开外部网页的 Chromium 都按这一档。仅沙箱：沙箱起不来就报错，不降级（推荐）；自动：沙箱起不来时关掉沙箱重试；关闭：始终不用沙箱，群里发来的网页一旦利用浏览器漏洞就不再被挡住。已在运行的内置浏览器重启后才换档。";
+const guestOuterLabels: Record<GuestOuterSandbox, string> = {
+  seatbelt: "Seatbelt",
+  bubblewrap: "bubblewrap",
+  landlock: "Landlock",
+  "landlock-fs": "Landlock（不限网络）",
+  none: "无"
+};
 const guestOuterHint =
-  "macOS 上群友和个人浏览器整个关在系统沙箱里：读不到家目录和 Diana 的数据，只能连只放行公网的代理。这台机器的系统还没有这一层，群友浏览器只靠 Chrome 自带的沙箱和代理。";
+  "群友和个人浏览器整个关在系统沙箱里：读不到家目录和 Diana 的数据，只能执行 Chrome 自己，网络只能连只放行公网的代理。Diana 启动时按 Seatbelt（macOS）→ bubblewrap → Landlock（Linux）逐层试跑，用第一层跑得通的；Landlock（不限网络）表示内核太老（6.7 以下）管不了网络，只靠代理；无表示这台机器（Windows、安卓 Termux 等）没有这一层，只靠 Chrome 自带的沙箱、公网代理和禁下载。";
 const renderHint =
   "每次开一个全新的 Chrome，用完就扔。群里发的链接、模型查网页（browser_render）和 HTML/SVG 转图片都有头隐藏运行；没有可用显示环境时直接报错，不退回无头（Termux 除外）。浏览器未安装或启动失败时会明确报错。";
 // null 表示还没读到：读到之前不显示任何一边的配置。

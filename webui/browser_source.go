@@ -104,8 +104,9 @@ type browserSourceState struct {
 	Extension browserSourceSwitch `json:"extension"`
 	// Sandbox 是所有 Diana 拉起的 Chromium 的进程沙箱档位和实际状态。
 	Sandbox agent.BrowserSandboxStatus `json:"sandbox"`
-	// GuestOuterSandbox 表示群友和个人浏览器有没有外层系统沙箱（目前只有 macOS 有）。
-	GuestOuterSandbox bool `json:"guest_outer_sandbox"`
+	// GuestOuterSandbox 是群友和个人浏览器实际用上的那一层系统沙箱：seatbelt、bubblewrap、
+	// landlock、landlock-fs（不限网络）或 none（只有 Chrome 自带的沙箱）。
+	GuestOuterSandbox string `json:"guest_outer_sandbox"`
 }
 
 type browserSourceSwitch struct {
@@ -139,7 +140,7 @@ func (h *BrowserSourceHandler) state() browserSourceState {
 			Dependencies: []assistant.ResolverDependency{extensionDependency(connections)},
 		},
 		Sandbox:           agent.CurrentBrowserSandbox(),
-		GuestOuterSandbox: browserbox.OuterSandboxSupported(),
+		GuestOuterSandbox: browserbox.OuterSandboxLevel(),
 	}
 }
 

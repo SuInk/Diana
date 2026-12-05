@@ -21,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SuInk/diana/internal/browseruser"
 	"github.com/SuInk/diana/internal/procgroup"
 	"github.com/SuInk/diana/model/agent"
 )
@@ -213,6 +214,11 @@ func (m *Manager) EnableByDefault(ctx context.Context) (bool, error) {
 // rootDir 是内置浏览器的数据目录。root 运行时浏览器换成 diana 用户启动（见
 // internal/browseruser），它进不去数据目录（root 装的常在 /root 下）就放到它的家目录。
 func (m *Manager) rootDir() string {
+	// 群友和个人浏览器的数据目录由 UserSessionPool 挑好，root 运行时已经放在 diana 用户
+	// 够得着的地方（见 userBrowsersRoot）；在这里再挪走，各人的 profile 就撞到同一处了。
+	if m.outer != nil {
+		return filepath.Join(m.dataDir, "browser-box")
+	}
 	if account, ok := agent.BrowserRootAccount(); ok && !account.CanTraverse(m.dataDir) {
 		return filepath.Join(account.Home, "browser-box")
 	}
@@ -790,10 +796,15 @@ func (m *Manager) start(ctx context.Context, id string) error {
 	err := m.launch(ctx, inst, settings, generation)
 	// 浏览器沙箱在「自动」档时，沙箱起不来就去掉沙箱重试一次（见 agent.BrowserSandboxFallback）。
 	// 没起来的那次不会登记进 inst，也不会触发 waitProcess 的退避重启，直接再起一次就行。
-	if err != nil && ctx.Err() == nil && agent.BrowserSandboxFallback(err.Error()) {
-		err = m.launch(ctx, inst, settings, generation)
+	// 外层是 Seatbelt / bubblewrap 时浏览器本来就不带 Chrome 自己的沙箱，外层起不来也
+	// 不能降级，更不能因此把主人浏览器的沙箱档位一起拉下来。Landlock 那一层 Chrome 沙箱
+	// 照开，和主人的浏览器一样按档位走。
+	if !m.outer.disablesChromeSandbox() {
+		if err != nil && ctx.Err() == nil && agent.BrowserSandboxFallback(err.Error()) {
+			err = m.launch(ctx, inst, settings, generation)
+		}
+		err = agent.WithBrowserSandboxHint(err)
 	}
-	err = agent.WithBrowserSandboxHint(err)
 	m.mu.Lock()
 	inst.starting = nil
 	inst.startErr = err
@@ -857,26 +868,46 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 	args := agent.PersistentBrowserArgs(profileDir, cacheDir, crashDir,
 		!settings.Headful, 0, settings.WindowWidth, settings.WindowHeight)
 	args = append(args, m.extraArgs...)
+	// root 运行时换成 diana 用户启动：主人的浏览器为了让 Chrome 自己的沙箱开得起来，
+	// args 已经带 --no-sandbox 就不换；群友和个人浏览器套了外层沙箱的一律换，外层里的
+	// Chrome 不该是 root。
+	account, useAccount := agent.BrowserLaunchAccount(executable)
+	useAccount = useAccount && (m.outer != nil || !slices.Contains(args, "--no-sandbox"))
+	var runAs *browseruser.Account
+	if useAccount {
+		// 外层沙箱的浏览器整个数据目录都归它（上一级是 root 建的，要能进得去）。
+		owned := m.rootDir()
+		if m.outer != nil {
+			owned = m.dataDir
+		}
+		if err := account.Own(owned, tmpDir); err != nil {
+			return err
+		}
+		runAs = &account
+	}
 	// 群友和个人浏览器整个进程关进系统沙箱（见 outerSandbox）；主人的浏览器没有 outer。
-	program, args, err := m.outer.wrap(executable, args, tmpDir)
+	boxed, err := m.outer.wrap(executable, args, tmpDir, runAs)
 	if err != nil {
 		return err
 	}
-	cmd := procgroup.Isolate(exec.Command(program, args...))
-	cmd.Dir = dir
-	// root 运行时换成 diana 用户启动，沙箱照开；args 已经带 --no-sandbox 就不换。
-	if account, ok := agent.BrowserLaunchAccount(executable); ok && !slices.Contains(args, "--no-sandbox") {
-		if err := account.Own(m.rootDir(), tmpDir); err != nil {
-			return err
+	// 转发跟着进程走：进程起来之后由 waitProcess 那条 goroutine 收，起不来就在这里收。
+	keepBox := false
+	defer func() {
+		if !keepBox {
+			boxed.release()
 		}
-		account.Apply(cmd)
+	}()
+	cmd := procgroup.Isolate(exec.Command(boxed.program, boxed.args...))
+	cmd.Dir = dir
+	if runAs != nil {
+		runAs.Apply(cmd)
 	}
 	// TMPDIR 不能跟着 dir 走：Chrome 在 TMPDIR 下建单实例用的 Unix 套接字，路径上限
 	// 108 字节（macOS 104），而 dir 是「数据目录/browser-box/profiles/<机器人 UUID>」，
 	// 容器里光这一段就七十多字节，再拼上 org.chromium.Chromium.XXXXXX/SingletonSocket
 	// 就超了，Chrome 报「Socket path too long」直接退出。后写的同名变量覆盖前面的。
 	cmd.Env = append(agent.BrowserLaunchEnvironment(os.Environ(), dir), display.Env()...)
-	cmd.Env = append(cmd.Env, "TMPDIR="+tmpDir)
+	cmd.Env = boxed.environment(append(cmd.Env, "TMPDIR="+tmpDir))
 	stderr, err := cmd.StderrPipe()
 	if err != nil {
 		return fmt.Errorf("读浏览器输出失败：%w", err)
@@ -900,11 +931,12 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 	// 关在整个函数末尾的话，下面那个「进程自己退了就别再等满超时」的分支永远轮不到，
 	// 每一次起不来都要白等 30 秒。
 	exited := make(chan struct{})
-	keepTmp = true
+	keepTmp, keepBox = true, true
 	go func() {
 		defer recoverGoroutinePanic("waitProcess")
-		// 放在 recover 之后注册，先执行：进程没了临时目录就该走，panic 也一样。
+		// 放在 recover 之后注册，先执行：进程没了临时目录和转发就该走，panic 也一样。
 		defer os.RemoveAll(tmpDir)
+		defer boxed.release()
 		m.waitProcess(inst, cmd, generation, diagnostics, exited)
 	}()
 
@@ -915,6 +947,7 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 			_ = procgroup.Kill(cmd)
 			return err
 		}
+		httpURL = boxed.cdpEndpoint(httpURL)
 		started = true
 		m.mu.Lock()
 		inst.cmd = cmd
@@ -928,6 +961,11 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 	case <-exited:
 		// 进程自己退了就别再等满超时：绝大多数情况是 profile 被占用或者缺依赖，
 		// 原因就在它刚打印的那几行里，等 30 秒只是把这条信息推迟 30 秒。
+		if m.outer != nil {
+			if reason := outerLaunchError(diagnostics.String()); reason != "" {
+				return errors.New(reason)
+			}
+		}
 		return fmt.Errorf("浏览器启动后立即退出：%s", diagnostics.String())
 	case <-time.After(launchTimeout):
 		_ = procgroup.Kill(cmd)
