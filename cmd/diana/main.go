@@ -837,6 +837,8 @@ func main() {
 	browserSourceHandler.SetLogStore(sqliteStore)
 	browserSourceHandler.Register(router)
 	botRuntime.SetBrowserSource(browserSourceHandler.Current)
+	// 浏览器页和插件页要的「运行依赖」第一次探测要真起 Chrome，放到后台先做掉。
+	assistant.WarmBrowserDependencies()
 	// 重启复用 SIGTERM 的优雅关停链路：取消根 ctx 让 Serve 返回，再由
 	// main 收尾时判断 restartRequested 原地重启。
 	var restartRequested atomic.Bool

@@ -104,6 +104,8 @@ type browserSourceState struct {
 	Extension browserSourceSwitch `json:"extension"`
 	// Sandbox 是所有 Diana 拉起的 Chromium 的进程沙箱档位和实际状态。
 	Sandbox agent.BrowserSandboxStatus `json:"sandbox"`
+	// GuestOuterSandbox 表示群友和个人浏览器有没有外层系统沙箱（目前只有 macOS 有）。
+	GuestOuterSandbox bool `json:"guest_outer_sandbox"`
 }
 
 type browserSourceSwitch struct {
@@ -136,7 +138,8 @@ func (h *BrowserSourceHandler) state() browserSourceState {
 			Enabled: extensionEnabled, Usable: h.hub.Ready(), Detected: len(connections) > 0,
 			Dependencies: []assistant.ResolverDependency{extensionDependency(connections)},
 		},
-		Sandbox: agent.CurrentBrowserSandbox(),
+		Sandbox:           agent.CurrentBrowserSandbox(),
+		GuestOuterSandbox: browserbox.OuterSandboxSupported(),
 	}
 }
 

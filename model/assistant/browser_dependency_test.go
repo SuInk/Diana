@@ -5,9 +5,13 @@ package assistant
 
 import (
 	"fmt"
-	"github.com/SuInk/diana/model/agent"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 func TestRelationRenderDependenciesReportFontAndBrowserSeparately(t *testing.T) {
@@ -58,5 +62,56 @@ func TestBrowserDependencyUsesSystemInstaller(t *testing.T) {
 	deps = browserDependenciesFromStatus(agent.RenderBrowserStatus{Detail: "screenshot failed"}, "darwin", func(string) (string, error) { return "", fmt.Errorf("missing") })
 	if deps[0].Installable || !strings.Contains(deps[0].Detail, "手动安装") {
 		t.Fatalf("darwin should keep manual-install hint: %#v", deps)
+	}
+}
+
+// 浏览器页一打开，来源状态和插件依赖两个接口同时到；缓存还空时它们该共用一次探测，
+// 而不是各起一遍 Chrome。
+func TestBrowserDependenciesShareColdProbe(t *testing.T) {
+	browserDepsMu.Lock()
+	saved := browserDepsCache
+	browserDepsCache = nil
+	browserDepsMu.Unlock()
+	savedProbe := browserDependencyProbe
+	t.Cleanup(func() {
+		browserDepsMu.Lock()
+		browserDepsCache = saved
+		browserDepsMu.Unlock()
+		browserDependencyProbe = savedProbe
+	})
+
+	var probes atomic.Int32
+	release := make(chan struct{})
+	browserDependencyProbe = func() []ResolverDependency {
+		probes.Add(1)
+		<-release
+		return []ResolverDependency{{Name: browserDependencyName, Available: true}}
+	}
+
+	var wg sync.WaitGroup
+	results := make([][]ResolverDependency, 4)
+	for i := range results {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			results[i] = BrowserDependencies()
+		}(i)
+	}
+	time.Sleep(50 * time.Millisecond)
+	close(release)
+	wg.Wait()
+
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("probes=%d, want 1", got)
+	}
+	for i, deps := range results {
+		if len(deps) != 1 || !deps[0].Available {
+			t.Fatalf("result %d=%#v", i, deps)
+		}
+	}
+	// 之后直接读缓存，不再探测。
+	BrowserDependencies()
+	if got := probes.Load(); got != 1 {
+		t.Fatalf("probes after cache=%d, want 1", got)
 	}
 }

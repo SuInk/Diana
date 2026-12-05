@@ -909,8 +909,8 @@ func (cfg BotConfig) sandboxBrowserEnabled() bool {
 // 测试进程被取代或超时杀掉后它们一直挂着。
 var browserPoolExecutable func() string
 
-// sandboxBrowserFor 给群友一个按会话隔离的公网沙箱浏览器：同一个群（或同一个私聊）
-// 前后几轮接着用同一个页面，不同会话互不相干，空闲 5 分钟或进程名额被占满时连 profile
+// sandboxBrowserFor 给群友一个按人隔离的公网沙箱浏览器：每个人一份，自己前后几轮
+// 接着用同一个页面，别人看不到也碰不到；空闲 5 分钟或进程名额被占满时连 profile
 // 一起删掉。
 func (r *Runtime) sandboxBrowserFor(cfg BotConfig, event MessageEvent) *browserbox.UserBrowserSession {
 	r.mu.Lock()
@@ -919,7 +919,7 @@ func (r *Runtime) sandboxBrowserFor(cfg BotConfig, event MessageEvent) *browserb
 	}
 	pool := r.sandboxBrowsers
 	r.mu.Unlock()
-	return pool.NewSandboxRequest(cfg.ID, string(NormalizePlatformID(firstNonEmpty(string(event.Platform), string(cfg.Platform)))), sessionKey(event))
+	return pool.NewSandboxRequest(cfg.ID, string(NormalizePlatformID(firstNonEmpty(string(event.Platform), string(cfg.Platform)))), event.UserID)
 }
 
 func (r *Runtime) personalBrowserFor(cfg BotConfig, event MessageEvent, hosts []string) *browserbox.UserBrowserSession {
