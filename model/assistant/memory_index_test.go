@@ -158,3 +158,31 @@ func TestSlangCandidateGroupIDMergesAcrossGroupsWhenCrossGroupEnabled(t *testing
 		t.Fatalf("cross-group on: got %q, want %q", got, slangCrossGroupBucketID)
 	}
 }
+
+// 12-05 生产：@ 一句「生图」时，实体是机器人自己名字的记忆每轮精确命中，「生图」
+// 又撞上另一个群主题带「生图」的旧摘要。自己的名字和让机器人干活的动作词都不算命中。
+func TestMemoryCueIgnoresSelfNameAndActionWords(t *testing.T) {
+	now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+	item := func(id, entity, topic, content string) StructuredMemoryItem {
+		return StructuredMemoryItem{
+			ID: id, ScopeKey: "bot-1:group:20001", Key: id, Kind: MemoryKindFact, Entity: entity, Topic: topic, Content: content,
+			Visibility: MemoryVisibilitySession, Importance: 0.7, Confidence: 0.9,
+			SourceSession: "bot-1:group:20001", SourceGroupID: "20001", SourceEventTime: now.Add(-time.Hour),
+		}
+	}
+	store := &testStructuredMemoryStore{items: []StructuredMemoryItem{
+		item("self", "Diana", "简历", "irony 询问一份 AI 基础设施产品简历"),
+		item("action", "蟹堡王", "生图", "Diana 尝试生成蟹堡王全员替换图因多图参考串台"),
+		item("board", "楚河弈", "象棋棋盘", "黑方凭据存在工作区"),
+	}}
+	cfg := BotConfig{ID: "bot-1", Name: "Diana", GroupTriggers: []string{"嘉然"}, BotAccount: "10000"}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt.SetStructuredMemoryStore(store)
+	event := MessageEvent{ProfileID: "bot-1", ContextNamespace: "bot-1", Kind: EventKindGroup, GroupID: "20001", UserID: "10001", SelfID: "10000"}
+	if cue := rt.memoryCueContext(context.Background(), event, "@Diana 生图"); cue != "" {
+		t.Fatalf("self name and action word should not trigger cues, got %q", cue)
+	}
+	if cue := rt.memoryCueContext(context.Background(), event, "@Diana 楚河弈到你了"); !strings.Contains(cue, "黑方凭据") || strings.Contains(cue, "简历") {
+		t.Fatalf("expected only the 楚河弈 cue, got %q", cue)
+	}
+}

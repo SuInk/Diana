@@ -28,7 +28,8 @@ import (
 // image_edit_source_plan.go），要用就按 message_id 点名。
 //
 // 回复阶段使用 replyDependencyImages：加载最近 3 分钟内所有发言者的普通图片，
-// 也收取判断期间新到的图，最多 24 张；排除已标记的表情和重复刷屏图。当前图、引用图
+// 也收取判断期间新到的图，最多 24 张；排除已标记的表情和重复刷屏图，以及机器人
+// 之后已经发过言的别人的图。当前图、引用图
 // 和已合并补充不重复加载。下面的同发送者选择器保留给缺失事件时间的回退路径。
 //
 // 怎么附取决于对话模型能不能看图：
@@ -163,6 +164,12 @@ func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEve
 	windowStart := event.Time - int64(recentSenderImageWindow/time.Second)
 	repeated := repeatedImageKeys(history, windowStart)
 	var picked []senderDependencyImage
+	// botSpokeAfter：从新往旧扫，已经越过了一条机器人发言。别人更早发的图在那之前就在
+	// 群里了，机器人说过话还没接它，就不再「悬着」；它照样在历史里，按 message_id 能取。
+	// 12-05 生产：别人 01:27:16 发了张图，机器人随后答了两条别的，01:27:53 Winter @ 一句
+	// 「生图」（要把刚发的文字棋盘画成图），那张无关的图却作为候选附在当前消息前面。
+	// 当前发言者自己的图不受影响：先发图、隔几轮再问「这张呢」仍然附上。
+	botSpokeAfter := false
 	for index := len(history) - 1; index >= 0; index-- {
 		item := history[index]
 		if item.Time < windowStart {
@@ -179,6 +186,12 @@ func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEve
 			continue
 		}
 		if assistantHistoryEvent(item, botID) || strings.TrimSpace(item.botReply) != "" {
+			if item.Time <= event.Time {
+				botSpokeAfter = true
+			}
+			continue
+		}
+		if botSpokeAfter && strings.TrimSpace(item.UserID) != strings.TrimSpace(event.UserID) {
 			continue
 		}
 		for segmentIndex := len(item.Segments) - 1; segmentIndex >= 0; segmentIndex-- {

@@ -5384,6 +5384,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		Continuation:  continuation,
 		Redo:          redoTools.previous(),
 		Directed:      event.ToMe || event.Kind == EventKindPrivate,
+		CallerClock:   gatewayMode,
 	})
 	if err == nil {
 		redoTools.remember(resp.Executed)
@@ -5414,7 +5415,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 			silentTurn := resp.Silent || (gatewayMode && !isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
 			silentWithoutDelivery := silentTurn && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
 			if !silentWithoutDelivery {
-				written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, r.replyAnsweredKeys(ctx, event)...)
+				written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, append(r.replyAnsweredKeys(ctx, event), interjectionAnsweredKeys(directInterjections)...)...)
 				if written != nil {
 					written.at, written.model = runStartedAt, resp.Model
 				}

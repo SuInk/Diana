@@ -1065,3 +1065,121 @@ func TestReplyTurnRebuildsBeforeInputBudgetPretrim(t *testing.T) {
 		t.Fatal("the rebuilt request must replace the oversized append context log")
 	}
 }
+
+// 12-05 生产：续接只认旧的「[历史」行首，#1753 改成「[12-05 01:05:00 #id]」后群里没
+// 人接的发言全被当成摘要丢掉，机器人的回复前面也没有触发它的那句话；主聊天每轮还插一条
+// 运行时钟，十几轮后前缀里夹着十几条过期时钟。第二轮要带上中间没人接的群消息，且
+// 前缀里不再有运行时钟。
+func TestReplyTurnContinuationCarriesUnrepliedGroupMessages(t *testing.T) {
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"在的", "吃过了"}}
+	runtime := NewRuntime(BotConfig{AgentEnabled: true, BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	base := time.Now().Add(-time.Minute).Unix()
+	first := appendContextTestEvent()
+	first.MessageID, first.RawMessage, first.Time = "append-1", "在吗", base
+	first.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": first.RawMessage}}}
+	runtime.remember(first)
+	if _, err := runtime.replyTo(t.Context(), first, first.RawMessage); err != nil {
+		t.Fatal(err)
+	}
+	chatter := appendContextTestEvent()
+	chatter.MessageID, chatter.RawMessage, chatter.Time = "chatter-1", "我刚把棋盘贴出来了", base+10
+	chatter.UserID, chatter.SenderName = "10003", "Carol"
+	chatter.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": chatter.RawMessage}}}
+	runtime.remember(chatter)
+	second := appendContextTestEvent()
+	second.MessageID, second.RawMessage, second.Time = "append-2", "吃了吗", base+20
+	second.UserID, second.SenderName = "10002", "Bob"
+	second.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": second.RawMessage}}}
+	runtime.remember(second)
+	if _, err := runtime.replyTo(t.Context(), second, second.RawMessage); err != nil {
+		t.Fatal(err)
+	}
+	var replies []llm.GenerateRequest
+	for _, request := range provider.requestsSnapshot() {
+		if len(request.Tools) > 0 {
+			replies = append(replies, request)
+		}
+	}
+	if len(replies) != 2 {
+		t.Fatalf("reply requests = %d, want 2", len(replies))
+	}
+	before, after := replies[0].Messages, replies[1].Messages
+	if len(after) <= len(before) {
+		t.Fatalf("second request did not continue the first: %d vs %d", len(after), len(before))
+	}
+	found := false
+	for _, message := range after[len(before):] {
+		if strings.Contains(appendContextText(message), "我刚把棋盘贴出来了") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("unreplied group message missing from continuation: %#v", after[len(before):])
+	}
+	for _, message := range after {
+		if strings.Contains(message.Content, agent.RuntimeClockMarker) {
+			t.Fatalf("main chat should not inject a runtime clock message: %.200q", message.Content)
+		}
+	}
+	current := appendContextText(after[len(after)-1])
+	if !strings.Contains(current, time.Unix(second.Time, 0).In(profileLocation(second.ProfileID)).Format("2006-01-02 15:04:05")) {
+		t.Fatalf("current message should carry its full date and time: %q", current)
+	}
+}
+
+func TestIsHistoryLineMatchesRenderedPrefixes(t *testing.T) {
+	for _, line := range []string{"[历史] 甲: 早", "[历史 2026-12-01 10:00:00] 甲: 早", "[12-05 01:05:00 #9500] 甲: 早", "[12-05 01:05:00] 甲: 早", "[#9500] 甲: 早"} {
+		if !isHistoryLine(line) {
+			t.Fatalf("%q should be a history line", line)
+		}
+	}
+	for _, line := range []string{"[2026-12-06 01:27:53（UTC+08:00） 星期日 #m1] 甲: 生图", "【记忆线索】", "[图片] 甲"} {
+		if isHistoryLine(line) {
+			t.Fatalf("%q should not be a history line", line)
+		}
+	}
+}
+
+// 记忆线索和笔记命中每轮按当前消息重新检索，同一条 12-05 生产在一份续接请求里叠了
+// 7 份。续接只发上文没有的条目，全都发过就整段不发。
+func TestAppendContextSendsOnlyNewMemoryCueItems(t *testing.T) {
+	cue := func(items ...string) string {
+		return strings.TrimSuffix(memoryCuePromptPrefix+strings.Join(items, "\n"), "\n")
+	}
+	turn := func(history []string, cueText, current string) []llm.Message {
+		messages := appendTestTurn(history, "", current)
+		last := messages[len(messages)-1]
+		messages = append(messages[:len(messages)-1], llm.Message{Role: llm.RoleUser, Content: cueText, Priority: llm.MessagePriorityMemory}, last)
+		return messages
+	}
+	first := turn([]string{"[12-05 10:00:00 #1] 甲: 早"}, cue("- Diana（12-05）：irony 询问简历", "- 象棋（12-05）：黑方凭据在工作区"), "甲: 在吗")
+	log := appendTestLog(t, first, "在的")
+	second := turn([]string{"[12-05 10:00:00 #1] 甲: 早", "[12-05 10:01:00 #2] 乙: 下棋吗"}, cue("- Diana（12-05）：irony 询问简历", "- 牛奶猫（12-05）：说牛奶好喝喵"), "乙: 下棋吗")
+	continuation := continueFrom(log, second)
+	if continuation == nil {
+		t.Fatal("expected a continuation")
+	}
+	var joined []string
+	for _, message := range continuation.Append {
+		joined = append(joined, message.Content)
+	}
+	text := strings.Join(joined, "\n")
+	if strings.Count(text, "irony 询问简历") != 0 || !strings.Contains(text, "牛奶猫（12-05）") || !strings.Contains(text, "【记忆线索") {
+		t.Fatalf("cue items not deduplicated: %q", text)
+	}
+	if !strings.Contains(text, "[12-05 10:01:00 #2] 乙: 下棋吗") {
+		t.Fatalf("new history line missing: %q", text)
+	}
+	third := turn([]string{"[12-05 10:00:00 #1] 甲: 早"}, cue("- Diana（12-05）：irony 询问简历"), "甲: 还在吗")
+	if continuation = continueFrom(log, third); continuation == nil {
+		t.Fatal("expected a continuation")
+	}
+	for _, message := range continuation.Append {
+		if strings.Contains(message.Content, "记忆线索") {
+			t.Fatalf("fully seen cue block should be dropped: %q", message.Content)
+		}
+	}
+}
