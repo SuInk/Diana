@@ -172,7 +172,6 @@ type memoryGateMemory struct {
 	Importance    float64          `json:"importance,omitempty"`
 	Visibility    MemoryVisibility `json:"visibility,omitempty"`
 	Version       int              `json:"version,omitempty"`
-	AppliesTo     MemoryAudience   `json:"applies_to,omitempty"`
 }
 
 type memorySummaryRollup struct {
@@ -556,16 +555,6 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		}
 		existing = mergeStructuredMemories(existing, mergeStructuredMemories(relevant, important, memoryGateExistingMax), memoryGateExistingMax)
 	}
-	if last.event.Kind == EventKindGroup {
-		rules, err := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
-			Session: session, CurrentSessionOnly: true, GroupRulesOnly: true,
-			Now: now, MaxCandidates: groupRuleMaxItems,
-		})
-		if err != nil {
-			return fmt.Errorf("load group rules: %w", err)
-		}
-		existing = mergeStructuredMemories(rules, existing, memoryGateExistingMax)
-	}
 	for _, item := range existing {
 		existingByComposite[strings.TrimSpace(item.SubjectUserID)+"\x00"+normalizeLedgerKeyHint(item.Key)] = item
 	}
@@ -877,9 +866,6 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 			for _, candidate := range grouped[index] {
 				targetSubject := subjectID
 				targetName := subjectName
-				if candidate.AppliesTo == MemoryAudienceGroup {
-					targetSubject, targetName = "", ""
-				}
 				prev, hadPrev := existingByComposite[targetSubject+"\x00"+normalizeLedgerKeyHint(candidate.Key)]
 				action := "added"
 				if candidate.Action == MemoryActionForget {
@@ -1833,24 +1819,18 @@ func memoryGateExistingMemoriesWithLimit(items []StructuredMemoryItem, subjectUs
 	}
 	out := make([]memoryGateMemory, 0, min(len(items), limit))
 	for _, item := range items {
-		groupRule := IsGroupRule(item)
-		if subjectUserID != "" && item.SubjectUserID != subjectUserID && !groupRule {
+		if subjectUserID != "" && item.SubjectUserID != subjectUserID {
 			continue
 		}
-		var appliesTo MemoryAudience
-		if groupRule {
-			appliesTo = MemoryAudienceGroup
-		}
-		// 门控和摘要复用已有条目只看 key/kind/topic/entity/content/applies_to，
+		// 门控和摘要复用已有条目只看 key/kind/topic/entity/content，
 		// 内部打分与版本号（confidence/importance/visibility/version）省略不传，
 		// 每条省去约 30 个动态输入 token。
 		subjectID := ""
-		if subjectUserID == "" && !groupRule {
+		if subjectUserID == "" {
 			subjectID = strings.TrimSpace(item.SubjectUserID)
 		}
 		out = append(out, memoryGateMemory{
 			SubjectUserID: subjectID,
-			AppliesTo:     appliesTo,
 			Key:           item.Key,
 			Kind:          item.Kind,
 			Topic:         item.Topic,

@@ -375,7 +375,7 @@ func TestSystemBreakpointSuppressesExpectedSingleShotDivergence(t *testing.T) {
 	if !div.Expected(prev) {
 		t.Fatalf("expected SystemBreakpoint to treat messages[0] change as expected, got %+v", div)
 	}
-	for _, purpose := range []string{PurposeGroupStyle, PurposeRSSWatchJudge, "image_question", "mobile_social_curate"} {
+	for _, purpose := range []string{PurposeRSSWatchJudge, "image_question", "mobile_social_curate"} {
 		if !isSharedPrefixPromptCachePurpose(purpose) {
 			t.Errorf("purpose %q should use shared prefix cache routing", purpose)
 		}

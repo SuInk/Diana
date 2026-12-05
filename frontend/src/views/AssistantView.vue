@@ -1741,43 +1741,6 @@
               </div>
               <div class="field wide">
                 <label class="switch">
-                  <input v-model="form.expression_learning_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">风格学习</span>
-                </label>
-                <span class="hint">
-                  每个群大约一天学一次：让后台模型读最近的群友消息，写一小段这个群怎么说话（口头禅和梗的意思、句子长短、标点和表情习惯、怎么互相调侃），回复时带上，让它越来越像这个群的人。
-                  学到的在「群管理」里编辑群时能看到，可以手动改或重新学。另外每天把各群的笔记归纳成一段整体风格，给还没学到的群和私聊用。每个群每天多一次后台模型调用，整体风格再多一次；关掉或不回复的群不学。
-                </span>
-              </div>
-              <div v-if="form.expression_learning_enabled && !creating && form.id" class="field wide">
-                <GroupStylePanel :profile-id="form.id" :group-id="GLOBAL_STYLE_GROUP_ID" />
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.style_filter_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">不学怪话</span>
-                </label>
-                <span class="hint">
-                  学群友说话时，脏话骂人、黄段子和擦边、歧视引战，以及认爹认妈、发癫复读这类崩人设的烂梗不跟着学。管风格笔记和平时「照着群友的腔调说话」两处；群友的消息照常看，只是不学这几类。
-                  已经学到的风格笔记不会重写，回复时一样生效。每个群可以在「群管理」里单独开关。
-                </span>
-              </div>
-              <div class="field wide">
-                <label for="bot-style-filter-rules">自定义不学的话</label>
-                <textarea
-                  id="bot-style-filter-rules"
-                  v-model="form.style_filter_rules"
-                  class="textarea"
-                  rows="3"
-                  :disabled="!form.style_filter_enabled"
-                  placeholder="一行一条，例如：&#10;别学「典」「急了」这类嘲讽梗&#10;别跟着叫人「老婆」"
-                ></textarea>
-                <span class="hint">除了上面几类，再补充一些不想让它学的说法，一行一条，最多 20 条。</span>
-              </div>
-              <div class="field wide">
-                <label class="switch">
                   <input v-model="form.poke_reply_enabled" type="checkbox" />
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">戳一戳回应</span>
@@ -2508,7 +2471,6 @@ import { sendRetryFields, sendRetryPayload, sendRetryValidationError } from "../
 import { timezoneOptions } from "../lib/timezone-options";
 import { botImageGenerationLimitsPayload, botVideoGenerationLimitsPayload, mediaGenerationCooldownPayload } from "../lib/media-generation-quota";
 import {
-  GLOBAL_STYLE_GROUP_ID,
   deleteBotProfile,
   generatePersona,
   assistReplyFilterRule,
@@ -2562,7 +2524,6 @@ import {
 import SearchRoutingPanel from "../components/SearchRoutingPanel.vue";
 import AccountNameHint from "../components/AccountNameHint.vue";
 import OwnerBindPanel from "../components/OwnerBindPanel.vue";
-import GroupStylePanel from "../components/GroupStylePanel.vue";
 import { builtinSpeechAPIs, mediaParamFields, resolveSpeechAPI, isSpeechBehaviorParam, updateSpeechParam, type MediaParamField } from "../lib/speech-params";
 import { SECRET_INPUT_ATTRS, telegramBotTokenError } from "../lib/secret-input";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
@@ -5257,9 +5218,6 @@ function setForm(config: BotProfileConfig): void {
     feed_auto_reply_enabled: config.feed_auto_reply_enabled ?? false,
     mood_enabled: config.mood_enabled ?? false,
     poke_reply_enabled: config.poke_reply_enabled ?? false,
-    expression_learning_enabled: config.expression_learning_enabled ?? false,
-    style_filter_enabled: config.style_filter_enabled ?? true,
-    style_filter_rules: config.style_filter_rules ?? "",
     dict_segment_enabled: config.dict_segment_enabled ?? false,
     semantic_search_enabled: config.semantic_search_enabled ?? false,
     natural_interjection_enabled: undefined,

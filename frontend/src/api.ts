@@ -440,12 +440,6 @@ export interface BotProfileConfig extends SendRetrySettings {
   mood_enabled?: boolean;
   /** 被戳一戳时回一句（OneBot）；缺省关闭。 */
   poke_reply_enabled?: boolean;
-  /** 表达学习：按群收集高频短表达当风格参考；缺省关闭。 */
-  expression_learning_enabled?: boolean;
-  /** 学群友说话时不学怪话（脏话骂人、擦边、歧视引战、崩人设的烂梗）；默认开启。 */
-  style_filter_enabled?: boolean;
-  /** 自定义的「也不学」规则，一行一条，追加在内置四类后面。 */
-  style_filter_rules?: string;
   dict_segment_enabled?: boolean;
   semantic_search_enabled?: boolean;
   max_bot_concurrency?: number;
@@ -780,10 +774,6 @@ export interface BotGroupConfig extends SendRetrySettings {
   reply_line_split_enabled?: boolean;
   /** 本群的模拟打字延时开关；不设表示跟随机器人。 */
   typing_delay_enabled?: boolean;
-  /** 本群的「不学怪话」开关；不设表示跟随机器人。 */
-  style_filter_enabled?: boolean;
-  /** 本群另加的「也不学」规则，和机器人的合并生效。 */
-  style_filter_rules?: string;
   /** @deprecated 仅兼容历史配置，不再限制聊天分条。 */
   reply_max_bubbles?: number;
   /** @deprecated 仅兼容历史配置，不再限制聊天长度。 */
@@ -5253,58 +5243,6 @@ export function closeBrowserBoxTab(botID: string, id: string): Promise<{ ok: boo
 export function browserBoxLiveURL(botID: string, tabID?: string): string {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   return `${protocol}//${window.location.host}${browserBoxPath("live", botID, tabID ? { tab: tabID } : undefined)}`;
-}
-
-// ---- 风格学习 -------------------------------------------------------------
-
-/** 一个群的风格笔记：模型读群聊写的「这个群怎么说话」，主人也能手动改。 */
-export interface GroupStyle {
-  profile_id: string;
-  group_id: string;
-  text: string;
-  /** 主人手动改过：自动学习不再覆盖，直到点「重新学习」。 */
-  manual: boolean;
-  /** 本群单独关掉了风格：不自动学，也不带进回复，笔记留着。 */
-  disabled?: boolean;
-  /** 最近一次自动学习读了多少条群友消息；整体风格是归纳了几个群的笔记。 */
-  sample_count?: number;
-  updated_at: string;
-}
-
-export interface GroupStyleResponse {
-  style?: GroupStyle;
-  /** 这台机器人开没开风格学习：没开时笔记写了也不会带进回复。 */
-  learning_enabled: boolean;
-  max_runes: number;
-}
-
-/** 整体风格那一行的群号：接口和群风格相同，见 model/assistant/global_style.go。 */
-export const GLOBAL_STYLE_GROUP_ID = "*";
-
-function groupStylePath(groupID: string, profileID: string, suffix = ""): string {
-  const params = new URLSearchParams();
-  if (profileID) params.set("bot_profile_id", profileID);
-  const query = params.toString();
-  return `/api/assistant/groups/${encodeURIComponent(groupID)}/style${suffix}${query ? `?${query}` : ""}`;
-}
-
-export function getGroupStyle(groupID: string, profileID: string): Promise<GroupStyleResponse> {
-  return requestJSON<GroupStyleResponse>(groupStylePath(groupID, profileID));
-}
-
-/** 保存手动写的风格笔记；传空串表示交回自动学习。 */
-export function saveGroupStyle(groupID: string, profileID: string, text: string): Promise<GroupStyleResponse> {
-  return requestJSON<GroupStyleResponse>(groupStylePath(groupID, profileID), { method: "PUT", body: JSON.stringify({ text }) });
-}
-
-/** 本群单独打开或关掉风格，写好的笔记留着。 */
-export function setGroupStyleEnabled(groupID: string, profileID: string, enabled: boolean): Promise<GroupStyleResponse> {
-  return requestJSON<GroupStyleResponse>(groupStylePath(groupID, profileID, "/enabled"), { method: "PUT", body: JSON.stringify({ enabled }) });
-}
-
-/** 立刻重新学一次，手动写的也会被覆盖。要等后台模型读完群聊，可能要十几秒。 */
-export function relearnGroupStyle(groupID: string, profileID: string): Promise<GroupStyleResponse> {
-  return requestJSON<GroupStyleResponse>(groupStylePath(groupID, profileID, "/relearn"), { method: "POST" });
 }
 
 export interface GroupUsageSummary {

@@ -46,7 +46,6 @@ func memoryCandidateSchema(actions, kinds, sourceTypes, visibilities []string) m
 			"visibility":     toolEnumParam("可见范围", visibilities...),
 			"sensitive":      toolBoolParam("医疗、心理、财务、身份凭证、住址、联系方式、隐私关系等为 true"),
 			"retention_days": toolIntParam("保留天数，0 表示不过期", 0, 3650),
-			"applies_to":     toolEnumParam("group＝本群约定的 instruction（如「本群别再说某词」），对全群生效；其余填 speaker 或不填", "speaker", string(MemoryAudienceGroup)),
 			"source_index":   toolIntParam("这条候选出自 current_batch 的第几条，从 0 开始；只给了 current 时填 0", 0, 32),
 		},
 	)
@@ -114,7 +113,7 @@ func memoryGateSubmitTool() llm.ToolDefinition {
 	)
 }
 
-func dreamSubmitTool(allowStyle bool) llm.ToolDefinition {
+func dreamSubmitTool() llm.ToolDefinition {
 	opSchema := toolObjectSchema(
 		[]string{"action", "key", "kind", "topic", "confidence", "importance", "visibility", "sensitive"},
 		map[string]any{
@@ -133,7 +132,6 @@ func dreamSubmitTool(allowStyle bool) llm.ToolDefinition {
 			"visibility":      toolEnumParam("可见范围；public_wiki 固定填 session", string(MemoryVisibilitySession), string(MemoryVisibilityUser)),
 			"sensitive":       toolBoolParam("涉及隐私、医疗、财务、住址联系方式等为 true"),
 			"retention_days":  toolIntParam("保留天数，0 表示长期保留", 0, 3650),
-			"applies_to":      toolEnumParam("本群约定填 group，其余填 speaker 或留空", "speaker", string(MemoryAudienceGroup)),
 			"reason":          toolStringParam("做梦变更原因（为何纠错、合并了哪几条或为何提纯），展示在控制台账本中"),
 		},
 	)
@@ -164,9 +162,6 @@ func dreamSubmitTool(allowStyle bool) llm.ToolDefinition {
 		},
 		"thread":       toolStringParam("300 字以内的会话当前进行状态便签"),
 		"summary_note": toolStringParam("一句话概括本次做梦完成了哪些整理（不超过 80 字，展示在账本列表）"),
-	}
-	if allowStyle {
-		props["group_style"] = toolStringParam("可选：当 refresh_group_style=true 且群友样本充足时，更新 560 字以内的本群说话风格笔记（不提具体人名账号）")
 	}
 	return llm.ToolDefinition{
 		Name:        dreamSubmitToolName,

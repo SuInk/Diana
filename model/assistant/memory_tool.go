@@ -469,9 +469,6 @@ func (t *dianaMemoryTool) authorizeForget(ctx context.Context, item StructuredMe
 		return nil
 	}
 	sameSession := strings.TrimSpace(item.SourceSession) == strings.TrimSpace(session)
-	if sameSession && IsGroupRule(item) {
-		return nil
-	}
 	if policy := t.runtime.relationshipPolicy(ctx, t.event); policy.Owner || policy.Admin {
 		return nil
 	}

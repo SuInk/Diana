@@ -640,7 +640,6 @@ var secretPrivacyDataPurposes = map[string]bool{
 	PurposeMemoryDream:          true,
 	PurposeContextSummary:       true,
 	PurposeRelationshipEvaluate: true,
-	PurposeGroupStyle:           true,
 }
 
 type secretPrivacyProvider struct {

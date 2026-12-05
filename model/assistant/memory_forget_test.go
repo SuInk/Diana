@@ -56,7 +56,6 @@ func TestMemoryToolForgetFollowsModerationRoles(t *testing.T) {
 		{name: "owner", role: "member", owner: true, item: memory("m", "tang", sessionKey(other)), allow: true},
 		{name: "group owner same group", role: "owner", item: memory("m", "tang", session), allow: true},
 		{name: "group admin same group", role: "admin", item: memory("m", "tang", session), allow: true},
-		{name: "group rule anyone", role: "member", item: memory("m", "", session), allow: true},
 		{name: "member others memory", role: "member", item: memory("m", "tang", session)},
 		{name: "group owner other group", role: "owner", item: memory("m", "tang", sessionKey(other))},
 	}

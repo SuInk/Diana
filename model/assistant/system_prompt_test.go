@@ -215,19 +215,13 @@ func TestAliasPromptReachesPrivateChatToo(t *testing.T) {
 // 私聊必须明确声明当前是私聊、在当前消息头与 addressing 里标清会话类型，
 // 并且不把群聊专用话术（本群上文、群友、群身份、群里别的机器人、在跟别人聊）混进私聊。
 func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T) {
-	exprOn := true
 	cfg := BotConfig{
-		ID:                        "bot-a",
-		BotAccount:                "10001",
-		OwnerID:                   "99999",
-		ExpressionLearningEnabled: &exprOn,
-		GroupTriggers:             []string{"嘉然", "Diana"},
+		ID:            "bot-a",
+		BotAccount:    "10001",
+		OwnerID:       "99999",
+		GroupTriggers: []string{"嘉然", "Diana"},
 	}.WithDefaults()
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	// 模拟已有整体风格笔记：私聊会兜底注入它，风格过滤应改用无「群友/群里」的中性文案。
-	runtime.SetGroupStyleStore(&memoryGroupStyleStore{styles: map[string]GroupStyle{
-		groupStyleScopeKey("bot-a", GlobalStyleGroupID): {ProfileID: "bot-a", GroupID: GlobalStyleGroupID, Text: "短句为主"},
-	}})
 
 	privateEvent := MessageEvent{
 		Kind:       EventKindPrivate,
@@ -251,9 +245,6 @@ func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T
 	}
 	if strings.Contains(tail, "chat_type=private") {
 		t.Fatalf("无引用无提及的普通私聊不应输出空壳对话对象：%q", tail)
-	}
-	if !strings.Contains(tail, promptStyleFilterPrivate) {
-		t.Fatalf("私聊带整体风格时应使用私聊版风格过滤：%q", tail)
 	}
 	for _, misleading := range []string{
 		"群友的话里这几类不学",
@@ -308,9 +299,6 @@ func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T
 	if strings.Contains(groupTail, "chat_type=group") {
 		t.Fatalf("无引用无提及的普通群聊不应输出空壳对话对象：%q", groupTail)
 	}
-	if !strings.Contains(groupTail, promptStyleFilter) {
-		t.Fatalf("群聊带风格时应保留群聊版风格过滤：%q", groupTail)
-	}
 	groupCurrent := currentPromptText(groupEvent, groupEvent.RawMessage)
 	if !strings.Contains(groupCurrent, "【当前需要回复的消息】【群聊】") {
 		t.Fatalf("群聊当前消息缺少【群聊】标记：%q", groupCurrent)
@@ -319,13 +307,10 @@ func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T
 
 // 管理员在 PromptOverrides 里自定义覆盖时，私聊仍应优先使用自定义覆盖值。
 func TestPrivatePromptOverridesTakePrecedence(t *testing.T) {
-	exprOn := true
 	cfg := BotConfig{
-		ID:                        "bot-a",
-		ExpressionLearningEnabled: &exprOn,
+		ID: "bot-a",
 		PromptOverrides: PromptOverrides{
 			promptPrivateScopeSpec.Key:      "自定义私聊场景",
-			promptStyleFilterSpec.Key:       "自定义过滤规则",
 			promptSilentFinishSpec.Key:      "自定义静默规则",
 			promptHistoryFormatSpec.Key:     "自定义历史格式",
 			promptIdentityAuthoritySpec.Key: "自定义身份规则",
@@ -333,9 +318,6 @@ func TestPrivatePromptOverridesTakePrecedence(t *testing.T) {
 		},
 	}.WithDefaults()
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	runtime.SetGroupStyleStore(&memoryGroupStyleStore{styles: map[string]GroupStyle{
-		groupStyleScopeKey("bot-a", GlobalStyleGroupID): {ProfileID: "bot-a", GroupID: GlobalStyleGroupID, Text: "短句"},
-	}})
 	event := MessageEvent{Kind: EventKindPrivate, ProfileID: "bot-a", UserID: "u1", RawMessage: "你好"}
 	rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), UserMemoryProfile{}, event.UserID)
 	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, nil)
@@ -344,9 +326,7 @@ func TestPrivatePromptOverridesTakePrecedence(t *testing.T) {
 			t.Fatalf("私聊头部未生效覆盖 %q：%q", want, head)
 		}
 	}
-	for _, want := range []string{"自定义过滤规则", "自定义非主人身份"} {
-		if !strings.Contains(tail, want) {
-			t.Fatalf("私聊尾部未生效覆盖 %q：%q", want, tail)
-		}
+	if !strings.Contains(tail, "自定义非主人身份") {
+		t.Fatalf("私聊尾部未生效覆盖：%q", tail)
 	}
 }

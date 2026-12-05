@@ -204,7 +204,6 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 		},
 	}
 	userMem := newMemoryUserMemoryStore()
-	styles := &memoryGroupStyleStore{}
 	provider := &usageMockLLMProvider{
 		model: "claude-opus-4-6",
 		usage: llm.Usage{InputTokens: 4200, CachedInputTokens: 2048, OutputTokens: 640, TotalTokens: 4840},
@@ -274,21 +273,19 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 				}
 			],
 			"thread": "大家约定了周五晚八点生电服集合。",
-			"group_style": "说话简短爱接梗，常拿「去卖烤冷面」互相打趣，不打句号。\n短句范例：\n- 周五生电服走起\n- 再挂机就去卖烤冷面",
-			"summary_note": "合并咖啡重复记忆、清除玩笑误记、提纯生电服词条并刷新群风格"
+			"summary_note": "合并咖啡重复记忆、清除玩笑误记并提纯生电服词条"
 		}`,
 	}
 
-	cfg := BotConfig{ID: "bot-main", BotAccount: "42", ExpressionLearningEnabled: boolPointer(true)}.WithDefaults()
+	cfg := BotConfig{ID: "bot-main", BotAccount: "42"}.WithDefaults()
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetStructuredMemoryStore(store)
 	runtime.SetUserMemoryStore(userMem)
-	runtime.SetGroupStyleStore(styles)
 
 	baseTime := int64(1764500000)
-	for i := 0; i < groupStyleMinMessages+2; i++ {
+	for i := 0; i < 62; i++ {
 		uid := "u1"
 		name := "Alice"
 		if i%2 == 1 {
@@ -314,12 +311,8 @@ func TestDreamConsolidationMergesCorrectsDistillsWikiAndRefreshesStyle(t *testin
 	if record.Stage != MemoryLedgerStageDream || !record.Manual || record.Status != MemoryLedgerStatusApplied {
 		t.Fatalf("dream record = %#v", record)
 	}
-	if !record.StyleUpdated || record.SummaryNote == "" {
-		t.Fatalf("expected style update and summary note: %#v", record)
-	}
-	savedStyle, found, _ := styles.GroupStyle(context.Background(), "bot-main", "9001")
-	if !found || savedStyle.Manual || savedStyle.Text == "" {
-		t.Fatalf("saved group style = %#v found=%v", savedStyle, found)
+	if record.SummaryNote == "" {
+		t.Fatalf("expected summary note: %#v", record)
 	}
 	if got, ok, _ := userMem.GetUserMemory(context.Background(), "bot-main", "u1"); ok && len(got.Portrait) != 0 {
 		t.Fatalf("dream must not auto-promote portrait: %#v", got)

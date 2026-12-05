@@ -49,7 +49,6 @@ func (r *Runtime) claimSourceRecallEnabled(event MessageEvent) bool {
 func (r *Runtime) withUserFacingPersona(event MessageEvent, messages []llm.Message) []llm.Message {
 	cfg := r.effectiveConfigForEvent(event)
 	limits := chatSplitLimitsForEvent(cfg, event)
-	groupVoice := r.groupLengthNormPrompt(event, cfg)
 
 	var head strings.Builder
 	head.WriteString(strings.TrimSpace(cfg.personaPrompt()))
@@ -65,13 +64,8 @@ func (r *Runtime) withUserFacingPersona(event MessageEvent, messages []llm.Messa
 	appendPromptSection(&delivery, replyLineBreakPrompt(cfg))
 	appendPromptSection(&delivery, replyLineSplitPrompt(limits))
 
-	var groupCtx strings.Builder
-	appendPromptSection(&groupCtx, groupVoice)
-	appendPromptSection(&groupCtx, styleFilterPrompt(cfg, groupVoice))
-
 	var instructions strings.Builder
 	wrapXMLSection(&instructions, "delivery_and_format", delivery.String())
-	wrapXMLSection(&instructions, "group_context", groupCtx.String())
 	wrapXMLSection(&instructions, "mood", r.moodToneForConfig(cfg, event.ProfileID))
 	wrapXMLSection(&instructions, "persona_anchor", personaClosingAnchor(cfg))
 	wrapXMLSection(&head, "instructions", instructions.String())

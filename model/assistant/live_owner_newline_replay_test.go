@@ -48,7 +48,7 @@ func TestLiveOwnerNewlineReplay(t *testing.T) {
 	defer out.Close()
 	samples := 2
 	oldRule := "你也一条消息只写一行，要换行的地方就拆成下一条发。"
-	newRule := strings.TrimPrefix(promptGroupNoNewlineSplit, "大家的消息几乎不换行（只有 {percent}% 带换行），")
+	newRule := "要拆成两条发出就直接换行，不要把一整段连成一条长句。"
 	totals := map[string][2]int{}
 	kinds := os.Getenv("DIANA_REPLAY_KINDS") // 逗号分隔，空表示全跑
 	armNames := []string{"A", "B"}

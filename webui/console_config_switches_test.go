@@ -19,7 +19,7 @@ func TestConsoleConfigCatalogListsGlobalSwitches(t *testing.T) {
 		SystemUpdate:   NewSystemUpdateHandler(nil),
 	})
 	catalog := m.Catalog().(map[string]any)
-	for _, key := range []string{"browser_control", "update_policy", "group_style"} {
+	for _, key := range []string{"browser_control", "update_policy"} {
 		if _, ok := catalog[key]; !ok {
 			t.Fatalf("catalog 缺少 %s：%v", key, catalog)
 		}

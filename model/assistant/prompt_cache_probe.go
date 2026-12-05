@@ -424,7 +424,6 @@ func isSharedPrefixPromptCachePurpose(purpose string) bool {
 		PurposeMemoryExtract,
 		PurposeMemorySummary,
 		PurposeMemoryDream,
-		PurposeGroupStyle,
 		PurposeRSSWatchJudge,
 		PurposeDirectReplyTopic,
 		PurposeReplyRuleRouter,

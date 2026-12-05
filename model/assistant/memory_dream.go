@@ -35,17 +35,16 @@ const memoryDreamRulesPrompt = `你是 Diana 的离线记忆巩固器（Dreaming
 2. 【同义合并与时间归一化（merge）】：若同一个人名下有多条意思重叠、颗粒度过碎的 key（例如多条同类饮食偏好或重复工作描述），选保留最规范的一个 key 用 action="merge" 输出合并后的自包含第三人称事实，并把被合并淘汰的其余旧 key 列入 obsolete_keys。所有模糊相对时间（今天、昨天、上周）必须换算成具体日期。
 3. 【群公共词条 / 梗词典提纯（public_wiki）】：群聊（chat_kind="group"）中多人反复讨论形成的本群共识、黑话梗含义、共享项目/服务器代号与配置结论，提炼为 action="public_wiki"（subject_user_id 留空，kind="fact"，visibility="session"，sensitive=false），填写清晰的 entity 与 topic（便于跨会话关联检索与跨群公共召回），绝不把个人隐私或私聊内容放进公共词条。
 4. 【阶段摘要与进行状态（summaries & thread）】：按时间和主题把本周期有长期价值的讨论整理成 summaries（key 格式 summary.<YYYY-MM-DD>.<topic>；同日同主题复用 existing_summaries 原 key；若输入给出 rollup，额外输出一条 key 精确等于 rollup.target_key 的层级合并摘要）。同时输出 300 字以内的 thread，增量更新当前未完结事项；已完结话题移出 thread。
-5. 【群说话风格刷新（group_style）】：当输入中 refresh_group_style=true 且 style_samples 样本充足时，顺带输出一段 560 字以内的本群说话风格笔记（概括句长、标点、语气、常用口癖与脱敏短句范例，不出现任何具体人名、昵称或账号）。
-6. 宁缺毋滥：记忆库已经干净准确时 memory_ops 可为空数组，不要为了凑数改写本来正确的条目。`
+5. 宁缺毋滥：记忆库已经干净准确时 memory_ops 可为空数组，不要为了凑数改写本来正确的条目。`
 
 const memoryDreamOutputContract = `
-7. 调用 dream_submit 提交整理结果；summary_note 用一句简短中文概括本次做梦做了什么（供控制台账本展示）。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memory_ops":[],"summaries":[],"thread":"","group_style":"","summary_note":""}。`
+6. 调用 dream_submit 提交整理结果；summary_note 用一句简短中文概括本次做梦做了什么（供控制台账本展示）。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memory_ops":[],"summaries":[],"thread":"","summary_note":""}。`
 
 var promptMemoryDreamSpec = registerPrompt(PromptSpec{
 	Key:      "memory.dream",
 	Group:    PromptGroupMemory,
 	Title:    "做梦（离线记忆巩固）",
-	Usage:    "会话长空闲或控制台手动触发时运行，对照近期对话与已有记忆库执行纠错清理、同义合并、群公共词条提纯、阶段摘要及群说话风格刷新。规则里的 action 枚举与字段名是落库依据，改写时保持不变。",
+	Usage:    "会话长空闲或控制台手动触发时运行，对照近期对话与已有记忆库执行纠错清理、同义合并、群公共词条提纯与阶段摘要整理。规则里的 action 枚举与字段名是落库依据，改写时保持不变。",
 	Default:  memoryDreamRulesPrompt,
 	Contract: memoryDreamOutputContract,
 })
@@ -422,7 +421,6 @@ type dreamMemoryOp struct {
 	Visibility    MemoryVisibility `json:"visibility"`
 	Sensitive     bool             `json:"sensitive"`
 	RetentionDays int              `json:"retention_days,omitempty"`
-	AppliesTo     MemoryAudience   `json:"applies_to,omitempty"`
 	Reason        string           `json:"reason,omitempty"`
 }
 
@@ -440,7 +438,6 @@ type dreamEnvelope struct {
 	MemoryOps   []dreamMemoryOp         `json:"memory_ops"`
 	Summaries   []dreamSummaryCandidate `json:"summaries"`
 	Thread      string                  `json:"thread"`
-	GroupStyle  string                  `json:"group_style"`
 	SummaryNote string                  `json:"summary_note"`
 }
 
@@ -509,14 +506,13 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 
 	// 汇总本作用域当前活跃记忆（个人 + 本群公共记忆 + 本群约定）。
 	type promptMemory struct {
-		SubjectUserID string         `json:"subject_user_id,omitempty"`
-		SubjectName   string         `json:"subject_name,omitempty"`
-		AppliesTo     MemoryAudience `json:"applies_to,omitempty"`
-		Key           string         `json:"key"`
-		Kind          MemoryKind     `json:"kind"`
-		Topic         string         `json:"topic"`
-		Entity        string         `json:"entity,omitempty"`
-		Content       string         `json:"content"`
+		SubjectUserID string     `json:"subject_user_id,omitempty"`
+		SubjectName   string     `json:"subject_name,omitempty"`
+		Key           string     `json:"key"`
+		Kind          MemoryKind `json:"kind"`
+		Topic         string     `json:"topic"`
+		Entity        string     `json:"entity,omitempty"`
+		Content       string     `json:"content"`
 	}
 	existingByKey := map[string]StructuredMemoryItem{}
 	var existingPrompt []promptMemory
@@ -527,14 +523,9 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 				continue
 			}
 			existingByKey[composite] = item
-			var applies MemoryAudience
-			if IsGroupRule(item) {
-				applies = MemoryAudienceGroup
-			}
 			existingPrompt = append(existingPrompt, promptMemory{
 				SubjectUserID: item.SubjectUserID,
 				SubjectName:   item.SubjectName,
-				AppliesTo:     applies,
 				Key:           item.Key,
 				Kind:          item.Kind,
 				Topic:         item.Topic,
@@ -623,8 +614,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		return MemoryLedgerRecord{}, errors.New("当前会话既无近期对话也无活跃记忆可供整理")
 	}
 
-	allowStyle, currentStyle, styleSampleLines := r.prepareDreamGroupStyle(ctx, sample, cfg, now, job.Payload.Manual)
-
 	chatKind := MemoryLedgerChatPrivate
 	if sample.Kind == EventKindGroup || sample.GroupID != "" {
 		chatKind = MemoryLedgerChatGroup
@@ -639,9 +628,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		ExistingSummaries []memoryGateMemory   `json:"existing_summaries,omitempty"`
 		Rollup            *memorySummaryRollup `json:"rollup,omitempty"`
 		CurrentThread     string               `json:"current_thread,omitempty"`
-		RefreshGroupStyle bool                 `json:"refresh_group_style,omitempty"`
-		CurrentGroupStyle string               `json:"current_group_style,omitempty"`
-		StyleSamples      []string             `json:"style_samples,omitempty"`
 	}{
 		Session:           session,
 		ChatKind:          chatKind,
@@ -650,27 +636,19 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		ExistingSummaries: memoryGateExistingMemories(memorySummaryPromptExisting(existingSummaries, rollup, job.Attempts), ""),
 		Rollup:            rollup,
 		CurrentThread:     currentThread,
-		RefreshGroupStyle: allowStyle,
-		CurrentGroupStyle: currentStyle,
-		StyleSamples:      styleSampleLines,
 	}
 	inputJSON, err := json.Marshal(input)
 	if err != nil {
 		return MemoryLedgerRecord{}, err
 	}
 	systemPrompt := strings.TrimSpace(cfg.prompt(promptMemoryDreamSpec))
-	if allowStyle {
-		if filter := styleFilterLearnPrompt(cfg); filter != "" {
-			systemPrompt += "\n\n" + filter
-		}
-	}
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: systemPrompt},
 		{Role: llm.RoleUser, Content: "请对当前会话执行离线做梦记忆巩固。上下文 JSON：\n" + string(inputJSON)},
 	}
 
 	llmOut, err := r.runLLMMemoryProviderWithUsage(ctx, func(client LLMProvider) (memoryLLMOutput, error) {
-		return generateMemoryToolEnvelope(ctx, client, messages, dreamSubmitTool(allowStyle))
+		return generateMemoryToolEnvelope(ctx, client, messages, dreamSubmitTool())
 	})
 	if err != nil {
 		if rollup != nil && isTimeoutError(err) {
@@ -738,7 +716,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		if subjectID != "" && subjectName == "" {
 			subjectName = participantMap[subjectID]
 		}
-		if action == "public_wiki" || op.AppliesTo == MemoryAudienceGroup {
+		if action == "public_wiki" {
 			subjectID = ""
 			subjectName = ""
 		}
@@ -757,7 +735,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 				Confidence: 1,
 				Importance: 0.5,
 				Visibility: firstMemoryVisibility(op.Visibility, MemoryVisibilitySession),
-				AppliesTo:  op.AppliesTo,
 			})
 			if prev.Content != "" {
 				forgottenNeedles = append(forgottenNeedles, prev.Content)
@@ -790,7 +767,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 				Visibility:    vis,
 				Sensitive:     sensitive,
 				RetentionDays: op.RetentionDays,
-				AppliesTo:     op.AppliesTo,
 			})
 			ledgerAction := "added"
 			switch {
@@ -947,25 +923,15 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		r.appendContexts.invalidateForForgottenMemories(appendContextKey(sample), forgottenNeedles...)
 	}
 
-	// 3. 顺带刷新群说话风格并联动整体风格。
-	styleUpdated := false
-	stylePreview := ""
-	if allowStyle && strings.TrimSpace(env.GroupStyle) != "" {
-		if savedStyle, ok := r.applyDreamGroupStyle(ctx, sample, env.GroupStyle, len(styleSampleLines), now); ok {
-			styleUpdated = true
-			stylePreview = truncateRunes(savedStyle.Text, 180)
-		}
-	}
-
 	r.markDreamCompleted(profileID, session, now)
 
 	status := MemoryLedgerStatusNoop
-	if len(memChanges) > 0 || styleUpdated {
+	if len(memChanges) > 0 {
 		status = MemoryLedgerStatusApplied
 	}
 	note := strings.TrimSpace(env.SummaryNote)
 	if note == "" {
-		note = buildDreamLedgerDefaultNote(memChanges, nil, styleUpdated)
+		note = buildDreamLedgerDefaultNote(memChanges, nil, false)
 	}
 	ledgerRecord := MemoryLedgerRecord{
 		BotProfileID:      profileID,
@@ -981,8 +947,6 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		WindowEnd:         winEnd,
 		Participants:      participants,
 		MemoryChanges:     memChanges,
-		StyleUpdated:      styleUpdated,
-		StylePreview:      stylePreview,
 		Model:             llmOut.Model,
 		InputTokens:       llmOut.Usage.InputTokens,
 		CachedInputTokens: llmOut.Usage.CachedInputTokens,
@@ -1076,64 +1040,27 @@ func collectBatchParticipants(events []MessageEvent, botID string) ([]MemoryLedg
 	return out, names
 }
 
-func (r *Runtime) prepareDreamGroupStyle(ctx context.Context, sample MessageEvent, cfg BotConfig, now time.Time, manualTrigger bool) (bool, string, []string) {
-	if sample.Kind != EventKindGroup || strings.TrimSpace(sample.GroupID) == "" || !boolValue(cfg.ExpressionLearningEnabled, false) {
-		return false, "", nil
-	}
-	store := r.groupStyleStore()
+func (r *Runtime) recentGroupMessages(ctx context.Context, event MessageEvent) []MessageEvent {
+	r.mu.RLock()
+	store := r.messageStore
+	memory := append([]MessageEvent(nil), r.history[sessionKey(event)]...)
+	r.mu.RUnlock()
 	if store == nil {
-		return false, "", nil
+		return memory
 	}
-	existing, found, err := store.GroupStyle(ctx, sample.ProfileID, sample.GroupID)
-	if err != nil {
-		return false, "", nil
+	sessions := []string{sessionKey(event)}
+	if strings.TrimSpace(event.ContextNamespace) == "" && strings.TrimSpace(event.ProfileID) != "" {
+		namespaced := event
+		namespaced.ContextNamespace = event.ProfileID
+		sessions = append([]string{sessionKey(namespaced)}, sessions...)
 	}
-	if found && (existing.Disabled || existing.Manual) {
-		return false, "", nil
+	for _, session := range sessions {
+		events, err := store.ListRecentMessageEvents(ctx, session, 300)
+		if err == nil && len(events) > 0 {
+			return events
+		}
 	}
-	if found && !manualTrigger && now.Sub(existing.UpdatedAt) < groupStyleRefreshAfter {
-		return false, "", nil
-	}
-	lines := groupStyleSampleLines(
-		r.recentGroupMessages(ctx, sample),
-		firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(sample.SelfID)),
-		r.otherBotFilter(sample, cfg),
-	)
-	if len(lines) < groupStyleMinMessages {
-		return false, "", nil
-	}
-	if len(lines) > 120 {
-		lines = lines[len(lines)-120:]
-	}
-	return true, existing.Text, lines
-}
-
-func (r *Runtime) applyDreamGroupStyle(ctx context.Context, sample MessageEvent, rawText string, sampleCount int, now time.Time) (GroupStyle, bool) {
-	store := r.groupStyleStore()
-	if store == nil {
-		return GroupStyle{}, false
-	}
-	text := cleanGroupStyleText(rawText)
-	if text == "" {
-		return GroupStyle{}, false
-	}
-	if previous, found, err := store.GroupStyle(ctx, sample.ProfileID, sample.GroupID); err == nil && found && (previous.Disabled || previous.Manual) {
-		return GroupStyle{}, false
-	}
-	style := GroupStyle{
-		ProfileID:   sample.ProfileID,
-		GroupID:     sample.GroupID,
-		Text:        text,
-		SampleCount: sampleCount,
-		UpdatedAt:   now,
-	}
-	if err := store.SaveGroupStyle(ctx, style); err != nil {
-		log.Printf("diana dream group style save failed: %v", err)
-		return GroupStyle{}, false
-	}
-	r.rememberGroupStyle(style, true)
-	r.refreshGlobalStyle(ctx, sample.ProfileID, now)
-	return style, true
+	return memory
 }
 
 func (r *Runtime) recordMemoryLedger(ctx context.Context, record MemoryLedgerRecord) MemoryLedgerRecord {

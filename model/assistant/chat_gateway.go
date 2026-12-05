@@ -94,11 +94,6 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 		appendPromptSection(&tail, cfg.prompt(promptPluginAuthoritySpec))
 		break
 	}
-	// 极简聊天模式不注入自动学习的 group_styles，避免「空格代替标点」「温和打趣」等
-	// 自动归纳语体覆盖 SOUL.md 人设本身；仅保留主人显式配置的群规则、心情与权限边界。
-	if groupRules := strings.TrimSpace(r.groupRulesPrompt(event, cfg)); groupRules != "" {
-		appendPromptSection(&tail, groupRules)
-	}
 	if mood := strings.TrimSpace(r.moodToneForConfig(cfg, event.ProfileID)); mood != "" {
 		appendPromptSection(&tail, "【当前心情】\n"+mood)
 	}

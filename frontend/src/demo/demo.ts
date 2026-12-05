@@ -203,7 +203,7 @@ const oneBotProfile: BotProfileConfig = {
   reply_split_rules: [String.raw`（([ \t\x{3000}]*)[^）\n]{2,}$`],
   image_generation_daily_group_limit: 30, image_generation_daily_user_limit: 5,
   video_generation_daily_group_limit: 5, video_generation_daily_user_limit: 1,
-  cross_group_memory_enabled: true, world_book_enabled: true, mood_enabled: true, poke_reply_enabled: true, expression_learning_enabled: true, style_filter_enabled: true, dict_segment_enabled: true, semantic_search_enabled: false, agent_enabled: true, agent_mode: "standard", subtask_max_tasks: 8, subtask_max_concurrency: 3,
+  cross_group_memory_enabled: true, world_book_enabled: true, mood_enabled: true, poke_reply_enabled: true, dict_segment_enabled: true, semantic_search_enabled: false, agent_enabled: true, agent_mode: "standard", subtask_max_tasks: 8, subtask_max_concurrency: 3,
   max_bot_concurrency: 4, request_timeout_ms: 60_000, model_request_timeout_ms: 0,
   model_roles: {
     chat: { profile_id: "llm-chat", model: "gpt-6-sol", fallbacks: [{ profile_id: "llm-vision", model: "gpt-6-sol" }, { profile_id: "llm-intent", model: "gpt-5.6-terra", standby: true }] },
@@ -443,15 +443,6 @@ const groups: BotGroupSummary[] = [
   { group_id: "100200519", group_name: "设计讨论（演示）", avatar_url: demoGroupAvatar, member_count: 52, max_member_count: 200, enabled: true, configured: true, joined: true, group_triggers: ["画一张", "Diana"], system_prompt: "优先理解视觉需求，并在生图前补齐必要约束。", reply_gate: { active_hours_enabled: true, active_start: "09:00", active_end: "22:00", timezone: "Asia/Shanghai", blocked_users: ["100200888", "100200889"] }, updated_at: before(45) },
   { group_id: "100200627", group_name: "只读观察群（演示）", avatar_url: demoGroupAvatar, member_count: 318, max_member_count: 500, enabled: false, configured: true, joined: true, group_triggers: [], system_prompt: "仅记录事件，不主动回复。", plugin_overrides: {}, updated_at: before(90) }
 ];
-
-// 机器人见过的人从画像里取名，没见过的走 OneBot get_stranger_info；演示模式两条路
-// 都没有，用这张表补上画像里没有的号。
-const demoLearnedStyle = "这个群说话很碎，一条消息大多十来个字，想到哪说到哪，连着发好几条很常见，基本不打句号。口头禅是「绷不住了」「哥几个」「这么强」，震惊时发「啊？」，捧场用「确实」「可以」。爱用 QQ 表情「吃瓜」「坐牢」代替表态。调侃很直接，互相叫外号、阴阳两句都不算事，但不会真骂人。聊代码和部署时会突然正经，贴报错、给链接，说完又回到玩梗。";
-const demoGlobalStyle = "一条消息大多十来个字，想到哪说到哪，常连着发两三条，基本不打句号。几个群都爱说「绷不住了」「确实」，震惊时发「啊？」。开玩笑直接但不真骂人，说正事时会贴报错、给链接，说完又回到闲聊。";
-const demoGroupStyles = new Map<string, import("../api").GroupStyle>([
-  ["100200301", { profile_id: "bot-onebot", group_id: "100200301", text: demoLearnedStyle, manual: false, sample_count: 286, updated_at: new Date(Date.now() - 5 * 3600_000).toISOString() }],
-  ["*", { profile_id: "bot-onebot", group_id: "*", text: demoGlobalStyle, manual: false, sample_count: 3, updated_at: new Date(Date.now() - 3 * 3600_000).toISOString() }]
-]);
 
 const demoJoinStrategies: { strategy_id: string; group_openids?: string[]; group_ids?: string[]; whitelist_user_count: number; is_enable: "on" | "off"; expire_at: string; remark: string }[] = [
   { strategy_id: "st_demo1", group_openids: ["D7A4E09C3B2F48A1965C0E7B13F2A8D4"], whitelist_user_count: 128, is_enable: "on", expire_at: "2027-06-30T00:00:00+08:00", remark: "老成员回群白名单" },
@@ -2616,33 +2607,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     plugins = [...plugins]; demoStatus.plugins = plugins; return json(demoPluginForProfile(plugin, profile));
   }
 
-  const styleMatch = path.match(/^\/api\/assistant\/groups\/([^/]+)\/style(\/relearn|\/enabled)?$/);
-  if (styleMatch) {
-    // 风格学习：演示站按群号记在内存里，「重新学习」给一段固定的样例笔记。
-    const key = decodeURIComponent(styleMatch[1]);
-    const reply = () => json({ style: demoGroupStyles.get(key), learning_enabled: true, max_runes: 400 });
-    const current = demoGroupStyles.get(key);
-    const store = (next: import("../api").GroupStyle) => {
-      if (next.text || next.disabled) demoGroupStyles.set(key, next);
-      else demoGroupStyles.delete(key);
-    };
-    const base = { profile_id: "", group_id: key, disabled: current?.disabled, updated_at: new Date().toISOString() };
-    if (styleMatch[2] === "/relearn" && method === "POST") {
-      await new Promise((resolve) => setTimeout(resolve, 800));
-      store(key === "*" ? { ...base, text: demoGlobalStyle, manual: false, sample_count: 3 } : { ...base, text: demoLearnedStyle, manual: false, sample_count: 286 });
-      return reply();
-    }
-    if (styleMatch[2] === "/enabled" && method === "PUT") {
-      store({ ...(current ?? { ...base, text: "", manual: false }), disabled: !body.enabled });
-      return reply();
-    }
-    if (method === "PUT") {
-      const text = String(body.text ?? "").trim();
-      store({ ...base, text, manual: Boolean(text) });
-      return reply();
-    }
-    return reply();
-  }
   if (path === "/api/assistant/llm-usage" && method === "GET") {
     const profile=url.searchParams.get("profile") || "";
     const hours=Number(url.searchParams.get("hours") || 24);
@@ -2655,7 +2619,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/assistant/groups" && method === "POST") {
     const config = body.config as BotGroupSummary;
     const index = groups.findIndex((group) => group.group_id === config.group_id);
-    if (index >= 0) groups[index] = { ...groups[index], ...config, natural_reply_split_enabled: config.natural_reply_split_enabled, reply_preserve_line_breaks: config.reply_preserve_line_breaks, reply_line_split_enabled: config.reply_line_split_enabled, typing_delay_enabled: config.typing_delay_enabled, style_filter_enabled: config.style_filter_enabled, configured: true, joined: true }; else groups.push({ ...config, configured: true, joined: false });
+    if (index >= 0) groups[index] = { ...groups[index], ...config, natural_reply_split_enabled: config.natural_reply_split_enabled, reply_preserve_line_breaks: config.reply_preserve_line_breaks, reply_line_split_enabled: config.reply_line_split_enabled, typing_delay_enabled: config.typing_delay_enabled, configured: true, joined: true }; else groups.push({ ...config, configured: true, joined: false });
     return json({ config });
   }
 

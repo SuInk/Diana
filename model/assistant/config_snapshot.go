@@ -124,8 +124,6 @@ type dianaBotConfigSnapshot struct {
 	OwnSpaceEnabled              bool            `json:"own_space_enabled"`
 	MoodEnabled                  bool            `json:"mood_enabled"`
 	PokeReplyEnabled             bool            `json:"poke_reply_enabled"`
-	ExpressionLearningEnabled    bool            `json:"expression_learning_enabled"`
-	StyleFilterEnabled           bool            `json:"style_filter_enabled"`
 	DictSegmentEnabled           bool            `json:"dict_segment_enabled"`
 	SemanticSearchEnabled        bool            `json:"semantic_search_enabled"`
 	// ProactiveReplyThreshold 只用于主动回复生成后的发送前审核，不决定接不接话。
@@ -366,8 +364,6 @@ func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
 		OwnSpaceEnabled:                 boolValue(cfg.OwnSpaceEnabled, false),
 		MoodEnabled:                     boolValue(cfg.MoodEnabled, false),
 		PokeReplyEnabled:                boolValue(cfg.PokeReplyEnabled, false),
-		ExpressionLearningEnabled:       boolValue(cfg.ExpressionLearningEnabled, false),
-		StyleFilterEnabled:              styleFilterEnabled(cfg),
 		DictSegmentEnabled:              boolValue(cfg.DictSegmentEnabled, false),
 		SemanticSearchEnabled:           boolValue(cfg.SemanticSearchEnabled, false),
 		ProactiveReplyThreshold:         cfg.ProactiveReplyThreshold,

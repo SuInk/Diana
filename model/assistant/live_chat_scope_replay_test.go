@@ -27,25 +27,16 @@ func TestLiveChatScopeReplay(t *testing.T) {
 
 	runCase := func(t *testing.T, platform string, kind EventKind, groupID string, history []llm.Message, burstEarlier []MessageEvent, userText string) string {
 		t.Helper()
-		exprOn := true
 		cfg := BotConfig{
-			ID:                        "diana-replay",
-			Name:                      "Diana",
-			Platform:                  platform,
-			BotAccount:                "10000",
-			OwnerID:                   "10001",
-			GroupTriggers:             []string{"嘉然", "然然", "Diana", "diana"},
-			ExpressionLearningEnabled: &exprOn,
-			AgentEnabled:              true,
+			ID:            "diana-replay",
+			Name:          "Diana",
+			Platform:      platform,
+			BotAccount:    "10000",
+			OwnerID:       "10001",
+			GroupTriggers: []string{"嘉然", "然然", "Diana", "diana"},
+			AgentEnabled:  true,
 		}.WithDefaults()
 		runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-		runtime.SetGroupStyleStore(&memoryGroupStyleStore{styles: map[string]GroupStyle{
-			groupStyleScopeKey("diana-replay", GlobalStyleGroupID): {
-				ProfileID: "diana-replay",
-				GroupID:   GlobalStyleGroupID,
-				Text:      "短句为主，常拆条发，少用句号，说正事直接给结论。",
-			},
-		}})
 
 		event := MessageEvent{
 			ProfileID:  "diana-replay",
