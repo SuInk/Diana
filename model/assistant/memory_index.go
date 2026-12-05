@@ -1,0 +1,468 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+	"unicode"
+)
+
+const (
+	// 第 1 层（Claude Code 式轻量常驻实体索引）：每 10 分钟刷新一次，放进历史之前的稳定前缀，
+	// 保证连续多轮对话 KV Cache 100% 命中，同时让模型一眼认出圈内核心人物、别名与黑话。
+	memoryEntityIndexTTL           = 10 * time.Minute
+	memoryEntityIndexMaxEntries    = 32
+	memoryEntityIndexLineMaxRunes  = 40
+	memoryEntityIndexMaxRunes      = 900
+	memoryEntityIndexFetchTimeout  = 800 * time.Millisecond
+	memoryEntityIndexMinImportance = 0.55
+	memoryEntityIndexPromptPrefix  = "【圈内实体与术语索引（常驻目录，仅供自然认人/认梗，勿复述或提「根据索引」）】\n"
+
+	// 第 2 层（本地毫秒级按词记忆线索）：随当前消息放进尾部 volatile，100% 不破坏前缀缓存，
+	// 专治「柯蕾特 / piagent」这类训练数据撞名或沉在老记忆里的跨群人物/话题。
+	memoryCueMaxEntries      = 4
+	memoryCueLineMaxRunes    = 75
+	memoryCueMaxRunes        = 420
+	memoryCueFetchTimeout    = 800 * time.Millisecond
+	memoryCueCandidateLimit  = 80
+	memoryCueMinLexicalScore = 0.14
+	memoryCuePromptPrefix    = "【记忆线索（本地记忆命中，自然融入即可、勿说「根据记忆/记录」；需原文可查 chat_history）】\n"
+)
+
+type memoryEntityIndexCacheEntry struct {
+	text      string
+	expiresAt time.Time
+}
+
+// memoryEntityIndexCache 按会话/可见域缓存轻量常驻实体索引，零值可用。
+type memoryEntityIndexCache struct {
+	mu      sync.Mutex
+	entries map[string]memoryEntityIndexCacheEntry
+}
+
+func (c *memoryEntityIndexCache) get(key string, now time.Time) (string, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	entry, ok := c.entries[key]
+	if !ok || now.After(entry.expiresAt) {
+		return "", false
+	}
+	return entry.text, true
+}
+
+func (c *memoryEntityIndexCache) set(key, text string, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.entries == nil {
+		c.entries = make(map[string]memoryEntityIndexCacheEntry)
+	}
+	if len(c.entries) >= 256 {
+		for k, v := range c.entries {
+			if now.After(v.expiresAt) {
+				delete(c.entries, k)
+			}
+		}
+	}
+	c.entries[key] = memoryEntityIndexCacheEntry{
+		text:      text,
+		expiresAt: now.Add(memoryEntityIndexTTL),
+	}
+}
+
+type memoryIndexEntry struct {
+	label      string
+	aliases    []string
+	summary    string
+	score      float64
+	updatedAt  time.Time
+	sourceNote string
+}
+
+// memoryEntityIndexContext 构造第 1 层轻量常驻实体索引（类似 Claude Code 的 MEMORY.md）：
+// 聚合当前可见范围内的笔记本术语/人物与高重要度实体记忆，缓存 10 分钟稳定不变以保护前缀缓存。
+func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEvent) string {
+	r.mu.RLock()
+	memStore := r.structuredMemory
+	r.mu.RUnlock()
+	notebook := r.notebookStore()
+	if memStore == nil && notebook == nil {
+		return ""
+	}
+	cfg := r.effectiveConfigForEvent(event)
+	now := time.Now()
+	if r.now != nil {
+		now = r.now()
+	}
+	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false)
+	// 群聊的常驻索引不按发言者切换，确保群内换人说话时前缀缓存完全稳定；
+	// 私聊只有单人说话，按发言者缓存并遵守其跨群可见范围。
+	cacheKey := strings.Join([]string{
+		strings.TrimSpace(event.ProfileID),
+		sessionKey(event),
+		fmt.Sprintf("cg=%t", crossGroup),
+	}, "\x00")
+	if event.Kind == EventKindPrivate {
+		cacheKey += "\x00u=" + strings.TrimSpace(event.UserID)
+	}
+	if cached, ok := r.memoryEntityIndex.get(cacheKey, now); ok {
+		return cached
+	}
+
+	loadCtx, cancel := context.WithTimeout(ctx, memoryEntityIndexFetchTimeout)
+	defer cancel()
+
+	var entries []memoryIndexEntry
+	seen := map[string]bool{}
+
+	// 1. 笔记本词条（黑话、术语、群内人物梗）。
+	if notebook != nil {
+		scopes := notebookScopeKeys(event)
+		if len(scopes) > 0 {
+			nbItems, err := notebook.ListNotebookEntries(loadCtx, NotebookQuery{
+				ScopeKeys: scopes,
+				Limit:     24,
+				Now:       now,
+			})
+			if err == nil {
+				for _, item := range nbItems {
+					if item.Kind != "" && item.Kind != NotebookKindTerm && item.Kind != NotebookKindFact {
+						continue
+					}
+					label := strings.TrimSpace(item.Term)
+					meaning := strings.TrimSpace(item.Meaning)
+					if label == "" || meaning == "" {
+						continue
+					}
+					norm := NormalizeNotebookTitle(label)
+					if norm == "" || seen[norm] {
+						continue
+					}
+					seen[norm] = true
+					score := 1.0 + float64(min(item.UsageCount, 20))*0.05
+					entries = append(entries, memoryIndexEntry{
+						label:     label,
+						aliases:   item.Aliases,
+						summary:   meaning,
+						score:     score,
+						updatedAt: item.UpdatedAt,
+					})
+				}
+			}
+		}
+	}
+
+	// 2. 高重要度、带明确 Entity 的公共长期记忆（Fact / Summary），不含敏感与私密主体。
+	if memStore != nil {
+		query := StructuredMemoryQuery{
+			Session:       sessionKey(event),
+			GroupID:       event.GroupID,
+			Now:           now,
+			MaxCandidates: 60,
+			Kinds:         []MemoryKind{MemoryKindFact, MemoryKindSummary},
+		}
+		if event.Kind == EventKindGroup {
+			// 群聊常驻前缀只收本群公共记忆，避免因跨群成员可见性差异破坏群内前缀缓存；
+			// 跨群细节由每轮按词触发的第 2 层记忆线索（volatile）精准兜底。
+			query.CurrentSessionOnly = true
+		} else if crossGroup {
+			view := r.crossGroupVisibility(loadCtx, event)
+			query.CrossGroup = true
+			query.CrossGroupRestricted = view.restricted
+			query.CrossGroupSessions = view.sessions
+			query.GroupSessionPrefix = groupHistorySessionPrefix(event)
+		}
+		if memItems, err := memStore.ListStructuredMemories(loadCtx, query); err == nil {
+			for _, item := range memItems {
+				if item.Sensitive || strings.TrimSpace(item.SubjectUserID) != "" {
+					continue
+				}
+				if item.Importance < memoryEntityIndexMinImportance {
+					continue
+				}
+				label := strings.TrimSpace(item.Entity)
+				if label == "" || len([]rune(label)) < 2 || len([]rune(label)) > 24 {
+					continue
+				}
+				content := strings.TrimSpace(item.Content)
+				if content == "" {
+					continue
+				}
+				norm := NormalizeNotebookTitle(label)
+				if norm == "" || seen[norm] {
+					continue
+				}
+				seen[norm] = true
+				entries = append(entries, memoryIndexEntry{
+					label:     label,
+					summary:   content,
+					score:     item.Importance + item.Confidence*0.2,
+					updatedAt: item.UpdatedAt,
+				})
+			}
+		}
+	}
+
+	if len(entries) == 0 {
+		r.memoryEntityIndex.set(cacheKey, "", now)
+		return ""
+	}
+	sort.SliceStable(entries, func(i, j int) bool {
+		if entries[i].score != entries[j].score {
+			return entries[i].score > entries[j].score
+		}
+		return entries[i].updatedAt.After(entries[j].updatedAt)
+	})
+
+	var builder strings.Builder
+	builder.WriteString(memoryEntityIndexPromptPrefix)
+	usedRunes := len([]rune(memoryEntityIndexPromptPrefix))
+	written := 0
+	for _, entry := range entries {
+		if written >= memoryEntityIndexMaxEntries {
+			break
+		}
+		head := entry.label
+		if len(entry.aliases) > 0 {
+			aliasLimit := min(len(entry.aliases), 2)
+			head += "（" + strings.Join(entry.aliases[:aliasLimit], "/") + "）"
+		}
+		line := "- " + head + "：" + TruncateNotebookText(entry.summary, memoryEntityIndexLineMaxRunes) + "\n"
+		lineRunes := len([]rune(line))
+		if written > 0 && usedRunes+lineRunes > memoryEntityIndexMaxRunes {
+			break
+		}
+		builder.WriteString(line)
+		usedRunes += lineRunes
+		written++
+	}
+	result := ""
+	if written > 0 {
+		result = strings.TrimSpace(builder.String())
+	}
+	r.memoryEntityIndex.set(cacheKey, result, now)
+	return result
+}
+
+// memoryCueContext 构造第 2 层本地毫秒级按词记忆线索（放在 volatile 尾部，100% 不破坏前缀缓存）：
+// 用当前消息关键词扫本地 structuredMemory（含跨群 fact / summary / thread），只输出真正强命中的
+// 1~4 行极短线索；日常无命中闲聊返回空串，零 token 开销。
+func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, queryText string) string {
+	r.mu.RLock()
+	store := r.structuredMemory
+	r.mu.RUnlock()
+	if store == nil {
+		return ""
+	}
+	queryText = strings.TrimSpace(memoryRetrievalText(event, queryText))
+	if queryText == "" {
+		return ""
+	}
+	terms := memoryCueDistinctTerms(queryText)
+	if len(terms) == 0 {
+		return ""
+	}
+
+	cfg := r.effectiveConfigForEvent(event)
+	loadCtx, cancel := context.WithTimeout(ctx, memoryCueFetchTimeout)
+	defer cancel()
+
+	query := r.memoryQueryForEvent(loadCtx, event, queryText, memoryCueCandidateLimit)
+	// 记忆线索专门放开 MemoryKindThread：群里当天刚查证完的人物/梗（如「柯蕾特即唐飞虎」）
+	// 往往先落在 thread 便签里，还没等到归档成 fact/summary。
+	query.ExcludeKinds = nil
+	query.IncludeCrossGroupThread = true
+	query.SearchTerms = terms
+
+	items, err := store.ListStructuredMemories(loadCtx, query)
+	if err != nil {
+		return ""
+	}
+	if query.CrossGroup || len(query.CrossPlatformGroupPrefixes) > 0 {
+		sharedQuery := query
+		sharedQuery.SharedPublicOnly = true
+		sharedQuery.MaxCandidates = sharedPublicMemoryLoadLimit
+		if shared, sharedErr := store.ListStructuredMemories(loadCtx, sharedQuery); sharedErr == nil && len(shared) > 0 {
+			items = mergeRetrievedMemoryCandidates(items, shared)
+		}
+	}
+	if len(items) == 0 {
+		return ""
+	}
+
+	analysis := analyzeStructuredMemoryQuery(queryText)
+	currentSession := sessionKey(event)
+	loc := profileLocation(event.ProfileID)
+	type scoredCue struct {
+		item  StructuredMemoryItem
+		score float64
+		hit   string
+	}
+	var matched []scoredCue
+	for _, item := range items {
+		if item.Sensitive {
+			continue
+		}
+		// 当前会话自己的 thread 已经由 sessionThread 段落单独注入，线索里跳过防重复；
+		// 其他群的 thread 正常参与跨群线索命中。
+		if item.Kind == MemoryKindThread && item.ScopeKey == currentSession {
+			continue
+		}
+		lexical, _, exact := structuredMemoryLexicalScore(item, analysis, nil, len(items))
+		directHit := memoryCueDirectTermHit(item, terms)
+		if exact == "" && directHit == "" && lexical < memoryCueMinLexicalScore {
+			continue
+		}
+		score := lexical + item.Importance*0.15
+		if exact != "" {
+			score += 0.4
+		}
+		if directHit != "" {
+			score += 0.35
+		}
+		if item.Kind == MemoryKindFact || item.Kind == MemoryKindSummary {
+			score += 0.08
+		}
+		matched = append(matched, scoredCue{
+			item:  item,
+			score: score,
+			hit:   firstNonEmpty(exact, directHit, strings.TrimSpace(item.Entity), strings.TrimSpace(item.Topic)),
+		})
+	}
+	if len(matched) == 0 {
+		return ""
+	}
+	sort.SliceStable(matched, func(i, j int) bool {
+		if matched[i].score != matched[j].score {
+			return matched[i].score > matched[j].score
+		}
+		return matched[i].item.SourceEventTime.After(matched[j].item.SourceEventTime)
+	})
+
+	var builder strings.Builder
+	builder.WriteString(memoryCuePromptPrefix)
+	usedRunes := len([]rune(memoryCuePromptPrefix))
+	seenContent := map[string]bool{}
+	written := 0
+	for _, m := range matched {
+		if written >= memoryCueMaxEntries {
+			break
+		}
+		summary := TruncateNotebookText(strings.TrimSpace(m.item.Content), memoryCueLineMaxRunes)
+		if summary == "" || seenContent[summary] {
+			continue
+		}
+		seenContent[summary] = true
+		label := strings.TrimSpace(m.hit)
+		if label == "" {
+			label = firstNonEmpty(strings.TrimSpace(m.item.Entity), strings.TrimSpace(m.item.Topic), strings.TrimSpace(m.item.SubjectName))
+		}
+		var meta []string
+		if m.item.SourceGroupID != "" && m.item.SourceGroupID != event.GroupID {
+			if boolValue(cfg.CrossGroupMemoryEnabled, false) {
+				meta = append(meta, "其他群")
+			}
+		}
+		if !m.item.SourceEventTime.IsZero() {
+			meta = append(meta, m.item.SourceEventTime.In(loc).Format("01-02"))
+		}
+		head := label
+		if len(meta) > 0 {
+			if head != "" {
+				head += "（" + strings.Join(meta, "，") + "）"
+			} else {
+				head = strings.Join(meta, "，")
+			}
+		}
+		var line string
+		if head != "" {
+			line = "- " + head + "：" + summary + "\n"
+		} else {
+			line = "- " + summary + "\n"
+		}
+		lineRunes := len([]rune(line))
+		if written > 0 && usedRunes+lineRunes > memoryCueMaxRunes {
+			break
+		}
+		builder.WriteString(line)
+		usedRunes += lineRunes
+		written++
+	}
+	if written == 0 {
+		return ""
+	}
+	return strings.TrimSpace(builder.String())
+}
+
+// memoryCueDistinctTerms 从当前消息里提取适合触发本地记忆线索的实词（过滤单字、泛问词与纯符号），
+// 保证普通寒暄不会误触发检索噪音，而「柯蕾特」「pi agent」「岛娘」这类词能精准命中。
+func memoryCueDistinctTerms(text string) []string {
+	rawTerms := structuredMemorySearchTerms(text, 24)
+	if len(rawTerms) == 0 {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, raw := range rawTerms {
+		term := strings.ToLower(strings.TrimSpace(raw))
+		if term == "" || seen[term] || isMemoryCueStopTerm(term) {
+			continue
+		}
+		runes := []rune(term)
+		hasCJK := false
+		for _, r := range runes {
+			if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) {
+				hasCJK = true
+				break
+			}
+		}
+		if hasCJK && len(runes) < 2 {
+			continue
+		}
+		if !hasCJK && len(runes) < 2 {
+			continue
+		}
+		seen[term] = true
+		out = append(out, term)
+		if len(out) >= 16 {
+			break
+		}
+	}
+	return out
+}
+
+func isMemoryCueStopTerm(term string) bool {
+	switch term {
+	case "什么", "是谁", "怎么", "为什么", "意思", "一下", "一个", "这个", "那个", "不是", "可以", "知道", "告诉", "现在", "今天", "刚才", "哈哈", "哈哈哈", "你好", "在吗", "谢谢", "好的", "不行", "没有", "真的", "感觉", "有点", "就是", "还是", "或者", "如果", "因为", "所以", "但是", "虽然", "不过", "什么意思", "what", "who", "how", "why", "the", "is", "are", "you", "for", "and":
+		return true
+	default:
+		return false
+	}
+}
+
+// memoryCueDirectTermHit 检查候选记忆的实体/主题/正文是否直接包含某个高辨识度检索词。
+func memoryCueDirectTermHit(item StructuredMemoryItem, terms []string) string {
+	haystack := strings.ToLower(strings.Join([]string{
+		item.Entity,
+		item.Topic,
+		item.SubjectName,
+		item.Content,
+	}, "\n"))
+	best := ""
+	for _, term := range terms {
+		if len([]rune(term)) < 2 {
+			continue
+		}
+		if strings.Contains(haystack, term) {
+			if len([]rune(term)) > len([]rune(best)) {
+				best = term
+			}
+		}
+	}
+	return best
+}

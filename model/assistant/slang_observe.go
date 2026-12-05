@@ -121,9 +121,11 @@ func (r *Runtime) observeSlangTerms(ctx context.Context, events []MessageEvent, 
 		if r.slangTermKnown(ctx, notebook, event, item.Term) {
 			continue
 		}
+		cfg := r.effectiveConfigForEvent(event)
+		candidateGroupID := slangCandidateGroupID(cfg, event)
 		candidate, err := store.ObserveSlangCandidate(ctx, SlangObservation{
 			ProfileID: event.ProfileID,
-			GroupID:   event.GroupID,
+			GroupID:   candidateGroupID,
 			Term:      item.Term,
 			SpeakerID: event.UserID,
 			Evidence: SlangEvidence{
@@ -141,6 +143,17 @@ func (r *Runtime) observeSlangTerms(ctx context.Context, events []MessageEvent, 
 			r.scheduleSlangResearch(event, candidate)
 		}
 	}
+}
+
+const slangCrossGroupBucketID = "*"
+
+// slangCandidateGroupID 决定黑话候选词的累计桶：开启跨群记忆时按机器人跨群共用 "*"
+// 汇总计数，避免同一圈内梗在不同群各出现 1 次而永远达不到查证门槛。
+func slangCandidateGroupID(cfg BotConfig, event MessageEvent) string {
+	if boolValue(cfg.CrossGroupMemoryEnabled, false) {
+		return slangCrossGroupBucketID
+	}
+	return event.GroupID
 }
 
 // slangTermKnown 看笔记本里这个群能查到的范围内有没有这个词，含被删掉的。

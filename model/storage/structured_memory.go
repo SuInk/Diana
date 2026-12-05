@@ -853,10 +853,14 @@ func (s *SQLiteStore) ListStructuredMemories(ctx context.Context, query assistan
 		}
 	}
 	if sessionClause, sessionArgs, ok := crossGroupMemorySessionClause(query); ok {
+		publicKinds := `'fact', 'summary'`
+		if query.IncludeCrossGroupThread {
+			publicKinds = `'fact', 'summary', 'thread'`
+		}
 		scopeClause = `(` + scopeClause + ` OR (
 		visibility = 'session' AND sensitive = 0 AND COALESCE(source_group_id, '') != ''
 		AND ` + sessionClause + `
-		AND ((subject_user_id = '' AND kind IN ('fact', 'summary')) OR (subject_user_id != '' AND subject_user_id = ?))
+		AND ((subject_user_id = '' AND kind IN (` + publicKinds + `)) OR (subject_user_id != '' AND subject_user_id = ?))
 	))`
 		args = append(append(args, sessionArgs...), subjectUserID)
 	}

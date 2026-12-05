@@ -91,7 +91,7 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 	}
 
 	queryText = memoryRetrievalText(event, queryText)
-	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false) && event.Kind == EventKindGroup
+	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false) && (event.Kind == EventKindGroup || event.Kind == EventKindPrivate)
 	crossPlatformPrefixes := r.crossPlatformMemoryPrefixes(event, cfg)
 	loadCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	query := r.memoryQueryForEvent(loadCtx, event, queryText, structuredMemoryLoadLimit)
