@@ -70,7 +70,7 @@ func (c *ModelsDevCatalog) ReasoningEfforts(cfg ProviderConfig, model string) []
 
 func (cfg ProviderConfig) SupportedReasoningEfforts(model string) []string {
 	// These are wire effort values, not Gemini budgets or Anthropic thinking modes.
-	if cfg.Provider != ProviderOpenAICompatible || isDeepSeekTarget(cfg, model) {
+	if !cfg.Provider.IsOpenAICompatible() || isDeepSeekTarget(cfg, model) {
 		return nil
 	}
 	if efforts := SharedModelsDevCatalog().ReasoningEfforts(cfg, model); len(efforts) > 0 {

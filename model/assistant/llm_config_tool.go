@@ -41,7 +41,7 @@ func (t *dianaLLMConfigTool) InputSchema() map[string]any {
 		"scope":     toolEnumParam("group 仅当前群（仅 chat）；bot 整个机器人（默认）。", "group", "bot"),
 		"role": toolEnumParam("chat 对话（默认）、vision 识图、intent 意图识别、image 生图；未明确点名其他用途时只填 chat。",
 			"chat", "vision", "intent", "image"),
-		"provider":         toolEnumParam("目标 provider 类型，不改则省略。", "openai_compatible", "gemini", "anthropic", "typesafe", "openai_decisions", "gemini_decisions"),
+		"provider":         toolEnumParam("目标 provider 类型，不改则省略。", "openai_responses", "openai_chat", "openai_compatible", "gemini", "anthropic", "typesafe", "openai_decisions", "gemini_decisions"),
 		"provider_id":      toolStringParam("供应商 ID（不是机器人 ID），取自 list。"),
 		"provider_name":    toolStringParam("供应商准确名称；重名时改用 provider_id。"),
 		"model":            toolStringParam("目标模型 ID，不改则省略。"),
@@ -179,6 +179,10 @@ func (t *dianaLLMConfigTool) listProviders(cfg BotConfig) (string, error) {
 
 func structuredLLMProvider(raw string) (llm.Provider, error) {
 	switch strings.ToLower(strings.TrimSpace(raw)) {
+	case "openai_chat", "openai-chat", "chat_completions", "chat-completions":
+		return llm.ProviderOpenAIChat, nil
+	case "openai_responses", "openai-responses", "responses":
+		return llm.ProviderOpenAIResponses, nil
 	case "openai", "openai_compatible", "openai-compatible":
 		return llm.ProviderOpenAICompatible, nil
 	case "gemini", "google", "google_genai":

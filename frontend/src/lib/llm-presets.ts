@@ -14,45 +14,76 @@ export interface LLMProviderKind {
   id: Provider;
   label: string;
   hint: string;
-  /** 原生协议不接受 api_style，后端会以「只有 openai_compatible 支持」报错。 */
+  /** OpenAI 协议家族（Responses / Chat）支持自定义请求头、User-Agent 与 /v1 类自定义地址。 */
+  supportsOpenAIOptions: boolean;
+  /** 保留向后兼容字段：拆分后不再展示二级接口模式下拉框。 */
   supportsAPIStyle: boolean;
+}
+
+export function isOpenAIProvider(provider: Provider | string | undefined): boolean {
+  return provider === "openai_responses" || provider === "openai_chat" || provider === "openai_compatible";
+}
+
+/** 将历史保存的 openai_compatible 按 api_style 映射到明确的 openai_responses / openai_chat。 */
+export function normalizeOpenAIProvider(provider: Provider, apiStyle?: "responses" | "chat_completions" | ""): Provider {
+  if (provider !== "openai_compatible") return provider;
+  return apiStyle === "chat_completions" ? "openai_chat" : "openai_responses";
+}
+
+export function apiStyleForProvider(provider: Provider): "responses" | "chat_completions" | undefined {
+  if (provider === "openai_chat") return "chat_completions";
+  if (provider === "openai_responses") return "responses";
+  return undefined;
 }
 
 export const llmProviderKinds: LLMProviderKind[] = [
   {
-    id: "openai_compatible",
-    label: "OpenAI 兼容接口",
-    hint: "绝大多数服务商、代理和自建网关都提供这套协议",
-    supportsAPIStyle: true
+    id: "openai_responses",
+    label: "OpenAI Responses",
+    hint: "使用 /v1/responses 协议，适合 OpenAI 官方、DeepSeek、OpenCode Zen 等支持 Responses API 的接口",
+    supportsOpenAIOptions: true,
+    supportsAPIStyle: false
+  },
+  {
+    id: "openai_chat",
+    label: "OpenAI Chat",
+    hint: "使用 /v1/chat/completions 协议，兼容性最广，绝大多数代理、中转站和国产模型都支持",
+    supportsOpenAIOptions: true,
+    supportsAPIStyle: false
   },
   {
     id: "gemini",
     label: "Google Gemini 原生",
     hint: "直连 Gemini API，不经过 OpenAI 兼容层",
+    supportsOpenAIOptions: false,
     supportsAPIStyle: false
   },
   {
     id: "anthropic",
     label: "Anthropic 原生",
     hint: "直连 Claude Messages API，不经过 OpenAI 兼容层",
+    supportsOpenAIOptions: false,
     supportsAPIStyle: false
   },
   {
     id: "openai_decisions",
     label: "OpenAI Decisions 判断模型",
     hint: "只回答是非、单选和打分，可理解图片；仅用于判断类用途",
+    supportsOpenAIOptions: false,
     supportsAPIStyle: false
   },
   {
     id: "gemini_decisions",
     label: "Gemini Decisions 判断模型",
     hint: "只回答是非、单选和打分，支持图片与音频；仅用于判断类用途",
+    supportsOpenAIOptions: false,
     supportsAPIStyle: false
   },
   {
     id: "typesafe",
     label: "TypeSafe 判断模型（Jev）",
     hint: "只回答是非、单选和打分，不生成文本；只能绑给意图识别里的判断类用途",
+    supportsOpenAIOptions: false,
     supportsAPIStyle: false
   }
 ];
@@ -69,61 +100,90 @@ export interface LLMServicePreset {
 }
 
 export const llmServicePresets: LLMServicePreset[] = [
-  // —— OpenAI 兼容接口 ——
+  // —— OpenAI Responses (/v1/responses) ——
   // 排第一：新建渠道和首次向导默认落在 DeepSeek 上。
   {
     id: "deepseek",
     label: "DeepSeek 官方",
-    provider: "openai_compatible",
+    provider: "openai_responses",
     apiStyle: "responses",
     baseURL: "https://api.deepseek.com",
     model: "",
-    hint: "DeepSeek Responses API，不支持时可切回 Chat Completions"
+    hint: "DeepSeek Responses API，不支持时可切换为 OpenAI Chat 接入类型"
   },
   {
     id: "openai",
     label: "OpenAI 官方",
-    provider: "openai_compatible",
+    provider: "openai_responses",
     apiStyle: "responses",
     baseURL: "https://api.openai.com/v1",
     model: "",
     hint: "OpenAI Responses API"
   },
   {
-    id: "gemini",
-    label: "Google Gemini（兼容接口）",
-    provider: "openai_compatible",
-    apiStyle: "chat_completions",
-    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
-    model: "",
-    hint: "Gemini 的 OpenAI 兼容层，中转站通常也走这个"
-  },
-  {
     id: "opencode-zen",
     label: "OpenCode Zen",
-    provider: "openai_compatible",
+    provider: "openai_responses",
     apiStyle: "responses",
     baseURL: "https://opencode.ai/zen/v1",
     model: "",
     hint: "OpenCode 精选模型，按量计费"
   },
   {
+    id: "openai-responses-custom",
+    label: "自定义 Responses 接口",
+    provider: "openai_responses",
+    apiStyle: "responses",
+    baseURL: "",
+    model: "",
+    hint: "支持 /v1/responses 的代理、中转或自建服务"
+  },
+
+  // —— OpenAI Chat (/v1/chat/completions) ——
+  {
+    id: "deepseek-chat",
+    label: "DeepSeek 官方",
+    provider: "openai_chat",
+    apiStyle: "chat_completions",
+    baseURL: "https://api.deepseek.com",
+    model: "",
+    hint: "DeepSeek Chat Completions API"
+  },
+  {
+    id: "openai-chat",
+    label: "OpenAI 官方",
+    provider: "openai_chat",
+    apiStyle: "chat_completions",
+    baseURL: "https://api.openai.com/v1",
+    model: "",
+    hint: "OpenAI Chat Completions API"
+  },
+  {
+    id: "gemini",
+    label: "Google Gemini（Chat 兼容）",
+    provider: "openai_chat",
+    apiStyle: "chat_completions",
+    baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
+    model: "",
+    hint: "Gemini 的 OpenAI Chat 兼容层，中转站通常也走这个"
+  },
+  {
     id: "opencode-go",
     label: "OpenCode Go",
-    provider: "openai_compatible",
+    provider: "openai_chat",
     apiStyle: "chat_completions",
     baseURL: "https://opencode.ai/zen/go/v1",
     model: "",
     hint: "OpenCode 开源模型订阅"
   },
   {
-    id: "custom",
-    label: "自定义兼容接口",
-    provider: "openai_compatible",
-    apiStyle: "responses",
+    id: "openai-chat-custom",
+    label: "自定义 Chat 兼容接口",
+    provider: "openai_chat",
+    apiStyle: "chat_completions",
     baseURL: "",
     model: "",
-    hint: "代理、中转或自建服务"
+    hint: "支持 /v1/chat/completions 的代理、中转或自建服务"
   },
 
   // —— Google Gemini 原生 ——
@@ -230,8 +290,9 @@ export const llmServicePresets: LLMServicePreset[] = [
 ];
 
 /** 某个接入类型下可选的具体服务商。 */
-export function presetsForProvider(provider: Provider): LLMServicePreset[] {
-  return llmServicePresets.filter((preset) => preset.provider === provider);
+export function presetsForProvider(provider: Provider, apiStyle?: "responses" | "chat_completions" | ""): LLMServicePreset[] {
+  const normalized = normalizeOpenAIProvider(provider, apiStyle);
+  return llmServicePresets.filter((preset) => preset.provider === normalized);
 }
 
 /**
@@ -240,19 +301,19 @@ export function presetsForProvider(provider: Provider): LLMServicePreset[] {
  * 只按地址匹配会认错：原生 Gemini 和原生 Anthropic 的默认地址都是空串，光看
  * 地址分不出是哪一个，所以必须连 provider 一起比。
  */
-export function detectLLMService(baseURL?: string, provider?: Provider): string {
+export function detectLLMService(baseURL?: string, provider?: Provider, apiStyle?: "responses" | "chat_completions" | ""): string {
   const normalized = (baseURL ?? "").replace(/\/+$/, "");
-  const candidates = provider ? presetsForProvider(provider) : llmServicePresets;
+  const candidates = provider ? presetsForProvider(provider, apiStyle) : llmServicePresets;
   const matched = candidates.find((preset) => preset.baseURL.replace(/\/+$/, "") === normalized && preset.baseURL !== "");
   if (matched) return matched.id;
-  // 地址对不上任何预设时落到该类型的自定义项；兼容层那边它叫 custom。
+  // 地址对不上任何预设时落到该类型的自定义项。
   const fallback = candidates.find((preset) => preset.id.endsWith("custom"));
-  return fallback?.id ?? "custom";
+  return fallback?.id ?? "openai-responses-custom";
 }
 
 /** 类型切换后要落到的默认服务商。 */
-export function defaultPresetForProvider(provider: Provider): LLMServicePreset | undefined {
-  return presetsForProvider(provider)[0];
+export function defaultPresetForProvider(provider: Provider, apiStyle?: "responses" | "chat_completions" | ""): LLMServicePreset | undefined {
+  return presetsForProvider(provider, apiStyle)[0];
 }
 
 /** 一次 Provider 请求失败时，该标红哪个输入框。空串表示怪不到具体某一个。 */

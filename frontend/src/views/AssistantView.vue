@@ -4581,8 +4581,11 @@ onBeforeUnmount(() => clearTimeout(builtinEmbeddingTimer));
 // 是同一个意思，界面上统一显示成后者，保存时也写成后者。
 const defaultFollowChatRoles: RoleKey[] = ["vision", "intent", "image"];
 
-function llmProviderLabel(provider: LLMConfig["provider"]): string {
+function llmProviderLabel(provider: LLMConfig["provider"], apiStyle?: LLMConfig["api_style"]): string {
+  const normalized = provider === "openai_compatible" ? (apiStyle === "chat_completions" ? "openai_chat" : "openai_responses") : provider;
   const labels: Record<LLMConfig["provider"], string> = {
+    openai_responses: "OpenAI Responses",
+    openai_chat: "OpenAI Chat",
     openai_compatible: "OpenAI 兼容",
     gemini: "Gemini",
     anthropic: "Anthropic",
@@ -4590,7 +4593,7 @@ function llmProviderLabel(provider: LLMConfig["provider"]): string {
     gemini_decisions: "Gemini Decisions 判断模型",
     typesafe: "TypeSafe 判断模型"
   };
-  return labels[provider];
+  return labels[normalized];
 }
 
 type ModelCompatibility = "compatible" | "unknown" | "incompatible";
@@ -4878,7 +4881,7 @@ function mergeModelLists(preferred: LLMModelInfo[], fallback: LLMModelInfo[]): L
 async function refreshLLMChannelCapabilities(channels: LLMConfig[]): Promise<void> {
   const refreshed = await Promise.all(
     channels.map(async (channel) => {
-      if (channel.provider === "openai_compatible" && !channel.api_key_configured && !channel.api_key) {
+      if ((channel.provider === "openai_compatible" || channel.provider === "openai_chat" || channel.provider === "openai_responses") && !channel.api_key_configured && !channel.api_key) {
         return channel;
       }
       try {

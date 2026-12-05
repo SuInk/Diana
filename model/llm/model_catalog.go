@@ -177,7 +177,7 @@ func decodeModelsDevCatalog(body []byte) (map[string]map[string]ModelInfo, map[s
 // 路径也对得上的排前面，区分智谱的普通和编程套餐这类同主机的两家）。
 func modelsDevProviderIDs(cfg ProviderConfig, apis map[string]string) []string {
 	ids := modelsDevProviderCandidates(cfg)
-	if cfg.Provider != ProviderOpenAICompatible && cfg.Provider != ProviderAnthropic || strings.TrimSpace(cfg.BaseURL) == "" {
+	if !cfg.Provider.IsOpenAICompatible() && cfg.Provider != ProviderAnthropic || strings.TrimSpace(cfg.BaseURL) == "" {
 		return ids
 	}
 	base, err := url.Parse(strings.TrimSpace(cfg.BaseURL))
@@ -210,7 +210,7 @@ func modelsDevProviderCandidates(cfg ProviderConfig) []string {
 		return []string{"google"}
 	case ProviderAnthropic:
 		return []string{"anthropic"}
-	case ProviderOpenAICompatible:
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
 		if strings.TrimSpace(cfg.BaseURL) == "" {
 			return []string{"openai"}
 		}

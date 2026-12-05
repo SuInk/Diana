@@ -16,7 +16,9 @@ func continuationScope(cfg ProviderConfig, model string) string {
 		model = cfg.Model
 	}
 	// Hash the endpoint as it may contain credentials. Never serialize this scope.
-	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s", cfg.Provider, cfg.BaseURL, cfg.APIFormat, model))))
+	// Use EffectiveProvider + APIFormatWithDefault so legacy openai_compatible configs
+	// and explicit openai_chat / openai_responses configs share identical continuation scope.
+	return fmt.Sprintf("%x", sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%s", cfg.EffectiveProvider(), cfg.BaseURL, cfg.APIFormatWithDefault(), model))))
 }
 
 // foreignContinuation 报告这条消息是不是别的端点或模型产出的。未打标的消息
@@ -56,7 +58,7 @@ func requiresReasoningReplay(cfg ProviderConfig, model string) bool {
 // isDeepSeekTarget 按端点主机或模型名认出 DeepSeek，经网关转发、模型名仍带
 // deepseek 的也算。
 func isDeepSeekTarget(cfg ProviderConfig, model string) bool {
-	if cfg.Provider != ProviderOpenAICompatible {
+	if !cfg.Provider.IsOpenAICompatible() {
 		return false
 	}
 	if strings.TrimSpace(model) == "" {
