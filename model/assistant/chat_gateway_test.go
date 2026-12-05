@@ -219,8 +219,12 @@ func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
 
 	provider := &chatGatewayScriptProvider{
 		handler: func(_ context.Context, _ int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-			if len(req.Tools) != 1 || req.Tools[0].Name != chatGatewayToolName {
-				t.Fatalf("primary chat tools = %#v, want only %q", req.Tools, chatGatewayToolName)
+			names := map[string]bool{}
+			for _, td := range req.Tools {
+				names[td.Name] = true
+			}
+			if len(req.Tools) != 2 || !names[chatGatewayToolName] || !names[agent.FinalizeToolName] {
+				t.Fatalf("primary chat tools = %#v, want only %q and %q", req.Tools, chatGatewayToolName, agent.FinalizeToolName)
 			}
 			for _, msg := range req.Messages {
 				if msg.Role == llm.RoleSystem && strings.Contains(msg.Content, "内置 Agent") {
@@ -672,13 +676,13 @@ func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
 			for _, td := range req.Tools {
 				names[td.Name] = true
 			}
-			for _, want := range []string{chatGatewayToolName, "relationship", dianaChatHistoryToolName, "memory"} {
+			for _, want := range []string{chatGatewayToolName, agent.FinalizeToolName, "relationship", dianaChatHistoryToolName, "memory"} {
 				if !names[want] {
 					t.Fatalf("expected direct tool %q in primary tools: %#v", want, names)
 				}
 			}
-			if names["demo_rare_action"] || names[agent.FinalizeToolName] {
-				t.Fatalf("unexpected rare/send tool exposed directly: %#v", names)
+			if names["demo_rare_action"] {
+				t.Fatalf("unexpected rare tool exposed directly: %#v", names)
 			}
 			if callIdx == 0 {
 				return &llm.GenerateResponse{
@@ -780,5 +784,78 @@ func TestChatGatewayCleanContextFormats(t *testing.T) {
 	strangerEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10009"}
 	if got := chatGatewayOwnerHint(cfg, strangerEvent, nil); got != "" {
 		t.Fatalf("expected empty owner hint when owner absent, got %q", got)
+	}
+}
+
+func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.Name = "嘉然"
+	cfg.BotAccount = "10000"
+	cfg.Enabled = true
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	cfg.ReplyReferenceMode = ReplyDecorationAuto
+	cfg.NaturalReplySplitEnabled = boolPointer(false)
+	cfg.ReplySplitRules = []string{}
+
+	channel := &recordingChannel{}
+	relTool := &chatGatewayStubTool{name: "relationship", output: "当前好感度 66"}
+	fullRegistry := agent.NewToolRegistry(relTool)
+
+	provider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, callIdx int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			if callIdx == 0 {
+				return &llm.GenerateResponse{
+					Model: "k3",
+					ToolCalls: []llm.ToolCall{
+						{ID: "mid-1", Name: agent.FinalizeToolName, Arguments: map[string]any{"messages": []any{"等下我翻下记录"}}},
+						{ID: "rel-1", Name: "relationship", Arguments: map[string]any{"operation": "get"}},
+					},
+				}, nil
+			}
+			return &llm.GenerateResponse{
+				Model: "k3",
+				ToolCalls: []llm.ToolCall{{
+					ID:   "fin-1",
+					Name: agent.FinalizeToolName,
+					Arguments: map[string]any{
+						"messages": []any{"查到了，你现在好感度 66"},
+						"reaction": "赞",
+						"reply_to": "10001",
+					},
+				}},
+			}, nil
+		},
+	}
+
+	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "好感度", ToMe: true}
+	rt.remember(event)
+
+	ctx, reactionSlot := withFinalizeReaction(context.Background(), false)
+	ctx, replyToSlot := withFinalizeReplyTo(ctx)
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "You are Diana.", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleUser, Content: "好感度", Priority: llm.MessagePriorityCurrent},
+	}
+	reply, err := rt.generateReply(ctx, cfg, event, RelationshipPolicy{}, messages, fullRegistry)
+	if err != nil {
+		t.Fatalf("generateReply failed: %v", err)
+	}
+	if !strings.Contains(reply, "66") {
+		t.Fatalf("final reply = %q, want 66", reply)
+	}
+	sentMid := channel.sentSnapshot()
+	if len(sentMid) != 1 || sentMid[0].Text != "等下我翻下记录" {
+		t.Fatalf("expected 1 mid-turn message delivered immediately, got %+v", sentMid)
+	}
+	if reaction, _ := reactionSlot.take(); reaction != "赞" {
+		t.Fatalf("reaction = %q, want 赞", reaction)
+	}
+	if replyTo := replyToSlot.take(); replyTo != "10001" {
+		t.Fatalf("replyTo = %q, want 10001", replyTo)
 	}
 }

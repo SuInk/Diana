@@ -165,3 +165,67 @@ func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
 		}
 	})
 }
+
+func TestPlainTextReplyModeAllowSendToolSupportsMidTurnMultipleSends(t *testing.T) {
+	tool := &plainTextModeStubTool{name: "lookup", output: "ok"}
+	var midSends []string
+	client := &plainTextModeClient{
+		responses: []*llm.GenerateResponse{
+			{
+				ToolCalls: []llm.ToolCall{
+					{ID: "s1", Name: FinalizeToolName, Arguments: map[string]any{"messages": []any{"等下我查一下"}}},
+					{ID: "t1", Name: "lookup", Arguments: map[string]any{"task": "step 1"}},
+				},
+			},
+			{
+				ToolCalls: []llm.ToolCall{
+					{ID: "s2", Name: FinalizeToolName, Arguments: map[string]any{"messages": []any{"快查完了"}}},
+					{ID: "t2", Name: "lookup", Arguments: map[string]any{"task": "step 2"}},
+				},
+			},
+			{Text: "查完了，结果正常"},
+		},
+	}
+	runner, err := NewRunner(client, Config{
+		MaxSteps:               6,
+		PlainTextReplyMode:     true,
+		PlainTextAllowSendTool: true,
+		MidTurnSend: func(_ context.Context, input MidTurnSendInput) (string, error) {
+			midSends = append(midSends, input.Text)
+			return "已发送", nil
+		},
+	}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{
+		Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "You are Diana.", Priority: llm.MessagePrioritySystem},
+			{Role: llm.RoleUser, Content: "帮我查两件事", Priority: llm.MessagePriorityCurrent},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.requests) != 3 {
+		t.Fatalf("requests = %d, want 3", len(client.requests))
+	}
+	hasSend := false
+	for _, td := range client.requests[0].Tools {
+		if td.Name == FinalizeToolName {
+			hasSend = true
+			if !strings.Contains(td.Description, "mid-turn") {
+				t.Fatalf("send description should mention mid-turn sends: %q", td.Description)
+			}
+		}
+	}
+	if !hasSend {
+		t.Fatalf("expected send tool exposed when PlainTextAllowSendTool=true: %#v", client.requests[0].Tools)
+	}
+	if len(midSends) != 2 || midSends[0] != "等下我查一下" || midSends[1] != "快查完了" {
+		t.Fatalf("midSends = %#v, want 2 mid-turn messages", midSends)
+	}
+	if !resp.MidTurnSent || resp.Silent || resp.Text != "查完了，结果正常" {
+		t.Fatalf("resp = {MidTurnSent:%v Silent:%v Text:%q}", resp.MidTurnSent, resp.Silent, resp.Text)
+	}
+}
