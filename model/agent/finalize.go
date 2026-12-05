@@ -228,6 +228,13 @@ func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolD
 // finalizeToolDefinitionForConfig 按 Runner 配置构造本轮 send 定义（可选带 files）。
 func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefinition {
 	def := finalizeToolDefinition(imagePending, cfg.FinalizeFields...)
+	if cfg.PlainTextAllowSendTool {
+		if cfg.MidTurnSend != nil {
+			def.Description = "Send message(s) to the chat (supports messages[] bubbles, reply_to, sticker, reaction, files). Call alongside other tools for mid-turn sends without ending the turn; call alone to finish."
+		} else {
+			def.Description = "Send message(s) to the chat and finish the turn (supports messages[] bubbles, reply_to, sticker, reaction, files)."
+		}
+	}
 	if !cfg.FinalizeFilesEnabled {
 		return def
 	}
@@ -373,7 +380,7 @@ func (r *Runner) turnDefinitions(imagePending bool) []llm.ToolDefinition {
 		return nil
 	}
 	definitions = r.loader.filter(definitions)
-	if r.cfg.PlainTextReplyMode {
+	if r.cfg.PlainTextReplyMode && !r.cfg.PlainTextAllowSendTool {
 		return definitions
 	}
 	return append(definitions, finalizeToolDefinitionForConfig(r.cfg, imagePending))
