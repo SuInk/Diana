@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"strconv"
@@ -147,10 +148,49 @@ func (r *Runtime) rememberTelegramOwnerID(event MessageEvent) {
 	cfg := r.effectiveConfigForEvent(event)
 	// 只记配置里那个主人的号：因关联算主人的是他的另一个账号，不能顶掉私聊通知的去处。
 	event.linkedOwner = false
-	if TelegramOwnerUsername(cfg.OwnerID) == "" || !cfg.IsOwnerEvent(event) || !allASCIIDigits(strings.TrimSpace(event.UserID)) {
+	handle := TelegramOwnerUsername(cfg.OwnerID)
+	if handle == "" || !cfg.IsOwnerEvent(event) || !allASCIIDigits(strings.TrimSpace(event.UserID)) {
 		return
 	}
-	r.telegramOwnerIDs.Store(firstNonEmpty(strings.TrimSpace(event.ProfileID), cfg.ID), strings.TrimSpace(event.UserID))
+	profileID := firstNonEmpty(strings.TrimSpace(event.ProfileID), cfg.ID)
+	r.telegramOwnerIDs.Store(profileID, strings.TrimSpace(event.UserID))
+	r.pinTelegramOwnerID(profileID, handle, strings.TrimSpace(event.UserID))
+}
+
+// errTelegramOwnerAlreadyPinned 表示主人字段已经不是这个 @用户名（改成了数字 ID 或换了人），不用再改。
+var errTelegramOwnerAlreadyPinned = errors.New("telegram owner already pinned")
+
+// pinTelegramOwnerID 把配成 @用户名的主人改写成数字 ID 并落盘。
+//
+// Telegram 用户名主人随时能改，改了以后配置里的旧用户名就对不上任何人，主人的身份就丢了，
+// 甚至可能被后来抢注这个用户名的人顶替；数字 ID 不会变。只在主人本人从 Telegram 发来消息时
+// 调用：这时的用户名和 ID 都是平台认证过的。发言人名录里查到的旧记录只用来临时认人，不拿来
+// 改配置。主人字段已经被改成别的值时不动它。
+func (r *Runtime) pinTelegramOwnerID(profileID, handle, userID string) {
+	if r == nil || profileID == "" || handle == "" || !allASCIIDigits(userID) {
+		return
+	}
+	r.mu.RLock()
+	saver, _ := r.configSaver.(OwnerIDSaver)
+	r.mu.RUnlock()
+	if saver == nil {
+		return
+	}
+	_, err := r.commitProfileChange(profileID, func(profile *BotConfig) error {
+		if NormalizePlatformID(profile.Platform) != PlatformTelegram || TelegramOwnerUsername(profile.OwnerID) != handle {
+			return errTelegramOwnerAlreadyPinned
+		}
+		profile.OwnerID = userID
+		return nil
+	}, func(BotConfig) error {
+		return saver.SaveOwnerID(profileID, userID)
+	})
+	switch {
+	case err == nil:
+		log.Printf("diana telegram owner pinned: profile=%s @%s -> %s", profileID, handle, userID)
+	case !errors.Is(err, errTelegramOwnerAlreadyPinned):
+		log.Printf("diana telegram owner pin failed: profile=%s err=%v", profileID, err)
+	}
 }
 
 // ownerDeliveryID 返回能私聊到主人的账号 ID。Telegram 主人配成 @用户名时，先用记住的
