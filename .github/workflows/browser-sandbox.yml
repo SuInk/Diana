@@ -68,7 +68,7 @@ jobs:
           cd model/browserbox
           sudo env DIANA_REQUIRE_OUTER_SANDBOX=1 DIANA_TEST_BROWSER_ACCOUNT=diana-test \
             /opt/root-only/browserbox.test -test.count=1 -test.v \
-            -test.run 'TestOuterSandboxManagerLaunchLinux|TestOuterSandboxBubblewrapConfinesProcess'
+            -test.run 'TestOuterSandboxManagerLaunchLinux|TestOuterSandboxBubblewrapConfinesProcess|TestOuterSandboxRefusesRootWithoutAccount'
 
       - name: Real Chrome inside the box
         run: |

@@ -63,6 +63,15 @@ func (o *outerSandbox) wrapBubblewrap(executable string, args []string, tmpDir s
 	if err != nil {
 		return boxedLaunch{}, errOuterSandboxUnavailable
 	}
+	// root 降不到 diana 用户时，盒子里的 Chrome 还是 uid 0：没有特权，但 /etc 里只给 root
+	// 读的文件（/etc/shadow 之类）照样读得到。不交出这个浏览器。
+	if runAs == nil && os.Geteuid() == 0 {
+		reason := browseruser.Reason()
+		if reason == "" {
+			reason = "Chrome 程序在 " + browseruser.Name + " 用户进不去的目录里"
+		}
+		return boxedLaunch{}, fmt.Errorf("以 root 运行，没法降到 %s 用户启动群友浏览器（%s），不启动", browseruser.Name, reason)
+	}
 	chrome, err := realChromeBinary(executable)
 	if err != nil {
 		return boxedLaunch{}, err
@@ -92,9 +101,28 @@ func (o *outerSandbox) wrapBubblewrap(executable string, args []string, tmpDir s
 		return boxedLaunch{}, err
 	}
 	boxArgs := bubblewrapArgs(programDir, helper, []string{o.profileRoot, tmpDir})
+	if bubblewrapCanDisableUserns(bwrap) {
+		// 盒子里不许再建用户命名空间：Chrome 带 --no-sandbox 用不着，被攻破后却能借它
+		// 摸到一大片本来够不着的内核接口。
+		boxArgs = append([]string{"--disable-userns"}, boxArgs...)
+	}
 	boxArgs = append(boxArgs, "--", outerHelperInBox, outerHelperArg, string(spec), chrome)
 	boxArgs = append(boxArgs, innerChromeArgs(args)...)
 	return boxedLaunch{program: bwrap, args: boxArgs, endpoint: relays.endpoint, env: outerEnvironment, close: relays.close}, nil
+}
+
+var disableUserns struct {
+	sync.Once
+	ok bool
+}
+
+// bubblewrapCanDisableUserns 看 bwrap 认不认 --disable-userns（0.8.0 起有）。
+func bubblewrapCanDisableUserns(bwrap string) bool {
+	disableUserns.Do(func() {
+		out, _ := exec.Command(bwrap, "--help").CombinedOutput()
+		disableUserns.ok = bytes.Contains(out, []byte("--disable-userns"))
+	})
+	return disableUserns.ok
 }
 
 // outerMaskedExecDirs 是盖成空目录的程序目录：Landlock 不可用时，靠它让盒子里找不到

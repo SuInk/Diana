@@ -110,6 +110,7 @@ func copyFile(t *testing.T, source, target string) {
 // 对照。和 macOS 的 TestOuterSandboxProfileConfinesProcess 一一对应。
 func TestOuterSandboxBubblewrapConfinesProcess(t *testing.T) {
 	requireBubblewrap(t)
+	runAs := testAccount(t)
 	home, err := os.UserHomeDir()
 	if err != nil {
 		t.Fatal(err)
@@ -140,6 +141,7 @@ func TestOuterSandboxBubblewrapConfinesProcess(t *testing.T) {
 	programDir := t.TempDir()
 	bash := copyProgram(t, programDir, "bash")
 	cat := copyProgram(t, programDir, "cat")
+	unshare := copyProgram(t, programDir, "unshare")
 	// 自己目录里放一个能执行的程序：Chrome 被攻破后最直接的做法就是把工具写进 profile 再跑。
 	ownProgram := filepath.Join(profileRoot, "cat")
 	copyFile(t, cat, ownProgram)
@@ -150,15 +152,27 @@ func TestOuterSandboxBubblewrapConfinesProcess(t *testing.T) {
 	if err != nil || box == nil {
 		t.Fatalf("newOuterSandbox = %v, %v", box, err)
 	}
+	if runAs != nil {
+		// 和 Manager.launch 一样：自己的目录交给降权账号，程序目录要让它走得进去。
+		if err := runAs.Own(profileRoot, tmpDir); err != nil {
+			t.Fatal(err)
+		}
+		for _, dir := range []string{programDir, filepath.Dir(programDir), dataRoot, filepath.Dir(dataRoot), filepath.Dir(profileRoot)} {
+			_ = os.Chmod(dir, 0o755)
+		}
+	}
 	run := func(script string, env ...string) error {
 		t.Helper()
-		boxed, err := box.wrap(bash, []string{"-c", script}, tmpDir, nil)
+		boxed, err := box.wrap(bash, []string{"-c", script}, tmpDir, runAs)
 		if err != nil {
 			t.Fatal(err)
 		}
 		defer boxed.release()
 		// wrap 会补 --no-sandbox，给 Chrome 用；bash 不认，去掉。
 		cmd := exec.Command(boxed.program, boxed.args[:len(boxed.args)-1]...)
+		if runAs != nil {
+			runAs.Apply(cmd)
+		}
 		cmd.Env = boxed.environment(append(os.Environ(), env...))
 		out, err := cmd.CombinedOutput()
 		if err != nil {
@@ -198,6 +212,12 @@ func TestOuterSandboxBubblewrapConfinesProcess(t *testing.T) {
 		{name: "带进 HOME", allow: true, err: run(`[ -n "$HOME" ]`, "HOME="+profileRoot)},
 		{name: "带进令牌环境变量", allow: false, err: run(`[ -n "$DIANA_TEST_SECRET" ]`, "DIANA_TEST_SECRET=leak")},
 	}
+	if bwrap, _ := exec.LookPath("bwrap"); bubblewrapCanDisableUserns(bwrap) {
+		// 对照：盒子外的 unshare 能建用户命名空间（requireBubblewrap 已经证明过）。
+		cases = append(cases, check{name: "盒子里再建用户命名空间", allow: false, err: run(unshare + " --user true")})
+	} else {
+		t.Log("bwrap 不支持 --disable-userns，跳过「盒子里再建用户命名空间」")
+	}
 	if landlockAvailable() {
 		cases = append(cases, check{name: "执行写进自己目录的程序", allow: false, err: run(ownProgram + " " + ownFile)})
 	} else {
@@ -221,17 +241,7 @@ func TestOuterSandboxBubblewrapConfinesProcess(t *testing.T) {
 // diana 用户启动、各人目录交给它、小助手复制到它够得着的地方。
 func TestOuterSandboxManagerLaunchLinux(t *testing.T) {
 	requireBubblewrap(t)
-	var account *browseruser.Account
-	if os.Geteuid() == 0 {
-		name := os.Getenv("DIANA_TEST_BROWSER_ACCOUNT")
-		if name == "" {
-			t.Skip("root 跑这个测试要用 DIANA_TEST_BROWSER_ACCOUNT 指定降权用的账号")
-		}
-		found := lookupTestAccount(t, name)
-		account = &found
-		restore := browseruser.SetLookupForTest(found, true, "")
-		t.Cleanup(restore)
-	}
+	account := testAccount(t)
 	t.Setenv("DIANA_TEST_SECRET", "leak")
 	programDir := t.TempDir()
 	self, err := os.Executable()
@@ -328,6 +338,22 @@ func TestOuterSandboxFailsClosedWithoutBubblewrap(t *testing.T) {
 	}
 	if _, err := box.wrap("/bin/sh", nil, t.TempDir(), nil); !errors.Is(err, errOuterSandboxUnavailable) {
 		t.Fatalf("没有 bwrap 时 wrap 应当失败，得到 %v", err)
+	}
+}
+
+// root 降不到 diana 用户时不启动：盒子里的 uid 0 读得到只给 root 的文件。
+func TestOuterSandboxRefusesRootWithoutAccount(t *testing.T) {
+	if os.Geteuid() != 0 {
+		t.Skip("要 root 跑")
+	}
+	requireBubblewrap(t)
+	t.Cleanup(browseruser.SetLookupForTest(browseruser.Account{}, false, "没有 useradd"))
+	box, err := newOuterSandbox(t.TempDir(), t.TempDir(), "http://127.0.0.1:1")
+	if err != nil || box == nil {
+		t.Fatalf("newOuterSandbox = %v, %v", box, err)
+	}
+	if _, err := box.wrap("/bin/sh", nil, t.TempDir(), nil); err == nil || !strings.Contains(err.Error(), "没有 useradd") {
+		t.Fatalf("root 没有降权账号时 wrap 应当失败，得到 %v", err)
 	}
 }
 
@@ -435,6 +461,22 @@ func listenReply(t *testing.T) string {
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// testAccount 在 root 跑测试时返回降权用的账号（DIANA_TEST_BROWSER_ACCOUNT 指定），
+// 并让 browseruser.Lookup 返回它；普通用户跑时返回 nil。
+func testAccount(t *testing.T) *browseruser.Account {
+	t.Helper()
+	if os.Geteuid() != 0 {
+		return nil
+	}
+	name := os.Getenv("DIANA_TEST_BROWSER_ACCOUNT")
+	if name == "" {
+		t.Skip("root 跑这个测试要用 DIANA_TEST_BROWSER_ACCOUNT 指定降权用的账号")
+	}
+	found := lookupTestAccount(t, name)
+	t.Cleanup(browseruser.SetLookupForTest(found, true, ""))
+	return &found
 }
 
 func lookupTestAccount(t *testing.T, name string) browseruser.Account {

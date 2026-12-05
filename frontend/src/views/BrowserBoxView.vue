@@ -419,7 +419,7 @@ const sourceMeta: Record<SourceKey, { label: string; title: string; desc: string
 const sandboxHint =
   "网页渲染、浏览器搜索和内置浏览器这些会打开外部网页的 Chromium 都按这一档。仅沙箱：沙箱起不来就报错，不降级（推荐）；自动：沙箱起不来时关掉沙箱重试；关闭：始终不用沙箱，群里发来的网页一旦利用浏览器漏洞就不再被挡住。已在运行的内置浏览器重启后才换档。";
 const guestOuterHint =
-  "macOS 上群友和个人浏览器整个关在系统沙箱里：读不到家目录和 Diana 的数据，只能连只放行公网的代理。这台机器的系统还没有这一层，群友浏览器只靠 Chrome 自带的沙箱和代理。";
+  "macOS（Seatbelt）和 Linux（bubblewrap）上群友和个人浏览器整个关在系统沙箱里：读不到家目录和 Diana 的数据，只能连只放行公网的代理。这台机器的系统（如安卓 Termux）没有这一层，群友浏览器只靠 Chrome 自带的沙箱和代理。";
 const renderHint =
   "每次开一个全新的 Chrome，用完就扔。群里发的链接、模型查网页（browser_render）和 HTML/SVG 转图片都有头隐藏运行；没有可用显示环境时直接报错，不退回无头（Termux 除外）。浏览器未安装或启动失败时会明确报错。";
 // null 表示还没读到：读到之前不显示任何一边的配置。
