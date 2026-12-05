@@ -2567,7 +2567,7 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		attemptCtx, appendUndo := withAppendContextUndo(r.directReplyAttemptContext(replyCtx))
 		reply, err = r.replyTo(attemptCtx, attemptEvent, text)
 		// 这一版没发出去就撤回它写的续接记录，否则重来的那一版（和以后几轮）会以为
-		// 它已经回过了。模型自己选的静默是真实结果，记录照留。
+		// 它已经回过了。纯静默轮本身不写续接记录，这里只撤回异常/重跑写入的记录。
 		var silentFinish *modelSilentFinishError
 		if err != nil && !errors.As(err, &silentFinish) {
 			r.rollbackAppendContext(appendUndo)
@@ -4373,6 +4373,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	messages := []llm.Message{{Role: llm.RoleSystem, Content: systemHead, Priority: llm.MessagePrioritySystem}}
 	var dependency *senderDependencyContext
 	dependencyIndex := -1
+	renderedTurnIDs := map[string]bool{}
 	volatile := pluginContextMessages(ctx, pluginResponses)
 	semanticReferenceContext := r.semanticReferenceContextBlock(ctx, event)
 	if semanticReferenceContext.Block != "" {
@@ -4605,7 +4606,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			systemTail = ""
 		}
 		for _, candidate := range turnCandidates {
-			if strings.TrimSpace(candidate.Event.MessageID) == "" || candidate.Event.MessageID == event.MessageID {
+			mid := strings.TrimSpace(candidate.Event.MessageID)
+			if mid == "" || mid == event.MessageID || renderedTurnIDs[mid] {
 				continue
 			}
 			candidateEvent := r.prepareHistoricalEventImages(ctx, candidate.Event)
@@ -4636,6 +4638,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				continue
 			}
 			messages = append(messages, turnMessage)
+			renderedTurnIDs[mid] = true
 		}
 		// 候选依赖图每轮都不一样，放在缓存断点之后、紧挨着同轮补充。
 		if dependencyMessage := r.senderDependencyMessage(ctx, event, dependency); !runtimeLLMMessageEmpty(dependencyMessage) {
@@ -4707,8 +4710,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	} else {
 		currentText = currentPromptTextWithSemanticContext(event, cleanText, semanticContext, currentAnnotation)
 	}
-	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(promptSupplements, event))
-	currentText = backlogReplyRequestText(currentText, event, backlogReplyTurnFromContext(ctx))
+	unrenderedSupplements := filterUnrenderedTurnCandidates(promptSupplements, renderedTurnIDs)
+	unrenderedBacklog := filterUnrenderedTurnCandidates(backlogReplyTurnFromContext(ctx), renderedTurnIDs)
+	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(unrenderedSupplements, event))
+	currentText = backlogReplyRequestText(currentText, event, unrenderedBacklog)
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
 	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
 	if reference := r.agentCurrentHistoricalImageReference(ctx, event, appendUniqueStrings(attachedImageSources, contextImageURLs...)); reference != "" {
@@ -5393,31 +5398,38 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	}
 	stopInterjections()
 	stopProgress()
+	if err == nil && gatewayTool != nil {
+		resp = mergeChatGatewayResponse(resp, gatewayTool.snapshot())
+	}
 	if appendKey != "" {
 		// 失败的一轮不覆盖记录：残缺的请求不能续，但上一次成功的那份还完整，下一轮
 		// 接着它续，失败那条消息会作为新历史追加进去。以前直接清空，下一轮只能整段
 		// 重新组装（10-29～30 线上 56 次失败，每次都让下一轮多付一整份未命中）。
+		// 纯静默（<silent/> 且无贴纸/回应/文件投递）同样不写回续接记录，避免连续静默轮
+		// 把时钟、记忆线索和发言者身份滚雪球式堆进前缀；期间的真实群消息下一轮会以
+		// 紧凑历史行正常追加进来。
 		if err == nil {
 			r.recordReplyContext(event, cfg, requestRecorder)
 			previous := r.appendContexts.get(appendKey)
 			if resp.Continued && previous != nil {
 				r.appendWarmth.observe(resp.Model, appendDecision.idle, resp.FirstUsage)
 			}
-			written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, r.replyAnsweredKeys(ctx, event)...)
-			if written != nil {
-				written.at, written.model = runStartedAt, resp.Model
-			}
-			if r.appendContexts.putIfNotForgotten(appendKey, appendGen, written) {
-				appendContextUndoFromContext(ctx).note(appendKey, previous, written)
+			silentTurn := resp.Silent || (gatewayTool != nil && !isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
+			silentWithoutDelivery := silentTurn && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
+			if !silentWithoutDelivery {
+				written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, r.replyAnsweredKeys(ctx, event)...)
+				if written != nil {
+					written.at, written.model = runStartedAt, resp.Model
+				}
+				if r.appendContexts.putIfNotForgotten(appendKey, appendGen, written) {
+					appendContextUndoFromContext(ctx).note(appendKey, previous, written)
+				}
 			}
 		}
 		r.recordAppendContextDecision(ctx, event, appendDecision, continuation, resp, err)
 	}
 	if err != nil {
 		return "", err
-	}
-	if gatewayTool != nil {
-		resp = mergeChatGatewayResponse(resp, gatewayTool.snapshot())
 	}
 	promptSession.touchTools(resp.Steps)
 	r.rememberAgentRunProgress(event, resp)

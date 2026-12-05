@@ -175,11 +175,11 @@ func (t *WebSearchTool) OutputSchema() map[string]any {
 // WebSearchInputSchema describes model-selected discovery queries.
 func WebSearchInputSchema() map[string]any {
 	return toolObjectSchema(nil, map[string]any{
-		"query":   toolStringParam("简短自然关键词：原样保留实体与版本，加一个查证目标；不堆 OR 或猜域名"),
-		"queries": toolStringArrayParam("不同查证角度的候选，与 query 合计最多 10 个，按需并行，不必凑满；同样保留实体版本，不拼同义词、不降版本"),
-		"recency": toolNumberParam("可选，只要最近 N 天的结果；问新发布、最新版本时用"),
-		"domains": toolStringArrayParam("可选，只搜这些裸域名，如 blog.google；定位官方发布和文档"),
-		"offset":  toolIntParam("续读位置：上次结果没给完时照抄它的 next_offset，其余参数不变，直接取上次的结果不重新搜"),
+		"query":   toolStringParam("搜索关键词（保留实体与版本）"),
+		"queries": toolStringArrayParam("并行查询列表（与 query 合计最多 10 个）"),
+		"recency": toolNumberParam("仅看最近 N 天"),
+		"domains": toolStringArrayParam("限定裸域名，如 blog.google"),
+		"offset":  toolIntParam("翻页 next_offset"),
 	})
 }
 

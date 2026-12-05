@@ -128,13 +128,36 @@ func adminToolFamily() agent.ToolFamily {
 func assistantSearchToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        agent.SearchFamilyName,
-		Description: "统一只读检索：联网搜索(web)、读网页(read)、并发回忆聊天/记忆/画像/黑话(recall)、精准翻聊天记录(chat)、自动通用识图溯源(image)。",
+		Description: "统一只读检索：联网(web)、读网页(read)、并发回忆(recall)、翻聊天记录(chat)、识图溯源(image)。",
 		Members: []agent.ToolFamilyMember{
-			{Action: "web", Tool: agent.WebSearchToolName, Summary: "搜索网页，可一次并行搜多条查询"},
-			{Action: "read", Tool: "browser_render", Summary: "读取网页正文（支持 urls 并行和 find 定位）"},
-			{Action: "recall", Tool: dianaRecallToolName, Summary: "一次并发回忆聊天记录（含跨群）、长期记忆、人物画像与笔记本/黑话"},
-			{Action: "chat", Tool: dianaChatHistoryToolName, Summary: "按消息 ID 翻前后文 around、按时间窗筛选或统计群发言"},
-			{Action: "image", Tool: dianaImageSearchToolName, Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）"},
+			{
+				Action:       "web",
+				Tool:         agent.WebSearchToolName,
+				Summary:      "联网搜索（支持 queries 并行）",
+				ExposeParams: []string{"query", "queries", "recency", "domains"},
+			},
+			{
+				Action:       "read",
+				Tool:         "browser_render",
+				Summary:      "读网页正文（支持 urls 并行和 find 定位）",
+				ExposeParams: []string{"url", "urls", "find", "offset", "engine"},
+			},
+			{
+				Action:  "recall",
+				Tool:    dianaRecallToolName,
+				Summary: "并发回忆聊天记录（含跨群）、长期记忆、人物画像与笔记本/黑话",
+			},
+			{
+				Action:       "chat",
+				Tool:         dianaChatHistoryToolName,
+				Summary:      "按消息 ID 翻前后文 around、时间窗筛选或统计群发言",
+				ExposeParams: []string{"operation", "message_id", "query", "sender_name", "sender_user_id", "scope", "days", "order", "limit"},
+			},
+			{
+				Action:  "image",
+				Tool:    dianaImageSearchToolName,
+				Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）",
+			},
 		},
 	}
 }

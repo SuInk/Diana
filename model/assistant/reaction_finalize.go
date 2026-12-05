@@ -156,11 +156,9 @@ func offersReactionFinalizeField(platform string, event MessageEvent) bool {
 }
 
 func reactionFinalizeFields(platform string) []agent.FinalizeField {
-	desc := "给消息贴一个 Telegram 支持的 reaction emoji（如 👍 ❤️ 🔥 🤣 🤔 🤯 😱 😢 🎉 👏 💯 🙏 👌 🫡 👀）。" +
-		"看到好笑、牛逼、离谱或纯表情包不想刷屏打字时，可只填 reaction 且 text 留空（只贴表情不发消息）；" +
-		"也可配 text 边回边贴。被 @、点名或直接提问时不能只用 reaction 代替文字回复。"
+	desc := "贴 Telegram 支持的 reaction emoji（如 👍❤️🔥🤣🤔😱🎉👏）；可只贴不发文字，被 @/提问时不能代替回复。"
 	if IsOneBotPlatform(platform) {
-		desc = "给消息贴一个 QQ 表情回应（传数字 ID，推荐表态见 react 工具说明；不想打字可只填 reaction 且 messages 留空，被 @/点名/提问时不能代替文字）。"
+		desc = "贴 QQ 表情回应（数字 ID）；可只贴不发文字，被 @/提问时不能代替回复。"
 	}
 	return []agent.FinalizeField{
 		{
@@ -170,7 +168,7 @@ func reactionFinalizeFields(platform string) []agent.FinalizeField {
 		},
 		{
 			Name:        reactionTargetFinalizeFieldName,
-			Description: "要贴表情的目标消息 message_id（原样复制上文里的消息标识）；留空默认贴给当前触发消息。",
+			Description: "目标消息 message_id（留空贴当前消息）",
 		},
 	}
 }

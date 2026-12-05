@@ -237,13 +237,13 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 			delete(props, "silent")
 			delete(props, "silent_reason")
 			delete(props, "task_state")
-			props["messages"] = toolStringArrayParam("Optional bubble(s) for mid-turn sends alongside tools; omit for reaction/sticker-only sends.")
+			props["messages"] = toolStringArrayParam("Mid-turn bubble(s) alongside tools; omit for sticker/reaction-only.")
 		}
 		delete(def.Parameters, "required")
 		if cfg.MidTurnSend != nil {
-			def.Description = "Optional tool ONLY for mid-turn updates alongside other tools, or sending a sticker, reaction, or file. For regular final replies (including multi-bubble replies via blank lines), output plain text directly—never call send to repeat text you already wrote."
+			def.Description = "Optional: ONLY for mid-turn updates alongside tools, stickers, reactions, or files. Output regular final replies directly as plain text."
 		} else {
-			def.Description = "Optional tool ONLY for sending a sticker, reaction, or file. For regular final replies (including multi-bubble replies via blank lines), output plain text directly—never call send to repeat text you already wrote."
+			def.Description = "Optional: ONLY for stickers, reactions, or files. Output regular final replies directly as plain text."
 		}
 	}
 	if !cfg.FinalizeFilesEnabled {
@@ -255,14 +255,14 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	}
 	props["files"] = map[string]any{
 		"type":        "array",
-		"description": "工作区中已生成的文件或图片（最多 10 个，先生成再填）：as=auto（默认）把 jpg/png/webp/gif 自动当图片发（多图合发）、其余当文件发；要发无损原图填 as=document",
+		"description": "工作区已生成文件或图片（最多 10 个）",
 		"items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
 			"required":             []string{"path"},
 			"properties": map[string]any{
-				"path": toolStringParam("工作区相对路径，如 outputs/fix.patch 或 out/chart.png"),
-				"as":   toolEnumParam("auto 自动分流（默认），photo 按图片发，document 按原文件发", "auto", "photo", "document"),
+				"path": toolStringParam("工作区相对路径"),
+				"as":   toolEnumParam("auto（默认）/photo/document", "auto", "photo", "document"),
 			},
 		},
 	}
