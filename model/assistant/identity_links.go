@@ -274,7 +274,7 @@ func (r *Runtime) accountIsProfileOwner(profile BotConfig, account IdentityAccou
 		return true
 	}
 	if account.Platform == PlatformTelegram && TelegramOwnerUsername(owner) != "" {
-		if id, ok := r.telegramOwnerIDs.Load(profile.ID); ok && id.(string) == account.UserID {
+		if id, ok := r.telegramOwnerID(profile.ID, owner); ok && id == account.UserID {
 			return true
 		}
 	}
