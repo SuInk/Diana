@@ -109,7 +109,7 @@ func (c *geminiDecisionsClient) Generate(ctx context.Context, req GenerateReques
 		return nil, ErrMissingAPIKey
 	}
 
-	input, err := geminiDecisionInput(req.Messages)
+	input, err := geminiDecisionInputWithSystem(req.Messages, req.Decision.SystemInput)
 	if err != nil {
 		return nil, err
 	}
@@ -261,7 +261,18 @@ func (c *geminiDecisionsClient) Generate(ctx context.Context, req GenerateReques
 // Gemini Decisions 的 input 对整批题目只做一次前缀编码，系统规则和图片/音频放进这里
 // 既不丢信息，也不用按题重复计费。
 func geminiDecisionInput(messages []Message) ([]map[string]any, error) {
-	blocks := make([]map[string]any, 0, len(messages))
+	return geminiDecisionInputWithSystem(messages, "")
+}
+
+func geminiDecisionInputWithSystem(messages []Message, systemOverride string) ([]map[string]any, error) {
+	systemOverride = strings.TrimSpace(systemOverride)
+	blocks := make([]map[string]any, 0, len(messages)+1)
+	if systemOverride != "" {
+		blocks = append(blocks, map[string]any{
+			"type": "text",
+			"text": "system：" + systemOverride,
+		})
+	}
 	for _, msg := range messages {
 		if len(msg.ToolCalls) > 0 || msg.Role == RoleTool {
 			return nil, fmt.Errorf("llm: Gemini Decisions adapter does not support tool history")
@@ -269,6 +280,9 @@ func geminiDecisionInput(messages []Message) ([]map[string]any, error) {
 		role := string(msg.Role)
 		if role != "user" && role != "system" && role != "developer" && role != "assistant" {
 			return nil, fmt.Errorf("llm: unsupported Gemini Decisions role %q", role)
+		}
+		if systemOverride != "" && (role == "system" || role == "developer") {
+			continue
 		}
 		if text := messageTextContent(msg); text != "" {
 			blocks = append(blocks, map[string]any{

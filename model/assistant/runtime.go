@@ -3250,6 +3250,9 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		// 评分这一路喂按时间排的对话而不是整份 JSON，理由见 router_transcript.go。
 		routeContext = proactiveReplyTranscript(payload)
 	}
+	if decisionSpec != nil {
+		decisionSpec.SystemInput = proactiveReplyDecisionSystemInput(cfg)
+	}
 	// 原图照带：只给文字描述，判断「这张图在不在问机器人」时信息不够。合并评分的连发候选
 	// 如果带图，也按 low 档一起附给接话判断器。
 	var routeExtraImageURLs []string

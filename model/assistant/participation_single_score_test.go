@@ -146,7 +146,7 @@ func TestParticipationRatingsLenientParsing(t *testing.T) {
 func TestChatInTreatsAgreementAsChatButNotFabrication(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
 	for _, want := range []string{
-		"爱捧场，对技术和新鲜事好奇，但有分寸：没话说就安静围观，不抢话、不刷屏",
+		"像真实群友一样把握发言时机",
 		"原样复读别人刚说过的话不超过 0.10",
 		"对无法核实的事实或原因凭印象编造理由不超过 0.30",
 	} {
@@ -154,8 +154,8 @@ func TestChatInTreatsAgreementAsChatButNotFabrication(t *testing.T) {
 			t.Fatalf("闲聊评分口径缺少 %q", want)
 		}
 	}
-	// 刻度按雨夹雪判据分成三栏加换算，两头的情形和分数都还得在。
-	for _, want := range []string{"群友之间在聊", "向全群提出、还没人回答的问题或求助", "落在「愿意接」的给 0.70 到 0.95", "落在「不接」的给 0.05 到 0.25"} {
+	// 刻度分成三栏加换算，两头的情形和分数都还得在。
+	for _, want := range []string{"群友之间正在认真私聊/争执", "向全群提出、还没人回答的问题或求助", "落在「愿意接」的给 0.70 到 0.95", "落在「不接」的给 0.05 到 0.25"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("闲聊刻度缺失 %q", want)
 		}
@@ -165,7 +165,7 @@ func TestChatInTreatsAgreementAsChatButNotFabrication(t *testing.T) {
 func TestChatInExemptsBanterFromEvidenceTest(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
 	for _, want := range []string{
-		"群里公开抛出的梗或轻松话题，目前还没人接住，顺口捧场、接一句自然且不抢话",
+		"群里公开抛出的梗、吃瓜名场面或轻松话题",
 		"原样复读别人刚说过的话不超过 0.10",
 		"对无法核实的事实或原因凭印象编造理由不超过 0.30",
 	} {
@@ -398,8 +398,8 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
 	for _, want := range []string{
 		"插一句会打断的，最高 0.10",
-		"群友之间在聊，或话是对特定的人、另一个 bot 说的",
-		"问题已经被别的 bot 或群友回答",
+		"群友之间正在认真私聊/争执",
+		"问题已经被别的 bot 或群友认真回答",
 		"只有 bot 在互相接话（会造成刷屏循环）",
 		"只是表情、表情包、贴纸、附和、单独的链接",
 		"一般不要对别人发的表情包回复",
@@ -408,7 +408,7 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 		"已过去超过 10 分钟",
 		"延迟回复后才看到当时留下的催促",
 		"机器人刚说过话且没人接话",
-		"话题低俗、敏感或已经冷掉",
+		"真实恶意攻击、严重违规敏感话题",
 		"在讨论本人（本人的功能、配置、刚才说的话）而不是对本人说",
 		"「你」「你这里」默认指正在对话的那个人",
 		"叫它停、闭嘴、嫌它吵、多嘴或负面嫌弃",
@@ -420,7 +420,7 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 	}
 	levels, values := participationChatInLevelsFor(nil)
 	for index, value := range values {
-		if strings.Contains(levels[index], "只是表情、表情包、贴纸、附和") && value >= 0.3 {
+		if strings.Contains(levels[index], "只是纯日常无槽点的表情、表情包、贴纸、附和") && value >= 0.3 {
 			t.Fatalf("「表情/附和/裸链接」一档是 %.2f，高档位会照样放行", value)
 		}
 	}

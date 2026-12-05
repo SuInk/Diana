@@ -76,12 +76,11 @@ func (c *memoryEntityIndexCache) set(key, text string, now time.Time) {
 }
 
 type memoryIndexEntry struct {
-	label      string
-	aliases    []string
-	summary    string
-	score      float64
-	updatedAt  time.Time
-	sourceNote string
+	label     string
+	aliases   []string
+	summary   string
+	score     float64
+	updatedAt time.Time
 }
 
 // memoryEntityIndexContext 构造第 1 层轻量常驻实体索引（类似 Claude Code 的 MEMORY.md）：

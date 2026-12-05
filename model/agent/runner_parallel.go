@@ -24,6 +24,7 @@ import (
 var parallelReadTools = map[string]bool{
 	WebSearchToolName:     true,
 	browserRenderToolName: true,
+	"chat_history":        true,
 }
 
 type parallelRead struct {
@@ -44,15 +45,23 @@ type parallelRead struct {
 func (r *Runner) parallelReadAction(call llm.ToolCall) (llmAction, bool) {
 	action := llmAction{Action: "tool", Tool: call.Name, Input: cloneToolInput(call.Arguments)}
 	if call.Name == ToolsExecuteToolName {
-		name, _ := call.Arguments["name"].(string)
-		if !parallelReadTools[name] {
-			return action, false
-		}
 		var err error
 		action, err = r.loader.dispatch(action)
 		if err != nil {
 			return action, false
 		}
+	}
+	origTool := action.Tool
+	origInput := cloneToolInput(action.Input)
+	resolvedTool, resolvedInput, err := r.registry.resolveFamilyCall(action.Tool, action.Input)
+	if err != nil {
+		return action, false
+	}
+	action.Tool = resolvedTool
+	action.Input = resolvedInput
+	if origTool != "" && resolvedTool != origTool {
+		action.DisplayTool = origTool
+		action.DisplayInput = origInput
 	}
 	return action, parallelReadTools[action.Tool]
 }
@@ -94,7 +103,7 @@ func (r *Runner) runParallelReads(ctx context.Context, hooks *runHookState, obse
 			input = coerceToolInputArrays(typed.InputSchema(), input)
 		}
 		input = resolveSearchRefs(action.Tool, minimalToolInput(action.Tool, input), steps)
-		reads[index] = parallelRead{call: call, tool: tool, action: llmAction{Action: "tool", Tool: action.Tool, Input: input}}
+		reads[index] = parallelRead{call: call, tool: tool, action: llmAction{Action: "tool", Tool: action.Tool, DisplayTool: action.DisplayTool, DisplayInput: cloneToolInput(action.DisplayInput), Input: input}}
 		wg.Add(1)
 		go func(read *parallelRead, ordinal int) {
 			defer recoverGoroutinePanic("parallel_reads")
@@ -110,7 +119,7 @@ func (r *Runner) runParallelRead(ctx context.Context, hooks *runHookState, obser
 	action := read.action
 	inputKeys := sortedInputKeys(action.Input)
 	read.metadata = webSearchRunMetadataFromInput(action.Tool, action.Input)
-	emitRunEvent(ctx, observer, RunEvent{TraceID: traceID, Phase: RunPhaseToolStarted, ModelTurn: modelTurn, ToolCall: ordinal, MaxToolCalls: r.cfg.MaxSteps, Tool: action.Tool, InputKeys: inputKeys, ToolInput: cloneToolInput(action.Input), Metadata: read.metadata})
+	emitRunEvent(ctx, observer, RunEvent{TraceID: traceID, Phase: RunPhaseToolStarted, ModelTurn: modelTurn, ToolCall: ordinal, MaxToolCalls: r.cfg.MaxSteps, Tool: action.Tool, DisplayTool: action.DisplayTool, DisplayInput: cloneToolInput(action.DisplayInput), InputKeys: inputKeys, ToolInput: cloneToolInput(action.Input), Metadata: read.metadata})
 	outputLimit := ToolOutputMaxChars
 	toolTimeout := time.Duration(r.cfg.ToolTimeoutMS) * time.Millisecond
 	budget := outputLimit
@@ -158,7 +167,7 @@ func (r *Runner) runParallelRead(ctx context.Context, hooks *runHookState, obser
 		}
 		read.metadata["cache_hit"] = true
 	}
-	emitRunEvent(ctx, observer, RunEvent{TraceID: traceID, Phase: RunPhaseToolCompleted, ModelTurn: modelTurn, ToolCall: ordinal, MaxToolCalls: r.cfg.MaxSteps, Tool: action.Tool, InputKeys: inputKeys, ToolInput: cloneToolInput(action.Input), ToolOutput: read.record.Output, Metadata: read.metadata, OutputChars: len([]rune(read.record.Output)), DurationMS: read.record.DurationMS, Error: read.record.Error})
+	emitRunEvent(ctx, observer, RunEvent{TraceID: traceID, Phase: RunPhaseToolCompleted, ModelTurn: modelTurn, ToolCall: ordinal, MaxToolCalls: r.cfg.MaxSteps, Tool: action.Tool, DisplayTool: action.DisplayTool, DisplayInput: cloneToolInput(action.DisplayInput), InputKeys: inputKeys, ToolInput: cloneToolInput(action.Input), ToolOutput: read.record.Output, Metadata: read.metadata, OutputChars: len([]rune(read.record.Output)), DurationMS: read.record.DurationMS, Error: read.record.Error})
 }
 
 // Tool panics must become audited failures, not escape a Code Mode RPC worker

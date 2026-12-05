@@ -17,7 +17,11 @@ import (
 // System One 模型）不生成文本，靠这张表把带概率的答案还原成调用方本来就在解析的
 // 那个 JSON 对象，上层的解析、阈值和日志因此一行都不用改。
 type DecisionSpec struct {
-	Questions []DecisionQuestion
+	// SystemInput 可选：当调用只做判断的模型（如 Gemini Decisions）且判据已写在 Questions 中时，
+	// 用这段精简共享上下文替代 req.Messages 里的 system 消息，避免把给对话模型看的整套评分长文
+	// 和 JSON 输出合同在 input 与 questions 中重复计费。
+	SystemInput string
+	Questions   []DecisionQuestion
 }
 
 type DecisionKind string

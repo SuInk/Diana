@@ -681,7 +681,7 @@ func (p *secretPrivacyProvider) Generate(ctx context.Context, req llm.GenerateRe
 	scope := newSecretPrivacyScope(p.salt, p.local, p.known)
 	scope.overrides = p.overrides
 	purpose := llmUsagePurposeFromContext(ctx)
-	scope.compactNotice = p.compactNotice && (purpose == "" || purpose == PurposeReply)
+	scope.compactNotice = purpose == PurposeProactiveReplyRouter || (p.compactNotice && (purpose == "" || purpose == PurposeReply))
 	response, err := p.provider.Generate(ctx, scope.protectRequest(req))
 	if err != nil || response == nil {
 		return response, err

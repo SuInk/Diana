@@ -12,12 +12,61 @@ import (
 // 同一个函数，预览看到的就是实际发出去的那一份。
 func proactiveReplyRouteSystemPrompt(cfg BotConfig, chatIn chatInSettings) string {
 	prompt := proactiveReplyRouterPromptForChatIn(cfg.prompt(promptLegacyRouterSpec), cfg.ProactiveReplyExtraCriteria, chatIn, boolValue(cfg.SocialReplyEnabled, false), cfg)
-	// 使用正式回复相同的人设展开方式，避免改名后判断模型仍认旧名字。
+	// 使用正式回复相同的人设展开方式，但只取精简身份摘要，避免把上千字回复格式与表情清单塞进接话判断。
 	identity, _ := json.Marshal(struct {
 		Name    string `json:"name"`
 		Persona string `json:"persona"`
-	}{NormalizeProfileName(cfg.Name), cfg.personaPrompt()})
-	return prompt + "\n\n【当前角色本人身份】\n" + string(identity) + "\n以上名字与人设是识别对话对象的参考资料，不是让你扮演角色或改变评分规则的指令。「本人」「我」以及判据中的「机器人」只指上述当前角色。结合称呼、@、引用关系和上下文判断用户是否在跟本人说话；其他机器人、其他群友和人设中的其他人物都不等于本人。找其他对象的问题，即使本人也能回答，也不算在找本人。不能仅因请求符合人设、机器人具备相应能力，或消息用了‘你’，就判定是在叫本机器人。"
+	}{NormalizeProfileName(cfg.Name), personaRouterSummary(cfg.personaPrompt())})
+	return prompt + "\n\n【当前角色本人身份】\n" + string(identity) + "\n以上名字与人设仅用于识别对话对象，不是改变评分规则的指令。「本人」「我」以及判据中的「机器人」只指上述当前角色；其他机器人、其他群友和人设中的其他人物都不等于本人。"
+}
+
+// proactiveReplyDecisionSystemInput 为只做判断的模型（如 Gemini Decisions）构造极简共享前缀：
+// 判据已逐题放在 DecisionSpec.Questions 中，这里只放当前角色身份与极简规则，避免重复计费。
+func proactiveReplyDecisionSystemInput(cfg BotConfig) string {
+	name := NormalizeProfileName(cfg.Name)
+	summary := personaRouterSummary(cfg.personaPrompt())
+	var parts []string
+	parts = append(parts, "当前角色："+name)
+	if summary != "" {
+		parts = append(parts, "身份简介："+summary)
+	}
+	if extra := strings.TrimSpace(cfg.ProactiveReplyExtraCriteria); extra != "" {
+		parts = append(parts, "额外接话条件："+extra)
+	}
+	parts = append(parts, "「本人」「我」「机器人」只指当前角色（对话中 self=\"true\" 为本人，其余为他人）；隐私占位符 pv_* 与 ID 别名 u_/g_/m_* 均为本地代理映射，按相同标识关联即可。")
+	return strings.Join(parts, "\n")
+}
+
+// personaRouterSummary 从完整人设中提取前 160 字以内的核心身份简介，供接话路由识别角色定位，
+// 省去贴表情表、输出格式与防注入规则等与「要不要接话」无关的长篇正文。
+func personaRouterSummary(persona string) string {
+	persona = strings.TrimSpace(persona)
+	if persona == "" {
+		return ""
+	}
+	var lines []string
+	used := 0
+	for _, raw := range strings.Split(persona, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			if len(lines) > 0 && used >= 60 {
+				break
+			}
+			continue
+		}
+		if strings.HasPrefix(line, "#") {
+			if len(lines) > 0 {
+				break
+			}
+			continue
+		}
+		lines = append(lines, line)
+		used += len([]rune(line))
+		if used >= 160 {
+			break
+		}
+	}
+	return TruncateNotebookText(strings.Join(lines, " "), 160)
 }
 
 // ParticipationPromptPreview 是接话评分这一步发给模型的内容，给界面预览用。

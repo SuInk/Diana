@@ -832,8 +832,12 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		result.Message = "已召回相关候选，关键词与可用语义结果按相关性融合；total 不是完整总数。"
 		result.Guidance = "相关性召回不可穷尽，search_complete=false、total_is_exact=false；不要断言最早或没有更多。追溯起点改用 oldest 配合 all_time，按 next_cursor 继续；查看所选候选用 around。"
 	}
-	if !crossGroup && len(items) == 0 && strings.TrimSpace(query) != "" && strings.TrimSpace(configToolString(input, "group_id")) == "" && t.crossGroupSearchError(ctx) == nil {
-		result.Guidance += ` 当前群没有命中；已开启跨群记忆，如果可能在其他共同群里聊过，可传 scope="all_groups" 继续检索。`
+	if !crossGroup && len(items) <= 2 && strings.TrimSpace(query) != "" && strings.TrimSpace(configToolString(input, "group_id")) == "" && t.crossGroupSearchError(ctx) == nil {
+		if len(items) == 0 {
+			result.Guidance += ` 当前群没有命中；已开启跨群记忆，如果可能在其他共同群里聊过，可传 scope="all_groups" 继续检索。`
+		} else {
+			result.Guidance += ` 以上仅检索了当前群且命中很少；已开启跨群记忆，如果可能在其他共同群里聊过，可传 scope="all_groups" 继续检索。`
+		}
 	}
 	return result, nil
 }

@@ -318,12 +318,16 @@ const (
 // RunEvent is emitted by the Agent harness. Normal observers should continue to
 // use the summary fields; raw fields are for an explicitly enabled debug sink.
 type RunEvent struct {
-	TraceID        string
-	Phase          RunPhase
-	ModelTurn      int
-	ToolCall       int
-	MaxToolCalls   int
-	Tool           string
+	TraceID      string
+	Phase        RunPhase
+	ModelTurn    int
+	ToolCall     int
+	MaxToolCalls int
+	Tool         string
+	// DisplayTool 与 DisplayInput 记录模型原始调用的工具族名与入参（例如 search + action=read）；
+	// 执行、权限与脱敏仍按底层成员 Tool 判定，调试面板优先展示用户与模型看到的族名。
+	DisplayTool    string
+	DisplayInput   map[string]any
 	InputKeys      []string
 	ToolInput      map[string]any
 	ToolOutput     string
