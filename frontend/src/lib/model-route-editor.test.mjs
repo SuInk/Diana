@@ -65,8 +65,7 @@ const ast = ts.createSourceFile("view.ts", parse(source).descriptor.scriptSetup.
 function editorContext(roles) {
   const context = vm.createContext({
     isMediaRole: role => ["tts", "stt", "video"].includes(role),
-    isPurposeRole: role => ["reply_tone", "reply_assist", "background"].includes(role),
-    purposeRoleFallbackLabel: role => role === "reply_assist" ? "后台生成" : "对话",
+    isPurposeRole: role => ["reply_tone", "background"].includes(role),
     channelOptionsFor: () => [{ value: "__follow_chat__" }, { value: "p1" }, { value: "p2" }],
     UNSPECIFIED: "__unspecified__", DISABLED: "__disabled__", AUTO_EMBEDDING: "__auto_embedding__",
     defaultFollowChatRoles: ["vision", "intent", "image"],
@@ -162,11 +161,6 @@ test("an unset purpose that defaults to chat keeps the follow row when its first
   context.setModelRouteEditorModel("p1::m1");
   context.applyModelRouteEditor();
   assert.deepEqual(Array.from(context.modelRoleRoutes("reply_tone"), ({ route }) => route.follow_chat ? "follow" : route.model), ["m1", "follow"]);
-  // 默认跟着后台生成走的用途不能混排跟随对话，添加的模型直接成为独立配置。
-  context.openModelRouteEditor("reply_assist");
-  context.setModelRouteEditorModel("p1::m1");
-  context.applyModelRouteEditor();
-  assert.deepEqual(Array.from(context.modelRoleRoutes("reply_assist"), ({ route }) => route.model), ["m1"]);
 });
 
 test("follow chat is offered once per list, never for chat or media slots, and can be reordered", () => {

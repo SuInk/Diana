@@ -1145,6 +1145,7 @@ type ModelRecoveryPolicy struct {
 
 // normalizeModelRoles 只规范化各用途自身；继承在选路时解析，不能在保存时合并绑定。
 func normalizeModelRoles(roles map[string]ModelRole) map[string]ModelRole {
+	roles = migrateReplyAssistRole(roles)
 	out := map[string]ModelRole{}
 	for key, role := range roles {
 		key = strings.ToLower(strings.TrimSpace(key))
@@ -1175,6 +1176,26 @@ func normalizeModelRoles(roles map[string]ModelRole) map[string]ModelRole {
 	}
 	if len(out) == 0 {
 		return nil
+	}
+	return out
+}
+
+// migrateReplyAssistRole 把已并回后台生成的「回复辅助」绑定挪过去：后台生成没配时
+// 接手它，这些回复前的调用继续用原来那个模型；两档都配了以后台生成为准。
+// 2026-12-06 加入，保留到 2027-06 再删。
+func migrateReplyAssistRole(roles map[string]ModelRole) map[string]ModelRole {
+	legacy, ok := roles[legacyReplyAssistRoleKey]
+	if !ok {
+		return roles
+	}
+	out := make(map[string]ModelRole, len(roles))
+	for key, role := range roles {
+		if key != legacyReplyAssistRoleKey {
+			out[key] = role
+		}
+	}
+	if background, ok := out[llm.GroupBackground]; !ok || !modelRoleConfigured(background) {
+		out[llm.GroupBackground] = legacy
 	}
 	return out
 }

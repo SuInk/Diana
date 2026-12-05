@@ -136,7 +136,7 @@ func TestLiveResearchPipeline(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := production.WithDefaults()
 			recorder := &liveResearchRecordedClient{client: client}
-			// Store 未连接：工厂已经绑定线上 chat 角色的完整配置，reply_assist 跟随 chat。
+			// Store 未连接：工厂已经绑定线上 chat 角色的完整配置，后台生成跟随 chat。
 			cfg.ModelRoles = nil
 			rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return recorder, nil })
 			tools, err := plugins.AgentToolsForPlatformWithGroupOverrides(cfg.Platform, plugins.ProfileOverrides(cfg.ID), PluginSettingOverrides{pluginSettingsProfileKey: {"profile_id": cfg.ID}})
