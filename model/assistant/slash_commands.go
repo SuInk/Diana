@@ -513,7 +513,7 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 	contextCount := len(r.contextHistory(event))
 	subagents := len(r.sessionSubagentStatuses(session))
 
-	modeLabel := "极简聊天模式（use_tool）"
+	modeLabel := "极简聊天模式（按需工具目录）"
 
 	appendKey := appendContextKey(event)
 	appendLog := r.appendContexts.get(appendKey)

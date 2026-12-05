@@ -184,9 +184,7 @@ func TestImageAnnouncementBecomesReplyWhenModelSaysNothing(t *testing.T) {
 	defer server.Close()
 
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-img","name":"use_tool","arguments":{"category":"image","task":"生成一只在窗台上打盹的猫"}}]`,
-		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"一只在窗台上打盹的猫"}}`,
-		`{"action":"final","task_state":"pending","content":""}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"image","input":{"operation":"generate","prompt":"一只在窗台上打盹的猫"}}}]`,
 		`<silent/>`,
 	}}
 	store := &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
@@ -261,9 +259,7 @@ func TestRuntimeAgentSearchesBeforeGeneratingImage(t *testing.T) {
 	plugins := NewPluginManager(&agentImageSearchPlugin{tool: search})
 	provider := &sequenceLLMProvider{replies: []string{
 		`tool_calls:[{"id":"s1","name":"search","arguments":{"action":"web","query":"官方主题配色"}}]`,
-		`tool_calls:[{"id":"gw-img","name":"use_tool","arguments":{"category":"image","task":"按查到的官方配色靛蓝#4B0082与金色#FFD700画海报"}}]`,
-		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"根据已核验的官方资料创作平面海报，主色严格使用靛蓝 #4B0082 与金色 #FFD700，简洁几何构图，不添加文字。","caption":"按查到的官方配色画好了。"}}`,
-		`{"action":"final","task_state":"pending","content":"已启动生图任务。"}`,
+		`tool_calls:[{"id":"exec-2","name":"tools_execute","arguments":{"name":"image","input":{"operation":"generate","prompt":"根据已核验的官方资料创作平面海报，主色严格使用靛蓝 #4B0082 与金色 #FFD700，简洁几何构图，不添加文字。","caption":"按查到的官方配色画好了。"}}}]`,
 		`文字说明先发给你，图片完成后会自动补上。`,
 	}}
 	store := &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
@@ -307,7 +303,7 @@ func TestRuntimeAgentSearchesBeforeGeneratingImage(t *testing.T) {
 		t.Fatalf("search calls = %d", search.calls)
 	}
 	requests := provider.requestsSnapshot()
-	if len(requests) != 5 {
+	if len(requests) != 3 {
 		t.Fatalf("provider requests = %d", len(requests))
 	}
 	if !requestMessagesContain(requests[1].Messages, search.result) {

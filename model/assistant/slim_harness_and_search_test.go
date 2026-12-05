@@ -86,7 +86,7 @@ func TestLoadedDataURLMarksQuotedSourceImagesAttached(t *testing.T) {
 	}
 }
 
-func TestChatGatewayPrimaryExposesOnlyThreeToolsAndPrivateSilentRule(t *testing.T) {
+func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
 	rt := NewRuntime(BotConfig{
 		Name:         "Diana",
 		BotAccount:   "bot",
@@ -100,17 +100,9 @@ func TestChatGatewayPrimaryExposesOnlyThreeToolsAndPrivateSilentRule(t *testing.
 	}
 	defer reg.Close()
 
-	gwTool := newDianaChatGatewayTool(rt, context.Background(), rt.effectiveConfigForEvent(event), event, agent.Config{}, reg, nil)
-	primaryReg, _ := buildChatGatewayPrimaryRegistry(reg, gwTool)
-	names := primaryReg.Names()
-	if len(names) != 2 {
-		t.Fatalf("expected primary registry to hold only search + use_tool (+ send via runner = 3 total), got %#v", names)
-	}
-	if _, ok := primaryReg.Get(agent.SearchFamilyName); !ok {
-		t.Fatalf("primary registry missing %q: %#v", agent.SearchFamilyName, names)
-	}
-	if _, ok := primaryReg.Get(chatGatewayToolName); !ok {
-		t.Fatalf("primary registry missing %q: %#v", chatGatewayToolName, names)
+	core := chatGatewayCoreTools(reg)
+	if strings.Join(core, ",") != agent.FinalizeToolName+","+agent.SearchFamilyName {
+		t.Fatalf("primary core tools = %#v, want [send search]", core)
 	}
 
 	privHead, _ := rt.chatGatewaySystemPromptParts(event, nil, rt.effectiveConfigForEvent(event), RelationshipPolicy{Owner: true})
@@ -399,23 +391,28 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 			return "ok", nil
 		},
 	}
-	_, primaryCfg, primaryReg, _ := rt.prepareChatGatewayRun(context.Background(), cfg, event, nil, fullCfg, reg)
-	runner, err := agent.NewRunner(replyContextEchoProvider{}, primaryCfg, primaryReg)
+	primaryCfg, _ := prepareChatGatewayRun(nil, fullCfg, reg)
+	runner, err := agent.NewRunner(replyContextEchoProvider{}, primaryCfg, reg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defs := runner.ToolDefinitions()
-	if len(defs) != 3 {
-		t.Fatalf("expected 3 primary tools, got %d", len(defs))
+	// search 族 + send + 按需目录的 tool_search / tools_execute；其余工具都只在目录里占一行。
+	var names []string
+	for _, def := range defs {
+		names = append(names, def.Name)
+	}
+	if strings.Join(names, ",") != agent.SearchFamilyName+","+agent.ToolsLoadToolName+","+agent.ToolsExecuteToolName+","+agent.FinalizeToolName {
+		t.Fatalf("primary tool definitions = %v, want [search tool_search tools_execute send]", names)
 	}
 	raw, err := json.Marshal(defs)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runeCount := len([]rune(string(raw)))
-	t.Logf("primary 3-tool definitions size: %d runes (%d bytes)", runeCount, len(raw))
-	if runeCount > 4200 {
-		t.Fatalf("primary 3-tool schema bloated to %d runes (want <= 4200): %s", runeCount, string(raw))
+	t.Logf("primary tool definitions size: %d runes (%d bytes)", runeCount, len(raw))
+	if runeCount > 5600 {
+		t.Fatalf("primary tool schema bloated to %d runes (want <= 5600): %s", runeCount, string(raw))
 	}
 }
 

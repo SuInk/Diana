@@ -355,10 +355,10 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 	if strings.Contains(member, promptTaskRepositoryWatch) {
 		t.Fatal("repository watch rule depends on the speaker and must stay in the tail")
 	}
-	// 极简模式下主聊天只暴露 3 个固定工具（search / send / use_tool），主人专属工具留在 use_tool 后台代理内，
-	// 不再往主聊天注入 <speaker_tools>，保证主人与群友前缀完全一致。
-	if len(ownerReq.Tools) == 0 || len(ownerReq.Tools) > 3 {
-		t.Fatalf("expected slim primary tool surface (<=3 tools), got %d", len(ownerReq.Tools))
+	// 主聊天的工具定义固定为 search 族、send 和按需目录的 tool_search / tools_execute；
+	// 主人专属工具的目录行在历史之后的尾部，前缀对主人和群友完全一致。
+	if len(ownerReq.Tools) == 0 || len(ownerReq.Tools) > 4 {
+		t.Fatalf("expected slim primary tool surface (<=4 tools), got %d", len(ownerReq.Tools))
 	}
 }
 

@@ -17,10 +17,7 @@ import (
 
 func TestReplyPathRunsInstalledPluginTool(t *testing.T) {
 	provider := &agentSequenceLLMProvider{responses: []string{
-		`tool_calls:[{"id":"gw-echo","name":"use_tool","arguments":{"category":"other","task":"run plugin.echo hello"}}]`,
-		`{"action":"tool","tool":"tools_load","input":{"names":["plugin.echo"]}}`,
-		`{"action":"tool","tool":"tools_execute","input":{"name":"plugin.echo","input":{"text":"hello"}}}`,
-		`{"action":"final","content":"echo done"}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"plugin.echo","input":{"text":"hello"}}}]`,
 		`search result used`,
 	}}
 	tool := &echoAgentTool{}
@@ -44,8 +41,8 @@ func TestReplyPathRunsInstalledPluginTool(t *testing.T) {
 	if reply != "search result used" || tool.calls != 1 {
 		t.Fatalf("reply=%q calls=%d", reply, tool.calls)
 	}
-	if len(provider.requests) != 5 {
-		t.Fatalf("provider requests = %d, want gateway + worker(load+tool+final) + reply", len(provider.requests))
+	if len(provider.requests) != 2 {
+		t.Fatalf("provider requests = %d, want tools_execute step + reply", len(provider.requests))
 	}
 }
 

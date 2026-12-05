@@ -87,9 +87,7 @@ func TestDefaultPluginManagerExposesCapabilityRAGAndLivePluginStates(t *testing.
 
 func TestRuntimeAgentUsesCapabilityRAGForSelfKnowledge(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-cap","name":"use_tool","arguments":{"category":"other","task":"查询机器人是否能解析视频"}}]`,
-		`{"action":"tool","tool":"capabilities","input":{"query":"你能解析视频吗","limit":3}}`,
-		`{"action":"final","content":"能解析视频并抽取多帧理解内容。"}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"capabilities","input":{"query":"你能解析视频吗","limit":3}}}]`,
 		`可以，我能读取视频并抽取多帧理解内容。`,
 	}}
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentEnabled: true, ReplySafetyMasterEnabled: boolPointer(false)}, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -100,20 +98,20 @@ func TestRuntimeAgentUsesCapabilityRAGForSelfKnowledge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply, "抽取多帧") || len(provider.requests) != 4 {
+	if !strings.Contains(reply, "抽取多帧") || len(provider.requests) != 2 {
 		t.Fatalf("reply=%q requests=%d", reply, len(provider.requests))
 	}
-	if !requestMessagesContain(provider.requests[2].Messages, `"id":"core:media"`) {
-		t.Fatalf("retrieval missing: %#v", provider.requests[2].Messages)
+	if !requestMessagesContain(provider.requests[1].Messages, `"id":"core:media"`) {
+		t.Fatalf("retrieval missing: %#v", provider.requests[1].Messages)
 	}
-	foundCapGuidance := requestMessagesContain(provider.requests[1].Messages, "问能做什么、某功能怎么运作")
-	for _, tool := range provider.requests[1].Tools {
+	foundCapGuidance := requestMessagesContain(provider.requests[0].Messages, "问能做什么、某功能怎么运作")
+	for _, tool := range provider.requests[0].Tools {
 		if strings.Contains(tool.Description, "问能做什么、某功能怎么运作") {
 			foundCapGuidance = true
 		}
 	}
 	if !foundCapGuidance {
-		t.Fatalf("capability guidance missing from worker tools/messages: tools=%#v", provider.requests[1].Tools)
+		t.Fatalf("capability guidance missing from primary tools/catalog: tools=%#v", provider.requests[0].Tools)
 	}
 }
 

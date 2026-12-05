@@ -28,29 +28,21 @@ type restoredDynamicAgentProvider struct {
 func (p restoredDynamicAgentProvider) Generate(_ context.Context, request llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	*p.used = append(*p.used, p.model)
 	*p.requests = append(*p.requests, request)
-	switch len(*p.requests) {
-	case 1:
+	if len(*p.requests) == 1 {
 		return &llm.GenerateResponse{
 			Provider: llm.ProviderOpenAICompatible,
 			Model:    p.model,
 			ToolCalls: []llm.ToolCall{{
-				ID:        "gw-img",
-				Name:      chatGatewayToolName,
-				Arguments: map[string]any{"category": "image", "task": "load history_images"},
+				ID:        "exec-img",
+				Name:      agent.ToolsExecuteToolName,
+				Arguments: map[string]any{"name": "history_images", "input": map[string]any{}},
 			}},
 		}, nil
-	case 2:
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: `{"action":"tool","tool":"tools_load","input":{"names":["history_images"]}}`}, nil
-	case 3:
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: `{"action":"tool","tool":"tools_execute","input":{"name":"history_images","input":{}}}`}, nil
-	case 4:
-		if requestHasAnyImage(request) {
-			return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: `{"action":"final","content":"图已看清"}`}, nil
-		}
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: `{"action":"final","content":"未收到图"}`}, nil
-	default:
+	}
+	if requestHasAnyImage(request) {
 		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: "视觉细节已读取"}, nil
 	}
+	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: p.model, Text: "未收到图"}, nil
 }
 
 type restoredRichImageTool struct{}
@@ -127,10 +119,10 @@ func TestAgentKeepsChatModelAfterRichToolResult(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply != "视觉细节已读取" || strings.Join(used, ",") != "chat-model,chat-model,chat-model,chat-model,chat-model" {
+	if reply != "视觉细节已读取" || strings.Join(used, ",") != "chat-model,chat-model" {
 		t.Fatalf("reply=%q used=%v", reply, used)
 	}
-	if len(requests) != 5 || requestHasAnyImage(requests[0]) || requestHasAnyImage(requests[1]) || requestHasAnyImage(requests[2]) || !requestHasAnyImage(requests[3]) {
+	if len(requests) != 2 || requestHasAnyImage(requests[0]) || !requestHasAnyImage(requests[1]) {
 		t.Fatalf("dynamic agent requests = %#v", requests)
 	}
 }

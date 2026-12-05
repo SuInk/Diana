@@ -231,10 +231,7 @@ func TestRuntimeAgentCanCreateScheduledQuery(t *testing.T) {
 	store := &stubReminderStore{}
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-sch","name":"use_tool","arguments":{"category":"reminder","task":"每6小时查询最新公告并总结变化"}}]`,
-		`{"action":"tool","tool":"tools_load","input":{"names":["subscription"]}}`,
-		`{"action":"tool","tool":"tools_execute","input":{"name":"subscription","input":{"operation":"create","kind":"schedule","interval":"6h","query":"查询最新公告并总结变化"}}}`,
-		`{"action":"final","content":"已创建每6小时订阅。"}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"subscription","input":{"operation":"create","kind":"schedule","interval":"6h","query":"查询最新公告并总结变化"}}}]`,
 		`已建立每 6 小时执行一次的订阅。`,
 	}}
 	runtime := NewRuntime(BotConfig{
@@ -262,18 +259,11 @@ func TestRuntimeAgentCanCreateScheduledQuery(t *testing.T) {
 	if len(channel.sent) != 1 || channel.sent[0].UserID != "10001" {
 		t.Fatalf("sent = %#v", channel.sent)
 	}
-	if len(provider.requests) != 5 {
+	if len(provider.requests) != 2 {
 		t.Fatalf("requests = %d", len(provider.requests))
 	}
-	foundTool := false
-	for _, tool := range provider.requests[1].Tools {
-		if tool.Name == dianaCronFamilyName || tool.Name == "subscription" {
-			foundTool = true
-			break
-		}
-	}
-	if !foundTool {
-		t.Fatal("agent prompt did not expose schedule")
+	if !requestMessagesContain(provider.requests[0].Messages, "- "+dianaCronFamilyName+"(") {
+		t.Fatal("on-demand catalog did not list cron")
 	}
 }
 

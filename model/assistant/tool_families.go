@@ -123,8 +123,8 @@ func adminToolFamily() agent.ToolFamily {
 }
 
 // assistantSearchToolFamily 把联网搜索、读网页、4 路融合回忆、精准聊天记录检索与自动通用识图
-// 统一收进一个 search 工具族；全部成员对主人和群友一致且均为只读并行工具，主聊天顶层只留
-// search / send / use_tool 3 个工具，最大化 KV 前缀稳定性。
+// 统一收进一个 search 工具族；全部成员对主人和群友一致且均为只读并行工具，是主聊天常驻的
+// 检索入口，其余工具走按需目录，最大化 KV 前缀稳定性。
 func assistantSearchToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        agent.SearchFamilyName,

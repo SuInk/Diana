@@ -50,7 +50,7 @@ func (c *plainTextModeClient) Generate(_ context.Context, req llm.GenerateReques
 }
 
 func TestPlainTextReplyModeOmitsSendToolAndAgentSystemPrompt(t *testing.T) {
-	tool := &plainTextModeStubTool{name: "use_tool", output: "ok"}
+	tool := &plainTextModeStubTool{name: "demo_tool", output: "ok"}
 	client := &plainTextModeClient{
 		responses: []*llm.GenerateResponse{
 			{Text: "<think>先想一下</think>早 周六怎么起这么早"},
@@ -76,8 +76,8 @@ func TestPlainTextReplyModeOmitsSendToolAndAgentSystemPrompt(t *testing.T) {
 		t.Fatalf("requests = %d, want 1", len(client.requests))
 	}
 	req := client.requests[0]
-	if len(req.Tools) != 1 || req.Tools[0].Name != "use_tool" {
-		t.Fatalf("tools = %#v, want only use_tool without send", req.Tools)
+	if len(req.Tools) != 1 || req.Tools[0].Name != "demo_tool" {
+		t.Fatalf("tools = %#v, want only demo_tool without send", req.Tools)
 	}
 	for _, msg := range req.Messages {
 		if strings.Contains(msg.Content, "内置 Agent") {
@@ -88,7 +88,7 @@ func TestPlainTextReplyModeOmitsSendToolAndAgentSystemPrompt(t *testing.T) {
 
 func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
 	t.Run("silent tag", func(t *testing.T) {
-		tool := &plainTextModeStubTool{name: "use_tool", output: "ok"}
+		tool := &plainTextModeStubTool{name: "demo_tool", output: "ok"}
 		client := &plainTextModeClient{
 			responses: []*llm.GenerateResponse{{Text: "<think>不用回</think>\n<silent/>"}},
 		}
@@ -125,7 +125,7 @@ func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
 	})
 
 	t.Run("send wrapper around silent tag", func(t *testing.T) {
-		tool := &plainTextModeStubTool{name: "use_tool", output: "ok"}
+		tool := &plainTextModeStubTool{name: "demo_tool", output: "ok"}
 		client := &plainTextModeClient{
 			responses: []*llm.GenerateResponse{{Text: "<send><silent/></send>"}},
 		}
@@ -148,10 +148,10 @@ func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
 	})
 
 	t.Run("tool call then plain text reply", func(t *testing.T) {
-		tool := &plainTextModeStubTool{name: "use_tool", output: "Go 最新稳定版是 1.24.2"}
+		tool := &plainTextModeStubTool{name: "demo_tool", output: "Go 最新稳定版是 1.24.2"}
 		client := &plainTextModeClient{
 			responses: []*llm.GenerateResponse{
-				{ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "use_tool", Arguments: map[string]any{"task": "查 Go 版本"}}}},
+				{ToolCalls: []llm.ToolCall{{ID: "call-1", Name: "demo_tool", Arguments: map[string]any{"task": "查 Go 版本"}}}},
 				{Text: "查了下，现在最新稳定版是 Go 1.24.2"},
 			},
 		}
@@ -251,5 +251,73 @@ func TestPlainTextReplyModeAllowSendToolSupportsMidTurnMultipleSends(t *testing.
 	}
 	if !resp.MidTurnSent || resp.Silent || resp.Text != "查完了，结果正常" {
 		t.Fatalf("resp = {MidTurnSent:%v Silent:%v Text:%q}", resp.MidTurnSent, resp.Silent, resp.Text)
+	}
+}
+
+// 主聊天（纯文本直出 + 常驻名单）的 Agent 系统提示词只有按需目录：没有旧的 send 协议
+// 和工具规则，按需工具也不进工具定义；发言者专属的目录行在尾部，同样不带规则。
+func TestPlainTextReplyModeWithCoreToolsShowsOnlyCatalog(t *testing.T) {
+	shared := &plainTextModeStubTool{name: "poke", output: "戳了"}
+	ownerOnly := &plainTextModeStubTool{name: "owner_ops", output: "ok"}
+	client := &plainTextModeClient{
+		responses: []*llm.GenerateResponse{
+			{ToolCalls: []llm.ToolCall{{ID: "exec-1", Name: ToolsExecuteToolName, Arguments: map[string]any{"name": "poke", "input": map[string]any{"task": "戳一下"}}}}},
+			{Text: "戳过啦"},
+		},
+	}
+	runner, err := NewRunner(client, Config{
+		MaxSteps:               4,
+		PlainTextReplyMode:     true,
+		PlainTextAllowSendTool: true,
+		CoreTools:              []string{FinalizeToolName},
+		SharedTools:            map[string]bool{"poke": true},
+	}, NewToolRegistry(shared, ownerOnly))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{
+		Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是 Diana，一个群友。", Priority: llm.MessagePrioritySystem},
+			{Role: llm.RoleUser, Content: "戳我", Priority: llm.MessagePriorityCurrent},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "戳过啦" || shared.calls != 1 {
+		t.Fatalf("resp = %q, poke calls = %d", resp.Text, shared.calls)
+	}
+	req := client.requests[0]
+	var names []string
+	for _, def := range req.Tools {
+		names = append(names, def.Name)
+	}
+	if strings.Join(names, ",") != ToolsLoadToolName+","+ToolsExecuteToolName+","+FinalizeToolName {
+		t.Fatalf("tools = %v, want only the catalog entry points and send", names)
+	}
+	var system, trailing string
+	for _, msg := range req.Messages {
+		if msg.Role != llm.RoleSystem {
+			continue
+		}
+		if msg.TrailingSystem {
+			trailing += msg.Content + "\n"
+		} else {
+			system += msg.Content + "\n"
+		}
+	}
+	if !strings.Contains(system, "<tools_catalog>") || !strings.Contains(system, "- poke") {
+		t.Fatalf("system prompt missing shared catalog: %q", system)
+	}
+	for _, unwanted := range []string{"内置 Agent", "只有 send 会公开发出", "规则：", "owner_ops"} {
+		if strings.Contains(system, unwanted) {
+			t.Fatalf("system prompt should not contain %q: %q", unwanted, system)
+		}
+	}
+	if !strings.Contains(trailing, "- owner_ops") {
+		t.Fatalf("speaker catalog missing owner-only tool: %q", trailing)
+	}
+	if strings.Contains(trailing, "<extra_rules>") {
+		t.Fatalf("speaker block should not carry tool rules in plain-text mode: %q", trailing)
 	}
 }

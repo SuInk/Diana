@@ -70,12 +70,8 @@ func TestRuntimeAgentUsesOneBotGroupToolToMentionOtherMembers(t *testing.T) {
 	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
 		switch call {
 		case 1:
-			return `tool_calls:[{"id":"gw-grp","name":"use_tool","arguments":{"category":"platform","task":"获取群成员列表以便@除了我以外的人"}}]`, nil
+			return `tool_calls:[{"id":"exec-grp","name":"tools_execute","arguments":{"name":"platform","input":{"operation":"member_list"}}}]`, nil
 		case 2:
-			return `{"action":"tool","tool":"tools_load","input":{"names":["platform"]}}`, nil
-		case 3:
-			return `{"action":"tool","tool":"tools_execute","input":{"name":"platform","input":{"operation":"member_list"}}}`, nil
-		case 4:
 			match := regexp.MustCompile(`"user_id"\s*:\s*"(u_[0-9a-z]{5})"\s*,\s*"display_name"\s*:\s*"Alice"`).FindStringSubmatch(requestTextForPrivacyTest(req))
 			if len(match) > 1 {
 				targetAlias = match[1]
@@ -83,8 +79,6 @@ func TestRuntimeAgentUsesOneBotGroupToolToMentionOtherMembers(t *testing.T) {
 			if targetAlias == "" {
 				return "", fmt.Errorf("Alice privacy alias missing from tool result")
 			}
-			return fmt.Sprintf(`{"action":"final","content":"其他成员是 Alice（%s）。"}`, targetAlias), nil
-		case 5:
 			return fmt.Sprintf(`[CQ:at,qq=%s] 喊你一下。`, targetAlias), nil
 		default:
 			return "", fmt.Errorf("unexpected LLM call %d", call)
@@ -115,7 +109,7 @@ func TestRuntimeAgentUsesOneBotGroupToolToMentionOtherMembers(t *testing.T) {
 	if !strings.Contains(reply, "[CQ:at,qq=10002]") {
 		t.Fatalf("reply = %q", reply)
 	}
-	if len(provider.requests) != 5 || !requestMessagesContain(provider.requests[3].Messages, targetAlias) {
+	if len(provider.requests) != 2 || !requestMessagesContain(provider.requests[1].Messages, targetAlias) {
 		t.Fatalf("requests = %#v", provider.requests)
 	}
 	for _, req := range provider.requests {
@@ -149,10 +143,7 @@ func TestRuntimeAgentAnswersPromotedGroupCountFollowupWithOneBotGroupTool(t *tes
 		},
 	}}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-cnt","name":"use_tool","arguments":{"category":"platform","task":"查询本群当前成员人数"}}]`,
-		`{"action":"tool","tool":"tools_load","input":{"names":["platform"]}}`,
-		`{"action":"tool","tool":"tools_execute","input":{"name":"platform","input":{"operation":"member_list"}}}`,
-		`{"action":"final","content":"群里现在有 3 个人。"}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"platform","input":{"operation":"member_list"}}}]`,
 		`群里现在有 3 个人。`,
 	}}
 	runtime := NewRuntime(BotConfig{
@@ -182,7 +173,7 @@ func TestRuntimeAgentAnswersPromotedGroupCountFollowupWithOneBotGroupTool(t *tes
 	if calls := channel.callsSnapshot(); len(calls) != 1 || calls[0].action != "get_group_member_list" {
 		t.Fatalf("OneBot calls=%#v", calls)
 	}
-	if len(provider.requests) != 5 || !requestMessagesContain(provider.requests[3].Messages, "member_list") {
+	if len(provider.requests) != 2 || !requestMessagesContain(provider.requests[1].Messages, "member_list") {
 		t.Fatalf("provider requests=%#v", provider.requests)
 	}
 }

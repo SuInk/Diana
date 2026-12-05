@@ -204,10 +204,7 @@ func TestRuntimeAgentQueriesMentionedUsersRelationship(t *testing.T) {
 		},
 	}}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-rel","name":"use_tool","arguments":{"category":"relationship","task":"查看被@群友的好感度"}}]`,
-		`{"action":"tool","tool":"tools_load","input":{"names":["relationship"]}}`,
-		`{"action":"tool","tool":"tools_execute","input":{"name":"relationship","input":{"operation":"get"}}}`,
-		`{"action":"final","content":"好感度是 5，初识，互动 18 次。"}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"relationship","input":{"operation":"get"}}}]`,
 		`[CQ:at,qq=10005] 当前好感度是 5，关系等级是初识，互动 18 次。当前权限：基础聊天、媒体理解、网页搜索和 1 个提醒或订阅额度。`,
 	}}
 	runtime := NewRuntime(BotConfig{
@@ -238,7 +235,7 @@ func TestRuntimeAgentQueriesMentionedUsersRelationship(t *testing.T) {
 	if !strings.Contains(reply, "[CQ:at,qq=10005]") || !strings.Contains(reply, "好感度是 5") || !strings.Contains(reply, "当前权限") {
 		t.Fatalf("reply = %q", reply)
 	}
-	if len(provider.requests) != 5 || !requestMessagesContain(provider.requests[3].Messages, `"favorability":5`) {
+	if len(provider.requests) != 2 || !requestMessagesContain(provider.requests[1].Messages, `"favorability":5`) {
 		t.Fatalf("requests = %#v", provider.requests)
 	}
 	// 提示词不再要求把工具结果逐字段念出来——那正是回复读起来像填表的原因。

@@ -52,14 +52,11 @@ func (t *chatGatewayStubTool) Run(_ context.Context, _ map[string]any) (string, 
 }
 
 func TestChatGatewayPurposeAndActivation(t *testing.T) {
-	if group := ModelBindingGroupOf(PurposeChatGatewayWorker); group != "chat" {
-		t.Fatalf("PurposeChatGatewayWorker group = %q, want chat", group)
-	}
 	if !chatGatewayActive(context.Background()) {
 		t.Fatal("chatGatewayActive should be true for normal chat replies")
 	}
-	if chatGatewayActive(withLLMUsagePurpose(context.Background(), PurposeChatGatewayWorker)) {
-		t.Fatal("chatGatewayActive should be false for worker runs")
+	if chatGatewayActive(withLLMUsagePurpose(context.Background(), PurposeSubtask)) {
+		t.Fatal("chatGatewayActive should be false for subtask runs")
 	}
 }
 
@@ -171,10 +168,10 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "你是迷路哭") {
 		t.Fatalf("head missing persona: %q", headA)
 	}
-	if !strings.Contains(headA, "use_tool") {
-		t.Fatalf("head missing use_tool guidance: %q", headA)
+	if !strings.Contains(headA, "tools_execute") {
+		t.Fatalf("head missing on-demand tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "natural conversational prose", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call use_tool to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "natural conversational prose", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -210,12 +207,10 @@ func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
 
 	provider := &chatGatewayScriptProvider{
 		handler: func(_ context.Context, _ int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-			names := map[string]bool{}
-			for _, td := range req.Tools {
-				names[td.Name] = true
-			}
-			if len(req.Tools) != 2 || !names[chatGatewayToolName] || !names[agent.FinalizeToolName] {
-				t.Fatalf("primary chat tools = %#v, want only %q and %q", req.Tools, chatGatewayToolName, agent.FinalizeToolName)
+			for _, tool := range req.Tools {
+				if tool.Name == "use_tool" {
+					t.Fatalf("primary chat still exposes use_tool: %#v", req.Tools)
+				}
 			}
 			for _, msg := range req.Messages {
 				if msg.Role == llm.RoleSystem && strings.Contains(msg.Content, "内置 Agent") {
@@ -272,7 +267,7 @@ func TestChatGatewaySilentDirective(t *testing.T) {
 	}
 }
 
-func TestChatGatewayDelegatesToolAndPropagatesSideEffects(t *testing.T) {
+func TestChatGatewayCallsDeferredToolDirectly(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
 	cfg.Name = "迷路哭"
@@ -287,59 +282,26 @@ func TestChatGatewayDelegatesToolAndPropagatesSideEffects(t *testing.T) {
 	fullRegistry := agent.NewToolRegistry(stub)
 
 	provider := &chatGatewayScriptProvider{
-		handler: func(_ context.Context, _ int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-			if purpose == PurposeChatGatewayWorker {
-				// 后台代理第一轮调 demo_lookup，第二轮用 send 返回事实结论并附带表情回应。
-				hasToolResult := false
-				for _, msg := range req.Messages {
-					if msg.Role == llm.RoleTool && msg.ToolName == "demo_lookup" {
-						hasToolResult = true
-						break
+		handler: func(_ context.Context, callIdx int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			if purpose != PurposeReply {
+				t.Fatalf("unexpected purpose %q: tools run inside the primary loop, no worker model", purpose)
+			}
+			if callIdx == 0 {
+				// 按需工具不在工具定义里，只在目录里出现。
+				for _, td := range req.Tools {
+					if td.Name == "demo_lookup" {
+						t.Fatalf("deferred tool exposed as a definition: %#v", req.Tools)
 					}
 				}
-				if !hasToolResult {
-					return &llm.GenerateResponse{
-						Model: "test-worker",
-						ToolCalls: []llm.ToolCall{{
-							ID:        "worker-call-1",
-							Name:      "demo_lookup",
-							Arguments: map[string]any{"q": "Go 1.24 map"},
-						}},
-					}, nil
+				if !requestMessagesContain(req.Messages, "- demo_lookup") {
+					t.Fatal("on-demand catalog missing demo_lookup")
 				}
-				return &llm.GenerateResponse{
-					Model: "test-worker",
-					ToolCalls: []llm.ToolCall{{
-						ID:   "worker-send-1",
-						Name: "send",
-						Arguments: map[string]any{
-							"text":     "查到了：Go 1.24 默认启用 SwissTable map 实现。",
-							"reaction": "赞",
-						},
-					}},
-				}, nil
-			}
-			// 主聊天第一轮触发 use_tool，第二轮基于代理返回的事实自然口吻回答。
-			hasGatewayResult := false
-			for _, msg := range req.Messages {
-				if msg.Role == llm.RoleTool && msg.ToolName == chatGatewayToolName {
-					if !strings.Contains(msg.Content, "SwissTable") {
-						t.Fatalf("gateway tool result missing worker fact: %q", msg.Content)
-					}
-					hasGatewayResult = true
-					break
-				}
-			}
-			if !hasGatewayResult {
 				return &llm.GenerateResponse{
 					Model: "test-chat",
 					ToolCalls: []llm.ToolCall{{
-						ID:   "gw-call-1",
-						Name: chatGatewayToolName,
-						Arguments: map[string]any{
-							"category": "search",
-							"task":     "查一下 Go 1.24 map 的底层实现",
-						},
+						ID:        "exec-1",
+						Name:      agent.ToolsExecuteToolName,
+						Arguments: map[string]any{"name": "demo_lookup", "input": map[string]any{}},
 					}},
 				}, nil
 			}
@@ -354,9 +316,7 @@ func TestChatGatewayDelegatesToolAndPropagatesSideEffects(t *testing.T) {
 		return provider, nil
 	})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", SenderName: "小明", MessageID: "m3", ToMe: true}
-	ctx, reactionSlot := withFinalizeReaction(context.Background(), false)
-	ctx = withReplyToolTrace(ctx)
-
+	ctx := withReplyToolTrace(context.Background())
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: "你是迷路哭", Priority: llm.MessagePrioritySystem},
 		{Role: llm.RoleUser, Content: "Go 1.24 的 map 改成啥了", Priority: llm.MessagePriorityCurrent},
@@ -369,108 +329,14 @@ func TestChatGatewayDelegatesToolAndPropagatesSideEffects(t *testing.T) {
 		t.Fatalf("reply = %q, want SwissTable", reply)
 	}
 	if stub.called != 1 {
-		t.Fatalf("backend tool called = %d, want 1", stub.called)
-	}
-	reaction, _ := reactionSlot.take()
-	if reaction != "赞" {
-		t.Fatalf("propagated finalize reaction = %q, want 赞", reaction)
+		t.Fatalf("deferred tool called = %d, want 1", stub.called)
 	}
 	if len(replyToolTraceFromContext(ctx).take()) == 0 {
-		t.Fatal("expected reply tool trace to capture gateway + worker tool messages")
+		t.Fatal("expected reply tool trace to capture the tools_execute exchange")
 	}
-	// 验证有 2 次主聊天调用 + 2 次后台代理调用，且用途清晰区分。
-	primaryCalls, workerCalls := 0, 0
-	for _, call := range provider.calls {
-		switch call.purpose {
-		case PurposeReply:
-			primaryCalls++
-		case PurposeChatGatewayWorker:
-			workerCalls++
-		default:
-			t.Fatalf("unexpected purpose %q", call.purpose)
-		}
+	if len(provider.calls) != 2 {
+		t.Fatalf("model calls = %d, want 2 (tool step + reply)", len(provider.calls))
 	}
-	if primaryCalls != 2 || workerCalls != 2 {
-		t.Fatalf("primaryCalls=%d workerCalls=%d, want 2 and 2", primaryCalls, workerCalls)
-	}
-}
-
-func TestChatGatewayInterceptsNoOpAndCurrentSessionTextSend(t *testing.T) {
-	t.Run("helper predicates", func(t *testing.T) {
-		if !isChatGatewayNoOpTask("other", "无需操作，结束本轮") {
-			t.Fatal("expected noop task to be intercepted")
-		}
-		if !isChatGatewayNoOpTask("other", "占位") {
-			t.Fatal("expected placeholder noop task to be intercepted")
-		}
-		if isChatGatewayNoOpTask("memory", "查一下我的理发师是几号") {
-			t.Fatal("memory query must not be treated as noop")
-		}
-		if !isChatGatewayCurrentSessionTextSendTask("platform", "在群里发消息回复 userA（10002），引用消息 -1001，内容：来啦来啦，叫我干嘛") {
-			t.Fatal("expected current-session text send delegation to be intercepted")
-		}
-		if isChatGatewayCurrentSessionTextSendTask("platform", "跨群发消息到群 20002 通知主人") {
-			t.Fatal("cross-group send must pass through to worker")
-		}
-		if isChatGatewayCurrentSessionTextSendTask("platform", "在群里发一个表情包给 10002") {
-			t.Fatal("sticker action must pass through to worker")
-		}
-	})
-
-	t.Run("intercepted send prompts primary to speak without invoking worker", func(t *testing.T) {
-		cfg := DefaultBotConfig()
-		cfg.Name = "嘉然"
-		cfg.NaturalReplySplitEnabled = boolPointer(false)
-		cfg.ReplySplitRules = []string{}
-
-		provider := &chatGatewayScriptProvider{
-			handler: func(_ context.Context, callIdx int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-				if purpose == PurposeChatGatewayWorker {
-					t.Fatalf("worker should not be invoked for intercepted current-session text send")
-				}
-				if callIdx == 0 {
-					return &llm.GenerateResponse{
-						Model: "k3",
-						ToolCalls: []llm.ToolCall{{
-							ID:   "gw-send-1",
-							Name: chatGatewayToolName,
-							Arguments: map[string]any{
-								"category": "platform",
-								"task":     "在群里发消息回复 userA，引用消息 -1001，内容：来啦来啦，叫我干嘛",
-							},
-						}},
-					}, nil
-				}
-				foundHint := false
-				for _, msg := range req.Messages {
-					if msg.Role == llm.RoleTool && strings.Contains(msg.Content, "Message NOT sent") {
-						foundHint = true
-						break
-					}
-				}
-				if !foundHint {
-					t.Fatalf("expected interception hint in tool result, got %#v", req.Messages)
-				}
-				return &llm.GenerateResponse{Model: "k3", Text: "来啦来啦，叫我干嘛</send>"}, nil
-			},
-		}
-		rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-			return provider, nil
-		})
-		event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", MessageID: "-1001", ToMe: true}
-		messages := []llm.Message{
-			{Role: llm.RoleSystem, Content: "你是嘉然", Priority: llm.MessagePrioritySystem},
-			{Role: llm.RoleUser, Content: "出来", Priority: llm.MessagePriorityCurrent},
-		}
-		reply, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, agent.NewToolRegistry())
-		if err != nil {
-			t.Fatalf("generateReply failed: %v", err)
-		}
-		got := strings.TrimPrefix(reply, "<diana-single/>")
-		if got != "来啦来啦，叫我干嘛" {
-			t.Fatalf("reply = %q (trimmed %q), want %q", reply, got, "来啦来啦，叫我干嘛")
-		}
-	})
 }
 
 func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
@@ -486,12 +352,12 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 	}
 	gwCall := llm.Message{
 		Role:      llm.RoleAssistant,
-		ToolCalls: []llm.ToolCall{{ID: llm.HistoryToolCallIDPrefix + "gw-1", Name: chatGatewayToolName, Arguments: map[string]any{"task": "查好感度"}}},
+		ToolCalls: []llm.ToolCall{{ID: llm.HistoryToolCallIDPrefix + "gw-1", Name: agent.ToolsExecuteToolName, Arguments: map[string]any{"name": "relationship", "input": map[string]any{}}}},
 	}
 	gwResult := llm.Message{
 		Role:       llm.RoleTool,
 		ToolCallID: llm.HistoryToolCallIDPrefix + "gw-1",
-		ToolName:   chatGatewayToolName,
+		ToolName:   agent.ToolsExecuteToolName,
 		Content:    "好感度 50",
 	}
 	historySendCall := llm.Message{
@@ -516,15 +382,15 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 		historySendResult,
 		{Role: llm.RoleUser, Content: "现在呢"},
 	}
-	out := sanitizeChatGatewayHistoryMessages(in, map[string]bool{chatGatewayToolName: true})
+	out := sanitizeChatGatewayHistoryMessages(in, map[string]bool{agent.ToolsExecuteToolName: true})
 	if len(out) != 6 {
 		t.Fatalf("expected legacy web_search pair and history send tool result removed, got len=%d: %#v", len(out), out)
 	}
 	if out[1].Content != in[1].Content {
 		t.Fatalf("user message should remain untouched, got %q", out[1].Content)
 	}
-	if out[2].ToolCalls[0].Name != chatGatewayToolName || out[3].ToolName != chatGatewayToolName {
-		t.Fatalf("expected use_tool history messages preserved, got %#v / %#v", out[2], out[3])
+	if out[2].ToolCalls[0].Name != agent.ToolsExecuteToolName || out[3].ToolName != agent.ToolsExecuteToolName {
+		t.Fatalf("expected tools_execute history messages preserved, got %#v / %#v", out[2], out[3])
 	}
 	if len(out[4].ToolCalls) != 0 {
 		t.Fatalf("history send tool call should be flattened to plain assistant text, got %#v", out[4].ToolCalls)
@@ -638,7 +504,7 @@ func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
 	})
 }
 
-func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
+func TestChatGatewayCoreToolsAndCatalogInTwoTurns(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
 	cfg.Name = "嘉然"
@@ -653,15 +519,15 @@ func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
 
 	provider := &chatGatewayScriptProvider{
 		handler: func(_ context.Context, callIdx int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-			if purpose == PurposeChatGatewayWorker {
-				t.Fatalf("direct chat_history tool should not invoke background worker")
+			if purpose != PurposeReply {
+				t.Fatalf("unexpected purpose %q", purpose)
 			}
-			// 验证极简主模型只直接暴露 search / chat_history + use_tool + send（共 4 个），其余留在后台代理。
+			// 主模型常驻 chat_history（没注册 search 族时的退回）+ send + 按需目录的两个入口，其余进目录。
 			names := map[string]bool{}
 			for _, td := range req.Tools {
 				names[td.Name] = true
 			}
-			for _, want := range []string{chatGatewayToolName, agent.FinalizeToolName, dianaChatHistoryToolName} {
+			for _, want := range []string{agent.FinalizeToolName, dianaChatHistoryToolName, agent.ToolsExecuteToolName, agent.ToolsLoadToolName} {
 				if !names[want] {
 					t.Fatalf("expected direct tool %q in primary tools: %#v", want, names)
 				}
@@ -707,28 +573,7 @@ func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
 		t.Fatalf("chat_history called = %d, want 1", histTool.called)
 	}
 	if len(provider.calls) != 2 {
-		t.Fatalf("expected exactly 2 primary LLM turns (no worker round-trip), got %d", len(provider.calls))
-	}
-}
-
-func TestChatGatewayWorkerCoreToolsScopedByCategory(t *testing.T) {
-	fullRegistry := agent.NewToolRegistry(
-		&chatGatewayStubTool{name: dianaImageToolName},
-		&chatGatewayStubTool{name: "github"},
-		&chatGatewayStubTool{name: "runtime_model"},
-		&chatGatewayStubTool{name: dianaPokeToolName},
-	)
-	gotImage := chatGatewayWorkerCoreTools("image", fullRegistry, []string{"fallback"})
-	if len(gotImage) != 2 || gotImage[0] != agent.FinalizeToolName || gotImage[1] != dianaImageToolName {
-		t.Fatalf("image worker core tools = %v, want [send image]", gotImage)
-	}
-	gotRuntime := chatGatewayWorkerCoreTools("runtime", fullRegistry, []string{"fallback"})
-	if len(gotRuntime) != 2 || gotRuntime[1] != "runtime_model" {
-		t.Fatalf("runtime worker core tools = %v, want [send runtime_model]", gotRuntime)
-	}
-	gotPoke := chatGatewayWorkerCoreTools("poke", fullRegistry, []string{"fallback"})
-	if len(gotPoke) != 2 || gotPoke[1] != dianaPokeToolName {
-		t.Fatalf("poke worker core tools = %v, want [send poke]", gotPoke)
+		t.Fatalf("expected exactly 2 primary LLM turns, got %d", len(provider.calls))
 	}
 }
 
@@ -864,7 +709,7 @@ func TestChatGatewayCompactSystemPromptAndPrivacyNotices(t *testing.T) {
 	if strings.Contains(head, "chat_history for past messages") || strings.Contains(head, "history_media for past images") {
 		t.Fatalf("chat gateway head should not duplicate tool catalog: %q", head)
 	}
-	for _, want := range []string{"send(...)", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`, "use_tool"} {
+	for _, want := range []string{"send(...)", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`, "tools_execute"} {
 		if !strings.Contains(head, want) {
 			t.Fatalf("chat gateway head missing %q: %q", want, head)
 		}

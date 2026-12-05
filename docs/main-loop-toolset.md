@@ -1,0 +1,144 @@
+# 主聊天循环改造：去掉后台代理
+
+状态（2026-12-05）：「落地顺序」第 1 步（删除 `use_tool`，主聊天改用延迟工具协议）已实现，第 2、3 步仍是设计。现行的按需目录机制以 [deferred-tools.md](deferred-tools.md) 为准。
+
+## 背景
+
+#1780（全量切换极简聊天主循环）之后，主聊天模型只有 `search`、`use_tool`、`send` 三个顶层工具。凡是 `search` 族以外的动作，都要经过 `use_tool` 交给后台工具代理：代理自己再跑一轮模型，选工具、执行，然后把结果带回来。这个设计压住了工具定义的体积和前缀缓存的抖动，代价在下面这条生产记录里看得很清楚。
+
+2026-12-05 群 1081572710，消息 `-1486961142`（嘉然代打楚河弈，trace 在 miku 的 `data/debug-traces/2026-12-05/group-1081572710/-1486961142/`）：
+
+| 步骤 | 主模型 | 耗时 |
+|---|---|---|
+| 1 | `use_tool`：curl 进房 | 16.1s |
+| 2 | `use_tool`：curl 查合法走法 | 12.8s |
+| 3 | `use_tool`：curl 走马8进7 | 13.5s |
+| 4 | 纯文本收尾：「进房成功啦…」「我走了马8进7…等对面出招」 | — |
+
+- 整轮 89.3s，调用 10 次模型。三次 curl 本身只要几秒，时间几乎都花在后台代理那一轮模型调用上。
+- `first_sent_ms = 89551`：两句话是最后一起发出的。中途 send 的能力一直都在（[runner.go](../model/agent/runner.go) 里的 all-terminate 规则），工具描述也写了 "ONLY for mid-turn updates alongside other tools"，但模型三步都只调了 `use_tool`，没有一起调 `send`。
+- 这一轮以「等对面出招」结束，之后没有任何东西去查棋局。对面走完以后，除非有人再叫嘉然，这盘棋就停在那里。
+
+#1780 之前的完整模式用的是按需加载（[deferred-tools.md](deferred-tools.md)）：系统提示里放工具目录，模型通过 `tool_search` / `tools_execute` 调用。早期模型常常先 `tool_search` 取定义再调用，多走一步；2026-11-07 起目录行带上参数签名后，大多数调用已经能直接 `tools_execute`。极简模式把这套协议换成了后台代理，反而每个动作都多了一轮完整的模型调用。
+
+## 参考：雨夹雪怎么做
+
+雨夹雪（`mizorewww/pi-extension-telegram-agent`，参考的是 2026-12-02 的 `8de20fc`）是 Diana 工作区容器和工具短名对齐的对象（见 [workbox.md](workbox.md)，`legacyToolAliases`）。
+
+- **工具全部直接挂上，顺序固定。** 主模型一直带着 `send`、`search`、`tg_messages`、`bash`、`read`、`write`、`edit`、`codemode`、`job`、`task`、`cron` 等十来个工具。工具定义是缓存协议的一部分，改动就递增 `CACHE_SCHEMA_VERSION`，不按场景增减工具。
+- **没有 planner。** `decider` 只判断要不要接话：一个分类模型读最近的群聊片段，输出概率。它不选工具，也不进主模型前缀。
+- **系统提示的顺序是：群聊协议 → 工具规则 → 人设。** 工具规则只有几行，开头写明 schema 负责解释参数，这里只写 Telegram 相关的规则。
+- **只有 `send` 会公开。** 普通 Assistant 文字和工具结果只有模型自己能看到。直接调用 `send` 结束本轮，在 codemode 脚本里调用 `send` 不结束本轮，提示词里写了「codemode 里的 send 可先报进展再继续做事」。
+- **提醒写在工具里。** `job` 的描述写「启动后先用 send 告知」，`job` 和 `task` 的返回结果是 `started tN; tell the requester now`。
+- **等待也不靠专门的原语。** codemode 脚本里没有定时器；job 脚本调用 `tools.bash({command: "sleep …"})`，bash 默认超时 60 秒、最长 600 秒，job 总时长 1 小时，结果以 `[job jN]` 回流唤醒主模型。`cron` 支持 `15m` 这样的相对时长，到点以 `[cron cN]` 唤醒主模型。
+
+## 目标
+
+1. 简单动作（一条 shell 命令、读写一个文件）不再多跑一轮后台代理模型。
+2. 多步任务能在中途把已确定的进展发出去。
+3. 「过一会儿再看」类的任务（等对面走棋、等构建跑完）可以交给后台，到点或有结果时唤醒主会话。
+4. 人设不被工具规则冲淡：闲聊轮次的表现不比现在的极简模式差。
+5. 前缀缓存稳定：同一个群里主人和群友交替说话时，工具定义和系统提示头部逐字相同。
+
+不在本次范围：接话判断（router）、记忆召回、`search` 族内部实现。
+
+## 设计
+
+### 1. 工具分三层
+
+| 层 | 工具 | 怎么暴露 |
+|---|---|---|
+| 核心层 | `send`、`search`（现有工具族）、`bash`、`read`、`write`、`edit`、`codemode`、`job`、`task`、`cron`（现有工具族） | 每轮都带完整定义，顺序固定 |
+| 按需 | 生图、戳一戳、表情包、贴表情、群管（`platform`）、跨群发送、GitHub、记忆和笔记写入、关系、媒体、改配置等专项工具 | 不进 API 的 `tools` 数组，只在目录里占一行签名。单个动作用 `tools_execute` 直接调用，多步编排在 codemode 脚本里调用 `tools.<名>(...)` |
+| 删除 | `use_tool`（后台工具代理） | 整套删掉，见下面的「删除 use_tool」 |
+
+核心层这几个名字（`bash`、`read`、`write`、`edit`）是模型训练时见得最多的形式，Diana 已经通过 `legacyToolAliases` 改成了这套短名，直接沿用。
+
+### 2. 按需调用：`tool_search` + `tools_execute`，多步用 codemode
+
+按需层复用 [deferred-tools.md](deferred-tools.md) 里已有的延迟工具协议（[deferred_tools.go](../model/agent/deferred_tools.go)），取代后台代理。这套协议在 #1780 之前的完整模式里跑过，零额外模型调用，已经支持：
+
+- 目录每行是 `- 名字(参数签名): 一句用途`，大多数工具看签名就能直接 `tools_execute`，不用先 `tool_search`（2026-11-07 的回放数据见 deferred-tools.md）；
+- 参数不合法时不执行，把校验错误和完整契约一起交回，下一步改好直接重调；
+- 领域工具族（`normalizeFamilyCall`，按族名或成员名都能调）；
+- 同一步里的多个只读 `tools_execute` 并行执行（[runner_parallel.go](../model/agent/runner_parallel.go)）；
+- 公共工具和发言者专属工具分开放：公共部分的目录行进稳定前缀，主人专属和随发言者变化的放在历史之后的尾部（`Config.SharedTools`）。
+
+两条调用路径的分工：单个专项动作走 `tools_execute`，例如戳一戳、贴表情；需要循环、筛选或者多个工具串起来的任务写 codemode 脚本，codemode 里同样可以按签名调用目录里的任何工具，不用 `tool_search`。
+
+**需要改的地方：** 现在 `PlainTextReplyMode` 下 `Runner.systemPrompt()` 直接返回空字符串（[runner.go](../model/agent/runner.go)），目录根本不会出现。要改成：`PlainTextReplyMode` 且 `r.loader != nil` 时，只输出精简的按需工具目录和一两句调用说明，不带旧的 `sendProtocol` 和那一大段规则。主聊天直接用完整注册表跑单循环，`CoreTools` 设为第 1 节的核心层（加上通话中才注册的 `hang_up`）。
+
+### 2a. 删除 use_tool
+
+后台代理和延迟工具协议做的是同一件事，后者少一轮模型调用，所以整套删掉，不留兼容路径：
+
+- [chat_gateway.go](../model/assistant/chat_gateway.go) 里的 `dianaChatGatewayTool`、`prepareChatGatewayRun`、`mergeChatGatewayResponse`、`buildChatGatewayPrimaryRegistry`、`chatGatewayWorkerCoreTools`，以及 `isChatGatewayNoOpTask`、`isChatGatewayCurrentSessionTextSendTask` 这些只为 `use_tool` 存在的拦截；
+- `PurposeChatGatewayWorker`（[model_binding.go](../model/assistant/model_binding.go)）和前端用量页的 `chat_gateway_worker` 标签（[llm-usage.ts](../frontend/src/lib/llm-usage.ts)）；
+- 只测这些路径的测试一并删除。
+
+要保留的东西：`use_tool` 的 `TerminalResult` 透传了 TTS 语音直发（`[CQ:record,file=...]`），删之前要确认语音工具在直连调用时也能走到同样的终止结果；`sanitizeChatGatewayHistoryMessages` 会把历史里已经不存在的工具调用压平成纯文本，历史里留着的 `use_tool` 调用同样要靠它处理。
+
+### 3. 系统提示结构与人设
+
+现在 `chatGatewaySystemPromptParts` 的顺序是：人设 → 名字和别名 → `<rules>`。`<rules>` 里有不少「什么时候用哪个 search」的说明，核心层工具一多，这一段一定会膨胀。
+
+- 「什么时候用这个工具」的说明挪进各自工具的 description。`<rules>` 只留和聊天平台、回复格式有关的规则，目标是不比现在长。
+- 人设段放到工具规则后面，离对话最近，和雨夹雪一致。这会改变前缀，上线时所有会话的缓存要重建一次。
+- 新增工具的 description 一律写成「做什么 + 什么时候用」的一两句话，不写使用教程。
+
+### 4. 公开输出和中途 send
+
+- **保持纯文本直出，不改成只认 send。** 已经核实：纯文本模式下，只有不带工具调用的那一步正文会作为回复发出（[runner.go](../model/agent/runner.go) 中 `PlainTextReplyMode && len(resp.ToolCalls) == 0` 的分支）。和工具调用同一步的正文本来就不发，所以模型在调工具前写一句「我先 curl 一下」不会漏到群里。
+- **中途 send 有两条路径**：和其他工具在同一步一起调用 `send`（现有），以及在 codemode 脚本里 `await tools.send(...)`（现有，主模型能调用 codemode 之后才用得上）。
+- **把提醒写进工具结果。** `job`、`task` 启动成功的返回结果加上一句 `tell the requester now`；`bash` 跑完、后面明显还有步骤时，在 `ToolResultReminder` 里提醒「已经确定的进展可以先用 send 发出去」。具体措辞要用 k3 回放确定，防止模型把每一步都播报一遍。
+
+### 5. 等待：job 加 bash sleep
+
+不新增 `sleep(ms)` 原语，照雨夹雪的做法来。
+
+- Diana 工作区容器里的 `bash` 默认超时 60 秒、最长 600 秒（`BoxCommandDefaultTimeout` / `BoxCommandMaxTimeout`），已经和雨夹雪一致。
+- job 脚本用的是和主回复相同的工具注册表（`runBackgroundJobScript` → `newReplyAgentRegistry`），工作区容器对当前发言者开放时就能调用 `bash`。job 总时长 60 分钟，最多 128 次工具调用。
+- 需要改的只是 `job` 的描述：写清楚「循环查状态 → 没轮到就 `bash sleep` → 轮到了 return，return 的内容回流给主会话」这个用法。
+- 等得更久、或者不想占着一个 job 名额时，用 `cron` 族的定时唤醒。现有的 `reminder` 和 `event_agent` 哪个能「到点交给主模型执行一段指令」，要在实现前核实。
+
+下棋这个例子就变成：主会话进房、走完一步，同一步里用 send 报「等对面出招」，再起一个 job 轮询棋局；轮到我方时 job 回流，主会话走下一步。
+
+### 6. 权限与缓存
+
+- 核心层的工具定义对所有发言者一样，权限在执行时判断。
+- 工作区容器有 `off` / `owner` / `all` 三档（`AgentBoxAccess`）。现在 `boxExposed` 不放行时，`bash` 等工具根本不挂，这样主人和群友交替说话时工具定义会不一样。两种处理方式：
+  - 一直挂着 `bash` 等工具，不放行的发言者调用时返回「这里没有开放工作区」；
+  - 不放行的档位整组不挂，接受这个档位下的缓存分叉。
+  倾向第一种，但需要确认被拒绝的调用不会诱导模型换个说法去绕。
+- 安全模式（`agentSafeMode`）下照旧不挂工作区工具。
+
+## 风险
+
+- **工具定义变长。** 核心层新增的六七个工具会让每个请求的前缀变长，缓存命中时成本不高，未命中时会贵一些。实现前用 `llm.EstimateToolDefinitionTokens` 算出具体数字，和现在的三工具对比。
+- **人设被冲淡。** 工具多了以后，模型在闲聊时也可能想「查一查」「跑一下」。要靠回放里的闲聊样本来盯。
+- **模型乱用 bash。** 群友能用 `bash` 时，可能被人诱导去做和聊天无关的重活。工作区容器本身是隔离的（见 [workbox.md](workbox.md)），但要注意资源和刷屏。
+- **中途 send 刷屏。** 提醒写得太强，模型可能每一步都播报。单轮中途发送已有 6 次的上限（`maxMidTurnSendsPerRun`）。
+
+## 验证计划
+
+用当前生产模型 k3 做回放，注意 429 限流。对照组是 #1780 之后的极简模式。
+
+1. **纯闲聊**：从 miku 取近期群聊里没有调用工具的轮次，看回复的人设口吻、长度、是否出现「我来查一下」之类的过程描述，以及是否无故调用工具。
+2. **多步工具任务**：包括本文开头的下棋 trace，以及跑命令、读写文件、生图、戳一戳等任务。看总耗时、模型调用次数、是否中途 send，以及按需调用（`tools_execute` 和 codemode）的参数是否一次填对、`tool_search` 的比例。
+3. **缓存**：同一个群里主人和群友交替说话，检查工具定义和系统提示头部是否逐字相同（扩展 `TestReplyPrefixSameForOwnerAndMember`），统计命中率。
+4. **等待**：用一个假的棋局接口跑 job 轮询，确认 sleep、超时和回流都正常。
+
+## 落地顺序
+
+1. **删除 `use_tool`，主聊天改用延迟工具协议**：基于 `origin/main`（`9ee1e30f`）动手，按第 2、2a 节改。核心层先只放 `search`、`send`（通话中加 `hang_up`），其余工具全部进目录。这一步先拿掉后台代理那一轮模型调用，回放对比延迟和按需调用的准确率。
+2. **job 描述补上轮询用法**，加上 `tell the requester now` 的结果提醒。
+3. **`codemode`、`bash`、`read`、`write`、`edit`、`job`、`task`、`cron` 进核心层**，同时把 `<rules>` 里的工具说明挪进 description、调整人设顺序。这一步按回放结果决定每个工具进核心层还是留在目录里。
+
+每一步单独开 PR，单独回放。
+
+## 待定问题
+
+1. 工作区容器不放行的发言者，`bash` 等工具是「挂着但执行时拒绝」还是「不挂」？
+2. 按需目录放在系统提示里（延迟工具协议现在的做法），还是像雨夹雪那样放进 codemode 的工具描述里？
+3. 现有 `cron` 族里哪个成员能到点唤醒主模型执行指令？不能的话，要不要补一个？
+4. 第 3 步里哪些工具真的值得进核心层：进核心层省掉的是「看签名填参」的那点不确定，代价是每轮的工具定义变长，要用回放数据和 token 估算一起定。
