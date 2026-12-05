@@ -440,18 +440,18 @@ func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
 func TestCrossPlatformToolRecognizesTelegramUsernameOwnerAfterRestart(t *testing.T) {
 	r, _, tg := crossPlatformRuntime(t)
 	qqCfg := BotConfig{ID: "qq", Name: "QQ 号", Platform: PlatformOneBotV11, Enabled: true, OwnerID: "owner", BotAccount: "10000"}
-	tgCfg := BotConfig{ID: "tg", Name: "TG 号", Platform: PlatformTelegram, Enabled: true, OwnerID: "ruaneko", BotAccount: "20000", TelegramBotToken: "t"}
+	tgCfg := BotConfig{ID: "tg", Name: "TG 号", Platform: PlatformTelegram, Enabled: true, OwnerID: "owner_handle", BotAccount: "20000", TelegramBotToken: "t"}
 	r.SetProfiles(ProfileSet{Profiles: []BotConfig{qqCfg, tgCfg}})
 	r.SetIdentityLinkStore(newMemoryIdentityLinkStore())
 	if _, err := r.LinkIdentityAccounts(context.Background(),
 		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "owner"},
-		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "1061423117"}); err != nil {
+		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "77777"}); err != nil {
 		t.Fatal(err)
 	}
 	store := &speakerHistoryStore{speakers: []MessageSpeaker{
-		{UserID: "5550001", Names: []string{"旧号"}, Username: "ruaneko", LastSeen: 1700000000},
-		{UserID: "1061423117", Names: []string{"error"}, Username: "ruaneko", LastSeen: 1790000000},
-		{UserID: "31415", Names: []string{"ruaneko 的朋友"}, LastSeen: 1795000000},
+		{UserID: "66666", Names: []string{"旧号"}, Username: "owner_handle", LastSeen: 1700000000},
+		{UserID: "77777", Names: []string{"error"}, Username: "owner_handle", LastSeen: 1790000000},
+		{UserID: "31415", Names: []string{"owner_handle 的朋友"}, LastSeen: 1795000000},
 	}}
 	r.SetMessageHistoryStore(store)
 
@@ -466,14 +466,14 @@ func TestCrossPlatformToolRecognizesTelegramUsernameOwnerAfterRestart(t *testing
 	if err := json.Unmarshal([]byte(output), &listing); err != nil || len(listing.Bots) != 2 || !listing.Bots[1].Owned {
 		t.Fatalf("telegram bot should be owned after restart: output=%s err=%v", output, err)
 	}
-	output, err = tool.Run(context.Background(), map[string]any{"operation": "send", "profile_id": "tg", "group_id": "-1004402809405", "message": "从 QQ 转过来的"})
+	output, err = tool.Run(context.Background(), map[string]any{"operation": "send", "profile_id": "tg", "group_id": "-1001", "message": "从 QQ 转过来的"})
 	if err != nil || !strings.Contains(output, `"delivered":true`) {
 		t.Fatalf("send output=%s err=%v", output, err)
 	}
-	if sent := tg.sentSnapshot(); len(sent) != 1 || sent[0].GroupID != "-1004402809405" {
+	if sent := tg.sentSnapshot(); len(sent) != 1 || sent[0].GroupID != "-1001" {
 		t.Fatalf("telegram sent = %#v", sent)
 	}
-	if id, ok := r.telegramOwnerIDs.Load("tg"); !ok || id.(string) != "1061423117" {
+	if id, ok := r.telegramOwnerIDs.Load("tg"); !ok || id.(string) != "77777" {
 		t.Fatalf("resolved owner id = %v, %v; want the most recent holder of the username", id, ok)
 	}
 }
@@ -481,10 +481,10 @@ func TestCrossPlatformToolRecognizesTelegramUsernameOwnerAfterRestart(t *testing
 // 名录里没有这个 @用户名时不会把别人认成主人，也不会每次核对都去查库。
 func TestTelegramOwnerIDLookupMissIsCached(t *testing.T) {
 	r, _, _ := crossPlatformRuntime(t)
-	store := &speakerHistoryStore{speakers: []MessageSpeaker{{UserID: "31415", Names: []string{"ruaneko"}}}}
+	store := &speakerHistoryStore{speakers: []MessageSpeaker{{UserID: "31415", Names: []string{"owner_handle"}}}}
 	r.SetMessageHistoryStore(store)
 	for range 3 {
-		if id, ok := r.telegramOwnerID("tg", "@ruaneko"); ok {
+		if id, ok := r.telegramOwnerID("tg", "@owner_handle"); ok {
 			t.Fatalf("nickname match must not resolve the owner: %q", id)
 		}
 	}
