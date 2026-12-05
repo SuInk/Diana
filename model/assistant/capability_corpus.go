@@ -4,7 +4,6 @@
 package assistant
 
 import (
-	"html"
 	"io/fs"
 	"math"
 	"path"
@@ -14,6 +13,10 @@ import (
 	"sync"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/PuerkitoBio/goquery"
+	"golang.org/x/net/html"
+	"golang.org/x/net/html/atom"
 
 	"github.com/SuInk/diana/docs"
 	"github.com/SuInk/diana/model/agent"
@@ -247,16 +250,7 @@ func retrieveCapabilityReferences(query string, static *capabilityReferenceIndex
 
 var (
 	capabilityMarkdownHeading = regexp.MustCompile(`^(#{1,3})\s+(.+?)\s*#*\s*$`)
-	capabilityHTMLTitle       = regexp.MustCompile(`(?is)<title>(.*?)</title>`)
-	capabilityHTMLDrop        = regexp.MustCompile(`(?is)<(script|style|nav|header|footer)\b.*?</(script|style|nav|header|footer)>`)
-	// 标题上方的小标签（eyebrow）属于下一节，留着会挂到上一节正文末尾。
-	capabilityHTMLEyebrow = regexp.MustCompile(`(?is)<p[^>]*class="[^"]*eyebrow[^"]*"[^>]*>.*?</p>`)
-	// 列表项里「<strong>小标题</strong>正文」的小标题后面补一个冒号，不然两段粘成一句。
-	capabilityHTMLLead     = regexp.MustCompile(`(?i)</(?:strong|b|dt)>(\s*<(?:p|dd)\b)`)
-	capabilityHTMLHeading  = regexp.MustCompile(`(?is)<h([1-3])\b[^>]*>(.*?)</h[1-3]>`)
-	capabilityHTMLBlockEnd = regexp.MustCompile(`(?i)</(p|li|div|section|tr|pre|table|ul|ol|h4|h5|h6)>|<br\s*/?>`)
-	capabilityHTMLTag      = regexp.MustCompile(`(?s)<[^>]+>`)
-	capabilityBlankLines   = regexp.MustCompile(`\n[ \t]*\n(?:[ \t]*\n)+`)
+	capabilityBlankLines      = regexp.MustCompile(`\n[ \t]*\n(?:[ \t]*\n)+`)
 )
 
 // 这几份不讲 Diana 的行为：站点说明是英文的发布说明，放进来只会被「文档」这类
@@ -332,47 +326,111 @@ func splitCapabilityMarkdown(text string) []capabilityDocSection {
 	return sections
 }
 
-func splitCapabilityHTML(source string) []capabilityDocSection {
-	title := ""
-	if match := capabilityHTMLTitle.FindStringSubmatch(source); match != nil {
-		title = capabilityHTMLText(match[1])
-	}
-	source = capabilityHTMLDrop.ReplaceAllString(source, "")
-	source = capabilityHTMLEyebrow.ReplaceAllString(source, "")
-	if start := strings.Index(strings.ToLower(source), "<main"); start >= 0 {
-		source = source[start:]
-	}
-	var sections []capabilityDocSection
-	locations := capabilityHTMLHeading.FindAllStringSubmatchIndex(source, -1)
-	for index, location := range locations {
-		heading := capabilityHTMLText(source[location[4]:location[5]])
-		end := len(source)
-		if index+1 < len(locations) {
-			end = locations[index+1][0]
-		}
-		body := capabilityHTMLText(source[location[1]:end])
-		if source[location[2]:location[3]] == "1" && title == "" {
-			title = heading
-		}
-		sections = append(sections, capabilityDocSection{heading: heading, body: body})
-	}
-	if title != "" {
-		sections = append([]capabilityDocSection{{heading: "#" + title}}, sections...)
-	}
-	return sections
+// capabilityHTMLDrop 是切段前整块删掉的元素。标题上方的小标签（eyebrow）属于
+// 下一节，留着会挂到上一节正文末尾。
+const capabilityHTMLDrop = "script, style, nav, header, footer, p[class*=eyebrow]"
+
+// capabilityHTMLBlocks 结束后空一行，切出段落。
+var capabilityHTMLBlocks = map[atom.Atom]bool{
+	atom.P: true, atom.Li: true, atom.Div: true, atom.Section: true, atom.Tr: true, atom.Pre: true,
+	atom.Table: true, atom.Ul: true, atom.Ol: true, atom.H4: true, atom.H5: true, atom.H6: true,
 }
 
-func capabilityHTMLText(fragment string) string {
-	fragment = capabilityHTMLLead.ReplaceAllString(fragment, "：${1}")
-	fragment = capabilityHTMLBlockEnd.ReplaceAllString(fragment, "\n\n")
-	fragment = capabilityHTMLTag.ReplaceAllString(fragment, "")
-	fragment = html.UnescapeString(fragment)
-	lines := strings.Split(fragment, "\n")
+// splitCapabilityHTML 以 h1~h3 切段，只看 <main>（没有就看 <body>），第一个标题之前的
+// 内容丢弃。<title> 当作文档标题，没有时用第一个 h1。
+func splitCapabilityHTML(source string) []capabilityDocSection {
+	doc := parseHTMLDocument(source)
+	title := capabilityPlainText(doc.Find("title").First().Text())
+	doc.Find(capabilityHTMLDrop).Remove()
+	root := doc.Find("main").First()
+	if root.Length() == 0 {
+		root = doc.Find("body")
+	}
+	splitter := capabilityHTMLSplitter{out: &strings.Builder{}}
+	splitter.walk(root)
+	splitter.flush()
+	if title == "" {
+		title = splitter.firstH1
+	}
+	if title != "" {
+		splitter.sections = append([]capabilityDocSection{{heading: "#" + title}}, splitter.sections...)
+	}
+	return splitter.sections
+}
+
+// capabilityHTMLSplitter 按文档顺序走一遍节点：遇到 h1~h3 开新段，其余文本写进当前段。
+type capabilityHTMLSplitter struct {
+	sections []capabilityDocSection
+	heading  string
+	started  bool
+	firstH1  string
+	out      *strings.Builder
+}
+
+func (s *capabilityHTMLSplitter) flush() {
+	if s.started {
+		s.sections = append(s.sections, capabilityDocSection{heading: s.heading, body: capabilityPlainText(s.out.String())})
+	}
+	s.out.Reset()
+}
+
+func (s *capabilityHTMLSplitter) walk(selection *goquery.Selection) {
+	selection.Contents().Each(func(_ int, child *goquery.Selection) {
+		node := child.Get(0)
+		switch node.Type {
+		case html.TextNode:
+			s.out.WriteString(node.Data)
+		case html.ElementNode:
+			switch node.DataAtom {
+			case atom.H1, atom.H2, atom.H3:
+				s.flush()
+				s.walk(child)
+				s.heading = capabilityPlainText(s.out.String())
+				s.out.Reset()
+				s.started = true
+				if node.DataAtom == atom.H1 && s.firstH1 == "" {
+					s.firstH1 = s.heading
+				}
+				return
+			case atom.Br:
+				s.out.WriteString("\n\n")
+				return
+			}
+			s.walk(child)
+			// 列表项里「<strong>小标题</strong><p>正文</p>」的小标题后面补一个冒号，不然两段粘成一句。
+			if (node.DataAtom == atom.Strong || node.DataAtom == atom.B || node.DataAtom == atom.Dt) && capabilityLeadFollows(child) {
+				s.out.WriteString("：")
+			}
+			if capabilityHTMLBlocks[node.DataAtom] {
+				s.out.WriteString("\n\n")
+			}
+		}
+	})
+}
+
+// capabilityLeadFollows 判断元素后面（隔着空白）紧跟的是不是 <p> 或 <dd>。
+func capabilityLeadFollows(selection *goquery.Selection) bool {
+	for next := selection.Get(0).NextSibling; next != nil; next = next.NextSibling {
+		switch next.Type {
+		case html.TextNode:
+			if strings.TrimSpace(next.Data) != "" {
+				return false
+			}
+		case html.ElementNode:
+			return next.DataAtom == atom.P || next.DataAtom == atom.Dd
+		}
+	}
+	return false
+}
+
+// capabilityPlainText 整理解析出来的文本：行内空白压成一个空格，多个空行压成一个。
+func capabilityPlainText(text string) string {
+	lines := strings.Split(text, "\n")
 	for index, line := range lines {
 		lines[index] = strings.Join(strings.Fields(line), " ")
 	}
-	fragment = capabilityBlankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n")
-	return strings.TrimSpace(fragment)
+	text = capabilityBlankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n")
+	return strings.TrimSpace(text)
 }
 
 func capabilityDocReferences(name string, sections []capabilityDocSection) []*capabilityReferenceDocument {

@@ -8,9 +8,10 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"regexp"
 	"strings"
 	"time"
+
+	"github.com/PuerkitoBio/goquery"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -145,9 +146,9 @@ func fetchPageMetaDirect(ctx context.Context, client *http.Client, raw string, u
 	if err != nil && len(data) == 0 {
 		return meta, false
 	}
-	html := string(data)
-	meta.Title = compactWhitespace(firstNonEmpty(metaTagContent(html, "og:title"), extractHTMLTitle(html)))
-	description := compactWhitespace(firstNonEmpty(metaTagContent(html, "og:description"), metaTagContent(html, "description")))
+	doc := parseHTMLDocument(string(data))
+	meta.Title = compactWhitespace(firstNonEmpty(metaTagContent(doc, "og:title"), doc.Find("title").First().Text()))
+	description := compactWhitespace(firstNonEmpty(metaTagContent(doc, "og:description"), metaTagContent(doc, "description")))
 	// 硬上限兜底；按设置的展示截断在 resolveURL 输出时做。
 	if runes := []rune(description); len(runes) > resolverDescriptionHardCap {
 		description = string(runes[:resolverDescriptionHardCap]) + "…"
@@ -156,34 +157,17 @@ func fetchPageMetaDirect(ctx context.Context, client *http.Client, raw string, u
 	return meta, meta.Title != "" || meta.Description != ""
 }
 
-var (
-	metaTagPattern  = regexp.MustCompile(`(?is)<meta\s[^>]*>`)
-	metaAttrPattern = regexp.MustCompile(`(?is)([a-zA-Z-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')`)
-)
-
-// metaTagContent 从 HTML 里提取 property/name 匹配的 meta content，属性顺序不限。
-func metaTagContent(html string, key string) string {
-	for _, tag := range metaTagPattern.FindAllString(html, -1) {
-		var content, property, name string
-		for _, attr := range metaAttrPattern.FindAllStringSubmatch(tag, -1) {
-			value := attr[2]
-			if value == "" {
-				value = attr[3]
-			}
-			switch strings.ToLower(attr[1]) {
-			case "content":
-				content = value
-			case "property":
-				property = strings.ToLower(value)
-			case "name":
-				name = strings.ToLower(value)
-			}
+// metaTagContent 取 property 或 name 等于 key 的 <meta> 的 content，属性顺序和引号不限。
+func metaTagContent(doc *goquery.Document, key string) string {
+	content := ""
+	doc.Find("meta[content]").EachWithBreak(func(_ int, tag *goquery.Selection) bool {
+		if strings.ToLower(tag.AttrOr("property", "")) == key || strings.ToLower(tag.AttrOr("name", "")) == key {
+			content = tag.AttrOr("content", "")
+			return false
 		}
-		if property == key || name == key {
-			return unescapeHTMLText(content)
-		}
-	}
-	return ""
+		return true
+	})
+	return content
 }
 
 // 风控页/验证页的常见提示语；渲染结果命中时按抓取失败处理，不喂给模型。
@@ -218,13 +202,4 @@ func looksLikeShellPage(title string) bool {
 		}
 	}
 	return false
-}
-
-var htmlEntityReplacer = strings.NewReplacer(
-	"&amp;", "&", "&lt;", "<", "&gt;", ">", "&quot;", `"`, "&#39;", "'", "&#x27;", "'", "&nbsp;", " ",
-)
-
-// unescapeHTMLText 还原常见 HTML 实体。
-func unescapeHTMLText(text string) string {
-	return htmlEntityReplacer.Replace(text)
 }

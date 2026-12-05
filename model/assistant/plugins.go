@@ -2388,17 +2388,6 @@ func resolverPlatformOptions() []PluginSettingOption {
 	return options
 }
 
-var titlePattern = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
-
-// extractHTMLTitle 从 HTML 片段中提取 title。
-func extractHTMLTitle(html string) string {
-	match := titlePattern.FindStringSubmatch(html)
-	if len(match) < 2 {
-		return ""
-	}
-	return unescapeHTMLText(match[1])
-}
-
 // compactWhitespace 压缩文本中的连续空白。
 func compactWhitespace(text string) string {
 	return strings.Join(strings.Fields(text), " ")
