@@ -33,8 +33,9 @@ import (
 //
 //   - 工具参数一律换回原值，命令才跑得通。
 //   - 要说给人看的话（回复正文和 send 工具的参数）里，密钥只换回掩码（sk-p****upkA），
-//     不把原文发进聊天；个人信息只有本会话里出现过的才换回原值，从记忆、跨群联想带
-//     进来的只给掩码，不把别处的手机号说到这个群里。
+//     不把原文发进聊天；手机号、身份证号、银行卡号和邮箱换回原值，不管它来自本会话、
+//     记忆、跨群检索还是工具结果——以前只有本会话里出现过的才换回，联网搜到的客服
+//     电话、私聊里早已滑出窗口的自己的号码发出去都成了 138****1234。
 //
 // 占位符由全局固定的盐和原值算出来，同一个值在哪、什么时候都是同一个占位符，历史
 // 逐字不变，上游的前缀缓存照常命中。原值只放在内存里：每次请求都从原文重新认一遍，
@@ -272,9 +273,7 @@ type secretPrivacyScope struct {
 	salt          string
 	overrides     PromptOverrides
 	compactNotice bool
-	// local 是本会话消息里出现过的值，个人信息只有它们会在回复里换回原文。
-	local map[string]bool
-	known *secretContextRegistry
+	known         *secretContextRegistry
 	// contextValues 是本次请求里靠上下文认出来的值，正文别处原样出现时一起换掉。
 	contextValues map[string]bool
 	entries       map[string]secretPrivacyEntry
@@ -283,10 +282,9 @@ type secretPrivacyScope struct {
 	spans map[string][]secretSpan
 }
 
-func newSecretPrivacyScope(salt string, local map[string]bool, known *secretContextRegistry) *secretPrivacyScope {
+func newSecretPrivacyScope(salt string, known *secretContextRegistry) *secretPrivacyScope {
 	return &secretPrivacyScope{
 		salt:          salt,
-		local:         local,
 		known:         known,
 		contextValues: map[string]bool{},
 		entries:       map[string]secretPrivacyEntry{},
@@ -460,14 +458,13 @@ func (s *secretPrivacyScope) restoreForTool(text string) string {
 	return s.restore(text, func(entry secretPrivacyEntry) string { return entry.value })
 }
 
-// restoreForReply 把占位符换回要说给人看的样子：密钥给掩码，个人信息本会话里出现
-// 过的给原文，其余给掩码。
+// restoreForReply 把占位符换回要说给人看的样子：密钥给掩码，个人信息给原文。
 func (s *secretPrivacyScope) restoreForReply(text string) string {
 	return s.restore(text, func(entry secretPrivacyEntry) string {
-		if !secretPrivacySecretKinds[entry.kind] && s.local[entry.value] {
-			return entry.value
+		if secretPrivacySecretKinds[entry.kind] {
+			return maskSecretForReply(entry)
 		}
-		return maskSecretForReply(entry)
+		return entry.value
 	})
 }
 
@@ -513,27 +510,10 @@ func isSpeechToolName(name string) bool {
 
 // maskSecretForReply 给出能认出「是哪一个」、又还原不了的样子。
 func maskSecretForReply(entry secretPrivacyEntry) string {
-	value := entry.value
-	switch entry.kind {
-	case "private_key":
+	if entry.kind == "private_key" {
 		return "[私钥已隐藏]"
-	case "phone", "id_card":
-		digits := []rune(value)
-		if len(digits) < 8 {
-			return secretmask.Marker
-		}
-		return string(digits[:3]) + secretmask.Marker + string(digits[len(digits)-4:])
-	case "bank_card":
-		compact := strings.NewReplacer(" ", "", "-", "").Replace(value)
-		return secretmask.Marker + " " + compact[len(compact)-4:]
-	case "email":
-		local, domain, _ := strings.Cut(value, "@")
-		if local == "" {
-			return secretmask.Marker + "@" + domain
-		}
-		return string([]rune(local)[:1]) + secretmask.Marker + "@" + domain
 	}
-	return secretmask.Mask(value)
+	return secretmask.Mask(entry.value)
 }
 
 func walkStrings(value any, visit func(string)) {
@@ -591,50 +571,6 @@ func mapStringsAny(value any, transform func(string) string) any {
 	return value
 }
 
-type secretPrivacyLocalKey struct{}
-
-// withSecretPrivacyLocal 记下本会话消息里出现过的敏感值。回复正文里的个人信息只有
-// 这些会换回原文。
-func withSecretPrivacyLocal(ctx context.Context, event MessageEvent, history []MessageEvent) context.Context {
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	local := map[string]bool{}
-	for value := range secretPrivacyLocalFromContext(ctx) {
-		local[value] = true
-	}
-	collect := func(text string) {
-		for _, span := range findSecretSpans(text) {
-			local[text[span.start:span.end]] = true
-		}
-	}
-	collectEvent := func(item MessageEvent) {
-		collect(item.RawMessage)
-		for _, segment := range item.Segments {
-			collect(segment.Data["text"])
-		}
-		if item.Quoted != nil {
-			collect(item.Quoted.RawMessage)
-			for _, segment := range item.Quoted.Segments {
-				collect(segment.Data["text"])
-			}
-		}
-	}
-	collectEvent(event)
-	for _, item := range history {
-		collectEvent(item)
-	}
-	return context.WithValue(ctx, secretPrivacyLocalKey{}, local)
-}
-
-func secretPrivacyLocalFromContext(ctx context.Context) map[string]bool {
-	if ctx == nil {
-		return nil
-	}
-	local, _ := ctx.Value(secretPrivacyLocalKey{}).(map[string]bool)
-	return local
-}
-
 // secretPrivacyDataPurposes 是输出不直接给人看、而是存起来再用的调用：记忆、摘要、
 // 关系和群风格。它们的正文照原值换回，不然记忆里存下的是掩码，以后问起来也答不上。
 // 下次进上下文时会重新换成占位符，原文照样到不了模型。其余调用的正文都可能被发出去，
@@ -652,7 +588,6 @@ type secretPrivacyProvider struct {
 	salt          string
 	overrides     PromptOverrides
 	compactNotice bool
-	local         map[string]bool
 	known         *secretContextRegistry
 }
 
@@ -665,10 +600,9 @@ func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRu
 		return run
 	}
 	salt := r.identityAliasSalt(ctx)
-	local := secretPrivacyLocalFromContext(ctx)
 	compactNotice := chatGatewayActive(ctx, cfg)
 	return func(provider LLMProvider) (string, error) {
-		return run(&secretPrivacyProvider{provider: provider, salt: salt, overrides: cfg.PromptOverrides, compactNotice: compactNotice, local: local, known: &r.secretContextValues})
+		return run(&secretPrivacyProvider{provider: provider, salt: salt, overrides: cfg.PromptOverrides, compactNotice: compactNotice, known: &r.secretContextValues})
 	}
 }
 
@@ -678,7 +612,7 @@ func (p *secretPrivacyProvider) Generate(ctx context.Context, req llm.GenerateRe
 	}
 	// 每次调用一张对照表就够：模型只能引用这次请求里给过它的占位符，而历史每次都
 	// 从原文重新换一遍，同一个值得到同一个占位符。
-	scope := newSecretPrivacyScope(p.salt, p.local, p.known)
+	scope := newSecretPrivacyScope(p.salt, p.known)
 	scope.overrides = p.overrides
 	purpose := llmUsagePurposeFromContext(ctx)
 	scope.compactNotice = p.compactNotice && (purpose == "" || purpose == PurposeReply)
@@ -702,7 +636,7 @@ func (r *Runtime) maskSecretsForTrace(ctx context.Context, input map[string]any,
 	if r == nil || !llmSecretMaskingEnabled(r.configForContext(ctx)) {
 		return input, output
 	}
-	scope := newSecretPrivacyScope(r.identityAliasSalt(ctx), nil, &r.secretContextValues)
+	scope := newSecretPrivacyScope(r.identityAliasSalt(ctx), &r.secretContextValues)
 	walkStrings(input, scope.discover)
 	scope.discover(output)
 	return mapStrings(input, scope.protectText), scope.protectText(output)
