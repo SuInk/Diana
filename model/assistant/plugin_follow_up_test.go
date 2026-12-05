@@ -304,7 +304,7 @@ func TestFollowUpPromptUsesGlobalReplyStyleWithoutSkipGate(t *testing.T) {
 	if prompt == "" {
 		t.Fatal("follow-up prompt not found")
 	}
-	for _, want := range []string{"表达方式、语气和篇幅完全遵循全局回复风格", "不要把推测写成事实"} {
+	for _, want := range []string{"语气和长度照平时聊天", "拿不准的别说成事实"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("follow-up prompt missing %q: %s", want, prompt)
 		}
@@ -403,7 +403,7 @@ func TestFollowUpFailureIsAudited(t *testing.T) {
 
 func TestFollowUpInstructionCarriesDeliveredContentAndTrustBoundary(t *testing.T) {
 	prompt := followUpInstruction("【动态】xxx")
-	if !strings.Contains(prompt, "【动态】xxx") || !strings.Contains(prompt, "完全遵循全局回复风格") {
+	if !strings.Contains(prompt, "【动态】xxx") || !strings.Contains(prompt, "语气和长度照平时聊天") {
 		t.Fatalf("follow-up content or global style instruction missing: %q", prompt)
 	}
 	if strings.Contains(prompt, "SKIP") || strings.Contains(prompt, "一句话") {
@@ -428,11 +428,9 @@ func TestFollowUpInstructionAnchorsCurrentContent(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			prompt := followUpInstructionWithReference(tc.notice, tc.reference)
 			for _, want := range []string{
-				"只对刚刚发送的正文及其附带媒体自然跟评",
-				"历史会话仅用于理解本轮内容中确实相关的背景",
-				"不要补答历史里尚未回答的问题",
-				"之前的链接、仓库动态及评论当成本轮跟评对象",
-				"即使本轮信息有限，也不要转而评论旧消息",
+				"只聊这条内容",
+				"历史只当背景",
+				"别接旧话题、别补答旧问题",
 				tc.notice, tc.reference,
 			} {
 				if !strings.Contains(prompt, want) {
@@ -705,7 +703,8 @@ func TestResolverFollowUpIncludesSenderAccompanyingRequest(t *testing.T) {
 		"Claude被曝破解RSA-2048",
 		"发送这条链接的用户同时对你说",
 		"然然 锐评一下",
-		"不属于历史里尚未回答的旧问题",
+		"这一轮就是回应它",
+		"标题不算正文",
 	} {
 		if !strings.Contains(currentPrompt, want) {
 			t.Fatalf("follow-up prompt missing %q: %s", want, currentPrompt)
