@@ -110,6 +110,20 @@ func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
 		}
 	})
 
+	t.Run("silent tag with reason", func(t *testing.T) {
+		for raw, want := range map[string]string{
+			`<silent reason="在跟别人聊"/>`: "在跟别人聊",
+			`<silent reason='只是表情包'>`:  "只是表情包",
+			`<silent reason=""/>`:      "模型输出 <silent/> 选择静默",
+			`<silent/>`:                "模型输出 <silent/> 选择静默",
+		} {
+			text, silent, reason := parsePlainTextReplyOutput(raw)
+			if !silent || text != "" || reason != want {
+				t.Fatalf("parse %q = (%q, %v, %q), want silent with reason %q", raw, text, silent, reason, want)
+			}
+		}
+	})
+
 	t.Run("send wrapper around silent tag", func(t *testing.T) {
 		tool := &plainTextModeStubTool{name: "use_tool", output: "ok"}
 		client := &plainTextModeClient{
