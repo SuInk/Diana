@@ -384,6 +384,7 @@ func chatHistoryTextEvent(eventTime int64, userID, sender, messageID, text strin
 type capturingHistorySearchStore struct {
 	calls int
 	query MessageHistorySearchQuery
+	empty bool
 }
 
 func (s *capturingHistorySearchStore) AppendMessageEvent(context.Context, string, MessageEvent) error {
@@ -397,6 +398,9 @@ func (s *capturingHistorySearchStore) ListRecentMessageEvents(context.Context, s
 func (s *capturingHistorySearchStore) SearchMessageEvents(_ context.Context, query MessageHistorySearchQuery) ([]MessageEvent, int, error) {
 	s.calls++
 	s.query = query
+	if s.empty {
+		return nil, 0, nil
+	}
 	event := chatHistoryTextEvent(100, "alice", "Alice", "old", "长期记忆")
 	event.GroupID = "other"
 	return []MessageEvent{event}, 1, nil
@@ -1023,4 +1027,40 @@ func (c *crossGroupMembershipChannel) callsSnapshot() []string {
 	calls := append([]string(nil), c.calls...)
 	sort.Strings(calls)
 	return calls
+}
+
+func TestDianaChatHistoryToolZeroHitCrossGroupGuidance(t *testing.T) {
+	event := MessageEvent{Kind: EventKindGroup, Time: 200, GroupID: "20001", UserID: "10002", ContextNamespace: "bot-a"}
+
+	enabled := NewRuntime(BotConfig{CrossGroupMemoryEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	enabled.SetMessageHistoryStore(&capturingHistorySearchStore{empty: true})
+	raw, err := newDianaChatHistoryTool(enabled, event).Run(context.Background(), map[string]any{
+		"operation": "search", "query": "未在当前群出现的梗",
+	})
+	if err != nil {
+		t.Fatalf("search failed: %v", err)
+	}
+	var got dianaChatHistoryResult
+	if err := json.Unmarshal([]byte(raw), &got); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if !strings.Contains(got.Guidance, `scope="all_groups"`) {
+		t.Fatalf("expected cross-group retry hint in Guidance when current group has 0 hits, got: %q", got.Guidance)
+	}
+
+	disabled := NewRuntime(BotConfig{CrossGroupMemoryEnabled: boolPointer(false)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	disabled.SetMessageHistoryStore(&capturingHistorySearchStore{empty: true})
+	rawDisabled, err := newDianaChatHistoryTool(disabled, event).Run(context.Background(), map[string]any{
+		"operation": "search", "query": "未在当前群出现的梗",
+	})
+	if err != nil {
+		t.Fatalf("disabled search failed: %v", err)
+	}
+	var gotDisabled dianaChatHistoryResult
+	if err := json.Unmarshal([]byte(rawDisabled), &gotDisabled); err != nil {
+		t.Fatalf("unmarshal failed: %v", err)
+	}
+	if strings.Contains(gotDisabled.Guidance, `scope="all_groups"`) {
+		t.Fatalf("should not hint scope=\"all_groups\" when cross-group memory is disabled, got: %q", gotDisabled.Guidance)
+	}
 }
