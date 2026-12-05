@@ -40,10 +40,10 @@ func (p *silentFinishProvider) Generate(_ context.Context, req llm.GenerateReque
 		p.auditCalls++
 		return reply(text)
 	}
-	if requestMessagesContain(req.Messages, "你是 Diana 的内置 Agent") {
-		text := `{"action":"final","content":"好"}`
+	if len(req.Tools) > 0 {
+		text := `好`
 		if p.echoCurrent {
-			text = `{"action":"final","content":` + quoteJSONString(currentMessageText(req.Messages)) + `}`
+			text = currentMessageText(req.Messages)
 		} else if p.agentCalls < len(p.finals) {
 			text = p.finals[p.agentCalls]
 		}
@@ -72,8 +72,8 @@ func quoteJSONString(text string) string {
 	return `"` + strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\r", `\r`).Replace(text) + `"`
 }
 
-func silentFinal(reason string) string {
-	return `{"action":"final","silent":true,"silent_reason":"` + reason + `"}`
+func silentFinal(_ string) string {
+	return `<silent/>`
 }
 
 func newSilentFinishRuntime(cfg BotConfig, channel Channel, provider LLMProvider) *Runtime {
@@ -87,8 +87,8 @@ func TestPrivateSilentFinishAfterTwoGoodbyes(t *testing.T) {
 	provider := &silentFinishProvider{
 		audits: []string{auditClosing, auditClosing},
 		finals: []string{
-			`{"action":"final","content":"拜拜~"}`,
-			`{"action":"final","content":"晚安"}`,
+			`拜拜~`,
+			`晚安`,
 			silentFinal("对方已经在收尾，我们也互相道过别了"),
 		},
 	}

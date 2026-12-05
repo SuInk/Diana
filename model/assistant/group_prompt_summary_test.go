@@ -115,8 +115,11 @@ func TestGroupPromptSummaryFullRequestStablePrefix(t *testing.T) {
 		}
 		var request *llm.GenerateRequest
 		for i := range provider.requests {
+			if len(provider.requests[i].Tools) == 0 {
+				continue
+			}
 			for _, msg := range provider.requests[i].Messages {
-				if strings.Contains(msg.Content, "【当前需要回复的消息】") {
+				if strings.Contains(msg.Content, event.RawMessage) {
 					request = &provider.requests[i]
 				}
 			}

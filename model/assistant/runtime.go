@@ -4343,7 +4343,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		defer agentRegistry.Close()
 	}
 	agentActive := agentRegistry != nil
-	gatewayMode := agentActive && chatGatewayActive(ctx, cfg)
+	gatewayMode := agentActive && chatGatewayActive(ctx)
 	var systemHead, systemTail string
 	if gatewayMode {
 		systemHead, systemTail = r.chatGatewaySystemPromptParts(event, pluginResponses, cfg, relationship)
@@ -4674,8 +4674,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		event.imageContextNotice = fmt.Sprintf("有 %d 张历史来源图片已失效并被跳过；不要推测这些图片的内容。", skippedSemanticImages)
 	}
 	contextImageURLs = appendUniqueStrings(contextImageURLs, pluginImageURLs(pluginResponses)...)
+	var attachedImageSources []string
 	var contextImagesComplete bool
-	contextImageURLs, contextImagesComplete = loadLLMImageURLs(ctx, contextImageURLs)
+	contextImageURLs, attachedImageSources, contextImagesComplete = loadLLMImageURLsWithSources(ctx, contextImageURLs)
 	if !contextImagesComplete {
 		event.imageContextNotice = "有历史或插件来源图片已失效并被单独跳过；不要推测这些图片的内容。"
 	}
@@ -4710,7 +4711,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	currentText = backlogReplyRequestText(currentText, event, backlogReplyTurnFromContext(ctx))
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
 	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
-	if reference := r.agentCurrentHistoricalImageReference(ctx, event, contextImageURLs); reference != "" {
+	if reference := r.agentCurrentHistoricalImageReference(ctx, event, appendUniqueStrings(attachedImageSources, contextImageURLs...)); reference != "" {
 		currentText += "\n\n" + reference
 	}
 	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {
@@ -5265,19 +5266,26 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if modelDisclosedTo(cfg, relationship.toolScope().Owner) {
 		registry.Register(newDianaRuntimeModelTool(agentClient, event))
 	}
-	if chatGatewayActive(ctx, cfg) {
-		return r.runChatGatewayReply(ctx, replyerCtx, cfg, event, messages, agentCfg, registry, ownsRegistry)
+	var gatewayTool *dianaChatGatewayTool
+	runCfg := agentCfg
+	runRegistry := registry
+	if chatGatewayActive(ctx) {
+		gatewayTool, runCfg, runRegistry, messages = r.prepareChatGatewayRun(ctx, cfg, event, messages, agentCfg, registry)
 	}
-	agentRunner, err := agent.NewRunner(agentClient, agentCfg, registry)
+	agentRunner, err := agent.NewRunner(agentClient, runCfg, runRegistry)
 	if err != nil {
-		if ownsRegistry {
+		if ownsRegistry && registry != nil {
 			_ = registry.Close()
 		}
 		return "", err
 	}
 	r.rememberAgentFootprint(event, agentRunner)
 	if ownsRegistry {
-		defer agentRunner.Close()
+		if gatewayTool != nil && registry != nil {
+			defer registry.Close()
+		} else {
+			defer agentRunner.Close()
+		}
 	}
 	traceID := strings.TrimSpace(event.MessageID)
 	if traceID != "" {
@@ -5354,13 +5362,19 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if appendKey != "" {
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
+	var loadedTools []string
+	var toolsLoaded func([]string)
+	if gatewayTool == nil {
+		loadedTools = promptSession.loadedTools()
+		toolsLoaded = promptSession.rememberTools
+	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
 		Hooks:         newReplyRunHooks(),
 		Messages:      messages,
 		TraceID:       traceID,
 		Observer:      observer,
-		LoadedTools:   promptSession.loadedTools(),
-		ToolsLoaded:   promptSession.rememberTools,
+		LoadedTools:   loadedTools,
+		ToolsLoaded:   toolsLoaded,
 		Interjections: interjections,
 		Continuation:  continuation,
 		Redo:          redoTools.previous(),
@@ -5370,7 +5384,11 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		redoTools.remember(resp.Executed)
 		// 定稿就记「正在发」，要在进度注销前：后一轮看不到进度时必须已经看得到这条。
 		if !resp.Silent && outboundTurnFromContext(ctx) != nil {
-			r.sessionSends.announce(event, outboundTurnID(ctx), resp.Text, time.Now())
+			announcedText := resp.Text
+			if gatewayTool != nil {
+				announcedText = chatGatewayNormalizeReply(announcedText)
+			}
+			r.sessionSends.announce(event, outboundTurnID(ctx), announcedText, time.Now())
 		}
 	}
 	stopInterjections()
@@ -5398,6 +5416,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if err != nil {
 		return "", err
 	}
+	if gatewayTool != nil {
+		resp = mergeChatGatewayResponse(resp, gatewayTool.snapshot())
+	}
 	promptSession.touchTools(resp.Steps)
 	r.rememberAgentRunProgress(event, resp)
 	r.rememberClaimSources(event, resp.Sources)
@@ -5408,11 +5429,20 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	finalizeReplyToFromContext(ctx).set(resp.FinalizeFields[replyToFinalizeFieldName])
 	finalizeButtonsFromContext(ctx).set(resp.FinalizeFields[buttonsFinalizeFieldName], event.UserID)
 	finalizeQQExtrasFromContext(ctx).set(resp.FinalizeFields)
-	text := resp.Text
 	if resp.Silent {
-		// 模型 send 了空正文，自己选择这一轮不说话。没有正文可整理，也不该被
-		// 下游任何一条兜底文案补上；调用方按「本轮不发送」处理。
+		// 模型选择这一轮不说话。没有正文可整理，也不该被下游任何一条兜底文案补上；
+		// 调用方按「本轮不发送」处理。
 		return "", newModelSilentFinishError(resp.SilentReason)
+	}
+	text := resp.Text
+	if gatewayTool != nil {
+		if isChatGatewayTruncatedMarkupOnly(text) {
+			return "", fmt.Errorf("chat gateway model returned truncated markup: %q", strings.TrimSpace(text))
+		}
+		text = chatGatewayNormalizeReply(text)
+		if text == "" {
+			return "", newModelSilentFinishError("极简聊天回复正文为空")
+		}
 	}
 	if subtaskAgentRawResult(ctx) {
 		return text, nil

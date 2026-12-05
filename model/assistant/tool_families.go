@@ -122,13 +122,30 @@ func adminToolFamily() agent.ToolFamily {
 	}
 }
 
+// assistantSearchToolFamily 把联网搜索、读网页、4 路融合回忆、精准聊天记录检索与自动通用识图
+// 统一收进一个 search 工具族；全部成员对主人和群友一致且均为只读并行工具，主聊天顶层只留
+// search / send / use_tool 3 个工具，最大化 KV 前缀稳定性。
+func assistantSearchToolFamily() agent.ToolFamily {
+	return agent.ToolFamily{
+		Name:        agent.SearchFamilyName,
+		Description: "统一只读检索：联网搜索(web)、读网页(read)、并发回忆聊天/记忆/画像/黑话(recall)、精准翻聊天记录(chat)、自动通用识图溯源(image)。",
+		Members: []agent.ToolFamilyMember{
+			{Action: "web", Tool: agent.WebSearchToolName, Summary: "搜索网页，可一次并行搜多条查询"},
+			{Action: "read", Tool: "browser_render", Summary: "读取网页正文（支持 urls 并行和 find 定位）"},
+			{Action: "recall", Tool: dianaRecallToolName, Summary: "一次并发回忆聊天记录（含跨群）、长期记忆、人物画像与笔记本/黑话"},
+			{Action: "chat", Tool: dianaChatHistoryToolName, Summary: "按消息 ID 翻前后文 around、按时间窗筛选或统计群发言"},
+			{Action: "image", Tool: dianaImageSearchToolName, Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）"},
+		},
+	}
+}
+
 // registerAssistantToolFamilies 把高重叠度的十组工具折叠为领域工具族，
 // 保持底层成员工具的权限、安全模式与日志不变，同时大幅压减模型看到的目录行数与 schema 体积。
 func registerAssistantToolFamilies(registry *agent.ToolRegistry) {
 	if registry == nil {
 		return
 	}
-	registry.RegisterFamily(agent.SearchToolFamily())
+	registry.RegisterFamily(assistantSearchToolFamily())
 	registry.RegisterFamily(agent.FilesToolFamily())
 	registry.RegisterFamily(agent.ExtensionsToolFamily())
 	registry.RegisterFamily(cronToolFamily())

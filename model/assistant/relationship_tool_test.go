@@ -204,10 +204,11 @@ func TestRuntimeAgentQueriesMentionedUsersRelationship(t *testing.T) {
 		},
 	}}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
+		`tool_calls:[{"id":"gw-rel","name":"use_tool","arguments":{"category":"relationship","task":"查看被@群友的好感度"}}]`,
 		`{"action":"tool","tool":"tools_load","input":{"names":["relationship"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"relationship","input":{"operation":"get"}}}`,
-		`{"action":"final","content":"[CQ:at,qq=10005] 当前好感度是 5，关系等级是初识，互动 18 次。当前权限：基础聊天、媒体理解、网页搜索和 1 个提醒或订阅额度。"}`,
+		`{"action":"final","content":"好感度是 5，初识，互动 18 次。"}`,
+		`[CQ:at,qq=10005] 当前好感度是 5，关系等级是初识，互动 18 次。当前权限：基础聊天、媒体理解、网页搜索和 1 个提醒或订阅额度。`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		OwnerID:      "10001",
@@ -237,14 +238,8 @@ func TestRuntimeAgentQueriesMentionedUsersRelationship(t *testing.T) {
 	if !strings.Contains(reply, "[CQ:at,qq=10005]") || !strings.Contains(reply, "好感度是 5") || !strings.Contains(reply, "当前权限") {
 		t.Fatalf("reply = %q", reply)
 	}
-	// 4 次 Agent 调用；主人发来的消息不过发送前审核。
-	if len(provider.requests) != 4 || !requestMessagesContain(provider.requests[3].Messages, `"favorability":5`) {
+	if len(provider.requests) != 5 || !requestMessagesContain(provider.requests[3].Messages, `"favorability":5`) {
 		t.Fatalf("requests = %#v", provider.requests)
-	}
-	for _, want := range []string{"必须先查目标本人", "榜单和画像对群成员公开", "不以隐私拒绝", "不编「隐藏数据」"} {
-		if !requestMessagesContain(provider.requests[1].Messages, want) {
-			t.Fatalf("relationship guidance missing %q: %#v", want, provider.requests[1].Messages)
-		}
 	}
 	// 提示词不再要求把工具结果逐字段念出来——那正是回复读起来像填表的原因。
 	for _, unwanted := range []string{"最终回复必须同时说明", "不得省略工具结果中的 permissions", "必须简明列出结果中的 permissions"} {

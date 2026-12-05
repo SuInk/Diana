@@ -213,12 +213,11 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 	ctx := context.Background()
 	channel := &recordingChannel{}
 	cfg := BotConfig{
-		ID:                 "onebot-diana",
-		Platform:           PlatformOneBotV11,
-		Enabled:            true,
-		BotAccount:         "10000",
-		OwnerID:            "10001",
-		ChatGatewayEnabled: boolPointer(true),
+		ID:         "onebot-diana",
+		Platform:   PlatformOneBotV11,
+		Enabled:    true,
+		BotAccount: "10000",
+		OwnerID:    "10001",
 		ModelRoles: map[string]ModelRole{
 			llm.GroupChat: {ProfileID: "kimi-prof", Model: "k3"},
 		},

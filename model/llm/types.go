@@ -214,6 +214,9 @@ type GenerateRequest struct {
 	// 哪个字段。生成文本的供应商忽略它；只做判断的供应商靠它还原出调用方期待的
 	// JSON，没有它就只能报错。
 	Decision *DecisionSpec `json:"-"`
+	// WebSearchGrounding 开启模型供应商原生的联网检索增强（如 Gemini Google Search Grounding），
+	// 供识图等需要「看图 + 服务端实时检索核验」的场景复用已有模型配置。
+	WebSearchGrounding bool `json:"web_search_grounding,omitempty"`
 	// ReasoningEffortFallback 是请求、用途路由、提供商配置都没指定思考强度时才生效
 	// 的档位。识图这类不需要深想的调用用它把默认思考压下来，又不盖过用户在任何
 	// 一层明确设的值；实际发出前仍按模型支持的档位收口。
@@ -242,6 +245,12 @@ func (u *Usage) Add(other Usage) {
 	u.CachedInputTokens += other.CachedInputTokens
 }
 
+// GroundingSource 记录供应商原生联网检索返回的参考来源（如 Gemini groundingMetadata）。
+type GroundingSource struct {
+	Title string `json:"title,omitempty"`
+	URL   string `json:"url"`
+}
+
 type GenerateResponse struct {
 	// ContinuationScope binds opaque reasoning state to its originating endpoint and model.
 	ContinuationScope string            `json:"-"`
@@ -252,6 +261,7 @@ type GenerateResponse struct {
 	Text              string            `json:"text"`
 	Usage             Usage             `json:"usage,omitempty"`
 	ToolCalls         []ToolCall        `json:"tool_calls,omitempty"`
+	GroundingSources  []GroundingSource `json:"grounding_sources,omitempty"`
 	// ResponsesOutput is internal continuation state and must not enter logs.
 	ResponsesOutput []json.RawMessage `json:"-"`
 }

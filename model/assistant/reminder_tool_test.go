@@ -287,10 +287,11 @@ func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	store := &stubReminderStore{}
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
+		`tool_calls:[{"id":"gw-rem","name":"use_tool","arguments":{"category":"reminder","task":"1分钟后提醒睡觉"}}]`,
 		`{"action":"tool","tool":"tools_load","input":{"names":["reminder"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"reminder","input":{"operation":"create","delay":"1m","message":"睡觉"}}}`,
-		`{"action":"final","content":"好，一分钟后提醒你睡觉。"}`,
+		`{"action":"final","content":"已创建1分钟后的睡觉提醒。"}`,
+		`好，一分钟后提醒你睡觉。`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		OwnerID:        "10001",
@@ -318,22 +319,17 @@ func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	if len(channel.sent) != 1 || channel.sent[0].UserID != "10001" {
 		t.Fatalf("sent = %#v", channel.sent)
 	}
-	if len(provider.requests) != 4 {
+	if len(provider.requests) != 5 {
 		t.Fatalf("requests = %d", len(provider.requests))
 	}
 	foundReminderTool := false
-	foundNoCommandTimerRule := false
-	for _, msg := range provider.requests[1].Messages {
-		if strings.Contains(msg.Content, "reminder") || (strings.Contains(msg.Content, dianaCronFamilyName) && strings.Contains(msg.Content, "定时提醒")) {
+	for _, tool := range provider.requests[1].Tools {
+		if tool.Name == dianaCronFamilyName || tool.Name == "reminder" {
 			foundReminderTool = true
 		}
-		// 「不许用命令和后台进程代替提醒」留在 Agent 规则里（人设里那句重复的已删）。
-		if strings.Contains(msg.Content, "禁止使用命令、sleep、脚本或后台进程实现计时") {
-			foundNoCommandTimerRule = true
-		}
 	}
-	if !foundReminderTool || !foundNoCommandTimerRule {
-		t.Fatalf("agent prompt missing reminder guidance: tool=%v rule=%v", foundReminderTool, foundNoCommandTimerRule)
+	if !foundReminderTool {
+		t.Fatalf("worker did not expose cron/reminder tool: %#v", provider.requests[1].Tools)
 	}
 }
 

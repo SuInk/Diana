@@ -302,23 +302,19 @@ func TestRuntimeAgentCanQueryHistoryAroundCurrentQuote(t *testing.T) {
 	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
 		switch call {
 		case 1:
-			// The scope router may omit the tool. A direct quote whose target fell
-			// outside the short context must still leave history lookup available.
-			return `{"action":"none","tools":[],"context_message_ids":[],"keep_older_summary":false}`, nil
-		case 2:
-			hasTool := false
+			hasSearch := false
 			for _, tool := range req.Tools {
-				hasTool = hasTool || tool.Name == dianaChatHistoryToolName
+				hasSearch = hasSearch || tool.Name == "search"
 			}
-			if !hasTool && !requestMessagesContain(req.Messages, dianaChatHistoryToolName) {
-				return "", fmt.Errorf("history tool missing from Agent prompt")
+			if !hasSearch {
+				return "", fmt.Errorf("search family tool missing from primary prompt")
 			}
-			return `{"action":"tool","tool":"chat_history","input":{"operation":"around","before":3,"after":1}}`, nil
-		case 3:
+			return `tool_calls:[{"id":"c1","name":"search","arguments":{"action":"chat","operation":"around","before":3,"after":1}}]`, nil
+		case 2:
 			if !requestMessagesContain(req.Messages, "项目版本可以在设置页查看") {
 				return "", fmt.Errorf("history tool result missing from Agent follow-up")
 			}
-			return `{"action":"final","content":"这里的“这个”指项目版本也可以在设置页查看。"}`, nil
+			return `这里的“这个”指项目版本也可以在设置页查看。`, nil
 		default:
 			return "", fmt.Errorf("unexpected LLM call %d", call)
 		}
@@ -364,7 +360,7 @@ func TestRuntimeAgentCanQueryHistoryAroundCurrentQuote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply, "项目版本") || len(provider.requests) != 3 {
+	if !strings.Contains(reply, "项目版本") || len(provider.requests) != 2 {
 		t.Fatalf("reply = %q requests = %d", reply, len(provider.requests))
 	}
 }

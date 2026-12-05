@@ -257,6 +257,12 @@ func browserRenderableURL(rawURL string) bool {
 	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") || parsed.Host == "" {
 		return false
 	}
+	// 聊天平台的图片/媒体直链（如 QQ NT multimedia.nt.qq.com.cn/download、qpic.cn）
+	// 即使从旧 CQ 文本里拆出来，也不是可渲染网页，避免白抓一次塞进空网页结果。
+	switch strings.ToLower(parsed.Hostname()) {
+	case "multimedia.nt.qq.com.cn", "multimedia.nt.qq.com", "gchat.qpic.cn", "c2cpicdw.qpic.cn", "p.qpic.cn":
+		return false
+	}
 	switch strings.ToLower(path.Ext(parsed.Path)) {
 	case ".7z", ".avi", ".bmp", ".csv", ".doc", ".docx", ".gif", ".gz", ".jpeg", ".jpg", ".json", ".m3u8", ".md", ".mkv", ".mov", ".mp3", ".mp4", ".pdf", ".png", ".rar", ".tar", ".tgz", ".tsv", ".txt", ".wav", ".webm", ".webp", ".xls", ".xlsx", ".xml", ".zip":
 		return false

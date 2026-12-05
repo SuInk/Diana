@@ -600,7 +600,7 @@ func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRu
 		return run
 	}
 	salt := r.identityAliasSalt(ctx)
-	compactNotice := chatGatewayActive(ctx, cfg)
+	compactNotice := chatGatewayActive(ctx)
 	return func(provider LLMProvider) (string, error) {
 		return run(&secretPrivacyProvider{provider: provider, salt: salt, overrides: cfg.PromptOverrides, compactNotice: compactNotice, known: &r.secretContextValues})
 	}

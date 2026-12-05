@@ -262,12 +262,11 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 	if queryText == "" {
 		return ""
 	}
-	terms := memoryCueDistinctTerms(queryText)
+	cfg := r.effectiveConfigForEvent(event)
+	terms := memoryCueDistinctTerms(queryText, cfg.Name, cfg.GroupTriggers...)
 	if len(terms) == 0 {
 		return ""
 	}
-
-	cfg := r.effectiveConfigForEvent(event)
 	loadCtx, cancel := context.WithTimeout(ctx, memoryCueFetchTimeout)
 	defer cancel()
 
@@ -398,18 +397,27 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 	return strings.TrimSpace(builder.String())
 }
 
-// memoryCueDistinctTerms 从当前消息里提取适合触发本地记忆线索的实词（过滤单字、泛问词与纯符号），
-// 保证普通寒暄不会误触发检索噪音，而「柯蕾特」「pi agent」「岛娘」这类词能精准命中。
-func memoryCueDistinctTerms(text string) []string {
+// memoryCueDistinctTerms 从当前消息里提取适合触发本地记忆线索的实词（过滤单字、短 ASCII 碎片、
+// 机器人自身称呼、泛问词与纯符号），避免「NA↓SA↑」拆出「na」撞上「Diana」这类噪声误命中。
+func memoryCueDistinctTerms(text string, botName string, botAliases ...string) []string {
 	rawTerms := structuredMemorySearchTerms(text, 24)
 	if len(rawTerms) == 0 {
 		return nil
+	}
+	ignoredNames := map[string]bool{}
+	if name := strings.ToLower(strings.TrimSpace(botName)); name != "" {
+		ignoredNames[name] = true
+	}
+	for _, alias := range botAliases {
+		if a := strings.ToLower(strings.TrimSpace(alias)); a != "" {
+			ignoredNames[a] = true
+		}
 	}
 	seen := map[string]bool{}
 	var out []string
 	for _, raw := range rawTerms {
 		term := strings.ToLower(strings.TrimSpace(raw))
-		if term == "" || seen[term] || isMemoryCueStopTerm(term) {
+		if term == "" || seen[term] || ignoredNames[term] || isMemoryCueStopTerm(term) {
 			continue
 		}
 		runes := []rune(term)
@@ -423,7 +431,8 @@ func memoryCueDistinctTerms(text string) []string {
 		if hasCJK && len(runes) < 2 {
 			continue
 		}
-		if !hasCJK && len(runes) < 2 {
+		// 非 CJK（纯拉丁/数字）词要求至少 3 字符，防止 2 字母碎片（如 na / in / go）子串误撞词根或机器人名。
+		if !hasCJK && len(runes) < 3 {
 			continue
 		}
 		seen[term] = true
@@ -444,6 +453,42 @@ func isMemoryCueStopTerm(term string) bool {
 	}
 }
 
+func isASCIIAlphaNumByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9')
+}
+
+func containsMemoryCueTerm(haystack, term string) bool {
+	if term == "" {
+		return false
+	}
+	asciiOnly := true
+	for i := 0; i < len(term); i++ {
+		if term[i] >= 0x80 {
+			asciiOnly = false
+			break
+		}
+	}
+	if !asciiOnly {
+		return strings.Contains(haystack, term)
+	}
+	// 纯 ASCII 词要求词边界匹配，避免 "cat" 误撞 "application" 或 "na" 误撞 "diana"。
+	offset := 0
+	for {
+		idx := strings.Index(haystack[offset:], term)
+		if idx < 0 {
+			return false
+		}
+		pos := offset + idx
+		end := pos + len(term)
+		leftOK := pos == 0 || !isASCIIAlphaNumByte(haystack[pos-1])
+		rightOK := end == len(haystack) || !isASCIIAlphaNumByte(haystack[end])
+		if leftOK && rightOK {
+			return true
+		}
+		offset = pos + 1
+	}
+}
+
 // memoryCueDirectTermHit 检查候选记忆的实体/主题/正文是否直接包含某个高辨识度检索词。
 func memoryCueDirectTermHit(item StructuredMemoryItem, terms []string) string {
 	haystack := strings.ToLower(strings.Join([]string{
@@ -457,7 +502,7 @@ func memoryCueDirectTermHit(item StructuredMemoryItem, terms []string) string {
 		if len([]rune(term)) < 2 {
 			continue
 		}
-		if strings.Contains(haystack, term) {
+		if containsMemoryCueTerm(haystack, term) {
 			if len([]rune(term)) > len([]rune(best)) {
 				best = term
 			}

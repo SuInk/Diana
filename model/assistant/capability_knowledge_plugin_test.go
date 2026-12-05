@@ -86,12 +86,11 @@ func TestDefaultPluginManagerExposesCapabilityRAGAndLivePluginStates(t *testing.
 }
 
 func TestRuntimeAgentUsesCapabilityRAGForSelfKnowledge(t *testing.T) {
-	// capabilities 是常驻工具（见 replyAgentCoreTools），随请求带完整定义，所以这里直接
-	// 调用，不再先 tools_load 再 tools_execute。
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
+		`tool_calls:[{"id":"gw-cap","name":"use_tool","arguments":{"category":"other","task":"查询机器人是否能解析视频"}}]`,
 		`{"action":"tool","tool":"capabilities","input":{"query":"你能解析视频吗","limit":3}}`,
-		`{"action":"final","content":"可以，我能读取视频并抽取多帧理解内容。"}`,
+		`{"action":"final","content":"能解析视频并抽取多帧理解内容。"}`,
+		`可以，我能读取视频并抽取多帧理解内容。`,
 	}}
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentEnabled: true, ReplySafetyMasterEnabled: boolPointer(false)}, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
@@ -101,15 +100,20 @@ func TestRuntimeAgentUsesCapabilityRAGForSelfKnowledge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply, "抽取多帧") || len(provider.requests) != 3 {
+	if !strings.Contains(reply, "抽取多帧") || len(provider.requests) != 4 {
 		t.Fatalf("reply=%q requests=%d", reply, len(provider.requests))
 	}
 	if !requestMessagesContain(provider.requests[2].Messages, `"id":"core:media"`) {
 		t.Fatalf("retrieval missing: %#v", provider.requests[2].Messages)
 	}
-	// 「问会什么先查」写在 capabilities 的描述里，随按需目录一起发。
-	if !requestMessagesContain(provider.requests[1].Messages, "问能做什么、某功能怎么运作") {
-		t.Fatalf("capability guidance missing: %#v", provider.requests[1].Messages)
+	foundCapGuidance := requestMessagesContain(provider.requests[1].Messages, "问能做什么、某功能怎么运作")
+	for _, tool := range provider.requests[1].Tools {
+		if strings.Contains(tool.Description, "问能做什么、某功能怎么运作") {
+			foundCapGuidance = true
+		}
+	}
+	if !foundCapGuidance {
+		t.Fatalf("capability guidance missing from worker tools/messages: tools=%#v", provider.requests[1].Tools)
 	}
 }
 

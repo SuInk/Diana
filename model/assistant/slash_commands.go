@@ -487,10 +487,7 @@ func (r *Runtime) renderSlashStatus(event MessageEvent) string {
 	contextCount := len(r.contextHistory(event))
 	subagents := len(r.sessionSubagentStatuses(session))
 
-	modeLabel := "完整工具模式"
-	if boolValue(cfg.ChatGatewayEnabled, false) {
-		modeLabel = "极简聊天模式（use_tool）"
-	}
+	modeLabel := "极简聊天模式（use_tool）"
 
 	appendKey := appendContextKey(event)
 	appendLog := r.appendContexts.get(appendKey)

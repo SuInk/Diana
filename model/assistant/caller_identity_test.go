@@ -29,16 +29,20 @@ func (t *callerProbeTool) Run(ctx context.Context, _ map[string]any) (string, er
 // 隐私代理只挡模型：模型那边全是别名，工具从 ctx 拿到的仍是真实账号、群号和消息 ID。
 func TestAgentToolsReceiveRealCallerWhileModelSeesAliases(t *testing.T) {
 	provider := &privacyAwareTestProvider{}
-	provider.generate = func(call int, _ llm.GenerateRequest) (string, error) {
+	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
 		switch call {
 		case 1:
-			return `{"action":"tool","tool":"tools_load","input":{"names":["caller_probe"]}}`, nil
+			return `tool_calls:[{"id":"gw-1","name":"use_tool","arguments":{"category":"other","task":"call caller_probe"}}]`, nil
 		case 2:
-			return `{"action":"tool","tool":"tools_execute","input":{"name":"caller_probe","input":{}}}`, nil
+			return `{"action":"tool","tool":"tools_load","input":{"names":["caller_probe"]}}`, nil
 		case 3:
-			return `{"action":"final","content":"好了"}`, nil
+			return `{"action":"tool","tool":"tools_execute","input":{"name":"caller_probe","input":{}}}`, nil
+		case 4:
+			return `{"action":"final","content":"已探查"}`, nil
+		case 5:
+			return `好了`, nil
 		}
-		return "", fmt.Errorf("unexpected LLM call %d", call)
+		return "", fmt.Errorf("unexpected LLM call %d (tools=%d)", call, len(req.Tools))
 	}
 	cfg := BotConfig{
 		OwnerID:                   "10001",

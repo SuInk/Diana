@@ -125,7 +125,7 @@ func TestRuntimeAgentUsesTTSForModelSelectedVoiceRequest(t *testing.T) {
 	server, _ := gptSoVITSTestServer(t, testWAVBytes())
 	t.Setenv("DIANA_TTS_OUTPUT_DIR", t.TempDir())
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
+		`tool_calls:[{"id":"gw-tts","name":"use_tool","arguments":{"category":"other","task":"用语音说：晚上好呀，今天也要开心。"}}]`,
 		`{"action":"tool","tool":"tools_load","input":{"names":["tts"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"tts","input":{"text":"晚上好呀，今天也要开心。"}}}`,
 	}}

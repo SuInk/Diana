@@ -355,7 +355,7 @@ func (r *Runtime) withLLMIdentityPrivacyRun(ctx context.Context, run llmProvider
 		scope.overrides = r.configForContext(ctx).PromptOverrides
 		scope.known = &r.identityAliases
 	}
-	compactNotice := chatGatewayActive(ctx, r.configForContext(ctx))
+	compactNotice := chatGatewayActive(ctx)
 	return func(provider LLMProvider) (string, error) {
 		return run(&identityPrivacyProvider{provider: provider, scope: scope, compactNotice: compactNotice})
 	}

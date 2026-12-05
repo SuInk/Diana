@@ -190,16 +190,20 @@ func TestRoomGenerateReplyIntegration(t *testing.T) {
 	var r *Runtime
 	provider := &privacyAwareTestProvider{}
 	provider.generate = func(call int, _ llm.GenerateRequest) (string, error) {
-		if state := getRoom(t, r, "one"); state.ActiveTasks != 1 || state.Phase != "thinking" {
+		if state := getRoom(t, r, "one"); state.ActiveTasks != 1 || (call == 1 && state.Phase != "thinking") {
 			t.Fatalf("model call lacks runtime state: %+v", state)
 		}
 		switch call {
 		case 1:
-			return `{"action":"tool","tool":"tools_load","input":{"names":["room"]}}`, nil
+			return `tool_calls:[{"id":"gw-room","name":"use_tool","arguments":{"category":"other","task":"设置小窝状态为看手机"}}]`, nil
 		case 2:
+			return `{"action":"tool","tool":"tools_load","input":{"names":["room"]}}`, nil
+		case 3:
 			return `{"action":"tool","tool":"tools_execute","input":{"name":"room","input":{"operation":"set","pose":"phone"}}}`, nil
+		case 4:
+			return `{"action":"final","content":"已设置小窝状态。"}`, nil
 		default:
-			return `{"action":"final","content":"在小窝看看手机。"}`, nil
+			return `在小窝看看手机。`, nil
 		}
 	}
 	r = NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
