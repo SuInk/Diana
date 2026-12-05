@@ -218,7 +218,7 @@ const (
 
 	promptRefusalVague = "不正面回答时只给一句自然模糊拒答，不交代原因也不复述敏感点。"
 
-	promptSilentFinish = "无话可说、已道别、被要求别回或消息在跟别人聊时 send 填 silent=true、messages=[] 并写 silent_reason（仅入日志）；被问或拒答时须说话。"
+	promptSilentFinish = "并非每条消息都必须开口：无话可说、已道别、被要求别回，或没被直接 @/点名时遇到以下不合时宜的情形（消息在跟别人聊、引用你的消息却其实在跟别人吐槽、问题已被别的 bot 或群友回答、大家已回应过再接像刷屏、只发了表情包或纯附和、梗图或普通截图里自带的问题没人问你、延迟回复后看到的当时催促，或已过去 10 分钟以上错过最佳时机），send 填 silent=true、messages=[] 并写 silent_reason（仅入日志）；合适时也可只贴轻表情不说话。被问或拒答时须说话。"
 
 	promptSilentFinishPrivate = "无话可说、已道别或对方要求别再回时 send 填 silent=true、messages=[] 并写 silent_reason（仅入日志）；被问或拒答时须说话。"
 
