@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/SuInk/diana/model/llm"
@@ -65,6 +66,23 @@ var promptImageReferenceOrderSpec = registerPrompt(PromptSpec{
 	Default: promptImageReferenceOrder,
 })
 
+// promptImageAvatarAppearance 接在参考图顺序后面，只在参考图里有头像时出现。
+//
+// 写 prompt 的主模型看不到头像：线上 2026-12-06 群友说「换成我」，主模型把这个人
+// 早几分钟发的另一张表情包摘要（浅紫短发、猫耳、荷叶边帽）当成他的形象，写进
+// prompt「换成参考头像对应的角色形象（浅紫色短发……）」。头像其实已经作为第 2 张
+// 传给了图片模型，可它照着文字画，成品和头像毫不相干。图片模型能看到头像，外貌
+// 以图为准；文字和头像对不上时让它信图。
+const promptImageAvatarAppearance = "人物外貌（发型发色、五官、服饰、配饰）以头像图为准；提示词里对头像人物的外貌描述和头像图不一致时，按头像图画。"
+
+var promptImageAvatarAppearanceSpec = registerPrompt(PromptSpec{
+	Key:     "media.image_avatar_appearance",
+	Group:   PromptGroupMedia,
+	Title:   "头像参考图的外貌以图为准",
+	Usage:   "改图时参考图里有头像，接在参考图顺序说明后面，让图片模型按头像图本身画人物外貌，不被提示词里猜错的外貌描述带偏。",
+	Default: promptImageAvatarAppearance,
+})
+
 // imageReferenceOrderLines 按传入顺序给每张参考图写一行来历。来历表和图对不上（去重、
 // 截断后张数变了）就不写：标错比不标更糟，会让图片模型把 A 的头像当成底图。
 func imageReferenceOrderLines(used []imageEditSourceUsed, sourceCount int) []string {
@@ -90,6 +108,15 @@ func imageReferenceOrderLines(used []imageEditSourceUsed, sourceCount int) []str
 		lines = append(lines, fmt.Sprintf("第%d张：%s", index+1, label))
 	}
 	return lines
+}
+
+// imageSourceIsAvatar 判断这张参考图是不是某人（机器人、群、成员）的头像。
+func imageSourceIsAvatar(item imageEditSourceUsed) bool {
+	switch item.Kind {
+	case avatarSourceBot, avatarSourceSender, avatarSourceGroup, "member_avatar":
+		return true
+	}
+	return false
 }
 
 // imageReferenceLabel 只写图的来历和昵称，不写账号 ID：ID 对图片模型没有意义。
@@ -130,5 +157,9 @@ func composeImageEditPrompt(prompt string, used []imageEditSourceUsed, sourceCou
 	if len(lines) == 0 {
 		return prompt
 	}
-	return prompt + "\n\n" + cfg.prompt(promptImageReferenceOrderSpec) + "\n" + strings.Join(lines, "\n")
+	composed := prompt + "\n\n" + cfg.prompt(promptImageReferenceOrderSpec) + "\n" + strings.Join(lines, "\n")
+	if slices.ContainsFunc(used, imageSourceIsAvatar) {
+		composed += "\n" + cfg.prompt(promptImageAvatarAppearanceSpec)
+	}
+	return composed
 }

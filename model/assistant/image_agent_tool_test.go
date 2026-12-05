@@ -721,6 +721,34 @@ func TestImageReferenceOrderLines(t *testing.T) {
 	}
 }
 
+// 线上 2026-12-06：主模型没看过头像，却把别的表情包里的外貌写进 prompt，图片模型照字
+// 画、没照头像。参考图里有头像时补一句外貌以头像图为准；没有头像时不加。
+func TestComposeImageEditPromptAvatarAppearance(t *testing.T) {
+	cfg := BotConfig{}
+	withAvatar := []imageEditSourceUsed{
+		{Kind: imageSourceKindMessage, MessageID: "m1", UserID: "10001", User: "星", Images: 1},
+		{Kind: "member_avatar", UserID: "10001", User: "星"},
+	}
+	got := composeImageEditPrompt("把梗图里的角色换成参考头像里的角色", withAvatar, 2, cfg)
+	want := "把梗图里的角色换成参考头像里的角色\n\n" + promptImageReferenceOrder +
+		"\n第1张：聊天里的一张图片（星 发的）\n第2张：星 的头像\n" + promptImageAvatarAppearance
+	if got != want {
+		t.Fatalf("prompt = %q, want %q", got, want)
+	}
+
+	noAvatar := []imageEditSourceUsed{
+		{Kind: imageSourceKindMessage, MessageID: "m1", Images: 1},
+		{Kind: imageSourceKindMessage, MessageID: "m2", Images: 1},
+	}
+	if got := composeImageEditPrompt("合成", noAvatar, 2, cfg); strings.Contains(got, promptImageAvatarAppearance) {
+		t.Fatalf("没有头像时不该加外貌说明：%q", got)
+	}
+	// 只有一张头像就是底图本身，不加顺序说明，也不加外貌说明。
+	if got := composeImageEditPrompt("改成像素风", withAvatar[1:], 1, cfg); got != "改成像素风" {
+		t.Fatalf("single avatar prompt = %q", got)
+	}
+}
+
 func TestDianaImageSize(t *testing.T) {
 	cases := []struct{ format, aspect, want string }{
 		{"", "", "1024x1024"},
