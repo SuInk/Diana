@@ -848,3 +848,12 @@ func TestChatGatewayRejectsTruncatedMarkupReply(t *testing.T) {
 		t.Fatalf("truncated markup error should not be misclassified as silent finish: %v", err)
 	}
 }
+
+// 主聊天不设工具调用次数上限：上限一用满，收尾提示写「工具预算已耗尽」，模型就跟群友说
+// 「这轮工具预算用完了」并半途停下。上游配置里带了步数也一样清零。
+func TestPrepareChatGatewayRunHasNoToolBudget(t *testing.T) {
+	runCfg, _ := prepareChatGatewayRun(nil, agent.Config{MaxSteps: 5}, agent.NewToolRegistry(), false)
+	if runCfg.MaxSteps != 0 {
+		t.Fatalf("chat gateway MaxSteps = %d, want 0 (unlimited)", runCfg.MaxSteps)
+	}
+}
