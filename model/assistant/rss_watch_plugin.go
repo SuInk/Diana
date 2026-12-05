@@ -9,7 +9,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -20,11 +20,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/SuInk/diana/internal/secretmask"
-	"github.com/SuInk/diana/model/netguard"
+	"github.com/mmcdole/gofeed"
 	xhtml "golang.org/x/net/html"
 	"golang.org/x/net/html/atom"
-	"golang.org/x/net/html/charset"
+
+	"github.com/SuInk/diana/internal/secretmask"
+	"github.com/SuInk/diana/model/netguard"
 )
 
 const (
@@ -586,128 +587,46 @@ func parseTwitterStatusesFeed(body []byte) (parsedFeed, error) {
 	return feed, nil
 }
 
-type rssDocument struct {
-	Channel struct {
-		Title string         `xml:"title"`
-		Items []rssFeedEntry `xml:"item"`
-	} `xml:"channel"`
-	Items []rssFeedEntry `xml:"item"`
-}
-
-type rssFeedEntry struct {
-	GUID        string            `xml:"guid"`
-	Title       string            `xml:"title"`
-	Link        string            `xml:"link"`
-	Author      string            `xml:"author"`
-	Creator     string            `xml:"creator"`
-	Description rssElementContent `xml:"description"`
-	Encoded     rssElementContent `xml:"encoded"`
-	PubDate     string            `xml:"pubDate"`
-	Date        string            `xml:"date"`
-}
-
-type rssElementContent struct {
-	Text string
-}
-
-func (content *rssElementContent) UnmarshalXML(decoder *xml.Decoder, start xml.StartElement) error {
-	var builder strings.Builder
-	for {
-		token, err := decoder.Token()
-		if err != nil {
-			return err
-		}
-		switch value := token.(type) {
-		case xml.CharData:
-			builder.Write(value)
-		case xml.StartElement:
-			var nested rssElementContent
-			if err := decoder.DecodeElement(&nested, &value); err != nil {
-				return err
-			}
-			if builder.Len() > 0 && nested.Text != "" {
-				builder.WriteByte(' ')
-			}
-			builder.WriteString(nested.Text)
-		case xml.EndElement:
-			if value.Name == start.Name {
-				content.Text = builder.String()
-				return nil
-			}
-		}
-	}
-}
-
-type atomDocument struct {
-	Title   string `xml:"title"`
-	Entries []struct {
-		ID        string            `xml:"id"`
-		Title     string            `xml:"title"`
-		Summary   rssElementContent `xml:"summary"`
-		Content   rssElementContent `xml:"content"`
-		Updated   string            `xml:"updated"`
-		Published string            `xml:"published"`
-		Author    struct {
-			Name string `xml:"name"`
-		} `xml:"author"`
-		Links []struct {
-			Href string `xml:"href,attr"`
-			Rel  string `xml:"rel,attr"`
-		} `xml:"link"`
-	} `xml:"entry"`
-}
-
+// parseRSSOrAtom 用 gofeed 解析 RSS 0.9x/1.0/2.0 与 Atom，编码声明、各种日期写法和
+// 扩展字段（dc:creator、content:encoded 等）都由库处理。JSON 在上层已经分流给推特
+// 时间线解析，到不了这里。
 func parseRSSOrAtom(body []byte) (parsedFeed, error) {
-	decoder := func() *xml.Decoder {
-		value := xml.NewDecoder(strings.NewReader(string(body)))
-		value.CharsetReader = charset.NewReaderLabel
-		return value
-	}
-	var root struct{ XMLName xml.Name }
-	if err := decoder().Decode(&root); err != nil {
+	parsed, err := gofeed.NewParser().Parse(bytes.NewReader(body))
+	if err != nil {
+		if errors.Is(err, gofeed.ErrFeedTypeNotDetected) {
+			return parsedFeed{}, fmt.Errorf("无法识别的 Feed 格式，仅支持 RSS 与 Atom: %w", err)
+		}
 		return parsedFeed{}, err
 	}
-	feed := parsedFeed{}
-	switch strings.ToLower(root.XMLName.Local) {
-	case "rss", "rdf":
-		var doc rssDocument
-		if err := decoder().Decode(&doc); err != nil {
-			return parsedFeed{}, err
+	feed := parsedFeed{Title: cleanFeedText(parsed.Title, 200)}
+	for _, entry := range parsed.Items {
+		if entry == nil {
+			continue
 		}
-		feed.Title = cleanFeedText(doc.Channel.Title, 200)
-		entries := doc.Channel.Items
-		if len(entries) == 0 {
-			entries = doc.Items
+		link := strings.TrimSpace(entry.Link)
+		if link == "" && len(entry.Links) > 0 {
+			link = strings.TrimSpace(entry.Links[0])
 		}
-		for _, entry := range entries {
-			content := firstNonEmpty(entry.Encoded.Text, entry.Description.Text)
-			published := parseFeedTime(firstNonEmpty(entry.PubDate, entry.Date))
-			item := rssWatchItem{ID: strings.TrimSpace(entry.GUID), Title: cleanFeedText(entry.Title, 500), Link: strings.TrimSpace(entry.Link), Author: cleanFeedText(firstNonEmpty(entry.Creator, entry.Author), 200), Content: cleanFeedText(content, 4000), PublishedAt: published}
-			item.ID = stableFeedItemID(item)
-			feed.Items = append(feed.Items, item)
+		author := ""
+		if len(entry.Authors) > 0 && entry.Authors[0] != nil {
+			author = entry.Authors[0].Name
 		}
-	case "feed":
-		var doc atomDocument
-		if err := decoder().Decode(&doc); err != nil {
-			return parsedFeed{}, err
+		published := time.Time{}
+		if entry.PublishedParsed != nil {
+			published = *entry.PublishedParsed
+		} else if entry.UpdatedParsed != nil {
+			published = *entry.UpdatedParsed
 		}
-		feed.Title = cleanFeedText(doc.Title, 200)
-		for _, entry := range doc.Entries {
-			link := ""
-			for _, candidate := range entry.Links {
-				if link == "" || candidate.Rel == "alternate" {
-					link = strings.TrimSpace(candidate.Href)
-				}
-				if candidate.Rel == "alternate" {
-					break
-				}
-			}
-			item := rssWatchItem{ID: strings.TrimSpace(entry.ID), Title: cleanFeedText(entry.Title, 500), Link: link, Author: cleanFeedText(entry.Author.Name, 200), Content: cleanFeedText(firstNonEmpty(entry.Content.Text, entry.Summary.Text), 4000), PublishedAt: parseFeedTime(firstNonEmpty(entry.Published, entry.Updated))}
-			item.ID = stableFeedItemID(item)
-			feed.Items = append(feed.Items, item)
+		item := rssWatchItem{
+			ID:          strings.TrimSpace(entry.GUID),
+			Title:       cleanFeedText(entry.Title, 500),
+			Link:        link,
+			Author:      cleanFeedText(author, 200),
+			Content:     cleanFeedText(firstNonEmpty(entry.Content, entry.Description), 4000),
+			PublishedAt: published,
 		}
-	default:
-		return parsedFeed{}, fmt.Errorf("不支持的 XML 根节点 %q，仅支持 RSS 2.0 与 Atom", root.XMLName.Local)
+		item.ID = stableFeedItemID(item)
+		feed.Items = append(feed.Items, item)
 	}
 	sort.SliceStable(feed.Items, func(i, j int) bool {
 		left, right := feed.Items[i].PublishedAt, feed.Items[j].PublishedAt
@@ -719,6 +638,7 @@ func parseRSSOrAtom(body []byte) (parsedFeed, error) {
 	return feed, nil
 }
 
+// parseFeedTime 解析推特兼容时间线里的 created_at。
 func parseFeedTime(raw string) time.Time {
 	raw = strings.TrimSpace(raw)
 	for _, layout := range []string{time.RFC3339Nano, time.RFC3339, time.RFC1123Z, time.RFC1123, time.RFC822Z, time.RFC822, time.RFC850, time.ANSIC} {

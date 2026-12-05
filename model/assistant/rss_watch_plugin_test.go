@@ -14,6 +14,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"golang.org/x/text/encoding/simplifiedchinese"
 )
 
 type mutableFeed struct {
@@ -62,6 +64,50 @@ func TestParseRSSAndAtom(t *testing.T) {
 	}
 	if parsed.Title != "News" || len(parsed.Items) != 1 || parsed.Items[0].Link != "https://example.com/a1" {
 		t.Fatalf("atom=%#v", parsed)
+	}
+}
+
+// TestParseFeedFormatsHandledByGofeed 覆盖手写解析不认的写法：RSS 1.0（rdf）与 dc
+// 扩展、content:encoded 优先于 description、非 RFC 日期、GBK 编码声明、Atom 链接不写 rel。
+func TestParseFeedFormatsHandledByGofeed(t *testing.T) {
+	rdf := `<?xml version="1.0"?><rdf:RDF xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#" xmlns="http://purl.org/rss/1.0/" xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:content="http://purl.org/rss/1.0/modules/content/">` +
+		`<channel rdf:about="https://example.com/"><title>RDF 源</title></channel>` +
+		`<item rdf:about="https://example.com/1"><title>第一条</title><link>https://example.com/1</link><description>摘要</description><content:encoded><![CDATA[<p>全文</p>]]></content:encoded><dc:creator>作者甲</dc:creator><dc:date>2026-08-14T03:00:00Z</dc:date></item></rdf:RDF>`
+	feed, err := parseRSSOrAtom([]byte(rdf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feed.Title != "RDF 源" || len(feed.Items) != 1 {
+		t.Fatalf("rdf=%#v", feed)
+	}
+	item := feed.Items[0]
+	if item.ID != "https://example.com/1" || item.Content != "全文" || item.Author != "作者甲" || !item.PublishedAt.Equal(time.Date(2026, 8, 14, 3, 0, 0, 0, time.UTC)) {
+		t.Fatalf("rdf item=%#v", item)
+	}
+
+	gbk, err := simplifiedchinese.GBK.NewEncoder().String(`<?xml version="1.0" encoding="GBK"?><rss version="2.0"><channel><title>中文源</title><item><title>标题</title><guid>g1</guid><pubDate>2026-08-14 10:00:00</pubDate></item></channel></rss>`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	feed, err = parseRSSOrAtom([]byte(gbk))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if feed.Title != "中文源" || len(feed.Items) != 1 || feed.Items[0].Title != "标题" || feed.Items[0].PublishedAt.IsZero() {
+		t.Fatalf("gbk=%#v", feed)
+	}
+
+	atom := `<feed xmlns="http://www.w3.org/2005/Atom"><title>A</title><author><name>源作者</name></author><entry><id>e1</id><title>T</title><summary>S</summary><updated>2026-08-14T03:00:00Z</updated><link href="https://example.com/e1"/></entry></feed>`
+	feed, err = parseRSSOrAtom([]byte(atom))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(feed.Items) != 1 || feed.Items[0].Link != "https://example.com/e1" || feed.Items[0].Author != "源作者" || feed.Items[0].Content != "S" || feed.Items[0].PublishedAt.IsZero() {
+		t.Fatalf("atom=%#v", feed)
+	}
+
+	if _, err := parseRSSOrAtom([]byte(`<html><body>login</body></html>`)); err == nil {
+		t.Fatal("html page parsed as feed")
 	}
 }
 
