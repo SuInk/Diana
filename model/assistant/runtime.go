@@ -4690,7 +4690,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if boolValue(cfg.PromptInjectTime, true) {
 		replyNow = r.replyClockNow(cfg, event)
 	}
-	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(append(r.directReplySupplements(ctx), backlogReplyTurnFromContext(ctx)...)))
+	// 只取一次快照：媒体和文字用同一批补充，且读到的这批记成本版已覆盖。
+	promptSupplements := r.directReplySupplementsForPrompt(ctx)
+	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(append(append([]proactiveReplyCandidate(nil), promptSupplements...), backlogReplyTurnFromContext(ctx)...)))
 	currentAnnotation := promptAnnotation{
 		BotID:        firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
 		WakeGuidance: cfg.prompt(promptWakeOnlySpec),
@@ -4704,7 +4706,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	} else {
 		currentText = currentPromptTextWithSemanticContext(event, cleanText, semanticContext, currentAnnotation)
 	}
-	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(r.directReplySupplements(ctx), event))
+	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(promptSupplements, event))
 	currentText = backlogReplyRequestText(currentText, event, backlogReplyTurnFromContext(ctx))
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
 	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。

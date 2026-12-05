@@ -180,6 +180,30 @@ func (r *Runtime) directReplySupplements(ctx context.Context) []proactiveReplyCa
 	return append([]proactiveReplyCandidate(nil), active.supplements...)
 }
 
+// directReplySupplementsForPrompt 取出要写进这一版提示词的补充，并把这一版的覆盖版本号
+// 推进到它们。attempt 开始时的快照早于拼提示词：路由、识图这几秒（线上一次 45 秒）里
+// 接受的补充已经进了提示词，Agent 还没启动、接不进 steer，若不在这里记成已覆盖，
+// 发送前会误判落后，把一版完整的回复丢掉重来。
+func (r *Runtime) directReplySupplementsForPrompt(ctx context.Context) []proactiveReplyCandidate {
+	run, ok := ctx.Value(directReplyRunContextKey{}).(directReplyRunContext)
+	if !ok {
+		return nil
+	}
+	r.replyInterruptMu.Lock()
+	defer r.replyInterruptMu.Unlock()
+	active := run.active
+	if active == nil || active.token != run.token {
+		return nil
+	}
+	supplements := append([]proactiveReplyCandidate(nil), active.supplements...)
+	if run.covered != nil {
+		for _, supplement := range supplements {
+			*run.covered = max(*run.covered, supplement.Generation)
+		}
+	}
+	return supplements
+}
+
 func (r *Runtime) directReplyHasNewSupplements(ctx context.Context) bool {
 	run, ok := ctx.Value(directReplyRunContextKey{}).(directReplyRunContext)
 	if !ok {
