@@ -82,6 +82,16 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			want: "？" + notificationSplitMarker + "发什么癫呢",
 		},
 		{
+			name: "trailing silent tag after blank line is dropped",
+			in:   "这边跑命令的沙箱坏掉了\n\n<silent reason=\"无需多说\"/>",
+			want: "这边跑命令的沙箱坏掉了",
+		},
+		{
+			name: "silent tag between bubbles is dropped",
+			in:   "先说一句\n\n<silent/>\n\n再说一句",
+			want: "先说一句" + notificationSplitMarker + "再说一句",
+		},
+		{
 			name: "code block blank lines stay intact",
 			in:   "```go\nfunc a() {}\n\nfunc b() {}\n```",
 			want: "```go\nfunc a() {}\n\nfunc b() {}\n```",
