@@ -110,6 +110,29 @@ func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
 		}
 	})
 
+	t.Run("send wrapper around silent tag", func(t *testing.T) {
+		tool := &plainTextModeStubTool{name: "use_tool", output: "ok"}
+		client := &plainTextModeClient{
+			responses: []*llm.GenerateResponse{{Text: "<send><silent/></send>"}},
+		}
+		runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextReplyMode: true}, NewToolRegistry(tool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := runner.Run(context.Background(), Request{
+			Messages: []llm.Message{
+				{Role: llm.RoleSystem, Content: "你是 Diana。", Priority: llm.MessagePrioritySystem},
+				{Role: llm.RoleUser, Content: "嗯", Priority: llm.MessagePriorityCurrent},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !resp.Silent {
+			t.Fatalf("expected silent finish for <send><silent/></send>, got text=%q", resp.Text)
+		}
+	})
+
 	t.Run("tool call then plain text reply", func(t *testing.T) {
 		tool := &plainTextModeStubTool{name: "use_tool", output: "Go 最新稳定版是 1.24.2"}
 		client := &plainTextModeClient{

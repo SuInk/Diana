@@ -127,6 +127,8 @@ func leadingSystemMessages(messages []llm.Message) int {
 // 下一轮拿来算沿用了多少；tools 是工具定义的指纹。
 type replyContextRecord struct {
 	savedAt      time.Time
+	provider     string
+	model        string
 	segments     []ReplyContextSegment
 	fingerprints []uint64
 	tools        uint64
@@ -165,6 +167,10 @@ func replyContextToolsFingerprint(tools []llm.ToolDefinition) uint64 {
 
 // note 记下一个会话这一轮实际发出的请求。
 func (s *replyContextStore) note(key string, request llm.GenerateRequest, usage llm.Usage, window int64, now time.Time) {
+	s.noteWithModel(key, request, usage, "", "", window, now)
+}
+
+func (s *replyContextStore) noteWithModel(key string, request llm.GenerateRequest, usage llm.Usage, provider, model string, window int64, now time.Time) {
 	fingerprints := make([]uint64, len(request.Messages))
 	for index, message := range request.Messages {
 		fingerprints[index] = replyContextFingerprint(message)
@@ -184,6 +190,8 @@ func (s *replyContextStore) note(key string, request llm.GenerateRequest, usage 
 	}
 	s.records[key] = replyContextRecord{
 		savedAt:      now,
+		provider:     strings.TrimSpace(provider),
+		model:        strings.TrimSpace(model),
 		segments:     replyContextSegments(request.Messages, request.Tools, reused, ok && previous.tools == tools),
 		fingerprints: fingerprints,
 		tools:        tools,
@@ -196,6 +204,20 @@ func (s *replyContextStore) note(key string, request llm.GenerateRequest, usage 
 			delete(s.records, other)
 		}
 	}
+}
+
+// sessionRecord 返回某个会话最近 24 小时内的上一轮主回复请求记录，供 /status 等即时观测复用。
+func (s *replyContextStore) sessionRecord(key string, now time.Time) (replyContextRecord, bool) {
+	if s == nil || strings.TrimSpace(key) == "" {
+		return replyContextRecord{}, false
+	}
+	s.mu.Lock()
+	record, ok := s.records[key]
+	s.mu.Unlock()
+	if !ok || now.Sub(record.savedAt) > replyContextMaxAge {
+		return replyContextRecord{}, false
+	}
+	return record, true
 }
 
 // overview 把一台机器人最近 24 小时各会话的记录平均成一次：每块取平均，块按第一次
@@ -270,10 +292,12 @@ func (r *Runtime) ReplyContextOverview(profileID string) (ReplyContextBreakdown,
 // provider 装饰链里紧挨着真正供应商的那一层（隐私代理、标记、预算这些改写请求的层都
 // 在它外面），记下的就是模型实际收到的那份。
 type replyRequestRecorder struct {
-	mu      sync.Mutex
-	request llm.GenerateRequest
-	usage   llm.Usage
-	done    bool
+	mu       sync.Mutex
+	request  llm.GenerateRequest
+	usage    llm.Usage
+	provider string
+	model    string
+	done     bool
 }
 
 type replyRequestRecorderKey struct{}
@@ -283,11 +307,11 @@ func withReplyRequestRecorder(ctx context.Context) (context.Context, *replyReque
 	return context.WithValue(ctx, replyRequestRecorderKey{}, recorder), recorder
 }
 
-// first 返回记下的请求和用量；还没有成功的请求时 ok 为 false。
-func (r *replyRequestRecorder) first() (llm.GenerateRequest, llm.Usage, bool) {
+// first 返回记下的请求、用量与实际模型信息；还没有成功的请求时 ok 为 false。
+func (r *replyRequestRecorder) first() (llm.GenerateRequest, llm.Usage, string, string, bool) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.request, r.usage, r.done
+	return r.request, r.usage, r.provider, r.model, r.done
 }
 
 func withReplyRequestRecordRun(ctx context.Context, run llmProviderRunFunc) llmProviderRunFunc {
@@ -309,7 +333,11 @@ func (p *replyRequestRecordProvider) Generate(ctx context.Context, req llm.Gener
 	if err == nil && response != nil && recorder != nil && !llm.HiddenOutput(ctx) {
 		recorder.mu.Lock()
 		if !recorder.done {
-			recorder.request, recorder.usage, recorder.done = req, response.Usage, true
+			recorder.request = req
+			recorder.usage = response.Usage
+			recorder.provider = strings.TrimSpace(string(response.Provider))
+			recorder.model = strings.TrimSpace(response.Model)
+			recorder.done = true
 		}
 		recorder.mu.Unlock()
 	}
@@ -318,9 +346,9 @@ func (p *replyRequestRecordProvider) Generate(ctx context.Context, req llm.Gener
 
 // recordReplyContext 把这一轮记下的请求存进柱形图的记录。
 func (r *Runtime) recordReplyContext(event MessageEvent, cfg BotConfig, recorder *replyRequestRecorder) {
-	request, usage, ok := recorder.first()
+	request, usage, provider, model, ok := recorder.first()
 	if !ok {
 		return
 	}
-	r.replyContexts.note(appendContextKey(event), request, usage, r.promptContextWindowTokens(event, cfg), time.Now())
+	r.replyContexts.noteWithModel(appendContextKey(event), request, usage, provider, model, r.promptContextWindowTokens(event, cfg), time.Now())
 }

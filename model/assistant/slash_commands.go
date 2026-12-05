@@ -11,6 +11,8 @@ import (
 	"strings"
 	"time"
 	"unicode"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 type parsedSlashCommand struct {
@@ -425,7 +427,7 @@ func renderSlashHelp() string {
 	return strings.Join([]string{
 		"可用指令（私聊直接发；群聊需 @我、/指令@机器人 或引用我的消息）：",
 		"- /help：查看指令列表",
-		"- /status：查看运行状态与当前会话概览",
+		"- /status：查看运行状态、当前模型、缓存命中率与上下文占用",
 		"- /new：中断在途任务并开启新会话（清空上下文与工作区容器）",
 		"- /stop：中断本会话正在进行的回复与后台任务（保留上下文）",
 		"- /compact：将当前会话较早消息压缩为摘要",
@@ -438,14 +440,157 @@ func renderSlashHelp() string {
 	}, "\n")
 }
 
+func (r *Runtime) configuredChatModelLabel(cfg BotConfig) string {
+	r.mu.RLock()
+	store := r.llmStore
+	r.mu.RUnlock()
+	if store == nil {
+		return ""
+	}
+	set := store.Profiles().WithDefaults()
+	var profiles []llm.Profile
+	if len(cfg.ModelRoles) > 0 {
+		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat, cfg.ModelRoles)
+	}
+	if len(profiles) == 0 {
+		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat)
+	}
+	if len(profiles) == 0 {
+		profiles = llmProfilesInGroup(set, llm.GroupChat)
+	}
+	if len(profiles) == 0 {
+		if first, ok := set.FirstProfile(); ok {
+			profiles = []llm.Profile{first}
+		}
+	}
+	if len(profiles) == 0 {
+		return ""
+	}
+	primary := profiles[0]
+	name := strings.TrimSpace(primary.Name)
+	model := strings.TrimSpace(primary.Config.Model)
+	switch {
+	case name != "" && model != "":
+		return name + " / " + model
+	case model != "":
+		return model
+	default:
+		return name
+	}
+}
+
 func (r *Runtime) renderSlashStatus(event MessageEvent) string {
 	now := r.clock()
+	cfg := r.effectiveConfigForEvent(event)
 	card := statusCardText(r.currentBuildInfo(), now)
 	session := sessionKey(event)
 	contextCount := len(r.contextHistory(event))
 	subagents := len(r.sessionSubagentStatuses(session))
-	return fmt.Sprintf("%s\n活跃回复协程：%d\n本会话上下文消息：%d 条\n本会话后台子代理：%d 个",
-		card, r.activeCount(), contextCount, subagents)
+
+	modeLabel := "完整工具模式"
+	if boolValue(cfg.ChatGatewayEnabled, false) {
+		modeLabel = "极简聊天模式（use_tool）"
+	}
+
+	appendKey := appendContextKey(event)
+	appendLog := r.appendContexts.get(appendKey)
+	replyRec, hasReplyRec := r.replyContexts.sessionRecord(appendKey, now)
+
+	configuredModel := r.configuredChatModelLabel(cfg)
+	lastModel := ""
+	lastProvider := ""
+	if hasReplyRec && replyRec.model != "" {
+		lastModel = replyRec.model
+		lastProvider = replyRec.provider
+	} else if appendLog != nil && strings.TrimSpace(appendLog.model) != "" {
+		lastModel = strings.TrimSpace(appendLog.model)
+	}
+
+	modelLine := "未配置"
+	switch {
+	case lastModel != "" && configuredModel != "":
+		if configuredModel == lastModel || strings.HasSuffix(configuredModel, "/ "+lastModel) {
+			modelLine = configuredModel
+		} else {
+			modelLine = fmt.Sprintf("%s（配置：%s）", lastModel, configuredModel)
+		}
+	case lastModel != "" && lastProvider != "":
+		modelLine = lastProvider + " / " + lastModel
+	case lastModel != "":
+		modelLine = lastModel
+	case configuredModel != "":
+		modelLine = configuredModel + "（本会话尚无请求）"
+	}
+
+	var estTotalTokens, estNewTokens int64
+	if hasReplyRec {
+		for _, seg := range replyRec.segments {
+			estTotalTokens += seg.Tokens
+			estNewTokens += seg.NewTokens
+		}
+	}
+
+	cacheLine := "暂无本会话调用记录"
+	if hasReplyRec {
+		switch {
+		case replyRec.inputTokens > 0:
+			cached := replyRec.cachedTokens
+			if cached > replyRec.inputTokens {
+				cached = replyRec.inputTokens
+			}
+			hitPct := float64(cached) * 100 / float64(replyRec.inputTokens)
+			suffix := ""
+			if appendLog != nil {
+				suffix = "，已续接"
+			}
+			cacheLine = fmt.Sprintf("%.1f%%（%d / %d tokens%s）", hitPct, cached, replyRec.inputTokens, suffix)
+		case estTotalTokens > 0:
+			reused := estTotalTokens - estNewTokens
+			if reused < 0 {
+				reused = 0
+			}
+			estPct := float64(reused) * 100 / float64(estTotalTokens)
+			cacheLine = fmt.Sprintf("供应商未上报（前缀复用估算 %.1f%%）", estPct)
+		}
+	}
+
+	window := int64(0)
+	if hasReplyRec && replyRec.window > 0 {
+		window = replyRec.window
+	}
+	if window <= 0 {
+		window = r.promptContextWindowTokens(event, cfg)
+	}
+	usedTokens := int64(0)
+	if hasReplyRec && replyRec.inputTokens > 0 {
+		usedTokens = replyRec.inputTokens
+	} else if appendLog != nil && appendLog.actualPrefixTokens > 0 {
+		usedTokens = appendLog.actualPrefixTokens
+	} else if estTotalTokens > 0 {
+		usedTokens = estTotalTokens
+	}
+	summaryTag := ""
+	if strings.TrimSpace(r.contextSummary(event)) != "" {
+		summaryTag = "（含压缩摘要）"
+	}
+	contextLine := fmt.Sprintf("窗口上限 %d tokens%s", window, summaryTag)
+	if usedTokens > 0 && window > 0 {
+		usedPct := float64(usedTokens) * 100 / float64(window)
+		contextLine = fmt.Sprintf("%d / %d tokens（%.1f%%）%s", usedTokens, window, usedPct, summaryTag)
+	} else if window > 0 {
+		contextLine = fmt.Sprintf("0 / %d tokens（尚无本会话请求）%s", window, summaryTag)
+	}
+
+	return strings.Join([]string{
+		card,
+		"聊天模式：" + modeLabel,
+		"当前模型：" + modelLine,
+		"缓存命中率：" + cacheLine,
+		"上下文占用：" + contextLine,
+		fmt.Sprintf("活跃回复协程：%d", r.activeCount()),
+		fmt.Sprintf("本会话上下文消息：%d 条", contextCount),
+		fmt.Sprintf("本会话后台子代理：%d 个", subagents),
+	}, "\n")
 }
 
 func (r *Runtime) runSlashStop(event MessageEvent) string {
