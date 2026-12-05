@@ -51,28 +51,15 @@ func (t *chatGatewayStubTool) Run(_ context.Context, _ map[string]any) (string, 
 	return t.output, nil
 }
 
-func TestChatGatewayConfigDefaultsAndRoundTrip(t *testing.T) {
-	defaults := DefaultBotConfig()
-	if boolValue(defaults.ChatGatewayEnabled, true) {
-		t.Fatal("ChatGatewayEnabled should default to false")
-	}
+func TestChatGatewayPurposeAndActivation(t *testing.T) {
 	if group := ModelBindingGroupOf(PurposeChatGatewayWorker); group != "chat" {
 		t.Fatalf("PurposeChatGatewayWorker group = %q, want chat", group)
 	}
-
-	cfg := DefaultBotConfig()
-	cfg.ChatGatewayEnabled = boolPointer(true)
-	payload := PayloadFromConfig(cfg)
-	if !boolValue(payload.ChatGatewayEnabled, false) {
-		t.Fatal("PayloadFromConfig lost ChatGatewayEnabled=true")
+	if !chatGatewayActive(context.Background()) {
+		t.Fatal("chatGatewayActive should be true for normal chat replies")
 	}
-	restored := ConfigFromPayload(payload, DefaultBotConfig())
-	if !boolValue(restored.ChatGatewayEnabled, false) {
-		t.Fatal("ConfigFromPayload lost ChatGatewayEnabled=true")
-	}
-	snap := dianaBotConfigFromConfig(restored)
-	if !snap.ChatGatewayEnabled {
-		t.Fatal("dianaBotConfigFromConfig lost ChatGatewayEnabled=true")
+	if chatGatewayActive(withLLMUsagePurpose(context.Background(), PurposeChatGatewayWorker)) {
+		t.Fatal("chatGatewayActive should be false for worker runs")
 	}
 }
 
@@ -171,7 +158,6 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Name = "迷路哭"
 	cfg.SystemPrompt = "你是迷路哭，QQ群里的普通群友。"
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 
 	eventA := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001", SenderName: "甲"}
@@ -196,8 +182,8 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	crossCfg := cfg
 	crossCfg.CrossGroupMemoryEnabled = boolPointer(true)
 	headCross, _ := rt.chatGatewaySystemPromptParts(eventA, nil, crossCfg, RelationshipPolicy{})
-	if !strings.Contains(headCross, `scope="all_groups"`) {
-		t.Fatalf("cross-group enabled chat gateway head should mention scope=\"all_groups\": %q", headCross)
+	if !strings.Contains(headCross, `search(action="recall")`) || !strings.Contains(headCross, `search(action="image")`) {
+		t.Fatalf("chat gateway head should guide search(action=recall) and search(action=image): %q", headCross)
 	}
 	_, tailA := rt.chatGatewaySystemPromptParts(eventA, nil, cfg, RelationshipPolicy{})
 	if strings.Contains(tailA, "【当前心情】") {
@@ -220,7 +206,6 @@ func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Name = "迷路哭"
 	cfg.SystemPrompt = "你是迷路哭，说话简短自然。"
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	cfg.ReplySplitRules = []string{}
 
 	provider := &chatGatewayScriptProvider{
@@ -267,7 +252,6 @@ func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
 
 func TestChatGatewaySilentDirective(t *testing.T) {
 	cfg := DefaultBotConfig()
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	provider := &chatGatewayScriptProvider{
 		handler: func(_ context.Context, _ int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
 			return &llm.GenerateResponse{Text: "<silent/>", Model: "test-chat"}, nil
@@ -293,7 +277,6 @@ func TestChatGatewayDelegatesToolAndPropagatesSideEffects(t *testing.T) {
 	cfg.Platform = PlatformOneBotV11
 	cfg.Name = "迷路哭"
 	cfg.SystemPrompt = "你是迷路哭。"
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	cfg.NaturalReplySplitEnabled = boolPointer(false)
 	cfg.ReplySplitRules = []string{}
 
@@ -437,7 +420,6 @@ func TestChatGatewayInterceptsNoOpAndCurrentSessionTextSend(t *testing.T) {
 	t.Run("intercepted send prompts primary to speak without invoking worker", func(t *testing.T) {
 		cfg := DefaultBotConfig()
 		cfg.Name = "嘉然"
-		cfg.ChatGatewayEnabled = boolPointer(true)
 		cfg.NaturalReplySplitEnabled = boolPointer(false)
 		cfg.ReplySplitRules = []string{}
 
@@ -565,7 +547,6 @@ func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
 		cfg.Name = "嘉然"
 		cfg.BotAccount = "10000"
 		cfg.Enabled = true
-		cfg.ChatGatewayEnabled = boolPointer(true)
 		cfg.ReplyReferenceMode = ReplyDecorationAuto
 		cfg.NaturalReplySplitEnabled = boolPointer(true)
 		cfg.ReplySplitRules = []string{}
@@ -618,7 +599,6 @@ func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
 		cfg.Name = "嘉然"
 		cfg.BotAccount = "10000"
 		cfg.Enabled = true
-		cfg.ChatGatewayEnabled = boolPointer(true)
 		cfg.ReplyReferenceMode = ReplyDecorationAuto
 		cfg.NaturalReplySplitEnabled = boolPointer(false)
 		cfg.ReplySplitRules = []string{}
@@ -662,7 +642,6 @@ func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
 	cfg.Name = "嘉然"
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	cfg.NaturalReplySplitEnabled = boolPointer(false)
 	cfg.ReplySplitRules = []string{}
 
@@ -801,7 +780,6 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 	cfg.Name = "嘉然"
 	cfg.BotAccount = "10000"
 	cfg.Enabled = true
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	cfg.ReplyReferenceMode = ReplyDecorationAuto
 	cfg.NaturalReplySplitEnabled = boolPointer(false)
 	cfg.ReplySplitRules = []string{}
@@ -875,7 +853,6 @@ func TestChatGatewayCompactSystemPromptAndPrivacyNotices(t *testing.T) {
 	cfg.BotAccount = "10000"
 	cfg.GroupTriggers = []string{"嘉然", "然然"}
 	cfg.Enabled = true
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	cfg.LLMIdentityMaskingEnabled = boolPointer(true)
 	cfg.LLMSecretMaskingEnabled = boolPointer(true)
 	cfg.ReplyReferenceMode = ReplyDecorationAuto
@@ -946,7 +923,6 @@ func TestChatGatewayRejectsTruncatedMarkupReply(t *testing.T) {
 	cfg.Name = "嘉然"
 	cfg.BotAccount = "10000"
 	cfg.Enabled = true
-	cfg.ChatGatewayEnabled = boolPointer(true)
 	cfg.ReplyReferenceMode = ReplyDecorationAuto
 
 	provider := &chatGatewayScriptProvider{

@@ -414,7 +414,7 @@ type refusalLLMProvider struct {
 
 func (p *refusalLLMProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	p.requests = append(p.requests, req)
-	if requestMessagesContain(req.Messages, replyRefusalMarker) {
+	if len(req.Tools) > 0 || requestMessagesContain(req.Messages, replyRefusalMarker) {
 		p.mainRequests++
 		if len(p.replies) == 0 {
 			return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test"}, nil
@@ -431,7 +431,7 @@ type fixedRefusalLLMProvider struct{}
 
 func (fixedRefusalLLMProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	text := `{}`
-	if requestMessagesContain(req.Messages, replyRefusalMarker) {
+	if len(req.Tools) > 0 || requestMessagesContain(req.Messages, replyRefusalMarker) {
 		text = "这条消息我拒绝回答。" + replyRefusalMarker
 	}
 	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: text}), nil

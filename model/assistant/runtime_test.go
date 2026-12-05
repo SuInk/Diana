@@ -1941,7 +1941,7 @@ func TestRuntimeKeepsMentionAndGroupTriggerInPrompt(t *testing.T) {
 		t.Fatalf("reply=%q sent=%#v", reply, channel.sent)
 	}
 	got := lastUserRequestMessage(provider.request).Content
-	if !strings.Contains(got, "【当前需要回复的消息】") || !strings.Contains(got, "Diana") {
+	if !strings.Contains(got, "#msg-1") || !strings.Contains(got, "Diana") {
 		t.Fatalf("last message content = %q", got)
 	}
 	if !strings.Contains(got, "@42") {
@@ -1957,20 +1957,15 @@ func TestRuntimeGroupLLMCanChooseMultipleMentionTargets(t *testing.T) {
 	provider := &privacyAwareTestProvider{}
 	var milkAlias, currentAlias string
 	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
-		switch call {
-		case 1:
+		if len(req.Tools) == 0 {
 			return `{"message_id":"history-1","confidence":0.96,"reason":"她指近期发言者 Alice"}`, nil
-		case 2:
-			// 没有任何工具可选时不跑工具路由，第二次调用直接就是生成回复。
-			milkAlias = privacyAliasForDisplayName(req, "Alice")
-			currentAlias = privacyAliasForDisplayName(req, "Bob")
-			if milkAlias == "" || currentAlias == "" {
-				return "", fmt.Errorf("mention aliases missing: Alice=%q current=%q", milkAlias, currentAlias)
-			}
-			return fmt.Sprintf("[CQ:at,qq=%s] [CQ:at,qq=%s] 请尽快确认这件事。", milkAlias, currentAlias), nil
-		default:
-			return "", fmt.Errorf("unexpected LLM call %d", call)
 		}
+		milkAlias = privacyAliasForDisplayName(req, "Alice")
+		currentAlias = privacyAliasForDisplayName(req, "Bob")
+		if milkAlias == "" || currentAlias == "" {
+			return "", fmt.Errorf("mention aliases missing: Alice=%q current=%q", milkAlias, currentAlias)
+		}
+		return fmt.Sprintf("[CQ:at,qq=%s] [CQ:at,qq=%s] 请尽快确认这件事。", milkAlias, currentAlias), nil
 	}
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
@@ -2023,11 +2018,9 @@ func TestRuntimeGroupLLMCanChooseMultipleMentionTargets(t *testing.T) {
 			systemPrompt.WriteByte('\n')
 		}
 	}
-	// 这份配置是默认档（auto），所以第 1 条应当是「发送层不会自动 @」那一版。
-	for _, want := range []string{"群聊真实提及规则", milkAlias + "=Alice", currentAlias + "=Bob(当前发言者)", "可以同时提及多人", "发送层不会自动 @ 任何人", "可以直接回答", "按标记位置翻译成真正的提及"} {
-		if !strings.Contains(systemPrompt.String(), want) {
-			t.Fatalf("system prompt missing %q: %s", want, systemPrompt.String())
-		}
+	// 极简模式通过历史与当前行的 "Name (USER_ID): text" 识别成员，不再在系统尾部重复注入冗长提及表。
+	if !strings.Contains(systemPrompt.String(), "Name (USER_ID)") {
+		t.Fatalf("system prompt missing group identity rule: %s", systemPrompt.String())
 	}
 	for _, req := range provider.requests {
 		protected := requestTextForPrivacyTest(req)
@@ -2198,7 +2191,7 @@ func TestRuntimeMentionOnlyUsesFallbackPrompt(t *testing.T) {
 	got := lastUserRequestMessage(provider.request).Content
 	// 纯 @ 会附上唤醒指引：它明确禁止「我在」这类报到，并要求接住上文；
 	// 原话（那个 @）仍然留在正文里。
-	if !strings.Contains(got, "【当前需要回复的消息】") || !strings.Contains(got, "@42") {
+	if !strings.Contains(got, "#msg-1") || !strings.Contains(got, "@42") {
 		t.Fatalf("last message content = %q", got)
 	}
 	if !strings.Contains(got, "别回「我在」") {
@@ -2230,7 +2223,7 @@ func TestRuntimeKeepsReplyAndMentionInCurrentPrompt(t *testing.T) {
 	}
 	got := lastUserRequestMessage(provider.request).Content
 	// 引用标记和 @ 都是原话的一部分，一并留着，不再附加废话注解。
-	for _, want := range []string{"【当前需要回复的消息】", "<diana-quote id=\"abc\"/>", "@42"} {
+	for _, want := range []string{"#msg-2", "<diana-quote id=\"abc\"/>", "@42"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("last message content = %q, missing %q", got, want)
 		}
@@ -2302,8 +2295,10 @@ func TestRuntimeCarriesRecentImageIntoFollowup(t *testing.T) {
 func TestRuntimeCarriesCrossMessageImagesIntoFollowup(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
+		`tool_calls:[{"id":"gw-imgs","name":"use_tool","arguments":{"category":"image","task":"读取历史消息 img-1, img-2, img-3 里的三张图片"}}]`,
 		`{"action":"tool","tool":"history_media","input":{"message_ids":["img-1","img-2","img-3"]}}`,
-		`{"action":"final","content":"三张图片都已读取。"}`,
+		`{"action":"final","content":"三张图都看到了。"}`,
+		`三张图片都已读取。`,
 	}}
 	runtime := NewRuntime(BotConfig{AgentEnabled: true, ReplySafetyMasterEnabled: boolPointer(false)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
@@ -2337,7 +2332,7 @@ func TestRuntimeCarriesCrossMessageImagesIntoFollowup(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if reply != "三张图片都已读取" || len(provider.requests) != 2 {
+	if reply != "三张图片都已读取" || len(provider.requests) != 4 {
 		t.Fatalf("reply=%q requests=%d", reply, len(provider.requests))
 	}
 	firstRequest := provider.requests[0]
@@ -2350,7 +2345,7 @@ func TestRuntimeCarriesCrossMessageImagesIntoFollowup(t *testing.T) {
 			t.Fatalf("first request missing %q: %#v", want, firstRequest.Messages)
 		}
 	}
-	finalRequest := provider.requests[1]
+	finalRequest := provider.requests[2]
 	var actualImages []string
 	for _, message := range finalRequest.Messages {
 		if strings.Contains(message.Content, "[图片]") {
@@ -3124,22 +3119,14 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 	if strings.Contains(history, "距当前") || strings.Contains(history, "【消息时间：") {
 		t.Fatalf("history timing must be absolute only = %q", history)
 	}
-	// 历史行的写法只在稳定的 system 头部说明一次，不再逐行重复。
-	explained := false
 	historyIndex := -1
 	for index, message := range provider.request.Messages {
-		if message.Role == llm.RoleSystem && strings.Contains(message.Content, promptHistoryFormatPrivate) {
-			explained = true
-		}
 		if strings.HasPrefix(message.Content, wantHistPrefix) {
 			historyIndex = index
 		}
 	}
-	if !explained {
-		t.Fatalf("system head must explain the history line format: %#v", provider.request.Messages)
-	}
-	if !strings.Contains(current, "【私聊】") {
-		t.Fatalf("private current message must carry 【私聊】 tag: %q", current)
+	if !strings.Contains(current, "#new-1") {
+		t.Fatalf("private current message must carry message id tag: %q", current)
 	}
 	if historyIndex < 0 {
 		t.Fatalf("history missing from request: %#v", provider.request.Messages)
@@ -3150,11 +3137,8 @@ func TestRuntimeMarksHistoryAsReferenceAndCurrentAsTarget(t *testing.T) {
 	if strings.Contains(history, "【当前需要回复的消息】") {
 		t.Fatalf("history should not be marked current: %q", history)
 	}
-	if !strings.Contains(current, "【当前需要回复的消息】") || !strings.Contains(current, "新问题是什么") {
+	if !strings.Contains(current, "#new-1") || !strings.Contains(current, "新问题是什么") {
 		t.Fatalf("current content = %q", current)
-	}
-	if !strings.Contains(current, "【消息时间：") {
-		t.Fatalf("current timing = %q", current)
 	}
 	if strings.Contains(current, "旧问题是什么") {
 		t.Fatalf("current content should not include old message: %q", current)
@@ -3592,8 +3576,10 @@ func TestRuntimeImageGenerationCommandSendsImage(t *testing.T) {
 	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
 	runtime.SetUserMemoryStore(memory)
 	provider := &sequenceLLMProvider{replies: []string{
+		`tool_calls:[{"id":"gw-gen1","name":"use_tool","arguments":{"category":"image","task":"生成一张一只猫的图片"}}]`,
 		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"一只猫"}}`,
-		`{"action":"final","task_state":"pending","content":"好，我先陪你聊着，图片生成后会自动发来。"}`,
+		`{"action":"final","task_state":"pending","content":"生图任务已受理。"}`,
+		`好，我先陪你聊着，图片生成后会自动发来。`,
 	}}
 	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
 		return provider, nil
@@ -3667,8 +3653,10 @@ func TestRuntimeImageGenerationRepliesWhileImageRunsInBackground(t *testing.T) {
 		ImageModel: "gpt-image-2",
 	})}
 	provider := &sequenceLLMProvider{replies: []string{
+		`tool_calls:[{"id":"gw-gen2","name":"use_tool","arguments":{"category":"image","task":"生成一张异步测试海报"}}]`,
 		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"一张异步测试海报"}}`,
-		`{"action":"final","task_state":"pending","content":"我先把构思发给你：画面会用醒目的几何构图，成图稍后自动跟上。"}`,
+		`{"action":"final","task_state":"pending","content":"异步海报任务已受理。"}`,
+		`我先把构思发给你：画面会用醒目的几何构图，成图稍后自动跟上。`,
 	}}
 	runtime := NewRuntime(BotConfig{PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, OwnerID: "owner"}, channel, NewPluginManager(), store, nil, nil, nil)
 	memory := newMemoryUserMemoryStore()
@@ -3769,8 +3757,10 @@ func TestRuntimeProactiveImageGenerationSendsImage(t *testing.T) {
 	})}
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, channel, NewPluginManager(), store, nil, nil, nil)
 	provider := &sequenceLLMProvider{replies: []string{
+		`tool_calls:[{"id":"gw-gen3","name":"use_tool","arguments":{"category":"image","task":"画一个番茄在街机厅玩 maimaiDX 的图"}}]`,
 		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"番茄在街机厅玩 maimaiDX"}}`,
-		`{"action":"final","task_state":"pending","content":"这个画面挺有意思，我先回你，图好了会接着发。"}`,
+		`{"action":"final","task_state":"pending","content":"生图任务已启动。"}`,
+		`这个画面挺有意思，我先回你，图好了会接着发。`,
 	}}
 	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
 		return provider, nil
@@ -3851,8 +3841,10 @@ func TestRuntimeImageEditCommandUsesRecentImageAndSendsImage(t *testing.T) {
 	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
 	runtime.SetUserMemoryStore(memory)
 	provider := &sequenceLLMProvider{replies: []string{
+		`tool_calls:[{"id":"gw-edit","name":"use_tool","arguments":{"category":"image","task":"编辑 img-source 让肤色再深一点"}}]`,
 		`{"action":"tool","tool":"image","input":{"operation":"edit","prompt":"请编辑这张图片：肤色再深一点。保持原图主体、构图和身份一致，只修改用户明确要求的部分。","source_message_ids":["img-source"]}}`,
-		`{"action":"final","task_state":"pending","content":"收到，我先回你，编辑后的图片稍后补上。"}`,
+		`{"action":"final","task_state":"pending","content":"改图任务已启动。"}`,
+		`收到，我先回你，编辑后的图片稍后补上。`,
 	}}
 	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
 		return provider, nil

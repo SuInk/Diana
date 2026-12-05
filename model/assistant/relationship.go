@@ -116,6 +116,8 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		"read_skill":               true,
 		"capabilities":             true,
 		dianaChatHistoryToolName:   true,
+		dianaRecallToolName:        true,
+		dianaImageSearchToolName:   true,
 		dianaMemoryToolName:        true,
 		dianaHistoryImagesToolName: true,
 		// 只发 MCP 这一轮交出来的媒体，不碰本机文件；能调哪些 MCP 另有成员放行名单管。

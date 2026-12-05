@@ -44,8 +44,11 @@ func (p *blindVisionProvider) currentMessages() []llm.Message {
 	defer p.mu.Unlock()
 	var out []llm.Message
 	for _, request := range p.requests {
+		if len(request.Tools) == 0 {
+			continue
+		}
 		for _, message := range request.Messages {
-			if message.Role == llm.RoleUser && strings.Contains(message.Content, "【当前需要回复的消息】") {
+			if message.Role == llm.RoleUser && (strings.Contains(message.Content, "【当前需要回复的消息】") || strings.Contains(message.Content, "这张图什么意思")) {
 				out = append(out, message)
 			}
 		}

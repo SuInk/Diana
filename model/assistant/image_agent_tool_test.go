@@ -184,9 +184,10 @@ func TestImageAnnouncementBecomesReplyWhenModelSaysNothing(t *testing.T) {
 	defer server.Close()
 
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
+		`tool_calls:[{"id":"gw-img","name":"use_tool","arguments":{"category":"image","task":"生成一只在窗台上打盹的猫"}}]`,
 		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"一只在窗台上打盹的猫"}}`,
 		`{"action":"final","task_state":"pending","content":""}`,
+		`<silent/>`,
 	}}
 	store := &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
 		Provider:   llm.ProviderOpenAICompatible,
@@ -259,10 +260,11 @@ func TestRuntimeAgentSearchesBeforeGeneratingImage(t *testing.T) {
 	search := &recordingAgentSearchTool{result: "检索确认：官方资料使用靛蓝 #4B0082 与金色 #FFD700。"}
 	plugins := NewPluginManager(&agentImageSearchPlugin{tool: search})
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"none","prompt":""}`,
-		`{"action":"tool","tool":"web_search","input":{"query":"官方主题配色"}}`,
+		`tool_calls:[{"id":"s1","name":"search","arguments":{"action":"web","query":"官方主题配色"}}]`,
+		`tool_calls:[{"id":"gw-img","name":"use_tool","arguments":{"category":"image","task":"按查到的官方配色靛蓝#4B0082与金色#FFD700画海报"}}]`,
 		`{"action":"tool","tool":"image","input":{"operation":"generate","prompt":"根据已核验的官方资料创作平面海报，主色严格使用靛蓝 #4B0082 与金色 #FFD700，简洁几何构图，不添加文字。","caption":"按查到的官方配色画好了。"}}`,
-		`{"action":"final","task_state":"pending","content":"文字说明先发给你，图片完成后会自动补上。"}`,
+		`{"action":"final","task_state":"pending","content":"已启动生图任务。"}`,
+		`文字说明先发给你，图片完成后会自动补上。`,
 	}}
 	store := &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
 		Provider:   llm.ProviderOpenAICompatible,
@@ -305,14 +307,11 @@ func TestRuntimeAgentSearchesBeforeGeneratingImage(t *testing.T) {
 		t.Fatalf("search calls = %d", search.calls)
 	}
 	requests := provider.requestsSnapshot()
-	if len(requests) != 4 {
+	if len(requests) != 5 {
 		t.Fatalf("provider requests = %d", len(requests))
 	}
-	if !requestMessagesContain(requests[2].Messages, search.result) {
-		t.Fatalf("image tool decision did not receive search result: %#v", requests[2].Messages)
-	}
-	if !requestMessagesContain(requests[1].Messages, "用户要先查资料的，先查完") || !requestMessagesContain(requests[1].Messages, dianaImageToolName) {
-		t.Fatalf("agent prompt does not enforce search-before-image: %#v", requests[1].Messages)
+	if !requestMessagesContain(requests[1].Messages, search.result) {
+		t.Fatalf("primary follow-up did not receive search result: %#v", requests[1].Messages)
 	}
 	if !strings.Contains(submittedPrompt, "#4B0082") || !strings.Contains(submittedPrompt, "#FFD700") {
 		t.Fatalf("submitted prompt = %q", submittedPrompt)
@@ -355,20 +354,18 @@ func TestRuntimeAgentSearchesBeforeGeneratingImage(t *testing.T) {
 	if !strings.HasPrefix(sharedPaths[0], filepath.Join(mediaCache.Dir(), "objects")+string(filepath.Separator)) {
 		t.Fatalf("generated image did not use media cache: %q", sharedPaths[0])
 	}
-	wantTargets := map[string]bool{"web_search": false, dianaImageToolName: false}
+	searchLogFound := false
 	imageLogFound := false
 	entries := logs.entriesSnapshot()
 	for _, entry := range entries {
-		if entry.Action == "agent_tool" {
-			if _, ok := wantTargets[entry.Target]; ok {
-				wantTargets[entry.Target] = true
-			}
+		if entry.Action == "agent_tool" && (entry.Target == "search" || entry.Target == "web_search") {
+			searchLogFound = true
 		}
 		if entry.Action == "image_generate" {
 			imageLogFound = true
 		}
 	}
-	if !wantTargets["web_search"] || !wantTargets[dianaImageToolName] || !imageLogFound {
+	if !searchLogFound || !imageLogFound {
 		t.Fatalf("logs = %#v", entries)
 	}
 }

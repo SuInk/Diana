@@ -98,6 +98,9 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 		return nil, err
 	}
 	config.Tools = geminiTools(req.Tools)
+	if req.WebSearchGrounding {
+		config.Tools = append(config.Tools, &genai.Tool{GoogleSearch: &genai.GoogleSearch{}})
+	}
 	config.ToolConfig = geminiToolConfig(req)
 	config.ThinkingConfig = c.thinkingConfig(req)
 
@@ -129,12 +132,43 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 	}
 
 	return &GenerateResponse{
-		Provider:  ProviderGemini,
-		Model:     req.Model,
-		Text:      text,
-		ToolCalls: toolCalls,
-		Usage:     geminiUsage(resp),
+		Provider:         ProviderGemini,
+		Model:            req.Model,
+		Text:             text,
+		ToolCalls:        toolCalls,
+		GroundingSources: geminiGroundingSources(resp),
+		Usage:            geminiUsage(resp),
 	}, nil
+}
+
+func geminiGroundingSources(resp *genai.GenerateContentResponse) []GroundingSource {
+	if resp == nil || len(resp.Candidates) == 0 || resp.Candidates[0] == nil || resp.Candidates[0].GroundingMetadata == nil {
+		return nil
+	}
+	chunks := resp.Candidates[0].GroundingMetadata.GroundingChunks
+	if len(chunks) == 0 {
+		return nil
+	}
+	seen := make(map[string]bool, len(chunks))
+	out := make([]GroundingSource, 0, min(len(chunks), 6))
+	for _, chunk := range chunks {
+		if chunk == nil || chunk.Web == nil {
+			continue
+		}
+		uri := strings.TrimSpace(chunk.Web.URI)
+		if uri == "" || seen[uri] {
+			continue
+		}
+		seen[uri] = true
+		out = append(out, GroundingSource{
+			Title: strings.TrimSpace(chunk.Web.Title),
+			URL:   uri,
+		})
+		if len(out) >= 6 {
+			break
+		}
+	}
+	return out
 }
 
 // geminiResponseText 提取首个候选里的非思考文本段，避免调用 genai.GenerateContentResponse.Text()
@@ -191,6 +225,9 @@ func (c *geminiClient) Stream(ctx context.Context, req GenerateRequest) (streamE
 		return nil, err
 	}
 	config.Tools = geminiTools(req.Tools)
+	if req.WebSearchGrounding {
+		config.Tools = append(config.Tools, &genai.Tool{GoogleSearch: &genai.GoogleSearch{}})
+	}
 	config.ToolConfig = geminiToolConfig(req)
 	config.ThinkingConfig = c.thinkingConfig(req)
 	contents := geminiContents(messages, req.Tools)

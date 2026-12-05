@@ -5,7 +5,9 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"testing"
 
@@ -15,9 +17,11 @@ import (
 
 func TestReplyPathRunsInstalledPluginTool(t *testing.T) {
 	provider := &agentSequenceLLMProvider{responses: []string{
+		`tool_calls:[{"id":"gw-echo","name":"use_tool","arguments":{"category":"other","task":"run plugin.echo hello"}}]`,
 		`{"action":"tool","tool":"tools_load","input":{"names":["plugin.echo"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"plugin.echo","input":{"text":"hello"}}}`,
-		`{"action":"final","content":"search result used"}`,
+		`{"action":"final","content":"echo done"}`,
+		`search result used`,
 	}}
 	tool := &echoAgentTool{}
 	plugins := NewPluginManager(&echoAgentToolPlugin{tool: tool})
@@ -40,8 +44,8 @@ func TestReplyPathRunsInstalledPluginTool(t *testing.T) {
 	if reply != "search result used" || tool.calls != 1 {
 		t.Fatalf("reply=%q calls=%d", reply, tool.calls)
 	}
-	if len(provider.requests) != 3 {
-		t.Fatalf("provider requests = %d, want load + tool + final", len(provider.requests))
+	if len(provider.requests) != 5 {
+		t.Fatalf("provider requests = %d, want gateway + worker(load+tool+final) + reply", len(provider.requests))
 	}
 }
 
@@ -66,6 +70,13 @@ func (p *agentSequenceLLMProvider) Generate(ctx context.Context, req llm.Generat
 	}
 	p.last = p.responses[0]
 	p.responses = p.responses[1:]
+	if raw, ok := strings.CutPrefix(p.last, "tool_calls:"); ok {
+		var calls []llm.ToolCall
+		if err := json.Unmarshal([]byte(raw), &calls); err != nil {
+			return nil, err
+		}
+		return &llm.GenerateResponse{ToolCalls: calls}, nil
+	}
 	return &llm.GenerateResponse{Text: p.last}, nil
 }
 

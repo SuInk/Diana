@@ -164,7 +164,7 @@ func TestReplyToUsesSingleAgentDecisionWithoutPreRouter(t *testing.T) {
 	}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
-	provider.reply = `{"action":"final","content":"普通自然语言回复"}`
+	provider.reply = `普通自然语言回复`
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "owner", MessageID: "m1", RawMessage: "你好"}
 
 	reply, err := runtime.replyTo(context.Background(), event, event.RawMessage)
@@ -177,14 +177,14 @@ func TestReplyToUsesSingleAgentDecisionWithoutPreRouter(t *testing.T) {
 	if len(channel.sent) != 1 || channel.sent[0].Text != "普通自然语言回复" {
 		t.Fatalf("sent = %#v", channel.sent)
 	}
-	foundProtocol := false
+	foundRules := false
 	for _, message := range provider.replyRequest.Messages {
-		if strings.Contains(message.Content, "Diana 的内置 Agent") && strings.Contains(message.Content, "本轮最后一步必须是 send") {
-			foundProtocol = true
+		if strings.Contains(message.Content, "<rules>") && strings.Contains(message.Content, "use_tool") {
+			foundRules = true
 		}
 	}
-	if !foundProtocol {
-		t.Fatalf("Agent protocol missing: %#v", provider.replyRequest.Messages)
+	if !foundRules {
+		t.Fatalf("slim chat gateway rules missing: %#v", provider.replyRequest.Messages)
 	}
 }
 

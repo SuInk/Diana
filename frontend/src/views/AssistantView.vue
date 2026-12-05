@@ -1643,15 +1643,6 @@
               <div v-if="form.reply_composer === 'maibot'" class="field wide">
                 <ReplyToneEditor v-model="replyToneDraft" />
               </div>
-              <div class="field wide">
-                <AppSwitch
-                  :model-value="Boolean(form.chat_gateway_enabled)"
-                  @update:model-value="value => { if (form) form.chat_gateway_enabled = value; }"
-                >
-                  极简聊天模式（工具外包）
-                </AppSwitch>
-                <span class="hint">默认关闭。开启后，主聊天只保留人设与极简聊天规则并直接输出自然语言（支持 &lt;message&gt; 分条与 &lt;silent/&gt; 沉默）；仅在需要查资料、翻记录、画图、提醒、戳一戳或发表情包时通过单一 use_tool 交给后台工具代理执行，大幅降低闲聊上下文开销并减少拟人腔调干扰。</span>
-              </div>
             </div>
           </section>
 
@@ -5162,7 +5153,6 @@ function setForm(config: BotProfileConfig): void {
     proactive_messaging: proactiveFormValue(config.proactive_messaging),
     profiles: undefined,
     // 可选布尔字段先归一化成具体值供开关绑定；少数安全行为默认关闭。
-    chat_gateway_enabled: config.chat_gateway_enabled ?? false,
     owner_llm_config_enabled: config.owner_llm_config_enabled ?? true,
     bot_reply_loop_detection_enabled: config.bot_reply_loop_detection_enabled ?? false,
     reply_suppression_enabled: config.reply_suppression_enabled ?? true,

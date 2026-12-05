@@ -437,8 +437,8 @@ func TestReplyToExplicitQuoteEarlierMessageEndToEnd(t *testing.T) {
 	if secondPrompt == "" {
 		t.Fatal("未抓到第二轮主回复请求")
 	}
-	if !strings.Contains(secondPrompt, "显式引用了另一条消息") || !strings.Contains(secondPrompt, "不要顺着上一条回复的话题答偏") {
-		t.Fatalf("第二轮提示词未转向被引用消息: %s", secondPrompt)
+	if !strings.Contains(secondPrompt, "【被引用的消息】") || !strings.Contains(secondPrompt, "只是镜头切太近加抱膝缩成一团吧") {
+		t.Fatalf("第二轮提示词未包含显式引用原文: %s", secondPrompt)
 	}
 	if strings.Contains(secondPrompt, "反驳或质疑") {
 		t.Fatalf("第二轮提示词仍把显式引用旧消息当成追问上一条: %s", secondPrompt)

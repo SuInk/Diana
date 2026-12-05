@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -240,81 +241,6 @@ func TestSendFinalizeReactionRejectsForeignTargetAndRateLimits(t *testing.T) {
 	}
 }
 
-type midTurnReactLLMProvider struct {
-	step            int
-	sawReactTool    bool
-	sawStickerTool  bool
-	reactedBeforeT2 bool
-	channel         *recordingChannel
-}
-
-func (p *midTurnReactLLMProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	p.step++
-	for _, tool := range req.Tools {
-		if tool.Name == dianaReactionToolName {
-			p.sawReactTool = true
-		}
-		if tool.Name == dianaStickerToolName {
-			p.sawStickerTool = true
-		}
-	}
-	if p.step == 1 {
-		return &llm.GenerateResponse{
-			ToolCalls: []llm.ToolCall{{
-				ID:        "mid-react-1",
-				Name:      dianaReactionToolName,
-				Arguments: map[string]any{"emoji": "👀"},
-			}},
-		}, nil
-	}
-	// 第二步进入前，第一步中途调用的 react 必须已经真正发到平台。
-	if len(recordedCallsByAction(p.channel.callsSnapshot(), "setMessageReaction")) == 1 {
-		p.reactedBeforeT2 = true
-	}
-	return &llm.GenerateResponse{
-		ToolCalls: []llm.ToolCall{{
-			ID:   "final-send",
-			Name: "send",
-			// 即使收尾又填了同一个表情，也要靠共享去重账本拦住，不会发两次。
-			Arguments: map[string]any{"text": "刚拉下来帮你看完了", "reaction": "👀"},
-		}},
-	}, nil
-}
-
-func TestMidTurnReactionToolDeliversBeforeFinalize(t *testing.T) {
-	withFastSendTiming(t)
-	channel := &recordingChannel{}
-	provider := &midTurnReactLLMProvider{channel: channel}
-	cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true}.WithDefaults()
-	rt := NewRuntime(cfg, channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-	event := MessageEvent{
-		ProfileID:  "tg-bot",
-		Platform:   PlatformTelegram,
-		Kind:       EventKindGroup,
-		GroupID:    "-100555",
-		UserID:     "member-42",
-		MessageID:  "7001",
-		RawMessage: "帮我看看这个仓库",
-	}
-	if _, err := rt.replyTo(context.Background(), event, event.RawMessage); err != nil {
-		t.Fatalf("replyTo failed: %v", err)
-	}
-	if !provider.sawReactTool || !provider.sawStickerTool {
-		t.Fatalf("expected react and sticker as resident core tools for group member, got react=%v sticker=%v", provider.sawReactTool, provider.sawStickerTool)
-	}
-	if !provider.reactedBeforeT2 {
-		t.Fatal("expected mid-turn react tool to deliver setMessageReaction before turn 2")
-	}
-	calls := recordedCallsByAction(channel.callsSnapshot(), "setMessageReaction")
-	if len(calls) != 1 {
-		t.Fatalf("expected deduped 1 setMessageReaction call across mid-turn + finalize, got %d", len(calls))
-	}
-	sent := channel.sentSnapshot()
-	if len(sent) != 1 || sent[0].Text != "刚拉下来帮你看完了" {
-		t.Fatalf("expected final text reply after mid-turn react, got %#v", sent)
-	}
-}
-
 type concurrentSendLLMProvider struct {
 	step            int
 	channel         *recordingChannel
@@ -327,19 +253,15 @@ func (p *concurrentSendLLMProvider) Generate(_ context.Context, _ llm.GenerateRe
 		return &llm.GenerateResponse{
 			ToolCalls: []llm.ToolCall{
 				{ID: "mid-send", Name: "send", Arguments: map[string]any{"text": "等我拉下来跑一下", "reaction": "👀"}},
-				{ID: "mid-react-2", Name: dianaReactionToolName, Arguments: map[string]any{"emoji": "🔥"}},
+				{ID: "mid-search", Name: agent.SearchFamilyName, Arguments: map[string]any{"action": "chat", "operation": "recent", "limit": 1}},
 			},
 		}, nil
 	}
-	if len(p.channel.sentSnapshot()) == 1 && len(recordedCallsByAction(p.channel.callsSnapshot(), "setMessageReaction")) == 2 {
+	if len(p.channel.sentSnapshot()) == 1 && len(recordedCallsByAction(p.channel.callsSnapshot(), "setMessageReaction")) == 1 {
 		p.sawSentBeforeT2 = true
 	}
 	return &llm.GenerateResponse{
-		ToolCalls: []llm.ToolCall{{
-			ID:        "final-send",
-			Name:      "send",
-			Arguments: map[string]any{"text": "跑完了，一切正常"},
-		}},
+		Text: "跑完了，一切正常",
 	}, nil
 }
 

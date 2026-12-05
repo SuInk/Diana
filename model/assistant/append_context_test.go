@@ -691,7 +691,7 @@ func TestSupplementedReplyCarriesExecutedTools(t *testing.T) {
 	disabled := false
 	provider := &auditBlockingProvider{
 		sequenceLLMProvider: &sequenceLLMProvider{replies: []string{
-			`tool_calls:[{"id":"h1","name":"chat_history","arguments":{"limit":5}}]`,
+			`tool_calls:[{"id":"h1","name":"search","arguments":{"action":"chat","limit":5}}]`,
 			`tool_calls:[{"id":"s1","name":"send","arguments":{"text":"只回答第一条的草稿"}}]`,
 			`tool_calls:[{"id":"s2","name":"send","arguments":{"text":"两条一起回答"}}]`,
 		}},

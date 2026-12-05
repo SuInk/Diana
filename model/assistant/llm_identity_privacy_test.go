@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
@@ -42,6 +43,13 @@ func (p *privacyAwareTestProvider) Generate(_ context.Context, req llm.GenerateR
 	text, err := p.generate(len(p.requests), req)
 	if err != nil {
 		return nil, err
+	}
+	if raw, ok := strings.CutPrefix(text, "tool_calls:"); ok {
+		var calls []llm.ToolCall
+		if err := json.Unmarshal([]byte(raw), &calls); err != nil {
+			return nil, err
+		}
+		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", ToolCalls: calls}, nil
 	}
 	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: text}, nil
 }
@@ -223,10 +231,14 @@ func requestTextForPrivacyTest(req llm.GenerateRequest) string {
 }
 
 func privacyAliasForDisplayName(req llm.GenerateRequest, displayName string) string {
+	text := requestTextForPrivacyTest(req)
 	pattern := regexp.MustCompile(`([bugm]_[0-9a-z]{5})=` + regexp.QuoteMeta(displayName))
-	match := pattern.FindStringSubmatch(requestTextForPrivacyTest(req))
-	if len(match) < 2 {
-		return ""
+	if match := pattern.FindStringSubmatch(text); len(match) >= 2 {
+		return match[1]
 	}
-	return match[1]
+	inline := regexp.MustCompile(regexp.QuoteMeta(displayName) + `[（(]([bugm]_[0-9a-z]{5})[）)]`)
+	if match := inline.FindStringSubmatch(text); len(match) >= 2 {
+		return match[1]
+	}
+	return ""
 }

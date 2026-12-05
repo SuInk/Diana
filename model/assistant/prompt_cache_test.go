@@ -355,20 +355,10 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 	if strings.Contains(member, promptTaskRepositoryWatch) {
 		t.Fatal("repository watch rule depends on the speaker and must stay in the tail")
 	}
-	foundTail := false
-	for _, message := range ownerReq.Messages {
-		foundTail = foundTail || strings.Contains(message.Content, "<speaker_tools>")
-	}
-	if !foundTail {
-		var names []string
-		for _, d := range ownerReq.Tools {
-			names = append(names, d.Name)
-		}
-		for i, m := range ownerReq.Messages {
-			c := []rune(m.Content)
-			t.Logf("%d %s %q", i, m.Role, string(c[:min(len(c), 80)]))
-		}
-		t.Fatalf("owner tail lost the speaker tool section; tools=%v", names)
+	// 极简模式下主聊天只暴露 3 个固定工具（search / send / use_tool），主人专属工具留在 use_tool 后台代理内，
+	// 不再往主聊天注入 <speaker_tools>，保证主人与群友前缀完全一致。
+	if len(ownerReq.Tools) == 0 || len(ownerReq.Tools) > 3 {
+		t.Fatalf("expected slim primary tool surface (<=3 tools), got %d", len(ownerReq.Tools))
 	}
 }
 

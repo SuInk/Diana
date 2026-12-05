@@ -70,14 +70,56 @@ func loadLLMImageURLs(ctx context.Context, imageURLs []string) ([]string, bool) 
 	return ready, len(failures) == 0
 }
 
+// loadLLMImageURLsWithSources 将图片列表转成模型可读的 data URL，同时返回成功加载的原始来源路径/URL，
+// 供 sourceImagesAllAttached 准确判断引用来源原图是否已经附上，避免转 data URL 后字符串比对恒失败。
+func loadLLMImageURLsWithSources(ctx context.Context, imageURLs []string) ([]string, []string, bool) {
+	inputs, ready, failures := loadLLMImageURLSlots(ctx, imageURLs)
+	if len(inputs) == 0 {
+		return nil, nil, true
+	}
+	groups := make([][]string, 0, len(ready))
+	loadedSources := make([]string, 0, len(inputs))
+	complete := true
+	for index, readyURLs := range ready {
+		if len(readyURLs) == 0 {
+			if failures[index] != nil {
+				complete = false
+			}
+			continue
+		}
+		groups = append(groups, readyURLs)
+		loadedSources = append(loadedSources, inputs[index])
+	}
+	return flattenLLMImageGroups(groups), loadedSources, complete
+}
+
 func loadLLMImageURLsDetailed(ctx context.Context, imageURLs []string) ([]string, []error) {
 	groups, failures := loadLLMImageURLGroupsDetailed(ctx, imageURLs)
 	return flattenLLMImageGroups(groups), failures
 }
 
 func loadLLMImageURLGroupsDetailed(ctx context.Context, imageURLs []string) ([][]string, []error) {
-	if len(imageURLs) == 0 {
+	_, ready, failures := loadLLMImageURLSlots(ctx, imageURLs)
+	if len(ready) == 0 {
 		return nil, nil
+	}
+	out := make([][]string, 0, len(ready))
+	outFailures := make([]error, 0)
+	for index, readyURLs := range ready {
+		if len(readyURLs) == 0 {
+			if failures[index] != nil {
+				outFailures = append(outFailures, failures[index])
+			}
+			continue
+		}
+		out = append(out, readyURLs)
+	}
+	return out, outFailures
+}
+
+func loadLLMImageURLSlots(ctx context.Context, imageURLs []string) ([]string, [][]string, []error) {
+	if len(imageURLs) == 0 {
+		return nil, nil, nil
 	}
 	if ctx == nil {
 		ctx = context.Background()
@@ -91,7 +133,7 @@ func loadLLMImageURLGroupsDetailed(ctx context.Context, imageURLs []string) ([][
 		inputs = append(inputs, imageURL)
 	}
 	if len(inputs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 
 	ready := make([][]string, len(inputs))
@@ -124,19 +166,7 @@ func loadLLMImageURLGroupsDetailed(ctx context.Context, imageURLs []string) ([][
 		}(worker)
 	}
 	workers.Wait()
-
-	out := make([][]string, 0, len(ready))
-	outFailures := make([]error, 0)
-	for index, readyURLs := range ready {
-		if len(readyURLs) == 0 {
-			if failures[index] != nil {
-				outFailures = append(outFailures, failures[index])
-			}
-			continue
-		}
-		out = append(out, readyURLs)
-	}
-	return out, outFailures
+	return inputs, ready, failures
 }
 
 func dedupeLLMImageGroups(groups [][]string) [][]string {

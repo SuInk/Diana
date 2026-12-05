@@ -76,10 +76,8 @@ func (r *Runtime) ResidentContextForGroup(ctx context.Context, profileID, groupI
 	snapshot := ResidentContextSnapshot{ProfileID: profileID, GroupID: groupID, ContextWindow: window, Note: residentContextNote}
 
 	persona := strings.TrimSpace(cfg.personaPrompt())
-	// head 里除人设之外的部分就是那几千字固定规则。registry 传 nil 表示「按全部
-	// 工具都注册」算，所以这里是上限：实际注入哪几条随当轮注册的工具增减。
-	head, _ := r.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, nil)
-	// 规则那块是 head 去掉 SOUL.md 之后剩下的部分：同一段文字不能在两块里各算
+	head, _ := r.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+	// 规则那块是 head 去掉人设之后剩下的部分：同一段文字不能在两块里各算
 	// 一次，否则合计会把它算两遍。
 	rules := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(head), persona))
 

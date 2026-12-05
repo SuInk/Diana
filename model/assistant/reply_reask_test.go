@@ -29,7 +29,7 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 	// 回复风格提示可能追加在工具结果之后，按最近的业务消息识别测试阶段。
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		content := req.Messages[i].Content
-		if strings.Contains(content, "chat_history 执行成功") || strings.Contains(content, "@42 在吗") || strings.Contains(content, "@42 查一下") {
+		if strings.Contains(content, "search 执行成功") || strings.Contains(content, "chat_history 执行成功") || strings.Contains(content, "@42 在吗") || strings.Contains(content, "@42 查一下") {
 			last = content
 			break
 		}
@@ -49,7 +49,7 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 		p.reaskPrompt = body
 		p.mu.Unlock()
 		return finalize("还在查")
-	case strings.Contains(last, "chat_history 执行成功"):
+	case strings.Contains(last, "search 执行成功") || strings.Contains(last, "chat_history 执行成功"):
 		select {
 		case <-p.release:
 		case <-ctx.Done():
@@ -57,7 +57,7 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 		}
 		return finalize("调查结果：确有其事")
 	case strings.Contains(last, "@42 查一下"):
-		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "t1", Name: "chat_history", Arguments: map[string]any{"operation": "recent"}}}}, nil
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "t1", Name: "search", Arguments: map[string]any{"action": "chat", "operation": "recent"}}}}, nil
 	}
 	p.t.Errorf("unexpected research request: last=%q", last)
 	return finalize("意外的请求")
