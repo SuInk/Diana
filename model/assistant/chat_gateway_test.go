@@ -92,6 +92,16 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			want: "先说一句",
 		},
 		{
+			name: "plain text before message tags becomes its own bubbles",
+			in:   "Anthropic 和 OpenAI 发了联合声明\n\n翻译过来就是「联合声明」<message>两家对头突然联手，还挺少见的</message>",
+			want: "Anthropic 和 OpenAI 发了联合声明" + notificationSplitMarker + "翻译过来就是「联合声明」" + notificationSplitMarker + "两家对头突然联手，还挺少见的",
+		},
+		{
+			name: "message tag quoted in inline code beside prose stays literal",
+			in:   "要分条就写 `<message>一句</message>` 这样",
+			want: "要分条就写 `<message>一句</message>` 这样",
+		},
+		{
 			name: "silent tag between bubbles is dropped",
 			in:   "先说一句\n\n<silent/>\n\n再说一句",
 			want: "先说一句" + notificationSplitMarker + "再说一句",

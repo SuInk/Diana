@@ -69,6 +69,42 @@ func TestPluginFollowUpUsesExplicitChatSegmentation(t *testing.T) {
 	}
 }
 
+func TestPluginFollowUpNormalizesChatMarkup(t *testing.T) {
+	// 生产 2026-12-06：跟评模型照着主聊天写了 <message>，标记原样发进了群。
+	withFastSendTiming(t)
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"翻译过来就是「联合声明」<message>两家对头突然联手，还挺少见的</message>"}}
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
+
+	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "插件事实内容"})
+
+	waitForCondition(t, time.Second, func() bool { return len(channel.sentSnapshot()) == 2 })
+	sent := channel.sentSnapshot()
+	if len(sent) != 2 || sent[0].Text != "翻译过来就是「联合声明」" || sent[1].Text != "两家对头突然联手，还挺少见的" {
+		t.Fatalf("跟评没有去掉聊天标记：%#v", sent)
+	}
+}
+
+func TestPluginFollowUpStaysQuietOnSilentMarkup(t *testing.T) {
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"<silent reason=\"没什么好说\"/>"}}
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
+
+	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "插件事实内容"})
+
+	waitForCondition(t, time.Second, func() bool { return len(provider.requestsSnapshot()) > 0 })
+	time.Sleep(100 * time.Millisecond)
+	if sent := channel.sentSnapshot(); len(sent) != 0 {
+		t.Fatalf("静默标记不该发出任何消息：%#v", sent)
+	}
+}
+
 func TestPluginFollowUpUsesBilibiliVideoFramesAsFallback(t *testing.T) {
 	if _, err := exec.LookPath("ffmpeg"); err != nil {
 		t.Skip("ffmpeg is not installed")

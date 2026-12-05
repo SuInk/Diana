@@ -184,7 +184,7 @@ func followUpInstructionWithTools(notice, reference string, toolsAvailable bool,
 	return followUpInstructionWithUserRequest(notice, reference, "", toolsAvailable, configs...)
 }
 
-const followUpSenderRequestGuidance = "注意：上面「发送这条链接的用户同时对你说」来自触发本次解析的同一条消息，不属于历史里尚未回答的旧问题。若其中包含提问、点评要求或具体关注点，请结合刚刚发送的解析内容与附带媒体直接回应，不要略过；若只是平台分享自带的标题文案，则按常规自然跟评即可。"
+const followUpSenderRequestGuidance = "注意：上面「发送这条链接的用户同时对你说」来自触发本次解析的同一条消息，不属于历史里尚未回答的旧问题。若其中包含提问、点评要求或具体关注点，请结合刚刚发送的解析内容与附带媒体直接回应，不要略过；若只是平台分享自带的标题文案，则按常规自然跟评即可。若对方要你做一件具体的事（翻译、总结、解释、对比等），本轮就把这件事做完，篇幅按任务需要来，不受跟评短句的限制：解析内容只有标题或一句文案、正文在链接里时，有读网页工具就先读原文再做，翻译和总结针对原文正文，不要只处理标题；读不到就说明只拿到了什么。"
 
 func followUpInstructionWithUserRequest(notice, reference, userRequest string, toolsAvailable bool, configs ...BotConfig) string {
 	overrides := promptOverridesOf(configs)
@@ -439,6 +439,12 @@ func (r *Runtime) followUpCommentWithReference(ctx context.Context, kind followU
 	comment, err := r.generateFollowUpText(ctx, cfg, messages, registry)
 	if err != nil {
 		r.recordFollowUpFailure(ctx, kind, source, "generate", err)
+		return ""
+	}
+	// 跟评和主回复共用系统提示词与历史，模型会照着写 <message>/<reply>/<silent/> 等标记；
+	// 主回复的规范化原先不覆盖这里，标记曾原样发进群（生产 2026-12-06 04:07）。
+	comment = chatGatewayNormalizeReply(comment)
+	if comment == "" {
 		return ""
 	}
 	comment, err = r.prepareGeneratedReply(ctx, cfg, comment, source)
