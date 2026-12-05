@@ -58,7 +58,10 @@ func BrowserDependencies() []ResolverDependency {
 // WarmBrowserDependencies 在后台先探测一次，让第一次打开浏览器页或插件页时直接读缓存，
 // 不用现场等 Chrome 起两回。已经有缓存时什么都不做。
 func WarmBrowserDependencies() {
-	go BrowserDependencies()
+	go func() {
+		defer recoverGoroutinePanic("browser_dependencies_warm")
+		BrowserDependencies()
+	}()
 }
 
 // RefreshBrowserDependencies 重新探测浏览器。用户装完浏览器之后不必重启，
