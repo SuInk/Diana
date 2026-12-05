@@ -497,6 +497,14 @@
                   </label>
                   <span class="hint">开启后登录页可显示一次性验证码，主人私聊发给机器人即可登录；需当前机器人在线。</span>
                 </div>
+                <div class="field wide">
+                  <label class="switch">
+                    <input v-model="form.member_commands_enabled" type="checkbox" />
+                    <span class="track" aria-hidden="true"></span>
+                    <span class="switch-label">响应普通成员的指令</span>
+                  </label>
+                  <span class="hint">默认开启：普通成员能用 /status（裁剪版，不含模型配置名和其它会话的运行情况）、/recall、/bind 和 #diana 状态口令，其它管理指令回「权限不足」。关闭后普通成员发的这些指令一律当没看见：斜杠指令不回复、不进上下文，#diana 当普通聊天，适合让机器人装成真人。主人和管理员不受影响；群设置里可以按群单独开关。</span>
+                </div>
                 </template>
                 <div class="field wide">
                   <label class="switch">
@@ -5202,6 +5210,7 @@ function setForm(config: BotProfileConfig): void {
     error_persona_reply_enabled: config.error_persona_reply_enabled ?? false,
     recall_reply_auto_delete_enabled: config.recall_reply_auto_delete_enabled ?? false,
     recall_reply_auto_delete_delay_seconds: config.recall_reply_auto_delete_delay_seconds ?? defaultRecallReplyAutoDeleteDelaySeconds,
+    member_commands_enabled: config.member_commands_enabled ?? true,
     debug_mode_enabled: config.debug_mode_enabled ?? true,
     cross_group_memory_enabled: config.cross_group_memory_enabled ?? false,
     cross_platform_memory_enabled: config.cross_platform_memory_enabled ?? false,

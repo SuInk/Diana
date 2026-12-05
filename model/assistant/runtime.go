@@ -1968,6 +1968,9 @@ func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
 	if groupCfg.RecallReplyAutoDeleteEnabled != nil {
 		cfg.RecallReplyAutoDeleteEnabled = copyBoolPointer(groupCfg.RecallReplyAutoDeleteEnabled)
 	}
+	if groupCfg.MemberCommandsEnabled != nil {
+		cfg.MemberCommandsEnabled = copyBoolPointer(groupCfg.MemberCommandsEnabled)
+	}
 	overrideIfSet(&cfg.RecallReplyTTLSeconds, groupCfg.RecallReplyTTLSeconds)
 	if groupCfg.ReplyAccountSafetyAuditEnabled != nil {
 		// 群级开关是完整覆盖：主动和直接回复都服从它，覆盖机器人级的总开关。

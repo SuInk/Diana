@@ -1007,3 +1007,37 @@ func TestUpdateUserMemoryAndReplyUseMergedLinkedProfile(t *testing.T) {
 		t.Fatalf("chat prompt must not auto-inject portrait timezone Asia/Tokyo; got:\n%s", promptText)
 	}
 }
+
+// 关掉「响应普通成员的指令」后，普通成员的 /bind 当没看见；主人照旧能取码，群里泄露的验证码照常作废。
+func TestIdentityBindIgnoredWhenMemberCommandsDisabled(t *testing.T) {
+	disabled := false
+	r, channel, store := newIdentityLinkTestRuntime(t, func(_, tg *BotConfig) { tg.MemberCommandsEnabled = &disabled })
+	ctx := context.Background()
+
+	before := len(channel.sentSnapshot())
+	if !r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind")) {
+		t.Fatal("member /bind should be consumed")
+	}
+	if len(channel.sentSnapshot()) != before {
+		t.Fatalf("member /bind must not be answered: %+v", channel.sentSnapshot()[before:])
+	}
+
+	// QQ 机器人没关：主人照常取码。
+	r.handleIdentityBind(ctx, identityTestEvent("qq", PlatformOneBotV11, EventKindPrivate, identityTestQQOwner, "/bind"))
+	code := identityBindCodeFrom(t, lastIdentityReply(t, channel))
+
+	before = len(channel.sentSnapshot())
+	leaked := identityTestEvent("tg", PlatformTelegram, EventKindGroup, identityTestTGUser, "/bind@tg_bot "+code)
+	leaked.SelfUsername = "tg_bot"
+	if !r.handleIdentityBind(ctx, leaked) || len(channel.sentSnapshot()) != before {
+		t.Fatal("leaked group /bind from a member must be consumed silently")
+	}
+	// 重新打开开关后兑码：验证码已经作废，不能关联。
+	tg := r.profileConfig("tg")
+	tg.MemberCommandsEnabled = nil
+	r.SetProfiles(ProfileSet{Profiles: []BotConfig{r.profileConfig("qq"), tg}})
+	r.handleIdentityBind(ctx, identityTestEvent("tg", PlatformTelegram, EventKindPrivate, identityTestTGUser, "/bind "+code))
+	if rows, _ := store.ListIdentityLinks(ctx); len(rows) != 0 {
+		t.Fatalf("code leaked in a group must stay revoked, rows=%#v", rows)
+	}
+}
