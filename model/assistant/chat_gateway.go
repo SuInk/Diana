@@ -77,6 +77,9 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	} else {
 		rules.WriteString("- 一句话较长或需要分条发送时，可用空行分段，或用 <message>第一句</message><message>第二句</message> 分成多条消息。\n")
 	}
+	if replyReferenceMode(cfg) == ReplyDecorationAuto {
+		rules.WriteString("- 需要明确引用回复某条消息时（例如群里插话多或回应较早消息），可在回复开头（或某条 <message> 开头）加上 <reply id=\"消息ID\"/>；普通紧接着回话不需要引用。\n")
+	}
 	rules.WriteString("- 绝对不要调用 use_tool 来发送当前聊天的普通文字回复或作为「结束本轮/占位」动作；后台代理不会替你发送当前会话的普通消息，你想说的话直接输出正文即可。\n")
 	rules.WriteString("- 不想回复或决定保持沉默时，直接输出 <silent/>。\n")
 	if boolValue(cfg.PromptInjectPlaintextRules, true) {
@@ -207,24 +210,47 @@ func extractChatGatewayTaggedBubbles(text string, pattern *regexp.Regexp) ([]str
 	return parts, true
 }
 
-// chatGatewayNormalizeReply 将极简聊天模式下模型输出的 <message>...</message>（及误用旧协议
-// 产出的 <send>...</send> / 残留闭合标签）或普通非代码块文本中的空行分段转换为 Diana 统一的
-// 多气泡投递标记；普通单段文本原样保留。
+// prependChatGatewayQuote 若外层带有前置引用标记，将其挂在第一条气泡开头（除非第一条气泡已自带引用标记）。
+func prependChatGatewayQuote(parts []string, leadingQuoteID string) []string {
+	if leadingQuoteID == "" || len(parts) == 0 {
+		return parts
+	}
+	if _, _, hasQuote := consumeOutgoingReplyControl(parts[0]); hasQuote {
+		return parts
+	}
+	parts[0] = replyMarkerFor(leadingQuoteID) + parts[0]
+	return parts
+}
+
+// chatGatewayNormalizeReply 将极简聊天模式下模型输出的 <reply id="..."/>、
+// <message>...</message>（及误用旧协议产出的 <send>...</send> / 残留闭合标签）
+// 或普通非代码块文本中的空行分段转换为 Diana 统一的多气泡与引用投递标记；普通单段文本原样保留。
 func chatGatewayNormalizeReply(text string) string {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return ""
 	}
+	trimmed = strings.TrimSpace(normalizeDianaMarkup(trimmed))
+	leadingQuoteID := ""
+	if qid, rest, ok := consumeOutgoingReplyControl(trimmed); ok {
+		leadingQuoteID = strings.TrimSpace(qid)
+		trimmed = strings.TrimSpace(rest)
+		if trimmed == "" {
+			return ""
+		}
+	}
 	if parts, matched := extractChatGatewayTaggedBubbles(trimmed, chatGatewayMessageTagPattern); matched {
 		if len(parts) == 0 {
 			return ""
 		}
+		parts = prependChatGatewayQuote(parts, leadingQuoteID)
 		return strings.Join(parts, notificationSplitMarker)
 	}
 	if parts, matched := extractChatGatewayTaggedBubbles(trimmed, chatGatewaySendTagPattern); matched {
 		if len(parts) == 0 {
 			return ""
 		}
+		parts = prependChatGatewayQuote(parts, leadingQuoteID)
 		return strings.Join(parts, notificationSplitMarker)
 	}
 	cleaned := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(trimmed))
@@ -240,8 +266,12 @@ func chatGatewayNormalizeReply(text string) string {
 			}
 		}
 		if len(parts) > 1 {
+			parts = prependChatGatewayQuote(parts, leadingQuoteID)
 			return strings.Join(parts, notificationSplitMarker)
 		}
+	}
+	if leadingQuoteID != "" {
+		return replyMarkerFor(leadingQuoteID) + cleaned
 	}
 	return cleaned
 }

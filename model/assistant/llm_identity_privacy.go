@@ -122,7 +122,7 @@ var (
 	identityPrivacyLabelPattern  = regexp.MustCompile(`(?i)(?:QQ号|QQ群号|QQ|UIN)\s*[:：=为]?\s*([1-9][0-9]{4,13})`)
 	// 消息 ID 单独匹配：它允许负号，长度范围也和 QQ 号不同。
 	identityPrivacyMessageIDPattern   = regexp.MustCompile(`(?i)"([a-z0-9_]*message_ids?)"\s*:\s*(?:"(-?[0-9]{4,19})"|(-?[0-9]{4,19}))`)
-	identityPrivacyReplyMarkerPattern = regexp.MustCompile(`<diana-quote id="(-?[0-9]{4,19})"/>|\[回复:(-?[0-9]{4,19})\]`)
+	identityPrivacyReplyMarkerPattern = regexp.MustCompile(`<(?:diana-quote|reply) id="(-?[0-9]{4,19})"/>|\[回复:(-?[0-9]{4,19})\]`)
 	// 媒体索引、history_media 结果这类行写的是 message_id=<号>。只追加续接会把前几轮
 	// 的这些行原样带着走，短号（Telegram 六位递增 ID）不进全局名单，要是只靠本轮登记，
 	// 同一行这次是别名、下次是真号，前缀从那里断开，真号也发给了上游。

@@ -103,7 +103,7 @@ func pendingDianaMarkupTail(text string) bool {
 		return false
 	}
 	tail := strings.TrimLeft(text[start+1:], " \t/")
-	for _, prefix := range []string{"diana-", "at ", "quote "} {
+	for _, prefix := range []string{"diana-", "at ", "quote ", "reply "} {
 		if strings.HasPrefix(prefix, tail) || strings.HasPrefix(tail, prefix) {
 			return true
 		}
