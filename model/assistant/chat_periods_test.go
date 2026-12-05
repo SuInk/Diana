@@ -8,7 +8,7 @@ import "testing"
 func TestStripChatPeriods(t *testing.T) {
 	for _, tc := range []struct{ name, in, want string }{
 		{"行尾", "好的，我去看看。", "好的，我去看看"},
-		{"句中换空格", "不一定会扣他钱。关键看有没有揽收。", "不一定会扣他钱 关键看有没有揽收"},
+		{"句中换逗号", "不一定会扣他钱。关键看有没有揽收。", "不一定会扣他钱，关键看有没有揽收"},
 		{"分条标记前后", "晚到快一小时了。" + notificationSplitMarker + "先跟他说一声。", "晚到快一小时了" + notificationSplitMarker + "先跟他说一声"},
 		{"消息内换行", "第一句。" + notificationLineMarker + "第二句。", "第一句" + notificationLineMarker + "第二句"},
 		{"问号感叹号不动", "真的吗？太好了！", "真的吗？太好了！"},
@@ -29,7 +29,7 @@ func TestStripChatPeriods(t *testing.T) {
 // 去句号在切好每条之后：长度兜底照旧按句号断句，发出去的每条都不带句号。
 func TestSplitChatReplyDropsPeriodsAfterSplitting(t *testing.T) {
 	got := splitChatReply("先核对配置是否生效。然后查看服务启动日志。"+notificationSplitMarker+"最后确认端口是否被占用。", chatSplitLimits{})
-	want := []string{"先核对配置是否生效 然后查看服务启动日志", "最后确认端口是否被占用"}
+	want := []string{"先核对配置是否生效，然后查看服务启动日志", "最后确认端口是否被占用"}
 	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
 		t.Fatalf("splitChatReply = %q, want %q", got, want)
 	}

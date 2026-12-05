@@ -257,6 +257,8 @@ export interface BotProfileConfig extends SendRetrySettings {
   system_prompt?: string;
   /** 是否在内容与工具处理完成后单独整理最终回复口吻。 */
   reply_composer?: "maibot";
+  /** 极简纯文本聊天 + 单一 use_tool 后台工具代理模式；默认关闭。 */
+  chat_gateway_enabled?: boolean;
   /** 可选回复口吻；留空使用内置默认。 */
   maibot_reply_style?: string;
   /** 后端当前实际使用的内置回复口吻，只读，供编辑器展示和恢复。 */

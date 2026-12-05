@@ -780,9 +780,14 @@ type BotConfig struct {
 	ProactiveMessaging *ProactiveMessaging `json:"proactive_messaging,omitempty"`
 	// SystemPrompt 是这台机器人的 SOUL.md：她是谁、在乎什么、怎么说话。展开 {{name}} 后
 	// 放在系统提示词最前面。JSON 键名沿用 system_prompt，存量配置不用迁移。
-	SystemPrompt     string `json:"system_prompt,omitempty"`
-	ReplyComposer    string `json:"reply_composer,omitempty"`
-	MaiBotReplyStyle string `json:"maibot_reply_style,omitempty"`
+	SystemPrompt  string `json:"system_prompt,omitempty"`
+	ReplyComposer string `json:"reply_composer,omitempty"`
+	// ChatGatewayEnabled 开启极简纯文本聊天 + 单一 use_tool 后台工具代理模式：
+	// 主聊天模型只带人设与极简聊天规则、直接输出自然语言（零 send 工具/Agent 协议墙），
+	// 需要联网、查群聊、画图、提醒或平台动作时只调一个 use_tool 委派给后台完整工具代理。
+	// 默认关闭，保持原有直连 Agent 行为不变。
+	ChatGatewayEnabled *bool  `json:"chat_gateway_enabled,omitempty"`
+	MaiBotReplyStyle   string `json:"maibot_reply_style,omitempty"`
 	// ReplyFilterRules 是主人写的正则，命中的内容在发送前从回复里删掉，见 reply_filter.go。
 	// 不带 omitempty：nil 表示没设置过、补上默认规则，空列表表示主人清空了，要原样存住。
 	ReplyFilterRules []string `json:"reply_filter_rules"`
@@ -1588,6 +1593,7 @@ type ConfigPayload struct {
 	ProactiveMessaging             *ProactiveMessaging  `json:"proactive_messaging,omitempty"`
 	SystemPrompt                   string               `json:"system_prompt,omitempty"`
 	ReplyComposer                  string               `json:"reply_composer,omitempty"`
+	ChatGatewayEnabled             *bool                `json:"chat_gateway_enabled,omitempty"`
 	MaiBotReplyStyle               string               `json:"maibot_reply_style,omitempty"`
 	ReplyFilterRules               []string             `json:"reply_filter_rules"`
 	ReplySplitRules                []string             `json:"reply_split_rules"`
@@ -2285,6 +2291,7 @@ func DefaultBotConfig() BotConfig {
 	// 默认不开启机器人，避免首次启动服务就暴露 OneBot 连接面。
 	return BotConfig{
 		StickerReplyOrder:       StickerReplyOrderBefore,
+		ChatGatewayEnabled:      boolPointer(false),
 		ReplyFilterRules:        defaultReplyFilterRules(),
 		ReplySplitRules:         defaultReplySplitRules(),
 		Name:                    DefaultProfileName,
@@ -2422,6 +2429,9 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	}
 	if cfg.ReplyComposer != "maibot" {
 		cfg.ReplyComposer = ""
+	}
+	if cfg.ChatGatewayEnabled == nil {
+		cfg.ChatGatewayEnabled = boolPointer(false)
 	}
 	cfg.MaiBotReplyStyle = strings.TrimSpace(cfg.MaiBotReplyStyle)
 	if cfg.ReplySplitRules == nil {
@@ -2979,6 +2989,7 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		ProactiveMessaging:              cfg.ProactiveMessaging.Clone(),
 		SystemPrompt:                    cfg.SystemPrompt,
 		ReplyComposer:                   cfg.ReplyComposer,
+		ChatGatewayEnabled:              copyBoolPointer(cfg.ChatGatewayEnabled),
 		MaiBotReplyStyle:                cfg.MaiBotReplyStyle,
 		ReplyFilterRules:                cloneReplyFilterRules(cfg.ReplyFilterRules),
 		ReplySplitRules:                 cloneReplyFilterRules(cfg.ReplySplitRules),
@@ -3239,6 +3250,7 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		ProactiveMessaging:              payload.ProactiveMessaging.Clone(),
 		SystemPrompt:                    payload.SystemPrompt,
 		ReplyComposer:                   payload.ReplyComposer,
+		ChatGatewayEnabled:              copyBoolPointer(payload.ChatGatewayEnabled),
 		MaiBotReplyStyle:                payload.MaiBotReplyStyle,
 		ReplyFilterRules:                cloneReplyFilterRules(payload.ReplyFilterRules),
 		ReplySplitRules:                 cloneReplyFilterRules(payload.ReplySplitRules),
