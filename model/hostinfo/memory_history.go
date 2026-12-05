@@ -5,7 +5,6 @@ package hostinfo
 
 import (
 	"context"
-	"os"
 	"sync"
 	"time"
 
@@ -84,7 +83,7 @@ func StartMemoryHistory(ctx context.Context) {
 	go func() {
 		defer recoverMemoryHistoryPanic()
 		sample := func() {
-			if _, rss, err := ProcessUsage(os.Getpid()); err == nil && rss > 0 {
+			if rss, err := processRSS(); err == nil && rss > 0 {
 				processMemoryHistory.add(time.Now(), rss)
 			}
 		}

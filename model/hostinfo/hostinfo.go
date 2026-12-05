@@ -9,18 +9,18 @@
 package hostinfo
 
 import (
-	"bytes"
-	"context"
 	"fmt"
 	"math"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
 
-	"github.com/SuInk/diana/internal/procgroup"
+	"github.com/shirou/gopsutil/v4/cpu"
+	"github.com/shirou/gopsutil/v4/load"
+	"github.com/shirou/gopsutil/v4/mem"
+	"github.com/shirou/gopsutil/v4/process"
 )
 
 var processStartedAt = time.Now()
@@ -106,7 +106,7 @@ func Collect(now time.Time, storagePath string) Snapshot {
 		GoRoutines:           runtime.NumGoroutine(),
 		RuntimeVersion:       runtime.Version(),
 	}
-	if usage, err := TotalCPUUsagePercent(snapshot.CPUCores); err == nil {
+	if usage, err := totalCPUUsagePercent(); err == nil {
 		snapshot.CPUUsagePercent = usage
 	} else {
 		snapshot.MetricsUnavailable = err.Error()
@@ -120,7 +120,7 @@ func Collect(now time.Time, storagePath string) Snapshot {
 	} else if snapshot.MetricsUnavailable == "" {
 		snapshot.MetricsUnavailable = err.Error()
 	}
-	if procCPU, procMem, err := ProcessUsage(os.Getpid()); err == nil {
+	if procCPU, procMem, err := processUsage(); err == nil {
 		snapshot.ProcessCPUPercent = procCPU
 		snapshot.ProcessMemoryBytes = procMem
 	} else {
@@ -155,219 +155,116 @@ func Collect(now time.Time, storagePath string) Snapshot {
 
 // CPUModel 返回处理器型号，取不到时返回空串。
 func CPUModel() string {
-	switch runtime.GOOS {
-	case "darwin":
-		return CommandOutput("sysctl", "-n", "machdep.cpu.brand_string")
-	case "linux", "android":
-		data, err := os.ReadFile("/proc/cpuinfo")
-		if err != nil {
-			return ""
-		}
-		for _, line := range strings.Split(string(data), "\n") {
-			key, value, ok := strings.Cut(line, ":")
-			if ok && strings.EqualFold(strings.TrimSpace(key), "model name") {
-				return strings.TrimSpace(value)
-			}
+	infos, err := cpu.Info()
+	if err != nil {
+		return ""
+	}
+	for _, info := range infos {
+		if model := strings.TrimSpace(info.ModelName); model != "" {
+			return model
 		}
 	}
 	return ""
 }
 
-// TotalCPUUsagePercent 返回整机 CPU 占用（按核数归一）。
-func TotalCPUUsagePercent(cores int) (float64, error) {
-	if runtime.GOOS == "windows" {
-		return windowsTotalCPUUsagePercent()
+// totalCPUUsagePercent 返回整机 CPU 占用（0~100，已按核数归一）。不阻塞采样：
+// 取的是距上一次调用（首次为进程启动时 gopsutil 记下的基线）这段时间的平均值。
+func totalCPUUsagePercent() (float64, error) {
+	percents, err := cpu.Percent(0, false)
+	if err != nil {
+		return 0, fmt.Errorf("read cpu usage: %w", err)
 	}
-	if cores <= 0 {
-		cores = 1
+	if len(percents) == 0 {
+		return 0, fmt.Errorf("cpu usage unavailable")
 	}
-	output := CommandOutput("ps", "-A", "-o", "%cpu=")
-	if strings.TrimSpace(output) == "" {
-		return 0, fmt.Errorf("cpu usage command unavailable")
-	}
-	var total float64
-	for _, field := range strings.Fields(output) {
-		value, err := strconv.ParseFloat(strings.TrimSpace(field), 64)
-		if err == nil {
-			total += value
-		}
-	}
-	return ClampPercent(RoundPercent(total / float64(cores))), nil
+	return ClampPercent(RoundPercent(percents[0])), nil
 }
 
-// loadAverage 读 1/5/15 分钟平均负载。Windows 上没有这个概念。
+// loadAverage 读 1/5/15 分钟平均负载。Windows 没有这个概念，gopsutil 在那边是
+// 后台线程模拟出来的，不报。
 func loadAverage() []float64 {
-	data, err := os.ReadFile("/proc/loadavg")
-	if err != nil {
-		if runtime.GOOS == "darwin" {
-			return parseDarwinLoadAverage(CommandOutput("sysctl", "-n", "vm.loadavg"))
-		}
+	if runtime.GOOS == "windows" {
 		return nil
 	}
-	fields := strings.Fields(string(data))
-	if len(fields) < 3 {
+	avg, err := load.Avg()
+	if err != nil || avg == nil {
 		return nil
 	}
-	out := make([]float64, 0, 3)
-	for _, field := range fields[:3] {
-		value, err := strconv.ParseFloat(field, 64)
-		if err != nil {
-			return nil
-		}
-		out = append(out, value)
-	}
-	return out
+	return []float64{avg.Load1, avg.Load5, avg.Load15}
 }
 
-// parseDarwinLoadAverage 解析 `{ 1.20 1.30 1.40 }` 这种花括号包着的输出。
-func parseDarwinLoadAverage(raw string) []float64 {
-	fields := strings.Fields(strings.Trim(strings.TrimSpace(raw), "{}"))
-	if len(fields) < 3 {
-		return nil
-	}
-	out := make([]float64, 0, 3)
-	for _, field := range fields[:3] {
-		value, err := strconv.ParseFloat(field, 64)
-		if err != nil {
-			return nil
-		}
-		out = append(out, value)
-	}
-	return out
-}
-
-// MemoryUsage 返回整机内存总量与已用量。
+// MemoryUsage 返回整机内存总量与已用量。已用量统一按「总量 - 可用」算：Linux 的
+// 可用是 MemAvailable，macOS 是空闲加非活跃页，Windows 是可用物理内存。
 func MemoryUsage() (uint64, uint64, error) {
-	switch runtime.GOOS {
-	case "darwin":
-		total, err := darwinTotalMemory()
-		if err != nil {
-			return 0, 0, err
-		}
-		used, err := darwinUsedMemory()
-		if err != nil {
-			return total, 0, err
-		}
-		return total, used, nil
-	case "linux", "android":
-		return linuxMemoryUsage()
-	case "windows":
-		return windowsMemoryUsage()
-	default:
-		return 0, 0, fmt.Errorf("memory metrics unsupported on %s", runtime.GOOS)
-	}
-}
-
-func darwinTotalMemory() (uint64, error) {
-	output := CommandOutput("sysctl", "-n", "hw.memsize")
-	total, err := strconv.ParseUint(strings.TrimSpace(output), 10, 64)
+	stat, err := mem.VirtualMemory()
 	if err != nil {
-		return 0, fmt.Errorf("read total memory: %w", err)
+		return 0, 0, fmt.Errorf("read memory usage: %w", err)
 	}
-	return total, nil
+	if stat.Total == 0 {
+		return 0, 0, fmt.Errorf("memory total unavailable")
+	}
+	return stat.Total, stat.Total - min(stat.Available, stat.Total), nil
 }
 
-func darwinUsedMemory() (uint64, error) {
-	output := CommandOutput("vm_stat")
-	if strings.TrimSpace(output) == "" {
-		return 0, fmt.Errorf("vm_stat unavailable")
-	}
-	pageSize := uint64(4096)
-	var active, wired, compressed uint64
-	for _, line := range strings.Split(output, "\n") {
-		if strings.Contains(line, "page size of") {
-			for _, field := range strings.Fields(line) {
-				if value, err := strconv.ParseUint(field, 10, 64); err == nil && value > 0 {
-					pageSize = value
-					break
-				}
-			}
-			continue
-		}
-		key, rawValue, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
-		}
-		value, err := strconv.ParseUint(strings.Trim(strings.TrimSpace(rawValue), "."), 10, 64)
+// selfProcess 留着同一个 gopsutil 进程对象，CPU 占用才能按两次采样的差值算。
+// cpuBaselined 表示已经记过一次 CPU 基线。
+var selfProcess struct {
+	sync.Mutex
+	proc         *process.Process
+	cpuBaselined bool
+}
+
+// selfProcessLocked 取本进程的 gopsutil 句柄，调用方须持有 selfProcess 的锁。
+func selfProcessLocked() (*process.Process, error) {
+	if selfProcess.proc == nil {
+		proc, err := process.NewProcess(int32(os.Getpid()))
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("open process: %w", err)
 		}
-		switch strings.TrimSpace(key) {
-		case "Pages active":
-			active = value
-		case "Pages wired down":
-			wired = value
-		case "Pages occupied by compressor":
-			compressed = value
-		}
+		selfProcess.proc = proc
 	}
-	return (active + wired + compressed) * pageSize, nil
+	return selfProcess.proc, nil
 }
 
-func linuxMemoryUsage() (uint64, uint64, error) {
-	data, err := os.ReadFile("/proc/meminfo")
+// processUsage 返回本进程的 CPU 占用（单核为 100%，多核可以超过）和常驻内存。
+// 首次调用还没有上一次的采样，CPU 取进程启动以来的平均值。
+func processUsage() (float64, uint64, error) {
+	selfProcess.Lock()
+	defer selfProcess.Unlock()
+	proc, err := selfProcessLocked()
 	if err != nil {
 		return 0, 0, err
 	}
-	values := map[string]uint64{}
-	for _, line := range strings.Split(string(data), "\n") {
-		key, rawValue, ok := strings.Cut(line, ":")
-		if !ok {
-			continue
+	var cpuPercent float64
+	if !selfProcess.cpuBaselined {
+		if cpuPercent, err = proc.CPUPercent(); err != nil {
+			return 0, 0, fmt.Errorf("read process cpu: %w", err)
 		}
-		fields := strings.Fields(rawValue)
-		if len(fields) == 0 {
-			continue
-		}
-		value, err := strconv.ParseUint(fields[0], 10, 64)
-		if err == nil {
-			values[key] = value * 1024
-		}
+		_, _ = proc.Percent(0) // 记下基线，下一次起取区间平均
+		selfProcess.cpuBaselined = true
+	} else if cpuPercent, err = proc.Percent(0); err != nil {
+		return 0, 0, fmt.Errorf("read process cpu: %w", err)
 	}
-	total := values["MemTotal"]
-	available := values["MemAvailable"]
-	if total == 0 {
-		return 0, 0, fmt.Errorf("MemTotal unavailable")
+	memory, err := proc.MemoryInfo()
+	if err != nil {
+		return 0, 0, fmt.Errorf("read process memory: %w", err)
 	}
-	if available > total {
-		available = 0
-	}
-	return total, total - available, nil
+	return RoundPercent(cpuPercent), memory.RSS, nil
 }
 
-// ProcessUsage 返回指定进程的 CPU 占用和常驻内存。
-func ProcessUsage(pid int) (float64, uint64, error) {
-	output := CommandOutput("ps", "-p", strconv.Itoa(pid), "-o", "%cpu=,rss=")
-	fields := strings.Fields(output)
-	if len(fields) < 2 {
-		return 0, 0, fmt.Errorf("process usage unavailable")
-	}
-	cpu, err := strconv.ParseFloat(fields[0], 64)
+// processRSS 只读本进程常驻内存，不动 CPU 采样的基线。
+func processRSS() (uint64, error) {
+	selfProcess.Lock()
+	defer selfProcess.Unlock()
+	proc, err := selfProcessLocked()
 	if err != nil {
-		return 0, 0, err
+		return 0, err
 	}
-	rssKB, err := strconv.ParseUint(fields[1], 10, 64)
+	memory, err := proc.MemoryInfo()
 	if err != nil {
-		return 0, 0, err
+		return 0, fmt.Errorf("read process memory: %w", err)
 	}
-	return RoundPercent(cpu), rssKB * 1024, nil
-}
-
-// commandOutputTimeout 是查询主机信息的命令的上限。sysctl、ps、vm_stat 平时几毫秒
-// 就返回；系统卡住时不能让状态页的请求陪着一直等。
-const commandOutputTimeout = 5 * time.Second
-
-// CommandOutput 跑一条命令并返回它的标准输出，失败或超时时返回空串。
-func CommandOutput(name string, args ...string) string {
-	ctx, cancel := context.WithTimeout(context.Background(), commandOutputTimeout)
-	defer cancel()
-	cmd := procgroup.CommandContext(ctx, name, args...)
-	var stdout bytes.Buffer
-	cmd.Stdout = &stdout
-	if err := cmd.Run(); err != nil {
-		return ""
-	}
-	return strings.TrimSpace(stdout.String())
+	return memory.RSS, nil
 }
 
 // RoundPercent 保留两位小数，并把 NaN/Inf 归零。
@@ -401,7 +298,7 @@ var snapshotCache = struct {
 	byPath map[string]cachedSnapshot
 }{byPath: map[string]cachedSnapshot{}}
 
-// Cached 是 Collect 的带缓存版本。采样要跑 ps、读 sysfs，几秒内重复问是常态
+// Cached 是 Collect 的带缓存版本。采样要读 /proc、sysfs，几秒内重复问是常态
 // （总览页在推送，机器人也可能连问两句），没必要每次都真采。
 func Cached(now time.Time, storagePath string) Snapshot {
 	if now.IsZero() {
