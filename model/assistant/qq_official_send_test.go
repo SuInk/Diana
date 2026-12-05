@@ -41,6 +41,12 @@ type qqFakeAPI struct {
 	rejectExtras bool
 	// rejectWakeup 让带 is_wakeup 的消息回 40034123，模拟不支持互动召回。
 	rejectWakeup bool
+	// rejectProactive 让不带 msg_id/event_id/is_wakeup 的普通主动消息回 40034105。
+	rejectProactive bool
+	// rejectPassiveCode 让带 msg_id/event_id 的被动回复返回指定错误码（如 40034005/40034031/40034128）。
+	rejectPassiveCode int
+	// rejectReference 让带 message_reference 的消息被拒收。
+	rejectReference bool
 	// rejectGallery 让带 mqqapi 图集节点的消息被拒收，和生产实测的回包一致。
 	rejectGallery bool
 	// material 是素材管理接口的假实现，见 qq_official_material_test.go。
@@ -107,10 +113,32 @@ func newQQFakeAPI(t *testing.T) *qqFakeAPI {
 				_ = json.NewEncoder(w).Encode(map[string]any{"message": "图片转存失败", "code": 40035009})
 				return
 			}
-			if _, wakeup := body["is_wakeup"]; api.rejectWakeup && wakeup {
+			_, hasMsgID := body["msg_id"]
+			_, hasEventID := body["event_id"]
+			_, hasWakeup := body["is_wakeup"]
+			if api.rejectPassiveCode != 0 && (hasMsgID || hasEventID) {
+				code := api.rejectPassiveCode
+				api.mu.Unlock()
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "回复消息msg_id已过期", "code": code, "err_code": code})
+				return
+			}
+			if api.rejectProactive && !hasMsgID && !hasEventID && !hasWakeup {
+				api.mu.Unlock()
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "主动消息失败, 无权限", "code": 40034105, "err_code": 40034105})
+				return
+			}
+			if api.rejectWakeup && hasWakeup {
 				api.mu.Unlock()
 				w.WriteHeader(http.StatusBadRequest)
 				_ = json.NewEncoder(w).Encode(map[string]any{"message": "不支持召回", "code": 40034123})
+				return
+			}
+			if _, hasRef := body["message_reference"]; api.rejectReference && hasRef {
+				api.mu.Unlock()
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"message": "引用消息无效", "code": 40034099})
 				return
 			}
 			if (api.rejectMarkdown && body["msg_type"] == float64(2)) || (api.rejectKeyboard && hasKeyboard) || (api.rejectKeyboardStyle && qqFakeKeyboardStyled(body)) || (api.rejectExtras && qqFakeHasExtras(body)) {
@@ -266,7 +294,7 @@ func TestQQOfficialSendsTextThenImageWithConsecutiveSeq(t *testing.T) {
 	channel := api.channel()
 	png := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 	result, err := channel.SendWithResult(context.Background(), OutgoingMessage{
-		GroupID: "G", Text: "看图", ImageURLs: []string{png}, ReplyMessageID: "in1",
+		GroupID: "G", Text: "看图", ImageURLs: []string{png}, PassiveReplyMessageID: "in1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -316,11 +344,11 @@ func TestQQOfficialSendsVideoAfterTextAndCover(t *testing.T) {
 	}
 	png := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
 	result, err := channel.SendWithResult(context.Background(), OutgoingMessage{
-		GroupID:        "G",
-		Text:           "[Bilibili] 标题",
-		ImageURLs:      []string{png},
-		VideoURLs:      []string{video},
-		ReplyMessageID: "in1",
+		GroupID:               "G",
+		Text:                  "[Bilibili] 标题",
+		ImageURLs:             []string{png},
+		VideoURLs:             []string{video},
+		PassiveReplyMessageID: "in1",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -402,9 +430,9 @@ func TestQQOfficialRetriesDedupRejectionWithNextSeq(t *testing.T) {
 	api.dedup = 1
 	channel := api.channel()
 	if _, err := channel.SendWithResult(context.Background(), OutgoingMessage{
-		GroupID:        "G",
-		Text:           "看视频",
-		ReplyMessageID: "in1",
+		GroupID:               "G",
+		Text:                  "看视频",
+		PassiveReplyMessageID: "in1",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -524,7 +552,7 @@ func TestQQOfficialGuildMessageOmitsOutboundQuote(t *testing.T) {
 func TestQQOfficialSendsMarkdownAsNativeMarkdown(t *testing.T) {
 	api := newQQFakeAPI(t)
 	channel := api.channel()
-	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: "**结论**\n- 用 `go test`\n- 再看日志", ReplyMessageID: "in1"}); err != nil {
+	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: "**结论**\n- 用 `go test`\n- 再看日志", PassiveReplyMessageID: "in1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(api.messages) != 1 {
@@ -541,7 +569,7 @@ func TestQQOfficialSendsMarkdownAsNativeMarkdown(t *testing.T) {
 func TestQQOfficialKeepsPlainTextAsMsgType0(t *testing.T) {
 	api := newQQFakeAPI(t)
 	channel := api.channel()
-	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: "在呢，刚看到", ReplyMessageID: "in1"}); err != nil {
+	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: "在呢，刚看到", PassiveReplyMessageID: "in1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(api.messages) != 1 || api.messages[0]["msg_type"].(float64) != 0 || api.messages[0]["content"] != "在呢，刚看到" {
@@ -554,7 +582,7 @@ func TestQQOfficialFallsBackToPlainWhenMarkdownRejected(t *testing.T) {
 	api := newQQFakeAPI(t)
 	api.rejectMarkdown = true
 	channel := api.channel()
-	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: "**结论**：可以", ReplyMessageID: "in1"}); err != nil {
+	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: "**结论**：可以", PassiveReplyMessageID: "in1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(api.messagePosts) != 2 || len(api.messages) != 1 {
@@ -572,7 +600,7 @@ func TestQQOfficialGroupMentionUsesNativeAtTag(t *testing.T) {
 	api := newQQFakeAPI(t)
 	channel := api.channel()
 	const openid = "0A1B2C3D4E5F60718293A4B5C6D7E8F9"
-	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: mentionMarkerFor(openid) + " 撤回挺稳的\n下次再说", ReplyMessageID: "in1"}); err != nil {
+	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: mentionMarkerFor(openid) + " 撤回挺稳的\n下次再说", PassiveReplyMessageID: "in1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(api.messages) != 1 {
@@ -593,7 +621,7 @@ func TestQQOfficialMentionPlainFallbackHidesOpenID(t *testing.T) {
 	channel := api.channel()
 	const known, unknown = "0A1B2C3D4E5F60718293A4B5C6D7E8F9", "F9E8D7C6B5A4938271605F4E3D2C1B0A"
 	text := mentionMarkerFor(unknown) + " 撤回挺稳的，" + mentionMarkerFor(known) + " 也看看"
-	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: text, MentionNames: map[string]string{known: "Winter"}, ReplyMessageID: "in1"}); err != nil {
+	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: text, MentionNames: map[string]string{known: "Winter"}, PassiveReplyMessageID: "in1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(api.messages) != 1 || api.messages[0]["msg_type"].(float64) != 0 || api.messages[0]["content"] != "撤回挺稳的，@Winter 也看看" {
@@ -647,7 +675,7 @@ func TestQQOfficialSendsVoiceAudio(t *testing.T) {
 	if err := os.WriteFile(audio, append([]byte("RIFF\x00\x00\x00\x00WAVEfmt "), make([]byte, 4096)...), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := channel.SendWithResult(context.Background(), OutgoingMessage{UserID: "U", AudioURLs: []string{audio}, ReplyMessageID: "in1"}); err != nil {
+	if _, err := channel.SendWithResult(context.Background(), OutgoingMessage{UserID: "U", AudioURLs: []string{audio}, PassiveReplyMessageID: "in1"}); err != nil {
 		t.Fatal(err)
 	}
 	if len(api.messages) != 1 || len(api.prepares) != 1 {
@@ -681,6 +709,161 @@ func TestQQOfficialRepliesToInteractionWithEventID(t *testing.T) {
 	}
 	if _, has := sent["msg_id"]; has {
 		t.Fatalf("message = %#v, must not carry msg_id", sent)
+	}
+}
+
+// 定时推送（如 GitHub 仓库订阅）带 PR/Issue 引用锚点 ReplyMessageID、但无入站触发
+// PassiveReplyMessageID 时，必须按主动消息发送，绝不把旧锚点当成被动回复 msg_id。
+func TestQQOfficialProactiveWithAnchorReplyIDDoesNotSendMsgID(t *testing.T) {
+	api := newQQFakeAPI(t)
+	channel := api.channel()
+	// 场景 1：旧锚点已不在内存索引里（如重启或超过 24 小时），群推送应直发主动消息且不带 msg_id/msg_seq/message_reference。
+	if _, err := channel.SendWithResult(context.Background(), OutgoingMessage{
+		GroupID: "G", Text: "GitHub 动态：PR #19 已合并",
+		ReplyMessageID: "ROBOT1.0_old_anchor",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 场景 2：旧锚点仍在内存索引里，群推送仍走主动消息（不带 msg_id/msg_seq），同时保留 message_reference 引用卡片。
+	channel.refs.recordOutbound("REFIDX_anchor", "ROBOT1.0_recent_anchor", "bot", time.Now())
+	if _, err := channel.SendWithResult(context.Background(), OutgoingMessage{
+		GroupID: "G", Text: "GitHub 动态：PR #20 已合并",
+		ReplyMessageID: "ROBOT1.0_recent_anchor",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 场景 3：单聊主动推送带引用锚点时，也不得带 msg_id/msg_seq。
+	if _, err := channel.SendWithResult(context.Background(), OutgoingMessage{
+		UserID: "U", Text: "GitHub 动态：PR #21 已合并",
+		ReplyMessageID: "ROBOT1.0_old_anchor",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.messages) != 3 {
+		t.Fatalf("messages = %#v, want 3", api.messages)
+	}
+	for i, sent := range api.messages {
+		if _, has := sent["msg_id"]; has {
+			t.Fatalf("msg[%d] unexpectedly carried msg_id: %#v", i, sent)
+		}
+		if _, has := sent["msg_seq"]; has {
+			t.Fatalf("msg[%d] unexpectedly carried msg_seq: %#v", i, sent)
+		}
+	}
+	if _, has := api.messages[0]["message_reference"]; has {
+		t.Fatalf("msg[0] should omit unindexed reference: %#v", api.messages[0])
+	}
+	ref, _ := api.messages[1]["message_reference"].(map[string]any)
+	if ref["message_id"] != "REFIDX_anchor" {
+		t.Fatalf("msg[1] message_reference = %#v, want REFIDX_anchor", api.messages[1]["message_reference"])
+	}
+}
+
+// 带 message_reference 发送被平台拒收时，去掉引用重发一次保住正文与 Markdown。
+func TestQQOfficialRetriesWithoutReferenceWhenReferenceRejected(t *testing.T) {
+	api := newQQFakeAPI(t)
+	api.rejectReference = true
+	channel := api.channel()
+	channel.refs.recordOutbound("REFIDX_anchor", "ROBOT1.0_anchor", "bot", time.Now())
+	if _, err := channel.SendWithResult(context.Background(), OutgoingMessage{
+		GroupID: "G", Text: "**GitHub 动态**：PR #19 已合并",
+		ReplyMessageID: "ROBOT1.0_anchor",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.messagePosts) != 2 || len(api.messages) != 1 {
+		t.Fatalf("posts = %#v messages = %#v", api.messagePosts, api.messages)
+	}
+	sent := api.messages[0]
+	if _, has := sent["message_reference"]; has || sent["msg_type"] != float64(2) {
+		t.Fatalf("retried message = %#v, want markdown without message_reference", sent)
+	}
+}
+
+// 策略 B1：群聊/单聊被动回复遇到 40034005/40034031/40034128 过期或超限时，
+// 摘掉 msg_id/msg_seq 改试一次普通主动消息（单聊不消耗 is_wakeup）；主动被拒即终止，频道不降级。
+func TestQQOfficialPassiveExpiredFallsBackToProactive(t *testing.T) {
+	for _, code := range []int{40034005, 40034031, 40034128} {
+		// 群聊被动过期 → 降级普通主动消息成功
+		api := newQQFakeAPI(t)
+		api.rejectPassiveCode = code
+		if _, err := api.channel().SendWithResult(context.Background(), OutgoingMessage{
+			GroupID: "G", Text: "久等了", PassiveReplyMessageID: "ROBOT1.0_expired",
+		}); err != nil {
+			t.Fatalf("code %d group fallback failed: %v", code, err)
+		}
+		if len(api.messagePosts) != 2 || len(api.messages) != 1 {
+			t.Fatalf("code %d posts = %#v", code, api.messagePosts)
+		}
+		if api.messagePosts[0]["msg_id"] != "ROBOT1.0_expired" {
+			t.Fatalf("code %d first post = %#v", code, api.messagePosts[0])
+		}
+		if _, has := api.messages[0]["msg_id"]; has {
+			t.Fatalf("code %d fallback carried msg_id: %#v", code, api.messages[0])
+		}
+		if _, has := api.messages[0]["msg_seq"]; has {
+			t.Fatalf("code %d fallback carried msg_seq: %#v", code, api.messages[0])
+		}
+
+		// 单聊被动过期 → 降级普通主动消息，不消耗 is_wakeup
+		api = newQQFakeAPI(t)
+		api.rejectPassiveCode = code
+		if _, err := api.channel().SendWithResult(context.Background(), OutgoingMessage{
+			UserID: "U", Text: "久等了", PassiveReplyMessageID: "ROBOT1.0_expired",
+		}); err != nil {
+			t.Fatalf("code %d c2c fallback failed: %v", code, err)
+		}
+		if len(api.messagePosts) != 2 || len(api.messages) != 1 {
+			t.Fatalf("code %d c2c posts = %#v", code, api.messagePosts)
+		}
+		if _, has := api.messages[0]["is_wakeup"]; has {
+			t.Fatalf("code %d passive fallback must not consume is_wakeup: %#v", code, api.messages[0])
+		}
+	}
+
+	// 群主关闭了主动消息：被动过期后试发 1 次主动被 40034105 拒收，立即失败且不再触发按钮/Markdown 格式降级。
+	api := newQQFakeAPI(t)
+	api.rejectPassiveCode = 40034005
+	api.rejectProactive = true
+	err := api.channel().Send(context.Background(), OutgoingMessage{
+		GroupID: "G", Text: "**结论**：完成", PassiveReplyMessageID: "ROBOT1.0_expired",
+		Buttons: [][]OutgoingButton{{{Label: "继续", Data: "继续"}}},
+	})
+	if err == nil || !strings.Contains(err.Error(), "40034105") {
+		t.Fatalf("err = %v, want 40034105", err)
+	}
+	if len(api.messagePosts) != 2 {
+		t.Fatalf("posts = %d (%#v), want exactly 1 passive + 1 proactive without format retries", len(api.messagePosts), api.messagePosts)
+	}
+
+	// 频道消息被动过期不降级主动。
+	api = newQQFakeAPI(t)
+	api.rejectPassiveCode = 40034005
+	if err := api.channel().Send(context.Background(), OutgoingMessage{
+		GroupID: "C", PlatformScope: "qq_guild", Text: "频道回复", PassiveReplyMessageID: "ROBOT1.0_expired",
+	}); err == nil || !strings.Contains(err.Error(), "40034005") {
+		t.Fatalf("guild err = %v, want 40034005", err)
+	}
+	if len(api.messagePosts) != 1 {
+		t.Fatalf("guild posts = %#v, must not fall back to proactive", api.messagePosts)
+	}
+}
+
+// 同一次 SendWithResult 里文本触发被动过期降级成主动后，后续富媒体直接按主动消息发，不再重复撞过期 msg_id。
+func TestQQOfficialPassiveExpiredDoesNotReuseExpiredIDOnSubsequentMedia(t *testing.T) {
+	api := newQQFakeAPI(t)
+	api.rejectPassiveCode = 40034005
+	png := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg=="
+	if _, err := api.channel().SendWithResult(context.Background(), OutgoingMessage{
+		GroupID: "G", Text: "看图", ImageURLs: []string{png}, PassiveReplyMessageID: "ROBOT1.0_expired",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.messagePosts) != 3 || len(api.messages) != 2 {
+		t.Fatalf("posts = %#v messages = %#v, want 1 expired text + 1 proactive text + 1 proactive image", api.messagePosts, api.messages)
+	}
+	if _, has := api.messagePosts[2]["msg_id"]; has {
+		t.Fatalf("image post reused expired msg_id: %#v", api.messagePosts[2])
 	}
 }
 

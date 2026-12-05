@@ -39,7 +39,7 @@ func TestQQOfficialGalleryMarkdown(t *testing.T) {
 func TestQQOfficialSendsPublicImagesAsGallery(t *testing.T) {
 	api := newQQFakeAPI(t)
 	if err := api.channel().Send(context.Background(), OutgoingMessage{
-		GroupID: "G", ImageURLs: []string{"https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"}, ReplyMessageID: "in1",
+		GroupID: "G", ImageURLs: []string{"https://cdn.example.com/a.jpg", "https://cdn.example.com/b.jpg"}, PassiveReplyMessageID: "in1",
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,7 @@ func TestQQOfficialStopsTryingGalleryAfterRefusal(t *testing.T) {
 	// .invalid 解析不了，逐张上传会立刻失败；这里只看图集还发不发。
 	images := []string{"https://cdn.example.invalid/a.jpg", "https://cdn.example.invalid/b.jpg"}
 	for range 2 {
-		_ = channel.Send(context.Background(), OutgoingMessage{GroupID: "G", ImageURLs: images, ReplyMessageID: "in1"})
+		_ = channel.Send(context.Background(), OutgoingMessage{GroupID: "G", ImageURLs: images, PassiveReplyMessageID: "in1"})
 	}
 	galleries := 0
 	for _, post := range api.messagePosts {
