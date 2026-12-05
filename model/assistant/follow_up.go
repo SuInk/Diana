@@ -184,7 +184,7 @@ func followUpInstructionWithTools(notice, reference string, toolsAvailable bool,
 	return followUpInstructionWithUserRequest(notice, reference, "", toolsAvailable, configs...)
 }
 
-const followUpSenderRequestGuidance = "注意：上面「发送这条链接的用户同时对你说」来自触发本次解析的同一条消息，不属于历史里尚未回答的旧问题。若其中包含提问、点评要求或具体关注点，请结合刚刚发送的解析内容与附带媒体直接回应，不要略过；若只是平台分享自带的标题文案，则按常规自然跟评即可。若对方要你做一件具体的事（翻译、总结、解释、对比等），本轮就把这件事做完，篇幅按任务需要来，不受跟评短句的限制：解析内容只有标题或一句文案、正文在链接里时，有读网页工具就先读原文再做，翻译和总结针对原文正文，不要只处理标题；读不到就说明只拿到了什么。"
+const followUpSenderRequestGuidance = "注意：上面「发送这条链接的用户同时对你说」来自触发本次解析的同一条消息，不属于历史里尚未回答的旧问题。若其中包含提问、点评要求或具体关注点，请结合刚刚发送的解析内容与附带媒体直接回应，不要略过；若只是平台分享自带的标题文案，则按常规自然跟评即可。若对方要你做一件具体的事（翻译、总结、解释、对比等），本轮就把这件事做完，篇幅按任务需要来，不受跟评短句的限制。解析内容只有标题、一句文案或一个链接时，标题不算正文：有读网页工具就必须先读链接里的原文，读完再回复，翻译和总结都针对原文正文，不要只翻译标题就结束；读不到就说明只拿到了标题。"
 
 func followUpInstructionWithUserRequest(notice, reference, userRequest string, toolsAvailable bool, configs ...BotConfig) string {
 	overrides := promptOverridesOf(configs)
