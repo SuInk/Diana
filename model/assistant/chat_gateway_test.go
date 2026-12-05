@@ -188,10 +188,16 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "use_tool") {
 		t.Fatalf("head missing use_tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"Rules:", "send(...)", "never call use_tool to send a regular chat reply", `<reply id="MSG_ID"/>`, "<silent/>"} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "natural conversational prose", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call use_tool to send a regular chat reply", `<reply id="MSG_ID"/>`, "<silent/>"} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
+	}
+	crossCfg := cfg
+	crossCfg.CrossGroupMemoryEnabled = boolPointer(true)
+	headCross, _ := rt.chatGatewaySystemPromptParts(eventA, nil, crossCfg, RelationshipPolicy{})
+	if !strings.Contains(headCross, `scope="all_groups"`) {
+		t.Fatalf("cross-group enabled chat gateway head should mention scope=\"all_groups\": %q", headCross)
 	}
 	_, tailA := rt.chatGatewaySystemPromptParts(eventA, nil, cfg, RelationshipPolicy{})
 	if strings.Contains(tailA, "【当前心情】") {
