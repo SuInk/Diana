@@ -45,7 +45,7 @@ export function unusedPersonaName(name: string, personas: Persona[]): string {
 /** 导出文件名。人设名可能带 / \ : 这类非法字符，只挑掉这几个，中文保留。 */
 export function soulFileName(name: string): string {
   const slug = (name ?? "").replace(/[\\/:*?"<>|\u0000-\u001f]/g, "").trim();
-  return `${slug || "SOUL"}.md`;
+  return `${slug || "人设"}.md`;
 }
 
 /** 新建人设的默认标题；存库时按库里已有的名字去重。 */

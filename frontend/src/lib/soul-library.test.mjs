@@ -27,7 +27,7 @@ test("unusedPersonaName appends copy suffixes within 40 chars", () => {
 test("soulLength counts code points and soulFileName strips unsafe characters", () => {
   assert.equal(soulLength("嘉然😀"), 3);
   assert.equal(soulFileName("a/b:嘉然"), "ab嘉然.md");
-  assert.equal(soulFileName("  "), "SOUL.md");
+  assert.equal(soulFileName("  "), "人设.md");
 });
 
 test("blankSoul starts with the given heading so storing picks it up as the name", () => {

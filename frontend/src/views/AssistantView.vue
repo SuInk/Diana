@@ -1628,7 +1628,7 @@
                 <h2>回复口吻</h2>
                 <span class="card-sub">单独控制最后怎么说，不改变回答内容</span>
               </div>
-              <span class="badge" :class="form.reply_composer === 'maibot' ? 'accent' : ''">{{ form.reply_composer === "maibot" ? "已启用" : "跟随 SOUL.md" }}</span>
+              <span class="badge" :class="form.reply_composer === 'maibot' ? 'accent' : ''">{{ form.reply_composer === "maibot" ? "已启用" : "跟随人设" }}</span>
             </div>
             <div class="card-body form-grid">
               <div class="field wide">
@@ -5418,7 +5418,7 @@ async function runPersonaGenerate(): Promise<void> {
     });
     const persona = result.persona?.trim();
     if (!persona) {
-      toastError("模型没有返回可用的 SOUL.md");
+      toastError("模型没有返回可用的人设");
       return;
     }
     // 走编辑器的 replace：它记下上一版，「撤销」和手动换人设是同一个按钮。
@@ -5426,7 +5426,7 @@ async function runPersonaGenerate(): Promise<void> {
     else form.value.system_prompt = persona;
     personaComposerOpen.value = false;
     personaDraft.value = "";
-    toastSuccess("SOUL.md 已写好，确认后记得保存配置");
+    toastSuccess("人设已写好，确认后记得保存配置");
   } catch (error) {
     toastError(error instanceof Error ? error.message : "生成失败");
   } finally {

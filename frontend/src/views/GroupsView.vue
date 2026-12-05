@@ -171,7 +171,7 @@
               <Users :size="12" aria-hidden="true" />
               {{ group.member_count }}<template v-if="group.max_member_count"> / {{ group.max_member_count }}</template>
             </span>
-            <span v-if="group.configured && group.system_prompt" class="badge">专属 SOUL.md</span>
+            <span v-if="group.configured && group.system_prompt" class="badge">专属人设</span>
             <span v-if="group.configured && group.participation" class="badge accent">{{ participationSummary(group.participation) }}</span>
             <span v-if="group.configured && overrideCount(group) > 0" class="badge">插件覆盖 {{ overrideCount(group) }}</span>
             <span v-if="group.configured && (group.welcome_enabled ?? botFor(group)?.welcome_enabled)" class="badge">入群欢迎</span>
@@ -338,7 +338,7 @@
           <span class="hint">默认跟随机器人。选了之后本群优先用这个模型，它不可用时仍按机器人原来的顺序换别的。</span>
         </div>
         <div class="field wide">
-          <label for="group-persona-source">本群 SOUL.md</label>
+          <label for="group-persona-source">本群人设</label>
           <AppSelect
             id="group-persona-source"
             :model-value="personaSource"
@@ -353,10 +353,10 @@
             spellcheck="false"
             :placeholder="personaPlaceholder"
           ></textarea>
-          <span v-if="personaSource === 'custom'" class="hint">整份替换{{ inheritedPersonaOwner }}的 SOUL.md，只在本群生效；改机器人的人设不影响本群。</span>
-          <span v-else class="hint">本群一直跟着{{ inheritedPersonaOwner }}走，改机器人的 SOUL.md 时本群也跟着变。</span>
+          <span v-if="personaSource === 'custom'" class="hint">整份替换{{ inheritedPersonaOwner }}的人设，只在本群生效；改机器人的人设不影响本群。</span>
+          <span v-else class="hint">本群一直跟着{{ inheritedPersonaOwner }}走，改机器人的人设时本群也跟着变。</span>
           <details v-if="inheritedPersona" class="inherited-persona">
-            <summary>{{ inheritedPersonaOwner }}当前的 SOUL.md</summary>
+            <summary>{{ inheritedPersonaOwner }}当前的人设</summary>
             <p>{{ inheritedPersona }}</p>
           </details>
         </div>
