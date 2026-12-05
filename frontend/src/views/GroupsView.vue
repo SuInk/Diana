@@ -181,6 +181,7 @@
             <span v-if="group.configured && (group.recall_reply_auto_delete_enabled ?? botFor(group)?.recall_reply_auto_delete_enabled)" class="badge">
               撤回回复保留 {{ group.recall_reply_auto_delete_delay_seconds || botFor(group)?.recall_reply_auto_delete_delay_seconds || defaultRecallReplyAutoDeleteDelaySeconds }} 秒
             </span>
+            <span v-if="group.configured && group.status_command_member_enabled === false" class="badge">本群成员不能用 /status</span>
             <span v-if="group.configured && group.reply_account_safety_audit_enabled === false" class="badge">本群关闭安全审核</span>
             <span v-else-if="group.configured && group.reply_account_safety_audit_enabled === true" class="badge accent">本群开启安全审核</span>
             <span v-if="group.configured && blockedUserCount(group) > 0" class="badge">屏蔽 {{ blockedUserCount(group) }} 人</span>
@@ -607,6 +608,16 @@
           />
           <span class="hint">关闭时，查看撤回记录产生的回复会一直保留。</span>
         </div>
+        <div class="field wide">
+          <label for="group-status-member">本群普通成员使用 /status</label>
+          <AppSelect
+            id="group-status-member"
+            :model-value="switchValue(editing.status_command_member_enabled)"
+            :options="groupStatusMemberOptions"
+            @update:model-value="(value) => { if (editing) editing.status_command_member_enabled = fromSwitchValue(value); }"
+          />
+          <span class="hint">关闭后本群普通成员发 /status 会收到权限不足；主人和管理员始终可用。</span>
+        </div>
         <div v-if="effectiveRecallDelete" class="field">
           <label for="group-recall-delete-delay">回复保留时间（秒）</label>
           <input
@@ -842,6 +853,7 @@ const groupProactiveOptions = computed(() => {
   return followSwitchOptions(inherited);
 });
 const groupRecallDeleteOptions = computed(() => followSwitchOptions(inheritedBot.value?.recall_reply_auto_delete_enabled ?? false));
+const groupStatusMemberOptions = computed(() => followSwitchOptions(inheritedBot.value?.status_command_member_enabled ?? true));
 const effectiveWelcomeEnabled = computed(() => editing.value?.welcome_enabled ?? inheritedBot.value?.welcome_enabled ?? false);
 const effectiveWelcomeMode = computed(() => editing.value?.welcome_mode || inheritedBot.value?.welcome_mode || "");
 const effectiveRecallDelete = computed(() => editing.value?.recall_reply_auto_delete_enabled ?? inheritedBot.value?.recall_reply_auto_delete_enabled ?? false);

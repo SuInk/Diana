@@ -401,6 +401,8 @@ export interface BotProfileConfig extends SendRetrySettings {
   forward_reply_chunk_threshold?: number;
   recall_reply_auto_delete_enabled?: boolean;
   recall_reply_auto_delete_delay_seconds?: number;
+  /** 普通成员能否用 /status 查看裁剪版运行状态；主人和管理员始终可用。默认开启。 */
+  status_command_member_enabled?: boolean;
   max_context_tokens?: number;
   /** 滚动 5 小时窗口里的模型调用次数上限；留空或 0 表示不限。 */
   image_generation_cooldown_seconds?: number;
@@ -803,6 +805,8 @@ export interface BotGroupConfig extends SendRetrySettings {
   recall_reply_auto_delete_enabled?: boolean;
   /** 自动撤回前的保留时间，单位为秒。 */
   recall_reply_auto_delete_delay_seconds?: number;
+  /** 本群普通成员能否用 /status；不设表示跟随机器人。 */
+  status_command_member_enabled?: boolean;
   /** 本群账号安全审核；不设表示跟随机器人，false 会同时关闭主动与直接回复审核。 */
   reply_account_safety_audit_enabled?: boolean;
   /** 本群自定义账号安全规则；留空跟随机器人。 */

@@ -111,6 +111,7 @@ type dianaBotConfigSnapshot struct {
 	RecallReplyMode              RecallReplyMode `json:"recall_reply_mode"`
 	RecallReplyAutoDeleteEnabled bool            `json:"recall_reply_auto_delete_enabled"`
 	RecallReplyTTLSeconds        int             `json:"recall_reply_auto_delete_delay_seconds"`
+	StatusCommandMemberEnabled   bool            `json:"status_command_member_enabled"`
 	OwnerLLMConfigEnabled        bool            `json:"owner_llm_config_enabled"`
 	LLMIdentityMaskingEnabled    bool            `json:"llm_identity_masking_enabled"`
 	LLMIdentityBodyAccounts      bool            `json:"llm_identity_body_account_mapping_enabled"`
@@ -350,6 +351,7 @@ func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
 		RecallReplyMode:                 cfg.RecallReplyMode,
 		RecallReplyAutoDeleteEnabled:    boolValue(cfg.RecallReplyAutoDeleteEnabled, false),
 		RecallReplyTTLSeconds:           cfg.RecallReplyTTLSeconds,
+		StatusCommandMemberEnabled:      boolValue(cfg.StatusCommandMemberEnabled, true),
 		OwnerLLMConfigEnabled:           boolValue(cfg.OwnerLLMConfigEnabled, true),
 		LLMIdentityMaskingEnabled:       llmIdentityMaskingEnabled(cfg),
 		LLMIdentityBodyAccounts:         llmIdentityBodyAccountMappingEnabled(cfg),

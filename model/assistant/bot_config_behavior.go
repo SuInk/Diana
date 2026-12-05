@@ -65,6 +65,8 @@ var behaviorSettings = []behaviorSetting{
 		func(g *GroupConfig) **bool { return &g.SocialReplyEnabled }, func(c *BotConfig) **bool { return &c.SocialReplyEnabled }),
 	boolBehavior("recall_reply_auto_delete_enabled", "对方撤回触发消息时，自动撤回机器人对它的回复", false,
 		func(g *GroupConfig) **bool { return &g.RecallReplyAutoDeleteEnabled }, func(c *BotConfig) **bool { return &c.RecallReplyAutoDeleteEnabled }),
+	boolBehavior("status_command_member_enabled", "普通成员可以用 /status 查看运行状态（主人和管理员始终可用）", true,
+		func(g *GroupConfig) **bool { return &g.StatusCommandMemberEnabled }, func(c *BotConfig) **bool { return &c.StatusCommandMemberEnabled }),
 	intBehavior("recall_reply_auto_delete_delay_seconds", "上一项的时间窗（秒）：回复发出后多久内对方撤回才跟着撤", 1, maximumRecallReplyTTLSeconds,
 		func(g *GroupConfig) *int { return &g.RecallReplyTTLSeconds }, func(c *BotConfig) *int { return &c.RecallReplyTTLSeconds }),
 	intBehavior("max_reply_chars", "单次回复的最大字数", 50, 20000,

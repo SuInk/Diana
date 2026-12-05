@@ -337,13 +337,14 @@ func (r *Runtime) executeSlashControlCommand(ctx context.Context, event MessageE
 		}
 		return renderSlashHelp()
 	case "status":
-		if denied, ok := requireSlashManager(cfg, event); !ok {
-			return denied
+		manager := cfg.IsManagerEvent(event)
+		if !manager && !statusCommandMemberEnabled(cfg) {
+			return slashManagerDeniedReply(cfg)
 		}
 		if parsed.args != "" {
 			return "用法：/status"
 		}
-		return r.renderSlashStatus(event)
+		return r.renderSlashStatus(event, manager)
 	case "new":
 		if denied, ok := requireSlashManager(cfg, event); !ok {
 			return denied
@@ -427,7 +428,7 @@ func renderSlashHelp() string {
 	return strings.Join([]string{
 		"可用指令（私聊直接发；群聊需 @我、/指令@机器人 或引用我的消息）：",
 		"- /help：查看指令列表",
-		"- /status：查看运行状态、当前模型、缓存命中率与上下文占用",
+		"- /status：查看运行状态、当前模型、缓存命中率与上下文占用（群成员可用，可在设置里关闭）",
 		"- /new：中断在途任务并开启新会话（清空上下文与工作区容器）",
 		"- /stop：中断本会话正在进行的回复与后台任务（保留上下文）",
 		"- /compact：将当前会话较早消息压缩为摘要",
@@ -440,12 +441,31 @@ func renderSlashHelp() string {
 	}, "\n")
 }
 
+// statusCommandMemberEnabled 报告普通成员能不能用 /status；未配置时默认开启。
+func statusCommandMemberEnabled(cfg BotConfig) bool {
+	return boolValue(cfg.StatusCommandMemberEnabled, true)
+}
+
+// configuredChatModelLabel 返回「配置名 / 模型 ID」，给主人和管理员看。
 func (r *Runtime) configuredChatModelLabel(cfg BotConfig) string {
+	name, model := r.configuredChatModel(cfg)
+	switch {
+	case name != "" && model != "":
+		return name + " / " + model
+	case model != "":
+		return model
+	default:
+		return name
+	}
+}
+
+// configuredChatModel 返回聊天主模型的配置名和模型 ID。
+func (r *Runtime) configuredChatModel(cfg BotConfig) (name string, model string) {
 	r.mu.RLock()
 	store := r.llmStore
 	r.mu.RUnlock()
 	if store == nil {
-		return ""
+		return "", ""
 	}
 	set := store.Profiles().WithDefaults()
 	var profiles []llm.Profile
@@ -464,22 +484,16 @@ func (r *Runtime) configuredChatModelLabel(cfg BotConfig) string {
 		}
 	}
 	if len(profiles) == 0 {
-		return ""
+		return "", ""
 	}
 	primary := profiles[0]
-	name := strings.TrimSpace(primary.Name)
-	model := strings.TrimSpace(primary.Config.Model)
-	switch {
-	case name != "" && model != "":
-		return name + " / " + model
-	case model != "":
-		return model
-	default:
-		return name
-	}
+	return strings.TrimSpace(primary.Name), strings.TrimSpace(primary.Config.Model)
 }
 
-func (r *Runtime) renderSlashStatus(event MessageEvent) string {
+// renderSlashStatus 拼 /status 的回复。full 给主人和管理员：带模型配置名、供应商和全进程
+// 的活跃回复数。普通成员看到的是裁剪版：只有本会话自己的数据和模型 ID，不露配置名
+// （常带着账号或用途备注）、供应商和其它会话的运行情况。
+func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 	now := r.clock()
 	cfg := r.effectiveConfigForEvent(event)
 	card := statusCardText(r.currentBuildInfo(), now)
@@ -493,12 +507,19 @@ func (r *Runtime) renderSlashStatus(event MessageEvent) string {
 	appendLog := r.appendContexts.get(appendKey)
 	replyRec, hasReplyRec := r.replyContexts.sessionRecord(appendKey, now)
 
-	configuredModel := r.configuredChatModelLabel(cfg)
+	var configuredModel string
+	if full {
+		configuredModel = r.configuredChatModelLabel(cfg)
+	} else {
+		_, configuredModel = r.configuredChatModel(cfg)
+	}
 	lastModel := ""
 	lastProvider := ""
 	if hasReplyRec && replyRec.model != "" {
 		lastModel = replyRec.model
-		lastProvider = replyRec.provider
+		if full {
+			lastProvider = replyRec.provider
+		}
 	} else if appendLog != nil && strings.TrimSpace(appendLog.model) != "" {
 		lastModel = strings.TrimSpace(appendLog.model)
 	}
@@ -578,16 +599,21 @@ func (r *Runtime) renderSlashStatus(event MessageEvent) string {
 		contextLine = fmt.Sprintf("0 / %d tokens（尚无本会话请求）%s", window, summaryTag)
 	}
 
-	return strings.Join([]string{
+	lines := []string{
 		card,
 		"聊天模式：" + modeLabel,
 		"当前模型：" + modelLine,
 		"缓存命中率：" + cacheLine,
 		"上下文占用：" + contextLine,
-		fmt.Sprintf("活跃回复协程：%d", r.activeCount()),
+	}
+	if full {
+		lines = append(lines, fmt.Sprintf("活跃回复协程：%d", r.activeCount()))
+	}
+	lines = append(lines,
 		fmt.Sprintf("本会话上下文消息：%d 条", contextCount),
 		fmt.Sprintf("本会话后台子代理：%d 个", subagents),
-	}, "\n")
+	)
+	return strings.Join(lines, "\n")
 }
 
 func (r *Runtime) runSlashStop(event MessageEvent) string {

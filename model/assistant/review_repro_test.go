@@ -177,15 +177,20 @@ func TestReviewRepro11_MultiBotChecksUseEventProfile(t *testing.T) {
 	t.Run("B 的主人能用斜杠管理命令", func(t *testing.T) {
 		r := newRuntime()
 		event := MessageEvent{Kind: EventKindPrivate, ProfileID: "b", MessageID: "b-1", UserID: "901"}
-		if reply, handled := r.handleSlashControlCommand(context.Background(), event, "/status"); !handled || strings.Contains(reply, "权限不足") {
+		if reply, handled := r.handleSlashControlCommand(context.Background(), event, "/model"); !handled || strings.Contains(reply, "权限不足") {
 			t.Errorf("机器人 B 的主人被拒：reply=%q handled=%v", reply, handled)
 		}
 	})
 	t.Run("A 的主人不能操控 B", func(t *testing.T) {
 		r := newRuntime()
 		event := MessageEvent{Kind: EventKindPrivate, ProfileID: "b", MessageID: "b-2", UserID: "900"}
-		if reply, handled := r.handleSlashControlCommand(context.Background(), event, "/status"); !handled || !strings.Contains(reply, "权限不足") {
+		if reply, handled := r.handleSlashControlCommand(context.Background(), event, "/model"); !handled || !strings.Contains(reply, "权限不足") {
 			t.Errorf("主配置的主人能在机器人 B 上执行管理指令：reply=%q handled=%v", reply, handled)
+		}
+		// /status 普通成员也能用，但在 B 上 A 的主人只是普通成员，只能看到裁剪版。
+		event.MessageID = "b-3"
+		if reply, handled := r.handleSlashControlCommand(context.Background(), event, "/status"); !handled || strings.Contains(reply, "活跃回复协程") {
+			t.Errorf("主配置的主人在机器人 B 上看到了完整版 /status：reply=%q handled=%v", reply, handled)
 		}
 	})
 	t.Run("B 的屏蔽用户生效", func(t *testing.T) {
