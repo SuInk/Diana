@@ -360,30 +360,6 @@
             <p>{{ inheritedPersona }}</p>
           </details>
         </div>
-        <div v-if="editing.group_id" class="field wide">
-          <GroupStylePanel :profile-id="editing.bot_profile_id || botScope || ''" :group-id="editing.group_id" />
-        </div>
-        <div class="field wide">
-          <label for="group-style-filter">本群不学怪话</label>
-          <AppSelect
-            id="group-style-filter"
-            :model-value="editing.style_filter_enabled == null ? '' : editing.style_filter_enabled ? 'on' : 'off'"
-            :options="groupStyleFilterOptions"
-            @update:model-value="(value) => { if (editing) editing.style_filter_enabled = value === '' ? undefined : value === 'on'; }"
-          />
-          <span class="hint">学群友说话时，不学脏话、擦边、引战和崩人设的烂梗。</span>
-        </div>
-        <div class="field wide">
-          <label for="group-style-filter-rules">本群另外不学的话</label>
-          <textarea
-            id="group-style-filter-rules"
-            v-model="editing.style_filter_rules"
-            class="textarea"
-            rows="2"
-            placeholder="一行一条，例如：别学本群的「xx」梗"
-          ></textarea>
-          <span class="hint">和机器人设置里的规则一起生效，一行一条。</span>
-        </div>
         <div class="field wide">
           <label>接话设置</label>
           <ParticipationControls :key="`${editing.bot_profile_id}:${editing.group_id}`" :model-value="editing.participation" :level="groupReplyDesireValue(editing)" :inherited-value="participationDefaults[editing.bot_profile_id || botScope || '']" :criteria="editing.proactive_reply_extra_criteria" :inherited-criteria="inheritedBot?.proactive_reply_extra_criteria" inheritable @update:model-value="setGroupParticipation" @update:criteria="value => { if (editing) editing.proactive_reply_extra_criteria = value; }" />
@@ -899,7 +875,6 @@ const groupWelcomeModeOptions: AppSelectOption[] = [
   { value: "llm", label: "按人设实时生成" }
 ];
 import { toastError, toastSuccess } from "../lib/toast";
-import GroupStylePanel from "../components/GroupStylePanel.vue";
 
 const groups = ref<BotGroupSummary[]>([]);
 const pendingDelete = ref<BotGroupSummary | null>(null);
@@ -1236,9 +1211,6 @@ function inheritedSwitchOptions(defaults: Record<string, boolean>): AppSelectOpt
 }
 const groupLineSplitOptions = computed(() => inheritedSwitchOptions(lineSplitDefaults.value));
 const groupTypingDelayOptions = computed(() => inheritedSwitchOptions(typingDelayDefaults.value));
-// 不学怪话默认开启。
-const styleFilterDefaults = ref<Record<string, boolean>>({});
-const groupStyleFilterOptions = computed(() => inheritedSwitchOptions(styleFilterDefaults.value));
 const groupAccountSafetyOptions: AppSelectOption[] = [
   { value: "", label: "跟随机器人" },
   { value: "on", label: "开启（主动和直接回复）" },
@@ -1424,10 +1396,6 @@ async function load(showFeedback = false): Promise<void> {
       typingDelayDefaults.value = Object.fromEntries([
         ["", current.typing_delay_enabled ?? true],
         ...(config.profiles ?? []).map((profile) => [profile.id, profile.typing_delay_enabled ?? true])
-      ]);
-      styleFilterDefaults.value = Object.fromEntries([
-        ["", current.style_filter_enabled ?? true],
-        ...(config.profiles ?? []).map((profile) => [profile.id, profile.style_filter_enabled ?? true])
       ]);
       mutedReplyPauseDefaults.value = Object.fromEntries([
         ["", current.muted_reply_pause_enabled ?? true],

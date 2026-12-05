@@ -63,8 +63,6 @@ var behaviorSettings = []behaviorSetting{
 		func(g *GroupConfig) { g.ForwardReplyThreshold, g.ForwardReplyChunkThreshold = nil, nil }),
 	boolBehavior("social_reply_enabled", "接话时也回应寒暄、玩笑这类社交性发言", false,
 		func(g *GroupConfig) **bool { return &g.SocialReplyEnabled }, func(c *BotConfig) **bool { return &c.SocialReplyEnabled }),
-	boolBehavior("style_filter_enabled", "发送前过滤 AI 腔用语", true,
-		func(g *GroupConfig) **bool { return &g.StyleFilterEnabled }, func(c *BotConfig) **bool { return &c.StyleFilterEnabled }),
 	boolBehavior("recall_reply_auto_delete_enabled", "对方撤回触发消息时，自动撤回机器人对它的回复", false,
 		func(g *GroupConfig) **bool { return &g.RecallReplyAutoDeleteEnabled }, func(c *BotConfig) **bool { return &c.RecallReplyAutoDeleteEnabled }),
 	intBehavior("recall_reply_auto_delete_delay_seconds", "上一项的时间窗（秒）：回复发出后多久内对方撤回才跟着撤", 1, maximumRecallReplyTTLSeconds,

@@ -71,7 +71,6 @@ func (h *BotHandler) registerConsoleGroupRoutes(router gin.IRouter) {
 	router.GET("/api/assistant/groups/:id/relations", h.groupRelationGraph)
 	router.GET("/api/assistant/groups/:id/wordcloud", h.groupWordCloud)
 	router.GET("/api/assistant/groups/:id/avatar", h.groupAvatar)
-	h.registerGroupStyleRoutes(router)
 	h.registerAvatarRoutes(router)
 }
 

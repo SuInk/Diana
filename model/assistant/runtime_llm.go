@@ -1053,14 +1053,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		// 刷新时只在尾部追加新目录，不再触发 head_changed 把整份前缀缓存作废。
 		appendPromptSection(&tail, r.stickerCatalogPrompt(event, cfg))
 	}
-	groupStyle := r.groupStylePrompt(event, cfg)
-	appendPromptSection(&tail, groupStyle)
-	appendPromptSection(&tail, r.groupRulesPrompt(event, cfg))
 	appendPromptSection(&tail, r.failedSubagentTasksPrompt(event, cfg))
-	groupVoice := r.groupLengthNormPrompt(event, cfg)
-	if voiceBlock := joinPromptSections(groupVoice, styleFilterPromptForEvent(event, cfg, groupStyle, groupVoice)); voiceBlock != "" {
-		appendPromptSection(&tail, "【群聊腔调与过滤】\n"+voiceBlock)
-	}
 	if mood := strings.TrimSpace(r.moodToneForConfig(cfg, event.ProfileID)); mood != "" {
 		appendPromptSection(&tail, "【当前心情】\n"+mood)
 	}

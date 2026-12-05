@@ -29,7 +29,6 @@ const purposeLabels: Record<string, string> = {
   memory_extract: "记忆抽取",
   memory_summary: "记忆归纳",
   memory_dream: "做梦记忆巩固",
-  group_style: "群风格学习",
   context_summary_compaction: "上下文摘要",
   relationship_evaluate: "好感度评估",
   media_parse: "媒体解析",

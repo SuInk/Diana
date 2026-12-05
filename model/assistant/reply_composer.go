@@ -84,7 +84,6 @@ func (r *Runtime) maiBotReplyerMessages(cfg BotConfig, event MessageEvent, sourc
 		Target:            r.maiBotTarget(cfg, event),
 		Time:              r.clock(),
 		Reference:         reference,
-		TemporaryStyle:    r.groupStylePrompt(event, cfg),
 	})
 	// Keep the unchanged default in its original prompt positions so merely
 	// exposing it in WebUI does not alter reply behavior. Once the owner edits

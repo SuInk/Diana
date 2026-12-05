@@ -91,10 +91,14 @@ func TestMoodToneForConfigGates(t *testing.T) {
 }
 
 type moodMemoryStore struct {
-	normFallbackStore
 	mu     sync.Mutex
 	states map[string]MoodSnapshot
 	saved  chan struct{}
+}
+
+func (s *moodMemoryStore) AppendMessageEvent(context.Context, string, MessageEvent) error { return nil }
+func (s *moodMemoryStore) ListRecentMessageEvents(context.Context, string, int) ([]MessageEvent, error) {
+	return nil, nil
 }
 
 func (s *moodMemoryStore) SaveMoodStates(_ context.Context, states map[string]MoodSnapshot) error {

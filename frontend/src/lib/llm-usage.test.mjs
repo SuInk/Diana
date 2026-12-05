@@ -189,7 +189,6 @@ test("支持按提供商聚合，并汇总吞吐速率、首字时延与后备�
 
 test("后台做梦、群风格、周期查询与看图问答均有中文用途标签", () => {
   assert.equal(usagePurposeLabel("memory_dream"), "做梦记忆巩固");
-  assert.equal(usagePurposeLabel("group_style"), "群风格学习");
   assert.equal(usagePurposeLabel("scheduled_query"), "周期查询");
   assert.equal(usagePurposeLabel("image_question"), "看图问答");
 });

@@ -91,7 +91,6 @@ func TestReadOnlyQueriesDoNotQueueBehindWriter(t *testing.T) {
 			_, _, err := store.LoadSemanticReferenceCache(ctx, "key")
 			return err
 		},
-		"GroupStyle": func(ctx context.Context) error { _, _, err := store.GroupStyle(ctx, "bot", "g1"); return err },
 		"GroupRelationGraphFor": func(ctx context.Context) error {
 			_, err := store.GroupRelationGraphFor(ctx, "bot", "g1", time.Time{}, "bot")
 			return err

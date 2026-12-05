@@ -33,7 +33,7 @@ func TestMemoryAndSocialPromptSpecsKeepOriginalBytes(t *testing.T) {
 func TestMemoryDreamPromptOverrideKeepsJSONContract(t *testing.T) {
 	cfg := BotConfig{PromptOverrides: PromptOverrides{promptMemoryDreamSpec.Key: "优先合并重复记忆并清理谣言。"}}
 	got := cfg.prompt(promptMemoryDreamSpec)
-	if !strings.HasPrefix(got, "优先合并重复记忆并清理谣言。\n7. 调用 dream_submit") {
+	if !strings.HasPrefix(got, "优先合并重复记忆并清理谣言。\n6. 调用 dream_submit") {
 		t.Fatalf("override lost the contract: %q", got)
 	}
 	if strings.Contains(got, "离线记忆巩固器") {

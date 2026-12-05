@@ -42,7 +42,6 @@ func (p *countingRouterProvider) callCount() int {
 type disabledGroupSkipHarness struct {
 	runtime  *Runtime
 	memory   *testStructuredMemoryStore
-	style    *stubGroupStyleStore
 	provider *countingRouterProvider
 	groups   *testWritableGroupConfigStore
 	base     BotConfig
@@ -68,7 +67,6 @@ func newDisabledGroupSkipHarness(t *testing.T, base BotConfig, groupEnabled bool
 	base.BotAccount = "42"
 	base.OwnerID = "owner"
 	base.CrossGroupMemoryEnabled = boolPointer(true)
-	base.ExpressionLearningEnabled = boolPointer(true)
 
 	provider := &countingRouterProvider{}
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil,
@@ -77,8 +75,6 @@ func newDisabledGroupSkipHarness(t *testing.T, base BotConfig, groupEnabled bool
 	runtime.SetMessageHistoryStore(newMemoryMessageHistoryStore())
 	memory := &testStructuredMemoryStore{}
 	runtime.SetStructuredMemoryStore(memory)
-	style := &stubGroupStyleStore{}
-	runtime.SetGroupStyleStore(style)
 
 	store := &testWritableGroupConfigStore{}
 	if _, err := store.SaveGroupConfig(GroupConfig{
@@ -88,7 +84,7 @@ func newDisabledGroupSkipHarness(t *testing.T, base BotConfig, groupEnabled bool
 	}
 	runtime.SetGroupConfigStore(store)
 
-	return disabledGroupSkipHarness{runtime: runtime, memory: memory, style: style, provider: provider, groups: store, base: base}
+	return disabledGroupSkipHarness{runtime: runtime, memory: memory, provider: provider, groups: store, base: base}
 }
 
 // disabledGroupPhraseEvent 用一句短口癖：一条正常群消息。
@@ -102,36 +98,8 @@ func disabledGroupPhraseEvent() MessageEvent {
 	}
 }
 
-// stubGroupStyleStore 只数被读了几次：关掉的群连「要不要学」都不该去查。
-type stubGroupStyleStore struct {
-	mu    sync.Mutex
-	reads int
-}
-
-func (s *stubGroupStyleStore) GroupStyle(context.Context, string, string) (GroupStyle, bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.reads++
-	return GroupStyle{}, false, nil
-}
-
-func (s *stubGroupStyleStore) GroupStyles(context.Context, string) ([]GroupStyle, error) {
-	return nil, nil
-}
-
-func (s *stubGroupStyleStore) SaveGroupStyle(context.Context, GroupStyle) error { return nil }
-
-func (s *stubGroupStyleStore) DeleteGroupStyle(context.Context, string, string) error { return nil }
-
-func (s *stubGroupStyleStore) readCount() int {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.reads
-}
-
 // TestDisabledGroupKeepsBookkeepingSkipsModelCalls 群被关掉（默认休眠档）时，消息照常
-// 进历史，但长期记忆提取、跨群语义检索、Telegram 接话判定、主动回复路由和风格学习
-// 一次都不发。
+// 进历史，但长期记忆提取、跨群语义检索、Telegram 接话判定和主动回复路由一次都不发。
 func TestDisabledGroupKeepsBookkeepingSkipsModelCalls(t *testing.T) {
 	h := newDisabledGroupSkipHarness(t, BotConfig{}, false)
 	event := disabledGroupPhraseEvent()
@@ -151,11 +119,6 @@ func TestDisabledGroupKeepsBookkeepingSkipsModelCalls(t *testing.T) {
 	// 休眠档不进长期记忆队列：提取要花后台模型 token。
 	if got := len(h.memory.enqueued); got != 0 {
 		t.Fatalf("dormant group enqueued %d memory jobs, want 0", got)
-	}
-	// 风格学习要花一次后台模型调用，关掉的群不学，连存储都不查。
-	time.Sleep(50 * time.Millisecond)
-	if got := h.style.readCount(); got != 0 {
-		t.Fatalf("disabled group checked group style %d times, want 0", got)
 	}
 }
 

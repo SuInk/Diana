@@ -3,7 +3,6 @@ package webui
 import (
 	"context"
 	"fmt"
-	"net/url"
 
 	"github.com/SuInk/diana/internal/secretmask"
 	"github.com/SuInk/diana/model/updater"
@@ -48,7 +47,6 @@ func (m *ConsoleConfigManager) switchCatalog(out map[string]any) {
 	if s.SystemUpdate != nil {
 		out["update_policy"] = map[string]any{"actions": []string{"update"}, "fields": consoleFieldTypes(updater.UpdatePolicy{}), "hint": "更新通道 release/beta/canary，自动下载、自动安装、Docker 自动更新和 GitHub 下载线路。"}
 	}
-	out["group_style"] = map[string]any{"actions": []string{"update"}, "fields": map[string]string{"enabled": "bool"}, "hint": "target 为群 ID；开关这个群的说话风格学习。机器人级总开关是 bot 的 expression_learning_enabled。"}
 }
 
 // readSwitch 返回 handled=false 表示不是全局开关资源。
@@ -80,12 +78,6 @@ func (m *ConsoleConfigManager) readSwitch(ctx context.Context, profile, resource
 			return nil, true, errSwitchUnavailable
 		}
 		return secretmask.ChatConfigValue(s.SystemUpdate.currentPolicy()), true, nil
-	case "group_style":
-		if target == "" {
-			return nil, true, fmt.Errorf("请指定群 ID")
-		}
-		out, err := m.invokeWithQuery(ctx, profile, target, nil, m.bot.getGroupStyle, url.Values{"bot_profile_id": {profile}})
-		return out, true, err
 	}
 	return nil, false, nil
 }
@@ -131,16 +123,6 @@ func (m *ConsoleConfigManager) applySwitch(ctx context.Context, profile, resourc
 			return nil, true, errSwitchUnavailable
 		}
 		current, handler = s.SystemUpdate.currentPolicy(), s.SystemUpdate.savePolicy
-	case "group_style":
-		if action != "update" || target == "" {
-			return nil, true, fmt.Errorf("请指定群 ID 并使用 update")
-		}
-		enabled, ok := payload["enabled"].(bool)
-		if !ok || len(payload) != 1 {
-			return nil, true, fmt.Errorf("group_style 只接受布尔值 enabled")
-		}
-		out, err := m.invokeWithQuery(ctx, profile, target, map[string]any{"enabled": enabled}, m.bot.setGroupStyleEnabled, url.Values{"bot_profile_id": {profile}})
-		return out, true, err
 	default:
 		return nil, false, nil
 	}
