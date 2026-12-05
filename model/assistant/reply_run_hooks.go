@@ -17,18 +17,24 @@ import (
 // It is appended strictly after the current messages (and rolling cache
 // breakpoint) only once tools have actually run in this turn, so simple chat
 // turns pay zero overhead and multi-step tool loops keep their prefix cache.
-func newReplyRunHooks() agent.RunHooks {
+// expertAvailable 为真时（机器人配了专家推理模型），工具连续失败 2 次起在这条临时
+// 尾部状态里附一句可转交 subtask(mode=expert) 的提示。
+func newReplyRunHooks(expertAvailable bool) agent.RunHooks {
 	type execution struct {
 		Tool   string            `json:"tool"`
 		Status string            `json:"status"`
 		Target map[string]string `json:"target,omitempty"`
 	}
 	var records []execution
+	consecutiveFailures := 0
 	return agent.RunHooks{
 		AfterToolCall: func(_ context.Context, step agent.Step) {
 			status := "success"
 			if step.Error != "" {
 				status = "failed"
+				consecutiveFailures++
+			} else if !step.Skipped {
+				consecutiveFailures = 0
 			}
 			if step.Skipped {
 				status = "not_executed"
@@ -55,7 +61,11 @@ func newReplyRunHooks() agent.RunHooks {
 			if err != nil {
 				return req, err
 			}
-			note := llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: "【本轮工具执行状态，由运行时生成】\n" + string(data)}
+			content := "【本轮工具执行状态，由运行时生成】\n" + string(data)
+			if expertAvailable && consecutiveFailures >= 2 {
+				content += "\n（提示：工具已连续失败，若问题复杂或排障卡住，可把报错和精简后的关键代码/线索交给 subtask 的 mode=expert 协助定位）"
+			}
+			note := llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: content}
 			messages := make([]llm.Message, 0, len(req.Messages)+1)
 			messages = append(messages, req.Messages...)
 			messages = append(messages, note)

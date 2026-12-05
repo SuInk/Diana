@@ -13,7 +13,7 @@ import (
 )
 
 func TestReplyRunHooksSkipEmptyLedgerAndAppendAfterTools(t *testing.T) {
-	hooks := newReplyRunHooks()
+	hooks := newReplyRunHooks(false)
 	ctx := context.Background()
 	request := llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleSystem, Content: "stable", CacheBreakpoint: true}, {Role: llm.RoleUser, Content: "current"}}}
 	first, err := hooks.PrepareRequest(ctx, request)
