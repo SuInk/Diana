@@ -188,7 +188,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "use_tool") {
 		t.Fatalf("head missing use_tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"search", "chat_history", "relationship", "memory", "history_media", "绝不用 use_tool 发当前聊天的普通回复", `<reply id="消息ID"/>`} {
+	for _, wantHint := range []string{"System rules:", "search", "chat_history", "relationship", "memory", "history_media", "Never call use_tool to send a regular chat reply", `<reply id="MESSAGE_ID"/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -200,7 +200,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	offCfg := cfg
 	offCfg.ReplyReferenceMode = ReplyDecorationOff
 	headOff, _ := rt.chatGatewaySystemPromptParts(eventA, nil, offCfg, RelationshipPolicy{})
-	if strings.Contains(headOff, `<reply id="消息ID"/>`) {
+	if strings.Contains(headOff, `<reply id="MESSAGE_ID"/>`) {
 		t.Fatalf("reply_reference_mode=off should not advertise <reply id=.../>: %q", headOff)
 	}
 	for _, bloat := range []string{"内置 Agent", "【可用贴纸目录】", "<tool_guidelines>"} {
@@ -451,7 +451,7 @@ func TestChatGatewayInterceptsNoOpAndCurrentSessionTextSend(t *testing.T) {
 				}
 				foundHint := false
 				for _, msg := range req.Messages {
-					if msg.Role == llm.RoleTool && strings.Contains(msg.Content, "消息尚未发送") {
+					if msg.Role == llm.RoleTool && strings.Contains(msg.Content, "Message NOT sent") {
 						foundHint = true
 						break
 					}
@@ -774,8 +774,8 @@ func TestChatGatewayCleanContextFormats(t *testing.T) {
 	cfg.OwnerID = "10001"
 	ownerEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10001"}
 	hint := chatGatewayOwnerHint(cfg, ownerEvent, nil)
-	if hint != "【主人】账号 10001" {
-		t.Fatalf("chatGatewayOwnerHint = %q, want %q", hint, "【主人】账号 10001")
+	if hint != "【Owner】user_id=10001" {
+		t.Fatalf("chatGatewayOwnerHint = %q, want %q", hint, "【Owner】user_id=10001")
 	}
 	strangerEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10009"}
 	if got := chatGatewayOwnerHint(cfg, strangerEvent, nil); got != "" {
