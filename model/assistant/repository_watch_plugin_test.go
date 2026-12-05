@@ -801,7 +801,7 @@ func TestRuntimeRepositoryWatchSummarizesAndAdvancesCursors(t *testing.T) {
 	}
 	followUp := provider.requests[0]
 	// 提示词和链接解析跟评共用一份（followUpInstruction），措辞是通用的「内容」而不是「仓库动态」。
-	for _, want := range []string{"本群限定的自然人设", "你刚刚把下面这条内容发到了这个会话里", "完全遵循全局回复风格", "不要把推测写成事实", "fix delivery"} {
+	for _, want := range []string{"本群限定的自然人设", "你刚刚把下面这条内容发到了这个会话里", "语气和长度照平时聊天", "拿不准的别说成事实", "fix delivery"} {
 		if !requestMessagesContain(followUp.Messages, want) {
 			t.Fatalf("follow-up prompt missing %q: %#v", want, followUp.Messages)
 		}
