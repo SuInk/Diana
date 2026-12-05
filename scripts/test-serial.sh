@@ -28,6 +28,12 @@ queue_dir="${DIANA_TEST_QUEUE:-$HOME/.cache/diana-go-test.queue}"
 # 旧版脚本用的锁。别的 worktree 还没 rebase 时仍在用它，轮到自己后也要拿到它才开跑。
 legacy_lock="${DIANA_TEST_LOCK:-$HOME/.cache/diana-go-test.lock}"
 mkdir -p "$queue_dir" "$(dirname "$legacy_lock")"
+# 测试用单独的编译缓存，不往全局 GOCACHE 里堆。每个 worktree 路径不同，编译结果互不复用，
+# 好几个 worktree 轮着跑一天就能攒出几十 G；Go 自己只删 5 天没用过的条目，不限总量。
+# 开跑前超过 DIANA_TEST_GOCACHE_MAX_GB（默认 10）就清空重来。排着队跑，清的时候没人在用它。
+gocache="${DIANA_TEST_GOCACHE:-$HOME/.cache/diana-go-test.gocache}"
+gocache_max_gb="${DIANA_TEST_GOCACHE_MAX_GB:-10}"
+mkdir -p "$gocache"
 
 packages=("$@")
 if [ ${#packages[@]} -eq 0 ]; then
@@ -119,6 +125,13 @@ done
 held_legacy=1
 echo $$ >"$legacy_lock/pid"
 echo "$worktree ${packages[*]}" >"$legacy_lock/what"
+
+export GOCACHE="$gocache"
+gocache_kb="$(du -sk "$gocache" 2>/dev/null | cut -f1)"
+if [ "${gocache_kb:-0}" -gt $((gocache_max_gb * 1024 * 1024)) ]; then
+	echo "测试编译缓存 $((gocache_kb / 1024 / 1024))G 超过 ${gocache_max_gb}G，清空后重新编译"
+	go clean -cache
+fi
 
 export GOMAXPROCS="$procs"
 echo "== go test ${race[*]:+${race[*]} }-p $procs ${packages[*]}"

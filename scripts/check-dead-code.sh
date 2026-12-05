@@ -14,6 +14,16 @@ staticcheck=honnef.co/go/tools/cmd/staticcheck@v0.8.2
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
+# staticcheck 默认把分析结果存进全局缓存，每个 worktree、每个平台各存一份，又不限总量，
+# 几个 worktree 跑几天就是好几 G。改用单独的缓存，超过 DIANA_STATICCHECK_CACHE_MAX_GB
+# （默认 5）就先清空。
+export STATICCHECK_CACHE="${DIANA_STATICCHECK_CACHE:-$HOME/.cache/diana-staticcheck}"
+mkdir -p "$STATICCHECK_CACHE"
+cache_kb="$(du -sk "$STATICCHECK_CACHE" 2>/dev/null | cut -f1)"
+if [ "${cache_kb:-0}" -gt $(("${DIANA_STATICCHECK_CACHE_MAX_GB:-5}" * 1024 * 1024)) ]; then
+	rm -rf "$STATICCHECK_CACHE" && mkdir -p "$STATICCHECK_CACHE"
+fi
+
 # 工具按本机平台装一次；分析时再用 GOOS 切换目标平台（go run 会连工具一起按目标平台编译）。
 for tool in "$deadcode" "$staticcheck"; do GOBIN="$tmp/bin" GOOS= GOARCH= go install "$tool"; done
 deadcode="$tmp/bin/deadcode"
