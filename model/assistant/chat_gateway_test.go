@@ -127,6 +127,26 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			want: "",
 		},
 		{
+			name: "leading silent with a trailing reason stays silent",
+			in:   "<silent/>图还在画，等出图",
+			want: "",
+		},
+		{
+			name: "leading silent after reply tag stays silent",
+			in:   `<reply id="12345"/><silent/>不跟我说话`,
+			want: "",
+		},
+		{
+			name: "silent tag in the middle is stripped and the rest is sent",
+			in:   "好的，图画好了<silent/>",
+			want: "好的，图画好了",
+		},
+		{
+			name: "silent tag inside inline code preserved",
+			in:   "静默就输出 `<silent/>` 这个标记",
+			want: "静默就输出 `<silent/>` 这个标记",
+		},
+		{
 			name: "reply tag on single plain text",
 			in:   `<reply id="12345"/>收到啦`,
 			want: `<diana-quote id="12345"/>收到啦`,
