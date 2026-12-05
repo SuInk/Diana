@@ -359,8 +359,14 @@ func startOuterRelays(tmpDir, proxyAddr string, runAs *browseruser.Account) (*ou
 		return nil, fmt.Errorf("开系统沙箱的调试端口转发失败：%w", err)
 	}
 	r.proxy, r.cdp = proxy, cdp
-	go serveRelay(proxy, func() (net.Conn, error) { return net.Dial("tcp", proxyAddr) })
-	go serveRelay(cdp, func() (net.Conn, error) { return net.Dial("unix", r.cdpSocket) })
+	go func() {
+		defer recoverGoroutinePanic("outerRelay")
+		serveRelay(proxy, func() (net.Conn, error) { return net.Dial("tcp", proxyAddr) })
+	}()
+	go func() {
+		defer recoverGoroutinePanic("outerRelay")
+		serveRelay(cdp, func() (net.Conn, error) { return net.Dial("unix", r.cdpSocket) })
+	}()
 	return r, nil
 }
 
@@ -375,7 +381,6 @@ func (r *outerRelays) close() {
 
 // serveRelay 把 listener 上进来的每条连接接到 dial 出来的另一头，直到 listener 关掉。
 func serveRelay(listener net.Listener, dial func() (net.Conn, error)) {
-	defer recoverGoroutinePanic("outerRelay")
 	for {
 		conn, err := listener.Accept()
 		if err != nil {
@@ -405,8 +410,14 @@ func pipeConns(a, b net.Conn) {
 		}
 		done <- struct{}{}
 	}
-	go copyHalf(a, b)
-	go copyHalf(b, a)
+	go func() {
+		defer recoverGoroutinePanic("outerRelayCopy")
+		copyHalf(a, b)
+	}()
+	go func() {
+		defer recoverGoroutinePanic("outerRelayCopy")
+		copyHalf(b, a)
+	}()
 	<-done
 	<-done
 	_ = a.Close()

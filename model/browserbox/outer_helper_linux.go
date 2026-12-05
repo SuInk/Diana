@@ -47,8 +47,14 @@ func runOuterHelper(rawSpec, program string, args []string) int {
 		fmt.Fprintf(os.Stderr, "diana outer box: 开调试转发失败：%v\n", err)
 		return 125
 	}
-	go serveRelay(proxy, func() (net.Conn, error) { return net.Dial("unix", spec.ProxySocket) })
-	go serveRelay(cdp, func() (net.Conn, error) { return net.Dial("tcp", spec.CDPTarget) })
+	go func() {
+		defer recoverGoroutinePanic("outerRelay")
+		serveRelay(proxy, func() (net.Conn, error) { return net.Dial("unix", spec.ProxySocket) })
+	}()
+	go func() {
+		defer recoverGoroutinePanic("outerRelay")
+		serveRelay(cdp, func() (net.Conn, error) { return net.Dial("tcp", spec.CDPTarget) })
+	}()
 
 	// Landlock 和 no_new_privs 只落在调用它的那个线程上，子进程从 fork 它的线程继承。
 	// 锁住线程，收紧之后在同一个线程上把 Chrome 拉起来。
@@ -69,6 +75,7 @@ func runOuterHelper(rawSpec, program string, args []string) int {
 	signals := make(chan os.Signal, 4)
 	signal.Notify(signals, syscall.SIGTERM, syscall.SIGINT, syscall.SIGHUP)
 	go func() {
+		defer recoverGoroutinePanic("outerHelperSignals")
 		for sig := range signals {
 			_ = cmd.Process.Signal(sig)
 		}
