@@ -10,12 +10,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
-	"html"
 	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/PuerkitoBio/goquery"
+	"golang.org/x/net/html/atom"
 )
 
 const (
@@ -25,11 +27,8 @@ const (
 )
 
 var (
-	heyboxPathPattern  = regexp.MustCompile(`/app/bbs/link/([0-9A-Za-z]+)`)
-	heyboxImgPattern   = regexp.MustCompile(`(?is)<img\b[^>]*>`)
-	heyboxImgAttr      = regexp.MustCompile(`(?is)\b(?:data-original|data-actualsrc|data-default-watermark-src)\s*=\s*"([^"]+)"`)
-	heyboxBlockPattern = regexp.MustCompile(`(?i)</p>|<br\s*/?>|</div>`)
-	heyboxBlankLines   = regexp.MustCompile(`\n{3,}`)
+	heyboxPathPattern = regexp.MustCompile(`/app/bbs/link/([0-9A-Za-z]+)`)
+	heyboxBlankLines  = regexp.MustCompile(`\n{3,}`)
 )
 
 // heyboxLinkID 取出帖子 ID：App 分享的 /app/bbs/link/<id>，或 api 域名分享页的 link_id 参数。
@@ -210,12 +209,16 @@ func heyboxBody(text string) (string, []string) {
 	for _, segment := range segments {
 		switch segment.Type {
 		case "html":
-			for _, tag := range heyboxImgPattern.FindAllString(segment.Text, -1) {
-				if match := heyboxImgAttr.FindStringSubmatch(tag); len(match) > 1 {
-					images = append(images, heyboxImageURL(html.UnescapeString(match[1])))
+			body := parseHTMLDocument(segment.Text).Find("body")
+			body.Find("img").Each(func(_ int, img *goquery.Selection) {
+				for _, attr := range heyboxImageAttrs {
+					if src := img.AttrOr(attr, ""); src != "" {
+						images = append(images, heyboxImageURL(src))
+						return
+					}
 				}
-			}
-			if plain := heyboxPlainText(segment.Text); plain != "" {
+			})
+			if plain := heyboxSelectionText(body); plain != "" {
 				texts = append(texts, plain)
 			}
 			return strings.Join(texts, "\n"), dedupeMediaURLs(images)
@@ -232,17 +235,19 @@ func heyboxBody(text string) (string, []string) {
 	return strings.Join(texts, "\n"), dedupeMediaURLs(images)
 }
 
+// heyboxImageAttrs 是帖子正文 <img> 上放原图地址的属性，按优先级排列；src 只是占位图。
+var heyboxImageAttrs = []string{"data-original", "data-actualsrc", "data-default-watermark-src"}
+
+// heyboxTextOptions：段落和 div 结束换行，图片另取地址，正文里丢弃。
+var heyboxTextOptions = htmlTextOptions{breakAfter: map[atom.Atom]bool{atom.P: true, atom.Div: true}}
+
 func heyboxPlainText(raw string) string {
-	text := heyboxImgPattern.ReplaceAllString(raw, "")
-	text = heyboxBlockPattern.ReplaceAllString(text, "\n")
-	text = htmlTagPattern.ReplaceAllString(text, "")
-	text = strings.ReplaceAll(html.UnescapeString(text), "\u00a0", " ")
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimSpace(line)
-	}
-	text = heyboxBlankLines.ReplaceAllString(strings.Join(lines, "\n"), "\n\n")
-	return strings.TrimSpace(text)
+	return heyboxSelectionText(parseHTMLDocument(raw).Find("body"))
+}
+
+func heyboxSelectionText(body *goquery.Selection) string {
+	text := strings.ReplaceAll(htmlSelectionText(body, heyboxTextOptions), "\u00a0", " ")
+	return heyboxBlankLines.ReplaceAllString(trimHTMLTextLines(text), "\n\n")
 }
 
 func heyboxCanonicalURL(raw string) string {

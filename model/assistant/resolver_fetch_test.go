@@ -279,11 +279,11 @@ func TestResolverSummaryLengthSetting(t *testing.T) {
 
 // TestMetaTagContentParsesAttributeOrders 验证对应功能场景。
 func TestMetaTagContentParsesAttributeOrders(t *testing.T) {
-	html := `<meta name='description' content='单引号描述'><meta content="先内容" property="og:title">`
-	if got := metaTagContent(html, "og:title"); got != "先内容" {
+	doc := parseHTMLDocument(`<meta name='description' content='单引号描述'><meta content="先内容 &amp; 实体" property="OG:Title">`)
+	if got := metaTagContent(doc, "og:title"); got != "先内容 & 实体" {
 		t.Fatalf("og:title = %q", got)
 	}
-	if got := metaTagContent(html, "description"); got != "单引号描述" {
+	if got := metaTagContent(doc, "description"); got != "单引号描述" {
 		t.Fatalf("description = %q", got)
 	}
 }

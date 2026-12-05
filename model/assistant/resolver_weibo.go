@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"html"
 	"io"
 	"log"
 	"net/http"
@@ -30,9 +29,6 @@ var (
 	weiboMobilePattern  = regexp.MustCompile(`(?i)weibo\.cn/(?:status|detail|\d+)/([0-9A-Za-z]+)`)
 	weiboDesktopPattern = regexp.MustCompile(`(?i)weibo\.com/\d+/([0-9A-Za-z]+)`)
 	weiboTVPattern      = regexp.MustCompile(`(?i)weibo\.com/tv/show/\d+:\d+\?(?:[^#]*&)?mid=(\d+)`)
-	weiboEmojiPattern   = regexp.MustCompile(`(?is)<img[^>]*\balt=["']([^"']*)["'][^>]*>`)
-	weiboBreakPattern   = regexp.MustCompile(`(?i)<br\s*/?>`)
-	htmlTagPattern      = regexp.MustCompile(`(?s)<[^>]*>`)
 )
 
 // weiboStatusID 从微博链接里取出 statuses/show 能认的 ID（数字 mid 或 base62 bid）。
@@ -158,15 +154,8 @@ func (s weiboStatus) imageURLs() []string {
 
 // weiboPlainText 把微博正文的 HTML 还原成纯文本：<br> 换行，表情图用 alt（[哈哈]），其余标签丢弃。
 func weiboPlainText(raw string) string {
-	text := weiboEmojiPattern.ReplaceAllString(raw, "$1")
-	text = weiboBreakPattern.ReplaceAllString(text, "\n")
-	text = htmlTagPattern.ReplaceAllString(text, "")
-	text = strings.ReplaceAll(html.UnescapeString(text), "\u200b", "")
-	lines := strings.Split(text, "\n")
-	for i, line := range lines {
-		lines[i] = strings.TrimSpace(line)
-	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	text := htmlPlainText(raw, htmlTextOptions{imageAlt: true})
+	return trimHTMLTextLines(strings.ReplaceAll(text, "\u200b", ""))
 }
 
 // parseWeiboResponse 解析 statuses/show 的返回；失败时 reason 是 invisible / error。

@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"net/url"
 	"strings"
 	"testing"
@@ -248,5 +249,33 @@ func TestHeyboxAndWeiboKnownResolverRoutingAndLogs(t *testing.T) {
 	entries := logs.entriesSnapshot()
 	if len(entries) != 1 || entries[0].Target != wantCanonical || strings.Contains(entries[0].Target, "h_session_id") {
 		t.Fatalf("browser_render log target was not canonicalized: %#v", entries)
+	}
+}
+
+// TestWeiboPlainTextParsesHTML 覆盖按标签正则抠文本时会出错的写法：alt 里带另一种引号、
+// 属性值里有 >、实体和 <script>。
+func TestWeiboPlainTextParsesHTML(t *testing.T) {
+	raw := `第一行<br />第二行 <img alt="[it's ok]" src="a.png"> <a href="/n?a=1&gt;2" data-x="a>b">@某人</a>` +
+		`<script>var leak = 1</script>&lt;不是标签&gt;&#8203;<BR>末行`
+	want := "第一行\n第二行 [it's ok] @某人<不是标签>\n末行"
+	if got := weiboPlainText(raw); got != want {
+		t.Fatalf("weiboPlainText = %q, want %q", got, want)
+	}
+}
+
+// TestHeyboxBodyParsesImageAttributes 覆盖单引号、换行分隔的属性和只有占位 src 的图片。
+func TestHeyboxBodyParsesImageAttributes(t *testing.T) {
+	segment := `<div><img src='placeholder.png'
+		data-actualsrc='https://img.example.com/a.png?x=1&amp;y=2'></div><div>正文&nbsp;一</div><p><img src="only-placeholder.png">正文二</p>`
+	encoded, err := json.Marshal([]map[string]string{{"type": "html", "text": segment}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, images := heyboxBody(string(encoded))
+	if text != "正文 一\n正文二" {
+		t.Fatalf("text = %q", text)
+	}
+	if len(images) != 1 || images[0] != `https://img.example.com/a.png?x=1&y=2\` {
+		t.Fatalf("images = %#v", images)
 	}
 }
