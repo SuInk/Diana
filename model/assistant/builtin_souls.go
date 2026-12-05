@@ -23,7 +23,7 @@ var builtinSoulOrder = []struct {
 	file string
 	name string
 }{
-	{"builtin:default", "default.md", "内置默认"},
+	{"builtin:default", "default.md", "Diana"},
 	{"builtin:human", "human.md", "真人感"},
 	{"builtin:catgirl", "catgirl.md", "猫娘"},
 	{"builtin:whalegirl", "whalegirl.md", "鲸鱼娘"},
