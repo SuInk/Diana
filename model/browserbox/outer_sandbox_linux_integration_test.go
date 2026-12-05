@@ -14,10 +14,22 @@ import (
 	"time"
 )
 
-// 真 Chrome 跑在 bubblewrap 盒子里：每个 Chrome 进程都在自己的网络和挂载命名空间里、
-// 带着 --no-sandbox，盒子外经转发连得上调试端口，网页经代理打得开。
-func TestSandboxBrowserRunsInsideBubblewrapIntegration(t *testing.T) {
-	requireBubblewrap(t)
+// 真 Chrome 跑在这台机器试跑出来的那一层里：
+//   - bubblewrap：每个 Chrome 进程都在自己的网络和挂载命名空间里、带着 --no-sandbox，
+//     盒子外经转发连得上调试端口。
+//   - Landlock：Chrome 进程带着 no_new_privs（启动器套规则时设的），Chrome 自带沙箱照开。
+//
+// 两种都要经代理打得开网页、直连不了本机端口。
+func TestSandboxBrowserRunsInsideOuterSandboxIntegration(t *testing.T) {
+	tier := OuterSandboxLevel()
+	if want := os.Getenv("DIANA_EXPECT_OUTER_SANDBOX"); want != "" && tier != want {
+		t.Fatalf("这台机器试跑出来是 %s，应当是 %s", tier, want)
+	}
+	switch tier {
+	case OuterSandboxBubblewrap, OuterSandboxLandlock, OuterSandboxLandlockFS:
+	default:
+		t.Skipf("这台机器的系统沙箱是 %s", tier)
+	}
 	pool := NewSandboxSessionPool(t.TempDir(), nil)
 	defer pool.Stop()
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -29,13 +41,20 @@ func TestSandboxBrowserRunsInsideBubblewrapIntegration(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pids := chromeProcessesFor(t, browser.dataDir)
+	pids := chromeProcessesFor(t, browser.dataDir, tier == OuterSandboxBubblewrap)
 	if len(pids) == 0 {
 		t.Fatalf("找不到用 %s 的 Chrome 进程", browser.dataDir)
 	}
 	selfNet, _ := os.Readlink("/proc/self/ns/net")
 	selfMnt, _ := os.Readlink("/proc/self/ns/mnt")
 	for _, pid := range pids {
+		if tier != OuterSandboxBubblewrap {
+			status, err := os.ReadFile(filepath.Join("/proc", pid, "status"))
+			if err == nil && !strings.Contains(string(status), "NoNewPrivs:\t1") {
+				t.Errorf("Chrome 进程 %s 没经过 Landlock 启动器（no_new_privs 没设）", pid)
+			}
+			continue
+		}
 		netNS, err := os.Readlink(filepath.Join("/proc", pid, "ns", "net"))
 		if err != nil {
 			continue // 进程刚退出
@@ -85,7 +104,8 @@ func TestSandboxBrowserRunsInsideBubblewrapIntegration(t *testing.T) {
 }
 
 // chromeProcessesFor 找出命令行里带着这份 profile 的进程。
-func chromeProcessesFor(t *testing.T, dataDir string) []string {
+// noSandbox 表示这一层应当关掉 Chrome 自带的沙箱（bubblewrap），否则应当开着（Landlock）。
+func chromeProcessesFor(t *testing.T, dataDir string, noSandbox bool) []string {
 	t.Helper()
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
@@ -104,8 +124,8 @@ func chromeProcessesFor(t *testing.T, dataDir string) []string {
 		if len(args) == 0 || strings.Contains(args[0], "bwrap") || !strings.Contains(string(cmdline), dataDir) {
 			continue
 		}
-		if !strings.Contains(string(cmdline), "--no-sandbox") && strings.Contains(string(cmdline), "--user-data-dir") {
-			t.Errorf("盒子里的 Chrome 没带 --no-sandbox：%s", strings.Join(args, " "))
+		if strings.Contains(string(cmdline), "--user-data-dir") && strings.Contains(string(cmdline), "--no-sandbox") != noSandbox {
+			t.Errorf("Chrome 的 --no-sandbox 和这一层不符（应当 %v）：%s", noSandbox, strings.Join(args, " "))
 		}
 		pids = append(pids, entry.Name())
 	}

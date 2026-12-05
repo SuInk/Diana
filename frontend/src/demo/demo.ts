@@ -1824,7 +1824,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         ? { mode: demoBrowserSandboxMode, active: false, reason: "已手动关闭" }
         : { mode: demoBrowserSandboxMode, active: true };
     // 演示机按 Linux 服务器演：群友浏览器还没有外层系统沙箱。
-    return { order: demoBrowserSourceOrder, active, box, extension, sandbox, guest_outer_sandbox: false };
+    return { order: demoBrowserSourceOrder, active, box, extension, sandbox, guest_outer_sandbox: "none" };
   };
   if (path === "/api/assistant/agent-browser") {
     const profile = String(body.profile_id ?? url.searchParams.get("profile") ?? "");

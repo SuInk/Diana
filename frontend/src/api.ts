@@ -5172,6 +5172,8 @@ export interface BrowserSandboxStatus {
   reason?: string;
 }
 
+export type GuestOuterSandbox = "seatbelt" | "bubblewrap" | "landlock" | "landlock-fs" | "none";
+
 /** 两个开关各自独立，按 order 每一轮取第一个开着且用得上的，就是 active。 */
 export interface BrowserSourceState {
   order: Exclude<BrowserSource, "off">[];
@@ -5179,8 +5181,8 @@ export interface BrowserSourceState {
   box: BrowserSourceSwitch;
   extension: BrowserSourceSwitch;
   sandbox: BrowserSandboxStatus;
-  /** 群友和个人浏览器有没有外层系统沙箱（目前只有 macOS 有）。 */
-  guest_outer_sandbox: boolean;
+  /** 群友和个人浏览器实际用上的那一层系统沙箱；none 表示只有 Chrome 自带的沙箱。 */
+  guest_outer_sandbox: GuestOuterSandbox;
 }
 
 export function getBrowserSource(): Promise<BrowserSourceState> {

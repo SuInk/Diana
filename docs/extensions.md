@@ -20,17 +20,22 @@
 **群友和个人浏览器的安全边界**（两种都适用）：
 
 - 下载一律拒绝：网页触发的下载不会落到这台机器的磁盘上。拦不住下载就不启动浏览器。
-- macOS 上整个 Chrome 进程关在系统沙箱（Seatbelt，与 Claude Code 的做法相同）里：读不到家目录和 Diana 的数据目录（配置、记忆、别人的浏览器），只能写自己那份 profile 和临时目录；网络只能连自己的代理，连本机其他端口会被拒绝；除了 Chrome 自己，不能运行其他程序。macOS 不允许在沙箱里再开一层沙箱，所以 Chrome 自带的网页进程沙箱在这里关掉（`--no-sandbox`），由外层兜底。
-- Linux 上用 bubblewrap（`bwrap`）把整个 Chrome 关进盒子，边界和 macOS 一样：
-  - 文件：盒子的根是空的，只读挂进系统运行库（`/usr`、`/etc`、`/lib*`）和 Chrome 程序目录，可写的只有这个浏览器自己的 profile 和临时目录。家目录和 Diana 数据目录根本不在盒子里。
-  - 网络：单独的网络命名空间，里面只有回环口。Chrome 连的代理和 Diana 连的调试端口都经 unix socket 由盒子里的转发小助手（Diana 程序自己）接出去，连本机其他端口、直连外网都不通。
-  - 执行：`/usr/bin`、`/usr/sbin`、`/usr/local/bin` 等盖成空目录；内核启用了 Landlock（5.13+，主流发行版默认开）时，再把执行权限收到 Chrome 程序目录，写进 profile 的程序也跑不起来。
-  - 环境变量只带进 `HOME`、`TMPDIR`、语言和时区这几项，Diana 进程里的 API Key、令牌带不进盒子。
-  - 盒子里同样关掉 Chrome 自带的网页进程沙箱（`--no-sandbox`），由外层兜底。发行版的 `/usr/bin/chromium`、`google-chrome` 常是启动脚本，盒子里没有 shell，Diana 直接启动脚本背后的 Chrome 程序；找不到时请在浏览器设置里直接填 Chrome 程序的路径。
-  - 需要装 bubblewrap（Debian/Ubuntu：`apt install bubblewrap`；Fedora：`dnf install bubblewrap`；Arch：`pacman -S bubblewrap`），并且允许非特权用户命名空间。Ubuntu 23.10 起 AppArmor 默认拦这件事，要放开 `sysctl kernel.apparmor_restrict_unprivileged_userns=0`。找不到 `bwrap`、或者它开不了命名空间时，群友和个人浏览器**不启动**并报出原因，不会退回没有外层的跑法。
-  - Docker 镜像没装 bubblewrap，默认的 seccomp 和 AppArmor 也不允许容器里再建挂载命名空间，所以容器部署里群友和个人浏览器目前起不来；主人的内置浏览器不受影响。
-  - 以 root 运行时，盒子降到 `diana` 用户启动（和内置浏览器同一个账号），群友和个人浏览器的 profile 放在 `/var/lib/diana-browser/user-data/<数据目录标识>/` 下；Diana 程序本身在 `diana` 用户进不去的目录时，复制一份到 `/var/lib/diana-browser/outer-box-helper` 当转发小助手。
-- 安卓（Termux）没有可用的系统沙箱，只靠 Chrome 自带的沙箱和代理，浏览器页「更多设置 → 沙箱」会提示「群友浏览器没有系统沙箱」。
+- 整个 Chrome 进程再关进一层系统沙箱。每个平台用它能用的最强一层，用不了就降一级：Diana 启动时按顺序真跑一次，第一层跑得通的就是，结果显示在浏览器页「更多设置 → 沙箱」那一行（「群友浏览器系统沙箱：Seatbelt / bubblewrap / Landlock / Landlock（不限网络）/ 无」），启动日志也有一行说明更强的几层为什么用不了。试跑能用、但某次启动失败了，照旧报错，不会悄悄换成更弱的一层。
+
+  | 层级 | 平台 | 文件 | 网络 | 执行 | Chrome 自带沙箱 |
+  |---|---|---|---|---|---|
+  | Seatbelt | macOS | 读不到家目录和 Diana 数据目录，只能写自己的 profile 和临时目录 | 只能连自己的代理 | 只能执行 Chrome | 关（`--no-sandbox`） |
+  | bubblewrap | Linux | 盒子的根是空的，只读挂系统运行库和 Chrome 程序目录，只能写自己的 profile 和临时目录 | 单独的网络命名空间，只能经转发连自己的代理 | `/usr/bin` 等盖成空目录，Landlock 把执行收到 Chrome 程序目录 | 关（`--no-sandbox`） |
+  | Landlock | Linux，bubblewrap 起不来时（Docker、限制了用户命名空间的宿主机） | 只读系统运行库和 Chrome 程序目录，只能写自己的 profile、临时目录和 `/dev/shm` | 内核 6.7+（Landlock 第 4 版）TCP 只能连自己的代理 | 只能执行 Chrome 程序目录里的程序 | 开 |
+  | Landlock（不限网络） | 同上，内核 5.13–6.6 | 同上 | 不限，只靠代理 | 同上 | 开 |
+  | 无 | Windows、安卓（Termux）、更老的内核 | — | 只靠代理 | — | 开 |
+
+  - **Seatbelt** 与 Claude Code 的做法相同。macOS 不允许在沙箱里再开一层沙箱，所以 Chrome 自带的网页进程沙箱在这里关掉，由外层兜底。
+  - **bubblewrap**：家目录和 Diana 数据目录根本不在盒子里。Chrome 连的代理和 Diana 连的调试端口都经 unix socket 由盒子里的转发小助手（Diana 程序自己）接出去，连本机其他端口、直连外网都不通；盒子里不许再建用户命名空间。要装 bubblewrap（Debian/Ubuntu：`apt install bubblewrap`；Fedora：`dnf install bubblewrap`；Arch：`pacman -S bubblewrap`），并允许非特权用户命名空间：Ubuntu 23.10 起 AppArmor 默认拦这件事，要放开 `sysctl kernel.apparmor_restrict_unprivileged_userns=0`。没装或放不开时自动用 Landlock。
+  - **Landlock**：不建命名空间，Diana 以启动子命令给自己套上 Landlock 规则再 exec 成 Chrome，规则随 exec 留在 Chrome 和它所有子进程上。没列进规则的路径（家目录、Diana 数据目录、`/app`、`/opt`……）一律读写不了；内核 6.12+ 时还连不上外面的抽象 unix socket、发不了信号给外面的进程。Chrome 自带的沙箱照开，它要不要用户命名空间、起不来时怎么办，跟浏览器沙箱档位走。
+  - **Docker**：镜像里装了 bubblewrap，但仓库的 `scripts/docker/chromium-seccomp.json` 在没有 `CAP_SYS_ADMIN` 时禁止 `mount`、`umount2`、`pivot_root`，Docker 默认的 AppArmor 也禁止 mount，所以容器里 bubblewrap 起不来；这份 seccomp 放行了 Landlock 的三个系统调用，容器里自动用 Landlock，不用改宿主机配置。
+  - 几层都只把 `HOME`、`TMPDIR`、语言和时区这几项环境变量带进去，Diana 进程里的 API Key、令牌带不进去。发行版的 `/usr/bin/chromium`、`google-chrome` 常是 shell 启动脚本，外层里不许执行 shell，Diana 直接启动脚本背后的 Chrome 程序；找不到时请在浏览器设置里直接填 Chrome 程序的路径。
+  - 以 root 运行时，Linux 的两层都降到 `diana` 用户启动（和内置浏览器同一个账号），群友和个人浏览器的 profile 放在 `/var/lib/diana-browser/user-data/<数据目录标识>/` 下；Diana 程序本身在 `diana` 用户进不去的目录时，复制一份到 `/var/lib/diana-browser/outer-box-helper`。降不到 `diana` 用户时不用外层，只剩 Chrome 自带的沙箱。
 - 主人的内置浏览器不受这些影响。
 
 保存旁边的「测试连接」仅检测主人的 CDP 地址；个人浏览器在首次操作时按需启动。主人应连接专门给 Diana 使用的浏览器实例。

@@ -7,6 +7,7 @@ package browserbox
 
 import (
 	"bytes"
+	"context"
 	"debug/elf"
 	"encoding/json"
 	"errors"
@@ -19,8 +20,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/SuInk/diana/internal/browseruser"
+	"github.com/SuInk/diana/model/agent"
 )
 
 const outerSandboxUnavailableMessage = "系统沙箱不可用（找不到 bubblewrap，也就是 bwrap 命令），不启动群友浏览器；装上 bubblewrap 后重试"
@@ -28,6 +31,8 @@ const outerSandboxUnavailableMessage = "系统沙箱不可用（找不到 bubble
 const (
 	// outerHelperArg 让 Diana 自己的程序在盒子里当转发小助手（见 outer_helper_linux.go）。
 	outerHelperArg = "__diana-outer-box"
+	// outerProbeArg 是试跑用的：小助手进得来就直接退出 0。
+	outerProbeArg = "__diana-outer-box-probe"
 	// outerHelperInBox 是小助手在盒子里的路径：单独挂这一个文件，不暴露它在外面的位置。
 	outerHelperInBox = "/run/diana-box/helper"
 	// outerInnerDebugPort 是 Chrome 在盒子里的调试端口。盒子有自己的网络命名空间，
@@ -63,14 +68,8 @@ func (o *outerSandbox) wrapBubblewrap(executable string, args []string, tmpDir s
 	if err != nil {
 		return boxedLaunch{}, errOuterSandboxUnavailable
 	}
-	// root 降不到 diana 用户时，盒子里的 Chrome 还是 uid 0：没有特权，但 /etc 里只给 root
-	// 读的文件（/etc/shadow 之类）照样读得到。不交出这个浏览器。
-	if runAs == nil && os.Geteuid() == 0 {
-		reason := browseruser.Reason()
-		if reason == "" {
-			reason = "Chrome 程序在 " + browseruser.Name + " 用户进不去的目录里"
-		}
-		return boxedLaunch{}, fmt.Errorf("以 root 运行，没法降到 %s 用户启动群友浏览器（%s），不启动", browseruser.Name, reason)
+	if err := refuseRootWithoutAccount(runAs); err != nil {
+		return boxedLaunch{}, err
 	}
 	chrome, err := realChromeBinary(executable)
 	if err != nil {
@@ -123,6 +122,87 @@ func bubblewrapCanDisableUserns(bwrap string) bool {
 		disableUserns.ok = bytes.Contains(out, []byte("--disable-userns"))
 	})
 	return disableUserns.ok
+}
+
+// refuseRootWithoutAccount：root 降不到 diana 用户时，外层里的 Chrome 还是 uid 0，/etc 里
+// 只给 root 读的文件（/etc/shadow 之类）照样读得到。不交出这个浏览器。
+func refuseRootWithoutAccount(runAs *browseruser.Account) error {
+	if runAs != nil || os.Geteuid() != 0 {
+		return nil
+	}
+	reason := browseruser.Reason()
+	if reason == "" {
+		reason = "Chrome 程序在 " + browseruser.Name + " 用户进不去的目录里"
+	}
+	return fmt.Errorf("以 root 运行，没法降到 %s 用户启动群友浏览器（%s），不启动", browseruser.Name, reason)
+}
+
+// probeLinuxOuterSandbox 先试 bubblewrap，再试 Landlock，都按真实启动的形状跑一次：
+// 用同一套挂载参数和同一个小助手（root 时同样降到 diana 用户）。
+func probeLinuxOuterSandbox() (string, string) {
+	var runAs *browseruser.Account
+	if account, ok := agent.BrowserRootAccount(); ok {
+		runAs = &account
+	} else if os.Geteuid() == 0 {
+		return OuterSandboxNone, "以 root 运行又没法降到 " + browseruser.Name + " 用户"
+	}
+	helper, err := outerHelperBinary(runAs)
+	if err != nil {
+		return OuterSandboxNone, err.Error()
+	}
+	tmpDir, err := shortTempDir()
+	if err != nil {
+		return OuterSandboxNone, err.Error()
+	}
+	defer os.RemoveAll(tmpDir)
+	if runAs != nil {
+		if err := runAs.Own(tmpDir); err != nil {
+			return OuterSandboxNone, err.Error()
+		}
+	}
+	run := func(name string, args ...string) ([]byte, error) {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		cmd := exec.CommandContext(ctx, name, args...)
+		cmd.Dir = tmpDir
+		if runAs != nil {
+			runAs.Apply(cmd)
+		}
+		var stderr bytes.Buffer
+		cmd.Stderr = &stderr
+		out, err := cmd.Output()
+		if err != nil {
+			return out, fmt.Errorf("%w: %s", err, strings.TrimSpace(stderr.String()))
+		}
+		return out, nil
+	}
+	var reasons []string
+	if bwrap, err := exec.LookPath("bwrap"); err != nil {
+		reasons = append(reasons, "没有 bubblewrap")
+	} else {
+		args := bubblewrapArgs(filepath.Dir(helper), helper, []string{tmpDir})
+		if bubblewrapCanDisableUserns(bwrap) {
+			args = append([]string{"--disable-userns"}, args...)
+		}
+		args = append(args, "--", outerHelperInBox, outerProbeArg)
+		if _, err := run(bwrap, args...); err == nil {
+			return OuterSandboxBubblewrap, ""
+		} else {
+			reasons = append(reasons, "bubblewrap 起不来："+err.Error())
+		}
+	}
+	out, err := run(helper, landlockProbeArg, tmpDir)
+	if err != nil {
+		reasons = append(reasons, "Landlock 套不上："+err.Error())
+		return OuterSandboxNone, strings.Join(reasons, "；")
+	}
+	abi := 0
+	_, _ = fmt.Sscanf(strings.TrimSpace(string(out)), "abi=%d", &abi)
+	if abi >= 4 {
+		return OuterSandboxLandlock, strings.Join(reasons, "；")
+	}
+	reasons = append(reasons, fmt.Sprintf("内核的 Landlock 是第 %d 版，管不了网络（要第 4 版、内核 6.7+）", abi))
+	return OuterSandboxLandlockFS, strings.Join(reasons, "；")
 }
 
 // outerMaskedExecDirs 是盖成空目录的程序目录：Landlock 不可用时，靠它让盒子里找不到

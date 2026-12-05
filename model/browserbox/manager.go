@@ -796,9 +796,10 @@ func (m *Manager) start(ctx context.Context, id string) error {
 	err := m.launch(ctx, inst, settings, generation)
 	// 浏览器沙箱在「自动」档时，沙箱起不来就去掉沙箱重试一次（见 agent.BrowserSandboxFallback）。
 	// 没起来的那次不会登记进 inst，也不会触发 waitProcess 的退避重启，直接再起一次就行。
-	// 套了外层系统沙箱的浏览器本来就不带 Chrome 自己的沙箱，外层起不来也不能降级，
-	// 更不能因此把主人浏览器的沙箱档位一起拉下来。
-	if m.outer == nil {
+	// 外层是 Seatbelt / bubblewrap 时浏览器本来就不带 Chrome 自己的沙箱，外层起不来也
+	// 不能降级，更不能因此把主人浏览器的沙箱档位一起拉下来。Landlock 那一层 Chrome 沙箱
+	// 照开，和主人的浏览器一样按档位走。
+	if !m.outer.disablesChromeSandbox() {
 		if err != nil && ctx.Err() == nil && agent.BrowserSandboxFallback(err.Error()) {
 			err = m.launch(ctx, inst, settings, generation)
 		}
@@ -868,7 +869,7 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 		!settings.Headful, 0, settings.WindowWidth, settings.WindowHeight)
 	args = append(args, m.extraArgs...)
 	// root 运行时换成 diana 用户启动：主人的浏览器为了让 Chrome 自己的沙箱开得起来，
-	// args 已经带 --no-sandbox 就不换；群友和个人浏览器的外层沙箱一律换，盒子里的
+	// args 已经带 --no-sandbox 就不换；群友和个人浏览器套了外层沙箱的一律换，外层里的
 	// Chrome 不该是 root。
 	account, useAccount := agent.BrowserLaunchAccount(executable)
 	useAccount = useAccount && (m.outer != nil || !slices.Contains(args, "--no-sandbox"))

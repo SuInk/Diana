@@ -20,13 +20,29 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// Diana 自己的程序也当外层沙箱的几种小助手用（以特定的第一个参数启动）：
+//   - outerHelperArg：bubblewrap 盒子里的第一个进程，见下面。
+//   - landlockLauncherArg：给自己套上 Landlock 再 exec 成 Chrome，见 outer_landlock_linux.go。
+//   - landlockProbeArg、outerProbeArg：启动时试跑用。
+//
 // 盒子里的第一个进程是 Diana 自己的程序，以 outerHelperArg 启动：它在盒子的网络命名
 // 空间里开两条转发（代理、调试端口），收紧执行权限，再把 Chrome 作为子进程拉起来，
 // Chrome 退出它就带着同样的退出码退出。放在 init 里，Diana 主程序和测试程序都能当
 // 小助手用。
 func init() {
-	if len(os.Args) >= 4 && os.Args[1] == outerHelperArg {
+	if len(os.Args) < 2 {
+		return
+	}
+	switch {
+	case os.Args[1] == outerHelperArg && len(os.Args) >= 4:
 		os.Exit(runOuterHelper(os.Args[2], os.Args[3], os.Args[4:]))
+	case os.Args[1] == landlockLauncherArg && len(os.Args) >= 4:
+		os.Exit(runLandlockLauncher(os.Args[2], os.Args[3], os.Args[4:]))
+	case os.Args[1] == landlockProbeArg && len(os.Args) == 3:
+		os.Exit(runLandlockProbe(os.Args[2]))
+	case os.Args[1] == outerProbeArg:
+		// 试跑：进得来就说明这一层起得来。
+		os.Exit(0)
 	}
 }
 

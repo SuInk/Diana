@@ -52,6 +52,7 @@ func TestOuterSandboxProfileConfinesProcess(t *testing.T) {
 
 	proxy := listen(t)
 	other := listen(t)
+	setOuterLevelForTest(t, OuterSandboxSeatbelt)
 	box, err := newOuterSandbox(dataRoot, profileRoot, "http://"+proxy)
 	if err != nil {
 		t.Fatal(err)
@@ -103,16 +104,53 @@ func TestOuterSandboxOnlyWrapsWhenConfigured(t *testing.T) {
 	if got := boxed.cdpEndpoint("http://127.0.0.1:9"); got != "http://127.0.0.1:9" {
 		t.Fatalf("nil sandbox rewrote the endpoint: %s", got)
 	}
+	// 最后一级只有 Chrome 自带的沙箱：不套外层，照常启动。
+	setOuterLevelForTest(t, OuterSandboxNone)
 	box, err := newOuterSandbox(t.TempDir(), t.TempDir(), "http://127.0.0.1:1")
-	if err != nil {
-		t.Fatal(err)
+	if box != nil || err != nil {
+		t.Fatalf("none 档不该套外层：%v %v", box, err)
 	}
-	if want := OuterSandboxSupported(); (box != nil) != want {
-		t.Fatalf("outer sandbox = %v, supported = %v", box, want)
+	for _, tier := range []string{OuterSandboxSeatbelt, OuterSandboxBubblewrap, OuterSandboxLandlock, OuterSandboxLandlockFS} {
+		setOuterLevelForTest(t, tier)
+		box, err := newOuterSandbox(t.TempDir(), t.TempDir(), "http://127.0.0.1:1")
+		if err != nil || box == nil || box.tier != tier {
+			t.Fatalf("%s 档：%v %v", tier, box, err)
+		}
+		want := tier == OuterSandboxSeatbelt || tier == OuterSandboxBubblewrap
+		if box.disablesChromeSandbox() != want {
+			t.Fatalf("%s 档关 Chrome 沙箱 = %v", tier, !want)
+		}
 	}
-	if want := runtime.GOOS == "darwin" || (runtime.GOOS == "linux" && !termux.Detected()); OuterSandboxSupported() != want {
-		t.Fatalf("OuterSandboxSupported() = %v on %s", OuterSandboxSupported(), runtime.GOOS)
+}
+
+// 真试跑一次：每个平台都得出一个层级，Windows 和 Termux 是 none，macOS 是 Seatbelt。
+func TestOuterSandboxLevelProbesThisMachine(t *testing.T) {
+	tier, reason := probeOuterSandbox()
+	t.Logf("这台机器：%s（%s）", tier, reason)
+	switch {
+	case runtime.GOOS == "darwin":
+		if tier != OuterSandboxSeatbelt {
+			t.Fatalf("macOS 上应当是 Seatbelt，得到 %s（%s）", tier, reason)
+		}
+	case runtime.GOOS == "linux" && !termux.Detected():
+		if tier == "" {
+			t.Fatal("Linux 上没得出层级")
+		}
+		if want := os.Getenv("DIANA_EXPECT_OUTER_SANDBOX"); want != "" && tier != want {
+			t.Fatalf("应当是 %s，得到 %s（%s）", want, tier, reason)
+		}
+	default:
+		if tier != OuterSandboxNone {
+			t.Fatalf("%s 上应当是 none，得到 %s", runtime.GOOS, tier)
+		}
 	}
+}
+
+func setOuterLevelForTest(t *testing.T, tier string) {
+	t.Helper()
+	previous := outerLevelOverride
+	outerLevelOverride = func() string { return tier }
+	t.Cleanup(func() { outerLevelOverride = previous })
 }
 
 func writeFile(t *testing.T, path, content string) {
@@ -146,17 +184,13 @@ func port(hostport string) string {
 	return p
 }
 
-// Termux 没有可用的系统沙箱，照旧只靠 Chrome 自带的沙箱，浏览器页继续提示。
+// Termux 没有可用的系统沙箱，只用最后一级，浏览器照常起。
 func TestOuterSandboxSkipsTermux(t *testing.T) {
 	if runtime.GOOS == "darwin" {
 		t.Skip("macOS 不会是 Termux")
 	}
 	t.Setenv("PREFIX", "/data/data/com.termux/files/usr")
-	if OuterSandboxSupported() {
-		t.Fatal("Termux 上不该声称有系统沙箱")
-	}
-	box, err := newOuterSandbox(t.TempDir(), t.TempDir(), "http://127.0.0.1:1")
-	if box != nil || err != nil {
-		t.Fatalf("Termux 上不该套外层沙箱：%v %v", box, err)
+	if tier, _ := probeOuterSandbox(); tier != OuterSandboxNone {
+		t.Fatalf("Termux 上应当是 none，得到 %s", tier)
 	}
 }
