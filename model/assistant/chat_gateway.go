@@ -23,9 +23,13 @@ var (
 	chatGatewayMessageTagPattern     = regexp.MustCompile(`(?is)<message\b[^>]*>(.*?)</message>`)
 	chatGatewaySendTagPattern        = regexp.MustCompile(`(?is)<send\b[^>]*>(.*?)</send>`)
 	chatGatewayStrayEnvelopeTagRegex = regexp.MustCompile(`(?is)</?(?:send|message)(?:\s+[^>]*)?>`)
-	chatGatewaySilentTagPattern      = regexp.MustCompile(`(?is)^<silent(?:\s+[^>]*)?\s*/?>(?:\s*</silent>)?$`)
-	chatGatewayTruncatedTagPattern   = regexp.MustCompile(`(?is)^</?(?:reply|diana-quote|message|send|silent)(?:\s[^>]*)?$`)
-	chatGatewayBlankLinePattern      = regexp.MustCompile(`\r?\n[ \t]*\r?\n+`)
+	// 模型偶尔在 <silent/> 后面补一句给自己的理由（生产 2026-12-06：「<silent/>图还在画，
+	// 等出图」），只认整条恰好是 <silent/> 时，标记连同理由一起发进了群。开头就是
+	// <silent> 的整轮按静默处理；写在正文中间或末尾的只去掉标记，前面的话照发。
+	chatGatewayLeadingSilentPattern = regexp.MustCompile(`(?is)^<silent\b`)
+	chatGatewayStraySilentTagRegex  = regexp.MustCompile(`(?is)</?silent\b[^>]*>`)
+	chatGatewayTruncatedTagPattern  = regexp.MustCompile(`(?is)^</?(?:reply|diana-quote|message|send|silent)(?:\s[^>]*)?$`)
+	chatGatewayBlankLinePattern     = regexp.MustCompile(`\r?\n[ \t]*\r?\n+`)
 )
 
 // chatGatewayActive 判断这一轮回复是否走极简聊天路径（主聊天只带人设、极简规则与 3 个核心工具）。
@@ -204,7 +208,8 @@ func stripChatGatewayEnvelopeTagsOutsideCode(text string) string {
 		if end <= segmentStart {
 			return
 		}
-		out.WriteString(chatGatewayStrayEnvelopeTagRegex.ReplaceAllString(text[segmentStart:end], ""))
+		plain := chatGatewayStrayEnvelopeTagRegex.ReplaceAllString(text[segmentStart:end], "")
+		out.WriteString(chatGatewayStraySilentTagRegex.ReplaceAllString(plain, ""))
 	}
 	for i := 0; i < len(text); {
 		if !inInline && strings.HasPrefix(text[i:], "```") {
@@ -269,7 +274,7 @@ func extractChatGatewayTaggedBubbles(text string, pattern *regexp.Regexp) ([]str
 			continue
 		}
 		body := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(match[1]))
-		if body != "" && !chatGatewaySilentTagPattern.MatchString(body) {
+		if body != "" && !chatGatewayLeadingSilentPattern.MatchString(strings.TrimSpace(match[1])) {
 			parts = append(parts, body)
 		}
 	}
@@ -315,6 +320,9 @@ func chatGatewayNormalizeReply(text string) string {
 			return ""
 		}
 	}
+	if chatGatewayLeadingSilentPattern.MatchString(trimmed) {
+		return ""
+	}
 	if parts, matched := extractChatGatewayTaggedBubbles(trimmed, chatGatewayMessageTagPattern); matched {
 		if len(parts) == 0 {
 			return ""
@@ -330,7 +338,7 @@ func chatGatewayNormalizeReply(text string) string {
 		return strings.Join(parts, notificationSplitMarker)
 	}
 	cleaned := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(trimmed))
-	if cleaned == "" || chatGatewaySilentTagPattern.MatchString(cleaned) {
+	if cleaned == "" {
 		return ""
 	}
 	if !strings.Contains(cleaned, "```") && chatGatewayBlankLinePattern.MatchString(cleaned) {

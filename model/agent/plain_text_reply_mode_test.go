@@ -116,11 +116,21 @@ func TestPlainTextReplyModeHandlesSilentTagAndToolLoop(t *testing.T) {
 			`<silent reason='只是表情包'>`:  "只是表情包",
 			`<silent reason=""/>`:      "模型输出 <silent/> 选择静默",
 			`<silent/>`:                "模型输出 <silent/> 选择静默",
+			// 不写 reason、直接在标记后面补一句的，那句话就是理由，不发出去。
+			"<silent/>图还在画，等出图":      "图还在画，等出图",
+			"<silent>不跟我说话</silent>": "不跟我说话",
 		} {
 			text, silent, reason := parsePlainTextReplyOutput(raw)
 			if !silent || text != "" || reason != want {
 				t.Fatalf("parse %q = (%q, %v, %q), want silent with reason %q", raw, text, silent, reason, want)
 			}
+		}
+	})
+
+	t.Run("silent tag in the middle is stripped", func(t *testing.T) {
+		text, silent, _ := parsePlainTextReplyOutput("好的，图画好了<silent/>")
+		if silent || text != "好的，图画好了" {
+			t.Fatalf("parse = (%q, %v), want the text without the tag", text, silent)
 		}
 	})
 
