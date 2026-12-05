@@ -1010,6 +1010,12 @@ func (r *Runtime) executeClaimedReminder(ctx context.Context, item Reminder) {
 			r.rescheduleInterruptedReminder(item.ID, startedAt)
 			return
 		}
+		// 模型跑完了、判断这轮不用发：是一次正常完成，清掉失败流水，之前真坏过并告过警的
+		// 照常补「已恢复」。原因里带鉴权失败的不算，见 reminderModelSilentNoOp。
+		if reminderModelSilentNoOp(err) {
+			log.Printf("diana scheduled query %s finished silently: %v", item.ID, err)
+			err = nil
+		}
 		if r.deferNotReadyReminder(item, err) {
 			return
 		}
@@ -1050,6 +1056,13 @@ func (r *Runtime) executeClaimedReminder(ctx context.Context, item Reminder) {
 	var err error
 	if item.RunQuery {
 		content, err = r.runOneTimeReminderQuery(ctx, item)
+		// 「到点看一下，没变化就别说话」：模型判断不用发就是做完了。重试只会把模型
+		// 再叫一遍得出同样的结论，还会发一条失败通知。原因里带鉴权失败的照失败走。
+		if reminderModelSilentNoOp(err) {
+			log.Printf("diana reminder %s finished silently: %v", item.ID, err)
+			r.markDeliveredReminder(item.ID, time.Now())
+			return
+		}
 	}
 	if err == nil {
 		err = r.deliverOneTimeReminder(ctx, item, content)

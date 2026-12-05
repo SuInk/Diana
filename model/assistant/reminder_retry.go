@@ -87,6 +87,17 @@ func reminderAuthFailure(message string) bool {
 	return false
 }
 
+// reminderModelSilentNoOp 报告到点执行的任务这轮是不是模型主动静默结束、而且不是凭证
+// 失效。「没有进展就静默结束」本来就是巡检类任务写明的要求：模型照做却被记成失败，
+// 一分钟一轮的任务就会显示「重试中 / 连续失败 43 次」，到阈值还往群里发失败告警，
+// 和「全程静默」正好相反。所以静默按这轮正常做完处理。
+//
+// 例外是静默原因里写着鉴权失败：模型拿 bad_token、401 回去「看一眼没进展」也会静默，
+// 那其实是凭证坏了，要照失败走，才能退避、告警并自动暂停，见 reportRecurringReminderFailure。
+func reminderModelSilentNoOp(err error) bool {
+	return errors.Is(err, errModelSilentFinish) && !reminderAuthFailure(err.Error())
+}
+
 // reminderRetryCeiling 是这次失败最长等多久再试：连接类故障 30 分钟，其余 6 小时；
 // 周期任务再压到自己的周期以内，出了错不该比平时查得还稀。按月的周期远超上限，不参与；
 // 已判定消息或目标无效的永久拒收、目标 404/410 以及鉴权失败均允许突破短轮询周期做指数
