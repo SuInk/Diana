@@ -4338,16 +4338,18 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		defer agentRegistry.Close()
 	}
 	agentActive := agentRegistry != nil
+	gatewayMode := agentActive && chatGatewayActive(ctx, cfg)
 	var systemHead, systemTail string
-	if agentActive && chatGatewayActive(ctx, cfg) {
+	if gatewayMode {
 		systemHead, systemTail = r.chatGatewaySystemPromptParts(event, pluginResponses, cfg, relationship)
+		systemTail = joinPromptSections(systemTail, chatGatewayOwnerHint(cfg, event, replyHistory))
 	} else {
 		systemHead, systemTail = r.systemPromptPartsWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry)
+		// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
+		// 【主人】只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面：
+		// 续接按「【」开头的行切段，后面紧跟新段，不会粘上随消息变的行。
+		systemTail = joinPromptSections(systemTail, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
 	}
-	// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
-	// 【主人】只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面：
-	// 续接按「【」开头的行切段，后面紧跟新段，不会粘上随消息变的行。
-	systemTail = joinPromptSections(systemTail, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
 	ruleDecision, ruleMatched := r.evaluateReplyRules(ctx, event, cleanText, replyHistory, cfg)
 	if ruleMatched && strings.TrimSpace(ruleDecision.Rule.LLMProfileID) != "" {
 		ctx = context.WithValue(ctx, replyRuleContextKey{}, strings.TrimSpace(ruleDecision.Rule.LLMProfileID))
@@ -4399,7 +4401,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				Priority:   llm.MessagePriorityPlugin,
 				AtomicText: true,
 			})
-		} else if hasPreviousTurn {
+		} else if hasPreviousTurn && !gatewayMode {
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
 				Content:    consecutiveReplyContext(previousTurn, event, r.messageSentAt(event)),
@@ -4472,7 +4474,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		// 掉出历史窗口的媒体索引只在窗口往前滑时才变，放在历史之前跟着前缀缓存走；
 		// 挂在历史优先级上，预算紧张时跟着旧历史一起让位。
 		var mediaIndexMessage *llm.Message
-		if agentCanFetchMedia {
+		if agentCanFetchMedia && !gatewayMode {
 			if mediaIndex := renderDurableMediaIndex(ctx, contextPreload.mediaIndex, replyHistory); mediaIndex != "" {
 				mediaIndexMessage = &llm.Message{
 					Role:       llm.RoleUser,
@@ -4662,13 +4664,19 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		replyNow = r.replyClockNow(cfg, event)
 	}
 	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(append(r.directReplySupplements(ctx), backlogReplyTurnFromContext(ctx)...)))
-	currentText := currentPromptTextWithSemanticContext(event, cleanText, semanticContext, promptAnnotation{
+	currentAnnotation := promptAnnotation{
 		BotID:        firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
 		WakeGuidance: cfg.prompt(promptWakeOnlySpec),
 		TriggerWords: cfg.GroupTriggers,
 		Overrides:    cfg.PromptOverrides,
 		Now:          replyNow,
-	})
+	}
+	var currentText string
+	if gatewayMode {
+		currentText = chatGatewayCurrentMessageText(event, cleanText, semanticContext, currentAnnotation)
+	} else {
+		currentText = currentPromptTextWithSemanticContext(event, cleanText, semanticContext, currentAnnotation)
+	}
 	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(r.directReplySupplements(ctx), event))
 	currentText = backlogReplyRequestText(currentText, event, backlogReplyTurnFromContext(ctx))
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
