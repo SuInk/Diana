@@ -18,6 +18,10 @@ import (
 
 func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.DecisionSpec {
 	chatInLevels, chatInLevelValues := participationChatInLevelsFor(overrides)
+	chatInIntro := "没人找机器人时，机器人插一句是否自然。"
+	if burst > 0 {
+		chatInIntro = "没人找机器人时，读完这批新消息（burst=\"1\" 到 current=\"true\"）后，机器人现在插一句是否自然。即使最后一条是群友私下对话，只要本批前面有没人回应的公开话题、趣图配吐槽或求助，仍按最适合插话的那条给分。"
+	}
 	spec := &llm.DecisionSpec{Questions: []llm.DecisionQuestion{
 		{
 			Key:           "relevance",
@@ -33,7 +37,7 @@ func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.Decisi
 			Key:          "chat_in",
 			Kind:         llm.DecisionScore,
 			Label:        "闲聊适合度",
-			Instructions: "没人找机器人时，机器人插一句是否自然。\n" + participationWillingnessPrompt(overrides) + "\n" + overrides.text(promptParticipationChatInNoteSpec) + "\n" + overrides.text(promptParticipationForeignCommandSpec) + "\n" + overrides.text(promptParticipationSharedNoteSpec),
+			Instructions: chatInIntro + "\n" + participationWillingnessPrompt(overrides) + "\n" + overrides.text(promptParticipationChatInNoteSpec) + "\n" + overrides.text(promptParticipationForeignCommandSpec) + "\n" + overrides.text(promptParticipationSharedNoteSpec),
 			Levels:       chatInLevels,
 			LevelValues:  chatInLevelValues,
 			// 最低档是「叫停或机械循环」，ratingsAllow 认的是整 0；不吸附的话 Jev 稳定回
@@ -56,6 +60,23 @@ func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.Decisi
 			FalseCriteria: overrides.text(promptParticipationRelevanceFalseSpec),
 			Path:          fmt.Sprintf("burst_%d.directed", k),
 			ReasonPath:    fmt.Sprintf("burst_%d.reason", k),
+		})
+	}
+	if burst > 0 {
+		options := []llm.DecisionOption{{Value: "current", Description: "最适合闲聊插话的是 current=\"true\" 这一条（或不插话时的默认项）"}}
+		for k := 1; k <= burst; k++ {
+			options = append(options, llm.DecisionOption{
+				Value:       fmt.Sprintf("burst_%d", k),
+				Description: fmt.Sprintf("最适合闲聊插话的是 burst=\"%d\" 这一条", k),
+			})
+		}
+		spec.Questions = append(spec.Questions, llm.DecisionQuestion{
+			Key:          "chat_in_target",
+			Kind:         llm.DecisionChoice,
+			Label:        "闲聊插话的目标消息",
+			Instructions: "如果要在这一批新消息里闲聊插一句，最应该回应并引用哪一条？不插话或回应最后一条时选 current。",
+			Options:      options,
+			Path:         "chat_in.target",
 		})
 	}
 	return spec

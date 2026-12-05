@@ -11,6 +11,7 @@ import (
 type participationRating struct {
 	Score  *float64 `json:"score"`
 	Reason string   `json:"reason"`
+	Target string   `json:"target,omitempty"`
 }
 
 // participationRelevance 是「是不是明确在跟机器人说话」的判断：只有是或否。
@@ -46,6 +47,14 @@ func parseParticipationRatings(raw string) (participationRatings, error) {
 	}
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal([]byte(text), &fields); err == nil {
+		if strings.TrimSpace(p.ChatIn.Target) == "" {
+			if rawTarget, ok := fields["chat_in_target"]; ok {
+				var target string
+				if json.Unmarshal(rawTarget, &target) == nil {
+					p.ChatIn.Target = strings.TrimSpace(target)
+				}
+			}
+		}
 		for key, value := range fields {
 			var k int
 			if _, err := fmt.Sscanf(key, "burst_%d", &k); err != nil || k <= 0 || key != fmt.Sprintf("burst_%d", k) {
@@ -60,6 +69,7 @@ func parseParticipationRatings(raw string) (participationRatings, error) {
 			}
 		}
 	}
+	p.ChatIn.Target = strings.TrimSpace(p.ChatIn.Target)
 	if p.Relevance.Directed == nil || strings.TrimSpace(p.Relevance.Reason) == "" {
 		return p, fmt.Errorf("relevance needs directed true/false and a reason")
 	}

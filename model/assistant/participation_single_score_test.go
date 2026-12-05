@@ -42,7 +42,7 @@ func TestAnswerabilityNoLongerGatesReplies(t *testing.T) {
 	}
 }
 func testRatings(directed bool, c float64) participationRatings {
-	return participationRatings{Relevance: participationRelevance{&directed, "相关度原因"}, ChatIn: participationRating{&c, "闲聊原因"}}
+	return participationRatings{Relevance: participationRelevance{Directed: &directed, Reason: "相关度原因"}, ChatIn: participationRating{Score: &c, Reason: "闲聊原因"}}
 }
 func TestParticipationRatingsORAndOff(t *testing.T) {
 	for _, tc := range []struct {
@@ -423,5 +423,52 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 		if strings.Contains(levels[index], "只是纯日常无槽点的表情、表情包、贴纸、附和") && value >= 0.3 {
 			t.Fatalf("「表情/附和/裸链接」一档是 %.2f，高档位会照样放行", value)
 		}
+	}
+}
+
+func TestParseParticipationRatingsChatInTarget(t *testing.T) {
+	nested := `{"relevance":{"directed":false,"reason":"尾条在喊别人"},"chat_in":{"score":0.82,"reason":"前面截图有槽点","target":"burst_1"},"burst_1":{"directed":false,"reason":"全群分享"}}`
+	ratings, err := parseParticipationRatings(nested)
+	if err != nil {
+		t.Fatalf("parse nested chat_in.target: %v", err)
+	}
+	if ratings.ChatIn.Target != "burst_1" {
+		t.Fatalf("ChatIn.Target = %q, want burst_1", ratings.ChatIn.Target)
+	}
+
+	topLevel := `{"relevance":{"directed":false,"reason":"尾条在喊别人"},"chat_in":{"score":0.76,"reason":"前面截图有槽点"},"chat_in_target":"burst_2","burst_1":{"directed":false,"reason":"图"},"burst_2":{"directed":false,"reason":"配文"}}`
+	ratings, err = parseParticipationRatings(topLevel)
+	if err != nil {
+		t.Fatalf("parse top-level chat_in_target: %v", err)
+	}
+	if ratings.ChatIn.Target != "burst_2" {
+		t.Fatalf("fallback ChatIn.Target = %q, want burst_2", ratings.ChatIn.Target)
+	}
+}
+
+func TestParticipationDecisionSpecIncludesChatInTarget(t *testing.T) {
+	single := participationDecisionSpec(nil, 0)
+	for _, q := range single.Questions {
+		if q.Key == "chat_in_target" {
+			t.Fatal("single-message decision spec should not include chat_in_target")
+		}
+	}
+
+	batched := participationDecisionSpec(nil, 2)
+	var targetQ *llm.DecisionQuestion
+	for i := range batched.Questions {
+		if batched.Questions[i].Key == "chat_in_target" {
+			targetQ = &batched.Questions[i]
+			break
+		}
+	}
+	if targetQ == nil {
+		t.Fatal("batched decision spec missing chat_in_target question")
+	}
+	if targetQ.Kind != llm.DecisionChoice || targetQ.Path != "chat_in.target" {
+		t.Fatalf("unexpected chat_in_target question: %+v", *targetQ)
+	}
+	if len(targetQ.Options) != 3 || targetQ.Options[0].Value != "current" || targetQ.Options[1].Value != "burst_1" || targetQ.Options[2].Value != "burst_2" {
+		t.Fatalf("unexpected chat_in_target options: %+v", targetQ.Options)
 	}
 }
