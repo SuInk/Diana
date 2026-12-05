@@ -20,6 +20,8 @@ import (
 	"strings"
 	"time"
 	"unicode/utf8"
+
+	"github.com/bmatcuk/doublestar/v4"
 )
 
 // ---- write_file ------------------------------------------------------------
@@ -694,40 +696,17 @@ func walkAgentFiles(ctx context.Context, base string, visit func(fullPath, rel s
 }
 
 // matchGlobPath 匹配通配符。不含 / 的模式只比对文件名——「找 *.go」几乎总是这个意思；
-// 含 / 的比对相对路径，** 跨任意层目录。
+// 含 / 的比对相对路径，** 跨任意层目录（含零层）。另支持 {a,b} 多选，如 *.{ts,tsx}。
 func matchGlobPath(pattern, rel string) bool {
 	pattern = filepath.ToSlash(strings.TrimSpace(pattern))
 	if pattern == "" {
 		return false
 	}
 	if !strings.Contains(pattern, "/") {
-		ok, err := path.Match(pattern, path.Base(rel))
-		return err == nil && ok
+		rel = path.Base(rel)
 	}
-	return matchGlobSegments(strings.Split(pattern, "/"), strings.Split(rel, "/"))
-}
-
-// matchGlobSegments 逐段匹配，** 可以吃掉任意多段（包括零段）。
-func matchGlobSegments(pattern, segments []string) bool {
-	switch {
-	case len(pattern) == 0:
-		return len(segments) == 0
-	case pattern[0] == "**":
-		for i := 0; i <= len(segments); i++ {
-			if matchGlobSegments(pattern[1:], segments[i:]) {
-				return true
-			}
-		}
-		return false
-	case len(segments) == 0:
-		return false
-	default:
-		ok, err := path.Match(pattern[0], segments[0])
-		if err != nil || !ok {
-			return false
-		}
-		return matchGlobSegments(pattern[1:], segments[1:])
-	}
+	ok, err := doublestar.Match(pattern, rel)
+	return err == nil && ok
 }
 
 // isProbablyBinary 用「有没有 NUL 字节」判断，和 grep 的判据一致：够用，也不会

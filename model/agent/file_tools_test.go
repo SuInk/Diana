@@ -296,6 +296,12 @@ func TestMatchGlobPath(t *testing.T) {
 		{"**/*.go", "a.go", true},
 		{"src/**", "src/a/b/c.go", true},
 		{"", "a.go", false},
+		{"*.{ts,tsx}", "web/src/App.tsx", true},
+		{"src/**/*.{go,mod}", "src/x/go.mod", true},
+		{"*.{ts,tsx}", "web/src/App.js", false},
+		{"[!a].go", "src/b.go", true}, // shell 风格取反；path.Match 只认 [^a]
+		{"[!a].go", "src/a.go", false},
+		{"[", "a.go", false},
 	} {
 		if got := matchGlobPath(tc.pattern, tc.rel); got != tc.want {
 			t.Fatalf("matchGlobPath(%q, %q) = %v, want %v", tc.pattern, tc.rel, got, tc.want)
