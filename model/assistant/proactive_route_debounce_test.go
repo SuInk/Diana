@@ -936,3 +936,127 @@ func TestProactiveRouteFlightCrossSenderDirectDoesNotCancelOtherUser(t *testing.
 		t.Fatal("m2 在发送闸门处应照常发送")
 	}
 }
+
+// 连发批次里前面有带图吐槽、尾条是群友互相 @（如「发截图 → 真笑死了 → @别人 宝宝」），
+// chat_in.target 指向 burst_1 时，应把 burst_1 作为闲聊插话目标，保留它的原图并避开无关尾条。
+func TestSplitBurstRepliesSelectsChatInBurstTarget(t *testing.T) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	now := time.Now()
+	imgEvent := debounceTestEvent("m1", "u1", "", now.Add(-6*time.Second))
+	imgEvent.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"url": "https://example.com/push-screenshot.png"}}}
+	burst := []proactiveReplyCandidate{
+		{Event: imgEvent, Text: "[图片]"},
+		{Event: debounceTestEvent("m2", "u1", "真笑死了", now.Add(-3*time.Second)), Text: "真笑死了"},
+	}
+	current := debounceTestEvent("m3", "u1", "@Bob 宝宝", now)
+	current.proactiveReply = true
+	current.chatInReply = true
+
+	no := false
+	score := 0.82
+	ratings := participationRatings{
+		Relevance: participationRelevance{Directed: &no, Reason: "在喊 Bob"},
+		ChatIn:    participationRating{Score: &score, Reason: "推送截图很有槽点", Target: "burst_1"},
+		Burst: map[int]participationRelevance{
+			1: {Directed: &no, Reason: "全群分享截图"},
+			2: {Directed: &no, Reason: "配文吐槽"},
+		},
+	}
+
+	primary, primaryText, _, allowed := runtime.splitBurstReplies(current, "@Bob 宝宝", burst, ratings, true)
+	if !allowed {
+		t.Fatal("expected burst_1 chat_in target to be allowed")
+	}
+	if primary.MessageID != "m1" || primaryText != "[图片]" {
+		t.Fatalf("primary=%s text=%q, want m1/[图片]", primary.MessageID, primaryText)
+	}
+	if !primary.chatInReply || !primary.proactiveReply || primary.routingDirected {
+		t.Fatalf("flags chatIn=%v proactive=%v directed=%v, want true/true/false", primary.chatInReply, primary.proactiveReply, primary.routingDirected)
+	}
+	if len(primary.burstPeers) != 0 || len(primary.burstTargets) != 0 {
+		t.Fatalf("unexpected peers=%#v targets=%#v", primary.burstPeers, primary.burstTargets)
+	}
+
+	// 支持按消息 ID 或 burst=k 写法指定目标。
+	ratings.ChatIn.Target = "m1"
+	primary, _, _, allowed = runtime.splitBurstReplies(current, "@Bob 宝宝", burst, ratings, true)
+	if !allowed || primary.MessageID != "m1" {
+		t.Fatalf("message_id target got primary=%s allowed=%v, want m1", primary.MessageID, allowed)
+	}
+	ratings.ChatIn.Target = "burst=2"
+	primary, _, _, allowed = runtime.splitBurstReplies(current, "@Bob 宝宝", burst, ratings, true)
+	if !allowed || primary.MessageID != "m2" {
+		t.Fatalf("burst=2 target got primary=%s allowed=%v, want m2", primary.MessageID, allowed)
+	}
+
+	// 未指定、指向 current 或越界时回落到 current。
+	for _, fallbackTarget := range []string{"", "current", "burst_99"} {
+		ratings.ChatIn.Target = fallbackTarget
+		primary, _, _, allowed = runtime.splitBurstReplies(current, "@Bob 宝宝", burst, ratings, true)
+		if !allowed || primary.MessageID != "m3" {
+			t.Fatalf("target=%q got primary=%s allowed=%v, want fallback m3", fallbackTarget, primary.MessageID, allowed)
+		}
+	}
+
+	// 不同发送者：burst_2 明确叫机器人，同时 chat_in.target 指向 burst_1，两条拆成各自独立目标。
+	yes := true
+	burst[1].Event.UserID = "u2"
+	ratings.ChatIn.Target = "burst_1"
+	ratings.Burst[2] = participationRelevance{Directed: &yes, Reason: "在叫机器人"}
+	primary, _, _, allowed = runtime.splitBurstReplies(current, "@Bob 宝宝", burst, ratings, true)
+	if !allowed || primary.MessageID != "m1" || !primary.chatInReply {
+		t.Fatalf("coexistence primary=%s chatIn=%v allowed=%v, want m1 chatIn", primary.MessageID, primary.chatInReply, allowed)
+	}
+	if len(primary.burstPeers) != 1 || primary.burstPeers[0].Event.MessageID != "m2" || !primary.burstPeers[0].Event.routingDirected {
+		t.Fatalf("coexistence peers=%#v, want directed m2", primary.burstPeers)
+	}
+}
+
+// 批量路由附带图片按 current → quoted → burst 顺序标注并最多保留 4 张，对话稿里带出图序映射。
+func TestCollectProactiveRouteMediaOrderAndCap(t *testing.T) {
+	now := time.Now()
+	imgMsg := func(id, user, url string) proactiveReplyCandidate {
+		ev := debounceTestEvent(id, user, "", now)
+		ev.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"url": url}}}
+		return proactiveReplyCandidate{Event: ev, Text: "[图片]"}
+	}
+	b1 := imgMsg("m1", "u1", "https://example.com/1.png")
+	b2 := imgMsg("m2", "u1", "https://example.com/2.png")
+	b3 := imgMsg("m3", "u1", "https://example.com/3.png")
+	cur := imgMsg("m4", "u2", "https://example.com/cur.png")
+	cur.Event.Quoted = &QuotedMessage{
+		MessageID: "m0",
+		Segments:  []MessageSegment{{Type: "image", Data: map[string]string{"url": "https://example.com/quoted.png"}}},
+	}
+
+	extraURLs, labels := collectProactiveRouteMedia([]proactiveReplyCandidate{b1, b2, b3, cur})
+	// current 占 1 张、quoted 占 1 张，burst 最多补最近 2 张（m2、m3），总计 4 张。
+	if len(extraURLs) != 2 || extraURLs[0] != "https://example.com/2.png" || extraURLs[1] != "https://example.com/3.png" {
+		t.Fatalf("extraURLs = %#v, want [2.png, 3.png]", extraURLs)
+	}
+	wantLabels := []string{
+		"图1=current 的图片",
+		"图2=current 引用消息的图片",
+		`图3=burst="2" 的图片`,
+		`图4=burst="3" 的图片`,
+	}
+	if strings.Join(labels, "|") != strings.Join(wantLabels, "|") {
+		t.Fatalf("labels = %#v, want %#v", labels, wantLabels)
+	}
+
+	payload := proactiveReplyPayload{
+		CurrentText:      "这图啥情况",
+		CurrentSender:    "Bob",
+		RouteMediaLabels: labels,
+		Candidates: []proactiveReplyCandidatePayload{
+			{MessageID: "m1", UserID: "u1"},
+			{MessageID: "m2", UserID: "u1"},
+			{MessageID: "m3", UserID: "u1"},
+			{MessageID: "m4", UserID: "u2", IsCurrent: true},
+		},
+	}
+	transcript := proactiveReplyTranscript(payload)
+	if !strings.Contains(transcript, `附带图片按顺序对应：图1=current 的图片，图2=current 引用消息的图片，图3=burst="2" 的图片，图4=burst="3" 的图片`) {
+		t.Fatalf("transcript missing route media label mapping:\n%s", transcript)
+	}
+}
