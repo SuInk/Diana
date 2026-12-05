@@ -2365,7 +2365,11 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 			if parked, proactiveCandidates = r.parkProactiveRoute(event, proactiveCandidates); parked {
 				r.updateUserMemory(event, 0)
 				event.routingReason = "排队等接话判断：等群里安静下来，和前后几条一起判断一次要不要接话。评完这里会换成结论"
-				r.record(r.decisionEventRecord(event, text, "merged_into_backlog_turn"))
+				// 还没评、也没开始生成，事件页显示「等待处理」；评中后由
+				// recordProactiveReplyProcessing 换成「处理中」。
+				record := r.decisionEventRecord(event, text, "merged_into_backlog_turn")
+				record.Decision = "pending"
+				r.record(record)
 				return finishWithoutReply("merged_into_backlog_turn")
 			}
 		}

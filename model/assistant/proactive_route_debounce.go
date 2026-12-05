@@ -535,7 +535,7 @@ func (r *Runtime) executeProactiveRouteTarget(baseCtx context.Context, batchLate
 		}
 		return
 	}
-	r.recordProactiveReplyPending(event, text)
+	r.recordProactiveReplyProcessing(event, text)
 	r.mu.RLock()
 	sem := r.sem
 	r.mu.RUnlock()
@@ -613,12 +613,13 @@ func (r *Runtime) rebindProactiveRoutedContext(ctx context.Context, from, to Mes
 	return ctx
 }
 
-// recordProactiveReplyPending 在防抖批次评中目标、即将进入 Agent 生成前把事件页的占位
-// 原因从「排队等接话判断」切到「处理中」。保持 outcome 为 merged_into_backlog_turn，
+// recordProactiveReplyProcessing 在防抖批次评中目标、即将进入 Agent 生成前把事件页的占位
+// 从「排队等接话判断」（decision=pending，等待处理）切到「正在生成回复」（decision=processing，
+// 处理中）。保持 outcome 为 merged_into_backlog_turn，
 // 这样最终回复结果落库时照常覆写 outcome，且不会把晚到的异步写入覆盖掉最终结果。
-func (r *Runtime) recordProactiveReplyPending(event MessageEvent, text string) {
+func (r *Runtime) recordProactiveReplyProcessing(event MessageEvent, text string) {
 	record := r.decisionEventRecord(event, text, "merged_into_backlog_turn")
-	record.Decision = "pending"
+	record.Decision = "processing"
 	record.Handled = false
 	if reason := strings.TrimSpace(event.routingReason); reason != "" {
 		record.Reason = "已通过接话评分，正在生成回复（" + reason + "）"

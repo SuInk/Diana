@@ -798,15 +798,19 @@ WHERE status = ?`
 	if err != nil {
 		return fmt.Errorf("release inbound leases for %q: %w", leaseOwner, err)
 	}
-	// 启动全量恢复时，清理上次进程意外退出前停在「接话评分通过、正在生成回复」的
-	// 内存防抖批次行：它们不会在重启后补发，不应永久挂在「处理中」。
+	// 启动全量恢复时，清理上次进程意外退出前停在接话评分等待批里的行：还在排队等评分的
+	// （pending）和评分通过、正在生成回复的（processing）都只活在内存里，重启后不会补发，
+	// 不应永久挂在「等待处理」或「处理中」。
 	if leaseOwner == "" {
 		if _, err := s.db.ExecContext(ctx, `
 UPDATE inbound_events
-SET decision = 'not_replied',
-    decision_reason = '主动回复生成期间进程重启，本轮未发出',
+SET decision_reason = CASE decision
+      WHEN 'processing' THEN '主动回复生成期间进程重启，本轮未发出'
+      ELSE '等待接话判断期间进程重启，这条没有评分，已收入上下文历史'
+    END,
+    decision = 'not_replied',
     updated_at = ?
-WHERE status = ? AND outcome = ? AND decision = 'pending'
+WHERE status = ? AND outcome = ? AND decision IN ('pending', 'processing')
 `, now, inboundStatusDone, parkedProactiveRouteOutcome); err != nil {
 			return fmt.Errorf("settle interrupted proactive replies: %w", err)
 		}
