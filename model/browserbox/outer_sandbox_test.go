@@ -20,7 +20,7 @@ import (
 // 逐项检查文件、网络和执行限制，每项都配一个放行的对照。
 func TestOuterSandboxProfileConfinesProcess(t *testing.T) {
 	if runtime.GOOS != "darwin" {
-		t.Skip("外层系统沙箱目前只有 macOS")
+		t.Skip("这是 macOS 的 Seatbelt 测试；Linux 见 TestOuterSandboxBubblewrapConfinesProcess")
 	}
 	if _, err := exec.LookPath("sandbox-exec"); err != nil {
 		t.Skip("没有 sandbox-exec")
