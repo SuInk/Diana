@@ -202,7 +202,7 @@ func TestPokeReactionIncludesAgeTagsStatusAndPersonaDigest(t *testing.T) {
 	if !strings.Contains(sys, "<instructions>") || !strings.Contains(sys, "Diana") {
 		t.Fatalf("withUserFacingPersona missing XML instructions or name: %s", sys)
 	}
-	for _, want := range []string{"[2分钟前] 群友：羡慕情头", "<system-reminder>", "人设口吻（Diana）：", "SOUL.md"} {
+	for _, want := range []string{"[2分钟前] 群友：羡慕情头", "<system-reminder>", "人设口吻（Diana）：", "开头的人设"} {
 		if !strings.Contains(usr, want) {
 			t.Fatalf("poke instruction missing %q:\n%s", want, usr)
 		}

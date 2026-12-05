@@ -84,7 +84,7 @@ func (r *Runtime) ResidentContextForGroup(ctx context.Context, profileID, groupI
 	rules := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(head), persona))
 
 	snapshot.appendBlock(ResidentContextBlock{
-		Key: ResidentBlockPersona, Label: "SOUL.md", Content: persona,
+		Key: ResidentBlockPersona, Label: "人设", Content: persona,
 		Note: "排在系统提示词最前面，只有人能改；群可以整份覆盖。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{

@@ -202,7 +202,7 @@ func (r *Runtime) recentWelcomeTexts(profileID string) []string {
 	return append([]string(nil), r.welcomeRecent[strings.TrimSpace(profileID)]...)
 }
 
-const welcomeGeneratorPrompt = `有新人刚进群，照开头人设（SOUL.md）平时的口吻随口打个招呼。
+const welcomeGeneratorPrompt = `有新人刚进群，照开头人设平时的口吻随口打个招呼。
 - 像熟人顺嘴招呼一声，简短自然（5~20 字一句就够，不必强行拉话题，别写成管理员致辞或客服迎宾）。
 - 只有群里此刻正好在聊某件事、且顺口就能带一句时再顺带提；没聊什么或话题已翻篇时，简单自然打招呼就行，别硬扯群名、点评对方网名或播报刚才在聊啥。
 - 别说「欢迎加入」「随便聊聊」「有事 @ 我」这类套话；开头和句式换着来，不必非要带「欢迎」二字，也避开最近用过的欢迎句。

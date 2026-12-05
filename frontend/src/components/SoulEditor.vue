@@ -2,7 +2,7 @@
   <section class="card soul-editor">
     <div class="card-header">
       <div>
-        <h2>SOUL.md</h2>
+        <h2>人设</h2>
         <span class="card-sub">{{ subtitle }}</span>
       </div>
       <div class="cluster">
@@ -89,7 +89,7 @@
           :value="modelValue"
           spellcheck="false"
           :placeholder="placeholder"
-          aria-label="SOUL.md 正文"
+          aria-label="人设正文"
           @input="emit('update:modelValue', ($event.target as HTMLTextAreaElement).value)"
         ></textarea>
         <p class="hint">名字可以写成 <code v-pre>{{name}}</code>，运行时替换为配置里的“机器人名称”，改名后自动跟随。</p>

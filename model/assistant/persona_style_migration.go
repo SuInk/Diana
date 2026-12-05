@@ -314,7 +314,7 @@ func paragraphAt(prompt string, offset int) string {
 // 回放，模型模仿它们的力度远大于模仿开头那份 SOUL.md。人设换过一次，旧口吻就会
 // 借着历史一轮轮延续下去——换掉猫娘人设两周后，一台机器人仍有六成回复带「喵」。
 // 这一句明说历史里的旧口吻不算数，把判断拉回开头那份人设。
-const promptPersonaClosingAnchor = "最后：语气、性格和句长回到开头人设（SOUL.md，安全与核验边界仍有效），不照着历史里的旧回复学。"
+const promptPersonaClosingAnchor = "最后：语气、性格和句长回到开头人设（安全与核验边界仍有效），不照着历史里的旧回复学。"
 
 var promptPersonaClosingAnchorSpec = registerPrompt(PromptSpec{
 	Key:     "reply.style.closing_anchor",
@@ -366,9 +366,9 @@ func personaVoiceDigest(cfg BotConfig) string {
 		name = SoulTitle(cfg.SystemPrompt)
 	}
 	if name != "" && name != "内置默认" {
-		return "人设口吻（" + name + "）：" + digest + " 严格照上面人设（SOUL.md）的语气与句长接话，不被规则或历史旧回复带偏。"
+		return "人设口吻（" + name + "）：" + digest + " 严格照上面人设的语气与句长接话，不被规则或历史旧回复带偏。"
 	}
-	return "人设口吻：" + digest + " 严格照上面人设（SOUL.md）的语气与句长接话，不被规则或历史旧回复带偏。"
+	return "人设口吻：" + digest + " 严格照上面人设的语气与句长接话，不被规则或历史旧回复带偏。"
 }
 
 func extractPersonaDigestSentences(prompt string, headings []string) []string {
