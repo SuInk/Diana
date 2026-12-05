@@ -493,8 +493,15 @@ func (s *SQLiteStore) SearchMessageEvents(ctx context.Context, query assistant.M
 	where := `kind != ? AND event_time BETWEEN ? AND ?`
 	args := []any{string(assistant.EventKindNotice), query.FromTime, query.ThroughTime}
 	if query.CrossSession {
-		where += ` AND session LIKE ? ESCAPE '\'`
-		args = append(args, escapeMessageHistoryLike(query.SessionPrefix)+"%")
+		// 跨对话检索除了前缀下的群，还包括当前对话本身：私聊不在群前缀下，以前跨群检索
+		// 反而搜不到这个私聊里说过的话。
+		if query.Session != "" && !strings.HasPrefix(query.Session, query.SessionPrefix) {
+			where += ` AND (session LIKE ? ESCAPE '\' OR session = ?)`
+			args = append(args, escapeMessageHistoryLike(query.SessionPrefix)+"%", query.Session)
+		} else {
+			where += ` AND session LIKE ? ESCAPE '\'`
+			args = append(args, escapeMessageHistoryLike(query.SessionPrefix)+"%")
+		}
 		if sessions := nonEmptySessions(query.Sessions); len(sessions) > 0 {
 			where += ` AND session IN (` + placeholders(len(sessions)) + `)`
 			for _, session := range sessions {

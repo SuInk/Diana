@@ -173,11 +173,18 @@ AND e.event_time BETWEEN ? AND ?`
 		join = "CROSS JOIN"
 		// 前缀用范围比较而不是 LIKE：LIKE 默认不区分大小写，用不上索引，也会把大小写
 		// 不同的会话错当成同一前缀。
-		where += ` AND e.session >= ?`
+		prefixRange := `e.session >= ?`
 		args = append(args, query.SessionPrefix)
 		if upper, ok := messageSessionPrefixUpperBound(query.SessionPrefix); ok {
-			where += ` AND e.session < ?`
+			prefixRange += ` AND e.session < ?`
 			args = append(args, upper)
+		}
+		// 当前对话不在群前缀下（私聊）时也算进来，和关键词检索的跨对话口径一致。
+		if query.Session != "" && !strings.HasPrefix(query.Session, query.SessionPrefix) {
+			where += ` AND ((` + prefixRange + `) OR e.session = ?)`
+			args = append(args, query.Session)
+		} else {
+			where += ` AND ` + prefixRange
 		}
 	} else {
 		where += ` AND e.session = ?`

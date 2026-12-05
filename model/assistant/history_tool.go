@@ -257,7 +257,7 @@ func (t *dianaChatHistoryTool) Description() string {
 	return `读取本地聊天记录，或做群发言/表情统计。引用指代、上文不够或问长期历史时先查，别说看不到；最近几十条已在上下文，不用重读。` +
 		`查消息不用选 operation：sender_user_id/sender_name、query、from_time/through_time、hours/days、ids 叠加取交集。` +
 		`对方说了时间才加时间条件，不加查全部历史。` +
-		`例：某人发言 {"sender_name":"小明","limit":20}；某人提某词 {"sender_user_id":"…","query":"部署"}；跨群加 scope=all_groups；` +
+		`例：某人发言 {"sender_name":"小明","limit":20}；某人提某词 {"sender_user_id":"…","query":"部署"}；跨对话（全部群加当前对话）加 scope=all；` +
 		`查黑话/老梗或来龙去脉：先升序找最早出处 {"query":"词","order":"oldest","limit":10}，再用 {"from_message_id":"最早ID","order":"oldest"} 或 around 往后读，或用 {"query":"描述","order":"relevance"} 按对话窗口召回；` +
 		`读原文 {"ids":["…"]}；看前后文 {"operation":"around","message_id":"…"}。` +
 		`跨时段或上百条总结用 codemode 按 cursor 循环或并行调 chat_history（limit:500）。` +
@@ -284,7 +284,7 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 		"group_id":           toolStringParam("目标群 ID"),
 		"from_time":          toolStringParam(`起始时间（Unix 秒或 "2006-01-02 15:04"）`),
 		"through_time":       toolStringParam("结束时间，格式同 from_time"),
-		"scope":              toolEnumParam("all_groups 跨群检索/统计（需开跨群记忆）", "current", "all_groups"),
+		"scope":              toolEnumParam("all 跨对话检索：全部可见群加当前对话；统计时为全部群（需开跨群记忆）", "current", chatHistoryScopeAll),
 		"hours":              toolIntParam("最近 N 小时（对方提时间才填）", 1, 24*365),
 		"days":               toolIntParam("最近 N 天（对方提时间才填）", 1, 365),
 		"all_time":           toolBoolParam("查全部历史"),
@@ -333,7 +333,7 @@ func chatHistoryFiltered(input map[string]any) bool {
 	return scope != "" && scope != "current"
 }
 
-// chatHistoryContentFiltered 报告调用里有没有时间以外的筛选：关键词、发送者或跨群范围。
+// chatHistoryContentFiltered 报告调用里有没有时间以外的筛选：关键词、发送者或跨对话范围。
 func chatHistoryContentFiltered(input map[string]any) bool {
 	for _, key := range []string{"query", "sender_user_id", "sender_name"} {
 		if strings.TrimSpace(configToolString(input, key)) != "" {
@@ -373,7 +373,7 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 
 	// 显式写了 recent/range 又带了筛选条件时改走按条件查：recent 和 range 只认时间与
 	// 消息范围，以前 {"operation":"range","sender_user_id":…} 会静默返回所有人的消息，
-	// scope=all_groups 也只读当前会话，结果还不说明。search 没有关键词时自己退回 range。
+	// scope=all 也只读当前会话，结果还不说明。search 没有关键词时自己退回 range。
 	switch operation {
 	case "recent", "list":
 		if chatHistoryFiltered(input) || hasMessageIDRange(input) {
@@ -421,8 +421,8 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 	}
 	// 私聊里说「群里那款」时，模型照默认的 current 只翻了私聊，回一句「今天还没看到」
 	// 就让主人自己发图（生产 2026-11-03）。能跨群查的时候提醒它换范围。
-	if t.event.Kind == EventKindPrivate && result.Scope != "all_groups" && groupID == "" && t.crossGroupSearchError(ctx) == nil {
-		result.Message = strings.TrimSpace(result.Message + " 这里只有这个私聊的记录，不含群聊；要找群里的消息，用 search 加 scope=all_groups 跨群检索，或传 group_id 指定群。")
+	if t.event.Kind == EventKindPrivate && result.Scope != chatHistoryScopeAll && groupID == "" && t.crossGroupSearchError(ctx) == nil {
+		result.Message = strings.TrimSpace(result.Message + " 这里只有这个私聊的记录，不含群聊；要找群里的消息，用 search 加 scope=all 跨对话检索，或传 group_id 指定群。")
 	}
 	if strings.TrimSpace(result.Message) != "" {
 		result.Message = strings.TrimSpace(result.Message) + " " + t.idNotice()
@@ -477,7 +477,7 @@ func (t *dianaChatHistoryTool) around(ctx context.Context, input map[string]any)
 				return result, err
 			}
 		}
-		return dianaChatHistoryResult{}, fmt.Errorf("当前会话中找不到消息 %s；如果它来自 scope=all_groups 的检索结果，调用 around 时同时传该结果的 group_id", messageID)
+		return dianaChatHistoryResult{}, fmt.Errorf("当前会话中找不到消息 %s；如果它来自 scope=all 的检索结果，调用 around 时同时传该结果的 group_id", messageID)
 	}
 	before := chatHistoryNonNegative(input, "before", defaultChatHistoryBefore)
 	after := chatHistoryNonNegative(input, "after", defaultChatHistoryAfter)
@@ -591,7 +591,7 @@ func (t *dianaChatHistoryTool) messagesByID(ctx context.Context, input map[strin
 		Total:   len(items),
 	}
 	if len(missing) > 0 {
-		result.Message += "当前会话找不到：" + strings.Join(missing, "、") + "；来自跨群检索的消息要同时传它的 group_id。"
+		result.Message += "当前会话找不到：" + strings.Join(missing, "、") + "；来自跨对话检索的群消息要同时传它的 group_id。"
 	}
 	return result, nil
 }
@@ -629,7 +629,7 @@ func (t *dianaChatHistoryTool) recent(ctx context.Context, input map[string]any)
 func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any) (dianaChatHistoryResult, error) {
 	if groupID := strings.TrimSpace(configToolString(input, "group_id")); groupID != "" {
 		if scope := strings.TrimSpace(configToolString(input, "scope")); scope != "" && scope != "current" {
-			return dianaChatHistoryResult{}, fmt.Errorf("指定 group_id 时 scope 必须为 current；all_groups 表示全部可见群，不能同时指定单群")
+			return dianaChatHistoryResult{}, fmt.Errorf("指定 group_id 时 scope 必须为 current；all 表示跨对话检索，不能同时指定单群")
 		}
 		if groupID != t.event.GroupID || t.event.Kind != EventKindGroup {
 			if err := t.crossGroupSearchError(ctx); err != nil {
@@ -653,7 +653,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 	senderName := strings.TrimSpace(configToolString(input, "sender_name"))
 	if query == "" && senderInput == "" && senderName == "" {
 		if scope := strings.TrimSpace(configToolString(input, "scope")); scope != "" && scope != "current" {
-			return dianaChatHistoryResult{}, fmt.Errorf("跨群 search 必须提供 query、sender_user_id 或 sender_name；不能改查当前会话时间线")
+			return dianaChatHistoryResult{}, fmt.Errorf("跨对话 search 必须提供 query、sender_user_id 或 sender_name；不能改查当前会话时间线")
 		}
 		result, err := t.window(ctx, input)
 		result.Scope, result.GroupID = "current", t.event.GroupID
@@ -674,11 +674,11 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		return dianaChatHistoryResult{}, fmt.Errorf("相关性召回不能精确分页，请使用 oldest 或 newest")
 	}
 	scope := firstNonEmpty(strings.TrimSpace(configToolString(input, "scope")), "current")
-	crossGroup := scope == "all_groups" || scope == "cross_group" || scope == "groups"
+	crossGroup := isChatHistoryScopeAll(scope)
 	if crossGroup {
-		scope = "all_groups"
+		scope = chatHistoryScopeAll
 	} else if scope != "current" {
-		return dianaChatHistoryResult{}, fmt.Errorf("scope 必须是 current 或 all_groups")
+		return dianaChatHistoryResult{}, fmt.Errorf("scope 必须是 current 或 all")
 	}
 	var view crossGroupView
 	if crossGroup {
@@ -740,7 +740,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		}
 	} else {
 		if crossGroup {
-			return dianaChatHistoryResult{}, fmt.Errorf("当前历史存储不支持跨群检索")
+			return dianaChatHistoryResult{}, fmt.Errorf("当前历史存储不支持跨对话检索")
 		}
 		timeline, err := t.timeline(ctx, page.From, page.Through)
 		if err != nil {
@@ -784,7 +784,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		label = "指定群"
 	}
 	if crossGroup {
-		label = "同一机器人的所有群"
+		label = "同一机器人的所有群和当前对话"
 		if view.restricted {
 			// 关键词检索已限定在可见的群里，这里兜住语义检索混进来的候选。
 			prefix := groupHistorySessionPrefix(t.event)
@@ -809,7 +809,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		Message: "已在" + label + "内按指定时间顺序进行关键词检索，返回命中消息原文。",
 		Sender:  sender, ResolvedSenders: resolvedSenders,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page,
-		Guidance: "需要原文或前后文时调用 around，传 message_id；跨群命中同时传 group_id。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
+		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
 	}
 	if !crossGroup {
 		result.GroupID = t.event.GroupID
@@ -831,9 +831,9 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 	}
 	if !crossGroup && len(items) <= 2 && strings.TrimSpace(query) != "" && strings.TrimSpace(configToolString(input, "group_id")) == "" && t.crossGroupSearchError(ctx) == nil {
 		if len(items) == 0 {
-			result.Guidance += ` 当前群没有命中；已开启跨群记忆，如果可能在其他共同群里聊过，可传 scope="all_groups" 继续检索。`
+			result.Guidance += ` 当前群没有命中；已开启跨群记忆，如果可能在其他共同群里聊过，可传 scope="all" 继续检索。`
 		} else {
-			result.Guidance += ` 以上仅检索了当前群且命中很少；已开启跨群记忆，如果可能在其他共同群里聊过，可传 scope="all_groups" 继续检索。`
+			result.Guidance += ` 以上仅检索了当前群且命中很少；已开启跨群记忆，如果可能在其他共同群里聊过，可传 scope="all" 继续检索。`
 		}
 	}
 	return result, nil
@@ -1509,13 +1509,27 @@ func truncateChatHistoryText(text string, limit int) string {
 	return string(runes[:limit]) + "..."
 }
 
+// chatHistoryScopeAll 是跨对话检索：本机器人全部可见的群，加上当前这个对话。
+// 以前叫 all_groups，只搜群会话，私聊里查自己在这个私聊说过的话反而搜不到
+// （生产 2026-12-05：私聊让记住的理发师号码，跨群检索只命中了群里的两次追问）。
+const chatHistoryScopeAll = "all"
+
+// isChatHistoryScopeAll 也认旧写法：聊天上下文和记忆里还留着 scope=all_groups 的调用。
+func isChatHistoryScopeAll(scope string) bool {
+	switch scope {
+	case chatHistoryScopeAll, "all_groups", "cross_group", "groups":
+		return true
+	}
+	return false
+}
+
 // chatHistoryIDNotice 跟着每个结果一起回去。系统提示词里已经有同样的规则，
 // 但模型是在读完这份结果、手里正攥着一串 message_id 的时候动笔的，就近再说
 // 一遍比隔着几千 token 的规则管用。
 const chatHistoryIDNotice = "message_id 只用于继续调用历史工具，不得写进给用户的回复；指认某条消息时用时间、发送者和内容描述。" + historyIdentityNotice
 
 // chatHistoryQuoteNotice 在禁令之外给出真正该做的动作：把那条消息引用出来。
-// 平台只能引用当前会话里的消息：私聊里引用跨群搜到的群消息，出站时查不到就被丢掉，
+// 平台只能引用当前会话里的消息：私聊里引用跨对话搜到的群消息，出站时查不到就被丢掉，
 // 用户只看到一段没有引用框的正文（12-05 私聊「引用那条消息」）。所以要写明跨会话
 // 引用不了，改用文字说清。
 const chatHistoryQuoteNotice = "要让用户直接定位到当前会话里的某条消息，在回复最开头写 " + replyMarkerPrefix + "该消息的 message_id" + dianaMarkerIDSuffix + "，客户端会渲染成引用框。只能引用当前会话里的消息：从别的群或私聊查到的消息引用不了，写了也会被丢掉，改用时间、发送者和内容说清是哪条；对方要你引用这种消息时，直说它不在这个会话里、引用不了。"

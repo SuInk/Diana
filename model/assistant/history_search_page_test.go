@@ -268,7 +268,7 @@ func TestHistoryPageCompactsRedundantItemFields(t *testing.T) {
 	cross := dianaChatHistoryResult{
 		OK:     true,
 		Action: "search",
-		Scope:  "all_groups",
+		Scope:  "all",
 		Total:  1,
 		Items:  []dianaChatHistoryItem{{MessageID: "9", LocalTime: "2026-11-29 10:00:00 +08:00", Sender: "Alice", Text: "跨群", GroupID: "group-2"}},
 	}

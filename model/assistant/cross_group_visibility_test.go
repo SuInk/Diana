@@ -75,7 +75,7 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 		t.Fatalf("只该看得见 group-b：%+v", view)
 	}
 
-	_, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all_groups", "sender_name": "Ray酱厉害", "limit": 1})
+	_, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ray酱厉害", "limit": 1})
 	if err == nil || strings.Contains(err.Error(), "ray") {
 		t.Fatalf("提问人看不到 Ray 所在的群，不该解析出他的账号：err=%v", err)
 	}
@@ -83,7 +83,7 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 		t.Fatal("找不到人时不该再去检索")
 	}
 
-	if _, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all_groups", "sender_name": "Bob"}); err != nil {
+	if _, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Bob"}); err != nil {
 		t.Fatalf("同在 group-b 的 Bob 能找到：%v", err)
 	}
 	if !slices.Equal(store.query.Sessions, []string{sessionKey(asker), prefix + "group-b"}) || !slices.Equal(store.query.SenderUserIDs, []string{"bob"}) {
@@ -100,7 +100,7 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 	if view := r.crossGroupVisibility(context.Background(), owner); view.restricted {
 		t.Fatal("主人不受限")
 	}
-	if _, err := newDianaChatHistoryTool(r, owner).Run(context.Background(), map[string]any{"scope": "all_groups", "sender_name": "Ray酱厉害"}); err != nil {
+	if _, err := newDianaChatHistoryTool(r, owner).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ray酱厉害"}); err != nil {
 		t.Fatalf("主人能找到 Ray：%v", err)
 	}
 	if store.query.Sessions != nil {

@@ -271,7 +271,7 @@ func TestDianaChatHistoryToolCrossGroupSearchRequiresOptInAndKeepsNamespace(t *t
 	disabled.SetMessageHistoryStore(store)
 	event := MessageEvent{Kind: EventKindGroup, Time: 200, GroupID: "current", UserID: "owner", ContextNamespace: "bot-a"}
 	_, err := newDianaChatHistoryTool(disabled, event).Run(context.Background(), map[string]any{
-		"operation": "search", "query": "长期记忆", "scope": "all_groups", "all_time": true,
+		"operation": "search", "query": "长期记忆", "scope": "all", "all_time": true,
 	})
 	if err == nil || store.calls != 0 {
 		t.Fatalf("disabled cross-group search err=%v calls=%d", err, store.calls)
@@ -280,7 +280,7 @@ func TestDianaChatHistoryToolCrossGroupSearchRequiresOptInAndKeepsNamespace(t *t
 	enabled := NewRuntime(BotConfig{OwnerID: "owner", CrossGroupMemoryEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	enabled.SetMessageHistoryStore(store)
 	raw, err := newDianaChatHistoryTool(enabled, event).Run(context.Background(), map[string]any{
-		"operation": "search", "query": "长期记忆", "scope": "all_groups", "all_time": true,
+		"operation": "search", "query": "长期记忆", "scope": "all", "all_time": true,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -666,7 +666,7 @@ func privateCrossGroupSearch(t *testing.T, cfg BotConfig, event MessageEvent) (*
 	store := &capturingHistorySearchStore{}
 	runtime.SetMessageHistoryStore(store)
 	_, err := newDianaChatHistoryTool(runtime, event).Run(context.Background(), map[string]any{
-		"operation": "search", "query": "长期记忆", "scope": "all_groups", "all_time": true,
+		"operation": "search", "query": "长期记忆", "scope": "all", "all_time": true,
 	})
 	return store, err
 }
@@ -744,7 +744,7 @@ func TestCrossGroupSearchBySenderWithoutQuery(t *testing.T) {
 	runtime.SetMessageHistoryStore(store)
 	event := MessageEvent{Kind: EventKindPrivate, Time: 200, UserID: "owner", ContextNamespace: "bot-a"}
 	raw, err := newDianaChatHistoryTool(runtime, event).Run(context.Background(), map[string]any{
-		"operation": "search", "scope": "all_groups", "sender_user_id": "self", "days": 7,
+		"operation": "search", "scope": "all", "sender_user_id": "self", "days": 7,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -825,7 +825,7 @@ func TestHistorySearchDoesNotNarrowWindowAfterTimeout(t *testing.T) {
 }
 
 // 主人私聊说「群里那款」时模型只翻了私聊就回「今天还没看到」。私聊范围的结果要提醒它
-// 群消息得换 scope=all_groups；没有跨群权限的人不提，免得引着去撞权限错误。
+// 群消息得换 scope=all；没有跨群权限的人不提，免得引着去撞权限错误。
 func TestPrivateHistoryResultPointsToGroupScope(t *testing.T) {
 	run := func(userID string) dianaChatHistoryResult {
 		t.Helper()
@@ -842,10 +842,10 @@ func TestPrivateHistoryResultPointsToGroupScope(t *testing.T) {
 		}
 		return result
 	}
-	if result := run("owner"); !strings.Contains(result.Message, "scope=all_groups") {
+	if result := run("owner"); !strings.Contains(result.Message, "scope=all ") {
 		t.Fatalf("owner private result should point to group scope: %q", result.Message)
 	}
-	if result := run("stranger"); strings.Contains(result.Message, "scope=all_groups") {
+	if result := run("stranger"); strings.Contains(result.Message, "scope=all ") {
 		t.Fatalf("stranger should not be pointed at cross-group search: %q", result.Message)
 	}
 }
@@ -973,7 +973,7 @@ func TestDianaChatHistoryToolHonorsFiltersAndBoundsEverywhere(t *testing.T) {
 }
 
 func TestCrossGroupMoreHintLivesInChatHistory(t *testing.T) {
-	if desc := (&dianaChatHistoryTool{}).Description(); !strings.Contains(desc, "scope=all_groups") {
+	if desc := (&dianaChatHistoryTool{}).Description(); !strings.Contains(desc, "scope=all；") {
 		t.Fatalf("chat_history description = %q", desc)
 	}
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "20001"}
@@ -1040,7 +1040,7 @@ func TestDianaChatHistoryToolZeroHitCrossGroupGuidance(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-	if !strings.Contains(got.Guidance, `scope="all_groups"`) {
+	if !strings.Contains(got.Guidance, `scope="all"`) {
 		t.Fatalf("expected cross-group retry hint in Guidance when current group has 0 hits, got: %q", got.Guidance)
 	}
 
@@ -1056,7 +1056,19 @@ func TestDianaChatHistoryToolZeroHitCrossGroupGuidance(t *testing.T) {
 	if err := json.Unmarshal([]byte(rawDisabled), &gotDisabled); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-	if strings.Contains(gotDisabled.Guidance, `scope="all_groups"`) {
-		t.Fatalf("should not hint scope=\"all_groups\" when cross-group memory is disabled, got: %q", gotDisabled.Guidance)
+	if strings.Contains(gotDisabled.Guidance, `scope="all"`) {
+		t.Fatalf("should not hint scope=\"all\" when cross-group memory is disabled, got: %q", gotDisabled.Guidance)
+	}
+}
+
+// scope 改名 all 后，上下文和记忆里留着的旧写法照样按跨对话处理。
+func TestChatHistoryScopeAllAcceptsLegacyNames(t *testing.T) {
+	for _, scope := range []string{"all", "all_groups", "cross_group", "groups"} {
+		if !isChatHistoryScopeAll(scope) {
+			t.Fatalf("%q should mean cross-conversation scope", scope)
+		}
+	}
+	if isChatHistoryScopeAll("current") || isChatHistoryScopeAll("") {
+		t.Fatal("current scope must not be cross-conversation")
 	}
 }

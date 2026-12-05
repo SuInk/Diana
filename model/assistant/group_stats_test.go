@@ -279,7 +279,7 @@ func TestChatHistorySpeakerStatsPagesWithoutCap(t *testing.T) {
 	}
 }
 
-// 「算跨群」：speakers 要认 scope=all_groups，同一个人在多个群只算一人，读不了的群要说明；
+// 「算跨群」：speakers 要认 scope=all，同一个人在多个群只算一人，读不了的群要说明；
 // 跨群记忆没开时直接报错，不能静默退回本群（生产 2026-11-20 回了同一个 39 人）。
 func TestChatHistorySpeakerStatsCrossGroup(t *testing.T) {
 	store := &fakeGroupStatsStore{speakers: []GroupStatsRank{
@@ -308,7 +308,7 @@ func TestChatHistorySpeakerStatsCrossGroup(t *testing.T) {
 		return result, nil
 	}
 	owner := MessageEvent{Kind: EventKindGroup, GroupID: "100", UserID: "10009", Time: 1_000_000}
-	result, err := run(owner, map[string]any{"operation": "speakers", "scope": "all_groups"})
+	result, err := run(owner, map[string]any{"operation": "speakers", "scope": "all"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -329,7 +329,7 @@ func TestChatHistorySpeakerStatsCrossGroup(t *testing.T) {
 
 	// 主人私聊也能跨群统计；不给范围时报错并说明怎么传。
 	private := MessageEvent{Kind: EventKindPrivate, UserID: "10009", Time: 1_000_000}
-	if result, err := run(private, map[string]any{"operation": "speakers", "scope": "all_groups"}); err != nil || result.Total != 3 {
+	if result, err := run(private, map[string]any{"operation": "speakers", "scope": "all"}); err != nil || result.Total != 3 {
 		t.Fatalf("主人私聊跨群统计 = %#v err=%v", result, err)
 	}
 	if _, err := run(private, map[string]any{"operation": "speakers"}); err == nil || !strings.Contains(err.Error(), "group_id") {
@@ -338,7 +338,7 @@ func TestChatHistorySpeakerStatsCrossGroup(t *testing.T) {
 
 	// 跨群记忆关掉：明确报错，不退回本群。
 	runtime = newRuntime(false)
-	if _, err := run(owner, map[string]any{"operation": "speakers", "scope": "all_groups"}); err == nil || !strings.Contains(err.Error(), "跨群记忆未开启") {
+	if _, err := run(owner, map[string]any{"operation": "speakers", "scope": "all"}); err == nil || !strings.Contains(err.Error(), "跨群记忆未开启") {
 		t.Fatalf("跨群记忆关闭时应报错，得到 %v", err)
 	}
 	if _, err := run(owner, map[string]any{"operation": "reactions", "group_id": "200"}); err == nil {

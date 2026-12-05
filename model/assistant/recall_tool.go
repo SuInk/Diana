@@ -183,7 +183,7 @@ func (t *dianaRecallTool) recallChat(ctx context.Context, query, user string, li
 		}
 	}
 	if crossGroup && (t.event.Kind == EventKindGroup || t.runtime.effectiveConfigForEvent(t.event).IsManagerEvent(t.event)) {
-		args["scope"] = "all_groups"
+		args["scope"] = chatHistoryScopeAll
 	}
 	raw, err := tool.Run(ctx, args)
 	if err != nil || strings.TrimSpace(raw) == "" {

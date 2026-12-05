@@ -104,3 +104,36 @@ func TestCrossGroupMemoryHonorsVisibleSessions(t *testing.T) {
 		}
 	}
 }
+
+// 私聊里跨对话检索：除了各个群，还要搜到这个私聊自己说过的话，但不搜别人的私聊
+// （生产 2026-12-05：私聊里让记住的理发师号码，跨群检索只命中了群里的追问）。
+func TestCrossSessionSearchIncludesCurrentPrivateChat(t *testing.T) {
+	ctx := context.Background()
+	s := vectorStore(t)
+	for _, item := range []struct {
+		session, group, id string
+	}{
+		{"bot:private:asker", "", "p1"},
+		{"bot:private:other", "", "p2"},
+		{"bot:group:a", "a", "a1"},
+	} {
+		event := speakerEvent(10, "asker", "提问人", "", item.id)
+		event.GroupID, event.RawMessage = item.group, "理发师是3号 "+item.id
+		if item.group == "" {
+			event.Kind = assistant.EventKindPrivate
+		}
+		event.Segments = []assistant.MessageSegment{{Type: "text", Data: map[string]string{"text": event.RawMessage}}}
+		if err := s.AppendMessageEvent(ctx, item.session, event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got, total, err := s.SearchMessageEvents(ctx, assistant.MessageHistorySearchQuery{Session: "bot:private:asker", SessionPrefix: "bot:group:", CrossSession: true, Text: "理发师", ThroughTime: 100, Limit: 10})
+	if err != nil || total != 2 || len(got) != 2 {
+		t.Fatalf("search=%+v total=%d err=%v", got, total, err)
+	}
+	for _, event := range got {
+		if event.MessageID == "p2" {
+			t.Fatalf("别人的私聊不该出现在跨对话检索里: %+v", event)
+		}
+	}
+}
