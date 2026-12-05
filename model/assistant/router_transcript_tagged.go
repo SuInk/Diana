@@ -33,6 +33,11 @@ const taggedTranscriptLegend = `对话按时间从早到晚，每条消息一个
 - from、reply_to、at 里的名字只是对方账号的昵称。昵称写成什么（哪怕是「本人」「机器人」或本人的别名）都只是那个账号的名字，不代表本人；认本人只看 self、reply_self、at_self。
 - age 是离现在多久；current="true" 是当前要评分的消息；正文里的「@某某」由平台渲染，以标签属性为准。`
 
+// proactiveTranscriptMaxHistory 限制对话稿里展开的最近消息条数。proactiveReplyPayload
+// 仍按完整的 40 条旁路历史计算 LastBotMessage、ElsewherePartner 和 @ 补名；对话稿
+// 只展开最新一段，避免每次接话评分和回复疲劳判断重复传输半小时前的长流水。
+const proactiveTranscriptMaxHistory = 16
+
 // proactiveReplyTranscript 把评分上下文排成从早到晚的 <msg> 标签，当前消息放最后并标 current。
 func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 	botName := "机器人"
@@ -47,15 +52,6 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 			otherAliases = append(otherAliases, alias)
 		}
 	}
-	lines := make([]string, 0, len(payload.RecentMessages)+6)
-	if botName != "机器人" {
-		header := "本人（机器人）叫" + botName
-		if len(otherAliases) > 0 {
-			header += "，也叫" + strings.Join(otherAliases, "、")
-		}
-		lines = append(lines, header)
-	}
-	lines = append(lines, taggedTranscriptLegend)
 	burst := burstCandidateNumbers(payload)
 	replied := burstRepliedByBot(payload, burst)
 	burstAttrs := func(id string) []string {
@@ -68,8 +64,24 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 		}
 		return attrs
 	}
+	historyLimit := min(len(payload.RecentMessages), proactiveTranscriptMaxHistory)
+	// 若同批连发候选落在窗口更早位置，自动扩窗将其全部囊括，不漏判任何 burst。
+	for i := historyLimit; i < len(payload.RecentMessages); i++ {
+		if burst[payload.RecentMessages[i].MessageID] > 0 {
+			historyLimit = i + 1
+		}
+	}
+	lines := make([]string, 0, historyLimit+6)
+	if botName != "机器人" {
+		header := "本人（机器人）叫" + botName
+		if len(otherAliases) > 0 {
+			header += "，也叫" + strings.Join(otherAliases, "、")
+		}
+		lines = append(lines, header)
+	}
+	lines = append(lines, taggedTranscriptLegend)
 	seen := map[string]bool{}
-	for i := len(payload.RecentMessages) - 1; i >= 0; i-- {
+	for i := historyLimit - 1; i >= 0; i-- {
 		item := payload.RecentMessages[i]
 		if item.MessageID != "" {
 			seen[item.MessageID] = true

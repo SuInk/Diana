@@ -26,6 +26,10 @@ const (
 	pluginSettingFollowUpPrompt = "follow_up_prompt"
 	followUpReferenceMinRunes   = 800
 	followUpReferenceMaxRunes   = 7200
+	// 跟评只对刚刚发出的正文自然点评，不补答旧话题；保留最近少量本会话历史即可提供
+	// 必要语境，避免把 40 条长流水和跨群检索塞进每次跟评造成 17K–25K 冷未命中。
+	followUpHistoryMaxMessages = 8
+	followUpHistoryMaxRunes    = 300
 )
 
 func followUpPromptSetting() PluginSettingSpec {
@@ -355,13 +359,25 @@ func (r *Runtime) followUpCommentWithReference(ctx context.Context, kind followU
 		overrides[promptFollowUpSpec.Key] = custom
 		cfg.PromptOverrides = overrides
 	}
-	history := r.contextHistory(source)
+	// 跟评只取本会话最近一小段历史，不跑跨群全文检索，避免一次 30 字跟评冷刷数万 token。
+	history := r.sessionHistory(source)
+	if len(history) > followUpHistoryMaxMessages {
+		history = history[len(history)-followUpHistoryMaxMessages:]
+	}
 	if strings.TrimSpace(reference) != "" {
 		reference = truncateRunes(reference, followUpReferenceRuneBudget(r.promptContextWindowTokens(source, cfg)))
 	}
+	// 系统提示词拆成静态头部（人设/风格）和动态尾部（本群风格/状态）：静态头部固定在开头
+	// 便于跨群复用前缀缓存，动态尾部放到历史之后。
+	rel := relationshipPolicyForEvent(cfg, UserMemoryProfile{}, source)
+	systemHead, systemTail := r.systemPromptPartsWithRelationshipAndAgentTools(source, nil, false, rel, cfg.AgentEnabled, nil)
+	if strings.TrimSpace(systemHead) == "" {
+		systemHead = r.systemPrompt(source, nil)
+		systemTail = ""
+	}
 	messages := []llm.Message{{
 		Role:     llm.RoleSystem,
-		Content:  r.systemPrompt(source, nil),
+		Content:  systemHead,
 		Priority: llm.MessagePrioritySystem,
 	}}
 	botID := firstNonEmpty(cfg.BotAccount, source.SelfID)
@@ -387,7 +403,11 @@ func (r *Runtime) followUpCommentWithReference(ctx context.Context, kind followU
 				content = assistantHistoryPlainText(historyEvent)
 			}
 		}
+		content = truncateRunesFromStart(strings.TrimSpace(content), followUpHistoryMaxRunes)
 		messages = append(messages, llm.Message{Role: role, Content: content, Priority: llm.MessagePriorityHistory})
+	}
+	if strings.TrimSpace(systemTail) != "" {
+		messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: systemTail, Priority: llm.MessagePrioritySystem})
 	}
 	// 时钟放在历史之后：它每秒都变，夹在人设和历史之间会让两者都命不中前缀缓存。
 	if clockPrompt := r.runtimeClockPrompt(source); clockPrompt != "" {
