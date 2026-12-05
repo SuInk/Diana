@@ -255,7 +255,7 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 		t.Fatal("expected /status to be handled")
 	}
 	for _, want := range []string{
-		"聊天模式：极简聊天模式（use_tool）",
+		"聊天模式：极简聊天模式（按需工具目录）",
 		"当前模型：kimi / k3（本会话尚无请求）",
 		"缓存命中率：暂无本会话调用记录",
 		"上下文占用：0 / 128000 tokens（尚无本会话请求）",

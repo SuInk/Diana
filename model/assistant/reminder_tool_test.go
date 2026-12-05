@@ -287,10 +287,7 @@ func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	store := &stubReminderStore{}
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-rem","name":"use_tool","arguments":{"category":"reminder","task":"1分钟后提醒睡觉"}}]`,
-		`{"action":"tool","tool":"tools_load","input":{"names":["reminder"]}}`,
-		`{"action":"tool","tool":"tools_execute","input":{"name":"reminder","input":{"operation":"create","delay":"1m","message":"睡觉"}}}`,
-		`{"action":"final","content":"已创建1分钟后的睡觉提醒。"}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"reminder","input":{"operation":"create","delay":"1m","message":"睡觉"}}}]`,
 		`好，一分钟后提醒你睡觉。`,
 	}}
 	runtime := NewRuntime(BotConfig{
@@ -319,17 +316,11 @@ func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	if len(channel.sent) != 1 || channel.sent[0].UserID != "10001" {
 		t.Fatalf("sent = %#v", channel.sent)
 	}
-	if len(provider.requests) != 5 {
+	if len(provider.requests) != 2 {
 		t.Fatalf("requests = %d", len(provider.requests))
 	}
-	foundReminderTool := false
-	for _, tool := range provider.requests[1].Tools {
-		if tool.Name == dianaCronFamilyName || tool.Name == "reminder" {
-			foundReminderTool = true
-		}
-	}
-	if !foundReminderTool {
-		t.Fatalf("worker did not expose cron/reminder tool: %#v", provider.requests[1].Tools)
+	if !requestMessagesContain(provider.requests[0].Messages, "- "+dianaCronFamilyName+"(") {
+		t.Fatalf("on-demand catalog did not list cron: %#v", provider.requests[0].Messages)
 	}
 }
 

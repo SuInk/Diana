@@ -125,9 +125,7 @@ func TestRuntimeAgentUsesTTSForModelSelectedVoiceRequest(t *testing.T) {
 	server, _ := gptSoVITSTestServer(t, testWAVBytes())
 	t.Setenv("DIANA_TTS_OUTPUT_DIR", t.TempDir())
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-tts","name":"use_tool","arguments":{"category":"other","task":"用语音说：晚上好呀，今天也要开心。"}}]`,
-		`{"action":"tool","tool":"tools_load","input":{"names":["tts"]}}`,
-		`{"action":"tool","tool":"tools_execute","input":{"name":"tts","input":{"text":"晚上好呀，今天也要开心。"}}}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"tts","input":{"text":"晚上好呀，今天也要开心。"}}}]`,
 	}}
 	channel := &recordingChannel{}
 	store := &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{gptSoVITSProfile(server.URL)}}}
@@ -159,10 +157,9 @@ func TestRuntimeAgentUsesTTSForModelSelectedVoiceRequest(t *testing.T) {
 	if len(segments) != 1 || segments[0]["type"] != "record" {
 		t.Fatalf("segments=%#v", segments)
 	}
-	// 群里多一轮发送前审核，所以请求数不定；关键是加载 tts 的那一轮带着语音提示
-	//（什么时候用语音写在 tts 的描述里，随按需目录一起发）。
-	if len(provider.requests) < 3 || !requestMessagesContain(provider.requests[1].Messages, "只在用户明确要语音回复或朗读时用") {
-		t.Fatalf("requests=%d", len(provider.requests))
+	// 主聊天直接从按需目录调 tts，语音发出就结束，不再经过后台代理那一轮。
+	if len(provider.requests) == 0 || !requestMessagesContain(provider.requests[0].Messages, "- tts(") {
+		t.Fatalf("requests=%d, tts missing from on-demand catalog", len(provider.requests))
 	}
 }
 

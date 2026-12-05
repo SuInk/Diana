@@ -380,7 +380,14 @@ func finalizeAction(calls []llm.ToolCall, text string) llmAction {
 }
 
 // ToolDefinitions 返回这一轮规划步发给模型的工具声明，供调用方估算工具定义占用的输入预算。
+// Run 开始前按需目录还没建，这时照 Run 开始时的状态临时建一份，免得把按需工具也算成
+// 常驻定义、高估预算。
 func (r *Runner) ToolDefinitions() []llm.ToolDefinition {
+	if r.loader == nil {
+		probe := *r
+		probe.loader = newDeferredToolLoader(r.registry, r.cfg.CoreTools, r.cfg.SharedTools, r.cfg.FeaturedTools)
+		return probe.turnDefinitions(false)
+	}
 	return r.turnDefinitions(false)
 }
 

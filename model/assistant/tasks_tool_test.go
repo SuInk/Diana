@@ -78,10 +78,7 @@ func TestRuntimeAgentCanQueryAllPersonalTasks(t *testing.T) {
 		{ID: "schedule", Kind: ReminderKindQuery, OwnerID: "user", UserID: "user", Message: "查询公告", IntervalSeconds: 3600},
 	}}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"gw-tasks","name":"use_tool","arguments":{"category":"other","task":"查询我的提醒和订阅"}}]`,
-		`{"action":"tool","tool":"tools_load","input":{"names":["tasks"]}}`,
-		`{"action":"tool","tool":"tools_execute","input":{"name":"tasks","input":{"operation":"list","scope":"mine"}}}`,
-		`{"action":"final","content":"找到喝水提醒和公告订阅。"}`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"tasks","input":{"operation":"list","scope":"mine"}}}]`,
 		`你有一个喝水提醒和一个查询公告的周期订阅。`,
 	}}
 	runtime := NewRuntime(BotConfig{
@@ -95,11 +92,11 @@ func TestRuntimeAgentCanQueryAllPersonalTasks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply, "喝水提醒") || !strings.Contains(reply, "周期订阅") || len(provider.requests) != 5 {
+	if !strings.Contains(reply, "喝水提醒") || !strings.Contains(reply, "周期订阅") || len(provider.requests) != 2 {
 		t.Fatalf("reply=%q requests=%d", reply, len(provider.requests))
 	}
-	if !requestMessagesContain(provider.requests[3].Messages, `"kind": "reminder"`) || !requestMessagesContain(provider.requests[3].Messages, `"kind": "schedule"`) {
-		t.Fatalf("tool result missing: %#v", provider.requests[3].Messages)
+	if !requestMessagesContain(provider.requests[1].Messages, `"kind": "reminder"`) || !requestMessagesContain(provider.requests[1].Messages, `"kind": "schedule"`) {
+		t.Fatalf("tool result missing: %#v", provider.requests[1].Messages)
 	}
 }
 

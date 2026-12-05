@@ -1657,6 +1657,43 @@ func (r *Runner) speakerToolPrompt() string {
 			sections = append(sections, "<extra_tools>\n按需工具（参数拿不准先 "+ToolsLoadToolName+" 取定义，再 tools_execute 调用）：\n"+catalog+"\n</extra_tools>")
 		}
 	}
+	if !r.cfg.PlainTextReplyMode {
+		sections = append(sections, r.speakerExtraRules()...)
+	}
+	if r.loader != nil {
+		if contracts := r.loader.loadedContracts(false, true); contracts != "" {
+			sections = append(sections, "<loaded_contracts>\n"+contracts+"\n</loaded_contracts>")
+		}
+	}
+	if len(sections) == 0 {
+		return ""
+	}
+	body := strings.Join(sections, "\n")
+	return speakerToolPromptMarker + "\n" + speakerEnvVersionLine(shortFingerprint([]byte(body))[:6]) + "\n" + body + "\n" + speakerToolPromptCloseTag
+}
+
+// plainTextCatalogPrompt 是纯文本直出（主聊天）模式的 Agent 系统提示词：只有按需工具目录
+// 和怎么调用它的一句话。人设、聊天规则由调用方自己的系统提示词给；旧的 send 协议和
+// 工具规则不进来，单个工具什么时候用写在它自己的描述里。没有按需目录时返回空。
+func (r *Runner) plainTextCatalogPrompt() string {
+	if r.loader == nil {
+		return ""
+	}
+	catalog := r.loader.catalog()
+	if catalog == "" {
+		return ""
+	}
+	sections := []string{
+		"<tools_catalog>\n按需工具不在工具列表里，用 " + ToolsExecuteToolName + " 调用：name 填目录名，input 按括号签名填（? 可省）；写「" + catalogSignatureOverflow + "」或参数拿不准时先 " + ToolsLoadToolName + " 取定义。互不依赖的调用放同一步发，有依赖的分步发。\n" + catalog + "\n</tools_catalog>",
+	}
+	if disabled := r.registry.DisabledSummary(); disabled != "" {
+		sections = append(sections, disabled)
+	}
+	return strings.Join(sections, "\n\n")
+}
+
+// speakerExtraRules 是只有这位发言者才有的工具使用规则（公共规则已在系统提示词里）。
+func (r *Runner) speakerExtraRules() []string {
 	shared := r.toolRules(r.sharedToolPredicate(), false)
 	seen := make(map[string]bool, len(shared))
 	for _, rule := range shared {
@@ -1672,19 +1709,10 @@ func (r *Runner) speakerToolPrompt() string {
 			extra = append(extra, rule)
 		}
 	}
-	if len(extra) > 0 {
-		sections = append(sections, "<extra_rules>\n"+strings.Join(extra, "\n")+"\n</extra_rules>")
+	if len(extra) == 0 {
+		return nil
 	}
-	if r.loader != nil {
-		if contracts := r.loader.loadedContracts(false, true); contracts != "" {
-			sections = append(sections, "<loaded_contracts>\n"+contracts+"\n</loaded_contracts>")
-		}
-	}
-	if len(sections) == 0 {
-		return ""
-	}
-	body := strings.Join(sections, "\n")
-	return speakerToolPromptMarker + "\n" + speakerEnvVersionLine(shortFingerprint([]byte(body))[:6]) + "\n" + body + "\n" + speakerToolPromptCloseTag
+	return []string{"<extra_rules>\n" + strings.Join(extra, "\n") + "\n</extra_rules>"}
 }
 
 // dispatchAction 把模型的一次调用解开成真正要执行的工具：先拆 tools_execute 的信封、
@@ -1710,7 +1738,7 @@ func (r *Runner) systemPrompt() string {
 		return prompt
 	}
 	if r.cfg.PlainTextReplyMode {
-		return ""
+		return r.plainTextCatalogPrompt()
 	}
 	extensionsPrompt := RenderExtensionsPrompt(r.registry.Extensions())
 	hasTool := r.sharedToolPredicate()

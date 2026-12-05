@@ -32,14 +32,8 @@ func TestAgentToolsReceiveRealCallerWhileModelSeesAliases(t *testing.T) {
 	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
 		switch call {
 		case 1:
-			return `tool_calls:[{"id":"gw-1","name":"use_tool","arguments":{"category":"other","task":"call caller_probe"}}]`, nil
+			return `tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"caller_probe","input":{}}}]`, nil
 		case 2:
-			return `{"action":"tool","tool":"tools_load","input":{"names":["caller_probe"]}}`, nil
-		case 3:
-			return `{"action":"tool","tool":"tools_execute","input":{"name":"caller_probe","input":{}}}`, nil
-		case 4:
-			return `{"action":"final","content":"已探查"}`, nil
-		case 5:
 			return `好了`, nil
 		}
 		return "", fmt.Errorf("unexpected LLM call %d (tools=%d)", call, len(req.Tools))

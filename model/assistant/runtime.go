@@ -5278,13 +5278,12 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if modelDisclosedTo(cfg, relationship.toolScope().Owner) {
 		registry.Register(newDianaRuntimeModelTool(agentClient, event))
 	}
-	var gatewayTool *dianaChatGatewayTool
+	gatewayMode := chatGatewayActive(ctx)
 	runCfg := agentCfg
-	runRegistry := registry
-	if chatGatewayActive(ctx) {
-		gatewayTool, runCfg, runRegistry, messages = r.prepareChatGatewayRun(ctx, cfg, event, messages, agentCfg, registry)
+	if gatewayMode {
+		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry)
 	}
-	agentRunner, err := agent.NewRunner(agentClient, runCfg, runRegistry)
+	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
 	if err != nil {
 		if ownsRegistry && registry != nil {
 			_ = registry.Close()
@@ -5293,11 +5292,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	}
 	r.rememberAgentFootprint(event, agentRunner)
 	if ownsRegistry {
-		if gatewayTool != nil && registry != nil {
-			defer registry.Close()
-		} else {
-			defer agentRunner.Close()
-		}
+		defer agentRunner.Close()
 	}
 	traceID := strings.TrimSpace(event.MessageID)
 	if traceID != "" {
@@ -5374,19 +5369,13 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if appendKey != "" {
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
-	var loadedTools []string
-	var toolsLoaded func([]string)
-	if gatewayTool == nil {
-		loadedTools = promptSession.loadedTools()
-		toolsLoaded = promptSession.rememberTools
-	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
 		Hooks:         newReplyRunHooks(),
 		Messages:      messages,
 		TraceID:       traceID,
 		Observer:      observer,
-		LoadedTools:   loadedTools,
-		ToolsLoaded:   toolsLoaded,
+		LoadedTools:   promptSession.loadedTools(),
+		ToolsLoaded:   promptSession.rememberTools,
 		Interjections: interjections,
 		Continuation:  continuation,
 		Redo:          redoTools.previous(),
@@ -5397,7 +5386,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		// 定稿就记「正在发」，要在进度注销前：后一轮看不到进度时必须已经看得到这条。
 		if !resp.Silent && outboundTurnFromContext(ctx) != nil {
 			announcedText := resp.Text
-			if gatewayTool != nil {
+			if gatewayMode {
 				announcedText = chatGatewayNormalizeReply(announcedText)
 			}
 			r.sessionSends.announce(event, outboundTurnID(ctx), announcedText, time.Now())
@@ -5405,9 +5394,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	}
 	stopInterjections()
 	stopProgress()
-	if err == nil && gatewayTool != nil {
-		resp = mergeChatGatewayResponse(resp, gatewayTool.snapshot())
-	}
 	if appendKey != "" {
 		// 失败的一轮不覆盖记录：残缺的请求不能续，但上一次成功的那份还完整，下一轮
 		// 接着它续，失败那条消息会作为新历史追加进去。以前直接清空，下一轮只能整段
@@ -5421,7 +5407,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 			if resp.Continued && previous != nil {
 				r.appendWarmth.observe(resp.Model, appendDecision.idle, resp.FirstUsage)
 			}
-			silentTurn := resp.Silent || (gatewayTool != nil && !isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
+			silentTurn := resp.Silent || (gatewayMode && !isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
 			silentWithoutDelivery := silentTurn && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
 			if !silentWithoutDelivery {
 				written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, r.replyAnsweredKeys(ctx, event)...)
@@ -5454,7 +5440,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		return "", newModelSilentFinishError(resp.SilentReason)
 	}
 	text := resp.Text
-	if gatewayTool != nil {
+	if gatewayMode {
 		if isChatGatewayTruncatedMarkupOnly(text) {
 			return "", fmt.Errorf("chat gateway model returned truncated markup: %q", strings.TrimSpace(text))
 		}

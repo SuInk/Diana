@@ -179,7 +179,7 @@ func TestReplyToUsesSingleAgentDecisionWithoutPreRouter(t *testing.T) {
 	}
 	foundRules := false
 	for _, message := range provider.replyRequest.Messages {
-		if strings.Contains(message.Content, "<rules>") && strings.Contains(message.Content, "use_tool") {
+		if strings.Contains(message.Content, "<rules>") && strings.Contains(message.Content, "tools_execute") {
 			foundRules = true
 		}
 	}

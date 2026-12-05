@@ -195,13 +195,7 @@ func TestRoomGenerateReplyIntegration(t *testing.T) {
 		}
 		switch call {
 		case 1:
-			return `tool_calls:[{"id":"gw-room","name":"use_tool","arguments":{"category":"other","task":"设置小窝状态为看手机"}}]`, nil
-		case 2:
-			return `{"action":"tool","tool":"tools_load","input":{"names":["room"]}}`, nil
-		case 3:
-			return `{"action":"tool","tool":"tools_execute","input":{"name":"room","input":{"operation":"set","pose":"phone"}}}`, nil
-		case 4:
-			return `{"action":"final","content":"已设置小窝状态。"}`, nil
+			return `tool_calls:[{"id":"exec-room","name":"tools_execute","arguments":{"name":"room","input":{"operation":"set","pose":"phone"}}}]`, nil
 		default:
 			return `在小窝看看手机。`, nil
 		}
