@@ -188,10 +188,14 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "use_tool") {
 		t.Fatalf("head missing use_tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"长期记忆", "好感度", "当前模型", "绝对不要调用 use_tool 来发送当前聊天的普通文字回复", `<reply id="消息ID"/>`} {
+	for _, wantHint := range []string{"search", "chat_history", "relationship", "memory", "history_media", "绝不用 use_tool 发当前聊天的普通回复", `<reply id="消息ID"/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
+	}
+	_, tailA := rt.chatGatewaySystemPromptParts(eventA, nil, cfg, RelationshipPolicy{})
+	if strings.Contains(tailA, "【当前心情】") {
+		t.Fatalf("chat gateway tail should not inject mood instruction block: %q", tailA)
 	}
 	offCfg := cfg
 	offCfg.ReplyReferenceMode = ReplyDecorationOff
@@ -520,7 +524,7 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 		historySendResult,
 		{Role: llm.RoleUser, Content: "现在呢"},
 	}
-	out := sanitizeChatGatewayHistoryMessages(in)
+	out := sanitizeChatGatewayHistoryMessages(in, map[string]bool{chatGatewayToolName: true})
 	if len(out) != 6 {
 		t.Fatalf("expected legacy web_search pair and history send tool result removed, got len=%d: %#v", len(out), out)
 	}
@@ -642,4 +646,139 @@ func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
 			t.Fatalf("unexpected single-message delivery: %+v", sent)
 		}
 	})
+}
+
+func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.Name = "嘉然"
+	cfg.ChatGatewayEnabled = boolPointer(true)
+	cfg.NaturalReplySplitEnabled = boolPointer(false)
+	cfg.ReplySplitRules = []string{}
+
+	relTool := &chatGatewayStubTool{name: "relationship", output: "当前好感度 66"}
+	histTool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "历史记录"}
+	memTool := &chatGatewayStubTool{name: "memory", output: "理发师是 7 号"}
+	rareTool := &chatGatewayStubTool{name: "demo_rare_action", output: "rare"}
+	fullRegistry := agent.NewToolRegistry(relTool, histTool, memTool, rareTool)
+
+	provider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, callIdx int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			if purpose == PurposeChatGatewayWorker {
+				t.Fatalf("direct relationship tool should not invoke background worker")
+			}
+			// 验证直连工具已固定暴露，冷门工具未暴露。
+			names := map[string]bool{}
+			for _, td := range req.Tools {
+				names[td.Name] = true
+			}
+			for _, want := range []string{chatGatewayToolName, "relationship", dianaChatHistoryToolName, "memory"} {
+				if !names[want] {
+					t.Fatalf("expected direct tool %q in primary tools: %#v", want, names)
+				}
+			}
+			if names["demo_rare_action"] || names[agent.FinalizeToolName] {
+				t.Fatalf("unexpected rare/send tool exposed directly: %#v", names)
+			}
+			if callIdx == 0 {
+				return &llm.GenerateResponse{
+					Model: "k3",
+					ToolCalls: []llm.ToolCall{{
+						ID:        "rel-1",
+						Name:      "relationship",
+						Arguments: map[string]any{"operation": "get"},
+					}},
+				}, nil
+			}
+			return &llm.GenerateResponse{
+				Model: "k3",
+				Text:  "刚翻了下，你现在好感度 66",
+			}, nil
+		},
+	}
+
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", MessageID: "m-rel", ToMe: true}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "你是嘉然", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleUser, Content: "好感度", Priority: llm.MessagePriorityCurrent},
+	}
+	reply, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, fullRegistry)
+	if err != nil {
+		t.Fatalf("generateReply failed: %v", err)
+	}
+	if !strings.Contains(reply, "66") {
+		t.Fatalf("reply = %q, want 66", reply)
+	}
+	if relTool.called != 1 {
+		t.Fatalf("relationship called = %d, want 1", relTool.called)
+	}
+	if len(provider.calls) != 2 {
+		t.Fatalf("expected exactly 2 primary LLM turns (no worker round-trip), got %d", len(provider.calls))
+	}
+}
+
+func TestChatGatewayWorkerCoreToolsScopedByCategory(t *testing.T) {
+	fullRegistry := agent.NewToolRegistry(
+		&chatGatewayStubTool{name: dianaImageToolName},
+		&chatGatewayStubTool{name: "github"},
+		&chatGatewayStubTool{name: "runtime_model"},
+		&chatGatewayStubTool{name: dianaPokeToolName},
+	)
+	gotImage := chatGatewayWorkerCoreTools("image", fullRegistry, []string{"fallback"})
+	if len(gotImage) != 2 || gotImage[0] != agent.FinalizeToolName || gotImage[1] != dianaImageToolName {
+		t.Fatalf("image worker core tools = %v, want [send image]", gotImage)
+	}
+	gotRuntime := chatGatewayWorkerCoreTools("runtime", fullRegistry, []string{"fallback"})
+	if len(gotRuntime) != 2 || gotRuntime[1] != "runtime_model" {
+		t.Fatalf("runtime worker core tools = %v, want [send runtime_model]", gotRuntime)
+	}
+	gotPoke := chatGatewayWorkerCoreTools("poke", fullRegistry, []string{"fallback"})
+	if len(gotPoke) != 2 || gotPoke[1] != dianaPokeToolName {
+		t.Fatalf("poke worker core tools = %v, want [send poke]", gotPoke)
+	}
+}
+
+func TestChatGatewayCleanContextFormats(t *testing.T) {
+	groupEvent := MessageEvent{
+		Kind:       EventKindGroup,
+		GroupID:    "20001",
+		UserID:     "10002",
+		SenderName: "小明",
+		MessageID:  "9001",
+		Time:       1764911760,
+	}
+	gotGroup := chatGatewayCurrentMessageText(groupEvent, "中午吃啥", semanticReferenceContext{}, promptAnnotation{})
+	if strings.Contains(gotGroup, "【当前需要回复的消息】") || strings.Contains(gotGroup, "【当前发言者】") {
+		t.Fatalf("chat gateway current message should not contain ticket boilerplate: %q", gotGroup)
+	}
+	if !strings.Contains(gotGroup, "#9001") || !strings.Contains(gotGroup, "小明（10002）: 中午吃啥") {
+		t.Fatalf("unexpected clean group message format: %q", gotGroup)
+	}
+
+	privateEvent := MessageEvent{
+		Kind:      EventKindPrivate,
+		UserID:    "10002",
+		MessageID: "9002",
+		Time:      1764911760,
+	}
+	gotPrivate := chatGatewayCurrentMessageText(privateEvent, "在吗", semanticReferenceContext{}, promptAnnotation{})
+	if !strings.Contains(gotPrivate, "#9002") || !strings.HasSuffix(gotPrivate, "] 在吗") {
+		t.Fatalf("unexpected clean private message format: %q", gotPrivate)
+	}
+
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.OwnerID = "10001"
+	ownerEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10001"}
+	hint := chatGatewayOwnerHint(cfg, ownerEvent, nil)
+	if hint != "【主人】账号 10001" {
+		t.Fatalf("chatGatewayOwnerHint = %q, want %q", hint, "【主人】账号 10001")
+	}
+	strangerEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10009"}
+	if got := chatGatewayOwnerHint(cfg, strangerEvent, nil); got != "" {
+		t.Fatalf("expected empty owner hint when owner absent, got %q", got)
+	}
 }
