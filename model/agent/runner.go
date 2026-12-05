@@ -182,7 +182,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	}
 	// The caller may already carry a trusted clock in its own prompt; a second
 	// one only wastes tokens and risks the two disagreeing.
-	if !messagesCarryRuntimeClock(req.Messages) {
+	if !req.CallerClock && !messagesCarryRuntimeClock(req.Messages) {
 		volatile = append(volatile, llm.Message{
 			Role:           llm.RoleSystem,
 			Content:        trustedRuntimeClockPrompt(time.Now()),

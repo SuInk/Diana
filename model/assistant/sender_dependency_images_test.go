@@ -38,6 +38,12 @@ func photoEvent(messageID, userID string, at int64) MessageEvent {
 	}
 }
 
+func botTextEvent(messageID string, at int64) MessageEvent {
+	event := textEvent(messageID, "bot", "好的", at)
+	event.Outbound = true
+	return event
+}
+
 func dependencyIDs(images []senderDependencyImage) string {
 	ids := make([]string, 0, len(images))
 	for _, image := range images {
@@ -565,6 +571,9 @@ func TestReplyDependencyImagesIncludeFollowUpBeforeReplyStarts(t *testing.T) {
 		{name: "too late", tail: []MessageEvent{photoEvent("late", "user", 1100)}},
 		{name: "repeated image", tail: []MessageEvent{photo, repeated}},
 		{name: "other sender before question", tail: []MessageEvent{photoEvent("before", "other", 996)}, want: "before#0"},
+		// 机器人在别人的图之后已经说过话，那张图不再悬着；同一个人自己的图照样附上。
+		{name: "other sender answered over", tail: []MessageEvent{photoEvent("before", "other", 996), botTextEvent("reply", 998)}},
+		{name: "own image answered over", tail: []MessageEvent{photoEvent("mine", "user", 996), botTextEvent("reply", 998)}, want: "mine#0"},
 		{name: "expired image", tail: []MessageEvent{photoEvent("expired", "other", 800)}},
 		{name: "sticker", tail: []MessageEvent{stickerEvent("sticker", "user", 1004)}},
 	} {

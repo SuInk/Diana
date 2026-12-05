@@ -8,6 +8,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"sync"
@@ -142,6 +143,23 @@ func isMemoryItemLine(line string) bool {
 	return strings.HasPrefix(line, "- [")
 }
 
+// itemizedCueTitles 是按条去重的命中块：记忆线索和笔记命中每轮按当前消息重新检索，
+// 条目是「- 标签：正文」，不是长期记忆的「- [类别]」。以前它们按整段和上一版比，
+// 只要有一条不同整段重发，同一条「Diana（12-05）：irony 询问简历……」12-05 生产
+// 一份续接请求里叠了 7 份。现在和长期记忆一样，只发上文没有的条目。
+var itemizedCueTitles = map[string]bool{
+	blockTitle(memoryCuePromptPrefix): true,
+	blockTitle(notebookContextPrefix): true,
+}
+
+// memoryItemLineFor 返回这一段认条目行的规则。
+func memoryItemLineFor(block string) func(string) bool {
+	if itemizedCueTitles[blockTitle(block)] {
+		return func(line string) bool { return strings.HasPrefix(line, "- ") }
+	}
+	return isMemoryItemLine
+}
+
 // splitContextBlocks 按以「【」开头的行把一条消息切成段，原样拼回去和原文相同。
 func splitContextBlocks(content string) []string {
 	var blocks []string
@@ -159,13 +177,14 @@ func splitContextBlocks(content string) []string {
 // memoryBlockParts 把记忆块拆成块头（标题、当前发言者、画像这些非条目行）和条目。
 // 分段小标题（「相关情景：」这类紧挨着条目的行）不算块头。
 func memoryBlockParts(block string) (head string, items []string) {
+	isItem := memoryItemLineFor(block)
 	lines := strings.Split(block, "\n")
 	var heads []string
 	for index, line := range lines {
 		switch {
-		case isMemoryItemLine(line):
+		case isItem(line):
 			items = append(items, line)
-		case index+1 < len(lines) && isMemoryItemLine(lines[index+1]):
+		case index+1 < len(lines) && isItem(lines[index+1]):
 		default:
 			heads = append(heads, line)
 		}
@@ -177,18 +196,19 @@ func memoryBlockParts(block string) (head string, items []string) {
 // 块头变了（换了发言者、画像更新）就带上块头；块头和条目都发过，整块不发。
 func unsentMemoryBlock(log *appendContextLog, block string) string {
 	head, _ := memoryBlockParts(block)
+	isItem := memoryItemLineFor(block)
 	lines := strings.Split(block, "\n")
 	var kept []string
 	fresh := 0
 	for index, line := range lines {
 		switch {
-		case isMemoryItemLine(line):
+		case isItem(line):
 			if !log.memory[line] {
 				kept = append(kept, line)
 				fresh++
 			}
-		case index+1 < len(lines) && isMemoryItemLine(lines[index+1]):
-			for next := index + 1; next < len(lines) && isMemoryItemLine(lines[next]); next++ {
+		case index+1 < len(lines) && isItem(lines[index+1]):
+			for next := index + 1; next < len(lines) && isItem(lines[next]); next++ {
 				if !log.memory[lines[next]] {
 					kept = append(kept, line)
 					break
@@ -749,7 +769,7 @@ func (log *appendContextLog) index() {
 		if message.Role == llm.RoleAssistant && strings.TrimSpace(message.Content) != "" {
 			markSent(message.Content)
 		}
-		if isHistoryLine(content) || message.Role == llm.RoleAssistant {
+		if isHistoryMessage(message) || message.Role == llm.RoleAssistant {
 			continue
 		}
 		if message.Role == llm.RoleSystem && strings.Contains(content, agent.RuntimeClockMarker) {
@@ -798,9 +818,23 @@ func appendContextSentKey(text string) string {
 	return strings.TrimSpace(rest)
 }
 
+// historyLinePattern 认 historyLinePrefix 渲染的行首：「[12-05 01:05:00 #9500] 」、
+// 「[12-05 01:05:00] 」、「[#9500] 」，以及没有时间和消息号时的「[历史] 」。
+var historyLinePattern = regexp.MustCompile(`^\[(?:历史|\d{2}-\d{2} \d{2}:\d{2}:\d{2}[ \]]|#[^\]\s]+\] )`)
+
 // isHistoryLine 认出群聊历史行（stableGroupHistory 渲染的每条消息都以它开头）。
+//
+// 12-03 历史行从「[历史 2026-12-03 …]」改成「[12-03 … #id]」（#1753）时这里还只认
+// 「[历史」，续接把新到的群消息全当成摘要、媒体索引丢掉，只留下机器人自己的回复：
+// 12-05 生产一份 91 条的续接请求里 01:01–01:27 只剩 15 行发言，机器人的回复前面
+// 没有触发它的那句话。stableGroupHistory 给每条历史消息都标了 SourceKey，优先认它。
 func isHistoryLine(content string) bool {
-	return strings.HasPrefix(content, "[历史")
+	return historyLinePattern.MatchString(content)
+}
+
+// isHistoryMessage 报告这条用户消息是不是一条群聊历史。
+func isHistoryMessage(message llm.Message) bool {
+	return message.Role == llm.RoleUser && (message.SourceKey != "" || isHistoryLine(appendContextText(message)))
 }
 
 // appendContextContinuation 从这一轮完整组装的消息里挑出要接在记录后面的部分。
@@ -942,7 +976,7 @@ func appendContextContinuationWithLimit(log *appendContextLog, messages []llm.Me
 			continue
 		}
 		switch {
-		case isHistoryLine(content):
+		case isHistoryMessage(message):
 		case message.Role == llm.RoleAssistant && log.alreadySent(content):
 			// 机器人自己的回复已经在记录里了。历史发言现在是 send 调用，在上面处理；
 			// 这里接的是不带调用的老形态。

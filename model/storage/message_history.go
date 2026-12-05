@@ -70,8 +70,7 @@ func (s *SQLiteStore) AppendMessageEventRevision(ctx context.Context, session st
 	}
 	writeResult, err := tx.ExecContext(ctx, `
 INSERT INTO message_events (id, session, kind, profile_id, group_id, user_id, message_id, sender_name, event_time, text, payload, created_at, context_generation)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-  COALESCE((SELECT CASE WHEN ? < reset_at THEN -1 ELSE generation END FROM session_contexts WHERE session = ?), 0))
+VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, `+contextGenerationForEventSQL+`)
 ON CONFLICT(id) DO UPDATE SET
   kind=excluded.kind,
   profile_id=excluded.profile_id,
