@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -702,13 +703,90 @@ func proactiveRoutedTargets(primary MessageEvent, primaryText string) []proactiv
 	return append(peers, proactiveReplyCandidate{Event: primary, Text: primaryText})
 }
 
+const maxProactiveRouteBatchImages = 4
+
+// collectProactiveRouteMedia 按 llmMessageFromEventWithImageDetail 的实际顺序（current 自身图片 →
+// current 引用图 → burst="1".."k" 的图片）收集本批附加图片 URL 与对应标注，最多保留最近的 4 张，
+// 避免群里连刷十几张图拖慢路由评分。
+func collectProactiveRouteMedia(candidates []proactiveReplyCandidate) ([]string, []string) {
+	if len(candidates) == 0 {
+		return nil, nil
+	}
+	latest := candidates[len(candidates)-1].Event
+	var labels []string
+	currentURLs := availableImageURLs(latest.Segments)
+	for range currentURLs {
+		labels = append(labels, fmt.Sprintf("图%d=current 的图片", len(labels)+1))
+	}
+	if latest.Quoted != nil {
+		for range availableImageURLs(latest.Quoted.Segments) {
+			labels = append(labels, fmt.Sprintf("图%d=current 引用消息的图片", len(labels)+1))
+		}
+	}
+	remaining := maxProactiveRouteBatchImages - len(labels)
+	if remaining <= 0 || len(candidates) <= 1 {
+		return nil, labels
+	}
+	type burstMedia struct {
+		burstIndex int
+		url        string
+	}
+	var burstItems []burstMedia
+	for i := 0; i+1 < len(candidates); i++ {
+		for _, url := range availableImageURLs(candidates[i].Event.Segments) {
+			burstItems = append(burstItems, burstMedia{burstIndex: i + 1, url: url})
+		}
+	}
+	if len(burstItems) > remaining {
+		burstItems = burstItems[len(burstItems)-remaining:]
+	}
+	extraURLs := make([]string, 0, len(burstItems))
+	for _, item := range burstItems {
+		extraURLs = append(extraURLs, item.url)
+		labels = append(labels, fmt.Sprintf("图%d=burst=%q 的图片", len(labels)+1, fmt.Sprint(item.burstIndex)))
+	}
+	return extraURLs, labels
+}
+
+// resolveChatInTargetIndex 把路由返回的 chat_in.target（如 "burst_1"、"burst=1"、"1" 或消息 ID）
+// 解析为 burst 切片下标；指向 current、留空或无法匹配时返回 -1（沿用 current）。
+func resolveChatInTargetIndex(target string, burst []proactiveReplyCandidate, current MessageEvent) int {
+	raw := strings.TrimSpace(target)
+	if raw == "" || strings.EqualFold(raw, "current") || raw == strings.TrimSpace(current.MessageID) {
+		return -1
+	}
+	normalized := strings.ToLower(strings.TrimPrefix(raw, "#"))
+	for _, prefix := range []string{"burst_", "burst=", "burst "} {
+		if strings.HasPrefix(normalized, prefix) {
+			normalized = strings.Trim(strings.TrimPrefix(normalized, prefix), `"' `)
+			break
+		}
+	}
+	if idx, err := strconv.Atoi(normalized); err == nil && idx >= 1 && idx <= len(burst) {
+		return idx - 1
+	}
+	for i, candidate := range burst {
+		if id := strings.TrimSpace(candidate.Event.MessageID); id != "" && (id == raw || id == strings.TrimPrefix(raw, "#")) {
+			return i
+		}
+	}
+	return -1
+}
+
 // splitBurstReplies 按逐条判断挑出这一轮要回的消息：burst="k" 那几条判为在跟机器人说话的，加上
-// 当前消息放行的。同一个发送者的多条连发合为一轮（以该发送者最新那条为回复对象、其余挂在
-// burstTargets）；不同发送者的命中消息拆成各自独立的回复目标（挂在 burstPeers），避免在一轮里
+// 当前消息放行的（若仅因闲聊分放行且 chat_in.target 指向前面某条 burst="k"，则以该条为闲聊插话目标，
+// 不被后面插进来的无关尾条带偏）。同一个发送者的多条连发合为一轮（以该发送者最新那条为回复对象、
+// 其余挂在 burstTargets）；不同发送者的命中消息拆成各自独立的回复目标（挂在 burstPeers），避免在一轮里
 // 靠模型手写拆条和引用 ID 导致回错人或迹线混在一起。判否的不跟进来。
 func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, burst []proactiveReplyCandidate, ratings participationRatings, currentAllowed bool) (MessageEvent, string, []proactiveReplyCandidate, bool) {
-	var selected []proactiveReplyCandidate
+	type selectedItem struct {
+		candidate proactiveReplyCandidate
+		chatIn    bool
+		label     string
+	}
+	var selected []selectedItem
 	var notes []string
+	directedPicked := map[int]bool{}
 	for i, candidate := range burst {
 		verdict := ratings.Burst[i+1]
 		if verdict.Directed == nil || !*verdict.Directed {
@@ -716,12 +794,26 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 			continue
 		}
 		notes = append(notes, fmt.Sprintf("连发%d 是：%s", i+1, strings.TrimSpace(verdict.Reason)))
-		selected = append(selected, candidate)
+		directedPicked[i] = true
+		selected = append(selected, selectedItem{candidate: candidate})
+	}
+	chatInTargetIdx := -1
+	if currentAllowed && current.chatInReply {
+		chatInTargetIdx = resolveChatInTargetIndex(ratings.ChatIn.Target, burst, current)
+		if chatInTargetIdx >= 0 && !directedPicked[chatInTargetIdx] {
+			notes = append(notes, fmt.Sprintf("闲聊目标 连发%d", chatInTargetIdx+1))
+			selected = append(selected, selectedItem{
+				candidate: burst[chatInTargetIdx],
+				chatIn:    true,
+				label:     fmt.Sprintf("burst_%d", chatInTargetIdx+1),
+			})
+		} else if chatInTargetIdx < 0 {
+			selected = append(selected, selectedItem{candidate: proactiveReplyCandidate{Event: current, Text: currentText}, chatIn: true})
+		}
+	} else if currentAllowed {
+		selected = append(selected, selectedItem{candidate: proactiveReplyCandidate{Event: current, Text: currentText}})
 	}
 	summary := "；合并评分逐条：" + strings.Join(notes, "，")
-	if currentAllowed {
-		selected = append(selected, proactiveReplyCandidate{Event: current, Text: currentText})
-	}
 	if len(selected) == 0 {
 		current.routingReason += summary
 		return current, currentText, []proactiveReplyCandidate{{Event: current, Text: currentText}}, false
@@ -730,38 +822,50 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 	type senderGroup struct {
 		key     string
 		lastPos int
-		items   []proactiveReplyCandidate
+		items   []selectedItem
 	}
 	groupIndex := map[string]int{}
 	var groups []senderGroup
-	for i, candidate := range selected {
-		key := strings.TrimSpace(candidate.Event.UserID)
+	for i, item := range selected {
+		key := strings.TrimSpace(item.candidate.Event.UserID)
 		if key == "" {
 			key = fmt.Sprintf("__anon_%d", i)
 		}
 		if idx, ok := groupIndex[key]; ok {
-			groups[idx].items = append(groups[idx].items, candidate)
+			groups[idx].items = append(groups[idx].items, item)
 			groups[idx].lastPos = i
 			continue
 		}
 		groupIndex[key] = len(groups)
-		groups = append(groups, senderGroup{key: key, lastPos: i, items: []proactiveReplyCandidate{candidate}})
+		groups = append(groups, senderGroup{key: key, lastPos: i, items: []selectedItem{item}})
 	}
 	// 按每个发送者组里最新一条的顺序排列，让包含最新选中消息（尤其是 current）的组排在最后作为主返回对象。
 	sort.Slice(groups, func(i, j int) bool { return groups[i].lastPos < groups[j].lastPos })
 	groupedTargets := make([]proactiveReplyCandidate, 0, len(groups))
 	for _, group := range groups {
-		primary := group.items[len(group.items)-1]
-		event := primary.Event
+		primaryItem := group.items[len(group.items)-1]
+		event := primaryItem.candidate.Event
 		if event.MessageID != current.MessageID {
-			// 回复对象换成了判为在叫机器人的连发：它是被点名的，不是闲聊插话。
-			event.proactiveReply, event.chatInReply, event.routingDirected = true, false, true
-			event.routingReason = "合并评分里这条在跟机器人说话"
+			if primaryItem.chatIn {
+				event.proactiveReply, event.chatInReply, event.routingDirected = true, true, false
+				event.routingReason = current.routingReason
+				if primaryItem.label != "" {
+					event.routingReason += "（闲聊命中 " + primaryItem.label + "）"
+				}
+			} else {
+				// 回复对象换成了判为在叫机器人的连发：它是被点名的，不是闲聊插话。
+				event.proactiveReply, event.chatInReply, event.routingDirected = true, false, true
+				event.routingReason = "合并评分里这条在跟机器人说话"
+			}
 		}
 		event.routingReason += summary
 		event.burstSplit = true
-		event.burstTargets = append([]proactiveReplyCandidate(nil), group.items[:len(group.items)-1]...)
-		groupedTargets = append(groupedTargets, proactiveReplyCandidate{Event: event, Text: primary.Text})
+		var targets []proactiveReplyCandidate
+		for _, item := range group.items[:len(group.items)-1] {
+			targets = append(targets, item.candidate)
+		}
+		event.burstTargets = targets
+		groupedTargets = append(groupedTargets, proactiveReplyCandidate{Event: event, Text: primaryItem.candidate.Text})
 	}
 	primary := groupedTargets[len(groupedTargets)-1]
 	event := primary.Event

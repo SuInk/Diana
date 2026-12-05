@@ -102,7 +102,10 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 	now := int64(0)
 	lines = append(lines, taggedMessage(&now, payload.CurrentSender, false, payload.Addressing, payload.CurrentText, payload.CurrentImages, payload.CurrentImageDescriptions, []string{taggedAttr("current", "true")}, quote, botName))
 	if n := len(burst); n > 0 {
-		lines = append(lines, fmt.Sprintf("（burst=\"1\" 到 burst=\"%d\" 和当前消息是几秒内接连发出的，合并成一次评分，但话题可能不同，要逐条分开判断：relevance 和 chat_in 只评 current 那条；每条 burst=\"k\" 必须另外输出字段 burst_k: {\"reason\": \"先写明 burst=k 这条谁在跟谁说话、是否在接本人（%s）的话\", \"directed\": true 或 false}，按与 relevance 相同的判据独立判断 burst=\"k\" 这一条本身是不是在跟本人（%s）说话，不要被 current 或前后几条带偏：即使没 @ 没点名，只要是在回答本人（self=\"true\"）刚才的追问、承接本人的调侃或延续与本人的对话，directed 填 true；若只标了 at/reply_to 而没标 at_self/reply_self，则是在找别人，哪怕对方名字像本人别名，directed 也填 false；标了 bot_replied=\"true\" 的已经回过，directed 填 false）", n, botName, botName))
+		lines = append(lines, fmt.Sprintf("（burst=\"1\" 到 burst=\"%d\" 和当前消息是几秒内接连发出的，合并成一次评分，但话题可能不同：relevance 只评 current 那条；每条 burst=\"k\" 必须另外输出字段 burst_k: {\"reason\": \"先写明 burst=k 这条谁在跟谁说话、是否在接本人（%s）的话\", \"directed\": true 或 false}，按与 relevance 相同的判据独立判断 burst=\"k\" 这一条本身是不是在跟本人（%s）说话，不要被 current 或前后几条带偏：即使没 @ 没点名，只要是在回答本人（self=\"true\"）刚才的追问、承接本人的调侃或延续与本人的对话，directed 填 true；若只标了 at/reply_to 而没标 at_self/reply_self，则是在找别人，哪怕对方名字像本人别名，directed 也填 false；标了 bot_replied=\"true\" 的已经回过，directed 填 false。chat_in 则综合整批新消息（burst=\"1\"..\"%d\" 与 current）：即使 current 是在跟别人私聊或互喊，若本批前面有公开趣图配吐槽、好消息或无人回应的话题值得接一句，仍按最适合插话的那条给 chat_in 分，并在 chat_in 里加 \"target\":\"burst_k\" 指出回应哪条，否则填 \"current\" 或省略）", n, botName, botName, n))
+	}
+	if len(payload.RouteMediaLabels) > 0 && (len(burst) > 0 || len(payload.RouteMediaLabels) > 1) {
+		lines = append(lines, "（附带图片按顺序对应："+strings.Join(payload.RouteMediaLabels, "，")+"；请结合对应消息的画面内容判断）")
 	}
 	if payload.LastBotAddressedCurrentSender && !payload.OthersSpokeAfterLastBot {
 		lines = append(lines, "（"+botName+"最近一条发言是冲着当前发送者说的）")
