@@ -97,9 +97,9 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 		fmtParts = append(fmtParts, "prepend <reply id=\"MSG_ID\"/> only to quote an earlier message")
 	}
 	if event.Kind == EventKindGroup {
-		fmtParts = append(fmtParts, "output only <silent/> to stay quiet")
+		fmtParts = append(fmtParts, `output only <silent reason="..."/> to stay quiet, with a few words on why (logged only)`)
 	} else {
-		fmtParts = append(fmtParts, "use <silent/> only when the conversation has naturally ended (e.g. pure goodbye); always reply to direct questions—search first if unfamiliar")
+		fmtParts = append(fmtParts, `use <silent reason="..."/> (a few words on why, logged only) only when the conversation has naturally ended (e.g. pure goodbye); always reply to direct questions—search first if unfamiliar`)
 	}
 	rules.WriteString("- " + strings.Join(fmtParts, "; ") + ".\n")
 	if event.Kind == EventKindGroup {

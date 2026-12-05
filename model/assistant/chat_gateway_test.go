@@ -174,7 +174,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "use_tool") {
 		t.Fatalf("head missing use_tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "natural conversational prose", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call use_tool to send a regular chat reply", `<reply id="MSG_ID"/>`, "<silent/>"} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "natural conversational prose", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call use_tool to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -864,7 +864,7 @@ func TestChatGatewayCompactSystemPromptAndPrivacyNotices(t *testing.T) {
 	if strings.Contains(head, "chat_history for past messages") || strings.Contains(head, "history_media for past images") {
 		t.Fatalf("chat gateway head should not duplicate tool catalog: %q", head)
 	}
-	for _, want := range []string{"send(...)", `<reply id="MSG_ID"/>`, "<silent/>", "use_tool"} {
+	for _, want := range []string{"send(...)", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`, "use_tool"} {
 		if !strings.Contains(head, want) {
 			t.Fatalf("chat gateway head missing %q: %q", want, head)
 		}
