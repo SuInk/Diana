@@ -480,7 +480,16 @@ type Reminder struct {
 	// Timezone 是建这条任务时用的时区（IANA 名，发言者记过时区就是他的，否则是机器人
 	// 时区）。「每周一」「每月 1 号」按它数日子，之后改机器人时区不会让已有任务挪天。
 	// 空值是这个字段之前的旧记录，按锚点自带的时区排，保持升级前的行为。
-	Timezone              string    `json:"timezone,omitempty"`
+	Timezone string `json:"timezone,omitempty"`
+	// CheckCommand 只对周期查询有意义：每次到点先在任务所属会话的工作区容器里跑这条
+	// bash 命令，不叫模型。退出码 0 才唤醒模型执行任务，命令输出截断后一并带给模型；
+	// scheduleCheckSkipExitCode 表示这轮没事可做，静默跳过、不算失败；其他退出码、
+	// 超时和容器不可用都算失败，走重试和告警。见 schedule_check.go。
+	CheckCommand string `json:"check_command,omitempty"`
+	// PausedAt 非零表示任务暂停：到点不认领、不执行，记录和额度都保留，恢复后按原周期
+	// 接着跑。目前只有周期查询在鉴权失败告警后自动暂停，PauseReason 写着为什么停。
+	PausedAt              time.Time `json:"paused_at,omitempty"`
+	PauseReason           string    `json:"pause_reason,omitempty"`
 	LastRunAt             time.Time `json:"last_run_at,omitempty"`
 	CancelledAt           time.Time `json:"cancelled_at,omitempty"`
 	LastError             string    `json:"last_error,omitempty"`

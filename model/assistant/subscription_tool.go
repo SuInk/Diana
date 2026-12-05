@@ -118,14 +118,14 @@ func (t *dianaSubscriptionTool) InputSchema() map[string]any {
 		}
 	}
 	ordered := make([]string, 0, len(operations))
-	for _, operation := range []string{"create", "list", "update", "cancel", "delete", "run"} {
+	for _, operation := range []string{"create", "list", "update", "cancel", "resume", "delete", "run"} {
 		if operations[operation] {
 			ordered = append(ordered, operation)
 		}
 	}
 	schema := map[string]any{
 		"kind": toolEnumParam("订阅种类；list 省略则列出全部", t.kinds()...),
-		"operation": toolEnumParam("cancel 停止并保留记录，delete 彻底删除；run 立即检查，仅 github",
+		"operation": toolEnumParam("cancel 停止并保留记录，delete 彻底删除；resume 恢复已暂停的，仅 schedule；run 立即检查，仅 github",
 			ordered...),
 		"id": toolStringParam("订阅 ID，可用 list 查"),
 		// 「月是 mo 不是 m」见 scheduleIntervalDescription；各 kind 的上下限由下游校验报具体数值。
@@ -141,25 +141,27 @@ func (t *dianaSubscriptionTool) InputSchema() map[string]any {
 // items 里的同名字段只写最短的一句，外层说明不再抄一遍。
 func subscriptionKindFields() map[string]any {
 	return map[string]any{
-		"query":      toolStringParam("schedule：" + scheduleQueryDescription),
-		"at":         toolStringParam("schedule：" + scheduleAtDescription),
-		"weekdays":   toolEnumArrayParam("schedule："+scheduleWeekdaysDescription, scheduleWeekdayOrder...),
-		"date":       toolStringParam("schedule：" + taskDateDescription),
-		"time":       toolStringParam("schedule：每次触发时刻，" + taskTimeDescription),
-		"month_days": toolIntArrayParam("schedule："+scheduleMonthDaysDescription, -31, 31),
-		"weekday":    toolEnumParam("schedule："+scheduleWeekdayDescription, scheduleWeekdayOrder...),
-		"week":       toolIntParam("schedule："+scheduleWeekDescription, -5, 5),
+		"query":         toolStringParam("schedule：" + scheduleQueryDescription),
+		"check_command": toolStringParam("schedule：" + scheduleCheckCommandDescription),
+		"at":            toolStringParam("schedule：" + scheduleAtDescription),
+		"weekdays":      toolEnumArrayParam("schedule："+scheduleWeekdaysDescription, scheduleWeekdayOrder...),
+		"date":          toolStringParam("schedule：" + taskDateDescription),
+		"time":          toolStringParam("schedule：每次触发时刻，" + taskTimeDescription),
+		"month_days":    toolIntArrayParam("schedule："+scheduleMonthDaysDescription, -31, 31),
+		"weekday":       toolEnumParam("schedule："+scheduleWeekdayDescription, scheduleWeekdayOrder...),
+		"week":          toolIntParam("schedule："+scheduleWeekDescription, -5, 5),
 		"items": toolItemsParam("schedule：create 批量创建，最多 "+itoa(maximumTasksPerToolCall)+" 项",
 			maximumTasksPerToolCall, []string{"interval", "query"}, map[string]any{
-				"interval":   toolStringParam("重复间隔，月写 mo"),
-				"query":      toolStringParam("每次触发要做的事"),
-				"at":         toolStringParam("首次触发时间 RFC3339"),
-				"date":       toolStringParam("首次日期，可代替 at"),
-				"time":       toolStringParam("触发时刻 HH:MM"),
-				"weekdays":   toolEnumArrayParam("按周重复的星期几", scheduleWeekdayOrder...),
-				"month_days": toolIntArrayParam("按月重复的几号，-1 为最后一天", -31, 31),
-				"weekday":    toolEnumParam("配合 week：第几个星期几", scheduleWeekdayOrder...),
-				"week":       toolIntParam("配合 weekday，-1 为最后一个", -5, 5),
+				"interval":      toolStringParam("重复间隔，月写 mo"),
+				"query":         toolStringParam("每次触发要做的事"),
+				"check_command": toolStringParam("可选前置检查命令，同外层"),
+				"at":            toolStringParam("首次触发时间 RFC3339"),
+				"date":          toolStringParam("首次日期，可代替 at"),
+				"time":          toolStringParam("触发时刻 HH:MM"),
+				"weekdays":      toolEnumArrayParam("按周重复的星期几", scheduleWeekdayOrder...),
+				"month_days":    toolIntArrayParam("按月重复的几号，-1 为最后一天", -31, 31),
+				"weekday":       toolEnumParam("配合 week：第几个星期几", scheduleWeekdayOrder...),
+				"week":          toolIntParam("配合 weekday，-1 为最后一个", -5, 5),
 			}),
 		"target_user_id":       toolStringParam("schedule：代管的目标用户，仅主人；占对方额度"),
 		"twitter_handle":       toolStringParam("rss：单个 X 用户名，不带 @"),

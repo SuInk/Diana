@@ -838,7 +838,8 @@ func (r *Runtime) claimDueRemindersWithNext(now time.Time) ([]Reminder, time.Tim
 	due := make([]Reminder, 0, len(items))
 	heldMarked := false
 	for index, item := range items {
-		if !item.CancelledAt.IsZero() {
+		// 暂停的任务和取消的一样不认领、不算进下一次唤醒；恢复时重排 TriggerAt。
+		if !item.CancelledAt.IsZero() || !item.PausedAt.IsZero() {
 			continue
 		}
 		// 事件触发任务没有触发时间（TriggerAt 为零），按时间认领的话它每秒都「到期」，
@@ -909,7 +910,8 @@ func reminderRunInterrupted(ctx context.Context, runErr error) bool {
 }
 
 // rescheduleInterruptedReminder 把被打断的周期任务排到下一个周期，失败状态原样保留：
-// 既不计连败，也不按退避提前重试——这次根本没跑完，不该影响订阅的健康判断。
+// 既不计连败，也不按退避提前重试——这次根本没跑完，不该影响订阅的健康判断。前置检查
+// 判定跳过的那一轮也走这里。
 func (r *Runtime) rescheduleInterruptedReminder(id string, startedAt time.Time) {
 	r.reminderMu.Lock()
 	items := r.reminders.Reminders()
@@ -1002,7 +1004,9 @@ func (r *Runtime) executeClaimedReminder(ctx context.Context, item Reminder) {
 	}
 	if reminderIsScheduledQuery(item) {
 		startedAt, err := r.runClaimedScheduledQuery(ctx, item)
-		if reminderRunInterrupted(ctx, err) {
+		// 前置检查说这轮没事可做，和被打断一样排到下一格：不算失败，也不算一次成功——
+		// 模型没跑，证明不了之前坏掉的那一步好了，失败流水原样留着。
+		if reminderRunInterrupted(ctx, err) || errors.Is(err, errScheduleCheckSkipped) {
 			r.rescheduleInterruptedReminder(item.ID, startedAt)
 			return
 		}
@@ -1128,7 +1132,7 @@ func (r *Runtime) runOneTimeReminderQuery(ctx context.Context, item Reminder) (s
 		return pending, nil
 	}
 	reply, err := r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
-		return r.runTaskQuery(ctx, item, promptReminderQuerySystemSpec, promptReminderQueryRequestSpec)
+		return r.runTaskQuery(ctx, item, promptReminderQuerySystemSpec, promptReminderQueryRequestSpec, "")
 	})
 	if err != nil {
 		return "", err
@@ -1146,8 +1150,17 @@ func (r *Runtime) runClaimedScheduledQuery(ctx context.Context, item Reminder) (
 		return startedAt, r.sendSubscriberNotice(ctx, source, pending)
 	}
 
+	// 前置检查不占回复并发名额：它不叫模型，一分钟一轮的检查不该挤掉聊天回复。
+	checkOutput := ""
+	if strings.TrimSpace(item.CheckCommand) != "" {
+		output, err := r.runScheduleCheck(ctx, item)
+		if err != nil {
+			return startedAt, err
+		}
+		checkOutput = scheduleCheckPromptAppendix(output)
+	}
 	message, err := r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
-		return r.generateScheduledQueryMessage(ctx, item)
+		return r.generateScheduledQueryMessage(ctx, item, checkOutput)
 	})
 	if err != nil {
 		return startedAt, err
@@ -2138,8 +2151,10 @@ func (r *Runtime) runTaskQueryWithSlot(ctx context.Context, run func(context.Con
 	return run(ctx)
 }
 
-func (r *Runtime) generateScheduledQueryMessage(ctx context.Context, item Reminder) (string, error) {
-	reply, err := r.runTaskQuery(ctx, item, promptScheduledQuerySystemSpec, promptScheduledQueryRequestSpec)
+// generateScheduledQueryMessage 执行一次周期查询。appendix 是前置检查通过时接在本次
+// 请求后面的检查输出，没有检查命令时为空。
+func (r *Runtime) generateScheduledQueryMessage(ctx context.Context, item Reminder, appendix string) (string, error) {
+	reply, err := r.runTaskQuery(ctx, item, promptScheduledQuerySystemSpec, promptScheduledQueryRequestSpec, appendix)
 	if err != nil {
 		return "", err
 	}
@@ -2150,8 +2165,9 @@ func (r *Runtime) generateScheduledQueryMessage(ctx context.Context, item Remind
 type scheduledQueryRunContextKey struct{}
 
 // runTaskQuery 让 Agent 按任务内容实际执行一次（可以调工具），返回模型的最终回复。
-// 定时订阅和一次性提醒共用，只是提示词不同。
-func (r *Runtime) runTaskQuery(ctx context.Context, item Reminder, systemSpec, requestSpec *PromptSpec) (string, error) {
+// 定时订阅和一次性提醒共用，只是提示词不同。appendix 原样接在本次请求后面，不经过
+// 提示词模板：改过模板的机器人也照样拿得到。
+func (r *Runtime) runTaskQuery(ctx context.Context, item Reminder, systemSpec, requestSpec *PromptSpec, appendix string) (string, error) {
 	source := r.sourceEventForReminder(item)
 	cfg := r.effectiveConfigForEvent(source)
 	taskCtx := context.WithValue(ctx, scheduledQueryRunContextKey{}, true)
@@ -2168,7 +2184,7 @@ func (r *Runtime) runTaskQuery(ctx context.Context, item Reminder, systemSpec, r
 			Content: "【当前需要回复的消息】\n" + cfg.promptf(requestSpec, map[string]string{
 				"time":  formatZonedTime(time.Now().In(cfg.Location()), "2006-01-02 15:04:05"),
 				"query": item.Message,
-			}),
+			}) + appendix,
 		},
 	}
 	registry, err := r.newReplyAgentRegistry(taskCtx, cfg, source, relationship, nil)

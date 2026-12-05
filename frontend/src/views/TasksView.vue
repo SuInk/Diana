@@ -20,7 +20,7 @@
         <StatCard label="全部任务" :loading="initialLoading" :value="formatNumber(tasks.length)" :foot="`${reminderCount} 个提醒 / ${eventTriggerCount} 个事件触发 / ${scheduleCount} 个周期查询 / ${repositoryWatchCount} 个仓库订阅 / ${rssWatchCount} 个 RSS 订阅`">
           <template #icon><ListTodo :size="14" aria-hidden="true" /></template>
         </StatCard>
-        <StatCard label="运行中" :loading="initialLoading" :value="formatNumber(activeCount)" :foot="`${retryingCount} 个正在重试`">
+        <StatCard label="运行中" :loading="initialLoading" :value="formatNumber(activeCount)" :foot="pausedCount ? `${retryingCount} 个正在重试 / ${pausedCount} 个已暂停` : `${retryingCount} 个正在重试`">
           <template #icon><Clock3 :size="14" aria-hidden="true" /></template>
         </StatCard>
         <StatCard label="占用额度" :loading="initialLoading" :value="formatNumber(quotaCount)" foot="已完成或取消后释放">
@@ -134,6 +134,7 @@
                 <a v-if="task.feed_url" :href="task.feed_url" target="_blank" rel="noreferrer">打开 Feed</a>
               </div>
               <p v-if="task.kind === 'rss_watch' && task.feed_judge_prompt" class="task-message">判断规则：{{ task.feed_judge_prompt }}</p>
+              <p v-if="task.kind === 'schedule' && task.check_command" class="task-message">前置检查：<code class="task-check-command">{{ task.check_command }}</code></p>
 
               <div v-if="task.kind === 'event_trigger'" class="task-facts">
                 <span style="overflow-wrap: anywhere; max-width: 100%"><Zap :size="13" aria-hidden="true" />条件 <strong>{{ task.trigger || "—" }}</strong></span>
@@ -178,6 +179,10 @@
                 </span>
               </div>
 
+              <div v-if="task.status === 'paused'" class="task-notice warn">
+                <CirclePause :size="14" aria-hidden="true" />
+                <span class="task-notice-message">已暂停{{ task.pause_reason ? `：${task.pause_reason}` : "" }}<template v-if="validTimestamp(task.paused_at)">（{{ formatTime(task.paused_at) }}）</template></span>
+              </div>
               <div v-if="task.pending_delivery" class="task-notice warn">
                 <LoaderCircle :size="14" class="spin" aria-hidden="true" />
                 已生成结果，正在等待投递<span v-if="validTimestamp(task.pending_since)">，始于 {{ formatTime(task.pending_since) }}</span>
@@ -194,6 +199,17 @@
                 >
                   <SlidersHorizontal :size="14" aria-hidden="true" />
                   配置 Token
+                </button>
+              </div>
+              <!-- 周期查询在聊天里创建；这里能改前置检查命令，也能恢复因凭证失效自动暂停的任务。 -->
+              <div v-if="task.kind === 'schedule' && task.status !== 'cancelled'" class="cluster">
+                <button v-if="task.status === 'paused'" class="btn small primary" type="button" :disabled="busyID === task.id" @click="resumeTask(task)">
+                  <Play :size="14" aria-hidden="true" />
+                  恢复
+                </button>
+                <button class="btn small" type="button" :disabled="busyID === task.id" @click="openCheckEditor(task)">
+                  <SquareTerminal :size="14" aria-hidden="true" />
+                  {{ task.check_command ? "改前置检查" : "加前置检查" }}
                 </button>
               </div>
               <!-- 事件触发只能在聊天里创建，条件要从对话里理解出来；这里负责看和收。 -->
@@ -218,6 +234,24 @@
       </section>
 
     </div>
+
+    <Modal v-if="checkEditing" :title="`前置检查 · ${checkEditing.id}`" wide initial-focus="textarea" @close="closeCheckEditor">
+      <form class="stack" @submit.prevent="saveCheckCommand">
+        <p class="hint">每次到点先在这个会话的工作区容器里跑这条 bash 命令，不调模型：退出码 0 才叫模型执行任务，命令输出会附给模型；退出码 1 表示这轮没事可做，静默跳过、不算失败；其他退出码或超过 30 秒算失败，照常重试和告警。接口或鉴权出错请用 1 以外的退出码退出（curl 加 -f）。</p>
+        <label class="field">
+          命令
+          <textarea v-model="checkDraft" class="textarea task-check-input" rows="5" spellcheck="false" :disabled="checkSaving" placeholder="curl -sf https://example.com/api/state | jq -e '.turn == &quot;b&quot;'"></textarea>
+          <span class="hint">留空保存即清除。保存后失败计数清零，因凭证失效暂停的任务一并恢复。需要机器人开着工作区容器且这台机器能用 Docker。</span>
+        </label>
+      </form>
+      <template #footer>
+        <button class="btn" type="button" :disabled="checkSaving" @click="closeCheckEditor">取消</button>
+        <button class="btn primary" type="button" :disabled="checkSaving" @click="saveCheckCommand">
+          <Save :size="15" aria-hidden="true" />
+          {{ checkSaving ? "保存中…" : "保存" }}
+        </button>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -228,6 +262,7 @@ import {
   Bell,
   CalendarClock,
   CircleCheck,
+  CirclePause,
   CircleX,
   Clock3,
   Gauge,
@@ -235,12 +270,15 @@ import {
   History,
   ListTodo,
   LoaderCircle,
+  Play,
   Plus,
   RefreshCw,
   Repeat2,
   Rss,
+  Save,
   Search,
   SlidersHorizontal,
+  SquareTerminal,
   Trash2,
   TriangleAlert,
   UserRound,
@@ -252,6 +290,8 @@ import {
   deleteEventTrigger,
   getAssistantTasks,
   getBotStatus,
+  resumeSchedule,
+  updateScheduleCheckCommand,
   type AssistantTask,
   type AssistantTaskKind,
   type AssistantTaskStatus,
@@ -262,6 +302,7 @@ import { navigate } from "../router";
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
 import EmptyState from "../components/EmptyState.vue";
+import Modal from "../components/Modal.vue";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
 import StatCard from "../components/StatCard.vue";
@@ -283,6 +324,7 @@ const statusOptions: Array<{ value: StatusFilter; label: string }> = [
   { value: "all", label: "全部" },
   { value: "active", label: "运行中" },
   { value: "retrying", label: "重试中" },
+  { value: "paused", label: "已暂停" },
   { value: "used", label: "已执行" },
   { value: "cancelled", label: "已取消" },
   { value: "expired", label: "已到期" }
@@ -311,12 +353,16 @@ const repositoryWatchCount = computed(() => tasks.value.filter((task) => task.ki
 const rssWatchCount = computed(() => tasks.value.filter((task) => task.kind === "rss_watch").length);
 const activeCount = computed(() => tasks.value.filter((task) => task.status === "active" || task.status === "retrying").length);
 const retryingCount = computed(() => tasks.value.filter((task) => task.status === "retrying").length);
+const pausedCount = computed(() => tasks.value.filter((task) => task.status === "paused").length);
 const quotaCount = computed(() => tasks.value.filter((task) => task.consumes_quota).length);
 const usedCount = computed(() => tasks.value.filter((task) => task.status === "used").length);
 const cancelledCount = computed(() => tasks.value.filter((task) => task.status === "cancelled").length);
 const expiredCount = computed(() => tasks.value.filter((task) => task.status === "expired").length);
 const finishedCount = computed(() => usedCount.value + cancelledCount.value + expiredCount.value);
 const busyID = ref("");
+const checkEditing = ref<AssistantTask | null>(null);
+const checkDraft = ref("");
+const checkSaving = ref(false);
 
 function subagentPhaseLabel(phase: string): string {
   switch (phase) {
@@ -350,7 +396,7 @@ const filteredTasks = computed(() => {
     if (kind.value !== "all" && task.kind !== kind.value) return false;
     if (status.value !== "all" && task.status !== status.value) return false;
     if (!keyword) return true;
-    return [task.id, task.message, task.repository, task.repository_branch, task.feed_url, task.feed_handle, task.feed_judge_prompt, task.trigger, task.owner_id, task.user_id, task.group_id, task.platform, task.profile_id]
+    return [task.id, task.message, task.check_command, task.repository, task.repository_branch, task.feed_url, task.feed_handle, task.feed_judge_prompt, task.trigger, task.owner_id, task.user_id, task.group_id, task.platform, task.profile_id]
       .filter((value): value is string => Boolean(value))
       .some((value) => value.toLowerCase().includes(keyword));
   });
@@ -394,7 +440,7 @@ function stopPolling(): void {
 }
 
 function statusLabel(value: AssistantTaskStatus): string {
-  return { active: "运行中", retrying: "重试中", used: "已执行", cancelled: "已取消", expired: "已到期" }[value] ?? value;
+  return { active: "运行中", retrying: "重试中", paused: "已暂停", used: "已执行", cancelled: "已取消", expired: "已到期" }[value] ?? value;
 }
 
 function taskKindLabel(value: AssistantTaskKind): string {
@@ -407,7 +453,7 @@ function taskKindLabel(value: AssistantTaskKind): string {
 
 function statusTone(value: AssistantTaskStatus): string {
   if (value === "active") return "ok";
-  if (value === "retrying") return "warn";
+  if (value === "retrying" || value === "paused") return "warn";
   if (value === "cancelled") return "err";
   return "";
 }
@@ -436,6 +482,47 @@ function formatInterval(seconds: number, months?: number): string {
   if (seconds % 3600 === 0) return `${seconds / 3600} 小时`;
   if (seconds % 60 === 0) return `${seconds / 60} 分钟`;
   return `${seconds} 秒`;
+}
+
+function openCheckEditor(task: AssistantTask): void {
+  checkEditing.value = task;
+  checkDraft.value = task.check_command ?? "";
+}
+
+function closeCheckEditor(): void {
+  if (checkSaving.value) return;
+  checkEditing.value = null;
+}
+
+async function saveCheckCommand(): Promise<void> {
+  const task = checkEditing.value;
+  if (!task || checkSaving.value) return;
+  checkSaving.value = true;
+  try {
+    const command = checkDraft.value.trim();
+    await updateScheduleCheckCommand(task.id, command);
+    toastSuccess(command ? "前置检查已保存" : "前置检查已清除");
+    checkEditing.value = null;
+    await load();
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "保存失败");
+  } finally {
+    checkSaving.value = false;
+  }
+}
+
+async function resumeTask(task: AssistantTask): Promise<void> {
+  if (!(await askConfirm({ title: "恢复周期查询", message: `确认凭证已经修好，恢复「${task.message}」？失败计数会清零，按原周期继续执行。`, confirmLabel: "恢复" }))) return;
+  busyID.value = task.id;
+  try {
+    await resumeSchedule(task.id);
+    toastSuccess("周期查询已恢复");
+    await load();
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "恢复失败");
+  } finally {
+    busyID.value = "";
+  }
 }
 
 async function cancelTrigger(task: AssistantTask): Promise<void> {

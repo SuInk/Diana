@@ -195,7 +195,7 @@ func TestTaskQueriesExecuteChatHistory(t *testing.T) {
 			runtime.remember(chatHistoryTextEvent(time.Now().Unix(), "member", "成员", "history-fixture", "早报测试：今天讨论了限流"))
 			var err error
 			if kind == ReminderKindQuery {
-				_, err = runtime.generateScheduledQueryMessage(context.Background(), item)
+				_, err = runtime.generateScheduledQueryMessage(context.Background(), item, "")
 			} else {
 				_, err = runtime.runOneTimeReminderQuery(context.Background(), item)
 			}
@@ -220,7 +220,7 @@ func TestTaskQueryExecutesPluginToolAndRespectsGroupSwitch(t *testing.T) {
 	}}
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentEnabled: true, RequestTimeout: 5 * time.Second}, nilChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	item := Reminder{GroupID: "group-1", UserID: "owner", Message: "调用插件查询"}
-	if _, err := runtime.generateScheduledQueryMessage(context.Background(), item); err != nil {
+	if _, err := runtime.generateScheduledQueryMessage(context.Background(), item, ""); err != nil {
 		t.Fatal(err)
 	}
 	requests := provider.requestsSnapshot()
@@ -264,7 +264,7 @@ func TestLiveScheduledQueriesUseHistoryAndPluginTools(t *testing.T) {
 			if once {
 				reply, err = runtime.runOneTimeReminderQuery(ctx, item)
 			} else {
-				reply, err = runtime.generateScheduledQueryMessage(ctx, item)
+				reply, err = runtime.generateScheduledQueryMessage(ctx, item, "")
 			}
 			if err != nil {
 				t.Fatal(err)

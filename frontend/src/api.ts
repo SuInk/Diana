@@ -4778,7 +4778,7 @@ export type AssistantTaskKind = "reminder" | "event_trigger" | "schedule" | "rep
 export type RepositoryWatchPullEvent = "opened" | "updated" | "closed" | "merged";
 export type RepositoryWatchIssueEvent = "opened" | "updated" | "closed" | "reopened";
 export type RepositoryWatchReleaseKind = "stable" | "prerelease";
-export type AssistantTaskStatus = "active" | "retrying" | "used" | "cancelled" | "expired";
+export type AssistantTaskStatus = "active" | "retrying" | "paused" | "used" | "cancelled" | "expired";
 
 export interface AssistantTask {
   id: string;
@@ -4806,6 +4806,11 @@ export interface AssistantTask {
   consecutive_failures?: number;
   pending_delivery?: boolean;
   pending_since?: string;
+  // 周期查询的前置检查命令：到点先在工作区容器里跑，退出 0 才叫模型，1 跳过本轮。
+  check_command?: string;
+  // 周期查询因鉴权失败告警后自动暂停的时间和原因；恢复后清空。
+  paused_at?: string;
+  pause_reason?: string;
   repository?: string;
   repository_branch?: string;
   /** 推送里对仓库的称呼，代替 owner/repo。 */
@@ -4975,6 +4980,15 @@ export function cancelRSSWatch(id: string): Promise<AssistantTask> {
 
 export function deleteRSSWatch(id: string): Promise<void> {
   return requestJSON<void>(`/api/assistant/tasks/rss-watches/${encodeURIComponent(id)}`, { method: "DELETE" });
+}
+
+// 周期查询在聊天里创建，WebUI 只改前置检查命令（传空清掉）和恢复暂停的任务。
+export function updateScheduleCheckCommand(id: string, checkCommand: string): Promise<AssistantTask> {
+  return requestJSON<AssistantTask>(`/api/assistant/tasks/schedules/${encodeURIComponent(id)}`, { method: "PUT", body: JSON.stringify({ check_command: checkCommand }) });
+}
+
+export function resumeSchedule(id: string): Promise<AssistantTask> {
+  return requestJSON<AssistantTask>(`/api/assistant/tasks/schedules/${encodeURIComponent(id)}/resume`, { method: "POST" });
 }
 
 export function cancelEventTrigger(id: string): Promise<AssistantTask> {

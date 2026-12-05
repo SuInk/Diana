@@ -210,8 +210,13 @@ type botTaskPayload struct {
 	ConsecutiveFailures int       `json:"consecutive_failures,omitempty"`
 	PendingDelivery     bool      `json:"pending_delivery,omitempty"`
 	PendingSince        time.Time `json:"pending_since,omitempty"`
-	Repository          string    `json:"repository,omitempty"`
-	RepositoryBranch    string    `json:"repository_branch,omitempty"`
+	// CheckCommand、PausedAt、PauseReason 只在周期查询上有值：前置检查命令，以及
+	// 鉴权失败告警后自动暂停的时间和原因。
+	CheckCommand     string    `json:"check_command,omitempty"`
+	PausedAt         time.Time `json:"paused_at,omitempty"`
+	PauseReason      string    `json:"pause_reason,omitempty"`
+	Repository       string    `json:"repository,omitempty"`
+	RepositoryBranch string    `json:"repository_branch,omitempty"`
 	// RepositoryMasked 是推送实际会不会打码（自动模式下取决于仓库是否私有）。
 	RepositoryDisplayName  string   `json:"repository_display_name,omitempty"`
 	RepositoryMask         string   `json:"repository_mask,omitempty"`
@@ -854,6 +859,56 @@ func (h *BotHandler) deleteRSSWatch(c *gin.Context) {
 	c.Status(http.StatusNoContent)
 }
 
+// 周期查询在聊天里创建；WebUI 能改它的前置检查命令，也能恢复因凭证失效被自动暂停的任务。
+type scheduleCheckCommandPayload struct {
+	CheckCommand string `json:"check_command"`
+}
+
+func (h *BotHandler) updateSchedule(c *gin.Context) {
+	manager, ok := h.runtime.(scheduleRuntime)
+	if !ok {
+		h.writeError(c, http.StatusServiceUnavailable, "schedule_update", fmt.Errorf("schedule runtime is unavailable"), c.Param("id"), nil)
+		return
+	}
+	var payload scheduleCheckCommandPayload
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		h.writeError(c, http.StatusBadRequest, "schedule_update", err, c.Param("id"), nil)
+		return
+	}
+	ownerID, err := h.taskOwner(c.Param("id"), assistant.ReminderKindQuery, "周期查询")
+	if err != nil {
+		h.writeError(c, http.StatusNotFound, "schedule_update", err, c.Param("id"), nil)
+		return
+	}
+	item, err := manager.UpdateScheduledQueryCheckCommand(ownerID, c.Param("id"), payload.CheckCommand)
+	if err != nil {
+		h.writeError(c, http.StatusBadRequest, "schedule_update", err, c.Param("id"), nil)
+		return
+	}
+	recordRequestOperation(c, h.logs, "schedule_update", "周期查询的前置检查命令已更新", item.ID, nil)
+	c.JSON(http.StatusOK, botTaskFromReminder(item))
+}
+
+func (h *BotHandler) resumeSchedule(c *gin.Context) {
+	manager, ok := h.runtime.(scheduleRuntime)
+	if !ok {
+		h.writeError(c, http.StatusServiceUnavailable, "schedule_resume", fmt.Errorf("schedule runtime is unavailable"), c.Param("id"), nil)
+		return
+	}
+	ownerID, err := h.taskOwner(c.Param("id"), assistant.ReminderKindQuery, "周期查询")
+	if err != nil {
+		h.writeError(c, http.StatusNotFound, "schedule_resume", err, c.Param("id"), nil)
+		return
+	}
+	item, err := manager.ResumeScheduledQuery(ownerID, c.Param("id"))
+	if err != nil {
+		h.writeError(c, http.StatusBadRequest, "schedule_resume", err, c.Param("id"), nil)
+		return
+	}
+	recordRequestOperation(c, h.logs, "schedule_resume", "周期查询已恢复", item.ID, nil)
+	c.JSON(http.StatusOK, botTaskFromReminder(item))
+}
+
 // 事件触发任务只能在聊天里创建（条件要从对话里理解出来），WebUI 负责看和收。
 func (h *BotHandler) cancelEventTrigger(c *gin.Context) {
 	manager, ok := h.runtime.(eventTriggerRuntime)
@@ -962,7 +1017,8 @@ func botTaskPayloadFromReminder(item assistant.Reminder) botTaskPayload {
 		ScheduleRule: assistant.ScheduleRuleLabel(item),
 		LastRunAt:    item.LastRunAt, CancelledAt: item.CancelledAt, LastError: item.LastError,
 		ConsecutiveFailures: item.ConsecutiveFailures, PendingDelivery: strings.TrimSpace(item.PendingDelivery) != "",
-		PendingSince: item.PendingSince, Repository: item.Repository, RepositoryBranch: item.RepositoryBranch,
+		PendingSince: item.PendingSince, CheckCommand: item.CheckCommand, PausedAt: item.PausedAt, PauseReason: item.PauseReason,
+		Repository: item.Repository, RepositoryBranch: item.RepositoryBranch,
 		RepositoryDisplayName: item.RepositoryDisplayName, RepositoryMask: item.RepositoryMask, RepositoryPrivate: item.RepositoryPrivate,
 		RepositoryMasked: assistant.RepositoryWatchMasked(item),
 		WatchCommits:     item.WatchCommits, WatchPullRequests: item.WatchPullRequests,
@@ -1058,6 +1114,9 @@ func botTaskStatus(item assistant.Reminder) string {
 	}
 	if !item.CancelledAt.IsZero() {
 		return "cancelled"
+	}
+	if !item.PausedAt.IsZero() {
+		return "paused"
 	}
 	if item.ConsecutiveFailures > 0 {
 		return "retrying"

@@ -64,15 +64,40 @@ func reminderPermanentTargetFailure(message string) bool {
 	return false
 }
 
+// reminderAuthFailureMarkers 认鉴权失败：凭证过期、被吊销、填错。这类故障不会过一个
+// 周期自己好，只能等人换凭证。数字状态码要带上下文，免得把正文里碰巧出现的 401、403
+// 当成状态码。定时查询的 LastError 常是模型写的静默理由（「接口返回 bad_token…」），
+// 所以按文本认，不靠错误类型。
+var reminderAuthFailureMarkers = []string{
+	"bad_token", "bad token", "invalid_token", "invalid token", "token expired", "expired token",
+	"unauthorized", "unauthenticated",
+	"http 401", "status 401", "code 401", "error: 401", "401 unauthorized",
+	"http 403", "status 403", "code 403", "error: 403", "403 forbidden",
+	"鉴权失败", "认证失败",
+}
+
+// reminderAuthFailure 判断一条失败是不是鉴权失败。
+func reminderAuthFailure(message string) bool {
+	lower := strings.ToLower(strings.TrimSpace(message))
+	for _, marker := range reminderAuthFailureMarkers {
+		if strings.Contains(lower, marker) {
+			return true
+		}
+	}
+	return false
+}
+
 // reminderRetryCeiling 是这次失败最长等多久再试：连接类故障 30 分钟，其余 6 小时；
 // 周期任务再压到自己的周期以内，出了错不该比平时查得还稀。按月的周期远超上限，不参与；
-// 已判定消息或目标无效的永久拒收以及目标 404/410 均允许突破短轮询周期做指数退避，避免空撞平台或死源刷屏。
+// 已判定消息或目标无效的永久拒收、目标 404/410 以及鉴权失败均允许突破短轮询周期做指数
+// 退避：这几类等一个周期也不会好，按周期重试只是空撞平台、死源刷屏，定时查询还要每次
+// 白叫一次模型。
 func reminderRetryCeiling(item Reminder, cause error) time.Duration {
 	ceiling := reminderRetryMaximumDelay
 	if cause != nil && reminderConnectionFailure(cause.Error()) && !outboundDeliveryOutcomeUnconfirmed(cause) {
 		ceiling = reminderConnectionRetryMaximumDelay
 	}
-	if cause != nil && reminderPermanentTargetFailure(cause.Error()) {
+	if cause != nil && (reminderPermanentTargetFailure(cause.Error()) || reminderAuthFailure(cause.Error())) {
 		return ceiling
 	}
 	if !isPermanentSendRejection(cause) {
@@ -210,10 +235,14 @@ func reminderPrivateFallbackTarget(item Reminder) MessageEvent {
 }
 
 func (r *Runtime) notifyReminderFailure(ctx context.Context, item Reminder, cause error) error {
+	return r.sendReminderFailureNotice(ctx, item, cause, reminderFailureNotice(item, cause))
+}
+
+// sendReminderFailureNotice 把失败通知发到任务所在会话；群里发不出去时退到订阅者私聊。
+func (r *Runtime) sendReminderFailureNotice(ctx context.Context, item Reminder, cause error, notice string) error {
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}
-	notice := reminderFailureNotice(item, cause)
 	target := r.sourceEventForReminder(item)
 	if target.Kind == EventKindGroup && errors.Is(cause, errOutboundSend) {
 		target = reminderPrivateFallbackTarget(item)
