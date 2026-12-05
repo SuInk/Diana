@@ -3248,6 +3248,10 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	}
 	// 不另设总期限：每次模型请求有统一的单次上限，主模型卡住时超时换备用。
 	routeCtx := ctx
+	// 原图照带：只给文字描述，判断「这张图在不在问机器人」或「是不是好玩的截图」时信息不够。
+	// 先把本批候选的图片（current + burst）收齐并按顺序编号，让对话稿把图号和消息对应起来。
+	routeExtraImageURLs, routeMediaLabels := collectProactiveRouteMedia(candidates)
+	payload.RouteMediaLabels = routeMediaLabels
 	// 先选好指令再拼消息：llmMessageFromEventWithImagesForContext 可能去抓图片，
 	// 以前这里先按旧契约构造一次，再在评分契约下整条覆盖，那次抓图完全是白做的。
 	routeInstruction := cfg.prompt(promptLegacyRouteInstructionSpec)
@@ -3263,12 +3267,6 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	}
 	if decisionSpec != nil {
 		decisionSpec.SystemInput = proactiveReplyDecisionSystemInput(cfg)
-	}
-	// 原图照带：只给文字描述，判断「这张图在不在问机器人」时信息不够。合并评分的连发候选
-	// 如果带图，也按 low 档一起附给接话判断器。
-	var routeExtraImageURLs []string
-	for i := 0; i+1 < len(candidates); i++ {
-		routeExtraImageURLs = append(routeExtraImageURLs, availableImageURLs(candidates[i].Event.Segments)...)
 	}
 	routeUserMessage, _ := llmMessageFromEventWithImageDetail(routeCtx, event, routeInstruction+routeContext, routeExtraImageURLs, "low")
 	messages := []llm.Message{
@@ -3528,7 +3526,9 @@ type proactiveReplyPayload struct {
 	// 当前这句又没点本人时才有值，见 elsewherePartner。同样只给对话稿用。
 	ElsewherePartner string `json:"-"`
 	// MentionNames 是会话历史里的账号→昵称，用来给 @ 别人的提及补名，见 fillMentionNames。
-	MentionNames        map[string]string                `json:"-"`
+	MentionNames map[string]string `json:"-"`
+	// RouteMediaLabels 按顺序标注路由用户消息附带的每张图片属于哪条消息（current / burst="k"）。
+	RouteMediaLabels    []string                         `json:"-"`
 	RecentImageCount    int                              `json:"recent_image_count"`
 	RecentMessages      []proactiveReplyHistoryItem      `json:"recent_messages,omitempty"`
 	Candidates          []proactiveReplyCandidatePayload `json:"candidates,omitempty"`
