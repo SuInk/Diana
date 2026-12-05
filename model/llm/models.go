@@ -74,7 +74,7 @@ type ModelCapabilities struct {
 // DefaultModel 返回 provider 对应的默认文本模型。
 func DefaultModel(provider Provider) string {
 	switch provider {
-	case ProviderOpenAICompatible:
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
 		return DefaultOpenAICompatibleModel
 	case ProviderGemini:
 		return DefaultGeminiModel
@@ -112,7 +112,7 @@ func ListModels(ctx context.Context, cfg ProviderConfig, opts ...ClientOption) (
 	options.httpClient = httpClientWithRequestLimits(options.httpClient, cfg)
 
 	switch cfg.Provider {
-	case ProviderOpenAICompatible:
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
 		// OpenAI-compatible 供应商差异最大，必须实时请求后端模型列表。
 		return listOpenAICompatibleModels(ctx, cfg, options.httpClient)
 	case ProviderGemini:

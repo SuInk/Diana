@@ -208,9 +208,9 @@ func RegistryFromDocument(document ProviderRegistryDocument) (*ProviderRegistry,
 		case ProtocolTypeSafeSystemOne:
 			cfg.Provider = ProviderTypeSafe
 		case ProtocolOpenAICompletions:
-			cfg.Provider, cfg.APIFormat = ProviderOpenAICompatible, APIFormatChatCompletions
+			cfg.Provider, cfg.APIFormat = ProviderOpenAIChat, APIFormatChatCompletions
 		default:
-			cfg.Provider, cfg.APIFormat = ProviderOpenAICompatible, APIFormatResponses
+			cfg.Provider, cfg.APIFormat = ProviderOpenAIResponses, APIFormatResponses
 		}
 		if err := r.RegisterProvider(provider, clientAdapter{cfg: cfg}); err != nil {
 			return nil, err

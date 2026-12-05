@@ -59,19 +59,6 @@
               @update:model-value="applyServicePreset"
             />
           </div>
-          <!-- 接口模式只对 OpenAI 兼容接口有意义；原生协议带上它会被后端拒绝。 -->
-          <div v-if="supportsAPIStyle" class="field">
-            <label for="wizard-api-style">接口模式</label>
-            <AppSelect
-              id="wizard-api-style"
-              v-model="llmForm.api_style"
-              :options="[
-                { value: 'chat_completions', label: 'Chat Completions' },
-                { value: 'responses', label: 'Responses API' }
-              ]"
-            />
-            <span class="hint">平台预设会选择推荐模式，也可按服务实际支持情况切换。</span>
-          </div>
           <div class="field wide">
             <label for="wizard-baseurl">API 地址</label>
             <input
@@ -423,7 +410,10 @@ import {
   detectLLMService,
   llmErrorField,
   llmProviderKinds,
+  apiStyleForProvider,
+  isOpenAIProvider,
   llmServicePresets,
+  normalizeOpenAIProvider,
   presetsForProvider,
   type LLMErrorField
 } from "../lib/llm-presets";
@@ -460,7 +450,7 @@ function clearInvalid(field: LLMErrorField): void {
 const manualModelDraft = ref("");
 
 const llmForm = ref<{ provider: Provider; api_style: "responses" | "chat_completions" | ""; base_url: string; api_key: string }>({
-  provider: "openai_compatible",
+  provider: "openai_responses",
   api_style: "responses",
   base_url: "https://api.deepseek.com",
   api_key: ""
@@ -476,9 +466,6 @@ const currentProviderKind = computed(() =>
   llmProviderKinds.find((kind) => kind.id === llmForm.value.provider) ?? llmProviderKinds[0]
 );
 
-/** 接口模式只对 OpenAI 兼容接口有意义，原生协议带上它会被后端拒绝。 */
-const supportsAPIStyle = computed(() => currentProviderKind.value.supportsAPIStyle);
-
 const serviceOptions = computed(() =>
   presetsForProvider(llmForm.value.provider).map((preset) => ({
     value: preset.id,
@@ -487,9 +474,17 @@ const serviceOptions = computed(() =>
   }))
 );
 
-/** 切换接入类型：落到该类型的第一个服务商，把协议专属字段一并归位。 */
+/** 切换接入类型：在 OpenAI Responses 与 OpenAI Chat 之间互切时保留已填写地址。 */
 function applyProviderKind(provider: string): void {
-  const preset = defaultPresetForProvider(provider as Provider);
+  const nextProvider = provider as Provider;
+  if (isOpenAIProvider(llmForm.value.provider) && isOpenAIProvider(nextProvider) && llmForm.value.base_url.trim() !== "") {
+    llmForm.value.provider = nextProvider;
+    llmForm.value.api_style = apiStyleForProvider(nextProvider) ?? "";
+    selectedService.value = detectLLMService(llmForm.value.base_url, nextProvider);
+    invalidField.value = "";
+    return;
+  }
+  const preset = defaultPresetForProvider(nextProvider);
   if (preset) applyServicePreset(preset.id);
 }
 const selectedPreset = computed(() => llmServicePresets.find((preset) => preset.id === selectedService.value));
@@ -532,7 +527,7 @@ async function loadModels(selectFirst: boolean): Promise<boolean> {
     const result = await listLLMModels({
       id: savedLLM.value?.id,
       provider: llmForm.value.provider,
-      api_style: llmForm.value.provider === "openai_compatible" ? (llmForm.value.api_style || undefined) : undefined,
+      api_style: apiStyleForProvider(llmForm.value.provider),
       base_url: llmForm.value.base_url.trim() || undefined,
       api_key: llmForm.value.api_key.trim() || undefined,
       model: modelOptions.value[0]?.id ?? ""
@@ -769,7 +764,7 @@ async function saveAndTestLLM(): Promise<void> {
     const payload: LLMConfig = {
       id: savedLLM.value?.id,
       provider: llmForm.value.provider,
-      api_style: llmForm.value.provider === "openai_compatible" ? (llmForm.value.api_style || undefined) : undefined,
+      api_style: apiStyleForProvider(llmForm.value.provider),
       // 兜底模型跟着列表走，和提供商页一致：这一格不再单独让人填，
       // 填出来的值不在列表里时，兜底会指向一套配置里根本没有的模型。
       model: modelOptions.value[0]?.id ?? "",
@@ -938,14 +933,14 @@ onMounted(async () => {
     savedBot.value = bot;
     llmConfigured.value = Boolean(llm.api_key_configured);
     tokenConfigured.value = Boolean(bot.onebot_access_token_configured);
-    llmForm.value.provider = llm.provider;
-    // 原生协议没有接口模式，补默认值会在保存时被后端拒绝。
-    llmForm.value.api_style = llm.provider === "openai_compatible" ? (llm.api_style ?? "responses") : "";
+    const normalizedProvider = normalizeOpenAIProvider(llm.provider, llm.api_style);
+    llmForm.value.provider = normalizedProvider;
+    llmForm.value.api_style = apiStyleForProvider(normalizedProvider) ?? "";
     llmForm.value.base_url = llm.base_url ?? "";
     // 已经配过的实例重进向导时，模型列表要回填出来——它现在是这一步唯一的
     // 模型来源，空着的话会看起来像配置丢了。老配置可能只存了单个 model。
     modelOptions.value = llm.models?.length ? [...llm.models] : llm.model ? [{ id: llm.model }] : [];
-    selectedService.value = detectLLMService(llm.base_url, llm.provider);
+    selectedService.value = detectLLMService(llm.base_url, normalizedProvider);
     // 老配置可能压根没存 platform，按 OneBot 处理，和后端的归一化一致。
     botForm.value.platform = bot.platform || PlatformOneBotV11;
     const savedPlatform = botForm.value.platform;

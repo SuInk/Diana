@@ -324,12 +324,12 @@ func (h *LLMConfigHandler) saveConfig(c *gin.Context) {
 	existing := existingProfileConfig(set, payload)
 	cfg = mergeUnsubmittedLLMConfig(payload, cfg, existing)
 	// 前端留空 API Key 表示沿用已保存密钥，不表示把密钥清空。
-	if cfg.APIKey == "" && existing.Provider == cfg.Provider {
+	if cfg.APIKey == "" && sameLLMProviderFamily(existing.Provider, cfg.Provider) {
 		cfg.APIKey = existing.APIKey
 	}
 	// 旧版前端不会提交 models；编辑同一渠道时保留已缓存的完整模型列表。
 	// 地址改变时不沿用，避免把旧 Provider 的模型错误展示到新服务。
-	if payload.Models == nil && existing.Provider == cfg.Provider && strings.TrimSpace(existing.BaseURL) == strings.TrimSpace(cfg.BaseURL) {
+	if payload.Models == nil && sameLLMProviderFamily(existing.Provider, cfg.Provider) && strings.TrimSpace(existing.BaseURL) == strings.TrimSpace(cfg.BaseURL) {
 		cfg.Models = existing.Models
 	}
 	if strings.TrimSpace(payload.APIKey) != "" && utf8.RuneCountInString(cfg.APIKey) < minLLMAPIKeyChars {
@@ -529,7 +529,7 @@ func (h *LLMConfigHandler) models(c *gin.Context) {
 		cfg = configFromPayload(payload)
 		existing := existingProfileConfig(h.store.Profiles(), payload)
 		cfg = mergeUnsubmittedLLMConfig(payload, cfg, existing)
-		if cfg.APIKey == "" && existing.Provider == cfg.Provider {
+		if cfg.APIKey == "" && sameLLMProviderFamily(existing.Provider, cfg.Provider) {
 			cfg.APIKey = existing.APIKey
 		}
 	}
@@ -577,7 +577,7 @@ func (h *LLMConfigHandler) test(c *gin.Context) {
 		cfg = configFromPayload(payload.llmConfigPayload)
 		existing := existingProfileConfig(h.store.Profiles(), payload.llmConfigPayload)
 		cfg = mergeUnsubmittedLLMConfig(payload.llmConfigPayload, cfg, existing)
-		if cfg.APIKey == "" && existing.Provider == cfg.Provider {
+		if cfg.APIKey == "" && sameLLMProviderFamily(existing.Provider, cfg.Provider) {
 			cfg.APIKey = existing.APIKey
 		}
 	}
@@ -950,6 +950,10 @@ func configFromPayload(payload llmConfigPayload) llm.ProviderConfig {
 	return cfg
 }
 
+func sameLLMProviderFamily(a, b llm.Provider) bool {
+	return a == b || (a.IsOpenAICompatible() && b.IsOpenAICompatible())
+}
+
 // mergeUnsubmittedLLMConfig protects advanced settings that the compact current
 // editor does not expose. Legacy API clients can still submit those fields.
 func mergeUnsubmittedLLMConfig(payload llmConfigPayload, cfg, existing llm.ProviderConfig) llm.ProviderConfig {
@@ -960,10 +964,10 @@ func mergeUnsubmittedLLMConfig(payload llmConfigPayload, cfg, existing llm.Provi
 	if payload.MaxRPS == nil {
 		cfg.MaxRPS = existing.MaxRPS
 	}
-	if existing.Provider == "" || existing.Provider != cfg.Provider {
+	if existing.Provider == "" || !sameLLMProviderFamily(existing.Provider, cfg.Provider) {
 		return cfg
 	}
-	if payload.APIStyle == "" && payload.APIFormat == "" {
+	if cfg.Provider == llm.ProviderOpenAICompatible && payload.APIStyle == "" && payload.APIFormat == "" {
 		cfg.APIStyle = existing.APIStyle
 		cfg.APIFormat = existing.APIFormat
 	}

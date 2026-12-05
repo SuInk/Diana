@@ -39,7 +39,7 @@ func newImageEditSource(cfg ProviderConfig, providerClient *http.Client) imageEd
 		switch cfg.Provider {
 		case ProviderGemini:
 			source.headers.Set("X-Goog-Api-Key", key)
-		case ProviderOpenAICompatible:
+		case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
 			source.headers.Set("Authorization", "Bearer "+key)
 		}
 	}
@@ -59,7 +59,7 @@ func newImageEditSource(cfg ProviderConfig, providerClient *http.Client) imageEd
 // defaultProviderBaseURL 是没填服务地址时各家实际请求的地址。
 func defaultProviderBaseURL(provider Provider) string {
 	switch provider {
-	case ProviderOpenAICompatible:
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
 		return "https://api.openai.com/v1"
 	case ProviderGemini:
 		return "https://generativelanguage.googleapis.com"

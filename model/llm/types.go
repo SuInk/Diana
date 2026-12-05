@@ -41,6 +41,12 @@ func nativeToolName(name string, definitions []ToolDefinition) string {
 type Provider string
 
 const (
+	// ProviderOpenAIChat 固定走 OpenAI Chat Completions 协议（/v1/chat/completions）。
+	ProviderOpenAIChat Provider = "openai_chat"
+	// ProviderOpenAIResponses 固定走 OpenAI Responses 协议（/v1/responses）。
+	ProviderOpenAIResponses Provider = "openai_responses"
+	// ProviderOpenAICompatible 保留 6 个月兼容读取（自 2026-12 起）：按 api_style / api_format
+	// 分发到 Chat Completions 或 Responses API，新配置统一使用 openai_chat / openai_responses。
 	ProviderOpenAICompatible Provider = "openai_compatible"
 	ProviderGemini           Provider = "gemini"
 	ProviderAnthropic        Provider = "anthropic"
@@ -379,6 +385,10 @@ func NewClient(cfg ProviderConfig, opts ...ClientOption) (LLMClient, error) {
 
 	// 对外统一 LLMClient 接口，内部按 provider 分发到不同 SDK/HTTP 协议。
 	switch cfg.Provider {
+	case ProviderOpenAIChat:
+		return newOpenAIChatClient(cfg, options.httpClient), nil
+	case ProviderOpenAIResponses:
+		return newOpenAIResponsesClient(cfg, options.httpClient), nil
 	case ProviderOpenAICompatible:
 		return newOpenAICompatibleClient(cfg, options.httpClient), nil
 	case ProviderGemini:
@@ -459,12 +469,23 @@ func (cfg ProviderConfig) Validate() error {
 	if !cfg.Provider.Supported() {
 		return fmt.Errorf("llm: unsupported provider %q", cfg.Provider)
 	}
-	if cfg.Provider == ProviderOpenAICompatible {
+	switch cfg.Provider {
+	case ProviderOpenAICompatible:
 		if cfg.APIFormat != "" && !cfg.APIFormat.Supported() {
 			return fmt.Errorf("llm: unsupported api_format %q", cfg.APIFormat)
 		}
-	} else if cfg.APIFormat != "" {
-		return fmt.Errorf("llm: api_format is only supported for provider %q", ProviderOpenAICompatible)
+	case ProviderOpenAIChat:
+		if cfg.APIFormat != "" && cfg.APIFormat != APIFormatChatCompletions {
+			return fmt.Errorf("llm: provider %q only supports api_format %q", cfg.Provider, APIFormatChatCompletions)
+		}
+	case ProviderOpenAIResponses:
+		if cfg.APIFormat != "" && cfg.APIFormat != APIFormatResponses {
+			return fmt.Errorf("llm: provider %q only supports api_format %q", cfg.Provider, APIFormatResponses)
+		}
+	default:
+		if cfg.APIFormat != "" {
+			return fmt.Errorf("llm: api_format is only supported for provider %q", ProviderOpenAICompatible)
+		}
 	}
 	if strings.TrimSpace(cfg.APIKey) == "" {
 		return ErrMissingAPIKey
@@ -532,10 +553,38 @@ func (cfg ProviderConfig) ValidateChannel() error {
 	return probe.Validate()
 }
 
+// IsOpenAICompatible 报告是否为 OpenAI 协议家族（openai_chat、openai_responses 或兼容旧值 openai_compatible）。
+func (provider Provider) IsOpenAICompatible() bool {
+	switch provider {
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
+		return true
+	default:
+		return false
+	}
+}
+
+// EffectiveProvider 返回配置实际走的明确 provider：旧版 openai_compatible 按协议展开为
+// openai_chat 或 openai_responses，其余原样返回。
+func (cfg ProviderConfig) EffectiveProvider() Provider {
+	switch cfg.Provider {
+	case ProviderOpenAIChat:
+		return ProviderOpenAIChat
+	case ProviderOpenAIResponses:
+		return ProviderOpenAIResponses
+	case ProviderOpenAICompatible:
+		if cfg.APIFormatWithDefault() == APIFormatChatCompletions {
+			return ProviderOpenAIChat
+		}
+		return ProviderOpenAIResponses
+	default:
+		return cfg.Provider
+	}
+}
+
 // Supported 判断 provider 是否被当前项目支持。
 func (provider Provider) Supported() bool {
 	switch provider {
-	case ProviderOpenAICompatible, ProviderGemini, ProviderAnthropic, ProviderTypeSafe, ProviderOpenAIDecisions, ProviderGeminiDecisions:
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible, ProviderGemini, ProviderAnthropic, ProviderTypeSafe, ProviderOpenAIDecisions, ProviderGeminiDecisions:
 		return true
 	default:
 		return false
@@ -583,12 +632,19 @@ func (cfg ProviderConfig) WithDefaults() ProviderConfig {
 	cfg.UserAgent = strings.TrimSpace(cfg.UserAgent)
 	cfg.ReasoningEffort = normalizeReasoningEffort(cfg.ReasoningEffort)
 	cfg.Headers = normalizeHeaders(cfg.Headers)
-	if cfg.Provider == ProviderOpenAICompatible {
+	switch cfg.Provider {
+	case ProviderOpenAIChat:
+		cfg.APIFormat = APIFormatChatCompletions
+		cfg.APIStyle = APIStyleChatCompletions
+	case ProviderOpenAIResponses:
+		cfg.APIFormat = APIFormatResponses
+		cfg.APIStyle = APIStyleResponses
+	case ProviderOpenAICompatible:
 		if cfg.APIFormat == "" {
 			cfg.APIFormat = APIFormatResponses
 		}
 		cfg.APIStyle = APIStyle(cfg.APIFormat)
-	} else {
+	default:
 		// Provider 切换会复用当前配置对象，OpenAI 专用格式不能跟到 Gemini/Anthropic。
 		cfg.APIFormat = ""
 		cfg.APIStyle = ""
@@ -623,8 +679,14 @@ func (cfg ProviderConfig) MaxContextTokensWithDefault() int64 {
 	return cfg.MaxContextTokens
 }
 
-// APIFormatWithDefault 返回 OpenAI-compatible 文本 API 格式。
+// APIFormatWithDefault 返回 OpenAI 协议家族文本 API 格式。
 func (cfg ProviderConfig) APIFormatWithDefault() APIFormat {
+	switch cfg.Provider {
+	case ProviderOpenAIChat:
+		return APIFormatChatCompletions
+	case ProviderOpenAIResponses:
+		return APIFormatResponses
+	}
 	if format := APIFormat(strings.TrimSpace(string(cfg.APIFormat))); format != "" {
 		return format
 	}
@@ -713,7 +775,7 @@ func validateImageOrigin(raw string) error {
 // DefaultImageModel 返回 provider 对应的默认图片模型。
 func DefaultImageModel(provider Provider) string {
 	switch provider {
-	case ProviderOpenAICompatible:
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
 		return "gpt-image-2"
 	case ProviderGemini:
 		return "gemini-3-pro-image"
@@ -725,7 +787,7 @@ func DefaultImageModel(provider Provider) string {
 // DefaultUserAgent 返回 provider 对应的默认 User-Agent。
 func DefaultUserAgent(provider Provider) string {
 	switch provider {
-	case ProviderOpenAICompatible:
+	case ProviderOpenAIChat, ProviderOpenAIResponses, ProviderOpenAICompatible:
 		return DefaultOpenAICompatibleUserAgent
 	default:
 		return ""
@@ -785,7 +847,7 @@ func (req GenerateRequest) withDefaults(cfg ProviderConfig) GenerateRequest {
 		req.Messages = flattenHistoryReplies(req.Messages)
 	}
 	req.ReasoningEffort = normalizeReasoningEffort(req.ReasoningEffort)
-	if cfg.Provider == ProviderOpenAICompatible {
+	if cfg.Provider.IsOpenAICompatible() {
 		req.ReasoningEffort = cfg.ResolveReasoningEffort(req.Model, req.ReasoningEffort)
 	}
 	if req.MaxOutputTokens == 0 {

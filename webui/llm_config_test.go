@@ -1053,3 +1053,52 @@ func TestLLMSpeechParamsRoundTripAndPartialUpdates(t *testing.T) {
 		t.Fatal("editing config mutated stored speech params")
 	}
 }
+
+func TestLLMConfigHandlerPreservesSecretsWhenSwitchingOpenAIProtocol(t *testing.T) {
+	store := NewMemoryLLMProfileStore(llm.ProviderConfig{
+		Provider:  llm.ProviderOpenAICompatible,
+		APIFormat: llm.APIFormatResponses,
+		APIKey:    "saved-openai-key",
+		BaseURL:   "https://relay.example/v1",
+		Model:     "k3",
+		Models:    []llm.ModelInfo{{ID: "k3"}},
+		Headers:   map[string]string{"X-Relay": "keep-me"},
+	})
+	id := store.Profiles().Profiles[0].ID
+	handler := NewLLMConfigHandler(store)
+	router := testRouter(handler)
+
+	// Switch legacy openai_compatible(responses) -> explicit openai_chat without resending api_key.
+	body := []byte(`{"id":"` + id + `","provider":"openai_chat","base_url":"https://relay.example/v1","model":"k3"}`)
+	req := httptest.NewRequest(http.MethodPost, "/api/llm/config", bytes.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("switch to openai_chat status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	saved := store.Current()
+	if saved.Provider != llm.ProviderOpenAIChat || saved.APIFormat != llm.APIFormatChatCompletions {
+		t.Fatalf("saved provider/format = %q/%q, want openai_chat/chat_completions", saved.Provider, saved.APIFormat)
+	}
+	if saved.APIKey != "saved-openai-key" || saved.Headers["X-Relay"] != "keep-me" || len(saved.Models) != 1 {
+		t.Fatalf("expected api_key, headers, and models preserved on protocol switch, got %#v", saved)
+	}
+
+	// Switch openai_chat -> openai_responses without resending api_key.
+	body2 := []byte(`{"id":"` + id + `","provider":"openai_responses","base_url":"https://relay.example/v1","model":"k3"}`)
+	req2 := httptest.NewRequest(http.MethodPost, "/api/llm/config", bytes.NewReader(body2))
+	req2.Header.Set("Content-Type", "application/json")
+	rec2 := httptest.NewRecorder()
+	router.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("switch to openai_responses status = %d, body = %s", rec2.Code, rec2.Body.String())
+	}
+	saved2 := store.Current()
+	if saved2.Provider != llm.ProviderOpenAIResponses || saved2.APIFormat != llm.APIFormatResponses {
+		t.Fatalf("saved2 provider/format = %q/%q, want openai_responses/responses", saved2.Provider, saved2.APIFormat)
+	}
+	if saved2.APIKey != "saved-openai-key" {
+		t.Fatalf("expected api_key preserved on switch back to openai_responses, got %q", saved2.APIKey)
+	}
+}

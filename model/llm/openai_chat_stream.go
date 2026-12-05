@@ -296,7 +296,7 @@ func decodeChatCompletionEvents(ctx context.Context, reader io.Reader, req Gener
 	if !emit(ChatEvent{Type: ChatEventUsage, Usage: &usage}) {
 		return ctx.Err()
 	}
-	response := &GenerateResponse{Provider: ProviderOpenAICompatible, Model: model}
+	response := &GenerateResponse{Provider: ProviderOpenAIChat, Model: model}
 	if reasoningPresent {
 		value := reasoning.String()
 		response.ReasoningContent = &value

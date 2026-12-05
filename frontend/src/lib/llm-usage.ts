@@ -94,8 +94,9 @@ export function usageModelKey(entry: Pick<LLMUsageBreakdown, "provider" | "model
 }
 
 const providerLabels: Record<string, string> = {
-  openai_compatible: "OpenAI 兼容",
   openai_responses: "OpenAI Responses",
+  openai_chat: "OpenAI Chat",
+  openai_compatible: "OpenAI 兼容",
   anthropic: "Anthropic",
   gemini: "Google Gemini"
 };

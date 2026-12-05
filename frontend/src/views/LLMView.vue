@@ -63,7 +63,7 @@
                   <span v-if="profile.speech_params?.stt" class="badge accent">语音识别</span>
                 </div>
                 <div class="row-sub">
-                  {{ providerLabel(profile.provider) }} · {{ profileAddress(profile) }} · {{ profileModelCount(profile) }} 个模型
+                  {{ providerLabel(profile.provider, profile.api_style) }} · {{ profileAddress(profile) }} · {{ profileModelCount(profile) }} 个模型
                   <template v-if="profile.description"> · {{ profile.description }}</template>
                 </div>
                 <div class="row-sub provider-usage" :class="{ unused: !profile.role_bindings?.length }">{{ usageSummary(profile) }}</div>
@@ -197,7 +197,7 @@
     <Modal v-if="testTarget" :title="`测试 · ${testTarget.name || testTarget.model}`" @close="testTarget = null">
       <div class="stack" style="gap: 10px">
         <p class="muted" style="margin: 0; font-size: 12.5px">
-          {{ providerLabel(testTarget.provider) }} · {{ groupLabel(groupOf(testTarget)) }}
+          {{ providerLabel(testTarget.provider, testTarget.api_style) }} · {{ groupLabel(groupOf(testTarget)) }}
         </p>
         <!-- 一套配置底下往往挂着十几个模型，能不能连通是逐个模型的事：中转站
              常见的情况就是大部分模型通、个别模型 404。只测一个说明不了别的。 -->
@@ -313,18 +313,6 @@
                 @update:model-value="applyServicePreset"
               />
             </div>
-            <!-- 接口模式只对 OpenAI 兼容接口有意义；原生协议带上它会被后端拒绝。 -->
-            <div v-if="supportsAPIStyle && !mediaOnly" class="field">
-              <label for="llm-api-style">接口模式</label>
-              <AppSelect
-                id="llm-api-style"
-                v-model="form.api_style"
-                :options="[
-                  { value: 'chat_completions', label: 'Chat Completions' },
-                  { value: 'responses', label: 'Responses API' }
-                ]"
-              />
-            </div>
             <div class="field wide">
               <label for="llm-baseurl">API 地址</label>
               <input
@@ -333,14 +321,14 @@
                 class="input mono"
                 :class="{ invalid: invalidField === 'base_url' }"
                 :aria-invalid="invalidField === 'base_url'"
-                :placeholder="videoOnly ? (videoServiceBaseURLs[videoService] || 'https://your-video-api') : voiceOnly ? (currentVoiceService?.baseURL || 'https://your-tts-server') : supportsAPIStyle ? 'https://api.example.com/v1' : '留空使用官方地址'"
+                :placeholder="videoOnly ? (videoServiceBaseURLs[videoService] || 'https://your-video-api') : voiceOnly ? (currentVoiceService?.baseURL || 'https://your-tts-server') : supportsOpenAIOptions ? 'https://api.example.com/v1' : '留空使用官方地址'"
                 @input="clearInvalid('base_url')"
               />
               <span v-if="videoOnly" class="hint">{{ videoServiceBaseURLs[videoService] ? "留空用官方地址。" : "填服务根地址。" }}</span>
               <span v-else-if="voiceOnly" class="hint">{{ currentVoiceService?.baseURL ? (currentVoiceService.local ? "留空用本机默认地址。" : "留空用官方地址。") : "填服务根地址。" }}</span>
               <span v-else class="hint">
                 {{ selectedPreset?.hint }}；{{
-                  supportsAPIStyle
+                  supportsOpenAIOptions
                     ? "填完整的接口地址，记得带上 /v1 这类路径。"
                     : "一般留空用官方地址，走代理或自建网关时再填。"
                 }}
@@ -442,7 +430,7 @@
         <section class="provider-editor-section" style="order: 4">
           <h3 class="provider-editor-title">高级设置</h3>
           <div class="form-grid">
-            <div v-if="form.provider === 'openai_compatible'" class="field wide">
+            <div v-if="supportsOpenAIOptions" class="field wide">
               <label for="llm-header-name-0">自定义请求头（可选）</label>
               <div class="target-list" style="margin-top: 0">
                 <div v-for="(row, index) in headerRows" :key="row.key" class="header-row">
@@ -479,7 +467,7 @@
                 每次请求都会带上这些请求头，同名的会替换默认值。已保存的值不显示，留空保持不变。
               </span>
             </div>
-            <div v-if="form.provider === 'openai_compatible'" class="field wide">
+            <div v-if="supportsOpenAIOptions" class="field wide">
               <label for="llm-ua">User-Agent</label>
               <input
                 id="llm-ua"
@@ -573,7 +561,10 @@ import {
   detectLLMService,
   llmErrorField,
   llmProviderKinds,
+  apiStyleForProvider,
+  isOpenAIProvider,
   llmServicePresets,
+  normalizeOpenAIProvider,
   presetsForProvider,
   type LLMErrorField
 } from "../lib/llm-presets";
@@ -634,7 +625,7 @@ const emptyForm: LLMFormState = {
   max_concurrency: "0",
   max_rps: "0",
   name: "",
-  provider: "openai_compatible",
+  provider: "openai_responses",
   api_style: "responses",
   group: "default",
   model: "",
@@ -720,12 +711,20 @@ const currentProviderKind = computed(() =>
   llmProviderKinds.find((kind) => kind.id === form.value.provider) ?? llmProviderKinds[0]
 );
 
-/** 接口模式只对 OpenAI 兼容接口有意义，原生协议带上它会被后端拒绝。 */
-const supportsAPIStyle = computed(() => currentProviderKind.value.supportsAPIStyle);
+/** OpenAI 协议家族（Responses / Chat）支持自定义请求头、User-Agent 与 /v1 地址提示。 */
+const supportsOpenAIOptions = computed(() => currentProviderKind.value.supportsOpenAIOptions);
 
-/** 切换接入类型：落到该类型的第一个服务商，把协议专属字段一并归位。 */
+/** 切换接入类型：在 OpenAI Responses 与 OpenAI Chat 之间互切时保留已填写地址和模型，其余按类型落到首个服务商。 */
 function applyProviderKind(provider: string): void {
-  const preset = defaultPresetForProvider(provider as Provider);
+  const nextProvider = provider as Provider;
+  if (isOpenAIProvider(form.value.provider) && isOpenAIProvider(nextProvider) && form.value.base_url.trim() !== "") {
+    form.value.provider = nextProvider;
+    form.value.api_style = apiStyleForProvider(nextProvider) ?? "";
+    selectedService.value = detectLLMService(form.value.base_url, nextProvider);
+    invalidField.value = "";
+    return;
+  }
+  const preset = defaultPresetForProvider(nextProvider);
   if (!preset) return;
   applyServicePreset(preset.id);
 }
@@ -759,8 +758,11 @@ const profiles = computed<LLMConfig[]>(() => profileSet.value?.profiles ?? []);
 const defaultUserAgent = computed(() => profileSet.value?.default_user_agent ?? "");
 
 
-function providerLabel(provider: Provider): string {
+function providerLabel(provider: Provider, apiStyle?: LLMConfig["api_style"]): string {
+  const normalized = normalizeOpenAIProvider(provider, apiStyle);
   const labels: Record<Provider, string> = {
+    openai_responses: "OpenAI Responses",
+    openai_chat: "OpenAI Chat",
     openai_compatible: "OpenAI 兼容",
     gemini: "Gemini",
     anthropic: "Anthropic",
@@ -768,7 +770,7 @@ function providerLabel(provider: Provider): string {
     gemini_decisions: "Gemini Decisions 判断模型",
     typesafe: "TypeSafe 判断模型"
   };
-  return labels[provider];
+  return labels[normalized];
 }
 
 async function reload(): Promise<void> {
@@ -1090,14 +1092,14 @@ function startEdit(profile: LLMConfig, mode: EditorMode = "model"): void {
   editingConfigured.value = Boolean(profile.api_key_configured);
   editingKeyPreview.value = profile.api_key_preview ?? "";
   editingProfile.value = profile;
+  const normalizedProvider = normalizeOpenAIProvider(profile.provider, profile.api_style);
   form.value = {
     speech_params: Object.fromEntries(Object.entries(profile.speech_params ?? {}).map(([key, params]) => [key, { ...params }])),
     max_concurrency: String(profile.max_concurrency ?? 0),
     max_rps: String(profile.max_rps ?? 0),
     name: profile.name ?? "",
-    provider: profile.provider,
-    // 原生协议没有接口模式，补默认值会在保存时被后端拒绝。
-    api_style: profile.provider === "openai_compatible" ? (profile.api_style ?? "responses") : "",
+    provider: normalizedProvider,
+    api_style: apiStyleForProvider(normalizedProvider) ?? "",
     group: profile.group === "default" ? "" : (profile.group ?? ""),
     model: profile.model,
     base_url: profile.base_url ?? "",
@@ -1107,7 +1109,7 @@ function startEdit(profile: LLMConfig, mode: EditorMode = "model"): void {
     // 老配置没填窗口时先填上默认值（清单里有就用清单的），保存前人能看到、能改。
     context_window_tokens: profile.context_window_tokens ? String(profile.context_window_tokens) : "",
   };
-  selectedService.value = detectLLMService(profile.base_url, profile.provider);
+  selectedService.value = detectLLMService(profile.base_url, normalizedProvider);
   modelOptions.value = [...(profile.models ?? [])];
   resetHeaderRows(profile.headers);
   if (profile.model && !modelOptions.value.some(model => model.id === profile.model)) {
@@ -1213,7 +1215,7 @@ function formToPayload(): LLMConfig {
     id: editingID.value,
     name: form.value.name.trim() || undefined,
     provider: form.value.provider,
-    api_style: form.value.provider === "openai_compatible" ? (form.value.api_style || undefined) : undefined,
+    api_style: apiStyleForProvider(form.value.provider),
     group: form.value.group.trim() || "default",
     model: resolvedDefaultModel(),
     base_url: form.value.base_url.trim() || undefined,
@@ -1223,7 +1225,7 @@ function formToPayload(): LLMConfig {
     // 必须每次都提交：后端把缺省的 headers 当成「这个客户端没提交」而保留旧值，
     // 省略掉的话清空输入框永远删不掉已经填过的头。
     speech_params: form.value.speech_params,
-    headers: form.value.provider === "openai_compatible" ? headersFromRows() : {},
+    headers: isOpenAIProvider(form.value.provider) ? headersFromRows() : {},
     description: form.value.description.trim() || undefined
   };
   // 窗口保存前已校验必填，这里照常提交。
@@ -1291,7 +1293,7 @@ async function save(): Promise<void> {
     toastError("并发须为 0–10000 的整数；RPS 须为 0 或 0.001–10000，0 表示不限");
     return;
   }
-  if (form.value.provider === "openai_compatible" && form.value.user_agent.trim() === "") {
+  if (isOpenAIProvider(form.value.provider) && form.value.user_agent.trim() === "") {
     invalidField.value = "user_agent";
     toastError("请填写 User-Agent");
     return;
@@ -1465,7 +1467,7 @@ async function runTest(): Promise<void> {
       testUsage.value = `输入 ${result.usage.input_tokens ?? 0} / 输出 ${result.usage.output_tokens ?? 0} tokens`;
     }
   } catch (error) {
-    testError.value = describeLLMTestError(error, target ? providerLabel(target.provider) : "", testModel.value);
+    testError.value = describeLLMTestError(error, target ? providerLabel(target.provider, target.api_style) : "", testModel.value);
     toastError(testError.value);
   } finally {
     busy.value = false;
