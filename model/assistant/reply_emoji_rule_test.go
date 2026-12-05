@@ -8,14 +8,28 @@ import (
 	"testing"
 )
 
-func TestEveryReplyStyleCarriesTheEmojiRule(t *testing.T) {
-	// emoji 规则必须对所有风格生效：用户切了风格不等于想看 😂。
-	for _, style := range []ReplyStyle{
-		ReplyStyleAssistant, ReplyStyleGentle, ReplyStyleLively, ReplyStyleConcise, ReplyStyleHuman, "",
+func TestChatGatewayHeadCarriesReplyPresentationRules(t *testing.T) {
+	// 主聊天走极简循环，系统提示只来自 chatGatewaySystemPromptParts；#1753 精简时
+	// 这两条掉了，模型就开始往回复里塞 emoji、拿行尾「（」当口癖。
+	cfg := DefaultBotConfig()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, event := range []MessageEvent{
+		{Kind: EventKindGroup, GroupID: "1001", UserID: "2001"},
+		{Kind: EventKindPrivate, UserID: "2001"},
 	} {
-		if !strings.Contains(style.prompt(true, personaVoice{}), replyEmojiRule) {
-			t.Errorf("风格 %q 的提示词没有带上 emoji 规则", style)
+		head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+		for _, want := range []string{replyEmojiRule, replyUnclosedBracketRule} {
+			if !strings.Contains(head, want) {
+				t.Errorf("%s 主聊天 head 缺少规则 %q", event.Kind, want)
+			}
 		}
+	}
+
+	// WebUI 里改过的措辞要替换默认值生效。
+	cfg.PromptOverrides = PromptOverrides{promptReplyEmojiSpec.Key: "可以偶尔用 emoji。"}
+	head, _ := rt.chatGatewaySystemPromptParts(MessageEvent{Kind: EventKindGroup, GroupID: "1001"}, nil, cfg, RelationshipPolicy{})
+	if !strings.Contains(head, "可以偶尔用 emoji。") || strings.Contains(head, replyEmojiRule) {
+		t.Errorf("emoji 规则的 WebUI 覆盖没有生效：%q", head)
 	}
 }
 

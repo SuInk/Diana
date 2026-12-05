@@ -162,7 +162,7 @@ func (d *replyDraft) ObserveTextDelta(ctx context.Context, text string) bool {
 	if pendingDianaMarkupTail(text) {
 		return false
 	}
-	text = normalizeDianaMarkup(text)
+	text = stripChatGatewayExpressionsForPreview(normalizeDianaMarkup(text))
 	text, intent := consumeReplyControlIntent(text)
 	text = strings.TrimSpace(text)
 	// Hold an incomplete metadata prefix until it can be stripped safely.

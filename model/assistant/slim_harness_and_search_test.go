@@ -391,7 +391,7 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 			return "ok", nil
 		},
 	}
-	primaryCfg, _ := prepareChatGatewayRun(nil, fullCfg, reg)
+	primaryCfg, _ := prepareChatGatewayRun(nil, fullCfg, reg, false)
 	runner, err := agent.NewRunner(replyContextEchoProvider{}, primaryCfg, reg)
 	if err != nil {
 		t.Fatal(err)
