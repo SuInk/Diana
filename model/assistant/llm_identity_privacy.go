@@ -56,6 +56,9 @@ var (
 		dianaMentionMarkerPrefix + identityAlias("user") + "xxx" + dianaMarkerIDSuffix + " 这类标记；本地代理会在执行工具或发送消息前自动恢复真实标识。" +
 		"别名就代表真实号码：用户问群号、QQ 号时，直接在回复里写出对应别名，发出去就是真实号码，不要说获取不到；" +
 		"工具需要当前群或某个人时，照抄 " + identityAlias("group") + "、" + identityAlias("user") + " 这类别名填进参数。"
+	llmIdentityPrivacyCompactNotice = "ID proxy: bot/user/group/message IDs use opaque aliases (" +
+		identityAlias("bot") + "/" + identityAlias("user") + "/" + identityAlias("group") + "/" + identityAlias("message") +
+		"*); copy them verbatim in replies (including <reply id=\"" + identityAlias("message") + "xxx\"/>) and tool args (restored locally)."
 )
 
 var promptIdentityPrivacySpec = registerPrompt(PromptSpec{
@@ -156,8 +159,9 @@ type identityPrivacyScope struct {
 }
 
 type identityPrivacyProvider struct {
-	provider LLMProvider
-	scope    *identityPrivacyScope
+	provider      LLMProvider
+	scope         *identityPrivacyScope
+	compactNotice bool
 }
 
 // IdentityAliasSaltStore 持久化脱敏别名的盐。
@@ -353,8 +357,9 @@ func (r *Runtime) withLLMIdentityPrivacyRun(ctx context.Context, run llmProvider
 		scope.overrides = r.configForContext(ctx).PromptOverrides
 		scope.known = &r.identityAliases
 	}
+	compactNotice := chatGatewayActive(ctx, r.configForContext(ctx))
 	return func(provider LLMProvider) (string, error) {
-		return run(&identityPrivacyProvider{provider: provider, scope: scope})
+		return run(&identityPrivacyProvider{provider: provider, scope: scope, compactNotice: compactNotice})
 	}
 }
 
@@ -365,7 +370,9 @@ func (p *identityPrivacyProvider) Generate(ctx context.Context, req llm.Generate
 	if p.scope == nil {
 		return p.provider.Generate(ctx, req)
 	}
-	protected := p.scope.protectRequest(req)
+	purpose := llmUsagePurposeFromContext(ctx)
+	compact := p.compactNotice && (purpose == "" || purpose == PurposeReply)
+	protected := p.scope.protectRequestWithCompact(req, compact)
 	response, err := p.provider.Generate(withIdentityPrivacyScope(ctx, p.scope), protected)
 	if err != nil || response == nil {
 		return response, err
@@ -637,6 +644,10 @@ func isE164PhoneIdentifier(value string) bool {
 }
 
 func (s *identityPrivacyScope) protectRequest(req llm.GenerateRequest) llm.GenerateRequest {
+	return s.protectRequestWithCompact(req, false)
+}
+
+func (s *identityPrivacyScope) protectRequestWithCompact(req llm.GenerateRequest, compactNotice bool) llm.GenerateRequest {
 	// 找到最后一个缓存断点：断点之前的消息是跨轮复用的已缓存前缀，必须先只基于前缀内
 	// 已有的结构化 ID 保护，不能让断点之后新发言者或工具输出里的 ID 倒灌改写前面消息，
 	// 撕裂供应商前缀缓存（实机曾在历史第 152 条把裸号翻成别名导致整段缓存失效）。
@@ -690,6 +701,9 @@ func (s *identityPrivacyScope) protectRequest(req llm.GenerateRequest) llm.Gener
 		}
 	}
 	privacyPrompt := s.overrides.text(promptIdentityPrivacySpec)
+	if compactNotice && strings.TrimSpace(s.overrides[promptIdentityPrivacySpec.Key]) == "" {
+		privacyPrompt = llmIdentityPrivacyCompactNotice
+	}
 	protected.Messages = appendLeadingSystemNotice(protected.Messages, privacyPrompt)
 	return protected
 }

@@ -51,6 +51,7 @@ var (
 		secretmask.PlaceholderPrefix + "api_key_…、" + secretmask.PlaceholderPrefix + "phone_… 这类占位符。相同占位符始终代表同一个值，它就是那个值本身，不是拿不到。"
 	llmSecretPrivacyContract = "命令、请求头和工具参数要用这些值时，必须逐字照抄占位符，不要改写、截断、拼接或猜测原文；本地代理会在执行前换回原值。" +
 		"回复里写出占位符时，密钥只会显示成掩码，不要为了让对方看到原文而拆开或转述占位符。"
+	llmSecretPrivacyCompactNotice = "Privacy proxy: secrets/PII are replaced with " + secretmask.PlaceholderPrefix + "* placeholders; copy them verbatim in tool args (restored locally)."
 )
 
 var promptSecretPrivacySpec = registerPrompt(PromptSpec{
@@ -267,9 +268,10 @@ type secretPrivacyEntry struct {
 
 // secretPrivacyScope 是一次模型调用的对照表：请求里换掉了哪些值，响应里就只认这些。
 type secretPrivacyScope struct {
-	mu        sync.Mutex
-	salt      string
-	overrides PromptOverrides
+	mu            sync.Mutex
+	salt          string
+	overrides     PromptOverrides
+	compactNotice bool
 	// local 是本会话消息里出现过的值，个人信息只有它们会在回复里换回原文。
 	local map[string]bool
 	known *secretContextRegistry
@@ -423,6 +425,9 @@ func (s *secretPrivacyScope) protectRequest(req llm.GenerateRequest) llm.Generat
 		protected.Messages[index] = protectedMessage
 	}
 	privacyPrompt := s.overrides.text(promptSecretPrivacySpec)
+	if s.compactNotice && strings.TrimSpace(s.overrides[promptSecretPrivacySpec.Key]) == "" {
+		privacyPrompt = llmSecretPrivacyCompactNotice
+	}
 	protected.Messages = appendLeadingSystemNotice(protected.Messages, privacyPrompt)
 	return protected
 }
@@ -643,11 +648,12 @@ var secretPrivacyDataPurposes = map[string]bool{
 }
 
 type secretPrivacyProvider struct {
-	provider  LLMProvider
-	salt      string
-	overrides PromptOverrides
-	local     map[string]bool
-	known     *secretContextRegistry
+	provider      LLMProvider
+	salt          string
+	overrides     PromptOverrides
+	compactNotice bool
+	local         map[string]bool
+	known         *secretContextRegistry
 }
 
 func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRunFunc) llmProviderRunFunc {
@@ -660,8 +666,9 @@ func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRu
 	}
 	salt := r.identityAliasSalt(ctx)
 	local := secretPrivacyLocalFromContext(ctx)
+	compactNotice := chatGatewayActive(ctx, cfg)
 	return func(provider LLMProvider) (string, error) {
-		return run(&secretPrivacyProvider{provider: provider, salt: salt, overrides: cfg.PromptOverrides, local: local, known: &r.secretContextValues})
+		return run(&secretPrivacyProvider{provider: provider, salt: salt, overrides: cfg.PromptOverrides, compactNotice: compactNotice, local: local, known: &r.secretContextValues})
 	}
 }
 
@@ -673,6 +680,8 @@ func (p *secretPrivacyProvider) Generate(ctx context.Context, req llm.GenerateRe
 	// 从原文重新换一遍，同一个值得到同一个占位符。
 	scope := newSecretPrivacyScope(p.salt, p.local, p.known)
 	scope.overrides = p.overrides
+	purpose := llmUsagePurposeFromContext(ctx)
+	scope.compactNotice = p.compactNotice && (purpose == "" || purpose == PurposeReply)
 	response, err := p.provider.Generate(ctx, scope.protectRequest(req))
 	if err != nil || response == nil {
 		return response, err
