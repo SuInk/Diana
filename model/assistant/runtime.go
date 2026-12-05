@@ -5385,6 +5385,10 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		Redo:          redoTools.previous(),
 		Directed:      event.ToMe || event.Kind == EventKindPrivate,
 	})
+	if err == nil && gatewayTool != nil {
+		// 纯文本里的 <sticker>/<react> 先摘成收尾字段，后面的播报、续接记录和静默判断都只看正文。
+		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields)
+	}
 	if err == nil {
 		redoTools.remember(resp.Executed)
 		// 定稿就记「正在发」，要在进度注销前：后一轮看不到进度时必须已经看得到这条。
