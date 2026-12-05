@@ -125,3 +125,57 @@ func TestHistoryAroundCrossGroupChecksRequesterMembership(t *testing.T) {
 		t.Fatal("自动定位绕过了成员校验")
 	}
 }
+
+// 主人有全部权限：别人和机器人的私聊，带 private_chat_user_id 就能看前后文和原文；
+// 漏传时按消息编号自动找到那个私聊。其他人一律读不了。
+func TestHistoryOwnerReadsOtherPrivateChat(t *testing.T) {
+	r := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	r.SetMessageHistoryStore(prefixLookupHistoryStore{semanticTimelineStore: newSemanticTimelineStore()})
+	for _, item := range []struct {
+		at        int64
+		id, text  string
+		fromAlice bool
+	}{
+		{100, "p-before", "帮我记一下", true},
+		{110, "p-target", "我的理发师是3号", true},
+		{120, "p-after", "记好啦", false},
+	} {
+		event := chatHistoryTextEvent(item.at, "alice", "Alice", item.id, item.text)
+		event.Kind, event.GroupID = EventKindPrivate, ""
+		if !item.fromAlice {
+			event.SenderName, event.Outbound = "Diana", true
+		}
+		r.remember(event)
+	}
+	owner := MessageEvent{Kind: EventKindPrivate, UserID: "owner", Time: 200}
+	tool := newDianaChatHistoryTool(r, owner)
+
+	for name, input := range map[string]map[string]any{
+		"explicit": {"operation": "around", "message_id": "p-target", "private_chat_user_id": "alice", "before": 1, "after": 1},
+		"located":  {"operation": "around", "message_id": "p-target", "before": 1, "after": 1},
+	} {
+		raw, err := tool.Run(context.Background(), input)
+		if err != nil {
+			t.Fatalf("%s: 主人应能读别人私聊的前后文：%v", name, err)
+		}
+		got := decodeHistoryPage(t, raw)
+		if len(got.Items) != 3 || got.Items[1].Text != "我的理发师是3号" || got.Items[1].PrivateChatUserID != "alice" || !strings.Contains(got.Message, "alice") {
+			t.Fatalf("%s: message=%q items=%+v", name, got.Message, got.Items)
+		}
+	}
+	raw, err := tool.Run(context.Background(), map[string]any{"ids": []any{"p-target"}, "private_chat_user_id": "alice"})
+	if err != nil {
+		t.Fatalf("主人应能按编号读别人私聊的原文：%v", err)
+	}
+	if got := decodeHistoryPage(t, raw); len(got.Items) != 1 || got.Items[0].PrivateChatUserID != "alice" {
+		t.Fatalf("ids items=%+v", got.Items)
+	}
+
+	stranger := newDianaChatHistoryTool(r, MessageEvent{Kind: EventKindPrivate, UserID: "bob", Time: 200})
+	if _, err := stranger.Run(context.Background(), map[string]any{"operation": "around", "message_id": "p-target", "private_chat_user_id": "alice"}); err == nil || !strings.Contains(err.Error(), "主人") {
+		t.Fatalf("非主人不能读别人的私聊：err=%v", err)
+	}
+	if _, err := stranger.Run(context.Background(), map[string]any{"operation": "around", "message_id": "p-target"}); err == nil {
+		t.Fatal("非主人漏传参数时也不能自动跳进别人的私聊")
+	}
+}
