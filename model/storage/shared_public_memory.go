@@ -29,9 +29,13 @@ func sharedPublicMemoryScope(query assistant.StructuredMemoryQuery) (string, []a
 	if len(clauses) == 0 {
 		return "0", nil
 	}
+	publicKinds := `'fact', 'summary'`
+	if query.IncludeCrossGroupThread {
+		publicKinds = `'fact', 'summary', 'thread'`
+	}
 	return `scope_key != ? AND source_session != ?
 		AND visibility = 'session' AND sensitive = 0 AND COALESCE(subject_user_id, '') = ''
-		AND COALESCE(source_group_id, '') != '' AND kind IN ('fact', 'summary')
+		AND COALESCE(source_group_id, '') != '' AND kind IN (` + publicKinds + `)
 		AND (` + strings.Join(clauses, " OR ") + `)`, args
 }
 

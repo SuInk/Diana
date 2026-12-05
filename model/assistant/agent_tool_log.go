@@ -140,14 +140,25 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 		if runEvent.Phase != agent.RunPhaseModelCompleted {
 			toolOutput := runEvent.ToolOutput
 			toolInput := runEvent.ToolInput
+			traceTool := runEvent.Tool
+			traceInput := toolInput
+			if strings.TrimSpace(runEvent.DisplayTool) != "" {
+				traceTool = runEvent.DisplayTool
+				if len(runEvent.DisplayInput) > 0 {
+					traceInput = runEvent.DisplayInput
+				}
+			}
 			if configTool {
 				toolInput = map[string]any{"operation": configToolString(toolInput, "operation"), "input_keys": sortedMapKeys(toolInput)}
+				traceInput = toolInput
 				toolOutput = secretmask.ChatConfigJSON(toolOutput)
 			}
 			if runEvent.Tool == dianaPlatformToolName {
 				toolInput, toolOutput = sanitizePlatformDebugToolCall(toolInput, toolOutput)
+				traceInput = toolInput
 			} else if runEvent.Tool == dianaGitHubToolName {
 				toolInput, toolOutput = sanitizeRepositoryIssuesDebugToolCall(toolInput, toolOutput)
+				traceInput = toolInput
 			}
 			// thread_state 的参数和结果照实记下：调用链只在后台可见，而多轮任务出错时（比如
 			// 猜谜游戏中途换了谜底）唯一能核对的就是每一步到底写进了什么。
@@ -157,6 +168,7 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 				toolOutput = "ERROR: " + runError
 			}
 			toolInput, toolOutput = r.maskSecretsForTrace(ctx, toolInput, toolOutput)
+			traceInput, _ = r.maskSecretsForTrace(ctx, traceInput, "")
 			r.recordAgentToolCall(ctx, event, runEvent, toolInput, runError)
 			traceMetadata := map[string]any{
 				"phase":           "agent_" + string(runEvent.Phase),
@@ -164,8 +176,8 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 				"model_turn":      runEvent.ModelTurn,
 				"tool_call":       runEvent.ToolCall,
 				"max_tool_calls":  runEvent.MaxToolCalls,
-				"tool":            runEvent.Tool,
-				"tool_input":      toolInput,
+				"tool":            traceTool,
+				"tool_input":      traceInput,
 				"tool_output":     toolOutput,
 				"available_tools": runEvent.AvailableTools,
 				"duration_ms":     runEvent.DurationMS,

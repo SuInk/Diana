@@ -306,3 +306,31 @@ func TestAgentRunObserverShowsThreadStatePayloadInDebugTrace(t *testing.T) {
 		t.Fatalf("调用链应显示工具结果：%#v", debug.Metadata["tool_output"])
 	}
 }
+
+func TestAgentRunObserverDisplaysToolFamilyNameAndActionInDebugTrace(t *testing.T) {
+	logs := &captureAppLogs{}
+	runtime := NewRuntime(BotConfig{DebugModeEnabled: boolPointer(true)}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	runtime.SetAppLogWriter(logs)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "message-2"}
+	ctx := runtime.withDebugTraceContext(context.Background(), event)
+	runtime.agentRunObserver(event)(ctx, agent.RunEvent{
+		Phase:        agent.RunPhaseToolCompleted,
+		Tool:         "browser_render",
+		DisplayTool:  agent.SearchFamilyName,
+		DisplayInput: map[string]any{"action": "read", "url": "https://example.com"},
+		ToolInput:    map[string]any{"url": "https://example.com"},
+		ToolOutput:   "page body",
+	})
+	entries := withoutEventReceived(logs.entriesSnapshot())
+	if len(entries) != 2 {
+		t.Fatalf("entries = %#v", entries)
+	}
+	debug := entries[1]
+	if debug.Metadata["tool"] != agent.SearchFamilyName {
+		t.Fatalf("debug trace tool = %#v, want %q", debug.Metadata["tool"], agent.SearchFamilyName)
+	}
+	input, _ := debug.Metadata["tool_input"].(map[string]any)
+	if input["action"] != "read" || input["url"] != "https://example.com" {
+		t.Fatalf("debug trace tool_input = %#v", input)
+	}
+}

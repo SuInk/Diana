@@ -157,9 +157,10 @@ type StructuredMemoryQuery struct {
 	Kinds     []MemoryKind
 	// ExcludeKinds 剔除指定类型。回复提示词用它排掉 thread：那一层由专门的通道
 	// 常驻注入，再被相关性检索捞一次就成了重复注入。
-	ExcludeKinds       []MemoryKind
-	CrossGroup         bool
-	GroupSessionPrefix string
+	ExcludeKinds            []MemoryKind
+	CrossGroup              bool
+	IncludeCrossGroupThread bool
+	GroupSessionPrefix      string
 	// CrossGroupRestricted 为 true 时，其他群的记忆只从 CrossGroupSessions 这几个会话里取
 	// （当前发言者核实过也在的群，见 crossGroupVisibility）；列表为空就一条都不取。
 	CrossGroupRestricted bool

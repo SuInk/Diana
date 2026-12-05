@@ -241,3 +241,41 @@ func TestParallelWrappedReadsPreserveGuards(t *testing.T) {
 		})
 	}
 }
+
+func TestParallelReadsResolveSearchToolFamily(t *testing.T) {
+	var active, peak atomic.Int32
+	web := &slowReadTool{name: WebSearchToolName, delays: map[string]time.Duration{"diana": 60 * time.Millisecond}, active: &active, peak: &peak}
+	render := &slowReadTool{name: browserRenderToolName, delays: map[string]time.Duration{"https://example.com": 60 * time.Millisecond}, active: &active, peak: &peak}
+	registry := NewToolRegistry(web, render)
+	registry.RegisterFamily(SearchToolFamily())
+
+	client := &batchClient{first: []llm.ToolCall{
+		{ID: "c1", Name: SearchFamilyName, Arguments: map[string]any{"action": "web", "query": "diana"}},
+		{ID: "c2", Name: SearchFamilyName, Arguments: map[string]any{"action": "read", "url": "https://example.com"}},
+	}}
+	runner, err := NewRunner(client, Config{MaxSteps: 6}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var mu sync.Mutex
+	var displayTools []string
+	_, err = runner.Run(context.Background(), Request{
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "查两件事"}},
+		Observer: func(_ context.Context, ev RunEvent) {
+			if ev.Phase == RunPhaseToolCompleted {
+				mu.Lock()
+				displayTools = append(displayTools, ev.DisplayTool)
+				mu.Unlock()
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if peak.Load() < 2 {
+		t.Fatalf("search family calls did not run in parallel: peak=%d", peak.Load())
+	}
+	if len(displayTools) != 2 || displayTools[0] != SearchFamilyName || displayTools[1] != SearchFamilyName {
+		t.Fatalf("displayTools = %#v, want two %q", displayTools, SearchFamilyName)
+	}
+}

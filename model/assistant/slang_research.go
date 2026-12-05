@@ -145,7 +145,8 @@ func (r *Runtime) researchSlangCandidateWith(ctx context.Context, event MessageE
 	if r.slangTermKnown(ctx, notebook, event, candidate.Term) {
 		return store.UpdateSlangCandidate(ctx, candidate.ProfileID, candidate.GroupID, candidate.Term, SlangCandidateKnown, candidate.NextThreshold, false, now)
 	}
-	scope, err := notebookScopeKeyForWrite(event, cfg, false, false)
+	writeGlobal := candidate.GroupID == slangCrossGroupBucketID
+	scope, err := notebookScopeKeyForWrite(event, cfg, writeGlobal, writeGlobal)
 	if err != nil {
 		return err
 	}

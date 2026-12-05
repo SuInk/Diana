@@ -238,3 +238,23 @@ func TestGeminiDecisionsInputRejectsUnsupportedEvidence(t *testing.T) {
 		}
 	}
 }
+
+func TestGeminiDecisionsSystemInputReplacesVerboseSystemPrompt(t *testing.T) {
+	messages := []Message{
+		{Role: RoleSystem, Content: "VERY LONG CHAT SYSTEM PROMPT WITH DUPLICATE CRITERIA"},
+		{Role: RoleUser, Content: "对话上下文"},
+	}
+	blocks, err := geminiDecisionInputWithSystem(messages, "当前角色：Diana")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocks) != 2 {
+		t.Fatalf("blocks = %#v, want 2", blocks)
+	}
+	if blocks[0]["text"] != "system：当前角色：Diana" {
+		t.Fatalf("blocks[0] = %#v", blocks[0])
+	}
+	if blocks[1]["text"] != "user：对话上下文" {
+		t.Fatalf("blocks[1] = %#v", blocks[1])
+	}
+}

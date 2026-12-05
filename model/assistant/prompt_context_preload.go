@@ -27,6 +27,8 @@ type promptContextPreload struct {
 	worldBookContext    string
 	selfNoteContext     string
 	walletContext       string
+	memoryEntityIndex   string
+	memoryCueContext    string
 	// selfFactContext 是按触发词带上的「关于自己的事实」，纯本地匹配，不需要并发。
 	selfFactContext string
 	// selfNoteUsage 是自述层进入全局预算之前的自有账。
@@ -47,7 +49,7 @@ func (r *Runtime) startPromptContextPreload(
 		selfFactContext: capabilitySelfFactContext(memoryRetrievalText(event, queryText)),
 	}
 
-	preload.wg.Add(6)
+	preload.wg.Add(8)
 	go func() {
 		defer recoverGoroutinePanic("prompt_context_preload.go:48")
 		defer preload.wg.Done()
@@ -77,6 +79,16 @@ func (r *Runtime) startPromptContextPreload(
 		defer recoverGoroutinePanic("prompt_context_preload.go:wallet")
 		defer preload.wg.Done()
 		preload.walletContext = r.walletContext(ctx, event)
+	}()
+	go func() {
+		defer recoverGoroutinePanic("prompt_context_preload.go:memory_entity_index")
+		defer preload.wg.Done()
+		preload.memoryEntityIndex = r.memoryEntityIndexContext(ctx, event)
+	}()
+	go func() {
+		defer recoverGoroutinePanic("prompt_context_preload.go:memory_cue")
+		defer preload.wg.Done()
+		preload.memoryCueContext = r.memoryCueContext(ctx, event, queryText)
 	}()
 	if wantMediaIndex {
 		preload.wg.Add(1)

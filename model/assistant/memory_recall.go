@@ -19,7 +19,7 @@ func (r *Runtime) memoryQueryForEvent(ctx context.Context, event MessageEvent, t
 	if strings.TrimSpace(text) != "" {
 		mentioned = r.mentionedSubjectUserIDs(ctx, event, text)
 	}
-	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false) && event.Kind == EventKindGroup
+	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false) && (event.Kind == EventKindGroup || event.Kind == EventKindPrivate)
 	var view crossGroupView
 	if crossGroup {
 		view = r.crossGroupVisibility(ctx, event)

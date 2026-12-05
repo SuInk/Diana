@@ -214,6 +214,16 @@ func TestPlainTextReplyModeAllowSendToolSupportsMidTurnMultipleSends(t *testing.
 	for _, td := range client.requests[0].Tools {
 		if td.Name == FinalizeToolName {
 			hasSend = true
+			if td.Strict {
+				t.Fatalf("PlainTextAllowSendTool send schema must not set Strict=true (avoids forcing empty null/false fields)")
+			}
+			if props, _ := td.Parameters["properties"].(map[string]any); props != nil {
+				for _, unwanted := range []string{"silent", "silent_reason", "task_state"} {
+					if _, exists := props[unwanted]; exists {
+						t.Fatalf("PlainTextAllowSendTool send schema should omit redundant field %q: %#v", unwanted, props)
+					}
+				}
+			}
 			if !strings.Contains(td.Description, "mid-turn") {
 				t.Fatalf("send description should mention mid-turn sends: %q", td.Description)
 			}

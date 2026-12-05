@@ -977,6 +977,8 @@ run:
 				ToolCall:     toolCalls,
 				MaxToolCalls: r.cfg.MaxSteps,
 				Tool:         action.Tool,
+				DisplayTool:  action.DisplayTool,
+				DisplayInput: cloneToolInput(action.DisplayInput),
 				InputKeys:    inputKeys,
 				ToolInput:    cloneToolInput(action.Input),
 				Metadata:     toolMetadata,
@@ -1050,6 +1052,8 @@ run:
 				ToolCall:     toolCalls,
 				MaxToolCalls: r.cfg.MaxSteps,
 				Tool:         action.Tool,
+				DisplayTool:  action.DisplayTool,
+				DisplayInput: cloneToolInput(action.DisplayInput),
 				InputKeys:    inputKeys,
 				ToolInput:    cloneToolInput(action.Input),
 				ToolOutput:   record.Output,
@@ -1690,7 +1694,13 @@ func (r *Runner) dispatchAction(action llmAction) (llmAction, error) {
 	if err != nil {
 		return action, err
 	}
+	origTool := action.Tool
+	origInput := cloneToolInput(action.Input)
 	action.Tool, action.Input, err = r.registry.resolveFamilyCall(action.Tool, action.Input)
+	if err == nil && origTool != "" && action.Tool != origTool {
+		action.DisplayTool = origTool
+		action.DisplayInput = origInput
+	}
 	return action, err
 }
 
@@ -1913,15 +1923,17 @@ func (r *Runner) deliversFinalizeField(values map[string]string) bool {
 }
 
 type llmAction struct {
-	Action    string         `json:"action"`
-	Type      string         `json:"type,omitempty"`
-	Tool      string         `json:"tool,omitempty"`
-	Name      string         `json:"name,omitempty"`
-	Input     map[string]any `json:"input,omitempty"`
-	Arguments any            `json:"arguments,omitempty"`
-	Content   string         `json:"content,omitempty"`
-	TaskState string         `json:"task_state,omitempty"`
-	Reply     *string        `json:"reply,omitempty"`
+	Action       string         `json:"action"`
+	Type         string         `json:"type,omitempty"`
+	Tool         string         `json:"tool,omitempty"`
+	DisplayTool  string         `json:"-"`
+	DisplayInput map[string]any `json:"-"`
+	Name         string         `json:"name,omitempty"`
+	Input        map[string]any `json:"input,omitempty"`
+	Arguments    any            `json:"arguments,omitempty"`
+	Content      string         `json:"content,omitempty"`
+	TaskState    string         `json:"task_state,omitempty"`
+	Reply        *string        `json:"reply,omitempty"`
 	// Silent 是模型自己决定「这一轮不发任何消息」。只有三种来源：原生
 	// send 调用的空正文，文本兼容协议里那个完整的 final JSON 对象，和整段以
 	// 「silent=true」加标点开头的纯文本（见 SilentDirectiveFromText）。其他把普通正文

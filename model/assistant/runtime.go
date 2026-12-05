@@ -624,7 +624,9 @@ type Runtime struct {
 	media                     *MediaStore
 	members                   *memberCache
 	// crossGroupVisible 记每个发言者能看到的其他群，见 crossGroupVisibility。自带锁。
-	crossGroupVisible   crossGroupVisibilityCache
+	crossGroupVisible crossGroupVisibilityCache
+	// memoryEntityIndex 缓存轻量常驻实体索引（10 分钟稳定不变以保护前缀缓存）。自带锁。
+	memoryEntityIndex   memoryEntityIndexCache
 	bodyAccounts        bodyAccountMembership
 	now                 func() time.Time
 	quietNotices        map[string]time.Time
@@ -3248,6 +3250,9 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		// 评分这一路喂按时间排的对话而不是整份 JSON，理由见 router_transcript.go。
 		routeContext = proactiveReplyTranscript(payload)
 	}
+	if decisionSpec != nil {
+		decisionSpec.SystemInput = proactiveReplyDecisionSystemInput(cfg)
+	}
 	// 原图照带：只给文字描述，判断「这张图在不在问机器人」时信息不够。合并评分的连发候选
 	// 如果带图，也按 low 档一起附给接话判断器。
 	var routeExtraImageURLs []string
@@ -4471,6 +4476,24 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				AtomicText: true,
 			})
 		}
+		if memoryCueContext := contextPreload.memoryCueContext; memoryCueContext != "" {
+			volatile = append(volatile, llm.Message{
+				Role:       llm.RoleUser,
+				Content:    memoryCueContext,
+				Priority:   llm.MessagePriorityMemory,
+				AtomicText: true,
+			})
+		}
+		// 轻量常驻实体索引缓存 10 分钟稳定不变，放在历史之前跟着前缀缓存走。
+		var entityIndexMessage *llm.Message
+		if entityIndex := contextPreload.memoryEntityIndex; entityIndex != "" {
+			entityIndexMessage = &llm.Message{
+				Role:       llm.RoleUser,
+				Content:    entityIndex,
+				Priority:   llm.MessagePriorityMemory,
+				AtomicText: true,
+			}
+		}
 		// 掉出历史窗口的媒体索引只在窗口往前滑时才变，放在历史之前跟着前缀缓存走；
 		// 挂在历史优先级上，预算紧张时跟着旧历史一起让位。
 		var mediaIndexMessage *llm.Message
@@ -4557,6 +4580,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
 		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, withLaterSenderMessages(turnMessageIDs, replyHistory, event))
+		if entityIndexMessage != nil {
+			messages = append(messages, *entityIndexMessage)
+		}
 		if mediaIndexMessage != nil {
 			messages = append(messages, *mediaIndexMessage)
 		}

@@ -226,13 +226,24 @@ func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolD
 }
 
 // finalizeToolDefinitionForConfig 按 Runner 配置构造本轮 send 定义（可选带 files）。
+// 在 PlainTextAllowSendTool（极简聊天模式）下关闭 Strict 并去掉 silent/silent_reason/task_state，
+// 避免 OpenAI Responses 严格模式强迫模型每次填满 null/false/[] 空字段，同时明确普通最终回复直接
+// 输出纯文本、不要用 send 重复发正文。
 func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefinition {
 	def := finalizeToolDefinition(imagePending, cfg.FinalizeFields...)
 	if cfg.PlainTextAllowSendTool {
+		def.Strict = false
+		if props, ok := def.Parameters["properties"].(map[string]any); ok {
+			delete(props, "silent")
+			delete(props, "silent_reason")
+			delete(props, "task_state")
+			props["messages"] = toolStringArrayParam("Optional bubble(s) for mid-turn sends alongside tools; omit for reaction/sticker-only sends.")
+		}
+		delete(def.Parameters, "required")
 		if cfg.MidTurnSend != nil {
-			def.Description = "Send message(s) to the chat (supports messages[] bubbles, reply_to, sticker, reaction, files). Call alongside other tools for mid-turn sends without ending the turn; call alone to finish."
+			def.Description = "Optional tool ONLY for mid-turn updates alongside other tools, or sending a sticker, reaction, or file. For regular final replies (including multi-bubble replies via blank lines), output plain text directly—never call send to repeat text you already wrote."
 		} else {
-			def.Description = "Send message(s) to the chat and finish the turn (supports messages[] bubbles, reply_to, sticker, reaction, files)."
+			def.Description = "Optional tool ONLY for sending a sticker, reaction, or file. For regular final replies (including multi-bubble replies via blank lines), output plain text directly—never call send to repeat text you already wrote."
 		}
 	}
 	if !cfg.FinalizeFilesEnabled {

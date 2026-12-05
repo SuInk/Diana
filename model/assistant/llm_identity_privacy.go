@@ -369,7 +369,7 @@ func (p *identityPrivacyProvider) Generate(ctx context.Context, req llm.Generate
 		return p.provider.Generate(ctx, req)
 	}
 	purpose := llmUsagePurposeFromContext(ctx)
-	compact := p.compactNotice && (purpose == "" || purpose == PurposeReply)
+	compact := purpose == PurposeProactiveReplyRouter || (p.compactNotice && (purpose == "" || purpose == PurposeReply))
 	protected := p.scope.protectRequestWithCompact(req, compact)
 	response, err := p.provider.Generate(withIdentityPrivacyScope(ctx, p.scope), protected)
 	if err != nil || response == nil {

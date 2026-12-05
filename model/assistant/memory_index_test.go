@@ -1,0 +1,160 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"strings"
+	"testing"
+	"time"
+)
+
+func TestMemoryCueContextRecallsCrossGroupThreadAndSkipsSmallTalk(t *testing.T) {
+	now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+	store := &testStructuredMemoryStore{
+		items: []StructuredMemoryItem{
+			{
+				ID:              "m-thread-1",
+				ScopeKey:        "bot-1:group:20001",
+				Key:             "thread.group.20001",
+				Kind:            MemoryKindThread,
+				Topic:           "进行状态",
+				Entity:          "柯蕾特",
+				Content:         "群里查证确认，推特上的柯蕾特（@example_handle）就是大家常提的岛娘。",
+				Visibility:      MemoryVisibilitySession,
+				Importance:      0.7,
+				Confidence:      0.9,
+				SourceSession:   "bot-1:group:20001",
+				SourceGroupID:   "20001",
+				SourceEventTime: now.Add(-2 * time.Hour),
+			},
+			{
+				ID:              "m-secret-1",
+				ScopeKey:        "bot-1:group:20001",
+				Key:             "secret.1",
+				Kind:            MemoryKindFact,
+				Entity:          "柯蕾特",
+				Content:         "敏感隐私信息不应出现在线索里",
+				Visibility:      MemoryVisibilitySession,
+				Sensitive:       true,
+				Importance:      0.9,
+				Confidence:      0.9,
+				SourceSession:   "bot-1:group:20001",
+				SourceGroupID:   "20001",
+				SourceEventTime: now.Add(-time.Hour),
+			},
+		},
+	}
+
+	cfg := BotConfig{
+		ID:                      "bot-1",
+		OwnerID:                 "10001",
+		BotAccount:              "10000",
+		CrossGroupMemoryEnabled: boolPointer(true),
+	}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt.SetStructuredMemoryStore(store)
+
+	ownerPrivate := MessageEvent{
+		ProfileID:        "bot-1",
+		ContextNamespace: "bot-1",
+		Kind:             EventKindPrivate,
+		UserID:           "10001",
+		SelfID:           "10000",
+	}
+
+	// 撞名词提问应命中跨群 thread 线索，且排除 sensitive 条目。
+	cue := rt.memoryCueContext(context.Background(), ownerPrivate, "柯蕾特是谁")
+	if !strings.Contains(cue, "记忆线索") || !strings.Contains(cue, "岛娘") {
+		t.Fatalf("expected cross-group cue for 柯蕾特, got %q", cue)
+	}
+	if strings.Contains(cue, "敏感隐私") {
+		t.Fatalf("sensitive memory leaked into cue: %q", cue)
+	}
+
+	// 普通寒暄没有命中任何实词，应返回空串（0 token 开销）。
+	if smallTalk := rt.memoryCueContext(context.Background(), ownerPrivate, "你好呀"); smallTalk != "" {
+		t.Fatalf("expected empty cue for small talk, got %q", smallTalk)
+	}
+}
+
+func TestMemoryEntityIndexContextAggregatesAndCaches(t *testing.T) {
+	now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
+	store := &testStructuredMemoryStore{
+		items: []StructuredMemoryItem{
+			{
+				ID:              "m-fact-pi",
+				ScopeKey:        "bot-1:group:20001",
+				Key:             "fact.piagent",
+				Kind:            MemoryKindFact,
+				Entity:          "Pi Agent",
+				Content:         "终端开源 AI 编程智能体，核心只有四个基础工具，靠扩展机制按需组装。",
+				Visibility:      MemoryVisibilitySession,
+				Importance:      0.8,
+				Confidence:      0.9,
+				SourceSession:   "bot-1:group:20001",
+				SourceGroupID:   "20001",
+				SourceEventTime: now,
+				UpdatedAt:       now,
+			},
+			{
+				ID:              "m-fact-low",
+				ScopeKey:        "bot-1:group:20001",
+				Key:             "fact.low",
+				Kind:            MemoryKindFact,
+				Entity:          "路人甲",
+				Content:         "低重要度杂项不应进入常驻索引。",
+				Visibility:      MemoryVisibilitySession,
+				Importance:      0.2,
+				Confidence:      0.5,
+				SourceSession:   "bot-1:group:20001",
+				SourceGroupID:   "20001",
+				SourceEventTime: now,
+				UpdatedAt:       now,
+			},
+		},
+	}
+
+	cfg := BotConfig{
+		ID:                      "bot-1",
+		OwnerID:                 "10001",
+		BotAccount:              "10000",
+		CrossGroupMemoryEnabled: boolPointer(true),
+	}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt.SetStructuredMemoryStore(store)
+	rt.now = func() time.Time { return now }
+
+	groupEvent := MessageEvent{
+		ProfileID:        "bot-1",
+		ContextNamespace: "bot-1",
+		Kind:             EventKindGroup,
+		GroupID:          "20001",
+		UserID:           "10002",
+		SelfID:           "10000",
+	}
+	index := rt.memoryEntityIndexContext(context.Background(), groupEvent)
+	if !strings.Contains(index, "Pi Agent") {
+		t.Fatalf("expected Pi Agent in entity index, got %q", index)
+	}
+	if strings.Contains(index, "路人甲") {
+		t.Fatalf("low-importance item should not appear in entity index: %q", index)
+	}
+	// 同群换人说话应命中同一份缓存，保证前缀稳定。
+	otherSpeaker := groupEvent
+	otherSpeaker.UserID = "10003"
+	if cached := rt.memoryEntityIndexContext(context.Background(), otherSpeaker); cached != index {
+		t.Fatalf("entity index differed across speakers in same group:\n%q\nvs\n%q", cached, index)
+	}
+}
+
+func TestSlangCandidateGroupIDMergesAcrossGroupsWhenCrossGroupEnabled(t *testing.T) {
+	ev := MessageEvent{ProfileID: "bot-1", GroupID: "20001"}
+	if got := slangCandidateGroupID(BotConfig{CrossGroupMemoryEnabled: boolPointer(false)}, ev); got != "20001" {
+		t.Fatalf("cross-group off: got %q, want 20001", got)
+	}
+	if got := slangCandidateGroupID(BotConfig{CrossGroupMemoryEnabled: boolPointer(true)}, ev); got != slangCrossGroupBucketID {
+		t.Fatalf("cross-group on: got %q, want %q", got, slangCrossGroupBucketID)
+	}
+}

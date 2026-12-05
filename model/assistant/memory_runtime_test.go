@@ -667,6 +667,14 @@ func structuredMemoryFakeInScope(item StructuredMemoryItem, query StructuredMemo
 	if query.CurrentSessionOnly {
 		return false
 	}
+	if query.CrossGroup && item.Visibility == MemoryVisibilitySession && !item.Sensitive && strings.TrimSpace(item.SourceGroupID) != "" {
+		prefix := strings.TrimSpace(query.GroupSessionPrefix)
+		if prefix == "" || strings.HasPrefix(strings.TrimSpace(item.SourceSession), prefix) {
+			if strings.TrimSpace(item.SubjectUserID) == "" && (item.Kind == MemoryKindFact || item.Kind == MemoryKindSummary || (query.IncludeCrossGroupThread && item.Kind == MemoryKindThread)) {
+				return true
+			}
+		}
+	}
 	// 默认取值范围额外捎上「本人的 visibility=user 记忆」。
 	return item.Visibility == MemoryVisibilityUser &&
 		strings.TrimSpace(item.SubjectUserID) == strings.TrimSpace(query.SubjectUserID)
