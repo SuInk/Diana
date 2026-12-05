@@ -89,6 +89,9 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 	if !slices.Equal(store.query.Sessions, []string{sessionKey(asker), prefix + "group-b"}) || !slices.Equal(store.query.SenderUserIDs, []string{"bob"}) {
 		t.Fatalf("检索要限定在当前群和 group-b：%+v", store.query)
 	}
+	if len(store.query.ExtraSessionPrefixes) != 0 {
+		t.Fatalf("非主人跨对话检索不能搜别人的私聊：%+v", store.query.ExtraSessionPrefixes)
+	}
 
 	query := r.memoryQueryForEvent(context.Background(), asker, "蜜桃四季春", 10)
 	if !query.CrossGroupRestricted || !slices.Equal(query.CrossGroupSessions, []string{prefix + "group-b"}) {
@@ -105,5 +108,8 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 	}
 	if store.query.Sessions != nil {
 		t.Fatalf("主人的检索不限定会话：%+v", store.query.Sessions)
+	}
+	if !slices.Equal(store.query.ExtraSessionPrefixes, []string{privateHistorySessionPrefix(owner)}) {
+		t.Fatalf("主人跨对话检索要包含全部私聊：%+v", store.query.ExtraSessionPrefixes)
 	}
 }

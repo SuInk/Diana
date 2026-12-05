@@ -109,6 +109,8 @@ type dianaChatHistoryItem struct {
 	QuotedImageCount        int      `json:"quoted_image_count,omitempty"`
 	QuotedImageDescriptions []string `json:"quoted_image_descriptions,omitempty"`
 	GroupID                 string   `json:"group_id,omitempty"`
+	// PrivateChatUserID 标出不在当前对话里的私聊消息是和哪个账号的私聊（主人跨对话检索）。
+	PrivateChatUserID string `json:"private_chat_user_id,omitempty"`
 }
 
 // withRecallSink 绑定本轮的撤回响应收集器。只有正式回复路径需要它：读到撤回记录后
@@ -284,7 +286,7 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 		"group_id":           toolStringParam("目标群 ID"),
 		"from_time":          toolStringParam(`起始时间（Unix 秒或 "2006-01-02 15:04"）`),
 		"through_time":       toolStringParam("结束时间，格式同 from_time"),
-		"scope":              toolEnumParam("all 跨对话检索：全部可见群加当前对话；统计时为全部群（需开跨群记忆）", "current", chatHistoryScopeAll),
+		"scope":              toolEnumParam("all 跨对话检索：全部可见群加当前对话，主人还含全部私聊；统计时为全部群（需开跨群记忆）", "current", chatHistoryScopeAll),
 		"hours":              toolIntParam("最近 N 小时（对方提时间才填）", 1, 24*365),
 		"days":               toolIntParam("最近 N 天（对方提时间才填）", 1, 365),
 		"all_time":           toolBoolParam("查全部历史"),
@@ -690,6 +692,11 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		view = t.runtime.crossGroupVisibility(ctx, t.event)
 	}
 	visibleSessions := view.searchSessions(sessionKey(t.event))
+	// 主人跨对话检索所有对话：群之外再加上全部私聊。其他人只搜可见的群和当前对话。
+	var extraPrefixes []string
+	if crossGroup && !view.restricted {
+		extraPrefixes = []string{privateHistorySessionPrefix(t.event)}
+	}
 	senders, resolvedSenders, senderNote, err := t.resolveSearchSenders(ctx, senderInput, senderName, crossGroup, visibleSessions)
 	if err != nil {
 		return dianaChatHistoryResult{}, err
@@ -732,7 +739,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 			Text: query, Terms: structuredMemorySearchTerms(query, 48),
 			FromTime: page.From, ThroughTime: page.Through, Limit: limit,
 			CrossSession: crossGroup, Sort: order, Offset: page.Offset, SenderUserIDs: senders,
-			Sessions: visibleSessions,
+			Sessions: visibleSessions, ExtraSessionPrefixes: extraPrefixes,
 		})
 		cancel()
 		if err != nil {
@@ -773,7 +780,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		}
 	}
 	if order == "relevance" {
-		if semantic := t.runtime.semanticSearchEvents(ctx, t.event, query, page.From, page.Through, crossGroup); len(semantic) > 0 {
+		if semantic := t.runtime.semanticSearchEvents(ctx, t.event, query, page.From, page.Through, crossGroup, extraPrefixes); len(semantic) > 0 {
 			matched = mergeSearchResultsRRF(matched, semantic, limit)
 			matched = t.expandSemanticConversationWindows(ctx, matched, semantic, page.From, page.Through, senders, crossGroup, limit)
 			total = max(total, len(matched))
@@ -785,6 +792,9 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 	}
 	if crossGroup {
 		label = "同一机器人的所有群和当前对话"
+		if len(extraPrefixes) > 0 {
+			label = "同一机器人的所有群和私聊"
+		}
 		if view.restricted {
 			// 关键词检索已限定在可见的群里，这里兜住语义检索混进来的候选。
 			prefix := groupHistorySessionPrefix(t.event)
@@ -809,7 +819,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		Message: "已在" + label + "内按指定时间顺序进行关键词检索，返回命中消息原文。",
 		Sender:  sender, ResolvedSenders: resolvedSenders,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page,
-		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
+		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id；带 private_chat_user_id 的是和该账号的私聊，不在当前对话里。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
 	}
 	if !crossGroup {
 		result.GroupID = t.event.GroupID
@@ -1211,6 +1221,9 @@ func (t *dianaChatHistoryTool) items(ctx context.Context, events []MessageEvent)
 		}
 		event = applyAtMentionNames(event, resolveAt)
 		item := chatHistoryItem(event, cfg)
+		if event.Kind == EventKindPrivate && sessionKey(event) != sessionKey(t.event) {
+			item.PrivateChatUserID = strings.TrimSpace(event.UserID)
+		}
 		if item.ImageCount > 0 {
 			item.ImageDescriptions = t.runtime.historyImageCachedSegmentDescriptions(ctx, event.Segments)
 		}
@@ -1445,6 +1458,15 @@ func groupHistorySessionPrefix(event MessageEvent) string {
 	return prefix + "group:"
 }
 
+// privateHistorySessionPrefix 是同一命名空间下私聊会话键的前缀，见 sessionKey。
+func privateHistorySessionPrefix(event MessageEvent) string {
+	prefix := strings.TrimSpace(event.ContextNamespace)
+	if prefix != "" {
+		prefix += ":"
+	}
+	return prefix + "private:"
+}
+
 func historyToolEventText(event MessageEvent) string {
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if hasImageSegment(event.Segments) {
@@ -1509,7 +1531,7 @@ func truncateChatHistoryText(text string, limit int) string {
 	return string(runes[:limit]) + "..."
 }
 
-// chatHistoryScopeAll 是跨对话检索：本机器人全部可见的群，加上当前这个对话。
+// chatHistoryScopeAll 是跨对话检索：本机器人全部可见的群，加上当前这个对话；主人还含全部私聊。
 // 以前叫 all_groups，只搜群会话，私聊里查自己在这个私聊说过的话反而搜不到
 // （生产 2026-12-05：私聊让记住的理发师号码，跨群检索只命中了群里的两次追问）。
 const chatHistoryScopeAll = "all"

@@ -136,4 +136,9 @@ func TestCrossSessionSearchIncludesCurrentPrivateChat(t *testing.T) {
 			t.Fatalf("别人的私聊不该出现在跨对话检索里: %+v", event)
 		}
 	}
+	// 主人另加私聊前缀：别人的私聊也搜得到。
+	_, total, err = s.SearchMessageEvents(ctx, assistant.MessageHistorySearchQuery{Session: "bot:private:asker", SessionPrefix: "bot:group:", ExtraSessionPrefixes: []string{"bot:private:"}, CrossSession: true, Text: "理发师", ThroughTime: 100, Limit: 10})
+	if err != nil || total != 3 {
+		t.Fatalf("owner search total=%d err=%v", total, err)
+	}
 }

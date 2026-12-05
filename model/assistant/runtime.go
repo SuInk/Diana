@@ -152,6 +152,8 @@ type MessageHistorySearchQuery struct {
 	SenderUserIDs []string
 	// Sessions 非空时跨会话检索只在这些会话里找，见 crossGroupVisibility。
 	Sessions []string
+	// ExtraSessionPrefixes 是跨会话时除 SessionPrefix 外也算进来的前缀，主人检索私聊用。
+	ExtraSessionPrefixes []string
 }
 
 // MessageSpeakerQuery 在聊天记录汇总出的发言人名录里找人，见 speaker_directory.go。
@@ -211,6 +213,8 @@ type MessageHistoryVectorQuery struct {
 	ThroughTime    int64
 	Limit          int
 	CrossSession   bool
+	// ExtraSessionPrefixes 同 MessageHistorySearchQuery.ExtraSessionPrefixes。
+	ExtraSessionPrefixes []string
 }
 
 // MessageHistoryVectorStore 是语义检索的可选存储能力:向量随消息异步入库,

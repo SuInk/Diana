@@ -1072,3 +1072,17 @@ func TestChatHistoryScopeAllAcceptsLegacyNames(t *testing.T) {
 		t.Fatal("current scope must not be cross-conversation")
 	}
 }
+
+// 主人跨对话搜到别人的私聊时，结果要标出是和谁的私聊，免得当成当前对话去引用。
+func TestChatHistoryItemsMarkOtherPrivateChats(t *testing.T) {
+	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	current := MessageEvent{Kind: EventKindPrivate, UserID: "owner", ContextNamespace: "bot"}
+	items := newDianaChatHistoryTool(runtime, current).items(context.Background(), []MessageEvent{
+		{Kind: EventKindPrivate, UserID: "owner", ContextNamespace: "bot", MessageID: "mine", RawMessage: "a"},
+		{Kind: EventKindPrivate, UserID: "other", ContextNamespace: "bot", MessageID: "theirs", RawMessage: "b"},
+		{Kind: EventKindGroup, GroupID: "g1", UserID: "other", ContextNamespace: "bot", MessageID: "group", RawMessage: "c"},
+	})
+	if len(items) != 3 || items[0].PrivateChatUserID != "" || items[1].PrivateChatUserID != "other" || items[2].PrivateChatUserID != "" {
+		t.Fatalf("items=%+v", items)
+	}
+}

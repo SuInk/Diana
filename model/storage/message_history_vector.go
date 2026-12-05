@@ -173,19 +173,24 @@ AND e.event_time BETWEEN ? AND ?`
 		join = "CROSS JOIN"
 		// 前缀用范围比较而不是 LIKE：LIKE 默认不区分大小写，用不上索引，也会把大小写
 		// 不同的会话错当成同一前缀。
-		prefixRange := `e.session >= ?`
-		args = append(args, query.SessionPrefix)
-		if upper, ok := messageSessionPrefixUpperBound(query.SessionPrefix); ok {
-			prefixRange += ` AND e.session < ?`
-			args = append(args, upper)
+		// 各前缀（主人另加私聊前缀）之外，当前对话不在前缀下（私聊）时也算进来，
+		// 和关键词检索的跨对话口径一致。
+		prefixes := crossSessionPrefixes(query.SessionPrefix, query.ExtraSessionPrefixes)
+		parts := make([]string, 0, len(prefixes)+1)
+		for _, prefix := range prefixes {
+			part := `e.session >= ?`
+			args = append(args, prefix)
+			if upper, ok := messageSessionPrefixUpperBound(prefix); ok {
+				part += ` AND e.session < ?`
+				args = append(args, upper)
+			}
+			parts = append(parts, `(`+part+`)`)
 		}
-		// 当前对话不在群前缀下（私聊）时也算进来，和关键词检索的跨对话口径一致。
-		if query.Session != "" && !strings.HasPrefix(query.Session, query.SessionPrefix) {
-			where += ` AND ((` + prefixRange + `) OR e.session = ?)`
+		if query.Session != "" && !hasAnySessionPrefix(query.Session, prefixes) {
+			parts = append(parts, `e.session = ?`)
 			args = append(args, query.Session)
-		} else {
-			where += ` AND ` + prefixRange
 		}
+		where += ` AND (` + strings.Join(parts, ` OR `) + `)`
 	} else {
 		where += ` AND e.session = ?`
 		args = append(args, query.Session)

@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -493,15 +494,19 @@ func (s *SQLiteStore) SearchMessageEvents(ctx context.Context, query assistant.M
 	where := `kind != ? AND event_time BETWEEN ? AND ?`
 	args := []any{string(assistant.EventKindNotice), query.FromTime, query.ThroughTime}
 	if query.CrossSession {
-		// 跨对话检索除了前缀下的群，还包括当前对话本身：私聊不在群前缀下，以前跨群检索
-		// 反而搜不到这个私聊里说过的话。
-		if query.Session != "" && !strings.HasPrefix(query.Session, query.SessionPrefix) {
-			where += ` AND (session LIKE ? ESCAPE '\' OR session = ?)`
-			args = append(args, escapeMessageHistoryLike(query.SessionPrefix)+"%", query.Session)
-		} else {
-			where += ` AND session LIKE ? ESCAPE '\'`
-			args = append(args, escapeMessageHistoryLike(query.SessionPrefix)+"%")
+		// 跨对话检索除了前缀下的群（主人另加私聊前缀），还包括当前对话本身：私聊不在
+		// 群前缀下，以前跨群检索反而搜不到这个私聊里说过的话。
+		prefixes := crossSessionPrefixes(query.SessionPrefix, query.ExtraSessionPrefixes)
+		parts := make([]string, 0, len(prefixes)+1)
+		for _, prefix := range prefixes {
+			parts = append(parts, `session LIKE ? ESCAPE '\'`)
+			args = append(args, escapeMessageHistoryLike(prefix)+"%")
 		}
+		if query.Session != "" && !hasAnySessionPrefix(query.Session, prefixes) {
+			parts = append(parts, `session = ?`)
+			args = append(args, query.Session)
+		}
+		where += ` AND (` + strings.Join(parts, ` OR `) + `)`
 		if sessions := nonEmptySessions(query.Sessions); len(sessions) > 0 {
 			where += ` AND session IN (` + placeholders(len(sessions)) + `)`
 			for _, session := range sessions {
@@ -1100,4 +1105,26 @@ func prefixMessageHistoryColumns(where string) string {
 		where = strings.ReplaceAll(where, column+" ", "e."+column+" ")
 	}
 	return strings.ReplaceAll(where, "|| payload)", "|| e.payload)")
+}
+
+// crossSessionPrefixes 合并跨会话检索的会话前缀，去空去重，主前缀在前。
+func crossSessionPrefixes(primary string, extra []string) []string {
+	out := make([]string, 0, 1+len(extra))
+	for _, prefix := range append([]string{primary}, extra...) {
+		prefix = strings.TrimSpace(prefix)
+		if prefix == "" || slices.Contains(out, prefix) {
+			continue
+		}
+		out = append(out, prefix)
+	}
+	return out
+}
+
+func hasAnySessionPrefix(session string, prefixes []string) bool {
+	for _, prefix := range prefixes {
+		if strings.HasPrefix(session, prefix) {
+			return true
+		}
+	}
+	return false
 }
