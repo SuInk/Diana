@@ -345,11 +345,18 @@ func chatGatewayNormalizeReply(text string) string {
 		rawParts := chatGatewayBlankLinePattern.Split(cleaned, -1)
 		parts := make([]string, 0, len(rawParts))
 		for _, p := range rawParts {
-			if body := strings.TrimSpace(p); body != "" {
+			// 模型有时先说一句、空一行再补 <silent .../>：拆开后那一段只是静默标记，
+			// 不能当成一条消息发出去。
+			if body := strings.TrimSpace(p); body != "" && !chatGatewaySilentTagPattern.MatchString(body) {
 				parts = append(parts, body)
 			}
 		}
-		if len(parts) > 1 {
+		switch len(parts) {
+		case 0:
+			return ""
+		case 1:
+			cleaned = parts[0]
+		default:
 			parts = prependChatGatewayQuote(parts, leadingQuoteID)
 			return strings.Join(parts, notificationSplitMarker)
 		}
