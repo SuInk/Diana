@@ -83,15 +83,14 @@ func stickerFinalizeField() agent.FinalizeField {
 		// 只回一张表情包时 text 留空：静默收尾时运行时照样把它发出去，见 replyTo。
 		Delivers: true,
 		// 「配不配由你判断」「挑不到就不发」是回放里触发率和误发的平衡点，别删。
-		// 以前「像群友一样用」「只甩表情包就回一张」「发完不解释」写在系统提示词 promptToolSticker 里。
-		Description: "像群友一样自然配表情包：上方【可用贴纸目录】或【近期群友贴纸】里有完全贴合本轮语气与立场的图时填短 ID（如 st_a22a6d3c），目录无贴切项就填 2～6 个空格分隔的短关键词搜全库（如「得意 叉腰」），切勿拿目录里立场或轻重不符的图硬凑；对方只甩来表情包或纯情绪起哄时可只发贴纸（text 留空）。自己最近刚发过的同一张不再连发。挑不到就不发，配不配由你按聊天判断。发完不解释，正文不写[狗头]这类文字表情。",
+		Description: "像群友一样自然配表情包：目录有贴切图填短 ID（如 st_a22a6d3c），否则填 2～6 个空格分隔关键词；纯甩图可不填 messages；挑不到就不发，配不配由你按聊天判断，发完不解释。",
 	}
 }
 
 func stickerOrderField() agent.FinalizeField {
 	return agent.FinalizeField{
 		Name:        stickerOrderFieldName,
-		Description: "before 先甩图（对别人这句话的反应），after 后甩图（给自己这段话收尾点题）",
+		Description: "before 先甩图（回应对方），after 后甩图（收尾点题）",
 		// 以前写的是「after 或留空先说完再甩图」，模型大多直接不填，线上一天 94 张
 		// 只有 1 张先发。两个值写成对等的选项，不给留空一个现成的默认。
 		// 改成枚举后 9/29–10/1 是 13/78 先发：接梗的「哈哈哈救命」「草」也选 after，

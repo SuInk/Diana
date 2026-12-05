@@ -43,6 +43,9 @@ type ToolFamilyMember struct {
 	FixedOptional bool
 	// Summary 不为空时代替成员自己的说明，用在一个成员摊成几个动作的时候。
 	Summary string
+	// ExposeParams 非空时，族对外暴露的 JSON Schema 只收录这里列出的高频参数，
+	// 避免把冷门参数全部平铺进每轮请求的工具定义；分发执行时仍按成员完整 schema 放行。
+	ExposeParams []string
 }
 
 // ToolFamily 声明一个工具族：对外的名字、目录里的第一句和各动作对应的成员。
@@ -165,7 +168,13 @@ func (r *ToolRegistry) familyTool(name string) (Tool, bool) {
 		if !ok || !familyMemberAvailable(member, memberSchema(target)) {
 			continue
 		}
-		tool.members = append(tool.members, toolFamilyResolved{action: member.Action, tool: target, fixed: member.Fixed, summary: member.Summary})
+		tool.members = append(tool.members, toolFamilyResolved{
+			action:       member.Action,
+			tool:         target,
+			fixed:        member.Fixed,
+			summary:      member.Summary,
+			exposeParams: member.ExposeParams,
+		})
 	}
 	if len(tool.members) == 0 {
 		return nil, false
@@ -192,10 +201,11 @@ func (r *ToolRegistry) familyPolicyDenied(name string) bool {
 }
 
 type toolFamilyResolved struct {
-	action  string
-	tool    Tool
-	fixed   map[string]any
-	summary string
+	action       string
+	tool         Tool
+	fixed        map[string]any
+	summary      string
+	exposeParams []string
 }
 
 // familyMemberAvailable 判断一个动作在这份成员工具上做不做得了：它替成员填的参数，
@@ -323,11 +333,23 @@ func (t *toolFamilyTool) InputSchema() map[string]any {
 		actions     []string
 	}
 	uses := map[string][]*usage{}
+	hasHiddenParams := false
 	for _, member := range t.members {
 		actions = append(actions, member.action)
 		fields, _ := memberSchema(member.tool)["properties"].(map[string]any)
+		var exposed map[string]bool
+		if len(member.exposeParams) > 0 {
+			exposed = make(map[string]bool, len(member.exposeParams))
+			for _, p := range member.exposeParams {
+				exposed[p] = true
+			}
+		}
 		for name, definition := range fields {
 			if _, fixed := member.fixed[name]; fixed || name == toolFamilyActionField {
+				continue
+			}
+			if exposed != nil && !exposed[name] {
+				hasHiddenParams = true
 				continue
 			}
 			if existing, exists := properties[name]; !exists {
@@ -374,19 +396,38 @@ func (t *toolFamilyTool) InputSchema() map[string]any {
 	properties[toolFamilyActionField] = map[string]any{
 		"type":        "string",
 		"enum":        actions,
-		"description": "要做的动作，各动作的用法和必填参数见工具说明",
+		"description": "动作名",
 	}
-	return map[string]any{
-		"type":                 "object",
-		"additionalProperties": false,
-		"required":             []string{toolFamilyActionField},
-		"properties":           properties,
+	schema := map[string]any{
+		"type":       "object",
+		"required":   []string{toolFamilyActionField},
+		"properties": properties,
 	}
+	if !hasHiddenParams {
+		schema["additionalProperties"] = false
+	}
+	return schema
 }
 
-// mergeFamilyPropertySchema 合并工具族里多个成员同名参数的 enum 约束：
-// 两者都带 enum 时取去重并集，其中一个不限制取值时去掉 enum，避免严格 schema 校验误拒其他动作的合法取值。
+// mergeFamilyPropertySchema 合并工具族里多个成员同名参数的约束（enum / maximum / minimum）：
+// 两者都带约束时取宽松并集，其中一个不限制取值时去掉该约束，避免误拒其他动作的合法取值。
 func mergeFamilyPropertySchema(existing, incoming map[string]any) {
+	mergeNumericBound := func(key string, takeMax bool) {
+		ev, hasE := numericBoundFloat(existing[key])
+		if !hasE {
+			return
+		}
+		iv, hasI := numericBoundFloat(incoming[key])
+		if !hasI {
+			delete(existing, key)
+			return
+		}
+		if (takeMax && iv > ev) || (!takeMax && iv < ev) {
+			existing[key] = incoming[key]
+		}
+	}
+	mergeNumericBound("maximum", true)
+	mergeNumericBound("minimum", false)
 	existingEnum, hasExisting := schemaEnumStrings(existing["enum"])
 	if !hasExisting {
 		return
@@ -411,6 +452,19 @@ func mergeFamilyPropertySchema(existing, incoming map[string]any) {
 		}
 	}
 	existing["enum"] = merged
+}
+
+func numericBoundFloat(raw any) (float64, bool) {
+	switch v := raw.(type) {
+	case int:
+		return float64(v), true
+	case int64:
+		return float64(v), true
+	case float64:
+		return v, true
+	default:
+		return 0, false
+	}
 }
 
 func schemaEnumStrings(raw any) ([]string, bool) {

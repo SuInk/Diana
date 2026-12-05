@@ -26,13 +26,12 @@ const (
 
 	// 第 2 层（本地毫秒级按词记忆线索）：随当前消息放进尾部 volatile，100% 不破坏前缀缓存，
 	// 专治「柯蕾特 / piagent」这类训练数据撞名或沉在老记忆里的跨群人物/话题。
-	memoryCueMaxEntries      = 4
-	memoryCueLineMaxRunes    = 75
-	memoryCueMaxRunes        = 420
-	memoryCueFetchTimeout    = 800 * time.Millisecond
-	memoryCueCandidateLimit  = 80
-	memoryCueMinLexicalScore = 0.14
-	memoryCuePromptPrefix    = "【记忆线索（本地记忆命中，自然融入即可、勿说「根据记忆/记录」；需原文可查 chat_history）】\n"
+	memoryCueMaxEntries     = 4
+	memoryCueLineMaxRunes   = 75
+	memoryCueMaxRunes       = 420
+	memoryCueFetchTimeout   = 800 * time.Millisecond
+	memoryCueCandidateLimit = 80
+	memoryCuePromptPrefix   = "【记忆线索（本地记忆命中，自然融入即可、勿说「根据记忆/记录」；需原文可查 chat_history）】\n"
 )
 
 type memoryEntityIndexCacheEntry struct {
@@ -311,13 +310,16 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		if item.Kind == MemoryKindThread && item.ScopeKey == currentSession {
 			continue
 		}
-		lexical, _, exact := structuredMemoryLexicalScore(item, analysis, nil, len(items))
+		lexical, _, exactField := structuredMemoryLexicalScore(item, analysis, nil, len(items))
+		exactMatched := memoryCueExactFieldValue(item, exactField)
 		directHit := memoryCueDirectTermHit(item, terms)
-		if exact == "" && directHit == "" && lexical < memoryCueMinLexicalScore {
+		// 必须命中经过停用词与弱虚词过滤后的实词（directHit）或有效实体（exactMatched），
+		// 避免未过滤停用词经 lexical 评分把无关旧摘要误拉进记忆线索；lexical 仅作排序加权。
+		if exactMatched == "" && directHit == "" {
 			continue
 		}
 		score := lexical + item.Importance*0.15
-		if exact != "" {
+		if exactMatched != "" {
 			score += 0.4
 		}
 		if directHit != "" {
@@ -329,7 +331,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		matched = append(matched, scoredCue{
 			item:  item,
 			score: score,
-			hit:   firstNonEmpty(exact, directHit, strings.TrimSpace(item.Entity), strings.TrimSpace(item.Topic)),
+			hit:   firstNonEmpty(directHit, exactMatched, strings.TrimSpace(item.Entity), strings.TrimSpace(item.Topic)),
 		})
 	}
 	if len(matched) == 0 {
@@ -428,7 +430,7 @@ func memoryCueDistinctTerms(text string, botName string, botAliases ...string) [
 				break
 			}
 		}
-		if hasCJK && len(runes) < 2 {
+		if hasCJK && (len(runes) < 2 || isWeakTwoCharCJKTerm(runes)) {
 			continue
 		}
 		// 非 CJK（纯拉丁/数字）词要求至少 3 字符，防止 2 字母碎片（如 na / in / go）子串误撞词根或机器人名。
@@ -444,13 +446,61 @@ func memoryCueDistinctTerms(text string, botName string, botAliases ...string) [
 	return out
 }
 
+// isWeakTwoCharCJKTerm 过滤以高频虚助词开头或结尾的 2 字中文切词碎片（如「在的」「不能」「是的」「我的」「人的」），
+// 避免日常闲聊里的虚词切片把不相关的旧摘要误拉进记忆线索。
+func isWeakTwoCharCJKTerm(runes []rune) bool {
+	if len(runes) != 2 {
+		return false
+	}
+	const weakChars = "的了吗呢吧啊呀哦嘛着过把被给在是有不就都也很太真这那谁哪怎么啥啦哈嗯额"
+	return strings.ContainsRune(weakChars, runes[0]) || strings.ContainsRune(weakChars, runes[1])
+}
+
 func isMemoryCueStopTerm(term string) bool {
 	switch term {
-	case "什么", "是谁", "怎么", "为什么", "意思", "一下", "一个", "这个", "那个", "不是", "可以", "知道", "告诉", "现在", "今天", "刚才", "哈哈", "哈哈哈", "你好", "在吗", "谢谢", "好的", "不行", "没有", "真的", "感觉", "有点", "就是", "还是", "或者", "如果", "因为", "所以", "但是", "虽然", "不过", "什么意思", "what", "who", "how", "why", "the", "is", "are", "you", "for", "and":
+	case "什么", "是谁", "怎么", "为什么", "意思", "一下", "一个", "这个", "那个", "这些", "那些",
+		"不是", "不能", "不会", "不要", "不用", "不想", "不到", "不了", "不错", "不好", "不对", "不行",
+		"可以", "没有", "知道", "告诉", "现在", "今天", "明天", "昨天", "刚才", "刚刚", "以前", "以后", "每天", "正在", "马上",
+		"哈哈", "哈哈哈", "你好", "在吗", "谢谢", "好的", "真的", "感觉", "觉得", "认为", "希望", "喜欢",
+		"有点", "一点", "一些", "就是", "还是", "也是", "都是", "只是", "或者", "如果", "因为", "所以", "但是", "虽然", "不过",
+		"还有", "而是", "然后", "而且", "并且", "只要", "只有", "不管", "无论", "其实", "好像", "估计", "确实", "肯定", "居然", "竟然",
+		"这么", "那么", "应该", "可能", "一直", "已经", "自己", "别人", "大家", "我们", "你们", "他们", "她们", "这里", "那里", "哪里", "怎样", "多少", "几个",
+		"非常", "特别", "比较", "一般", "主要", "直接", "基本", "完全", "需要", "使用", "进行", "出现", "开始", "结束", "继续", "支持", "提供", "显示", "看到",
+		"东西", "问题", "时候", "地方", "办法", "情况", "结果", "网站", "网页", "链接", "消息", "内容", "时间", "功能", "系统", "软件", "工具", "模型", "回复", "聊天",
+		"什么意思", "what", "who", "how", "why", "the", "is", "are", "you", "for", "and", "not", "can", "all", "this", "that", "with", "from":
 		return true
 	default:
 		return false
 	}
+}
+
+// memoryCueExactFieldValue 把 structuredMemoryLexicalScore 返回的字段名（「实体」「主题」「人物」）
+// 还原为实际命中的字段值，并过滤停用词和 2 字弱泛词，避免字段名本身泄漏为标签或短泛词误命中。
+func memoryCueExactFieldValue(item StructuredMemoryItem, exactField string) string {
+	var raw string
+	switch exactField {
+	case "实体":
+		raw = item.Entity
+	case "主题":
+		raw = item.Topic
+	case "人物":
+		raw = item.SubjectName
+	default:
+		return ""
+	}
+	trimmed := strings.TrimSpace(raw)
+	if trimmed == "" {
+		return ""
+	}
+	lower := strings.ToLower(trimmed)
+	if isMemoryCueStopTerm(lower) {
+		return ""
+	}
+	runes := []rune(lower)
+	if len(runes) < 2 || isWeakTwoCharCJKTerm(runes) {
+		return ""
+	}
+	return trimmed
 }
 
 func isASCIIAlphaNumByte(b byte) bool {
@@ -489,23 +539,37 @@ func containsMemoryCueTerm(haystack, term string) bool {
 	}
 }
 
-// memoryCueDirectTermHit 检查候选记忆的实体/主题/正文是否直接包含某个高辨识度检索词。
+func isMemoryCueContentTerm(term string) bool {
+	runes := []rune(term)
+	for _, r := range runes {
+		if unicode.Is(unicode.Han, r) || unicode.Is(unicode.Hiragana, r) || unicode.Is(unicode.Katakana, r) {
+			// 长正文里只用 3 字及以上的 CJK 实词直接命中，防止普通 2 字词在旧摘要里偶然撞车；
+			// 2 字专有实体/人名走上方 Entity/Topic/SubjectName 精确匹配。
+			return len(runes) >= 3
+		}
+	}
+	return len(runes) >= 3
+}
+
+// memoryCueDirectTermHit 检查候选记忆的实体/主题/人物或正文是否直接包含某个高辨识度检索词。
 func memoryCueDirectTermHit(item StructuredMemoryItem, terms []string) string {
-	haystack := strings.ToLower(strings.Join([]string{
+	metaHaystack := strings.ToLower(strings.Join([]string{
 		item.Entity,
 		item.Topic,
 		item.SubjectName,
-		item.Content,
 	}, "\n"))
+	contentHaystack := strings.ToLower(item.Content)
 	best := ""
 	for _, term := range terms {
 		if len([]rune(term)) < 2 {
 			continue
 		}
-		if containsMemoryCueTerm(haystack, term) {
-			if len([]rune(term)) > len([]rune(best)) {
-				best = term
-			}
+		matched := containsMemoryCueTerm(metaHaystack, term)
+		if !matched && isMemoryCueContentTerm(term) {
+			matched = containsMemoryCueTerm(contentHaystack, term)
+		}
+		if matched && len([]rune(term)) > len([]rune(best)) {
+			best = term
 		}
 	}
 	return best

@@ -428,7 +428,7 @@ func (t *dianaChatGatewayTool) TerminalResult(output string) (string, bool) {
 }
 
 func (t *dianaChatGatewayTool) Description() string {
-	return "Delegate specialized actions to the backend worker: images, files, reminders, GitHub, moderation, cross-chat, shell, poke, stickers, reactions, runtime config. Never use for regular replies."
+	return "Delegate specialized actions to backend worker: image gen, files, reminders, GitHub, moderation, cross-chat, shell, poke, sticker, react, runtime config. Never use for regular replies."
 }
 
 func (t *dianaChatGatewayTool) InputSchema() map[string]any {
@@ -453,11 +453,11 @@ func (t *dianaChatGatewayTool) InputSchema() map[string]any {
 					"platform",
 					"other",
 				},
-				"description": "Task category (image, github, reminder, platform, runtime, poke, etc.)",
+				"description": "Task category",
 			},
 			"task": map[string]any{
 				"type":        "string",
-				"description": "What to query or execute, with exact targets, keywords, or user/message IDs",
+				"description": "Action/query with exact targets or IDs",
 			},
 		},
 		"required": []string{"task"},

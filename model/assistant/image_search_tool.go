@@ -43,9 +43,9 @@ func (t *dianaImageSearchTool) Description() string {
 
 func (t *dianaImageSearchTool) InputSchema() map[string]any {
 	return toolObjectSchema(nil, map[string]any{
-		"message_id":  toolStringParam("图片所在消息 ID，省略为当前消息、引用消息或近期语义指代图"),
-		"image_index": toolIntParam("消息里第几张图，从 1 起，默认 1", 1, 8),
-		"question":    toolStringParam("想确认的具体问题，例如「这是什么软件」「这是什么产品」「谁画的」「哪部番」"),
+		"message_id":  toolStringParam("图片消息 ID（省略为当前/引用图）"),
+		"image_index": toolIntParam("第几张图，默认 1", 1, 8),
+		"question":    toolStringParam("想确认的问题（如什么软件/产品/出处）"),
 	})
 }
 

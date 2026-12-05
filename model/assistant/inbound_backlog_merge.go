@@ -236,6 +236,22 @@ func (r *Runtime) replyTurnCandidates(ctx context.Context) []proactiveReplyCandi
 	return append(candidates, backlogReplyTurnFromContext(ctx)...)
 }
 
+// filterUnrenderedTurnCandidates 滤掉已作为独立同轮补充消息注入进请求列表的候选，
+// 避免同一批追发或连发消息既单独占一条 user 消息又被序列化进当前消息正文尾部。
+func filterUnrenderedTurnCandidates(candidates []proactiveReplyCandidate, rendered map[string]bool) []proactiveReplyCandidate {
+	if len(candidates) == 0 || len(rendered) == 0 {
+		return candidates
+	}
+	var rest []proactiveReplyCandidate
+	for _, candidate := range candidates {
+		if mid := strings.TrimSpace(candidate.Event.MessageID); mid != "" && rendered[mid] {
+			continue
+		}
+		rest = append(rest, candidate)
+	}
+	return rest
+}
+
 // replyAnsweredKeys 是这一轮回答的聊天消息：当前消息加上同轮补充和积压合并进来的，
 // 按历史去重键记，见 appendContextLog.answered。
 func (r *Runtime) replyAnsweredKeys(ctx context.Context, event MessageEvent) []string {

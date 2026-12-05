@@ -141,9 +141,8 @@ func offersReplyToFinalizeField(cfg BotConfig, event MessageEvent) bool {
 
 func replyToFinalizeField() agent.FinalizeField {
 	return agent.FinalizeField{
-		Name: replyToFinalizeFieldName,
-		Description: "要引用回复的本群真实消息 message_id（原样复制消息头或历史行里的 message_id 值，不要编造）；" +
-			"多人插话、隔轮回应或明确指向更早某条消息时填，一对一紧接着上一句连聊时留空。",
+		Name:        replyToFinalizeFieldName,
+		Description: "要引用的本群真实 message_id（多人插话/隔轮时填，紧接上句留空）",
 	}
 }
 

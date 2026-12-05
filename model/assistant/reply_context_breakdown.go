@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -59,7 +61,27 @@ const (
 	replyContextMaxAge = 24 * time.Hour
 )
 
-var replyContextBlockTitle = regexp.MustCompile(`^【([^】]{1,24})】`)
+var replyContextBlockTitle = regexp.MustCompile(`^【([^】]+)】`)
+
+// replyContextNormalizedTitle 归整块标题：24 字以内保持原文，超过 24 字的说明型标题
+// （如【记忆线索（本地记忆命中……）】、【圈内实体与术语索引（常驻目录……）】）取括号或逗号前的主标题，
+// 避免因为括号附注较长而整体落入不透明的「其他段落」。
+func replyContextNormalizedTitle(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	if utf8.RuneCountInString(raw) <= 24 {
+		return "【" + raw + "】"
+	}
+	if cut := strings.IndexAny(raw, "（(,，"); cut > 0 {
+		if head := strings.TrimSpace(raw[:cut]); head != "" && utf8.RuneCountInString(head) <= 24 {
+			return "【" + head + "】"
+		}
+	}
+	runes := []rune(raw)
+	return "【" + string(runes[:24]) + "】"
+}
 
 // replyContextBlock 把请求里的一条消息归到一个块。headEnd 是开头连续 system 消息的条数。
 func replyContextBlock(index, last int, message llm.Message, headEnd int) (name, kind string) {
@@ -74,9 +96,11 @@ func replyContextBlock(index, last int, message llm.Message, headEnd int) (name,
 		return replyContextCurrentName, "changing"
 	case isHistoryLine(content), llm.IsHistoryReplyMessage(message), llm.IsHistoryToolMessage(message), message.Priority == llm.MessagePriorityHistory:
 		return replyContextHistoryName, "history"
+	case strings.Contains(content, agent.RuntimeClockMarker), strings.HasPrefix(content, "当前时间："):
+		return "当前运行时钟", "changing"
 	}
 	if match := replyContextBlockTitle.FindStringSubmatch(content); match != nil {
-		return "【" + match[1] + "】", "changing"
+		return replyContextNormalizedTitle(match[1]), "changing"
 	}
 	if message.Role == llm.RoleAssistant || message.Role == llm.RoleTool {
 		return "工具调用与结果", "changing"

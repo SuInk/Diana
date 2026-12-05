@@ -1020,7 +1020,7 @@ func TestReplyTurnRebuildsBeforeInputBudgetPretrim(t *testing.T) {
 	}
 	fullWithTools := llm.PlanInputBudget(firstReq, 0).TextTokens
 	// 往前缀里塞一段历史，使其仍远低于两倍上限（不触发 too_long），但超过 85% 预算水位。
-	padding := llm.Message{Role: llm.RoleUser, Content: strings.Repeat("群聊旧历史。", 800), Priority: llm.MessagePriorityHistory}
+	padding := llm.Message{Role: llm.RoleUser, Content: strings.Repeat("群聊旧历史。", 450), Priority: llm.MessagePriorityHistory}
 	log.prefix = append(append([]llm.Message(nil), log.prefix...), padding)
 	log.index()
 	paddedTokens := estimateMessagesTokens(log.prefix) + llm.PlanInputBudget(llm.GenerateRequest{Tools: firstReq.Tools}, 0).TextTokens

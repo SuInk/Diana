@@ -49,9 +49,9 @@ func (t *dianaRecallTool) Description() string {
 
 func (t *dianaRecallTool) InputSchema() map[string]any {
 	return toolObjectSchema(nil, map[string]any{
-		"query": toolStringParam("要回忆的关键词、梗、话题或问题（如「作息」「柯蕾特」「昨天说的项目」）"),
-		"user":  toolStringParam("人物昵称或账号 user_id（查某人的画像、作息、记忆或发言时填；填 self 表示当前发言者）"),
-		"limit": toolIntParam("每类最多返回条数，默认 6", 1, maxRecallPerSource),
+		"query": toolStringParam("回忆关键词、梗或话题"),
+		"user":  toolStringParam(`人物昵称或 user_id（"self" 为当前发言者）`),
+		"limit": toolIntParam("每类条数，默认 6", 1, maxRecallPerSource),
 	})
 }
 

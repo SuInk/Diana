@@ -1221,11 +1221,11 @@ func (t *BrowserRenderTool) Description() string {
 
 func (t *BrowserRenderTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"url"}, map[string]any{
-		"url":    toolStringParam("公网页面地址，或搜索结果的 ref 编号"),
-		"urls":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "同时打开的其他页面地址，和 url 合计最多 3 个"},
-		"find":   toolStringParam("在整页正文里查找的关键词，多个用 | 隔开，如 pricing|价格|套餐"),
-		"offset": toolIntParam("续读位置：照抄上次结果的 next_offset，或填 find_offsets 里的值读那段正文（find 要保持不变）；默认从头"),
-		"engine": toolEnumParam("上次读到的正文缺内容、缺图片或页面要 JS 渲染时填 browser，跳过快速读取和缓存、用本地浏览器重新渲染；默认 auto",
+		"url":    toolStringParam("网页 URL 或搜索 ref"),
+		"urls":   map[string]any{"type": "array", "items": map[string]any{"type": "string"}, "description": "并行打开的其他 URL（合计最多 3 个）"},
+		"find":   toolStringParam("页内关键词，多词用 | 隔开"),
+		"offset": toolIntParam("续读位置（next_offset 或 find_offsets）"),
+		"engine": toolEnumParam("auto（默认）或 browser（强制本地渲染）",
 			RenderEngineAuto, RenderEngineBrowser),
 	})
 }

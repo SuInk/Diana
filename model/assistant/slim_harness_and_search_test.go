@@ -311,3 +311,252 @@ func TestImageSearchToolSelectsGeminiGroundingAndCaches(t *testing.T) {
 		t.Fatalf("expected cache hit on second call, cached=%v calls=%d", res2.Cached, fake.calls)
 	}
 }
+
+func TestMemoryCueFiltersNoiseStopTermsAndFieldNameLabel(t *testing.T) {
+	now := time.Date(2026, 12, 5, 20, 0, 0, 0, time.UTC)
+	store := &testStructuredMemoryStore{
+		items: []StructuredMemoryItem{
+			{
+				ID:              "m-noise-1",
+				ScopeKey:        "bot-1:group:20001",
+				Kind:            MemoryKindFact,
+				Entity:          "网站",
+				Content:         "土耳其区订阅不能直接用国内卡支付，存在的网站限制较多。",
+				Visibility:      MemoryVisibilitySession,
+				Importance:      0.8,
+				Confidence:      0.9,
+				SourceSession:   "bot-1:group:20001",
+				SourceGroupID:   "20001",
+				SourceEventTime: now.Add(-time.Hour),
+			},
+			{
+				ID:              "m-real-1",
+				ScopeKey:        "bot-1:group:20001",
+				Kind:            MemoryKindFact,
+				Entity:          "华为运动健康",
+				Content:         "华为运动健康 iOS 版睡眠页带深睡/浅睡/REM 柱状图与夜间录音。",
+				Visibility:      MemoryVisibilitySession,
+				Importance:      0.8,
+				Confidence:      0.9,
+				SourceSession:   "bot-1:group:20001",
+				SourceGroupID:   "20001",
+				SourceEventTime: now.Add(-30 * time.Minute),
+			},
+		},
+	}
+	cfg := BotConfig{
+		ID:                      "bot-1",
+		OwnerID:                 "10001",
+		BotAccount:              "10000",
+		CrossGroupMemoryEnabled: boolPointer(true),
+	}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt.SetStructuredMemoryStore(store)
+
+	ev := MessageEvent{
+		ProfileID:        "bot-1",
+		ContextNamespace: "bot-1",
+		Kind:             EventKindPrivate,
+		UserID:           "10001",
+		SelfID:           "10000",
+	}
+
+	// 「不能」「在的」「网站」这类虚词与泛词不应触发任何记忆线索。
+	if cue := rt.memoryCueContext(context.Background(), ev, "这个网站我现在在的群里不能打开"); cue != "" {
+		t.Fatalf("noise terms should not trigger memory cue, got %q", cue)
+	}
+
+	// 真实实体命中时应以实体名作标签，不得把内部字段名「实体」泄漏到提示词。
+	cue := rt.memoryCueContext(context.Background(), ev, "华为运动健康怎么看睡眠")
+	if !strings.Contains(cue, "华为运动健康") {
+		t.Fatalf("expected real entity hit, got %q", cue)
+	}
+	if strings.Contains(cue, "- 实体（") {
+		t.Fatalf("internal field label leaked into cue: %q", cue)
+	}
+}
+
+func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
+	cfg := BotConfig{
+		Name:         "Diana",
+		BotAccount:   "bot",
+		OwnerID:      "owner",
+		AgentEnabled: true,
+		Platform:     PlatformOneBotV11,
+	}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "owner", MessageID: "m1", Platform: PlatformOneBotV11}
+	reg, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, RelationshipPolicy{Owner: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	fullCfg := agent.Config{
+		FinalizeFilesEnabled: true,
+		FinalizeFields:       append(append(stickerFinalizeFields(StickerReplyOrderAuto), reactionFinalizeFields(PlatformOneBotV11)...), replyToFinalizeField()),
+		MidTurnSend: func(context.Context, agent.MidTurnSendInput) (string, error) {
+			return "ok", nil
+		},
+	}
+	_, primaryCfg, primaryReg, _ := rt.prepareChatGatewayRun(context.Background(), cfg, event, nil, fullCfg, reg)
+	runner, err := agent.NewRunner(replyContextEchoProvider{}, primaryCfg, primaryReg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs := runner.ToolDefinitions()
+	if len(defs) != 3 {
+		t.Fatalf("expected 3 primary tools, got %d", len(defs))
+	}
+	raw, err := json.Marshal(defs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runeCount := len([]rune(string(raw)))
+	t.Logf("primary 3-tool definitions size: %d runes (%d bytes)", runeCount, len(raw))
+	if runeCount > 4200 {
+		t.Fatalf("primary 3-tool schema bloated to %d runes (want <= 4200): %s", runeCount, string(raw))
+	}
+}
+
+func TestSilentTurnDoesNotPolluteAppendContext(t *testing.T) {
+	provider := &sequenceLLMProvider{replies: []string{
+		"早安呀",
+		"<silent/>",
+	}}
+	cfg := BotConfig{
+		ID:           "bot-1",
+		BotAccount:   "bot",
+		OwnerID:      "u1",
+		AgentEnabled: true,
+	}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	baseEvent := MessageEvent{
+		ProfileID:        "bot-1",
+		ContextNamespace: "bot-1",
+		Kind:             EventKindGroup,
+		GroupID:          "g1",
+		UserID:           "u1",
+		SenderName:       "Alice",
+		MessageID:        "m1",
+		ToMe:             true,
+		RawMessage:       "早安",
+		Segments:         []MessageSegment{{Type: "text", Data: map[string]string{"text": "早安"}}},
+	}
+	if _, err := rt.replyTo(context.Background(), baseEvent, "早安"); err != nil {
+		t.Fatalf("first reply failed: %v", err)
+	}
+	key := appendContextKey(baseEvent)
+	afterFirst := rt.appendContexts.get(key)
+	if afterFirst == nil {
+		t.Fatal("expected appendContext after normal reply")
+	}
+
+	silentEvent := baseEvent
+	silentEvent.MessageID = "m2"
+	silentEvent.RawMessage = "路过水一句"
+	silentEvent.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "路过水一句"}}}
+	_, err := rt.replyTo(context.Background(), silentEvent, "路过水一句")
+	if err == nil {
+		t.Fatal("expected silent finish error on second turn")
+	}
+	afterSilent := rt.appendContexts.get(key)
+	if afterSilent != afterFirst {
+		t.Fatalf("silent turn mutated appendContext: prefix len grew from %d to %d", len(afterFirst.prefix), len(afterSilent.prefix))
+	}
+}
+
+func TestBurstAndSupplementNotDuplicatedInMessages(t *testing.T) {
+	var captured []llm.Message
+	provider := &captureRequestProvider{
+		onRequest: func(req llm.GenerateRequest) {
+			captured = append([]llm.Message(nil), req.Messages...)
+		},
+		reply: "收到啦",
+	}
+	cfg := BotConfig{
+		ID:           "bot-1",
+		BotAccount:   "bot",
+		OwnerID:      "u1",
+		AgentEnabled: true,
+	}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	now := time.Now().Unix()
+	prior := MessageEvent{
+		ProfileID:        "bot-1",
+		ContextNamespace: "bot-1",
+		Kind:             EventKindGroup,
+		GroupID:          "g1",
+		UserID:           "u1",
+		SenderName:       "Winter",
+		MessageID:        "m-prior",
+		Time:             now - 3,
+		RawMessage:       "UNIQUE_BURST_PAYLOAD_XYZ",
+		Segments:         []MessageSegment{{Type: "text", Data: map[string]string{"text": "UNIQUE_BURST_PAYLOAD_XYZ"}}},
+	}
+	current := MessageEvent{
+		ProfileID:        "bot-1",
+		ContextNamespace: "bot-1",
+		Kind:             EventKindGroup,
+		GroupID:          "g1",
+		UserID:           "u1",
+		SenderName:       "Winter",
+		MessageID:        "m-cur",
+		Time:             now,
+		ToMe:             true,
+		burstSplit:       true,
+		backlogTurn:      []proactiveReplyCandidate{{Event: prior, Text: "UNIQUE_BURST_PAYLOAD_XYZ"}},
+		RawMessage:       "帮我看看上面这条",
+		Segments:         []MessageSegment{{Type: "text", Data: map[string]string{"text": "帮我看看上面这条"}}},
+	}
+	ctx := withInboundReplyTurnContext(context.Background(), current)
+	if _, err := rt.replyTo(ctx, current, "帮我看看上面这条"); err != nil {
+		t.Fatalf("replyTo failed: %v", err)
+	}
+	occurrences := 0
+	for _, msg := range captured {
+		if strings.Contains(appendContextText(msg), "UNIQUE_BURST_PAYLOAD_XYZ") {
+			occurrences++
+		}
+	}
+	if occurrences != 1 {
+		t.Fatalf("burst payload appeared %d times in request messages, want exactly 1", occurrences)
+	}
+}
+
+type captureRequestProvider struct {
+	onRequest func(llm.GenerateRequest)
+	reply     string
+}
+
+func (p *captureRequestProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	if p.onRequest != nil {
+		p.onRequest(req)
+	}
+	return &llm.GenerateResponse{Text: p.reply}, nil
+}
+
+func TestReplyContextBlockClassifiesClockAndLongTitles(t *testing.T) {
+	cases := []struct {
+		content  string
+		wantName string
+	}{
+		{agent.RuntimeClockMarker + "2026-12-05 20:26:50（时区 CST）", "当前运行时钟"},
+		{"当前时间：2026-12-05 20:26:50 星期六", "当前运行时钟"},
+		{memoryCuePromptPrefix + "- 华为运动健康：睡眠页", "【记忆线索】"},
+		{memoryEntityIndexPromptPrefix + "- 柯蕾特：岛娘", "【圈内实体与术语索引】"},
+		{"【较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要】\n摘要内容", "【较早上下文压缩摘要】"},
+		{"【当前同轮补充消息，和下一条一起答】Alice: 补一句", "【当前同轮补充消息，和下一条一起答】"},
+		{"【插件事实结果，必须完整使用】\n内容", "【插件事实结果，必须完整使用】"},
+	}
+	for _, tc := range cases {
+		name, kind := replyContextBlock(2, 10, llm.Message{Role: llm.RoleUser, Content: tc.content}, 1)
+		if name != tc.wantName || kind != "changing" {
+			t.Fatalf("content=%q => (%q, %q), want (%q, changing)", tc.content, name, kind, tc.wantName)
+		}
+	}
+}
