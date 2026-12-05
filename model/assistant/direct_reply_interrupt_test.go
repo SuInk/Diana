@@ -133,3 +133,30 @@ func TestDirectReplyMediaSupplementWaitsForRewrite(t *testing.T) {
 		t.Fatal("media supplement not marked for rewrite")
 	}
 }
+
+// attempt 开始后、Agent 启动前接受的补充：拼提示词时已经读进去，就算这一版覆盖到了，
+// 发送前不能再判落后丢掉重来（线上 TG 354680/354682：路由卡了 45 秒，补充进了提示词，
+// 完整回复仍被当成漏补充丢弃）。没读进提示词的照旧判落后。
+func TestDirectReplySupplementReadIntoPromptCountsAsCovered(t *testing.T) {
+	p := &topicTestProvider{result: `{"relation":"supplement","confidence":0.99}`}
+	r := topicTestRuntime(p)
+	root := directedGroupMessage("root", "user", "草这样吗")
+	ctx, finish := r.beginDirectReply(context.Background(), root)
+	defer finish()
+	stale := r.directReplyAttemptContext(ctx)
+	read := r.directReplyAttemptContext(ctx)
+	follow := directedGroupMessage("follow", "user", "要不要换成这个玩一玩")
+	if _, merged := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !merged {
+		t.Fatal("not merged")
+	}
+	supplements := r.directReplySupplementsForPrompt(read)
+	if len(supplements) != 1 || supplements[0].Event.MessageID != "follow" {
+		t.Fatalf("supplements = %#v", supplements)
+	}
+	if !r.directReplyHasNewSupplements(stale) {
+		t.Fatal("attempt that never read the supplement treated as answered")
+	}
+	if r.directReplyHasNewSupplements(read) {
+		t.Fatal("supplement already in the prompt still judged stale")
+	}
+}
