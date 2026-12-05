@@ -34,7 +34,10 @@ const (
 	chatGatewayWorkerMaxOutputRunes = 4000
 )
 
-var chatGatewayMessageTagPattern = regexp.MustCompile(`(?is)<message\b[^>]*>(.*?)</message>`)
+var (
+	chatGatewayMessageTagPattern = regexp.MustCompile(`(?is)<message\b[^>]*>(.*?)</message>`)
+	chatGatewayBlankLinePattern  = regexp.MustCompile(`\r?\n[ \t]*\r?\n+`)
+)
 
 // chatGatewayActive 判断这一轮回复是否走「极简纯文本聊天 + 单一 use_tool 后台工具代理」路径。
 // 后台任务、子任务与 WebUI 管理对话仍保持原有完整直连 Agent 路径。
@@ -91,9 +94,8 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 		appendPromptSection(&tail, cfg.prompt(promptPluginAuthoritySpec))
 		break
 	}
-	if groupStyle := strings.TrimSpace(r.groupStylePrompt(event, cfg)); groupStyle != "" {
-		appendPromptSection(&tail, groupStyle)
-	}
+	// 极简聊天模式不注入自动学习的 group_styles，避免「空格代替标点」「温和打趣」等
+	// 自动归纳语体覆盖 SOUL.md 人设本身；仅保留主人显式配置的群规则、心情与权限边界。
 	if groupRules := strings.TrimSpace(r.groupRulesPrompt(event, cfg)); groupRules != "" {
 		appendPromptSection(&tail, groupRules)
 	}
@@ -118,30 +120,42 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	return strings.TrimSpace(head.String()), strings.TrimSpace(tail.String())
 }
 
-// chatGatewayNormalizeReply 将极简聊天模式下模型输出的 <message>...</message> 分条标签
-// 转换为 Diana 统一的分条投递标记；普通纯文本原样保留。
+// chatGatewayNormalizeReply 将极简聊天模式下模型输出的 <message>...</message> 标签
+// 或普通非代码块文本中的空行分段转换为 Diana 统一的多气泡投递标记；普通单段文本原样保留。
 func chatGatewayNormalizeReply(text string) string {
 	trimmed := strings.TrimSpace(text)
 	if trimmed == "" {
 		return ""
 	}
 	matches := chatGatewayMessageTagPattern.FindAllStringSubmatch(trimmed, -1)
-	if len(matches) == 0 {
-		return trimmed
-	}
-	parts := make([]string, 0, len(matches))
-	for _, match := range matches {
-		if len(match) < 2 {
-			continue
+	if len(matches) > 0 {
+		parts := make([]string, 0, len(matches))
+		for _, match := range matches {
+			if len(match) < 2 {
+				continue
+			}
+			if body := strings.TrimSpace(match[1]); body != "" {
+				parts = append(parts, body)
+			}
 		}
-		if body := strings.TrimSpace(match[1]); body != "" {
-			parts = append(parts, body)
+		if len(parts) == 0 {
+			return ""
+		}
+		return strings.Join(parts, notificationSplitMarker)
+	}
+	if !strings.Contains(trimmed, "```") && chatGatewayBlankLinePattern.MatchString(trimmed) {
+		rawParts := chatGatewayBlankLinePattern.Split(trimmed, -1)
+		parts := make([]string, 0, len(rawParts))
+		for _, p := range rawParts {
+			if body := strings.TrimSpace(p); body != "" {
+				parts = append(parts, body)
+			}
+		}
+		if len(parts) > 1 {
+			return strings.Join(parts, notificationSplitMarker)
 		}
 	}
-	if len(parts) == 0 {
-		return ""
-	}
-	return strings.Join(parts, notificationSplitMarker)
+	return trimmed
 }
 
 type chatGatewayCollected struct {

@@ -13,8 +13,8 @@ import "strings"
 //
 // 做法按真人打字来：
 //   - 一行、一条消息末尾的句号直接去掉；
-//   - 一行中间隔开两句话的句号换成空格——不少人打字就是这么隔句的，也不会把一条
-//     拆成更多条，条数照旧由分条规则决定。
+//   - 一行中间隔开两句话的句号换成中文逗号「，」，保留自然停顿而不留下满屏空格，
+//     也不会把一条拆成更多条，条数照旧由分条规则决定。
 //
 // 不动的：
 //   - 问号、感叹号：它们带语气，删了意思就变了；
@@ -54,7 +54,7 @@ func stripChatPeriods(reply string) string {
 // chatPeriodShortLine 是闲聊短句的长度上限，见文件开头。
 const chatPeriodShortLine = 40
 
-// stripLinePeriods 处理一行：末尾的句号去掉，中间隔句的换成空格。
+// stripLinePeriods 处理一行：末尾的句号去掉，中间隔句的换成逗号。
 func stripLinePeriods(line string) string {
 	if !strings.Contains(line, "。") || strings.Contains(line, "://") {
 		return line
@@ -101,8 +101,8 @@ func stripLinePeriods(line string) string {
 		case strings.HasPrefix(rest, "」") || strings.HasPrefix(rest, "”") || strings.HasPrefix(rest, "）"):
 			out = append(out, r)
 		default:
-			if next != ' ' {
-				out = append(out, ' ')
+			if next != '，' && next != ',' {
+				out = append(out, '，')
 			}
 		}
 	}

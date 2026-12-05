@@ -93,6 +93,16 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			want: "诶……这个嘛" + notificationSplitMarker + "这我就不知道了（）",
 		},
 		{
+			name: "blank lines split into bubbles for plain text",
+			in:   "？\n\n发什么癫呢",
+			want: "？" + notificationSplitMarker + "发什么癫呢",
+		},
+		{
+			name: "code block blank lines stay intact",
+			in:   "```go\nfunc a() {}\n\nfunc b() {}\n```",
+			want: "```go\nfunc a() {}\n\nfunc b() {}\n```",
+		},
+		{
 			name: "empty message tags collapse to empty",
 			in:   "<message>   </message>",
 			want: "",
