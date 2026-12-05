@@ -803,6 +803,7 @@ func (s *identityPrivacyScope) discoverStructuredIDs(text string) {
 	for _, match := range identityPrivacyMentionOpenIDPattern.FindAllStringSubmatch(text, -1) {
 		s.register(match[1], "user")
 	}
+	s.discoverPromptNoteIDs(text)
 }
 
 func (s *identityPrivacyScope) restoreText(text string) string {

@@ -4355,6 +4355,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		// 续接按「【」开头的行切段，后面紧跟新段，不会粘上随消息变的行。
 		systemTail = joinPromptSections(systemTail, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
 	}
+	systemTail = joinPromptSections(systemTail, r.speakerLookalikePrompt(ctx, cfg, event))
 	ruleDecision, ruleMatched := r.evaluateReplyRules(ctx, event, cleanText, replyHistory, cfg)
 	if ruleMatched && strings.TrimSpace(ruleDecision.Rule.LLMProfileID) != "" {
 		ctx = context.WithValue(ctx, replyRuleContextKey{}, strings.TrimSpace(ruleDecision.Rule.LLMProfileID))
