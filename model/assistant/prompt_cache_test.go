@@ -355,10 +355,16 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 	if strings.Contains(member, promptTaskRepositoryWatch) {
 		t.Fatal("repository watch rule depends on the speaker and must stay in the tail")
 	}
-	// 主聊天的工具定义固定为 search 族、send 和按需目录的 tool_search / tools_execute；
-	// 主人专属工具的目录行在历史之后的尾部，前缀对主人和群友完全一致。
-	if len(ownerReq.Tools) == 0 || len(ownerReq.Tools) > 4 {
-		t.Fatalf("expected slim primary tool surface (<=4 tools), got %d", len(ownerReq.Tools))
+	// 主聊天的工具定义是核心层（send、search 族和对谁都一样的 codemode / read / bash /
+	// work 等）加按需目录的 tool_search / tools_execute；主人专属的 write / edit 只在尾部
+	// 目录里，前缀对主人和群友完全一致。
+	for _, def := range ownerReq.Tools {
+		if def.Name == "write" || def.Name == "edit" {
+			t.Fatalf("owner-only %s must stay in the tail catalog, not the core tool definitions", def.Name)
+		}
+	}
+	if len(ownerReq.Tools) == 0 || len(ownerReq.Tools) > 9 {
+		t.Fatalf("expected compact primary tool surface (<=9 tools), got %d", len(ownerReq.Tools))
 	}
 }
 

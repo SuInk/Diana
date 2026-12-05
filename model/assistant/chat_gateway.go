@@ -516,7 +516,7 @@ func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, regist
 	runCfg.PlainTextNotSent = false
 	runCfg.ResearchDetailReview = false
 	runCfg.MaxSteps = chatGatewayPrimaryMaxSteps
-	runCfg.CoreTools = chatGatewayCoreTools(registry)
+	runCfg.CoreTools = chatGatewayCoreTools(registry, agentCfg.SharedTools)
 	allowed := map[string]bool{
 		agent.ToolsLoadToolName:    true,
 		agent.ToolsExecuteToolName: true,
@@ -528,8 +528,10 @@ func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, regist
 }
 
 // chatGatewayCoreTools 是主聊天每轮都带完整定义的工具，顺序固定以保持前缀缓存稳定。
-// send 总在里面：常驻名单不能为空，否则按需目录不会启用。
-func chatGatewayCoreTools(registry *agent.ToolRegistry) []string {
+// send 总在里面：常驻名单不能为空，否则按需目录不会启用。shared 是对谁都一样的工具
+// （agent.Config.SharedTools，nil 表示全部算）：只有发言者专属的（比如只有主人能
+// write/edit）不进核心层，留在尾部目录里，否则主人和群友交替说话时工具定义前缀会变。
+func chatGatewayCoreTools(registry *agent.ToolRegistry, shared map[string]bool) []string {
 	core := []string{agent.FinalizeToolName}
 	if registry == nil {
 		return core
@@ -544,9 +546,15 @@ func chatGatewayCoreTools(registry *agent.ToolRegistry) []string {
 			}
 		}
 	}
+	// 核心层按回放结果取舍（docs/main-loop-toolset.md 第 3 步）：codemode 和工作区的
+	// bash/read/write/edit 合计只多几百 token，放在目录里时模型常把「跑一下」「看一眼
+	// 文件」说成做了；work 进核心层后等外部状态才真去开 job。cron 一族三千来 token、
+	// 回放里放进核心层也没多用，留在目录里。工作区没开放时这几个本就没注册，自然跳过。
 	// 语音通话中注册的 hang_up 常驻，让模型在通话里可以直接挂断。
-	if _, ok := registry.Get(voiceCallHangupToolName); ok {
-		core = append(core, voiceCallHangupToolName)
+	for _, name := range []string{agent.CodeModeToolName, "bash", "read", "write", "edit", dianaWorkFamilyName, voiceCallHangupToolName} {
+		if _, ok := registry.Get(name); ok && (shared == nil || shared[name] || name == voiceCallHangupToolName) {
+			core = append(core, name)
+		}
 	}
 	return core
 }
