@@ -538,8 +538,12 @@ type Runtime struct {
 	groupRoles groupRoleCache
 	// wholeMuteSnapshots 是全员禁言前的群默认权限快照，见 platform_whole_mute.go。
 	wholeMuteSnapshots wholeMuteSnapshotStore
-	// telegramOwnerIDs 记主人配成 @用户名时见过的数字 ID（键是机器人 ID），私聊通知要用。
+	// telegramOwnerIDs 记主人配成 @用户名时见过的数字 ID（键是机器人 ID），私聊通知和
+	// 跨平台主人核对要用。只在内存里，重启后由 telegramOwnerID 从发言人名录找回。
 	telegramOwnerIDs sync.Map
+	// telegramOwnerMisses 记名录里也没找到主人数字 ID 的时刻（键是机器人 ID），短时间内
+	// 不再反复查库：主人核对在每条关联账号的消息上都会走一遍。
+	telegramOwnerMisses sync.Map
 	// activeVoiceCalls 是还没挂断的电话（*VoiceCall），聊天页据此显示「正在通话中」。
 	activeVoiceCalls sync.Map
 	// ownerBind 是 QQ 官方机器人绑定主人的验证码和提醒记录，见 qq_official_owner_bind.go。

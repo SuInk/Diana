@@ -1,9 +1,12 @@
 package assistant
 
 import (
+	"context"
 	"fmt"
+	"log"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -161,9 +164,69 @@ func (r *Runtime) ownerDeliveryID(event MessageEvent, cfg BotConfig) (string, er
 	if NormalizePlatformID(firstNonEmpty(event.Platform, cfg.Platform)) != PlatformTelegram || handle == "" {
 		return owner, nil
 	}
-	if id, ok := r.telegramOwnerIDs.Load(firstNonEmpty(strings.TrimSpace(event.ProfileID), cfg.ID)); ok {
-		return id.(string), nil
+	if id, ok := r.telegramOwnerID(firstNonEmpty(strings.TrimSpace(event.ProfileID), cfg.ID), handle); ok {
+		return id, nil
 	}
+	return "", fmt.Errorf("主人配置的是 Telegram 用户名 @%s，Bot API 不能按用户名私聊；请主人先给机器人发一条消息，或把主人改成数字 ID", handle)
+}
+
+// telegramOwnerMissTTL 是名录里查不到主人数字 ID 后多久再查一次。
+const telegramOwnerMissTTL = time.Minute
+
+// telegramOwnerID 找出主人配成 @用户名时对应的数字 ID：先用这次进程里记下的，再翻内存里的
+// 近期聊天，最后查持久化的发言人名录，找到就记下。
+//
+// 只靠内存记下的 ID 不够：进程一重启就没了，主人重启后还没在 Telegram 上开口时，跨平台
+// 读写、关联账号算主人这些核对都会把这台机器人当成别人的，从 QQ 让它往 Telegram 群发消息
+// 就会说「不在那个群」。名录里的 @用户名取自平台认证过的发送者，和 rememberTelegramOwnerID
+// 认主人用的是同一个来源。同一个用户名先后归过几个账号时，取最近说过话的那个。
+func (r *Runtime) telegramOwnerID(profileID, handle string) (string, bool) {
+	profileID, handle = strings.TrimSpace(profileID), TelegramOwnerUsername(handle)
+	if r == nil || handle == "" {
+		return "", false
+	}
+	if id, ok := r.telegramOwnerIDs.Load(profileID); ok {
+		return id.(string), true
+	}
+	// 主人一开口 rememberTelegramOwnerID 就会记下，查不到的这一分钟里不必反复翻历史和查库。
+	if missed, ok := r.telegramOwnerMisses.Load(profileID); ok && time.Since(missed.(time.Time)) < telegramOwnerMissTTL {
+		return "", false
+	}
+	if id := r.telegramOwnerIDFromHistory(profileID, handle); id != "" {
+		r.telegramOwnerIDs.Store(profileID, id)
+		return id, true
+	}
+	store := r.speakerStore()
+	if store == nil || profileID == "" {
+		r.telegramOwnerMisses.Store(profileID, time.Now())
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+	speakers, err := store.ListMessageSpeakers(ctx, MessageSpeakerQuery{SessionPrefix: profileID + ":", CrossSession: true, Name: "@" + handle})
+	if err != nil {
+		log.Printf("diana telegram owner lookup failed: profile=%s err=%v", profileID, err)
+		return "", false
+	}
+	var best MessageSpeaker
+	for _, speaker := range speakers {
+		if TelegramOwnerUsername(speaker.Username) != handle || !allASCIIDigits(strings.TrimSpace(speaker.UserID)) {
+			continue
+		}
+		if best.UserID == "" || speaker.LastSeen > best.LastSeen {
+			best = speaker
+		}
+	}
+	if best.UserID == "" {
+		r.telegramOwnerMisses.Store(profileID, time.Now())
+		return "", false
+	}
+	id := strings.TrimSpace(best.UserID)
+	r.telegramOwnerIDs.Store(profileID, id)
+	return id, true
+}
+
+func (r *Runtime) telegramOwnerIDFromHistory(profileID, handle string) string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	for _, history := range r.history {
@@ -172,11 +235,11 @@ func (r *Runtime) ownerDeliveryID(event MessageEvent, cfg BotConfig) (string, er
 			if item.Outbound || item.SenderIsBot || TelegramOwnerUsername(item.SenderUsername) != handle || !allASCIIDigits(strings.TrimSpace(item.UserID)) {
 				continue
 			}
-			if strings.TrimSpace(event.ProfileID) != "" && strings.TrimSpace(item.ProfileID) != "" && item.ProfileID != event.ProfileID {
+			if profileID != "" && strings.TrimSpace(item.ProfileID) != "" && item.ProfileID != profileID {
 				continue
 			}
-			return strings.TrimSpace(item.UserID), nil
+			return strings.TrimSpace(item.UserID)
 		}
 	}
-	return "", fmt.Errorf("主人配置的是 Telegram 用户名 @%s，Bot API 不能按用户名私聊；请主人先给机器人发一条消息，或把主人改成数字 ID", handle)
+	return ""
 }
