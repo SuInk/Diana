@@ -364,12 +364,16 @@ func chatGatewayNormalizeReply(text string) string {
 		return ""
 	}
 	if !strings.Contains(cleaned, "```") && chatGatewayBlankLinePattern.MatchString(cleaned) {
-		rawParts := chatGatewayBlankLinePattern.Split(cleaned, -1)
+		// 按去标记前的文本分段：模型有时先说一句、空一行再补 <silent .../>（可能还带理由），
+		// 以 <silent> 开头的那一段整段丢掉，不能当成一条消息发出去。
+		rawParts := chatGatewayBlankLinePattern.Split(trimmed, -1)
 		parts := make([]string, 0, len(rawParts))
 		for _, p := range rawParts {
-			// 模型有时先说一句、空一行再补 <silent .../>：拆开后那一段只是静默标记，
-			// 不能当成一条消息发出去。
-			if body := strings.TrimSpace(p); body != "" && !chatGatewaySilentTagPattern.MatchString(body) {
+			p = strings.TrimSpace(p)
+			if chatGatewayLeadingSilentPattern.MatchString(p) {
+				continue
+			}
+			if body := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(p)); body != "" {
 				parts = append(parts, body)
 			}
 		}
