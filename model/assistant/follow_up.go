@@ -184,7 +184,7 @@ func followUpInstructionWithTools(notice, reference string, toolsAvailable bool,
 	return followUpInstructionWithUserRequest(notice, reference, "", toolsAvailable, configs...)
 }
 
-const followUpSenderRequestGuidance = "发链接的人同时对你说了上面那句话，这一轮就是回应它。提问或要你点评就直接答；要你做事（翻译、总结、解释）就把事做完，篇幅按需要来。标题不算正文，内容在链接里就先读原文再做，读不到就说只拿到了标题。如果只是平台分享自带的标题文案，就正常跟评。"
+const followUpSenderRequestGuidance = "发链接的人同时对你说了上面那句话，这一轮就是回应它。提问或要你点评就直接答；要你做事（翻译、总结、解释）就把事做完，篇幅按需要来。标题不算正文：内容在链接里，就先用读网页工具读原文，读完再做，别只翻标题；读不到就说只拿到了标题。如果只是平台分享自带的标题文案，就正常跟评。"
 
 func followUpInstructionWithUserRequest(notice, reference, userRequest string, toolsAvailable bool, configs ...BotConfig) string {
 	overrides := promptOverridesOf(configs)
