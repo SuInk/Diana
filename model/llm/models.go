@@ -82,6 +82,8 @@ func DefaultModel(provider Provider) string {
 		return DefaultAnthropicModel
 	case ProviderOpenAIDecisions:
 		return openAIDecisionsDefaultModel
+	case ProviderGeminiDecisions:
+		return geminiDecisionsDefaultModel
 	case ProviderTypeSafe:
 		return DefaultTypeSafeModel
 	default:
@@ -126,6 +128,19 @@ func ListModels(ctx context.Context, cfg ProviderConfig, opts ...ClientOption) (
 		var supported []ModelInfo
 		for _, model := range models {
 			if model.ID == openAIDecisionsDefaultModel {
+				supported = append(supported, model)
+			}
+		}
+		return supported, nil
+	case ProviderGeminiDecisions:
+		cfg.BaseURL = geminiDecisionsModelBaseURL(cfg.BaseURL)
+		models, err := listGeminiModels(ctx, cfg, options.httpClient)
+		if err != nil {
+			return nil, err
+		}
+		var supported []ModelInfo
+		for _, model := range models {
+			if isGeminiDecisionModel(model.ID) {
 				supported = append(supported, model)
 			}
 		}

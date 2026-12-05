@@ -169,6 +169,75 @@ func TestLLMTestOpenAIDecisionsAdapter(t *testing.T) {
 	}
 }
 
+func TestLLMTestGeminiDecisionsAdapter(t *testing.T) {
+	calls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/v1beta/decisions" || r.Header.Get("x-goog-api-key") != "test-key" {
+			t.Errorf("path = %s key = %q", r.URL.Path, r.Header.Get("x-goog-api-key"))
+		}
+		var payload struct {
+			Questions map[string]struct {
+				Type string `json:"type"`
+			} `json:"questions"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+			t.Error(err)
+		}
+		if len(payload.Questions) != 1 || payload.Questions["addressed"].Type != "noul" {
+			t.Errorf("questions = %+v", payload.Questions)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"answers":{"addressed":{"type":"noul","noul":0.95,"confidence":0.95}},"usage":{"total_input_tokens":80,"total_output_tokens":0,"total_tokens":80}}`))
+	}))
+	defer upstream.Close()
+	store := NewMemoryLLMProfileStore(llm.ProviderConfig{Provider: llm.ProviderGeminiDecisions, APIKey: "test-key", BaseURL: upstream.URL, Model: "gemini-decision-1"})
+	handler := NewLLMConfigHandlerWithFactory(store, func(cfg llm.ProviderConfig) (llm.LLMClient, error) {
+		return llm.NewClient(cfg, llm.WithHTTPClient(upstream.Client()))
+	})
+	rec := httptest.NewRecorder()
+	testRouter(handler).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/llm/test", bytes.NewBufferString(`{"message":"Diana在吗"}`)))
+	if rec.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("status=%d calls=%d body=%s", rec.Code, calls, rec.Body.String())
+	}
+	var resp llm.GenerateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Provider != llm.ProviderGeminiDecisions || resp.Text == "" {
+		t.Fatalf("response=%+v", resp)
+	}
+}
+
+func TestLLMTestGeminiNativeProviderWithDecisionModel(t *testing.T) {
+	calls := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if r.URL.Path != "/v1beta/decisions" || r.Header.Get("x-goog-api-key") != "test-key" {
+			t.Errorf("path = %s key = %q", r.URL.Path, r.Header.Get("x-goog-api-key"))
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"answers":{"addressed":{"type":"noul","noul":0.92,"confidence":0.92}},"usage":{"total_input_tokens":75,"total_output_tokens":0,"total_tokens":75}}`))
+	}))
+	defer upstream.Close()
+	store := NewMemoryLLMProfileStore(llm.ProviderConfig{Provider: llm.ProviderGemini, APIKey: "test-key", BaseURL: upstream.URL, Model: "gemini-decision-1"})
+	handler := NewLLMConfigHandlerWithFactory(store, func(cfg llm.ProviderConfig) (llm.LLMClient, error) {
+		return llm.NewClient(cfg, llm.WithHTTPClient(upstream.Client()))
+	})
+	rec := httptest.NewRecorder()
+	testRouter(handler).ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/api/llm/test", bytes.NewBufferString(`{"message":"Diana在吗"}`)))
+	if rec.Code != http.StatusOK || calls != 1 {
+		t.Fatalf("status=%d calls=%d body=%s", rec.Code, calls, rec.Body.String())
+	}
+	var resp llm.GenerateResponse
+	if err := json.Unmarshal(rec.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Provider != llm.ProviderGeminiDecisions || resp.Text == "" {
+		t.Fatalf("response=%+v", resp)
+	}
+}
+
 type recordingLLMClient struct {
 	got *llm.GenerateRequest
 }

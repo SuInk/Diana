@@ -188,7 +188,7 @@ function updateCriteria(event: Event) {
         </section>
       </div>
       <p v-if="!rules" class="hint participation-gate-hint">
-        闲聊档位括号里是后端的评分门槛：档位越积极，要求的分数越低（“很少插话”最严 ≥0.90，“积极参与”最松 ≥0.30）。
+        闲聊档位括号里是后端的评分门槛：档位越积极，要求的分数越低（“很少插话”最严 ≥0.90，“积极参与”最松 ≥0.18，放宽给主对话自己决定是否静默）。
         “回应提问”和“主动闲聊”是两条独立通道，任意一条达标就会开口。
       </p>
       <details v-if="!rules" class="participation-explanation">

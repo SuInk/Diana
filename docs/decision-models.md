@@ -1,4 +1,4 @@
-# 判断模型（Jev / OpenAI Decisions）
+# 判断模型（Jev / OpenAI Decisions / Gemini Decisions）
 
 意图识别问的本来就是「是不是在跟机器人说话」「这句插得自不自然」「哪一条值得回」。以前只能让对话模型把答案写成一段 JSON，程序再解析回来——上游多吐几个字符、输出被截断，整条判断就作废。TypeSafe 的 System One 模型 Jev 只回答有类型的题目并返回校准概率，不生成文本，正好对上这类用途。
 
@@ -41,3 +41,16 @@ WebUI 的模型配置新增渠道时，接入类型选「OpenAI Decisions 判断
 请求会传递缓存分区键，统计上游返回的输入 token 和缓存命中 token。Decisions 不生成文字，性能应比较端到端判断延迟，而非输出 TPS；实际速度取决于网络、输入长度和服务端负载。
 
 官方协议和价格见 [OpenAI Decisions 文档](https://developers.openai.com/api/docs/guides/decisions)。本地真实接口回放可用 `DIANA_LIVE_LLM=1 DIANA_TEST_DECISIONS_API_KEY=... scripts/test-serial.sh -v -run TestLiveOpenAIDecisionsParticipationRatings ./model/assistant`，覆盖点名、群友聊天、纯反应、追问和叫停场景，输出每次延迟。
+
+## Gemini Decisions
+
+有两种配置方式，二选一即可：
+
+1. **直接复用现有「Google Gemini 原生」渠道**：如果已经配好 Gemini 原生渠道（如 `gemini官方`），同步模型后会列出 `gemini-decision-1`；直接在机器人模型绑定里给判断用途选用该模型即可，运行时和测试连接都会自动切到 `POST /v1beta/decisions`，无需重复填 API Key。
+2. **单独新建「Gemini Decisions 判断模型」渠道**：接入类型选「Gemini Decisions 判断模型」，服务商选「Google 官方」（默认 `https://generativelanguage.googleapis.com`，模型 `gemini-decision-1`，请求头 `x-goog-api-key`）。同步模型只保留 `gemini-decision-*`，适合单独管理或走自定义代理地址。
+
+在机器人模型绑定中，将需要的判断用途（例如 `proactive_reply_router`）绑定到 `gemini-decision-1`。聊天、摘要和其他需要生成文字的用途继续使用对话模型。
+
+适配器调用 `POST /v1beta/decisions`，复用现有判断题、评分映射和阈值：`noul`（含 `true_description` / `false_description`）、`choice`、`score` 原样透传，整批题目共享同一份 `input` 前缀（只编码、计费一次），保留系统提示词并支持用户消息中的图片与音频。当前适配器明确拒绝工具历史、不支持的内容类型，以及文本生成和工具调用请求；上游内容拦截（`prompt_feedback.block_reason`）、缺题、多余题或非法概率会报错，不当成否定答案。
+
+本地真实接口回放可用 `DIANA_LIVE_LLM=1 DIANA_TEST_GEMINI_API_KEY=... scripts/test-serial.sh -v -run TestLiveGeminiDecisionsParticipationRatings ./model/assistant`，覆盖点名、群友聊天、纯反应、追问和叫停场景，输出每次延迟。

@@ -4617,6 +4617,7 @@ function llmProviderLabel(provider: LLMConfig["provider"]): string {
     gemini: "Gemini",
     anthropic: "Anthropic",
     openai_decisions: "OpenAI Decisions 判断模型",
+    gemini_decisions: "Gemini Decisions 判断模型",
     typesafe: "TypeSafe 判断模型"
   };
   return labels[provider];

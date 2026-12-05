@@ -218,7 +218,8 @@ func (p ParticipationPreferences) ratingLevels() (string, string) {
 }
 
 // chatLevelThresholds 是四个评分档位的闲聊分门槛；off 从不放行，always 总是放行。
-var chatLevelThresholds = map[string]float64{"minimal": 0.90, "low": 0.70, "medium": 0.50, "high": 0.30}
+// high（积极参与）设为 0.18，只拦截明确叫停和明显无关的硬噪声，边缘与轻松话题放给主对话自行决定是否静默。
+var chatLevelThresholds = map[string]float64{"minimal": 0.90, "low": 0.70, "medium": 0.50, "high": 0.18}
 
 func ratingPasses(score float64, level string) bool {
 	if level == "off" {

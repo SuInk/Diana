@@ -76,6 +76,9 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 		}
 	}()
 	req = req.withDefaults(c.cfg)
+	if isGeminiDecisionModel(req.Model) {
+		return newGeminiDecisionsClient(c.cfg, c.httpClient).Generate(ctx, req)
+	}
 	req = applyContextBudget(req, c.cfg)
 	if err := validateGenerateRequest(req); err != nil {
 		return nil, fmt.Errorf("llm: local request validation failed: %w", err)
@@ -156,7 +159,22 @@ func (c *geminiClient) Stream(ctx context.Context, req GenerateRequest) (streamE
 			streamEvents = scopeContinuationEvents(ctx, streamEvents, continuationScope(c.cfg, req.Model))
 		}
 	}()
-	req = applyContextBudget(req.withDefaults(c.cfg), c.cfg)
+	req = req.withDefaults(c.cfg)
+	if isGeminiDecisionModel(req.Model) {
+		resp, err := newGeminiDecisionsClient(c.cfg, c.httpClient).Generate(ctx, req)
+		if err != nil {
+			return nil, err
+		}
+		out := make(chan ChatEvent, 2)
+		if resp.Text != "" {
+			out <- ChatEvent{Type: ChatEventTextDelta, Text: resp.Text}
+		}
+		usage := resp.Usage
+		out <- ChatEvent{Type: ChatEventDone, Usage: &usage, Response: resp}
+		close(out)
+		return out, nil
+	}
+	req = applyContextBudget(req, c.cfg)
 	if err := validateGenerateRequest(req); err != nil {
 		return nil, err
 	}

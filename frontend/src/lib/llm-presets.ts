@@ -44,6 +44,12 @@ export const llmProviderKinds: LLMProviderKind[] = [
     supportsAPIStyle: false
   },
   {
+    id: "gemini_decisions",
+    label: "Gemini Decisions 判断模型",
+    hint: "只回答是非、单选和打分，支持图片与音频；仅用于判断类用途",
+    supportsAPIStyle: false
+  },
+  {
     id: "typesafe",
     label: "TypeSafe 判断模型（Jev）",
     hint: "只回答是非、单选和打分，不生成文本；只能绑给意图识别里的判断类用途",
@@ -180,6 +186,26 @@ export const llmServicePresets: LLMServicePreset[] = [
     baseURL: "",
     model: "gpt-6-luna",
     hint: "需支持 /v1/decisions 协议"
+  },
+
+  // —— Gemini Decisions 判断模型 ——
+  {
+    id: "gemini-decisions",
+    label: "Google 官方",
+    provider: "gemini_decisions",
+    apiStyle: "",
+    baseURL: "https://generativelanguage.googleapis.com",
+    model: "gemini-decision-1",
+    hint: "使用 Gemini API Key 调用 /v1beta/decisions，仅用于判断类用途"
+  },
+  {
+    id: "gemini-decisions-custom",
+    label: "自定义地址",
+    provider: "gemini_decisions",
+    apiStyle: "",
+    baseURL: "",
+    model: "gemini-decision-1",
+    hint: "需支持 Gemini /v1beta/decisions 协议"
   },
 
   // —— TypeSafe 判断模型 ——

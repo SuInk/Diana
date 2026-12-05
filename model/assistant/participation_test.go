@@ -185,13 +185,14 @@ func TestLiveParticipationPreferences(t *testing.T) {
 // 没人接手，提示词里反而留着一句「图片不自动低分」给它兜底。
 func TestParticipationPromptPinsBareImagesLow(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
-	// 纯图片压到和「只能附和/复述」同一档，并逐条列出真正该回的例外。
+	// 纯图片与表情包压到 0.20 以下，且明确不主动回答梗图或普通截图里自带的问题。
 	for _, want := range []string{
-		"只有图片、没文字也没问题的消息",
-		"没文字也没问题的消息（表情包、梗图、照片）chat_in 不超过 0.30",
+		"只有图片或表情包、没文字也没明确提问的消息",
+		"chat_in 不超过 0.20",
+		"一般不要对别人发的表情包回复",
+		"没人问本人时不要主动回答梗图或普通截图里自带的问题",
 		"机器人刚要求该发送者发图而这就是那张图",
-		"图里本身是问题或任务",
-		"随图文字在问什么",
+		"随图文字明确在向全群提问求助",
 		"「我能看图并吐槽两句」不是给高 chat_in 的理由",
 	} {
 		if !strings.Contains(prompt, want) {

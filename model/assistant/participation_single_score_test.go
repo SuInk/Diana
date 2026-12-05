@@ -165,7 +165,7 @@ func TestChatInTreatsAgreementAsChatButNotFabrication(t *testing.T) {
 func TestChatInExemptsBanterFromEvidenceTest(t *testing.T) {
 	prompt := ParticipationPreferences{Desire: 50}.prompt()
 	for _, want := range []string{
-		"群里公开的梗或轻松话题，顺口捧场、接一句自然且不抢话",
+		"群里公开抛出的梗或轻松话题，目前还没人接住，顺口捧场、接一句自然且不抢话",
 		"原样复读别人刚说过的话不超过 0.10",
 		"对无法核实的事实或原因凭印象编造理由不超过 0.30",
 	} {
@@ -176,7 +176,7 @@ func TestChatInExemptsBanterFromEvidenceTest(t *testing.T) {
 }
 
 func TestParticipationLevelBoundaries(t *testing.T) {
-	for level, threshold := range map[string]float64{"minimal": 0.90, "low": 0.70, "medium": 0.50, "high": 0.30} {
+	for level, threshold := range map[string]float64{"minimal": 0.90, "low": 0.70, "medium": 0.50, "high": 0.18} {
 		if !ratingPasses(threshold, level) || ratingPasses(threshold-0.01, level) {
 			t.Fatalf("boundary %s %.2f", level, threshold)
 		}
@@ -187,12 +187,12 @@ func TestParticipationLevelBoundaries(t *testing.T) {
 			t.Fatalf("lost %s: relevance=%s chat=%s", level, r, c)
 		}
 	}
-	// 「频繁参与」已去掉：旧配置里存的 extreme 读作「积极参与」，0.10~0.29 不再放行。
+	// 旧配置里存的 extreme 读作「积极参与（≥0.18）」，0.10 的明确硬噪声仍不放行。
 	if _, c := (ParticipationPreferences{RelevanceLevel: "on", ChatLevel: "extreme"}).ratingLevels(); c != "high" {
 		t.Fatalf("extreme 读成了 %s，应当按 high 执行", c)
 	}
-	if allowed, _ := (ParticipationPreferences{RelevanceLevel: "on", ChatLevel: "extreme"}).ratingsAllow(testRatings(false, 0.2)); allowed {
-		t.Fatal("旧的 extreme 配置不该再放行 0.20 的闲聊分")
+	if allowed, _ := (ParticipationPreferences{RelevanceLevel: "on", ChatLevel: "extreme"}).ratingsAllow(testRatings(false, 0.10)); allowed {
+		t.Fatal("旧的 extreme 配置不该放行 0.10 的硬噪声")
 	}
 	for value, want := range map[string]string{"on": "on", "off": "off"} {
 		if r, _ := (ParticipationPreferences{RelevanceLevel: value, ChatLevel: "low"}).ratingLevels(); r != want {
@@ -230,7 +230,7 @@ func TestParticipationRatingsRouting(t *testing.T) {
 		directed bool
 		chat     float64
 		want     bool
-	}{{true, 0.1, true}, {false, 0.3, true}, {false, 0.29, false}, {false, 0, false}} {
+	}{{true, 0.1, true}, {false, 0.18, true}, {false, 0.17, false}, {false, 0, false}} {
 		provider.reply = fmt.Sprintf(`{"relevance":{"directed":%t,"reason":"相关度"},"chat_in":{"score":%.2f,"reason":"闲聊"}}`, tc.directed, tc.chat)
 		routed, _, _, got := r.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: event, Text: event.RawMessage}})
 		if strings.Contains(routed.routingReason, "插话概率") || strings.Contains(routed.routingReason, "闲聊门控") {
@@ -401,12 +401,17 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 		"群友之间在聊，或话是对特定的人、另一个 bot 说的",
 		"问题已经被别的 bot 或群友回答",
 		"只有 bot 在互相接话（会造成刷屏循环）",
-		"只是表情、附和、单独的链接或无意义内容",
+		"只是表情、表情包、贴纸、附和、单独的链接",
+		"一般不要对别人发的表情包回复",
+		"梗图或普通截图里自带的问题",
+		"引用本人的消息但实际是在跟别人说话",
+		"已过去超过 10 分钟",
+		"延迟回复后才看到当时留下的催促",
 		"机器人刚说过话且没人接话",
 		"话题低俗、敏感或已经冷掉",
 		"在讨论本人（本人的功能、配置、刚才说的话）而不是对本人说",
 		"「你」「你这里」默认指正在对话的那个人",
-		"叫它停、嫌它吵或多嘴",
+		"叫它停、闭嘴、嫌它吵、多嘴或负面嫌弃",
 		"「可有可无」就是不接",
 	} {
 		if !strings.Contains(prompt, want) {
@@ -415,7 +420,7 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 	}
 	levels, values := participationChatInLevelsFor(nil)
 	for index, value := range values {
-		if strings.Contains(levels[index], "只是表情、附和") && value >= 0.3 {
+		if strings.Contains(levels[index], "只是表情、表情包、贴纸、附和") && value >= 0.3 {
 			t.Fatalf("「表情/附和/裸链接」一档是 %.2f，高档位会照样放行", value)
 		}
 	}
