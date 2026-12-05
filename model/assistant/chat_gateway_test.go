@@ -107,6 +107,31 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 			in:   "<message>   </message>",
 			want: "",
 		},
+		{
+			name: "legacy send tags split into bubbles",
+			in:   "<send>好感度是分账的</send>\n<send>每个群单独记</send>",
+			want: "好感度是分账的" + notificationSplitMarker + "每个群单独记",
+		},
+		{
+			name: "nested send tags stripped cleanly",
+			in:   "<send>至于那个<send>标签是我手滑了</send>",
+			want: "至于那个标签是我手滑了",
+		},
+		{
+			name: "stray closing send tag stripped outside code",
+			in:   "来啦来啦</send>",
+			want: "来啦来啦",
+		},
+		{
+			name: "inline backtick send tag preserved",
+			in:   "代码里写了 `<send>` 和 `</send>` 标签",
+			want: "代码里写了 `<send>` 和 `</send>` 标签",
+		},
+		{
+			name: "send wrapper around silent collapses to empty",
+			in:   "<send><silent/></send>",
+			want: "",
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,6 +162,11 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	}
 	if !strings.Contains(headA, "use_tool") {
 		t.Fatalf("head missing use_tool guidance: %q", headA)
+	}
+	for _, wantHint := range []string{"长期记忆", "好感度", "当前模型", "绝对不要调用 use_tool 来发送当前聊天的普通文字回复"} {
+		if !strings.Contains(headA, wantHint) {
+			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
+		}
 	}
 	for _, bloat := range []string{"内置 Agent", "【可用贴纸目录】", "<tool_guidelines>"} {
 		if strings.Contains(headA, bloat) {
@@ -334,5 +364,151 @@ func TestChatGatewayDelegatesToolAndPropagatesSideEffects(t *testing.T) {
 	}
 	if primaryCalls != 2 || workerCalls != 2 {
 		t.Fatalf("primaryCalls=%d workerCalls=%d, want 2 and 2", primaryCalls, workerCalls)
+	}
+}
+
+func TestChatGatewayInterceptsNoOpAndCurrentSessionTextSend(t *testing.T) {
+	t.Run("helper predicates", func(t *testing.T) {
+		if !isChatGatewayNoOpTask("other", "无需操作，结束本轮") {
+			t.Fatal("expected noop task to be intercepted")
+		}
+		if !isChatGatewayNoOpTask("other", "占位") {
+			t.Fatal("expected placeholder noop task to be intercepted")
+		}
+		if isChatGatewayNoOpTask("memory", "查一下我的理发师是几号") {
+			t.Fatal("memory query must not be treated as noop")
+		}
+		if !isChatGatewayCurrentSessionTextSendTask("platform", "在群里发消息回复 userA（10002），引用消息 -1001，内容：来啦来啦，叫我干嘛") {
+			t.Fatal("expected current-session text send delegation to be intercepted")
+		}
+		if isChatGatewayCurrentSessionTextSendTask("platform", "跨群发消息到群 20002 通知主人") {
+			t.Fatal("cross-group send must pass through to worker")
+		}
+		if isChatGatewayCurrentSessionTextSendTask("platform", "在群里发一个表情包给 10002") {
+			t.Fatal("sticker action must pass through to worker")
+		}
+	})
+
+	t.Run("intercepted send prompts primary to speak without invoking worker", func(t *testing.T) {
+		cfg := DefaultBotConfig()
+		cfg.Name = "嘉然"
+		cfg.ChatGatewayEnabled = boolPointer(true)
+		cfg.NaturalReplySplitEnabled = boolPointer(false)
+		cfg.ReplySplitRules = []string{}
+
+		provider := &chatGatewayScriptProvider{
+			handler: func(_ context.Context, callIdx int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				if purpose == PurposeChatGatewayWorker {
+					t.Fatalf("worker should not be invoked for intercepted current-session text send")
+				}
+				if callIdx == 0 {
+					return &llm.GenerateResponse{
+						Model: "k3",
+						ToolCalls: []llm.ToolCall{{
+							ID:   "gw-send-1",
+							Name: chatGatewayToolName,
+							Arguments: map[string]any{
+								"category": "platform",
+								"task":     "在群里发消息回复 userA，引用消息 -1001，内容：来啦来啦，叫我干嘛",
+							},
+						}},
+					}, nil
+				}
+				foundHint := false
+				for _, msg := range req.Messages {
+					if msg.Role == llm.RoleTool && strings.Contains(msg.Content, "消息尚未发送") {
+						foundHint = true
+						break
+					}
+				}
+				if !foundHint {
+					t.Fatalf("expected interception hint in tool result, got %#v", req.Messages)
+				}
+				return &llm.GenerateResponse{Model: "k3", Text: "来啦来啦，叫我干嘛</send>"}, nil
+			},
+		}
+		rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+			return provider, nil
+		})
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", MessageID: "-1001", ToMe: true}
+		messages := []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是嘉然", Priority: llm.MessagePrioritySystem},
+			{Role: llm.RoleUser, Content: "出来", Priority: llm.MessagePriorityCurrent},
+		}
+		reply, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, agent.NewToolRegistry())
+		if err != nil {
+			t.Fatalf("generateReply failed: %v", err)
+		}
+		got := strings.TrimPrefix(reply, "<diana-single/>")
+		if got != "来啦来啦，叫我干嘛" {
+			t.Fatalf("reply = %q (trimmed %q), want %q", reply, got, "来啦来啦，叫我干嘛")
+		}
+	})
+}
+
+func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
+	legacyCall := llm.Message{
+		Role:      llm.RoleAssistant,
+		ToolCalls: []llm.ToolCall{{ID: llm.HistoryToolCallIDPrefix + "old-1", Name: "web_search", Arguments: map[string]any{"query": "test"}}},
+	}
+	legacyResult := llm.Message{
+		Role:       llm.RoleTool,
+		ToolCallID: llm.HistoryToolCallIDPrefix + "old-1",
+		ToolName:   "web_search",
+		Content:    "old result",
+	}
+	gwCall := llm.Message{
+		Role:      llm.RoleAssistant,
+		ToolCalls: []llm.ToolCall{{ID: llm.HistoryToolCallIDPrefix + "gw-1", Name: chatGatewayToolName, Arguments: map[string]any{"task": "查好感度"}}},
+	}
+	gwResult := llm.Message{
+		Role:       llm.RoleTool,
+		ToolCallID: llm.HistoryToolCallIDPrefix + "gw-1",
+		ToolName:   chatGatewayToolName,
+		Content:    "好感度 50",
+	}
+	historySendCall := llm.Message{
+		Role:      llm.RoleAssistant,
+		ToolCalls: []llm.ToolCall{{ID: llm.HistoryReplyCallIDPrefix + "r1", Name: "send", Arguments: map[string]any{"text": "<send>干嘛</send>\n<send>手滑了</send>"}}},
+	}
+	historySendResult := llm.Message{
+		Role:            llm.RoleTool,
+		ToolCallID:      llm.HistoryReplyCallIDPrefix + "r1",
+		ToolName:        "send",
+		Content:         "已发送",
+		CacheBreakpoint: true,
+	}
+	in := []llm.Message{
+		{Role: llm.RoleSystem, Content: "你是嘉然"},
+		{Role: llm.RoleUser, Content: "你刚才怎么发了 `<send>` 出来"},
+		legacyCall,
+		legacyResult,
+		gwCall,
+		gwResult,
+		historySendCall,
+		historySendResult,
+		{Role: llm.RoleUser, Content: "现在呢"},
+	}
+	out := sanitizeChatGatewayHistoryMessages(in)
+	if len(out) != 6 {
+		t.Fatalf("expected legacy web_search pair and history send tool result removed, got len=%d: %#v", len(out), out)
+	}
+	if out[1].Content != in[1].Content {
+		t.Fatalf("user message should remain untouched, got %q", out[1].Content)
+	}
+	if out[2].ToolCalls[0].Name != chatGatewayToolName || out[3].ToolName != chatGatewayToolName {
+		t.Fatalf("expected use_tool history messages preserved, got %#v / %#v", out[2], out[3])
+	}
+	if len(out[4].ToolCalls) != 0 {
+		t.Fatalf("history send tool call should be flattened to plain assistant text, got %#v", out[4].ToolCalls)
+	}
+	if !out[4].CacheBreakpoint {
+		t.Fatalf("expected CacheBreakpoint from dropped history send result to propagate to assistant message")
+	}
+	if strings.Contains(out[4].Content, "<send") || strings.Contains(out[4].Content, "</send") {
+		t.Fatalf("assistant history still contains send tags: %q", out[4].Content)
+	}
+	if out[4].Content != "干嘛\n手滑了" {
+		t.Fatalf("sanitized assistant history = %q, want %q", out[4].Content, "干嘛\n手滑了")
 	}
 }

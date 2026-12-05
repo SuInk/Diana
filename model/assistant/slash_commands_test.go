@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestSlashCommandsHelpStatusStopCompactBoxAndTask(t *testing.T) {
@@ -204,5 +206,92 @@ func TestSlashCommandsHelpStatusStopCompactBoxAndTask(t *testing.T) {
 	last := sent[len(sent)-1].Text
 	if last != "已中断当前会话正在执行的任务，已有上下文保留。" {
 		t.Fatalf("unexpected /stop reply: %q", last)
+	}
+}
+
+func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
+	ctx := context.Background()
+	channel := &recordingChannel{}
+	cfg := BotConfig{
+		ID:                 "onebot-diana",
+		Platform:           PlatformOneBotV11,
+		Enabled:            true,
+		BotAccount:         "10000",
+		OwnerID:            "10001",
+		ChatGatewayEnabled: boolPointer(true),
+		ModelRoles: map[string]ModelRole{
+			llm.GroupChat: {ProfileID: "kimi-prof", Model: "k3"},
+		},
+	}
+	llmStore := &stubLLMProfileStore{
+		set: llm.ProfileSet{
+			Profiles: []llm.Profile{{
+				ID:    "kimi-prof",
+				Name:  "kimi",
+				Group: "kimi",
+				Config: llm.ProviderConfig{
+					Provider:            llm.ProviderOpenAICompatible,
+					Model:               "k3",
+					ContextWindowTokens: 128000,
+					MaxContextTokens:    128000,
+				},
+			}},
+		},
+	}
+	rt := NewRuntime(cfg, channel, NewPluginManager(), llmStore, nil, nil, nil)
+	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+
+	ev := MessageEvent{
+		Kind:      EventKindPrivate,
+		Platform:  PlatformOneBotV11,
+		ProfileID: "onebot-diana",
+		SelfID:    "10000",
+		UserID:    "10001",
+		MessageID: "status-1",
+		Time:      time.Now().Unix(),
+	}
+	// 无请求记录时也应展示聊天模式、配置模型和窗口上限。
+	reply, handled := rt.handleSlashControlCommand(ctx, ev, "/status")
+	if !handled {
+		t.Fatal("expected /status to be handled")
+	}
+	for _, want := range []string{
+		"聊天模式：极简聊天模式（use_tool）",
+		"当前模型：kimi / k3（本会话尚无请求）",
+		"缓存命中率：暂无本会话调用记录",
+		"上下文占用：0 / 128000 tokens（尚无本会话请求）",
+	} {
+		if !strings.Contains(reply, want) {
+			t.Fatalf("/status before request missing %q:\n%s", want, reply)
+		}
+	}
+
+	// 写入一轮真实主回复用量 + 续接日志后，/status 应准确展示模型、缓存命中率与上下文占比。
+	key := appendContextKey(ev)
+	rt.replyContexts.noteWithModel(
+		key,
+		llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "你好"}}},
+		llm.Usage{InputTokens: 25600, CachedInputTokens: 24320},
+		"openai_compatible",
+		"k3",
+		128000,
+		time.Now(),
+	)
+	rt.appendContexts.put(key, &appendContextLog{model: "k3", actualPrefixTokens: 25600, at: time.Now()})
+
+	ev2 := ev
+	ev2.MessageID = "status-2"
+	reply2, handled2 := rt.handleSlashControlCommand(ctx, ev2, "/status")
+	if !handled2 {
+		t.Fatal("expected second /status to be handled")
+	}
+	for _, want := range []string{
+		"当前模型：kimi / k3",
+		"缓存命中率：95.0%（24320 / 25600 tokens，已续接）",
+		"上下文占用：25600 / 128000 tokens（20.0%）",
+	} {
+		if !strings.Contains(reply2, want) {
+			t.Fatalf("/status after request missing %q:\n%s", want, reply2)
+		}
 	}
 }

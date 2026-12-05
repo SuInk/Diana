@@ -104,7 +104,7 @@ func TestReplyRequestRecorderKeepsFirstSuccessfulRequest(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	request, _, ok := recorder.first()
+	request, _, _, _, ok := recorder.first()
 	if !ok || request.Messages[0].Content != "第一步" {
 		t.Fatalf("recorded %#v ok=%v", request.Messages, ok)
 	}
