@@ -5499,27 +5499,14 @@ var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.SearchFamilyNam
 
 // replyFeaturedTools 在按需目录里写完整描述，见 replyAgentCoreTools。
 var replyFeaturedTools = []string{
-	dianaPluginMediaToolName,
-	dianaHistoryImagesToolName,
+	dianaMediaFamilyName,
 	dianaImageToolName,
 	dianaChatHistoryToolName,
-	// tasks 也查后台任务和之前的工具调用：工具调用不跨轮，模型要接着上一轮的图或
-	// 查询做时，得在目录里看得到「上一轮调过什么去这里查」。
-	"tasks",
-	"capabilities",
-	dianaPokeToolName,
+	dianaWorkFamilyName,
+	dianaInfoFamilyName,
+	dianaSocialFamilyName,
+	dianaNotesFamilyName,
 	dianaPlatformToolName,
-	// 下面四个「什么时候该用」以前写在人设后的规则段里，挪进描述后要在目录里看得到全文：
-	// 笔记本、自述是模型不等吩咐自己写的，线程状态要在答应开局之前就 set，好感度问法多。
-	dianaNotebookToolName,
-	dianaThreadStateToolName,
-	dianaSelfNoteToolName,
-	"relationship",
-	// subtask / task / job 都在按需目录里保留全文，让模型分清
-	// 同步并行调研、带模型后台长任务、零模型后台脚本的边界。
-	dianaSubtaskToolName,
-	dianaBackgroundTaskToolName,
-	dianaBackgroundJobToolName,
 	// send_file 只列名字时，swe-2 把 6K 字的 SVG 源码直接贴进正文（11-19 QQ 群拆成 57 条刷屏），
 	// 之后又不调工具就说「文件发好了」。描述里「长代码、SVG 别塞进正文」得让它看得到。
 	dianaFileDeliveryToolName,

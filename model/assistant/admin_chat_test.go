@@ -237,7 +237,7 @@ func TestAdminChatUsesOwnerToolSurfaceWithoutSessionTools(t *testing.T) {
 	for _, definition := range first.Tools {
 		declared[definition.Name] = true
 	}
-	for _, name := range []string{"bot_config", "llm_usage", agent.ExtensionsFamilyName, "read", "tool_search"} {
+	for _, name := range []string{dianaAdminFamilyName, dianaInfoFamilyName, agent.ExtensionsFamilyName, "read", "tool_search"} {
 		if !declared[name] {
 			t.Errorf("core tool %s not declared: %v", name, declared)
 		}
@@ -246,7 +246,7 @@ func TestAdminChatUsesOwnerToolSurfaceWithoutSessionTools(t *testing.T) {
 	for _, message := range first.Messages {
 		prompt.WriteString(message.Content)
 	}
-	for _, name := range []string{"plugin.echo", "notebook", "tasks"} {
+	for _, name := range []string{"plugin.echo", dianaNotesFamilyName, dianaWorkFamilyName} {
 		if !strings.Contains(prompt.String(), "- "+name+"(") {
 			t.Errorf("deferred tool %s missing from catalog", name)
 		}

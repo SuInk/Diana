@@ -266,3 +266,51 @@ func TestBrowserToolsArePresentedAsOneFamily(t *testing.T) {
 		}
 	}
 }
+
+func TestToolFamilyMergesSharedParameterEnums(t *testing.T) {
+	first := &familyTestTool{
+		name:        "member_a",
+		description: "成员 A",
+		schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"operation": map[string]any{"type": "string", "enum": []string{"search", "read"}, "description": "A 的操作"},
+				"scope":     map[string]any{"type": "string", "enum": []string{"user", "session"}, "description": "A 的范围"},
+			},
+		},
+	}
+	second := &familyTestTool{
+		name:        "member_b",
+		description: "成员 B",
+		schema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"operation": map[string]any{"type": "string", "enum": []string{"read", "upsert", "delete"}, "description": "B 的操作"},
+				"scope":     map[string]any{"type": "string", "description": "任意范围字符串"},
+			},
+		},
+	}
+	reg := NewToolRegistry(first, second)
+	reg.RegisterFamily(ToolFamily{
+		Name:        "notes_test",
+		Description: "合并测试族",
+		Members: []ToolFamilyMember{
+			{Action: "a", Tool: "member_a"},
+			{Action: "b", Tool: "member_b"},
+		},
+	})
+	tool, ok := reg.Get("notes_test")
+	if !ok {
+		t.Fatal("expected notes_test family tool")
+	}
+	props := memberSchema(tool)["properties"].(map[string]any)
+	opSpec := props["operation"].(map[string]any)
+	wantOps := []any{"search", "read", "upsert", "delete"}
+	if !reflect.DeepEqual(opSpec["enum"], wantOps) {
+		t.Fatalf("merged operation enum = %#v, want %#v", opSpec["enum"], wantOps)
+	}
+	scopeSpec := props["scope"].(map[string]any)
+	if _, hasEnum := scopeSpec["enum"]; hasEnum {
+		t.Fatalf("scope enum should be dropped when another member accepts unconstrained string, got %#v", scopeSpec["enum"])
+	}
+}

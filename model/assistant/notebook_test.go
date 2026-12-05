@@ -601,8 +601,8 @@ func TestNotebookContextPrefersSessionScope(t *testing.T) {
 func TestNotebookUsageLivesInToolDefinition(t *testing.T) {
 	runtime := newNotebookRuntime(t, newMemoryNotebookStore())
 	tool := newDianaNotebookTool(runtime, notebookTestEvent("10001", ""), RelationshipPolicy{Owner: true})
-	if !slicesContains(replyFeaturedTools, dianaNotebookToolName) {
-		t.Fatal("notebook 不在 replyFeaturedTools 里，目录只截一行，模型看不到什么时候该记")
+	if !slicesContains(replyFeaturedTools, dianaNotesFamilyName) {
+		t.Fatal("notes 族不在 replyFeaturedTools 里，目录只截一行，模型看不到什么时候该记")
 	}
 	// 要说清「一直维护」，只会查不会改的笔记本等于没有。
 	contract := tool.Description()

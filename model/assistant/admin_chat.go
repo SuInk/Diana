@@ -99,11 +99,11 @@ func adminChatRelationship() RelationshipPolicy {
 // 文件、命令和扩展管理照旧常驻，后来补齐的插件工具和 Diana 工具按需加载。
 // WebUI 按会话记着已加载的工具（Request.LoadedTools），下一轮不用再加载。
 var adminChatCoreTools = []string{
-	"admin_diagnostics", "admin_group_history", "bot_config", consoleConfigToolName, "runtime_model",
-	agent.SearchFamilyName, "capabilities", "read_skill",
+	"admin_diagnostics", "admin_group_history", consoleConfigToolName,
+	agent.SearchFamilyName, dianaInfoFamilyName, dianaAdminFamilyName, "read_skill",
 	agent.ExtensionsFamilyName,
 	hostAccessToolName, "bash", "read", "write", "edit",
-	agent.FilesFamilyName, "llm_usage", "llm_config", "host_stats", "version",
+	agent.FilesFamilyName,
 }
 
 // adminChatSessionBoundTools 依赖「当前群或私聊」：发消息、读本会话记录或附件、

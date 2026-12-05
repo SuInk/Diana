@@ -169,8 +169,8 @@ func TestThreadStatePromptSteersGroupGamesToLockedSession(t *testing.T) {
 			t.Fatalf("thread_state 描述缺 %q：%s", want, description)
 		}
 	}
-	if !slicesContains(replyFeaturedTools, dianaThreadStateToolName) {
-		t.Fatal("thread_state 不在 replyFeaturedTools 里，目录只截一行")
+	if !slicesContains(replyFeaturedTools, dianaNotesFamilyName) {
+		t.Fatal("notes 族不在 replyFeaturedTools 里，目录只截一行")
 	}
 }
 
