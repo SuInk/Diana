@@ -1064,7 +1064,7 @@ type BotConfig struct {
 	// （见 RelationshipPolicy.allowedAgentToolNames），群成员拿不到这组工具，只有
 	// 主人能驱动它；用户按下接管时连主人也当场失效。
 	AgentBrowserBoxDisabled bool `json:"agent_browser_box_disabled,omitempty"`
-	// AgentSandboxBrowserDisabled 关掉群友的沙箱浏览器。沙箱是按会话起的一次性
+	// AgentSandboxBrowserDisabled 关掉群友的沙箱浏览器。沙箱是按人起的一次性
 	// Chrome，不带任何登录态、只能连公网，群成员（以及没开个人浏览器的私聊）让机器人
 	// 在网页上点、填、翻页时用它。默认开，写成「关闭」同 AgentBrowserBoxDisabled。
 	AgentSandboxBrowserDisabled bool `json:"agent_sandbox_browser_disabled,omitempty"`

@@ -108,6 +108,8 @@ type Manager struct {
 	bots      map[string]*instance
 	watchers  map[chan struct{}]struct{}
 	extraArgs []string
+	// outer 非空时整个 Chrome 进程跑在系统沙箱里（群友和个人浏览器用）。
+	outer *outerSandbox
 	// saved 表示配置落过盘。没落过盘的才轮得到 EnableByDefault 按本机条件自动打开。
 	saved bool
 
@@ -855,7 +857,12 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 	args := agent.PersistentBrowserArgs(profileDir, cacheDir, crashDir,
 		!settings.Headful, 0, settings.WindowWidth, settings.WindowHeight)
 	args = append(args, m.extraArgs...)
-	cmd := procgroup.Isolate(exec.Command(executable, args...))
+	// 群友和个人浏览器整个进程关进系统沙箱（见 outerSandbox）；主人的浏览器没有 outer。
+	program, args, err := m.outer.wrap(executable, args, tmpDir)
+	if err != nil {
+		return err
+	}
+	cmd := procgroup.Isolate(exec.Command(program, args...))
 	cmd.Dir = dir
 	// root 运行时换成 diana 用户启动，沙箱照开；args 已经带 --no-sandbox 就不换。
 	if account, ok := agent.BrowserLaunchAccount(executable); ok && !slices.Contains(args, "--no-sandbox") {

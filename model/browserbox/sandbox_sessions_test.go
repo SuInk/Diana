@@ -53,7 +53,7 @@ func TestSandboxProxyAllowsAnyPublicHostButNotPrivate(t *testing.T) {
 	}
 }
 
-func TestSandboxPoolScopesByConversationAndForgetsProfiles(t *testing.T) {
+func TestSandboxPoolScopesByPersonAndForgetsProfiles(t *testing.T) {
 	dir := t.TempDir()
 	leftover := filepath.Join(dir, "sandbox-browsers", "stale")
 	if err := os.MkdirAll(leftover, 0o700); err != nil {
@@ -64,24 +64,24 @@ func TestSandboxPoolScopesByConversationAndForgetsProfiles(t *testing.T) {
 	if _, err := os.Stat(leftover); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("sandbox profiles from a previous run survived startup")
 	}
-	if !pool.NewSandboxRequest("bot", "qq", "group:1").PublicSandbox() {
+	if !pool.NewSandboxRequest("bot", "qq", "alice").PublicSandbox() {
 		t.Fatal("sandbox session not marked public")
 	}
 	if NewUserSessionPool(dir, nil).NewRequest("bot", "qq", "1", nil).PublicSandbox() {
 		t.Fatal("personal session marked as public sandbox")
 	}
 
-	first := pool.NewSandboxRequest("bot", "qq", "group:1")
+	first := pool.NewSandboxRequest("bot", "qq", "alice")
 	first.SetCurrentTab("tab-1")
 	_ = first.Close()
-	// The next reply in the same group continues on the same page.
-	next := pool.NewSandboxRequest("bot", "qq", "group:1")
+	// The same person's next reply continues on the same page.
+	next := pool.NewSandboxRequest("bot", "qq", "alice")
 	if next.CurrentTab() != "tab-1" || next.dataDir != first.dataDir {
-		t.Fatalf("same conversation lost its page: tab=%q", next.CurrentTab())
+		t.Fatalf("same person lost their page: tab=%q", next.CurrentTab())
 	}
-	other := pool.NewSandboxRequest("bot", "qq", "group:2")
+	other := pool.NewSandboxRequest("bot", "qq", "bob")
 	if other.CurrentTab() != "" || other.dataDir == first.dataDir || other.gate == first.gate {
-		t.Fatal("conversations share a sandbox")
+		t.Fatal("two people share a sandbox")
 	}
 	_ = other.Close()
 
@@ -96,13 +96,13 @@ func TestSandboxPoolScopesByConversationAndForgetsProfiles(t *testing.T) {
 		t.Fatal("sandbox profile kept after the browser closed")
 	}
 	_ = next.Close()
-	if next.CurrentTab() != "" || pool.NewSandboxRequest("bot", "qq", "group:1").CurrentTab() != "" {
+	if next.CurrentTab() != "" || pool.NewSandboxRequest("bot", "qq", "alice").CurrentTab() != "" {
 		t.Fatal("closed sandbox still points at a dead tab")
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := pool.NewSandboxRequest("bot", "qq", "group:3").Endpoint(ctx); err == nil {
+	if _, err := pool.NewSandboxRequest("bot", "qq", "carol").Endpoint(ctx); err == nil {
 		t.Fatal("cancelled request started a browser")
 	}
 }

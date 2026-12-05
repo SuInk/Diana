@@ -27,7 +27,7 @@ const personalBrowserIdleTimeout = 5 * time.Minute
 type UserSessionPool struct {
 	root       string
 	executable func() string
-	// sandbox 是给群友用的公网沙箱：按会话分 profile、任何公网网站都能开、关掉就删
+	// sandbox 是给群友用的公网沙箱：按人分 profile、任何公网网站都能开、关掉就删
 	// profile，不留登录态。个人浏览器那种按发送者长期保存 profile 的池子这里是 false。
 	sandbox  bool
 	mu       sync.Mutex
@@ -40,14 +40,17 @@ type UserSessionPool struct {
 type userBrowserProfile struct {
 	gate    chan struct{}
 	dataDir string
-	// tabID 是沙箱这个会话上一轮停在的标签页：群里下一句「选 B」要接着点同一页。
+	// tabID 是沙箱里这个人上一轮停在的标签页：他下一句「选 B」要接着点同一页。
 	// 个人浏览器每轮从自己打开的页开始，不用它。
-	tabID    string
-	manager  *Bot
-	proxy    *userBrowserProxy
-	hosts    []string
-	idle     *time.Timer
-	lastUsed time.Time
+	tabID   string
+	manager *Bot
+	proxy   *userBrowserProxy
+	// downloads 是一直连着的浏览器级 CDP 会话，靠它让这个进程拒绝一切下载：
+	// Browser.setDownloadBehavior 在会话断开时会被 Chrome 复原，所以不能设完就断。
+	downloads *downloadGuard
+	hosts     []string
+	idle      *time.Timer
+	lastUsed  time.Time
 }
 
 func NewUserSessionPool(dataDir string, executable func() string) *UserSessionPool {
@@ -63,10 +66,10 @@ func NewSandboxSessionPool(dataDir string, executable func() string) *UserSessio
 	return &UserSessionPool{root: root, executable: executable, sandbox: true, profiles: map[string]*userBrowserProfile{}, active: map[*UserBrowserSession]bool{}, slots: make(chan struct{}, 3), changed: make(chan struct{}, 1)}
 }
 
-// NewSandboxRequest 按「机器人 + 平台 + 会话」取沙箱：同一个群里谁让机器人点的都是
-// 同一个页面，前一个人点到一半，后一个人能接着说「下一题选 B」。
-func (p *UserSessionPool) NewSandboxRequest(profile, platform, conversation string) *UserBrowserSession {
-	return p.NewRequest(profile, platform, conversation, nil)
+// NewSandboxRequest 按「机器人 + 平台 + 发消息的人」取沙箱：每个人一份，自己前后几轮
+// 接着操作同一页（「下一题选 B」），别人看不到也碰不到他的页面。
+func (p *UserSessionPool) NewSandboxRequest(profile, platform, user string) *UserBrowserSession {
+	return p.NewRequest(profile, platform, user, nil)
 }
 
 func userBrowserScope(profile, platform, user string) string {
@@ -114,8 +117,8 @@ func (p *UserSessionPool) Stop() {
 // Caller holds this profile's gate; no process can use it while it is stopped.
 func (p *UserSessionPool) closeProfile(profile *userBrowserProfile) {
 	p.mu.Lock()
-	manager, proxy := profile.manager, profile.proxy
-	profile.manager, profile.proxy, profile.tabID = nil, nil, ""
+	manager, proxy, downloads := profile.manager, profile.proxy, profile.downloads
+	profile.manager, profile.proxy, profile.downloads, profile.tabID = nil, nil, nil, ""
 	if profile.idle != nil {
 		profile.idle.Stop()
 		profile.idle = nil
@@ -128,6 +131,7 @@ func (p *UserSessionPool) closeProfile(profile *userBrowserProfile) {
 	if proxy != nil {
 		proxy.Close()
 	}
+	downloads.Close()
 	if p.sandbox && profile.dataDir != "" {
 		_ = os.RemoveAll(profile.dataDir)
 	}
@@ -231,9 +235,12 @@ func (s *UserBrowserSession) Endpoint(ctx context.Context) (string, error) {
 		s.entry.idle = nil
 	}
 	manager := s.entry.manager
+	downloads := s.entry.downloads
 	samePolicy := slices.Equal(s.entry.hosts, s.hosts)
 	s.pool.mu.Unlock()
-	if manager != nil && samePolicy && manager.CDPURL() != "" {
+	// 进程崩溃后管理器会原地重启，新进程不带下载限制；守卫跟着断了就当这个进程不可用，
+	// 关掉重开一个，不把没拦下载的浏览器交出去。
+	if manager != nil && samePolicy && manager.CDPURL() != "" && downloads.Covers(manager.CDPURL()) {
 		s.manager = manager
 		return manager.CDPURL(), nil
 	}
@@ -250,7 +257,17 @@ func (s *UserBrowserSession) Endpoint(ctx context.Context) (string, error) {
 		s.releaseLease()
 		return "", err
 	}
+	// 系统沙箱只放开这个浏览器自己的目录：同一 Diana 数据目录下的配置、记忆和别人的
+	// 浏览器都读不到。
+	outer, err := newOuterSandbox(filepath.Dir(s.pool.root), s.dataDir, proxy.url)
+	if err != nil {
+		proxy.Close()
+		<-s.pool.slots
+		s.releaseLease()
+		return "", err
+	}
 	managerOwner := New(context.Background(), nil, s.dataDir)
+	managerOwner.outer = outer
 	manager = managerOwner.Bot("personal")
 	managerOwner.settings.Enabled = true
 	if s.pool.executable != nil {
@@ -271,8 +288,18 @@ func (s *UserBrowserSession) Endpoint(ctx context.Context) (string, error) {
 		s.releaseLease()
 		return "", err
 	}
+	// 群友和个人浏览器不许下载：下载会把别人网页上的文件落到这台机器的磁盘上。设不上就
+	// 不交出这个浏览器。
+	downloads, err = denyDownloads(ctx, manager.CDPURL())
+	if err != nil {
+		manager.Stop()
+		proxy.Close()
+		<-s.pool.slots
+		s.releaseLease()
+		return "", fmt.Errorf("没法禁止浏览器下载，不启动：%w", err)
+	}
 	s.pool.mu.Lock()
-	s.entry.manager, s.entry.proxy, s.entry.hosts = manager, proxy, append([]string(nil), s.hosts...)
+	s.entry.manager, s.entry.proxy, s.entry.downloads, s.entry.hosts = manager, proxy, downloads, append([]string(nil), s.hosts...)
 	s.pool.mu.Unlock()
 	s.manager = manager
 	return manager.CDPURL(), nil

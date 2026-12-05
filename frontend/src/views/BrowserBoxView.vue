@@ -1,147 +1,22 @@
 <!-- Copyright (c) 2025-now SuInk. Licensed under the Limited Redistribution License. -->
 <!--
-  机器人用到的浏览器全在这一页，按用途分两组：
+  机器人用到的浏览器全在这一页。主页面只有内置浏览器的实时画面（不在时一句话说明原因），
+  其余都收在「更多设置」，最上面是「当前浏览器」下拉，选机器人登录、点按钮用哪个：
 
-  - 读网页、出图：Diana 内置的网页渲染。每次开一个全新的 Chrome，用完就扔，不带登录态，
-    谁的消息都能用。有头隐藏运行；没有可用显示环境时报错，不退回无头（Termux 除外）。
-  - 登录、点按钮：Diana 内置和用户自己的 Chrome（扩展）做的是同一件事——带登录态、只有
-    主人能驱动——区别只在用谁的。一行一个勾选框，可以都勾上并排优先级，排在上面的先用，
-    它用不了时自动换另一个（见 model/browsersource）。外接 CDP 不参与排序：它是 browser_*
-    那组工具在内置浏览器没在用时改接的地址，所以只显示状态，点「配置地址」弹窗改。
+  - Diana 内置、我自己的 Chrome（扩展）：底下是两个全局开关和一个优先级顺序（见
+    model/browsersource），选一个就只开它、排到第一位。
+  - 外接浏览器（CDP）：两个开关都关、这台机器人配过外接 CDP 地址时，browser_* 改接它。
+  - 不用：都关、也没配外接地址。
+
+  不带登录态的网页渲染（读网页、出图，谁的消息都能用）和个人浏览器权限收在「更多设置」。
 
   四种都复用这台机器上的 Chrome/Chromium，区别在用哪份登录态、谁能驱动。
 -->
 <template>
   <section class="stack">
-    <div class="card">
-      <div class="card-header">
-        <span class="card-sub">机器人用到的浏览器都在这里，全都复用这台机器上的 Chrome，区别在用哪份登录态</span>
-      </div>
-      <div class="card-body stack">
-        <div class="browser-group-title">
-          <h3>读网页、出图</h3>
-          <span>不带登录态，谁的消息都能用</span>
-        </div>
-        <div class="browser-toggle-list">
-          <div class="browser-toggle-row">
-            <span class="browser-toggle-spacer" aria-hidden="true"></span>
-            <div class="browser-toggle-copy">
-              <div class="browser-toggle-title">
-                <span class="browser-toggle-label">网页渲染</span>
-                <span v-if="dependencyProblem('render')" class="badge warn">没找到 Chrome</span>
-                <span v-else class="badge ok">内置</span>
-                <span v-if="sourceState && !sourceState.sandbox.active" class="badge warn" :title="sourceState.sandbox.reason">未开沙箱</span>
-              </div>
-              <p class="browser-toggle-desc">
-                每次开一个全新的 Chrome，用完就扔。群里发的链接、模型查网页（browser_render）和 HTML/SVG 转图片都有头隐藏运行；没有可用显示环境时直接报错，不退回无头（Termux 除外）。浏览器未安装或启动失败时会明确报错。
-              </p>
-              <div class="browser-toggle-meta">
-                <button type="button" :class="{ warn: dependencyProblem('render') }" @click="dependenciesTarget = 'render'">
-                  运行依赖 {{ renderDependencies.filter((dep) => dep.available).length }}/{{ renderDependencies.length }}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div class="browser-group-title">
-          <h3>登录、点按钮</h3>
-          <span>主人的登录浏览器；都勾上时排在上面的先用。个人浏览器权限在下方单独配置</span>
-        </div>
-        <!-- 一行一项，打勾就是启用（和「上下文」页的勾选列表同一种写法），按优先级从上往下排；
-             两个都启用时才出现「优先用」，排在上面的先用，它用不了时自动换下一个。 -->
-        <div class="browser-toggle-list">
-          <div v-for="(key, index) in orderedKeys" :key="key" class="browser-toggle-row">
-            <input
-              :id="`browser-source-${key}`"
-              type="checkbox"
-              :checked="sourceState?.[key].enabled"
-              :disabled="savingSource || !sourceState"
-              @change="toggleSource(key, ($event.target as HTMLInputElement).checked)"
-            />
-            <div class="browser-toggle-copy">
-              <div class="browser-toggle-title">
-                <label :for="`browser-source-${key}`">{{ sourceMeta[key].title }}</label>
-                <span v-if="enabledCount > 1 && sourceState?.[key].enabled" class="browser-toggle-rank" :title="`优先级 ${index + 1}`">
-                  第 {{ index + 1 }} 优先
-                </span>
-                <span v-if="key === 'box' && handoff" class="badge warn">等你处理</span>
-                <span v-else-if="sourceState && sourceState.active === key" class="badge ok">正在用</span>
-                <span v-else-if="sourceState?.[key].enabled && sourceState[key].usable" class="badge">备用</span>
-                <span v-else-if="sourceState?.[key].enabled" class="badge warn">{{ key === "box" ? "没找到 Chrome" : "等扩展连接" }}</span>
-              </div>
-              <p class="browser-toggle-desc">{{ sourceMeta[key].hint }}</p>
-              <div v-if="sourceState" class="browser-toggle-meta">
-                <button type="button" :class="{ warn: dependencyProblem(key) }" @click="dependenciesTarget = key">
-                  运行依赖 {{ sourceState[key].dependencies.filter((dep) => dep.available).length }}/{{ sourceState[key].dependencies.length }}
-                </button>
-                <button
-                  v-if="enabledCount > 1 && sourceState[key].enabled && index > 0"
-                  type="button"
-                  :disabled="savingSource"
-                  @click="moveSource(index, -1)"
-                >
-                  <ArrowUp :size="13" aria-hidden="true" />
-                  优先用
-                </button>
-                <a v-if="key === 'extension' && sourceState.extension.enabled && !sourceState.extension.detected" href="/api/browser-control/extension.zip" download>
-                  下载扩展
-                </a>
-              </div>
-              <!-- 勾上就是开着，没有启动、停止、「我来操作」这些按钮：进程在机器人要用或你打开这一页时
-                   自动拉起，取消勾选才停。接管和「交还给机器人」在画面底部的状态栏里。 -->
-              <p v-if="key === 'box' && sourceState?.box.enabled && botID && status.last_error" class="browser-toggle-error">
-                最近一次错误：{{ status.last_error }}
-              </p>
-            </div>
-          </div>
-          <!-- 外接 CDP 没有勾选框：配了地址就算有，内置浏览器没在用的时候 browser_* 改接它。 -->
-          <div class="browser-toggle-row">
-            <span class="browser-toggle-spacer" aria-hidden="true"></span>
-            <div class="browser-toggle-copy">
-              <div class="browser-toggle-title">
-                <span class="browser-toggle-label">外接浏览器（CDP）</span>
-                <template v-if="botID">
-                  <span v-if="!externalCDPConfigured" class="badge">没配置</span>
-                  <span v-else-if="sourceState?.active === 'box'" class="badge">内置在用，暂不用它</span>
-                  <span v-else class="badge ok">正在用</span>
-                </template>
-              </div>
-              <p class="browser-toggle-desc">
-                接一个你自己带 --remote-debugging-port 起的浏览器，用它的登录态。只在这台机器人的内置浏览器没在用时顶上。
-              </p>
-              <div class="browser-toggle-meta">
-                <span v-if="externalCDPConfigured" class="mono">{{ agentBrowser?.cdp_url }}</span>
-                <button type="button" @click="openExternalCDPSettings">{{ externalCDPConfigured ? "修改地址" : "配置地址" }}</button>
-              </div>
-            </div>
-          </div>
-          <!-- 个人浏览器权限也没有勾选框：决定主人以外的人能不能让机器人开自己的独立浏览器、截登录页。 -->
-          <div class="browser-toggle-row">
-            <span class="browser-toggle-spacer" aria-hidden="true"></span>
-            <div class="browser-toggle-copy">
-              <div class="browser-toggle-title">
-                <span class="browser-toggle-label">个人浏览器权限</span>
-                <span v-if="botID && agentBrowser" class="badge" :class="{ ok: operationAccessSummary.open }">{{ operationAccessSummary.label }}</span>
-              </div>
-              <p class="browser-toggle-desc">
-                让指定用户在私聊里用各自独立的浏览器登录、操作白名单网站，登录态互不相通，也碰不到主人的浏览器。
-              </p>
-              <div v-if="botID" class="browser-toggle-meta">
-                <button type="button" @click="permissionDialogOpen = true">配置权限</button>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <p v-if="sourceState?.box.enabled && !botID" class="muted" style="margin: 0; font-size: 13px">
-          每台机器人各用一个内置浏览器，登录态互不相通。在顶部选一台机器人，就能看到它的画面、在里面登录。
-        </p>
-      </div>
-    </div>
     <!-- 画面做成一个浏览器窗口：标签、工具栏、画面、状态栏拼成一整块。谁在控制这个浏览器
          是这里最要紧的信息，放在状态栏里一直看得见，交还也在那里点。 -->
-    <div v-if="sourceState?.box.enabled && botID && status.running" class="card browser-live-card">
+    <div v-if="liveShown" class="card browser-live-card">
       <div ref="liveWindow" class="browser-window" :class="{ 'is-takeover': interactive, 'is-handoff': handoff && !status.takeover, 'is-fullscreen': fullscreen }">
         <!-- 标签栏：点哪个画面就切到哪个，只是换着看、不动机器人，不用接管；新建和关闭会改动
              机器人的浏览器，接管之后才能点。 -->
@@ -303,6 +178,16 @@
         </div>
       </div>
     </div>
+    <!-- 主页面只放内置浏览器的画面。画面不在的时候（没选机器人、选的不是内置、还没起来）
+         留一句话说明原因；用哪个浏览器、网页渲染、个人权限这些都收在「更多设置」。 -->
+    <div v-if="sourceState && !liveShown" class="card">
+      <div class="card-body stack">
+        <p class="browser-current-hint">{{ emptyText }}</p>
+        <p v-if="currentChoice === 'box' && botID && status.last_error" class="browser-current-error">
+          最近一次错误：{{ status.last_error }}
+        </p>
+      </div>
+    </div>
 
     <AgentBrowserPanel v-if="permissionDialogOpen && botID" @close="permissionDialogOpen = false" @saved="loadExternalCDP" />
     <ExternalCDPDialog v-if="externalCDPDialogOpen && botID" :profile="botID" @close="externalCDPDialogOpen = false" @saved="onExternalCDPSaved" />
@@ -363,46 +248,101 @@
         </p>
       </div>
     </div>
-    <!-- 开箱即用：默认什么都不用配。其余的（开真窗口、扩展的令牌和网站名单）
-         都收在这里。 -->
+    <!-- 开箱即用：默认什么都不用配。其余的（用哪个浏览器、网页渲染、个人浏览器权限、沙箱、
+         开真窗口、扩展的令牌和网站名单）都收在这里。 -->
     <button class="btn ghost small browser-advanced-toggle" type="button" :aria-expanded="advancedOpen" @click="advancedOpen = !advancedOpen">
       <ChevronDown :size="14" :class="{ 'browser-advanced-open': advancedOpen }" aria-hidden="true" />
       更多设置
     </button>
     <template v-if="advancedOpen">
+      <!-- 默认值就是开箱即用的：内置浏览器、仅沙箱、仅主人、按本机条件选有头无头。这里每项
+           只占一行，长说明放在悬停提示里，不用读完一大段才知道要不要动。 -->
       <div class="card">
-        <div class="card-body stack">
-          <div v-if="sourceState" class="field wide">
-            <label>浏览器沙箱</label>
-            <div class="segmented" role="radiogroup" aria-label="浏览器沙箱">
+        <div class="card-body browser-settings">
+          <!-- 机器人登录、点按钮用哪个浏览器。内置和扩展底下仍是两个全局开关，选一个就只开它；
+               都关着时，这台机器人配过外接 CDP 地址就用 CDP。 -->
+          <div class="browser-setting-row" :title="currentHint">
+            <span class="browser-setting-label">用哪个浏览器</span>
+            <div class="browser-setting-value">
+              <AppSelect
+                class="browser-current-select"
+                aria-label="用哪个浏览器"
+                :model-value="currentChoice"
+                :options="choiceOptions"
+                :disabled="savingSource || !sourceState"
+                @update:model-value="chooseBrowser"
+              />
+              <span v-if="currentBadge" class="badge" :class="currentBadge.tone">{{ currentBadge.label }}</span>
+              <span v-if="currentChoice === 'cdp' && externalCDPConfigured" class="mono muted">{{ agentBrowser?.cdp_url }}</span>
+            </div>
+            <div class="browser-current-actions">
+              <a v-if="currentChoice === 'extension' && sourceState && !sourceState.extension.detected" href="/api/browser-control/extension.zip" download>
+                下载扩展
+              </a>
+              <button v-if="currentChoice === 'cdp'" type="button" @click="openExternalCDPSettings">
+                {{ externalCDPConfigured ? "修改地址" : "配置地址" }}
+              </button>
               <button
-                v-for="option in sandboxOptions"
-                :key="option.mode"
+                v-if="sourceState && (currentChoice === 'box' || currentChoice === 'extension')"
                 type="button"
-                role="radio"
-                :aria-checked="sourceState.sandbox.mode === option.mode"
-                :class="{ active: sourceState.sandbox.mode === option.mode }"
-                :disabled="savingSource"
-                @click="setSandboxMode(option.mode)"
+                :class="{ warn: dependencyProblem(currentChoice) }"
+                @click="dependenciesTarget = currentChoice"
               >
-                {{ option.label }}
+                运行依赖 {{ sourceState[currentChoice].dependencies.filter((dep) => dep.available).length }}/{{ sourceState[currentChoice].dependencies.length }}
               </button>
             </div>
-            <span class="hint">
-              网页渲染、浏览器搜索和内置浏览器这些会打开外部网页的 Chromium 都按这一档；只渲染本地 HTML 的出图保持原样。仅沙箱：沙箱起不来就报错，不降级；自动：沙箱起不来时关掉沙箱重试（以 root 运行时浏览器自动改用 diana 用户启动，沙箱照开）；关闭：始终不用沙箱。不开沙箱时，群里发来的网页一旦利用浏览器漏洞，就不再被沙箱挡住。已在运行的内置浏览器重启后才换档。
-            </span>
-            <span v-if="!sourceState.sandbox.active" class="hint warn-text">当前没有沙箱：{{ sourceState.sandbox.reason }}</span>
           </div>
-          <div v-if="sourceState?.box.enabled && botID" class="field wide">
-            <label class="switch">
-              <input v-model="settings.headful" type="checkbox" :disabled="saving" @change="saveSettings" />
-              <span class="track" aria-hidden="true"></span>
-              <span class="switch-label">开一个真窗口</span>
-            </label>
-            <span class="hint">
-              默认按本机条件自动选；无头也有实时画面。这台机器人的登录态在
-              <code class="mono">{{ status.profile_dir }}</code>。
-            </span>
+          <div v-if="botID" class="browser-setting-row" title="让指定用户在私聊里用各自独立的浏览器登录、操作白名单网站，登录态互不相通，也碰不到主人的浏览器。">
+            <span class="browser-setting-label">谁能用</span>
+            <div class="browser-setting-value">
+              <span v-if="agentBrowser" class="badge" :class="{ ok: operationAccessSummary.open }">{{ operationAccessSummary.label }}</span>
+            </div>
+            <div class="browser-current-actions">
+              <button type="button" @click="permissionDialogOpen = true">配置</button>
+            </div>
+          </div>
+          <div class="browser-setting-row" :title="renderHint">
+            <span class="browser-setting-label">网页渲染</span>
+            <div class="browser-setting-value">
+              <span v-if="dependencyProblem('render')" class="badge warn">没找到 Chrome</span>
+              <span v-else class="badge ok">可用</span>
+              <span class="muted">读链接、出图</span>
+            </div>
+            <div class="browser-current-actions">
+              <button type="button" :class="{ warn: dependencyProblem('render') }" @click="dependenciesTarget = 'render'">
+                运行依赖 {{ renderDependencies.filter((dep) => dep.available).length }}/{{ renderDependencies.length }}
+              </button>
+            </div>
+          </div>
+          <div v-if="sourceState" class="browser-setting-row" :title="sandboxHint">
+            <span class="browser-setting-label">沙箱</span>
+            <div class="browser-setting-value">
+              <div class="segmented" role="radiogroup" aria-label="浏览器沙箱">
+                <button
+                  v-for="option in sandboxOptions"
+                  :key="option.mode"
+                  type="button"
+                  role="radio"
+                  :aria-checked="sourceState.sandbox.mode === option.mode"
+                  :class="{ active: sourceState.sandbox.mode === option.mode }"
+                  :disabled="savingSource"
+                  @click="setSandboxMode(option.mode)"
+                >
+                  {{ option.label }}
+                </button>
+              </div>
+              <span v-if="!sourceState.sandbox.active" class="warn-text" :title="sourceState.sandbox.reason">当前没有沙箱</span>
+              <span v-else-if="!sourceState.guest_outer_sandbox" class="warn-text" :title="guestOuterHint">群友浏览器没有系统沙箱</span>
+            </div>
+          </div>
+          <div v-if="sourceState?.box.enabled && botID" class="browser-setting-row" :title="`默认按本机条件自动选；无头也有实时画面。这台机器人的登录态在 ${status.profile_dir ?? ''}`">
+            <span class="browser-setting-label">真窗口</span>
+            <div class="browser-setting-value">
+              <label class="switch">
+                <input v-model="settings.headful" type="checkbox" :disabled="saving" @change="saveSettings" />
+                <span class="track" aria-hidden="true"></span>
+              </label>
+            </div>
           </div>
         </div>
       </div>
@@ -416,8 +356,9 @@ import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMoun
 import { botScope } from "../lib/bot-scope";
 import { formatTime } from "../lib/format";
 import { navigate as navigateToView } from "../router";
-import { ArrowLeft, ArrowUp, ChevronDown, Globe, Keyboard, Lock, Maximize2, Minimize2, Plus, RotateCw, Search, UserRound, X } from "@lucide/vue";
+import { ArrowLeft, ChevronDown, Globe, Keyboard, Lock, Maximize2, Minimize2, Plus, RotateCw, Search, UserRound, X } from "@lucide/vue";
 import AgentBrowserPanel from "../components/AgentBrowserPanel.vue";
+import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import ExternalCDPDialog from "../components/ExternalCDPDialog.vue";
 import Modal from "../components/Modal.vue";
 import PluginDependencyList from "../components/PluginDependencyList.vue";
@@ -460,21 +401,26 @@ interface LiveFrameMeta {
 }
 
 type SourceKey = Exclude<BrowserSource, "off">;
-const sourceKeys: SourceKey[] = ["box", "extension"];
-const sourceMeta: Record<SourceKey, { label: string; short: string; title: string; hint: string }> = {
+const sourceMeta: Record<SourceKey, { label: string; title: string; desc: string; hint: string }> = {
   box: {
     label: "Diana 内置",
-    short: "内置浏览器",
     title: "Diana 内置浏览器",
+    desc: "独立登录态，可看画面、随时接管",
     hint: "用这台机器上的 Chrome 单独开一个，不碰你日常浏览器的登录态；每台机器人一份，你能看画面、随时接管。"
   },
   extension: {
     label: "我自己的 Chrome",
-    short: "你的 Chrome",
     title: "我自己的 Chrome",
+    desc: "装扩展，用你日常的登录态",
     hint: "装一个扩展，机器人用你日常 Chrome 的登录态，只能碰你允许的网站。"
   }
 };
+const sandboxHint =
+  "网页渲染、浏览器搜索和内置浏览器这些会打开外部网页的 Chromium 都按这一档。仅沙箱：沙箱起不来就报错，不降级（推荐）；自动：沙箱起不来时关掉沙箱重试；关闭：始终不用沙箱，群里发来的网页一旦利用浏览器漏洞就不再被挡住。已在运行的内置浏览器重启后才换档。";
+const guestOuterHint =
+  "macOS 上群友和个人浏览器整个关在系统沙箱里：读不到家目录和 Diana 的数据，只能连只放行公网的代理。这台机器的系统还没有这一层，群友浏览器只靠 Chrome 自带的沙箱和代理。";
+const renderHint =
+  "每次开一个全新的 Chrome，用完就扔。群里发的链接、模型查网页（browser_render）和 HTML/SVG 转图片都有头隐藏运行；没有可用显示环境时直接报错，不退回无头（Termux 除外）。浏览器未安装或启动失败时会明确报错。";
 // null 表示还没读到：读到之前不显示任何一边的配置。
 const sourceState = ref<BrowserSourceState | null>(null);
 const savingSource = ref(false);
@@ -840,21 +786,88 @@ function setSandboxMode(mode: BrowserSandboxMode): void {
   void patchSource({ sandbox: mode });
 }
 
-// 打勾只管启用，不动顺序；顺序用「优先用」调。
-function toggleSource(key: SourceKey, checked: boolean): void {
-  void patchSource(key === "box" ? { box_enabled: checked } : { extension_enabled: checked });
-}
+// 「当前浏览器」下拉的四个选项。内置和扩展是两个全局开关，选一个就只开它、排到第一位；
+// 都关着时，这台机器人配过外接 CDP 地址就用 CDP，否则机器人不能登录、点按钮。
+type BrowserChoice = SourceKey | "cdp" | "off";
 
-// 按优先级排的行；还没读到时按默认顺序。
-const orderedKeys = computed<SourceKey[]>(() => sourceState.value?.order ?? sourceKeys);
-const enabledCount = computed(() => sourceKeys.filter((key) => sourceState.value?.[key].enabled).length);
+const currentChoice = computed<BrowserChoice>(() => {
+  if (preferred.value) return preferred.value;
+  return botID && externalCDPConfigured.value ? "cdp" : "off";
+});
 
-function moveSource(index: number, delta: -1 | 1): void {
-  const order = [...orderedKeys.value];
-  const target = index + delta;
-  if (target < 0 || target >= order.length) return;
-  [order[index], order[target]] = [order[target], order[index]];
-  void patchSource({ order });
+const choiceOptions = computed<AppSelectOption[]>(() => {
+  const options: AppSelectOption[] = [
+    { value: "box", label: sourceMeta.box.title, hint: sourceMeta.box.desc },
+    { value: "extension", label: sourceMeta.extension.title, hint: sourceMeta.extension.desc }
+  ];
+  if (botID) options.push({ value: "cdp", label: "外接浏览器（CDP）", hint: "接你自己带调试端口起的浏览器" });
+  // 配了外接地址时两个开关都关就是用 CDP，「不用」名不副实，不给这一项。
+  if (!(botID && externalCDPConfigured.value)) options.push({ value: "off", label: "不用", hint: "机器人不登录、不点按钮" });
+  return options;
+});
+
+const currentHint = computed(() => {
+  switch (currentChoice.value) {
+    case "box":
+    case "extension":
+      return sourceMeta[currentChoice.value].hint;
+    case "cdp":
+      return "接一个你自己带 --remote-debugging-port 起的浏览器，用它的登录态。";
+    default:
+      return "机器人不能登录网站、点按钮；读网页、出图不受影响。";
+  }
+});
+
+const currentBadge = computed<{ label: string; tone: string } | null>(() => {
+  const state = sourceState.value;
+  if (!state) return null;
+  switch (currentChoice.value) {
+    case "box":
+      if (handoff.value) return { label: "等你处理", tone: "warn" };
+      if (state.active === "box") return { label: "正在用", tone: "ok" };
+      return { label: "没找到 Chrome", tone: "warn" };
+    case "extension":
+      if (state.active === "extension") return { label: "正在用", tone: "ok" };
+      return { label: "等扩展连接", tone: "warn" };
+    case "cdp":
+      return externalCDPConfigured.value ? { label: "正在用", tone: "ok" } : { label: "没配置", tone: "warn" };
+    default:
+      return { label: "关着", tone: "" };
+  }
+});
+
+// 画面那块的显示条件，模板里实时画面卡片和空状态都看它。
+const liveShown = computed(() => Boolean(sourceState.value?.box.enabled && botID && status.running));
+
+const emptyText = computed(() => {
+  if (currentChoice.value !== "box") {
+    const label = choiceOptions.value.find((option) => option.value === currentChoice.value)?.label ?? "";
+    return currentChoice.value === "off"
+      ? "机器人现在不用浏览器登录、点按钮，这里没有画面。要打开内置浏览器，在下方「更多设置」里改。"
+      : `机器人现在用「${label}」，这里没有画面。要换回内置浏览器，在下方「更多设置」里改。`;
+  }
+  if (!botID) return "每台机器人各用一个内置浏览器，登录态互不相通。在顶部选一台机器人，就能看到它的画面、在里面登录。";
+  if (currentBadge.value?.label === "没找到 Chrome") return "没找到 Chrome，内置浏览器起不来。在下方「更多设置」里看运行依赖。";
+  return status.last_error ? "内置浏览器没起来。" : "内置浏览器正在启动……";
+});
+
+function chooseBrowser(value: string): void {
+  if (value === currentChoice.value) return;
+  switch (value) {
+    case "box":
+      void patchSource({ box_enabled: true, extension_enabled: false, order: ["box", "extension"] });
+      break;
+    case "extension":
+      void patchSource({ box_enabled: false, extension_enabled: true, order: ["extension", "box"] });
+      break;
+    case "cdp":
+      void patchSource({ box_enabled: false, extension_enabled: false });
+      if (!externalCDPConfigured.value) openExternalCDPSettings();
+      break;
+    case "off":
+      void patchSource({ box_enabled: false, extension_enabled: false });
+      break;
+  }
 }
 
 async function refresh(): Promise<void> {
@@ -1437,134 +1450,73 @@ onBeforeUnmount(() => {
   white-space: nowrap;
 }
 
-.browser-toggle-list {
+/* 更多设置：每项一行，名称一列对齐，操作靠右。 */
+.browser-settings {
   display: flex;
   flex-direction: column;
 }
 
-/* 两组之间靠小标题分开：读网页、出图 / 登录、点按钮。 */
-.browser-group-title {
-  display: flex;
-  align-items: baseline;
-  flex-wrap: wrap;
-  gap: 4px 10px;
-  padding-bottom: 6px;
-  border-bottom: 1px solid var(--border);
-}
-
-.browser-group-title:not(:first-child) {
-  margin-top: 10px;
-}
-
-.browser-group-title h3 {
-  margin: 0;
-  font-size: 13px;
-  font-weight: 600;
-}
-
-.browser-group-title span {
-  font-size: 12.5px;
-  color: var(--muted);
-}
-
-/* 没有勾选框的行（外接 CDP）用它占住勾选框那一列，标题照样对齐。 */
-.browser-toggle-spacer {
-  width: 16px;
-}
-
-.browser-toggle-label {
-  font-weight: 600;
-}
-
-.browser-inline-select {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  color: var(--muted);
-  white-space: nowrap;
-}
-
-/* 这一行都是小字链接，下拉跟着缩小，样式仍是全站统一的 AppSelect。 */
-.browser-inline-select :deep(.app-select-trigger) {
-  padding: 3px 10px;
-  font-size: 12.5px;
-  color: var(--text);
-}
-
-/* 一行一项：勾选框在行首，和标题第一行对齐；右边是标题、说明、小链接。 */
-.browser-toggle-row {
+.browser-setting-row {
   display: grid;
-  grid-template-columns: 18px minmax(0, 1fr);
-  align-items: start;
-  gap: 10px;
-  padding: 14px 0;
+  grid-template-columns: 96px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 8px 12px;
+  min-height: 44px;
+  padding: 6px 0;
   border-top: 1px solid var(--border);
 }
 
-.browser-toggle-row:first-child {
+.browser-setting-row:first-child {
   border-top: 0;
-  padding-top: 0;
 }
 
-.browser-toggle-row:last-child {
-  padding-bottom: 0;
-}
-
-.browser-toggle-row > input[type="checkbox"] {
-  width: 16px;
-  height: 16px;
-  margin: 4px 0 0;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.browser-toggle-title label {
+.browser-setting-label {
+  font-size: 13.5px;
   font-weight: 600;
-  cursor: pointer;
 }
 
-.browser-toggle-copy {
-  flex: 1;
-  min-width: 0;
+.browser-setting-value {
   display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.browser-toggle-title {
-  display: flex;
-  align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
-  min-height: 24px;
-  font-size: 14px;
+  align-items: center;
+  gap: 6px 10px;
+  min-width: 0;
+  font-size: 12.5px;
 }
 
-.browser-toggle-rank {
-  font-size: 12px;
-  color: var(--muted);
+@media (max-width: 640px) {
+  .browser-setting-row {
+    grid-template-columns: 72px minmax(0, 1fr);
+  }
+
+  .browser-setting-row > .browser-current-actions {
+    grid-column: 2;
+    margin-left: 0;
+  }
 }
 
-.browser-toggle-desc {
-  margin: 0;
-  font-size: 13px;
-  line-height: 1.55;
-  color: var(--muted);
+/* AppSelect 默认占满整行；这里和名称、状态排在一行，给个固定宽度。 */
+.browser-current-select {
+  width: 220px;
+  max-width: 100%;
 }
 
-.browser-toggle-meta {
+.browser-current-select :deep(.app-select-trigger) {
+  padding: 6px 12px;
+  font-size: 13.5px;
+}
+
+.browser-current-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 4px 14px;
+  margin-left: auto;
   font-size: 12.5px;
 }
 
-.browser-toggle-meta button,
-.browser-toggle-meta a {
-  display: inline-flex;
-  align-items: center;
-  gap: 3px;
+.browser-current-actions button,
+.browser-current-actions a {
   padding: 0;
   border: 0;
   background: none;
@@ -1574,17 +1526,19 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
-.browser-toggle-meta button.warn {
+.browser-current-actions button.warn {
   color: var(--warn);
 }
 
-.browser-toggle-meta button:disabled {
-  opacity: 0.5;
-  cursor: default;
+.browser-current-hint {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--muted);
 }
 
-.browser-toggle-error {
-  margin: 2px 0 0;
+.browser-current-error {
+  margin: 0;
   font-size: 12.5px;
   color: var(--warn);
 }

@@ -5161,6 +5161,8 @@ export interface BrowserSourceState {
   box: BrowserSourceSwitch;
   extension: BrowserSourceSwitch;
   sandbox: BrowserSandboxStatus;
+  /** 群友和个人浏览器有没有外层系统沙箱（目前只有 macOS 有）。 */
+  guest_outer_sandbox: boolean;
 }
 
 export function getBrowserSource(): Promise<BrowserSourceState> {

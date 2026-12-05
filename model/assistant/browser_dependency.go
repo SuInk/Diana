@@ -10,6 +10,8 @@ import (
 	"strings"
 	"sync"
 
+	"golang.org/x/sync/singleflight"
+
 	"github.com/SuInk/diana/internal/termux"
 	"github.com/SuInk/diana/model/agent"
 )
@@ -21,6 +23,9 @@ import (
 var (
 	browserDepsMu    sync.RWMutex
 	browserDepsCache []ResolverDependency
+	// browserDepsFlight 让缓存还空时同时到的几个请求（浏览器页一打开，来源状态和插件
+	// 依赖两个接口就是同时到）共用一次探测：探测要真起两次 Chrome，生产上一次 5 秒。
+	browserDepsFlight singleflight.Group
 )
 
 const browserDependencyName = "browser-renderer"
@@ -35,7 +40,7 @@ const (
 	BrowserRendererDependencyID = "core.browser-renderer"
 )
 
-// BrowserDependencies 返回缓存的浏览器探测结果。
+// BrowserDependencies 返回缓存的浏览器探测结果；缓存还空时探测一次，并发的调用共用这一次。
 func BrowserDependencies() []ResolverDependency {
 	browserDepsMu.RLock()
 	if browserDepsCache != nil {
@@ -44,18 +49,30 @@ func BrowserDependencies() []ResolverDependency {
 		return out
 	}
 	browserDepsMu.RUnlock()
-	return RefreshBrowserDependencies()
+	deps, _, _ := browserDepsFlight.Do("probe", func() (any, error) {
+		return RefreshBrowserDependencies(), nil
+	})
+	return cloneResolverDependencies(deps.([]ResolverDependency))
+}
+
+// WarmBrowserDependencies 在后台先探测一次，让第一次打开浏览器页或插件页时直接读缓存，
+// 不用现场等 Chrome 起两回。已经有缓存时什么都不做。
+func WarmBrowserDependencies() {
+	go BrowserDependencies()
 }
 
 // RefreshBrowserDependencies 重新探测浏览器。用户装完浏览器之后不必重启，
 // 在设置页点一下刷新就能看到最新状态。
 func RefreshBrowserDependencies() []ResolverDependency {
-	deps := probeBrowserDependencies()
+	deps := browserDependencyProbe()
 	browserDepsMu.Lock()
 	browserDepsCache = cloneResolverDependencies(deps)
 	browserDepsMu.Unlock()
 	return deps
 }
+
+// browserDependencyProbe 只在测试里换成假的，免得真去起 Chrome。
+var browserDependencyProbe = probeBrowserDependencies
 
 func probeBrowserDependencies() []ResolverDependency {
 	status := agent.ProbeRenderBrowserRendering(context.Background(), "")
