@@ -54,7 +54,7 @@ func (r *Runtime) isSlashControlCommand(event MessageEvent, fallbackText string)
 }
 
 // isIgnoredSlashCommand 报告这条消息是不是应当静默忽略的已注册斜杠指令（例如群聊里未点名本机的
-// 单独 /new、/status，发给其它机器人的 /cmd@other_bot，或关掉「理会普通成员的斜杠指令」后普通成员
+// 单独 /new、/status，发给其它机器人的 /cmd@other_bot，或关掉「响应普通成员的指令」后普通成员
 // 发的指令）：不执行、不回权限提示、不进上下文或主动接话。
 func (r *Runtime) isIgnoredSlashCommand(event MessageEvent, fallbackText string) bool {
 	if r == nil || event.Outbound || event.selfSent || r.isSelfMessage(event) {
@@ -77,14 +77,14 @@ func (r *Runtime) isIgnoredSlashCommand(event MessageEvent, fallbackText string)
 	if !addressedSelf {
 		return true
 	}
-	return r.ignoresMemberSlashCommand(event)
+	return r.ignoresMemberCommand(event)
 }
 
-// ignoresMemberSlashCommand 报告这条点名本机的斜杠指令是不是该当没看见：关掉「理会普通成员
-// 的斜杠指令」后，普通成员发的一律不理——回一句权限不足就等于承认自己是机器人。
-func (r *Runtime) ignoresMemberSlashCommand(event MessageEvent) bool {
+// ignoresMemberCommand 报告这条指令是不是该当没看见：关掉「响应普通成员的指令」后，普通
+// 成员发的斜杠指令、/bind、#diana 一律不理——回一句权限不足就等于承认自己是机器人。
+func (r *Runtime) ignoresMemberCommand(event MessageEvent) bool {
 	cfg := r.effectiveConfigForEvent(event)
-	return !memberSlashCommandsEnabled(cfg) && !cfg.IsManagerEvent(event)
+	return !memberCommandsEnabled(cfg) && !cfg.IsManagerEvent(event)
 }
 
 func (r *Runtime) inspectSlashControlCommand(event MessageEvent, fallbackText string) (parsed parsedSlashCommand, addressedSelf bool, isRegistered bool) {
@@ -330,7 +330,7 @@ func (r *Runtime) handleSlashControlCommand(ctx context.Context, event MessageEv
 	if !ok || parsed.name == "bind" {
 		return "", false
 	}
-	if r.ignoresMemberSlashCommand(event) {
+	if r.ignoresMemberCommand(event) {
 		return "", true
 	}
 	if !r.claimControlMessageID(sessionKey(event), event.MessageID) {
@@ -453,9 +453,9 @@ func renderSlashHelp() string {
 	}, "\n")
 }
 
-// memberSlashCommandsEnabled 报告理不理普通成员发的斜杠指令；未配置时默认开启。
-func memberSlashCommandsEnabled(cfg BotConfig) bool {
-	return boolValue(cfg.MemberSlashCommandsEnabled, true)
+// memberCommandsEnabled 报告理不理普通成员发的指令；未配置时默认开启。
+func memberCommandsEnabled(cfg BotConfig) bool {
+	return boolValue(cfg.MemberCommandsEnabled, true)
 }
 
 // configuredChatModelLabel 返回「配置名 / 模型 ID」，给主人和管理员看。

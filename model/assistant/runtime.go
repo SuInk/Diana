@@ -1968,8 +1968,8 @@ func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
 	if groupCfg.RecallReplyAutoDeleteEnabled != nil {
 		cfg.RecallReplyAutoDeleteEnabled = copyBoolPointer(groupCfg.RecallReplyAutoDeleteEnabled)
 	}
-	if groupCfg.MemberSlashCommandsEnabled != nil {
-		cfg.MemberSlashCommandsEnabled = copyBoolPointer(groupCfg.MemberSlashCommandsEnabled)
+	if groupCfg.MemberCommandsEnabled != nil {
+		cfg.MemberCommandsEnabled = copyBoolPointer(groupCfg.MemberCommandsEnabled)
 	}
 	overrideIfSet(&cfg.RecallReplyTTLSeconds, groupCfg.RecallReplyTTLSeconds)
 	if groupCfg.ReplyAccountSafetyAuditEnabled != nil {

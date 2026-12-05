@@ -84,10 +84,13 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 		codeArg = arg
 	}
 	cfg := r.effectiveConfigForEvent(event)
+	// 关掉「响应普通成员的指令」后普通成员的 /bind 也当没看见，只消费掉、不回话、不进上下文。
+	ignored := !r.isSelfMessage(event) && r.ignoresMemberCommand(event)
 	if event.Kind == EventKindGroup {
 		revoked := codeArg != "" && r.revokeIdentityBindCode(codeArg)
-		// 群里未显式指向本机（单独发 /bind）或机器人在该群关闭时静默忽略，不进上下文；但泄露的验证码照常作废。
-		if !addressedSelf || !r.admitsGroupScope(cfg, event) {
+		// 群里未显式指向本机（单独发 /bind）、机器人在该群关闭或不理普通成员指令时静默忽略，
+		// 不进上下文；但泄露的验证码照常作废。
+		if !addressedSelf || !r.admitsGroupScope(cfg, event) || ignored {
 			return true
 		}
 		reply := "账号绑定只能在私聊里进行：请私聊我发「/bind」。"
@@ -97,7 +100,7 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 		r.replyIdentityBind(ctx, event, "群里不发绑定验证码", reply)
 		return true
 	}
-	if !addressedSelf {
+	if !addressedSelf || ignored {
 		return true
 	}
 	if cfg.PrivateAdmission.WithDefaults().Mode == PrivateAdmissionDisabled {

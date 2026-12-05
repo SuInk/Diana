@@ -53,17 +53,26 @@ func (r *Runtime) pluginOverridesForEvent(event MessageEvent) map[string]bool {
 		}
 		out[webSearchPluginID] = !search.Disabled
 	}
-	groupCfg, ok := r.groupConfigForEvent(event)
-	if !ok || len(groupCfg.PluginOverrides) == 0 {
-		return out
-	}
-	for id, enabled := range groupCfg.PluginOverrides {
-		id = strings.TrimSpace(id)
-		// 联网搜索按机器人配置，群里存过的旧开关不再生效。
-		if id == "" || id == webSearchPluginID {
-			continue
+	if groupCfg, ok := r.groupConfigForEvent(event); ok {
+		for id, enabled := range groupCfg.PluginOverrides {
+			id = strings.TrimSpace(id)
+			// 联网搜索按机器人配置，群里存过的旧开关不再生效。
+			if id == "" || id == webSearchPluginID {
+				continue
+			}
+			if out == nil {
+				out = map[string]bool{}
+			}
+			out[id] = enabled
 		}
-		out[id] = enabled
+	}
+	// 关掉「响应普通成员的指令」时，#diana 口令对普通成员按插件关闭算：不叫醒、不回卡片，
+	// 这条消息照常当普通聊天走。放在开关聚合点上，唤醒判断、状态卡片和插件链路一起生效。
+	if strings.TrimSpace(event.UserID) != "" && r.ignoresMemberCommand(event) {
+		if out == nil {
+			out = map[string]bool{}
+		}
+		out[statusCommandPluginID] = false
 	}
 	return out
 }

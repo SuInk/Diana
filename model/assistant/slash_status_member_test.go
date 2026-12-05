@@ -16,13 +16,13 @@ import (
 func newSlashStatusMemberRuntime(t *testing.T, botEnabled, groupEnabled *bool) *Runtime {
 	t.Helper()
 	cfg := BotConfig{
-		ID:                         "onebot-diana",
-		Platform:                   PlatformOneBotV11,
-		Enabled:                    true,
-		BotAccount:                 "10000",
-		OwnerID:                    "10001",
-		AdminIDs:                   []string{"10002"},
-		MemberSlashCommandsEnabled: botEnabled,
+		ID:                    "onebot-diana",
+		Platform:              PlatformOneBotV11,
+		Enabled:               true,
+		BotAccount:            "10000",
+		OwnerID:               "10001",
+		AdminIDs:              []string{"10002"},
+		MemberCommandsEnabled: botEnabled,
 		ModelRoles: map[string]ModelRole{
 			llm.GroupChat: {ProfileID: "secret-prof", Model: "k3"},
 		},
@@ -38,14 +38,14 @@ func newSlashStatusMemberRuntime(t *testing.T, botEnabled, groupEnabled *bool) *
 			MaxContextTokens:    128000,
 		},
 	}}}}
-	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), llmStore, nil, nil, nil)
+	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(NewStatusCommandPlugin()), llmStore, nil, nil, nil)
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
 	store := &testWritableGroupConfigStore{}
 	if _, err := store.SaveGroupConfig(GroupConfig{
-		GroupID:                    "20000",
-		Enabled:                    true,
-		EnabledSet:                 true,
-		MemberSlashCommandsEnabled: groupEnabled,
+		GroupID:               "20000",
+		Enabled:               true,
+		EnabledSet:            true,
+		MemberCommandsEnabled: groupEnabled,
 	}, cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -174,5 +174,41 @@ func TestMemberSlashCommandsDisabledIgnoredThroughHandleEvent(t *testing.T) {
 	}
 	if rt.isIgnoredSlashCommand(groupSlashEvent("10002", "/status"), "") {
 		t.Fatal("admin /status must not be ignored")
+	}
+}
+
+// #diana 口令跟着同一个开关走：关掉后对普通成员按插件关闭算，主人和管理员照旧能用。
+func TestMemberCommandsDisabledTurnsOffStatusPhraseForMembers(t *testing.T) {
+	disabled := false
+	for _, tt := range []struct {
+		name       string
+		bot        *bool
+		memberSees bool
+	}{
+		{name: "default on", memberSees: true},
+		{name: "off", bot: &disabled, memberSees: false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			rt := newSlashStatusMemberRuntime(t, tt.bot, nil)
+			phrase := func(userID string) MessageEvent {
+				ev := groupSlashEvent(userID, "#diana")
+				ev.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "#diana"}}}
+				return ev
+			}
+			if got := rt.statusCommandActive(phrase("30000"), "#diana"); got != tt.memberSees {
+				t.Fatalf("member #diana active=%v, want %v", got, tt.memberSees)
+			}
+			if got := rt.shouldHandlePlugin(phrase("30000"), "#diana"); got != tt.memberSees {
+				t.Fatalf("member #diana wakes bot=%v, want %v", got, tt.memberSees)
+			}
+			if reply, handled := rt.replyStatusCommand(context.Background(), phrase("30000"), "#diana"); handled != tt.memberSees || (handled && !strings.Contains(reply, "Diana 状态")) {
+				t.Fatalf("member #diana reply=%q handled=%v", reply, handled)
+			}
+			for _, manager := range []string{"10001", "10002"} {
+				if !rt.statusCommandActive(phrase(manager), "#diana") {
+					t.Fatalf("manager %s should always be able to use #diana", manager)
+				}
+			}
+		})
 	}
 }
