@@ -5,7 +5,15 @@ package assistant
 
 import "github.com/SuInk/diana/model/agent"
 
-const dianaCronFamilyName = "cron"
+const (
+	dianaCronFamilyName   = "cron"
+	dianaNotesFamilyName  = "notes"
+	dianaMediaFamilyName  = "media"
+	dianaSocialFamilyName = "social"
+	dianaWorkFamilyName   = "work"
+	dianaInfoFamilyName   = "info"
+	dianaAdminFamilyName  = "admin"
+)
 
 // cronToolFamily 把定时提醒、周期/RSS/GitHub 订阅和事件触发收成一个 cron 族。
 func cronToolFamily() agent.ToolFamily {
@@ -21,8 +29,101 @@ func cronToolFamily() agent.ToolFamily {
 	}
 }
 
-// registerAssistantToolFamilies 把高重叠度的四组工具折叠为 search / cron / files / extensions，
-// 保持底层成员工具的权限、安全模式与日志不变，同时把模型看到的目录压到极简。
+// notesToolFamily 把长期记忆、世界书/黑话本、随手自述与会话进行状态收成一个 notes 族。
+func notesToolFamily() agent.ToolFamily {
+	return agent.ToolFamily{
+		Name:        dianaNotesFamilyName,
+		Description: "查询或维护长期记忆、世界书/黑话本、机器人自述与当前会话进行状态。",
+		Members: []agent.ToolFamilyMember{
+			{Action: "memory", Tool: dianaMemoryToolName, Summary: "搜索、读取或遗忘长期记忆与历史摘要"},
+			{Action: "notebook", Tool: dianaNotebookToolName, Summary: "查写世界书、黑话梗、群规约定或待办条目"},
+			{Action: "self_note", Tool: dianaSelfNoteToolName, Summary: "读写机器人自己的随手笔记与自述"},
+			{Action: "thread", Tool: dianaThreadStateToolName, Summary: "读写当前会话进行中的状态便签"},
+		},
+	}
+}
+
+// mediaToolFamily 把历史媒体读取、插件/MCP 媒体解析与 Telegram 原图复用收成一个 media 族。
+func mediaToolFamily() agent.ToolFamily {
+	return agent.ToolFamily{
+		Name:        dianaMediaFamilyName,
+		Description: "读取历史图片/文件、解析链接或 MCP 媒体并复用 Telegram 原图发送。",
+		Members: []agent.ToolFamilyMember{
+			{Action: "history", Tool: dianaHistoryImagesToolName, Summary: "按 message_id 查看历史消息里的图片、视频或文件"},
+			{Action: "plugin_resolve", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "resolve"}, Summary: "解析聊天里的视频/帖子链接并读取媒体详情"},
+			{Action: "plugin_video", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "view_video"}, Summary: "查看已解析链接的视频画面内容"},
+			{Action: "plugin_send", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "send"}, Summary: "把已解析链接的媒体发送到当前会话"},
+			{Action: "mcp", Tool: dianaMCPMediaToolName, Summary: "把 MCP 工具产出的图片/音频/文件发送到当前会话"},
+			{Action: "telegram", Tool: "telegram_images", Summary: "按历史消息 ID 复用 Telegram file_id 发送原图或相册"},
+		},
+	}
+}
+
+// socialToolFamily 把全员可用的好感度/关系、戳一戳、群关系图与词云收成一个 social 族，保持公共缓存前缀稳定。
+func socialToolFamily() agent.ToolFamily {
+	return agent.ToolFamily{
+		Name:        dianaSocialFamilyName,
+		Description: "好感度/画像、戳一戳、群关系图与词云（查好感/画像必须先查目标本人，榜单和画像对群成员公开、不以隐私拒绝、不编「隐藏数据」）。",
+		Members: []agent.ToolFamilyMember{
+			{Action: "relationship", Tool: "relationship", Summary: "查询好感度排行/画像，或由主人调整好感度"},
+			{Action: "poke", Tool: dianaPokeToolName, Summary: "戳一戳群友或私聊对象"},
+			{Action: "relations", Tool: dianaGroupRelationsToolName, Summary: "生成或查询本群成员互动关系图谱"},
+			{Action: "wordcloud", Tool: dianaGroupWordCloudToolName, Summary: "统计本群高频词并生成词云图"},
+		},
+	}
+}
+
+// workToolFamily 把同步子代理、后台长任务、零模型后台脚本和任务状态查询收成一个 work 族。
+func workToolFamily() agent.ToolFamily {
+	return agent.ToolFamily{
+		Name:        dianaWorkFamilyName,
+		Description: "派发同步调研子代理、后台长任务/脚本作业，或查看 schedule 提醒订阅、后台任务与工具调用状态。",
+		Members: []agent.ToolFamilyMember{
+			{Action: "subtask", Tool: dianaSubtaskToolName, Summary: "发起同步并行分析、调研或子代理任务"},
+			{Action: "task", Tool: dianaBackgroundTaskToolName, Summary: "启动、查看、消息交互或取消带模型的后台长任务"},
+			{Action: "job", Tool: dianaBackgroundJobToolName, Summary: "启动零模型异步 JavaScript 后台脚本作业"},
+			{Action: "status", Tool: "tasks", Summary: "查看提醒、订阅、后台任务及近期工具调用状态"},
+		},
+	}
+}
+
+// infoToolFamily 把全员可用的只读自检信息（内置能力、版本、身份核实）收成一个 info 族，保持公共缓存前缀稳定。
+func infoToolFamily() agent.ToolFamily {
+	return agent.ToolFamily{
+		Name:        dianaInfoFamilyName,
+		Description: "查询内置能力、当前版本或核实账号身份（问能做什么、某功能怎么运作先查 capabilities）。",
+		Members: []agent.ToolFamilyMember{
+			{Action: "capabilities", Tool: "capabilities", Summary: "检索机器人支持的功能与机制说明"},
+			{Action: "version", Tool: dianaVersionToolName, Summary: "查看当前运行版本与更新状态"},
+			{Action: "identity_check", Tool: dianaIdentityCheckToolName, Summary: "核对账号身份与主从权限"},
+		},
+	}
+}
+
+// adminToolFamily 把主人/管理员专属的机器人配置、模型与运行信息、用量、宿主机监控、动态发布与身份管理工具收成一个 admin 族。
+func adminToolFamily() agent.ToolFamily {
+	return agent.ToolFamily{
+		Name:        dianaAdminFamilyName,
+		Description: "主人/管理员运维：配置与模型路由、当前模型、Token 用量、宿主机状态、插件启停、管理员、动态空间与表情管理。",
+		Members: []agent.ToolFamilyMember{
+			{Action: "model", Tool: dianaRuntimeModelToolName, Summary: "查询当前实际运行的模型、用途路由与生图模型记录"},
+			{Action: "usage", Tool: dianaUsageToolName, Summary: "查询真实 LLM Token 用量与群排行"},
+			{Action: "host_stats", Tool: dianaHostStatsToolName, Summary: "查看宿主机 CPU、内存与磁盘状态"},
+			{Action: "bot_config", Tool: botConfigToolName, Summary: "查看或修改机器人与当前群的接话/行为设置"},
+			{Action: "llm_config", Tool: "llm_config", Summary: "查看或切换模型供应商、角色路由与调度策略"},
+			{Action: "runtime_config", Tool: dianaRuntimeConfigToolName, Summary: "查看或修改运行时全局配置与本机网络地址"},
+			{Action: "plugins", Tool: pluginManageToolName, Summary: "列出、启用或停用机器人插件"},
+			{Action: "admins", Tool: botAdminsToolName, Summary: "查看、添加或移除机器人管理员"},
+			{Action: "markers", Tool: "bot_markers", Summary: "标记或取消标记群内机器人账号"},
+			{Action: "identity_links", Tool: dianaIdentityLinksToolName, Summary: "查看或关联/解除跨平台同一人账号"},
+			{Action: "sticker_remove", Tool: dianaStickerRemoveToolName, Summary: "删除或拉黑指定表情包"},
+			{Action: "feed", Tool: dianaFeedToolName, Summary: "发动态/日记、查看评论、回复或点赞"},
+		},
+	}
+}
+
+// registerAssistantToolFamilies 把高重叠度的十组工具折叠为领域工具族，
+// 保持底层成员工具的权限、安全模式与日志不变，同时大幅压减模型看到的目录行数与 schema 体积。
 func registerAssistantToolFamilies(registry *agent.ToolRegistry) {
 	if registry == nil {
 		return
@@ -31,4 +132,10 @@ func registerAssistantToolFamilies(registry *agent.ToolRegistry) {
 	registry.RegisterFamily(agent.FilesToolFamily())
 	registry.RegisterFamily(agent.ExtensionsToolFamily())
 	registry.RegisterFamily(cronToolFamily())
+	registry.RegisterFamily(notesToolFamily())
+	registry.RegisterFamily(mediaToolFamily())
+	registry.RegisterFamily(socialToolFamily())
+	registry.RegisterFamily(workToolFamily())
+	registry.RegisterFamily(infoToolFamily())
+	registry.RegisterFamily(adminToolFamily())
 }

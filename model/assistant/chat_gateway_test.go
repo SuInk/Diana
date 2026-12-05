@@ -667,7 +667,7 @@ func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
 	cfg.ReplySplitRules = []string{}
 
 	relTool := &chatGatewayStubTool{name: "relationship", output: "当前好感度 66"}
-	histTool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "历史记录"}
+	histTool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "昨天大家聊了部署"}
 	memTool := &chatGatewayStubTool{name: "memory", output: "理发师是 7 号"}
 	rareTool := &chatGatewayStubTool{name: "demo_rare_action", output: "rare"}
 	fullRegistry := agent.NewToolRegistry(relTool, histTool, memTool, rareTool)
@@ -675,34 +675,36 @@ func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
 	provider := &chatGatewayScriptProvider{
 		handler: func(_ context.Context, callIdx int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 			if purpose == PurposeChatGatewayWorker {
-				t.Fatalf("direct relationship tool should not invoke background worker")
+				t.Fatalf("direct chat_history tool should not invoke background worker")
 			}
-			// 验证直连工具已固定暴露，冷门工具未暴露。
+			// 验证极简主模型只直接暴露 search / chat_history + use_tool + send（共 4 个），其余留在后台代理。
 			names := map[string]bool{}
 			for _, td := range req.Tools {
 				names[td.Name] = true
 			}
-			for _, want := range []string{chatGatewayToolName, agent.FinalizeToolName, "relationship", dianaChatHistoryToolName, "memory"} {
+			for _, want := range []string{chatGatewayToolName, agent.FinalizeToolName, dianaChatHistoryToolName} {
 				if !names[want] {
 					t.Fatalf("expected direct tool %q in primary tools: %#v", want, names)
 				}
 			}
-			if names["demo_rare_action"] {
-				t.Fatalf("unexpected rare tool exposed directly: %#v", names)
+			for _, hidden := range []string{"relationship", "memory", "demo_rare_action"} {
+				if names[hidden] {
+					t.Fatalf("unexpected non-core tool %q exposed directly: %#v", hidden, names)
+				}
 			}
 			if callIdx == 0 {
 				return &llm.GenerateResponse{
 					Model: "k3",
 					ToolCalls: []llm.ToolCall{{
-						ID:        "rel-1",
-						Name:      "relationship",
-						Arguments: map[string]any{"operation": "get"},
+						ID:        "hist-1",
+						Name:      dianaChatHistoryToolName,
+						Arguments: map[string]any{"query": "部署"},
 					}},
 				}, nil
 			}
 			return &llm.GenerateResponse{
 				Model: "k3",
-				Text:  "刚翻了下，你现在好感度 66",
+				Text:  "刚翻了下，昨天聊了部署",
 			}, nil
 		},
 	}
@@ -710,20 +712,20 @@ func TestChatGatewayDirectToolsBypassWorkerInTwoTurns(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", MessageID: "m-rel", ToMe: true}
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", MessageID: "m-hist", ToMe: true}
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: "你是嘉然", Priority: llm.MessagePrioritySystem},
-		{Role: llm.RoleUser, Content: "好感度", Priority: llm.MessagePriorityCurrent},
+		{Role: llm.RoleUser, Content: "昨天聊啥了", Priority: llm.MessagePriorityCurrent},
 	}
 	reply, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, fullRegistry)
 	if err != nil {
 		t.Fatalf("generateReply failed: %v", err)
 	}
-	if !strings.Contains(reply, "66") {
-		t.Fatalf("reply = %q, want 66", reply)
+	if !strings.Contains(reply, "部署") {
+		t.Fatalf("reply = %q, want 部署", reply)
 	}
-	if relTool.called != 1 {
-		t.Fatalf("relationship called = %d, want 1", relTool.called)
+	if histTool.called != 1 {
+		t.Fatalf("chat_history called = %d, want 1", histTool.called)
 	}
 	if len(provider.calls) != 2 {
 		t.Fatalf("expected exactly 2 primary LLM turns (no worker round-trip), got %d", len(provider.calls))
@@ -805,8 +807,8 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 	cfg.ReplySplitRules = []string{}
 
 	channel := &recordingChannel{}
-	relTool := &chatGatewayStubTool{name: "relationship", output: "当前好感度 66"}
-	fullRegistry := agent.NewToolRegistry(relTool)
+	histTool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "昨天聊了部署"}
+	fullRegistry := agent.NewToolRegistry(histTool)
 
 	provider := &chatGatewayScriptProvider{
 		handler: func(_ context.Context, callIdx int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
@@ -815,7 +817,7 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 					Model: "k3",
 					ToolCalls: []llm.ToolCall{
 						{ID: "mid-1", Name: agent.FinalizeToolName, Arguments: map[string]any{"messages": []any{"等下我翻下记录"}}},
-						{ID: "rel-1", Name: "relationship", Arguments: map[string]any{"operation": "get"}},
+						{ID: "hist-1", Name: dianaChatHistoryToolName, Arguments: map[string]any{"query": "部署"}},
 					},
 				}, nil
 			}
@@ -825,7 +827,7 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 					ID:   "fin-1",
 					Name: agent.FinalizeToolName,
 					Arguments: map[string]any{
-						"messages": []any{"查到了，你现在好感度 66"},
+						"messages": []any{"查到了，昨天聊了部署"},
 						"reaction": "赞",
 						"reply_to": "10001",
 					},
@@ -838,21 +840,21 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 		return provider, nil
 	})
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
-	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "好感度", ToMe: true}
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "昨天聊啥了", ToMe: true}
 	rt.remember(event)
 
 	ctx, reactionSlot := withFinalizeReaction(context.Background(), false)
 	ctx, replyToSlot := withFinalizeReplyTo(ctx)
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: "You are Diana.", Priority: llm.MessagePrioritySystem},
-		{Role: llm.RoleUser, Content: "好感度", Priority: llm.MessagePriorityCurrent},
+		{Role: llm.RoleUser, Content: "昨天聊啥了", Priority: llm.MessagePriorityCurrent},
 	}
 	reply, err := rt.generateReply(ctx, cfg, event, RelationshipPolicy{}, messages, fullRegistry)
 	if err != nil {
 		t.Fatalf("generateReply failed: %v", err)
 	}
-	if !strings.Contains(reply, "66") {
-		t.Fatalf("final reply = %q, want 66", reply)
+	if !strings.Contains(reply, "部署") {
+		t.Fatalf("final reply = %q, want 部署", reply)
 	}
 	sentMid := channel.sentSnapshot()
 	if len(sentMid) != 1 || sentMid[0].Text != "等下我翻下记录" {

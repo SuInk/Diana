@@ -330,8 +330,12 @@ func (t *toolFamilyTool) InputSchema() map[string]any {
 			if _, fixed := member.fixed[name]; fixed || name == toolFamilyActionField {
 				continue
 			}
-			if _, exists := properties[name]; !exists {
+			if existing, exists := properties[name]; !exists {
 				properties[name] = cloneDeferredInput(definition)
+			} else if existingSpec, ok := existing.(map[string]any); ok {
+				if incomingSpec, ok := definition.(map[string]any); ok {
+					mergeFamilyPropertySchema(existingSpec, incomingSpec)
+				}
 			}
 			description := ""
 			if spec, ok := definition.(map[string]any); ok {
@@ -377,6 +381,56 @@ func (t *toolFamilyTool) InputSchema() map[string]any {
 		"additionalProperties": false,
 		"required":             []string{toolFamilyActionField},
 		"properties":           properties,
+	}
+}
+
+// mergeFamilyPropertySchema 合并工具族里多个成员同名参数的 enum 约束：
+// 两者都带 enum 时取去重并集，其中一个不限制取值时去掉 enum，避免严格 schema 校验误拒其他动作的合法取值。
+func mergeFamilyPropertySchema(existing, incoming map[string]any) {
+	existingEnum, hasExisting := schemaEnumStrings(existing["enum"])
+	if !hasExisting {
+		return
+	}
+	incomingEnum, hasIncoming := schemaEnumStrings(incoming["enum"])
+	if !hasIncoming {
+		delete(existing, "enum")
+		return
+	}
+	seen := make(map[string]bool, len(existingEnum)+len(incomingEnum))
+	merged := make([]any, 0, len(existingEnum)+len(incomingEnum))
+	for _, value := range existingEnum {
+		if !seen[value] {
+			seen[value] = true
+			merged = append(merged, value)
+		}
+	}
+	for _, value := range incomingEnum {
+		if !seen[value] {
+			seen[value] = true
+			merged = append(merged, value)
+		}
+	}
+	existing["enum"] = merged
+}
+
+func schemaEnumStrings(raw any) ([]string, bool) {
+	switch values := raw.(type) {
+	case nil:
+		return nil, false
+	case []string:
+		return append([]string(nil), values...), true
+	case []any:
+		out := make([]string, 0, len(values))
+		for _, item := range values {
+			s, ok := item.(string)
+			if !ok {
+				return nil, false
+			}
+			out = append(out, s)
+		}
+		return out, true
+	default:
+		return nil, false
 	}
 }
 

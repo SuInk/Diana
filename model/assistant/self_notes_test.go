@@ -384,8 +384,8 @@ func TestSelfNoteUsageLivesInToolDefinition(t *testing.T) {
 	runtime := selfNoteTestRuntime(t, true, &stubSelfNoteStore{})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1", ProfileID: "bot-1"}
 
-	if !slicesContains(replyFeaturedTools, dianaSelfNoteToolName) {
-		t.Fatal("self_note 不在 replyFeaturedTools 里，目录只截一行")
+	if !slicesContains(replyFeaturedTools, dianaNotesFamilyName) {
+		t.Fatal("notes 族不在 replyFeaturedTools 里，目录只截一行")
 	}
 	desc := (*dianaSelfNoteTool)(nil).Description()
 	for _, want := range []string{"别人的评价", "人设", "不会生效"} {
