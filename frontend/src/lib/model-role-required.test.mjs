@@ -42,9 +42,8 @@ function loadFunction(name, context) {
 }
 
 const isMediaRole = role => ["tts", "stt", "video"].includes(role);
-const isPurposeRole = role => ["reply_assist", "background"].includes(role);
-const purposeRoleFallbackLabel = role => (role === "reply_assist" ? "后台生成" : "对话");
-const purposeHelpers = { isPurposeRole, purposeRoleFallbackLabel, UNSPECIFIED: "__unspecified__" };
+const isPurposeRole = role => ["reply_tone", "background"].includes(role);
+const purposeHelpers = { isPurposeRole, UNSPECIFIED: "__unspecified__" };
 test("every role uses the edited capabilities, including text-only background models", () => {
   const context = vm.createContext({ ...purposeHelpers, isMediaRole, effectiveModelInfo, mergeModelMetadata });
   loadFunction("normalizedModalities", context);
@@ -277,7 +276,7 @@ test("media slots may be left unset but a configured slot needs a model", async 
 });
 
 test("optional purpose roles can go back to unspecified", () => {
-  const roleForm = { value: { reply_assist: { profile_id: "p", model: "m" } } };
+  const roleForm = { value: { reply_tone: { profile_id: "p", model: "m" } } };
   const context = vm.createContext({
     roleForm,
     GROUP_PREFIX: "group:",
@@ -289,18 +288,18 @@ test("optional purpose roles can go back to unspecified", () => {
     channelGroups: () => []
   });
   const channelOptionsFor = loadFunction("channelOptionsFor", context);
-  // 选过一次提供商之后也要能退回「不指定」，否则只能跟随对话，跟不回后台生成。
-  const first = channelOptionsFor("reply_assist")[0];
+  // 选过一次提供商之后也要能退回「不指定」，不存这一档，跟着对话一起换。
+  const first = channelOptionsFor("reply_tone")[0];
   assert.equal(first.value, "__unspecified__");
-  assert.equal(first.label, "不指定，跟随后台生成");
+  assert.equal(first.label, "不指定，跟随对话");
   assert.equal(channelOptionsFor("background")[0].label, "不指定，跟随对话");
   assert.equal(channelOptionsFor("vision").some(option => option.value === "__unspecified__"), false);
   loadFunction("routeSelectionValue", context);
   const roleSelectionValue = loadFunction("roleSelectionValue", context);
-  assert.equal(roleSelectionValue("reply_assist"), "p");
-  loadFunction("setRoleChannel", context)("reply_assist", "__unspecified__");
-  assert.equal(roleForm.value.reply_assist, undefined);
-  assert.equal(roleSelectionValue("reply_assist"), "__unspecified__");
+  assert.equal(roleSelectionValue("reply_tone"), "p");
+  loadFunction("setRoleChannel", context)("reply_tone", "__unspecified__");
+  assert.equal(roleForm.value.reply_tone, undefined);
+  assert.equal(roleSelectionValue("reply_tone"), "__unspecified__");
 });
 
 test("changing provider or promoting a channel preserves balancing settings", () => {
