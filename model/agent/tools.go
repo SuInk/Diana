@@ -567,6 +567,7 @@ func (r *ToolRegistry) RegisterBrowserTools(root string, cfg Config) {
 			r.Register(&BrowserPressKeyTool{base: base})
 			r.Register(&BrowserNavigateTool{base: base})
 			r.Register(&BrowserWaitTool{base: base})
+			r.Register(&BrowserCaptchaTool{base: base})
 		} else if cfg.PersonalBrowser == nil {
 			r.Register(&BrowserTabsTool{base: base})
 			r.Register(&BrowserScrollTool{base: base})
@@ -575,6 +576,7 @@ func (r *ToolRegistry) RegisterBrowserTools(root string, cfg Config) {
 			r.Register(&BrowserSelectTool{base: base})
 			r.Register(&BrowserWaitTool{base: base})
 			r.Register(&BrowserEvalTool{base: base})
+			r.Register(&BrowserCaptchaTool{base: base})
 		}
 	}
 	if !cfg.BrowserScreenshotDisabled {
@@ -629,6 +631,7 @@ func BrowserToolFamily() ToolFamily {
 			navigate("forward", "当前标签页前进，返回新页面文本。"),
 			navigate("reload", "刷新当前标签页，返回新页面文本。"),
 			{Action: "eval", Tool: "browser_eval"},
+			{Action: "captcha", Tool: "browser_captcha"},
 			{Action: "handoff", Tool: "browser_handoff"},
 		},
 	}
@@ -639,7 +642,7 @@ func BrowserToolFamily() ToolFamily {
 var InteractiveBrowserToolNames = []string{
 	"browser_open", "browser_text", "browser_click", "browser_type", "browser_screenshot",
 	"browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate",
-	"browser_select", "browser_wait", "browser_eval",
+	"browser_select", "browser_wait", "browser_eval", "browser_captcha",
 }
 
 // legacyToolAliases 把旧工具名平滑映射到对齐雨夹雪后的短名，保证老对话历史、

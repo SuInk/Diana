@@ -35,6 +35,7 @@ var browserActionVerbs = map[string]string{
 	"browser_select":     "选择下拉项",
 	"browser_wait":       "等待页面",
 	"browser_eval":       "执行脚本",
+	"browser_captcha":    "自动过人机验证",
 	"browser_handoff":    "请你接管",
 	"browser_ext_tabs":   "查看标签页",
 	"browser_ext_read":   "读取页面",

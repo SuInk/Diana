@@ -616,8 +616,16 @@ type Runtime struct {
 	ownRepositoryWriteMu sync.Mutex
 	ownRepositoryWrites  map[string]time.Time
 	// backlogMessages 按会话暂存在队列里积压、交给后面消息合并作答的消息。
-	backlogMu                 sync.Mutex
-	backlogMessages           map[string][]backlogMessage
+	backlogMu       sync.Mutex
+	backlogMessages map[string][]backlogMessage
+	// pendingBrowserAsks 是「验证码/二维码私聊发我了」这类对话式交接：按
+	// 机器人+发送者登记在等的东西，本人的下一条合口味的回复直接当答案用，
+	// 见 browser_handoff_conversation.go。
+	pendingBrowserAsks map[string]*pendingBrowserAsk
+	// browserLLMSolveTried 记「这个人机验证已经让模型自己看图操作过一次」：
+	// 窗口内同一个 reason 再调 browser_handoff 就直接请人，防指引死循环，
+	// 见 llmBrowserSolveGuidance。
+	browserLLMSolveTried      map[string]time.Time
 	cancel                    context.CancelFunc
 	runCtx                    context.Context
 	running                   bool
@@ -5644,7 +5652,7 @@ var speakerVariantTools = []string{
 func (r *Runtime) sharedAgentTools(event MessageEvent) map[string]bool {
 	shared := r.allowedAgentToolNamesForEvent(event, RelationshipPolicy{})
 	if r != nil && r.effectiveConfigForEvent(event).sandboxBrowserEnabled() {
-		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate", "browser_wait", "browser_screenshot"} {
+		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate", "browser_wait", "browser_screenshot", "browser_captcha"} {
 			shared[name] = true
 		}
 	}

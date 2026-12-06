@@ -214,6 +214,7 @@ var AgentSafeModeRules = []AgentSafeModeRule{
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_navigate", Reason: "操作带主人登录态的浏览器"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_select", Reason: "操作带主人登录态的浏览器"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_wait", Reason: "操作带主人登录态的浏览器"},
+	{Category: safeModeCategoryActAsOwner, Tool: "browser_captcha", Reason: "操作带主人登录态的浏览器"},
 	// 请主人在内置浏览器里接手一步再继续：接着做的还是那个带登录态的浏览器。
 	{Category: safeModeCategoryActAsOwner, Tool: dianaBrowserHandoffToolName, Reason: "请主人在带登录态的内置浏览器里接手后继续操作"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_ext_tabs", Reason: "操作主人自己的浏览器（浏览器控制扩展）"},

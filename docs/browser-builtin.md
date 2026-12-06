@@ -61,7 +61,7 @@ CDP 地址。只有一个前提：WebUI「浏览器」页的「Diana 内置浏�
 既然只有主人能驱动，这组工具就不再分「只读」「不许执行脚本」这类档位：主人在自己浏览器里
 能做的，机器人替他也能做。
 
-模型看到的是**一个** `browser` 工具，用 `action` 选动作：`open`、`text`、`click`、`type`、`press_key`、`select`、`scroll`、`wait`、`screenshot`、`tabs_list`、`tabs_switch`、`tabs_close`、`tabs_new`、`back`、`forward`、`reload`、`eval`、`handoff`。下表是它背后的成员工具，名字仍用在权限、安全模式、操作日志和本文其余部分；按成员名调用也照样认。成员被裁掉（个人浏览器只有其中几个、安全模式整组停用）时，对应的动作不会出现在 `action` 里。实现见 `model/agent/tool_family.go`。
+模型看到的是**一个** `browser` 工具，用 `action` 选动作：`open`、`text`、`click`、`type`、`press_key`、`select`、`scroll`、`wait`、`screenshot`、`tabs_list`、`tabs_switch`、`tabs_close`、`tabs_new`、`back`、`forward`、`reload`、`eval`、`captcha`、`handoff`。下表是它背后的成员工具，名字仍用在权限、安全模式、操作日志和本文其余部分；按成员名调用也照样认。成员被裁掉（个人浏览器只有其中几个、安全模式整组停用）时，对应的动作不会出现在 `action` 里。实现见 `model/agent/tool_family.go`。
 
 | 工具 | 做什么 |
 | --- | --- |
@@ -77,6 +77,7 @@ CDP 地址。只有一个前提：WebUI「浏览器」页的「Diana 内置浏�
 | `browser_navigate` | 后退、前进、刷新 |
 | `browser_tabs` | 列出、切换、关闭、新开标签页；切过去之后其余工具都作用在那一页 |
 | `browser_eval` | 在页面里执行 JavaScript，返回 JSON 结果 |
+| `browser_captcha` | 自动过人机验证：reCAPTCHA、Turnstile、hCaptcha 勾选框和「拖到最右」的简单滑块 |
 | `browser_handoff` | 请主人亲手做一步（登录、扫码、验证码、人机验证），见下文「机器人请你接手」 |
 
 模型拿到这组工具时，提示词告诉它：主人的请求需要登录后的页面、要在网页上操作、或者
@@ -86,7 +87,24 @@ CDP 地址。只有一个前提：WebUI「浏览器」页的「Diana 内置浏�
 ## 机器人请你接手
 
 登录、扫码、输短信或邮箱验证码、过人机验证这类一步，机器人做不了也不该代劳，而密码和验证码
-也不该经过聊天记录和模型。做法照 Cloudflare Browser Run 的 handoff 和 OpenAI Operator：
+也不该经过聊天记录和模型。能自动办的先自动办，办不了的就在对话里办，最后才请人去控制台：
+
+- **人机验证先自己点。** `reason` 像人机验证时（含 `browser_captcha` 工具），机器人先自动过：
+  reCAPTCHA、Cloudflare Turnstile、hCaptcha 这类「我不是机器人」勾选框用真实鼠标点掉，
+  「拖到最右」的简单滑块带抖动拖过去，过了这一轮直接往下做。
+- **点不掉让模型看图过。** 自动尝试没过，这一轮不急着请人：`browser_handoff` 的返回把
+  操作机会还给模型，让它 `browser_screenshot` 看清验证、`browser_click` 按截图坐标去点——
+  图片点选这类没有 DOM 规则的挑战，模型看图也许点得对。模型操作完自认过不去再调
+  `browser_handoff` 才真正请人（同一个 reason 只给一次机会，防指引转圈）；扫码和要短信
+  验证码这类模型自己办不了的步骤直接走各自的对话路径。
+- **扫码私发。** `reason` 是扫码登录时，机器人先自动勾掉页面上「我已阅读并同意」的协议
+  复选框，把二维码整块截下来私聊发给本人，后台盯着页面：扫完页面跳转或组件收掉就自动
+  接着做，码过期刷新了重截重发（最多 5 张），全程不用回控制台。
+- **验证码私聊问。** `reason` 是短信、邮箱验证码时，机器人私聊问本人要；本人下一条回复里
+  带着 4-8 位数字就当答案，机器人在原来的对话里唤醒、用 `browser_type` 填进页面继续做。
+  闲聊不会误吃；二维码挂起不吃文字回复，扫没扫完由页面监听说了算。
+
+都不奏效才走控制台交接，做法照 Cloudflare Browser Run 的 handoff 和 OpenAI Operator：
 
 1. 机器人先在内置浏览器里把那一页打开，再调用 `browser_handoff`：`reason` 写请主人做什么
    （「登录小红书」），`task` 写交接之后要接着做完的事。
