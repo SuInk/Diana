@@ -812,3 +812,38 @@ func TestTelegramSpacesHeadingsAndLongListParagraphs(t *testing.T) {
 		t.Fatalf("short list = %q", shortText)
 	}
 }
+
+// 12-07 生产：「官方 wiki（wiki.example.org/utm-vm）、上面那个 README，安装文档
+// docs.example.com/install.html。照着抄」发出去后，Telegram 自动识别把全角括号、
+// 顿号和后面的中文都算进链接，两条链接各糊了半句话。裸链接要自己按 ASCII 边界
+// 打上 text_link，Telegram 就不会再往外扩。
+func TestTelegramRichTextBareURLsStopAtCJKPunctuation(t *testing.T) {
+	text := "参考：官方 wiki（wiki.example.org/utm-vm-on-mac）、上面那个 README，安装文档 docs.example.com/Magisk/install.html。照着抄，带协议的 https://example.net/a_(b)?x=1，也行。Magisk.apk 和 config.yaml 不是链接，`code.example.com/x` 也不是"
+	out, entities := telegramRichText(text, nil)
+	got := map[string]string{}
+	for _, entity := range entities {
+		switch entity.Type {
+		case "code":
+			continue
+		case "text_link":
+		default:
+			t.Fatalf("unexpected entity %+v", entity)
+		}
+		got[entityAt(t, out, entity)] = entity.URL
+	}
+	want := map[string]string{
+		"wiki.example.org/utm-vm-on-mac":       "https://wiki.example.org/utm-vm-on-mac",
+		"docs.example.com/Magisk/install.html": "https://docs.example.com/Magisk/install.html",
+		"https://example.net/a_(b)?x=1":        "https://example.net/a_(b)?x=1",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("bare links = %#v, want %#v", got, want)
+	}
+}
+
+func TestTelegramRichTextBareURLKeepsMarkdownLinkAndEmail(t *testing.T) {
+	out, entities := telegramRichText("看[文档 docs.example.com/a](https://docs.example.com/a)，邮件 me@mail.example.com/x", nil)
+	if len(entities) != 1 || entityAt(t, out, entities[0]) != "文档 docs.example.com/a" {
+		t.Fatalf("markdown link label should stay one entity and email untouched: %q %+v", out, entities)
+	}
+}
