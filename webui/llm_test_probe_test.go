@@ -45,7 +45,7 @@ func TestLLMTestFallsBackToDecisionProbe(t *testing.T) {
 	})
 	router := testRouter(handler)
 
-	req := httptest.NewRequest(http.MethodPost, "/api/llm/test", bytes.NewReader([]byte(`{"message":"美海在吗"}`)))
+	req := httptest.NewRequest(http.MethodPost, "/api/llm/test", bytes.NewReader([]byte(`{"message":"海音在吗"}`)))
 	rec := httptest.NewRecorder()
 	router.ServeHTTP(rec, req)
 
@@ -61,7 +61,7 @@ func TestLLMTestFallsBackToDecisionProbe(t *testing.T) {
 	// 用户填的那句话要进题目，否则测的不是他关心的那条消息。
 	found := false
 	for _, message := range got.Messages {
-		if message.Role == llm.RoleUser && message.Content == "美海在吗" {
+		if message.Role == llm.RoleUser && message.Content == "海音在吗" {
 			found = true
 		}
 	}

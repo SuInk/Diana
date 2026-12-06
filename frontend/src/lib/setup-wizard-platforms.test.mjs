@@ -66,7 +66,7 @@ test("already saved secrets satisfy the check when the field is left blank", () 
 test("Telegram rejects malformed tokens such as pasted LLM API keys", () => {
   assert.match(wizard(draft({ platform: "telegram", telegram_bot_token: "sk-example-key-123456" })).credentialError(), /格式无效/);
   assert.match(wizard(draft({ platform: "telegram", telegram_bot_token: "sk-example-key-123456" }), { telegram_bot_token_configured: true }).credentialError(), /格式无效/);
-  assert.equal(wizard(draft({ platform: "telegram", telegram_bot_token: "8916883923:AAH_test-token_01" })).credentialError(), "");
+  assert.equal(wizard(draft({ platform: "telegram", telegram_bot_token: "1002009001:AAH_test-token_01" })).credentialError(), "");
 });
 
 test("OneBot keeps its endpoint and reverse-WS token rules", () => {

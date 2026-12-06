@@ -21,7 +21,7 @@ func TestUserAIJudgmentRoundTrip(t *testing.T) {
 
 	// 群里的机器人可能从没和 Diana 说过话，档案要能直接建出来。
 	for i := 0; i < 3; i++ {
-		if _, err := store.ObserveUserAI(ctx, "bot", "30001", "小汐", 0.9, "百科式总结"); err != nil {
+		if _, err := store.ObserveUserAI(ctx, "bot", "30001", "小澄", 0.9, "百科式总结"); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -29,7 +29,7 @@ func TestUserAIJudgmentRoundTrip(t *testing.T) {
 	if err != nil || !found {
 		t.Fatalf("GetUserMemoryExact = %v, %v", found, err)
 	}
-	if profile.AI == nil || !profile.AI.Likely || profile.AI.Observations != 3 || profile.DisplayName != "小汐" {
+	if profile.AI == nil || !profile.AI.Likely || profile.AI.Observations != 3 || profile.DisplayName != "小澄" {
 		t.Fatalf("profile = %+v, ai = %+v", profile, profile.AI)
 	}
 	refs, err := store.ListLikelyAIUsers(ctx)
@@ -46,7 +46,7 @@ func TestUserAIJudgmentRoundTrip(t *testing.T) {
 	}
 
 	// 档案的其余写入不能冲掉 AI 判断。
-	event := assistant.MessageEvent{Kind: assistant.EventKindPrivate, ProfileID: "bot", UserID: "30001", SenderName: "小汐"}
+	event := assistant.MessageEvent{Kind: assistant.EventKindPrivate, ProfileID: "bot", UserID: "30001", SenderName: "小澄"}
 	if _, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{FavorabilityDelta: 1}); err != nil {
 		t.Fatal(err)
 	}

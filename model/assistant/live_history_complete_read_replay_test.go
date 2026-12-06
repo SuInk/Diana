@@ -34,18 +34,18 @@ func TestLiveHistoryCompleteReadReplay(t *testing.T) {
 		now := time.Date(2026, 11, 29, 14, 40, 0, 0, loc)
 		cfg := BotConfig{
 			ID:            "tg-replay",
-			Name:          "小雪",
+			Name:          "小霜",
 			Platform:      PlatformTelegram,
-			BotAccount:    "8916883923",
+			BotAccount:    "1002009001",
 			OwnerID:       "owner-1",
-			GroupTriggers: []string{"小雪"},
+			GroupTriggers: []string{"小霜"},
 			AgentEnabled:  true,
 		}.WithDefaults()
 		runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 		historyStore := newSemanticTimelineStore()
 		runtime.SetMessageHistoryStore(historyStore)
 
-		groupID := "-1009990001"
+		groupID := "-1002009990"
 		addMsg := func(at time.Time, id, uid, name, text string) {
 			ev := MessageEvent{
 				ProfileID:        cfg.ID,
@@ -145,8 +145,8 @@ func TestLiveHistoryCompleteReadReplay(t *testing.T) {
 			SenderName:       "Sanada",
 			MessageID:        "cur-1",
 			Time:             now.Unix(),
-			RawMessage:       "小雪这两天大家都聊了些什么",
-			Segments:         []MessageSegment{{Type: "text", Data: map[string]string{"text": "小雪这两天大家都聊了些什么"}}},
+			RawMessage:       "小霜这两天大家都聊了些什么",
+			Segments:         []MessageSegment{{Type: "text", Data: map[string]string{"text": "小霜这两天大家都聊了些什么"}}},
 		}
 		rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), UserMemoryProfile{Favorability: 10}, event.UserID)
 		registry, err := runtime.newReplyAgentRegistry(context.Background(), cfg, event, rel, nil)
@@ -244,14 +244,14 @@ func TestLiveHistoryCompleteReadReplay(t *testing.T) {
 		}
 
 		profileID := "c2618aaf-1808-4a3e-a9f1-6b93805a5682"
-		groupID := "-1004402809405"
+		groupID := "-1002009000017"
 		cfg := BotConfig{
 			ID:            profileID,
-			Name:          "小雪",
+			Name:          "小霜",
 			Platform:      PlatformTelegram,
-			BotAccount:    "8916883923",
+			BotAccount:    "1002009001",
 			OwnerID:       "owner-1",
-			GroupTriggers: []string{"小雪"},
+			GroupTriggers: []string{"小霜"},
 			AgentEnabled:  true,
 		}.WithDefaults()
 		runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -364,7 +364,7 @@ func TestLiveHistoryCompleteReadReplay(t *testing.T) {
 		t.Logf("reply:\n%s", resp.Text)
 
 		// 检查原本漏掉的 11-28 15:22 ~ 11-29 10:59 窗口（~1800 条消息）中的关键议题是否被读到。
-		gapMarkers := []string{"xnulinux", "XNU", "求职", "流量卡", "Astra", "郑耀威", "Yaowei", "ICLR", "EIN", "rclone", "gdirect", "RH", "GRH", "Anki", "王小美"}
+		gapMarkers := []string{"xnulinux", "XNU", "求职", "流量卡", "ICLR", "EIN", "rclone", "gdirect", "RH", "GRH", "Anki"}
 		hits := 0
 		for _, m := range gapMarkers {
 			if strings.Contains(resp.Text, m) {

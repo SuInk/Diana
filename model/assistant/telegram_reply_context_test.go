@@ -165,7 +165,7 @@ func TestTelegramMessageToEventCarriesQuotedContent(t *testing.T) {
 		ReplyTo: &telegramMessage{
 			MessageID: 99,
 			Text:      "明天七点老地方",
-			From:      &telegramUser{ID: 10086, FirstName: "轩诺"},
+			From:      &telegramUser{ID: 10086, FirstName: "沐言"},
 			Chat:      &telegramChat{ID: -100200, Type: "supergroup"},
 		},
 	}, "777", "diana_bot")
@@ -176,7 +176,7 @@ func TestTelegramMessageToEventCarriesQuotedContent(t *testing.T) {
 	if event.Quoted.RawMessage != "明天七点老地方" {
 		t.Fatalf("引用正文 = %q", event.Quoted.RawMessage)
 	}
-	if event.Quoted.MessageID != "99" || event.Quoted.SenderName != "轩诺" {
+	if event.Quoted.MessageID != "99" || event.Quoted.SenderName != "沐言" {
 		t.Fatalf("引用来源不对：%#v", event.Quoted)
 	}
 	// reply 段仍然要保留：出站和跨平台的引用标记都依赖它。

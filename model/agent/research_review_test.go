@@ -123,7 +123,7 @@ func TestResearchDetailReviewTagsCallPurpose(t *testing.T) {
 func TestResearchDetailReviewPreservesRecentHistoryPartsAndImagesOverMemoryNoise(t *testing.T) {
 	history := []llm.Message{
 		{Role: llm.RoleUser, Content: "[历史 15:25] E：发了图「Pro 和 Ultra 的 Neon 指纹不一样」", Priority: llm.MessagePriorityHistory},
-		{Role: llm.RoleUser, Content: "[历史 17:29] 不协和音程：测出来 Neon 置信度 59.3%，混了 35% Hydrogen", Priority: llm.MessagePriorityRecentHistory},
+		{Role: llm.RoleUser, Content: "[历史 17:29] 平行四边形：测出来 Neon 置信度 59.3%，混了 35% Hydrogen", Priority: llm.MessagePriorityRecentHistory},
 		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: llm.HistoryReplyCallIDPrefix + "1", Name: finalizeToolName, Arguments: map[string]any{"text": "我帮你看看"}}}, Priority: llm.MessagePriorityRecentHistory},
 		{Role: llm.RoleTool, ToolCallID: llm.HistoryReplyCallIDPrefix + "1", ToolName: finalizeToolName, Content: historyReplyResult, Priority: llm.MessagePriorityRecentHistory},
 		{Role: llm.RoleUser, Content: "[跨群历史 2026-10-01] 无关跨群发言 " + strings.Repeat("甲", 1800), Priority: llm.MessagePriorityMemory},
@@ -172,11 +172,11 @@ func TestResearchDetailReviewPreservesRecentHistoryPartsAndImagesOverMemoryNoise
 	continued := []llm.Message{
 		{Role: llm.RoleUser, Content: "【当前需要回复的消息】" + strings.Repeat("旧轮问题与长图描述", 450)},
 		{Role: llm.RoleUser, Content: "【当前需要回复的消息】" + strings.Repeat("上一轮长图描述", 450)},
-		{Role: llm.RoleUser, Content: "【当前需要回复的消息】小雪看下这是哪个推文"},
+		{Role: llm.RoleUser, Content: "【当前需要回复的消息】小霜看下这是哪个推文"},
 		{Role: llm.RoleUser, Content: "【你另一条回复刚发到了这里，由运行时告知】\n- 刚发过：Twitter @mizorewww 引用推文 @zeddotdev"},
 	}
 	contQuestion, _ := researchReviewQuestionAndImages(continued)
-	if !strings.Contains(contQuestion, "小雪看下这是哪个推文") || !strings.Contains(contQuestion, "引用推文 @zeddotdev") {
+	if !strings.Contains(contQuestion, "小霜看下这是哪个推文") || !strings.Contains(contQuestion, "引用推文 @zeddotdev") {
 		t.Fatalf("continuation current/interjection squeezed out by older turns:\n%s", contQuestion)
 	}
 }

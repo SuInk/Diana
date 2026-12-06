@@ -90,7 +90,7 @@ func TestLiveDirectAppendExperiment(t *testing.T) {
 	cases := []struct {
 		name, root, follow string
 		gap                time.Duration
-	}{{"screenshot", "美海宝宝", "给我法", time.Second}}
+	}{{"screenshot", "海音宝宝", "给我法", time.Second}}
 	if path := os.Getenv("DIANA_BURST_REPLAY_ROWS"); path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil {
@@ -119,7 +119,7 @@ func TestLiveDirectAppendExperiment(t *testing.T) {
 			p := &appendExperimentProvider{LLMProvider: client, follow: tc.follow}
 			r := topicTestRuntime(p)
 			cfg := r.ProfileConfig("")
-			cfg.GroupTriggers = []string{"美海"}
+			cfg.GroupTriggers = []string{"海音"}
 			if err := r.ApplyProfiles(context.Background(), NewProfileSet(cfg), nil); err != nil {
 				t.Fatal(err)
 			}

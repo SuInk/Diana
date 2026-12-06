@@ -71,7 +71,7 @@ var structuredMemoryTermSamples = []string{
 	"",
 	"a",
 	"虎皮凤爪很好吃",
-	"Winter 喜欢 Rust 和 Go1.26，不喜欢香菜",
+	"Autumn 喜欢 Rust 和 Go1.26，不喜欢香菜",
 	"ＡＢＣ全角字母和KELVIN符号K混在一起",
 	"ひらがなとカタカナ、한국어도 섞여요ok",
 	"末尾是汉字",

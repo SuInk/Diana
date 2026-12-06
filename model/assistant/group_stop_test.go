@@ -53,7 +53,7 @@ func TestGroupStopRegistersFromExplicitStopAndStillAcknowledges(t *testing.T) {
 	runtime := newGroupStopRuntime(provider, channel)
 
 	rememberGroupBotReply(runtime, "bot-1", time.Now())
-	event := groupMentionEvent("576951401", "stop-1", "闭嘴")
+	event := groupMentionEvent("100200902", "stop-1", "闭嘴")
 	outcome, err := runtime.replyAndRecord(context.Background(), event, event.RawMessage, "replied")
 	if err != nil {
 		t.Fatal(err)
@@ -79,11 +79,11 @@ func TestGroupStopSkipsRouterAndDropsInFlightProactiveReply(t *testing.T) {
 	channel := &recordingChannel{}
 	runtime := newGroupStopRuntime(provider, channel)
 
-	if _, ok := runtime.noteGroupStop(groupPlainEvent("576951401", "stop-2", "闭嘴"), "对方说闭嘴", time.Now()); !ok {
+	if _, ok := runtime.noteGroupStop(groupPlainEvent("100200902", "stop-2", "闭嘴"), "对方说闭嘴", time.Now()); !ok {
 		t.Fatal("noteGroupStop() = false")
 	}
 
-	plain := groupPlainEvent("3083158904", "after-1", "视觉理解啊")
+	plain := groupPlainEvent("1002009007", "after-1", "视觉理解啊")
 	routed, _, _, allowed := runtime.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: plain, Text: plain.RawMessage}})
 	if allowed || !strings.Contains(routed.routingReason, "闭嘴") {
 		t.Fatalf("router must stay silent inside the window: allowed=%t reason=%q", allowed, routed.routingReason)
@@ -92,7 +92,7 @@ func TestGroupStopSkipsRouterAndDropsInFlightProactiveReply(t *testing.T) {
 		t.Fatalf("the router must not call the model inside the window: audits=%d replies=%d", audits, replies)
 	}
 
-	inFlight := groupPlainEvent("3083158904", "in-flight", "视觉理解啊")
+	inFlight := groupPlainEvent("1002009007", "in-flight", "视觉理解啊")
 	inFlight.proactiveReply = true
 	outcome, err := runtime.replyAndRecord(context.Background(), inFlight, inFlight.RawMessage, "replied_proactive")
 	if err != nil {
@@ -105,7 +105,7 @@ func TestGroupStopSkipsRouterAndDropsInFlightProactiveReply(t *testing.T) {
 		t.Fatalf("an in-flight proactive reply leaked past the stop window: %#v", sent)
 	}
 
-	mention := groupMentionEvent("3083158904", "mention-1", "在吗")
+	mention := groupMentionEvent("1002009007", "mention-1", "在吗")
 	outcome, err = runtime.replyAndRecord(context.Background(), mention, mention.RawMessage, "replied")
 	if err != nil {
 		t.Fatal(err)

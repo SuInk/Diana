@@ -571,12 +571,12 @@ func TestDianaImageToolDiscardsMismatchedSourceLabels(t *testing.T) {
 		"prompt":           "加上旗帜元素",
 		"source_mode":      "each",
 		"identity_sources": []any{"member:10001", "member:10002"},
-		"source_labels":    []any{"Winter 的头像", "美海的头像"},
+		"source_labels":    []any{"Autumn 的头像", "海音的头像"},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(request.SourceLabels) != 2 || request.SourceLabels[0] != "Winter 的头像" {
+	if len(request.SourceLabels) != 2 || request.SourceLabels[0] != "Autumn 的头像" {
 		t.Fatalf("数量匹配的标注应保留:%#v", request.SourceLabels)
 	}
 }

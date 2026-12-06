@@ -584,7 +584,7 @@ const demoUsers: UserMemoryProfile[] = [
     ]
   },
   {
-    user_id: "100201014", display_name: "白榆", favorability: 12, message_count: 208, last_seen_at: before(47), updated_at: before(47),
+    user_id: "100200914", display_name: "白榆", favorability: 12, message_count: 208, last_seen_at: before(47), updated_at: before(47),
     memories: [{ text: "对产品界面的开发者工具风格很感兴趣", source: "group", group_id: "100200301", at: before(47) }]
   },
   {
@@ -592,7 +592,7 @@ const demoUsers: UserMemoryProfile[] = [
     memories: [{ text: "多次刷屏广告链接，已被设计群屏蔽", source: "group", group_id: "100200519", at: before(3000) }]
   },
   {
-    user_id: "100200777", display_name: "小汐", favorability: 0, message_count: 341, last_seen_at: before(5), updated_at: before(5),
+    user_id: "100200777", display_name: "小澄", favorability: 0, message_count: 341, last_seen_at: before(5), updated_at: before(5),
     ai: { likelihood: 0.91, reason: "只在被点名时回复，回答是百科式总结，群友吐槽它是 bot", observations: 6, likely: true, updated_at: before(5) },
     memories: []
   }
@@ -727,7 +727,7 @@ const demoFavorabilityChanges: Record<string, UserFavorabilityChange[]> = {
 const demoRelationshipEvaluations: RelationshipEvaluation[] = [
   { id: 9, bot_profile_id: "bot-onebot", user_id: "100200711", sender_name: "青禾", group_id: "100200301", message_text: "@Diana 帮我总结一下今天的发布变更，谢啦", status: "changed", proposed_delta: 1, applied_delta: 1, before_score: 61, after_score: 62, confidence: 0.92, reason: "真诚道谢，互动友好", model: "gpt-5.6-terra", portrait: [{ field: "occupation", label: "职业", value: "后端工程师", source: "stated" }], created_at: before(2) },
   { id: 8, bot_profile_id: "bot-onebot", user_id: "100200913", sender_name: "星野", group_id: "100200519", message_text: "画一张雨夜城市里的复古电车", status: "unchanged", proposed_delta: 0, applied_delta: 0, before_score: 35, after_score: 35, confidence: 0.96, reason: "普通的生图请求，不影响关系", model: "gpt-5.6-terra", portrait: [{ field: "interest", label: "兴趣爱好", value: "喜欢复古电车和雨夜街景", source: "inferred" }], created_at: before(31) },
-  { id: 7, bot_profile_id: "bot-onebot", user_id: "100201014", sender_name: "白榆", group_id: "100200418", message_text: "你今天好像有点笨哦", status: "low_confidence", proposed_delta: -1, applied_delta: 0, before_score: 12, after_score: 12, confidence: 0.55, reason: "可能是玩笑，也可能在抱怨，不好判断", model: "gpt-5.6-terra", created_at: before(47) },
+  { id: 7, bot_profile_id: "bot-onebot", user_id: "100200914", sender_name: "白榆", group_id: "100200418", message_text: "你今天好像有点笨哦", status: "low_confidence", proposed_delta: -1, applied_delta: 0, before_score: 12, after_score: 12, confidence: 0.55, reason: "可能是玩笑，也可能在抱怨，不好判断", model: "gpt-5.6-terra", created_at: before(47) },
   { id: 6, bot_profile_id: "bot-onebot", user_id: "100200001", sender_name: "主人", message_text: "今天也辛苦你了", status: "capped", proposed_delta: 2, applied_delta: 0, before_score: 200, after_score: 200, confidence: 0.9, reason: "主人的关心", model: "gpt-5.6-terra", created_at: before(95) },
   { id: 5, bot_profile_id: "bot-onebot", user_id: "100200913", sender_name: "星野", group_id: "100200519", message_text: "刚才那张图太好看了！", status: "skipped", proposed_delta: 0, applied_delta: 0, before_score: 0, after_score: 0, confidence: 0, error: "后台评估同时进行的数量已满，这一轮跳过", created_at: before(120) },
   { id: 4, bot_profile_id: "bot-onebot", user_id: "100200888", sender_name: "路人甲", group_id: "100200519", message_text: "加群领福利，私聊我", status: "changed", proposed_delta: -3, applied_delta: -3, before_score: -5, after_score: -8, confidence: 0.97, reason: "重复发送广告内容", model: "gpt-5.6-terra", created_at: before(3000) },
@@ -749,8 +749,8 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
     message_count: 34,
     participants: [
       { user_id: "100200711", sender_name: "青禾" },
-      { user_id: "100201014", sender_name: "白榆" },
-      { user_id: "100200777", sender_name: "小汐" }
+      { user_id: "100200914", sender_name: "白榆" },
+      { user_id: "100200777", sender_name: "小澄" }
     ],
     memory_changes: [
       {
@@ -776,7 +776,7 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
         action: "forgotten",
         key: "fact.job.resigned",
         kind: "fact",
-        subject_user_id: "100201014",
+        subject_user_id: "100200914",
         subject_name: "白榆",
         topic: "工作近况",
         previous_content: "白榆已经辞职去环游世界了",
@@ -828,7 +828,7 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
     message_count: 9,
     participants: [
       { user_id: "100200711", sender_name: "青禾" },
-      { user_id: "100201014", sender_name: "白榆" }
+      { user_id: "100200914", sender_name: "白榆" }
     ],
     memory_changes: [
       {
@@ -940,10 +940,10 @@ export const demoEvents: AssistantEventDetail[] = [
   { id: "demo-event-3", at: before(18), kind: "private", platform: "telegram", profile_id: "bot-telegram", user_id: "880024", sender_name: "Demo User", message_id: "demo-tg-114", text: "Zeabur 最近有什么产品更新？", edited: true, edit_time: before(15), reply: "我检索了官方更新渠道，并按发布时间整理了近期变化；真实服务会在回答中保留来源链接。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "此机器人已启用私聊；问题包含时效性要求，Agent 先调用内置联网搜索再组织答案。", duration_ms: 8200, llm_calls: 2, input_tokens: 2844, output_tokens: 387, total_tokens: 3231, reply_models: ["claude-sonnet-5"], models: [{ model: "claude-sonnet-5", provider: "anthropic", calls: 2 }], delivery_stage: "acknowledged", outbound_message_id: "demo-tg-out-114" },
   { id: "demo-event-4", subtasks: [{ task_id: "demo-image-1", kind: "image", name: "图片生成", phase: "completed", detail: "雨夜城市里的复古电车（演示）", started_at: before(31.3), finished_at: before(31), updated_at: before(31) }], at: before(31), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200519", user_id: "100200913", sender_name: "星野", message_id: "demo-7220", text: "画一张雨夜城市里的复古电车", reply: "图片已生成并发送。事件明细默认显示缩略图，点击后查看原图。", handled: true, status: "replied", outcome: "image_generated", decision: "replied", reason: "命中群触发词并识别为明确的图片生成请求；调用独立生图模型。", duration_ms: 18400, llm_calls: 1, input_tokens: 1410, output_tokens: 262, total_tokens: 1672, delivery_stage: "acknowledged", outbound_message_id: "demo-out-7220" },
   { id: "demo-event-image-failed", subtasks: [{ task_id: "demo-image-2", kind: "image", name: "图片编辑", phase: "failed", detail: "把头像改成赛博朋克风（演示）", error: "图片接口的安全审核拒绝了这次请求", started_at: before(60.2), finished_at: before(60), updated_at: before(60) }], at: before(60), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200519", user_id: "100200913", sender_name: "星野", message_id: "demo-7201", text: "把我头像改成赛博朋克风", reply: "收到，这就改～", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "识别为明确的图片编辑请求；后台图片任务失败，已在群里说明原因和处理建议。", duration_ms: 2600, llm_calls: 1, input_tokens: 1320, output_tokens: 48, total_tokens: 1368 },
-  { id: "demo-event-quote-7240", at: before(40), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7240", text: "那 Zeabur 自己的控制台也是这个路子吗", quote: { message_id: "demo-out-7166", user_id: "3129583166", sender_name: "Diana", text: "如果是在说产品界面，通常指偏开发者工具的克制布局：高信息密度、明确状态和较少装饰。" }, handled: false, status: "done", outcome: "not_replied", decision: "not_replied", reason: "引用的是机器人的回复，但只是在和其他群友讨论，主动回复判断认为不必插话。", duration_ms: 1200 },
+  { id: "demo-event-quote-7240", at: before(40), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7240", text: "那 Zeabur 自己的控制台也是这个路子吗", quote: { message_id: "demo-out-7166", user_id: "1002009006", sender_name: "Diana", text: "如果是在说产品界面，通常指偏开发者工具的克制布局：高信息密度、明确状态和较少装饰。" }, handled: false, status: "done", outcome: "not_replied", decision: "not_replied", reason: "引用的是机器人的回复，但只是在和其他群友讨论，主动回复判断认为不必插话。", duration_ms: 1200 },
   // 撤回机器人回复的通知：控制台会把它合进 demo-event-5，不单独占一行。
-  { id: "demo-event-recall-7167", at: before(45), kind: "notice", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "3129583166", sender_name: "Diana", message_id: "demo-out-7167", sub_type: "group_recall", original_time: before(47), operator_id: "100201014", operator_name: "白榆", operator_role: "group_admin", text: "", handled: false, status: "done", outcome: "notice_group_recall", decision: "notice", reason: "已记录平台通知" },
-  { id: "demo-event-5", at: before(47), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100201014", sender_name: "白榆", message_id: "demo-7166", text: "Zeabur 风味是什么", reply: "如果是在说产品界面，通常指偏开发者工具的克制布局：高信息密度、明确状态和较少装饰。", handled: true, status: "replied", outcome: "proactive_replied", decision: "replied", reason: "短句虽未显式 @机器人，但包含可回答的产品语境问题；主动回复判断认为应该参与。", duration_ms: 4900, llm_calls: 2, input_tokens: 1671, output_tokens: 237, total_tokens: 1908, reply_models: ["gpt-5.6-terra"], models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7166,demo-out-7167", delivery: { messages: 2, images: 1, media: [{ kind: "image", label: "表情包：懂了" }] }, recalls: [{ message_id: "demo-out-7167", at: before(45), operator_id: "100201014", operator_name: "白榆", operator_role: "group_admin" }] },
+  { id: "demo-event-recall-7167", at: before(45), kind: "notice", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "1002009006", sender_name: "Diana", message_id: "demo-out-7167", sub_type: "group_recall", original_time: before(47), operator_id: "100200914", operator_name: "白榆", operator_role: "group_admin", text: "", handled: false, status: "done", outcome: "notice_group_recall", decision: "notice", reason: "已记录平台通知" },
+  { id: "demo-event-5", at: before(47), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200914", sender_name: "白榆", message_id: "demo-7166", text: "Zeabur 风味是什么", reply: "如果是在说产品界面，通常指偏开发者工具的克制布局：高信息密度、明确状态和较少装饰。", handled: true, status: "replied", outcome: "proactive_replied", decision: "replied", reason: "短句虽未显式 @机器人，但包含可回答的产品语境问题；主动回复判断认为应该参与。", duration_ms: 4900, llm_calls: 2, input_tokens: 1671, output_tokens: 237, total_tokens: 1908, reply_models: ["gpt-5.6-terra"], models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7166,demo-out-7167", delivery: { messages: 2, images: 1, media: [{ kind: "image", label: "表情包：懂了" }] }, recalls: [{ message_id: "demo-out-7167", at: before(45), operator_id: "100200914", operator_name: "白榆", operator_role: "group_admin" }] },
   { id: "demo-event-err-1", at: before(84), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7150", text: "@Diana 帮我跑一遍最近的仓库巡检摘要", handled: false, status: "done", outcome: "processing_error", decision: "error", reason: "消息处理失败：上游网关超时 504 Gateway Timeout（模拟数据）", error: "upstream request timed out: 504 Gateway Timeout（模拟数据）", duration_ms: 15200 }
 ];
 

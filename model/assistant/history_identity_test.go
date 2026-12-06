@@ -17,13 +17,13 @@ func TestHistoryIdentityUsesAccountsAcrossNicknamesAndLegacyEvents(t *testing.T)
 	for _, tt := range []struct {
 		name, userID, platform, want string
 	}{
-		{"Winter", "100001", PlatformOneBotV11, "user"},
+		{"Autumn", "100001", PlatformOneBotV11, "user"},
 		{"old owner card", "100001", PlatformOneBotV11, "user"},
 		{"Diana", "200002", PlatformOneBotV11, "bot"},
 		{"old bot card", "200002", PlatformOneBotV11, "bot"},
-		{"Winter", "300003", PlatformOneBotV11, "user"},
+		{"Autumn", "300003", PlatformOneBotV11, "user"},
 		{"Diana", "300003", PlatformOneBotV11, "user"},
-		{"Winter", "100001", PlatformTelegram, "user"},
+		{"Autumn", "100001", PlatformTelegram, "user"},
 		{"Diana", "", PlatformOneBotV11, ""},
 	} {
 		t.Run(tt.name+tt.userID+tt.platform, func(t *testing.T) {
@@ -43,7 +43,7 @@ func TestHistoryIdentityToolContextAndQuotesSurvivePrivacy(t *testing.T) {
 	current := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, UserID: "300003", SelfID: "200002", GroupID: "400004"}
 	tool := &dianaChatHistoryTool{runtime: r, event: current}
 	oldOwner := MessageEvent{UserID: "100001", SenderName: "old owner card", GroupID: "500005", MessageID: "700007", Time: 1, RawMessage: "earlier"}
-	oldBot := MessageEvent{UserID: "200002", SenderName: "old bot card", GroupID: "500005", MessageID: "800008", Time: 2, RawMessage: "reply", Quoted: &QuotedMessage{UserID: "100001", SenderName: "Winter", RawMessage: "question"}}
+	oldBot := MessageEvent{UserID: "200002", SenderName: "old bot card", GroupID: "500005", MessageID: "800008", Time: 2, RawMessage: "reply", Quoted: &QuotedMessage{UserID: "100001", SenderName: "Autumn", RawMessage: "question"}}
 	items := tool.items(context.Background(), []MessageEvent{oldBot, oldOwner})
 	if items[0].SenderRole != "bot" || items[0].QuotedSenderRole != "user" || items[1].SenderRole != "user" {
 		t.Fatalf("roles missing from nested history: %+v", items)
@@ -100,8 +100,8 @@ func TestHistoryIdentityAndMediaPrompts(t *testing.T) {
 }
 
 func TestCurrentPromptIdentifiesSenderWithoutGroupRoleTags(t *testing.T) {
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "123", UserID: "10001", SenderName: "鲁汀", Time: 100}
-	for role, want := range map[GroupRole]string{GroupRoleOwner: "鲁汀（10001）\n", GroupRoleAdmin: "鲁汀（10001）\n", GroupRoleMember: "鲁汀（10001）\n", "": "鲁汀（10001）\n"} {
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "123", UserID: "10001", SenderName: "乔安", Time: 100}
+	for role, want := range map[GroupRole]string{GroupRoleOwner: "乔安（10001）\n", GroupRoleAdmin: "乔安（10001）\n", GroupRoleMember: "乔安（10001）\n", "": "乔安（10001）\n"} {
 		got := currentPromptTextWithSemanticContext(event, "禁言他", semanticReferenceContext{}, promptAnnotation{SenderGroupRole: role})
 		if !strings.Contains(got, "【当前发言者】"+want) {
 			t.Fatalf("role %q: %q", role, got)

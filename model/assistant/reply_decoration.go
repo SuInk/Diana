@@ -255,7 +255,7 @@ func pendingEarlierMessages(history []MessageEvent, event MessageEvent, limit in
 			break
 		}
 		// 回复别人或 @ 别人的那条是在跟别人聊，紧跟在它后面、同样没点名机器人的追发
-		// 也是那段对别人说的话（生产 2026-11-28：「@Griseo 帮我调教下」后紧跟
+		// 也是那段对别人说的话（生产 2026-11-28：「@Corvo 帮我调教下」后紧跟
 		// 「我把仓库权限给你」），一并舍弃；若后面已有明确点名或回复机器人的消息，则从那条起保留。
 		if addressedToOther(item, cfg) {
 			for len(picked) > 0 && !addressedToSelf(picked[len(picked)-1], cfg) {

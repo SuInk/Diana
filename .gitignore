@@ -23,3 +23,5 @@ data/*
 *.log
 cmd/diana/webdist/*
 !cmd/diana/webdist/README.md
+# 本地审计名单：真实群友昵称，每行一个，不入库（scripts/check-public-repo.sh）
+.public-repo-denylist.txt

@@ -186,7 +186,7 @@ func TestHistoryMediaFindsMessageOutsideSessionWithAroundVisibility(t *testing.T
 	channel := &crossGroupMembershipChannel{allowed: map[string]bool{"group-1|member": true}}
 	r := NewRuntime(BotConfig{OwnerID: "owner", CrossGroupMemoryEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, nil)
 	r.SetMessageHistoryStore(prefixLookupHistoryStore{semanticTimelineStore: newSemanticTimelineStore()})
-	file := chatHistoryTextEvent(110, "xiaoxue", "小雪", "file-msg", "")
+	file := chatHistoryTextEvent(110, "xiaoxue", "小霜", "file-msg", "")
 	file.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": "xiaoxue-live-system-prompt.md"}}}
 	r.remember(file)
 	private := chatHistoryTextEvent(120, "alice", "Alice", "alice-msg", "私聊里的文件")

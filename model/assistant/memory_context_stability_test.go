@@ -22,7 +22,7 @@ func TestMemoryContextHasNoPerTurnCounters(t *testing.T) {
 	build := func(messages, favorability int) string {
 		profile := UserMemoryProfile{
 			UserID:       "100001",
-			DisplayName:  "Winter",
+			DisplayName:  "Autumn",
 			MessageCount: messages,
 			Favorability: favorability,
 		}

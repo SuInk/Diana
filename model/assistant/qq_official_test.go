@@ -1127,12 +1127,12 @@ func TestQQOfficialEventFromDispatchPreservesSelfAtSegment(t *testing.T) {
 	// 2. 全量群消息同时 @ 自己和另一台机器人时，保留两处 @ 的相对位置和各自昵称。
 	bothData := json.RawMessage(`{
 	  "id":"m-both",
-	  "content":"<@330F50FCA0ABA93B781CA31A9F9389F6> <@1B777E455F2624EF84066DFE0447C922> 禁止讨论什么",
+	  "content":"<@330F50FCA0ABA93B781CA31A9F9389F6> <@A100200F000000000000000000000009> 禁止讨论什么",
 	  "group_openid":"grp-1",
 	  "author":{"member_openid":"member-1"},
 	  "mentions":[
 	    {"id":"330F50FCA0ABA93B781CA31A9F9389F6","username":"虹夏","is_you":true},
-	    {"id":"1B777E455F2624EF84066DFE0447C922","username":"Diana"}
+	    {"id":"A100200F000000000000000000000009","username":"Diana"}
 	  ]
 	}`)
 	bothEvent, ok := qqOfficialEventFromDispatch("GROUP_MESSAGE_CREATE", bothData, "bot-1")
@@ -1142,7 +1142,7 @@ func TestQQOfficialEventFromDispatchPreservesSelfAtSegment(t *testing.T) {
 	if !bothEvent.ToMe || !eventExplicitlyMentionsBot(bothEvent, BotConfig{}) {
 		t.Fatalf("expected ToMe and explicit mention, event = %+v", bothEvent)
 	}
-	if display := DisplaySegmentsText(bothEvent.Segments, nil, nil); display != "@虹夏（bot-1） @Diana（1B777E455F2624EF84066DFE0447C922） 禁止讨论什么" {
+	if display := DisplaySegmentsText(bothEvent.Segments, nil, nil); display != "@虹夏（bot-1） @Diana（A100200F000000000000000000000009） 禁止讨论什么" {
 		t.Fatalf("multi-mention display = %q", display)
 	}
 }

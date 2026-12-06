@@ -28,7 +28,7 @@ func TestAgentCarryoverSurvivesExhaustionAndClearsOnFinal(t *testing.T) {
 	runtime.rememberAgentRunProgress(event, &agent.Response{
 		FinishReason: "tool_budget_exhausted",
 		Steps: []agent.Step{
-			{Tool: "group.members", Input: map[string]any{"group_id": "g1"}, Output: "Winter、美海A、美海B、Diana 共 4 人"},
+			{Tool: "group.members", Input: map[string]any{"group_id": "g1"}, Output: "Autumn、海音A、海音B、Diana 共 4 人"},
 			{Tool: "member_avatar", Input: map[string]any{"user_id": "10001"}, Output: "https://q.qlogo.cn/g?b=qq&nk=10001"},
 			{Tool: "lookup", Skipped: true, Output: "被跳过的重复调用"},
 		},
@@ -37,7 +37,7 @@ func TestAgentCarryoverSurvivesExhaustionAndClearsOnFinal(t *testing.T) {
 	if !ok {
 		t.Fatal("预算耗尽后应有存档可注入")
 	}
-	if !strings.Contains(message.Content, "group.members") || !strings.Contains(message.Content, "美海A") {
+	if !strings.Contains(message.Content, "group.members") || !strings.Contains(message.Content, "海音A") {
 		t.Fatalf("存档应包含工具名与观察内容:%s", message.Content)
 	}
 	if strings.Contains(message.Content, "被跳过的重复调用") {
@@ -92,30 +92,30 @@ func TestAgentCarryoverAccumulatesAndExpires(t *testing.T) {
 }
 
 // 存档不能跨发言人。群聊的 sessionKey 只有群号,只按会话存的话,
-// Winter 没跑完的那轮会原样进 喵neko 的下一轮:注入正文里带着 Winter 的账号和
+// Autumn 没跑完的那轮会原样进 喵kuro 的下一轮:注入正文里带着 Autumn 的账号和
 // 「关系等级：主人」,末尾还写着「直接从未完成的部分继续」,模型于是接着办了
-// Winter 的事,还把 Winter 的身份当成了当前发言人的。
+// Autumn 的事,还把 Autumn 的身份当成了当前发言人的。
 func TestAgentCarryoverDoesNotLeakAcrossSpeakers(t *testing.T) {
 	runtime := carryoverRuntime()
-	winter := MessageEvent{Kind: EventKindGroup, Platform: "onebot", GroupID: "g1", UserID: "winter-uid", MessageID: "m-winter"}
+	autumn := MessageEvent{Kind: EventKindGroup, Platform: "onebot", GroupID: "g1", UserID: "autumn-uid", MessageID: "m-autumn"}
 	neko := MessageEvent{Kind: EventKindGroup, Platform: "onebot", GroupID: "g1", UserID: "neko-uid", MessageID: "m-neko"}
 
-	runtime.rememberAgentRunProgress(winter, &agent.Response{
+	runtime.rememberAgentRunProgress(autumn, &agent.Response{
 		FinishReason: "tool_budget_exhausted",
 		Steps: []agent.Step{
-			{Tool: "notebook", Input: map[string]any{"term": "西格玛男", "actor": "winter-uid"}, Output: "已记下：西格玛男 = 不做舔狗"},
-			{Tool: "relationship", Input: map[string]any{"target_user_id": "winter-uid"}, Output: "关系等级：主人"},
+			{Tool: "notebook", Input: map[string]any{"term": "西格玛男", "actor": "autumn-uid"}, Output: "已记下：西格玛男 = 不做舔狗"},
+			{Tool: "relationship", Input: map[string]any{"target_user_id": "autumn-uid"}, Output: "关系等级：主人"},
 		},
 	})
 
 	if message, ok := runtime.agentCarryoverMessage(neko); ok {
-		t.Fatalf("同群另一个人不该拿到 Winter 的存档：%s", message.Content)
+		t.Fatalf("同群另一个人不该拿到 Autumn 的存档：%s", message.Content)
 	}
 
 	// 同一个人接着说话仍然要拿得到——这才是存档存在的意义。
-	message, ok := runtime.agentCarryoverMessage(winter)
+	message, ok := runtime.agentCarryoverMessage(autumn)
 	if !ok {
-		t.Fatal("Winter 自己的下一轮应当拿到存档")
+		t.Fatal("Autumn 自己的下一轮应当拿到存档")
 	}
 	if !strings.Contains(message.Content, "西格玛男") {
 		t.Fatalf("存档内容不对：%s", message.Content)
@@ -125,10 +125,10 @@ func TestAgentCarryoverDoesNotLeakAcrossSpeakers(t *testing.T) {
 // 一个人做完收口只清自己那份,不该顺手把同群别人的存档也抹掉。
 func TestAgentCarryoverClearIsPerSpeaker(t *testing.T) {
 	runtime := carryoverRuntime()
-	winter := MessageEvent{Kind: EventKindGroup, Platform: "onebot", GroupID: "g1", UserID: "winter-uid"}
+	autumn := MessageEvent{Kind: EventKindGroup, Platform: "onebot", GroupID: "g1", UserID: "autumn-uid"}
 	neko := MessageEvent{Kind: EventKindGroup, Platform: "onebot", GroupID: "g1", UserID: "neko-uid"}
 
-	for _, event := range []MessageEvent{winter, neko} {
+	for _, event := range []MessageEvent{autumn, neko} {
 		runtime.rememberAgentRunProgress(event, &agent.Response{
 			FinishReason: "tool_budget_exhausted",
 			Steps:        []agent.Step{{Tool: "lookup", Input: map[string]any{"who": event.UserID}, Output: "半成品"}},
@@ -137,10 +137,10 @@ func TestAgentCarryoverClearIsPerSpeaker(t *testing.T) {
 	runtime.rememberAgentRunProgress(neko, &agent.Response{FinishReason: "final"})
 
 	if _, ok := runtime.agentCarryoverMessage(neko); ok {
-		t.Fatal("喵neko 做完了,自己那份该清掉")
+		t.Fatal("喵kuro 做完了,自己那份该清掉")
 	}
-	if _, ok := runtime.agentCarryoverMessage(winter); !ok {
-		t.Fatal("Winter 那份没做完,不该被别人的收口带走")
+	if _, ok := runtime.agentCarryoverMessage(autumn); !ok {
+		t.Fatal("Autumn 那份没做完,不该被别人的收口带走")
 	}
 }
 

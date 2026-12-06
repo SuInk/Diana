@@ -26,7 +26,7 @@ func liveGitHubPullRequestTarget(t *testing.T) (string, int) {
 	}
 	repository := strings.TrimSpace(os.Getenv("DIANA_LIVE_GITHUB_REPO"))
 	if repository == "" {
-		repository = "MilkSU-Official/milksu"
+		t.Skip("set DIANA_LIVE_GITHUB_REPO=owner/repo to pick the repository to read")
 	}
 	number, _ := strconv.Atoi(strings.TrimSpace(os.Getenv("DIANA_LIVE_GITHUB_PR")))
 	if number <= 0 {

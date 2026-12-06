@@ -17,7 +17,7 @@ func TestTelegramQuotedMediaIsDownloadedForHistoryMedia(t *testing.T) {
 	msg := &telegramMessage{
 		MessageID: 20406,
 		Chat:      &telegramChat{ID: -10044, Type: "supergroup"},
-		From:      &telegramUser{ID: 55071, FirstName: "Kongtou"},
+		From:      &telegramUser{ID: 55071, FirstName: "Kumo"},
 		Text:      "这个是什么工具",
 		ReplyTo: &telegramMessage{
 			MessageID: 19577,

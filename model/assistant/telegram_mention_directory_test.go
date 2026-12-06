@@ -24,7 +24,7 @@ func (c *mentionDirectoryStubChannel) MentionIdentity(_ context.Context, groupID
 // 查不到的（10004）现在直接不 @，不再显示成数字。
 func TestTelegramMentionFallsBackToChannelDirectory(t *testing.T) {
 	channel := &mentionDirectoryStubChannel{identities: map[string][2]string{
-		"10002": {"小汐", "xiaoxi_dev"},
+		"10002": {"小澄", "xiaoxi_dev"},
 		"10003": {"雨夹雪", ""},
 	}}
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
@@ -57,9 +57,9 @@ func TestTelegramMentionDirectorySkipsKnownUsernamesAndPrivateChats(t *testing.T
 
 func TestTelegramChannelMentionIdentityUsesKnownMembers(t *testing.T) {
 	channel := &TelegramChannel{}
-	channel.rememberMember("-10001", telegramUser{ID: 10002, FirstName: "小汐", Username: "xiaoxi_dev"})
+	channel.rememberMember("-10001", telegramUser{ID: 10002, FirstName: "小澄", Username: "xiaoxi_dev"})
 	name, username, ok := channel.MentionIdentity(context.Background(), "-10001", "10002")
-	if !ok || name != "小汐" || username != "xiaoxi_dev" {
+	if !ok || name != "小澄" || username != "xiaoxi_dev" {
 		t.Fatalf("name=%q username=%q ok=%v", name, username, ok)
 	}
 	if _, _, ok := channel.MentionIdentity(context.Background(), "", "10002"); ok {

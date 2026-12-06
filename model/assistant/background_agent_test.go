@@ -249,7 +249,7 @@ func TestBackgroundAgentNeedInputMessageAndHandoff(t *testing.T) {
 	runtime, channel, event := backgroundTestRuntime()
 	event.Kind = EventKindGroup
 	event.GroupID = "group-1"
-	event.SenderName = "Kongtou"
+	event.SenderName = "Kumo"
 	event.MessageID = "345890"
 
 	type handoffCall struct {

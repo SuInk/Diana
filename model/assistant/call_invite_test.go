@@ -15,7 +15,7 @@ import (
 )
 
 // 生产里实际 OCR 到的群通话来电（群名被截断，后面还混进了一行乱码）。
-const testGroupInviteOCR = "Winter\n邀请您加入“Diana种子用户 (sls... “的语音通话\nUs\n"
+const testGroupInviteOCR = "Autumn\n邀请您加入“Diana种子用户 (sls... “的语音通话\nUs\n"
 
 var testCallGroups = []bridgeCallGroup{
 	{ID: "20001", Name: "Diana交流群"},
@@ -26,7 +26,7 @@ func listTestCallGroups(context.Context) ([]bridgeCallGroup, error) { return tes
 
 func TestBridgeCallInviteRulesTellPrivateFromGroup(t *testing.T) {
 	invite := parseBridgeCallInviteRules(testGroupInviteOCR)
-	if !invite.incoming || !invite.group || invite.caller != "Winter" {
+	if !invite.incoming || !invite.group || invite.caller != "Autumn" {
 		t.Fatalf("group invite = %+v", invite)
 	}
 	if id, _ := matchBridgeCallGroup(invite.groupName, testCallGroups); id != "20002" {
@@ -49,15 +49,15 @@ func TestClassifyBridgeCallInviteAsksModelAndOnlyTrustsListedGroups(t *testing.T
 	for _, tc := range []struct {
 		reply, want string
 	}{
-		{`{"incoming":true,"kind":"group","caller":"Winter","group_id":"20002"}`, "20002"},
+		{`{"incoming":true,"kind":"group","caller":"Autumn","group_id":"20002"}`, "20002"},
 		// 模型说的群号不在群列表里：当没认出来。
-		{`{"incoming":true,"kind":"group","caller":"Winter","group_id":"99999"}`, ""},
+		{`{"incoming":true,"kind":"group","caller":"Autumn","group_id":"99999"}`, ""},
 	} {
 		provider := &capturingLLMProvider{reply: tc.reply}
 		runtime := NewRuntime(BotConfig{ID: "bot", OwnerID: "10001"}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 			return provider, nil
 		})
-		invite := runtime.classifyBridgeCallInvite(context.Background(), "bot", callbridge.Message{Name: "Winter", Text: testGroupInviteOCR}, listTestCallGroups)
+		invite := runtime.classifyBridgeCallInvite(context.Background(), "bot", callbridge.Message{Name: "Autumn", Text: testGroupInviteOCR}, listTestCallGroups)
 		if invite.how != "llm" || !invite.incoming || !invite.group || invite.groupID != tc.want {
 			t.Fatalf("reply %s: invite = %+v", tc.reply, invite)
 		}
@@ -135,7 +135,7 @@ func TestGroupBridgeCallRepliesAsThatGroup(t *testing.T) {
 }
 
 func TestClassifyBridgeCallInviteLooksAtScreenshotFirst(t *testing.T) {
-	provider := &allRequestsLLMProvider{reply: `{"incoming":true,"kind":"group","caller":"Winter","group_id":"20002"}`}
+	provider := &allRequestsLLMProvider{reply: `{"incoming":true,"kind":"group","caller":"Autumn","group_id":"20002"}`}
 	runtime := NewRuntime(BotConfig{ID: "bot", OwnerID: "10001"}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})

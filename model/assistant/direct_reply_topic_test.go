@@ -90,17 +90,17 @@ func TestDirectReplyTopicCarriesQuotedMessageAsCurrentRequest(t *testing.T) {
 		},
 	}
 	r := topicTestRuntime(p)
-	root := directedGroupMessage("root", "winter", "mba自带的充电器是45w的")
+	root := directedGroupMessage("root", "autumn", "mba自带的充电器是45w的")
 	follow := MessageEvent{
-		Kind: EventKindGroup, GroupID: root.GroupID, UserID: "winter", MessageID: "follow",
+		Kind: EventKindGroup, GroupID: root.GroupID, UserID: "autumn", MessageID: "follow",
 		Segments: []MessageSegment{
 			{Type: "reply", Data: map[string]string{"id": "quoted"}},
 			{Type: "at", Data: map[string]string{"qq": "42"}},
 		},
 		Quoted: &QuotedMessage{
-			MessageID: "quoted", UserID: "milk", SenderName: "MilkSU",
+			MessageID: "quoted", UserID: "milk", SenderName: "TeaSU",
 			Segments: []MessageSegment{
-				{Type: "at", Data: map[string]string{"qq": "winter"}},
+				{Type: "at", Data: map[string]string{"qq": "autumn"}},
 				{Type: "text", Data: map[string]string{"text": "按80w算吧"}},
 			},
 		},
@@ -113,11 +113,11 @@ func TestDirectReplyTopicCarriesQuotedMessageAsCurrentRequest(t *testing.T) {
 		t.Fatalf("quoted context missing: %#v", captured)
 	}
 	quotedText, _ := quoted["text"].(string)
-	if !strings.Contains(quotedText, "按80w算吧") || quoted["sender"] != "MilkSU" {
+	if !strings.Contains(quotedText, "按80w算吧") || quoted["sender"] != "TeaSU" {
 		t.Fatalf("quoted context=%#v", quoted)
 	}
 	mentions, _ := quoted["mentioned_user_ids"].([]any)
-	if len(mentions) != 1 || mentions[0] != "winter" {
+	if len(mentions) != 1 || mentions[0] != "autumn" {
 		t.Fatalf("quoted mentions=%#v", mentions)
 	}
 }
@@ -437,7 +437,7 @@ func TestQuickFollowUpRuleLeavesOthersToTheJudge(t *testing.T) {
 	}
 }
 
-// 2026-10-28 线上：「嘉然」→「@远野 打电话吗」→「陪你谈谈心」，第三句接的是远野，
+// 2026-10-28 线上：「嘉然」→「@远山 打电话吗」→「陪你谈谈心」，第三句接的是远山，
 // 却凭快速追发规则并进了叫嘉然的那一轮，嘉然以为是对自己说的。中间夹着一条没并进
 // 这一轮的话时，后面那句得交给话题判断。
 func TestQuickFollowUpYieldsAfterLineToSomeoneElse(t *testing.T) {

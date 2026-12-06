@@ -20,8 +20,8 @@ func TestCrossSessionSearchAndSpeakersHonorSessions(t *testing.T) {
 	}{
 		{"bot:group:a", "a", "asker", "提问人", "a1"},
 		{"bot:group:b", "b", "asker", "提问人", "b1"},
-		{"bot:group:b", "b", "ray", "Ray酱厉害", "b2"},
-		{"bot:group:c", "c", "ray", "Ray酱厉害", "c1"},
+		{"bot:group:b", "b", "ray", "Ken酱厉害", "b2"},
+		{"bot:group:c", "c", "ray", "Ken酱厉害", "c1"},
 	} {
 		event := speakerEvent(10, item.user, item.name, "", item.id)
 		event.GroupID, event.RawMessage = item.group, "蜜桃四季春 "+item.id
@@ -50,13 +50,13 @@ func TestCrossSessionSearchAndSpeakersHonorSessions(t *testing.T) {
 		}
 	}
 
-	speakers, err := s.ListMessageSpeakers(ctx, assistant.MessageSpeakerQuery{Session: "bot:group:a", SessionPrefix: "bot:group:", CrossSession: true, Name: "Ray", Sessions: []string{"bot:group:a"}})
+	speakers, err := s.ListMessageSpeakers(ctx, assistant.MessageSpeakerQuery{Session: "bot:group:a", SessionPrefix: "bot:group:", CrossSession: true, Name: "Ken", Sessions: []string{"bot:group:a"}})
 	if err != nil || len(speakers) != 0 {
-		t.Fatalf("Ray 只在提问人看不到的群里说过话，不该解析出账号：%+v err=%v", speakers, err)
+		t.Fatalf("Ken 只在提问人看不到的群里说过话，不该解析出账号：%+v err=%v", speakers, err)
 	}
-	speakers, err = s.ListMessageSpeakers(ctx, assistant.MessageSpeakerQuery{Session: "bot:group:a", SessionPrefix: "bot:group:", CrossSession: true, Name: "Ray", Sessions: []string{"bot:group:a", "bot:group:b"}})
+	speakers, err = s.ListMessageSpeakers(ctx, assistant.MessageSpeakerQuery{Session: "bot:group:a", SessionPrefix: "bot:group:", CrossSession: true, Name: "Ken", Sessions: []string{"bot:group:a", "bot:group:b"}})
 	if err != nil || len(speakers) != 1 || speakers[0].UserID != "ray" {
-		t.Fatalf("可见的群里能解析出 Ray：%+v err=%v", speakers, err)
+		t.Fatalf("可见的群里能解析出 Ken：%+v err=%v", speakers, err)
 	}
 }
 

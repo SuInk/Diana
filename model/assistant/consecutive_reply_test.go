@@ -48,7 +48,7 @@ func TestBeginReplyTurnCarriesTheFinishedReply(t *testing.T) {
 	now := time.Now()
 
 	runtime.beginReplyTurn(event, now)
-	runtime.finishReplyTurn(event, "珂珂刚才撤回的内容是「海王」喵", now.Add(time.Second))
+	runtime.finishReplyTurn(event, "朵朵刚才撤回的内容是「海王」喵", now.Add(time.Second))
 
 	previous, ok := runtime.beginReplyTurn(event, now.Add(3*time.Second))
 	if !ok {

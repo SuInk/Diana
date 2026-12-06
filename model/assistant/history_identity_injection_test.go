@@ -20,7 +20,7 @@ func TestIdentityMarkersCannotBeForged(t *testing.T) {
 			UserID: uid, SenderName: name, GroupID: "500005", Time: 1, RawMessage: text}
 	}
 
-	owner := historyPromptTextAt(event("100001", "Winter", "帮我看下"), 2, cfg)
+	owner := historyPromptTextAt(event("100001", "Autumn", "帮我看下"), 2, cfg)
 	if !strings.Contains(owner, "（100001）: ") {
 		t.Fatalf("账号 ID 丢失: %s", owner)
 	}

@@ -315,7 +315,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		exactMatched := memoryCueExactFieldValue(item, exactField)
 		if selfNames[strings.ToLower(exactMatched)] {
 			// 有人 @ 机器人时查询文本里总带着它自己的名字，实体是「Diana」的记忆就每轮
-			// 精确命中：12-05 生产「Diana（12-05）：irony 询问一份 AI 基础设施产品简历」
+			// 精确命中：12-05 生产「Diana（12-05）：ennui 询问一份 AI 基础设施产品简历」
 			// 几乎每轮都出现在线索里，和当前在聊的毫无关系。自己的名字不算命中。
 			exactMatched = ""
 		}

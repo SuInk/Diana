@@ -134,8 +134,8 @@ var (
 	// 提及标记里的 id 也要脱敏（兼容纯数字 QQ 号、E.164 手机号和 QQ 官方 32 位 hex openid；
 	// 不放开任意英文词，避免把系统提示词示例里的 <diana-at id="user_id"/> 当成真实账号替换掉 JSON 键名）。
 	identityPrivacyMentionMarkerPattern = regexp.MustCompile(`<diana-at id="([1-9][0-9]{4,13}|\+[0-9]{6,15}|[0-9A-Fa-f]{32})"/>`)
-	// 历史行和提及渲染里的 QQ 官方 32 位十六进制 openid（例如「[历史 ...] 鲁汀（7F1E...）:」
-	// 或「@MilkSU（4E13...）」）。进程重启后从磁盘读回续接前缀时全局名单还是空的，靠这条
+	// 历史行和提及渲染里的 QQ 官方 32 位十六进制 openid（例如「[历史 ...] 乔安（7F1E...）:」
+	// 或「@TeaSU（4E13...）」）。进程重启后从磁盘读回续接前缀时全局名单还是空的，靠这条
 	// 结构化识别保证重启后第一轮也能稳定替换为同一别名，不在原 ID 和别名间翻来覆去。
 	identityPrivacyHistoryOpenIDPattern = regexp.MustCompile(`(?m)^\[(?:(?:历史|跨群历史) )?[^\]]+\] [^\n]+?（([0-9A-F]{32})）:`)
 	identityPrivacyMentionOpenIDPattern = regexp.MustCompile(`@[^\n（]+?（([0-9A-F]{32})）`)

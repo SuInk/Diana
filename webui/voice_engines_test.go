@@ -64,7 +64,7 @@ func TestVoiceEngineHandlerSettingsVoicesAndSlotBinding(t *testing.T) {
 	binder := &stubVoiceSlotBinder{
 		set: assistant.ProfileSet{
 			Profiles: []assistant.BotConfig{
-				{ID: "bot-1", Name: "小雪", ModelRoles: map[string]assistant.ModelRole{}},
+				{ID: "bot-1", Name: "小霜", ModelRoles: map[string]assistant.ModelRole{}},
 				{ID: "bot-2", Name: "阿梓", ModelRoles: map[string]assistant.ModelRole{
 					"tts": {ProfileID: "builtin:edge-tts", Model: "edge-tts"},
 				}},

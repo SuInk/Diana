@@ -139,7 +139,7 @@ func TestRouterSeesBotAnsweredPokeFromCurrentSender(t *testing.T) {
 		return provider, nil
 	})
 	now := time.Now().Unix()
-	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "20002", UserID: "10005", SenderName: "Winter", SelfID: "10000", MessageID: "img1", Time: now - 5,
+	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "20002", UserID: "10005", SenderName: "Autumn", SelfID: "10000", MessageID: "img1", Time: now - 5,
 		RawMessage: "[CQ:image,file=CF78753DE973F44E7759797631B859E0.png,url=https://multimedia.nt.qq.com.cn/download]",
 		Segments:   []MessageSegment{{Type: "image", Data: map[string]string{"file": "CF78753DE973F44E7759797631B859E0.png", "url": "https://multimedia.nt.qq.com.cn/download"}}}})
 	poke := pokeTestEvent()
@@ -151,14 +151,14 @@ func TestRouterSeesBotAnsweredPokeFromCurrentSender(t *testing.T) {
 	// 被戳时看到的是「[图片]」，不是一截 CQ 码。
 	prompt := provider.requestSnapshot().Messages
 	pokePrompt := prompt[len(prompt)-1].Content
-	if strings.Contains(pokePrompt, "CQ:image") || !strings.Contains(pokePrompt, "Winter：[图片]") {
+	if strings.Contains(pokePrompt, "CQ:image") || !strings.Contains(pokePrompt, "Autumn：[图片]") {
 		t.Fatalf("poke prompt image rendering: %s", pokePrompt)
 	}
 	if len(channel.sent) != 1 {
 		t.Fatalf("sent = %#v", channel.sent)
 	}
 
-	next := MessageEvent{Kind: EventKindGroup, GroupID: "20002", UserID: "10005", SenderName: "Winter", SelfID: "10000", MessageID: "m3", Time: now,
+	next := MessageEvent{Kind: EventKindGroup, GroupID: "20002", UserID: "10005", SenderName: "Autumn", SelfID: "10000", MessageID: "m3", Time: now,
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "看到哪里去了"}}}}
 	payload := runtime.proactiveReplyPayload(next, "看到哪里去了")
 	if payload.LastBotMessage == nil || payload.LastBotMessage.Text != "我在" {

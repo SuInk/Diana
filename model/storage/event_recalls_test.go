@@ -12,7 +12,7 @@ import (
 	"github.com/SuInk/diana/model/assistant"
 )
 
-// 线上：管理员撤回了机器人的一句回复，事件页多出一行「160867498 撤回了 Diana 的
+// 线上：管理员撤回了机器人的一句回复，事件页多出一行「100200916 撤回了 Diana 的
 // 消息」，撤的是哪句、回的是谁全看不出。撤回要能挂回发出那句话的事件上。
 func TestListInboundEventDetailsAttachesRecallToOriginalReply(t *testing.T) {
 	ctx := context.Background()

@@ -260,9 +260,9 @@ func TestOutgoingNormalizesMentionVariantsFromProduction(t *testing.T) {
 	cases := []struct{ in, want string }{
 		{"@diana-at-30007 撤啥呀，那两单早就撤过了", "<diana-at id=\"30007\"/>撤啥呀，那两单早就撤过了"},
 		{"<diana-at:30003>半真半假。官方文档里", "<diana-at id=\"30003\"/>半真半假。官方文档里"},
-		{"(diana-at:3135003586)没事没事，一整杯都糊脸上了", "<diana-at id=\"3135003586\"/>没事没事，一整杯都糊脸上了"},
-		{"[ diana-at:1368248340]（揉了揉眼睛）三天就把 GPT 额度干完了", "<diana-at id=\"1368248340\"/>（揉了揉眼睛）三天就把 GPT 额度干完了"},
-		{"[ diana-at:3135003586 ]嘿嘿，第三分收下", "<diana-at id=\"3135003586\"/>嘿嘿，第三分收下"},
+		{"(diana-at:1002009005)没事没事，一整杯都糊脸上了", "<diana-at id=\"1002009005\"/>没事没事，一整杯都糊脸上了"},
+		{"[ diana-at:1002009013]（揉了揉眼睛）三天就把 GPT 额度干完了", "<diana-at id=\"1002009013\"/>（揉了揉眼睛）三天就把 GPT 额度干完了"},
+		{"[ diana-at:1002009005 ]嘿嘿，第三分收下", "<diana-at id=\"1002009005\"/>嘿嘿，第三分收下"},
 		{"<diana-at id=\"30007\"/> 撤啥呀", "<diana-at id=\"30007\"/> 撤啥呀"},
 		// id 认不出来的整个丢掉，不留半个标记，也不降级成纯文本。
 		{"@diana-at 不难，这仓库还没 CONTRIBUTING.md", "不难，这仓库还没 CONTRIBUTING.md"},

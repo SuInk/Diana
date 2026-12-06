@@ -586,17 +586,17 @@ func TestReplyTurnContinuesFromLastSuccessAfterFailure(t *testing.T) {
 // 消息按 reply 段渲染成带引用标记的 assistant 行，续接时不能再追加一遍。
 func TestAppendContextSkipsOwnReplyRenderedWithQuoteMarker(t *testing.T) {
 	const reply = "对，正好四个全是 y，y 家军实锤了"
-	first := appendTestTurn([]string{"[历史 10:07:03] 池宇健: 我发现活跃的bot都是y开头的"}, "", "【当前需要回复的消息】池宇健: 我发现活跃的bot都是y开头的")
+	first := appendTestTurn([]string{"[历史 10:07:03] 林子航: 我发现活跃的bot都是y开头的"}, "", "【当前需要回复的消息】林子航: 我发现活跃的bot都是y开头的")
 	transcript := append(append([]llm.Message(nil), first...), llm.Message{Role: llm.RoleAssistant, Content: reply})
 	log := newAppendContextLog(&agent.Response{Transcript: transcript, ConversationKey: "k"}, appendContextHeadKey(first), estimateMessagesTokens(first), nil)
 	if log == nil {
 		t.Fatal("log not created")
 	}
 	second := appendTestTurn([]string{
-		"[历史 10:07:03] 池宇健: 我发现活跃的bot都是y开头的",
-		"[历史 10:07:17] 池宇健: 幽夜 月白 yuki 柚子",
-		"[历史 10:07:58] suakitsu: 你们四个y  是要起y吗？",
-	}, "", "【当前需要回复的消息】suakitsu: 你们四个y  是要起y吗？")
+		"[历史 10:07:03] 林子航: 我发现活跃的bot都是y开头的",
+		"[历史 10:07:17] 林子航: 幽夜 月白 yuki 柚子",
+		"[历史 10:07:58] mirukawa: 你们四个y  是要起y吗？",
+	}, "", "【当前需要回复的消息】mirukawa: 你们四个y  是要起y吗？")
 	second = append(second[:3], append([]llm.Message{{Role: llm.RoleAssistant, Content: `<diana-quote id="im_message_ab257222a6f8"/>` + reply}}, second[3:]...)...)
 	continuation := continueFrom(log, second)
 	if continuation == nil {
@@ -1221,9 +1221,9 @@ func TestAppendContextSendsOnlyNewMemoryCueItems(t *testing.T) {
 		messages = append(messages[:len(messages)-1], llm.Message{Role: llm.RoleUser, Content: cueText, Priority: llm.MessagePriorityMemory}, last)
 		return messages
 	}
-	first := turn([]string{"[12-05 10:00:00 #1] 甲: 早"}, cue("- Diana（12-05）：irony 询问简历", "- 象棋（12-05）：黑方凭据在工作区"), "甲: 在吗")
+	first := turn([]string{"[12-05 10:00:00 #1] 甲: 早"}, cue("- Diana（12-05）：ennui 询问简历", "- 象棋（12-05）：黑方凭据在工作区"), "甲: 在吗")
 	log := appendTestLog(t, first, "在的")
-	second := turn([]string{"[12-05 10:00:00 #1] 甲: 早", "[12-05 10:01:00 #2] 乙: 下棋吗"}, cue("- Diana（12-05）：irony 询问简历", "- 牛奶猫（12-05）：说牛奶好喝喵"), "乙: 下棋吗")
+	second := turn([]string{"[12-05 10:00:00 #1] 甲: 早", "[12-05 10:01:00 #2] 乙: 下棋吗"}, cue("- Diana（12-05）：ennui 询问简历", "- 柠檬猫（12-05）：说柠檬好酸喵"), "乙: 下棋吗")
 	continuation := continueFrom(log, second)
 	if continuation == nil {
 		t.Fatal("expected a continuation")
@@ -1233,13 +1233,13 @@ func TestAppendContextSendsOnlyNewMemoryCueItems(t *testing.T) {
 		joined = append(joined, message.Content)
 	}
 	text := strings.Join(joined, "\n")
-	if strings.Count(text, "irony 询问简历") != 0 || !strings.Contains(text, "牛奶猫（12-05）") || !strings.Contains(text, "【记忆线索") {
+	if strings.Count(text, "ennui 询问简历") != 0 || !strings.Contains(text, "柠檬猫（12-05）") || !strings.Contains(text, "【记忆线索") {
 		t.Fatalf("cue items not deduplicated: %q", text)
 	}
 	if !strings.Contains(text, "[12-05 10:01:00 #2] 乙: 下棋吗") {
 		t.Fatalf("new history line missing: %q", text)
 	}
-	third := turn([]string{"[12-05 10:00:00 #1] 甲: 早"}, cue("- Diana（12-05）：irony 询问简历"), "甲: 还在吗")
+	third := turn([]string{"[12-05 10:00:00 #1] 甲: 早"}, cue("- Diana（12-05）：ennui 询问简历"), "甲: 还在吗")
 	if continuation = continueFrom(log, third); continuation == nil {
 		t.Fatal("expected a continuation")
 	}

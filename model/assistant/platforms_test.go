@@ -141,24 +141,24 @@ func TestTelegramTokenKeptWhenPayloadOmitsIt(t *testing.T) {
 func TestConfigFromPayloadSyncsTelegramBotAccountFromToken(t *testing.T) {
 	existing := BotConfig{
 		Platform:         PlatformTelegram,
-		BotAccount:       "8738773088",
-		TelegramBotToken: "8738773088:AAOldToken_123",
+		BotAccount:       "1002009004",
+		TelegramBotToken: "1002009004:AAOldToken_123",
 	}
 	payload := PayloadFromConfig(existing)
-	payload.TelegramBotToken = "8916883923:AANewToken_456"
+	payload.TelegramBotToken = "1002009001:AANewToken_456"
 	updated := ConfigFromPayload(payload, existing)
-	if updated.BotAccount != "8916883923" {
+	if updated.BotAccount != "1002009001" {
 		t.Fatalf("更换 token 后 BotAccount 应同步为新机器人 ID，实际 %q", updated.BotAccount)
 	}
 
 	// 已存储的 BotAccount 落后于当前有效 Token 时，编辑无关字段也应自动纠偏。
 	stale := BotConfig{
 		Platform:         PlatformTelegram,
-		BotAccount:       "8738773088",
-		TelegramBotToken: "8916883923:AANewToken_456",
+		BotAccount:       "1002009004",
+		TelegramBotToken: "1002009001:AANewToken_456",
 	}
 	healed := ConfigFromPayload(PayloadFromConfig(stale), stale)
-	if healed.BotAccount != "8916883923" {
+	if healed.BotAccount != "1002009001" {
 		t.Fatalf("留空 token 保存时应按有效 token 自动纠偏 BotAccount，实际 %q", healed.BotAccount)
 	}
 

@@ -73,8 +73,8 @@ func forwardRefNode(name, forwardID, summary string) map[string]any {
 func TestRuntimeExpandsNestedForwardMessages(t *testing.T) {
 	channel := &forwardChannel{responses: map[string]map[string]any{
 		"forward-outer": {"messages": []any{
-			forwardRefNode("碎月", "forward-inner", "[聊天记录]"),
-			textNode("碎月", "吓哭了"),
+			forwardRefNode("残星", "forward-inner", "[聊天记录]"),
+			textNode("残星", "吓哭了"),
 		}},
 		"forward-inner": {"messages": []any{
 			textNode("Alice", "服务器今天崩了三次"),
@@ -114,7 +114,7 @@ func TestRuntimeExpandsNestedForwardMessages(t *testing.T) {
 // 引用一条合并转发再问机器人，是这个功能最常见的用法：内容挂在被引用的消息上。
 func TestRuntimeExpandsNestedForwardInQuotedMessage(t *testing.T) {
 	channel := &forwardChannel{responses: map[string]map[string]any{
-		"forward-outer": {"messages": []any{forwardRefNode("碎月", "forward-inner", "[聊天记录]")}},
+		"forward-outer": {"messages": []any{forwardRefNode("残星", "forward-inner", "[聊天记录]")}},
 		"forward-inner": {"messages": []any{textNode("Alice", "内层的真实内容")}},
 	}}
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
@@ -147,7 +147,7 @@ func TestRuntimeDoesNotRefetchInlinedNestedForward(t *testing.T) {
 			map[string]any{
 				"type": "node",
 				"data": map[string]any{
-					"name": "碎月",
+					"name": "残星",
 					"content": []any{map[string]any{
 						"type": "forward",
 						"data": map[string]any{

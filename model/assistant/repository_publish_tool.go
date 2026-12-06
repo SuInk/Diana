@@ -337,7 +337,7 @@ func (t *dianaGitHubTool) Description() string {
 	if t == nil || t.runtime == nil {
 		return description
 	}
-	// 把当前会话有写入授权的仓库直接写进描述：用户往往只说简称（「给 milksu 提个
+	// 把当前会话有写入授权的仓库直接写进描述：用户往往只说简称（「给 acme 提个
 	// issue」），模型手里没有清单就只能反问一句完整的 owner/repo，白白多一轮。
 	// 注意这份清单只圈非主人的写操作范围——读操作（search、get、pull_files、
 	// read_file）按仓库可见性分流，公开仓库全员可读（关闭 #576），不能拿「不在
@@ -1370,7 +1370,7 @@ func repositoryPublishAllowlistNames(raw string) []string {
 
 // repositoryPublishEventRepositories 列出当前会话实际能操作的仓库。Owner 拿到整份
 // 白名单；其他人只拿到自己或本群被授权、且仍在白名单里的那些。模型有了这份清单，
-// 用户说「给 milksu 提个 issue」时就能直接对上号，不用再反问完整的 owner/repo。
+// 用户说「给 acme 提个 issue」时就能直接对上号，不用再反问完整的 owner/repo。
 func repositoryPublishEventRepositories(event MessageEvent, owner bool, settings SettingValues) []string {
 	names := repositoryPublishAllowlistNames(settings.String(repositoryPublishSettingAllowlist, ""))
 	if len(names) == 0 || owner {
