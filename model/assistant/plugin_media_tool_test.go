@@ -22,6 +22,10 @@ func (p *mediaToolResolverFixture) Manifest() PluginManifest {
 }
 func (p *mediaToolResolverFixture) Handle(_ context.Context, req PluginRequest) (*PluginResponse, error) {
 	p.requests = append(p.requests, req)
+	if strings.Contains(req.Text, "bilibili.com") {
+		// 只有说明、没有视频：按 message_id 走 view_video 的测试停在抽帧之前，不碰网络和 ffmpeg。
+		return &PluginResponse{Handled: true, Context: "视频说明", Reply: "视频说明"}, nil
+	}
 	return &PluginResponse{Handled: true, Context: "视频说明", Reply: "视频说明", VideoURLs: []string{"https://example.com/video.mp4"}}, nil
 }
 
@@ -164,6 +168,55 @@ func TestPluginMediaRegisteredForMembersAndPluginSwitches(t *testing.T) {
 		_ = registry.Close()
 		if found != enabled {
 			t.Fatalf("enabled=%v registered=%v", enabled, found)
+		}
+	}
+}
+
+// 分享卡片给模型的正文不带链接，模型只能拿到卡片消息的 message_id；resolve 要从卡片里取出
+// 跳转地址去解析，而不是让模型凭标题自拼链接。
+func TestPluginMediaResolvesCardMessageByID(t *testing.T) {
+	tool, plugin, _ := mediaToolFixture(t)
+	card := `{"app":"com.tencent.miniapp_01","meta":{"detail_1":{"title":"哔哩哔哩","desc":"放在一战堪比核武器","qqdocurl":"https:\/\/b23.tv\/Ozisezu?share_medium=android"}}}`
+	tool.event.Quoted = &QuotedMessage{MessageID: "card", RawMessage: "[CQ:json,data=" + card + "]", Segments: []MessageSegment{{Type: "json", Data: map[string]string{"data": card}}}}
+	result, err := tool.Run(context.Background(), map[string]any{"action": "resolve", "message_id": "card"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(result, `"media_id":"media_1"`) || len(plugin.requests) != 1 || !strings.HasPrefix(plugin.requests[0].Text, "https://b23.tv/Ozisezu") {
+		t.Fatalf("result=%s requests=%+v", result, plugin.requests)
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"action": "resolve", "message_id": "card", "url": "https://example.com/a"}); err == nil {
+		t.Fatal("accepted both url and message_id")
+	}
+}
+
+func TestPluginMediaViewVideoByMessageIDResolvesFirst(t *testing.T) {
+	tool, plugin, _ := mediaToolFixture(t)
+	tool.event.RawMessage = "看这个 https://www.bilibili.com/video/BV1uvkszyEq7"
+	_, err := tool.Run(context.Background(), map[string]any{"action": "view_video", "message_id": "message"})
+	if err == nil || !strings.Contains(err.Error(), "不含可读取的视频") {
+		t.Fatalf("err=%v", err)
+	}
+	if len(plugin.requests) != 1 || plugin.requests[0].Text != "https://www.bilibili.com/video/BV1uvkszyEq7" || len(tool.results) != 1 {
+		t.Fatalf("requests=%+v results=%d", plugin.requests, len(tool.results))
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"action": "view_video", "message_id": "message", "media_id": "media_1"}); err == nil {
+		t.Fatal("accepted both media_id and message_id")
+	}
+}
+
+// 没有可解析来源时，报错要把模型引到 history，而不是只说「url 必须是公网链接」。
+func TestPluginMediaMissingSourcePointsToHistory(t *testing.T) {
+	tool, _, _ := mediaToolFixture(t)
+	for _, input := range []map[string]any{
+		{"action": "view_video"},
+		{"action": "resolve"},
+		{"action": "view_video", "message_id": "message"},
+		{"action": "view_video", "message_id": "missing"},
+	} {
+		_, err := tool.Run(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "action=history") {
+			t.Fatalf("input=%v err=%v", input, err)
 		}
 	}
 }

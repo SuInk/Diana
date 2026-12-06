@@ -50,8 +50,8 @@ func mediaToolFamily() agent.ToolFamily {
 		Description: "读取历史图片/文件、解析链接或 MCP 媒体并复用 Telegram 原图发送。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "history", Tool: dianaHistoryImagesToolName, Summary: "按 message_id 查看历史消息里的图片、视频或文件"},
-			{Action: "plugin_resolve", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "resolve"}, Summary: "解析聊天里的视频/帖子链接并读取媒体详情"},
-			{Action: "plugin_video", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "view_video"}, Summary: "查看已解析链接的视频画面内容"},
+			{Action: "plugin_resolve", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "resolve"}, Summary: "解析聊天里的视频/帖子链接（只有分享卡片时传该消息 message_id）并读取媒体详情"},
+			{Action: "plugin_video", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "view_video"}, Summary: "查看已解析链接或卡片消息（message_id）的视频画面；历史消息里已有的视频用 history"},
 			{Action: "plugin_send", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "send"}, Summary: "把已解析链接的媒体发送到当前会话"},
 			{Action: "mcp", Tool: dianaMCPMediaToolName, Summary: "把 MCP 工具产出的图片/音频/文件发送到当前会话"},
 			{Action: "telegram", Tool: "telegram_images", Summary: "按历史消息 ID 复用 Telegram file_id 发送原图或相册"},
