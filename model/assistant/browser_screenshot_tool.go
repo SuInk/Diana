@@ -47,6 +47,17 @@ func (t *dianaScreenshotTool) RepeatableCalls() bool { return true }
 func (t *dianaScreenshotTool) Description() string {
 	return t.source.Description() + " action=capture（默认）把本次截图交给模型查看，并返回 image_id；确认画面后，action=send 和该 ID 将原图发送到当前会话。图片 ID 仅本轮有效，不能读取任何本机文件，也不能指定其他接收者。"
 }
+
+// CatalogDescription 是按需目录里的那一句。目录只列第一句、截到三十几个字，原来那句
+// 「截取公网页面的可见窗口并附加真实画面」不提还要第二步：生产 12-06 k3 没取定义就直接
+// 截图，看完调收尾的 send 说「给你截了张图」，图根本没发出去。所以把两步写进第一句。
+func (t *dianaScreenshotTool) CatalogDescription() string {
+	if t.Name() == "webpage_screenshot" {
+		return "截公网网页给自己看，要发出去再调一次本工具 action=send。"
+	}
+	return "截浏览器当前页给自己看，要发出去再调一次本工具 action=send。"
+}
+
 func (t *dianaScreenshotTool) InputSchema() map[string]any {
 	base := toolObjectSchema(nil, map[string]any{})
 	if typed, ok := t.source.(agent.ToolInputSchema); ok {
@@ -91,7 +102,9 @@ func (t *dianaScreenshotTool) Run(ctx context.Context, input map[string]any) (st
 		t.images[id] = parts[0].ImageURL
 		t.parts = parts
 		result["image_id"] = id
-		result["message"] = "真实截图已附加；需要发送原图时用 action=send 和本次 image_id。"
+		// 写成可以照抄的下一步：只写「用 action=send」时，k3 当成了收尾的 send 工具，
+		// 而 send 的 files 只认工作区路径，截图就这么丢了（生产 2026-12-06）。
+		result["message"] = fmt.Sprintf("截图只给你自己看了，还没发出去。要发给对方，再调一次 %s（tools_execute 的 name 填 %s），input 写 {\"action\":\"send\",\"image_id\":\"%s\"}；这一步不是 send 工具，send 的 files 带不上截图。没发出去之前别说已经截图给对方。", t.Name(), t.Name(), id)
 		data, err := json.Marshal(result)
 		return string(data), err
 	case "send":
