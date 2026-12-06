@@ -195,10 +195,10 @@ func TestOneBotCallUsesTheValidatedChannelSnapshot(t *testing.T) {
 
 func TestTelegramDeliversRawMultilineTable(t *testing.T) {
 	api := newFakeTelegramAPI(t, map[string]any{"sendMessage": map[string]any{"message_id": 1}})
-	rt := NewRuntime(BotConfig{Platform: PlatformTelegram}, api.channel(), NewPluginManager(), nil, nil, nil, nil)
+	rt := NewRuntime(BotConfig{Platform: PlatformTelegram, ReplyLineSplitEnabled: boolPointer(false)}, api.channel(), NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123"}
 	source := "最近的统计：\n| 排名 | 用户 | 发言次数 |\n| --- | --- | --- |\n| 1 | 用户甲 | 450 |\n| 2 | 用户乙 | 320 |\n以上是统计结果"
-	chunks := splitChatReply(source, chatSplitLimitsFrom(BotConfig{Platform: PlatformTelegram}.WithDefaults()))
+	chunks := splitChatReply(source, chatSplitLimitsFrom(BotConfig{Platform: PlatformTelegram, ReplyLineSplitEnabled: boolPointer(false)}.WithDefaults()))
 	if len(chunks) != 1 || chunks[0] != source {
 		t.Fatalf("table layout was flattened: %q", chunks)
 	}

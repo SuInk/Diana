@@ -512,7 +512,7 @@
             :options="groupNaturalReplySplitOptions"
             @update:model-value="(value) => { if (editing) editing.natural_reply_split_enabled = value === '' ? undefined : value === 'on'; }"
           />
-          <span class="hint">允许把一次回复拆成几条消息发出；普通换行默认不拆，要按行拆就开下面的换行分条。关闭后每次只发一条。</span>
+          <span class="hint">允许把一次回复拆成几条消息发出；普通换行是否另起一条由下面的换行分条决定。关闭后每次只发一条。</span>
         </div>
         <div class="field wide">
           <label for="group-line-split">本群换行分条发送</label>
@@ -522,7 +522,7 @@
             :options="groupLineSplitOptions"
             @update:model-value="(value) => { if (editing) editing.reply_line_split_enabled = value === '' ? undefined : value === 'on'; }"
           />
-          <span class="hint">每一行单独发一条；列表、表格和代码块不拆开。需要先允许多条发送；闲聊插话、或本轮要求一条发送时不拆。</span>
+          <span class="hint">每一行单独发一条，拆出超过 3 条时整条不拆；列表、表格和代码块不拆开。需要先允许多条发送；本轮要求一条发送时不拆。</span>
         </div>
         <div class="field wide">
           <label for="group-typing-delay">本群模拟打字延时</label>
@@ -1402,8 +1402,8 @@ async function load(showFeedback = false): Promise<void> {
         ...(config.profiles ?? []).map((profile) => [profile.id, profile.natural_reply_split_enabled ?? true])
       ]);
       lineSplitDefaults.value = Object.fromEntries([
-        ["", current.reply_line_split_enabled ?? false],
-        ...(config.profiles ?? []).map((profile) => [profile.id, profile.reply_line_split_enabled ?? false])
+        ["", current.reply_line_split_enabled ?? true],
+        ...(config.profiles ?? []).map((profile) => [profile.id, profile.reply_line_split_enabled ?? true])
       ]);
       typingDelayDefaults.value = Object.fromEntries([
         ["", current.typing_delay_enabled ?? true],

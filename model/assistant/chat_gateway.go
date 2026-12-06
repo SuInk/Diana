@@ -87,8 +87,10 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	rules.WriteString("- The date and time on the newest message is the trusted current time: answer date/time questions from it directly and never claim you cannot see the clock.\n")
 	var fmtParts []string
 	fmtParts = append(fmtParts, "Reply directly in plain text (never call send(...) for a regular final reply or repeat text you already wrote; call send(...) ONLY for mid-turn updates alongside tools, or to send a file)")
-	if chatSplitLimitsFrom(cfg).SingleMessage {
+	if limits := chatSplitLimitsFrom(cfg); limits.SingleMessage {
 		fmtParts = append(fmtParts, "keep your reply in one message")
+	} else if newlineSplitsProse(limits) {
+		fmtParts = append(fmtParts, "each line break sends a separate bubble (up to 3; a reply that would split into more stays together with its line breaks), so put sentences meant for one bubble on the same line")
 	} else {
 		fmtParts = append(fmtParts, "split longer replies into 2-3 short bubbles via blank lines or <message>...</message>")
 	}

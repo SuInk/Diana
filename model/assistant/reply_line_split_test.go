@@ -39,11 +39,10 @@ func TestLineSplitKeepsCodeFenceWithItsLeadIn(t *testing.T) {
 }
 
 func TestLineSplitOffKeepsLinesInOneMessage(t *testing.T) {
-	// 没开关时普通话之间的换行也会拆（见 splitPlainProseLines），这里用「一句 + 链接」：
-	// 换行分条会把链接单独拆出去，按块切则让它跟着上一句。
+	// 用「一句 + 链接」：换行分条会把链接单独拆出去，按块切则让它跟着上一句。
 	reply := "说明一句" + notificationLineMarker + "https://example.com/a"
 	for _, cfg := range []BotConfig{
-		BotConfig{}.WithDefaults(),
+		BotConfig{ReplyLineSplitEnabled: boolPointer(false)}.WithDefaults(),
 		// 关掉多条发送时换行分条不生效。
 		BotConfig{ReplyLineSplitEnabled: boolPointer(true), NaturalReplySplitEnabled: boolPointer(false)}.WithDefaults(),
 	} {
@@ -52,16 +51,47 @@ func TestLineSplitOffKeepsLinesInOneMessage(t *testing.T) {
 			t.Fatalf("lines were split without the toggle: %q", got)
 		}
 	}
-	// 闲聊插话只认显式标记。
-	cfg := BotConfig{ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
-	got := splitEventChatReply(reply, cfg, MessageEvent{Kind: EventKindGroup, proactiveReply: true, chatInReply: true})
-	if len(got) != 1 {
-		t.Fatalf("casual interjection was split by lines: %q", got)
-	}
 	// 本轮要求一条发送优先。
-	got = splitEventChatReply(replySingleMarker+reply, cfg, MessageEvent{Kind: EventKindGroup})
+	cfg := BotConfig{}.WithDefaults()
+	got := splitEventChatReply(replySingleMarker+reply, cfg, MessageEvent{Kind: EventKindGroup})
 	if len(got) != 1 {
 		t.Fatalf("single-message request was split by lines: %q", got)
+	}
+}
+
+// 默认开启换行分条，闲聊插话和被点名一样按换行拆（生产 2026-12-06：插话里两句话换行
+// 却挤在一个气泡里）。
+func TestLineSplitDefaultAppliesToInterjections(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
+	reply := "Codex 干这个还挺合适的" + notificationLineMarker + "是测 r86s 那台吧"
+	for _, event := range []MessageEvent{
+		{Kind: EventKindGroup},
+		{Kind: EventKindGroup, proactiveReply: true, chatInReply: true},
+		{Kind: EventKindPrivate},
+	} {
+		got := splitEventChatReply(reply, cfg, event)
+		if len(got) != 2 || got[0] != "Codex 干这个还挺合适的" || got[1] != "是测 r86s 那台吧" {
+			t.Fatalf("chatIn=%v: line split = %q", event.chatInReply, got)
+		}
+	}
+}
+
+// 按换行拆出来超过 3 条（连同显式分条一起算）就整条不按换行拆，换行留在气泡里。
+func TestLineSplitFallsBackWhenMoreThanThreeBubbles(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
+	event := MessageEvent{Kind: EventKindGroup}
+	three := strings.Join([]string{"一", "二", "三"}, notificationLineMarker)
+	if got := splitEventChatReply(three, cfg, event); len(got) != 3 {
+		t.Fatalf("three lines should split into three bubbles: %q", got)
+	}
+	four := strings.Join([]string{"一", "二", "三", "四"}, notificationLineMarker)
+	if got := splitEventChatReply(four, cfg, event); len(got) != 1 || got[0] != "一\n二\n三\n四" {
+		t.Fatalf("four lines should stay in one bubble: %q", got)
+	}
+	// 显式分条照旧生效：两条各两行，按换行拆会变成 4 条，于是只按显式标记分成 2 条。
+	marked := "一" + notificationLineMarker + "二" + notificationSplitMarker + "三" + notificationLineMarker + "四"
+	if got := splitEventChatReply(marked, cfg, event); len(got) != 2 || got[0] != "一\n二" || got[1] != "三\n四" {
+		t.Fatalf("explicit split with too many lines = %q", got)
 	}
 }
 
@@ -85,7 +115,7 @@ func TestLineSplitPromptMatchesDelivery(t *testing.T) {
 			{Kind: EventKindPrivate},
 			{Kind: EventKindGroup, proactiveReply: true, chatInReply: true},
 		} {
-			want := enabled && !event.chatInReply
+			want := enabled
 			mainPrompt := r.systemPromptWithMode(event, nil, event.proactiveReply)
 			persona := r.withUserFacingPersona(event, []llm.Message{{Role: llm.RoleUser, Content: "test"}})
 			for _, prompt := range []string{mainPrompt, persona[0].Content} {
@@ -97,17 +127,17 @@ func TestLineSplitPromptMatchesDelivery(t *testing.T) {
 	}
 }
 
-// 默认不自动按换行猜分条；仅在显式开启「换行分条」开关时才输出对应提示词。
+// 「换行分条」默认开，插话也一样；关掉或单条发送时不输出对应提示词。
 func TestReplyLineSplitPromptMatchesDelivery(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
-	lineSplitCfg := BotConfig{Platform: PlatformOneBotV11, ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
+	offCfg := BotConfig{Platform: PlatformOneBotV11, ReplyLineSplitEnabled: boolPointer(false)}.WithDefaults()
 	for name, tc := range map[string]struct {
 		limits chatSplitLimits
 		want   bool
 	}{
-		"default":        {chatSplitLimitsForEvent(cfg, MessageEvent{Kind: EventKindGroup}), false},
-		"line split on":  {chatSplitLimitsForEvent(lineSplitCfg, MessageEvent{Kind: EventKindGroup}), true},
-		"chat in":        {chatSplitLimitsForEvent(lineSplitCfg, MessageEvent{Kind: EventKindGroup, chatInReply: true}), false},
+		"default":        {chatSplitLimitsForEvent(cfg, MessageEvent{Kind: EventKindGroup}), true},
+		"line split off": {chatSplitLimitsForEvent(offCfg, MessageEvent{Kind: EventKindGroup}), false},
+		"chat in":        {chatSplitLimitsForEvent(cfg, MessageEvent{Kind: EventKindGroup, chatInReply: true}), true},
 		"single message": {chatSplitLimitsFrom(BotConfig{NaturalReplySplitEnabled: boolPointer(false), ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()), false},
 	} {
 		got := replyLineSplitPrompt(tc.limits) != ""
@@ -136,8 +166,6 @@ func TestTelegramLineSplitPreservesSectionSpacingAndIndentedContinuations(t *tes
 		"### 常见避坑",
 		"",
 		"- **自己终审**：提交前逐项核对。",
-		"",
-		"自己填可参考 [DIY 指南](https://example.com/diy)。",
 	}, "\n")
 	prepared, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, raw, event)
 	if err != nil {
@@ -148,7 +176,6 @@ func TestTelegramLineSplitPreservesSectionSpacingAndIndentedContinuations(t *tes
 		"先说结论：**自己 DIY 最靠谱**，找代办只认持牌旅行社或大 OTA",
 		"### 渠道怎么选\n\n- **老牌旅行社**：资质透明、签正规合同\n  背景复杂选含材料审核的档位更稳\n\n- **大 OTA 平台**：线上流程省事，适合背景简单的情况",
 		"### 常见避坑\n\n- **自己终审**：提交前逐项核对",
-		"自己填可参考 [DIY 指南](https://example.com/diy)。",
 	}
 	if len(got) != len(want) || strings.Join(got, "\n---\n") != strings.Join(want, "\n---\n") {
 		t.Fatalf("got %#v, want %#v", got, want)

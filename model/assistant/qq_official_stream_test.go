@@ -264,7 +264,7 @@ func TestQQReplyDraftStreamsEachBubbleAndFinalClaimsThem(t *testing.T) {
 	channel := api.channel()
 	runtime := &Runtime{channel: channel}
 	event := MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate, UserID: "U2345", MessageID: "in1"}
-	cfg := BotConfig{ReplySafetyPrivateEnabled: boolPointer(false), BotReplyLoopDetectionEnabled: boolPointer(false)}
+	cfg := BotConfig{ReplySafetyPrivateEnabled: boolPointer(false), BotReplyLoopDetectionEnabled: boolPointer(false), ReplyLineSplitEnabled: boolPointer(false)}
 	draft := runtime.replyDraft(event, cfg)
 	if draft == nil {
 		t.Fatal("private QQ chat without audit should stream")
@@ -278,7 +278,7 @@ func TestQQReplyDraftStreamsEachBubbleAndFinalClaimsThem(t *testing.T) {
 		seq, state float64
 		content    string
 	}
-	// 默认配置下换行留在同一条气泡里（QQ Markdown 预览按双换行渲染），只有 <diana-message/> 分条，所以这一轮是两条气泡。
+	// 关掉换行分条时换行留在同一条气泡里（QQ Markdown 预览按双换行渲染），只有 <diana-message/> 分条，所以这一轮是两条气泡。
 	firstBubble := "哼哼，本来也没多累\n\n就那条审核老卡着烦人"
 	want := []frame{
 		{1, qqStreamStateGenerating, strings.TrimSuffix(firstBubble, "人")},
