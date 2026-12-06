@@ -55,6 +55,7 @@ var (
 	tgItalicStar       = regexp.MustCompile(`(^|[^\w*])\*([^\n*]+)\*($|[^\w*])`)
 	tgItalicUnderscore = regexp.MustCompile(`(^|[^\w_])_([^\n_]+)_($|[^\w_])`)
 	tgLinkPattern      = regexp.MustCompile(`\[([^\]\n]+)\]\(([^)\s]+)\)`)
+	tgBareURLPattern   = regexp.MustCompile(`(?i)(https?://)?[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)*\.[a-z]{2,63}(?::[0-9]{1,5})?([/?#][a-z0-9\-._~%!$&'*+,;=:@/?#\[\]()]*)?`)
 	tgHeadingPattern   = regexp.MustCompile(`(?m)^[ \t]*#{1,6}[ \t]+(.+)$`)
 	tgQuotePattern     = regexp.MustCompile(`(?m)^[ \t]*>[ \t]?`)
 	tgRulePattern      = regexp.MustCompile(`(?m)^[ \t]*(-{3,}|\*{3,}|_{3,})[ \t]*$\n?`)
@@ -122,6 +123,7 @@ func telegramRichText(text string, mentions []dianaMentionSpan) (string, []teleg
 	buffer.applyWrapped(tgItalicStar, func(string) telegramEntitySpec { return telegramEntitySpec{Type: "italic"} })
 	buffer.applyWrapped(tgItalicUnderscore, func(string) telegramEntitySpec { return telegramEntitySpec{Type: "italic"} })
 	buffer.applyLink(tgLinkPattern)
+	buffer.applyBareURLs()
 
 	out, entities := buffer.result()
 
@@ -260,6 +262,74 @@ func (b *telegramSpanBuffer) applyLink(pattern *regexp.Regexp) {
 			URL:    target,
 		})
 	}
+}
+
+// applyBareURLs 给正文里的裸链接补上 text_link。Telegram 自动识别链接时，路径一直
+// 吃到空白为止，全角标点和中文都算进去（TDLib MessageEntity.cpp 的
+// is_url_path_symbol），「wiki（wiki.lineageos.org/x）、上面那个」会整段变成一条
+// 链接；显式实体在，和它相交的自动识别结果会被丢掉（merge_entities）。这里按 ASCII
+// URL 字符划出边界。只认带协议或带路径的写法，「Magisk.apk」「config.yaml」这类
+// 文件名、包名不当链接。
+func (b *telegramSpanBuffer) applyBareURLs() {
+	for _, bounds := range tgBareURLPattern.FindAllStringSubmatchIndex(b.text, -1) {
+		start, end := bounds[0], bounds[1]
+		if start > 0 {
+			if previous := b.text[start-1]; previous == '.' || previous == '@' || previous == '/' || previous == '-' || previous == '_' || isASCIIAlnum(previous) {
+				continue
+			}
+		}
+		if bounds[2] < 0 && bounds[4] < 0 {
+			continue
+		}
+		end = trimURLTail(b.text[start:end]) + start
+		target := b.text[start:end]
+		if bounds[2] < 0 {
+			target = "https://" + target
+		}
+		if normalizedHTTPURL(target) == "" {
+			continue
+		}
+		offset := utf16Length(b.text[:start])
+		length := utf16Length(b.text[start:end])
+		if b.overlapsLinkOrMention(offset, length) {
+			continue
+		}
+		b.entities = append(b.entities, telegramEntitySpec{Type: "text_link", Offset: offset, Length: length, URL: target})
+	}
+}
+
+func (b *telegramSpanBuffer) overlapsLinkOrMention(offset, length int) bool {
+	for _, entity := range b.entities {
+		if entity.Type != "text_link" && entity.Type != "text_mention" && entity.Type != "mention" {
+			continue
+		}
+		if entity.Offset < offset+length && offset < entity.Offset+entity.Length {
+			return true
+		}
+	}
+	return false
+}
+
+// trimURLTail 去掉句末标点和没配对的右括号，返回保留部分的字节长度。
+func trimURLTail(candidate string) int {
+	for len(candidate) > 0 {
+		last := candidate[len(candidate)-1]
+		switch {
+		case strings.IndexByte(".,;:!?'*", last) >= 0:
+			candidate = candidate[:len(candidate)-1]
+		case last == ')' && strings.Count(candidate, "(") < strings.Count(candidate, ")"):
+			candidate = candidate[:len(candidate)-1]
+		case last == ']' && strings.Count(candidate, "[") < strings.Count(candidate, "]"):
+			candidate = candidate[:len(candidate)-1]
+		default:
+			return len(candidate)
+		}
+	}
+	return 0
+}
+
+func isASCIIAlnum(c byte) bool {
+	return c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
 }
 
 func (b *telegramSpanBuffer) result() (string, []telegramEntitySpec) {
