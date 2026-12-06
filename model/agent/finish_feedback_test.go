@@ -18,7 +18,7 @@ func TestFinishFeedbackIsNotAToolFailure(t *testing.T) {
 		{{ID: "send-1", Name: finalizeToolName, Arguments: map[string]any{"text": ""}}},
 		{{ID: "send-2", Name: finalizeToolName, Arguments: map[string]any{"text": "早上好"}}},
 	}}
-	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4, ToolResultReminder: "写最终回复前"}, NewToolRegistry())
+	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4, SubtaskResultReminder: "写最终回复前"}, NewToolRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}

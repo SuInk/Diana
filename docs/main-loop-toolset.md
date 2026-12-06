@@ -90,7 +90,7 @@
 
 - **保持纯文本直出，不改成只认 send。** 已经核实：纯文本模式下，只有不带工具调用的那一步正文会作为回复发出（[runner.go](../model/agent/runner.go) 中 `PlainTextReplyMode && len(resp.ToolCalls) == 0` 的分支）。和工具调用同一步的正文本来就不发，所以模型在调工具前写一句「我先 curl 一下」不会漏到群里。
 - **中途 send 有两条路径**：和其他工具在同一步一起调用 `send`（现有），以及在 codemode 脚本里 `await tools.send(...)`（现有，主模型能调用 codemode 之后才用得上）。
-- **把提醒写进工具结果。** `job`、`task` 启动成功的返回结果加上一句 `tell the requester now`；`bash` 跑完、后面明显还有步骤时，在 `ToolResultReminder` 里提醒「已经确定的进展可以先用 send 发出去」。具体措辞要用 k3 回放确定，防止模型把每一步都播报一遍。
+- **把提醒写进工具结果。** `job`、`task` 启动成功的返回结果加上一句 `tell the requester now`；`bash` 跑完、后面明显还有步骤时，在 `bash` 的返回结果里提醒「已经确定的进展可以先用 send 发出去」。具体措辞要用 k3 回放确定，防止模型把每一步都播报一遍。
 
 ### 5. 等待：job 加 bash sleep
 

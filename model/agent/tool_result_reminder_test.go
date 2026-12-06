@@ -61,20 +61,29 @@ func TestWithToolResultReminder(t *testing.T) {
 	}
 }
 
-func TestToolResultReminderSwitchesAfterSubtask(t *testing.T) {
-	runner := &Runner{cfg: Config{ToolResultReminder: "brief", SubtaskResultReminder: "full"}}
-	if got := runner.toolResultReminder([]Step{{Tool: webSearchToolName}}); got != "brief" {
-		t.Fatalf("web search only = %q, want brief", got)
+func TestToolResultReminderOnlyAfterSubtask(t *testing.T) {
+	runner := &Runner{cfg: Config{SubtaskResultReminder: "full"}}
+	if got := runner.toolResultReminder([]Step{{Tool: webSearchToolName}}); got != "" {
+		t.Fatalf("web search only = %q, want none", got)
 	}
-	if got := runner.toolResultReminder([]Step{{Tool: subtaskToolName, Error: "boom"}}); got != "brief" {
-		t.Fatalf("failed subtask = %q, want brief", got)
+	if got := runner.toolResultReminder([]Step{{Tool: subtaskToolName, Error: "boom"}}); got != "" {
+		t.Fatalf("failed subtask = %q, want none", got)
 	}
 	if got := runner.toolResultReminder([]Step{{Tool: webSearchToolName}, {Tool: subtaskToolName}}); got != "full" {
 		t.Fatalf("subtask = %q, want full", got)
 	}
-	runner.cfg.SubtaskResultReminder = ""
-	if got := runner.toolResultReminder([]Step{{Tool: subtaskToolName}}); got != "brief" {
-		t.Fatalf("no subtask reminder = %q, want brief", got)
+}
+
+// 工具失败提示不依赖有没有成功后的提醒：没有提醒时也照样接上。
+func TestToolFailureNoticeWithoutReminder(t *testing.T) {
+	messages := []llm.Message{
+		{Role: llm.RoleUser, Content: "保存gif"},
+		{Role: llm.RoleAssistant},
+		{Role: llm.RoleTool, ToolError: true, Content: "boom"},
+	}
+	got := withToolResultReminder(messages, "", false)
+	if len(got) != 4 || !strings.Contains(got[3].Content, "修正参数") {
+		t.Fatalf("failure notice missing without reminder: %#v", got)
 	}
 }
 
@@ -117,7 +126,7 @@ func (c *nativeFailThenSendClient) Generate(_ context.Context, req llm.GenerateR
 func TestRunnerPassesDirectedToFailureNotice(t *testing.T) {
 	for _, directed := range []bool{true, false} {
 		client := &nativeFailThenSendClient{}
-		runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4, ToolResultReminder: "R"}, NewToolRegistry(&errorTestTool{err: errors.New("boom")}))
+		runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4}, NewToolRegistry(&errorTestTool{err: errors.New("boom")}))
 		if err != nil {
 			t.Fatal(err)
 		}
