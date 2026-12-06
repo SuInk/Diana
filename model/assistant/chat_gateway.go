@@ -168,9 +168,6 @@ func chatGatewayCurrentMessageText(event MessageEvent, text string, sourceContex
 	} else if bareWakeMention(event, body, annotation.botID(event), annotation.TriggerWords) {
 		body += "\n\n<system-reminder>\n" + annotation.wakeGuidance() + "\n</system-reminder>"
 	}
-	if reason := strings.TrimSpace(annotation.TriggerReason); reason != "" {
-		body += "\n\n# 触发原因\n" + reason
-	}
 	if sourceContext.AttachedImageCount > 0 || sourceContext.TextSourceCount > 0 || sourceContext.MissingSourceCount > 0 {
 		counts := map[string]string{
 			"text_sources": itoa(sourceContext.TextSourceCount),

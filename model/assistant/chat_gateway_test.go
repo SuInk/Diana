@@ -912,35 +912,3 @@ func TestChatGatewayCasualChatRuleLivesInHeadOnly(t *testing.T) {
 		t.Fatalf("闲聊口吻规则应只在头部：head=%q tail=%q", headCalled, tailCalled)
 	}
 }
-
-// 触发原因照 chatluna-character 的 trigger_reason 写在当前消息后面，取值和它一致。
-func TestChatGatewayCurrentMessageCarriesTriggerReason(t *testing.T) {
-	cfg := DefaultBotConfig()
-	cfg.BotAccount = "9000"
-	cfg.GroupTriggers = []string{"Diana"}
-	base := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001"}
-	chatIn := base
-	chatIn.proactiveReply, chatIn.chatInReply = true, true
-	chatIn.activityTrigger = activityTriggerReason(0.56, 0.5)
-	quoted := base
-	quoted.Quoted = &QuotedMessage{MessageID: "m1", UserID: "9000"}
-	for name, tc := range map[string]struct {
-		event MessageEvent
-		text  string
-		want  string
-	}{
-		"插话":  {chatIn, "astramax好强", "Activity score trigger (0.560 >= 0.500)"},
-		"引用":  {quoted, "真的吗", triggerReasonMention},
-		"叫别名": {base, "Diana 在吗", triggerReasonNickname},
-		"私聊":  {MessageEvent{Kind: EventKindPrivate, UserID: "2001"}, "在吗", triggerReasonNormal},
-	} {
-		reason := replyTriggerReason(tc.event, cfg, tc.text)
-		if reason != tc.want {
-			t.Fatalf("%s：触发原因 = %q，want %q", name, reason, tc.want)
-		}
-		got := chatGatewayCurrentMessageText(tc.event, tc.text, semanticReferenceContext{}, promptAnnotation{TriggerReason: reason})
-		if !strings.HasSuffix(got, "# 触发原因\n"+tc.want) {
-			t.Fatalf("%s：当前消息没带触发原因：%q", name, got)
-		}
-	}
-}
