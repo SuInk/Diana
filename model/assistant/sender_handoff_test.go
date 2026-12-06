@@ -6,12 +6,8 @@ package assistant
 import (
 	"context"
 	"errors"
-	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 // 连发交接（sender_burst.go、inbound_handoff.go）的回归用例：交出去的一轮从不等待，
@@ -74,84 +70,6 @@ func TestSenderBurstHandoffSettlesByAbsorberResult(t *testing.T) {
 				t.Fatal("released earlier message never reached the model")
 			}
 		})
-	}
-}
-
-// N1：被接走的那一轮在发送闸门上只看状态、从不等待——它这时握着这个人的发送锁，
-// 等下去接手那一轮就发不出去。它必须立刻让出，接手那一轮照常发，最后只有一条回复。
-func TestSenderBurstGateNeverWaitsUnderOutboundLock(t *testing.T) {
-	photoGate := make(chan struct{})
-	questionEntered := make(chan struct{})
-	questionGate := make(chan struct{})
-	photoEntered := make(chan struct{})
-	var questionOnce, photoOnce sync.Once
-	provider := &scriptedReplyProvider{description: "一只橘猫", reply: func(req llm.GenerateRequest) string {
-		// 文字那一轮带着候选依赖图块，图那一轮没有。
-		if strings.Contains(requestText(req), "【同一发言者稍早发的图") {
-			questionOnce.Do(func() { close(questionEntered) })
-			<-questionGate
-			return "这是一只橘猫"
-		}
-		// 图那一轮先开始生成，那时历史里还没有文字那条。
-		if !strings.Contains(requestText(req), "橘猫叫什么名字") {
-			photoOnce.Do(func() { close(photoEntered) })
-			<-photoGate
-			return "好可爱的猫"
-		}
-		return "好的"
-	}}
-	runtime, question := dependencyTestRuntime(t, provider, nil)
-	question.RawMessage = "橘猫叫什么名字"
-	question.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": question.RawMessage}}}
-	photo := historyEventByID(t, runtime, question, "photo-1")
-	runtime.noteSenderTurnArrival(photo)
-	runtime.noteSenderTurnArrival(question)
-
-	photoDone := make(chan string, 1)
-	go func() {
-		outcome, _ := runtime.replyAndRecord(context.Background(), photo, "", "replied")
-		photoDone <- outcome
-	}()
-	select {
-	case <-photoEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("image turn never started generating")
-	}
-	// 预处理阶段已经拿图那一轮做过话题判断（这里不走预处理），回复入口不再重复判，
-	// 文字那一轮直接生成，把图当候选依赖图接过来。
-	runtime.noteSenderTurnMergeChecked(question, "photo-1", true)
-	questionDone := make(chan string, 1)
-	go func() {
-		outcome, _ := runtime.replyAndRecord(context.Background(), question, question.RawMessage, "replied")
-		questionDone <- outcome
-	}()
-	select {
-	case <-questionEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("question turn never started generating")
-	}
-	// 图那一轮这时生成完、带着发送锁走到闸门：必须立刻让出，不能等文字那一轮。
-	close(photoGate)
-	select {
-	case outcome := <-photoDone:
-		if outcome != inboundOutcomeHandedOffPending {
-			t.Fatalf("image turn outcome=%q", outcome)
-		}
-	case <-time.After(3 * time.Second):
-		t.Fatal("image turn blocked at the send gate")
-	}
-	close(questionGate)
-	select {
-	case outcome := <-questionDone:
-		if outcome != "replied" {
-			t.Fatalf("question outcome=%q", outcome)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("question turn never finished")
-	}
-	time.Sleep(100 * time.Millisecond)
-	if sent := nonEmptySends(runtime); sent != 1 {
-		t.Fatalf("image then text should produce exactly one reply, got %d", sent)
 	}
 }
 

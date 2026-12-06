@@ -710,25 +710,18 @@ func (r *Runtime) settleSenderBurst(ctx context.Context, event MessageEvent) {
 // redispatchHandedOff 在进程内重新回答一条交接被撤销的消息（没有入站队列可以重排时）。
 func (r *Runtime) redispatchHandedOff(event MessageEvent, text, successOutcome string) {
 	r.mu.RLock()
-	ctx, sem := r.runCtx, r.sem
+	ctx := r.runCtx
 	r.mu.RUnlock()
 	if ctx == nil {
 		ctx = context.Background()
 	}
 	go func() {
 		defer recoverGoroutinePanic("sender_burst.redispatchHandedOff")
-		if sem != nil {
-			select {
-			case sem <- struct{}{}:
-				r.incActive(1)
-				defer func() {
-					<-sem
-					r.incActive(-1)
-				}()
-			case <-ctx.Done():
-				return
-			}
+		ctx, release, err := r.acquireReplyTurn(ctx, event)
+		if err != nil {
+			return
 		}
+		defer release()
 		_, _ = r.replyAndRecord(ctx, event, text, successOutcome)
 	}()
 }

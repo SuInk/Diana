@@ -386,8 +386,10 @@ func DescribeEventOutcome(outcome string) (decision string, reason string, handl
 		return "not_replied", "等待主动回复期间出现了更高优先级消息，本次候选已取消", false
 	case "superseded_proactive_own_reply":
 		return "not_replied", chatInPreemptedReason, false
-	case proactiveRouteTakenOutcome:
-		return "not_replied", proactiveRouteTakenReason, false
+	case "superseded_by_trigger_turn":
+		// 旧版接话评分那一批被直接触发的那一轮接走时落这个终态。现在会话里只跑一轮，
+		// 评分作废后等那一轮结束重评，不再产生；库里的旧记录仍要能读出人话。
+		return "not_replied", "接话评分期间同一会话来了直接叫机器人的消息（@、引用、点名等），这几条已交给那一轮一起回，不再单独发送", false
 	case inboundOutcomeSupersededReplyTurn:
 		return "not_replied", "这条消息已并入同一个人正在等待的那轮回复，不再单独发送", false
 	case inboundOutcomeLegacySupersededMediaTurn:
@@ -456,9 +458,7 @@ type Runtime struct {
 	// slangResearch 防止同一个黑话候选在查证途中被重复排队。
 	slangResearch slangResearchState
 	// groupOwnSends 记每个群最近一次自己发话的时间，见 chat_in_preempt.go。自带锁。
-	groupOwnSends groupOwnSendClock
-	// sessionSends 记各会话最近发出去的消息和是哪一轮发的，见 sibling_turns.go。自带锁。
-	sessionSends   sessionSendLog
+	groupOwnSends  groupOwnSendClock
 	profileConfigs map[string]BotConfig
 	// profileAliases 把种子机器人以前每次重启换过的旧档案 ID 对到它现在的固定 ID，
 	// 只用来认领按旧 ID 记下的编码任务。见 SetProfileAliases。
@@ -758,11 +758,12 @@ type Runtime struct {
 	// 只在内存里：重启后窗口作废，方向上同样偏「多答一句」。
 	groupStopMu        sync.Mutex
 	groupStopBySession map[string]groupStopState
-	// routeParkMu 守着 routeParks 和 routeFlights：按会话等着做接话评分的候选，以及定时器
-	// 已经取走、还在评分或生成的那几批，见 proactive_route_debounce.go。
-	routeParkMu  sync.Mutex
-	routeParks   map[string]*proactiveRoutePark
-	routeFlights map[string][]*proactiveRouteFlight
+	// routeParkMu 守着 routeParks：按会话等着做接话评分的候选，见 proactive_route_debounce.go。
+	routeParkMu sync.Mutex
+	routeParks  map[string]*proactiveRoutePark
+	// turnGates 让每个会话同一时刻只跑一轮回复，见 session_turn_gate.go。
+	turnGateMu sync.Mutex
+	turnGates  map[string]*sessionTurnGate
 	// proactiveRouteDebounce 是接话评分前的防抖窗口，见 proactive_route_debounce.go。
 	proactiveRouteDebounce time.Duration
 	// 连续失败时的错误提示节流状态，见 error_notice_burst.go。
@@ -778,22 +779,17 @@ type Runtime struct {
 	sessionResetting       map[string]bool
 	controlMessageSeen     map[string]time.Time
 	// replyTurns 记「同一个人刚问过」，让紧接着的第二条被当成追问接住而不是重答一遍。
-	replyTurnMu sync.Mutex
-	replyTurns  map[string]replyTurnRecord
-	// replyProgresses 按发送者记还在跑的回复，见 reply_progress.go。
-	replyProgressMu sync.Mutex
-	replyProgresses map[string]map[*replyProgress]struct{}
-	// sessionReplyProgresses 按会话记还在跑的回复，给同群别的轮看（sibling_turns.go）。
-	sessionReplyProgresses map[string]map[*replyProgress]struct{}
-	replyBatches           map[string]*replyBatchGate
-	unavailableGroupMu     sync.RWMutex
-	botMuteMu              sync.RWMutex
-	botMutes               map[string]botMuteState
-	unavailableGroups      map[string]unavailableGroupSend
-	outboundDeliveryMu     sync.Mutex
-	outboundDeliveries     map[string]*groupOutboundDelivery
-	outboundEchoes         outboundEchoTracker
-	platformClock          platformClockTracker
+	replyTurnMu        sync.Mutex
+	replyTurns         map[string]replyTurnRecord
+	replyBatches       map[string]*replyBatchGate
+	unavailableGroupMu sync.RWMutex
+	botMuteMu          sync.RWMutex
+	botMutes           map[string]botMuteState
+	unavailableGroups  map[string]unavailableGroupSend
+	outboundDeliveryMu sync.Mutex
+	outboundDeliveries map[string]*groupOutboundDelivery
+	outboundEchoes     outboundEchoTracker
+	platformClock      platformClockTracker
 	// stickerTagging 是正在后台补标签的表情包哈希，同一张图只跑一份。
 	stickerTagging sync.Map
 	// stickerSends 记每个会话最近一小时发表情包的时间，用于发送频率上限；重启后清零。
@@ -2398,6 +2394,13 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		r.record(r.decisionEventRecord(event, text, "merged_into_reply"))
 		return finishWithoutReply("merged_into_reply")
 	}
+	// 会话里正有一轮在跑：直接找机器人的消息不另起一轮，接进那一轮的下一步，见 session_turn_gate.go。
+	if handled && r.steerIntoRunningTurn(event, text) {
+		r.updateUserMemory(event, 0)
+		event.routingReason = "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复"
+		r.record(r.decisionEventRecord(event, text, "merged_into_reply"))
+		return finishWithoutReply("merged_into_reply")
+	}
 	considerProactive, proactiveSkipReason := false, ""
 	if !handled {
 		considerProactive, proactiveSkipReason = r.proactiveReplyConsideration(event, text)
@@ -2596,8 +2599,19 @@ func unpromptedReplyTurn(ctx context.Context, event MessageEvent) bool {
 
 func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, text string, successOutcome string) (string, error) {
 	defer r.enqueueHistoryImageDescriptions(event)
-	// 没发出去的「正在发」不留给别的轮，见 sibling_turns.go。
-	defer r.sessionSends.endTurn(event, outboundTurnID(ctx))
+	// 会话里同一时刻只跑一轮，见 session_turn_gate.go。入站和接话评分在拿全局名额前
+	// 已经排过；网页聊天、本地房间这类直接进来的在这里排。
+	ctx, releaseTurn, err := r.acquireSessionTurn(ctx, event)
+	if err != nil {
+		return "", err
+	}
+	defer releaseTurn()
+	if sessionTurnWaited(ctx) {
+		// 排在别的轮后面：预处理时取的历史里还没有那一轮的回复，按现在的重新取。
+		history, _ := r.sessionContextHistory(event)
+		event.replyHistory, event.replyHistoryLoaded = history, true
+		ctx = r.withIdentityPrivacyContext(ctx, event, history)
+	}
 	start := time.Now()
 	record := r.decisionEventRecord(event, text, successOutcome)
 	record.At = start
@@ -2616,7 +2630,6 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 	// 重来的那一版带着上一版执行过的工具接着答，见 reply_redo_tools.go。
 	replyCtx = withReplyRedoTools(replyCtx)
 	var reply string
-	var err error
 	for attempt := 0; attempt < 3; attempt++ {
 		// Two regeneration opportunities cover normal typing bursts. Seal before
 		// the final attempt so an endless stream cannot starve this reply forever;
@@ -2717,12 +2730,6 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 			record.Reason = "同一用户随后又发来消息，由新消息一并回答"
 			r.record(record)
 			return "superseded_follow_up", nil
-		}
-		if errors.Is(err, errProactiveRouteTaken) {
-			setEventRecordOutcome(&record, proactiveRouteTakenOutcome)
-			record.Error = ""
-			r.record(record)
-			return proactiveRouteTakenOutcome, nil
 		}
 		if errors.Is(err, errChatInPreemptedByOwnReply) {
 			setEventRecordOutcome(&record, "superseded_proactive_own_reply")
@@ -4449,28 +4456,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		sessionThread = contextPreload.sessionThread
 		// 「刚答过同一个人」跟当前消息同级，不跟着历史让位：它约束的是这一轮怎么说，
 		// 被预算挤掉就等于没写——而它要防的恰恰是把上一轮内容重说一遍。
-		if note, quotedDifferent := r.runningReplyNote(event); note != "" {
-			// 前一轮还在跑（长调查可能好几分钟，早出了连续消息的时间窗）：
-			// 这一轮该报进度，不该把那个问题自己再答一遍。
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    runningReplyContext(note, quotedDifferent),
-				Priority:   llm.MessagePriorityPlugin,
-				AtomicText: true,
-			})
-		} else if hasPreviousTurn && !gatewayMode {
+		if hasPreviousTurn && !gatewayMode {
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
 				Content:    consecutiveReplyContext(previousTurn, event, r.messageSentAt(event)),
-				Priority:   llm.MessagePriorityPlugin,
-				AtomicText: true,
-			})
-		}
-		// 同群别人叫的、还在跑的几轮：不说的话两轮会把同一件事各做一遍、各发一遍。
-		if note := r.siblingRepliesNote(event); note != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    note,
 				Priority:   llm.MessagePriorityPlugin,
 				AtomicText: true,
 			})
@@ -4984,9 +4973,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			reply = "我这边没有生成有效回复。"
 		}
 	}
-	if r.sessionSends.repeatsRecentSibling(ctx, event, reply, time.Now()) {
-		return "", newModelSilentFinishError("收尾和并发另一轮刚发的话重复")
-	}
 	// 提前启动表情包关键词检索，和发送前审核、语气改写并行跑，不额外拉长首包耗时。
 	stickerQuery, stickerModelBefore := finalizeSticker.take()
 	stickerFirst := stickerReplyBefore(cfg.StickerReplyOrder, stickerModelBefore)
@@ -5008,9 +4994,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		return "", err
 	}
 	reply = adoptDeferredTone(ctx, deferredTone, event, reply)
-	if r.sessionSends.repeatsRecentSibling(ctx, event, reply, time.Now()) {
-		return "", newModelSilentFinishError("收尾和并发另一轮刚发的话重复")
-	}
 	if !prepared.skip && prepared.need.AccountSafety && prepared.err == nil && prepared.reply == reply {
 		sendBaseCtx = withReplyAccountSafetyAudited(sendBaseCtx, reply)
 	}
@@ -5393,8 +5376,10 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		replyKey = replySessionKey(event)
 	}
 	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx)
-	interjections := combineInterjections(directInterjections, r.startSiblingSendInterjections(ctx, event))
-	observer, stopProgress := r.startReplyProgress(ctx, event, r.agentRunObserver(event))
+	// 别人这时候直接找机器人，接进这一轮的下一步，见 session_turn_gate.go。
+	steer, closeSteer := r.openSessionSteer(ctx, event)
+	interjections := combineInterjections(directInterjections, steerInterjections(steer))
+	observer := r.agentRunObserver(event)
 	identity := callerIdentityForEvent(cfg, event)
 	identity.Background = backgroundRunContext(ctx)
 	runCtx := ctx
@@ -5425,17 +5410,10 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	}
 	if err == nil {
 		redoTools.remember(resp.Executed)
-		// 定稿就记「正在发」，要在进度注销前：后一轮看不到进度时必须已经看得到这条。
-		if !resp.Silent && outboundTurnFromContext(ctx) != nil {
-			announcedText := resp.Text
-			if gatewayMode {
-				announcedText = chatGatewayNormalizeReply(announcedText)
-			}
-			r.sessionSends.announce(event, outboundTurnID(ctx), announcedText, time.Now())
-		}
 	}
 	stopInterjections()
-	stopProgress()
+	// 接进来却没赶上被取走的，这一轮结束后另起一轮答。
+	r.replySteerLeftovers(closeSteer())
 	if replyKey != "" && err == nil {
 		r.recordReplyContext(event, cfg, requestRecorder)
 	}
@@ -8433,9 +8411,6 @@ func (r *Runtime) sendForwardNodesWithResult(ctx context.Context, event MessageE
 		r.recordInboundTurnSupersededBeforeSend(ctx, event, turnID)
 		return nil, errInboundTurnSuperseded
 	}
-	if r.proactiveRouteTakenBeforeSend(ctx) {
-		return nil, errProactiveRouteTaken
-	}
 	params := map[string]any{"messages": nodes}
 	action := "send_private_forward_msg"
 	if event.Kind == EventKindGroup {
@@ -8467,7 +8442,6 @@ func (r *Runtime) sendForwardNodesWithResult(ctx context.Context, event MessageE
 	outboundTurnFromContext(ctx).recordSentForward(len(nodes))
 	outboundTurnFromContext(ctx).recordSentMessageID(apiMessageID(result))
 	r.groupOwnSends.note(event, time.Now())
-	r.sessionSends.note(event, outboundTurnID(ctx), OutgoingMessage{Text: forwardNodesSessionSummary(nodes)}, time.Now())
 	// 和逐条发送一样：确认送达（含结果不明后确认到的）才算回出去。
 	r.noteSenderTurnDelivered(ctx, event)
 	return result, nil

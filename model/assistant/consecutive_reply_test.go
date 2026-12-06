@@ -300,34 +300,6 @@ func TestConsecutiveReplyContextInFlightWithExplicitDifferentQuote(t *testing.T)
 	}
 }
 
-// 前一轮在长任务处理中时，如果当前消息显式引用了别的消息，提示词要提醒不要当成催进度。
-func TestRunningReplyNoteDetectsExplicitDifferentQuote(t *testing.T) {
-	runtime := &Runtime{}
-	first := consecutiveTestEvent("10001")
-	first.MessageID = "339213"
-	ctx := withOutboundTurn(context.Background(), "turn-1")
-	_, stop := runtime.startReplyProgress(ctx, first, nil)
-	defer stop()
-
-	quotedOther := consecutiveTestEvent("10001")
-	quotedOther.MessageID = "339217"
-	quotedOther.Quoted = &QuotedMessage{MessageID: "339212", UserID: "90001", GroupID: "123456"}
-	note, quotedDifferent := runtime.runningReplyNote(quotedOther)
-	if note == "" || !quotedDifferent {
-		t.Fatalf("应当识别到显式引用了另一条消息: note=%q quotedDifferent=%v", note, quotedDifferent)
-	}
-	block := runningReplyContext(note, quotedDifferent)
-	if !strings.Contains(block, "不是在催上一条") || strings.Contains(block, "根据实际进度简短回答") {
-		t.Fatalf("runningReplyContext 未切换为按被引用消息作答: %s", block)
-	}
-
-	plainFollowUp := consecutiveTestEvent("10001")
-	plainFollowUp.MessageID = "339218"
-	if _, different := runtime.runningReplyNote(plainFollowUp); different {
-		t.Fatal("未显式引用其他消息的催问不应标成 quotedDifferent")
-	}
-}
-
 // 旧轮次晚结束时不能覆盖掉已经开始的新轮次记录。
 func TestFinishReplyTurnDoesNotClobberNewerTurn(t *testing.T) {
 	runtime := &Runtime{}

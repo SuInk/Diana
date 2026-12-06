@@ -153,8 +153,9 @@ func TestPrivateBurstUnderConcurrency(t *testing.T) {
 		if replies < 3 || len(sent) != 3 {
 			t.Fatalf("parallel burst produced %d replies / %d sends, want 3 / 3 when follow-ups are not classified as repeats%s", replies, len(sent), describeSentMessages(sent))
 		}
-		if maxActive < 2 {
-			t.Fatalf("max concurrent generations = %d, want at least 2 under private concurrency 2", maxActive)
+		// 预处理可以并行，生成回复的轮次一个会话同一时刻只有一轮（session_turn_gate.go）。
+		if maxActive != 1 {
+			t.Fatalf("max concurrent generations = %d, want 1: one reply turn per session", maxActive)
 		}
 	})
 }

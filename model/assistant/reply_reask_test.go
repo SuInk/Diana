@@ -21,6 +21,8 @@ type reaskProvider struct {
 	relation    string
 	release     chan struct{}
 	reaskPrompt string
+	searched    bool
+	steered     bool
 }
 
 func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
@@ -29,6 +31,10 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 	// 回复风格提示可能追加在工具结果之后，按最近的业务消息识别测试阶段。
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		content := req.Messages[i].Content
+		if strings.Contains(content, "【你处理这一轮期间，又有人直接找你") {
+			// 接进来的追问随调查那一轮的下一步一起答，不算追问自己开的一轮。
+			continue
+		}
 		if strings.Contains(content, "search 执行成功") || strings.Contains(content, "chat_history 执行成功") || strings.Contains(content, "@42 在吗") || strings.Contains(content, "@42 查一下") {
 			last = content
 			break
@@ -36,6 +42,11 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 	}
 	finalize := func(text string) (*llm.GenerateResponse, error) {
 		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "final", Name: "send", Arguments: map[string]any{"content": text}}}}, nil
+	}
+	if strings.Contains(body, "【你处理这一轮期间，又有人直接找你") {
+		p.mu.Lock()
+		p.steered = true
+		p.mu.Unlock()
 	}
 	switch {
 	case strings.Contains(body, directReplyTopicPrompt):
@@ -50,6 +61,9 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 		p.mu.Unlock()
 		return finalize("还在查")
 	case strings.Contains(last, "search 执行成功") || strings.Contains(last, "chat_history 执行成功"):
+		p.mu.Lock()
+		p.searched = true
+		p.mu.Unlock()
 		select {
 		case <-p.release:
 		case <-ctx.Done():
@@ -65,6 +79,11 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 
 func runReask(t *testing.T, relation string) (*reaskProvider, []string) {
 	t.Helper()
+	return runReaskFrom(t, relation, "10001")
+}
+
+func runReaskFrom(t *testing.T, relation, reaskUser string) (*reaskProvider, []string) {
+	t.Helper()
 	disabled := false
 	provider := &reaskProvider{t: t, relation: relation, release: make(chan struct{})}
 	channel := &recordingChannel{}
@@ -78,17 +97,16 @@ func runReask(t *testing.T, relation string) (*reaskProvider, []string) {
 		_ = runtime.HandleEvent(withOutboundTurn(context.Background(), "turn-1"), root)
 	}()
 	waitForCondition(t, 5*time.Second, func() bool {
-		p := runtime.earlierReplyProgress(MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "10001"})
-		return p != nil && strings.Contains(p.detail(), "用了 1 次其他工具")
+		provider.mu.Lock()
+		defer provider.mu.Unlock()
+		return provider.searched
 	})
 	// 慢调查跑了一阵才追问，不算紧接着说，合不合并只看判断器。
-	reask := directedGroupMessage("20002", "10001", "在吗")
+	reask := directedGroupMessage("20002", reaskUser, "在吗")
 	reask.Time = 1_800_000_000 + int64(senderQuickFollowUpWindow/time.Second) + 30
 	_ = runtime.HandleEvent(withOutboundTurn(context.Background(), "turn-2"), reask)
-	if relation == "independent" {
-		waitForCondition(t, 5*time.Second, func() bool { return len(channel.sentSnapshot()) > 0 })
-	} else if sent := channel.sentSnapshot(); len(sent) != 0 {
-		t.Fatalf("merged reask sent progress: %+v", sent)
+	if sent := channel.sentSnapshot(); len(sent) != 0 {
+		t.Fatalf("reask sent its own reply while the first turn was running: %+v", sent)
 	}
 	close(provider.release)
 	<-done
@@ -118,16 +136,32 @@ func TestReaskMergedIntoLongReplyStaysSilent(t *testing.T) {
 	}
 }
 
-// 独立追问仍知道前一轮在执行，不重复发起调查。
-func TestIndependentReaskKnowsEarlierReplyStillRunning(t *testing.T) {
+// 前一轮还在跑时追问别的事：会话里只跑一轮，追问接进那一轮的下一步，一起回一次，
+// 不另起一轮、不各发一遍。
+func TestIndependentReaskSteersIntoRunningTurn(t *testing.T) {
 	provider, texts := runReask(t, "independent")
-	if strings.Join(texts, "|") != "还在查|调查结果：确有其事" {
+	if strings.Join(texts, "|") != "调查结果：确有其事" {
 		t.Fatalf("sent = %q", texts)
 	}
 	provider.mu.Lock()
-	prompt := provider.reaskPrompt
+	steered, reaskPrompt := provider.steered, provider.reaskPrompt
 	provider.mu.Unlock()
-	if !strings.Contains(prompt, "上一条消息你还在处理") || !strings.Contains(prompt, "不要自己回答那个问题") {
-		t.Fatal("missing running-reply context")
+	if !steered || reaskPrompt != "" {
+		t.Fatalf("reask should be steered into the running turn, steered=%v separatePrompt=%v", steered, reaskPrompt != "")
+	}
+}
+
+// 别人在这一轮跑的时候 @ 机器人：同样接进这一轮，不另起一轮。以前群里三轮并行，
+// 两轮各自看不见对方，同一件事各答一遍。
+func TestOtherSenderSteersIntoRunningTurn(t *testing.T) {
+	provider, texts := runReaskFrom(t, "independent", "10002")
+	if strings.Join(texts, "|") != "调查结果：确有其事" {
+		t.Fatalf("sent = %q", texts)
+	}
+	provider.mu.Lock()
+	steered := provider.steered
+	provider.mu.Unlock()
+	if !steered {
+		t.Fatal("other sender's mention was not steered into the running turn")
 	}
 }

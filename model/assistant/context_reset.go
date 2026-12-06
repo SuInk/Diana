@@ -189,16 +189,6 @@ func (r *Runtime) clearSessionPendingTurns(session string) int {
 			delete(r.routeParks, key)
 		}
 	}
-	for key, flights := range r.routeFlights {
-		if key == session || strings.HasPrefix(key, session+"|profile:") {
-			for _, flight := range flights {
-				if flight != nil && !flight.committed && !flight.taken {
-					flight.taken = true
-					cleared++
-				}
-			}
-		}
-	}
 	r.routeParkMu.Unlock()
 
 	type pendingHandoffItem struct {

@@ -5,13 +5,11 @@ package assistant
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"log"
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 )
 
@@ -24,7 +22,7 @@ import (
 // 叫名字这些直接触发的消息不等，进来时把等待批整个接走，并进自己那一轮（见
 // takeProactiveRoutePark）。
 //
-// 等待不能放在入站 worker 里睡：群会话默认 3 条并发处理，后一条多半已经在处理中，
+// 等待不能放在入站 worker 里睡：群会话默认 3 条并发预处理，后一条多半已经在处理中，
 // 以前那版按「库里还有没有排队的新消息」交接，2026-10-29～11-04 生产上 2 秒内相邻的
 // 候选 7514 对只合并上 1174 对；全局 worker 也只有 MaxBotConcurrency 个，窗口一拉长，
 // 几个活跃群就能把它们占满，@ 消息跟着排队。所以登记完 worker 立刻收工，评分和回复在
@@ -34,11 +32,10 @@ import (
 // 把等待拉长成窗口：从这一批最早那条算起最多等 merge_window_seconds，攒满 merge_max_messages
 // 条立即评。等待批只在内存里，进程重启时还没评的那几条只留在历史里，不再补评。
 //
-// 定时器取走一批之后，评分和生成要好几秒到十几秒。这段时间里同会话来了直接触发的消息，
-// 它那一轮看得到这几条还没回（「前面的转发你还没回复」），会一起答掉；评分那一轮却不知道，
-// 照样再答一遍。2026-11-09 生产上同一段话 8～90 秒后原样又发一遍就是这么来的。所以取走的
-// 那一批登记成 proactiveRouteFlight：直接触发的那一轮把还没开始发的也一并接走，评分那一轮
-// 在发送前看到已被接走就不发。已经开始发的不再接走，免得回复只发出半截。
+// 定时器取走一批之后，评分和生成要好几秒到十几秒。会话里同一时刻只跑一轮（见
+// session_turn_gate.go）：评分前会话里有轮在跑，这一批等它结束再评；评分期间别的轮
+// 抢先跑了（2026-11-09 生产上同一段话 8～90 秒后原样又发一遍就是评分那一轮不知道直接
+// 触发的那一轮已经答过），结论作废，等那一轮结束按新的历史再评一次。
 //
 // 合并评分里几条话题可能各不相同，整组只给一个结论时，最后那条在跟谁说话会把前面的
 // 一起带偏：回放 66 条前一条在叫机器人的连发，整组判最好也只认出 58 条，漏的多是「是的」
@@ -49,55 +46,17 @@ const (
 	maxProactiveRouteMergeWindowSeconds = 120
 )
 
-var errProactiveRouteTaken = errors.New("diana: parked proactive route taken by a directly triggered turn")
-
-const (
-	proactiveRouteTakenOutcome = "superseded_by_trigger_turn"
-	proactiveRouteTakenReason  = "接话评分期间同一会话来了直接叫机器人的消息（@、引用、点名等），这几条已交给那一轮一起回，不再单独发送"
-)
-
-// proactiveRouteFlight 是定时器已经取走、还在评分或生成回复的那一批。字段由 routeParkMu 守着。
-type proactiveRouteFlight struct {
-	items []proactiveReplyCandidate
-	// taken：整批（或仅剩的发送者）已被直接触发的那一轮接走。
-	taken bool
-	// committed：整批回复已经开始往外发，之后不再被接走。
-	committed bool
-	// takenIDs/committedIDs 按消息 ID 细粒度跟踪跨人同批场景：A 用户的直接触发只接走
-	// A 的候选，不阻断同批里 B 用户的独立回复。
-	takenIDs     map[string]bool
-	committedIDs map[string]bool
-}
-
-type proactiveRouteFlightTarget struct {
-	flight     *proactiveRouteFlight
-	messageIDs []string
-}
-
-type proactiveRouteFlightContextKey struct{}
-
-func sameProactiveRouteSender(a, b MessageEvent) bool {
-	ua, ub := strings.TrimSpace(a.UserID), strings.TrimSpace(b.UserID)
-	return ua != "" && ua == ub
-}
-
-func proactiveRouteTargetMessageIDs(target MessageEvent) []string {
-	ids := make([]string, 0, 1+len(target.backlogTurn))
-	if id := strings.TrimSpace(target.MessageID); id != "" {
-		ids = append(ids, id)
-	}
-	for _, candidate := range target.backlogTurn {
-		if id := strings.TrimSpace(candidate.Event.MessageID); id != "" {
-			ids = append(ids, id)
-		}
-	}
-	return ids
-}
-
 type proactiveRoutePark struct {
 	items      []proactiveReplyCandidate
 	generation uint64
 	timer      *time.Timer
+	// awaitingTurn：会话里有轮在跑，这一批不设定时器，等那一轮放开回复权时再评。
+	awaitingTurn bool
+}
+
+func sameProactiveRouteSender(a, b MessageEvent) bool {
+	ua, ub := strings.TrimSpace(a.UserID), strings.TrimSpace(b.UserID)
+	return ua != "" && ua == ub
 }
 
 // proactiveRouteParkKey 按会话和机器人分批：同群两台机器人各评各的。
@@ -233,6 +192,7 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	}
 	park.items = merged
 	park.generation++
+	park.awaitingTurn = false
 	if park.timer != nil {
 		park.timer.Stop()
 	}
@@ -246,7 +206,7 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	return true, nil
 }
 
-// takeProactiveRoutePark 只取走同一发送者在等待批和尚未发送的评分批次里的候选：
+// takeProactiveRoutePark 只取走同一发送者在等待批里的候选：
 // 同一人刚发了铺垫/转发又立刻 @ 机器人时并进这一轮，避免重复作答；其他群友的等待
 // 候选留在原批里照常走接话评分，既不漏判也不把别人（甚至 @ 其他人的）消息揉进当前轮。
 func (r *Runtime) takeProactiveRoutePark(event MessageEvent) []proactiveReplyCandidate {
@@ -257,42 +217,6 @@ func (r *Runtime) takeProactiveRoutePark(event MessageEvent) []proactiveReplyCan
 	r.routeParkMu.Lock()
 	defer r.routeParkMu.Unlock()
 	var items []proactiveReplyCandidate
-	for _, flight := range r.routeFlights[key] {
-		if flight.committed {
-			continue
-		}
-		matchedAny := false
-		for _, item := range flight.items {
-			id := strings.TrimSpace(item.Event.MessageID)
-			if id == strings.TrimSpace(event.MessageID) || !sameProactiveRouteSender(item.Event, event) {
-				continue
-			}
-			if flight.committedIDs[id] {
-				continue
-			}
-			matchedAny = true
-			if flight.takenIDs == nil {
-				flight.takenIDs = map[string]bool{}
-			}
-			if id != "" {
-				flight.takenIDs[id] = true
-			}
-			items = append(items, item)
-		}
-		if matchedAny {
-			allTaken := len(flight.items) > 0
-			for _, item := range flight.items {
-				id := strings.TrimSpace(item.Event.MessageID)
-				if id == "" || !flight.takenIDs[id] {
-					allTaken = false
-					break
-				}
-			}
-			if allTaken {
-				flight.taken = true
-			}
-		}
-	}
 	if park := r.routeParks[key]; park != nil {
 		var remaining []proactiveReplyCandidate
 		for _, item := range park.items {
@@ -320,122 +244,6 @@ func (r *Runtime) takeProactiveRoutePark(event MessageEvent) []proactiveReplyCan
 	return mergeProactiveRouteCandidates(nil, items)
 }
 
-// beginProactiveRouteFlightLocked 登记定时器刚取走的那一批；调用方持有 routeParkMu。
-func (r *Runtime) beginProactiveRouteFlightLocked(key string, items []proactiveReplyCandidate) *proactiveRouteFlight {
-	flight := &proactiveRouteFlight{items: items}
-	if r.routeFlights == nil {
-		r.routeFlights = map[string][]*proactiveRouteFlight{}
-	}
-	r.routeFlights[key] = append(r.routeFlights[key], flight)
-	return flight
-}
-
-func (r *Runtime) endProactiveRouteFlight(key string, flight *proactiveRouteFlight) {
-	r.routeParkMu.Lock()
-	defer r.routeParkMu.Unlock()
-	flights := r.routeFlights[key]
-	kept := flights[:0]
-	for _, item := range flights {
-		if item != flight {
-			kept = append(kept, item)
-		}
-	}
-	if len(kept) == 0 {
-		delete(r.routeFlights, key)
-		return
-	}
-	r.routeFlights[key] = kept
-}
-
-func (r *Runtime) proactiveRouteFlightTaken(flight *proactiveRouteFlight) bool {
-	if flight == nil {
-		return false
-	}
-	r.routeParkMu.Lock()
-	defer r.routeParkMu.Unlock()
-	return flight.taken && !flight.committed
-}
-
-func (r *Runtime) proactiveRouteFlightTakenFor(flight *proactiveRouteFlight, target MessageEvent) bool {
-	if flight == nil {
-		return false
-	}
-	ids := proactiveRouteTargetMessageIDs(target)
-	r.routeParkMu.Lock()
-	defer r.routeParkMu.Unlock()
-	if flight.committed {
-		return false
-	}
-	if flight.taken {
-		return true
-	}
-	for _, id := range ids {
-		if flight.takenIDs[id] && !flight.committedIDs[id] {
-			return true
-		}
-	}
-	return false
-}
-
-// proactiveRouteTakenBeforeSend 是发送闸门：这一目标已被同发送者直接触发的那一轮接走
-// 就不发。没被接走就在同一把锁里记成已开始发送，之后不会再被接走，分几条发的后几条照常发。
-// 已经写到外部系统的这一轮不能丢（同 inboundTurnSuperseded），照发。
-func (r *Runtime) proactiveRouteTakenBeforeSend(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	sideEffect := hasExternalSideEffect(ctx)
-	switch value := ctx.Value(proactiveRouteFlightContextKey{}).(type) {
-	case proactiveRouteFlightTarget:
-		if value.flight == nil {
-			return false
-		}
-		r.routeParkMu.Lock()
-		defer r.routeParkMu.Unlock()
-		taken := value.flight.taken && !value.flight.committed
-		for _, id := range value.messageIDs {
-			if value.flight.takenIDs[id] && !value.flight.committedIDs[id] {
-				taken = true
-				break
-			}
-		}
-		if taken && !sideEffect {
-			return true
-		}
-		if value.flight.committedIDs == nil {
-			value.flight.committedIDs = map[string]bool{}
-		}
-		for _, id := range value.messageIDs {
-			value.flight.committedIDs[id] = true
-		}
-		allCommitted := len(value.flight.items) > 0
-		for _, item := range value.flight.items {
-			id := strings.TrimSpace(item.Event.MessageID)
-			if id == "" || !value.flight.committedIDs[id] {
-				allCommitted = false
-				break
-			}
-		}
-		if allCommitted {
-			value.flight.committed = true
-		}
-		return false
-	case *proactiveRouteFlight:
-		if value == nil {
-			return false
-		}
-		r.routeParkMu.Lock()
-		defer r.routeParkMu.Unlock()
-		if value.taken && !value.committed && !sideEffect {
-			return true
-		}
-		value.committed = true
-		return false
-	default:
-		return false
-	}
-}
-
 func (r *Runtime) clearProactiveRouteParks() {
 	r.routeParkMu.Lock()
 	defer r.routeParkMu.Unlock()
@@ -445,13 +253,10 @@ func (r *Runtime) clearProactiveRouteParks() {
 		}
 		delete(r.routeParks, key)
 	}
-	for key := range r.routeFlights {
-		delete(r.routeFlights, key)
-	}
 }
 
-// flushProactiveRoutePark 是定时器到点后的那一次评分，评中了就在这里回复。
-// 若同一批里多个不同发送者都在找机器人，按发送者拆成各自独立的回复轮次，避免不同人回复串台。
+// flushProactiveRoutePark 是定时器到点（或会话里那一轮刚结束）后的那一次评分，评中了就在这里回复。
+// 若同一批里多个不同发送者都在找机器人，按发送者拆成各自的回复，一个接一个地回。
 func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, generation uint64) {
 	defer recoverGoroutinePanic("proactive_route_debounce.flush")
 	r.routeParkMu.Lock()
@@ -460,15 +265,25 @@ func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, gener
 		r.routeParkMu.Unlock()
 		return
 	}
-	delete(r.routeParks, key)
 	candidates := park.items
 	if len(candidates) == 0 || ctx.Err() != nil {
+		delete(r.routeParks, key)
 		r.routeParkMu.Unlock()
 		return
 	}
-	flight := r.beginProactiveRouteFlightLocked(key, candidates)
+	// 会话里有轮在跑：不评，等它放开回复权（雨夹雪的 ambientGate）。
+	epoch, idle := r.sessionTurnIdleEpoch(key)
+	if !idle {
+		if park.timer != nil {
+			park.timer.Stop()
+			park.timer = nil
+		}
+		park.awaitingTurn = true
+		r.routeParkMu.Unlock()
+		return
+	}
+	delete(r.routeParks, key)
 	r.routeParkMu.Unlock()
-	defer r.endProactiveRouteFlight(key, flight)
 	ctx, releaseSessionRun := r.trackSessionReplyRun(ctx, sessionKey(candidates[0].Event))
 	defer releaseSessionRun()
 	// 等的这几秒里，发送者可能刚被叫停。
@@ -499,61 +314,83 @@ func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, gener
 		r.recordProactiveBatchIgnored(eligible, event, "ignored")
 		return
 	}
+	// 评分期间别的轮抢先跑了（或者正在跑）：它看得到这几条，结论作废，等它结束按新的
+	// 历史再评一次，免得把它刚答过的再答一遍。
+	turnCtx, releaseTurn, acquired := r.tryAcquireSessionTurnAt(ctx, key, epoch)
+	if !acquired {
+		if ctx.Err() == nil {
+			r.deferProactiveRouteUntilTurnEnds(key, eligible)
+		}
+		return
+	}
+	defer releaseTurn()
 	targets := proactiveRoutedTargets(event, text)
 	r.recordProactiveBatchRoutedTargets(eligible, targets)
-	if len(targets) == 1 {
-		r.executeProactiveRouteTarget(ctx, latest.Event, targets[0], history, flight)
-		return
-	}
-	var wg sync.WaitGroup
 	for _, target := range targets {
-		wg.Add(1)
-		go func(target proactiveReplyCandidate) {
-			defer wg.Done()
-			defer recoverGoroutinePanic("proactive_route_debounce.target")
-			r.executeProactiveRouteTarget(ctx, latest.Event, target, history, flight)
-		}(target)
+		r.executeProactiveRouteTarget(turnCtx, latest.Event, target, history)
 	}
-	wg.Wait()
 }
 
-func (r *Runtime) executeProactiveRouteTarget(baseCtx context.Context, batchLatest MessageEvent, target proactiveReplyCandidate, history []MessageEvent, flight *proactiveRouteFlight) {
-	event, text := target.Event, target.Text
-	ctx := r.rebindProactiveRoutedContext(baseCtx, batchLatest, event, history)
-	if flight != nil {
-		ctx = context.WithValue(ctx, proactiveRouteFlightContextKey{}, proactiveRouteFlightTarget{
-			flight:     flight,
-			messageIDs: proactiveRouteTargetMessageIDs(event),
-		})
-	}
-	event.replyHistory, event.replyHistoryLoaded = history, true
-	markReplyStage(ctx, replyStageDecided, time.Now())
-	// 评分要调模型，这几秒里被同发送者直接触发的那一轮接走了就不必再生成。
-	if r.proactiveRouteFlightTakenFor(flight, event) {
-		r.record(r.decisionEventRecord(event, text, proactiveRouteTakenOutcome))
-		for _, candidate := range event.backlogTurn {
-			r.record(r.decisionEventRecord(candidate.Event, candidate.Text, proactiveRouteTakenOutcome))
+// deferProactiveRouteUntilTurnEnds 把评过却作废的一批放回等待批，等会话里那一轮结束再评。
+func (r *Runtime) deferProactiveRouteUntilTurnEnds(key string, candidates []proactiveReplyCandidate) {
+	r.routeParkMu.Lock()
+	park := r.routeParks[key]
+	if park == nil {
+		park = &proactiveRoutePark{}
+		if r.routeParks == nil {
+			r.routeParks = map[string]*proactiveRoutePark{}
 		}
+		r.routeParks[key] = park
+	}
+	park.items = mergeProactiveRouteCandidates(candidates, park.items)
+	park.generation++
+	if park.timer != nil {
+		park.timer.Stop()
+		park.timer = nil
+	}
+	park.awaitingTurn = true
+	_, idle := r.sessionTurnIdleEpoch(key)
+	r.routeParkMu.Unlock()
+	if idle {
+		// 抢先的那一轮已经结束，不会再有人叫醒这一批。
+		r.wakeProactiveRouteAwaitingTurn(key)
+	}
+}
+
+// wakeProactiveRouteAwaitingTurn 在会话放开回复权时评那批等着的（雨夹雪的 wakeAmbient）。
+func (r *Runtime) wakeProactiveRouteAwaitingTurn(key string) {
+	r.mu.RLock()
+	runCtx, running := r.runCtx, r.running
+	r.mu.RUnlock()
+	r.routeParkMu.Lock()
+	park := r.routeParks[key]
+	if park == nil || !park.awaitingTurn {
+		r.routeParkMu.Unlock()
 		return
 	}
-	r.recordProactiveReplyProcessing(event, text)
-	r.mu.RLock()
-	sem := r.sem
-	r.mu.RUnlock()
-	if sem != nil {
-		select {
-		case sem <- struct{}{}:
-			r.incActive(1)
-			defer func() {
-				<-sem
-				r.incActive(-1)
-			}()
-		case <-ctx.Done():
-			event.routingReason = "主动回复在等待并发名额时被取消：" + ctx.Err().Error()
-			r.record(r.decisionEventRecord(event, text, "ignored"))
-			return
-		}
+	park.awaitingTurn = false
+	park.generation++
+	generation := park.generation
+	r.routeParkMu.Unlock()
+	if !running || runCtx == nil {
+		return
 	}
+	go r.flushProactiveRoutePark(runCtx, key, generation)
+}
+
+func (r *Runtime) executeProactiveRouteTarget(baseCtx context.Context, batchLatest MessageEvent, target proactiveReplyCandidate, history []MessageEvent) {
+	event, text := target.Event, target.Text
+	ctx := r.rebindProactiveRoutedContext(baseCtx, batchLatest, event, history)
+	event.replyHistory, event.replyHistoryLoaded = history, true
+	markReplyStage(ctx, replyStageDecided, time.Now())
+	r.recordProactiveReplyProcessing(event, text)
+	ctx, release, err := r.acquireReplyTurn(ctx, event)
+	if err != nil {
+		event.routingReason = "主动回复在等待并发名额时被取消：" + err.Error()
+		r.record(r.decisionEventRecord(event, text, "ignored"))
+		return
+	}
+	defer release()
 	if _, err := r.replyAndRecord(withInboundReplyTurnContext(ctx, event), event, text, "replied_proactive"); err != nil {
 		log.Printf("diana parked proactive reply failed: %v", err)
 	}
@@ -580,7 +417,7 @@ func (r *Runtime) launchExtraProactiveRouteTargets(ctx context.Context, batchLat
 	for _, target := range targets {
 		go func(target proactiveReplyCandidate) {
 			defer recoverGoroutinePanic("proactive_route_debounce.extra_target")
-			r.executeProactiveRouteTarget(baseCtx, batchLatest, target, history, nil)
+			r.executeProactiveRouteTarget(baseCtx, batchLatest, target, history)
 		}(target)
 	}
 }
