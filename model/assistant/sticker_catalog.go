@@ -87,9 +87,28 @@ func stickerBriefLine(hash string, tags []string, desc, summary string) string {
 	}
 }
 
-// stickerCatalogPrompt 按会话冻结一份精简的可用贴纸目录（放进尾部按【可用贴纸目录】标题去重，6 小时不变以保前缀缓存且刷新时不触发 head_changed）。
-// 主模型直接看得到情绪与短 ID，在 send.sticker 填 st_xxxxxxxx 即可零延迟精准发图。
+// stickerCatalogPrompt 是完整 Agent 路径的贴纸目录：短 ID 填进 send.sticker。
 func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string {
+	return stickerCatalogSection("以下短 ID 可在完全贴合本轮语气与立场时填进 send.sticker（或中途调 sticker(operation=\"send\", sticker_id=\"st_...\") 直发）；目录无贴切项时改填 2～6 个短关键词搜全库，勿硬凑目录 ID（禁止编造目录外 ID；自己最近刚发过的同一张不再连发）：", r.stickerCatalogEntries(event, cfg))
+}
+
+// chatGatewayStickerCatalogPrompt 是极简主聊天的贴纸目录：短 ID 写进正文的 <sticker> 标签。
+func (r *Runtime) chatGatewayStickerCatalogPrompt(event MessageEvent, cfg BotConfig) string {
+	return stickerCatalogSection("想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，不要编造目录外的短 ID：", r.stickerCatalogEntries(event, cfg))
+}
+
+// stickerCatalogSection 给目录条目套上标题和用法说明；标题固定为【可用贴纸目录】，续接按它去重。
+func stickerCatalogSection(usage, entries string) string {
+	if entries == "" {
+		return ""
+	}
+	return "【可用贴纸目录】" + usage + "\n" + entries
+}
+
+// stickerCatalogEntries 按会话冻结一份精简的可用贴纸目录条目（放进尾部按【可用贴纸目录】标题去重，
+// 6 小时不变以保前缀缓存且刷新时不触发 head_changed）。主模型直接看得到情绪与短 ID，
+// 填 st_xxxxxxxx 即可零延迟精准发图。
+func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) string {
 	if r == nil {
 		return ""
 	}
@@ -128,29 +147,11 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 	}
 
 	includeGeneric := settings.Bool(stickerSettingIncludeGeneric, true)
-	var fitVerdicts map[string]bool
-	if fitStore := r.stickerPersonaFitStore(); fitStore != nil {
-		hashes := make([]string, 0, len(assets))
-		for _, a := range assets {
-			if h := strings.ToLower(strings.TrimSpace(a.ContentSHA256)); validSHA256(h) {
-				hashes = append(hashes, h)
-			}
-		}
-		if len(hashes) > 0 {
-			if verdicts, fitErr := fitStore.StickerPersonaFit(ctx, stickerPersonaKey(cfg), hashes); fitErr == nil {
-				fitVerdicts = verdicts
-			}
-		}
-	}
-	// 优先本会话、已通过人设审核（fit=true）、已标注（Tagged=true）且本地缓存可读；
-	// 已经判定不合人设（fit=false）的直接剔除，不放进目录。
-	var localFit, localOther, remoteFit, remoteOther []StickerAsset
+	// 只收已标注（Tagged=true）且本地缓存可读的，本会话的排在前面。
+	var local, remote []StickerAsset
 	for _, a := range assets {
 		hash := strings.ToLower(strings.TrimSpace(a.ContentSHA256))
 		if !a.Tagged || !validSHA256(hash) {
-			continue
-		}
-		if fit, judged := fitVerdicts[hash]; judged && !fit {
 			continue
 		}
 		summary := normalizeStickerSummary(a.Summary)
@@ -164,16 +165,10 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 		if _, statErr := os.Stat(path); statErr != nil {
 			continue
 		}
-		approved := fitVerdicts[hash]
-		switch {
-		case a.Session == session && approved:
-			localFit = append(localFit, a)
-		case a.Session == session:
-			localOther = append(localOther, a)
-		case approved:
-			remoteFit = append(remoteFit, a)
-		default:
-			remoteOther = append(remoteOther, a)
+		if a.Session == session {
+			local = append(local, a)
+		} else {
+			remote = append(remote, a)
 		}
 	}
 	orderKey := func(item StickerAsset) string {
@@ -185,15 +180,11 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 			return orderKey(items[i]) < orderKey(items[j])
 		})
 	}
-	sortBySessionKey(localFit)
-	sortBySessionKey(localOther)
-	sortBySessionKey(remoteFit)
-	sortBySessionKey(remoteOther)
-	ordered := make([]StickerAsset, 0, len(localFit)+len(localOther)+len(remoteFit)+len(remoteOther))
-	ordered = append(ordered, localFit...)
-	ordered = append(ordered, localOther...)
-	ordered = append(ordered, remoteFit...)
-	ordered = append(ordered, remoteOther...)
+	sortBySessionKey(local)
+	sortBySessionKey(remote)
+	ordered := make([]StickerAsset, 0, len(local)+len(remote))
+	ordered = append(ordered, local...)
+	ordered = append(ordered, remote...)
 	if len(ordered) == 0 {
 		return ""
 	}
@@ -229,10 +220,7 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 			lines = append(lines, line)
 		}
 	}
-	text := ""
-	if len(lines) > 0 {
-		text = "【可用贴纸目录】以下短 ID 可在完全贴合本轮语气与立场时填进 send.sticker（或中途调 sticker(operation=\"send\", sticker_id=\"st_...\") 直发）；目录无贴切项时改填 2～6 个短关键词搜全库，勿硬凑目录 ID（禁止编造目录外 ID；自己最近刚发过的同一张不再连发）：\n" + strings.Join(lines, "\n")
-	}
+	text := strings.Join(lines, "\n")
 
 	r.stickerCatalogMu.Lock()
 	if r.stickerCatalogCache == nil {
@@ -314,7 +302,7 @@ func (r *Runtime) recentBotStickerHashes(event MessageEvent, botID string, n int
 	return out
 }
 
-// prepareByShortID 按模型直接指定的短 ID（st_xxxxxxxx）零延迟命中资产库贴纸，跳过模型选图与人设二审。
+// prepareByShortID 按模型直接指定的短 ID（st_xxxxxxxx）零延迟命中资产库贴纸，跳过模型选图。
 func (t *dianaStickerTool) prepareByShortID(ctx context.Context, hexPrefix string) (*stickerCandidate, error) {
 	if ctx.Err() != nil || hexPrefix == "" || t.sendLimitReason(time.Now()) != "" {
 		return nil, ctx.Err()

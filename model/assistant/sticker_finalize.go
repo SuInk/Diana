@@ -188,7 +188,7 @@ func (r *Runtime) startFinalizeSticker(ctx context.Context, event MessageEvent, 
 		return nil
 	}
 	tool := newDianaStickerTool(r, event, settings)
-	// 准备放进 goroutine：补标或人设判定里可能有模型调用，不一定及时响应取消。
+	// 准备放进 goroutine：补标里可能有模型调用，不一定及时响应取消。
 	ready := make(chan stickerPreparationResult, 1)
 	go func() {
 		defer close(ready)

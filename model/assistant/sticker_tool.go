@@ -46,8 +46,8 @@ const (
 	// 命中的候选先取「返回数量 × 这个倍数」进池子，再按分数加权抽，排名靠前的更容易被抽中。
 	stickerMatchedPoolFactor = 2
 	stickerSendRateWindow    = time.Hour
-	// 自动配图时最多拿几张命中的去过人设判断，每张第一次判断要调一次模型。
-	stickerPersonaAttempts = 3
+	// 自动配图时最多试几张命中的：没按多帧标注过的要当场重看，重看后对不上就换下一张。
+	stickerPrepareAttempts = 3
 )
 
 type dianaStickerTool struct {
@@ -437,8 +437,7 @@ func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (
 	if err != nil {
 		return nil, err
 	}
-	// 命中的前几张依次过人设这一关，返回第一张合适的。
-	picked, matched := selectStickerCandidates(candidates, stickerPersonaAttempts, time.Now().Unix(), secureRandomIndex)
+	picked, matched := selectStickerCandidates(candidates, stickerPrepareAttempts, time.Now().Unix(), secureRandomIndex)
 	for _, candidate := range picked[:matched] {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -449,9 +448,6 @@ func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (
 			if !t.annotateNow(ctx, &candidate) || !stickerMatchesQuery(candidate, query) {
 				continue
 			}
-		}
-		if fit, _ := t.fitsPersona(ctx, candidate); !fit {
-			continue
 		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -697,7 +693,6 @@ func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stic
 			}
 		}
 	}
-	candidates = t.dropKnownUnfitStickers(ctx, candidates)
 	rankStickerCandidates(candidates, query, time.Now().Unix())
 	return candidates, nil
 }

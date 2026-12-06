@@ -4,6 +4,8 @@
 package assistant
 
 import (
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -91,6 +93,38 @@ func TestChatGatewayHeadAdvertisesInlineExpressions(t *testing.T) {
 	head, _ = rt.chatGatewaySystemPromptParts(private, nil, cfg, RelationshipPolicy{})
 	if strings.Contains(head, "<react") || !strings.Contains(head, "<sticker>") {
 		t.Fatalf("QQ 私聊 head 的内联标记说明不对：%q", head)
+	}
+}
+
+// 极简主聊天要带上贴纸目录，模型才有短 ID 可挑：目录放 tail（6 小时刷新不动 head），
+// 用法写成正文里的 <sticker>短ID</sticker>，不是 send.sticker。
+func TestChatGatewayTailCarriesStickerCatalog(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "smug.webp")
+	if err := os.WriteFile(path, []byte("smug-webp"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	hash := imageBytesSHA256([]byte("smug-webp"))
+	group := MessageEvent{ProfileID: "bot-1", Kind: EventKindGroup, GroupID: "1001", UserID: "2001", Platform: PlatformOneBotV11}
+	store := &stickerAssetTestStore{
+		stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
+		assets: []StickerAsset{{
+			Session: sessionKey(group), Kind: EventKindGroup, GroupID: group.GroupID,
+			Path: path, ContentSHA256: hash, Tagged: true, Tags: []string{"得意"}, Gist: "叉腰",
+		}},
+	}
+	cfg := BotConfig{ID: "bot-1", Platform: PlatformOneBotV11, AgentEnabled: true}.WithDefaults()
+	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	rt.SetMessageHistoryStore(store)
+	head, tail := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+	if strings.Contains(head, stickerShortID(hash)) || strings.Contains(head, "【可用贴纸目录】想配") {
+		t.Fatalf("贴纸目录不该进 head：%q", head)
+	}
+	if !strings.Contains(tail, "【可用贴纸目录】") || !strings.Contains(tail, stickerShortID(hash)) || !strings.Contains(tail, "<sticker>短ID</sticker>") {
+		t.Fatalf("tail 缺少按内联标签写法的贴纸目录：%q", tail)
+	}
+	if strings.Contains(tail, "send.sticker") {
+		t.Fatalf("极简主聊天的目录不该教 send.sticker：%q", tail)
 	}
 }
 
