@@ -206,15 +206,12 @@ func TestStickerCatalogRefreshDoesNotChangeSystemHead(t *testing.T) {
 	}
 	hashA, hashB := imageBytesSHA256([]byte("sticker-a")), imageBytesSHA256([]byte("sticker-b"))
 	event := MessageEvent{ProfileID: "bot-1", Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "u1", SelfID: "bot", MessageID: "1"}
-	store := &stickerPersonaTestStore{
-		stickerAssetTestStore: stickerAssetTestStore{
-			stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
-			assets: []StickerAsset{{
-				Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
-				Path: pathA, ContentSHA256: hashA, Tagged: true, Tags: []string{"开心"}, Gist: "笑脸",
-			}},
-		},
-		verdicts: map[string]bool{hashA: true, hashB: true},
+	store := &stickerAssetTestStore{
+		stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
+		assets: []StickerAsset{{
+			Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
+			Path: pathA, ContentSHA256: hashA, Tagged: true, Tags: []string{"开心"}, Gist: "笑脸",
+		}},
 	}
 	cfg := BotConfig{ID: "bot-1", Platform: PlatformTelegram, AgentEnabled: true}.WithDefaults()
 	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)

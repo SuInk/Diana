@@ -428,7 +428,6 @@ func isSharedPrefixPromptCachePurpose(purpose string) bool {
 		PurposeDirectReplyTopic,
 		PurposeReplyRuleRouter,
 		PurposeReplyIntentRouter,
-		PurposeStickerPersonaFit,
 		"sticker_description",
 		"image_description_cache",
 		"image_description",

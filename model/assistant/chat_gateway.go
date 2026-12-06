@@ -46,8 +46,8 @@ func chatGatewayActive(ctx context.Context) bool {
 
 // chatGatewaySystemPromptParts 组装极简聊天模式的系统提示词。
 // head 保持对同一群内所有发言者完全稳定（保证前缀缓存高命中），只放人设、身份称呼
-// 与精简聊天/工具委派规则；tail 只放确实随本轮变化的轻量化场景补充，不注入大段
-// 工具手册或全量表情包目录。
+// 与精简聊天/工具委派规则；tail 只放确实随本轮变化的轻量化场景补充和精简贴纸目录，
+// 不注入大段工具手册或全量表情包库。
 func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginResponses []PluginResponse, cfg BotConfig, relationship RelationshipPolicy) (string, string) {
 	var head strings.Builder
 	head.WriteString(cfg.personaPrompt())
@@ -117,6 +117,8 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 
 	var tail strings.Builder
 	appendPromptSection(&tail, chatGatewayClaimReminder)
+	// 目录 6 小时刷新一次，放尾部（不进 head），续接按【可用贴纸目录】标题去重。
+	appendPromptSection(&tail, r.chatGatewayStickerCatalogPrompt(event, cfg))
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
 			continue

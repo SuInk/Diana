@@ -31,15 +31,10 @@ func TestStickerShortIDRoundTrip(t *testing.T) {
 func TestStickerCatalogPromptFreezesAndSkipsMissingFiles(t *testing.T) {
 	dir := t.TempDir()
 	happyPath := filepath.Join(dir, "happy.webp")
-	unfitPath := filepath.Join(dir, "unfit.webp")
 	if err := os.WriteFile(happyPath, []byte("happy-webp"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(unfitPath, []byte("unfit-webp"), 0o600); err != nil {
-		t.Fatal(err)
-	}
 	happyHash := imageBytesSHA256([]byte("happy-webp"))
-	unfitHash := imageBytesSHA256([]byte("unfit-webp"))
 	missingHash := imageBytesSHA256([]byte("missing-webp"))
 	event := MessageEvent{
 		ProfileID: "tg-bot",
@@ -49,28 +44,20 @@ func TestStickerCatalogPromptFreezesAndSkipsMissingFiles(t *testing.T) {
 		UserID:    "42",
 		MessageID: "10",
 	}
-	store := &stickerPersonaTestStore{
-		stickerAssetTestStore: stickerAssetTestStore{
-			stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
-			assets: []StickerAsset{
-				{
-					Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
-					Path: happyPath, ContentSHA256: happyHash, Tagged: true,
-					Tags: []string{"开心", "得意"}, Gist: "叉腰大笑",
-				},
-				{
-					Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
-					Path: unfitPath, ContentSHA256: unfitHash, Tagged: true,
-					Tags: []string{"低俗"}, Gist: "不合人设的图",
-				},
-				{
-					Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
-					Path: filepath.Join(dir, "gone.webp"), ContentSHA256: missingHash, Tagged: true,
-					Tags: []string{"无语"}, Gist: "不存在的文件",
-				},
+	store := &stickerAssetTestStore{
+		stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
+		assets: []StickerAsset{
+			{
+				Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
+				Path: happyPath, ContentSHA256: happyHash, Tagged: true,
+				Tags: []string{"开心", "得意"}, Gist: "叉腰大笑",
+			},
+			{
+				Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
+				Path: filepath.Join(dir, "gone.webp"), ContentSHA256: missingHash, Tagged: true,
+				Tags: []string{"无语"}, Gist: "不存在的文件",
 			},
 		},
-		verdicts: map[string]bool{happyHash: true, unfitHash: false},
 	}
 	cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true}.WithDefaults()
 	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
@@ -79,9 +66,6 @@ func TestStickerCatalogPromptFreezesAndSkipsMissingFiles(t *testing.T) {
 	first := rt.stickerCatalogPrompt(event, cfg)
 	if !strings.Contains(first, stickerShortID(happyHash)) || !strings.Contains(first, "开心/得意") {
 		t.Fatalf("catalog missing valid sticker: %s", first)
-	}
-	if strings.Contains(first, stickerShortID(unfitHash)) {
-		t.Fatalf("catalog should drop known unfit sticker: %s", first)
 	}
 	if strings.Contains(first, stickerShortID(missingHash)) {
 		t.Fatalf("catalog should skip missing local file: %s", first)

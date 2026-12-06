@@ -20,10 +20,8 @@ import (
 // stickerFinalizeLLMProvider 在收尾时按需填 sticker；sawField 记下收尾工具是否带了这个字段。
 type stickerFinalizeLLMProvider struct {
 	capturingLLMProvider
-	sticker        string
-	personaVerdict string
-	personaCheck   func(context.Context) error
-	silent         bool
+	sticker string
+	silent  bool
 	// emptyText 是只回表情包的另一种写法：text 留空、不填 silent。
 	emptyText bool
 	order     string
@@ -32,16 +30,6 @@ type stickerFinalizeLLMProvider struct {
 }
 
 func (p *stickerFinalizeLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	for _, message := range req.Messages {
-		if strings.Contains(message.Content, "合不合你的人设") {
-			if p.personaCheck != nil {
-				if err := p.personaCheck(ctx); err != nil {
-					return nil, err
-				}
-			}
-			return &llm.GenerateResponse{Text: p.personaVerdict}, nil
-		}
-	}
 	response, err := p.capturingLLMProvider.Generate(ctx, req)
 	if err != nil {
 		return response, err
@@ -86,7 +74,7 @@ func TestReplyFinalizeStickerFollowsText(t *testing.T) {
 	}
 	for _, sticker := range []string{"得意 叉腰", ""} {
 		channel := &recordingChannel{}
-		provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "嘿嘿，被你发现了"}, sticker: sticker, personaVerdict: "会"}
+		provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "嘿嘿，被你发现了"}, sticker: sticker}
 		rt := NewRuntime(BotConfig{AgentEnabled: true, StickerReplyOrder: StickerReplyOrderAfter}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 		event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "tease", RawMessage: "你是不是偷吃了"}
 		rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{
@@ -121,7 +109,7 @@ func TestStickerSendBestMatchRequiresKeywordHit(t *testing.T) {
 	}
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "m"}
 	channel := &recordingChannel{}
-	provider := &stickerFinalizeLLMProvider{personaVerdict: "会"}
+	provider := &stickerFinalizeLLMProvider{}
 	rt := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{
 		Kind: EventKindGroup, GroupID: "g", MessageID: "s", Time: 1,
@@ -140,93 +128,13 @@ func TestStickerSendBestMatchRequiresKeywordHit(t *testing.T) {
 	}
 }
 
-// 自动配图前要过人设这一关：判定「不会」的不发，并缓存结果，下次检索直接跳过、不再问模型。
-func TestStickerSendBestMatchChecksPersona(t *testing.T) {
-	dir := t.TempDir()
-	crude, cute := filepath.Join(dir, "crude.gif"), filepath.Join(dir, "cute.gif")
-	for path, body := range map[string]string{crude: "crude", cute: "cute"} {
-		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "m"}
-	store := &stickerPersonaTestStore{stickerAssetTestStore: stickerAssetTestStore{stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}}, assets: []StickerAsset{
-		{Session: sessionKey(event), Kind: EventKindGroup, GroupID: "g", MessageID: "a", EventTime: 2, Summary: "动画表情", Path: crude, ContentSHA256: imageBytesSHA256([]byte("crude")), Tagged: true, Description: "大叔猥琐地说“晚安宝贝来我被窝”"},
-		{Session: sessionKey(event), Kind: EventKindGroup, GroupID: "g", MessageID: "b", EventTime: 1, Summary: "动画表情", Path: cute, ContentSHA256: imageBytesSHA256([]byte("cute")), Tagged: true, Description: "小猫抱着枕头说“晚安”"},
-	}}, verdicts: map[string]bool{}}
-	channel := &recordingChannel{}
-	judge := &stickerPersonaJudge{}
-	rt := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return judge, nil })
-	rt.SetMessageHistoryStore(store)
-	tool := newDianaStickerTool(rt, event, SettingValues{stickerSettingTurnLimit: 5})
-	sent, err := tool.sendBestMatch(context.Background(), "晚安 被窝")
-	if err != nil || !sent {
-		t.Fatalf("sent=%v err=%v", sent, err)
-	}
-	if got := channel.sentSnapshot(); len(got) != 1 || sentStickerPath(got[0]) != cute {
-		t.Fatalf("sent = %#v", got)
-	}
-	if fit, judged := store.verdicts[imageBytesSHA256([]byte("crude"))]; !judged || fit {
-		t.Fatalf("crude verdict not cached: %#v", store.verdicts)
-	}
-	calls := judge.calls
-	candidates, err := tool.candidates(context.Background(), "晚安 被窝")
-	if err != nil || len(candidates) != 1 || candidates[0].Path != cute || judge.calls != calls {
-		t.Fatalf("known-unfit sticker not dropped from search: %d candidates, calls %d→%d", len(candidates), calls, judge.calls)
-	}
-}
-
-type stickerPersonaTestStore struct {
-	stickerAssetTestStore
-	verdicts map[string]bool
-}
-
-func (s *stickerPersonaTestStore) StickerPersonaFit(_ context.Context, _ string, hashes []string) (map[string]bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	out := map[string]bool{}
-	for _, hash := range hashes {
-		if fit, ok := s.verdicts[hash]; ok {
-			out[hash] = fit
-		}
-	}
-	return out, nil
-}
-
-func (s *stickerPersonaTestStore) SaveStickerPersonaFit(_ context.Context, _ string, hash string, fit bool, _ string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.verdicts[hash] = fit
-	return nil
-}
-
-// stickerPersonaJudge 对简介里是大叔口吻的那张答「不会」，其余答「会」。
-type stickerPersonaJudge struct{ calls int }
-
-func (j *stickerPersonaJudge) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	j.calls++
-	last := req.Messages[len(req.Messages)-1].Content
-	if strings.Contains(last, "大叔猥琐地说") {
-		return &llm.GenerateResponse{Text: "不会：大叔口吻，不像我"}, nil
-	}
-	return &llm.GenerateResponse{Text: "会"}, nil
-}
-
-func TestParseStickerPersonaVerdict(t *testing.T) {
-	for raw, want := range map[string]bool{"会": true, "「会」": true, "会，挺可爱的": true, "不会：太低俗": false, "不合适": false, "": false} {
-		if got, _ := parseStickerPersonaVerdict(raw); got != want {
-			t.Errorf("%q → %v, want %v", raw, got, want)
-		}
-	}
-}
-
 // 没按多帧标注过的候选（以前只看第一帧的 GIF），自动配图前先当场重看；重看后关键词对不上就不发。
 func TestStickerSendBestMatchReannotatesStaleCandidate(t *testing.T) {
 	path, hash := writeRecallImageFixture(t)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "m"}
-	store := &stickerPersonaTestStore{stickerAssetTestStore: stickerAssetTestStore{stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}}, assets: []StickerAsset{
+	store := &stickerAssetTestStore{stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}}, assets: []StickerAsset{
 		{Session: sessionKey(event), Kind: EventKindGroup, GroupID: "g", MessageID: "a", EventTime: 1, Summary: "动画表情", Path: path, ContentSHA256: hash, Description: "人物侧卧在床上闭着眼睛，像在睡觉"},
-	}}, verdicts: map[string]bool{}}
+	}}
 	channel := &recordingChannel{}
 	vision := &stickerReannotateProvider{annotation: "角色趴在床上一直扭动身体，带点暗示。 标签：趴着、扭动、床"}
 	rt := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return vision, nil })
@@ -244,17 +152,13 @@ func TestStickerSendBestMatchReannotatesStaleCandidate(t *testing.T) {
 	}
 }
 
-// stickerReannotateProvider 对表情包标注请求回固定标注，对人设判断回「会」。
+// stickerReannotateProvider 对表情包标注请求回固定标注。
 type stickerReannotateProvider struct {
 	annotation  string
 	annotations int
 }
 
-func (p *stickerReannotateProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	last := req.Messages[len(req.Messages)-1].Content
-	if strings.Contains(last, "合不合你的人设") {
-		return &llm.GenerateResponse{Text: "会"}, nil
-	}
+func (p *stickerReannotateProvider) Generate(_ context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	p.annotations++
 	return &llm.GenerateResponse{Text: p.annotation}, nil
 }
@@ -270,7 +174,7 @@ func TestReplyExplicitSilentFinalizeNeverSendsSticker(t *testing.T) {
 	for _, configOrder := range []StickerReplyOrder{StickerReplyOrderBefore, StickerReplyOrderAfter, StickerReplyOrderAuto} {
 		for _, keywords := range []string{"晚安 摸头", "斗图 翻白眼"} {
 			channel := &recordingChannel{}
-			provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "晚安"}, sticker: keywords, silent: true, personaVerdict: "会"}
+			provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "晚安"}, sticker: keywords, silent: true}
 			rt := NewRuntime(BotConfig{AgentEnabled: true, StickerReplyOrder: configOrder}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "night-" + keywords, RawMessage: "晚安啦"}
 			rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{
@@ -301,7 +205,7 @@ func TestReplyStickerOnlyFinalizeSendsStickerWithoutRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	channel := &recordingChannel{}
-	provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "贴贴"}, sticker: "害羞 贴贴", emptyText: true, personaVerdict: "会"}
+	provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "贴贴"}, sticker: "害羞 贴贴", emptyText: true}
 	rt := NewRuntime(BotConfig{AgentEnabled: true}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "hug", RawMessage: "[动画表情]"}
 	rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{
@@ -338,7 +242,7 @@ func TestReplyFinalizeStickerOrderFollowsModelChoice(t *testing.T) {
 	for _, configOrder := range []StickerReplyOrder{"", "invalid", StickerReplyOrderBefore, StickerReplyOrderAfter, StickerReplyOrderAuto} {
 		for _, order := range []string{"before", "after", "", "invalid"} {
 			channel := &recordingChannel{}
-			provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: "震惊 瞪眼", order: order, personaVerdict: "会"}
+			provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: "震惊 瞪眼", order: order}
 			rt := NewRuntime(BotConfig{AgentEnabled: true, StickerReplyOrder: configOrder}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "order-" + order, RawMessage: "我驾照一次过了"}
 			rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{
@@ -465,7 +369,7 @@ func TestReplyFinalizeStickerUnavailableDoesNotBlockText(t *testing.T) {
 				if scenario == "no_match" {
 					keywords = "晚安 摸头"
 				}
-				provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: keywords, order: "before", personaVerdict: "会"}
+				provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: keywords, order: "before"}
 				plugins := NewDefaultPluginManager()
 				if scenario == "disabled" {
 					if _, err := plugins.SetEnabledForProfile(stickerPluginID, "test-bot", false); err != nil {
@@ -514,7 +418,8 @@ func TestReplyFinalizeStickerBeforeBudget(t *testing.T) {
 			channel := &recordingChannel{}
 			var checked atomic.Bool
 			provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: "震惊 瞪眼", order: "after"}
-			provider.personaCheck = func(checkCtx context.Context) error {
+			store := stickerSlowHistoryStoreWith(path, body)
+			store.prepare = func(checkCtx context.Context) error {
 				checked.Store(true)
 				deadline, ok := checkCtx.Deadline()
 				parentDeadline, _ := ctx.Deadline()
@@ -529,10 +434,10 @@ func TestReplyFinalizeStickerBeforeBudget(t *testing.T) {
 			}
 			rt := NewRuntime(BotConfig{AgentEnabled: true, StickerReplyOrder: StickerReplyOrderBefore}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "budget", RawMessage: "我驾照一次过了"}
-			rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{Kind: EventKindPrivate, UserID: "10001", MessageID: "s", Time: 1, Segments: []MessageSegment{{Type: "image", Data: map[string]string{"summary": "[震惊]", "cached_file": path, imageContentSHA256Key: imageBytesSHA256(body)}}}}}}})
+			rt.SetMessageHistoryStore(store)
 			_, err := rt.replyTo(ctx, event, event.RawMessage)
 			if checked.Load() != (scenario != "insufficient_budget") {
-				t.Fatalf("persona checked = %v", checked.Load())
+				t.Fatalf("preparation checked = %v", checked.Load())
 			}
 			sent := channel.sentSnapshot()
 			if scenario == "parent_cancel" {
@@ -562,19 +467,20 @@ func TestReplyFinalizeStickerPreparationDoesNotHoldText(t *testing.T) {
 			entered, release, exited := make(chan struct{}), make(chan struct{}), make(chan struct{})
 			defer close(release)
 			channel := &recordingChannel{}
-			provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: "震惊", personaVerdict: "会"}
-			provider.personaCheck = func(context.Context) error {
+			provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: "震惊"}
+			store := stickerSlowHistoryStoreWith(path, body)
+			store.prepare = func(context.Context) error {
 				defer close(exited)
 				close(entered)
 				if scenario == "panic" {
 					panic("sticker preparation test")
 				}
-				<-release // 故意不理会 context，模拟不合作的审核客户端。
+				<-release // 故意不理会 context，模拟不合作的存储或补标调用。
 				return nil
 			}
 			rt := NewRuntime(BotConfig{AgentEnabled: true}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "blocked", RawMessage: "我驾照一次过了"}
-			rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{Kind: EventKindPrivate, UserID: "10001", MessageID: "s", Time: 1, Segments: []MessageSegment{{Type: "image", Data: map[string]string{"summary": "[震惊]", "cached_file": path, imageContentSHA256Key: imageBytesSHA256(body)}}}}}}})
+			rt.SetMessageHistoryStore(store)
 			done := make(chan error, 1)
 			go func() {
 				_, err := rt.replyTo(ctx, event, event.RawMessage)
@@ -668,14 +574,15 @@ func TestStickerPreparationDeadlineDoesNotCancelDelivery(t *testing.T) {
 			return sendCtx.Err()
 		}
 	}
-	provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: "震惊", personaVerdict: "会"}
-	provider.personaCheck = func(checkCtx context.Context) error {
+	provider := &stickerFinalizeLLMProvider{capturingLLMProvider: capturingLLMProvider{reply: "真的假的，你居然一次过了"}, sticker: "震惊"}
+	store := stickerSlowHistoryStoreWith(path, body)
+	store.prepare = func(checkCtx context.Context) error {
 		preparationDeadline, _ = checkCtx.Deadline()
 		return nil
 	}
 	rt := NewRuntime(BotConfig{AgentEnabled: true}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "delivery-budget", RawMessage: "我驾照一次过了"}
-	rt.SetMessageHistoryStore(&stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{Kind: EventKindPrivate, UserID: "10001", MessageID: "s", Time: 1, Segments: []MessageSegment{{Type: "image", Data: map[string]string{"summary": "[震惊]", "cached_file": path, imageContentSHA256Key: imageBytesSHA256(body)}}}}}}})
+	rt.SetMessageHistoryStore(store)
 	if _, err := rt.replyTo(ctx, event, event.RawMessage); err != nil {
 		t.Fatal(err)
 	}
@@ -730,4 +637,26 @@ func (c *stickerFailChannel) SendWithResult(ctx context.Context, msg OutgoingMes
 		return nil, err
 	}
 	return map[string]any{"message_id": "sent"}, nil
+}
+
+// stickerSlowHistoryStore 在检索表情包时先跑 prepare，用来模拟准备阶段很慢或不理会取消：
+// 自动配图的检索、补标都在这个准备 goroutine 里。
+type stickerSlowHistoryStore struct {
+	stickerHistoryStore
+	prepare func(context.Context) error
+}
+
+// stickerSlowHistoryStoreWith 放一张私聊 10001 里发过的「震惊」表情包。
+func stickerSlowHistoryStoreWith(path string, body []byte) *stickerSlowHistoryStore {
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001"}
+	return &stickerSlowHistoryStore{stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{sessionKey(event): {{Kind: EventKindPrivate, UserID: "10001", MessageID: "s", Time: 1, Segments: []MessageSegment{{Type: "image", Data: map[string]string{"summary": "[震惊]", "cached_file": path, imageContentSHA256Key: imageBytesSHA256(body)}}}}}}}}
+}
+
+func (s *stickerSlowHistoryStore) ListRecentStickerEvents(ctx context.Context, query StickerHistoryQuery) ([]MessageEvent, error) {
+	if s.prepare != nil {
+		if err := s.prepare(ctx); err != nil {
+			return nil, err
+		}
+	}
+	return s.stickerHistoryStore.ListRecentStickerEvents(ctx, query)
 }

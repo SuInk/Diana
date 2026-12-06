@@ -41,11 +41,9 @@ const (
 	// PurposeReplySendAudit 是实际发出这次审核调用时用的用途名。它以前只是
 	// proactive_reply_quality.go 里的一个字面量，没进这张表，于是界面上指不了、
 	// 也没法单独绑——而它是量最大的判定之一。
-	PurposeReplySendAudit = "reply_send_audit"
-	// PurposeStickerPersonaFit 判断一张表情包以机器人本人的身份发出去合不合人设。
-	PurposeStickerPersonaFit = "sticker_persona_fit"
-	PurposeReplySuppression  = "reply_suppression_notice"
-	PurposeBotReplyLoop      = "bot_reply_loop_detection"
+	PurposeReplySendAudit   = "reply_send_audit"
+	PurposeReplySuppression = "reply_suppression_notice"
+	PurposeBotReplyLoop     = "bot_reply_loop_detection"
 	// 三种发送前提示的改写。它们以前只是散在代码里的字面量，没进这张表，
 	// 于是在模型绑定界面上看不见也指不了，只能跟着调用函数走。
 	PurposeUpstreamRejectionNotice = "upstream_rejection_notice"
@@ -121,8 +119,6 @@ var llmPurposeGroup = map[string]string{
 	PurposeErrorNotice:             llm.GroupBackground,
 	PurposePokeReply:               llm.GroupBackground,
 	PurposeQQFeedbackReply:         llm.GroupBackground,
-	// 合不合人设要模型写出一句「会」或「不会：原因」，只做判断的模型答不了。
-	PurposeStickerPersonaFit: llm.GroupBackground,
 	// 下面这些也是判定，但眼下还没有各自的判断题表：归进意图识别只会让它们在绑判断
 	// 模型时每次先失败一次再降级。题表补上再挪过去。
 	PurposeReplyIntentRouter: llm.GroupBackground,
@@ -153,7 +149,7 @@ var replyPathPurposes = map[string]bool{
 	PurposeSemanticReference: true, PurposeDirectReplyTopic: true, PurposeContextSummary: true,
 	PurposeForwardContentSafety: true, PurposeReplyAccountSafety: true, PurposeReplySuppression: true,
 	PurposeUpstreamRejectionNotice: true, PurposeAccountSafetyNotice: true, PurposeErrorNotice: true,
-	PurposePokeReply: true, PurposeQQFeedbackReply: true, PurposeStickerPersonaFit: true,
+	PurposePokeReply: true, PurposeQQFeedbackReply: true,
 	PurposeReplyIntentRouter: true, PurposeReplyRuleRouter: true, PurposeBotReplyLoop: true,
 	PurposeMarkedBotPrivate: true, PurposeMarkedBotMention: true, PurposeCallInvite: true,
 }

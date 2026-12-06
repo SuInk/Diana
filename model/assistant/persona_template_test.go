@@ -18,13 +18,9 @@ func TestPersonaTemplateUsesConfiguredNameWithoutMutatingSource(t *testing.T) {
 	if got := cfg.personaPrompt(); got != "星河喜欢星空，{{other}}保持原样。" {
 		t.Fatal(got)
 	}
-	oldKey := stickerPersonaKey(cfg)
 	cfg.Name = "月光"
 	if got := cfg.personaPrompt(); !strings.HasPrefix(got, "月光喜欢星空") {
 		t.Fatal(got)
-	}
-	if stickerPersonaKey(cfg) == oldKey {
-		t.Fatal("rename must invalidate the resolved persona cache")
 	}
 	if cfg.SystemPrompt != source {
 		t.Fatal("stored template changed")
