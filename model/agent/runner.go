@@ -582,6 +582,24 @@ run:
 				hooks.after(ctx, record)
 			}
 		}
+		// 纯文本直出模式下，和工具调用同一步写的正文本来不发；开了 PlainTextSendToolCallText
+		// 就在跑工具之前先把它当中途消息发出去。同一步已经调了 send 的以 send 为准。
+		if nativeToolCall && midTurnResults == nil && r.cfg.PlainTextReplyMode && r.cfg.PlainTextSendToolCallText && r.cfg.MidTurnSend != nil {
+			if text, silent, _ := parsePlainTextReplyOutput(lastText); !silent && text != "" {
+				sendStarted := time.Now()
+				input := map[string]any{"messages": []any{text}}
+				content, sentOK := r.executeMidTurnSend(ctx, input, &midTurnSends)
+				record := Step{Index: len(steps) + 1, Tool: finalizeToolName, Input: input, DurationMS: time.Since(sendStarted).Milliseconds()}
+				if !sentOK {
+					record.Error = secretmask.Text(content)
+					record.Skipped = true
+				} else {
+					record.Output = content
+				}
+				steps = append(steps, record)
+				hooks.after(ctx, record)
+			}
+		}
 		// 同一步里的几次只读检索并行执行，见 runner_parallel.go。
 		if nativeToolCall && len(resp.ToolCalls) > 1 && !imageTaskQueued {
 			if batch, parallel := r.parallelReadBatch(resp.ToolCalls); parallel {

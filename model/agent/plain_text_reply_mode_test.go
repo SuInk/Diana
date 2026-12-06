@@ -334,3 +334,68 @@ func TestPlainTextReplyModeWithCoreToolsShowsOnlyCatalog(t *testing.T) {
 		t.Fatalf("owner tools must not be repeated in the trailing block: %q", trailing)
 	}
 }
+
+// PlainTextSendToolCallText：调工具同一步写的正文先当中途消息发出去；同一步显式调了 send
+// 的以 send 为准，<silent/> 和空正文不发，开关关着时照旧丢掉。
+func TestPlainTextSendToolCallTextSendsSideTextBeforeTools(t *testing.T) {
+	run := func(enabled bool, steps ...*llm.GenerateResponse) ([]string, string, *plainTextModeStubTool) {
+		tool := &plainTextModeStubTool{name: "lookup", output: "ok"}
+		var midSends []string
+		client := &plainTextModeClient{responses: steps}
+		runner, err := NewRunner(client, Config{
+			PlainTextReplyMode:        true,
+			PlainTextAllowSendTool:    true,
+			PlainTextSendToolCallText: enabled,
+			MidTurnSend: func(_ context.Context, input MidTurnSendInput) (string, error) {
+				if tool.calls > 0 && len(midSends) == 0 {
+					t.Fatalf("side text must go out before the tool runs")
+				}
+				midSends = append(midSends, input.Text)
+				return "已发送", nil
+			},
+		}, NewToolRegistry(tool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "You are Diana.", Priority: llm.MessagePrioritySystem},
+			{Role: llm.RoleUser, Content: "帮我查一下", Priority: llm.MessagePriorityCurrent},
+		}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return midSends, resp.Text, tool
+	}
+	lookup := func(id string) llm.ToolCall {
+		return llm.ToolCall{ID: id, Name: "lookup", Arguments: map[string]any{"task": id}}
+	}
+
+	sends, final, tool := run(true,
+		&llm.GenerateResponse{Text: "<think>先查</think>好嘞，我去翻翻", ToolCalls: []llm.ToolCall{lookup("t1")}},
+		&llm.GenerateResponse{Text: "<silent/>", ToolCalls: []llm.ToolCall{lookup("t2")}},
+		&llm.GenerateResponse{ToolCalls: []llm.ToolCall{lookup("t3")}},
+		&llm.GenerateResponse{Text: "查完了，结果正常"},
+	)
+	if strings.Join(sends, "|") != "好嘞，我去翻翻" || final != "查完了，结果正常" || tool.calls != 3 {
+		t.Fatalf("sends = %q, final = %q, tool calls = %d", sends, final, tool.calls)
+	}
+
+	sends, _, _ = run(true,
+		&llm.GenerateResponse{Text: "我去翻翻", ToolCalls: []llm.ToolCall{
+			{ID: "s1", Name: FinalizeToolName, Arguments: map[string]any{"messages": []any{"等我一下"}}},
+			lookup("t1"),
+		}},
+		&llm.GenerateResponse{Text: "好了"},
+	)
+	if strings.Join(sends, "|") != "等我一下" {
+		t.Fatalf("explicit send should win over side text: %q", sends)
+	}
+
+	sends, _, _ = run(false,
+		&llm.GenerateResponse{Text: "我去翻翻", ToolCalls: []llm.ToolCall{lookup("t1")}},
+		&llm.GenerateResponse{Text: "好了"},
+	)
+	if len(sends) != 0 {
+		t.Fatalf("side text must stay unsent when the option is off: %q", sends)
+	}
+}

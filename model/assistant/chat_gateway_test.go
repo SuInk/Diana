@@ -899,3 +899,11 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		t.Fatalf("关掉平台排版注入后不该再带：%q", head)
 	}
 }
+
+// 主聊天把调工具同一步写的那句话当中途消息先发出去。
+func TestPrepareChatGatewayRunSendsToolCallText(t *testing.T) {
+	runCfg, _ := prepareChatGatewayRun(nil, agent.Config{}, agent.NewToolRegistry(), false)
+	if !runCfg.PlainTextSendToolCallText {
+		t.Fatal("chat gateway should send the text written alongside tool calls")
+	}
+}

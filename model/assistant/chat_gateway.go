@@ -511,6 +511,9 @@ func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, regist
 	runCfg := agentCfg
 	runCfg.PlainTextReplyMode = true
 	runCfg.PlainTextAllowSendTool = true
+	// 调工具同一步写的那句话先发出去：生产里多步工具调用的轮次几乎都是做完才发第一句，
+	// 常常四五十秒到两分多钟没动静，而模型本来就有一成的步骤顺手写了「我去翻翻」。
+	runCfg.PlainTextSendToolCallText = true
 	runCfg.PlainTextNotSent = false
 	runCfg.ResearchDetailReview = false
 	// 主聊天不设工具调用次数上限（MaxSteps=0）：一设上限，用满时收尾提示写着「工具预算
