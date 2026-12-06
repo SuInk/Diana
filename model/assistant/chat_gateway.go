@@ -14,11 +14,6 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// chatGatewayPrimaryMaxSteps 是主聊天单轮最多调用几次工具（并行各算一次）。工具都由主模型
-// 直接调用，一个多步任务（进房、查合法走法、走棋）就要三四次，再留出 tool_search 和
-// 改参数重调的余量。
-const chatGatewayPrimaryMaxSteps = 8
-
 // chatGatewayClaimReminder 管「说做了但没做」。k3 回放里，群友让它「20s 看一次」棋盘时，
 // 一个工具都没调就回「定时器挂上了」「每 15 分钟我会自动醒来检查」；纯文本直出下这句
 // 话会原样发进群，群友以为真有人在盯。同一句英文规则放进 head 的 <rules> 几乎不起作用
@@ -517,7 +512,9 @@ func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, regist
 	runCfg.PlainTextAllowSendTool = true
 	runCfg.PlainTextNotSent = false
 	runCfg.ResearchDetailReview = false
-	runCfg.MaxSteps = chatGatewayPrimaryMaxSteps
+	// 主聊天不设工具调用次数上限（MaxSteps=0）：一设上限，用满时收尾提示写着「工具预算
+	// 已耗尽」，模型就会跟群友说「这轮工具预算用完了」，活也干一半就停。
+	runCfg.MaxSteps = 0
 	runCfg.CoreTools = chatGatewayCoreTools(registry, agentCfg.SharedTools)
 	allowed := map[string]bool{
 		agent.ToolsLoadToolName:    true,
