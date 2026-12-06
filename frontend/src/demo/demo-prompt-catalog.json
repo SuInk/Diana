@@ -1532,33 +1532,6 @@
       "format_key": "memory.session_summary.format"
     },
     {
-      "key": "social.poke_reaction",
-      "group": "social",
-      "title": "被戳一戳时的回应",
-      "usage": "有人戳了戳机器人时，让模型贴合人设决定戳回去、说句话、都做还是不理。poke、text、both、none 四个回应名是解析依据，改写时保持不变。",
-      "default": "刚刚 {who} 在{scene}戳了戳你（QQ 戳一戳，无文字）。当前语气：{tone}\n{recent_chat}\n像真人一样决定怎么回应，四选一：\n- poke：只戳回去不说话（最常见，适合随手戳着玩、刚才话题已翻篇或大家刚刷过 +1 玩梗时，自然又不抢戏）。\n- text：回一句短话（适合对方像在叫你、刚才有话说一半，或者人设里本来就会接一句）。\n- both：戳回去并顺手接一句短话（仅在真有自然接话点、不尴尬时使用）。\n- none：不理会（连戳刷屏、群里正聊正事、或不熟没必要搭理）。\n如果要开口（text 或 both）：\n1. 性格、句长和用词习惯必须完全贴合开头的人设，不要切换成别的腔调或乱带不符合人设的语气词。\n2. 不要硬凑场景旁白或套话（例如「刚在聊xx就戳过来了」「戳我干嘛」），没话自然可说就选 poke 只戳回去。\n3. text 为 1~20 字的口语短句，句末不加句号、不用括号写动作、不 @ 对方、不解释戳一戳、不承诺「等我看看/查查」（这一下看不到图也查不了）。action 为 poke 或 none 时 text 留空。",
-      "vars": [
-        {
-          "name": "who",
-          "description": "戳机器人的人的昵称，没有昵称时是用户 ID"
-        },
-        {
-          "name": "scene",
-          "description": "「私聊里」或「群里」"
-        },
-        {
-          "name": "tone",
-          "description": "按双方好感度和关系给出的语气要求"
-        },
-        {
-          "name": "recent_chat",
-          "description": "最近几条聊天记录，没有时是一句「最近没有聊天记录。」"
-        }
-      ],
-      "contract": "只输出一个 JSON 对象：{\"action\":\"poke\",\"text\":\"\"}",
-      "format_key": "social.poke_reaction.format"
-    },
-    {
       "key": "social.proactive_group",
       "group": "social",
       "title": "主动开口 · 群聊冷场",

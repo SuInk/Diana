@@ -4680,6 +4680,12 @@ func (p *capturingLLMProvider) Generate(ctx context.Context, req llm.GenerateReq
 	return asSendReply(req, &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: p.reply}), nil
 }
 
+func (p *capturingLLMProvider) callCount() int {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.calls
+}
+
 func (p *capturingLLMProvider) requestSnapshot() llm.GenerateRequest {
 	p.mu.Lock()
 	defer p.mu.Unlock()

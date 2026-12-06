@@ -72,7 +72,6 @@ func TestTextPurposesStayOffIntent(t *testing.T) {
 		PurposeDirectReplyTopic:     llm.GroupBackground,
 		PurposeErrorNotice:          llm.GroupBackground,
 		PurposeReplySuppression:     llm.GroupBackground,
-		PurposePokeReply:            llm.GroupBackground,
 		PurposeQQFeedbackReply:      llm.GroupBackground,
 	}
 	for purpose, want := range writers {

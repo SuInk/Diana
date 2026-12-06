@@ -109,32 +109,3 @@ func TestPokeToolDescriptionUsesItNaturally(t *testing.T) {
 		}
 	}
 }
-
-func TestParsePokeReactionNormalizesChoices(t *testing.T) {
-	for _, tc := range []struct {
-		raw        string
-		action     string
-		text       string
-		pokes      bool
-		sendsText  bool
-		shouldFail bool
-	}{
-		{raw: `{"action":"poke","text":"忽略"}`, action: "poke", pokes: true},
-		{raw: "```json\n{\"action\":\"both\",\"text\":\"还不睡？\"}\n```", action: "both", text: "还不睡？", pokes: true, sendsText: true},
-		{raw: `{"action":"both","text":""}`, action: "poke", pokes: true},
-		{raw: `{"action":"text","text":""}`, action: "none"},
-		{raw: `{"action":"none"}`, action: "none"},
-		{raw: `{"action":"hug"}`, shouldFail: true},
-	} {
-		reaction, err := parsePokeReaction(tc.raw)
-		if tc.shouldFail {
-			if err == nil {
-				t.Fatalf("%s accepted", tc.raw)
-			}
-			continue
-		}
-		if err != nil || reaction.Action != tc.action || reaction.Text != tc.text || reaction.pokesBack() != tc.pokes || reaction.sendsText() != tc.sendsText {
-			t.Fatalf("%s → %+v err=%v", tc.raw, reaction, err)
-		}
-	}
-}
