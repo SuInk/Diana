@@ -88,9 +88,17 @@ func TestScreenshotViewAndTelegramDeliveryStayInCurrentReply(t *testing.T) {
 	}
 	var result struct {
 		ImageID string `json:"image_id"`
+		Message string `json:"message"`
 	}
 	if err := json.Unmarshal([]byte(output), &result); err != nil || result.ImageID == "" {
 		t.Fatalf("no image ID: %s %v", output, err)
+	}
+	// 附言要写成可以照抄的第二步，并说清不是收尾的 send 工具：生产上 k3 只看到「用
+	// action=send」，调了 send 说「给你截了张图」，图没发出去。
+	for _, want := range []string{"还没发出去", `"action":"send","image_id":"` + result.ImageID + `"`, "tools_execute 的 name 填 webpage_screenshot", "不是 send 工具"} {
+		if !strings.Contains(result.Message, want) {
+			t.Fatalf("capture message misses %q: %s", want, result.Message)
+		}
 	}
 	if len(tool.ToolResultParts(output)) != 1 {
 		t.Fatal("missing visual evidence")
@@ -123,6 +131,23 @@ func TestScreenshotViewAndTelegramDeliveryStayInCurrentReply(t *testing.T) {
 	}
 	if len(tool.ToolResultParts("")) != 0 {
 		t.Fatal("stale screenshot attached after failed capture")
+	}
+}
+
+// 按需目录只列第一句、截到三十几个字：两步用法必须写进这一句，没取定义直接调用的
+// 模型也知道截完还要再调一次 action=send。
+func TestScreenshotCatalogLineMentionsSendStep(t *testing.T) {
+	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	registry := agent.NewToolRegistry(agent.NewWebpageScreenshotTool(screenshotBrowserStub{data: assistantScreenshotPNG(t)}))
+	r.wrapScreenshotTools(registry, MessageEvent{Kind: EventKindGroup, GroupID: "1", UserID: "2"})
+	tool, _ := registry.Get("webpage_screenshot")
+	described, ok := tool.(agent.ToolCatalogDescription)
+	if !ok {
+		t.Fatal("screenshot wrapper must give its own catalog line")
+	}
+	line := described.CatalogDescription()
+	if !strings.Contains(line, "action=send") || len([]rune(strings.SplitN(line, "。", 2)[0])) > 36 {
+		t.Fatalf("catalog first sentence must fit the 36-rune purpose and name the send step: %q", line)
 	}
 }
 
