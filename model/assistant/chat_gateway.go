@@ -63,15 +63,14 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 
 	var rules strings.Builder
 	rules.WriteString("<rules>\n")
-	rules.WriteString("- Write in natural conversational prose matching the chat language, like a familiar friend—even when explaining facts or summarizing search results (no <send> wrappers). End naturally once you answer; never tack on assistant follow-ups like \"let me know if you meant something else\" or \"which one did you mean?\".\n")
-	// 平台排版（QQ 纯文本、Telegram 富文本……）按机器人固定，放进稳定头部不影响前缀缓存。
-	// 以前主聊天只有一句「被要求才用 Markdown」，QQ 和 Telegram 拿到的是同一句，模型
-	// 不知道当前平台渲不渲染。文案是 WebUI 可改的平台排版提示词，覆盖值在这里生效。
-	if boolValue(cfg.PromptInjectPlaintextRules, true) {
-		if platformRule := strings.Join(strings.Fields(platformOutputRulesForConfig(cfg)), " "); platformRule != "" {
-			rules.WriteString("- " + platformRule + "\n")
-		}
+	// 只在会渲染 Markdown 的平台（QQ 官方机器人、Telegram）说一句可以用。QQ（OneBot）
+	// 不提：出站会把 Markdown 转成纯文本（markdownToPlainForConfig），跟模型讲 md 反而多余。
+	// 按机器人固定，放在稳定头部不影响前缀缓存。
+	markdownNote := ""
+	if boolValue(cfg.PromptInjectPlaintextRules, true) && !markdownToPlainForConfig(cfg) {
+		markdownNote = "this platform renders Markdown, so you may use it when structure genuinely helps, but keep casual chat as plain sentences; "
 	}
+	rules.WriteString("- Write in natural conversational prose matching the chat language, like a familiar friend—even when explaining facts or summarizing search results (" + markdownNote + "no <send> wrappers). End naturally once you answer; never tack on assistant follow-ups like \"let me know if you meant something else\" or \"which one did you mean?\".\n")
 	// 这两条是 WebUI 可改的「不用 emoji」「括号使用」，原文直接放进来，界面上的覆盖才对主聊天生效。
 	for _, spec := range []*PromptSpec{promptReplyEmojiSpec, promptReplyUnclosedBracketSpec} {
 		if text := strings.TrimSpace(cfg.prompt(spec)); text != "" {
