@@ -583,8 +583,8 @@ func renderBackgroundHandoffRequest(state backgroundAgentState, phase, body stri
 	header += "] " + strings.TrimSpace(state.Title)
 	var builder strings.Builder
 	builder.WriteString(header)
-	if sender := strings.TrimSpace(state.Event.SenderName); sender != "" {
-		fmt.Fprintf(&builder, "\n发起人：%s", sender)
+	if strings.TrimSpace(state.Event.SenderName) != "" || strings.TrimSpace(state.Event.UserID) != "" {
+		fmt.Fprintf(&builder, "\n发起人：%s", formatPromptIdentity(state.Event.SenderName, state.Event.UserID))
 	}
 	if strings.TrimSpace(body) != "" {
 		builder.WriteString("\n\n")

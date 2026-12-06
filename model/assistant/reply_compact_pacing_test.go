@@ -74,17 +74,11 @@ func TestReplyBrevityPreservesFormattingAndEvidence(t *testing.T) {
 	}
 	for name, prompt := range map[string]string{
 		"closing": replyDepthClosingAnchor,
-		"tools":   replyToolResultBrevityRule,
 	} {
 		for _, obsolete := range []string{"不分条列点", "先用一小段", "几十个字就够"} {
 			if strings.Contains(prompt, obsolete) {
 				t.Errorf("%s still suppresses structure: %q", name, obsolete)
 			}
-		}
-	}
-	for _, want := range []string{"只写材料支持的事实", "核心结论和关键细节", "值得附链接时直接给", "不照抄原文"} {
-		if !strings.Contains(replyToolResultBrevityRule, want) {
-			t.Errorf("tool reminder missing scope/evidence boundary %q", want)
 		}
 	}
 }

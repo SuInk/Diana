@@ -845,7 +845,7 @@ func TestRuntimeEnrichesForwardMessageFromOneBot(t *testing.T) {
 		Segments:  []MessageSegment{{Type: "forward", Data: map[string]string{"id": "forward-1"}}},
 	})
 	text := PlainText(event.Segments)
-	if !strings.Contains(text, "Alice: 第一条内容") || !strings.Contains(text, "Bob: @42  第二条内容") {
+	if !strings.Contains(text, "Alice（20002）: 第一条内容") || !strings.Contains(text, "Bob: @42  第二条内容") {
 		t.Fatalf("forward text = %q", text)
 	}
 	if len(channel.calls) != 1 || channel.calls[0].action != "get_forward_msg" || channel.calls[0].params["id"] != "forward-1" {
