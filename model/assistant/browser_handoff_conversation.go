@@ -103,7 +103,10 @@ func (r *Runtime) consumeBrowserAnswer(event MessageEvent, text string) bool {
 	r.remember(event)
 	ask.job.answer = strings.TrimSpace(text)
 	// 唤醒是一整轮模型，别堵在入站路径上：和浏览器交接回调一样放后台跑。
-	go r.resumeAfterBrowserHandoff(ask.job, browserHandoffDone)
+	go func() {
+		defer recoverGoroutinePanic("browser_handoff.resume_answer")
+		r.resumeAfterBrowserHandoff(ask.job, browserHandoffDone)
+	}()
 	return true
 }
 
@@ -257,7 +260,10 @@ func (t *dianaBrowserHandoffTool) startBrowserQRHandoff(ctx context.Context, bri
 		kind: "qr", job: job, cancel: cancel, expiresAt: time.Now().Add(wait),
 	})
 	runtime := t.runtime
-	go runtime.watchBrowserHandoffQR(watchCtx, key, bridge, session, job, reason, minutes)
+	go func() {
+		defer recoverGoroutinePanic("browser_handoff.watch_qr")
+		runtime.watchBrowserHandoffQR(watchCtx, key, bridge, session, job, reason, minutes)
+	}()
 	notice := fmt.Sprintf("%s这一步要扫码：二维码已经私聊发给你了，用手机扫一下；扫完我自动接着做，不用回来点（%d 分钟内有效）", reason, minutes)
 	body, err := json.Marshal(browserHandoffResult{OK: true, Notice: notice, Message: "二维码已私聊发给本人，后台监听页面等扫码"})
 	return string(body), err
