@@ -179,3 +179,54 @@ func TestHistoryOwnerReadsOtherPrivateChat(t *testing.T) {
 		t.Fatal("非主人漏传参数时也不能自动跳进别人的私聊")
 	}
 }
+
+// 取媒体、存附件按 around 同一口径跨会话找消息：主人私聊里能拿到 scope=all 检索到的群消息
+// 和别人私聊里的消息，群成员只能拿自己也在的群；同号消息落在多个会话里不猜。
+func TestHistoryMediaFindsMessageOutsideSessionWithAroundVisibility(t *testing.T) {
+	channel := &crossGroupMembershipChannel{allowed: map[string]bool{"group-1|member": true}}
+	r := NewRuntime(BotConfig{OwnerID: "owner", CrossGroupMemoryEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, nil)
+	r.SetMessageHistoryStore(prefixLookupHistoryStore{semanticTimelineStore: newSemanticTimelineStore()})
+	file := chatHistoryTextEvent(110, "xiaoxue", "小雪", "file-msg", "")
+	file.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": "xiaoxue-live-system-prompt.md"}}}
+	r.remember(file)
+	private := chatHistoryTextEvent(120, "alice", "Alice", "alice-msg", "私聊里的文件")
+	private.Kind, private.GroupID = EventKindPrivate, ""
+	r.remember(private)
+
+	find := func(event MessageEvent, messageID string) (MessageEvent, bool, bool) {
+		return newDianaHistoryImagesTool(r, event).findSourceEvent(context.Background(), messageID)
+	}
+	owner := MessageEvent{Kind: EventKindPrivate, UserID: "owner", Time: 200}
+	source, found, persist := find(owner, "file-msg")
+	if !found || source.GroupID != "group-1" || len(source.Segments) != 1 || source.Segments[0].Type != "file" {
+		t.Fatalf("主人私聊应能取到群里的文件消息：found=%v source=%+v", found, source)
+	}
+	if persist {
+		t.Fatal("别的会话里的消息不该把状态回写到当前会话")
+	}
+	if source, found, _ := find(owner, "alice-msg"); !found || source.UserID != "alice" {
+		t.Fatalf("主人应能取到别人私聊里的消息：found=%v source=%+v", found, source)
+	}
+
+	if _, found, _ := find(MessageEvent{Kind: EventKindGroup, GroupID: "group-2", UserID: "member", Time: 200}, "file-msg"); !found {
+		t.Fatal("group-1 的成员在别的群里应能取到 group-1 的消息")
+	}
+	for name, event := range map[string]MessageEvent{
+		"stranger in group": {Kind: EventKindGroup, GroupID: "group-2", UserID: "stranger", Time: 200},
+		"member in private": {Kind: EventKindPrivate, UserID: "member", Time: 200},
+	} {
+		if _, found, _ := find(event, "file-msg"); found {
+			t.Fatalf("%s: 不该越过跨群检索的权限拿到附件", name)
+		}
+		if _, found, _ := find(event, "alice-msg"); found {
+			t.Fatalf("%s: 非主人不能拿别人私聊里的消息", name)
+		}
+	}
+
+	duplicate := chatHistoryTextEvent(130, "bob", "Bob", "file-msg", "三群同号")
+	duplicate.GroupID = "group-3"
+	r.remember(duplicate)
+	if _, found, _ := find(owner, "file-msg"); found {
+		t.Fatal("同号消息在多个群里时不该猜一条")
+	}
+}

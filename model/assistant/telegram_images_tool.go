@@ -13,11 +13,11 @@ type dianaTelegramImagesTool struct {
 
 func (t *dianaTelegramImagesTool) Name() string { return "telegram_images" }
 func (t *dianaTelegramImagesTool) Description() string {
-	return "按当前会话历史消息 ID 复用 Telegram 原图 file_id 直接发送，1 条为单图、2～10 条为相册，每条取第一张照片。要判断图片内容先用 history_media 看图。"
+	return "按历史消息 ID（当前会话，或 scope=all 检索到的其他群/私聊消息）复用 Telegram 原图 file_id 直接发送，1 条为单图、2～10 条为相册，每条取第一张照片。要判断图片内容先用 history_media 看图。"
 }
 
 func (t *dianaTelegramImagesTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"message_ids"}, map[string]any{"message_ids": toolStringArrayParam("当前会话内含照片的 1～10 个消息 ID，按发送顺序")})
+	return toolObjectSchema([]string{"message_ids"}, map[string]any{"message_ids": toolStringArrayParam("含照片的 1～10 个消息 ID，按发送顺序")})
 }
 
 func attachmentInputStrings(value any) []string {
@@ -57,7 +57,10 @@ func (t *dianaTelegramImagesTool) Run(ctx context.Context, input map[string]any)
 			found = true
 		}
 		if !found {
-			return "", fmt.Errorf("当前会话找不到图片消息 %s", id)
+			source, found = t.runtime.findMessageOutsideSession(ctx, t.event, strings.TrimSpace(id))
+		}
+		if !found {
+			return "", fmt.Errorf("当前会话和你能读的其他群、私聊里都找不到图片消息 %s", id)
 		}
 		fileID := ""
 		for _, segment := range source.Segments {
