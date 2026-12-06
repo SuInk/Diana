@@ -57,16 +57,19 @@ func TestLegacyToolsLoadNameStillDispatches(t *testing.T) {
 	}
 }
 
-// 公共工具进系统提示词，发言者专属工具的目录、规则、契约和预算都在历史之后：
-// 主人和群友交替说话时，工具定义、Agent system 和人设逐字相同。
-func TestSpeakerToolsStayOutOfSharedPrefix(t *testing.T) {
+// 主人专属工具也列在系统提示词的目录里，标「仅主人可用」，规则一起进稳定部分：
+// 主人和群友交替说话时，工具定义、Agent system 和人设逐字相同，历史后面也不再追加
+// 发言者工具段。预算按发言者不同，仍不写进前缀。
+func TestOwnerToolsListedInSharedPrefix(t *testing.T) {
 	shared := map[string]bool{"tts": true, "say": true}
 	persona := llm.Message{Role: llm.RoleSystem, Content: "人设", Priority: llm.MessagePrioritySystem}
 	history := llm.Message{Role: llm.RoleUser, Content: "历史", CacheBreakpoint: true}
 	current := llm.Message{Role: llm.RoleUser, Content: "当前", Priority: llm.MessagePriorityCurrent}
-	capture := func(steps int, tools ...Tool) llm.GenerateRequest {
+	ownerRegistry := NewToolRegistry(&describedTool{"tts", "语音"}, &describedTool{"say", "中途说一句"}, &describedTool{"coding", "把编码工作交给外部 CLI，仅主人"}, &describedTool{"bash", "执行白名单命令"}, &describedTool{"write", "写文件"})
+	ownerTools := ownerRegistry.OwnerToolCatalog(shared, []string{finalizeToolName})
+	capture := func(steps int, registry *ToolRegistry) llm.GenerateRequest {
 		client := &scriptedClient{}
-		runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), CoreTools: []string{finalizeToolName}, SharedTools: shared, MaxSteps: steps}, NewToolRegistry(tools...))
+		runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), CoreTools: []string{finalizeToolName}, SharedTools: shared, OwnerTools: ownerTools, MaxSteps: steps}, registry)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -75,8 +78,8 @@ func TestSpeakerToolsStayOutOfSharedPrefix(t *testing.T) {
 		}
 		return client.requests[0]
 	}
-	member := capture(20, &describedTool{"tts", "语音"}, &describedTool{"say", "中途说一句"})
-	owner := capture(32, &describedTool{"tts", "语音"}, &describedTool{"say", "中途说一句"}, &describedTool{"coding", "把编码工作交给外部 CLI，仅主人"}, &describedTool{"bash", "执行白名单命令"}, &describedTool{"write", "写文件"})
+	member := capture(20, NewToolRegistry(&describedTool{"tts", "语音"}, &describedTool{"say", "中途说一句"}))
+	owner := capture(32, ownerRegistry)
 	prefix := func(req llm.GenerateRequest) string {
 		var builder strings.Builder
 		for _, definition := range req.Tools {
@@ -93,19 +96,16 @@ func TestSpeakerToolsStayOutOfSharedPrefix(t *testing.T) {
 	if prefix(member) != prefix(owner) {
 		t.Fatalf("owner and member prefixes differ:\n%s\n---\n%s", prefix(member), prefix(owner))
 	}
-	if strings.Contains(prefix(owner), "coding") || strings.Contains(prefix(owner), "最多可调用 32") {
-		t.Fatal("speaker-only catalog or budget leaked into the shared prefix")
-	}
-	var tail string
-	for _, message := range owner.Messages {
-		if strings.Contains(message.Content, speakerToolPromptMarker) {
-			tail = message.Content
+	for _, want := range []string{ownerToolsLead, "- coding: 把编码工作交给外部 CLI", "编写或修复代码时"} {
+		if !strings.Contains(prefix(owner), want) {
+			t.Fatalf("shared prefix misses %q:\n%s", want, prefix(owner))
 		}
 	}
-	for _, want := range []string{"- coding: 把编码工作交给外部 CLI，仅主人", "编写或修复代码时", "<loaded_contracts>"} {
-		if !strings.Contains(tail, want) {
-			t.Fatalf("owner tail misses %q:\n%s", want, tail)
-		}
+	if strings.Contains(prefix(owner), "最多调用 32") {
+		t.Fatal("speaker budget leaked into the shared prefix")
+	}
+	if len(owner.Messages) != len(member.Messages) {
+		t.Fatalf("owner turn must not append extra speaker blocks: owner=%d member=%d", len(owner.Messages), len(member.Messages))
 	}
 }
 

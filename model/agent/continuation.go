@@ -13,111 +13,8 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-const (
-	speakerToolPromptMarker      = "<speaker_tools>"
-	speakerToolPromptCloseTag    = "</speaker_tools>"
-	speakerToolPromptClearNotice = speakerToolPromptMarker + "\n当前发言者仅使用公共工具，上文发言者专属工具不再适用。\n" + speakerToolPromptCloseTag
-	speakerEnvVersionPrefix      = "[版本:"
-	speakerEnvRestorePrefix      = "当前发言者切回沿用上文 "
-	// speakerEnvRestoreMinRunes 低于此长度的短环境块直接原文发送，不做版本引用。
-	speakerEnvRestoreMinRunes = 240
-)
-
-func hasActiveSpeakerToolEnv(prefix, appended []llm.Message) bool {
-	active := false
-	for _, messages := range [][]llm.Message{prefix, appended} {
-		for _, message := range messages {
-			if message.Role == llm.RoleSystem && strings.HasPrefix(message.Content, speakerToolPromptMarker+"\n") {
-				active = message.Content != speakerToolPromptClearNotice && strings.TrimSpace(strings.TrimPrefix(message.Content, speakerToolPromptMarker)) != ""
-			}
-		}
-	}
-	return active
-}
-
-func speakerEnvVersionLine(version string) string {
-	return speakerEnvVersionPrefix + version + "]"
-}
-
-func parseSpeakerEnvMessage(content string) (version string, isRestore bool) {
-	rest, ok := strings.CutPrefix(content, speakerToolPromptMarker+"\n")
-	if !ok {
-		return "", false
-	}
-	firstLine, body, _ := strings.Cut(rest, "\n")
-	if !strings.HasPrefix(firstLine, speakerEnvVersionPrefix) || !strings.HasSuffix(firstLine, "]") {
-		return "", false
-	}
-	version = strings.TrimSuffix(strings.TrimPrefix(firstLine, speakerEnvVersionPrefix), "]")
-	if version == "" {
-		return "", false
-	}
-	return version, strings.HasPrefix(body, speakerEnvRestorePrefix)
-}
-
 // redoExecutedToolsNote 放在 Request.Redo 带进来的那几组工具交换前面。
 const redoExecutedToolsNote = "【这一轮上一版已经执行过的工具】对方在你上一版回复发出前又补充了消息，这一轮要合起来重新回复。下面是上一版已经调用过的工具和结果，仍然有效，直接用，不要重复同样的查询；补充消息需要新的信息再去查。"
-
-// Only omit an unchanged runtime-owned environment block. Compare the latest
-// version, not any historical match: A -> B -> A must restore A explicitly.
-// When A carries a version tag whose full body already appeared in the prefix,
-// restoring A emits a short version switch notice instead of re-dumping several
-// thousand characters of tool catalog and rules on every speaker flip.
-func continuationVolatile(prefix, appended, volatile []llm.Message) []llm.Message {
-	var latest string
-	var latestVersion string
-	seenFull := map[string]bool{}
-	record := func(content string) {
-		latest = content
-		if ver, isRestore := parseSpeakerEnvMessage(content); ver != "" {
-			latestVersion = ver
-			if !isRestore {
-				seenFull[ver] = true
-			}
-		} else {
-			latestVersion = ""
-		}
-	}
-	for _, messages := range [][]llm.Message{prefix, appended} {
-		for _, message := range messages {
-			if message.Role == llm.RoleSystem && strings.HasPrefix(message.Content, speakerToolPromptMarker+"\n") {
-				record(message.Content)
-			}
-		}
-	}
-	out := make([]llm.Message, 0, len(volatile))
-	for _, message := range volatile {
-		if message.Role == llm.RoleSystem && strings.HasPrefix(message.Content, speakerToolPromptMarker+"\n") {
-			ver, isRestore := parseSpeakerEnvMessage(message.Content)
-			if ver != "" {
-				if latestVersion == ver {
-					continue
-				}
-				if !isRestore && seenFull[ver] && len([]rune(message.Content)) > speakerEnvRestoreMinRunes {
-					prev := ""
-					if latestVersion != "" {
-						prev = "，不再适用 " + speakerEnvVersionLine(latestVersion)
-					}
-					restored := message
-					restored.Content = speakerToolPromptMarker + "\n" + speakerEnvVersionLine(ver) + "\n" +
-						speakerEnvRestorePrefix + speakerEnvVersionLine(ver) + " 的工具目录与工具规则" + prev + "。\n" + speakerToolPromptCloseTag
-					record(restored.Content)
-					out = append(out, restored)
-					continue
-				}
-				record(message.Content)
-				out = append(out, message)
-				continue
-			}
-			if latest == message.Content {
-				continue
-			}
-			record(message.Content)
-		}
-		out = append(out, message)
-	}
-	return out
-}
 
 // 只追加续接：下一轮请求 = 上一轮实际发出的请求 + 模型的回复 + 本轮新内容。
 //
@@ -276,12 +173,11 @@ func shortFingerprint(data []byte) string {
 	return hex.EncodeToString(sum[:6])
 }
 
-// continuationMessages 在前缀后接上本轮追加的消息。Runner 自己的逐轮环境块（如发言者
-// 工具差量、契约增量）放在前缀之后、本轮新增群聊历史与当前消息之前，既不破坏前缀缓存，
+// continuationMessages 在前缀后接上本轮追加的消息。Runner 自己的逐轮环境块（如契约
+// 增量）放在前缀之后、本轮新增群聊历史与当前消息之前，既不破坏前缀缓存，
 // 又避免在「刚发生的群聊上文」与「当前 @ 消息」之间硬插系统夹心块。
 // 返回值里前缀末尾的下标用作缓存断点。
 func continuationMessages(continuation *Continuation, volatile []llm.Message) ([]llm.Message, int) {
-	volatile = continuationVolatile(continuation.Prefix, continuation.Append, volatile)
 	messages := make([]llm.Message, 0, len(continuation.Prefix)+len(continuation.Append)+len(volatile))
 	messages = append(messages, continuation.Prefix...)
 	for index := range messages {

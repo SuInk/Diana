@@ -223,7 +223,7 @@ func TestDeferredLoaderRestoresMemberNamesAsFamily(t *testing.T) {
 	if !reflect.DeepEqual(loader.order, []string{"page"}) {
 		t.Fatalf("restored as %v", loader.order)
 	}
-	rendered := strings.TrimSpace(loader.loadedContracts(true, false))
+	rendered := strings.TrimSpace(renderLoadedContracts(loader.loadedContractList(false)))
 	lines := strings.Split(rendered, "\n")
 	if len(lines) != 1 || !strings.HasPrefix(lines[0], "- page(") {
 		t.Fatalf("contracts = %s", rendered)

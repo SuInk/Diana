@@ -23,7 +23,7 @@ func TestSessionToolDefinitionsAppendAndRestoreOnlyAllowedTools(t *testing.T) {
 	if got := toolDefinitionNames(next); !reflect.DeepEqual(got, []string{"common", finalizeToolName, ToolsLoadToolName, ToolsExecuteToolName}) {
 		t.Fatal(got)
 	}
-	contracts := loader.loadedContracts(true, false)
+	contracts := renderLoadedContracts(loader.loadedContractList(false))
 	if !strings.Contains(contracts, "- rare(") || !strings.Contains(contracts, "- admin(") {
 		t.Fatalf("restored contracts = %s", contracts)
 	}
@@ -112,7 +112,7 @@ func TestLoadedContractsSkipDescriptionTheCatalogAlreadyShows(t *testing.T) {
 	}
 	descriptions := func(catalogShown bool) map[string]string {
 		out := map[string]string{}
-		for _, line := range strings.Split(loader.loadedContracts(true, catalogShown), "\n") {
+		for _, line := range strings.Split(renderLoadedContracts(loader.loadedContractList(catalogShown)), "\n") {
 			line = strings.TrimSpace(line)
 			if !strings.HasPrefix(line, "- ") {
 				continue

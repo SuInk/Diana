@@ -441,6 +441,8 @@ type Runtime struct {
 	promptCacheProbe promptCacheProbeStore
 	// appendContexts 是只追加模式下每个会话上一轮实际发出的请求，见 append_context.go。
 	appendContexts appendContextStore
+	// ownerToolCatalogs 是每个会话里主人最近一次的「仅主人可用」工具目录，见 owner_tools.go。
+	ownerToolCatalogs ownerToolCatalogStore
 	// appendWarmth 是各模型续接首步「隔了多久、命中多少」的实测，用来判断缓存冷没冷，
 	// 见 append_context_warmth.go。自带锁。
 	appendWarmth cacheWarmth
@@ -5294,6 +5296,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		stripEmoji := cfg.prompt(promptReplyEmojiSpec) == promptReplyEmojiSpec.Default
 		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry, stripEmoji)
 	}
+	runCfg.OwnerTools = r.ownerToolsForRun(ctx, event, relationship, registry, runCfg)
 	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
 	if err != nil {
 		if ownsRegistry && registry != nil {
@@ -5597,13 +5600,13 @@ var replyFeaturedTools = []string{
 }
 
 // speakerVariantTools 是对非主人开放、但描述随发言者不同的工具：放进公共目录会让
-// 前缀按人分叉，所以和主人专属工具一样放到尾部。
+// 前缀按人分叉，所以和主人专属工具一样列在「仅主人可用」里（只列一句用途）。
 var speakerVariantTools = []string{
 	dianaGitHubToolName,
 }
 
 // sharedAgentTools 是本群非主人发言者都拿得到、且描述对谁都一样的工具：它们的目录行、
-// 规则和契约放进系统提示词，其余按发言者放到尾部（agent.Config.SharedTools）。
+// 规则和契约放进系统提示词；其余的在目录里列为「仅主人可用」（agent.Config.OwnerTools）。
 // 只看群配置、不看本轮发言者，所以同一个群里对谁都是同一份。
 func (r *Runtime) sharedAgentTools(event MessageEvent) map[string]bool {
 	shared := r.allowedAgentToolNamesForEvent(event, RelationshipPolicy{})

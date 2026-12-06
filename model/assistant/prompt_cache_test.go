@@ -303,7 +303,8 @@ func TestReplyToolDefinitionsStableAcrossGroupSpeakers(t *testing.T) {
 }
 
 // 主人和群友在同一个群里交替说话时，发给模型的工具定义、Agent system 和人设头部
-// 必须逐字相同：主人专属工具、预算和规则都在历史之后的尾部（agent.Config.SharedTools）。
+// 必须逐字相同：主人专属工具列在目录的「仅主人可用」里（agent.Config.OwnerTools），取自
+// 主人上一次回复时的快照，所以先让主人说一句。
 func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
 	workDir := t.TempDir()
@@ -342,8 +343,15 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 		}
 		return builder.String(), req
 	}
+	firstOwner, _ := prefix("10001", "m0")
 	member, _ := prefix("20002", "m1")
 	owner, ownerReq := prefix("10001", "m2")
+	if firstOwner != owner {
+		t.Fatal("owner prefix must be stable across the owner's own turns")
+	}
+	if !strings.Contains(member, "仅主人可用") || !strings.Contains(member, "- write: ") {
+		t.Fatalf("member catalog must list owner tools as owner-only:\n%s", member)
+	}
 	if member != owner {
 		a, b := []rune(member), []rune(owner)
 		i := 0
@@ -356,11 +364,11 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 		t.Fatal("repository watch rule depends on the speaker and must stay in the tail")
 	}
 	// 主聊天的工具定义是核心层（send、search 族和对谁都一样的 codemode / read / bash /
-	// work 等）加按需目录的 tool_search / tools_execute；主人专属的 write / edit 只在尾部
-	// 目录里，前缀对主人和群友完全一致。
+	// work 等）加按需目录的 tool_search / tools_execute；主人专属的 write / edit 只列在
+	// 目录的「仅主人可用」里，前缀对主人和群友完全一致。
 	for _, def := range ownerReq.Tools {
 		if def.Name == "write" || def.Name == "edit" {
-			t.Fatalf("owner-only %s must stay in the tail catalog, not the core tool definitions", def.Name)
+			t.Fatalf("owner-only %s must stay in the owner-only catalog, not the core tool definitions", def.Name)
 		}
 	}
 	if len(ownerReq.Tools) == 0 || len(ownerReq.Tools) > 9 {

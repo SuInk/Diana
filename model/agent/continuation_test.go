@@ -69,22 +69,20 @@ func TestRunnerContinuationIsPureAppend(t *testing.T) {
 	if sent[len(sent)-1].Content != "第二问" {
 		t.Fatalf("current message is not last: %#v", sent[len(sent)-1])
 	}
-	environments := 0
-	for _, message := range sent {
-		if message.Role == llm.RoleSystem && strings.HasPrefix(message.Content, speakerToolPromptMarker+"\n") {
-			environments++
-		}
-	}
-	if environments != 0 {
-		t.Fatalf("ordinary speaker without extra tools should emit 0 speaker env blocks, got %d", environments)
-	}
 }
 
-func TestRunnerContinuationClearsOwnerSpeakerEnvOnMemberTurn(t *testing.T) {
-	ownerClient := &silentFinalizeClient{arguments: map[string]any{"text": "好"}}
-	ownerReg := NewToolRegistry(&countingTool{name: "common"}, &countingTool{name: "owner_only"})
+// 主人和群友交替说话时目录是同一份：主人专属工具列在「仅主人可用」里，对谁都一样，
+// 续接照常命中，不再在历史后面追加或撤回发言者工具段；群友去调主人工具按没权限回话。
+func TestRunnerOwnerToolsCatalogSameForOwnerAndMember(t *testing.T) {
 	shared := map[string]bool{"common": true}
-	ownerRunner, err := NewRunner(ownerClient, Config{WorkDir: t.TempDir(), MaxSteps: 8, CoreTools: []string{"common"}, SharedTools: shared}, ownerReg)
+	ownerReg := NewToolRegistry(&countingTool{name: "common"}, &countingTool{name: "owner_only"})
+	ownerTools := ownerReg.OwnerToolCatalog(shared, []string{"common"})
+	if len(ownerTools) != 1 || ownerTools[0].Name != "owner_only" || !reflect.DeepEqual(ownerTools[0].Tools, []string{"owner_only"}) {
+		t.Fatalf("owner tool snapshot = %#v", ownerTools)
+	}
+	cfg := Config{WorkDir: t.TempDir(), MaxSteps: 8, CoreTools: []string{"common"}, SharedTools: shared, OwnerTools: ownerTools}
+	ownerClient := &silentFinalizeClient{arguments: map[string]any{"text": "好"}}
+	ownerRunner, err := NewRunner(ownerClient, cfg, ownerReg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -92,8 +90,9 @@ func TestRunnerContinuationClearsOwnerSpeakerEnvOnMemberTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	memberReg := NewToolRegistry(&countingTool{name: "common"})
 	memberClient := &silentFinalizeClient{arguments: map[string]any{"text": "好"}}
-	memberRunner, err := NewRunner(memberClient, Config{WorkDir: t.TempDir(), MaxSteps: 4, CoreTools: []string{"common"}, SharedTools: shared}, NewToolRegistry(&countingTool{name: "common"}))
+	memberRunner, err := NewRunner(memberClient, cfg, memberReg)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,35 +107,84 @@ func TestRunnerContinuationClearsOwnerSpeakerEnvOnMemberTurn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sawClear bool
-	for _, msg := range memberClient.requests[0].Messages {
-		if msg.Content == speakerToolPromptClearNotice {
-			sawClear = true
+	if !second.Continued || second.ConversationKey != first.ConversationKey {
+		t.Fatalf("member turn must continue the owner's prefix: continued=%v", second.Continued)
+	}
+	head := ownerRunner.systemPrompt()
+	if !strings.Contains(head, ownerToolsLead) || !strings.Contains(head, "- owner_only: ") {
+		t.Fatalf("owner tools missing from catalog:\n%s", head)
+	}
+	if memberHead := memberRunner.systemPrompt(); memberHead != ownerRunner.systemPrompt() {
+		t.Fatalf("catalog must be identical for owner and member:\nowner:\n%s\nmember:\n%s", ownerRunner.systemPrompt(), memberHead)
+	}
+	for _, message := range memberClient.requests[0].Messages[len(first.Transcript):] {
+		if message.Role == llm.RoleSystem && strings.Contains(message.Content, "owner_only") {
+			t.Fatalf("member turn must not append a speaker tool block: %q", message.Content)
 		}
 	}
-	if !sawClear {
-		t.Fatalf("expected member turn after owner turn to clear speaker tool env:\n%+v", memberClient.requests[0].Messages)
+	if !memberReg.PolicyDenied("owner_only") {
+		t.Fatal("member calling a listed owner tool must get a permission denial, not 'tool not found'")
 	}
-	// 下一位普通群友继续说话时，已经清过就不再重复发空壳环境块。
-	_, err = memberRunner.Run(context.Background(), Request{
-		Messages: continuationTestMessages("群友第三问"),
-		Continuation: &Continuation{
-			Prefix: second.Transcript,
-			Append: []llm.Message{{Role: llm.RoleUser, Content: "群友第三问"}},
-			Key:    second.ConversationKey,
-		},
+}
+
+// 续接前缀被压缩（assistant.compactAppendContext：保留开头连续的非尾部 system，中间换成
+// 【上下文压缩摘要】，末尾保留最近几轮）之后，「仅主人可用」目录仍在保留下来的头部里，
+// 群友接着说话照常续接，不需要从中间找回什么发言者工具段。
+func TestRunnerOwnerToolsSurviveContextCompaction(t *testing.T) {
+	shared := map[string]bool{"common": true}
+	ownerReg := NewToolRegistry(&countingTool{name: "common"}, &countingTool{name: "owner_only"})
+	cfg := Config{WorkDir: t.TempDir(), MaxSteps: 8, CoreTools: []string{"common"}, SharedTools: shared, OwnerTools: ownerReg.OwnerToolCatalog(shared, []string{"common"})}
+	ownerClient := &silentFinalizeClient{arguments: map[string]any{"text": "好"}}
+	ownerRunner, err := NewRunner(ownerClient, cfg, ownerReg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first, err := ownerRunner.Run(context.Background(), Request{Messages: continuationTestMessages("主人第一问")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	headEnd := 0
+	for headEnd < len(first.Transcript) && first.Transcript[headEnd].Role == llm.RoleSystem && !first.Transcript[headEnd].TrailingSystem {
+		headEnd++
+	}
+	var head strings.Builder
+	for _, message := range first.Transcript[:headEnd] {
+		head.WriteString(message.Content)
+	}
+	if !strings.Contains(head.String(), ownerToolsLead+"\n- owner_only: ") {
+		t.Fatalf("owner catalog must live in the head that compaction keeps:\n%s", head.String())
+	}
+	compacted := append([]llm.Message(nil), first.Transcript[:headEnd]...)
+	compacted = append(compacted, llm.Message{Role: llm.RoleUser, Content: "【上下文压缩摘要】\n- 主人问过一次"})
+	compacted = append(compacted, first.Transcript[len(first.Transcript)-2:]...)
+	memberClient := &silentFinalizeClient{arguments: map[string]any{"text": "好"}}
+	memberRunner, err := NewRunner(memberClient, cfg, NewToolRegistry(&countingTool{name: "common"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := memberRunner.Run(context.Background(), Request{
+		Messages:     continuationTestMessages("群友第二问"),
+		Continuation: &Continuation{Prefix: compacted, Append: []llm.Message{{Role: llm.RoleUser, Content: "群友第二问"}}, Key: first.ConversationKey},
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	clearCount := 0
-	for _, msg := range memberClient.requests[1].Messages {
-		if msg.Content == speakerToolPromptClearNotice {
-			clearCount++
+	if !second.Continued {
+		t.Fatal("member turn must continue the compacted prefix")
+	}
+	sent := memberClient.requests[0].Messages
+	for index, message := range compacted {
+		got := sent[index]
+		got.CacheBreakpoint = false
+		message.CacheBreakpoint = false
+		if !reflect.DeepEqual(got, message) {
+			t.Fatalf("compacted prefix changed at %d:\n got %#v\nwant %#v", index, got, message)
 		}
 	}
-	if clearCount != 1 {
-		t.Fatalf("clear notice must not repeat on subsequent member turn, got %d", clearCount)
+	for _, message := range sent[len(compacted):] {
+		if strings.Contains(message.Content, "owner_only") {
+			t.Fatalf("no speaker tool block may be appended after compaction: %q", message.Content)
+		}
 	}
 }
 
@@ -272,37 +320,6 @@ func TestRunnerTranscriptKeepsFullToolStepsForPrefixCache(t *testing.T) {
 	call := resp.Transcript[len(resp.Transcript)-2]
 	if len(call.ToolCalls) != 1 || sendText(call.ToolCalls[0]) != "查到了" || resp.Transcript[len(resp.Transcript)-1].Content != historyReplyResult {
 		t.Fatalf("final send missing: %#v", resp.Transcript[len(resp.Transcript)-2:])
-	}
-}
-
-func TestContinuationVolatileOnlyOmitsLatestUnchangedEnvironment(t *testing.T) {
-	env := func(text string) llm.Message {
-		return llm.Message{Role: llm.RoleSystem, Content: speakerToolPromptMarker + "\n" + text}
-	}
-	a, b := env("A"), env("B")
-	clock := llm.Message{Role: llm.RoleSystem, Content: RuntimeClockMarker + "now"}
-	for _, tc := range []struct {
-		name                             string
-		prefix, appended, volatile, want []llm.Message
-	}{
-		{"same", []llm.Message{a}, nil, []llm.Message{a, clock}, []llm.Message{clock}},
-		{"changed", []llm.Message{a}, nil, []llm.Message{b, clock}, []llm.Message{b, clock}},
-		{"restore", []llm.Message{a, b}, nil, []llm.Message{a}, []llm.Message{a}},
-		{"appended supersedes", []llm.Message{a}, []llm.Message{b}, []llm.Message{a}, []llm.Message{a}},
-		{"clock not deduped", []llm.Message{clock}, nil, []llm.Message{clock}, []llm.Message{clock}},
-		{"user cannot suppress", []llm.Message{{Role: llm.RoleUser, Content: a.Content}}, nil, []llm.Message{a}, []llm.Message{a}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			before, _ := json.Marshal(tc.prefix)
-			got := continuationVolatile(tc.prefix, tc.appended, tc.volatile)
-			if !reflect.DeepEqual(got, tc.want) {
-				t.Fatalf("got %#v, want %#v", got, tc.want)
-			}
-			after, _ := json.Marshal(tc.prefix)
-			if string(before) != string(after) {
-				t.Fatal("historical prefix mutated")
-			}
-		})
 	}
 }
 

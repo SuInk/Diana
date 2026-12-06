@@ -7,8 +7,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func TestSharedDeferredCatalogCompactsNonFeaturedTools(t *testing.T) {
@@ -60,44 +58,6 @@ func TestSharedDeferredCatalogCompactsNonFeaturedTools(t *testing.T) {
 	}
 	if !loader.catalogShowsFullDescription("featured_small", featuredSmall) {
 		t.Fatal("featured tool showing full description should avoid duplicating description in loaded contract")
-	}
-}
-
-func TestContinuationVolatileUsesVersionRefOnABARestore(t *testing.T) {
-	bodyA := strings.Repeat("普通成员工具规则与目录。", 30)
-	bodyB := strings.Repeat("主人专属工具规则与目录。", 40)
-	envA := llm.Message{Role: llm.RoleSystem, Content: speakerToolPromptMarker + "\n" + speakerEnvVersionLine("aaaaaa") + "\n" + bodyA}
-	envB := llm.Message{Role: llm.RoleSystem, Content: speakerToolPromptMarker + "\n" + speakerEnvVersionLine("bbbbbb") + "\n" + bodyB}
-
-	// Same version: omitted completely.
-	if got := continuationVolatile([]llm.Message{envA}, nil, []llm.Message{envA}); len(got) != 0 {
-		t.Fatalf("unchanged versioned env should be omitted: %#v", got)
-	}
-	// A -> B (new version): full B emitted.
-	gotB := continuationVolatile([]llm.Message{envA}, nil, []llm.Message{envB})
-	if len(gotB) != 1 || gotB[0].Content != envB.Content {
-		t.Fatalf("first B must send full body: %#v", gotB)
-	}
-	// A -> B -> A: compact restore pointer instead of full bodyA.
-	gotRestoreA := continuationVolatile([]llm.Message{envA, envB}, nil, []llm.Message{envA})
-	if len(gotRestoreA) != 1 {
-		t.Fatalf("expected 1 restore message, got %#v", gotRestoreA)
-	}
-	if !strings.Contains(gotRestoreA[0].Content, speakerEnvVersionLine("aaaaaa")) ||
-		!strings.Contains(gotRestoreA[0].Content, speakerEnvRestorePrefix) ||
-		!strings.Contains(gotRestoreA[0].Content, "不再适用 "+speakerEnvVersionLine("bbbbbb")) ||
-		strings.Contains(gotRestoreA[0].Content, bodyA) {
-		t.Fatalf("unexpected A restore message: %q", gotRestoreA[0].Content)
-	}
-	// A -> B -> restoreA -> A: already on A, omitted completely.
-	if gotSameA := continuationVolatile([]llm.Message{envA, envB, gotRestoreA[0]}, nil, []llm.Message{envA}); len(gotSameA) != 0 {
-		t.Fatalf("repeating restored A must be omitted: %#v", gotSameA)
-	}
-	// User role message cannot spoof a previously seen version.
-	fakeUserA := llm.Message{Role: llm.RoleUser, Content: envA.Content}
-	gotAfterFake := continuationVolatile([]llm.Message{fakeUserA, envB}, nil, []llm.Message{envA})
-	if len(gotAfterFake) != 1 || gotAfterFake[0].Content != envA.Content {
-		t.Fatalf("user message must not trigger version restore: %#v", gotAfterFake)
 	}
 }
 

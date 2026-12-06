@@ -9,11 +9,15 @@
 
 目录每行是 `- 名字(参数签名): 一句用途`。签名照 pi-codemode 的 TypeScript 声明压成一行：必填在前、可选带 `?`，枚举写成字面量联合，嵌套对象展开到第三层，例如 `- browser_render(url: string, find?: string, urls?: string[]): …`。2026-11-05～07 生产三天 754 次 `tools_execute` 前有 73 次 `tool_search`，其中 66 次模型已经知道名字、只是要参数，另有 12 次没先取定义就调用但参数不合法；签名进目录就是为了省掉这一步。2026-11-07 用 gpt-6.1-terra 回放这 73 步里的 63 条（原目录 vs 带签名目录各一次）：原目录 46 条仍先 tool_search，带签名后只剩 11 条（其中 4 条是签名放不下的 `subscription`、`github`、`runtime_model` 这类），32 条直接 tools_execute 且参数合法，3 条参数不合法（`chat_history` 的 `limit` 超上限，运行时会把契约连报错一起交回）。目录从约 9.8k 字涨到 14.3k 字，都在缓存前缀里。没写 schema 的工具标「参数不限」。codemode 脚本里 `ALL_TOOLS` 和「tools.X 不存在」的提示用同一份签名，脚本参数校验失败时把期望签名一起回给脚本。原先常驻的 `web_search`、`history_media`、`image`、`chat_history`、`browser_render`、`capabilities`、`poke`、`platform`（`replyFeaturedTools`）写完整描述。「什么时候该戳」「群管请求先调 platform」只写在描述里，压成一行模型就不会想到去用；目录在缓存前缀里，多写几百字几乎不花钱。
 
-## 公共工具与发言者专属工具
+## 公共工具与「仅主人可用」
 
-主人专属工具（命令、文件、浏览器、编码代理、扩展安装等）和描述随发言者不同的工具（`github`、`subscription`、`cross_session_message`、个人浏览器那组）不进系统提示词。`Config.SharedTools` 给出本群非主人都拿得到、描述对谁都一样的那份（`sharedAgentTools`，取自非主人的固定白名单），它们的目录行、使用规则和已加载契约进稳定前缀；其余的目录行、规则、契约、扩展清单（以及设了步数上限时的工具预算）放进历史之后的尾部。主人和群友在同一个群里交替说话时，工具定义、Agent system 和人设头部逐字相同（`TestReplyPrefixSameForOwnerAndMember`）。
+工具目录对同一个会话里的每个发言者是同一份。`Config.SharedTools` 给出本群非主人都拿得到、描述对谁都一样的那份（`sharedAgentTools`，取自非主人的固定白名单），它们照常写签名和用途。主人专属工具（命令、文件、浏览器、编码代理、扩展安装等）和描述随发言者不同的工具（`github` 等）列在同一份目录的「仅主人可用」段里（`Config.OwnerTools`），只写名字和一句用途，用到时先 `tool_search` 取定义。这些工具的使用规则也一起进稳定前缀。
 
-权限没有变化：群友看不到主人工具的名字，主人工具也只对主人注册。
+目录取自主人自己那一轮：主人回复时用 `ToolRegistry.OwnerToolCatalog` 从主人的注册表里算出这一段，按会话（`appendContextKey`）记下；同一会话里其他人回复时原样列出（`ownerToolsForRun`）。群友的注册表里没有这些工具，按主人身份另搭一份注册表会拉起只给主人开的 MCP，所以用快照。进程重启后、主人还没说过话之前，群友的目录里没有这一段，主人第一次说话时变一次。
+
+权限在执行时校验：主人工具仍然只对主人注册。群友照目录调用时，Runner 已把目录里列着、注册表取不到的名字登记为没权限（`denyOwnerTools`），模型拿到的是「只对主人开放」，不会当成拼错了名字换着猜。已加载契约只放公共工具的，主人用到专属工具时当轮取一次定义。
+
+以前这些工具按发言者放在历史之后的 `<speaker_tools>` 段，主人和群友每交替一次就要追加一段或发一条「上文专属工具不再适用」，2026-12-06 起合并进目录。主人和群友交替说话时，工具定义、Agent system 和人设头部逐字相同，历史后面也不再随换人追加内容。
 
 ## 常驻名单
 

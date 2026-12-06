@@ -159,11 +159,14 @@ type Config struct {
 	// CoreTools 是每一步都带完整定义的工具；其余工具按需加载，见 deferred_tools.go。
 	// 留空时全部工具都带完整定义。
 	CoreTools []string
-	// SharedTools 列出「按需目录里对谁都一样」的工具：它们的目录行和使用规则进系统
-	// 提示词，已加载契约放在历史之前。注册表里其余工具（主人专属、群管理员才放开的
-	// 扩展等）按发言者变化，目录行、规则和契约都放进历史之后的尾部，免得主人和群友
-	// 交替说话时整段前缀缓存从工具目录处断开。nil 表示全部当作公共工具。
+	// SharedTools 列出「按需目录里对谁都一样」的工具：它们的目录行、使用规则和已加载
+	// 契约进历史之前的稳定部分。注册表里其余工具（主人专属、单独放行的扩展等）不在这
+	// 一份里，目录改由 OwnerTools 列出。nil 表示全部当作公共工具。
 	SharedTools map[string]bool
+	// OwnerTools 是目录里「仅主人可用」那一段：主人能用、群友默认用不了的按需工具。
+	// 对同一个会话里的每个发言者都是同一份（调用方取主人那一份的快照），所以目录不随
+	// 发言者来回变；权限在执行时按注册表校验，没权限的调用直接回「只对主人开放」。
+	OwnerTools []OwnerTool
 	// FeaturedTools 在按需目录里写完整描述而不是压成一行：常用、或者「什么时候该用」
 	// 只写在描述里的工具（戳一戳、群管），压短了模型就不会想到去加载。
 	FeaturedTools []string
@@ -506,4 +509,15 @@ func (cfg Config) ExtensionScope() Config {
 		ExtensionManagement: cfg.ExtensionManagement,
 		ReservedSkillNames:  append([]string(nil), cfg.ReservedSkillNames...),
 	}.WithDefaults()
+}
+
+// OwnerTool 是「仅主人可用」目录里的一行。
+type OwnerTool struct {
+	// Name 是目录里的名字（工具族写族名）。
+	Name string `json:"name"`
+	// Purpose 是一句用途，参数定义用到时再 tool_search 取。
+	Purpose string `json:"purpose"`
+	// Tools 是这一行背后的注册表工具名（工具族写各成员），用来判断该不该带对应的
+	// 使用规则，以及群友调用时按没权限回话。
+	Tools []string `json:"tools,omitempty"`
 }
