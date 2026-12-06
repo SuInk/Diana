@@ -72,6 +72,14 @@ type resolverSocialResult struct {
 	VideoURLs       []string
 	ForwardMessages []OutgoingMessage
 	ResourceKeys    []string
+	// Files 是解析卡片之后单独发出的文件（如知乎全文的 .md）。
+	Files []resolverFile
+}
+
+// resolverFile 是一份要作为文件附件发出的解析结果。
+type resolverFile struct {
+	Name string
+	Data []byte
 }
 
 // resolverSocialForwardMessages restores the merged-forward contract for the
@@ -115,6 +123,7 @@ func (p *ResolverPlugin) resolveSocialMedia(ctx context.Context, req PluginReque
 	credentials := resolverCredentials{
 		BiliSessdata: bilibiliSessdata(ctx), DouyinCookie: resolverDouyinCookie(ctx),
 		XHSCookie: resolverXHSCookie(ctx), YTDLPCookies: resolverYTDLPCookies(ctx),
+		ZhihuCookie:    resolverZhihuCookie(ctx),
 		ProxyURL:       resolverProxyURL(ctx),
 		CookiesBrowser: credentialFromContext(ctx, func(c resolverCredentials) string { return c.CookiesBrowser }),
 	}
@@ -217,6 +226,8 @@ func (p *ResolverPlugin) resolveSocialMediaFresh(ctx context.Context, req Plugin
 		result = p.resolveTwitterMedia(ctx, req, raw)
 	case "github":
 		result = p.resolveGitHubMedia(ctx, req, raw)
+	case "zhihu":
+		result = p.resolveZhihuText(ctx, req, raw, maxImages)
 	case "weibo":
 		result = p.resolveWeiboMedia(ctx, req, raw, maxImages)
 	case "heybox":
@@ -283,6 +294,10 @@ func resolverResourceKeyFromURL(platform, raw string) string {
 		}
 	case "github":
 		if target, ok := parseGitHubURL(raw); ok {
+			return target.resourceKey()
+		}
+	case "zhihu":
+		if target, ok := parseZhihuURL(raw); ok {
 			return target.resourceKey()
 		}
 	}

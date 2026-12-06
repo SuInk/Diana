@@ -261,7 +261,9 @@ type PluginResponse struct {
 	NestedForward        bool              `json:"-"`
 	ForwardMessages      []OutgoingMessage `json:"-"`
 	ResolverResourceKeys []string          `json:"-"`
-	Tasks                []PluginTask      `json:"-"`
+	// Files 在解析结果发出后作为文件附件逐个发送（链接解析的长文 .md）。
+	Files []resolverFile `json:"-"`
+	Tasks []PluginTask   `json:"-"`
 	// FollowUp 让插件在内容发出后，请机器人像真人那样再自然接一句。
 	// 只是一个开关：刚发出的内容已经写进历史，模型从历史里就能看到自己发了什么。
 	FollowUp bool `json:"-"`
@@ -1532,6 +1534,7 @@ const (
 	resolverSettingBiliSessdata   = "bili_sessdata"
 	resolverSettingDouyinCookie   = "douyin_cookie"
 	resolverSettingXHSCookie      = "xhs_cookie"
+	resolverSettingZhihuCookie    = "zhihu_cookie"
 	resolverSettingYTDLPCookies   = "ytdlp_cookies_path"
 	resolverSettingCookiesBrowser = "ytdlp_cookies_from_browser"
 	resolverSettingProxyURL       = "proxy_url"
@@ -1568,6 +1571,8 @@ type ResolverPlugin struct {
 	liveRoomFetcher func(ctx context.Context, platform, roomID, webRID string) (liveRoomInfo, string)
 	// credentialClient 为空时凭据测试走 netguard 的公网客户端，测试里注入桩。
 	credentialClient *http.Client
+	// zhihuHTTPClient 为空时走 netguard 的公网客户端，测试里注入桩。
+	zhihuHTTPClient *http.Client
 }
 
 // NewResolverPlugin 创建官方内置链接解析插件。
@@ -1590,8 +1595,8 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          resolverPluginID,
 		Name:        "链接解析",
-		Version:     "0.3.17",
-		Description: "官方内置 Go 社交媒体解析器，可提取并发送 B 站、YouTube、X、小红书、抖音、微博和小黑盒的图片或视频，展开 X 站内长文正文，并读取 GitHub 仓库、Issue 和 PR 的正文摘要，并解析微博和小黑盒帖子的图文与视频。",
+		Version:     "0.3.18",
+		Description: "官方内置 Go 社交媒体解析器，可提取并发送 B 站、YouTube、X、小红书、抖音、微博和小黑盒的图片或视频，展开 X 站内长文正文，并读取 GitHub 仓库、Issue 和 PR 的正文摘要，并解析微博和小黑盒帖子的图文与视频；配置知乎 Cookie 后可读取知乎回答、问题、专栏文章和想法，正文过长时排版成 Markdown 文件发出。",
 		Official:    true,
 		BuiltIn:     true,
 		// 群里贴链接就回一张解析卡片太吵，新装和没开过的机器人默认不解析；
@@ -1795,6 +1800,14 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 				Secret:      true,
 			},
 			{
+				Key:         resolverSettingZhihuCookie,
+				Label:       "知乎 Cookie",
+				Description: "所有机器人共用的知乎 Cookie，需要包含 z_c0 和 d_c0。已配置时留空沿用，点击清除后保存才删除；知乎不登录读不到正文，不配置时只能按普通网页抓取。",
+				Type:        PluginSettingTypeString,
+				Default:     "",
+				Secret:      true,
+			},
+			{
 				Key:         resolverSettingYTDLPCookies,
 				Label:       "yt-dlp Cookie 文件路径",
 				Description: "共享的 Netscape 格式 Cookie 文件路径。检测只检查文件可读性与格式，不代表已登录。",
@@ -1831,6 +1844,7 @@ type resolverCredentials struct {
 	BiliSessdata   string
 	DouyinCookie   string
 	XHSCookie      string
+	ZhihuCookie    string
 	YTDLPCookies   string
 	CookiesBrowser string
 	ProxyURL       string
@@ -1842,6 +1856,7 @@ func resolverCredentialsFromSettings(settings SettingValues) resolverCredentials
 		BiliSessdata:   cookieFieldValue(settings.String(resolverSettingBiliSessdata, ""), "SESSDATA"),
 		DouyinCookie:   strings.TrimSpace(settings.String(resolverSettingDouyinCookie, "")),
 		XHSCookie:      strings.TrimSpace(settings.String(resolverSettingXHSCookie, "")),
+		ZhihuCookie:    strings.TrimSpace(settings.String(resolverSettingZhihuCookie, "")),
 		YTDLPCookies:   strings.TrimSpace(settings.String(resolverSettingYTDLPCookies, "")),
 		CookiesBrowser: strings.TrimSpace(settings.String(resolverSettingCookiesBrowser, "")),
 		ProxyURL:       strings.TrimSpace(settings.String(resolverSettingProxyURL, "")),
@@ -1891,6 +1906,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 	imageURLs := make([]string, 0)
 	videoURLs := make([]string, 0)
 	forwardMessages := make([]OutgoingMessage, 0)
+	var files []resolverFile
 	resourceKeys := make([]string, 0, len(urls))
 	deferredToBrowser := false
 	// PluginManager always injects effective settings. Direct unit callers that
@@ -1951,9 +1967,9 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 			}
 			continue
 		}
-		// X 主页、X 站内长文和 GitHub 都是纯文字结果，关掉媒体下载也应该照常解析；
+		// X 主页、X 站内长文、GitHub 和知乎都是纯文字结果，关掉媒体下载也应该照常解析；
 		// 长文页对游客返回 404，落到通用抓取只会得到一句「未能获取网页内容」。
-		if downloadMedia || (opts.fetchTitle && (twitterProfileHandle(raw) != "" || twitterArticleID(raw) != "" || isGitHubURL(raw))) {
+		if downloadMedia || (opts.fetchTitle && (twitterProfileHandle(raw) != "" || twitterArticleID(raw) != "" || isGitHubURL(raw) || isZhihuContentURL(raw))) {
 			if media := p.resolveSocialMedia(mediaCtx, req, raw, maxImages, opts.cacheTTL); media.Suppressed {
 				continue
 			} else if media.Handled {
@@ -1966,6 +1982,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 				videoURLs = append(videoURLs, media.VideoURLs...)
 				forwardMessages = append(forwardMessages, media.ForwardMessages...)
 				resourceKeys = append(resourceKeys, media.ResourceKeys...)
+				files = append(files, media.Files...)
 				continue
 			}
 		}
@@ -1996,6 +2013,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 		Forward:              len(forwardMessages) > 0 && mergedForward,
 		ForwardMessages:      forwardMessages,
 		ResolverResourceKeys: dedupeStrings(resourceKeys),
+		Files:                files,
 	}
 	if len(forwardMessages) > 0 && len(parts) == 1 {
 		response.Context = strings.TrimSpace(parts[0])
@@ -2303,7 +2321,8 @@ var resolverPlatforms = []struct {
 	{"youtube", "YouTube", []string{"youtube.com", "youtu.be"}, true, false},
 	{"x", "X / Twitter", []string{"x.com", "twitter.com"}, true, false},
 	{"xiaohongshu", "小红书", xiaohongshuHosts, true, false},
-	{"zhihu", "知乎", []string{"zhihu.com"}, false, false},
+	// 知乎匿名读不到正文，配了登录 Cookie 才走签名接口（见 resolver_zhihu.go）。
+	{"zhihu", "知乎", []string{"zhihu.com"}, false, true},
 	{"weibo", "微博", []string{"weibo.com", "weibo.cn"}, true, false},
 	{"douyin", "抖音", []string{"douyin.com"}, true, false},
 	// 小黑盒公开页是 SPA 空壳，帖子走带签名的 link/tree 接口（见 resolver_heybox.go）。

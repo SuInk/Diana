@@ -14,6 +14,7 @@ export const resolverPlatforms = [
   { key: "bili_sessdata", platform: "bilibili", label: "B 站" },
   { key: "douyin_cookie", platform: "douyin", label: "抖音" },
   { key: "xhs_cookie", platform: "xiaohongshu", label: "小红书" },
+  { key: "zhihu_cookie", platform: "zhihu", label: "知乎" },
 ] as const;
 export const resolverCredentialKeys = [...resolverPlatforms.map((item) => item.key), "ytdlp_cookies_path"] as const;
 export type ResolverCredentialKey = typeof resolverCredentialKeys[number];

@@ -34,7 +34,7 @@ func (p *ResolverPlugin) TestCredentials(ctx context.Context, settings SettingVa
 
 func IsResolverCredentialKey(key string) bool {
 	switch key {
-	case resolverSettingBiliSessdata, resolverSettingDouyinCookie, resolverSettingXHSCookie, resolverSettingYTDLPCookies:
+	case resolverSettingBiliSessdata, resolverSettingDouyinCookie, resolverSettingXHSCookie, resolverSettingZhihuCookie, resolverSettingYTDLPCookies:
 		return true
 	default:
 		return false
@@ -52,6 +52,7 @@ func (p *ResolverPlugin) TestCredentialsForKey(ctx context.Context, settings Set
 		{resolverSettingBiliSessdata, func() CredentialCheck { return p.checkBilibiliSessdata(ctx, creds.BiliSessdata) }},
 		{resolverSettingDouyinCookie, func() CredentialCheck { return p.checkDouyinCookie(ctx) }},
 		{resolverSettingXHSCookie, func() CredentialCheck { return p.checkXiaohongshuCookie(ctx) }},
+		{resolverSettingZhihuCookie, func() CredentialCheck { return p.checkZhihuCookie(ctx) }},
 		{resolverSettingYTDLPCookies, func() CredentialCheck { return checkYTDLPCookieFile(creds.YTDLPCookies) }},
 	}
 	checks := make([]CredentialCheck, 0, len(probes))
@@ -163,6 +164,56 @@ func (p *ResolverPlugin) checkXiaohongshuCookie(ctx context.Context) CredentialC
 		result.Account = nickname[1]
 	}
 	result.Message = "已登录"
+	return result
+}
+
+// checkZhihuCookie 用签名接口问 /api/v4/me：登录了才返回昵称。
+func (p *ResolverPlugin) checkZhihuCookie(ctx context.Context) CredentialCheck {
+	const key, label = resolverSettingZhihuCookie, "知乎 Cookie"
+	cookie := resolverZhihuCookie(ctx)
+	if cookie == "" {
+		return unconfiguredCredential(key, label)
+	}
+	result := CredentialCheck{Key: key, Label: label, Configured: true}
+	missing := []string{}
+	for _, name := range []string{"z_c0", "d_c0"} {
+		if zhihuCookieValue(cookie, name) == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) > 0 {
+		result.State = CredentialInvalid
+		result.Message = "Cookie 里没有 " + strings.Join(missing, "、") + "：请从开发者工具 Network 面板任意 zhihu.com 请求的 Cookie 请求头整段复制，z_c0 是 HttpOnly，document.cookie 拿不到它。"
+		return result
+	}
+	var me struct {
+		Name string `json:"name"`
+	}
+	client := p.zhihuHTTPClient
+	if client == nil {
+		client = p.credentialClient
+	}
+	switch reason := newZhihuClient(cookie, client).get(ctx, "/api/v4/me", &me); {
+	case reason == "" && strings.TrimSpace(me.Name) != "":
+		result.State = CredentialValid
+		result.Account = me.Name
+		result.Message = "已登录"
+	case reason == "login":
+		result.State = CredentialInvalid
+		result.Message = "知乎说这份 Cookie 没有登录或已过期，需要重新复制。"
+	case reason == "anticrawl":
+		result.State = CredentialError
+		result.Message = "知乎要求先完成安全验证：用这个账号在浏览器里打开知乎过一次验证后，再重新复制 Cookie。"
+	case reason == "sign":
+		result.State = CredentialError
+		result.Message = "知乎拒绝了接口签名，可能是知乎更新了签名算法，暂时判断不了 Cookie 好坏。"
+	case reason == "":
+		result.State = CredentialUnverified
+		result.Message = "知乎账号接口返回了看不懂的内容，暂时判断不了 Cookie 好坏。"
+	default:
+		result.State = CredentialError
+		result.Message = "知乎账号接口请求失败，暂时判断不了 Cookie 好坏。"
+	}
 	return result
 }
 

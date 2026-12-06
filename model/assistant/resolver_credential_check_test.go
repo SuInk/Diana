@@ -179,7 +179,7 @@ func TestResolverCredentialCheckFiltersBeforeRequests(t *testing.T) {
 			defer mu.Unlock()
 			switch tc.key {
 			case "":
-				if len(checks) != 4 || len(hosts) != 3 {
+				if len(checks) != 5 || len(hosts) != 3 {
 					t.Fatalf("full checks=%v hosts=%v", checks, hosts)
 				}
 			case "not-a-credential":
