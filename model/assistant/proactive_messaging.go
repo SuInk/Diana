@@ -617,7 +617,6 @@ func normalizeProactiveOutput(raw string) string {
 	if text == "" || strings.Contains(strings.ToUpper(text), proactiveSkipMarker) {
 		return ""
 	}
-	text = strings.TrimSpace(strings.Trim(text, `"'“”‘’「」`))
 	if runes := []rune(text); len(runes) > proactiveMaxReplyRunes {
 		text = strings.TrimSpace(string(runes[:proactiveMaxReplyRunes]))
 	}

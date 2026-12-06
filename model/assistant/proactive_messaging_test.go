@@ -173,8 +173,8 @@ func TestNormalizeProactiveOutputHonoursSkip(t *testing.T) {
 			t.Fatalf("normalize(%q) = %q, want skip", raw, got)
 		}
 	}
-	if got := normalizeProactiveOutput("  「昨天那家店后来去了吗」 "); got != "昨天那家店后来去了吗" {
-		t.Fatalf("normalize trimmed wrong: %q", got)
+	if got := normalizeProactiveOutput("  「活动监视器」其实信息挺全的 "); got != "「活动监视器」其实信息挺全的" {
+		t.Fatalf("normalize must keep quotes: %q", got)
 	}
 }
 
