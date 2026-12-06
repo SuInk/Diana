@@ -216,7 +216,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "tools_execute") {
 		t.Fatalf("head missing on-demand tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "no <send> wrappers", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "no <send> wrappers", "a plain-text reply never carries files", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
