@@ -25,8 +25,8 @@ func TestExtractVideoContextFrames(t *testing.T) {
 
 	frames := extractVideoContextFrames(context.Background(), []string{videoPath})
 	defer cleanupVideoContextFrames(frames)
-	if len(frames) != 4 {
-		t.Fatalf("frame count = %d, want 4: %#v", len(frames), frames)
+	if len(frames) != minVideoContextFrames {
+		t.Fatalf("frame count = %d, want %d: %#v", len(frames), minVideoContextFrames, frames)
 	}
 	for _, frame := range frames {
 		info, err := os.Stat(frame)
@@ -40,17 +40,23 @@ func TestExtractVideoContextFramesSamplesTimeline(t *testing.T) {
 	videoPath := createTimelineVideo(t)
 	frames := extractVideoContextFrames(context.Background(), []string{videoPath})
 	defer cleanupVideoContextFrames(frames)
-	if len(frames) != 4 {
-		t.Fatalf("frame count = %d, want 4: %#v", len(frames), frames)
+	if len(frames) != 6 {
+		t.Fatalf("frame count = %d, want 6: %#v", len(frames), frames)
 	}
 
+	// 4 秒的视频均匀取 6 个点：0.57、1.14、1.71、2.29、2.86、3.43 秒。
+	red := func(r, g, b uint8) bool { return r > 180 && g < 100 && b < 100 }
+	green := func(r, g, b uint8) bool { return g > 90 && g > r+60 && g > b+60 }
+	blue := func(r, g, b uint8) bool { return b > 180 && r < 100 && g < 100 }
 	tests := []struct {
 		name  string
 		match func(r, g, b uint8) bool
 	}{
-		{name: "red", match: func(r, g, b uint8) bool { return r > 180 && g < 100 && b < 100 }},
-		{name: "green", match: func(r, g, b uint8) bool { return g > 90 && g > r+60 && g > b+60 }},
-		{name: "blue", match: func(r, g, b uint8) bool { return b > 180 && r < 100 && g < 100 }},
+		{name: "red", match: red},
+		{name: "green", match: green},
+		{name: "green", match: green},
+		{name: "blue", match: blue},
+		{name: "blue", match: blue},
 		{name: "white", match: func(r, g, b uint8) bool { return r > 200 && g > 200 && b > 200 }},
 	}
 	for index, test := range tests {
@@ -67,13 +73,14 @@ func TestVideoFrameCountGrowsWithDuration(t *testing.T) {
 		duration float64
 		want     int
 	}{
-		{name: "unknown_duration", duration: 0, want: 4},
-		{name: "short", duration: 3, want: 4},
-		{name: "thirty_seconds", duration: 30, want: 4},
-		{name: "one_minute", duration: 60, want: 5},
-		{name: "two_minutes", duration: 120, want: 7},
-		{name: "five_minutes", duration: 300, want: 13},
-		{name: "long_video_cap", duration: 600, want: 16},
+		{name: "unknown_duration", duration: 0, want: 6},
+		{name: "short", duration: 3, want: 6},
+		{name: "fifteen_seconds", duration: 15, want: 6},
+		{name: "thirty_seconds", duration: 30, want: 7},
+		{name: "one_minute", duration: 60, want: 9},
+		{name: "two_minutes", duration: 120, want: 13},
+		{name: "five_minutes", duration: 300, want: 24},
+		{name: "long_video_cap", duration: 600, want: 24},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {

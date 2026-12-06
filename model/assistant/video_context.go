@@ -22,10 +22,13 @@ import (
 	"github.com/SuInk/diana/model/netguard"
 )
 
+// 抽几张画面：短视频至少 6 张，之后每 15 秒多 1 张，最多 24 张。以前是 4 张起、30 秒加
+// 1 张、最多 16 张，一分钟的视频只看 5 张，动作和字幕经常整段漏掉。画面多了吃的 token
+// 也多，超出输入预算时由 image_budget.go 换描述、降清晰度，不会让整轮失败。
 const (
-	minVideoContextFrames    = 4
-	maxVideoContextFrames    = 16
-	videoFrameGrowthInterval = 30.0
+	minVideoContextFrames    = 6
+	maxVideoContextFrames    = 24
+	videoFrameGrowthInterval = 15.0
 )
 
 type videoContextMaxBytesKey struct{}
