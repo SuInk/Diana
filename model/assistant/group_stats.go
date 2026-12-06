@@ -210,18 +210,18 @@ type groupStatsScope struct {
 }
 
 // resolveGroupStatsScope 照 search 的口径认 scope 和 group_id：
-// 默认当前群；group_id 指定某个群；scope=all_groups 统计这个机器人所在的全部群。
-// 以前统计只看当前群，模型传了 scope=all_groups 也照样只拿到本群人数，还当成了
+// 默认当前群；group_id 指定某个群；scope=all 统计这个机器人所在的全部群。
+// 以前统计只看当前群，模型传了跨群范围也照样只拿到本群人数，还当成了
 // 跨群结果（生产 2026-11-20「算跨群」回了同一个 39 人）。
 func (t *dianaChatHistoryTool) resolveGroupStatsScope(ctx context.Context, input map[string]any) (groupStatsScope, error) {
 	scope := strings.TrimSpace(configToolString(input, "scope"))
-	crossGroup := scope == "all_groups" || scope == "cross_group" || scope == "groups"
+	crossGroup := isChatHistoryScopeAll(scope)
 	if scope != "" && scope != "current" && !crossGroup {
-		return groupStatsScope{}, fmt.Errorf("scope 必须是 current 或 all_groups")
+		return groupStatsScope{}, fmt.Errorf("scope 必须是 current 或 all")
 	}
 	groupID := strings.TrimSpace(configToolString(input, "group_id"))
 	if groupID != "" && crossGroup {
-		return groupStatsScope{}, fmt.Errorf("指定 group_id 时 scope 必须为 current；all_groups 表示全部可见群，不能同时指定单群")
+		return groupStatsScope{}, fmt.Errorf("指定 group_id 时 scope 必须为 current；all 表示全部可见群，不能同时指定单群")
 	}
 	current := t.event.Kind == EventKindGroup && strings.TrimSpace(t.event.GroupID) != ""
 	switch {
@@ -244,7 +244,7 @@ func (t *dianaChatHistoryTool) resolveGroupStatsScope(ctx context.Context, input
 	case current:
 		return groupStatsScope{query: GroupStatsQuery{Session: sessionKey(t.event)}, label: "本群"}, nil
 	}
-	return groupStatsScope{}, fmt.Errorf("私聊里没有本群可统计；要统计群，传 group_id 指定群，或 scope=all_groups 统计全部群（需开启跨群记忆，私聊仅主人）")
+	return groupStatsScope{}, fmt.Errorf("私聊里没有本群可统计；要统计群，传 group_id 指定群，或 scope=all 统计全部群（需开启跨群记忆，私聊仅主人）")
 }
 
 // mergeRanks 把存储层按会话分开的行按人合并。跨群时先筛掉提问者读不了的群；
@@ -388,7 +388,7 @@ func (t *dianaChatHistoryTool) reactionStats(ctx context.Context, input map[stri
 	const coverage = "表情回应是从功能上线后才开始记录的，更早的点赞查不到；Telegram 只有机器人是群管理员时才收得到；取消掉的表情不计入；QQ 的表情是表情编号（例如 76 是赞）。"
 	if messageID := configToolString(input, "message_id"); messageID != "" {
 		if scope.prefix != "" {
-			return "", fmt.Errorf("查单条消息的表情回应要传它所在群的 group_id，不能用 scope=all_groups")
+			return "", fmt.Errorf("查单条消息的表情回应要传它所在群的 group_id，不能用 scope=all")
 		}
 		rows, err := store.ListMessageReactions(ctx, scope.query.Session, messageID)
 		if err != nil {

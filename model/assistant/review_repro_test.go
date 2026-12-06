@@ -28,7 +28,7 @@ func TestReviewRepro02_GroupMemberCannotSearchGroupsTheyAreNotIn(t *testing.T) {
 	runtime.SetMessageHistoryStore(store)
 	event := MessageEvent{Kind: EventKindGroup, Time: 200, GroupID: "current", UserID: "stranger", ContextNamespace: "bot-a"}
 	raw, err := newDianaChatHistoryTool(runtime, event).Run(context.Background(), map[string]any{
-		"operation": "search", "query": "长期记忆", "scope": "all_groups", "all_time": true,
+		"operation": "search", "query": "长期记忆", "scope": "all", "all_time": true,
 	})
 	if err != nil || store.calls == 0 {
 		return

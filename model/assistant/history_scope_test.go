@@ -149,9 +149,9 @@ func TestHistoryRejectsConflictingOrIgnoredGroupScope(t *testing.T) {
 	r := NewRuntime(BotConfig{OwnerID: "owner", CrossGroupMemoryEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaChatHistoryTool(r, MessageEvent{Kind: EventKindPrivate, UserID: "owner"})
 	for _, input := range []map[string]any{
-		{"operation": "search", "query": "小星", "group_id": "group-1", "scope": "all_groups"},
+		{"operation": "search", "query": "小星", "group_id": "group-1", "scope": "all"},
 		{"operation": "recent", "group_id": "group-1"},
-		{"operation": "search", "scope": "all_groups"},
+		{"operation": "search", "scope": "all"},
 	} {
 		if _, err := tool.Run(context.Background(), input); err == nil {
 			t.Fatalf("silently accepted ambiguous scope: %v", input)

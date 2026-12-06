@@ -75,7 +75,7 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 		t.Fatalf("只该看得见 group-b：%+v", view)
 	}
 
-	_, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all_groups", "sender_name": "Ray酱厉害", "limit": 1})
+	_, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ray酱厉害", "limit": 1})
 	if err == nil || strings.Contains(err.Error(), "ray") {
 		t.Fatalf("提问人看不到 Ray 所在的群，不该解析出他的账号：err=%v", err)
 	}
@@ -83,11 +83,14 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 		t.Fatal("找不到人时不该再去检索")
 	}
 
-	if _, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all_groups", "sender_name": "Bob"}); err != nil {
+	if _, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Bob"}); err != nil {
 		t.Fatalf("同在 group-b 的 Bob 能找到：%v", err)
 	}
 	if !slices.Equal(store.query.Sessions, []string{sessionKey(asker), prefix + "group-b"}) || !slices.Equal(store.query.SenderUserIDs, []string{"bob"}) {
 		t.Fatalf("检索要限定在当前群和 group-b：%+v", store.query)
+	}
+	if len(store.query.ExtraSessionPrefixes) != 0 {
+		t.Fatalf("非主人跨对话检索不能搜别人的私聊：%+v", store.query.ExtraSessionPrefixes)
 	}
 
 	query := r.memoryQueryForEvent(context.Background(), asker, "蜜桃四季春", 10)
@@ -100,10 +103,13 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 	if view := r.crossGroupVisibility(context.Background(), owner); view.restricted {
 		t.Fatal("主人不受限")
 	}
-	if _, err := newDianaChatHistoryTool(r, owner).Run(context.Background(), map[string]any{"scope": "all_groups", "sender_name": "Ray酱厉害"}); err != nil {
+	if _, err := newDianaChatHistoryTool(r, owner).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ray酱厉害"}); err != nil {
 		t.Fatalf("主人能找到 Ray：%v", err)
 	}
 	if store.query.Sessions != nil {
 		t.Fatalf("主人的检索不限定会话：%+v", store.query.Sessions)
+	}
+	if !slices.Equal(store.query.ExtraSessionPrefixes, []string{privateHistorySessionPrefix(owner)}) {
+		t.Fatalf("主人跨对话检索要包含全部私聊：%+v", store.query.ExtraSessionPrefixes)
 	}
 }

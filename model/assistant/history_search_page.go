@@ -127,7 +127,7 @@ func compactHistoryPageItems(items []dianaChatHistoryItem, result dianaChatHisto
 	if len(items) == 0 {
 		return items
 	}
-	dropGroupID := result.Scope != "all_groups" && strings.TrimSpace(result.GroupID) != ""
+	dropGroupID := result.Scope != chatHistoryScopeAll && strings.TrimSpace(result.GroupID) != ""
 	out := make([]dianaChatHistoryItem, len(items))
 	for i, item := range items {
 		if dropGroupID && item.GroupID == result.GroupID {
