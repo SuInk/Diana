@@ -56,6 +56,14 @@ func startStorageMaintenance(parent context.Context, store *storage.SQLiteStore,
 				log.Printf("storage maintenance: deleted %d cached vision refusals; those images will be described again", count)
 			}
 			stopPurge()
+			// 多帧识图之前生成的动图表情包描述只看了第一帧，标签重做了描述却没跟上。只跑一次。
+			gifCtx, stopGIF := context.WithTimeout(ctx, 2*time.Minute)
+			if rewritten, deleted, err := store.RepairAnimatedStickerDescriptions(gifCtx); err != nil && ctx.Err() == nil {
+				log.Printf("storage maintenance: repair animated sticker descriptions: %v", err)
+			} else if rewritten+deleted > 0 {
+				log.Printf("storage maintenance: animated sticker descriptions rewritten=%d deleted=%d; deleted ones will be described again", rewritten, deleted)
+			}
+			stopGIF()
 			now := time.Now()
 			draftCtx, stopDrafts := context.WithTimeout(ctx, time.Minute)
 			if count, err := store.PruneRepositoryIssueDrafts(draftCtx, assistant.RepositoryIssueDraftPurgeCutoff(now)); err != nil && ctx.Err() == nil {

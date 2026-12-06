@@ -99,7 +99,7 @@ func (r *Runtime) chatGatewayStickerCatalogPrompt(event MessageEvent, cfg BotCon
 		return ""
 	}
 	// 主聊天的尾部各段用 XML 标签分隔，续接按标签名去重（见 append_context.go 的 blockTitle）。
-	return "<sticker_catalog>\n想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，不要编造目录外的短 ID：\n" + entries + "\n</sticker_catalog>"
+	return "<sticker_catalog>\n想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，发之前会把搜到的候选和画面给你挑；不要编造目录外的短 ID：\n" + entries + "\n</sticker_catalog>"
 }
 
 // stickerCatalogSection 给完整 Agent 路径的目录条目套上标题和用法说明；标题固定为【可用贴纸目录】，续接按它去重。

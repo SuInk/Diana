@@ -470,8 +470,25 @@ func (t *dianaStickerTool) annotateNow(ctx context.Context, candidate *stickerCa
 	candidate.Category = category
 	candidate.Tagged = true
 	candidate.CategoryKnown = true
-	t.runtime.saveStickerTags(candidate.Hash, candidate.Description, tags, category)
+	t.runtime.saveStickerReannotation(*candidate, candidate.Description, tags, category)
 	return true
+}
+
+// saveStickerReannotation 存下重做的表情包标注。动图还要顺手覆盖聊天摘要用的图片描述：
+// 那份描述按哈希只生成一次，多帧识图（gif_storyboard.go）之前生成的只看了第一帧，
+// 以前只重做标签、不动描述，聊天里照旧把一张趴在床上摇晃的动图说成「侧卧睡觉」，
+// 群友纠正「并非睡觉」后下一轮还在坚持（2026-12-06 线上）。静态图的描述不动。
+func (r *Runtime) saveStickerReannotation(candidate stickerCandidate, gist string, tags []string, category string) {
+	r.saveStickerTags(candidate.Hash, gist, tags, category)
+	if !animatedGIFFile(candidate.Path) {
+		return
+	}
+	r.saveRecallImageDescription(&recallImageTarget{
+		contentSHA256:     candidate.Hash,
+		description:       gist,
+		descriptionSource: "vision",
+		sourceMessageIDs:  []string{candidate.MessageID},
+	}, candidate.SourceEvent)
 }
 
 // stickerMatchesQuery 看重新标注后的候选还能不能对上任何一个关键词。
@@ -1166,7 +1183,7 @@ func (t *dianaStickerTool) tagCandidatesInBackground(ctx context.Context, candid
 			annotation, err := t.runtime.describeStickerImage(tagCtx, t.event, candidate.Path)
 			if err == nil {
 				gist, tags, category := parseStickerAnnotation(annotation)
-				t.runtime.saveStickerTags(candidate.Hash, compactRecallImageDescription(gist), tags, category)
+				t.runtime.saveStickerReannotation(candidate, compactRecallImageDescription(gist), tags, category)
 			}
 			t.runtime.stickerTagging.Delete(candidate.Hash)
 		}

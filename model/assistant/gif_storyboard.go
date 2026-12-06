@@ -10,6 +10,7 @@ import (
 	"image/draw"
 	"image/gif"
 	"image/jpeg"
+	"os"
 	"strconv"
 
 	golangdraw "golang.org/x/image/draw"
@@ -26,6 +27,16 @@ const (
 	gifStoryboardCellSide  = 340
 	gifStoryboardQuality   = 85
 )
+
+// animatedGIFFile 判断本地文件是不是多帧 GIF。读不到、不是 GIF 或只有一帧都算不是。
+func animatedGIFFile(path string) bool {
+	body, err := os.ReadFile(path)
+	if err != nil || !bytes.HasPrefix(body, []byte("GIF8")) {
+		return false
+	}
+	animation, err := gif.DecodeAll(bytes.NewReader(body))
+	return err == nil && len(animation.Image) > 1
+}
 
 // gifStoryboard 把多帧 GIF 拼成一张 JPEG 分镜图，返回图和抽了几帧。单帧或解不开时返回 false，
 // 调用方照旧处理原图。

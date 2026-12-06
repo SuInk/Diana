@@ -5383,8 +5383,13 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if appendKey != "" {
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
+	hooks := newReplyRunHooks(botHasExpertModel(cfg))
+	if gatewayMode && finalizeFieldOffered(agentCfg.FinalizeFields, stickerFinalizeFieldName) {
+		// 正文里写了关键词贴纸时先给候选让模型挑，见 sticker_choice.go。
+		hooks.BeforeFinish = r.stickerKeywordChoice(event)
+	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
-		Hooks:         newReplyRunHooks(botHasExpertModel(cfg)),
+		Hooks:         hooks,
 		Messages:      messages,
 		TraceID:       traceID,
 		Observer:      observer,
