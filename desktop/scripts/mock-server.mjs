@@ -13,7 +13,7 @@ const avatar = (color, letter) =>
 
 const bots = [
   { id: 'diana', name: '嘉然', platform: 'qq', avatar_url: '/mock/avatar/diana.svg' },
-  { id: 'miyu', name: '美海', platform: 'telegram', avatar_url: '/mock/avatar/miyu.svg' },
+  { id: 'miyu', name: '海音', platform: 'telegram', avatar_url: '/mock/avatar/miyu.svg' },
 ]
 const history = {
   diana: [

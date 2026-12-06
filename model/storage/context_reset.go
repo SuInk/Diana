@@ -33,7 +33,7 @@ func (s *SQLiteStore) migrateContextHistory() error {
 //
 // 入站队列落库以前不写这一列，入站消息一律是默认的 0：会话一旦 /new 过（代数 ≥1），
 // 群友的发言就全被 ListContextMessageEvents 滤掉，提示词里只剩机器人自己的回复和
-// 进程内存里那一小段缓冲（2026-12-05 生产 group-1081572710 整份组装时历史为空）。
+// 进程内存里那一小段缓冲（2026-12-05 生产 group-1002009003 整份组装时历史为空）。
 const contextGenerationForEventSQL = `COALESCE((SELECT CASE WHEN ? < reset_at THEN -1 ELSE generation END FROM session_contexts WHERE session = ?), 0)`
 
 // contextGenerationEventTime 是和 reset_at 比较用的消息时间；没有时间的按落库时刻算。

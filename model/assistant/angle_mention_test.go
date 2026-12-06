@@ -27,7 +27,7 @@ func TestAngleMentionCleanup(t *testing.T) {
 }
 
 func TestQQOfficialAngleMentionsInBodyAndQuote(t *testing.T) {
-	const id = "BB9A810ABD29D63652E202B7FBF60AE5"
+	const id = "A100200F00000000000000000000000E"
 	data := json.RawMessage(`{"id":"m1","content":"<@` + id + `> 你在机厅吗","group_openid":"g1","author":{"member_openid":"other"}}`)
 	event, ok := qqOfficialEventFromDispatch("GROUP_MESSAGE_CREATE", data, "bot")
 	if !ok || event.ToMe || strings.Contains(event.RawMessage, "<@") {

@@ -256,7 +256,7 @@ func TestBackfillHistoryOnlyEventEntersContextWithoutReplying(t *testing.T) {
 func TestHistoryBackfillDoesNotSendTelegramSessionsToOneBot(t *testing.T) {
 	store := newMemoryInboundEventStore()
 	store.sessions = []HistorySession{{
-		Kind: EventKindGroup, ID: "-5425672870", Platform: PlatformTelegram,
+		Kind: EventKindGroup, ID: "-1002009015", Platform: PlatformTelegram,
 		ProfileID: "telegram-bot", LastEventTime: 10,
 	}}
 	channel := newQueueTestChannel()

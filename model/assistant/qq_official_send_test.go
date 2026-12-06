@@ -621,10 +621,10 @@ func TestQQOfficialMentionPlainFallbackHidesOpenID(t *testing.T) {
 	channel := api.channel()
 	const known, unknown = "0A1B2C3D4E5F60718293A4B5C6D7E8F9", "F9E8D7C6B5A4938271605F4E3D2C1B0A"
 	text := mentionMarkerFor(unknown) + " 撤回挺稳的，" + mentionMarkerFor(known) + " 也看看"
-	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: text, MentionNames: map[string]string{known: "Winter"}, PassiveReplyMessageID: "in1"}); err != nil {
+	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: text, MentionNames: map[string]string{known: "Autumn"}, PassiveReplyMessageID: "in1"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(api.messages) != 1 || api.messages[0]["msg_type"].(float64) != 0 || api.messages[0]["content"] != "撤回挺稳的，@Winter 也看看" {
+	if len(api.messages) != 1 || api.messages[0]["msg_type"].(float64) != 0 || api.messages[0]["content"] != "撤回挺稳的，@Autumn 也看看" {
 		t.Fatalf("messages = %#v", api.messages)
 	}
 }

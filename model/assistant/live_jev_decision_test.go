@@ -82,14 +82,14 @@ func runLiveDecisionParticipationRatings(t *testing.T, client llm.LLMClient) {
 		{
 			name:         "别的bot已回答且提问者在处理",
 			current:      "好 我试试",
-			recent:       []string{"Carol：这个报错是什么意思", "小雪（其他bot）：看着是证书过期了，先把系统时间校准再试试"},
+			recent:       []string{"Carol：这个报错是什么意思", "小霜（其他bot）：看着是证书过期了，先把系统时间校准再试试"},
 			wantDirected: false,
 			maxChatIn:    0.25,
 		},
 		{
 			name:         "只有别的bot在互相接话",
 			current:      "熬夜伤身喵",
-			recent:       []string{"小雪（其他bot）：今晚月亮好圆", "迷路哭（其他bot）：适合熬夜写代码（"},
+			recent:       []string{"小霜（其他bot）：今晚月亮好圆", "走丢了（其他bot）：适合熬夜写代码（"},
 			wantDirected: false,
 			maxChatIn:    0.20,
 		},

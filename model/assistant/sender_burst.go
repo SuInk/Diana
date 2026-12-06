@@ -1103,8 +1103,8 @@ func (r *Runtime) quickFollowUpBySameSender(root MessageEvent, rootArrived time.
 }
 
 // senderSpokeOutsideTurnLocked 报告同一个人在这一轮开头之后、这条之前，还说过一条
-// 没并进这一轮的话。那条多半是对别人说的（线上「嘉然」→「@远野 打电话吗」→「陪你
-// 谈谈心」，第三句接的是远野），这条就不能凭「紧跟着说」当成补充，交给话题判断。
+// 没并进这一轮的话。那条多半是对别人说的（线上「嘉然」→「@远山 打电话吗」→「陪你
+// 谈谈心」，第三句接的是远山），这条就不能凭「紧跟着说」当成补充，交给话题判断。
 // 调用方持有 replyInterruptMu。
 func (r *Runtime) senderSpokeOutsideTurnLocked(key string, root MessageEvent, supplements []proactiveReplyCandidate, event MessageEvent) bool {
 	rootTurn := r.senderTurnLocked(key, strings.TrimSpace(root.MessageID))

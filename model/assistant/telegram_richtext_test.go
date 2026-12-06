@@ -216,7 +216,7 @@ func TestTelegramRichTextKeepsDianaMarkers(t *testing.T) {
 
 // 提及和 Markdown 标记混在一起时，删标记会让提及整体前移，两者必须一起算。
 func TestTelegramRichTextKeepsMentionAligned(t *testing.T) {
-	rendered, mentions := renderDianaMentions("**重点**看 <diana-at id=\"10002\"/> 说的", map[string]string{"10002": "轩诺"})
+	rendered, mentions := renderDianaMentions("**重点**看 <diana-at id=\"10002\"/> 说的", map[string]string{"10002": "沐言"})
 	if len(mentions) != 1 {
 		t.Fatalf("提及解析失败：%#v", mentions)
 	}
@@ -225,8 +225,8 @@ func TestTelegramRichTextKeepsMentionAligned(t *testing.T) {
 	if !ok {
 		t.Fatalf("提及 entity 丢了：%#v", entities)
 	}
-	if got := entityAt(t, text, mention); got != "@轩诺" {
-		t.Fatalf("提及覆盖 = %q，期望「@轩诺」——删粗体标记后没有跟着前移", got)
+	if got := entityAt(t, text, mention); got != "@沐言" {
+		t.Fatalf("提及覆盖 = %q，期望「@沐言」——删粗体标记后没有跟着前移", got)
 	}
 	bold, ok := findEntity(entities, "bold")
 	if !ok {
@@ -421,7 +421,7 @@ func TestTelegramOutgoingLegacyMarkdownParity(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			names := map[string]string{"10002": "轩诺"}
+			names := map[string]string{"10002": "沐言"}
 			rendered, mentions := renderDianaMentions(tc.source, names)
 			wantText, wantEntities := telegramRichText(rendered, mentions)
 			text, entities := renderTelegramOutgoingText(tc.source, names, nil)

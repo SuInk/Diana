@@ -334,15 +334,15 @@ func TestProfileAvatarPrefersTelegramTokenBotIDOverStaleBotAccount(t *testing.T)
 	telegram := assistant.DefaultBotConfig()
 	telegram.ID = "tg"
 	telegram.Platform = assistant.PlatformTelegram
-	telegram.BotAccount = "8738773088"
-	telegram.TelegramBotToken = "8916883923:AANewToken_456"
+	telegram.BotAccount = "1002009004"
+	telegram.TelegramBotToken = "1002009001:AANewToken_456"
 	handler := &BotHandler{
 		runtime:  &profileAvatarStatusRuntime{status: assistant.RuntimeStatus{Channels: []assistant.ChannelStatus{{ProfileID: "tg", Platform: assistant.PlatformTelegram, Connected: false, SelfID: ""}}}},
 		profiles: NewMemoryBotProfileStoreFromSet(assistant.ProfileSet{Profiles: []assistant.BotConfig{telegram}}),
 	}
 	payload := assistant.PayloadFromProfileSet(handler.profiles.Profiles(), "tg")
 	got := handler.withConsoleProfileAvatars(payload)
-	want := "/api/assistant/avatars/member/8916883923?bot_profile_id=tg"
+	want := "/api/assistant/avatars/member/1002009001?bot_profile_id=tg"
 	if got.AvatarURL != want || len(got.Profiles) != 1 || got.Profiles[0].AvatarURL != want {
 		t.Fatalf("avatar URL = %q (profile=%q), want %q", got.AvatarURL, got.Profiles[0].AvatarURL, want)
 	}

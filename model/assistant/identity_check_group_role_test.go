@@ -45,7 +45,7 @@ func TestIdentityCheckSeparatesOwnerFromGroupRole(t *testing.T) {
 	}
 
 	// 主人身份不能直接肯定或否定其群主身份。
-	owner := runIdentityCheck(t, r, identityCheckEvent("100001", "Winter", "随便说点什么"), nil)
+	owner := runIdentityCheck(t, r, identityCheckEvent("100001", "Autumn", "随便说点什么"), nil)
 	if !owner.IsOwner || owner.Role != "bot_owner" {
 		t.Fatalf("真实主人未被识别: %+v", owner)
 	}
@@ -76,9 +76,9 @@ func TestIdentityCheckGroupRoleNeverDegrades(t *testing.T) {
 func TestIdentityCheckOwnerAndGroupRoleCanChangeIndependently(t *testing.T) {
 	channel := &recordingChannel{apiResponses: map[string]map[string]any{}}
 	r := NewRuntime(BotConfig{Platform: PlatformOneBotV11, OwnerID: "100001"}, channel, NewDefaultPluginManager(), nil, nil, nil, nil)
-	event := identityCheckEvent("100001", "Winter", "我现在是什么身份")
+	event := identityCheckEvent("100001", "Autumn", "我现在是什么身份")
 	for _, role := range []string{"owner", "member", "admin"} {
-		channel.apiResponses["get_group_member_list"] = map[string]any{"items": []any{map[string]any{"user_id": "100001", "role": role, "nickname": "Winter"}}}
+		channel.apiResponses["get_group_member_list"] = map[string]any{"items": []any{map[string]any{"user_id": "100001", "role": role, "nickname": "Autumn"}}}
 		got := runIdentityCheck(t, r, event, map[string]any{"check_group_role": true})
 		if !got.IsOwner || got.Role != "bot_owner" || got.GroupRole != string(NormalizeGroupRole(role)) {
 			t.Fatalf("current group role %s changed bot ownership or reused stale role: %+v", role, got)

@@ -68,18 +68,18 @@ func TestProactiveReplyTranscriptMarksQuotedBot(t *testing.T) {
 	}
 }
 
-// TestProactiveReplyPayloadInterruptedBotFollowUp 来自生产回放：机器人 @远野 说完，
-// Ciallo 插了一句，远野接着说「你复现了」——问的是 Ciallo。「最近一条是冲着当前发送者
+// TestProactiveReplyPayloadInterruptedBotFollowUp 来自生产回放：机器人 @远山 说完，
+// Ciallo 插了一句，远山接着说「你复现了」——问的是 Ciallo。「最近一条是冲着当前发送者
 // 说的」那条提示会让模型跳过中间那句认成在问机器人，有别人插进来时不能再写。同一份
 // 历史顺带验证 @ 别人的提及会补上昵称，不再一律写成「@别人」。
 func TestProactiveReplyPayloadInterruptedBotFollowUp(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42", GroupTriggers: []string{"嘉然"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	text := func(s string) MessageSegment { return MessageSegment{Type: "text", Data: map[string]string{"text": s}} }
 	at := func(id string) MessageSegment { return MessageSegment{Type: "at", Data: map[string]string{"qq": id}} }
-	runtime.remember(MessageEvent{Kind: EventKindGroup, Time: 100, GroupID: "123456", UserID: "10001", MessageID: "m1", SenderName: "远野", Segments: []MessageSegment{text("你没开")}})
+	runtime.remember(MessageEvent{Kind: EventKindGroup, Time: 100, GroupID: "123456", UserID: "10001", MessageID: "m1", SenderName: "远山", Segments: []MessageSegment{text("你没开")}})
 	runtime.remember(MessageEvent{Kind: EventKindGroup, Time: 110, GroupID: "123456", UserID: "42", MessageID: "m2", SenderName: "Diana", Segments: []MessageSegment{at("10001"), text("确实没开开关")}})
 	runtime.remember(MessageEvent{Kind: EventKindGroup, Time: 120, GroupID: "123456", UserID: "10002", MessageID: "m3", SenderName: "Ciallo", Segments: []MessageSegment{text("我看看是什么bug")}})
-	current := MessageEvent{Kind: EventKindGroup, Time: 130, GroupID: "123456", UserID: "10001", MessageID: "m4", SenderName: "远野", Segments: []MessageSegment{at("10002"), text("你复现了")}}
+	current := MessageEvent{Kind: EventKindGroup, Time: 130, GroupID: "123456", UserID: "10001", MessageID: "m4", SenderName: "远山", Segments: []MessageSegment{at("10002"), text("你复现了")}}
 
 	payload := runtime.proactiveReplyPayload(current, PlainText(current.Segments))
 	if !payload.LastBotAddressedCurrentSender || !payload.OthersSpokeAfterLastBot {
@@ -89,14 +89,14 @@ func TestProactiveReplyPayloadInterruptedBotFollowUp(t *testing.T) {
 	if strings.Contains(got, "冲着当前发送者") {
 		t.Fatalf("hint should be dropped after an interruption:\n%s", got)
 	}
-	for _, want := range []string{`from="嘉然" self="true" at="远野">`, `from="远野" at="Ciallo" current="true">`} {
+	for _, want := range []string{`from="嘉然" self="true" at="远山">`, `from="远山" at="Ciallo" current="true">`} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("transcript missing %q:\n%s", want, got)
 		}
 	}
 
 	// 没人插进来时提示照旧。
-	direct := MessageEvent{Kind: EventKindGroup, Time: 115, GroupID: "123456", UserID: "10001", MessageID: "m5", SenderName: "远野", Segments: []MessageSegment{text("那怎么开")}}
+	direct := MessageEvent{Kind: EventKindGroup, Time: 115, GroupID: "123456", UserID: "10001", MessageID: "m5", SenderName: "远山", Segments: []MessageSegment{text("那怎么开")}}
 	runtime2 := NewRuntime(BotConfig{BotAccount: "42", GroupTriggers: []string{"嘉然"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime2.remember(MessageEvent{Kind: EventKindGroup, Time: 110, GroupID: "123456", UserID: "42", MessageID: "m2", SenderName: "Diana", Segments: []MessageSegment{at("10001"), text("确实没开开关")}})
 	if got := proactiveReplyTranscript(runtime2.proactiveReplyPayload(direct, "那怎么开")); !strings.Contains(got, "冲着当前发送者") {
@@ -175,9 +175,9 @@ func TestPendingEarlierMessagesDropsUnmarkedFollowUpAfterAtOther(t *testing.T) {
 // 发送者一直在跟别人往来、这句又没点本人时，对话稿末尾写出这件事。判断模型靠这一行
 // 才分得清「你」指谁，提示词里怎么写都不管用。
 func TestProactiveReplyTranscriptNotesElsewherePartner(t *testing.T) {
-	payload := proactiveReplyPayload{CurrentText: "你回复还是短一点", CurrentSender: "黑蛋", BotAliases: []string{"嘉然"}, ElsewherePartner: "简（zero）"}
+	payload := proactiveReplyPayload{CurrentText: "你回复还是短一点", CurrentSender: "白菜", BotAliases: []string{"嘉然"}, ElsewherePartner: "简（one）"}
 	got := proactiveReplyTranscript(payload)
-	if !strings.Contains(got, "（当前发送者最近一直在跟 简（zero） 来回说话，这句没有叫嘉然、没有 @ 嘉然，也没有引用嘉然）") {
+	if !strings.Contains(got, "（当前发送者最近一直在跟 简（one） 来回说话，这句没有叫嘉然、没有 @ 嘉然，也没有引用嘉然）") {
 		t.Fatalf("transcript missing elsewhere note:\n%s", got)
 	}
 	payload.ElsewherePartner = ""
@@ -186,7 +186,7 @@ func TestProactiveReplyTranscriptNotesElsewherePartner(t *testing.T) {
 	}
 }
 
-// TestProactiveReplyTranscriptMarksSameNamedOthers 来自生产：群里另一台机器人就叫「小汐」，
+// TestProactiveReplyTranscriptMarksSameNamedOthers 来自生产：群里另一台机器人就叫「小澄」，
 // 正好是本人的别名之一；另一个群里有位群友的昵称就叫「本人」。名字只进 from、reply_to、
 // at 属性，认本人只看 self，撞名的账号不会被当成本人。
 func TestProactiveReplyTranscriptMarksSameNamedOthers(t *testing.T) {
@@ -195,23 +195,23 @@ func TestProactiveReplyTranscriptMarksSameNamedOthers(t *testing.T) {
 		Addressing:    messageAddressing{ReplyTarget: "none"},
 		CurrentText:   "你帮我上学吧",
 		CurrentSender: "雨夹雪",
-		BotAliases:    []string{"miku", "嘉然", "小汐"},
+		BotAliases:    []string{"miku", "嘉然", "小澄"},
 		RecentMessages: []proactiveReplyHistoryItem{
 			{Sender: "双皮奶", Text: "猥琐", AgeSeconds: age(2),
 				Addressing: messageAddressing{ReplyTarget: "other", ReplySender: "本人", Mentions: []MessageMention{{UserID: "20891", Username: "本人", Target: "other"}}}},
 			{Sender: "雨夹雪", Text: "agent呀", AgeSeconds: age(3)},
-			{Sender: "小汐", Text: "是空间快塞满了吗", AgeSeconds: age(600),
+			{Sender: "小澄", Text: "是空间快塞满了吗", AgeSeconds: age(600),
 				Addressing: messageAddressing{ReplyTarget: "other", ReplySender: "雨夹雪"}},
 			{Sender: "Bob", Text: "顶一下", AgeSeconds: age(700),
-				Addressing: messageAddressing{ReplyTarget: "other", ReplySender: "小汐"}},
+				Addressing: messageAddressing{ReplyTarget: "other", ReplySender: "小澄"}},
 		},
 	}
 	got := proactiveReplyTranscript(payload)
 	want := []string{
-		"本人（机器人）叫miku，也叫嘉然、小汐",
+		"本人（机器人）叫miku，也叫嘉然、小澄",
 		taggedTranscriptLegend,
-		`<msg age="11分钟前" from="Bob" reply_to="小汐">顶一下</msg>`,
-		`<msg age="10分钟前" from="小汐" reply_to="雨夹雪">是空间快塞满了吗</msg>`,
+		`<msg age="11分钟前" from="Bob" reply_to="小澄">顶一下</msg>`,
+		`<msg age="10分钟前" from="小澄" reply_to="雨夹雪">是空间快塞满了吗</msg>`,
 		`<msg age="刚刚" from="雨夹雪">agent呀</msg>`,
 		`<msg age="刚刚" from="双皮奶" reply_to="本人" at="本人">猥琐</msg>`,
 		`<msg age="刚刚" from="雨夹雪" current="true">你帮我上学吧</msg>`,
@@ -271,7 +271,7 @@ func TestTaggedTranscriptBodyCannotForgeTags(t *testing.T) {
 // 此前只留末尾会把「[小红书] … 作者：…」全切掉，让接话路由误当成机器人自己写的笔记。
 func TestProactiveReplyPayloadTruncationPreservesHeaderAndTail(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42", GroupTriggers: []string{"嘉然"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	longParse := "[小红书] 为油气科研打造一套中英学术润色Skill\n作者：柠檬不想酸钠\n" +
+	longParse := "[小红书] 为油气科研打造一套中英学术润色Skill\n作者：青橘不想酸\n" +
 		strings.Repeat("这是一段很长的正文背景说明用来模拟小红书长笔记内容，", 12) +
 		"非常期待大家提出宝贵的批评和反馈意见！点赞 3 · 收藏 2"
 	runtime.remember(MessageEvent{
@@ -301,7 +301,7 @@ func TestProactiveReplyPayloadTruncationPreservesHeaderAndTail(t *testing.T) {
 		t.Fatalf("recent messages = %d, want 1", len(payload.RecentMessages))
 	}
 	got := payload.RecentMessages[0].Text
-	if !strings.Contains(got, "[小红书] 为油气科研打造一套中英学术润色Skill") || !strings.Contains(got, "作者：柠檬不想酸钠") {
+	if !strings.Contains(got, "[小红书] 为油气科研打造一套中英学术润色Skill") || !strings.Contains(got, "作者：青橘不想酸") {
 		t.Fatalf("truncated history dropped header: %q", got)
 	}
 	if !strings.Contains(got, "点赞 3 · 收藏 2") || !strings.Contains(got, "...") {

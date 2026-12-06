@@ -23,14 +23,14 @@ func TestLiveMessageBurstScreenshotReplay(t *testing.T) {
 	}
 	h := newLiveDampingHarness(t, client)
 	cfg := h.runtime.ProfileConfig("")
-	cfg.GroupTriggers = []string{"美海", "小美海"}
+	cfg.GroupTriggers = []string{"海音", "小海音"}
 	if err := h.runtime.ApplyProfiles(context.Background(), NewProfileSet(cfg), nil); err != nil {
 		t.Fatal(err)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
 	defer cancel()
 	start := time.Now()
-	h.send(ctx, "replay-user", "Winter", "burst-call", "美海宝宝")
+	h.send(ctx, "replay-user", "Autumn", "burst-call", "海音宝宝")
 	timer := time.NewTimer(gap)
 	defer timer.Stop()
 	select {
@@ -39,7 +39,7 @@ func TestLiveMessageBurstScreenshotReplay(t *testing.T) {
 		t.Fatal(ctx.Err())
 	}
 	t.Logf("gap=%s outbound_before_followup=%d", gap, len(h.channel.sentSnapshot()))
-	h.send(ctx, "replay-user", "Winter", "burst-request", "给我法")
+	h.send(ctx, "replay-user", "Autumn", "burst-request", "给我法")
 	done := make(chan struct{})
 	go func() { h.wg.Wait(); close(done) }()
 	select {

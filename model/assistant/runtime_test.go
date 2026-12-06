@@ -2594,7 +2594,7 @@ func TestRuntimeRoutesContextualNovelRemarkAsChatIn(t *testing.T) {
 	for _, historyEvent := range []MessageEvent{
 		{
 			Kind: EventKindGroup, Time: 100, GroupID: "45807", UserID: "10001", MessageID: "low-data",
-			SenderName: "Boredom always ends in desire.",
+			SenderName: "Curiosity always finds a way.",
 			Segments: []MessageSegment{
 				{Type: "at", Data: map[string]string{"qq": "10002"}},
 				{Type: "text", Data: map[string]string{"text": " 流量不够了能玩什么"}},
@@ -2602,7 +2602,7 @@ func TestRuntimeRoutesContextualNovelRemarkAsChatIn(t *testing.T) {
 		},
 		{
 			Kind: EventKindGroup, Time: 106, GroupID: "45807", UserID: "10003", MessageID: "image-before",
-			SenderName: "我以小居居形态出击",
+			SenderName: "我以小团团形态登场",
 			Segments:   []MessageSegment{{Type: "image", Data: map[string]string{"file": "first.jpg"}}},
 		},
 		{
@@ -2615,7 +2615,7 @@ func TestRuntimeRoutesContextualNovelRemarkAsChatIn(t *testing.T) {
 		},
 		{
 			Kind: EventKindGroup, Time: 117, GroupID: "45807", UserID: "10003", MessageID: "image-after",
-			SenderName: "我以小居居形态出击",
+			SenderName: "我以小团团形态登场",
 			Segments:   []MessageSegment{{Type: "image", Data: map[string]string{"file": "second.jpg"}}},
 		},
 	} {
@@ -2623,7 +2623,7 @@ func TestRuntimeRoutesContextualNovelRemarkAsChatIn(t *testing.T) {
 	}
 	event := MessageEvent{
 		Kind: EventKindGroup, Time: 135, GroupID: "45807", UserID: "10004", MessageID: "novel-remark",
-		SenderName: "Winter",
+		SenderName: "Autumn",
 		RawMessage: "你不是最喜欢看小说吗",
 		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "你不是最喜欢看小说吗"}}},
 	}
@@ -4111,12 +4111,12 @@ func TestRuntimeImageEditPrivateAvatarResolvesNamedAccount(t *testing.T) {
 		UserID:    "10001",
 		MessageID: "edit-private-avatar",
 		Segments: []MessageSegment{
-			{Type: "text", Data: map[string]string{"text": "2980652655 生成一张他的自拍照"}},
+			{Type: "text", Data: map[string]string{"text": "1002009008 生成一张他的自拍照"}},
 		},
 	}
 
-	sources := runtime.imageEditSourceImages(context.Background(), event, []string{avatarSourceMemberPrefix + "2980652655"})
-	if len(sources) != 1 || sources[0] != OneBotMemberAvatarURL("2980652655") {
+	sources := runtime.imageEditSourceImages(context.Background(), event, []string{avatarSourceMemberPrefix + "1002009008"})
+	if len(sources) != 1 || sources[0] != OneBotMemberAvatarURL("1002009008") {
 		t.Fatalf("sources = %#v", sources)
 	}
 }
@@ -4906,7 +4906,7 @@ func TestReplyMarkerDoesNotTriggerGroupAlias(t *testing.T) {
 
 func TestStripReplyMarkersKeepsSenderText(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"<diana-quote id=\"1244393238\"/>@1907257915 必然不可能", "@1907257915 必然不可能"},
+		{"<diana-quote id=\"1244393238\"/>@1002009012 必然不可能", "@1002009012 必然不可能"},
 		{"<diana-quote id=\"-797497448\"/>就是这张", "就是这张"},
 		{"<diana-quote id=\"谁\"/>还在吗", "<diana-quote id=\"谁\"/>还在吗"},
 		{"[diana-reply:30006", "[diana-reply:30006"},

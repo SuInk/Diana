@@ -32,8 +32,8 @@ test("telegramBotTokenError accepts blank or valid BotFather tokens and rejects 
   assert.equal(telegramBotTokenError(""), "");
   assert.equal(telegramBotTokenError("   "), "");
   assert.equal(isValidTelegramBotToken("123:abc"), true);
-  assert.equal(isValidTelegramBotToken("8916883923:AAH_Example-Token_0123"), true);
-  assert.equal(telegramBotTokenError("8916883923:AAH_Example-Token_0123"), "");
+  assert.equal(isValidTelegramBotToken("1002009001:AAH_Example-Token_0123"), true);
+  assert.equal(telegramBotTokenError("1002009001:AAH_Example-Token_0123"), "");
 
   for (const bad of ["sk-example-api-key", "not-a-token", "123:", ":abc", "abc:123", "123:a b", "123:a:b"]) {
     assert.equal(isValidTelegramBotToken(bad), false, `expected invalid: ${bad}`);

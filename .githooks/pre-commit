@@ -1,0 +1,8 @@
+#!/bin/sh
+# 启用：git config core.hooksPath .githooks
+# 提交前只扫这次暂存的文件：真实长号码、按群号命名的路径、Telegram 超级群号、凭据。
+# 本地有 .public-repo-denylist.txt（不入库，每行一个真实群友昵称）时一并拦昵称；
+# 也可用 DIANA_PUBLIC_REPO_DENYLIST 指到别的位置。没有名单就只跑号码规则。
+# 误报实在绕不过：git commit --no-verify，CI 的 Public Repo Audit 仍会全量再扫一遍。
+root=$(git rev-parse --show-toplevel) || exit 1
+exec "$root/scripts/check-public-repo.sh" --staged

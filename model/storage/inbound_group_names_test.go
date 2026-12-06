@@ -104,10 +104,10 @@ VALUES (?, ?, ?, 'tg-profile', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?)
 	}
 
 	insert("dm-1", "", "880024", `{"sender_name":"旧昵称","profile_id":"tg-profile"}`, -30*time.Minute)
-	insert("dm-2", "", "880024", `{"sender_name":"远野","profile_id":"tg-profile"}`, -5*time.Minute)
+	insert("dm-2", "", "880024", `{"sender_name":"远山","profile_id":"tg-profile"}`, -5*time.Minute)
 	insert("dm-3", "", "880099", `{"sender_name":"栖迟","profile_id":"tg-profile"}`, -8*time.Minute)
 	// 同一个人在群里发的消息不属于这段私聊，不能混进来。
-	insert("grp-1", "100200301", "880024", `{"sender_name":"远野"}`, -6*time.Minute)
+	insert("grp-1", "100200301", "880024", `{"sender_name":"远山"}`, -6*time.Minute)
 
 	chats, err := store.ListInboundEventPrivateChats(ctx, now.Add(-time.Hour), "")
 	if err != nil {
@@ -121,7 +121,7 @@ VALUES (?, ?, ?, 'tg-profile', ?, ?, ?, ?, ?, 0, ?, 0, ?, ?, ?)
 		t.Fatalf("private chats = %#v", chats)
 	}
 	// 昵称取最近一条，不是第一条。
-	if got := byID["880024"]; got.Events != 2 || got.UserName != "远野" || got.BotProfileID != "tg-profile" {
+	if got := byID["880024"]; got.Events != 2 || got.UserName != "远山" || got.BotProfileID != "tg-profile" {
 		t.Fatalf("private chat = %#v", got)
 	}
 	if got := byID["880099"]; got.Events != 1 || got.UserName != "栖迟" {
@@ -164,7 +164,7 @@ VALUES (?, 'group:1', 'group', 'p1', '1', 'u1', ?, ?, ?, 0, ?, 0, ?, ?, ?, ?)
 	}
 	insert("msg-alpha", `{"text":"帮我看看发布变更","sender_name":"青禾"}`, "已整理今天的变更")
 	insert("msg-beta", `{"text":"今天天气不错","sender_name":"栖迟"}`, "确实")
-	insert("msg-pct", `{"text":"命中率 100% 了","sender_name":"远野"}`, "")
+	insert("msg-pct", `{"text":"命中率 100% 了","sender_name":"远山"}`, "")
 
 	search := func(term string) []string {
 		t.Helper()

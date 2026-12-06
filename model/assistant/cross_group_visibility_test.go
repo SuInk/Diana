@@ -51,8 +51,8 @@ func (s *visibilityHistoryStore) ListMessageSpeakers(_ context.Context, query Me
 	return out, nil
 }
 
-// 生产 2026-11-27：A 群的人问只在 B 群说过话的 Ray 的 QQ 号。提问人不在 B 群，
-// 以前跨群检索只滤掉命中的消息，resolved_senders 照样给出了 Ray 的账号。现在按昵称
+// 生产 2026-11-27：A 群的人问只在 B 群说过话的 Ken 的 QQ 号。提问人不在 B 群，
+// 以前跨群检索只滤掉命中的消息，resolved_senders 照样给出了 Ken 的账号。现在按昵称
 // 找人、检索和记忆都只在提问人核实过也在的群里取；主人照旧不受限。
 func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 	channel := &crossGroupMembershipChannel{allowed: map[string]bool{"group-b|asker": true}}
@@ -66,7 +66,7 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 			"ray":   {prefix + "group-d"},
 			"bob":   {prefix + "group-b"},
 		},
-		names: map[string]string{"ray": "Ray酱厉害", "bob": "Bob"},
+		names: map[string]string{"ray": "Ken酱厉害", "bob": "Bob"},
 	}
 	r.SetMessageHistoryStore(store)
 
@@ -75,9 +75,9 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 		t.Fatalf("只该看得见 group-b：%+v", view)
 	}
 
-	_, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ray酱厉害", "limit": 1})
+	_, err := newDianaChatHistoryTool(r, asker).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ken酱厉害", "limit": 1})
 	if err == nil || strings.Contains(err.Error(), "ray") {
-		t.Fatalf("提问人看不到 Ray 所在的群，不该解析出他的账号：err=%v", err)
+		t.Fatalf("提问人看不到 Ken 所在的群，不该解析出他的账号：err=%v", err)
 	}
 	if store.calls != 0 {
 		t.Fatal("找不到人时不该再去检索")
@@ -103,8 +103,8 @@ func TestCrossGroupReadsOnlyGroupsTheRequesterIsIn(t *testing.T) {
 	if view := r.crossGroupVisibility(context.Background(), owner); view.restricted {
 		t.Fatal("主人不受限")
 	}
-	if _, err := newDianaChatHistoryTool(r, owner).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ray酱厉害"}); err != nil {
-		t.Fatalf("主人能找到 Ray：%v", err)
+	if _, err := newDianaChatHistoryTool(r, owner).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "Ken酱厉害"}); err != nil {
+		t.Fatalf("主人能找到 Ken：%v", err)
 	}
 	if store.query.Sessions != nil {
 		t.Fatalf("主人的检索不限定会话：%+v", store.query.Sessions)

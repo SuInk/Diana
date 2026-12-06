@@ -61,12 +61,12 @@ func TestSideEffectWithoutSendIsNeverHandedOff(t *testing.T) {
 	runtime.SetMessageHistoryStore(newRecallImageTestStore())
 	runtime.historyImageDescBackoff = -1
 	photo := MessageEvent{
-		Kind: EventKindGroup, GroupID: "group-1", UserID: "irony", SenderName: "irony", MessageID: "photo-1", Time: 1_800_000_000,
+		Kind: EventKindGroup, GroupID: "group-1", UserID: "ennui", SenderName: "ennui", MessageID: "photo-1", Time: 1_800_000_000,
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"cached_file": imagePath, imageContentSHA256Key: hash}}},
 	}
 	runtime.remember(photo)
 	question := MessageEvent{
-		Kind: EventKindGroup, GroupID: "group-1", UserID: "irony", SenderName: "irony", MessageID: "q-1", Time: 1_800_000_014,
+		Kind: EventKindGroup, GroupID: "group-1", UserID: "ennui", SenderName: "ennui", MessageID: "q-1", Time: 1_800_000_014,
 		RawMessage: "橘猫叫什么名字", ToMe: true,
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "橘猫叫什么名字"}}},
 	}

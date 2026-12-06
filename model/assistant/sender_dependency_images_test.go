@@ -54,20 +54,20 @@ func dependencyIDs(images []senderDependencyImage) string {
 
 func TestSenderDependencyImagesSelection(t *testing.T) {
 	const now = 10_000
-	question := textEvent("q", "irony", "能不能把 winter 姐姐头像变成机器人风格", now)
+	question := textEvent("q", "ennui", "能不能把 autumn 姐姐头像变成机器人风格", now)
 
 	t.Run("sticker skipped", func(t *testing.T) {
-		history := []MessageEvent{stickerEvent("sticker", "irony", now-14), question}
+		history := []MessageEvent{stickerEvent("sticker", "ennui", now-14), question}
 		if got := senderDependencyImages(history, question, nil, "bot"); len(got) != 0 {
 			t.Fatalf("sticker became a dependency: %s", dependencyIDs(got))
 		}
 	})
 	t.Run("summary sticker and spam skipped", func(t *testing.T) {
-		summary := photoEvent("summary", "irony", now-20)
+		summary := photoEvent("summary", "ennui", now-20)
 		summary.Segments[0].Data["summary"] = "[动画表情]"
 		spamA := photoEvent("spam-a", "someone", now-40)
 		spamA.Segments[0].Data["file"] = "same.jpg"
-		spamB := photoEvent("spam-b", "irony", now-10)
+		spamB := photoEvent("spam-b", "ennui", now-10)
 		spamB.Segments[0].Data["file"] = "same.jpg"
 		history := []MessageEvent{spamA, summary, spamB, question}
 		if got := senderDependencyImages(history, question, nil, "bot"); len(got) != 0 {
@@ -75,11 +75,11 @@ func TestSenderDependencyImagesSelection(t *testing.T) {
 		}
 	})
 	t.Run("cap four newest first", func(t *testing.T) {
-		older := photoEvent("older", "irony", now-60)
+		older := photoEvent("older", "ennui", now-60)
 		older.Segments = append(older.Segments, older.Segments[0], older.Segments[0])
 		older.Segments[1] = MessageSegment{Type: "image", Data: map[string]string{"file": "o2.jpg", "url": "http://x/o2.jpg"}}
 		older.Segments[2] = MessageSegment{Type: "image", Data: map[string]string{"file": "o3.jpg", "url": "http://x/o3.jpg"}}
-		newer := photoEvent("newer", "irony", now-30)
+		newer := photoEvent("newer", "ennui", now-30)
 		newer.Segments = append(newer.Segments, MessageSegment{Type: "image", Data: map[string]string{"file": "n2.jpg", "url": "http://x/n2.jpg"}})
 		history := []MessageEvent{older, newer, question}
 		got := senderDependencyImages(history, question, nil, "bot")
@@ -89,10 +89,10 @@ func TestSenderDependencyImagesSelection(t *testing.T) {
 	})
 	t.Run("at most two messages within three minutes", func(t *testing.T) {
 		history := []MessageEvent{
-			photoEvent("too-old", "irony", now-600),
-			photoEvent("a", "irony", now-100),
-			photoEvent("b", "irony", now-50),
-			photoEvent("c", "irony", now-20),
+			photoEvent("too-old", "ennui", now-600),
+			photoEvent("a", "ennui", now-100),
+			photoEvent("b", "ennui", now-50),
+			photoEvent("c", "ennui", now-20),
 			question,
 		}
 		if got := dependencyIDs(senderDependencyImages(history, question, nil, "bot")); got != "b#0,c#0" {
@@ -101,31 +101,31 @@ func TestSenderDependencyImagesSelection(t *testing.T) {
 	})
 	t.Run("quote suppresses dependency images", func(t *testing.T) {
 		quoted := question
-		quoted.Quoted = &QuotedMessage{MessageID: "other", UserID: "winter", Segments: photoEvent("other", "winter", now-300).Segments}
-		history := []MessageEvent{photoEvent("mine", "irony", now-14), quoted}
+		quoted.Quoted = &QuotedMessage{MessageID: "other", UserID: "autumn", Segments: photoEvent("other", "autumn", now-300).Segments}
+		history := []MessageEvent{photoEvent("mine", "ennui", now-14), quoted}
 		if got := senderDependencyImages(history, quoted, nil, "bot"); len(got) != 0 {
 			t.Fatalf("quoted image is the referent, got extra %s", dependencyIDs(got))
 		}
 	})
 	t.Run("stops at bot reply to sender and at others' substance", func(t *testing.T) {
-		answered := photoEvent("answered", "irony", now-40)
+		answered := photoEvent("answered", "ennui", now-40)
 		reply := MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "bot", MessageID: "bot-1", Time: now - 30, Outbound: true,
 			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "这是只猫"}}}}
 		history := []MessageEvent{answered, reply, question}
 		if got := senderDependencyImages(history, question, nil, "bot"); len(got) != 0 {
 			t.Fatalf("answered image is not pending: %s", dependencyIDs(got))
 		}
-		history = []MessageEvent{photoEvent("mine", "irony", now-40), textEvent("talk", "winter", "晚上吃啥", now-20), question}
+		history = []MessageEvent{photoEvent("mine", "ennui", now-40), textEvent("talk", "autumn", "晚上吃啥", now-20), question}
 		if got := senderDependencyImages(history, question, nil, "bot"); len(got) != 0 {
 			t.Fatalf("another person's message should end the pending window: %s", dependencyIDs(got))
 		}
-		history = []MessageEvent{photoEvent("mine", "irony", now-40), stickerEvent("react", "winter", now-20), question}
+		history = []MessageEvent{photoEvent("mine", "ennui", now-40), stickerEvent("react", "autumn", now-20), question}
 		if got := dependencyIDs(senderDependencyImages(history, question, nil, "bot")); got != "mine#0" {
 			t.Fatalf("someone else's sticker is not substance: %s", got)
 		}
 	})
 	t.Run("same-turn supplement skipped", func(t *testing.T) {
-		history := []MessageEvent{photoEvent("same-turn", "irony", now-5), question}
+		history := []MessageEvent{photoEvent("same-turn", "ennui", now-5), question}
 		if got := senderDependencyImages(history, question, map[string]bool{"same-turn": true}, "bot"); len(got) != 0 {
 			t.Fatalf("same-turn supplement is attached elsewhere: %s", dependencyIDs(got))
 		}
@@ -221,12 +221,12 @@ func dependencyTestRuntime(t *testing.T, provider LLMProvider, plugins *PluginMa
 	runtime.SetMessageHistoryStore(newRecallImageTestStore())
 	runtime.historyImageDescBackoff = -1
 	photo := MessageEvent{
-		Kind: EventKindGroup, GroupID: "group-1", UserID: "irony", SenderName: "irony", MessageID: "photo-1", Time: 1_800_000_000,
+		Kind: EventKindGroup, GroupID: "group-1", UserID: "ennui", SenderName: "ennui", MessageID: "photo-1", Time: 1_800_000_000,
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"cached_file": imagePath, imageContentSHA256Key: hash}}},
 	}
 	runtime.remember(photo)
 	question := MessageEvent{
-		Kind: EventKindGroup, GroupID: "group-1", UserID: "irony", SenderName: "irony", MessageID: "q-1", Time: 1_800_000_014,
+		Kind: EventKindGroup, GroupID: "group-1", UserID: "ennui", SenderName: "ennui", MessageID: "q-1", Time: 1_800_000_014,
 		RawMessage: "这是什么", ToMe: true,
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "这是什么"}}},
 	}
@@ -390,8 +390,8 @@ func TestUrgentHistoryImageDescriptionsRunInParallel(t *testing.T) {
 
 // 前一条只发了一张图、没有文字：也算「连发未回」。
 func TestPendingEarlierMessageAcceptsImageOnly(t *testing.T) {
-	photo := photoEvent("photo", "irony", 1000)
-	question := textEvent("q", "irony", "这是什么", 1010)
+	photo := photoEvent("photo", "ennui", 1000)
+	question := textEvent("q", "ennui", "这是什么", 1010)
 	earlier := pendingEarlierMessages([]MessageEvent{photo, question}, question, pendingEarlierMessagesLimit)
 	if len(earlier) != 1 || earlier[0].MessageID != "photo" {
 		t.Fatalf("image-only earlier message not pending: %#v", earlier)
@@ -399,22 +399,22 @@ func TestPendingEarlierMessageAcceptsImageOnly(t *testing.T) {
 	if prompt := turnCarryOverNote(BotConfig{}, question, []MessageEvent{photo, question}); !strings.Contains(prompt, "他刚发了一张图") {
 		t.Fatalf("carry-over note = %q", prompt)
 	}
-	if got := pendingEarlierMessages([]MessageEvent{stickerEvent("s", "irony", 1000), question}, question, pendingEarlierMessagesLimit); len(got) != 0 {
+	if got := pendingEarlierMessages([]MessageEvent{stickerEvent("s", "ennui", 1000), question}, question, pendingEarlierMessagesLimit); len(got) != 0 {
 		t.Fatal("a sticker is a reaction, not a pending message")
 	}
 }
 
-// 事故复现：当前消息带着一张图，模型点名了 Winter 的头像，用的必须是头像。
+// 事故复现：当前消息带着一张图，模型点名了 Autumn 的头像，用的必须是头像。
 func TestExplicitIdentitySourceBeatsCurrentMessageImage(t *testing.T) {
 	channel := &recordingChannel{apiResponses: map[string]map[string]any{
-		"get_group_member_list": {"items": []any{map[string]any{"group_id": "123456", "user_id": "20002", "nickname": "Winter"}}},
+		"get_group_member_list": {"items": []any{map[string]any{"group_id": "123456", "user_id": "20002", "nickname": "Autumn"}}},
 	}}
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{
-		Kind: EventKindGroup, GroupID: "123456", UserID: "10001", SenderName: "irony", MessageID: "q",
+		Kind: EventKindGroup, GroupID: "123456", UserID: "10001", SenderName: "ennui", MessageID: "q",
 		Segments: []MessageSegment{
 			{Type: "image", Data: map[string]string{"url": "http://x/sticker.gif"}},
-			{Type: "text", Data: map[string]string{"text": "能不能把 winter 姐姐头像变成机器人风格"}},
+			{Type: "text", Data: map[string]string{"text": "能不能把 autumn 姐姐头像变成机器人风格"}},
 		},
 	}
 	urls, used, err := runtime.resolveImageEditSources(context.Background(), event, imageEditSourcePlan{IdentitySources: []string{avatarSourceMemberPrefix + "20002"}})
@@ -452,9 +452,9 @@ func TestDependencyImageNotUsedAsImplicitEditSource(t *testing.T) {
 		event.Segments[0].Data = map[string]string{"url": "data:image/png;base64," + payload}
 		return event
 	}
-	runtime.remember(dataPhoto("other", "winter", "b3RoZXI=", 990))
-	runtime.remember(dataPhoto("mine", "irony", "bWluZQ==", 1000))
-	question := textEvent("q", "irony", "改成黑白", 1010)
+	runtime.remember(dataPhoto("other", "autumn", "b3RoZXI=", 990))
+	runtime.remember(dataPhoto("mine", "ennui", "bWluZQ==", 1000))
+	question := textEvent("q", "ennui", "改成黑白", 1010)
 	if urls, _, _ := runtime.resolveImageEditSources(context.Background(), question, imageEditSourcePlan{}); len(urls) != 0 {
 		t.Fatalf("agent path used a dependency image implicitly: %#v", urls)
 	}
@@ -465,8 +465,8 @@ func TestDependencyImageNotUsedAsImplicitEditSource(t *testing.T) {
 	if got := runtime.imageEditSourceImages(context.Background(), question, nil); len(got) != 1 || got[0] != "data:image/png;base64,bWluZQ==" {
 		t.Fatalf("intent path fallback = %#v, want only the sender's own image", got)
 	}
-	winterAsks := textEvent("q2", "winter", "改成黑白", 1011)
-	history := []MessageEvent{photoEvent("mine", "irony", 1000), winterAsks}
+	winterAsks := textEvent("q2", "autumn", "改成黑白", 1011)
+	history := []MessageEvent{photoEvent("mine", "ennui", 1000), winterAsks}
 	if got := recentHistoryImageBatch(history, winterAsks); len(got) != 0 {
 		t.Fatalf("another member's image was picked: %#v", got)
 	}
@@ -507,18 +507,18 @@ func TestImageToolOperationFollowsSources(t *testing.T) {
 // 工具结果里写明这次真正用的是谁的头像。
 func TestImageToolResultReportsSourcesUsed(t *testing.T) {
 	channel := &recordingChannel{apiResponses: map[string]map[string]any{
-		"get_group_member_list": {"items": []any{map[string]any{"group_id": "123456", "user_id": "20002", "nickname": "Winter"}}},
+		"get_group_member_list": {"items": []any{map[string]any{"group_id": "123456", "user_id": "20002", "nickname": "Autumn"}}},
 	}}
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
 		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", BaseURL: "http://127.0.0.1:1/v1", Model: "gpt-test", ImageModel: "gpt-image-2",
 	})}, nil, nil, nil)
-	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "20002", SenderName: "Winter", MessageID: "w1",
+	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "20002", SenderName: "Autumn", MessageID: "w1",
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "hi"}}}})
 	event := MessageEvent{
-		Kind: EventKindGroup, GroupID: "123456", UserID: "10001", SenderName: "irony", MessageID: "q",
+		Kind: EventKindGroup, GroupID: "123456", UserID: "10001", SenderName: "ennui", MessageID: "q",
 		Segments: []MessageSegment{
 			{Type: "image", Data: map[string]string{"url": "http://x/sticker.gif"}},
-			{Type: "text", Data: map[string]string{"text": "把 winter 头像变成机器人风格"}},
+			{Type: "text", Data: map[string]string{"text": "把 autumn 头像变成机器人风格"}},
 		},
 	}
 	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
@@ -534,7 +534,7 @@ func TestImageToolResultReportsSourcesUsed(t *testing.T) {
 		t.Fatal(err)
 	}
 	body, _ := json.Marshal(result)
-	for _, want := range []string{`"sources_used"`, `"kind":"member_avatar"`, `"user_id":"20002"`, `"user":"Winter"`} {
+	for _, want := range []string{`"sources_used"`, `"kind":"member_avatar"`, `"user_id":"20002"`, `"user":"Autumn"`} {
 		if !strings.Contains(string(body), want) {
 			t.Fatalf("result missing %s: %s", want, body)
 		}

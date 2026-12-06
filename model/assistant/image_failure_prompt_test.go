@@ -68,7 +68,7 @@ func TestReplyPromptExplainsImageFailure(t *testing.T) {
 
 	event := MessageEvent{
 		Kind: EventKindGroup, GroupID: "group-1", UserID: "u1", MessageID: "m1",
-		SenderName: "Rim", RawMessage: "这张图什么意思", Time: 1_800_000_000,
+		SenderName: "Lin", RawMessage: "这张图什么意思", Time: 1_800_000_000,
 		Segments: []MessageSegment{
 			{Type: "image", Data: map[string]string{"cached_file": imagePath, imageContentSHA256Key: hash}},
 			{Type: "text", Data: map[string]string{"text": "这张图什么意思"}},

@@ -275,7 +275,7 @@ CREATE TABLE outbound_message_map (bot_id TEXT NOT NULL, conversation TEXT NOT N
 CREATE INDEX idx_outbound_message_map_sent_at ON outbound_message_map(sent_at);`); err != nil {
 		t.Fatal(err)
 	}
-	for _, bot := range []string{"3129583166", "61001"} {
+	for _, bot := range []string{"1002009006", "61001"} {
 		if _, err := store.db.Exec(`INSERT INTO outbound_message_map VALUES (?, 'group:g', 'out', ?, ?)`, bot, id, time.Now().UnixNano()); err != nil {
 			t.Fatal(err)
 		}

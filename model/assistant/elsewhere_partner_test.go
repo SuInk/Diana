@@ -15,9 +15,9 @@ func elsewhereFixture(now int64) (BotConfig, []MessageEvent) {
 			Quoted: &QuotedMessage{UserID: to, SenderName: toName}}
 	}
 	return cfg, []MessageEvent{
-		reply("m1", "10001", "黑蛋", "20002", "简（zero）", now-120),
-		reply("m2", "20002", "简（zero）", "10001", "黑蛋", now-90),
-		{Kind: EventKindGroup, GroupID: "g", UserID: "10001", SenderName: "黑蛋", MessageID: "m3", Time: now - 30},
+		reply("m1", "10001", "白菜", "20002", "简（one）", now-120),
+		reply("m2", "20002", "简（one）", "10001", "白菜", now-90),
+		{Kind: EventKindGroup, GroupID: "g", UserID: "10001", SenderName: "白菜", MessageID: "m3", Time: now - 30},
 	}
 }
 
@@ -27,8 +27,8 @@ func TestElsewherePartnerFindsOtherBotConversation(t *testing.T) {
 	cfg, history := elsewhereFixture(now)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "10001", MessageID: "m4", Time: now, RawMessage: "你回复还是短一点"}
 	got := elsewherePartnerPrompt(cfg, event, append(history, event))
-	if !strings.Contains(got, "简（zero）") || !strings.Contains(got, "silent=true") {
-		t.Fatalf("应提醒这句多半是说给简（zero）的：%q", got)
+	if !strings.Contains(got, "简（one）") || !strings.Contains(got, "silent=true") {
+		t.Fatalf("应提醒这句多半是说给简（one）的：%q", got)
 	}
 }
 
@@ -86,8 +86,8 @@ func TestElsewherePartnerIgnoresBotReplyToThirdParty(t *testing.T) {
 		Quoted: &QuotedMessage{UserID: "30003", SenderName: "路人"},
 	})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "10001", MessageID: "m4", Time: now, RawMessage: "他刷到了你的笔记"}
-	if got := elsewherePartner(cfg, event, append(history, event)); got != "简（zero）" {
-		t.Fatalf("机器人只回复了第三人，应仍检出简（zero），得到 %q", got)
+	if got := elsewherePartner(cfg, event, append(history, event)); got != "简（one）" {
+		t.Fatalf("机器人只回复了第三人，应仍检出简（one），得到 %q", got)
 	}
 
 	// 订阅推送（不带引用）同样不是在与当前发送者对话，不截断检测。
@@ -95,8 +95,8 @@ func TestElsewherePartnerIgnoresBotReplyToThirdParty(t *testing.T) {
 		Kind: EventKindGroup, GroupID: "g", UserID: "90001", Outbound: true, MessageID: "b-push", Time: now - 10,
 		PushKind: subscriptionPushRepositoryWatch,
 	})
-	if got := elsewherePartner(cfg, event, append(pushHistory, event)); got != "简（zero）" {
-		t.Fatalf("订阅推送不应截断检测，应检出简（zero），得到 %q", got)
+	if got := elsewherePartner(cfg, event, append(pushHistory, event)); got != "简（one）" {
+		t.Fatalf("订阅推送不应截断检测，应检出简（one），得到 %q", got)
 	}
 
 	// 机器人若同时 @ 了当前发送者和第三人，算作在跟当前发送者说话，跳过提醒。

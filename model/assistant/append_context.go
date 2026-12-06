@@ -163,7 +163,7 @@ func isMemoryItemLine(line string) bool {
 
 // itemizedCueTitles 是按条去重的命中块：记忆线索和笔记命中每轮按当前消息重新检索，
 // 条目是「- 标签：正文」，不是长期记忆的「- [类别]」。以前它们按整段和上一版比，
-// 只要有一条不同整段重发，同一条「Diana（12-05）：irony 询问简历……」12-05 生产
+// 只要有一条不同整段重发，同一条「Diana（12-05）：ennui 询问简历……」12-05 生产
 // 一份续接请求里叠了 7 份。现在和长期记忆一样，只发上文没有的条目。
 var itemizedCueTitles = map[string]bool{
 	blockTitle(memoryCuePromptPrefix): true,

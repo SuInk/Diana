@@ -24,7 +24,7 @@ func subscriptionPushHistoryItem(t *testing.T, history []MessageEvent, text stri
 }
 
 func TestRepositoryWatchPushRecordedAsSubscriptionPushNotSpeech(t *testing.T) {
-	// 线上 1081572710：模型建完 Issue 后在回复里自己拼了一张「GitHub 动态：…」，
+	// 线上 1002009003：模型建完 Issue 后在回复里自己拼了一张「GitHub 动态：…」，
 	// 二十几秒后真正的推送再来一张。根因是推送卡片进历史后和机器人发言没区别。
 	runtime, _, _ := repositoryWatchFollowUpRuntime()
 	card := "GitHub 动态：SuInk/Diana\nIssue #788（新建） feat(proxy) 支持代理\nhttps://github.com/SuInk/Diana/issues/788"

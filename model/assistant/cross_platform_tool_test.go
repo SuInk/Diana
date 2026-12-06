@@ -229,7 +229,7 @@ func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T)
 	})
 	r.remember(MessageEvent{
 		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
-		GroupID: "10815", GroupName: "技术群", UserID: "u-1", SenderName: "不协和音程", MessageID: "m-1", RawMessage: "你的ttft很长", Time: t1,
+		GroupID: "10815", GroupName: "技术群", UserID: "u-1", SenderName: "平行四边形", MessageID: "m-1", RawMessage: "你的ttft很长", Time: t1,
 	})
 	r.remember(MessageEvent{
 		Kind: EventKindGroup, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
@@ -237,11 +237,11 @@ func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T)
 	})
 	r.remember(MessageEvent{
 		Kind: EventKindGroup, ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram,
-		GroupID: "-100440", GroupName: "TG 炼丹群", UserID: "u-tg", SenderName: "kati", MessageID: "m-3", RawMessage: "抢不到 T4", Time: t2,
+		GroupID: "-100440", GroupName: "TG 炼丹群", UserID: "u-tg", SenderName: "mochi", MessageID: "m-3", RawMessage: "抢不到 T4", Time: t2,
 	})
 	r.remember(MessageEvent{
 		Kind: EventKindPrivate, ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11,
-		UserID: "30831", SenderName: "Winter", MessageID: "m-4", RawMessage: "宝宝好累", Time: t3,
+		UserID: "30831", SenderName: "Autumn", MessageID: "m-4", RawMessage: "宝宝好累", Time: t3,
 	})
 	// 不属于当前主人的机器人消息不得漏出。
 	r.remember(MessageEvent{
@@ -281,13 +281,13 @@ func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T)
 	if !res.OK || res.SessionCount != 3 || len(res.Sessions) != 3 {
 		t.Fatalf("expected 3 active owned sessions today, got %d: %s", len(res.Sessions), raw)
 	}
-	if res.Sessions[0].Kind != "private" || res.Sessions[0].UserID != "30831" || res.Sessions[0].PeerName != "Winter" {
+	if res.Sessions[0].Kind != "private" || res.Sessions[0].UserID != "30831" || res.Sessions[0].PeerName != "Autumn" {
 		t.Fatalf("newest session = %#v", res.Sessions[0])
 	}
 	if res.Sessions[1].GroupID != "-100440" || res.Sessions[1].Platform != PlatformTelegram {
 		t.Fatalf("second session = %#v", res.Sessions[1])
 	}
-	if res.Sessions[2].GroupID != "10815" || !res.Sessions[2].BotReplied || res.Sessions[2].WindowMessageCount != 1 || len(res.Sessions[2].ActiveSenders) != 1 || res.Sessions[2].ActiveSenders[0].Sender != "不协和音程" {
+	if res.Sessions[2].GroupID != "10815" || !res.Sessions[2].BotReplied || res.Sessions[2].WindowMessageCount != 1 || len(res.Sessions[2].ActiveSenders) != 1 || res.Sessions[2].ActiveSenders[0].Sender != "平行四边形" {
 		t.Fatalf("third session = %#v", res.Sessions[2])
 	}
 	if strings.Contains(raw, "secret-u") || strings.Contains(raw, "陌生人") || strings.Contains(raw, "昨日安静群") {

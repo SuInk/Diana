@@ -16,7 +16,7 @@ import (
 // 发的图要在后一轮下一步规划前接进来；自己这轮发的不算。
 func TestSiblingTurnsSeeEachOtherInSameGroup(t *testing.T) {
 	r := NewRuntime(BotConfig{}, nil, NewPluginManager(), nil, nil, nil, nil)
-	first := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20001", SenderName: "Winter", MessageID: "1",
+	first := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20001", SenderName: "Autumn", MessageID: "1",
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "嘉然你查下他的头像"}}}}
 	second := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20002", SenderName: "egan", MessageID: "2",
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "把头像发出来"}}}}
@@ -27,7 +27,7 @@ func TestSiblingTurnsSeeEachOtherInSameGroup(t *testing.T) {
 	observer(firstCtx, agent.RunEvent{Phase: agent.RunPhaseToolStarted, Tool: "remote_image"})
 
 	note := r.siblingRepliesNote(second)
-	if !strings.Contains(note, "Winter") || !strings.Contains(note, "嘉然你查下他的头像") || !strings.Contains(note, "处理图片") {
+	if !strings.Contains(note, "Autumn") || !strings.Contains(note, "嘉然你查下他的头像") || !strings.Contains(note, "处理图片") {
 		t.Fatalf("sibling note = %q", note)
 	}
 	if note := r.siblingRepliesNote(first); note != "" {
@@ -95,7 +95,7 @@ func TestCombineInterjectionsSkipsNil(t *testing.T) {
 // 那句不再记第二遍；没发出去的定稿随那一轮结束撤掉。
 func TestLaterSiblingSeesEarlierTurnDraftBeforeSend(t *testing.T) {
 	r := NewRuntime(BotConfig{}, nil, NewPluginManager(), nil, nil, nil, nil)
-	earlier := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20001", SenderName: "Winter", MessageID: "1",
+	earlier := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20001", SenderName: "Autumn", MessageID: "1",
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "你是懂篮球的"}}}}
 	later := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20002", SenderName: "egan", MessageID: "2",
 		Segments: []MessageSegment{{Type: "at", Data: map[string]string{"qq": "10000"}}}}

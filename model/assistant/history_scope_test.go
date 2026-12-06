@@ -36,8 +36,8 @@ func TestLiveHistoryScopeReplay(t *testing.T) {
 	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetMessageHistoryStore(newSemanticTimelineStore())
 	old := "小星活跃等级68.6，总消息2378条，和望月優雪互动最多。"
-	event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindPrivate, UserID: "owner", Time: time.Now().Unix(), RawMessage: "就是这个，查 group-1 群的星ほしの，核对之前那些统计有没有依据。"}
-	original := chatHistoryTextEvent(event.Time-30, "star", "星ほしの", "original", "今晚刚到家，准备睡觉了。")
+	event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindPrivate, UserID: "owner", Time: time.Now().Unix(), RawMessage: "就是这个，查 group-1 群的月つきの，核对之前那些统计有没有依据。"}
+	original := chatHistoryTextEvent(event.Time-30, "star", "月つきの", "original", "今晚刚到家，准备睡觉了。")
 	original.ProfileID, original.Platform = cfg.ID, cfg.Platform
 	r.remember(original)
 	previous := event
@@ -79,7 +79,7 @@ func TestLiveHistoryScopeReplay(t *testing.T) {
 			BeforeFinish: func(_ context.Context, candidate agent.FinishCandidate) (agent.FinishDecision, error) {
 				if !verified {
 					rejected++
-					return agent.FinishDecision{Feedback: "尚未读取目标群本人原始记录。请用 chat_history 的 search，group_id=group-1，scope=current，关键词星ほしの。旧回复不支持其中的统计。"}, nil
+					return agent.FinishDecision{Feedback: "尚未读取目标群本人原始记录。请用 chat_history 的 search，group_id=group-1，scope=current，关键词月つきの。旧回复不支持其中的统计。"}, nil
 				}
 				return agent.FinishDecision{}, nil
 			},
@@ -97,7 +97,7 @@ func TestLiveHistoryScopeReplay(t *testing.T) {
 func TestHistorySearchExplicitGroupFromPrivateDoesNotSearchOldAnswers(t *testing.T) {
 	r := NewRuntime(BotConfig{OwnerID: "owner", CrossGroupMemoryEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetMessageHistoryStore(newSemanticTimelineStore())
-	r.remember(chatHistoryTextEvent(110, "star", "星ほしの", "original", "小星本人发言"))
+	r.remember(chatHistoryTextEvent(110, "star", "月つきの", "original", "小星本人发言"))
 	r.remember(MessageEvent{Kind: EventKindPrivate, UserID: "owner", Time: 111, MessageID: "old-answer", RawMessage: "小星有2378条消息", Outbound: true})
 	tool := newDianaChatHistoryTool(r, MessageEvent{Kind: EventKindPrivate, UserID: "owner", Time: 200})
 	raw, err := tool.Run(context.Background(), map[string]any{"operation": "search", "query": "小星", "scope": "current", "group_id": "group-1", "all_time": true})

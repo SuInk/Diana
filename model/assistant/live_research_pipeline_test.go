@@ -754,7 +754,7 @@ func TestLiveCodeModeOutputSchemaReplay(t *testing.T) {
 		noon := now.Add(-6 * time.Hour)
 		afternoon := now.Add(-3 * time.Hour)
 		recent := now.Add(-30 * time.Minute)
-		groupID := "902811543"
+		groupID := "100200990"
 		addMsg := func(at time.Time, idx int, uid, name, text string) {
 			rt.remember(MessageEvent{
 				ProfileID: cfg.ID, ContextNamespace: cfg.ID, Platform: cfg.Platform,

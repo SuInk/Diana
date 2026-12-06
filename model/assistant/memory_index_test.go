@@ -171,7 +171,7 @@ func TestMemoryCueIgnoresSelfNameAndActionWords(t *testing.T) {
 		}
 	}
 	store := &testStructuredMemoryStore{items: []StructuredMemoryItem{
-		item("self", "Diana", "简历", "irony 询问一份 AI 基础设施产品简历"),
+		item("self", "Diana", "简历", "ennui 询问一份 AI 基础设施产品简历"),
 		item("action", "蟹堡王", "生图", "Diana 尝试生成蟹堡王全员替换图因多图参考串台"),
 		item("board", "楚河弈", "象棋棋盘", "黑方凭据存在工作区"),
 	}}

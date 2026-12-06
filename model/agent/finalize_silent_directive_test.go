@@ -30,12 +30,12 @@ func TestRunnerTreatsPlainTextSilentDirectiveAsSilent(t *testing.T) {
 func TestSilentDirectiveFromText(t *testing.T) {
 	for text, want := range map[string]string{
 		"silent=true，这是在问 Mio 不是我（":        "这是在问 Mio 不是我（",
-		"silent=true，Mio 是在跟小汐说话，重启的也不是我（": "Mio 是在跟小汐说话，重启的也不是我（",
+		"silent=true，Mio 是在跟小澄说话，重启的也不是我（": "Mio 是在跟小澄说话，重启的也不是我（",
 		"  silent = true , 不是对我说的":         "不是对我说的",
-		"Silent: TRUE。还是在跟小汐说话":            "还是在跟小汐说话",
+		"Silent: TRUE。还是在跟小澄说话":            "还是在跟小澄说话",
 		"silent：true（不是叫我）":                "不是叫我）",
 		"silent=true":                      "",
-		"silent=true\n这句是 Mio 在使唤小汐":       "这句是 Mio 在使唤小汐",
+		"silent=true\n这句是 Mio 在使唤小澄":       "这句是 Mio 在使唤小澄",
 	} {
 		reason, ok := SilentDirectiveFromText(text)
 		if !ok || reason != want {

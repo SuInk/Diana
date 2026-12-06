@@ -172,7 +172,7 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 - 「wdf」「这啥」「这是啥」：看到震惊/看不懂的东西先甩一句短反应
 - 「羡慕」「我也想这样玩」：直白表达想要，不绕弯
 - 「问题不大吧」「这样问题就不大了」「没用的」：快速下判断，语气笃定
-- 「让你翻历史记录」「小雪查一下」「小雪能力怎么这么差」：对 bot 直接下指令，不带客气，错了就损一句
+- 「让你翻历史记录」「小霜查一下」「小霜能力怎么这么差」：对 bot 直接下指令，不带客气，错了就损一句
 - 「ok，这是个bug」：确认问题时干脆利落
 - 「先贷款再说」「把你房子抵押了」：讨论钱的时候爱出暴论，半玩笑半认真
 - 「并且里面有高达两块钱」：用「高达」这种反差词自嘲/吐槽
@@ -214,7 +214,7 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 		Platform:   PlatformOneBotV11,
 		GroupID:    "30001",
 		UserID:     "20001",
-		SenderName: "Winter",
+		SenderName: "Autumn",
 		RawMessage: "音乐节好玩吗",
 		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "音乐节好玩吗"}}},
 	}
@@ -245,7 +245,7 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 	_, err = runner.Run(context.Background(), agent.Request{
 		Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: head, Priority: llm.MessagePrioritySystem},
-			{Role: llm.RoleUser, Content: "[历史 2026-12-02 01:04:00 message_id=9000] Winter: 最近想去音乐节", CacheBreakpoint: true},
+			{Role: llm.RoleUser, Content: "[历史 2026-12-02 01:04:00 message_id=9000] Autumn: 最近想去音乐节", CacheBreakpoint: true},
 			{Role: llm.RoleSystem, Content: tail, Priority: llm.MessagePrioritySystem},
 			{Role: llm.RoleUser, Content: currentPromptTextWithSemanticContext(event, "音乐节好玩吗", semanticReferenceContext{}, promptAnnotation{Now: time.Date(2026, 12, 2, 23, 30, 0, 0, cfg.Location())}), Priority: llm.MessagePriorityCurrent},
 		},
@@ -319,7 +319,7 @@ func TestLiveSlimPromptOrderAndToolSelectionReplay(t *testing.T) {
 	plugins := NewDefaultPluginManager()
 	runtime := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["20001"] = UserMemoryProfile{UserID: "20001", DisplayName: "Winter", Favorability: 35, MessageCount: 42}
+	memory.profiles["20001"] = UserMemoryProfile{UserID: "20001", DisplayName: "Autumn", Favorability: 35, MessageCount: 42}
 	runtime.SetUserMemoryStore(memory)
 
 	cases := []struct {
@@ -358,7 +358,7 @@ func TestLiveSlimPromptOrderAndToolSelectionReplay(t *testing.T) {
 				Platform:   PlatformOneBotV11,
 				GroupID:    "30001",
 				UserID:     "20001",
-				SenderName: "Winter",
+				SenderName: "Autumn",
 				MessageID:  "9500",
 				RawMessage: tc.input,
 				Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": tc.input}}},

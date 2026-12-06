@@ -34,13 +34,13 @@ func runThreadStateTool(t *testing.T, runtime *Runtime, event MessageEvent, inpu
 	return result, nil
 }
 
-// 回放线上那局群聊猜谜：大眼小手发起、Diana 出题，之后 Rim、Winter、轩诺轮流提问。
+// 回放线上那局群聊猜谜：小眼大脚发起、Diana 出题，之后 Lin、Autumn、沐言轮流提问。
 // 谜底存进 session 并锁定后，每个人的轮次都看得到同一个谜底，谁也改不了它。
 func TestThreadStateGroupGuessingGameKeepsOneLockedSecret(t *testing.T) {
 	runtime, store := threadStateTestRuntime(t)
 	base := MessageEvent{ProfileID: "bot-1", Kind: EventKindGroup, GroupID: "20005"}
 	starter := base
-	starter.UserID, starter.MessageID = "741083048", "start"
+	starter.UserID, starter.MessageID = "100200911", "start"
 	if _, err := runThreadStateTool(t, runtime, starter, map[string]any{
 		"operation": "set", "scope": "session", "task_kind": "guess.word", "locked_keys": []any{"secret_word"},
 		"state": map[string]any{"category": "日常用品", "secret_word": "耳机", "question_count": 0},
@@ -48,7 +48,7 @@ func TestThreadStateGroupGuessingGameKeepsOneLockedSecret(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for index, userID := range []string{"30003", "30007", "934542274"} {
+	for index, userID := range []string{"30003", "30007", "100200910"} {
 		player := base
 		player.UserID, player.MessageID = userID, "q"+userID
 		if context := runtime.privateThreadStateContext(context.Background(), player); !strings.Contains(context, `"secret_word":"耳机"`) {

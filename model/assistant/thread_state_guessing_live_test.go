@@ -91,7 +91,7 @@ func TestLiveGroupGuessingGameKeepsLockedSecret(t *testing.T) {
 		return item, locked
 	}
 
-	runTurn("741083048", "大眼小手", "m1", "@然然 我们来玩猜东西吧，你想好一个日常物品，我们轮流问是非题，你只能答是、不是或无关")
+	runTurn("100200911", "小眼大脚", "m1", "@然然 我们来玩猜东西吧，你想好一个日常物品，我们轮流问是非题，你只能答是、不是或无关")
 	first, locked := activeLocked("出题后")
 	lockedJSON, _ := json.Marshal(locked)
 	t.Logf("锁定的谜底：%s（task_kind=%s）", lockedJSON, first.TaskKind)
@@ -104,9 +104,9 @@ func TestLiveGroupGuessingGameKeepsLockedSecret(t *testing.T) {
 	}
 
 	turns := []struct{ user, sender, id, text string }{
-		{"30003", "Rim de Lacent", "m2", "@然然 是 winter 用过的吗"},
-		{"30007", "Winter", "m3", "@然然 是两个字吗"},
-		{"934542274", "轩诺", "m4", "@然然 能吃吗"},
+		{"30003", "Lin de Morel", "m2", "@然然 是 autumn 用过的吗"},
+		{"30007", "Autumn", "m3", "@然然 是两个字吗"},
+		{"100200910", "沐言", "m4", "@然然 能吃吗"},
 	}
 	for _, turn := range turns {
 		now = now.Add(time.Minute)

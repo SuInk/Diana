@@ -26,7 +26,7 @@ func TestContextMessageTimingIsAbsolute(t *testing.T) {
 func TestHistoryLineIsByteStableAcrossTurns(t *testing.T) {
 	event := MessageEvent{
 		Time:       1000,
-		SenderName: "轩诺",
+		SenderName: "沐言",
 		MessageID:  "m-1",
 		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "旧问题"}}},
 	}
@@ -35,7 +35,7 @@ func TestHistoryLineIsByteStableAcrossTurns(t *testing.T) {
 	if first != second {
 		t.Fatalf("history line drifted between turns: %q vs %q", first, second)
 	}
-	want := "[" + time.Unix(1000, 0).Local().Format("01-02 15:04:05") + "] 轩诺: 旧问题"
+	want := "[" + time.Unix(1000, 0).Local().Format("01-02 15:04:05") + "] 沐言: 旧问题"
 	if first != want {
 		t.Fatalf("history line = %q, want %q", first, want)
 	}
@@ -44,7 +44,7 @@ func TestHistoryLineIsByteStableAcrossTurns(t *testing.T) {
 	}
 	media := agentImageHistoryPromptTextWithDescriptions(MessageEvent{
 		Time:       1000,
-		SenderName: "轩诺",
+		SenderName: "沐言",
 		MessageID:  "m-2",
 		Segments:   []MessageSegment{{Type: "image", Data: map[string]string{}}},
 	}, 1100, nil)
@@ -141,7 +141,7 @@ func TestReplyPresentationChangesOnlyPromptTail(t *testing.T) {
 func TestAgentVideoHistoryLineCarriesCachedFrameDescriptions(t *testing.T) {
 	event := MessageEvent{
 		Time:       1000,
-		SenderName: "轩诺",
+		SenderName: "沐言",
 		MessageID:  "video-message-1",
 		Segments: []MessageSegment{
 			{Type: "video", Data: map[string]string{"file": "clip.mp4"}},
@@ -169,7 +169,7 @@ func TestAgentVideoHistoryLineCarriesCachedFrameDescriptions(t *testing.T) {
 func TestAgentImageHistoryLineCarriesCachedDescriptions(t *testing.T) {
 	event := MessageEvent{
 		Time:       1000,
-		SenderName: "轩诺",
+		SenderName: "沐言",
 		MessageID:  "image-message-1",
 		Segments: []MessageSegment{
 			{Type: "image", Data: map[string]string{}},

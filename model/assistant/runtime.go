@@ -3681,7 +3681,7 @@ func mentionNamesFromHistory(history []MessageEvent) map[string]string {
 
 // fillMentionNames 给 @ 别人的提及补上昵称。平台的 at 段只带账号，对话稿里以前一律
 // 写成「@别人」，正文里的账号又被隐私代理换成了占位符，模型看不出被 @ 的是谁，会把
-// 「@远野 你觉得呢」读成在问机器人（生产回放 2026-10-07）。被 @ 的人多半刚在同一会话
+// 「@远山 你觉得呢」读成在问机器人（生产回放 2026-10-07）。被 @ 的人多半刚在同一会话
 // 说过话，从这段历史里取昵称即可；取不到照旧写「别人」。
 func (payload *proactiveReplyPayload) fillMentionNames() {
 	fill := func(addressing *messageAddressing) {

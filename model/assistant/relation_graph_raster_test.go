@@ -16,7 +16,7 @@ import (
 )
 
 func relationTestGraph() GroupRelationGraph {
-	names := []string{"查无此人", "枞と哀傷", "Winter", "笨笨喵"}
+	names := []string{"无名氏", "樱と寂寞", "Autumn", "糯糯喵"}
 	graph := GroupRelationGraph{
 		GroupID: "20003", BotID: "bot", Messages: 5800, Participants: len(names) + 1,
 		Nodes: []GroupRelationNode{{UserID: "bot", DisplayName: "Diana", IsBot: true, Messages: 900}},
@@ -109,7 +109,7 @@ func TestRenderGroupRelationPNGDrawsAvatars(t *testing.T) {
 	graph := relationTestGraph()
 	avatar := image.NewNRGBA(image.Rect(0, 0, 64, 48))
 	draw.Draw(avatar, avatar.Bounds(), image.NewUniform(color.NRGBA{R: 0x20, G: 0x80, B: 0x30, A: 0xff}), image.Point{}, draw.Src)
-	raw, err := RenderGroupRelationPNG(graph, "t", "", relationImageDefaultSeats, map[string]image.Image{"Winter": avatar})
+	raw, err := RenderGroupRelationPNG(graph, "t", "", relationImageDefaultSeats, map[string]image.Image{"Autumn": avatar})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -118,7 +118,7 @@ func TestRenderGroupRelationPNGDrawsAvatars(t *testing.T) {
 	for _, member := range layout.members {
 		r, g, b, _ := img.At(int(member.x), int(member.y)).RGBA()
 		green := r>>8 == 0x20 && g>>8 == 0x80 && b>>8 == 0x30
-		if green != (member.node.UserID == "Winter") {
+		if green != (member.node.UserID == "Autumn") {
 			t.Fatalf("%s 的位置颜色是 %02x%02x%02x", member.node.UserID, r>>8, g>>8, b>>8)
 		}
 	}

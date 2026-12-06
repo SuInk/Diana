@@ -198,8 +198,8 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 
 func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	cfg := DefaultBotConfig()
-	cfg.Name = "迷路哭"
-	cfg.SystemPrompt = "你是迷路哭，QQ群里的普通群友。"
+	cfg.Name = "走丢了"
+	cfg.SystemPrompt = "你是走丢了，QQ群里的普通群友。"
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 
 	eventA := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001", SenderName: "甲"}
@@ -210,7 +210,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if headA != headB {
 		t.Fatalf("chat gateway head should stay byte-identical across speakers for prefix cache:\nA=%q\nB=%q", headA, headB)
 	}
-	if !strings.Contains(headA, "你是迷路哭") {
+	if !strings.Contains(headA, "你是走丢了") {
 		t.Fatalf("head missing persona: %q", headA)
 	}
 	if !strings.Contains(headA, "tools_execute") {
@@ -256,8 +256,8 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 
 func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
 	cfg := DefaultBotConfig()
-	cfg.Name = "迷路哭"
-	cfg.SystemPrompt = "你是迷路哭，说话简短自然。"
+	cfg.Name = "走丢了"
+	cfg.SystemPrompt = "你是走丢了，说话简短自然。"
 	cfg.ReplySplitRules = []string{}
 
 	provider := &chatGatewayScriptProvider{
@@ -312,7 +312,7 @@ func TestChatGatewaySilentDirective(t *testing.T) {
 	})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m2"}
 	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: "你是迷路哭", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleSystem, Content: "你是走丢了", Priority: llm.MessagePrioritySystem},
 		{Role: llm.RoleUser, Content: "哈哈哈", Priority: llm.MessagePriorityCurrent},
 	}
 	_, err := rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, agent.NewToolRegistry())
@@ -325,8 +325,8 @@ func TestChatGatewaySilentDirective(t *testing.T) {
 func TestChatGatewayCallsDeferredToolDirectly(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
-	cfg.Name = "迷路哭"
-	cfg.SystemPrompt = "你是迷路哭。"
+	cfg.Name = "走丢了"
+	cfg.SystemPrompt = "你是走丢了。"
 	cfg.NaturalReplySplitEnabled = boolPointer(false)
 	cfg.ReplySplitRules = []string{}
 
@@ -373,7 +373,7 @@ func TestChatGatewayCallsDeferredToolDirectly(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", SenderName: "小明", MessageID: "m3", ToMe: true}
 	ctx := withReplyToolTrace(context.Background())
 	messages := []llm.Message{
-		{Role: llm.RoleSystem, Content: "你是迷路哭", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleSystem, Content: "你是走丢了", Priority: llm.MessagePrioritySystem},
 		{Role: llm.RoleUser, Content: "Go 1.24 的 map 改成啥了", Priority: llm.MessagePriorityCurrent},
 	}
 	reply, err := rt.generateReply(ctx, cfg, event, RelationshipPolicy{}, messages, fullRegistry)

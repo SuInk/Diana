@@ -434,7 +434,7 @@ func TestGroupRelationGraphEndpoint(t *testing.T) {
 
 	ctx := context.Background()
 	now := time.Now()
-	for index, seed := range []struct{ userID, name string }{{"1001", "Alice"}, {"1001", "Alice"}, {"1002", "Bob"}, {"42", "美海（bot）"}} {
+	for index, seed := range []struct{ userID, name string }{{"1001", "Alice"}, {"1001", "Alice"}, {"1002", "Bob"}, {"42", "海音（bot）"}} {
 		event := assistant.MessageEvent{
 			Kind: assistant.EventKindGroup, GroupID: "555", UserID: seed.userID,
 			MessageID: fmt.Sprintf("m%d", index), SenderName: seed.name,

@@ -228,7 +228,7 @@ func TestHistoryPageCompactsRedundantItemFields(t *testing.T) {
 				MessageID:        "2",
 				Time:             200,
 				LocalTime:        "2026-11-29 10:01:00 +08:00",
-				Sender:           "小雪",
+				Sender:           "小霜",
 				SenderUserID:     "bot",
 				SenderRole:       "bot",
 				QuotedSenderRole: "bot",

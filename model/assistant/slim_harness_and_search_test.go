@@ -123,7 +123,7 @@ func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
 	cfg := BotConfig{
 		ID:                      "bot-1",
 		BotAccount:              "bot",
-		OwnerID:                 "u-winter",
+		OwnerID:                 "u-autumn",
 		CrossGroupMemoryEnabled: boolPointer(true),
 	}
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -136,8 +136,8 @@ func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
 		ContextNamespace: "bot-1",
 		Kind:             EventKindGroup,
 		GroupID:          "g-other",
-		UserID:           "u-winter",
-		SenderName:       "Winter",
+		UserID:           "u-autumn",
+		SenderName:       "Autumn",
 		MessageID:        "h-1",
 		Time:             time.Now().Add(-time.Hour).Unix(),
 		Segments:         []MessageSegment{{Type: "text", Data: map[string]string{"text": "我最近一般晚上十点半睡觉早上五点起"}}},
@@ -149,10 +149,10 @@ func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
 			ID:              "m-sleep",
 			ScopeKey:        "bot-1:group:g-other",
 			Kind:            MemoryKindFact,
-			Entity:          "Winter",
-			SubjectUserID:   "u-winter",
-			SubjectName:     "Winter",
-			Content:         "Winter 最近在调整作息，通常 22:30 睡 05:00 起",
+			Entity:          "Autumn",
+			SubjectUserID:   "u-autumn",
+			SubjectName:     "Autumn",
+			Content:         "Autumn 最近在调整作息，通常 22:30 睡 05:00 起",
 			Visibility:      MemoryVisibilityUser,
 			Importance:      0.9,
 			Confidence:      0.9,
@@ -166,9 +166,9 @@ func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
 
 	// 3. User portrait
 	userStore := newMemoryUserMemoryStore()
-	userStore.profiles["u-winter"] = UserMemoryProfile{
-		UserID:      "u-winter",
-		DisplayName: "Winter",
+	userStore.profiles["u-autumn"] = UserMemoryProfile{
+		UserID:      "u-autumn",
+		DisplayName: "Autumn",
 		Portrait: []UserPortraitTrait{
 			{Field: PortraitFieldResidence, Label: "居住地", Value: "上海"},
 		},
@@ -180,8 +180,8 @@ func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
 		ContextNamespace: "bot-1",
 		Kind:             EventKindGroup,
 		GroupID:          "g-cur",
-		UserID:           "u-winter",
-		SenderName:       "Winter",
+		UserID:           "u-autumn",
+		SenderName:       "Autumn",
 		MessageID:        "q-1",
 	}
 
@@ -191,12 +191,12 @@ func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
 		ScopeKey: notebookScopeKeys(curEvent)[0],
 		Kind:     NotebookKindTerm,
 		Term:     "早睡作息",
-		Meaning:  "指 Winter 的 22:30 打卡睡觉计划",
+		Meaning:  "指 Autumn 的 22:30 打卡睡觉计划",
 	})
 	rt.SetNotebookStore(nbStore)
 	raw, err := newDianaRecallTool(rt, curEvent).Run(context.Background(), map[string]any{
 		"query": "作息",
-		"user":  "u-winter",
+		"user":  "u-autumn",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -499,7 +499,7 @@ func TestBurstAndSupplementNotDuplicatedInMessages(t *testing.T) {
 		Kind:             EventKindGroup,
 		GroupID:          "g1",
 		UserID:           "u1",
-		SenderName:       "Winter",
+		SenderName:       "Autumn",
 		MessageID:        "m-prior",
 		Time:             now - 3,
 		RawMessage:       "UNIQUE_BURST_PAYLOAD_XYZ",
@@ -511,7 +511,7 @@ func TestBurstAndSupplementNotDuplicatedInMessages(t *testing.T) {
 		Kind:             EventKindGroup,
 		GroupID:          "g1",
 		UserID:           "u1",
-		SenderName:       "Winter",
+		SenderName:       "Autumn",
 		MessageID:        "m-cur",
 		Time:             now,
 		ToMe:             true,

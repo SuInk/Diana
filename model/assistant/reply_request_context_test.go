@@ -12,7 +12,7 @@ import (
 
 func quotedPowerEvent(id, watts string) MessageEvent {
 	event := directedGroupMessage(id, "user", "")
-	event.Quoted = &QuotedMessage{MessageID: "quote-" + id, UserID: "author", SenderName: "MilkSU", RawMessage: "按" + watts + "W算吧"}
+	event.Quoted = &QuotedMessage{MessageID: "quote-" + id, UserID: "author", SenderName: "TeaSU", RawMessage: "按" + watts + "W算吧"}
 	return event
 }
 

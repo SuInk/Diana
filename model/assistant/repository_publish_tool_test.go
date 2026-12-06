@@ -924,14 +924,14 @@ func TestRepositoryPublishGHEnvironmentIgnoresTokenOverrides(t *testing.T) {
 // 用户常常只说仓库简称，模型得先知道当前会话能碰哪些仓库才不会反问一句 owner/repo。
 func TestRepositoryPublishEventRepositoriesListsOnlyGrantedRepositories(t *testing.T) {
 	settings := SettingValues{
-		repositoryPublishSettingAllowlist:    "MilkSU-Official/milksu, SuInk/Diana\nacme/private",
+		repositoryPublishSettingAllowlist:    "acme-org/acme, SuInk/Diana\nacme/private",
 		repositoryPublishSettingManagerUsers: "owner-user = SuInk/Diana",
-		repositoryPublishSettingDraftGroups:  "10497 = MilkSU-Official/milksu",
+		repositoryPublishSettingDraftGroups:  "10497 = acme-org/acme",
 	}
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "10497", UserID: "someone"}
 
 	// 群里被授权草稿的那一个仓库，白名单里的其他仓库不该露出来。
-	if got := repositoryPublishEventRepositories(group, false, settings); len(got) != 1 || got[0] != "MilkSU-Official/milksu" {
+	if got := repositoryPublishEventRepositories(group, false, settings); len(got) != 1 || got[0] != "acme-org/acme" {
 		t.Fatalf("group repositories = %#v", got)
 	}
 	// 大小写按配置原样保留，方便直接填进 repository。

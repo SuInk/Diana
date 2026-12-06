@@ -269,7 +269,7 @@ func TestRepositoryPullRequestReviewDraftSubmitAndIdempotency(t *testing.T) {
 		"body": "整体方向没问题，两处需要确认。",
 		"comments": []any{
 			map[string]any{"path": "sidecar/pi/bridge.js", "line": 1305, "body": "并行两次委托会同时进 prepare，这里要加锁"},
-			map[string]any{"path": "cmd/milksu-backend/app_coding_collaboration.go", "line": 88, "side": "right", "body": "已有 1 个 writer 时再委托 2 个写入角色不会补建"},
+			map[string]any{"path": "cmd/acme-backend/app_coding_collaboration.go", "line": 88, "side": "right", "body": "已有 1 个 writer 时再委托 2 个写入角色不会补建"},
 		},
 	}
 
