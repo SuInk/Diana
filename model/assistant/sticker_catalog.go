@@ -94,7 +94,7 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 
 // chatGatewayStickerCatalogPrompt 是极简主聊天的贴纸目录：短 ID 写进正文的 <sticker> 标签。
 func (r *Runtime) chatGatewayStickerCatalogPrompt(event MessageEvent, cfg BotConfig) string {
-	return stickerCatalogSection("想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，不要编造目录外的短 ID：", r.stickerCatalogEntries(event, cfg))
+	return stickerCatalogSection("想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，发之前会把搜到的候选和画面给你挑；不要编造目录外的短 ID：", r.stickerCatalogEntries(event, cfg))
 }
 
 // stickerCatalogSection 给目录条目套上标题和用法说明；标题固定为【可用贴纸目录】，续接按它去重。

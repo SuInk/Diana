@@ -862,7 +862,7 @@ func (r *Runtime) historyImageCachedSegmentDescriptions(ctx context.Context, seg
 
 // historyImageSegmentDescriptions 给每张图一行摘要。平台标成表情包的图写作「表情包」，
 // 让模型知道那是一句语气、不是要它点评的画面；前 ownSegments 段是机器人自己发的，
-// 其中的表情包只标一句，不带简介。
+// 其中的表情包只带一句画面，不带简介里的潜台词，见 ownStickerHistoryLine。
 //
 // 描述和语音转写都原样给全文。以前截到 400 字、截了也不说，模型把半截描述当成全部，
 // 回头问「图里还有什么」只能瞎补。
@@ -888,7 +888,7 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 			if _, sticker := StickerSegmentLabel(segment); sticker {
 				label = "表情包"
 				if position < ownSegments {
-					lines = append(lines, fmt.Sprintf("%s%d=你自己发的表情包，发出去就算说完了", label, index))
+					lines = append(lines, ownStickerHistoryLine(index, ownStickerPicture(ctx, store, segment)))
 					continue
 				}
 			}
@@ -911,6 +911,43 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 	}
 	lines = append(lines, historicalNonImageMediaDescriptions(segments)...)
 	return lines
+}
+
+// ownStickerPictureMaxRunes 是自己发的表情包在历史里带的画面描述上限。
+const ownStickerPictureMaxRunes = 40
+
+// ownStickerHistoryLine 是机器人自己发的表情包在历史里的那一行。以前只写「你自己发的表情包」，
+// 不带简介（#1244：简介写的是潜台词和适用场合，带上后模型下一轮会回头解释自己的表情）。
+// 可它就不知道自己刚发的是哪张，配错了图还接着说「这张就是 kei 发的」（2026-12-06 线上）。
+// 现在只带简介的第一句画面，截短，照旧叮嘱发出去就算说完了。
+func ownStickerHistoryLine(index int, picture string) string {
+	if picture == "" {
+		return fmt.Sprintf("表情包%d=你自己发的表情包，发出去就算说完了", index)
+	}
+	return fmt.Sprintf("表情包%d=你自己发的表情包（画面：%s），发出去就算说完了", index, picture)
+}
+
+// ownStickerPicture 取这张表情包缓存描述的第一句当画面，取不到返回空。
+func ownStickerPicture(ctx context.Context, store ImageDescriptionStore, segment MessageSegment) string {
+	description := strings.TrimSpace(segment.Data[recallImageDescriptionKey])
+	if description == "" && store != nil {
+		if hash, ok := imageSegmentContentSHA256(segment); ok {
+			if record, found, err := store.GetImageDescription(ctx, hash); err == nil && found {
+				description = strings.TrimSpace(record.Description)
+			}
+		}
+	}
+	return firstStickerSentence(description, ownStickerPictureMaxRunes)
+}
+
+// firstStickerSentence 取描述的第一句（到句号、感叹号、问号或换行），超长截到 limit 个字。
+func firstStickerSentence(description string, limit int) string {
+	description = strings.TrimSpace(description)
+	if cut := strings.IndexAny(description, "。！？!?\n"); cut >= 0 {
+		description = description[:cut]
+	}
+	description = strings.Trim(strings.TrimSpace(description), "，,；;")
+	return truncateRunesPlain(description, limit)
 }
 
 func historicalNonImageMediaDescriptions(segments []MessageSegment) []string {
