@@ -186,13 +186,6 @@ const defaultForwardReplyThreshold = 240
 
 const replyDepthClosingAnchor = "直给真判断和有信息量的内容（方案漏洞与风险直说），不敷衍灌水，也不强行客套收尾。"
 
-// replyCasualChatRule 是主聊天（极简路径）每轮都带的闲聊口吻规则。极简路径只带人设和
-// 几条硬规则，旧路径里的「聊天还是求助」「聊天节奏」没跟过来，闲聊里也爱讲原理、做总结。
-// 只限闲聊篇幅；解释、汇报结果怎么写由人设自己管，这里不重复。
-const replyCasualChatRule = "像真群友发消息：短、快、口语化，闲聊时每条公开回复不超过 60 字，默认一两句。"
-
-var promptReplyCasualChatSpec = styleSpec("casual_chat", "闲聊口吻", "主聊天每轮注入：闲聊短、快、口语化，每条不超过 60 字。", replyCasualChatRule)
-
 // replySubtaskResultRule 在群聊里跑过 subtask 调研之后代替上面那条。委派调研的问题本来
 // 就要一份整理过的答案，旧版「一两句、几十个字」会把它压成一句「先别信」：线上问
 // 一封 NVIDIA 招聘邮件真假，Worker 查回四条核验要点，最终只发出 143 字。闲聊和普通

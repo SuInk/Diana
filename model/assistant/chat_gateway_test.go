@@ -216,7 +216,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "tools_execute") {
 		t.Fatalf("head missing on-demand tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "natural conversational prose", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "no <send> wrappers", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -866,9 +866,9 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 	for _, tc := range []struct {
 		platform, want, notWant string
 	}{
-		{PlatformOneBotV11, "(no <send> wrappers)", "Markdown"},
-		{PlatformQQOfficial, "renders Markdown, so you may", "Markdown, or code blocks only when asked"},
-		{PlatformTelegram, "renders Markdown, so you may", "Markdown, or code blocks only when asked"},
+		{PlatformOneBotV11, "no <send> wrappers", "Markdown"},
+		{PlatformQQOfficial, "能渲染 Markdown：标题", "Markdown, or code blocks only when asked"},
+		{PlatformTelegram, "能渲染 Markdown：加粗", "Markdown, or code blocks only when asked"},
 	} {
 		cfg := DefaultBotConfig()
 		cfg.Platform = tc.platform
@@ -877,6 +877,11 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		rules := head[strings.Index(head, "<rules>"):]
 		if !strings.Contains(rules, tc.want) || strings.Contains(rules, tc.notWant) || strings.Contains(rules, "Markdown, or code blocks only when asked") {
 			t.Fatalf("%s rules missing platform format: %q", tc.platform, rules)
+		}
+		// 分条和收尾习惯跟着平台写在 <platform>，不进人设也不进 <rules>。
+		platform := head[strings.Index(head, "<platform>"):]
+		if !strings.Contains(platform, "分两三行写") || !strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "分两三行写") {
+			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
 		if !strings.Contains(rules, `"@Name (USER_ID)"`) || !strings.Contains(rules, "bystander") {
 			t.Fatalf("%s group rules missing @ semantics: %q", tc.platform, rules)
@@ -890,25 +895,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 	cfg.Platform = PlatformTelegram
 	cfg.PromptInjectPlaintextRules = boolPointer(false)
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	if head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{}); strings.Contains(head, "renders Markdown") {
+	if head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{}); strings.Contains(head, "能渲染 Markdown") {
 		t.Fatalf("关掉平台排版注入后不该再带：%q", head)
-	}
-}
-
-// 生产 12-06：群友只感慨了句「astramax好强」，主聊天自己插话、搜了两次，回来写两大段
-// 科普。闲聊口吻只写在稳定头部一次，不随轮次往尾部或当前消息里加东西。
-func TestChatGatewayCasualChatRuleLivesInHeadOnly(t *testing.T) {
-	cfg := DefaultBotConfig()
-	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	called := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001"}
-	chimeIn := called
-	chimeIn.proactiveReply = true
-	headCalled, tailCalled := rt.chatGatewaySystemPromptParts(called, nil, cfg, RelationshipPolicy{})
-	headChimeIn, tailChimeIn := rt.chatGatewaySystemPromptParts(chimeIn, nil, cfg, RelationshipPolicy{})
-	if headCalled != headChimeIn || tailCalled != tailChimeIn {
-		t.Fatalf("插话与否不能改动 system 头尾：\n%q\n%q", tailCalled, tailChimeIn)
-	}
-	if !strings.Contains(headCalled, replyCasualChatRule) || strings.Contains(tailCalled, replyCasualChatRule) {
-		t.Fatalf("闲聊口吻规则应只在头部：head=%q tail=%q", headCalled, tailCalled)
 	}
 }

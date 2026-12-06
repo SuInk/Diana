@@ -745,13 +745,6 @@
       "default": "篇幅按内容自然决定：闲聊说透就停，干货该展开就讲透，值得附仓库/原文链接时直接给，不灌水、不强行附固定追问。"
     },
     {
-      "key": "reply.style.casual_chat",
-      "group": "reply_style",
-      "title": "闲聊口吻",
-      "usage": "主聊天每轮注入：闲聊短、快、口语化，每条不超过 60 字。",
-      "default": "像真群友发消息：短、快、口语化，闲聊时每条公开回复不超过 60 字，默认一两句。"
-    },
-    {
       "key": "reply.style.subtask_result",
       "group": "reply_style",
       "title": "调研结果后：完整整理",
