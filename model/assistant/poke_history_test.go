@@ -114,27 +114,11 @@ func TestSentPokeEntersHistoryAsActionNotSpeech(t *testing.T) {
 	}
 }
 
-func TestPokeReactionSeesEarlierPokes(t *testing.T) {
-	channel := &recordingChannel{}
-	provider := &capturingLLMProvider{reply: `{"action":"poke","text":""}`}
-	runtime := NewRuntime(BotConfig{BotAccount: "10000", PokeReplyEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	if err := runtime.handleNotice(context.Background(), pokeTestEvent()); err != nil {
-		t.Fatal(err)
-	}
-	request := provider.requestSnapshot()
-	prompt := request.Messages[len(request.Messages)-1].Content
-	if !strings.Contains(prompt, "（戳一戳）10005 戳了戳 你") {
-		t.Fatalf("poke prompt missing poke history: %s", prompt)
-	}
-}
-
 // 线上复现：群友发图后戳机器人，机器人被戳后回了一句不带 @ 的话，对方接着问
 // 「看到哪里去了」，路由却判成群友闲聊。
 func TestRouterSeesBotAnsweredPokeFromCurrentSender(t *testing.T) {
 	channel := &recordingChannel{}
-	provider := &capturingLLMProvider{reply: `{"action":"both","text":"我在"}`}
+	provider := &capturingLLMProvider{reply: "我在"}
 	runtime := NewRuntime(BotConfig{BotAccount: "10000", Name: "嘉然", PokeReplyEnabled: boolPointer(true), Platform: PlatformOneBotV11}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
@@ -148,15 +132,7 @@ func TestRouterSeesBotAnsweredPokeFromCurrentSender(t *testing.T) {
 	if err := runtime.handleNotice(context.Background(), poke); err != nil {
 		t.Fatal(err)
 	}
-	// 被戳时看到的是「[图片]」，不是一截 CQ 码。
-	prompt := provider.requestSnapshot().Messages
-	pokePrompt := prompt[len(prompt)-1].Content
-	if strings.Contains(pokePrompt, "CQ:image") || !strings.Contains(pokePrompt, "Autumn：[图片]") {
-		t.Fatalf("poke prompt image rendering: %s", pokePrompt)
-	}
-	if len(channel.sent) != 1 {
-		t.Fatalf("sent = %#v", channel.sent)
-	}
+	waitForSentText(t, channel, "我在")
 
 	next := MessageEvent{Kind: EventKindGroup, GroupID: "20002", UserID: "10005", SenderName: "Autumn", SelfID: "10000", MessageID: "m3", Time: now,
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "看到哪里去了"}}}}

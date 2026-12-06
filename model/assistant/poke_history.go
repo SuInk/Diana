@@ -26,19 +26,19 @@ func isPokeHistoryEvent(event MessageEvent) bool {
 	return event.SubType == pokeHistorySubType && (event.Kind == EventKindGroup || event.Kind == EventKindPrivate)
 }
 
-// rememberReceivedPoke 把收到的戳一戳通知记进会话历史。群友之间互戳也记：群里
+// rememberReceivedPoke 把收到的戳一戳通知记进会话历史，返回记下的那条（没记时 ok 为 false）。群友之间互戳也记：群里
 // 大家看得见，是正在发生的事。机器人自己戳人时部分实现会回显一条通知，那条已经在
 // 发出时记过了，这里跳过。
-func (r *Runtime) rememberReceivedPoke(event MessageEvent) {
+func (r *Runtime) rememberReceivedPoke(event MessageEvent) (MessageEvent, bool) {
 	pokerID := strings.TrimSpace(event.UserID)
 	targetID := strings.TrimSpace(event.TargetID)
 	if pokerID == "" || targetID == "" {
-		return
+		return MessageEvent{}, false
 	}
 	cfg := r.effectiveConfigForEvent(event)
 	for _, selfID := range []string{strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)} {
 		if selfID != "" && pokerID == selfID {
-			return
+			return MessageEvent{}, false
 		}
 	}
 	history := event
@@ -50,7 +50,9 @@ func (r *Runtime) rememberReceivedPoke(event MessageEvent) {
 	}
 	names := r.eventDisplayNameResolver(history)
 	history.SenderName = pokeDisplayName(names, pokerID)
-	r.remember(r.pokeHistoryEvent(history, targetID, r.pokeTargetName(history, names, targetID)))
+	remembered := r.pokeHistoryEvent(history, targetID, r.pokeTargetName(history, names, targetID))
+	r.remember(remembered)
+	return remembered, true
 }
 
 // rememberSentPoke 把机器人发出的戳一戳记进会话历史。source 是触发这次戳的对话事件。

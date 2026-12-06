@@ -56,7 +56,6 @@ const (
 	PurposeDirectReplyTopic = "direct_reply_topic"
 	// 下面两个也是写给用户看的话，以前不在表里：旁路调用查不到归属就按意图识别
 	// 取模型，意图识别绑了只做判断的模型时，它们每次都先失败一次再降级。
-	PurposePokeReply = "poke_reply"
 	// PurposeQQFeedbackReply 是 QQ 官方单聊回复被赞踩后回的那一句，见 qq_feedback.go。
 	PurposeQQFeedbackReply  = "qq_feedback_reply"
 	PurposeWelcomeGenerator = "welcome_generator"
@@ -117,7 +116,6 @@ var llmPurposeGroup = map[string]string{
 	PurposeUpstreamRejectionNotice: llm.GroupBackground,
 	PurposeAccountSafetyNotice:     llm.GroupBackground,
 	PurposeErrorNotice:             llm.GroupBackground,
-	PurposePokeReply:               llm.GroupBackground,
 	PurposeQQFeedbackReply:         llm.GroupBackground,
 	// 下面这些也是判定，但眼下还没有各自的判断题表：归进意图识别只会让它们在绑判断
 	// 模型时每次先失败一次再降级。题表补上再挪过去。
@@ -149,7 +147,7 @@ var replyPathPurposes = map[string]bool{
 	PurposeSemanticReference: true, PurposeDirectReplyTopic: true, PurposeContextSummary: true,
 	PurposeForwardContentSafety: true, PurposeReplyAccountSafety: true, PurposeReplySuppression: true,
 	PurposeUpstreamRejectionNotice: true, PurposeAccountSafetyNotice: true, PurposeErrorNotice: true,
-	PurposePokeReply: true, PurposeQQFeedbackReply: true,
+	PurposeQQFeedbackReply:   true,
 	PurposeReplyIntentRouter: true, PurposeReplyRuleRouter: true, PurposeBotReplyLoop: true,
 	PurposeMarkedBotPrivate: true, PurposeMarkedBotMention: true, PurposeCallInvite: true,
 }
