@@ -19,7 +19,7 @@ import (
 // 话会原样发进群，群友以为真有人在盯。同一句英文规则放进 head 的 <rules> 几乎不起作用
 // （6 次里仍有 4 次空口答应），放在紧挨当前消息的 tail 后，6 次里 5 次真去调工具。
 // 等外部状态的正规出口是 work 族的 job 轮询或 cron。
-const chatGatewayClaimReminder = "说「已设好/已开始/会自动…/每隔多久看一次」之前，本轮必须有工具结果确认；没调用就先调用（等对面落子、等构建这类用 work 的 job 轮询或 cron），做不到就直说做不到，别口头答应以后会去看。"
+const chatGatewayClaimReminder = "说已设好、已开始、会自动……、每隔多久看一次这类话之前，本轮必须有工具结果确认；没调用就先调用（等对面落子、等构建这类用 work 的 job 轮询或 cron），做不到就直说做不到，别口头答应以后会去看。"
 
 var (
 	chatGatewayMessageTagPattern     = regexp.MustCompile(`(?is)<message\b[^>]*>(.*?)</message>`)
@@ -585,6 +585,6 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 	} else {
 		lines = append(lines, "长回复用空行或 <message>...</message> 分成两三条短消息。")
 	}
-	lines = append(lines, "说完就收，不加「还有问题随时问」「你是指哪个呀」这类客服式结尾。")
+	lines = append(lines, "说完就收，不加还有问题随时问、你是指哪个呀这类客服式结尾。")
 	return strings.Join(lines, "\n")
 }
