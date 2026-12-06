@@ -4,9 +4,14 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"image"
+	"image/color"
+	"image/gif"
+	"image/png"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -93,7 +98,7 @@ func TestDianaImageToolFormatValidation(t *testing.T) {
 	})}, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m1"}
 	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
-	tool := &dianaImageTool{runtime: runtime, event: event, relationship: policy, animation: true}
+	tool := &dianaImageTool{runtime: runtime, event: event, relationship: policy}
 
 	// 上游 edits 不出 GIF，要明确告诉模型改用 generate，而不是悄悄交一张静态图。
 	if _, err := tool.prepareRequest(map[string]any{"operation": "edit", "prompt": "让它动起来", "format": "gif"}); err == nil || !strings.Contains(err.Error(), "generate") {
@@ -159,9 +164,6 @@ func TestGIFGenerationOnlyUsesAnimationModels(t *testing.T) {
 	}}
 	runtime := NewRuntime(BotConfig{ID: "bot", ModelRoles: map[string]ModelRole{"image": role}}, nilChannel{}, NewPluginManager(), &stubLLMProfileStore{set: set}, nil, nil, nil)
 
-	if !runtime.animationImageAvailable(context.Background()) {
-		t.Fatal("有 gpt-image-2.6 时应能出动图")
-	}
 	resp, cfg, err := runtime.generateImageWithFailover(context.Background(), llm.ImageGenerateRequest{Prompt: "猫", OutputFormat: llm.ImageFormatGIF})
 	if err != nil {
 		t.Fatal(err)
@@ -180,25 +182,99 @@ func TestGIFGenerationOnlyUsesAnimationModels(t *testing.T) {
 	}
 }
 
-// 没有能出动图的模型时，gif 不摆给模型，硬填也当场报错，不先回一句「开始生成动图」。
-func TestDianaImageToolHidesGIFWithoutAnimationModel(t *testing.T) {
+// 没有能直接出动图的模型时，gif 照样摆给模型：运行时让普通图片模型画一张分镜精灵图，
+// 本地切帧拼成循环 GIF。请求按静态 PNG 发，成品是帧数凑满整格的 GIF。
+func TestGIFFallsBackToSpriteSheetWithoutAnimationModel(t *testing.T) {
+	var payload map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewDecoder(r.Body).Decode(&payload)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"b64_json": base64.StdEncoding.EncodeToString(testSpriteSheetPNG(t, 3, 2, 120))}}})
+	}))
+	defer server.Close()
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
-		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", Model: "gpt-test", ImageModel: "gpt-image-2.5-sunburst",
+		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", BaseURL: server.URL + "/v1", Model: "gpt-test", ImageModel: "gpt-image-2",
 	})}, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m1"}
 	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy).(*dianaImageTool)
-
 	properties := tool.InputSchema()["properties"].(map[string]any)
-	if _, ok := properties["frame_count"]; ok {
-		t.Fatal("没有动图模型时不该有帧参数")
-	}
-	if enum, _ := properties["format"].(map[string]any)["enum"].([]string); strings.Contains(strings.Join(enum, ","), "gif") {
+	if enum, _ := properties["format"].(map[string]any)["enum"].([]string); !strings.Contains(strings.Join(enum, ","), "gif") {
 		t.Fatalf("format enum = %v", enum)
 	}
-	if _, err := tool.prepareRequest(map[string]any{"operation": "generate", "prompt": "猫", "format": "gif"}); err == nil || !strings.Contains(err.Error(), "动图") {
-		t.Fatalf("err = %v", err)
+	if _, err := tool.prepareRequest(map[string]any{"operation": "generate", "prompt": "猫", "format": "gif"}); err != nil {
+		t.Fatalf("gif should be accepted: %v", err)
 	}
+
+	resp, _, err := runtime.generateImageWithFailover(context.Background(), llm.ImageGenerateRequest{Prompt: "猫挥爪", Size: "auto", OutputFormat: llm.ImageFormatGIF, FrameCount: 5, FrameDurationMS: 150})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if payload["output_format"] != "png" || payload["size"] != "1536x1024" || payload["frame_count"] != nil {
+		t.Fatalf("sprite payload = %#v", payload)
+	}
+	if prompt, _ := payload["prompt"].(string); !strings.Contains(prompt, "3 列 × 2 行") || !strings.HasSuffix(prompt, "猫挥爪") {
+		t.Fatalf("prompt = %q", prompt)
+	}
+	raw := strings.TrimPrefix(resp.Images[0], "data:image/gif;base64,")
+	data, err := base64.StdEncoding.DecodeString(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	animation, err := gif.DecodeAll(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(animation.Image) != 6 || animation.Delay[0] != 15 {
+		t.Fatalf("frames = %d delay = %v", len(animation.Image), animation.Delay)
+	}
+	// 每格涂的灰度不同，切帧没错位的话每帧中心颜色各不相同。
+	seen := map[uint8]bool{}
+	for _, frame := range animation.Image {
+		bounds := frame.Bounds()
+		r, _, _, _ := frame.At(bounds.Dx()/2, bounds.Dy()/2).RGBA()
+		seen[uint8(r>>8)] = true
+	}
+	if len(seen) != 6 {
+		t.Fatalf("frame centers = %v", seen)
+	}
+}
+
+func TestGIFSpriteLayout(t *testing.T) {
+	for frames, want := range map[int][3]any{
+		0: {3, 3, "1024x1024"}, 2: {2, 1, "1536x1024"}, 4: {2, 2, "1024x1024"},
+		5: {3, 2, "1536x1024"}, 9: {3, 3, "1024x1024"}, 12: {4, 3, "1536x1024"}, 16: {4, 4, "1024x1024"}, 40: {4, 4, "1024x1024"},
+	} {
+		layout := newGIFSpriteLayout(frames)
+		if layout.cols != want[0] || layout.rows != want[1] || layout.size != want[2] {
+			t.Fatalf("frames %d → %#v", frames, layout)
+		}
+	}
+}
+
+// testSpriteSheetPNG 画一张 cols×rows 的分镜图，每格一个灰度，格子之间带 2px 黑线。
+func testSpriteSheetPNG(t *testing.T, cols, rows, cell int) []byte {
+	t.Helper()
+	sheet := image.NewRGBA(image.Rect(0, 0, cols*cell, rows*cell))
+	for row := 0; row < rows; row++ {
+		for col := 0; col < cols; col++ {
+			shade := uint8(30 + 35*(row*cols+col))
+			for y := row * cell; y < (row+1)*cell; y++ {
+				for x := col * cell; x < (col+1)*cell; x++ {
+					c := color.RGBA{R: shade, G: shade, B: shade, A: 0xff}
+					if x-col*cell < 2 || y-row*cell < 2 {
+						c = color.RGBA{A: 0xff}
+					}
+					sheet.Set(x, y, c)
+				}
+			}
+		}
+	}
+	var out bytes.Buffer
+	if err := png.Encode(&out, sheet); err != nil {
+		t.Fatal(err)
+	}
+	return out.Bytes()
 }
 
 // 审核拒绝按内容判，换模型再试等于绕审核，还要再花一次钱；上游 5xx 才换下一个。
