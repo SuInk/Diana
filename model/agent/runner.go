@@ -166,7 +166,11 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	catalogSkills, audience := r.registry.skillCatalogView(residentSkillsOnly(skills))
 	catalog, deliveredSkills := renderSkillsCatalog(withSkillAudience(catalogSkills, audience), r.cfg.SkillsListBudget)
 	var stableNotes []string
-	if catalog != "" {
+	if catalog != "" && hasAgentSystem && r.cfg.PlainTextReplyMode && strings.TrimSpace(r.cfg.SystemPrompt) == "" {
+		// 主聊天（纯文本直出）各段都用 XML 标签分隔，skills 目录和工具目录一样按会话固定，
+		// 并进 Runner 自己的 system 段，不再单独一条「系统补充指令」user 消息。
+		agentSystem.Content += "\n\n<skills>\n" + strings.TrimSpace(catalog) + "\n</skills>"
+	} else if catalog != "" {
 		stableNotes = append(stableNotes, catalog)
 	}
 	if triggered := renderTriggeredSkillBodies(skills, deliveredSkills); triggered != "" {
@@ -203,7 +207,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 			contractMessage.Content += "\n\n" + stableNotesText
 		}
 	}
-	convKey := conversationKey(r.systemPrompt(), stableNotesText, r.turnDefinitions(false))
+	convKey := conversationKey(agentSystem.Content, stableNotesText, r.turnDefinitions(false))
 	continued := req.Continuation != nil && req.Continuation.Key == convKey && len(req.Continuation.Prefix) > 0 && len(req.Continuation.Append) > 0
 	if continued {
 		// 前缀里的契约块原样不动；这一轮多出来的契约和可用性变化接在尾部，随请求

@@ -586,5 +586,10 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 		lines = append(lines, "长回复用空行或 <message>...</message> 分成两三条短消息。")
 	}
 	lines = append(lines, "说完就收，不加还有问题随时问、你是指哪个呀这类客服式结尾。")
+	// Telegram 单条上限是固定的平台规则，放在这里只发一次；以前每轮作为一条无标签的
+	// system 夹在尾部和当前消息之间。插长度预算时看到 head 里已有同一句就不再插。
+	if note := telegramBudgetPrompt(cfg); note != "" {
+		lines = append(lines, note)
+	}
 	return strings.Join(lines, "\n")
 }

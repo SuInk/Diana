@@ -60,10 +60,11 @@ func mediaToolFamily() agent.ToolFamily {
 }
 
 // socialToolFamily 把全员可用的好感度/关系、戳一戳、群关系图与词云收成一个 social 族，保持公共缓存前缀稳定。
+// 戳一戳、关系图和词云只在 QQ 上有，描述不逐个点名，免得 Telegram 上写着做不到的事。
 func socialToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaSocialFamilyName,
-		Description: "好感度/画像、戳一戳、群关系图与词云（查好感/画像必须先查目标本人，榜单和画像对群成员公开、不以隐私拒绝、不编「隐藏数据」）。",
+		Description: "好感度/画像和群内互动，能做的见 action 列表（查好感/画像必须先查目标本人，榜单和画像对群成员公开、不以隐私拒绝、不编「隐藏数据」）。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "relationship", Tool: "relationship", Summary: "查询好感度排行/画像，或由主人调整好感度"},
 			{Action: "poke", Tool: dianaPokeToolName, Summary: "戳一戳群友或私聊对象"},
