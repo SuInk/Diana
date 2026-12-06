@@ -94,10 +94,15 @@ func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string
 
 // chatGatewayStickerCatalogPrompt 是极简主聊天的贴纸目录：短 ID 写进正文的 <sticker> 标签。
 func (r *Runtime) chatGatewayStickerCatalogPrompt(event MessageEvent, cfg BotConfig) string {
-	return stickerCatalogSection("想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，发之前会把搜到的候选和画面给你挑；不要编造目录外的短 ID：", r.stickerCatalogEntries(event, cfg))
+	entries := r.stickerCatalogEntries(event, cfg)
+	if entries == "" {
+		return ""
+	}
+	// 主聊天的尾部各段用 XML 标签分隔，续接按标签名去重（见 append_context.go 的 blockTitle）。
+	return "<sticker_catalog>\n想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，发之前会把搜到的候选和画面给你挑；不要编造目录外的短 ID：\n" + entries + "\n</sticker_catalog>"
 }
 
-// stickerCatalogSection 给目录条目套上标题和用法说明；标题固定为【可用贴纸目录】，续接按它去重。
+// stickerCatalogSection 给完整 Agent 路径的目录条目套上标题和用法说明；标题固定为【可用贴纸目录】，续接按它去重。
 func stickerCatalogSection(usage, entries string) string {
 	if entries == "" {
 		return ""
@@ -105,7 +110,7 @@ func stickerCatalogSection(usage, entries string) string {
 	return "【可用贴纸目录】" + usage + "\n" + entries
 }
 
-// stickerCatalogEntries 按会话冻结一份精简的可用贴纸目录条目（放进尾部按【可用贴纸目录】标题去重，
+// stickerCatalogEntries 按会话冻结一份精简的可用贴纸目录条目（放进尾部，续接按段标题去重，
 // 6 小时不变以保前缀缓存且刷新时不触发 head_changed）。主模型直接看得到情绪与短 ID，
 // 填 st_xxxxxxxx 即可零延迟精准发图。
 func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) string {

@@ -78,8 +78,10 @@ func (r *Runtime) ResidentContextForGroup(ctx context.Context, profileID, groupI
 	persona := strings.TrimSpace(cfg.personaPrompt())
 	head, _ := r.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
 	// 规则那块是 head 去掉人设之后剩下的部分：同一段文字不能在两块里各算
-	// 一次，否则合计会把它算两遍。
-	rules := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(head), persona))
+	// 一次，否则合计会把它算两遍。head 里人设包在 <persona> 里，连标签一起去掉。
+	var personaSection strings.Builder
+	wrapXMLSection(&personaSection, "persona", persona)
+	rules := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(head), personaSection.String()))
 
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockPersona, Label: "人设", Content: persona,

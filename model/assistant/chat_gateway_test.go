@@ -665,8 +665,8 @@ func TestChatGatewayCleanContextFormats(t *testing.T) {
 	cfg.OwnerID = "10001"
 	ownerEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10001"}
 	hint := chatGatewayOwnerHint(cfg, ownerEvent, nil)
-	if hint != "【Owner】user_id=10001" {
-		t.Fatalf("chatGatewayOwnerHint = %q, want %q", hint, "【Owner】user_id=10001")
+	if hint != "<owner>\nuser_id=10001\n</owner>" {
+		t.Fatalf("chatGatewayOwnerHint = %q, want %q", hint, "<owner>\nuser_id=10001\n</owner>")
 	}
 	strangerEvent := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10009"}
 	if got := chatGatewayOwnerHint(cfg, strangerEvent, nil); got != "" {

@@ -56,9 +56,10 @@ var (
 		dianaMentionMarkerPrefix + identityAlias("user") + "xxx" + dianaMarkerIDSuffix + " 这类标记；本地代理会在执行工具或发送消息前自动恢复真实标识。" +
 		"别名就代表真实号码：用户问群号、QQ 号时，直接在回复里写出对应别名，发出去就是真实号码，不要说获取不到；" +
 		"工具需要当前群或某个人时，照抄 " + identityAlias("group") + "、" + identityAlias("user") + " 这类别名填进参数。"
-	llmIdentityPrivacyCompactNotice = "ID proxy: bot/user/group/message IDs use opaque aliases (" +
+	// 精简版只在极简主聊天和插话路由里用，那里各段用 XML 标签分隔。
+	llmIdentityPrivacyCompactNotice = "<id_proxy>\nID proxy: bot/user/group/message IDs use opaque aliases (" +
 		identityAlias("bot") + "/" + identityAlias("user") + "/" + identityAlias("group") + "/" + identityAlias("message") +
-		"*); copy them verbatim in replies (including <reply id=\"" + identityAlias("message") + "xxx\"/>) and tool args (restored locally)."
+		"*); copy them verbatim in replies (including <reply id=\"" + identityAlias("message") + "xxx\"/>) and tool args (restored locally).\n</id_proxy>"
 )
 
 var promptIdentityPrivacySpec = registerPrompt(PromptSpec{

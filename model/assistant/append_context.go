@@ -29,7 +29,7 @@ import (
 //
 // 续接时只追加对话和变了的东西：
 //   - 新群消息和当前消息照发；
-//   - 尾部每一段（以「【标题】」开头）和上文里同一标题最近的那一版比，一样就不发。
+//   - 尾部每一段（以「【标题】」开头，或整行 <tag> 起、</tag> 止）和上文里同一标题最近的那一版比，一样就不发。
 //     对话对象、本轮路由说明这类状态段在切换时会补上，连着几轮一样就不重复；
 //   - 长期记忆按条，只发上文里还没有的；同一发言者的画像不重发；
 //   - 可提及成员候选不发：按最近发言排序、几乎每轮都变，同样的 ID 历史行里都有。
@@ -128,13 +128,31 @@ const appendContextMemoryTitle = "【关系、权限与分层长期记忆"
 // appendContextMentionTitle 是可提及成员候选，见 replyMentionPrompt。
 const appendContextMentionTitle = "【可提及成员候选】"
 
-// blockTitle 取段开头的「【…】」作为同一段的标识；不以「【」开头的段没有标题。
+// blockTitle 取段开头的「【…】」或整行的 <tag> 作为同一段的标识；都不是的段没有标题。
 func blockTitle(block string) string {
+	if strings.HasPrefix(block, "<") {
+		firstLine, _, _ := strings.Cut(block, "\n")
+		if contextSectionOpenTag(firstLine) != "" {
+			return firstLine
+		}
+		return ""
+	}
 	if !strings.HasPrefix(block, "【") {
 		return ""
 	}
 	if end := strings.Index(block, "】"); end > 0 {
 		return block[:end+len("】")]
+	}
+	return ""
+}
+
+// contextSectionTagPattern 认独占一行的段开头标签，如极简主聊天尾部的 <sticker_catalog>。
+var contextSectionTagPattern = regexp.MustCompile(`^<([a-z][a-z0-9_]*)>$`)
+
+// contextSectionOpenTag 返回整行开头标签的名字，不是就返回空串。
+func contextSectionOpenTag(line string) string {
+	if match := contextSectionTagPattern.FindStringSubmatch(line); match != nil {
+		return match[1]
 	}
 	return ""
 }
@@ -160,18 +178,32 @@ func memoryItemLineFor(block string) func(string) bool {
 	return isMemoryItemLine
 }
 
-// splitContextBlocks 按以「【」开头的行把一条消息切成段，原样拼回去和原文相同。
+// splitContextBlocks 按以「【」开头的行、或独占一行的 <tag> 到对应 </tag> 把一条消息切成段，
+// 原样拼回去和原文相同。标签段内部不再按「【」切。
 func splitContextBlocks(content string) []string {
 	var blocks []string
 	var current []string
+	open := ""
 	for _, line := range strings.Split(content, "\n") {
-		if strings.HasPrefix(line, "【") && len(current) > 0 {
+		if open == "" {
+			tag := contextSectionOpenTag(line)
+			if (tag != "" || strings.HasPrefix(line, "【")) && len(current) > 0 {
+				blocks = append(blocks, strings.Join(current, "\n"))
+				current = nil
+			}
+			open = tag
+		}
+		current = append(current, line)
+		if open != "" && line == "</"+open+">" {
+			open = ""
 			blocks = append(blocks, strings.Join(current, "\n"))
 			current = nil
 		}
-		current = append(current, line)
 	}
-	return append(blocks, strings.Join(current, "\n"))
+	if len(current) > 0 || len(blocks) == 0 {
+		blocks = append(blocks, strings.Join(current, "\n"))
+	}
+	return blocks
 }
 
 // memoryBlockParts 把记忆块拆成块头（标题、当前发言者、画像这些非条目行）和条目。

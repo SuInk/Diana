@@ -632,7 +632,7 @@ run:
 					messages = append(messages, llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, ToolError: toolErr})
 				}
 				if guidance := parallelReadGuidance(reads, steps, r.remainingToolCalls(toolCalls)); guidance != "" {
-					messages = append(messages, llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: guidance})
+					messages = append(messages, researchGuidanceMessage(guidance))
 				}
 				executedTools = append(executedTools, messages[exchangeStart:]...)
 				continue
@@ -1160,7 +1160,7 @@ run:
 		}
 		for _, index := range callOrder {
 			if guidance := results[index].guidance; guidance != "" {
-				messages = append(messages, llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: guidance})
+				messages = append(messages, researchGuidanceMessage(guidance))
 			}
 		}
 		executedTools = append(executedTools, messages[exchangeStart:]...)

@@ -61,10 +61,11 @@ func newReplyRunHooks(expertAvailable bool) agent.RunHooks {
 			if err != nil {
 				return req, err
 			}
-			content := "【本轮工具执行状态，由运行时生成】\n" + string(data)
+			content := "<tool_status>\n本轮工具执行状态，由运行时生成：\n" + string(data)
 			if expertAvailable && consecutiveFailures >= 2 {
 				content += "\n（提示：工具已连续失败，若问题复杂或排障卡住，可把报错和精简后的关键代码/线索交给 subtask 的 mode=expert 协助定位）"
 			}
+			content += "\n</tool_status>"
 			note := llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: content}
 			messages := make([]llm.Message, 0, len(req.Messages)+1)
 			messages = append(messages, req.Messages...)
@@ -77,4 +78,4 @@ func newReplyRunHooks(expertAvailable bool) agent.RunHooks {
 
 // toolExecutionStatusRule 说明「本轮工具执行状态」怎么读，逐字不变，放在稳定头部；
 // 只有本轮真正调用过工具后，运行时才把最新回执 JSON 附在当轮请求最末尾，不写进历史前缀。
-const toolExecutionStatusRule = "「本轮工具执行状态」在调过工具后附在末尾：success 仍须核对范围，failed/not_executed 不算成功；未出现时表示本轮未调工具，不得声称已查或已完成。"
+const toolExecutionStatusRule = "<tool_status>（本轮工具执行状态）在调过工具后附在末尾：success 仍须核对范围，failed/not_executed 不算成功；未出现时表示本轮未调工具，不得声称已查或已完成。"
