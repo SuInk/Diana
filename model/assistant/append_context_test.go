@@ -471,6 +471,72 @@ func TestSplitContextBlocksRoundTrips(t *testing.T) {
 	}
 }
 
+// 极简主聊天的尾部各段用独占一行的 <tag>…</tag> 分隔：标签段整块成段、内部不按「【」切，
+// 后面跟着的段照常切开，拼回去和原文相同。
+func TestSplitContextBlocksKeepsTaggedSections(t *testing.T) {
+	content := "<claim_check>\n先调工具\n【不是标题】正文里的方括号\n</claim_check>\n散句\n<owner>\nuser_id=1\n</owner>\n【甲】一"
+	blocks := splitContextBlocks(content)
+	if strings.Join(blocks, "\n") != content {
+		t.Fatalf("blocks do not round-trip: %q", blocks)
+	}
+	want := []string{"<claim_check>", "", "<owner>", "【甲】"}
+	if len(blocks) != len(want) {
+		t.Fatalf("blocks = %q", blocks)
+	}
+	for index, title := range want {
+		if got := blockTitle(blocks[index]); got != title {
+			t.Fatalf("block %d title = %q, want %q (%q)", index, got, title, blocks[index])
+		}
+	}
+}
+
+// 标签段和【】段一样按标题去重：没变的不重发，变了只补那一段，前缀只追加不改写。
+func TestAppendContextSendsTaggedTailOnlyWhenChanged(t *testing.T) {
+	tail := func(catalog string) string {
+		return "<claim_check>\n先调工具再说已设好\n</claim_check>\n<sticker_catalog>\n想配表情包时挑一张：\n" + catalog + "\n</sticker_catalog>\n<owner>\nuser_id=1\n</owner>"
+	}
+	turn := func(catalog, current string) []llm.Message {
+		return []llm.Message{
+			{Role: llm.RoleSystem, Content: "<persona>\n人设头部\n</persona>"},
+			{Role: llm.RoleUser, Content: "[历史 10:00] 甲: 早", CacheBreakpoint: true},
+			{Role: llm.RoleSystem, Content: tail(catalog)},
+			{Role: llm.RoleUser, Content: current},
+		}
+	}
+	appended := func(continuation *agent.Continuation) string {
+		if continuation == nil {
+			t.Fatal("expected a continuation")
+		}
+		var parts []string
+		for _, message := range continuation.Append {
+			parts = append(parts, message.Content)
+		}
+		return strings.Join(parts, "|")
+	}
+	log := appendTestLog(t, turn("- st_aaaaaaaa: 笑", "甲: 在吗"), "在的")
+	log.overhead = 1 << 20
+
+	joined := appended(continueFrom(log, turn("- st_aaaaaaaa: 笑", "甲: 吃了吗")))
+	if !strings.HasSuffix(joined, "甲: 吃了吗") {
+		t.Fatalf("current message missing: %q", joined)
+	}
+	for _, unwanted := range []string{"<claim_check>", "<sticker_catalog>", "<owner>"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("%q was already sent: %q", unwanted, joined)
+		}
+	}
+
+	joined = appended(continueFrom(log, turn("- st_bbbbbbbb: 哭", "甲: 刷新了")))
+	if !strings.Contains(joined, "<sticker_catalog>\n想配表情包时挑一张：\n- st_bbbbbbbb: 哭\n</sticker_catalog>") {
+		t.Fatalf("changed catalog not re-sent as a whole: %q", joined)
+	}
+	for _, unwanted := range []string{"<claim_check>", "<owner>"} {
+		if strings.Contains(joined, unwanted) {
+			t.Fatalf("unchanged %q re-sent: %q", unwanted, joined)
+		}
+	}
+}
+
 // 中间一轮失败不清空记录：下一轮接着上一次成功的请求续，不用整段重新组装。
 func TestReplyTurnContinuesFromLastSuccessAfterFailure(t *testing.T) {
 	channel := &recordingChannel{}

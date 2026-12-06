@@ -6,6 +6,8 @@ package agent
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 // Source stages describe retrieval, not factual support. A read page can still
@@ -73,7 +75,12 @@ func researchObservationGuidance(tool, rawOutput string, remaining int) string {
 	if remaining == 0 {
 		return guidance + " 工具预算已耗尽，按已有证据回答，明确仍未确认的部分，不要承诺继续查询。"
 	}
-	return guidance + " 保留来源的产品名称和范围限定；‘尚未提供’不能改写成‘正在分批提供’，某子产品可用也不能扩写为全部渠道可用。需要核对时直接调用工具；信息足够时用 send 回复。"
+	return guidance + " 保留来源的产品名称和范围限定；‘尚未提供’不能改写成‘正在分批提供’，某子产品可用也不能扩写为全部渠道可用。需要核对时直接调用工具；信息足够时就回复。"
+}
+
+// researchGuidanceMessage 把检索提示和调研进度包进 <research_guidance>，跟前后的工具结果分开。
+func researchGuidanceMessage(guidance string) llm.Message {
+	return llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, Content: "<research_guidance>\n" + guidance + "\n</research_guidance>"}
 }
 
 // browserPagesSourceStage 取一批页面里读得最完整的一页，批量里有页面打不开不影响其他页。

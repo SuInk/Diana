@@ -49,16 +49,18 @@ func chatGatewayActive(ctx context.Context) bool {
 // 与精简聊天/工具委派规则；tail 只放确实随本轮变化的轻量化场景补充和精简贴纸目录，
 // 不注入大段工具手册或全量表情包库。
 func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginResponses []PluginResponse, cfg BotConfig, relationship RelationshipPolicy) (string, string) {
+	// 各段用 XML 标签分隔：人设是主人写的 Markdown，紧跟着 Name 和 <rules>，不包起来
+	// 模型分不清人设在哪结束。人设原文一字不动。
 	var head strings.Builder
-	head.WriteString(cfg.personaPrompt())
+	wrapXMLSection(&head, "persona", cfg.personaPrompt())
 	name := strings.TrimSpace(cfg.Name)
 	aliases := quotedPromptItems(cfg.GroupTriggers)
 	if name != "" && aliases != "" {
-		appendPromptSection(&head, fmt.Sprintf("Name: %q (aliases: %s; treat as yourself in context).", name, aliases))
+		wrapXMLSection(&head, "identity", fmt.Sprintf("Name: %q (aliases: %s; treat as yourself in context).", name, aliases))
 	} else if name != "" {
-		appendPromptSection(&head, fmt.Sprintf("Name: %q.", name))
+		wrapXMLSection(&head, "identity", fmt.Sprintf("Name: %q.", name))
 	} else if aliases != "" {
-		appendPromptSection(&head, fmt.Sprintf("Aliases: %s (treat as yourself in context).", aliases))
+		wrapXMLSection(&head, "identity", fmt.Sprintf("Aliases: %s (treat as yourself in context).", aliases))
 	}
 
 	var rules strings.Builder
@@ -116,8 +118,8 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	appendPromptSection(&head, rules.String())
 
 	var tail strings.Builder
-	appendPromptSection(&tail, chatGatewayClaimReminder)
-	// 目录 6 小时刷新一次，放尾部（不进 head），续接按【可用贴纸目录】标题去重。
+	wrapXMLSection(&tail, "claim_check", chatGatewayClaimReminder)
+	// 目录 6 小时刷新一次，放尾部（不进 head），续接按 <sticker_catalog> 标签去重。
 	appendPromptSection(&tail, r.chatGatewayStickerCatalogPrompt(event, cfg))
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
@@ -139,22 +141,22 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 		appendPromptSection(&voiceCallBlock, cfg.prompt(promptVoiceCallSpec))
 	}
 	if voiceText := strings.TrimSpace(voiceCallBlock.String()); voiceText != "" {
-		appendPromptSection(&tail, "【Voice Mode】\n"+voiceText)
+		wrapXMLSection(&tail, "voice_mode", voiceText)
 	}
 	return strings.TrimSpace(head.String()), strings.TrimSpace(tail.String())
 }
 
 // chatGatewayOwnerHint 在极简聊天模式下仅在主人出场时补极短一行英文账号识别，
-// 保留【】标题以沿用 append_context 按段去重。
+// 包成 <owner> 段，append_context 按标签名去重。
 func chatGatewayOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent) string {
 	owner := strings.TrimSpace(cfg.OwnerID)
 	if owner == "" || !ownerAppears(cfg, owner, append([]MessageEvent{event}, history...)) {
 		return ""
 	}
 	if handle := TelegramOwnerUsername(owner); handle != "" && cfg.Platform == PlatformTelegram {
-		return "【Owner】Telegram @" + handle
+		return "<owner>\nTelegram @" + handle + "\n</owner>"
 	}
-	return "【Owner】user_id=" + owner
+	return "<owner>\nuser_id=" + owner + "\n</owner>"
 }
 
 // chatGatewayCurrentMessageText 为极简聊天模式生成去工单化的当前消息行，

@@ -46,7 +46,7 @@ func TestLiveParentheticalAsideReplay(t *testing.T) {
 	if last >= 0 && req.Messages[last].Role == llm.RoleUser {
 		last--
 	}
-	if last < 0 || !strings.HasPrefix(req.Messages[last].Content, "【本轮工具执行状态，由运行时生成】") {
+	if last < 0 || !strings.HasPrefix(req.Messages[last].Content, "<tool_status>\n") {
 		t.Fatal("expected the current execution-status note at the end of this fixture")
 	}
 	req.Messages = append(req.Messages[:last], req.Messages[last+1:]...)

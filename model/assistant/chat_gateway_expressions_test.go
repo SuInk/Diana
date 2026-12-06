@@ -117,10 +117,10 @@ func TestChatGatewayTailCarriesStickerCatalog(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	rt.SetMessageHistoryStore(store)
 	head, tail := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	if strings.Contains(head, stickerShortID(hash)) || strings.Contains(head, "【可用贴纸目录】想配") {
+	if strings.Contains(head, stickerShortID(hash)) || strings.Contains(head, "<sticker_catalog>\n") {
 		t.Fatalf("贴纸目录不该进 head：%q", head)
 	}
-	if !strings.Contains(tail, "【可用贴纸目录】") || !strings.Contains(tail, stickerShortID(hash)) || !strings.Contains(tail, "<sticker>短ID</sticker>") {
+	if !strings.Contains(tail, "<sticker_catalog>\n") || !strings.Contains(tail, "\n</sticker_catalog>") || !strings.Contains(tail, stickerShortID(hash)) || !strings.Contains(tail, "<sticker>短ID</sticker>") {
 		t.Fatalf("tail 缺少按内联标签写法的贴纸目录：%q", tail)
 	}
 	if strings.Contains(tail, "send.sticker") {

@@ -137,8 +137,8 @@ func (r *Runtime) chatGatewayExpressionRules(event MessageEvent) []string {
 		if _, _, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event); enabled {
 			// 旧写法「rather than emoji…Skip it when nothing fits」偏劝退，又没有目录可挑：
 			// 生产 2026-12-06 主回复 111 次只写了 1 次 <sticker>（12/02 前每天二三十张）。
-			// 改成像群友一样主动用，并指向尾部的【可用贴纸目录】。
-			rules = append(rules, "Use meme stickers the way a regular group member does: in casual chat, often react with one (laughing, shocked, speechless, aww, smug when praised, comforting someone), and when words add nothing a sticker alone can be the whole reply. Write <sticker>st_ID</sticker> with an ID from 【可用贴纸目录】, or <sticker>2-6 space-separated keywords</sticker> when none there fits; at most one per turn, and it never replaces an answer someone is waiting for. Put it first to send it before your text (your reaction to them), last to send it after (closing your own point). Leave it out of serious, technical or long explanatory answers, and never explain it.")
+			// 改成像群友一样主动用，并指向尾部的 <sticker_catalog>。
+			rules = append(rules, "Use meme stickers the way a regular group member does: in casual chat, often react with one (laughing, shocked, speechless, aww, smug when praised, comforting someone), and when words add nothing a sticker alone can be the whole reply. Write <sticker>st_ID</sticker> with an ID from <sticker_catalog>, or <sticker>2-6 space-separated keywords</sticker> when none there fits; at most one per turn, and it never replaces an answer someone is waiting for. Put it first to send it before your text (your reaction to them), last to send it after (closing your own point). Leave it out of serious, technical or long explanatory answers, and never explain it.")
 		}
 	}
 	platform := ""
