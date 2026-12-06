@@ -371,3 +371,36 @@ func TestResolverForwardFallbackIsLogged(t *testing.T) {
 		t.Fatalf("fallback log = %#v", fallback)
 	}
 }
+
+// 解析结果带的 .md 文件在卡片之后发出；整条事件重跑时卡片和文件都不重发。
+func TestResolverFilesFollowCardAndAreNotResentOnReplay(t *testing.T) {
+	channel := resolverForwardChannel()
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+	runtime.SetInboundEventStore(&memoryInboundEventStore{})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001", MessageID: "m-zhihu-1", SelfID: "42"}
+	resp := PluginResponse{
+		Handled:              true,
+		Reply:                "[知乎回答] 标题\n全文见文件 标题.md",
+		Forward:              true,
+		ForwardMessages:      []OutgoingMessage{{Text: "[知乎回答] 标题\n全文见文件 标题.md"}},
+		ResolverResourceKeys: []string{"zhihu:answer:1"},
+		Files:                []resolverFile{{Name: "标题.md", Data: []byte("# 标题\n")}},
+	}
+	if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-zhihu"), event, resp); err != nil {
+		t.Fatal(err)
+	}
+	if countRecordingCalls(channel, "send_group_forward_msg") != 1 || countRecordingCalls(channel, "upload_group_file") != 1 {
+		t.Fatalf("calls = %#v", channel.calls)
+	}
+	for _, call := range channel.calls {
+		if call.action == "upload_group_file" && call.params["name"] != "标题.md" {
+			t.Fatalf("upload params = %#v", call.params)
+		}
+	}
+	if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-zhihu"), event, resp); err != nil {
+		t.Fatal(err)
+	}
+	if countRecordingCalls(channel, "send_group_forward_msg") != 1 || countRecordingCalls(channel, "upload_group_file") != 1 {
+		t.Fatalf("replay resent: forward=%d upload=%d", countRecordingCalls(channel, "send_group_forward_msg"), countRecordingCalls(channel, "upload_group_file"))
+	}
+}

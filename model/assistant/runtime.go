@@ -5,6 +5,8 @@ package assistant
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -5151,8 +5153,35 @@ func (r *Runtime) tryReplyWithResolverOnly(ctx context.Context, event MessageEve
 	return reply, true, nil
 }
 
-// deliverResolverResponse 按插件声明的形式投递解析结果。
+// deliverResolverResponse 按插件声明的形式投递解析结果，再把附带的文件逐个发出。
 func (r *Runtime) deliverResolverResponse(ctx context.Context, event MessageEvent, resp PluginResponse) (string, error) {
+	reply, err := r.deliverResolverMessages(ctx, event, resp)
+	if err != nil {
+		return "", err
+	}
+	r.deliverResolverFiles(ctx, event, resp.Files)
+	return reply, nil
+}
+
+// deliverResolverFiles 在解析卡片之后发文件附件。卡片已经发出，文件发送失败只记日志，
+// 不让整轮投递报错重试；台账按文件内容去重，重放时不会重复上传。
+func (r *Runtime) deliverResolverFiles(ctx context.Context, event MessageEvent, files []resolverFile) {
+	for _, file := range files {
+		digest := sha256.Sum256(file.Data)
+		stepKey, _, delivered := r.claimOutboundStep(ctx, fingerprintOf("resolver-file", string(event.Kind), event.GroupID, event.UserID, file.Name, hex.EncodeToString(digest[:])))
+		if delivered {
+			continue
+		}
+		if err := r.sendFileAttachment(withoutOutboundStepLedger(ctx), event, file.Name, file.Data); err != nil {
+			log.Printf("diana resolver file send failed: name=%s err=%v", file.Name, err)
+			continue
+		}
+		r.recordOutboundStep(ctx, stepKey, "")
+	}
+}
+
+// deliverResolverMessages 按插件声明的形式（合并转发或普通消息）投递解析卡片。
+func (r *Runtime) deliverResolverMessages(ctx context.Context, event MessageEvent, resp PluginResponse) (string, error) {
 	reply := resolverVisibleReply(resp)
 	if resp.Forward && len(resp.ForwardMessages) > 0 {
 		if err := r.sendForwardPluginResponse(ctx, event, resp, r.effectiveConfigForEvent(event)); err != nil {

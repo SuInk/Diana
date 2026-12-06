@@ -79,6 +79,10 @@ func (r *Runtime) builtInBrowserRenderer(event MessageEvent) *BuiltInBrowserRend
 				if isGitHubURL(rawURL) {
 					return downloadMedia || fetchTitle
 				}
+				if isZhihuContentURL(rawURL) {
+					// 知乎只有配了 Cookie 才由链接解析读正文；没配时网页读取照旧尝试。
+					return (downloadMedia || fetchTitle) && strings.TrimSpace(resolverSettings.String(resolverSettingZhihuCookie, "")) != ""
+				}
 				return downloadMedia && isKnownResolverPlatformURL(rawURL)
 			}
 		}

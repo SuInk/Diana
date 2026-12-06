@@ -3,7 +3,7 @@ import test from "node:test";
 import { mergeResolverDemoSettings, resolverDemoManifest, resolverDemoTestResponse } from "./resolver-demo.ts";
 import { resolverCheckLabel } from "../lib/resolver-credentials.ts";
 
-const keys = ["bili_sessdata", "douyin_cookie", "xhs_cookie", "ytdlp_cookies_path"];
+const keys = ["bili_sessdata", "douyin_cookie", "xhs_cookie", "zhihu_cookie", "ytdlp_cookies_path"];
 async function checks(saved = {}, payload = {}, selected = []) {
   const response = await resolverDemoTestResponse(saved, payload, selected);
   assert.equal(response.status, 200);
@@ -13,7 +13,7 @@ async function checks(saved = {}, payload = {}, selected = []) {
 test("resolver demo exposes the complete real settings schema for its settings deep link", () => {
   assert.equal(resolverDemoManifest.id, "official.nonebot-plugin-resolver-go");
   const settings = new Map(resolverDemoManifest.settings.map(spec => [spec.key, spec]));
-  assert.equal(settings.size, 26);
+  assert.equal(settings.size, 27);
   assert.equal(settings.size, resolverDemoManifest.settings.length);
   assert.deepEqual([...settings.keys()], [
     "ask_agent", "translate", "follow_up_comment", "follow_up_prompt", "download_media", "merged_forward", "max_video_mb",
@@ -28,7 +28,7 @@ test("resolver demo exposes the complete real settings schema for its settings d
   assert.ok(settings.get("enabled_platforms").options.some(option => option.value === "github"));
   assert.equal(settings.get("merged_forward").default, true);
   assert.deepEqual(settings.get("enabled_platforms").options, settings.get("platform_level_rules").options);
-  assert.deepEqual(resolverDemoManifest.settings.filter(spec => spec.secret).map(spec => spec.key), keys.slice(0, 3));
+  assert.deepEqual(resolverDemoManifest.settings.filter(spec => spec.secret).map(spec => spec.key), keys.slice(0, 4));
   assert.equal(settings.get("translate").default, false);
   assert.equal(settings.get("follow_up_prompt").type, "text");
   assert.equal(settings.get("follow_up_prompt").default, "");
@@ -37,7 +37,7 @@ test("resolver demo exposes the complete real settings schema for its settings d
   assert.equal(settings.get("timeout_seconds").max, 120);
 });
 
-test("missing credentials stay unconfigured and omitted filter returns all four", async () => {
+test("missing credentials stay unconfigured and omitted filter returns every credential", async () => {
   const result = await checks();
   assert.deepEqual(result.map(check => check.key), keys);
   for (const check of result) {
@@ -65,7 +65,7 @@ test("test merges saved plus drafts, blank secrets retain saved, and clears win 
   const saved = { bili_sessdata: "demo-valid:fast", douyin_cookie: "demo-invalid:fast", ytdlp_cookies_path: "demo-valid:fast", max_links: 7 };
   const before = structuredClone(saved);
   const result = await checks(saved, { settings: { bili_sessdata: " \n", douyin_cookie: "demo-valid:fast", xhs_cookie: "demo-invalid:fast", ytdlp_cookies_path: "" }, clear_secrets: [" xhs_cookie "] });
-  assert.deepEqual(result.map(check => check.state), ["valid", "valid", "unconfigured", "unconfigured"]);
+  assert.deepEqual(result.map(check => check.state), ["valid", "valid", "unconfigured", "unconfigured", "unconfigured"]);
   assert.deepEqual(saved, before);
   assert.deepEqual((await checks(saved, {}, ["douyin_cookie"]))[0].state, "invalid");
   assert.deepEqual(mergeResolverDemoSettings(saved, { settings: {} }, "test"), saved);

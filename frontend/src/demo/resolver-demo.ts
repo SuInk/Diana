@@ -9,7 +9,7 @@ const platformOptions = [
   { value: "youtube", label: "YouTube（可下载媒体）" },
   { value: "x", label: "X / Twitter（可下载媒体）" },
   { value: "xiaohongshu", label: "小红书（可下载媒体）" },
-  { value: "zhihu", label: "知乎（仅标题）" },
+  { value: "zhihu", label: "知乎（解析正文）" },
   { value: "weibo", label: "微博（可下载媒体）" },
   { value: "douyin", label: "抖音（可下载媒体）" },
   { value: "heybox", label: "小黑盒（可下载媒体）" },
@@ -17,8 +17,8 @@ const platformOptions = [
 ];
 
 export const resolverDemoManifest: PluginManifest & { can_ask_agent: boolean } = {
-  id: "official.nonebot-plugin-resolver-go", name: "链接解析", version: "0.3.17",
-  description: "官方内置 Go 社交媒体解析器，可提取并发送 B 站、YouTube、X、小红书、抖音、微博和小黑盒的图片或视频，展开 X 站内长文正文，并读取 GitHub 仓库、Issue 和 PR 的正文摘要，并解析微博和小黑盒帖子的图文与视频。",
+  id: "official.nonebot-plugin-resolver-go", name: "链接解析", version: "0.3.18",
+  description: "官方内置 Go 社交媒体解析器，可提取并发送 B 站、YouTube、X、小红书、抖音、微博和小黑盒的图片或视频，展开 X 站内长文正文，并读取 GitHub 仓库、Issue 和 PR 的正文摘要，并解析微博和小黑盒帖子的图文与视频；配置知乎 Cookie 后可读取知乎回答、问题、专栏文章和想法，正文过长时排版成 Markdown 文件发出。",
   official: true, built_in: true, default_disabled: true, can_ask_agent: true,
   permissions: ["network:http", "message:read", "message:write", "filesystem:temp", "process:media"],
   settings: [
@@ -45,6 +45,7 @@ export const resolverDemoManifest: PluginManifest & { can_ask_agent: boolean } =
     { key: "bili_sessdata", label: "B 站 SESSDATA", description: "所有机器人共用的 B 站 SESSDATA，只填值。已配置时留空沿用，点击清除后保存才删除。", type: "string", default: "", secret: true },
     { key: "douyin_cookie", label: "抖音 Cookie", description: "所有机器人共用的抖音 Cookie。已配置时留空沿用，点击清除后保存才删除；不配置时无法解析需要登录的内容。", type: "string", default: "", secret: true },
     { key: "xhs_cookie", label: "小红书 Cookie", description: "所有机器人共用的小红书 Cookie。已配置时留空沿用，点击清除后保存才删除；不配置时无法解析需要登录的内容。", type: "string", default: "", secret: true },
+    { key: "zhihu_cookie", label: "知乎 Cookie", description: "所有机器人共用的知乎 Cookie，需要包含 z_c0 和 d_c0。已配置时留空沿用，点击清除后保存才删除；知乎不登录读不到正文，不配置时只能按普通网页抓取。", type: "string", default: "", secret: true },
     { key: "ytdlp_cookies_path", label: "yt-dlp Cookie 文件路径", description: "共享的 Netscape 格式 Cookie 文件路径。检测只检查文件可读性与格式，不代表已登录。", type: "string", default: "" },
     { key: "proxy_url", label: "解析代理", description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890。", type: "string", default: "" },
     { key: "ytdlp_cookies_from_browser", label: "yt-dlp 浏览器凭据来源", description: "所有机器人共用的 yt-dlp 浏览器名称或配置档；留空不读取浏览器 Cookie。", type: "string", default: "" }
@@ -55,6 +56,7 @@ const credentials = [
   { key: "bili_sessdata", label: "B 站 SESSDATA" },
   { key: "douyin_cookie", label: "抖音 Cookie" },
   { key: "xhs_cookie", label: "小红书 Cookie" },
+  { key: "zhihu_cookie", label: "知乎 Cookie" },
   { key: "ytdlp_cookies_path", label: "yt-dlp Cookie 文件" }
 ];
 const secretKeys = resolverDemoManifest.settings!.filter(spec => spec.secret).map(spec => spec.key);

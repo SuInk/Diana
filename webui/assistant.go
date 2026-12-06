@@ -1424,7 +1424,7 @@ func (h *BotHandler) testResolverCredentials(c *gin.Context) {
 	credentialKey := ""
 	if keys, supplied := c.Request.URL.Query()["credential_key"]; supplied {
 		if len(keys) != 1 || !assistant.IsResolverCredentialKey(keys[0]) {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "credential_key 必须是 bili_sessdata、douyin_cookie、xhs_cookie 或 ytdlp_cookies_path"})
+			c.JSON(http.StatusBadRequest, gin.H{"error": "credential_key 必须是 bili_sessdata、douyin_cookie、xhs_cookie、zhihu_cookie 或 ytdlp_cookies_path"})
 			return
 		}
 		credentialKey = keys[0]
