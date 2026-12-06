@@ -2160,7 +2160,7 @@ export function saveAgentResidencyList(profile: string, ids: string[] | null): P
 
 // 机器人设置「每轮带什么」的柱形图：各会话上一轮主回复第一步实际请求平均成一次的构成。
 export interface ReplyContextSegment { name: string; kind: "prefix" | "history" | "changing"; tokens: number; /** 这一轮新发的部分：和同一会话上一轮请求开头相同的不算。 */ new_tokens: number }
-export interface ReplyContextBreakdown { sessions: number; saved_at?: string; total_tokens: number; new_tokens: number; input_tokens?: number; cached_tokens?: number; segments: ReplyContextSegment[]; context_window: number }
+export interface ReplyContextBreakdown { sessions: number; /** 上一轮开头就变了、整份重发的会话数，不计入 new_tokens 的平均。 */ rebuilt_sessions?: number; saved_at?: string; total_tokens: number; new_tokens: number; input_tokens?: number; cached_tokens?: number; segments: ReplyContextSegment[]; context_window: number }
 
 export function getReplyContext(profile: string): Promise<{breakdown?: ReplyContextBreakdown}> {
   return requestJSON(`/api/assistant/reply-context?${new URLSearchParams({profile}).toString()}`);

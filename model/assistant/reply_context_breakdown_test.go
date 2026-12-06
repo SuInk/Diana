@@ -95,6 +95,71 @@ func TestReplyContextOverviewAveragesRecentSessionsOfOneProfile(t *testing.T) {
 	}
 }
 
+// 只追加上下文里往轮的当前消息和机器人回复算聊天历史，头部之后没标题的 system 消息
+// 单列「尾部与运行时提示」，都不再落进「其他段落」。
+func TestReplyContextBlockClassifiesAppendedTurns(t *testing.T) {
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "人设和规则"},
+		{Role: llm.RoleSystem, Content: "Runner 协议"},
+		{Role: llm.RoleUser, Content: "[12-06 18:20:00 #m_1] 小红（u_1）: 早"},
+		{Role: llm.RoleUser, Content: "[2026-12-06 18:30:03（UTC+08:00） 星期日 #m_2] 小明（u_2）: 在吗"},
+		{Role: llm.RoleAssistant, Content: "在呀"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "call_1", Name: "search"}}},
+		{Role: llm.RoleTool, ToolCallID: "call_1", Content: "结果"},
+		{Role: llm.RoleSystem, Content: "说「已设好」之前，本轮必须有工具结果确认。\n【可用贴纸目录】……"},
+		{Role: llm.RoleSystem, Content: "<sticker_catalog>\n- st_1: 笑\n</sticker_catalog>"},
+		{Role: llm.RoleSystem, Content: "【Owner】user_id=u_1"},
+		{Role: llm.RoleUser, Content: "[2026-12-06 18:40:36（UTC+08:00） 星期日 #m_3] 小明（u_2）: 几点了"},
+	}
+	want := []string{
+		"头部（人设、规则）", "Runner 系统提示", replyContextHistoryName, replyContextHistoryName, replyContextHistoryName,
+		"工具调用与结果", "工具调用与结果", replyContextTailName, replyContextTailName, "【Owner】", replyContextCurrentName,
+	}
+	headEnd := leadingSystemMessages(messages)
+	for index, message := range messages {
+		if name, _ := replyContextBlock(index, len(messages)-1, message, headEnd); name != want[index] {
+			t.Fatalf("message %d (%q) = %s, want %s", index, message.Content, name, want[index])
+		}
+	}
+}
+
+// 开头就变了的会话整份算新发，不摊进本轮新发的平均：续接会话的头部仍是 0。
+func TestReplyContextOverviewKeepsRebuiltSessionsOutOfNewTokens(t *testing.T) {
+	var store replyContextStore
+	now := time.Now()
+	store.note("bot\x00group:1", replyContextTestRequest("a: 1"), llm.Usage{}, 64000, now)
+	store.note("bot\x00group:1", replyContextTestRequest("a: 1", "b: 2"), llm.Usage{}, 64000, now.Add(time.Minute))
+	// 另一个会话只有第一轮：整份重发。
+	store.note("bot\x00group:2", replyContextTestRequest("x: 1"), llm.Usage{}, 64000, now.Add(time.Minute))
+	breakdown, ok := store.overview("bot", now.Add(time.Minute))
+	if !ok || breakdown.Sessions != 2 || breakdown.RebuiltSessions != 1 {
+		t.Fatalf("sessions=%d rebuilt=%d ok=%v", breakdown.Sessions, breakdown.RebuiltSessions, ok)
+	}
+	for _, segment := range breakdown.Segments {
+		if segment.Kind == "prefix" && segment.NewTokens != 0 {
+			t.Fatalf("prefix %s new=%d: rebuilt session leaked into the average", segment.Name, segment.NewTokens)
+		}
+		if segment.Name == replyContextHistoryName && (segment.NewTokens <= 0 || segment.NewTokens >= segment.Tokens) {
+			t.Fatalf("history new=%d of %d, want only the continued session's appended line", segment.NewTokens, segment.Tokens)
+		}
+	}
+
+	// 头部变了：这个会话本轮算重发；全部会话都是重发时按全部会话算新发。
+	changed := replyContextTestRequest("a: 1", "b: 2")
+	changed.Messages[0].Content = "改过的人设"
+	store.note("bot\x00group:1", changed, llm.Usage{}, 64000, now.Add(2*time.Minute))
+	breakdown, _ = store.overview("bot", now.Add(2*time.Minute))
+	if breakdown.RebuiltSessions != 2 {
+		t.Fatalf("rebuilt=%d, want 2", breakdown.RebuiltSessions)
+	}
+	// 工具定义没变，仍算沿用；其余各块整份新发。
+	for _, segment := range breakdown.Segments {
+		if segment.Name != replyContextToolsName && segment.NewTokens != segment.Tokens {
+			t.Fatalf("%s new=%d of %d, want everything new", segment.Name, segment.NewTokens, segment.Tokens)
+		}
+	}
+}
+
 // 记录器只记第一个成功的请求：后面的工具步骤不覆盖。
 func TestReplyRequestRecorderKeepsFirstSuccessfulRequest(t *testing.T) {
 	ctx, recorder := withReplyRequestRecorder(context.Background())

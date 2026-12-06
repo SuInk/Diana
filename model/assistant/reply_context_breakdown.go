@@ -38,8 +38,12 @@ type ReplyContextSegment struct {
 
 // ReplyContextBreakdown 是这台机器人各会话平均下来的一次主回复请求。
 type ReplyContextBreakdown struct {
-	// Sessions 是平均了几个会话。
-	Sessions int `json:"sessions"`
+	// Sessions 是平均了几个会话。RebuiltSessions 是其中上一轮开头就变了、整份重发的
+	// 会话（改配置、重启、换 Runner、会话第一轮）：它们的整份请求都算新发，摊进平均会
+	// 让头部看起来每轮都在变，所以 NewTokens 只在其余续接的会话上平均；全是重发时才
+	// 按全部会话算。
+	Sessions        int `json:"sessions"`
+	RebuiltSessions int `json:"rebuilt_sessions,omitempty"`
 	// SavedAt 是最新一份请求记下的时间。
 	SavedAt time.Time `json:"saved_at,omitzero"`
 	// TotalTokens 是各块估算之和。InputTokens 和 CachedTokens 是供应商报回的输入用量
@@ -62,6 +66,16 @@ const (
 )
 
 var replyContextBlockTitle = regexp.MustCompile(`^【([^】]+)】`)
+
+// replyContextPastCurrentLine 认往轮的当前消息：只追加上下文里它们原样留在前缀中，
+// 行首是带年份、时区和星期的「[2026-12-06 18:30:03（UTC+08:00） 星期日 #m_…]」
+// （chatGatewayCurrentMessageText），historyLinePattern 只认短日期，认不出来，以前
+// 都落进「其他段落」。只在图里归类，不动续接去重用的 historyLinePattern。
+var replyContextPastCurrentLine = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}`)
+
+// replyContextTailName 是头部之后没有【】标题的 system 消息：主聊天尾部的提醒和贴纸
+// 目录、搜索后插的调研进度这类运行时提示。
+const replyContextTailName = "尾部与运行时提示"
 
 // replyContextNormalizedTitle 归整块标题：24 字以内保持原文，超过 24 字的说明型标题
 // （如【记忆线索（本地记忆命中……）】、【圈内实体与术语索引（常驻目录……）】）取括号或逗号前的主标题，
@@ -94,13 +108,19 @@ func replyContextBlock(index, last int, message llm.Message, headEnd int) (name,
 		return "头部（人设、规则）", "prefix"
 	case index == last:
 		return replyContextCurrentName, "changing"
-	case isHistoryLine(content), llm.IsHistoryReplyMessage(message), llm.IsHistoryToolMessage(message), message.Priority == llm.MessagePriorityHistory:
+	case isHistoryLine(content), replyContextPastCurrentLine.MatchString(content), llm.IsHistoryReplyMessage(message), llm.IsHistoryToolMessage(message), message.Priority == llm.MessagePriorityHistory:
+		return replyContextHistoryName, "history"
+	// 记下的是本轮第一步请求，里面没有工具调用的助手消息都是往轮发出去的回复。
+	case message.Role == llm.RoleAssistant && len(message.ToolCalls) == 0 && strings.TrimSpace(content) != "":
 		return replyContextHistoryName, "history"
 	case strings.Contains(content, agent.RuntimeClockMarker), strings.HasPrefix(content, "当前时间："):
 		return "当前运行时钟", "changing"
 	}
 	if match := replyContextBlockTitle.FindStringSubmatch(content); match != nil {
 		return replyContextNormalizedTitle(match[1]), "changing"
+	}
+	if message.Role == llm.RoleSystem {
+		return replyContextTailName, "changing"
 	}
 	if message.Role == llm.RoleAssistant || message.Role == llm.RoleTool {
 		return "工具调用与结果", "changing"
@@ -150,10 +170,13 @@ func leadingSystemMessages(messages []llm.Message) int {
 // replyContextRecord 是一个会话上一轮请求的构成。fingerprints 是每条消息的指纹，
 // 下一轮拿来算沿用了多少；tools 是工具定义的指纹。
 type replyContextRecord struct {
-	savedAt      time.Time
-	provider     string
-	model        string
-	segments     []ReplyContextSegment
+	savedAt  time.Time
+	provider string
+	model    string
+	segments []ReplyContextSegment
+	// rebuilt 说明这一轮开头就和上一轮不同（会话第一轮、头部或 Runner 提示变了、工具
+	// 定义变了），整份请求都是新发的。
+	rebuilt      bool
 	fingerprints []uint64
 	tools        uint64
 	inputTokens  int64
@@ -217,6 +240,7 @@ func (s *replyContextStore) noteWithModel(key string, request llm.GenerateReques
 		provider:     strings.TrimSpace(provider),
 		model:        strings.TrimSpace(model),
 		segments:     replyContextSegments(request.Messages, request.Tools, reused, ok && previous.tools == tools),
+		rebuilt:      !ok || previous.tools != tools || reused < leadingSystemMessages(request.Messages),
 		fingerprints: fingerprints,
 		tools:        tools,
 		inputTokens:  usage.InputTokens,
@@ -273,8 +297,13 @@ func (s *replyContextStore) overview(profileID string, now time.Time) (ReplyCont
 	}
 	var overview ReplyContextBreakdown
 	at := map[string]int{}
+	// continuedNew 是续接会话各块新发之和，allNew 是全部会话的；见 RebuiltSessions。
+	var continuedNew, allNew []int64
 	for _, record := range records {
 		overview.Sessions++
+		if record.rebuilt {
+			overview.RebuiltSessions++
+		}
 		overview.InputTokens += record.inputTokens
 		overview.CachedTokens += record.cachedTokens
 		if record.savedAt.After(overview.SavedAt) {
@@ -285,21 +314,30 @@ func (s *replyContextStore) overview(profileID string, now time.Time) (ReplyCont
 		}
 		for _, segment := range record.segments {
 			key := segment.Kind + "\x00" + segment.Name
-			if index, ok := at[key]; ok {
-				overview.Segments[index].Tokens += segment.Tokens
-				overview.Segments[index].NewTokens += segment.NewTokens
-				continue
+			index, ok := at[key]
+			if !ok {
+				index = len(overview.Segments)
+				at[key] = index
+				overview.Segments = append(overview.Segments, ReplyContextSegment{Name: segment.Name, Kind: segment.Kind})
+				continuedNew, allNew = append(continuedNew, 0), append(allNew, 0)
 			}
-			at[key] = len(overview.Segments)
-			overview.Segments = append(overview.Segments, segment)
+			overview.Segments[index].Tokens += segment.Tokens
+			allNew[index] += segment.NewTokens
+			if !record.rebuilt {
+				continuedNew[index] += segment.NewTokens
+			}
 		}
 	}
 	sessions := int64(overview.Sessions)
+	freshSum, freshSessions := continuedNew, sessions-int64(overview.RebuiltSessions)
+	if freshSessions == 0 {
+		freshSum, freshSessions = allNew, sessions
+	}
 	overview.InputTokens /= sessions
 	overview.CachedTokens /= sessions
 	for index := range overview.Segments {
 		overview.Segments[index].Tokens /= sessions
-		overview.Segments[index].NewTokens /= sessions
+		overview.Segments[index].NewTokens = freshSum[index] / freshSessions
 		overview.TotalTokens += overview.Segments[index].Tokens
 		overview.NewTokens += overview.Segments[index].NewTokens
 	}
