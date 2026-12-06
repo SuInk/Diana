@@ -49,9 +49,18 @@ func TestConsumeBrowserAnswer(t *testing.T) {
 	var mu sync.Mutex
 	var prompts []string
 	answered := make(chan struct{}, 1)
+	// 唤醒在后台 goroutine 里跑，生成完还要调 browserHandoffSend 发出去：等它发完再结束，
+	// 不然 Cleanup 还原全局钩子时会和那次读取撞上（-race 报数据竞争）。
+	sent := make(chan struct{}, 1)
 	previousReply, previousSend := browserHandoffReply, browserHandoffSend
 	t.Cleanup(func() { browserHandoffReply, browserHandoffSend = previousReply, previousSend })
-	browserHandoffSend = func(_ *Runtime, _ context.Context, _ MessageEvent, text string) error { return nil }
+	browserHandoffSend = func(_ *Runtime, _ context.Context, _ MessageEvent, text string) error {
+		select {
+		case sent <- struct{}{}:
+		default:
+		}
+		return nil
+	}
 	browserHandoffReply = func(_ *Runtime, _ context.Context, _ BotConfig, _ MessageEvent, _ RelationshipPolicy, messages []llm.Message, _ ...agent.Tool) (string, error) {
 		mu.Lock()
 		defer mu.Unlock()
@@ -87,6 +96,11 @@ func TestConsumeBrowserAnswer(t *testing.T) {
 	case <-answered:
 	case <-time.After(5 * time.Second):
 		t.Fatal("消费了答案但没唤醒续跑")
+	}
+	select {
+	case <-sent:
+	case <-time.After(5 * time.Second):
+		t.Fatal("唤醒续跑生成了结果但没发出去")
 	}
 	mu.Lock()
 	if len(prompts) != 1 || !strings.Contains(prompts[0], "482913") || !strings.Contains(prompts[0], "收藏导出来") {
