@@ -27,14 +27,14 @@ func writeStickerChoiceFixture(t *testing.T, dir, name string) (string, string) 
 	return path, imageBytesSHA256(body)
 }
 
-// 线上：模型写 <sticker>蓝发 小女孩 睡觉</sticker>，正文说「kei 刚发的就是这张」，抽中的却是另一张。
+// 线上：模型写 <sticker>蓝发 小女孩 睡觉</sticker>，正文说「群友刚发的就是这张」，抽中的却是另一张。
 // 关键词定稿先打回一次，把命中的已标注候选和画面给模型挑；没标注的（画面可能只看过第一帧）
 // 不给。只打回一次，不能再续或者写的是短 ID 时直接放行。
 func TestStickerKeywordChoiceOffersTaggedCandidatesOnce(t *testing.T) {
 	dir := t.TempDir()
 	blueHat, blueHatHash := writeStickerChoiceFixture(t, dir, "blue-hat")
 	blueBed, blueBedHash := writeStickerChoiceFixture(t, dir, "blue-bed")
-	event := MessageEvent{ProfileID: "qq-bot", Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "1085708921", UserID: "u1", SelfID: "bot-1", MessageID: "m1"}
+	event := MessageEvent{ProfileID: "qq-bot", Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "20001", UserID: "u1", SelfID: "bot-1", MessageID: "m1"}
 	store := &stickerAssetTestStore{
 		stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
 		assets: []StickerAsset{
@@ -51,7 +51,7 @@ func TestStickerKeywordChoiceOffersTaggedCandidatesOnce(t *testing.T) {
 		t.Fatal("group chat should get the sticker choice hook")
 	}
 	ctx := context.Background()
-	text := "<sticker>蓝发 小女孩 睡觉</sticker>\n正好 kei 刚才发的就是这张"
+	text := "<sticker>蓝发 小女孩 睡觉</sticker>\n正好 群友刚才发的就是这张"
 	if decision, err := hook(ctx, agent.FinishCandidate{Text: text, CanContinue: false}); err != nil || decision.Feedback != "" {
 		t.Fatalf("forced finalization must pass through: %#v %v", decision, err)
 	}

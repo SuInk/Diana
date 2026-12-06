@@ -918,7 +918,7 @@ const ownStickerPictureMaxRunes = 40
 
 // ownStickerHistoryLine 是机器人自己发的表情包在历史里的那一行。以前只写「你自己发的表情包」，
 // 不带简介（#1244：简介写的是潜台词和适用场合，带上后模型下一轮会回头解释自己的表情）。
-// 可它就不知道自己刚发的是哪张，配错了图还接着说「这张就是 kei 发的」（2026-12-06 线上）。
+// 可它就不知道自己刚发的是哪张，配错了图还接着说「这张就是群友刚发的」（2026-12-06 线上）。
 // 现在只带简介的第一句画面，截短，照旧叮嘱发出去就算说完了。
 func ownStickerHistoryLine(index int, picture string) string {
 	if picture == "" {
