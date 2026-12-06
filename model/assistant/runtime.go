@@ -2154,6 +2154,9 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	}
 	event = r.prepareCurrentEventImages(ctx, event)
 	event = cacheMessageEventVideos(ctx, event)
+	if !r.skipVoiceTranscriptionWhileMuted(event) {
+		event = r.prepareIncomingVideoTranscripts(ctx, event)
+	}
 	if r.plugins != nil {
 		event = r.plugins.ObserveEventWithOverrides(ctx, event, r.pluginOverridesForEvent(event))
 	}

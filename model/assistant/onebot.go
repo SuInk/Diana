@@ -991,6 +991,10 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 			// 图片通过多模态 part 传递，不伪装成模型无法读取的文本。
 		case "video":
 			builder.WriteString("[视频]")
+			if transcript := videoTranscriptText(segment); transcript != "" {
+				builder.WriteString(" ")
+				builder.WriteString(transcript)
+			}
 		case "record":
 			if transcript := strings.TrimSpace(segment.Data[voiceSTTTranscriptKey]); transcript != "" {
 				builder.WriteString("[语音转写] ")
@@ -1007,6 +1011,10 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 			builder.WriteString("[文件:")
 			builder.WriteString(name)
 			builder.WriteString("]")
+			if transcript := videoTranscriptText(segment); transcript != "" {
+				builder.WriteString(" ")
+				builder.WriteString(transcript)
+			}
 		case "reply":
 			if id := segment.Data["id"]; id != "" {
 				if options.renderReply != nil {
