@@ -148,6 +148,83 @@ func TestResumeAfterBrowserHandoff(t *testing.T) {
 	}
 }
 
+// 「过人机验证」自动点不掉时先让模型自己看图操作：第一次调用返回操作指引、这一轮
+// 照常跑工具不请人；模型试过回来再调同一个 reason，才登记交接请主人。
+func TestBrowserHandoffFallsBackWhenCaptchaAttemptFails(t *testing.T) {
+	browser := &handoffBrowser{}
+	runtime := newHandoffTestRuntime(t, browser)
+	tool := newDianaBrowserHandoffTool(runtime, MessageEvent{UserID: "owner", RawMessage: "帮我把账号登上"}, standardModeBotConfig())
+
+	output, err := tool.Run(context.Background(), map[string]any{
+		"reason": "过人机验证",
+		"task":   "验证过了之后点登录",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(browser.reasons) != 0 {
+		t.Fatalf("第一次该把操作机会留给模型，不该请人：%v", browser.reasons)
+	}
+	var guidance browserHandoffResult
+	if err := json.Unmarshal([]byte(output), &guidance); err != nil || !strings.Contains(guidance.Message, "browser_screenshot") {
+		t.Fatalf("第一次该返回让模型自己操作的指引：%q", output)
+	}
+	if _, done := tool.TerminalResult(output); done {
+		t.Fatal("给模型的指引不该当成交接说明收尾")
+	}
+
+	output, err = tool.Run(context.Background(), map[string]any{
+		"reason": "过人机验证",
+		"task":   "验证过了之后点登录",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(browser.reasons) != 1 || browser.reasons[0] != "过人机验证" {
+		t.Fatalf("模型试过再回来调，应当登记交接请主人：%v", browser.reasons)
+	}
+	notice, done := tool.TerminalResult(output)
+	if !done || !strings.Contains(notice, "过人机验证") {
+		t.Fatalf("这一轮应当以交接说明收尾：%q %v", notice, done)
+	}
+}
+
+// 要验证码、扫码这类模型自己办不了的步骤不给「你自己看图操作」的指引：
+// 指引发出去模型也只会空转一轮再回来请人。
+func TestBrowserHandoffSkipsLLMGuidanceForCodeAndQR(t *testing.T) {
+	for _, reason := range []string{"输入短信验证码", "扫码验证"} {
+		browser := &handoffBrowser{}
+		runtime := newHandoffTestRuntime(t, browser)
+		tool := newDianaBrowserHandoffTool(runtime, MessageEvent{UserID: "owner", RawMessage: "帮我登上账号"}, standardModeBotConfig())
+		output, err := tool.Run(context.Background(), map[string]any{
+			"reason": reason,
+			"task":   "过了之后点登录",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var result browserHandoffResult
+		if err := json.Unmarshal([]byte(output), &result); err == nil && strings.Contains(result.Message, "browser_screenshot") {
+			t.Fatalf("%q 不该拿到让模型看图操作的指引", reason)
+		}
+	}
+}
+
+// 什么样的话术算「过人机验证」：写宽一点，没认出组件也只是白扫一遍；登录、扫码这种
+// 明显要主人的不该被拿去自动点。
+func TestCaptchaishBrowserHandoff(t *testing.T) {
+	for _, reason := range []string{"过人机验证", "点掉验证码", "拖动滑块", "solve the captcha", "pass recaptcha", "完成安全验证"} {
+		if !captchaishBrowserHandoff(reason) {
+			t.Fatalf("%q 应当认出是验证码类", reason)
+		}
+	}
+	for _, reason := range []string{"登录小红书", "扫码确认", "确认付款"} {
+		if captchaishBrowserHandoff(reason) {
+			t.Fatalf("%q 不该拿去自动点", reason)
+		}
+	}
+}
+
 // 交接说明要能被操作记录认出来，浏览器页的记录里看得到「请你接管：登录小红书」。
 func TestBrowserHandoffShowsInActivity(t *testing.T) {
 	input, _ := json.Marshal(map[string]any{"reason": "登录小红书", "task": "x"})

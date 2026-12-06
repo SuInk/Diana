@@ -135,6 +135,11 @@
       },
       {
         "category": "act_as_owner",
+        "tool": "browser_captcha",
+        "reason": "操作带主人登录态的浏览器"
+      },
+      {
+        "category": "act_as_owner",
         "tool": "browser_handoff",
         "reason": "请主人在带登录态的内置浏览器里接手后继续操作"
       },

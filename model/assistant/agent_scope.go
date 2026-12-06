@@ -144,7 +144,7 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 			allowed[name] = true
 		}
 		if personal.PublicSandbox() {
-			for _, name := range []string{"browser_scroll", "browser_press_key", "browser_navigate", "browser_wait"} {
+			for _, name := range []string{"browser_scroll", "browser_press_key", "browser_navigate", "browser_wait", "browser_captcha"} {
 				allowed[name] = true
 			}
 		}

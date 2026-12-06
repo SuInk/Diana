@@ -248,6 +248,8 @@ func browserToolBaseOf(tool Tool) *browserToolBase {
 		return &v.base
 	case *BrowserEvalTool:
 		return &v.base
+	case *BrowserCaptchaTool:
+		return &v.base
 	}
 	panic(fmt.Sprintf("unknown browser tool %T", tool))
 }

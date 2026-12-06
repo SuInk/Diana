@@ -170,6 +170,15 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 		}
 	}
 
+	// 对话式浏览器交接在等的那口答案（短信验证码之类）直接消费掉、唤醒挂着的那轮，
+	// 不当新消息排队——它本身就是要填进页面的东西，不是一句要回答的话。
+	if r.consumeBrowserAnswer(event, firstNonEmpty(PlainText(event.Segments), event.RawMessage)) {
+		record := r.decisionEventRecord(event, "[浏览器交接]", "replied")
+		record.Reason = "回复作为对话式浏览器交接的答案消费，已唤醒挂着的那轮"
+		r.record(record)
+		return nil
+	}
+
 	if handled, err := r.handleInboundSlashCommand(ctx, event); handled {
 		return err
 	}
