@@ -288,6 +288,9 @@ type MessageEvent struct {
 	proactiveReply bool
 	// chatInReply 表示本次主动回复来自闲聊插话路径，回复阶段据此收敛语气和长度。
 	chatInReply bool
+	// activityTrigger 是闲聊插话那一轮的触发原因，写法照 chatluna-character 的
+	// 「Activity score trigger (分数 >= 阈值)」，由接话评分填，见 replyTriggerReason。
+	activityTrigger string
 	// routingDirected 记下接话评分里的 relevance.directed：这条消息在语义上是冲着
 	// 机器人来的，哪怕正文里没有 @、引用和名字。空转判断靠它才看得见相关度分支放
 	// 行的那些回复，见 botReplyLoopCandidate。

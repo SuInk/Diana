@@ -2505,7 +2505,7 @@ func (r *Runtime) startReplyWorker(ctx context.Context, event MessageEvent, text
 
 func (r *Runtime) replyAndRecord(ctx context.Context, event MessageEvent, text string, successOutcome string) (string, error) {
 	if explicitlyRepliesToBot(event, r.effectiveConfigForEvent(event)) {
-		event.proactiveReply, event.chatInReply = false, false
+		event.proactiveReply, event.chatInReply, event.activityTrigger = false, false, ""
 		if successOutcome == "replied_proactive" {
 			successOutcome = "replied_direct_followup"
 		}
@@ -3336,6 +3336,10 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 			}
 		}
 		event.proactiveReply, event.chatInReply = allowed, chatReply
+		if chatReply {
+			_, level := chatIn.Participation.ratingLevels()
+			event.activityTrigger = activityTriggerReason(*ratings.ChatIn.Score, chatLevelThresholds[level])
+		}
 		// 相关度分支放行的回复在正文里可能既没有 @ 也没有名字，空转判断本来看不见
 		// 它们（botReplyLoopCandidate 只认结构触发）。把模型的 directed 结论带下去，
 		// 那道闸才管得到这一支。
@@ -3374,6 +3378,9 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	allowed := decisionAllowed && cooldownAllowed
 	event.proactiveReply = allowed
 	event.chatInReply = allowed && decision.chatIn()
+	if event.chatInReply {
+		event.activityTrigger = activityTriggerReason(decision.Confidence, chatIn.Threshold)
+	}
 	event.routingReason = proactiveReplyDecisionReason(decision, parsed, decisionAllowed, cooldownAllowed, true, allowed, false, cfg, chatIn)
 	r.recordProactiveReplyRouteDecision(ctx, event, decision, parsed, decisionAllowed, true, allowed, cfg, raw)
 	return event, text, turn, allowed
@@ -4715,11 +4722,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	promptSupplements := r.directReplySupplementsForPrompt(ctx)
 	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(append(append([]proactiveReplyCandidate(nil), promptSupplements...), backlogReplyTurnFromContext(ctx)...)))
 	currentAnnotation := promptAnnotation{
-		BotID:        firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
-		WakeGuidance: cfg.prompt(promptWakeOnlySpec),
-		TriggerWords: cfg.GroupTriggers,
-		Overrides:    cfg.PromptOverrides,
-		Now:          replyNow,
+		TriggerReason: replyTriggerReason(event, cfg, cleanText),
+		BotID:         firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
+		WakeGuidance:  cfg.prompt(promptWakeOnlySpec),
+		TriggerWords:  cfg.GroupTriggers,
+		Overrides:     cfg.PromptOverrides,
+		Now:           replyNow,
 	}
 	var currentText string
 	if gatewayMode {
@@ -7141,6 +7149,9 @@ func historicalSegmentCount(event MessageEvent, matches func(MessageSegment) boo
 // promptAnnotation 是注解层需要、但只有运行时配置才知道的东西。
 // 单独传进来，免得注解层去猜「我是谁」「唤醒该怎么接」。
 type promptAnnotation struct {
+	// TriggerReason 是这一轮为什么开口（chatluna-character 的 trigger_reason），
+	// 只在主聊天路径渲染到当前消息后面。
+	TriggerReason string
 	// BotID 是机器人自己的账号。事件里的 SelfID 不一定有（某些上报路径不带），
 	// 配置里的 BotAccount 是兜底。
 	BotID string

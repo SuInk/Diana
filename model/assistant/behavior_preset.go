@@ -190,6 +190,15 @@ const replyToolResultBrevityRule = "【写最终回复前】工具结果是你�
 
 var promptReplyToolResultBrevitySpec = styleSpec("tool_result_brevity", "工具结果后：自然整理", "群聊里工具跑完后的那一步临时接在请求末尾，不进上下文：只写材料支持的事实，挑出核心结论和关键细节自然表达。", replyToolResultBrevityRule)
 
+// replyCasualChatRule 是主聊天（极简路径）每轮都带的闲聊口吻规则，参考 chatluna-character
+// 预设里「没人问你的时候不要主动回答、事实性问题正经回答」的写法；它那条「回复不超过30字」
+// 没照搬：正经回答被压短会丢信息，篇幅只约束闲聊。极简路径只带人设和几条硬规则，
+// 旧路径里的「聊天还是求助」「聊天节奏」没跟过来，人设又多半写着「有实质内容就展开讲透」，
+// 模型在闲聊里也爱讲原理、做总结，读起来像在答题。
+const replyCasualChatRule = "像真人发消息：闲聊一两句说完，一句话比较长就换行拆成几条发。没人问你的时候不要主动回答，查过资料也只是为了自己看懂，不转述、不科普，不先复述或纠正对方说的是什么（「你说的是……吧」）。别人提出现实世界的事实性问题、求助或要步骤时，就正经地回答，该给的信息给全，不为了简短删内容。"
+
+var promptReplyCasualChatSpec = styleSpec("casual_chat", "闲聊口吻", "主聊天每轮注入：闲聊一两句说反应和看法，不讲原理、不科普，求助时再展开。", replyCasualChatRule)
+
 // replySubtaskResultRule 在群聊里跑过 subtask 调研之后代替上面那条。委派调研的问题本来
 // 就要一份整理过的答案，旧版「一两句、几十个字」会把它压成一句「先别信」：线上问
 // 一封 NVIDIA 招聘邮件真假，Worker 查回四条核验要点，最终只发出 143 字。闲聊和普通
