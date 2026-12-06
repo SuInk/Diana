@@ -2389,12 +2389,12 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       {name: "聊天历史", kind: "history", tokens: 14620, new_tokens: 2310},
       {name: "【关系、权限与分层长期记忆】", kind: "changing", tokens: 1830, new_tokens: 1830},
       {name: "【当前消息的对话对象】", kind: "changing", tokens: 205, new_tokens: 205},
-      {name: "其他段落", kind: "changing", tokens: 312, new_tokens: 312},
+      {name: "尾部与运行时提示", kind: "changing", tokens: 312, new_tokens: 312},
       {name: "当前消息", kind: "changing", tokens: 96, new_tokens: 96}
     ];
     const total = segments.reduce((sum, segment) => sum + segment.tokens, 0);
     const fresh = segments.reduce((sum, segment) => sum + segment.new_tokens, 0);
-    return json({ breakdown: { sessions: 3, saved_at: new Date(Date.now() - 3 * 60_000).toISOString(), total_tokens: total, new_tokens: fresh, input_tokens: 37420, cached_tokens: 31744, segments, context_window: 128000 } });
+    return json({ breakdown: { sessions: 3, rebuilt_sessions: 1, saved_at: new Date(Date.now() - 3 * 60_000).toISOString(), total_tokens: total, new_tokens: fresh, input_tokens: 37420, cached_tokens: 31744, segments, context_window: 128000 } });
   }
   if (path === "/api/assistant/agent-residency") {
     if (method === "POST") {

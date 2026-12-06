@@ -16,9 +16,12 @@
     <template v-else>
       <dl class="rc-stats">
         <div><dt>平均一次</dt><dd class="mono">{{ formatNumber(breakdown.total_tokens) }}<span> / 上限 {{ formatNumber(breakdown.context_window) }}（{{ percentOf(breakdown.total_tokens, breakdown.context_window) }}）</span></dd></div>
-        <div><dt>本轮新发</dt><dd class="mono">{{ formatNumber(breakdown.new_tokens) }}<span>（{{ percentOf(breakdown.new_tokens, breakdown.total_tokens) }}，其余和上一轮相同）</span></dd></div>
+        <div><dt>本轮新发</dt><dd class="mono">{{ formatNumber(breakdown.new_tokens) }}<span>（{{ percentOf(breakdown.new_tokens, breakdown.total_tokens) }}，其余和上一轮相同<template v-if="rebuilt && continued">；只算 {{ continued }} 个续接的会话</template>）</span></dd></div>
         <div v-if="breakdown.input_tokens"><dt>供应商实计</dt><dd class="mono">{{ formatNumber(breakdown.input_tokens) }}<span>，命中缓存 {{ formatNumber(breakdown.cached_tokens ?? 0) }}（{{ percentOf(breakdown.cached_tokens ?? 0, breakdown.input_tokens) }}）</span></dd></div>
       </dl>
+      <p v-if="rebuilt" class="hint">
+        {{ breakdown.sessions }} 个会话里有 {{ rebuilt }} 个上一轮开头就变了（改了配置、重启或升级、Runner 提示或工具定义变了、会话第一轮），整份请求重发，<template v-if="continued">不计入「本轮新发」。</template><template v-else>所以这次全部算新发。</template>
+      </p>
       <div class="rc-stack" role="list">
         <div v-for="segment in breakdown.segments" :key="segment.kind + segment.name" role="listitem" class="rc-block" :class="segment.kind"
           :style="{height: `${blockHeight(segment)}px`}">
@@ -40,7 +43,7 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from "vue";
+import { computed, ref, watch } from "vue";
 import { getReplyContext, type ReplyContextBreakdown, type ReplyContextSegment } from "../api";
 import { formatNumber } from "../lib/format";
 
@@ -49,6 +52,9 @@ const props = defineProps<{ profile: string }>();
 const breakdown = ref<ReplyContextBreakdown | null>(null);
 const loading = ref(false);
 const loadError = ref("");
+
+const rebuilt = computed(() => breakdown.value?.rebuilt_sessions ?? 0);
+const continued = computed(() => (breakdown.value?.sessions ?? 0) - rebuilt.value);
 
 const stackHeight = 640;
 const rowHeight = 52;
