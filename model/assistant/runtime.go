@@ -5231,7 +5231,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		CoreTools:                  replyAgentCoreTools,
 	}
 	if event.Kind == EventKindGroup {
-		agentCfg.ToolResultReminder = cfg.PromptOverrides.text(promptReplyToolResultBrevitySpec)
 		agentCfg.SubtaskResultReminder = cfg.PromptOverrides.text(promptReplySubtaskResultSpec)
 	}
 	agentCfg = restrictAgentConfigForMode(cfg, agentCfg)

@@ -170,11 +170,8 @@ type Config struct {
 	// FeaturedTools 在按需目录里写完整描述而不是压成一行：常用、或者「什么时候该用」
 	// 只写在描述里的工具（戳一戳、群管），压短了模型就不会想到去加载。
 	FeaturedTools []string
-	// ToolResultReminder 非空时，工具跑完后的那一步规划在请求末尾临时带上这段提醒，
-	// 不写进上下文：离生成位置最近，多步之后也不会叠加。
-	ToolResultReminder string
-	// SubtaskResultReminder 非空时，本轮成功跑过 subtask 调研后用它代替 ToolResultReminder：
-	// 委派调研的人要的是整理好的结果，按闲聊篇幅压成一两句就白查了。
+	// SubtaskResultReminder 非空时，本轮成功跑过 subtask 调研后，工具跑完的那一步规划在
+	// 请求末尾临时带上这段提醒，不写进上下文：委派调研的人要的是整理好的结果。
 	SubtaskResultReminder string
 	// MidTurnSend 允许「同一步伴随其他工具的 send」以及「codemode 脚本内的 tools.send」
 	// 立即发出而不结束本轮（all-terminate 规则：单独只调 send 仍直接收尾）。

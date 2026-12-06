@@ -894,3 +894,21 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		t.Fatalf("关掉平台排版注入后不该再带：%q", head)
 	}
 }
+
+// 生产 12-06：群友只感慨了句「astramax好强」，主聊天自己插话、搜了两次，回来写两大段
+// 科普。闲聊口吻只写在稳定头部一次，不随轮次往尾部或当前消息里加东西。
+func TestChatGatewayCasualChatRuleLivesInHeadOnly(t *testing.T) {
+	cfg := DefaultBotConfig()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	called := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001"}
+	chimeIn := called
+	chimeIn.proactiveReply = true
+	headCalled, tailCalled := rt.chatGatewaySystemPromptParts(called, nil, cfg, RelationshipPolicy{})
+	headChimeIn, tailChimeIn := rt.chatGatewaySystemPromptParts(chimeIn, nil, cfg, RelationshipPolicy{})
+	if headCalled != headChimeIn || tailCalled != tailChimeIn {
+		t.Fatalf("插话与否不能改动 system 头尾：\n%q\n%q", tailCalled, tailChimeIn)
+	}
+	if !strings.Contains(headCalled, replyCasualChatRule) || strings.Contains(tailCalled, replyCasualChatRule) {
+		t.Fatalf("闲聊口吻规则应只在头部：head=%q tail=%q", headCalled, tailCalled)
+	}
+}

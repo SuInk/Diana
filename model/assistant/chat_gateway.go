@@ -74,7 +74,7 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	}
 	rules.WriteString("- Write in natural conversational prose matching the chat language, like a familiar friend—even when explaining facts or summarizing search results (" + markdownNote + "no <send> wrappers). End naturally once you answer; never tack on assistant follow-ups like \"let me know if you meant something else\" or \"which one did you mean?\".\n")
 	// 这两条是 WebUI 可改的「不用 emoji」「括号使用」，原文直接放进来，界面上的覆盖才对主聊天生效。
-	for _, spec := range []*PromptSpec{promptReplyEmojiSpec, promptReplyUnclosedBracketSpec} {
+	for _, spec := range []*PromptSpec{promptReplyCasualChatSpec, promptReplyEmojiSpec, promptReplyUnclosedBracketSpec} {
 		if text := strings.TrimSpace(cfg.prompt(spec)); text != "" {
 			rules.WriteString("- " + text + "\n")
 		}

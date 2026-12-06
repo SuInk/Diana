@@ -2224,7 +2224,7 @@ func appendToolRepair(messages []llm.Message, resp *llm.GenerateResponse, text, 
 	return messages
 }
 
-// toolResultReminder 选这一步工具结果后接的提醒：本轮成功跑过 subtask 调研就换成调研版。
+// toolResultReminder 选这一步工具结果后接的提醒：只有本轮成功跑过 subtask 调研时才接调研版。
 func (r *Runner) toolResultReminder(steps []Step) string {
 	if r.cfg.SubtaskResultReminder != "" {
 		for _, step := range steps {
@@ -2233,7 +2233,7 @@ func (r *Runner) toolResultReminder(steps []Step) string {
 			}
 		}
 	}
-	return r.cfg.ToolResultReminder
+	return ""
 }
 
 // toolFailureNoticeText 是上一步有工具失败时接在请求末尾的提示。
@@ -2254,11 +2254,9 @@ func toolFailureNotice(directed bool) string {
 }
 
 // withToolResultReminder 在上一步刚执行过工具时把提醒接在请求末尾，返回新切片，不改动 messages。
+// 上一步有工具失败时接失败提示（不论有没有提醒）；都成功时接 reminder，reminder 为空就不接。
 // directed 表示这一轮是对方点名的请求，失败提示会多一句不许静默。
 func withToolResultReminder(messages []llm.Message, reminder string, directed bool) []llm.Message {
-	if strings.TrimSpace(reminder) == "" {
-		return messages
-	}
 	for i := len(messages) - 1; i >= 0; i-- {
 		switch messages[i].Role {
 		case llm.RoleTool:
@@ -2273,6 +2271,9 @@ func withToolResultReminder(messages []llm.Message, reminder string, directed bo
 				if messages[j].ToolError {
 					return append(messages[:len(messages):len(messages)], llm.Message{Role: llm.RoleUser, Content: toolFailureNotice(directed)})
 				}
+			}
+			if strings.TrimSpace(reminder) == "" {
+				return messages
 			}
 			return append(messages[:len(messages):len(messages)], llm.Message{Role: llm.RoleUser, Content: reminder})
 		case llm.RoleAssistant, llm.RoleUser:
