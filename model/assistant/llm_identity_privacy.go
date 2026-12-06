@@ -139,6 +139,9 @@ var (
 	// 结构化识别保证重启后第一轮也能稳定替换为同一别名，不在原 ID 和别名间翻来覆去。
 	identityPrivacyHistoryOpenIDPattern = regexp.MustCompile(`(?m)^\[(?:(?:历史|跨群历史) )?[^\]]+\] [^\n]+?（([0-9A-F]{32})）:`)
 	identityPrivacyMentionOpenIDPattern = regexp.MustCompile(`@[^\n（]+?（([0-9A-F]{32})）`)
+	// 合并转发展开后的发言行「昵称（账号）: 正文」和嵌套转发的「昵称（账号） 转发：」。
+	// 这些账号不在事件字段里，不登记就会以真号发给上游。只认行首，不碰正文里的括号数字。
+	identityPrivacyForwardLinePattern = regexp.MustCompile(`(?m)^[^\n（]{0,64}（([1-9][0-9]{4,13}|[0-9A-F]{32})）(?:: | 转发：)`)
 )
 
 type identityPrivacyContextKey struct{}
@@ -802,6 +805,9 @@ func (s *identityPrivacyScope) discoverStructuredIDs(text string) {
 		s.register(match[1], "user")
 	}
 	for _, match := range identityPrivacyMentionOpenIDPattern.FindAllStringSubmatch(text, -1) {
+		s.register(match[1], "user")
+	}
+	for _, match := range identityPrivacyForwardLinePattern.FindAllStringSubmatch(text, -1) {
 		s.register(match[1], "user")
 	}
 	s.discoverPromptNoteIDs(text)

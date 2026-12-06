@@ -6867,14 +6867,20 @@ func forwardLeafLines(value any, depth int) []string {
 		data = node
 	}
 	sender, _ := data["sender"].(map[string]any)
-	name := firstNonEmpty(
+	// 每行写成「昵称（账号）」，和群聊历史行同一格式：只写昵称时，模型认不出转发里的
+	// 转发里的发言者就是转发者本人（12-07 生产把同一个人拆成了两个人）。账号由 ID 代理
+	// 按 identityPrivacyForwardLinePattern 换成别名。
+	displayName := firstNonEmpty(
 		stringFromAny(data["name"]),
 		stringFromAny(data["nickname"]),
 		stringFromAny(sender["card"]),
 		stringFromAny(sender["nickname"]),
-		stringFromAny(data["user_id"]),
-		stringFromAny(data["uin"]),
 	)
+	userID := firstNonEmpty(stringFromAny(data["user_id"]), stringFromAny(sender["user_id"]), stringFromAny(data["uin"]))
+	name := ""
+	if displayName != "" || userID != "" {
+		name = formatPromptIdentity(displayName, userID)
+	}
 	content := firstNonNil(data["content"], data["message"], node["message"])
 	if nested := firstNonNil(data["messages"], data["forward"], node["messages"]); nested != nil {
 		nestedLines := forwardNodeLines(nested, depth+1)
