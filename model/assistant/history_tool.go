@@ -1467,35 +1467,12 @@ func (t *dianaChatHistoryTool) aroundInOtherPrivateChat(ctx context.Context, inp
 	if !t.runtime.relationshipPolicy(ctx, t.event).Owner {
 		return dianaChatHistoryResult{}, false, nil
 	}
-	t.runtime.mu.RLock()
-	lookup, _ := t.runtime.messageStore.(MessageEventPrefixLookupStore)
-	t.runtime.mu.RUnlock()
-	if lookup == nil {
-		return dianaChatHistoryResult{}, false, nil
-	}
-	prefix := privateHistorySessionPrefix(t.event)
-	loadCtx, cancel := context.WithTimeout(ctx, chatHistoryLookupTimeout)
-	events, err := lookup.FindMessageEventsBySessionPrefix(loadCtx, prefix, messageID, 5)
-	cancel()
-	if err != nil {
-		return dianaChatHistoryResult{}, false, nil
-	}
-	current := sessionKey(t.event)
-	var users []string
-	for _, candidate := range events {
-		if candidate.Session == current {
-			continue
-		}
-		if userID := strings.TrimPrefix(candidate.Session, prefix); userID != "" && !slices.Contains(users, userID) {
-			users = append(users, userID)
-		}
-	}
+	users := t.runtime.privateChatsContainingMessage(ctx, t.event, messageID)
 	switch len(users) {
 	case 0:
 		return dianaChatHistoryResult{}, false, nil
 	case 1:
 	default:
-		sort.Strings(users)
 		return dianaChatHistoryResult{}, true, fmt.Errorf("消息 %s 在多个私聊里都有记录（private_chat_user_id：%s），请从检索结果里取这条命中的 private_chat_user_id 一起传给 around", messageID, strings.Join(users, "、"))
 	}
 	scopedInput := make(map[string]any, len(input)+1)
@@ -1505,6 +1482,83 @@ func (t *dianaChatHistoryTool) aroundInOtherPrivateChat(ctx context.Context, inp
 	scopedInput["private_chat_user_id"] = users[0]
 	result, err := t.around(ctx, scopedInput)
 	return result, true, err
+}
+
+// privateChatsContainingMessage 返回当前会话以外、含有这条消息的私聊对方账号（已排序）。
+// 只查存储：私聊记录只有主人能跨会话读，调用方先核对主人身份。
+func (r *Runtime) privateChatsContainingMessage(ctx context.Context, event MessageEvent, messageID string) []string {
+	r.mu.RLock()
+	lookup, _ := r.messageStore.(MessageEventPrefixLookupStore)
+	r.mu.RUnlock()
+	if lookup == nil {
+		return nil
+	}
+	prefix := privateHistorySessionPrefix(event)
+	loadCtx, cancel := context.WithTimeout(ctx, chatHistoryLookupTimeout)
+	events, err := lookup.FindMessageEventsBySessionPrefix(loadCtx, prefix, messageID, 5)
+	cancel()
+	if err != nil {
+		return nil
+	}
+	current := sessionKey(event)
+	var users []string
+	for _, candidate := range events {
+		if candidate.Session == current {
+			continue
+		}
+		if userID := strings.TrimPrefix(candidate.Session, prefix); userID != "" && !slices.Contains(users, userID) {
+			users = append(users, userID)
+		}
+	}
+	sort.Strings(users)
+	return users
+}
+
+// findMessageOutsideSession 在当前会话以外按 around 的同一口径找一条消息：开了跨群记忆
+// 时找请求者也在的群（主人不限），主人还找别人和机器人的私聊。取媒体、存附件、复用
+// Telegram 原图都只认当前会话的话，scope=all 检索到的群消息能读能引用却拿不到附件：
+// 12-06 生产 Telegram 主人私聊让找群里发过的两份提示词文件，搜到了，media 两种取法和
+// files save 都报「当前会话找不到」。同号消息落在多个会话里时不猜，按没找到处理。
+func (r *Runtime) findMessageOutsideSession(ctx context.Context, event MessageEvent, messageID string) (MessageEvent, bool) {
+	messageID = strings.TrimSpace(messageID)
+	if messageID == "" {
+		return MessageEvent{}, false
+	}
+	tool := newDianaChatHistoryTool(r, event)
+	var candidates []MessageEvent
+	if tool.crossGroupSearchError(ctx) == nil {
+		guard := newCrossGroupReadGuard(ctx, tool)
+		for _, groupID := range r.groupsContainingMessage(ctx, event, messageID) {
+			if !guard.allows(ctx, groupID) {
+				continue
+			}
+			scoped := event
+			scoped.Kind = EventKindGroup
+			scoped.GroupID = groupID
+			scoped.MessageThreadID = ""
+			scoped.tempSessionGroupID = ""
+			if found, ok := r.findSemanticReferenceEvent(ctx, scoped, messageID); ok {
+				candidates = append(candidates, found)
+			}
+		}
+	}
+	if r.relationshipPolicy(ctx, event).Owner {
+		for _, userID := range r.privateChatsContainingMessage(ctx, event, messageID) {
+			scoped := event
+			scoped.Kind = EventKindPrivate
+			scoped.GroupID = ""
+			scoped.MessageThreadID = ""
+			scoped.tempSessionGroupID = ""
+			scoped.UserID = userID
+			if found, ok := r.findSemanticReferenceEvent(ctx, scoped, messageID); ok {
+				candidates = append(candidates, found)
+			}
+		}
+	}
+	if len(candidates) != 1 {
+		return MessageEvent{}, false
+	}
+	return candidates[0], true
 }
 
 // groupsContainingMessage 返回同一机器人命名空间下、当前会话以外含有这条消息的群。

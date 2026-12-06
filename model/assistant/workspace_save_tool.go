@@ -398,7 +398,8 @@ func chatMediaRefs(event MessageEvent) []chatMediaRef {
 	return refs
 }
 
-// workspaceChatMedia 取当前会话里某条消息的第 index 个媒体的原始字节。
+// workspaceChatMedia 取某条消息的第 index 个媒体的原始字节：当前会话，或私聊里 scope=all
+// 检索到、请求者能读的群和私聊（群里仍只能存本群的，见下面的检查）。
 func (r *Runtime) workspaceChatMedia(ctx context.Context, event MessageEvent, messageID string, index int) (workspaceMediaPayload, error) {
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
@@ -406,7 +407,7 @@ func (r *Runtime) workspaceChatMedia(ctx context.Context, event MessageEvent, me
 	}
 	source, found, _ := newDianaHistoryImagesTool(r, event).findSourceEvent(ctx, messageID)
 	if !found {
-		return workspaceMediaPayload{}, fmt.Errorf("当前会话里找不到 message_id=%s", messageID)
+		return workspaceMediaPayload{}, fmt.Errorf("当前会话和你能读的其他群、私聊里都找不到 message_id=%s", messageID)
 	}
 	if event.Kind == EventKindGroup && r.workspaceGroupScope(source) != r.workspaceGroupScope(event) {
 		return workspaceMediaPayload{}, fmt.Errorf("不能从其他群聊或机器人会话保存文件")

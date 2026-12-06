@@ -207,7 +207,7 @@ func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) 
 			result.Media = append(result.Media, dianaHistoryImageStatus{
 				MessageID: selector.MessageID,
 				Status:    "failed",
-				Error:     "当前会话中找不到这条消息",
+				Error:     "当前会话和你能读的其他群、私聊里都找不到这条消息（同一个编号落在多个会话里时也无法确定是哪条）",
 			})
 			continue
 		}
@@ -663,6 +663,11 @@ func (t *dianaHistoryImagesTool) findSourceEvent(ctx context.Context, messageID 
 	// 当前这条的图在提示词里只有描述，模型回头要看原图时它可能还没进历史。
 	if t.currentDescribed && strings.TrimSpace(t.event.MessageID) == messageID {
 		return cloneHistoricalImageEvent(t.event), true, false
+	}
+	// scope=all 检索到的别的群或私聊里的消息：可见性和 around 同一口径。不回写状态，
+	// 免得把那边的媒体状态记到当前会话。
+	if source, found := t.runtime.findMessageOutsideSession(ctx, t.event, messageID); found {
+		return source, true, false
 	}
 	return MessageEvent{}, false, false
 }
