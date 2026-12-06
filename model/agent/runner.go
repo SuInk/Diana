@@ -125,6 +125,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		r.loader.restore(req.LoadedTools)
 		r.loader.onLoad = req.ToolsLoaded
 	}
+	r.denyOwnerTools()
 	traceID := strings.TrimSpace(req.TraceID)
 	if traceID == "" {
 		traceID = newRunTraceID()
@@ -147,18 +148,13 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// 显式使用带标记的 user，避免无历史时被适配器合并回 leading system。
 	var contractMessage *llm.Message
 	// 公共目录写在 Runner 自己的系统提示词里（见 systemPrompt），调用方换了提示词就没有。
-	sharedContracts := r.loader.loadedContractList(true, strings.TrimSpace(r.cfg.SystemPrompt) == "")
+	sharedContracts := r.loader.loadedContractList(strings.TrimSpace(r.cfg.SystemPrompt) == "")
 	if contracts := renderLoadedContracts(sharedContracts); contracts != "" {
 		contractMessage = &llm.Message{
 			Role:     llm.RoleUser,
 			Content:  sharedContractsMessage(contracts),
 			Priority: llm.MessagePrioritySystem,
 		}
-	}
-	// 仅在发言者拥有专属工具/规则时才在历史后附工具环境块。
-	speakerPrompt := r.speakerToolPrompt()
-	if speakerPrompt != "" {
-		volatile = append(volatile, llm.Message{Role: llm.RoleSystem, Content: speakerPrompt, Priority: llm.MessagePrioritySystem, TrailingSystem: true})
 	}
 	// skills 目录和常驻正文只随机器人、群的 skill 配置变，放在历史之前跟着前缀缓存走；
 	// 只有本轮按关键词命中的正文逐轮变，留在尾部。
@@ -210,15 +206,12 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	convKey := conversationKey(r.systemPrompt(), stableNotesText, r.turnDefinitions(false))
 	continued := req.Continuation != nil && req.Continuation.Key == convKey && len(req.Continuation.Prefix) > 0 && len(req.Continuation.Append) > 0
 	if continued {
-		if speakerPrompt == "" && hasActiveSpeakerToolEnv(req.Continuation.Prefix, req.Continuation.Append) {
-			volatile = append([]llm.Message{{Role: llm.RoleSystem, Content: speakerToolPromptClearNotice, Priority: llm.MessagePrioritySystem, TrailingSystem: true}}, volatile...)
-		}
 		// 前缀里的契约块原样不动；这一轮多出来的契约和可用性变化接在尾部，随请求
 		// 一起进下一轮的前缀。
 		volatile = append(contractDelta(sharedContracts, req.Continuation.Prefix, req.Continuation.Append), volatile...)
 	}
 	// 头部顺序：调用方的 SOUL.md 人设与固定规范排最前（首因锚点），紧跟 Runner 的工具协议与目录；
-	// 尾部顺序：Runner 的发言者工具环境排在记忆之后、调用方本轮收尾锚点（人设提醒、时钟、引用标记）之前，
+	// 尾部顺序：Runner 的逐轮环境排在记忆之后、调用方本轮收尾锚点（人设提醒、时钟、引用标记）之前，
 	// 让收尾锚点紧贴最后一条当前用户消息（近因锚点）。
 	stableCacheIndex := -1
 	if continued {
@@ -1504,8 +1497,8 @@ func addLLMUsage(total llm.Usage, usage llm.Usage) llm.Usage {
 	return total
 }
 
-// toolRules 按可用工具生成 Agent 规则。hasTool 决定看哪一份工具集：系统提示词只看公共
-// 工具（见 Config.SharedTools），发言者专属工具的规则由 speakerToolPrompt 放进尾部。
+// toolRules 按可用工具生成 Agent 规则。hasTool 看的是目录里列出的那一份：公共工具加上
+// 「仅主人可用」的那些（见 catalogToolPredicate），对每个发言者都一样。
 // withBudget=false 时预算数字不写进规则，它按发言者不同。
 func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string {
 	hasAnyTool := func(names ...string) bool {
@@ -1520,7 +1513,7 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	// 工具」,模型把「轮」理解成「用户每发一条消息」,于是每调一次工具就收口,
 	// 让用户发「继续」才肯调下一次——多步任务永远走不完。预算写成具体数字。
 	rules := []string{"- 互不依赖的调用放同一步发（只读检索含 tools_execute 并行，其余顺序执行），有依赖的分步发；持续做到任务完成再只调 send 结束，不要停下来向用户要求「继续」。"}
-	// 设了上限才写预算；共享模式下上限按发言者可能不同，写进尾部（speakerToolPrompt）。
+	// 设了上限才写预算；共享模式下上限按发言者可能不同，不写。
 	if withBudget && r.cfg.MaxSteps > 0 {
 		rules = append(rules, fmt.Sprintf("本轮最多调用 %d 次工具，并行各算一次。", r.cfg.MaxSteps))
 	}
@@ -1612,13 +1605,36 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	return rules
 }
 
-// sharedToolPredicate 判断工具是否在注册表里、且属于公共的那一份。
-func (r *Runner) sharedToolPredicate() func(string) bool {
+// catalogToolPredicate 判断工具在不在目录里：注册表里有、且属于公共的那一份，或者列在
+// 「仅主人可用」里（当前发言者未必拿得到，但规则要对每个发言者一样）。
+func (r *Runner) catalogToolPredicate() func(string) bool {
+	owner := map[string]bool{}
+	for _, tool := range r.cfg.OwnerTools {
+		owner[tool.Name] = true
+		for _, name := range tool.Tools {
+			owner[name] = true
+		}
+	}
 	return func(name string) bool {
+		if owner[name] {
+			return true
+		}
 		if _, ok := r.registry.Get(name); !ok {
 			return false
 		}
 		return r.cfg.SharedTools == nil || r.cfg.SharedTools[name] || r.loader == nil || r.loader.core[name]
+	}
+}
+
+// denyOwnerTools 把目录里列着、当前发言者却取不到的主人工具登记成没权限：模型照目录
+// 去调时回「只对主人开放」，而不是「工具不存在」让它换着名字猜。
+func (r *Runner) denyOwnerTools() {
+	for _, tool := range r.cfg.OwnerTools {
+		for _, name := range append([]string{tool.Name}, tool.Tools...) {
+			if _, ok := r.registry.Get(name); !ok {
+				r.registry.DenyTools(name)
+			}
+		}
 	}
 }
 
@@ -1644,34 +1660,6 @@ func (r *Runner) coreToolOutputCatalog(hasTool func(string) bool) string {
 	return strings.Join(items, "；")
 }
 
-// speakerToolPrompt 是按发言者变化、放在历史之后的那一段：本轮工具预算、只有这位
-// 发言者才有的按需工具目录和对应规则、这些工具已加载的契约。公共模式（SharedTools
-// 为 nil）下返回空。
-func (r *Runner) speakerToolPrompt() string {
-	if r.cfg.SharedTools == nil {
-		return ""
-	}
-	var sections []string
-	if r.loader != nil {
-		if catalog := r.loader.speakerCatalog(); catalog != "" {
-			sections = append(sections, "<extra_tools>\n按需工具（参数拿不准先 "+ToolsLoadToolName+" 取定义，再 tools_execute 调用）：\n"+catalog+"\n</extra_tools>")
-		}
-	}
-	if !r.cfg.PlainTextReplyMode {
-		sections = append(sections, r.speakerExtraRules()...)
-	}
-	if r.loader != nil {
-		if contracts := r.loader.loadedContracts(false, true); contracts != "" {
-			sections = append(sections, "<loaded_contracts>\n"+contracts+"\n</loaded_contracts>")
-		}
-	}
-	if len(sections) == 0 {
-		return ""
-	}
-	body := strings.Join(sections, "\n")
-	return speakerToolPromptMarker + "\n" + speakerEnvVersionLine(shortFingerprint([]byte(body))[:6]) + "\n" + body + "\n" + speakerToolPromptCloseTag
-}
-
 // plainTextCatalogPrompt 是纯文本直出（主聊天）模式的 Agent 系统提示词：只有按需工具目录
 // 和怎么调用它的一句话。人设、聊天规则由调用方自己的系统提示词给；旧的 send 协议和
 // 工具规则不进来，单个工具什么时候用写在它自己的描述里。没有按需目录时返回空。
@@ -1680,6 +1668,9 @@ func (r *Runner) plainTextCatalogPrompt() string {
 		return ""
 	}
 	catalog := r.loader.catalog()
+	if owner := renderOwnerToolsCatalog(r.cfg.OwnerTools); owner != "" {
+		catalog = strings.TrimSpace(catalog + "\n" + owner)
+	}
 	if catalog == "" {
 		return ""
 	}
@@ -1690,29 +1681,6 @@ func (r *Runner) plainTextCatalogPrompt() string {
 		sections = append(sections, disabled)
 	}
 	return strings.Join(sections, "\n\n")
-}
-
-// speakerExtraRules 是只有这位发言者才有的工具使用规则（公共规则已在系统提示词里）。
-func (r *Runner) speakerExtraRules() []string {
-	shared := r.toolRules(r.sharedToolPredicate(), false)
-	seen := make(map[string]bool, len(shared))
-	for _, rule := range shared {
-		seen[rule] = true
-	}
-	all := r.toolRules(func(name string) bool {
-		_, ok := r.registry.Get(name)
-		return ok
-	}, false)
-	var extra []string
-	for _, rule := range all {
-		if !seen[rule] {
-			extra = append(extra, rule)
-		}
-	}
-	if len(extra) == 0 {
-		return nil
-	}
-	return []string{"<extra_rules>\n" + strings.Join(extra, "\n") + "\n</extra_rules>"}
 }
 
 // dispatchAction 把模型的一次调用解开成真正要执行的工具：先拆 tools_execute 的信封、
@@ -1741,7 +1709,7 @@ func (r *Runner) systemPrompt() string {
 		return r.plainTextCatalogPrompt()
 	}
 	extensionsPrompt := RenderExtensionsPrompt(r.registry.Extensions())
-	hasTool := r.sharedToolPredicate()
+	hasTool := r.catalogToolPredicate()
 	hasAnyTool := func(names ...string) bool {
 		for _, name := range names {
 			if hasTool(name) {
@@ -1767,6 +1735,9 @@ func (r *Runner) systemPrompt() string {
 	}
 	if loader := r.loader; loader != nil {
 		sections = append(sections, "按需加载的工具（通过 tools_execute 调用：name 填目录名，input 按括号签名填，? 可省；写「"+catalogSignatureOverflow+"」或参数拿不准时先 "+ToolsLoadToolName+" 取定义，填错也会返回完整定义）：\n"+loader.catalog())
+		if owner := renderOwnerToolsCatalog(r.cfg.OwnerTools); owner != "" {
+			sections = append(sections, owner)
+		}
 	} else {
 		sections = append(sections, "可用工具（完整说明和参数以请求中的工具定义为准）：\n"+r.registry.SystemPromptCatalog())
 	}
@@ -1775,7 +1746,7 @@ func (r *Runner) systemPrompt() string {
 	if disabled := r.registry.DisabledSummary(); disabled != "" {
 		sections = append(sections, disabled)
 	}
-	// 扩展清单按发言者能用的扩展不同（主人看得到全部），共享模式下放进尾部。
+	// 扩展清单按发言者能用的扩展不同（主人看得到全部），共享模式下不写。
 	if extensionsPrompt != "" && r.cfg.SharedTools == nil {
 		sections = append(sections, extensionsPrompt)
 	}

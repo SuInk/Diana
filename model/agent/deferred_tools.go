@@ -77,12 +77,74 @@ func (l *deferredToolLoader) isShared(name string) bool {
 
 // catalog 列出公共的非常驻工具，不看本轮已加载的状态：系统提示词要保持稳定才能命中缓存。
 func (l *deferredToolLoader) catalog() string {
-	return l.catalogWhere(true)
+	var builder strings.Builder
+	for _, name := range l.registry.PresentedNames() {
+		if l.core[name] || !l.isShared(name) {
+			continue
+		}
+		tool, ok := l.registry.Get(name)
+		if !ok {
+			continue
+		}
+		signature := toolSignature(tool)
+		if collapsed, ok := tool.(ToolCatalogSignatureCollapsed); ok && collapsed.CollapseCatalogSignature() {
+			signature = "(" + catalogSignatureOverflow + ")"
+		} else if len(l.featured) > 0 && !l.featured[name] {
+			// 低频非特色公共工具：参数极简时保留内联签名（如 music(query: string)、version()），其余折叠。
+			signature = toolSignatureLimit(tool, nonFeaturedCatalogSignatureMaxRunes)
+		}
+		builder.WriteString("- " + name + signature + ": " + l.catalogLine(name, tool) + "\n")
+	}
+	return strings.TrimSpace(builder.String())
 }
 
-// speakerCatalog 列出只有这位发言者才有的按需工具，放在历史之后的尾部。
-func (l *deferredToolLoader) speakerCatalog() string {
-	return l.catalogWhere(false)
+// ownerToolsLead 是目录里「仅主人可用」那一段的开头。
+const ownerToolsLead = "仅主人可用（单独放行的成员也能用，其他人调用会被拒绝；参数用前先 " + ToolsLoadToolName + " 取定义）："
+
+// renderOwnerToolsCatalog 把 Config.OwnerTools 渲染成目录里的一段。它对每个发言者是同一份，
+// 跟公共目录一起放在系统提示词里：以前这些工具按发言者放在历史之后的尾部，主人和群友
+// 交替说话时每次换人都要重发或撤回一段，现在只在主人的工具面变了时才变。
+func renderOwnerToolsCatalog(tools []OwnerTool) string {
+	if len(tools) == 0 {
+		return ""
+	}
+	var builder strings.Builder
+	builder.WriteString(ownerToolsLead)
+	for _, tool := range tools {
+		builder.WriteString("\n- " + tool.Name + ": " + tool.Purpose)
+	}
+	return builder.String()
+}
+
+// OwnerToolCatalog 从主人这份注册表里取出既不常驻、也不在 shared 里的按需工具，作为
+// Config.OwnerTools 的快照，交给同一会话里其他发言者的 Runner 原样列出。shared 为 nil
+// （全部算公共）时没有这一段。
+func (r *ToolRegistry) OwnerToolCatalog(shared map[string]bool, coreTools []string) []OwnerTool {
+	if r == nil || shared == nil {
+		return nil
+	}
+	loader := newDeferredToolLoader(r, append([]string{FinalizeToolName}, coreTools...), shared, nil)
+	var out []OwnerTool
+	for _, name := range r.PresentedNames() {
+		if loader.core[name] || loader.isShared(name) {
+			continue
+		}
+		tool, ok := r.Get(name)
+		if !ok {
+			continue
+		}
+		entry := OwnerTool{Name: name, Purpose: ownerCatalogPurpose(catalogLineDescription(tool)), Tools: []string{name}}
+		if family, ok := r.familyByName(name); ok {
+			entry.Tools = nil
+			for _, member := range family.Members {
+				if _, ok := r.Get(member.Tool); ok && !slices.Contains(entry.Tools, member.Tool) {
+					entry.Tools = append(entry.Tools, member.Tool)
+				}
+			}
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // catalogLine 是目录里这个工具冒号后面的那段说明。
@@ -100,12 +162,12 @@ func (l *deferredToolLoader) catalogLine(name string, tool Tool) string {
 }
 
 // catalogShowsFullDescription 报告目录那一行是否已经是这个工具的完整描述。目录不管
-// 加没加载都在同一份请求里（公共工具在头部、专属工具在尾部的发言者工具段），这时
+// 加没加载都在同一份请求里，这时
 // 已加载契约只带 inputSchema，不再把同一段描述抄第二遍：11-21 生产 swe-2 主回复里
 // 这样重复的描述平均每条请求约 1500 字。目录截短过的照旧带完整描述。
 // 名字本身也得在目录里：按工具族成员名加载时，目录列的是族名，成员名不在目录里。
 func (l *deferredToolLoader) catalogShowsFullDescription(name string, tool Tool) bool {
-	// 发言者专属目录只列一句用途（见 speakerCatalogPurpose），契约照旧带完整描述。
+	// 「仅主人可用」那一段只列一句用途（见 ownerCatalogPurpose），不算目录里的完整描述。
 	if l.core[name] || !l.isShared(name) || !slices.Contains(l.registry.PresentedNames(), name) {
 		return false
 	}
@@ -113,41 +175,11 @@ func (l *deferredToolLoader) catalogShowsFullDescription(name string, tool Tool)
 	return full != "" && l.catalogLine(name, tool) == full
 }
 
-func (l *deferredToolLoader) catalogWhere(shared bool) string {
-	var builder strings.Builder
-	for _, name := range l.registry.PresentedNames() {
-		if l.core[name] || l.isShared(name) != shared {
-			continue
-		}
-		tool, ok := l.registry.Get(name)
-		if !ok {
-			continue
-		}
-		if !shared {
-			// 发言者专属目录只列名字和一句用途，参数定义用到时再 tool_search 取，见
-			// speakerCatalogPurpose。
-			builder.WriteString("- " + name + ": " + speakerCatalogPurpose(catalogLineDescription(tool)) + "\n")
-			continue
-		}
-		signature := toolSignature(tool)
-		if collapsed, ok := tool.(ToolCatalogSignatureCollapsed); ok && collapsed.CollapseCatalogSignature() {
-			signature = "(" + catalogSignatureOverflow + ")"
-		} else if len(l.featured) > 0 && !l.featured[name] {
-			// 低频非特色公共工具：参数极简时保留内联签名（如 music(query: string)、version()），其余折叠。
-			signature = toolSignatureLimit(tool, nonFeaturedCatalogSignatureMaxRunes)
-		}
-		builder.WriteString("- " + name + signature + ": " + l.catalogLine(name, tool) + "\n")
-	}
-	return strings.TrimSpace(builder.String())
-}
-
-// speakerCatalogPurpose 把目录说明截成一句用途。发言者专属目录放在历史之后、每次换人
-// 说话都要重发一份：11-23～25 生产抽 400 条主回复，这一段平均每条请求 5.4K token、命中
-// 只有 60%，占主回复成本 10.5%，主人那一版带着 45 个工具的完整参数签名有 1.25 万字。这些
-// 工具（主人才能用的运维、文件、配置类）一条回复里难得用到一个，用到时先 tool_search
-// 取定义、契约随后留在会话里，下一次直接调。
-func speakerCatalogPurpose(description string) string {
-	return compactCatalogPurpose(description, speakerCatalogPurposeRunes)
+// ownerCatalogPurpose 把目录说明截成一句用途。主人才能用的运维、文件、配置类工具一条
+// 回复里难得用到一个，目录只列名字和一句用途：11-23～25 生产里主人那一版带着 45 个工具
+// 的完整参数签名有 1.25 万字。用到时先 tool_search 取定义。
+func ownerCatalogPurpose(description string) string {
+	return compactCatalogPurpose(description, ownerCatalogPurposeRunes)
 }
 
 func compactCatalogPurpose(description string, maxRunes int) string {
@@ -162,8 +194,8 @@ func compactCatalogPurpose(description string, maxRunes int) string {
 }
 
 const (
-	// speakerCatalogPurposeRunes 是发言者专属目录每个工具用途的字数上限。
-	speakerCatalogPurposeRunes = 40
+	// ownerCatalogPurposeRunes 是「仅主人可用」目录每个工具用途的字数上限。
+	ownerCatalogPurposeRunes = 40
 	// nonFeaturedCatalogPurposeRunes 是公共目录里低频非特色工具的用途字数上限。
 	nonFeaturedCatalogPurposeRunes = 36
 	// nonFeaturedCatalogSignatureMaxRunes 只为参数极简的低频工具保留内联签名。
@@ -234,17 +266,18 @@ func (l *deferredToolLoader) catalogShowsOutputSignature(name string, tool Tool)
 	return strings.Contains(toolSignatureLimit(tool, maxRunes), ") => ")
 }
 
-// loadedContractList 按加载顺序列出已加载工具的完整契约。shared=true 只收公共工具（放在
-// 历史之前），shared=false 只收发言者专属的（放在尾部）。当前发言者用不了的工具不在内。
+// loadedContractList 按加载顺序列出已加载工具的完整契约，放在历史之前。只收公共工具：
+// 主人专属的契约放进去，主人和群友交替说话时这一段就会跟着变，主人用到时当轮
+// tool_search 取一次定义即可。当前发言者用不了的工具不在内。
 // catalogShown 表示同一份请求里带着对应的按需目录：调用方换了自己的系统提示词时公共
 // 目录不在，契约照旧带完整描述。
-func (l *deferredToolLoader) loadedContractList(shared, catalogShown bool) []loadedContract {
+func (l *deferredToolLoader) loadedContractList(catalogShown bool) []loadedContract {
 	if l == nil || len(l.order) == 0 {
 		return nil
 	}
 	contracts := make([]loadedContract, 0, len(l.order))
 	for _, name := range l.order {
-		if l.isShared(name) != shared {
+		if !l.isShared(name) {
 			continue
 		}
 		tool, ok := l.registry.Get(name)
@@ -263,11 +296,6 @@ func (l *deferredToolLoader) loadedContractList(shared, catalogShown bool) []loa
 		contracts = append(contracts, loadedContract{name: name, raw: rendered})
 	}
 	return contracts
-}
-
-// loadedContracts 把 loadedContractList 按行拼成紧凑契约块，没有契约时返回空串。
-func (l *deferredToolLoader) loadedContracts(shared, catalogShown bool) string {
-	return renderLoadedContracts(l.loadedContractList(shared, catalogShown))
 }
 
 func renderLoadedContracts(contracts []loadedContract) string {

@@ -62,7 +62,7 @@
 - 参数不合法时不执行，把校验错误和完整契约一起交回，下一步改好直接重调；
 - 领域工具族（`normalizeFamilyCall`，按族名或成员名都能调）；
 - 同一步里的多个只读 `tools_execute` 并行执行（[runner_parallel.go](../model/agent/runner_parallel.go)）；
-- 公共工具和发言者专属工具分开放：公共部分的目录行进稳定前缀，主人专属和随发言者变化的放在历史之后的尾部（`Config.SharedTools`）。
+- 目录对每个发言者是同一份：公共工具写签名，主人专属和随发言者变化的列在「仅主人可用」段里（`Config.SharedTools` / `Config.OwnerTools`，见 deferred-tools.md），执行时按权限拒绝。
 
 两条调用路径的分工：单个专项动作走 `tools_execute`，例如戳一戳、贴表情；需要循环、筛选或者多个工具串起来的任务写 codemode 脚本，codemode 里同样可以按签名调用目录里的任何工具，不用 `tool_search`。
 
@@ -140,7 +140,7 @@
      - 再加 `cron` 族：一族就约 3k token，等待场景的表现没有比上一组更好，耗时从 25–35 秒涨到 47–64 秒。
      - 闲聊回复在各组之间没有可见差别。
    - 所以核心层定为 `send`、`search`，加上 `codemode`、`read`、`bash`、`write`、`edit`、`work`（通话中再加 `hang_up`）。`cron` 留在目录里。
-   - 工作区工具只在注册了、而且对谁都一样（`agent.Config.SharedTools`）时才进核心层。只有主人能用的 `write`/`edit` 留在尾部目录里，这样主人和群友交替说话时工具定义前缀不变。这也回答了待定问题 1：不放行的发言者照旧不挂，靠 SharedTools 把差异挡在尾部。
+   - 工作区工具只在注册了、而且对谁都一样（`agent.Config.SharedTools`）时才进核心层。只有主人能用的 `write`/`edit` 留在目录的「仅主人可用」段里，这样主人和群友交替说话时工具定义前缀不变。这也回答了待定问题 1：不放行的发言者照旧不挂，靠 SharedTools 把差异挡在核心层之外。
    - 本地 OneBot 实测：算 2 的 100 次方直接走核心层的 `codemode`；「每 20 秒看一次」经目录调用 `cron` 真建了订阅才回「设好啦」；闲聊口吻不变。
    - `<rules>` 工具说明挪进 description、人设换位会改动整段缓存前缀，单独开 PR、单独回放：
      - 试过把主聊天开头改成「`<rules>` → 工具协议与目录 → 人设和名字 → 历史」，结论是不改，保持「人设 → `<rules>` → 工具目录」。理由见下面的回放。

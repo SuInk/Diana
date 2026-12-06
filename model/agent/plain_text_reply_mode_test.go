@@ -275,13 +275,15 @@ func TestPlainTextReplyModeWithCoreToolsShowsOnlyCatalog(t *testing.T) {
 			{Text: "戳过啦"},
 		},
 	}
+	registry := NewToolRegistry(shared, ownerOnly)
 	runner, err := NewRunner(client, Config{
 		MaxSteps:               4,
 		PlainTextReplyMode:     true,
 		PlainTextAllowSendTool: true,
 		CoreTools:              []string{FinalizeToolName},
 		SharedTools:            map[string]bool{"poke": true},
-	}, NewToolRegistry(shared, ownerOnly))
+		OwnerTools:             registry.OwnerToolCatalog(map[string]bool{"poke": true}, []string{FinalizeToolName}),
+	}, registry)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -319,15 +321,16 @@ func TestPlainTextReplyModeWithCoreToolsShowsOnlyCatalog(t *testing.T) {
 	if !strings.Contains(system, "<tools_catalog>") || !strings.Contains(system, "- poke") {
 		t.Fatalf("system prompt missing shared catalog: %q", system)
 	}
-	for _, unwanted := range []string{"内置 Agent", "只有 send 会公开发出", "规则：", "owner_ops"} {
+	for _, unwanted := range []string{"内置 Agent", "只有 send 会公开发出", "规则："} {
 		if strings.Contains(system, unwanted) {
 			t.Fatalf("system prompt should not contain %q: %q", unwanted, system)
 		}
 	}
-	if !strings.Contains(trailing, "- owner_ops") {
-		t.Fatalf("speaker catalog missing owner-only tool: %q", trailing)
+	// 主人专属工具和公共工具在同一份目录里，标「仅主人可用」，不再放进历史之后的尾部。
+	if !strings.Contains(system, ownerToolsLead+"\n- owner_ops: ") {
+		t.Fatalf("catalog missing owner-only tool: %q", system)
 	}
-	if strings.Contains(trailing, "<extra_rules>") {
-		t.Fatalf("speaker block should not carry tool rules in plain-text mode: %q", trailing)
+	if strings.Contains(trailing, "owner_ops") {
+		t.Fatalf("owner tools must not be repeated in the trailing block: %q", trailing)
 	}
 }

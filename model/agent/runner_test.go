@@ -667,11 +667,8 @@ func TestRunnerOrdersPersonaFirstAndCallerTailAnchorsAdjacentToCurrentTurn(t *te
 	if !strings.Contains(msgs[1].Content, "内置 Agent") {
 		t.Fatalf("agent protocol must follow persona as msgs[1], got %q", msgs[1].Content)
 	}
-	speakerIdx, reminderIdx, quoteIdx := -1, -1, -1
+	reminderIdx, quoteIdx := -1, -1
 	for i, m := range msgs {
-		if strings.HasPrefix(m.Content, speakerToolPromptMarker) {
-			speakerIdx = i
-		}
 		if strings.Contains(m.Content, "【收尾人设提醒】") {
 			reminderIdx = i
 		}
@@ -679,14 +676,14 @@ func TestRunnerOrdersPersonaFirstAndCallerTailAnchorsAdjacentToCurrentTurn(t *te
 			quoteIdx = i
 		}
 	}
-	if speakerIdx < 0 || reminderIdx < 0 || quoteIdx < 0 {
-		t.Fatalf("missing expected tail blocks: speaker=%d reminder=%d quote=%d msgs=%#v", speakerIdx, reminderIdx, quoteIdx, msgs)
+	if reminderIdx < 0 || quoteIdx < 0 {
+		t.Fatalf("missing expected tail blocks: reminder=%d quote=%d msgs=%#v", reminderIdx, quoteIdx, msgs)
 	}
-	if !(speakerIdx < reminderIdx && reminderIdx < quoteIdx && quoteIdx == len(msgs)-2) {
-		t.Fatalf("speaker tool env must sit before caller closing anchors: speaker=%d reminder=%d quote=%d total=%d", speakerIdx, reminderIdx, quoteIdx, len(msgs))
+	if !(reminderIdx < quoteIdx && quoteIdx == len(msgs)-2) {
+		t.Fatalf("caller closing anchors must sit right before the current turn: reminder=%d quote=%d total=%d", reminderIdx, quoteIdx, len(msgs))
 	}
 
-	// Continuation turn with a new speaker environment must also keep caller closing anchors adjacent to current message.
+	// Continuation turn must also keep caller closing anchors adjacent to current message.
 	runner2, err := NewRunner(client, Config{
 		WorkDir:     t.TempDir(),
 		MaxSteps:    8,

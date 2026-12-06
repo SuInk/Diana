@@ -536,7 +536,7 @@ func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, regist
 // chatGatewayCoreTools 是主聊天每轮都带完整定义的工具，顺序固定以保持前缀缓存稳定。
 // send 总在里面：常驻名单不能为空，否则按需目录不会启用。shared 是对谁都一样的工具
 // （agent.Config.SharedTools，nil 表示全部算）：只有发言者专属的（比如只有主人能
-// write/edit）不进核心层，留在尾部目录里，否则主人和群友交替说话时工具定义前缀会变。
+// write/edit）不进核心层，列在目录的「仅主人可用」里，否则主人和群友交替说话时工具定义前缀会变。
 func chatGatewayCoreTools(registry *agent.ToolRegistry, shared map[string]bool) []string {
 	core := []string{agent.FinalizeToolName}
 	if registry == nil {
