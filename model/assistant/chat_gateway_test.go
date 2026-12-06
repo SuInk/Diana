@@ -857,3 +857,40 @@ func TestPrepareChatGatewayRunHasNoToolBudget(t *testing.T) {
 		t.Fatalf("chat gateway MaxSteps = %d, want 0 (unlimited)", runCfg.MaxSteps)
 	}
 }
+
+// 主聊天 <rules> 带上当前平台的排版规则（QQ 纯文本、Telegram 富文本），群聊再写明 @ 和
+// 引用标明对谁说话；这些都随机器人固定，留在稳定头部。
+func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
+	group := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001"}
+	private := MessageEvent{Kind: EventKindPrivate, UserID: "2001"}
+	for _, tc := range []struct {
+		platform, want, notWant string
+	}{
+		{PlatformOneBotV11, "(no <send> wrappers)", "Markdown"},
+		{PlatformQQOfficial, "renders Markdown, so you may", "Markdown, or code blocks only when asked"},
+		{PlatformTelegram, "renders Markdown, so you may", "Markdown, or code blocks only when asked"},
+	} {
+		cfg := DefaultBotConfig()
+		cfg.Platform = tc.platform
+		rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+		head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+		rules := head[strings.Index(head, "<rules>"):]
+		if !strings.Contains(rules, tc.want) || strings.Contains(rules, tc.notWant) || strings.Contains(rules, "Markdown, or code blocks only when asked") {
+			t.Fatalf("%s rules missing platform format: %q", tc.platform, rules)
+		}
+		if !strings.Contains(rules, `"@Name (USER_ID)"`) || !strings.Contains(rules, "bystander") {
+			t.Fatalf("%s group rules missing @ semantics: %q", tc.platform, rules)
+		}
+		privateHead, _ := rt.chatGatewaySystemPromptParts(private, nil, cfg, RelationshipPolicy{})
+		if strings.Contains(privateHead, "bystander") {
+			t.Fatalf("private rules should not carry group @ semantics: %q", privateHead)
+		}
+	}
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformTelegram
+	cfg.PromptInjectPlaintextRules = boolPointer(false)
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	if head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{}); strings.Contains(head, "renders Markdown") {
+		t.Fatalf("关掉平台排版注入后不该再带：%q", head)
+	}
+}
