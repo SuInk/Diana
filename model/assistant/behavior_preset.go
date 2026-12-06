@@ -84,7 +84,7 @@ func clearChatInFineTuning(cfg *BotConfig) {
 // (╹◡╹) 这类字符拼的表情，模型不会认为它管得着 😂。
 const replyEmojiRule = "回复里不要用任何彩色 emoji（😂🤣👍✨ 等），用文字表达情绪。"
 
-const replyUnclosedBracketRule = "日常聊天直接说话，不在括号里加内心独白、舞台动作或吐槽，也别拿行尾「（」当口癖；必要的信息注释、缩写解释、代码、数学表达式和引用原文照常使用括号。"
+const replyUnclosedBracketRule = "日常聊天直接说话，不在括号里加内心独白、舞台动作或吐槽，也别拿行尾单独一个左括号当口癖；必要的信息注释、缩写解释、代码、数学表达式和引用原文照常使用括号。"
 
 const replyBlankLineRule = "自然换行排版，简短回答不凑列表、说清就停；多条气泡按 send 的 messages 数组元素发送。"
 
