@@ -585,6 +585,6 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 	} else {
 		lines = append(lines, "长回复用空行或 <message>...</message> 分成两三条短消息。")
 	}
-	lines = append(lines, "说完就收，不加「还有问题随时问」「你是指哪个呀」这类客服式结尾。")
+	lines = append(lines, "说完就收，不加还有问题随时问、你是指哪个呀这类客服式结尾。")
 	return strings.Join(lines, "\n")
 }
