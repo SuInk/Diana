@@ -424,17 +424,41 @@ func (r *Runtime) generateImageWithFailover(ctx context.Context, req llm.ImageGe
 	if len(configs) == 0 {
 		return nil, llm.ProviderConfig{}, fmt.Errorf("diana: llm profile store is not configured")
 	}
-	animation := strings.EqualFold(strings.TrimSpace(req.OutputFormat), llm.ImageFormatGIF)
-	if animation {
-		configs = animationImageConfigs(configs)
-		if len(configs) == 0 {
-			return nil, llm.ProviderConfig{}, errNoAnimationImageModel
-		}
+	if !strings.EqualFold(strings.TrimSpace(req.OutputFormat), llm.ImageFormatGIF) {
+		resp, cfg, _, err := r.generateImageCandidates(ctx, req, configs, false)
+		return resp, cfg, err
 	}
+	// 动图先交给能直接出 GIF 的模型；没有、或者都没成，再让任意图片模型画分镜精灵图，
+	// 本地切帧拼 GIF（见 image_gif_sprite.go）。审核拒绝按内容判，不再换路子重试。
+	var nativeErr error
+	if native := animationImageConfigs(configs); len(native) > 0 {
+		resp, cfg, stopped, err := r.generateImageCandidates(ctx, req, native, true)
+		if err == nil || stopped || ctx.Err() != nil {
+			return resp, cfg, err
+		}
+		nativeErr = err
+	}
+	sprite, layout := gifSpriteRequest(req)
+	resp, cfg, _, err := r.generateImageCandidates(ctx, sprite, configs, false)
+	if err != nil {
+		if nativeErr != nil {
+			err = fmt.Errorf("%w；直接出动图也失败：%v", err, nativeErr)
+		}
+		return nil, llm.ProviderConfig{}, err
+	}
+	if err := gifFromSpriteResponse(ctx, resp, layout, req.FrameDurationMS); err != nil {
+		return nil, llm.ProviderConfig{}, err
+	}
+	return resp, cfg, nil
+}
+
+// generateImageCandidates 依次试候选，返回第一张成功的图。wantGIF 时拒收上游回的静图。
+// stopped 表示失败原因换模型也没用（审核拒绝等），调用方不该再换别的路子重试。
+func (r *Runtime) generateImageCandidates(ctx context.Context, req llm.ImageGenerateRequest, configs []llm.ProviderConfig, wantGIF bool) (*llm.ImageGenerateResponse, llm.ProviderConfig, bool, error) {
 	var lastErr error
 	for _, cfg := range configs {
 		if err := ctx.Err(); err != nil {
-			return nil, llm.ProviderConfig{}, err
+			return nil, llm.ProviderConfig{}, true, err
 		}
 		request := req
 		request.Model = cfg.ImageModelWithDefault()
@@ -447,19 +471,19 @@ func (r *Runtime) generateImageWithFailover(ctx context.Context, req llm.ImageGe
 		r.noteRouteCall(ctx, llm.GroupImage, imageRouteProfile(cfg), err, err != nil && imageFailureStopsFailover(err))
 		if err == nil {
 			r.recordImageUsage(ctx, cfg, resp, "image_generate", duration)
-			if animation && !imageResponseIsGIF(resp) {
+			if wantGIF && !imageResponseIsGIF(resp) {
 				// 兼容网关不认 output_format 时会照旧回 PNG：钱花了也记上，但不能当动图交差。
 				lastErr = annotateImageProviderAttempt(errors.New("llm: provider returned a still image for a GIF request"), cfg)
 				continue
 			}
-			return resp, cfg, nil
+			return resp, cfg, false, nil
 		}
 		lastErr = annotateImageProviderAttempt(err, cfg)
 		if imageFailureStopsFailover(err) {
-			break
+			return nil, llm.ProviderConfig{}, true, lastErr
 		}
 	}
-	return nil, llm.ProviderConfig{}, lastErr
+	return nil, llm.ProviderConfig{}, false, lastErr
 }
 
 // imageFailureStopsFailover 报告这次失败换模型也没用，应当直接结束。
@@ -476,9 +500,6 @@ func imageFailureStopsFailover(err error) bool {
 	return false
 }
 
-// errNoAnimationImageModel 是要动图、但图片候选里没有一个标了动图能力。
-var errNoAnimationImageModel = errors.New("diana: no image model supports GIF output")
-
 // animationImageConfigs 只留下图片模型能出动图的候选，顺序不变。
 func animationImageConfigs(configs []llm.ProviderConfig) []llm.ProviderConfig {
 	out := make([]llm.ProviderConfig, 0, len(configs))
@@ -488,12 +509,6 @@ func animationImageConfigs(configs []llm.ProviderConfig) []llm.ProviderConfig {
 		}
 	}
 	return out
-}
-
-// animationImageAvailable 报告当前会话的图片候选里有没有能出动图的，工具据此决定
-// 要不要把 gif 摆给模型。
-func (r *Runtime) animationImageAvailable(ctx context.Context) bool {
-	return len(animationImageConfigs(r.resolveImageProviderConfigs(ctx, false))) > 0
 }
 
 // imageResponseIsGIF 检查返回的图是不是真的 GIF。只认得出 data URI；上游给的是

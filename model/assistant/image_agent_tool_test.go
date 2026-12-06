@@ -683,7 +683,6 @@ func TestDianaImageToolGenerateWithSourcesBecomesEdit(t *testing.T) {
 	if err != nil || request.Operation != "edit" {
 		t.Fatalf("request = %#v, err = %v", request, err)
 	}
-	tool.animation = true
 	if _, err := tool.prepareRequest(input(map[string]any{"format": "gif"})); err == nil || !strings.Contains(err.Error(), "只凭文字生成新图") {
 		t.Fatalf("gif with sources err = %v", err)
 	}
