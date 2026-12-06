@@ -50,7 +50,7 @@ func randomRepeatBehavior(key, description, kind string, min, max int, field fun
 }
 
 var behaviorSettings = []behaviorSetting{
-	boolBehavior("reply_line_split_enabled", "按换行把回复拆成多条发送", false,
+	boolBehavior("reply_line_split_enabled", "按换行把回复拆成多条发送（拆出超过 3 条时不拆）", true,
 		func(g *GroupConfig) **bool { return &g.ReplyLineSplitEnabled }, func(c *BotConfig) **bool { return &c.ReplyLineSplitEnabled }),
 	boolBehavior("natural_reply_split_enabled", "长回复按语义自然拆成几个气泡", true,
 		func(g *GroupConfig) **bool { return &g.NaturalReplySplitEnabled }, func(c *BotConfig) **bool { return &c.NaturalReplySplitEnabled }),

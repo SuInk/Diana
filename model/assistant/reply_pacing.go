@@ -1,7 +1,6 @@
 package assistant
 
-// Only casual interjections suppress inferred splits. Explicit model markers
-// still apply; routed requests use normal settings.
+// 插话和被点名的回复用同一套分条规则；本轮「一条发送 / 按内容分条」另行覆盖。
 func splitEventChatReply(reply string, cfg BotConfig, event MessageEvent) []string {
 	return splitChatReply(reply, chatSplitLimitsForEvent(cfg, event))
 }
@@ -16,10 +15,6 @@ func chatSplitLimitsForEvent(cfg BotConfig, event MessageEvent) chatSplitLimits 
 	if event.replyDeliveryMode != "" {
 		return replyDeliveryLimits(limits, event.replyDeliveryMode)
 	}
-	if event.Kind != EventKindGroup || !event.chatInReply {
-		return limits
-	}
-	limits.MarkerOnly = true
 	return limits
 }
 

@@ -62,12 +62,12 @@ func TestSplitChatReplyKeepsBlankLinesInsideFence(t *testing.T) {
 
 func TestPlainTextPlatformCollapsesMarkdownParagraphSpacing(t *testing.T) {
 	reply := "第一段" + notificationLineMarker + notificationLineMarker + "第二段"
-	oneBot := splitEventChatReply(reply, BotConfig{Platform: PlatformOneBotV11}.WithDefaults(), MessageEvent{Kind: EventKindGroup})
-	// 纯文本气泡里空行会被收拢成单换行，但不再自动拆成两条气泡。
+	oneBot := splitEventChatReply(reply, BotConfig{Platform: PlatformOneBotV11, ReplyLineSplitEnabled: boolPointer(false)}.WithDefaults(), MessageEvent{Kind: EventKindGroup})
+	// 关掉换行分条时，纯文本气泡里空行会被收拢成单换行，不拆成两条气泡。
 	if len(oneBot) != 1 || oneBot[0] != "第一段\n第二段" {
 		t.Fatalf("OneBot blank paragraph = %#v", oneBot)
 	}
-	telegram := splitEventChatReply(reply, BotConfig{Platform: PlatformTelegram}.WithDefaults(), MessageEvent{Kind: EventKindGroup})
+	telegram := splitEventChatReply(reply, BotConfig{Platform: PlatformTelegram, ReplyLineSplitEnabled: boolPointer(false)}.WithDefaults(), MessageEvent{Kind: EventKindGroup})
 	if len(telegram) != 1 || telegram[0] != "第一段\n\n第二段" {
 		t.Fatalf("Telegram Markdown paragraph = %#v", telegram)
 	}
@@ -75,7 +75,7 @@ func TestPlainTextPlatformCollapsesMarkdownParagraphSpacing(t *testing.T) {
 
 func TestPlainTextBlankLineCollapseDoesNotChangeCode(t *testing.T) {
 	reply := "说明" + notificationLineMarker + notificationLineMarker + "```go" + notificationLineMarker + "func a() {}" + notificationLineMarker + notificationLineMarker + "func b() {}" + notificationLineMarker + "```"
-	parts := splitEventChatReply(reply, BotConfig{Platform: PlatformOneBotV11}.WithDefaults(), MessageEvent{Kind: EventKindGroup})
+	parts := splitEventChatReply(reply, BotConfig{Platform: PlatformOneBotV11, ReplyLineSplitEnabled: boolPointer(false)}.WithDefaults(), MessageEvent{Kind: EventKindGroup})
 	if len(parts) != 1 || strings.Contains(parts[0], "说明\n\n```") || !strings.Contains(parts[0], "}\n\nfunc b") {
 		t.Fatalf("plain-text code layout = %#v", parts)
 	}

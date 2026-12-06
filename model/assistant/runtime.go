@@ -9704,13 +9704,13 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	if reply == "" {
 		return nil
 	}
+	parts := strings.Split(reply, notificationSplitMarker)
+	for index, part := range parts {
+		parts[index] = strings.TrimSpace(restoreExplicitReplyLines(part))
+	}
+	groups := lineSplitReplyParts(parts, limits, preserveBlank)
 	var out []string
-	for _, part := range strings.Split(reply, notificationSplitMarker) {
-		part = strings.TrimSpace(restoreExplicitReplyLines(part))
-		pieces := []string{part}
-		if limits.LineSplit && !limits.MarkerOnly && !(limits.KeepMarkdownDocument && isStructuredMarkdownDocument(part)) {
-			pieces = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
-		}
+	for _, pieces := range groups {
 		for _, segment := range pieces {
 			segment = formatReplyLineBreaks(segment, limits.LineBreakMode)
 			if !limits.PreserveBlankLines && limits.LineBreakMode != replyLinesPreserve {
@@ -9724,6 +9724,39 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 		}
 	}
 	return out
+}
+
+// replyLineSplitMaxBubbles 是「换行分条」最多分出的条数（连同模型显式分的条一起算）。
+// 按换行分出来超过这个数就整条回复都不按换行分，换行留在气泡里排版：一串短气泡刷屏
+// 比一条几行的消息更难读。
+const replyLineSplitMaxBubbles = 3
+
+// lineSplitReplyParts 把显式分好的每条再按换行拆开；拆完总数超过
+// replyLineSplitMaxBubbles 时退回只按显式标记分条。
+func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank bool) [][]string {
+	groups := make([][]string, len(parts))
+	for index, part := range parts {
+		groups[index] = []string{part}
+	}
+	if !newlineSplitsProse(limits) {
+		return groups
+	}
+	split := make([][]string, len(parts))
+	total := 0
+	for index, part := range parts {
+		if part == "" {
+			continue
+		}
+		split[index] = []string{part}
+		if !(limits.KeepMarkdownDocument && isStructuredMarkdownDocument(part)) {
+			split[index] = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
+		}
+		total += len(split[index])
+	}
+	if total > replyLineSplitMaxBubbles {
+		return groups
+	}
+	return split
 }
 
 // Forward cards package the same messages; they do not infer new boundaries.
@@ -9758,8 +9791,8 @@ type chatSplitLimits struct {
 	KeepMarkdownDocument bool
 	// Document 表示这条回复是一份行程、清单或方案。
 	Document bool
-	// LineSplit 让消息内的每次换行另起一条，列表、表格和代码块整块不拆。
-	// 单条发送和闲聊插话（MarkerOnly）下不生效。
+	// LineSplit 让消息内的每次换行另起一条，列表、表格和代码块整块不拆；拆完超过
+	// replyLineSplitMaxBubbles 条就不按换行拆。单条发送（MarkerOnly）下不生效。
 	LineSplit bool
 	// KeepPeriods 保留句号：语音通话的回复要念出来，句号是断句和停顿的地方。
 	KeepPeriods bool
@@ -9777,7 +9810,7 @@ func chatSplitLimitsFrom(cfg BotConfig) chatSplitLimits {
 		PreserveSoftNewlines: !natural,
 		PreserveBlankLines:   PlatformSupportsRichText(cfg.Platform),
 		KeepMarkdownDocument: NormalizePlatformID(cfg.Platform) == PlatformQQOfficial,
-		LineSplit:            boolValue(cfg.ReplyLineSplitEnabled, false),
+		LineSplit:            boolValue(cfg.ReplyLineSplitEnabled, true),
 		SplitRules:           cfg.ReplySplitRules,
 	}
 }

@@ -32,7 +32,7 @@ func TestReplyLayoutAndDeliveryAreIndependent(t *testing.T) {
 			if tc.name != "code" {
 				tc.input = strings.ReplaceAll(tc.input, "[diana-br]", notificationSplitMarker)
 			}
-			cfg := BotConfig{Platform: PlatformTelegram, NaturalReplySplitEnabled: boolPointer(!tc.single), ReplyPreserveLineBreaks: boolPointer(tc.preserve)}
+			cfg := BotConfig{Platform: PlatformTelegram, NaturalReplySplitEnabled: boolPointer(!tc.single), ReplyPreserveLineBreaks: boolPointer(tc.preserve), ReplyLineSplitEnabled: boolPointer(false)}
 			for _, split := range []func(string, chatSplitLimits) []string{splitChatReply, splitForwardReply} {
 				if got := split(tc.input, chatSplitLimitsFrom(cfg)); !reflect.DeepEqual(got, tc.want) {
 					t.Fatalf("got=%q want=%q", got, tc.want)
@@ -43,7 +43,7 @@ func TestReplyLayoutAndDeliveryAreIndependent(t *testing.T) {
 }
 
 func TestReplyLayoutMetadataAndGroupInheritance(t *testing.T) {
-	cfg := BotConfig{NaturalReplySplitEnabled: boolPointer(false), ReplyPreserveLineBreaks: boolPointer(true)}
+	cfg := BotConfig{NaturalReplySplitEnabled: boolPointer(false), ReplyPreserveLineBreaks: boolPointer(true), ReplyLineSplitEnabled: boolPointer(false)}
 	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{"override": {GroupID: "override", ReplyPreserveLineBreaks: boolPointer(false)}}})
 	for _, group := range []string{"inherit", "override"} {

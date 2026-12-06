@@ -960,7 +960,7 @@
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">允许多条发送</span>
                 </label>
-                <span class="hint">允许把一次回复拆成几条消息发出，更像真人聊天；普通换行默认不拆，要按行拆就开下面的换行分条。关闭后每次只发一条。</span>
+                <span class="hint">允许把一次回复拆成几条消息发出，更像真人聊天；普通换行是否另起一条由下面的换行分条决定。关闭后每次只发一条。</span>
               </div>
               <div class="field wide">
                 <label class="switch">
@@ -968,7 +968,7 @@
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">换行分条发送</span>
                 </label>
-                <span class="hint">每一行单独发一条；列表、表格和代码块不拆开。需要先开「允许多条发送」；闲聊插话、或本轮要求一条发送时不拆。</span>
+                <span class="hint">每一行单独发一条，拆出超过 3 条时整条不拆；列表、表格和代码块不拆开。需要先开「允许多条发送」；本轮要求一条发送时不拆。</span>
               </div>
               <div class="field wide">
                 <label class="switch">
@@ -5168,7 +5168,7 @@ function setForm(config: BotProfileConfig): void {
     reply_image_audit_enabled: config.reply_image_audit_enabled ?? false,
     natural_reply_split_enabled: config.natural_reply_split_enabled ?? true,
     reply_preserve_line_breaks: config.reply_preserve_line_breaks ?? true,
-    reply_line_split_enabled: config.reply_line_split_enabled ?? false,
+    reply_line_split_enabled: config.reply_line_split_enabled ?? true,
     typing_delay_enabled: config.typing_delay_enabled ?? true,
     // 旧后端不回这个字段：按阈值推出实际状态，和后端的迁移规则一致。
     forward_reply_enabled: config.forward_reply_enabled ?? ((config.forward_reply_threshold ?? 0) > 0 || (config.forward_reply_chunk_threshold ?? 0) > 0),
