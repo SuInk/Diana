@@ -87,12 +87,12 @@ func TestChatGatewayGroupHeadTeachesHowToMention(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001", Platform: PlatformOneBotV11}
 	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	if !strings.Contains(head, "To @ someone yourself, write <at>USER_ID</at>") {
+	if !strings.Contains(head, "要自己 @ 谁，就在回复里写 <at>USER_ID</at>") {
 		t.Fatalf("group head does not say how to @ someone: %q", head)
 	}
 	private := MessageEvent{Kind: EventKindPrivate, UserID: "2001", Platform: PlatformOneBotV11}
 	head, _ = rt.chatGatewaySystemPromptParts(private, nil, cfg, RelationshipPolicy{})
-	if strings.Contains(head, "To @ someone yourself") {
+	if strings.Contains(head, "要自己 @ 谁") {
 		t.Fatalf("private head should not teach group mentions: %q", head)
 	}
 }

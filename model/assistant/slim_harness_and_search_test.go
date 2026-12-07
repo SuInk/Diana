@@ -114,7 +114,7 @@ func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
 	}
 
 	privHead, _ := rt.chatGatewaySystemPromptParts(event, nil, rt.effectiveConfigForEvent(event), RelationshipPolicy{Owner: true})
-	if !strings.Contains(privHead, "always reply to direct questions") {
+	if !strings.Contains(privHead, "直接问你的问题一定要回") {
 		t.Fatalf("private chat prompt should discourage silent drops on direct questions: %q", privHead)
 	}
 }

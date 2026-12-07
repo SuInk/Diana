@@ -314,9 +314,9 @@ func (t *MCPTool) Name() string { return t.modelName }
 func (t *MCPTool) Description() string {
 	description := strings.TrimSpace(t.description)
 	if description == "" {
-		description = "MCP tool"
+		description = "MCP 工具"
 	}
-	return fmt.Sprintf("MCP server %s tool %s. %s", t.serverName, t.rawName, description)
+	return fmt.Sprintf("MCP 服务 %s 的工具 %s。%s", t.serverName, t.rawName, description)
 }
 
 // InputSchema 把上游 MCP 的 schema 原样转发给 provider。它此前被拼进描述文本，

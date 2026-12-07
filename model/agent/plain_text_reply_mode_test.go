@@ -248,7 +248,7 @@ func TestPlainTextReplyModeAllowSendToolSupportsMidTurnMultipleSends(t *testing.
 					}
 				}
 			}
-			if !strings.Contains(td.Description, "mid-turn") {
+			if !strings.Contains(td.Description, "中途消息") {
 				t.Fatalf("send description should mention mid-turn sends: %q", td.Description)
 			}
 		}

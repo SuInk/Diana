@@ -53,7 +53,7 @@ var (
 	llmSecretPrivacyContract = "命令、请求头和工具参数要用这些值时，必须逐字照抄占位符，不要改写、截断、拼接或猜测原文；本地代理会在执行前换回原值。" +
 		"回复里写出占位符时，密钥只会显示成掩码，不要为了让对方看到原文而拆开或转述占位符。"
 	// 精简版只在极简主聊天和插话路由里用，那里各段用 XML 标签分隔。
-	llmSecretPrivacyCompactNotice = "<privacy_proxy>\nPrivacy proxy: secrets/PII are replaced with " + secretmask.PlaceholderPrefix + "* placeholders; copy them verbatim in tool args (restored locally).\n</privacy_proxy>"
+	llmSecretPrivacyCompactNotice = "<privacy_proxy>\n隐私代理：密钥和个人信息已换成 " + secretmask.PlaceholderPrefix + "* 占位符；工具参数里逐字照抄（本地会换回原值）。\n</privacy_proxy>"
 )
 
 var promptSecretPrivacySpec = registerPrompt(PromptSpec{

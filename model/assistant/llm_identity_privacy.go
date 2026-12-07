@@ -57,9 +57,9 @@ var (
 		"别名就代表真实号码：用户问群号、QQ 号时，直接在回复里写出对应别名，发出去就是真实号码，不要说获取不到；" +
 		"工具需要当前群或某个人时，照抄 " + identityAlias("group") + "、" + identityAlias("user") + " 这类别名填进参数。"
 	// 精简版只在极简主聊天和插话路由里用，那里各段用 XML 标签分隔。
-	llmIdentityPrivacyCompactNotice = "<id_proxy>\nID proxy: bot/user/group/message IDs use opaque aliases (" +
+	llmIdentityPrivacyCompactNotice = "<id_proxy>\n号码代理：机器人、用户、群和消息的 ID 都换成了不透明别名（" +
 		identityAlias("bot") + "/" + identityAlias("user") + "/" + identityAlias("group") + "/" + identityAlias("message") +
-		"*); copy them verbatim in replies (including <message quote=\"" + identityAlias("message") + "xxx\"> and <at>" + identityAlias("user") + "xxx</at>) and tool args (restored locally).\n</id_proxy>"
+		"*）；回复（包括 <message quote=\"" + identityAlias("message") + "xxx\"> 和 <at>" + identityAlias("user") + "xxx</at>）和工具参数里逐字照抄（本地会换回真实 ID）。\n</id_proxy>"
 )
 
 var promptIdentityPrivacySpec = registerPrompt(PromptSpec{

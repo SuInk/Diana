@@ -237,13 +237,13 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 			delete(props, "silent")
 			delete(props, "silent_reason")
 			delete(props, "task_state")
-			props["messages"] = toolStringArrayParam("Mid-turn bubble(s) alongside tools; omit for sticker/reaction-only.")
+			props["messages"] = toolStringArrayParam("调工具时中途发的消息（可多条）；只发表情包或表情回应时省略。")
 		}
 		delete(def.Parameters, "required")
 		if cfg.MidTurnSend != nil {
-			def.Description = "Optional: ONLY for mid-turn updates alongside tools, stickers, reactions, or files. Output regular final replies directly as plain text."
+			def.Description = "可选：只用于调工具时的中途消息、表情包、表情回应或文件。普通的最终回复直接输出纯文本。"
 		} else {
-			def.Description = "Optional: ONLY for stickers, reactions, or files. Output regular final replies directly as plain text."
+			def.Description = "可选：只用于表情包、表情回应或文件。普通的最终回复直接输出纯文本。"
 		}
 	}
 	if !cfg.FinalizeFilesEnabled {

@@ -434,7 +434,7 @@ func TestPlatformInterfaceBuiltinSkillFollowsPluginAndPlatform(t *testing.T) {
 	plugins := NewDefaultPluginManager()
 	runtime := NewRuntime(BotConfig{ID: "qq", Platform: PlatformOneBotV11}, &recordingChannel{}, plugins, nil, nil, nil, nil)
 	for _, platform := range []string{PlatformOneBotV11, PlatformTelegram} {
-		if skills := runtime.platformInterfaceBuiltinSkills(MessageEvent{Platform: platform}); len(skills) != 1 || !strings.Contains(skills[0].Content, "Access Boundary") {
+		if skills := runtime.platformInterfaceBuiltinSkills(MessageEvent{Platform: platform}); len(skills) != 1 || !strings.Contains(skills[0].Content, "权限边界") {
 			t.Fatalf("%s skills = %#v", platform, skills)
 		}
 	}

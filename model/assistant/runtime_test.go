@@ -2018,8 +2018,8 @@ func TestRuntimeGroupLLMCanChooseMultipleMentionTargets(t *testing.T) {
 			systemPrompt.WriteByte('\n')
 		}
 	}
-	// 极简模式通过历史与当前行的 "Name (USER_ID): text" 识别成员，不再在系统尾部重复注入冗长提及表。
-	if !strings.Contains(systemPrompt.String(), "Name (USER_ID)") {
+	// 极简模式通过历史与当前行的「昵称（USER_ID）: 内容」识别成员，不再在系统尾部重复注入冗长提及表。
+	if !strings.Contains(systemPrompt.String(), "「昵称（USER_ID）: 内容」") {
 		t.Fatalf("system prompt missing group identity rule: %s", systemPrompt.String())
 	}
 	for _, req := range provider.requests {
