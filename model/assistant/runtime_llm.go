@@ -251,8 +251,6 @@ func (r *Runtime) runLLMProvider(ctx context.Context, run llmProviderRunFunc) (s
 }
 
 func (r *Runtime) runLLMProviderForGroup(ctx context.Context, group string, run llmProviderRunFunc) (string, error) {
-	// 最外层：先把机器人以前的群聊发言压短，后面的脱敏、调试轨迹看到的都是改写后的请求。
-	run = r.withBriefOwnRepliesRun(ctx, run)
 	run = withEmojiSemanticsRun(run)
 	run = withDecisionOnlyNoticeRun(ctx, run)
 	run = withRouterReasoningFallbackRun(ctx, group, run)
@@ -278,7 +276,6 @@ func (r *Runtime) wrapLLMProviderForContext(ctx context.Context, provider LLMPro
 		wrapped = client
 		return "", nil
 	}
-	run = r.withBriefOwnRepliesRun(ctx, run)
 	run = withEmojiSemanticsRun(run)
 	run = withDecisionOnlyNoticeRun(ctx, run)
 	group := ModelBindingGroupOf(llmUsagePurposeFromContext(ctx))

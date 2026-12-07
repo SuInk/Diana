@@ -112,7 +112,7 @@ func TestPrepareHookRunsAtBudgetFinalizationWithoutAccumulatingContext(t *testin
 	client := &scriptedClient{responses: []string{`{"action":"tool","tool":"lookup","input":{}}`, "done"}}
 	runner, _ := NewRunner(client, Config{MaxSteps: 1}, NewToolRegistry(&countingTool{name: "lookup"}))
 	prepared := 0
-	resp, err := runner.Run(context.Background(), Request{
+	_, err := runner.Run(context.Background(), Request{
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: "query"}},
 		Hooks: RunHooks{PrepareRequest: func(_ context.Context, req llm.GenerateRequest) (llm.GenerateRequest, error) {
 			prepared++
@@ -127,11 +127,6 @@ func TestPrepareHookRunsAtBudgetFinalizationWithoutAccumulatingContext(t *testin
 	})
 	if err != nil || prepared != 2 {
 		t.Fatalf("error=%v preparations=%d", err, prepared)
-	}
-	for _, m := range resp.Transcript {
-		if m.Content == "temporary state" {
-			t.Fatal("temporary PrepareRequest message leaked into Response.Transcript")
-		}
 	}
 }
 

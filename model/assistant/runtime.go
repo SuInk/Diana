@@ -443,13 +443,10 @@ type Runtime struct {
 	// promptCacheProbe 记住每个会话上一次请求的分段指纹，用来定位前缀缓存在哪里断的。
 	// 自带锁，不受 mu 保护。
 	promptCacheProbe promptCacheProbeStore
-	// appendContexts 是只追加模式下每个会话上一轮实际发出的请求，见 append_context.go。
-	appendContexts appendContextStore
+	// transcriptTurns 是主回复按 chatluna 样式组织上下文时每个会话的上一轮，见 transcript_context.go。
+	transcriptTurns transcriptTurnStore
 	// ownerToolCatalogs 是每个会话里主人最近一次的「仅主人可用」工具目录，见 owner_tools.go。
 	ownerToolCatalogs ownerToolCatalogStore
-	// appendWarmth 是各模型续接首步「隔了多久、命中多少」的实测，用来判断缓存冷没冷，
-	// 见 append_context_warmth.go。自带锁。
-	appendWarmth cacheWarmth
 	// replyContexts 是设置页柱形图用的每个会话上一轮主回复请求的构成，见 reply_context_breakdown.go。
 	replyContexts replyContextStore
 	// imageEditSources 记录每个会话最近使用的原图，仅用于诊断；不能作为新请求的
@@ -2596,13 +2593,13 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 			attemptEvent.replyHistoryLoaded = false
 			attemptEvent.replyHistory = nil
 		}
-		attemptCtx, appendUndo := withAppendContextUndo(r.directReplyAttemptContext(replyCtx))
+		attemptCtx, transcriptUndo := withTranscriptUndo(r.directReplyAttemptContext(replyCtx))
 		reply, err = r.replyTo(attemptCtx, attemptEvent, text)
 		// 这一版没发出去就撤回它写的续接记录，否则重来的那一版（和以后几轮）会以为
 		// 它已经回过了。纯静默轮本身不写续接记录，这里只撤回异常/重跑写入的记录。
 		var silentFinish *modelSilentFinishError
 		if err != nil && !errors.As(err, &silentFinish) {
-			r.rollbackAppendContext(appendUndo)
+			r.rollbackTranscriptTurn(transcriptUndo)
 		}
 		if !directReplyAttemptSupplemented(err) {
 			break
@@ -4856,8 +4853,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	// maibot 回复器的语气改写和发送前审核并行，见 reply_tone_parallel.go。
 	ctx, deferredTone := withDeferredReplyTone(ctx)
 	defer deferredTone.stop()
-	if appendContextUndoFromContext(ctx) == nil {
-		ctx, _ = withAppendContextUndo(ctx)
+	if transcriptUndoFromContext(ctx) == nil {
+		ctx, _ = withTranscriptUndo(ctx)
 	}
 	runReply := func() (string, error) {
 		if authoritativePluginContext {
@@ -4874,7 +4871,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		if fallback := r.senderDependencyMessage(ctx, event, dependency); !runtimeLLMMessageEmpty(fallback) {
 			messages[dependencyIndex] = fallback
 			// 「没收到图片」那版没发出去，别让重来的这一版续接在它后面。
-			r.rollbackAppendContext(appendContextUndoFromContext(ctx))
+			r.rollbackTranscriptTurn(transcriptUndoFromContext(ctx))
 			reply, err = runReply()
 		}
 	}
@@ -5337,6 +5334,17 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		stripEmoji := cfg.prompt(promptReplyEmojiSpec) == promptReplyEmojiSpec.Default
 		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry, stripEmoji)
 	}
+	// 主回复照 chatluna-character 组织上下文，见 transcript_context.go。只认主回复链路
+	// （它挂着 transcriptUndo）：浏览器交接后接着做这类自己拼消息的入口原样发，也不记成上一轮。
+	transcriptKey := ""
+	if gatewayMode && transcriptUndoFromContext(ctx) != nil {
+		transcriptKey = replySessionKey(event)
+	}
+	var transcript transcriptBuild
+	if transcriptKey != "" {
+		transcript = r.transcriptContext(transcriptKey, event, cfg, messages)
+		messages = transcript.messages
+	}
 	runCfg.OwnerTools = r.ownerToolsForRun(ctx, event, relationship, registry, runCfg)
 	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
 	if err != nil {
@@ -5359,60 +5367,12 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		messages = append(messages, carryover)
 	}
 	promptSession := r.groupPromptSession(event)
-	runStartedAt := time.Now()
-	// 只追加：主回复在上一轮实际发出的请求后面续接。定时查询、事件触发这些
-	// 后台入口也走这里，它们不接进群聊的记录。
-	var continuation *agent.Continuation
-	var appendDecision appendContextDecision
-	appendKey, appendHeadKey := "", ""
-	var appendGen uint64
+	// replyKey 只给主回复（含没走极简聊天的）：记设置页的请求构成、重跑时沿用上一版的工具结果。
+	replyKey := ""
 	var redoTools *replyRedoTools
 	if purpose := llmUsagePurposeFromContext(ctx); purpose == "" || purpose == PurposeReply {
 		redoTools = replyRedoToolsFromContext(ctx)
-		appendKey, appendHeadKey = appendContextKey(event), appendContextHeadKey(messages)
-		appendGen = r.appendContexts.generation(appendKey)
-		previous := r.appendContexts.get(appendKey)
-		maxContextTokens := r.promptContextWindowTokens(event, cfg)
-		continuation, appendDecision = appendContextContinuationWithLimit(previous, messages, maxContextTokens)
-		if continuation == nil && appendDecision.reason == "context_limit" && previous != nil {
-			// 对齐 pi-agent Compaction：逼近窗口上限时压缩较早对话与工具记录、保留近期原文，
-			// 不粗暴扔掉前缀导致跨轮工作状态与工具结论全部失忆；压缩失败再退回整份重建。
-			if compacted, info, ok := r.compactAppendContext(ctx, event, previous, maxContextTokens); ok {
-				if nextCont, nextDecision := appendContextContinuationWithLimit(compacted, messages, maxContextTokens); nextCont != nil {
-					previous = compacted
-					continuation = nextCont
-					appendDecision = nextDecision
-					appendDecision.compacted = true
-					appendDecision.compactedMessages = info.compactedMessages
-					appendDecision.compactedFromTokens = info.beforeTokens
-					appendDecision.compactedToTokens = info.afterTokens
-				}
-			}
-		}
-		appendDecision.previousKey = ""
-		appendDecision.warmHit = -1
-		if previous != nil {
-			appendDecision.previousKey = previous.key
-			if !previous.at.IsZero() {
-				appendDecision.idle = runStartedAt.Sub(previous.at)
-			}
-		}
-		// 续接逼近输入预算时会落入预裁剪连环切头，不如在越线前整份重新组装；
-		// 缓存冷了的续接同理：请求更长，又大半按未命中计价；刚压缩完的新 epoch 除外。
-		if continuation != nil && !appendDecision.compacted {
-			window, reserve := r.imageRequestBudget(ctx, llm.GroupChat, llm.GenerateRequest{})
-			inputBudget := llm.InputTokenBudget(window, reserve)
-			toolsTokens := llm.PlanInputBudget(llm.GenerateRequest{Tools: agentRunner.ToolDefinitions()}, 0).TextTokens
-			continued := appendDecision.prefixTokens + appendDecision.appendTokens
-			fullTotal := appendDecision.fullTokens + appendDecision.overhead
-			if appendContextExceedsBudget(continued+toolsTokens, fullTotal+toolsTokens, inputBudget) {
-				continuation = nil
-				appendDecision.reason, appendDecision.inputBudget = "over_budget", inputBudget
-			} else if hit, cold := r.appendWarmth.cold(previous.model, appendDecision.idle, continued, fullTotal); cold {
-				continuation = nil
-				appendDecision.reason, appendDecision.warmHit = "cache_cold", hit
-			}
-		}
+		replyKey = replySessionKey(event)
 	}
 	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx)
 	interjections := combineInterjections(directInterjections, r.startSiblingSendInterjections(ctx, event))
@@ -5421,7 +5381,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	identity.Background = backgroundRunContext(ctx)
 	runCtx := ctx
 	var requestRecorder *replyRequestRecorder
-	if appendKey != "" {
+	if replyKey != "" {
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
 	hooks := newReplyRunHooks(botHasExpertModel(cfg))
@@ -5437,7 +5397,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		LoadedTools:   promptSession.loadedTools(),
 		ToolsLoaded:   promptSession.rememberTools,
 		Interjections: interjections,
-		Continuation:  continuation,
 		Redo:          redoTools.previous(),
 		Directed:      event.ToMe || event.Kind == EventKindPrivate,
 		CallerClock:   gatewayMode,
@@ -5459,32 +5418,19 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	}
 	stopInterjections()
 	stopProgress()
-	if appendKey != "" {
-		// 失败的一轮不覆盖记录：残缺的请求不能续，但上一次成功的那份还完整，下一轮
-		// 接着它续，失败那条消息会作为新历史追加进去。以前直接清空，下一轮只能整段
-		// 重新组装（10-29～30 线上 56 次失败，每次都让下一轮多付一整份未命中）。
-		// 纯静默（<silent/> 且无贴纸/回应/文件投递）同样不写回续接记录，避免连续静默轮
-		// 把时钟、记忆线索和发言者身份滚雪球式堆进前缀；期间的真实群消息下一轮会以
-		// 紧凑历史行正常追加进来。
-		if err == nil {
-			r.recordReplyContext(event, cfg, requestRecorder)
-			previous := r.appendContexts.get(appendKey)
-			if resp.Continued && previous != nil {
-				r.appendWarmth.observe(resp.Model, appendDecision.idle, resp.FirstUsage)
-			}
-			silentTurn := resp.Silent || (gatewayMode && !isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
-			silentWithoutDelivery := silentTurn && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
-			if !silentWithoutDelivery {
-				written := newAppendContextLog(resp, appendHeadKey, appendDecision.fullTokens, previous, append(r.replyAnsweredKeys(ctx, event), interjectionAnsweredKeys(directInterjections)...)...)
-				if written != nil {
-					written.at, written.model = runStartedAt, resp.Model
-				}
-				if r.appendContexts.putIfNotForgotten(appendKey, appendGen, written) {
-					appendContextUndoFromContext(ctx).note(appendKey, previous, written)
-				}
-			}
+	if replyKey != "" && err == nil {
+		r.recordReplyContext(event, cfg, requestRecorder)
+	}
+	if transcriptKey != "" && err == nil {
+		// 照 chatluna：发出了回复才记成上一轮；静默的一轮不记，下一轮仍接着更早那一轮。
+		// 记在 Agent 跑完时，回复还没过审核、也没发出；这一版最后被丢掉的话由
+		// rollbackTranscriptTurn 撤回。
+		silentTurn := resp.Silent || (!isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
+		silentWithoutDelivery := silentTurn && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
+		if reply := chatGatewayNormalizeReply(resp.Text); !silentWithoutDelivery && reply != "" {
+			transcript.turn.reply = reply
+			r.transcriptTurns.putUndoable(transcriptUndoFromContext(ctx), transcriptKey, transcript.generation, transcript.turn)
 		}
-		r.recordAppendContextDecision(ctx, event, appendDecision, continuation, resp, err)
 	}
 	if err != nil {
 		return "", err

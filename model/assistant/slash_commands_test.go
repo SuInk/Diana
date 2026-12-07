@@ -265,8 +265,8 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 		}
 	}
 
-	// 写入一轮真实主回复用量 + 续接日志后，/status 应准确展示模型、缓存命中率与上下文占比。
-	key := appendContextKey(ev)
+	// 写入一轮真实主回复用量后，/status 应准确展示模型、缓存命中率与上下文占比。
+	key := replySessionKey(ev)
 	rt.replyContexts.noteWithModel(
 		key,
 		llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "你好"}}},
@@ -276,7 +276,6 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 		128000,
 		time.Now(),
 	)
-	rt.appendContexts.put(key, &appendContextLog{model: "k3", actualPrefixTokens: 25600, at: time.Now()})
 
 	ev2 := ev
 	ev2.MessageID = "status-2"
@@ -286,7 +285,7 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 	}
 	for _, want := range []string{
 		"当前模型：kimi / k3",
-		"缓存命中率：95.0%（24320 / 25600 tokens，已续接）",
+		"缓存命中率：95.0%（24320 / 25600 tokens）",
 		"上下文占用：25600 / 128000 tokens（20.0%）",
 	} {
 		if !strings.Contains(reply2, want) {

@@ -3579,10 +3579,6 @@ export interface AssistantReplyRequestStats {
   all_cached_percent: number;
   /** 第一次请求缓存命中不到三成的轮数。 */
   misses: number;
-  continued: number;
-  rebuilt: number;
-  unrecorded: number;
-  rebuild_reasons: Record<string, number>;
   models: Record<string, number>;
 }
 

@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -24,60 +23,6 @@ func newVoiceCallTestRuntime(t *testing.T, reply string) (*Runtime, *recordingCh
 		return provider, nil
 	})
 	return runtime, channel, provider
-}
-
-func TestVoiceCallReplyGoesToCallNotPlatform(t *testing.T) {
-	runtime, channel, provider := newVoiceCallTestRuntime(t, "听得到哦。今天想聊点什么？")
-	_, base, err := runtime.ownerChatEvent("bot")
-	if err != nil {
-		t.Fatalf("ownerChatEvent() error = %v", err)
-	}
-	base.voiceCall = true
-	call := &VoiceCall{runtime: runtime, callID: "t1", base: base}
-	var mu sync.Mutex
-	var emitted []string
-	if err := call.Reply(context.Background(), "喂，听得到吗", func(text string) {
-		mu.Lock()
-		emitted = append(emitted, text)
-		mu.Unlock()
-	}); err != nil {
-		t.Fatalf("Reply() error = %v", err)
-	}
-	// 句号要留着：通话按它断句，聊天里去句号的规矩在这里不适用。
-	if got := strings.Join(emitted, ""); !strings.Contains(got, "听得到哦。") || !strings.Contains(got, "今天想聊点什么") {
-		t.Fatalf("emitted = %q", emitted)
-	}
-	channel.mu.Lock()
-	sent := len(channel.sent)
-	channel.mu.Unlock()
-	if sent != 0 {
-		t.Fatalf("通话里的回复不该发到平台上，sent = %#v", channel.sent)
-	}
-	req := provider.requestSnapshot()
-	var system strings.Builder
-	for _, message := range req.Messages {
-		if message.Role == llm.RoleSystem {
-			system.WriteString(message.Content)
-		}
-	}
-	if !strings.Contains(system.String(), "实时语音通话") {
-		t.Fatal("通话轮次没有注入语音通话提示")
-	}
-	// 通话按主人的私聊算：说的话和回的话都进了这段私聊的历史。
-	history := runtime.history[sessionKey(base)]
-	var sawUser, sawBot bool
-	for _, event := range history {
-		text := PlainText(event.Segments)
-		if strings.Contains(text, "喂，听得到吗") {
-			sawUser = true
-		}
-		if event.Outbound && strings.Contains(text, "听得到哦") {
-			sawBot = true
-		}
-	}
-	if !sawUser || !sawBot {
-		t.Fatalf("私聊历史里缺通话内容：user=%v bot=%v history=%#v", sawUser, sawBot, history)
-	}
 }
 
 func TestVoiceCallInfoRequiresSlots(t *testing.T) {

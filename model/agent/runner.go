@@ -207,21 +207,11 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 			contractMessage.Content += "\n\n" + stableNotesText
 		}
 	}
-	convKey := conversationKey(agentSystem.Content, stableNotesText, r.turnDefinitions(false))
-	continued := req.Continuation != nil && req.Continuation.Key == convKey && len(req.Continuation.Prefix) > 0 && len(req.Continuation.Append) > 0
-	if continued {
-		// 前缀里的契约块原样不动；这一轮多出来的契约和可用性变化接在尾部，随请求
-		// 一起进下一轮的前缀。
-		volatile = append(contractDelta(sharedContracts, req.Continuation.Prefix, req.Continuation.Append), volatile...)
-	}
 	// 头部顺序：调用方的 SOUL.md 人设与固定规范排最前（首因锚点），紧跟 Runner 的工具协议与目录；
 	// 尾部顺序：Runner 的逐轮环境排在记忆之后、调用方本轮收尾锚点（人设提醒、时钟、引用标记）之前，
 	// 让收尾锚点紧贴最后一条当前用户消息（近因锚点）。
 	stableCacheIndex := -1
-	if continued {
-		messages, stableCacheIndex = continuationMessages(req.Continuation, volatile)
-		messages[stableCacheIndex].CacheBreakpoint = true
-	} else if split := len(req.Messages) - 1; split > 0 {
+	if split := len(req.Messages) - 1; split > 0 {
 		stable := callerCacheBreakpoint(req.Messages[:split])
 		head := leadingSystemCount(req.Messages[:split])
 		anchorStart := trailingCallerSystemAnchorStart(req.Messages, max(head, stable+1), split)
@@ -285,18 +275,6 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		}
 	}
 
-	var promptTokens int64
-	for _, message := range messages {
-		promptTokens += llm.EstimateMessageTokens(message)
-	}
-
-	// lastResponse 是最后一次实际发出的请求的回复；lastPlanningMessages 是那次请求
-	// 之前完整的对话切片（含本轮已执行的真实工具调用、结果与中途补充，不含临时尾部提醒），
-	// 收尾时接上最后一次 send 形成 Response.Transcript，让下一轮成为上一轮末尾的纯追加
-	// （对齐 pi-agent 缓存前缀，避免在第一个工具调用处分叉导致 Gemini 隐式缓存失效）。
-	var lastResponse *llm.GenerateResponse
-	var lastPlanningMessages []llm.Message
-	var lastInputTokens int64
 	var steps []Step
 	if req.Redo != nil {
 		// 上一版的步骤照样算本轮已做：复核、来源和「本轮工具执行状态」都看得到。
@@ -306,7 +284,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	var lastText string
 	var lastProvider llm.Provider
 	var lastModel string
-	var usage, firstUsage llm.Usage
+	var usage llm.Usage
 	toolLoadCalls := 0
 	introspectionCalls := 0
 	midTurnSends := 0
@@ -372,26 +350,20 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		}
 		duration := time.Since(startedAt)
 		response := &Response{
-			FinalizeFields:  finalizeFields,
-			FinalizeFiles:   finalizeFiles,
-			MidTurnSent:     midTurnSends > 0,
-			Text:            strings.TrimSpace(text),
-			Steps:           steps,
-			Provider:        lastProvider,
-			Model:           lastModel,
-			Usage:           usage,
-			FirstUsage:      firstUsage,
-			TraceID:         traceID,
-			ModelTurns:      modelTurns,
-			FinishReason:    reason,
-			DurationMS:      duration.Milliseconds(),
-			Sources:         responseSources(text, steps),
-			Transcript:      transcriptAfter(withoutRedoTools(lastPlanningMessages, req.Redo), lastResponse, lastText),
-			Executed:        ExecutedTools{Messages: executedTools, Steps: steps},
-			ConversationKey: convKey,
-			Continued:       continued,
-			PromptTokens:    promptTokens,
-			LastInputTokens: lastInputTokens,
+			FinalizeFields: finalizeFields,
+			FinalizeFiles:  finalizeFiles,
+			MidTurnSent:    midTurnSends > 0,
+			Text:           strings.TrimSpace(text),
+			Steps:          steps,
+			Provider:       lastProvider,
+			Model:          lastModel,
+			Usage:          usage,
+			TraceID:        traceID,
+			ModelTurns:     modelTurns,
+			FinishReason:   reason,
+			DurationMS:     duration.Milliseconds(),
+			Sources:        responseSources(text, steps),
+			Executed:       ExecutedTools{Messages: executedTools, Steps: steps},
 		}
 		emitRunEvent(ctx, req.Observer, RunEvent{
 			TraceID:         traceID,
@@ -461,13 +433,6 @@ run:
 			return fail(prepareErr)
 		}
 		resp, err := r.client.Generate(planningCtx, planningRequest)
-		if err == nil && resp != nil {
-			lastResponse = resp
-			lastPlanningMessages = append([]llm.Message(nil), messages...)
-			if resp.Usage.InputTokens > 0 {
-				lastInputTokens = resp.Usage.InputTokens
-			}
-		}
 		if err == nil && resp != nil && len(resp.ToolCalls) == 0 {
 			err = llm.RejectionNoticeError(resp.Text)
 		}
@@ -493,9 +458,6 @@ run:
 		lastProvider = resp.Provider
 		lastModel = resp.Model
 		usage = addLLMUsage(usage, resp.Usage)
-		if modelTurns == 1 {
-			firstUsage = resp.Usage
-		}
 		lastText = strings.TrimSpace(resp.Text)
 		emitRunEvent(ctx, req.Observer, RunEvent{
 			TraceID:      traceID,
@@ -1220,13 +1182,6 @@ run:
 			return fail(prepareErr)
 		}
 		resp, err = r.client.Generate(ctx, prepared)
-		if err == nil && resp != nil {
-			lastResponse = resp
-			lastPlanningMessages = append([]llm.Message(nil), messages...)
-			if resp.Usage.InputTokens > 0 {
-				lastInputTokens = resp.Usage.InputTokens
-			}
-		}
 		if err == nil && resp != nil && len(resp.ToolCalls) == 0 {
 			err = llm.RejectionNoticeError(resp.Text)
 		}

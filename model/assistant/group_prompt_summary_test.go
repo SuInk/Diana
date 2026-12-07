@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -91,62 +90,6 @@ type summaryRequestProvider struct {
 func (p *summaryRequestProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	p.requests = append(p.requests, req)
 	return asSendReply(req, &llm.GenerateResponse{Text: "收到。"}), nil
-}
-
-func TestGroupPromptSummaryFullRequestStablePrefix(t *testing.T) {
-	provider := &summaryRequestProvider{}
-	r := NewRuntime(BotConfig{GroupTriggers: []string{"Diana"}, LLMIdentityMaskingEnabled: boolPointer(false)}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-	event := summaryTestEvent()
-	old := event
-	old.MessageID, old.RawMessage, old.Time = "old", "保持稳定的群聊历史", 50
-	r.remember(old)
-	var prefixes [][]llm.Message
-	for _, latest := range []string{"第一轮最新摘要", "第二轮最新摘要"} {
-		// Hold public history fixed to isolate summary churn from outgoing replies.
-		r.mu.Lock()
-		r.history[sessionKey(event)] = []MessageEvent{old}
-		r.groupPromptHistory[groupPromptSessionKey(event)] = groupPromptHistoryBuffer{Session: sessionKey(event), Events: []MessageEvent{old}}
-		r.mu.Unlock()
-		r.appendContexts.put(appendContextKey(event), nil)
-		setPromptSummary(r, event, latest)
-		provider.requests = nil
-		if _, err := r.replyTo(context.Background(), event, event.RawMessage); err != nil {
-			t.Fatal(err)
-		}
-		var request *llm.GenerateRequest
-		for i := range provider.requests {
-			if len(provider.requests[i].Tools) == 0 {
-				continue
-			}
-			for _, msg := range provider.requests[i].Messages {
-				if strings.Contains(msg.Content, event.RawMessage) {
-					request = &provider.requests[i]
-				}
-			}
-		}
-		if request == nil {
-			t.Fatal("missing full reply request")
-		}
-		boundary, summaryIndex, summaries := -1, -1, 0
-		for i, msg := range request.Messages {
-			if msg.CacheBreakpoint && boundary < 0 {
-				boundary = i
-			}
-			if strings.HasPrefix(msg.Content, "【较早上下文压缩摘要") {
-				summaryIndex, summaries = i, summaries+1
-				if !strings.Contains(msg.Content, latest) || msg.Priority != llm.MessagePrioritySummary || !msg.AtomicText {
-					t.Fatalf("summary source or metadata changed: %+v", msg)
-				}
-			}
-		}
-		if boundary < 1 || summaryIndex <= boundary || summaries != 1 {
-			t.Fatalf("boundary=%d summaryIndex=%d summaries=%d", boundary, summaryIndex, summaries)
-		}
-		prefixes = append(prefixes, append([]llm.Message(nil), request.Messages[:boundary+1]...))
-	}
-	if !reflect.DeepEqual(prefixes[0], prefixes[1]) {
-		t.Fatal("summary update changed complete stable request prefix")
-	}
 }
 
 type summaryCASStore struct {

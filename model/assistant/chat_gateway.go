@@ -14,13 +14,6 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// chatGatewayClaimReminder 管「说做了但没做」。k3 回放里，群友让它「20s 看一次」棋盘时，
-// 一个工具都没调就回「定时器挂上了」「每 15 分钟我会自动醒来检查」；纯文本直出下这句
-// 话会原样发进群，群友以为真有人在盯。同一句英文规则放进 head 的 <rules> 几乎不起作用
-// （6 次里仍有 4 次空口答应），放在紧挨当前消息的 tail 后，6 次里 5 次真去调工具。
-// 等外部状态的正规出口是 work 族的 job 轮询或 cron。
-const chatGatewayClaimReminder = "说已设好、已开始、会自动……、每隔多久看一次这类话之前，本轮必须有工具结果确认；没调用就先调用（等对面落子、等构建这类用 work 的 job 轮询或 cron），做不到就直说做不到，别口头答应以后会去看。"
-
 var (
 	chatGatewayMessageTagPattern     = regexp.MustCompile(`(?is)<message\b[^>]*>(.*?)</message>`)
 	chatGatewaySendTagPattern        = regexp.MustCompile(`(?is)<send\b[^>]*>(.*?)</send>`)
@@ -106,8 +99,7 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	wrapXMLSection(&head, "platform", chatGatewayPlatformPrompt(cfg))
 
 	var tail strings.Builder
-	wrapXMLSection(&tail, "claim_check", chatGatewayClaimReminder)
-	// 目录 6 小时刷新一次，放尾部（不进 head），续接按 <sticker_catalog> 标签去重。
+	// 目录 6 小时刷新一次，放尾部（不进 head）。
 	appendPromptSection(&tail, r.chatGatewayStickerCatalogPrompt(event, cfg))
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
@@ -585,8 +577,8 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 		lines = append(lines, "整条回复作为一条消息发出。")
 	} else if newlineSplitsProse(limits) {
 		// 原来写「回复长了就分两三行写，一行一个意思」，k3 照着把每行写成两三句的小段。
-		// 回放生产请求（历史里机器人以前的发言已压短，见 withBriefOwnRepliesRun）：这句换成
-		// 「一行一句、不超过 30 字」、人设同时写明闲聊一句话说完，每次回复从 68 字降到 38 字。
+		// 回放生产请求（2026-12-07，历史里机器人以前的发言压短后）：这句换成「一行一句、
+		// 不超过 30 字」、人设同时写明闲聊一句话说完，每次回复从 68 字降到 38 字。
 		lines = append(lines, "每次换行会单独发成一条，超过三行就整条一起发：闲聊一行一句话、不超过 30 字，通常一行就够；不把几句话塞进同一行。")
 	} else {
 		lines = append(lines, "长回复用空行或 <message>...</message> 分成两三条短消息。")

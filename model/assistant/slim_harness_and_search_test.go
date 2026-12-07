@@ -426,7 +426,8 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 	}
 }
 
-func TestSilentTurnDoesNotPolluteAppendContext(t *testing.T) {
+// 静默的一轮不记成上一轮：下一轮仍接着更早那一轮的问答。
+func TestSilentTurnDoesNotReplacePreviousTranscriptTurn(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
 		"早安呀",
 		"<silent/>",
@@ -455,10 +456,10 @@ func TestSilentTurnDoesNotPolluteAppendContext(t *testing.T) {
 	if _, err := rt.replyTo(context.Background(), baseEvent, "早安"); err != nil {
 		t.Fatalf("first reply failed: %v", err)
 	}
-	key := appendContextKey(baseEvent)
-	afterFirst := rt.appendContexts.get(key)
-	if afterFirst == nil {
-		t.Fatal("expected appendContext after normal reply")
+	key := replySessionKey(baseEvent)
+	afterFirst, _, ok := rt.transcriptTurns.get(key)
+	if !ok || afterFirst.reply != "早安呀" {
+		t.Fatalf("expected previous turn after normal reply, got %+v ok=%v", afterFirst, ok)
 	}
 
 	silentEvent := baseEvent
@@ -469,9 +470,9 @@ func TestSilentTurnDoesNotPolluteAppendContext(t *testing.T) {
 	if err == nil {
 		t.Fatal("expected silent finish error on second turn")
 	}
-	afterSilent := rt.appendContexts.get(key)
-	if afterSilent != afterFirst {
-		t.Fatalf("silent turn mutated appendContext: prefix len grew from %d to %d", len(afterFirst.prefix), len(afterSilent.prefix))
+	afterSilent, _, _ := rt.transcriptTurns.get(key)
+	if afterSilent.reply != afterFirst.reply || afterSilent.human.Content != afterFirst.human.Content {
+		t.Fatalf("silent turn replaced previous turn: %+v", afterSilent)
 	}
 }
 
@@ -526,7 +527,7 @@ func TestBurstAndSupplementNotDuplicatedInMessages(t *testing.T) {
 	}
 	occurrences := 0
 	for _, msg := range captured {
-		if strings.Contains(appendContextText(msg), "UNIQUE_BURST_PAYLOAD_XYZ") {
+		if strings.Contains(llmMessageAllText(msg), "UNIQUE_BURST_PAYLOAD_XYZ") {
 			occurrences++
 		}
 	}

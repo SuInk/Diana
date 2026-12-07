@@ -50,7 +50,7 @@ func TestReplyContextStoreSegmentsAndCountsNewTokens(t *testing.T) {
 			t.Fatalf("segment %d = %s/%s, want %s/%s", index, names[index], kinds[index], wantNames[index], wantKinds[index])
 		}
 	}
-	whole := llm.EstimateToolDefinitionsTokens(first.Tools) + estimateMessagesTokens(first.Messages)
+	whole := llm.EstimateToolDefinitionsTokens(first.Tools) + replyContextTestMessagesTokens(first.Messages)
 	if breakdown.TotalTokens != whole || breakdown.NewTokens != whole {
 		t.Fatalf("first round total=%d new=%d, want both %d", breakdown.TotalTokens, breakdown.NewTokens, whole)
 	}
@@ -179,4 +179,12 @@ type replyContextEchoProvider struct{}
 
 func (replyContextEchoProvider) Generate(context.Context, llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	return &llm.GenerateResponse{Text: "好"}, nil
+}
+
+func replyContextTestMessagesTokens(messages []llm.Message) int64 {
+	var total int64
+	for _, message := range messages {
+		total += llm.EstimateMessageTokens(message)
+	}
+	return total
 }

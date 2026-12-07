@@ -56,7 +56,7 @@ func TestGroupSkillCatalogIsIdenticalForEverySpeaker(t *testing.T) {
 		{name: "成员甲", userID: "member-a", relationship: RelationshipPolicy{Score: 60}},
 		{name: "成员乙", userID: "member-b", relationship: RelationshipPolicy{Score: -20}},
 	}
-	var firstCatalog, firstKey, firstName string
+	var firstCatalog, firstName string
 	for _, who := range speakers {
 		event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: who.userID, ProfileID: "bot-a"}
 		registry, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, who.relationship)
@@ -68,7 +68,7 @@ func TestGroupSkillCatalogIsIdenticalForEverySpeaker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		resp, err := runner.Run(context.Background(), agent.Request{Messages: []llm.Message{
+		_, err = runner.Run(context.Background(), agent.Request{Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: "人设"},
 			{Role: llm.RoleUser, Content: "【当前需要回复的消息】在吗"},
 		}})
@@ -96,14 +96,9 @@ func TestGroupSkillCatalogIsIdenticalForEverySpeaker(t *testing.T) {
 		if strings.Contains(catalog, "private-runbook 正文") {
 			t.Fatalf("%s：受限 skill 的正文不该进对谁都一样的那一段：%q", who.name, catalog)
 		}
-		// 校验键是「系统提示.稳定段.工具定义」三段指纹，这里只比 skill 目录所在的中间那段。
-		parts := strings.Split(resp.ConversationKey, ".")
-		if len(parts) != 3 {
-			t.Fatalf("%s: conversation key=%q", who.name, resp.ConversationKey)
-		}
 		if firstName == "" {
-			firstCatalog, firstKey, firstName = catalog, parts[1], who.name
-		} else if catalog != firstCatalog || parts[1] != firstKey {
+			firstCatalog, firstName = catalog, who.name
+		} else if catalog != firstCatalog {
 			t.Fatalf("%s 和 %s 看到的 skill 目录不一样：\n%q\n%q", who.name, firstName, catalog, firstCatalog)
 		}
 

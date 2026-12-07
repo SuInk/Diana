@@ -29,14 +29,8 @@ type ReplyRequestStats struct {
 	FirstCachedPercent float64 `json:"first_cached_percent"`
 	AllCachedPercent   float64 `json:"all_cached_percent"`
 	// Misses 是第一次请求缓存命中不到三成的轮数。
-	Misses int `json:"misses"`
-	// Continued、Rebuilt 是接着上一轮发的和整份重新组装的轮数，Unrecorded 是没有续接
-	// 记录的（升级前的轮次、后台入口）。RebuildReasons 按原因计数。
-	Continued      int            `json:"continued"`
-	Rebuilt        int            `json:"rebuilt"`
-	Unrecorded     int            `json:"unrecorded"`
-	RebuildReasons map[string]int `json:"rebuild_reasons"`
-	Models         map[string]int `json:"models"`
+	Misses int            `json:"misses"`
+	Models map[string]int `json:"models"`
 }
 
 type replyRequestTurn struct {
@@ -55,7 +49,7 @@ type replyRequestCall struct {
 // GroupReplyRequestStats 统计这个群 since 之后最近 limit 轮主回复的实际请求。
 func (s *SQLiteStore) GroupReplyRequestStats(ctx context.Context, profileID, groupID string, since time.Time, limit int) (ReplyRequestStats, error) {
 	defer s.observeStorage(ctx, "GroupReplyRequestStats", "read")()
-	stats := ReplyRequestStats{Since: since, RebuildReasons: map[string]int{}, Models: map[string]int{}}
+	stats := ReplyRequestStats{Since: since, Models: map[string]int{}}
 	if s == nil || s.db == nil {
 		return stats, fmt.Errorf("reply request stats: storage unavailable")
 	}
@@ -67,8 +61,8 @@ func (s *SQLiteStore) GroupReplyRequestStats(ctx context.Context, profileID, gro
 		limit = 50
 	}
 	const seconds = "2006-01-02T15:04:05"
-	rows, err := s.eventReader().QueryContext(ctx, `SELECT action, metadata, created_at FROM app_logs
-WHERE action IN ('llm_usage', 'append_context') AND created_at >= ?
+	rows, err := s.eventReader().QueryContext(ctx, `SELECT metadata, created_at FROM app_logs
+WHERE action = 'llm_usage' AND created_at >= ?
 AND json_extract(metadata, '$.group_id') = ?
 ORDER BY created_at ASC`, since.UTC().Format(seconds), groupID)
 	if err != nil {
@@ -76,11 +70,10 @@ ORDER BY created_at ASC`, since.UTC().Format(seconds), groupID)
 	}
 	defer rows.Close()
 	turns := map[string]*replyRequestTurn{}
-	decisions := map[string]map[string]any{}
 	for rows.Next() {
-		var action, createdAt string
+		var createdAt string
 		var metadata sql.NullString
-		if err := rows.Scan(&action, &metadata, &createdAt); err != nil {
+		if err := rows.Scan(&metadata, &createdAt); err != nil {
 			return stats, err
 		}
 		var meta map[string]any
@@ -93,10 +86,6 @@ ORDER BY created_at ASC`, since.UTC().Format(seconds), groupID)
 		}
 		messageID, _ := meta["message_id"].(string)
 		if strings.TrimSpace(messageID) == "" {
-			continue
-		}
-		if action == "append_context" {
-			decisions[messageID] = meta
 			continue
 		}
 		if purpose, _ := meta["purpose"].(string); purpose != "reply" {
@@ -146,20 +135,6 @@ ORDER BY created_at ASC`, since.UTC().Format(seconds), groupID)
 		}
 		if model := strings.TrimSpace(turn.model); model != "" {
 			stats.Models[model]++
-		}
-		decision, ok := decisions[id]
-		switch {
-		case !ok:
-			stats.Unrecorded++
-		case decision["continued"] == true:
-			stats.Continued++
-		default:
-			stats.Rebuilt++
-			reason, _ := decision["reason"].(string)
-			if strings.TrimSpace(reason) == "" {
-				reason = "unknown"
-			}
-			stats.RebuildReasons[reason]++
 		}
 	}
 	if len(firstInputs) > 0 {

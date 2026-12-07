@@ -458,7 +458,7 @@ func (t *dianaMemoryTool) forget(ctx context.Context, store StructuredMemoryStor
 	if items[0].ID != "" {
 		needles = append(needles, "[memory_id="+items[0].ID+"]")
 	}
-	r.appendContexts.invalidateForForgottenMemories(appendContextKey(t.event), needles...)
+	r.transcriptTurns.forget(replySessionKey(t.event), needles...)
 	body, _ := json.Marshal(map[string]any{"ok": true, "id": id, "content": items[0].Content, "note": "已删除，之后不会再注入；同一件事以后有人重新说起，仍可能被重新记下。"})
 	return string(body), nil
 }

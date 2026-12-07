@@ -67,6 +67,9 @@ func TestStickerCatalogPromptFreezesAndSkipsMissingFiles(t *testing.T) {
 	if !strings.Contains(first, stickerShortID(happyHash)) || !strings.Contains(first, "开心/得意") {
 		t.Fatalf("catalog missing valid sticker: %s", first)
 	}
+	if strings.Contains(first, "叉腰大笑") {
+		t.Fatalf("catalog should list only ID and tags, not the picture description: %s", first)
+	}
 	if strings.Contains(first, stickerShortID(missingHash)) {
 		t.Fatalf("catalog should skip missing local file: %s", first)
 	}
