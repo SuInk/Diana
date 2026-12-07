@@ -681,11 +681,6 @@
             <span class="budget-legend-value mono">{{ recentRequests.misses }} 轮</span>
             <span class="budget-legend-foot">首次请求命中不到三成</span>
           </li>
-          <li>
-            <span class="budget-legend-label">续接 / 重组</span>
-            <span class="budget-legend-value mono">{{ recentRequests.continued }} / {{ recentRequests.rebuilt }}</span>
-            <span class="budget-legend-foot">{{ rebuildReasonSummary }}</span>
-          </li>
         </ul>
       </div>
 
@@ -1605,29 +1600,6 @@ function openContextSettings(): void {
 const contextBudget = computed(() => response.value?.context_budget ?? null);
 // 和常驻内容一样跟着概览那次请求走，列表翻页时不重算。
 const recentRequests = computed(() => summaryResponse.value?.recent_requests ?? response.value?.recent_requests ?? null);
-
-const rebuildReasonLabels: Record<string, string> = {
-  no_log: "没有上一轮记录",
-  too_long: "续接太长",
-  over_budget: "接近输入预算",
-  cache_cold: "缓存已冷",
-  runner_key_changed: "工具或系统提示变了",
-  head_changed: "人设或配置变了",
-  run_failed: "上一轮失败",
-  empty: "空请求",
-  unknown: "原因未记"
-};
-
-// 重组原因按次数从多到少列；没有续接记录的轮次（升级前、后台入口）单独说一句。
-const rebuildReasonSummary = computed(() => {
-  const stats = recentRequests.value;
-  if (!stats) return "";
-  const parts = Object.entries(stats.rebuild_reasons ?? {})
-    .sort((a, b) => b[1] - a[1])
-    .map(([reason, count]) => `${rebuildReasonLabels[reason] ?? reason} ${count}`);
-  if (stats.unrecorded > 0) parts.push(`未记录 ${stats.unrecorded}`);
-  return parts.length ? `重组原因：${parts.join("、")}` : "全部接着上一轮发";
-});
 
 function formatPercentValue(value: number): string {
   return `${(Math.round(value * 10) / 10).toFixed(1)}%`;

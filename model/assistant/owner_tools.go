@@ -10,7 +10,7 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// ownerToolCatalogStore 按会话（appendContextKey）记下主人最近一次回复时「仅主人可用」的
+// ownerToolCatalogStore 按会话（replySessionKey）记下主人最近一次回复时「仅主人可用」的
 // 那段工具目录（agent.Config.OwnerTools）。
 //
 // 工具目录对同一个会话里的每个发言者是同一份：主人能用的工具也列给群友看，注明仅主人
@@ -21,7 +21,7 @@ import (
 // 说话时快照跟着更新，群友那边同一时间换成新目录。进程重启后、主人还没说过话之前，
 // 群友的目录里没有这一段。
 type ownerToolCatalogStore struct {
-	byKey sync.Map // appendContextKey → []agent.OwnerTool
+	byKey sync.Map // replySessionKey → []agent.OwnerTool
 }
 
 // ownerToolsForRun 给本轮 Runner 取「仅主人可用」目录：主人本人回复时从自己的注册表
@@ -40,7 +40,7 @@ func (r *Runtime) ownerToolsForRun(ctx context.Context, event MessageEvent, rela
 	if purpose := llmUsagePurposeFromContext(ctx); purpose != "" && purpose != PurposeReply {
 		return own
 	}
-	key := appendContextKey(event)
+	key := replySessionKey(event)
 	if relationship.Owner && !relationship.Admin {
 		r.ownerToolCatalogs.byKey.Store(key, own)
 		return own

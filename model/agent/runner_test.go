@@ -534,13 +534,13 @@ func TestRunnerSkillCatalogIsSameForEverySpeaker(t *testing.T) {
 	shared := SkillMetadata{Name: "demo-skill", Description: "Use demo.", Path: "/tmp/demo/SKILL.md"}
 	ownerOnly := SkillMetadata{Name: "another-skill", Description: "Owner only.", Path: ownerPath}
 	audience := map[string]string{"another-skill": "只对主人开放"}
-	run := func(usable []SkillMetadata, locked []SkillMetadata) ([]llm.Message, string, *ToolRegistry) {
+	run := func(usable []SkillMetadata, locked []SkillMetadata) ([]llm.Message, *ToolRegistry) {
 		client := &scriptedClient{}
 		registry := NewToolRegistry()
 		registry.RegisterScopedSkills(nil, usable, nil)
 		registry.SetSkillAudience(audience, locked)
 		runner := &Runner{client: client, cfg: Config{}.WithDefaults(), registry: registry}
-		resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{
+		_, err := runner.Run(context.Background(), Request{Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: "人设提示词"},
 			{Role: llm.RoleUser, Content: "【历史参考消息】旧问题"},
 			{Role: llm.RoleUser, Content: "【当前需要回复的消息】用一下 skill"},
@@ -548,13 +548,10 @@ func TestRunnerSkillCatalogIsSameForEverySpeaker(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		return client.requests[0].Messages, resp.ConversationKey, registry
+		return client.requests[0].Messages, registry
 	}
-	member, memberKey, memberRegistry := run([]SkillMetadata{shared}, []SkillMetadata{ownerOnly})
-	owner, ownerKey, ownerRegistry := run([]SkillMetadata{shared, ownerOnly}, nil)
-	if memberKey == "" || memberKey != ownerKey {
-		t.Fatalf("续接校验键应当对两个人一样：member=%q owner=%q", memberKey, ownerKey)
-	}
+	member, memberRegistry := run([]SkillMetadata{shared}, []SkillMetadata{ownerOnly})
+	owner, ownerRegistry := run([]SkillMetadata{shared, ownerOnly}, nil)
 	if member[2].Content != owner[2].Content {
 		t.Fatalf("历史之前的 skill 目录应当是同一份：\nmember=%q\nowner=%q", member[2].Content, owner[2].Content)
 	}
@@ -656,7 +653,7 @@ func TestRunnerOrdersPersonaFirstAndCallerTailAnchorsAdjacentToCurrentTurn(t *te
 		{Role: llm.RoleSystem, Content: `本条引用标记：<diana-quote id="m1"/>`},
 		{Role: llm.RoleUser, Content: "【当前需要回复的消息】甲: 帮我看看"},
 	}
-	resp, err := runner.Run(context.Background(), Request{Messages: caller})
+	_, err = runner.Run(context.Background(), Request{Messages: caller})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -681,35 +678,6 @@ func TestRunnerOrdersPersonaFirstAndCallerTailAnchorsAdjacentToCurrentTurn(t *te
 	}
 	if !(reminderIdx < quoteIdx && quoteIdx == len(msgs)-2) {
 		t.Fatalf("caller closing anchors must sit right before the current turn: reminder=%d quote=%d total=%d", reminderIdx, quoteIdx, len(msgs))
-	}
-
-	// Continuation turn must also keep caller closing anchors adjacent to current message.
-	runner2, err := NewRunner(client, Config{
-		WorkDir:     t.TempDir(),
-		MaxSteps:    8,
-		CoreTools:   []string{"common"},
-		SharedTools: map[string]bool{"common": true},
-	}, registry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	client.responses = append(client.responses, `{"action":"final","content":"收到"}`)
-	cont := &Continuation{
-		Prefix: resp.Transcript,
-		Key:    resp.ConversationKey,
-		Append: []llm.Message{
-			{Role: llm.RoleUser, Content: "【新记忆差量】…"},
-			{Role: llm.RoleSystem, Content: "【收尾人设提醒】\n第二轮提醒"},
-			{Role: llm.RoleSystem, Content: RuntimeClockMarker + "2026-12-02 20:01:00"},
-			{Role: llm.RoleUser, Content: "【当前需要回复的消息】乙: 轮到我了"},
-		},
-	}
-	if _, err := runner2.Run(context.Background(), Request{Messages: caller, Continuation: cont}); err != nil {
-		t.Fatal(err)
-	}
-	msgs2 := client.requests[1].Messages
-	if !strings.Contains(msgs2[len(msgs2)-3].Content, "第二轮提醒") || !strings.Contains(msgs2[len(msgs2)-2].Content, "20:01:00") || !strings.Contains(msgs2[len(msgs2)-1].Content, "轮到我了") {
-		t.Fatalf("continuation displaced caller closing anchors from current turn: tail=%#v", msgs2[len(msgs2)-4:])
 	}
 }
 

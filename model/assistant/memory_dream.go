@@ -920,7 +920,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 	}
 
 	if len(forgottenNeedles) > 0 {
-		r.appendContexts.invalidateForForgottenMemories(appendContextKey(sample), forgottenNeedles...)
+		r.transcriptTurns.forget(replySessionKey(sample), forgottenNeedles...)
 	}
 
 	r.markDreamCompleted(profileID, session, now)

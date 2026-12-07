@@ -33,25 +33,6 @@ type directReplyInterjections struct {
 	answered []string
 }
 
-// answeredKeys 返回已经接进这一轮的补充的历史去重键。
-func (j *directReplyInterjections) answeredKeys() []string {
-	if j == nil {
-		return nil
-	}
-	j.r.replyInterruptMu.Lock()
-	defer j.r.replyInterruptMu.Unlock()
-	return append([]string(nil), j.answered...)
-}
-
-// interjectionAnsweredKeys 取 Agent 运行期间接进来的补充的去重键；不是补充接入器时为空。
-func interjectionAnsweredKeys(interjections agent.Interjections) []string {
-	j, ok := interjections.(*directReplyInterjections)
-	if !ok {
-		return nil
-	}
-	return j.answeredKeys()
-}
-
 // startDirectReplyInterjections 在 Agent 运行期间开放补充接入，返回的函数结束后关闭。
 func (r *Runtime) startDirectReplyInterjections(ctx context.Context) (agent.Interjections, func()) {
 	run, ok := ctx.Value(directReplyRunContextKey{}).(directReplyRunContext)

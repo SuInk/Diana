@@ -75,15 +75,4 @@ func TestRunnerRedoCarriesExecutedTools(t *testing.T) {
 	if len(redo.Steps) != 1 || len(redo.Executed.Messages) != len(executed.Messages) {
 		t.Fatalf("redo steps=%#v executed=%d", redo.Steps, len(redo.Executed.Messages))
 	}
-	// 带进来的上一版工具只在这一轮有效，不进下一轮的续接前缀。
-	for _, message := range redo.Transcript {
-		if message.Content == redoExecutedToolsNote || message.ToolCallID == "w1" {
-			t.Fatalf("carried tools leaked into the next turn's prefix: %#v", message)
-		}
-		for _, call := range message.ToolCalls {
-			if call.ID == "w1" {
-				t.Fatalf("carried tool call leaked into the next turn's prefix: %#v", message)
-			}
-		}
-	}
 }

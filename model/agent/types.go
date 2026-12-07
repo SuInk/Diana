@@ -208,10 +208,6 @@ type Request struct {
 	ToolsLoaded func([]string)
 	// Interjections 不为空时，每步规划前接入用户中途的补充；正在进行的那一步不打断。
 	Interjections Interjections
-	// Continuation 不为空且 Key 和本轮的系统提示、契约、工具定义对得上时，Runner 不再
-	// 按 Messages 重新组装，而是在上一轮实际发出的请求后面接着发，见 continuation.go。
-	// 对不上就照常用 Messages。
-	Continuation *Continuation
 	// Redo 不为空时，这一版是同一轮的重新生成（对方在上一版发出前又补了话），带着
 	// 上一版已经执行过的工具调用和结果接着答，不用重查，见 ExecutedTools。
 	Redo *ExecutedTools
@@ -236,14 +232,6 @@ type ExecutedTools struct {
 	Steps    []Step
 }
 
-// Continuation 是「只追加」续接上一轮所需的东西：上一轮 Response.Transcript、本轮
-// 要追加的消息（最后一条是当前消息），和上一轮的 Response.ConversationKey。
-type Continuation struct {
-	Prefix []llm.Message
-	Append []llm.Message
-	Key    string
-}
-
 type Response struct {
 	Text         string            `json:"text"`
 	Steps        []Step            `json:"steps,omitempty"`
@@ -260,27 +248,9 @@ type Response struct {
 	Silent bool `json:"silent,omitempty"`
 	// SilentReason 是静默的来由，只用于事件记录和日志，不发给用户。
 	SilentReason string `json:"silent_reason,omitempty"`
-	// Transcript 是这一轮最后一次实际发给模型的请求，接上模型的回复和收尾调用的结果。
-	// 下一轮把它放进 Continuation.Prefix，新请求就是它的纯追加。
-	Transcript []llm.Message `json:"-"`
 	// Executed 是这一版执行过的工具（含 Request.Redo 带进来的），同一轮再重来时
 	// 交给下一版的 Request.Redo。
 	Executed ExecutedTools `json:"-"`
-	// ConversationKey 是本轮系统提示、契约和工具定义的指纹，续接时用来核对。
-	ConversationKey string `json:"-"`
-	// Continued 表示这一轮是在上一轮的请求后面续接的。
-	Continued bool `json:"continued,omitempty"`
-	// PromptTokens 是这一轮第一次请求的消息估算 token 数，含 Runner 自己加的系统
-	// 提示、已加载契约和尾部工具段。调用方只看得到自己组装的那部分，续接时拿它
-	// 判断请求比完整组装长了多少。
-	PromptTokens int64 `json:"-"`
-	// FirstUsage 是这一轮第一次模型请求的用量。续接时只有第一次请求接在上一轮后面，
-	// 它的缓存命中才说明上一轮的前缀隔了这么久还在不在缓存里（见 assistant 的
-	// cacheWarmth）；后面几步接的是本轮自己刚发的请求，命中总是高的。
-	FirstUsage llm.Usage `json:"-"`
-	// LastInputTokens 是这一轮最后一次模型请求经供应商真实分词后的 input_tokens
-	// （含工具定义和全部已执行工具结果），用于续接侧按真实窗口占比决定何时触发 Compaction。
-	LastInputTokens int64 `json:"-"`
 	// FinalizeFields 是模型在 send 上填的 Config.FinalizeFields 字段，没填的不出现。
 	// Silent 时同样会带：调用方可以据此「不说话、只做字段表达的事」。
 	FinalizeFields map[string]string `json:"finalize_fields,omitempty"`

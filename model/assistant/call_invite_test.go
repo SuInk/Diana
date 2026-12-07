@@ -83,57 +83,6 @@ func TestClassifyBridgeCallInviteFallsBackWithoutModel(t *testing.T) {
 	}
 }
 
-func TestGroupBridgeCallRepliesAsThatGroup(t *testing.T) {
-	runtime, channel, provider := newVoiceCallTestRuntime(t, "大家好呀。")
-	_, base, err := runtime.ownerChatEvent("bot")
-	if err != nil {
-		t.Fatal(err)
-	}
-	base.Kind, base.MessageType, base.GroupID, base.GroupName = EventKindGroup, string(EventKindGroup), "20002", "Diana种子用户"
-	base.UserID, base.SenderName, base.voiceCall = groupCallSpeakerID, "群通话", true
-	call := &VoiceCall{runtime: runtime, callID: "g1", base: base}
-	var mu sync.Mutex
-	var emitted []string
-	if err := call.Reply(context.Background(), "嘉然你也来啦", func(text string) {
-		mu.Lock()
-		emitted = append(emitted, text)
-		mu.Unlock()
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(emitted, ""), "大家好呀") {
-		t.Fatalf("emitted = %q", emitted)
-	}
-	channel.mu.Lock()
-	sent := len(channel.sent)
-	channel.mu.Unlock()
-	if sent != 0 {
-		t.Fatal("群通话里的回复不该发到群里")
-	}
-	var system strings.Builder
-	for _, message := range provider.requestSnapshot().Messages {
-		if message.Role == llm.RoleSystem {
-			system.WriteString(message.Content)
-		}
-	}
-	if !strings.Contains(system.String(), "被群友邀请加入") || strings.Contains(system.String(), "实时语音通话") {
-		t.Fatal("群通话应注入群通话提示，不是私聊通话提示")
-	}
-	var sawHangup bool
-	for _, tool := range provider.requestSnapshot().Tools {
-		sawHangup = sawHangup || tool.Name == voiceCallHangupToolName
-	}
-	if !sawHangup {
-		t.Fatal("群通话里说话的不是主人，也要能直接调 hang_up")
-	}
-	call.Finish()
-	for _, event := range runtime.history[sessionKey(runtime.bindInboundEventIdentity(MessageEvent{ProfileID: "bot", Kind: EventKindPrivate, UserID: "10001"}))] {
-		if isCallHistoryEvent(event) {
-			t.Fatal("群通话不该往主人私聊里记通话记录")
-		}
-	}
-}
-
 func TestClassifyBridgeCallInviteLooksAtScreenshotFirst(t *testing.T) {
 	provider := &allRequestsLLMProvider{reply: `{"incoming":true,"kind":"group","caller":"Autumn","group_id":"20002"}`}
 	runtime := NewRuntime(BotConfig{ID: "bot", OwnerID: "10001"}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {

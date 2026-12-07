@@ -1,0 +1,374 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"strings"
+	"sync"
+
+	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
+)
+
+// transcriptRecentLimit 是「# 最近消息」里最多留几条聊天记录。加上「# 最后消息」那一条
+// 共 40 条，和 chatluna-character 的 maxMessages 默认值一样。
+const transcriptRecentLimit = 39
+
+// transcriptFold 是和上一轮重复的聊天记录折起来后留下的占位，照搬 chatluna-character。
+const transcriptFold = "..."
+
+// 主回复（群聊和私聊）的上下文照 chatluna-character（koishi-plugin-chatluna-character
+// src/plugins/chat.ts 的 prepareMessages）组织，每轮请求只有：
+//
+//	system 人设和规则 → 上一轮的 user → 上一轮的回复 → 本轮的 user
+//
+// 本轮的 user 是一整条：「# 最近消息」放最近的聊天记录，机器人自己说过的话和群友的话
+// 一样写成一行聊天记录、原文不动；「# 最后消息」放触发这一轮的消息；记忆、便签、表情包
+// 目录这些放在后面。上一轮只留它的 user 和最终回复（chatluna 的 modelCompletionCount
+// 默认 1），上一轮查过的工具结果不留；本轮和上一轮重复的聊天记录折成「...」。
+//
+// 生产 2026-12-07：以前每条群消息单独一条 user、自己的话是 assistant 消息，一次请求
+// 三百多条消息，模型照着历史里自己写过的长段落越写越长。改成这样以后不再追加续接，
+// 每轮请求约一万多 token，基本不命中前缀缓存，换来的是上下文和 chatluna 一致。
+type transcriptTurn struct {
+	// human 是上一轮完整的 user（聊天记录没折叠），只有文字，不带图。
+	human llm.Message
+	// reply 是上一轮实际发出去的回复正文。
+	reply string
+	// recent 是上一轮「# 最近消息」里的各条，下一轮据此折叠重复部分。
+	recent []string
+}
+
+// transcriptTurnStore 按配置档和会话记上一轮，只在内存里，进程重启后第一轮没有上一轮。
+type transcriptTurnStore struct {
+	mu    sync.Mutex
+	turns map[string]transcriptTurn
+	// generations 在会话被重置或删了记忆时加一：这期间跑完的一轮不能再把旧内容写回去。
+	generations map[string]uint64
+}
+
+func (s *transcriptTurnStore) get(key string) (transcriptTurn, uint64, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	turn, ok := s.turns[key]
+	return turn, s.generations[key], ok
+}
+
+// putUndoable 把本轮记成上一轮，并在 undo 里记下写之前的那份。generation 是本轮组装
+// 上下文时读到的代数，期间会话被重置或删了记忆就不写。
+func (s *transcriptTurnStore) putUndoable(undo *transcriptUndo, key string, generation uint64, turn transcriptTurn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.generations[key] != generation {
+		return
+	}
+	previous, had := s.turns[key]
+	if s.turns == nil {
+		s.turns = map[string]transcriptTurn{}
+	}
+	s.turns[key] = turn
+	undo.note(key, previous, had, turn)
+}
+
+// restore 撤回一次写入：只在记录还是那次写的内容时才换回写之前的那份。
+func (s *transcriptTurnStore) restore(key string, previous transcriptTurn, had bool, written transcriptTurn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	current, ok := s.turns[key]
+	if !ok || current.reply != written.reply || current.human.Content != written.human.Content {
+		return
+	}
+	if had {
+		s.turns[key] = previous
+	} else {
+		delete(s.turns, key)
+	}
+}
+
+func (s *transcriptTurnStore) bumpLocked(key string) {
+	if s.generations == nil {
+		s.generations = map[string]uint64{}
+	}
+	s.generations[key]++
+}
+
+// dropSession 在 /new 重置会话时清掉这个会话所有配置档的上一轮。
+func (s *transcriptTurnStore) dropSession(session string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for key := range s.turns {
+		if strings.HasSuffix(key, "\x00"+session) {
+			delete(s.turns, key)
+			s.bumpLocked(key)
+		}
+	}
+}
+
+// forget 在记忆被删掉时，把正文里还带着那条记忆的上一轮丢掉，下一轮不再原样重发；
+// 正在跑的那一轮也不再写回。
+func (s *transcriptTurnStore) forget(key string, needles ...string) {
+	needles = normalizeForgottenMemoryNeedles(needles)
+	if len(needles) == 0 {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.bumpLocked(key)
+	turn, ok := s.turns[key]
+	if !ok {
+		return
+	}
+	for _, needle := range needles {
+		if strings.Contains(turn.human.Content, needle) {
+			delete(s.turns, key)
+			return
+		}
+	}
+}
+
+// transcriptUndo 记下一次回复尝试写进上一轮的那份和写之前的那份。上一轮在 Agent 跑完
+// 时就写，这时回复还没过审核、也没发出；这一版最后被丢掉的话（发送前收到同一个人的
+// 补充要重来、识图被拒重跑、审核拦下……），下一轮看到的「上一轮回复」就是没发出去的草稿。
+// 主回复链路总会挂上它，transcriptContext 也只认挂了它的调用。
+type transcriptUndo struct {
+	mu       sync.Mutex
+	key      string
+	previous transcriptTurn
+	had      bool
+	written  transcriptTurn
+	noted    bool
+}
+
+type transcriptUndoKey struct{}
+
+func withTranscriptUndo(ctx context.Context) (context.Context, *transcriptUndo) {
+	undo := &transcriptUndo{}
+	return context.WithValue(ctx, transcriptUndoKey{}, undo), undo
+}
+
+func transcriptUndoFromContext(ctx context.Context) *transcriptUndo {
+	undo, _ := ctx.Value(transcriptUndoKey{}).(*transcriptUndo)
+	return undo
+}
+
+// note 记一次写入（调用方持有存储的锁）。同一次尝试里写了几回时，previous 留第一回
+// 写之前的那份。
+func (u *transcriptUndo) note(key string, previous transcriptTurn, had bool, written transcriptTurn) {
+	if u == nil {
+		return
+	}
+	u.mu.Lock()
+	defer u.mu.Unlock()
+	if !u.noted || u.key != key {
+		u.key, u.previous, u.had, u.noted = key, previous, had, true
+	}
+	u.written = written
+}
+
+// rollbackTranscriptTurn 撤回这次尝试写的上一轮。
+func (r *Runtime) rollbackTranscriptTurn(undo *transcriptUndo) {
+	if undo == nil {
+		return
+	}
+	undo.mu.Lock()
+	key, previous, had, written, noted := undo.key, undo.previous, undo.had, undo.written, undo.noted
+	undo.noted = false
+	undo.mu.Unlock()
+	if noted {
+		r.transcriptTurns.restore(key, previous, had, written)
+	}
+}
+
+// transcriptBuild 是按 chatluna 样式组织好的一轮请求。
+type transcriptBuild struct {
+	messages []llm.Message
+	// turn 是本轮的 user 和聊天记录，回复发出后补上 reply 存成下一轮的上一轮。
+	turn transcriptTurn
+	// generation 是组装时存储的代数，见 transcriptTurnStore.putUndoable。
+	generation uint64
+}
+
+// transcriptContext 把组装好的主回复消息改成 chatluna 样式，见 transcriptTurn。
+func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfig, messages []llm.Message) transcriptBuild {
+	events := map[string]MessageEvent{}
+	for _, item := range r.contextHistory(event) {
+		if key := messageHistoryDedupeKey(item); key != "" {
+			events[key] = item
+		}
+	}
+	name := firstNonEmpty(strings.TrimSpace(cfg.Name), "我")
+	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
+	ownLine := func(message llm.Message, text string) string {
+		prefix := "[历史] "
+		if item, ok := events[message.SourceKey]; ok {
+			prefix = historyLinePrefix(item)
+		}
+		speaker := name
+		if botID != "" {
+			speaker += "（" + botID + "）"
+		}
+		return prefix + speaker + ": " + text
+	}
+	var previous *transcriptTurn
+	turn, generation, ok := r.transcriptTurns.get(key)
+	if ok {
+		previous = &turn
+	}
+	build := buildTranscriptContext(messages, ownLine, previous)
+	build.generation = generation
+	return build
+}
+
+// buildTranscriptContext 是 transcriptContext 不依赖运行时的部分。messages 的最后一条
+// user 是当前消息，它后面的（工具进度存档这类）原样接在本轮 user 后面。
+func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn) transcriptBuild {
+	head := 0
+	for head < len(messages) && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem {
+		head++
+	}
+	current := -1
+	for index := len(messages) - 1; index >= head; index-- {
+		if messages[index].Role == llm.RoleUser {
+			current = index
+			break
+		}
+	}
+	if current < 0 {
+		return transcriptBuild{messages: messages}
+	}
+	var recent, background, hints []string
+	var images []llm.ContentPart
+	for _, message := range messages[head:current] {
+		switch message.Role {
+		case llm.RoleSystem:
+			if text := strings.TrimSpace(message.Content); text != "" {
+				hints = append(hints, text)
+			}
+		case llm.RoleAssistant:
+			if text := ownReplyText(message); text != "" {
+				recent = append(recent, ownLine(message, text))
+			}
+		case llm.RoleUser:
+			text := strings.TrimSpace(llmMessageText(message))
+			images = append(images, llmImageParts(message)...)
+			if text == "" {
+				continue
+			}
+			if isHistoryMessage(message) || message.Priority == llm.MessagePriorityCurrent {
+				recent = append(recent, text)
+			} else {
+				background = append(background, text)
+			}
+		}
+		// 以前几轮的工具调用和结果不进聊天记录，chatluna 里也没有。
+	}
+	if len(recent) > transcriptRecentLimit {
+		recent = recent[len(recent)-transcriptRecentLimit:]
+	}
+	last := messages[current]
+	images = append(images, llmImageParts(last)...)
+	lastText := strings.TrimSpace(llmMessageText(last))
+
+	render := func(lines []string) string {
+		var b strings.Builder
+		b.WriteString("# 最近消息\n")
+		b.WriteString(strings.Join(lines, "\n\n"))
+		b.WriteString("\n\n# 最后消息\n")
+		b.WriteString(lastText)
+		if len(background) > 0 {
+			b.WriteString("\n\n# 记忆与背景\n")
+			b.WriteString(strings.Join(background, "\n\n"))
+		}
+		if len(hints) > 0 {
+			b.WriteString("\n\n# 提示\n")
+			b.WriteString(strings.Join(hints, "\n\n"))
+		}
+		return b.String()
+	}
+	full := llm.Message{Role: llm.RoleUser, Content: render(recent), Priority: llm.MessagePriorityCurrent}
+	shown := recent
+	if previous != nil {
+		shown = foldTranscriptRecent(previous.recent, recent)
+	}
+	human := full
+	human.Content = render(shown)
+	if len(images) > 0 {
+		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
+	}
+
+	out := append([]llm.Message(nil), messages[:head]...)
+	if previous != nil && strings.TrimSpace(previous.reply) != "" {
+		out = append(out, previous.human, llm.Message{Role: llm.RoleAssistant, Content: previous.reply, Priority: llm.MessagePriorityHistory})
+	}
+	out = append(out, human)
+	out = append(out, messages[current+1:]...)
+	return transcriptBuild{messages: out, turn: transcriptTurn{human: full, recent: recent}}
+}
+
+// foldTranscriptRecent 把本轮开头和上一轮末尾重复的聊天记录折成「...」，照搬
+// chatluna-character 的做法：找最长的「上一轮的后 n 条 = 本轮的前 n 条」。
+func foldTranscriptRecent(previous, current []string) []string {
+	overlap := min(len(previous), len(current))
+	for ; overlap > 0; overlap-- {
+		matched := true
+		for index := 0; index < overlap; index++ {
+			if previous[len(previous)-overlap+index] != current[index] {
+				matched = false
+				break
+			}
+		}
+		if matched {
+			break
+		}
+	}
+	if overlap == 0 {
+		return current
+	}
+	return append([]string{transcriptFold}, current[overlap:]...)
+}
+
+// ownReplyText 认出机器人以前发出的一次回复（纯文本，或只含 send 调用的那种），
+// 返回发出去的正文；带别的工具调用的步骤返回空。
+func ownReplyText(message llm.Message) string {
+	var parts []string
+	for _, call := range message.ToolCalls {
+		if call.Name != agent.FinalizeToolName {
+			return ""
+		}
+		parts = append(parts, agent.SendMessages(call)...)
+	}
+	if text := strings.TrimSpace(message.Content); text != "" {
+		parts = append([]string{text}, parts...)
+	}
+	return strings.TrimSpace(strings.Join(parts, "\n"))
+}
+
+// llmMessageText 取消息里的文字：有分段时拼文字段，否则用 Content。
+func llmMessageText(message llm.Message) string {
+	if len(message.Parts) == 0 {
+		return message.Content
+	}
+	var texts []string
+	for _, part := range message.Parts {
+		if part.Type == llm.ContentPartText && strings.TrimSpace(part.Text) != "" {
+			texts = append(texts, part.Text)
+		}
+	}
+	if len(texts) == 0 {
+		return message.Content
+	}
+	return strings.Join(texts, "\n")
+}
+
+// llmImageParts 取消息里的非文字分段（图片、视频帧这些）。
+func llmImageParts(message llm.Message) []llm.ContentPart {
+	var parts []llm.ContentPart
+	for _, part := range message.Parts {
+		if part.Type != llm.ContentPartText {
+			parts = append(parts, part)
+		}
+	}
+	return parts
+}

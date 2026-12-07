@@ -98,7 +98,7 @@ func (r *Runtime) chatGatewayStickerCatalogPrompt(event MessageEvent, cfg BotCon
 	if entries == "" {
 		return ""
 	}
-	// 主聊天的尾部各段用 XML 标签分隔，续接按标签名去重（见 append_context.go 的 blockTitle）。
+	// 主聊天的尾部各段用 XML 标签分隔。
 	return "<sticker_catalog>\n想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，发之前会把搜到的候选和画面给你挑；不要编造目录外的短 ID：\n" + entries + "\n</sticker_catalog>"
 }
 
@@ -214,7 +214,13 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 			if pass == 0 && primaryTag != "" && seenPrimaryTag[primaryTag] >= 2 {
 				continue
 			}
-			line := stickerBriefLine(hash, a.Tags, firstNonEmpty(a.Gist, a.Description), a.Summary)
+			// 常驻目录只放短 ID 和关键词：画面描述每轮都占上下文，写 <sticker> 后挑候选时
+			// 会再把画面给模型看（见 sticker_choice.go）。没打标签的才退回一句描述。
+			gist, summary := firstNonEmpty(a.Gist, a.Description), a.Summary
+			if len(a.Tags) > 0 {
+				gist, summary = "", ""
+			}
+			line := stickerBriefLine(hash, a.Tags, gist, summary)
 			if line == "" {
 				continue
 			}

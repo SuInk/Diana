@@ -515,9 +515,7 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 
 	modeLabel := "极简聊天模式（按需工具目录）"
 
-	appendKey := appendContextKey(event)
-	appendLog := r.appendContexts.get(appendKey)
-	replyRec, hasReplyRec := r.replyContexts.sessionRecord(appendKey, now)
+	replyRec, hasReplyRec := r.replyContexts.sessionRecord(replySessionKey(event), now)
 
 	var configuredModel string
 	if full {
@@ -532,8 +530,6 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 		if full {
 			lastProvider = replyRec.provider
 		}
-	} else if appendLog != nil && strings.TrimSpace(appendLog.model) != "" {
-		lastModel = strings.TrimSpace(appendLog.model)
 	}
 
 	modelLine := "未配置"
@@ -569,11 +565,7 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 				cached = replyRec.inputTokens
 			}
 			hitPct := float64(cached) * 100 / float64(replyRec.inputTokens)
-			suffix := ""
-			if appendLog != nil {
-				suffix = "，已续接"
-			}
-			cacheLine = fmt.Sprintf("%.1f%%（%d / %d tokens%s）", hitPct, cached, replyRec.inputTokens, suffix)
+			cacheLine = fmt.Sprintf("%.1f%%（%d / %d tokens）", hitPct, cached, replyRec.inputTokens)
 		case estTotalTokens > 0:
 			reused := estTotalTokens - estNewTokens
 			if reused < 0 {
@@ -594,8 +586,6 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 	usedTokens := int64(0)
 	if hasReplyRec && replyRec.inputTokens > 0 {
 		usedTokens = replyRec.inputTokens
-	} else if appendLog != nil && appendLog.actualPrefixTokens > 0 {
-		usedTokens = appendLog.actualPrefixTokens
 	} else if estTotalTokens > 0 {
 		usedTokens = estTotalTokens
 	}

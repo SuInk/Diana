@@ -769,7 +769,7 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 				}
 			}
 			if len(forgottenNeedles) > 0 {
-				r.appendContexts.invalidateForForgottenMemories(appendContextKey(source.event), forgottenNeedles...)
+				r.transcriptTurns.forget(replySessionKey(source.event), forgottenNeedles...)
 			}
 			for _, candidate := range grouped[index] {
 				targetSubject := subjectID

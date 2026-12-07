@@ -233,39 +233,6 @@ func dependencyTestRuntime(t *testing.T, provider LLMProvider, plugins *PluginMa
 	return runtime, question
 }
 
-// 对话模型能看图时，依赖图以原图单独附上、标明来历，当前消息本身不带图。
-func TestSenderDependencyImagesAttachLabeledPixels(t *testing.T) {
-	provider := &scriptedReplyProvider{description: "一只橘猫"}
-	runtime, question := dependencyTestRuntime(t, provider, nil)
-	if _, err := runtime.replyTo(context.Background(), question, question.RawMessage); err != nil {
-		t.Fatal(err)
-	}
-	messages := provider.dependencyMessages()
-	if len(messages) == 0 {
-		t.Fatal("dependency image block never reached the reply model")
-	}
-	block := messages[len(messages)-1]
-	if !llmMessageHasImagePart(block) {
-		t.Fatalf("dependency block has no pixels: %#v", block)
-	}
-	var labels strings.Builder
-	for _, part := range block.Parts {
-		labels.WriteString(part.Text)
-	}
-	for _, want := range []string{"不是本条消息自带的", "图1：", time.Unix(1_800_000_000, 0).In(profileLocation("")).Format("15:04:05") + "发的图（原图", "message_id="} {
-		if !strings.Contains(labels.String(), want) {
-			t.Fatalf("label missing %q:\n%s", want, labels.String())
-		}
-	}
-	provider.mu.Lock()
-	last := provider.replies[len(provider.replies)-1]
-	provider.mu.Unlock()
-	current := last.Messages[len(last.Messages)-1]
-	if llmMessageHasImagePart(current) {
-		t.Fatal("dependency pixels leaked into the current message")
-	}
-}
-
 // 识图插件设成「仅识别文字」：不附原图，等描述，把描述写进那一段。
 func TestSenderDependencyImagesTextOnlyDeliveryWaitsForDescriptions(t *testing.T) {
 	provider := &scriptedReplyProvider{description: "一只橘猫趴在键盘上"}

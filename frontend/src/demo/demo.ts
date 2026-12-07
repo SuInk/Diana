@@ -88,10 +88,6 @@ const demoRecentRequests = {
   first_cached_percent: 76.4,
   all_cached_percent: 84.9,
   misses: 9,
-  continued: 41,
-  rebuilt: 6,
-  unrecorded: 3,
-  rebuild_reasons: { too_long: 4, no_log: 2 },
   models: { "devin/swe-2": 47, "gpt-6.1-terra": 3 }
 };
 

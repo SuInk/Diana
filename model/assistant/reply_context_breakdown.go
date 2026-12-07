@@ -99,7 +99,7 @@ func replyContextNormalizedTitle(raw string) string {
 
 // replyContextBlock 把请求里的一条消息归到一个块。headEnd 是开头连续 system 消息的条数。
 func replyContextBlock(index, last int, message llm.Message, headEnd int) (name, kind string) {
-	content := appendContextText(message)
+	content := llmMessageAllText(message)
 	switch {
 	case index < headEnd:
 		if strings.Contains(content, "内置 Agent") || strings.HasPrefix(content, "Runner ") || (headEnd >= 2 && index > 0) {
@@ -194,7 +194,7 @@ func replyContextFingerprint(message llm.Message) uint64 {
 	hash := fnv.New64a()
 	hash.Write([]byte(message.Role))
 	hash.Write([]byte{0})
-	hash.Write([]byte(appendContextText(message)))
+	hash.Write([]byte(llmMessageAllText(message)))
 	hash.Write([]byte{0})
 	hash.Write([]byte(message.ToolCallID))
 	for _, call := range message.ToolCalls {
@@ -412,5 +412,5 @@ func (r *Runtime) recordReplyContext(event MessageEvent, cfg BotConfig, recorder
 	if !ok {
 		return
 	}
-	r.replyContexts.noteWithModel(appendContextKey(event), request, usage, provider, model, r.promptContextWindowTokens(event, cfg), time.Now())
+	r.replyContexts.noteWithModel(replySessionKey(event), request, usage, provider, model, r.promptContextWindowTokens(event, cfg), time.Now())
 }

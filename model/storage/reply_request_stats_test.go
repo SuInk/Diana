@@ -31,17 +31,12 @@ func TestGroupReplyRequestStats(t *testing.T) {
 	usage := func(message, group, profile, purpose string, input, cached int) {
 		log("llm_usage", map[string]any{"message_id": message, "group_id": group, "profile_id": profile, "purpose": purpose, "model": "swe", "input_tokens": input, "cached_input_tokens": cached})
 	}
-	decision := func(message string, continued bool, reason string) {
-		log("append_context", map[string]any{"message_id": message, "group_id": "g", "profile_id": "bot", "continued": continued, "reason": reason})
-	}
-	// m1：续接，两步，第一步命中 90%。
-	decision("m1", true, "")
+	// m1：两步，第一步命中 90%。
 	usage("m1", "g", "bot", "reply", 50000, 45000)
 	usage("m1", "g", "bot", "reply", 52000, 51000)
-	// m2：太长重组，第一步没命中。
-	decision("m2", false, "too_long")
+	// m2：第一步没命中。
 	usage("m2", "g", "bot", "reply", 40000, 2000)
-	// m3：升级前的轮次，没有续接记录。
+	// m3：命中一半。
 	usage("m3", "g", "bot", "reply", 60000, 30000)
 	// 不该算进来的：别的群、别的机器人、非主回复。
 	usage("x1", "other", "bot", "reply", 99999, 0)
@@ -65,9 +60,6 @@ func TestGroupReplyRequestStats(t *testing.T) {
 	}
 	if stats.Misses != 1 {
 		t.Fatalf("misses=%d, want 1", stats.Misses)
-	}
-	if stats.Continued != 1 || stats.Rebuilt != 1 || stats.Unrecorded != 1 || stats.RebuildReasons["too_long"] != 1 {
-		t.Fatalf("continued=%d rebuilt=%d unrecorded=%d reasons=%v", stats.Continued, stats.Rebuilt, stats.Unrecorded, stats.RebuildReasons)
 	}
 
 	// 只取最近 limit 轮。
