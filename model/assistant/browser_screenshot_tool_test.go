@@ -13,14 +13,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SuInk/diana/model/agent"
-	"github.com/SuInk/diana/model/llm"
 )
 
 type screenshotBrowserStub struct{ data []byte }
@@ -170,54 +167,4 @@ func TestPublicScreenshotIsBuiltInAndDoesNotGrantLoggedBrowser(t *testing.T) {
 			}
 		}
 	}
-}
-
-// The live provider config comes from the deployed service; all deliveries are
-// recorded locally and the screenshot uses a fresh public Chrome profile.
-func TestLiveBrowserScreenshotCaptureAndSend(t *testing.T) {
-	raw := os.Getenv("DIANA_TEST_BROWSER_LLM_CONFIG")
-	if raw == "" {
-		t.Skip("set DIANA_TEST_BROWSER_LLM_CONFIG to replay the deployed model")
-	}
-	var config llm.ProviderConfig
-	if err := json.Unmarshal([]byte(raw), &config); err != nil {
-		t.Fatal("invalid live provider configuration")
-	}
-	config.Timeout = 90 * time.Second
-	client, err := llm.NewClient(config)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
-	channel := &recordingChannel{}
-	r := NewRuntime(BotConfig{Platform: PlatformTelegram}, channel, NewPluginManager(), nil, nil, nil, nil)
-	registry := agent.NewToolRegistry(agent.NewWebpageScreenshotTool(nil))
-	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "screenshot-replay"}
-	r.wrapScreenshotTools(registry, event)
-	runner, err := agent.NewRunner(client, agent.Config{WorkDir: t.TempDir(), MaxSteps: 6}, registry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer runner.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 180*time.Second)
-	defer cancel()
-	response, err := runner.Run(ctx, agent.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "请把 https://example.com 的当前页面截图发给我，并告诉我页面标题。"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	captured, sent := false, false
-	for _, step := range response.Steps {
-		if step.Tool != "webpage_screenshot" {
-			continue
-		}
-		if step.Error != "" {
-			t.Fatalf("screenshot replay failed: %s", step.Error)
-		}
-		sent = sent || step.Input["action"] == "send"
-		captured = captured || step.Input["action"] != "send"
-	}
-	if !captured || !sent || len(channel.sent) != 1 || channel.sent[0].UserID != event.UserID || len(channel.sent[0].ImageURLs) != 1 || !strings.Contains(response.Text, "Example") {
-		t.Fatalf("model did not capture, deliver to the current user and identify the page: capture=%v send=%v deliveries=%d", captured, sent, len(channel.sent))
-	}
-	t.Logf("live screenshot replay passed (%s): capture, view and current-user delivery", config.Model)
 }

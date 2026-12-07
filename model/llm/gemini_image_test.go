@@ -13,7 +13,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"google.golang.org/genai"
 )
@@ -133,54 +132,6 @@ func TestImageEditInputSharedAcrossProviders(t *testing.T) {
 	if _, err := imageEditInputFrom(context.Background(), imageEditSource{}, "ftp://example.invalid/a.png", 0); err == nil {
 		t.Fatal("不认识的来源应当报错")
 	}
-}
-
-// 真实生图：配了 DIANA_IMAGE_PROBE_KEY 就对着真实提供商发一次请求，把返回的图片
-// 落到磁盘上。默认跳过，因为它要花钱、要联网。
-//
-//	DIANA_IMAGE_PROBE_KEY=<key> DIANA_IMAGE_PROBE_BASE_URL=https://... \
-//	DIANA_IMAGE_PROBE_MODEL=gemini-3.1-flash-image \
-//	go test ./model/llm -run TestGeminiImageGenerationLive -v
-func TestGeminiImageGenerationLive(t *testing.T) {
-	key := strings.TrimSpace(os.Getenv("DIANA_IMAGE_PROBE_KEY"))
-	if key == "" {
-		t.Skip("未配置 DIANA_IMAGE_PROBE_KEY，跳过真实生图")
-	}
-	model := strings.TrimSpace(os.Getenv("DIANA_IMAGE_PROBE_MODEL"))
-	if model == "" {
-		model = "gemini-3.1-flash-image"
-	}
-	cfg := ProviderConfig{
-		Provider:   ProviderGemini,
-		APIKey:     key,
-		BaseURL:    strings.TrimSpace(os.Getenv("DIANA_IMAGE_PROBE_BASE_URL")),
-		ImageModel: model,
-		Timeout:    3 * time.Minute,
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	resp, err := GenerateImage(ctx, cfg, ImageGenerateRequest{Prompt: "画一只坐在窗台上的橘猫，卡通风格，干净背景", Size: "1024x1024", N: 1})
-	if err != nil {
-		t.Fatalf("真实生图失败：%v", err)
-	}
-	if resp.Provider != ProviderGemini || len(resp.Images) == 0 {
-		t.Fatalf("响应不对：%+v", resp)
-	}
-	input, ok := dataImageInput(resp.Images[0])
-	if !ok {
-		t.Fatalf("返回的不是 data URI：%.80s", resp.Images[0])
-	}
-	if len(input.Data) < 1024 {
-		t.Fatalf("图片只有 %d 字节，太小了", len(input.Data))
-	}
-	out := filepath.Join(os.TempDir(), "diana-gemini-image-live.png")
-	if dir := strings.TrimSpace(os.Getenv("DIANA_IMAGE_PROBE_OUT")); dir != "" {
-		out = dir
-	}
-	if err := os.WriteFile(out, input.Data, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Logf("已生成图片：%s（%s，%d 字节）", out, input.MediaType, len(input.Data))
 }
 
 // 端到端跑一遍自己这条链路，不依赖上游配额：起一个本地服务端按 Gemini 的

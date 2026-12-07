@@ -6,7 +6,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -629,58 +628,6 @@ func TestLastStreamCandidateStillRecordsHealth(t *testing.T) {
 	if adapter.streamCalls != 1 || adapter.generateCalls != 0 {
 		t.Fatalf("adapter=%+v", adapter)
 	}
-}
-
-// 只使用显式测试环境变量，不读取配置文件；两轮最多各一次真实生成。
-func TestLiveFallbackRecoversAndSkipsCoolingPrimary(t *testing.T) {
-	if os.Getenv("DIANA_LIVE_LLM") != "1" || strings.TrimSpace(os.Getenv("DIANA_TEST_LLM_API_KEY")) == "" || strings.TrimSpace(os.Getenv("DIANA_TEST_LLM_MODEL")) == "" {
-		t.Skip("requires DIANA_LIVE_LLM=1, DIANA_TEST_LLM_API_KEY and an explicit current DIANA_TEST_LLM_MODEL")
-	}
-	// liveLLMClient 支持文件配置；本测试刻意只走已提供的环境变量。
-	t.Setenv("DIANA_TEST_LLM_CONFIG", "")
-	client := &liveFallbackBudgetProvider{provider: liveLLMClient(t)}
-	primary := &countingFailLLMProvider{err: errors.New("HTTP 429: injected local rate limit")}
-	table := &llmCooldownTable{}
-	profiles := []llm.Profile{{ID: "injected-primary", Config: llm.ProviderConfig{Model: "injected"}}, {ID: "live-backup", Config: llm.ProviderConfig{Model: os.Getenv("DIANA_TEST_LLM_MODEL")}}}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	for range 2 {
-		// 每轮重新构建路由，确保第二轮跳过主档来自共享冷却，而非 current 游标。
-		provider, err := newProfileFailoverLLMProvider(profiles, func(config llm.ProviderConfig) (LLMProvider, error) {
-			if config.Model == "injected" {
-				return primary, nil
-			}
-			return client, nil
-		}, false, nil, false)
-		if err != nil {
-			t.Fatal(err)
-		}
-		provider.cooldowns = table
-		response, err := provider.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "Reply with exactly OK."}}, MaxOutputTokens: 64})
-		if err != nil {
-			t.Fatal("live backup failed (upstream error omitted to avoid exposing endpoint details)")
-		}
-		if response == nil || strings.TrimSpace(response.Text) == "" {
-			t.Fatal("live backup returned no text")
-		}
-	}
-	if primary.calls != 1 || table.remaining(profiles[0]) <= 0 || table.remaining(profiles[1]) != 0 {
-		t.Fatalf("unexpected health state: primary calls=%d", primary.calls)
-	}
-}
-
-// 上下文收缩等独立重试也不能突破真实调用预算。
-type liveFallbackBudgetProvider struct {
-	provider LLMProvider
-	calls    int
-}
-
-func (p *liveFallbackBudgetProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	if p.calls >= 2 {
-		return nil, errors.New("live fallback request budget exhausted")
-	}
-	p.calls++
-	return p.provider.Generate(ctx, req)
 }
 
 func immediateCooldownPolicy() llmRecoveryPolicy {

@@ -48,15 +48,7 @@
 
 ## 复现入口
 
-`model/assistant/search_migration_live_test.go` 通过 `DIANA_SEARCH_REPLAY_BUNDLE` 读取私有 JSON：`Config`（实际回复模型的 ProviderConfig）、`Settings`、`Messages`、`BotConfig` 和 `PluginStates`。该文件含连接配置，必须放在仓库外并限制访问权限。未设置此变量时普通 Go 测试跳过真实网络回放。
-
-```sh
-DIANA_SEARCH_REPLAY_BUNDLE=/private/replay-bundle.json \
-DIANA_SEARCH_REPLAY_RESULTS=/private/replay-results \
-go test ./model/assistant -run TestLiveSearchMigration -v -count=1 -timeout 45m
-```
-
-可选设置 `DIANA_SEARCH_REPLAY_CASES` 为外部题目 JSON，字段为 `Name`、`Question`、`Full`（完整历史）、`Search`（应搜索）、`Opus`（使用 Opus 官方评分参考）。解析到新切片，省略的布尔字段为 false，不继承默认题目。新增题目见 `docs/evals/search-effect-cases-20261004.json`。
+当时的回放入口 `model/assistant/search_migration_live_test.go` 已从仓库移除，仓库里的测试不再调用真实模型；下文结果不能再用仓库里的测试直接复现。新增题目见 `docs/evals/search-effect-cases-20261004.json`。
 
 原始请求、工具返回和完整回答保存为私有测试产物，不能提交到仓库。代码测试还覆盖真实并发启动、部分查询失败保留成功结果、模型自主选择页面、被动来源记录，以及大输出预算。
 

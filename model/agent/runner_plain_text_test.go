@@ -5,11 +5,8 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SuInk/diana/model/llm"
 )
@@ -47,73 +44,6 @@ func TestRunnerPlainTextContinuesUnfinishedWork(t *testing.T) {
 			}
 		})
 	}
-}
-
-// 只回放普通文本后的模型决策，不执行外部工具、不发群消息。
-// 私有 bundle 保留生产 request/response；模型配置由 liveAgentClient 注入。
-func TestLivePlainTextTraceContinuation(t *testing.T) {
-	path := os.Getenv("DIANA_PLAIN_TEXT_REPLAY_BUNDLE")
-	if path == "" {
-		t.Skip("set DIANA_PLAIN_TEXT_REPLAY_BUNDLE to a private production trace bundle")
-	}
-	live := liveAgentClient(t)
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var bundle struct {
-		Request  llm.GenerateRequest  `json:"request"`
-		Response llm.GenerateResponse `json:"response"`
-	}
-	if err := json.Unmarshal(raw, &bundle); err != nil {
-		t.Fatal(err)
-	}
-	if len(bundle.Request.Messages) < 2 {
-		t.Fatal("trace has no conversation")
-	}
-	client := &plainTextReplayClient{live: live, recorded: &bundle.Response, tools: bundle.Request.Tools}
-	runner, err := NewRunner(client, Config{MaxSteps: 4}, NewToolRegistry(&recordingSearchTool{output: "回放不执行搜索"}))
-	if err != nil {
-		t.Fatal(err)
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 150*time.Second)
-	defer cancel()
-	_, err = runner.Run(ctx, Request{Messages: bundle.Request.Messages[1:]})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if client.resumed == nil || len(client.resumed.ToolCalls) == 0 {
-		t.Fatalf("model did not resume tool calling: %+v", client.resumed)
-	}
-	for _, call := range client.resumed.ToolCalls {
-		t.Logf("model=%s resumed tool=%s", client.resumed.Model, call.Name)
-	}
-}
-
-type plainTextReplayClient struct {
-	live     LLMClient
-	recorded *llm.GenerateResponse
-	resumed  *llm.GenerateResponse
-	tools    []llm.ToolDefinition
-	calls    int
-}
-
-func (c *plainTextReplayClient) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	c.calls++
-	if c.calls == 1 {
-		return c.recorded, nil
-	}
-	if c.calls == 2 {
-		req.Tools = c.tools
-		resp, err := c.live.Generate(ctx, req)
-		c.resumed = resp
-		// 只验证真实续跑决策，随后用固定收尾终止隔离回放，不执行返回的工具。
-		if err != nil {
-			return nil, err
-		}
-		return &llm.GenerateResponse{Text: `{"action":"final","content":"回放结束"}`}, nil
-	}
-	return &llm.GenerateResponse{Text: `{"action":"final","content":"回放结束"}`}, nil
 }
 
 func TestPlainTextNeedsRepairOnlyForBareActions(t *testing.T) {

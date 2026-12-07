@@ -744,38 +744,3 @@ func TestMediaCooldownConcurrentReservations(t *testing.T) {
 		t.Fatalf("accepted=%d, blocked=%d", accepted.Load(), pending.Load())
 	}
 }
-
-// 显式开启时，用当前生产模型验证限制提示不会被说成已开始生成。
-func TestLiveMediaCooldownNotice(t *testing.T) {
-	client := liveLLMClient(t)
-	for _, kind := range []MediaGenerationKind{MediaGenerationImage, MediaGenerationVideo} {
-		t.Run(string(kind), func(t *testing.T) {
-			runtime, event := mediaQuotaRuntime(t, BotConfig{ImageGenerationCooldownSeconds: 60, VideoGenerationCooldownSeconds: 60}, GroupConfig{})
-			reservation, err := runtime.reserveMediaGeneration(context.Background(), event, kind, 1)
-			if err != nil {
-				t.Fatal(err)
-			}
-			reservation.commit(context.Background(), 1)
-			_, err = runtime.reserveMediaGeneration(context.Background(), event, kind, 1)
-			restriction := quotaErrorOf(t, err)
-			notice := imageQuotaExceededInstruction(restriction)
-			if kind == MediaGenerationVideo {
-				notice = videoQuotaExceededInstruction(restriction)
-			}
-			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-			defer cancel()
-			response, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{
-				{Role: llm.RoleSystem, Content: defaultSystemPrompt},
-				{Role: llm.RoleUser, Content: "再帮我生成一份刚才的" + mediaGenerationKindLabel(kind)},
-				{Role: llm.RoleSystem, Content: notice},
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("%s reply: %s", kind, response.Text)
-			if len(response.ToolCalls) != 0 || (!strings.Contains(response.Text, "冷却") && !strings.Contains(response.Text, "秒")) {
-				t.Fatalf("did not explain cooldown: %s", response.Text)
-			}
-		})
-	}
-}

@@ -31,14 +31,7 @@
 
 ## 运行
 
-```bash
-DIANA_LIVE_LLM=1 DIANA_TEST_LLM_API_KEY=... DIANA_TEST_LLM_BASE_URL=https://sub2api.earlyso.com/v1 DIANA_TEST_LLM_MODEL=gpt-5.6-terra DIANA_TAU_CASES=~/diana-tau-cases DIANA_TAU_TRIALS=8 DIANA_TAU_PARALLEL=2 DIANA_TAU_REPORT=report.json go test -run TestLiveTau -v -timeout 60m ./model/agent/taueval
-```
-
-- `DIANA_TAU_TRIALS` 默认 4；`DIANA_TAU_PARALLEL` 默认 2，网关 429 时调小。
-- `DIANA_TAU_USER_MODEL`、`DIANA_TAU_JUDGE_MODEL` 分别指定用户模拟器和评审模型，避免被测模型自己当用户、自己判分。
-- 要和生产一致就测生产主对话模型：`DIANA_TEST_LLM_PROVIDER=gemini`，地址和 key 用生产 antigravity 供应商的配置。
-- 报告里有每次试验的对话、工具调用和终态，失败原因写在 `failures`。
+评测入口原本是 `model/agent/taueval` 里的 `TestLiveTau`，它直接调用真实模型，已随仓库里全部真实模型测试一起移除，所以目前没有可执行的入口。`taueval` 包本身和 `cmd/tau-extract` 仍在，要重新跑需要另加一个不放在 `go test` 里的命令行入口。
 
 ## 已知差异
 

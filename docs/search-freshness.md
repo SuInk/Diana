@@ -23,9 +23,9 @@
 
 人员画像在结构化记忆与兜底记忆中都带有明确的主体边界，避免把提问者的账号挪给相关情景里的其他人。搜索和网页读取后的阶段提示还会提醒：未读取的候选不能支持全局“最新”，标题不能支持故障根因和实现细节，其他机器人的答复不能补证。
 
-`TestLiveLatestCommitReplay` 用当前配置模型与确定性页面夹具覆盖“另一个仓库有更新提交”和“另一个仓库无法读取”两种情况。允许主页或仓库列表 API 发现候选、网页或 commits API 核实记录；Events 夹具只返回旧活动，不强制唯一工具路线。工具轨迹检查候选发现与两个候选列表的访问，答复检查更新提交、未读内容与账号混淆，再用模型评估及人工复核结论范围和证据支持。可用 `DIANA_TEST_RESEARCH_HISTORY` 提供 JSON 消息数组以重放生产对话；保留 user/assistant 正文，将旧画像分隔更新为当前格式，重新生成系统提示，不执行生产工具调用。页面内容是测试资料，不是真实 GitHub 记录；回放没有消息发送工具。与其他实时测试一样，通过 `scripts/test-serial.sh ./model/assistant -run '^TestLiveLatestCommitReplay$' -count=1 -v` 排队运行。
+`TestLiveLatestCommitReplay` 用当前配置模型与确定性页面夹具覆盖“另一个仓库有更新提交”和“另一个仓库无法读取”两种情况。允许主页或仓库列表 API 发现候选、网页或 commits API 核实记录；Events 夹具只返回旧活动，不强制唯一工具路线。工具轨迹检查候选发现与两个候选列表的访问，答复检查更新提交、未读内容与账号混淆，再用模型评估及人工复核结论范围和证据支持。可用 `DIANA_TEST_RESEARCH_HISTORY` 提供 JSON 消息数组以重放生产对话；保留 user/assistant 正文，将旧画像分隔更新为当前格式，重新生成系统提示，不执行生产工具调用。页面内容是测试资料，不是真实 GitHub 记录；回放没有消息发送工具。该测试已从仓库移除。
 
-`TestLiveResearchReplay` 使用实际配置的模型、人设、原生工具循环和确定性来源夹具，覆盖短问、错误肯定、错误否定、截断原文与无结果。`TestLiveOnlineResearchReplay` 使用相同配置与真实搜索/浏览器插件，隔离消息发送。两者默认跳过，需要 `DIANA_LIVE_LLM=1` 和私有的 `DIANA_TEST_LLM_CONFIG`、`DIANA_TEST_BOT_CONFIG` 文件；在线回放还需 `DIANA_LIVE_RESEARCH=1` 与 `DIANA_TEST_PLUGIN_SETTINGS`。夹具不是现实发布记录；模型评估只依据本轮实际读取的正文，结果须结合工具轨迹和答复人工复核，不能视为所有后续答复的保证。
+`TestLiveResearchReplay` 使用实际配置的模型、人设、原生工具循环和确定性来源夹具，覆盖短问、错误肯定、错误否定、截断原文与无结果。`TestLiveOnlineResearchReplay` 使用相同配置与真实搜索/浏览器插件，隔离消息发送。两者已从仓库移除，仓库里的测试不再调用真实模型。夹具不是现实发布记录；模型评估只依据本轮实际读取的正文，结果须结合工具轨迹和答复人工复核，不能视为所有后续答复的保证。
 
 ## 2026-11-02 GitHub 最新提交回放（未通过）
 
@@ -38,7 +38,7 @@
 ## 2026-11-02 并行搜索验证
 
 - `TestWebSearchTenQueriesRunBothLanesWithTenConcurrentJobs` 使用同步屏障确认确实同时进入 10 个搜索任务，而非仅放宽输入数量；10 个查询的两条引擎通道共执行 20 次，没有因默认预算不足跳过后续查询，第 11 个查询按上限截断。`model/agent` 普通测试与 race 测试通过。
-- `TestLiveIndependentSearchUsesBatch` 使用 miku 当前主回复模型 `devin/swe-2` 与生产人设，在干净上下文里提出 Go、Rust、Python 稳定版对比问题，不在用户问题中要求并行。最终版本连续两次回放均主动生成多查询批次，并读取三个来源、覆盖三项结果。
+- 当时的 `TestLiveIndependentSearchUsesBatch`（已移除）使用 miku 当前主回复模型 `devin/swe-2` 与生产人设，在干净上下文里提出 Go、Rust、Python 稳定版对比问题，不在用户问题中要求并行。最终版本连续两次回放均主动生成多查询批次，并读取三个来源、覆盖三项结果。
 - 该回放使用确定性搜索/页面夹具，不访问真实发布页，也不发送群消息；只验证批量检索意愿和来源结果覆盖，不代表回答中额外技术解释都已核实，更不代表前述 GitHub 最新提交回放已经通过。工具说明提示独立查询批量执行、依赖查询分轮，不要求凑满 10 个。
 
 ## 2026-10-06 当前模型回放

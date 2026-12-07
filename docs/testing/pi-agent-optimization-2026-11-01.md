@@ -51,8 +51,8 @@
 模型生成的工具调用仅记录，不执行、不向真实群发消息。
 
 私有样本 JSON 包含 `request`（`llm.GenerateRequest`）与 `environment`（对应 system 正文）。
-提供 `DIANA_LIVE_LLM=1`、`DIANA_TEST_LLM_CONFIG_JSON`、`DIANA_PI_REPLAY_SAMPLE` 和
-`DIANA_PI_REPLAY_RESULTS`，通过 `scripts/test-serial.sh` 执行；不得将密钥写入仓库。
+本文用到的真实模型回放测试（`TestLivePiParallelReplay`、`TestLiveCodeModeReplay` 等）已从仓库移除，
+仓库里的测试不再调用真实模型；下文数据是当时的记录，不能再用仓库里的测试直接复现。
 
 这是生产首轮加受控追问的小样本对照，不是线上灰度，也不是六条独立生产会话。
 首轮可能因供应商缓存驻留、账户路由而冷热不同；续接轮应单独汇总，命中率按 token 加权计算。
@@ -171,11 +171,7 @@ Go 程序内嵌宿主 JS、WASM 与许可证；复用机器上的 Node >=22.19�
 工具数据又导致重复读取。当前不得宣称 Code Mode 已实现速度或 token 优化。
 后续需要补齐同轮有界数据复用及对应测试，再重新回放；不能只挑选较快但错误的样本。
 
-复现环境变量：`DIANA_LIVE_LLM=1`、私有 `DIANA_TEST_LLM_CONFIG_JSON`、
-`DIANA_CODEMODE_REPLAY=1`、`DIANA_CODEMODE_ARM=ordinary|codemode`，以及
-`DIANA_CODEMODE_RESULTS` 输出路径。明确要求脚本的组额外设置
-`DIANA_CODEMODE_REQUIRE_SCRIPT=1`。经 `scripts/test-serial.sh ./model/agent
--run '^TestLiveCodeModeReplay$' -count=1 -v` 执行。两组任务相同，但脚本组多了编排要求，
+两组任务相同，但脚本组多了编排要求，
 因此这是能力与质量对照，不是严格随机、等提示词的线上 A/B；最终答案检查也是测试护栏，
 不是当前生产环境已具备的通用正确性保证。
 
@@ -204,7 +200,7 @@ Go 程序内嵌宿主 JS、WASM 与许可证；复用机器上的 Node >=22.19�
 ### 2026-11-02：自动复用的固定脚本对照
 
 为隔离模型随机选路，固定回放上一节真实模型产生的两段脚本（不是新编的理想脚本），
-脚本见 `pi-codemode-recorded-scripts.json`。两组都实际运行 Node/QuickJS 和浏览器，
+脚本当时录在 `pi-codemode-recorded-scripts.json`（已移除）。两组都实际运行 Node/QuickJS 和浏览器，
 之后各调用一次当前生产模型 `gpt-5.6-terra` 生成最终答案。记录中的两个脚本响应不计作
 真实模型请求。基线只增加 `fresh:true` 禁用结果复用；另一组允许自动复用。
 
@@ -230,11 +226,7 @@ Go 程序内嵌宿主 JS、WASM 与许可证；复用机器上的 Node >=22.19�
 `cache_hits`，保留原抓取时间；`fresh:true` 强制重读，结束请求后全部清空。
 写操作、网页搜索和其他工具不套这层缓存。手动 `store/load` 与自动网页缓存分别限额。
 
-复现固定脚本对照：沿用前述私有 provider 环境变量，设置 `DIANA_CODEMODE_ARM=codemode`、
-`DIANA_CODEMODE_REQUIRE_SCRIPT=1`、
-`DIANA_CODEMODE_TRACE=docs/testing/pi-codemode-recorded-scripts.json`，分别用
-`DIANA_CODEMODE_FRESH=1` 和 `0` 通过串行测试脚本执行 `TestLiveCodeModeReplay`。
-普通的自主规划回放不设置 TRACE，不能把固定脚本对照描述成自主规划成功率测试。
+录制脚本已随回放测试一起移除。普通的自主规划回放不用录制脚本，不能把固定脚本对照描述成自主规划成功率测试。
 
 ## 最终本地验证与使用边界
 

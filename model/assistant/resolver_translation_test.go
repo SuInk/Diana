@@ -99,22 +99,6 @@ func TestResolverTranslationSkipsChineseSource(t *testing.T) {
 	}
 }
 
-// Opt-in replay against the configured current model; never sends a chat message.
-func TestLiveResolverTranslation(t *testing.T) {
-	client := liveLLMClient(t)
-	runtime := rssMediaRuntime(t, NewRSSWatchPlugin(nil), client)
-	response := &PluginResponse{Reply: "The release fixes an image cache bug. Photos now survive a JSON round trip; notification filtering remains unchanged. https://example.com/release", ImageURLs: []string{"https://example.com/photo.jpg"}}
-	req := PluginRequest{Settings: SettingValues{resolverSettingTranslate: true}, TranslateResolver: runtime.translateResolverText}
-	NewResolverPlugin(nil).translateResponse(context.Background(), req, response)
-	if !strings.Contains(response.Reply, "中文译文") {
-		t.Fatal("current-model replay fell back instead of producing a translation")
-	}
-	if !strings.Contains(response.Reply, "缓存") || !strings.Contains(response.Reply, "JSON") {
-		t.Fatalf("translation lost key facts: %s", response.Reply)
-	}
-	t.Log(response.Reply)
-}
-
 func TestResolverHandleTranslatesForwardAndDirect(t *testing.T) {
 	for _, forward := range []bool{false, true} {
 		plugin := NewResolverPlugin(nil)

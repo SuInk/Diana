@@ -6,10 +6,8 @@ package assistant
 import (
 	"context"
 	"errors"
-	"github.com/SuInk/diana/model/llm"
 	"os"
 	"path/filepath"
-	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -606,51 +604,6 @@ func TestRetrySleepDoesNotHoldGroupSendLock(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
-}
-
-// 只向当前模型请求生成；平台发送由本地故障通道接管，不向真实群发测试消息。
-func TestLiveProductionGroupDeliveryFailureReplay(t *testing.T) {
-	client := liveLLMClient(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	resp, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{
-		{Role: "system", Content: "你是群聊机器人嘉然，用一句简短中文回复，不使用工具。"},
-		{Role: "user", Content: "嘉然活了"},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp == nil || strings.TrimSpace(resp.Text) == "" {
-		t.Fatal("model returned empty reply")
-	}
-	channel := newScriptedBackoffChannel("51001")
-	channel.attemptErrors = []error{errors.New("failed to resolve UID for UIN 41001")}
-	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
-	logs := &captureAppLogs{}
-	runtime.SetAppLogWriter(logs)
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "51001", UserID: "replay", MessageID: "replay-uid"}
-	if err := runtime.send(ctx, event, resp.Text); !isPermanentSendRejection(err) {
-		t.Fatalf("UID failure not terminal: %v", err)
-	}
-	channel.mu.Lock()
-	channel.alwaysFail[event.GroupID] = true
-	channel.mu.Unlock()
-	if err := runtime.send(ctx, event, resp.Text); !errors.Is(err, errOutboundDeliveryDropped) {
-		t.Fatalf("retry failure not terminal: %v", err)
-	}
-	channel.mu.Lock()
-	channel.alwaysFail[event.GroupID] = false
-	channel.mu.Unlock()
-	if err := runtime.send(ctx, event, resp.Text); err != nil {
-		t.Fatal(err)
-	}
-	if got := len(channel.attemptTexts(event.GroupID)); got != 5 {
-		t.Fatalf("attempts=%d, expected 1+3+1", got)
-	}
-	if !hasAppLogAction(logs.entriesSnapshot(), "outbound_delivery_dropped") {
-		t.Fatal("final failure missing from app log")
-	}
-	t.Logf("model=%s: production UID failure stopped after 1 attempt; transient failure stopped after 3; next same-group message sent; app log persisted", resp.Model)
 }
 
 func TestMixedPayloadAndTransportFailuresShareThreeAttemptBudget(t *testing.T) {

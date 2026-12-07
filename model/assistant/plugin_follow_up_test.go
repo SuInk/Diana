@@ -576,50 +576,6 @@ func TestFollowUpTrimsHistoryAndSkipsCrossGroupSearch(t *testing.T) {
 	}
 }
 
-func TestLiveFollowUpStaysOnDeliveredContent(t *testing.T) {
-	client := liveLLMClient(t)
-	for _, tc := range []struct {
-		name, history, notice, reference, want string
-		stale                                  []string
-	}{
-		{"link", "今晚吃火锅还是烧烤？还有之前那个路由器断网的问题，你还没回答。", "[链接解析] 月球摄影：晨昏线附近的环形山阴影清晰可见。", "", "月球|环形山|晨昏线", []string{"火锅", "烧烤", "路由器"}},
-		{"github", "[GitHub] acme/old-ui：新增深色主题。\n这个深色主题你觉得怎么样？", "[GitHub] acme/downloader：下载完成后新增 SHA-256 校验，不匹配时拒绝安装。", "本轮 diff：校验失败时返回错误，不进入安装步骤。", "校验|SHA-256|损坏|篡改|安装|下载", []string{"深色", "主题", "old-ui"}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-			defer cancel()
-			kind, id := followUpKindPlugin, resolverPluginID
-			if tc.name == "github" {
-				kind, id = followUpKindRepositoryWatch, repositoryWatchPluginID
-			}
-			manager := enableResolverForTest(NewDefaultPluginManager())
-			if _, err := manager.UpdateSettings(id, map[string]any{pluginSettingFollowUpPrompt: promptFollowUp}); err != nil {
-				t.Fatal(err)
-			}
-			r := NewRuntime(BotConfig{BotAccount: "42", SystemPrompt: "你是群聊助手，用中文自然回复。", PromptOverrides: PromptOverrides{
-				promptFollowUpSpec.Key: "请回答历史中尚未解答的问题。",
-			}}, &recordingChannel{}, manager, nil, nil, nil, func() (LLMProvider, error) { return client, nil })
-			event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", replyHistoryLoaded: true,
-				replyHistory: []MessageEvent{{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", RawMessage: tc.history}},
-			}
-			reply := r.followUpCommentWithReference(ctx, kind, event, tc.notice, tc.reference)
-			t.Logf("follow-up: %s", reply)
-			onTopic := false
-			for _, keyword := range strings.Split(tc.want, "|") {
-				onTopic = onTopic || strings.Contains(reply, keyword)
-			}
-			if !onTopic {
-				t.Errorf("follow-up missed current topic %q", tc.want)
-			}
-			for _, stale := range tc.stale {
-				if strings.Contains(reply, stale) {
-					t.Errorf("follow-up returned to stale topic %q", stale)
-				}
-			}
-		})
-	}
-}
-
 type stubHeyboxResolverPlugin struct {
 	title  string
 	author string

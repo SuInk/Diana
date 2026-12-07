@@ -10,8 +10,6 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func repeatEvent(id, user, text string) MessageEvent {
@@ -287,64 +285,6 @@ func TestRuntimeRandomRepeaterDisabledClearsChain(t *testing.T) {
 	if r.repeater.takeReply(e, RandomRepeatConfig{Probability: 100}).text != "" {
 		t.Fatal("disabled interval kept old chain")
 	}
-}
-
-type repeaterLiveProvider struct {
-	client llm.LLMClient
-	calls  atomic.Int32
-}
-
-func (p *repeaterLiveProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	p.calls.Add(1)
-	return p.client.Generate(ctx, req)
-}
-
-// Uses the current production model configuration, with all delivery captured locally.
-// Replay the requested chain, then check a direct question still reaches the model.
-func TestLiveRandomRepeaterReplay(t *testing.T) {
-	client := liveLLMClient(t)
-	provider := &repeaterLiveProvider{client: client}
-	manager := NewPluginManager()
-	channel := &recordingChannel{}
-	r := NewRuntime(BotConfig{RandomRepeat: &RandomRepeatConfig{Enabled: true, Threshold: 2, Probability: 100, CooldownSeconds: -1}, ID: "qq", BotAccount: "42", GroupTriggers: []string{"Diana"}}, channel, manager, nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-	now := time.Now()
-	r.repeater.now = func() time.Time { return now }
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-	for i, user := range []string{"a", "b", "c"} {
-		before := provider.calls.Load()
-		if err := r.HandleEvent(ctx, repeatEvent(fmt.Sprint(i), user, "安排")); err != nil {
-			t.Fatal(err)
-		}
-		if i == 1 && provider.calls.Load() != before {
-			t.Fatal("matching repeat called the model")
-		}
-	}
-	if got := channel.sentSnapshot(); len(got) != 1 || got[0].Text != "安排" {
-		t.Fatalf("repeat replay: %#v", got)
-	}
-	now = now.Add(time.Hour)
-	beforeLate := provider.calls.Load()
-	if err := r.HandleEvent(ctx, repeatEvent("late", "d", "安排")); err != nil {
-		t.Fatal(err)
-	}
-	if len(channel.sentSnapshot()) != 1 || provider.calls.Load() != beforeLate {
-		t.Fatal("same chain triggered again after cooldown")
-	}
-	beforeDirect := provider.calls.Load()
-	e := repeatEvent("direct", "a", "Diana，2 加 2 等于多少？只回答数字。")
-	e.ToMe = true
-	prepared, text, handled, outcome := r.prepareMessageEvent(ctx, e)
-	if !handled {
-		t.Fatal("direct question swallowed", outcome)
-	}
-	if _, err := r.replyAndRecord(ctx, prepared, text, outcome); err != nil {
-		t.Fatal(err)
-	}
-	if provider.calls.Load() <= beforeDirect || len(channel.sentSnapshot()) < 2 {
-		t.Fatal("direct answer missing")
-	}
-	t.Logf("matching repeat: one literal reply, zero model calls; direct question: %d model calls", provider.calls.Load()-beforeDirect)
 }
 
 func TestRuntimeRandomRepeaterGroupOverridesAndAdmission(t *testing.T) {

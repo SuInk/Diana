@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"github.com/SuInk/diana/model/llm"
 	"image"
 	"image/color"
 	"image/png"
@@ -18,6 +17,8 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 type rssMediaProbe struct {
@@ -143,47 +144,6 @@ func TestRSSMediaVideoFramesAndSilentAudio(t *testing.T) {
 		if !strings.HasPrefix(frame, "data:image/") {
 			t.Fatal("frame not materialized")
 		}
-	}
-}
-func TestLiveRSSMediaVisualJudgment(t *testing.T) {
-	client := liveLLMClient(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	for _, mode := range []string{"images", "images_negative", "video"} {
-		t.Run(mode, func(t *testing.T) {
-			body, mime := rssAnalysisPNG(t), "image/png"
-			mediaMode := mode
-			if mode == "images_negative" {
-				body = rssAnalysisPNG(t, color.RGBA{0, 0, 255, 255})
-				mediaMode = "images"
-			}
-			entry := rssWatchItem{ID: "1", Content: "测试素材", Link: "https://example.com/sample", Images: []string{"https://pbs.twimg.com/media/sample.png"}}
-			rule := "仅当图片主色为红色时通知，回复说明看到的颜色并附链接。"
-			if mode == "video" {
-				var err error
-				body, err = os.ReadFile(createTimelineVideo(t))
-				if err != nil {
-					t.Fatal(err)
-				}
-				mime = "video/mp4"
-				entry.Images = nil
-				entry.Videos = []rssWatchVideo{{URL: "https://video.twimg.com/sample.mp4"}}
-				rule = "仅当视频中先出现红色画面，随后出现蓝色画面时通知，回复说明顺序并附链接。"
-			}
-			p := NewRSSWatchPlugin(rssMediaClient(body, mime))
-			r := rssMediaRuntime(t, p, client)
-			item := Reminder{FeedRuleMode: "llm", FeedJudgePrompt: rule, FeedMediaMode: mediaMode}
-			change := rssWatchChange{Items: []rssWatchItem{entry}}
-			enriched, err := r.prepareRSSMedia(ctx, item, change, p, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			decision, err := r.judgeRSSWatch(ctx, item, enriched)
-			if err != nil || decision.Notify != (mode != "images_negative") {
-				t.Fatalf("decision=%+v err=%v analysis=%s", decision, err, enriched.Items[0].Content)
-			}
-			t.Logf("mode=%s notify=%v reply=%s", mode, decision.Notify, decision.Reply)
-		})
 	}
 }
 

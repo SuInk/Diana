@@ -42,14 +42,7 @@
 
 自动测试覆盖零调用草稿的拒绝、保留已完成操作、重试上限、强制收尾和终结工具、回调错误、并行拦截、原生工具失败标记，以及指定群的权限与私聊旧回复隔离。
 
-`TestLiveHistoryScopeReplay` 使用当前部署模型和人设配置、隔离的历史夹具，重现“私聊里有旧统计、目标群有本人原话”的场景。它不加载发送工具、不写生产库；其中的任务专用收尾检查只要求本轮读取指定原始记录，不是通用事实核验器。通过私有配置文件启用：
-
-```sh
-DIANA_LIVE_LLM=1 \
-DIANA_TEST_LLM_CONFIG=/private/path/provider.json \
-DIANA_TEST_BOT_CONFIG=/private/path/bot.json \
-go test ./model/assistant -run '^TestLiveHistoryScopeReplay$' -count=1 -v
-```
+当时的 `TestLiveHistoryScopeReplay` 使用当前部署模型和人设配置、隔离的历史夹具，重现“私聊里有旧统计、目标群有本人原话”的场景。它不加载发送工具、不写生产库；其中的任务专用收尾检查只要求本轮读取指定原始记录，不是通用事实核验器。该测试已从仓库移除，仓库里的测试不再调用真实模型。
 
 模型回放需要结合日志人工核对：读到证据不代表模型对检索完整性或人物身份的解释一定正确。Pi 本身也不提供普遍的防幻觉保证。
 

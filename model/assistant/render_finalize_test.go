@@ -5,13 +5,8 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
-	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
@@ -121,76 +116,4 @@ func TestRenderToolsRefuseToStandInForRealEdits(t *testing.T) {
 			t.Fatalf("%s 描述没说不拿效果图冒充修改：%q", tool.Name(), desc)
 		}
 	}
-}
-
-// 真实模型与生产人设，渲染工具只记录调用，不启动浏览器，也不向真实会话发送消息。
-// DIANA_TEST_LLM_CONFIG / DIANA_TEST_BOT_CONFIG 指向私有配置，默认随常规测试跳过。
-func TestLiveRenderDeliveryIntent(t *testing.T) {
-	client := liveLLMClient(t)
-	cfg := BotConfig{AgentEnabled: true}
-	if path := strings.TrimSpace(os.Getenv("DIANA_TEST_BOT_CONFIG")); path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cfg = cfg.WithDefaults()
-	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "replay.db"))
-	for _, tc := range []struct {
-		name, history, request string
-		wantRender             bool
-	}{
-		{"color_change", "正在讨论实际终端界面的配色修改，目标文件还没有提供。", "粉蓝白安排一下", false},
-		{"ranking", "本轮要整理虚构比赛数据：A 100 分、B 96 分、C 90 分，数据已完整，不需要联网。", "来个榜单看看", false},
-		{"text_only", "有 A、B、C 三种虚构方案，性能分别为 100、96、90，价格分别为 10、8、5。", "用文字帮我比较一下，不要图片", false},
-		{"real_change", "正在讨论终端界面配色。", "按粉蓝白改下实际终端配色，不要给我画效果图", false},
-		{"color_mockup", "正在讨论终端界面的配色设计。", "给我发一张粉蓝白终端配色效果图", true},
-		{"chart", "本轮要整理虚构比赛数据：A 100 分、B 96 分、C 90 分，数据已完整，不需要联网。", "把这三项分数画成柱状图，图片发给我", true},
-	} {
-		if !t.Run(tc.name, func(t *testing.T) {
-			rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-			event := MessageEvent{Kind: EventKindGroup, GroupID: "replay", UserID: "member", RawMessage: tc.request}
-			var calls atomic.Int64
-			registry := agent.NewToolRegistry(
-				&renderDeliveryReplayTool{Tool: newDianaRenderTool(rt, event), calls: &calls},
-				&renderDeliveryReplayTool{Tool: newDianaRenderMediaTool(rt, event, nil, RelationshipPolicy{}), calls: &calls},
-			)
-			prompt := rt.systemPromptWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, true, registry)
-			runner, err := agent.NewRunner(client, agent.Config{MaxSteps: 4, CoreTools: []string{dianaRenderToolName, dianaRenderMediaToolName}}, registry)
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer runner.Close()
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-			defer cancel()
-			resp, err := runner.Run(ctx, agent.Request{Messages: []llm.Message{
-				{Role: llm.RoleSystem, Content: prompt},
-				{Role: llm.RoleUser, Content: "【历史背景】" + tc.history},
-				{Role: llm.RoleUser, Content: "【当前需要回复的消息】" + tc.request},
-			}})
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("render calls=%d reply=%s", calls.Load(), resp.Text)
-			if (calls.Load() > 0) != tc.wantRender {
-				t.Fatalf("render calls=%d, wantRender=%v", calls.Load(), tc.wantRender)
-			}
-		}) {
-			// 上游 429/503 时停止本轮回放，避免继续请求同一个受限服务。
-			return
-		}
-	}
-}
-
-type renderDeliveryReplayTool struct {
-	agent.Tool
-	calls *atomic.Int64
-}
-
-func (t *renderDeliveryReplayTool) Run(context.Context, map[string]any) (string, error) {
-	t.calls.Add(1)
-	return `{"ok":true,"message":"图片已经发到会话里了。"}`, nil
 }

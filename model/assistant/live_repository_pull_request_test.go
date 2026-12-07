@@ -4,17 +4,12 @@
 package assistant
 
 import (
-	"context"
-	"encoding/json"
 	"net/http"
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 // 真实 GitHub 测试默认跳过：DIANA_LIVE_GITHUB=1 且本机 gh 已登录。只读公开仓库、只生成草稿，
@@ -93,125 +88,5 @@ func TestLiveRepositoryPullRequestReadsRealGitHub(t *testing.T) {
 	issue := runRepositoryPublishToolOnce(t, tool, map[string]any{"operation": "review", "repository": repository, "number": number, "body": "live test draft"})
 	if issue.Outcome != "draft_pending" {
 		t.Fatalf("review 应只生成草稿：%#v", issue)
-	}
-}
-
-type liveToolCallProbe struct {
-	llm.LLMClient
-	mu    sync.Mutex
-	calls []llm.ToolCall
-}
-
-func (p *liveToolCallProbe) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	resp, err := p.LLMClient.Generate(ctx, req)
-	if err == nil && resp != nil {
-		p.mu.Lock()
-		p.calls = append(p.calls, resp.ToolCalls...)
-		p.mu.Unlock()
-	}
-	return resp, err
-}
-
-func (p *liveToolCallProbe) snapshot() []llm.ToolCall {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	return append([]llm.ToolCall(nil), p.calls...)
-}
-
-// 端到端：真实模型收到「review 这个 PR 并把建议评论上去」，要先 get、再 pull_files 读实际改动，
-// 最后落成 review 或 comment 草稿；行内评论必须指向这个 PR 真实改动过的文件。
-func TestLiveAgentReviewsPullRequestThroughTool(t *testing.T) {
-	repository, number := liveGitHubPullRequestTarget(t)
-	client := liveLLMClient(t)
-	withFastSendTiming(t)
-	probe := &liveToolCallProbe{LLMClient: client}
-	channel := &recordingChannel{}
-	plugins := NewDefaultPluginManager()
-	settings := map[string]any{}
-	for key, value := range liveGitHubSettings(repository) {
-		settings[key] = value
-	}
-	if _, err := plugins.UpdateSettings(repositoryPublishPluginID, settings); err != nil {
-		t.Fatal(err)
-	}
-	cfg := BotConfig{GroupTriggers: []string{"Diana"}, BotAccount: "42", OwnerID: "owner", AgentEnabled: true}.WithDefaults()
-	rt := NewRuntime(cfg, channel, plugins, nil, nil, nil, func() (LLMProvider, error) { return probe, nil })
-	text := "Diana 帮我 review 一下 " + repository + " 的 PR" + strconv.Itoa(number) + "，把你的建议评论到 PR 上"
-	event := MessageEvent{
-		Kind: EventKindPrivate, SelfID: "42", UserID: "owner", MessageID: "live-review", Time: time.Now().Unix(),
-		RawMessage: text, Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": text}}},
-	}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-	if err := rt.HandleEvent(ctx, event); err != nil {
-		t.Fatalf("HandleEvent: %v", err)
-	}
-	waitForCondition(t, 9*time.Minute, func() bool { return len(channel.sentSnapshot()) > 0 })
-	time.Sleep(5 * time.Second)
-
-	var operations []string
-	var reviewDraftInput map[string]any
-	var renderedGitHub []string
-	for _, call := range probe.snapshot() {
-		if call.Name != dianaGitHubToolName {
-			if call.Name == "browser_render" {
-				target := configToolString(call.Arguments, "url")
-				t.Logf("browser_render url=%s", target)
-				if strings.Contains(target, "github.com") {
-					renderedGitHub = append(renderedGitHub, target)
-				}
-			}
-			if call.Name != "send" {
-				operations = append(operations, call.Name)
-			}
-			continue
-		}
-		operation := configToolString(call.Arguments, "operation")
-		operations = append(operations, dianaGitHubToolName+":"+operation)
-		if operation == "review" {
-			reviewDraftInput = call.Arguments
-		}
-	}
-	t.Logf("工具调用顺序：%s", strings.Join(operations, " → "))
-	for i, msg := range channel.sentSnapshot() {
-		t.Logf("sent[%d]=%q", i, msg.Text)
-	}
-	indexOf := func(name string) int {
-		for i, operation := range operations {
-			if operation == name {
-				return i
-			}
-		}
-		return -1
-	}
-	filesAt := indexOf(dianaGitHubToolName + ":pull_files")
-	writeAt := indexOf(dianaGitHubToolName + ":review")
-	if writeAt < 0 {
-		writeAt = indexOf(dianaGitHubToolName + ":comment")
-	}
-	if filesAt < 0 {
-		t.Fatal("没有调用 pull_files 读实际改动")
-	}
-	if writeAt < 0 || writeAt < filesAt {
-		t.Fatalf("应在读过 pull_files 之后再落 review/comment 草稿，pull_files=%d write=%d", filesAt, writeAt)
-	}
-	if len(renderedGitHub) > 0 {
-		t.Errorf("有了 PR 工具仍然改用网页渲染去读 GitHub：%v", renderedGitHub)
-	}
-	if reviewDraftInput != nil {
-		tool := newDianaGitHubTool(rt, event, newRepositoryPublishPlugin(&http.Client{Timeout: 60 * time.Second}, "https://api.github.com"), liveGitHubSettings(repository))
-		files := runRepositoryPublishToolOnce(t, tool, map[string]any{"operation": "pull_files", "repository": repository, "number": number})
-		changed := map[string]bool{}
-		for _, file := range files.Files {
-			changed[file.Path] = true
-		}
-		comments, _, _, _ := repositoryPullRequestReviewComments(reviewDraftInput)
-		encoded, _ := json.Marshal(comments)
-		t.Logf("review 行内评论：%s", encoded)
-		for _, comment := range comments {
-			if !changed[comment.Path] {
-				t.Errorf("行内评论指向了 PR 没有改动的文件：%s", comment.Path)
-			}
-		}
 	}
 }

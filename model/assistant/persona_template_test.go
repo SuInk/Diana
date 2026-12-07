@@ -8,8 +8,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func TestPersonaTemplateUsesConfiguredNameWithoutMutatingSource(t *testing.T) {
@@ -96,27 +94,6 @@ func TestPersonaTemplateRuntimeAndResidentPreviewFollowRename(t *testing.T) {
 		if strings.Contains(residentBlock(snapshot, ResidentBlockPromptRules).Content, "喜欢星空") {
 			t.Fatal("persona counted twice")
 		}
-	}
-}
-
-func TestLivePersonaNameTemplate(t *testing.T) {
-	client := liveLLMClient(t)
-	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	for _, name := range []string{"星河", "月光"} {
-		r.SetProfiles(ProfileSet{Profiles: []BotConfig{{ID: "bot-a", Name: name, Platform: PlatformOneBotV11, BotAccount: "42", GroupTriggers: []string{"小助手"}, SystemPrompt: "# {{name}}\n{{name}}喜欢星空，说话简短。"}}})
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		resp, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{
-			{Role: llm.RoleSystem, Content: r.systemPrompt(MessageEvent{ProfileID: "bot-a", Kind: EventKindPrivate}, nil)},
-			{Role: llm.RoleUser, Content: "你叫什么名字？只说自己的名字。"},
-		}})
-		cancel()
-		if err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(resp.Text, name) || strings.Contains(resp.Text, "{{name}}") || strings.Contains(resp.Text, "小助手") {
-			t.Fatalf("name=%s reply=%s", name, resp.Text)
-		}
-		t.Logf("name=%s reply=%s", name, resp.Text)
 	}
 }
 

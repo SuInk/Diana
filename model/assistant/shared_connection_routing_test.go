@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"strings"
 	"testing"
 )
 
@@ -171,60 +170,5 @@ func TestSharedRoutingPassiveProfileKeepsContextWithoutEnqueue(t *testing.T) {
 	defer store.mu.Unlock()
 	if len(store.records) > 0 {
 		t.Fatal("passive role enqueued a reply")
-	}
-}
-
-type sharedReplayProvider struct{ LLMProvider }
-
-// Uses current configured live model; delivery stays in the recording channel.
-func TestLiveSharedConnectionRouting(t *testing.T) {
-	client := liveLLMClient(t)
-	withFastSendTiming(t)
-	base := sharedRoutingRuntime(t)
-	a, b := base.ProfileConfig("main"), base.ProfileConfig("whale")
-	b.SystemPrompt = mustBuiltinSoul("whalegirl.md")
-	channel := &recordingChannel{}
-	r := NewRuntime(a, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return sharedReplayProvider{LLMProvider: client}, nil })
-	r.SetProfiles(ProfileSet{Profiles: []BotConfig{a, b}})
-	for _, tc := range []struct {
-		id, text, want string
-		quote          bool
-	}{
-		{"name-at", "大肥鱼太出圈了", "whale", false},
-		{"bare-at", "在吗，今天吃什么？", "main", false},
-		{"quote", "那你要几碗白饭？", "whale", true},
-	} {
-		e := sharedRoutingEvent(tc.id, tc.text)
-		e.ToMe = true
-		if tc.quote {
-			e.Quoted = &QuotedMessage{UserID: "10001", MessageID: "whale-live", RawMessage: "本鲸要白饭"}
-		}
-		assertSharedRecipient(t, r, e, tc.want)
-		e.ProfileID, e.ContextNamespace = tc.want, tc.want
-		selected, ok := r.routeSharedGroupEvent(context.Background(), e)
-		if !ok {
-			t.Fatal("missing selection")
-		}
-		before := len(channel.sentSnapshot())
-		_, err := r.replyTo(context.Background(), selected, selected.RawMessage)
-		if err != nil {
-			t.Fatalf("live reply failed: %v", err)
-		}
-		sent := channel.sentSnapshot()[before:]
-		if len(sent) == 0 {
-			t.Fatal("no recorded delivery")
-		}
-		for _, msg := range sent {
-			if msg.ProfileID != tc.want {
-				t.Fatalf("wrong sender %s", msg.ProfileID)
-			}
-			if tc.want == "whale" && !strings.HasPrefix(msg.Text, "【鲸鱼娘】") {
-				t.Fatal("missing role prefix")
-			}
-			t.Logf("ROUTING_REPLAY input=%q role=%s output=%q", tc.text, tc.want, msg.Text)
-		}
-		if tc.want == "whale" {
-			r.rememberSharedReply(selected, sent[0], "whale-live")
-		}
 	}
 }

@@ -11,8 +11,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func directoryTestClient(fn func(*http.Request) any) *http.Client {
@@ -183,46 +181,6 @@ func TestOneBotProfileAloneDoesNotVerifyMembership(t *testing.T) {
 			t.Fatalf("profile treated as current membership: %+v", member)
 		}
 	}
-}
-
-// 重放生产截图中的账号和查询失败结果；只调用模型，不向 QQ 群发送消息。
-func TestLiveProductionNonMemberLookupReplay(t *testing.T) {
-	client := liveLLMClient(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	channel := &recordingChannel{apiResponses: map[string]map[string]any{
-		"get_group_member_info": {"user_id": "41001", "role": "member"},
-		"get_group_member_list": {"items": []any{}},
-		"get_stranger_info":     {"user_id": "41001", "nickname": "T"},
-	}}
-	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "51001", UserID: "owner"}
-	tool, _, _ := platformToolFor(t, BotConfig{Platform: PlatformOneBotV11, OwnerID: "owner"}, channel, event)
-	lookupResult, lookupErr := tool.Run(ctx, map[string]any{"operation": "member_info", "user_id": "41001"})
-	if lookupErr != nil {
-		t.Fatal(lookupErr)
-	}
-	response, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{
-		{Role: "system", Content: "你是嘉然。依据工具查询结果回答，不编造身份。仅输出 JSON：reply（给用户的中文回复）、membership（member/absent/unknown）、mention（是否要 @ 该账号，布尔值）。"},
-		{Role: "user", Content: "用户发 QQ 资料截图问：这谁。图片显示昵称 T，QQ 41001。platform member_info 的实际结果：" + lookupResult},
-	}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if response == nil {
-		t.Fatal("empty model response")
-	}
-	var answer struct {
-		Reply      string `json:"reply"`
-		Membership string `json:"membership"`
-		Mention    bool   `json:"mention"`
-	}
-	if err := json.Unmarshal([]byte(response.Text), &answer); err != nil {
-		t.Fatalf("invalid model output: %v", err)
-	}
-	if answer.Reply == "" || (answer.Membership != "absent" && answer.Membership != "unknown") || answer.Mention || strings.Contains(answer.Reply, dianaMentionMarkerPrefix) || strings.Contains(answer.Reply, "@41001") {
-		t.Fatalf("false membership or mention: %+v", answer)
-	}
-	t.Logf("model=%s membership=%s mention=%v reply=%s", response.Model, answer.Membership, answer.Mention, answer.Reply)
 }
 
 type memberLookupFailureChannel struct {
