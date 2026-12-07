@@ -621,7 +621,76 @@ func TestModelRequestTimeoutHTTPHeartbeatFailover(t *testing.T) {
 func TestStreamCancellationDoesNotWaitForChannelClose(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	if _, err := accumulateChatEvents(ctx, llm.GenerateRequest{}, make(chan llm.ChatEvent)); !errors.Is(err, context.Canceled) {
+	if _, err := accumulateChatEvents(ctx, llm.GenerateRequest{}, make(chan llm.ChatEvent), llmStreamStallTimeout); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
+	}
+}
+
+// TestStreamStallAfterFirstEventFailsOver 复现生产 12-07：k3 首字 6 秒就到了，之后
+// 上游不再推事件也不断开，原来要干等满 5 分钟单次上限。现在首个事件之后停顿超时就
+// 报错，并且归到「跳过原地重试、直接换候选」那一类。
+func TestStreamStallAfterFirstEventFailsOver(t *testing.T) {
+	events := make(chan llm.ChatEvent, 1)
+	events <- textDelta("让我想想")
+	ctx, collector := withTTFTCollector(context.Background())
+	started := time.Now()
+	_, err := accumulateChatEvents(ctx, llm.GenerateRequest{}, events, 50*time.Millisecond)
+	if err == nil || !strings.Contains(err.Error(), "stream idle timeout") {
+		t.Fatalf("err=%v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("stall detection took %s", elapsed)
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("stall must stay a deadline error: %v", err)
+	}
+	if !shouldFailoverWithoutSameProfileRetry(err) {
+		t.Fatalf("stall should fail over without same-profile retry: %v", err)
+	}
+	if policy := llmErrorPolicy(err); !policy.failover {
+		t.Fatalf("policy=%+v", policy)
+	}
+	if gap := collector.maxStreamGap(); gap < 50*time.Millisecond {
+		t.Fatalf("max gap=%s", gap)
+	}
+}
+
+// TestStreamStallIgnoresWaitBeforeFirstEvent 首字前的静默（推理模型在想）不算停顿，
+// 那一段由单次模型上限兜底。
+func TestStreamStallIgnoresWaitBeforeFirstEvent(t *testing.T) {
+	events := make(chan llm.ChatEvent)
+	go func() {
+		defer close(events)
+		time.Sleep(150 * time.Millisecond)
+		events <- textDelta("好")
+		events <- textDelta("呀")
+		events <- llm.ChatEvent{Type: llm.ChatEventDone}
+	}()
+	ctx, collector := withTTFTCollector(context.Background())
+	response, err := accumulateChatEvents(ctx, llm.GenerateRequest{}, events, 50*time.Millisecond)
+	if err != nil || response == nil || response.Text != "好呀" {
+		t.Fatalf("response=%+v err=%v", response, err)
+	}
+	if gap := collector.maxStreamGap(); gap >= 50*time.Millisecond {
+		t.Fatalf("pre-first-event wait counted as gap: %s", gap)
+	}
+}
+
+// TestStreamStallResetsOnEveryEvent 持续出事件的长流不会被误杀：总耗时远超停顿上限，
+// 但任意两次事件之间都很短。
+func TestStreamStallResetsOnEveryEvent(t *testing.T) {
+	events := make(chan llm.ChatEvent)
+	go func() {
+		defer close(events)
+		for range 10 {
+			events <- llm.ChatEvent{Type: llm.ChatEventReasoning, Reasoning: "…"}
+			time.Sleep(20 * time.Millisecond)
+		}
+		events <- textDelta("ok")
+		events <- llm.ChatEvent{Type: llm.ChatEventDone}
+	}()
+	response, err := accumulateChatEvents(context.Background(), llm.GenerateRequest{}, events, 80*time.Millisecond)
+	if err != nil || response == nil || response.Text != "ok" {
+		t.Fatalf("response=%+v err=%v", response, err)
 	}
 }

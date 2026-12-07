@@ -131,6 +131,10 @@ func (p *debugTraceLLMProvider) Generate(ctx context.Context, req llm.GenerateRe
 	if ttft > 0 {
 		metadata["ttft_ms"] = ttft.Milliseconds()
 	}
+	// 首个事件之后最长的一次停顿，用来校准 llmStreamStallTimeout。
+	if gap := collector.maxStreamGap(); gap > 0 {
+		metadata["max_stream_gap_ms"] = gap.Milliseconds()
+	}
 	if llmCallPurpose(ctx) == PurposeReply {
 		markReplyStage(ctx, replyStageFirstRequest, startedAt)
 		if ttft > 0 {
