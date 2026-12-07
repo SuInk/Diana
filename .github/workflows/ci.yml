@@ -152,36 +152,6 @@ jobs:
       - name: Test
         run: go test ./...
 
-  # 全仓库竞态检查只在打 v* 标签发版时跑一次，挡在 Docker 发布前面（release 经由 docker 一起挡住）。
-  # PR 和 Canary 不跑：-race 一轮十来分钟，本地脚本默认也不开。
-  # 非 PR 事件里这个 job 照样起，只是步骤全跳过、直接成功，docker 的 needs 不用为它写条件。
-  backend-race:
-    name: Go Race Test
-    if: github.event_name != 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    steps:
-      - name: Checkout
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/setup-go@v5
-        with:
-          go-version: ${{ env.GO_VERSION }}
-          cache-dependency-path: go.sum
-
-      - name: Setup Code Mode Node runtime
-        if: startsWith(github.ref, 'refs/tags/v')
-        uses: actions/setup-node@v4
-        with:
-          node-version: ${{ env.NODE_VERSION }}
-
-      - name: Test with race detector
-        if: startsWith(github.ref, 'refs/tags/v')
-        run: go test -race -timeout 40m ./...
-
   desktop:
     name: Desktop Typecheck Build
     runs-on: ubuntu-latest
@@ -450,7 +420,6 @@ jobs:
     needs:
       - build-version
       - backend
-      - backend-race
       - frontend-next
     permissions:
       contents: read

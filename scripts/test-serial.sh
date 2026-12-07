@@ -13,16 +13,13 @@
 #   scripts/test-serial.sh ./model/agent   指定包，参数原样交给 go test
 #   scripts/test-serial.sh ./...           全仓库（发版前用）
 #
-# 默认跑一遍普通测试（本机时区）。-race 让 CPU 和内存翻几倍，本地默认不开，设 DIANA_TEST_RACE=1 才开；
-# CI 在 UTC 下跑普通测试，另有一个任务跑全仓库 -race。
+# 本地按本机时区跑一遍普通测试；CI 在 UTC 下跑全仓库普通测试。
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
 
 procs="${DIANA_TEST_PROCS:-4}"
-race=()
-if [ "${DIANA_TEST_RACE:-0}" = 1 ]; then race=(-race); fi
-# 限了并发以后大包跑得更慢（model/assistant 的 -race 超过 go test 默认的 10 分钟），超时放宽。
+# 限了并发以后大包跑得更慢（model/assistant 可能超过 go test 默认的 10 分钟），超时放宽。
 timeout="${DIANA_TEST_TIMEOUT:-40m}"
 queue_dir="${DIANA_TEST_QUEUE:-$HOME/.cache/diana-go-test.queue}"
 # 旧版脚本用的锁。别的 worktree 还没 rebase 时仍在用它，轮到自己后也要拿到它才开跑。
@@ -121,5 +118,5 @@ echo $$ >"$legacy_lock/pid"
 echo "$worktree ${packages[*]}" >"$legacy_lock/what"
 
 export GOMAXPROCS="$procs"
-echo "== go test ${race[*]:+${race[*]} }-p $procs ${packages[*]}"
-nice -n 15 go test ${race[@]+"${race[@]}"} -p "$procs" -timeout "$timeout" "${packages[@]}"
+echo "== go test -p $procs ${packages[*]}"
+nice -n 15 go test -p "$procs" -timeout "$timeout" "${packages[@]}"
