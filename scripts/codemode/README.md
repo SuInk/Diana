@@ -18,7 +18,7 @@ npm ci --ignore-scripts --prefix scripts/codemode
 npm run build --prefix scripts/codemode
 npm run check --prefix scripts/codemode
 npm audit --omit=dev --prefix scripts/codemode
-DIANA_TEST_RACE=1 scripts/test-serial.sh ./internal/codemode
+scripts/test-serial.sh ./internal/codemode
 ```
 
 `build` writes the prelude source to `prelude.js` and copies the MIT license

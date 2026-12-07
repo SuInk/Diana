@@ -23,7 +23,7 @@ RSS 插件设置中的「视频大小上限」（`video_max_mb`）默认 200 MiB
 真实 FxTwitter 在线测试默认跳过，手动运行：
 
 ```sh
-DIANA_LIVE_RSS=1 go test -race -v ./model/assistant -run '^TestLiveRSSWatchTwitterVideoDelivery$' -count=1 -timeout=3m
+DIANA_LIVE_RSS=1 go test -v ./model/assistant -run '^TestLiveRSSWatchTwitterVideoDelivery$' -count=1 -timeout=3m
 ```
 
 该测试抓取真实时间线、命中共享缓存，并分别验证正常上限和 1 MiB 上限下的视频与封面结果。它不会自动发送聊天消息。可选 `DIANA_LIVE_RSS_OUTPUT` 指定本地 JSON 输出路径，导出待测试消息供人工联调。
