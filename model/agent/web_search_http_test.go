@@ -11,9 +11,6 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
-	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func TestHTTPSearchGETAndPOSTMapResultsAndRespectLimits(t *testing.T) {
@@ -130,41 +127,4 @@ func TestHTTPSearchProbeReportsStatusWithoutEchoingRemoteBodyOrFollowingRedirect
 	if redirected.Load() != 0 {
 		t.Fatal("custom search followed a redirect")
 	}
-}
-
-// Uses the currently configured production model with an isolated search API.
-// No bot messages are sent and no production provider settings are changed.
-func TestLiveHTTPSearchCustomAdapter(t *testing.T) {
-	client := liveAgentClient(t)
-	const record = "DIANA-HTTP-SEARCH-REPLAY-4827"
-	var calls atomic.Int32
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost || r.Header.Get("X-Replay-Key") != "replay-fixture-key" {
-			t.Error("runtime did not use the configured custom HTTP adapter")
-			w.WriteHeader(http.StatusUnauthorized)
-			return
-		}
-		calls.Add(1)
-		json.NewEncoder(w).Encode(map[string]any{"data": map[string]any{"items": []map[string]string{{"href": "https://example.org/diana-http-search-verification", "name": "Diana HTTP 搜索配置验证记录", "summary": "这是隔离验证夹具，记录编号为 " + record + "。"}}}})
-	}))
-	defer server.Close()
-	search, err := NewWebSearchTool(WebSearchToolOptions{Config: WebSearchConfig{Providers: []WebSearchProviderConfig{{Name: "custom-http", Type: "http", URL: server.URL, ResultsParam: "count", HTTPConfig: &HTTPSearchConfig{AuthType: "header", AuthHeader: "X-Replay-Key", ResultsPath: "data.items", URLPath: "href", TitlePath: "name", SnippetPath: "summary"}}}}, APIKeys: map[string]string{"custom-http": "replay-fixture-key"}, MaxQueries: 1, MaxProviderCalls: 1})
-	if err != nil {
-		t.Fatal(err)
-	}
-	runner, err := NewRunner(client, Config{MaxSteps: 3, ToolTimeoutMS: 30000}, NewToolRegistry(search))
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer runner.Close()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	defer cancel()
-	response, err := runner.Run(ctx, Request{Messages: []llm.Message{{Role: llm.RoleSystem, Content: "你是嘉然。使用 web_search 查询用户要核对的记录，依据返回的摘要回答，简洁中文。"}, {Role: llm.RoleUser, Content: "查一下 Diana HTTP 搜索配置验证记录，把记录编号告诉我。"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if calls.Load() == 0 || !strings.Contains(response.Text, record) || strings.Contains(response.Text, "replay-fixture-key") {
-		t.Fatalf("adapter calls=%d, reply=%s", calls.Load(), response.Text)
-	}
-	t.Logf("model=%s adapter_calls=%d reply=%s", response.Model, calls.Load(), response.Text)
 }

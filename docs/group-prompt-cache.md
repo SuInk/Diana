@@ -168,29 +168,11 @@ API 的 tools 数组排在历史前面（DeepSeek 实测在首条 system 之后�
 
 ## 复现
 
-普通测试不访问收费模型。真实 API 测试需要显式设置环境变量，使用自己的可用端点与模型；不要将密钥写入测试文件或提交日志。
-
-```sh
-export DIANA_LIVE_LLM=1
-export DIANA_TEST_LLM_API_KEY='你的 API key'
-export DIANA_TEST_LLM_BASE_URL='你的 OpenAI 兼容 API 地址'
-export DIANA_TEST_LLM_MODEL='你的模型'
-export DIANA_TEST_LLM_API_STYLE=responses
-export DIANA_CACHE_REPORT=/tmp/diana-cache-results.json
-go test ./model/assistant -run '^TestLiveGroup(PromptCache|ToolSession)$' -v -count=1
-```
-
-上述历史缓存测试读取供应商返回的 `cached_input_tokens`。如果新排列完全没有缓存读入，测试明确失败，不把本地前缀相同比对当作缓存命中。缓存 TTL、账号调度和服务端负载仍可能影响后续复现。
+本文用到的真实模型测试（`TestLiveGroupToolSession`、`TestLiveStableTailCache`、`TestLiveStableTailCacheLongHistory`、`TestLiveGroupPromptTraceReplay` 等）已从仓库移除，仓库里的测试不再调用真实模型。下文数据是当时的实验记录，不能再用仓库里的测试直接复现。
 
 ### 三类动态尾部的合成对照
 
-新增 `TestLiveStableTailCache` 分别对照摘要更新、回复呈现切换（恢复工具契约变化那一组已随契约移到历史前而撤掉）。它先用真实 Runtime helper 和 Agent Runner 捕获请求，再仅移动目标块构造旧位置对照；两臂使用相同的合成历史并等量追加，实验运行、因素与实验臂各自隔离前缀和路由键。不读取生产聊天，不执行真实工具，不向群发送消息。
-
-先配置上面的测试端点、API key 与模型，再显式启用第二个开关：
-
-```bash
-DIANA_LIVE_LLM=1 DIANA_LIVE_STABLE_TAIL_CACHE=1 go test ./model/assistant -run '^TestLiveStableTailCache$' -v -count=1
-```
+当时的 `TestLiveStableTailCache` 分别对照摘要更新、回复呈现切换（恢复工具契约变化那一组已随契约移到历史前而撤掉）。它先用真实 Runtime helper 和 Agent Runner 捕获请求，再仅移动目标块构造旧位置对照；两臂使用相同的合成历史并等量追加，实验运行、因素与实验臂各自隔离前缀和路由键。不读取生产聊天，不执行真实工具，不向群发送消息。
 
 三因素 × 两臂 × 三轮，最多 18 个出网请求，每次输出上限 64 token；不额外预热、不做收费保活，并阻断同一次 Generate 的再次出网和重定向。测试日志输出逐样本 JSON 和按因素、实验臂、冷暖分组的全样本原始 token 总数；`cached=0` 标为 `unknown_or_zero`，不推断缓存未命中，也不从不完整的 usage 推导命中率。这个实验采集数据而不保证供应商缓存必然生效，不使用 `DIANA_CACHE_REPORT` 写报告。
 
@@ -237,10 +219,6 @@ go test ./model/assistant -run '^TestStableTailCache' -count=1
 这 3 对样本未见新臂明显选错工具或产生越权意图，但不支持“回复质量完全无回归”的结论，也未验证真实发送效果。
 
 同一当前模型的 `TestLiveGroupToolSession` 已通过，共 5 次模型调用：首次 `tools_load → tools_execute → agent_finalize`；重建 Runtime/Runner 后 `tools_execute → agent_finalize`，没有再次加载。执行的是无外部副作用的合成工具，并断言恢复契约位于尾部、当前输入仍最后。
-
-回放入口 `TestLiveGroupPromptTraceReplay` 需要 `DIANA_LIVE_LLM=1` 和 `DIANA_LIVE_PROMPT_TRACE_REPLAY=1`，以及 `DIANA_PROMPT_TRACE_REPLAY_IN/OUT` 两个绝对私有文件路径。IN 为 1–3 条原始 trace envelope 的 JSON 数组，OUT 必须不存在且父目录仅所有者可访问；凭据通过 `DIANA_TEST_LLM_PROVIDER/API_KEY/BASE_URL/MODEL` 环境变量提供。每次最多 6 请求，串行间隔 5 秒，无重试；默认输出 512，Gemini 可显式设置 `DIANA_PROMPT_TRACE_REPLAY_MAX_OUTPUT=1024`。必须在独立进程精确使用 `-run '^TestLiveGroupPromptTraceReplay$' -count=1`，不混跑其他测试、benchmark、fuzz 或 `-cpu`，防止进程内 learned context limit 干扰预检；任一请求失败即终止。可显式设置 `DIANA_PROMPT_TRACE_REPLAY_CONTEXT_WINDOW/MAX_CONTEXT`，不能为了通过测试擅自增大生产回放预算。
-
-离线复验使用 `TestGroupPromptTraceReplayOffline`：禁用上述两个 live 开关，设置 `DIANA_PROMPT_TRACE_REPLAY_OFFLINE=1`、IN、provider、model 及与原批次相同的输出/上下文设置。不需要 key、端点或 OUT，不创建 client 或发送 HTTP。
 
 全局状态视图仅完成设计，没有新增运行时功能。
 

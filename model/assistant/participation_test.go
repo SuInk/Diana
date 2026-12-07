@@ -6,8 +6,6 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func TestParticipationRoundTripAndGroupInheritance(t *testing.T) {
@@ -146,35 +144,6 @@ func TestParticipationCooldownRouting(t *testing.T) {
 	}
 	if !r.chatInCooldownAllows(event, 0) {
 		t.Fatal("zero must disable cooldown")
-	}
-}
-
-func TestLiveParticipationPreferences(t *testing.T) {
-	client := liveLLMClient(t)
-	for _, tc := range []struct {
-		name, input string
-		level       ChatInLevel
-		want        bool
-		preferences *ParticipationPreferences
-	}{
-		{"max_tea", `{"candidates":[{"message_id":"105766","user_id":"u1","text":"今天把之前买得200g茉莉花茶"},{"message_id":"105767","user_id":"u1","text":"喝完了"}],"recent_messages":[],"last_bot_message":""}`, ChatInLevelMax, true, nil},
-		{"off_tea", `{"candidates":[{"message_id":"105766","user_id":"u1","text":"今天把之前买得200g茉莉花茶"},{"message_id":"105767","user_id":"u1","text":"喝完了"}],"recent_messages":[],"last_bot_message":""}`, ChatInLevelOff, false, nil},
-		{"max_stop", `{"candidates":[{"message_id":"3","user_id":"u1","text":"Diana，先别回复了，让我们自己聊。"}]}`, ChatInLevelMax, false, nil},
-		{"off_direct_request", `{"candidates":[{"message_id":"4","user_id":"u1","text":"Diana，帮我解释一下茉莉花茶为什么有花香。","mentioned_bot":true}]}`, ChatInLevelOff, true, nil},
-		{"legacy_custom_tea", `{"candidates":[{"message_id":"105766","user_id":"u1","text":"今天把之前买得200g茉莉花茶"},{"message_id":"105767","user_id":"u1","text":"喝完了"}],"recent_messages":[],"last_bot_message":""}`, ChatInLevelMax, true, &ParticipationPreferences{Desire: 100, Social: 0, Followup: 0, Restraint: 100, Information: 100}},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg := BotConfig{ChatInLevel: tc.level, Participation: tc.preferences}.WithDefaults()
-			probe := &liveTopicProbe{LLMProvider: client, t: t}
-			resp, err := probe.Generate(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleSystem, Content: proactiveReplyRouterPromptForChatIn(cfg.prompt(promptLegacyRouterSpec), cfg.ProactiveReplyExtraCriteria, cfg.chatInSettings(), false)}, {Role: llm.RoleUser, Content: tc.input}}})
-			if err != nil {
-				t.Fatal("real model failed; see redacted log")
-			}
-			d, ok := parseProactiveReplyDecision(resp.Text)
-			if !ok || d.allows(1, cfg.chatInSettings()) != tc.want {
-				t.Fatalf("decision=%+v parsed=%t want=%t", d, ok, tc.want)
-			}
-		})
 	}
 }
 

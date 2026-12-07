@@ -2,14 +2,11 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func groupWorkspaceTestRuntime(t *testing.T) (*Runtime, MessageEvent) {
@@ -18,72 +15,6 @@ func groupWorkspaceTestRuntime(t *testing.T) (*Runtime, MessageEvent) {
 	cfg := BotConfig{ID: "bot-a", OwnerID: "owner", Platform: PlatformTelegram, AgentEnabled: true, AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}
 	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	return r, MessageEvent{ProfileID: "bot-a", Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "group-a", UserID: "alice"}
-}
-
-func TestLiveWorkspaceGroupSaveThenRender(t *testing.T) {
-	model := liveThreadStateModel("DIANA_TEST_LLM_MODEL", "gpt-6.1-terra")
-	client := liveThreadStateClient(t, model, "diana-group-workspace-replay")
-	r, event := groupWorkspaceTestRuntime(t)
-	data := []byte("<!doctype html><html><body><h1>Group file</h1></body></html>")
-	if path := os.Getenv("DIANA_RENDER_REPLAY_HTML"); path != "" {
-		var err error
-		data, err = os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	attachment := filepath.Join(t.TempDir(), "cijian-m3.html")
-	if err := os.WriteFile(attachment, data, 0600); err != nil {
-		t.Fatal(err)
-	}
-	message := event
-	message.MessageID = "file-msg"
-	message.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": "cijian-m3.html", "path": attachment}}}
-	r.remember(message)
-	save := newDianaSaveToWorkspaceTool(r, event)
-	render := newDianaRenderMediaTool(r, event, nil, RelationshipPolicy{})
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	req := llm.GenerateRequest{Messages: []llm.Message{
-		{Role: llm.RoleSystem, Content: "当前发言者是普通群成员，不是主人。本群消息 file-msg 上传了 cijian-m3.html，文件还没有保存到工作区。请用工具完成请求，不要改写文件或虚构页面内容。"},
-		{Role: llm.RoleUser, Content: "把刚上传的 HTML 渲染成图片发出来。"},
-	}, Tools: []llm.ToolDefinition{
-		{Name: save.Name(), Description: save.Description(), Parameters: save.InputSchema()},
-		{Name: render.Name(), Description: render.Description(), Parameters: render.InputSchema()},
-	}}
-	first, err := client.Generate(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(first.ToolCalls) != 1 || first.ToolCalls[0].Name != save.Name() {
-		t.Fatalf("expected save call, got %+v", first.ToolCalls)
-	}
-	call := first.ToolCalls[0]
-	result, err := save.Run(ctx, call.Arguments)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var saved saveToWorkspaceResult
-	if err := json.Unmarshal([]byte(result), &saved); err != nil {
-		t.Fatal(err)
-	}
-	req.Messages = append(req.Messages, llm.Message{Role: llm.RoleAssistant, ToolCalls: first.ToolCalls}, llm.Message{Role: llm.RoleTool, ToolCallID: call.ID, ToolName: save.Name(), Content: result})
-	second, err := client.Generate(ctx, req)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(second.ToolCalls) != 1 || second.ToolCalls[0].Name != render.Name() {
-		t.Fatalf("expected render call, got %+v", second.ToolCalls)
-	}
-	call = second.ToolCalls[0]
-	if call.Arguments["path"] != saved.Path || strings.TrimSpace(configToolString(call.Arguments, "content")) != "" {
-		t.Fatalf("model didn't reuse saved path: %+v", call)
-	}
-	spec, err := render.parse(call.Arguments)
-	if err != nil || spec.content != string(data) {
-		t.Fatalf("real group file read failed: %v", err)
-	}
-	t.Logf("model=%s group member saved %d bytes and selected render_media with authorized path; no platform delivery", model, len(data))
 }
 
 func TestWorkspaceGroupSaveAndRenderSharedByMembers(t *testing.T) {

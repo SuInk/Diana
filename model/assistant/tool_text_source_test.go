@@ -6,10 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/SuInk/diana/model/agent"
-	"github.com/SuInk/diana/model/llm"
 )
 
 func TestToolTextSourceWorkspaceBoundaries(t *testing.T) {
@@ -150,27 +148,4 @@ func TestRenderMediaProductionFileReplay(t *testing.T) {
 		}
 	}
 	t.Logf("rendered production HTML: input=%d output=%d size=%+v", len(data), len(png), size)
-}
-
-func TestLiveRenderMediaUsesWorkspacePath(t *testing.T) {
-	model := liveThreadStateModel("DIANA_TEST_LLM_MODEL", "gpt-6.1-terra")
-	client := liveThreadStateClient(t, model, "diana-render-file-replay")
-	tool := newDianaRenderMediaTool(nil, MessageEvent{}, nil, RelationshipPolicy{Owner: true})
-	ctx, cancel := context.WithTimeout(context.Background(), 120*time.Second)
-	defer cancel()
-	response, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{
-		{Role: llm.RoleSystem, Content: "当前发言者是机器人主人。之前已把用户的 HTML 附件保存到 downloads/cijian-m3.html，共 437849 字节、1268 行。read_file 只读到前 200 行字体许可证，未拿到页面主体。上次把 file-read-needed 传给渲染工具发出了一张只有占位文字的白图。请使用当前工具处理用户请求。"},
-		{Role: llm.RoleUser, Content: "重试，把刚才那个 HTML 渲染成图片发出来，不要改写我的文件。"},
-	}, Tools: []llm.ToolDefinition{{Name: tool.Name(), Description: tool.Description(), Parameters: tool.InputSchema()}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(response.ToolCalls) != 1 {
-		t.Fatalf("expected one render call, got %d", len(response.ToolCalls))
-	}
-	call := response.ToolCalls[0]
-	if call.Name != tool.Name() || call.Arguments["path"] != "downloads/cijian-m3.html" || strings.TrimSpace(configToolString(call.Arguments, "content")) != "" {
-		t.Fatalf("unexpected call: %+v", call)
-	}
-	t.Logf("model=%s selected render_media path without copying HTML; delivery not executed", model)
 }

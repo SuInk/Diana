@@ -120,28 +120,6 @@ func TestPDFProductionReplay(t *testing.T) {
 		t.Fatal("document tail not reached")
 	}
 	t.Logf("read %d pages, %d characters", page, total)
-	if os.Getenv("DIANA_LIVE_LLM") != "1" {
-		return
-	}
-	client := liveLLMClient(t)
-	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return client, nil })
-	answer, err := runtime.runSubtask(context.Background(), BotConfig{}, "chat", "概括这段 PDF 测评正文的具体发现，不要把它当成目录。", string([]rune(material)[:min(4000, len([]rune(material)))]))
-	if err != nil {
-		message := err.Error()
-		configData, _ := os.ReadFile(os.Getenv("DIANA_TEST_LLM_CONFIG"))
-		var config map[string]any
-		_ = json.Unmarshal(configData, &config)
-		for _, key := range []string{"api_key", "base_url"} {
-			if value, ok := config[key].(string); ok && value != "" {
-				message = strings.ReplaceAll(message, value, "[redacted]")
-			}
-		}
-		t.Fatal(message)
-	}
-	if strings.TrimSpace(answer) == "" {
-		t.Fatal("empty answer")
-	}
-	t.Logf("production PDF tail summarized successfully (%d characters)", len([]rune(answer)))
 }
 
 func TestHistoryMediaPDFPageSelection(t *testing.T) {

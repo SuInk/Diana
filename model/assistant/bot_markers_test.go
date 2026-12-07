@@ -2,12 +2,9 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"testing"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 type testBotMarkersSaver struct {
@@ -101,39 +98,6 @@ func TestManuallyMarkedBotSuppressionBeforeReply(t *testing.T) {
 		if len(provider.requestSnapshot().Messages) != 0 {
 			t.Fatal("marked bot noise should be suppressed without a model call")
 		}
-	}
-}
-
-func TestLiveBotMarkerNaturalLanguage(t *testing.T) {
-	client := liveLLMClient(t)
-	for _, tc := range []struct{ name, input, scope, operation string }{{"qq_quote", "把我引用的这个账号标记为机器人，只在这个群生效。", "group", "mark"}, {"tg_bot", "把账号 200 标记为机器人，对这台机器人的所有群生效。", "bot", "mark"}, {"tg_unmark", "把账号 200 的机器人全局标记取消掉。", "bot", "unmark"}} {
-		t.Run(tc.name, func(t *testing.T) {
-			saver := &testBotMarkersSaver{}
-			r := NewRuntime(BotConfig{ID: "a", OwnerID: "900", BotAccount: "42", MarkedBotIDs: []string{"200"}}, nilChannel{}, NewPluginManager(), nil, nil, saver, nil)
-			r.SetGroupConfigStore(&testWritableGroupConfigStore{})
-			event := MessageEvent{Kind: EventKindGroup, ProfileID: "a", GroupID: "100", UserID: "900", Quoted: &QuotedMessage{UserID: "200"}}
-			tool := &dianaBotMarkersTool{runtime: r, event: event}
-			req := llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleSystem, Content: "当前发言者是本机主人。当前群 ID=100，机器人 ID=a，被引用消息发送者 ID=200。根据用户明确请求使用工具，不猜测身份。"}, {Role: llm.RoleUser, Content: tc.input}}, Tools: []llm.ToolDefinition{{Name: tool.Name(), Description: tool.Description(), Parameters: tool.InputSchema()}}}
-			encoded, _ := json.Marshal(req)
-			t.Logf("RAW_INPUT=%s", encoded)
-			probe := &liveTopicProbe{LLMProvider: client, t: t}
-			resp, err := probe.Generate(context.Background(), req)
-			if err != nil {
-				t.Fatal("real model failed; see redacted log")
-			}
-			if len(resp.ToolCalls) != 1 || resp.ToolCalls[0].Name != tool.Name() {
-				t.Fatalf("tool calls=%+v", resp.ToolCalls)
-			}
-			args := resp.ToolCalls[0].Arguments
-			if args["scope"] != tc.scope || args["operation"] != tc.operation {
-				t.Fatalf("arguments=%+v", args)
-			}
-			result, err := tool.Run(context.Background(), args)
-			if err != nil {
-				t.Fatal(err)
-			}
-			t.Logf("LOCAL_TOOL_RESULT=%s", result)
-		})
 	}
 }
 

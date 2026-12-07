@@ -8,8 +8,6 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 func TestAngleMentionCleanup(t *testing.T) {
@@ -83,35 +81,4 @@ func TestTelegramMentionAdjacentProseWireTarget(t *testing.T) {
 			}
 		}
 	}
-}
-
-func TestLiveMentionProductionSampleReplay(t *testing.T) {
-	client := liveLLMClient(t)
-	response, err := client.Generate(context.Background(), llm.GenerateRequest{Messages: []llm.Message{
-		{Role: llm.RoleSystem, Content: `只输出待发送的群聊正文。提及用户使用 <diana-at id="10002"/>，不要用纯文本 @ID。不要调用工具。`},
-		{Role: llm.RoleUser, Content: "回放这条消息的排版：先提及用户10002，紧接着写“你 Plus 不是快到期了吗”，不要在提及后加空格。"},
-	}})
-	if err != nil {
-		t.Fatal("live replay failed; inspect provider logs")
-	}
-	api := newFakeTelegramAPI(t, nil)
-	r := NewRuntime(BotConfig{}, api.channel(), NewPluginManager(), nil, nil, nil, nil)
-	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-10001", UserID: "10002", SenderName: "Alice", SenderUsername: "some_user"}
-	msg := r.normalizeOutgoingMentions(event, OutgoingMessage{GroupID: event.GroupID, Text: response.Text})
-	msg = r.resolveOutgoingMentionNames(event, msg)
-	if !strings.Contains(msg.Text, mentionMarkerFor(event.UserID)) {
-		t.Fatalf("model did not emit a usable mention: %q", msg.Text)
-	}
-	if err := api.channel().Send(context.Background(), msg); err != nil {
-		t.Fatal(err)
-	}
-	calls := api.callsOf("sendMessage")
-	if len(calls) != 1 {
-		t.Fatalf("calls=%v", calls)
-	}
-	entities, _ := calls[0].Params["entities"].([]any)
-	if len(entities) != 1 || entities[0].(map[string]any)["type"] != "text_mention" {
-		t.Fatalf("entities=%v", entities)
-	}
-	t.Logf("model=%s wire_text=%q entities=%v", response.Model, calls[0].Params["text"], entities)
 }

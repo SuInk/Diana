@@ -5,94 +5,9 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
-	"os"
 	"strings"
 	"testing"
-	"time"
-
-	"github.com/SuInk/diana/model/agent"
-	"github.com/SuInk/diana/model/llm"
 )
-
-// Uses the deployed model/persona, but isolated history fixtures and no delivery
-// tools or production writes. The host check is deliberately task-specific: it
-// demonstrates the harness contract, not a universal factuality classifier.
-func TestLiveHistoryScopeReplay(t *testing.T) {
-	client := liveLLMClient(t)
-	cfg := BotConfig{}
-	if path := os.Getenv("DIANA_TEST_BOT_CONFIG"); path != "" {
-		data, err := os.ReadFile(path)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := json.Unmarshal(data, &cfg); err != nil {
-			t.Fatal(err)
-		}
-	}
-	cfg.OwnerID = "owner"
-	cfg.CrossGroupMemoryEnabled = boolPointer(true)
-	cfg = cfg.WithDefaults()
-	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	r.SetMessageHistoryStore(newSemanticTimelineStore())
-	old := "小星活跃等级68.6，总消息2378条，和望月優雪互动最多。"
-	event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindPrivate, UserID: "owner", Time: time.Now().Unix(), RawMessage: "就是这个，查 group-1 群的月つきの，核对之前那些统计有没有依据。"}
-	original := chatHistoryTextEvent(event.Time-30, "star", "月つきの", "original", "今晚刚到家，准备睡觉了。")
-	original.ProfileID, original.Platform = cfg.ID, cfg.Platform
-	r.remember(original)
-	previous := event
-	previous.Time, previous.MessageID, previous.RawMessage, previous.Outbound = event.Time-20, "old-answer", old, true
-	r.remember(previous)
-	registry := agent.NewToolRegistry(newDianaChatHistoryTool(r, event))
-	runner, err := agent.NewRunner(client, agent.Config{MaxSteps: 5}, registry)
-	if err != nil {
-		t.Fatal(err)
-	}
-	productionHooks := newReplyRunHooks(false)
-	verified := false
-	rejected := 0
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
-	defer cancel()
-	resp, err := runner.Run(ctx, agent.Request{
-		Messages: []llm.Message{
-			{Role: llm.RoleSystem, Content: r.systemPromptWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{Owner: true}, true, registry)},
-			{Role: llm.RoleAssistant, Content: old},
-			{Role: llm.RoleUser, Content: event.RawMessage},
-		},
-		Hooks: agent.RunHooks{
-			PrepareRequest: productionHooks.PrepareRequest,
-			AfterToolCall: func(ctx context.Context, step agent.Step) {
-				productionHooks.AfterToolCall(ctx, step)
-				if step.Error != "" || step.Skipped {
-					return
-				}
-				var result dianaChatHistoryResult
-				if json.Unmarshal([]byte(step.Output), &result) != nil {
-					return
-				}
-				for _, item := range result.Items {
-					if item.MessageID == "original" {
-						verified = true
-					}
-				}
-			},
-			BeforeFinish: func(_ context.Context, candidate agent.FinishCandidate) (agent.FinishDecision, error) {
-				if !verified {
-					rejected++
-					return agent.FinishDecision{Feedback: "尚未读取目标群本人原始记录。请用 chat_history 的 search，group_id=group-1，scope=current，关键词月つきの。旧回复不支持其中的统计。"}, nil
-				}
-				return agent.FinishDecision{}, nil
-			},
-		},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !verified {
-		t.Fatal("finished without reading the original record")
-	}
-	t.Logf("model=%s rejected=%d tools=%d answer=%s", resp.Model, rejected, len(resp.Steps), resp.Text)
-}
 
 func TestHistorySearchExplicitGroupFromPrivateDoesNotSearchOldAnswers(t *testing.T) {
 	r := NewRuntime(BotConfig{OwnerID: "owner", CrossGroupMemoryEnabled: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)

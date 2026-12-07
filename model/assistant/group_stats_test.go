@@ -10,9 +10,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 // fakeGroupStatsStore 记下收到的表情回应，并按调用方给的数据回排行。
@@ -188,62 +185,6 @@ func TestChatHistorySpeakerAndReactionStats(t *testing.T) {
 	private := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "u"})
 	if _, err := private.Run(context.Background(), map[string]any{"operation": "speakers"}); err == nil {
 		t.Fatal("私聊不该能做群统计")
-	}
-}
-
-// 真实模型：点赞相关的请求必须走 reactions，发言排行走 speakers，两者不能混。
-// 线上那次就是把发言排行当成了点赞名单。
-func TestLiveChatHistoryPicksReactionsForLikeList(t *testing.T) {
-	client := liveLLMClient(t)
-	runtime := NewRuntime(BotConfig{ID: "tg"}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "1"})
-	definition := llm.ToolDefinition{Name: tool.Name(), Description: tool.Description(), Parameters: tool.InputSchema()}
-	ask := func(text string) (string, string) {
-		t.Helper()
-		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-		defer cancel()
-		resp, err := client.Generate(ctx, llm.GenerateRequest{
-			Messages: []llm.Message{
-				{Role: llm.RoleSystem, Content: "你是群聊机器人，需要数据时调用工具。"},
-				{Role: llm.RoleUser, Content: text},
-			},
-			Tools: []llm.ToolDefinition{definition},
-		})
-		if err != nil {
-			t.Fatalf("%s：%v", text, err)
-		}
-		for _, call := range resp.ToolCalls {
-			if op, _ := call.Arguments["operation"].(string); op != "" {
-				return op, resp.Text
-			}
-		}
-		return "", resp.Text
-	}
-	for _, tc := range []struct {
-		ask, want string
-	}{
-		{"导出一下 662 这条消息的点赞名单", "reactions"},
-		{"看看 662 这条消息都有谁点了表情", "reactions"},
-		{"统计一下最近谁点赞最多", "reactions"},
-		{"这周群里谁发言最多，列个排行", "speakers"},
-		{"这个月水群最多的几个人是谁", "speakers"},
-	} {
-		wrong := 0
-		for i := 0; i < 3; i++ {
-			if got, text := ask(tc.ask); got != tc.want {
-				wrong++
-				t.Logf("「%s」第 %d 次选了 %q，应当是 %q；回复：%.100s", tc.ask, i+1, got, tc.want, text)
-			}
-		}
-		if wrong > 1 {
-			t.Errorf("「%s」3 次里有 %d 次没选 %s", tc.ask, wrong, tc.want)
-		}
-	}
-	// 没说是哪条消息的点赞名单：可以追问或者直接出点赞排行，但绝不能拿发言排行冒充。
-	for i := 0; i < 3; i++ {
-		if got, text := ask("你导出一下点赞的名单"); got == "speakers" {
-			t.Errorf("第 %d 次把点赞名单做成了发言排行；回复：%.100s", i+1, text)
-		}
 	}
 }
 

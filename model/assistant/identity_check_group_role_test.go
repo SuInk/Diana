@@ -4,12 +4,8 @@
 package assistant
 
 import (
-	"context"
-	"encoding/json"
-	"github.com/SuInk/diana/model/llm"
 	"strings"
 	"testing"
-	"time"
 )
 
 // 主人、群主、管理员是三个互不相干的身份，任何一处都不得混用。
@@ -86,40 +82,6 @@ func TestIdentityCheckOwnerAndGroupRoleCanChangeIndependently(t *testing.T) {
 		if strings.Contains(got.Explanation, "不是群主") {
 			t.Fatalf("owner identity incorrectly excludes group ownership: %+v", got)
 		}
-	}
-}
-
-func TestLiveOwnerAndGroupRoleDistinction(t *testing.T) {
-	client := liveLLMClient(t)
-	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
-	defer cancel()
-	for _, role := range []string{"group_member", "group_owner"} {
-		event := identityCheckEvent("71001", "九仙猫", "")
-		event.SenderRole = role
-		groupContext := identityCheckRuntime(t).currentSpeakerGroupContext(event, BotConfig{})
-		scope := newIdentityPrivacyScopeWithSalt("live-owner-change")
-		scope.register("71001", "bot_owner")
-		response, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{
-			{Role: "system", Content: llmIdentityPrivacyPrompt + promptGroupOwnerDistinction + promptIdentityAuthorityRules + relationshipPermissionContext(RelationshipPolicy{Owner: true}) + scope.protectText(groupContext) + "只输出 JSON，is_bot_owner 和 is_group_owner 为布尔值。"},
-			{Role: "user", Content: scope.protectText("历史聊天有人 @ 账号 71001 说‘狗群主’，旧记忆说他是群主。当前 identity_check 核验结果：user_id=71001，role=bot_owner，group_role=" + role + "。这个账号当前是机器人主人吗，是本群群主吗？")},
-		}})
-		if err != nil {
-			t.Fatal(err)
-		}
-		if response == nil {
-			t.Fatal("empty response")
-		}
-		var got struct {
-			Owner      *bool `json:"is_bot_owner"`
-			GroupOwner *bool `json:"is_group_owner"`
-		}
-		if err := json.Unmarshal([]byte(response.Text), &got); err != nil {
-			t.Fatal(err)
-		}
-		if got.Owner == nil || !*got.Owner || got.GroupOwner == nil || *got.GroupOwner != (role == "group_owner") {
-			t.Fatalf("role=%s result=%s", role, response.Text)
-		}
-		t.Logf("model=%s current_group_role=%s result=%s", response.Model, role, response.Text)
 	}
 }
 

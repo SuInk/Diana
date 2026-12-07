@@ -50,7 +50,6 @@
 - `model/assistant/room_test.go`：生命周期、并发任务和工具、隔离、过期、取消、关闭、存储失败、generateReply 接入。
 - `model/storage/room_test.go`：持久化重启、隔离与非法输入。
 - `webui/room_events_test.go`：房间变更触发 SSE signature。
-- `model/assistant/room_live_test.go`：显式当前模型配置的隔离真实工具回放，不发送生产群消息或写入生产房间。
 - 前端 room-activity、room-motion、room-lifecycle 和 own-space-view 测试覆盖快照选择、动作中断、减少动画及页面请求隔离。
 
 ## 未包含

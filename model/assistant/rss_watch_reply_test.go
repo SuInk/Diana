@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"github.com/SuInk/diana/model/llm"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestRSSReplyModelsAndOriginal(t *testing.T) {
@@ -173,21 +174,6 @@ func TestRSSReplySelectsOnlyCitedOriginals(t *testing.T) {
 	}
 }
 
-func TestLiveRSSReplyTranslation(t *testing.T) {
-	client := liveLLMClient(t)
-	r := rssMediaRuntime(t, NewRSSWatchPlugin(nil), client)
-	item := Reminder{FeedTranslationModelID: "model"}
-	entry := rssWatchItem{Title: "Maintenance notice", Content: "The service will be unavailable for 30 minutes on Sunday. Existing subscriptions will be retained.", Link: "https://example.com/maintenance"}
-	text, err := r.renderRSSWatchItem(context.Background(), item, entry, "translated")
-	if err != nil {
-		t.Fatal("live translation failed")
-	}
-	if !strings.Contains(text, "30") || !strings.Contains(text, "订阅") || !strings.Contains(text, entry.Link) {
-		t.Fatalf("unexpected translation: %s", text)
-	}
-	t.Log(text)
-}
-
 func TestRSSReplyOptionsPersistAndClear(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, rssTestBody(rssTestItem("base", "Initial", "old", "")))
@@ -290,19 +276,4 @@ func TestRSSReplyNaturalLanguageAndExplicitEmpty(t *testing.T) {
 	if r.validateRSSReplyOptions(&options) == nil {
 		t.Fatal("accepted oversized prompt")
 	}
-}
-
-func TestLiveRSSNaturalReply(t *testing.T) {
-	client := liveLLMClient(t)
-	r := rssMediaRuntime(t, NewRSSWatchPlugin(nil), client)
-	prompt := "Translate into Japanese. Keep the duration and subscription details."
-	item := Reminder{FeedReplyPrompt: &prompt, FeedTranslationModelID: "model"}
-	text, err := r.renderRSSWatchItem(context.Background(), item, rssWatchItem{Title: "Maintenance notice", Content: "The service will be unavailable for 30 minutes on Sunday. Existing subscriptions will be retained.", Link: "https://example.com/maintenance"}, rssReplyMode(item, "all"))
-	if err != nil {
-		t.Fatal("live natural reply failed")
-	}
-	if !strings.Contains(text, "30") || !strings.Contains(text, "日曜") || !strings.Contains(text, "https://example.com/maintenance") {
-		t.Fatalf("unexpected Japanese reply: %s", text)
-	}
-	t.Log(text)
 }
