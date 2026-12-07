@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -350,6 +351,37 @@ func (t *dianaRecallTool) recallMemories(ctx context.Context, query, user string
 	return out
 }
 
+// visibleProfileIDs 按 relationship 查画像的口径筛掉非主人看不到的人：私聊里只能看
+// 自己；群里只能看本群成员（本人、被引用或在本会话近期发过言的人直接认，其他账号用群
+// 成员接口核实）。画像按机器人加账号全局存，不筛的话填个账号就能读到任何人的画像。
+func (t *dianaRecallTool) visibleProfileIDs(ctx context.Context, ids []string) []string {
+	if len(ids) == 0 || t.runtime.relationshipPolicy(ctx, t.event).Owner {
+		return ids
+	}
+	requester := strings.TrimSpace(t.event.UserID)
+	groupID := strings.TrimSpace(t.event.GroupID)
+	if t.event.Kind != EventKindGroup || groupID == "" {
+		return slices.DeleteFunc(ids, func(id string) bool { return id != requester })
+	}
+	present := map[string]bool{requester: true}
+	if t.event.Quoted != nil {
+		present[strings.TrimSpace(t.event.Quoted.UserID)] = true
+	}
+	for _, id := range mentionedUserIDs(t.event.Segments) {
+		present[id] = true
+	}
+	for _, item := range t.runtime.contextHistory(t.event) {
+		present[strings.TrimSpace(item.UserID)] = true
+	}
+	return slices.DeleteFunc(ids, func(id string) bool {
+		if present[id] {
+			return false
+		}
+		member, err := t.runtime.getGroupMemberInfoForEvent(ctx, t.event, groupID, id)
+		return err != nil || strings.TrimSpace(member.UserID) != id
+	})
+}
+
 func (t *dianaRecallTool) recallProfiles(ctx context.Context, query, user string, chatResolvedUsers []string) []recallProfileHit {
 	t.runtime.mu.RLock()
 	store := t.runtime.userMemory
@@ -392,6 +424,7 @@ func (t *dianaRecallTool) recallProfiles(ctx context.Context, query, user string
 		addID(t.event.UserID)
 	}
 
+	candidateIDs = t.visibleProfileIDs(ctx, candidateIDs)
 	out := make([]recallProfileHit, 0, min(len(candidateIDs), 4))
 	for _, uid := range candidateIDs {
 		if len(out) >= 4 {

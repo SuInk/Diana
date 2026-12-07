@@ -303,6 +303,12 @@ func NormalizeNotebookAliases(term string, aliases []string) []string {
 	return out
 }
 
+// isNotebookGlobalScope 报告作用域是不是全局本：每台机器人自己的那本，或升级前共用的那本。
+// 只认 NotebookScopeGlobal 会漏掉现在真正在用的按机器人全局本。
+func isNotebookGlobalScope(scope string) bool {
+	return scope == NotebookScopeGlobal || strings.HasPrefix(scope, NotebookScopeBotPrefix)
+}
+
 // notebookGlobalScope 返回这台机器人的全局笔记本作用域。拿不到机器人身份时退回
 // 升级前那本共用笔记本，总比把条目写丢好。
 func notebookGlobalScope(botProfileID string) string {
