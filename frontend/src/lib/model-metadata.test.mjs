@@ -95,3 +95,54 @@ test("known animation models keep GIF when capabilities are edited by hand", () 
   assert.deepEqual(createModelMetadataDraft(off).output, ["image"]);
   assert.equal(modelCapabilitySummary(off), "图片生成");
 });
+
+test("per-model token limits and thinking settings round-trip and survive sync", () => {
+  const models = [{ id: "qwen3", reasoning_efforts: ["low", "medium", "high"] }];
+  const draft = createModelMetadataDraft(models[0]);
+  draft.context = "131072";
+  draft.maxInput = "98304";
+  draft.maxOutput = "32768";
+  draft.efforts = ["high", "none"];
+  draft.reasoningMode = "enable_thinking";
+  draft.reasoningParams = { high: '{"thinking_budget": 8192}', low: '{"ignored": true}', none: "  " };
+  const [edited] = applyModelMetadataDraft(draft, models, "qwen3");
+  assert.equal(edited.max_input_tokens_override, 98304);
+  assert.equal(edited.max_output_tokens_override, 32768);
+  assert.deepEqual(edited.reasoning_efforts_override, ["none", "high"]);
+  assert.deepEqual(edited.reasoning_efforts, ["none", "high"]);
+  assert.equal(edited.reasoning_mode, "enable_thinking");
+  // 没勾选的档位、空白内容都不保存。
+  assert.deepEqual(edited.reasoning_params, { high: { thinking_budget: 8192 } });
+
+  const reopened = createModelMetadataDraft(edited);
+  assert.equal(reopened.maxOutput, "32768");
+  assert.deepEqual(JSON.parse(reopened.reasoningParams.high), { thinking_budget: 8192 });
+
+  const [synced] = syncModelMetadata([{ id: "qwen3", reasoning_efforts: ["low"] }], [edited]);
+  assert.equal(synced.reasoning_mode, "enable_thinking");
+  assert.equal(synced.max_output_tokens_override, 32768);
+  assert.deepEqual(synced.reasoning_params, { high: { thinking_budget: 8192 } });
+  // 只改了思考设置、ID 已下架的模型同步后仍保留。
+  const kept = syncModelMetadata([], [{ id: "gone", reasoning_mode: "thinking_type" }]);
+  assert.deepEqual(kept.map(model => model.id), ["gone"]);
+
+  // 清空手动档位后，用途页不再沿用旧的手动档位。
+  const cleared = createModelMetadataDraft(edited);
+  cleared.efforts = [];
+  assert.equal(applyModelMetadataDraft(cleared, [edited], "qwen3")[0].reasoning_efforts, undefined);
+});
+
+test("per-model limits and custom JSON are validated", () => {
+  const models = [{ id: "m" }];
+  const cases = [
+    [{ maxOutput: "abc" }, /最大输出/],
+    [{ context: "8000", maxOutput: "8000" }, /小于上下文窗口/],
+    [{ context: "8000", maxInput: "9000" }, /不能超过上下文窗口/],
+    [{ reasoningParams: { high: "{oops" } }, /格式不对/],
+    [{ reasoningParams: { high: "[1, 2]" } }, /必须是对象/]
+  ];
+  for (const [patch, message] of cases) {
+    const draft = { ...createModelMetadataDraft(models[0]), ...patch };
+    assert.throws(() => applyModelMetadataDraft(draft, models, "m"), message);
+  }
+});

@@ -46,11 +46,11 @@ const (
 )
 
 // ResolveMaxOutputTokens 返回调用方没覆盖时实际发出的输出上限和来源。返回 0 表示
-// 不发这个字段。发出的值还会按上下文剩余空间收一次，这里给的是收之前的值。model
-// 留着给调用方传当前模型，取值本身不看模型。
-func (cfg ProviderConfig) ResolveMaxOutputTokens(_ string) (int64, MaxOutputTokensSource) {
-	if cfg.MaxOutputTokens > 0 {
-		return cfg.MaxOutputTokens, MaxOutputTokensSourceUser
+// 不发这个字段。发出的值还会按上下文剩余空间收一次，这里给的是收之前的值。单个
+// 模型手动设置的上限优先于提供商统一设置，两者都算用户填的值。
+func (cfg ProviderConfig) ResolveMaxOutputTokens(model string) (int64, MaxOutputTokensSource) {
+	if limit := cfg.maxOutputTokensFor(model); limit > 0 {
+		return limit, MaxOutputTokensSourceUser
 	}
 	if cfg.Provider == ProviderAnthropic {
 		return OutputTokenCeiling(), MaxOutputTokensSourceDefault

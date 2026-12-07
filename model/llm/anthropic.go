@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -88,16 +89,19 @@ func (c *anthropicClient) Generate(ctx context.Context, req GenerateRequest) (re
 	}
 	params.Tools = anthropicTools(req.Tools)
 	params.ToolChoice = anthropicToolChoice(req)
-	c.applyReasoning(&params, req)
+	reasoningOpts := c.applyReasoning(&params, req)
 
-	var opts []option.RequestOption
-	if req.implicitMaxOutputTokens && c.cfg.Timeout <= 0 {
+	var baseOpts []option.RequestOption
+	if c.cfg.Timeout <= 0 {
 		// SDK 在没设超时时按 max_tokens 估算耗时，超过 21333 就拒绝非流式请求。代发的
-		// 是模型上限而不是预期长度，这里给出 SDK 自己推荐的 10 分钟，和它平时的缺省一致。
-		opts = append(opts, option.WithRequestTimeout(anthropicNonStreamingTimeout))
+		// 和用户填的（含单个模型的最大输出）都是上限而不是预期长度，这里给出 SDK 自己
+		// 推荐的 10 分钟，和它平时的缺省一致。
+		baseOpts = append(baseOpts, option.WithRequestTimeout(anthropicNonStreamingTimeout))
 	}
+	opts := append(slices.Clone(baseOpts), reasoningOpts...)
 	resp, err := c.client.Messages.New(ctx, params, opts...)
-	if firstErr := err; err != nil && c.backOffReasoning(&params, req, err) {
+	if firstErr := err; err != nil && c.backOffReasoning(&params, req, err, len(reasoningOpts) > 0) {
+		opts = baseOpts
 		resp, err = c.client.Messages.New(ctx, params, opts...)
 		if err == nil && !anthropicThinkingHistoryRejected(firstErr) {
 			rememberReasoningDowngrade(c.cfg, req.Model)
@@ -157,11 +161,11 @@ func (c *anthropicClient) Stream(ctx context.Context, req GenerateRequest) (stre
 	if req.Temperature != nil {
 		params.Temperature = param.NewOpt(*req.Temperature)
 	}
-	c.applyReasoning(&params, req)
-	stream := c.client.Messages.NewStreaming(ctx, params)
+	reasoningOpts := c.applyReasoning(&params, req)
+	stream := c.client.Messages.NewStreaming(ctx, params, reasoningOpts...)
 	// SDK 在 NewStreaming 里就发出请求，HTTP 层的拒绝此刻已经在 Err 里，还没输出
 	// 任何事件，可以透明地摘掉思考参数重发。
-	if err := stream.Err(); err != nil && c.backOffReasoning(&params, req, err) {
+	if err := stream.Err(); err != nil && c.backOffReasoning(&params, req, err, len(reasoningOpts) > 0) {
 		stream.Close()
 		stream = c.client.Messages.NewStreaming(ctx, params)
 		if stream.Err() == nil && !anthropicThinkingHistoryRejected(err) {
@@ -255,18 +259,35 @@ func (c *anthropicClient) Stream(ctx context.Context, req GenerateRequest) (stre
 	return out, nil
 }
 
-// applyReasoning 写入思考参数；这个端点和模型已经学到不认这些参数时不发。
-func (c *anthropicClient) applyReasoning(params *anthropic.MessageNewParams, req GenerateRequest) {
+// applyReasoning 写入思考参数，返回模型手动设置的自定义字段（逐键写进请求体的
+// SDK 选项）；这个端点和模型已经学到不认这些参数时都不发。
+func (c *anthropicClient) applyReasoning(params *anthropic.MessageNewParams, req GenerateRequest) []option.RequestOption {
 	if reasoningDowngradeRemembered(c.cfg, req.Model) {
-		return
+		return nil
 	}
-	applyAnthropicReasoning(params, req)
+	plan := c.cfg.reasoningPlanFor(ProviderAnthropic, "", req.Model, req.ReasoningEffort)
+	if plan.mode != ReasoningModeCustomOnly {
+		applyAnthropicReasoning(params, req, plan.mode)
+	}
+	var opts []option.RequestOption
+	for _, op := range flattenJSONPatch(plan.patch) {
+		if op.del {
+			opts = append(opts, option.WithJSONDel(op.path))
+		} else {
+			opts = append(opts, option.WithJSONSet(op.path, op.value))
+		}
+	}
+	return opts
 }
 
 // backOffReasoning 在上游拒了思考参数时把它们摘掉，报告是否值得重发。开思考时
-// 去掉的 temperature 也还原回来。
-func (c *anthropicClient) backOffReasoning(params *anthropic.MessageNewParams, req GenerateRequest, err error) bool {
-	if !anthropicReasoningRejected(err) || !stripAnthropicReasoning(params) {
+// 去掉的 temperature 也还原回来。hasCustom 表示还带着自定义思考字段，调用方重发时
+// 一并去掉。
+func (c *anthropicClient) backOffReasoning(params *anthropic.MessageNewParams, req GenerateRequest, err error, hasCustom bool) bool {
+	if !anthropicReasoningRejected(err) {
+		return false
+	}
+	if !stripAnthropicReasoning(params) && !hasCustom {
 		return false
 	}
 	if req.Temperature != nil {

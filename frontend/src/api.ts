@@ -131,6 +131,16 @@ export interface LLMModelInfo {
     input_modalities: string[];
     output_modalities: string[];
   };
+  /** 单个模型的最大输入：只收紧这一个模型单次请求里输入能占的预算。 */
+  max_input_tokens_override?: number;
+  /** 单个模型的最大输出，优先于提供商统一设置。 */
+  max_output_tokens_override?: number;
+  /** 这个模型可选的思考档位，从低到高；设了就只认这些。 */
+  reasoning_efforts_override?: string[];
+  /** 思考参数怎么发；空表示按协议和模型名自动折算。 */
+  reasoning_mode?: string;
+  /** 每档合并进请求体的自定义 JSON 对象，null 值表示删掉这个键。 */
+  reasoning_params?: Record<string, Record<string, unknown>>;
 }
 
 export interface LLMModelsResponse {

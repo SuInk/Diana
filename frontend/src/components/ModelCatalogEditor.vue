@@ -10,7 +10,7 @@
       <button class="btn" type="button" :disabled="disabled" @click="start()"><Plus :size="14" aria-hidden="true" />自定义模型</button>
     </div>
 
-    <Modal v-if="draft" :title="editingID ? '编辑模型' : '自定义模型'" :initial-focus="editingID ? '#model-metadata-context' : '#model-metadata-id'" @close="cancel">
+    <Modal v-if="draft" wide :title="editingID ? '编辑模型' : '自定义模型'" :initial-focus="editingID ? '#model-metadata-context' : '#model-metadata-id'" @close="cancel">
       <p class="hint">设置应用到当前草稿，保存提供商配置后生效。</p>
       <div class="model-metadata-fields">
         <div class="field">
@@ -21,6 +21,16 @@
           <label for="model-metadata-context">上下文窗口 <span class="muted">Token</span></label>
           <input id="model-metadata-context" ref="contextInput" v-model="draft.context" class="input" inputmode="numeric" placeholder="留空使用提供商设置或兜底值" aria-describedby="model-context-hint" />
           <span id="model-context-hint" class="hint">{{ contextHint }}</span>
+        </div>
+        <div class="field">
+          <label for="model-metadata-max-input">最大输入 <span class="muted">Token</span></label>
+          <input id="model-metadata-max-input" v-model="draft.maxInput" class="input" inputmode="numeric" placeholder="留空只受上下文窗口限制" aria-describedby="model-max-input-hint" />
+          <span id="model-max-input-hint" class="hint">单次请求里输入最多占多少，超出时先裁旧历史。{{ catalogHint(currentModel?.max_input_tokens) }}</span>
+        </div>
+        <div class="field">
+          <label for="model-metadata-max-output">最大输出 <span class="muted">Token</span></label>
+          <input id="model-metadata-max-output" v-model="draft.maxOutput" class="input" inputmode="numeric" :placeholder="maxOutputPlaceholder" aria-describedby="model-max-output-hint" />
+          <span id="model-max-output-hint" class="hint">单次回复最多生成多少，含思考内容。{{ catalogHint(currentModel?.max_output_tokens) }}</span>
         </div>
       </div>
       <AppSwitch v-model="draft.overrideCapabilities">手动设置模型能力</AppSwitch>
@@ -39,6 +49,34 @@
           </div>
         </div>
       </div>
+      <section class="model-reasoning" aria-labelledby="model-reasoning-title">
+        <h3 id="model-reasoning-title" class="model-section-title">思考</h3>
+        <div class="field">
+          <span class="model-capability-label">可选档位</span>
+          <div class="model-capability-options" role="group" aria-label="可选思考档位">
+            <button v-for="level in reasoningLevels" :key="level.value" type="button" class="model-capability-option" :aria-pressed="draft.efforts.includes(level.value)" @click="toggleEffort(level.value)"><Check v-if="draft.efforts.includes(level.value)" :size="13" aria-hidden="true" />{{ level.label }}</button>
+          </div>
+          <span class="hint">{{ effortsHint }}</span>
+        </div>
+        <div v-if="modeOptions.length" class="field model-reasoning-mode">
+          <label for="model-reasoning-mode">发送方式</label>
+          <AppSelect id="model-reasoning-mode" v-model="draft.reasoningMode" :options="modeOptions.map(option => ({ value: option.value, label: option.label }))" aria-label="思考发送方式" />
+          <span class="hint">{{ modeHint }}</span>
+        </div>
+        <AppDisclosure id="model-reasoning-params" :title="customParamsTitle">
+          <div class="model-param-body">
+            <p class="hint">按档位把一个 JSON 对象逐层合并进请求体，对象里的值覆盖同名字段，写 null 删掉这个字段。例如通义千问加思考预算：<code>{"thinking_budget": 4096}</code></p>
+            <div class="model-capability-options" role="tablist" aria-label="选择要编辑的档位">
+              <button v-for="effort in paramEfforts" :key="effort" type="button" role="tab" class="model-capability-option" :aria-selected="paramEffort === effort" :aria-pressed="paramEffort === effort" @click="paramEffort = effort">{{ levelLabel(effort) }}<span v-if="draft.reasoningParams[effort]?.trim()" class="model-param-dot" aria-label="已设置"></span></button>
+            </div>
+            <textarea v-if="paramEffort" :key="paramEffort" v-model="draft.reasoningParams[paramEffort]" class="input model-param-json" rows="4" spellcheck="false" :aria-label="`${levelLabel(paramEffort)}档自定义 JSON`" placeholder="{}"></textarea>
+            <div v-if="paramEffort" class="model-param-preview">
+              <span class="model-capability-label">「{{ levelLabel(paramEffort) }}」档实际发送</span>
+              <pre>{{ previewText }}</pre>
+            </div>
+          </div>
+        </AppDisclosure>
+      </section>
       <p v-if="error" class="model-metadata-error" role="alert">{{ error }}</p>
       <template #footer><button class="btn ghost" type="button" @click="cancel">取消编辑</button><button class="btn primary" type="button" @click="apply"><Check :size="14" aria-hidden="true" />应用模型设置</button></template>
     </Modal>
@@ -60,11 +98,14 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { Check, Pencil, Plus, Trash2 } from "@lucide/vue";
 import type { LLMModelInfo } from "../api";
-import { applyModelMetadataDraft, createModelMetadataDraft, modelCapabilitySummary, type ModelMetadataDraft } from "../lib/model-metadata";
+import { applyModelMetadataDraft, createModelMetadataDraft, hasModelOverrides, modelCapabilitySummary, type ModelMetadataDraft } from "../lib/model-metadata";
+import { reasoningLevels, reasoningModeOptions, previewReasoningFields } from "../lib/model-reasoning";
 import Modal from "./Modal.vue";
 import AppSwitch from "./AppSwitch.vue";
+import AppSelect from "./AppSelect.vue";
+import AppDisclosure from "./AppDisclosure.vue";
 
-const props = defineProps<{ modelValue: LLMModelInfo[]; disabled?: boolean; providerWindow?: number }>();
+const props = defineProps<{ modelValue: LLMModelInfo[]; disabled?: boolean; providerWindow?: number; provider?: string }>();
 const emit = defineEmits<{ "update:modelValue": [LLMModelInfo[]]; "editing-change": [boolean] }>();
 const quickIDs = ref("");
 const draft = ref<ModelMetadataDraft | null>(null);
@@ -88,10 +129,47 @@ function options(base: typeof modalityOptions, values: string[]) { return [...ba
 const inputOptions = computed(() => options(modalityOptions, draft.value?.input ?? []));
 const outputOptions = computed(() => options(outputModalityOptions, draft.value?.output ?? []));
 
+const modeOptions = computed(() => reasoningModeOptions(props.provider ?? ""));
+const modeHint = computed(() => modeOptions.value.find(option => option.value === draft.value?.reasoningMode)?.hint);
+const maxOutputPlaceholder = computed(() => props.provider === "anthropic" ? "留空按 32000 发（Anthropic 必填）" : "留空不发，由服务端按模型处理");
+function catalogHint(value?: number): string { return value ? `目录参考：${value.toLocaleString("en-US")}。` : ""; }
+function levelLabel(value: string): string { return reasoningLevels.find(level => level.value === value)?.label ?? value; }
+const effortsHint = computed(() => {
+  if (draft.value?.efforts.length) return "用途里的思考强度只能选这些档位，选了没勾的档位时按最近的更高档发。";
+  const catalog = currentModel.value?.reasoning_efforts;
+  return catalog?.length ? `不选表示跟随模型目录：${catalog.map(levelLabel).join(" / ")}。` : "不选表示不限制，用途里选什么档就发什么档。";
+});
+// 自定义 JSON 按当前可选档位编辑；没手动选档位时列出目录档位，再没有就列全部。
+const paramEfforts = computed(() => {
+  const selected = draft.value?.efforts.length ? draft.value.efforts : currentModel.value?.reasoning_efforts;
+  const base = selected?.length ? selected : reasoningLevels.map(level => level.value);
+  return reasoningLevels.map(level => level.value).filter(value => base.includes(value));
+});
+const paramEffort = ref("");
+watch(paramEfforts, efforts => { if (!efforts.includes(paramEffort.value)) paramEffort.value = efforts.find(effort => effort === "high") ?? efforts[efforts.length - 1] ?? ""; }, { immediate: true });
+const customParamsTitle = computed(() => {
+  const count = Object.entries(draft.value?.reasoningParams ?? {}).filter(([effort, raw]) => raw.trim() && paramEfforts.value.includes(effort)).length;
+  return count ? `每档自定义 JSON（已设 ${count} 档）` : "每档自定义 JSON（高级）";
+});
+const previewText = computed(() => {
+  if (!draft.value || !paramEffort.value) return "";
+  let custom: Record<string, unknown> | undefined;
+  const raw = draft.value.reasoningParams[paramEffort.value]?.trim();
+  if (raw) {
+    try { custom = JSON.parse(raw); } catch { return "JSON 格式不对，保存时会提示。"; }
+    if (typeof custom !== "object" || custom === null || Array.isArray(custom)) return "必须是 JSON 对象。";
+  }
+  const fields = previewReasoningFields(props.provider ?? "", draft.value.reasoningMode, paramEffort.value, custom);
+  if (!draft.value.reasoningMode) return custom ? `按模型名自动折算的字段，再合并：\n${JSON.stringify(custom, null, 2)}` : "按协议和模型名自动折算。";
+  return fields && Object.keys(fields).length ? JSON.stringify(fields, null, 2) : "不发任何思考字段。";
+});
+
 function summary(model: LLMModelInfo): string {
   const parts = [modelCapabilitySummary(model)];
   if (model.context_window_override) parts.push(`${model.context_window_override.toLocaleString("en-US")} Token`);
-  if (model.context_window_override || model.capabilities_override) parts.push("手动设置");
+  if (model.max_output_tokens_override) parts.push(`输出 ${model.max_output_tokens_override.toLocaleString("en-US")}`);
+  if (model.reasoning_mode) parts.push(`思考 ${reasoningModeOptions(props.provider ?? "").find(option => option.value === model.reasoning_mode)?.label ?? model.reasoning_mode}`);
+  if (hasModelOverrides(model)) parts.push("手动设置");
   else if (model.custom) parts.push("自定义 ID");
   return parts.join(" · ");
 }
@@ -104,6 +182,12 @@ async function start(model?: LLMModelInfo) {
   (model ? contextInput.value : idInput.value)?.focus();
 }
 function cancel() { draft.value = null; editingID.value = undefined; error.value = ""; emit("editing-change", false); }
+function toggleEffort(value: string) {
+  if (!draft.value) return;
+  const values = draft.value.efforts;
+  draft.value.efforts = values.includes(value) ? values.filter(item => item !== value) : [...values, value];
+  error.value = "";
+}
 function toggle(field: "input" | "output", value: string) {
   if (!draft.value) return;
   const values = draft.value[field];
@@ -155,6 +239,15 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
 .model-capability-option { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 34px; min-width: 52px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
 .model-capability-option[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
 .model-capability-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.model-reasoning { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
+.model-section-title { margin: 0; font-size: 14px; font-weight: 600; }
+.model-reasoning-mode { max-width: 360px; }
+.model-param-json { min-height: 96px; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; resize: vertical; }
+.model-param-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
+.model-param-preview { display: grid; gap: 4px; }
+.model-param-preview pre { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.model-param-body { display: grid; gap: 10px; padding-top: 6px; }
+.model-param-body .hint { margin: 0; }
 .model-metadata-error { color: var(--danger, #d2453b); margin: 0; font-size: 12px; }
 .model-metadata-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 @media (max-width: 640px) {
@@ -165,6 +258,7 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
   .model-catalog-label { flex: 1; }
   .model-catalog-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
   .model-metadata-fields, .model-capability-fields { grid-template-columns: 1fr; }
+  .model-reasoning-mode { max-width: none; }
   .model-metadata-panel { padding: 12px; }
   .model-capability-option { min-height: 40px; }
 }

@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/openai/openai-go/v3/option"
 	"github.com/openai/openai-go/v3/packages/param"
 	"github.com/openai/openai-go/v3/packages/ssestream"
 	"github.com/openai/openai-go/v3/responses"
@@ -44,7 +45,8 @@ func (c *openAICompatibleClient) streamResponses(ctx context.Context, req Genera
 		if req.Temperature != nil {
 			params.Temperature = param.NewOpt(*req.Temperature)
 		}
-		if req.ReasoningEffort != "" {
+		plan := c.reasoningPlan(req)
+		if req.ReasoningEffort != "" && plan.auto() {
 			params.Reasoning = shared.ReasoningParam{Effort: shared.ReasoningEffort(req.ReasoningEffort)}
 		}
 		if req.MaxOutputTokens > 0 {
@@ -52,7 +54,8 @@ func (c *openAICompatibleClient) streamResponses(ctx context.Context, req Genera
 		}
 		params.Tools = openAIResponseTools(req.Tools)
 		params.ToolChoice = openAIResponseToolChoice(req)
-		return c.client.Responses.NewStreaming(ctx, params, c.sessionAffinityRequestOptions(req.PromptCacheKey)...), nil
+		opts := append(c.sessionAffinityRequestOptions(req.PromptCacheKey), openAIJSONPatchOptions(plan.patch)...)
+		return c.client.Responses.NewStreaming(ctx, params, opts...), nil
 	}
 	stream, err := open(req)
 	if err != nil {
@@ -282,7 +285,8 @@ func (c *openAICompatibleClient) generateResponse(ctx context.Context, req Gener
 	if req.Temperature != nil {
 		params.Temperature = param.NewOpt(*req.Temperature)
 	}
-	if req.ReasoningEffort != "" {
+	plan := c.reasoningPlan(req)
+	if req.ReasoningEffort != "" && plan.auto() {
 		params.Reasoning = shared.ReasoningParam{
 			Effort: shared.ReasoningEffort(req.ReasoningEffort),
 		}
@@ -293,7 +297,7 @@ func (c *openAICompatibleClient) generateResponse(ctx context.Context, req Gener
 	params.Tools = openAIResponseTools(req.Tools)
 	params.ToolChoice = openAIResponseToolChoice(req)
 
-	resp, err, capture := c.newResponse(ctx, params)
+	resp, err, capture := c.newResponse(ctx, params, plan.patch)
 	if err != nil {
 		return nil, openAIResponsesError(err, capture)
 	}
@@ -319,9 +323,12 @@ func (c *openAICompatibleClient) generateResponse(ctx context.Context, req Gener
 }
 
 // newResponse 执行 Responses API 请求并返回错误捕获器。
-func (c *openAICompatibleClient) newResponse(ctx context.Context, params responses.ResponseNewParams) (*responses.Response, error, *openAIErrorCapture) {
+func (c *openAICompatibleClient) newResponse(ctx context.Context, params responses.ResponseNewParams, patch map[string]any) (*responses.Response, error, *openAIErrorCapture) {
 	capture := &openAIErrorCapture{}
 	body, err := json.Marshal(params)
+	if err == nil {
+		body, err = applyJSONPatch(body, patch)
+	}
 	if err != nil {
 		return nil, err, capture
 	}
@@ -823,4 +830,18 @@ func openAIResponsesError(err error, capture *openAIErrorCapture) error {
 	default:
 		return normalized
 	}
+}
+
+// openAIJSONPatchOptions 把模型手动设置的思考字段换成 SDK 的逐键写入，流式
+// Responses 用（请求体由 SDK 序列化，拿不到字节）。
+func openAIJSONPatchOptions(patch map[string]any) []option.RequestOption {
+	var opts []option.RequestOption
+	for _, op := range flattenJSONPatch(patch) {
+		if op.del {
+			opts = append(opts, option.WithJSONDel(op.path))
+		} else {
+			opts = append(opts, option.WithJSONSet(op.path, op.value))
+		}
+	}
+	return opts
 }

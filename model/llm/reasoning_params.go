@@ -104,15 +104,15 @@ func anthropicThinkingBudget(effort string, maxTokens int64) int64 {
 
 // applyAnthropicReasoning 把思考强度写进请求参数。强制调用指定工具时 Anthropic 不许
 // 开思考，这时只调 effort、不动 thinking。开了预算式思考的老模型不接受改过的
-// temperature，一并去掉。
-func applyAnthropicReasoning(params *anthropic.MessageNewParams, req GenerateRequest) {
+// temperature，一并去掉。mode 是模型手动选的发送方式，空串按模型名认代。
+func applyAnthropicReasoning(params *anthropic.MessageNewParams, req GenerateRequest, mode string) {
 	effort := req.ReasoningEffort
 	if effort == "" {
 		return
 	}
 	forcedTool := params.ToolChoice.OfTool != nil
 	model := string(params.Model)
-	switch anthropicFamilyOf(model) {
+	switch anthropicFamilyFor(mode, model) {
 	case anthropicFamilyLegacy:
 		if effort == "none" {
 			params.Thinking = anthropic.ThinkingConfigParamUnion{OfDisabled: &anthropic.ThinkingConfigDisabledParam{}}

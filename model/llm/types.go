@@ -467,6 +467,9 @@ func (cfg ProviderConfig) Validate() error {
 		if info.CapabilitiesOverride != nil && (len(info.CapabilitiesOverride.InputModalities) == 0 || len(info.CapabilitiesOverride.OutputModalities) == 0) {
 			return fmt.Errorf("llm: model %q capabilities_override requires input and output modalities", info.ID)
 		}
+		if err := validateModelOverrides(info); err != nil {
+			return err
+		}
 	}
 	cfg.ImageBaseURL = strings.TrimSpace(cfg.ImageBaseURL)
 	cfg.ImageOrigin = strings.TrimSpace(cfg.ImageOrigin)
@@ -857,12 +860,11 @@ func (req GenerateRequest) withDefaults(cfg ProviderConfig) GenerateRequest {
 		req.Messages = flattenHistoryReplies(req.Messages)
 	}
 	req.ReasoningEffort = normalizeReasoningEffort(req.ReasoningEffort)
-	if cfg.Provider.IsOpenAICompatible() {
-		req.ReasoningEffort = cfg.ResolveReasoningEffort(req.Model, req.ReasoningEffort)
-	}
+	req.ReasoningEffort = cfg.ResolveReasoningEffort(req.Model, req.ReasoningEffort)
 	if req.MaxOutputTokens == 0 {
-		// 0 表示调用方没覆盖，沿用 provider config；负数会在 Validate 阶段拒绝。
-		req.MaxOutputTokens = cfg.MaxOutputTokens
+		// 0 表示调用方没覆盖，沿用单个模型或 provider config 的设置；负数会在
+		// Validate 阶段拒绝。
+		req.MaxOutputTokens = cfg.maxOutputTokensFor(req.Model)
 	}
 	return req
 }
