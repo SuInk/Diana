@@ -18,9 +18,9 @@ import (
 
 func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.DecisionSpec {
 	chatInLevels, chatInLevelValues := participationChatInLevelsFor(overrides)
-	chatInIntro := "没人找机器人时，机器人插一句是否自然。"
+	chatInIntro := "没人找机器人时，机器人现在开口是否自然。开口不只是回答问题和闲聊，也包括短评、锐评吐槽、表态、夸奖安慰或贴表情回应。"
 	if burst > 0 {
-		chatInIntro = "没人找机器人时，读完这批新消息（burst=\"1\" 到 current=\"true\"）后，机器人现在插一句是否自然。即使最后一条是群友私下对话，只要本批前面有没人回应的公开话题、趣图配吐槽或求助，仍按最适合插话的那条给分。"
+		chatInIntro = "没人找机器人时，读完这批新消息（burst=\"1\" 到 current=\"true\"）后，机器人现在开口（回答、接话、短评、吐槽、表态或贴表情）是否自然。即使最后一条是群友私下对话，只要本批前面有没人回应的公开话题、晒图分享、趣图配吐槽或求助，仍按最适合插话的那条给分。"
 	}
 	spec := &llm.DecisionSpec{Questions: []llm.DecisionQuestion{
 		{
