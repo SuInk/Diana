@@ -68,17 +68,18 @@ func TestPlatformToolGroupListHidesGroupsFromNonOwner(t *testing.T) {
 	}
 }
 
-// Telegram Bot API 没有列出已加入群的接口，如实拒绝，不去瞎调。
-func TestPlatformToolGroupListUnsupportedOnTelegram(t *testing.T) {
+// Telegram Bot API 没有列出已加入群的接口：不去瞎调，只列出控制台里配置过的群，并说明不是全部。
+func TestPlatformToolGroupListOnTelegramListsConfiguredGroups(t *testing.T) {
 	channel := newModerationTestChannel("member")
 	event := MessageEvent{Kind: EventKindGroup, UserID: "10001", GroupID: "-10020", SelfID: "10000", Platform: PlatformTelegram}
 	tool, _, _ := platformToolFor(t, BotConfig{OwnerID: "10001", BotAccount: "10000", Platform: PlatformTelegram}, channel, event)
 
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "group_list"}); err == nil || !strings.Contains(err.Error(), "不支持") {
-		t.Fatalf("telegram group_list error = %v", err)
+	raw, err := tool.Run(context.Background(), map[string]any{"operation": "group_list"})
+	if err != nil || !strings.Contains(raw, `"source":"group_configs"`) || !strings.Contains(raw, "不是全部") {
+		t.Fatalf("telegram group_list = %s err=%v", raw, err)
 	}
 	if calls := channel.callsSnapshot(); len(calls) != 0 {
-		t.Fatalf("unsupported platform should not call the API: %#v", calls)
+		t.Fatalf("telegram has no group list API, nothing should be called: %#v", calls)
 	}
 }
 

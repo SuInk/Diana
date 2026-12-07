@@ -274,7 +274,7 @@ func (t *dianaChatHistoryTool) Description() string {
 // Guidance 里给出，这里不重复。
 func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 	return toolObjectSchema(nil, map[string]any{
-		"operation":            toolEnumParam("可省略（有筛选自动 search，有消息范围自动 range）；recalls 近24h撤回", "around", "recent", "range", "search", "recalls", "speakers", "reactions"),
+		"operation":            toolEnumParam("可省略（有筛选自动 search，有消息范围自动 range）；recalls 近24h撤回；sessions 列主人各平台机器人的群和私聊", "around", "recent", "range", "search", "recalls", "speakers", "reactions", "sessions"),
 		"ids":                  toolStringArrayParam("按消息 ID 读原文（可多条）"),
 		"message_id":           toolStringParam("around 中心消息（默认当前）或 reactions 目标"),
 		"from_message_id":      toolStringParam("起始消息 ID（含）"),
@@ -288,6 +288,8 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 		"cursor":               toolStringParam("翻页 next_cursor"),
 		"group_id":             toolStringParam("目标群 ID"),
 		"private_chat_user_id": toolStringParam("主人读别人和你的私聊：对方账号 ID（检索结果里的 private_chat_user_id），用于 around 和 ids"),
+		"profile_id":           toolStringParam("主人读其他机器人的会话：填 bot_profile_id，配 group_id 或 private_chat_user_id"),
+		"kind":                 toolEnumParam("sessions：会话类型，默认 all", "all", "group", "private"),
 		"from_time":            toolStringParam(`起始时间（Unix 秒或 "2006-01-02 15:04"）`),
 		"through_time":         toolStringParam("结束时间，格式同 from_time"),
 		"scope":                toolEnumParam("all 跨对话检索：全部可见群加当前对话，主人还含全部私聊；统计时为全部群（需开跨群记忆）", "current", chatHistoryScopeAll),
@@ -391,6 +393,21 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 		}
 	}
 
+	// 列名下各机器人的会话、读别的机器人的会话都只给主人，见 history_owned_bots.go。
+	profileID := strings.TrimSpace(configToolString(input, "profile_id"))
+	if profileID == strings.TrimSpace(t.event.ProfileID) {
+		profileID = ""
+	}
+	if operation == "sessions" || profileID != "" {
+		if !t.runtime.relationshipPolicy(ctx, t.event).Owner {
+			return "", fmt.Errorf("列出各机器人的会话、读其他机器人的会话只有机器人主人能用")
+		}
+		if operation == "sessions" {
+			return t.ownedBotSessions(ctx, input)
+		}
+		return t.runOnOwnedBot(ctx, operation, ids, input)
+	}
+
 	// 统计自己认 scope 和 group_id，放在 group_id 的限制前面。
 	switch operation {
 	case "speakers", "speaker_stats":
@@ -404,24 +421,7 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 		return "", fmt.Errorf("group_id 仅支持按条件查、ids、around、speakers 和 reactions；不能忽略目标群后查询当前会话")
 	}
 
-	var result dianaChatHistoryResult
-	var err error
-	switch operation {
-	case "ids":
-		result, err = t.messagesByID(ctx, input, ids)
-	case "around", "context":
-		result, err = t.around(ctx, input)
-	case "recent", "list":
-		result, err = t.recent(ctx, input)
-	case "range", "timeline", "between", "window":
-		result, err = t.window(ctx, input)
-	case "search", "find":
-		result, err = t.search(ctx, input)
-	case "recalls", "recall":
-		result, err = t.recalls(ctx, input)
-	default:
-		return "", fmt.Errorf("operation 必须是 around、recent、range、search、recalls、speakers 或 reactions")
-	}
+	result, err := t.runOperation(ctx, operation, ids, input)
 	if err != nil {
 		return "", err
 	}
@@ -434,6 +434,25 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 		result.Message = strings.TrimSpace(result.Message) + " " + t.idNotice()
 	}
 	return marshalDianaChatHistoryResult(ctx, result)
+}
+
+// runOperation 执行一种读记录的操作，返回未序列化的结果。
+func (t *dianaChatHistoryTool) runOperation(ctx context.Context, operation string, ids []string, input map[string]any) (dianaChatHistoryResult, error) {
+	switch operation {
+	case "ids":
+		return t.messagesByID(ctx, input, ids)
+	case "around", "context":
+		return t.around(ctx, input)
+	case "recent", "list":
+		return t.recent(ctx, input)
+	case "range", "timeline", "between", "window":
+		return t.window(ctx, input)
+	case "search", "find":
+		return t.search(ctx, input)
+	case "recalls", "recall":
+		return t.recalls(ctx, input)
+	}
+	return dianaChatHistoryResult{}, fmt.Errorf("operation 必须是 around、recent、range、search、recalls、speakers、reactions 或 sessions")
 }
 
 // aroundWidenSteps 是 around 读前后文时逐级放宽的时间窗；都不够时再往前读到最早、
@@ -849,7 +868,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		Message: "已在" + label + "内按指定时间顺序进行关键词检索，返回命中消息原文。",
 		Sender:  sender, ResolvedSenders: resolvedSenders,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page,
-		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id；带 private_chat_user_id 的是和该账号的私聊，不在当前对话里；带 bot_profile_id 的是你名下其他机器人那边的消息，around 读不到，看前后文改用 cross_platform（operation=recent，profile_id 取 bot_profile_id，再传 group_id 或 user_id）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
+		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id；带 private_chat_user_id 的是和该账号的私聊，不在当前对话里；带 bot_profile_id 的是你名下其他机器人那边的消息，看前后文调用 around 时再传 profile_id（取 bot_profile_id）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
 	}
 	if !crossGroup {
 		result.GroupID = t.event.GroupID
@@ -1351,7 +1370,7 @@ func (t *dianaChatHistoryTool) crossGroupSearchError(ctx context.Context) error 
 	cfg := t.runtime.effectiveConfigForEvent(t.event)
 	if !boolValue(cfg.CrossGroupMemoryEnabled, false) {
 		if t.runtime.relationshipPolicy(ctx, t.event).Owner {
-			return fmt.Errorf("跨群记忆未开启，不能检索其他群；主人查看当前及跨平台机器人的活跃群与私聊请调 cross_platform(operation=\"sessions\")")
+			return fmt.Errorf("跨群记忆未开启，不能检索其他群；主人查看名下各机器人的活跃群与私聊用 operation=sessions，读某个群或私聊带 profile_id 和 group_id/private_chat_user_id")
 		}
 		return fmt.Errorf("跨群记忆未开启，不能检索其他群")
 	}

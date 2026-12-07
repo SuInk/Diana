@@ -7,11 +7,11 @@ import (
 	"context"
 	"encoding/json"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
 
-	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -48,15 +48,18 @@ func qqOwnerPrivateEvent() MessageEvent {
 	return MessageEvent{Kind: EventKindPrivate, MessageType: "private", ProfileID: "qq", ContextNamespace: "qq", Platform: PlatformOneBotV11, UserID: "owner", SelfID: "10000"}
 }
 
-func TestCrossPlatformToolIsOwnerOnly(t *testing.T) {
+func TestOwnedBotsAreOwnerOnly(t *testing.T) {
 	r, _, tg := crossPlatformFixture(t)
 	member := qqOwnerPrivateEvent()
 	member.UserID = "55555"
-	tool := newDianaCrossPlatformTool(r, member)
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "bots"}); err == nil || !strings.Contains(err.Error(), "只有机器人主人") {
-		t.Fatalf("member bots error = %v", err)
+	history := newDianaChatHistoryTool(r, member)
+	if _, err := history.Run(context.Background(), map[string]any{"operation": "sessions"}); err == nil || !strings.Contains(err.Error(), "只有机器人主人") {
+		t.Fatalf("member sessions error = %v", err)
 	}
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "send", "profile_id": "tg", "group_id": "-1001", "message": "hi"}); err == nil {
+	if _, err := history.Run(context.Background(), map[string]any{"operation": "recent", "profile_id": "tg", "group_id": "-1001"}); err == nil || !strings.Contains(err.Error(), "只有机器人主人") {
+		t.Fatalf("member cross-bot read error = %v", err)
+	}
+	if _, err := newDianaCrossSessionTool(r, member, false).Run(context.Background(), map[string]any{"profile_id": "tg", "group_id": "-1001", "message": "hi"}); err == nil {
 		t.Fatal("member send must be refused")
 	}
 	if sent := tg.sentSnapshot(); len(sent) != 0 {
@@ -64,16 +67,14 @@ func TestCrossPlatformToolIsOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestCrossPlatformToolListsBotsAndSendsToOtherPlatform(t *testing.T) {
+func TestOwnerListsBotsAndSendsToOtherPlatform(t *testing.T) {
 	r, _, tg := crossPlatformFixture(t)
-	tool := newDianaCrossPlatformTool(r, qqOwnerPrivateEvent())
-
-	output, err := tool.Run(context.Background(), map[string]any{"operation": "bots"})
+	output, err := newDianaChatHistoryTool(r, qqOwnerPrivateEvent()).Run(context.Background(), map[string]any{"operation": "sessions"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var listing struct {
-		Bots []dianaCrossPlatformBot `json:"bots"`
+		Bots []ownedBotInfo `json:"bots"`
 	}
 	if err := json.Unmarshal([]byte(output), &listing); err != nil || len(listing.Bots) != 2 {
 		t.Fatalf("bots output=%s err=%v", output, err)
@@ -82,7 +83,8 @@ func TestCrossPlatformToolListsBotsAndSendsToOtherPlatform(t *testing.T) {
 		t.Fatalf("bots = %#v", listing.Bots)
 	}
 
-	output, err = tool.Run(context.Background(), map[string]any{"operation": "send", "profile_id": "tg", "group_id": "-1001", "message": "来自 QQ 的通知"})
+	tool := newDianaCrossSessionTool(r, qqOwnerPrivateEvent(), true)
+	output, err = tool.Run(context.Background(), map[string]any{"profile_id": "tg", "group_id": "-1001", "message": "来自 QQ 的通知"})
 	if err != nil || !strings.Contains(output, `"delivered":true`) || !strings.Contains(output, "telegram 群 -1001") {
 		t.Fatalf("send output=%s err=%v", output, err)
 	}
@@ -91,15 +93,15 @@ func TestCrossPlatformToolListsBotsAndSendsToOtherPlatform(t *testing.T) {
 		t.Fatalf("telegram sent = %#v", sent)
 	}
 
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "send", "profile_id": "nope", "group_id": "1", "message": "x"}); err == nil || !strings.Contains(err.Error(), "没有 ID 为 nope") {
+	if _, err := tool.Run(context.Background(), map[string]any{"profile_id": "nope", "group_id": "1", "message": "x"}); err == nil || !strings.Contains(err.Error(), "没有 ID 为 nope") {
 		t.Fatalf("unknown profile error = %v", err)
 	}
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "send", "profile_id": "tg", "group_id": "某个群", "message": "x"}); err == nil || !strings.Contains(err.Error(), "不能使用名称") {
+	if _, err := tool.Run(context.Background(), map[string]any{"profile_id": "tg", "group_id": "某个群", "message": "x"}); err == nil || !strings.Contains(err.Error(), "不能使用名称") {
 		t.Fatalf("group name target error = %v", err)
 	}
 }
 
-func TestCrossPlatformToolReadsOtherBotHistory(t *testing.T) {
+func TestOwnerReadsOtherBotHistoryWithProfileID(t *testing.T) {
 	r, _, _ := crossPlatformFixture(t)
 	tgGroup := MessageEvent{Kind: EventKindGroup, ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram, GroupID: "-1001"}
 	r.mu.Lock()
@@ -107,12 +109,18 @@ func TestCrossPlatformToolReadsOtherBotHistory(t *testing.T) {
 		{Kind: EventKindGroup, ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram, GroupID: "-1001", UserID: "31415", SenderName: "Ann", MessageID: "m1", RawMessage: "周末去爬山", Time: 1700000000},
 	}
 	r.mu.Unlock()
-	tool := newDianaCrossPlatformTool(r, qqOwnerPrivateEvent())
+	tool := newDianaChatHistoryTool(r, qqOwnerPrivateEvent())
 	output, err := tool.Run(context.Background(), map[string]any{"operation": "recent", "profile_id": "tg", "group_id": "-1001"})
-	if err != nil || !strings.Contains(output, "周末去爬山") || !strings.Contains(output, "不是当前会话") {
+	if err != nil || !strings.Contains(output, "周末去爬山") || !strings.Contains(output, "不是当前会话") || !strings.Contains(output, `"bot_profile_id":"tg"`) {
 		t.Fatalf("recent output=%s err=%v", output, err)
 	}
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "recent", "profile_id": "tg"}); err == nil || !strings.Contains(err.Error(), "group_id 或 user_id") {
+	// 检索结果给的 bot_profile_id 直接带进 around 就能读前后文。
+	output, err = tool.Run(context.Background(), map[string]any{"operation": "around", "message_id": "m1", "profile_id": "tg", "group_id": "-1001"})
+	if err != nil || !strings.Contains(output, "周末去爬山") {
+		t.Fatalf("around output=%s err=%v", output, err)
+	}
+	// 只给 profile_id 时报错里直接附上那台机器人的会话，下一步带上 group_id 就能读。
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "recent", "profile_id": "tg"}); err == nil || !strings.Contains(err.Error(), "group_id 或 private_chat_user_id") || !strings.Contains(err.Error(), `"group_id":"-1001"`) {
 		t.Fatalf("recent without target error = %v", err)
 	}
 }
@@ -171,17 +179,23 @@ func TestCrossBotOperationsRequireTargetOwnership(t *testing.T) {
 	r.SetIdentityLinkStore(newMemoryIdentityLinkStore())
 	owner := qqOwnerPrivateEvent()
 
-	crossTool := newDianaCrossPlatformTool(r, owner)
+	sendTool := newDianaCrossSessionTool(r, owner, true)
+	if _, err := sendTool.Run(context.Background(), map[string]any{"profile_id": "tg", "group_id": "-1001", "message": "x"}); err == nil || !strings.Contains(err.Error(), "不是机器人 tg 的主人") {
+		t.Fatalf("send error = %v", err)
+	}
+	history := newDianaChatHistoryTool(r, owner)
 	for _, input := range []map[string]any{
-		{"operation": "send", "profile_id": "tg", "group_id": "-1001", "message": "x"},
-		{"operation": "recent", "profile_id": "tg", "user_id": "31415"},
-		{"operation": "groups", "profile_id": "tg"},
+		{"operation": "recent", "profile_id": "tg", "private_chat_user_id": "31415"},
+		{"operation": "sessions", "profile_id": "tg"},
 	} {
-		if _, err := crossTool.Run(context.Background(), input); err == nil || !strings.Contains(err.Error(), "不是机器人 tg 的主人") {
+		if _, err := history.Run(context.Background(), input); err == nil || !strings.Contains(err.Error(), "不是机器人 tg 的主人") {
 			t.Fatalf("%v error = %v", input["operation"], err)
 		}
 	}
 	platformTool := newDianaPlatformTool(context.Background(), r, owner)
+	if _, err := platformTool.Run(context.Background(), map[string]any{"operation": "group_list", "profile_id": "tg"}); err == nil || !strings.Contains(err.Error(), "不是机器人 tg 的主人") {
+		t.Fatalf("cross group_list error = %v", err)
+	}
 	if _, err := platformTool.Run(context.Background(), map[string]any{"operation": "mute", "profile_id": "tg", "group_id": "-1001", "user_id": "31415", "duration": 60}); err == nil || !strings.Contains(err.Error(), "不是机器人 tg 的主人") {
 		t.Fatalf("cross mute error = %v", err)
 	}
@@ -189,13 +203,13 @@ func TestCrossBotOperationsRequireTargetOwnership(t *testing.T) {
 		t.Fatalf("other owner's bot was touched: sent=%#v calls=%#v", sent, calls)
 	}
 
-	output, err := crossTool.Run(context.Background(), map[string]any{"operation": "bots"})
+	output, err := history.Run(context.Background(), map[string]any{"operation": "sessions"})
 	if err != nil || !strings.Contains(output, `"profile_id":"tg"`) || !strings.Contains(output, `"owned":false`) {
 		t.Fatalf("bots output=%s err=%v", output, err)
 	}
 }
 
-func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T) {
+func TestOwnedBotSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T) {
 	qq := newModerationTestChannel("owner")
 	tg := newModerationTestChannel("administrator")
 	other := newModerationTestChannel("other-owner")
@@ -253,15 +267,7 @@ func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T)
 		Kind: EventKindPrivate, MessageType: "private", ProfileID: "tg", ContextNamespace: "tg",
 		Platform: PlatformTelegram, UserID: "77777", SelfID: "20000", Time: dayStart.Add(220 * time.Minute).Unix(),
 	}
-	tool := newDianaCrossPlatformTool(r, tgOwnerAsk)
-
-	var _ agent.ToolOutputSchema = tool
-	schemaProps, _ := tool.OutputSchema()["properties"].(map[string]any)
-	for _, key := range []string{"bots", "sessions", "groups", "items"} {
-		if _, ok := schemaProps[key]; !ok {
-			t.Fatalf("OutputSchema missing %q", key)
-		}
-	}
+	tool := newDianaChatHistoryTool(r, tgOwnerAsk)
 
 	raw, err := tool.Run(context.Background(), map[string]any{
 		"operation": "sessions",
@@ -271,9 +277,9 @@ func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T)
 		t.Fatal(err)
 	}
 	var res struct {
-		OK           bool                        `json:"ok"`
-		SessionCount int                         `json:"session_count"`
-		Sessions     []dianaCrossPlatformSession `json:"sessions"`
+		OK           bool              `json:"ok"`
+		SessionCount int               `json:"session_count"`
+		Sessions     []ownedBotSession `json:"sessions"`
 	}
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
 		t.Fatalf("unmarshal=%v raw=%s", err, raw)
@@ -304,7 +310,7 @@ func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T)
 		t.Fatal(err)
 	}
 	var privRes struct {
-		Sessions []dianaCrossPlatformSession `json:"sessions"`
+		Sessions []ownedBotSession `json:"sessions"`
 	}
 	if err := json.Unmarshal([]byte(privRaw), &privRes); err != nil || len(privRes.Sessions) != 1 || privRes.Sessions[0].UserID != "30831" {
 		t.Fatalf("private sessions = %s err=%v", privRaw, err)
@@ -316,9 +322,9 @@ func TestCrossPlatformToolSessionsSummarizesOwnedGroupsAndPrivates(t *testing.T)
 	}
 }
 
-func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
+func TestLiveOwnedBotsTodayWhoMessagedReplay(t *testing.T) {
 	if os.Getenv("DIANA_LIVE_CROSS_PLATFORM_REPLAY") != "1" {
-		t.Skip("set DIANA_LIVE_CROSS_PLATFORM_REPLAY=1 and DIANA_LIVE_LLM=1 to run live cross_platform replay")
+		t.Skip("set DIANA_LIVE_CROSS_PLATFORM_REPLAY=1 and DIANA_LIVE_LLM=1 to run live owned-bot sessions replay")
 	}
 	client := liveLLMClient(t)
 
@@ -435,9 +441,9 @@ func TestLiveCrossPlatformTodayWhoMessagedReplay(t *testing.T) {
 }
 
 // Telegram 机器人的主人配成 @用户名时，数字 ID 原来只记在内存里，进程重启后主人还没在
-// Telegram 上开口，从 QQ 用 cross_platform 就认不出这台机器人是自己的：会话列表把它的群
-// 整个过滤掉，往那边群发消息也被拒。现在从发言人名录按 @用户名找回数字 ID。
-func TestCrossPlatformToolRecognizesTelegramUsernameOwnerAfterRestart(t *testing.T) {
+// Telegram 上开口，从 QQ 就认不出这台机器人是自己的：会话列表把它的群整个过滤掉，往那边
+// 群发消息也被拒。现在从发言人名录按 @用户名找回数字 ID。
+func TestOwnedBotsRecognizeTelegramUsernameOwnerAfterRestart(t *testing.T) {
 	r, _, tg := crossPlatformRuntime(t)
 	qqCfg := BotConfig{ID: "qq", Name: "QQ 号", Platform: PlatformOneBotV11, Enabled: true, OwnerID: "owner", BotAccount: "10000"}
 	tgCfg := BotConfig{ID: "tg", Name: "TG 号", Platform: PlatformTelegram, Enabled: true, OwnerID: "owner_handle", BotAccount: "20000", TelegramBotToken: "t"}
@@ -455,18 +461,17 @@ func TestCrossPlatformToolRecognizesTelegramUsernameOwnerAfterRestart(t *testing
 	}}
 	r.SetMessageHistoryStore(store)
 
-	tool := newDianaCrossPlatformTool(r, qqOwnerPrivateEvent())
-	output, err := tool.Run(context.Background(), map[string]any{"operation": "bots"})
+	output, err := newDianaChatHistoryTool(r, qqOwnerPrivateEvent()).Run(context.Background(), map[string]any{"operation": "sessions"})
 	if err != nil {
 		t.Fatal(err)
 	}
 	var listing struct {
-		Bots []dianaCrossPlatformBot `json:"bots"`
+		Bots []ownedBotInfo `json:"bots"`
 	}
 	if err := json.Unmarshal([]byte(output), &listing); err != nil || len(listing.Bots) != 2 || !listing.Bots[1].Owned {
 		t.Fatalf("telegram bot should be owned after restart: output=%s err=%v", output, err)
 	}
-	output, err = tool.Run(context.Background(), map[string]any{"operation": "send", "profile_id": "tg", "group_id": "-1001", "message": "从 QQ 转过来的"})
+	output, err = newDianaCrossSessionTool(r, qqOwnerPrivateEvent(), true).Run(context.Background(), map[string]any{"profile_id": "tg", "group_id": "-1001", "message": "从 QQ 转过来的"})
 	if err != nil || !strings.Contains(output, `"delivered":true`) {
 		t.Fatalf("send output=%s err=%v", output, err)
 	}
@@ -490,5 +495,109 @@ func TestTelegramOwnerIDLookupMissIsCached(t *testing.T) {
 	}
 	if store.speakerCalls != 1 {
 		t.Fatalf("speaker lookups = %d, want 1 within the miss window", store.speakerCalls)
+	}
+}
+
+// 生产 2026-12-07：主人在 QQ 群里让机器人「从 tg 总结下」某个话题，模型只搜了 QQ 这台
+// 机器人自己的群，没去读 Telegram 那边。跨机器人读会话原来要先 tool_search 找出单独的
+// 工具；现在 search 的 chat 直接能列各机器人的会话、传 profile_id 读那边。真机回放：
+// 模型要自己找到 Telegram 群里的讨论并总结出来。
+func TestLiveOwnerSummarizesTelegramGroupFromQQ(t *testing.T) {
+	if os.Getenv("DIANA_LIVE_CROSS_PLATFORM_REPLAY") != "1" {
+		t.Skip("set DIANA_LIVE_CROSS_PLATFORM_REPLAY=1 and DIANA_LIVE_LLM=1 to run live owned-bot summary replay")
+	}
+	client := liveLLMClient(t)
+
+	qq := newModerationTestChannel("member")
+	tg := newModerationTestChannel("member")
+	multi := NewMultiChannel([]ChannelBinding{
+		{ProfileID: "qq", Platform: PlatformOneBotV11, Channel: qq},
+		{ProfileID: "tg", Platform: PlatformTelegram, Channel: tg},
+	})
+	qqCfg := BotConfig{
+		ID: "qq", Name: "Diana", Platform: PlatformOneBotV11, Enabled: true,
+		OwnerID: "10001", BotAccount: "20001", AgentEnabled: true,
+	}.WithDefaults()
+	tgCfg := BotConfig{
+		ID: "tg", Name: "Diana", Platform: PlatformTelegram, Enabled: true,
+		OwnerID: "10002", BotAccount: "20002", TelegramBotToken: "t", AgentEnabled: true,
+	}.WithDefaults()
+
+	recorder := &liveResearchRecordedClient{client: client}
+	rt := NewRuntime(qqCfg, multi, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return recorder, nil
+	})
+	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{qqCfg, tgCfg}})
+	rt.SetIdentityLinkStore(newMemoryIdentityLinkStore())
+	if _, err := rt.LinkIdentityAccounts(context.Background(),
+		IdentityAccount{ProfileID: "qq", Platform: PlatformOneBotV11, UserID: "10001"},
+		IdentityAccount{ProfileID: "tg", Platform: PlatformTelegram, UserID: "10002"}); err != nil {
+		t.Fatal(err)
+	}
+
+	loc := time.FixedZone("CST", 8*3600)
+	base := time.Date(2026, 12, 7, 9, 0, 0, 0, loc)
+	tgLines := []struct{ user, name, text string }{
+		{"40003", "雨天", "免费 Google AI Ultra 又能开了，消息来源是一个 Telegram 羊毛频道今早发的帖子"},
+		{"40003", "雨天", "方法：新开一个美区 Google 账号，进 Google One 的学生优惠页，用 .edu 邮箱验证就能领 Ultra 试用"},
+		{"40004", "晴天", "要挂美国节点吗"},
+		{"40003", "雨天", "要，全程美国节点，付款页选 PayPal 不用绑卡，试用期 4 个月，记得到期前取消"},
+		{"40004", "晴天", "我开成功了，Veo 和 Deep Think 都能用"},
+	}
+	for i, line := range tgLines {
+		ev := MessageEvent{
+			Kind: EventKindGroup, ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram,
+			GroupID: "-10010001", GroupName: "TG测试群", UserID: line.user, SenderName: line.name,
+			MessageID: "t" + strconv.Itoa(i+1), RawMessage: line.text, Time: base.Add(time.Duration(i) * time.Minute).Unix(),
+		}
+		ev.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": ev.RawMessage}}}
+		rt.remember(ev)
+	}
+
+	ask := "嘉然从tg总结下免费谷歌ultra开通方法和来源"
+	askTime := base.Add(83 * time.Minute)
+	event := MessageEvent{
+		Kind: EventKindGroup, MessageType: "group", ProfileID: "qq", ContextNamespace: "qq",
+		Platform: PlatformOneBotV11, GroupID: "100200", GroupName: "QQ测试群", UserID: "10001", SelfID: "20001",
+		SenderName: "主人", MessageID: "q1", Time: askTime.Unix(), RawMessage: ask,
+		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": ask}}},
+	}
+	rel := rt.relationshipPolicy(context.Background(), event)
+	registry, err := rt.newReplyAgentRegistry(context.Background(), qqCfg, event, rel, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer registry.Close()
+	head, tail := rt.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, registry)
+	userLine := "【当前需要回复的消息】【群聊】【消息时间：2026-12-07 10:23:08（UTC+08:00）】【当前发言者】主人（10001）\n" + ask
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: head},
+		{Role: llm.RoleSystem, Content: tail},
+		{Role: llm.RoleUser, Content: userLine},
+	}
+	ctx := rt.withReplyIdentityPrivacyContext(context.Background(), event, nil)
+	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	defer cancel()
+
+	reply, err := rt.generateReply(ctx, qqCfg, event, rel, messages, registry)
+	if err != nil {
+		t.Fatalf("generateReply failed: %v", err)
+	}
+	recorder.mu.Lock()
+	var trail []string
+	for _, call := range recorder.calls {
+		if calls, ok := call["tool_calls"].([]llm.ToolCall); ok {
+			for _, c := range calls {
+				args, _ := json.Marshal(c.Arguments)
+				trail = append(trail, c.Name+" "+string(args))
+			}
+		}
+	}
+	recorder.mu.Unlock()
+	t.Logf("tool calls:\n%s\nreply:\n%s", strings.Join(trail, "\n"), reply)
+	for _, want := range []string{"学生", "美国"} {
+		if !strings.Contains(reply, want) {
+			t.Errorf("总结没读到 Telegram 群里的方法（缺 %q）：\n%s", want, reply)
+		}
 	}
 }

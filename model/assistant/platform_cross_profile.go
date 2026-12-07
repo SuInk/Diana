@@ -40,7 +40,7 @@ func (t *dianaPlatformTool) runCrossProfile(ctx context.Context, profileID strin
 	case operation == platformOpGroupList || operation == platformOpFriendList:
 		target, err = t.runtime.ownedCrossBotTarget(t.event, profileID, "", "")
 	default:
-		err = fmt.Errorf("跨机器人操作需要 group_id：先用 cross_platform 的 groups 查那台机器人在哪些群")
+		err = fmt.Errorf("跨机器人操作需要 group_id：先用 group_list 带同一个 profile_id 查那台机器人在哪些群")
 	}
 	if err != nil {
 		return "", err

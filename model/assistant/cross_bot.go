@@ -169,12 +169,12 @@ func (r *Runtime) requesterOwnsProfile(event MessageEvent, target BotConfig) boo
 }
 
 // ownedOtherBotHistoryPrefixes 列出发起人名下其他机器人的群和私聊会话前缀，主人跨对话
-// 检索聊天记录时一并带上。和 cross_platform 读记录同一套主人核对（requesterOwnsProfile，
+// 检索聊天记录时一并带上。和带 profile_id 读那边会话同一套主人核对（requesterOwnsProfile，
 // 关联过的各平台账号都算），不看「跨平台记忆」开关：那个开关管的是长期记忆互通，主人本来
-// 就能用 cross_platform 读这些会话，检索不该比它窄。
+// 就能读这些会话，检索不该比它窄。
 //
-// 和 cross_platform 一样只算在跑的机器人，搜到的消息才能接着用它读前后文。只在按
-// 机器人分命名空间时成立：单台运行时会话键不带机器人 ID，没有别的机器人可加。
+// 只算在跑的机器人，和 ownedCrossBotTarget 一致，搜到的消息才能接着带 profile_id 读前后文。
+// 只在按机器人分命名空间时成立：单台运行时会话键不带机器人 ID，没有别的机器人可加。
 func (r *Runtime) ownedOtherBotHistoryPrefixes(event MessageEvent) []string {
 	current := strings.TrimSpace(event.ContextNamespace)
 	if current == "" {

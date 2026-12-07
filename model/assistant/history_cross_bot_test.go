@@ -74,7 +74,7 @@ func qqGroupEvent(userID string) MessageEvent {
 
 // 生产 2026-12-07：主人在 QQ 群里让机器人看某个 Telegram 群友最近说了什么。scope=all
 // 只搜 QQ 那台机器人自己的群，按昵称找人报「没有这个发言人」，按账号查也是 0 条，
-// 可 cross_platform 明明能读那台机器人的群。现在主人的跨对话检索带上他名下其他机器人
+// 可主人明明有权读那台机器人的群。现在主人的跨对话检索带上他名下其他机器人
 // 的群和私聊，命中的消息标出来自哪台机器人。
 func TestOwnerCrossSessionSearchCoversOwnedOtherBots(t *testing.T) {
 	r, store := crossBotHistoryRuntime(t, true)
@@ -90,7 +90,7 @@ func TestOwnerCrossSessionSearchCoversOwnedOtherBots(t *testing.T) {
 	if !slices.Equal(store.query.SenderUserIDs, []string{"31415"}) {
 		t.Fatalf("按昵称解析出的账号不对：%+v", store.query.SenderUserIDs)
 	}
-	for _, fragment := range []string{`"bot_profile_id":"tg"`, `"bot_platform":"telegram"`, "你名下所有机器人", "cross_platform"} {
+	for _, fragment := range []string{`"bot_profile_id":"tg"`, `"bot_platform":"telegram"`, "你名下所有机器人", "传 profile_id"} {
 		if !strings.Contains(output, fragment) {
 			t.Fatalf("输出缺少 %s：%s", fragment, output)
 		}
@@ -98,7 +98,7 @@ func TestOwnerCrossSessionSearchCoversOwnedOtherBots(t *testing.T) {
 }
 
 // 两台机器人各有各的主人（账号没关联）时，QQ 的主人不能借检索读 Telegram 那台的会话，
-// 和 cross_platform 的主人核对一致；非主人照旧只搜可见的群。
+// 和读其他机器人会话（profile_id）的主人核对一致；非主人照旧只搜可见的群。
 func TestCrossSessionSearchSkipsBotsOwnedBySomeoneElse(t *testing.T) {
 	r, store := crossBotHistoryRuntime(t, false)
 	owner := qqGroupEvent("owner")
