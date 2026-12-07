@@ -188,19 +188,28 @@ func (s *SQLiteStore) ListMessageSpeakers(ctx context.Context, query assistant.M
 	if limit <= 0 {
 		limit = -1
 	}
-	where := `session = ?`
-	args := []any{session}
-	sessions := nonEmptySessions(query.Sessions)
+	// scope 是会话范围，找账号和取回昵称两步共用：昵称也只取这些会话里用过的，别的群里
+	// 的群名片同样是那边才看得到的信息。
+	scope := `session = ?`
+	scopeArgs := []any{session}
 	if query.CrossSession {
-		where = `session LIKE ? ESCAPE '\'`
-		args = []any{escapeMessageHistoryLike(prefix) + "%"}
-		if len(sessions) > 0 {
-			where += ` AND session IN (` + placeholders(len(sessions)) + `)`
+		prefixes := crossSessionPrefixes(prefix, query.ExtraSessionPrefixes)
+		parts := make([]string, 0, len(prefixes))
+		scopeArgs = make([]any, 0, len(prefixes))
+		for _, item := range prefixes {
+			parts = append(parts, `session LIKE ? ESCAPE '\'`)
+			scopeArgs = append(scopeArgs, escapeMessageHistoryLike(item)+"%")
+		}
+		scope = `(` + strings.Join(parts, ` OR `) + `)`
+		if sessions := nonEmptySessions(query.Sessions); len(sessions) > 0 {
+			scope += ` AND session IN (` + placeholders(len(sessions)) + `)`
 			for _, item := range sessions {
-				args = append(args, item)
+				scopeArgs = append(scopeArgs, item)
 			}
 		}
 	}
+	where := scope
+	args := append([]any(nil), scopeArgs...)
 	name := strings.ToLower(strings.TrimSpace(query.Name))
 	handle := strings.TrimPrefix(name, "@")
 	if name != "" {
@@ -240,19 +249,6 @@ GROUP BY user_id ORDER BY `+order+` LIMIT ?`, append(args, limit)...)
 	}
 	if len(ids) == 0 {
 		return nil, nil
-	}
-	scope := `session = ?`
-	scopeArgs := []any{session}
-	if query.CrossSession {
-		scope = `session LIKE ? ESCAPE '\'`
-		scopeArgs = []any{escapeMessageHistoryLike(prefix) + "%"}
-		// 昵称也只取这些会话里用过的：别的群里的群名片同样是那边才看得到的信息。
-		if len(sessions) > 0 {
-			scope += ` AND session IN (` + placeholders(len(sessions)) + `)`
-			for _, item := range sessions {
-				scopeArgs = append(scopeArgs, item)
-			}
-		}
 	}
 	rows, err := s.eventReader().QueryContext(ctx, `
 SELECT user_id, sender_name, username, first_seen, last_seen FROM message_speakers

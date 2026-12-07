@@ -152,3 +152,31 @@ func TestListMessageSpeakersPagesByUserID(t *testing.T) {
 		t.Fatalf("翻完只看到 %d 个账号，应为 %d", len(seen), total)
 	}
 }
+
+// 主人跨对话按昵称找人：名录除了当前机器人的群，还要认他名下其他机器人的前缀
+// （生产 2026-12-07：QQ 那台按昵称找只在 Telegram 群说过话的人，报「没有这个发言人」）。
+func TestListMessageSpeakersHonorsExtraSessionPrefixes(t *testing.T) {
+	ctx := context.Background()
+	store := vectorStore(t)
+	if err := store.AppendMessageEvent(ctx, "tg:group:-10042", speakerEvent(10, "50001", "雨天", "", "1")); err != nil {
+		t.Fatal(err)
+	}
+	qqEvent := speakerEvent(20, "50002", "晴天", "", "2")
+	qqEvent.Platform, qqEvent.GroupID = "onebot-v11", "100200"
+	if err := store.AppendMessageEvent(ctx, "qq:group:100200", qqEvent); err != nil {
+		t.Fatal(err)
+	}
+
+	query := assistant.MessageSpeakerQuery{Session: "qq:group:100200", SessionPrefix: "qq:group:", CrossSession: true, Name: "雨天"}
+	if got, err := store.ListMessageSpeakers(ctx, query); err != nil || len(got) != 0 {
+		t.Fatalf("没带额外前缀时只在本机器人的群里找：%+v err=%v", got, err)
+	}
+	query.ExtraSessionPrefixes = []string{"qq:private:", "tg:group:", "tg:private:"}
+	if got, err := store.ListMessageSpeakers(ctx, query); err != nil || len(got) != 1 || got[0].UserID != "50001" {
+		t.Fatalf("带上 tg 前缀后要找到 Telegram 群里的人：%+v err=%v", got, err)
+	}
+	query.Name = "晴天"
+	if got, err := store.ListMessageSpeakers(ctx, query); err != nil || len(got) != 1 || got[0].UserID != "50002" {
+		t.Fatalf("本机器人的群照样找得到：%+v err=%v", got, err)
+	}
+}

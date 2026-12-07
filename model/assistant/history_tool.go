@@ -111,6 +111,9 @@ type dianaChatHistoryItem struct {
 	GroupID                 string   `json:"group_id,omitempty"`
 	// PrivateChatUserID 标出不在当前对话里的私聊消息是和哪个账号的私聊（主人跨对话检索）。
 	PrivateChatUserID string `json:"private_chat_user_id,omitempty"`
+	// BotProfileID 和 BotPlatform 标出主人跨对话检索命中的、主人名下其他机器人那边的消息。
+	BotProfileID string `json:"bot_profile_id,omitempty"`
+	BotPlatform  string `json:"bot_platform,omitempty"`
 }
 
 // withRecallSink 绑定本轮的撤回响应收集器。只有正式回复路径需要它：读到撤回记录后
@@ -714,12 +717,14 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		view = t.runtime.crossGroupVisibility(ctx, t.event)
 	}
 	visibleSessions := view.searchSessions(sessionKey(t.event))
-	// 主人跨对话检索所有对话：群之外再加上全部私聊。其他人只搜可见的群和当前对话。
-	var extraPrefixes []string
+	// 主人跨对话检索所有对话：群之外再加上全部私聊，以及他名下其他机器人（别的平台）
+	// 的群和私聊。其他人只搜可见的群和当前对话。
+	var extraPrefixes, otherBotPrefixes []string
 	if crossGroup && !view.restricted {
-		extraPrefixes = []string{privateHistorySessionPrefix(t.event)}
+		otherBotPrefixes = t.runtime.ownedOtherBotHistoryPrefixes(t.event)
+		extraPrefixes = append([]string{privateHistorySessionPrefix(t.event)}, otherBotPrefixes...)
 	}
-	senders, resolvedSenders, senderNote, err := t.resolveSearchSenders(ctx, senderInput, senderName, crossGroup, visibleSessions)
+	senders, resolvedSenders, senderNote, err := t.resolveSearchSenders(ctx, senderInput, senderName, crossGroup, visibleSessions, extraPrefixes)
 	if err != nil {
 		return dianaChatHistoryResult{}, err
 	}
@@ -817,6 +822,9 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		if len(extraPrefixes) > 0 {
 			label = "同一机器人的所有群和私聊"
 		}
+		if len(otherBotPrefixes) > 0 {
+			label = "你名下所有机器人（含其他平台）的群和私聊"
+		}
 		if view.restricted {
 			// 关键词检索已限定在可见的群里，这里兜住语义检索混进来的候选。
 			prefix := groupHistorySessionPrefix(t.event)
@@ -841,7 +849,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		Message: "已在" + label + "内按指定时间顺序进行关键词检索，返回命中消息原文。",
 		Sender:  sender, ResolvedSenders: resolvedSenders,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page,
-		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id；带 private_chat_user_id 的是和该账号的私聊，不在当前对话里。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
+		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id；带 private_chat_user_id 的是和该账号的私聊，不在当前对话里；带 bot_profile_id 的是你名下其他机器人那边的消息，around 读不到，看前后文改用 cross_platform（operation=recent，profile_id 取 bot_profile_id，再传 group_id 或 user_id）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
 	}
 	if !crossGroup {
 		result.GroupID = t.event.GroupID
@@ -1245,6 +1253,9 @@ func (t *dianaChatHistoryTool) items(ctx context.Context, events []MessageEvent)
 		item := chatHistoryItem(event, cfg)
 		if event.Kind == EventKindPrivate && sessionKey(event) != sessionKey(t.event) {
 			item.PrivateChatUserID = strings.TrimSpace(event.UserID)
+		}
+		if namespace := strings.TrimSpace(event.ContextNamespace); namespace != "" && namespace != strings.TrimSpace(t.event.ContextNamespace) {
+			item.BotProfileID, item.BotPlatform = namespace, NormalizePlatformID(event.Platform)
 		}
 		if item.ImageCount > 0 {
 			item.ImageDescriptions = t.runtime.historyImageCachedSegmentDescriptions(ctx, event.Segments)
@@ -1757,12 +1768,12 @@ func uniqueLowerFields(text string) []string {
 //
 // 模型把昵称误填进 sender_user_id 也很常见（按账号过滤必然查空），名录里该值不是任何
 // 账号、却能对上昵称时按昵称处理，并在结果里说明。
-func (t *dianaChatHistoryTool) resolveSearchSenders(ctx context.Context, senderID, senderName string, crossGroup bool, sessions []string) ([]string, []MessageSpeaker, string, error) {
+func (t *dianaChatHistoryTool) resolveSearchSenders(ctx context.Context, senderID, senderName string, crossGroup bool, sessions, extraPrefixes []string) ([]string, []MessageSpeaker, string, error) {
 	if senderID != "" {
 		if senderName != "" || t.runtime.speakerStore() == nil {
 			return []string{senderID}, nil, "", nil
 		}
-		speakers, err := t.runtime.resolveSpeakers(ctx, t.event, senderID, crossGroup, sessions, 50)
+		speakers, err := t.runtime.resolveSpeakers(ctx, t.event, senderID, crossGroup, sessions, extraPrefixes, 50)
 		if err != nil || len(speakers) == 0 {
 			return []string{senderID}, nil, "", nil
 		}
@@ -1781,7 +1792,7 @@ func (t *dianaChatHistoryTool) resolveSearchSenders(ctx context.Context, senderI
 	if t.runtime.speakerStore() == nil {
 		return nil, nil, "", fmt.Errorf("当前历史存储不支持按昵称找人；请改用 sender_user_id，或把昵称放进 query 做全文检索")
 	}
-	speakers, err := t.runtime.resolveSpeakers(ctx, t.event, senderName, crossGroup, sessions, 50)
+	speakers, err := t.runtime.resolveSpeakers(ctx, t.event, senderName, crossGroup, sessions, extraPrefixes, 50)
 	if err != nil {
 		return nil, nil, "", fmt.Errorf("按昵称查找发言人失败: %w", err)
 	}
