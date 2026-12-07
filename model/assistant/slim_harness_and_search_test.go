@@ -421,8 +421,10 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 	}
 	runeCount := len([]rune(string(raw)))
 	t.Logf("primary tool definitions size: %d runes (%d bytes)", runeCount, len(raw))
-	if runeCount > 9000 {
-		t.Fatalf("primary tool schema bloated to %d runes (want <= 9000): %s", runeCount, string(raw))
+	// 12-08 search 族给 chat 补上 cursor（约 60 字）时从 9000 放到 9100：缺了它模型会把
+	// next_cursor 塞进 read 的整数 offset，翻页直接失败。
+	if runeCount > 9100 {
+		t.Fatalf("primary tool schema bloated to %d runes (want <= 9100): %s", runeCount, string(raw))
 	}
 }
 

@@ -149,10 +149,13 @@ func assistantSearchToolFamily() agent.ToolFamily {
 				Summary: "并发回忆聊天记录（含跨群）、长期记忆、人物画像与笔记本/黑话；陌生人名、外号、梗或以前聊过的事拿不准先查，别凭读音或印象猜",
 			},
 			{
+				// cursor 必须暴露：结果让模型「传 cursor=next_cursor 续读」，族 schema 里没有它时，
+				// 模型只看得到 read 的 offset（续读位置），会把游标串塞进 offset 被整数校验拦下，
+				// 改传数字 offset 后 range 又不认，只会反复读回第一页。
 				Action:       "chat",
 				Tool:         dianaChatHistoryToolName,
 				Summary:      "按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人用 sessions 列各平台机器人的会话，profile_id 读",
-				ExposeParams: []string{"operation", "message_id", "query", "sender_name", "sender_user_id", "scope", "group_id", "profile_id", "days", "order", "limit"},
+				ExposeParams: []string{"operation", "message_id", "query", "sender_name", "sender_user_id", "scope", "group_id", "profile_id", "days", "order", "limit", "cursor"},
 			},
 			{
 				Action:  "image",
