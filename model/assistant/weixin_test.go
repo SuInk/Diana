@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -540,6 +541,153 @@ func TestWeixinSendImageUploadsEncryptedToCDN(t *testing.T) {
 	}
 	if roundTrip, err := weixinMediaKey("", stringFromAny(media["aes_key"])); err != nil || !bytes.Equal(roundTrip, key) {
 		t.Fatalf("aes_key does not round-trip through the inbound decoder: %v", err)
+	}
+}
+
+func TestWeixinSendVideoUploadsEncryptedToCDN(t *testing.T) {
+	fake := newWeixinFakeServer(t)
+	channel := newTestWeixinChannel(fake, t.TempDir())
+	channel.state.ContextTokens = map[string]string{"alice@im.wechat": "ctx-alice"}
+	// 解析插件交出来的是本地绝对路径（见 resolver_legacy 的 downloadResolverVideo）。
+	plain := append([]byte("\x00\x00\x00\x18ftypmp42"), bytes.Repeat([]byte{7}, 5000)...)
+	path := filepath.Join(t.TempDir(), "video.mp4")
+	if err := os.WriteFile(path, plain, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", Text: "视频来了", VideoURLs: []string{path}}); err != nil {
+		t.Fatalf("send: %v", err)
+	}
+	fake.mu.Lock()
+	uploads, uploaded := fake.uploads, fake.uploaded
+	fake.mu.Unlock()
+	if len(uploads) != 1 || len(uploaded) != 1 {
+		t.Fatalf("uploads=%d cdn posts=%d", len(uploads), len(uploaded))
+	}
+	req := uploads[0]
+	if req["media_type"] != float64(weixinUploadMediaVideo) || req["rawsize"] != float64(len(plain)) {
+		t.Fatalf("getuploadurl request = %+v", req)
+	}
+	if req["rawfilemd5"] != weixinMD5Hex(plain) || req["filesize"] != float64(len(uploaded[0])) {
+		t.Fatalf("size/md5 mismatch: %+v", req)
+	}
+	key, err := hex.DecodeString(stringFromAny(req["aeskey"]))
+	if err != nil {
+		t.Fatal(err)
+	}
+	decrypted, err := weixinDecryptAESECB(uploaded[0], key)
+	if err != nil || !bytes.Equal(decrypted, plain) {
+		t.Fatalf("CDN received something that does not decrypt to the video (err=%v)", err)
+	}
+
+	sends := fake.sent()
+	if len(sends) != 2 {
+		t.Fatalf("sendmessage called %d times, want text then video", len(sends))
+	}
+	item := sends[1]["msg"].(map[string]any)["item_list"].([]any)[0].(map[string]any)
+	if item["type"] != float64(weixinItemVideo) {
+		t.Fatalf("second item type = %v", item["type"])
+	}
+	video := item["video_item"].(map[string]any)
+	// video_size 是密文长度（PKCS#7 整块填充后的长度），不是明文长度。
+	if video["video_size"] != float64(len(uploaded[0])) || video["video_size"] != float64((len(plain)/16+1)*16) {
+		t.Fatalf("video_size = %v, ciphertext=%d", video["video_size"], len(uploaded[0]))
+	}
+	media := video["media"].(map[string]any)
+	if media["encrypt_query_param"] != "download-param-1" || media["encrypt_type"] != float64(1) {
+		t.Fatalf("video media = %+v", media)
+	}
+	if roundTrip, err := weixinMediaKey("", stringFromAny(media["aes_key"])); err != nil || !bytes.Equal(roundTrip, key) {
+		t.Fatalf("aes_key does not round-trip through the inbound decoder: %v", err)
+	}
+}
+
+func TestWeixinSendVideoFromRemoteURL(t *testing.T) {
+	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
+	plain := append([]byte("\x00\x00\x00\x18ftypmp42"), bytes.Repeat([]byte{9}, 2048)...)
+	remote := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "video/mp4")
+		_, _ = w.Write(plain)
+	}))
+	defer remote.Close()
+
+	fake := newWeixinFakeServer(t)
+	channel := newTestWeixinChannel(fake, t.TempDir())
+	channel.mediaClient = remote.Client()
+	channel.state.ContextTokens = map[string]string{"alice@im.wechat": "ctx-alice"}
+
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", VideoURLs: []string{remote.URL + "/clip.mp4"}}); err != nil {
+		t.Fatalf("send remote video: %v", err)
+	}
+	sends := fake.sent()
+	if len(sends) != 1 {
+		t.Fatalf("sendmessage called %d times, want 1 video", len(sends))
+	}
+	item := sends[0]["msg"].(map[string]any)["item_list"].([]any)[0].(map[string]any)
+	if item["type"] != float64(weixinItemVideo) {
+		t.Fatalf("item type = %v", item["type"])
+	}
+}
+
+func TestWeixinSendVideoRejectsInvalidSources(t *testing.T) {
+	fake := newWeixinFakeServer(t)
+	channel := newTestWeixinChannel(fake, t.TempDir())
+	channel.state.ContextTokens = map[string]string{"alice@im.wechat": "ctx-alice"}
+	dir := t.TempDir()
+
+	big := filepath.Join(dir, "big.mp4")
+	if err := os.WriteFile(big, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(big, weixinVideoMaxBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", VideoURLs: []string{big}}); err == nil || !strings.Contains(err.Error(), "超过上限") {
+		t.Fatalf("oversize video err = %v", err)
+	}
+
+	empty := filepath.Join(dir, "empty.mp4")
+	if err := os.WriteFile(empty, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", VideoURLs: []string{empty}}); err == nil || !strings.Contains(err.Error(), "文件为空") {
+		t.Fatalf("empty video err = %v", err)
+	}
+
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", VideoURLs: []string{dir}}); err == nil || !strings.Contains(err.Error(), "文件不可读") {
+		t.Fatalf("dir video err = %v", err)
+	}
+
+	text := filepath.Join(dir, "not-video.mp4")
+	if err := os.WriteFile(text, []byte("<html>not a video</html>"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", VideoURLs: []string{text}}); err == nil || !strings.Contains(err.Error(), "文本") {
+		t.Fatalf("text video err = %v", err)
+	}
+
+	if len(fake.sent()) != 0 {
+		t.Fatalf("nothing should have been sent, got %d", len(fake.sent()))
+	}
+}
+
+func TestWeixinSendAudioStillReportsUnsupported(t *testing.T) {
+	fake := newWeixinFakeServer(t)
+	channel := newTestWeixinChannel(fake, t.TempDir())
+	channel.state.ContextTokens = map[string]string{"alice@im.wechat": "ctx-alice"}
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", AudioURLs: []string{"base64://AAAA"}}); err == nil {
+		t.Fatal("audio-only message should report that voice is unsupported")
+	}
+
+	path := filepath.Join(t.TempDir(), "video.mp4")
+	if err := os.WriteFile(path, append([]byte("\x00\x00\x00\x18ftypmp42"), bytes.Repeat([]byte{3}, 64)...), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := channel.Send(context.Background(), OutgoingMessage{UserID: "alice@im.wechat", VideoURLs: []string{path}, AudioURLs: []string{"base64://AAAA"}}); err != nil {
+		t.Fatalf("video+audio should skip audio and send video: %v", err)
+	}
+	if len(fake.sent()) != 1 {
+		t.Fatalf("sent = %d, want 1 video", len(fake.sent()))
 	}
 }
 

@@ -14,14 +14,11 @@ import (
 	"io"
 	"net/http"
 	"net/url"
-	"os"
 	"path/filepath"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
-
-	"github.com/SuInk/diana/model/netguard"
 )
 
 const (
@@ -190,7 +187,7 @@ func qqMediaPayload(ctx context.Context, source string, fileType int, maxBytes i
 	case qqFileTypeFile:
 		kind, defaultName = "文件", "file"
 	}
-	data, err := qqReadMediaBytes(ctx, source, maxBytes)
+	data, err := readOutboundMediaBytes(ctx, nil, source, "qq", maxBytes)
 	if err != nil {
 		return nil, "", fmt.Errorf("qq: 读取%s失败: %w", kind, err)
 	}
@@ -201,31 +198,6 @@ func qqMediaPayload(ctx context.Context, source string, fileType int, maxBytes i
 		}
 	}
 	return data, qqUploadName(source, defaultName), nil
-}
-
-// qqReadMediaBytes 读出非图片媒体的字节：本地路径直接读，外链下载到缓存再读。
-func qqReadMediaBytes(ctx context.Context, source string, maxBytes int64) ([]byte, error) {
-	value := strings.TrimSpace(source)
-	if path := rawAbsoluteMediaPath(value); path != "" {
-		info, err := os.Stat(path)
-		if err != nil || info.IsDir() {
-			return nil, fmt.Errorf("文件不可读: %s", filepath.Base(path))
-		}
-		if info.Size() > maxBytes {
-			return nil, fmt.Errorf("文件 %d 字节超过上限 %d", info.Size(), maxBytes)
-		}
-		return os.ReadFile(path)
-	}
-	remote := normalizedHTTPURL(value)
-	if remote == "" {
-		return nil, fmt.Errorf("无法识别的媒体来源")
-	}
-	path, _, release, err := acquireMediaDownload(ctx, netguard.NewPublicDownloadClient(), remote, "media", "", "qq", maxBytes)
-	if err != nil {
-		return nil, err
-	}
-	defer release()
-	return os.ReadFile(path)
 }
 
 // qqUploadName 从来源中取平台可识别的文件名；取不到或没有扩展名时用默认名。
