@@ -121,7 +121,7 @@ func containsIdentityAliasToken(text string) bool {
 }
 
 var (
-	identityPrivacyJSONIDPattern = regexp.MustCompile(`(?i)"([a-z0-9_]*(?:user_id|group_id|qq|uin)|owner_id|operator_id|self_id)"\s*:\s*(?:"([^"\\]+)"|([1-9][0-9]{4,13}))`)
+	identityPrivacyJSONIDPattern = regexp.MustCompile(`(?i)"([a-z0-9_]*(?:user_id|group_id|qq|uin)|owner_id|operator_id|self_id)"\s*:\s*(?:"([^"\\]+)"|(-?[1-9][0-9]{4,13}))`)
 	identityPrivacyCQIDPattern   = regexp.MustCompile(`(?i)\[CQ:(?:at|contact),[^\]]*(?:qq|id)=([1-9][0-9]{4,13})`)
 	identityPrivacyLabelPattern  = regexp.MustCompile(`(?i)(?:QQ号|QQ群号|QQ|UIN)\s*[:：=为]?\s*([1-9][0-9]{4,13})`)
 	// 消息 ID 单独匹配：它允许负号，长度范围也和 QQ 号不同。
@@ -532,7 +532,7 @@ func (s *identityPrivacyScope) registerSegments(segments []MessageSegment) {
 
 func (s *identityPrivacyScope) register(realID string, role string) string {
 	realID = strings.TrimSpace(realID)
-	if !isLikelyChatIdentifier(realID) && !isOpaqueChatIdentifier(realID) {
+	if !isLikelyChatIdentifier(realID) && !isOpaqueChatIdentifier(realID) && !isNegativeChatIdentifier(realID) {
 		return realID
 	}
 	role = normalizeIdentityPrivacyRole(role)
@@ -608,6 +608,15 @@ func isLikelyChatIdentifier(value string) bool {
 		}
 	}
 	return true
+}
+
+// isNegativeChatIdentifier 认 Telegram 的群和频道号：负号加数字，超级群是 -100 开头的
+// 十三位数字。它既不是 QQ 号那样的正整数，也不含字母，以前两条规则都接不住，群号就以
+// 真号发给模型，和旁边的 g_ 别名格式不一样，模型会自己给它补个 g_ 前缀，结果被当成伪造
+// 别名清空。只在结构化字段（事件、group_id 这类键）里登记，正文里的负数不会被误认。
+func isNegativeChatIdentifier(value string) bool {
+	digits, ok := strings.CutPrefix(value, "-")
+	return ok && len(digits) >= 5 && len(digits) <= 16 && digits[0] != '0' && strings.Trim(digits, "0123456789") == ""
 }
 
 // Opaque platform IDs (for example QQ official openids and Telegram usernames)

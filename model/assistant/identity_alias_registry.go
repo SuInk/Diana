@@ -146,7 +146,8 @@ func (s *identityPrivacyScope) replaceKnownNumbers(text string) string {
 		digits := text[start:i]
 		from, id := start, digits
 		if start > 0 && text[start-1] == '-' {
-			if role, ok := s.known.role("-" + digits); ok && role == "message" {
+			// 负号开头的消息 ID 和 Telegram 群号都连负号一起换，不能只换后面的数字。
+			if role, ok := s.known.role("-" + digits); ok && (role == "message" || role == "group") {
 				from, id = start-1, "-"+digits
 			}
 		}

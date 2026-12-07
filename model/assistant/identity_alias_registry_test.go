@@ -163,3 +163,41 @@ func TestIdentityPrivacyProtectRequestPreScansLaterMessages(t *testing.T) {
 		t.Fatalf("占位符误匹配破坏了 JSON user_id 键名: %s", placeholderReq.Messages[1].Content)
 	}
 }
+
+// 生产 2026-12-07：Telegram 群号是负数（超级群 -100 开头），既不像 QQ 号也不含字母，
+// 隐私层不给它换别名，模型看到的是真群号，和旁边的 g_ 别名格式不一样，就自己补了个
+// g_ 前缀去调工具，结果被当成伪造别名清空。现在负数群号也换成 g_ 别名，调工具时还原。
+func TestIdentityPrivacyMasksTelegramNegativeGroupIDs(t *testing.T) {
+	enabled := true
+	runtime := NewRuntime(BotConfig{LLMIdentityMaskingEnabled: &enabled}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	const groupID = "-100200123456"
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformTelegram, SelfID: "2000002", GroupID: groupID, UserID: "3000003", MessageID: "88", Time: 1}
+	scope := identityPrivacyScopeFromContext(runtime.withIdentityPrivacyContext(context.Background(), event, nil))
+
+	masked := scope.protectText(`{"group_id":"` + groupID + `"} 群 ` + groupID + ` 里气温 -123456 度`)
+	if strings.Contains(masked, "100200123456") {
+		t.Fatalf("负数群号没脱敏: %s", masked)
+	}
+	alias := scope.register(groupID, "group")
+	if !strings.HasPrefix(alias, "g_") || strings.Count(masked, alias) != 2 {
+		t.Fatalf("群号要连负号一起换成 g_ 别名 %s: %s", alias, masked)
+	}
+	if !strings.Contains(masked, "-123456 度") {
+		t.Fatalf("正文里没登记过的负数不能动: %s", masked)
+	}
+	restored := scope.restoreToolCalls([]llm.ToolCall{{Name: "chat_history", Arguments: map[string]any{"group_id": alias}}})
+	if got := restored[0].Arguments["group_id"]; got != groupID {
+		t.Fatalf("调工具时要还原真群号: %v", got)
+	}
+
+	// 下一轮这个群不在事件里，跨会话结果里的群号照全局名单换成同一个别名。
+	other := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, SelfID: "2000002", GroupID: "5000005", UserID: "4000004", MessageID: "99", Time: 2}
+	next := identityPrivacyScopeFromContext(runtime.withIdentityPrivacyContext(context.Background(), other, nil))
+	if got := next.protectText("sessions: group_id=" + groupID); got != "sessions: group_id="+alias {
+		t.Fatalf("下一轮要换成同一个别名: %s", got)
+	}
+	// 太短的负数（四位）不当群号。
+	if isNegativeChatIdentifier("-1001") || isNegativeChatIdentifier("-0123456") || !isNegativeChatIdentifier(groupID) {
+		t.Fatal("负数群号识别范围不对")
+	}
+}
