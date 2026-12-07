@@ -173,6 +173,8 @@ type MessageSpeakerQuery struct {
 	AfterUserID string
 	// Sessions 非空时跨会话只在这些会话的名录里找，见 crossGroupVisibility。
 	Sessions []string
+	// ExtraSessionPrefixes 同 MessageHistorySearchQuery.ExtraSessionPrefixes。
+	ExtraSessionPrefixes []string
 }
 
 // MessageSpeaker 是名录里的一个账号。Names 是它在范围内用过的昵称，最近的在前。
