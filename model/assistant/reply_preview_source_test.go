@@ -62,7 +62,7 @@ func TestReplyPreviewStreamsSendTextNotPlainText(t *testing.T) {
 		events <- event
 	}
 	close(events)
-	if _, err := accumulateChatEvents(ctx, req, events); err != nil {
+	if _, err := accumulateChatEvents(ctx, req, events, llmStreamStallTimeout); err != nil {
 		t.Fatal(err)
 	}
 	if len(observer.texts) != 2 || observer.texts[0] != "你" || observer.texts[1] != "你好" {
@@ -82,7 +82,7 @@ func TestReplyPreviewSkipsHiddenAndSideCalls(t *testing.T) {
 			events <- textDelta(`{"unfinished":"","missing":""}`)
 			events <- llm.ChatEvent{Type: llm.ChatEventDone}
 			close(events)
-			if _, err := accumulateChatEvents(withTextDeltaObserver(ctx, observer), llm.GenerateRequest{}, events); err != nil {
+			if _, err := accumulateChatEvents(withTextDeltaObserver(ctx, observer), llm.GenerateRequest{}, events, llmStreamStallTimeout); err != nil {
 				t.Fatal(err)
 			}
 			if len(observer.texts) != 0 {
@@ -100,7 +100,7 @@ func TestReplyPreviewStreamsPlainTextWithoutSendTool(t *testing.T) {
 	events <- textDelta("你好")
 	events <- llm.ChatEvent{Type: llm.ChatEventDone}
 	close(events)
-	if _, err := accumulateChatEvents(ctx, llm.GenerateRequest{}, events); err != nil {
+	if _, err := accumulateChatEvents(ctx, llm.GenerateRequest{}, events, llmStreamStallTimeout); err != nil {
 		t.Fatal(err)
 	}
 	if len(observer.texts) != 1 || observer.texts[0] != "你好" {
@@ -126,7 +126,7 @@ func TestReplyPreviewSkipsSendTextOnQQStream(t *testing.T) {
 	events <- llm.ChatEvent{Type: llm.ChatEventDone}
 	close(events)
 	req := llm.GenerateRequest{Tools: []llm.ToolDefinition{{Name: agent.FinalizeToolName}}}
-	if _, err := accumulateChatEvents(ctx, req, events); err != nil {
+	if _, err := accumulateChatEvents(ctx, req, events, llmStreamStallTimeout); err != nil {
 		t.Fatal(err)
 	}
 	if len(channel.texts) != 0 {

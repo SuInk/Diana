@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
@@ -41,6 +42,8 @@ type ttftCollector struct {
 	deltas int
 	// streamed 表示收到过推理或工具进度事件：只有真流式的解析器才会发它们。
 	streamed bool
+	// maxGap 是首个事件之后，两次事件之间等得最久的一次（不含处理事件本身的耗时）。
+	maxGap time.Duration
 	// parent 是外层装饰器（调试轨迹）的 collector，增量同样报给它。
 	parent *ttftCollector
 }
@@ -95,6 +98,25 @@ func (c *ttftCollector) observeDelta(at time.Time, streamed bool) {
 	}
 	c.mu.Unlock()
 	c.parent.observeDelta(at, streamed)
+}
+
+func (c *ttftCollector) observeGap(gap time.Duration) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	c.maxGap = max(c.maxGap, gap)
+	c.mu.Unlock()
+	c.parent.observeGap(gap)
+}
+
+func (c *ttftCollector) maxStreamGap() time.Duration {
+	if c == nil {
+		return 0
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.maxGap
 }
 
 // ttft 返回相对 started 的首 token 时延；没有可信结论时返回 0。
@@ -153,7 +175,27 @@ func (p *streamingLLMProvider) Generate(ctx context.Context, req llm.GenerateReq
 	if events == nil {
 		return nil, errors.New("diana: llm provider returned a nil stream")
 	}
-	return accumulateChatEvents(ctx, req, events)
+	// 停顿超时返回后，defer 的 cancel 会断开上游连接，把并发名额还回去。
+	return accumulateChatEvents(ctx, req, events, llmStreamStallTimeout)
+}
+
+// llmStreamStallTimeout 是流开始出事件之后，两个事件之间最多等多久。超时就断开，
+// 当作可换候选的失败，不再干等到单次模型上限（llmRequestTimeoutDefault）。
+//
+// 首个事件之前不计：推理模型首字前可能静默很久（生产 11-30～12-07 首字 p99.9
+// 181s、最长 342s），那一段仍由单次上限兜底。首字之后几乎都在持续出字：同期 10351 次
+// 成功请求里，首字后的总耗时（两事件间隔的上界）p99.9 150s，k3 最长 77s；而 kimi k3
+// 和 sub2api 各有一次首字后断流，干等满 5 分钟才失败。
+//
+// 取值参照主流做法：Codex 的 SSE 空闲超时 5 分钟（含首字前），Vercel AI SDK 分
+// firstChunkMs / chunkMs 两段。这里首字后单独一段，所以可以比 5 分钟短得多。
+// 调试轨迹记了 max_stream_gap_ms，可按真实间隔再调。
+const llmStreamStallTimeout = 2 * time.Minute
+
+// streamStallError 是流在首个事件之后停顿太久。错误文本带 "stream idle timeout"，
+// 和 Chat Completions 的空闲超时同一分类：跳过原地重试，直接换下一个候选。
+func streamStallError(timeout time.Duration) error {
+	return fmt.Errorf("diana: llm stream idle timeout: no event for %s after output started: %w", timeout, context.DeadlineExceeded)
 }
 
 func (p *streamingLLMProvider) ManagesAttemptTimeout() bool {
@@ -181,8 +223,9 @@ func healthFailureCause(err error) error {
 	return err
 }
 
-// accumulateChatEvents 把事件流攒成一个完整响应，顺便记下首 token 时刻。
-func accumulateChatEvents(ctx context.Context, req llm.GenerateRequest, events <-chan llm.ChatEvent) (response *llm.GenerateResponse, err error) {
+// accumulateChatEvents 把事件流攒成一个完整响应，顺便记下首 token 时刻和最长停顿。
+// stallTimeout > 0 时，首个事件之后任意两次事件之间超过它就报停顿超时。
+func accumulateChatEvents(ctx context.Context, req llm.GenerateRequest, events <-chan llm.ChatEvent, stallTimeout time.Duration) (response *llm.GenerateResponse, err error) {
 	committed := false
 	defer func() {
 		if err != nil && committed {
@@ -199,16 +242,42 @@ func accumulateChatEvents(ctx context.Context, req llm.GenerateRequest, events <
 	completed := false
 	streamErr := ""
 	var streamCause error
+	// 停顿计时在首个事件到达后才开始；每轮从开始等下一个事件时重新计时，
+	// 处理事件（比如推送回复预览）花的时间不算上游停顿。
+	var stall *time.Timer
+	var stallC <-chan time.Time
+	defer func() {
+		if stall != nil {
+			stall.Stop()
+		}
+	}()
+	started := false
 readLoop:
 	for {
 		var event llm.ChatEvent
+		waitStart := time.Now()
+		if started && stallTimeout > 0 {
+			if stall == nil {
+				stall = time.NewTimer(stallTimeout)
+				stallC = stall.C
+			} else {
+				stall.Reset(stallTimeout)
+			}
+		}
 		select {
 		case <-ctx.Done():
 			return nil, ctx.Err()
+		case <-stallC:
+			collector.observeGap(time.Since(waitStart))
+			return nil, streamStallError(stallTimeout)
 		case next, ok := <-events:
+			if started {
+				collector.observeGap(time.Since(waitStart))
+			}
 			if !ok {
 				break readLoop
 			}
+			started = true
 			event = next
 		}
 		switch event.Type {
