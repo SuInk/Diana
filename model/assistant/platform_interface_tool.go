@@ -284,6 +284,12 @@ func (t *dianaPlatformTool) runRead(ctx context.Context, input map[string]any, o
 	groupID := t.resolveGroupID(input)
 	callCtx, cancel := context.WithTimeout(ctx, 8*time.Second)
 	defer cancel()
+	groupScoped := operation != platformOpGroupList && operation != platformOpFriendList
+	if groupScoped && !owner && !t.requesterMayReadGroup(callCtx, groupID) {
+		err := fmt.Errorf("只能查看你自己也在的群；群 %s 里没有核实到你的成员身份", groupID)
+		t.runtime.recordPlatformInterfaceOperation(t.event, operation, access, owner, "", platformRefusal(err))
+		return "", err
+	}
 
 	switch operation {
 	case platformOpGroupInfo:
@@ -621,6 +627,22 @@ func (t *dianaPlatformTool) dispatchModeration(ctx context.Context, platform, op
 		return t.dispatchQQOfficialModeration(ctx, operation, groupID, target, duration, rejectAdd)
 	}
 	return nil, fmt.Errorf("当前平台暂不支持此操作")
+}
+
+// requesterMayReadGroup 决定非主人能不能读某个群的资料、成员和公告：当前群直接放行，
+// 别的群要先核实请求人自己也在那个群里，和 chat_history 跨群检索同一个口径
+// （见 crossGroupReadGuard），否则私聊陌生人也能翻机器人所在任意群的成员名单。
+func (t *dianaPlatformTool) requesterMayReadGroup(ctx context.Context, groupID string) bool {
+	groupID = strings.TrimSpace(groupID)
+	if groupID == "" || (t.event.Kind == EventKindGroup && groupID == strings.TrimSpace(t.event.GroupID)) {
+		return true
+	}
+	requester := strings.TrimSpace(t.event.UserID)
+	if requester == "" {
+		return false
+	}
+	member, err := t.runtime.getGroupMemberInfoForEvent(ctx, t.event, groupID, requester)
+	return err == nil && strings.TrimSpace(member.UserID) == requester
 }
 
 func (t *dianaPlatformTool) resolveGroupID(input map[string]any) string {

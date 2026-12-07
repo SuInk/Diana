@@ -500,3 +500,54 @@ func TestPlatformFailureDetailKeepsRefusalReason(t *testing.T) {
 		t.Fatalf("adapter detail = %q", got)
 	}
 }
+
+// 非主人只能读自己也在的群：以前 group_id 原样照用，私聊陌生人也能翻机器人所在任意群的
+// 成员名单、群资料和公告。
+func TestPlatformToolReadsOtherGroupOnlyForVerifiedMembers(t *testing.T) {
+	newChannel := func() *recordingChannel {
+		return &recordingChannel{apiResponses: map[string]map[string]any{
+			"get_group_info": {"group_name": "Other group", "member_count": 3},
+			// 群成员接口查回来的是别人：请求人不在那个群。
+			"get_group_member_info": {"user_id": "555", "nickname": "Someone", "role": "member"},
+			"get_group_member_list": {"items": []any{
+				map[string]any{"group_id": "999", "user_id": "555", "nickname": "Someone"},
+			}},
+			"_get_group_notice": {"items": []any{}},
+		}}
+	}
+	cfg := BotConfig{OwnerID: "owner", Platform: PlatformOneBotV11}
+	for _, event := range []MessageEvent{
+		{Kind: EventKindGroup, UserID: "member", GroupID: "123", Platform: PlatformOneBotV11},
+		{Kind: EventKindPrivate, UserID: "stranger", Platform: PlatformOneBotV11},
+	} {
+		channel := newChannel()
+		tool, _, _ := platformToolFor(t, cfg, channel, event)
+		for _, operation := range []string{"group_info", "member_list", "announce_list"} {
+			if out, err := tool.Run(context.Background(), map[string]any{"operation": operation, "group_id": "999"}); err == nil || !strings.Contains(err.Error(), "只能查看你自己也在的群") {
+				t.Fatalf("%s kind=%s %s on other group = %s err = %v", event.UserID, event.Kind, operation, out, err)
+			}
+		}
+		if out, err := tool.Run(context.Background(), map[string]any{"operation": "member_info", "group_id": "999", "user_id": "555"}); err == nil {
+			t.Fatalf("member_info on other group = %s", out)
+		}
+		for _, action := range []string{"get_group_info", "get_group_member_list", "_get_group_notice"} {
+			if got := recordedCallsByAction(channel.callsSnapshot(), action); len(got) != 0 {
+				t.Fatalf("refused read still reached platform %s: %#v", action, got)
+			}
+		}
+	}
+
+	// 核实到请求人也在那个群，照常放行。
+	verified := newModerationTestChannel("member")
+	verified.apiResponses["get_group_info"] = map[string]any{"group_name": "Other group", "member_count": 3}
+	tool, _, _ := platformToolFor(t, cfg, verified, MessageEvent{Kind: EventKindPrivate, UserID: "member", Platform: PlatformOneBotV11})
+	if out, err := tool.Run(context.Background(), map[string]any{"operation": "group_info", "group_id": "999"}); err != nil || !strings.Contains(out, "Other group") {
+		t.Fatalf("verified member group_info = %s err = %v", out, err)
+	}
+
+	// 主人不受限制。
+	ownerTool, _, _ := platformToolFor(t, cfg, newChannel(), MessageEvent{Kind: EventKindPrivate, UserID: "owner", Platform: PlatformOneBotV11})
+	if out, err := ownerTool.Run(context.Background(), map[string]any{"operation": "group_info", "group_id": "999"}); err != nil || !strings.Contains(out, "Other group") {
+		t.Fatalf("owner group_info = %s err = %v", out, err)
+	}
+}

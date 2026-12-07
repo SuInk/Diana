@@ -221,7 +221,13 @@ func (t *dianaNotebookTool) upsert(ctx context.Context, store NotebookStore, inp
 	if err != nil {
 		return "", err
 	}
-	settles := t.relationship.Owner || !found || existing.AuthorUserID == "" || existing.AuthorUserID == editorUserID
+	// 全局条目在按会话分本时归主人管，和删改（resolveWritableEntry）同一口径，补充说法也不行。
+	if found && isNotebookGlobalScope(existingScope) && !shared && !t.relationship.Owner {
+		return "", fmt.Errorf("「%s」是全局条目，只有主人能改", existing.Term)
+	}
+	// 没记作者的条目（控制台旧写入、作者列出现之前的老条目）只认主人定稿：以前空作者被当成
+	// 「谁都能改」，主人在控制台立的世界书、群规，群友一句话就能覆盖。
+	settles := t.relationship.Owner || !found || (existing.AuthorUserID != "" && existing.AuthorUserID == editorUserID)
 	if found && !settles {
 		// 不是主人也不是当初记它的人：不覆盖，作为补充说法并存（见 mergeNotebookSupplement）。
 		merged := mergeNotebookSupplement(existing.Meaning, editorName, meaning, now)
@@ -390,11 +396,11 @@ func (t *dianaNotebookTool) resolveWritableEntry(ctx context.Context, store Note
 		if !found {
 			continue
 		}
-		if scope == NotebookScopeGlobal && !shared && !t.relationship.Owner {
+		if isNotebookGlobalScope(scope) && !shared && !t.relationship.Owner {
 			return "", NotebookEntry{}, fmt.Errorf("「%s」是全局条目，只有主人能改", entry.Term)
 		}
-		if !t.relationship.Owner && entry.AuthorUserID != "" && entry.AuthorUserID != strings.TrimSpace(t.event.UserID) {
-			return "", NotebookEntry{}, fmt.Errorf("「%s」是别人记下的条目，只有主人或当初记它的人能改", entry.Term)
+		if !t.relationship.Owner && (entry.AuthorUserID == "" || entry.AuthorUserID != strings.TrimSpace(t.event.UserID)) {
+			return "", NotebookEntry{}, fmt.Errorf("「%s」不是你记下的条目，只有主人或当初记它的人能改", entry.Term)
 		}
 		return scope, entry, nil
 	}

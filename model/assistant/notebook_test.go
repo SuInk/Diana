@@ -927,3 +927,62 @@ func TestNotebookListSplitsByOutputBudget(t *testing.T) {
 		t.Fatalf("只拿到 %d 条，应为 %d", len(seen), total)
 	}
 }
+
+// 没记作者的条目（控制台以前的写入、作者列出现前的老条目）只有主人能定稿：以前空作者
+// 被当成「谁都能改」，群友一句话就能覆盖或作废主人在控制台立的条目。
+func TestDianaNotebookToolAuthorlessEntriesNeedOwner(t *testing.T) {
+	store := newMemoryNotebookStore()
+	runtime := newNotebookRuntime(t, store)
+	member := notebookTestEvent("10005", "改一下")
+	scope := notebookGlobalScope(member.ProfileID)
+	if _, _, err := store.UpsertNotebookEntry(context.Background(), NotebookUpsertRequest{
+		ScopeKey: scope, Term: "群规", Meaning: "主人立的规矩", EditorName: "控制台", Now: time.Now(),
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	supplemented, err := runNotebookTool(t, runtime, member, false, map[string]any{
+		"operation": "upsert", "term": "群规", "meaning": "随便发",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if supplemented.Action != "supplemented" || supplemented.Entry == nil || !strings.HasPrefix(supplemented.Entry.Meaning, "主人立的规矩") {
+		t.Fatalf("群友改无作者条目应只记补充说法: %+v", supplemented)
+	}
+	if _, err := runNotebookTool(t, runtime, member, false, map[string]any{"operation": "delete", "term": "群规"}); err == nil {
+		t.Fatal("群友不该作废无作者条目")
+	}
+
+	updated, err := runNotebookTool(t, runtime, notebookTestEvent("10001", "改一下"), true, map[string]any{
+		"operation": "upsert", "term": "群规", "meaning": "主人的新规矩",
+	})
+	if err != nil || updated.Action != "updated" || updated.Entry.Meaning != "主人的新规矩" {
+		t.Fatalf("主人应能改无作者条目: %+v err=%v", updated, err)
+	}
+}
+
+// 按会话分本时，按机器人存的全局本（bot:<profile>）归主人管：以前只认升级前的
+// global 键，真正在用的全局本群友照样能改、能作废。
+func TestDianaNotebookToolIsolatedBotGlobalEntriesNeedOwner(t *testing.T) {
+	store := newMemoryNotebookStore()
+	runtime := newIsolatedNotebookRuntime(t, store)
+	if _, err := runNotebookTool(t, runtime, notebookTestEvent("10001", "记一下"), true, map[string]any{
+		"operation": "upsert", "term": "鸽", "meaning": "放鸽子", "global": true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	member := notebookTestEvent("10005", "改一下")
+	if _, err := runNotebookTool(t, runtime, member, false, map[string]any{
+		"operation": "upsert", "term": "鸽", "meaning": "鸽子肉",
+	}); err == nil || !strings.Contains(err.Error(), "只有主人能改") {
+		t.Fatalf("群友补充全局条目 err = %v", err)
+	}
+	if _, err := runNotebookTool(t, runtime, member, false, map[string]any{"operation": "delete", "term": "鸽"}); err == nil {
+		t.Fatal("群友不该作废全局条目")
+	}
+	entry, found, _ := store.NotebookEntryDetail(context.Background(), NotebookScopeBotPrefix+"qq", "鸽")
+	if !found || entry.Meaning != "放鸽子" {
+		t.Fatalf("全局条目被改动: %+v found=%v", entry, found)
+	}
+}

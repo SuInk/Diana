@@ -20,6 +20,9 @@ const (
 	// SlangAutoEditorID 标记自动学习写进笔记本的条目，界面靠它打「自动」标签。
 	SlangAutoEditorID   = "diana:slang-learning"
 	slangAutoEditorName = "自动学习"
+	// NotebookConsoleEditorID 标记控制台写进笔记本的条目。作者不能留空：空作者只有主人能改，
+	// 但有了这个固定作者，群友同样改不动，只能追加补充说法。
+	NotebookConsoleEditorID = "diana:console"
 
 	// slangSearchTimeout 只罩住联网搜索；后面的判断是模型调用，受模型请求的单次
 	// 上限约束，不再和搜索共用一个总期限。

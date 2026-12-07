@@ -191,7 +191,8 @@ func (h *BotHandler) saveNotebookEntry(c *gin.Context) {
 		Example: assistant.TruncateNotebookText(request.Example, assistant.NotebookExampleMaxRunes),
 		Note:    assistant.TruncateNotebookText(request.Note, assistant.NotebookNoteMaxRunes),
 		// 控制台的改动记在控制台名下，别冒充群里某个人改的。
-		EditorName: "控制台",
+		EditorUserID: assistant.NotebookConsoleEditorID,
+		EditorName:   "控制台",
 	})
 	if err != nil {
 		h.writeError(c, http.StatusInternalServerError, "notebook_save", err, request.Term, map[string]any{"scope": request.Scope})
