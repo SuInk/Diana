@@ -23,9 +23,6 @@ const (
 	dianaFileDeliveryToolName  = "send_file"
 	defaultFileDeliveryMaxSize = 10 << 20
 	fileDeliveryMaxNameRunes   = 100
-	// fileDeliveryInlineMaxRunes 是代码预览改发文字代码块的上限：Telegram 单条 4096 个
-	// UTF-16 单位，再长就拆成多条或发不出去，超过的仍发预览图。
-	fileDeliveryInlineMaxRunes = 3000
 
 	fileDeliverySettingMaxFileBytes = "max_file_bytes"
 	fileDeliverySettingPreview      = "preview"
@@ -60,8 +57,8 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileDeliveryPluginID,
 		Name:        "文件交付",
-		Version:     "0.1.3",
-		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。短代码和文本先以代码块消息发出、可直接复制，SVG、Mermaid、Markdown、HTML 和长代码附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
+		Version:     "0.1.2",
+		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。SVG、Mermaid、Markdown、HTML 和代码可附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:send", "file:send", "browser:render"},
@@ -77,8 +74,8 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 			},
 			{
 				Key:         fileDeliverySettingPreview,
-				Label:       "默认附带预览",
-				Description: "发文件前先发一条预览：不超过 3000 字的代码和纯文本发成可复制的代码块消息；SVG、Mermaid、Markdown、HTML 和更长的代码发一张渲染后的预览图。模型也可以按次关闭。",
+				Label:       "默认附带预览图",
+				Description: "发送 SVG、Mermaid、Markdown、HTML 或代码文件时，先发一张渲染后的预览图。模型也可以按次关闭。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},
@@ -145,7 +142,7 @@ func (t *dianaFileDeliveryTool) InputSchema() map[string]any {
 		"content":  toolStringParam("完整文件内容，UTF-8 文本"),
 		"path":     toolStringParam("工作目录内已有文件的路径，文本或二进制均可，与 content 二选一；群成员仅限本群保存的文件"),
 		"paths":    toolStringArrayParam("几个文本文件按顺序接成一个发出，路径规则同 path；与 content、path 三选一"),
-		"preview":  toolBoolParam("先发预览（短代码发可复制的代码块，其余发渲染图），默认按插件设置"),
+		"preview":  toolBoolParam("先发一张渲染预览图，默认按插件设置"),
 	})
 }
 
@@ -224,9 +221,6 @@ func (t *dianaFileDeliveryTool) source(input map[string]any, limit int64) ([]byt
 
 // sendPreview 预览失败不拦文件发送，只把原因带回给模型。
 func (t *dianaFileDeliveryTool) sendPreview(ctx context.Context, name, content string) string {
-	if status, ok := t.sendCodePreview(ctx, name, content); ok {
-		return status
-	}
 	// HTML 预览要跑页面脚本，归 render_media 开关管；关着就退回源码预览。
 	if ext := fileDeliveryExt(name); (ext == "html" || ext == "htm") && t.settings.Bool(fileDeliverySettingRenderMedia, true) {
 		return t.sendHTMLPreview(ctx, content)
@@ -246,38 +240,6 @@ func (t *dianaFileDeliveryTool) sendPreview(ctx context.Context, name, content s
 		return "failed: " + firstLineOf(err.Error())
 	}
 	return "sent"
-}
-
-// sendCodePreview 把短代码和纯文本发成一条代码块文字消息：截图复制不了，文字可以。
-// 支持富文本的平台渲染成代码块，纯文本平台由出站统一去掉围栏、留下代码本身。
-// 第二个返回值为 false 表示这份内容不走文字预览，交给渲染图。
-func (t *dianaFileDeliveryTool) sendCodePreview(ctx context.Context, name, content string) (string, bool) {
-	lang, ok := fileDeliveryInlineLanguage(name, t.settings.Bool(fileDeliverySettingRenderMedia, true))
-	if !ok || utf8.RuneCountInString(content) > fileDeliveryInlineMaxRunes {
-		return "", false
-	}
-	// 代码里的 @数字 不能变成提及。
-	message := OutgoingMessage{Text: fileDeliveryCodeFence(lang, content), NoPlainAtMentions: true}
-	if err := t.runtime.sendOutgoing(ctx, t.event, message); err != nil {
-		return "failed: " + firstLineOf(err.Error()), true
-	}
-	return "sent_as_code_block", true
-}
-
-// fileDeliveryInlineLanguage 判断文件能不能发成代码块，并给出围栏语言。SVG、Mermaid、
-// Markdown 要看渲染效果，不在这里；HTML 能渲染页面时也看效果，不能时才发源码。
-func fileDeliveryInlineLanguage(name string, renderHTML bool) (string, bool) {
-	ext := fileDeliveryExt(name)
-	switch ext {
-	case "html", "htm":
-		if renderHTML {
-			return "", false
-		}
-	case "txt", "log", "csv", "tsv":
-		return "", true
-	}
-	lang, ok := fileDeliveryCodeLanguages[ext]
-	return lang, ok
 }
 
 func (t *dianaFileDeliveryTool) sendHTMLPreview(ctx context.Context, content string) string {

@@ -3,7 +3,6 @@ package assistant
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -30,20 +29,6 @@ func newFileDeliveryTestRuntime(t *testing.T) (*Runtime, *[]fileDeliveryUpload) 
 				upload.filename, upload.body = header.Filename, string(data)
 			}
 			upload.chat, upload.topic = r.FormValue("chat_id"), r.FormValue("message_thread_id")
-		} else {
-			var payload struct {
-				Text     string           `json:"text"`
-				Entities []map[string]any `json:"entities"`
-			}
-			raw, _ := io.ReadAll(r.Body)
-			if json.Unmarshal(raw, &payload) == nil {
-				upload.body = payload.Text
-				for _, entity := range payload.Entities {
-					if entity["type"] == "pre" {
-						upload.filename = "pre:" + strings.TrimSpace(fmt.Sprint(entity["language"]))
-					}
-				}
-			}
 		}
 		*uploads = append(*uploads, upload)
 		w.Header().Set("Content-Type", "application/json")
@@ -76,60 +61,16 @@ func TestFileDeliverySendsGeneratedFile(t *testing.T) {
 	if !result.OK || result.Filename != "main.go" || result.Bytes != len(source) {
 		t.Fatalf("unexpected result: %+v", result)
 	}
-	// 短代码先发一条可复制的代码块消息（Telegram 渲染成 pre），再发文件。
-	if result.Preview != "sent_as_code_block" {
-		t.Fatalf("short code should be previewed as a code block, got %q", result.Preview)
+	// 这个精简测试运行时没有初始化内置浏览器服务，预览应跳过但文件照发。
+	if !strings.HasPrefix(result.Preview, "skipped") {
+		t.Fatalf("preview should be skipped without core browser, got %q", result.Preview)
 	}
-	if len(*uploads) != 2 {
-		t.Fatalf("expected code block and upload, got %+v", *uploads)
+	if len(*uploads) != 1 {
+		t.Fatalf("expected one upload, got %d", len(*uploads))
 	}
-	if preview := (*uploads)[0]; preview.method != "sendMessage" || preview.filename != "pre:go" || preview.body != strings.TrimRight(source, "\n") {
-		t.Fatalf("unexpected code block preview: %+v", preview)
-	}
-	got := (*uploads)[1]
+	got := (*uploads)[0]
 	if got.method != "sendDocument" || got.filename != "main.go" || got.body != source || got.chat != "-100123" || got.topic != "77" {
 		t.Fatalf("unexpected upload: %+v", got)
-	}
-}
-
-func TestFileDeliveryLongCodeKeepsImagePreview(t *testing.T) {
-	r, uploads := newFileDeliveryTestRuntime(t)
-	tool := newDianaFileDeliveryTool(r, MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}, SettingValues{}, RelationshipPolicy{})
-	source := strings.Repeat("1", fileDeliveryInlineMaxRunes+1)
-	raw, err := tool.Run(context.Background(), map[string]any{"filename": "pi.txt", "content": source})
-	if err != nil {
-		t.Fatal(err)
-	}
-	// 太长的不发成文字；精简运行时没有内置浏览器，图片预览跳过，只发文件。
-	if result := decodeFileDeliveryResult(t, raw); !result.OK || !strings.HasPrefix(result.Preview, "skipped") {
-		t.Fatalf("unexpected result: %+v", result)
-	}
-	if len(*uploads) != 1 || (*uploads)[0].method != "sendDocument" {
-		t.Fatalf("expected only the document: %+v", *uploads)
-	}
-}
-
-func TestFileDeliveryInlineLanguage(t *testing.T) {
-	cases := []struct {
-		name       string
-		renderHTML bool
-		lang       string
-		ok         bool
-	}{
-		{"main.go", true, "go", true},
-		{"notes.txt", true, "", true},
-		{"Dockerfile", true, "dockerfile", true},
-		{"page.html", true, "", false},
-		{"page.html", false, "html", true},
-		{"logo.svg", true, "", false},
-		{"README.md", true, "", false},
-		{"flow.mmd", true, "", false},
-	}
-	for _, tc := range cases {
-		lang, ok := fileDeliveryInlineLanguage(tc.name, tc.renderHTML)
-		if lang != tc.lang || ok != tc.ok {
-			t.Fatalf("%s render=%v: got %q %v", tc.name, tc.renderHTML, lang, ok)
-		}
 	}
 }
 
