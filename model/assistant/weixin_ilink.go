@@ -47,6 +47,9 @@ const (
 	weixinLongPollTimeout = 35 * time.Second
 	weixinAPITimeout      = 15 * time.Second
 	weixinLightTimeout    = 10 * time.Second
+	// weixinCDNTimeout 用于 CDN 加密上传与下载。官方仅对轻量 JSON CGI 套 15 秒
+	// 超时，大视频走 15 秒极易中途超时并触发无意义重试。
+	weixinCDNTimeout = 3 * time.Minute
 
 	// weixinStaleTokenErrCode 是服务端判定 bot token 失效时返回的错误码。
 	weixinStaleTokenErrCode = -14
@@ -62,8 +65,11 @@ const (
 	weixinItemVideo = 5
 
 	weixinUploadMediaImage = 1
+	weixinUploadMediaVideo = 2
 
 	weixinMediaMaxBytes = 20 << 20
+	// weixinVideoMaxBytes 对齐官方 openclaw-weixin（WEIXIN_MEDIA_MAX_BYTES = 100 MiB）。
+	weixinVideoMaxBytes = 100 << 20
 )
 
 // weixinID 兼容数字和字符串两种写法。message_id 在线上是 uint64，
@@ -104,6 +110,13 @@ type weixinImageItem struct {
 	MidSize int64  `json:"mid_size,omitempty"`
 }
 
+// weixinVideoItem 是出站视频 item。video_size 是密文长度，不是明文长度；
+// 官方客户端统一传 no_need_thumb=true，不上传缩略图，也不填时长或 MD5。
+type weixinVideoItem struct {
+	Media     *weixinCDNMedia `json:"media,omitempty"`
+	VideoSize int64           `json:"video_size,omitempty"`
+}
+
 type weixinMessageItem struct {
 	Type     int      `json:"type,omitempty"`
 	MsgID    weixinID `json:"msg_id,omitempty"`
@@ -111,6 +124,7 @@ type weixinMessageItem struct {
 		Text string `json:"text,omitempty"`
 	} `json:"text_item,omitempty"`
 	ImageItem *weixinImageItem `json:"image_item,omitempty"`
+	VideoItem *weixinVideoItem `json:"video_item,omitempty"`
 	VoiceItem *struct {
 		// Text 是服务端给的语音转文字结果。
 		Text string `json:"text,omitempty"`
@@ -364,16 +378,17 @@ type weixinUploadURLResponse struct {
 	UploadFullURL string `json:"upload_full_url"`
 }
 
-// weixinUploaded 是一次 CDN 上传的结果，发图消息时原样填进 image_item。
+// weixinUploaded 是一次 CDN 上传的结果，发图片、视频等媒体消息时填进对应 item。
 type weixinUploaded struct {
 	DownloadParam  string
 	AESKey         []byte
 	CiphertextSize int64
 }
 
-// uploadImage 走官方的三步上传：getuploadurl 拿上传地址 → 本地 AES-128-ECB 加密
-// 后 POST 到 CDN → 从响应头 x-encrypted-param 取回下载参数。
-func (a weixinAPI) uploadImage(ctx context.Context, cdnBase, toUserID string, plaintext []byte) (weixinUploaded, error) {
+// uploadMedia 走官方的三步上传：getuploadurl 拿上传地址 → 本地 AES-128-ECB 加密
+// 后 POST 到 CDN → 从响应头 x-encrypted-param 取回下载参数。图片、视频、文件、
+// 语音共用这条管线，差别只在 media_type 和最终的 item 形状。
+func (a weixinAPI) uploadMedia(ctx context.Context, cdnBase, toUserID string, mediaType int, plaintext []byte) (weixinUploaded, error) {
 	key := make([]byte, 16)
 	fileKey := make([]byte, 16)
 	if _, err := rand.Read(key); err != nil {
@@ -389,7 +404,7 @@ func (a weixinAPI) uploadImage(ctx context.Context, cdnBase, toUserID string, pl
 	fileKeyHex := hex.EncodeToString(fileKey)
 	raw, err := a.post(ctx, "ilink/bot/getuploadurl", map[string]any{
 		"filekey":       fileKeyHex,
-		"media_type":    weixinUploadMediaImage,
+		"media_type":    mediaType,
 		"to_user_id":    toUserID,
 		"rawsize":       len(plaintext),
 		"rawfilemd5":    weixinMD5Hex(plaintext),
@@ -427,7 +442,7 @@ func (a weixinAPI) postCDN(ctx context.Context, target string, ciphertext []byte
 	var lastErr error
 	// 官方实现对 5xx 和网络错误重试三次，4xx 直接放弃。
 	for attempt := 0; attempt < 3; attempt++ {
-		callCtx, cancel := context.WithTimeout(ctx, weixinAPITimeout)
+		callCtx, cancel := context.WithTimeout(ctx, weixinCDNTimeout)
 		req, err := http.NewRequestWithContext(callCtx, http.MethodPost, target, bytes.NewReader(ciphertext))
 		if err != nil {
 			cancel()
@@ -471,7 +486,7 @@ func (a weixinAPI) downloadMedia(ctx context.Context, cdnBase string, media *wei
 	if target == "" {
 		target = strings.TrimRight(firstNonEmpty(cdnBase, weixinDefaultCDNBase), "/") + "/download?encrypted_query_param=" + url.QueryEscape(media.EncryptQueryParam)
 	}
-	callCtx, cancel := context.WithTimeout(ctx, weixinAPITimeout)
+	callCtx, cancel := context.WithTimeout(ctx, weixinCDNTimeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(callCtx, http.MethodGet, target, nil)
 	if err != nil {

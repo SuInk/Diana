@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SuInk/diana/model/netguard"
 	"golang.org/x/sync/singleflight"
 )
 
@@ -339,4 +340,49 @@ func pruneMediaDownloadCache(dir string, maxBytes int64, maxAge time.Duration, n
 		}
 	}
 	trimMediaSourceIndex(dir)
+}
+
+// readOutboundMediaBytes 读出待发送的非图片媒体字节：本地绝对路径直接读，
+// 远程 HTTP 地址通过下载缓存流式拉取后再读。client 留空时默认走公网安全客户端。
+func readOutboundMediaBytes(ctx context.Context, client *http.Client, source, scope string, maxBytes int64) ([]byte, error) {
+	value := strings.TrimSpace(source)
+	if value == "" {
+		return nil, fmt.Errorf("媒体来源为空")
+	}
+	if path := rawAbsoluteMediaPath(value); path != "" {
+		info, err := os.Stat(path)
+		if err != nil || info.IsDir() {
+			return nil, fmt.Errorf("文件不可读: %s", filepath.Base(path))
+		}
+		if info.Size() == 0 {
+			return nil, fmt.Errorf("文件为空: %s", filepath.Base(path))
+		}
+		if info.Size() > maxBytes {
+			return nil, fmt.Errorf("文件 %d 字节超过上限 %d", info.Size(), maxBytes)
+		}
+		return os.ReadFile(path)
+	}
+	remote := normalizedHTTPURL(value)
+	if remote == "" {
+		return nil, fmt.Errorf("无法识别的媒体来源")
+	}
+	if client == nil {
+		client = netguard.NewPublicDownloadClient()
+	}
+	path, _, release, err := acquireMediaDownload(ctx, client, remote, "media", "", scope, maxBytes)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	if len(data) == 0 {
+		return nil, fmt.Errorf("媒体内容为空")
+	}
+	if int64(len(data)) > maxBytes {
+		return nil, fmt.Errorf("文件 %d 字节超过上限 %d", len(data), maxBytes)
+	}
+	return data, nil
 }
