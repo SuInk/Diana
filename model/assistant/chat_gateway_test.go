@@ -880,7 +880,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		}
 		// 分条和收尾习惯跟着平台写在 <platform>，不进人设也不进 <rules>。
 		platform := head[strings.Index(head, "<platform>"):]
-		if !strings.Contains(platform, "分两三行写") || !strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "分两三行写") {
+		if !strings.Contains(platform, "一行一句话") || !strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "一行一句话") {
 			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
 		if !strings.Contains(rules, `"@Name (USER_ID)"`) || !strings.Contains(rules, "bystander") {
