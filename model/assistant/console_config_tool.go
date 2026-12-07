@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"reflect"
+	"strings"
 	"time"
 
 	"github.com/SuInk/diana/internal/secretmask"
@@ -43,11 +45,11 @@ type dianaConsoleConfigTool struct {
 
 func (t *dianaConsoleConfigTool) Name() string { return consoleConfigToolName }
 func (t *dianaConsoleConfigTool) Description() string {
-	return "管理控制台配置：机器人全部可编辑字段（含各用途模型完整路由、思考强度、权重、后备、排序、分组和参数）、提供商、插件凭据、缓存、媒体保留、访问安全、登录会话、受信应用，以及浏览器来源、浏览器控制、桌面控制、内置浏览器、自动更新和群风格学习等全局开关（config.yaml 启动项用 runtime_config）。先 catalog/get 查询。stage 暂存改动并返回脱敏预览，不生效；用户在同一会话后续消息同意（怎么说都行）后才 confirm，无需确认码。每次只确认最后一份预览；密钥和 URL 不得回显。"
+	return "管理控制台配置：机器人全部可编辑字段（含各用途模型完整路由、思考强度、权重、后备、排序、分组和参数）、提供商、插件凭据、缓存、媒体保留、访问安全、登录会话、受信应用，以及浏览器来源、浏览器控制、桌面控制、内置浏览器、自动更新和群风格学习等全局开关（config.yaml 启动项用 runtime_config）。先 catalog/get 查询。apply 提交改动：主人要改的普通设置当场生效；连接参数、凭据、身份与权限、全局开关和机器人增删只返回脱敏预览（pending=true），等用户在同一会话后续消息同意（怎么说都行）后再 confirm，无需确认码。每次只确认最后一份预览；密钥和 URL 不得回显。"
 }
 func (t *dianaConsoleConfigTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
-		"operation": toolEnumParam("查询或暂存/确认/放弃修改", "catalog", "get", "stage", "confirm", "discard"),
+		"operation": toolEnumParam("查询、提交、确认或放弃修改", "catalog", "get", "apply", "confirm", "discard"),
 		"resource":  toolStringParam("catalog 返回的资源名"),
 		"action":    toolStringParam("catalog 返回的操作名"),
 		"target":    toolStringParam("资源标识；机器人默认当前机器人；插件用插件 ID，也可写插件名称或它提供的工具名"),
@@ -102,7 +104,7 @@ func (t *dianaConsoleConfigTool) Run(ctx context.Context, input map[string]any) 
 			return "", e
 		}
 		return reply(value)
-	case "stage":
+	case "apply":
 		catalog, ok := manager.Catalog().(map[string]any)
 		resourceInfo, exists := catalog[resource].(map[string]any)
 		if !ok || !exists {
@@ -136,6 +138,16 @@ func (t *dianaConsoleConfigTool) Run(ctx context.Context, input map[string]any) 
 		if e = json.Unmarshal(b, &copy); e != nil {
 			return "", e
 		}
+		if !r.consoleChangeNeedsConfirmation(resource, configToolString(input, "action"), target, copy) {
+			if e := consoleModelManagementAllowed(admin, cfg, resource, copy); e != nil {
+				return "", e
+			}
+			value, e := manager.Apply(ctx, cfg.ID, resource, configToolString(input, "action"), target, copy)
+			if e != nil {
+				return "", e
+			}
+			return reply(map[string]any{"applied": true, "resource": resource, "action": configToolString(input, "action"), "target": target, "result": value})
+		}
 		r.mu.Lock()
 		if r.pendingConsoleConfig == nil {
 			r.pendingConsoleConfig = map[string]pendingConsoleConfig{}
@@ -146,7 +158,14 @@ func (t *dianaConsoleConfigTool) Run(ctx context.Context, input map[string]any) 
 			}
 		}
 		delete(r.pendingBotFields, session)
-		r.pendingConsoleConfig[session] = pendingConsoleConfig{resource: resource, action: configToolString(input, "action"), target: target, payload: copy, messageID: t.event.MessageID, expires: time.Now().Add(pendingBotFieldsTTL)}
+		// 模型常在主人回「确认」的那一轮先把同一份改动再暂存一遍才 confirm。照旧换成本条
+		// 消息号，紧跟着的 confirm 就成了同一条消息自确认，主人回多少次都卡住。改动原样
+		// 不变时沿用最早那条消息号，本条「确认」仍算在预览之后。
+		messageID := t.event.MessageID
+		if current, ok := r.pendingConsoleConfig[session]; ok && current.resource == resource && current.action == configToolString(input, "action") && current.target == target && reflect.DeepEqual(current.payload, copy) {
+			messageID = current.messageID
+		}
+		r.pendingConsoleConfig[session] = pendingConsoleConfig{resource: resource, action: configToolString(input, "action"), target: target, payload: copy, messageID: messageID, expires: time.Now().Add(pendingBotFieldsTTL)}
 		r.mu.Unlock()
 		preview := payload
 		if resource == "plugin" {
@@ -197,10 +216,8 @@ func (t *dianaConsoleConfigTool) Run(ctx context.Context, input map[string]any) 
 		}
 		delete(r.pendingConsoleConfig, session)
 		r.mu.Unlock()
-		_, hasModelRoles := pending.payload["model_roles"]
-		_, hasGroupModel := pending.payload["chat_model"]
-		if !admin && !boolValue(cfg.OwnerLLMConfigEnabled, true) && (pending.resource == "provider" || pending.resource == "bot" && hasModelRoles || pending.resource == "group" && hasGroupModel) {
-			return "", fmt.Errorf("聊天内模型管理已关闭；请先明确启用该权限，再暂存模型改动")
+		if e := consoleModelManagementAllowed(admin, cfg, pending.resource, pending.payload); e != nil {
+			return "", e
 		}
 		value, e := manager.Apply(ctx, cfg.ID, pending.resource, pending.action, pending.target, pending.payload)
 		if e != nil {
@@ -209,5 +226,87 @@ func (t *dianaConsoleConfigTool) Run(ctx context.Context, input map[string]any) 
 		return reply(value)
 	default:
 		return "", fmt.Errorf("未知操作，请先 catalog")
+	}
+}
+
+// consoleModelManagementAllowed 在主人关掉「聊天内模型管理」时拦下提供商和模型分配的改动。
+func consoleModelManagementAllowed(admin bool, cfg BotConfig, resource string, payload map[string]any) error {
+	_, hasModelRoles := payload["model_roles"]
+	_, hasGroupModel := payload["chat_model"]
+	if !admin && !boolValue(cfg.OwnerLLMConfigEnabled, true) && (resource == "provider" || resource == "bot" && hasModelRoles || resource == "group" && hasGroupModel) {
+		return fmt.Errorf("聊天内模型管理已关闭；请先明确启用该权限，再修改模型")
+	}
+	return nil
+}
+
+// consoleProviderConfirmFields 是提供商的连接与凭据字段，改错了机器人就调不通模型，
+// 聊天里也就改不回来。
+var consoleProviderConfirmFields = map[string]bool{"api_key": true, "base_url": true, "image_base_url": true, "headers": true}
+
+// consoleChangeNeedsConfirmation 判断一次改动要不要等主人在后续消息里确认。
+//
+// 主人在聊天里说改，普通设置就当场生效：以前一律先暂存、下一条消息再确认，暂存只在
+// 内存里，赶上重启就丢，主人回了「确认」也生效不了。仍然要确认的只有两类：改错了机器人
+// 当场掉线或调不通模型、聊天里改不回来的连接与凭据；以及提示注入最想诱导的身份、权限、
+// 控制台登录和全局开关。没认出来的资源按要确认处理。
+func (r *Runtime) consoleChangeNeedsConfirmation(resource, action, target string, payload map[string]any) bool {
+	switch resource {
+	case "bot":
+		if action != "update" {
+			return true
+		}
+		for key := range payload {
+			if botFieldNeedsConfirmation(key) {
+				return true
+			}
+			// model_roles 在 bot_config 里只是改走 llm_config，那边本来就直接生效。
+			if _, rejected := botFieldRejection(key); rejected && key != "model_roles" {
+				return true
+			}
+		}
+		return false
+	case "group":
+		for key := range payload {
+			if strings.HasPrefix(key, "reply_account_safety_audit_") {
+				return true
+			}
+		}
+		return false
+	case "provider":
+		if action == "delete" {
+			return true
+		}
+		for key := range payload {
+			if consoleProviderConfirmFields[key] {
+				return true
+			}
+		}
+		return false
+	case "plugin":
+		if _, ok := payload["clear_secrets"]; ok {
+			return true
+		}
+		settings, _ := payload["settings"].(map[string]any)
+		if len(settings) == 0 {
+			return false
+		}
+		if r.plugins == nil {
+			return true
+		}
+		state, ok := r.plugins.Get(target)
+		if !ok {
+			return true
+		}
+		secrets := secretSettingKeys(state.Manifest.Settings)
+		for key := range settings {
+			if secrets[key] {
+				return true
+			}
+		}
+		return false
+	case "media_cache", "history_media":
+		return false
+	default:
+		return true
 	}
 }

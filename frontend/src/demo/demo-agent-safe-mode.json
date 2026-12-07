@@ -375,7 +375,7 @@
         "tool": "console_config",
         "field": "operation",
         "operations": [
-          "stage",
+          "apply",
           "confirm"
         ],
         "reason": "控制台配置写入；查看照常"

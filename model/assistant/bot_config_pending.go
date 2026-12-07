@@ -3,6 +3,7 @@ package assistant
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"strings"
 	"time"
 
@@ -27,7 +28,13 @@ var stagedBotFieldPrefixes = []string{"onebot_", "telegram_", "qq_app", "qq_sand
 
 var stagedBotFieldKeys = map[string]bool{"platform": true, "callback_path": true, "bot_account": true, "connection_profile_id": true, "enabled": true}
 
+// unstagedBotFields 带着连接类前缀，却只是行为开关，改错了也不会掉线，直接生效。
+var unstagedBotFields = map[string]bool{"telegram_rich_messages": true, "telegram_suppress_bot_messages": true, "imessage_poll_seconds": true}
+
 func botFieldNeedsConfirmation(key string) bool {
+	if unstagedBotFields[key] {
+		return false
+	}
 	if stagedBotFieldKeys[key] {
 		return true
 	}
@@ -66,11 +73,18 @@ func (r *Runtime) stageBotFields(profileID string, event MessageEvent, patch map
 	}
 	delete(r.pendingConsoleConfig, configPendingKey(event))
 	merged := map[string]any{}
+	messageID := event.MessageID
 	if current, ok := r.pendingBotFields[configPendingKey(event)]; ok && current.userID == event.UserID && current.session == configConfirmationSession(event) && time.Now().Before(current.expires) {
 		maps.Copy(merged, current.patch)
+		maps.Copy(merged, patch)
+		// 同一份改动在主人回「确认」那一轮又暂存一遍时沿用原消息号，见 console_config 的 apply。
+		if reflect.DeepEqual(merged, current.patch) {
+			messageID = current.messageID
+		}
+	} else {
+		maps.Copy(merged, patch)
 	}
-	maps.Copy(merged, patch)
-	r.pendingBotFields[configPendingKey(event)] = pendingBotFields{patch: merged, messageID: event.MessageID, userID: event.UserID, session: configConfirmationSession(event), expires: time.Now().Add(pendingBotFieldsTTL)}
+	r.pendingBotFields[configPendingKey(event)] = pendingBotFields{patch: merged, messageID: messageID, userID: event.UserID, session: configConfirmationSession(event), expires: time.Now().Add(pendingBotFieldsTTL)}
 	return redactedPendingPatch(merged)
 }
 

@@ -86,7 +86,7 @@ func TestConsoleConfigWorksForOwnerInGroup(t *testing.T) {
 	run := func(e MessageEvent, in map[string]any) (string, error) {
 		return (&dianaConsoleConfigTool{runtime: r, event: e}).Run(context.Background(), in)
 	}
-	stage := map[string]any{"operation": "stage", "resource": "plugin", "action": "update", "target": "probe_tool", "payload": map[string]any{"settings": map[string]any{"token": "new-token"}}}
+	stage := map[string]any{"operation": "apply", "resource": "plugin", "action": "update", "target": "probe_tool", "payload": map[string]any{"settings": map[string]any{"token": "new-token"}}}
 
 	member := event
 	member.UserID = "member"
