@@ -56,6 +56,10 @@ func applyContextBudget(req GenerateRequest, cfg ProviderConfig) GenerateRequest
 	if inputBudget > contextBudgetSafetyReserve {
 		inputBudget -= contextBudgetSafetyReserve
 	}
+	// 单个模型手动设置的最大输入只收紧预算：有的模型窗口大但单次输入另有上限。
+	if maxInput := cfg.ModelMaxInputTokens(req.Model); maxInput > 0 && inputBudget > maxInput-contextBudgetSafetyReserve {
+		inputBudget = maxInput - contextBudgetSafetyReserve
+	}
 	if inputBudget < 1 {
 		inputBudget = 1
 	}

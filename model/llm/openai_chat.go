@@ -34,10 +34,28 @@ type openAIChatThinking struct {
 	Type string `json:"type"`
 }
 
+// reasoningPlan 算出这次请求的思考参数按什么方式发，见 model_overrides.go。
+func (c *openAICompatibleClient) reasoningPlan(req GenerateRequest) reasoningPlan {
+	return c.cfg.reasoningPlanFor(c.cfg.Provider, c.cfg.APIFormatWithDefault(), req.Model, req.ReasoningEffort)
+}
+
+// marshalWithReasoning 序列化 Chat Completions 请求，再合并模型手动设置的思考字段。
+func (c *openAICompatibleClient) marshalWithReasoning(params openAIChatCompletionRequest, req GenerateRequest) ([]byte, error) {
+	body, err := json.Marshal(params)
+	if err != nil {
+		return nil, err
+	}
+	return applyJSONPatch(body, c.reasoningPlan(req).patch)
+}
+
 // chatCompletionReasoning 把统一的 reasoning_effort 翻成 Chat Completions 的字段。
 // DeepSeek 要改写：none 换成关闭思考；其余档位折算后同时显式打开思考，否则
 // 默认不思考的模型（如 deepseek-chat）只收到档位也不会思考。其他端点原样发。
+// 模型手动选了发送方式时这里什么都不发，字段由 marshalWithReasoning 合并进请求体。
 func (c *openAICompatibleClient) chatCompletionReasoning(req GenerateRequest) (string, *openAIChatThinking) {
+	if !c.reasoningPlan(req).auto() {
+		return "", nil
+	}
 	if req.ReasoningEffort == "" || !isDeepSeekTarget(c.cfg, req.Model) {
 		return req.ReasoningEffort, nil
 	}
@@ -111,7 +129,7 @@ func (c *openAICompatibleClient) generateChatCompletion(ctx context.Context, req
 		ToolChoice:     openAIChatToolChoice(req),
 	}
 	params.ReasoningEffort, params.Thinking = c.chatCompletionReasoning(req)
-	body, err := json.Marshal(params)
+	body, err := c.marshalWithReasoning(params, req)
 	if err != nil {
 		return nil, err
 	}

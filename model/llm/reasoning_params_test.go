@@ -46,7 +46,7 @@ func TestApplyAnthropicReasoning(t *testing.T) {
 			if tc.forcedTool {
 				params.ToolChoice = anthropic.ToolChoiceUnionParam{OfTool: &anthropic.ToolChoiceToolParam{Name: "lookup"}}
 			}
-			applyAnthropicReasoning(&params, GenerateRequest{ReasoningEffort: tc.effort})
+			applyAnthropicReasoning(&params, GenerateRequest{ReasoningEffort: tc.effort}, "")
 			got := ""
 			switch {
 			case params.Thinking.OfAdaptive != nil:

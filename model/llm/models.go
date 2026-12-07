@@ -64,6 +64,13 @@ type ModelInfo struct {
 	Custom                bool               `json:"custom,omitempty"`
 	ContextWindowOverride int64              `json:"context_window_override,omitempty"`
 	CapabilitiesOverride  *ModelCapabilities `json:"capabilities_override,omitempty"`
+	// 以下是单个模型的手动设置，见 model_overrides.go。都只按完整模型 ID 匹配，
+	// 同步模型清单时和上面两项一样保留。
+	MaxInputTokensOverride   int64                      `json:"max_input_tokens_override,omitempty"`
+	MaxOutputTokensOverride  int64                      `json:"max_output_tokens_override,omitempty"`
+	ReasoningEffortsOverride []string                   `json:"reasoning_efforts_override,omitempty"`
+	ReasoningMode            string                     `json:"reasoning_mode,omitempty"`
+	ReasoningParams          map[string]json.RawMessage `json:"reasoning_params,omitempty"`
 }
 
 type ModelCapabilities struct {
@@ -676,6 +683,7 @@ func uniqueModels(models []ModelInfo) []ModelInfo {
 				OutputModalities: normalizeModalities(model.CapabilitiesOverride.OutputModalities),
 			}
 		}
+		model = normalizeModelOverrides(model)
 		if model.ID == "" {
 			continue
 		}

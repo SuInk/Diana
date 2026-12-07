@@ -69,6 +69,10 @@ func (c *ModelsDevCatalog) ReasoningEfforts(cfg ProviderConfig, model string) []
 }
 
 func (cfg ProviderConfig) SupportedReasoningEfforts(model string) []string {
+	// 用户给这个模型手动选了档位，就只认这些，任何协议都一样。
+	if info, ok := cfg.modelOverride(model); ok && len(info.ReasoningEffortsOverride) > 0 {
+		return slices.Clone(info.ReasoningEffortsOverride)
+	}
 	// These are wire effort values, not Gemini budgets or Anthropic thinking modes.
 	if !cfg.Provider.IsOpenAICompatible() || isDeepSeekTarget(cfg, model) {
 		return nil

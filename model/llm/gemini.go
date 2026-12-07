@@ -102,13 +102,13 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 		config.Tools = append(config.Tools, &genai.Tool{GoogleSearch: &genai.GoogleSearch{}})
 	}
 	config.ToolConfig = geminiToolConfig(req)
-	config.ThinkingConfig = c.thinkingConfig(req)
+	c.applyReasoning(config, req)
 
 	contents := geminiContents(messages, req.Tools)
 	callCtx := withGeminiSessionAffinity(ctx, req.PromptCacheKey)
 	resp, err := c.client.Models.GenerateContent(callCtx, req.Model, contents, config)
-	if err != nil && config.ThinkingConfig != nil && geminiReasoningRejected(err) {
-		config.ThinkingConfig = nil
+	if err != nil && geminiHasReasoning(config) && geminiReasoningRejected(err) {
+		stripGeminiReasoning(config)
 		resp, err = c.client.Models.GenerateContent(callCtx, req.Model, contents, config)
 		if err == nil {
 			rememberReasoningDowngrade(c.cfg, req.Model)
@@ -229,7 +229,7 @@ func (c *geminiClient) Stream(ctx context.Context, req GenerateRequest) (streamE
 		config.Tools = append(config.Tools, &genai.Tool{GoogleSearch: &genai.GoogleSearch{}})
 	}
 	config.ToolConfig = geminiToolConfig(req)
-	config.ThinkingConfig = c.thinkingConfig(req)
+	c.applyReasoning(config, req)
 	contents := geminiContents(messages, req.Tools)
 	ctx = withGeminiSessionAffinity(ctx, req.PromptCacheKey)
 	out := make(chan ChatEvent, 4)
@@ -316,12 +316,29 @@ func (c *geminiClient) Stream(ctx context.Context, req GenerateRequest) (streamE
 	return out, nil
 }
 
-// thinkingConfig 折算思考参数；这个端点和模型已经学到不认时不发。
-func (c *geminiClient) thinkingConfig(req GenerateRequest) *genai.ThinkingConfig {
+// applyReasoning 折算思考参数，并把模型手动设置的自定义字段放进 ExtraBody（SDK
+// 逐层合并进请求体）；这个端点和模型已经学到不认时都不发。
+func (c *geminiClient) applyReasoning(config *genai.GenerateContentConfig, req GenerateRequest) {
 	if reasoningDowngradeRemembered(c.cfg, req.Model) {
-		return nil
+		return
 	}
-	return geminiThinkingConfig(req.Model, req.ReasoningEffort)
+	plan := c.cfg.reasoningPlanFor(ProviderGemini, "", req.Model, req.ReasoningEffort)
+	if plan.mode != ReasoningModeCustomOnly {
+		config.ThinkingConfig = geminiThinkingConfig(req.Model, req.ReasoningEffort)
+	}
+	if len(plan.patch) > 0 {
+		config.HTTPOptions = &genai.HTTPOptions{ExtraBody: plan.patch}
+	}
+}
+
+func geminiHasReasoning(config *genai.GenerateContentConfig) bool {
+	return config.ThinkingConfig != nil || config.HTTPOptions != nil
+}
+
+// stripGeminiReasoning 去掉思考参数和自定义字段，退避时用。
+func stripGeminiReasoning(config *genai.GenerateContentConfig) {
+	config.ThinkingConfig = nil
+	config.HTTPOptions = nil
 }
 
 // streamWithReasoningBackoff 在上游拒了思考参数时摘掉它们重开一次流。被拒的请求
@@ -330,8 +347,8 @@ func (c *geminiClient) streamWithReasoningBackoff(ctx context.Context, model str
 	return func(yield func(*genai.GenerateContentResponse, error) bool) {
 		first := true
 		for response, err := range c.streamContentOnce(ctx, model, contents, config) {
-			if first && err != nil && config.ThinkingConfig != nil && geminiReasoningRejected(err) {
-				config.ThinkingConfig = nil
+			if first && err != nil && geminiHasReasoning(config) && geminiReasoningRejected(err) {
+				stripGeminiReasoning(config)
 				remembered := false
 				for retried, retryErr := range c.streamContentOnce(ctx, model, contents, config) {
 					if !remembered && retryErr == nil {

@@ -314,6 +314,10 @@ func (r *Runtime) promptContextWindowTokens(event MessageEvent, cfg BotConfig) i
 	window := int64(0)
 	for _, profile := range profiles {
 		providerWindow := profile.Config.MaxContextTokensWithDefault()
+		// 模型手动设置了最大输入时，编排也按它收紧：多出的窗口反正发不出去。
+		if maxInput := profile.Config.ModelMaxInputTokens(profile.Config.Model); maxInput > 0 && maxInput < providerWindow {
+			providerWindow = maxInput
+		}
 		if providerWindow <= 0 {
 			continue
 		}

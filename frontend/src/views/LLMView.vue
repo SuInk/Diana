@@ -411,6 +411,7 @@
                 v-model="modelOptions"
                 :disabled="modelsLoading || busy"
                 :provider-window="optionalTokenInput(form.context_window_tokens)"
+                :provider="form.provider === 'openai_compatible' ? (form.api_style === 'chat_completions' ? 'openai_chat' : 'openai_responses') : form.provider"
                 @editing-change="modelMetadataEditing = $event"
               />
             </div>
