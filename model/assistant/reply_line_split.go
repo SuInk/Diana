@@ -120,12 +120,12 @@ func replyLineSplitPrompt(limits chatSplitLimits) string {
 	}
 	if limits.LineSplit && !limits.MarkerOnly {
 		if limits.KeepMarkdownDocument {
-			return "当前开启换行分条：普通闲聊句子每次换行都会拆成单独一条发出（整条回复拆出超过 3 条时就不拆，换行留在同一条里）；带 Markdown 小标题或表格的结构化长文整篇留在同一条气泡里排版（想按部分拆成多条时通过 send 的 messages 数组显式分条）。想让几句普通话留在同一条里，就写在同一行。"
+			return "当前开启换行分条：普通闲聊句子每次换行都会拆成单独一条发出（整条回复最多拆成 3 条，行数更多时相邻几行并进同一条）；带 Markdown 小标题或表格的结构化长文整篇留在同一条气泡里排版（想按部分拆成多条时通过 send 的 messages 数组显式分条）。想让几句普通话留在同一条里，就写在同一行。"
 		}
 		if limits.PreserveBlankLines {
-			return "当前开启换行分条：普通句子每次换行都会拆成单独一条发出（整条回复拆出超过 3 条时就不拆，换行留在同一条里）；小标题/引导语连同紧跟的列表、表格或代码块作为一条发送（标题与列表、较长的列表项之间可空行排版）。想让几句普通话留在同一条里，就写在同一行。"
+			return "当前开启换行分条：普通句子每次换行都会拆成单独一条发出（整条回复最多拆成 3 条，行数更多时相邻几行并进同一条）；小标题/引导语连同紧跟的列表、表格或代码块作为一条发送（标题与列表、较长的列表项之间可空行排版）。想让几句普通话留在同一条里，就写在同一行。"
 		}
-		return "当前开启换行分条：同一条消息里的每个 " + notificationLineMarker + " 都会拆成单独一条发出（整条回复拆出超过 3 条时就不拆）。列表、表格和代码块内部的换行不拆，整块连同引出它的那一行作为一条发送；想让几句话留在同一条里，就写在同一行，不要用空行分段。"
+		return "当前开启换行分条：同一条消息里的每个 " + notificationLineMarker + " 都会拆成单独一条发出（整条回复最多拆成 3 条，行数更多时相邻几行并进同一条）。列表、表格和代码块内部的换行不拆，整块连同引出它的那一行作为一条发送；想让几句话留在同一条里，就写在同一行，不要用空行分段。"
 	}
 	return ""
 }
@@ -151,7 +151,7 @@ func isStructuredMarkdownDocument(text string) bool {
 }
 
 // newlineSplitsProse 报告两句普通的话之间换行会不会拆成两条发出，判断和
-// splitChatReplyKeepingPeriods 一致（拆出超过 replyLineSplitMaxBubbles 条时另行退回）。
+// splitChatReplyKeepingPeriods 一致（拆出超过 replyLineSplitMaxBubbles 条时把相邻行合并回去）。
 // 开启「换行分条」（默认开）且允许多条发送时为真。
 func newlineSplitsProse(limits chatSplitLimits) bool {
 	return !limits.SingleMessage && limits.LineSplit && !limits.MarkerOnly

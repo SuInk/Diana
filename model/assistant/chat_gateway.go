@@ -587,7 +587,7 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 		// 原来写「回复长了就分两三行写，一行一个意思」，k3 照着把每行写成两三句的小段。
 		// 回放生产请求（历史里机器人以前的发言已压短，见 withBriefOwnRepliesRun）：这句换成
 		// 「一行一句、不超过 30 字」、人设同时写明闲聊一句话说完，每次回复从 68 字降到 38 字。
-		lines = append(lines, "每次换行会单独发成一条，超过三行就整条一起发：闲聊一行一句话、不超过 30 字，通常一行就够；不把几句话塞进同一行。")
+		lines = append(lines, "每次换行会单独发成一条，最多三条，行数再多就把相邻几行并进同一条：闲聊一行一句话、不超过 30 字，通常一行就够；不把几句话塞进同一行。")
 	} else {
 		lines = append(lines, "长回复用空行或 <message>...</message> 分成两三条短消息。")
 	}

@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/SuInk/diana/model/runtimeconfig"
 
@@ -9779,12 +9780,13 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 }
 
 // replyLineSplitMaxBubbles 是「换行分条」最多分出的条数（连同模型显式分的条一起算）。
-// 按换行分出来超过这个数就整条回复都不按换行分，换行留在气泡里排版：一串短气泡刷屏
-// 比一条几行的消息更难读。
+// 按换行分出来超过这个数时，把相邻的行合并成这么多条，每条里保留原来的换行：一串短
+// 气泡刷屏难读，但整条挤成一个四五行的大气泡也不像聊天（生产 2026-12-08 私聊）。
 const replyLineSplitMaxBubbles = 3
 
 // lineSplitReplyParts 把显式分好的每条再按换行拆开；拆完总数超过
-// replyLineSplitMaxBubbles 时退回只按显式标记分条。
+// replyLineSplitMaxBubbles 时把相邻的行合并回去，凑成 replyLineSplitMaxBubbles 条。
+// 显式分条的边界始终保留：显式分出的条数已经够了，就只按显式标记分条。
 func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank bool) [][]string {
 	groups := make([][]string, len(parts))
 	for index, part := range parts {
@@ -9794,21 +9796,169 @@ func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank b
 		return groups
 	}
 	split := make([][]string, len(parts))
-	total := 0
+	total, nonEmpty := 0, 0
 	for index, part := range parts {
 		if part == "" {
 			continue
 		}
+		nonEmpty++
 		split[index] = []string{part}
 		if !(limits.KeepMarkdownDocument && isStructuredMarkdownDocument(part)) {
-			split[index] = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
+			split[index] = joinLinesAcrossOpenSpans(splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank))
 		}
 		total += len(split[index])
 	}
-	if total > replyLineSplitMaxBubbles {
+	if total <= replyLineSplitMaxBubbles {
+		return split
+	}
+	if nonEmpty >= replyLineSplitMaxBubbles {
 		return groups
 	}
+	budgets := lineSplitBudgets(split, replyLineSplitMaxBubbles)
+	for index, lines := range split {
+		split[index] = mergeLinesBalanced(lines, budgets[index])
+	}
 	return split
+}
+
+// lineSplitBudgets 给每条显式分条分配合并后的条数：每条至少 1 条，剩下的名额每次给
+// 合并后最长那条还能再拆的部分，直到用完 limit。
+func lineSplitBudgets(split [][]string, limit int) []int {
+	budgets := make([]int, len(split))
+	used := 0
+	for index, lines := range split {
+		if len(lines) > 0 {
+			budgets[index] = 1
+			used++
+		}
+	}
+	for ; used < limit; used++ {
+		best, bestLen := -1, 0
+		for index, lines := range split {
+			if budgets[index] == 0 || budgets[index] >= len(lines) {
+				continue
+			}
+			if longest := longestMergedBubble(lines, budgets[index]); longest > bestLen {
+				best, bestLen = index, longest
+			}
+		}
+		if best < 0 {
+			break
+		}
+		budgets[best]++
+	}
+	return budgets
+}
+
+func longestMergedBubble(lines []string, count int) int {
+	longest := 0
+	for _, bubble := range mergeLinesBalanced(lines, count) {
+		longest = max(longest, utf8.RuneCountInString(bubble))
+	}
+	return longest
+}
+
+// mergeLinesBalanced 把按顺序的若干行合并成 count 条，让最长的一条尽量短；只在行与行
+// 之间切，所以不会切开一行里的书名号、引号、行内代码、链接或 @ 提及。
+func mergeLinesBalanced(lines []string, count int) []string {
+	if count <= 0 || len(lines) <= count {
+		return lines
+	}
+	n := len(lines)
+	prefix := make([]int, n+1)
+	for index, line := range lines {
+		prefix[index+1] = prefix[index] + utf8.RuneCountInString(line)
+	}
+	// cost[k][i]：前 i 行分成 k 条时最长一条的最小长度；cut 记下最后一条从哪行开始。
+	const inf = int(^uint(0) >> 1)
+	cost := make([][]int, count+1)
+	cut := make([][]int, count+1)
+	for k := range cost {
+		cost[k] = make([]int, n+1)
+		cut[k] = make([]int, n+1)
+		for i := range cost[k] {
+			cost[k][i] = inf
+		}
+	}
+	cost[0][0] = 0
+	for k := 1; k <= count; k++ {
+		for i := k; i <= n; i++ {
+			for j := k - 1; j < i; j++ {
+				if cost[k-1][j] == inf {
+					continue
+				}
+				// 同样长时取靠后的切点，让前面的条多带一行，读起来先把话说开。
+				if value := max(cost[k-1][j], prefix[i]-prefix[j]); value <= cost[k][i] {
+					cost[k][i], cut[k][i] = value, j
+				}
+			}
+		}
+	}
+	out := make([]string, count)
+	end := n
+	for k := count; k >= 1; k-- {
+		start := cut[k][end]
+		out[k-1] = strings.Join(lines[start:end], "\n")
+		end = start
+	}
+	return out
+}
+
+// joinLinesAcrossOpenSpans 把被换行劈开的成对符号重新并回一条：书名号、括号或引号在
+// 一行开头、下一行才闭合时，两行之间不能当分条的地方。只认真正闭合了的一对，「:(」这种
+// 单边符号不影响后面的行。代码围栏整块是一行，里面的符号不计；行内代码、链接和 @ 提及
+// 不跨行，本来就不会在中间切开。
+func joinLinesAcrossOpenSpans(lines []string) []string {
+	if len(lines) < 2 {
+		return lines
+	}
+	type opener struct {
+		char rune
+		line int
+	}
+	closers := map[rune]rune{'」': '「', '』': '『', '）': '（', ')': '(', '】': '【', '》': '《', '”': '“', '’': '‘', ']': '['}
+	var stack []opener
+	// joined[i] 为真表示第 i 行和第 i+1 行之间不能切。
+	joined := make([]bool, len(lines))
+	closeSpan := func(start, end int) {
+		for index := start; index < end; index++ {
+			joined[index] = true
+		}
+	}
+	for index, line := range lines {
+		if strings.HasPrefix(strings.TrimSpace(line), "```") {
+			continue
+		}
+		for _, char := range line {
+			switch char {
+			case '「', '『', '（', '(', '【', '《', '“', '‘', '[':
+				stack = append(stack, opener{char, index})
+			default:
+				open, ok := closers[char]
+				if !ok {
+					continue
+				}
+				for top := len(stack) - 1; top >= 0; top-- {
+					if stack[top].char == open {
+						closeSpan(stack[top].line, index)
+						stack = stack[:top]
+						break
+					}
+				}
+			}
+		}
+	}
+	var out []string
+	current := lines[0]
+	for index := 1; index < len(lines); index++ {
+		if joined[index-1] {
+			current += "\n" + lines[index]
+			continue
+		}
+		out = append(out, current)
+		current = lines[index]
+	}
+	return append(out, current)
 }
 
 // Forward cards package the same messages; they do not infer new boundaries.
@@ -9844,7 +9994,7 @@ type chatSplitLimits struct {
 	// Document 表示这条回复是一份行程、清单或方案。
 	Document bool
 	// LineSplit 让消息内的每次换行另起一条，列表、表格和代码块整块不拆；拆完超过
-	// replyLineSplitMaxBubbles 条就不按换行拆。单条发送（MarkerOnly）下不生效。
+	// replyLineSplitMaxBubbles 条就把相邻行合并成这么多条。单条发送（MarkerOnly）下不生效。
 	LineSplit bool
 	// KeepPeriods 保留句号：语音通话的回复要念出来，句号是断句和停顿的地方。
 	KeepPeriods bool

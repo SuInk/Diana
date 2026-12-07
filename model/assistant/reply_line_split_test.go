@@ -76,8 +76,8 @@ func TestLineSplitDefaultAppliesToInterjections(t *testing.T) {
 	}
 }
 
-// 按换行拆出来超过 3 条（连同显式分条一起算）就整条不按换行拆，换行留在气泡里。
-func TestLineSplitFallsBackWhenMoreThanThreeBubbles(t *testing.T) {
+// 按换行拆出来超过 3 条（连同显式分条一起算）时，把相邻的行合并成 3 条，每条保留换行。
+func TestLineSplitMergesIntoThreeBubblesWhenMoreLines(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
 	event := MessageEvent{Kind: EventKindGroup}
 	three := strings.Join([]string{"一", "二", "三"}, notificationLineMarker)
@@ -85,13 +85,72 @@ func TestLineSplitFallsBackWhenMoreThanThreeBubbles(t *testing.T) {
 		t.Fatalf("three lines should split into three bubbles: %q", got)
 	}
 	four := strings.Join([]string{"一", "二", "三", "四"}, notificationLineMarker)
-	if got := splitEventChatReply(four, cfg, event); len(got) != 1 || got[0] != "一\n二\n三\n四" {
-		t.Fatalf("four lines should stay in one bubble: %q", got)
+	if got := splitEventChatReply(four, cfg, event); strings.Join(got, "|") != "一\n二|三|四" {
+		t.Fatalf("four lines should merge into three bubbles: %q", got)
 	}
-	// 显式分条照旧生效：两条各两行，按换行拆会变成 4 条，于是只按显式标记分成 2 条。
-	marked := "一" + notificationLineMarker + "二" + notificationSplitMarker + "三" + notificationLineMarker + "四"
-	if got := splitEventChatReply(marked, cfg, event); len(got) != 2 || got[0] != "一\n二" || got[1] != "三\n四" {
+	// 显式分条的边界保留：两条各两行，第二条更长，多出的一个名额给它。
+	marked := "一" + notificationLineMarker + "二" + notificationSplitMarker + "三三三" + notificationLineMarker + "四四四"
+	if got := splitEventChatReply(marked, cfg, event); strings.Join(got, "|") != "一\n二|三三三|四四四" {
 		t.Fatalf("explicit split with too many lines = %q", got)
+	}
+	// 显式分条已经有 3 条，就只按显式标记分。
+	explicitThree := "一" + notificationLineMarker + "二" + notificationSplitMarker + "三" + notificationSplitMarker + "四"
+	if got := splitEventChatReply(explicitThree, cfg, event); strings.Join(got, "|") != "一\n二|三|四" {
+		t.Fatalf("three explicit parts = %q", got)
+	}
+}
+
+// 生产 2026-12-08 私聊：k3 写了五行长句，旧规则整条挤在一个气泡里。现在私聊和群聊、
+// OneBot、QQ 官方和 Telegram 都按长度均衡合并成 3 条，不在行中间切。
+func TestLineSplitBalancesLongLinesAcrossPlatforms(t *testing.T) {
+	lines := []string{
+		"给你捋一下岛娘的履历哈：",
+		"哈工大计算机出身，ACM-ICPC 亚洲区金牌选手，后来休学去谷歌做工程师，还创过业",
+		"回国后加入月之暗面，做高级研发工程师兼开发者关系负责人，Kimi 对外技术活动基本都是他在站台",
+		"人又强又会整活，女装出镜是保留节目——上个月云桥大会直接 cos DeepSeek 鲸鱼娘上台讲 Kimi 的技术，一夜之间火出圈，网友全在刷裙子没人听技术（）",
+		"11 月 27 号官宣从 Kimi 协商离职，传闻下一站 Anthropic",
+	}
+	reply := strings.Join(lines, notificationLineMarker)
+	// 最长一条尽量短：开场和前两段履历一条（约 100 字），最长的那行单独一条，收尾一条。
+	want := []string{
+		lines[0] + "\n" + lines[1] + "\n" + lines[2],
+		lines[3],
+		lines[4],
+	}
+	for _, platform := range []string{PlatformOneBotV11, PlatformQQOfficial, PlatformTelegram} {
+		cfg := BotConfig{Platform: platform}.WithDefaults()
+		for _, event := range []MessageEvent{{Kind: EventKindPrivate}, {Kind: EventKindGroup}} {
+			got := splitEventChatReply(reply, cfg, event)
+			if strings.Join(got, "|") != strings.Join(stripBubblePeriods(want), "|") {
+				t.Fatalf("%s %s: got %q, want %q", platform, event.Kind, got, want)
+			}
+		}
+	}
+}
+
+func TestMergeLinesBalancedMinimizesLongestBubble(t *testing.T) {
+	got := mergeLinesBalanced([]string{"aaaaaaaaaa", "b", "c", "d", "eeeeeeeeee"}, 3)
+	if strings.Join(got, "|") != "aaaaaaaaaa|b\nc\nd|eeeeeeeeee" {
+		t.Fatalf("merge = %q", got)
+	}
+}
+
+// 书名号、括号或引号跨行时，两行之间不当分条的地方；只有一边的「:(」不影响后面的行。
+func TestLineSplitKeepsPairedSpansAcrossLines(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
+	event := MessageEvent{Kind: EventKindPrivate}
+	reply := strings.Join([]string{"他说「第一句", "第二句」", "我也觉得", "好吧 :(", "睡了"}, notificationLineMarker)
+	got := splitEventChatReply(reply, cfg, event)
+	for _, bubble := range got {
+		if strings.Contains(bubble, "「第一句") && !strings.Contains(bubble, "第二句」") {
+			t.Fatalf("quote was split across bubbles: %q", got)
+		}
+	}
+	if len(got) != 3 {
+		t.Fatalf("want 3 bubbles, got %q", got)
+	}
+	if lines := joinLinesAcrossOpenSpans([]string{"好吧 :(", "睡了", "明天见"}); len(lines) != 3 {
+		t.Fatalf("unmatched opener joined lines: %q", lines)
 	}
 }
 
