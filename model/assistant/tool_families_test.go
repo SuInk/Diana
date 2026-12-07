@@ -87,3 +87,50 @@ func TestSharedDomainToolFamiliesStayPurelyShared(t *testing.T) {
 		}
 	}
 }
+
+// chat 的结果让模型「传 cursor=next_cursor 续读」，search 族的 schema 里就必须有 cursor，
+// 否则模型只能把游标塞进 read 的整数 offset，被校验拦下后改传数字 offset，range 不认，
+// 一直读回第一页。
+func TestSearchFamilyExposesChatHistoryCursor(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	forceBox(t, true)
+	cfg := standardModeBotConfig()
+	cfg.BotAccount, cfg.OwnerID = "10000", "10001"
+	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	defer rt.closeAgentRegistryCache()
+
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "10001", SelfID: "10000", Platform: PlatformOneBotV11}
+	reg, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, RelationshipPolicy{Owner: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+
+	search, ok := reg.Get(agent.SearchFamilyName)
+	if !ok {
+		t.Fatalf("search family not registered")
+	}
+	schema := search.(agent.ToolInputSchema).InputSchema()
+	properties, _ := schema["properties"].(map[string]any)
+	cursor, _ := properties["cursor"].(map[string]any)
+	if cursor["type"] != "string" {
+		t.Fatalf("search schema should expose chat cursor as string, got %#v", properties["cursor"])
+	}
+
+	// 每个对外暴露的参数都得是成员自己认的，拼错的名字会被分发层悄悄丢掉。
+	for _, member := range assistantSearchToolFamily().Members {
+		if len(member.ExposeParams) == 0 {
+			continue
+		}
+		tool, ok := reg.Get(member.Tool)
+		if !ok {
+			continue
+		}
+		memberProperties, _ := tool.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
+		for _, name := range member.ExposeParams {
+			if _, ok := memberProperties[name]; !ok {
+				t.Errorf("search action %q exposes %q but member %q does not accept it", member.Action, name, member.Tool)
+			}
+		}
+	}
+}
