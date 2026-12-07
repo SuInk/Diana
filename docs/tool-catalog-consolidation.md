@@ -85,7 +85,7 @@
 | | `mcp_install` / `mcp_uninstall` / `mcp_set_enabled` / `install_skill` / `uninstall_skill` / `extension_access` | 全 0 | — | 100% |
 | 身份 | `identity_check` | 9 | 100% | 100% |
 | | `bot_markers` | 8 | — | 100% |
-| | `identity_links` / `cross_platform` / `bot_admins` | 全 0 | — | 100% |
+| | `identity_links` / `cross_platform`（已并入 `search` chat 等）/ `bot_admins` | 全 0 | — | 100% |
 | 任务 | `subtask` | 289 | 100% | 100% |
 | | `subscription` | 56 | 100% | 100% |
 | | `thread_state` | 50 | 100% | 100% |
@@ -146,7 +146,7 @@
 
 ### 身份（主人，30 天合计 17 次）
 
-- `identity_check`（大家都能用，有自省预算）、`identity_links`、`bot_markers`、`bot_admins`、`cross_platform` 的对象各不相同：分别是账号核验、跨平台关联、机器人名单、管理员名单、跨机器人会话。**不合并**。
+- `identity_check`（大家都能用，有自省预算）、`identity_links`、`bot_markers`、`bot_admins` 的对象各不相同：分别是账号核验、跨平台关联、机器人名单、管理员名单。**不合并**。原先的 `cross_platform`（跨机器人会话）后来拆进了已有工具：列会话和机器人走 `search` chat 的 `operation=sessions`，读其他机器人的会话给 chat 传 `profile_id`，发消息给 `cross_session_message` 传 `profile_id`，列群用 `platform` 的 `group_list`。
 - 名单类的三个（`identity_links`、`bot_markers`、`bot_admins`）调用接近 0，适合一并收进按需，目录只留一行。
 
 ### 任务

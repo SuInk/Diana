@@ -151,8 +151,8 @@ func assistantSearchToolFamily() agent.ToolFamily {
 			{
 				Action:       "chat",
 				Tool:         dianaChatHistoryToolName,
-				Summary:      "按消息 ID 翻前后文 around、时间窗筛选或统计群发言",
-				ExposeParams: []string{"operation", "message_id", "query", "sender_name", "sender_user_id", "scope", "days", "order", "limit"},
+				Summary:      "按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人用 sessions 列各平台机器人的会话，profile_id 读",
+				ExposeParams: []string{"operation", "message_id", "query", "sender_name", "sender_user_id", "scope", "group_id", "profile_id", "days", "order", "limit"},
 			},
 			{
 				Action:  "image",

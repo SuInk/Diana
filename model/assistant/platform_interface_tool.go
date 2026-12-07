@@ -221,7 +221,7 @@ func (t *dianaPlatformTool) InputSchema() map[string]any {
 		"title":              toolStringParam("set_title：新头衔，空串清除"),
 		"count":              toolIntParam("recall_messages 按 user_id 撤回的条数，默认 10", 1, maxRecallMessagesCount),
 		"name":               toolStringParam("set_group_name：新群名"),
-		"profile_id":         toolStringParam("仅主人：操作另一台机器人（另一个平台）的群，ID 取自 cross_platform 的 bots；默认当前机器人"),
+		"profile_id":         toolStringParam("仅主人：操作另一台机器人（另一个平台）的群，ID 取自 search 的 chat（operation=sessions）；默认当前机器人"),
 		"limit":              toolCountParam("member_list/group_list/friend_list：本页最多几条，默认装得下多少给多少", 1),
 		"offset":             toolCountParam("member_list/group_list/friend_list：从第几条起（0 开始），续读时填结果里的 next_offset", 0),
 		"cursor":             toolStringParam("recall：message_id 没命中时报错会列出可撤回的候选，装不下时照报错里给的 cursor 续看，message_id 照旧"),
@@ -409,10 +409,17 @@ func (t *dianaPlatformTool) runGroupList(ctx context.Context, operation string, 
 		return t.runQQOfficialGuildList(ctx, operation, owner, access)
 	}
 	if !IsOneBotPlatform(platform) {
-		// Telegram Bot API 没有「列出已加入的群」。
-		err := fmt.Errorf("当前平台的接口不提供机器人已加入的群列表，暂不支持此操作")
-		t.runtime.recordPlatformInterfaceOperation(t.event, operation, access, owner, "", platformRefusal(err))
-		return "", err
+		// Telegram Bot API 没有「列出已加入的群」，只能列出控制台里有配置的群（机器人在群里
+		// 说过话或被配置过才会有），并说明不是全部。
+		groups := make([]dianaPlatformGroupItem, 0)
+		for _, id := range t.runtime.configuredGroupIDs(strings.TrimSpace(t.event.ProfileID)) {
+			groups = append(groups, dianaPlatformGroupItem{GroupID: id})
+		}
+		t.runtime.recordPlatformInterfaceOperation(t.event, operation, access, owner, "", nil)
+		return t.marshalGroupList(operation, access, owner, groups, map[string]any{
+			"source": "group_configs",
+			"note":   "这个平台没有「列出已加入的群」接口，这里只有控制台里有配置的群，不是全部。",
+		})
 	}
 	// 不带 no_cache 的话 NapCat / SnowLuma 返回的是启动时的快照，新加的群不在里面。
 	data, err := t.runtime.callOneBotAPIForEvent(ctx, t.event, "get_group_list", map[string]any{"no_cache": true})

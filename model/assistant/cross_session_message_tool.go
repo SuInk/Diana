@@ -88,7 +88,7 @@ func (t *dianaCrossSessionTool) Description() string {
 	base := "把内容发到另一条会话，最常见是主动私聊：有人说「私聊发我」「别发群里」，或只关乎一个人的长篇。" +
 		"被要求就当场发完，别回一句「等你来私聊」推回去；对方没要求、只是想避人耳目或已说过的话不要发。不能发回当前会话。"
 	if t.owner {
-		base += "主人可指定 user_id 或 group_id，默认发给当前说话人的私聊。"
+		base += "主人可指定 user_id 或 group_id，默认发给当前说话人的私聊；带 profile_id 发到名下另一台机器人（别的平台）的群或私聊。"
 	} else {
 		base += "只能发给当前说话的人（本条消息发送者），未填 user_id 即发给当前说话人，绝不能用来联系记忆或其他群里的其他人。"
 	}
@@ -108,6 +108,7 @@ func (t *dianaCrossSessionTool) InputSchema() map[string]any {
 	if t.owner {
 		properties["user_id"] = toolStringParam("私聊目标账号，取自 @ 或成员查询，勿按昵称猜；与 group_id 二选一")
 		properties["group_id"] = toolStringParam("目标群 ID，须是机器人在的其他群；与 user_id 二选一")
+		properties["profile_id"] = toolStringParam("发到你名下另一台机器人（别的平台）的群或私聊：机器人 ID 取自 search 的 chat（operation=sessions）；默认当前机器人")
 	} else {
 		properties["user_id"] = toolStringParam("私聊目标账号，默认当前说话人；非主人只能填当前说话人或留空，禁止把给别人的话留空发给当前说话人")
 	}
@@ -143,6 +144,9 @@ type crossSessionOutcome struct {
 func (t *dianaCrossSessionTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("跨会话发送：运行时不可用")
+	}
+	if profileID := strings.TrimSpace(configToolString(input, "profile_id")); profileID != "" && profileID != strings.TrimSpace(t.event.ProfileID) {
+		return t.sendToOwnedBot(ctx, profileID, input)
 	}
 	forwards, err := t.runtime.crossSessionForwardsFromInput(ctx, t.event, input)
 	if err != nil {
@@ -1012,4 +1016,80 @@ func (r *Runtime) recordCrossSessionSent(ctx context.Context, source, event Mess
 		}
 	}
 	_ = writer.AppendLog(ctx, entry)
+}
+
+// sendToOwnedBot 是主人带 profile_id 时的发送：发到他名下另一台机器人（多半是别的平台）
+// 的群或私聊，投递链路和本机一样。目的地的准入、群开关、屏蔽名单按那台机器人的配置判，
+// 不因为是主人从别处要求就绕过。跨平台没法原样转发消息，只发正文和附件。
+func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID string, input map[string]any) (string, error) {
+	if !t.runtime.relationshipPolicy(ctx, t.event).Owner {
+		return "", fmt.Errorf("往其他机器人的会话发消息只有机器人主人能用")
+	}
+	if len(configToolStringSlice(input, "message_ids")) > 0 {
+		return "", fmt.Errorf("发到其他机器人时不能原样转发消息（message_ids）：把要转的内容写进 message，附件用 forward_media")
+	}
+	groupID := strings.TrimSpace(configToolString(input, "group_id"))
+	userID := strings.TrimSpace(configToolString(input, "user_id"))
+	var target crossBotTarget
+	var err error
+	switch {
+	case groupID != "" && userID != "":
+		return "", fmt.Errorf("user_id 和 group_id 只能填一个：要么发给某个人，要么发到某个群")
+	case groupID != "":
+		target, err = t.runtime.ownedCrossBotTarget(t.event, profileID, EventKindGroup, groupID)
+	case userID != "":
+		target, err = t.runtime.ownedCrossBotTarget(t.event, profileID, EventKindPrivate, userID)
+	default:
+		return "", fmt.Errorf("带 profile_id 时要用 group_id 或 user_id 指明发到那台机器人的哪个会话；不知道就先用 search 的 chat（operation=sessions）列出来")
+	}
+	if err != nil {
+		return "", err
+	}
+	portable := NormalizePlatformID(target.profile.Platform) != NormalizePlatformID(t.event.Platform)
+	message, media, err := crossSessionSendInput(input, t.event, portable)
+	if err != nil {
+		return "", err
+	}
+	event := target.event
+	if sessionKey(event) == sessionKey(t.event) && event.ProfileID == t.event.ProfileID {
+		return "", fmt.Errorf("这就是当前会话，直接把话说出来就行，不用这个工具")
+	}
+	cfg := t.runtime.effectiveConfigForEvent(event)
+	label := ""
+	if event.Kind == EventKindGroup {
+		if !t.runtime.admitsGroupScope(cfg, event) {
+			return "", fmt.Errorf("机器人 %s 在群 %s 没有准入或已被关掉，先在控制台打开再发", target.profile.ID, event.GroupID)
+		}
+		if missing, verified := t.runtime.groupMissingFromOneBot(event); verified && missing {
+			return "", fmt.Errorf("机器人 %s 不在群 %s 里", target.profile.ID, event.GroupID)
+		}
+		label = NormalizePlatformID(target.profile.Platform) + " 群 " + event.GroupID
+	} else {
+		if selfID := strings.TrimSpace(event.SelfID); selfID != "" && event.UserID == selfID {
+			return "", fmt.Errorf("不能给机器人自己发消息")
+		}
+		if !privateAdmissionAllowsConfig(cfg, event) {
+			return "", fmt.Errorf("机器人 %s 的私聊准入没放行这个人，不能给他发私聊", target.profile.ID)
+		}
+		label = NormalizePlatformID(target.profile.Platform) + " 账号 " + event.UserID + " 的私聊"
+	}
+	outcome, err := t.runtime.sendCrossSessionMessage(ctx, t.event, crossSessionTarget{
+		event: event,
+		key:   "profile|" + target.profile.ID + "|" + strings.TrimPrefix(sessionKey(event), event.ContextNamespace+":"),
+		label: label,
+	}, crossSessionPayload{message: message, media: media})
+	if err != nil {
+		return "", err
+	}
+	markExternalSideEffect(ctx)
+	result := dianaCrossSessionResult{
+		OK: true, Delivered: !outcome.Pending, Pending: outcome.Pending,
+		Target: label, Runes: len([]rune(message)), Media: media.count(),
+		Message: "已经发到" + label + "了。在当前会话里只说一句交代，不要把正文复述出来，也不要再调一次这个工具。",
+	}
+	if outcome.Pending {
+		result.Message = outcome.Note
+	}
+	body, err := json.Marshal(result)
+	return string(body), err
 }
