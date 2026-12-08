@@ -1740,12 +1740,71 @@ func mergeMessageHistory(memory []MessageEvent, stored []MessageEvent, limit int
 	if len(merged) > limit {
 		merged = merged[len(merged)-limit:]
 	}
-	return merged
+	return retireSupersededAccountMessageIDs(merged)
 }
 
+// retireSupersededAccountMessageIDs 处理换号后撞号的消息：同一会话里同一个消息号
+// 分属两个机器人账号时，只有最新账号那条留着消息号。
+//
+// 消息号会经隐私代理换成别名（按真实号码算，同号同别名），也会被模型拿去引用、撤回、
+// 转发。旧号那条在平台上已经够不着——现在的账号拿这个号只能取到自己那条——留着号
+// 只会让两行顶着同一个 #m_xxx，模型按它引用时指错。去掉之后旧行照常显示，只是不能
+// 再被指认；按号回查（lookupQuotedMessage、FindMessageEvent）本来就取最新那条。
+func retireSupersededAccountMessageIDs(events []MessageEvent) []MessageEvent {
+	type owner struct {
+		selfID string
+		time   int64
+	}
+	latest := map[string]owner{}
+	collided := false
+	for _, event := range events {
+		selfID := strings.TrimSpace(event.SelfID)
+		if event.MessageID == "" || selfID == "" {
+			continue
+		}
+		key := messageHistoryAccountlessKey(event)
+		current, seen := latest[key]
+		if seen && current.selfID != selfID {
+			collided = true
+		}
+		if !seen || event.Time >= current.time {
+			latest[key] = owner{selfID: selfID, time: event.Time}
+		}
+	}
+	if !collided {
+		return events
+	}
+	out := make([]MessageEvent, len(events))
+	for index, event := range events {
+		selfID := strings.TrimSpace(event.SelfID)
+		if event.MessageID != "" && selfID != "" {
+			if current := latest[messageHistoryAccountlessKey(event)]; current.selfID != selfID {
+				event.MessageID = ""
+			}
+		}
+		out[index] = event
+	}
+	return out
+}
+
+func messageHistoryAccountlessKey(event MessageEvent) string {
+	return string(event.Kind) + "|" + event.GroupID + "|" + event.UserID + "|" + event.MessageID
+}
+
+// messageHistoryDedupeKey 是一条历史消息的身份。
+//
+// 平台消息号只在同一个机器人账号里唯一：换号以后（QQ 换号、Telegram 换 token），
+// 新号和同一个人私聊的消息号会从头分配，跟旧号存下的老消息逐条撞上。存储层已经按
+// 账号把它们分开存了（见 storage.resolveMessageEventID），这里也得带上账号，否则
+// 合并历史时老消息先占住键，换号后的新消息——包括机器人自己刚主动发的那条——全被
+// 当成重复丢掉，下一轮上下文里就看不到。不知道账号的消息维持原来的键。
 func messageHistoryDedupeKey(event MessageEvent) string {
 	if event.MessageID != "" {
-		return string(event.Kind) + "|" + event.GroupID + "|" + event.UserID + "|" + event.MessageID
+		key := messageHistoryAccountlessKey(event)
+		if selfID := strings.TrimSpace(event.SelfID); selfID != "" {
+			key += "|" + selfID
+		}
+		return key
 	}
 	text := firstNonEmpty(strings.TrimSpace(PlainText(event.Segments)), strings.TrimSpace(event.RawMessage))
 	if text == "" {
