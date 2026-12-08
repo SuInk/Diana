@@ -76,22 +76,103 @@ func TestLineSplitDefaultAppliesToInterjections(t *testing.T) {
 	}
 }
 
-// 按换行拆出来超过 3 条（连同显式分条一起算）就整条不按换行拆，换行留在气泡里。
-func TestLineSplitFallsBackWhenMoreThanThreeBubbles(t *testing.T) {
+// 按换行拆出来超过「最多拆几条」（reply_max_bubbles，留空为 5）条（连同显式分条一起算）
+// 就整条不按换行拆，换行留在气泡里。
+func TestLineSplitFallsBackPastMaxBubbles(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
 	event := MessageEvent{Kind: EventKindGroup}
-	three := strings.Join([]string{"一", "二", "三"}, notificationLineMarker)
-	if got := splitEventChatReply(three, cfg, event); len(got) != 3 {
-		t.Fatalf("three lines should split into three bubbles: %q", got)
+	five := strings.Join([]string{"一", "二", "三", "四", "五"}, notificationLineMarker)
+	if got := splitEventChatReply(five, cfg, event); len(got) != 5 {
+		t.Fatalf("five lines should split into five bubbles by default: %q", got)
 	}
-	four := strings.Join([]string{"一", "二", "三", "四"}, notificationLineMarker)
-	if got := splitEventChatReply(four, cfg, event); len(got) != 1 || got[0] != "一\n二\n三\n四" {
-		t.Fatalf("four lines should stay in one bubble: %q", got)
+	six := strings.Join([]string{"一", "二", "三", "四", "五", "六"}, notificationLineMarker)
+	if got := splitEventChatReply(six, cfg, event); len(got) != 1 || got[0] != "一\n二\n三\n四\n五\n六" {
+		t.Fatalf("six lines should stay in one bubble by default: %q", got)
 	}
-	// 显式分条照旧生效：两条各两行，按换行拆会变成 4 条，于是只按显式标记分成 2 条。
+	// 显式分条照旧生效：上限 3 时两条各两行，按换行拆会变成 4 条，于是只按显式标记分成 2 条。
+	cfg.ReplyMaxBubbles = 3
 	marked := "一" + notificationLineMarker + "二" + notificationSplitMarker + "三" + notificationLineMarker + "四"
 	if got := splitEventChatReply(marked, cfg, event); len(got) != 2 || got[0] != "一\n二" || got[1] != "三\n四" {
 		t.Fatalf("explicit split with too many lines = %q", got)
+	}
+}
+
+// 生产 2026-12-08：配置「最多拆几条」为 10，模型写了四行普通话、或「引导语 + 空行 + 三行」，
+// 却撞上写死的 3 条整条没拆。上限改读配置后都按行拆开。
+func TestLineSplitHonorsConfiguredMaxBubbles(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyMaxBubbles: 10}.WithDefaults()
+	event := MessageEvent{Kind: EventKindGroup}
+	four := "第一句说结论\n第二句补个理由\n第三句再举个例子\n第四句收个尾"
+	if got := splitEventChatReply(four, cfg, event); len(got) != 4 || got[3] != "第四句收个尾" {
+		t.Fatalf("four prose lines under max 10 = %q", got)
+	}
+	// 主聊天先把空行分段变成显式分条，再按换行拆：1 + 3 = 4 条。
+	paragraphs := chatGatewayNormalizeReply("查好了，大概是这样：\n\n甲在研究怎么付费\n乙那边两个工具抢账号\n顺带丙吐槽了一句")
+	got := splitEventChatReply(paragraphs, cfg, event)
+	want := []string{"查好了，大概是这样：", "甲在研究怎么付费", "乙那边两个工具抢账号", "顺带丙吐槽了一句"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("lead-in + blank line + three lines = %q, want %q", got, want)
+	}
+	// 配置的上限同样会压低：上限 2 时四行整条留在一个气泡里。
+	cfg.ReplyMaxBubbles = 2
+	if got := splitEventChatReply(four, cfg, event); len(got) != 1 {
+		t.Fatalf("four prose lines under max 2 should stay whole: %q", got)
+	}
+}
+
+// 群里单独设的「最多拆几条」优先于机器人设置。
+func TestLineSplitMaxBubblesGroupOverride(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyMaxBubbles: 10}.WithDefaults()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	r.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{
+		"100": {GroupID: "100", Enabled: true, ReplyMaxBubbles: 2},
+	}})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "100"}
+	effective := r.effectiveConfigForEvent(event)
+	if got := splitEventChatReply("一\n二\n三", effective, event); len(got) != 1 {
+		t.Fatalf("group max 2 should keep three lines whole: %q", got)
+	}
+	other := MessageEvent{Kind: EventKindGroup, GroupID: "200"}
+	if got := splitEventChatReply("一\n二\n三", r.effectiveConfigForEvent(other), other); len(got) != 3 {
+		t.Fatalf("bot max 10 should split three lines: %q", got)
+	}
+}
+
+// 上限放宽后，列表、表格和连续的「短标签：内容」行照旧整块一条，只有普通的话按行拆。
+func TestLineSplitKeepsBlocksWholeUnderConfiguredMax(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyMaxBubbles: 10}.WithDefaults()
+	event := MessageEvent{Kind: EventKindGroup}
+	reply := strings.Join([]string{
+		"先说结论",
+		"步骤如下：",
+		"1. 检查连接",
+		"2. 重启服务",
+		"| 项目 | 数字 |",
+		"|---|---|",
+		"| 甲 | 1 |",
+		"甲方案：便宜但慢",
+		"乙方案：贵但快",
+		"有问题再说",
+	}, "\n")
+	got := splitEventChatReply(reply, cfg, event)
+	want := []string{
+		"先说结论",
+		"步骤如下：\n1. 检查连接\n2. 重启服务\n| 项目 | 数字 |\n|---|---|\n| 甲 | 1 |\n甲方案：便宜但慢\n乙方案：贵但快",
+		"有问题再说",
+	}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("blocks under configured max = %q, want %q", got, want)
+	}
+}
+
+// 提示词里告诉模型的条数和发送层实际用的上限一致。
+func TestLineSplitPromptStatesConfiguredMaxBubbles(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyMaxBubbles: 7}.WithDefaults()
+	if prompt := replyLineSplitPrompt(chatSplitLimitsFrom(cfg)); !strings.Contains(prompt, "超过 7 条时就不拆") {
+		t.Fatalf("line split prompt does not state max 7: %q", prompt)
+	}
+	if prompt := replyLineSplitPrompt(chatSplitLimitsFrom(BotConfig{Platform: PlatformOneBotV11})); !strings.Contains(prompt, "超过 5 条时就不拆") {
+		t.Fatalf("line split prompt does not state default 5: %q", prompt)
 	}
 }
 

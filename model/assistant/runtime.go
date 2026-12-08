@@ -9759,13 +9759,22 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	return out
 }
 
-// replyLineSplitMaxBubbles 是「换行分条」最多分出的条数（连同模型显式分的条一起算）。
+// lineSplitMaxBubbles 是「换行分条」最多分出的条数（连同模型显式分的条一起算），取自
+// 配置的「最多拆几条」（reply_max_bubbles，群设置优先），留空时是 replyMaxChatBubbles。
 // 按换行分出来超过这个数就整条回复都不按换行分，换行留在气泡里排版：一串短气泡刷屏
 // 比一条几行的消息更难读。
-const replyLineSplitMaxBubbles = 3
+//
+// 以前这里写死 3，配置的条数没人读：2026-12-08 生产当天模型写了换行却没拆开的 18 条
+// 回复里，16 条是四五行普通话（或空行分段后合计四条以上）撞上这个 3 整条没拆。
+func (limits chatSplitLimits) lineSplitMaxBubbles() int {
+	if limits.MaxBubbles > 0 {
+		return limits.MaxBubbles
+	}
+	return replyMaxChatBubbles
+}
 
 // lineSplitReplyParts 把显式分好的每条再按换行拆开；拆完总数超过
-// replyLineSplitMaxBubbles 时退回只按显式标记分条。
+// lineSplitMaxBubbles 时退回只按显式标记分条。
 func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank bool) [][]string {
 	groups := make([][]string, len(parts))
 	for index, part := range parts {
@@ -9786,7 +9795,7 @@ func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank b
 		}
 		total += len(split[index])
 	}
-	if total > replyLineSplitMaxBubbles {
+	if total > limits.lineSplitMaxBubbles() {
 		return groups
 	}
 	return split
@@ -9810,7 +9819,7 @@ type chatSplitLimits struct {
 	LineBreakMode replyLineBreakMode
 	SingleMessage bool // 本轮用户要求一条发送，优先于自然分条和显式分条标记。
 	ChunkSize     int  // 单条消息的硬上限，撞上了在最近的标点处切开
-	MaxBubbles    int  // 分出来最多几条，超了就退回粗一档
+	MaxBubbles    int  // 换行分条最多分出几条，超了就整条不按换行分；0 表示用默认值
 	// MarkerOnly 关掉额外分条开关（如「换行分条」）：只认模型显式分条，换行只当排版。
 	MarkerOnly bool
 	// PreserveSoftNewlines 关闭发送层的软换行整理。它跟自然分条开关一起变化，
@@ -9825,7 +9834,7 @@ type chatSplitLimits struct {
 	// Document 表示这条回复是一份行程、清单或方案。
 	Document bool
 	// LineSplit 让消息内的每次换行另起一条，列表、表格和代码块整块不拆；拆完超过
-	// replyLineSplitMaxBubbles 条就不按换行拆。单条发送（MarkerOnly）下不生效。
+	// MaxBubbles 条就不按换行拆。单条发送（MarkerOnly）下不生效。
 	LineSplit bool
 	// KeepPeriods 保留句号：语音通话的回复要念出来，句号是断句和停顿的地方。
 	KeepPeriods bool
@@ -9844,6 +9853,7 @@ func chatSplitLimitsFrom(cfg BotConfig) chatSplitLimits {
 		PreserveBlankLines:   PlatformSupportsRichText(cfg.Platform),
 		KeepMarkdownDocument: NormalizePlatformID(cfg.Platform) == PlatformQQOfficial,
 		LineSplit:            boolValue(cfg.ReplyLineSplitEnabled, true),
+		MaxBubbles:           cfg.ReplyMaxBubbles,
 		SplitRules:           cfg.ReplySplitRules,
 	}
 }
