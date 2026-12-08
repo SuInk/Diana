@@ -197,10 +197,15 @@ const footnote = computed(() => {
   z-index: 1;
   padding-right: 4px;
   background: var(--surface);
+  /* 往右多盖住列间那 3px 空隙，滚到底下的格子连一条边都不露。 */
+  box-shadow: 3px 0 0 var(--surface);
 }
 
+/* 每行都撑满整行高：没写字的二四六日也要有底色，不然滚到底下的格子只在一三五被盖住，
+   其余几行露出半截，左边就参差不齐。 */
 .calendar-weekday {
-  align-self: center;
+  display: flex;
+  align-items: center;
   font-size: 10px;
   line-height: 10px;
 }
