@@ -197,10 +197,15 @@ const footnote = computed(() => {
   z-index: 1;
   padding-right: 4px;
   background: var(--surface);
+  /* 往右多盖住列间那 3px 空隙，滚到底下的格子连一条边都不露。 */
+  box-shadow: 3px 0 0 var(--surface);
 }
 
+/* 每行都撑满整行高：没写字的二四六日也要有底色，不然滚到底下的格子只在一三五被盖住，
+   其余几行露出半截，左边就参差不齐。 */
 .calendar-weekday {
-  align-self: center;
+  display: flex;
+  align-items: center;
   font-size: 10px;
   line-height: 10px;
 }
@@ -211,8 +216,8 @@ const footnote = computed(() => {
   padding: 0;
   border: none;
   border-radius: 2px;
-  /* 给每格描一圈细边，浅色和深色底上空格子都清晰成列。 */
-  box-shadow: inset 0 0 0 1px var(--border);
+  /* 和 GitHub 一样只压一圈几乎看不出的内描边，空格子不显成一个个小框。 */
+  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.06);
   cursor: pointer;
 }
 
