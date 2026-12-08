@@ -370,7 +370,7 @@ func (l *deferredToolLoader) Run(ctx context.Context, input map[string]any) (str
 		OutputSchema map[string]any `json:"outputSchema,omitempty"`
 	}
 	contracts := []contract{}
-	skills := []json.RawMessage{}
+	skills := []map[string]any{}
 	snapshots := map[string]map[string]any{}
 	for _, name := range requested {
 		tool, ok := l.registry.Get(name)
@@ -381,7 +381,7 @@ func (l *deferredToolLoader) Run(ctx context.Context, input map[string]any) (str
 			if err != nil {
 				return "", fmt.Errorf("技能 %q 读取失败：%w", name, err)
 			}
-			skills = append(skills, json.RawMessage(body))
+			skills = append(skills, map[string]any{"name": name, "content": body})
 			continue
 		}
 		if !ok || name == "" {
@@ -399,7 +399,7 @@ func (l *deferredToolLoader) Run(ctx context.Context, input map[string]any) (str
 	payload := map[string]any{"loaded": contracts, "instruction": "使用 tools_execute，把目标工具名放入 name、参数对象放入 input；当前群会话后续运行会保留加载状态。"}
 	if len(skills) > 0 {
 		payload["skills"] = skills
-		payload["skill_instruction"] = "skills 里是技能的完整 SKILL.md，按其中的说明去调用它提到的工具。"
+		payload["skill_instruction"] = "skills 里是技能的 SKILL.md，按其中的说明去调用它提到的工具；正文太长没给全时，用 read_skill 带 offset 接着读。"
 	}
 	result, err := json.Marshal(payload)
 	if err != nil {

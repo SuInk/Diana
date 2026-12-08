@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -520,42 +521,30 @@ func (t *SkillsReadTool) Name() string {
 func (t *SkillsReadTool) Introspection(map[string]any) bool { return true }
 
 func (t *SkillsReadTool) Description() string {
-	return `读取某个 skill 的完整 SKILL.md。`
+	return "读取某个 skill 的 SKILL.md，用法和 read 一样：按行读，没读完给续读 offset。从头读而一页放不下时附章节目录（标题带行号）；" +
+		"query 搜关键词，返回命中的行号和所在章节。path 读同一个 skill 目录里的其他文件（references/、示例等）。"
 }
 
 func (t *SkillsReadTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"name"}, map[string]any{
-		"name": toolStringParam("skill 名称"),
+		"name":        toolStringParam("skill 名称"),
+		"path":        toolStringParam("skill 目录里的相对路径，可选；不填读 SKILL.md"),
+		"offset":      toolIntParam("起始行，从 1 起"),
+		"limit":       toolIntParam("最多行数，可选；不填时读到单次结果上限为止"),
+		"char_offset": toolIntParam("单行超过上限时，从 offset 那一行的第几个字接着读（从 0 起），照结果里给的填"),
+		"query":       toolStringParam("在 SKILL.md 里搜索，多个词用空格隔开、同一行都要出现，不区分大小写"),
 	})
 }
 
-func (t *SkillsReadTool) Run(_ context.Context, input map[string]any) (string, error) {
+func (t *SkillsReadTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	name := stringFromInput(input, "name")
 	if name == "" {
 		return "", errors.New("name is required")
 	}
 	for _, skill := range t.skills() {
-		if skill.Name != name {
-			continue
+		if skill.Name == name {
+			return readSkill(ctx, skill, input)
 		}
-		content := skill.Content
-		if content == "" {
-			body, err := os.ReadFile(skill.Path)
-			if err != nil {
-				return "", err
-			}
-			content = string(body)
-		}
-		payload := map[string]any{
-			"name":    skill.Name,
-			"path":    skill.Path,
-			"content": content,
-		}
-		encoded, err := json.MarshalIndent(payload, "", "  ")
-		if err != nil {
-			return "", err
-		}
-		return string(encoded), nil
 	}
 	if t.locked != nil {
 		if audience, locked := t.locked(name); locked {
@@ -573,4 +562,48 @@ func (t *SkillsReadTool) skills() []SkillMetadata {
 		return nil
 	}
 	return t.provider()
+}
+
+// readSkill 读 skill 的正文或目录里的其他文件。翻页交给 read 的同一套实现：SKILL.md 用
+// readTextPage 读（内置 skill 和插件 skill 的正文在内存里，不一定和磁盘一致）；其他文件
+// 用一个以 skill 目录为根的 read，越界、符号链接和二进制的处理都和 read 一样。
+func readSkill(ctx context.Context, skill SkillMetadata, input map[string]any) (string, error) {
+	rel := strings.TrimSpace(stringFromInput(input, "path"))
+	if rel != "" && path.Clean(filepath.ToSlash(rel)) != skillFileName {
+		if skill.Content != "" && !filepath.IsAbs(skill.Path) {
+			return "", fmt.Errorf("skill %q 是内置的，目录里没有别的文件", skill.Name)
+		}
+		reader := &ReadFileTool{root: filepath.Dir(skill.Path)}
+		out, err := reader.Run(ctx, map[string]any{"path": rel, "offset": input["offset"], "limit": input["limit"], "char_offset": input["char_offset"]})
+		if err == nil && len(reader.ToolResultParts("")) > 0 {
+			return "", fmt.Errorf("%s 是图片，read_skill 只读文字", rel)
+		}
+		return out, err
+	}
+	content := skill.Content
+	if content == "" {
+		body, err := os.ReadFile(skill.Path)
+		if err != nil {
+			return "", err
+		}
+		content = string(body)
+	}
+	budget := toolBudget(ctx)
+	header := fmt.Sprintf("skill %s：%s\n", skill.Name, skill.Path)
+	if query := strings.TrimSpace(stringFromInput(input, "query")); query != "" {
+		out, err := searchSkill(content, query, budget-utf8.RuneCountInString(header))
+		return header + out, err
+	}
+	offset := max(intFromInput(input, "offset", 0), 0)
+	charOffset := max(intFromInput(input, "char_offset", 0), 0)
+	if offset == 0 && charOffset == 0 && utf8.RuneCountInString(header)+utf8.RuneCountInString(content)+200 > budget {
+		// 从头读又一页放不下：先给章节目录，模型照行号跳，不必一页页翻。
+		header += skillOutline(content)
+	}
+	page, err := readTextPage(strings.NewReader(content), skillFileName, max(offset, 1), max(intFromInput(input, "limit", 0), 0),
+		charOffset, max(budget-utf8.RuneCountInString(header), 1000))
+	if err != nil {
+		return "", err
+	}
+	return header + page, nil
 }
