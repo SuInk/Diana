@@ -17,6 +17,53 @@ func (s *SQLiteStore) LLMUsageSince(ctx context.Context, since, until time.Time)
 	return report.Usage, err
 }
 
+// SessionCacheUsage 汇总一个会话在 [Since, Until] 里的模型调用输入与缓存命中，给 /status
+// 的缓存命中率用。不只看某一次请求：切到兜底模型后第一步必然冷启动，单看那一步会显示
+// 0%，累计起来才是这个会话实际吃到的缓存。
+func (s *SQLiteStore) SessionCacheUsage(ctx context.Context, q applog.SessionCacheQuery) (applog.SessionCacheUsage, error) {
+	defer s.observeStorage(ctx, "SessionCacheUsage", "read")()
+	var usage applog.SessionCacheUsage
+	if s == nil || s.db == nil {
+		return usage, fmt.Errorf("usage storage unavailable")
+	}
+	if !q.Since.Before(q.Until) {
+		return usage, fmt.Errorf("invalid usage window")
+	}
+	groupID, userID := strings.TrimSpace(q.GroupID), strings.TrimSpace(q.UserID)
+	if groupID == "" && userID == "" {
+		return usage, fmt.Errorf("session cache usage requires a group or user")
+	}
+	const seconds = "2006-01-02T15:04:05"
+	query := `SELECT COUNT(*),
+  COALESCE(SUM(CAST(json_extract(metadata,'$.input_tokens') AS INTEGER)),0),
+  COALESCE(SUM(MIN(CAST(json_extract(metadata,'$.cached_input_tokens') AS INTEGER), CAST(json_extract(metadata,'$.input_tokens') AS INTEGER))),0)
+FROM app_logs
+WHERE action='llm_usage' AND created_at>=? AND created_at<? AND json_valid(metadata)
+  AND trim(COALESCE(json_extract(metadata,'$.group_id'),''))=?`
+	args := []any{q.Since.UTC().Format(seconds), q.Until.UTC().Add(time.Second).Format(seconds), groupID}
+	if groupID == "" {
+		query += ` AND trim(COALESCE(json_extract(metadata,'$.user_id'),''))=?`
+		args = append(args, userID)
+	}
+	for _, condition := range []struct{ key, value string }{{"profile_id", q.ProfileID}, {"platform", q.Platform}} {
+		if value := strings.TrimSpace(condition.value); value != "" {
+			query += ` AND trim(json_extract(metadata,'$.` + condition.key + `'))=?`
+			args = append(args, value)
+		}
+	}
+	excluded := make([]string, 0, len(cacheRateExcludedPurposes))
+	for purpose := range cacheRateExcludedPurposes {
+		excluded = append(excluded, purpose)
+	}
+	sort.Strings(excluded)
+	query += ` AND trim(COALESCE(json_extract(metadata,'$.purpose'),'')) NOT IN (` + placeholders(len(excluded)) + `)`
+	for _, purpose := range excluded {
+		args = append(args, purpose)
+	}
+	err := s.eventReader().QueryRowContext(ctx, query, args...).Scan(&usage.Calls, &usage.InputTokens, &usage.CachedInputTokens)
+	return usage, err
+}
+
 // LLMUsageReport reads the timestamp-indexed window once and groups by robot,
 // platform and group. Exact [since,until) boundaries are enforced after parsing.
 func (s *SQLiteStore) LLMUsageReport(ctx context.Context, filter applog.UsageFilter, since, until time.Time) (applog.UsageReport, error) {

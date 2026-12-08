@@ -359,3 +359,60 @@ func TestLLMUsageThroughputAndFailoverMetrics(t *testing.T) {
 		t.Fatalf("unexpected breakdown: %+v", got.Breakdown)
 	}
 }
+
+func TestSessionCacheUsageSumsOneSessionExcludingJudgeAndAudit(t *testing.T) {
+	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "usage.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	ctx := context.Background()
+	since := time.Date(2026, 12, 8, 0, 0, 0, 0, time.UTC)
+	until := since.Add(10 * time.Hour)
+	at := since.Add(time.Hour)
+	for _, meta := range []map[string]any{
+		// 本群：主回复第一步冷启动 + 后续两步命中，记忆抽取也算。
+		{"group_id": "100200", "profile_id": "bot", "platform": "onebot-v11", "purpose": "reply", "input_tokens": 1000, "cached_input_tokens": 0},
+		{"group_id": "100200", "profile_id": "bot", "platform": "onebot-v11", "purpose": "reply", "input_tokens": 2000, "cached_input_tokens": 1000},
+		{"group_id": "100200", "profile_id": "bot", "platform": "onebot-v11", "purpose": "reply", "input_tokens": 3000, "cached_input_tokens": 9999},
+		{"group_id": "100200", "profile_id": "bot", "platform": "onebot-v11", "purpose": "memory_extract", "input_tokens": 500, "cached_input_tokens": 400},
+		// 回复判断和发送前审核不算。
+		{"group_id": "100200", "profile_id": "bot", "platform": "onebot-v11", "purpose": "proactive_reply_router", "input_tokens": 800, "cached_input_tokens": 0},
+		{"group_id": "100200", "profile_id": "bot", "platform": "onebot-v11", "purpose": "reply_send_audit", "input_tokens": 800, "cached_input_tokens": 0},
+		// 别的群、别的机器人、私聊都不算。
+		{"group_id": "100201", "profile_id": "bot", "platform": "onebot-v11", "purpose": "reply", "input_tokens": 700, "cached_input_tokens": 0},
+		{"group_id": "100200", "profile_id": "other", "platform": "onebot-v11", "purpose": "reply", "input_tokens": 700, "cached_input_tokens": 0},
+		{"group_id": "", "user_id": "10001", "profile_id": "bot", "platform": "onebot-v11", "purpose": "reply", "input_tokens": 400, "cached_input_tokens": 300},
+	} {
+		if err := s.AppendLog(ctx, applog.Entry{Action: "llm_usage", CreatedAt: at, Metadata: meta}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.AppendLog(ctx, applog.Entry{Action: "llm_usage", CreatedAt: since.Add(-time.Minute), Metadata: map[string]any{
+		"group_id": "100200", "profile_id": "bot", "platform": "onebot-v11", "purpose": "reply", "input_tokens": 9000, "cached_input_tokens": 0,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := s.SessionCacheUsage(ctx, applog.SessionCacheQuery{ProfileID: "bot", Platform: "onebot-v11", GroupID: "100200", Since: since, Until: until})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// 命中按每次调用截到输入量为止：第三步上报的 9999 只算 3000。
+	want := applog.SessionCacheUsage{Calls: 4, InputTokens: 6500, CachedInputTokens: 4400}
+	if got != want {
+		t.Fatalf("group session usage = %+v, want %+v", got, want)
+	}
+
+	got, err = s.SessionCacheUsage(ctx, applog.SessionCacheQuery{ProfileID: "bot", Platform: "onebot-v11", UserID: "10001", Since: since, Until: until})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (applog.SessionCacheUsage{Calls: 1, InputTokens: 400, CachedInputTokens: 300}); got != want {
+		t.Fatalf("private session usage = %+v, want %+v", got, want)
+	}
+
+	if _, err := s.SessionCacheUsage(ctx, applog.SessionCacheQuery{Since: since, Until: until}); err == nil {
+		t.Fatal("expected an error without group or user")
+	}
+}
