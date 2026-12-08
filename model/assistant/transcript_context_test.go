@@ -123,7 +123,7 @@ func TestBuildTranscriptContextKeepsImageLabelsWithImages(t *testing.T) {
 		{Role: llm.RoleSystem, Content: "人设"},
 		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Parts: []llm.ContentPart{
 			{Type: llm.ContentPartText, Text: "【最近上下文中的图片（候选，不是本条消息自带的）】"},
-			{Type: llm.ContentPartText, Text: "图1：小鲸鱼 18:52:36发的图（原图，message_id=800）"},
+			{Type: llm.ContentPartText, Text: "图1：群友 18:52:36发的图（原图，message_id=800）"},
 			candidate,
 		}},
 		{Role: llm.RoleUser, Parts: []llm.ContentPart{
@@ -135,7 +135,7 @@ func TestBuildTranscriptContextKeepsImageLabelsWithImages(t *testing.T) {
 	build := buildTranscriptContext(messages, transcriptOwnLine, nil)
 	parts := build.messages[1].Parts
 	want := []llm.ContentPart{
-		{Type: llm.ContentPartText, Text: "图1：小鲸鱼 18:52:36发的图（原图，message_id=800）"},
+		{Type: llm.ContentPartText, Text: "图1：群友 18:52:36发的图（原图，message_id=800）"},
 		candidate,
 		{Type: llm.ContentPartText, Text: "<image message_id=900/>"},
 		own,
