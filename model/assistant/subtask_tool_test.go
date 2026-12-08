@@ -35,14 +35,15 @@ func subtaskRuntime(reply string) (*Runtime, *subtaskCaptureProvider) {
 	return runtime, provider
 }
 
+func analyzeSubtaskInput(objective, material string) map[string]any {
+	return map[string]any{"tasks": []any{map[string]any{"id": "a", "mode": "analyze", "objective": objective, "material": material}}}
+}
+
 func TestSubtaskToolAnswersFromMaterialOnly(t *testing.T) {
 	runtime, provider := subtaskRuntime("材料里提到三处不一致：单价、税率、合计。")
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
 
-	out, err := tool.Run(context.Background(), map[string]any{
-		"question": "这份对账单有哪些不一致",
-		"material": "单价 12 与 13 不符；税率写了 6% 和 13%；合计对不上。",
-	})
+	out, err := tool.Run(context.Background(), analyzeSubtaskInput("这份对账单有哪些不一致", "单价 12 与 13 不符；税率写了 6% 和 13%；合计对不上。"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,8 +68,10 @@ func TestSubtaskToolRejectsIncompleteInput(t *testing.T) {
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
 
 	for _, input := range []map[string]any{
-		{"question": "", "material": "素材"},
-		{"question": "问题", "material": "  "},
+		analyzeSubtaskInput("", "素材"),
+		analyzeSubtaskInput("问题", "  "),
+		// 旧接口的顶层 question/material 已删除，必须走 tasks。
+		{"question": "问题", "material": "素材"},
 	} {
 		if _, err := tool.Run(context.Background(), input); err == nil {
 			t.Fatalf("incomplete input was accepted: %#v", input)
@@ -85,7 +88,7 @@ func TestSubtaskToolRejectsOversizedMaterial(t *testing.T) {
 
 	// 素材大到这个地步说明这件事该留在主回复里，拆出去反而多付一次 prefill。
 	oversized := strings.Repeat("材", maximumSubtaskMaterialRunes+1)
-	if _, err := tool.Run(context.Background(), map[string]any{"question": "总结", "material": oversized}); err == nil {
+	if _, err := tool.Run(context.Background(), analyzeSubtaskInput("总结", oversized)); err == nil {
 		t.Fatal("oversized material was accepted")
 	}
 	if len(provider.requests) != 0 {
@@ -96,7 +99,7 @@ func TestSubtaskToolRejectsOversizedMaterial(t *testing.T) {
 func TestSubtaskToolCapsFanOutPerReply(t *testing.T) {
 	runtime, provider := subtaskRuntime("结论")
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	input := map[string]any{"question": "总结这段", "material": "一段材料"}
+	input := analyzeSubtaskInput("总结这段", "一段材料")
 
 	for index := 0; index < defaultSubtaskMaxTasks; index++ {
 		if _, err := tool.Run(context.Background(), input); err != nil {
@@ -431,41 +434,34 @@ func TestSearchSubtaskEvidenceKeepsResultsForPartialOutput(t *testing.T) {
 }
 
 func TestSubtaskPersistsInEventTaskList(t *testing.T) {
-	for _, legacy := range []bool{false, true} {
-		t.Run(fmt.Sprint(legacy), func(t *testing.T) {
-			rt, _ := subtaskRuntime("分析结果")
-			store := &recordingSubtaskStore{}
-			rt.SetMessageHistoryStore(store)
-			tool := newDianaSubtaskTool(rt, MessageEvent{})
-			ctx := withOutboundTurn(context.Background(), "event-research")
-			input := map[string]any{"tasks": []any{map[string]any{"id": "same", "mode": "analyze", "objective": "核对材料", "material": "材料"}}}
-			if legacy {
-				input = map[string]any{"question": "核对材料", "material": "材料"}
-			}
-			for i := 0; i < 2; i++ {
-				if _, err := tool.Run(ctx, input); err != nil {
-					t.Fatal(err)
-				}
-			}
-			records := store.snapshot()
-			if len(records) != 6 {
-				t.Fatalf("records = %#v", records)
-			}
-			for i, record := range records {
-				if record.EventID != "event-research" || record.Kind != "subtask" {
-					t.Fatalf("wrong event/task: %#v", record)
-				}
-				if record.Phase != []string{"queued", "running", "completed"}[i%3] {
-					t.Fatalf("phase = %s", record.Phase)
-				}
-				if i%3 == 2 && record.FinishedAt == nil {
-					t.Fatal("missing finish time")
-				}
-			}
-			if records[0].TaskID == records[3].TaskID {
-				t.Fatal("repeated calls overwrite tasks")
-			}
-		})
+	rt, _ := subtaskRuntime("分析结果")
+	store := &recordingSubtaskStore{}
+	rt.SetMessageHistoryStore(store)
+	tool := newDianaSubtaskTool(rt, MessageEvent{})
+	ctx := withOutboundTurn(context.Background(), "event-research")
+	input := map[string]any{"tasks": []any{map[string]any{"id": "same", "mode": "analyze", "objective": "核对材料", "material": "材料"}}}
+	for i := 0; i < 2; i++ {
+		if _, err := tool.Run(ctx, input); err != nil {
+			t.Fatal(err)
+		}
+	}
+	records := store.snapshot()
+	if len(records) != 6 {
+		t.Fatalf("records = %#v", records)
+	}
+	for i, record := range records {
+		if record.EventID != "event-research" || record.Kind != "subtask" {
+			t.Fatalf("wrong event/task: %#v", record)
+		}
+		if record.Phase != []string{"queued", "running", "completed"}[i%3] {
+			t.Fatalf("phase = %s", record.Phase)
+		}
+		if i%3 == 2 && record.FinishedAt == nil {
+			t.Fatal("missing finish time")
+		}
+	}
+	if records[0].TaskID == records[3].TaskID {
+		t.Fatal("repeated calls overwrite tasks")
 	}
 }
 

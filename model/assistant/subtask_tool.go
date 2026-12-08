@@ -53,9 +53,6 @@ const searchSubtaskSystemPrompt = `你是只读事实核验子代理，只完成
 
 const searchSubtaskFinalizationPrompt = `现在禁止再调用任何工具；请仅根据已有工具结果调用 send 提交压缩核验简报。全文严格不超过 1000 字：用紧凑短要点直接列出已核实结论、关键数字与日期、已读来源 URL 及性质，未确认事项合并成一句简短列出；不要输出 tool 动作，不要写多级分节长文、背景铺垫或逐条展开缺口说明，不要使用称呼、人设或表情。`
 
-// scope 只用于兼容旧单任务接口。新批量接口使用 mode。
-var subtaskScopes = map[string]string{"text": llm.GroupChat, "vision": llm.GroupVision}
-
 type subtaskRequest struct {
 	ID, Mode, Objective, Material, SourcePolicy, Group string
 	Queries                                            []string
@@ -148,10 +145,7 @@ func (t *dianaSubtaskTool) InputSchema() map[string]any {
 		"tasks":           map[string]any{"type": "array", "description": fmt.Sprintf("一次提交 1–%d 个任务。", maxTasks), "minItems": 1, "maxItems": maxTasks, "items": task},
 		"then":            toolStringParam("agent 任务全部结束后的收尾要做什么，例如按顺序合并成一个文件发出、汇总成一条结论；不填就把各部分结果按顺序交付给对方。"),
 		"max_concurrency": toolIntParam(fmt.Sprintf("本批最大并发数，不填时使用机器人配置（当前 %d）。", maxConcurrency), 1, maxConcurrency),
-		"question":        toolStringParam("旧接口：要回答的自足问题。"),
-		"material":        toolStringParam("旧接口：问题所需的全部材料。"),
-		"scope":           toolEnumParam("旧接口使用的模型类型。", "text", "vision"),
-		"read_id":         toolStringParam("续读本轮某个子任务的完整结果：传结果里的 id（旧接口是 legacy），配合 start_line；不会重新执行。"),
+		"read_id":         toolStringParam("续读本轮某个子任务的完整结果：传结果里的 id，配合 start_line；不会重新执行。"),
 		"start_line":      toolIntParam("配合 read_id：从第几行开始读，从 1 起，传上次返回的 next_line。", 1, 100000000),
 	})
 }
@@ -164,15 +158,12 @@ func (t *dianaSubtaskTool) Run(ctx context.Context, input map[string]any) (strin
 		return t.readOutput(ctx, id, intFromAny(input["start_line"]))
 	}
 	maxTasks, maxConcurrency := t.limits()
-	tasks, batch, err := parseSubtaskRequests(input, maxTasks)
+	tasks, err := parseSubtaskRequests(input, maxTasks)
 	if err != nil {
 		return "", err
 	}
 	if err := t.reserve(len(tasks)); err != nil {
 		return "", err
-	}
-	if !batch {
-		return t.runLegacy(ctx, tasks[0])
 	}
 	concurrency := intFromAny(input["max_concurrency"])
 	if concurrency <= 0 {
@@ -320,48 +311,36 @@ func (t *dianaSubtaskTool) storeOutput(id, output string) {
 	t.outputs[id] = output
 }
 
-func parseSubtaskRequests(input map[string]any, maxTasks int) ([]subtaskRequest, bool, error) {
-	if raw, exists := input["tasks"]; exists && raw != nil {
-		items, ok := raw.([]any)
+func parseSubtaskRequests(input map[string]any, maxTasks int) ([]subtaskRequest, error) {
+	raw, exists := input["tasks"]
+	if !exists || raw == nil {
+		return nil, fmt.Errorf("diana subtask: tasks 不能为空，每项写 id、mode、objective")
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, fmt.Errorf("diana subtask: tasks 必须是数组")
+	}
+	if len(items) == 0 || len(items) > maxTasks {
+		return nil, fmt.Errorf("diana subtask: tasks 必须包含 1–%d 个任务", maxTasks)
+	}
+	seen := map[string]bool{}
+	tasks := make([]subtaskRequest, 0, len(items))
+	for index, rawItem := range items {
+		item, ok := rawItem.(map[string]any)
 		if !ok {
-			return nil, true, fmt.Errorf("diana subtask: tasks 必须是数组")
+			return nil, fmt.Errorf("diana subtask: tasks[%d] 必须是对象", index)
 		}
-		if len(items) == 0 || len(items) > maxTasks {
-			return nil, true, fmt.Errorf("diana subtask: tasks 必须包含 1–%d 个任务", maxTasks)
+		task, err := parseBatchSubtask(item)
+		if err != nil {
+			return nil, fmt.Errorf("diana subtask: tasks[%d]: %w", index, err)
 		}
-		seen := map[string]bool{}
-		tasks := make([]subtaskRequest, 0, len(items))
-		for index, rawItem := range items {
-			item, ok := rawItem.(map[string]any)
-			if !ok {
-				return nil, true, fmt.Errorf("diana subtask: tasks[%d] 必须是对象", index)
-			}
-			task, err := parseBatchSubtask(item)
-			if err != nil {
-				return nil, true, fmt.Errorf("diana subtask: tasks[%d]: %w", index, err)
-			}
-			if seen[task.ID] {
-				return nil, true, fmt.Errorf("diana subtask: task id %q 重复", task.ID)
-			}
-			seen[task.ID] = true
-			tasks = append(tasks, task)
+		if seen[task.ID] {
+			return nil, fmt.Errorf("diana subtask: task id %q 重复", task.ID)
 		}
-		return tasks, true, nil
+		seen[task.ID] = true
+		tasks = append(tasks, task)
 	}
-
-	question := strings.TrimSpace(configToolString(input, "question"))
-	material := strings.TrimSpace(configToolString(input, "material"))
-	if question == "" || material == "" {
-		return nil, false, fmt.Errorf("diana subtask: question 和 material 都不能为空；批量调用请传 tasks")
-	}
-	if err := validateSubtaskText(question, material, nil); err != nil {
-		return nil, false, err
-	}
-	group := subtaskScopes[strings.TrimSpace(configToolString(input, "scope"))]
-	if group == "" {
-		group = llm.GroupChat
-	}
-	return []subtaskRequest{{ID: "legacy", Mode: subtaskModeAnalyze, Objective: question, Material: material, Group: group}}, false, nil
+	return tasks, nil
 }
 
 func parseBatchSubtask(input map[string]any) (subtaskRequest, error) {
@@ -430,50 +409,6 @@ func validateSubtaskText(objective, material string, queries []string) error {
 		}
 	}
 	return nil
-}
-
-func (t *dianaSubtaskTool) runLegacy(ctx context.Context, task subtaskRequest) (output string, runErr error) {
-	item := t.recordTask(ctx, task)
-	ctx = withSubtaskDebugTrace(ctx, item.id)
-	t.runtime.persistSubagentTask(item, "running", PluginTaskProgress{Message: task.Objective}, nil, false)
-	defer func() {
-		status := "completed"
-		if runErr != nil {
-			status = subtaskStatus(runErr)
-		}
-		detail := ""
-		if runErr != nil {
-			detail = runErr.Error()
-		}
-		t.finishRecordedTask(item, subtaskResult{Status: status, Error: detail})
-	}()
-	// 子调用是 Agent 工具的独立异步边界；事件 profile 不能只依赖主回复
-	// context 恰好还在链上，否则多机器人运行时会回落到默认模型。
-	callCtx := withLLMUsageContext(ctx, t.event)
-	answer, err := t.runtime.runSubtask(callCtx, t.runtime.effectiveConfigForEvent(t.event), task.Group, task.Objective, task.Material)
-	if err != nil {
-		return "", fmt.Errorf("diana subtask: %w", err)
-	}
-	answer = strings.TrimSpace(answer)
-	if answer == "" {
-		return "子调用没有得出结论。", nil
-	}
-	t.storeOutput(task.ID, answer)
-	return legacySubtaskPage(answer, task.ID, toolResultBudget(ctx)), nil
-}
-
-// legacySubtaskPage 是旧接口的纯文本结果：放得下给全文，放不下按整行给前面部分并在
-// 末尾写明怎么续读。
-func legacySubtaskPage(answer, id string, budget int) string {
-	const footerReserve = 200
-	window := takeTextLines(answer, 1, max(0, budget-footerReserve), plainRunes)
-	switch {
-	case window.Whole():
-		return window.Text
-	case window.Complete():
-		return fmt.Sprintf("%s\n\n[结果超出单次上限，本次给出%s]", window.Text, window.Range())
-	}
-	return fmt.Sprintf("%s\n\n[结果超出单次上限，本次给出%s。还没读完：用 subtask 传 read_id=%s、start_line=%d 接着读，不会重新执行]", window.Text, window.Range(), id, window.ResumeLine())
 }
 
 func (t *dianaSubtaskTool) runBatch(ctx context.Context, tasks []subtaskRequest, concurrency int) []subtaskResult {
