@@ -81,24 +81,22 @@
       <template #footer><button class="btn ghost" type="button" @click="cancel">取消编辑</button><button class="btn primary" type="button" @click="apply"><Check :size="14" aria-hidden="true" />应用模型设置</button></template>
     </Modal>
 
-    <div v-if="modelValue.length" class="model-catalog-list" aria-label="模型列表">
-      <div v-for="model in modelValue" :key="model.id" class="model-chip model-catalog-chip" :class="{ 'is-off': model.disabled }" @click="toggleChip($event, model)">
+    <div v-if="modelValue.length" class="model-chips model-catalog-list" aria-label="模型列表">
+      <span v-for="model in modelValue" :key="model.id" class="model-chip model-catalog-chip" :class="{ 'is-off': model.disabled }" @click="toggleChip($event, model)">
         <label class="model-catalog-label" :title="`${model.id} · ${summary(model)}`">
           <input type="checkbox" :checked="!model.disabled" :disabled="disabled || Boolean(draft)" :aria-label="`启用模型 ${model.id}`" @change="setEnabled(model, ($event.target as HTMLInputElement).checked)" />
-          <span class="model-catalog-id">{{ model.name || model.id }}</span>
+          <span class="model-chip-id">{{ model.name || model.id }}</span>
         </label>
-        <span class="model-catalog-actions">
-          <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="13" aria-hidden="true" /></button>
-          <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model.id)"><Trash2 :size="13" aria-hidden="true" /></button>
-        </span>
-      </div>
+        <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="14" aria-hidden="true" /></button>
+        <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model.id)"><X :size="14" :stroke-width="2.25" aria-hidden="true" /></button>
+      </span>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { Check, Pencil, Plus, Trash2 } from "@lucide/vue";
+import { Check, Pencil, Plus, X } from "@lucide/vue";
 import type { LLMModelInfo } from "../api";
 import { applyModelMetadataDraft, createModelMetadataDraft, hasModelOverrides, modelCapabilitySummary, type ModelMetadataDraft } from "../lib/model-metadata";
 import { reasoningLevels, reasoningModeOptions, previewReasoningFields } from "../lib/model-reasoning";
@@ -222,25 +220,14 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
 .model-catalog-tools { display: flex; gap: 10px; align-items: center; }
 .model-catalog-tools > .input-group { flex: 1; min-width: 0; }
 .model-catalog-tools > .btn { flex: none; }
-.model-catalog-list { display:flex; flex-wrap:wrap; gap:6px; max-height:264px; overflow:auto; padding:2px; scrollbar-width:thin; }
-/* 轻量标签：不描边、浅底小圆角。 */
-.model-catalog-chip { gap:4px; padding:3px 2px 3px 8px; min-height:28px; font-size:13px; cursor:pointer; border:0; border-radius:6px; background:color-mix(in srgb, var(--text) 5%, transparent); transition:background .15s ease; }
-.model-catalog-chip:hover, .model-catalog-chip:has(:focus-visible) { background:color-mix(in srgb, var(--text) 9%, transparent); }
-.model-catalog-chip.is-off { color:var(--muted); }
-.model-catalog-label { display:inline-flex; align-items:center; gap:6px; min-width:0; cursor:pointer; }
-.model-catalog-label input { flex:0 0 14px; width:14px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
-.model-catalog-id { overflow-wrap:anywhere; }
-/* 编辑/删除占着位置但平时透明，悬停或键盘聚焦才显示：标签宽度不变，不会因为悬停换行跳动。 */
-.model-catalog-actions { display:inline-flex; align-items:center; opacity:0; transition:opacity .15s ease; }
-.model-catalog-chip:hover .model-catalog-actions, .model-catalog-chip:has(:focus-visible) .model-catalog-actions { opacity:1; }
-.model-catalog-actions .model-chip-remove { width:22px; height:22px; color:var(--muted); }
-.model-catalog-actions .model-chip-remove:hover { color:var(--err); }
-.model-catalog-chip button:disabled { opacity:.4; cursor:default; }
-@media (pointer: coarse) {
-  /* 触屏没有悬停：操作按钮常显。 */
-  .model-catalog-actions { opacity:1; }
-  .model-catalog-actions .model-chip-remove { width:32px; height:32px; }
-}
+/* 沿用设置向导里的 .model-chip 小标签：等宽小字、细边框，前面加启用勾选，后面编辑和移除。 */
+.model-catalog-list { max-height: 264px; overflow: auto; scrollbar-width: thin; }
+.model-catalog-chip { cursor: pointer; }
+.model-catalog-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
+.model-catalog-label input { flex: 0 0 13px; width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.model-catalog-chip.is-off .model-chip-id { color: var(--muted); }
+.model-catalog-edit:hover { background: var(--accent-soft); color: var(--accent); }
+.model-catalog-chip button:disabled { opacity: .4; cursor: default; }
 .model-metadata-panel { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); }
 .model-metadata-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .model-metadata-heading strong { font-size: 14px; }
@@ -267,12 +254,7 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
 .model-metadata-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 4px; }
 @media (max-width: 640px) {
   .model-catalog-tools { flex-direction: column; align-items: stretch; }
-  /* 窄屏上胶囊会长短不一地各占一行：改成整行宽的列表，名字过长省略，操作按钮靠右对齐。 */
-  .model-catalog-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 0; max-height: 320px; }
-  .model-catalog-chip { display: flex; width: 100%; border-radius: 8px; padding: 4px 4px 4px 10px; }
-  .model-catalog-label { flex: 1; }
-  .model-catalog-actions { opacity: 1; }
-  .model-catalog-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
+  .model-catalog-list { max-height: 320px; }
   .model-metadata-fields, .model-capability-fields { grid-template-columns: 1fr; }
   .model-reasoning-mode { max-width: none; }
   .model-metadata-panel { padding: 12px; }
