@@ -21,9 +21,6 @@ import (
 // 确切名字取，或者按关键词搜。常量名沿用旧的，免得一处处改调用点。
 const ToolsLoadToolName = "tool_search"
 
-// LegacyToolsLoadName 是改名前的叫法。不再出现在工具定义里，但模型照旧这么调时照样认，
-// 各群历史里已有的调用也不受影响。
-const LegacyToolsLoadName = "tools_load"
 const ToolsExecuteToolName = "tools_execute"
 const maxLoadedContractChars = 128 * 1024
 
@@ -512,16 +509,12 @@ func (l *deferredToolLoader) dispatch(action llmAction) (llmAction, error) {
 		return l.resolveLoaded(action)
 	}
 	if l != nil {
-		if action.Tool == LegacyToolsLoadName {
-			action.Tool = ToolsLoadToolName
-		}
 		if action.Tool == ToolsLoadToolName {
 			action.Input = coerceToolInputArrays(l.InputSchema(), action.Input)
 			return action, validateToolInput(l.InputSchema(), action.Input)
 		}
-		// 旧名（如 read_file、run_command）和族成员名（如 web_search、reminder）先统一成
-		// 规范名或「族名 + action」，避免常驻族（如 search）或已加载族被当成未加载工具拦截。
-		action.Tool = canonicalToolName(action.Tool)
+		// 族成员名（如 web_search、reminder）先统一成「族名 + action」，避免常驻族
+		// （如 search）或已加载族被当成未加载工具拦截。
 		action.Tool, action.Input = l.registry.normalizeFamilyCall(action.Tool, action.Input)
 		if !l.core[action.Tool] {
 			return l.dispatchDirect(action)

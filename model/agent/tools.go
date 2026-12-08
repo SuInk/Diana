@@ -645,24 +645,6 @@ var InteractiveBrowserToolNames = []string{
 	"browser_select", "browser_wait", "browser_eval", "browser_captcha",
 }
 
-// legacyToolAliases 把旧工具名平滑映射到对齐雨夹雪后的短名，保证老对话历史、
-// 旧扩展覆盖配置和模型惯性调用不报错；目录和定义只呈现新短名。
-var legacyToolAliases = map[string]string{
-	"run_command": "bash",
-	"box_reset":   "sh_reset",
-	"read_file":   "read",
-	"write_file":  "write",
-	"edit_file":   "edit",
-}
-
-func canonicalToolName(name string) string {
-	trimmed := strings.TrimSpace(name)
-	if alias, ok := legacyToolAliases[trimmed]; ok {
-		return alias
-	}
-	return trimmed
-}
-
 // Get 按名称查找工具。名字是工具族时，返回按当前可用成员拼出来的族工具。
 func (r *ToolRegistry) Get(name string) (Tool, bool) {
 	if tool, ok := r.getRegistered(name); ok {
@@ -676,15 +658,12 @@ func (r *ToolRegistry) getRegistered(name string) (Tool, bool) {
 	if r == nil {
 		return nil, false
 	}
-	resolved := canonicalToolName(name)
+	resolved := strings.TrimSpace(name)
 	r.mu.RLock()
 	tool, ok := r.tools[resolved]
-	if !ok && resolved != name {
-		tool, ok = r.tools[name]
-	}
 	parent := r.parent
 	allowed := r.parentOnly
-	hidden := r.hidden[resolved] || r.hidden[name]
+	hidden := r.hidden[resolved]
 	r.mu.RUnlock()
 	if ok {
 		if !r.extensionToolAllowed(tool) {
@@ -692,7 +671,7 @@ func (r *ToolRegistry) getRegistered(name string) (Tool, bool) {
 		}
 		return tool, true
 	}
-	if parent == nil || hidden || (allowed != nil && !allowed[resolved] && !allowed[name]) {
+	if parent == nil || hidden || (allowed != nil && !allowed[resolved]) {
 		return nil, false
 	}
 	tool, ok = parent.Get(resolved)
@@ -718,7 +697,7 @@ func (r *ToolRegistry) DenyTools(names ...string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for _, name := range names {
-		if name = canonicalToolName(name); name != "" {
+		if name = strings.TrimSpace(name); name != "" {
 			if r.denied == nil {
 				r.denied = map[string]bool{}
 			}
@@ -734,7 +713,7 @@ func (r *ToolRegistry) PolicyDenied(name string) bool {
 	if r == nil || name == "" {
 		return false
 	}
-	name = canonicalToolName(name)
+	name = strings.TrimSpace(name)
 	// 拿得到就不是权限问题：这个判断要能独立回答，不能依赖调用方先试过 Get。
 	if _, ok := r.Get(name); ok {
 		return false
@@ -783,11 +762,6 @@ func (r *ToolRegistry) Retain(allowed map[string]bool) {
 		return
 	}
 	expanded := cloneToolAllowlist(allowed)
-	for legacy, target := range legacyToolAliases {
-		if expanded[legacy] {
-			expanded[target] = true
-		}
-	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	order := make([]string, 0, len(r.order))
@@ -819,7 +793,6 @@ func (r *ToolRegistry) Remove(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	raw := strings.TrimSpace(name)
-	canonical := canonicalToolName(raw)
 	if r.hidden == nil {
 		r.hidden = map[string]bool{}
 	}
@@ -827,18 +800,14 @@ func (r *ToolRegistry) Remove(name string) {
 		r.hidden[raw] = true
 		delete(r.tools, raw)
 	}
-	if canonical != "" && canonical != raw {
-		r.hidden[canonical] = true
-		delete(r.tools, canonical)
-	}
 	order := r.order[:0]
 	for _, current := range r.order {
-		if current != raw && current != canonical {
+		if current != raw {
 			order = append(order, current)
 		}
 	}
 	r.order = order
-	if canonical == "read_skill" {
+	if raw == "read_skill" {
 		r.skills = nil
 		r.skillsSet = true
 	}

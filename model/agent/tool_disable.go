@@ -45,11 +45,10 @@ func (r *ToolRegistry) DisableTools(reason string, names ...string) {
 	}
 	reason = strings.TrimSpace(reason)
 	for _, raw := range names {
-		name := canonicalToolName(raw)
+		name := strings.TrimSpace(raw)
 		if name == "" {
 			continue
 		}
-		r.Remove(raw)
 		r.Remove(name)
 		r.mu.Lock()
 		if r.disabled.reasons == nil {
@@ -117,7 +116,6 @@ func (r *ToolRegistry) DisabledReason(name string) (string, bool) {
 	if r == nil {
 		return "", false
 	}
-	name = canonicalToolName(name)
 	name = strings.TrimSpace(name)
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -215,7 +213,7 @@ func (r *ToolRegistry) denialError(name string) error {
 }
 
 func (r *ToolRegistry) disabledLocked(name string) bool {
-	if _, ok := r.disabled.reasons[canonicalToolName(name)]; ok {
+	if _, ok := r.disabled.reasons[strings.TrimSpace(name)]; ok {
 		return true
 	}
 	return false

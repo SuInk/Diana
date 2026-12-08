@@ -160,7 +160,7 @@ func TestReplyRunHooksSuggestExpertAfterConsecutiveToolFailures(t *testing.T) {
 		},
 	}
 	hooks := newReplyRunHooks(botHasExpertModel(cfgWithExpert))
-	hooks.AfterToolCall(context.Background(), agent.Step{Tool: "run_command", Error: "exit 1"})
+	hooks.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Error: "exit 1"})
 	req1, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "修一下"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -168,7 +168,7 @@ func TestReplyRunHooksSuggestExpertAfterConsecutiveToolFailures(t *testing.T) {
 	if requestMessagesContain(req1.Messages, "mode=expert") {
 		t.Fatalf("single tool failure should not suggest expert yet: %#v", req1.Messages)
 	}
-	hooks.AfterToolCall(context.Background(), agent.Step{Tool: "run_command", Error: "exit 2"})
+	hooks.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Error: "exit 2"})
 	req2, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "修一下"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -177,7 +177,7 @@ func TestReplyRunHooksSuggestExpertAfterConsecutiveToolFailures(t *testing.T) {
 		t.Fatalf("two consecutive tool failures should remind model of mode=expert: %#v", req2.Messages)
 	}
 	// 成功一次后连续失败清零，不再提示。
-	hooks.AfterToolCall(context.Background(), agent.Step{Tool: "run_command", Output: "ok"})
+	hooks.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Output: "ok"})
 	req3, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "修一下"}}})
 	if err != nil {
 		t.Fatal(err)
@@ -188,8 +188,8 @@ func TestReplyRunHooksSuggestExpertAfterConsecutiveToolFailures(t *testing.T) {
 
 	// 未配置专家模型时不提示。
 	hooksNoExpert := newReplyRunHooks(botHasExpertModel(BotConfig{}))
-	hooksNoExpert.AfterToolCall(context.Background(), agent.Step{Tool: "run_command", Error: "e1"})
-	hooksNoExpert.AfterToolCall(context.Background(), agent.Step{Tool: "run_command", Error: "e2"})
+	hooksNoExpert.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Error: "e1"})
+	hooksNoExpert.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Error: "e2"})
 	reqNoExpert, err := hooksNoExpert.PrepareRequest(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "修一下"}}})
 	if err != nil {
 		t.Fatal(err)

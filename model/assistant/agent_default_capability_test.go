@@ -26,19 +26,19 @@ func TestDefaultBotConfigShipsUsableAgentCapabilities(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, name := range []string{"write_file", "edit_file", "grep", "find_files"} {
+	for _, name := range []string{"write", "edit", "grep", "find_files"} {
 		if _, ok := registry.Get(name); !ok {
 			t.Fatalf("默认配置下 %s 没有注册", name)
 		}
 	}
-	if _, ok := registry.Get("run_command"); ok {
+	if _, ok := registry.Get("bash"); ok {
 		t.Fatal("默认注册表里构造了宿主机上的 run_command")
 	}
 	member, err := agent.NewDefaultToolRegistry((&Runtime{}).agentRegistryConfig(cfg.WithDefaults(), MessageEvent{}, false))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := member.Get("run_command"); ok {
+	if _, ok := member.Get("bash"); ok {
 		t.Fatal("成员的注册表里构造了 run_command")
 	}
 }
@@ -182,7 +182,7 @@ func TestWithDefaultsDoesNotGrantFileWriteToStoredConfigs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tool := range []string{"write_file", "edit_file"} {
+	for _, tool := range []string{"write", "edit"} {
 		if _, ok := registry.Get(tool); ok {
 			t.Fatalf("存量配置升级后凭空多出了 %s", tool)
 		}

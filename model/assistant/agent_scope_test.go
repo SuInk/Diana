@@ -239,10 +239,10 @@ func TestSharedExtensionRegistryKeepsLocalToolsPerBot(t *testing.T) {
 	if len(runtime.agentRegistryCache) != 1 {
 		t.Fatalf("扩展底座条目 = %d，想要 1", len(runtime.agentRegistryCache))
 	}
-	if _, ok := first.Get("run_command"); !ok {
+	if _, ok := first.Get("bash"); !ok {
 		t.Fatal("标准模式的机器人没有 run_command")
 	}
-	if _, ok := second.Get("run_command"); ok {
+	if _, ok := second.Get("bash"); ok {
 		t.Fatal("安全模式的机器人从共享底座借到了 run_command")
 	}
 	hasBotProtocol := false
@@ -319,7 +319,7 @@ func TestMemberMCPPermissionIsOptInPerRobot(t *testing.T) {
 	if _, ok := opened.Get("mcp__probe__ping"); !ok {
 		t.Fatal("放开后群成员仍然拿不到 MCP 工具")
 	}
-	if _, ok := opened.Get("read_file"); ok {
+	if _, ok := opened.Get("read"); ok {
 		t.Fatal("放开一个 MCP 把本地文件工具也带了出来")
 	}
 
@@ -708,10 +708,10 @@ func TestResidencyCatalogSurvivesMemberRounds(t *testing.T) {
 		return out
 	}
 	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot-a", GroupID: "1"}
-	runtime.rememberAgentResidencyCatalog(event, withMCP("web_search", "run_command", "mcp__demo__lookup"), true)
+	runtime.rememberAgentResidencyCatalog(event, withMCP("web_search", "bash", "mcp__demo__lookup"), true)
 	runtime.rememberAgentResidencyCatalog(event, agent.NewToolRegistry(&scopeTestTool{name: "web_search"}), false)
 	got := ids()
-	for _, id := range []string{"mcp:demo", agent.ToolResidentID("mcp__demo__lookup"), agent.ToolResidentID("run_command"), agent.ToolResidentID("web_search")} {
+	for _, id := range []string{"mcp:demo", agent.ToolResidentID("mcp__demo__lookup"), agent.ToolResidentID("bash"), agent.ToolResidentID("web_search")} {
 		if !got[id] {
 			t.Fatalf("%s lost after a member round: %v", id, got)
 		}
@@ -719,7 +719,7 @@ func TestResidencyCatalogSurvivesMemberRounds(t *testing.T) {
 
 	// 主人那一轮以它为准：卸掉的 MCP 要能从名单页消失。
 	runtime.rememberAgentResidencyCatalog(event, agent.NewToolRegistry(&scopeTestTool{name: "web_search"}), true)
-	if got := ids(); got["mcp:demo"] || got[agent.ToolResidentID("run_command")] {
+	if got := ids(); got["mcp:demo"] || got[agent.ToolResidentID("bash")] {
 		t.Fatalf("owner round should replace the catalog: %v", got)
 	}
 }

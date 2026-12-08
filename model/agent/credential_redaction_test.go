@@ -190,7 +190,7 @@ func TestProtectRuntimePathsBlocksFilesAndDirectories(t *testing.T) {
 		return tool.Run(context.Background(), input)
 	}
 	for _, path := range []string{"coding-runtime/auth/codex/p1/auth.json", "config.yaml"} {
-		if out, err := run("read_file", map[string]any{"path": path}); err == nil {
+		if out, err := run("read", map[string]any{"path": path}); err == nil {
 			t.Fatalf("read_file 读出了 %s：%s", path, out)
 		}
 	}

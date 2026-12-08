@@ -23,7 +23,7 @@ func TestLocalExecutionCapabilitiesRemainRequestScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer owner.Close()
-	for _, name := range []string{"run_command", "extract_archive"} {
+	for _, name := range []string{"bash", "extract_archive"} {
 		if _, ok := owner.Get(name); !ok {
 			t.Fatalf("owner missing %s with coding plugin disabled", name)
 		}
@@ -35,7 +35,7 @@ func TestLocalExecutionCapabilitiesRemainRequestScoped(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer closed.Close()
-	for _, name := range []string{"run_command", "extract_archive"} {
+	for _, name := range []string{"bash", "extract_archive"} {
 		if _, ok := closed.Get(name); ok {
 			t.Fatalf("disabled bot borrowed %s", name)
 		}
@@ -66,7 +66,7 @@ func TestLocalExecutionCapabilitiesRemainRequestScoped(t *testing.T) {
 		}
 	}
 	// run_command 跑在工作区容器里，照雨夹雪对所有人开放。
-	if _, ok := member.Get("run_command"); !ok {
+	if _, ok := member.Get("bash"); !ok {
 		t.Fatal("member missing box run_command")
 	}
 }

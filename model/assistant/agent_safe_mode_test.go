@@ -241,7 +241,7 @@ func TestSafeModeDisablesEveryRuleForOwner(t *testing.T) {
 		}
 	}
 	for _, name := range []string{
-		"read_file", "list_files", "grep", "find_files", agent.ManageFilesToolName,
+		"read", "list_files", "grep", "find_files", agent.ManageFilesToolName,
 		dianaChatHistoryToolName, "reminder", dianaRenderToolName, dianaPlatformToolName,
 		botConfigToolName, dianaGitHubToolName, "llm_config", dianaIdentityCheckToolName,
 	} {
@@ -269,7 +269,7 @@ func TestSafeModeDisablesEveryRuleForOwner(t *testing.T) {
 func TestStandardModeKeepsFullAgentSurface(t *testing.T) {
 	forceBox(t, true)
 	registry := safeModeTestRegistry(t, AgentModeStandard)
-	for _, name := range []string{"run_command", "write_file", "edit_file", dianaSaveToWorkspaceToolName, dianaCrossSessionToolName, dianaCodingToolName, dianaInstallPackageToolName, "install_skill", "mcp_install"} {
+	for _, name := range []string{"bash", "write", "edit", dianaSaveToWorkspaceToolName, dianaCrossSessionToolName, dianaCodingToolName, dianaInstallPackageToolName, "install_skill", "mcp_install"} {
 		if _, ok := registry.Get(name); !ok {
 			t.Fatalf("标准模式下 %s 没有挂上", name)
 		}

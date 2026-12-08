@@ -19,11 +19,11 @@ import (
 
 // TestParseActionAcceptsFencedJSON 验证对应功能场景。
 func TestParseActionAcceptsFencedJSON(t *testing.T) {
-	action, ok := parseAction("```json\n{\"action\":\"tool\",\"tool\":\"read_file\",\"input\":{\"path\":\"README.md\"}}\n```")
+	action, ok := parseAction("```json\n{\"action\":\"tool\",\"tool\":\"read\",\"input\":{\"path\":\"README.md\"}}\n```")
 	if !ok {
 		t.Fatal("expected JSON action")
 	}
-	if action.Action != "tool" || action.Tool != "read_file" || action.Input["path"] != "README.md" {
+	if action.Action != "tool" || action.Tool != "read" || action.Input["path"] != "README.md" {
 		t.Fatalf("action = %#v", action)
 	}
 }
@@ -106,7 +106,7 @@ func TestRunnerCallsToolAndReturnsFinal(t *testing.T) {
 	writeTestFile(t, dir, "note.txt", "hello from file")
 
 	client := &scriptedClient{responses: []string{
-		`{"action":"tool","tool":"read_file","input":{"path":"note.txt"}}`,
+		`{"action":"tool","tool":"read","input":{"path":"note.txt"}}`,
 		`{"action":"final","content":"文件里写着 hello from file"}`,
 	}}
 	runner, err := NewRunner(client, Config{WorkDir: dir, MaxSteps: 3}, nil)
@@ -120,7 +120,7 @@ func TestRunnerCallsToolAndReturnsFinal(t *testing.T) {
 	if resp.Text != "文件里写着 hello from file" {
 		t.Fatalf("Text = %q", resp.Text)
 	}
-	if len(resp.Steps) != 1 || resp.Steps[0].Tool != "read_file" {
+	if len(resp.Steps) != 1 || resp.Steps[0].Tool != "read" {
 		t.Fatalf("Steps = %#v", resp.Steps)
 	}
 	if len(client.requests) != 2 {
@@ -251,7 +251,7 @@ func TestRunnerFinalizesAfterToolBudgetExhausted(t *testing.T) {
 	writeTestFile(t, dir, "note.txt", "hello from file")
 
 	client := &scriptedClient{responses: []string{
-		`{"action":"tool","tool":"read_file","input":{"path":"note.txt"}}`,
+		`{"action":"tool","tool":"read","input":{"path":"note.txt"}}`,
 		`{"action":"final","content":"文件内容是 hello from file"}`,
 	}}
 	runner, err := NewRunner(client, Config{WorkDir: dir, MaxSteps: 1}, nil)
@@ -265,7 +265,7 @@ func TestRunnerFinalizesAfterToolBudgetExhausted(t *testing.T) {
 	if resp.Text != "文件内容是 hello from file" {
 		t.Fatalf("Text = %q", resp.Text)
 	}
-	if len(resp.Steps) != 1 || resp.Steps[0].Tool != "read_file" {
+	if len(resp.Steps) != 1 || resp.Steps[0].Tool != "read" {
 		t.Fatalf("Steps = %#v", resp.Steps)
 	}
 	if len(client.requests) != 2 || !strings.Contains(client.requests[1].Messages[len(client.requests[1].Messages)-1].Content, "禁止再调用任何工具") {
@@ -409,7 +409,7 @@ func TestRunnerAcceptsPendingImageStatus(t *testing.T) {
 
 func TestRunnerDoesNotLeakMalformedToolEnvelopeAfterMaxSteps(t *testing.T) {
 	client := &scriptedClient{responses: []string{
-		`{"action":"tool","tool":"read_file","input":{"path":"broken.txt}`,
+		`{"action":"tool","tool":"read","input":{"path":"broken.txt}`,
 		`{"action":"final","content":"工具请求格式有误，无法读取文件。"}`,
 	}}
 	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 1}, NewToolRegistry())
@@ -429,8 +429,8 @@ func TestRunnerDoesNotExecuteToolRequestedDuringFinalization(t *testing.T) {
 	dir := t.TempDir()
 	writeTestFile(t, dir, "note.txt", "hello")
 	client := &scriptedClient{responses: []string{
-		`{"action":"tool","tool":"read_file","input":{"path":"note.txt"}}`,
-		`{"action":"tool","tool":"read_file","input":{"path":"note.txt"}}`,
+		`{"action":"tool","tool":"read","input":{"path":"note.txt"}}`,
+		`{"action":"tool","tool":"read","input":{"path":"note.txt"}}`,
 	}}
 	runner, err := NewRunner(client, Config{WorkDir: dir, MaxSteps: 1}, nil)
 	if err != nil {

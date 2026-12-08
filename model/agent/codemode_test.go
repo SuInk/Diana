@@ -147,7 +147,7 @@ func TestCodeModeRegistryNeedsNoNode(t *testing.T) {
 	if _, ok := registry.Get(codeModeToolName); !ok {
 		t.Fatal("Code Mode missing without Node")
 	}
-	if _, ok := registry.Get("read_file"); !ok {
+	if _, ok := registry.Get("read"); !ok {
 		t.Fatal("ordinary tools must remain available")
 	}
 }

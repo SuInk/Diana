@@ -21,11 +21,11 @@ func (t followUpStubTool) Run(context.Context, map[string]any) (string, error) {
 
 func TestFollowUpRegistryKeepsOnlyReadOnlyTools(t *testing.T) {
 	registry := agent.NewToolRegistry()
-	for _, name := range []string{agent.WebSearchToolName, sandboxedBrowserToolName, dianaChatHistoryToolName, dianaGitHubToolName, "run_command", "write_file", dianaCrossSessionToolName, "memory"} {
+	for _, name := range []string{agent.WebSearchToolName, sandboxedBrowserToolName, dianaChatHistoryToolName, dianaGitHubToolName, "bash", "write", dianaCrossSessionToolName, "memory"} {
 		registry.Register(followUpStubTool{name: name})
 	}
 	restrictFollowUpRegistry(registry)
-	for _, name := range []string{"run_command", "write_file", dianaCrossSessionToolName, "memory"} {
+	for _, name := range []string{"bash", "write", dianaCrossSessionToolName, "memory"} {
 		if _, ok := registry.Get(name); ok {
 			t.Fatalf("跟评不该拿到有副作用的工具 %s", name)
 		}

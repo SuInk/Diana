@@ -48,20 +48,20 @@ func TestFileToolsRefuseRuntimeCredentialFiles(t *testing.T) {
 	}
 
 	for _, target := range []string{".mcp.json", ".extension-overrides.json", ".diana/extension-audience.json", ".diana/keep-index/bot-a.json"} {
-		out, err := run("read_file", map[string]any{"path": target})
+		out, err := run("read", map[string]any{"path": target})
 		if err == nil {
 			t.Fatalf("read_file 读出了 %s: %s", target, out)
 		}
 		if !strings.Contains(err.Error(), "运行时配置") {
 			t.Fatalf("错误没说清原因: %v", err)
 		}
-		if _, err := run("write_file", map[string]any{"path": target, "content": "{}"}); err == nil {
+		if _, err := run("write", map[string]any{"path": target, "content": "{}"}); err == nil {
 			t.Fatalf("write_file 覆盖了 %s", target)
 		}
 	}
 	// 软链接绕不过去：safePath 只保证解析后仍在工作目录内，没说不能指向凭据文件。
 	if err := os.Symlink(mcpPath, filepath.Join(workDir, "link.json")); err == nil {
-		if out, err := run("read_file", map[string]any{"path": "link.json"}); err == nil {
+		if out, err := run("read", map[string]any{"path": "link.json"}); err == nil {
 			t.Fatalf("软链接绕过了拦截: %s", out)
 		}
 	}
@@ -83,7 +83,7 @@ func TestFileToolsRefuseRuntimeCredentialFiles(t *testing.T) {
 	if !strings.Contains(listed, "notes.txt") {
 		t.Fatalf("普通文件从列表里消失了: %s", listed)
 	}
-	if out, err := run("read_file", map[string]any{"path": "notes.txt"}); err != nil || !strings.Contains(out, "ordinary file") {
+	if out, err := run("read", map[string]any{"path": "notes.txt"}); err != nil || !strings.Contains(out, "ordinary file") {
 		t.Fatalf("普通文件读不了: %v %s", err, out)
 	}
 }

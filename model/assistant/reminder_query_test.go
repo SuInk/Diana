@@ -214,7 +214,7 @@ func TestTaskQueryExecutesPluginToolAndRespectsGroupSwitch(t *testing.T) {
 	tool := &echoAgentTool{}
 	plugins := NewPluginManager(&echoAgentToolPlugin{tool: tool})
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"action":"tool","tool":"tools_load","input":{"names":["plugin.echo"]}}`,
+		`{"action":"tool","tool":"tool_search","input":{"names":["plugin.echo"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"plugin.echo","input":{"text":"定时插件查询"}}}`,
 		`{"action":"final","content":"查询完成"}`,
 	}}

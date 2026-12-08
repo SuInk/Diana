@@ -99,7 +99,7 @@ func TestManageFilesKeepRefusesOtherBotsArea(t *testing.T) {
 			t.Fatalf("%v 应该被拒: %s", input, out)
 		}
 	}
-	edit, _ := registry.Get("edit_file")
+	edit, _ := registry.Get("edit")
 	if _, err := edit.Run(context.Background(), map[string]any{"path": "keep/bot-b/secret.txt", "edits": []any{map[string]any{"old_text": "b", "new_text": "c"}}}); err == nil {
 		t.Fatal("改写了别的机器人的长期文件")
 	}
@@ -153,7 +153,7 @@ func TestKeepQuotaRefusesInsteadOfEvicting(t *testing.T) {
 	if _, err := os.Stat(big); err != nil {
 		t.Fatalf("旧文件被挤掉了: %v", err)
 	}
-	write, _ := registry.Get("write_file")
+	write, _ := registry.Get("write")
 	if _, err := write.Run(context.Background(), map[string]any{"path": "keep/note.md", "content": "hello"}); err == nil || !strings.Contains(err.Error(), "上限") {
 		t.Fatalf("write_file 超配额没拒: %v", err)
 	}

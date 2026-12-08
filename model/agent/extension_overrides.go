@@ -205,6 +205,9 @@ func loadExtensionOverrides(root string) (map[string]map[string]bool, error) {
 	if values == nil {
 		values = map[string]map[string]bool{}
 	}
+	for _, profile := range values {
+		renameLegacyToolKeys(profile)
+	}
 	return values, nil
 }
 func LoadExtensionOverrides(root, profile string) (map[string]bool, error) {

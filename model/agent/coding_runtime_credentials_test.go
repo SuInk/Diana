@@ -60,10 +60,10 @@ func TestFileToolsRefuseCodingRuntimeCredentials(t *testing.T) {
 		// CLI 以后新写的任何文件同样挡住：按目录挡，不按文件名。
 		"coding-runtime/state/claude/.claude.json",
 	} {
-		if out, err := run("read_file", map[string]any{"path": rel}); err == nil {
+		if out, err := run("read", map[string]any{"path": rel}); err == nil {
 			t.Fatalf("read_file 读出了 %s：%s", rel, out)
 		}
-		if _, err := run("write_file", map[string]any{"path": rel, "content": "{}"}); err == nil {
+		if _, err := run("write", map[string]any{"path": rel, "content": "{}"}); err == nil {
 			t.Fatalf("write_file 写进了 %s", rel)
 		}
 	}
@@ -89,7 +89,7 @@ func TestFileToolsRefuseCodingRuntimeCredentials(t *testing.T) {
 	if !strings.Contains(listed, `"claude"`) {
 		t.Fatalf("安装目录从列表里消失了：%s", listed)
 	}
-	if out, err := run("read_file", map[string]any{"path": "coding-runtime/claude/README.txt"}); err != nil || !strings.Contains(out, "managed install") {
+	if out, err := run("read", map[string]any{"path": "coding-runtime/claude/README.txt"}); err != nil || !strings.Contains(out, "managed install") {
 		t.Fatalf("安装目录里的普通文件读不了：%v %s", err, out)
 	}
 }

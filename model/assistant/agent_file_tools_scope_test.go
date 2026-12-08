@@ -38,7 +38,7 @@ func TestLocalFileToolsAreOwnerOnly(t *testing.T) {
 	if allowed == nil {
 		t.Fatal("a non-owner policy returned the unfiltered (owner) allowlist")
 	}
-	for _, name := range []string{"read_file", "list_files", "grep", "find_files", "write_file", "edit_file", "run_command"} {
+	for _, name := range []string{"read", "list_files", "grep", "find_files", "write", "edit", "bash"} {
 		if allowed[name] {
 			t.Fatalf("%s is reachable by non-owners", name)
 		}
@@ -58,7 +58,7 @@ func TestOwnerRegistryHonoursTheFileWriteSwitch(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"write_file", "edit_file"} {
+		for _, name := range []string{"write", "edit"} {
 			if _, ok := registry.Get(name); ok != enabled {
 				t.Fatalf("AgentFileWriteEnabled=%v: %s registered = %v", enabled, name, ok)
 			}
