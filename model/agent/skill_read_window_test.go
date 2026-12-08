@@ -76,6 +76,13 @@ func TestReadSkillLargeGivesFirstPageAndOutline(t *testing.T) {
 	if outline, _, _ := strings.Cut(out, "SKILL.md 第"); strings.Contains(outline, "这不是标题") {
 		t.Fatal("代码块里的注释不该进章节目录")
 	}
+	if !strings.Contains(out, "references/api.md") {
+		t.Fatalf("从头读应列出附带文件：%s", out[:300])
+	}
+	// 实测模型第一次读常显式带 offset=1，也要给目录。
+	if again := runSkillRead(t, tool, 8000, map[string]any{"offset": 1}); !strings.Contains(again, "章节目录") {
+		t.Fatal("offset=1 也算从头读，应附章节目录")
+	}
 }
 
 func TestReadSkillPagesCoverWholeFile(t *testing.T) {
@@ -88,10 +95,11 @@ func TestReadSkillPagesCoverWholeFile(t *testing.T) {
 			t.Fatal("翻页停不下来")
 		}
 		out := runSkillRead(t, tool, 4000, map[string]any{"offset": offset})
-		if strings.Contains(out, "章节目录") {
-			t.Fatal("给了 offset 就不再附目录")
+		if offset > 1 && strings.Contains(out, "章节目录") {
+			t.Fatal("往后翻页不再附目录")
 		}
-		_, body, _ := strings.Cut(out, "\n\n")
+		_, page, _ := strings.Cut(out, "SKILL.md 第")
+		_, body, _ := strings.Cut(page, "\n\n")
 		got = append(got, body)
 		marker := "用 offset="
 		at := strings.Index(out, marker)
@@ -121,6 +129,11 @@ func TestReadSkillQuery(t *testing.T) {
 	if !strings.Contains(out, "没有") {
 		t.Fatalf("没命中要说清楚：%s", out)
 	}
+	// 词凑不到同一行时退一步列含部分词的行，含得多的排前面。
+	out = runSkillRead(t, tool, 20000, map[string]any{"query": "尾声 marker_end 不存在的词"})
+	if !strings.Contains(out, "含其中部分词") || !strings.Contains(strings.SplitN(out, "\n\n", 3)[1], "MARKER_END") {
+		t.Fatalf("应退一步列含部分词的行并把含得多的排前面：%s", out[:300])
+	}
 }
 
 func TestReadSkillQueryCapsMatches(t *testing.T) {
@@ -139,6 +152,12 @@ func TestReadSkillPathReadsBundledFilesOnly(t *testing.T) {
 	}
 	if _, err := tool.Run(context.Background(), map[string]any{"name": "big", "path": "../outside.md"}); err == nil {
 		t.Fatal("不能读到 skill 目录外面")
+	}
+	for _, missing := range []string{"references", "references/nope.md"} {
+		_, err := tool.Run(context.Background(), map[string]any{"name": "big", "path": missing})
+		if err == nil || !strings.Contains(err.Error(), "references/api.md") || strings.Contains(err.Error(), "find_files") {
+			t.Fatalf("path=%s 应报错并列出附带文件：%v", missing, err)
+		}
 	}
 }
 

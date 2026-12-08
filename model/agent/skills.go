@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -233,6 +234,54 @@ func skillFolderHasResources(dir string) bool {
 		return true
 	}
 	return false
+}
+
+// skillFilesMaxListed 限制「附带文件」列多少个；插件目录里偶尔有成百上千个文件。
+const skillFilesMaxListed = 30
+
+// skillFilesNote 列出 skill 目录里 SKILL.md 之外的文件（相对路径），给 read_skill 的 path 用。
+// 跳过隐藏文件和安装元数据，不跟符号链接；没有别的文件时返回空串。
+func skillFilesNote(dir string) string {
+	var files []string
+	total := 0
+	_ = filepath.WalkDir(dir, func(full string, entry fs.DirEntry, err error) error {
+		if err != nil || full == dir {
+			return nil
+		}
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || name == "node_modules" || name == "__pycache__" {
+			if entry.IsDir() {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if entry.IsDir() || entry.Type()&fs.ModeSymlink != 0 {
+			return nil
+		}
+		rel, relErr := filepath.Rel(dir, full)
+		if relErr != nil || rel == skillFileName || rel == skillInstallMetadataName {
+			return nil
+		}
+		total++
+		if len(files) < skillFilesMaxListed {
+			files = append(files, filepath.ToSlash(rel))
+		}
+		if total > 500 {
+			return filepath.SkipAll
+		}
+		return nil
+	})
+	if total == 0 {
+		return ""
+	}
+	note := "这个 skill 附带的文件（用 path 读）：" + strings.Join(files, "、")
+	switch {
+	case total > 500:
+		note += " 等，共 500 个以上"
+	case total > len(files):
+		note += fmt.Sprintf(" 等，共 %d 个", total)
+	}
+	return note
 }
 
 func parseSkillFrontmatter(markdown string) (skillFrontmatter, error) {
@@ -532,7 +581,7 @@ func (t *SkillsReadTool) InputSchema() map[string]any {
 		"offset":      toolIntParam("起始行，从 1 起"),
 		"limit":       toolIntParam("最多行数，可选；不填时读到单次结果上限为止"),
 		"char_offset": toolIntParam("单行超过上限时，从 offset 那一行的第几个字接着读（从 0 起），照结果里给的填"),
-		"query":       toolStringParam("在 SKILL.md 里搜索，多个词用空格隔开、同一行都要出现，不区分大小写"),
+		"query":       toolStringParam("在 SKILL.md 里搜索，不区分大小写；多个词用空格隔开，优先列同一行全有的，凑不到就列含部分词的行"),
 	})
 }
 
@@ -573,7 +622,15 @@ func readSkill(ctx context.Context, skill SkillMetadata, input map[string]any) (
 		if skill.Content != "" && !filepath.IsAbs(skill.Path) {
 			return "", fmt.Errorf("skill %q 是内置的，目录里没有别的文件", skill.Name)
 		}
-		reader := &ReadFileTool{root: filepath.Dir(skill.Path)}
+		root := filepath.Dir(skill.Path)
+		// 先自己看一眼：不存在或是目录时，read 的报错会让人去用 find_files、说「工作目录」，
+		// 群友既没有那个工具，这里也不是工作目录。改成直接列出这个 skill 有哪些文件。
+		if full, err := safePath(root, rel); err != nil {
+			return "", err
+		} else if info, statErr := os.Stat(full); statErr != nil || info.IsDir() {
+			return "", fmt.Errorf("skill %s 里没有 %s 这个文件。%s", skill.Name, rel, skillFilesNote(root))
+		}
+		reader := &ReadFileTool{root: root}
 		out, err := reader.Run(ctx, map[string]any{"path": rel, "offset": input["offset"], "limit": input["limit"], "char_offset": input["char_offset"]})
 		if err == nil && len(reader.ToolResultParts("")) > 0 {
 			return "", fmt.Errorf("%s 是图片，read_skill 只读文字", rel)
@@ -596,9 +653,17 @@ func readSkill(ctx context.Context, skill SkillMetadata, input map[string]any) (
 	}
 	offset := max(intFromInput(input, "offset", 0), 0)
 	charOffset := max(intFromInput(input, "char_offset", 0), 0)
-	if offset == 0 && charOffset == 0 && utf8.RuneCountInString(header)+utf8.RuneCountInString(content)+200 > budget {
-		// 从头读又一页放不下：先给章节目录，模型照行号跳，不必一页页翻。
-		header += skillOutline(content)
+	if offset <= 1 && charOffset == 0 {
+		// 从头读（模型常显式带 offset=1）时，告诉它目录里还附带了哪些文件，不然只能瞎猜 path。
+		if skill.Content == "" || filepath.IsAbs(skill.Path) {
+			if note := skillFilesNote(filepath.Dir(skill.Path)); note != "" {
+				header += note + "\n"
+			}
+		}
+		if utf8.RuneCountInString(header)+utf8.RuneCountInString(content)+200 > budget {
+			// 一页放不下：先给章节目录，模型照行号跳，不必一页页翻。
+			header += skillOutline(content)
+		}
 	}
 	page, err := readTextPage(strings.NewReader(content), skillFileName, max(offset, 1), max(intFromInput(input, "limit", 0), 0),
 		charOffset, max(budget-utf8.RuneCountInString(header), 1000))

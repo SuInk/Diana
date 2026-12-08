@@ -5,6 +5,7 @@ package agent
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -50,14 +51,15 @@ func skillOutline(content string) string {
 }
 
 // searchSkill 在 SKILL.md 里找同时含有 query 里每个词的行（不分大小写），列出行号、所在
-// 章节和截短的行文。
+// 章节和截短的行文。多个词凑不到同一行时（实测模型爱一次塞「限流 重试 429 退避」），退一步
+// 列出含部分词的行，含得多的排前面，免得模型以为没有、退回去一页页翻。
 func searchSkill(content, query string, budget int) (string, error) {
 	terms := strings.Fields(strings.ToLower(query))
 	type match struct {
-		line          int
+		line, hits    int
 		section, text string
 	}
-	var matches []match
+	var all, partial []match
 	section, inFence := "", false
 	for index, line := range strings.Split(content, "\n") {
 		trimmed := strings.TrimSpace(line)
@@ -67,24 +69,35 @@ func searchSkill(content, query string, budget int) (string, error) {
 			section = trimmed
 		}
 		lower := strings.ToLower(line)
-		hit := len(terms) > 0
+		hits := 0
 		for _, term := range terms {
-			if !strings.Contains(lower, term) {
-				hit = false
-				break
+			if strings.Contains(lower, term) {
+				hits++
 			}
 		}
-		if hit {
-			matches = append(matches, match{index + 1, section, clipRunes(trimmed, skillSearchLineMaxRunes)})
+		if hits == 0 {
+			continue
+		}
+		m := match{index + 1, hits, section, clipRunes(trimmed, skillSearchLineMaxRunes)}
+		if hits == len(terms) {
+			all = append(all, m)
+		} else {
+			partial = append(partial, m)
 		}
 	}
-	if len(matches) == 0 {
-		return fmt.Sprintf("SKILL.md 里没有同时含有「%s」的行。换个关键词，或者不带 query 从头读，看章节目录。", query), nil
+	matches, lead := all, fmt.Sprintf("SKILL.md 里含有「%s」的行：共 %d 处", query, len(all))
+	if len(all) == 0 {
+		if len(partial) == 0 {
+			return fmt.Sprintf("SKILL.md 里没有含「%s」的行。换个关键词，或者不带 query 从头读，看章节目录。", query), nil
+		}
+		sort.SliceStable(partial, func(i, j int) bool { return partial[i].hits > partial[j].hits })
+		matches = partial
+		lead = fmt.Sprintf("SKILL.md 里没有同一行含全部「%s」的；含其中部分词的行共 %d 处，含得多的排前面", query, len(partial))
 	}
 	shown := min(len(matches), skillSearchMaxMatches)
 	result, _, err := fitEntries(shown, budget, func(n int) (string, error) {
 		var out strings.Builder
-		fmt.Fprintf(&out, "SKILL.md 里含有「%s」的行：共 %d 处", query, len(matches))
+		out.WriteString(lead)
 		if n < len(matches) {
 			fmt.Fprintf(&out, "，下面列前 %d 处，换更具体的关键词能缩小范围", n)
 		}
