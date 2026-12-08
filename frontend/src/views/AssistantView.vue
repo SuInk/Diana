@@ -968,7 +968,7 @@
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">换行分条发送</span>
                 </label>
-                <span class="hint">每一行单独发一条，拆出超过 3 条时整条不拆；列表、表格和代码块不拆开。需要先开「允许多条发送」；本轮要求一条发送时不拆。</span>
+                <span class="hint">每一行单独发一条，拆出超过「最多拆几条」（默认 5 条）时整条不拆；列表、表格和代码块不拆开。需要先开「允许多条发送」；本轮要求一条发送时不拆。</span>
               </div>
               <div class="field wide">
                 <label class="switch">
