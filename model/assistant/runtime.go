@@ -5406,7 +5406,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	})
 	if err == nil && gatewayMode {
 		// 纯文本里的 <sticker>/<react> 先摘成收尾字段，后面的播报、续接记录和静默判断都只看正文。
-		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields)
+		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields, r.shownStickerShortIDs(event))
 	}
 	if err == nil {
 		redoTools.remember(resp.Executed)
@@ -7600,6 +7600,9 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	}
 	text = dropResidualDianaReplyMarkers(text)
 	text = stripLeakedControlMarkers(text)
+	if strings.Contains(strings.ToLower(text), stickerShortIDPrefix) {
+		text = stripBareStickerShortIDs(text, r.shownStickerShortIDs(event))
+	}
 	if text == msg.Text {
 		return msg
 	}

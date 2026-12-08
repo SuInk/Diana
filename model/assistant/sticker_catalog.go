@@ -298,6 +298,40 @@ func (r *Runtime) recentPeerStickersPrompt(event MessageEvent, cfg BotConfig) st
 	return "【近期群友贴纸】想顺手回敬或接梗时可直接把短 ID 填进 send.sticker：\n" + strings.Join(lines, "\n")
 }
 
+// catalogStickerHashes 是常驻上下文里给模型看过短 ID 的贴纸：会话目录和近期群友贴纸。
+func (r *Runtime) catalogStickerHashes(event MessageEvent) map[string]bool {
+	shown := map[string]bool{}
+	if r == nil {
+		return shown
+	}
+	session := sessionKey(event)
+	r.stickerCatalogMu.Lock()
+	for hash := range r.stickerCatalogCache[session].hashes {
+		shown[hash] = true
+	}
+	r.stickerCatalogMu.Unlock()
+	history := r.contextHistory(event)
+	for _, item := range history[max(0, len(history)-stickerPeerWindowMsgs):] {
+		for _, seg := range item.Segments {
+			if hash := strings.ToLower(strings.TrimSpace(seg.Data[imageContentSHA256Key])); validSHA256(hash) {
+				shown[hash] = true
+			}
+		}
+	}
+	return shown
+}
+
+// shownStickerShortIDs 把 catalogStickerHashes 换成短 ID，给正文里裸写短 ID 的兜底用。
+func (r *Runtime) shownStickerShortIDs(event MessageEvent) map[string]bool {
+	ids := map[string]bool{}
+	for hash := range r.catalogStickerHashes(event) {
+		if id := stickerShortID(hash); id != "" {
+			ids[id] = true
+		}
+	}
+	return ids
+}
+
 // recentBotStickerHashes 返回本会话最近 n 条消息里机器人自己发过的贴纸哈希集合，
 // 防止自己复读同一张贴纸，但允许顺手回敬群友刚发的贴纸。
 func (r *Runtime) recentBotStickerHashes(event MessageEvent, botID string, n int) map[string]bool {
@@ -360,21 +394,7 @@ func (t *dianaStickerTool) prepareByShortID(ctx context.Context, shortID string)
 
 // shownStickerHashes 是这一轮给模型看过短 ID 的贴纸：会话目录、近期群友贴纸和 search 候选。
 func (t *dianaStickerTool) shownStickerHashes() map[string]bool {
-	shown := map[string]bool{}
-	session := sessionKey(t.event)
-	t.runtime.stickerCatalogMu.Lock()
-	for hash := range t.runtime.stickerCatalogCache[session].hashes {
-		shown[hash] = true
-	}
-	t.runtime.stickerCatalogMu.Unlock()
-	history := t.runtime.contextHistory(t.event)
-	for _, item := range history[max(0, len(history)-stickerPeerWindowMsgs):] {
-		for _, seg := range item.Segments {
-			if hash := strings.ToLower(strings.TrimSpace(seg.Data[imageContentSHA256Key])); validSHA256(hash) {
-				shown[hash] = true
-			}
-		}
-	}
+	shown := t.runtime.catalogStickerHashes(t.event)
 	t.searchMu.Lock()
 	for _, cand := range t.searched {
 		if cand.Hash != "" {
