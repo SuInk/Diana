@@ -50,3 +50,52 @@ func qqOfficialMentionSegments(text, quotedID string) (string, []MessageSegment)
 	// RawMessage is display text; the segments retain the actual targets.
 	return strings.TrimSpace(plainTextWithOptions(segments, plainTextOptions{renderReply: func(string) string { return "" }})), segments
 }
+
+// 聊天记录里的 @ 照 chatluna-character 写成 <at name='昵称'>ID</at>
+// （src/utils/messages.ts：filteredBuffer.push(`<at name='${name}'>${element.attrs.id}</at>`)），
+// 模型回复里写的 <at>ID</at> 也照它（src/utils/elements.ts 的 case 'at'）当成真正的 @ 发出去。
+//
+// 以前记录里写的是「@昵称（ID）」，像正文又像格式：2026-12-08 生产上模型照抄成
+// 「@昵称（别名）」，别名还原后把账号当正文发进了群。写成标签以后，照抄出来的就是一个 @。
+
+// historyAtMentionPattern 匹配 AtMentionText 入库时写下的「@昵称（ID）」。只认全角括号，
+// 那是 AtMentionText 自己的写法。
+var historyAtMentionPattern = regexp.MustCompile(mentionCodeSpanAlternation +
+	`@([^@\n（）()<>]{1,32}?)（([A-Za-z0-9_-]{1,64})）`)
+
+// historyAtTags 把聊天记录里的「@昵称（ID）」换成 <at name='昵称'>ID</at>。
+func historyAtTags(text string) string {
+	if !strings.Contains(text, "@") {
+		return text
+	}
+	return historyAtMentionPattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		match := historyAtMentionPattern.FindStringSubmatch(token)
+		name := strings.ReplaceAll(strings.TrimSpace(match[1]), "'", "’")
+		return "<at name='" + name + "'>" + match[2] + "</at>"
+	})
+}
+
+// atTagPattern 匹配回复里的 <at>ID</at>、<at name='昵称'>ID</at>（单双引号都认）。
+var atTagPattern = regexp.MustCompile(mentionCodeSpanAlternation +
+	`<at(?:\s+name\s*=\s*(?:'([^'\n]*)'|"([^"\n]*)"))?\s*>\s*([A-Za-z0-9_-]{1,64})\s*</at>`)
+
+// normalizeAtTags 把回复里的 <at> 标签换成提及标记。ID 认不出时不 @，只留下昵称，
+// 免得句子少一截；连昵称也没有就整个丢掉。
+func normalizeAtTags(text string, acceptable func(string) bool) string {
+	if !strings.Contains(text, "<at") {
+		return text
+	}
+	return atTagPattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		match := atTagPattern.FindStringSubmatch(token)
+		if acceptable(match[3]) {
+			return mentionMarkerFor(match[3])
+		}
+		return strings.TrimSpace(firstNonEmpty(match[1], match[2]))
+	})
+}

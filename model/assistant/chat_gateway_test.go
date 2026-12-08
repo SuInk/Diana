@@ -882,7 +882,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		if !strings.Contains(platform, "一行一句话") || !strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "一行一句话") {
 			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
-		if !strings.Contains(rules, `"@Name (USER_ID)"`) || !strings.Contains(rules, "bystander") {
+		if !strings.Contains(rules, "<at name='Name'>USER_ID</at>") || !strings.Contains(rules, "bystander") {
 			t.Fatalf("%s group rules missing @ semantics: %q", tc.platform, rules)
 		}
 		privateHead, _ := rt.chatGatewaySystemPromptParts(private, nil, cfg, RelationshipPolicy{})
