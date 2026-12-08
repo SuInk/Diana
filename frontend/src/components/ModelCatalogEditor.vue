@@ -84,10 +84,11 @@
     <div v-if="modelValue.length" class="model-chips model-catalog-list" aria-label="模型列表">
       <span v-for="model in modelValue" :key="model.id" class="model-chip model-catalog-chip" :class="{ 'is-off': model.disabled }" @click="toggleChip($event, model)">
         <label class="model-catalog-label" :title="`${model.id} · ${summary(model)}`">
-          <input type="checkbox" :checked="!model.disabled" :disabled="disabled || Boolean(draft)" :aria-label="`启用模型 ${model.id}`" @change="setEnabled(model, ($event.target as HTMLInputElement).checked)" />
+          <input type="checkbox" class="model-catalog-toggle" :checked="!model.disabled" :disabled="disabled || Boolean(draft)" :aria-label="`启用模型 ${model.id}`" @change="setEnabled(model, ($event.target as HTMLInputElement).checked)" />
+          <Check v-if="!model.disabled" class="model-catalog-check" :size="13" :stroke-width="2.5" aria-hidden="true" />
           <span class="model-chip-id">{{ model.name || model.id }}</span>
         </label>
-        <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="14" aria-hidden="true" /></button>
+        <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="12" :stroke-width="2" aria-hidden="true" /></button>
         <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model.id)"><X :size="14" :stroke-width="2.25" aria-hidden="true" /></button>
       </span>
     </div>
@@ -223,9 +224,15 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
 /* 沿用设置向导里的 .model-chip 小标签：等宽小字、细边框，前面加启用勾选，后面编辑和移除。 */
 .model-catalog-list { max-height: 264px; overflow: auto; scrollbar-width: thin; }
 .model-catalog-chip { background: transparent; cursor: pointer; }
-.model-catalog-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
-.model-catalog-label input { flex: 0 0 13px; width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.model-catalog-label { position: relative; display: inline-flex; align-items: center; gap: 4px; min-width: 0; cursor: pointer; }
+/* 勾选框不画方框：原生 checkbox 只留给读屏和键盘，启用时名字前显示主题色对勾，未启用时名字变灰。 */
+.model-catalog-toggle { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
+.model-catalog-label:has(.model-catalog-toggle:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
+.model-catalog-check { flex: none; color: var(--accent); }
 .model-catalog-chip.is-off .model-chip-id { color: var(--muted); }
+/* 编辑按钮弱化：比移除的 × 小一号、灰色，悬停才用强调色。 */
+.model-catalog-edit { color: var(--muted); }
+.model-catalog-edit > svg { width: 12px; height: 12px; }
 .model-catalog-edit:hover { background: var(--accent-soft); color: var(--accent); }
 .model-catalog-chip button:disabled { opacity: .4; cursor: default; }
 .model-metadata-panel { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); }
