@@ -2169,7 +2169,7 @@ func TestRuntimeGroupLLMPreservesModelChosenAdditionalMentionPosition(t *testing
 }
 
 // TestRuntimeMentionOnlyUsesFallbackPrompt 验证只艾特机器人时不会向 LLM 传空消息。
-func TestRuntimeMentionOnlyUsesFallbackPrompt(t *testing.T) {
+func TestRuntimeMentionOnlyKeepsPlainMention(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &capturingLLMProvider{reply: "在"}
 	runtime := NewRuntime(BotConfig{BotAccount: "42", ProactiveReplyChance: 1}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -2189,13 +2189,12 @@ func TestRuntimeMentionOnlyUsesFallbackPrompt(t *testing.T) {
 		t.Fatalf("replyTo() error = %v", err)
 	}
 	got := lastUserRequestMessage(provider.request).Content
-	// 纯 @ 会附上唤醒指引：它明确禁止「我在」这类报到，并要求接住上文；
-	// 原话（那个 @）仍然留在正文里。
+	// 纯 @ 照 chatluna 原样留在聊天记录里，不另附「只叫了一声该怎么回」的指引。
 	if !strings.Contains(got, "#msg-1") || !strings.Contains(got, "@42") {
 		t.Fatalf("last message content = %q", got)
 	}
-	if !strings.Contains(got, "别回「我在」") {
-		t.Fatalf("纯 @ 没有附上唤醒指引：%q", got)
+	if strings.Contains(got, "<system-reminder>") {
+		t.Fatalf("纯 @ 不该附唤醒指引：%q", got)
 	}
 }
 
@@ -2338,7 +2337,7 @@ func TestRuntimeCarriesCrossMessageImagesIntoFollowup(t *testing.T) {
 		t.Fatalf("history images were eagerly attached to first request: %#v", firstRequest.Messages)
 	}
 	firstText := requestTextContent(firstRequest)
-	for _, want := range []string{"message_id=img-1", "message_id=img-2", "message_id=img-3", "图片×1"} {
+	for _, want := range []string{"message_id=img-1", "message_id=img-2", "message_id=img-3", "<image message_id=img-1"} {
 		if !strings.Contains(firstText, want) {
 			t.Fatalf("first request missing %q: %#v", want, firstRequest.Messages)
 		}

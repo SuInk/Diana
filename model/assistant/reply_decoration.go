@@ -5,10 +5,12 @@ package assistant
 
 import (
 	"context"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -332,6 +334,10 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 	if !event.carryOverSet {
 		earlier = pendingEarlierMessages(history, event, pendingEarlierMessagesLimit, cfg)
 	}
+	// 纯表情包不算等你回答的话：照 chatluna「一般不要对别人发的表情包进行回复」，
+	// 规则写在 <rules> 里。算进来会让模型去「回答」表情包，2026-12-08 生产上回了
+	// 「被捏脸的猫猫好可怜」「脸都捏扁了还一脸认命」。
+	earlier = slices.DeleteFunc(slices.Clone(earlier), stickerReactionOnly)
 	if len(earlier) == 0 {
 		return ""
 	}
@@ -358,11 +364,7 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 	default:
 		builder.WriteString("发送者刚连发了多条消息,前面的" + strings.Join(quoted, "、") + "你都还没有回复。")
 	}
-	currentText := strings.TrimSpace(readableEventText(event, ""))
-	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
-	if bareWakeMention(event, currentText, botID, cfg.GroupTriggers) {
-		builder.WriteString("当前这条只是再次叫你一声,应把它理解为催你回应上一条:直接自然回答上一条的实质内容,不要另外输出“在的”“怎么了”“你喊我有什么事”等唤醒回应,也不要在回答前后重复打招呼。")
-	} else if len(earlier) == 1 {
+	if len(earlier) == 1 {
 		builder.WriteString("这一轮把它们一起接住:先明确回应那一条,再回应当前这条,别让对方觉得前一条被跳过。")
 		if event.Kind != EventKindPrivate {
 			builder.WriteString("如果那一条明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
@@ -374,4 +376,40 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 		}
 	}
 	return builder.String()
+}
+
+// stickerReactionOnly 报告这条是不是只有表情包：顺手多打的标点不算正文，
+// 文字、引用、@ 或普通图片都不算。
+func stickerReactionOnly(event MessageEvent) bool {
+	if event.Quoted != nil || len(event.MentionTargets) > 0 {
+		return false
+	}
+	stickers := 0
+	for _, segment := range event.Segments {
+		switch segment.Type {
+		case "face", "mface":
+			stickers++
+		case "image":
+			if _, ok := StickerSegmentLabel(segment); !ok {
+				return false
+			}
+			stickers++
+		case "text":
+			if !onlyPunctuation(segment.Data["text"]) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return stickers > 0
+}
+
+func onlyPunctuation(text string) bool {
+	for _, r := range text {
+		if !unicode.IsSpace(r) && !unicode.IsPunct(r) && !unicode.IsSymbol(r) {
+			return false
+		}
+	}
+	return true
 }
