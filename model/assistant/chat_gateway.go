@@ -392,7 +392,10 @@ func chatGatewayNormalizeReply(text string) string {
 	if cleaned == "" {
 		return ""
 	}
-	if !strings.Contains(cleaned, "```") && chatGatewayBlankLinePattern.MatchString(cleaned) {
+	// 结构化长文（小标题、表格、公式块）的空行只是段落排版，不当分条边界：以前一篇
+	// 带四个小节和三个公式的讲解被切成 11 条，条数上限只在同一条内部合并，管不到。
+	// 整篇交给后面的换行分条，按条数上限合并着拆（QQ 官方机器人整篇留一条）。
+	if !strings.Contains(cleaned, "```") && chatGatewayBlankLinePattern.MatchString(cleaned) && !isStructuredMarkdownDocument(cleaned) {
 		// 按去标记前的文本分段：模型有时先说一句、空一行再补 <silent .../>（可能还带理由），
 		// 以 <silent> 开头的那一段整段丢掉，不能当成一条消息发出去。
 		rawParts := chatGatewayBlankLinePattern.Split(trimmed, -1)
@@ -590,7 +593,7 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 	}
 	if boolValue(cfg.PromptInjectPlaintextRules, true) && !markdownToPlainForConfig(cfg) {
 		markdown := "能渲染 Markdown"
-		if note := platformMarkdownSyntaxNote(cfg.Platform); note != "" {
+		if note := platformMarkdownSyntaxNote(cfg); note != "" {
 			markdown += "：" + note
 		}
 		lines = append(lines, markdown+"。解释东西、列步骤或比较几样东西时用 Markdown 排版，日常闲聊不用。")

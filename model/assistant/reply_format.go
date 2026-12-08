@@ -172,9 +172,9 @@ func platformOutputRulesForConfig(cfg BotConfig) string {
 		return strings.TrimSpace(cfg.promptf(promptPlaintextRulesSpec, map[string]string{"platform": name}))
 	}
 	if ok && def.RichText {
-		features := platformMarkdownSyntaxNote(def.ID)
+		features := platformMarkdownSyntaxNote(cfg)
 		if def.ID == PlatformTelegram && cfg.TelegramRichMessagesEnabled() {
-			features = "已开启 Rich Messages：普通 Markdown 的标题、列表、引用、代码和不超过 20 列的表格可作为原生结构发送。仍写普通 Markdown，不写 Telegram 富消息专用语法或 JSON；含提及、剧透、折叠引用或未支持结构的消息会用普通富文本，表格降为等宽块。剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；不用为了富消息额外增加排版"
+			features = "已开启 Rich Messages：普通 Markdown 的标题、列表、引用、代码和不超过 20 列的表格可作为原生结构发送；" + telegramMathPromptNote + "。仍写普通 Markdown，不写 Telegram 富消息专用语法或 JSON；含提及、剧透、折叠引用或未支持结构的消息会用普通富文本，表格降为等宽块。剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；不用为了富消息额外增加排版"
 		}
 		return cfg.promptf(promptPlatformRichTextSpec, map[string]string{
 			"platform": def.Name,
@@ -184,12 +184,20 @@ func platformOutputRulesForConfig(cfg BotConfig) string {
 	return cfg.promptf(promptPlatformMarkdownSpec, map[string]string{"platform": name})
 }
 
+// telegramMathPromptNote 是开了 Rich Messages 的 Telegram 机器人的公式写法：出站把
+// $…$、$$…$$ 换成原生公式节点（telegram_rich_math.go）。
+const telegramMathPromptNote = "公式、算式用 $…$（行内）或单独成行的 $$…$$ 写 LaTeX 会排成数学公式，如 $\\mathbb{P}(\\{\\omega\\}) = 1/|\\Omega|$，不要用 Unicode 字符拼公式"
+
 // platformMarkdownSyntaxNote 告诉模型这个平台实际渲染得出哪些写法。不认的写法适配器
 // 也会降级，但模型知道边界才会挑对排版：比如在 QQ 官方机器人里就别指望表格对齐。
-func platformMarkdownSyntaxNote(platform string) string {
-	switch NormalizePlatformID(platform) {
+func platformMarkdownSyntaxNote(cfg BotConfig) string {
+	switch NormalizePlatformID(cfg.Platform) {
 	case PlatformTelegram:
-		return "加粗、斜体、删除线、行内代码、代码块、链接、引用和列表都能显示；剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；表格会转成等宽块"
+		note := "加粗、斜体、删除线、行内代码、代码块、链接、引用和列表都能显示；剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；表格会转成等宽块"
+		if cfg.TelegramRichMessagesEnabled() {
+			return note + "；" + telegramMathPromptNote
+		}
+		return note + "；不渲染 LaTeX，公式用 Unicode 符号写成可读的文字（如 ℙ({ω}) = 1/|Ω|、x² + y²），不要写 $…$ 或反斜杠命令"
 	case PlatformQQOfficial:
 		return "标题、加粗、斜体、删除线、代码块、表格、链接、引用和列表都能显示，公式、算式用 $…$ 或 $$…$$ 写 LaTeX 会排成数学公式；不认行内代码；结构化长文优先放在同一条消息内排版，不要把标题和正文拆成多条"
 	default:

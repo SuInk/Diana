@@ -9824,9 +9824,18 @@ func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank b
 			continue
 		}
 		split[index] = []string{part}
-		if !(limits.KeepMarkdownDocument && isStructuredMarkdownDocument(part)) {
-			split[index] = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
+		structured := isStructuredMarkdownDocument(part)
+		if structured && limits.KeepMarkdownDocument {
+			continue
 		}
+		// 结构化长文分得出小节就按小节发，分不出就照旧按行拆。
+		if structured {
+			if sections := splitMarkdownDocumentSections(part, preserveBlank); len(sections) > 1 {
+				split[index] = sections
+				continue
+			}
+		}
+		split[index] = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
 	}
 	return mergeLineSplitPieces(split, limits.lineSplitMaxBubbles())
 }

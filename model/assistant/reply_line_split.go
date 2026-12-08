@@ -134,24 +134,69 @@ func replyLineSplitPrompt(limits chatSplitLimits) string {
 	return ""
 }
 
-// isStructuredMarkdownDocument 判断这段消息本身是不是一篇带 Markdown 小标题或表格的
-// 结构化文档。代码块内部不计入，普通两三句闲聊也不命中。
+// isStructuredMarkdownDocument 判断这段消息本身是不是一篇结构化文档：带 Markdown
+// 小标题、表格、单独成行的 $$ 公式块，或者两个以上整行加粗的小节名（模型在聊天里
+// 常拿「**1. 牛顿三大定律**」当标题）。代码块内部不计入，普通两三句闲聊也不命中。
 func isStructuredMarkdownDocument(text string) bool {
 	if !strings.Contains(text, "\n") {
 		return false
 	}
 	masked, _ := maskFencedCodeBlocks(text)
 	lines := strings.Split(masked, "\n")
+	labels := 0
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
-		if replyDocumentHeading.MatchString(trimmed) {
+		if replyDocumentHeading.MatchString(trimmed) || strings.HasPrefix(trimmed, "$$") {
 			return true
 		}
 		if isTableRow(line) && i+1 < len(lines) && tgTableSeparator.MatchString(lines[i+1]) {
 			return true
 		}
+		if isDocumentSectionLabel(trimmed) {
+			if labels++; labels >= 2 {
+				return true
+			}
+		}
 	}
 	return false
+}
+
+// splitMarkdownDocumentSections 把结构化长文按小节拆开：空行后以小标题开头的段落另起
+// 一条（# 标题、小节名，或「**内容**：…」这种加粗打头的段落），连同下面的列表、公式和
+// 说明一起发；标题前的引言单独一条。按行拆会把小节名留在上一条末尾、公式和它的说明
+// 拆散，超过条数上限时再由 mergeLineSplitPieces 合并相邻小节。代码块里的行不当标题，
+// 列表项里的加粗也不算。
+func splitMarkdownDocumentSections(text string, preserveBlank bool) []string {
+	var sections []string
+	var current []string
+	flush := func() {
+		body := strings.Trim(strings.Join(current, "\n"), "\n")
+		if strings.TrimSpace(body) != "" {
+			sections = append(sections, body)
+		}
+		current = nil
+	}
+	inFence, paragraphStart := false, true
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") {
+			inFence = !inFence
+		}
+		if !inFence && (replyDocumentHeading.MatchString(trimmed) || paragraphStart && isDocumentSectionStart(trimmed)) {
+			flush()
+		}
+		paragraphStart = trimmed == "" && !inFence
+		if trimmed == "" && !inFence && !preserveBlank {
+			continue
+		}
+		current = append(current, line)
+	}
+	flush()
+	return sections
+}
+
+func isDocumentSectionStart(line string) bool {
+	return isDocumentSectionLabel(line) || strings.HasPrefix(line, "**") || strings.HasPrefix(line, "__")
 }
 
 // newlineSplitsProse 报告两句普通的话之间换行会不会拆成两条发出，判断和
