@@ -202,6 +202,7 @@
       </main>
     </div>
 
+    <BackToTop />
     <ConfirmHost />
     <VersionModal
       v-if="versionOpen"
@@ -257,6 +258,7 @@ import { checkForUpdate, getBotStatus, getAuthStatus, getBotProfileConfig, getCo
 import ToastHost from "./components/ToastHost.vue";
 import ConfirmHost from "./components/ConfirmHost.vue";
 import { askConfirm } from "./lib/confirm";
+import BackToTop from "./components/BackToTop.vue";
 import { toastSuccess } from "./lib/toast";
 import { channelAccountUnhealthy } from "./lib/channel-status";
 import VersionModal from "./components/VersionModal.vue";
