@@ -35,7 +35,7 @@ const settings = [
       { value: "low", label: "偶尔接话", hint: "比较适合参与时才接一句。" },
       { value: "medium", label: "适度参与", hint: "有合适的话就自然加入。" },
       { value: "high", label: "积极参与", hint: "更容易参与分享和闲聊。" },
-      { value: "always", label: "完全不限制", hint: "不设闲聊评分门槛和频率控制，仍受冷却限制，不是每条必回。" },
+      { value: "always", label: "完全不限制", hint: "不设闲聊评分门槛和频率控制，不是每条必回。" },
     ]),
   },
 ];
@@ -154,11 +154,6 @@ function updateCriteria(event: Event) {
             <p class="setting-help">{{ setting.description }}</p>
           </div>
           <AppSelect :id="id + '-' + setting.key" :aria-label="setting.label" :model-value="displayedLevel(setting.key)" :options="setting.options" @update:model-value="setRatingLevel(setting.key, $event)" />
-          <div v-if="setting.key === 'chat_level'" class="field wide cooldown-setting">
-            <label :for="id + '-cooldown'">闲聊冷却时间（秒）</label>
-            <input :id="id + '-cooldown'" class="input" type="number" inputmode="numeric" min="0" max="3600" step="1" aria-label="主动闲聊冷却秒数" :aria-describedby="id + '-cooldown-help'" :value="cooldownSeconds" @input="updateCooldown" @blur="restoreCooldown" />
-            <span :id="id + '-cooldown-help'" class="hint">主动闲聊的最短间隔，默认 30 秒；填 0 不限制。</span>
-          </div>
         </section>
         <section v-if="!rules" class="participation-setting merge-setting">
           <div class="setting-copy">
@@ -194,12 +189,12 @@ function updateCriteria(event: Event) {
       <details v-if="!rules" class="participation-explanation">
         <summary>了解判断逻辑</summary>
         <div class="explanation-body">
-          <p>满足“回应提问”，或满足“主动闲聊”且冷却结束，就进入回复流程。</p>
-          <p>“回应提问”达标不受闲聊冷却限制。关闭其中一项，只关闭对应的接话途径。</p>
+          <p>满足“回应提问”或“主动闲聊”任意一项，就进入回复流程。关闭其中一项，只关闭对应的接话途径。</p>
+          <p>机器人刚插过话时，评分会看到这一点，自己压低闲聊分；不另设固定的冷却时间。</p>
           <p>问某个群友本人才知道的事（去不去、做没做）不算在问你。附和、接梗算正常闲聊；原样复读、给没依据的说法编理由，闲聊分会很低。</p>
           <p>需要搜索或调用工具不代表无法回答。停止请求和重复循环仍保持沉默；已经进入直接回复流程的请求不受这里的路由条件影响。</p>
           <p>补充判据只拼在内置评分提示词的尾部，用来读懂本群的称呼、黑话和禁区。它不改评分口径，也不改档位和冷却，改不了的输出格式要求仍然收在最后一句。群里填了就只用群里这份，不和机器人那份叠加。</p>
-          <p>回应提问只判断是或否：模型认定明确在跟你说话（@、叫你的名字、接着你的话说），就回应，不打分。只有主动闲聊按分数和档位判断，档位越积极，评分门槛越低。切换档位不会重设冷却时间。</p>
+          <p>回应提问只判断是或否：模型认定明确在跟你说话（@、叫你的名字、接着你的话说），就回应，不打分。只有主动闲聊按分数和档位判断，档位越积极，评分门槛越低。</p>
         </div>
       </details>
     </template>

@@ -4,20 +4,19 @@ import (
 	"context"
 	"fmt"
 	"testing"
-	"time"
 )
 
-func TestSuperActiveRoutingKeepsIndependentCooldown(t *testing.T) {
+// 语义判断没有闲聊冷却：刚插过话也照常按评分放行。
+func TestSuperActiveRoutingHasNoChatCooldown(t *testing.T) {
 	for _, category := range []string{"chat_in", "needs_response", "bot_related"} {
 		t.Run(category, func(t *testing.T) {
-			provider := &capturingLLMProvider{reply: fmt.Sprintf(`{"should_reply":true,"confidence":0.78,"category":%q,"target_message_id":"msg","directed_at_bot":true,"substantive":false}`, category)}
+			provider := &capturingLLMProvider{reply: fmt.Sprintf(`{"should_reply":true,"confidence":0.78,"category":%q,"scores":{"relevance":{"score":80,"reason":"接话"},"substance":{"score":80,"reason":"有内容"}},"target_message_id":"msg","directed_at_bot":true,"substantive":false}`, category)}
 			r := NewRuntime(BotConfig{BotAccount: "42", ResponseMode: ResponseModeSuperActive, ProactiveReplyChance: 0.05, ProactiveReplyThreshold: 0.99}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "msg", RawMessage: "今天心情不错"}
 			r.markChatInReplied(event)
 			for i := 0; i < 10; i++ {
 				routed, _, _, allowed := r.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: event, Text: event.RawMessage}})
-				want := category != "chat_in"
-				if allowed != want || routed.proactiveReply != want {
+				if !allowed || !routed.proactiveReply {
 					t.Fatalf("route rejected: %s", routed.routingReason)
 				}
 			}
@@ -28,7 +27,7 @@ func TestSuperActiveRoutingKeepsIndependentCooldown(t *testing.T) {
 func TestSuperActiveIntentAllowsSubstantiveRepliesAndQuestions(t *testing.T) {
 	cfg := BotConfig{ResponseMode: ResponseModeSuperActive}.WithDefaults()
 	settings := cfg.chatInSettings()
-	if !settings.Enabled || settings.Natural || settings.Chance != 1 || settings.Cooldown != 30*time.Second {
+	if !settings.Enabled || settings.Natural || settings.Chance != 1 || settings.Participation.CooldownSeconds != 30 {
 		t.Fatalf("settings = %#v", settings)
 	}
 	for _, category := range []string{"chat_in", "needs_response", "bot_related"} {

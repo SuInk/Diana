@@ -639,9 +639,33 @@ func (r *Runtime) recordProactiveBatchIgnored(batch []proactiveReplyCandidate, r
 			continue
 		}
 		event := candidate.Event
-		event.routingReason = "和这段时间的群消息一起做了接话评分，结论是不接话（原因记在这一批最后那条消息上）"
+		event.routingReason = "和这段时间的群消息一起做了接话评分，结论是不接话" + batchVerdictSuffix(recorded, event.MessageID)
 		r.record(r.decisionEventRecord(event, candidate.Text, outcome))
 	}
+}
+
+// batchVerdictSuffix 是同批某条消息自己那一条逐条结论；这条没单独判过（比如规则触发，或
+// 合并评分格式无效）时退回指向整批结论所在的那条。
+func batchVerdictSuffix(recorded MessageEvent, messageID string) string {
+	if verdict := recorded.burstVerdicts[messageID]; verdict != "" {
+		return "；这条逐条判断：" + verdict
+	}
+	return fmt.Sprintf("（整批的原因记在消息 %s 上）", recorded.MessageID)
+}
+
+// burstVerdictText 把逐条判断写成和整批结论同一种口径。判断模型给的理由带着题目里的
+// 「burst="k" 那条」，去掉以后读起来就是这条自己的结论。
+func burstVerdictText(k int, directed bool, reason string) string {
+	answer := "否"
+	if directed {
+		answer = "是"
+	}
+	text := "在跟机器人说话：" + answer
+	reason = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(reason), fmt.Sprintf("burst=\"%d\" 那条", k)))
+	if reason != "" {
+		text += "，" + reason
+	}
+	return text
 }
 
 // recordProactiveBatchRouted 是整批评完决定接话时，给 routed 以外那几条换掉「排队等接话判断」
@@ -655,7 +679,11 @@ func (r *Runtime) recordProactiveBatchRoutedTargets(batch []proactiveReplyCandid
 	primarySet := make(map[string]bool, len(targets))
 	joinedTo := make(map[string]string)
 	targetIDs := make([]string, 0, len(targets))
+	verdicts := map[string]string{}
 	for _, target := range targets {
+		for id, text := range target.Event.burstVerdicts {
+			verdicts[id] = text
+		}
 		id := strings.TrimSpace(target.Event.MessageID)
 		if id != "" {
 			primarySet[id] = true
@@ -674,12 +702,16 @@ func (r *Runtime) recordProactiveBatchRoutedTargets(batch []proactiveReplyCandid
 			continue
 		}
 		event := candidate.Event
+		verdict := ""
+		if text := verdicts[id]; text != "" {
+			verdict = "；这条逐条判断：" + text
+		}
 		if parentID := joinedTo[id]; parentID != "" {
-			event.routingReason = proactiveBatchJoinedReason(parentID)
+			event.routingReason = proactiveBatchJoinedReason(parentID) + verdict
 			r.record(r.decisionEventRecord(event, candidate.Text, "merged_into_backlog_turn"))
 			continue
 		}
-		event.routingReason = fmt.Sprintf("和这段时间的群消息一起做了接话评分，这一批选了消息 %s 来回，这条没被选上，不单独回", targetDesc)
+		event.routingReason = fmt.Sprintf("和这段时间的群消息一起做了接话评分，这一批选了消息 %s 来回，这条没被选上，不单独回", targetDesc) + verdict
 		r.record(r.decisionEventRecord(event, candidate.Text, "ignored"))
 	}
 }
@@ -787,13 +819,18 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 	var selected []selectedItem
 	var notes []string
 	directedPicked := map[int]bool{}
+	verdicts := make(map[string]string, len(burst))
 	for i, candidate := range burst {
 		verdict := ratings.Burst[i+1]
-		if verdict.Directed == nil || !*verdict.Directed {
-			notes = append(notes, fmt.Sprintf("连发%d 否", i+1))
+		directed := verdict.Directed != nil && *verdict.Directed
+		text := burstVerdictText(i+1, directed, verdict.Reason)
+		notes = append(notes, fmt.Sprintf("连发%d %s", i+1, text))
+		if id := strings.TrimSpace(candidate.Event.MessageID); id != "" {
+			verdicts[id] = text
+		}
+		if !directed {
 			continue
 		}
-		notes = append(notes, fmt.Sprintf("连发%d 是：%s", i+1, strings.TrimSpace(verdict.Reason)))
 		directedPicked[i] = true
 		selected = append(selected, selectedItem{candidate: candidate})
 	}
@@ -816,6 +853,7 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 	summary := "；合并评分逐条：" + strings.Join(notes, "，")
 	if len(selected) == 0 {
 		current.routingReason += summary
+		current.burstVerdicts = verdicts
 		return current, currentText, []proactiveReplyCandidate{{Event: current, Text: currentText}}, false
 	}
 
@@ -859,6 +897,7 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 			}
 		}
 		event.routingReason += summary
+		event.burstVerdicts = verdicts
 		event.burstSplit = true
 		var targets []proactiveReplyCandidate
 		for _, item := range group.items[:len(group.items)-1] {

@@ -242,8 +242,9 @@ func TestParticipationRatingsRouting(t *testing.T) {
 	}
 	r.markChatInReplied(event)
 	provider.reply = `{"relevance":{"directed":false,"reason":"群内闲聊"},"chat_in":{"score":0.9,"reason":"适合接话"}}`
-	if _, _, _, allowed := r.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: event}}); allowed {
-		t.Fatal("chat score bypassed configured cooldown")
+	// 语义判断没有闲聊冷却：刚插过话，闲聊分达标照样放行。
+	if _, _, _, allowed := r.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: event}}); !allowed {
+		t.Fatal("semantic chat-in must not be blocked by a cooldown")
 	}
 	provider.reply = `{"relevance":{"directed":true,"reason":"直接接话"},"chat_in":{"score":0.1,"reason":"不适合闲聊"}}`
 	_, _, _, got := r.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: event}})

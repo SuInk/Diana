@@ -265,7 +265,7 @@ func (r *Runtime) routeRuleReply(candidates []proactiveReplyCandidate, cfg BotCo
 		if stop, ok := r.activeGroupStop(event, now); ok {
 			event.routingReason = groupStopRoutingReason(stop, now.In(profileLocation(event.ProfileID)))
 		} else if !r.chatInCooldownAllows(event, time.Duration(p.CooldownSeconds)*time.Second) {
-			event.routingReason = label + "：闲聊冷却中，未调用接话评分"
+			event.routingReason = label + "：随机接话冷却中，未调用接话评分"
 		} else if p.TriggerMode == triggerModeRandom {
 			allowed = ruleTriggerSample(event, float64(p.RuleChance)/100)
 			event.routingReason = fmt.Sprintf("普通模式：固定接话概率 %d%%，命中=%t，未调用接话评分", p.RuleChance, allowed)

@@ -1309,7 +1309,7 @@ function mutateLLM(action: string, body: Record<string, unknown>): LLMConfig {
 // 档位演示数据：真实目录是每轮对话攒出来的，演示站没有对话，就按一份典型的目录
 // 摆出来——两档的 token 差距照着线上量级给，不然这一页最要紧的那组数字失真。
 const residencyEntries: AgentResidencyEntry[] = [
-  {id: "tool:bot_config", kind: "tool", name: "bot_config", description: "读取或修改 Diana 的相关度、闲聊门槛及闲聊冷却。get 读取，update 局部修改。", detail: "读取或修改 Diana 的相关度、闲聊门槛及闲聊冷却。get 读取，update 局部修改；scope=group 只改当前群（主人或实时核验的群管理员），scope=bot 仅主人修改当前机器人。关闭所有主动接话同时设置 relevance=0 与 idle_chat=off。input: {action: \"get\"|\"update\", scope?: \"group\"|\"bot\"}", default: true, resident_tokens: 588, deferred_tokens: 38},
+  {id: "tool:bot_config", kind: "tool", name: "bot_config", description: "读取或修改 Diana 的相关度、闲聊门槛及随机接话冷却。get 读取，update 局部修改。", detail: "读取或修改 Diana 的相关度、闲聊门槛及随机接话冷却。get 读取，update 局部修改；scope=group 只改当前群（主人或实时核验的群管理员），scope=bot 仅主人修改当前机器人。关闭所有主动接话同时设置 relevance=0 与 idle_chat=off。input: {action: \"get\"|\"update\", scope?: \"group\"|\"bot\"}", default: true, resident_tokens: 588, deferred_tokens: 38},
   {id: "tool:browser_click", kind: "tool", name: "browser_click", description: "点击当前页面中的元素。", detail: "点击当前页面中的元素。input: {selector: string}", default: false, resident_tokens: 96, deferred_tokens: 14},
   {id: "tool:web_search", kind: "tool", name: "web_search", description: "联网搜索，返回标题、摘要和链接。", detail: "联网搜索，返回标题、摘要和链接。input: {query: string, limit?: number}", default: true, resident_tokens: 168, deferred_tokens: 18},
   {id: "tool:browser_render", kind: "tool", name: "browser_render", description: "渲染网页为图片。", detail: "渲染网页为图片。input: {url: string, full_page?: boolean}", default: true, resident_tokens: 280, deferred_tokens: 20},

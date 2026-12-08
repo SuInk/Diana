@@ -2440,8 +2440,8 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 			successOutcome = "replied_proactive"
 			markReplyStage(ctx, replyStageDecided, time.Now())
 		} else {
+			event.routingReason, event.burstVerdicts = routed.routingReason, routed.burstVerdicts
 			r.recordProactiveBatchIgnored(proactiveCandidates, event, "ignored")
-			event.routingReason = routed.routingReason
 		}
 	}
 	if !handled && strings.TrimSpace(event.routingReason) == "" {
@@ -2881,7 +2881,7 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 	r.record(record)
 	r.markGroupReplied(event)
 	if event.chatInReply {
-		// 这条闲聊插话确实发出去了，现在才开始算本群的插话冷却。
+		// 这条插话确实发出去了，现在才开始算本群的随机接话冷却（规则和普通模式用，语义判断不看）。
 		r.markChatInReplied(event)
 	}
 	return successOutcome, nil
@@ -3376,12 +3376,8 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 			}
 		}
 		allowed, chatReply := false, false
-		cooldownAllowed := r.chatInCooldownAllows(event, chatIn.Cooldown)
 		if parseErr == nil {
 			allowed, chatReply = chatIn.Participation.ratingsAllow(ratings)
-			if chatReply && !cooldownAllowed {
-				allowed, chatReply = false, false
-			}
 		}
 		event.proactiveReply, event.chatInReply = allowed, chatReply
 		// 相关度分支放行的回复在正文里可能既没有 @ 也没有名字，空转判断本来看不见
@@ -3396,9 +3392,6 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 				directed = "是"
 			}
 			event.routingReason = fmt.Sprintf("在跟机器人说话：%s，%s；闲聊 %.2f：%s", directed, ratings.Relevance.Reason, *ratings.ChatIn.Score, ratings.ChatIn.Reason)
-			if !cooldownAllowed {
-				event.routingReason += "；闲聊冷却中，回应提问仍独立判断"
-			}
 		}
 		r.recordParticipationRatings(ctx, event, ratings, parseErr == nil, allowed, retried, cfg, raw)
 		if parseErr == nil && burstCount > 0 {
@@ -3417,13 +3410,11 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		matchCancel()
 	}
 	turn := selectProactiveReplyTurn(candidates, event.MessageID, decision.TurnMessageIDs)
-	decisionAllowed := parsed && decision.allows(cfg.ProactiveReplyThreshold, chatIn)
-	cooldownAllowed := !decision.chatIn() || r.chatInCooldownAllows(event, chatIn.Cooldown)
-	allowed := decisionAllowed && cooldownAllowed
+	allowed := parsed && decision.allows(cfg.ProactiveReplyThreshold, chatIn)
 	event.proactiveReply = allowed
 	event.chatInReply = allowed && decision.chatIn()
-	event.routingReason = proactiveReplyDecisionReason(decision, parsed, decisionAllowed, cooldownAllowed, true, allowed, false, cfg, chatIn)
-	r.recordProactiveReplyRouteDecision(ctx, event, decision, parsed, decisionAllowed, true, allowed, cfg, raw)
+	event.routingReason = proactiveReplyDecisionReason(decision, parsed, allowed, true, allowed, false, cfg, chatIn)
+	r.recordProactiveReplyRouteDecision(ctx, event, decision, parsed, allowed, true, allowed, cfg, raw)
 	return event, text, turn, allowed
 }
 
@@ -3451,7 +3442,7 @@ func (r *Runtime) markChatInReplied(event MessageEvent) {
 	r.chatInLastReplyAt[chatInCooldownKey(event)] = time.Now()
 }
 
-func proactiveReplyDecisionReason(decision proactiveReplyDecision, parsed, decisionAllowed, cooldownAllowed, sampleAllowed, allowed, routePromoted bool, cfg BotConfig, chatIn chatInSettings) string {
+func proactiveReplyDecisionReason(decision proactiveReplyDecision, parsed, decisionAllowed, sampleAllowed, allowed, routePromoted bool, cfg BotConfig, chatIn chatInSettings) string {
 	if !parsed {
 		return "主动回复判断模型返回了无法解析的结果，已保持沉默"
 	}
@@ -3466,9 +3457,6 @@ func proactiveReplyDecisionReason(decision proactiveReplyDecision, parsed, decis
 		}
 		if decision.ShouldReply && decision.normalizedCategory() == "bot_related" && decision.Scores.valid() && *decision.Scores.Relevance.Score < p.relevanceThreshold() {
 			return fmt.Sprintf("相关回应未放行：与机器人相关度不足 %d 分；%s", p.relevanceThreshold(), detail)
-		}
-		if decisionAllowed && !cooldownAllowed {
-			return fmt.Sprintf("模型判断适合接话，但本群仍在 %d 秒主动闲聊冷却内：%s", p.CooldownSeconds, detail)
 		}
 		return fmt.Sprintf("接话判断（%s）：允许回复 %t；%s", p.replyLevel().Label(), allowed, detail)
 	}
@@ -3502,8 +3490,6 @@ func proactiveReplyDecisionReason(decision proactiveReplyDecision, parsed, decis
 		return fmt.Sprintf("已确认消息在要求回应，交由正式回复与发送前安全审核处理：%s（%s）", detail, metrics)
 	case allowed:
 		return fmt.Sprintf("主动回复判断允许回复：%s（%s）", detail, metrics)
-	case decisionAllowed && !cooldownAllowed:
-		return fmt.Sprintf("主动回复判断允许插话，但本群仍在 %s 的闲聊插话冷却内：%s（%s）", chatIn.Cooldown, detail, metrics)
 	case decisionAllowed && !sampleAllowed:
 		return fmt.Sprintf("主动回复判断允许回复，但未命中 %.0f%% 的主动回复采样率：%s（%s）", chance*100, detail, metrics)
 	case !decision.ShouldReply:
@@ -4121,7 +4107,6 @@ func (r *Runtime) recordProactiveReplyRouteDecision(ctx context.Context, event M
 			"directed_at_bot":     decision.DirectedAtBot,
 			"answerable":          decision.Answerable,
 			"reason":              truncateRunesFromStart(decision.Reason, 160),
-			"cooldown_seconds":    cfg.participationPreferences().CooldownSeconds,
 			"decision_allowed":    decisionAllowed,
 			"allowed":             allowed,
 			"raw":                 truncateRunesFromStart(strings.TrimSpace(raw), 240),

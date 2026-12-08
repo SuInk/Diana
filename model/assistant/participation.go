@@ -22,7 +22,8 @@ var promptParticipationRetrySpec = registerPrompt(PromptSpec{
 })
 
 // Rating levels are independent. Legacy fields remain readable for saved configs;
-// CooldownSeconds only limits the chat branch.
+// CooldownSeconds only rate-limits the rules and random trigger modes; semantic
+// scoring has no cooldown (the score itself sees whether the bot just spoke).
 type ParticipationPreferences struct {
 	TriggerMode     string `json:"trigger_mode,omitempty"`
 	RuleChance      int    `json:"rule_chance"`
