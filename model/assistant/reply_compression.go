@@ -15,11 +15,10 @@ import (
 
 var errReplyCompression = errors.New("reply compression failed")
 
-// errRenderedToolCallReply 标记「回复正文其实是一次被渲染成人话的工具调用」。
-// 上游 Agent 已经能从这种正文里救回真正的 content（见 agent.LooksLikeRenderedToolCall
-// 的调用点），这里是最后一道闸：漏网的路径宁可整轮按失败记账，也不能把
-// 「调用工具：agent_finalize，参数：{...}」这种内部协议原样发给用户。
-var errRenderedToolCallReply = errors.New("reply body is a rendered tool call")
+// errLeakedToolCallReply 标记「回复正文只是一段 XML 写法的工具调用」。Agent 已经在
+// 规划步里把这种正文转成调用执行（见 agent/xml_tool_call.go），这里是最后一道闸：漏网的
+// 路径宁可整轮按失败记账，也不能把 <tool_call><function=…> 这种内部协议原样发给用户。
+var errLeakedToolCallReply = errors.New("reply body is a leaked tool call")
 
 const replyCompressionPrompt = replyCompressionPromptBody + replyCompressionContract
 
@@ -98,10 +97,11 @@ func compressionCandidateIssue(original, candidate string, limit int, markdownPl
 // that still exceed their per-message budget. The two-call budget is per reply.
 func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, reply string, events ...MessageEvent) (string, error) {
 	body, intent := consumeReplyControlIntent(reply)
-	// 拼在正文里的收尾标签只剥掉标签，正文照发；剥完什么都不剩才按失败记账。
-	stripped, _, tagged := agent.StripInlineFinalizeTags(body)
-	if tagged {
-		log.Printf("diana reply: stripped agent_finalize tags leaked into the reply body (platform=%s profile=%s)", cfg.Platform, cfg.ID)
+	// 正文里夹着 XML 写法的工具调用（网关没解析掉）只剥掉调用，正文照发；剥完什么都
+	// 不剩才按失败记账。
+	stripped, leaked := agent.SalvageXMLToolCalls(body)
+	if leaked {
+		log.Printf("diana reply: stripped XML tool call leaked into the reply body (platform=%s profile=%s)", cfg.Platform, cfg.ID)
 		body = stripped
 	}
 	// 整段是收尾信封时救回信封里的正文，别把 {"content": 发出去。表情包字段不论
@@ -120,9 +120,9 @@ func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, repl
 		log.Printf("diana reply: silent directive leaked into the reply body (platform=%s profile=%s)", cfg.Platform, cfg.ID)
 		return "", newModelSilentFinishError(reason)
 	}
-	if (tagged && strings.TrimSpace(body) == "") || agent.LooksLikeRenderedToolCall(body) {
-		log.Printf("diana reply blocked: rendered tool call leaked into the reply body (platform=%s profile=%s)", cfg.Platform, cfg.ID)
-		return "", errRenderedToolCallReply
+	if leaked && strings.TrimSpace(body) == "" {
+		log.Printf("diana reply blocked: reply body was only an XML tool call (platform=%s profile=%s)", cfg.Platform, cfg.ID)
+		return "", errLeakedToolCallReply
 	}
 	event := MessageEvent{Platform: cfg.Platform, ProfileID: cfg.ID}
 	if usage := llmUsageFromContext(ctx); usage != nil {

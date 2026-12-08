@@ -64,26 +64,6 @@ func TestFinalizeEnvelopeFromTextRejectsNonEnvelopes(t *testing.T) {
 	}
 }
 
-// 线上 10-22：swe-2 没走 function calling，把收尾调用写成标签拼在正文后面，整串标签
-// 跟着正文发进了群。标签外的正文才是完整回复，标签里的 content 只是它开头的半句。
-func TestRunnerStripsInlineFinalizeTagFromPlainText(t *testing.T) {
-	body := "哈哈应该不至于只看手速，风控大概看的是整体行为模式，比如 24 小时秒回、发言频率太规律、协议端特征这些"
-	client := &scriptedClient{responses: []string{
-		body + `[agent_finalize content="哈哈应该不至于只看手速" render="" silent="false" silent_reason="" sticker="" sticker_order="" task_state=""/>]`,
-	}}
-	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 3}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "回消息快了也会封号?"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.Text != body {
-		t.Fatalf("Text = %q", resp.Text)
-	}
-}
-
 // 10-24 漏出去的信封带着收尾扩展字段和已撤掉的 render；只认自带字段时整段 JSON 会被当正文。
 func TestRunnerDecodesEnvelopeWithDeclaredAndRetiredFields(t *testing.T) {
 	client := &scriptedClient{responses: []string{
@@ -124,82 +104,5 @@ func TestRunnerDecodesEnvelopeWithDeclaredFieldValues(t *testing.T) {
 	}
 	if len(client.requests) != 1 {
 		t.Fatalf("model calls = %d, want 1 (no protocol repair)", len(client.requests))
-	}
-}
-
-func TestInlineFinalizeAction(t *testing.T) {
-	for _, tc := range []struct {
-		text, content string
-		silent        bool
-	}{
-		{"懂，GPT那直给风格写代码确实省心[agent_finalize][/agent_finalize]", "懂，GPT那直给风格写代码确实省心", false},
-		{`<agent_finalize content="好的<diana-message/>马上" silent="false"/>`, "好的<diana-message/>马上", false},
-		{`[agent_finalize content="" silent="true" silent_reason="没人叫我"/>]`, "", true},
-		// 标签外有正文时不听标签里的 silent：正文已经写出来了，吞掉才是丢回复。
-		{`收到[agent_finalize silent="true"/>]`, "收到", false},
-		{`值里有括号也不截断[agent_finalize content="a]b>c"/>]`, "值里有括号也不截断", false},
-	} {
-		action, ok := parseAction(tc.text)
-		if !ok || action.Action != "final" || action.Content != tc.content || action.Silent != tc.silent {
-			t.Fatalf("%q => ok=%v %#v", tc.text, ok, action)
-		}
-	}
-	for _, text := range []string{
-		"agent_finalize 是收尾工具的名字",
-		"用 [agent] 标签包起来",
-		"finalize 之后再说",
-	} {
-		if _, _, ok := StripInlineFinalizeTags(text); ok {
-			t.Fatalf("%q misread as inline finalize tag", text)
-		}
-	}
-}
-
-// 线上 10-27 swe-2：收尾标签成对包着整个信封。剥完标签剩下的 JSON 原来被当正文，
-// 再按 <diana-message/> 拆成「{"content": "第一段」和「第二段", "silent": false, …}」两条发进群里。
-func TestRunnerDecodesFinalizeEnvelopeWrappedInInlineTags(t *testing.T) {
-	client := &scriptedClient{responses: []string{
-		`[agent_finalize]{"content": "早上好呀<diana-message/>今天也要加油", "silent": false, "silent_reason": "", "sticker": "", "task_state": null}[/agent_finalize]`,
-	}}
-	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 3, FinalizeFields: []FinalizeField{{Name: "sticker"}}}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "早"}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp.Text != "早上好呀<diana-message/>今天也要加油" || resp.Silent {
-		t.Fatalf("Text = %q silent = %v", resp.Text, resp.Silent)
-	}
-}
-
-func TestInlineFinalizeTagsWrappingEnvelope(t *testing.T) {
-	declared := []FinalizeField{{Name: "sticker"}}
-	action, ok := parseAction(`[agent_finalize]{"content":"","silent":true,"silent_reason":"没人叫我","sticker":""}[/agent_finalize]`, declared...)
-	if !ok || action.Action != "final" || !action.Silent || action.Content != "" || action.SilentReason != "没人叫我" {
-		t.Fatalf("silent envelope => ok=%v %#v", ok, action)
-	}
-	action, ok = parseAction(`[agent_finalize]{"content":"晚安","silent":false,"sticker":"晚安 挥手"}[/agent_finalize]`, declared...)
-	if !ok || action.Content != "晚安" || action.Fields["sticker"] != "晚安 挥手" {
-		t.Fatalf("sticker envelope => ok=%v %#v", ok, action)
-	}
-}
-
-// send 是常见英文词：正文里的 [Send]、<send> 不是收尾标签，不能剥掉；带属性的
-// send 标签和旧名 agent_finalize 的空标签照常认。
-func TestInlineFinalizeTagNeedsAttributesForSend(t *testing.T) {
-	for _, text := range []string{"点右下角的 [Send] 按钮", "写个 <send> 元素", "看 [Send](https://example.com)"} {
-		if body, _, ok := StripInlineFinalizeTags(text); ok || body != text {
-			t.Fatalf("%q => body=%q ok=%v", text, body, ok)
-		}
-	}
-	body, attrs, ok := StripInlineFinalizeTags(`晚安[send text="晚安" sticker="挥手"/]`)
-	if !ok || body != "晚安" || attrs["sticker"] != "挥手" {
-		t.Fatalf("send tag => body=%q attrs=%v ok=%v", body, attrs, ok)
-	}
-	body, _, ok = StripInlineFinalizeTags("懂了[agent_finalize][/agent_finalize]")
-	if !ok || body != "懂了" {
-		t.Fatalf("legacy empty tags => body=%q ok=%v", body, ok)
 	}
 }
