@@ -4988,6 +4988,22 @@ export function cancelRSSWatch(id: string): Promise<AssistantTask> {
   return requestJSON<AssistantTask>(`/api/assistant/tasks/rss-watches/${encodeURIComponent(id)}/cancel`, { method: "POST" });
 }
 
+/** 订阅表单「粘贴链接添加」的识别结果；value 是交给创建接口的写法。 */
+export interface RSSWatchResolvedSource {
+  kind: "twitter" | "bilibili" | "rss";
+  value: string;
+  source: NonNullable<RSSWatchSource["source"]>;
+  handle?: string;
+  feed_url: string;
+  name?: string;
+  recent?: string[];
+}
+
+/** 识别推特、B 站或网站链接；网页会找它声明的 RSS/Atom。只识别不保存。 */
+export function resolveRSSWatchSource(input: string, profileID?: string): Promise<RSSWatchResolvedSource> {
+  return requestJSON<RSSWatchResolvedSource>("/api/assistant/tasks/rss-watches/resolve", { method: "POST", body: JSON.stringify({ input, profile_id: profileID || "" }) });
+}
+
 export function deleteRSSWatch(id: string): Promise<void> {
   return requestJSON<void>(`/api/assistant/tasks/rss-watches/${encodeURIComponent(id)}`, { method: "DELETE" });
 }

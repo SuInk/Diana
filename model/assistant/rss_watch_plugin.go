@@ -375,26 +375,9 @@ func (p *RSSWatchPlugin) fetchFeed(ctx context.Context, feedURL string, settings
 	if isBilibiliFeedURL(feedURL) {
 		return p.fetchBilibiliFeed(requestCtx, feedURL)
 	}
-	req, err := http.NewRequestWithContext(requestCtx, http.MethodGet, feedURL, nil)
+	body, _, err := p.fetchBody(requestCtx, feedURL, "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5")
 	if err != nil {
 		return parsedFeed{}, err
-	}
-	req.Header.Set("Accept", "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5")
-	req.Header.Set("User-Agent", "Diana-RSS/0.1")
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return parsedFeed{}, fmt.Errorf("抓取 Feed 失败: %w", err)
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parsedFeed{}, feedFetchStatusError(feedURL, resp)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maximumRSSBodyBytes+1))
-	if err != nil {
-		return parsedFeed{}, fmt.Errorf("读取 Feed 失败: %w", err)
-	}
-	if len(body) > maximumRSSBodyBytes {
-		return parsedFeed{}, fmt.Errorf("Feed 内容超过 %d MiB 限制", maximumRSSBodyBytes>>20)
 	}
 	// 按内容而不是按域名分流：自建的 FxTwitter 兼容实例也能直接用。
 	if looksLikeJSONDocument(body) {
@@ -414,6 +397,38 @@ func (p *RSSWatchPlugin) fetchFeed(ctx context.Context, feedURL string, settings
 		return parsedFeed{}, fmt.Errorf("解析 Feed 失败: %w", err)
 	}
 	return feed, nil
+}
+
+// fetchBody 用订阅的公网 HTTP 客户端取一个地址的正文，限制大小；返回跟完跳转后的
+// 最终地址，页面里找 Feed 时相对链接要按它解析。
+func (p *RSSWatchPlugin) fetchBody(ctx context.Context, target, accept string) ([]byte, *url.URL, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	req.Header.Set("Accept", accept)
+	req.Header.Set("User-Agent", "Diana-RSS/0.1")
+	resp, err := p.client.Do(req)
+	if err != nil {
+		return nil, nil, fmt.Errorf("抓取 Feed 失败: %w", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return nil, nil, feedFetchStatusError(target, resp)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maximumRSSBodyBytes+1))
+	if err != nil {
+		return nil, nil, fmt.Errorf("读取 Feed 失败: %w", err)
+	}
+	if len(body) > maximumRSSBodyBytes {
+		return nil, nil, fmt.Errorf("Feed 内容超过 %d MiB 限制", maximumRSSBodyBytes>>20)
+	}
+	// 自定义 RoundTripper 返回的响应可能不带 Request，没有就按请求地址算。
+	finalURL := req.URL
+	if resp.Request != nil && resp.Request.URL != nil {
+		finalURL = resp.Request.URL
+	}
+	return body, finalURL, nil
 }
 
 // twitterHandleFromStatusesURL 从默认时间线地址里取回订阅的账号名。自定义模板
