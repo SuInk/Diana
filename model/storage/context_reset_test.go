@@ -276,3 +276,25 @@ func TestContextGenerationRepairMigratesMisfiledMessages(t *testing.T) {
 		t.Fatalf("after repair append context=%v err=%v", got, err)
 	}
 }
+
+func TestContextResetAtReturnsLatestReset(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "context.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	if at, err := store.ContextResetAt(ctx, "group:100200"); err != nil || !at.IsZero() {
+		t.Fatalf("never reset: %v, %v", at, err)
+	}
+	first := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	second := first.Add(3 * time.Hour)
+	for _, at := range []time.Time{first, second} {
+		if err := store.ResetContextHistory(ctx, "group:100200", at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if at, err := store.ContextResetAt(ctx, "group:100200"); err != nil || !at.Equal(second) {
+		t.Fatalf("latest reset = %v, %v; want %v", at, err, second)
+	}
+}

@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuInk/diana/model/applog"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -249,13 +250,12 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 		MessageID: "status-1",
 		Time:      time.Now().Unix(),
 	}
-	// 无请求记录时也应展示聊天模式、配置模型和窗口上限。
+	// 无请求记录时也应展示配置模型和窗口上限，且不再有写死的聊天模式行。
 	reply, handled := rt.handleSlashControlCommand(ctx, ev, "/status")
 	if !handled {
 		t.Fatal("expected /status to be handled")
 	}
 	for _, want := range []string{
-		"聊天模式：极简聊天模式（按需工具目录）",
 		"当前模型：kimi / k3（本会话尚无请求）",
 		"缓存命中率：暂无本会话调用记录",
 		"上下文占用：0 / 128000 tokens（尚无本会话请求）",
@@ -263,6 +263,9 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 		if !strings.Contains(reply, want) {
 			t.Fatalf("/status before request missing %q:\n%s", want, reply)
 		}
+	}
+	if strings.Contains(reply, "聊天模式") {
+		t.Fatalf("/status should not show the chat mode line:\n%s", reply)
 	}
 
 	// 写入一轮真实主回复用量后，/status 应准确展示模型、缓存命中率与上下文占比。
@@ -291,5 +294,75 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 		if !strings.Contains(reply2, want) {
 			t.Fatalf("/status after request missing %q:\n%s", want, reply2)
 		}
+	}
+}
+
+type sessionCacheLogWriter struct {
+	query applog.SessionCacheQuery
+	usage applog.SessionCacheUsage
+}
+
+func (w *sessionCacheLogWriter) AppendLog(context.Context, applog.Entry) error { return nil }
+
+func (w *sessionCacheLogWriter) SessionCacheUsage(_ context.Context, q applog.SessionCacheQuery) (applog.SessionCacheUsage, error) {
+	w.query = q
+	return w.usage, nil
+}
+
+type sessionResetHistoryStore struct {
+	resetAt time.Time
+}
+
+func (sessionResetHistoryStore) AppendMessageEvent(context.Context, string, MessageEvent) error {
+	return nil
+}
+
+func (sessionResetHistoryStore) ListRecentMessageEvents(context.Context, string, int) ([]MessageEvent, error) {
+	return nil, nil
+}
+
+func (s sessionResetHistoryStore) ContextResetAt(context.Context, string) (time.Time, error) {
+	return s.resetAt, nil
+}
+
+// /status 的缓存命中率照雨夹雪按会话累计：上一轮第一步切到兜底模型冷启动 0%，卡片上
+// 仍是本会话累计的命中率；今天 /new 过就从 /new 起算。
+func TestSlashStatusCacheRateIsSessionCumulative(t *testing.T) {
+	ctx := context.Background()
+	cfg := BotConfig{ID: "onebot-diana", Platform: PlatformOneBotV11, Enabled: true, BotAccount: "10000", OwnerID: "10001"}
+	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	logs := &sessionCacheLogWriter{usage: applog.SessionCacheUsage{Calls: 4, InputTokens: 6500, CachedInputTokens: 4400}}
+	rt.SetAppLogWriter(logs)
+	ev := MessageEvent{
+		Kind: EventKindPrivate, Platform: PlatformOneBotV11, ProfileID: "onebot-diana", SelfID: "10000",
+		UserID: "10001", MessageID: "status-1", Time: time.Now().Unix(),
+	}
+	rt.replyContexts.note(replySessionKey(ev), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "你好"}}},
+		llm.Usage{InputTokens: 1000}, 128000, time.Now())
+
+	reply, _ := rt.handleSlashControlCommand(ctx, ev, "/status")
+	if want := "缓存命中率：67.7%（今天 0 点起累计 4 次调用，4400 / 6500 tokens）"; !strings.Contains(reply, want) {
+		t.Fatalf("/status missing %q:\n%s", want, reply)
+	}
+	now := time.Now()
+	if logs.query.GroupID != "" || logs.query.UserID != "10001" || logs.query.ProfileID != "onebot-diana" ||
+		!logs.query.Since.Equal(time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())) {
+		t.Fatalf("unexpected query: %+v", logs.query)
+	}
+
+	resetAt := now.Add(-time.Second)
+	if resetAt.Day() != now.Day() {
+		t.Skip("跨零点时 /new 不在今天")
+	}
+	rt.SetMessageHistoryStore(sessionResetHistoryStore{resetAt: resetAt})
+	logs.usage = applog.SessionCacheUsage{}
+	ev.MessageID = "status-2"
+	reply, _ = rt.handleSlashControlCommand(ctx, ev, "/status")
+	if want := "缓存命中率：本会话 /new 后暂无调用记录"; !strings.Contains(reply, want) {
+		t.Fatalf("/status missing %q:\n%s", want, reply)
+	}
+	if !logs.query.Since.Equal(resetAt) {
+		t.Fatalf("since = %v, want /new time %v", logs.query.Since, resetAt)
 	}
 }

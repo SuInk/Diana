@@ -2,6 +2,8 @@ package storage
 
 import (
 	"context"
+	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -114,6 +116,23 @@ WHERE session = ? AND status = ?
 		return err
 	}
 	return tx.Commit()
+}
+
+// ContextResetAt 返回会话最近一次 /new 清空上下文的时刻；没清空过时返回零值。
+func (s *SQLiteStore) ContextResetAt(ctx context.Context, session string) (time.Time, error) {
+	session = strings.TrimSpace(session)
+	if session == "" {
+		return time.Time{}, nil
+	}
+	var resetAt int64
+	err := s.db.QueryRowContext(ctx, `SELECT reset_at FROM session_contexts WHERE session = ? AND typeof(reset_at) = 'integer'`, session).Scan(&resetAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return time.Unix(resetAt, 0), nil
 }
 
 // CancelSessionPendingInboundEvents drops not-yet-started queued inbound items

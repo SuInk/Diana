@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/SuInk/diana/model/applog"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -356,7 +357,7 @@ func (r *Runtime) executeSlashControlCommand(ctx context.Context, event MessageE
 		if parsed.args != "" {
 			return "用法：/status"
 		}
-		return r.renderSlashStatus(event, manager)
+		return r.renderSlashStatus(ctx, event, manager)
 	case "new":
 		if denied, ok := requireSlashManager(cfg, event); !ok {
 			return denied
@@ -505,15 +506,13 @@ func (r *Runtime) configuredChatModel(cfg BotConfig) (name string, model string)
 // renderSlashStatus 拼 /status 的回复。full 给主人和管理员：带模型配置名、供应商和全进程
 // 的活跃回复数。普通成员看到的是裁剪版：只有本会话自己的数据和模型 ID，不露配置名
 // （常带着账号或用途备注）、供应商和其它会话的运行情况。
-func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
+func (r *Runtime) renderSlashStatus(ctx context.Context, event MessageEvent, full bool) string {
 	now := r.clock()
 	cfg := r.effectiveConfigForEvent(event)
 	card := statusCardText(r.currentBuildInfo(), now)
 	session := sessionKey(event)
 	contextCount := len(r.contextHistory(event))
 	subagents := len(r.sessionSubagentStatuses(session))
-
-	modeLabel := "极简聊天模式（按需工具目录）"
 
 	replyRec, hasReplyRec := r.replyContexts.sessionRecord(replySessionKey(event), now)
 
@@ -556,8 +555,11 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 		}
 	}
 
-	cacheLine := "暂无本会话调用记录"
-	if hasReplyRec {
+	cacheLine, cumulative := r.sessionCacheLine(ctx, event, now)
+	if !cumulative {
+		cacheLine = "暂无本会话调用记录"
+	}
+	if !cumulative && hasReplyRec {
 		switch {
 		case replyRec.inputTokens > 0:
 			cached := replyRec.cachedTokens
@@ -603,7 +605,6 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 
 	lines := []string{
 		card,
-		"聊天模式：" + modeLabel,
 		"当前模型：" + modelLine,
 		"缓存命中率：" + cacheLine,
 		"上下文占用：" + contextLine,
@@ -616,6 +617,57 @@ func (r *Runtime) renderSlashStatus(event MessageEvent, full bool) string {
 		fmt.Sprintf("本会话后台子代理：%d 个", subagents),
 	)
 	return strings.Join(lines, "\n")
+}
+
+// contextResetTimeReader 读会话最近一次 /new 的时刻，存储层的 SQLiteStore 满足它。
+type contextResetTimeReader interface {
+	ContextResetAt(ctx context.Context, session string) (time.Time, error)
+}
+
+// sessionCacheLine 照雨夹雪（mizorewww/pi-extension-telegram-agent 的
+// src/observability/status.ts）按会话累计缓存命中率：从调用记录里把本会话今天 0 点起
+// （今天 /new 过就从 /new 起）所有模型调用的输入和命中加起来算。只看上一轮第一步请求
+// 时，主模型限流切到兜底模型的那一步必然冷启动，卡片上就是 0%，可同一轮后面几步和
+// 之前的回复其实都在命中。读不到调用记录时 ok 为 false，交给调用方退回单次请求的口径。
+func (r *Runtime) sessionCacheLine(ctx context.Context, event MessageEvent, now time.Time) (string, bool) {
+	reader, ok := r.appLogWriter().(applog.SessionCacheUsageReader)
+	if !ok {
+		return "", false
+	}
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	from := "今天 0 点起"
+	r.mu.RLock()
+	resets, _ := r.messageStore.(contextResetTimeReader)
+	r.mu.RUnlock()
+	if resets != nil {
+		if at, err := resets.ContextResetAt(ctx, sessionKey(event)); err == nil && at.After(since) && at.Before(now) {
+			since, from = at, "本会话 /new 后"
+		}
+	}
+	query := applog.SessionCacheQuery{
+		ProfileID: event.ProfileID,
+		Platform:  r.currentPlatform(event),
+		GroupID:   event.GroupID,
+		Since:     since,
+		Until:     now,
+	}
+	if query.GroupID == "" {
+		query.UserID = event.UserID
+	}
+	usage, err := reader.SessionCacheUsage(ctx, query)
+	switch {
+	case err != nil:
+		return "", false
+	case usage.Calls == 0:
+		return from + "暂无调用记录", true
+	case usage.InputTokens <= 0:
+		return fmt.Sprintf("供应商未上报（%s累计 %d 次调用）", from, usage.Calls), true
+	}
+	cached := min(usage.CachedInputTokens, usage.InputTokens)
+	hitPct := float64(cached) * 100 / float64(usage.InputTokens)
+	return fmt.Sprintf("%.1f%%（%s累计 %d 次调用，%d / %d tokens）", hitPct, from, usage.Calls, cached, usage.InputTokens), true
 }
 
 func (r *Runtime) runSlashStop(event MessageEvent) string {

@@ -213,3 +213,26 @@ type UsageReport struct {
 type UsageReportReader interface {
 	LLMUsageReport(context.Context, UsageFilter, time.Time, time.Time) (UsageReport, error)
 }
+
+// SessionCacheQuery 圈定一个会话在一段时间里的模型调用：群聊按 GroupID，私聊（GroupID
+// 为空）按 UserID；ProfileID、Platform 为空时不筛。
+type SessionCacheQuery struct {
+	ProfileID string
+	Platform  string
+	GroupID   string
+	UserID    string
+	Since     time.Time
+	Until     time.Time
+}
+
+// SessionCacheUsage 是一个会话累计的输入与缓存命中，口径和总览页的缓存命中率一致：
+// 不算发送前审核和回复触发判断。
+type SessionCacheUsage struct {
+	Calls             int64
+	InputTokens       int64
+	CachedInputTokens int64
+}
+
+type SessionCacheUsageReader interface {
+	SessionCacheUsage(context.Context, SessionCacheQuery) (SessionCacheUsage, error)
+}
