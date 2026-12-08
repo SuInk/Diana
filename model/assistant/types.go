@@ -2375,7 +2375,7 @@ func DefaultBotConfig() BotConfig {
 		BotReplyLoopThreshold:        defaultBotReplyLoopThreshold,
 		ReplyRefusalThreshold:        defaultReplyRefusalThreshold,
 		ReplySafetyMasterEnabled:     boolPointer(false),
-		TelegramRichMessages:         boolPointer(false),
+		TelegramRichMessages:         boolPointer(true),
 		TelegramSuppressBotMessages:  boolPointer(true),
 		QQTypingEnabled:              boolPointer(true),
 		NotebookSharedScopeEnabled:   boolPointer(true),
@@ -2627,7 +2627,7 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 		cfg.ReplySuppressionEnabled = boolPointer(true)
 	}
 	if cfg.TelegramRichMessages == nil {
-		cfg.TelegramRichMessages = boolPointer(false)
+		cfg.TelegramRichMessages = boolPointer(true)
 	}
 	if cfg.TelegramSuppressBotMessages == nil {
 		cfg.TelegramSuppressBotMessages = boolPointer(true)
@@ -3522,10 +3522,11 @@ func debugModeEnabled(cfg BotConfig) bool {
 	return cfg.DebugModeEnabled == nil || *cfg.DebugModeEnabled
 }
 
-// TelegramRichMessagesEnabled 未配置时关闭：部分客户端显示「不支持的消息」，
-// 服务端无从得知，只能由主人确认自己的客户端能显示后手动开启。
+// TelegramRichMessagesEnabled 未配置时开启：发送层逐条判断，只有标题、列表、表格这些
+// entities 表达不了的回复才走 sendRichMessage，闲聊照发 sendMessage。客户端显示不了
+// 富消息时由主人显式关闭。
 func (cfg BotConfig) TelegramRichMessagesEnabled() bool {
-	return boolValue(cfg.TelegramRichMessages, false)
+	return boolValue(cfg.TelegramRichMessages, true)
 }
 
 func boolPointer(value bool) *bool {

@@ -173,8 +173,8 @@ func TestTelegramRichSendAndSafeFallback(t *testing.T) {
 }
 
 func TestTelegramRichMessagesConfigRoundTrip(t *testing.T) {
-	if DefaultBotConfig().TelegramRichMessagesEnabled() || (BotConfig{}).WithDefaults().TelegramRichMessagesEnabled() {
-		t.Fatal("unconfigured bots must default off")
+	if !DefaultBotConfig().TelegramRichMessagesEnabled() || !(BotConfig{}).WithDefaults().TelegramRichMessagesEnabled() {
+		t.Fatal("unconfigured bots must default on")
 	}
 	for _, enabled := range []bool{true, false} {
 		cfg := BotConfig{Platform: PlatformTelegram, TelegramRichMessages: boolPointer(enabled)}
@@ -193,8 +193,8 @@ func TestTelegramRichMessagesDefaultAndExplicitOptOut(t *testing.T) {
 		json string
 		want bool
 	}{
-		{`{}`, false},
-		{`{"telegram_rich_messages":null}`, false},
+		{`{}`, true},
+		{`{"telegram_rich_messages":null}`, true},
 		{`{"telegram_rich_messages":true}`, true},
 		{`{"telegram_rich_messages":false}`, false},
 	} {

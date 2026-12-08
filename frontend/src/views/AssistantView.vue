@@ -928,7 +928,7 @@
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">Rich Messages 富消息</span>
                 </label>
-                <span class="hint">默认关闭。开启后只有带标题、列表或表格的回复才用 Telegram 原生富消息，普通聊天照常发。部分客户端会显示「不支持」，先确认自己的客户端能正常显示再开。</span>
+                <span class="hint">默认开启。每条回复自动选：带标题、列表或表格的用 Telegram 原生富消息，普通聊天照常发。客户端显示「不支持」时关掉。</span>
               </div>
               <template v-if="currentPlatform === 'qq-official'">
                 <div class="field">
@@ -5176,7 +5176,7 @@ function setForm(config: BotProfileConfig): void {
     notebook_shared_scope_enabled: config.notebook_shared_scope_enabled ?? true,
     slang_learning_enabled: config.slang_learning_enabled ?? true,
     telegram_suppress_bot_messages: config.telegram_suppress_bot_messages ?? true,
-    telegram_rich_messages: config.telegram_rich_messages ?? false,
+    telegram_rich_messages: config.telegram_rich_messages ?? true,
     qq_typing_enabled: config.qq_typing_enabled ?? true,
     // 后端归一化后总会回填 mode；旧配置没有该字段时按布尔开关折算。
     // 沙盒模式后端会归一化后回填；旧配置没有这个字段时按 auto 展示。
