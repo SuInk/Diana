@@ -6225,11 +6225,11 @@ type replyMentionCandidate struct {
 func currentSenderMentionRule(cfg BotConfig) string {
 	switch mentionUserMode(cfg) {
 	case ReplyDecorationOn:
-		return "当前发言者是在直接询问你时，发送层会在第一条回复开头引用当前消息并 @ 当前发言者，这部分不需要你输出 CQ at。"
+		return "当前发言者是在直接询问你时，发送层会在第一条回复开头引用当前消息并 @ 当前发言者，这部分不需要你自己写 @。"
 	case ReplyDecorationOff:
-		return "发送层不会自动 @ 任何人。当前发言者这一位按本群习惯通常不用 @，需要点名时自己写 <diana-at id=\"成员user_id\"/>。"
+		return "发送层不会自动 @ 任何人。当前发言者这一位按本群习惯通常不用 @，需要点名时自己写 <at>成员user_id</at>。"
 	default:
-		return "发送层不会自动 @ 任何人：一对一连聊或已填 send.reply_to 引用对方消息时不重复 @ 发送者；仅在无引用且多人插话需点名或隔很久才回时在开头写 <diana-at id=\"成员user_id\"/>。"
+		return "发送层不会自动 @ 任何人：一对一连聊或已填 send.reply_to 引用对方消息时不重复 @ 发送者；仅在无引用且多人插话需点名或隔很久才回时在开头写 <at>成员user_id</at>。"
 	}
 }
 
@@ -7612,7 +7612,10 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	text := dropUnusableDianaMentions(normalizeDianaMentionVariants(msg.Text), acceptable)
 	participants := r.recentParticipantIDs(event)
 	known := func(id string) bool { return participants[id] && acceptable(id) }
-	text = normalizeAtTags(normalizeAngleMentions(text, known), known)
+	// <at>ID</at> 是教给模型的唯一 @ 写法，和以前的 <diana-at id/> 一样只看 ID 合不合法，
+	// 不要求对方最近发过言：让它把一年里发过言的人都 @ 一遍时，大半不在内存里的近期名单上，
+	// 只认近期的话这些 @ 都会降级成纯昵称。没还原的别名 mentionIDAcceptable 照旧拒掉。
+	text = normalizeAtTags(normalizeAngleMentions(text, known), acceptable)
 	if event.Kind == EventKindGroup {
 		text = promotePlainIDMentions(text, known)
 	}
@@ -7851,9 +7854,9 @@ func (r *Runtime) replyWantsQuoteOrMention(ctx context.Context, event MessageEve
 	return false
 }
 
-// replyCarriesQuoteOrMention 看正文里有没有模型写的引用或 @。<at>ID</at> 要到分条
-// 投递时才翻译（normalizeOutgoingMentions），这里还是原样，所以三种写法都要认；
-// 代码块里的照字面算正文。
+// replyCarriesQuoteOrMention 看正文里有没有引用或 @。模型写的 <at>ID</at> 要到分条
+// 投递时才翻译（normalizeOutgoingMentions），这里还是原样，要单独认；其余的已经是
+// 内部标记。代码块里的照字面算正文。
 func replyCarriesQuoteOrMention(reply string) bool {
 	if strings.Contains(reply, replyMarkerPrefix) {
 		return true

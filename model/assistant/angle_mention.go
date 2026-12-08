@@ -78,6 +78,42 @@ func historyAtTags(text string) string {
 	})
 }
 
+// chatMentionTag 是给模型看的 @ 写法，和聊天记录、回复里的一致。内部和出站仍用
+// <diana-at id/>，模型那边只见 <at>。
+func chatMentionTag(userID string) string {
+	return "<at>" + strings.TrimSpace(userID) + "</at>"
+}
+
+// chatQuoteTag 是给模型看的引用写法：chatluna-character 出站时把引用写成
+// h('quote', { id })，即 <quote id='…'/>。回复里模型照抄回来时由 normalizeDianaMarkup
+// 的宽松标签规则（looseDianaIDTag）认回内部的 <diana-quote id/>。
+func chatQuoteTag(messageID string) string {
+	return "<quote id='" + strings.TrimSpace(messageID) + "'/>"
+}
+
+// historyDianaMarkerPattern 匹配内部的 @ 和引用标记，代码段里的照字面保留。
+var historyDianaMarkerPattern = regexp.MustCompile(mentionCodeSpanAlternation + `<diana-(at|quote) id="([^"\n]{1,200})"/>`)
+
+// historyChatlunaTags 把交给模型的文字里内部的 <diana-at id/>、<diana-quote id/> 换成
+// chatluna 的 <at>ID</at>、<quote id='ID'/>，再把「@昵称（ID）」写成 <at> 标签。
+// 存储、事件页和出站都还用内部标记，只在给模型看的这一层换写法：模型只见一种 @ 和
+// 一种引用，不会把 <diana-…> 当成另一套语法学去。
+func historyChatlunaTags(text string) string {
+	if strings.Contains(text, "<diana-") {
+		text = historyDianaMarkerPattern.ReplaceAllStringFunc(text, func(token string) string {
+			if isMentionCodeSpan(token) {
+				return token
+			}
+			match := historyDianaMarkerPattern.FindStringSubmatch(token)
+			if match[1] == "at" {
+				return chatMentionTag(match[2])
+			}
+			return chatQuoteTag(match[2])
+		})
+	}
+	return historyAtTags(text)
+}
+
 // atTagPattern 匹配回复里的 <at>ID</at>、<at name='昵称'>ID</at>（单双引号都认）。
 var atTagPattern = regexp.MustCompile(mentionCodeSpanAlternation +
 	`<at(?:\s+name\s*=\s*(?:'([^'\n]*)'|"([^"\n]*)"))?\s*>\s*([A-Za-z0-9_-]{1,64})\s*</at>`)

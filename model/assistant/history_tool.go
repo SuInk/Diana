@@ -1322,7 +1322,7 @@ func chatHistoryItem(event MessageEvent, configs ...BotConfig) dianaChatHistoryI
 		Sender:       sender.SenderNameOrID(),
 		SenderUserID: sender.UserID,
 		SenderRole:   historySenderRole(event, configs...),
-		Text:         historyAtTags(strings.TrimSpace(historyToolEventText(event))), // @ 和「# 最近消息」一样写成 <at> 标签
+		Text:         historyChatlunaTags(strings.TrimSpace(historyToolEventText(event))), // @ 和引用和「# 最近消息」一样写成 <at>、<quote> 标签
 		GroupID:      strings.TrimSpace(event.GroupID),
 	}
 	if event.Time > 0 {
@@ -1373,7 +1373,7 @@ func chatHistoryItem(event MessageEvent, configs ...BotConfig) dianaChatHistoryI
 		item.QuotedSender = strings.TrimSpace(firstNonEmpty(event.Quoted.SenderName, event.Quoted.UserID))
 		item.QuotedSenderUserID = strings.TrimSpace(event.Quoted.UserID)
 		item.QuotedSenderRole = historySenderRole(quotedHistoryIdentityEvent(event), configs...)
-		item.QuotedText = historyAtTags(strings.TrimSpace(historyToolQuotedText(event.Quoted)))
+		item.QuotedText = historyChatlunaTags(strings.TrimSpace(historyToolQuotedText(event.Quoted)))
 		for _, segment := range event.Quoted.Segments {
 			if recallStillImageSegment(segment) {
 				item.QuotedImageCount++

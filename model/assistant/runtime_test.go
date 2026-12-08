@@ -2222,7 +2222,7 @@ func TestRuntimeKeepsReplyAndMentionInCurrentPrompt(t *testing.T) {
 	}
 	got := lastUserRequestMessage(provider.request).Content
 	// 引用标记和 @ 都是原话的一部分，一并留着，不再附加废话注解。
-	for _, want := range []string{"#msg-2", "<diana-quote id=\"abc\"/>", "@42"} {
+	for _, want := range []string{"#msg-2", "<quote id='abc'/>", "@42"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("last message content = %q, missing %q", got, want)
 		}

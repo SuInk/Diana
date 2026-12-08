@@ -137,7 +137,7 @@ func TestPromptsAndToolsUseNeutralMentionMarker(t *testing.T) {
 		if strings.Contains(prompt, "[CQ:at") {
 			t.Fatalf("mode %s 的提及规则里还有 CQ 方言：%s", mode, prompt)
 		}
-		if !strings.Contains(prompt, "diana-at") {
+		if !strings.Contains(prompt, "<at>user_id</at>") || strings.Contains(prompt, "diana-at") {
 			t.Fatalf("mode %s 的提及规则没给出标记写法：%s", mode, prompt)
 		}
 	}

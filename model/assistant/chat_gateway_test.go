@@ -216,7 +216,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "tools_execute") {
 		t.Fatalf("head missing on-demand tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "no <send> wrappers", "a plain-text reply never carries files", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "no <send> wrappers", "a plain-text reply never carries files", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -243,7 +243,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	offCfg := cfg
 	offCfg.ReplyReferenceMode = ReplyDecorationOff
 	headOff, _ := rt.chatGatewaySystemPromptParts(eventA, nil, offCfg, RelationshipPolicy{})
-	if strings.Contains(headOff, `<reply id="MSG_ID"/>`) {
+	if strings.Contains(headOff, `<message quote="MSG_ID">`) {
 		t.Fatalf("reply_reference_mode=off should not advertise <reply id=.../>: %q", headOff)
 	}
 	for _, bloat := range []string{"内置 Agent", "【可用贴纸目录】", "<tool_guidelines>"} {
@@ -777,7 +777,7 @@ func TestChatGatewayCompactSystemPromptAndPrivacyNotices(t *testing.T) {
 	if strings.Contains(head, "chat_history for past messages") || strings.Contains(head, "history_media for past images") {
 		t.Fatalf("chat gateway head should not duplicate tool catalog: %q", head)
 	}
-	for _, want := range []string{"send(...)", `<reply id="MSG_ID"/>`, `<silent reason="..."/>`, "tools_execute"} {
+	for _, want := range []string{"send(...)", `<message quote="MSG_ID">`, `<silent reason="..."/>`, "tools_execute"} {
 		if !strings.Contains(head, want) {
 			t.Fatalf("chat gateway head missing %q: %q", want, head)
 		}

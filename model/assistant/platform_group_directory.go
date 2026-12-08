@@ -128,7 +128,7 @@ func (r *Runtime) currentPlatform(event MessageEvent) string {
 func groupMemberToolItem(member OneBotGroupMemberInfo) dianaGroupMemberItem {
 	mention := ""
 	if member.MembershipVerified {
-		mention = mentionMarkerFor(member.UserID)
+		mention = chatMentionTag(member.UserID)
 	}
 	return dianaGroupMemberItem{UserID: member.UserID, DisplayName: member.DisplayName(), Nickname: member.Nickname, Card: member.Card, Role: member.Role, Title: member.Title, AvatarURL: member.AvatarURL, Mention: mention, Username: member.Username, IsBot: member.IsBot, MembershipVerified: member.MembershipVerified, AvatarSource: avatarSourceMemberPrefix + member.UserID}
 }

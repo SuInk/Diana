@@ -18,8 +18,7 @@ func TestLongReplyWithMentionOrQuoteSkipsForwardCard(t *testing.T) {
 		reply string
 	}{
 		{"at tag", filler + " <at name='小明'>10002</at> <at>10003</at>"},
-		{"diana mention marker", filler + ` <diana-at id="10002"/>`},
-		{"cq at", filler + " [CQ:at,qq=10002]"},
+		{"internal mention", filler + " " + mentionMarkerFor("10002")},
 		{"leading quote", replyMarkerFor("555") + filler},
 	}
 	for _, tc := range cases {
@@ -95,5 +94,91 @@ func TestChatGatewayGroupHeadTeachesHowToMention(t *testing.T) {
 	head, _ = rt.chatGatewaySystemPromptParts(private, nil, cfg, RelationshipPolicy{})
 	if strings.Contains(head, "To @ someone yourself") {
 		t.Fatalf("private head should not teach group mentions: %q", head)
+	}
+}
+
+// 交给模型的聊天记录里，内部的 @ 和引用标记换成 chatluna 的 <at>、<quote>；代码里的不动。
+func TestHistoryChatlunaTags(t *testing.T) {
+	in := `[12-08 20:22:16 #m1] Diana（9）: <diana-quote id="m_01q3d"/>好呀 <diana-at id="10002"/> 你看 @小红（10003） ` + "`<diana-at id=\"1\"/>`"
+	want := "[12-08 20:22:16 #m1] Diana（9）: <quote id='m_01q3d'/>好呀 <at>10002</at> 你看 <at name='小红'>10003</at> `<diana-at id=\"1\"/>`"
+	if got := historyChatlunaTags(in); got != want {
+		t.Fatalf("historyChatlunaTags = %q, want %q", got, want)
+	}
+}
+
+// 回复里 chatluna 的 <message quote="ID"> 挂到那条气泡开头；照抄历史的 <quote id/> 同样认。
+func TestChatGatewayNormalizeReplyReadsChatlunaQuote(t *testing.T) {
+	cases := map[string]string{
+		`<message quote="123456">好呀</message><message>再说一句</message>`: replyMarkerFor("123456") + "好呀" + notificationSplitMarker + "再说一句",
+		`<message>先说</message><message quote='m_abc'>接你这句</message>`:  "先说" + notificationSplitMarker + replyMarkerFor("m_abc") + "接你这句",
+		`<quote id='123456'/>好呀`: replyMarkerFor("123456") + "好呀",
+	}
+	for in, want := range cases {
+		if got := chatGatewayNormalizeReply(in); got != want {
+			t.Errorf("chatGatewayNormalizeReply(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// <at>ID</at> 是唯一教给模型的 @ 写法：对方不在近期发言名单里也照样 @，三个平台都一样。
+func TestOutgoingAtTagMentionsMembersOutsideRecentHistory(t *testing.T) {
+	r := &Runtime{}
+	for platform, id := range map[string]string{
+		PlatformOneBotV11:  "100200999",
+		PlatformTelegram:   "100200999",
+		PlatformQQOfficial: "7F1E0000000000000000000000000001",
+	} {
+		event := MessageEvent{Platform: platform, Kind: EventKindGroup, GroupID: "g", UserID: "100200301"}
+		got := r.normalizeOutgoingMentions(event, OutgoingMessage{Text: "<at name='路人'>" + id + "</at> 你好"}).Text
+		if want := mentionMarkerFor(id) + " 你好"; got != want {
+			t.Errorf("%s: got %q, want %q", platform, got, want)
+		}
+	}
+	// 没还原的别名不能当账号发出去。
+	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "g", UserID: "100200301"}
+	if got := r.normalizeOutgoingMentions(event, OutgoingMessage{Text: "<at name='路人'>u_abcde</at> 你好"}).Text; got != "路人 你好" {
+		t.Fatalf("unrestored alias became a mention: %q", got)
+	}
+}
+
+// 新写法里的真实账号和消息 ID 也要登记成别名，不能以真号发给上游。
+func TestIdentityPrivacyDiscoversChatlunaTags(t *testing.T) {
+	scope := newIdentityPrivacyScope()
+	scope.discoverStructuredIDs(`<quote id='-1699499505'/>好 <at>3083158904</at> <message quote="1710373242">嗯</message>`)
+	for _, realID := range []string{"-1699499505", "3083158904", "1710373242"} {
+		if _, ok := scope.realToAlias[realID]; !ok {
+			t.Errorf("%s was not registered for aliasing", realID)
+		}
+	}
+}
+
+// 主聊天规则里引用只教 chatluna 写法。
+func TestChatGatewayHeadTeachesChatlunaQuote(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.ReplyReferenceMode = ReplyDecorationAuto
+	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	group := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001", Platform: PlatformOneBotV11}
+	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+	for _, want := range []string{`<message quote="MSG_ID">`, "<quote id='MSG_ID'/>"} {
+		if !strings.Contains(head, want) {
+			t.Errorf("head missing %q", want)
+		}
+	}
+	for _, old := range []string{"<reply id=", "<diana-quote", "<diana-at", "CQ"} {
+		if strings.Contains(head, old) {
+			t.Errorf("head still teaches %q", old)
+		}
+	}
+}
+
+// 成员目录给模型的 mention 字段也是 <at>，和聊天记录一致。
+func TestGroupMemberToolMentionUsesAtTag(t *testing.T) {
+	item := groupMemberToolItem(OneBotGroupMemberInfo{UserID: "10002", MembershipVerified: true})
+	if item.Mention != "<at>10002</at>" {
+		t.Fatalf("mention = %q", item.Mention)
+	}
+	if got := stripAccountIDMarkup("<at>10002</at>"); got != "10002" {
+		t.Fatalf("stripAccountIDMarkup = %q", got)
 	}
 }
