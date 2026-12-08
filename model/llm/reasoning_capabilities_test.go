@@ -105,10 +105,33 @@ func TestReasoningCatalogPrefersProviderThenCanonical(t *testing.T) {
 	c := newModelsDevCatalogFromJSON([]byte(`{"maker":{"api":"https://maker.example","models":{"test":{"canonical_model_id":"maker/test","reasoning_options":[{"type":"effort","values":["low","high"]}]}}},"relay":{"api":"https://relay.example","models":{"test":{"canonical_model_id":"maker/test","reasoning_options":[{"type":"effort","values":["none","high"]}]}}}}`))
 	for _, tc := range []struct{ url, model, want string }{
 		{"https://relay.example/v1", "test", "none"}, {"https://private.example/v1", "test", "low"}, {"https://private.example/v1", "maker/test", "low"},
+		{"https://private.example/v1", "devin/test", "low"},
 	} {
 		got := c.ReasoningEfforts(ProviderConfig{Provider: ProviderOpenAICompatible, BaseURL: tc.url}, tc.model)
 		if len(got) == 0 || got[0] != tc.want {
 			t.Fatalf("%s %s: %v", tc.url, tc.model, got)
+		}
+	}
+}
+
+func TestCatalogReasoningEffortsIgnoreManualOverride(t *testing.T) {
+	cfg := ProviderConfig{Provider: ProviderOpenAICompatible, BaseURL: "https://private.example/v1", Models: []ModelInfo{
+		{ID: "gpt-6.1-sol", ReasoningEfforts: []string{"high"}, ReasoningEffortsOverride: []string{"high"}},
+		{ID: "local-x", ReasoningEfforts: []string{"low", "high"}},
+		{ID: "local-y", ReasoningEfforts: []string{"high"}, ReasoningEffortsOverride: []string{"high"}},
+	}}
+	enriched := EnrichReasoningModels(cfg, cfg.Models)
+	for i, want := range []struct{ supported, catalog string }{
+		{`["high"]`, `["low","medium","high","xhigh","max"]`},
+		{`["low","high"]`, `["low","high"]`},
+		// 手动值被前端写进 reasoning_efforts，不能当目录。
+		{`["high"]`, `null`},
+	} {
+		if got := jsonOf(enriched[i].ReasoningEfforts); got != want.supported {
+			t.Errorf("%s supported=%s want %s", enriched[i].ID, got, want.supported)
+		}
+		if got := jsonOf(enriched[i].CatalogReasoningEfforts); got != want.catalog {
+			t.Errorf("%s catalog=%s want %s", enriched[i].ID, got, want.catalog)
 		}
 	}
 }

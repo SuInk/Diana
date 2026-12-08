@@ -47,19 +47,21 @@ func buildDefaultUserAgent() string {
 }
 
 type ModelInfo struct {
-	CanonicalModelID    string   `json:"canonical_model_id,omitempty"`
-	ReasoningEfforts    []string `json:"reasoning_efforts,omitempty"`
-	Disabled            bool     `json:"disabled,omitempty"`
-	ID                  string   `json:"id"`
-	Name                string   `json:"name,omitempty"`
-	Object              string   `json:"object,omitempty"`
-	OwnedBy             string   `json:"owned_by,omitempty"`
-	Created             int64    `json:"created,omitempty"`
-	InputModalities     []string `json:"input_modalities,omitempty"`
-	OutputModalities    []string `json:"output_modalities,omitempty"`
-	ContextWindowTokens int64    `json:"context_window_tokens,omitempty"`
-	MaxInputTokens      int64    `json:"max_input_tokens,omitempty"`
-	MaxOutputTokens     int64    `json:"max_output_tokens,omitempty"`
+	CanonicalModelID string   `json:"canonical_model_id,omitempty"`
+	ReasoningEfforts []string `json:"reasoning_efforts,omitempty"`
+	// 只读：不看手动设置时的目录档位，读配置时现算，见 CatalogReasoningEfforts。
+	CatalogReasoningEfforts []string `json:"catalog_reasoning_efforts,omitempty"`
+	Disabled                bool     `json:"disabled,omitempty"`
+	ID                      string   `json:"id"`
+	Name                    string   `json:"name,omitempty"`
+	Object                  string   `json:"object,omitempty"`
+	OwnedBy                 string   `json:"owned_by,omitempty"`
+	Created                 int64    `json:"created,omitempty"`
+	InputModalities         []string `json:"input_modalities,omitempty"`
+	OutputModalities        []string `json:"output_modalities,omitempty"`
+	ContextWindowTokens     int64    `json:"context_window_tokens,omitempty"`
+	MaxInputTokens          int64    `json:"max_input_tokens,omitempty"`
+	MaxOutputTokens         int64    `json:"max_output_tokens,omitempty"`
 	// 本地补充的模型和手动覆盖值独立于上游清单，重新同步时仍须保留。
 	Custom                bool               `json:"custom,omitempty"`
 	ContextWindowOverride int64              `json:"context_window_override,omitempty"`

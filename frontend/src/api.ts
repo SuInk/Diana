@@ -112,6 +112,8 @@ export interface ImageGenerateResponse {
 
 export interface LLMModelInfo {
   reasoning_efforts?: string[];
+  /** 只读：不看手动设置时 models.dev 或上游清单给的档位。 */
+  catalog_reasoning_efforts?: string[];
   disabled?: boolean;
   id: string;
   name?: string;

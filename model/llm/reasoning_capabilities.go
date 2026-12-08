@@ -59,8 +59,11 @@ func (c *ModelsDevCatalog) ReasoningEfforts(cfg ProviderConfig, model string) []
 			}
 		}
 	})
-	if efforts := c.canonicalReasoningIndex[model]; len(efforts) > 0 {
-		return slices.Clone(efforts)
+	// 网关常给模型加前缀（devin/gpt-6-sol），去掉前缀后同样先认官方发布方。
+	for _, key := range []string{model, bareModelName(model)} {
+		if efforts := c.canonicalReasoningIndex[key]; len(efforts) > 0 {
+			return slices.Clone(efforts)
+		}
 	}
 	if efforts, exists := c.reasoningIndex[model]; exists {
 		return slices.Clone(efforts)
@@ -73,6 +76,12 @@ func (cfg ProviderConfig) SupportedReasoningEfforts(model string) []string {
 	if info, ok := cfg.modelOverride(model); ok && len(info.ReasoningEffortsOverride) > 0 {
 		return slices.Clone(info.ReasoningEffortsOverride)
 	}
+	return cfg.CatalogReasoningEfforts(model)
+}
+
+// CatalogReasoningEfforts 是不看手动设置时的档位：models.dev 优先，再退到上游
+// 模型清单。「编辑模型」靠它显示目录档位，手动设过档位后也能看到原值。
+func (cfg ProviderConfig) CatalogReasoningEfforts(model string) []string {
 	// These are wire effort values, not Gemini budgets or Anthropic thinking modes.
 	if !cfg.Provider.IsOpenAICompatible() || isDeepSeekTarget(cfg, model) {
 		return nil
@@ -81,7 +90,8 @@ func (cfg ProviderConfig) SupportedReasoningEfforts(model string) []string {
 		return efforts
 	}
 	for _, info := range cfg.Models {
-		if info.ID == model {
+		// 手动设过档位时，前端会把 reasoning_efforts 也写成手动值，不能当目录用。
+		if info.ID == model && len(info.ReasoningEffortsOverride) == 0 {
 			return knownReasoningEfforts(info.ReasoningEfforts)
 		}
 	}
@@ -118,6 +128,7 @@ func EnrichReasoningModels(cfg ProviderConfig, models []ModelInfo) []ModelInfo {
 	out := slices.Clone(models)
 	for i := range out {
 		out[i].ReasoningEfforts = cfg.SupportedReasoningEfforts(out[i].ID)
+		out[i].CatalogReasoningEfforts = cfg.CatalogReasoningEfforts(out[i].ID)
 	}
 	return out
 }
