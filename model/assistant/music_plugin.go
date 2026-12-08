@@ -216,6 +216,15 @@ func NewMusicPlugin(client *http.Client) *MusicPlugin {
 	return plugin
 }
 
+// musicCoverTimeout 是 Seed-VC 转一首歌的上限。
+const musicCoverTimeout = 6 * time.Minute
+
+func (p *MusicPlugin) boundRuntime() *Runtime {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	return p.runtime
+}
+
 func (p *MusicPlugin) bindRuntime(runtime *Runtime) {
 	p.mu.Lock()
 	p.runtime = runtime
@@ -667,7 +676,7 @@ func (p *MusicPlugin) prepareSongVoiceWithCover(ctx context.Context, cfg musicCo
 				return "", false, fmt.Errorf("本地 Seed-VC 翻唱引擎尚未安装，请先在控制台「模型提供商 → 本地语音与唱歌引擎」一键安装并上传角色参考音频")
 			}
 		} else {
-			coverCtx, coverCancel := context.WithTimeout(ctx, 6*time.Minute)
+			coverCtx, coverCancel := context.WithTimeout(ctx, musicCoverTimeout)
 			coverPath, coverErr := engine.ConvertSongCover(coverCtx, path, "", pitchShift)
 			coverCancel()
 			if coverErr != nil {
@@ -809,12 +818,80 @@ type musicToolResult struct {
 	Source   string `json:"source"`
 	CQRecord string `json:"cq_record"`
 	Reply    string `json:"reply"`
+	TaskID   string `json:"task_id,omitempty"`
+	Note     string `json:"note,omitempty"`
+}
+
+// enqueueCover 把 AI 翻唱登记成后台任务：Seed-VC 转一首歌要几十秒到几分钟（上限 6 分钟），
+// 会话里同一时刻只跑一轮回复，同步等着的话这段时间群里谁叫机器人都得排队。这一轮回一句
+// 「在唱了」就收，唱好由运行时直接发语音。ok 为 false 表示这次翻唱不会真的发生（引擎没装、
+// 拿不到触发消息），调用方照常同步处理：没装引擎时同步那条路会报错或退回原曲。
+func (t *dianaMusicTool) enqueueCover(ctx context.Context, cfg musicConfig, found song, explicitCover bool, pitchShift int) (string, bool, error) {
+	runtime := t.plugin.boundRuntime()
+	usage := llmUsageFromContext(ctx)
+	engine := t.plugin.localVoiceEngine()
+	if runtime == nil || usage == nil || engine == nil || !engine.SeedVCInstalled() {
+		return "", false, nil
+	}
+	event := usage.event
+	platform := t.platform
+	task := PluginTask{
+		Kind:    "music_cover",
+		Name:    "AI 翻唱",
+		Request: found.Title(),
+		Key:     fmt.Sprintf("music-cover:%s:%s:%s:%d", sessionKey(event), found.Source, found.ID, pitchShift),
+		Timeout: musicCoverTimeout + time.Minute,
+		Run: func(taskCtx context.Context, _ PluginTaskServices) (PluginTaskResult, error) {
+			record, covered, err := t.plugin.prepareSongVoiceWithCover(taskCtx, cfg, found, true, explicitCover, pitchShift, platform)
+			if err != nil {
+				return PluginTaskResult{}, fmt.Errorf("《%s》%w", found.Title(), err)
+			}
+			return PluginTaskResult{Messages: musicVoiceMessages(cfg, found, record, covered)}, nil
+		},
+	}
+	result := musicToolResult{OK: true, Action: "song_cover_queued", Song: found.Title(), Source: found.Source,
+		Note: "翻唱已在后台开始，唱好后运行时会自动把语音发出来。这一轮只用一句话告诉对方在唱了，不要说已经唱好，也不要描述成品。"}
+	if duplicate, ok := runtime.duplicatePluginTask(event, task); ok {
+		result.TaskID = duplicate.ID
+		body, err := json.Marshal(result)
+		return string(body), true, err
+	}
+	reservation := runtime.reservePluginTasksForTurn(ctx, event, []PluginTask{task})
+	switch {
+	case len(reservation.reserved) > 0:
+		result.TaskID = reservation.reserved[0].id
+		if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
+			sink.deferTask(
+				func() { runtime.startPluginTaskReservation(reservation) },
+				func() { runtime.cancelPluginTaskReservation(reservation) },
+			)
+		} else {
+			runtime.startPluginTaskReservation(reservation)
+		}
+	case len(reservation.duplicates) > 0:
+		result.TaskID = reservation.duplicates[0].ID
+	default:
+		return "", true, fmt.Errorf("《%s》翻唱任务没能启动", found.Title())
+	}
+	body, err := json.Marshal(result)
+	return string(body), true, err
+}
+
+// musicVoiceMessages 是后台翻唱做好后发出的消息：和同步点歌一样先一条歌名、再一条语音。
+func musicVoiceMessages(cfg musicConfig, item song, record string, covered bool) []OutgoingMessage {
+	var messages []OutgoingMessage
+	for _, part := range strings.Split(musicVoiceReplyWithCover(cfg, item, record, covered), notificationSplitMarker) {
+		if part = strings.TrimSpace(part); part != "" {
+			messages = append(messages, OutgoingMessage{Text: part})
+		}
+	}
+	return messages
 }
 
 func (t *dianaMusicTool) Name() string { return musicToolName }
 
 func (t *dianaMusicTool) Description() string {
-	return `按歌名或歌手点播歌曲，或用机器人自己的音色 AI 翻唱歌曲：QQ 发语音，Telegram 发音频，其他平台发链接。当用户说「唱一首…」「用你的声音唱…」时将 sing_cover 设为 true；普通「放首…」设为 false。聊音乐、问歌词不用。工具会完成本次回复，不再重复发文字；没有可用音频时如实说明，不说播放成功。`
+	return `按歌名或歌手点播歌曲，或用机器人自己的音色 AI 翻唱歌曲：QQ 发语音，Telegram 发音频，其他平台发链接。当用户说「唱一首…」「用你的声音唱…」时将 sing_cover 设为 true；普通「放首…」设为 false。聊音乐、问歌词不用。点歌会完成本次回复，不再重复发文字；AI 翻唱在后台做，返回 song_cover_queued 时只回一句在唱了，唱好会自动发出。没有可用音频时如实说明，不说播放成功。`
 }
 
 func (t *dianaMusicTool) InputSchema() map[string]any {
@@ -888,6 +965,11 @@ func (t *dianaMusicTool) Run(ctx context.Context, input map[string]any) (string,
 		return "", fmt.Errorf("《%s》%s", found.Title(), reason)
 	}
 	wantCover := cfg.CoverMode == musicCoverAlways || (cfg.CoverMode == musicCoverOnDemand && singCover)
+	if wantCover {
+		if queued, ok, err := t.enqueueCover(ctx, cfg, found, singCover && cfg.CoverMode != musicCoverOff, pitchShift); ok || err != nil {
+			return queued, err
+		}
+	}
 	record, covered, err := t.plugin.prepareSongVoiceWithCover(ctx, cfg, found, wantCover, singCover && cfg.CoverMode != musicCoverOff, pitchShift, t.platform)
 	if err != nil {
 		return "", fmt.Errorf("《%s》%w", found.Title(), err)

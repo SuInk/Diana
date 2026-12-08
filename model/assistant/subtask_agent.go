@@ -89,10 +89,16 @@ func (r *Runtime) runSubtaskAgent(ctx context.Context, event MessageEvent, finis
 	if finish {
 		system = subtaskAgentFinishPrompt
 	}
+	return r.runBackgroundSubtaskStep(ctx, event, system, !finish, request)
+}
+
+// runBackgroundSubtaskStep 在后台跑一步带全套工具的 agent：子 agent 本身（raw 为真，交回
+// 文档正文），或者后台活做完以后写给会话的收尾回复。
+func (r *Runtime) runBackgroundSubtaskStep(ctx context.Context, event MessageEvent, system string, raw bool, request string) (string, error) {
 	return r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
 		cfg := r.effectiveConfigForEvent(event)
 		ctx = context.WithValue(ctx, subtaskAgentRunKey{}, true)
-		ctx = context.WithValue(ctx, subtaskAgentRawResultKey{}, !finish)
+		ctx = context.WithValue(ctx, subtaskAgentRawResultKey{}, raw)
 		ctx = withLLMUsageContext(ctx, event)
 		ctx = withPromptCacheScope(ctx, "subtask-agent:"+uuid.NewString())
 		relationship := r.relationshipPolicy(ctx, event)
