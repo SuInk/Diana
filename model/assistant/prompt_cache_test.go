@@ -185,10 +185,7 @@ func TestAgentImageHistoryLineCarriesCachedDescriptions(t *testing.T) {
 	}
 
 	described := agentImageHistoryPromptTextWithDescriptions(event, 1120, []string{"图片1摘要=报纸与干花拼贴的二次元人物"})
-	if !strings.Contains(described, "图片×1") {
-		t.Fatalf("described line lost the image count: %q", described)
-	}
-	if !strings.Contains(described, "图片1摘要=报纸与干花拼贴的二次元人物") {
+	if !strings.Contains(described, "<image message_id=image-message-1>报纸与干花拼贴的二次元人物</image>") {
 		t.Fatalf("described line = %q", described)
 	}
 }

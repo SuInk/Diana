@@ -363,7 +363,7 @@ func TestImageTextModeLabelsStickers(t *testing.T) {
 
 // 自己发过的表情包在历史里只带简介的第一句画面，不带后面的潜台词和适合什么时候发：
 // 带全了模型下一轮会回头解释自己刚发的图，什么都不带它又不知道自己发的是哪张。
-// 别人发的表情包照常带简介。
+// 别人发的表情包照常带简介，写成 <sticker>…</sticker>。
 func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	sticker := func(description string) MessageSegment {
@@ -373,7 +373,7 @@ func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 	own.Quoted = &QuotedMessage{MessageID: "40000", Segments: []MessageSegment{sticker("猫猫歪头，表示没听懂")}}
 
 	lines := runtime.historyPromptImageDescriptions(context.Background(), own)
-	if len(lines) != 2 || lines[0] != "表情包1=你自己发的表情包（画面：猫猫钻进被窝探头），发出去就算说完了" || lines[1] != "表情包2摘要=猫猫歪头，表示没听懂" {
+	if len(lines) != 2 || lines[0] != "表情包1=你自己发的表情包（画面：猫猫钻进被窝探头），发出去就算说完了" || lines[1] != "<sticker>猫猫歪头，表示没听懂</sticker>" {
 		t.Fatalf("own sticker lines = %#v", lines)
 	}
 	// 历史检索、媒体索引这些不是拼进对话的地方，自己的表情包照样留着简介。
@@ -382,7 +382,7 @@ func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 	}
 	inbound := own
 	inbound.Outbound = false
-	if lines := runtime.historyPromptImageDescriptions(context.Background(), inbound); len(lines) != 2 || lines[0] != "表情包1摘要=猫猫钻进被窝探头。适合晚安时发" {
+	if lines := runtime.historyPromptImageDescriptions(context.Background(), inbound); len(lines) != 2 || lines[0] != "<sticker>猫猫钻进被窝探头。适合晚安时发</sticker>" {
 		t.Fatalf("someone else's sticker keeps its description: %#v", lines)
 	}
 }

@@ -543,7 +543,7 @@ func (r *Runtime) awaitPromptHistoryImages(ctx context.Context, event MessageEve
 // historyEntryImagePending 报告这条渲染好的历史里还有图没描述。
 func historyEntryImagePending(entry GroupPromptHistoryEntry) bool {
 	for _, message := range entry.Messages {
-		if strings.Contains(message.Content, "摘要="+historyImageDescriptionPending) {
+		if strings.Contains(message.Content, "摘要="+historyImageDescriptionPending) || strings.Contains(message.Content, ">"+historyImageDescriptionPending+"</image>") || historyStickerPendingPattern.MatchString(message.Content) {
 			return true
 		}
 	}

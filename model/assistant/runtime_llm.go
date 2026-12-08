@@ -1217,11 +1217,25 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 		}
 		text += quoted
 	}
+	line := historyLinePrefix(event) + promptSenderIdentity(event) + historySenderTag(event, configs...)
 	messageID := strings.TrimSpace(event.MessageID)
 	if messageID == "" {
 		messageID = "不可用"
 	}
-	line := historyLinePrefix(event) + promptSenderIdentity(event) + historySenderTag(event, configs...)
+	// 只有图片和表情包时照 chatluna-character（src/utils/messages.ts）写成标签：
+	// <image message_id=…>描述</image>、别人的表情包 <sticker message_id=…>描述</sticker>，
+	// 让模型一眼分清哪张是要看的图、哪张只是语气。
+	if videoCount+videoFrameCount+audioCount+fileCount == 0 && len(descriptions) > 0 {
+		lines := make([]string, 0, len(descriptions))
+		for _, description := range descriptions {
+			lines = append(lines, historyImageTag(messageID, description))
+		}
+		body := strings.Join(lines, "\n")
+		if text != "" {
+			body = text + "\n" + body
+		}
+		return line + ": " + body
+	}
 	if text != "" {
 		line += ": " + text
 	}
@@ -1753,4 +1767,21 @@ func (r *Runtime) renderLLMProfiles() string {
 		lines = append(lines, fmt.Sprintf("- %s [%s] (%s / %s)", profile.Name, llm.NormalizeProfileGroup(profile.Group), profile.Config.Provider, profile.Config.Model))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// historyImageTag 把 historyImageSegmentDescriptions 的一行补上 message_id：「图片N摘要=…」
+// 改写成 <image message_id=…>描述</image>，<sticker…> 补上 message_id；其他行原样保留。
+func historyImageTag(messageID, line string) string {
+	if rest, ok := strings.CutPrefix(line, "<sticker"); ok {
+		return "<sticker message_id=" + messageID + rest
+	}
+	rest, ok := strings.CutPrefix(line, "图片")
+	if !ok {
+		return line
+	}
+	_, description, ok := strings.Cut(rest, "摘要=")
+	if !ok {
+		return line
+	}
+	return "<image message_id=" + messageID + ">" + description + "</image>"
 }

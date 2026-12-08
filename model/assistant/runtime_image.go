@@ -10,6 +10,7 @@ import (
 	"log"
 	"net/url"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -893,6 +894,7 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 		videoFrame := strings.EqualFold(strings.TrimSpace(segment.Data["source_type"]), "video_frame")
 		label := "图片"
 		index := 0
+		sticker := false
 		if videoFrame {
 			videoFrameIndex++
 			label = "视频关键帧"
@@ -900,12 +902,13 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 		} else {
 			imageIndex++
 			index = imageIndex
-			if _, sticker := StickerSegmentLabel(segment); sticker {
+			if _, ok := StickerSegmentLabel(segment); ok {
 				label = "表情包"
 				if position < ownSegments {
 					lines = append(lines, ownStickerHistoryLine(index, ownStickerPicture(ctx, store, segment)))
 					continue
 				}
+				sticker = true
 			}
 		}
 		description := strings.TrimSpace(segment.Data[recallImageDescriptionKey])
@@ -918,6 +921,10 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 				}
 			}
 		}
+		if sticker {
+			lines = append(lines, historyStickerLine(description))
+			continue
+		}
 		if description == "" {
 			lines = append(lines, fmt.Sprintf("%s%d摘要=%s", label, index, historyImageDescriptionPending))
 			continue
@@ -926,6 +933,22 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 	}
 	lines = append(lines, historicalNonImageMediaDescriptions(segments)...)
 	return lines
+}
+
+// historyStickerPending 是别人发的表情包还没有描述时的写法；补上 message_id 后是
+// <sticker message_id=…/>，historyStickerPendingPattern 两种都认。
+const historyStickerPending = "<sticker/>"
+
+var historyStickerPendingPattern = regexp.MustCompile(`<sticker(?: message_id=[^>]*)?/>`)
+
+// historyStickerLine 是别人发的表情包在聊天记录里的写法：照 chatluna-character
+// （src/utils/messages.ts 把表情包写成 <sticker>…</sticker>）标明这是一张表情包、
+// 不是要点评的图，里面放画面描述；message_id 由 historyImageTag 补上。
+func historyStickerLine(description string) string {
+	if description = compactRecallImageDescription(strings.TrimSpace(description)); description == "" {
+		return historyStickerPending
+	}
+	return "<sticker>" + description + "</sticker>"
 }
 
 // ownStickerPictureMaxRunes 是自己发的表情包在历史里带的画面描述上限。
