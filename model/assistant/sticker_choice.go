@@ -59,7 +59,7 @@ func stickerChoiceFeedback(query string, lines []string) string {
 		"别说它就是谁发过的那张；正文也别描述或预告这张图。", query, strings.Join(lines, "\n"))
 }
 
-// stickerChoiceLines 按关键词搜出可以给模型挑的候选，每张一行「- st_xxx: 标签 — 画面」。
+// stickerChoiceLines 按关键词搜出可以给模型挑的候选，每张一行「- s_xxxxx: 标签 — 画面」。
 // 只给已按当前方式标注过的：没标注的（多是只看过第一帧的旧动图）画面可能不对，后台补标注。
 // 本会话最近自己发过的不给，按短 ID 发时也会被拦下。
 func (r *Runtime) stickerChoiceLines(ctx context.Context, event MessageEvent, query string) []string {

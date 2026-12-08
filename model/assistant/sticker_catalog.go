@@ -14,8 +14,8 @@ import (
 )
 
 const (
-	stickerShortIDPrefix       = "st_"
-	stickerShortIDHexLen       = 8
+	stickerShortIDPrefix       = "s_"
+	stickerShortIDLen          = 5
 	stickerCatalogMaxEntries   = 24
 	stickerCatalogGistMaxRunes = 56
 	stickerCatalogTTL          = 6 * time.Hour
@@ -25,35 +25,43 @@ const (
 )
 
 type stickerCatalogCacheEntry struct {
-	text      string
+	text string
+	// hashes 是目录里列出的贴纸，短 ID 撞名时优先认它们，见 prepareByShortID。
+	hashes    map[string]bool
 	expiresAt time.Time
 }
 
+// stickerShortID 是给模型看的贴纸 ID：s_ 加图片 SHA-256 压成的 5 位 base36，和隐私代理的
+// u_/m_/g_ 别名同一种长短（shortBase36Hash）。贴纸哈希本身不涉隐私，不加盐，同一张图在
+// 哪个会话都是同一个 ID，目录换会话也不影响前缀缓存。
+//
+// 6046 万的空间对几千张的图库会偶尔撞名，命中时按「这一轮给模型看过的」消歧。
 func stickerShortID(hash string) string {
 	hash = strings.ToLower(strings.TrimSpace(hash))
-	if len(hash) < stickerShortIDHexLen {
+	if !validSHA256(hash) {
 		return ""
 	}
-	return stickerShortIDPrefix + hash[:stickerShortIDHexLen]
+	var sum [32]byte
+	if _, err := hex.Decode(sum[:], []byte(hash)); err != nil {
+		return ""
+	}
+	return stickerShortIDPrefix + shortBase36Hash(sum)
 }
 
-// parseStickerShortID 识别模型在 send.sticker 里直接填写的贴纸短 ID（如 st_a22a6d3c）。
+// parseStickerShortID 识别模型直接填写的贴纸短 ID（如 s_k3f9a），返回规范化后的 ID。
 func parseStickerShortID(query string) (string, bool) {
 	q := strings.ToLower(strings.TrimSpace(query))
-	if !strings.HasPrefix(q, stickerShortIDPrefix) {
+	body, ok := strings.CutPrefix(q, stickerShortIDPrefix)
+	if !ok || len(body) != stickerShortIDLen {
 		return "", false
 	}
-	hexPart := strings.TrimPrefix(q, stickerShortIDPrefix)
-	if len(hexPart) < stickerShortIDHexLen || len(hexPart) > 64 {
-		return "", false
-	}
-	for i := 0; i < len(hexPart); i++ {
-		c := hexPart[i]
-		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f')) {
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'z')) {
 			return "", false
 		}
 	}
-	return hexPart, true
+	return q, true
 }
 
 func stickerBriefLine(hash string, tags []string, desc, summary string) string {
@@ -89,7 +97,7 @@ func stickerBriefLine(hash string, tags []string, desc, summary string) string {
 
 // stickerCatalogPrompt 是完整 Agent 路径的贴纸目录：短 ID 填进 send.sticker。
 func (r *Runtime) stickerCatalogPrompt(event MessageEvent, cfg BotConfig) string {
-	return stickerCatalogSection("以下短 ID 可在完全贴合本轮语气与立场时填进 send.sticker（或中途调 sticker(operation=\"send\", sticker_id=\"st_...\") 直发）；目录无贴切项时改填 2～6 个短关键词搜全库，勿硬凑目录 ID（禁止编造目录外 ID；自己最近刚发过的同一张不再连发）：", r.stickerCatalogEntries(event, cfg))
+	return stickerCatalogSection("以下短 ID 可在完全贴合本轮语气与立场时填进 send.sticker（或中途调 sticker(operation=\"send\", sticker_id=\"s_...\") 直发）；目录无贴切项时改填 2～6 个短关键词搜全库，勿硬凑目录 ID（禁止编造目录外 ID；自己最近刚发过的同一张不再连发）：", r.stickerCatalogEntries(event, cfg))
 }
 
 // chatGatewayStickerCatalogPrompt 是极简主聊天的贴纸目录：短 ID 写进正文的 <sticker> 标签。
@@ -99,7 +107,7 @@ func (r *Runtime) chatGatewayStickerCatalogPrompt(event MessageEvent, cfg BotCon
 		return ""
 	}
 	// 主聊天的尾部各段用 XML 标签分隔。
-	return "<sticker_catalog>\n想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>st_a22a6d3c</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，发之前会把搜到的候选和画面给你挑；不要编造目录外的短 ID：\n" + entries + "\n</sticker_catalog>"
+	return "<sticker_catalog>\n想配表情包时，挑下面贴合这句语气的一张，在回复里写 <sticker>短ID</sticker>（如 <sticker>s_k3f9a</sticker>）；目录里没有贴切的就写 2～6 个关键词搜全库，发之前会把搜到的候选和画面给你挑；不要编造目录外的短 ID：\n" + entries + "\n</sticker_catalog>"
 }
 
 // stickerCatalogSection 给完整 Agent 路径的目录条目套上标题和用法说明；标题固定为【可用贴纸目录】，续接按它去重。
@@ -112,7 +120,7 @@ func stickerCatalogSection(usage, entries string) string {
 
 // stickerCatalogEntries 按会话冻结一份精简的可用贴纸目录条目（放进尾部，续接按段标题去重，
 // 6 小时不变以保前缀缓存且刷新时不触发 head_changed）。主模型直接看得到情绪与短 ID，
-// 填 st_xxxxxxxx 即可零延迟精准发图。
+// 填 s_xxxxx 即可零延迟精准发图。
 func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) string {
 	if r == nil {
 		return ""
@@ -237,7 +245,7 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 	if r.stickerCatalogCache == nil {
 		r.stickerCatalogCache = map[string]stickerCatalogCacheEntry{}
 	}
-	r.stickerCatalogCache[session] = stickerCatalogCacheEntry{text: text, expiresAt: now.Add(stickerCatalogTTL)}
+	r.stickerCatalogCache[session] = stickerCatalogCacheEntry{text: text, hashes: seenHash, expiresAt: now.Add(stickerCatalogTTL)}
 	r.stickerCatalogMu.Unlock()
 	return text
 }
@@ -313,26 +321,66 @@ func (r *Runtime) recentBotStickerHashes(event MessageEvent, botID string, n int
 	return out
 }
 
-// prepareByShortID 按模型直接指定的短 ID（st_xxxxxxxx）零延迟命中资产库贴纸，跳过模型选图。
-func (t *dianaStickerTool) prepareByShortID(ctx context.Context, hexPrefix string) (*stickerCandidate, error) {
-	if ctx.Err() != nil || hexPrefix == "" || t.sendLimitReason(time.Now()) != "" {
+// prepareByShortID 按模型直接指定的短 ID（s_xxxxx）零延迟命中资产库贴纸，跳过模型选图。
+// 短 ID 只有 5 位，几千张的图库里偶有两张同名：这时取这一轮真给模型看过的那张
+// （目录、近期群友贴纸、search 候选），都没看过才按候选顺序取第一张。
+func (t *dianaStickerTool) prepareByShortID(ctx context.Context, shortID string) (*stickerCandidate, error) {
+	if ctx.Err() != nil || shortID == "" || t.sendLimitReason(time.Now()) != "" {
 		return nil, ctx.Err()
 	}
-	botID := firstNonEmpty(strings.TrimSpace(t.runtime.effectiveConfigForEvent(t.event).BotAccount), strings.TrimSpace(t.event.SelfID))
-	recent := t.runtime.recentBotStickerHashes(t.event, botID, stickerRecentNoRepeat)
 	candidates, err := t.candidates(ctx, "")
 	if err != nil {
 		return nil, err
 	}
-	for i := range candidates {
-		cand := candidates[i]
-		if !strings.HasPrefix(strings.ToLower(cand.Hash), hexPrefix) {
-			continue
+	var matches []stickerCandidate
+	for _, cand := range candidates {
+		if stickerShortID(cand.Hash) == shortID {
+			matches = append(matches, cand)
 		}
-		if recent[strings.ToLower(cand.Hash)] {
-			return nil, nil
-		}
-		return &cand, nil
 	}
-	return nil, nil
+	if len(matches) == 0 {
+		return nil, nil
+	}
+	picked := matches[0]
+	if len(matches) > 1 {
+		shown := t.shownStickerHashes()
+		for _, cand := range matches {
+			if shown[strings.ToLower(cand.Hash)] {
+				picked = cand
+				break
+			}
+		}
+	}
+	botID := firstNonEmpty(strings.TrimSpace(t.runtime.effectiveConfigForEvent(t.event).BotAccount), strings.TrimSpace(t.event.SelfID))
+	if t.runtime.recentBotStickerHashes(t.event, botID, stickerRecentNoRepeat)[strings.ToLower(picked.Hash)] {
+		return nil, nil
+	}
+	return &picked, nil
+}
+
+// shownStickerHashes 是这一轮给模型看过短 ID 的贴纸：会话目录、近期群友贴纸和 search 候选。
+func (t *dianaStickerTool) shownStickerHashes() map[string]bool {
+	shown := map[string]bool{}
+	session := sessionKey(t.event)
+	t.runtime.stickerCatalogMu.Lock()
+	for hash := range t.runtime.stickerCatalogCache[session].hashes {
+		shown[hash] = true
+	}
+	t.runtime.stickerCatalogMu.Unlock()
+	history := t.runtime.contextHistory(t.event)
+	for _, item := range history[max(0, len(history)-stickerPeerWindowMsgs):] {
+		for _, seg := range item.Segments {
+			if hash := strings.ToLower(strings.TrimSpace(seg.Data[imageContentSHA256Key])); validSHA256(hash) {
+				shown[hash] = true
+			}
+		}
+	}
+	t.searchMu.Lock()
+	for _, cand := range t.searched {
+		if cand.Hash != "" {
+			shown[strings.ToLower(cand.Hash)] = true
+		}
+	}
+	t.searchMu.Unlock()
+	return shown
 }

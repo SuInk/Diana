@@ -83,7 +83,7 @@ func stickerFinalizeField() agent.FinalizeField {
 		// 只回一张表情包时 text 留空：静默收尾时运行时照样把它发出去，见 replyTo。
 		Delivers: true,
 		// 「配不配由你判断」「挑不到就不发」是回放里触发率和误发的平衡点，别删。
-		Description: "像群友一样自然配表情包：目录有贴切图填短 ID（如 st_a22a6d3c），否则填 2～6 个空格分隔关键词；纯甩图可不填 messages；挑不到就不发，配不配由你按聊天判断，发完不解释。",
+		Description: "像群友一样自然配表情包：目录有贴切图填短 ID（如 s_k3f9a），否则填 2～6 个空格分隔关键词；纯甩图可不填 messages；挑不到就不发，配不配由你按聊天判断，发完不解释。",
 	}
 }
 
