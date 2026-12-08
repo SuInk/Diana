@@ -53,8 +53,6 @@ const searchSubtaskSystemPrompt = `你是只读事实核验子代理，只完成
 
 const searchSubtaskFinalizationPrompt = `现在禁止再调用任何工具；请仅根据已有工具结果调用 send 提交压缩核验简报。全文严格不超过 1000 字：用紧凑短要点直接列出已核实结论、关键数字与日期、已读来源 URL 及性质，未确认事项合并成一句简短列出；不要输出 tool 动作，不要写多级分节长文、背景铺垫或逐条展开缺口说明，不要使用称呼、人设或表情。`
 
-// scope 只用于兼容旧单任务接口。新批量接口使用 mode。
-
 type subtaskRequest struct {
 	ID, Mode, Objective, Material, SourcePolicy, Group string
 	Queries                                            []string
