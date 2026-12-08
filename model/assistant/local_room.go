@@ -599,17 +599,12 @@ func (r *Runtime) replyInLocalRoom(ctx context.Context, room LocalRoom, member s
 		r.finishSenderTurn(event)
 		return
 	}
-	select {
-	case r.sem <- struct{}{}:
-		r.incActive(1)
-	case <-ctx.Done():
+	ctx, release, err := r.acquireReplyTurn(ctx, prepared)
+	if err != nil {
 		r.finishSenderTurn(event)
 		return
 	}
-	defer func() {
-		<-r.sem
-		r.incActive(-1)
-	}()
+	defer release()
 	if _, err := r.replyAndRecord(ctx, prepared, routedText, outcome); err != nil && ctx.Err() == nil {
 		log.Printf("diana local room %s member %s reply failed: %v", room.ID, member, err)
 	}

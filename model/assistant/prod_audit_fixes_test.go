@@ -15,30 +15,6 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// 组 1：并发轮次重复正文去重与中途发言后静默收尾状态验证。
-func TestSiblingDuplicateSendDedupe(t *testing.T) {
-	var tracker sessionSendLog
-	now := time.Now()
-	turnStart := now.Add(-2 * time.Second)
-	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "7001", UserID: "1001"}
-	tracker.note(event, "turn-before", OutgoingMessage{Text: "本轮启动前已经结束的回复不应被当成并发兄弟"}, now.Add(-5*time.Second))
-	tracker.note(event, "turn-a", OutgoingMessage{Text: "已经帮你撤回上一条消息啦"}, now)
-
-	ctxB := withReplyTurnStart(withOutboundTurn(context.Background(), "turn-b"), turnStart)
-	ctxA := withReplyTurnStart(withOutboundTurn(context.Background(), "turn-a"), turnStart)
-
-	if tracker.repeatsRecentSibling(ctxB, event, "本轮启动前已经结束的回复不应被当成并发兄弟", now.Add(5*time.Second)) {
-		t.Fatal("prior finished turn before turnStart must not be treated as concurrent sibling")
-	}
-	if !tracker.repeatsRecentSibling(ctxB, event, "已经帮你撤回上一条消息啦", now.Add(5*time.Second)) {
-		t.Fatal("expected sibling turn duplicate text to be detected")
-	}
-	if tracker.repeatsRecentSibling(ctxA, event, "已经帮你撤回上一条消息啦", now.Add(5*time.Second)) {
-		t.Fatal("same turn should not block itself as sibling")
-	}
-
-}
-
 // 组 1：群聊多 Bot Profile 下 #diana 状态命令冷却与链接解析去重共享。
 func TestGroupSharedDedupeAcrossMultipleProfiles(t *testing.T) {
 	evA := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, ProfileID: "bot-1", SelfID: "10001", GroupID: "8888", UserID: "2001"}

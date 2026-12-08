@@ -676,17 +676,22 @@ func TestResolverFollowUpLeavesNewQuestionToDialogue(t *testing.T) {
 	if !handled || outcome == "merged_into_reply" {
 		t.Fatalf("new question handled=%v outcome=%q", handled, outcome)
 	}
-	if _, err := r.replyAndRecord(context.Background(), prepared, text, "replied"); err != nil {
-		t.Fatal(err)
-	}
+	// 会话里同一时刻只跑一轮：新问题排在链接解析那一轮后面，它结束后再答。
+	followDone := make(chan error, 1)
+	go func() {
+		_, err := r.replyAndRecord(context.Background(), prepared, text, "replied")
+		followDone <- err
+	}()
 	close(p.release)
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
+	for _, ch := range []chan error{done, followDone} {
+		select {
+		case err := <-ch:
+			if err != nil {
+				t.Fatal(err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("reply did not finish")
 		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("resolver did not finish")
 	}
 	sent := channel.sentSnapshot()
 	if len(sent) != 2 || !strings.Contains(sent[0].Text, "链接已解析") || !strings.Contains(sent[1].Text, "与TV的区别") {

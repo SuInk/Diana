@@ -218,7 +218,9 @@ func TestDirectReplyRepeatDoesNotMaskCorrection(t *testing.T) {
 	}
 }
 
-func TestDirectReplySeparateTopicKeepsOriginalAnswer(t *testing.T) {
+// 同一个人在这一轮跑的时候问了另一件事：会话里只跑一轮，它接进这一轮的下一步，
+// 同一条回复里一起答，不另起一轮。
+func TestDirectReplySeparateTopicSteersIntoRunningTurn(t *testing.T) {
 	base := &directReplyMergeProvider{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{})}
 	p := &topicTestProvider{base: base, result: `{"relation":"separate","confidence":0.99}`}
 	r := topicTestRuntime(p)
@@ -248,8 +250,8 @@ func TestDirectReplySeparateTopicKeepsOriginalAnswer(t *testing.T) {
 	r.noteDirectedInbound(follow)
 	_, _, handled, outcome := r.prepareMessageEvent(context.Background(), follow)
 	close(base.releaseFirst)
-	if !handled || outcome == "merged_into_reply" {
-		t.Errorf("independent question consumed: handled=%v outcome=%s", handled, outcome)
+	if handled || outcome != "merged_into_reply" {
+		t.Errorf("separate question should be steered into the running turn: handled=%v outcome=%s", handled, outcome)
 	}
 	select {
 	case err := <-done:
@@ -259,14 +261,8 @@ func TestDirectReplySeparateTopicKeepsOriginalAnswer(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("original reply did not finish")
 	}
-	if sent := r.channel.(*recordingChannel).sentSnapshot(); len(sent) != 1 || sent[0].Text != "只回答第一条" {
-		t.Fatalf("original answer lost: %#v", sent)
-	}
-	if _, err := r.replyAndRecord(withOutboundTurn(context.Background(), "follow-turn"), follow, follow.RawMessage, "replied"); err != nil {
-		t.Fatal(err)
-	}
-	if sent := r.channel.(*recordingChannel).sentSnapshot(); len(sent) != 2 {
-		t.Fatalf("independent question did not get its own answer: %#v", sent)
+	if sent := r.channel.(*recordingChannel).sentSnapshot(); len(sent) != 1 || sent[0].Text != "两条一起回答" {
+		t.Fatalf("both questions should be answered in one reply: %#v", sent)
 	}
 }
 

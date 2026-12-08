@@ -327,18 +327,13 @@ func (r *Runtime) replyAsOwner(ctx context.Context, event MessageEvent, text str
 		r.finishSenderTurn(event)
 		return nil
 	}
-	select {
-	case r.sem <- struct{}{}:
-		r.incActive(1)
-	case <-ctx.Done():
+	ctx, release, err := r.acquireReplyTurn(ctx, prepared)
+	if err != nil {
 		r.finishSenderTurn(event)
-		return ctx.Err()
+		return err
 	}
-	defer func() {
-		<-r.sem
-		r.incActive(-1)
-	}()
-	_, err := r.replyAndRecord(ctx, prepared, routedText, outcome)
+	defer release()
+	_, err = r.replyAndRecord(ctx, prepared, routedText, outcome)
 	if ctx.Err() != nil {
 		return ctx.Err()
 	}

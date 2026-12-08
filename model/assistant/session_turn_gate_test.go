@@ -1,0 +1,190 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package assistant
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+func gateTestEvent(messageID, userID string) MessageEvent {
+	return MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: userID, MessageID: messageID, ProfileID: "p1"}
+}
+
+// 同一会话的轮次一个接一个跑，按到达先后；排过队的那一轮带着标记，回复前重新取历史。
+func TestSessionTurnGateRunsOneTurnAtATimeInOrder(t *testing.T) {
+	r := &Runtime{}
+	first := gateTestEvent("1", "a")
+	ctx, releaseFirst, err := r.acquireSessionTurn(context.Background(), first)
+	if err != nil || sessionTurnWaited(ctx) {
+		t.Fatalf("first acquire: err=%v waited=%v", err, sessionTurnWaited(ctx))
+	}
+	// 持有闸门的 ctx 再进来直接放行（接话评分那一批在同一把闸门里一个个回）。
+	if _, release, err := r.acquireSessionTurn(ctx, gateTestEvent("1b", "b")); err != nil {
+		t.Fatal(err)
+	} else {
+		release()
+	}
+	order := make(chan string, 2)
+	start := func(id string) {
+		go func() {
+			ctx, release, err := r.acquireSessionTurn(context.Background(), gateTestEvent(id, "b"))
+			if err != nil {
+				order <- "err"
+				return
+			}
+			if !sessionTurnWaited(ctx) {
+				order <- id + ":not-waited"
+			} else {
+				order <- id
+			}
+			release()
+		}()
+	}
+	start("2")
+	waitForCondition(t, time.Second, func() bool {
+		r.turnGateMu.Lock()
+		defer r.turnGateMu.Unlock()
+		return len(r.turnGates[sessionTurnKey(first)].waiters) == 1
+	})
+	start("3")
+	waitForCondition(t, time.Second, func() bool {
+		r.turnGateMu.Lock()
+		defer r.turnGateMu.Unlock()
+		return len(r.turnGates[sessionTurnKey(first)].waiters) == 2
+	})
+	// 别的会话不受影响。
+	if _, release, err := r.acquireSessionTurn(context.Background(), MessageEvent{Kind: EventKindGroup, GroupID: "other", MessageID: "9", ProfileID: "p1"}); err != nil {
+		t.Fatal(err)
+	} else {
+		release()
+	}
+	select {
+	case got := <-order:
+		t.Fatalf("turn %s ran while the first was still running", got)
+	case <-time.After(50 * time.Millisecond):
+	}
+	releaseFirst()
+	if got := <-order; got != "2" {
+		t.Fatalf("second turn = %q", got)
+	}
+	if got := <-order; got != "3" {
+		t.Fatalf("third turn = %q", got)
+	}
+	if _, idle := r.sessionTurnIdleEpoch(sessionTurnKey(first)); !idle {
+		t.Fatal("gate should be idle after every turn released")
+	}
+}
+
+// 排队时取消的不占位置，也不把回复权弄丢。
+func TestSessionTurnGateCancelledWaiterLeavesQueue(t *testing.T) {
+	r := &Runtime{}
+	event := gateTestEvent("1", "a")
+	_, release, _ := r.acquireSessionTurn(context.Background(), event)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() {
+		_, _, err := r.acquireSessionTurn(ctx, gateTestEvent("2", "b"))
+		done <- err
+	}()
+	waitForCondition(t, time.Second, func() bool {
+		r.turnGateMu.Lock()
+		defer r.turnGateMu.Unlock()
+		return len(r.turnGates[sessionTurnKey(event)].waiters) == 1
+	})
+	cancel()
+	if err := <-done; err == nil {
+		t.Fatal("cancelled waiter should return an error")
+	}
+	release()
+	if _, idle := r.sessionTurnIdleEpoch(sessionTurnKey(event)); !idle {
+		t.Fatal("gate stuck after cancelled waiter")
+	}
+}
+
+// 接话评分记下评分前的 epoch：中间有别的轮跑过就拿不到回复权，结论作废。
+func TestSessionTurnGateEpochInvalidatesStaleJudgement(t *testing.T) {
+	r := &Runtime{}
+	event := gateTestEvent("1", "a")
+	key := sessionTurnKey(event)
+	epoch, idle := r.sessionTurnIdleEpoch(key)
+	if !idle {
+		t.Fatal("new gate should be idle")
+	}
+	_, release, _ := r.acquireSessionTurn(context.Background(), event)
+	release()
+	if _, _, ok := r.tryAcquireSessionTurnAt(context.Background(), key, epoch); ok {
+		t.Fatal("judgement from before another turn ran must not take the turn")
+	}
+	epoch, _ = r.sessionTurnIdleEpoch(key)
+	ctx, release, ok := r.tryAcquireSessionTurnAt(context.Background(), key, epoch)
+	if !ok || !sessionTurnHeld(ctx, key) {
+		t.Fatal("fresh judgement should take the turn")
+	}
+	release()
+}
+
+// 有轮在跑时，直接找机器人的消息接进它；带图的、前面已经有人排着的不接。
+func TestSteerIntoRunningTurn(t *testing.T) {
+	r := &Runtime{}
+	root := gateTestEvent("1", "a")
+	if r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+		t.Fatal("nothing is running, nothing to steer into")
+	}
+	ctx, release, _ := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), root)
+	defer release()
+	if r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+		t.Fatal("the running turn has not opened its agent yet")
+	}
+	steer, closeSteer := r.openSessionSteer(ctx, root)
+	if steer == nil {
+		t.Fatal("turn holding the gate should open a steer")
+	}
+	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+		t.Fatal("another sender's mention should be steered in")
+	}
+	image := gateTestEvent("3", "c")
+	image.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"file": "x.png"}}}
+	if r.steerIntoRunningTurn(image, "") {
+		t.Fatal("media must not be steered in")
+	}
+	if !steer.Pending() {
+		t.Fatal("steered message should be pending")
+	}
+	taken := steer.Take()
+	if len(taken) != 1 || steer.Pending() {
+		t.Fatalf("take = %d messages", len(taken))
+	}
+	if !r.steerIntoRunningTurn(gateTestEvent("4", "d"), "还有我") {
+		t.Fatal("second mention should be steered in")
+	}
+	left := closeSteer()
+	if len(left) != 1 || left[0].Event.MessageID != "4" {
+		t.Fatalf("leftovers = %+v", left)
+	}
+	if r.steerIntoRunningTurn(gateTestEvent("5", "e"), "晚了") {
+		t.Fatal("closed steer must not accept messages")
+	}
+}
+
+// 会话里有轮在跑时到点的接话评分不评，挂起等那一轮结束；结束时叫醒。
+func TestProactiveFlushWaitsForRunningTurn(t *testing.T) {
+	r := &Runtime{}
+	event := gateTestEvent("1", "a")
+	key := proactiveRouteParkKey(event)
+	_, release, _ := r.acquireSessionTurn(context.Background(), event)
+	r.routeParks = map[string]*proactiveRoutePark{key: {items: []proactiveReplyCandidate{{Event: gateTestEvent("2", "b"), Text: "哈"}}, generation: 1}}
+	r.flushProactiveRoutePark(context.Background(), key, 1)
+	park := r.routeParks[key]
+	if park == nil || !park.awaitingTurn || len(park.items) != 1 {
+		t.Fatalf("park = %+v, want it waiting for the turn", park)
+	}
+	release()
+	r.routeParkMu.Lock()
+	defer r.routeParkMu.Unlock()
+	if park := r.routeParks[key]; park == nil || park.awaitingTurn || park.generation != 2 {
+		t.Fatalf("park after release = %+v, want it woken for one more judgement", park)
+	}
+}

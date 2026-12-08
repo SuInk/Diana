@@ -984,21 +984,11 @@ func (r *Runtime) processInboundQueueItem(ctx context.Context, item InboundQueue
 	if !handled {
 		return outcome, nil
 	}
-	r.mu.RLock()
-	sem := r.sem
-	r.mu.RUnlock()
-	if sem != nil {
-		select {
-		case sem <- struct{}{}:
-			r.incActive(1)
-			defer func() {
-				<-sem
-				r.incActive(-1)
-			}()
-		case <-ctx.Done():
-			return "", ctx.Err()
-		}
+	ctx, releaseTurn, err := r.acquireReplyTurn(ctx, event)
+	if err != nil {
+		return "", err
 	}
+	defer releaseTurn()
 	replyOutcome, err := r.replyAndRecord(withInboundReplyTurnContext(ctx, event), event, text, outcome)
 	if err == nil && strings.TrimSpace(event.MessageID) != "" &&
 		strings.TrimSpace(item.Event.MessageID) != "" &&
