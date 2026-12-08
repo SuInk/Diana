@@ -1131,7 +1131,7 @@ const groupHistoryPrefixRule = "群聊历史消息以“昵称（用户 ID）: �
 // 头部；本轮的候选名单由 replyMentionPrompt 放在尾部。
 func replyMentionRules(cfg BotConfig) string {
 	return strings.TrimSpace(fmt.Sprintf(`【群聊真实提及规则】
-需真正 @ 时统一写 <diana-at id="user_id"/>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部「可提及成员候选」中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
+需真正 @ 时统一写 <at>user_id</at>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部「可提及成员候选」中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
 1. %s
 2. 被叫去回应他人时不必礼貌 @ 触发者，可以直接回答或直接 @ 实际对象。%s%s`,
 		currentSenderMentionRule(cfg),

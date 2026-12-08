@@ -305,9 +305,9 @@ func TestMentionPromptAgreesWithDecorationMode(t *testing.T) {
 		want   string
 		reject string
 	}{
-		{mode: ReplyDecorationOn, want: "不需要你输出 CQ at", reject: "发送层不会自动 @ 任何人"},
-		{mode: ReplyDecorationAuto, want: "send.reply_to", reject: "不需要你输出 CQ at"},
-		{mode: ReplyDecorationOff, want: "需要点名时自己写", reject: "不需要你输出 CQ at"},
+		{mode: ReplyDecorationOn, want: "不需要你自己写 @", reject: "发送层不会自动 @ 任何人"},
+		{mode: ReplyDecorationAuto, want: "send.reply_to", reject: "不需要你自己写 @"},
+		{mode: ReplyDecorationOff, want: "需要点名时自己写", reject: "不需要你自己写 @"},
 	}
 	for _, tc := range cases {
 		cfg := BotConfig{BotAccount: "42", MentionUserMode: tc.mode, ReplyReferenceMode: tc.mode}.WithDefaults()

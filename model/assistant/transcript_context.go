@@ -271,11 +271,11 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	images = append(images, llmImageParts(last)...)
 	lastText := strings.TrimSpace(llmMessageText(last))
 
-	// 聊天记录里的 @ 照 chatluna 写成 <at> 标签，见 historyAtTags。
+	// 聊天记录里的 @ 和引用照 chatluna 写成 <at>、<quote> 标签，见 historyChatlunaTags。
 	for index := range recent {
-		recent[index] = historyAtTags(recent[index])
+		recent[index] = historyChatlunaTags(recent[index])
 	}
-	lastText = historyAtTags(lastText)
+	lastText = historyChatlunaTags(lastText)
 
 	render := func(lines []string) string {
 		var b strings.Builder

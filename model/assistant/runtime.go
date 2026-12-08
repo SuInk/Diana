@@ -6225,11 +6225,11 @@ type replyMentionCandidate struct {
 func currentSenderMentionRule(cfg BotConfig) string {
 	switch mentionUserMode(cfg) {
 	case ReplyDecorationOn:
-		return "当前发言者是在直接询问你时，发送层会在第一条回复开头引用当前消息并 @ 当前发言者，这部分不需要你输出 CQ at。"
+		return "当前发言者是在直接询问你时，发送层会在第一条回复开头引用当前消息并 @ 当前发言者，这部分不需要你自己写 @。"
 	case ReplyDecorationOff:
-		return "发送层不会自动 @ 任何人。当前发言者这一位按本群习惯通常不用 @，需要点名时自己写 <diana-at id=\"成员user_id\"/>。"
+		return "发送层不会自动 @ 任何人。当前发言者这一位按本群习惯通常不用 @，需要点名时自己写 <at>成员user_id</at>。"
 	default:
-		return "发送层不会自动 @ 任何人：一对一连聊或已填 send.reply_to 引用对方消息时不重复 @ 发送者；仅在无引用且多人插话需点名或隔很久才回时在开头写 <diana-at id=\"成员user_id\"/>。"
+		return "发送层不会自动 @ 任何人：一对一连聊或已填 send.reply_to 引用对方消息时不重复 @ 发送者；仅在无引用且多人插话需点名或隔很久才回时在开头写 <at>成员user_id</at>。"
 	}
 }
 
@@ -7612,7 +7612,10 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	text := dropUnusableDianaMentions(normalizeDianaMentionVariants(msg.Text), acceptable)
 	participants := r.recentParticipantIDs(event)
 	known := func(id string) bool { return participants[id] && acceptable(id) }
-	text = normalizeAtTags(normalizeAngleMentions(text, known), known)
+	// <at>ID</at> 是教给模型的唯一 @ 写法，和以前的 <diana-at id/> 一样只看 ID 合不合法，
+	// 不要求对方最近发过言：让它把一年里发过言的人都 @ 一遍时，大半不在内存里的近期名单上，
+	// 只认近期的话这些 @ 都会降级成纯昵称。没还原的别名 mentionIDAcceptable 照旧拒掉。
+	text = normalizeAtTags(normalizeAngleMentions(text, known), acceptable)
 	if event.Kind == EventKindGroup {
 		text = promotePlainIDMentions(text, known)
 	}
@@ -7750,7 +7753,8 @@ func (r *Runtime) sendDecorated(ctx context.Context, event MessageEvent, reply s
 	releaseBatch := r.lockReplyBatch(event)
 	defer releaseBatch()
 
-	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage && shouldUseForwardReplyFor(cfg, reply, chunks) {
+	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage &&
+		!r.replyWantsQuoteOrMention(ctx, event, cfg, reply, decoration) && shouldUseForwardReplyFor(cfg, reply, chunks) {
 		messageID, err := r.sendForwardChunksWithResult(ctx, event, reply, cfg, decoration.Verbatim)
 		if err == nil {
 			if messageID == "" {
@@ -7821,6 +7825,53 @@ func (decoration outboundDecoration) mentionEnabled(cfg BotConfig) bool {
 		return false
 	}
 	return decoration.MentionAlways || mentionUserMode(cfg) == ReplyDecorationOn
+}
+
+// replyWantsQuoteOrMention 判断这次投递会不会带引用或 @。带的就不收进合并转发卡片：
+// 卡片节点挂不了引用（sendForwardChunksWithResult 会把引用标记剥掉），节点里的 @
+// 也不会通知到人。2026-12-08 生产上群友让它把发言过的人都 @ 一遍，32 个 @ 超过长度
+// 阈值进了卡片，一个人都没被提醒到。宁可分几条发，也要让引用和 @ 真的生效。
+func (r *Runtime) replyWantsQuoteOrMention(ctx context.Context, event MessageEvent, cfg BotConfig, reply string, decoration outboundDecoration) bool {
+	if strings.TrimSpace(decoration.ReplyMessageID) != "" {
+		return true
+	}
+	if !decoration.LiteralText && replyCarriesQuoteOrMention(reply) {
+		return true
+	}
+	if event.Kind != EventKindGroup {
+		return false
+	}
+	if decoration.mentionEnabled(cfg) {
+		return true
+	}
+	switch replyReferenceMode(cfg) {
+	case ReplyDecorationOn:
+		return decoration.ReplyToCurrent
+	case ReplyDecorationAuto:
+		// 模型在收尾时点名要引用的消息，分条投递时才取出来挂上。
+		return finalizeReplyToFromContext(ctx).pending()
+	}
+	return false
+}
+
+// replyCarriesQuoteOrMention 看正文里有没有引用或 @。模型写的 <at>ID</at> 要到分条
+// 投递时才翻译（normalizeOutgoingMentions），这里还是原样，要单独认；其余的已经是
+// 内部标记。代码块里的照字面算正文。
+func replyCarriesQuoteOrMention(reply string) bool {
+	if strings.Contains(reply, replyMarkerPrefix) {
+		return true
+	}
+	for _, match := range atTagPattern.FindAllStringSubmatch(reply, -1) {
+		if match[3] != "" {
+			return true
+		}
+	}
+	for _, segment := range textToOneBotSegments(reply, false) {
+		if segment.Type == "at" || segment.Type == "reply" {
+			return true
+		}
+	}
+	return false
 }
 
 func isStandaloneRecordReply(reply string) bool {
