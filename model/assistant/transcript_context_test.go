@@ -14,7 +14,7 @@ import (
 )
 
 func oneRound(human, reply string) transcriptTurn {
-	return transcriptTurn{rounds: []transcriptRound{{human: llm.Message{Content: human}, reply: reply}}, full: llm.Message{Content: human}}
+	return transcriptTurn{rounds: []transcriptRound{{human: llm.Message{Content: human}, reply: reply}}}
 }
 
 func transcriptOwnLine(message llm.Message, text string) string {
@@ -51,24 +51,55 @@ func TestBuildTranscriptContextMergesIntoOneUserMessage(t *testing.T) {
 	if got := build.messages[1].Content; got != want {
 		t.Fatalf("本轮 user 不对:\n%s\n---want---\n%s", got, want)
 	}
-	if build.messages[1].Role != llm.RoleUser || !reflect.DeepEqual(build.turn.recent, []string{
-		"[12-07 10:00:00 #m_1] 晴天（50001）: 早",
-		"[k1] Diana（10000）: 早上好呀，今天也要元气满满\n记得吃早饭",
+	if build.messages[1].Role != llm.RoleUser || !reflect.DeepEqual(build.turn.seen, map[string]bool{
+		"[12-07 10:00:00 #m_1] 晴天（50001）: 早":      true,
+		"[k1] Diana（10000）: 早上好呀，今天也要元气满满\n记得吃早饭": true,
 	}) {
-		t.Fatalf("记给下一轮的聊天记录不对: %#v", build.turn.recent)
+		t.Fatalf("记给下一轮的聊天记录不对: %#v", build.turn.seen)
 	}
 }
 
-// 「# 最近消息」最多留 39 条，加上「# 最后消息」共 40 条。
-func TestBuildTranscriptContextKeepsLatestFortyMessages(t *testing.T) {
+// 重新开始时「# 最近消息」只带最近一半（39 条里的 19 条），留出往后追加的余量。
+func TestBuildTranscriptContextStartsWithHalfWindow(t *testing.T) {
 	messages := []llm.Message{{Role: llm.RoleSystem, Content: "人设"}}
 	for index := 0; index < 50; index++ {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 晴天（50001）: 第" + string(rune('A'+index%26)) + string(rune('a'+index/26)), SourceKey: "k"})
 	}
 	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 当前"})
 	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
-	if len(build.turn.recent) != transcriptRecentLimit(BotConfig{}) || build.turn.recent[0] != messages[12].Content {
-		t.Fatalf("应留最近 39 条: %d 条，第一条 %q", len(build.turn.recent), build.turn.recent[0])
+	if len(build.turn.seen) != 19 || !build.turn.seen[messages[50].Content] || build.turn.seen[messages[31].Content] {
+		t.Fatalf("应只带最近 19 条: %d 条", len(build.turn.seen))
+	}
+	if got := build.messages[1].Content; !strings.HasPrefix(got, "# 最近消息\n"+messages[32].Content+"\n\n") {
+		t.Fatalf("从最近一半开始: %q", got[:80])
+	}
+}
+
+// 累积的聊天记录加上本轮新的超过「最近消息条数」就丢掉前面各轮，从最近一半重新开始：
+// 上下文里的聊天记录不超过配置的条数。
+func TestBuildTranscriptContextRestartsAtMessageLimit(t *testing.T) {
+	seen := map[string]bool{}
+	var messages []llm.Message
+	messages = append(messages, llm.Message{Role: llm.RoleSystem, Content: "人设"})
+	for index := 0; index < 30; index++ {
+		line := "[历史] 晴天（50001）: 第" + string(rune('A'+index%26)) + string(rune('a'+index/26))
+		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: line, SourceKey: "k"})
+		if index < 28 {
+			seen[line] = true
+		}
+	}
+	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 当前"})
+	previous := &transcriptTurn{
+		rounds: []transcriptRound{{human: llm.Message{Role: llm.RoleUser, Content: "上一轮"}, reply: "回复"}},
+		seen:   seen,
+	}
+	limit := transcriptRecentLimit(BotConfig{RecentMessageLimit: 30}.WithDefaults())
+	build := buildTranscriptContext(messages, transcriptOwnLine, previous, limit, transcriptRoundsBudget)
+	if len(build.messages) != 2 || len(build.turn.rounds) != 1 || len(build.turn.seen) != limit/2 {
+		t.Fatalf("28 条加 2 条新的超过 29 条，应重新开始只带 %d 条: %d 条消息，%d 条记录", limit/2, len(build.messages), len(build.turn.seen))
+	}
+	if got := buildTranscriptContext(messages, transcriptOwnLine, previous, limit+1, transcriptRoundsBudget); len(got.messages) != 4 || len(got.turn.seen) != 30 {
+		t.Fatalf("没超上限时接着累积: %d 条消息，%d 条记录", len(got.messages), len(got.turn.seen))
 	}
 }
 
@@ -80,9 +111,7 @@ func TestBuildTranscriptContextFoldsAgainstPreviousTurn(t *testing.T) {
 			{human: llm.Message{Role: llm.RoleUser, Content: "第一轮的 user"}, reply: "第一轮的回复"},
 			{human: llm.Message{Role: llm.RoleUser, Content: "上一轮的 user"}, reply: "上一轮的回复"},
 		},
-		full:   llm.Message{Role: llm.RoleUser, Content: "上一轮完整的 user"},
-		recent: []string{"a", "b", "c"},
-		seen:   map[string]bool{"a": true, "b": true, "c": true},
+		seen: map[string]bool{"a": true, "b": true, "c": true},
 	}
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: "人设"},
@@ -103,8 +132,8 @@ func TestBuildTranscriptContextFoldsAgainstPreviousTurn(t *testing.T) {
 	if len(build.turn.rounds) != 3 || build.turn.last().human.Content != sent {
 		t.Fatalf("记给下一轮的要是这一轮实际发出的原文: %#v", build.turn.rounds)
 	}
-	if !strings.HasPrefix(build.turn.full.Content, "# 最近消息\nb\n\nc\n\nd\n\n") {
-		t.Fatalf("完整版要留着重新开始用: %q", build.turn.full.Content)
+	if len(build.turn.seen) != 4 || !build.turn.seen["d"] {
+		t.Fatalf("新的聊天记录要记进已发: %#v", build.turn.seen)
 	}
 }
 
@@ -141,7 +170,6 @@ func TestBuildTranscriptContextAppendsAcrossRounds(t *testing.T) {
 func TestBuildTranscriptContextSkipsSeenLinesAroundChangedOne(t *testing.T) {
 	previous := &transcriptTurn{
 		rounds: []transcriptRound{{human: llm.Message{Role: llm.RoleUser, Content: "上一轮"}, reply: "回复"}},
-		recent: []string{"a", "图：尚无缓存描述", "c"},
 		seen:   map[string]bool{"a": true, "图：尚无缓存描述": true, "c": true},
 	}
 	messages := []llm.Message{
@@ -158,33 +186,28 @@ func TestBuildTranscriptContextSkipsSeenLinesAroundChangedOne(t *testing.T) {
 	}
 }
 
-// 累积超过预算就只留上一轮的完整版重新开始，记忆段也重新发一次。
+// 条数没到上限、估算 token 超了预算也重新开始，记忆段重新发一次。
 func TestBuildTranscriptContextRestartsOverBudget(t *testing.T) {
 	previous := &transcriptTurn{
 		rounds: []transcriptRound{
 			{human: llm.Message{Role: llm.RoleUser, Content: strings.Repeat("很长的一轮", 200)}, reply: "早先的回复"},
 			{human: llm.Message{Role: llm.RoleUser, Content: "# 最近消息\n...\n\nb"}, reply: "上一轮的回复"},
 		},
-		full:           llm.Message{Role: llm.RoleUser, Content: "# 最近消息\na\n\nb"},
-		recent:         []string{"a", "b"},
-		seen:           map[string]bool{"a": true, "b": true, "x": true},
-		background:     map[string]bool{"记忆甲": true},
-		fullBackground: []string{"记忆甲"},
+		seen:       map[string]bool{"a": true, "b": true},
+		background: map[string]bool{"记忆甲": true},
 	}
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: "人设"},
 		{Role: llm.RoleUser, Content: "b", SourceKey: "kb"},
 		{Role: llm.RoleUser, Content: "记忆甲"},
-		{Role: llm.RoleUser, Content: "记忆乙"},
 		{Role: llm.RoleUser, Content: "当前"},
 	}
 	build := buildTranscriptContext(messages, transcriptOwnLine, previous, transcriptRecentLimit(BotConfig{}), 300)
-	if len(build.messages) != 4 || build.messages[1].Content != previous.full.Content || build.messages[2].Content != "上一轮的回复" {
-		t.Fatalf("超预算要只留上一轮的完整版: %#v", build.messages)
+	if len(build.messages) != 2 || len(build.turn.rounds) != 1 {
+		t.Fatalf("超预算要丢掉前面各轮: %#v", build.messages)
 	}
-	got := build.messages[3].Content
-	if !strings.Contains(got, "# 记忆与背景\n记忆乙") || strings.Contains(got, "记忆甲") {
-		t.Fatalf("上一轮完整版里有的记忆不重发，新的要发: %q", got)
+	if got := build.messages[1].Content; !strings.HasPrefix(got, "# 最近消息\nb\n\n# 最后消息\n当前") || !strings.Contains(got, "# 记忆与背景\n记忆甲") {
+		t.Fatalf("重新开始要带上聊天记录和记忆段: %q", got)
 	}
 }
 
@@ -336,8 +359,8 @@ func TestTranscriptRecentLimitFollowsConfig(t *testing.T) {
 	}
 	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 当前"})
 	bot := BotConfig{RecentMessageLimit: 10}.WithDefaults()
-	if got := len(buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(bot), transcriptRoundsBudget).turn.recent); got != 9 {
-		t.Fatalf("机器人设 10 条应留 9 条最近消息，实际 %d", got)
+	if got := len(buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(bot), transcriptRoundsBudget).turn.seen); got != 4 {
+		t.Fatalf("机器人设 10 条：最近消息上限 9 条，重新开始带 4 条，实际 %d", got)
 	}
 	group := GroupConfig{RecentMessageLimit: 20}.WithDefaults("100200", bot)
 	if got := group.RecentMessageLimit; got != 20 {

@@ -36,8 +36,12 @@ const transcriptFold = "..."
 // 三百多条消息，模型照着历史里自己写过的长段落越写越长，于是改成这样。起初照 chatluna
 // 只留上一轮（modelCompletionCount 默认 1）：「上一轮」每回一句就换一次，前缀从第一条
 // user 起就和上次不同，12-08 主回复缓存命中从 87% 掉到 58%，每轮首个请求只命中
-// system 那一段。现在各轮按当时实际发出的原文累积、只往后接，前缀逐字不变；累积超过
-// transcriptRoundsBudget 时只留上一轮的完整版重新开始，缓存断这一次。
+// system 那一段。现在各轮按当时实际发出的原文累积、只往后接，前缀逐字不变。
+//
+// 上下文里的聊天记录不超过配置的「最近消息条数」：重新开始时只带最近一半，之后每轮
+// 只追加新的，累积到上限（或估算超过 transcriptRoundsBudget）就丢掉前面各轮、
+// 再从最近一半开始，缓存断这一次。一开始就带满窗口的话，来一条新消息就超，每轮都得
+// 重新开始，前缀永远接不上。
 type transcriptRound struct {
 	// human 是这一轮当时发出的 user 原文（折叠、去重之后的），只有文字，不带图：
 	// 带图的那一轮下一次请求从这里起和上次不同，之后又逐字接上。
@@ -49,16 +53,11 @@ type transcriptRound struct {
 // transcriptTurn 是一个会话累积到现在的各轮。
 type transcriptTurn struct {
 	rounds []transcriptRound
-	// full 是最后一轮没折叠、没去重的 user，重新开始时它替换最后一轮，不靠前面被丢掉的轮次。
-	full llm.Message
-	// recent 是最后一轮「# 最近消息」里的各条（完整版）。seen 是累积的各轮里已经发过的
-	// 聊天记录，下一轮里原样再出现的不再发。
-	recent []string
-	seen   map[string]bool
-	// background 是 rounds 里已经发过的「# 记忆与背景」各段，原样再出现就不再发。
-	// fullBackground 是 full 里的那几段，重新开始时换成它。
-	background     map[string]bool
-	fullBackground []string
+	// seen 是累积的各轮里已经发过的聊天记录，下一轮里原样再出现的不再发；它的条数
+	// 就是上下文里现有的聊天记录条数。
+	seen map[string]bool
+	// background 是各轮里已经发过的「# 记忆与背景」各段，原样再出现就不再发。
+	background map[string]bool
 }
 
 // last 是最后一轮；没有时返回零值。
@@ -161,10 +160,6 @@ func (s *transcriptTurnStore) forget(key string, needles ...string) {
 		return
 	}
 	for _, needle := range needles {
-		if strings.Contains(turn.full.Content, needle) {
-			delete(s.turns, key)
-			return
-		}
 		for _, round := range turn.rounds {
 			if strings.Contains(round.human.Content, needle) {
 				delete(s.turns, key)
@@ -342,44 +337,42 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	}
 	full := llm.Message{Role: llm.RoleUser, Content: render(recent, background), Priority: llm.MessagePriorityCurrent}
 
-	// 接着上文累积；超出预算就只留上一轮的完整版重新开始。
+	// 接着上文累积：前面各轮发过的聊天记录不再发，只发新的和变了的（图片描述补上了、
+	// 引用内容变了）。以前照 chatluna 只折「上一轮末尾 = 本轮开头」的连续一段，中间
+	// 一条变了就整段不折：12-08 生产连续 16 轮里只有 2 轮折上，每轮照样重发 3～10k 字。
 	var rounds []transcriptRound
 	sent := map[string]bool{}
 	seen := map[string]bool{}
+	var shown []string
+	continued := false
 	if previous != nil && len(previous.rounds) > 0 {
-		rounds = append(rounds, previous.rounds...)
-		for block := range previous.background {
-			sent[block] = true
-		}
-		for line := range previous.seen {
-			seen[line] = true
-		}
-		if transcriptRoundsTokens(rounds)+llm.EstimateTextTokens(full.Content) > budget {
-			last := previous.last()
-			rounds = []transcriptRound{{human: previous.full, reply: last.reply}}
-			sent, seen = map[string]bool{}, map[string]bool{}
-			for _, block := range previous.fullBackground {
-				sent[block] = true
+		var fresh []string
+		for _, line := range recent {
+			if !previous.seen[line] {
+				fresh = append(fresh, line)
 			}
-			for _, line := range previous.recent {
+		}
+		if len(previous.seen)+len(fresh) <= recentLimit &&
+			transcriptRoundsTokens(previous.rounds)+llm.EstimateTextTokens(full.Content) <= budget {
+			continued = true
+			rounds = append(rounds, previous.rounds...)
+			for line := range previous.seen {
 				seen[line] = true
 			}
-		}
-	}
-	// 前面各轮发过的聊天记录不再发，只发新的和变了的（图片描述补上了、引用内容变了）。
-	// 以前照 chatluna 只折「上一轮末尾 = 本轮开头」的连续一段，中间一条变了就整段不折：
-	// 12-08 生产连续 16 轮里只有 2 轮折上，每轮照样重发 3～10k 字聊天记录。
-	shown := recent
-	if len(seen) > 0 {
-		shown = []string{transcriptFold}
-		for _, line := range recent {
-			if !seen[line] {
-				shown = append(shown, line)
+			for block := range previous.background {
+				sent[block] = true
 			}
+			shown = append([]string{transcriptFold}, fresh...)
 		}
 	}
-	for _, line := range recent {
-		seen[line] = true
+	if !continued {
+		// 重新开始：只带最近一半，留出往后追加的余量。
+		shown = recent[max(0, len(recent)-max(1, recentLimit/2)):]
+	}
+	for _, line := range shown {
+		if line != transcriptFold {
+			seen[line] = true
+		}
 	}
 	var shownBackground []string
 	for _, block := range background {
@@ -405,18 +398,15 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	out = append(out, human)
 	out = append(out, messages[current+1:]...)
 	next := transcriptTurn{
-		rounds:         append(rounds, transcriptRound{human: sentHuman}),
-		full:           full,
-		recent:         recent,
-		seen:           seen,
-		background:     sent,
-		fullBackground: background,
+		rounds:     append(rounds, transcriptRound{human: sentHuman}),
+		seen:       seen,
+		background: sent,
 	}
 	return transcriptBuild{messages: out, turn: next}
 }
 
-// transcriptRoundsBudget 是累积各轮的估算 token 上限（再不超过上下文窗口的四分之一）。
-// 超过就从上一轮的完整版重新累积，缓存断一次。
+// transcriptRoundsBudget 是累积各轮的估算 token 上限（再不超过上下文窗口的四分之一），
+// 聊天记录很长、还没到条数上限时兜底。超过就重新开始，缓存断一次。
 const transcriptRoundsBudget int64 = 32000
 
 func transcriptRoundsTokens(rounds []transcriptRound) int64 {
