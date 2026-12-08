@@ -981,3 +981,59 @@ func TestCrossSessionToolExposesUserIDToNonOwnerAndAllowsSelfOnly(t *testing.T) 
 		t.Fatalf("unexpected sent messages: %#v", sent)
 	}
 }
+
+// 机器人换号后，新号和同一个人私聊的消息号会跟旧号存下的老消息撞上。主人让机器人
+// 去私聊这个人，发出去的那条消息号正好等于旧号时期某条老消息：合并历史时老消息
+// 先占住去重键，刚发的这条就从对方会话的上下文里消失，对方一回复机器人就接不上。
+func TestCrossSessionSentMessageVisibleAfterAccountSwitchReusesMessageID(t *testing.T) {
+	channel := newFriendRosterChannel("777")
+	runtime := crossSessionTestRuntime(channel, BotConfig{OwnerID: "555"})
+	target := MessageEvent{Kind: EventKindPrivate, Platform: PlatformOneBotV11, SelfID: "10000", UserID: "777"}
+	session := sessionKey(target)
+	// recordingChannel 回执的消息号固定是 42；旧号 10001 时期这条私聊里也有一条 42。
+	old := []MessageEvent{
+		{Kind: EventKindPrivate, Platform: PlatformOneBotV11, SelfID: "10001", UserID: "777", MessageID: "41",
+			Time: 1_000, RawMessage: "旧号时期对方的话", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "旧号时期对方的话"}}}},
+		{Kind: EventKindPrivate, Platform: PlatformOneBotV11, SelfID: "10001", UserID: "777", MessageID: "42",
+			Time: 1_001, RawMessage: "旧号时期机器人的话", Outbound: true, Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "旧号时期机器人的话"}}}},
+	}
+	runtime.messageStore = &memoryMessageHistoryStore{events: map[string][]MessageEvent{session: old}}
+
+	if _, err := newDianaCrossSessionTool(runtime, crossSessionGroupSource("555"), true).Run(context.Background(), map[string]any{
+		"user_id": "777", "message": "主人让我来问问，你那边进度到多少了",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	// 对方接着回了一句，消息号也撞上旧号时期的 41。
+	runtime.remember(MessageEvent{Kind: EventKindPrivate, Platform: PlatformOneBotV11, SelfID: "10000", UserID: "777", MessageID: "41",
+		Time: time.Now().Unix() + 1, RawMessage: "八百多", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "八百多"}}}})
+
+	var texts []string
+	for _, item := range runtime.sessionHistory(target) {
+		texts = append(texts, item.RawMessage)
+	}
+	joined := strings.Join(texts, " / ")
+	for _, want := range []string{"旧号时期对方的话", "旧号时期机器人的话", "主人让我来问问，你那边进度到多少了", "八百多"} {
+		if !strings.Contains(joined, want) {
+			t.Fatalf("上下文里缺 %q：%s", want, joined)
+		}
+	}
+	if strings.Index(joined, "主人让我来问问") > strings.Index(joined, "八百多") {
+		t.Fatalf("换号后的消息顺序错了：%s", joined)
+	}
+}
+
+// 同一个账号的同一条消息，内存和存储里各有一份时仍然只留一条。
+func TestMessageHistoryMergeKeepsSameAccountDedupe(t *testing.T) {
+	item := MessageEvent{Kind: EventKindPrivate, SelfID: "10000", UserID: "777", MessageID: "42", Time: 5, RawMessage: "同一条"}
+	got := mergeMessageHistory([]MessageEvent{item}, []MessageEvent{item}, 10)
+	if len(got) != 1 {
+		t.Fatalf("同账号同消息号应去重：%#v", got)
+	}
+	other := item
+	other.SelfID = "10001"
+	other.Time = 1
+	if got := mergeMessageHistory([]MessageEvent{item}, []MessageEvent{other}, 10); len(got) != 2 {
+		t.Fatalf("不同账号的同号消息应都保留：%#v", got)
+	}
+}

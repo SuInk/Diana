@@ -1743,9 +1743,20 @@ func mergeMessageHistory(memory []MessageEvent, stored []MessageEvent, limit int
 	return merged
 }
 
+// messageHistoryDedupeKey 是一条历史消息的身份。
+//
+// 平台消息号只在同一个机器人账号里唯一：换号以后（QQ 换号、Telegram 换 token），
+// 新号和同一个人私聊的消息号会从头分配，跟旧号存下的老消息逐条撞上。存储层已经按
+// 账号把它们分开存了（见 storage.resolveMessageEventID），这里也得带上账号，否则
+// 合并历史时老消息先占住键，换号后的新消息——包括机器人自己刚主动发的那条——全被
+// 当成重复丢掉，下一轮上下文里就看不到。不知道账号的消息维持原来的键。
 func messageHistoryDedupeKey(event MessageEvent) string {
 	if event.MessageID != "" {
-		return string(event.Kind) + "|" + event.GroupID + "|" + event.UserID + "|" + event.MessageID
+		key := string(event.Kind) + "|" + event.GroupID + "|" + event.UserID + "|" + event.MessageID
+		if selfID := strings.TrimSpace(event.SelfID); selfID != "" {
+			key += "|" + selfID
+		}
+		return key
 	}
 	text := firstNonEmpty(strings.TrimSpace(PlainText(event.Segments)), strings.TrimSpace(event.RawMessage))
 	if text == "" {
