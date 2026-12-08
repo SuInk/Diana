@@ -416,6 +416,8 @@ export interface BotProfileConfig extends SendRetrySettings {
   /** 是否理会普通成员发的指令（斜杠指令、/bind、#diana）；关闭后一律当没看见。主人和管理员不受影响。默认开启。 */
   member_commands_enabled?: boolean;
   max_context_tokens?: number;
+  /** 每次回复带几条最近聊天记录（含触发这一轮的那条），5–200；不设按 40 条。群里留空跟随机器人。 */
+  recent_message_limit?: number;
   /** 滚动 5 小时窗口里的模型调用次数上限；留空或 0 表示不限。 */
   image_generation_cooldown_seconds?: number;
   video_generation_cooldown_seconds?: number;
@@ -772,6 +774,8 @@ export interface BotGroupConfig extends SendRetrySettings {
   /** LLM 欢迎词每群冷却秒数；不设跟随机器人。 */
   welcome_llm_cooldown_seconds?: number;
   max_context_tokens?: number;
+  /** 每次回复带几条最近聊天记录（含触发这一轮的那条），5–200；不设按 40 条。群里留空跟随机器人。 */
+  recent_message_limit?: number;
   /** 滚动 5 小时窗口里的模型调用次数上限；留空或 0 表示不限。 */
   model_call_quota?: number;
   /** 这个群每天能成功生图的次数：不带跟随机器人，0 本群不限，正数是本群上限。 */
