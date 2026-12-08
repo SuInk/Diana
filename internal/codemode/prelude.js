@@ -165,12 +165,13 @@
 
 	const tools = Object.create(null);
 	const allTools = [];
-	for (const { name, jsName, description } of parse(toolsJson)) {
+	for (const { name, jsName, description, hidden } of parse(toolsJson)) {
 		const fn = caller("call", name);
 		// The first tool wins when two names normalize to the same identifier.
 		if (!(jsName in tools)) {
 			tools[jsName] = fn;
-			allTools.push(Object.freeze({ name: jsName, description }));
+			// Aliases stay callable but unlisted, so ALL_TOOLS keeps one name per tool.
+			if (!hidden) allTools.push(Object.freeze({ name: jsName, description }));
 		}
 		if (!(name in tools)) tools[name] = fn;
 	}

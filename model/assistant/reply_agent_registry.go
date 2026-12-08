@@ -67,7 +67,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		render := newDianaRenderTool(r, event)
 		extraTools := []agent.Tool{
 			newDianaChatHistoryTool(r, event).withRecallSink(recallSink),
-			newDianaRecallTool(r, event).withRecallSink(recallSink),
 			newDianaImageSearchTool(r, event),
 			newDianaHistoryImagesTool(r, event).withImageInput(imageTextOnly, imageMode),
 			newDianaMCPMediaTool(r, event),

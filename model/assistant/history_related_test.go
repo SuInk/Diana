@@ -5,13 +5,14 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 )
 
-// recall 的画像和 relationship get 同一个口径：私聊里非主人只能看自己，群里只能看本群
+// history 附带的画像和 relationship get 同一个口径：私聊里非主人只能看自己，群里只能看本群
 // 成员。画像按机器人加账号全局存，以前填个账号就能读到任何人的居住地、职业。
-func TestRecallProfilesFollowRelationshipVisibility(t *testing.T) {
+func TestHistoryRelatedProfilesFollowRelationshipVisibility(t *testing.T) {
 	newRuntime := func(memberLookupUserID string) *Runtime {
 		memory := newMemoryUserMemoryStore()
 		memory.profiles["10005"] = UserMemoryProfile{
@@ -29,11 +30,15 @@ func TestRecallProfilesFollowRelationshipVisibility(t *testing.T) {
 	}
 	recall := func(runtime *Runtime, event MessageEvent) string {
 		t.Helper()
-		raw, err := newDianaRecallTool(runtime, event).Run(context.Background(), map[string]any{"user": "10005"})
+		related := (&historyRelatedLookup{runtime: runtime, event: event}).lookup(context.Background(), "", "10005", nil)
+		if related == nil {
+			return ""
+		}
+		raw, err := json.Marshal(related)
 		if err != nil {
 			t.Fatal(err)
 		}
-		return raw
+		return string(raw)
 	}
 
 	privateStranger := MessageEvent{Kind: EventKindPrivate, SelfID: "10000", UserID: "10009"}
@@ -55,5 +60,24 @@ func TestRecallProfilesFollowRelationshipVisibility(t *testing.T) {
 	self := MessageEvent{Kind: EventKindPrivate, SelfID: "10000", UserID: "10005"}
 	if raw := recall(newRuntime("99999"), self); !strings.Contains(raw, "住在杭州") {
 		t.Fatalf("本人应能读自己的画像: %s", raw)
+	}
+}
+
+// 读消息翻页用 cursor：range/search 以前收到 offset 一声不吭地忽略，模型拿 offset
+// 循环读，每次读回第一页。现在直接报错并指向 cursor；speakers/reactions 照旧认 offset。
+func TestHistoryRejectsOffsetOutsideStats(t *testing.T) {
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "10000"}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, SelfID: "10000", GroupID: "20002", UserID: "10009"}
+	for _, input := range []map[string]any{
+		{"operation": "range", "offset": 61},
+		{"query": "部署", "offset": 20},
+	} {
+		_, err := newDianaChatHistoryTool(runtime, event).Run(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), "cursor=next_cursor") {
+			t.Fatalf("input=%v err=%v", input, err)
+		}
+	}
+	if _, err := newDianaChatHistoryTool(runtime, event).Run(context.Background(), map[string]any{"operation": "range", "offset": 0}); err != nil && strings.Contains(err.Error(), "offset") {
+		t.Fatalf("offset=0 should be harmless: %v", err)
 	}
 }

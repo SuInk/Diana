@@ -221,14 +221,14 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
 	}
-	// 「拿不准的名字/梗先 recall、看不懂的图先 image」写在 search 族成员说明里，不在 <rules>。
+	// 「拿不准的名字/梗先用 chat 查、看不懂的图先 image」写在工具说明里，不在 <rules>。
 	if strings.Contains(headA, `search(action="recall")`) {
 		t.Fatalf("search routing should live in the search tool description, not <rules>: %q", headA)
 	}
+	if desc := newDianaChatHistoryTool(rt, eventA).Description(); !strings.Contains(desc, "别凭读音") {
+		t.Fatalf("chat_history description should say when to use it: %q", desc)
+	}
 	for _, member := range assistantSearchToolFamily().Members {
-		if member.Action == "recall" && !strings.Contains(member.Summary, "别凭读音") {
-			t.Fatalf("recall summary should say when to use it: %q", member.Summary)
-		}
 		if member.Action == "image" && !strings.Contains(member.Summary, "界面碎字") {
 			t.Fatalf("image summary should say when to use it: %q", member.Summary)
 		}

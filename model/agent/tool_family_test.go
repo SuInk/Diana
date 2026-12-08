@@ -314,3 +314,55 @@ func TestToolFamilyMergesSharedParameterEnums(t *testing.T) {
 		t.Fatalf("scope enum should be dropped when another member accepts unconstrained string, got %#v", scopeSpec["enum"])
 	}
 }
+
+// 搬走的动作（Redirects）和旧工具名（FormerNames）都改投到现在的族动作，参数顺带改写；
+// 成员名照旧能直接调。
+func TestFamilyRedirectsAndFormerNames(t *testing.T) {
+	log := &familyTestTool{name: "log_read", description: "读记录。", schema: toolObjectSchema(nil, map[string]any{
+		"query": toolStringParam("关键词"), "cursor": toolStringParam("翻页"), "sender": toolStringParam("发送者"),
+	})}
+	web := &familyTestTool{name: "web_find", description: "联网搜。", schema: toolObjectSchema([]string{"query"}, map[string]any{"query": toolStringParam("关键词")})}
+	registry := NewToolRegistry(log, web)
+	senderFromUser := func(in map[string]any) map[string]any {
+		in["sender"] = in["user"]
+		delete(in, "user")
+		return in
+	}
+	registry.RegisterFamily(ToolFamily{
+		Name: "lookup", Description: "检索。",
+		Members: []ToolFamilyMember{{Action: "web", Tool: "web_find"}, {Action: "log", Tool: "log_read"}},
+		Redirects: map[string]ToolCallRedirect{
+			"recall": {Tool: "lookup", Action: "log", Rewrite: senderFromUser},
+		},
+		FormerNames: map[string]func(map[string]any) map[string]any{
+			"old_recall": func(in map[string]any) map[string]any {
+				in = senderFromUser(in)
+				in["action"] = "log"
+				return in
+			},
+		},
+	})
+
+	resolve := func(name string, input map[string]any) (string, map[string]any, error) {
+		name, input = registry.normalizeFamilyCall(name, input)
+		return registry.resolveFamilyCall(name, input)
+	}
+	for _, tc := range []struct {
+		name      string
+		input     map[string]any
+		wantInput map[string]any
+	}{
+		{"lookup", map[string]any{"action": "log", "query": "a", "cursor": "c"}, map[string]any{"query": "a", "cursor": "c"}},
+		{"log_read", map[string]any{"query": "a"}, map[string]any{"query": "a"}},
+		{"lookup", map[string]any{"action": "recall", "query": "a", "user": "u"}, map[string]any{"query": "a", "sender": "u"}},
+		{"old_recall", map[string]any{"query": "a", "user": "u"}, map[string]any{"query": "a", "sender": "u"}},
+	} {
+		tool, input, err := resolve(tc.name, tc.input)
+		if err != nil || tool != "log_read" || !reflect.DeepEqual(input, tc.wantInput) {
+			t.Fatalf("%s %v resolved to %s %v err=%v", tc.name, tc.input, tool, input, err)
+		}
+	}
+	if got := registry.CallableAliases(); !reflect.DeepEqual(got, []string{"log_read", "old_recall", "web_find"}) {
+		t.Fatalf("CallableAliases = %v", got)
+	}
+}

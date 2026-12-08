@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"github.com/SuInk/diana/model/llm"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -225,6 +226,14 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 			}
 		}
 	}
+	// 旧名和成员名也能在脚本里调用；指向的工具能并发时，按旧名调也并发。
+	aliases := r.registry.CallableAliases()
+	for _, alias := range aliases {
+		target, _ := r.registry.normalizeFamilyCall(alias, map[string]any{})
+		if slices.Contains(parallelTools, target) {
+			parallelTools = append(parallelTools, alias)
+		}
+	}
 	if r.loader != nil {
 		names = append(names, ToolsLoadToolName)
 		descriptions[ToolsLoadToolName] = ToolsLoadToolName + schemaSignature(r.loader.InputSchema()) + ": " + r.loader.Description()
@@ -238,7 +247,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 	stepsBefore := len(*steps)
 	cacheHits := 0
 	fresh, _ := input["fresh"].(bool)
-	result, err := tool.runtime.Execute(ctx, codemode.Request{Code: input["code"].(string), Store: r.codeModeStore, Tools: names, Descriptions: descriptions, ParallelTools: parallelTools, MaxCalls: maxCalls, Timeout: timeout}, func(callCtx context.Context, name string, raw json.RawMessage) (any, error) {
+	result, err := tool.runtime.Execute(ctx, codemode.Request{Code: input["code"].(string), Store: r.codeModeStore, Tools: names, Aliases: aliases, Descriptions: descriptions, ParallelTools: parallelTools, MaxCalls: maxCalls, Timeout: timeout}, func(callCtx context.Context, name string, raw json.RawMessage) (any, error) {
 		mu.Lock()
 		action := llmAction{Action: "tool", Tool: name}
 		if err := json.Unmarshal(raw, &action.Input); err != nil {

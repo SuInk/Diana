@@ -45,8 +45,11 @@ type Request struct {
 	Descriptions map[string]string
 	// ParallelTools is an explicit read-only allowlist. Other calls run in call order.
 	ParallelTools []string
-	MaxCalls      int
-	Timeout       time.Duration
+	// Aliases are extra names a script may call (former or member names the host
+	// maps onto a listed tool). They are callable on tools but not listed in ALL_TOOLS.
+	Aliases  []string
+	MaxCalls int
+	Timeout  time.Duration
 }
 
 type Result struct {
@@ -141,11 +144,19 @@ func (r Runtime) Execute(ctx context.Context, req Request, call Call) (Result, e
 		Name        string `json:"name"`
 		JSName      string `json:"jsName"`
 		Description string `json:"description"`
+		Hidden      bool   `json:"hidden,omitempty"`
 	}
-	entries := make([]toolEntry, 0, len(req.Tools))
+	entries := make([]toolEntry, 0, len(req.Tools)+len(req.Aliases))
 	for _, name := range req.Tools {
 		allowed[name] = true
 		entries = append(entries, toolEntry{Name: name, JSName: scriptIdentifier(name), Description: req.Descriptions[name]})
+	}
+	for _, name := range req.Aliases {
+		if allowed[name] {
+			continue
+		}
+		allowed[name] = true
+		entries = append(entries, toolEntry{Name: name, JSName: scriptIdentifier(name), Hidden: true})
 	}
 	toolsJSON, _ := json.Marshal(entries)
 	parallel := make(map[string]bool, len(req.ParallelTools))

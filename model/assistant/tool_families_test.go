@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
@@ -88,10 +89,9 @@ func TestSharedDomainToolFamiliesStayPurelyShared(t *testing.T) {
 	}
 }
 
-// chat 的结果让模型「传 cursor=next_cursor 续读」，search 族的 schema 里就必须有 cursor，
-// 否则模型只能把游标塞进 read 的整数 offset，被校验拦下后改传数字 offset，range 不认，
-// 一直读回第一页。
-func TestSearchFamilyExposesChatHistoryCursor(t *testing.T) {
+// search 的 chat 带着 cursor；recall 并进 chat 后，search 的 recall 动作和旧 recall 工具名
+// 都改投到 chat，并把 user 换成 sender_*。
+func TestSearchFamilyFoldsRecallIntoChat(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
 	forceBox(t, true)
 	cfg := standardModeBotConfig()
@@ -108,22 +108,61 @@ func TestSearchFamilyExposesChatHistoryCursor(t *testing.T) {
 
 	search, ok := reg.Get(agent.SearchFamilyName)
 	if !ok {
-		t.Fatalf("search family not registered")
+		t.Fatal("search not registered")
 	}
-	schema := search.(agent.ToolInputSchema).InputSchema()
-	properties, _ := schema["properties"].(map[string]any)
-	cursor, _ := properties["cursor"].(map[string]any)
-	if cursor["type"] != "string" {
-		t.Fatalf("search schema should expose chat cursor as string, got %#v", properties["cursor"])
+	properties, _ := search.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
+	actions, _ := properties["action"].(map[string]any)["enum"].([]any)
+	if !reflect.DeepEqual(actions, []any{"web", "read", "chat", "image"}) {
+		t.Fatalf("search actions = %v, want web/read/chat/image", actions)
+	}
+	if cursor, _ := properties["cursor"].(map[string]any); cursor["type"] != "string" {
+		t.Fatalf("search should expose cursor as string, got %#v", properties["cursor"])
+	}
+	if _, ok := reg.Get("recall"); ok {
+		t.Fatal("recall tool should be gone")
 	}
 
-	// 每个对外暴露的参数都得是成员自己认的，拼错的名字会被分发层悄悄丢掉。
-	for _, member := range assistantSearchToolFamily().Members {
-		if len(member.ExposeParams) == 0 {
-			continue
+	family := assistantSearchToolFamily()
+	if got := family.Redirects["recall"]; got.Tool != agent.SearchFamilyName || got.Action != "chat" || got.Rewrite == nil {
+		t.Fatalf("search recall redirect = %#v", got)
+	}
+	former := family.FormerNames["recall"]
+	if former == nil {
+		t.Fatal("search should take over the former recall tool name")
+	}
+	if got := former(map[string]any{"query": "老梗", "user": "小明"}); !reflect.DeepEqual(got, map[string]any{"action": "chat", "query": "老梗", "sender_name": "小明"}) {
+		t.Fatalf("former recall input = %v", got)
+	}
+	for _, tc := range []struct {
+		in, want map[string]any
+	}{
+		{map[string]any{"query": "老梗", "user": "小明", "limit": 6}, map[string]any{"query": "老梗", "sender_name": "小明"}},
+		{map[string]any{"query": "老梗", "user": "10005"}, map[string]any{"query": "老梗", "sender_user_id": "10005"}},
+		{map[string]any{"user": "self"}, map[string]any{"sender_user_id": "self"}},
+	} {
+		if got := recallInputToChat(tc.in); !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("recallInputToChat = %v, want %v", got, tc.want)
 		}
+	}
+}
+
+// 每个对外暴露的参数都得是成员自己认的，拼错的名字会被分发层悄悄丢掉。
+func TestSearchFamilyExposeParamsAreMemberParams(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	forceBox(t, true)
+	cfg := standardModeBotConfig()
+	cfg.BotAccount, cfg.OwnerID = "10000", "10001"
+	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	defer rt.closeAgentRegistryCache()
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "10001", SelfID: "10000", Platform: PlatformOneBotV11}
+	reg, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, RelationshipPolicy{Owner: true}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	for _, member := range assistantSearchToolFamily().Members {
 		tool, ok := reg.Get(member.Tool)
-		if !ok {
+		if !ok || len(member.ExposeParams) == 0 {
 			continue
 		}
 		memberProperties, _ := tool.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)

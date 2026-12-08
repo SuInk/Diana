@@ -72,6 +72,8 @@ type dianaChatHistoryResult struct {
 	Limited         bool                   `json:"limited,omitempty"`
 	// NextFromTime 在时间段没读完时给出续读起点，让模型能一段段读完再总结。
 	NextFromTime int64 `json:"next_from_time,omitempty"`
+	// Related 是带 query 搜索时顺带命中的长期记忆、人物画像和笔记本，见 history_related.go。
+	Related *historyRelated `json:"related,omitempty"`
 	// TelegramRecallProbe explains the bounded active check used because the
 	// ordinary Bot API does not push deletion updates for normal group chats.
 	TelegramRecallProbe *telegramRecallProbeSummary `json:"telegram_recall_probe,omitempty"`
@@ -246,7 +248,7 @@ func (t *dianaChatHistoryTool) CodeModeParallel() bool { return true }
 func (t *dianaChatHistoryTool) CollapseCatalogSignature() bool { return true }
 
 func (t *dianaChatHistoryTool) CatalogDescription() string {
-	return "读取本地聊天记录或群发言/表情/撤回统计；引用指代、上文不够或问长期历史时必先查（勿说看不到，最近几十条已在上下文勿重读，对方说时间才限时）"
+	return "读取本地聊天记录或群发言/表情/撤回统计，搜关键词时附带相关记忆、画像和笔记本；引用指代、上文不够、拿不准的人名梗或问长期历史时必先查（勿说看不到，最近几十条已在上下文勿重读，对方说时间才限时）"
 }
 
 func (t *dianaChatHistoryTool) Description() string {
@@ -260,12 +262,13 @@ func (t *dianaChatHistoryTool) Description() string {
 	// 雨夹雪群里找找」照着参数说明里的「默认 24 小时」填了 hours=24，用户追问「查久一点」
 	// 才放宽；以前示例里的 "days":3 也在教它限时。
 	return `读取本地聊天记录，或做群发言/表情统计。引用指代、上文不够或问长期历史时先查，别说看不到；最近几十条已在上下文，不用重读。` +
+		`陌生人名、外号、梗拿不准先用 query 查，别凭读音或印象猜；带 query 的结果附 related（相关记忆、画像、笔记本）。` +
 		`查消息不用选 operation：sender_user_id/sender_name、query、from_time/through_time、hours/days、ids 叠加取交集。` +
 		`对方说了时间才加时间条件，不加查全部历史。` +
 		`例：某人发言 {"sender_name":"小明","limit":20}；某人提某词 {"sender_user_id":"…","query":"部署"}；跨对话（全部群加当前对话）加 scope=all；` +
 		`查黑话/老梗或来龙去脉：先升序找最早出处 {"query":"词","order":"oldest","limit":10}，再用 {"from_message_id":"最早ID","order":"oldest"} 或 around 往后读，或用 {"query":"描述","order":"relevance"} 按对话窗口召回；` +
 		`读原文 {"ids":["…"]}；看前后文 {"operation":"around","message_id":"…"}。` +
-		`跨时段或上百条总结用 codemode 按 cursor 循环或并行调 chat_history（limit:500）。` +
+		`翻页传结果里的 cursor=next_cursor；跨时段或上百条总结用 codemode 按 cursor 循环或并行调 tools.chat_history（limit:500）。` +
 		`发言排行用 speakers，点赞/表情回应用 reactions，撤回用 recalls。`
 }
 
@@ -408,6 +411,16 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 		return t.runOnOwnedBot(ctx, operation, ids, input)
 	}
 
+	// offset 只给发言/表情统计翻页。读消息翻页用 cursor：以前 range 和 search 收到
+	// offset 一声不吭地忽略，模型拿 offset 循环读，每次都读回第一页（生产 2026-12-07）。
+	if intFromAny(input["offset"]) > 0 {
+		switch operation {
+		case "speakers", "speaker_stats", "reactions", "likes":
+		default:
+			return "", fmt.Errorf("offset 只用于 speakers/reactions 统计翻页；读消息翻页请传上次结果的 cursor=next_cursor，其他参数不变")
+		}
+	}
+
 	// 统计自己认 scope 和 group_id，放在 group_id 的限制前面。
 	switch operation {
 	case "speakers", "speaker_stats":
@@ -424,6 +437,18 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 	result, err := t.runOperation(ctx, operation, ids, input)
 	if err != nil {
 		return "", err
+	}
+	if (operation == "search" || operation == "find") && configToolString(input, "cursor") == "" {
+		user := strings.TrimSpace(configToolString(input, "sender_user_id"))
+		if user == "" {
+			user = strings.TrimSpace(configToolString(input, "sender_name"))
+		}
+		resolved := make([]string, 0, len(result.ResolvedSenders))
+		for _, speaker := range result.ResolvedSenders {
+			resolved = append(resolved, speaker.UserID)
+		}
+		lookup := &historyRelatedLookup{runtime: t.runtime, event: t.event}
+		result.Related = lookup.lookup(ctx, configToolString(input, "query"), user, resolved)
 	}
 	// 私聊里说「群里那款」时，模型照默认的 current 只翻了私聊，回一句「今天还没看到」
 	// 就让主人自己发图（生产 2026-11-03）。能跨群查的时候提醒它换范围。
