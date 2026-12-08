@@ -413,6 +413,7 @@
                 :provider-window="optionalTokenInput(form.context_window_tokens)"
                 :provider="form.provider === 'openai_compatible' ? (form.api_style === 'chat_completions' ? 'openai_chat' : 'openai_responses') : form.provider"
                 @editing-change="modelMetadataEditing = $event"
+                @test="openTest(formToPayload(), $event)"
               />
             </div>
             <div v-if="!mediaOnly" class="field">
@@ -700,7 +701,10 @@ watch(testKind, (kind, previous) => {
 const testModelOptions = computed<AppSelectOption[]>(() => {
   const target = testTarget.value;
   if (!target) return [];
-  return testModelIDs(target).map((id) => ({ value: id, label: id }));
+  const ids = testModelIDs(target);
+  // 标签上点测试时可能点的是没启用的模型：候选里默认不列它，但要能选中。
+  if (testModel.value && !ids.includes(testModel.value)) ids.unshift(testModel.value);
+  return ids.map((id) => ({ value: id, label: id }));
 });
 const providerKindOptions = llmProviderKinds.map((kind) => ({
   value: kind.id,
@@ -1432,9 +1436,11 @@ async function clearModels(): Promise<void> {
   }
 }
 
-function openTest(profile: LLMConfig): void {
+// 从编辑框里某个模型标签点进来时带着 model：测的是编辑框当前的草稿（没保存的地址、
+// Key 也算，Key 留空由后端按 id 沿用已保存的），并直接选中那个模型。
+function openTest(profile: LLMConfig, model?: string): void {
   testTarget.value = profile;
-  testModel.value = randomTestModel(profile);
+  testModel.value = model ?? randomTestModel(profile);
   testKindChoice.value = "";
   testMessage.value = defaultTestMessage(modelTestKind(profile, testModel.value));
   testReply.value = "";
