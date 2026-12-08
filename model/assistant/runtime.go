@@ -1359,24 +1359,33 @@ func (r *Runtime) Stop() error {
 }
 
 // ApplyProfiles 换上新的机器人配置集。channel 为 nil 表示只改行为配置：不断开连接、
-// 不重启处理流水线。连接参数或并发上限变了时传入新 channel，运行中的会先停再按新配置
-// 启动；新配置集里没有启用的机器人时保持停止。
+// 不重启处理流水线。连接参数变了时传入新 channel：运行中、并发上限没变、新旧都是
+// MultiChannel 时只增删变了的那几条连接，其余机器人不断线；否则先停再按新配置启动。
+// 新配置集里没有启用的机器人时保持停止。
 func (r *Runtime) ApplyProfiles(ctx context.Context, set ProfileSet, channel Channel) error {
 	if channel == nil {
-		for _, profile := range set.WithDefaults().Profiles {
-			// 平台已下线的机器人不建连，也不拦其它机器人的配置改动。
-			if resolved, err := set.ResolveConnection(profile); err == nil && resolved.Enabled && profileRunnable(resolved) {
-				if err := resolved.Validate(); err != nil {
-					return fmt.Errorf("机器人「%s」配置无效：%w", profile.Name, err)
-				}
-			}
+		if err := validateEnabledProfiles(set); err != nil {
+			return err
 		}
 		r.SetProfiles(set)
 		return nil
 	}
 	r.mu.Lock()
 	wasRunning := r.running
+	live, liveMulti := r.channel.(*MultiChannel)
+	semCap := cap(r.sem)
 	r.mu.Unlock()
+	if next, ok := channel.(*MultiChannel); ok && wasRunning && liveMulti {
+		// 处理流水线的并发上限取启用机器人里最大的，变了才需要整体重启。
+		if enabled, concurrency := enabledConcurrency(set); enabled > 0 && concurrency == semCap {
+			if err := validateEnabledProfiles(set); err != nil {
+				return err
+			}
+			r.SetProfiles(set)
+			live.Reconcile(next)
+			return nil
+		}
+	}
 	if wasRunning {
 		// 运行中修改 WebSocket/token 等连接参数时，先停掉旧连接再替换配置。
 		_ = r.Stop()
@@ -1393,6 +1402,33 @@ func (r *Runtime) ApplyProfiles(ctx context.Context, set ProfileSet, channel Cha
 		return nil
 	}
 	return r.Start(ctx)
+}
+
+// validateEnabledProfiles 检查每台启用、能建连的机器人配置都有效。
+func validateEnabledProfiles(set ProfileSet) error {
+	for _, profile := range set.WithDefaults().Profiles {
+		// 平台已下线的机器人不建连，也不拦其它机器人的配置改动。
+		if resolved, err := set.ResolveConnection(profile); err == nil && resolved.Enabled && profileRunnable(resolved) {
+			if err := resolved.Validate(); err != nil {
+				return fmt.Errorf("机器人「%s」配置无效：%w", profile.Name, err)
+			}
+		}
+	}
+	return nil
+}
+
+// enabledConcurrency 返回启用机器人的台数和其中最大的并发上限，和 Start 的算法一致。
+func enabledConcurrency(set ProfileSet) (int, int) {
+	enabled, concurrency := 0, 0
+	for _, profile := range set.WithDefaults().Profiles {
+		profile, err := set.ResolveConnection(profile)
+		if err != nil || !profile.Enabled || !profileRunnable(profile) {
+			continue
+		}
+		enabled++
+		concurrency = max(concurrency, profile.MaxBotConcurrency)
+	}
+	return enabled, concurrency
 }
 
 // CallOneBotAPI 调用 OneBot 原生 API，只在唯一一台 OneBot 机器人时可用；有多台时

@@ -122,7 +122,13 @@ func localMediaOriginProvider(oneBotServer *assistant.OneBotReverseServer, forwa
 	}
 }
 
-// newBotChannelSetFactory 按配置集重建全部通道。OneBot 反连监听器是进程内共享
+// cachedBotConnection 是通道工厂上一次建好的一条独立连接。
+type cachedBotConnection struct {
+	fingerprint string
+	channel     assistant.Channel
+}
+
+// newBotChannelSetFactory 按配置集组装全部通道，配置没变的独立连接沿用上次的实例。OneBot 反连监听器是进程内共享
 // 的单个实例，它的 endpoint/token 只能由这里决定——这是唯一的写入点，别处再写
 // 就会出现运行态和存储配置对不上的 401。
 func newBotChannelSetFactory(oneBotServer *assistant.OneBotReverseServer, forwardTracker *forwardWSOriginTracker, httpServers ...*assistant.OneBotHTTPChannel) func(assistant.ProfileSet) assistant.Channel {
@@ -130,13 +136,33 @@ func newBotChannelSetFactory(oneBotServer *assistant.OneBotReverseServer, forwar
 	if len(httpServers) > 0 {
 		httpServer = httpServers[0]
 	}
+	// 上一次建好的独立连接，按连接 ID 记下实例和配置指纹。配置没变的连接这次原样
+	// 交回去，运行时据此只增删变了的那几条，启停一台机器人不会让别的机器人掉线。
+	var cacheMu sync.Mutex
+	cache := map[string]cachedBotConnection{}
 	return func(set assistant.ProfileSet) assistant.Channel {
+		cacheMu.Lock()
+		defer cacheMu.Unlock()
 		set = set.WithDefaults()
 		bindings := make([]assistant.ChannelBinding, 0, len(set.Profiles))
 		oneBotAdded := false
 		httpAdded := false
 		var forwardChannels []*assistant.OneBotChannel
 		connections := make(map[string]assistant.Channel)
+		fingerprints := make(map[string]string)
+		nextCache := make(map[string]cachedBotConnection)
+		// reuse 取回配置没变的那份连接实例，没有就用 build 新建，并记进这次的缓存。
+		reuse := func(connectionID, fingerprint string, build func() assistant.Channel) assistant.Channel {
+			if cached, ok := cache[connectionID]; ok && cached.fingerprint == fingerprint {
+				nextCache[connectionID] = cached
+				return cached.channel
+			}
+			channel := build()
+			if channel != nil {
+				nextCache[connectionID] = cachedBotConnection{fingerprint: fingerprint, channel: channel}
+			}
+			return channel
+		}
 		for _, profile := range set.Profiles {
 			profile = profile.WithDefaults()
 			if !profile.Enabled {
@@ -156,9 +182,10 @@ func newBotChannelSetFactory(oneBotServer *assistant.OneBotReverseServer, forwar
 			profile = resolved
 			channel := connections[connectionID]
 			if channel != nil {
-				bindings = append(bindings, assistant.ChannelBinding{ProfileID: profile.ID, Platform: profile.Platform, Name: profile.Name, Channel: channel, ConnectionID: connectionID})
+				bindings = append(bindings, assistant.ChannelBinding{ProfileID: profile.ID, Platform: profile.Platform, Name: profile.Name, Channel: channel, ConnectionID: connectionID, Fingerprint: fingerprints[connectionID]})
 				continue
 			}
+			fingerprint := assistant.ConnectionFingerprint(profile)
 			if assistant.IsOneBotPlatform(profile.Platform) && profile.OneBotTransport == assistant.OneBotTransportHTTP {
 				if httpAdded {
 					log.Printf("diana 机器人「%s」(%s) 未接入：HTTP 回调只有一个进程级监听，已由另一台独立机器人占用；请改为复用那台的连接", profile.Name, profile.ID)
@@ -188,23 +215,31 @@ func newBotChannelSetFactory(oneBotServer *assistant.OneBotReverseServer, forwar
 				channel = oneBotServer
 			} else if assistant.IsOneBotPlatform(profile.Platform) && profile.WithDefaults().OneBotTransport == assistant.OneBotTransportForwardWS {
 				// 与 NewChannelForConfig 同一构造，额外登记一份给媒体回源推断。
-				forwardChannel := assistant.NewOneBotChannel(assistant.OneBotConfig{Endpoint: profile.OneBotWSEndpoint, AccessToken: profile.OneBotAccessToken})
-				channel = forwardChannel
-				forwardChannels = append(forwardChannels, forwardChannel)
+				channel = reuse(connectionID, fingerprint, func() assistant.Channel {
+					return assistant.NewOneBotChannel(assistant.OneBotConfig{Endpoint: profile.OneBotWSEndpoint, AccessToken: profile.OneBotAccessToken})
+				})
+				if forwardChannel, ok := channel.(*assistant.OneBotChannel); ok {
+					forwardChannels = append(forwardChannels, forwardChannel)
+				}
 			} else {
-				channel = assistant.NewChannelForConfig(profile)
+				channel = reuse(connectionID, fingerprint, func() assistant.Channel {
+					return assistant.NewChannelForConfig(profile)
+				})
 			}
 			if channel != nil {
 				connections[connectionID] = channel
+				fingerprints[connectionID] = fingerprint
 				bindings = append(bindings, assistant.ChannelBinding{
 					ConnectionID: connectionID,
 					ProfileID:    profile.ID,
 					Platform:     profile.Platform,
 					Name:         profile.Name,
 					Channel:      channel,
+					Fingerprint:  fingerprint,
 				})
 			}
 		}
+		cache = nextCache
 		if forwardTracker != nil {
 			forwardTracker.reset(forwardChannels)
 		}
