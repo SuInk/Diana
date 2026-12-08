@@ -93,7 +93,8 @@ export function imageModelSupportsAnimation(id: string, model?: LLMModelInfo): b
 export interface ModelMetadataDraft {
   id: string;
   context: string;
-  overrideCapabilities: boolean;
+  /** 智能配置：所有字段跟随模型目录和同步信息，保存时清掉全部手动设置。 */
+  smart: boolean;
   input: string[];
   output: string[];
   maxInput: string;
@@ -110,7 +111,8 @@ export function createModelMetadataDraft(model?: LLMModelInfo): ModelMetadataDra
   return {
     id: model?.id ?? "",
     context: model?.context_window_override ? String(model.context_window_override) : "",
-    overrideCapabilities: model ? Boolean(model.capabilities_override) : true,
+    // 自定义模型没有目录可跟，默认手动；已有模型没改过任何项时默认智能配置。
+    smart: model ? !hasModelOverrides(model) : false,
     // 创建时显式展示默认文字能力，用户可以改为视觉或生图。
     input: [...(effective?.input_modalities?.length ? effective.input_modalities : ["text"])],
     // 按名字认出来的动图模型（gpt-image-2.6）清单里不标 animation：打开手动设置时要
@@ -122,6 +124,17 @@ export function createModelMetadataDraft(model?: LLMModelInfo): ModelMetadataDra
     reasoningMode: model?.reasoning_mode ?? "",
     reasoningParams: Object.fromEntries(Object.entries(model?.reasoning_params ?? {}).map(([effort, value]) => [effort, JSON.stringify(value, null, 2)]))
   };
+}
+
+/** 智能配置时展示的内容：去掉全部手动设置后的目录值。 */
+export function createCatalogModelDraft(model: LLMModelInfo): ModelMetadataDraft {
+  const stripped: Record<string, unknown> = { ...model };
+  for (const key of overrideKeys) delete stripped[key];
+  return { ...createModelMetadataDraft(stripped as unknown as LLMModelInfo), smart: true };
+}
+
+function sameModalities(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every(value => b.includes(value));
 }
 
 function tokenField(raw: string, label: string): number {
@@ -150,7 +163,8 @@ function withKnownAnimation(model: LLMModelInfo | undefined, output: string[]): 
   return imageModelSupportsAnimation(model.id, model) ? [...output, "animation"] : output;
 }
 
-export function applyModelMetadataDraft(draft: ModelMetadataDraft, models: LLMModelInfo[], editingID?: string): LLMModelInfo[] {
+export function applyModelMetadataDraft(input: ModelMetadataDraft, models: LLMModelInfo[], editingID?: string): LLMModelInfo[] {
+  const draft = input.smart ? { ...input, context: "", maxInput: "", maxOutput: "", efforts: [], reasoningMode: "", reasoningParams: {} } : input;
   const id = (editingID ?? draft.id).trim();
   if (!id || /[,，\s]/.test(id)) throw new Error("请输入一个完整模型 ID，不要包含空格或逗号");
   if (!editingID && models.some(model => model.id === id)) throw new Error("这个模型已在列表中，请直接编辑它");
@@ -159,9 +173,9 @@ export function applyModelMetadataDraft(draft: ModelMetadataDraft, models: LLMMo
   if (context && (!/^\d+$/.test(context) || !Number.isSafeInteger(window) || window <= 0)) {
     throw new Error("上下文窗口请填写正整数 Token 数，留空表示取消覆盖");
   }
-  const input = normalizeModelModalities(draft.input);
-  const output = normalizeModelModalities(draft.output);
-  if (draft.overrideCapabilities && (!input.length || !output.length)) throw new Error("请至少选择一种输入能力和一种输出能力");
+  const inputs = normalizeModelModalities(draft.input);
+  const outputs = normalizeModelModalities(draft.output);
+  if (!draft.smart && (!inputs.length || !outputs.length)) throw new Error("请至少选择一种输入类型和一种输出类型");
   const maxInput = tokenField(draft.maxInput, "最大输入");
   const maxOutput = tokenField(draft.maxOutput, "最大输出");
   if (window && maxInput > window) throw new Error("最大输入不能超过上下文窗口");
@@ -169,19 +183,22 @@ export function applyModelMetadataDraft(draft: ModelMetadataDraft, models: LLMMo
   const efforts = sortReasoningLevels(draft.efforts);
   const reasoningParams = parseReasoningParams({ efforts, reasoningParams: draft.reasoningParams });
   const current = models.find(model => model.id === editingID);
+  // 手动模式下能力没改动就不写覆盖，目录以后更新能力时还能跟上；原来就有覆盖的保留。
+  const base = current && !current.capabilities_override ? createModelMetadataDraft(current) : undefined;
+  const capabilitiesChanged = !base || !sameModalities(inputs, base.input) || !sameModalities(outputs, base.output);
   const next: LLMModelInfo = {
     ...current,
     id,
     custom: current?.custom || !editingID || undefined,
     context_window_override: window || undefined,
-    capabilities_override: draft.overrideCapabilities ? { input_modalities: input, output_modalities: output } : undefined,
+    capabilities_override: !draft.smart && capabilitiesChanged ? { input_modalities: inputs, output_modalities: outputs } : undefined,
     max_input_tokens_override: maxInput || undefined,
     max_output_tokens_override: maxOutput || undefined,
     reasoning_efforts_override: efforts.length ? efforts : undefined,
     reasoning_mode: draft.reasoningMode || undefined,
     reasoning_params: reasoningParams,
-    // 目录里的档位随保存后后端重新计算；先按手动选的显示，免得保存前用途页的档位不对。
-    reasoning_efforts: efforts.length ? efforts : current?.reasoning_efforts_override ? undefined : current?.reasoning_efforts
+    // 保存前先按生效档位显示，免得用途页的档位不对；清掉手动档位就回到目录档位。
+    reasoning_efforts: efforts.length ? efforts : current?.reasoning_efforts_override ? current.catalog_reasoning_efforts : current?.reasoning_efforts
   };
   return current ? models.map(model => model.id === editingID ? next : model) : [...models, next];
 }

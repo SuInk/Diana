@@ -14,8 +14,8 @@
 <script setup lang="ts">
 import { ref } from "vue";
 import { ChevronDown } from "@lucide/vue";
-defineProps<{ id: string; title: string }>();
-const open = ref(false);
+const props = defineProps<{ id: string; title: string; defaultOpen?: boolean }>();
+const open = ref(Boolean(props.defaultOpen));
 </script>
 
 <style scoped>

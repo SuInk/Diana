@@ -10,75 +10,78 @@
       <button class="btn" type="button" :disabled="disabled" @click="start()"><Plus :size="14" aria-hidden="true" />自定义模型</button>
     </div>
 
-    <Modal v-if="draft" wide :title="editingID ? '编辑模型' : '自定义模型'" :initial-focus="editingID ? '#model-metadata-context' : '#model-metadata-id'" @close="cancel">
-      <p class="hint">设置应用到当前草稿，保存提供商配置后生效。</p>
-      <div class="model-metadata-fields">
-        <div class="field">
-          <label for="model-metadata-id">模型 ID</label>
-          <input id="model-metadata-id" ref="idInput" v-model="draft.id" class="input" :readonly="Boolean(editingID)" autocomplete="off" placeholder="例如 my-vision-model" />
-        </div>
+    <Modal v-if="draft" :title="editingID ? '编辑模型' : '自定义模型'" :initial-focus="editingID ? '#model-smart-config' : '#model-metadata-id'" @close="cancel">
+      <div class="model-editor-body">
+      <div class="model-smart">
+        <AppSwitch id="model-smart-config" :model-value="draft.smart" @update:model-value="setSmart">智能配置</AppSwitch>
+        <p class="hint">{{ draft.smart ? "上下文、输出上限、输入输出类型和思考设置都跟随模型目录与同步信息。" : "按下面填的值；数字留空的项仍跟随模型目录。" }}改动在保存提供商配置后生效。</p>
+      </div>
+      <div class="field">
+        <label for="model-metadata-id">模型 ID</label>
+        <input id="model-metadata-id" ref="idInput" v-model="draft.id" class="input model-id-input" :readonly="Boolean(editingID)" autocomplete="off" placeholder="例如 my-vision-model" />
+      </div>
+      <fieldset class="model-form" :disabled="draft.smart">
         <div class="field">
           <label for="model-metadata-context">上下文窗口 <span class="muted">Token</span></label>
-          <input id="model-metadata-context" ref="contextInput" v-model="draft.context" class="input" inputmode="numeric" placeholder="留空使用提供商设置或兜底值" aria-describedby="model-context-hint" />
+          <input id="model-metadata-context" v-model="draft.context" class="input" inputmode="numeric" :placeholder="contextPlaceholder" aria-describedby="model-context-hint" />
           <span id="model-context-hint" class="hint">{{ contextHint }}</span>
-        </div>
-        <div class="field">
-          <label for="model-metadata-max-input">最大输入 <span class="muted">Token</span></label>
-          <input id="model-metadata-max-input" v-model="draft.maxInput" class="input" inputmode="numeric" placeholder="留空只受上下文窗口限制" aria-describedby="model-max-input-hint" />
-          <span id="model-max-input-hint" class="hint">单次请求里输入最多占多少，超出时先裁旧历史。{{ catalogHint(currentModel?.max_input_tokens) }}</span>
         </div>
         <div class="field">
           <label for="model-metadata-max-output">最大输出 <span class="muted">Token</span></label>
           <input id="model-metadata-max-output" v-model="draft.maxOutput" class="input" inputmode="numeric" :placeholder="maxOutputPlaceholder" aria-describedby="model-max-output-hint" />
-          <span id="model-max-output-hint" class="hint">单次回复最多生成多少，含思考内容。{{ catalogHint(currentModel?.max_output_tokens) }}</span>
+          <span id="model-max-output-hint" class="hint">单次回复最多生成多少，含思考内容。</span>
         </div>
-      </div>
-      <AppSwitch v-model="draft.overrideCapabilities">手动设置模型能力</AppSwitch>
-      <p class="hint">{{ draft.overrideCapabilities ? '输入图片 + 输出文字用于视觉理解；输出图片用于图片生成，再勾动图才会接 GIF 请求（gpt-image-2.6 会自动勾上）。' : '跟随同步的能力信息；没有能力信息时保持待确认。' }}</p>
-      <div v-if="draft.overrideCapabilities" class="model-capability-fields">
-        <div class="field">
-          <span class="model-capability-label">输入能力</span>
-          <div class="model-capability-options" role="group" aria-label="输入能力">
-            <button v-for="item in inputOptions" :key="item.value" type="button" class="model-capability-option" :aria-pressed="draft.input.includes(item.value)" @click="toggle('input', item.value)"><Check v-if="draft.input.includes(item.value)" :size="13" aria-hidden="true" />{{ item.label }}</button>
+      </fieldset>
+      <AppDisclosure id="model-advanced" title="高级设置" :default-open="advancedOpen">
+        <fieldset class="model-form model-advanced" :disabled="draft.smart">
+          <div class="field">
+            <label for="model-metadata-max-input">最大输入 <span class="muted">Token</span></label>
+            <input id="model-metadata-max-input" v-model="draft.maxInput" class="input" inputmode="numeric" :placeholder="maxInputPlaceholder" aria-describedby="model-max-input-hint" />
+            <span id="model-max-input-hint" class="hint">单次请求里输入最多占多少，超出时先裁旧历史。</span>
           </div>
-        </div>
-        <div class="field">
-          <span class="model-capability-label">输出能力</span>
-          <div class="model-capability-options" role="group" aria-label="输出能力">
-            <button v-for="item in outputOptions" :key="item.value" type="button" class="model-capability-option" :aria-pressed="draft.output.includes(item.value)" @click="toggle('output', item.value)"><Check v-if="draft.output.includes(item.value)" :size="13" aria-hidden="true" />{{ item.label }}</button>
-          </div>
-        </div>
-      </div>
-      <section class="model-reasoning" aria-labelledby="model-reasoning-title">
-        <h3 id="model-reasoning-title" class="model-section-title">思考</h3>
-        <div class="field">
-          <span class="model-capability-label">可选档位</span>
-          <div class="model-capability-options" role="group" aria-label="可选思考档位">
-            <button v-for="level in reasoningLevels" :key="level.value" type="button" class="model-capability-option" :aria-pressed="draft.efforts.includes(level.value)" @click="toggleEffort(level.value)"><Check v-if="draft.efforts.includes(level.value)" :size="13" aria-hidden="true" />{{ level.label }}</button>
-          </div>
-          <span class="hint">{{ effortsHint }}</span>
-        </div>
-        <div v-if="modeOptions.length" class="field model-reasoning-mode">
-          <label for="model-reasoning-mode">发送方式</label>
-          <AppSelect id="model-reasoning-mode" v-model="draft.reasoningMode" :options="modeOptions.map(option => ({ value: option.value, label: option.label }))" aria-label="思考发送方式" />
-          <span class="hint">{{ modeHint }}</span>
-        </div>
-        <AppDisclosure id="model-reasoning-params" :title="customParamsTitle">
-          <div class="model-param-body">
-            <p class="hint">按档位把一个 JSON 对象逐层合并进请求体，对象里的值覆盖同名字段，写 null 删掉这个字段。例如通义千问加思考预算：<code>{"thinking_budget": 4096}</code></p>
-            <div class="model-capability-options" role="tablist" aria-label="选择要编辑的档位">
-              <button v-for="effort in paramEfforts" :key="effort" type="button" role="tab" class="model-capability-option" :aria-selected="paramEffort === effort" :aria-pressed="paramEffort === effort" @click="paramEffort = effort">{{ levelLabel(effort) }}<span v-if="draft.reasoningParams[effort]?.trim()" class="model-param-dot" aria-label="已设置"></span></button>
+          <div class="field">
+            <span class="model-field-label">输入类型</span>
+            <div class="model-capability-options" role="group" aria-label="输入类型">
+              <button v-for="item in inputOptions" :key="item.value" type="button" class="model-check" :aria-pressed="draft.input.includes(item.value)" @click="toggle('input', item.value)"><span class="model-check-box" aria-hidden="true"><Check v-if="draft.input.includes(item.value)" :size="11" :stroke-width="3" /></span>{{ item.label }}</button>
             </div>
-            <textarea v-if="paramEffort" :key="paramEffort" v-model="draft.reasoningParams[paramEffort]" class="input model-param-json" rows="4" spellcheck="false" :aria-label="`${levelLabel(paramEffort)}档自定义 JSON`" placeholder="{}"></textarea>
+          </div>
+          <div class="field">
+            <span class="model-field-label">输出类型</span>
+            <div class="model-capability-options" role="group" aria-label="输出类型">
+              <button v-for="item in outputOptions" :key="item.value" type="button" class="model-check" :aria-pressed="draft.output.includes(item.value)" @click="toggle('output', item.value)"><span class="model-check-box" aria-hidden="true"><Check v-if="draft.output.includes(item.value)" :size="11" :stroke-width="3" /></span>{{ item.label }}</button>
+            </div>
+            <span class="hint">输入图片 + 输出文字用于视觉理解；输出图片用于图片生成，再勾动图才会接 GIF 请求。</span>
+          </div>
+          <div class="field">
+            <span class="model-field-label">思考档位（从低到高）</span>
+            <div class="model-capability-options" role="group" aria-label="思考档位">
+              <span v-for="effort in shownEfforts" :key="effort" class="model-effort" :class="{ following: !draft.efforts.length }">{{ levelLabel(effort) }}<button type="button" class="model-effort-remove" :aria-label="`去掉${levelLabel(effort)}档`" @click="removeEffort(effort)"><X :size="12" aria-hidden="true" /></button></span>
+              <button v-if="remainingEfforts.length" type="button" class="model-effort model-effort-add" :aria-expanded="addingEffort" aria-label="添加思考档位" @click="addingEffort = !addingEffort"><Plus :size="14" aria-hidden="true" /></button>
+            </div>
+            <div v-if="addingEffort && remainingEfforts.length" class="model-capability-options" role="group" aria-label="可添加的档位">
+              <button v-for="effort in remainingEfforts" :key="effort" type="button" class="model-effort model-effort-option" @click="addEffort(effort)"><Plus :size="12" aria-hidden="true" />{{ levelLabel(effort) }}</button>
+            </div>
+            <span class="hint">{{ effortsHint }}</span>
+          </div>
+          <div class="field">
+            <span class="model-field-label">思考参数映射</span>
+            <AppSelect v-if="modeOptions.length" id="model-reasoning-mode" v-model="draft.reasoningMode" :disabled="draft.smart" :options="modeOptions.map(option => ({ value: option.value, label: option.label }))" aria-label="思考发送方式" />
+            <span v-if="modeHint" class="hint">{{ modeHint }}</span>
+            <div class="model-capability-options model-param-tabs" role="tablist" aria-label="选择要编辑的档位">
+              <button v-for="effort in paramEfforts" :key="effort" type="button" role="tab" class="model-param-tab" :aria-selected="paramEffort === effort" @click="paramEffort = effort">{{ levelLabel(effort) }}<span v-if="draft.reasoningParams[effort]?.trim()" class="model-param-dot" aria-label="已设置"></span></button>
+            </div>
+            <textarea v-if="paramEffort" :key="paramEffort" v-model="draft.reasoningParams[paramEffort]" class="input model-param-json" rows="3" spellcheck="false" :aria-label="`${levelLabel(paramEffort)}档自定义 JSON`" placeholder='{}'></textarea>
+            <span class="hint">按档位把 JSON 对象逐层合并进请求体，写 null 删掉字段。例如通义千问加思考预算：<code>{"thinking_budget": 4096}</code></span>
             <div v-if="paramEffort" class="model-param-preview">
-              <span class="model-capability-label">「{{ levelLabel(paramEffort) }}」档实际发送</span>
+              <span class="model-field-label">「{{ levelLabel(paramEffort) }}」档实际发送</span>
               <pre>{{ previewText }}</pre>
             </div>
           </div>
-        </AppDisclosure>
-      </section>
+        </fieldset>
+      </AppDisclosure>
       <p v-if="error" class="model-metadata-error" role="alert">{{ error }}</p>
-      <template #footer><button class="btn ghost" type="button" @click="cancel">取消编辑</button><button class="btn primary" type="button" @click="apply"><Check :size="14" aria-hidden="true" />应用模型设置</button></template>
+      </div>
+      <template #footer><button class="btn ghost model-reset" type="button" @click="reset">重置表单</button><span class="model-footer-gap"></span><button class="btn ghost" type="button" @click="cancel">取消</button><button class="btn primary" type="button" @click="apply"><Check :size="14" aria-hidden="true" />应用</button></template>
     </Modal>
 
     <div v-if="modelValue.length" class="model-chips model-catalog-list" aria-label="模型列表">
@@ -100,8 +103,8 @@
 import { computed, nextTick, ref, watch } from "vue";
 import { Check, Pencil, Plug, Plus, X } from "@lucide/vue";
 import type { LLMModelInfo } from "../api";
-import { applyModelMetadataDraft, createModelMetadataDraft, hasModelOverrides, modelCapabilitySummary, type ModelMetadataDraft } from "../lib/model-metadata";
-import { reasoningLevels, reasoningModeOptions, previewReasoningFields } from "../lib/model-reasoning";
+import { applyModelMetadataDraft, createCatalogModelDraft, createModelMetadataDraft, hasModelOverrides, modelCapabilitySummary, type ModelMetadataDraft } from "../lib/model-metadata";
+import { reasoningLevels, reasoningModeOptions, previewReasoningFields, sortReasoningLevels } from "../lib/model-reasoning";
 import { askConfirm } from "../lib/confirm";
 import Modal from "./Modal.vue";
 import AppSwitch from "./AppSwitch.vue";
@@ -115,16 +118,21 @@ const draft = ref<ModelMetadataDraft | null>(null);
 const editingID = ref<string>();
 const error = ref("");
 const idInput = ref<HTMLInputElement>();
-const contextInput = ref<HTMLInputElement>();
+// 切回手动时恢复之前填的值；打开时的草稿留给「重置表单」。
+let manualDraft: ModelMetadataDraft | null = null;
+let openedDraft: ModelMetadataDraft | null = null;
+const addingEffort = ref(false);
 const currentModel = computed(() => props.modelValue.find(model => model.id === editingID.value));
 watch(() => props.modelValue, () => {
   if (draft.value && editingID.value && !currentModel.value) cancel();
 });
-const contextHint = computed(() => {
+// 输入框直接显示目录值，留空就按它算。
+const contextPlaceholder = computed(() => {
   const reference = currentModel.value?.context_window_tokens;
-  const prefix = props.providerWindow ? `提供商统一覆盖为 ${props.providerWindow.toLocaleString("en-US")}，优先于模型窗口。` : "填写后用于这个模型的实际上下文预算。";
-  return prefix + (reference ? `目录参考：${reference.toLocaleString("en-US")} Token。` : "");
+  return reference ? String(reference) : "留空使用提供商设置或兜底值";
 });
+const contextHint = computed(() => props.providerWindow ? `提供商统一覆盖为 ${props.providerWindow.toLocaleString("en-US")}，优先于这里。` : "这个模型实际用的上下文预算。");
+const maxInputPlaceholder = computed(() => currentModel.value?.max_input_tokens ? String(currentModel.value.max_input_tokens) : "留空只受上下文窗口限制");
 const modalityOptions = [{ value: "text", label: "文字" }, { value: "image", label: "图片" }, { value: "audio", label: "音频" }, { value: "video", label: "视频" }];
 // 动图只是输出能力：生图候选按它筛，GIF 请求不会落到只出静图的模型上。
 const outputModalityOptions = [...modalityOptions, { value: "animation", label: "动图" }];
@@ -134,26 +142,32 @@ const outputOptions = computed(() => options(outputModalityOptions, draft.value?
 
 const modeOptions = computed(() => reasoningModeOptions(props.provider ?? ""));
 const modeHint = computed(() => modeOptions.value.find(option => option.value === draft.value?.reasoningMode)?.hint);
-const maxOutputPlaceholder = computed(() => props.provider === "anthropic" ? "留空按 32000 发（Anthropic 必填）" : "留空不发，由服务端按模型处理");
-function catalogHint(value?: number): string { return value ? `目录参考：${value.toLocaleString("en-US")}。` : ""; }
+const maxOutputPlaceholder = computed(() => {
+  if (currentModel.value?.max_output_tokens) return String(currentModel.value.max_output_tokens);
+  return props.provider === "anthropic" ? "留空按 32000 发（Anthropic 必填）" : "留空不发，由服务端按模型处理";
+});
+const advancedOpen = computed(() => Boolean(draft.value && !draft.value.smart && (draft.value.maxInput || draft.value.efforts.length || draft.value.reasoningMode || Object.values(draft.value.reasoningParams).some(raw => raw.trim()) || currentModel.value?.capabilities_override)));
 function levelLabel(value: string): string { return reasoningLevels.find(level => level.value === value)?.label ?? value; }
+// 后端单独给出不看手动设置的目录档位（models.dev 优先），手动设过档位也能看到原值。
+const catalogEfforts = computed(() => sortReasoningLevels(currentModel.value?.catalog_reasoning_efforts ?? []));
+// 没手动改过档位时显示目录档位（虚线），增删任何一档就转成手动列表。
+const shownEfforts = computed(() => draft.value?.efforts.length ? draft.value.efforts : catalogEfforts.value);
+const remainingEfforts = computed(() => reasoningLevels.map(level => level.value).filter(value => !shownEfforts.value.includes(value)));
 const effortsHint = computed(() => {
-  if (draft.value?.efforts.length) return "用途里的思考强度只能选这些档位，选了没勾的档位时按最近的更高档发。";
-  const catalog = currentModel.value?.reasoning_efforts;
-  return catalog?.length ? `不选表示跟随模型目录：${catalog.map(levelLabel).join(" / ")}。` : "不选表示不限制，用途里选什么档就发什么档。";
+  if (draft.value?.efforts.length) {
+    const catalog = catalogEfforts.value.length ? `目录档位：${catalogEfforts.value.map(levelLabel).join(" / ")}。` : "";
+    return `用途里的思考强度只能选这些档位，选了没列的档位时按最近的更高档发。全部去掉就回到跟随模型目录。${catalog}`;
+  }
+  return catalogEfforts.value.length ? "虚线是模型目录的档位；增删任意一档就转为手动列表。" : "目录没标档位，不限制：用途里选什么档就发什么档。";
 });
 // 自定义 JSON 按当前可选档位编辑；没手动选档位时列出目录档位，再没有就列全部。
 const paramEfforts = computed(() => {
-  const selected = draft.value?.efforts.length ? draft.value.efforts : currentModel.value?.reasoning_efforts;
+  const selected = shownEfforts.value;
   const base = selected?.length ? selected : reasoningLevels.map(level => level.value);
   return reasoningLevels.map(level => level.value).filter(value => base.includes(value));
 });
 const paramEffort = ref("");
 watch(paramEfforts, efforts => { if (!efforts.includes(paramEffort.value)) paramEffort.value = efforts.find(effort => effort === "high") ?? efforts[efforts.length - 1] ?? ""; }, { immediate: true });
-const customParamsTitle = computed(() => {
-  const count = Object.entries(draft.value?.reasoningParams ?? {}).filter(([effort, raw]) => raw.trim() && paramEfforts.value.includes(effort)).length;
-  return count ? `每档自定义 JSON（已设 ${count} 档）` : "每档自定义 JSON（高级）";
-});
 const previewText = computed(() => {
   if (!draft.value || !paramEffort.value) return "";
   let custom: Record<string, unknown> | undefined;
@@ -178,17 +192,47 @@ function summary(model: LLMModelInfo): string {
 }
 async function start(model?: LLMModelInfo) {
   editingID.value = model?.id;
-  draft.value = createModelMetadataDraft(model);
+  const created = createModelMetadataDraft(model);
+  draft.value = created;
+  openedDraft = cloneDraft(created);
+  manualDraft = null;
+  addingEffort.value = false;
   error.value = "";
   emit("editing-change", true);
   await nextTick();
-  (model ? contextInput.value : idInput.value)?.focus();
+  if (!model) idInput.value?.focus();
 }
-function cancel() { draft.value = null; editingID.value = undefined; error.value = ""; emit("editing-change", false); }
-function toggleEffort(value: string) {
+function cancel() { draft.value = null; editingID.value = undefined; error.value = ""; manualDraft = openedDraft = null; emit("editing-change", false); }
+// 草稿是响应式代理，structuredClone 克隆不了，走 JSON。
+function cloneDraft(value: ModelMetadataDraft): ModelMetadataDraft { return JSON.parse(JSON.stringify(value)); }
+function setSmart(on: boolean) {
   if (!draft.value) return;
-  const values = draft.value.efforts;
-  draft.value.efforts = values.includes(value) ? values.filter(item => item !== value) : [...values, value];
+  error.value = "";
+  addingEffort.value = false;
+  if (on) {
+    manualDraft = cloneDraft(draft.value);
+    draft.value = currentModel.value ? createCatalogModelDraft(currentModel.value) : { ...draft.value, smart: true };
+    draft.value.id = manualDraft.id;
+    return;
+  }
+  draft.value = manualDraft ? { ...manualDraft, smart: false } : { ...draft.value, smart: false };
+}
+function reset() {
+  if (!openedDraft) return;
+  draft.value = cloneDraft(openedDraft);
+  manualDraft = null;
+  addingEffort.value = false;
+  error.value = "";
+}
+function removeEffort(value: string) {
+  if (!draft.value) return;
+  draft.value.efforts = shownEfforts.value.filter(item => item !== value);
+  error.value = "";
+}
+function addEffort(value: string) {
+  if (!draft.value) return;
+  draft.value.efforts = sortReasoningLevels([...shownEfforts.value, value]);
+  if (!remainingEfforts.value.length) addingEffort.value = false;
   error.value = "";
 }
 function toggle(field: "input" | "output", value: string) {
@@ -241,36 +285,42 @@ async function remove(model: LLMModelInfo) {
 .model-catalog-edit > svg { width: 12px; height: 12px; }
 .model-catalog-edit:hover { background: var(--accent-soft); color: var(--accent); }
 .model-catalog-chip button:disabled { opacity: .4; cursor: default; }
-.model-metadata-panel { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); }
-.model-metadata-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
-.model-metadata-heading strong { font-size: 14px; }
-.model-metadata-heading p { margin: 5px 0 0; }
-.model-metadata-fields, .model-capability-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; min-width: 0; }
-.model-metadata-fields .field { min-width: 0; }
-.model-metadata-fields .muted { margin-left: 4px; font-size: 11px; font-weight: 400; }
-.model-metadata-panel > .hint { margin: 0; }
-.model-capability-label { font-size: 12px; color: var(--muted); }
-.model-capability-options { display: flex; flex-wrap: wrap; gap: 6px; }
-.model-capability-option { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 34px; min-width: 52px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
-.model-capability-option[aria-pressed="true"] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
-.model-capability-option:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-.model-reasoning { display: grid; gap: 12px; padding-top: 14px; border-top: 1px solid var(--border); }
-.model-section-title { margin: 0; font-size: 14px; font-weight: 600; }
-.model-reasoning-mode { max-width: 360px; }
-.model-param-json { min-height: 96px; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; resize: vertical; }
+.model-editor-body { display: grid; gap: 18px; }
+.model-editor-body .hint { margin: 0; font-size: 11.5px; color: var(--muted); }
+.model-smart { display: grid; gap: 4px; }
+.model-form { display: grid; gap: 16px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.model-form:disabled { opacity: .6; }
+.model-form .muted { margin-left: 4px; font-size: 11px; font-weight: 400; }
+.model-advanced { padding-top: 8px; }
+.model-id-input { font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); }
+.model-field-label { font-size: 13px; font-weight: 600; }
+.model-capability-options { display: flex; flex-wrap: wrap; gap: 8px; }
+.model-check { display: inline-flex; align-items: center; gap: 8px; min-height: 34px; padding: 5px 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; cursor: pointer; }
+.model-check[aria-pressed="true"] { background: var(--surface-2); border-color: var(--border-strong); }
+.model-check-box { display: inline-flex; align-items: center; justify-content: center; width: 16px; height: 16px; border: 1px solid var(--border-strong); border-radius: 4px; background: var(--surface); }
+.model-check[aria-pressed="true"] .model-check-box { border-color: var(--accent); background: var(--accent); color: #fff; }
+.model-effort { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 4px 6px 4px 12px; border: 1px solid var(--border-strong); border-radius: 8px; background: var(--surface); color: var(--text); font: inherit; font-size: 13px; }
+.model-effort.following { border-style: dashed; color: var(--muted); }
+.model-effort-remove { display: inline-flex; padding: 3px; border: 0; border-radius: 4px; background: transparent; color: var(--muted); cursor: pointer; }
+.model-effort-remove:hover { background: var(--surface-2); color: var(--text); }
+.model-effort-add { padding: 4px 10px; cursor: pointer; color: var(--muted); }
+.model-effort-option { padding: 4px 12px; gap: 4px; border-style: dashed; color: var(--muted); cursor: pointer; }
+.model-effort-add:hover, .model-effort-option:hover { color: var(--accent); border-color: var(--accent); }
+.model-check:focus-visible, .model-effort:focus-visible, .model-effort-remove:focus-visible, .model-param-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.model-form:disabled button { cursor: default; }
+.model-param-tabs { gap: 4px; }
+.model-param-tab { display: inline-flex; align-items: center; gap: 4px; min-height: 28px; padding: 3px 10px; border: 1px solid transparent; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.model-param-tab[aria-selected="true"] { color: var(--accent); border-color: var(--accent); background: color-mix(in srgb, var(--accent) 9%, var(--surface)); }
+.model-param-json { min-height: 72px; font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, monospace); font-size: 12px; resize: vertical; }
 .model-param-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 .model-param-preview { display: grid; gap: 4px; }
 .model-param-preview pre { margin: 0; padding: 8px 10px; border-radius: 8px; background: var(--surface-2); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.model-param-body { display: grid; gap: 10px; padding-top: 6px; }
-.model-param-body .hint { margin: 0; }
 .model-metadata-error { color: var(--danger, #d2453b); margin: 0; font-size: 12px; }
-.model-metadata-footer { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; padding-top: 4px; }
+.model-reset { padding-inline: 4px; color: var(--muted); text-decoration: underline; text-underline-offset: 3px; }
+.model-footer-gap { flex: 1; }
 @media (max-width: 640px) {
   .model-catalog-tools { flex-direction: column; align-items: stretch; }
   .model-catalog-list { max-height: 320px; }
-  .model-metadata-fields, .model-capability-fields { grid-template-columns: 1fr; }
-  .model-reasoning-mode { max-width: none; }
-  .model-metadata-panel { padding: 12px; }
-  .model-capability-option { min-height: 40px; }
+  .model-check, .model-effort { min-height: 40px; }
 }
 </style>
