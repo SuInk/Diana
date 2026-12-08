@@ -4620,7 +4620,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
 			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
-		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, withLaterSenderMessages(turnMessageIDs, replyHistory, event))
+		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, r.withLaterSenderMessages(turnMessageIDs, replyHistory, event))
 		if entityIndexMessage != nil {
 			messages = append(messages, *entityIndexMessage)
 		}
@@ -7993,12 +7993,16 @@ func (r *Runtime) sendChannelPayloadWithRetry(ctx context.Context, msg OutgoingM
 	return nil, fmt.Errorf("diana: send failed after %d attempts: %w", attempts, lastErr)
 }
 
-// withLaterSenderMessages 在历史跳过名单里加上当前发言者在触发消息之后发的消息。
-// 入站消息一到就进历史，合并判定要再等几秒，判成补充时 Agent 已经拿着含这条的
-// 历史在跑，补充又以【补充】接进下一步，同一句话在请求里出现两遍，还排在当前
-// 消息前面。11-01～02 生产 125 个带补充的主回复请求里 72 个如此。这些消息要么
-// 作为补充接进本轮，要么自己另起一轮，本轮历史里都不需要。
-func withLaterSenderMessages(skip map[string]bool, history []MessageEvent, event MessageEvent) map[string]bool {
+// withLaterSenderMessages 在历史跳过名单里加上当前发言者在触发消息之后、还可能并进
+// 本轮的消息。入站消息一到就进历史，合并判定要再等几秒，判成补充时 Agent 已经拿着
+// 含这条的历史在跑，补充又以【补充】接进下一步，同一句话在请求里出现两遍，还排在
+// 当前消息前面。11-01～02 生产 125 个带补充的主回复请求里 72 个如此。
+//
+// 只跳过还在连发登记表里的（路由中、等着并进来或自己在回答的）。已经单独定案、
+// 注销了登记的（判了不接话、自己回完了）既不会以【补充】接进来，也不会再有人回，
+// 从历史里拿掉就整句丢了：12-09 生产里群友要大家定时发生日祝福，6 秒后同一人补了
+// 日期，路由判它在回别人、不接话，本轮历史又把它跳过，机器人反问是哪天。
+func (r *Runtime) withLaterSenderMessages(skip map[string]bool, history []MessageEvent, event MessageEvent) map[string]bool {
 	sender := strings.TrimSpace(event.UserID)
 	if sender == "" || event.Outbound {
 		return skip
@@ -8008,6 +8012,9 @@ func withLaterSenderMessages(skip map[string]bool, history []MessageEvent, event
 		messageID := strings.TrimSpace(item.MessageID)
 		if messageID == "" || item.Outbound || item.Time <= event.Time ||
 			strings.TrimSpace(item.UserID) != sender || item.GroupID != event.GroupID {
+			continue
+		}
+		if !skip[messageID] && !r.senderTurnOpen(item) {
 			continue
 		}
 		if out == nil {
