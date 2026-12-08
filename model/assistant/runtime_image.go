@@ -1219,6 +1219,50 @@ func (r *Runtime) unshareOutgoingMedia(msg OutgoingMessage) OutgoingMessage {
 	return msg
 }
 
+// recordSentMessage 把发出去的消息记进本轮的出站概览。发给桥的图片早已换成分享
+// 地址，那个地址十分钟就过期、主机名还是桥视角的（比如 host.docker.internal），
+// 原样记下的话，WebUI 事件详情过一会儿就认不回文件也拉不到图，机器人发的表情包
+// 全成了「图片不可用」。这里先还原成本地路径再记。
+func (r *Runtime) recordSentMessage(ctx context.Context, msg OutgoingMessage) {
+	turn := outboundTurnFromContext(ctx)
+	if turn == nil {
+		return
+	}
+	msg = r.unshareOutgoingMedia(msg)
+	msg.Segments = r.unshareImageSegments(msg.Segments)
+	turn.recordSentMessage(msg)
+}
+
+// unshareImageSegments 把图片消息段里的分享地址还原成本地路径，换不回的保持原样。
+func (r *Runtime) unshareImageSegments(segments []MessageSegment) []MessageSegment {
+	r.mu.RLock()
+	resolver, _ := r.localMedia.(LocalMediaPathResolver)
+	r.mu.RUnlock()
+	if resolver == nil {
+		return segments
+	}
+	var out []MessageSegment
+	for index, segment := range segments {
+		if !strings.EqualFold(strings.TrimSpace(segment.Type), "image") {
+			continue
+		}
+		path, ok := resolver.ResolveSharedPath(segment.Data["file"])
+		if !ok {
+			continue
+		}
+		if out == nil {
+			out = append([]MessageSegment(nil), segments...)
+		}
+		data := cloneSegmentData(segment.Data)
+		data["file"] = path
+		out[index].Data = data
+	}
+	if out == nil {
+		return segments
+	}
+	return out
+}
+
 func (r *Runtime) shareLocalMedia(path string) (string, bool) {
 	r.mu.RLock()
 	sharer := r.localMedia

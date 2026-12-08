@@ -300,7 +300,7 @@
                       @click="openOutboundImage(event, index + 1, media.label)"
                     >
                       <img
-                        :src="`${eventOutboundImageURL(event, index + 1)}?thumbnail=1`"
+                        :src="eventOutboundImageThumbnailURL(event, index + 1)"
                         :alt="outboundImageAlt(index + 1, media.label)"
                         loading="lazy"
                         decoding="async"
@@ -762,6 +762,7 @@ import { formatClock, formatNumber, formatTime } from "../lib/format";
 import { cacheUtilization, eventPurposeTokens, groupCacheByPurpose } from "../lib/llm-usage";
 import { askConfirm } from "../lib/confirm";
 import { compactID, displayMessageText, displayChatIdentity } from "../lib/message-display";
+import { demoStickerImage } from "../demo/demo-sticker-image";
 import { currentView, navigate, viewQuery } from "../router";
 import { recordsActionsHost } from "../lib/records-actions";
 import { onLiveEvent, stream } from "../lib/stream";
@@ -882,6 +883,7 @@ const traceLoading = ref<Record<string, boolean>>({});
 const traceLoaded = ref<Record<string, boolean>>({});
 const traceSteps = ref<Record<string, AppLogEntry[]>>({});
 const traceEmptyReason = ref<Record<string, string>>({});
+const demoImages = import.meta.env.VITE_DEMO_MODE === "true";
 const failedImages = ref<Record<string, boolean>>({});
 const activeImage = ref<{ url: string; alt: string } | null>(null);
 const pendingLiveEvents = ref(false);
@@ -1067,8 +1069,21 @@ function openImage(event: AssistantEventDetail, imageIndex: number, summary?: st
 }
 
 // 机器人这一轮发出去的图（表情包、插件直发的图）。序号从 1 开始，和接口一致。
+// 演示模式没有后端，<img> 又绕过 fetch 拦截，出站图换成按事件生成的示意图。
 function eventOutboundImageURL(event: AssistantEventDetail, index: number): string {
+  if (demoImages) return demoStickerImage(demoImageSeed(`${event.id}:${index}`));
   return `/api/assistant/events/${encodeURIComponent(event.id)}/outbound-images/${index}`;
+}
+
+function eventOutboundImageThumbnailURL(event: AssistantEventDetail, index: number): string {
+  const url = eventOutboundImageURL(event, index);
+  return demoImages ? url : `${url}?thumbnail=1`;
+}
+
+function demoImageSeed(value: string): string {
+  let seed = 0;
+  for (const char of value) seed = (seed * 31 + char.charCodeAt(0)) >>> 0;
+  return seed.toString(16).padStart(8, "0");
 }
 
 function outboundImageKey(event: AssistantEventDetail, index: number): string {

@@ -5229,7 +5229,7 @@ func (r *Runtime) deliverResolverMessages(ctx context.Context, event MessageEven
 	}
 	stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, resolverDeliveryFingerprint(event, resp, []OutgoingMessage{directMsg}))
 	if alreadyDelivered {
-		outboundTurnFromContext(ctx).recordSentMessage(directMsg)
+		r.recordSentMessage(ctx, directMsg)
 		outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
 		r.noteSenderTurnDelivered(ctx, event)
 		cleanupLocalMediaFilesLater(resp.VideoURLs, resolverLocalMediaTTL)
