@@ -1021,6 +1021,54 @@ func TestCrossSessionSentMessageVisibleAfterAccountSwitchReusesMessageID(t *test
 	if strings.Index(joined, "主人让我来问问") > strings.Index(joined, "八百多") {
 		t.Fatalf("换号后的消息顺序错了：%s", joined)
 	}
+	// 撞号的两条不能顶着同一个消息号进 prompt：别名按号码算，同号同别名，模型按它
+	// 引用、撤回、转发时会指到旧号那条。旧号的行照常显示，只是不带可指认的号。
+	owners := map[string][]string{}
+	for _, item := range runtime.sessionHistory(target) {
+		if item.MessageID != "" {
+			owners[item.MessageID] = append(owners[item.MessageID], item.SelfID)
+		}
+		prefix := historyLinePrefix(item)
+		switch item.RawMessage {
+		case "旧号时期对方的话", "旧号时期机器人的话":
+			if item.MessageID != "" || strings.Contains(prefix, "#") {
+				t.Fatalf("旧号消息仍带消息号：%q %q", item.MessageID, prefix)
+			}
+		case "主人让我来问问，你那边进度到多少了":
+			if !strings.Contains(prefix, "#42") {
+				t.Fatalf("新号消息的消息号丢了：%q", prefix)
+			}
+		case "八百多":
+			if !strings.Contains(prefix, "#41") {
+				t.Fatalf("新号消息的消息号丢了：%q", prefix)
+			}
+		}
+	}
+	for id, selfIDs := range owners {
+		if len(selfIDs) != 1 || selfIDs[0] != "10000" {
+			t.Fatalf("消息号 %s 仍归多个账号：%v", id, selfIDs)
+		}
+	}
+}
+
+// 没撞号时，旧号的消息保留消息号：只有跟新号冲突的那几条才去掉。
+func TestRetireSupersededAccountMessageIDsOnlyTouchesCollisions(t *testing.T) {
+	events := []MessageEvent{
+		{Kind: EventKindPrivate, SelfID: "10001", UserID: "777", MessageID: "40", Time: 1},
+		{Kind: EventKindPrivate, SelfID: "10001", UserID: "777", MessageID: "42", Time: 2},
+		{Kind: EventKindPrivate, SelfID: "10000", UserID: "777", MessageID: "42", Time: 9},
+		{Kind: EventKindPrivate, UserID: "777", MessageID: "43", Time: 10},
+	}
+	got := retireSupersededAccountMessageIDs(events)
+	want := []string{"40", "", "42", "43"}
+	for index, item := range got {
+		if item.MessageID != want[index] {
+			t.Fatalf("第 %d 条消息号 = %q，want %q", index, item.MessageID, want[index])
+		}
+	}
+	if events[1].MessageID != "42" {
+		t.Fatal("不能改调用方传进来的切片")
+	}
 }
 
 // 同一个账号的同一条消息，内存和存储里各有一份时仍然只留一条。
