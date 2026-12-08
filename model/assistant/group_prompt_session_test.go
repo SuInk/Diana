@@ -231,7 +231,9 @@ func TestTurnHistorySkipsSenderMessagesAfterTrigger(t *testing.T) {
 	other := at("50003", "30002", "在呢，怎么啦？", 1793585364)
 	supplement := at("50004", "30001", "有点意思", 1793585366)
 	history := []MessageEvent{earlier, current, other, supplement}
-	skip := withLaterSenderMessages(map[string]bool{"50009": true}, history, current)
+	// 补充还在路由里，连发登记表里有它。
+	r.noteSenderTurnArrival(supplement)
+	skip := r.withLaterSenderMessages(map[string]bool{"50009": true}, history, current)
 	if !skip["50004"] || !skip["50009"] || skip["50001"] || skip["50003"] {
 		t.Fatalf("skip = %v", skip)
 	}
@@ -249,8 +251,42 @@ func TestTurnHistorySkipsSenderMessagesAfterTrigger(t *testing.T) {
 			t.Fatalf("missing %q:\n%s", want, joined.String())
 		}
 	}
-	if got := withLaterSenderMessages(nil, []MessageEvent{earlier, current, other}, current); got != nil {
+	if got := r.withLaterSenderMessages(nil, []MessageEvent{earlier, current, other}, current); got != nil {
 		t.Fatalf("nothing later from sender, skip = %v", got)
+	}
+}
+
+// 12-09 生产：群友喊大家定时给自己发生日祝福，6 秒后同一人补了日期；补的那条单独
+// 过路由判了不接话、登记已注销，既不会以【补充】接进来也没人再回。本轮历史又跳过
+// 它，机器人反问是哪天。已定案的后续消息要留在历史里。
+func TestTurnHistoryKeepsSettledLaterSenderMessages(t *testing.T) {
+	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	at := func(id, user, text string, unix int64) MessageEvent {
+		return MessageEvent{Kind: EventKindGroup, GroupID: "40001", MessageID: id, UserID: user, SenderName: user, RawMessage: text, Time: unix}
+	}
+	current := at("10021", "30001", "大家帮我定个生日祝福帖", 1793585400)
+	settled := at("10022", "30001", "12 月 18", 1793585406)
+	other := at("10023", "30002", "哪天呀", 1793585406)
+	pending := at("10024", "30001", "再补一句", 1793585408)
+	r.noteSenderTurnArrival(settled)
+	r.finishSenderTurn(settled)
+	r.noteSenderTurnArrival(pending)
+	history := []MessageEvent{current, settled, other, pending}
+	skip := r.withLaterSenderMessages(nil, history, current)
+	if skip["10022"] || skip["10023"] || !skip["10024"] {
+		t.Fatalf("skip = %v", skip)
+	}
+	stable := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
+	var joined strings.Builder
+	for _, message := range stable {
+		joined.WriteString(message.Content)
+		joined.WriteString("\n")
+	}
+	if !strings.Contains(joined.String(), "12 月 18") {
+		t.Fatalf("settled later message dropped from history:\n%s", joined.String())
+	}
+	if strings.Contains(joined.String(), "再补一句") {
+		t.Fatalf("pending supplement stayed in history:\n%s", joined.String())
 	}
 }
 

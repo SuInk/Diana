@@ -167,6 +167,19 @@ func (r *Runtime) senderTurnLocked(key, messageID string) *senderTurn {
 	return nil
 }
 
+// senderTurnOpen 报告这条消息是否还在连发登记表里：还在路由、等着被接走，或者
+// 自己那一轮还没收尾。单独定案（不接话、已回完）的轮次收尾时就注销了。
+func (r *Runtime) senderTurnOpen(event MessageEvent) bool {
+	key := directReplyMergeKey(event)
+	messageID := strings.TrimSpace(event.MessageID)
+	if key == "" || messageID == "" {
+		return false
+	}
+	r.replyInterruptMu.Lock()
+	defer r.replyInterruptMu.Unlock()
+	return r.senderTurnLocked(key, messageID) != nil
+}
+
 // pruneSenderTurnsLocked 清掉过期的登记。还在跑的轮次（收尾时自己注销）和待定的
 // 交接（等接手那一轮结算）不清。
 func (r *Runtime) pruneSenderTurnsLocked(now time.Time) {
