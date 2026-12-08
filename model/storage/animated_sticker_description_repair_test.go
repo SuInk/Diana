@@ -23,7 +23,7 @@ func TestRepairAnimatedStickerDescriptions(t *testing.T) {
 	ctx := context.Background()
 	hash := func(c string) string { return strings.Repeat(c, 64) }
 	tagged, untagged, fresh, still := hash("a"), hash("b"), hash("c"), hash("d")
-	old := animatedStickerStoryboardSince - 1000
+	old := assistant.GIFStoryboardSince - 1000
 	for _, row := range []struct {
 		hash, mime  string
 		description string
@@ -31,7 +31,7 @@ func TestRepairAnimatedStickerDescriptions(t *testing.T) {
 	}{
 		{tagged, "image/gif", "蓝发人物侧卧睡觉", old},
 		{untagged, "image/gif", "第一帧像在挥手", old},
-		{fresh, "image/gif", "多帧看过的描述", animatedStickerStoryboardSince + 1000},
+		{fresh, "image/gif", "多帧看过的描述", assistant.GIFStoryboardSince + 1000},
 		{still, "image/png", "静态图描述", old},
 	} {
 		if _, err := store.db.ExecContext(ctx, `INSERT INTO image_descriptions (content_sha256, description, source_session, source_message_id, source, version, created_at, updated_at) VALUES (?, ?, '', '', 'vision', 'recall-image-v1', ?, ?)`, row.hash, row.description, row.updated, row.updated); err != nil {

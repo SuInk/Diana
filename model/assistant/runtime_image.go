@@ -914,7 +914,7 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 		description := strings.TrimSpace(segment.Data[recallImageDescriptionKey])
 		if description == "" && store != nil {
 			if hash, ok := imageSegmentContentSHA256(segment); ok {
-				if record, found, err := store.GetImageDescription(ctx, hash); err == nil && found {
+				if record, found, err := loadImageDescription(ctx, store, hash, func() bool { return imageSegmentIsGIF(segment) }); err == nil && found {
 					description = strings.TrimSpace(record.Description)
 				} else if err != nil {
 					log.Printf("diana history image description cache load failed: %v", err)
@@ -970,7 +970,7 @@ func ownStickerPicture(ctx context.Context, store ImageDescriptionStore, segment
 	description := strings.TrimSpace(segment.Data[recallImageDescriptionKey])
 	if description == "" && store != nil {
 		if hash, ok := imageSegmentContentSHA256(segment); ok {
-			if record, found, err := store.GetImageDescription(ctx, hash); err == nil && found {
+			if record, found, err := loadImageDescription(ctx, store, hash, func() bool { return imageSegmentIsGIF(segment) }); err == nil && found {
 				description = strings.TrimSpace(record.Description)
 			}
 		}

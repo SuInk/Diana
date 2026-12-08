@@ -378,7 +378,7 @@ func normalizeLLMImageParts(body []byte, contentType string) ([]string, error) {
 // animatedGIFParts 把多帧 GIF 换成一张按时间顺序排列的分镜图（见 gif_storyboard.go），
 // 单帧 GIF 和其他格式返回 false 走原来的流程。
 func animatedGIFParts(body []byte) ([]string, bool) {
-	if !bytes.HasPrefix(body, []byte("GIF8")) {
+	if !imageBytesAreGIF(body) {
 		return nil, false
 	}
 	storyboard, _, ok := gifStoryboard(body)
