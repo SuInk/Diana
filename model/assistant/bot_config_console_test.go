@@ -277,3 +277,60 @@ func TestBotConfigSharesOnePendingSlotAcrossUpdateAndApply(t *testing.T) {
 		t.Fatal("group member reached the console manager")
 	}
 }
+
+// 线上 12-08：主人回「确认」那一轮，模型先把同一份改动再暂存一遍才 confirm，消息号被
+// 换成本条，confirm 判成自确认，回了几次「确认」都没生效。内容不变的重新暂存沿用原
+// 消息号；改了内容的仍要下一条消息确认。
+func TestBotConfigRestagingSameChangeKeepsConfirmable(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.ID, cfg.OwnerID, cfg.AgentMode, cfg.Enabled = "b", "owner", AgentModeStandard, true
+	saver := &participationToolSaver{cfg: cfg}
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, saver, nil)
+	r.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	manager := &testConsoleConfigManager{}
+	r.SetConsoleConfigManager(manager)
+	event := MessageEvent{ProfileID: "b", UserID: "owner", Kind: EventKindPrivate, MessageID: "1"}
+	run := func(in map[string]any) error {
+		_, err := newDianaBotConfigTool(r, event).Run(context.Background(), in)
+		return err
+	}
+	confirm := map[string]any{"operation": "confirm"}
+
+	apply := map[string]any{"operation": "apply", "resource": "security", "resource_action": "update", "payload": map[string]any{"new_username": "x"}}
+	if err := run(apply); err != nil {
+		t.Fatal(err)
+	}
+	event.MessageID = "2"
+	if err := run(apply); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(confirm); err != nil || manager.calls != 1 {
+		t.Fatalf("confirm after identical apply restage: err=%v calls=%d", err, manager.calls)
+	}
+
+	fields := map[string]any{"operation": "update", "scope": "bot", "fields": map[string]any{"enabled": false}}
+	event.MessageID = "3"
+	if err := run(fields); err != nil {
+		t.Fatal(err)
+	}
+	event.MessageID = "4"
+	if err := run(fields); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(confirm); err != nil || saver.cfg.Enabled {
+		t.Fatalf("confirm after identical fields restage: err=%v enabled=%v", err, saver.cfg.Enabled)
+	}
+
+	event.MessageID = "5"
+	if err := run(apply); err != nil {
+		t.Fatal(err)
+	}
+	event.MessageID = "6"
+	changed := map[string]any{"operation": "apply", "resource": "security", "resource_action": "update", "payload": map[string]any{"new_username": "y"}}
+	if err := run(changed); err != nil {
+		t.Fatal(err)
+	}
+	if err := run(confirm); err == nil || manager.calls != 1 {
+		t.Fatal("changed restage was confirmed in the same message")
+	}
+}
