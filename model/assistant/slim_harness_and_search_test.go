@@ -466,7 +466,7 @@ func TestSilentTurnDoesNotReplacePreviousTranscriptTurn(t *testing.T) {
 	}
 	key := replySessionKey(baseEvent)
 	afterFirst, _, ok := rt.transcriptTurns.get(key)
-	if !ok || afterFirst.reply != "早安呀" {
+	if !ok || afterFirst.last().reply != "早安呀" {
 		t.Fatalf("expected previous turn after normal reply, got %+v ok=%v", afterFirst, ok)
 	}
 
@@ -479,7 +479,7 @@ func TestSilentTurnDoesNotReplacePreviousTranscriptTurn(t *testing.T) {
 		t.Fatal("expected silent finish error on second turn")
 	}
 	afterSilent, _, _ := rt.transcriptTurns.get(key)
-	if afterSilent.reply != afterFirst.reply || afterSilent.human.Content != afterFirst.human.Content {
+	if !afterSilent.sameAs(afterFirst) {
 		t.Fatalf("silent turn replaced previous turn: %+v", afterSilent)
 	}
 }

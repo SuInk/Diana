@@ -5415,13 +5415,13 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		r.recordReplyContext(event, cfg, requestRecorder)
 	}
 	if transcriptKey != "" && err == nil {
-		// 照 chatluna：发出了回复才记成上一轮；静默的一轮不记，下一轮仍接着更早那一轮。
+		// 照 chatluna：发出了回复才记进累积的各轮；静默的一轮不记，下一轮仍接着更早那一轮。
 		// 记在 Agent 跑完时，回复还没过审核、也没发出；这一版最后被丢掉的话由
 		// rollbackTranscriptTurn 撤回。
 		silentTurn := resp.Silent || (!isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
 		silentWithoutDelivery := silentTurn && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
 		if reply := chatGatewayNormalizeReply(resp.Text); !silentWithoutDelivery && reply != "" {
-			transcript.turn.reply = reply
+			transcript.turn.setReply(reply)
 			r.transcriptTurns.putUndoable(transcriptUndoFromContext(ctx), transcriptKey, transcript.generation, transcript.turn)
 		}
 	}
