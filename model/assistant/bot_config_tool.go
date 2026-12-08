@@ -28,9 +28,7 @@ func newDianaBotConfigTool(r *Runtime, event MessageEvent) *dianaBotConfigTool {
 }
 func (*dianaBotConfigTool) Name() string { return botConfigToolName }
 func (*dianaBotConfigTool) Description() string {
-	return "读取和修改 Diana 配置。日常设置用 update：当前群启停、触发词、插件开关（group_settings），接话（含省 Token 的规则触发 proactive_mode=rules）、入群欢迎、回复行为（behavior：换行分条、打字延迟、回复字数、随机复读、禁言期间处理等）、插件详细设置（plugin_settings）和其余 WebUI 设置（fields）；群级需主人或实时核验的群管理员，机器人级和诊断仅主人。开启或关闭欢迎修改 welcome_enabled，不创建事件任务。" +
-		"update 改不了的走控制台：catalog 列资源，get 带 resource 查询，apply（resource、resource_action、target、payload）修改。覆盖机器人全部字段（含各用途模型完整路由、主人身份、Agent 权限、连接参数）、提供商、插件凭据、缓存、媒体保留、访问安全、登录会话、受信应用，以及浏览器来源、浏览器控制、桌面控制、内置浏览器、自动更新和群风格学习等全局开关（config.yaml 启动项用 runtime_config），仅主人本人或控制台管理对话可用。" +
-		"改动直接生效，不要先问用户要不要改；只有改错了会让机器人掉线或把人锁在外面的（删机器人、连接参数与凭据、主人身份与权限、Agent 权限、控制台账号、登录会话、受信应用）会返回脱敏预览并暂存，等用户在后续消息同意（怎么说都行）再 confirm，discard 放弃。保存成功才报告生效，密钥和 URL 不得回显。"
+	return "读取和修改 Diana 配置。update 改日常设置：群启停、触发词、插件开关（group_settings），接话（rules 模式省 Token）、入群欢迎（welcome_enabled）、回复行为（behavior）、插件设置（plugin_settings）、其余字段（fields）；群级需主人或核验过的群管理员，机器人级仅主人。模型路由、提供商、凭据、安全、全局开关等用 catalog→get→apply，仅主人。改动直接生效，别先问；删机器人、连接凭据、主人与 Agent 权限等会暂存，用户后续同意后 confirm。保存成功才报生效，不回显密钥和 URL。"
 }
 func (*dianaBotConfigTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
