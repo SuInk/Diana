@@ -334,7 +334,7 @@ func (r *Runtime) sendForwardPluginResponse(ctx context.Context, event MessageEv
 		if alreadyDelivered {
 			for _, message := range messages {
 				if !outgoingMessageEmpty(message) {
-					outboundTurnFromContext(ctx).recordSentMessage(message)
+					r.recordSentMessage(ctx, message)
 				}
 			}
 			r.noteSenderTurnDelivered(ctx, event)

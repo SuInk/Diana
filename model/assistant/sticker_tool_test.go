@@ -283,6 +283,52 @@ func TestStickerToolSendRecordsWhichStickerWasSent(t *testing.T) {
 	}
 }
 
+// 发给桥的表情包会换成十分钟就过期的分享地址；事件记录得留本地路径，否则 WebUI
+// 过一会儿就既认不回文件、也拉不到桥视角的主机名，表情包显示成「图片不可用」。
+func TestStickerToolSendRecordsLocalPathInsteadOfShareURL(t *testing.T) {
+	dir := t.TempDir()
+	stickerPath := filepath.Join(dir, "sticker.gif")
+	body := []byte("sticker-image")
+	if err := os.WriteFile(stickerPath, body, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "request"}
+	store := &stickerHistoryStore{events: map[string][]MessageEvent{
+		sessionKey(event): {{Kind: EventKindGroup, GroupID: "group-1", MessageID: "sticker", Time: 2, Segments: []MessageSegment{{Type: "image", Data: map[string]string{
+			"summary": "[无语]", "cached_file": stickerPath, imageContentSHA256Key: imageBytesSHA256(body),
+		}}}}},
+	}}
+	channel := &recordingChannel{}
+	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
+	runtime.SetMessageHistoryStore(store)
+	runtime.SetLocalMediaSharer(NewLocalMediaStore("http://host.docker.internal:18080/media/resolver"))
+	tool := newDianaStickerTool(runtime, event, SettingValues{stickerSettingHistoryLimit: 1000, stickerSettingSearchResults: 8, stickerSettingIncludeGeneric: true})
+
+	ctx := withOutboundTurn(context.Background(), "turn-1")
+	output, err := tool.Run(ctx, map[string]any{"operation": "search", "query": "无语"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var search stickerToolResult
+	if err := json.Unmarshal([]byte(output), &search); err != nil || len(search.Candidates) != 1 {
+		t.Fatalf("search=%s err=%v", output, err)
+	}
+	if _, err := tool.Run(ctx, map[string]any{"operation": "send", "sticker_id": search.Candidates[0].ID}); err != nil {
+		t.Fatal(err)
+	}
+	sent := channel.sentSnapshot()
+	if len(sent) != 1 || !strings.Contains(fmt.Sprint(sent[0].ImageURLs, sent[0].Segments), "http://host.docker.internal:18080/media/resolver/") {
+		t.Fatalf("桥收到的应是分享地址: %#v", sent)
+	}
+	delivery := outboundTurnFromContext(ctx).delivery()
+	if len(delivery.Media) != 1 {
+		t.Fatalf("delivery = %#v", delivery)
+	}
+	if media := delivery.Media[0]; media.Source != stickerPath || media.Label != "[无语]" {
+		t.Fatalf("media = %#v", media)
+	}
+}
+
 // 内联图片（生图常见的 data URI）不往事件表里塞，只标出来；超出上限的只计数。
 func TestOutboundTurnRecordsImageSourcesWithinLimit(t *testing.T) {
 	turn := &outboundTurn{id: "t"}
