@@ -60,6 +60,9 @@ func (c *TelegramChannel) sendTextWithRichFallback(ctx context.Context, msg Outg
 func telegramRichNeeded(blocks []any) bool {
 	for _, block := range blocks {
 		entry, _ := block.(map[string]any)
+		if telegramRichHasMath(entry) {
+			return true
+		}
 		switch entry["type"] {
 		case "heading", "list", "table":
 			return true
@@ -72,22 +75,28 @@ func telegramRichNeeded(blocks []any) bool {
 	return false
 }
 
-// Typed blocks avoid Telegram's Markdown-specific math and escaping rules.
+// Typed blocks avoid Telegram's Markdown escaping rules; $…$ and $$…$$ formulas
+// are extracted up front and sent as typed math nodes.
 // Unsupported constructs use the established entities path, never disappear.
 func telegramRichBlocks(markdown string) ([]any, bool) {
 	if strings.Contains(markdown, "<diana-") || len(markdown) > 32768 {
 		return nil, false
 	}
+	markdown, maths, ok := telegramRichExtractMath(markdown)
+	if !ok {
+		return nil, false
+	}
 	source := []byte(markdown)
 	parser := goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.Linkify)).Parser()
 	document := parser.Parse(text.NewReader(source))
-	r := telegramRichBlockRenderer{source: source, valid: true}
+	r := telegramRichBlockRenderer{source: source, maths: maths, valid: true}
 	blocks := r.blocks(document, 0)
 	return blocks, r.valid && len(blocks) > 0
 }
 
 type telegramRichBlockRenderer struct {
 	source []byte
+	maths  []telegramRichMath
 	valid  bool
 	count  int
 }
@@ -120,12 +129,20 @@ func (r *telegramRichBlockRenderer) blocks(parent ast.Node, depth int) []any {
 		case *ast.Heading:
 			block = map[string]any{"type": "heading", "size": n.Level, "text": r.inline(node)}
 		case *ast.FencedCodeBlock:
-			block = map[string]any{"type": "pre", "text": string(n.Lines().Value(r.source))}
-			if language := string(n.Language(r.source)); language != "" {
+			body := r.restore(string(n.Lines().Value(r.source)))
+			language := string(n.Language(r.source))
+			if language == "math" {
+				if expr := strings.TrimSpace(body); expr != "" {
+					block = map[string]any{"type": "mathematical_expression", "expression": expr}
+					break
+				}
+			}
+			block = map[string]any{"type": "pre", "text": body}
+			if language != "" {
 				block["language"] = language
 			}
 		case *ast.CodeBlock:
-			block = map[string]any{"type": "pre", "text": string(n.Lines().Value(r.source))}
+			block = map[string]any{"type": "pre", "text": r.restore(string(n.Lines().Value(r.source)))}
 		case *ast.Blockquote:
 			block = map[string]any{"type": "blockquote", "blocks": r.blocks(node, depth+1)}
 		case *ast.List:
@@ -228,9 +245,9 @@ func (r *telegramRichBlockRenderer) inline(parent ast.Node) []any {
 					body.Write(t.Value(r.source))
 				}
 			}
-			raw = append(raw, map[string]any{"type": "code", "text": body.String()})
+			raw = append(raw, map[string]any{"type": "code", "text": r.restore(body.String())})
 		case *ast.Link:
-			url := telegramRichInlineText(n.Destination)
+			url := r.restore(telegramRichInlineText(n.Destination))
 			if normalizedHTTPURL(url) == "" {
 				r.valid = false
 				return nil
@@ -271,6 +288,38 @@ func (r *telegramRichBlockRenderer) inline(parent ast.Node) []any {
 	if telegramRichLeakedDelimiters(literal.String()) {
 		r.valid = false
 		return nil
+	}
+	return r.mathParts(out)
+}
+
+func (r *telegramRichBlockRenderer) restore(text string) string {
+	return telegramRichRestoreMath(text, r.maths)
+}
+
+// mathParts 在强调配对都处理完以后，把正文里的公式占位符换成行内公式节点；
+// 补救配对生成的加粗、斜体里也可能有公式，一并展开。
+func (r *telegramRichBlockRenderer) mathParts(nodes []any) []any {
+	if len(r.maths) == 0 {
+		return nodes
+	}
+	out := make([]any, 0, len(nodes))
+	for _, node := range nodes {
+		switch v := node.(type) {
+		case string:
+			for _, part := range telegramSplitMath(v, r.maths) {
+				if m, ok := part.(telegramRichMath); ok {
+					part = map[string]any{"type": "mathematical_expression", "expression": m.expression}
+				}
+				out = append(out, part)
+			}
+		case map[string]any:
+			if nested, ok := v["text"].([]any); ok && v["type"] != "code" {
+				v["text"] = r.mathParts(nested)
+			}
+			out = append(out, v)
+		default:
+			out = append(out, node)
+		}
 	}
 	return out
 }
