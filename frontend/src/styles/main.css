@@ -2390,17 +2390,6 @@ code {
   color: var(--text);
 }
 
-/* 底部的「设置」是导航项，停在那一页时和主列表一样亮起来。 */
-.nav-action.active {
-  background: var(--accent-soft);
-  color: var(--accent-strong);
-  font-weight: 600;
-}
-
-:root[data-theme="dark"] .nav-action.active {
-  color: var(--accent);
-}
-
 /* 人设生成器与「自定义注入文案」折叠区 */
 .field-head {
   display: flex;

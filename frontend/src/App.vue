@@ -86,18 +86,6 @@
       </nav>
 
       <div class="nav-footer">
-        <button
-          v-for="item in footerNavItems"
-          :key="item.id"
-          class="nav-action"
-          :class="{ active: isActiveNav(item.id) }"
-          type="button"
-          :title="item.hint"
-          @click="go(item.id)"
-        >
-          <component :is="navIcon(item.id)" :size="16" aria-hidden="true" />
-          <span class="nav-label">{{ item.label }}</span>
-        </button>
         <button class="nav-action" type="button" :title="themeToggleLabel" @click="cycleTheme">
           <component :is="themeIcon" :size="16" aria-hidden="true" />
           <span class="nav-label">{{ themeModeLabel }}</span>
@@ -245,7 +233,7 @@ import {
   Users,
   Wrench
 } from "@lucide/vue";
-import { currentView, navItemForView, navItems, navSections, navigate, type ViewID } from "./router";
+import { currentView, navItemForView, navSections, navigate, type ViewID } from "./router";
 import { markSpaceSeen, refreshSpaceUnread, spaceUnread } from "./lib/space-unread";
 import { ALL_PROFILES, botCreateRequested, botScope, reconcileBotScope, requestBotScope, setBotScope } from "./lib/bot-scope";
 import { scopeSwitching } from "./lib/scope-transition";
@@ -507,7 +495,6 @@ function ensureConcreteGroupScope(): void {
   if (first) setBotScope(first);
 }
 const sections = computed(() => navSections());
-const footerNavItems = navItems.filter((item) => item.footer);
 
 const viewTitle = computed(() => viewTitles[currentView.value]);
 
