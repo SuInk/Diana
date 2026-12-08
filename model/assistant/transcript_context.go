@@ -12,9 +12,12 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// transcriptRecentLimit 是「# 最近消息」里最多留几条聊天记录。加上「# 最后消息」那一条
-// 共 40 条，和 chatluna-character 的 maxMessages 默认值一样。
-const transcriptRecentLimit = 39
+// transcriptRecentLimit 是「# 最近消息」里最多留几条聊天记录：配置的「最近消息条数」
+// 减去「# 最后消息」那一条。默认共 40 条，和 chatluna-character 的 maxMessages 默认值
+// 一样；机器人和群都能改，见 BotConfig.RecentMessageLimit。
+func transcriptRecentLimit(cfg BotConfig) int {
+	return clampRecentMessageLimit(cfg.RecentMessageLimit) - 1
+}
 
 // transcriptFold 是和上一轮重复的聊天记录折起来后留下的占位，照搬 chatluna-character。
 const transcriptFold = "..."
@@ -216,14 +219,14 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 	if ok {
 		previous = &turn
 	}
-	build := buildTranscriptContext(messages, ownLine, previous)
+	build := buildTranscriptContext(messages, ownLine, previous, transcriptRecentLimit(cfg))
 	build.generation = generation
 	return build
 }
 
 // buildTranscriptContext 是 transcriptContext 不依赖运行时的部分。messages 的最后一条
 // user 是当前消息，它后面的（工具进度存档这类）原样接在本轮 user 后面。
-func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn) transcriptBuild {
+func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn, recentLimit int) transcriptBuild {
 	head := 0
 	for head < len(messages) && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem {
 		head++
@@ -264,8 +267,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		// 以前几轮的工具调用和结果不进聊天记录，chatluna 里也没有。
 	}
-	if len(recent) > transcriptRecentLimit {
-		recent = recent[len(recent)-transcriptRecentLimit:]
+	if len(recent) > recentLimit {
+		recent = recent[len(recent)-recentLimit:]
 	}
 	last := messages[current]
 	images = append(images, llmImageParts(last)...)

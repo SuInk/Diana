@@ -34,7 +34,7 @@ func TestBuildTranscriptContextMergesIntoOneUserMessage(t *testing.T) {
 		{Role: llm.RoleUser, Content: "[12-07 10:01:00 #m_2] 雨天（50002）: 在吗", Priority: llm.MessagePriorityCurrent},
 		{Role: llm.RoleAssistant, Content: "（本轮工具循环）"},
 	}
-	build := buildTranscriptContext(messages, transcriptOwnLine, nil)
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}))
 	if len(build.messages) != 3 || build.messages[0].Content != "人设" || build.messages[2].Content != "（本轮工具循环）" {
 		t.Fatalf("应只剩系统头、一条 user 和当前消息之后的部分: %#v", build.messages)
 	}
@@ -62,8 +62,8 @@ func TestBuildTranscriptContextKeepsLatestFortyMessages(t *testing.T) {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 晴天（50001）: 第" + string(rune('A'+index%26)) + string(rune('a'+index/26)), SourceKey: "k"})
 	}
 	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 当前"})
-	build := buildTranscriptContext(messages, transcriptOwnLine, nil)
-	if len(build.turn.recent) != transcriptRecentLimit || build.turn.recent[0] != messages[12].Content {
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}))
+	if len(build.turn.recent) != transcriptRecentLimit(BotConfig{}) || build.turn.recent[0] != messages[12].Content {
 		t.Fatalf("应留最近 39 条: %d 条，第一条 %q", len(build.turn.recent), build.turn.recent[0])
 	}
 }
@@ -83,7 +83,7 @@ func TestBuildTranscriptContextFoldsAgainstPreviousTurn(t *testing.T) {
 		{Role: llm.RoleUser, Content: "d", SourceKey: "kd"},
 		{Role: llm.RoleUser, Content: "当前"},
 	}
-	build := buildTranscriptContext(messages, transcriptOwnLine, previous)
+	build := buildTranscriptContext(messages, transcriptOwnLine, previous, transcriptRecentLimit(BotConfig{}))
 	if len(build.messages) != 4 || build.messages[1].Content != "上一轮的 user" ||
 		build.messages[2].Role != llm.RoleAssistant || build.messages[2].Content != "上一轮的回复" {
 		t.Fatalf("上一轮的 user 和回复要排在本轮前面: %#v", build.messages)
@@ -106,7 +106,7 @@ func TestBuildTranscriptContextKeepsCurrentImages(t *testing.T) {
 		{Role: llm.RoleSystem, Content: "人设"},
 		{Role: llm.RoleUser, Parts: []llm.ContentPart{{Type: llm.ContentPartText, Text: "[历史] 晴天（50001）: 看图"}, image}},
 	}
-	build := buildTranscriptContext(messages, transcriptOwnLine, nil)
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}))
 	parts := build.messages[1].Parts
 	if len(parts) != 2 || parts[0].Type != llm.ContentPartText || !strings.Contains(parts[0].Text, "# 最后消息\n[历史] 晴天（50001）: 看图") || !reflect.DeepEqual(parts[1], image) {
 		t.Fatalf("图片要跟着本轮 user: %#v", parts)
@@ -132,7 +132,7 @@ func TestBuildTranscriptContextKeepsImageLabelsWithImages(t *testing.T) {
 			own,
 		}},
 	}
-	build := buildTranscriptContext(messages, transcriptOwnLine, nil)
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}))
 	parts := build.messages[1].Parts
 	want := []llm.ContentPart{
 		{Type: llm.ContentPartText, Text: "图1：群友 18:52:36发的图（原图，message_id=800）"},
@@ -236,5 +236,27 @@ func TestRollbackTranscriptTurnRestoresPreviousTurn(t *testing.T) {
 	r.rollbackTranscriptTurn(undo)
 	if got, _, _ := r.transcriptTurns.get(key); got.reply != "后来的" {
 		t.Fatalf("后来写的上一轮不能被撤掉，got %+v", got)
+	}
+}
+
+// 「最近消息条数」可以配：机器人设 10，群单独设 20 时以群为准；超出 5–200 的收回范围内。
+func TestTranscriptRecentLimitFollowsConfig(t *testing.T) {
+	messages := []llm.Message{{Role: llm.RoleSystem, Content: "人设"}}
+	for index := 0; index < 30; index++ {
+		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 晴天（50001）: 第" + string(rune('A'+index%26)) + string(rune('a'+index/26)), SourceKey: "k"})
+	}
+	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 当前"})
+	bot := BotConfig{RecentMessageLimit: 10}.WithDefaults()
+	if got := len(buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(bot)).turn.recent); got != 9 {
+		t.Fatalf("机器人设 10 条应留 9 条最近消息，实际 %d", got)
+	}
+	group := GroupConfig{RecentMessageLimit: 20}.WithDefaults("100200", bot)
+	if got := group.RecentMessageLimit; got != 20 {
+		t.Fatalf("群单独设的条数被改成 %d", got)
+	}
+	for _, c := range []struct{ in, want int }{{0, 40}, {-1, 40}, {1, 5}, {500, 200}} {
+		if got := clampRecentMessageLimit(c.in); got != c.want {
+			t.Errorf("clampRecentMessageLimit(%d) = %d, want %d", c.in, got, c.want)
+		}
 	}
 }

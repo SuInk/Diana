@@ -1968,6 +1968,7 @@ func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
 	overrideIfSet(&cfg.WelcomeLLMCooldownSeconds, groupCfg.WelcomeLLMCooldownSeconds)
 	overrideIfSet(&cfg.MaxContextTokens, groupCfg.MaxContextTokens)
 	overrideIfSet(&cfg.MaxReplyChars, groupCfg.MaxReplyChars)
+	overrideIfSet(&cfg.RecentMessageLimit, groupCfg.RecentMessageLimit)
 	if groupCfg.NaturalReplySplitEnabled != nil {
 		cfg.NaturalReplySplitEnabled = copyBoolPointer(groupCfg.NaturalReplySplitEnabled)
 	}

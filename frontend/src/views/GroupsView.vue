@@ -481,6 +481,10 @@
           <input id="group-maxcontext" v-model.number="editing.max_context_tokens" class="input" inputmode="numeric" :placeholder="inheritedPlaceholder(inheritedBot?.max_context_tokens)" />
         </div>
         <div class="field">
+          <label for="group-recentmessages">最近消息条数</label>
+          <input id="group-recentmessages" v-model.number="editing.recent_message_limit" class="input" inputmode="numeric" :placeholder="inheritedPlaceholder(inheritedBot?.recent_message_limit)" />
+        </div>
+        <div class="field">
           <label for="group-maxreply">单条回复上限（字符）</label>
           <input id="group-maxreply" v-model.number="editing.max_reply_chars" class="input" inputmode="numeric" :placeholder="inheritedPlaceholder(inheritedBot?.max_reply_chars)" />
         </div>
@@ -1808,6 +1812,7 @@ async function saveEditing(): Promise<void> {
       reply_merge_confidence_percent: Number(current.reply_merge_confidence_percent) || 0,
       recall_reply_auto_delete_delay_seconds: recallDeleteDelay,
       max_context_tokens: followNumber(current.max_context_tokens),
+      recent_message_limit: followNumber(current.recent_message_limit),
       max_reply_chars: followNumber(current.max_reply_chars),
       group_triggers: parseTriggerWords(triggersDraft.value),
       welcome_templates: welcomeTemplatesDraft.value

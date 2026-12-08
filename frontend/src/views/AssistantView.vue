@@ -1793,6 +1793,11 @@
                 <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" placeholder="留空跟随模型窗口" />
                 <span class="hint">一次调用最多带多少 token 上下文进去。留空按提供商配置档的模型窗口，填了只会收紧不会放宽。</span>
               </div>
+              <div class="field">
+                <label for="bot-recentmessages">最近消息条数</label>
+                <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" placeholder="40" />
+                <span class="hint">每次回复带上最近几条聊天记录，含触发这一轮的那条，5–200，默认 40。条数再多，总量也不超过上面的上下文上限。</span>
+              </div>
               <div class="field wide">
                 <ReplyContextChart :profile="form.id || ''" />
               </div>
@@ -5609,6 +5614,8 @@ async function save(): Promise<void> {
       forward_reply_threshold: Number(current.forward_reply_threshold) || 0,
       // 数字框清空后 v-model.number 给的是空串，后端按整数解析会整份拒收。
       model_call_quota: Math.max(0, Math.round(Number(current.model_call_quota) || 0)),
+      // 留空发 0，后端按默认 40 条。
+      recent_message_limit: Math.max(0, Math.round(Number(current.recent_message_limit) || 0)),
       ...botImageGenerationLimitsPayload(current),
       ...botVideoGenerationLimitsPayload(current),
       ...mediaGenerationCooldownPayload(current),

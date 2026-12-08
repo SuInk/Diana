@@ -974,6 +974,11 @@ type BotConfig struct {
 	// 旁路回看条数也是固定值（sideHistoryLookback）。旧配置里的
 	// recent_history_token_budget、recent_context_limit 键照常能读，只是不再生效。
 	MaxContextTokens int64 `json:"max_context_tokens,omitempty"`
+	// RecentMessageLimit 是主回复上下文里带几条聊天记录：「# 最近消息」加上「# 最后消息」
+	// 那一条的总数，默认 40（chatluna-character 的 maxMessages 默认值），群可以单独设。
+	// 总量仍受 MaxContextTokens 约束。不复用旧的 recent_context_limit 键：那个键早已
+	// 不生效，旧配置里残留的值不该突然重新起作用。
+	RecentMessageLimit int `json:"recent_message_limit,omitempty"`
 	// HistoryBackfillMessageLimit 是断线回补后每个会话最多进回复流程的消息条数，
 	// 只算会触发回复的消息。没排上名额的照样补进上下文历史，但不跑媒体处理和回复——
 	// 保持它小，防的是一批积压消息同时开出一堆图片视频任务。
@@ -1448,6 +1453,7 @@ type GroupConfig struct {
 	// VideoGenerationDailyGroupLimit 是这个群每天能生成视频的次数，三态同上。
 	VideoGenerationDailyGroupLimit *int64 `json:"video_generation_daily_group_limit,omitempty"`
 	MaxContextTokens               int64  `json:"max_context_tokens,omitempty"`
+	RecentMessageLimit             int    `json:"recent_message_limit,omitempty"`
 	MaxReplyChars                  int    `json:"max_reply_chars,omitempty"`
 	// 分条和合并转发的四个阈值加一个开关。群和群的说话节奏不一样：一个技术群
 	// 里长回复整条读更省事，一个闲聊群里同样长度得拆开发才不像播报。
@@ -1707,6 +1713,7 @@ type ConfigPayload struct {
 	// 0 表示不额外限制，跟随提供商配置档的窗口。它只能收紧不能放宽：配置档说
 	// 模型只有 32K，这里填 200K 也不会真的发出 200K 的请求。
 	MaxContextTokens                int64                     `json:"max_context_tokens,omitempty"`
+	RecentMessageLimit              int                       `json:"recent_message_limit,omitempty"`
 	HistoryBackfillMessageLimit     int                       `json:"history_backfill_message_limit,omitempty"`
 	ContextSummaryThreshold         int                       `json:"context_summary_threshold,omitempty"`
 	CrossGroupMemoryEnabled         *bool                     `json:"cross_group_memory_enabled,omitempty"`
@@ -1877,6 +1884,7 @@ func (cfg GroupConfig) clearInheritedSnapshots(base BotConfig) GroupConfig {
 	}
 	clearInt(&cfg.WelcomeLLMCooldownSeconds, func(c BotConfig) int { return c.WelcomeLLMCooldownSeconds })
 	clearInt64(&cfg.MaxContextTokens, func(c BotConfig) int64 { return c.MaxContextTokens })
+	clearInt(&cfg.RecentMessageLimit, func(c BotConfig) int { return c.RecentMessageLimit })
 	clearInt(&cfg.MaxReplyChars, func(c BotConfig) int { return c.MaxReplyChars })
 	clearInt(&cfg.ReplyMaxBubbles, func(c BotConfig) int { return c.ReplyMaxBubbles })
 	clearInt(&cfg.DirectReplyChunkSize, func(c BotConfig) int { return c.DirectReplyChunkSize })
@@ -1968,6 +1976,9 @@ func (cfg GroupConfig) WithDefaults(groupID string, base BotConfig) GroupConfig 
 	cfg.WelcomeEnabled = copyBoolPointer(cfg.WelcomeEnabled)
 	cfg.WelcomeLLMCooldownSeconds = max(0, cfg.WelcomeLLMCooldownSeconds)
 	cfg.MaxContextTokens = max(0, cfg.MaxContextTokens)
+	if cfg.RecentMessageLimit > 0 {
+		cfg.RecentMessageLimit = clampRecentMessageLimit(cfg.RecentMessageLimit)
+	}
 	cfg.MaxReplyChars = max(0, cfg.MaxReplyChars)
 	cfg.ReplyMaxBubbles = max(0, cfg.ReplyMaxBubbles)
 	cfg.DirectReplyChunkSize = max(0, cfg.DirectReplyChunkSize)
@@ -2418,6 +2429,20 @@ func DefaultBotConfig() BotConfig {
 }
 
 // WithDefaults 补齐 OneBot v11 机器人配置默认值。
+const (
+	defaultRecentMessageLimit = 40
+	minRecentMessageLimit     = 5
+	maxRecentMessageLimit     = 200
+)
+
+// clampRecentMessageLimit 把「最近消息条数」收进 5–200；0 或负数取默认 40。
+func clampRecentMessageLimit(limit int) int {
+	if limit <= 0 {
+		return defaultRecentMessageLimit
+	}
+	return min(max(limit, minRecentMessageLimit), maxRecentMessageLimit)
+}
+
 func (cfg BotConfig) WithDefaults() BotConfig {
 	cfg.ImageGenerationCooldownSeconds = min(max(cfg.ImageGenerationCooldownSeconds, 0), 86400)
 	cfg.VideoGenerationCooldownSeconds = min(max(cfg.VideoGenerationCooldownSeconds, 0), 86400)
@@ -2643,6 +2668,7 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	if cfg.MaxContextTokens < 0 {
 		cfg.MaxContextTokens = 0
 	}
+	cfg.RecentMessageLimit = clampRecentMessageLimit(cfg.RecentMessageLimit)
 	if cfg.HistoryBackfillMessageLimit <= 0 {
 		cfg.HistoryBackfillMessageLimit = defaults.HistoryBackfillMessageLimit
 	}
@@ -3088,6 +3114,7 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		LLMIdentityBodyAccounts:         copyBoolPointer(cfg.LLMIdentityBodyAccounts),
 		LLMSecretMaskingEnabled:         copyBoolPointer(cfg.LLMSecretMaskingEnabled),
 		MaxContextTokens:                cfg.MaxContextTokens,
+		RecentMessageLimit:              cfg.RecentMessageLimit,
 		HistoryBackfillMessageLimit:     cfg.HistoryBackfillMessageLimit,
 		ContextSummaryThreshold:         cfg.ContextSummaryThreshold,
 		CrossGroupMemoryEnabled:         copyBoolPointer(cfg.CrossGroupMemoryEnabled),
@@ -3344,6 +3371,7 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		LLMIdentityBodyAccounts:         copyBoolPointer(payload.LLMIdentityBodyAccounts),
 		LLMSecretMaskingEnabled:         copyBoolPointer(payload.LLMSecretMaskingEnabled),
 		MaxContextTokens:                payload.MaxContextTokens,
+		RecentMessageLimit:              payload.RecentMessageLimit,
 		HistoryBackfillMessageLimit:     payload.HistoryBackfillMessageLimit,
 		ContextSummaryThreshold:         payload.ContextSummaryThreshold,
 		CrossGroupMemoryEnabled:         copyBoolPointer(payload.CrossGroupMemoryEnabled),
