@@ -968,6 +968,7 @@ func (r *Runtime) processInboundQueueItem(ctx context.Context, item InboundQueue
 	// 而且图被当成这句话自带的，改图时连模型点名的头像都盖过去了。现在图那条是一条
 	// 普通消息；回复时这个人刚发过的图以「候选依赖图」单独附上，见 sender_dependency_images.go。
 	event := item.Event
+	event.retryNotice = inboundRetryNotice(item)
 	// Transcription happens in the durable worker, never on the OneBot ingest
 	// goroutine. Only explicitly transient failures requeue this same event.
 	event = r.prepareIncomingVoice(ctx, event)

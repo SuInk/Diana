@@ -8769,6 +8769,7 @@ func withoutReplyRuntimeState(event MessageEvent) MessageEvent {
 	event.imageResolutionRun = false
 	event.imageLoadErr = nil
 	event.imageContextNotice = ""
+	event.retryNotice = ""
 	event.recentTextReference = nil
 	event.replyHistory = nil
 	event.replyHistoryLoaded = false

@@ -1446,6 +1446,9 @@ func currentPromptTextWithSemanticContext(event MessageEvent, text string, sourc
 	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {
 		text += "\n\n【媒体状态】" + notice
 	}
+	if notice := strings.TrimSpace(event.retryNotice); notice != "" {
+		text += "\n\n【重试】" + notice
+	}
 	quotedCoveredBySemanticBlock := event.Quoted != nil && event.Quoted.Semantic && len(eventSemanticSourceMessageIDs(event)) > 0
 	if quoted := quotedPromptText(event.Quoted); quoted != "" && !quotedCoveredBySemanticBlock {
 		text += "\n\n" + quoted
