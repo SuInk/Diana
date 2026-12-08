@@ -7769,8 +7769,7 @@ func (r *Runtime) sendNotificationWithIDs(ctx context.Context, event MessageEven
 	if err := r.deliveryTargetDisabledError(event); err != nil {
 		return nil, err
 	}
-	// 订阅推送是主动找人，知道订阅者是谁就 @ 上：这条动态是他订的，不点名的话
-	// 群里刷过去就错过了。目标是纯群（没有记订阅人）时 MentionUserID 为空，自然不 @。
+	// 群里要不要 @ 收件人由 deliverNoticeWithReply 统一判断：订阅推送不 @，找人的通知 @。
 	return r.deliverNotice(ctx, event, text)
 }
 
@@ -7778,8 +7777,8 @@ func (r *Runtime) sendNotificationWithIDs(ctx context.Context, event MessageEven
 //
 // 拆出来是因为「聊天回复」和「主动通知」对 @ 的诉求相反：前者由「群聊 @ 发送者」
 // 开关管，选 auto 时运行时不补、交给模型在正文里自己写；后者是过了很久之后主动
-// 找某个人（提醒到点了、他订的仓库有更新），正文是模板或后台任务生成的，没有模型
-// 帮它写 @，被那个开关连坐的结果就是订阅者在群里永远收不到点名。
+// 找某个人（提醒到点了、定时查询有结果），正文是模板或后台任务生成的，没有模型
+// 帮它写 @，被那个开关连坐的结果就是被提醒的人在群里永远收不到点名。
 type outboundDecoration struct {
 	// ReplyMessageID 是程序从同一投递目标的已保存锚点取得的引用，不经过模型标记解析。
 	ReplyMessageID string

@@ -324,6 +324,38 @@ func TestDeliverNoticeSkipsCreatorMentionWhenExplicitTargetPresent(t *testing.T)
 	}
 }
 
+// 群里的订阅推送是发给全群看的，不 @ 建订阅的人；同一个群里的普通提醒仍然 @。
+func TestDeliverNoticeSubscriptionPushSkipsSubscriberMentionInGroup(t *testing.T) {
+	channel := &recordingChannel{}
+	rt := NewRuntime(BotConfig{Platform: PlatformOneBotV11, BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{
+		Kind:     EventKindGroup,
+		Platform: PlatformOneBotV11,
+		GroupID:  "12345",
+		UserID:   "10002",
+	}
+	for _, kind := range []string{subscriptionPushRSSWatch, subscriptionPushRepositoryWatch} {
+		if _, err := rt.deliverNoticeWithReply(withSubscriptionPush(context.Background(), kind), event, "Twitter @someone 新动态", ""); err != nil {
+			t.Fatalf("%s push error = %v", kind, err)
+		}
+	}
+	if _, err := rt.deliverNoticeWithReply(context.Background(), event, "到点了，该喝水了", ""); err != nil {
+		t.Fatalf("reminder error = %v", err)
+	}
+	sent := channel.sentSnapshot()
+	if len(sent) != 3 {
+		t.Fatalf("sent = %#v, want 3 messages", sent)
+	}
+	for i, msg := range sent[:2] {
+		if msg.MentionUserID != "" {
+			t.Fatalf("subscription push %d should not mention subscriber: %#v", i, msg)
+		}
+	}
+	if sent[2].MentionUserID != "10002" {
+		t.Fatalf("reminder should still mention its owner: %#v", sent[2])
+	}
+}
+
 // OneBot 发送超时（结果不明）时不能当成可重试失败再次补发；永久拒收的退避不能被 60 秒周期压扁。
 func TestScheduledReminderDoesNotResendUnconfirmedOutcomeAndCapsPermanentBackoff(t *testing.T) {
 	permErr := &outboundSendError{GroupID: "123", Cause: errors.New("failed to resolve UID for UIN 100759"), PermanentRejection: true}
