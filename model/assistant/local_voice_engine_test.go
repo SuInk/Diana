@@ -93,7 +93,9 @@ func TestBuiltinCosyVoiceSlotAndWhisperAutoDefaults(t *testing.T) {
 	}
 }
 
-func TestMusicToolSingCoverWithSeedVC(t *testing.T) {
+// musicCoverTestTool 搭一个只有《晴天》的假歌源，挂上装好 Seed-VC 的假引擎。
+func musicCoverTestTool(t *testing.T, rt *Runtime) (*dianaMusicTool, *stubLocalVoiceEngine) {
+	t.Helper()
 	songServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case strings.Contains(r.URL.Path, "/cloudsearch"):
@@ -122,9 +124,8 @@ func TestMusicToolSingCoverWithSeedVC(t *testing.T) {
 			http.NotFound(w, r)
 		}
 	}))
-	defer songServer.Close()
+	t.Cleanup(songServer.Close)
 
-	rt := mediaSlotTestRuntime(t, nil)
 	engine := &stubLocalVoiceEngine{
 		seedVCReady: true,
 		coverWAV:    []byte("RIFF\x24\x00\x00\x00WAVEfmt -converted-cover"),
@@ -144,6 +145,11 @@ func TestMusicToolSingCoverWithSeedVC(t *testing.T) {
 	}
 	tool := &dianaMusicTool{plugin: plugin, settings: settings, platform: "onebot"}
 
+	return tool, engine
+}
+
+func TestMusicToolSingCoverWithSeedVC(t *testing.T) {
+	tool, engine := musicCoverTestTool(t, mediaSlotTestRuntime(t, nil))
 	raw, err := tool.Run(context.Background(), map[string]any{
 		"query":       "晴天 周杰伦",
 		"sing_cover":  true,
@@ -159,7 +165,40 @@ func TestMusicToolSingCoverWithSeedVC(t *testing.T) {
 	if result.Action != "song_cover_ready" || !strings.Contains(result.Reply, "🎤 AI 翻唱") || engine.lastPitch != 3 {
 		t.Fatalf("unexpected cover result: %+v pitch=%d", result, engine.lastPitch)
 	}
-	_ = time.Second
+}
+
+// 回复里点了翻唱：这一轮马上拿到「在唱了」，翻唱在后台做完后把语音发回会话。
+func TestMusicToolSingCoverRunsInBackground(t *testing.T) {
+	channel := &recordingChannel{}
+	rt := NewRuntime(BotConfig{}, channel, NewDefaultPluginManager(), &stubLLMProfileStore{}, nil, nil, nil)
+	tool, engine := musicCoverTestTool(t, rt)
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "g1", UserID: "u1"}
+	ctx := withLLMUsageContext(context.Background(), event)
+
+	raw, err := tool.Run(ctx, map[string]any{"query": "晴天 周杰伦", "sing_cover": true, "pitch_shift": 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result musicToolResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Action != "song_cover_queued" || result.TaskID == "" {
+		t.Fatalf("cover not queued: %s", raw)
+	}
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		for _, msg := range channel.sentSnapshot() {
+			if strings.Contains(msg.Text, "[CQ:record,") {
+				if engine.lastPitch != 2 {
+					t.Fatalf("pitch = %d", engine.lastPitch)
+				}
+				return
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("cover voice never sent: %#v", channel.sentSnapshot())
 }
 
 func TestVoiceSendModeMirrorAutoSwitchesOnIncomingRecord(t *testing.T) {
