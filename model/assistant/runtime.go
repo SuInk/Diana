@@ -22,6 +22,7 @@ import (
 	"sync/atomic"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/SuInk/diana/model/runtimeconfig"
 
@@ -9762,8 +9763,8 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 
 // lineSplitMaxBubbles 是「换行分条」最多分出的条数（连同模型显式分的条一起算），取自
 // 配置的「最多拆几条」（reply_max_bubbles，群设置优先），留空时是 replyMaxChatBubbles。
-// 按换行分出来超过这个数就整条回复都不按换行分，换行留在气泡里排版：一串短气泡刷屏
-// 比一条几行的消息更难读。
+// 按换行分出来超过这个数时，相邻的行合并进同一条，凑到正好这么多条（见
+// mergeLineSplitPieces）：一串短气泡刷屏比几条两三行的消息更难读。
 //
 // 以前这里写死 3，配置的条数没人读：2026-12-08 生产当天模型写了换行却没拆开的 18 条
 // 回复里，16 条是四五行普通话（或空行分段后合计四条以上）撞上这个 3 整条没拆。
@@ -9775,7 +9776,7 @@ func (limits chatSplitLimits) lineSplitMaxBubbles() int {
 }
 
 // lineSplitReplyParts 把显式分好的每条再按换行拆开；拆完总数超过
-// lineSplitMaxBubbles 时退回只按显式标记分条。
+// lineSplitMaxBubbles 时把相邻的行合并回去，直到不超过上限。
 func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank bool) [][]string {
 	groups := make([][]string, len(parts))
 	for index, part := range parts {
@@ -9785,7 +9786,6 @@ func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank b
 		return groups
 	}
 	split := make([][]string, len(parts))
-	total := 0
 	for index, part := range parts {
 		if part == "" {
 			continue
@@ -9794,10 +9794,43 @@ func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank b
 		if !(limits.KeepMarkdownDocument && isStructuredMarkdownDocument(part)) {
 			split[index] = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
 		}
-		total += len(split[index])
 	}
-	if total > limits.lineSplitMaxBubbles() {
-		return groups
+	return mergeLineSplitPieces(split, limits.lineSplitMaxBubbles())
+}
+
+// mergeLineSplitPieces 在按换行拆出的条数超过 max 时，每次把同一显式分条里相邻、合起来
+// 最短的两条并成一条（中间换行），直到总数等于 max。以前超了就整条不拆，四五行挤进
+// 一个气泡；现在多出来的行并进旁边那条，照样按上限分条发。
+//
+// 只在同一显式分条内部合并：模型写的 <diana-message/> 和主聊天的空行分段是它定好的
+// 边界，不跨过去。两条都是单行普通话的优先合并，列表、表格、代码块这类多行整块尽量
+// 不去沾。显式分条本身就超过 max 时没得合，照显式分条发。
+func mergeLineSplitPieces(split [][]string, max int) [][]string {
+	total := 0
+	for _, pieces := range split {
+		total += len(pieces)
+	}
+	for total > max {
+		bestPart, bestIndex, bestTier, bestLength := -1, -1, 0, 0
+		for part, pieces := range split {
+			for index := 0; index+1 < len(pieces); index++ {
+				tier := 0
+				if strings.Contains(pieces[index], "\n") || strings.Contains(pieces[index+1], "\n") {
+					tier = 1
+				}
+				length := utf8.RuneCountInString(pieces[index]) + utf8.RuneCountInString(pieces[index+1])
+				if bestPart < 0 || tier < bestTier || tier == bestTier && length < bestLength {
+					bestPart, bestIndex, bestTier, bestLength = part, index, tier, length
+				}
+			}
+		}
+		if bestPart < 0 {
+			break
+		}
+		pieces := split[bestPart]
+		pieces[bestIndex] += "\n" + pieces[bestIndex+1]
+		split[bestPart] = append(pieces[:bestIndex+1], pieces[bestIndex+2:]...)
+		total--
 	}
 	return split
 }
@@ -9820,7 +9853,7 @@ type chatSplitLimits struct {
 	LineBreakMode replyLineBreakMode
 	SingleMessage bool // 本轮用户要求一条发送，优先于自然分条和显式分条标记。
 	ChunkSize     int  // 单条消息的硬上限，撞上了在最近的标点处切开
-	MaxBubbles    int  // 换行分条最多分出几条，超了就整条不按换行分；0 表示用默认值
+	MaxBubbles    int  // 换行分条最多分出几条，超了就把相邻的行合并回去；0 表示用默认值
 	// MarkerOnly 关掉额外分条开关（如「换行分条」）：只认模型显式分条，换行只当排版。
 	MarkerOnly bool
 	// PreserveSoftNewlines 关闭发送层的软换行整理。它跟自然分条开关一起变化，
@@ -9835,7 +9868,7 @@ type chatSplitLimits struct {
 	// Document 表示这条回复是一份行程、清单或方案。
 	Document bool
 	// LineSplit 让消息内的每次换行另起一条，列表、表格和代码块整块不拆；拆完超过
-	// MaxBubbles 条就不按换行拆。单条发送（MarkerOnly）下不生效。
+	// MaxBubbles 条就把相邻的行合并，凑回 MaxBubbles 条。单条发送（MarkerOnly）下不生效。
 	LineSplit bool
 	// KeepPeriods 保留句号：语音通话的回复要念出来，句号是断句和停顿的地方。
 	KeepPeriods bool

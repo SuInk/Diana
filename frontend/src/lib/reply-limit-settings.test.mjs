@@ -57,7 +57,7 @@ for (const view of ["AssistantView", "GroupsView"]) {
     assert.match(source, /允许多条发送/);
     assert.match(source, /reply_preserve_line_breaks/);
     assert.match(source, /换行分条发送/);
-    assert.match(source, /拆出超过「最多拆几条」（默认 5 条）时整条不拆/);
+    assert.match(source, /拆出超过「最多拆几条」（默认 5 条）时相邻的行合并成这么多条/);
     assert.match(source, /回复超过这么多条就改发卡片/);
     assert.doesNotMatch(source, /自然分条超过|>自然分条</);
   });

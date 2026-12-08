@@ -50,7 +50,7 @@ func randomRepeatBehavior(key, description, kind string, min, max int, field fun
 }
 
 var behaviorSettings = []behaviorSetting{
-	boolBehavior("reply_line_split_enabled", "按换行把回复拆成多条发送（拆出超过 reply_max_bubbles 条时不拆）", true,
+	boolBehavior("reply_line_split_enabled", "按换行把回复拆成多条发送（拆出超过 reply_max_bubbles 条时相邻的行合并，凑成这么多条）", true,
 		func(g *GroupConfig) **bool { return &g.ReplyLineSplitEnabled }, func(c *BotConfig) **bool { return &c.ReplyLineSplitEnabled }),
 	boolBehavior("natural_reply_split_enabled", "长回复按语义自然拆成几个气泡", true,
 		func(g *GroupConfig) **bool { return &g.NaturalReplySplitEnabled }, func(c *BotConfig) **bool { return &c.NaturalReplySplitEnabled }),
@@ -71,7 +71,7 @@ var behaviorSettings = []behaviorSetting{
 		func(g *GroupConfig) *int { return &g.RecallReplyTTLSeconds }, func(c *BotConfig) *int { return &c.RecallReplyTTLSeconds }),
 	intBehavior("max_reply_chars", "单次回复的最大字数", 50, 20000,
 		func(g *GroupConfig) *int { return &g.MaxReplyChars }, func(c *BotConfig) *int { return &c.MaxReplyChars }),
-	intBehavior("reply_max_bubbles", "一次回复最多拆成几条消息；换行分条拆出超过这个数时整条不拆", 1, 20,
+	intBehavior("reply_max_bubbles", "一次回复最多拆成几条消息；换行分条拆出超过这个数时相邻的行合并进同一条", 1, 20,
 		func(g *GroupConfig) *int { return &g.ReplyMaxBubbles }, func(c *BotConfig) *int { return &c.ReplyMaxBubbles }),
 	boolBehavior("muted_reply_pause_enabled", "机器人被禁言时暂停回复", true,
 		func(g *GroupConfig) **bool { return &g.MutedReplyPauseEnabled }, func(c *BotConfig) **bool { return &c.MutedReplyPauseEnabled }),
