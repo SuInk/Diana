@@ -659,7 +659,7 @@ func (r *Runtime) sendSubagentFollowup(ctx context.Context, event MessageEvent, 
 	}
 	reply = normalizeReply(reply, 0, markdownToPlainForConfig(cfg))
 	chunks := splitChatReply(reply, chatSplitLimitsFrom(cfg))
-	if shouldUseForwardReplyFor(cfg, reply, chunks) {
+	if !replyCarriesQuoteOrMention(reply) && shouldUseForwardReplyFor(cfg, reply, chunks) {
 		return r.sendForwardReply(ctx, event, reply, cfg)
 	}
 	for _, chunk := range chunks {

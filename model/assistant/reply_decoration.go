@@ -194,6 +194,16 @@ func (f *finalizeReplyTo) set(targetID string) {
 	f.mu.Unlock()
 }
 
+// pending 只看有没有待挂的引用，不取走：合并转发判定要先知道，分条投递再 take。
+func (f *finalizeReplyTo) pending() bool {
+	if f == nil {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.targetID != ""
+}
+
 func (f *finalizeReplyTo) take() string {
 	if f == nil {
 		return ""

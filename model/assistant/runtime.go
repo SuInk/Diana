@@ -7750,7 +7750,8 @@ func (r *Runtime) sendDecorated(ctx context.Context, event MessageEvent, reply s
 	releaseBatch := r.lockReplyBatch(event)
 	defer releaseBatch()
 
-	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage && shouldUseForwardReplyFor(cfg, reply, chunks) {
+	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage &&
+		!r.replyWantsQuoteOrMention(ctx, event, cfg, reply, decoration) && shouldUseForwardReplyFor(cfg, reply, chunks) {
 		messageID, err := r.sendForwardChunksWithResult(ctx, event, reply, cfg, decoration.Verbatim)
 		if err == nil {
 			if messageID == "" {
@@ -7821,6 +7822,53 @@ func (decoration outboundDecoration) mentionEnabled(cfg BotConfig) bool {
 		return false
 	}
 	return decoration.MentionAlways || mentionUserMode(cfg) == ReplyDecorationOn
+}
+
+// replyWantsQuoteOrMention 判断这次投递会不会带引用或 @。带的就不收进合并转发卡片：
+// 卡片节点挂不了引用（sendForwardChunksWithResult 会把引用标记剥掉），节点里的 @
+// 也不会通知到人。2026-12-08 生产上群友让它把发言过的人都 @ 一遍，32 个 @ 超过长度
+// 阈值进了卡片，一个人都没被提醒到。宁可分几条发，也要让引用和 @ 真的生效。
+func (r *Runtime) replyWantsQuoteOrMention(ctx context.Context, event MessageEvent, cfg BotConfig, reply string, decoration outboundDecoration) bool {
+	if strings.TrimSpace(decoration.ReplyMessageID) != "" {
+		return true
+	}
+	if !decoration.LiteralText && replyCarriesQuoteOrMention(reply) {
+		return true
+	}
+	if event.Kind != EventKindGroup {
+		return false
+	}
+	if decoration.mentionEnabled(cfg) {
+		return true
+	}
+	switch replyReferenceMode(cfg) {
+	case ReplyDecorationOn:
+		return decoration.ReplyToCurrent
+	case ReplyDecorationAuto:
+		// 模型在收尾时点名要引用的消息，分条投递时才取出来挂上。
+		return finalizeReplyToFromContext(ctx).pending()
+	}
+	return false
+}
+
+// replyCarriesQuoteOrMention 看正文里有没有模型写的引用或 @。<at>ID</at> 要到分条
+// 投递时才翻译（normalizeOutgoingMentions），这里还是原样，所以三种写法都要认；
+// 代码块里的照字面算正文。
+func replyCarriesQuoteOrMention(reply string) bool {
+	if strings.Contains(reply, replyMarkerPrefix) {
+		return true
+	}
+	for _, match := range atTagPattern.FindAllStringSubmatch(reply, -1) {
+		if match[3] != "" {
+			return true
+		}
+	}
+	for _, segment := range textToOneBotSegments(reply, false) {
+		if segment.Type == "at" || segment.Type == "reply" {
+			return true
+		}
+	}
+	return false
 }
 
 func isStandaloneRecordReply(reply string) bool {
