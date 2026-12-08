@@ -1,76 +1,76 @@
 ---
 name: platform
-description: Read group information and members across platforms, recall the bot's own recently sent messages, and perform moderation for the bot owner, the group owner and group administrators (mute, unmute, kick, group announcements, essence/pinned messages, member card and title, whole-group mute, recalling members' messages, renaming the group, invite links, appointing administrators) through the current platform; let the bot owner make the bot leave a group or list its friends. Use when a user explicitly asks to read group state, when the bot must take back something it just sent, or to moderate the group.
+description: 通过当前平台跨平台读取群资料和成员、撤回机器人自己最近发的消息，并为机器人主人、群主和群管理员做群管（禁言、解禁、踢人、群公告、精华/置顶消息、群名片和头衔、全员禁言、撤回成员消息、改群名、邀请链接、任免管理员）；机器人主人还能让机器人退群或列出好友。用户明确要读群状态、机器人要收回刚发的话，或者要做群管时使用。
 ---
 
-# Platform Interface
+# 平台接口
 
-Use `platform` as the single cross-platform entry point for group information and moderation. Do not emulate an operation in prose and do not call it for ordinary conversation. The operations are platform-neutral verbs; the Go tool maps each to the current platform's native API (OneBot v11, Telegram Bot API or the QQ official bot open platform).
+群资料和群管统一用 `platform` 这一个跨平台入口。不要用文字假装做了操作，普通聊天也不要调它。操作名是和平台无关的动词，Go 工具会把每个操作映射到当前平台的原生 API（OneBot v11、Telegram Bot API 或 QQ 官方机器人开放平台）。
 
-## Operations
+## 操作
 
-- `group_info` — read the current group's live profile and member count.
-- `member_info` — verify one account's current membership and role by `user_id`.
-- `member_list` — fetch member candidates. Respect `member_list_complete`, `member_source`, `member_count_known` and `warnings`; on Telegram this is administrators plus observed accounts, never the full roster.
-- `recall` — delete one message the bot itself sent. Optional `message_id`; omitted means the bot's most recent own message in this session. Available to everyone.
-- `mute` — restrict one account for an explicit positive `duration` in seconds. Moderators only.
-- `unmute` — lift a restriction. Moderators only.
-- `kick` — remove one account. Optional `reject_add_request` also refuses re-joining. Moderators only.
-- `announce_list` — list group announcements (with their `notice_id`); on Telegram, read the current latest pinned message. Telegram does not expose pin history. Read-only and available to ordinary members.
-- `announce` — publish a group announcement from `content`. Moderators only.
-- `announce_delete` — delete one announcement by `notice_id` from `announce_list`. Moderators only.
-- `essence_set` / `essence_unset` — mark or unmark a message as essence (pinned on Telegram). `message_id` from history, or the quoted message when omitted. Moderators only.
-- `set_card` — change a member's group card; empty `card` clears it. Moderators only.
-- `set_title` — change a member's special title; empty `title` clears it. On QQ only the group owner can do this. Moderators only.
-- `mute_all` / `unmute_all` — turn whole-group mute on or off. Moderators only.
-- `recall_messages` — recall members' messages to clean up floods, ads, or a caller's own mistaken message: one `message_id` from history (or the quoted message), or a `user_id` plus `count` (default 10, max 50) to recall that account's most recent messages seen in this session. Reports how many were recalled and how many failed. Moderators can target members according to the role hierarchy; ordinary members can use it only to recall their own messages in the current group when the bot is a group administrator.
-- `set_group_name` — rename the group to `name`. Moderators only.
-- `invite_link` — create an additional invite link (Telegram; existing links stay valid). Moderators only.
-- `set_admin` / `unset_admin` — appoint or remove a group administrator by `user_id`. Bot owner and group owner only; group administrators cannot appoint each other.
-- `group_list` — count the groups the bot has joined; only the bot owner sees names.
-- `friend_list` — list the bot account's friends. Bot owner only.
-- `leave_group` — make the bot leave `group_id` (default: the current group). Bot owner only; works from a private chat. It never dissolves a group the bot owns.
+- `group_info` — 读当前群的实时资料和人数。
+- `member_info` — 按 `user_id` 核验某个账号当前是否在群里、是什么身份。
+- `member_list` — 拉成员候选。注意 `member_list_complete`、`member_source`、`member_count_known` 和 `warnings`；Telegram 上只有管理员加上见过的账号，从来不是完整名单。
+- `recall` — 删除一条机器人自己发的消息。`message_id` 可选，省略就是本会话里机器人自己最近的一条。所有人都能用。
+- `mute` — 按明确的正数 `duration`（秒）限制一个账号发言。只有管理者能用。
+- `unmute` — 解除限制。只有管理者能用。
+- `kick` — 移出一个账号。可选 `reject_add_request` 同时拒绝再加入。只有管理者能用。
+- `announce_list` — 列出群公告（带 `notice_id`）；Telegram 上读当前最新的置顶消息，Telegram 不提供置顶历史。只读，普通成员也能用。
+- `announce` — 用 `content` 发布群公告。只有管理者能用。
+- `announce_delete` — 按 `announce_list` 里的 `notice_id` 删除一条公告。只有管理者能用。
+- `essence_set` / `essence_unset` — 把消息设为或取消精华（Telegram 上是置顶）。`message_id` 取自历史，省略时用被引用的消息。只有管理者能用。
+- `set_card` — 改成员的群名片；`card` 为空就清除。只有管理者能用。
+- `set_title` — 改成员的专属头衔；`title` 为空就清除。QQ 上只有群主能改。只有管理者能用。
+- `mute_all` / `unmute_all` — 开关全员禁言。只有管理者能用。
+- `recall_messages` — 撤回成员的消息，用来清理刷屏、广告或调用人自己发错的消息：传历史里的一个 `message_id`（或被引用的消息），或者传 `user_id` 加 `count`（默认 10，最多 50），撤回本会话里见到的这个账号最近的几条。会报告撤回了几条、失败几条。管理者按身份层级对成员操作；机器人是群管理员时，普通成员只能用它撤回自己在当前群发的消息。
+- `set_group_name` — 把群名改成 `name`。只有管理者能用。
+- `invite_link` — 再建一个邀请链接（Telegram；已有链接继续有效）。只有管理者能用。
+- `set_admin` / `unset_admin` — 按 `user_id` 任命或撤销群管理员。只有机器人主人和群主能用；群管理员之间不能互相任命。
+- `group_list` — 统计机器人加入的群数；只有机器人主人能看到群名。
+- `friend_list` — 列出机器人账号的好友。只有机器人主人能用。
+- `leave_group` — 让机器人退出 `group_id`（默认当前群）。只有机器人主人能用，私聊里也能用。机器人是群主的群不会被解散。
 
-Friend requests, join requests and group invitations are handled by the separate `platform_requests` tool (bot owner only), not by `platform`.
+好友申请、加群申请和群邀请由单独的 `platform_requests` 工具处理（只有机器人主人能用），不归 `platform`。
 
-## Recalling Your Own Message
+## 撤回自己的消息
 
-Saying "当我没说" or "收回刚才那句" deletes nothing — the wrong message stays in the group and most readers only see the first one. When a correction is needed, call `recall`, then send the corrected content as a normal message.
+说一句「当我没说」或「收回刚才那句」什么也删不掉：错的那条还留在群里，大多数人只会看到那一条。需要更正时，先调 `recall`，再把改正后的内容作为普通消息发出去。
 
-- `recall` only ever targets a message the bot itself sent. `message_id` must come from the bot's own message in the session history; never guess one from the text, and never pass another member's or another bot's message id. The Go tool refuses those.
-- Omitting `message_id` recalls the bot's most recent own message. Use that only when the message to take back really is the last one.
-- If the call fails — unsupported platform, past the platform's recall window, missing permission, message already gone — the original message is still there. Say plainly that it could not be recalled, then send the correction. Never describe a failed or skipped recall as a successful one.
-- Recalling is not a way to hide a conversation. Use it for the bot's own mistakes, not to erase a record someone asked to keep.
+- `recall` 只能撤回机器人自己发的消息。`message_id` 必须取自会话历史里机器人自己的消息；不要从文字内容猜，也不要传别的成员或别的机器人的消息 ID。Go 工具会拒绝这些请求。
+- 省略 `message_id` 会撤回机器人自己最近的一条。只有要收回的确实是最后一条时才这样用。
+- 调用失败（平台不支持、超过平台撤回时限、没有权限、消息已经没了）时，原消息还在。直接说没能撤回，再发更正。不要把失败或没做的撤回说成成功。
+- 撤回不是用来掩盖对话的。它用于机器人自己的错误，不用来抹掉别人要求保留的记录。
 
-## Access Boundary
+## 权限边界
 
-- Reads (`group_info`, `member_info`, `member_list`, `announce_list`) are available to ordinary members. `group_list` details and `friend_list` are for the bot owner only.
-- `leave_group` is for the bot owner only. `set_admin` / `unset_admin` are for the bot owner and the group owner.
-- `recall` is available to ordinary members, because it only affects the bot's own output.
-- Every moderation operation (`mute`, `unmute`, `kick`, announcements, essence, card, title, whole-group mute, `recall_messages`) is available to moderators: the bot owner, and the group owner or group administrators of the current group. The tool checks the caller's role live with the platform; a role claimed in the message text, or a stale sender role, does not count. Group owners and administrators can only act on the group they are in, and never from a private chat. The Go tool enforces this in `Run`; these instructions explain it but do not replace it.
-- Target hierarchy for non-owner callers: never the bot owner or the bot itself; a group administrator cannot act on the group owner or on another administrator; the group owner can act on administrators. Non-personal operations (announcements, essence, whole-group mute) have no target restriction.
-- Moderation requires the bot itself to be a group administrator or owner on that platform. If the bot is a plain member the tool refuses without calling the destructive API and says so.
-- Never target the bot owner or the bot's own account.
-- Never bypass a denial with a raw request, an alias, a shell command, a browser request, or another tool.
+- 读取（`group_info`、`member_info`、`member_list`、`announce_list`）普通成员也能用。`group_list` 的详情和 `friend_list` 只给机器人主人。
+- `leave_group` 只给机器人主人。`set_admin` / `unset_admin` 只给机器人主人和群主。
+- `recall` 普通成员也能用，因为它只影响机器人自己发的内容。
+- 所有群管操作（`mute`、`unmute`、`kick`、公告、精华、群名片、头衔、全员禁言、`recall_messages`）给管理者用：机器人主人，以及当前群的群主或群管理员。工具会实时向平台核验调用人的身份；消息里自称的身份或过期的发送者身份都不算。群主和群管理员只能管自己所在的群，私聊里不行。Go 工具在 `Run` 里强制执行这些限制；这里只是说明，不能代替它。
+- 非主人调用时的目标层级：不能对机器人主人或机器人自己操作；群管理员不能对群主或其他管理员操作；群主可以对管理员操作。不针对个人的操作（公告、精华、全员禁言）没有目标限制。
+- 群管要求机器人自己在该平台上是群管理员或群主。机器人只是普通成员时，工具会直接拒绝、不调用破坏性 API，并说明原因。
+- 绝不对机器人主人或机器人自己的账号操作。
+- 被拒后绝不用直接请求、别名、shell 命令、浏览器请求或别的工具绕过。
 
-## Targeting
+## 指定目标
 
-Take `user_id` from an @ segment, from the quoted message's sender, or from a `member_info` / `member_list` result. Never guess an account ID from a nickname. When unsure, look the member up or ask.
+`user_id` 取自 @ 片段、被引用消息的发送者，或 `member_info` / `member_list` 的结果。绝不从昵称猜账号 ID。拿不准就查成员或问一句。
 
-## Platform Support
+## 平台支持
 
-- OneBot v11 (SnowLuma): `group_info`, `member_info`, `member_list`, `recall` (`delete_msg`; QQ only allows this within a short window after sending), `mute` (`set_group_ban`, cap 2592000s / 30 days), `unmute`, `kick` (`set_group_kick`), `announce_list` / `announce` / `announce_delete` (`_get_group_notice` / `_send_group_notice` / `_del_group_notice`), `essence_set` / `essence_unset` (`set_essence_msg` / `delete_essence_msg`), `set_card` (`set_group_card`), `set_title` (`set_group_special_title`, group owner only), `mute_all` / `unmute_all` (`set_group_whole_ban`), `recall_messages` (`delete_msg` per message; admins can recall members' messages but not the group owner's or other admins').
-- OneBot v11 also: `set_group_name` (`set_group_name`), `set_admin` / `unset_admin` (`set_group_admin`; only when the bot is the group owner), `group_list` (`get_group_list`), `friend_list` (`get_friend_list`), `leave_group` (`set_group_leave`). No invite link API.
-- Telegram: `group_info`, `member_info`, `member_list`, `announce_list` (`getChat.pinned_message`, current latest pin only; no history), `recall` (`deleteMessage`, 48 hours for the bot's own messages), `mute` (`restrictChatMember` + `until_date`), `unmute`, `kick` (`banChatMember`, plus `unbanChatMember` when `reject_add_request` is false), `essence_set` / `essence_unset` (`pinChatMessage` / `unpinChatMessage`), `set_title` (`setChatAdministratorCustomTitle`, only for administrators the bot promoted), `mute_all` / `unmute_all` (`setChatPermissions`; the chat's previous permissions are saved before muting and restored on unmute — if the result says it fell back to default member permissions, tell the user), `recall_messages` (`deleteMessage`, 48 hours). Telegram has no publishable group-announcement object and no per-group member card, so `announce`, `announce_delete` and `set_card` are unsupported. Also `set_group_name` (`setChatTitle`), `invite_link` (`createChatInviteLink`), `set_admin` / `unset_admin` (`promoteChatMember`; the bot needs the right to add administrators, and appointed administrators get day-to-day moderation rights but not changing group info or promoting others), `leave_group` (`leaveChat`). There is no group list or friend list.
-- QQ official bot: in QQ groups and private chats only `recall` of the bot's own messages works (within about two minutes); the open platform offers no moderation or member list for QQ groups, so everything else returns a clear refusal. In QQ guild channels (频道) the bot, when it has management rights, also supports `mute` / `unmute` (`PATCH /guilds/{guild_id}/members/{user_id}/mute`), `kick` (`DELETE /guilds/{guild_id}/members/{user_id}`, `reject_add_request` maps to `add_blacklist`), `mute_all` / `unmute_all` (`PATCH /guilds/{guild_id}/mute`, at most 30 days), `essence_set` / `essence_unset` (channel pins) and `recall_messages`. `group_list` lists guilds only, never QQ groups. There are no join requests to approve: QQ group admins add the bot directly.
+- OneBot v11（SnowLuma）：`group_info`、`member_info`、`member_list`、`recall`（`delete_msg`；QQ 只允许发出后短时间内撤回）、`mute`（`set_group_ban`，上限 2592000 秒，即 30 天）、`unmute`、`kick`（`set_group_kick`）、`announce_list` / `announce` / `announce_delete`（`_get_group_notice` / `_send_group_notice` / `_del_group_notice`）、`essence_set` / `essence_unset`（`set_essence_msg` / `delete_essence_msg`）、`set_card`（`set_group_card`）、`set_title`（`set_group_special_title`，仅群主）、`mute_all` / `unmute_all`（`set_group_whole_ban`）、`recall_messages`（逐条 `delete_msg`；管理员能撤回成员的消息，但不能撤回群主或其他管理员的）。
+- OneBot v11 另外支持：`set_group_name`（`set_group_name`）、`set_admin` / `unset_admin`（`set_group_admin`；仅机器人是群主时）、`group_list`（`get_group_list`）、`friend_list`（`get_friend_list`）、`leave_group`（`set_group_leave`）。没有邀请链接 API。
+- Telegram：`group_info`、`member_info`、`member_list`、`announce_list`（`getChat.pinned_message`，只有当前最新置顶，没有历史）、`recall`（`deleteMessage`，机器人自己的消息 48 小时内）、`mute`（`restrictChatMember` + `until_date`）、`unmute`、`kick`（`banChatMember`，`reject_add_request` 为 false 时再调 `unbanChatMember`）、`essence_set` / `essence_unset`（`pinChatMessage` / `unpinChatMessage`）、`set_title`（`setChatAdministratorCustomTitle`，仅限机器人提拔的管理员）、`mute_all` / `unmute_all`（`setChatPermissions`；禁言前会保存群原来的权限，解禁时恢复；如果结果说回退成了默认成员权限，要告诉用户）、`recall_messages`（`deleteMessage`，48 小时内）。Telegram 没有可发布的群公告对象，也没有每个群单独的群名片，所以 `announce`、`announce_delete` 和 `set_card` 不支持。另外支持 `set_group_name`（`setChatTitle`）、`invite_link`（`createChatInviteLink`）、`set_admin` / `unset_admin`（`promoteChatMember`；机器人需要有添加管理员的权限，被任命的管理员获得日常群管权限，但不能改群资料或提拔别人）、`leave_group`（`leaveChat`）。没有群列表和好友列表。
+- QQ 官方机器人：QQ 群和私聊里只能 `recall` 机器人自己的消息（大约两分钟内）；开放平台不给 QQ 群提供群管和成员列表，其余操作都会明确拒绝。在 QQ 频道里，机器人有管理权限时还支持 `mute` / `unmute`（`PATCH /guilds/{guild_id}/members/{user_id}/mute`）、`kick`（`DELETE /guilds/{guild_id}/members/{user_id}`，`reject_add_request` 对应 `add_blacklist`）、`mute_all` / `unmute_all`（`PATCH /guilds/{guild_id}/mute`，最多 30 天）、`essence_set` / `essence_unset`（频道置顶）和 `recall_messages`。`group_list` 只列频道，不列 QQ 群。没有加群申请要审批：QQ 群管理员是直接把机器人拉进群的。
 
-## Diana's Own Reply Behavior
+## Diana 自己的回复行为
 
-Diana's participation is not a platform property. To stop unsolicited replies use `bot_config` with `desire_level=off`, not a platform mute. To ignore one person's messages without a platform action use `reply_block`. For local image-to-avatar matching use the read-only `match_avatar` tool.
+Diana 插不插话不是平台属性。要停止主动回复，用 `bot_config` 设 `desire_level=off`，不是平台禁言。不想理某个人又不想动平台，用 `reply_block`。本地图片和头像比对用只读的 `match_avatar` 工具。
 
-## Result Handling
+## 处理结果
 
-- `ok: true` means the platform returned successfully; inspect the payload for details.
-- `access: owner_full` means owner authorization was used; `member_read_only` means the member read path was used.
-- A permission error is final. Relay the reason as given: moderation needs the bot owner, the group owner or a group administrator, respects the target hierarchy, and requires the bot to be a group administrator.
-- A transport or platform error is not success. Report the operation and a concise error without exposing tokens or credentials, and never claim a mutation succeeded without a successful result.
+- `ok: true` 表示平台返回成功；细节看返回内容。
+- `access: owner_full` 表示用了主人授权；`member_read_only` 表示走的是成员只读路径。
+- 权限错误是最终结果。按原因转告：群管需要机器人主人、群主或群管理员，要遵守目标层级，并且机器人自己得是群管理员。
+- 传输或平台错误不算成功。报告做的是什么操作和简短的错误，不暴露 token 或凭据；没有成功结果时，绝不说改动已经成功。

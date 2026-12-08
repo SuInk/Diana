@@ -136,7 +136,12 @@ func TestRouterSeesBotAnsweredPokeFromCurrentSender(t *testing.T) {
 
 	next := MessageEvent{Kind: EventKindGroup, GroupID: "20002", UserID: "10005", SenderName: "Autumn", SelfID: "10000", MessageID: "m3", Time: now,
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "看到哪里去了"}}}}
+	// 发送返回后才把机器人这句记进历史，看到「已发送」时历史里可能还没有，等它记上再查。
 	payload := runtime.proactiveReplyPayload(next, "看到哪里去了")
+	for deadline := time.Now().Add(3 * time.Second); payload.LastBotMessage == nil && time.Now().Before(deadline); {
+		time.Sleep(5 * time.Millisecond)
+		payload = runtime.proactiveReplyPayload(next, "看到哪里去了")
+	}
 	if payload.LastBotMessage == nil || payload.LastBotMessage.Text != "我在" {
 		t.Fatalf("last bot message = %#v", payload.LastBotMessage)
 	}

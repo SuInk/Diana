@@ -789,7 +789,7 @@ func (r *Runtime) platformInterfaceBuiltinSkills(event MessageEvent) []agent.Ski
 	}
 	return []agent.SkillMetadata{{
 		Name:             "platform",
-		Description:      "Read group info and members, recall the bot's own messages, and let the owner and group admins moderate (mute, kick, notices, essence, card/title, group name, invite links, admins) when the bot is a group admin; the owner can also leave groups or list friends.",
+		Description:      "读群资料和成员、撤回机器人自己的消息；机器人是群管理员时，主人和群管理员可以做群管（禁言、踢人、公告、精华、群名片和头衔、群名、邀请链接、管理员）；主人还能退群或列出好友。",
 		ShortDescription: "跨平台群资料读取、撤回自己发出的消息与主人及群管理员的群管",
 		Path:             "builtin://platform/SKILL.md",
 		Source:           platformInterfaceSkillSource,

@@ -216,7 +216,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "tools_execute") {
 		t.Fatalf("head missing on-demand tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "no <send> wrappers", "a plain-text reply never carries files", "Never guess unfamiliar names", "Apply recalled memory and history naturally", "send(...)", "never call a tool just to send a regular chat reply", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "不要凭读音或记忆猜", "想起的记忆和历史只在相关时自然用上", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -808,8 +808,8 @@ func TestChatGatewayCompactSystemPromptAndPrivacyNotices(t *testing.T) {
 		t.Fatalf("wrapped privacy run failed: %v", err)
 	}
 	sysMsg := captured.Messages[0].Content
-	if !strings.Contains(sysMsg, "Privacy proxy:") || !strings.Contains(sysMsg, "ID proxy:") {
-		t.Fatalf("expected compact English privacy notices in chat gateway mode, got: %q", sysMsg)
+	if !strings.Contains(sysMsg, "隐私代理：") || !strings.Contains(sysMsg, "号码代理：") {
+		t.Fatalf("expected compact privacy notices in chat gateway mode, got: %q", sysMsg)
 	}
 	if strings.Contains(sysMsg, "【敏感信息隐私代理】") || strings.Contains(sysMsg, "【会话标识隐私代理】") {
 		t.Fatalf("chat gateway mode should not inject verbose Chinese privacy notices: %q", sysMsg)
@@ -879,7 +879,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 	for _, tc := range []struct {
 		platform, want, notWant string
 	}{
-		{PlatformOneBotV11, "no <send> wrappers", "Markdown"},
+		{PlatformOneBotV11, "不加 <send> 包裹", "Markdown"},
 		{PlatformQQOfficial, "能渲染 Markdown：标题", "Markdown, or code blocks only when asked"},
 		{PlatformTelegram, "能渲染 Markdown：加粗", "Markdown, or code blocks only when asked"},
 	} {
@@ -896,11 +896,11 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		if !strings.Contains(platform, "一行一句话") || !strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "一行一句话") {
 			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
-		if !strings.Contains(rules, "<at name='Name'>USER_ID</at>") || !strings.Contains(rules, "bystander") {
+		if !strings.Contains(rules, "<at name='昵称'>USER_ID</at>") || !strings.Contains(rules, "旁观者") {
 			t.Fatalf("%s group rules missing @ semantics: %q", tc.platform, rules)
 		}
 		privateHead, _ := rt.chatGatewaySystemPromptParts(private, nil, cfg, RelationshipPolicy{})
-		if strings.Contains(privateHead, "bystander") {
+		if strings.Contains(privateHead, "旁观者") {
 			t.Fatalf("private rules should not carry group @ semantics: %q", privateHead)
 		}
 	}

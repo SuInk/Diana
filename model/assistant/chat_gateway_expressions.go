@@ -138,7 +138,7 @@ func (r *Runtime) chatGatewayExpressionRules(event MessageEvent) []string {
 			// 旧写法「rather than emoji…Skip it when nothing fits」偏劝退，又没有目录可挑：
 			// 生产 2026-12-06 主回复 111 次只写了 1 次 <sticker>（12/02 前每天二三十张）。
 			// 改成像群友一样主动用，并指向尾部的 <sticker_catalog>。
-			rules = append(rules, "Use meme stickers the way a regular group member does: in casual chat, often react with one (laughing, shocked, speechless, aww, smug when praised, comforting someone), and when words add nothing a sticker alone can be the whole reply. Write <sticker>st_ID</sticker> with an ID from <sticker_catalog>, or <sticker>2-6 space-separated keywords</sticker> when none there fits (nothing is sent blind: you will be shown the matching stickers and what each actually shows, then pick one by ID); at most one per turn, and it never replaces an answer someone is waiting for. Put it first to send it before your text (your reaction to them), last to send it after (closing your own point). Leave it out of serious, technical or long explanatory answers, and never explain it.")
+			rules = append(rules, "像普通群友一样用表情包：闲聊时常发一张来回应（笑、震惊、无语、可爱、被夸时得意、安慰人），文字没什么可补充时，一张表情包就可以是整条回复。写 <sticker>st_ID</sticker>，ID 取自 <sticker_catalog>；那里没有合适的就写 <sticker>2～6 个空格分隔的关键词</sticker>（不会盲发：会先给你看搜到的表情包和每张实际画的是什么，再按 ID 挑一张）。每轮最多一张，也不能代替别人在等的回答。放在最前面就先于文字发出（你对对方的反应），放在最后就在文字之后发出（给自己的话收尾）。严肃、技术或长篇解释的回答里不用，也不解释表情包。")
 		}
 	}
 	platform := ""
@@ -146,11 +146,11 @@ func (r *Runtime) chatGatewayExpressionRules(event MessageEvent) []string {
 		platform = r.currentPlatform(event)
 	}
 	if offersReactionFinalizeField(platform, event) {
-		palette := "Telegram reaction emoji (👍❤️🔥🤣🤔😱🎉👏)."
+		palette := "Telegram 回应表情（👍❤️🔥🤣🤔😱🎉👏）。"
 		if IsOneBotPlatform(platform) {
-			palette = "QQ face ID: " + oneBotReactionPalette
+			palette = "QQ 表情 ID：" + oneBotReactionPalette
 		}
-		rules = append(rules, "React to a message by writing <react emoji=\"ID\"/> in your reply (add id=\"MSG_ID\" for an earlier message; default is the current one). Use a "+palette+" A reaction with no text is fine when you have nothing to add, but not when someone @-mentions you or asks you something.")
+		rules = append(rules, "给消息贴表情回应：在回复里写 <react emoji=\"ID\"/>（回应更早的消息加 id=\"MSG_ID\"，默认是当前这条）。用"+palette+"没什么要补充时可以只贴表情不说话，但有人 @ 你或问你问题时不行。")
 	}
 	return rules
 }
