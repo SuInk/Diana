@@ -144,19 +144,22 @@ func (r Runtime) Execute(ctx context.Context, req Request, call Call) (Result, e
 		Name        string `json:"name"`
 		JSName      string `json:"jsName"`
 		Description string `json:"description"`
-		Hidden      bool   `json:"hidden,omitempty"`
 	}
 	entries := make([]toolEntry, 0, len(req.Tools)+len(req.Aliases))
 	for _, name := range req.Tools {
 		allowed[name] = true
 		entries = append(entries, toolEntry{Name: name, JSName: scriptIdentifier(name), Description: req.Descriptions[name]})
 	}
+	// 别名照常进工具表（tools.X 才调得到、宿主才认），只是不进脚本看到的 ALL_TOOLS，
+	// 见下面包脚本那一层。prelude 是上游原样拷来的，不在里面改。
+	var hidden []string
 	for _, name := range req.Aliases {
 		if allowed[name] {
 			continue
 		}
 		allowed[name] = true
-		entries = append(entries, toolEntry{Name: name, JSName: scriptIdentifier(name), Hidden: true})
+		entries = append(entries, toolEntry{Name: name, JSName: scriptIdentifier(name)})
+		hidden = append(hidden, scriptIdentifier(name))
 	}
 	toolsJSON, _ := json.Marshal(entries)
 	parallel := make(map[string]bool, len(req.ParallelTools))
@@ -332,7 +335,14 @@ func (r Runtime) Execute(ctx context.Context, req Request, call Call) (Result, e
 	}
 	// The prefix shares the first line with the script so reported line numbers
 	// match the script as written.
-	if script, err := moejs.CompileScript("codemode.js", "(async (tools, console) => {"+req.Code+"\n})"); err != nil {
+	source := "(async (tools, console) => {" + req.Code + "\n})"
+	if len(hidden) > 0 {
+		// 外面再包一层，把滤掉别名的 ALL_TOOLS 作为参数遮住全局那份；过滤写在末行，
+		// 不动第一行，报错行号照旧。
+		hiddenJSON, _ := json.Marshal(hidden)
+		source = "((ALL_TOOLS) => async (tools, console) => {" + req.Code + "\n})(Object.freeze(globalThis.ALL_TOOLS.filter((tool) => !" + string(hiddenJSON) + ".includes(tool.name))))"
+	}
+	if script, err := moejs.CompileScript("codemode.js", source); err != nil {
 		finished, doneOK, doneHasValue = true, false, true
 		donePayload = describeError(err)
 	} else if fn, err := machine.rt.RunScript(script); err != nil {
