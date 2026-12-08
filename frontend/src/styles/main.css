@@ -62,14 +62,8 @@
   --storage-other: #7b8794;
   --storage-system: #8a93a1;
   --storage-free: #dfded7;
-
-  /* 每日/每小时热力图的五档色，取 GitHub 贡献图的配色：不跟强调色走，绿色本身就是「活跃」。 */
-  --activity-0: #ebedf0;
-  --activity-1: #9be9a8;
-  --activity-2: #40c463;
-  --activity-3: #30a14e;
-  --activity-4: #216e39;
-  --activity-outline: rgba(27, 31, 35, 0.06);
+  /* 热力图空格子：GitHub 贡献图的浅灰，不用偏米色的 --surface-2，免得和浅绿放一起发脏。 */
+  --activity-empty: #ebedf0;
 
   --sidebar-width: 236px;
   --topbar-height: 56px;
@@ -128,12 +122,7 @@
   --storage-other: #97a3b0;
   --storage-system: #767f8e;
   --storage-free: #3a3542;
-  --activity-0: #2c2a31;
-  --activity-1: #0e4429;
-  --activity-2: #006d32;
-  --activity-3: #26a641;
-  --activity-4: #39d353;
-  --activity-outline: rgba(255, 255, 255, 0.05);
+  --activity-empty: #2c2a31;
 }
 
 /* ---------- Base ---------- */
