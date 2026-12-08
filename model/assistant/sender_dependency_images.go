@@ -492,7 +492,7 @@ func (r *Runtime) cachedImageSegmentDescription(ctx context.Context, segment Mes
 	if !ok {
 		return ""
 	}
-	record, found, err := store.GetImageDescription(ctx, hash)
+	record, found, err := loadImageDescription(ctx, store, hash, func() bool { return imageSegmentIsGIF(segment) })
 	if err != nil {
 		log.Printf("diana dependency image description load failed: %v", err)
 		return ""

@@ -480,7 +480,7 @@ func (r *Runtime) describeHistoryImageJob(ctx context.Context, job *historyImage
 	if store == nil {
 		return fmt.Errorf("image description store is not configured")
 	}
-	record, found, err := store.GetImageDescription(ctx, job.hash)
+	record, found, err := loadImageDescription(ctx, store, job.hash, func() bool { return imageSourceIsGIF(job.source) })
 	if err != nil {
 		return err
 	}

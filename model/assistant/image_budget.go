@@ -265,7 +265,7 @@ func (r *Runtime) budgetImageDescription(ctx context.Context, event MessageEvent
 	hash := imageBytesSHA256(body)
 	store := r.recallImageDescriptionStore()
 	if store != nil {
-		record, found, err := store.GetImageDescription(ctx, hash)
+		record, found, err := loadImageDescription(ctx, store, hash, func() bool { return imageBytesAreGIF(body) })
 		if err == nil && found && strings.TrimSpace(record.Description) != "" {
 			return record.Description, nil
 		}

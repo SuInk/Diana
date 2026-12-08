@@ -197,7 +197,7 @@ func (r *Runtime) enrichRecallImageDescriptions(ctx context.Context, event Messa
 		if target.contentSHA256 == "" || store == nil {
 			continue
 		}
-		record, ok, err := store.GetImageDescription(ctx, target.contentSHA256)
+		record, ok, err := loadImageDescription(ctx, store, target.contentSHA256, func() bool { return imageSourceIsGIF(target.imageSource) })
 		if err != nil {
 			log.Printf("diana recall image description cache load failed: %v", err)
 			continue
@@ -436,7 +436,7 @@ func (r *Runtime) messageImageDescriptionText(ctx context.Context, event Message
 			if !ok {
 				continue
 			}
-			record, found, err := store.GetImageDescription(ctx, hash)
+			record, found, err := loadImageDescription(ctx, store, hash, func() bool { return imageSegmentIsGIF(segment) })
 			if err != nil || !found {
 				continue
 			}

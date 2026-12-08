@@ -18,9 +18,8 @@ import (
 // 之后重做标注会顺手覆盖描述，见 assistant.Runtime.saveStickerReannotation。
 const animatedStickerDescriptionRepairKey = "storage.image_descriptions.animated_sticker_repaired.v1"
 
-// animatedStickerStoryboardSince 是动图改按多帧分镜识图的那次提交时间（2026-09-28，1ec1a613），
-// 早于它更新的动图描述都只看了第一帧。
-const animatedStickerStoryboardSince int64 = 1790526756
+// 早于 assistant.GIFStoryboardSince 更新的动图描述都只看了第一帧。修复之后才进表情包库的
+// 旧动图由读取侧兜底，见 assistant.loadImageDescription。
 
 // RepairAnimatedStickerDescriptions 修正多帧识图之前留下的动图表情包描述，返回改写行数和删除行数。
 // 只跑一次，完成标记写进 app_state。
@@ -49,13 +48,13 @@ SET description = (SELECT TRIM(t.gist) FROM sticker_tags t WHERE t.content_sha25
 WHERE content_sha256 IN (`+stale+`)
   AND EXISTS (SELECT 1 FROM sticker_tags t WHERE t.content_sha256 = image_descriptions.content_sha256
               AND t.version = ? AND TRIM(t.gist) <> '')`,
-		time.Now().Unix(), animatedStickerStoryboardSince, assistant.StickerAnnotationVersion)
+		time.Now().Unix(), assistant.GIFStoryboardSince, assistant.StickerAnnotationVersion)
 	if err != nil {
 		return 0, 0, fmt.Errorf("rewrite animated sticker descriptions: %w", err)
 	}
 	rewritten, _ := result.RowsAffected()
 	// 上一步改写过的 updated_at 已经是现在，这里只剩没有多帧标注的。
-	result, err = tx.ExecContext(ctx, `DELETE FROM image_descriptions WHERE content_sha256 IN (`+stale+`)`, animatedStickerStoryboardSince)
+	result, err = tx.ExecContext(ctx, `DELETE FROM image_descriptions WHERE content_sha256 IN (`+stale+`)`, assistant.GIFStoryboardSince)
 	if err != nil {
 		return 0, 0, fmt.Errorf("delete stale animated sticker descriptions: %w", err)
 	}

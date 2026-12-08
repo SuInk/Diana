@@ -118,7 +118,7 @@ func (m *imageTextMode) segmentDescription(ctx context.Context, segment MessageS
 	store := m.runtime.recallImageDescriptionStore()
 	hash, hashed := imageSegmentContentSHA256(segment)
 	if store != nil && hashed {
-		if record, found, err := store.GetImageDescription(ctx, hash); err == nil && found && strings.TrimSpace(record.Description) != "" {
+		if record, found, err := loadImageDescription(ctx, store, hash, func() bool { return imageSegmentIsGIF(segment) }); err == nil && found && strings.TrimSpace(record.Description) != "" {
 			return strings.TrimSpace(record.Description)
 		}
 	}
