@@ -83,6 +83,10 @@ func (p *concurrentBurstProvider) Generate(_ context.Context, req llm.GenerateRe
 	if requestMessagesContain(req.Messages, "你是机器人回复的发送前审核器") {
 		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"send_confidence":0.99,"account_safe":true}`}, nil
 	}
+	if len(req.Tools) == 0 {
+		// 后到那句的「是不是同一件事」判断在预处理阶段跑，不是生成回复的一轮，不计并发。
+		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"relation":"independent","confidence":0.9}`}, nil
+	}
 	p.mu.Lock()
 	p.active++
 	p.replies++
@@ -149,7 +153,6 @@ func TestPrivateBurstUnderConcurrency(t *testing.T) {
 	})
 	t.Run("parallel", func(t *testing.T) {
 		replies, maxActive, sent := runPrivateBurst(t, 2)
-		// 并发时后到的那句会先问一次「是不是同一件事」，模型调用数可能多一次。
 		if replies < 3 || len(sent) != 3 {
 			t.Fatalf("parallel burst produced %d replies / %d sends, want 3 / 3 when follow-ups are not classified as repeats%s", replies, len(sent), describeSentMessages(sent))
 		}

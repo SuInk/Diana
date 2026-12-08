@@ -375,7 +375,10 @@ func (r *Runtime) wakeProactiveRouteAwaitingTurn(key string) {
 	if !running || runCtx == nil {
 		return
 	}
-	go r.flushProactiveRoutePark(runCtx, key, generation)
+	go func() {
+		defer recoverGoroutinePanic("proactive_route_debounce.wake")
+		r.flushProactiveRoutePark(runCtx, key, generation)
+	}()
 }
 
 func (r *Runtime) executeProactiveRouteTarget(baseCtx context.Context, batchLatest MessageEvent, target proactiveReplyCandidate, history []MessageEvent) {
