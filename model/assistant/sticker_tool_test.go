@@ -422,7 +422,7 @@ func TestStickerToolSearchesThenSendsOnlyCurrentConversationSticker(t *testing.T
 		t.Fatalf("sent=%#v messages=%#v", sent, messages)
 	}
 
-	output, err = tool.Run(context.Background(), map[string]any{"operation": "send", "sticker_id": otherHash[:24]})
+	output, err = tool.Run(context.Background(), map[string]any{"operation": "send", "sticker_id": stickerShortID(otherHash)})
 	if err != nil {
 		t.Fatal(err)
 	}

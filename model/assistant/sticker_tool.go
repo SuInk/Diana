@@ -147,7 +147,7 @@ func (t *dianaStickerTool) Name() string { return dianaStickerToolName }
 // 发完说「还要上传」；matched=false 的随机补位曾被硬发出去。
 func (t *dianaStickerTool) Description() string {
 	return `中途立刻发一张表情包（不结束本轮）。接梗、调侃、吐槽、安慰、撒娇、庆祝等带情绪的接话适合时单发或配短话；被要表情包时必用。` +
-		`目录或近期群友贴纸里的短 ID（如 st_a22a6d3c）可直接 operation="send" 传 sticker_id 零延迟中途直发；需要搜图时先 search 再 send 原样传回 sticker_id；matched=false 只是随机补位，都不合适就不发。` +
+		`目录或近期群友贴纸里的短 ID（如 s_k3f9a）可直接 operation="send" 传 sticker_id 零延迟中途直发；需要搜图时先 search 再 send 原样传回 sticker_id；matched=false 只是随机补位，都不合适就不发。` +
 		`不把普通历史图片当表情包，不向用户提候选 id；返回 limited 时这轮改用文字。`
 }
 
@@ -156,7 +156,7 @@ func (t *dianaStickerTool) InputSchema() map[string]any {
 		"operation":  toolEnumParam("search 只返回候选；send 立刻发送一张（不结束本轮）", "search", "send"),
 		"query":      toolStringParam("2～6 个空格分隔的短关键词（情绪、动作、场景、同义词），不写整句；留空随机"),
 		"more":       toolBoolParam("search 时 true 只给本轮还没给过的候选；结果 has_more 时用同样的 query 加 more=true 接着看剩下的命中"),
-		"sticker_id": toolStringParam("【可用贴纸目录】/【近期群友贴纸】里的短 ID（如 st_a22a6d3c，免 search 直接发），或本轮 search 返回过的候选 id"),
+		"sticker_id": toolStringParam("【可用贴纸目录】/【近期群友贴纸】里的短 ID（如 s_k3f9a，免 search 直接发），或本轮 search 返回过的候选 id"),
 	})
 }
 
@@ -277,8 +277,8 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 		if stickerID != "" {
 			if candidate, ok := t.searchedCandidate(stickerID); ok {
 				selected = &candidate
-			} else if hexPrefix, ok := parseStickerShortID(stickerID); ok {
-				cand, err := t.prepareByShortID(ctx, hexPrefix)
+			} else if shortID, ok := parseStickerShortID(stickerID); ok {
+				cand, err := t.prepareByShortID(ctx, shortID)
 				if err != nil {
 					return "", err
 				}
@@ -287,8 +287,8 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 			if selected == nil {
 				return marshalStickerResult(stickerToolResult{Action: "not_sent", Message: "这个 sticker_id 不属于本轮搜索候选或可用贴纸目录（或近期刚发过）；请换目录短 ID 或重新 search。", Query: query})
 			}
-		} else if hexPrefix, ok := parseStickerShortID(query); ok {
-			cand, err := t.prepareByShortID(ctx, hexPrefix)
+		} else if shortID, ok := parseStickerShortID(query); ok {
+			cand, err := t.prepareByShortID(ctx, shortID)
 			if err != nil {
 				return "", err
 			}
@@ -430,8 +430,8 @@ func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (
 	if ctx.Err() != nil || query == "" || t.sendLimitReason(time.Now()) != "" {
 		return nil, ctx.Err()
 	}
-	if hexPrefix, ok := parseStickerShortID(query); ok {
-		return t.prepareByShortID(ctx, hexPrefix)
+	if shortID, ok := parseStickerShortID(query); ok {
+		return t.prepareByShortID(ctx, shortID)
 	}
 	candidates, err := t.candidates(ctx, query)
 	if err != nil {
@@ -739,7 +739,7 @@ func stickerCandidatesFromAssets(assets []StickerAsset, currentSession string, i
 			}}},
 		}
 		candidates = append(candidates, stickerCandidate{
-			ID: hash[:24], Summary: summary, Path: path, Hash: hash, MessageID: asset.MessageID, EventTime: asset.EventTime,
+			ID: stickerShortID(hash), Summary: summary, Path: path, Hash: hash, MessageID: asset.MessageID, EventTime: asset.EventTime,
 			StickerFileID: strings.TrimSpace(asset.StickerFileID), StickerProfileID: asset.ProfileID,
 			Description: strings.TrimSpace(firstNonEmpty(asset.Gist, asset.Description)),
 			Tags:        asset.Tags, Tagged: asset.Tagged, Category: asset.Category, CategoryKnown: asset.CategoryKnown, FromAssets: true, LastSentAt: asset.LastSentAt, SentCount: asset.SentCount, ElsewhereLastSentAt: asset.ElsewhereLastSentAt,
@@ -780,7 +780,7 @@ func stickerCandidatesFromEvents(events []MessageEvent, currentSession string, i
 			seen[key] = true
 			id := fmt.Sprintf("%s-%d", strings.TrimSpace(event.MessageID), segmentIndex+1)
 			if hash != "" {
-				id = hash[:24]
+				id = stickerShortID(hash)
 			}
 			candidates = append(candidates, stickerCandidate{
 				ID: id, Summary: summary, Path: path, Hash: hash, MessageID: event.MessageID, EventTime: event.Time,
