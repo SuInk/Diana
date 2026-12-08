@@ -14,7 +14,7 @@ func TestTruncateInputTextTellsModelHowToReadRest(t *testing.T) {
 	if !strings.HasPrefix(got, strings.Repeat("长", 10)+"\n") {
 		t.Fatalf("head not kept: %q", got)
 	}
-	for _, want := range []string{"共 30 字", "上限 10 字", "action=around", "message_id=12345", "只看了开头"} {
+	for _, want := range []string{"共 30 字", "上限 10 字", "operation=around", "message_id=12345", "只看了开头"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("notice missing %q: %q", want, got)
 		}

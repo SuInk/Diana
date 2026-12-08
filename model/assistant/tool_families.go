@@ -3,7 +3,11 @@
 
 package assistant
 
-import "github.com/SuInk/diana/model/agent"
+import (
+	"strings"
+
+	"github.com/SuInk/diana/model/agent"
+)
 
 const (
 	dianaCronFamilyName   = "cron"
@@ -123,13 +127,18 @@ func adminToolFamily() agent.ToolFamily {
 	}
 }
 
-// assistantSearchToolFamily 把联网搜索、读网页、4 路融合回忆、精准聊天记录检索与自动通用识图
-// 统一收进一个 search 工具族；全部成员对主人和群友一致且均为只读并行工具，是主聊天常驻的
+// assistantSearchToolFamily 把联网搜索、读网页、精准聊天记录检索与自动通用识图统一收进
+// 一个 search 工具族；全部成员对主人和群友一致且均为只读并行工具，是主聊天常驻的
 // 检索入口，其余工具走按需目录，最大化 KV 前缀稳定性。
+//
+// 以前还有一个 recall 动作（并发查聊天记录、长期记忆、人物画像和笔记本），可它查聊天
+// 那一路就是在调 chat 的关键词搜索，模型常常 recall 一遍、再用 chat 把同一个词搜一遍
+// （生产 12-05～12-07 用到 recall 的 22 条消息里有 5 条这样）。现在只留 chat：带 query
+// 的结果附 related，见 history_related.go。
 func assistantSearchToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        agent.SearchFamilyName,
-		Description: "统一只读检索：联网(web)、读网页(read)、并发回忆(recall)、翻聊天记录(chat)、识图溯源(image)。",
+		Description: "统一只读检索：联网(web)、读网页(read)、翻聊天记录(chat)、识图溯源(image)。",
 		Members: []agent.ToolFamilyMember{
 			{
 				Action:       "web",
@@ -144,17 +153,11 @@ func assistantSearchToolFamily() agent.ToolFamily {
 				ExposeParams: []string{"url", "urls", "find", "offset", "engine"},
 			},
 			{
-				Action:  "recall",
-				Tool:    dianaRecallToolName,
-				Summary: "并发回忆聊天记录（含跨群）、长期记忆、人物画像与笔记本/黑话；陌生人名、外号、梗或以前聊过的事拿不准先查，别凭读音或印象猜",
-			},
-			{
 				// cursor 必须暴露：结果让模型「传 cursor=next_cursor 续读」，族 schema 里没有它时，
-				// 模型只看得到 read 的 offset（续读位置），会把游标串塞进 offset 被整数校验拦下，
-				// 改传数字 offset 后 range 又不认，只会反复读回第一页。
+				// 模型只看得到 read 的 offset（续读位置），会把游标串塞进 offset 被整数校验拦下。
 				Action:       "chat",
 				Tool:         dianaChatHistoryToolName,
-				Summary:      "按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人用 sessions 列各平台机器人的会话，profile_id 读",
+				Summary:      "翻聊天记录：陌生人名、外号、梗或以前聊过的事拿不准先用 query 查，别凭读音或印象猜（结果附相关记忆、画像、笔记本）；按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人用 sessions 列各平台机器人的会话，profile_id 读",
 				ExposeParams: []string{"operation", "message_id", "query", "sender_name", "sender_user_id", "scope", "group_id", "profile_id", "days", "order", "limit", "cursor"},
 			},
 			{
@@ -163,10 +166,37 @@ func assistantSearchToolFamily() agent.ToolFamily {
 				Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）；看不懂或不知出处的图先用这个，别把截图里的界面碎字拿去 web 搜",
 			},
 		},
+		// recall 并进了 chat：老对话、codemode 脚本和模型惯性写法照旧能用。
+		Redirects: map[string]agent.ToolCallRedirect{
+			"recall": {Tool: agent.SearchFamilyName, Action: "chat", Rewrite: recallInputToChat},
+		},
+		FormerNames: map[string]func(map[string]any) map[string]any{
+			"recall": func(input map[string]any) map[string]any {
+				input = recallInputToChat(input)
+				input["action"] = "chat"
+				return input
+			},
+		},
 	}
 }
 
-// registerAssistantToolFamilies 把高重叠度的十组工具折叠为领域工具族，
+// recallInputToChat 把旧 recall 的参数换成 chat 的：user 按账号或昵称分到
+// sender_user_id / sender_name；limit 在 recall 里是每类条数，和 chat 的返回条数
+// 不是一回事，去掉用默认。
+func recallInputToChat(input map[string]any) map[string]any {
+	if user := strings.TrimSpace(configToolString(input, "user")); user != "" {
+		if strings.EqualFold(user, "self") || looksLikeOpaqueOrNumericUserID(user) {
+			input["sender_user_id"] = user
+		} else {
+			input["sender_name"] = user
+		}
+	}
+	delete(input, "user")
+	delete(input, "limit")
+	return input
+}
+
+// registerAssistantToolFamilies 把高重叠度的工具折叠为领域工具族，
 // 保持底层成员工具的权限、安全模式与日志不变，同时大幅压减模型看到的目录行数与 schema 体积。
 func registerAssistantToolFamilies(registry *agent.ToolRegistry) {
 	if registry == nil {

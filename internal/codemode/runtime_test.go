@@ -279,3 +279,29 @@ func TestRuntimeExposesToolDescriptions(t *testing.T) {
 		t.Fatalf("result: %+v value=%s", result, result.Value)
 	}
 }
+
+// 别名（旧名、成员名）能调用，但不列进 ALL_TOOLS；回调拿到的是脚本写的名字，由调用方改投。
+func TestRuntimeAliasesAreCallableButUnlisted(t *testing.T) {
+	r := testRuntime(t)
+	var called []string
+	run := func(code string) Result {
+		t.Helper()
+		result, err := r.Execute(t.Context(), Request{
+			Code:     code,
+			Tools:    []string{"search"},
+			Aliases:  []string{"chat_history", "recall", "search"},
+			MaxCalls: 2, Timeout: 2 * time.Second,
+		}, func(_ context.Context, name string, _ json.RawMessage) (any, error) {
+			called = append(called, name)
+			return map[string]any{"ok": true}, nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result
+	}
+	result := run(`await tools.chat_history({query: "x"}); return ALL_TOOLS.map(t => t.name);`)
+	if !result.OK || string(result.Value) != `["search"]` || len(called) != 1 || called[0] != "chat_history" {
+		t.Fatalf("result: %+v value=%s called=%v", result, result.Value, called)
+	}
+}

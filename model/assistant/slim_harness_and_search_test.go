@@ -119,7 +119,8 @@ func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
 	}
 }
 
-func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
+// chat 带 query 搜索时顺带给出相关的长期记忆、人物画像和笔记本（以前是单独的 recall）。
+func TestHistorySearchAttachesRelatedMemoryProfileNotebook(t *testing.T) {
 	cfg := BotConfig{
 		ID:                      "bot-1",
 		BotAccount:              "bot",
@@ -194,22 +195,27 @@ func TestRecallToolConcurrentFourWayRecall(t *testing.T) {
 		Meaning:  "指 Autumn 的 22:30 打卡睡觉计划",
 	})
 	rt.SetNotebookStore(nbStore)
-	raw, err := newDianaRecallTool(rt, curEvent).Run(context.Background(), map[string]any{
-		"query": "作息",
-		"user":  "u-autumn",
+	raw, err := newDianaChatHistoryTool(rt, curEvent).Run(context.Background(), map[string]any{
+		"query":          "作息",
+		"sender_user_id": "u-autumn",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	var res dianaRecallResult
+	var res dianaChatHistoryResult
 	if err := json.Unmarshal([]byte(raw), &res); err != nil {
-		t.Fatalf("unmarshal recall result: %v (%s)", err, raw)
+		t.Fatalf("unmarshal history result: %v (%s)", err, raw)
 	}
-	if !res.OK {
-		t.Fatalf("recall not ok: %s", raw)
+	if res.Related == nil || len(res.Related.Memories) == 0 || len(res.Related.Profiles) == 0 || len(res.Related.Notebook) == 0 {
+		t.Fatalf("expected related memories/profiles/notebook hits, got: %s", raw)
 	}
-	if len(res.Memories) == 0 || len(res.Profiles) == 0 || len(res.Notebook) == 0 {
-		t.Fatalf("expected memories/profiles/notebook hits, got: %s", raw)
+
+	// 翻页（带 cursor）不再重复附带。
+	paged, err := newDianaChatHistoryTool(rt, curEvent).Run(context.Background(), map[string]any{
+		"query": "作息", "sender_user_id": "u-autumn", "cursor": "bogus",
+	})
+	if err == nil && strings.Contains(paged, `"related"`) {
+		t.Fatalf("paged search should not repeat related: %s", paged)
 	}
 }
 

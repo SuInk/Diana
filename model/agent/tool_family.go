@@ -53,6 +53,20 @@ type ToolFamily struct {
 	Name        string
 	Description string
 	Members     []ToolFamilyMember
+	// Redirects 记下已经搬走或改名的动作：调用「族名 + 这个 action」时改投到别处，
+	// 老对话、codemode 脚本和模型惯性写法不至于撞上「没有这个动作」。
+	Redirects map[string]ToolCallRedirect
+	// FormerNames 是以前单独存在、现在并进这个族的工具名：按这个名字调用时改投到族，
+	// 参数先过一遍对应的改写函数（可为 nil）。
+	FormerNames map[string]func(map[string]any) map[string]any
+}
+
+// ToolCallRedirect 是一条改投规则：Tool 是新的工具或族名，Action 不为空时作为新的
+// action 填进去，Rewrite 不为 nil 时改写参数（例如把旧参数名换成新的）。
+type ToolCallRedirect struct {
+	Tool    string
+	Action  string
+	Rewrite func(map[string]any) map[string]any
 }
 
 // toolFamilyActionField 是族工具区分动作的参数名。
@@ -615,6 +629,7 @@ func (r *ToolRegistry) normalizeFamilyCall(name string, input map[string]any) (s
 	if r == nil {
 		return name, input
 	}
+	name, input = r.redirectFamilyCall(name, input)
 	withAction := func(family, action string) (string, map[string]any) {
 		out := make(map[string]any, len(input)+1)
 		for key, value := range input {
@@ -671,6 +686,74 @@ func (r *ToolRegistry) normalizeFamilyCall(name string, input map[string]any) (s
 		}
 	}
 	return name, input
+}
+
+// redirectFamilyCall 按族登记的 FormerNames 和 Redirects 把旧叫法改投到现在的工具。
+// 注册表里真有这个名字的工具时不动。
+func (r *ToolRegistry) redirectFamilyCall(name string, input map[string]any) (string, map[string]any) {
+	if _, registered := r.getRegistered(name); registered {
+		return name, input
+	}
+	rewrite := func(fn func(map[string]any) map[string]any, in map[string]any) map[string]any {
+		out := make(map[string]any, len(in))
+		for key, value := range in {
+			out[key] = value
+		}
+		if fn != nil {
+			out = fn(out)
+		}
+		return out
+	}
+	for _, family := range r.toolFamilies() {
+		if fn, ok := family.FormerNames[name]; ok {
+			return family.Name, rewrite(fn, input)
+		}
+	}
+	family, ok := r.familyByName(name)
+	if !ok {
+		return name, input
+	}
+	action, _ := input[toolFamilyActionField].(string)
+	redirect, ok := family.Redirects[strings.TrimSpace(action)]
+	if !ok {
+		return name, input
+	}
+	out := rewrite(redirect.Rewrite, input)
+	delete(out, toolFamilyActionField)
+	if redirect.Action != "" {
+		out[toolFamilyActionField] = redirect.Action
+	}
+	return redirect.Tool, out
+}
+
+// CallableAliases 列出能按旧叫法调用、但不该展示给模型的名字：已展示的族的成员名
+// 和 FormerNames。codemode 脚本里写 tools.chat_history 这类成员名时靠它不报不存在，
+// 调用本身照常经 normalizeFamilyCall 换成族。
+func (r *ToolRegistry) CallableAliases() []string {
+	if r == nil {
+		return nil
+	}
+	seen := map[string]bool{}
+	var out []string
+	for _, family := range r.toolFamilies() {
+		if _, presented := r.familyTool(family.Name); !presented {
+			continue
+		}
+		for _, member := range family.Members {
+			if _, ok := r.getRegistered(member.Tool); ok && !seen[member.Tool] && member.Tool != family.Name {
+				seen[member.Tool] = true
+				out = append(out, member.Tool)
+			}
+		}
+		for former := range family.FormerNames {
+			if !seen[former] {
+				seen[former] = true
+				out = append(out, former)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // dropNullInputs 去掉值为 null 的参数。族的 schema 列着所有动作的参数，模型常把这次

@@ -25,7 +25,6 @@ var parallelReadTools = map[string]bool{
 	WebSearchToolName:     true,
 	browserRenderToolName: true,
 	"chat_history":        true,
-	"recall":              true,
 	"image_search":        true,
 }
 

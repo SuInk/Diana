@@ -116,7 +116,6 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		"read_skill":               true,
 		"capabilities":             true,
 		dianaChatHistoryToolName:   true,
-		dianaRecallToolName:        true,
 		dianaImageSearchToolName:   true,
 		dianaMemoryToolName:        true,
 		dianaHistoryImagesToolName: true,

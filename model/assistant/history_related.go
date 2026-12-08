@@ -5,8 +5,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
-	"fmt"
 	"slices"
 	"sort"
 	"strings"
@@ -14,55 +12,24 @@ import (
 	"time"
 )
 
+// history 关键词搜索顺带查的另外三路：长期记忆、人物画像、笔记本。以前这是单独的
+// recall 工具（并发查聊天记录加这三路），可它查聊天那一路就是在调 chat_history 的关键词
+// 搜索，模型常常 recall 一遍、再用 chat 把同一个词搜一遍（生产 12-05～12-07 用到 recall
+// 的 22 条消息里有 5 条这样），还得在两个动作之间二选一。现在只有 history 一个入口，
+// 关键词搜索的结果里带上 related。
 const (
-	dianaRecallToolName    = "recall"
-	defaultRecallPerSource = 6
-	maxRecallPerSource     = 15
-	recallSourceTimeout    = 8 * time.Second
-	recallMemorySnippetMax = 220
-	recallChatSnippetMax   = 220
-	recallNotebookBodyMax  = 220
-	recallMemoryCandidates = 48
-	recallNotebookLimit    = 200
+	historyRelatedPerSource = 3
+	historyRelatedTimeout   = 4 * time.Second
+	recallMemorySnippetMax  = 220
+	recallNotebookBodyMax   = 220
+	recallMemoryCandidates  = 48
+	recallNotebookLimit     = 200
 )
 
-type dianaRecallTool struct {
-	runtime    *Runtime
-	event      MessageEvent
-	recallSink *recallDisclosureSink
-}
-
-func newDianaRecallTool(runtime *Runtime, event MessageEvent) *dianaRecallTool {
-	return &dianaRecallTool{runtime: runtime, event: event}
-}
-
-func (t *dianaRecallTool) withRecallSink(sink *recallDisclosureSink) *dianaRecallTool {
-	t.recallSink = sink
-	return t
-}
-
-func (t *dianaRecallTool) Name() string { return dianaRecallToolName }
-
-func (t *dianaRecallTool) Description() string {
-	return `一次并发回忆聊天记录（开启跨群记忆时自动含可见共享群）、长期记忆、人物画像（作息/居住地/职业等）与笔记本/世界书词条。` +
-		`查某人信息、圈内梗、过去聊过的事时优先用；需要按消息 ID 翻前后文 around 或群发言统计再切 action="chat"。`
-}
-
-func (t *dianaRecallTool) InputSchema() map[string]any {
-	return toolObjectSchema(nil, map[string]any{
-		"query": toolStringParam("回忆关键词、梗或话题"),
-		"user":  toolStringParam(`人物昵称或 user_id（"self" 为当前发言者）`),
-		"limit": toolIntParam("每类条数，默认 6", 1, maxRecallPerSource),
-	})
-}
-
-type recallChatHit struct {
-	MessageID string `json:"message_id,omitempty"`
-	Time      string `json:"time,omitempty"`
-	Sender    string `json:"sender,omitempty"`
-	UserID    string `json:"user_id,omitempty"`
-	GroupID   string `json:"group_id,omitempty"`
-	Text      string `json:"text"`
+// historyRelatedLookup 按关键词和人查记忆、画像和笔记本。
+type historyRelatedLookup struct {
+	runtime *Runtime
+	event   MessageEvent
 }
 
 type recallMemoryHit struct {
@@ -87,167 +54,82 @@ type recallNotebookHit struct {
 	Content string   `json:"content"`
 }
 
-type dianaRecallResult struct {
-	OK       bool                `json:"ok"`
-	Query    string              `json:"query,omitempty"`
-	User     string              `json:"user,omitempty"`
-	Chat     []recallChatHit     `json:"chat,omitempty"`
+// historyRelated 是关键词搜索结果里的 related 字段。
+type historyRelated struct {
 	Memories []recallMemoryHit   `json:"memories,omitempty"`
 	Profiles []recallProfileHit  `json:"profiles,omitempty"`
 	Notebook []recallNotebookHit `json:"notebook,omitempty"`
-	Hint     string              `json:"hint,omitempty"`
+	Note     string              `json:"note,omitempty"`
 }
 
-func (t *dianaRecallTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	if t == nil || t.runtime == nil {
-		return "", fmt.Errorf("diana recall: runtime is not configured")
+// lookup 三路并发查，都没命中时返回 nil。user 是发送者条件（账号或昵称），
+// resolvedUsers 是聊天检索从昵称反解出的账号，画像顺带用上。
+func (t *historyRelatedLookup) lookup(ctx context.Context, query, user string, resolvedUsers []string) *historyRelated {
+	query, user = strings.TrimSpace(query), strings.TrimSpace(user)
+	if t == nil || t.runtime == nil || (query == "" && user == "") {
+		return nil
 	}
-	query := strings.TrimSpace(configToolString(input, "query"))
-	user := strings.TrimSpace(configToolString(input, "user"))
-	if query == "" && user == "" {
-		return marshalRecallResult(dianaRecallResult{
-			OK:   false,
-			Hint: "请至少提供 query 或 user 之一。",
-		}), nil
-	}
-	limit := defaultRecallPerSource
-	if n, ok := positiveIntValue(input["limit"]); ok {
-		limit = min(max(n, 1), maxRecallPerSource)
-	}
-
-	subCtx, cancel := context.WithTimeout(ctx, recallSourceTimeout)
+	subCtx, cancel := context.WithTimeout(ctx, historyRelatedTimeout)
 	defer cancel()
-
-	cfg := t.runtime.effectiveConfigForEvent(t.event)
-	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false)
-
+	crossGroup := boolValue(t.runtime.effectiveConfigForEvent(t.event).CrossGroupMemoryEnabled, false)
 	var (
-		wg            sync.WaitGroup
-		chatHits      []recallChatHit
-		resolvedUsers []string
-		memHits       []recallMemoryHit
-		notebookHits  []recallNotebookHit
+		wg       sync.WaitGroup
+		related  historyRelated
+		notebook []recallNotebookHit
 	)
-
 	wg.Add(3)
 	go func() {
-		defer recoverGoroutinePanic("recall_chat")
+		defer recoverGoroutinePanic("history_related_memories")
 		defer wg.Done()
-		chatHits, resolvedUsers = t.recallChat(subCtx, query, user, limit, crossGroup)
+		related.Memories = t.recallMemories(subCtx, query, user, historyRelatedPerSource, crossGroup)
 	}()
 	go func() {
-		defer recoverGoroutinePanic("recall_memories")
+		defer recoverGoroutinePanic("history_related_profiles")
 		defer wg.Done()
-		memHits = t.recallMemories(subCtx, query, user, limit, crossGroup)
+		// 没指定人时不查画像：recallProfiles 这时会退回当前说话人，每次搜词都附上自己的画像。
+		if user != "" || len(resolvedUsers) > 0 {
+			related.Profiles = t.recallProfiles(subCtx, query, user, resolvedUsers)
+		}
 	}()
 	go func() {
-		defer recoverGoroutinePanic("recall_notebook")
+		defer recoverGoroutinePanic("history_related_notebook")
 		defer wg.Done()
-		notebookHits = t.recallNotebook(subCtx, query, user, limit)
+		notebook = t.recallNotebook(subCtx, query, user, historyRelatedPerSource*2)
 	}()
 	wg.Wait()
-
-	// 画像查完前 3 路后立刻补齐，顺带利用聊天记录反解出的 sender user_id。
-	profileHits := t.recallProfiles(subCtx, query, user, resolvedUsers)
-
-	result := dianaRecallResult{
-		OK:       true,
-		Query:    query,
-		User:     user,
-		Chat:     chatHits,
-		Memories: memHits,
-		Profiles: profileHits,
-		Notebook: notebookHits,
+	related.Notebook = t.notInjectedNotebook(notebook)
+	if len(related.Memories) == 0 && len(related.Profiles) == 0 && len(related.Notebook) == 0 {
+		return nil
 	}
-	if len(chatHits) == 0 && len(memHits) == 0 && len(profileHits) == 0 && len(notebookHits) == 0 {
-		result.Hint = "本地聊天记录、长期记忆、人物画像和笔记本均未命中相关内容；如需按时间翻原对话可用 search(action=\"chat\")，需查外部公开资料可用 search(action=\"web\")。"
-	}
-	return marshalRecallResult(result), nil
+	related.Note = "关键词顺带命中的长期记忆、人物画像和笔记本，各最多 " + itoa(historyRelatedPerSource) + " 条；记忆是后台提炼的摘要，可能过时，原话以聊天记录为准。"
+	return &related
 }
 
-func (t *dianaRecallTool) recallChat(ctx context.Context, query, user string, limit int, crossGroup bool) ([]recallChatHit, []string) {
-	tool := newDianaChatHistoryTool(t.runtime, t.event).withRecallSink(t.recallSink)
-	args := map[string]any{
-		"limit": limit,
-	}
-	if query != "" {
-		args["operation"] = "search"
-		args["query"] = query
-	} else {
-		args["operation"] = "recent"
-	}
-	if user != "" {
-		if strings.EqualFold(user, "self") || looksLikeOpaqueOrNumericUserID(user) {
-			args["sender_user_id"] = user
-		} else {
-			args["sender_name"] = user
+// notInjectedNotebook 去掉当前消息已经自动带进上下文的笔记本条目：笔记本按当前消息里
+// 出现的词条自动注入，标题或别名出现在当前消息里的那几条模型已经看到了。
+func (t *historyRelatedLookup) notInjectedNotebook(hits []recallNotebookHit) []recallNotebookHit {
+	text := strings.ToLower(memoryRetrievalText(t.event, inboundEventPlainText(t.event)))
+	out := make([]recallNotebookHit, 0, min(len(hits), historyRelatedPerSource))
+	for _, hit := range hits {
+		injected := false
+		for _, name := range append([]string{hit.Title}, hit.Aliases...) {
+			if name = strings.ToLower(strings.TrimSpace(name)); name != "" && text != "" && strings.Contains(text, name) {
+				injected = true
+				break
+			}
 		}
-	}
-	if crossGroup && (t.event.Kind == EventKindGroup || t.runtime.effectiveConfigForEvent(t.event).IsManagerEvent(t.event)) {
-		args["scope"] = chatHistoryScopeAll
-	}
-	raw, err := tool.Run(ctx, args)
-	if err != nil || strings.TrimSpace(raw) == "" {
-		return nil, nil
-	}
-	var parsed struct {
-		Items []struct {
-			MessageID    string `json:"message_id"`
-			LocalTime    string `json:"local_time"`
-			Sender       string `json:"sender"`
-			SenderUserID string `json:"sender_user_id"`
-			GroupID      string `json:"group_id"`
-			Text         string `json:"text"`
-		} `json:"items"`
-		ResolvedSenders []struct {
-			UserID string `json:"user_id"`
-		} `json:"resolved_senders"`
-	}
-	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
-		return nil, nil
-	}
-	hits := make([]recallChatHit, 0, min(len(parsed.Items), limit))
-	seenText := map[string]bool{}
-	seenUsers := map[string]bool{}
-	var userIDs []string
-	addUser := func(id string) {
-		id = strings.TrimSpace(id)
-		if id == "" || seenUsers[id] {
-			return
-		}
-		seenUsers[id] = true
-		userIDs = append(userIDs, id)
-	}
-	for _, s := range parsed.ResolvedSenders {
-		addUser(s.UserID)
-	}
-	for _, item := range parsed.Items {
-		addUser(item.SenderUserID)
-		txt := TruncateNotebookText(strings.TrimSpace(item.Text), recallChatSnippetMax)
-		if txt == "" {
+		if injected {
 			continue
 		}
-		dedupeKey := item.SenderUserID + "|" + txt
-		if seenText[dedupeKey] {
-			continue
-		}
-		seenText[dedupeKey] = true
-		hits = append(hits, recallChatHit{
-			MessageID: item.MessageID,
-			Time:      item.LocalTime,
-			Sender:    item.Sender,
-			UserID:    item.SenderUserID,
-			GroupID:   item.GroupID,
-			Text:      txt,
-		})
-		if len(hits) >= limit {
+		out = append(out, hit)
+		if len(out) >= historyRelatedPerSource {
 			break
 		}
 	}
-	return hits, userIDs
+	return out
 }
 
-func (t *dianaRecallTool) recallMemories(ctx context.Context, query, user string, limit int, crossGroup bool) []recallMemoryHit {
+func (t *historyRelatedLookup) recallMemories(ctx context.Context, query, user string, limit int, crossGroup bool) []recallMemoryHit {
 	t.runtime.mu.RLock()
 	store := t.runtime.structuredMemory
 	t.runtime.mu.RUnlock()
@@ -354,7 +236,7 @@ func (t *dianaRecallTool) recallMemories(ctx context.Context, query, user string
 // visibleProfileIDs 按 relationship 查画像的口径筛掉非主人看不到的人：私聊里只能看
 // 自己；群里只能看本群成员（本人、被引用或在本会话近期发过言的人直接认，其他账号用群
 // 成员接口核实）。画像按机器人加账号全局存，不筛的话填个账号就能读到任何人的画像。
-func (t *dianaRecallTool) visibleProfileIDs(ctx context.Context, ids []string) []string {
+func (t *historyRelatedLookup) visibleProfileIDs(ctx context.Context, ids []string) []string {
 	if len(ids) == 0 || t.runtime.relationshipPolicy(ctx, t.event).Owner {
 		return ids
 	}
@@ -382,7 +264,7 @@ func (t *dianaRecallTool) visibleProfileIDs(ctx context.Context, ids []string) [
 	})
 }
 
-func (t *dianaRecallTool) recallProfiles(ctx context.Context, query, user string, chatResolvedUsers []string) []recallProfileHit {
+func (t *historyRelatedLookup) recallProfiles(ctx context.Context, query, user string, chatResolvedUsers []string) []recallProfileHit {
 	t.runtime.mu.RLock()
 	store := t.runtime.userMemory
 	t.runtime.mu.RUnlock()
@@ -462,7 +344,7 @@ func (t *dianaRecallTool) recallProfiles(ctx context.Context, query, user string
 	return out
 }
 
-func (t *dianaRecallTool) recallNotebook(ctx context.Context, query, user string, limit int) []recallNotebookHit {
+func (t *historyRelatedLookup) recallNotebook(ctx context.Context, query, user string, limit int) []recallNotebookHit {
 	store := t.runtime.notebookStore()
 	if store == nil {
 		return nil
@@ -570,12 +452,4 @@ func positiveIntValue(raw any) (int, bool) {
 	default:
 		return 0, false
 	}
-}
-
-func marshalRecallResult(res dianaRecallResult) string {
-	b, err := json.Marshal(res)
-	if err != nil {
-		return `{"ok":false,"hint":"recall 序列化失败"}`
-	}
-	return string(b)
 }
