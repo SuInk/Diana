@@ -113,6 +113,78 @@ func TestBuildTranscriptContextKeepsCurrentImages(t *testing.T) {
 	}
 }
 
+// 2026-12-08 线上：群友 @ 机器人发图问「解释一下」，前面附了两张候选图，各标着「不是本条
+// 消息自带的」，本条的图排在最后、没有任何标注，模型就当本条没图。图都挪到末尾时，
+// 每张图前面的标签要跟着图走，正文里只留正文。
+func TestBuildTranscriptContextKeepsImageLabelsWithImages(t *testing.T) {
+	candidate := llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: "https://example.com/candidate.png"}
+	own := llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: "https://example.com/own.png"}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Parts: []llm.ContentPart{
+			{Type: llm.ContentPartText, Text: "【最近上下文中的图片（候选，不是本条消息自带的）】"},
+			{Type: llm.ContentPartText, Text: "图1：群友 18:52:36发的图（原图，message_id=800）"},
+			candidate,
+		}},
+		{Role: llm.RoleUser, Parts: []llm.ContentPart{
+			{Type: llm.ContentPartText, Text: "[12-08 18:53:19 #900] 晴天（50001）: 解释一下\n<image message_id=900/>"},
+			{Type: llm.ContentPartText, Text: "<image message_id=900/>"},
+			own,
+		}},
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil)
+	parts := build.messages[1].Parts
+	want := []llm.ContentPart{
+		{Type: llm.ContentPartText, Text: "图1：群友 18:52:36发的图（原图，message_id=800）"},
+		candidate,
+		{Type: llm.ContentPartText, Text: "<image message_id=900/>"},
+		own,
+	}
+	if len(parts) != len(want)+1 || !reflect.DeepEqual(parts[1:], want) {
+		t.Fatalf("标签要紧挨在各自的图前面: %#v", parts)
+	}
+	body := parts[0].Text
+	if !strings.HasSuffix(body, "# 最后消息\n[12-08 18:53:19 #900] 晴天（50001）: 解释一下\n<image message_id=900/>") {
+		t.Fatalf("最后消息那一行要带图片占位: %q", body)
+	}
+	if strings.Contains(body, "图1：") {
+		t.Fatalf("图的标签不该留在正文里: %q", body)
+	}
+}
+
+// 当前消息自己带的图：正文行里占位，附图前面加同样的标签；被引用消息里的图标被引用那条的
+// message_id，另给的图（语义来源、插件）不加标签。
+func TestLLMMessageFromEventLabelsOwnAndQuotedImages(t *testing.T) {
+	ownURL := testImageDataURL(t, 32, 32)
+	quotedURL := testImageDataURL(t, 40, 40)
+	extraURL := testImageDataURL(t, 48, 48)
+	event := MessageEvent{
+		Kind:      EventKindGroup,
+		MessageID: "900",
+		Segments: []MessageSegment{
+			{Type: "text", Data: map[string]string{"text": "解释一下"}},
+			{Type: "image", Data: map[string]string{"url": ownURL}},
+		},
+		Quoted: &QuotedMessage{MessageID: "700", Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": quotedURL}}}},
+	}
+	message := llmMessageFromEventWithImages(event, "解释一下", []string{extraURL})
+	var shape []string
+	for _, part := range message.Parts {
+		if part.Type == llm.ContentPartText {
+			shape = append(shape, part.Text)
+		} else {
+			shape = append(shape, "图")
+		}
+	}
+	want := []string{"解释一下", "<image message_id=900/>", "图", "<image message_id=700/>", "图", "图"}
+	if !reflect.DeepEqual(shape, want) {
+		t.Fatalf("附图标签不对: %q", shape)
+	}
+	if got := currentImagePlaceholders(event); !reflect.DeepEqual(got, []string{"<image message_id=900/>"}) {
+		t.Fatalf("正文占位不对: %q", got)
+	}
+}
+
 // /new 清掉这个会话的上一轮；记忆删掉后，带着那条记忆的上一轮不再重发。
 func TestTranscriptTurnStoreDropsSessionAndForgottenMemory(t *testing.T) {
 	var store transcriptTurnStore

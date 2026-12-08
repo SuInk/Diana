@@ -1617,17 +1617,39 @@ func llmMessageFromEventWithImageDetail(ctx context.Context, event MessageEvent,
 		return mode.message(ctx, event, text, extraImageURLs, detail)
 	}
 	text = strings.TrimSpace(text)
-	imageURLs := availableImageURLs(event.Segments)
-	if event.Quoted != nil {
-		imageURLs = append(imageURLs, availableImageURLs(event.Quoted.Segments)...)
+	sources := currentImageSources(event, extraImageURLs)
+	inputs := make([]string, len(sources))
+	for index, source := range sources {
+		inputs[index] = source.url
 	}
-	imageURLs = append(imageURLs, extraImageURLs...)
-	imageGroups, failures := loadLLMImageURLGroupsDetailed(ctx, imageURLs)
-	imageGroups = dedupeLLMImageGroups(imageGroups)
-	sourceImageCount := len(imageGroups)
-	imageURLs = flattenLLMImageGroups(imageGroups)
-	expandedLongImages := len(imageURLs) > sourceImageCount
-	if len(imageURLs) == 0 {
+	_, ready, slotFailures := loadLLMImageURLSlots(ctx, inputs)
+	var failures []error
+	type labeledGroup struct {
+		label string
+		urls  []string
+	}
+	var groups []labeledGroup
+	seen := map[string]bool{}
+	for index, urls := range ready {
+		if len(urls) == 0 {
+			if slotFailures[index] != nil {
+				failures = append(failures, slotFailures[index])
+			}
+			continue
+		}
+		if seen[urls[0]] {
+			continue
+		}
+		seen[urls[0]] = true
+		groups = append(groups, labeledGroup{label: sources[index].label, urls: urls})
+	}
+	sourceImageCount := len(groups)
+	imageCount := 0
+	for _, group := range groups {
+		imageCount += len(group.urls)
+	}
+	expandedLongImages := imageCount > sourceImageCount
+	if imageCount == 0 {
 		return llm.Message{Role: llm.RoleUser, Content: text}, failures
 	}
 	// 覆盖从 ctx 上取：这条函数的调用方很多，只有正式回复那一路挂了机器人的覆盖，
@@ -1643,14 +1665,98 @@ func llmMessageFromEventWithImageDetail(ctx context.Context, event MessageEvent,
 	if expandedLongImages {
 		text += "\n\n【长图处理】" + overrides.text(promptNoteLongImageSpec)
 	}
-	parts := make([]llm.ContentPart, 0, len(imageURLs)+1)
+	parts := make([]llm.ContentPart, 0, imageCount+len(groups)+1)
 	if text != "" {
 		parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: text})
 	}
-	for _, imageURL := range imageURLs {
-		parts = append(parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: imageURL, Detail: detail})
+	for _, group := range groups {
+		// 标签紧挨在图前面，照 chatluna-character 每张图前先放 [image:hash]。正文是第一段，
+		// 标签不会顶替它；transcriptContext 认这个位置，把标签和图一起留在末尾。
+		if group.label != "" && len(parts) > 0 {
+			parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: group.label})
+		}
+		for _, imageURL := range group.urls {
+			parts = append(parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: imageURL, Detail: detail})
+		}
 	}
 	return llm.Message{Role: llm.RoleUser, Content: text, Parts: parts}, failures
+}
+
+// currentImageSource 是要附给模型的一张图和它前面的标签。
+type currentImageSource struct {
+	url   string
+	label string
+}
+
+// currentImageSources 按顺序列出当前消息要附的图：自己带的、被引用消息里的、调用方另给的
+// （语义引用来源、插件、视频关键帧）。前两种带上和聊天记录里一样的 <image message_id=…/>
+// 标签，标明图是哪条消息的；另给的那些正文里各有说明，不加标签。
+func currentImageSources(event MessageEvent, extraImageURLs []string) []currentImageSource {
+	var out []currentImageSource
+	add := func(messageID string, segments []MessageSegment) {
+		for _, segment := range segments {
+			if segment.Type != "image" {
+				continue
+			}
+			urls := availableImageURLs([]MessageSegment{segment})
+			if len(urls) == 0 {
+				continue
+			}
+			label := ""
+			if id := firstNonEmpty(strings.TrimSpace(segment.Data["source_message_id"]), strings.TrimSpace(messageID)); id != "" {
+				label = currentImageTag(id, segment)
+			}
+			out = append(out, currentImageSource{url: urls[0], label: label})
+		}
+	}
+	add(event.MessageID, event.Segments)
+	if event.Quoted != nil {
+		add(event.Quoted.MessageID, event.Quoted.Segments)
+	}
+	for _, imageURL := range extraImageURLs {
+		if imageURL = strings.TrimSpace(imageURL); imageURL != "" {
+			out = append(out, currentImageSource{url: imageURL})
+		}
+	}
+	return out
+}
+
+// currentImageTag 是一张图的占位：表情包写 <sticker message_id=…/>，其他写
+// <image message_id=…/>，和历史行的写法一致。
+func currentImageTag(messageID string, segment MessageSegment) string {
+	return currentImageTagWithBody(messageID, segment, "")
+}
+
+func currentImageTagWithBody(messageID string, segment MessageSegment, body string) string {
+	kind := "image"
+	if _, ok := StickerSegmentLabel(segment); ok {
+		kind = "sticker"
+	}
+	if body == "" {
+		return "<" + kind + " message_id=" + messageID + "/>"
+	}
+	return "<" + kind + " message_id=" + messageID + ">" + body + "</" + kind + ">"
+}
+
+// currentImagePlaceholders 是当前消息自己带的每张图在正文里的占位。原图读不到的照样
+// 占位并写明，不让模型以为这条消息没有图。
+func currentImagePlaceholders(event MessageEvent) []string {
+	messageID := strings.TrimSpace(event.MessageID)
+	if messageID == "" {
+		return nil
+	}
+	var tags []string
+	for _, segment := range event.Segments {
+		if segment.Type != "image" {
+			continue
+		}
+		if len(availableImageURLs([]MessageSegment{segment})) == 0 {
+			tags = append(tags, currentImageTagWithBody(messageID, segment, "原图已失效，看不到"))
+			continue
+		}
+		tags = append(tags, currentImageTag(messageID, segment))
+	}
+	return tags
 }
 
 func imageOnlyPrompt(text string, event MessageEvent) bool {

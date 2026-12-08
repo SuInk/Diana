@@ -410,7 +410,9 @@ func senderDependencyLabel(current MessageEvent, index int, image senderDependen
 	if messageID == "" {
 		messageID = "不可用"
 	}
-	return fmt.Sprintf("图%d：%s%s发的图（%s，不是本条消息自带的；message_id=%s）", index+1, promptSenderIdentity(image.Source), age, kind, messageID)
+	// 「不是本条消息自带的」只在块标题里说一次。当前消息自己的图有自己的
+	// <image message_id=…/> 标签，不再靠逐张否认来区分。
+	return fmt.Sprintf("图%d：%s%s发的图（%s，message_id=%s）", index+1, promptSenderIdentity(image.Source), age, kind, messageID)
 }
 
 func (r *Runtime) senderDependencyPixelMessage(ctx context.Context, current MessageEvent, images []senderDependencyImage, header string) llm.Message {

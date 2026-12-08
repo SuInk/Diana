@@ -147,6 +147,12 @@ func chatGatewayOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEv
 // 与群聊历史行保持同一自然聊天格式，消除大段【当前需要回复的消息】表单头带来的客服味。
 func chatGatewayCurrentMessageText(event MessageEvent, text string, sourceContext semanticReferenceContext, annotation promptAnnotation) string {
 	body := strings.TrimSpace(text)
+	// 这条消息自己带的图在正文后面占位，和历史行的 <image message_id=…> 一样；附图前面
+	// 也有同样的标签（见 currentImageSources），两处对得上。以前这一行只有文字，
+	// 前面又有几张标明「不是本条消息自带的」候选图，模型就当本条没图（2026-12-08 线上）。
+	if tags := currentImagePlaceholders(event); len(tags) > 0 {
+		body = strings.TrimSpace(body + "\n" + strings.Join(tags, "\n"))
+	}
 	// 只叫了一声也不另附指引：照 chatluna-character，@ 就是聊天记录里的一个 @。以前附
 	// 「给个两三个字的短回应（「？」「咋」「啥事」）」，模型每次都从例词里挑一个回「咋啦」。
 	if body == "" {
