@@ -15,46 +15,46 @@ func TestChatInSettingsResolveLevelsAndOverrides(t *testing.T) {
 	on := true
 	off := false
 
-	medium := chatInSettingsFrom(&on, ChatInLevelMedium, 0, 0, 0)
-	high := chatInSettingsFrom(&on, ChatInLevelHigh, 0, 0, 0)
+	medium := chatInSettingsFrom(&on, ChatInLevelMedium, 0, 0)
+	high := chatInSettingsFrom(&on, ChatInLevelHigh, 0, 0)
 	if !medium.Enabled || !high.Enabled {
 		t.Fatalf("levels should stay enabled: %#v %#v", medium, high)
 	}
-	// 档位越高越爱说话：阈值更低、采样率更高、冷却更短。
-	if !(high.Threshold < medium.Threshold && high.Chance > medium.Chance && high.Cooldown < medium.Cooldown) {
+	// 档位越高越爱说话：阈值更低、采样率更高。
+	if !(high.Threshold < medium.Threshold && high.Chance > medium.Chance) {
 		t.Fatalf("higher level is not chattier: medium=%#v high=%#v", medium, high)
 	}
 
 	// off 档位必须压过开关，避免“开着但档位是关”这种自相矛盾的状态。
-	if settings := chatInSettingsFrom(&on, ChatInLevelOff, 0, 0, 0); settings.Enabled {
+	if settings := chatInSettingsFrom(&on, ChatInLevelOff, 0, 0); settings.Enabled {
 		t.Fatalf("off level must win over the switch: %#v", settings)
 	}
 	// 总开关关闭时，任何档位都不放行。
-	if settings := chatInSettingsFrom(&off, ChatInLevelMax, 0, 0, 0); settings.Enabled {
+	if settings := chatInSettingsFrom(&off, ChatInLevelMax, 0, 0); settings.Enabled {
 		t.Fatalf("switch off must disable every level: %#v", settings)
 	}
 
 	// 显式自定义覆盖档位预设。
-	custom := chatInSettingsFrom(&on, ChatInLevelLow, 0.72, 0.9, 45)
-	if custom.Threshold != 0.72 || custom.Chance != 0.9 || custom.Cooldown != 45*time.Second {
+	custom := chatInSettingsFrom(&on, ChatInLevelLow, 0.72, 0.9)
+	if custom.Threshold != 0.72 || custom.Chance != 0.9 {
 		t.Fatalf("explicit overrides ignored: %#v", custom)
 	}
 	// 未设置的项仍然回落到档位预设。
-	partial := chatInSettingsFrom(&on, ChatInLevelHigh, 0, 0, 45)
-	if partial.Threshold != chatInLevelPresets[ChatInLevelHigh].Threshold || partial.Cooldown != 45*time.Second {
+	partial := chatInSettingsFrom(&on, ChatInLevelHigh, 0, 0)
+	if partial.Threshold != chatInLevelPresets[ChatInLevelHigh].Threshold {
 		t.Fatalf("partial override should keep the preset: %#v", partial)
 	}
 
 	// 无法识别的档位回落到默认档，而不是变成关闭或零值。
-	fallback := chatInSettingsFrom(nil, ChatInLevel("不存在的档位"), 0, 0, 0)
+	fallback := chatInSettingsFrom(nil, ChatInLevel("不存在的档位"), 0, 0)
 	if fallback.Level != defaultChatInLevel || !fallback.Enabled {
 		t.Fatalf("unknown level should fall back to the default: %#v", fallback)
 	}
 }
 
 func TestChatInDecisionRequiresSubstantiveContent(t *testing.T) {
-	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelMedium, 0, 0, 0)
-	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelMedium, 0, 0, 0)
+	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelMedium, 0, 0)
+	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelMedium, 0, 0)
 
 	substantive := `{"should_reply":true,"confidence":0.93,"category":"chat_in","directed_at_bot":false,"answerable":true,"substantive":true}`
 	filler := `{"should_reply":true,"confidence":0.99,"category":"chat_in","directed_at_bot":false,"answerable":true,"substantive":false}`
@@ -91,7 +91,7 @@ func TestLegacyNaturalInterjectionMigratesToMaxReplyDesire(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.NaturalInterjectionEnabled = boolPointer(true)
 	settings := cfg.chatInSettings()
-	if !settings.Enabled || settings.Participation.Desire != 100 || settings.Chance != 1 || settings.Cooldown != 30*time.Second {
+	if !settings.Enabled || settings.Participation.Desire != 100 || settings.Chance != 1 || settings.Participation.CooldownSeconds != 30 {
 		t.Fatalf("legacy natural interjection settings = %#v", settings)
 	}
 }
@@ -102,7 +102,7 @@ func TestNaturalInterjectionCanBeConfiguredPerGroup(t *testing.T) {
 		"natural": {GroupID: "natural", NaturalInterjectionEnabled: boolPointer(true)},
 		"quiet":   {GroupID: "quiet", NaturalInterjectionEnabled: boolPointer(false)},
 	}})
-	if settings := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "natural"}).chatInSettings(); settings.Participation.Desire != 100 || settings.Cooldown != 30*time.Second {
+	if settings := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "natural"}).chatInSettings(); settings.Participation.Desire != 100 || settings.Participation.CooldownSeconds != 30 {
 		t.Fatalf("natural group settings = %#v", settings)
 	}
 	if settings := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "quiet"}).chatInSettings(); settings.Natural {
@@ -131,8 +131,8 @@ func TestChatInGenerationDeclineStaysSilent(t *testing.T) {
 }
 
 func TestChatInRouterPromptReflectsSwitch(t *testing.T) {
-	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelHigh, 0, 0, 0)
-	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelHigh, 0, 0, 0)
+	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelHigh, 0, 0)
+	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelHigh, 0, 0)
 
 	onPrompt := proactiveReplyRouterPromptForChatIn("路由器提示词", "", enabled, false)
 	if !strings.Contains(onPrompt, "当前闲聊插话档位") || !strings.Contains(onPrompt, string(ChatInLevelHigh)) {
@@ -145,8 +145,8 @@ func TestChatInRouterPromptReflectsSwitch(t *testing.T) {
 }
 
 func TestProactiveRouterPromptKeepsShortQuestionAndTopicGuidance(t *testing.T) {
-	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelLow, 0, 0, 0)
-	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelLow, 0, 0, 0)
+	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelLow, 0, 0)
+	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelLow, 0, 0)
 
 	for _, prompt := range []string{
 		proactiveReplyRouterPromptForChatIn("旧版自定义路由提示词", "", enabled, false),
@@ -271,7 +271,7 @@ func TestChatInOffIsNotResurrectedByNaturalInterjection(t *testing.T) {
 		ChatInLevel:                ChatInLevelLow,
 		NaturalInterjectionEnabled: boolPointer(true),
 	}.chatInSettings()
-	if !on.Enabled || on.Participation.Desire != 100 || on.Cooldown != 30*time.Second {
+	if !on.Enabled || on.Participation.Desire != 100 || on.Participation.CooldownSeconds != 30 {
 		t.Fatalf("legacy natural mode did not migrate to max desire: %#v", on)
 	}
 }
@@ -374,8 +374,8 @@ func TestSocialReplyEnabledFlowsFromGroupConfig(t *testing.T) {
 }
 
 // chatInSettingsFrom 解析开关、档位和自定义覆盖，得到最终生效参数。显式设置的
-// threshold/chance/cooldown 覆盖档位预设，这样“多档位”和“精细自定义”可以共存。
-func chatInSettingsFrom(enabled *bool, level ChatInLevel, threshold, chance float64, cooldownSeconds int) chatInSettings {
+// threshold/chance 覆盖档位预设，这样“多档位”和“精细自定义”可以共存。
+func chatInSettingsFrom(enabled *bool, level ChatInLevel, threshold, chance float64) chatInSettings {
 	normalized := level.Normalized()
 	if normalized == "" {
 		normalized = defaultChatInLevel
@@ -390,15 +390,11 @@ func chatInSettingsFrom(enabled *bool, level ChatInLevel, threshold, chance floa
 	}
 	settings.Threshold = preset.Threshold
 	settings.Chance = preset.Chance
-	settings.Cooldown = preset.Cooldown
 	if threshold > 0 && threshold <= 1 {
 		settings.Threshold = threshold
 	}
 	if chance > 0 && chance <= 1 {
 		settings.Chance = chance
-	}
-	if cooldownSeconds > 0 {
-		settings.Cooldown = time.Duration(cooldownSeconds) * time.Second
 	}
 	return settings
 }

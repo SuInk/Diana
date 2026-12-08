@@ -147,7 +147,7 @@ func TestParticipationScoreValidationAndReason(t *testing.T) {
 		t.Fatal("score round trip lost values")
 	}
 	cfg := BotConfig{ChatInLevel: ChatInLevelHigh}
-	reason := proactiveReplyDecisionReason(d, true, false, true, true, false, false, cfg, cfg.chatInSettings())
+	reason := proactiveReplyDecisionReason(d, true, false, true, false, false, cfg, cfg.chatInSettings())
 	for _, want := range []string{"未放行", "60", "相关度 90", "内容实质性 20"} {
 		if !strings.Contains(reason, want) {
 			t.Fatalf("reason lacks %q: %s", want, reason)

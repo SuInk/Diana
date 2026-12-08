@@ -43,8 +43,8 @@ func (*dianaBotConfigTool) InputSchema() map[string]any {
 		"proactive_mode":               toolEnumParam("主动接话的触发模式：semantic 每条调用评分模型判断；rules 规则触发，按本地信号调整 rule_chance 后抽签；random 普通模式，按 rule_chance 固定概率抽签。后两种不调用评分模型（省 Token）。", "semantic", "rules", "random"),
 		"rule_chance":                  toolIntParam("rules、random 模式的接话概率（百分比）：rules 以它为基础按本地信号调整，random 固定用它；100 总是接话，0 只回应明确触发。", 0, 100),
 		"relevance_level":              toolEnumParam("on：明确跟机器人说话时回应。", "on", "off"),
-		"chat_level":                   toolEnumParam("闲聊档位，按本群近一小时的插话需求动态控制频率，受冷却限制；always 不限频率。", "off", "minimal", "low", "medium", "high", "always"),
-		"cooldown_seconds":             toolIntParam("主动闲聊冷却秒数，0 关闭。", 0, 3600),
+		"chat_level":                   toolEnumParam("闲聊档位，按本群近一小时的插话需求动态控制频率；always 不限频率。", "off", "minimal", "low", "medium", "high", "always"),
+		"cooldown_seconds":             toolIntParam("rules、random 模式的随机接话冷却秒数，0 关闭；semantic 模式没有冷却。", 0, 3600),
 		"minimum_reply_member_level":   toolIntParam("最低回复成员等级，仅 OneBot 群。", 0, maximumReplyMemberLevel),
 		"welcome_enabled":              toolBoolParam("内置入群欢迎开关；重复开启仅更新配置，不创建事件任务。"),
 		"welcome_message":              toolStringParam("固定欢迎词，也作为 LLM 或模板模式的回落文本。"),
@@ -499,8 +499,8 @@ func proactiveModeView(p ParticipationPreferences) map[string]any {
 			"note": "未被点名的消息不调用接话评分模型，以 rule_chance 为基础概率、按本地信号调整后抽签；relevance_level、chat_level 不生效"}
 	}
 	relevance, chat := p.ratingLevels()
-	view := map[string]any{"mode": "semantic", "label": "语义判断", "relevance_level": relevance, "chat_level": chat, "cooldown_seconds": p.CooldownSeconds,
-		"note": "未被点名的消息调用一次接话评分模型，模型只给两项：是否在跟机器人说话（是/否）和闲聊分（0–1）。回应提问开着且判为在跟机器人说话就接；否则闲聊分达到 chat_level 的门槛才接，闲聊插话还要等冷却结束。没有其他门槛或欲望参数；改成 proactive_mode=rules 可省掉这次评分调用"}
+	view := map[string]any{"mode": "semantic", "label": "语义判断", "relevance_level": relevance, "chat_level": chat,
+		"note": "未被点名的消息调用一次接话评分模型，模型只给两项：是否在跟机器人说话（是/否）和闲聊分（0–1）。回应提问开着且判为在跟机器人说话就接；否则闲聊分达到 chat_level 的门槛才接。没有其他门槛或欲望参数；改成 proactive_mode=rules 可省掉这次评分调用"}
 	if threshold, ok := chatLevelThresholds[chat]; ok {
 		view["chat_threshold"] = threshold
 	}

@@ -223,7 +223,7 @@ func TestBotConfigGetShowsOnlyLiveParticipationValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := result.Proactive
-	if p["mode"] != "semantic" || p["relevance_level"] != "on" || p["chat_level"] != "medium" || p["chat_threshold"] != 0.5 || p["cooldown_seconds"] != float64(13) {
+	if p["mode"] != "semantic" || p["relevance_level"] != "on" || p["chat_level"] != "medium" || p["chat_threshold"] != 0.5 || p["cooldown_seconds"] != nil {
 		t.Fatalf("proactive view = %#v", p)
 	}
 }

@@ -110,7 +110,7 @@
           <li class="q"><div class="flow-node"><strong>调用接话模型</strong><p>用途 <code>proactive_reply_router</code>，可绑对话模型或判断模型 Jev，最多等 60 秒。</p></div><div class="flow-exits"><span class="flow-exit"><b>超时 / 出错</b>沉默</span><span class="flow-exit loop"><b>解析失败</b>带提醒重问一次，仍失败则沉默</span></div></li>
           <li class="q"><div class="flow-node"><strong>directed = false 且 chat_in = 0？</strong><p>表示对方在叫停或正在机械循环。</p></div><div class="flow-exits"><span class="flow-exit"><b>是</b>沉默，「完全不限制」档也不越过</span></div></li>
           <li class="q"><div class="flow-node"><strong>回应提问开着且 directed = true？</strong></div><div class="flow-exits"><span class="flow-exit go"><b>是</b>放行 <code>replied_proactive</code></span></div></li>
-          <li class="q"><div class="flow-node"><strong>闲聊分达到档位门槛，且冷却已过？</strong><p>冷却默认 30 秒，闲聊回复真正发出去后才开始计时。</p></div><div class="flow-exits"><span class="flow-exit"><b>否</b><code>ignored</code></span></div></li>
+          <li class="q"><div class="flow-node"><strong>闲聊分达到档位门槛？</strong><p>语义判断不设固定冷却，机器人刚插过话时评分自己会压低闲聊分。</p></div><div class="flow-exits"><span class="flow-exit"><b>否</b><code>ignored</code></span></div></li>
           <li class="end"><div class="flow-node"><strong>放行</strong><p><code>replied_proactive</code>，进入回复流程。</p></div></li>
         </ol>
         <div class="table-wrap"><table><thead><tr><th>档位</th><th>界面名称</th><th>闲聊分门槛</th></tr></thead><tbody>
@@ -119,7 +119,7 @@
           <tr><td><code>low</code></td><td>偶尔接话</td><td>≥ 0.70</td></tr>
           <tr><td><code>medium</code></td><td>适度参与</td><td>≥ 0.50</td></tr>
           <tr><td><code>high</code></td><td>积极参与</td><td>≥ 0.30</td></tr>
-          <tr><td><code>always</code></td><td>完全不限制</td><td>不看分数，仍受冷却限制</td></tr>
+          <tr><td><code>always</code></td><td>完全不限制</td><td>不看分数</td></tr>
         </tbody></table></div>
         <p>「是不是在跟机器人说话」不打分：给 0–1 的分数，模型会在 0.45 和 0.55 之间摇摆，同一类消息这次回下次不回。模型出错时一律沉默——以前超时会退回关键词规则（扫到问号就当公开提问），判错的方向是「本来不该说话却开口」。评分细节写在 <code>proactive_reply_route</code> 日志里；档位、打分口径和补充判据见仓库的 <a href="https://github.com/SuInk/Diana/blob/main/docs/participation.md">发言偏好</a>，判断模型的接入见 <a href="https://github.com/SuInk/Diana/blob/main/docs/decision-models.md">判断模型（Jev）</a>。</p>
       </section>
@@ -159,7 +159,7 @@
           <li><div class="flow-node"><strong>整理格式</strong><p>取出控制标记；拦下写成文字的工具调用；平台不支持富文本时转纯文本；超长先在自然边界拆、再单独拆代码块，还不行就用模型压缩（30 秒、每条最多 2 次）。</p></div></li>
           <li class="q"><div class="flow-node"><strong>发送前审核</strong></div><div class="flow-exits"><span class="flow-exit"><b>拦下</b>对应的 <code>ignored_*</code></span></div></li>
           <li><div class="flow-node"><strong>分条发送</strong><p>见下一节。</p></div><div class="flow-exits"><span class="flow-exit loop"><b>发送时发现补充消息</b>回到准备，重新生成</span></div></li>
-          <li class="end"><div class="flow-node"><strong>记录</strong><p>历史、消息 ID、投递阶段、事件结果；闲聊冷却开始计时；排入关系评估。</p></div></li>
+          <li class="end"><div class="flow-node"><strong>记录</strong><p>历史、消息 ID、投递阶段、事件结果；规则和普通模式的随机接话冷却开始计时；排入关系评估。</p></div></li>
         </ol>
         <h3>提示词顺序</h3>
         <p>系统头（SOUL.md、固定规则、工具规则）→ 摘要检查点 → 稳定历史 → <strong>缓存断点</strong> → 可变块（插件上下文、会话状态、记忆、笔记本、世界书、自我笔记、媒体索引、最近引用来源、最近工具调用）→ 同轮候选消息 → 依赖图 → 系统尾（说话人）→ 时钟 → 装饰规则 → 当前消息。断点之前的内容在同一个群里轮与轮之间保持不变，让上游的前缀缓存命中。发给模型的请求里真实的用户 ID、群号换成别名，回复和工具调用里再换回来。</p>

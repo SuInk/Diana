@@ -84,7 +84,7 @@ func TestParticipationIsSoleIntentGate(t *testing.T) {
 	cfg := BotConfig{ChatInLevel: ChatInLevelMax, ProactiveReplyChance: .01, ChatInThreshold: 1, ChatInCooldownSeconds: 600}.WithDefaults()
 	settings := cfg.chatInSettings()
 	decision := proactiveReplyDecision{ShouldReply: true, Category: "chat_in", Scores: testParticipationScores(30, 80), Confidence: .01, Substantive: false}
-	if !decision.allows(.99, settings) || settings.Chance != 1 || settings.Cooldown != 600*time.Second {
+	if !decision.allows(.99, settings) || settings.Chance != 1 || settings.Participation.CooldownSeconds != 600 {
 		t.Fatal("legacy gate still active")
 	}
 	decision.ShouldReply = false
@@ -100,49 +100,56 @@ func TestParticipationIsSoleIntentGate(t *testing.T) {
 	}
 }
 
-func TestParticipationCooldownRouting(t *testing.T) {
+// 语义判断没有闲聊冷却：机器人刚插过话，评分本身看得到，不再另加固定秒数的硬闸。
+// 冷却只留给规则和普通两种不调模型的模式，按机器人、按群各算各的。
+func TestParticipationCooldownOnlyLimitsRandomModes(t *testing.T) {
 	provider := &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.72,"category":"chat_in","scores":{"relevance":{"score":30,"reason":"群友间的讨论"},"substance":{"score":80,"reason":"有具体信息补充"}},"substantive":false,"target_message_id":"m","reason":"适合自然接话"}`}
 	r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{Desire: 100, CooldownSeconds: 30}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot-a", GroupID: "g", UserID: "u", MessageID: "m", RawMessage: "茶喝完了"}
 	route := func(e MessageEvent) bool {
 		t.Helper()
 		routed, _, _, allowed := r.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: e, Text: e.RawMessage}})
-		t.Logf("INPUT=%q PROFILE=%s GROUP=%s MODEL_FIXTURE=%s ALLOWED=%t REASON=%s", e.RawMessage, e.ProfileID, e.GroupID, provider.reply, allowed, routed.routingReason)
+		t.Logf("INPUT=%q PROFILE=%s GROUP=%s ALLOWED=%t REASON=%s", e.RawMessage, e.ProfileID, e.GroupID, allowed, routed.routingReason)
 		return allowed
 	}
-	if !route(event) || !route(event) {
-		t.Fatal("unsent replies must not start cooldown")
-	}
 	r.markChatInReplied(event)
-	if route(event) {
-		t.Fatal("cooldown did not block casual reply")
+	if !route(event) {
+		t.Fatal("semantic chat-in must not be blocked by a cooldown")
+	}
+
+	random := NewRuntime(BotConfig{Participation: &ParticipationPreferences{TriggerMode: triggerModeRandom, RuleChance: 100, CooldownSeconds: 30}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		t.Fatal("random mode must not call the routing model")
+		return nil, nil
+	})
+	routeRandom := func(e MessageEvent) (bool, string) {
+		t.Helper()
+		routed, _, _, allowed := random.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: e, Text: e.RawMessage}})
+		return allowed, routed.routingReason
+	}
+	if allowed, reason := routeRandom(event); !allowed {
+		t.Fatalf("routing alone must not start the cooldown: %s", reason)
+	}
+	random.markChatInReplied(event)
+	if allowed, reason := routeRandom(event); allowed || !strings.Contains(reason, "随机接话冷却中") {
+		t.Fatalf("random cooldown did not block: %s", reason)
 	}
 	other := event
 	other.ProfileID = "bot-b"
-	if !route(other) {
+	if allowed, _ := routeRandom(other); !allowed {
 		t.Fatal("cooldown leaked to another robot")
 	}
 	other = event
 	other.GroupID = "other"
-	if !route(other) {
+	if allowed, _ := routeRandom(other); !allowed {
 		t.Fatal("cooldown leaked to another group")
 	}
-	provider.reply = `{"should_reply":true,"confidence":0.72,"category":"needs_response","target_message_id":"m"}`
-	if !route(event) {
-		t.Fatal("cooldown blocked public question")
-	}
-	provider.reply = `{"should_reply":true,"confidence":0.72,"category":"bot_related","directed_at_bot":true,"target_message_id":"m"}`
-	if !route(event) {
-		t.Fatal("cooldown blocked directed reply")
-	}
-	provider.reply = `{"should_reply":true,"confidence":0.72,"category":"chat_in","scores":{"relevance":{"score":30,"reason":"群友间的讨论"},"substance":{"score":80,"reason":"有具体信息补充"}},"target_message_id":"m"}`
-	r.mu.Lock()
-	r.chatInLastReplyAt[chatInCooldownKey(event)] = time.Now().Add(-31 * time.Second)
-	r.mu.Unlock()
-	if !route(event) {
+	random.mu.Lock()
+	random.chatInLastReplyAt[chatInCooldownKey(event)] = time.Now().Add(-31 * time.Second)
+	random.mu.Unlock()
+	if allowed, _ := routeRandom(event); !allowed {
 		t.Fatal("expired cooldown still blocks")
 	}
-	if !r.chatInCooldownAllows(event, 0) {
+	if !random.chatInCooldownAllows(event, 0) {
 		t.Fatal("zero must disable cooldown")
 	}
 }

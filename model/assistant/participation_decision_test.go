@@ -65,8 +65,9 @@ func TestParticipationDecisionRoutingAndCooldown(t *testing.T) {
 	provider.reply = `{"should_reply":true,"category":"chat_in","scores":{"relevance":{"score":95,"reason":"承接机器人话题"},"substance":{"score":20,"reason":"只是描述表情包"}},"target_message_id":"m","reason":"可以接梗"}`
 	route(false)
 	provider.reply = original
+	// 语义判断没有闲聊冷却：刚插过话也照常按评分放行。
 	r.markChatInReplied(event)
-	route(false)
+	route(true)
 	for _, category := range []string{"needs_response", "bot_related"} {
 		provider.reply = fmt.Sprintf(`{"should_reply":true,"category":%q,"target_message_id":"m","reason":"需要回应请求"}`, category)
 		route(true)

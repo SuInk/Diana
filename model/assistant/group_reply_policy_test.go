@@ -283,7 +283,7 @@ func TestBotConfigGetReportsEffectiveInheritedPreferences(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Proactive["chat_level"] != "medium" || result.Proactive["cooldown_seconds"] != float64(120) {
+	if result.Proactive["chat_level"] != "medium" {
 		t.Fatalf("reported raw defaults instead of effective prefs: %s", raw)
 	}
 }

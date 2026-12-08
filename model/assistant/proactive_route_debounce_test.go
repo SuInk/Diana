@@ -137,6 +137,45 @@ func TestSplitBurstRepliesSendsTopicsSeparately(t *testing.T) {
 	}
 }
 
+// 整批不接话时，同批前面几条各自落下自己那一条逐条判断，不再只写「原因记在最后那条上」。
+func TestProactiveBatchIgnoredRecordsPerMessageVerdict(t *testing.T) {
+	runtime, _, _ := parkTestRuntime(t, BotConfig{BotAccount: "42"})
+	now := time.Now()
+	burst := []proactiveReplyCandidate{
+		{Event: debounceTestEvent("m1", "u1", "我也有大群。", now.Add(-2*time.Second)), Text: "我也有大群。"},
+		{Event: debounceTestEvent("m2", "u1", "我承认了。", now.Add(-time.Second)), Text: "我承认了。"},
+	}
+	current := debounceTestEvent("m3", "u2", "[图片]", now)
+	no := false
+	// 判断模型的理由带着题目前缀，聊天模型的理由是一句话，两种都要读得通。
+	ratings := participationRatings{Burst: map[int]participationRelevance{
+		1: {Directed: &no, Reason: `burst="1" 那条在跟本人说话：否（0.15）`},
+		2: {Directed: &no, Reason: "在跟珂珂说话"},
+	}}
+	routed, _, _, allowed := runtime.splitBurstReplies(current, "[图片]", burst, ratings, false)
+	if allowed {
+		t.Fatal("都判否时不该回")
+	}
+	runtime.recordProactiveBatchIgnored(append(burst, proactiveReplyCandidate{Event: current, Text: "[图片]"}), routed, "ignored")
+
+	first := latestEventRecord(runtime, "m1")
+	if first.Outcome != "ignored" || !strings.Contains(first.Reason, "这条逐条判断：在跟机器人说话：否，在跟本人说话：否（0.15）") || strings.Contains(first.Reason, "burst=") {
+		t.Fatalf("m1 应带自己那一条判断：%+v", first)
+	}
+	if second := latestEventRecord(runtime, "m2"); !strings.Contains(second.Reason, "在跟机器人说话：否，在跟珂珂说话") {
+		t.Fatalf("m2 应带自己那一条判断：%+v", second)
+	}
+	if !strings.Contains(routed.routingReason, "连发1 在跟机器人说话：否，在跟本人说话：否（0.15）") {
+		t.Fatalf("整批结论里逐条也要带理由：%s", routed.routingReason)
+	}
+
+	// 没有逐条判断的（规则触发、格式无效）退回指向整批结论那条。
+	runtime.recordProactiveBatchIgnored(burst[:1], current, "ignored")
+	if fallback := latestEventRecord(runtime, "m1"); !strings.Contains(fallback.Reason, "整批的原因记在消息 m3 上") {
+		t.Fatalf("没有逐条判断时应指向整批结论：%+v", fallback)
+	}
+}
+
 const legacyQuietRoute = `{"should_reply":false,"confidence":0.2,"category":"chat","directed_at_bot":false,"answerable":true}`
 
 // parkTestRuntime 起一个「运行中」的 runtime：等待批只在运行时启用。

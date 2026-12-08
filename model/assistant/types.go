@@ -283,6 +283,9 @@ type MessageEvent struct {
 	burstSplit   bool
 	burstTargets []proactiveReplyCandidate
 	burstPeers   []proactiveReplyCandidate
+	// burstVerdicts 是合并评分对 burst 那几条逐条的结论，按消息 ID 记；同批其余几条落结果时
+	// 各自带上自己那一条，不再只写「原因记在最后那条上」。
+	burstVerdicts map[string]string
 	// backlogHeld 表示这条消息是从积压包里取出来当回复对象的，进包时已经记过长期记忆和用户画像。
 	backlogHeld    bool
 	proactiveReply bool

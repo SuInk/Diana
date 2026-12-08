@@ -3,10 +3,7 @@
 
 package assistant
 
-import (
-	"strings"
-	"time"
-)
+import "strings"
 
 // ChatInLevel 保留旧配置的档位标识，运行时折算成统一的语义发言偏好。
 type ChatInLevel string
@@ -38,22 +35,20 @@ type chatInSettings struct {
 	Level         ChatInLevel
 	Threshold     float64
 	Chance        float64
-	Cooldown      time.Duration
 }
 
 type chatInLevelPreset struct {
 	Threshold float64
 	Chance    float64
-	Cooldown  time.Duration
 }
 
-// chatInLevelPresets 各档位的默认判定参数。阈值越低、采样率越高、冷却越短，机器人
+// chatInLevelPresets 各档位的默认判定参数。阈值越低、采样率越高，机器人
 // 越爱说话。
 var chatInLevelPresets = map[ChatInLevel]chatInLevelPreset{
-	ChatInLevelLow:    {Threshold: 0.95, Chance: 0.35, Cooldown: 10 * time.Minute},
-	ChatInLevelMedium: {Threshold: 0.88, Chance: 0.60, Cooldown: 5 * time.Minute},
-	ChatInLevelHigh:   {Threshold: 0.80, Chance: 0.85, Cooldown: 2 * time.Minute},
-	ChatInLevelMax:    {Threshold: 0.70, Chance: 1.00, Cooldown: 30 * time.Second},
+	ChatInLevelLow:    {Threshold: 0.95, Chance: 0.35},
+	ChatInLevelMedium: {Threshold: 0.88, Chance: 0.60},
+	ChatInLevelHigh:   {Threshold: 0.80, Chance: 0.85},
+	ChatInLevelMax:    {Threshold: 0.70, Chance: 1.00},
 }
 
 // ChatInLevels 返回可选档位，供 WebUI 和聊天内工具展示。
@@ -120,5 +115,5 @@ func clampChatInRatio(value float64) float64 {
 // chatInSettings 返回本条配置生效的闲聊插话参数。
 func (cfg BotConfig) chatInSettings() chatInSettings {
 	p := cfg.participationPreferences()
-	return chatInSettings{Participation: &p, Enabled: p.Desire > 0, Level: p.replyLevel(), Chance: 1, Cooldown: time.Duration(p.CooldownSeconds) * time.Second}
+	return chatInSettings{Participation: &p, Enabled: p.Desire > 0, Level: p.replyLevel(), Chance: 1}
 }
