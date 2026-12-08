@@ -16,7 +16,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 	overrides := r.pluginOverridesForEvent(event)
 	settingOverrides := r.pluginSettingOverridesForEvent(event)
 	imageMode := normalizeImageInputMode(cfg.ImageInputMode)
-	imageTextOnly := r.imageDescriptionsInPrompt(cfg)
+	imageTextOnly := r.imageDescriptionsInPrompt()
 	var agentRegistry *agent.ToolRegistry
 
 	var pluginTools []agent.Tool

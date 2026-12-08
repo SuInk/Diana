@@ -120,7 +120,7 @@ func imageInputModeTestStore() *stubLLMProfileStore {
 }
 
 func TestImageInputModeNormalizeAndPayload(t *testing.T) {
-	for input, want := range map[ImageInputMode]ImageInputMode{"": ImageInputModeAuto, "TEXT": ImageInputModeText, "off": ImageInputModeOff, "native": ImageInputModeAuto} {
+	for input, want := range map[ImageInputMode]ImageInputMode{"": ImageInputModeAuto, "TEXT": ImageInputModeText, "off": ImageInputModeAuto, "native": ImageInputModeAuto} {
 		if got := normalizeImageInputMode(input); got != want {
 			t.Fatalf("normalize(%q) = %q, want %q", input, got, want)
 		}
@@ -138,23 +138,24 @@ func TestImageInputModeNormalizeAndPayload(t *testing.T) {
 	}
 }
 
-// 自动和仅文字描述都把消息里的图换成描述；关闭时原图直接交给对话模型，后台也不再写描述。
+// 有模型配置库时消息里的图换成描述；删掉的 off 档存在旧配置里也照样写描述。
 func TestImageInputModeDecidesDescriptions(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), imageInputModeTestStore(), nil, nil, nil)
-	for mode, want := range map[ImageInputMode]bool{ImageInputModeAuto: true, ImageInputModeText: true, ImageInputModeOff: false} {
-		if got := runtime.imageDescriptionsInPrompt(BotConfig{ImageInputMode: mode}); got != want {
-			t.Fatalf("%s: descriptions in prompt = %v, want %v", mode, got, want)
-		}
+	if !runtime.imageDescriptionsInPrompt() {
+		t.Fatal("with an llm store images should be replaced by descriptions")
 	}
-	if (BotConfig{ImageInputMode: ImageInputModeOff}).backgroundImageDescriptionEnabled() {
-		t.Fatal("turning vision off must stop the background description queue")
+	if !(BotConfig{ImageInputMode: "off"}).backgroundImageDescriptionEnabled() {
+		t.Fatal("a legacy off config must keep the background description queue")
 	}
 	if !(BotConfig{}).backgroundImageDescriptionEnabled() {
 		t.Fatal("the default keeps background descriptions")
 	}
+	if (BotConfig{AutoImageDescription: boolPointer(false)}).backgroundImageDescriptionEnabled() {
+		t.Fatal("turning auto description off stops the background queue")
+	}
 	// 没有模型配置库时写描述和回答是同一个模型，照原样给图。
 	embedded := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	if embedded.imageDescriptionsInPrompt(BotConfig{}) {
+	if embedded.imageDescriptionsInPrompt() {
 		t.Fatal("without an llm store the image should be attached as is")
 	}
 }
@@ -252,13 +253,15 @@ func TestHistoryMediaReadsDescribedCurrentImage(t *testing.T) {
 		t.Fatalf("descriptions-only mode should return the description: %s", output)
 	}
 
-	native := newDianaHistoryImagesTool(runtime, current).withImageInput(false, ImageInputModeOff)
+	// 没有模型配置库时原图本来就附在当前消息里，不传消息 ID 不再重读当前这条。
+	native := newDianaHistoryImagesTool(runtime, current).withImageInput(false, ImageInputModeAuto)
 	if _, err := native.Run(context.Background(), map[string]any{}); err == nil {
-		t.Fatal("off mode should not default to re-reading the current message")
+		t.Fatal("attached-pixels mode should not default to re-reading the current message")
 	}
 }
 
-// 端到端：默认档主回复的请求里一张原图都没有，描述在当前消息里；关闭时原图直接给对话模型。
+// 端到端：默认档主回复的请求里一张原图都没有，描述在当前消息里；旧配置里存着已删掉的
+// off 也按默认档走。
 func TestReplyImageInputModeEndToEnd(t *testing.T) {
 	requestsFor := func(t *testing.T, mode ImageInputMode) []llm.GenerateRequest {
 		t.Helper()
@@ -282,22 +285,17 @@ func TestReplyImageInputModeEndToEnd(t *testing.T) {
 		return requests
 	}
 
-	found := false
-	for _, request := range requestsFor(t, ImageInputModeAuto) {
-		if messagesContainImages(request.Messages) {
-			t.Fatalf("auto mode leaked pixels into a request: %s", requestTextForPrivacyTest(request))
+	for _, mode := range []ImageInputMode{ImageInputModeAuto, "off"} {
+		found := false
+		for _, request := range requestsFor(t, mode) {
+			if messagesContainImages(request.Messages) {
+				t.Fatalf("%s: leaked pixels into a request: %s", mode, requestTextForPrivacyTest(request))
+			}
+			found = found || strings.Contains(requestTextForPrivacyTest(request), "一只橘猫张大嘴在笑")
 		}
-		found = found || strings.Contains(requestTextForPrivacyTest(request), "一只橘猫张大嘴在笑")
-	}
-	if !found {
-		t.Fatal("the reply request should carry the image description")
-	}
-	attached := false
-	for _, request := range requestsFor(t, ImageInputModeOff) {
-		attached = attached || messagesContainImages(request.Messages)
-	}
-	if !attached {
-		t.Fatal("off mode should hand the original image to the chat model")
+		if !found {
+			t.Fatalf("%s: the reply request should carry the image description", mode)
+		}
 	}
 }
 

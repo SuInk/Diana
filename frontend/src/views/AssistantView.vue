@@ -3255,8 +3255,7 @@ const triggerModeOptions: AppSelectOption[] = [
 // 看图方式：描述本来就会写，默认只给描述，要细节时带着问题问视觉理解。
 const imageInputModeOptions: AppSelectOption[] = [
   { value: "auto", label: "自动（推荐）", hint: "平时看描述，要看细节时带着问题问视觉理解" },
-  { value: "text", label: "仅文字描述", hint: "只看描述，不再追问" },
-  { value: "off", label: "关闭", hint: "不经过视觉理解，原图直接给对话模型；对话模型要能看图" }
+  { value: "text", label: "仅文字描述", hint: "只看描述，不再追问" }
 ];
 
 const refusalStrategyOptions: AppSelectOption[] = [

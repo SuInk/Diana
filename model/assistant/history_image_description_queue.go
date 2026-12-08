@@ -472,10 +472,6 @@ func (r *Runtime) describeHistoryImageJob(ctx context.Context, job *historyImage
 	if !job.explicit && !boolValue(cfg.AutoImageDescription, true) {
 		return nil
 	}
-	// 视觉理解整个关掉时，被读到的图也不补描述：原图已经直接交给对话模型了。
-	if normalizeImageInputMode(cfg.ImageInputMode) == ImageInputModeOff {
-		return nil
-	}
 	store := r.recallImageDescriptionStore()
 	if store == nil {
 		return fmt.Errorf("image description store is not configured")

@@ -218,27 +218,25 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 		t.enrichCandidateDescriptions(ctx, picked)
 		items := stickerSearchItems(picked)
 		var candidateParts [][]llm.ContentPart
-		if normalizeImageInputMode(t.runtime.effectiveConfigForEvent(t.event).ImageInputMode) != ImageInputModeOff {
-			candidateParts = make([][]llm.ContentPart, len(items))
-			previewCount := 0
-			for index := range picked {
-				if previewCount >= stickerVisualPickLimit {
-					break
-				}
-				urls, previewErr := stickerPreviewDataURLs(picked[index].Path)
-				if previewErr != nil || len(urls) == 0 {
-					continue
-				}
-				parts := make([]llm.ContentPart, 0, len(urls))
-				for _, u := range urls {
-					parts = append(parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: u, Detail: "auto"})
-				}
-				candidateParts[index] = parts
-				previewCount += len(parts)
-				items[index].PreviewImage = previewCount
-				if len(parts) > 1 {
-					items[index].PreviewImage = previewCount - len(parts) + 1
-				}
+		candidateParts = make([][]llm.ContentPart, len(items))
+		previewCount := 0
+		for index := range picked {
+			if previewCount >= stickerVisualPickLimit {
+				break
+			}
+			urls, previewErr := stickerPreviewDataURLs(picked[index].Path)
+			if previewErr != nil || len(urls) == 0 {
+				continue
+			}
+			parts := make([]llm.ContentPart, 0, len(urls))
+			for _, u := range urls {
+				parts = append(parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: u, Detail: "auto"})
+			}
+			candidateParts[index] = parts
+			previewCount += len(parts)
+			items[index].PreviewImage = previewCount
+			if len(parts) > 1 {
+				items[index].PreviewImage = previewCount - len(parts) + 1
 			}
 		}
 		// 候选多到装不下单次结果上限时整条留到下一页：只记下真正给出去的那几张。
