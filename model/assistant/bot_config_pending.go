@@ -3,6 +3,7 @@ package assistant
 import (
 	"fmt"
 	"maps"
+	"reflect"
 	"strings"
 	"time"
 
@@ -87,6 +88,11 @@ func (r *Runtime) stageConsoleConfig(event MessageEvent, resource, action, targe
 	r.storePendingConfigLocked(configPendingKey(event), pendingConfigChange{resource: resource, action: action, target: target, payload: payload, messageID: event.MessageID})
 }
 
+func (p pendingConfigChange) sameChange(other pendingConfigChange) bool {
+	return p.resource == other.resource && p.action == other.action && p.target == other.target &&
+		reflect.DeepEqual(p.fields, other.fields) && reflect.DeepEqual(p.payload, other.payload)
+}
+
 func (r *Runtime) storePendingConfigLocked(key string, change pendingConfigChange) {
 	if r.pendingConfig == nil {
 		r.pendingConfig = map[string]pendingConfigChange{}
@@ -96,6 +102,12 @@ func (r *Runtime) storePendingConfigLocked(key string, change pendingConfigChang
 		if now.After(p.expires) {
 			delete(r.pendingConfig, k)
 		}
+	}
+	// 模型常在主人回「确认」的那一轮先把同一份改动再暂存一遍才 confirm。照旧换成本条
+	// 消息号，紧跟着的 confirm 就成了同一条消息自确认，主人回多少次都卡住。改动原样
+	// 不变时沿用最早那条消息号，本条「确认」仍算在预览之后。
+	if current, ok := r.pendingConfig[key]; ok && current.sameChange(change) {
+		change.messageID = current.messageID
 	}
 	change.expires = now.Add(pendingConfigTTL)
 	r.pendingConfig[key] = change
