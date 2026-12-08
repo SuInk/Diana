@@ -175,6 +175,9 @@ func chatGatewayCurrentMessageText(event MessageEvent, text string, sourceContex
 	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {
 		body += "\n\n【媒体状态】" + notice
 	}
+	if notice := strings.TrimSpace(event.retryNotice); notice != "" {
+		body += "\n\n【重试】" + notice
+	}
 	quotedCoveredBySemanticBlock := event.Quoted != nil && event.Quoted.Semantic && len(eventSemanticSourceMessageIDs(event)) > 0
 	if quoted := quotedPromptText(event.Quoted); quoted != "" && !quotedCoveredBySemanticBlock {
 		body += "\n\n" + quoted
