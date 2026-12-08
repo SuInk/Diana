@@ -648,6 +648,20 @@ func TestChatGatewayCleanContextFormats(t *testing.T) {
 		t.Fatalf("unexpected clean group message format: %q", gotGroup)
 	}
 
+	// 自己带的图在正文后面占位；只发了图的也不再写成「（空消息）」。
+	imageEvent := groupEvent
+	imageEvent.Segments = []MessageSegment{
+		{Type: "text", Data: map[string]string{"text": "解释一下"}},
+		{Type: "image", Data: map[string]string{"url": "https://example.com/a.png"}},
+	}
+	if got := chatGatewayCurrentMessageText(imageEvent, "解释一下", semanticReferenceContext{}, promptAnnotation{}); !strings.HasSuffix(got, "小明（10002）: 解释一下\n<image message_id=9001/>") {
+		t.Fatalf("current message should carry its own image placeholder: %q", got)
+	}
+	imageEvent.Segments = imageEvent.Segments[1:]
+	if got := chatGatewayCurrentMessageText(imageEvent, "", semanticReferenceContext{}, promptAnnotation{}); !strings.HasSuffix(got, "小明（10002）: <image message_id=9001/>") {
+		t.Fatalf("image-only message should show the placeholder instead of an empty message: %q", got)
+	}
+
 	privateEvent := MessageEvent{
 		Kind:      EventKindPrivate,
 		UserID:    "10002",

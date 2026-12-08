@@ -357,8 +357,8 @@ func llmMessageText(message llm.Message) string {
 		return message.Content
 	}
 	var texts []string
-	for _, part := range message.Parts {
-		if part.Type == llm.ContentPartText && strings.TrimSpace(part.Text) != "" {
+	for index, part := range message.Parts {
+		if part.Type == llm.ContentPartText && strings.TrimSpace(part.Text) != "" && !isImageLabelPart(message.Parts, index) {
 			texts = append(texts, part.Text)
 		}
 	}
@@ -368,13 +368,28 @@ func llmMessageText(message llm.Message) string {
 	return strings.Join(texts, "\n")
 }
 
-// llmImageParts 取消息里的非文字分段（图片、视频帧这些）。
+// llmImageParts 取消息里的非文字分段（图片、视频帧这些），连同紧挨在图前面的标签。
+// 图片都挪到整段聊天记录后面，标签要跟着走，不然模型分不清哪张图是哪条消息的：
+// 当前消息的 <image message_id=…/>、候选图的「图1：谁几点发的图」都靠这个对上。
 func llmImageParts(message llm.Message) []llm.ContentPart {
 	var parts []llm.ContentPart
-	for _, part := range message.Parts {
-		if part.Type != llm.ContentPartText {
+	for index, part := range message.Parts {
+		if part.Type != llm.ContentPartText || isImageLabelPart(message.Parts, index) {
 			parts = append(parts, part)
 		}
 	}
 	return parts
+}
+
+// isImageLabelPart 认出图的标签：紧挨在图前面的文字段。第一段文字是正文，不算标签。
+func isImageLabelPart(parts []llm.ContentPart, index int) bool {
+	if parts[index].Type != llm.ContentPartText || index+1 >= len(parts) || parts[index+1].Type == llm.ContentPartText {
+		return false
+	}
+	for before := 0; before < index; before++ {
+		if parts[before].Type == llm.ContentPartText {
+			return true
+		}
+	}
+	return false
 }
