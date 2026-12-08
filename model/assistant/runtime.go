@@ -7630,9 +7630,10 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	acceptable := func(id string) bool { return mentionIDAcceptable(event.Platform, id) }
 	text := dropUnusableDianaMentions(normalizeDianaMentionVariants(msg.Text), acceptable)
 	participants := r.recentParticipantIDs(event)
-	text = normalizeAngleMentions(text, func(id string) bool { return participants[id] && acceptable(id) })
+	known := func(id string) bool { return participants[id] && acceptable(id) }
+	text = normalizeAtTags(normalizeAngleMentions(text, known), known)
 	if event.Kind == EventKindGroup {
-		text = promotePlainIDMentions(text, func(id string) bool { return participants[id] && acceptable(id) })
+		text = promotePlainIDMentions(text, known)
 	}
 	text = dropResidualDianaReplyMarkers(text)
 	text = stripLeakedControlMarkers(text)

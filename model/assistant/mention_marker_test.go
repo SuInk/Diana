@@ -426,3 +426,27 @@ func TestPromoteNamedIDMentions(t *testing.T) {
 		}
 	}
 }
+
+func TestHistoryAtTags(t *testing.T) {
+	got := historyAtTags("[12-08 10:00:00] 小明（100200302）: @小红（100200301） 你看 `@甲（100200303）`")
+	want := "[12-08 10:00:00] 小明（100200302）: <at name='小红'>100200301</at> 你看 `@甲（100200303）`"
+	if got != want {
+		t.Fatalf("historyAtTags = %q, want %q", got, want)
+	}
+}
+
+func TestNormalizeAtTags(t *testing.T) {
+	known := func(id string) bool { return id == "100200301" }
+	cases := map[string]string{
+		"<at name='小红'>100200301</at> 好的": mentionMarkerFor("100200301") + " 好的",
+		`<at name="小红">100200301</at>好的`:  mentionMarkerFor("100200301") + "好的",
+		"<at>100200301</at> 在吗":           mentionMarkerFor("100200301") + " 在吗",
+		"<at name='路人'>100200999</at> 你好": "路人 你好",
+		"`<at>100200301</at>` 是标签写法":      "`<at>100200301</at>` 是标签写法",
+	}
+	for input, want := range cases {
+		if got := normalizeAtTags(input, known); got != want {
+			t.Errorf("normalizeAtTags(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
