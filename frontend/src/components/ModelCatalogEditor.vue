@@ -88,6 +88,7 @@
           <Check v-if="!model.disabled" class="model-catalog-check" :size="13" :stroke-width="2.5" aria-hidden="true" />
           <span class="model-chip-id">{{ model.name || model.id }}</span>
         </label>
+        <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`测试模型 ${model.id}`" title="测试模型" @click="emit('test', model.id)"><Plug :size="12" :stroke-width="2" aria-hidden="true" /></button>
         <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="12" :stroke-width="2" aria-hidden="true" /></button>
         <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model.id)"><X :size="14" :stroke-width="2.25" aria-hidden="true" /></button>
       </span>
@@ -97,7 +98,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from "vue";
-import { Check, Pencil, Plus, X } from "@lucide/vue";
+import { Check, Pencil, Plug, Plus, X } from "@lucide/vue";
 import type { LLMModelInfo } from "../api";
 import { applyModelMetadataDraft, createModelMetadataDraft, hasModelOverrides, modelCapabilitySummary, type ModelMetadataDraft } from "../lib/model-metadata";
 import { reasoningLevels, reasoningModeOptions, previewReasoningFields } from "../lib/model-reasoning";
@@ -107,7 +108,7 @@ import AppSelect from "./AppSelect.vue";
 import AppDisclosure from "./AppDisclosure.vue";
 
 const props = defineProps<{ modelValue: LLMModelInfo[]; disabled?: boolean; providerWindow?: number; provider?: string }>();
-const emit = defineEmits<{ "update:modelValue": [LLMModelInfo[]]; "editing-change": [boolean] }>();
+const emit = defineEmits<{ "update:modelValue": [LLMModelInfo[]]; "editing-change": [boolean]; test: [string] }>();
 const quickIDs = ref("");
 const draft = ref<ModelMetadataDraft | null>(null);
 const editingID = ref<string>();
@@ -230,7 +231,7 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
 .model-catalog-label:has(.model-catalog-toggle:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
 .model-catalog-check { flex: none; color: var(--accent); }
 .model-catalog-chip.is-off .model-chip-id { color: var(--muted); }
-/* 编辑按钮弱化：比移除的 × 小一号、灰色，悬停才用强调色。 */
+/* 测试和编辑按钮弱化：比移除的 × 小一号、灰色，悬停才用强调色。 */
 .model-catalog-edit { color: var(--muted); }
 .model-catalog-edit > svg { width: 12px; height: 12px; }
 .model-catalog-edit:hover { background: var(--accent-soft); color: var(--accent); }
