@@ -105,7 +105,9 @@ func TestRepositoryStarWebPublishRespectsDisabledSettingWithoutRuntime(t *testin
 	defer server.Close()
 	tool := repositoryPublishTestTool(server, "为 acme/demo 点 Star", nil)
 	tool.settings[repositoryPublishSettingStarEnabled] = true
-	pending := runRepositoryPublishToolOnce(t, tool, map[string]any{"operation": "star", "repository": "acme/demo"})
+	// 后台任务里点 Star 才留待审批草稿；主人在聊天里点会直接执行。
+	backgroundCtx := withLLMUsagePurpose(context.WithValue(context.Background(), scheduledQueryRunContextKey{}, true), "subtask")
+	pending := runRepositoryPublishToolIn(t, backgroundCtx, tool, map[string]any{"operation": "star", "repository": "acme/demo"})
 	if pending.Draft == nil {
 		t.Fatalf("draft=%+v", pending)
 	}

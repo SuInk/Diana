@@ -29,8 +29,8 @@ var groupFieldRedirects = map[string]string{
 	"inheritance_migrated":               "是内部状态",
 	"updated_at":                         "是内部状态",
 	"whole_mute_restore_permissions":     "是全员禁言的运行时快照",
-	"reply_account_safety_audit_enabled": "请用 console_config 暂存并确认账号安全审核变更",
-	"reply_account_safety_audit_prompt":  "请用 console_config 暂存并确认账号安全审核变更",
+	"reply_account_safety_audit_enabled": "请用 operation=apply、resource=bot 修改账号安全审核变更",
+	"reply_account_safety_audit_prompt":  "请用 operation=apply、resource=bot 修改账号安全审核变更",
 	"chat_model":                         "请用 llm_config 的 scope=group 切换",
 	"enabled":                            "请用 group_settings.enabled",
 	"group_triggers":                     "请用 group_settings.triggers",
@@ -41,19 +41,19 @@ var groupFieldRedirects = map[string]string{
 
 var botFieldRedirects = map[string]string{
 	"id":                       "是标识，不能修改",
-	"profiles":                 "请用 console_config 管理机器人列表",
-	"owner_id":                 "请用 console_config 暂存并确认主人身份变更",
+	"profiles":                 "请用 operation=apply、resource=bot 管理机器人列表",
+	"owner_id":                 "请用 operation=apply、resource=bot 修改主人身份变更",
 	"admin_ids":                "请用 bot_admins 修改管理员名单",
-	"owner_login_enabled":      "请用 console_config 暂存并确认登录权限变更",
-	"owner_llm_config_enabled": "请用 console_config 暂存并确认模型管理权限变更",
+	"owner_login_enabled":      "请用 operation=apply、resource=bot 修改登录权限变更",
+	"owner_llm_config_enabled": "请用 operation=apply、resource=bot 修改模型管理权限变更",
 	"model_roles":              "请用 llm_config 修改模型分配",
 }
 
 // botFieldDeniedPrefixes 覆盖 Agent 权限和账号安全审核；botFieldAllowed 是前缀里
 // 不涉及权限的例外。
 var botFieldDeniedPrefixes = map[string]string{
-	"agent_":                      "请用 console_config 暂存并确认 Agent 权限变更",
-	"reply_account_safety_audit_": "请用 console_config 暂存并确认账号安全审核变更",
+	"agent_":                      "请用 operation=apply、resource=bot 修改 Agent 权限变更",
+	"reply_account_safety_audit_": "请用 operation=apply、resource=bot 修改账号安全审核变更",
 }
 
 var botFieldAllowed = map[string]bool{"agent_command_timeout_ms": true, "agent_browser_timeout_ms": true}

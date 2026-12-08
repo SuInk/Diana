@@ -28,11 +28,17 @@ func newDianaBotConfigTool(r *Runtime, event MessageEvent) *dianaBotConfigTool {
 }
 func (*dianaBotConfigTool) Name() string { return botConfigToolName }
 func (*dianaBotConfigTool) Description() string {
-	return "读取 Diana 脱敏配置、诊断，修改当前群启停、触发词、插件开关（group_settings），以及接话（含省 Token 的规则触发 proactive_mode=rules）、入群欢迎、回复行为（behavior：换行分条、打字延迟、回复字数、随机复读、禁言期间处理等）、插件详细设置（plugin_settings）和其余 WebUI 设置（fields）。群级设置需主人或实时核验的群管理员，机器人默认设置和诊断仅主人。开启或关闭欢迎修改 welcome_enabled，不创建事件任务。保存成功才报告生效。"
+	return "读取和修改 Diana 配置。日常设置用 update：当前群启停、触发词、插件开关（group_settings），接话（含省 Token 的规则触发 proactive_mode=rules）、入群欢迎、回复行为（behavior：换行分条、打字延迟、回复字数、随机复读、禁言期间处理等）、插件详细设置（plugin_settings）和其余 WebUI 设置（fields）；群级需主人或实时核验的群管理员，机器人级和诊断仅主人。开启或关闭欢迎修改 welcome_enabled，不创建事件任务。" +
+		"update 改不了的走控制台：catalog 列资源，get 带 resource 查询，apply（resource、resource_action、target、payload）修改。覆盖机器人全部字段（含各用途模型完整路由、主人身份、Agent 权限、连接参数）、提供商、插件凭据、缓存、媒体保留、访问安全、登录会话、受信应用，以及浏览器来源、浏览器控制、桌面控制、内置浏览器、自动更新和群风格学习等全局开关（config.yaml 启动项用 runtime_config），仅主人本人或控制台管理对话可用。" +
+		"改动直接生效，不要先问用户要不要改；只有改错了会让机器人掉线或把人锁在外面的（删机器人、连接参数与凭据、主人身份与权限、Agent 权限、控制台账号、登录会话、受信应用）会返回脱敏预览并暂存，等用户在后续消息同意（怎么说都行）再 confirm，discard 放弃。保存成功才报告生效，密钥和 URL 不得回显。"
 }
 func (*dianaBotConfigTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
-		"operation":                    toolEnumParam("update 局部修改；连接类改动先暂存，主人下条消息确认后 confirm，discard 放弃。", "get", "update", "confirm", "discard"),
+		"operation":                    toolEnumParam("get 查看；update 局部修改日常设置；catalog/apply 查询和修改控制台资源；暂存的改动等主人下条消息同意后 confirm，discard 放弃。", "get", "update", "catalog", "apply", "confirm", "discard"),
+		"resource":                     toolStringParam("控制台资源名（catalog 返回）；get 带上它就按控制台资源查询。"),
+		"resource_action":              toolStringParam("apply 的操作名（catalog 返回的 actions 之一，如 update、delete）。"),
+		"target":                       toolStringParam("控制台资源标识；机器人默认当前机器人；插件用插件 ID，也可写插件名称或它提供的工具名。"),
+		"payload":                      map[string]any{"type": "object", "additionalProperties": map[string]any{}, "description": "apply 改动的字段；更新为补丁，数组按完整列表替换；不可把脱敏占位符作为新值。"},
 		"scope":                        toolEnumParam("settings 默认群聊 group、私聊 bot；诊断省略或传 bot。不支持跨机器人或群。", "group", "bot"),
 		"section":                      toolEnumParam("默认 settings：接话和欢迎设置，可局部 update；其他部分仅主人 get 脱敏诊断。", "settings", "all", "bot", "llm", "skills", "runtime", "paths"),
 		"desire_level":                 toolEnumParam("回复欲望；off 关主动插话，明确请求仍回复。", "off", "low", "medium", "high", "max"),
@@ -70,8 +76,15 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 		return "", fmt.Errorf("机器人运行时不可用")
 	}
 	op := t.CanonicalOperation(input)
-	if op != "get" && op != "update" && op != "confirm" && op != "discard" {
-		return "", fmt.Errorf("operation 必须为 get、update、confirm 或 discard")
+	switch op {
+	case "get", "update", "confirm", "discard":
+	case "catalog", "apply":
+		return t.runConsole(ctx, op, input)
+	default:
+		return "", fmt.Errorf("operation 必须为 get、update、catalog、apply、confirm 或 discard")
+	}
+	if op == "get" && strings.TrimSpace(configToolString(input, "resource")) != "" {
+		return t.runConsole(ctx, op, input)
 	}
 	base, err := t.runtime.modelConfigForEvent(t.event)
 	if err != nil {
@@ -79,7 +92,7 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 	}
 	owner := t.admin || base.IsManagerEvent(t.event)
 	if op == "confirm" || op == "discard" {
-		return t.resolvePendingBotFields(ctx, op, owner, base)
+		return t.resolvePendingConfig(ctx, op, owner, base)
 	}
 	section := strings.TrimSpace(configToolString(input, "section"))
 	if section == "" {
@@ -279,7 +292,7 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 					}
 				}
 				if staged != nil {
-					t.runtime.stageBotFields(base.ID, t.event, staged)
+					t.runtime.stageBotFields(t.event, staged)
 					stagedKeys = fieldKeys(staged)
 				}
 			}
@@ -416,12 +429,12 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 			}
 		}
 		if len(stagedKeys) > 0 {
-			message = fmt.Sprintf("连接类改动 %s 已暂存，未生效；请主人在下一条消息里确认，确认后用 operation=confirm 应用（%d 分钟内有效）", strings.Join(stagedKeys, "、"), int(pendingBotFieldsTTL/time.Minute))
+			message = fmt.Sprintf("连接类改动 %s 已暂存，未生效；请主人在下一条消息里确认，确认后用 operation=confirm 应用（%d 分钟内有效）", strings.Join(stagedKeys, "、"), int(pendingConfigTTL/time.Minute))
 		}
 	}
 	var pendingView any
 	if scope != "group" && owner {
-		if view := t.runtime.pendingBotFieldsView(base.ID, t.event); view != nil {
+		if view := t.runtime.pendingConfigView(t.event); view != nil {
 			pendingView = view
 		}
 	}
@@ -440,7 +453,7 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 			fieldsView = editableFieldsView(PayloadFromConfig(effective), botFieldRejection)
 		}
 	}
-	data, err := json.Marshal(map[string]any{"ok": true, "pending_fields": pendingView, "plugin_settings": pluginView, "fields": fieldsView, "action": op, "section": section, "scope": scope, "bot_profile_id": base.ID, "group_id": groupID, "operator_role": role, "proactive": proactiveModeView(prefs), "welcome": secretmask.ChatConfigValue(welcomeSettingsFromConfig(effective)), "behavior": behaviorView, "group_settings": t.groupSettingsView(scope, group, effective), "minimum_reply_member_level": minimum, "message": message})
+	data, err := json.Marshal(map[string]any{"ok": true, "pending": pendingView, "plugin_settings": pluginView, "fields": fieldsView, "action": op, "section": section, "scope": scope, "bot_profile_id": base.ID, "group_id": groupID, "operator_role": role, "proactive": proactiveModeView(prefs), "welcome": secretmask.ChatConfigValue(welcomeSettingsFromConfig(effective)), "behavior": behaviorView, "group_settings": t.groupSettingsView(scope, group, effective), "minimum_reply_member_level": minimum, "message": message})
 	return string(data), err
 }
 
@@ -552,23 +565,36 @@ func behaviorKeys(values []behaviorValue) []string {
 	return keys
 }
 
-// resolvePendingBotFields 应用或放弃暂存的连接类改动，仅主人。
-func (t *dianaBotConfigTool) resolvePendingBotFields(ctx context.Context, op string, owner bool, base BotConfig) (string, error) {
+// resolvePendingConfig 应用或放弃暂存的改动，仅主人。
+func (t *dianaBotConfigTool) resolvePendingConfig(ctx context.Context, op string, owner bool, base BotConfig) (string, error) {
 	if !owner {
 		return "", fmt.Errorf("只有机器人主人可以确认或放弃暂存的改动")
 	}
 	if op == "discard" {
 		message := "没有待确认的改动"
-		if t.runtime.discardPendingBotFields(base.ID, t.event) {
+		if t.runtime.discardPendingConfig(t.event) {
 			message = "已放弃暂存的改动"
 		}
 		data, err := json.Marshal(map[string]any{"ok": true, "action": op, "message": message})
 		return string(data), err
 	}
-	patch, err := t.runtime.takePendingBotFields(base.ID, t.event)
+	pending, err := t.runtime.takePendingConfig(t.event)
 	if err != nil {
 		return "", err
 	}
+	if pending.resource != "" {
+		manager := t.runtime.consoleConfigManager()
+		if manager == nil {
+			return "", fmt.Errorf("当前部署未接入控制台配置管理")
+		}
+		value, err := consoleConfigApply(ctx, manager, t.runtime.effectiveConfigForEvent(t.event), t.admin || isAdminChatRun(ctx), pending.resource, pending.action, pending.target, pending.payload)
+		if err != nil {
+			return "", err
+		}
+		data, err := json.Marshal(secretmask.ChatConfigValue(value))
+		return string(data), err
+	}
+	patch := pending.fields
 	if saver := t.runtime.currentConfigFieldsSaver(); saver != nil {
 		_, err = saver.SaveBotFields(ctx, base.ID, func(cfg BotConfig) (BotConfig, error) {
 			return applyBotFields(cfg, patch)

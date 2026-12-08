@@ -10,12 +10,12 @@ import (
 
 // 插件详细设置（链接解析平台、翻译开关、音乐源……）和 WebUI 插件页是同一份数据：
 // 群级写 GroupConfig.PluginSettingOverrides，机器人级写插件全局设置。凭据类设置
-// 经 console_config 暂存确认，不从这个即时保存入口修改。
+// 走 operation=apply，不从 plugin_settings 修改。
 
 func pluginSettingsSchema() map[string]any {
 	return map[string]any{
 		"type":        "object",
-		"description": "插件详细设置 {插件ID:{键:值}}，插件 ID 也可写插件名称或它提供的工具名；null 恢复继承；先 get 带 plugin 查键，凭据通过 console_config 暂存确认。",
+		"description": "插件详细设置 {插件ID:{键:值}}，插件 ID 也可写插件名称或它提供的工具名；null 恢复继承；先 get 带 plugin 查键，凭据用 operation=apply、resource=plugin 修改。",
 		"additionalProperties": map[string]any{
 			"type":                 "object",
 			"additionalProperties": map[string]any{},
@@ -26,7 +26,7 @@ func pluginSettingsSchema() map[string]any {
 // pluginSettingEditable 拒绝凭据和不允许按该层级/身份修改的键。
 func pluginSettingEditable(spec PluginSettingSpec, scope string, owner bool) error {
 	if spec.Secret {
-		return fmt.Errorf("设置 %q 是凭据，请用 console_config 暂存并确认", spec.Key)
+		return fmt.Errorf("设置 %q 是凭据，请用 operation=apply、resource=plugin 修改", spec.Key)
 	}
 	if scope == PluginSettingScopeGroup && !spec.allowsScope(PluginSettingScopeGroup) {
 		return fmt.Errorf("设置 %q 只能在机器人级修改，主人可带 scope=bot 再改", spec.Key)
@@ -51,7 +51,7 @@ func (t *dianaBotConfigTool) configurablePlugin(id string) (PluginState, error) 
 	}
 	switch {
 	case state.Manifest.ID == webSearchPluginID:
-		return PluginState{}, fmt.Errorf("联网搜索的设置在统一搜索配置里，请用 console_config 查看和修改")
+		return PluginState{}, fmt.Errorf("联网搜索的设置在统一搜索配置里，请用 operation=catalog 找到对应资源再查看和修改")
 	case state.Manifest.Internal:
 		return PluginState{}, fmt.Errorf("%q 是内置能力，没有单独的插件设置", state.Manifest.ID)
 	case len(state.Manifest.Settings) == 0:

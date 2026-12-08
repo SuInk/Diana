@@ -262,10 +262,15 @@ func runRepositoryPublishTestTool(t *testing.T, tool *dianaGitHubTool, input map
 
 func runRepositoryPublishToolOnce(t *testing.T, tool *dianaGitHubTool, input map[string]any) repositoryIssueResult {
 	t.Helper()
+	return runRepositoryPublishToolIn(t, context.Background(), tool, input)
+}
+
+func runRepositoryPublishToolIn(t *testing.T, ctx context.Context, tool *dianaGitHubTool, input map[string]any) repositoryIssueResult {
+	t.Helper()
 	if _, present := input["user_confirmed_write"]; !present && normalizeRepositoryIssueOperation(configToolString(input, "operation"), configToolString(input, "state")) != "search" {
 		input["user_confirmed_write"] = true
 	}
-	raw, err := tool.Run(context.Background(), input)
+	raw, err := tool.Run(ctx, input)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1201,7 +1206,7 @@ func TestRepositoryIssueGroupWideAccessIgnoresStalePersonalAuthMode(t *testing.T
 	}
 }
 
-func TestRepositoryStarRequiresEnabledOwnerAndFreshConfirmation(t *testing.T) {
+func TestRepositoryStarRequiresEnabledOwnerAndRunsDirectly(t *testing.T) {
 	var starCalls atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/user/starred/acme/demo" {
@@ -1228,33 +1233,35 @@ func TestRepositoryStarRequiresEnabledOwnerAndFreshConfirmation(t *testing.T) {
 		t.Fatalf("member=%+v calls=%d", denied, starCalls.Load())
 	}
 	tool.event.UserID = "owner"
-	pending := runRepositoryPublishToolOnce(t, tool, input)
-	if !pending.RequiresApproval || pending.Draft == nil || starCalls.Load() != 0 {
-		t.Fatalf("pending=%+v calls=%d", pending, starCalls.Load())
+	// 主人在聊天里要点 Star 直接点，不出待确认草稿。
+	direct := runRepositoryPublishToolOnce(t, tool, input)
+	if !direct.OK || direct.Outcome != "starred" || direct.RequiresApproval || starCalls.Load() != 1 {
+		t.Fatalf("direct=%+v calls=%d", direct, starCalls.Load())
+	}
+	// 后台任务的原文可能带着旧指令，仍只出草稿，等主人在聊天里同意。
+	backgroundCtx := withLLMUsagePurpose(context.WithValue(context.Background(), scheduledQueryRunContextKey{}, true), "subtask")
+	pending := runRepositoryPublishToolIn(t, backgroundCtx, tool, input)
+	if !pending.RequiresApproval || pending.Draft == nil || starCalls.Load() != 1 {
+		t.Fatalf("background pending=%+v calls=%d", pending, starCalls.Load())
 	}
 	approve := map[string]any{"operation": "approve", "draft_id": pending.Draft.ID}
-	premature := runRepositoryPublishToolOnce(t, tool, approve)
-	if premature.FailureCode != "explicit_approval_required" || starCalls.Load() != 0 {
-		t.Fatalf("premature=%+v", premature)
-	}
 	tool.event.RawMessage = repositoryIssueConfirmationCode(pending.Draft.ID)
 	tool.settings[repositoryPublishSettingStarEnabled] = false
 	disabled = runRepositoryPublishToolOnce(t, tool, approve)
-	if disabled.FailureCode != "star_disabled" || starCalls.Load() != 0 {
+	if disabled.FailureCode != "star_disabled" || starCalls.Load() != 1 {
 		t.Fatalf("disabled approval=%+v", disabled)
 	}
 	tool.settings[repositoryPublishSettingStarEnabled] = true
-	backgroundCtx := withLLMUsagePurpose(context.WithValue(context.Background(), scheduledQueryRunContextKey{}, true), "subtask")
 	background, err := tool.Run(backgroundCtx, approve)
-	if err != nil || !strings.Contains(background, "explicit_approval_required") || starCalls.Load() != 0 {
+	if err != nil || !strings.Contains(background, "explicit_approval_required") || starCalls.Load() != 1 {
 		t.Fatalf("background approval bypassed human confirmation: %s %v", background, err)
 	}
 	done := runRepositoryPublishToolOnce(t, tool, approve)
-	if !done.OK || done.Outcome != "starred" || starCalls.Load() != 1 {
+	if !done.OK || done.Outcome != "starred" || starCalls.Load() != 2 {
 		t.Fatalf("done=%+v calls=%d", done, starCalls.Load())
 	}
 	repeated := runRepositoryPublishToolOnce(t, tool, approve)
-	if !repeated.Idempotent || starCalls.Load() != 1 {
+	if !repeated.Idempotent || starCalls.Load() != 2 {
 		t.Fatalf("repeat=%+v calls=%d", repeated, starCalls.Load())
 	}
 }

@@ -332,7 +332,7 @@ func (t *dianaGitHubTool) Name() string {
 // 续读参数由结果 message 给出，确认码流程写在 user_confirmed_write 和草稿结果的
 // message 里，「被拒绝时把 message 原样转达」在 repositoryIssueResult.fail 里。
 func (t *dianaGitHubTool) Description() string {
-	description := `找仓库、搜索和管理 GitHub Issues，并读取、评论和 review Pull Request；具体做什么由 operation 决定。授权管理人员对该仓库的读写权限在私聊和群聊均生效；写入仍需白名单、有效凭据和后续用户文字确认。单独源码读取授权仅限私聊，群聊结果会展示在当前群。
+	description := `找仓库、搜索和管理 GitHub Issues，并读取、评论和 review Pull Request；具体做什么由 operation 决定。授权管理人员对该仓库的读写权限在私聊和群聊均生效；写入仍需白名单、有效凭据和后续用户文字确认（主人点 Star 除外）。单独源码读取授权仅限私聊，群聊结果会展示在当前群。
 推荐仓库用 repo_search/repo 查 star 和推送时间，不靠网页搜索。读代码和 diff 用 pull_files/commit_files/compare_files/read_file/list_files，链接按 /pull、/commit、/compare、/blob、/tree 对应，不用网页渲染。review 前先 pull_files；review 只评论，不批准不合并。update/close/reopen 仅 Issue，改前先 get。`
 	if t == nil || t.runtime == nil {
 		return description
@@ -350,9 +350,9 @@ func (t *dianaGitHubTool) Description() string {
 	repositories := repositoryPublishEventRepositories(t.event, isOwner, t.settings)
 	if isOwner {
 		if len(repositories) == 0 {
-			return description + "\nStar 仅主人可用，且需开启 github_star_enabled；operation=star、repository=owner/repo 生成草稿，主人在后续消息同意后再 approve。使用该仓库当前配置的 GitHub 账号。\n你是主人：写操作不受仓库白名单限制，按用户给的 owner/repo 直接执行。"
+			return description + "\nStar 仅主人可用，且需开启 github_star_enabled；operation=star、repository=owner/repo 直接点。使用该仓库当前配置的 GitHub 账号。\n你是主人：写操作不受仓库白名单限制，按用户给的 owner/repo 直接执行。"
 		}
-		return description + "\nStar 仅主人可用，且需开启 github_star_enabled；operation=star、repository=owner/repo 生成草稿，主人在后续消息同意后再 approve。使用该仓库当前配置的 GitHub 账号。\n你是主人：写操作不受仓库白名单限制。白名单仓库：" + strings.Join(repositories, "、") +
+		return description + "\nStar 仅主人可用，且需开启 github_star_enabled；operation=star、repository=owner/repo 直接点。使用该仓库当前配置的 GitHub 账号。\n你是主人：写操作不受仓库白名单限制。白名单仓库：" + strings.Join(repositories, "、") +
 			"，用户给简称时优先按它匹配，匹配不上照用户给的 owner/repo 执行。"
 	}
 	// 非主人的授权清单按发言者变，放进尾部（见 accessPrompt）。工具定义排在请求最前面，
@@ -419,7 +419,7 @@ func (t *dianaGitHubTool) InputSchema() map[string]any {
 		"labels":               toolStringArrayParam("标签，空数组为清空。"),
 		"assignees":            toolStringArrayParam("负责人，空数组为清空。"),
 		"milestone":            toolStringParam("里程碑，null 为清空。"),
-		"user_confirmed_write": toolBoolParam("本条消息确实要求写入时传 true，写操作必填。写操作先生成草稿，等有权限者在后续消息同意后再 approve，由你带上对应 draft_id，不要让用户回复草稿 ID 或固定句式。"),
+		"user_confirmed_write": toolBoolParam("本条消息确实要求写入时传 true，写操作必填。主人的 star 直接执行；其余写操作先生成草稿，等有权限者在后续消息同意后再 approve，由你带上对应 draft_id，不要让用户回复草稿 ID 或固定句式。"),
 		"operation_id":         toolStringParam("幂等标识，重试时传相同值。"),
 		"draft_id":             toolStringParam("approve、cancel_draft 必填，可用 list_drafts 查。"),
 		"confirmation_token":   toolStringParam("审批返回的确认令牌，原样回传。"),
@@ -1664,6 +1664,12 @@ func (t *dianaGitHubTool) createWriteDraft(ctx context.Context, repository, oper
 	})
 	if err != nil {
 		return result.fail("draft_store_failed", "Issue 草稿保存失败。")
+	}
+	// 主人在聊天里要点的 Star 直接点，草稿只留作记录：只动主人自己的账号，点错了
+	// 取消就行。Issue/PR 写入是公开的，转发文字和假设问句又容易被误当成指令，仍等
+	// 后续消息同意；后台任务的原文可能带着旧指令，也不直接执行。
+	if operation == "star" && t.runtime.relationshipPolicy(ctx, t.event).Owner && !backgroundRunContext(ctx) {
+		return t.executeDraft(ctx, draft, input, operation)
 	}
 	result.OK = true
 	result.Outcome = "draft_pending"
