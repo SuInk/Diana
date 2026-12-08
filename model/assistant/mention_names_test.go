@@ -171,7 +171,7 @@ func TestStableHistoryAndChatHistoryToolResolveLegacyUnnamedAt(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("chat_history items len = %d, want 1", len(items))
 	}
-	if !strings.Contains(items[0].Text, "@Alice（10001）") || !strings.Contains(items[0].QuotedText, "@Diana（10000）") {
+	if !strings.Contains(items[0].Text, "<at name='Alice'>10001</at>") || !strings.Contains(items[0].QuotedText, "<at name='Diana'>10000</at>") {
 		raw, _ := json.Marshal(items[0])
 		t.Fatalf("chat_history 未补齐 @ 昵称：%s", raw)
 	}

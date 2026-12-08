@@ -450,3 +450,13 @@ func TestNormalizeAtTags(t *testing.T) {
 		}
 	}
 }
+
+func TestChatHistoryItemRendersAtTags(t *testing.T) {
+	event := MessageEvent{MessageID: "1", UserID: "100200302", Kind: EventKindGroup, GroupID: "100200900", Segments: []MessageSegment{
+		{Type: "at", Data: map[string]string{"qq": "100200301", "name": "小红"}},
+		{Type: "text", Data: map[string]string{"text": " 早"}},
+	}}
+	if got, want := chatHistoryItem(event).Text, "<at name='小红'>100200301</at>  早"; got != want {
+		t.Fatalf("chatHistoryItem text = %q, want %q", got, want)
+	}
+}
