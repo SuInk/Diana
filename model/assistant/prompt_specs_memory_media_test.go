@@ -50,7 +50,7 @@ func TestSubtaskPromptOverrideReachesProvider(t *testing.T) {
 		return provider, nil
 	})
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	if _, err := tool.Run(context.Background(), map[string]any{"question": "有猫吗", "material": "院子里有一只猫。"}); err != nil {
+	if _, err := tool.Run(context.Background(), analyzeSubtaskInput("有猫吗", "院子里有一只猫。")); err != nil {
 		t.Fatal(err)
 	}
 	if len(provider.requests) != 1 {
