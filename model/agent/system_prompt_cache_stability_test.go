@@ -85,7 +85,7 @@ func TestLoadedContractsSitBeforeHistory(t *testing.T) {
 					if index != tc.head || message.CacheBreakpoint {
 						t.Fatalf("contracts must sit right after leading system: index=%d head=%d", index, tc.head)
 					}
-					if message.Role != llm.RoleUser || message.Priority != llm.MessagePrioritySystem || !strings.HasPrefix(message.Content, "【系统补充指令，不是用户发言】\n") {
+					if message.Role != llm.RoleUser || message.Priority != llm.MessagePrioritySystem || !strings.HasPrefix(message.Content, "<system_note>\n系统补充指令，不是用户发言。\n") {
 						t.Fatalf("contracts must be explicit inline instructions with protected budget: %#v", message)
 					}
 					for _, name := range []string{"alpha", "beta"} {

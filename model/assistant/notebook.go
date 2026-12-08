@@ -556,7 +556,7 @@ func (r *Runtime) touchNotebookEntries(ctx context.Context, store NotebookStore,
 
 // notebookContextPrefix 明说这段是「拿来理解，不是拿来复述」。少了这句，模型会
 // 把命中的条目当成用户在问词义，回一段解释。
-const notebookContextPrefix = "【笔记命中，仅用于理解当前消息】\n" +
+const notebookContextPrefix = "<notebook_hits>\n笔记命中，仅用于理解当前消息。\n" +
 	"按这些笔记理解对应的说法和背景；不要复述笔记，不要解释你查过笔记，也不要因为命中就把话题转到这条笔记上。笔记和当前语境明显对不上时以语境为准。\n"
 
 func formatNotebookContext(entries []NotebookEntry) string {
@@ -572,7 +572,7 @@ func formatNotebookContext(entries []NotebookEntry) string {
 		builder.WriteString(line)
 		builder.WriteString("\n")
 	}
-	return strings.TrimRight(builder.String(), "\n")
+	return strings.TrimRight(builder.String(), "\n") + "\n</notebook_hits>"
 }
 
 // formatNotebookLine 把一条笔记写成提示词里的一行。

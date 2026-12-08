@@ -7,7 +7,8 @@ package agent
 const redoExecutedToolsNote = "【这一轮上一版已经执行过的工具】对方在你上一版回复发出前又补充了消息，这一轮要合起来重新回复。下面是上一版已经调用过的工具和结果，仍然有效，直接用，不要重复同样的查询；补充消息需要新的信息再去查。"
 
 const (
-	systemNoteHeader = "【系统补充指令，不是用户发言】\n"
+	systemNoteHeader = "<system_note>\n系统补充指令，不是用户发言。\n"
+	systemNoteFooter = "\n</system_note>"
 	// sharedContractsLead 后面紧跟一行契约 JSON 数组。
 	sharedContractsLead = "可直接通过 tools_execute 调用的完整契约：\n"
 )

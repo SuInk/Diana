@@ -133,7 +133,7 @@ func TestResearchDetailReviewPreservesRecentHistoryPartsAndImagesOverMemoryNoise
 			Role:     llm.RoleUser,
 			Priority: llm.MessagePriorityCurrent,
 			Parts: []llm.ContentPart{
-				{Type: llm.ContentPartText, Text: "【同一发言者稍早发的图（候选）】图1：菜单价格 18 块"},
+				{Type: llm.ContentPartText, Text: "<sender_earlier_images>\n同一发言者稍早发的图（候选）\n图1：菜单价格 18 块\n</sender_earlier_images>"},
 				{Type: llm.ContentPartImageURL, ImageURL: "https://example.test/menu.png"},
 			},
 		},

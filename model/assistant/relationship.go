@@ -227,7 +227,7 @@ func (r *Runtime) relationshipPolicy(ctx context.Context, event MessageEvent) Re
 // 说明），额度则由创建提醒/订阅的工具在超出时当场报数——提前预告只会让机器人
 // 无缘无故报一串权限和配额。
 //
-// 【当前发言者身份】是身份规则里点名的那一行，标记由代码写死，只有标记后面的话可以改。
+// <speaker_identity> 是身份规则里点名的那一行，标签由代码写死，只有标签里面的话可以改。
 func relationshipPermissionContext(policy RelationshipPolicy, configs ...BotConfig) string {
 	return relationshipPermissionContextForEvent(MessageEvent{}, policy, configs...)
 }
@@ -243,11 +243,11 @@ func relationshipPermissionContextForEvent(event MessageEvent, policy Relationsh
 	}
 	// 默认发言者视为普通成员（无主人/宿主机权限）；仅主人、管理员或显式自定义了非主人提示词时动态标注。
 	if policy.Owner {
-		sections = append(sections, currentSpeakerIdentityMarker+speakerIdentity(promptSpeakerOwnerSpec, promptSpeakerOwnerPrivate))
+		sections = append(sections, speakerIdentityLine(speakerIdentity(promptSpeakerOwnerSpec, promptSpeakerOwnerPrivate)))
 	} else if policy.Admin {
-		sections = append(sections, currentSpeakerIdentityMarker+speakerIdentity(promptSpeakerAdminSpec, promptSpeakerAdminPrivate))
+		sections = append(sections, speakerIdentityLine(speakerIdentity(promptSpeakerAdminSpec, promptSpeakerAdminPrivate)))
 	} else if overrides.isCustomized(promptSpeakerNotOwnerSpec) {
-		sections = append(sections, currentSpeakerIdentityMarker+speakerIdentity(promptSpeakerNotOwnerSpec, promptSpeakerNotOwnerPrivate))
+		sections = append(sections, speakerIdentityLine(speakerIdentity(promptSpeakerNotOwnerSpec, promptSpeakerNotOwnerPrivate)))
 	}
 	return strings.Join(sections, "\n")
 }
@@ -277,7 +277,12 @@ func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {
 // 删除后唯一残留的出处。能力不随好感度开关，这条原则由 promptRelationshipTierRules
 // 明说，不需要再留一段永远走不到的拒绝话术。
 
-const currentSpeakerIdentityMarker = "【当前发言者身份】"
+const currentSpeakerIdentityMarker = "<speaker_identity>"
+
+// speakerIdentityLine 把发言者身份写成一行 <speaker_identity>…</speaker_identity>。
+func speakerIdentityLine(text string) string {
+	return currentSpeakerIdentityMarker + text + "</speaker_identity>"
+}
 
 const (
 	promptSpeakerOwner           = "主人（按本轮账号和当前配置核验，仅指机器人主人，不代表群身份）。"
@@ -289,7 +294,7 @@ const (
 )
 
 var (
-	promptSpeakerOwnerSpec    = tailSpec("speaker_identity.owner", "发言者身份：主人", "当前发言者是主人时，写在【当前发言者身份】标记后面，简要说明当前机器人主人身份，不推断群身份。", promptSpeakerOwner)
-	promptSpeakerNotOwnerSpec = tailSpec("speaker_identity.not_owner", "发言者身份：不是主人", "当前发言者不是主人时，写在【当前发言者身份】标记后面，明说不具备主人能力。", promptSpeakerNotOwner)
-	promptSpeakerAdminSpec    = tailSpec("speaker_identity.admin", "发言者身份：管理员", "当前发言者是主人指定的管理员时，写在【当前发言者身份】标记后面：说明拥有管理权限，但不是主人。", promptSpeakerAdmin)
+	promptSpeakerOwnerSpec    = tailSpec("speaker_identity.owner", "发言者身份：主人", "当前发言者是主人时，写在 <speaker_identity> 标签里，简要说明当前机器人主人身份，不推断群身份。", promptSpeakerOwner)
+	promptSpeakerNotOwnerSpec = tailSpec("speaker_identity.not_owner", "发言者身份：不是主人", "当前发言者不是主人时，写在 <speaker_identity> 标签里，明说不具备主人能力。", promptSpeakerNotOwner)
+	promptSpeakerAdminSpec    = tailSpec("speaker_identity.admin", "发言者身份：管理员", "当前发言者是主人指定的管理员时，写在 <speaker_identity> 标签里：说明拥有管理权限，但不是主人。", promptSpeakerAdmin)
 )

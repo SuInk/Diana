@@ -409,7 +409,7 @@ func TestReplyToExplicitQuoteEarlierMessageEndToEnd(t *testing.T) {
 	if secondPrompt == "" {
 		t.Fatal("未抓到第二轮主回复请求")
 	}
-	if !strings.Contains(secondPrompt, "【被引用的消息】") || !strings.Contains(secondPrompt, "只是镜头切太近加抱膝缩成一团吧") {
+	if !strings.Contains(secondPrompt, "<quoted_message>") || !strings.Contains(secondPrompt, "只是镜头切太近加抱膝缩成一团吧") {
 		t.Fatalf("第二轮提示词未包含显式引用原文: %s", secondPrompt)
 	}
 	if strings.Contains(secondPrompt, "反驳或质疑") {

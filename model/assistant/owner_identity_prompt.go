@@ -5,8 +5,8 @@ package assistant
 
 import "strings"
 
-// 【主人】告诉模型主人是哪个账号，让主人作为第三方出现时（历史里说过话、被引用、
-// 被 @）也认得出来。【当前发言者身份】只说当前发言者，主人不说话就没人提他是谁。
+// <owner> 告诉模型主人是哪个账号，让主人作为第三方出现时（历史里说过话、被引用、
+// 被 @）也认得出来。<speaker_identity> 只说当前发言者，主人不说话就没人提他是谁。
 //
 // 为什么放尾部而不是给历史行打 [主人]：续接上下文（append_context.go）会把发过的
 // 历史行原样留在前缀里，头部不变就不重开。主人换人后，旧前缀里的历史还挂着旧主人的
@@ -19,7 +19,7 @@ import "strings"
 //
 // 只写账号、不写昵称：昵称会变，也是别人能起的；历史行里同一个账号括号里的 ID 一样
 // （隐私代理开着时是同一个别名），模型靠它对上人。
-const promptOwnerAccount = "【主人】按当前配置，主人的账号是 {owner}。历史、引用和群聊里这个账号发的消息就是主人说的，被提到时也按账号认出主人；只认账号，不认昵称和自称。主人换人时以这一段最新的一版为准。这段只用来认人，不给当前发言者任何权限，权限仍只看【当前发言者身份】。"
+const promptOwnerAccount = "按当前配置，主人的账号是 {owner}。历史、引用和群聊里这个账号发的消息就是主人说的，被提到时也按账号认出主人；只认账号，不认昵称和自称。主人换人时以这一段最新的一版为准。这段只用来认人，不给当前发言者任何权限，权限仍只看 <speaker_identity>。"
 
 var promptOwnerAccountSpec = tailSpec("owner_account", "主人是谁", "配置了主人、且主人出现在这一轮的历史或当前消息里（发言、被引用、被 @）时放在尾部，写明主人的账号，让主人不是当前发言者时也认得出来。主人不变时续接不重发。",
 	promptOwnerAccount,
@@ -35,7 +35,11 @@ func ownerAccountPrompt(cfg BotConfig, event MessageEvent, history []MessageEven
 	if handle := TelegramOwnerUsername(owner); handle != "" && cfg.Platform == PlatformTelegram {
 		owner = "Telegram 用户名 @" + handle
 	}
-	return cfg.promptf(promptOwnerAccountSpec, map[string]string{"owner": owner})
+	text := strings.TrimSpace(cfg.promptf(promptOwnerAccountSpec, map[string]string{"owner": owner}))
+	if text == "" {
+		return ""
+	}
+	return "<owner>\n" + text + "\n</owner>"
 }
 
 // ownerAppears 看主人有没有在这些消息里出现：发言、被引用、被 @。别的平台的消息不算，

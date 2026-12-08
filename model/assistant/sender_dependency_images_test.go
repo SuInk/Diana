@@ -194,7 +194,7 @@ func (p *scriptedReplyProvider) dependencyMessages() []llm.Message {
 	var out []llm.Message
 	for _, req := range p.replies {
 		for _, message := range req.Messages {
-			if strings.Contains(message.Content+firstPartText(message), "【同一发言者稍早发的图") {
+			if strings.Contains(message.Content+firstPartText(message), "<sender_earlier_images>") {
 				out = append(out, message)
 			}
 		}

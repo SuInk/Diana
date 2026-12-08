@@ -217,7 +217,7 @@ func pluginContextMessages(ctx context.Context, responses []PluginResponse) []ll
 		if contextText == "" {
 			continue
 		}
-		content := "【插件事实结果，必须完整使用】\n" + contextText
+		content := "<plugin_facts>\n插件事实结果，必须完整使用。\n" + contextText + "\n</plugin_facts>"
 		if resp.ThirdParty {
 			content = thirdPartyPluginContextHeader + contextText + thirdPartyPluginContextFooter
 		}

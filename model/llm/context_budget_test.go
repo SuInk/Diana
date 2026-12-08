@@ -62,7 +62,7 @@ func requireOverBudget(t *testing.T, messages []Message, inputBudget int64) {
 }
 
 func TestContextBudgetKeepsLoadedContractsInlineAfterHistoryDrops(t *testing.T) {
-	const contract = "【系统补充指令，不是用户发言】\n当前群会话已经加载、可直接通过 tools_execute 调用的完整契约：\n" +
+	const contract = "<system_note>\n系统补充指令，不是用户发言。\n当前群会话已经加载、可直接通过 tools_execute 调用的完整契约：\n" +
 		`[{"name":"alpha","description":"lookup","inputSchema":{"type":"object"}}]`
 	req := GenerateRequest{MaxOutputTokens: 64, Messages: []Message{
 		{Role: RoleSystem, Content: "fixed-agent " + strings.Repeat("protocol ", 2000), Priority: MessagePrioritySystem},

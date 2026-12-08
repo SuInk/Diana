@@ -13,7 +13,7 @@ import (
 const (
 	recentClaimSourceLimit = 8
 	recentClaimSourceTTL   = 30 * time.Minute
-	claimSourceContextHint = "【上一轮结论引用的来源，仅在有人索取链接时使用】\n" +
+	claimSourceContextHint = "<claim_sources>\n上一轮结论引用的来源，仅在有人索取链接时使用。\n" +
 		"这些 URL 是前面几轮工具实际返回的候选或已读页面；候选不代表已读。有人问「链接呢」「来源是什么」" +
 		"「发一下原文」时，原样给出对应的 URL，不要改写、不要凭印象另造一个地址；没有对应条目就直说没有存下来。" +
 		"没人索取时不要主动罗列这些链接。\n"
@@ -106,7 +106,7 @@ func (r *Runtime) claimSourceContext(event MessageEvent) string {
 		builder.WriteString(record.URL)
 		builder.WriteString("\n")
 	}
-	return strings.TrimRight(builder.String(), "\n")
+	return strings.TrimRight(builder.String(), "\n") + "\n</claim_sources>"
 }
 
 // dedupeClaimSources 按 URL 去重、丢掉过期条目，并保留最近的若干条。

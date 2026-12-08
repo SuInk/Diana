@@ -17,7 +17,7 @@ import (
 // 消息时间只写绝对时间，同一条在相邻两轮里必须渲染成同一个字符串（#1140）。
 func TestContextMessageTimingIsAbsolute(t *testing.T) {
 	got := contextMessageTiming(1000, time.UTC)
-	if got != "【消息时间：1970-01-01 00:16:40（UTC+00:00）】" {
+	if got != "<message_time value=\"1970-01-01 00:16:40（UTC+00:00）\"/>" {
 		t.Fatalf("contextMessageTiming = %q", got)
 	}
 }
@@ -151,7 +151,7 @@ func TestAgentVideoHistoryLineCarriesCachedFrameDescriptions(t *testing.T) {
 
 	text := agentImageHistoryPromptTextWithDescriptions(event, 1120, []string{"视频关键帧1摘要=桌面上放着一台笔记本电脑"})
 	for _, want := range []string{
-		"【媒体 message_id=video-message-1：视频×1、视频关键帧×1】",
+		"<media message_id=\"video-message-1\" summary=\"视频×1、视频关键帧×1\"/>",
 		"视频关键帧1摘要=桌面上放着一台笔记本电脑",
 	} {
 		if !strings.Contains(text, want) {
@@ -177,7 +177,7 @@ func TestAgentImageHistoryLineCarriesCachedDescriptions(t *testing.T) {
 	}
 
 	bare := agentImageHistoryPromptTextWithDescriptions(event, 1120, nil)
-	if !strings.Contains(bare, "【媒体 message_id=image-message-1：图片×1】") {
+	if !strings.Contains(bare, "<media message_id=\"image-message-1\" summary=\"图片×1\"/>") {
 		t.Fatalf("bare line = %q", bare)
 	}
 	if strings.Contains(bare, "报纸与干花") {
@@ -202,7 +202,7 @@ func TestAgentHistoryLineCarriesVoiceAndSupportedFileDescriptions(t *testing.T) 
 	descriptions := historicalNonImageMediaDescriptions(event.Segments)
 	text := agentImageHistoryPromptTextWithDescriptions(event, 0, descriptions)
 	for _, want := range []string{
-		"【媒体 message_id=media-message-1：语音×1、文件×2】",
+		"<media message_id=\"media-message-1\" summary=\"语音×1、文件×2\"/>",
 		"语音1转写=明天下午三点开会",
 		"文件1摘要=文件名：会议纪要.pdf；格式：pdf；正文尚未解析",
 		"文件2摘要=文件名：数据.csv；格式：csv；内容摘要：本月订单共 42 条",

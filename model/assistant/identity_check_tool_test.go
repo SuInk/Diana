@@ -98,7 +98,7 @@ func TestIdentityCheckAvailableToNonOwner(t *testing.T) {
 // 默认发言者为普通成员（在稳定头部说明），仅主人或管理员时在尾部显式标注身份。
 func TestRelationshipContextStatesOwnershipBothWays(t *testing.T) {
 	ownerCtx := relationshipPermissionContext(RelationshipPolicy{Owner: true})
-	if !strings.Contains(ownerCtx, "【当前发言者身份】主人") {
+	if !strings.Contains(ownerCtx, "<speaker_identity>主人") {
 		t.Fatalf("主人身份未明确声明: %s", ownerCtx)
 	}
 	strangerCtx := relationshipPermissionContext(RelationshipPolicy{Score: 0})
@@ -112,7 +112,7 @@ func TestRelationshipContextStatesOwnershipBothWays(t *testing.T) {
 
 func TestCurrentSpeakerIdentityStaysMinimal(t *testing.T) {
 	ownerText := relationshipPermissionContext(RelationshipPolicy{Owner: true})
-	if strings.Count(ownerText, "【当前发言者身份】") != 1 || !strings.Contains(ownerText, "不代表群身份") {
+	if strings.Count(ownerText, "<speaker_identity>") != 1 || !strings.Contains(ownerText, "不代表群身份") {
 		t.Fatalf("missing scoped owner identity: %s", ownerText)
 	}
 	if strings.Contains(ownerText, "Skills/MCP") || strings.Contains(ownerText, "群管理操作") {

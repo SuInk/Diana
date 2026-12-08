@@ -1238,7 +1238,7 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 	// 原件」和一整句怎么调用 history_media 都写一遍，每条带图的历史要多付
 	// 近百个 token——群里表情包一条接一条，这笔开销比正文还大。「摘要不等于看过
 	// 原件」和「怎么取原件」在 promptToolHistoryImages 里只说一次就够了。
-	line += "\n【媒体 message_id=" + messageID + "：" + historicalMediaSummary(imageCount, videoCount, videoFrameCount, audioCount, fileCount) + "】"
+	line += "\n<media message_id=\"" + messageID + "\" summary=\"" + historicalMediaSummary(imageCount, videoCount, videoFrameCount, audioCount, fileCount) + "\"/>"
 	if len(descriptions) > 0 {
 		line += "\n" + strings.Join(descriptions, "\n")
 	}
@@ -1252,7 +1252,7 @@ var (
 		Key:     "reply.note.supplement",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 同轮补充消息",
-		Usage:   "同一轮里用户补发的每条消息前都带这句，放在「【当前同轮补充消息，」之后、「】」之前，要求和最后那条当前消息合起来一并回答。",
+		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里「当前同轮补充消息，」之后，要求和最后那条当前消息合起来一并回答。",
 		Default: "必须与最后的当前消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求",
 	})
 	promptNoteSourcesTextImagesSpec = registerPrompt(PromptSpec{
@@ -1375,7 +1375,7 @@ func currentMessageIDTag(event MessageEvent) string {
 	if id == "" || !replyMarkerIDAcceptable(event.Platform, id) {
 		return ""
 	}
-	return "【message_id=" + id + "】"
+	return "<message_id value=\"" + id + "\"/>"
 }
 
 func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentTime int64, overrides PromptOverrides) string {
@@ -1389,7 +1389,7 @@ func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentT
 	if quoted := quotedPromptText(event.Quoted); quoted != "" {
 		text += "\n" + quoted
 	}
-	return "【当前同轮补充消息，" + overrides.text(promptNoteSupplementSpec) + "】" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + promptSenderIdentity(event) + ": " + text
+	return "<same_turn_supplement>\n当前同轮补充消息，" + overrides.text(promptNoteSupplementSpec) + "\n" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + promptSenderIdentity(event) + ": " + text + "\n</same_turn_supplement>"
 }
 
 func currentPromptText(event MessageEvent, text string) string {
@@ -1465,6 +1465,13 @@ func currentMessageChatScopeTag(event MessageEvent) string {
 	}
 }
 
+// 引用那一段的标签：被引用的消息，和指代判断替当前消息选中的那条历史消息。agent 和
+// 仓库发布工具按它们截掉引用部分，只看用户本人说的话。
+const (
+	quotedMessageTag     = "quoted_message"
+	resolvedReferenceTag = "resolved_reference"
+)
+
 func quotedPromptText(quoted *QuotedMessage) string {
 	if quoted == nil {
 		return ""
@@ -1480,15 +1487,15 @@ func quotedPromptText(quoted *QuotedMessage) string {
 		return ""
 	}
 	sender := formatPromptIdentity(quoted.SenderName, quoted.UserID)
-	label := "被引用的消息"
+	tag, note := quotedMessageTag, ""
 	if quoted.Semantic {
-		label = "指代判断选中的历史消息"
+		tag, note = resolvedReferenceTag, "指代判断选中的历史消息\n"
 	}
 	// 引用发言者的别名已经在上面的 sender 里（formatPromptIdentity 渲染成
 	// 「昵称（别名）」），以前还会再跟一行
 	// 【引用发言者身份】{"quoted_sender_user_id":"…"}。线上抽样的 30 条引用里，
 	// 这一行的 role 全是空的，剩下的就只有那个重复的别名——整段是纯冗余。
-	return fmt.Sprintf("【%s】%s: %s", label, sender, strings.TrimSpace(text))
+	return fmt.Sprintf("<%s>\n%s%s: %s\n</%s>", tag, note, sender, strings.TrimSpace(text), tag)
 }
 
 func llmMessageFromEventWithVideoFrames(ctx context.Context, event MessageEvent, text string, extraImageURLs []string) llm.Message {

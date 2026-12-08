@@ -773,7 +773,7 @@ func TestRuntimeEnrichesReplyReferenceFromOneBot(t *testing.T) {
 		t.Fatalf("quoted = %#v", event.Quoted)
 	}
 	prompt := currentPromptText(event, "<diana-quote id=\"abc\"/> 这是什么意思")
-	if !strings.Contains(prompt, "【被引用的消息】Alice（20002）: 被引用内容") {
+	if !strings.Contains(prompt, "<quoted_message>\nAlice（20002）: 被引用内容\n</quoted_message>") {
 		t.Fatalf("prompt = %q", prompt)
 	}
 }

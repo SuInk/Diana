@@ -12,7 +12,10 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-const sessionThreadPromptPrefix = "【当前会话进行状态，用于接上正在聊的事；不要复述或直接回复它，也不要把里面提到的旧口癖、腔调、称呼或句尾符号当成说话规则】\n"
+// sessionThreadPromptSuffix 收住 <session_state>。
+const sessionThreadPromptSuffix = "\n</session_state>"
+
+const sessionThreadPromptPrefix = "<session_state>\n当前会话进行状态，用于接上正在聊的事；不要复述或直接回复它，也不要把里面提到的旧口癖、腔调、称呼或句尾符号当成说话规则。\n"
 
 // recordTemporaryMemoryContext records only the short-lived state that really
 // survives the final token budget. Ordinary recent chat history stays in the
@@ -31,7 +34,7 @@ func (r *Runtime) recordTemporaryMemoryContext(ctx context.Context, event Messag
 		case strings.HasPrefix(content, privateThreadStateMarker):
 			privateStateInjected = true
 		case strings.HasPrefix(content, strings.TrimSpace(sessionThreadPromptPrefix)):
-			sessionThread = strings.TrimSpace(strings.TrimPrefix(content, strings.TrimSpace(sessionThreadPromptPrefix)))
+			sessionThread = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(content, strings.TrimSpace(sessionThreadPromptPrefix)), sessionThreadPromptSuffix))
 		}
 	}
 	items := make([]map[string]any, 0, len(preload.threadStates)+1)

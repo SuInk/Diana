@@ -22,7 +22,7 @@ const (
 	memoryEntityIndexMaxRunes      = 900
 	memoryEntityIndexFetchTimeout  = 800 * time.Millisecond
 	memoryEntityIndexMinImportance = 0.55
-	memoryEntityIndexPromptPrefix  = "【圈内实体与术语索引（常驻目录，仅供自然认人/认梗，勿复述或提「根据索引」）】\n"
+	memoryEntityIndexPromptPrefix  = "<entity_index>\n圈内实体与术语索引（常驻目录，仅供自然认人/认梗，勿复述或提「根据索引」）。\n"
 
 	// 第 2 层（本地毫秒级按词记忆线索）：随当前消息放进尾部 volatile，100% 不破坏前缀缓存，
 	// 专治「柯蕾特 / piagent」这类训练数据撞名或沉在老记忆里的跨群人物/话题。
@@ -31,7 +31,7 @@ const (
 	memoryCueMaxRunes       = 420
 	memoryCueFetchTimeout   = 800 * time.Millisecond
 	memoryCueCandidateLimit = 80
-	memoryCuePromptPrefix   = "【记忆线索（本地记忆命中，自然融入即可、勿说「根据记忆/记录」；需原文可查 chat_history）】\n"
+	memoryCuePromptPrefix   = "<memory_cues>\n记忆线索（本地记忆命中，自然融入即可、勿说「根据记忆/记录」；需原文可查 chat_history）。\n"
 )
 
 type memoryEntityIndexCacheEntry struct {
@@ -241,7 +241,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 	}
 	result := ""
 	if written > 0 {
-		result = strings.TrimSpace(builder.String())
+		result = strings.TrimSpace(builder.String()) + "\n</entity_index>"
 	}
 	r.memoryEntityIndex.set(cacheKey, result, now)
 	return result
@@ -403,7 +403,7 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 	if written == 0 {
 		return ""
 	}
-	return strings.TrimSpace(builder.String())
+	return strings.TrimSpace(builder.String()) + "\n</memory_cues>"
 }
 
 // memoryCueDistinctTerms 从当前消息里提取适合触发本地记忆线索的实词（过滤单字、短 ASCII 碎片、
