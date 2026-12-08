@@ -108,7 +108,7 @@ func (t *historyRelatedLookup) lookup(ctx context.Context, query, user string, r
 // notInjectedNotebook 去掉当前消息已经自动带进上下文的笔记本条目：笔记本按当前消息里
 // 出现的词条自动注入，标题或别名出现在当前消息里的那几条模型已经看到了。
 func (t *historyRelatedLookup) notInjectedNotebook(hits []recallNotebookHit) []recallNotebookHit {
-	text := strings.ToLower(memoryRetrievalText(t.event, ""))
+	text := strings.ToLower(memoryRetrievalText(t.event, inboundEventPlainText(t.event)))
 	out := make([]recallNotebookHit, 0, min(len(hits), historyRelatedPerSource))
 	for _, hit := range hits {
 		injected := false

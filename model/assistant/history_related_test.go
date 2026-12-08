@@ -81,3 +81,21 @@ func TestHistoryRejectsOffsetOutsideStats(t *testing.T) {
 		t.Fatalf("offset=0 should be harmless: %v", err)
 	}
 }
+
+// 当前消息里出现的词条已经自动注入，related 不再重复给；引用消息里的也算。
+func TestHistoryRelatedSkipsNotebookAlreadyInjected(t *testing.T) {
+	event := MessageEvent{
+		Kind: EventKindGroup, GroupID: "30001", UserID: "10002",
+		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "把提到洗衣机的消息都翻出来"}}},
+		Quoted:   &QuotedMessage{RawMessage: "今晚去打舞萌"},
+	}
+	lookup := &historyRelatedLookup{event: event}
+	got := lookup.notInjectedNotebook([]recallNotebookHit{
+		{Title: "洗衣机", Content: "舞萌机台"},
+		{Title: "出勤", Aliases: []string{"舞萌"}, Content: "去机厅"},
+		{Title: "大肥鱼", Content: "群友外号"},
+	})
+	if len(got) != 1 || got[0].Title != "大肥鱼" {
+		t.Fatalf("notInjectedNotebook = %#v, want only 大肥鱼", got)
+	}
+}
