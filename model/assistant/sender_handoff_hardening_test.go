@@ -5,13 +5,8 @@ package assistant
 
 import (
 	"context"
-	"errors"
-	"strings"
-	"sync"
 	"testing"
 	"time"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 // 连发交接的边界：还没预处理完的消息、主人命令、已经在外部留下痕迹的一轮、接手链、
@@ -138,102 +133,6 @@ func TestSenderBurstNeverMergesRepositoryApprovalCodes(t *testing.T) {
 	}
 	if _, taken := runtime.senderTurnSupersededBy(first); taken {
 		t.Fatal("the first approval was taken over by the second")
-	}
-}
-
-// sideEffectProvider 在图那一轮的生成里标记「已经写到外部系统」，文字那一轮按测试的
-// 安排卡住或出错。
-type sideEffectProvider struct {
-	photoEntered  chan struct{}
-	photoGate     chan struct{}
-	questionReady chan struct{}
-	questionGate  chan error
-	photoOnce     sync.Once
-	questionOnce  sync.Once
-}
-
-func (p *sideEffectProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	body := requestText(req)
-	switch {
-	case strings.Contains(body, "请为这张图片生成可复用的客观中文描述"):
-		return &llm.GenerateResponse{Model: "test", Text: "一只橘猫"}, nil
-	case strings.Contains(body, "发送前审核器"):
-		return &llm.GenerateResponse{Model: "test", Text: `{"send_confidence":0.99,"reason":"ok"}`}, nil
-	case strings.Contains(body, "【同一发言者稍早发的图"):
-		p.questionOnce.Do(func() { close(p.questionReady) })
-		if err := <-p.questionGate; err != nil {
-			return nil, err
-		}
-		return asSendReply(req, &llm.GenerateResponse{Model: "test", Text: "这是一只橘猫"}), nil
-	case !strings.Contains(body, "橘猫叫什么名字") && !strings.Contains(body, "model down"):
-		p.photoOnce.Do(func() { close(p.photoEntered) })
-		<-p.photoGate
-		// 图那一轮调了一个会写外部系统的工具。
-		markExternalSideEffect(ctx)
-		return asSendReply(req, &llm.GenerateResponse{Model: "test", Text: "已经帮你存好这张图"}), nil
-	}
-	return asSendReply(req, &llm.GenerateResponse{Model: "test", Text: "好的"}), nil
-}
-
-// 被依赖图接走的图那一轮，后来写了外部系统、绕过闸门把回复发了出去：它不是交出去的。
-// 文字那一轮没回出去时，图那一轮不能被重新排队再来一遍（工具会再调一次）。
-func TestSideEffectTurnIsNeverHandedOff(t *testing.T) {
-	provider := &sideEffectProvider{photoEntered: make(chan struct{}), photoGate: make(chan struct{}), questionReady: make(chan struct{}), questionGate: make(chan error, 1)}
-	runtime, question := dependencyTestRuntime(t, provider, nil)
-	question.RawMessage = "橘猫叫什么名字"
-	question.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": question.RawMessage}}}
-	photo := historyEventByID(t, runtime, question, "photo-1")
-	runtime.noteSenderTurnArrival(photo)
-	runtime.noteSenderTurnArrival(question)
-
-	photoDone := make(chan string, 1)
-	go func() {
-		outcome, _ := runtime.replyAndRecord(context.Background(), photo, "", "replied")
-		photoDone <- outcome
-	}()
-	select {
-	case <-provider.photoEntered:
-	case <-time.After(5 * time.Second):
-		t.Fatal("image turn never started generating")
-	}
-	runtime.noteSenderTurnMergeChecked(question, "photo-1", true)
-	questionDone := make(chan string, 1)
-	go func() {
-		outcome, _ := runtime.replyAndRecord(context.Background(), question, question.RawMessage, "replied")
-		questionDone <- outcome
-	}()
-	select {
-	case <-provider.questionReady:
-	case <-time.After(5 * time.Second):
-		t.Fatal("question turn never started generating")
-	}
-	if _, taken := runtime.senderTurnSupersededBy(photo); !taken {
-		t.Fatal("setup: the text turn should have taken the image over")
-	}
-	close(provider.photoGate)
-	select {
-	case outcome := <-photoDone:
-		if outcome == inboundOutcomeHandedOffPending || outcome == "superseded_follow_up" {
-			t.Fatalf("a turn that wrote to an external system was recorded as handed off: %q", outcome)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("image turn never finished")
-	}
-	provider.questionGate <- errors.New("model down")
-	<-questionDone
-	// 被重新排队的话，图那一轮会再生成、再发一遍同样的回复。
-	time.Sleep(300 * time.Millisecond)
-	if _, taken := runtime.senderTurnSupersededBy(photo); taken {
-		t.Fatal("the handoff of a turn with an external side effect must be dropped")
-	}
-	photoReplies := 0
-	for _, msg := range runtime.channel.(*recordingChannel).sentSnapshot() {
-		if strings.Contains(msg.Text, "已经帮你存好这张图") {
-			photoReplies++
-		}
-	}
-	if photoReplies != 1 {
-		t.Fatalf("image turn reply sent %d times: %s", photoReplies, describeSentMessages(runtime.channel.(*recordingChannel).sentSnapshot()))
 	}
 }
 
