@@ -347,7 +347,7 @@ func chatGatewayNormalizeReply(text string) string {
 	if trimmed == "" || isChatGatewayTruncatedMarkupOnly(trimmed) {
 		return ""
 	}
-	trimmed = strings.TrimSpace(normalizeDianaMarkup(trimmed))
+	trimmed = strings.TrimSpace(collapseCJKLatinSpaces(normalizeDianaMarkup(trimmed)))
 	leadingQuoteID := ""
 	if qid, rest, ok := consumeOutgoingReplyControl(trimmed); ok {
 		leadingQuoteID = strings.TrimSpace(qid)
