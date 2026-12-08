@@ -31,6 +31,15 @@ const (
 	repositoryWatchSettingLimit   = "summary_commit_limit"
 	repositoryWatchSettingPatch   = "follow_up_include_patch"
 
+	repositoryWatchSettingReleaseNotesFile = "release_notes_file"
+	// repositoryWatchReleaseBodyMaxRunes 是 Release 正文的读取上限，取 GitHub 自己的
+	// 正文长度上限（125000 字符）：更新说明文件要发全文，读的时候不能先截一刀。
+	repositoryWatchReleaseBodyMaxRunes = 125000
+	// repositoryWatchReferenceReleaseMaxRunes 是跟评参考资料里 Release 正文的上限。
+	// 原来是 4000 字，长版本说明只读到「新增功能」中间，后面的优化和修复跟评看不到；
+	// 放到 12000 字，几万字的说明也不会整段塞进提示词。
+	repositoryWatchReferenceReleaseMaxRunes = 12000
+
 	// repositoryWatchDefaultTimeoutSeconds 是单次 GitHub 请求的默认上限。
 	// 原来是 20 秒：正常一页 PR（约 130KB）连头带体两秒出头就回来了，20 秒看着
 	// 很宽。但超时打不中「慢」，打中的是「传到一半停住」——出网绕代理时这种停滞
@@ -345,7 +354,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:            repositoryWatchPluginID,
 		Name:          "仓库订阅",
-		Version:       "0.2.13",
+		Version:       "0.2.14",
 		Description:   "在 WebUI 监控公开或私有 GitHub 仓库的 Commit、PR、Issue、Release 与 Star；检测到动态后生成事实摘要并通知指定群聊或私聊对象。私有仓库的推送默认打码：不写仓库路径、账号名和链接，可为每个订阅设置显示名。",
 		Official:      true,
 		BuiltIn:       true,
@@ -437,6 +446,13 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 				Max:         settingRange(30),
 				Step:        1,
 				Unit:        "条",
+			},
+			{
+				Key:         repositoryWatchSettingReleaseNotesFile,
+				Label:       "Release 推送附带更新说明文件",
+				Description: "发布新版本时，在推送卡片后面把 Release 正文作为 .md 文件发出来，想看完整更新说明的人点开就行；版本重点由跟评用一段话讲。Telegram、QQ 官方机器人和 OneBot 支持发文件，其他平台只发卡片。私有仓库打码推送时不发文件。",
+				Type:        PluginSettingTypeBool,
+				Default:     true,
 			},
 			{
 				Key:         repositoryWatchSettingTemplateHeader,
