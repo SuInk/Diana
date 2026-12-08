@@ -23,7 +23,7 @@ func TestTelegramDraftResolvesUsernameOnEveryUpdate(t *testing.T) {
 	}
 	draft.ObserveTextDelta(context.Background(), "<diana-at id=\"10002\"/> hello")
 	r.history[sessionKey(event)] = []MessageEvent{{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "10002", SenderName: "Alice", SenderUsername: "alice_new", Time: 11}}
-	draft.lastSent = draft.lastSent.Add(-replyDraftUpdateInterval)
+	draft.lastSent = draft.lastSent.Add(-telegramDraftUpdateInterval)
 	draft.ObserveTextDelta(context.Background(), "<diana-at id=\"10002\"/> hello <diana-at id=\"10003\"/>")
 	calls := api.callsOf("sendMessageDraft")
 	if len(calls) != 2 {
@@ -262,7 +262,7 @@ func TestTelegramDraftTruncatesExpandedUsernamesWithoutDisabling(t *testing.T) {
 	if draft.disabled {
 		t.Fatal("expanded username draft disabled streaming")
 	}
-	draft.lastSent = draft.lastSent.Add(-replyDraftUpdateInterval)
+	draft.lastSent = draft.lastSent.Add(-telegramDraftUpdateInterval)
 	draft.ObserveTextDelta(context.Background(), source+"next")
 	calls := api.callsOf("sendMessageDraft")
 	if len(calls) != 2 {

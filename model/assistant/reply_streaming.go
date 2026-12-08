@@ -13,8 +13,15 @@ import (
 )
 
 const (
-	replyDraftUpdateInterval = 750 * time.Millisecond
-	replyDraftMaxRunes       = 4000
+	// telegramDraftUpdateInterval 是 Telegram 私聊草稿两帧之间的最短间隔。草稿是临时
+	// 预览，不落成消息；快模型的正文一两秒就出完，间隔太长只够推一两帧，看不出在打字。
+	// 推草稿是同步调用，从服务器到 Telegram 一个来回约 0.5 秒，实际帧率还要受它限制，
+	// 约每秒两帧，实测连续推送未触发 429。
+	telegramDraftUpdateInterval = 300 * time.Millisecond
+	// qqStreamUpdateInterval 是 QQ 官方私聊流式帧的最短间隔。QQ 的帧发出去就是正式
+	// 消息的一部分，保持较稳的节奏。
+	qqStreamUpdateInterval = 750 * time.Millisecond
+	replyDraftMaxRunes     = 4000
 	// qqStreamFirstFrameMinRunes：QQ 流式消息的帧发出去就是对方看得到的正式消息，
 	// 首帧攒够几个字再发，请求刚出一个字就被打断时不会只留下一个字。
 	qqStreamFirstFrameMinRunes = 8
@@ -186,7 +193,7 @@ func (d *replyDraft) ObserveTextDelta(ctx context.Context, text string) bool {
 	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	if d.disabled || text == d.lastText || (!d.lastSent.IsZero() && time.Since(d.lastSent) < replyDraftUpdateInterval) {
+	if d.disabled || text == d.lastText || (!d.lastSent.IsZero() && time.Since(d.lastSent) < telegramDraftUpdateInterval) {
 		return false
 	}
 	return d.sendLocked(ctx, text)
@@ -217,7 +224,7 @@ func (d *replyDraft) observeQQChunks(ctx context.Context, chunks []string) bool 
 	if d.lastText == "" && len([]rune(text)) < qqStreamFirstFrameMinRunes {
 		return published
 	}
-	if text == d.lastText || (!d.lastSent.IsZero() && time.Since(d.lastSent) < replyDraftUpdateInterval) {
+	if text == d.lastText || (!d.lastSent.IsZero() && time.Since(d.lastSent) < qqStreamUpdateInterval) {
 		return published
 	}
 	return d.sendLocked(ctx, text) || published
