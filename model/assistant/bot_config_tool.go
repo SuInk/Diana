@@ -28,7 +28,7 @@ func newDianaBotConfigTool(r *Runtime, event MessageEvent) *dianaBotConfigTool {
 }
 func (*dianaBotConfigTool) Name() string { return botConfigToolName }
 func (*dianaBotConfigTool) Description() string {
-	return "读取和修改 Diana 配置。update 改日常设置：群启停、触发词、插件开关（group_settings），接话（rules 模式省 Token）、入群欢迎（welcome_enabled）、回复行为（behavior）、插件设置（plugin_settings）、其余字段（fields）；群级需主人或核验过的群管理员，机器人级仅主人。模型路由、提供商、凭据、安全、全局开关等用 catalog→get→apply，仅主人。改动直接生效，别先问；删机器人、连接凭据、主人与 Agent 权限等会暂存，用户后续同意后 confirm。保存成功才报生效，不回显密钥和 URL。"
+	return "读取和修改 Diana 配置。update 改日常设置：群启停、触发词、插件开关（group_settings），接话（rules 模式省 Token）、入群欢迎（welcome_enabled）、回复行为（behavior）、插件设置（plugin_settings）、其余字段（fields）；群级需主人或核验过的群管理员，机器人级仅主人。模型路由、提供商、凭据、安全、全局开关等用 catalog→get→apply，仅主人。改动直接生效，别先问；增删机器人、连接与凭据、身份与 Agent 权限、全局开关等会暂存，用户后续同意后 confirm。保存成功才报生效，不回显密钥和 URL。"
 }
 func (*dianaBotConfigTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{

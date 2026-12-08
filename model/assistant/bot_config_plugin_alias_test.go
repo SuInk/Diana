@@ -93,8 +93,12 @@ func TestConsoleConfigWorksForOwnerInGroup(t *testing.T) {
 	if _, err := run(member, apply); err == nil || manager.calls != 0 {
 		t.Fatal("group member changed console config")
 	}
-	// 插件设置不在要确认的范围里，主人一说就直接生效。
-	if _, err := run(event, apply); err != nil {
+	// 插件凭据要主人在后续消息里确认；暂存时就把工具名解析成插件 ID。
+	if out, err := run(event, apply); err != nil || !strings.Contains(out, "pending") || strings.Contains(out, "new-token") || manager.calls != 0 {
+		t.Fatalf("plugin credential not staged: %s %v", out, err)
+	}
+	event.MessageID = "2"
+	if _, err := run(event, map[string]any{"operation": "confirm"}); err != nil {
 		t.Fatal(err)
 	}
 	if manager.calls != 1 || manager.target != "acme.tool-probe" {

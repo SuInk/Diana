@@ -192,14 +192,14 @@ func TestConsoleConfigAppliesOrdinaryChangesImmediately(t *testing.T) {
 	r.SetConsoleConfigManager(manager)
 	tool := newDianaBotConfigTool(r, MessageEvent{ProfileID: "b", UserID: "owner", Kind: EventKindPrivate, MessageID: "1"})
 	for _, in := range []map[string]any{
-		{"operation": "apply", "resource": "provider", "resource_action": "update", "target": "p", "payload": map[string]any{"api_key": "abc"}},
+		{"operation": "apply", "resource": "provider", "resource_action": "update", "target": "p", "payload": map[string]any{"name": "abc"}},
 		{"operation": "apply", "resource": "bot", "resource_action": "update", "payload": map[string]any{"telegram_rich_messages": true}},
 	} {
 		out, err := tool.Run(context.Background(), in)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(out, "pending") || strings.Contains(out, "abc") {
+		if strings.Contains(out, "pending") {
 			t.Fatalf("ordinary change not applied directly: %s", out)
 		}
 	}
@@ -211,9 +211,10 @@ func TestConsoleConfigAppliesOrdinaryChangesImmediately(t *testing.T) {
 		{"operation": "apply", "resource": "bot", "resource_action": "update", "payload": map[string]any{"owner_id": "x"}},
 		{"operation": "apply", "resource": "bot", "resource_action": "update", "payload": map[string]any{"agent_shell_enabled": true}},
 		{"operation": "apply", "resource": "bot", "resource_action": "delete", "payload": map[string]any{}},
+		{"operation": "apply", "resource": "provider", "resource_action": "update", "target": "p", "payload": map[string]any{"api_key": "abc"}},
 	} {
 		out, err := tool.Run(context.Background(), in)
-		if err != nil || !strings.Contains(out, "pending") {
+		if err != nil || !strings.Contains(out, "pending") || strings.Contains(out, "abc") {
 			t.Fatalf("risky change %v not staged: %s %v", in["payload"], out, err)
 		}
 	}
@@ -332,5 +333,44 @@ func TestBotConfigRestagingSameChangeKeepsConfirmable(t *testing.T) {
 	}
 	if err := run(confirm); err == nil || manager.calls != 1 {
 		t.Fatal("changed restage was confirmed in the same message")
+	}
+}
+
+// #1856 定下的确认范围：普通设置当场生效；连接与凭据、身份与权限、全局开关和机器人
+// 增删要等后续消息确认，没认出来的资源按要确认处理。
+func TestConsoleConfigNeedsConfirmationScope(t *testing.T) {
+	r := NewRuntime(DefaultBotConfig(), nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, c := range []struct {
+		resource, action string
+		payload          map[string]any
+		confirm          bool
+	}{
+		{"bot", "update", map[string]any{"telegram_rich_messages": true}, false},
+		{"bot", "update", map[string]any{"chat_in_level": "medium", "model_roles": map[string]any{}}, false},
+		{"bot", "update", map[string]any{"agent_command_timeout_ms": 1000}, false},
+		{"bot", "update", map[string]any{"telegram_bot_token": "t"}, true},
+		{"bot", "update", map[string]any{"enabled": false}, true},
+		{"bot", "update", map[string]any{"owner_id": "x"}, true},
+		{"bot", "update", map[string]any{"agent_desktop_control_enabled": true}, true},
+		{"bot", "create", map[string]any{}, true},
+		{"bot", "clone", map[string]any{}, true},
+		{"bot", "delete", nil, true},
+		{"group", "update", map[string]any{"chat_level": "high"}, false},
+		{"group", "update", map[string]any{"reply_account_safety_audit_enabled": false}, true},
+		{"provider", "update", map[string]any{"name": "新名称"}, false},
+		{"provider", "update", map[string]any{"api_key": "k"}, true},
+		{"provider", "update", map[string]any{"base_url": "https://example.invalid"}, true},
+		{"provider", "delete", nil, true},
+		{"plugin", "update", map[string]any{"settings": map[string]any{}}, false},
+		{"plugin", "update", map[string]any{"settings": map[string]any{"token": "x"}}, true},
+		{"plugin", "update", map[string]any{"clear_secrets": []any{"token"}}, true},
+		{"media_cache", "update", map[string]any{"max_mb": 10}, false},
+		{"security", "update", map[string]any{"new_password": "x"}, true},
+		{"desktop_control", "update", map[string]any{"enabled": true}, true},
+		{"update_policy", "update", map[string]any{"channel": "canary"}, true},
+	} {
+		if got := r.consoleConfigNeedsConfirmation(c.resource, c.action, "unknown-plugin", c.payload); got != c.confirm {
+			t.Errorf("%s %s %v: needs confirmation = %v, want %v", c.resource, c.action, c.payload, got, c.confirm)
+		}
 	}
 }

@@ -30,18 +30,22 @@ func (r *Runtime) consoleConfigManager() ConsoleConfigManager {
 	return r.consoleConfig
 }
 
-// consoleConfigNeedsConfirmation 判断一次改动是否要等用户在后续消息里同意。只拦改错
-// 了聊天里就救不回来的：机器人掉线、主人身份或权限被换、控制台被锁、Agent 权限被放开。
-func consoleConfigNeedsConfirmation(resource, action string, payload map[string]any) bool {
+// consoleProviderConfirmFields 是提供商的连接与凭据字段，改错了机器人就调不通模型，
+// 聊天里也就改不回来。
+var consoleProviderConfirmFields = map[string]bool{"api_key": true, "base_url": true, "image_base_url": true, "headers": true}
+
+// consoleConfigNeedsConfirmation 判断一次改动是否要等用户在后续消息里同意。
+//
+// 主人在聊天里说改，普通设置当场生效。仍要确认的只有两类：改错了机器人当场掉线或调
+// 不通模型、聊天里改不回来的连接与凭据（含提供商地址密钥、插件凭据）；以及提示注入最想
+// 诱导的身份、权限、控制台登录、全局开关和机器人增删。没认出来的资源按要确认处理。
+func (r *Runtime) consoleConfigNeedsConfirmation(resource, action, target string, payload map[string]any) bool {
 	switch resource {
 	case "security", "sessions", "trusted_apps":
 		return true
 	case "bot":
-		if action == "delete" {
-			return true
-		}
 		if action != "update" {
-			return false
+			return true
 		}
 		for key := range payload {
 			if botFieldNeedsConfirmation(key) || key == "owner_id" || key == "owner_login_enabled" || key == "owner_llm_config_enabled" {
@@ -51,14 +55,51 @@ func consoleConfigNeedsConfirmation(resource, action string, payload map[string]
 				return true
 			}
 		}
+		return false
 	case "group":
 		for key := range payload {
 			if strings.HasPrefix(key, "reply_account_safety_audit_") {
 				return true
 			}
 		}
+		return false
+	case "provider":
+		if action == "delete" {
+			return true
+		}
+		for key := range payload {
+			if consoleProviderConfirmFields[key] {
+				return true
+			}
+		}
+		return false
+	case "plugin":
+		if _, ok := payload["clear_secrets"]; ok {
+			return true
+		}
+		settings, _ := payload["settings"].(map[string]any)
+		if len(settings) == 0 {
+			return false
+		}
+		if r.plugins == nil {
+			return true
+		}
+		state, ok := r.plugins.Get(target)
+		if !ok {
+			return true
+		}
+		secrets := secretSettingKeys(state.Manifest.Settings)
+		for key := range settings {
+			if secrets[key] {
+				return true
+			}
+		}
+		return false
+	case "media_cache", "history_media":
+		return false
+	default:
+		return true
 	}
-	return false
 }
 
 // runConsole 处理 catalog、带 resource 的 get 和 apply：走控制台的校验和保存链路，
@@ -115,7 +156,7 @@ func (t *dianaBotConfigTool) runConsole(ctx context.Context, op string, input ma
 	if !ok {
 		return "", fmt.Errorf("payload 必须是对象")
 	}
-	if !consoleConfigNeedsConfirmation(resource, action, payload) {
+	if !r.consoleConfigNeedsConfirmation(resource, action, target, payload) {
 		value, e := consoleConfigApply(ctx, manager, cfg, admin, resource, action, target, payload)
 		if e != nil {
 			return "", e
