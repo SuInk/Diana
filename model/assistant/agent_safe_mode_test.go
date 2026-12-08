@@ -187,7 +187,6 @@ func safeModeRegistryForEvent(t *testing.T, mode string, event MessageEvent, rem
 		newDianaIdentityLinksTool(runtime, event),
 		newDianaLLMConfigTool(runtime, event),
 		newDianaRuntimeConfigTool(runtime, event),
-		&dianaConsoleConfigTool{runtime: runtime, event: event},
 		newDianaCodingTool(runtime, event, codingSettings(nil)),
 		newDianaInstallPackageTool(runtime, event, cfg),
 		newDianaGitHubTool(runtime, event, nil, nil),

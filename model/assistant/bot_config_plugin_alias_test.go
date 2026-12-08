@@ -84,25 +84,17 @@ func TestConsoleConfigWorksForOwnerInGroup(t *testing.T) {
 	r.SetConsoleConfigManager(manager)
 	event := MessageEvent{ProfileID: "b", Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "123", UserID: "owner", MessageID: "1"}
 	run := func(e MessageEvent, in map[string]any) (string, error) {
-		return (&dianaConsoleConfigTool{runtime: r, event: e}).Run(context.Background(), in)
+		return newDianaBotConfigTool(r, e).Run(context.Background(), in)
 	}
-	stage := map[string]any{"operation": "stage", "resource": "plugin", "action": "update", "target": "probe_tool", "payload": map[string]any{"settings": map[string]any{"token": "new-token"}}}
+	apply := map[string]any{"operation": "apply", "resource": "plugin", "resource_action": "update", "target": "probe_tool", "payload": map[string]any{"settings": map[string]any{"token": "new-token"}}}
 
 	member := event
 	member.UserID = "member"
-	if _, err := run(member, stage); err == nil {
-		t.Fatal("group member staged console config")
+	if _, err := run(member, apply); err == nil || manager.calls != 0 {
+		t.Fatal("group member changed console config")
 	}
-	if _, err := run(event, stage); err != nil {
-		t.Fatal(err)
-	}
-	// 群友替主人回「确认」不算数。
-	member.MessageID, member.RawMessage = "2", "确认"
-	if _, err := run(member, map[string]any{"operation": "confirm"}); err == nil {
-		t.Fatal("member confirmed owner's pending change")
-	}
-	event.MessageID, event.RawMessage = "3", "确认"
-	if _, err := run(event, map[string]any{"operation": "confirm"}); err != nil {
+	// 插件设置不在要确认的范围里，主人一说就直接生效。
+	if _, err := run(event, apply); err != nil {
 		t.Fatal(err)
 	}
 	if manager.calls != 1 || manager.target != "acme.tool-probe" {

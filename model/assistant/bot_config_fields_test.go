@@ -143,7 +143,7 @@ func TestBotConfigConnectionFieldsNeedConfirmation(t *testing.T) {
 	if saver.cfg.OneBotAccessToken != "old-token-1234567890-abcdefgh" {
 		t.Fatal("connection field applied before confirmation")
 	}
-	if strings.Contains(raw, "a-long-enough-token") || !strings.Contains(raw, "pending_fields") {
+	if strings.Contains(raw, "a-long-enough-token") || !strings.Contains(raw, `"pending":{"fields"`) {
 		t.Fatalf("staged response wrong or leaked token: %s", raw)
 	}
 	// 同一条消息里自己确认不算数。

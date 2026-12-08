@@ -200,7 +200,6 @@ var backgroundWorkerDisallowedTools = []string{
 	replyBlockToolName,
 	"bot_config",
 	"llm_config",
-	"console_config",
 }
 
 func stripBackgroundWorkerTools(registry *agent.ToolRegistry) {

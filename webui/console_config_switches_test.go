@@ -71,7 +71,7 @@ func TestConsoleConfigUpdatePolicyPatch(t *testing.T) {
 	}
 }
 
-// 主人在聊天里说「打开电脑操作」时，console_config 能把总开关、写操作和机器人
+// 主人在聊天里说「打开电脑操作」时，bot_config 的 apply 能把总开关、写操作和机器人
 // 开关都打开；目录提示里点名了机器人开关，模型不会只开一半。
 func TestConsoleConfigTurnsOnDesktopControlFromChat(t *testing.T) {
 	ctx := context.Background()

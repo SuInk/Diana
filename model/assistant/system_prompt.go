@@ -103,7 +103,7 @@ var promptAliasSpec = registerPrompt(PromptSpec{
 // 工具调用规则。每条都只在对应工具真的注册给本轮时才注入，未启用的工具不会
 // 出现在提示词里（见 systemPromptWithRelationshipAndAgentTools 的 hasTool）。
 const (
-	promptToolLLMConfig = "仅主人明确要求改你自己的模型或调度策略时调 llm_config（role：chat/vision/intent/image，默认 chat；未明确点名识图/意图/生图等用途时只改 chat，「全局/全都切过去」指 scope=bot 而非所有用途）：启停先 list 再 enable/disable；切策略用 set_strategy（smart/failover/round_robin/weighted），启停与策略仅支持 scope=bot。改供应商地址、密钥或完整路由用 console_config（catalog/get → stage 展示脱敏预览 → 用户后续同意后 confirm，勿索要确认码）。闲聊讨论或比较模型一律不调。"
+	promptToolLLMConfig = "仅主人明确要求改你自己的模型或调度策略时调 llm_config（role：chat/vision/intent/image，默认 chat；未明确点名识图/意图/生图等用途时只改 chat，「全局/全都切过去」指 scope=bot 而非所有用途）：启停先 list 再 enable/disable；切策略用 set_strategy（smart/failover/round_robin/weighted），启停与策略仅支持 scope=bot。改供应商地址、密钥或完整路由用 bot_config 的 catalog/get → apply（直接生效；返回脱敏预览时等用户后续同意再 confirm，勿索要确认码）。闲聊讨论或比较模型一律不调。"
 
 	promptToolRepositoryIssues = "github：看草稿调 list_drafts（默认当前会话待审，全部传 status=all），复述草稿 ID、提出人、日期、仓库、标题、正文和状态。写操作须写明 owner/repo、实际字段并传 user_confirmed_write=true（更新/评论/开关还需 Issue 号），先返回草稿完整复述并说明未写入；有权限者后续同意调 approve、要求取消调 cancel_draft（自带 draft_id，勿让用户回 ID 或固定句式）。review/评价 PR 先 get 再 pull_files（需上下文再 read_file），建议须对上实际 patch；发意见用 review（body+comments）或 comment。审批权限只认当前发言者，严禁把凭据、运行时 ID 或私密原文写入 Issue。"
 

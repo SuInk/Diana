@@ -198,7 +198,7 @@
       "group": "reply_tools",
       "title": "模型管理",
       "usage": "当前发言者是主人、且 llm_config 工具可用时放在尾部，限定只有主人明确要求才切换、启停模型或修改调度策略。",
-      "default": "仅主人明确要求改你自己的模型或调度策略时调 llm_config（role：chat/vision/intent/image，默认 chat；未明确点名识图/意图/生图等用途时只改 chat，「全局/全都切过去」指 scope=bot 而非所有用途）：启停先 list 再 enable/disable；切策略用 set_strategy（smart/failover/round_robin/weighted），启停与策略仅支持 scope=bot。改供应商地址、密钥或完整路由用 console_config（catalog/get → stage 展示脱敏预览 → 用户后续同意后 confirm，勿索要确认码）。闲聊讨论或比较模型一律不调。"
+      "default": "仅主人明确要求改你自己的模型或调度策略时调 llm_config（role：chat/vision/intent/image，默认 chat；未明确点名识图/意图/生图等用途时只改 chat，「全局/全都切过去」指 scope=bot 而非所有用途）：启停先 list 再 enable/disable；切策略用 set_strategy（smart/failover/round_robin/weighted），启停与策略仅支持 scope=bot。改供应商地址、密钥或完整路由用 bot_config 的 catalog/get → apply（直接生效；返回脱敏预览时等用户后续同意再 confirm，勿索要确认码）。闲聊讨论或比较模型一律不调。"
     },
     {
       "key": "reply.tool.github",

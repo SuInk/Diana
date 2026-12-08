@@ -30,7 +30,7 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 			return
 		}
 		runError := runEvent.Error
-		configTool := runEvent.Tool == consoleConfigToolName || runEvent.Tool == botConfigToolName || runEvent.Tool == dianaRuntimeConfigToolName || runEvent.Tool == "llm_config"
+		configTool := runEvent.Tool == botConfigToolName || runEvent.Tool == dianaRuntimeConfigToolName || runEvent.Tool == "llm_config"
 		if configTool {
 			runError = secretmask.ChatConfigText(runError)
 		}
