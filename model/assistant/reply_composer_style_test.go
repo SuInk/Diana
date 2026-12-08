@@ -134,7 +134,7 @@ func TestMaiBotReplyerKeepsDraftMessagesAndLayout(t *testing.T) {
 			reference = message.Content
 		}
 	}
-	if strings.Contains(reference, "[diana-") || !strings.Contains(reference, "400GB/s\n\n规律很明显") || !strings.Contains(reference, "\n- 2023 款") {
+	if strings.Contains(reference, "[diana-") || !strings.Contains(reference, "400GB/s\n\n规律很明显") || !strings.Contains(reference, "\n- 2023款") {
 		t.Fatalf("replyer reference kept raw markers or lost layout: %q", reference)
 	}
 	bubbles := splitChatReply(reply, chatSplitLimits{})

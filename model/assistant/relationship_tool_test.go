@@ -232,7 +232,7 @@ func TestRuntimeAgentQueriesMentionedUsersRelationship(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply, "[CQ:at,qq=10005]") || !strings.Contains(reply, "好感度是 5") || !strings.Contains(reply, "当前权限") {
+	if !strings.Contains(reply, "[CQ:at,qq=10005]") || !strings.Contains(reply, "好感度是5") || !strings.Contains(reply, "当前权限") {
 		t.Fatalf("reply = %q", reply)
 	}
 	if len(provider.requests) != 2 || !requestMessagesContain(provider.requests[1].Messages, `"favorability":5`) {

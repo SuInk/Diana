@@ -1897,7 +1897,7 @@ func TestRuntimeModelDiscussionNeverMutatesLLMConfigBeforeReply(t *testing.T) {
 			if err != nil {
 				t.Fatalf("replyTo() error = %v", err)
 			}
-			if reply != stripChatPeriods(provider.reply) || len(channel.sentSnapshot()) != 1 {
+			if reply != stripChatPeriods(collapseCJKLatinSpaces(provider.reply)) || len(channel.sentSnapshot()) != 1 {
 				t.Fatalf("reply=%q sent=%#v", reply, channel.sentSnapshot())
 			}
 			if got := provider.requestSnapshot(); len(got.Messages) == 0 {

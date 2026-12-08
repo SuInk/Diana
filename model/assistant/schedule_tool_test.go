@@ -253,7 +253,7 @@ func TestRuntimeAgentCanCreateScheduledQuery(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply, "每 6 小时") || len(store.items) != 1 {
+	if !strings.Contains(reply, "每6小时") || len(store.items) != 1 {
 		t.Fatalf("reply=%q items=%#v", reply, store.items)
 	}
 	if len(channel.sent) != 1 || channel.sent[0].UserID != "10001" {

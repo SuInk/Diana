@@ -689,7 +689,7 @@ func TestResolverFollowUpLeavesNewQuestionToDialogue(t *testing.T) {
 		t.Fatal("resolver did not finish")
 	}
 	sent := channel.sentSnapshot()
-	if len(sent) != 2 || !strings.Contains(sent[0].Text, "链接已解析") || !strings.Contains(sent[1].Text, "与 TV 的区别") {
+	if len(sent) != 2 || !strings.Contains(sent[0].Text, "链接已解析") || !strings.Contains(sent[1].Text, "与TV的区别") {
 		t.Fatalf("lost question or sent obsolete commentary: %#v", sent)
 	}
 }
