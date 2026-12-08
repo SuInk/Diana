@@ -82,13 +82,15 @@
     </Modal>
 
     <div v-if="modelValue.length" class="model-catalog-list" aria-label="模型列表">
-      <div v-for="model in modelValue" :key="model.id" class="model-chip model-catalog-chip" @click="toggleChip($event, model)">
+      <div v-for="model in modelValue" :key="model.id" class="model-chip model-catalog-chip" :class="{ 'is-off': model.disabled }" @click="toggleChip($event, model)">
         <label class="model-catalog-label" :title="`${model.id} · ${summary(model)}`">
           <input type="checkbox" :checked="!model.disabled" :disabled="disabled || Boolean(draft)" :aria-label="`启用模型 ${model.id}`" @change="setEnabled(model, ($event.target as HTMLInputElement).checked)" />
           <span class="model-catalog-id">{{ model.name || model.id }}</span>
         </label>
-        <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="13" aria-hidden="true" /></button>
-        <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model.id)"><Trash2 :size="13" aria-hidden="true" /></button>
+        <span class="model-catalog-actions">
+          <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="13" aria-hidden="true" /></button>
+          <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model.id)"><Trash2 :size="13" aria-hidden="true" /></button>
+        </span>
       </div>
     </div>
   </div>
@@ -220,12 +222,25 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
 .model-catalog-tools { display: flex; gap: 10px; align-items: center; }
 .model-catalog-tools > .input-group { flex: 1; min-width: 0; }
 .model-catalog-tools > .btn { flex: none; }
-.model-catalog-list { display:flex; flex-wrap:wrap; gap:8px; max-height:264px; overflow:auto; padding:4px; scrollbar-width:thin; }
-.model-catalog-chip { gap:6px; padding:5px 8px; min-height:32px; font-size:13px; cursor:pointer; border-color:var(--border-strong); }
+.model-catalog-list { display:flex; flex-wrap:wrap; gap:6px; max-height:264px; overflow:auto; padding:2px; scrollbar-width:thin; }
+/* 轻量标签：不描边、浅底小圆角。 */
+.model-catalog-chip { gap:4px; padding:3px 2px 3px 8px; min-height:28px; font-size:13px; cursor:pointer; border:0; border-radius:6px; background:color-mix(in srgb, var(--text) 5%, transparent); transition:background .15s ease; }
+.model-catalog-chip:hover, .model-catalog-chip:has(:focus-visible) { background:color-mix(in srgb, var(--text) 9%, transparent); }
+.model-catalog-chip.is-off { color:var(--muted); }
 .model-catalog-label { display:inline-flex; align-items:center; gap:6px; min-width:0; cursor:pointer; }
-.model-catalog-label input { flex:0 0 15px; width:15px; height:15px; margin:0; accent-color:var(--err); cursor:pointer; }
+.model-catalog-label input { flex:0 0 14px; width:14px; height:14px; margin:0; accent-color:var(--accent); cursor:pointer; }
 .model-catalog-id { overflow-wrap:anywhere; }
+/* 编辑/删除占着位置但平时透明，悬停或键盘聚焦才显示：标签宽度不变，不会因为悬停换行跳动。 */
+.model-catalog-actions { display:inline-flex; align-items:center; opacity:0; transition:opacity .15s ease; }
+.model-catalog-chip:hover .model-catalog-actions, .model-catalog-chip:has(:focus-visible) .model-catalog-actions { opacity:1; }
+.model-catalog-actions .model-chip-remove { width:22px; height:22px; color:var(--muted); }
+.model-catalog-actions .model-chip-remove:hover { color:var(--err); }
 .model-catalog-chip button:disabled { opacity:.4; cursor:default; }
+@media (pointer: coarse) {
+  /* 触屏没有悬停：操作按钮常显。 */
+  .model-catalog-actions { opacity:1; }
+  .model-catalog-actions .model-chip-remove { width:32px; height:32px; }
+}
 .model-metadata-panel { display: grid; gap: 10px; padding: 16px; border: 1px solid var(--border-strong); border-radius: 12px; background: var(--surface-2); }
 .model-metadata-heading { display: flex; align-items: start; justify-content: space-between; gap: 12px; }
 .model-metadata-heading strong { font-size: 14px; }
@@ -254,8 +269,9 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
   .model-catalog-tools { flex-direction: column; align-items: stretch; }
   /* 窄屏上胶囊会长短不一地各占一行：改成整行宽的列表，名字过长省略，操作按钮靠右对齐。 */
   .model-catalog-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; padding: 0; max-height: 320px; }
-  .model-catalog-chip { display: flex; width: 100%; border-radius: 10px; padding: 4px 4px 4px 10px; }
+  .model-catalog-chip { display: flex; width: 100%; border-radius: 8px; padding: 4px 4px 4px 10px; }
   .model-catalog-label { flex: 1; }
+  .model-catalog-actions { opacity: 1; }
   .model-catalog-id { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; overflow-wrap: normal; }
   .model-metadata-fields, .model-capability-fields { grid-template-columns: 1fr; }
   .model-reasoning-mode { max-width: none; }
