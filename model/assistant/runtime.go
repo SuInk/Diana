@@ -5603,6 +5603,11 @@ func (r *Runtime) sharedAgentTools(event MessageEvent) map[string]bool {
 			shared[name] = true
 		}
 	}
+	// runtime_model 不在成员放行名单里（它在 generateReply 里按 modelDisclosedTo 单独注册），
+	// 对所有人公开时描述对谁都一样，算公共的，info 族才不会被整族列成「仅主人可用」。
+	if r != nil && modelPublicToMembers(r.effectiveConfigForEvent(event)) {
+		shared[dianaRuntimeModelToolName] = true
+	}
 	for _, name := range speakerVariantTools {
 		delete(shared, name)
 	}

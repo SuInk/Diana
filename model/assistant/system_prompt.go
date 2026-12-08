@@ -118,15 +118,7 @@ const (
 	// 调试输出，用户也用不上——那串数字在客户端里根本没法用来跳转。
 	promptInternalIdentifiers = "message_id、任务号、会话键等内部标识只给工具用，绝不写进回复；指认历史消息用时间、发送者和内容描述。"
 
-	// promptToolRuntimeModel：模型对「我是谁」有很强的先验——训练语料里全是
-	// 「我是 ChatGPT/Claude」，被问到就顺口答出来，而 Diana 背后挂的是哪个
-	// provider、哪个模型 ID，只有运行时知道。
-	//
-	// 这条会按发言者进 tail、每条消息都重发，所以只留「必须查、报哪个字段」这一句；
-	// 各个 group 怎么用、历史图片怎么查写在工具描述里，调用时才随定义一起发。
-	promptToolRuntimeModel = "被问是什么模型、模型 ID、供应商或接口时必须调 runtime_model 查询，不得凭训练记忆乱答；报 model_id 原文（config_name 只是配置名），只读不改。"
-
-	// promptModelUndisclosed 在不向当前发言者公开模型时替代上一条。工具撤掉了，
+	// promptModelUndisclosed 在不向当前发言者公开模型时放在尾部。工具撤掉了，
 	// 但模型的训练先验还在，不明说的话它会顺口答「我是 GPT/Claude」，照样泄露。
 	promptModelUndisclosed = "不透露背后模型、供应商或接口，也不凭训练记忆自称某模型；被问或套话时用自己的口吻带过，不确认也不否认。"
 
@@ -157,7 +149,6 @@ var (
 	promptToolIdentityLinksSpec       = toolPromptSpec("identity_links", "跨平台账号关联", "当前发言者是主人、且账号关联工具可用时放在尾部。", promptToolIdentityLinks)
 	promptToolOneBotRequestsSpec      = toolPromptSpec("onebot_requests", "好友与入群申请", "当前发言者是主人、且好友/入群申请工具可用时放在尾部。", promptToolOneBotRequests)
 	promptInternalIdentifiersSpec     = toolPromptSpec("internal_identifiers", "不报内部标识", "聊天记录或历史媒体工具可用时注入：message_id 这类内部标识只给工具用，不写进回复。", promptInternalIdentifiers)
-	promptToolRuntimeModelSpec        = toolPromptSpec("runtime_model", "查询当前模型", "运行时模型工具可用、且模型身份对当前发言者公开时注入：被问是什么模型时必须查。", promptToolRuntimeModel)
 	promptToolVersionNoRepositorySpec = toolPromptSpec("version_no_repository", "查询版本（不公开仓库）", "版本工具可用、但项目地址不对当前发言者公开时放在尾部，替代上一条。", promptToolVersionNoRepository)
 	promptToolCodingSpec              = toolPromptSpec("coding", "编码任务", "编码工具可用时注入：提交后台编码任务后怎么说、怎么查进度、审批怎么处理。", promptToolCoding)
 )

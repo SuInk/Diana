@@ -236,13 +236,6 @@
       "default": "message_id、任务号、会话键等内部标识只给工具用，绝不写进回复；指认历史消息用时间、发送者和内容描述。"
     },
     {
-      "key": "reply.tool.runtime_model",
-      "group": "reply_tools",
-      "title": "查询当前模型",
-      "usage": "运行时模型工具可用、且模型身份对当前发言者公开时注入：被问是什么模型时必须查。",
-      "default": "被问是什么模型、模型 ID、供应商或接口时必须调 runtime_model 查询，不得凭训练记忆乱答；报 model_id 原文（config_name 只是配置名），只读不改。"
-    },
-    {
       "key": "reply.tool.version_no_repository",
       "group": "reply_tools",
       "title": "查询版本（不公开仓库）",

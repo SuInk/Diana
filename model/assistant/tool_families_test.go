@@ -73,13 +73,16 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 
 func TestSharedDomainToolFamiliesStayPurelyShared(t *testing.T) {
 	shared := (RelationshipPolicy{}).allowedAgentToolNames()
+	// 模型身份对所有人公开时 sharedAgentTools 把 runtime_model 算作公共，info 族才带它。
+	shared[dianaRuntimeModelToolName] = true
 	for _, family := range []agent.ToolFamily{
 		cronToolFamily(),
 		notesToolFamily(),
 		mediaToolFamily(),
 		socialToolFamily(),
 		workToolFamily(),
-		infoToolFamily(),
+		infoToolFamily(false),
+		infoToolFamily(true),
 	} {
 		for _, member := range family.Members {
 			if !shared[member.Tool] {
@@ -171,5 +174,85 @@ func TestSearchFamilyExposeParamsAreMemberParams(t *testing.T) {
 				t.Errorf("search action %q exposes %q but member %q does not accept it", member.Action, name, member.Tool)
 			}
 		}
+	}
+}
+
+// 「谁能问出所用模型」设成所有人时，群友那份目录得在公共的 info 族里看到查模型；以前它只在
+// admin 族，群友目录里 admin 整族列成「仅主人可用，其他人调用会被拒绝」，模型就不去查
+// （生产 12-09 Telegram 群：「diana是什么模型」答成「不太方便透露」）。仅主人时照旧不给群友。
+func TestMemberCatalogOffersRuntimeModelOnlyWhenDisclosedToEveryone(t *testing.T) {
+	for _, tc := range []struct {
+		disclosure ModelDisclosure
+		want       bool
+	}{
+		{ModelDisclosureEveryone, true},
+		{"", true},
+		{ModelDisclosureOwner, false},
+	} {
+		t.Run(string(tc.disclosure), func(t *testing.T) {
+			t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+			cfg := standardModeBotConfig()
+			cfg.BotAccount, cfg.OwnerID = "10000", "10001"
+			cfg.ModelDisclosure = tc.disclosure
+			rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+			defer rt.closeAgentRegistryCache()
+
+			event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "20001", SelfID: "10000", Platform: PlatformOneBotV11}
+			member := RelationshipPolicy{}
+			reg, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, member, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reg.Close()
+			// 和 generateReply 一样按 modelDisclosedTo 注册。
+			if modelDisclosedTo(cfg, member.toolScope().Owner) {
+				reg.Register(newDianaRuntimeModelTool(nil, event))
+			}
+
+			shared := rt.sharedAgentTools(event)
+			if shared[dianaRuntimeModelToolName] != tc.want {
+				t.Fatalf("shared[runtime_model] = %v, want %v", shared[dianaRuntimeModelToolName], tc.want)
+			}
+			info, ok := reg.Get(dianaInfoFamilyName)
+			if !ok {
+				t.Fatal("info family not registered")
+			}
+			properties, _ := info.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
+			actions, _ := properties["action"].(map[string]any)["enum"].([]any)
+			hasModel := false
+			for _, action := range actions {
+				hasModel = hasModel || action == "model"
+			}
+			if hasModel != tc.want {
+				t.Fatalf("info actions = %v, want model present = %v", actions, tc.want)
+			}
+
+			// info 族要整族算公共，不能因为带了 runtime_model 被挤进「仅主人可用」。
+			for _, entry := range reg.OwnerToolCatalog(shared, replyAgentCoreTools) {
+				if entry.Name == dianaInfoFamilyName {
+					t.Fatalf("info family listed as owner-only: %+v", entry)
+				}
+				for _, tool := range entry.Tools {
+					if tool == dianaRuntimeModelToolName && tc.want {
+						t.Fatalf("runtime_model still listed as owner-only under %q", entry.Name)
+					}
+				}
+			}
+		})
+	}
+}
+
+// 公开模型时 admin 族不再带 model，但主人和老对话写的 admin(action=model) 照旧改投到 info。
+func TestAdminFamilyRedirectsModelToInfoWhenPublic(t *testing.T) {
+	if got := adminToolFamily(true).Redirects["model"]; got.Tool != dianaInfoFamilyName || got.Action != "model" {
+		t.Fatalf("admin model redirect = %#v", got)
+	}
+	for _, member := range adminToolFamily(true).Members {
+		if member.Tool == dianaRuntimeModelToolName {
+			t.Fatal("public admin family should not carry runtime_model")
+		}
+	}
+	if adminToolFamily(false).Members[0].Tool != dianaRuntimeModelToolName {
+		t.Fatal("owner-only admin family should keep runtime_model")
 	}
 }

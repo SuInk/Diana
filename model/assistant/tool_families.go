@@ -92,9 +92,15 @@ func workToolFamily() agent.ToolFamily {
 	}
 }
 
-// infoToolFamily 把全员可用的只读自检信息（内置能力、版本、身份核实）收成一个 info 族，保持公共缓存前缀稳定。
-func infoToolFamily() agent.ToolFamily {
-	return agent.ToolFamily{
+// runtimeModelFamilyMember 是「查模型」这个动作。模型身份对所有人公开时它在 info 族，
+// 仅主人时在 admin 族：12-05 收编工具族时它只放进了 admin，群友那份目录把 admin 整族列成
+// 「仅主人可用，其他人调用会被拒绝」，设成「所有人」也问不出模型（生产 12-09 Telegram 群）。
+var runtimeModelFamilyMember = agent.ToolFamilyMember{Action: "model", Tool: dianaRuntimeModelToolName, Summary: "查询当前实际运行的模型、用途路由与生图模型记录；被问是什么模型时先查，别凭记忆答"}
+
+// infoToolFamily 把全员可用的只读自检信息（内置能力、版本、所用模型、身份核实）收成一个 info 族，保持公共缓存前缀稳定。
+// modelPublic 为 true（模型身份对所有人公开）时才带「查模型」，否则它在 admin 族里。
+func infoToolFamily(modelPublic bool) agent.ToolFamily {
+	family := agent.ToolFamily{
 		Name:        dianaInfoFamilyName,
 		Description: "查询内置能力、当前版本或核实账号身份（问能做什么、某功能怎么运作先查 capabilities）。",
 		Members: []agent.ToolFamilyMember{
@@ -103,15 +109,21 @@ func infoToolFamily() agent.ToolFamily {
 			{Action: "identity_check", Tool: dianaIdentityCheckToolName, Summary: "核对账号身份与主从权限"},
 		},
 	}
+	if modelPublic {
+		family.Description = "查询内置能力、当前版本、所用模型或核实账号身份（问能做什么、某功能怎么运作先查 capabilities；问是什么模型用 model）。"
+		family.Members = append(family.Members, runtimeModelFamilyMember)
+	}
+	return family
 }
 
 // adminToolFamily 把主人/管理员专属的机器人配置、模型与运行信息、用量、宿主机监控、动态发布与身份管理工具收成一个 admin 族。
-func adminToolFamily() agent.ToolFamily {
-	return agent.ToolFamily{
+// modelPublic 为 true 时「查模型」挪到 info 族，这里不再带。
+func adminToolFamily(modelPublic bool) agent.ToolFamily {
+	family := agent.ToolFamily{
 		Name:        dianaAdminFamilyName,
 		Description: "主人/管理员运维：配置与模型路由、当前模型、Token 用量、宿主机状态、插件启停、管理员、动态空间与表情管理。",
 		Members: []agent.ToolFamilyMember{
-			{Action: "model", Tool: dianaRuntimeModelToolName, Summary: "查询当前实际运行的模型、用途路由与生图模型记录"},
+			runtimeModelFamilyMember,
 			{Action: "usage", Tool: dianaUsageToolName, Summary: "查询真实 LLM Token 用量与群排行"},
 			{Action: "host_stats", Tool: dianaHostStatsToolName, Summary: "查看宿主机 CPU、内存与磁盘状态"},
 			{Action: "bot_config", Tool: botConfigToolName, Summary: "查看或修改机器人与当前群的接话/行为设置"},
@@ -125,6 +137,15 @@ func adminToolFamily() agent.ToolFamily {
 			{Action: "feed", Tool: dianaFeedToolName, Summary: "发动态/日记、查看评论、回复或点赞"},
 		},
 	}
+	if modelPublic {
+		family.Description = "主人/管理员运维：配置与模型路由、Token 用量、宿主机状态、插件启停、管理员、动态空间与表情管理。"
+		family.Members = family.Members[1:]
+		// 主人和老对话里照旧写 admin(action=model) 的，改投到 info。
+		family.Redirects = map[string]agent.ToolCallRedirect{
+			"model": {Tool: dianaInfoFamilyName, Action: "model"},
+		}
+	}
+	return family
 }
 
 // assistantSearchToolFamily 把联网搜索、读网页、精准聊天记录检索与自动通用识图统一收进
@@ -198,7 +219,7 @@ func recallInputToChat(input map[string]any) map[string]any {
 
 // registerAssistantToolFamilies 把高重叠度的工具折叠为领域工具族，
 // 保持底层成员工具的权限、安全模式与日志不变，同时大幅压减模型看到的目录行数与 schema 体积。
-func registerAssistantToolFamilies(registry *agent.ToolRegistry) {
+func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig) {
 	if registry == nil {
 		return
 	}
@@ -210,6 +231,7 @@ func registerAssistantToolFamilies(registry *agent.ToolRegistry) {
 	registry.RegisterFamily(mediaToolFamily())
 	registry.RegisterFamily(socialToolFamily())
 	registry.RegisterFamily(workToolFamily())
-	registry.RegisterFamily(infoToolFamily())
-	registry.RegisterFamily(adminToolFamily())
+	modelPublic := modelPublicToMembers(cfg)
+	registry.RegisterFamily(infoToolFamily(modelPublic))
+	registry.RegisterFamily(adminToolFamily(modelPublic))
 }
