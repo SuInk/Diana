@@ -1642,10 +1642,15 @@ func (t *ReadFileTool) Run(ctx context.Context, input map[string]any) (string, e
 		return "", err
 	}
 
-	offset := max(intFromInput(input, "offset", 1), 1)
-	limit := max(intFromInput(input, "limit", 0), 0)
-	budget := toolBudget(ctx)
-	if charOffset := max(intFromInput(input, "char_offset", 0), 0); charOffset > 0 {
+	return readTextPage(file, rel, max(intFromInput(input, "offset", 1), 1), max(intFromInput(input, "limit", 0), 0),
+		max(intFromInput(input, "char_offset", 0), 0), toolBudget(ctx))
+}
+
+// readTextPage 是 read 的按行翻页：从第 offset 行起读能装进 budget 的若干行（最多 limit 行，
+// ≤0 不限），没读完写明续读 offset；单行超限时按字分段并写明 char_offset。read_skill 读
+// SKILL.md 也用它，两边的参数和结果格式保持一样。
+func readTextPage(file io.ReadSeeker, rel string, offset, limit, charOffset, budget int) (string, error) {
+	if charOffset > 0 {
 		return readFileLineSegment(file, rel, offset, charOffset, budget)
 	}
 	// 边读边数行，只留下这一页可能用到的：内存跟着单次上限走，不跟着文件大小走。
