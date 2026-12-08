@@ -48,7 +48,7 @@
 
 ## 上下文
 
-按机器人给每个内置工具和每条 MCP 服务设常驻档位：**跟随默认**用内置名单，**常驻**每轮都带完整定义，**按需**只留一行目录、模型用到再 `tools_load`。
+按机器人给每个内置工具和每条 MCP 服务设常驻档位：**跟随默认**用内置名单，**常驻**每轮都带完整定义，**按需**只留一行目录、模型用到再 `tool_search`。
 
 Skill 的档位在机器人配置「上下文」标签里，和工具、MCP 同一份勾选列表：勾上就是**常驻**，取消回到默认。底下仍是三档：**常驻**每轮都把 `SKILL.md` 正文带进上下文；**按需**只进目录，要用得 `read_skill`；**跟随默认**看这个 Skill 自己声明没声明触发词——在 frontmatter 里写 `keywords: 点歌, 唱歌`（列表写法也行），最近两条用户消息里命中就带正文，没命中只留目录行。声明过触发词的 Skill 行尾有一枚「触发：…」小标签，点一下切成「命中也不带」；Skills 标签的卡片上只显示当前档位。
 
@@ -68,9 +68,9 @@ MCP 配置里存的是访问令牌原文，所以它默认放在 **Agent 工作�
 
 其余运行时状态收在工作目录的 `.diana/` 目录里：扩展开关 `.diana/extension-overrides.json`、对象名单 `.diana/extension-audience.json`、位置记录 `.diana/extension-paths.json`、隐藏的 MCP 预设 `.diana/mcp-presets-hidden.json`，以及长期保存区的索引 `.diana/keep-index/<机器人>.json`。老版本把前四份直接放在工作目录根下（`.extension-overrides.json` 这类点开头的文件），启动时自动搬进 `.diana/`；搬之前（或搬失败时）照旧读根下那份，下一次保存写到新位置并删掉旧的。两处都有时以 `.diana/` 里的为准。这些文件都不需要手改，改开关走 WebUI 扩展页。
 
-黑名单仍然留着，兜两种情况：路径被显式指回工作目录里，以及 `.diana/` 整个目录和根下尚未迁走的旧文件。它们对 `read_file`、`grep`、`find_files`、`write_file`、`edit_file`、`manage_files`、`save_to_workspace` 一律关闭，`list_files` 里也不出现（返回 `protected_hidden` 计数说明有东西被挡）。指向这些文件的软链接同样挡住。要查看或修改走 WebUI 扩展页。
+黑名单仍然留着，兜两种情况：路径被显式指回工作目录里，以及 `.diana/` 整个目录和根下尚未迁走的旧文件。它们对 `read`、`grep`、`find_files`、`write`、`edit`、`manage_files`、`save_to_workspace` 一律关闭，`list_files` 里也不出现（返回 `protected_hidden` 计数说明有东西被挡）。指向这些文件的软链接同样挡住。要查看或修改走 WebUI 扩展页。
 
-`run_command` 不在这一节：它跑在[工作区容器](workbox.md)里，容器里没有宿主文件和环境变量，用不着这些遮挡。
+`bash` 不在这一节：它跑在[工作区容器](workbox.md)里，容器里没有宿主文件和环境变量，用不着这些遮挡。
 
 插件声明的脚本和 `install_package` 走另一条路：它能跑任意程序，管不到「这个程序能碰什么」，所以凭据文件由命令沙箱单独挡住——macOS 的 `sandbox-exec` 策略在 `allow file-read*` 之后逐条 `deny file-read*`（后写的规则覆盖先写的；目录按 `subpath` 整片挡），Linux 的 bubblewrap 用 `--ro-bind /dev/null` 把文件盖成空文件、用空的 `--tmpfs` 盖住目录。macOS 上单个文件只挡得住读、挡不住写（工作目录整体可写），这正是运行时状态收进 `.diana/` 的原因：目录会在放开工作目录写入之后再 `deny file-write*`，白名单里有 `rm`、`mv` 也删不掉、换不掉开关文件。白名单里配了 `cat`、`grep`、`head` 也读不出令牌，读到的是拒绝或空内容。
 

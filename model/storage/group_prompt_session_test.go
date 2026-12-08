@@ -17,7 +17,7 @@ func TestGroupPromptSessionRestartIsolationAndStaleResetWriter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	state := assistant.GroupPromptSession{Anchor: "first", LoadedTools: []string{"read_file", "render"}, History: []assistant.GroupPromptHistoryEntry{{Key: "first", SourceHash: "hash", Messages: []llm.Message{{Role: llm.RoleUser, Content: "public history"}}}}}
+	state := assistant.GroupPromptSession{Anchor: "first", LoadedTools: []string{"read", "render"}, History: []assistant.GroupPromptHistoryEntry{{Key: "first", SourceHash: "hash", Messages: []llm.Message{{Role: llm.RoleUser, Content: "public history"}}}}}
 	for _, scope := range []string{"bot/one", "other/one"} {
 		if ok, err := store.SaveGroupPromptSession(ctx, scope, "group:one", state); err != nil || !ok {
 			t.Fatalf("save %v %v", ok, err)

@@ -79,7 +79,7 @@ func TestAdminChatInstallsSkillAndMCPOnlyAfterConfirmation(t *testing.T) {
 func TestAdminChatPreservesCommandPolicyAndRejectsUnknownProfile(t *testing.T) {
 	forceBox(t, false)
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
-	provider := &agentSequenceLLMProvider{responses: []string{`{"action":"tool","tool":"run_command","input":{"command":"/bin/uname","args":[]}}`, `{"action":"final","content":"命令受限"}`}}
+	provider := &agentSequenceLLMProvider{responses: []string{`{"action":"tool","tool":"bash","input":{"command":"/bin/uname","args":[]}}`, `{"action":"final","content":"命令受限"}`}}
 	r := NewRuntime(BotConfig{ID: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	defer r.closeAgentRegistryCache()
 	if _, err := r.RunAdminChat(context.Background(), "missing", agent.Request{}); err == nil {
@@ -145,7 +145,7 @@ func TestAdminChatSafeModeKeepsSharedProcessesStopped(t *testing.T) {
 func TestAdminChatUsesOwnerToolSurfaceWithoutSessionTools(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
 	provider := &agentSequenceLLMProvider{responses: []string{
-		`{"action":"tool","tool":"tools_load","input":{"names":["plugin.echo"]}}`,
+		`{"action":"tool","tool":"tool_search","input":{"names":["plugin.echo"]}}`,
 		`{"action":"tool","tool":"tools_execute","input":{"name":"plugin.echo","input":{"text":"hello"}}}`,
 		`{"action":"final","content":"done"}`,
 	}}

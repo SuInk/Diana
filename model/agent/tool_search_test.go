@@ -43,17 +43,11 @@ func TestToolSearchQueryFindsByKeyword(t *testing.T) {
 	}
 }
 
-func TestLegacyToolsLoadNameStillDispatches(t *testing.T) {
+func TestLegacyToolsLoadNameIsGone(t *testing.T) {
 	registry := NewToolRegistry(&describedTool{"tts", "语音"})
 	loader := newDeferredToolLoader(registry, []string{finalizeToolName}, nil, nil)
-	action, err := loader.dispatch(llmAction{Action: "tool", Tool: LegacyToolsLoadName, Input: map[string]any{"names": []any{"tts"}}})
-	if err != nil || action.Tool != ToolsLoadToolName {
-		t.Fatalf("legacy name dispatched to %q err=%v", action.Tool, err)
-	}
-	for _, definition := range loader.filter(registry.Definitions()) {
-		if definition.Name == LegacyToolsLoadName {
-			t.Fatal("legacy name must not be advertised")
-		}
+	if action, err := loader.dispatch(llmAction{Action: "tool", Tool: "tools_load", Input: map[string]any{"names": []any{"tts"}}}); err == nil {
+		t.Fatalf("removed tools_load name still dispatched to %q", action.Tool)
 	}
 }
 

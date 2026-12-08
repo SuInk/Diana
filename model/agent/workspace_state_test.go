@@ -92,7 +92,7 @@ func TestCommandSandboxProtectsDianaStateDir(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool, ok := registry.Get("run_command")
+	tool, ok := registry.Get("bash")
 	if !ok {
 		t.Fatal("run_command 没注册")
 	}

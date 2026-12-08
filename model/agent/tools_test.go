@@ -19,7 +19,7 @@ func TestDefaultRegistryDoesNotExposeRunCommand(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := registry.Get("run_command"); ok {
+	if _, ok := registry.Get("bash"); ok {
 		t.Fatal("run_command must require CommandEnabled")
 	}
 }

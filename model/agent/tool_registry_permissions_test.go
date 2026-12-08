@@ -12,7 +12,7 @@ import (
 func TestToolRegistryRetainRemovesUnapprovedTools(t *testing.T) {
 	registry := NewToolRegistry(
 		&registryPermissionTool{name: "web_search"},
-		&registryPermissionTool{name: "run_command"},
+		&registryPermissionTool{name: "bash"},
 		&registryPermissionTool{name: "browser_render"},
 	)
 	registry.SetSkills([]SkillMetadata{{Name: "private-skill"}})
@@ -20,7 +20,7 @@ func TestToolRegistryRetainRemovesUnapprovedTools(t *testing.T) {
 	if registry.Len() != 2 {
 		t.Fatalf("tool count = %d", registry.Len())
 	}
-	if _, ok := registry.Get("run_command"); ok {
+	if _, ok := registry.Get("bash"); ok {
 		t.Fatal("run_command should have been removed")
 	}
 	if len(registry.Skills()) != 0 {

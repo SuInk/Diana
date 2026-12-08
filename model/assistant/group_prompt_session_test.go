@@ -136,7 +136,7 @@ func TestGroupPromptSurvivesRestart(t *testing.T) {
 		t.Fatalf("stable=%v", a)
 	}
 	s := r.groupPromptSession(current)
-	s.rememberTools([]string{"read_file", "search"})
+	s.rememberTools([]string{"read", "search"})
 	s.rememberTools([]string{"search", "render"})
 	s.rememberAnchor(messageHistoryDedupeKey(first))
 	if store.loads != 1 {
@@ -153,7 +153,7 @@ func TestGroupPromptSurvivesRestart(t *testing.T) {
 		t.Fatalf("prefix changed: %v %v", a, b)
 	}
 	s = r.groupPromptSession(current)
-	if !reflect.DeepEqual(s.loadedTools(), []string{"read_file", "search", "render"}) || s.anchor() != messageHistoryDedupeKey(first) {
+	if !reflect.DeepEqual(s.loadedTools(), []string{"read", "search", "render"}) || s.anchor() != messageHistoryDedupeKey(first) {
 		t.Fatalf("restart lost state: %+v", s.data)
 	}
 	for _, change := range []func(*MessageEvent){func(e *MessageEvent) { e.GroupID = "other" }, func(e *MessageEvent) { e.ProfileID = "other" }, func(e *MessageEvent) { e.Platform = PlatformTelegram }, func(e *MessageEvent) { e.SelfID = "other" }, func(e *MessageEvent) { e.ContextNamespace = "other" }} {

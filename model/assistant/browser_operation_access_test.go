@@ -49,7 +49,7 @@ func TestBrowserOperationAccessOnlyGrantsOwnPrivateSession(t *testing.T) {
 				t.Fatalf("personal tabs visible=%v", got)
 			}
 			if !tc.owner {
-				for _, name := range []string{"read_file", "write_file", "run_command", "browser_ext_tabs", "diana_config"} {
+				for _, name := range []string{"read", "write", "bash", "browser_ext_tabs", "diana_config"} {
 					if _, got := registry.Get(name); got {
 						t.Fatalf("operation access granted %s", name)
 					}

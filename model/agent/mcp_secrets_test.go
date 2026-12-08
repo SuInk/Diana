@@ -343,7 +343,7 @@ func TestRunCommandDropsMCPReferencedEnvironment(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer registry.Close()
-	tool, ok := registry.Get("run_command")
+	tool, ok := registry.Get("bash")
 	if !ok {
 		t.Fatal("run_command 不在")
 	}

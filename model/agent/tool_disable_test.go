@@ -16,17 +16,17 @@ const testDisableReason = "当前是安全模式，这个操作被关掉了"
 // 整体关掉的工具：取不到、不能被重新注册，点名调用时回的是配置给的原因，
 // 而不是「查无此工具」或「需要主人来做」——主人本人也会撞上这道闸。
 func TestDisabledToolReportsConfiguredReason(t *testing.T) {
-	registry := NewToolRegistry(&countingTool{name: "alpha"}, &countingTool{name: "run_command"}, &countingTool{name: "send"})
-	registry.DisableTools(testDisableReason, "run_command", "write_file")
-	registry.Register(&countingTool{name: "run_command"})
-	if _, ok := registry.Get("run_command"); ok {
+	registry := NewToolRegistry(&countingTool{name: "alpha"}, &countingTool{name: "bash"}, &countingTool{name: "send"})
+	registry.DisableTools(testDisableReason, "bash", "write")
+	registry.Register(&countingTool{name: "bash"})
+	if _, ok := registry.Get("bash"); ok {
 		t.Fatal("关掉的工具被重新注册回来了")
 	}
-	if !registry.PolicyDenied("write_file") {
+	if !registry.PolicyDenied("write") {
 		t.Fatal("从没注册过、但被关掉的工具应当算权限问题")
 	}
 	loader := newDeferredToolLoader(registry, []string{"send"}, nil, nil)
-	_, err := loader.Run(t.Context(), map[string]any{"names": []any{"run_command"}})
+	_, err := loader.Run(t.Context(), map[string]any{"names": []any{"bash"}})
 	if err == nil || !strings.Contains(err.Error(), testDisableReason) || strings.Contains(err.Error(), "只对主人开放") {
 		t.Fatalf("tools_load 报错 = %v", err)
 	}

@@ -331,12 +331,12 @@ func TestFileWriteToolsAreGatedByConfig(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		for _, name := range []string{"write_file", "edit_file"} {
+		for _, name := range []string{"write", "edit"} {
 			if _, ok := registry.Get(name); ok != enabled {
 				t.Fatalf("FileWriteEnabled=%v: %s registered = %v", enabled, name, ok)
 			}
 		}
-		for _, name := range []string{"read_file", "list_files", "grep", "find_files"} {
+		for _, name := range []string{"read", "list_files", "grep", "find_files"} {
 			if _, ok := registry.Get(name); !ok {
 				t.Fatalf("FileWriteEnabled=%v: read-only tool %s went missing", enabled, name)
 			}

@@ -48,7 +48,7 @@ func TestBrowserScreenshotAccessInRequestRegistries(t *testing.T) {
 			if _, got := registry.Get("browser_screenshot"); got != tc.want {
 				t.Fatalf("screenshot visible=%v want=%v", got, tc.want)
 			}
-			for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "read_file", "write_file", "run_command"} {
+			for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "read", "write", "bash"} {
 				if _, got := registry.Get(name); got && !tc.owner {
 					t.Fatalf("screenshot access also granted %s", name)
 				}

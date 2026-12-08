@@ -128,7 +128,7 @@ func TestToolCallInputHiddenFromSpeakersWhoCannotUseTheTool(t *testing.T) {
 	owner := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "owner", MessageID: "m1"}
 	member := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20001", MessageID: "m2"}
 	input := map[string]any{"path": "notes/secret.md", "content": "私人笔记"}
-	runtime.recordAgentToolCall(context.Background(), owner, agent.RunEvent{Phase: agent.RunPhaseToolCompleted, Tool: "write_file", ToolInput: input}, input, "")
+	runtime.recordAgentToolCall(context.Background(), owner, agent.RunEvent{Phase: agent.RunPhaseToolCompleted, Tool: "write", ToolInput: input}, input, "")
 
 	seen := listTasks(t, runtime, member, map[string]any{"kind": "tool_calls"})
 	if len(seen.ToolCalls) != 1 || !seen.ToolCalls[0].InputHidden || seen.ToolCalls[0].Input != nil {

@@ -222,7 +222,7 @@ func replyProgressDoing(tool string) string {
 		return "读网页"
 	case dianaCodingToolName:
 		return "派编码任务"
-	case "bash", "run_command":
+	case "bash":
 		return "跑命令"
 	default:
 		if strings.Contains(tool, "image") {

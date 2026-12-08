@@ -207,7 +207,7 @@ func TestParallelWrappedReadsPreserveGuards(t *testing.T) {
 	for _, kind := range []string{"valid", "invalid", "missing", "disabled", "write", "no-loader", "string-input"} {
 		t.Run(kind, func(t *testing.T) {
 			search := &schemaDispatchTool{countingTool: countingTool{name: WebSearchToolName}, schema: toolObjectSchema([]string{"query"}, map[string]any{"query": toolStringParam("query")})}
-			registry := NewToolRegistry(search, &countingTool{name: "write_file"})
+			registry := NewToolRegistry(search, &countingTool{name: "write"})
 			runner, err := NewRunner(&batchClient{}, Config{CoreTools: []string{"common"}}, registry)
 			if err != nil {
 				t.Fatal(err)
@@ -223,7 +223,7 @@ func TestParallelWrappedReadsPreserveGuards(t *testing.T) {
 			case "disabled":
 				registry.DisableOperations("blocked", DisabledOperation{Tool: name, Field: "query", Values: []string{"news"}})
 			case "write":
-				name = "write_file"
+				name = "write"
 			case "no-loader":
 				runner.loader = nil
 			case "string-input":

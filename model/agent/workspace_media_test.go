@@ -147,7 +147,7 @@ func TestReadLoadsImagesAndRejectsOtherBinary(t *testing.T) {
 		t.Fatal("read tool missing")
 	}
 	// 旧名 read_file 仍可兼容查找。
-	if alias, ok := registry.Get("read_file"); !ok || alias.Name() != "read" {
+	if alias, ok := registry.Get("read"); !ok || alias.Name() != "read" {
 		t.Fatalf("legacy alias read_file failed: ok=%v", ok)
 	}
 	// 位图直接加载为视觉附件。
@@ -181,7 +181,7 @@ func TestReadLoadsImagesAndRejectsOtherBinary(t *testing.T) {
 	}
 }
 
-func TestBuiltinToolFamiliesAndLegacyAliases(t *testing.T) {
+func TestBuiltinToolFamiliesAndNoLegacyAliases(t *testing.T) {
 	workDir := t.TempDir()
 	registry, err := NewDefaultToolRegistry(Config{WorkDir: workDir, FileWriteEnabled: true, CommandEnabled: true}.WithDefaults())
 	if err != nil {
@@ -193,16 +193,10 @@ func TestBuiltinToolFamiliesAndLegacyAliases(t *testing.T) {
 	registry.RegisterFamily(SearchToolFamily())
 	registry.RegisterFamily(FilesToolFamily())
 
-	// 兼容旧名映射。
-	for legacy, canonical := range map[string]string{
-		"run_command": "bash",
-		"read_file":   "read",
-		"write_file":  "write",
-		"edit_file":   "edit",
-	} {
-		tool, ok := registry.Get(legacy)
-		if !ok || tool.Name() != canonical {
-			t.Fatalf("Get(%q) = (%v, %v), want %q", legacy, tool, ok, canonical)
+	// 改名前的旧名已经删掉，不再映射到新名。
+	for _, legacy := range []string{"run_command", "box_reset", "read_file", "write_file", "edit_file"} {
+		if tool, ok := registry.Get(legacy); ok {
+			t.Fatalf("legacy name %q still resolves to %q", legacy, tool.Name())
 		}
 	}
 
