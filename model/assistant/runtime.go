@@ -4181,8 +4181,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	defer r.endHistoryImageDescriptionForeground()
 	cfg := r.effectiveConfigForEvent(event)
 	// 图片交付方式挂在 ctx 上，这一轮拼出来的每条消息、每一步模型调用都认它。
-	imageMode := normalizeImageInputMode(cfg.ImageInputMode)
-	imageTextOnly := r.imageDescriptionsInPrompt(cfg)
+	imageTextOnly := r.imageDescriptionsInPrompt()
 	if imageTextOnly {
 		ctx = withImageTextMode(ctx, r, event)
 	}
@@ -4204,7 +4203,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	)
 	// 对话模型直收原图时，先读缓存，未命中则转后台识图与插件/预取/工具构建并行，
 	// 拼消息前只做有限时间等待（超时直接带原图先回，后台继续把描述落入缓存）。
-	if imageMode != ImageInputModeOff && hasImageSegment(event.Segments) && currentImageGrounding == "" {
+	if hasImageSegment(event.Segments) && currentImageGrounding == "" {
 		if cached := r.messageImageDescriptionText(ctx, event); cached != "" {
 			currentImageGrounding = cached
 			event.replyAuditImageContext = cached
@@ -5288,7 +5287,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		ownsRegistry = true
 	}
 	// 图片描述会进提示词、又有缓存可改时才挂上，见 image_fix_tool.go。
-	if r.imageDescriptionsInPrompt(cfg) && r.recallImageDescriptionStore() != nil {
+	if r.imageDescriptionsInPrompt() && r.recallImageDescriptionStore() != nil {
 		registry.Register(newDianaImageFixTool(r, event))
 	}
 	// 常驻名单要等注册表建好才算得出来：名单记的是插件、MCP 服务和工具的 ID，

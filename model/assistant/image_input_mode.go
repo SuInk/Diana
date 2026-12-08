@@ -22,8 +22,11 @@ import (
 //   - auto（默认）：消息里的图只给视觉理解写的描述；要看细节时对话模型调
 //     history_media 带上问题，视觉理解看图作答、只回文字（Hermes 的 vision_analyze）。
 //   - text：只给描述，history_media 也只返回描述，不再追问。
-//   - off：不经过视觉理解。原图直接交给对话模型，不写描述，后台描述队列也停掉；
-//     对话模型本身要能看图。
+//
+// 以前还有一档 off：不经过视觉理解，原图直接交给对话模型，后台描述也停掉。12-09 删掉：
+// 它只顾得上当前这条消息的图，聊天记录里的图既没描述也没原图——Diana 一分钟前转的
+// 九图小红书笔记，群友拿配图来问时模型一张都没看过。按原图补进历史又是每轮重发、
+// 切片、限额一堆边角。存着 off 的旧配置按 auto 读（normalizeImageInputMode 的默认分支）。
 //
 // 描述本来就会写（后台描述队列、当前图的描述锚点），默认只给描述、不再附原图，
 // 省掉和描述重复的那份 token；agent 每走一步原图还要重发一遍。
@@ -32,15 +35,12 @@ type ImageInputMode string
 const (
 	ImageInputModeAuto ImageInputMode = "auto"
 	ImageInputModeText ImageInputMode = "text"
-	ImageInputModeOff  ImageInputMode = "off"
 )
 
 func normalizeImageInputMode(mode ImageInputMode) ImageInputMode {
 	switch ImageInputMode(strings.ToLower(strings.TrimSpace(string(mode)))) {
 	case ImageInputModeText:
 		return ImageInputModeText
-	case ImageInputModeOff:
-		return ImageInputModeOff
 	default:
 		return ImageInputModeAuto
 	}
@@ -48,19 +48,15 @@ func normalizeImageInputMode(mode ImageInputMode) ImageInputMode {
 
 // imageDescriptionsInPrompt 表示这一轮消息里的图换成描述。没有模型配置库（单一
 // 提供商的嵌入用法）时写描述和回答是同一个模型，描述不会更便宜，照原样给图。
-func (r *Runtime) imageDescriptionsInPrompt(cfg BotConfig) bool {
-	if normalizeImageInputMode(cfg.ImageInputMode) == ImageInputModeOff {
-		return false
-	}
+func (r *Runtime) imageDescriptionsInPrompt() bool {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	return r.llmStore != nil
 }
 
-// backgroundImageDescriptionEnabled 是后台描述队列的开关：关了自动描述，或者视觉
-// 理解整个关掉（图片交付方式为关闭），都不再写描述。
+// backgroundImageDescriptionEnabled 是后台描述队列的开关：关了自动描述就不再写描述。
 func (cfg BotConfig) backgroundImageDescriptionEnabled() bool {
-	return boolValue(cfg.AutoImageDescription, true) && normalizeImageInputMode(cfg.ImageInputMode) != ImageInputModeOff
+	return boolValue(cfg.AutoImageDescription, true)
 }
 
 type imageTextModeKey struct{}
