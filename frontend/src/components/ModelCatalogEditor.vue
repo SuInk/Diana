@@ -90,7 +90,7 @@
         </label>
         <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`测试模型 ${model.id}`" title="测试模型" @click="emit('test', model.id)"><Plug :size="12" :stroke-width="2" aria-hidden="true" /></button>
         <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`编辑模型 ${model.id}`" title="编辑模型" @click="start(model)"><Pencil :size="12" :stroke-width="2" aria-hidden="true" /></button>
-        <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model.id)"><X :size="14" :stroke-width="2.25" aria-hidden="true" /></button>
+        <button class="model-chip-remove" type="button" :disabled="disabled || Boolean(draft)" :aria-label="`移除模型 ${model.id}`" title="删除模型" @click="remove(model)"><X :size="14" :stroke-width="2.25" aria-hidden="true" /></button>
       </span>
     </div>
   </div>
@@ -102,6 +102,7 @@ import { Check, Pencil, Plug, Plus, X } from "@lucide/vue";
 import type { LLMModelInfo } from "../api";
 import { applyModelMetadataDraft, createModelMetadataDraft, hasModelOverrides, modelCapabilitySummary, type ModelMetadataDraft } from "../lib/model-metadata";
 import { reasoningLevels, reasoningModeOptions, previewReasoningFields } from "../lib/model-reasoning";
+import { askConfirm } from "../lib/confirm";
 import Modal from "./Modal.vue";
 import AppSwitch from "./AppSwitch.vue";
 import AppSelect from "./AppSelect.vue";
@@ -214,7 +215,11 @@ function toggleChip(event: MouseEvent, model: LLMModelInfo) {
   if (!(event.target instanceof Element) || event.target.closest("label, input, button")) return;
   setEnabled(model, Boolean(model.disabled));
 }
-function remove(id: string) { emit("update:modelValue", props.modelValue.filter(model => model.id !== id)); }
+async function remove(model: LLMModelInfo) {
+  const name = model.name || model.id;
+  const ok = await askConfirm({ title: "移除模型", message: `从列表里移除「${name}」？保存提供商配置后生效。`, confirmLabel: "移除", danger: true });
+  if (ok) emit("update:modelValue", props.modelValue.filter(item => item.id !== model.id));
+}
 </script>
 
 <style scoped>
