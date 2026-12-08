@@ -1446,7 +1446,7 @@ func (r *Runtime) renderRepositoryWatchDelivery(item Reminder, change repository
 		change = maskRepositoryWatchChange(change)
 	}
 	change.Repository = label
-	message := r.renderRepositoryWatchMessage(change, settings)
+	message := r.renderRepositoryWatchMessage(change, settings, masked)
 	reference := renderRepositoryWatchReferenceWithPatch(change, settings.Bool(repositoryWatchSettingPatch, false))
 	if masked {
 		reference = strings.TrimSpace(repositoryWatchMaskReferenceNote(label) + "\n\n" + reference)
@@ -1454,11 +1454,16 @@ func (r *Runtime) renderRepositoryWatchDelivery(item Reminder, change repository
 	return message, reference
 }
 
-func (r *Runtime) renderRepositoryWatchMessage(change repositoryWatchChange, settings SettingValues) string {
+func (r *Runtime) renderRepositoryWatchMessage(change repositoryWatchChange, settings SettingValues, masked bool) string {
 	// 一个轮询区间里可能攒了好几条动态。游标照常推进到最新状态，通知则按「摘要动态
 	// 上限」列出最近若干条，超出部分只标一句还剩多少。
 	change = limitRepositoryWatchChange(change, settings.Int(repositoryWatchSettingLimit, repositoryWatchDefaultLimit))
 	templates := repositoryWatchTemplatesFromSettings(settings)
+	// 打码推送不写仓库路径、账号名和链接，而更新说明里满是 @作者和 PR 链接，逐条
+	// 清理靠不住，干脆不附正文；跟评参考资料仍带着它，那份只进提示词。
+	if masked {
+		templates.ReleaseNotes = false
+	}
 	return composeRepositoryWatchMessageWithTemplate(templates.Header, change.Repository, renderRepositoryWatchChangesWithTemplates(change, templates))
 }
 
@@ -1559,7 +1564,7 @@ func renderRepositoryWatchReferenceWithPatch(change repositoryWatchChange, inclu
 	}
 	for _, release := range change.Releases {
 		if body := strings.TrimSpace(release.Body); body != "" {
-			sections = append(sections, fmt.Sprintf("Release %s 更新说明：\n%s", firstNonEmpty(strings.TrimSpace(release.Tag), strings.TrimSpace(release.Name)), body))
+			sections = append(sections, fmt.Sprintf("Release %s 更新说明：\n%s", firstNonEmpty(strings.TrimSpace(release.Tag), strings.TrimSpace(release.Name)), truncateRunes(body, repositoryWatchReferenceBodyMaxRunes)))
 		}
 	}
 	if diff := renderRepositoryWatchDiffDigestWithPatch(change, includePatch); diff != "" {
@@ -1681,14 +1686,22 @@ func renderRepositoryWatchChangesWithTemplates(change repositoryWatchChange, tem
 			if release.Prerelease {
 				prerelease = "（预发布）"
 			}
-			entries.add(renderRepositoryWatchTemplate(templates.Release, map[string]string{
+			entry := renderRepositoryWatchTemplate(templates.Release, map[string]string{
 				"label":      label,
 				"tag":        strings.TrimSpace(release.Tag),
 				"name":       strings.TrimSpace(release.Name),
 				"prerelease": prerelease,
 				"time":       formatRepositoryWatchTime(release.PublishedAt),
 				"url":        strings.TrimSpace(release.URL),
-			}))
+			})
+			// 更新说明接在链接后面，不走逐行模板替换：那一步会剪掉行首行尾的「-」「·」
+			// 之类分隔符，列表项正好以它们开头。
+			if templates.ReleaseNotes {
+				if notes := renderRepositoryWatchReleaseNotes(release.Body, templates.ReleaseNotesLimit); notes != "" {
+					entry = strings.TrimSpace(entry) + "\n" + notes
+				}
+			}
+			entries.add(entry)
 		}
 	}
 	if change.Stars != nil {

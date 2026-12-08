@@ -3,7 +3,10 @@
 
 package assistant
 
-import "strings"
+import (
+	"regexp"
+	"strings"
+)
 
 // 仓库订阅只开放一个模板：整条通知怎么组装。五类动态的条目排版已经统一成同一个
 // 形状，再给每类各开一个模板，只会让设置页排出五个大文本框、还容易被改回互不一致
@@ -74,6 +77,10 @@ type repositoryWatchTemplates struct {
 	Pull    string
 	Issue   string
 	Release string
+	// ReleaseNotes 为 true 时 Release 条目在链接下面附上更新说明；ReleaseNotesLimit
+	// 大于 0 时按字数截断，0 表示完整显示。
+	ReleaseNotes      bool
+	ReleaseNotesLimit int
 }
 
 func repositoryWatchTemplatesFromSettings(settings SettingValues) repositoryWatchTemplates {
@@ -82,14 +89,45 @@ func repositoryWatchTemplatesFromSettings(settings SettingValues) repositoryWatc
 		header = repositoryWatchDefaultHeaderTemplate
 	}
 	return repositoryWatchTemplates{
-		Header:  header,
-		Commit:  repositoryWatchDefaultCommitTemplate,
-		Pull:    repositoryWatchDefaultPullTemplate,
-		Issue:   repositoryWatchDefaultIssueTemplate,
-		Release: repositoryWatchDefaultReleaseTemplate,
+		Header:            header,
+		Commit:            repositoryWatchDefaultCommitTemplate,
+		Pull:              repositoryWatchDefaultPullTemplate,
+		Issue:             repositoryWatchDefaultIssueTemplate,
+		Release:           repositoryWatchDefaultReleaseTemplate,
+		ReleaseNotes:      settings.Bool(repositoryWatchSettingReleaseNotes, true),
+		ReleaseNotesLimit: max(0, settings.Int(repositoryWatchSettingReleaseNotesLimit, 0)),
 	}
 }
 
 func defaultRepositoryWatchTemplates() repositoryWatchTemplates {
 	return repositoryWatchTemplatesFromSettings(nil)
+}
+
+var repositoryWatchHTMLCommentPattern = regexp.MustCompile(`(?s)<!--.*?-->`)
+
+// renderRepositoryWatchReleaseNotes 把 Release 正文整理成聊天里读得顺的纯文本。
+//
+// GitHub 的更新说明是 Markdown，而推送是纯文本事实清单：标题井号、加粗星号到了
+// QQ、微信只会原样露出来。这里沿用聊天回复的降级规则（markdownToPlain）：标题去
+// 井号、列表编号、链接写成「文字 (地址)」，段落和列表的换行都保留。空行一律去掉——
+// 推送正文里空行不是排版（见 renderRepositoryWatchChangesWithTemplates），过长时由
+// 通知发送的分条（splitReply）按平台长度拆成几条。
+//
+// limit 大于 0 时在不超过 limit 字的最后一个整行处截断，并注明完整内容去哪里看。
+func renderRepositoryWatchReleaseNotes(body string, limit int) string {
+	body = strings.ReplaceAll(strings.ReplaceAll(body, "\r\n", "\n"), "\r", "\n")
+	body = repositoryWatchHTMLCommentPattern.ReplaceAllString(body, "")
+	body = collapseBlankLines(markdownToPlain(strings.TrimSpace(body)))
+	if body == "" {
+		return ""
+	}
+	runes := []rune(body)
+	if limit <= 0 || len(runes) <= limit {
+		return body
+	}
+	cut := string(runes[:limit])
+	if index := strings.LastIndex(cut, "\n"); index > 0 {
+		cut = cut[:index]
+	}
+	return strings.TrimSpace(cut) + "\n……（更新说明较长，完整内容见 Release 页面）"
 }

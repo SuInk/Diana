@@ -31,6 +31,15 @@ const (
 	repositoryWatchSettingLimit   = "summary_commit_limit"
 	repositoryWatchSettingPatch   = "follow_up_include_patch"
 
+	repositoryWatchSettingReleaseNotes      = "release_notes"
+	repositoryWatchSettingReleaseNotesLimit = "release_notes_limit"
+	// repositoryWatchReleaseBodyMaxRunes 是 Release 正文的读取上限，取 GitHub 自己的
+	// 正文长度上限（125000 字符）：推送默认附完整更新说明，读的时候不能先截一刀。
+	repositoryWatchReleaseBodyMaxRunes = 125000
+	// repositoryWatchReferenceBodyMaxRunes 是跟评参考资料里每段正文的上限，跟评只需要
+	// 知道大意，几万字的更新说明整段塞进提示词只会挤掉别的上下文。
+	repositoryWatchReferenceBodyMaxRunes = 4000
+
 	// repositoryWatchDefaultTimeoutSeconds 是单次 GitHub 请求的默认上限。
 	// 原来是 20 秒：正常一页 PR（约 130KB）连头带体两秒出头就回来了，20 秒看着
 	// 很宽。但超时打不中「慢」，打中的是「传到一半停住」——出网绕代理时这种停滞
@@ -345,7 +354,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:            repositoryWatchPluginID,
 		Name:          "仓库订阅",
-		Version:       "0.2.13",
+		Version:       "0.2.14",
 		Description:   "在 WebUI 监控公开或私有 GitHub 仓库的 Commit、PR、Issue、Release 与 Star；检测到动态后生成事实摘要并通知指定群聊或私聊对象。私有仓库的推送默认打码：不写仓库路径、账号名和链接，可为每个订阅设置显示名。",
 		Official:      true,
 		BuiltIn:       true,
@@ -437,6 +446,24 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 				Max:         settingRange(30),
 				Step:        1,
 				Unit:        "条",
+			},
+			{
+				Key:         repositoryWatchSettingReleaseNotes,
+				Label:       "Release 推送附带更新说明",
+				Description: "发布新版本时，在推送的链接下面附上 Release 正文。Markdown 会整理成纯文本（保留段落、列表和链接），太长时按平台消息长度自动分成几条发送。私有仓库打码推送时不附正文。关闭后只推版本号、发布时间和链接。",
+				Type:        PluginSettingTypeBool,
+				Default:     true,
+			},
+			{
+				Key:         repositoryWatchSettingReleaseNotesLimit,
+				Label:       "更新说明字数上限",
+				Description: "Release 更新说明最多显示多少字，超出部分在整行处截断并提示去 Release 页面看完整内容。0 表示完整显示。",
+				Type:        PluginSettingTypeNumber,
+				Default:     0,
+				Min:         settingRange(0),
+				Max:         settingRange(repositoryWatchReleaseBodyMaxRunes),
+				Step:        100,
+				Unit:        "字",
 			},
 			{
 				Key:         repositoryWatchSettingTemplateHeader,
