@@ -74,38 +74,6 @@ func TestRuntimeModelToolIsSemanticToolWithoutPromptMatching(t *testing.T) {
 	}
 }
 
-// 模型对「我是谁」有很强的先验，被问到就顺口答「我是 ChatGPT」。工具存在还不够，
-// 提示词得明说必须去查——而且要和「改配置」那个工具区分开。
-func TestSystemPromptInjectsRuntimeModelRule(t *testing.T) {
-	runtime := NewRuntime(BotConfig{ModelDisclosure: ModelDisclosureEveryone}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	registry := agent.NewToolRegistry(newDianaRuntimeModelTool(nil))
-	prompt := runtime.systemPromptWithRelationshipAndAgentTools(
-		MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"},
-		nil, false, RelationshipPolicy{}, true, registry,
-	)
-	if !strings.Contains(prompt, promptToolRuntimeModel) {
-		t.Fatalf("prompt missing the runtime model rule: %s", prompt)
-	}
-	// 这条规则对普通成员也注入，所以不能提 owner 专属的配置工具：那等于告诉模型
-	// 有个它调不动的工具，反而会去试。
-	if strings.Contains(promptToolRuntimeModel, "llm_config") {
-		t.Fatal("runtime model rule must not name the owner-only config tool")
-	}
-	for _, want := range []string{"模型 ID", "不得凭训练记忆", "只读不改", "model_id", "config_name"} {
-		if !strings.Contains(promptToolRuntimeModel, want) {
-			t.Fatalf("runtime model rule is missing %q", want)
-		}
-	}
-	// 没注册这个工具的场景里一个字都不该出现。
-	bare := runtime.systemPromptWithRelationshipAndAgentTools(
-		MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"},
-		nil, false, RelationshipPolicy{}, true, agent.NewToolRegistry(),
-	)
-	if strings.Contains(bare, dianaRuntimeModelToolName) {
-		t.Fatalf("prompt mentions an unregistered tool: %s", bare)
-	}
-}
-
 // 换到识图用途时报的是那一档实际用的模型，不是对话模型。
 func TestRuntimeModelToolFollowsTheGroupInUse(t *testing.T) {
 	build := func(model string) LLMProvider {
@@ -205,43 +173,37 @@ func TestRuntimeModelToolReadsRegistryFailoverSelection(t *testing.T) {
 	}
 }
 
-// 默认向所有人公开模型；仅主人模式的规则随发言者变化，放进 tail。
-// 早期的 none 档已并入 owner：主人始终能看。
+// 仅主人模式下，对非主人在尾部明说不透露模型；主人和公开模式下不出现。
+// 早期的 none 档已并入 owner：主人始终能看。「被问模型就去查」不再单独成段，
+// 写在 runtime_model 的描述和 info 族说明里。
 func TestModelDisclosureGatesPromptBySpeaker(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"}
 	registry := agent.NewToolRegistry(newDianaRuntimeModelTool(nil))
 	cases := []struct {
-		mode       ModelDisclosure
-		owner      bool
-		agent      bool
-		wantRule   bool
-		wantHide   bool
-		wantInTail bool
+		mode     ModelDisclosure
+		owner    bool
+		agent    bool
+		wantHide bool
 	}{
-		{ModelDisclosureOwner, false, true, false, true, true},
-		// runtime_model 不在群友的公共工具集里，它的规则跟着工具进尾部，主人和群友都一样。
-		{"", false, true, true, false, true},
-		{ModelDisclosureOwner, true, true, true, false, true},
-		{"", true, true, true, false, true},
-		{ModelDisclosureOwner, false, false, false, true, true},
-		{"", false, false, false, false, false},
-		{"", true, false, false, false, false},
-		{"none", true, true, true, false, true},
-		{ModelDisclosureEveryone, false, true, true, false, true},
+		{ModelDisclosureOwner, false, true, true},
+		{ModelDisclosureOwner, false, false, true},
+		{"none", false, true, true},
+		{ModelDisclosureOwner, true, true, false},
+		{"none", true, true, false},
+		{"", false, true, false},
+		{ModelDisclosureEveryone, false, true, false},
 	}
 	for _, tc := range cases {
 		runtime := NewRuntime(BotConfig{ModelDisclosure: tc.mode}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 		head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{Owner: tc.owner}, tc.agent, registry)
-		prompt := head + tail
-		if got := strings.Contains(prompt, promptToolRuntimeModel); got != tc.wantRule {
-			t.Fatalf("mode=%q owner=%v agent=%v: runtime model rule present=%v", tc.mode, tc.owner, tc.agent, got)
+		if strings.Contains(head, promptModelUndisclosed) {
+			t.Fatalf("mode=%q owner=%v: undisclosed rule must stay out of the shared head", tc.mode, tc.owner)
 		}
-		if got := strings.Contains(prompt, promptModelUndisclosed); got != tc.wantHide {
-			t.Fatalf("mode=%q owner=%v agent=%v: undisclosed rule present=%v", tc.mode, tc.owner, tc.agent, got)
+		if got := strings.Contains(tail, promptModelUndisclosed); got != tc.wantHide {
+			t.Fatalf("mode=%q owner=%v agent=%v: undisclosed rule in tail=%v", tc.mode, tc.owner, tc.agent, got)
 		}
-		inTail := strings.Contains(tail, promptToolRuntimeModel) || strings.Contains(tail, promptModelUndisclosed)
-		if inTail != tc.wantInTail {
-			t.Fatalf("mode=%q owner=%v agent=%v: rule in tail=%v", tc.mode, tc.owner, tc.agent, inTail)
+		if strings.Contains(head+tail, "必须调 runtime_model") {
+			t.Fatalf("mode=%q owner=%v: removed runtime_model rule came back", tc.mode, tc.owner)
 		}
 	}
 }

@@ -28,5 +28,11 @@ func normalizeModelDisclosure(mode ModelDisclosure) ModelDisclosure {
 
 // modelDisclosedTo 判断本轮发言者能不能拿到模型信息。
 func modelDisclosedTo(cfg BotConfig, owner bool) bool {
-	return owner || normalizeModelDisclosure(cfg.ModelDisclosure) == ModelDisclosureEveryone
+	return owner || modelPublicToMembers(cfg)
+}
+
+// modelPublicToMembers 报告模型身份是不是对所有人公开：是的话 runtime_model 对谁都一样，
+// 进公共目录（info 族、SharedTools）；不是的话只有主人拿得到，留在 admin 族。
+func modelPublicToMembers(cfg BotConfig) bool {
+	return normalizeModelDisclosure(cfg.ModelDisclosure) == ModelDisclosureEveryone
 }

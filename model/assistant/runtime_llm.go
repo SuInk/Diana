@@ -956,16 +956,11 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	if agentEnabled && hasSubscriptionKind(subscriptionKindGitHub) {
 		speakerRules.WriteString("\n" + cfg.prompt(promptTaskRepositoryWatchSpec))
 	}
-	// 模型身份的规则在 everyone 下对谁都一样，进 head；owner 下随发言者是不是
-	// 主人分叉，进 tail，免得主人和普通成员的前缀提前分叉。
-	switch everyone := normalizeModelDisclosure(cfg.ModelDisclosure) == ModelDisclosureEveryone; {
-	case !everyone && !tools.Owner:
+	// 模型身份不对这个人公开时要明说不透露，随发言者是不是主人分叉，进 tail。「被问模型
+	// 就去查」写在 runtime_model 的描述和 info 族说明里，不再单独成段：这里拼提示词时
+	// runtime_model 还没注册（generateReply 里才挂），那条规则在回复路径上从没注入过。
+	if !modelDisclosedTo(cfg, tools.Owner) {
 		speakerRules.WriteString("\n" + cfg.prompt(promptModelUndisclosedSpec))
-	case !agentEnabled || !hasTool(dianaRuntimeModelToolName):
-	case everyone:
-		appendPromptSection(placeInto(&toolRulesBuf, dianaRuntimeModelToolName), cfg.prompt(promptToolRuntimeModelSpec))
-	default:
-		speakerRules.WriteString("\n" + cfg.prompt(promptToolRuntimeModelSpec))
 	}
 	// 项目地址不对这个人公开时要明说不给链接，随发言者是不是主人分叉，进 tail；
 	// 只答问到的那一项写在 version 的描述里。
