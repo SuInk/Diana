@@ -116,6 +116,10 @@ type rssWatchRuntime interface {
 	DeleteRSSWatch(string, string) (bool, error)
 }
 
+type rssWatchSourceResolver interface {
+	ResolveRSSWatchSource(context.Context, string, string) (assistant.RSSWatchResolvedSource, error)
+}
+
 type BotHandler struct {
 	adminChatMu               sync.Mutex
 	adminChatRuns             map[string]context.CancelFunc
@@ -412,6 +416,7 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.POST(base+"/tasks/repository-watches/:id/run", h.runRepositoryWatch)
 	router.DELETE(base+"/tasks/repository-watches/:id", h.deleteRepositoryWatch)
 	router.POST(base+"/tasks/rss-watches", h.createRSSWatch)
+	router.POST(base+"/tasks/rss-watches/resolve", h.resolveRSSWatchSource)
 	router.PUT(base+"/tasks/rss-watches/:id", h.updateRSSWatch)
 	router.POST(base+"/tasks/rss-watches/:id/cancel", h.cancelRSSWatch)
 	router.DELETE(base+"/tasks/rss-watches/:id", h.deleteRSSWatch)

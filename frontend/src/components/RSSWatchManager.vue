@@ -6,7 +6,7 @@
     <div class="repository-watch-manager-head">
       <div>
         <h3>订阅与判断</h3>
-        <p>选择全部推送、正则匹配或 LLM 判断。</p>
+        <p>点选内置新闻源或粘贴链接，再选发到哪里就能订上。</p>
       </div>
       <button class="btn small primary" type="button" @click="startCreate"><Plus :size="14" aria-hidden="true" />添加订阅</button>
     </div>
@@ -14,45 +14,43 @@
     <form v-if="editing" class="repository-watch-editor" @submit.prevent="saveEditor">
       <div class="form-grid repository-watch-form">
         <div class="field wide">
-          <label>订阅来源</label>
-          <div class="segmented repository-watch-destination" role="radiogroup" aria-label="订阅来源">
-            <button type="button" role="radio" :aria-checked="form.source === 'twitter'" :class="{ active: form.source === 'twitter' }" @click="form.source = 'twitter'">Twitter / X 用户</button>
-            <button type="button" role="radio" :aria-checked="form.source === 'rss'" :class="{ active: form.source === 'rss' }" @click="form.source = 'rss'">RSS / Atom</button>
-            <button type="button" role="radio" :aria-checked="form.source === 'bilibili'" :class="{ active: form.source === 'bilibili' }" @click="form.source = 'bilibili'">B 站</button>
+          <label>内置新闻源</label>
+          <div class="segmented" role="tablist" aria-label="新闻主题">
+            <button v-for="topic in rssPresetTopics" :key="topic.id" type="button" role="tab" :aria-selected="presetTopic === topic.id" :class="{ active: presetTopic === topic.id }" @click="presetTopic = topic.id">{{ topic.label }}</button>
           </div>
+          <div class="rss-preset-list">
+            <button v-for="preset in currentPresetSources" :key="preset.url" type="button" class="rss-preset-chip" :class="{ active: hasSource(preset.url) }" :aria-pressed="hasSource(preset.url)" :title="preset.url" @click="togglePreset(preset)"><Check v-if="hasSource(preset.url)" :size="13" aria-hidden="true" />{{ preset.name }}<span v-if="preset.english" class="rss-preset-lang">英文</span></button>
+          </div>
+          <span class="hint">点选就加进这条订阅，可以跨主题多选；选好后只要在下面选发到哪里。</span>
         </div>
-        <div v-if="form.source === 'twitter'" class="field wide">
-          <label for="rss-watch-handle-0">Twitter 用户</label>
-          <div class="target-list">
-            <div v-for="(_, index) in form.twitter_handles" :key="`handle-${index}`" class="rss-source-row">
-              <input :id="`rss-watch-handle-${index}`" v-model.trim="form.twitter_handles[index]" class="input" type="text" placeholder="@tibo、tibo 或用户主页链接" :aria-label="`Twitter 用户 ${index + 1}`" />
-              <button v-if="form.twitter_handles.length > 1" class="btn small ghost danger icon-only" type="button" title="移除这个账号" aria-label="移除这个账号" @click="removeSource('twitter', index)"><Trash2 :size="14" aria-hidden="true" /></button>
-            </div>
-            <button v-if="form.twitter_handles.length < maximumSources" class="btn small ghost" type="button" @click="addSource('twitter')"><Plus :size="14" aria-hidden="true" />添加账号</button>
+        <div class="field wide">
+          <label for="rss-watch-paste">粘贴链接添加</label>
+          <div class="rss-source-row">
+            <input id="rss-watch-paste" v-model.trim="pasteInput" class="input" type="text" placeholder="网站或 RSS 链接、X 主页或 @用户名、B 站空间 / 直播间 / 番剧链接" :disabled="resolving" @keydown.enter.prevent="addPasted" />
+            <button class="btn small" type="button" :disabled="resolving || !pasteInput" @click="addPasted"><LoaderCircle v-if="resolving" :size="14" class="spin" aria-hidden="true" /><Plus v-else :size="14" aria-hidden="true" />{{ resolving ? "识别中" : "识别并添加" }}</button>
           </div>
-          <span class="hint">直接填就行，默认读取 X 的公开时间线，不需要额外部署。可以一次填多个账号，它们共用下面这一套规则，命中的内容会合成一条通知发出，最多 {{ maximumSources }} 个。</span>
+          <span class="hint">贴网站首页也行，会自动找它的 RSS 地址。B 站空间动态容易被风控，建议在链接解析插件里配置 B 站 SESSDATA。</span>
         </div>
-        <div v-else-if="form.source === 'bilibili'" class="field wide">
-          <label for="rss-watch-bili-0">B 站来源</label>
-          <div class="target-list">
-            <div v-for="(_, index) in form.bilibili" :key="`bili-${index}`" class="rss-source-row">
-              <input :id="`rss-watch-bili-${index}`" v-model.trim="form.bilibili[index]" class="input" type="text" placeholder="dynamic:UID、live:UID 或 bangumi:ss12345" :aria-label="`B 站来源 ${index + 1}`" />
-              <button v-if="form.bilibili.length > 1" class="btn small ghost danger icon-only" type="button" title="移除这个来源" aria-label="移除这个来源" @click="removeSource('bilibili', index)"><Trash2 :size="14" aria-hidden="true" /></button>
+        <div class="field wide">
+          <label>已选来源（{{ form.sources.length }}/{{ maximumSources }}）</label>
+          <div v-if="form.sources.length" class="target-list">
+            <div v-for="(source, index) in form.sources" :key="source.kind + source.value" class="rss-source-row">
+              <div class="rss-source-picked">
+                <div class="cluster"><span class="badge">{{ sourceKindLabel(source.kind) }}</span><strong>{{ source.label }}</strong></div>
+                <span v-if="source.recent?.length" class="hint">最近：{{ source.recent.join(" / ") }}</span>
+                <span v-else-if="source.kind !== 'twitter' && source.label !== source.value" class="hint rss-source-value">{{ source.value }}</span>
+              </div>
+              <button class="btn small ghost danger icon-only" type="button" title="移除这个来源" aria-label="移除这个来源" @click="form.sources.splice(index, 1)"><Trash2 :size="14" aria-hidden="true" /></button>
             </div>
-            <button v-if="form.bilibili.length < maximumSources" class="btn small ghost" type="button" @click="addSource('bilibili')"><Plus :size="14" aria-hidden="true" />添加来源</button>
           </div>
-          <span class="hint">动态填 dynamic:UID 或空间链接，包括新投稿；直播填 live:UID 或直播间链接，开播时通知一次；番剧填 bangumi:ss/ep 编号或播放页链接，新集上线时通知。动态接口容易被风控，建议在链接解析插件里配置 B 站 SESSDATA。最多 {{ maximumSources }} 个。</span>
+          <span v-else class="hint">还没有来源：从上面的内置新闻源点选，或粘贴链接添加。</span>
         </div>
-        <div v-else class="field wide">
-          <label for="rss-watch-url-0">Feed URL</label>
-          <div class="target-list">
-            <div v-for="(_, index) in form.feed_urls" :key="`feed-${index}`" class="rss-source-row">
-              <input :id="`rss-watch-url-${index}`" v-model.trim="form.feed_urls[index]" class="input" type="url" placeholder="https://example.com/feed.xml" :aria-label="`Feed URL ${index + 1}`" />
-              <button v-if="form.feed_urls.length > 1" class="btn small ghost danger icon-only" type="button" title="移除这个 Feed" aria-label="移除这个 Feed" @click="removeSource('rss', index)"><Trash2 :size="14" aria-hidden="true" /></button>
-            </div>
-            <button v-if="form.feed_urls.length < maximumSources" class="btn small ghost" type="button" @click="addSource('rss')"><Plus :size="14" aria-hidden="true" />添加 Feed</button>
+        <div class="field wide">
+          <label>推送什么</label>
+          <div class="rss-preset-list">
+            <button v-for="template in ruleTemplates" :key="template.id" type="button" class="rss-preset-chip" :class="{ active: activeTemplate === template.id }" :aria-pressed="activeTemplate === template.id" @click="applyTemplate(template)"><Check v-if="activeTemplate === template.id" :size="13" aria-hidden="true" />{{ template.label }}</button>
           </div>
-          <span class="hint">支持 RSS 2.0 与 Atom，只允许公网 http/https 地址。可以一次填多个 Feed，它们共用下面这一套规则，最多 {{ maximumSources }} 个。</span>
+          <span class="hint">点一下填好推送方式和规则，下面还能接着改。</span>
         </div>
         <div class="field">
           <label for="rss-watch-mode">推送方式</label>
@@ -75,8 +73,8 @@
         </div>
         <div class="field">
           <label for="rss-watch-interval">检查周期</label>
-          <div class="input-group"><input id="rss-watch-interval" v-model.number="form.interval_seconds" class="input" type="number" :min="minimumIntervalSeconds" :max="maximumIntervalSeconds" step="60" /><span class="repository-watch-unit">秒</span></div>
-          <span class="hint">可设置 5 分钟至 365 天；默认 15 分钟。</span>
+          <AppSelect id="rss-watch-interval" v-model="intervalValue" :options="intervalOptions" aria-label="检查周期" />
+          <span class="hint">多久看一次有没有新内容，默认 15 分钟。</span>
         </div>
         <div class="field wide"><label>通知目标</label><SubscriptionTargetsEditor v-model="form.notification_targets" :profiles="profiles" :default-profile="form.profile_id" :plugin-ids='["official.rss-watch"]' /></div>
         <div class="field wide">
@@ -144,8 +142,8 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref } from "vue";
-import { CircleX, LoaderCircle, Pencil, Plus, Sparkles, Trash2 } from "@lucide/vue";
-import { assistRSSRule, cancelRSSWatch, createRSSWatch, deleteRSSWatch, getAssistantTasks, getBotProfileConfig, getConfig, updateRSSWatch, type AssistantTask, type AssistantTaskStatus, type BotProfileConfig, type LLMConfig, type RSSDelivery, type RSSWatchSource } from "../api";
+import { Check, CircleX, LoaderCircle, Pencil, Plus, Sparkles, Trash2 } from "@lucide/vue";
+import { assistRSSRule, cancelRSSWatch, createRSSWatch, deleteRSSWatch, getAssistantTasks, getBotProfileConfig, getConfig, resolveRSSWatchSource, updateRSSWatch, type AssistantTask, type AssistantTaskStatus, type BotProfileConfig, type LLMConfig, type RSSDelivery, type RSSWatchSource } from "../api";
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
 import AppSelect, { type AppSelectOption } from "./AppSelect.vue";
@@ -153,6 +151,7 @@ import Modal from "./Modal.vue";
 import SubscriptionTargetsEditor from "./SubscriptionTargetsEditor.vue";
 import SubscriptionDestination from "./SubscriptionDestination.vue";
 import { rssSourceLabel } from "../lib/rss-display";
+import { rssIntervalOptions, rssPresetByURL, rssPresetTopics, rssRuleTemplates, type RSSPresetSource, type RSSRuleTemplate } from "../lib/rss-presets";
 
 const props = defineProps<{ prepareAccess?: () => Promise<void>; defaultProfileId?: string }>();
 const minimumIntervalSeconds = 5 * 60;
@@ -161,7 +160,9 @@ const defaultIntervalSeconds = 15 * 60;
 // 和后端 maximumRSSWatchSources 保持一致：再多就该拆成两条订阅。
 const maximumSources = 10;
 const deliveryModeOptions = [{ value: "all", label: "全部推送" }, { value: "regex", label: "正则匹配" }, { value: "llm", label: "LLM 判断" }];
-const emptyForm = () => ({ notification_targets: [] as import("../api").RepositoryWatchTarget[], source: "twitter" as SourceKind, twitter_handles: [""], feed_urls: [""], bilibili: [""], delivery_mode: "llm", topic_delivery: "push" as RSSDelivery, judge_prompt: "", judge_model_id: "", interval_seconds: defaultIntervalSeconds, profile_id: "" });
+// 一条订阅里的一个来源。value 是交给创建接口的写法：推特是用户名，B 站和 RSS 是链接。
+type PickedSource = { kind: SourceKind; value: string; label: string; english?: boolean; recent?: string[] };
+const emptyForm = () => ({ notification_targets: [] as import("../api").RepositoryWatchTarget[], sources: [] as PickedSource[], delivery_mode: "llm", topic_delivery: "push" as RSSDelivery, judge_prompt: "", judge_model_id: "", interval_seconds: defaultIntervalSeconds, profile_id: "" });
 const watches = ref<AssistantTask[]>([]);
 const profiles = ref<BotProfileConfig[]>([]);
 const llmChannels = ref<LLMConfig[]>([]);
@@ -177,6 +178,20 @@ const groupPrefix = "group:";
 const editingTask = ref<AssistantTask | null>(null);
 const editorSnapshot = ref("");
 const form = ref(emptyForm());
+const presetTopic = ref(rssPresetTopics[0].id);
+const pasteInput = ref("");
+const resolving = ref(false);
+const currentPresetSources = computed(() => rssPresetTopics.find((topic) => topic.id === presetTopic.value)?.sources ?? []);
+const ruleTemplates = computed(() => rssRuleTemplates(form.value.sources.some((source) => source.english)));
+// 规则文字和某个快捷规则一字不差时把它点亮；改过就都不亮。
+const activeTemplate = computed(() => ruleTemplates.value.find((template) => template.mode === form.value.delivery_mode && (template.mode === "all" || template.prompt === form.value.judge_prompt))?.id ?? "");
+const intervalOptions = computed<AppSelectOption[]>(() => {
+  const options = rssIntervalOptions.map((option) => ({ value: String(option.value), label: option.label }));
+  const current = form.value.interval_seconds;
+  if (!rssIntervalOptions.some((option) => option.value === current)) options.push({ value: String(current), label: `每 ${formatInterval(current)}` });
+  return options;
+});
+const intervalValue = computed({ get: () => String(form.value.interval_seconds), set: (value: string) => { form.value.interval_seconds = Number(value); } });
 
 const judgeModelOptions = computed<AppSelectOption[]>(() => {
   const options: AppSelectOption[] = [{ value: "", label: "跟随对话" }];
@@ -199,7 +214,7 @@ async function load(): Promise<void> {
     if (!form.value.profile_id) form.value.profile_id = props.defaultProfileId || profiles.value[0]?.id || "";
   } catch (error) { toastError(error instanceof Error ? error.message : "RSS 订阅加载失败"); } finally { loading.value = false; }
 }
-function startCreate(): void { const profileID = props.defaultProfileId || form.value.profile_id || profiles.value[0]?.id || ""; form.value = { ...emptyForm(), profile_id: profileID }; editingTask.value = null; editing.value = true; markEditorClean(); }
+function startCreate(): void { pasteInput.value = ""; const profileID = props.defaultProfileId || form.value.profile_id || profiles.value[0]?.id || ""; form.value = { ...emptyForm(), profile_id: profileID }; editingTask.value = null; editing.value = true; markEditorClean(); }
 
 // 和仓库编辑器同样的处理：改动只在本地表单里，关掉之前必须问一次。
 function markEditorClean(): void { editorSnapshot.value = JSON.stringify(form.value); }
@@ -233,12 +248,40 @@ function sourceHref(source: RSSWatchSource): string {
   if (handle.startsWith("直播间 ")) return `https://live.bilibili.com/${handle.slice(4)}`;
   return source.feed_url;
 }
-function sourceLabel(source: RSSWatchSource): string { return rssSourceLabel(source); }
+// 还没抓到 Feed 标题的内置源用内置名字，免得列表里只剩一串地址。
+function sourceLabel(source: RSSWatchSource): string { const preset = !source.name?.trim() && source.source !== "twitter" ? rssPresetByURL(source.feed_url) : undefined; return preset ? `RSS · ${preset.name}` : rssSourceLabel(source); }
 function watchTitle(task: AssistantTask): string { const sources = taskSources(task); return sources.length > 1 ? sources.map(sourceLabel).join("、") : sources.length === 1 ? sourceLabel(sources[0]) : task.message; }
-function sourceList(kind: SourceKind): string[] { return kind === "twitter" ? form.value.twitter_handles : kind === "bilibili" ? form.value.bilibili : form.value.feed_urls; }
-function addSource(kind: SourceKind): void { const list = sourceList(kind); if (list.length < maximumSources) list.push(""); }
-function removeSource(kind: SourceKind, index: number): void { const list = sourceList(kind); if (list.length > 1) list.splice(index, 1); }
-function filledSources(values: string[]): string[] { return values.map((value) => value.trim()).filter((value) => value !== ""); }
+function sourceKindLabel(kind: SourceKind): string { return kind === "twitter" ? "X" : kind === "bilibili" ? "B 站" : "RSS"; }
+function hasSource(value: string): boolean { return form.value.sources.some((source) => source.value === value); }
+function addPicked(source: PickedSource): boolean {
+  if (hasSource(source.value)) { toastError("这个来源已经在列表里了"); return false; }
+  if (form.value.sources.length >= maximumSources) { toastError(`一条订阅最多 ${maximumSources} 个来源，再多请另建一条`); return false; }
+  // 新订阅还没写规则时，加第一个来源顺手填上「只推重要的」，点选来源 + 选群就能保存。
+  const wasTemplate = activeTemplate.value;
+  form.value.sources.push(source);
+  if (form.value.delivery_mode === "llm" && (!form.value.judge_prompt.trim() || wasTemplate)) {
+    const template = ruleTemplates.value.find((item) => item.id === (wasTemplate || "important"));
+    if (template) form.value.judge_prompt = template.prompt;
+  }
+  return true;
+}
+function togglePreset(preset: RSSPresetSource): void {
+  const index = form.value.sources.findIndex((source) => source.value === preset.url);
+  if (index >= 0) { form.value.sources.splice(index, 1); return; }
+  addPicked({ kind: "rss", value: preset.url, label: preset.name, english: preset.english });
+}
+async function addPasted(): Promise<void> {
+  const input = pasteInput.value.trim();
+  if (!input || resolving.value) return;
+  resolving.value = true;
+  try {
+    const resolved = await resolveRSSWatchSource(input, form.value.notification_targets[0]?.profile_id || form.value.profile_id);
+    const preset = rssPresetByURL(resolved.value);
+    const label = resolved.kind === "twitter" ? `@${resolved.handle || resolved.value}` : preset?.name || resolved.name || resolved.value;
+    if (addPicked({ kind: resolved.kind, value: resolved.value, label, english: preset?.english, recent: resolved.recent })) pasteInput.value = "";
+  } catch (error) { toastError(error instanceof Error ? error.message : "识别失败"); } finally { resolving.value = false; }
+}
+function applyTemplate(template: RSSRuleTemplate): void { form.value.delivery_mode = template.mode; form.value.judge_prompt = template.prompt; }
 
 const assistTitle = computed(() => assistComposer.value?.kind === "regex" ? "AI 帮写正则表达式" : "AI 帮写判断与回复规则");
 const assistRequestLabel = computed(() => assistComposer.value?.kind === "regex" ? "想筛选什么内容" : "想在什么情况下通知，是否需要处理原文");
@@ -305,15 +348,13 @@ function applyAssist(): void {
 }
 function startEdit(task: AssistantTask): void {
   editingTask.value = task;
-  const sources = taskSources(task);
-  // 编辑框按订阅来源的类型决定看到哪一栏：混着填两种来源的订阅极少见，
-  // 以第一个来源为准，另一栏留一个空行。
-  const first = sources[0]?.source ?? "";
-  const kind: SourceKind = first === "twitter" ? "twitter" : isBilibiliSource(first) ? "bilibili" : "rss";
-  const handles = sources.filter((source) => source.source === "twitter").map((source) => source.handle ?? "");
-  const urls = sources.filter((source) => source.source !== "twitter" && !isBilibiliSource(source.source)).map((source) => source.feed_url);
-  const bilibili = sources.filter((source) => isBilibiliSource(source.source)).map(bilibiliInputValue);
-  form.value = { notification_targets: task.notification_targets?.length ? task.notification_targets.map(t => ({ ...t, profile_id: t.profile_id || task.profile_id })) : [{ profile_id: task.profile_id, destination: task.group_id ? "group" : "private", group_id: task.group_id, user_id: task.user_id }], source: kind, twitter_handles: handles.length ? handles : [""], feed_urls: urls.length ? urls : [""], bilibili: bilibili.length ? bilibili : [""], delivery_mode: task.feed_rule_mode || (task.feed_judge_prompt?.trim() ? "llm" : "all"), topic_delivery: task.feed_delivery === "pool" ? "pool" : "push", judge_prompt: task.feed_judge_prompt ?? "", judge_model_id: task.feed_judge_model_id ?? "", interval_seconds: task.interval_seconds || defaultIntervalSeconds, profile_id: task.profile_id ?? "" };
+  const sources: PickedSource[] = taskSources(task).map((source) => {
+    if (source.source === "twitter") return { kind: "twitter", value: source.handle ?? "", label: `@${source.handle ?? ""}` };
+    if (isBilibiliSource(source.source)) return { kind: "bilibili", value: bilibiliInputValue(source), label: rssSourceLabel(source).replace(/^B 站 · /, "") };
+    const preset = rssPresetByURL(source.feed_url);
+    return { kind: "rss", value: source.feed_url, label: preset?.name || source.name?.trim() || source.feed_url, english: preset?.english };
+  });
+  form.value = { notification_targets: task.notification_targets?.length ? task.notification_targets.map(t => ({ ...t, profile_id: t.profile_id || task.profile_id })) : [{ profile_id: task.profile_id, destination: task.group_id ? "group" : "private", group_id: task.group_id, user_id: task.user_id }], sources, delivery_mode: task.feed_rule_mode || (task.feed_judge_prompt?.trim() ? "llm" : "all"), topic_delivery: task.feed_delivery === "pool" ? "pool" : "push", judge_prompt: task.feed_judge_prompt ?? "", judge_model_id: task.feed_judge_model_id ?? "", interval_seconds: task.interval_seconds || defaultIntervalSeconds, profile_id: task.profile_id ?? "" };
   editing.value = true;
   markEditorClean();
 }
@@ -325,12 +366,7 @@ async function stopEditing(): Promise<void> {
   editorSnapshot.value = "";
 }
 async function saveEditor(): Promise<boolean> {
-  const handles = filledSources(form.value.twitter_handles);
-  const urls = filledSources(form.value.feed_urls);
-  const bilibili = filledSources(form.value.bilibili);
-  if (form.value.source === "bilibili" && !bilibili.length) return rejectEditor("请填写 B 站来源");
-  if (form.value.source === "twitter" && !handles.length) return rejectEditor("请填写 Twitter 用户");
-  if (form.value.source === "rss" && !urls.length) return rejectEditor("请填写 Feed URL");
+  if (!form.value.sources.length) return rejectEditor("请至少选一个新闻源或粘贴一个链接");
   if (form.value.delivery_mode !== "all" && !form.value.judge_prompt.trim()) return rejectEditor("请填写筛选与回复规则，或选择全部推送");
   if (form.value.interval_seconds < minimumIntervalSeconds || form.value.interval_seconds > maximumIntervalSeconds) return rejectEditor("检查周期必须在 5 分钟到 365 天之间");
 
@@ -339,7 +375,8 @@ async function saveEditor(): Promise<boolean> {
   saving.value = true;
   try {
     await props.prepareAccess?.();
-    const source = form.value.source === "twitter" ? { twitter_handles: handles, feed_urls: [] } : { feed_urls: form.value.source === "bilibili" ? bilibili : urls, twitter_handles: [] };
+    // 推特按用户名交，B 站和 RSS 都按链接交，后端再各自识别。
+    const source = { twitter_handles: form.value.sources.filter((item) => item.kind === "twitter").map((item) => item.value), feed_urls: form.value.sources.filter((item) => item.kind !== "twitter").map((item) => item.value) };
     const common = { notification_targets: form.value.notification_targets, ...source, reply_mode: "decision", judge_model_id: form.value.delivery_mode === "llm" ? form.value.judge_model_id : "", media_mode: "video_audio", media_failure: "text", rule_mode: form.value.delivery_mode, judge_prompt: form.value.delivery_mode === "all" ? "" : form.value.judge_prompt, delivery: form.value.topic_delivery, interval_seconds: form.value.interval_seconds };
     if (editingTask.value) await updateRSSWatch(editingTask.value.id, common); else await createRSSWatch({ ...common, profile_id: form.value.notification_targets[0]?.profile_id });
     toastSuccess(editingTask.value ? "RSS 订阅已更新" : "RSS 订阅已创建，当前内容已作为基线"); editing.value = false; editingTask.value = null; await load();

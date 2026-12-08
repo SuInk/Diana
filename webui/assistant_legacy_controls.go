@@ -773,6 +773,30 @@ func (h *BotHandler) createRSSWatch(c *gin.Context) {
 	c.JSON(http.StatusCreated, botTaskFromReminder(item))
 }
 
+// resolveRSSWatchSource 识别订阅表单里粘贴的链接：推特、B 站或网站首页，网页会去
+// 找它声明的 Feed。只识别不保存，保存仍走创建接口。
+func (h *BotHandler) resolveRSSWatchSource(c *gin.Context) {
+	resolver, ok := h.runtime.(rssWatchSourceResolver)
+	if !ok {
+		h.writeError(c, http.StatusServiceUnavailable, "rss_watch_resolve", fmt.Errorf("rss watch runtime is unavailable"), "", nil)
+		return
+	}
+	var payload struct {
+		Input     string `json:"input"`
+		ProfileID string `json:"profile_id"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		h.writeError(c, http.StatusBadRequest, "rss_watch_resolve", err, "", nil)
+		return
+	}
+	resolved, err := resolver.ResolveRSSWatchSource(c.Request.Context(), payload.ProfileID, payload.Input)
+	if err != nil {
+		h.writeError(c, http.StatusBadRequest, "rss_watch_resolve", err, "", nil)
+		return
+	}
+	c.JSON(http.StatusOK, resolved)
+}
+
 func (h *BotHandler) updateRSSWatch(c *gin.Context) {
 	manager, ok := h.runtime.(rssWatchRuntime)
 	if !ok {

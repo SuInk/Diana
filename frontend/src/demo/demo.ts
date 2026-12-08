@@ -3299,6 +3299,18 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
 
   if (path === "/api/assistant/tasks") return json({ items: tasks });
+  if (path.endsWith("/rss-watches/resolve") && method === "POST") {
+    // 演示模式不联网：按写法认推特和 B 站，其余当网站，名字取域名，最近标题用示例。
+    const input = String(body.input ?? "").trim();
+    const twitter = input.match(/^@([A-Za-z0-9_]{1,15})$/) ?? input.match(/^(?:https?:\/\/)?(?:www\.|mobile\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})/i);
+    if (twitter) return json({ kind: "twitter", value: twitter[1], source: "twitter", handle: twitter[1], feed_url: `https://api.fxtwitter.com/2/profile/${twitter[1]}/statuses`, name: `@${twitter[1]}`, recent: ["演示推文：新模型今天上线", "演示推文：开发者大会议程公布"] });
+    if (/^(dynamic|live|bangumi|动态|直播|番剧):/i.test(input) || /bilibili\.com/i.test(input)) return json({ kind: "bilibili", value: input, source: /live/i.test(input) ? "bilibili_live" : /bangumi|番剧/i.test(input) ? "bilibili_bangumi" : "bilibili_dynamic", feed_url: input, name: "演示 UP 主", recent: ["投稿视频：演示视频标题"] });
+    let page: URL;
+    try { page = new URL(/^https?:\/\//i.test(input) ? input : `https://${input}`); } catch { return json({ error: "认不出这个来源：请粘贴网站或 Feed 链接、X 主页链接、@用户名，或 B 站空间、直播间、番剧链接" }, 400); }
+    if (!page.hostname.includes(".")) return json({ error: "认不出这个来源：请粘贴网站或 Feed 链接、X 主页链接、@用户名，或 B 站空间、直播间、番剧链接" }, 400);
+    const feedURL = /(rss|feed|atom|\.xml)/i.test(page.pathname) ? page.toString() : `${page.origin}/feed`;
+    return json({ kind: "rss", value: feedURL, source: "rss", feed_url: feedURL, name: page.hostname.replace(/^www\./, ""), recent: ["演示新闻：某款新手机正式发布", "演示新闻：开源项目发布 2.0 版本", "演示新闻：本周值得关注的三件事"] });
+  }
   if ((path.endsWith("/repository-watches") || path.endsWith("/rss-watches")) && method === "POST") {
     const repository = path.endsWith("/repository-watches");
     // 一条 RSS 订阅可以带多个来源，演示数据也按来源列表拼，别只认单数字段。
