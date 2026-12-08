@@ -487,9 +487,17 @@ const scopeOptions = computed(() => {
     ...(currentView.value === "groups" || botProfiles.value.length < 2 ? [] : [{ value: ALL_PROFILES, label: "全部机器人" }]),
     ...botProfiles.value
       .filter((profile) => profile.id)
-      .map((profile) => ({ value: profile.id ?? "", label: profile.name || profile.platform || "未命名机器人", hint: profile.platform, avatar: profile.avatar_url }))
+      .map((profile) => {
+        const label = profile.name || profile.platform || "未命名机器人";
+        return { value: profile.id ?? "", label, hint: profile.platform, avatar: profile.avatar_url, avatarPlaceholder: avatarInitial(label) };
+      })
   ];
 });
+
+// 头像占位用的首字：按码点取，emoji 之类不会被劈成半个代理对。
+function avatarInitial(label: string): string {
+  return (Array.from(label.trim())[0] ?? "").toUpperCase();
+}
 
 function ensureConcreteGroupScope(): void {
   if (currentView.value !== "groups" || botScope.value !== ALL_PROFILES) return;

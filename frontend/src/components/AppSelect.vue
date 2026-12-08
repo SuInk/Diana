@@ -5,6 +5,7 @@
   <div ref="rootRef" class="app-select" :class="{ open }">
     <button :id="id" ref="triggerRef" type="button" class="app-select-trigger" :disabled="disabled" :aria-label="ariaLabel" aria-haspopup="listbox" :aria-expanded="open" @click="toggle" @keydown="onKeydown">
       <img v-if="currentAvatar" class="app-select-avatar" :src="currentAvatar" alt="" loading="lazy" @error="hideAvatar" />
+      <span v-else-if="currentOption?.avatarPlaceholder" class="app-select-avatar app-select-avatar-placeholder" aria-hidden="true">{{ currentOption.avatarPlaceholder }}</span>
       <span class="app-select-value">{{ currentLabel }}</span>
       <ChevronDown :size="14" class="app-select-chevron" aria-hidden="true" />
     </button>
@@ -41,6 +42,7 @@
           <Check v-if="option.value === modelValue" :size="14" aria-hidden="true" />
           <span v-else class="app-select-item-pad" aria-hidden="true"></span>
           <img v-if="option.avatar && !brokenAvatars.has(option.avatar)" class="app-select-avatar" :src="option.avatar" alt="" loading="lazy" @error="hideAvatar" />
+          <span v-else-if="option.avatarPlaceholder" class="app-select-avatar app-select-avatar-placeholder" aria-hidden="true">{{ option.avatarPlaceholder }}</span>
           <span class="app-select-item-label">
             <span class="app-select-item-text">{{ option.label }}</span>
             <small v-if="option.hint" class="muted">{{ option.hint }}</small>
@@ -67,6 +69,8 @@ export interface AppSelectOption {
   disabled?: boolean;
   /** 可选头像。取不到图时自动隐藏，不留破图占位。 */
   avatar?: string;
+  /** 没有头像或头像加载失败时，在头像位置显示的字（通常是名字首字）。留空就让位置塌掉。 */
+  avatarPlaceholder?: string;
   /** 分段标题。相邻的同名选项归到一段，留空表示不分段。 */
   group?: string;
 }
@@ -129,8 +133,9 @@ const currentLabel = computed(() => props.options.find((option) => option.value 
 // 头像来自外部图床（QQ 的 qlogo 等），加载失败很常见：记下来直接不显示，
 // 让位置塌掉，好过留一个破图图标。
 const brokenAvatars = ref(new Set<string>());
+const currentOption = computed(() => props.options.find((option) => option.value === props.modelValue));
 const currentAvatar = computed(() => {
-  const avatar = props.options.find((option) => option.value === props.modelValue)?.avatar;
+  const avatar = currentOption.value?.avatar;
   return avatar && !brokenAvatars.value.has(avatar) ? avatar : "";
 });
 
@@ -302,6 +307,16 @@ onBeforeUnmount(() => {
   border-radius: 50%;
   object-fit: cover;
   background: var(--surface-muted);
+}
+
+/* 没头像的机器人显示名字首字，名字跟有头像的那几项对齐。 */
+.app-select-avatar-placeholder {
+  display: inline-grid;
+  place-items: center;
+  color: var(--muted);
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
 }
 </style>
 

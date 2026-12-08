@@ -150,6 +150,16 @@ func (c *QQOfficialChannel) GroupAvatar(ctx context.Context, gid string) (GroupA
 	}
 	return platformAvatar(ctx, stringFromAny(d["icon"]))
 }
+
+// selfAvatar 取机器人自己的头像，只凭 AppID/AppSecret 换的 token，不需要连着网关。
+func (c *QQOfficialChannel) selfAvatar(ctx context.Context) (GroupAvatar, error) {
+	d, err := directoryData(c.CallAPI(ctx, "GET /users/@me", nil))
+	if err != nil {
+		return GroupAvatar{}, err
+	}
+	return platformAvatar(ctx, stringFromAny(d["avatar"]))
+}
+
 func (c *QQOfficialChannel) MemberAvatar(ctx context.Context, uid string) (GroupAvatar, error) {
 	e := directoryEvent(ctx)
 	c.mu.RLock()
@@ -157,11 +167,7 @@ func (c *QQOfficialChannel) MemberAvatar(ctx context.Context, uid string) (Group
 	appID := c.cfg.AppID
 	c.mu.RUnlock()
 	if source == "" && (uid == appID || uid == c.Status().SelfID || (e.PlatformScope == "qq_group" && c.isQQGroupSelf(e.GroupID, uid))) {
-		d, err := directoryData(c.CallAPI(ctx, "GET /users/@me", nil))
-		if err != nil {
-			return GroupAvatar{}, err
-		}
-		source = stringFromAny(d["avatar"])
+		return c.selfAvatar(ctx)
 	}
 	if source == "" && e.PlatformScope == "qq_guild" {
 		if _, err := c.GroupMember(ctx, e.GroupID, uid); err != nil {
