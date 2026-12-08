@@ -4401,9 +4401,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	agentActive := agentRegistry != nil
 	gatewayMode := agentActive && chatGatewayActive(ctx)
 	var systemHead, systemTail string
+	// stableTail 是尾部里很少变、也不跟着发言者变的那几段（表情包目录、主人账号），
+	// 单独一条消息并标成常驻块，主回复把它挪到累积的各轮前面，见 transcriptStableGroup。
+	var stableTail string
 	if gatewayMode {
 		systemHead, systemTail = r.chatGatewaySystemPromptParts(event, pluginResponses, cfg, relationship)
-		systemTail = joinPromptSections(systemTail, chatGatewayOwnerHint(cfg, event, replyHistory))
+		stableTail = r.chatGatewayStableTail(event, cfg, replyHistory)
 	} else {
 		systemHead, systemTail = r.systemPromptPartsWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry)
 		// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
@@ -4526,10 +4529,11 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		var entityIndexMessage *llm.Message
 		if entityIndex := contextPreload.memoryEntityIndex; entityIndex != "" {
 			entityIndexMessage = &llm.Message{
-				Role:       llm.RoleUser,
-				Content:    entityIndex,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
+				Role:         llm.RoleUser,
+				Content:      entityIndex,
+				Priority:     llm.MessagePriorityMemory,
+				AtomicText:   true,
+				ContextGroup: transcriptStableGroup + "entity_index",
 			}
 		}
 		// 掉出历史窗口的媒体索引只在窗口往前滑时才变，放在历史之前跟着前缀缓存走；
@@ -4581,10 +4585,11 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 		if sources := r.claimSourceContext(event); sources != "" {
 			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    sources,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
+				Role:         llm.RoleUser,
+				Content:      sources,
+				Priority:     llm.MessagePriorityMemory,
+				AtomicText:   true,
+				ContextGroup: transcriptStableGroup + "claim_sources",
 			})
 		}
 		const summaryPrefix = "<earlier_summary>\n较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要。\n"
@@ -4632,6 +4637,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		volatile = nil
 		// 尾部系统状态（说话风格、工具规则、群约定等）放在本轮补充消息、候选图片和语义指代之前，
 		// 避免把本轮的同轮追发、刚发的图片与当前 @ 消息硬生生隔开。
+		messages = appendStableTail(messages, stableTail)
+		stableTail = ""
 		if systemTail != "" {
 			messages = append(messages, llm.Message{
 				Role:           llm.RoleSystem,
@@ -4684,6 +4691,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	// 插件事实占据权威地位时没有历史那一段，攒下的块直接跟在 system 头部后面。
 	messages = append(messages, volatile...)
+	messages = appendStableTail(messages, stableTail)
 	if systemTail != "" {
 		messages = append(messages, llm.Message{
 			Role:           llm.RoleSystem,
@@ -10172,4 +10180,18 @@ func isClauseBreak(r rune) bool {
 		return true
 	}
 	return false
+}
+
+// appendStableTail 把尾部的常驻段作为单独一条 system 消息接上，见 stableTail。
+func appendStableTail(messages []llm.Message, stableTail string) []llm.Message {
+	if strings.TrimSpace(stableTail) == "" {
+		return messages
+	}
+	return append(messages, llm.Message{
+		Role:           llm.RoleSystem,
+		Content:        stableTail,
+		Priority:       llm.MessagePrioritySystem,
+		TrailingSystem: true,
+		ContextGroup:   transcriptStableGroup + "tail",
+	})
 }

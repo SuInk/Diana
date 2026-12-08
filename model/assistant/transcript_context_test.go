@@ -372,3 +372,49 @@ func TestTranscriptRecentLimitFollowsConfig(t *testing.T) {
 		}
 	}
 }
+
+// 常驻块（实体索引、表情包目录这些）放在 system 后面、各轮前面，重新开始时冻结成一份：
+// 累积期间变了的新版只在当轮发一次，冻结的那份逐字不变；重新开始时换成新版。
+func TestBuildTranscriptContextFreezesStableBlocksBeforeRounds(t *testing.T) {
+	turnMessages := func(index int, catalog string) []llm.Message {
+		return []llm.Message{
+			{Role: llm.RoleSystem, Content: "人设"},
+			{Role: llm.RoleUser, Content: "【圈内实体与术语索引】小橘=猫", ContextGroup: transcriptStableGroup + "entity_index"},
+			{Role: llm.RoleUser, Content: "[历史] 晴天（50001）: 第" + itoa(index) + "句", SourceKey: "k"},
+			{Role: llm.RoleUser, Content: "【记忆联想】第" + itoa(index) + "轮"},
+			{Role: llm.RoleSystem, Content: catalog, TrailingSystem: true, ContextGroup: transcriptStableGroup + "tail"},
+			{Role: llm.RoleSystem, Content: "【同名提醒】第" + itoa(index) + "轮", TrailingSystem: true},
+			{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 问" + itoa(index), Priority: llm.MessagePriorityCurrent},
+		}
+	}
+	limit := transcriptRecentLimit(BotConfig{})
+	first := buildTranscriptContext(turnMessages(1, "<sticker_catalog>A</sticker_catalog>"), transcriptOwnLine, nil, limit, transcriptRoundsBudget)
+	if len(first.messages) != 4 || first.messages[1].Role != llm.RoleSystem || first.messages[1].Content != "<sticker_catalog>A</sticker_catalog>" ||
+		first.messages[2].Role != llm.RoleUser || first.messages[2].Content != "# 常驻资料\n【圈内实体与术语索引】小橘=猫" {
+		t.Fatalf("常驻块应紧跟 system: %#v", first.messages)
+	}
+	if body := first.messages[3].Content; strings.Contains(body, "sticker_catalog") || strings.Contains(body, "小橘") ||
+		!strings.Contains(body, "【记忆联想】第1轮") || !strings.Contains(body, "【同名提醒】第1轮") {
+		t.Fatalf("本轮只留跟着这一轮变的: %q", body)
+	}
+	first.turn.setReply("在")
+
+	second := buildTranscriptContext(turnMessages(2, "<sticker_catalog>B</sticker_catalog>"), transcriptOwnLine, &first.turn, limit, transcriptRoundsBudget)
+	if !reflect.DeepEqual(second.messages[:5], append(first.messages[:4:4], llm.Message{Role: llm.RoleAssistant, Content: "在", Priority: llm.MessagePriorityHistory})) {
+		t.Fatalf("前缀应逐字接上: %#v", second.messages)
+	}
+	body := second.messages[5].Content
+	if !strings.Contains(body, "<sticker_catalog>B</sticker_catalog>") || strings.Contains(body, "小橘") || !strings.Contains(body, "【同名提醒】第2轮") {
+		t.Fatalf("变了的目录在本轮发一次，没变的不重发: %q", body)
+	}
+	second.turn.setReply("嗯")
+	third := buildTranscriptContext(turnMessages(3, "<sticker_catalog>B</sticker_catalog>"), transcriptOwnLine, &second.turn, limit, transcriptRoundsBudget)
+	if strings.Contains(third.messages[len(third.messages)-1].Content, "sticker_catalog") {
+		t.Fatalf("发过的新版目录不再重发: %q", third.messages[len(third.messages)-1].Content)
+	}
+
+	restarted := buildTranscriptContext(turnMessages(4, "<sticker_catalog>B</sticker_catalog>"), transcriptOwnLine, &third.turn, limit, 1)
+	if restarted.messages[1].Content != "<sticker_catalog>B</sticker_catalog>" || len(restarted.turn.rounds) != 1 {
+		t.Fatalf("重新开始时冻结成新版: %#v", restarted.messages)
+	}
+}
