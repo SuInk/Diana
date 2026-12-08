@@ -18,12 +18,57 @@ type MemberAvatarChannel interface {
 // Telegram 的文件下载地址带 Bot Token，WebUI 只能通过运行时拿到图片字节，
 // 不能把上游地址直接交给浏览器。
 func (r *Runtime) MemberAvatarForProfile(ctx context.Context, profileID, userID string) (GroupAvatar, bool) {
-	provider, ok := channelFor[MemberAvatarChannel](r, profileID)
-	if !ok {
+	if provider, ok := channelFor[MemberAvatarChannel](r, profileID); ok {
+		if avatar, err := provider.MemberAvatar(ctx, userID); err == nil && validAvatar(avatar) {
+			return avatar, true
+		}
+	}
+	return r.pausedProfileSelfAvatar(ctx, profileID, userID)
+}
+
+func validAvatar(avatar GroupAvatar) bool {
+	return len(avatar.Data) > 0 && strings.HasPrefix(avatar.ContentType, "image/")
+}
+
+// selfAvatarChannel 是不用建连接、只凭凭据就能取机器人自己头像的通道。
+type selfAvatarChannel interface {
+	selfAvatar(context.Context) (GroupAvatar, error)
+}
+
+// pausedProfileSelfAvatar 给暂停的机器人取它自己的头像。暂停的机器人不在运行中的
+// 通道里，QQ 官方和 Telegram 的机器人头像又只能凭凭据调平台接口取，没有固定地址；
+// 进程重启后内存里的头像缓存也没了，机器人列表里它就一直空着。这里按配置临时造一个
+// 通道对象，不 Start、不建连接，只调一次取头像的接口。只取机器人自己的账号：
+// 暂停的机器人不替别人查东西。
+func (r *Runtime) pausedProfileSelfAvatar(ctx context.Context, profileID, userID string) (GroupAvatar, bool) {
+	if r == nil {
 		return GroupAvatar{}, false
 	}
-	avatar, err := provider.MemberAvatar(ctx, userID)
-	if err != nil || len(avatar.Data) == 0 || !strings.HasPrefix(avatar.ContentType, "image/") {
+	r.mu.RLock()
+	profile, ok := r.lookupProfileLocked(profileID)
+	r.mu.RUnlock()
+	userID = strings.TrimSpace(userID)
+	if !ok || profile.Enabled || userID == "" || userID != strings.TrimSpace(profile.BotAccount) {
+		return GroupAvatar{}, false
+	}
+	switch NormalizePlatformID(profile.Platform) {
+	case PlatformQQOfficial, PlatformTelegram:
+	default:
+		return GroupAvatar{}, false
+	}
+	var (
+		avatar GroupAvatar
+		err    error
+	)
+	switch channel := NewChannelForConfig(profile.WithDefaults()).(type) {
+	case selfAvatarChannel:
+		avatar, err = channel.selfAvatar(ctx)
+	case MemberAvatarChannel:
+		avatar, err = channel.MemberAvatar(ctx, userID)
+	default:
+		return GroupAvatar{}, false
+	}
+	if err != nil || !validAvatar(avatar) {
 		return GroupAvatar{}, false
 	}
 	return avatar, true

@@ -258,3 +258,36 @@ func TestGroupToolDefersToPlatformInterface(t *testing.T) {
 		}
 	}
 }
+
+// 暂停的机器人不在运行中的通道里，自己的头像仍要能按配置临时取到；别人的不替它查。
+func TestRuntimeMemberAvatarForProfileFetchesPausedBotSelfAvatar(t *testing.T) {
+	png := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
+	api := newFakeTelegramAPI(t, map[string]any{
+		"getUserProfilePhotos":    map[string]any{"photos": [][]any{{map[string]any{"file_id": "bot-avatar", "width": 320, "height": 320}}}},
+		"getFile":                 map[string]any{"file_path": "photos/bot.png"},
+		"download:photos/bot.png": png,
+	})
+	cfg := BotConfig{ID: "tg", Platform: PlatformTelegram, Enabled: true, BotAccount: "12345", TelegramBotToken: "test-token", TelegramAPIBaseURL: api.server.URL}
+	runtime := NewRuntime(cfg, NewOneBotChannel(OneBotConfig{}), NewPluginManager(), nil, nil, nil, nil)
+	if _, ok := runtime.MemberAvatarForProfile(context.Background(), "tg", "12345"); ok {
+		t.Fatal("running profile without a live channel should not build a transient one")
+	}
+	if calls := api.callsOf("getUserProfilePhotos"); len(calls) != 0 {
+		t.Fatalf("enabled profile hit the API: %+v", calls)
+	}
+	cfg.Enabled = false
+	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	if got := runtime.ProfileConfig("tg"); got.Enabled {
+		t.Fatal("profile should be paused")
+	}
+	avatar, ok := runtime.MemberAvatarForProfile(context.Background(), "tg", "12345")
+	if !ok || avatar.ContentType != "image/png" || !bytes.Equal(avatar.Data, png) {
+		t.Fatalf("paused bot avatar=%+v ok=%v", avatar, ok)
+	}
+	if _, ok := runtime.MemberAvatarForProfile(context.Background(), "tg", "67890"); ok {
+		t.Fatal("paused bot fetched someone else's avatar")
+	}
+	if calls := api.callsOf("getUserProfilePhotos"); len(calls) != 1 || stringFromAny(calls[0].Params["user_id"]) != "12345" {
+		t.Fatalf("wrong profile photo requests: %+v", calls)
+	}
+}
