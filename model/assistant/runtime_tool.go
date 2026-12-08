@@ -1268,7 +1268,7 @@ func (r *Runtime) runClaimedRepositoryWatch(ctx context.Context, item Reminder) 
 	item.PendingDeliveryReference = reference
 	item.PendingRepositoryAnchorsJSON = encodeRepositoryWatchPendingAnchors(&change)
 	item.PendingDeliveredTargets = nil
-	if err := r.sendRepositoryWatchChange(ctx, item, message, &change); err != nil {
+	if err := r.sendRepositoryWatchChange(ctx, item, message, &change, repositoryWatchReleaseFiles(item, change, settings)...); err != nil {
 		return startedAt, repositoryWatchStageFailure(repositoryWatchFailureStageDelivery, err)
 	}
 	// 事实卡片已经送到，跟评失败不该让这次轮询算作失败。
@@ -1335,7 +1335,11 @@ func (r *Runtime) sendRepositoryWatch(ctx context.Context, item Reminder, messag
 // sendRepositoryWatchChange 在带着动态明细投递时维护引用锚点:PR/Issue 的
 // 更新推送引用当初宣布它的那条消息,首次出现则记下本次消息 ID 供以后引用。
 // 补投恢复持久化的条目编号；旧版待投递记录没有明细时只发不引不记。
-func (r *Runtime) sendRepositoryWatchChange(ctx context.Context, item Reminder, message string, change *repositoryWatchChange) error {
+//
+// files 是卡片之后随附的文件（Release 更新说明），每个目标的卡片确实发出去以后
+// 紧跟着发；发不出去只记日志，不算投递失败——否则一次群文件上传失败就会让整张
+// 卡片在下一轮重推。补投时只有落盘的卡片正文，不带文件。
+func (r *Runtime) sendRepositoryWatchChange(ctx context.Context, item Reminder, message string, change *repositoryWatchChange, files ...repositoryWatchFile) error {
 	if !repositoryWatchHasDeliveryTarget(item) {
 		return nil
 	}
@@ -1379,6 +1383,9 @@ func (r *Runtime) sendRepositoryWatchChange(ctx context.Context, item Reminder, 
 			for key, id := range repositoryWatchAnchorEntries(targetKey, *change, messageIDs[0]) {
 				added[key] = id
 			}
+		}
+		if err == nil {
+			r.sendRepositoryWatchFiles(ctx, item, target, files)
 		}
 		if trackPending {
 			_, err := r.mutateRepositoryWatch(item.OwnerID, item.ID, func(saved *Reminder) error {
@@ -1446,7 +1453,7 @@ func (r *Runtime) renderRepositoryWatchDelivery(item Reminder, change repository
 		change = maskRepositoryWatchChange(change)
 	}
 	change.Repository = label
-	message := r.renderRepositoryWatchMessage(change, settings, masked)
+	message := r.renderRepositoryWatchMessage(change, settings)
 	reference := renderRepositoryWatchReferenceWithPatch(change, settings.Bool(repositoryWatchSettingPatch, false))
 	if masked {
 		reference = strings.TrimSpace(repositoryWatchMaskReferenceNote(label) + "\n\n" + reference)
@@ -1454,16 +1461,11 @@ func (r *Runtime) renderRepositoryWatchDelivery(item Reminder, change repository
 	return message, reference
 }
 
-func (r *Runtime) renderRepositoryWatchMessage(change repositoryWatchChange, settings SettingValues, masked bool) string {
+func (r *Runtime) renderRepositoryWatchMessage(change repositoryWatchChange, settings SettingValues) string {
 	// 一个轮询区间里可能攒了好几条动态。游标照常推进到最新状态，通知则按「摘要动态
 	// 上限」列出最近若干条，超出部分只标一句还剩多少。
 	change = limitRepositoryWatchChange(change, settings.Int(repositoryWatchSettingLimit, repositoryWatchDefaultLimit))
 	templates := repositoryWatchTemplatesFromSettings(settings)
-	// 打码推送不写仓库路径、账号名和链接，而更新说明里满是 @作者和 PR 链接，逐条
-	// 清理靠不住，干脆不附正文；跟评参考资料仍带着它，那份只进提示词。
-	if masked {
-		templates.ReleaseNotes = false
-	}
 	return composeRepositoryWatchMessageWithTemplate(templates.Header, change.Repository, renderRepositoryWatchChangesWithTemplates(change, templates))
 }
 
@@ -1564,7 +1566,7 @@ func renderRepositoryWatchReferenceWithPatch(change repositoryWatchChange, inclu
 	}
 	for _, release := range change.Releases {
 		if body := strings.TrimSpace(release.Body); body != "" {
-			sections = append(sections, fmt.Sprintf("Release %s 更新说明：\n%s", firstNonEmpty(strings.TrimSpace(release.Tag), strings.TrimSpace(release.Name)), truncateRunes(body, repositoryWatchReferenceBodyMaxRunes)))
+			sections = append(sections, fmt.Sprintf("Release %s 更新说明：\n%s", firstNonEmpty(strings.TrimSpace(release.Tag), strings.TrimSpace(release.Name)), truncateRunes(body, repositoryWatchReferenceReleaseMaxRunes)))
 		}
 	}
 	if diff := renderRepositoryWatchDiffDigestWithPatch(change, includePatch); diff != "" {
@@ -1686,22 +1688,14 @@ func renderRepositoryWatchChangesWithTemplates(change repositoryWatchChange, tem
 			if release.Prerelease {
 				prerelease = "（预发布）"
 			}
-			entry := renderRepositoryWatchTemplate(templates.Release, map[string]string{
+			entries.add(renderRepositoryWatchTemplate(templates.Release, map[string]string{
 				"label":      label,
 				"tag":        strings.TrimSpace(release.Tag),
 				"name":       strings.TrimSpace(release.Name),
 				"prerelease": prerelease,
 				"time":       formatRepositoryWatchTime(release.PublishedAt),
 				"url":        strings.TrimSpace(release.URL),
-			})
-			// 更新说明接在链接后面，不走逐行模板替换：那一步会剪掉行首行尾的「-」「·」
-			// 之类分隔符，列表项正好以它们开头。
-			if templates.ReleaseNotes {
-				if notes := renderRepositoryWatchReleaseNotes(release.Body, templates.ReleaseNotesLimit); notes != "" {
-					entry = strings.TrimSpace(entry) + "\n" + notes
-				}
-			}
-			entries.add(entry)
+			}))
 		}
 	}
 	if change.Stars != nil {
