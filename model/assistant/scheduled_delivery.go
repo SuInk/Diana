@@ -128,7 +128,10 @@ func outboundDeliveryOutcomeUnconfirmed(err error) bool {
 
 func (r *Runtime) deliverNoticeWithReply(ctx context.Context, event MessageEvent, text, replyID string) ([]string, error) {
 	mentionUserID := strings.TrimSpace(event.UserID)
-	if event.Kind == EventKindGroup && subscriptionPushKindFromContext(ctx) == "" && noticeTextHasExplicitMention(text) {
+	if event.Kind == EventKindGroup && (subscriptionPushKindFromContext(ctx) != "" || noticeTextHasExplicitMention(text)) {
+		// 订阅推送是发给全群看的内容，不点名建订阅的人：每条都 @ 会被当成骚扰，
+		// 而且 WebUI 建的、多目标的订阅本来就没记订阅人，同一功能 @ 不 @ 全看入口。
+		// 提醒、定时查询、失败告警这类找具体某个人的通知仍然 @。
 		mentionUserID = ""
 	}
 	send := func() ([]string, error) {

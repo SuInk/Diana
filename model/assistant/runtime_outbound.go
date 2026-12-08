@@ -408,7 +408,7 @@ func repositoryWatchDeliveryTargets(item Reminder) []MessageEvent {
 		event := MessageEvent{Kind: EventKindPrivate, Platform: target.Platform, ProfileID: target.ProfileID, ContextNamespace: target.ContextNamespace, UserID: target.UserID}
 		if target.GroupID != "" {
 			// UserID 保留：群目标的去重键只看群号（见 messageEventDeliveryKey），
-			// 留着它是为了投递时能 @ 上当初订阅的人。
+			// 留着它不影响去重；群里推送不会 @ 它，见 deliverNoticeWithReply。
 			event.Kind, event.GroupID = EventKindGroup, target.GroupID
 		}
 		key := messageEventDeliveryKey(event)
