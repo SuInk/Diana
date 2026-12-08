@@ -20,7 +20,6 @@ func TestMemoryAndSocialPromptSpecsKeepOriginalBytes(t *testing.T) {
 		{promptMemoryGateSpec, memoryGateSystemPrompt},
 		{promptMemorySummarySpec, memorySummarySystemPrompt},
 		{promptMemoryDreamSpec, memoryDreamSystemPrompt},
-		{promptImageOCRSpec, strings.Replace(promptImageOCRSpec.Default, "代码块。", "代码块。图片没有可辨文字时只返回“[无可辨文字]”。", 1)},
 		{promptWelcomeGeneratorSpec, welcomeGeneratorPrompt},
 	} {
 		if got := PromptOverrides(nil).text(tc.spec); got != tc.want {

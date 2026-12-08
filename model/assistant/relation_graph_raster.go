@@ -192,30 +192,6 @@ func appendCircle(r *vector.Rasterizer, centerX, centerY, radius float64) {
 	r.ClosePath()
 }
 
-// strokeLine 画一条带圆头的粗线：中间一个矩形，两端各一个圆。
-func (c *rasterCanvas) strokeLine(x1, y1, x2, y2, width float64, stroke color.NRGBA) {
-	if width <= 0 {
-		return
-	}
-	dx, dy := x2-x1, y2-y1
-	length := math.Hypot(dx, dy)
-	if length == 0 {
-		c.fillCircle(x1, y1, width/2, stroke)
-		return
-	}
-	// 法线方向偏移半个线宽，得到矩形的四个角。
-	offsetX, offsetY := -dy/length*width/2, dx/length*width/2
-	c.fillPath(func(r *vector.Rasterizer) {
-		r.MoveTo(float32(x1+offsetX), float32(y1+offsetY))
-		r.LineTo(float32(x2+offsetX), float32(y2+offsetY))
-		r.LineTo(float32(x2-offsetX), float32(y2-offsetY))
-		r.LineTo(float32(x1-offsetX), float32(y1-offsetY))
-		r.ClosePath()
-		appendCircle(r, x1, y1, width/2)
-		appendCircle(r, x2, y2, width/2)
-	}, stroke)
-}
-
 // strokeCircle 画圆环：外圆正向、内圆反向，叠在一起只剩环。
 func (c *rasterCanvas) strokeCircle(centerX, centerY, radius, width float64, stroke color.NRGBA) {
 	if width <= 0 || radius <= 0 {

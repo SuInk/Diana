@@ -57,10 +57,12 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileDeliveryPluginID,
 		Name:        "文件交付",
-		Version:     "0.1.2",
+		Version:     "0.1.3",
 		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。SVG、Mermaid、Markdown、HTML 和代码可附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
 		Official:    true,
 		BuiltIn:     true,
+		// send_file 和渲染发图是内置 Agent 的基础能力，不再摆成开关；可调参数在机器人页。
+		Internal:    true,
 		Permissions: []string{"message:send", "file:send", "browser:render"},
 		Settings: []PluginSettingSpec{
 			{
@@ -103,6 +105,7 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 				Max:         settingRange(maxRenderMediaMaxSeconds),
 				Step:        1,
 				Unit:        "秒",
+				ShowWhen:    &PluginSettingCondition{Key: fileDeliverySettingRenderMedia, Values: []string{"true"}},
 			},
 		},
 	}

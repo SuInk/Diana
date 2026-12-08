@@ -157,30 +157,23 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 				extraTools = append(extraTools, newDianaBrowserHandoffTool(r, event, cfg))
 			}
 		}
-		// 股票行情要连外网，插件页可关；启用时群聊私聊都能查。
-		if _, settings, enabled := r.pluginWithSettingsForEvent(stockPluginID, event); enabled {
-			extraTools = append(extraTools, newDianaStockTool(r, event, settings))
-		}
 		if _, settings, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event); enabled {
 			extraTools = append(extraTools, newDianaStickerTool(r, event, settings))
 		}
 		if offersReactionFinalizeField(r.currentPlatform(event), event) {
 			extraTools = append(extraTools, newDianaReactionTool(r, event))
 		}
-		_, _, resolverEnabled := r.pluginWithSettingsForEvent(resolverPluginID, event)
-		_, _, fileParserEnabled := r.pluginWithSettingsForEvent(fileParserPluginID, event)
-		if resolverEnabled || fileParserEnabled {
-			extraTools = append(extraTools, &dianaPluginMediaTool{runtime: r, event: event})
-		}
+		// 文件解析是内置能力，读历史附件的工具始终挂上。
+		extraTools = append(extraTools, &dianaPluginMediaTool{runtime: r, event: event})
 		// 只有能上传文件的平台才挂：其他平台模型看得到也只能失败。
 		if platform := NormalizePlatformID(event.Platform); platform == PlatformTelegram || IsOneBotPlatform(platform) {
-			if _, settings, enabled := r.pluginWithSettingsForEvent(fileDeliveryPluginID, event); enabled {
-				extraTools = append(extraTools, newDianaFileDeliveryTool(r, event, settings, relationship))
-				if settings.Bool(fileDeliverySettingRenderMedia, true) {
-					media := newDianaRenderMediaTool(r, event, settings, relationship)
-					media.renderPreviewer = render.renderPreviewer // 用哪个预览、用哪个发都算数
-					extraTools = append(extraTools, media)
-				}
+			// 文件交付是内置能力，始终启用，这里只取参数。
+			_, settings, _ := r.pluginWithSettingsForEvent(fileDeliveryPluginID, event)
+			extraTools = append(extraTools, newDianaFileDeliveryTool(r, event, settings, relationship))
+			if settings.Bool(fileDeliverySettingRenderMedia, true) {
+				media := newDianaRenderMediaTool(r, event, settings, relationship)
+				media.renderPreviewer = render.renderPreviewer // 用哪个预览、用哪个发都算数
+				extraTools = append(extraTools, media)
 			}
 		}
 		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(repositoryPublishPluginID, event); enabled {

@@ -473,14 +473,12 @@ func NewDefaultPluginManager() *PluginManager {
 		NewLLMConfigPlugin(),
 		NewPlatformInterfacePlugin(),
 		NewMusicPlugin(nil),
-		NewImageOCRPlugin(nil),
 		NewWebSearchPlugin(nil),
 		NewRepositoryWatchPlugin(nil),
 		NewRepositoryPublishPlugin(nil),
 		NewRSSWatchPlugin(nil),
 		NewGroupRelationsPlugin(),
 		NewStickerPlugin(),
-		NewStockPlugin(),
 		NewCallPlugin(),
 		NewQQJoinApprovalPlugin(),
 		NewFileDeliveryPlugin(),
@@ -550,6 +548,19 @@ func (m *PluginManager) ListVisible() []PluginState {
 			continue
 		}
 		out = append(out, state)
+	}
+	return out
+}
+
+// ListBuiltInSettings 返回已内化、但仍有可调参数的能力（文件解析、文件交付）。它们不在
+// 插件页，设置摆在机器人页；插件设置所有机器人共用一份，这里也不分机器人。
+func (m *PluginManager) ListBuiltInSettings() []PluginState {
+	states := m.List()
+	out := make([]PluginState, 0, 2)
+	for _, state := range states {
+		if state.Manifest.Internal && state.Installed && len(state.Manifest.Settings) > 0 {
+			out = append(out, state)
+		}
 	}
 	return out
 }

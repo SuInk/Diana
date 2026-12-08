@@ -35,7 +35,7 @@ if [ -f "$stage/chromium-seccomp.json" ]; then
 fi
 
 # 镜像选择。Compose 读的是 .env 里的 DIANA_IMAGE，这里负责把它定下来。
-# 完整版预装 Chromium、Noto CJK 字体、ffmpeg、yt-dlp 与 tesseract；
+# 完整版预装 Chromium、Noto CJK 字体、ffmpeg 与 yt-dlp；
 # 基础版都不装，体积约为完整版的五分之一。
 current=''
 if [ -f .env ]; then
@@ -73,7 +73,7 @@ if [ -z "$variant" ] && [ -t 0 ]; then
   printf '%s\n' \
     '' \
     '选择镜像：' \
-    '  1) 完整版 —— 预装 Chromium、中文字体、ffmpeg、yt-dlp、tesseract，网页渲染、截图、媒体下载和 OCR 开箱可用' \
+    '  1) 完整版 —— 预装 Chromium、中文字体、ffmpeg、yt-dlp，网页渲染、截图和媒体下载开箱可用' \
     '  2) 基础版 —— 以上都不装，体积约为完整版的五分之一，适合不需要这些能力的部署'
   if [ -n "$current" ]; then
     printf '%s\n' "当前部署用的是${default_label}，直接回车保持不变。"

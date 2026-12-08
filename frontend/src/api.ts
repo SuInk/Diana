@@ -628,6 +628,8 @@ export interface PluginManifest {
   description: string;
   official: boolean;
   built_in: boolean;
+  /** 已内化为基础能力：始终启用、不在插件页显示，可调参数（如有）在机器人页。 */
+  internal?: boolean;
   default_disabled?: boolean;
   permissions?: string[];
   platforms?: string[];
@@ -2280,6 +2282,11 @@ export function installRepoPluginArchive(file: File, acceptRisk: boolean, commit
     commit,
     replace: String(replace)
   });
+}
+
+/** 已内化但仍有参数的能力（文件解析、文件交付）的设置，机器人页用，所有机器人共用。保存走 updatePluginSettings。 */
+export function listBuiltInPluginSettings(): Promise<PluginState[]> {
+  return requestJSON<PluginState[]>("/api/assistant/plugins/builtin-settings");
 }
 
 export function setPluginEnabled(id: string, enabled: boolean, profile = ""): Promise<PluginState> {

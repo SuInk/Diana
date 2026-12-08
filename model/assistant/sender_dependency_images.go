@@ -325,13 +325,6 @@ func senderDependencyDescriptionBudget(images int) time.Duration {
 	return min(budget, senderDependencyDescriptionMaxBudget)
 }
 
-// chatModelReceivesImages 报告这一轮的图会不会原样交给对话模型。唯一的「看不了图」
-// 配置是识图插件的「仅识别文字」：那时图会从消息里摘掉，换成识别文本。
-func (r *Runtime) chatModelReceivesImages(event MessageEvent) bool {
-	_, cfg, ok := r.imageOCRActiveConfig(event)
-	return !(ok && cfg.textOnly())
-}
-
 // senderDependencyContext 是一轮里候选依赖图的全部状态，失败重来时要换成文字版。
 type senderDependencyContext struct {
 	images   []senderDependencyImage

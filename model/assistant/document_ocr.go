@@ -23,15 +23,17 @@ import (
 
 const (
 	defaultOCRMaxPagesPerFile = 48
-	defaultOCRConcurrency     = 3
-	defaultOCRCallTimeout     = 180 * time.Second
-	defaultOCRReduceTimeout   = 5 * time.Minute
-	defaultOCRFinalTimeout    = 5 * time.Minute
-	defaultOCRTaskTimeout     = 60 * time.Minute
-	defaultOCRPageMaxChars    = 12000
-	defaultOCRFinalContext    = 60000
-	defaultOCRReduceChunk     = 20000
-	defaultOCRCacheVersion    = "vision-ocr-v1"
+	// 空白页的占位文字，会被原样比对。
+	documentOCRNoTextMarker = "[无可辨文字]"
+	defaultOCRConcurrency   = 3
+	defaultOCRCallTimeout   = 180 * time.Second
+	defaultOCRReduceTimeout = 5 * time.Minute
+	defaultOCRFinalTimeout  = 5 * time.Minute
+	defaultOCRTaskTimeout   = 60 * time.Minute
+	defaultOCRPageMaxChars  = 12000
+	defaultOCRFinalContext  = 60000
+	defaultOCRReduceChunk   = 20000
+	defaultOCRCacheVersion  = "vision-ocr-v1"
 )
 
 type scannedPDFDocument struct {
@@ -323,7 +325,7 @@ func remoteDocumentOCR(ctx context.Context, services PluginTaskServices, remote 
 	for i := range processed {
 		text := sanitizeFileTextString(pages[i], defaultOCRPageMaxChars)
 		if text == "" {
-			text = imageOCRNoTextMarker
+			text = documentOCRNoTextMarker
 		}
 		result.Pages[i] = text
 	}

@@ -104,7 +104,7 @@ func TestMediaParserConfigRoundTripKeepsIndependentRoles(t *testing.T) {
 			if tc.media != nil && (media.FollowChat != tc.media.FollowChat || media.Model != tc.media.Model) {
 				t.Fatalf("media binding changed: %#v", media)
 			}
-			for _, purpose := range []string{PurposeMediaParse, "image_description_cache", "sticker_description", "image_describe", "image_ocr", imageQuestionPurpose} {
+			for _, purpose := range []string{PurposeMediaParse, "image_description_cache", "sticker_description", imageQuestionPurpose} {
 				role, ok := modelRoleFor(roles, purpose, llm.GroupVision)
 				if !ok || role.Model != tc.want {
 					t.Fatalf("%s routed to %#v, want %s", purpose, role, tc.want)

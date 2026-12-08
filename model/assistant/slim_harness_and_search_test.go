@@ -576,3 +576,30 @@ func TestReplyContextBlockClassifiesClockAndLongTitles(t *testing.T) {
 		}
 	}
 }
+
+type fakeImageRecognitionStore struct {
+	semanticTimelineStore
+	mu      sync.Mutex
+	records map[string]ImageRecognitionRecord
+}
+
+func newFakeImageRecognitionStore() *fakeImageRecognitionStore {
+	return &fakeImageRecognitionStore{
+		semanticTimelineStore: semanticTimelineStore{events: map[string][]MessageEvent{}},
+		records:               map[string]ImageRecognitionRecord{},
+	}
+}
+
+func (s *fakeImageRecognitionStore) LoadImageRecognition(_ context.Context, cacheKey string) (ImageRecognitionRecord, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	record, ok := s.records[cacheKey]
+	return record, ok, nil
+}
+
+func (s *fakeImageRecognitionStore) SaveImageRecognition(_ context.Context, record ImageRecognitionRecord) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.records[record.CacheKey] = record
+	return nil
+}

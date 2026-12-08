@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -92,11 +93,9 @@ func TestPluginMediaPermissionsAndInputs(t *testing.T) {
 	if _, err := tool.Run(ctx, map[string]any{"action": "resolve", "url": "https://example.com/video"}); err == nil {
 		t.Fatal("disabled resolver was callable")
 	}
-	if _, err := tool.runtime.plugins.SetEnabledForProfile(fileParserPluginID, "bot", false); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := tool.Run(ctx, map[string]any{"action": "view_video", "url": "https://example.com/video.mp4"}); err == nil {
-		t.Fatal("disabled parser was callable")
+	// 文件解析已内化，不能单独关掉，读视频也就不依赖它的开关。
+	if _, err := tool.runtime.plugins.SetEnabledForProfile(fileParserPluginID, "bot", false); !errors.Is(err, ErrInternalPluginDisable) {
+		t.Fatalf("disabling the built-in parser = %v, want ErrInternalPluginDisable", err)
 	}
 	if !((RelationshipPolicy{}).allowedAgentToolNames()[dianaPluginMediaToolName]) {
 		t.Fatal("members cannot discover media tool")
@@ -154,11 +153,10 @@ func TestPluginMediaRegisteredForMembersAndPluginSwitches(t *testing.T) {
 	cfg.AgentMode = AgentModeSafe
 	cfg.AgentSkillRoots = []string{t.TempDir()}
 	cfg.AgentMCPConfigPath = filepath.Join(t.TempDir(), "missing.json")
+	// 文件解析是内置能力，读历史附件和视频总要用到，链接解析关着也照样注册。
 	for _, enabled := range []bool{true, false} {
-		for _, id := range []string{resolverPluginID, fileParserPluginID} {
-			if _, err := tool.runtime.plugins.SetEnabledForProfile(id, "bot", enabled); err != nil {
-				t.Fatal(err)
-			}
+		if _, err := tool.runtime.plugins.SetEnabledForProfile(resolverPluginID, "bot", enabled); err != nil {
+			t.Fatal(err)
 		}
 		registry, err := tool.runtime.newReplyAgentRegistry(context.Background(), cfg, tool.event, RelationshipPolicy{}, nil)
 		if err != nil {
@@ -166,8 +164,8 @@ func TestPluginMediaRegisteredForMembersAndPluginSwitches(t *testing.T) {
 		}
 		_, found := registry.Get(dianaPluginMediaToolName)
 		_ = registry.Close()
-		if found != enabled {
-			t.Fatalf("enabled=%v registered=%v", enabled, found)
+		if !found {
+			t.Fatalf("resolver enabled=%v: media tool not registered", enabled)
 		}
 	}
 }

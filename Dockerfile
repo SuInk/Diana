@@ -80,8 +80,7 @@ ENV DIANA_DEPLOYMENT=docker
 COPY --from=docker:29.1.3-cli@sha256:4fa0ee1f3a7e4354c4ea34558b6d4ee32859baf4973d4c8ccc8e7fe3dd730c04 /usr/local/bin/docker /usr/local/bin/docker
 ENV DIANA_BOX_DOCKER_HOST=unix:///run/diana-box/docker.sock
 
-# 完整版运行时：预装 Chromium（网页读取/截图）、Noto CJK 字体、ffmpeg、
-# yt-dlp 与 tesseract 及中英语言包（图片文字识别插件的本地离线后端）。
+# 完整版运行时：预装 Chromium（网页读取/截图）、Noto CJK 字体、ffmpeg 与 yt-dlp。
 #
 # xvfb 是内置浏览器「有头」那一档的底座：容器里没有显示器，有头的 Chromium 要一块屏
 # 才开得起窗口，Diana 打开有头时自己拉一块（Selenium Grid、Playwright 官方镜像和
@@ -90,7 +89,6 @@ FROM runtime-base AS runtime-full
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         chromium fonts-noto-cjk ffmpeg xvfb \
-        tesseract-ocr tesseract-ocr-chi-sim tesseract-ocr-eng \
     && rm -rf /var/lib/apt/lists/*
 COPY --from=yt-dlp /out/yt-dlp /usr/local/bin/yt-dlp
 

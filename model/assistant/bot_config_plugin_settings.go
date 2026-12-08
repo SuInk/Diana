@@ -52,8 +52,6 @@ func (t *dianaBotConfigTool) configurablePlugin(id string) (PluginState, error) 
 	switch {
 	case state.Manifest.ID == webSearchPluginID:
 		return PluginState{}, fmt.Errorf("联网搜索的设置在统一搜索配置里，请用 operation=catalog 找到对应资源再查看和修改")
-	case state.Manifest.Internal:
-		return PluginState{}, fmt.Errorf("%q 是内置能力，没有单独的插件设置", state.Manifest.ID)
 	case len(state.Manifest.Settings) == 0:
 		return PluginState{}, fmt.Errorf("插件 %q 没有可配置的设置", state.Manifest.ID)
 	}
@@ -87,7 +85,7 @@ func (r *Runtime) resolveInstalledPlugin(event MessageEvent, name string) (Plugi
 			continue
 		}
 		id := state.Manifest.ID
-		if !state.Manifest.Internal && len(state.Manifest.Settings) > 0 {
+		if len(state.Manifest.Settings) > 0 {
 			listed = append(listed, id+"（"+state.Manifest.Name+"）")
 		}
 		hit := strings.ToLower(id) == want || strings.ToLower(state.Manifest.Name) == want

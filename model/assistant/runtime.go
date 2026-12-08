@@ -4194,10 +4194,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		groundingCh       chan asyncImageGrounding
 		groundingDeadline time.Time
 	)
-	// 图片文字识别插件在「仅识别文字」时自己会识别一遍，这里再同步识图一次就是白跑。
-	// 对话模型已经直收原图时，先读缓存，未命中则转后台识图与插件/预取/工具构建并行，
+	// 对话模型直收原图时，先读缓存，未命中则转后台识图与插件/预取/工具构建并行，
 	// 拼消息前只做有限时间等待（超时直接带原图先回，后台继续把描述落入缓存）。
-	if imageMode != ImageInputModeOff && r.chatModelReceivesImages(event) && hasImageSegment(event.Segments) && currentImageGrounding == "" {
+	if imageMode != ImageInputModeOff && hasImageSegment(event.Segments) && currentImageGrounding == "" {
 		if cached := r.messageImageDescriptionText(ctx, event); cached != "" {
 			currentImageGrounding = cached
 			event.replyAuditImageContext = cached
@@ -4627,7 +4626,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		latestHistory, _ := r.sessionContextHistory(latestEvent)
 		dependencyHistory := mergeMessageHistory(replyHistory, latestHistory, len(replyHistory)+len(latestHistory))
 		if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))); len(images) > 0 {
-			dependency = &senderDependencyContext{images: images, toolHint: true, pixels: r.chatModelReceivesImages(event) && imageTextModeFromContext(ctx) == nil}
+			dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil}
 			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
 			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
@@ -4791,8 +4790,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			currentMessage.Parts = append(currentMessage.Parts, voiceParts...)
 		}
 	}
-	currentMessage, imageOCRContext := r.imageOCRAdjustMessageWithContext(ctx, event, currentMessage)
-	if imageOCRContext == "" && imageTextModeFromContext(ctx) == nil && currentImageGrounding == "" && groundingCh != nil {
+	if imageTextModeFromContext(ctx) == nil && currentImageGrounding == "" && groundingCh != nil {
 		if wait := time.Until(groundingDeadline); wait <= 0 {
 			select {
 			case res := <-groundingCh:
@@ -4818,9 +4816,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			timer.Stop()
 		}
 	}
-	if imageOCRContext != "" {
-		event.replyAuditImageContext = imageOCRContext
-	} else if imageTextModeFromContext(ctx) != nil {
+	if imageTextModeFromContext(ctx) != nil {
 		// 仅摘要模式下描述已经替换原图写进消息里了，不再附一遍，也不报「没收到图」。
 	} else if currentImageGrounding != "" {
 		// The raw image is still attached. The independent description anchors

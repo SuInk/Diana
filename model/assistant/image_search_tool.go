@@ -170,7 +170,7 @@ func loadImageBytesFromSegments(ctx context.Context, segments []MessageSegment, 
 	if !complete || len(ready) == 0 {
 		return nil, fmt.Errorf("image search: image could not be loaded")
 	}
-	data, _, err := imageOCRDataURLBytes(ready[0])
+	data, err := imageDataURLBytes(ready[0])
 	if err != nil {
 		return nil, err
 	}

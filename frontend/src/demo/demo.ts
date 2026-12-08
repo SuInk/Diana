@@ -250,7 +250,7 @@ function demoPluginForProfile(plugin: PluginState, profile: string): PluginState
 
 let plugins: PluginState[] = [
   { manifest: { id: 'official.web-search', name: '联网搜索', version: '0.3.4', description: '为对话提供实时联网搜索。搜索服务在提供商页统一管理，开关与来源按机器人配置。', official: true, built_in: true, permissions: ['network:http', 'llm:tool'], settings: [{ key: 'max_results', label: '每次结果上限', type: 'number', default: 5 }] }, installed: true, enabled: true },
-  { manifest: { id: "official.file-parser", name: "文件解析", version: "0.3.0", description: "解析 PDF、图片和文本附件，把结构化内容交给模型。", official: true, built_in: true, permissions: ["文件解析", "消息读取"] }, installed: true, enabled: true },
+  { manifest: { id: "official.file-parser-go", name: "文件解析", version: "0.3.5", description: "官方内置文件解析能力；按内容识别文本与编码，支持文本、代码、SVG、PDF、Office、ODF、EPUB 和视频关键帧。", official: true, built_in: true, internal: true, permissions: ["network:http", "message:read", "file:parse", "llm:multiple", "task:notify"], settings: [{ key: "max_file_bytes", label: "文档文件大小上限", description: "超过该大小的文本、PDF、Office、ODF 和 EPUB 不下载、不解析。", type: "size", default: 33554432, min: 65536, max: 268435456 }, { key: "max_video_file_bytes", label: "视频文件抽帧上限", description: "超过该大小的视频文件不下载、不抽取关键帧。", type: "size", default: 209715200, min: 65536, max: 268435456 }, { key: "max_chars", label: "提取文本上限", description: "一条消息里的文件合计提取进 LLM 上下文的最大字符数。", type: "number", default: 24000, min: 500, max: 100000, step: 500, unit: "字符" }, { key: "scanned_ocr_backend", label: "扫描版 PDF 识别方式", description: "DeepSeek OCR 整份上传识别，按页计费、通常比逐页视觉模型快；接口失败时自动退回本机识别。", type: "select", default: "vision", options: [{ value: "vision", label: "本机识别 + 视觉模型逐页转写" }, { value: "deepseek", label: "DeepSeek OCR 接口" }] }, { key: "deepseek_api_key", label: "DeepSeek API Key", description: "选 DeepSeek OCR 时必填，和对话用的是同一个 Key。", type: "string", default: "", secret: true, show_when: { key: "scanned_ocr_backend", values: ["deepseek"] } }] }, installed: true, enabled: true },
   { manifest: resolverDemoManifest, installed: true, enabled: false },
   {
     manifest: {
@@ -315,7 +315,7 @@ let plugins: PluginState[] = [
     installed: true, enabled: true
   },
   {
-    manifest: { id: "official.file-delivery", name: "文件交付", version: "0.1.1", description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown 等文本内容直接作为文件发到会话供下载，并可附带渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出。", official: true, built_in: true, permissions: ["message:send", "file:send", "browser:render"], settings: [{ key: "max_file_bytes", label: "单个文件大小上限", type: "size", default: 1048576 }, { key: "preview", label: "默认附带预览图", type: "bool", default: true }, { key: "owner_only", label: "仅主人可用", type: "bool", default: false }, { key: "render_media", label: "HTML/动画渲染", type: "bool", default: true }, { key: "max_video_seconds", label: "视频/GIF 最长时长", type: "number", default: 10, min: 1, max: 20, step: 1, unit: "秒" }] },
+    manifest: { id: "official.file-delivery", name: "文件交付", version: "0.1.1", description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown 等文本内容直接作为文件发到会话供下载，并可附带渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出。", official: true, built_in: true, internal: true, permissions: ["message:send", "file:send", "browser:render"], settings: [{ key: "max_file_bytes", label: "单个文件大小上限", type: "size", default: 1048576 }, { key: "preview", label: "默认附带预览图", type: "bool", default: true }, { key: "owner_only", label: "仅主人可用", type: "bool", default: false }, { key: "render_media", label: "HTML/动画渲染", type: "bool", default: true }, { key: "max_video_seconds", label: "视频/GIF 最长时长", type: "number", default: 10, min: 1, max: 20, step: 1, unit: "秒", show_when: { key: "render_media", values: ["true"] } }] },
     installed: true, enabled: true
   },
   {
@@ -2420,7 +2420,10 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   if (path === "/api/assistant/plugins") {
     const profile = url.searchParams.get("profile") ?? "";
-    return json(plugins.map((plugin) => demoPluginForProfile(plugin, profile)));
+    return json(plugins.filter((plugin) => !plugin.manifest.internal).map((plugin) => demoPluginForProfile(plugin, profile)));
+  }
+  if (path === "/api/assistant/plugins/builtin-settings") {
+    return json(plugins.filter((plugin) => plugin.manifest.internal && plugin.manifest.settings?.length));
   }
   if (path === "/api/assistant/plugins/repository-publish/drafts") {
     const status = url.searchParams.get("status") ?? "all";
@@ -2616,7 +2619,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const usage=rows.reduce((sum,row)=>({...sum,recorded_calls:sum.recorded_calls+row.usage.recorded_calls,input_tokens:sum.input_tokens+row.usage.input_tokens,output_tokens:sum.output_tokens+row.usage.output_tokens,total_tokens:sum.total_tokens+row.usage.total_tokens,cached_input_tokens:sum.cached_input_tokens+row.usage.cached_input_tokens,usage_missing_calls:sum.usage_missing_calls+row.usage.usage_missing_calls}),{since,until,recorded_calls:0,input_tokens:0,output_tokens:0,total_tokens:0,cached_input_tokens:0,usage_missing_calls:0});
     return json({usage:{...usage,breakdown:demoUsageBreakdown({calls:usage.recorded_calls,input_tokens:usage.input_tokens,output_tokens:usage.output_tokens,cached_input_tokens:usage.cached_input_tokens,total_tokens:usage.total_tokens,missing_usage_calls:usage.usage_missing_calls})},groups:rows});
   }
-  if (path === "/api/assistant/groups" && method === "GET") return json({ groups: url.searchParams.get("profile") === telegramProfile.id ? telegramGroups : groups, plugins, live_available: true, quota_window_seconds: 5 * 3600 });
+  if (path === "/api/assistant/groups" && method === "GET") return json({ groups: url.searchParams.get("profile") === telegramProfile.id ? telegramGroups : groups, plugins: plugins.filter((plugin) => !plugin.manifest.internal), live_available: true, quota_window_seconds: 5 * 3600 });
   if (path === "/api/assistant/groups" && method === "POST") {
     const config = body.config as BotGroupSummary;
     const index = groups.findIndex((group) => group.group_id === config.group_id);

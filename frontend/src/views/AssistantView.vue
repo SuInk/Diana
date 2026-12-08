@@ -1824,6 +1824,12 @@
                 <span class="hint">关闭后不再自动看群里的图片和视频，被问到时才去看，可以省模型额度。</span>
                 <span class="hint">看图看视频用的模型在<a href="#" @click.prevent="editorTab = 'model'">「模型」标签</a>的「媒体解析」里选。</span>
               </div>
+              <!-- 文件解析已内化为基础能力，原插件页的参数挪到这里。 -->
+              <div class="field wide">
+                <span class="plugin-setting-group-label">文件附件</span>
+                <span class="hint">群友发来的文本、代码、PDF、Office、EPUB 等附件会先读出文字再交给模型。下面的参数所有机器人共用。</span>
+                <BuiltInPluginSettings ref="fileParserSettings" plugin-id="official.file-parser-go" :primary="['scanned_ocr_backend', 'deepseek_api_key']" />
+              </div>
             </div>
           </section>
 
@@ -2101,6 +2107,12 @@
                   <input id="agent-timeout" v-model.number="form.agent_command_timeout_ms" class="input" inputmode="numeric" />
                 </div>
               </template>
+              <!-- 文件交付已内化为基础能力，原插件页的参数挪到这里。 -->
+              <div class="field wide">
+                <span class="plugin-setting-group-label">发文件</span>
+                <span class="hint">模型可以把写好的代码、文档打包成文件发到会话，也能把 HTML/SVG 渲染成图片、视频或 GIF 发出。下面的参数所有机器人共用。</span>
+                <BuiltInPluginSettings ref="fileDeliverySettings" plugin-id="official.file-delivery" :primary="['owner_only', 'preview']" />
+              </div>
             </div>
           </section>
 
@@ -2533,6 +2545,7 @@ import RandomRepeatControls from "../components/RandomRepeatControls.vue";
 import ParticipationControls from "../components/ParticipationControls.vue";
 import BotMarkerList from "../components/BotMarkerList.vue";
 import AgentResidencyPanel from "../components/AgentResidencyPanel.vue";
+import BuiltInPluginSettings from "../components/BuiltInPluginSettings.vue";
 import PromptOverridesEditor from "../components/PromptOverridesEditor.vue";
 
 // 发送前审核的提示词和判断表，放在行为页「安全与审核」里，各合成一个框改。
@@ -3164,6 +3177,10 @@ const editorTabs = [
 type EditorTab = (typeof editorTabs)[number]["key"];
 const editorTab = ref<EditorTab>("access");
 const residencyPanel = ref<InstanceType<typeof AgentResidencyPanel> | null>(null);
+// 文件解析、文件交付的参数走插件设置接口，随「保存配置」一起提交。
+const fileParserSettings = ref<InstanceType<typeof BuiltInPluginSettings> | null>(null);
+const fileDeliverySettings = ref<InstanceType<typeof BuiltInPluginSettings> | null>(null);
+const builtInPluginPanels = () => [fileParserSettings.value, fileDeliverySettings.value];
 const defaultRecallReplyAutoDeleteDelaySeconds = 60;
 const maximumRecallReplyAutoDeleteDelaySeconds = 60 * 60;
 // 临时响应屏蔽的默认值与上限，和后端 types.go 里的同名常量保持一致。
@@ -5643,6 +5660,13 @@ async function save(): Promise<void> {
     } catch (error) {
       toastError(error instanceof Error ? `档位没保存成功：${error.message}` : "档位没保存成功");
     }
+    for (const panel of builtInPluginPanels()) {
+      try {
+        await panel?.applyPending();
+      } catch (error) {
+        toastError(error instanceof Error ? `文件相关设置没保存成功：${error.message}` : "文件相关设置没保存成功");
+      }
+    }
     try {
       await saveMediaBaseURLIfChanged();
     } catch (error) {
@@ -5716,7 +5740,7 @@ function markEditorClean(): void {
     editorBaseline.value = editorSnapshot();
   });
 }
-const editorDirty = computed(() => page.value === "edit" && ((editorBaseline.value !== "" && editorSnapshot() !== editorBaseline.value) || mediaBaseURLDirty.value));
+const editorDirty = computed(() => page.value === "edit" && ((editorBaseline.value !== "" && editorSnapshot() !== editorBaseline.value) || mediaBaseURLDirty.value || builtInPluginPanels().some((panel) => panel?.dirty)));
 
 async function confirmDiscardChanges(): Promise<boolean> {
   if (!editorDirty.value) return true;
@@ -5751,6 +5775,7 @@ function leaveEditor(): void {
   if (current) {
     setForm(current);
   }
+  for (const panel of builtInPluginPanels()) panel?.discard();
   creating.value = false;
   page.value = "list";
 }

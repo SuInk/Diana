@@ -442,6 +442,7 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.POST(base+"/agent-residency", h.setAgentResidency)
 	router.GET(base+"/reply-context", h.replyContext)
 	router.GET(base+"/plugins/dependencies", h.pluginDependencies)
+	router.GET(base+"/plugins/builtin-settings", h.listBuiltInPluginSettings)
 	router.POST(base+"/plugins/dependencies/:name/install", h.installPluginDependency)
 	router.POST(base+"/plugins/:id/install", h.installPlugin)
 	router.POST(base+"/plugins/:id/uninstall", h.uninstallPlugin)
@@ -1208,6 +1209,12 @@ func (h *BotHandler) listPlugins(c *gin.Context) {
 		visible = append(visible, h.withRepoSource(h.pluginStateView(c, state)))
 	}
 	c.JSON(http.StatusOK, assistant.RedactStates(visible))
+}
+
+// listBuiltInPluginSettings 返回已内化但仍有参数的能力（文件解析、文件交付）的设置，
+// 供机器人页渲染；保存仍走 /plugins/:id/settings。所有机器人共用一份。
+func (h *BotHandler) listBuiltInPluginSettings(c *gin.Context) {
+	c.JSON(http.StatusOK, assistant.RedactStates(h.runtime.Plugins().ListBuiltInSettings()))
 }
 
 // pluginStateView 补上插件页要的现填内容：机器人下拉框的候选项、按机器人算的默认提示词和插件运行状态。
