@@ -222,7 +222,7 @@ function remove(id: string) { emit("update:modelValue", props.modelValue.filter(
 .model-catalog-tools > .btn { flex: none; }
 /* 沿用设置向导里的 .model-chip 小标签：等宽小字、细边框，前面加启用勾选，后面编辑和移除。 */
 .model-catalog-list { max-height: 264px; overflow: auto; scrollbar-width: thin; }
-.model-catalog-chip { cursor: pointer; }
+.model-catalog-chip { background: transparent; cursor: pointer; }
 .model-catalog-label { display: inline-flex; align-items: center; gap: 6px; min-width: 0; cursor: pointer; }
 .model-catalog-label input { flex: 0 0 13px; width: 13px; height: 13px; margin: 0; accent-color: var(--accent); cursor: pointer; }
 .model-catalog-chip.is-off .model-chip-id { color: var(--muted); }
