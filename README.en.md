@@ -120,7 +120,7 @@ These ship with the single binary — toggle and configure them in the console, 
 - **Coding agent** — owner-only, off by default: dispatch long-running code edits and tests to local Claude Code / Codex CLIs across registered repos; jobs survive restarts and pause in chat for confirmation before dangerous actions.
 - **Web search** — time-sensitive questions are researched in parallel via a sandboxed browser by default, with global primary/fallback provider settings (Exa, Tavily, or custom).
 - **Link & file parsing** — resolves Bilibili / YouTube / X / Xiaohongshu / Douyin media and X profiles, plus group files, PDF, Office, and EPUB documents.
-- **Vision, OCR & rendered images** — vision models plus offline OCR let even text-only models "see" images; tables, flowcharts, and sequence diagrams are automatically rendered to images (Markdown / Mermaid / SVG) with on-demand font downloads.
+- **Vision & rendered images** — vision models let even text-only models "see" images; tables, flowcharts, and sequence diagrams are automatically rendered to images (Markdown / Mermaid / SVG) with on-demand font downloads.
 - **Songs, stickers & group policies** — multi-source song requests (voice on OneBot QQ, native MP3 player on Telegram), contextual sticker replies, and per-group reply hours, allow/deny lists, personas, and tool permissions.
 
 Full documentation for each ability is in the [configuration docs](https://suink.github.io/Diana/en/configuration.html).
