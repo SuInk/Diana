@@ -228,3 +228,40 @@ func TestSendDecoratedForwardReplyAuditedOnce(t *testing.T) {
 		t.Fatalf("没审过的文字卡片该审一次，实际 %d 次", len(provider.requests))
 	}
 }
+
+// 聊天回复改发合并转发卡片时，卡片里的节点和不走卡片时逐条发出的气泡一一对应。
+// 之前卡片另用一套分法（关掉换行分条）：按聊天分条切出好几条触发了转发，卡片里
+// 却只剩一个节点。
+func TestSendDecoratedForwardNodesMatchChatBubbles(t *testing.T) {
+	withFastSendTiming(t)
+	channel := &recordingChannel{}
+	cfg := BotConfig{BotAccount: "42", ForwardReplyEnabled: boolPointer(true), ForwardReplyThreshold: 0, ForwardReplyChunkThreshold: 2}
+	runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "30003", UserID: "10001"}
+	reply := "第一句话\n第二句话\n第三句话\n第四句话"
+
+	bubbles := splitEventChatReply(reply, runtime.effectiveConfigForEvent(event), event)
+	if len(bubbles) != 4 {
+		t.Fatalf("前提：聊天分条应切成 4 条，实际 %q", bubbles)
+	}
+	ctx := withReplyAccountSafetyAudited(t.Context(), reply)
+	if _, err := runtime.sendDecorated(ctx, event, reply, outboundDecoration{}); err != nil {
+		t.Fatal(err)
+	}
+	channel.mu.Lock()
+	cards := recordedCallsByAction(channel.calls, "send_group_forward_msg")
+	channel.mu.Unlock()
+	if len(cards) != 1 {
+		t.Fatalf("回复应以一张转发卡片发出，实际 %d 张", len(cards))
+	}
+	nodes, _ := cards[0].params["messages"].([]map[string]any)
+	if len(nodes) != len(bubbles) {
+		t.Fatalf("卡片节点数 %d 应等于聊天分条数 %d", len(nodes), len(bubbles))
+	}
+	for i, node := range nodes {
+		data, _ := node["data"].(map[string]any)
+		if got := forwardNodeContentText(data["content"]); strings.TrimSpace(got) != bubbles[i] {
+			t.Fatalf("第 %d 个节点 %q，应为 %q", i, got, bubbles[i])
+		}
+	}
+}

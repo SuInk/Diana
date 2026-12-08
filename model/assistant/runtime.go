@@ -7734,7 +7734,11 @@ func (r *Runtime) sendDecorated(ctx context.Context, event MessageEvent, reply s
 
 	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage &&
 		!r.replyWantsQuoteOrMention(ctx, event, cfg, reply, decoration) && shouldUseForwardReplyFor(cfg, reply, chunks) {
-		messageID, err := r.sendForwardChunksWithResult(ctx, event, reply, cfg, decoration.Verbatim)
+		split := forwardSplitChat
+		if decoration.Verbatim {
+			split = forwardSplitVerbatim
+		}
+		messageID, err := r.sendForwardChunksWithResult(ctx, event, reply, cfg, split)
 		if err == nil {
 			if messageID == "" {
 				return nil, nil
@@ -8478,12 +8482,26 @@ func (r *Runtime) sendForwardReply(ctx context.Context, event MessageEvent, repl
 }
 
 func (r *Runtime) sendForwardReplyWithResult(ctx context.Context, event MessageEvent, reply string, cfg BotConfig) (string, error) {
-	return r.sendForwardChunksWithResult(ctx, event, reply, cfg, false)
+	return r.sendForwardChunksWithResult(ctx, event, reply, cfg, forwardSplitDocument)
 }
 
-// sendForwardChunksWithResult 把回复打包成合并转发卡片。verbatim 时节点按原样分条
-// （splitVerbatimReply），否则按聊天分条，一句话一个节点。
-func (r *Runtime) sendForwardChunksWithResult(ctx context.Context, event MessageEvent, reply string, cfg BotConfig, verbatim bool) (string, error) {
+// forwardSplit 决定合并转发卡片里怎么分节点。
+type forwardSplit int
+
+const (
+	// forwardSplitDocument 用于报告这类整篇长文：不开换行分条，段落空行留在节点里
+	// （splitForwardReply）。
+	forwardSplitDocument forwardSplit = iota
+	// forwardSplitChat 用于聊天回复：节点和不走卡片时逐条发出的气泡一一对应。
+	// 要不要改发卡片本来就按聊天分条的条数判断，卡片里再换一套更粗的分法，就会
+	// 出现「分出 8 条触发了转发，卡片里却只剩 1 个节点」。
+	forwardSplitChat
+	// forwardSplitVerbatim 原样投递：只在显式分条标记处分开（splitVerbatimReply）。
+	forwardSplitVerbatim
+)
+
+// sendForwardChunksWithResult 把回复打包成合并转发卡片，按 split 分节点。
+func (r *Runtime) sendForwardChunksWithResult(ctx context.Context, event MessageEvent, reply string, cfg BotConfig, split forwardSplit) (string, error) {
 	original := reply
 	reply, event = prepareReplyDelivery(reply, event)
 	// 合并转发的节点承载不了 reply 段，标记只能剥掉，免得作为文本进转发卡片。
@@ -8491,9 +8509,12 @@ func (r *Runtime) sendForwardChunksWithResult(ctx context.Context, event Message
 		reply = rest
 	}
 	var chunks []string
-	if verbatim {
+	switch split {
+	case forwardSplitVerbatim:
 		chunks = splitVerbatimReply(reply)
-	} else {
+	case forwardSplitChat:
+		chunks = splitEventChatReply(reply, cfg, event)
+	default:
 		chunks = splitForwardReply(reply, chatSplitLimitsForEvent(cfg, event))
 	}
 	if len(chunks) == 0 {
@@ -9858,7 +9879,8 @@ func mergeLineSplitPieces(split [][]string, max int) [][]string {
 	return split
 }
 
-// Forward cards package the same messages; they do not infer new boundaries.
+// splitForwardReply 是整篇长文（报告）进卡片时的分法：不开换行分条，段落空行留在
+// 节点里。聊天回复进卡片不走这里，见 forwardSplitChat。
 func splitForwardReply(reply string, limits chatSplitLimits) []string {
 	limits.PreserveBlankLines = true
 	limits.LineSplit = false
