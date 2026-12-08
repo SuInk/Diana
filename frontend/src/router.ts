@@ -53,8 +53,6 @@ export interface NavItem {
   // covers 列出这一项还代表哪些视图。合并成一页多档之后，档位仍是各自的路由
   // 地址，侧边栏得知道停在哪个地址时该亮哪一项，否则用户会以为自己掉出了导航。
   covers?: ViewID[];
-  // footer 的条目不进主列表，放在侧边栏底部，和主题、版本这些控制台自身的东西在一起。
-  footer?: boolean;
 }
 
 // 顺序按「装机器人时的实际操作顺序」排：先看总览，再配模型、机器人、扩展和各个群，
@@ -72,7 +70,7 @@ export const navItems: NavItem[] = [
   { id: "users", label: "记忆", hint: "人员、笔记本与世界书", group: "operate", covers: ["notebook", "world-book"] },
   { id: "space", label: "小窝", hint: "机器人的房间、钱包、自述与动态", group: "operate", covers: ["self-notes", "feed"] },
   { id: "events", label: "记录", hint: "消息处理、回复决策、运行日志、好感画像与记忆账本", group: "operate", covers: ["logs", "favorability", "ledger"] },
-  { id: "settings", label: "设置", hint: "主题与系统更新", footer: true }
+  { id: "settings", label: "设置", hint: "主题与系统更新", group: "system" }
 ];
 
 // navItemCovers 判断某个视图该由哪一个侧边栏条目代表。
@@ -90,7 +88,6 @@ export function navItemForView(view: ViewID): ViewID | undefined {
 export function navSections(): { group?: NavGroup; items: NavItem[] }[] {
   const sections: { group?: NavGroup; items: NavItem[] }[] = [];
   for (const item of navItems) {
-    if (item.footer) continue;
     const last = sections[sections.length - 1];
     if (last && last.group?.id === item.group) {
       last.items.push(item);
