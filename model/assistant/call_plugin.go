@@ -541,6 +541,9 @@ type bridgeCallSet struct {
 	intent *bridgeCallIntent
 	// desktop 是操作容器屏幕的指令通道（call_screen 用），见 call_desktop.go。
 	desktop *callDesktopBridge
+	// peerPushes 是通话期间收到的接通推送，pushWait 是接通后等它的时间，见 call_peer_push.go。
+	peerPushes []bridgeCallPeerPush
+	pushWait   time.Duration
 }
 
 type bridgeCallTarget struct {
@@ -553,6 +556,8 @@ type bridgeCallTarget struct {
 	// dialed 是机器人自己拨出去的（phone_call 登记过）：不核对账号，接通后先开口。
 	dialed bool
 	reason string
+	// answeredAt 是决定接听的时刻，只认这之后到的接通推送。
+	answeredAt time.Time
 }
 
 type activeBridgeCall struct {
@@ -575,7 +580,7 @@ func (t bridgeCallTarget) describe() string {
 const bridgeCallResumeGrace = 60 * time.Second
 
 func newBridgeCallSet(plugin *CallPlugin, link *bridgeCallLink) *bridgeCallSet {
-	set := &bridgeCallSet{plugin: plugin, link: link, resumeGrace: bridgeCallResumeGrace, answered: map[string]bridgeCallTarget{}}
+	set := &bridgeCallSet{plugin: plugin, link: link, resumeGrace: bridgeCallResumeGrace, pushWait: bridgeCallPeerPushWait, answered: map[string]bridgeCallTarget{}}
 	set.desktop = newCallDesktopBridge(set)
 	return set
 }
@@ -745,6 +750,7 @@ func (s *bridgeCallSet) screen(ctx context.Context, msg callbridge.Message) {
 		return
 	case <-time.After(delay):
 	}
+	target.answeredAt = time.Now()
 	s.mu.Lock()
 	s.answered[msg.Call] = target
 	s.mu.Unlock()
@@ -782,13 +788,17 @@ func callPluginReadiness(ctx context.Context, runtime *Runtime, change PluginSta
 	return ready
 }
 
-// connected 是第二道核对：接通后读到的 账号必须是主人，读不到也挂。
+// connected 是第二道核对：接通后认出的对方账号必须是主人，认不出也挂。账号取自
+// 接通推送和 agent 读的日志，见 call_peer_push.go。
 func (s *bridgeCallSet) connected(ctx context.Context, msg callbridge.Message) {
 	s.mu.Lock()
 	target, ours := s.answered[msg.Call]
 	s.mu.Unlock()
 	if !ours {
 		return
+	}
+	if target.groupID == "" && !target.dialed {
+		msg.PeerUIN = s.callPeer(ctx, target, msg.PeerUIN)
 	}
 	if target.groupID == "" && !target.dialed && msg.PeerUIN != target.ownerID {
 		_ = s.send(callbridge.Message{Type: callbridge.TypeHangup, Call: msg.Call})
@@ -799,7 +809,7 @@ func (s *bridgeCallSet) connected(ctx context.Context, msg callbridge.Message) {
 		}
 		s.plugin.noteCall("来电「%s」接通后读不到对方账号，已挂断", msg.Name)
 		if runtime, _ := s.plugin.settings(); runtime != nil {
-			s.plugin.tellOwner(runtime, target.profileID, "no-peer", "刚才接起来一通语音电话，但读不到对方的账号，认不出是不是你，只好挂了。多半是通话插件读不到 SnowLuma 的日志（容器里的 CALL_AGENT_LOG_DIR），或者 SnowLuma 升级后日志格式变了。")
+			s.plugin.tellOwner(runtime, target.profileID, "no-peer", "刚才接起来一通语音电话，但读不到对方的账号，认不出是不是你，只好挂了。接通推送没送到 Diana，通话插件也没从 SnowLuma 日志（容器里的 CALL_AGENT_LOG_DIR）里读到，多半是 SnowLuma 升级后推送或日志格式变了。")
 		}
 		return
 	}

@@ -104,6 +104,10 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 	if event.Kind != EventKindGroup && event.Kind != EventKindPrivate {
 		return nil
 	}
+	// 私聊电话接通时客户端推的空消息：给通话核对身份用，不进聊天。
+	if r.observeCallConnectPush(event) {
+		return nil
+	}
 	if event.Edited {
 		// 改前的内容要在刷新之前取：刷新之后历史里就只剩改后的那版了。
 		before, hasBefore := r.messageRevisionBeforeEdit(event)

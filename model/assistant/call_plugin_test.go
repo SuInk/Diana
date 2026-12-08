@@ -89,6 +89,7 @@ func TestCallPluginHangsUpWhenPeerIsNotOwner(t *testing.T) {
 		plugin := NewCallPlugin()
 		notices := recordCallPluginNotices(plugin, &Runtime{})
 		calls := newBridgeCallSet(plugin, link)
+		calls.pushWait = 0
 		calls.answered["c1"] = bridgeCallTarget{profileID: "default", ownerID: "10001"}
 		calls.connected(context.Background(), callbridge.Message{Type: callbridge.TypeConnected, Call: "c1", Name: "主人", PeerUIN: peer})
 		expectBridgeCallMessage(t, got, callbridge.Message{Type: callbridge.TypeHangup, Call: "c1"})
