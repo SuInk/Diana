@@ -218,7 +218,7 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 		t.enrichCandidateDescriptions(ctx, picked)
 		items := stickerSearchItems(picked)
 		var candidateParts [][]llm.ContentPart
-		if normalizeImageInputMode(t.runtime.effectiveConfigForEvent(t.event).ImageInputMode) != ImageInputModeOff && t.runtime.chatModelReceivesImages(t.event) {
+		if normalizeImageInputMode(t.runtime.effectiveConfigForEvent(t.event).ImageInputMode) != ImageInputModeOff {
 			candidateParts = make([][]llm.ContentPart, len(items))
 			previewCount := 0
 			for index := range picked {

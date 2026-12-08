@@ -233,33 +233,6 @@ func dependencyTestRuntime(t *testing.T, provider LLMProvider, plugins *PluginMa
 	return runtime, question
 }
 
-// 识图插件设成「仅识别文字」：不附原图，等描述，把描述写进那一段。
-func TestSenderDependencyImagesTextOnlyDeliveryWaitsForDescriptions(t *testing.T) {
-	provider := &scriptedReplyProvider{description: "一只橘猫趴在键盘上"}
-	manager := NewPluginManager(NewImageOCRPlugin(nil))
-	if _, err := manager.UpdateSettings(imageOCRPluginID, map[string]any{"backend": imageOCRBackendDisabled, "delivery": imageOCRDeliveryText, "describe_enabled": true}); err != nil {
-		t.Fatal(err)
-	}
-	runtime, question := dependencyTestRuntime(t, provider, manager)
-	if runtime.chatModelReceivesImages(question) {
-		t.Fatal("text-only delivery should mean the chat model cannot see images")
-	}
-	if _, err := runtime.replyTo(context.Background(), question, question.RawMessage); err != nil {
-		t.Fatal(err)
-	}
-	messages := provider.dependencyMessages()
-	if len(messages) == 0 {
-		t.Fatal("dependency block missing")
-	}
-	block := messages[len(messages)-1]
-	if llmMessageHasImagePart(block) {
-		t.Fatal("text-only delivery must not attach pixels")
-	}
-	if !strings.Contains(block.Content, "画面描述：一只橘猫趴在键盘上") {
-		t.Fatalf("description missing:\n%s", block.Content)
-	}
-}
-
 // 描述没等到：照样回复，但写明哪张还没读到。
 func TestSenderDependencyImagesTimeoutNotesUnreadImages(t *testing.T) {
 	provider := &scriptedReplyProvider{describeErr: errors.New("vision down")}

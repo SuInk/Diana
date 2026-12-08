@@ -185,7 +185,7 @@ func TestDocumentOCRTaskPrefersRemoteOCRAndFallsBack(t *testing.T) {
 	if _, err := task.Run(context.Background(), services); err != nil {
 		t.Fatal(err)
 	}
-	if imageCalls.Load() != 0 || !strings.Contains(finalPrompt, "远程第一页") || !strings.Contains(finalPrompt, imageOCRNoTextMarker) || strings.Contains(finalPrompt, "远程第三页") {
+	if imageCalls.Load() != 0 || !strings.Contains(finalPrompt, "远程第一页") || !strings.Contains(finalPrompt, documentOCRNoTextMarker) || strings.Contains(finalPrompt, "远程第三页") {
 		t.Fatalf("image calls=%d prompt=%q", imageCalls.Load(), finalPrompt)
 	}
 	task = newDocumentOCRTask(&fakePDFRenderer{pages: 1}, "讲了什么", []scannedPDFDocument{{Name: "broken.pdf", Data: []byte("remote broken")}}, "", remote)

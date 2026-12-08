@@ -19,34 +19,27 @@ func TestGroupSettingOverridesReachPlugins(t *testing.T) {
 		"123456": {
 			GroupID: "123456",
 			PluginSettingOverrides: PluginSettingOverrides{
-				imageOCRPluginID: {
-					"backend":  imageOCRBackendLLM,
-					"model":    "群里单独指定的视觉模型",
-					"delivery": imageOCRDeliveryText,
-				},
+				fileParserPluginID: {fileParserSettingMaxChars: 3000},
 			},
 		},
 	}})
 
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "10001", MessageID: "m-1"}
-	_, cfg, ok := runtime.imageOCRActiveConfig(group)
+	_, settings, ok := runtime.pluginWithSettingsForEvent(fileParserPluginID, group)
 	if !ok {
-		t.Fatal("群里覆盖成可用的后端之后，插件应当被认为生效")
+		t.Fatal("内置插件应当生效")
 	}
-	if cfg.Backend != imageOCRBackendLLM || cfg.Model != "群里单独指定的视觉模型" {
-		t.Fatalf("群级参数没有传到插件：%#v", cfg)
-	}
-	if !cfg.textOnly() {
-		t.Fatalf("群级 delivery 覆盖没有生效：%#v", cfg)
+	if got := settings.Int(fileParserSettingMaxChars, 0); got != 3000 {
+		t.Fatalf("群级参数没有传到插件：%d", got)
 	}
 
 	// 别的群不受影响：覆盖是按群走的，不是改了全局。
 	other := MessageEvent{Kind: EventKindGroup, GroupID: "654321", UserID: "10001", MessageID: "m-2"}
-	if _, _, ok := runtime.imageOCRActiveConfig(other); ok {
-		t.Fatal("没有覆盖的群不该跟着开启")
+	if _, settings, _ := runtime.pluginWithSettingsForEvent(fileParserPluginID, other); settings.Int(fileParserSettingMaxChars, 0) != defaultFileParserMaxChars {
+		t.Fatal("没有覆盖的群不该跟着改")
 	}
 	// 私聊同理：它根本没有群配置。
-	if _, _, ok := runtime.imageOCRActiveConfig(MessageEvent{Kind: EventKindPrivate, UserID: "10001"}); ok {
+	if _, settings, _ := runtime.pluginWithSettingsForEvent(fileParserPluginID, MessageEvent{Kind: EventKindPrivate, UserID: "10001"}); settings.Int(fileParserSettingMaxChars, 0) != defaultFileParserMaxChars {
 		t.Fatal("私聊不该拿到某个群的覆盖")
 	}
 }
@@ -85,15 +78,15 @@ func TestRuntimeReadsPluginSettingsThroughGroupAwareHelper(t *testing.T) {
 // 顺带确认助手用的那个包装本身是通的：没有群配置时不报错，也不凭空启用。
 func TestPluginWithSettingsForEventWithoutGroupConfig(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
-	plugin, settings, enabled := runtime.pluginWithSettingsForEvent(imageOCRPluginID, MessageEvent{Kind: EventKindPrivate})
+	plugin, settings, enabled := runtime.pluginWithSettingsForEvent(fileParserPluginID, MessageEvent{Kind: EventKindPrivate})
 	if !enabled || plugin == nil {
 		t.Fatal("内置插件默认启用，没有群配置时也该取得到")
 	}
-	if settings.String("backend", "") != imageOCRBackendDisabled {
-		t.Fatalf("没有覆盖时应当拿到全局默认值：%q", settings.String("backend", ""))
+	if got := settings.Int(fileParserSettingMaxChars, 0); got != defaultFileParserMaxChars {
+		t.Fatalf("没有覆盖时应当拿到全局默认值：%d", got)
 	}
 	var nilRuntime *Runtime
-	if _, _, ok := nilRuntime.pluginWithSettingsForEvent(imageOCRPluginID, MessageEvent{}); ok {
+	if _, _, ok := nilRuntime.pluginWithSettingsForEvent(fileParserPluginID, MessageEvent{}); ok {
 		t.Fatal("运行时为空时不该报告启用")
 	}
 }

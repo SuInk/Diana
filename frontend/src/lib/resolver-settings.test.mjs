@@ -6,6 +6,7 @@ import ts from "typescript";
 import { parse } from "@vue/compiler-sfc";
 import { computed, ref, watch } from "vue";
 import { createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel } from "./resolver-credentials.ts";
+import { pluginSettingsForm, pluginSettingsPayload } from "./plugin-settings.ts";
 
 const source = readFileSync(new URL("../views/PluginsView.vue", import.meta.url), "utf8");
 const script = parse(source).descriptor.scriptSetup.content;
@@ -24,7 +25,7 @@ function editor() {
   const notices = [];
   const target = ref(null), form = ref({}), clears = ref([]);
   const context = vm.createContext({
-    resolverCheckLabel, Error, Element: class Element { constructor(selector) { this.selector = selector; } closest(selectors) { return selectors.split(", ").includes(this.selector); } },
+    resolverCheckLabel, pluginSettingsForm, pluginSettingsPayload, Error, Element: class Element { constructor(selector) { this.selector = selector; } closest(selectors) { return selectors.split(", ").includes(this.selector); } },
     document: new EventTarget(), window: new EventTarget(), settingsPointerTarget: null,
     settingsTarget: target, settingsForm: form, clearSecrets: clears,
     editingResolverPlatform: ref(""), resolverCookieEditor: ref(null),

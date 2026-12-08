@@ -966,7 +966,7 @@ import PluginDependencyList from "../components/PluginDependencyList.vue";
 import { navigate, viewQuery } from "../router";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { extensionLayout, setExtensionLayout } from "../lib/extension-layout";
-import { pluginForBot } from "../lib/plugin-settings";
+import { pluginForBot, pluginSettingsForm, pluginSettingsPayload } from "../lib/plugin-settings";
 import { toggleResolverChip, createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, type ResolverCredentialKey } from "../lib/resolver-credentials";
 
 const webSearchPluginID = "official.web-search";
@@ -1768,13 +1768,7 @@ function openSettings(plugin: PluginState): void {
   if (plugin.manifest.id === repositoryPublishPluginID) {
     plugin = plugins.value.find((candidate) => candidate.manifest.id === repositoryWatchPluginID) ?? plugin;
   }
-  const form: Record<string, any> = {};
-  for (const spec of plugin.manifest.settings ?? []) {
-    const value = plugin.settings?.[spec.key] ?? spec.default;
-    // 数组值拷贝一份，避免勾选直接改到列表里的原对象。
-    form[spec.key] = Array.isArray(value) ? [...value] : value;
-  }
-  settingsForm.value = form;
+  settingsForm.value = pluginSettingsForm(plugin);
   editingResolverPlatform.value = "";
   const publishForm: Record<string, any> = {};
   const publish = plugins.value.find((candidate) => candidate.manifest.id === repositoryPublishPluginID);
@@ -2003,35 +1997,8 @@ async function resetSettings(): Promise<void> {
   clearSecrets.value = [...clears];
 }
 
-// 只提交与默认值不同的键：等于默认值的键不落库，插件默认值升级后能自动跟随。
 function buildSettingsPayload(specs = settingsSpecs.value, form = settingsForm.value): Record<string, unknown> {
-  const payload: Record<string, unknown> = {};
-  for (const spec of specs) {
-    const value = form[spec.key];
-    if (spec.type === "number") {
-      // 数字输入被清空时视为使用默认值。
-      if (value === "" || value === null || Number.isNaN(Number(value))) {
-        continue;
-      }
-      if (Number(value) !== Number(spec.default)) {
-        payload[spec.key] = Number(value);
-      }
-      continue;
-    }
-    if (spec.type === "multi_select") {
-      // 数组按内容比较，与默认勾选一致时不落库。
-      const current = Array.isArray(value) ? [...value].sort() : [];
-      const defaults = Array.isArray(spec.default) ? [...(spec.default as string[])].sort() : [];
-      if (JSON.stringify(current) !== JSON.stringify(defaults)) {
-        payload[spec.key] = value;
-      }
-      continue;
-    }
-    if (value !== spec.default) {
-      payload[spec.key] = value;
-    }
-  }
-  return payload;
+  return pluginSettingsPayload(specs, form);
 }
 
 async function persistSettings(closeAfterSave: boolean): Promise<void> {
