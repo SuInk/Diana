@@ -185,7 +185,7 @@ const footnote = computed(() => {
 
 .calendar-month {
   width: 0;
-  font-size: 11px;
+  font-size: 12px;
   line-height: 15px;
   white-space: nowrap;
 }
@@ -199,10 +199,12 @@ const footnote = computed(() => {
   background: var(--surface);
 }
 
+/* 标签列铺满整行高度：窄屏横向滚动时，滑到它底下的格子被整格盖住，不露出半截。 */
 .calendar-weekday {
-  align-self: center;
-  font-size: 10px;
-  line-height: 10px;
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  line-height: 1;
 }
 
 .calendar-cell {
@@ -211,8 +213,9 @@ const footnote = computed(() => {
   padding: 0;
   border: none;
   border-radius: 2px;
-  /* 给每格描一圈细边，浅色和深色底上空格子都清晰成列。 */
-  box-shadow: inset 0 0 0 1px var(--border);
+  /* 和 GitHub 一样只压一圈几乎看不出的内描边，让同色格子之间分得开，不显成框。 */
+  outline: 1px solid var(--activity-outline);
+  outline-offset: -1px;
   cursor: pointer;
 }
 
@@ -241,12 +244,23 @@ const footnote = computed(() => {
   flex-shrink: 0;
   align-items: center;
   gap: 3px;
+  font-size: 12px;
 }
 
 .calendar-legend i {
   width: 10px;
   height: 10px;
   border-radius: 2px;
+  outline: 1px solid var(--activity-outline);
+  outline-offset: -1px;
+}
+
+.calendar-legend i:first-of-type {
+  margin-left: 2px;
+}
+
+.calendar-legend i:last-of-type {
+  margin-right: 2px;
 }
 
 .calendar-tooltip {

@@ -12,10 +12,9 @@ export function activityLevel(count: number, peak: number): number {
   return Math.min(4, Math.ceil((count / peak) * 4));
 }
 
-/** 颜色从主题强调色混出来，换配色时跟着走。 */
+/** 五档颜色照 GitHub 贡献图：空格子浅灰、有数据的由浅绿到深绿，浅色深色各一套，见 main.css 的 --activity-N。 */
 export function activityLevelColor(level: number): string {
-  if (level <= 0) return "var(--surface-2)";
-  return `color-mix(in srgb, var(--accent) ${[0, 22, 45, 70, 100][Math.min(4, level)]}%, var(--surface))`;
+  return `var(--activity-${Math.max(0, Math.min(4, level))})`;
 }
 
 /**
