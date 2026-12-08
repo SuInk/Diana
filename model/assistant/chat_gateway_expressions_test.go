@@ -41,6 +41,55 @@ func TestExtractChatGatewayExpressions(t *testing.T) {
 	}
 }
 
+// 2026-12-08 线上：模型把短 ID 裸写在正文里，没套 <sticker>，ID 原样发进了群。
+func TestApplyChatGatewayExpressionsBareStickerShortID(t *testing.T) {
+	offered := stickerFinalizeFields(StickerReplyOrderAuto)
+	shown := map[string]bool{"s_k3f9a": true, "s_0abcz": true}
+	cases := []struct {
+		name, in, text, sticker, order string
+	}{
+		{name: "at end", in: "场面一度失控哈哈s_k3f9a", text: "场面一度失控哈哈", sticker: "s_k3f9a", order: stickerOrderAfter},
+		{name: "only id", in: "s_k3f9a", text: "", sticker: "s_k3f9a", order: stickerOrderBefore},
+		{name: "first uppercase", in: "S_K3F9A 你认真的吗", text: "你认真的吗", sticker: "s_k3f9a", order: stickerOrderBefore},
+		{name: "space before", in: "你给点提示呗 s_0abcz", text: "你给点提示呗", sticker: "s_0abcz", order: stickerOrderAfter},
+		{name: "tag wins", in: "<sticker>s_0abcz</sticker>好 s_k3f9a", text: "好", sticker: "s_0abcz", order: stickerOrderBefore},
+		{name: "first bare wins", in: "嗯s_0abcz 哈s_k3f9a", text: "嗯哈", sticker: "s_0abcz", order: stickerOrderAfter},
+		{name: "not shown kept", in: "变量叫 s_zzzzz 就行", text: "变量叫 s_zzzzz 就行"},
+		{name: "fence kept", in: "```\ns_k3f9a\n```", text: "```\ns_k3f9a\n```"},
+		{name: "inline code kept", in: "写成 `s_k3f9a` 就行", text: "写成 `s_k3f9a` 就行"},
+		{name: "word boundary kept", in: "is_k3f9a 和 s_k3f9ab", text: "is_k3f9a 和 s_k3f9ab"},
+		{name: "url kept", in: "见 https://x.cn/s_k3f9a 和 www.x.cn?id=s_k3f9a", text: "见 https://x.cn/s_k3f9a 和 www.x.cn?id=s_k3f9a"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := applyChatGatewayExpressions(&agent.Response{Text: tc.in}, offered, shown)
+			if resp.Text != tc.text || resp.FinalizeFields[stickerFinalizeFieldName] != tc.sticker || resp.FinalizeFields[stickerOrderFieldName] != tc.order {
+				t.Fatalf("apply(%q) = %q %v; want %q sticker=%q order=%q", tc.in, resp.Text, resp.FinalizeFields, tc.text, tc.sticker, tc.order)
+			}
+		})
+	}
+	// 本轮没给模型看过任何贴纸时，不动正文。
+	if resp := applyChatGatewayExpressions(&agent.Response{Text: "哈哈s_k3f9a"}, offered, nil); resp.Text != "哈哈s_k3f9a" || len(resp.FinalizeFields) != 0 {
+		t.Fatalf("没有目录时不该动正文：%q %v", resp.Text, resp.FinalizeFields)
+	}
+}
+
+func TestStripBareStickerShortIDs(t *testing.T) {
+	shown := map[string]bool{"s_k3f9a": true}
+	cases := map[string]string{
+		"葡萄酒基本算主食s_k3f9a":          "葡萄酒基本算主食",
+		"a s_k3f9a b":              "a b",
+		"```\ns_k3f9a\n```s_k3f9a": "```\ns_k3f9a\n```",
+		"https://x.cn/s_k3f9a":     "https://x.cn/s_k3f9a",
+		"别的 s_zzzzz":               "别的 s_zzzzz",
+	}
+	for in, want := range cases {
+		if got := stripBareStickerShortIDs(in, shown); got != want {
+			t.Fatalf("stripBareStickerShortIDs(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
 func TestStripChatGatewayExpressionsForPreviewHidesOpenSticker(t *testing.T) {
 	if got := stripChatGatewayExpressionsForPreview("哈哈<sticker>笑"); got != "哈哈" {
 		t.Fatalf("preview = %q, want 哈哈", got)
@@ -49,7 +98,7 @@ func TestStripChatGatewayExpressionsForPreviewHidesOpenSticker(t *testing.T) {
 
 func TestApplyChatGatewayExpressions(t *testing.T) {
 	offered := append(stickerFinalizeFields(StickerReplyOrderAuto), reactionFinalizeFields(PlatformOneBotV11)...)
-	resp := applyChatGatewayExpressions(&agent.Response{Text: `<react emoji="264"/>绷不住了<sticker>笑哭</sticker>`}, offered)
+	resp := applyChatGatewayExpressions(&agent.Response{Text: `<react emoji="264"/>绷不住了<sticker>笑哭</sticker>`}, offered, nil)
 	if resp.Text != "绷不住了" {
 		t.Fatalf("text = %q", resp.Text)
 	}
@@ -65,13 +114,13 @@ func TestApplyChatGatewayExpressions(t *testing.T) {
 	}
 
 	// send 已经填过的不覆盖。
-	resp = applyChatGatewayExpressions(&agent.Response{Text: "<sticker>新的</sticker>嗯", FinalizeFields: map[string]string{stickerFinalizeFieldName: "旧的"}}, offered)
+	resp = applyChatGatewayExpressions(&agent.Response{Text: "<sticker>新的</sticker>嗯", FinalizeFields: map[string]string{stickerFinalizeFieldName: "旧的"}}, offered, nil)
 	if resp.FinalizeFields[stickerFinalizeFieldName] != "旧的" || resp.Text != "嗯" {
 		t.Fatalf("send 填过的表情包被覆盖：%q %v", resp.Text, resp.FinalizeFields)
 	}
 
 	// 这一轮没提供的字段只摘标签不投递。
-	resp = applyChatGatewayExpressions(&agent.Response{Text: `<react emoji="264"/><sticker>猫</sticker>嗯`}, nil)
+	resp = applyChatGatewayExpressions(&agent.Response{Text: `<react emoji="264"/><sticker>猫</sticker>嗯`}, nil, nil)
 	if resp.Text != "嗯" || len(resp.FinalizeFields) != 0 {
 		t.Fatalf("未提供的字段不该投递：%q %v", resp.Text, resp.FinalizeFields)
 	}
