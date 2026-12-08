@@ -238,17 +238,34 @@ func dropUnusableDianaMentions(text string, acceptable func(id string) bool) str
 var plainIDMentionPattern = regexp.MustCompile(mentionCodeSpanAlternation +
 	`(^|[\s>）)】\]])@([A-Za-z0-9_-]{5,64})([^A-Za-z0-9_-]|$)`)
 
-// promotePlainIDMentions 把「@<成员 ID>」纯文本改回提及标记。
+// namedIDMentionPattern 匹配照抄聊天记录写法的「@昵称（账号 ID）」「@昵称 (账号 ID)」。
+var namedIDMentionPattern = regexp.MustCompile(mentionCodeSpanAlternation +
+	`(^|[\s>）)】\]])@([^\s@（()<>]{1,32}?) ?[（(]([A-Za-z0-9_-]{5,64})[）)]`)
+
+// promotePlainIDMentions 把「@<成员 ID>」「@昵称（成员 ID）」纯文本改回提及标记。
 //
 // 模型偶尔不写 <diana-at/>，直接写「@im_user_xxx」：它照抄的是自己历史发言里渲染
 // 出来的样子（见 assistantHistoryPlainText）。隐私代理把别名还原成真实 ID 之后，
 // 这串数字就当正文发进了群，对方没有提醒，读的人也认不出是谁。模型本意就是 @ 这个
 // 人，所以只要 ID 是本会话里认得的成员，就当成真提及发；认不出的数字原样留着，
 // 可能本来就是在说一个号码。
+//
+// 聊天记录里 @ 写成「@昵称（ID）」，模型也会照抄这种写法：2026-12-08 生产上回复末尾
+// 写了「@Yuki（u_1qxas）」，别名还原后成了「@Yuki（真实 QQ 号）」原样发进群。
 func promotePlainIDMentions(text string, known func(id string) bool) string {
 	if !strings.Contains(text, "@") {
 		return text
 	}
+	text = namedIDMentionPattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		match := namedIDMentionPattern.FindStringSubmatch(token)
+		if match == nil || !known(match[3]) {
+			return token
+		}
+		return match[1] + mentionMarkerFor(match[3])
+	})
 	// 匹配会吃掉提及后面那个分隔字符，「@a @b」一遍只认得出 @a，所以重复到不再变化。
 	for range 8 {
 		next := plainIDMentionPattern.ReplaceAllStringFunc(text, func(token string) string {

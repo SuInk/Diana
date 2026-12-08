@@ -411,3 +411,18 @@ func TestOutgoingPromotesPlainIDMentionsOfKnownMembers(t *testing.T) {
 		t.Fatalf("私聊被改写了：%q", got)
 	}
 }
+
+func TestPromoteNamedIDMentions(t *testing.T) {
+	known := func(id string) bool { return id == "100200301" }
+	cases := map[string]string{
+		"停不下来的感觉 @Yuki（100200301）":      "停不下来的感觉 " + mentionMarkerFor("100200301"),
+		"@Yuki (100200301) 你看":          mentionMarkerFor("100200301") + " 你看",
+		"问问 @小雪（100200301）和 @别人（99999）": "问问 " + mentionMarkerFor("100200301") + "和 @别人（99999）",
+		"代码里 `@Yuki（100200301）` 不动":     "代码里 `@Yuki（100200301）` 不动",
+	}
+	for input, want := range cases {
+		if got := promotePlainIDMentions(input, known); got != want {
+			t.Fatalf("promotePlainIDMentions(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
