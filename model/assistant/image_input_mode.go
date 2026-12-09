@@ -281,10 +281,27 @@ func (m *imageTextMode) message(ctx context.Context, event MessageEvent, text st
 			text = overrides.render(promptNoteImageOnlyMultiSpec, map[string]string{"images": itoa(len(descriptions))})
 		}
 	}
-	lines := []string{"<image_descriptions>", overrides.text(promptImageTextModeSpec)}
+	ownImages := 0
+	for _, segment := range event.Segments {
+		if segment.Type == "image" && len(availableImageURLs([]MessageSegment{segment})) > 0 {
+			ownImages++
+		}
+	}
+	var lines []string
 	seen := map[string]int{}
 	var fallback []string
 	for index, description := range descriptions {
+		// 这一轮自己带的表情包和聊天记录一个写法：描述填进正文里的 <sticker message_id=…>，
+		// 不进下面的图片描述段。那一段的段头是「描述够用就直接答」，是给要看的图用的；
+		// 表情包放进去，模型就把画面当成要回应的内容（2026-12-09 线上回了「配这张心虚
+		// 假笑表情就很贴」）。引用的表情包多半是在问这张图，照旧列在描述段里。
+		if index < ownImages && description != "" {
+			if _, sticker := StickerSegmentLabel(images[index]); sticker {
+				text = inlineCurrentStickerDescription(text, event.MessageID, images[index], description)
+				continue
+			}
+		}
+		number := len(lines) + 1
 		switch {
 		case description == "":
 			description = "（视觉模型没能描述这张图，原图附在消息后面，直接看原图）"
@@ -296,7 +313,7 @@ func (m *imageTextMode) message(ctx context.Context, event MessageEvent, text st
 		case seen[description] > 0:
 			description = fmt.Sprintf("（和图片%d是同一张）", seen[description])
 		default:
-			seen[description] = index + 1
+			seen[description] = number
 		}
 		label := "图片"
 		if index < len(images) {
@@ -304,10 +321,13 @@ func (m *imageTextMode) message(ctx context.Context, event MessageEvent, text st
 				label = "表情包"
 			}
 		}
-		lines = append(lines, fmt.Sprintf("%s%d：%s", label, index+1, description))
+		lines = append(lines, fmt.Sprintf("%s%d：%s", label, number, description))
 	}
-	lines = append(lines, "</image_descriptions>")
-	text = strings.TrimSpace(text + "\n\n" + strings.Join(lines, "\n"))
+	if len(lines) > 0 {
+		block := append([]string{"<image_descriptions>", overrides.text(promptImageTextModeSpec)}, lines...)
+		block = append(block, "</image_descriptions>")
+		text = strings.TrimSpace(text + "\n\n" + strings.Join(block, "\n"))
+	}
 	if len(fallback) == 0 {
 		return llm.Message{Role: llm.RoleUser, Content: text}, nil
 	}
@@ -317,6 +337,19 @@ func (m *imageTextMode) message(ctx context.Context, event MessageEvent, text st
 		parts = append(parts, llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: imageURL, Detail: detail})
 	}
 	return llm.Message{Role: llm.RoleUser, Content: text, Parts: parts}, failures
+}
+
+// inlineCurrentStickerDescription 把正文里这张表情包的 <sticker message_id=…/> 占位换成
+// <sticker message_id=…>描述</sticker>；正文里没有占位（非极简模式）就在末尾补一行。
+func inlineCurrentStickerDescription(text, messageID string, segment MessageSegment, description string) string {
+	id := firstNonEmpty(strings.TrimSpace(segment.Data["source_message_id"]), strings.TrimSpace(messageID))
+	// 占位可能在追发的 JSON 字符串里，描述里的英文双引号和反斜杠换掉，免得把 JSON 截断。
+	description = strings.NewReplacer(`"`, "'", `\`, "/").Replace(compactRecallImageDescription(description))
+	filled := currentImageTagWithBody(id, segment, description)
+	if placeholder := currentImageTag(id, segment); id != "" && strings.Contains(text, placeholder) {
+		return strings.Replace(text, placeholder, filled, 1)
+	}
+	return strings.TrimSpace(text + "\n" + filled)
 }
 
 // replaceImageParts 是模型出口的兜底：拼消息时换不到的图（工具返回的截图、插件

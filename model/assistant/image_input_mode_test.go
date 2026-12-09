@@ -345,17 +345,39 @@ func TestImageTextModeFallsBackToPixelsWhenDescriptionFails(t *testing.T) {
 	}
 }
 
-// 表情包标成「表情包」，模型才知道那是一句语气、不是要它点评的画面。
-func TestImageTextModeLabelsStickers(t *testing.T) {
+// 这一轮自己带的表情包和聊天记录一个写法：描述填进 <sticker message_id=…>，不进图片描述段。
+func TestImageTextModeInlinesCurrentStickers(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := photoEvent("30003", "10001", 1_800_000_000)
 	event.Segments[0].Data[recallImageDescriptionKey] = "猫猫歪头，表示没听懂"
 	event.Segments[0].Data["sub_type"] = "1"
 	ctx := withImageTextMode(context.Background(), runtime, event)
 
-	message, _ := llmMessageFromEventWithImageDetail(ctx, event, "", nil, "high")
-	if !strings.Contains(message.Content, "表情包1：猫猫歪头") || strings.Contains(message.Content, "图片1：") {
-		t.Fatalf("sticker should be labelled as a sticker:\n%s", message.Content)
+	message, _ := llmMessageFromEventWithImageDetail(ctx, event, "<sticker message_id=30003/>", nil, "high")
+	if message.Content != "<sticker message_id=30003>猫猫歪头，表示没听懂</sticker>" {
+		t.Fatalf("sticker should be written inline like history:\n%s", message.Content)
+	}
+
+	// 2026-12-09 线上：先说一句、再追发一张表情包，合并成一轮。追发在 JSON 里写占位，
+	// 识图描述填回占位，不再单独列成「表情包1：……」。
+	root := MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "10001", MessageID: "root",
+		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "虽然胜率只有不到 5%"}}}}
+	follow := photoEvent("m_s", "10001", 1_800_000_001)
+	follow.Segments[0].Data[recallImageDescriptionKey] = `男人侧目假笑，像"心虚"`
+	follow.Segments[0].Data["sub_type"] = "1"
+	text := updatedReplyRequestText("虽然胜率只有不到 5%", []replyRequestContext{requestContextForReply(follow, "")})
+	merged := attachInboundTurnMedia(root, []MessageEvent{follow})
+	message, _ = llmMessageFromEventWithImageDetail(withImageTextMode(context.Background(), runtime, merged), merged, text, nil, "high")
+	if !strings.Contains(message.Content, `"text":"<sticker message_id=m_s>男人侧目假笑，像'心虚'</sticker>"`) || strings.Contains(message.Content, "image_descriptions") {
+		t.Fatalf("follow-up sticker should be filled into its placeholder:\n%s", message.Content)
+	}
+
+	// 普通照片照旧进图片描述段。
+	photo := photoEvent("30004", "10001", 1_800_000_000)
+	photo.Segments[0].Data[recallImageDescriptionKey] = "一盘刚出锅的红烧肉"
+	message, _ = llmMessageFromEventWithImageDetail(withImageTextMode(context.Background(), runtime, photo), photo, "", nil, "high")
+	if !strings.Contains(message.Content, "图片1：一盘刚出锅的红烧肉") {
+		t.Fatalf("a photo should stay in the description block:\n%s", message.Content)
 	}
 }
 
