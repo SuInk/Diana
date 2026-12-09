@@ -159,7 +159,8 @@ func TestScheduledQuerySendFailurePersistsResultAndRetriesWithoutLLM(t *testing.
 		t.Fatalf("delivery retry reran LLM: requests=%d", len(provider.requests))
 	}
 	groupAttempts := channel.attemptTexts("123456")
-	if !containsText(groupAttempts, pendingMessage) {
+	// 结果是模型写的发言，按聊天分条发，句号和聊天回复一样去掉。
+	if !containsText(groupAttempts, strings.TrimSuffix(pendingMessage, "。")) {
 		t.Fatalf("held result never reached the group: attempts=%#v pending=%q", groupAttempts, pendingMessage)
 	}
 	// 报过警就得说一声好了，否则订阅者只知道坏消息。

@@ -1138,7 +1138,12 @@ func (r *Runtime) deliverOneTimeReminder(ctx context.Context, item Reminder, con
 	if !missed && strings.TrimSpace(item.UserID) != "" && IsOneBotPlatform(r.currentPlatform(source)) {
 		_, _ = r.sendPoke(ctx, source, item.UserID, pokeSceneReminder)
 	}
-	err := r.sendSubscriberNotice(ctx, source, notice)
+	noticeCtx := ctx
+	if item.RunQuery {
+		// 执行出的结果是模型写的发言，按聊天分条；原样的「提醒你：…」仍是一条。
+		noticeCtx = withGeneratedNotice(ctx)
+	}
+	err := r.sendSubscriberNotice(noticeCtx, source, notice)
 	if err == nil {
 		// 提醒刚找过这个人：接下来一分钟里他随口一句，主动接话不必再把提醒说一遍。
 		r.noteTriggeredDelivery(source)
@@ -1169,7 +1174,7 @@ func (r *Runtime) runClaimedScheduledQuery(ctx context.Context, item Reminder) (
 	startedAt := time.Now()
 	source := r.sourceEventForReminder(item)
 	if pending := strings.TrimSpace(item.PendingDelivery); pending != "" {
-		return startedAt, r.sendSubscriberNotice(ctx, source, pending)
+		return startedAt, r.sendSubscriberNotice(withGeneratedNotice(ctx), source, pending)
 	}
 
 	// 前置检查不占回复并发名额：它不叫模型，一分钟一轮的检查不该挤掉聊天回复。
@@ -1190,7 +1195,7 @@ func (r *Runtime) runClaimedScheduledQuery(ctx context.Context, item Reminder) (
 	if err := r.storeReminderPending(item.ID, message); err != nil {
 		return startedAt, err
 	}
-	return startedAt, r.sendSubscriberNotice(ctx, source, message)
+	return startedAt, r.sendSubscriberNotice(withGeneratedNotice(ctx), source, message)
 }
 
 // repositoryWatchRoundBudget 是一轮检查的总时长上限：按订阅自己的轮询间隔来，

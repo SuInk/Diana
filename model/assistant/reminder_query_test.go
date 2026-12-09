@@ -139,7 +139,8 @@ func TestQueryReminderSendFailureRetriesWithoutRerunningAgent(t *testing.T) {
 	if len(provider.requests) != 1 {
 		t.Fatalf("retry reran agent: requests=%d", len(provider.requests))
 	}
-	if !containsText(channel.attemptTexts("12345"), "主队 2:1 赢了。") {
+	// 结果是模型写的发言，按聊天分条发，句号和聊天回复一样去掉。
+	if !containsText(channel.attemptTexts("12345"), "主队 2:1 赢了") {
 		t.Fatalf("held result never reached the group: %#v", channel.attemptTexts("12345"))
 	}
 	done := store.items[0]
