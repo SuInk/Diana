@@ -250,7 +250,7 @@ func TestDirectReplySeparateTopicSteersIntoRunningTurn(t *testing.T) {
 	r.noteDirectedInbound(follow)
 	_, _, handled, outcome := r.prepareMessageEvent(context.Background(), follow)
 	close(base.releaseFirst)
-	if handled || outcome != "merged_into_reply" {
+	if handled || outcome != inboundOutcomeSteeredIntoTurn {
 		t.Errorf("separate question should be steered into the running turn: handled=%v outcome=%s", handled, outcome)
 	}
 	select {

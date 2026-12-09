@@ -5,6 +5,8 @@ package assistant
 
 import (
 	"context"
+	"fmt"
+	"sync"
 	"testing"
 	"time"
 )
@@ -166,6 +168,111 @@ func TestSteerIntoRunningTurn(t *testing.T) {
 	}
 	if r.steerIntoRunningTurn(gateTestEvent("5", "e"), "晚了") {
 		t.Fatal("closed steer must not accept messages")
+	}
+}
+
+// 同一条消息只接一次；一轮最多接 sessionSteerMaxMessages 条，再来的不接、排到这一轮后面。
+func TestSteerIntoRunningTurnDedupesAndCaps(t *testing.T) {
+	r := &Runtime{}
+	root := gateTestEvent("1", "a")
+	ctx, release, _ := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), root)
+	defer release()
+	steer, closeSteer := r.openSessionSteer(ctx, root)
+	defer closeSteer()
+	for range 3 {
+		if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+			t.Fatal("a message already steered in should still report steered")
+		}
+	}
+	if len(steer.Take()) != 1 {
+		t.Fatal("take should return one prompt")
+	}
+	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") || steer.Pending() {
+		t.Fatal("a message already taken by the turn must not be steered in again")
+	}
+	for i := 1; i < sessionSteerMaxMessages; i++ {
+		if !r.steerIntoRunningTurn(gateTestEvent(fmt.Sprintf("m%d", i), "c"), "还有") {
+			t.Fatalf("message %d should be steered in", i)
+		}
+	}
+	if r.steerIntoRunningTurn(gateTestEvent("over", "c"), "再来") {
+		t.Fatal("messages beyond the cap must wait for the next turn")
+	}
+	steer.r.turnGateMu.Lock()
+	pending := len(steer.pending)
+	steer.r.turnGateMu.Unlock()
+	if pending != sessionSteerMaxMessages-1 {
+		t.Fatalf("pending = %d, want %d", pending, sessionSteerMaxMessages-1)
+	}
+}
+
+// retryCountingInboundStore 记每条入站事件被重新排队的次数。
+type retryCountingInboundStore struct {
+	*memoryInboundEventStore
+	retryMu sync.Mutex
+	retries map[string]int
+}
+
+func (s *retryCountingInboundStore) RetryInboundEvent(ctx context.Context, id string, leaseOwner string, at time.Time, reason string) error {
+	s.retryMu.Lock()
+	s.retries[id]++
+	s.retryMu.Unlock()
+	return s.memoryInboundEventStore.RetryInboundEvent(ctx, id, leaseOwner, at, reason)
+}
+
+func (s *retryCountingInboundStore) retryCount(id string) int {
+	s.retryMu.Lock()
+	defer s.retryMu.Unlock()
+	return s.retries[id]
+}
+
+func (s *retryCountingInboundStore) outcome(id string) string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if record := s.records[id]; record != nil && record.state == "done" {
+		return record.outcome
+	}
+	return ""
+}
+
+// 别人在一轮跑着时 @ 机器人：入站队列里这条接进那一轮就算处理完，不能被当成连发交接
+// 重新排队。2026-12-09 生产上就是这样，同一条消息被重排、再接进同一轮几十万次。
+func TestSteeredInboundEventCompletesWithoutRequeue(t *testing.T) {
+	store := &retryCountingInboundStore{memoryInboundEventStore: newMemoryInboundEventStore(), retries: map[string]int{}}
+	provider := &directReplyMergeProvider{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{})}
+	channel := newQueueTestChannel()
+	runtime := newQueuedTestRuntime(channel, store, provider)
+	startTestRuntime(t, runtime)
+
+	now := time.Now().Unix()
+	root := queuedDirectTestEvent("root", now)
+	if _, _, err := store.EnqueueInboundEvent(context.Background(), sessionKey(root), root); err != nil {
+		t.Fatal(err)
+	}
+	runtime.wakeInboundWorkers()
+	waitForSignal(t, provider.firstStarted)
+
+	follow := queuedDirectTestEvent("follow", now+1)
+	follow.UserID = "10002"
+	follow.RawMessage = "Diana 还有我的问题"
+	follow.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": follow.RawMessage}}}
+	followID, _, err := store.EnqueueInboundEvent(context.Background(), sessionKey(follow), follow)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.wakeInboundWorkers()
+	waitForCondition(t, 3*time.Second, func() bool { return store.outcome(followID) != "" })
+	if got := store.outcome(followID); got != inboundOutcomeSteeredIntoTurn {
+		t.Fatalf("follow outcome = %q, want %q", got, inboundOutcomeSteeredIntoTurn)
+	}
+	close(provider.releaseFirst)
+	waitForCondition(t, 5*time.Second, func() bool { return channel.sentCount() == 1 })
+	time.Sleep(200 * time.Millisecond)
+	if got := store.retryCount(followID); got != 0 {
+		t.Fatalf("steered event was requeued %d times", got)
+	}
+	if got := channel.sentCount(); got != 1 {
+		t.Fatalf("sent %d replies, want one reply covering both", got)
 	}
 }
 
