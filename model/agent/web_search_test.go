@@ -362,7 +362,7 @@ func TestWebSearchToolKeepsLongSnippetWhole(t *testing.T) {
 		if err := json.Unmarshal([]byte(output), &result); err != nil {
 			t.Fatalf("output is not valid JSON: %v\n%s", err, output)
 		}
-		if result.Status != "ok" || len(result.Results) != 1 || webSearchModelRunes(output) > ReadingPageMaxChars {
+		if result.Status != "ok" || len(result.Results) != 1 || webSearchModelRunes(output) > ToolOutputMaxChars {
 			t.Fatalf("page %d: %d model runes, status %q, %d results", page, webSearchModelRunes(output), result.Status, len(result.Results))
 		}
 		snippet.WriteString(result.Results[0].Snippet)
