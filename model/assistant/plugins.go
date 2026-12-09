@@ -1549,7 +1549,6 @@ const (
 	resolverSettingYTDLPCookies   = "ytdlp_cookies_path"
 	resolverSettingCookiesBrowser = "ytdlp_cookies_from_browser"
 	resolverSettingProxyURL       = "proxy_url"
-	resolverSettingProxyPlatforms = "proxy_platforms"
 
 	defaultResolverMaxLinks        = 5
 	defaultResolverTimeoutSeconds  = 20
@@ -1829,17 +1828,9 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 			{
 				Key:         resolverSettingProxyURL,
 				Label:       "解析代理",
-				Description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。",
+				Description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。链接解析的请求全部经它出站；需要按平台或域名分流的，在代理软件里配规则。",
 				Type:        PluginSettingTypeString,
 				Default:     "",
-			},
-			{
-				Key:         resolverSettingProxyPlatforms,
-				Label:       "走解析代理的平台",
-				Description: "按链接所属平台决定走不走解析代理，接口、短链、媒体下载和 yt-dlp 一致；没勾的直连。海外服务器配国内代理时，只勾 B 站、抖音、小红书、微博、知乎、小黑盒这些国内平台即可。「其他网站」指认不出平台的普通链接。",
-				Type:        PluginSettingTypeMultiSelect,
-				Default:     resolverProxyPlatformKeys(),
-				Options:     resolverProxyPlatformOptions(),
 			},
 			{Key: resolverSettingCookiesBrowser, Label: "yt-dlp 浏览器凭据来源", Description: "所有机器人共用的 yt-dlp 浏览器名称或配置档；留空不读取浏览器 Cookie。", Type: PluginSettingTypeString, Default: ""},
 		},
@@ -1868,8 +1859,6 @@ type resolverCredentials struct {
 	YTDLPCookies   string
 	CookiesBrowser string
 	ProxyURL       string
-	// ProxyPlatforms 是走解析代理的平台；nil 表示没设置过，全部走代理。
-	ProxyPlatforms []string
 }
 
 // Missing credentials stay empty; process environment is read only during migration.
@@ -1882,17 +1871,7 @@ func resolverCredentialsFromSettings(settings SettingValues) resolverCredentials
 		YTDLPCookies:   strings.TrimSpace(settings.String(resolverSettingYTDLPCookies, "")),
 		CookiesBrowser: strings.TrimSpace(settings.String(resolverSettingCookiesBrowser, "")),
 		ProxyURL:       strings.TrimSpace(settings.String(resolverSettingProxyURL, "")),
-		ProxyPlatforms: resolverProxyPlatformsFromSettings(settings),
 	}
-}
-
-// resolverProxyPlatformsFromSettings 读「走解析代理的平台」：没设置过返回 nil（全部走），
-// 设置成全不勾返回空切片（全部直连）。
-func resolverProxyPlatformsFromSettings(settings SettingValues) []string {
-	if _, configured := settings[resolverSettingProxyPlatforms]; !configured {
-		return nil
-	}
-	return append([]string{}, settings.StringSlice(resolverSettingProxyPlatforms)...)
 }
 
 // resolveOptions 汇总一次消息解析用到的生效设置。
@@ -1961,12 +1940,9 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 	legacyResolver := p.videoDownloader != nil || p.twitterPostFetcher != nil || p.twitterMediaDownloader != nil
 	for _, raw := range urls {
 		platform := ""
-		linkCtx := mediaCtx
 		if parsed, err := url.Parse(raw); err == nil {
 			key, label := platformKeyAndLabel(parsed.Hostname())
 			platform = key
-			// 解析代理按链接所属平台决定，这条链接引出的接口、短链和 CDN 下载都跟着它走。
-			linkCtx = withResolverLinkPlatform(mediaCtx, key)
 			if key != "" && !slices.Contains(opts.enabledPlatforms, key) {
 				// 未启用的平台整条跳过，不进上下文。跳过必须留痕，否则用户
 				// 只看到「链接没反应」，无法区分是开关没勾还是解析失败。
@@ -1978,7 +1954,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 			continue
 		}
 		if legacyResolver && isKnownResolverPlatformURL(raw) {
-			media := p.resolveKnownPlatform(linkCtx, req, raw)
+			media := p.resolveKnownPlatform(mediaCtx, req, raw)
 			// 平台接口读不出来但页面渲染能读到的，交给沙盒浏览器，别把「这条抓取
 			// 路径失败」写成「内容不存在」发进群。
 			if media.DeferToBrowser && req.SandboxedBrowserEnabled {
@@ -2005,7 +1981,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 		// X 主页、X 站内长文、GitHub 和知乎都是纯文字结果，关掉媒体下载也应该照常解析；
 		// 长文页对游客返回 404，落到通用抓取只会得到一句「未能获取网页内容」。
 		if downloadMedia || (opts.fetchTitle && (twitterProfileHandle(raw) != "" || twitterArticleID(raw) != "" || isGitHubURL(raw) || isZhihuContentURL(raw))) {
-			if media := p.resolveSocialMedia(linkCtx, req, raw, maxImages, opts.cacheTTL); media.Suppressed {
+			if media := p.resolveSocialMedia(mediaCtx, req, raw, maxImages, opts.cacheTTL); media.Suppressed {
 				continue
 			} else if media.Handled {
 				media.ForwardMessages = resolverSocialForwardMessages(media)
@@ -2440,20 +2416,6 @@ func resolverPlatformOptions() []PluginSettingOption {
 		options = append(options, PluginSettingOption{Value: platform.key, Label: label})
 	}
 	return options
-}
-
-// resolverProxyPlatformKeys 是「走解析代理的平台」的默认值：全部平台加其他网站。
-func resolverProxyPlatformKeys() []string {
-	return append(resolverPlatformKeys(), resolverProxyOtherSites)
-}
-
-// resolverProxyPlatformOptions 生成「走解析代理的平台」的勾选项。
-func resolverProxyPlatformOptions() []PluginSettingOption {
-	options := make([]PluginSettingOption, 0, len(resolverPlatforms)+1)
-	for _, platform := range resolverPlatforms {
-		options = append(options, PluginSettingOption{Value: platform.key, Label: platform.label})
-	}
-	return append(options, PluginSettingOption{Value: resolverProxyOtherSites, Label: "其他网站"})
 }
 
 // compactWhitespace 压缩文本中的连续空白。
