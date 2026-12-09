@@ -103,14 +103,14 @@ func (f *musicFetcher) effectiveProxy(cfg musicConfig) (*url.URL, string, error)
 		if strings.TrimSpace(cfg.Proxy.URL) == "" {
 			return nil, "", errors.New("音乐代理选了自定义地址，但代理地址没填")
 		}
-		parsed, err := parseMusicProxyURL(cfg.Proxy.URL)
+		parsed, err := parseProxyURL("音乐代理", cfg.Proxy.URL)
 		return parsed, "自定义地址", err
 	case musicProxyResolver:
 		raw, origin := f.resolverProxyURL()
 		if raw == "" {
 			return nil, "", errors.New("音乐代理选了沿用链接解析的代理，但链接解析没填「解析代理」，也没有 DIANA_RESOLVER_PROXY 环境变量")
 		}
-		parsed, err := parseMusicProxyURL(raw)
+		parsed, err := parseProxyURL("音乐代理", raw)
 		return parsed, origin, err
 	case musicProxySystem:
 		// 用一个 QQ 音乐地址问环境变量，HTTPS_PROXY、HTTP_PROXY、ALL_PROXY 和 NO_PROXY 的规则都照标准库来。
@@ -174,20 +174,21 @@ func (p *MusicPlugin) ProxyStatus(settings SettingValues) MusicProxyStatus {
 	return status
 }
 
-func parseMusicProxyURL(raw string) (*url.URL, error) {
+// parseProxyURL 校验管理员填的代理地址，label 是报错里用的设置项名称。
+func parseProxyURL(label, raw string) (*url.URL, error) {
 	raw = strings.TrimSpace(raw)
 	parsed, err := url.Parse(raw)
 	// 报错里不带原文：地址里可能嵌着代理密码。
 	if err != nil {
-		return nil, errors.New("音乐代理地址格式不对")
+		return nil, errors.New(label + "地址格式不对")
 	}
 	switch parsed.Scheme {
 	case "http", "https", "socks5", "socks5h":
 	default:
-		return nil, errors.New("音乐代理只支持 http、https、socks5、socks5h")
+		return nil, errors.New(label + "只支持 http、https、socks5、socks5h")
 	}
 	if parsed.Hostname() == "" {
-		return nil, errors.New("音乐代理地址缺少主机")
+		return nil, errors.New(label + "地址缺少主机")
 	}
 	return parsed, nil
 }

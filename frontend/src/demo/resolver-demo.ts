@@ -47,7 +47,7 @@ export const resolverDemoManifest: PluginManifest & { can_ask_agent: boolean } =
     { key: "xhs_cookie", label: "小红书 Cookie", description: "所有机器人共用的小红书 Cookie。已配置时留空沿用，点击清除后保存才删除；不配置时无法解析需要登录的内容。", type: "string", default: "", secret: true },
     { key: "zhihu_cookie", label: "知乎 Cookie", description: "所有机器人共用的知乎 Cookie，需要包含 z_c0 和 d_c0。已配置时留空沿用，点击清除后保存才删除；知乎不登录读不到正文，不配置时只能按普通网页抓取。", type: "string", default: "", secret: true },
     { key: "ytdlp_cookies_path", label: "yt-dlp Cookie 文件路径", description: "共享的 Netscape 格式 Cookie 文件路径。检测只检查文件可读性与格式，不代表已登录。", type: "string", default: "" },
-    { key: "proxy_url", label: "解析代理", description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890。", type: "string", default: "" },
+    { key: "proxy_url", label: "解析代理", description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。链接解析的请求全部经它出站；需要按平台或域名分流的，在代理软件里配规则。", type: "string", default: "" },
     { key: "ytdlp_cookies_from_browser", label: "yt-dlp 浏览器凭据来源", description: "所有机器人共用的 yt-dlp 浏览器名称或配置档；留空不读取浏览器 Cookie。", type: "string", default: "" }
   ]
 };

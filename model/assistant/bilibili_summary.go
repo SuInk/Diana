@@ -11,6 +11,7 @@ import (
 	"path"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -54,10 +55,6 @@ func fetchBilibiliAIConclusion(ctx context.Context, raw string, view bilibiliVie
 		return "", false
 	}
 
-	var nav bilibiliWBIResponse
-	if !fetchBilibiliJSON(ctx, "https://api.bilibili.com/x/web-interface/nav", "https://www.bilibili.com/", &nav) {
-		return "", false
-	}
 	params := url.Values{
 		"bvid": {view.Data.BVID},
 		"cid":  {strconv.FormatInt(cid, 10)},
@@ -65,7 +62,7 @@ func fetchBilibiliAIConclusion(ctx context.Context, raw string, view bilibiliVie
 	if view.Data.Owner.Mid > 0 {
 		params.Set("up_mid", strconv.FormatInt(view.Data.Owner.Mid, 10))
 	}
-	signed, ok := signBilibiliWBI(params, nav.Data.WBIImage.ImageURL, nav.Data.WBIImage.SubURL, time.Now())
+	signed, ok := signBilibiliWBIParams(ctx, params)
 	if !ok {
 		return "", false
 	}
@@ -85,6 +82,39 @@ func selectedBilibiliCID(raw string, view bilibiliViewResponse) int64 {
 		cid = view.Data.Pages[pageNumber-1].CID
 	}
 	return cid
+}
+
+// bilibiliWBIKeyCache 缓存 nav 接口给的 WBI 密钥。B 站大约每天才换一次，
+// 不必每次解析都多打一次 nav；取失败不缓存，下次再试。
+var bilibiliWBIKeyCache struct {
+	sync.Mutex
+	imageURL, subURL string
+	fetchedAt        time.Time
+}
+
+const bilibiliWBIKeyTTL = time.Hour
+
+// signBilibiliWBIParams 用当前的 WBI 密钥给参数签名，密钥按需从 nav 接口取。
+func signBilibiliWBIParams(ctx context.Context, params url.Values) (url.Values, bool) {
+	cache := &bilibiliWBIKeyCache
+	cache.Lock()
+	imageURL, subURL := cache.imageURL, cache.subURL
+	fresh := imageURL != "" && time.Since(cache.fetchedAt) < bilibiliWBIKeyTTL
+	cache.Unlock()
+	if !fresh {
+		var nav bilibiliWBIResponse
+		if !fetchBilibiliJSON(ctx, "https://api.bilibili.com/x/web-interface/nav", "https://www.bilibili.com/", &nav) {
+			return nil, false
+		}
+		imageURL, subURL = nav.Data.WBIImage.ImageURL, nav.Data.WBIImage.SubURL
+	}
+	signed, ok := signBilibiliWBI(params, imageURL, subURL, time.Now())
+	if ok && !fresh {
+		cache.Lock()
+		cache.imageURL, cache.subURL, cache.fetchedAt = imageURL, subURL, time.Now()
+		cache.Unlock()
+	}
+	return signed, ok
 }
 
 func signBilibiliWBI(params url.Values, imageURL, subURL string, now time.Time) (url.Values, bool) {

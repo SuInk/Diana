@@ -1828,7 +1828,7 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 			{
 				Key:         resolverSettingProxyURL,
 				Label:       "解析代理",
-				Description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890。",
+				Description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。链接解析的请求全部经它出站；需要按平台或域名分流的，在代理软件里配规则。",
 				Type:        PluginSettingTypeString,
 				Default:     "",
 			},
