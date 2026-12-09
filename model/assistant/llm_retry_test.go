@@ -1079,6 +1079,11 @@ func TestUnifiedLLMFailurePolicy(t *testing.T) {
 		{`HTTP 400: {"error":{"message":"Failed to read request body"}}`, true, true, llmCooldownTransient},
 		{"HTTP 404", false, false, 0}, {"HTTP 413", false, false, 0},
 		{"HTTP 403", false, true, llmCooldownDefault}, {"HTTP 429", true, true, llmCooldownDefault},
+		{`HTTP 403: {"error":{"message":"concurrency limit exceeded"}}`, true, true, llmCooldownDefault},
+		{"HTTP 403: rate limit reached, please retry later", true, true, llmCooldownDefault},
+		{"HTTP 403: 请求过于频繁", true, true, llmCooldownDefault},
+		{"HTTP 403: You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.", true, true, llmCooldownDefault},
+		{"HTTP 403: Forbidden, invalid api key", false, true, llmCooldownDefault},
 		{"HTTP 402: insufficient credits", false, true, llmCooldownDefault},
 		{"HTTP 402: Payment Required", false, true, llmCooldownDefault},
 		{"HTTP 400: invalid credit parameter", false, false, 0},
@@ -1094,6 +1099,16 @@ func TestUnifiedLLMFailurePolicy(t *testing.T) {
 				t.Fatalf("policy=%+v", llmErrorPolicy(err))
 			}
 		})
+	}
+}
+
+// 网关把并发超限报成 403 时是一阵子的状态，要攒够连续失败才冷却；真的 403 鉴权失败一次就冷却。
+func TestLLMFailurePolicy403ConcurrencyIsNotAuth(t *testing.T) {
+	if llmErrorPolicy(errors.New(`HTTP 403: {"error":{"message":"concurrency limit exceeded"}}`)).immediate {
+		t.Fatal("403 concurrency limit must not cool down immediately")
+	}
+	if !llmErrorPolicy(errors.New("HTTP 403 Forbidden")).immediate {
+		t.Fatal("plain 403 must still cool down immediately")
 	}
 }
 

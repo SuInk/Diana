@@ -37,6 +37,11 @@ type llmFailurePolicy struct {
 	immediate bool
 }
 
+// llmRateLimitMarkers 是报错正文里表示限流、并发超限的字样。有的网关不回 429，
+// 而是 403 或 5xx 加这些字样，按状态码分类之前先认它们。Kimi 的并发超限就是 403：
+// "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."
+var llmRateLimitMarkers = []string{"rate limit", "rate_limit", "ratelimit", "rate-limited", "rate limited", "concurrency limit", "concurrent request", "too many requests", "限流", "请求过于频繁"}
+
 func llmErrorPolicy(err error) llmFailurePolicy {
 	if err == nil || errors.Is(err, errLLMOutputCommitted) || errors.Is(err, context.Canceled) {
 		return llmFailurePolicy{}
@@ -67,7 +72,9 @@ func llmErrorPolicy(err error) llmFailurePolicy {
 		return llmFailurePolicy{failover: true, cooldown: llmCooldownDefault, immediate: true}
 	}
 	// 限流、并发超限多半过一两秒就放行，先在原模型上重试，不行再切。
-	if status == 429 || (status == 0 || status >= 500) && containsAnyMarker(text, []string{"rate limit", "rate_limit", "ratelimit", "rate-limited", "rate limited", "concurrency limit", "too many requests", "限流", "请求过于频繁"}) {
+	// 有的网关把并发超限报成 403，要排在下面「401/403 当鉴权失败」之前认出来，
+	// 否则会被当成 Key 失效：不重试、一次就冷却。
+	if status == 429 || (status == 0 || status == 403 || status >= 500) && containsAnyMarker(text, llmRateLimitMarkers) {
 		return llmFailurePolicy{retry: true, failover: true, cooldown: llmCooldownDefault}
 	}
 	if status == 401 || status == 403 {

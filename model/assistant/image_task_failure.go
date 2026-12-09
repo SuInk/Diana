@@ -65,7 +65,8 @@ func classifyImageFailure(err error, timedOut bool, timeout time.Duration) image
 			Reason:   "图片接口的安全审核拒绝了这次请求（不代表已经确认请求违规）",
 			Advice:   "换个说法、去掉可能被误判的描述后再试。",
 		}
-	case containsAny("status=401", "status=403", " 401 ", " 403 ", "unauthorized", "forbidden", "invalid api key", "invalid_api_key", "incorrect api key"):
+	// 网关常把并发超限报成 403，带限流字样的交给下面的限流分支，别说成 Key 失效。
+	case !containsAnyMarker(lower, llmRateLimitMarkers) && containsAny("status=401", "status=403", " 401 ", " 403 ", "unauthorized", "forbidden", "invalid api key", "invalid_api_key", "incorrect api key"):
 		return imageFailureAdvice{
 			Category: "auth",
 			Reason:   "图片接口鉴权失败（API Key 无效、过期，或没有图片权限）",
@@ -77,7 +78,7 @@ func classifyImageFailure(err error, timedOut bool, timeout time.Duration) image
 			Reason:   "图片接口找不到这个模型，或不支持这个操作",
 			Advice:   "请管理员确认图片模型名写对了，并且所用的接口支持生图/改图。",
 		}
-	case containsAny("status=429", " 429 ", "rate limit", "rate_limit", "too many requests", "quota", "insufficient", "billing"):
+	case containsAny("status=429", " 429 ", "quota", "insufficient", "billing") || containsAnyMarker(lower, llmRateLimitMarkers):
 		return imageFailureAdvice{
 			Category: "rate_limited",
 			Reason:   "图片接口限流，或额度用完了",
