@@ -57,9 +57,6 @@ func (s *resolverProxyStub) requests() []string {
 // useGlobalProxy 换上全局网络代理，测试结束恢复成没配。
 func useGlobalProxy(t *testing.T, raw string) {
 	t.Helper()
-	for _, name := range []string{netproxy.EnvName, "DIANA_RESOLVER_PROXY", "RESOLVER_PROXY", "NO_PROXY", "no_proxy"} {
-		t.Setenv(name, "")
-	}
 	_ = netproxy.Configure(raw)
 	t.Cleanup(func() { _ = netproxy.Configure("") })
 }
@@ -145,7 +142,8 @@ func TestResolverRequestsNeverFallBackToDirect(t *testing.T) {
 	}
 }
 
-// yt-dlp 是子进程，不经 Go 的 Transport，全局代理要以 --proxy 交给它。
+// yt-dlp 是子进程，不经 Go 的 Transport，全局代理要以 --proxy 交给它；没配时传空串直连，
+// 不让它自己读进程的 HTTPS_PROXY。
 func TestYTDLPArgsCarryGlobalProxy(t *testing.T) {
 	useGlobalProxy(t, "socks5h://127.0.0.1:7890")
 	args, cleanup := prepareYTDLPResolverArgs(resolverTestContext(), nil, "https://www.youtube.com/watch?v=x")
@@ -156,7 +154,7 @@ func TestYTDLPArgsCarryGlobalProxy(t *testing.T) {
 	useGlobalProxy(t, "")
 	args, cleanup2 := prepareYTDLPResolverArgs(resolverTestContext(), nil, "https://www.youtube.com/watch?v=x")
 	defer cleanup2()
-	if slices.Contains(args, "--proxy") {
-		t.Fatalf("args = %q, want no --proxy without a global proxy", args)
+	if i := slices.Index(args, "--proxy"); i < 0 || args[i+1] != "" {
+		t.Fatalf("args = %q, want --proxy \"\" without a global proxy", args)
 	}
 }

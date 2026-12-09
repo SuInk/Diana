@@ -11,9 +11,6 @@ import (
 
 func configure(t *testing.T, raw string) error {
 	t.Helper()
-	for _, name := range append([]string{EnvName, "NO_PROXY", "no_proxy"}, legacyEnvNames...) {
-		t.Setenv(name, "")
-	}
 	t.Cleanup(func() { current.Store(nil) })
 	return Configure(raw)
 }
@@ -51,27 +48,18 @@ func TestForSendsPublicTargetsThroughProxyAndKeepsLocalDirect(t *testing.T) {
 	}
 }
 
-// 没配时一律直连；设置留空回退 DIANA_PROXY，再回退旧的解析代理环境变量。
-func TestConfigureFallsBackToEnvironment(t *testing.T) {
+// 代理只认系统设置：留空时一律直连，进程里的 HTTPS_PROXY 等环境变量也不认。
+func TestConfigureIgnoresEnvironment(t *testing.T) {
+	t.Setenv("HTTPS_PROXY", "http://10.0.0.9:3128")
+	t.Setenv("DIANA_RESOLVER_PROXY", "http://10.0.0.9:3128")
 	if err := configure(t, ""); err != nil {
 		t.Fatal(err)
 	}
-	if Configured() || pick(t, "https://example.com/") != "" {
+	if Configured() || URL() != "" || pick(t, "https://example.com/") != "" {
 		t.Fatal("没配代理时应直连")
 	}
-	t.Setenv("DIANA_RESOLVER_PROXY", "http://10.0.0.9:3128")
-	_ = Configure("")
-	if Source() != "env:DIANA_RESOLVER_PROXY" || URL() != "http://10.0.0.9:3128" {
-		t.Fatalf("旧环境变量没被认：source=%q url=%q", Source(), URL())
-	}
-	t.Setenv(EnvName, "http://10.0.0.8:3128")
-	_ = Configure("")
-	if Source() != "env:"+EnvName {
-		t.Fatalf("DIANA_PROXY 应优先：%q", Source())
-	}
-	_ = Configure("socks5h://10.0.0.7:1080")
-	if Source() != "setting" || URL() != "socks5h://10.0.0.7:1080" {
-		t.Fatalf("设置应优先于环境变量：source=%q url=%q", Source(), URL())
+	if err := Configure("socks5h://10.0.0.7:1080"); err != nil || pick(t, "https://example.com/") != "socks5h://10.0.0.7:1080" {
+		t.Fatalf("设置的地址应生效：%v", err)
 	}
 }
 
@@ -87,17 +75,6 @@ func TestBadAddressFailsRequestsInsteadOfGoingDirect(t *testing.T) {
 	}
 	if URL() != "" {
 		t.Fatal("非法地址不应交给子进程")
-	}
-}
-
-func TestNoProxyEnvironmentIsHonored(t *testing.T) {
-	if err := configure(t, ""); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("NO_PROXY", "example.org")
-	_ = Configure("http://127.0.0.1:7890")
-	if pick(t, "https://www.example.org/") != "" || pick(t, "https://example.com/") == "" {
-		t.Fatal("NO_PROXY 应只排除列出的域名")
 	}
 }
 

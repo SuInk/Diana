@@ -55,20 +55,12 @@ func (h *NetworkProxyHandler) Register(router gin.IRouter) {
 
 type networkProxyView struct {
 	// URL 是保存的地址，密码换成 netproxy.Mask。
-	URL string `json:"url"`
-	// Source 是实际生效地址的出处：setting、env:变量名，没配时为空。
-	Source string `json:"source,omitempty"`
-	// EnvURL 是设置留空时环境变量提供的地址（已遮住密码）。
-	EnvURL string `json:"env_url,omitempty"`
+	URL    string `json:"url"`
 	Notice string `json:"notice,omitempty"`
 }
 
 func (h *NetworkProxyHandler) view() networkProxyView {
-	view := networkProxyView{URL: netproxy.Redact(h.settings.URL), Source: netproxy.Source(), Notice: h.settings.Notice}
-	if strings.HasPrefix(view.Source, "env:") {
-		view.EnvURL = netproxy.Redact(netproxy.URL())
-	}
-	return view
+	return networkProxyView{URL: netproxy.Redact(h.settings.URL), Notice: h.settings.Notice}
 }
 
 func (h *NetworkProxyHandler) get(c *gin.Context) {

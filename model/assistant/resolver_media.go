@@ -245,10 +245,9 @@ func prepareYTDLPResolverArgs(ctx context.Context, args []string, raw string) ([
 	if browser != "" {
 		args = append(args, "--cookies-from-browser", browser)
 	}
-	// 子进程不经 Go 的 Transport，全局网络代理要显式交给它；没配时 yt-dlp 照旧认进程环境变量。
-	if proxy := netproxy.URL(); proxy != "" {
-		args = append(args, "--proxy", proxy)
-	}
+	// 子进程不经 Go 的 Transport，网络代理要显式交给它。没配时传空串让 yt-dlp 直连：
+	// 代理只认系统设置，不让它自己去读进程的 HTTPS_PROXY。
+	args = append(args, "--proxy", netproxy.URL())
 	// yt-dlp 已废弃通过 --add-header 传递 Cookie，改为写入临时 Netscape cookie 文件，
 	// 既消除 Deprecated Feature 警告，也避免 Cookie 跨重定向域泄漏。
 	if !hasCookieFile {

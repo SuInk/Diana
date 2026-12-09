@@ -2743,7 +2743,7 @@ export function emptyWorkspaceTrash(): Promise<{ deleted_files: number; deleted_
 }
 
 /** 系统设置里唯一的出站代理。url 里的密码以 ****** 回显，原样提交表示不改。 */
-export interface NetworkProxySettings { url: string; source?: string; env_url?: string; notice?: string; }
+export interface NetworkProxySettings { url: string; notice?: string; }
 export interface NetworkProxyTestResult { ok: boolean; ip?: string; location?: string; latency_ms?: number; error?: string; }
 export function getNetworkProxy(): Promise<NetworkProxySettings> { return requestJSON<NetworkProxySettings>("/api/system/network-proxy"); }
 export function saveNetworkProxy(url: string): Promise<NetworkProxySettings> {

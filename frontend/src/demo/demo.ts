@@ -1275,9 +1275,8 @@ function json(value: unknown, status = 200): Response {
 }
 
 // demo 里的网络代理：迁移过来一条 socks5 地址，带一次性迁移提示，测试出口给一个国内 IP。
-let demoNetworkProxy: { url: string; source?: string; notice?: string } = {
+let demoNetworkProxy: { url: string; notice?: string } = {
   url: "socks5://diana:******@127.0.0.1:7890",
-  source: "setting",
   notice: "已把「链接解析」的代理地址迁成网络代理。现在 Diana 的所有对外请求都经它出站，本机和局域网地址直连；哪些站点走代理由代理软件的规则决定。这些旧地址没有保留：Telegram 机器人「小 T」（http://127.0.0.1:8080）。需要不同出口的，请在代理软件里按域名配规则。"
 };
 
@@ -1373,8 +1372,7 @@ const demoRuntimeConfig: RuntimeConfigSnapshot = {
   env: [
     { name: "DIANA_DEPLOYMENT", label: "部署方式", set: false },
     { name: "TZ", label: "时区", set: true, value: "Asia/Shanghai" },
-    { name: "DIANA_GITHUB_TOKEN", label: "GitHub Token", secret: true, set: true },
-    { name: "DIANA_PROXY", label: "网络代理", secret: true, set: false }
+    { name: "DIANA_GITHUB_TOKEN", label: "GitHub Token", secret: true, set: true }
   ]
 };
 let demoHistoryMediaPolicy = { retention_days: 180, max_mb: 10240 };
@@ -1620,7 +1618,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     if (method === "PUT") {
       const url = String(body.url ?? "").trim();
       if (url && !/^(https?|socks5h?):\/\/[^/]+/.test(url)) return json({ error: "代理地址只支持 http、https、socks5、socks5h" }, 400);
-      demoNetworkProxy = { url, source: url ? "setting" : undefined };
+      demoNetworkProxy = { url };
     }
     return json(demoNetworkProxy);
   }

@@ -22,12 +22,11 @@
           spellcheck="false"
           :disabled="loading || saving"
         />
-        <span v-if="envActive" class="hint">当前留空，正在使用环境变量 <code>{{ envName }}</code> 提供的 <code>{{ settings?.env_url }}</code>；在这里填写后以这里为准。</span>
         <span class="hint">支持 http、https、socks5、socks5h，可带账号密码；保存后密码以 ****** 显示，不改就原样保存。</span>
       </div>
       <p class="hint field wide">
         填了地址后，Diana 的所有对外请求都经它出站：模型接口、链接解析和 yt-dlp、音乐、Telegram、网页抓取、系统更新等。本机和局域网地址（127.0.0.1、192.168.x.x、Docker 服务名）始终直连。
-        Diana 不做分流，哪些网站走代理、走哪个节点，请在代理软件（如 Clash）的规则里配置。
+        Diana 不做分流，哪些网站走代理、走哪个节点，请在代理软件（如 Clash）的规则里配置。代理只认这里，不读 HTTPS_PROXY 等环境变量。
       </p>
       <div class="field wide">
         <div class="cluster">
@@ -35,7 +34,7 @@
             <Save :size="15" aria-hidden="true" />
             {{ saving ? "保存中…" : "保存" }}
           </button>
-          <button class="btn" type="button" :disabled="loading || testing || (!draft.trim() && !envActive)" @click="test">
+          <button class="btn" type="button" :disabled="loading || testing || !draft.trim()" @click="test">
             <Activity :size="15" aria-hidden="true" />
             {{ testing ? "测试中…" : "测试出口" }}
           </button>
@@ -64,8 +63,6 @@ const error = ref("");
 const result = ref<NetworkProxyTestResult | null>(null);
 
 const dirty = computed(() => settings.value !== null && draft.value.trim() !== settings.value.url);
-const envActive = computed(() => !draft.value.trim() && (settings.value?.source ?? "").startsWith("env:"));
-const envName = computed(() => (settings.value?.source ?? "").replace(/^env:/, ""));
 
 function apply(next: NetworkProxySettings) {
   settings.value = next;

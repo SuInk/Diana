@@ -73,7 +73,7 @@ type Manager struct {
 func NewManager(opts Options) *Manager {
 	httpClient := opts.HTTPClient
 	if httpClient == nil {
-		httpClient = &http.Client{Transport: &http.Transport{Proxy: netproxy.ForDefault}}
+		httpClient = &http.Client{Transport: &http.Transport{Proxy: netproxy.For}}
 	}
 	m := &Manager{
 		rootDir:       opts.RootDir,

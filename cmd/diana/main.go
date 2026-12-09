@@ -262,11 +262,8 @@ func main() {
 	// 必须赶在任何联网之前改好，子命令也一样要联网。
 	termux.ConfigureDNS()
 	// 全局网络代理：默认 Transport 和 WebSocket 拨号器都按它出站，同样要赶在任何联网之前。
-	// 这里先认环境变量 DIANA_PROXY，读到数据库里的设置后再换上。
+	// 读到数据库里的设置之前一律直连。
 	netproxy.Install()
-	if err := netproxy.Configure(""); err != nil {
-		log.Printf("网络代理环境变量格式不对，走代理的请求会失败: %v", err)
-	}
 	// 编码任务的审批 hook：编码 CLI 以这个子命令回调 Diana 自己，问一句「这一步
 	// 能不能做」。它必须在任何配置加载之前处理掉——这是个短命的一问一答进程，
 	// 不该去连数据库，也不该往日志里写启动信息。

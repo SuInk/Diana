@@ -81,9 +81,6 @@ func runtimeConfigEnv() []runtimeconfig.EnvVar {
 		{Name: "TAVILY_API_KEY", Label: "Tavily API Key", Secret: true},
 		{Name: "DIANA_YTDLP_COOKIES", Label: "yt-dlp Cookie 文件"},
 		{Name: "DIANA_YTDLP_COOKIES_FROM_BROWSER", Label: "yt-dlp 读取浏览器 Cookie"},
-		{Name: "DIANA_PROXY", Label: "网络代理", Secret: true},
-		{Name: "DIANA_RESOLVER_PROXY", Label: "网络代理（旧，解析代理）", Secret: true},
-		{Name: "RESOLVER_PROXY", Label: "网络代理（旧，解析代理）", Secret: true},
 		{Name: "DIANA_XHS_CK", Label: "小红书 Cookie", Secret: true},
 		{Name: "XHS_CK", Label: "小红书 Cookie（旧）", Secret: true},
 	}

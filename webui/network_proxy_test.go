@@ -32,9 +32,6 @@ func (s *memoryNetworkProxyStore) SaveNetworkProxy(_ context.Context, settings n
 
 func newNetworkProxyTestRouter(t *testing.T, store *memoryNetworkProxyStore) (*gin.Engine, *NetworkProxyHandler) {
 	t.Helper()
-	for _, name := range []string{netproxy.EnvName, "DIANA_RESOLVER_PROXY", "RESOLVER_PROXY"} {
-		t.Setenv(name, "")
-	}
 	t.Cleanup(func() { _ = netproxy.Configure("") })
 	gin.SetMode(gin.TestMode)
 	handler, err := NewNetworkProxyHandler(context.Background(), store)
@@ -64,7 +61,7 @@ func TestNetworkProxyHandlerMasksAndKeepsPassword(t *testing.T) {
 	}
 	code, view := networkProxyRequest(t, router, http.MethodGet, "/api/system/network-proxy", "")
 	shown, _ := view["url"].(string)
-	if code != 200 || strings.Contains(shown, "hunter2") || view["notice"] != "已迁移" || view["source"] != "setting" {
+	if code != 200 || strings.Contains(shown, "hunter2") || view["notice"] != "已迁移" {
 		t.Fatalf("get = %d %#v", code, view)
 	}
 	body, _ := json.Marshal(map[string]string{"url": shown})

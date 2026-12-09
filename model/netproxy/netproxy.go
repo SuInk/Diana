@@ -13,84 +13,41 @@ import (
 	"net/http"
 	"net/netip"
 	"net/url"
-	"os"
 	"strings"
 	"sync/atomic"
 
 	"github.com/gorilla/websocket"
-	"golang.org/x/net/http/httpproxy"
 )
-
-// EnvName 是系统设置留空时的回退环境变量，方便 Docker 部署不进控制台就配好。
-const EnvName = "DIANA_PROXY"
-
-// legacyEnvNames 是改成全局代理前「解析代理」认的环境变量，设置和 DIANA_PROXY 都没有时照旧认。
-// 兼容代码 2026-12 加入，按 AGENTS.md 保留 6 个月。
-var legacyEnvNames = []string{"DIANA_RESOLVER_PROXY", "RESOLVER_PROXY"}
 
 // Mask 代替回显时的代理密码。
 const Mask = "******"
 
 type state struct {
-	raw    string
-	source string
-	// pick 按 NO_PROXY 等规则挑代理；地址非法时为 nil，err 记原因。
-	pick func(*url.URL) (*url.URL, error)
-	err  error
+	raw   string
+	proxy *url.URL
+	// err 记地址格式错误，此时 proxy 为 nil。
+	err error
 }
 
 var current atomic.Pointer[state]
 
-// Configure 换上系统设置里的地址；留空时回退环境变量。返回值是地址格式错误，
-// 出错时仍会记下这个状态，让走代理的请求明确失败而不是悄悄直连。
+// Configure 换上系统设置里的地址，留空就全部直连。代理只认这一处设置，不读
+// HTTPS_PROXY 这类环境变量。返回值是地址格式错误，出错时仍会记下这个状态，
+// 让走代理的请求明确失败而不是悄悄直连。
 func Configure(saved string) error {
-	raw, source := strings.TrimSpace(saved), "setting"
-	if raw == "" {
-		raw, source = envProxy()
-	}
+	raw := strings.TrimSpace(saved)
 	if raw == "" {
 		current.Store(nil)
 		return nil
 	}
-	st := &state{raw: raw, source: source}
-	if _, err := Parse(raw); err != nil {
-		st.err = err
-	} else {
-		cfg := httpproxy.Config{HTTPProxy: raw, HTTPSProxy: raw, NoProxy: firstEnv("NO_PROXY", "no_proxy")}
-		st.pick = cfg.ProxyFunc()
-	}
+	st := &state{raw: raw}
+	st.proxy, st.err = Parse(raw)
 	current.Store(st)
 	return st.err
 }
 
-func envProxy() (string, string) {
-	for _, name := range append([]string{EnvName}, legacyEnvNames...) {
-		if value := strings.TrimSpace(os.Getenv(name)); value != "" {
-			return value, "env:" + name
-		}
-	}
-	return "", ""
-}
-
-func firstEnv(names ...string) string {
-	for _, name := range names {
-		if value := os.Getenv(name); value != "" {
-			return value
-		}
-	}
-	return ""
-}
-
 // Configured 说明当前有没有生效的代理地址（含格式错误的）。
 func Configured() bool { return current.Load() != nil }
-
-// Source 是生效地址的出处："setting"、"env:变量名"，没配时为空。
-func Source() string {
-	if st := current.Load(); st != nil {
-		return st.source
-	}
-	return ""
-}
 
 // URL 返回生效的代理地址原文，给 yt-dlp 这类子进程用；没配或格式不对时为空。
 func URL() string {
@@ -100,7 +57,7 @@ func URL() string {
 	return ""
 }
 
-// For 给一个请求挑代理：没配、目标在本机或局域网、命中 NO_PROXY 时返回 nil（直连）。
+// For 给一个请求挑代理：没配或目标在本机、局域网时返回 nil（直连）。
 // 地址格式不对时返回错误，请求直接失败。
 func For(req *http.Request) (*url.URL, error) {
 	st := current.Load()
@@ -110,16 +67,7 @@ func For(req *http.Request) (*url.URL, error) {
 	if st.err != nil {
 		return nil, st.err
 	}
-	return st.pick(req.URL)
-}
-
-// ForDefault 是默认 Transport 用的选择器：配了全局代理按 For，没配时保持原来的行为，
-// 照进程的 HTTPS_PROXY 等环境变量。
-func ForDefault(req *http.Request) (*url.URL, error) {
-	if Configured() {
-		return For(req)
-	}
-	return http.ProxyFromEnvironment(req)
+	return st.proxy, nil
 }
 
 // Install 让 http.DefaultTransport（以及从它 Clone 出来的 Transport、http.DefaultClient、
@@ -127,9 +75,9 @@ func ForDefault(req *http.Request) (*url.URL, error) {
 // 启动时在建任何客户端之前调用一次。
 func Install() {
 	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
-		transport.Proxy = ForDefault
+		transport.Proxy = For
 	}
-	websocket.DefaultDialer.Proxy = ForDefault
+	websocket.DefaultDialer.Proxy = For
 }
 
 // Local 判断目标是不是本机或局域网：这些地址始终直连。
