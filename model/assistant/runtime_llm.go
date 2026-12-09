@@ -1190,7 +1190,14 @@ func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotCo
 	if quoted := quotedPromptText(event.Quoted); quoted != "" {
 		text += "\n" + quoted
 	}
-	return historyLinePrefix(event) + promptSenderIdentity(event) + historySenderTag(event, configs...) + ": " + text
+	return historyLinePrefix(event) + historySenderIdentity(event, configs...) + historySenderTag(event, configs...) + ": " + text
+}
+
+// historySenderIdentity 是历史行里的发言者。私聊里机器人发出的那条，UserID 记的是对方
+// （会话键，见 historySenderUserID），照抄就成了「Diana（对方账号）[我]」：12-10 生产
+// 私聊里机器人自己发的表情包都记在了对方名下。
+func historySenderIdentity(event MessageEvent, configs ...BotConfig) string {
+	return formatPromptIdentity(event.SenderName, historySenderUserID(event, configs...))
 }
 
 // agentImageHistoryPromptTextWithDescriptions 在媒体计数之外附上已缓存的图片和视频关键帧描述。
@@ -1212,7 +1219,7 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 		}
 		text += quoted
 	}
-	line := historyLinePrefix(event) + promptSenderIdentity(event) + historySenderTag(event, configs...)
+	line := historyLinePrefix(event) + historySenderIdentity(event, configs...) + historySenderTag(event, configs...)
 	messageID := strings.TrimSpace(event.MessageID)
 	if messageID == "" {
 		messageID = "不可用"
