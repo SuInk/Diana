@@ -95,7 +95,17 @@ func TestRepoPluginBundleManifestValidationAndDistribution(t *testing.T) {
 func installedBundleFixture(t *testing.T, mutate ...func(map[string]any)) (*Runtime, *RepoPlugin, BotConfig, MessageEvent) {
 	t.Helper()
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "test.sqlite"))
-	root := t.TempDir()
+	// 插件脚本照生产那样在命令沙盒里跑。Linux 的 bubblewrap 把 / 只读挂进去、/tmp 换成
+	// 空的 tmpfs，所以插件目录不能放在 t.TempDir()（/tmp 下）——生产上插件在数据目录里，
+	// 这里放进包目录下的临时目录，用完删掉。
+	root, err := os.MkdirTemp(".", ".repo-plugin-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if root, err = filepath.Abs(root); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.RemoveAll(root) })
 	for path, body := range map[string]string{"SKILL.md": "---\nname: bundle\ndescription: Root\n---\n", "skills/accounts/SKILL.md": "---\nname: accounts\ndescription: Query upstream accounts\n---\nQuery accounts using the official script.", "scripts/query.sh": "printf 'result=%s' \"$TOKEN\""} {
 		full := filepath.Join(root, path)
 		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
