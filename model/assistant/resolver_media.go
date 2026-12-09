@@ -721,7 +721,7 @@ func fetchBilibiliView(ctx context.Context, raw string) (bilibiliViewResponse, b
 	if bvid == "" {
 		return bilibiliViewResponse{}, false
 	}
-	apiURL := bilibiliViewAPIURL(bvid)
+	apiURL := bilibiliViewAPIURL(ctx, bvid)
 	var resp bilibiliViewResponse
 	if !fetchBilibiliJSON(ctx, apiURL, pageURL, &resp) || resp.Code != 0 {
 		log.Printf("resolver bilibili view failed: code=%d message=%s", resp.Code, resp.Message)
@@ -730,8 +730,15 @@ func fetchBilibiliView(ctx context.Context, raw string) (bilibiliViewResponse, b
 	return resp, true
 }
 
-func bilibiliViewAPIURL(bvid string) string {
-	return "https://api.bilibili.com/x/web-interface/wbi/view?bvid=" + url.QueryEscape(strings.TrimSpace(bvid))
+// bilibiliViewAPIURL 优先给 wbi/view 带上 WBI 签名：不签名的请求更容易被风控成 412。
+// 取不到密钥时退回不签名的地址，接口目前仍接受。
+func bilibiliViewAPIURL(ctx context.Context, bvid string) string {
+	const endpoint = "https://api.bilibili.com/x/web-interface/wbi/view?"
+	params := url.Values{"bvid": {strings.TrimSpace(bvid)}}
+	if signed, ok := signBilibiliWBIParams(ctx, params); ok {
+		return endpoint + signed.Encode()
+	}
+	return endpoint + params.Encode()
 }
 
 func fetchBilibiliPlayURL(ctx context.Context, bvid string, cid int64) (bilibiliPlayURLResponse, bool) {
@@ -762,14 +769,16 @@ func fetchBilibiliJSON(ctx context.Context, raw string, referer string, out any)
 	if strings.TrimSpace(referer) != "" {
 		req.Header.Set("Referer", referer)
 	}
-	client := netguard.NewPublicHTTPClient(15 * time.Second)
+	client := resolverHTTPClient(ctx, 15*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
+		recordResolverFailure(ctx, "B站接口", err.Error())
 		log.Printf("resolver bilibili api failed for %s: %v", redactURLQuery(raw), err)
 		return false
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		recordResolverFailure(ctx, "B站接口", resp.Status)
 		log.Printf("resolver bilibili api bad status for %s: %s", redactURLQuery(raw), resp.Status)
 		return false
 	}
@@ -800,7 +809,7 @@ func resolveBilibiliURL(ctx context.Context, raw string) string {
 	for key, value := range bilibiliDownloadHeaders(ctx, nil) {
 		req.Header.Set(key, value)
 	}
-	client := netguard.NewPublicHTTPClient(10 * time.Second)
+	client := resolverHTTPClient(ctx, 10*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return raw
@@ -1047,7 +1056,7 @@ func fetchFinalURLDetails(ctx context.Context, raw string, headers map[string]st
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	client := netguard.NewPublicHTTPClient(12 * time.Second)
+	client := resolverHTTPClient(ctx, 12*time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", 0, err
@@ -1079,7 +1088,7 @@ func fetchResolverBody(ctx context.Context, raw string, headers map[string]strin
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	client := netguard.NewPublicHTTPClient(defaultPlatformTimeout)
+	client := resolverHTTPClient(ctx, defaultPlatformTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		recordResolverFailure(ctx, "元数据请求", err.Error())
@@ -1426,7 +1435,7 @@ func downloadURLToFile(ctx context.Context, raw string, path string, headers map
 		req.Header.Set(key, value)
 	}
 	// 大文件按带宽要下好几分钟，不能套元数据请求的 60 秒；由解析总预算统一截止。
-	client := netguard.NewPublicHTTPClient(resolverSocialBudget)
+	client := resolverHTTPClient(ctx, resolverSocialBudget)
 	resp, err := client.Do(req)
 	if err != nil {
 		log.Printf("resolver media download failed for %s: %v", redactURLQuery(raw), err)

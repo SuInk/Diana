@@ -535,7 +535,11 @@ func (p *ResolverPlugin) resolveZhihuText(ctx context.Context, req PluginRequest
 	if cookie == "" {
 		return resolverSocialResult{}
 	}
-	posts, reason := newZhihuClient(cookie, p.zhihuHTTPClient).fetch(ctx, target)
+	client := p.zhihuHTTPClient
+	if client == nil {
+		client = resolverHTTPClient(ctx, defaultPlatformTimeout)
+	}
+	posts, reason := newZhihuClient(cookie, client).fetch(ctx, target)
 	if reason != "" {
 		recordResolverMediaLog(ctx, req, raw, "zhihu", false, reason)
 		return resolverSocialResult{}

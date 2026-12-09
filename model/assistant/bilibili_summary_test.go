@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"context"
 	"net/url"
 	"testing"
 	"time"
@@ -28,11 +29,30 @@ func TestSignBilibiliWBIMatchesKnownWebExample(t *testing.T) {
 	}
 }
 
-func TestBilibiliViewUsesWBIEndpoint(t *testing.T) {
-	got := bilibiliViewAPIURL(" BV1gkpq6SEDC ")
-	want := "https://api.bilibili.com/x/web-interface/wbi/view?bvid=BV1gkpq6SEDC"
-	if got != want {
-		t.Fatalf("view URL = %q, want %q", got, want)
+func TestBilibiliViewSignsWithCachedWBIKeys(t *testing.T) {
+	cache := &bilibiliWBIKeyCache
+	cache.Lock()
+	savedImage, savedSub, savedAt := cache.imageURL, cache.subURL, cache.fetchedAt
+	cache.imageURL = "https://i0.hdslb.com/bfs/wbi/7cd084941338484aae1ad9425b84077c.png"
+	cache.subURL = "https://i0.hdslb.com/bfs/wbi/4932caff0ff746eab6f01bf08b70ac45.png"
+	cache.fetchedAt = time.Now()
+	cache.Unlock()
+	t.Cleanup(func() {
+		cache.Lock()
+		cache.imageURL, cache.subURL, cache.fetchedAt = savedImage, savedSub, savedAt
+		cache.Unlock()
+	})
+
+	got, err := url.Parse(bilibiliViewAPIURL(context.Background(), " BV1gkpq6SEDC "))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Host != "api.bilibili.com" || got.Path != "/x/web-interface/wbi/view" {
+		t.Fatalf("view URL = %s, want the wbi/view endpoint", got)
+	}
+	query := got.Query()
+	if query.Get("bvid") != "BV1gkpq6SEDC" || query.Get("wts") == "" || len(query.Get("w_rid")) != 32 {
+		t.Fatalf("view query = %v, want bvid plus a WBI signature", query)
 	}
 }
 
