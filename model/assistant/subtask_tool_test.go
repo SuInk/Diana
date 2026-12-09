@@ -101,7 +101,7 @@ func TestSubtaskToolCapsFanOutPerReply(t *testing.T) {
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
 	input := analyzeSubtaskInput("总结这段", "一段材料")
 
-	for index := 0; index < defaultSubtaskMaxTasks; index++ {
+	for index := 0; index < subtaskMaxTasks; index++ {
 		if _, err := tool.Run(context.Background(), input); err != nil {
 			t.Fatalf("call %d failed: %v", index+1, err)
 		}
@@ -110,39 +110,25 @@ func TestSubtaskToolCapsFanOutPerReply(t *testing.T) {
 	if _, err := tool.Run(context.Background(), input); err == nil {
 		t.Fatal("fan-out cap was not enforced")
 	}
-	if len(provider.requests) != defaultSubtaskMaxTasks {
-		t.Fatalf("provider calls = %d, want %d", len(provider.requests), defaultSubtaskMaxTasks)
+	if len(provider.requests) != subtaskMaxTasks {
+		t.Fatalf("provider calls = %d, want %d", len(provider.requests), subtaskMaxTasks)
 	}
 }
 
-func TestSubtaskLimitsDefaultAndClampPerBot(t *testing.T) {
-	defaults := (BotConfig{}).WithDefaults()
-	if defaults.SubtaskMaxTasks != 8 || defaults.SubtaskMaxConcurrency != 3 {
-		t.Fatalf("default subtask limits = %d/%d, want 8/3", defaults.SubtaskMaxTasks, defaults.SubtaskMaxConcurrency)
-	}
-	clamped := (BotConfig{SubtaskMaxTasks: 99, SubtaskMaxConcurrency: 99}).WithDefaults()
-	if clamped.SubtaskMaxTasks != maximumSubtaskMaxTasks || clamped.SubtaskMaxConcurrency != maximumSubtaskMaxConcurrency {
-		t.Fatalf("clamped subtask limits = %d/%d, want %d/%d", clamped.SubtaskMaxTasks, clamped.SubtaskMaxConcurrency, maximumSubtaskMaxTasks, maximumSubtaskMaxConcurrency)
-	}
-	roundTrip := ConfigFromPayload(PayloadFromConfig(clamped), BotConfig{})
-	if roundTrip.SubtaskMaxTasks != maximumSubtaskMaxTasks || roundTrip.SubtaskMaxConcurrency != maximumSubtaskMaxConcurrency {
-		t.Fatalf("round-trip subtask limits = %d/%d", roundTrip.SubtaskMaxTasks, roundTrip.SubtaskMaxConcurrency)
-	}
-}
-
-func TestSubtaskToolUsesPerBotTaskLimit(t *testing.T) {
+func TestSubtaskToolRejectsOversizedBatch(t *testing.T) {
 	provider := &subtaskCaptureProvider{reply: "ok"}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", SubtaskMaxTasks: 2}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	_, err := tool.Run(context.Background(), map[string]any{"tasks": []any{
-		map[string]any{"id": "one", "mode": "analyze", "objective": "一", "material": "一"},
-		map[string]any{"id": "two", "mode": "analyze", "objective": "二", "material": "二"},
-		map[string]any{"id": "three", "mode": "analyze", "objective": "三", "material": "三"},
-	}})
-	if err == nil || !strings.Contains(err.Error(), "1–2") {
-		t.Fatalf("three tasks with limit two returned %v", err)
+	tasks := make([]any, 0, subtaskMaxTasks+1)
+	for index := 0; index <= subtaskMaxTasks; index++ {
+		id := fmt.Sprintf("t%d", index)
+		tasks = append(tasks, map[string]any{"id": id, "mode": "analyze", "objective": id, "material": id})
+	}
+	_, err := tool.Run(context.Background(), map[string]any{"tasks": tasks})
+	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("1–%d", subtaskMaxTasks)) {
+		t.Fatalf("%d tasks returned %v", len(tasks), err)
 	}
 	if len(provider.requests) != 0 {
 		t.Fatalf("rejected batch reached provider: %d calls", len(provider.requests))
@@ -222,18 +208,20 @@ func TestSubtaskToolRunsBatchConcurrentlyAndKeepsOrder(t *testing.T) {
 	}
 }
 
-func TestSubtaskRequestCannotRaisePerBotConcurrency(t *testing.T) {
-	provider := &concurrentSubtaskProvider{target: 2, release: make(chan struct{})}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", MaxBotConcurrency: 4, SubtaskMaxConcurrency: 2}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+func TestSubtaskRequestCannotRaiseConcurrencyCap(t *testing.T) {
+	provider := &concurrentSubtaskProvider{target: subtaskMaxConcurrency, release: make(chan struct{})}
+	runtime := NewRuntime(BotConfig{BotAccount: "42", MaxBotConcurrency: 8}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
 	_, err := tool.Run(context.Background(), map[string]any{
-		"max_concurrency": 4,
+		"max_concurrency": 8,
 		"tasks": []any{
 			map[string]any{"id": "one", "mode": "analyze", "objective": "一", "material": "一"},
 			map[string]any{"id": "two", "mode": "analyze", "objective": "二", "material": "二"},
 			map[string]any{"id": "three", "mode": "analyze", "objective": "三", "material": "三"},
+			map[string]any{"id": "four", "mode": "analyze", "objective": "四", "material": "四"},
+			map[string]any{"id": "five", "mode": "analyze", "objective": "五", "material": "五"},
 		},
 	})
 	if err != nil {
@@ -242,8 +230,8 @@ func TestSubtaskRequestCannotRaisePerBotConcurrency(t *testing.T) {
 	provider.mu.Lock()
 	maxActive := provider.maxActive
 	provider.mu.Unlock()
-	if maxActive != 2 {
-		t.Fatalf("peak concurrency = %d, want per-bot cap 2", maxActive)
+	if maxActive != subtaskMaxConcurrency {
+		t.Fatalf("peak concurrency = %d, want cap %d", maxActive, subtaskMaxConcurrency)
 	}
 }
 

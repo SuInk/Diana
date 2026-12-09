@@ -101,9 +101,9 @@ func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
 	defer reg.Close()
 
 	// 核心层：send、search 族，加上回放里放进来才真被调用的 codemode / read / work；
-	// cron 一族留在目录里。
+	// 标准模式下写入跟着模式开着，write / edit 也在。cron 一族留在目录里。
 	core := chatGatewayCoreTools(reg, nil)
-	want := []string{agent.FinalizeToolName, agent.SearchFamilyName, agent.CodeModeToolName, "read", dianaWorkFamilyName}
+	want := []string{agent.FinalizeToolName, agent.SearchFamilyName, agent.CodeModeToolName, "read", "write", "edit", dianaWorkFamilyName}
 	if strings.Join(core, ",") != strings.Join(want, ",") {
 		t.Fatalf("primary core tools = %#v, want %v", core, want)
 	}
@@ -412,12 +412,13 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 	}
 	defs := runner.ToolDefinitions()
 	// 核心层：codemode、read、search 族、work 族、send，加按需目录的 tool_search /
-	// tools_execute；cron 等其余工具都只在目录里占一行。这里没开放工作区，bash/write/edit 不在。
+	// tools_execute；标准模式下写入跟着模式开着，write / edit 也在；cron 等其余工具都只在
+	// 目录里占一行。这里没开放工作区容器，bash 不在。
 	var names []string
 	for _, def := range defs {
 		names = append(names, def.Name)
 	}
-	want := []string{agent.CodeModeToolName, "read", agent.SearchFamilyName, dianaWorkFamilyName, agent.ToolsLoadToolName, agent.ToolsExecuteToolName, agent.FinalizeToolName}
+	want := []string{agent.CodeModeToolName, "edit", "read", agent.SearchFamilyName, dianaWorkFamilyName, "write", agent.ToolsLoadToolName, agent.ToolsExecuteToolName, agent.FinalizeToolName}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("primary tool definitions = %v, want %v", names, want)
 	}
@@ -429,8 +430,10 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 	t.Logf("primary tool definitions size: %d runes (%d bytes)", runeCount, len(raw))
 	// 12-08 search 族给 chat 补上 cursor（约 60 字）时从 9000 放到 9100：缺了它模型会把
 	// next_cursor 塞进 read 的整数 offset，翻页直接失败。
-	if runeCount > 9100 {
-		t.Fatalf("primary tool schema bloated to %d runes (want <= 9100): %s", runeCount, string(raw))
+	// 12-10 删掉「允许写入文件」开关、写入跟着模式走后放到 9400：以前这里量的配置关着写入，
+	// 少算了 write / edit（约 290 字），而新建机器人默认就开着写入，生产上一直带着这两个。
+	if runeCount > 9400 {
+		t.Fatalf("primary tool schema bloated to %d runes (want <= 9400): %s", runeCount, string(raw))
 	}
 }
 

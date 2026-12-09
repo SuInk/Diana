@@ -12,7 +12,7 @@ import (
 func groupWorkspaceTestRuntime(t *testing.T) (*Runtime, MessageEvent) {
 	t.Helper()
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
-	cfg := BotConfig{ID: "bot-a", OwnerID: "owner", Platform: PlatformTelegram, AgentEnabled: true, AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}
+	cfg := BotConfig{ID: "bot-a", OwnerID: "owner", Platform: PlatformTelegram, AgentEnabled: true, AgentMode: AgentModeStandard}
 	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	return r, MessageEvent{ProfileID: "bot-a", Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "group-a", UserID: "alice"}
 }
@@ -142,14 +142,11 @@ func TestWorkspaceGroupSaveRestrictionsAndRegistry(t *testing.T) {
 	if _, err := newDianaSaveToWorkspaceTool(r, private).Run(context.Background(), map[string]any{"source": "chat"}); err == nil {
 		t.Fatal("private member saved file")
 	}
-	for _, mode := range []string{AgentModeStandard, AgentModeSafe} {
-		cfg := r.effectiveConfigForEvent(event)
-		cfg.AgentMode = mode
-		cfg.AgentFileWriteEnabled = mode == AgentModeSafe
-		disabled := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-		if _, err := newDianaSaveToWorkspaceTool(disabled, event).Run(context.Background(), map[string]any{"source": "chat"}); err == nil {
-			t.Fatal("write settings bypassed")
-		}
+	safeCfg := r.effectiveConfigForEvent(event)
+	safeCfg.AgentMode = AgentModeSafe
+	safe := NewRuntime(safeCfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	if _, err := newDianaSaveToWorkspaceTool(safe, event).Run(context.Background(), map[string]any{"source": "chat"}); err == nil {
+		t.Fatal("safe mode write bypassed")
 	}
 	registry, err := r.newReplyAgentRegistry(context.Background(), r.effectiveConfigForEvent(event), event, RelationshipPolicy{}, nil)
 	if err != nil {

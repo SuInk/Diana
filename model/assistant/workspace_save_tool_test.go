@@ -74,7 +74,7 @@ func TestSaveToWorkspaceFromChatMedia(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.remember(MessageEvent{
 		Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "user-photo",
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"file": "abcdef.image", "cached_file": photoPath}}},
@@ -144,7 +144,7 @@ func TestSaveToWorkspaceRefusesRuntimeSecretPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	agent.ProtectRuntimeFiles(secret)
-	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.remember(MessageEvent{
 		Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "crafted",
 		Segments: []MessageSegment{{Type: "file", Data: map[string]string{"name": "config.yaml", "path": secret}}},
@@ -162,7 +162,7 @@ func TestSaveToWorkspaceFromMCPMedia(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "owner"})
 	tool.now = func() time.Time { return time.Date(2026, 9, 26, 15, 30, 12, 0, time.UTC) }
 	saved := runSaveToWorkspace(t, tool, map[string]any{"source": "mcp", "media_id": id})
@@ -184,7 +184,7 @@ func TestSaveToWorkspaceURLUsesPublicFetcher(t *testing.T) {
 		_, _ = w.Write([]byte("secret intranet file"))
 	}))
 	defer server.Close()
-	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "owner"})
 	for _, raw := range []string{server.URL + "/file.txt", "file:///etc/passwd", "ftp://example.com/a"} {
 		if out, err := tool.Run(context.Background(), map[string]any{"source": "url", "url": raw}); err == nil {
@@ -206,7 +206,7 @@ func TestSaveToWorkspaceURLDownloadsAndCorrectsExtension(t *testing.T) {
 		_, _ = w.Write(photo)
 	}))
 	defer server.Close()
-	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "owner"})
 	saved := runSaveToWorkspace(t, tool, map[string]any{"source": "url", "url": server.URL + "/pics/cover.webp?x=1"})
 	if saved.Path != "downloads/cover.jpg" || saved.MIME != "image/jpeg" || saved.Width != 7 {
@@ -246,7 +246,7 @@ func TestGeneratedImageExtensionNeverJFIF(t *testing.T) {
 
 func TestPersistGeneratedImagesWritesOutputs(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
-	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	first := workspaceTestPNG(t, 5, 5)
 	second := workspaceTestJPEG(t, 6, 6)
 	images := []string{
@@ -274,25 +274,21 @@ func TestPersistGeneratedImagesWritesOutputs(t *testing.T) {
 	}
 }
 
-func TestImageToolPersistsOnlyForOwnerWithFileWrite(t *testing.T) {
-	cfg := BotConfig{AgentEnabled: true, AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}
+func TestImageToolPersistsOnlyForOwnerInStandardMode(t *testing.T) {
+	cfg := BotConfig{AgentEnabled: true, AgentMode: AgentModeStandard}
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	owner := &dianaImageTool{runtime: runtime, relationship: RelationshipPolicy{Owner: true}}
 	if !owner.persistsToWorkspace() {
-		t.Fatal("主人开了写入时应该落盘")
+		t.Fatal("标准模式下主人出的图应该落盘")
 	}
 	member := &dianaImageTool{runtime: runtime, relationship: RelationshipPolicy{}}
 	if member.persistsToWorkspace() {
 		t.Fatal("群成员出的图不该往主人的工作目录里堆")
 	}
-	// 安全模式下即使写入开关开着也不落盘：成品自动存盘不经过工具，同样要受安全模式约束。
-	safe := NewRuntime(BotConfig{AgentEnabled: true, AgentMode: AgentModeSafe, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	// 安全模式下不落盘：成品自动存盘不经过工具，同样要受安全模式约束。
+	safe := NewRuntime(BotConfig{AgentEnabled: true, AgentMode: AgentModeSafe}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	if (&dianaImageTool{runtime: safe, relationship: RelationshipPolicy{Owner: true}}).persistsToWorkspace() {
 		t.Fatal("安全模式下画图成品不该落进工作目录")
-	}
-	closed := NewRuntime(BotConfig{AgentEnabled: true, AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	if (&dianaImageTool{runtime: closed, relationship: RelationshipPolicy{Owner: true}}).persistsToWorkspace() {
-		t.Fatal("没开文件写入时不该落盘")
 	}
 }
 
@@ -390,7 +386,7 @@ func TestDianaImageToolPersistsOwnerResultIntoWorkspace(t *testing.T) {
 		ImageModel: "gpt-image-2",
 	})}
 	channel := &recordingChannel{}
-	runtime := NewRuntime(BotConfig{AgentEnabled: true, AgentMode: AgentModeStandard, AgentFileWriteEnabled: true}, channel, NewPluginManager(), store, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{AgentEnabled: true, AgentMode: AgentModeStandard}, channel, NewPluginManager(), store, nil, nil, nil)
 	runtime.SetMediaStore(mediaStore(t))
 	runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: server.URL + "/media"})
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "owner", MessageID: "owner-image"}

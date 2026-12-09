@@ -9,21 +9,14 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// 写入开关要真的从机器人配置走到 agent.Config。
-func TestAgentRegistryConfigCarriesTheFileWriteSwitch(t *testing.T) {
+// 写入跟着模式走：标准模式能写，安全模式不能，要真的落到 agent.Config。
+func TestAgentRegistryConfigFileWriteFollowsMode(t *testing.T) {
 	runtime := &Runtime{}
-	for _, enabled := range []bool{false, true} {
-		cfg := BotConfig{AgentMode: AgentModeStandard, AgentFileWriteEnabled: enabled}.WithDefaults()
-		if got := runtime.agentRegistryConfig(cfg, MessageEvent{}, false).FileWriteEnabled; got != enabled {
-			t.Fatalf("AgentFileWriteEnabled=%v reached agent config as %v", enabled, got)
+	for mode, want := range map[string]bool{AgentModeStandard: true, AgentModeSafe: false} {
+		cfg := BotConfig{AgentMode: mode}.WithDefaults()
+		if got := runtime.agentRegistryConfig(cfg, MessageEvent{}, false).FileWriteEnabled; got != want {
+			t.Fatalf("mode %s reached agent config with FileWriteEnabled=%v", mode, got)
 		}
-	}
-}
-
-func TestConfigPayloadRoundTripKeepsTheFileWriteSwitch(t *testing.T) {
-	cfg := BotConfig{AgentFileWriteEnabled: true}.WithDefaults()
-	if !ConfigFromPayload(PayloadFromConfig(cfg), BotConfig{}).AgentFileWriteEnabled {
-		t.Fatal("round trip lost the file write switch")
 	}
 }
 
@@ -31,7 +24,7 @@ func TestConfigPayloadRoundTripKeepsTheFileWriteSwitch(t *testing.T) {
 //
 // 身份这一层挡的是「谁的会话里能出现这些工具」。它挡不住提示注入——群里别人的
 // 消息和主人的消息在同一个上下文里，模型是读完那些之后才决定调用的——所以配置
-// 那一层（写入开关、命令开关）才是真正的边界。但这一层仍然必须在：少了它，
+// 那一层（安全模式、工作区容器档位）才是真正的边界。但这一层仍然必须在：少了它，
 // 任何人跟机器人说话都能让它读写宿主机上的文件。
 func TestLocalFileToolsAreOwnerOnly(t *testing.T) {
 	allowed := RelationshipPolicy{}.allowedAgentToolNames()
@@ -49,23 +42,23 @@ func TestLocalFileToolsAreOwnerOnly(t *testing.T) {
 	}
 }
 
-// 关掉写入开关时，注册表里不该有写工具，但只读那几个必须还在。
-func TestOwnerRegistryHonoursTheFileWriteSwitch(t *testing.T) {
+// 安全模式下注册表里不该有写工具，但只读那几个必须还在。
+func TestOwnerRegistryFileWriteFollowsMode(t *testing.T) {
 	runtime := &Runtime{}
-	for _, enabled := range []bool{false, true} {
-		cfg := BotConfig{AgentMode: AgentModeStandard, AgentFileWriteEnabled: enabled}.WithDefaults()
+	for mode, enabled := range map[string]bool{AgentModeStandard: true, AgentModeSafe: false} {
+		cfg := BotConfig{AgentMode: mode}.WithDefaults()
 		registry, err := agent.NewDefaultToolRegistry(runtime.agentRegistryConfig(cfg, MessageEvent{}, false))
 		if err != nil {
 			t.Fatal(err)
 		}
 		for _, name := range []string{"write", "edit"} {
 			if _, ok := registry.Get(name); ok != enabled {
-				t.Fatalf("AgentFileWriteEnabled=%v: %s registered = %v", enabled, name, ok)
+				t.Fatalf("mode %s: %s registered = %v", mode, name, ok)
 			}
 		}
 		for _, name := range []string{"grep", "find_files"} {
 			if _, ok := registry.Get(name); !ok {
-				t.Fatalf("AgentFileWriteEnabled=%v: read-only %s went missing", enabled, name)
+				t.Fatalf("mode %s: read-only %s went missing", mode, name)
 			}
 		}
 	}

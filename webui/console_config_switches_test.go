@@ -71,8 +71,8 @@ func TestConsoleConfigUpdatePolicyPatch(t *testing.T) {
 	}
 }
 
-// 主人在聊天里说「打开电脑操作」时，bot_config 的 apply 能把总开关、写操作和机器人
-// 开关都打开；目录提示里点名了机器人开关，模型不会只开一半。
+// 主人在聊天里说「打开电脑操作」时，bot_config 的 apply 能把总开关和写操作都打开；
+// 机器人这一侧没有单独的开关，开完总开关就够。
 func TestConsoleConfigTurnsOnDesktopControlFromChat(t *testing.T) {
 	ctx := context.Background()
 	cfg := assistant.DefaultBotConfig()
@@ -89,20 +89,13 @@ func TestConsoleConfigTurnsOnDesktopControlFromChat(t *testing.T) {
 	m.SetSwitchHandlers(ConsoleSwitchHandlers{DesktopControl: NewDesktopControlHandler(registry, hub, local, desktopctl.NewJobManager(ctx, nil))})
 
 	entry, _ := m.Catalog().(map[string]any)["desktop_control"].(map[string]any)
-	if hint, _ := entry["hint"].(string); !strings.Contains(hint, "agent_desktop_control_enabled") {
-		t.Fatalf("目录没告诉模型还要开机器人开关：%v", entry)
+	if hint, _ := entry["hint"].(string); strings.Contains(hint, "agent_desktop_control_enabled") {
+		t.Fatalf("目录还在让模型开已删掉的机器人开关：%v", entry)
 	}
 	if _, err := m.Apply(ctx, "bot-a", "desktop_control", "update", "", map[string]any{"enabled": true, "write_enabled": true}); err != nil {
 		t.Fatal(err)
 	}
 	if got := registry.Policy(); !got.Enabled || !got.WriteEnabled {
 		t.Fatalf("桌面控制没打开：%+v", got)
-	}
-	if _, err := m.Apply(ctx, "bot-a", "bot", "update", "", map[string]any{"agent_desktop_control_enabled": true}); err != nil {
-		t.Fatal(err)
-	}
-	saved, _ := bots.profiles.Profiles().ConfigForProfile("bot-a")
-	if !saved.AgentDesktopControlEnabled {
-		t.Fatal("机器人的桌面控制开关没打开")
 	}
 }

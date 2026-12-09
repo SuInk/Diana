@@ -251,10 +251,9 @@ func (t *dianaSubtaskTool) startAgents(ctx context.Context, tasks []subtaskReque
 	if !t.runtime.reserveSubtaskAgentBatch(session) {
 		return fail(fmt.Sprintf("这个会话已有 %d 批子 agent 在后台跑，等它们结束再派；进度用 tasks 查", subtaskAgentPerSession))
 	}
-	_, concurrency := t.limits()
 	event := t.event
 	dir := agent.WorkspaceOutputsDir + "/subtask-" + uuid.NewString()[:8]
-	batch := subtaskAgentBatch{event: event, tasks: tasks, then: then, concurrency: concurrency, run: t.agentRun}
+	batch := subtaskAgentBatch{event: event, tasks: tasks, then: then, concurrency: subtaskMaxConcurrency, run: t.agentRun}
 	if batch.run == nil {
 		batch.run = t.runtime.runSubtaskAgent
 	}

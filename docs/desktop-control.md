@@ -19,11 +19,11 @@ WebUI 的“设置 → 桌面控制”提供系统权限状态、人工接管和
 2. **执行器已连接**。
 3. **应用范围**：`allowed_apps` 为空时主人默认可访问全部应用；可再收窄。`denied_apps` 优先。显示名给人看；Bundle ID / `window_id` 做定位。
 4. **读写档位**：列窗口与截图只读；点击/输入/按键/滚动须 `write_enabled`。打开后 Diana 自己动手，不逐条等人确认。
-5. **机器人开关** `agent_desktop_control_enabled`：机器人配置「高级」页签里的「允许使用桌面控制」，默认关；安全模式下不登记这些工具。
+5. **模式**：标准模式的机器人对主人登记这些工具，安全模式下不登记；机器人这一侧没有单独的开关。
 6. **身份**：仅主人；群成员工具白名单不含这些工具。
 7. **macOS 权限**：Screen Recording（截图）；Accessibility（写操作）。失败返回可解释 `permission_denied`。
 
-以上开关默认全关。主人也可以直接在聊天里让 Diana 打开：它用 `bot_config` 的 `apply` 直接打开总开关和 `write_enabled`；本机器人的 `agent_desktop_control_enabled` 属于 Agent 权限，会先暂存，主人回复同意后生效，下一条消息起就有 `desktop_*` 工具。macOS 的屏幕录制和辅助功能权限仍要主人在系统设置里授权。
+以上开关默认全关。主人也可以直接在聊天里让 Diana 打开：它用 `bot_config` 的 `apply` 直接打开总开关和 `write_enabled`，下一条消息起就有 `desktop_*` 工具。macOS 的屏幕录制和辅助功能权限仍要主人在系统设置里授权。
 
 人工接管开启后，一切指令拒绝（`takeover`）。接管状态独立落盘，重连、重启、修改应用权限不会自动解除；只能在控制台明确结束接管。
 

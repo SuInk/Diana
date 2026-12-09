@@ -16,7 +16,6 @@ func TestLocalExecutionCapabilitiesRemainRequestScoped(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentBoxAccess: BoxAccessAll}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	defer runtime.closeAgentRegistryCache()
 	cfg := DefaultBotConfig()
-	cfg.AgentFileWriteEnabled = true
 	cfg.AgentBoxAccess = BoxAccessAll
 	owner, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), MessageEvent{Kind: EventKindPrivate, UserID: "owner"}, RelationshipPolicy{Owner: true})
 	if err != nil {

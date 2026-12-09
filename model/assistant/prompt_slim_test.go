@@ -103,14 +103,13 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 - 对 bot 说话像使唤工具，不带敬语
 `
 	cfg := BotConfig{
-		Name:                  "Diana",
-		Platform:              PlatformOneBotV11,
-		BotAccount:            "10000",
-		OwnerID:               "90001",
-		GroupTriggers:         []string{"Diana", "嘉然"},
-		SystemPrompt:          soul,
-		AgentEnabled:          true,
-		AgentFileWriteEnabled: true,
+		Name:          "Diana",
+		Platform:      PlatformOneBotV11,
+		BotAccount:    "10000",
+		OwnerID:       "90001",
+		GroupTriggers: []string{"Diana", "嘉然"},
+		SystemPrompt:  soul,
+		AgentEnabled:  true,
 	}.WithDefaults()
 	plugins := NewDefaultPluginManager()
 	runtime := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)

@@ -50,7 +50,7 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 		return nil, err
 	}
 	var personal *browserbox.UserBrowserSession
-	if !relationship.Owner && !agentCfg.BrowserOperationDisabled && !cfg.agentSafeMode() {
+	if !relationship.Owner && !agentCfg.BrowserOperationDisabled && cfg.browserAccess() != BoxAccessOff {
 		personal = r.personalBrowserFor(cfg, event, agentCfg.BrowserOperationHosts)
 		agentCfg.PersonalBrowser = personal
 		agentCfg.BuiltinBrowser = nil
@@ -530,12 +530,9 @@ func (r *Runtime) agentRegistryConfig(cfg BotConfig, event MessageEvent, owner b
 		BuiltinSkills:       r.botProtocolBuiltinSkills(event),
 		ReservedSkillNames:  []string{"platform", "bot-protocol"},
 		// run_command 不在这里：它跑在工作区容器里，所有人同一份，见 boxCommandTool。
-		CommandTimeoutMS: cfg.AgentCommandTimeoutMS,
-		// 这两项以前在 agent.Config 里存在但没人赋值，于是永远是 auto，
-		// require 模式接不上。现在由机器人配置说了算。
-		CommandSandbox:              cfg.AgentCommandSandbox,
+		CommandTimeoutMS:            cfg.AgentCommandTimeoutMS,
 		CommandSandboxAllowNetwork:  cfg.AgentCommandSandboxAllowNetwork,
-		FileWriteEnabled:            cfg.AgentFileWriteEnabled,
+		FileWriteEnabled:            cfg.agentFileWriteAllowed(),
 		BrowserCDPURL:               cfg.AgentBrowserCDPURL,
 		BrowserTimeoutMS:            cfg.AgentBrowserTimeoutMS,
 		BrowserScreenshotDisabled:   !cfg.AgentBrowserScreenshotAccess.AllowsBrowserEvent(cfg.AgentBrowserOperationAccess, owner, event),
@@ -641,7 +638,7 @@ func logCommandExecutionPosture(configs []BotConfig) {
 				log.Printf("diana agent: 配置 %q 打开了工作区容器，但这台机器用不了：%s；run_command 不提供", cfg.ID, reason)
 			}
 		}
-		status := agent.DescribeCommandSandbox(cfg.AgentCommandSandbox)
+		status := agent.DescribeCommandSandbox(agent.CommandSandboxAuto)
 		key := status.Mode + "\x00" + status.Effective() + "\x00" + status.Reason
 		if logged[key] {
 			continue

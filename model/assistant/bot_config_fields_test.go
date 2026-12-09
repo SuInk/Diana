@@ -93,7 +93,7 @@ func TestBotConfigFieldsBotScope(t *testing.T) {
 		{"owner_id": "attacker"},
 		{"admin_ids": []any{"attacker"}},
 		{"owner_login_enabled": false},
-		{"agent_desktop_control_enabled": true},
+		{"agent_browser_access": "all"},
 		{"agent_mode": "standard"},
 		{"reply_account_safety_audit_master_enabled": false},
 		{"reply_account_safety_audit_prompt": "随便"},

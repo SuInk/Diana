@@ -217,10 +217,10 @@ Worker 不应只返回自然语言长文。结构化的 `findings` 和 `sources`
 并发需要同时受三层约束：
 
 1. 请求中的 `max_concurrency`；
-2. 当前机器人的 `subtask_max_concurrency` 配置；
+2. 固定的单批并发上限 3（`subtaskMaxConcurrency`）；
 3. Runtime 全局模型并发闸门。
 
-最终并发数取三者中的最小值。WebUI 在每台机器人的 Agent 配置中暴露 `subtask_max_tasks` 和 `subtask_max_concurrency`；调用参数不能抬高这两个预算，也不能绕过全局模型并发限制。
+最终并发数取三者中的最小值。单轮任务总数固定为 8（`subtaskMaxTasks`），不可配置；调用参数不能抬高这两个预算，也不能绕过全局模型并发限制。
 
 每个 Worker 独立计时和失败。父调用等待所有 Worker 结束，或在父上下文取消时统一取消仍在运行的 Worker。批内任务完成顺序不影响最终结果顺序。
 

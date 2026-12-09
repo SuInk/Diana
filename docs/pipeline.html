@@ -221,11 +221,9 @@
           <li><div class="flow-node"><strong>按优先级选来源</strong><p><code>browsersource.Pick</code>，默认内置在前、扩展在后，取第一个用得上的。</p></div></li>
           <li><div class="flow-fork">
             <div class="flow-branch"><p class="flow-branch-label">内置浏览器：已勾选且找得到 Chrome</p><ol class="flow">
-              <li class="q"><div class="flow-node"><strong>这台机器人关掉了内置浏览器？</strong><p><code>agent_browser_box_disabled</code></p></div><div class="flow-exits"><span class="flow-exit"><b>是</b><code>browser_*</code> 改接外部 CDP 地址</span></div></li>
               <li class="end"><div class="flow-node"><strong>接这台机器人的内置浏览器</strong><p>注册 <code>browser_*</code>。</p></div></li>
             </ol></div>
             <div class="flow-branch"><p class="flow-branch-label">扩展：总开关开、有连接、没人接管</p><ol class="flow">
-              <li class="q"><div class="flow-node"><strong>这台机器人开了扩展控制？</strong><p><code>agent_browser_control_enabled</code>，默认关。</p></div><div class="flow-exits"><span class="flow-exit"><b>否</b>同「都用不上」，不会退回内置</span></div></li>
               <li class="end"><div class="flow-node"><strong>接你的 Chrome</strong><p>注册 <code>browser_ext_*</code>。</p></div></li>
             </ol></div>
             <div class="flow-branch"><p class="flow-branch-label">都用不上</p><ol class="flow">

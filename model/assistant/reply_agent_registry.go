@@ -219,9 +219,8 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		); subscription != nil {
 			extraTools = append(extraTools, subscription)
 		}
-		// 装包只挂给主人：它会从 npm 注册表拉代码进工作区。安全模式下不构造，
-		// 没开文件写入时装了也写不出脚本来用，一并不挂。
-		if relationship.Owner && !cfg.agentSafeMode() && cfg.AgentFileWriteEnabled {
+		// 装包只挂给主人：它会从 npm 注册表拉代码进工作区。安全模式下不构造。
+		if relationship.Owner && !cfg.agentSafeMode() {
 			extraTools = append(extraTools, newDianaInstallPackageTool(r, event, cfg))
 		}
 		// 后台任务（task）与后台纯脚本（job）在标准模式下对发起人开放：

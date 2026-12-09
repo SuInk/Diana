@@ -234,7 +234,7 @@ func TestAdminChatDiagnosticsRedactsEvidenceAndCannotMutateExtensions(t *testing
 func TestAdminChatSafeModeReportsEffectivePermissionsAndRejectsMCPConnections(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
 	router, h, _, token := newAdminChatTest(t, nil, assistant.BotConfig{ID: "bot", AgentMode: assistant.AgentModeSafe,
-		AgentFileWriteEnabled: true, AgentCommandSandboxAllowNetwork: true})
+		AgentCommandSandboxAllowNetwork: true})
 	w := adminChatRequest(router, "GET", "/api/assistant/admin-chat?profile=bot", token, "")
 	var state struct {
 		Mode     string `json:"agent_mode"`
