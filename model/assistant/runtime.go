@@ -8234,7 +8234,7 @@ func (r *Runtime) rememberForwardOutgoing(ctx context.Context, source MessageEve
 	r.rememberOutgoingWithMessageID(ctx, source, OutgoingMessage{Segments: segments}, messageID)
 }
 
-const forwardReplyChunkCountThreshold = 5
+const forwardReplyChunkCountThreshold = 8
 
 // shouldUseForwardReply 判断这条回复该不该走合并转发卡片。两个触发条件：
 //

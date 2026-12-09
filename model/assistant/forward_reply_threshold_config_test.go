@@ -67,8 +67,8 @@ func TestGroupConfigInheritsForwardSettings(t *testing.T) {
 	}
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{"12345": group}})
-	if cfg := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "12345"}); cfg.ForwardReplyChunkThreshold != 5 {
-		t.Fatalf("group inherited chunk threshold=%d, want 5", cfg.ForwardReplyChunkThreshold)
+	if cfg := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "12345"}); cfg.ForwardReplyChunkThreshold != forwardReplyChunkCountThreshold {
+		t.Fatalf("group inherited chunk threshold=%d, want %d", cfg.ForwardReplyChunkThreshold, forwardReplyChunkCountThreshold)
 	}
 	for _, value := range []int{0, -3} {
 		group.ForwardReplyThreshold = intPointer(value)

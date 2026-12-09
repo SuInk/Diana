@@ -1717,8 +1717,8 @@ func TestRuntimeGroupSplitReplyQuotesOnlyFirstChunk(t *testing.T) {
 // 「大于 5 块」才走卡片：正好 5 块仍然逐条发。
 func TestRuntimeDefaultForwardChunkThreshold(t *testing.T) {
 	withFastSendTiming(t)
-	parts := []string{"a", "b", "c", "d", "e", "f"}
-	for _, count := range []int{5, 6} {
+	parts := []string{"a", "b", "c", "d", "e", "f", "g", "h", "i"}
+	for _, count := range []int{forwardReplyChunkCountThreshold, forwardReplyChunkCountThreshold + 1} {
 		t.Run(fmt.Sprintf("%d_chunks", count), func(t *testing.T) {
 			channel := &recordingChannel{}
 			cfg := DefaultBotConfig()
@@ -1735,14 +1735,14 @@ func TestRuntimeDefaultForwardChunkThreshold(t *testing.T) {
 				t.Fatalf("send() error = %v", err)
 			}
 			sent, calls := channel.sentSnapshot(), channel.callsSnapshot()
-			if count == 5 {
+			if count == forwardReplyChunkCountThreshold {
 				if len(sent) != count || len(calls) != 0 {
-					t.Fatalf("five chunks should stay ordinary messages: sent=%#v calls=%#v", sent, calls)
+					t.Fatalf("%d chunks should stay ordinary messages: sent=%#v calls=%#v", count, sent, calls)
 				}
 				return
 			}
 			if len(sent) != 0 || len(calls) != 1 {
-				t.Fatalf("six chunks should use one forward card: sent=%#v calls=%#v", sent, calls)
+				t.Fatalf("%d chunks should use one forward card: sent=%#v calls=%#v", count, sent, calls)
 			}
 			call := calls[0]
 			if call.action != "send_group_forward_msg" || call.params["group_id"] != int64(123456) {
