@@ -78,14 +78,8 @@ func TestDianaImageToolSVGSendsImageThenVectorFile(t *testing.T) {
 	if payload["output_format"] != "png" {
 		t.Fatalf("svg 要先向图片接口要 PNG: %#v", payload)
 	}
-	var uploads []recordingAPICall
-	for _, call := range channel.callsSnapshot() {
-		if call.action == "upload_group_file" {
-			uploads = append(uploads, call)
-		}
-	}
-	if len(uploads) != 1 || !strings.HasSuffix(uploads[0].params["name"].(string), ".svg") {
-		t.Fatalf("uploads = %#v", uploads)
+	if files := sentFileSegments(channel.sentSnapshot()); len(files) != 1 || !strings.HasSuffix(files[0].Data["name"], ".svg") {
+		t.Fatalf("files = %#v", files)
 	}
 	imageSent := false
 	for _, message := range channel.sentSnapshot() {

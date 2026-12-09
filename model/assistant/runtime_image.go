@@ -9,10 +9,8 @@ import (
 	"fmt"
 	"log"
 	"net/url"
-	"os"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -1294,90 +1292,28 @@ func (r *Runtime) uploadResolverVideoFile(ctx context.Context, event MessageEven
 	if err != nil {
 		return err
 	}
+	event.Platform = platform
 	if !IsOneBotPlatform(platform) {
-		event.Platform = platform
 		return r.sendOutgoing(ctx, event, routeOutgoingToEvent(event, OutgoingMessage{VideoURLs: []string{upload.Path}}))
 	}
-	if r.channel == nil {
-		return fmt.Errorf("diana: channel is not configured")
-	}
-	file := upload.Path
-	// 桥可能运行在容器或另一台机器上，宿主机路径对它不可见；能生成共享
-	// URL 时优先传 URL，桥端会自行下载后再上传。
-	if sharedURL, ok := r.shareLocalMedia(upload.Path); ok {
-		file = sharedURL
-	}
-	params := map[string]any{
-		"file": file,
-		"name": upload.Name,
-	}
-	action := "upload_private_file"
-	if event.Kind == EventKindGroup {
-		groupID, err := strconv.ParseInt(event.GroupID, 10, 64)
-		if err != nil {
-			return fmt.Errorf("diana: invalid group id %q", event.GroupID)
-		}
-		action = "upload_group_file"
-		params["group_id"] = groupID
-	} else {
-		userID, err := strconv.ParseInt(event.UserID, 10, 64)
-		if err != nil {
-			return fmt.Errorf("diana: invalid user id %q", event.UserID)
-		}
-		params["user_id"] = userID
-	}
-	if blockedErr := r.blockedGroupSendError(event); blockedErr != nil {
-		return blockedErr
-	}
-	// 群文件和私聊文件不走 send_*_msg，但投递审计、同一轮重跑去重和消息历史要和普通
-	// 消息一样记：不记的话 WebUI 的投递记录里看不到这个文件，模型下一轮读历史也不知道
-	// 自己已经把文件发出去了。
-	fileMsg := routeOutgoingToEvent(event, OutgoingMessage{Segments: []MessageSegment{{
-		Type: "file",
-		Data: map[string]string{"name": upload.Name},
-	}}})
-	stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, resolverUploadFingerprint(action, event, upload))
-	if alreadyDelivered {
-		outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
-		return nil
-	}
-	turnID := outboundTurnID(ctx)
-	r.recordInboundDelivery(turnID, event, OutboundDeliveryGenerated, "", "")
-	r.recordInboundDelivery(turnID, event, OutboundDeliverySendAttempted, "", "")
-	result, err := r.executeOutboundCall(ctx, event, action, func(callCtx context.Context) (map[string]any, error) {
-		return r.callOneBotAPIForEvent(callCtx, event, action, params)
-	})
-	if err != nil {
-		r.recordInboundDelivery(turnID, event, OutboundDeliveryFailed, "", err.Error())
-		return err
-	}
-	messageID := apiMessageID(result)
-	r.recordInboundDelivery(turnID, event, OutboundDeliveryAcknowledged, messageID, "")
-	r.recordOutboundStep(ctx, stepKey, messageID)
-	r.recordSentMessage(ctx, fileMsg)
-	outboundTurnFromContext(ctx).recordSentMessageID(messageID)
-	if outboundContextRememberEnabled(ctx) {
-		r.rememberOutgoingWithMessageIDAndTime(ctx, event, fileMsg, messageID, apiMessageTime(result))
-	}
-	return nil
+	return r.sendLocalFile(ctx, event, upload.Path, upload.Name)
 }
 
-// resolverUploadFingerprint 是文件上传在出站步骤账本里的指纹：同一轮重跑时同名、同大小
-// 的文件已经传过就不再传第二遍。
-func resolverUploadFingerprint(action string, event MessageEvent, upload resolverVideoUpload) string {
-	size := int64(-1)
-	if info, err := os.Stat(upload.Path); err == nil {
-		size = info.Size()
+// sendLocalFile 把本地文件作为一条文件消息发到当前会话。文件和普通消息一样走
+// send：投递审计、重跑去重和消息历史都在那里记，接入端负责把文件段传上去。
+// OneBot 的桥可能运行在容器或另一台机器上，宿主机路径对它不可见；能生成共享
+// URL 时优先传 URL，桥端会自行下载后再上传。
+func (r *Runtime) sendLocalFile(ctx context.Context, event MessageEvent, path, name string) error {
+	file := path
+	if IsOneBotPlatform(event.Platform) {
+		if sharedURL, ok := r.shareLocalMedia(path); ok {
+			file = sharedURL
+		}
 	}
-	return strings.Join([]string{
-		"action=" + action,
-		"platform=" + event.Platform,
-		"profile=" + event.ProfileID,
-		"group=" + event.GroupID,
-		"user=" + event.UserID,
-		"name=" + upload.Name,
-		"size=" + strconv.FormatInt(size, 10),
-	}, "\n")
+	return r.sendOutgoing(ctx, event, OutgoingMessage{Segments: []MessageSegment{{
+		Type: "file",
+		Data: map[string]string{"file": file, "name": name},
+	}}})
 }
 
 func appendHistoryImageSegments(segments []MessageSegment, imageURLs []string) []MessageSegment {

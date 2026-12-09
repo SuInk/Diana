@@ -103,14 +103,17 @@ type repositoryWatchUploadFailingChannel struct {
 	*recordingChannel
 }
 
-func (c repositoryWatchUploadFailingChannel) CallAPI(ctx context.Context, action string, params map[string]any) (map[string]any, error) {
-	if _, err := c.recordingChannel.CallAPI(ctx, action, params); err != nil {
-		return nil, err
-	}
-	if action == "upload_group_file" {
+func (c repositoryWatchUploadFailingChannel) Send(ctx context.Context, msg OutgoingMessage) error {
+	_, err := c.SendWithResult(ctx, msg)
+	return err
+}
+
+func (c repositoryWatchUploadFailingChannel) SendWithResult(ctx context.Context, msg OutgoingMessage) (map[string]any, error) {
+	result, err := c.recordingChannel.SendWithResult(ctx, msg)
+	if err == nil && len(sentFileSegments([]OutgoingMessage{msg})) > 0 {
 		return nil, errors.New("group file storage is full")
 	}
-	return map[string]any{"message_id": int64(42)}, nil
+	return result, err
 }
 
 // 端到端：卡片发出去之后紧跟着把更新说明文件传到同一个群；文件上传失败只记日志，
@@ -134,12 +137,12 @@ func TestRepositoryWatchSendsReleaseFileAfterCard(t *testing.T) {
 		if err := runtime.sendRepositoryWatchChange(context.Background(), repositoryWatchPublicDemo, "GitHub 动态：acme/demo\nRelease v1.2.0", &change, files...); err != nil {
 			t.Fatalf("%s: delivery should succeed: %v", tc.name, err)
 		}
-		if sent := recorder.sentSnapshot(); len(sent) != 1 || !strings.Contains(sent[0].Text, "Release v1.2.0") {
+		sent := recorder.sentSnapshot()
+		if len(sent) != 2 || !strings.Contains(sent[0].Text, "Release v1.2.0") {
 			t.Fatalf("%s: card = %#v", tc.name, sent)
 		}
-		uploads := recordedCallsByAction(recorder.callsSnapshot(), "upload_group_file")
-		if len(uploads) != 1 || uploads[0].params["name"] != "demo-v1.2.0.md" || uploads[0].params["group_id"] != int64(20005) {
-			t.Fatalf("%s: uploads = %#v", tc.name, uploads)
+		if files := sentFileSegments(sent[1:]); len(files) != 1 || files[0].Data["name"] != "demo-v1.2.0.md" || sent[1].GroupID != "20005" {
+			t.Fatalf("%s: files = %#v", tc.name, sent[1:])
 		}
 	}
 
