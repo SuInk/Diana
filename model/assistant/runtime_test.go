@@ -1944,7 +1944,7 @@ func TestRuntimeKeepsMentionAndGroupTriggerInPrompt(t *testing.T) {
 	if !strings.Contains(got, "#msg-1") || !strings.Contains(got, "Diana") {
 		t.Fatalf("last message content = %q", got)
 	}
-	if !strings.Contains(got, "@42") {
+	if !strings.Contains(got, "<at>42</at>") {
 		t.Fatalf("机器人自己的 @ 应当留在原文里：%q", got)
 	}
 	if strings.Contains(got, "那个 @ 指的就是你") || strings.Contains(got, "<status>") {
@@ -2190,7 +2190,7 @@ func TestRuntimeMentionOnlyKeepsPlainMention(t *testing.T) {
 	}
 	got := lastUserRequestMessage(provider.request).Content
 	// 纯 @ 照 chatluna 原样留在聊天记录里，不另附「只叫了一声该怎么回」的指引。
-	if !strings.Contains(got, "#msg-1") || !strings.Contains(got, "@42") {
+	if !strings.Contains(got, "#msg-1") || !strings.Contains(got, "<at>42</at>") {
 		t.Fatalf("last message content = %q", got)
 	}
 	if strings.Contains(got, "<system-reminder>") {
@@ -2222,7 +2222,7 @@ func TestRuntimeKeepsReplyAndMentionInCurrentPrompt(t *testing.T) {
 	}
 	got := lastUserRequestMessage(provider.request).Content
 	// 引用标记和 @ 都是原话的一部分，一并留着，不再附加废话注解。
-	for _, want := range []string{"#msg-2", "<quote id='abc'/>", "@42"} {
+	for _, want := range []string{"#msg-2", "<quote id='abc'/>", "<at>42</at>"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("last message content = %q, missing %q", got, want)
 		}

@@ -956,6 +956,8 @@ type plainTextOptions struct {
 	resolveName AtMentionNameResolver
 	// renderAt 换掉 at 段的渲染，优先于 resolveName。返回空串表示这一段不写出来。
 	renderAt func(userID string) string
+	// atTags 把 at 段直接写成给模型看的 <at name='昵称'>账号</at>，见 promptPlainText。
+	atTags bool
 	// renderReply 换掉引用段的渲染。返回空串表示这一段不写出来。
 	renderReply func(messageID string) string
 	// renderForward 换掉合并转发段的渲染。留空时保持 PlainText 的原行为——正文里
@@ -966,6 +968,13 @@ type plainTextOptions struct {
 // PlainText 将 OneBot segment 列表转换为可读纯文本。
 func PlainText(segments []MessageSegment) string {
 	return plainTextWithOptions(segments, plainTextOptions{})
+}
+
+// promptPlainText 是给模型看的正文：at 段直接写成 <at name='昵称'>账号</at>。
+// 以前先写成「@昵称（账号）」再用正则拆回标签，昵称自带括号（群名片「Diana（bot）」）
+// 时拆错，12-10 生产 @ 的对象成了「bot」。账号和昵称本来就是 at 段里分开的两个字段。
+func promptPlainText(segments []MessageSegment) string {
+	return plainTextWithOptions(segments, plainTextOptions{atTags: true})
 }
 
 func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) string {
@@ -984,7 +993,11 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 				if name == "" && options.resolveName != nil {
 					name = strings.TrimSpace(options.resolveName(qq))
 				}
-				builder.WriteString(AtMentionText(qq, name))
+				if options.atTags {
+					builder.WriteString(chatAtTag(qq, name))
+				} else {
+					builder.WriteString(AtMentionText(qq, name))
+				}
 				builder.WriteString(" ")
 			}
 		case "image":

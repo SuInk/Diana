@@ -1177,7 +1177,7 @@ func historyPromptText(event MessageEvent) string {
 }
 
 func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotConfig) string {
-	text := PlainText(event.Segments)
+	text := promptPlainText(event.Segments)
 	if text == "" && !hasImageSegment(event.Segments) {
 		text = event.RawMessage
 	}
@@ -1211,7 +1211,7 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 	if imageCount+videoCount+videoFrameCount+audioCount+fileCount == 0 {
 		return ""
 	}
-	text := rawMessageWithoutImagePlaceholders(PlainText(event.Segments))
+	text := rawMessageWithoutImagePlaceholders(promptPlainText(event.Segments))
 	if quoted := quotedPromptText(event.Quoted); quoted != "" {
 		quoted = rawMessageWithoutImagePlaceholders(quoted)
 		if text != "" {
@@ -1386,7 +1386,7 @@ func currentMessageIDTag(event MessageEvent) string {
 }
 
 func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentTime int64, overrides PromptOverrides) string {
-	text := strings.TrimSpace(PlainText(event.Segments))
+	text := strings.TrimSpace(promptPlainText(event.Segments))
 	if text == "" && !hasImageSegment(event.Segments) {
 		text = strings.TrimSpace(firstNonEmpty(fallbackText, event.RawMessage))
 	}
@@ -1458,6 +1458,7 @@ func currentPromptTextWithSemanticContext(event MessageEvent, text string, sourc
 	if reference := recentTextReferencePrompt(event.recentTextReference); reference != "" {
 		text += "\n\n" + reference
 	}
+	text = segmentAtTags(text, event.Segments)
 	return "【当前需要回复的消息】" + currentMessageChatScopeTag(event) + currentMessageTiming(event.Time, annotation.Now, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + "【当前发言者】" + promptSenderIdentity(event) + "\n" + text
 }
 
@@ -1483,7 +1484,7 @@ func quotedPromptText(quoted *QuotedMessage) string {
 	if quoted == nil {
 		return ""
 	}
-	text := PlainText(quoted.Segments)
+	text := promptPlainText(quoted.Segments)
 	if hasImageSegment(quoted.Segments) {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}

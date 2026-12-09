@@ -64,7 +64,7 @@ func TestCurrentPromptTextKeepsMentionsCleanWithoutBoilerplateNotes(t *testing.T
 		},
 	}
 	got := currentPromptTextWithSemanticContext(both, "@虹夏（42） @Diana（10002） 禁止讨论什么", semanticReferenceContext{}, promptAnnotation{})
-	if !strings.Contains(got, "@虹夏（42） @Diana（10002） 禁止讨论什么") {
+	if !strings.Contains(got, "<at name='虹夏'>42</at> <at name='Diana'>10002</at> 禁止讨论什么") {
 		t.Fatalf("原话中的 @ 与正文应完整保留：\n%s", got)
 	}
 	for _, unwanted := range []string{"正文里那个 @ 指的就是你", "当前消息包含 @ 标记", "当前消息包含引用/回复标记", "<status>"} {

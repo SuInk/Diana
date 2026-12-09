@@ -140,7 +140,7 @@ func TestMentionAnnotationMatchesWhatIsInTheText(t *testing.T) {
 		Segments: []MessageSegment{{Type: "at", Data: map[string]string{"qq": "90001", "name": "Diana"}}},
 	}
 	got := currentPromptText(self, runtime.cleanInput(self, ""))
-	if !strings.Contains(got, "@Diana（90001）") {
+	if !strings.Contains(got, "<at name='Diana'>90001</at>") {
 		t.Fatalf("自己的 @ 应当留在正文里：%q", got)
 	}
 	if strings.Contains(got, "那个 @ 指的就是你") || strings.Contains(got, "@ 是当前消息的一部分") {

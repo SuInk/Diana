@@ -203,6 +203,8 @@ func chatGatewayCurrentMessageText(event MessageEvent, text string, sourceContex
 		body += "\n\n" + reference
 	}
 
+	body = segmentAtTags(body, event.Segments)
+
 	loc := profileLocation(event.ProfileID)
 	var meta []string
 	ts := event.Time
