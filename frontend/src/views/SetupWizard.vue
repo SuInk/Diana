@@ -227,9 +227,7 @@
               <span class="hint">长轮询出站连接，不需要公网地址，也不用配置 webhook。</span>
             </div>
             <div class="field wide">
-              <label for="wizard-tg-proxy">代理地址（可选）</label>
-              <input id="wizard-tg-proxy" v-model="botForm.telegram_proxy_url" class="input mono" autocomplete="off" placeholder="留空直连，例如 http://127.0.0.1:7890" />
-              <span class="hint">直连不通时再填；国内网络访问 api.telegram.org 通常需要代理，支持 http/https/socks5。</span>
+              <span class="hint">国内网络访问 api.telegram.org 需要代理：完成向导后在「设置 → 网络代理」里配置，所有功能共用这一条。</span>
             </div>
             <div class="field wide">
               <label for="wizard-tg-base">自建 Bot API 地址（可选）</label>
@@ -568,7 +566,6 @@ const botForm = ref({
   onebot_access_token: "",
   telegram_bot_token: "",
   telegram_api_base_url: "",
-  telegram_proxy_url: "",
   qq_app_id: "",
   qq_app_secret: "",
   qq_sandbox: false,
@@ -843,8 +840,7 @@ function platformPayload(): Partial<BotProfileConfig> {
     case "telegram":
       return {
         telegram_bot_token: form.telegram_bot_token.trim() || undefined,
-        telegram_api_base_url: form.telegram_api_base_url.trim(),
-        telegram_proxy_url: form.telegram_proxy_url.trim()
+        telegram_api_base_url: form.telegram_api_base_url.trim()
       };
     case "qq-official":
       return {
@@ -957,7 +953,6 @@ onMounted(async () => {
       bot.onebot_reverse_ws_endpoint || `ws://${window.location.host}/onebot/v11/ws`;
     // 密钥一律不回填——后端只回 *_configured，留空即沿用。
     botForm.value.telegram_api_base_url = bot.telegram_api_base_url || "";
-    botForm.value.telegram_proxy_url = bot.telegram_proxy_url || "";
     botForm.value.qq_app_id = bot.qq_app_id || "";
     botForm.value.qq_sandbox = Boolean(bot.qq_sandbox);
     botForm.value.imessage_server_url = bot.imessage_server_url || "";

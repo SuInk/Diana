@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/SuInk/diana/model/netguard"
 )
 
 // 直播间链接没有作品 ID，也没有能下载的成片：按作品解析只会得到「接口解析失败」，
@@ -293,7 +295,7 @@ func fetchDouyinLiveTTWID(ctx context.Context) string {
 		return ""
 	}
 	req.Header.Set("User-Agent", douyinUserAgent)
-	client := resolverHTTPClient(ctx, 10*time.Second)
+	client := netguard.NewPublicHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		recordResolverFailure(ctx, "抖音直播 ttwid", err.Error())

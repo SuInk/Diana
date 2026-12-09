@@ -41,6 +41,7 @@
       <TrustedLoginSettings v-if="activePage === 'app-login'" />
       <DesktopControlSettings v-if="activePage === 'desktop'" />
       <RuntimeConfigSettings v-if="activePage === 'runtime'" />
+      <NetworkProxySettings v-if="activePage === 'network'" />
       <div v-show="activePage === 'security'" class="settings-section-body">
           <!-- 访问安全 -->
           <section class="card">
@@ -493,19 +494,20 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
+import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import TrustedLoginSettings from "../components/TrustedLoginSettings.vue";
 import RuntimeConfigSettings from "../components/RuntimeConfigSettings.vue";
+import NetworkProxySettings from "../components/NetworkProxySettings.vue";
 import DesktopControlSettings from "../components/DesktopControlSettings.vue";
 import EmptyState from "../components/EmptyState.vue";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
 import CapacityInput from "../components/CapacityInput.vue";
 import StorageCleanupDialog from "../components/StorageCleanupDialog.vue";
-import { navigate } from "../router";
+import { navigate, viewQuery } from "../router";
 import StorageDonut from "../components/StorageDonut.vue";
-import { Activity, Download, Eye, EyeOff, HardDriveDownload, Images, KeyRound, LogOut, MonitorSmartphone, Network, Palette, PieChart, RefreshCw, RotateCw, Save, ShieldCheck } from "@lucide/vue";
+import { Activity, Download, Eye, EyeOff, Globe, HardDriveDownload, Images, KeyRound, LogOut, MonitorSmartphone, Network, Palette, PieChart, RefreshCw, RotateCw, Save, ShieldCheck } from "@lucide/vue";
 import {
   changeCredentials,
   getAuthStatus,
@@ -556,6 +558,7 @@ const settingsPages = [
   { key: "cache", label: "下载缓存", hint: "控制下载的媒体缓存按闲置天数或容量清理。", icon: HardDriveDownload },
   { key: "media", label: "媒体与文件", hint: "历史媒体原件的保留策略。", icon: Images },
   { key: "update", label: "系统更新", hint: "检查、下载并安装新版本。", icon: Download },
+  { key: "network", label: "网络代理", hint: "Diana 对外请求统一使用的代理。分流规则交给代理软件。", icon: Globe },
   { key: "runtime", label: "启动配置", hint: "本机访问地址与端口、配置文件里的基础设施项、环境变量和启动参数。", icon: Network },
   { key: "status", label: "运行状态", hint: "当前服务的启动时间与运行时长，以及原地重启服务。", icon: Activity },
   { key: "theme", label: "界面主题", hint: "只存在你当前这个浏览器里，不会同步到其它设备，也不影响别的登录用户。", icon: Palette }
@@ -566,14 +569,25 @@ const settingsGroups = (
   [
     { label: "个性化", keys: ["theme"] },
     { label: "账号与安全", keys: ["security", "sessions", "app-login"] },
-    { label: "系统", keys: ["storage", "cache", "media", "desktop", "update", "runtime", "status"] }
+    { label: "系统", keys: ["storage", "cache", "media", "desktop", "update", "network", "runtime", "status"] }
   ] as const
 ).map((group) => ({
   label: group.label,
   pages: group.keys.map((key) => settingsPages.find((page) => page.key === key)!)
 }));
 
-const activePage = ref<(typeof settingsPages)[number]["key"]>("theme");
+type SettingsPageKey = (typeof settingsPages)[number]["key"];
+// 别的页面可以用 ?page=network 这类地址直接打开某一项，例如插件里的「去设置网络代理」。
+function requestedPage(): SettingsPageKey | null {
+  const key = viewQuery().get("page");
+  return settingsPages.some((page) => page.key === key) ? (key as SettingsPageKey) : null;
+}
+const activePage = ref<SettingsPageKey>(requestedPage() ?? "theme");
+// 设置页留在缓存里时，再次带着 ?page= 进来也要切到那一项。
+onActivated(() => {
+  const page = requestedPage();
+  if (page) activePage.value = page;
+});
 const activePageMeta = computed(() => settingsPages.find((item) => item.key === activePage.value) ?? settingsPages[0]);
 
 // 存储卡片：后端遍历数据目录不便宜，所以只在真的打开这一页时才请求，

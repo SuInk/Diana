@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/SuInk/diana/internal/safego"
+	"github.com/SuInk/diana/model/netproxy"
 )
 
 // 模型权重不打进程序：五个平台的包都会多 95MB，而大多数人不开语义检索。
@@ -93,7 +94,7 @@ type Manager struct {
 // NewManager 把模型放在 dir 下。client 为 nil 时用带代理环境变量的默认客户端。
 func NewManager(dir string, client *http.Client) *Manager {
 	if client == nil {
-		client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
+		client = &http.Client{Transport: &http.Transport{Proxy: netproxy.For}}
 	}
 	return &Manager{
 		dir: dir, client: client, sources: weightSources, sha256: weightsSHA256, size: weightsSize,

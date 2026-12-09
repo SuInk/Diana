@@ -159,7 +159,11 @@ func DetectPublicIP(ctx context.Context, client *http.Client, force bool) Public
 		return publicIPCache.value
 	}
 	if client == nil {
-		client = &http.Client{Timeout: 5 * time.Second}
+		// 问的是本机自己的出口，不经全局网络代理：这一项用来判断能不能从外网连进来，
+		// 报代理的出口 IP 会误导。
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.Proxy = nil
+		client = &http.Client{Timeout: 5 * time.Second, Transport: transport}
 	}
 	result := PublicAddress{Checked: time.Now()}
 	var errs []string

@@ -13,14 +13,14 @@ async function checks(saved = {}, payload = {}, selected = []) {
 test("resolver demo exposes the complete real settings schema for its settings deep link", () => {
   assert.equal(resolverDemoManifest.id, "official.nonebot-plugin-resolver-go");
   const settings = new Map(resolverDemoManifest.settings.map(spec => [spec.key, spec]));
-  assert.equal(settings.size, 27);
+  assert.equal(settings.size, 26);
   assert.equal(settings.size, resolverDemoManifest.settings.length);
   assert.deepEqual([...settings.keys()], [
     "ask_agent", "translate", "follow_up_comment", "follow_up_prompt", "download_media", "merged_forward", "max_video_mb",
     "max_video_duration_seconds", "max_images", "platform_level_rules", "max_video_height",
     "fetch_title", "max_links", "timeout_seconds", "browser_render", "browser_cdp_url",
     "enabled_platforms", "summary_max_runes", "cache_ttl_minutes", "user_agent", ...keys,
-    "proxy_url", "ytdlp_cookies_from_browser"
+    "ytdlp_cookies_from_browser"
   ]);
   // 与后端一致：链接解析整体默认关闭，GitHub 默认不勾选，合并转发默认开启。
   assert.equal(resolverDemoManifest.default_disabled, true);

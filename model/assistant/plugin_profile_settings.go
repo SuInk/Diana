@@ -156,7 +156,7 @@ func legacyResolverProfileSettings(settings map[string]any) map[string]any {
 	ctx := context.Background()
 	for key, value := range map[string]string{
 		resolverSettingBiliSessdata: bilibiliSessdata(ctx), resolverSettingDouyinCookie: resolverDouyinCookie(ctx), resolverSettingXHSCookie: resolverXHSCookie(ctx),
-		resolverSettingYTDLPCookies: firstNonEmpty(resolverYTDLPCookies(ctx), defaultYTDLPCookiesPath()), resolverSettingCookiesBrowser: os.Getenv("DIANA_YTDLP_COOKIES_FROM_BROWSER"), resolverSettingProxyURL: resolverProxyURL(ctx),
+		resolverSettingYTDLPCookies: firstNonEmpty(resolverYTDLPCookies(ctx), defaultYTDLPCookiesPath()), resolverSettingCookiesBrowser: os.Getenv("DIANA_YTDLP_COOKIES_FROM_BROWSER"),
 	} {
 		current, _ := out[key].(string)
 		if strings.TrimSpace(current) == "" && strings.TrimSpace(value) != "" {

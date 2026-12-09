@@ -31,8 +31,7 @@ type TelegramConfig struct {
 	BotToken string
 	// APIBaseURL 留空用官方 api.telegram.org；可指向自建 Bot API server。
 	APIBaseURL string
-	// ProxyURL 国内网络通常必须配置，支持 http/https/socks5。
-	ProxyURL     string
+	// 国内网络连 api.telegram.org 要走代理，用系统设置里的全局网络代理。
 	RichMessages bool
 }
 
@@ -75,7 +74,7 @@ type TelegramChannel struct {
 func NewTelegramChannel(cfg TelegramConfig) *TelegramChannel {
 	return &TelegramChannel{
 		cfg:    cfg,
-		client: telegramHTTPClient(cfg.ProxyURL),
+		client: telegramHTTPClient(),
 		status: ChannelStatus{
 			Platform:  PlatformTelegram,
 			Endpoint:  telegramEndpointLabel(cfg),
@@ -84,10 +83,9 @@ func NewTelegramChannel(cfg TelegramConfig) *TelegramChannel {
 	}
 }
 
-// SetConfig 更新连接配置，代理变化时重建 HTTP 客户端。
+// SetConfig 更新连接配置。
 func (c *TelegramChannel) SetConfig(cfg TelegramConfig) {
 	c.mu.Lock()
-	proxyChanged := c.cfg.ProxyURL != cfg.ProxyURL
 	identityChanged := c.cfg.BotToken != cfg.BotToken || c.cfg.APIBaseURL != cfg.APIBaseURL
 	if identityChanged {
 		if c.cancel != nil {
@@ -99,8 +97,8 @@ func (c *TelegramChannel) SetConfig(cfg TelegramConfig) {
 		c.botUsername = ""
 	}
 	c.cfg = cfg
-	if proxyChanged || c.client == nil {
-		c.client = telegramHTTPClient(cfg.ProxyURL)
+	if c.client == nil {
+		c.client = telegramHTTPClient()
 	}
 	c.mu.Unlock()
 	selfID := c.Status().SelfID
@@ -124,15 +122,10 @@ func telegramEndpointLabel(cfg TelegramConfig) string {
 	return base + " (long polling)"
 }
 
-func telegramHTTPClient(proxyURL string) *http.Client {
-	transport := &http.Transport{}
-	if proxy := strings.TrimSpace(proxyURL); proxy != "" {
-		if parsed, err := url.Parse(proxy); err == nil {
-			transport.Proxy = http.ProxyURL(parsed)
-		}
-	}
+// telegramHTTPClient 从默认 Transport 克隆，按全局网络代理出站（见 netproxy.Install）。
+func telegramHTTPClient() *http.Client {
 	return &http.Client{
-		Transport: transport,
+		Transport: http.DefaultTransport.(*http.Transport).Clone(),
 		// 略大于长轮询超时，留出网络往返余量。
 		Timeout: (telegramPollTimeoutSeconds + 20) * time.Second,
 	}

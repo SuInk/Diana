@@ -351,15 +351,7 @@
                   @toggle-reveal="toggleTokenReveal('telegram_bot_token')"
                 />
                 <div class="field">
-                  <label for="bot-tg-proxy">代理地址（可选）</label>
-                  <input
-                    id="bot-tg-proxy"
-                    v-model="form.telegram_proxy_url"
-                    class="input mono"
-                    placeholder="留空直连，例如 http://127.0.0.1:7890"
-                    autocomplete="off"
-                  />
-                  <span class="hint">直连不通时再填；国内网络访问 api.telegram.org 通常需要代理，支持 http/https/socks5。</span>
+                  <span class="hint">国内网络访问 api.telegram.org 需要代理：在<a href="#" @click.prevent="navigate('settings', { page: 'network' })">设置 → 网络代理</a>里配置，所有机器人和功能共用这一条。</span>
                 </div>
                 <div class="field">
                   <label for="bot-tg-base">自建 Bot API 地址</label>

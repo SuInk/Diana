@@ -15,6 +15,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/SuInk/diana/model/netguard"
 )
 
 const (
@@ -195,7 +197,7 @@ func fetchWeiboStatus(ctx context.Context, id string) (weiboStatus, string) {
 	for key, value := range weiboHeaders(id) {
 		req.Header.Set(key, value)
 	}
-	client := resolverHTTPClient(ctx, defaultPlatformTimeout)
+	client := netguard.NewPublicHTTPClient(defaultPlatformTimeout)
 	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	resp, err := client.Do(req)
 	if err != nil {

@@ -12,6 +12,8 @@ import (
 	"net/url"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/netproxy"
 )
 
 func TestValidatePublicURLRejectsPrivateTargets(t *testing.T) {
@@ -145,9 +147,9 @@ func TestPublicDownloadClientStopsOnlyWhenBodyStalls(t *testing.T) {
 	}
 }
 
-// 管理员配的代理常在 127.0.0.1：连代理这一跳要放行，但目标地址照旧按公网规则校验，
+// 全局代理常在 127.0.0.1：连代理这一跳要放行，但目标地址照旧按公网规则校验，
 // 没被选中的私网地址也照旧拒绝。
-func TestPublicHTTPClientViaProxyOnlyOpensTheChosenProxy(t *testing.T) {
+func TestPublicHTTPClientViaGlobalProxyOnlyOpensTheChosenProxy(t *testing.T) {
 	t.Setenv(allowPrivateFetchesEnv, "false")
 	var seen string
 	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -155,13 +157,11 @@ func TestPublicHTTPClientViaProxyOnlyOpensTheChosenProxy(t *testing.T) {
 		_, _ = io.WriteString(w, "ok")
 	}))
 	defer proxy.Close()
-	proxyURL, _ := url.Parse(proxy.URL)
-	client := NewPublicHTTPClientVia(5*time.Second, func(req *http.Request) (*url.URL, error) {
-		if req.URL.Hostname() == "1.1.1.1" {
-			return proxyURL, nil
-		}
-		return nil, nil
-	})
+	if err := netproxy.Configure(proxy.URL); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = netproxy.Configure("") })
+	client := NewPublicHTTPClient(5 * time.Second)
 
 	resp, err := client.Get("http://1.1.1.1/song.m4a")
 	if err != nil {

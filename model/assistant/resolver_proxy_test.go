@@ -15,7 +15,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
+
+	"github.com/SuInk/diana/model/netproxy"
 )
 
 // resolverProxyStub 是本地代理桩：记下经过它的每个请求，HTTPS 的 CONNECT 一律拒绝，
@@ -53,8 +54,15 @@ func (s *resolverProxyStub) requests() []string {
 	return append([]string(nil), s.seen...)
 }
 
-func resolverProxyContext(proxyURL string) context.Context {
-	return withResolverFailures(withResolverCredentials(context.Background(), resolverCredentials{ProxyURL: proxyURL}))
+// useGlobalProxy 换上全局网络代理，测试结束恢复成没配。
+func useGlobalProxy(t *testing.T, raw string) {
+	t.Helper()
+	_ = netproxy.Configure(raw)
+	t.Cleanup(func() { _ = netproxy.Configure("") })
+}
+
+func resolverTestContext() context.Context {
+	return withResolverFailures(context.Background())
 }
 
 // 跳过目标域名的 DNS 校验，免得测试去解析 api.bilibili.com。
@@ -62,10 +70,11 @@ func allowResolverTestTargets(t *testing.T) {
 	t.Setenv("DIANA_ALLOW_PRIVATE_HTTP_FETCHES", "true")
 }
 
-func TestBilibiliNativeRequestsGoThroughResolverProxy(t *testing.T) {
+func TestBilibiliNativeRequestsGoThroughGlobalProxy(t *testing.T) {
 	allowResolverTestTargets(t)
 	stub := newResolverProxyStub(t)
-	ctx := resolverProxyContext(stub.URL)
+	useGlobalProxy(t, stub.URL)
+	ctx := resolverTestContext()
 
 	var out map[string]any
 	if fetchBilibiliJSON(ctx, "https://api.bilibili.com/x/web-interface/wbi/view?bvid=BV1xx411c7mD", "", &out) {
@@ -84,10 +93,11 @@ func TestBilibiliNativeRequestsGoThroughResolverProxy(t *testing.T) {
 	}
 }
 
-func TestResolverMediaDownloadGoesThroughResolverProxy(t *testing.T) {
+func TestResolverMediaDownloadGoesThroughGlobalProxy(t *testing.T) {
 	allowResolverTestTargets(t)
 	stub := newResolverProxyStub(t)
-	ctx := resolverProxyContext(stub.URL)
+	useGlobalProxy(t, stub.URL)
+	ctx := resolverTestContext()
 	path := filepath.Join(t.TempDir(), "video.m4s")
 
 	const cdn = "http://upos-sz-mirror08c.bilivideo.com/upgcxcode/video.m4s"
@@ -104,12 +114,8 @@ func TestResolverMediaDownloadGoesThroughResolverProxy(t *testing.T) {
 }
 
 // 代理地址填错或连不上时要报代理错误，不能悄悄改成直连。
-func TestResolverHTTPClientNeverFallsBackToDirect(t *testing.T) {
+func TestResolverRequestsNeverFallBackToDirect(t *testing.T) {
 	allowResolverTestTargets(t)
-	direct := 0
-	target := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { direct++ }))
-	defer target.Close()
-
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
@@ -120,37 +126,35 @@ func TestResolverHTTPClientNeverFallsBackToDirect(t *testing.T) {
 	for _, tc := range []struct {
 		proxy, wantErr string
 	}{
-		{"ftp://127.0.0.1:21", "解析代理只支持"},
-		{"socks5://", "解析代理地址缺少主机"},
+		{"ftp://127.0.0.1:21", "代理地址只支持"},
+		{"socks5://", "代理地址缺少主机"},
 		{closedProxy, "proxyconnect"},
 	} {
-		client := resolverHTTPClient(resolverProxyContext(tc.proxy), 5*time.Second)
-		resp, err := client.Get(target.URL)
-		if err == nil {
-			resp.Body.Close()
+		useGlobalProxy(t, tc.proxy)
+		ctx := resolverTestContext()
+		var out map[string]any
+		if fetchBilibiliJSON(ctx, "http://api.bilibili.com/x/web-interface/nav", "", &out) {
 			t.Fatalf("proxy %q: request succeeded, want a proxy error", tc.proxy)
 		}
-		if !strings.Contains(err.Error(), tc.wantErr) {
-			t.Fatalf("proxy %q: error = %v, want it to mention %q", tc.proxy, err, tc.wantErr)
+		if detail := resolverFailureDetail(ctx); !strings.Contains(detail, tc.wantErr) {
+			t.Fatalf("proxy %q: failure = %q, want it to mention %q", tc.proxy, detail, tc.wantErr)
 		}
-	}
-	if direct != 0 {
-		t.Fatalf("target was reached directly %d times", direct)
 	}
 }
 
-func TestResolverHTTPClientConnectsDirectlyWithoutProxy(t *testing.T) {
-	allowResolverTestTargets(t)
-	t.Setenv("DIANA_RESOLVER_PROXY", "")
-	t.Setenv("RESOLVER_PROXY", "")
-	target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		_, _ = io.WriteString(w, "ok")
-	}))
-	defer target.Close()
-
-	resp, err := resolverHTTPClient(resolverProxyContext(""), 5*time.Second).Get(target.URL)
-	if err != nil {
-		t.Fatalf("direct request without a proxy: %v", err)
+// yt-dlp 是子进程，不经 Go 的 Transport，全局代理要以 --proxy 交给它；没配时传空串直连，
+// 不让它自己读进程的 HTTPS_PROXY。
+func TestYTDLPArgsCarryGlobalProxy(t *testing.T) {
+	useGlobalProxy(t, "socks5h://127.0.0.1:7890")
+	args, cleanup := prepareYTDLPResolverArgs(resolverTestContext(), nil, "https://www.youtube.com/watch?v=x")
+	defer cleanup()
+	if i := slices.Index(args, "--proxy"); i < 0 || args[i+1] != "socks5h://127.0.0.1:7890" {
+		t.Fatalf("args = %q, want --proxy with the global address", args)
 	}
-	resp.Body.Close()
+	useGlobalProxy(t, "")
+	args, cleanup2 := prepareYTDLPResolverArgs(resolverTestContext(), nil, "https://www.youtube.com/watch?v=x")
+	defer cleanup2()
+	if i := slices.Index(args, "--proxy"); i < 0 || args[i+1] != "" {
+		t.Fatalf("args = %q, want --proxy \"\" without a global proxy", args)
+	}
 }

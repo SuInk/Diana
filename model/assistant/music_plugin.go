@@ -22,6 +22,7 @@ import (
 
 	"github.com/SuInk/diana/internal/procgroup"
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/netproxy"
 )
 
 // 音乐增强做两件事，共用同一条「把一首歌变成一条语音」的通路：
@@ -85,7 +86,7 @@ type MusicConnectionStatus struct {
 	Playable bool   `json:"playable"`
 	// Downloadable 是拿到地址后实测下载开头一小段的结果，海外出口被 CDN 拒绝只在这一步暴露。
 	Downloadable bool `json:"downloadable"`
-	// Proxied 表示这家的请求走了音乐代理。
+	// Proxied 表示这家的请求交给了全局网络代理。
 	Proxied          bool `json:"proxied"`
 	APIConfigured    bool `json:"api_configured"`
 	CookieConfigured bool `json:"cookie_configured"`
@@ -115,7 +116,7 @@ func (p *MusicPlugin) TestConnections(ctx context.Context, settings SettingValue
 			results = append(results, status)
 			continue
 		}
-		status.Proxied = cfg.Proxy.enabled() && (cfg.Proxy.Scope == musicProxyScopeAll || source.Key() == "qq")
+		status.Proxied = netproxy.Configured()
 		testCtx, cancel := context.WithTimeout(ctx, cfg.Timeout)
 		testCtx, diagnostics := withMusicDiagnostics(testCtx)
 		if checker, ok := source.(musicLoginChecker); ok && status.CookieConfigured {
@@ -181,7 +182,6 @@ type musicConfig struct {
 	FFmpegPath      string
 	SilkEncoder     string
 	SilkBitrate     int
-	Proxy           musicProxyConfig
 }
 
 func (c musicConfig) sourceOptions(key string) musicSourceOptions {
@@ -212,7 +212,7 @@ func NewMusicPlugin(client *http.Client) *MusicPlugin {
 			return procgroup.CommandContext(ctx, name, args...).CombinedOutput()
 		},
 	}
-	plugin.fetcher = &musicFetcher{client: client, saveCookie: plugin.saveSourceCookie, resolverProxy: plugin.resolverProxySetting}
+	plugin.fetcher = &musicFetcher{client: client, saveCookie: plugin.saveSourceCookie}
 	return plugin
 }
 
@@ -261,26 +261,11 @@ func (p *MusicPlugin) saveSourceCookie(ctx context.Context, source, cookie strin
 	return nil
 }
 
-// resolverProxySetting 读链接解析的全局「解析代理」。它本来就是所有机器人共用的一份。
-func (p *MusicPlugin) resolverProxySetting() string {
-	p.mu.RLock()
-	runtime := p.runtime
-	p.mu.RUnlock()
-	if runtime == nil || runtime.plugins == nil {
-		return ""
-	}
-	state, ok := runtime.plugins.Get(resolverPluginID)
-	if !ok {
-		return ""
-	}
-	return strings.TrimSpace(SettingValues(state.Settings).String(resolverSettingProxyURL, ""))
-}
-
 func (p *MusicPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          musicPluginID,
 		Name:        "音乐增强",
-		Version:     "0.3.6",
+		Version:     "0.3.7",
 		Description: "支持网易云和 QQ 音乐点歌、链接解析及本地 Seed-VC 机器人音色 AI 翻唱。OneBot QQ 和 QQ 官方机器人发送语音，Telegram 上传歌曲并使用原生音乐播放器，其他平台发送歌曲来源链接。",
 		Official:    true,
 		BuiltIn:     true,
@@ -333,43 +318,6 @@ func (p *MusicPlugin) Manifest() PluginManifest {
 				Default:     "",
 				Secret:      true,
 				Description: "完整的 Cookie 串，用于会员和独家曲目。在 y.qq.com 用 QQ 登录后复制的整串 Cookie 会自动续期并写回这里；QQMusicApi 的 musicid/musickey 带 refresh_key 时经自建接口续期。",
-			},
-			{
-				Key:     musicSettingProxyMode,
-				Label:   "音乐代理",
-				Type:    PluginSettingTypeSelect,
-				Default: musicProxyOff,
-				Options: []PluginSettingOption{
-					{Value: musicProxyOff, Label: "不使用"},
-					{Value: musicProxyCustom, Label: "自定义地址"},
-					{Value: musicProxyResolver, Label: "沿用链接解析的代理"},
-					{Value: musicProxySystem, Label: "系统代理（HTTPS_PROXY 等环境变量）"},
-				},
-				Description: "部署机在海外时，QQ 音乐 CDN 会拒绝下载音频（403），需要经中国大陆出口的代理。只影响曲库的官方接口和音频下载，自建 API 照旧直连。",
-				GlobalOnly:  true,
-			},
-			{
-				Key:         musicSettingProxyURL,
-				Label:       "代理地址",
-				Type:        PluginSettingTypeString,
-				Default:     "",
-				Secret:      true,
-				GlobalOnly:  true,
-				ShowWhen:    &PluginSettingCondition{Key: musicSettingProxyMode, Values: []string{musicProxyCustom}},
-				Description: "支持 http://、https://、socks5://、socks5h://，可带账号密码，例如 socks5://user:pass@1.2.3.4:1080。",
-			},
-			{
-				Key:     musicSettingProxyScope,
-				Label:   "代理范围",
-				Type:    PluginSettingTypeSelect,
-				Default: musicProxyScopeQQ,
-				Options: []PluginSettingOption{
-					{Value: musicProxyScopeQQ, Label: "仅 QQ 音乐"},
-					{Value: musicProxyScopeAll, Label: "全部曲库"},
-				},
-				GlobalOnly:  true,
-				ShowWhen:    &PluginSettingCondition{Key: musicSettingProxyMode, Values: []string{musicProxyCustom, musicProxyResolver, musicProxySystem}},
-				Description: "网易云在海外通常能直接下载，默认只让 QQ 音乐走代理。",
 			},
 			{
 				Key:     musicSettingBitrate,
@@ -1066,7 +1014,6 @@ func musicConfigFromSettings(settings SettingValues) musicConfig {
 		FFmpegPath:      firstNonEmpty(strings.TrimSpace(os.Getenv("DIANA_TTS_FFMPEG_PATH")), "ffmpeg"),
 		SilkEncoder:     strings.TrimSpace(settings.String(musicSettingSilkEncoder, "")),
 		SilkBitrate:     musicSilkBitrate,
-		Proxy:           musicProxyConfigFromSettings(settings),
 	}
 }
 

@@ -41,7 +41,7 @@ func registerBotConfigSecrets(cfg BotConfig) {
 		cfg.OneBotHTTPURL,
 		cfg.OneBotReverseWSEndpoint,
 		cfg.TelegramAPIBaseURL,
-		cfg.TelegramProxyURL,
+		cfg.LegacyTelegramProxyURL,
 		cfg.IMessageServerURL,
 		cfg.AgentBrowserCDPURL,
 	)
