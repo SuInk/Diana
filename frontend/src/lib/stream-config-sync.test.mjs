@@ -4,6 +4,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { reactive, readonly } from "vue";
+import * as liveEvents from "./live-events.ts";
 
 // 在 vm 里跑 stream.ts：EventSource 和 document 换成能手动触发的替身，这样可以
 // 直接投喂一帧 config_changed，看它有没有转成页面的配置刷新信号。
@@ -35,6 +36,7 @@ function streamHarness() {
     require: name => {
       if (name === "vue") return { reactive, readonly };
       if (name === "../api") return { scopeStatsSnapshot: () => null };
+      if (name === "./live-events") return liveEvents;
       if (name === "./configuration-sync") return { notifyConfigurationChanged: kind => changes.push(kind) };
       throw new Error(`unexpected import ${name}`);
     }
