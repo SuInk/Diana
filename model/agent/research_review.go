@@ -317,7 +317,7 @@ func isResearchReviewNoiseMessage(msg llm.Message, text string) bool {
 		"【本轮提醒】",
 		"【当前发言者工具",
 		"【当前发言者适用的工具规则】",
-		"【图片内容】下面这些图没有附原图",
+		"<image_descriptions>",
 	} {
 		if strings.HasPrefix(text, prefix) {
 			return true
