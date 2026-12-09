@@ -93,10 +93,10 @@ func TestTelegramRichInlineTextDecodesOnce(t *testing.T) {
 
 func TestTelegramRichLiteralMarkerDelivery(t *testing.T) {
 	for _, tc := range []struct{ text, method string }{
-		{"## Example\n\n`@user ||literal||`", "sendRichMessage"},
-		{"## Example\n\n[profile](https://example.com/@user)", "sendRichMessage"},
-		{"## Example\n\n@user", "sendMessage"},
-		{"## Example\n\n||secret||", "sendMessage"},
+		{"## Intro\n\n## Example\n\n`@user ||literal||`", "sendRichMessage"},
+		{"## Intro\n\n## Example\n\n[profile](https://example.com/@user)", "sendRichMessage"},
+		{"## Intro\n\n## Example\n\n@user", "sendMessage"},
+		{"## Intro\n\n## Example\n\n||secret||", "sendMessage"},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -159,7 +159,7 @@ func TestTelegramRichSendAndSafeFallback(t *testing.T) {
 			}))
 			defer server.Close()
 			channel := NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: server.URL, RichMessages: tc.enabled})
-			err := channel.Send(context.Background(), OutgoingMessage{GroupID: "-123", MessageThreadID: "17", ReplyMessageID: "8", Text: "## 标题\n\n**内容**", LiteralText: tc.literal})
+			err := channel.Send(context.Background(), OutgoingMessage{GroupID: "-123", MessageThreadID: "17", ReplyMessageID: "8", Text: "## 一\n\n**内容**\n\n## 二\n\n正文", LiteralText: tc.literal})
 			mu.Lock()
 			defer mu.Unlock()
 			if (err != nil) != tc.wantErr || !reflect.DeepEqual(calls, tc.want) {
@@ -289,8 +289,8 @@ func TestTelegramRichBlocksFallBackOnUnparsedDelimiters(t *testing.T) {
 	}
 }
 
-// 开关打开只表示允许：entities 能原样表达的回复照发 sendMessage，
-// 只有标题、列表、表格（含引用里嵌套的）才换 sendRichMessage。
+// 开关打开只表示允许：聊天、短回答照发 sendMessage（列表是顶格文本，单个标题是
+// 加粗行，表格是等宽块），只有分了两节以上的长文和公式才换 sendRichMessage。
 func TestTelegramRichOnlyWhenStructureNeedsIt(t *testing.T) {
 	for _, tc := range []struct{ text, method string }{
 		{"哈哈好呀", "sendMessage"},
@@ -298,10 +298,13 @@ func TestTelegramRichOnlyWhenStructureNeedsIt(t *testing.T) {
 		{"第一段\n\n第二段", "sendMessage"},
 		{"```go\nfmt.Println(1)\n```", "sendMessage"},
 		{"> 引用一句\n\n回一句", "sendMessage"},
-		{"## 标题\n\n正文", "sendRichMessage"},
-		{"- 一\n- 二", "sendRichMessage"},
-		{"| a | b |\n| - | - |\n| 1 | 2 |", "sendRichMessage"},
-		{"> - 引用里的列表", "sendRichMessage"},
+		{"## 标题\n\n正文", "sendMessage"},
+		{"- 一\n- 二", "sendMessage"},
+		{"填这组就对：\n\n1. Brand：`google`\n2. Model：`Pixel 8`", "sendMessage"},
+		{"| a | b |\n| - | - |\n| 1 | 2 |", "sendMessage"},
+		{"> - 引用里的列表", "sendMessage"},
+		{"## 一\n\n- 甲\n\n## 二\n\n| a | b |\n| - | - |\n| 1 | 2 |", "sendRichMessage"},
+		{"> ## 一\n>\n> ## 二", "sendRichMessage"},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			var got []string
