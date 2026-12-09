@@ -1549,6 +1549,7 @@ const (
 	resolverSettingYTDLPCookies   = "ytdlp_cookies_path"
 	resolverSettingCookiesBrowser = "ytdlp_cookies_from_browser"
 	resolverSettingProxyURL       = "proxy_url"
+	resolverSettingProxyScope     = "proxy_scope"
 
 	defaultResolverMaxLinks        = 5
 	defaultResolverTimeoutSeconds  = 20
@@ -1828,9 +1829,20 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 			{
 				Key:         resolverSettingProxyURL,
 				Label:       "解析代理",
-				Description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890。",
+				Description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。",
 				Type:        PluginSettingTypeString,
 				Default:     "",
+			},
+			{
+				Key:     resolverSettingProxyScope,
+				Label:   "解析代理范围",
+				Type:    PluginSettingTypeSelect,
+				Default: resolverProxyScopeAll,
+				Options: []PluginSettingOption{
+					{Value: resolverProxyScopeAll, Label: "全部平台"},
+					{Value: resolverProxyScopeDomestic, Label: "仅国内平台"},
+				},
+				Description: "按链接所属平台决定走不走解析代理，接口、短链、媒体下载和 yt-dlp 一致。「仅国内平台」只让 B 站、抖音、小红书、微博、知乎、小黑盒走代理，YouTube、X、GitHub 等直连，适合海外服务器配国内代理。",
 			},
 			{Key: resolverSettingCookiesBrowser, Label: "yt-dlp 浏览器凭据来源", Description: "所有机器人共用的 yt-dlp 浏览器名称或配置档；留空不读取浏览器 Cookie。", Type: PluginSettingTypeString, Default: ""},
 		},
@@ -1859,6 +1871,7 @@ type resolverCredentials struct {
 	YTDLPCookies   string
 	CookiesBrowser string
 	ProxyURL       string
+	ProxyScope     string
 }
 
 // Missing credentials stay empty; process environment is read only during migration.
@@ -1871,6 +1884,7 @@ func resolverCredentialsFromSettings(settings SettingValues) resolverCredentials
 		YTDLPCookies:   strings.TrimSpace(settings.String(resolverSettingYTDLPCookies, "")),
 		CookiesBrowser: strings.TrimSpace(settings.String(resolverSettingCookiesBrowser, "")),
 		ProxyURL:       strings.TrimSpace(settings.String(resolverSettingProxyURL, "")),
+		ProxyScope:     strings.TrimSpace(settings.String(resolverSettingProxyScope, resolverProxyScopeAll)),
 	}
 }
 
@@ -1940,9 +1954,12 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 	legacyResolver := p.videoDownloader != nil || p.twitterPostFetcher != nil || p.twitterMediaDownloader != nil
 	for _, raw := range urls {
 		platform := ""
+		linkCtx := mediaCtx
 		if parsed, err := url.Parse(raw); err == nil {
 			key, label := platformKeyAndLabel(parsed.Hostname())
 			platform = key
+			// 解析代理按链接所属平台决定，这条链接引出的接口、短链和 CDN 下载都跟着它走。
+			linkCtx = withResolverLinkPlatform(mediaCtx, key)
 			if key != "" && !slices.Contains(opts.enabledPlatforms, key) {
 				// 未启用的平台整条跳过，不进上下文。跳过必须留痕，否则用户
 				// 只看到「链接没反应」，无法区分是开关没勾还是解析失败。
@@ -1954,7 +1971,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 			continue
 		}
 		if legacyResolver && isKnownResolverPlatformURL(raw) {
-			media := p.resolveKnownPlatform(mediaCtx, req, raw)
+			media := p.resolveKnownPlatform(linkCtx, req, raw)
 			// 平台接口读不出来但页面渲染能读到的，交给沙盒浏览器，别把「这条抓取
 			// 路径失败」写成「内容不存在」发进群。
 			if media.DeferToBrowser && req.SandboxedBrowserEnabled {
@@ -1981,7 +1998,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 		// X 主页、X 站内长文、GitHub 和知乎都是纯文字结果，关掉媒体下载也应该照常解析；
 		// 长文页对游客返回 404，落到通用抓取只会得到一句「未能获取网页内容」。
 		if downloadMedia || (opts.fetchTitle && (twitterProfileHandle(raw) != "" || twitterArticleID(raw) != "" || isGitHubURL(raw) || isZhihuContentURL(raw))) {
-			if media := p.resolveSocialMedia(mediaCtx, req, raw, maxImages, opts.cacheTTL); media.Suppressed {
+			if media := p.resolveSocialMedia(linkCtx, req, raw, maxImages, opts.cacheTTL); media.Suppressed {
 				continue
 			} else if media.Handled {
 				media.ForwardMessages = resolverSocialForwardMessages(media)
@@ -2340,6 +2357,10 @@ var resolverPlatforms = []struct {
 	{"heybox", "小黑盒", []string{"xiaoheihe.cn"}, true, false},
 	{"github", "GitHub", []string{"github.com"}, false, true},
 }
+
+// resolverDomesticPlatforms 是「解析代理范围：仅国内平台」时走代理的平台：
+// 海外服务器直连它们常被风控（B 站接口回 412）或 CDN 超时。
+var resolverDomesticPlatforms = []string{"bilibili", "xiaohongshu", "zhihu", "weibo", "douyin", "heybox"}
 
 // platformSupportsMedia 判断平台是否有真正的媒体提取分支。
 // resolveSocialMedia 的分发和启用平台的标注都以这里为准，避免三处清单各自漂移。

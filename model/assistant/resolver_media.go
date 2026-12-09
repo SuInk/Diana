@@ -244,7 +244,7 @@ func prepareYTDLPResolverArgs(ctx context.Context, args []string, raw string) ([
 	if browser != "" {
 		args = append(args, "--cookies-from-browser", browser)
 	}
-	if proxy := resolverProxyURL(ctx); proxy != "" {
+	if proxy := resolverProxyURL(ctx); proxy != "" && resolverProxyCovers(ctx, raw) {
 		args = append(args, "--proxy", proxy)
 	}
 	// yt-dlp 已废弃通过 --add-header 传递 Cookie，改为写入临时 Netscape cookie 文件，
