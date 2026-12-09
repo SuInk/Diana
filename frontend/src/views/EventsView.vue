@@ -1701,7 +1701,7 @@ function isProcessingEvent(event: AssistantEventDetail): boolean {
 
 function decisionLabel(event: AssistantEventDetail): string {
   if (isNoticeEvent(event)) return "已记录";
-  if (event.outcome === "merged_into_reply") return "已并入";
+  if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return "已并入";
   if (event.decision === "replied" || event.handled) return "已回复";
   if (isProcessingEvent(event)) return "处理中";
   if (event.decision === "pending") return "等待处理";
@@ -1711,7 +1711,7 @@ function decisionLabel(event: AssistantEventDetail): string {
 
 function decisionClass(event: AssistantEventDetail): string {
   if (isNoticeEvent(event)) return "quiet";
-  if (event.outcome === "merged_into_reply") return "ok";
+  if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return "ok";
   if (event.decision === "replied" || event.handled) return "ok";
   if (isProcessingEvent(event) || event.decision === "pending") return "warn";
   if (event.decision === "error") return "err";
@@ -1719,7 +1719,7 @@ function decisionClass(event: AssistantEventDetail): string {
 }
 
 function decisionIcon(event: AssistantEventDetail): Component {
-  if (event.outcome === "merged_into_reply") return MessageCircleReply;
+  if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return MessageCircleReply;
   if (event.decision === "replied" || event.handled) return CheckCircle2;
   if (isProcessingEvent(event)) return LoaderCircle;
   if (event.decision === "pending") return TimerReset;
@@ -1729,7 +1729,7 @@ function decisionIcon(event: AssistantEventDetail): Component {
 
 // 结论已经写在 badge 上了，这行只说「原因」就够，省下的宽度留给原因本身。
 function decisionReasonLabel(event: AssistantEventDetail): string {
-  if (event.outcome === "merged_into_reply") return "状态";
+  if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return "状态";
   if (isProcessingEvent(event) || event.decision === "pending") return "状态";
   return "原因";
 }
