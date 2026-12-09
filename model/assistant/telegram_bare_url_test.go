@@ -33,15 +33,13 @@ func TestTelegramOutgoingBoundsCJKAdjacentURLs(t *testing.T) {
 			text, entities := renderTelegramOutgoingText(tt.source, nil, nil)
 			var got []string
 			for _, entity := range entities {
-				if entity.Type == "url" {
-					got = append(got, entityAt(t, text, entity))
-					if entity.URL != "" {
-						t.Fatalf("url 实体不该带地址：%+v", entity)
-					}
+				// 地址等于覆盖的原文，才是这里补的链接；补了协议头的会被漏掉，用例随之失败。
+				if entity.Type == "text_link" && entity.URL == entityAt(t, text, entity) {
+					got = append(got, entity.URL)
 				}
 			}
 			if !reflect.DeepEqual(got, tt.urls) {
-				t.Fatalf("url 实体 = %q，期望 %q（正文 %q）", got, tt.urls, text)
+				t.Fatalf("text_link 实体 = %q，期望 %q（正文 %q）", got, tt.urls, text)
 			}
 		})
 	}

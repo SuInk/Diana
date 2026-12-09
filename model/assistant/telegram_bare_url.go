@@ -15,8 +15,10 @@ import (
 // 中文里网址两边通常不留空格，「拿去google.com/android/uncertified注册白名单」
 // 就会被整段识别成一个链接，往前吞到上一个空格，往后吞到下一个空格。
 //
-// 显式传入的 entity 优先于平台自动识别的：重叠的自动链接会被整条丢弃。所以这里
-// 用 ASCII 规则把网址本身框出来，挂一条不带地址的 url 实体，正文一个字不改。
+// 显式传入的 text_link 优先于平台自动识别的：重叠的自动链接会被整条丢弃。所以
+// 这里用 ASCII 规则把网址本身框出来，挂一条地址就是这段原文的 text_link，正文
+// 一个字不改，也不替它补协议头（裸域名由 Telegram 自己补 http://，和它自动识别时
+// 一样）。不能用 url 类型：Bot API 会忽略传入的 url 实体，照样按自己的规则识别。
 // 只处理紧贴非 ASCII 文字的网址；两边是空白或英文标点的，平台自己识别就是对的。
 
 var telegramBareURLPattern = regexp.MustCompile(`(?i)(https?://)?(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,24})(?::[0-9]{1,5})?(?:[/?#][!-~]*)?`)
@@ -32,7 +34,7 @@ var telegramBareURLTLDs = map[string]bool{
 	"cloud": true, "page": true, "link": true, "wiki": true,
 }
 
-// appendTelegramBareURLEntities 给紧贴中文等非 ASCII 文字的网址补 url 实体。
+// appendTelegramBareURLEntities 给紧贴中文等非 ASCII 文字的网址补 text_link 实体。
 // 与已有 entity 部分交叉，或落在代码、链接、提及里的网址不处理。
 func appendTelegramBareURLEntities(text string, entities []telegramEntitySpec) []telegramEntitySpec {
 	for _, bounds := range telegramBareURLPattern.FindAllStringSubmatchIndex(text, -1) {
@@ -54,7 +56,7 @@ func appendTelegramBareURLEntities(text string, entities []telegramEntitySpec) [
 		if telegramURLBlocked(entities, offset, length) {
 			continue
 		}
-		entities = append(entities, telegramEntitySpec{Type: "url", Offset: offset, Length: length})
+		entities = append(entities, telegramEntitySpec{Type: "text_link", Offset: offset, Length: length, URL: text[start:end]})
 	}
 	return entities
 }
@@ -89,7 +91,7 @@ func telegramURLBlocked(entities []telegramEntitySpec, offset, length int) bool 
 			continue
 		}
 		switch entity.Type {
-		case "code", "pre", "text_link", "text_mention", "mention", "url":
+		case "code", "pre", "text_link", "text_mention", "mention":
 			return true
 		}
 		if !(entity.Offset <= offset && entityEnd >= end) && !(offset <= entity.Offset && end >= entityEnd) {
