@@ -1061,7 +1061,9 @@ func (r *Runtime) executeClaimedReminder(ctx context.Context, item Reminder) {
 		return
 	}
 	// 到点要执行的提醒先跑出结果再发；没跑出来就和发送失败一样挂起重试。
-	content := "提醒你：" + item.Message
+	// message 建提醒时就写成到点直接说的那句话，原样发，不再在前面硬套「提醒你：」：
+	// 模型写的本来就是「该去开会啦」这种话，套上前缀成了「提醒你：该去开会啦」。
+	content := item.Message
 	var err error
 	if item.RunQuery {
 		content, err = r.runOneTimeReminderQuery(ctx, item)
@@ -1110,14 +1112,14 @@ func (r *Runtime) executeClaimedReminder(ctx context.Context, item Reminder) {
 	r.markDeliveredReminder(item.ID, time.Now())
 }
 
-// deliverOneTimeReminder 把一次性提醒的内容（原样的「提醒你：…」或执行出的结果）
-// 加上迟到说明发出去。
+// deliverOneTimeReminder 把一次性提醒的内容（建提醒时写好的那句话或执行出的结果）
+// 加上迟到说明发出去。两种都是模型写的发言，按聊天回复的分条发。
 func (r *Runtime) deliverOneTimeReminder(ctx context.Context, item Reminder, content string) error {
 	notice := content
 	if held := item.SafeModeHeldTriggerAt; !held.IsZero() {
 		notice += "（原定 " + reminderLocalTime(item, held).Format("01-02 15:04") + "，安全模式期间暂停，推迟送达）"
 	}
-	// 停机、连接断开或连续发送失败让提醒晚到太久时，照原样说「提醒你：开会」只会让人
+	// 停机、连接断开或连续发送失败让提醒晚到太久时，照原样说「该去开会啦」只会让人
 	// 以为现在该开会。改成明说这是一条错过的提醒、原定什么时候，并且不再戳人——它已经
 	// 不是「到点了」。安全模式停发的上面已经注明过，不重复处理。
 	missed := false
@@ -1138,7 +1140,7 @@ func (r *Runtime) deliverOneTimeReminder(ctx context.Context, item Reminder, con
 	if !missed && strings.TrimSpace(item.UserID) != "" && IsOneBotPlatform(r.currentPlatform(source)) {
 		_, _ = r.sendPoke(ctx, source, item.UserID, pokeSceneReminder)
 	}
-	err := r.sendSubscriberNotice(ctx, source, notice)
+	err := r.sendSubscriberNotice(withGeneratedNotice(ctx), source, notice)
 	if err == nil {
 		// 提醒刚找过这个人：接下来一分钟里他随口一句，主动接话不必再把提醒说一遍。
 		r.noteTriggeredDelivery(source)
@@ -1169,7 +1171,7 @@ func (r *Runtime) runClaimedScheduledQuery(ctx context.Context, item Reminder) (
 	startedAt := time.Now()
 	source := r.sourceEventForReminder(item)
 	if pending := strings.TrimSpace(item.PendingDelivery); pending != "" {
-		return startedAt, r.sendSubscriberNotice(ctx, source, pending)
+		return startedAt, r.sendSubscriberNotice(withGeneratedNotice(ctx), source, pending)
 	}
 
 	// 前置检查不占回复并发名额：它不叫模型，一分钟一轮的检查不该挤掉聊天回复。
@@ -1190,7 +1192,7 @@ func (r *Runtime) runClaimedScheduledQuery(ctx context.Context, item Reminder) (
 	if err := r.storeReminderPending(item.ID, message); err != nil {
 		return startedAt, err
 	}
-	return startedAt, r.sendSubscriberNotice(ctx, source, message)
+	return startedAt, r.sendSubscriberNotice(withGeneratedNotice(ctx), source, message)
 }
 
 // repositoryWatchRoundBudget 是一轮检查的总时长上限：按订阅自己的轮询间隔来，

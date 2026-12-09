@@ -203,7 +203,7 @@ func TestExecuteClaimedReminderSlightlyLateStaysNormal(t *testing.T) {
 	runtime := NewRuntime(BotConfig{ID: "bot", Enabled: true, OwnerID: "10001"}, channel, NewPluginManager(), nil, store, nil, nil)
 	runtime.fireDueReminders(context.Background())
 	sent := channel.sentSnapshot()
-	if len(sent) != 1 || sent[0].Text != "提醒你：开会" {
+	if len(sent) != 1 || sent[0].Text != "开会" {
 		t.Fatalf("sent = %+v", sent)
 	}
 }
@@ -240,5 +240,21 @@ func TestRescheduleOneTimeReminderKeepsOriginalTime(t *testing.T) {
 	item := store.items[0]
 	if !item.OriginalTriggerAt.Equal(original) || !item.TriggerAt.After(original) {
 		t.Fatalf("item = %+v", item)
+	}
+}
+
+// 一次性提醒的 message 也是模型写的发言，和聊天回复一样按行分条，不套「提醒你：」。
+func TestOneTimeMessageReminderSplitsLikeChat(t *testing.T) {
+	withFastSendTiming(t)
+	due := time.Now().Add(-time.Second)
+	store := &stubReminderStore{items: []Reminder{{
+		ID: "split", Kind: ReminderKindMessage, OwnerID: "10001", UserID: "10001", Message: "到点啦\n该去开会了，别迟到", TriggerAt: due, CreatedAt: due,
+	}}}
+	channel := &recordingChannel{}
+	runtime := NewRuntime(BotConfig{ID: "bot", Enabled: true, OwnerID: "10001"}, channel, NewPluginManager(), nil, store, nil, nil)
+	runtime.fireDueReminders(context.Background())
+	sent := channel.sentSnapshot()
+	if len(sent) != 2 || sent[0].Text != "到点啦" || sent[1].Text != "该去开会了，别迟到" {
+		t.Fatalf("sent = %+v", sent)
 	}
 }

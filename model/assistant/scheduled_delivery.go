@@ -73,6 +73,37 @@ func scheduledDelivery(ctx context.Context) bool {
 	return marked
 }
 
+type generatedNoticeContextKey struct{}
+
+// withGeneratedNotice 标记这条通知的正文是模型按人设写的发言（周期查询、一次性
+// 提醒），不是程序拼的事实卡片或系统告警。它按聊天回复的分条发：模型写换行就是要
+// 分开说，和群里平时说话一个样子。
+//
+// 2e6ee121 把提醒、周期查询、RSS 一起从聊天分条挪到通知分条，防的是「本次发送失败，
+// 将在 X 自动重试」这类系统文字被逗号拆开；模型写的提醒正文也被一并划了过去，于是
+// 只在模型碰巧写了 <diana-message/> 时才分条，写换行就整段挤在一条里（生产上同一个
+// 每晚哄睡任务，一天两条、一天一条带换行）。
+func withGeneratedNotice(ctx context.Context) context.Context {
+	return context.WithValue(ctx, generatedNoticeContextKey{}, true)
+}
+
+func generatedNotice(ctx context.Context) bool {
+	marked, _ := ctx.Value(generatedNoticeContextKey{}).(bool)
+	return marked
+}
+
+// noticeChunks 给一条通知分条：模型写的发言走聊天分条，其余按通知只认显式标记。
+func (r *Runtime) noticeChunks(ctx context.Context, event MessageEvent, cfg BotConfig, text string) []string {
+	if !generatedNotice(ctx) {
+		return splitReply(text, notificationChunkSize)
+	}
+	if platform, err := r.outboundPlatformForEvent(event); err == nil {
+		event.Platform = platform
+	}
+	reply, event := prepareReplyDelivery(text, event)
+	return splitEventChatReply(reply, cfg, event)
+}
+
 // deliveryNotReady 判断这次失败是不是只因为连接还没就绪：WebSocket 没有活连接，或者
 // 群发送闸门看到连接离线、账号异常直接拒发。扇出投递合并的多个错误要全部属于这一类
 // 才算；只要有一个目标是真的发失败，就交给原来的失败重试和告警。
@@ -136,7 +167,7 @@ func (r *Runtime) deliverNoticeWithReply(ctx context.Context, event MessageEvent
 	}
 	send := func() ([]string, error) {
 		cfg := r.effectiveConfigForEvent(event)
-		chunks := splitReply(text, notificationChunkSize)
+		chunks := r.noticeChunks(ctx, event, cfg, text)
 		ids, err := r.deliverChunks(ctx, event, chunks, cfg, outboundDecoration{
 			MentionUserID:  mentionUserID,
 			MentionAlways:  mentionUserID != "",

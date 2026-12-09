@@ -159,7 +159,8 @@ func TestScheduledQuerySendFailurePersistsResultAndRetriesWithoutLLM(t *testing.
 		t.Fatalf("delivery retry reran LLM: requests=%d", len(provider.requests))
 	}
 	groupAttempts := channel.attemptTexts("123456")
-	if !containsText(groupAttempts, pendingMessage) {
+	// 结果是模型写的发言，按聊天分条发，句号和聊天回复一样去掉。
+	if !containsText(groupAttempts, strings.TrimSuffix(pendingMessage, "。")) {
 		t.Fatalf("held result never reached the group: attempts=%#v pending=%q", groupAttempts, pendingMessage)
 	}
 	// 报过警就得说一声好了，否则订阅者只知道坏消息。
@@ -244,7 +245,7 @@ func TestReminderFailureNoticeDoesNotRecursivelyNotify(t *testing.T) {
 	if len(attempts) != 2 {
 		t.Fatalf("send attempts = %#v, want reminder plus one failure notice", attempts)
 	}
-	if !strings.Contains(attempts[0], "提醒你") || !strings.Contains(attempts[1], "自动重试") {
+	if attempts[0] != "去听课" || !strings.Contains(attempts[1], "自动重试") {
 		t.Fatalf("send attempts = %#v", attempts)
 	}
 	if store.items[0].ConsecutiveFailures != 1 || !store.items[0].LastRunAt.IsZero() {

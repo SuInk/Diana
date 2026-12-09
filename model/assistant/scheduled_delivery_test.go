@@ -372,3 +372,39 @@ func TestScheduledReminderDoesNotResendUnconfirmedOutcomeAndCapsPermanentBackoff
 		t.Fatalf("unconfirmed error treated as connection retry ceiling: %s", ceiling)
 	}
 }
+
+// 周期查询和到点执行的提醒，正文是模型按人设写的发言：写换行就是要分开说，和
+// 聊天回复一样分成几条。生产上同一个每晚哄睡任务，模型写 <diana-message/> 的那天
+// 发成两条，写换行的那天整段挤在一条里。
+func TestGeneratedScheduledNoticeSplitsLikeChat(t *testing.T) {
+	withFastSendTiming(t)
+	channel := &scriptedChannel{}
+	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
+	item := Reminder{ID: "r1", GroupID: "123456", UserID: "10001", PendingDelivery: "晚安啦\n两点了别熬着啦，快去睡觉"}
+
+	if _, err := runtime.runClaimedScheduledQuery(context.Background(), item); err != nil {
+		t.Fatal(err)
+	}
+	if len(channel.sent) != 2 {
+		t.Fatalf("generated notice should split like chat: %#v", channel.sent)
+	}
+	if channel.sent[0].MentionUserID != "10001" || channel.sent[1].MentionUserID != "" {
+		t.Fatalf("only the first bubble should mention the subscriber: %#v", channel.sent)
+	}
+}
+
+// 程序拼的通知（失败告警、订阅卡片）照旧只认显式分条标记，
+// 卡片里的换行是排版，不拆。
+func TestPlainNoticeKeepsLinesInOneMessage(t *testing.T) {
+	withFastSendTiming(t)
+	channel := &scriptedChannel{}
+	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "10001"}
+
+	if err := runtime.sendSubscriberNotice(context.Background(), event, "本次发送失败\n将在 10:00 自动重试，不用管它"); err != nil {
+		t.Fatal(err)
+	}
+	if len(channel.sent) != 1 || !strings.Contains(channel.sent[0].Text, "\n") {
+		t.Fatalf("plain notice should stay one message with its line break: %#v", channel.sent)
+	}
+}

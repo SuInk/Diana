@@ -364,7 +364,9 @@ func (r *Runtime) deliverEventTrigger(ctx context.Context, item Reminder, spec E
 		return fmt.Errorf("事件触发任务没有生成可发送的内容")
 	}
 	if spec.DeliverTo == eventTriggerDeliverOrigin {
-		return r.sendSubscriberNotice(ctx, r.sourceEventForReminder(item), eventTriggerOriginNotice(spec, event, text, body))
+		// 正文是模型写的发言（agent 回复或建任务时写好的话），和提醒一样按聊天分条：
+		// 「触发了：…」一条，正文按行各一条。
+		return r.sendSubscriberNotice(withGeneratedNotice(ctx), r.sourceEventForReminder(item), eventTriggerOriginNotice(spec, event, text, body))
 	}
 	target := eventTriggerDeliveryEvent(event)
 	decoration := outboundDecoration{ReplyToCurrent: strings.TrimSpace(target.MessageID) != ""}
@@ -400,7 +402,9 @@ func eventTriggerOriginNotice(spec EventTrigger, event MessageEvent, text, body 
 	if spec.Event == eventTriggerEventMemberJoin {
 		head = fmt.Sprintf("触发了：%s 进了%s", who, strings.TrimSuffix(where, "里"))
 	} else {
-		head = fmt.Sprintf("触发了：%s 在%s说「%s」", who, where, truncateRunes(text, eventTriggerContextRunes))
+		// 引语里的换行压成空格：按聊天分条时，换行会把「触发了」这一行从引号中间拆开。
+		quote := strings.Join(strings.Fields(truncateRunes(text, eventTriggerContextRunes)), " ")
+		head = fmt.Sprintf("触发了：%s 在%s说「%s」", who, where, quote)
 	}
 	return head + "\n" + body
 }
