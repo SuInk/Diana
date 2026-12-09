@@ -9851,7 +9851,7 @@ func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank b
 		}
 		split[index] = splitReplyLinesKeepingListsWithBlankLines(part, preserveBlank)
 	}
-	return mergeLineSplitPieces(split, limits.lineSplitMaxBubbles())
+	return mergeLineSplitPieces(split, limits.lineSplitMaxBubbles(), preserveBlank)
 }
 
 // mergeLineSplitPieces 在按换行拆出的条数超过 max 时，每次把同一显式分条里相邻、合起来
@@ -9861,7 +9861,11 @@ func lineSplitReplyParts(parts []string, limits chatSplitLimits, preserveBlank b
 // 只在同一显式分条内部合并：模型写的 <diana-message/> 和主聊天的空行分段是它定好的
 // 边界，不跨过去。两条都是单行普通话的优先合并，列表、表格、代码块这类多行整块尽量
 // 不去沾。显式分条本身就超过 max 时没得合，照显式分条发。
-func mergeLineSplitPieces(split [][]string, max int) [][]string {
+//
+// 富文本平台上，并进来的一边是列表、引用、表格或代码块时中间隔一个空行：Markdown 里
+// 「2. …」紧贴在一句普通话下面不算列表，12-09 Telegram 上一段说明并进步骤 2、3 后，
+// 2 就成了正文里的一行字，3 却还是列表。
+func mergeLineSplitPieces(split [][]string, max int, preserveBlank bool) [][]string {
 	total := 0
 	for _, pieces := range split {
 		total += len(pieces)
@@ -9884,11 +9888,26 @@ func mergeLineSplitPieces(split [][]string, max int) [][]string {
 			break
 		}
 		pieces := split[bestPart]
-		pieces[bestIndex] += "\n" + pieces[bestIndex+1]
+		separator := "\n"
+		if preserveBlank && (isMarkdownBlockEdge(lastLine(pieces[bestIndex])) || isMarkdownBlockEdge(firstLine(pieces[bestIndex+1]))) {
+			separator = "\n\n"
+		}
+		pieces[bestIndex] += separator + pieces[bestIndex+1]
 		split[bestPart] = append(pieces[:bestIndex+1], pieces[bestIndex+2:]...)
 		total--
 	}
 	return split
+}
+
+// isMarkdownBlockEdge 认出列表、表格、引用和代码围栏这类和普通话之间要隔空行的行。
+func isMarkdownBlockEdge(line string) bool {
+	trimmed := strings.TrimSpace(line)
+	_, fenced := codeFenceIndex(trimmed)
+	return fenced || isStructuredReplyLine(trimmed) || isReplyQuoteLine(trimmed)
+}
+
+func lastLine(text string) string {
+	return text[strings.LastIndex(text, "\n")+1:]
 }
 
 // splitForwardReply 是整篇长文（报告）进卡片时的分法：不开换行分条，段落空行留在

@@ -53,26 +53,31 @@ func (c *TelegramChannel) sendTextWithRichFallback(ctx context.Context, msg Outg
 	return c.CallAPI(ctx, "sendMessage", plain)
 }
 
-// 开关只表示允许用富消息。段落里的加粗、链接、行内代码，以及代码块、引用，
-// entities 路径都能原样表达；只有标题、列表、表格在那边会降成加粗行、
-// 「•」文本和等宽块，这时才值得换 sendRichMessage。普通闲聊照发 sendMessage，
-// 不让不支持富消息的客户端为一句话显示「不支持的消息」。
+// 开关只表示允许用富消息，真正换 sendRichMessage 的只有两种：带公式的（entities
+// 路径排不了 LaTeX），和分了两节以上的长文（讲解、报告、教程）。其余回复照发
+// sendMessage：列表是顶格的「•」「1.」文本，单个标题是加粗行，表格是等宽块。
+//
+// 12-09 主人嫌富消息的原生列表左边缩进一大截，要照群里另一个机器人（雨夹雪的小雪，
+// mizorewww/pi-extension-telegram-agent）的做法：聊天、短回答一律普通消息，只有
+// 写长文时才用富消息。以前带一个标题、列表或表格就整条换成富消息，群里一会儿是
+// 普通气泡一会儿是富消息，不支持的客户端还会为一句话显示「不支持的消息」。
 func telegramRichNeeded(blocks []any) bool {
+	return telegramRichHeadings(blocks) >= 2 || telegramRichHasMath(blocks)
+}
+
+func telegramRichHeadings(blocks []any) int {
+	count := 0
 	for _, block := range blocks {
 		entry, _ := block.(map[string]any)
-		if telegramRichHasMath(entry) {
-			return true
-		}
 		switch entry["type"] {
-		case "heading", "list", "table":
-			return true
+		case "heading":
+			count++
 		case "blockquote":
-			if nested, _ := entry["blocks"].([]any); telegramRichNeeded(nested) {
-				return true
-			}
+			nested, _ := entry["blocks"].([]any)
+			count += telegramRichHeadings(nested)
 		}
 	}
-	return false
+	return count
 }
 
 // Typed blocks avoid Telegram's Markdown escaping rules; $…$ and $$…$$ formulas

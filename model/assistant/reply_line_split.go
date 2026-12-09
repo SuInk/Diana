@@ -29,6 +29,14 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 	inBlock := false
 	inQuote := false
 	pendingBlank := false
+	// listOut/listNumber 记着最近一个编号列表落在 out 的哪一条、编到了几号。编号中间
+	// 插了代码块或说明（「1. 先拿 ID：⏎代码⏎需要 root…⏎2. 打开…」），后面接着编号的
+	// 那一项把中间这几条收回来，整组步骤一条发，不把 1 和 2、3 拆到两头。
+	listOut, listNumber := -1, 0
+	separator := "\n"
+	if preserveBlankLines {
+		separator = "\n\n"
+	}
 	flush := func() {
 		if len(group) > 0 {
 			out = append(out, strings.Join(group, "\n"))
@@ -58,8 +66,14 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			continue
 		}
 		line = strings.TrimRight(line, " \t")
+		if isDocumentSectionLabel(trimmed) {
+			// 新的小节另起编号，不把上一节的步骤收过来。
+			listOut, listNumber = -1, 0
+		}
 		if _, fenced := codeFenceIndex(trimmed); fenced {
-			if !leadsIn() {
+			// 列表项以冒号收尾（「1. 先拿 ID：」）时，下面的代码块是这一项的内容。
+			itemLeadsIn := inBlock && isReplyBlockLeadIn(group[len(group)-1])
+			if !leadsIn() && !itemLeadsIn {
 				flush()
 			} else if pendingBlank {
 				group = append(group, "")
@@ -80,10 +94,26 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			group = append(group, line)
 			inQuote = true
 		case isStructuredReplyLine(trimmed):
-			if !inBlock && !leadsIn() {
+			number, numbered := orderedReplyItemNumber(trimmed)
+			continues := numbered && listNumber > 0 && number == listNumber+1
+			switch {
+			case !inBlock && continues && listOut >= 0:
 				flush()
-			} else if pendingBlank {
+				group = []string{strings.Join(out[listOut:], separator)}
+				out = out[:listOut]
+				if preserveBlankLines {
+					group = append(group, "")
+				}
+			case !inBlock && !leadsIn():
+				flush()
+			case pendingBlank:
 				group = append(group, "")
+			}
+			if numbered && !continues {
+				listOut = len(out)
+			}
+			if numbered {
+				listNumber = number
 			}
 			pendingBlank = false
 			group = append(group, line)
@@ -113,6 +143,26 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 		}
 	}
 	return out
+}
+
+// orderedReplyItemNumber 读出「1. …」「2、…」「3）…」这类编号行的序号。
+func orderedReplyItemNumber(line string) (int, bool) {
+	line = stripLeadingReplyDecorationsForStructure(line)
+	digits := 0
+	for digits < len(line) && line[digits] >= '0' && line[digits] <= '9' {
+		digits++
+	}
+	if digits == 0 || digits > 3 {
+		return 0, false
+	}
+	rest := line[digits:]
+	for _, mark := range []string{".", "、", ")", "）"} {
+		if strings.HasPrefix(rest, mark) && strings.TrimSpace(rest[len(mark):]) != "" {
+			number, err := strconv.Atoi(line[:digits])
+			return number, err == nil
+		}
+	}
+	return 0, false
 }
 
 // replyLineSplitPrompt 告诉模型换行到底会不会另起一条：开启「换行分条」时补充说明，

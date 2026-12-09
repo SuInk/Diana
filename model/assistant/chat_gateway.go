@@ -601,7 +601,9 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 		if note := platformMarkdownSyntaxNote(cfg); note != "" {
 			markdown += "：" + note
 		}
-		lines = append(lines, markdown+"。解释东西、列步骤或比较几样东西时用 Markdown 排版，日常闲聊不用。")
+		// 12-09 Telegram 上模型把五个设备参数写成「- Brand：google」这样的圆点列表，
+		// 渲染出来左边缩进一大截；主人要的是数字标号。
+		lines = append(lines, markdown+"。解释东西、列步骤或比较几样东西时用 Markdown 排版，并列的几项用数字编号（1. 2. 3.）一行一项，不用圆点列表；日常闲聊不用。")
 	}
 	if limits := chatSplitLimitsFrom(cfg); limits.SingleMessage {
 		lines = append(lines, "整条回复作为一条消息发出。")

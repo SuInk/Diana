@@ -356,3 +356,82 @@ func TestQQOfficialLineSplitKeepsMarkdownDocumentUnifiedButSplitsCasualChat(t *t
 		t.Fatalf("显式分条被吞了：%#v", explicitParts)
 	}
 }
+
+// 生产 2026-12-09 Telegram：编号步骤中间插了代码块和一句说明，按行拆成八段后被
+// 「挑最短的相邻两条」并成五条——步骤 1 和开场白挤一条、说明和步骤 2、3 挤一条
+// （2 紧贴在说明下面，渲染成正文里的一行字），最后两段不相干的话又并在一起。
+// 接着编号的步骤把中间的代码和说明收回来，整组步骤一条发。
+func TestTelegramLineSplitKeepsInterruptedNumberedStepsTogether(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformTelegram, ReplyLineSplitEnabled: boolPointer(true), MaxReplyChars: 8000}.WithDefaults()
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001"}
+	raw := strings.Join([]string{
+		"这个其实不用伪装设备，Google 给自定义 ROM 留了官方通道：把 GSF ID 注册进白名单就行",
+		"",
+		"1. 先拿 ID（模拟器里装了 gapps 的前提下）：",
+		"",
+		"```bash",
+		"adb shell \"sqlite3 gservices.db\"",
+		"```",
+		"",
+		"需要 root，拿不到的话装个 Device ID 类的 app 也能读到 GSF 那一项",
+		"",
+		"2. 打开 google.com/android/uncertified/ ，把这串十六进制 ID 填进去提交",
+		"",
+		"3. 等几分钟到几小时生效，重启模拟器再开 Play Store，认证警告就消了",
+		"",
+		"原理上认证认的是这个 ID 的注册记录，跟你 QEMU 里是什么机型关系不大",
+		"",
+		"要是不想碰 Google 账号风控，另一条路是直接不装 GApps 改用 MicroG",
+		"",
+		"对了你这台是 arm64 的 LineageOS 吧，gapps 包记得选 arm64 对应的版本",
+	}, "\n")
+	prepared, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, raw, event)
+	if err != nil {
+		t.Fatalf("prepareGeneratedReply() error = %v", err)
+	}
+	got := splitEventChatReply(prepared, cfg, event)
+	want := []string{
+		"这个其实不用伪装设备，Google 给自定义 ROM 留了官方通道：把 GSF ID 注册进白名单就行",
+		"1. 先拿 ID（模拟器里装了 gapps 的前提下）：\n\n```bash\nadb shell \"sqlite3 gservices.db\"\n```\n\n需要 root，拿不到的话装个 Device ID 类的 app 也能读到 GSF 那一项\n\n2. 打开 google.com/android/uncertified/ ，把这串十六进制 ID 填进去提交\n\n3. 等几分钟到几小时生效，重启模拟器再开 Play Store，认证警告就消了",
+		"原理上认证认的是这个 ID 的注册记录，跟你 QEMU 里是什么机型关系不大",
+		"要是不想碰 Google 账号风控，另一条路是直接不装 GApps 改用 MicroG",
+		"对了你这台是 arm64 的 LineageOS 吧，gapps 包记得选 arm64 对应的版本",
+	}
+	if strings.Join(got, "\n---\n") != strings.Join(want, "\n---\n") {
+		t.Fatalf("got %#v\nwant %#v", got, want)
+	}
+}
+
+// 列表项以冒号收尾时，下面的代码块是这一项的内容，不单独成条。
+func TestLineSplitKeepsCodeFenceWithListItemLeadIn(t *testing.T) {
+	got := splitReplyLinesKeepingLists("1. 先拿 ID：\n```bash\nadb shell id\n```\n弄完说一声")
+	want := []string{"1. 先拿 ID：\n```bash\nadb shell id\n```", "弄完说一声"}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q, want %q", got, want)
+	}
+}
+
+// 不接着编号的（新起一个 1.，或隔了小节标题）不往回收。
+func TestLineSplitDoesNotReclaimAcrossRestartedNumbering(t *testing.T) {
+	got := splitReplyLinesKeepingLists("1. 甲\n中间一句\n1. 乙")
+	if len(got) != 3 {
+		t.Fatalf("restarted numbering should stay apart: %q", got)
+	}
+	got = splitReplyLinesKeepingLists("### 一\n1. 甲\n### 二\n2. 乙")
+	if len(got) != 2 {
+		t.Fatalf("numbering across sections should stay apart: %q", got)
+	}
+}
+
+// 富文本平台上合并时，并进来的是列表就隔一个空行，Markdown 才认得出列表。
+func TestLineSplitMergeSeparatesProseFromListOnRichText(t *testing.T) {
+	split := [][]string{{"一句说明", "- 甲\n- 乙", "这是一句比较长的收尾话"}}
+	got := mergeLineSplitPieces(split, 2, true)
+	if got[0][0] != "一句说明\n\n- 甲\n- 乙" {
+		t.Fatalf("rich text merge = %q", got[0])
+	}
+	split = [][]string{{"一句说明", "- 甲\n- 乙", "这是一句比较长的收尾话"}}
+	if got := mergeLineSplitPieces(split, 2, false); got[0][0] != "一句说明\n- 甲\n- 乙" {
+		t.Fatalf("plain text merge = %q", got[0])
+	}
+}
