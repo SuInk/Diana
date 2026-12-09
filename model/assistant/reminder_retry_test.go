@@ -245,7 +245,7 @@ func TestReminderFailureNoticeDoesNotRecursivelyNotify(t *testing.T) {
 	if len(attempts) != 2 {
 		t.Fatalf("send attempts = %#v, want reminder plus one failure notice", attempts)
 	}
-	if !strings.Contains(attempts[0], "提醒你") || !strings.Contains(attempts[1], "自动重试") {
+	if attempts[0] != "去听课" || !strings.Contains(attempts[1], "自动重试") {
 		t.Fatalf("send attempts = %#v", attempts)
 	}
 	if store.items[0].ConsecutiveFailures != 1 || !store.items[0].LastRunAt.IsZero() {

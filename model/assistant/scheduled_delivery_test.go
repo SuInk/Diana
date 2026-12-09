@@ -393,7 +393,7 @@ func TestGeneratedScheduledNoticeSplitsLikeChat(t *testing.T) {
 	}
 }
 
-// 程序拼的通知（原样的「提醒你：…」、失败告警、订阅卡片）照旧只认显式分条标记，
+// 程序拼的通知（失败告警、订阅卡片）照旧只认显式分条标记，
 // 卡片里的换行是排版，不拆。
 func TestPlainNoticeKeepsLinesInOneMessage(t *testing.T) {
 	withFastSendTiming(t)

@@ -75,7 +75,7 @@ func scheduledDelivery(ctx context.Context) bool {
 
 type generatedNoticeContextKey struct{}
 
-// withGeneratedNotice 标记这条通知的正文是模型按人设写的发言（周期查询、到点执行的
+// withGeneratedNotice 标记这条通知的正文是模型按人设写的发言（周期查询、一次性
 // 提醒），不是程序拼的事实卡片或系统告警。它按聊天回复的分条发：模型写换行就是要
 // 分开说，和群里平时说话一个样子。
 //

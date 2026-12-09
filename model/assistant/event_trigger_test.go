@@ -167,7 +167,7 @@ func TestEventTriggerCreatePermissions(t *testing.T) {
 }
 
 // 事件触发任务的 TriggerAt 为零。定时轮询要是不认它，每秒都会把它当成到期的一次性
-// 提醒发一遍「提醒你：……」。
+// 提醒发一遍。
 func TestDueReminderLoopSkipsEventTriggers(t *testing.T) {
 	now := time.Now()
 	spec := EventTrigger{Event: eventTriggerEventMessage, UserIDs: []string{"30003"}, Action: eventTriggerActionMessage, DeliverTo: eventTriggerDeliverEvent, ExpiresAt: now.Add(time.Hour)}
