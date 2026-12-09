@@ -181,10 +181,19 @@ type webSearchModelView struct {
 
 // webSearchOutputForModel 去掉搜索成功时只对排障有用的诊断字段。原始输出照旧进运行
 // 记录和可观测性元数据，这里只影响模型看到的那一份。
+//
+// sources 是各搜索源返回的全部网址。命中已经解析出来时，这些网址每条都在 results
+// 里（这一页的带标题和摘要，后面的翻页能拿到），清单只是重复。并行搜三个查询时它有
+// 三十多条、两千多字，占掉首页一半：2026-12-09 生产上 30 条命中首页只放下 4 条，模型
+// 看不全一次的结果就换个说法再搜。所以有命中时不给模型；只有原文没拆出命中时，
+// sources 是唯一的网址来源，照旧给。
 func webSearchOutputForModel(output string) string {
 	var result webSearchResult
 	if json.Unmarshal([]byte(output), &result) != nil || result.Status != "ok" {
 		return output
+	}
+	if result.TotalResults > 0 || len(result.Results) > 0 {
+		result.Sources = nil
 	}
 	slim, err := json.Marshal(webSearchModelView{
 		Offset: result.Offset, TotalResults: result.TotalResults, ContentChars: result.ContentChars,

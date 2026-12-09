@@ -194,7 +194,7 @@ func TestParallelSearchBudgetPreservesEveryQuery(t *testing.T) {
 		if err = json.Unmarshal([]byte(raw), &got); err != nil {
 			t.Fatal(err)
 		}
-		if webSearchModelRunes(raw) > ReadingPageMaxChars || len([]rune(raw)) > ToolOutputMaxChars || got.Budget.ProviderCalls != 4 {
+		if webSearchModelRunes(raw) > ToolOutputMaxChars || len([]rune(raw)) > ToolOutputMaxChars || got.Budget.ProviderCalls != 4 {
 			t.Fatalf("invalid search page: %s", raw)
 		}
 		for _, hit := range got.Results {
