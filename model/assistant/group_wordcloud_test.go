@@ -68,10 +68,17 @@ func TestRenderGroupWordCloudPNG(t *testing.T) {
 		t.Skipf("这台机器上没有能画中文的字体：%v", err)
 	}
 	cloud := GroupWordCloud{GroupID: "55501", Messages: 320, Speakers: 12}
-	for index, text := range []string{"哈哈哈", "下班", "火锅", "周末", "摸鱼", "老板", "奶茶", "加班", "草", "Switch", "显卡", "番剧"} {
-		cloud.Words = append(cloud.Words, GroupWordCloudWord{Text: text, Count: 90 - index*7})
+	// 词频按长尾分布给，接近真实群聊：头几个词很大，后面一长串小词填缝。
+	texts := strings.Fields(`哈哈哈 下班 火锅 周末 摸鱼 老板 奶茶 加班 草 Switch 显卡 番剧 消息 什么 知道 没有 香港
+		泡泡 应该 就是 时候 谷歌 圣诞 群友 路费 手机 报销 思考 安装 可能 不到 突然 天际 中毒 星号 螺丝 炒作
+		低成本 服务 福田 口岸 柚子 邮箱 玩来 灵儿 冬眠 来得及 全体成员 其他 那个 东西 今天 明天 上班 干嘛
+		北京 上海 深圳 火车 飞机 回家 朋友 版本 问题 作用 支持 原来 准备 期待 估计 不好 首先 然后 所以
+		还有 有没有 差不多 太远 下来 通行证 赛博 牙签 烤肠 椰汁 药效 能来 可惜 听到 一人 两眼 睡觉 不神
+		活动 有些 更多 旁边 难怪 发烧 吃饭 区里 观察 视频 短片 适配 后续 赶上 先生 日料 回复 公主 兄弟`)
+	for index, text := range texts {
+		cloud.Words = append(cloud.Words, GroupWordCloudWord{Text: text, Count: 2 + 400/(index+2)})
 	}
-	encoded, err := RenderGroupWordCloudPNG(cloud, "群 55501 · 词云", "最近 7 天")
+	encoded, err := RenderGroupWordCloudPNG(cloud)
 	if err != nil {
 		t.Fatal(err)
 	}

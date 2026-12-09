@@ -38,8 +38,9 @@ type GroupWordCloud struct {
 	Truncated bool `json:"truncated"`
 }
 
-// GroupWordCloudMaxWords 是返回的词数上限：再多词云就只剩一片看不清的小字。
-const GroupWordCloudMaxWords = 120
+// GroupWordCloudMaxWords 是返回的词数上限，和 Python wordcloud 默认的 max_words
+// 一样：词云按字形缝隙排，这么多词正好铺满，再多就只剩看不清的小字。
+const GroupWordCloudMaxWords = 200
 
 var (
 	wordCloudCQCode  = regexp.MustCompile(`\[CQ:[^\]]*\]`)

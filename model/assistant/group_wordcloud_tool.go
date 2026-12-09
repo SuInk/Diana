@@ -111,7 +111,7 @@ func (t *dianaGroupWordCloudTool) Run(ctx context.Context, input map[string]any)
 	if _, _, err := ensureCJKFont(ctx); err != nil {
 		return marshalWordCloudResult(dianaGroupWordCloudResult{Message: "画不出来：" + firstLineOf(err.Error()) + "。装一个中文字体就好。", Range: rangeID}), nil
 	}
-	png, err := RenderGroupWordCloudPNG(cloud, fmt.Sprintf("群 %s · 词云", t.event.GroupID), relationRangeLabel(rangeID))
+	png, err := RenderGroupWordCloudPNG(cloud)
 	if err != nil {
 		return marshalWordCloudResult(dianaGroupWordCloudResult{Message: "画不出来：" + firstLineOf(err.Error()), Range: rangeID}), nil
 	}
