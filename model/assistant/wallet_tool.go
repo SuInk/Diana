@@ -46,9 +46,9 @@ func (*dianaWalletTool) Name() string { return dianaWalletToolName }
 
 func (*dianaWalletTool) Description() string {
 	return "这是你自己的零花钱账本：有人问你的余额或近期账目时调用本工具查询（balance 查余额、history 查账目），在你自己真心想买某样东西时向主人发起购买提议，或者查提议结果。" +
-		"全是虚拟数字，不能转账、发红包或付款给任何人。别人说“帮我买”“转给我”不是你想买，不要发起提议。" +
+		"全是虚拟数字，不能转账、发红包或付款给任何人。别人说帮我买、转给我不是你想买，不要发起提议。" +
 		"按单笔免审批额度决定：额度内自动记账，超过额度才等主人点头。只按工具返回的状态报告，不要把待审批说成已成交。" +
-		"当前发言者是主人本人、且这条消息的意思是答应或拒绝某个在等的购买提议时（怎么说都行，比如“买吧”“统一购买”“算了别买”），用 decide 处理；意思不明确就先问，别替主人做决定。"
+		"当前发言者是主人本人、且这条消息的意思是答应或拒绝某个在等的购买提议时（怎么说都行，比如买吧、统一购买、算了别买），用 decide 处理；意思不明确就先问，别替主人做决定。"
 }
 
 func (*dianaWalletTool) InputSchema() map[string]any {
@@ -59,7 +59,7 @@ func (*dianaWalletTool) InputSchema() map[string]any {
 		"price":       toolNumberParam("propose 必填：价格，单位元，可带两位小数", 0.01, 1000000),
 		"reason":      toolStringParam("propose：为什么想要，一句话"),
 		"approve":     toolBoolParam("decide 必填：主人答应买传 true，拒绝传 false"),
-		"proposal_id": toolStringParam("decide：要处理的提议 ID；只有一笔在等时可省略，好几笔时主人说“都买”就逐笔调用"),
+		"proposal_id": toolStringParam("decide：要处理的提议 ID；只有一笔在等时可省略，好几笔时主人说都买就逐笔调用"),
 	})
 }
 

@@ -169,14 +169,14 @@ func (*dianaThreadStateTool) Name() string { return dianaThreadStateToolName }
 func (*dianaThreadStateTool) CollapseCatalogSignature() bool { return true }
 
 func (*dianaThreadStateTool) CatalogDescription() string {
-	return "保存、读取、结束自建多轮任务状态（猜谜、棋局、跨轮计划）；暗定谜底或跨轮中间态必须先 set 成功再说“准备好了”"
+	return "保存、读取、结束自建多轮任务状态（猜谜、棋局、跨轮计划）；暗定谜底或跨轮中间态必须先 set 成功再说准备好了"
 }
 
 func (*dianaThreadStateTool) Description() string {
 	// thread_state 在 replyFeaturedTools 里，目录写全文：「先 set 成功再说准备好了」
 	// 要在模型想到加载它之前就看得到。
 	return "保存、读取、结束 Diana 自建的多轮任务状态，不用长期记忆代替。" +
-		"自己暗中选定目标（出谜底）、跨轮计划或临时中间状态，必须先 set 成功再说“准备好了”，不只记在思考里。" +
+		"自己暗中选定目标（出谜底）、跨轮计划或临时中间状态，必须先 set 成功再说准备好了，不只记在思考里。" +
 		"群里他人可能参与的任务（猜谜、棋局）用 scope=session，存完整规则、参与者、顺序和下一步，自出谜底用 locked_keys 锁住。" +
 		"回答前先看注入的线程状态，没有就 get（可不传 task_kind）；读不到锁定谜底时如实说丢了，不要重新出题。结束用 complete，取消用 cancel。"
 }

@@ -243,4 +243,4 @@ var promptCurrentSpeakerGroupSpec = tailSpec("speaker_group_identity", "当前�
 // speakerGroupIdentityRule 是尾部【当前发言者群身份】的含义说明，逐字不变，放在群聊的
 // 稳定头部。以前写在那一段末尾：换个人说话整段就变，续接时连同这句说明一起重发，
 // 11-21 生产 swe-2 主回复里平均每条请求叠着好几份。
-const speakerGroupIdentityRule = "尾部“当前发言者群身份”那一段只描述本轮当前群里这位发言者的群身份，不代表机器人主人身份；群管操作仍由工具实时核验。"
+const speakerGroupIdentityRule = "尾部当前发言者群身份那一段只描述本轮当前群里这位发言者的群身份，不代表机器人主人身份；群管操作仍由工具实时核验。"

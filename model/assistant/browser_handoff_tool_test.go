@@ -58,7 +58,7 @@ func TestBrowserHandoffToolRequestsAndEndsTurn(t *testing.T) {
 		t.Fatalf("应当按默认 15 分钟登记，句号去掉：%v %v", browser.reasons, browser.waits)
 	}
 	notice, done := tool.TerminalResult(output)
-	if !done || !strings.Contains(notice, "登录小红书") || !strings.Contains(notice, "开始处理") || !strings.Contains(notice, "“完成”") {
+	if !done || !strings.Contains(notice, "登录小红书") || !strings.Contains(notice, "开始处理") || !strings.Contains(notice, "完成") {
 		t.Fatalf("这一轮应当以交接说明收尾：%q %v", notice, done)
 	}
 

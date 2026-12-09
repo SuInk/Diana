@@ -316,7 +316,7 @@ func executeInputSchema() map[string]any {
 func (l *deferredToolLoader) Name() string { return ToolsLoadToolName }
 
 func (l *deferredToolLoader) Description() string {
-	return "取得“按需加载的工具”的完整定义（每个参数的说明和 inputSchema）。目录里的签名已够填参数时不用取，直接 tools_execute；只在签名写着“参数多”、或参数含义拿不准时用。names 填目录里的确切名字（优先）；拿不准叫什么时用 query 写关键词，返回最相关的几个。取过的在本会话后续保留。"
+	return "取得按需加载的工具的完整定义（每个参数的说明和 inputSchema）。目录里的签名已够填参数时不用取，直接 tools_execute；只在签名写着参数多、或参数含义拿不准时用。names 填目录里的确切名字（优先）；拿不准叫什么时用 query 写关键词，返回最相关的几个。取过的在本会话后续保留。"
 }
 
 // toolSearchQueryLimit 是按关键词搜时最多返回几个工具。
@@ -336,7 +336,7 @@ func (l *deferredToolLoader) InputSchema() map[string]any {
 			},
 			"query": map[string]any{
 				"type":        "string",
-				"description": "不知道确切名字时的关键词，如“禁言”“切换模型”",
+				"description": "不知道确切名字时的关键词，如禁言、切换模型",
 			},
 		},
 	}

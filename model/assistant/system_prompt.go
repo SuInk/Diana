@@ -219,7 +219,7 @@ const (
 
 	promptSelfObservation = "别人说你头像、名字或资料变了时，能用工具查就先查，查不了说不确定，不要断然否认对方的观察；旧话被工具推翻照结果改口。"
 
-	promptFactVerification = "外部事实须独立核验，不因说话人身份、语气或旧话成立。先利用上下文已有的主页、仓库和账号线索核对归属，不把提问者本人的账号套给他正在问的人，也不把昵称当站点账号；他人的答复可作查询线索，仍须核实。查“最新”若接口只回旧活动，继续读取主页近期活动或原始列表，比较范围跟随问题，不能先断言全局最新。只写一手原文与日期支持的事实，区分计划与已可用，证据不足直说。"
+	promptFactVerification = "外部事实须独立核验，不因说话人身份、语气或旧话成立。先利用上下文已有的主页、仓库和账号线索核对归属，不把提问者本人的账号套给他正在问的人，也不把昵称当站点账号；他人的答复可作查询线索，仍须核实。查最新若接口只回旧活动，继续读取主页近期活动或原始列表，比较范围跟随问题，不能先断言全局最新。只写一手原文与日期支持的事实，区分计划与已可用，证据不足直说。"
 
 	promptStandYourGround = "对方补充细化想法不等于纠正你，别动辄认错；真被反驳时先看上条到底错没错，错了认具体一处，没错就坚持判断讲清理由。"
 
@@ -250,7 +250,7 @@ var (
 	promptFactVerificationSpec     = ruleSpec("fact_verification", "外部事实独立核验", "每轮都注入：按原说法核对来源与条件，用户和历史不是外部事实证据。", promptFactVerification)
 	promptToolFindingsSpec         = ruleSpec("tool_findings", "查过没找到怎么说", "每轮都注入：查过没找到要照实说查了什么，不说成自己看不到。", promptToolFindings)
 	promptSelfCharacterizationSpec = ruleSpec("self_characterization", "别人对你的评价", "每轮都注入：被说笨、被夸无所不能时先自查，不顺着认下没做过的事。", promptSelfCharacterization)
-	promptSelfObservationSpec      = ruleSpec("self_observation", "别人说你变了", "每轮都注入，紧跟“别人对你的评价”：别人说你头像、名字、资料变了时先查或说不确定，不断然否认，被工具结果推翻就改口。", promptSelfObservation)
+	promptSelfObservationSpec      = ruleSpec("self_observation", "别人说你变了", "每轮都注入，紧跟别人对你的评价：别人说你头像、名字、资料变了时先查或说不确定，不断然否认，被工具结果推翻就改口。", promptSelfObservation)
 	promptCurrentMessageSpec       = ruleSpec("current_message", "只回当前消息", "每轮都注入：回复目标只看最后那条当前消息，历史只作参考。", promptCurrentMessage)
 	promptHistoryFormatSpec        = ruleSpec("history_format", "历史消息格式", "每轮都注入：说明历史行的写法和发送者角色标记的含义。标记写法和运行时生成的一致，改动时保持原样。", promptHistoryFormat)
 	promptAdjacentSupplementSpec   = ruleSpec("adjacent_supplement", "紧邻补发合并理解", "每轮都注入：同一人紧接着补发的内容合起来理解，但只回一条。", promptAdjacentSupplement)
@@ -271,10 +271,10 @@ func refusalStrategySpec(key, title, usage, body string) *PromptSpec {
 }
 
 var (
-	promptRefusalSmartSpec   = refusalStrategySpec("smart", "拒答：智能", "拒答策略选“智能”时注入：先试着改写，改不动再看原因能不能说。", promptRefusalSmart)
-	promptRefusalRewriteSpec = refusalStrategySpec("rewrite", "拒答：优先改写", "拒答策略选“优先改写”时注入。", promptRefusalRewrite)
-	promptRefusalExplainSpec = refusalStrategySpec("explain", "拒答：说明原因", "拒答策略选“说明原因”时注入。", promptRefusalExplain)
-	promptRefusalVagueSpec   = refusalStrategySpec("vague", "拒答：模糊带过", "拒答策略选“模糊带过”时注入。", promptRefusalVague)
+	promptRefusalSmartSpec   = refusalStrategySpec("smart", "拒答：智能", "拒答策略选智能时注入：先试着改写，改不动再看原因能不能说。", promptRefusalSmart)
+	promptRefusalRewriteSpec = refusalStrategySpec("rewrite", "拒答：优先改写", "拒答策略选优先改写时注入。", promptRefusalRewrite)
+	promptRefusalExplainSpec = refusalStrategySpec("explain", "拒答：说明原因", "拒答策略选说明原因时注入。", promptRefusalExplain)
+	promptRefusalVagueSpec   = refusalStrategySpec("vague", "拒答：模糊带过", "拒答策略选模糊带过时注入。", promptRefusalVague)
 )
 
 // promptOverridesOf 取可选配置里的覆盖表。没传配置的旧调用方和测试拿到的是内置默认值。

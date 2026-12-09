@@ -365,7 +365,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         pluginSettingAskAgent,
 				Label:       "允许机器人跟评",
-				Description: "事实清单发出去之后，让机器人像群成员那样再顺口说一句反应。它只是感想，不承载“改了什么”——那些以清单为准。关闭后只发送确定性的变更明细。",
+				Description: "事实清单发出去之后，让机器人像群成员那样再顺口说一句反应。它只是感想，不承载改了什么——那些以清单为准。关闭后只发送确定性的变更明细。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},
@@ -388,7 +388,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         repositoryCredentialSettingList,
 				Label:       "GitHub 凭据列表",
-				Description: "由凭据编辑器维护；每条凭据有自己的名字和认证方式，仓库可在“仓库管理”里各自选用。",
+				Description: "由凭据编辑器维护；每条凭据有自己的名字和认证方式，仓库可在仓库管理里各自选用。",
 				Type:        PluginSettingTypeString,
 				Default:     "",
 			},
@@ -428,7 +428,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         recurringFailureAlertSettingKey,
 				Label:       "连续失败几次才报",
-				Description: "订阅连着失败到这个次数才在聊天里说一声，一轮故障只报一次，恢复后再说一声好了。抖一下就报警只会让人不再看这类消息。报不报看下面的“发送错误通知”和机器人配置里的“出错时在聊天里提示”，任一关着都不报。",
+				Description: "订阅连着失败到这个次数才在聊天里说一声，一轮故障只报一次，恢复后再说一声好了。抖一下就报警只会让人不再看这类消息。报不报看下面的发送错误通知和机器人配置里的出错时在聊天里提示，任一关着都不报。",
 				Type:        PluginSettingTypeNumber,
 				Default:     defaultRecurringFailureAlertThreshold,
 				Min:         settingRange(1),

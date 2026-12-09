@@ -76,7 +76,7 @@ func (p *WebSearchPlugin) Manifest() PluginManifest {
 			{
 				Key:   webSearchSettingMode,
 				Label: "搜索方式",
-				Description: "API 搜索调用 Exa / Tavily，快、结果带摘要；搜索引擎方式先问 Exa（启用时），没结果再用“网页渲染”的一次性沙盒浏览器打开 Google、Bing 等的结果页，不需要 API Key，" +
+				Description: "API 搜索调用 Exa / Tavily，快、结果带摘要；搜索引擎方式先问 Exa（启用时），没结果再用网页渲染的一次性沙盒浏览器打开 Google、Bing 等的结果页，不需要 API Key，" +
 					"但每次要起浏览器、慢一些，遇到人机验证会自动换下一家。两种方式对模型都是同一个 web_search 工具。",
 				Type:    PluginSettingTypeSelect,
 				Default: webSearchModeEngine,
@@ -173,7 +173,7 @@ func (p *WebSearchPlugin) Manifest() PluginManifest {
 			{
 				Key:         webSearchSettingSourceRecall,
 				Label:       "来源链接回溯",
-				Description: "把结论引用过的来源链接留到之后几轮，有人追问“链接呢”时可以原样给出。关闭后不再记录也不再注入，追问链接需要重新检索。",
+				Description: "把结论引用过的来源链接留到之后几轮，有人追问链接呢时可以原样给出。关闭后不再记录也不再注入，追问链接需要重新检索。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},
@@ -181,7 +181,7 @@ func (p *WebSearchPlugin) Manifest() PluginManifest {
 				Key:   webSearchSettingLinkPolicy,
 				Label: "回复附带链接",
 				// 默认档不注入任何规则，完全交给人设文本，避免和已有人设互相打架。
-				Description: "决定联网结论要不要在回复里直接给出 URL。“跟随人设”不额外注入规则，沿用系统提示词里的写法；另外两档会注入明确规则并覆盖人设的相应说法。",
+				Description: "决定联网结论要不要在回复里直接给出 URL。跟随人设不额外注入规则，沿用系统提示词里的写法；另外两档会注入明确规则并覆盖人设的相应说法。",
 				Type:        PluginSettingTypeSelect,
 				Default:     replyLinkPolicyOnRequest,
 				Options: []PluginSettingOption{

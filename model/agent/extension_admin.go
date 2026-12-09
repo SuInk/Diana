@@ -450,7 +450,7 @@ func AdministerExtensions(ctx context.Context, cfg Config, req ExtensionAdminReq
 	if req.Operation == "verify" {
 		account, supported, err := presetVerifyConfig(ctx, server)
 		if !supported {
-			return map[string]any{"verified": false, "supported": false, "message": "这种接法的凭据不经 Diana 的手，没法提前验，请用“测试连接”"}, nil
+			return map[string]any{"verified": false, "supported": false, "message": "这种接法的凭据不经 Diana 的手，没法提前验，请用测试连接"}, nil
 		}
 		if err != nil {
 			return nil, err
@@ -508,7 +508,7 @@ func AdministerExtensions(ctx context.Context, cfg Config, req ExtensionAdminReq
 		warnings = append(warnings, localMCPCommandError(server, commandMissing).Error())
 	}
 	if len(warnings) > 0 {
-		result["warning"] = "已保存，但" + strings.Join(warnings, "；") + "。这条服务现在还不能用，修好后可以在它的卡片里重新“测试连接”。"
+		result["warning"] = "已保存，但" + strings.Join(warnings, "；") + "。这条服务现在还不能用，修好后可以在它的卡片里重新测试连接。"
 	}
 	servers[req.Name] = server
 	if err := saveMCPServers(path, servers); err != nil {

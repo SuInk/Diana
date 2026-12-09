@@ -13,7 +13,7 @@ import (
 )
 
 const notebookLearningRule = `
-16. 同一次门控还要提取群内说法的笔记候选 notebook_candidates，不要把词义关系只压缩成人物偏好。当前发言者亲自解释某个群内简称、黑话或外号，或明确确认别人对自己用词的解释时，结合 current/current_batch 与 recent_messages 提取“词→含义”；解释可以是展开拼写、答复前文疑问，不要求固定措辞。confirmation_message_id 必须指向 current/current_batch 中当前发言者亲自解释或确认的消息；evidence_message_ids 引用输入里真实存在的用词和解释消息 ID。仅有机器人解释、搜索结果或你自己的推测而无人确认，不得记为已确认；普通词汇、仅提到产品全名但没有别称关系的不收。只收已有明确依据的释义，不需要等出现多次，也不要求网上有同样叫法。写入范围由程序按笔记本共享设置决定，不覆盖已有条目或恢复已作废条目。最多3条，没有就返回空数组。已经放进 notebook_candidates 的词不要重复放进 unknown_terms；未知含义的词继续走 unknown_terms。`
+16. 同一次门控还要提取群内说法的笔记候选 notebook_candidates，不要把词义关系只压缩成人物偏好。当前发言者亲自解释某个群内简称、黑话或外号，或明确确认别人对自己用词的解释时，结合 current/current_batch 与 recent_messages 提取词→含义；解释可以是展开拼写、答复前文疑问，不要求固定措辞。confirmation_message_id 必须指向 current/current_batch 中当前发言者亲自解释或确认的消息；evidence_message_ids 引用输入里真实存在的用词和解释消息 ID。仅有机器人解释、搜索结果或你自己的推测而无人确认，不得记为已确认；普通词汇、仅提到产品全名但没有别称关系的不收。只收已有明确依据的释义，不需要等出现多次，也不要求网上有同样叫法。写入范围由程序按笔记本共享设置决定，不覆盖已有条目或恢复已作废条目。最多3条，没有就返回空数组。已经放进 notebook_candidates 的词不要重复放进 unknown_terms；未知含义的词继续走 unknown_terms。`
 
 type notebookLearningCandidate struct {
 	Term                  string   `json:"term"`

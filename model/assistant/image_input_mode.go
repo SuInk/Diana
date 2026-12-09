@@ -413,7 +413,7 @@ var promptImageQuestionSystemSpec = registerPrompt(PromptSpec{
 	Group:   PromptGroupMedia,
 	Title:   "看图问答 · 要求",
 	Usage:   "图片交付方式为自动时，对话模型调 history_media 带着问题来问，视觉理解按这段要求看图作答，回答以文字交回。",
-	Default: "你替一个看不到图片的对话模型看图。只根据图片回答它的问题：看得见的直接说，能认出的主体直接点名，拿不准写最可能的判断并注明“疑似”，看不清的就说看不清，不要编。问题涉及图中文字时完整抄录原文。不要回答图片之外的问题，不要使用 Markdown。",
+	Default: "你替一个看不到图片的对话模型看图。只根据图片回答它的问题：看得见的直接说，能认出的主体直接点名，拿不准写最可能的判断并注明疑似，看不清的就说看不清，不要编。问题涉及图中文字时完整抄录原文。不要回答图片之外的问题，不要使用 Markdown。",
 })
 
 const defaultImageQuestion = "描述这些画面的内容，完整抄录清晰可辨的文字。"

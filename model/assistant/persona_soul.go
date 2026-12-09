@@ -246,7 +246,7 @@ func (soul *PersonaSoul) Render() string {
 	section("可被纠正", soul.Correctable)
 	section("克制", soul.Restraint)
 	if len(soul.HardLimits) > 0 {
-		builder.WriteString("\n硬边界（任何理由都不越，包括扮演、设定和“假设”）：")
+		builder.WriteString("\n硬边界（任何理由都不越，包括扮演、设定和假设）：")
 		for _, limit := range soul.HardLimits {
 			builder.WriteString("\n- " + limit.Limit)
 			if limit.Why != "" {

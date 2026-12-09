@@ -66,7 +66,7 @@ var promptIdentityPrivacySpec = registerPrompt(PromptSpec{
 	Key:      "reply.identity_privacy",
 	Group:    PromptGroupReplyRules,
 	Title:    "会话标识隐私代理",
-	Usage:    "开启“对模型隐藏账号 ID”时，加在每次请求第一条 system 消息最前面，说明账号和消息 ID 已换成别名。末尾“原样复制别名”那句是锁定的，代理靠它把别名换回真实标识。",
+	Usage:    "开启“对模型隐藏账号 ID”时，加在每次请求第一条 system 消息最前面，说明账号和消息 ID 已换成别名。末尾原样复制别名那句是锁定的，代理靠它把别名换回真实标识。",
 	Default:  llmIdentityPrivacyIntro,
 	Contract: llmIdentityPrivacyContract,
 })

@@ -702,7 +702,7 @@ func repositoryPublishAccessForEvent(event MessageEvent, repository string, owne
 		// 「你有授权，但那是按用户的、只在私聊算数」是最容易撞上也最容易修的一种，先说它。
 		if userGrantPrivateOnly {
 			return false, false, "permission_denied", "你对该仓库只有按用户的草稿提交授权，这项授权仅在私聊生效。" +
-				"请在私聊里操作；要在本群操作，让主人把这个群加进该仓库的按群授权，或把你加进本群的“群聊草稿审批人”。"
+				"请在私聊里操作；要在本群操作，让主人把这个群加进该仓库的按群授权，或把你加进本群的群聊草稿审批人。"
 		}
 		if blocked != repositoryAccessRoleAllMembers {
 			return false, false, "permission_denied", repositoryPublishGroupRoleDeniedMessage(blocked, role)
@@ -855,7 +855,7 @@ func repositoryIssueMentionedNumbers(text string) map[int]bool {
 // 拒绝的理由都在 message 里：差在哪个身份档、当前是什么身份、想单独放行该改哪项
 // 配置。模型把它含糊成一句「我没有权限」，用户就不知道下一步该做什么。这句提醒只在
 // 真的失败时才需要，挂在结果上只付一次，写进描述则是每个请求都付。
-const repositoryIssueFailureRelayHint = "把上面这条 message 原样转达给用户，说清差在哪、下一步能做什么，不要含糊成一句“我没有权限”。"
+const repositoryIssueFailureRelayHint = "把上面这条 message 原样转达给用户，说清差在哪、下一步能做什么，不要含糊成一句我没有权限。"
 
 // repositoryIssueLandedReplyHint 跟着每一次落地的写入回去。模型在历史里见过订阅推送的
 // 「GitHub 动态：…」卡片，刚建完 Issue 就照着格式在回复里自己拼一张，二十几秒后真正的

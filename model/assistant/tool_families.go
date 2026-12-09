@@ -68,7 +68,7 @@ func mediaToolFamily() agent.ToolFamily {
 func socialToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaSocialFamilyName,
-		Description: "好感度/画像和群内互动，能做的见 action 列表（查好感/画像必须先查目标本人，榜单和画像对群成员公开、不以隐私拒绝、不编“隐藏数据”）。",
+		Description: "好感度/画像和群内互动，能做的见 action 列表（查好感/画像必须先查目标本人，榜单和画像对群成员公开、不以隐私拒绝、不编隐藏数据）。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "relationship", Tool: "relationship", Summary: "查询好感度排行/画像，或由主人调整好感度"},
 			{Action: "poke", Tool: dianaPokeToolName, Summary: "戳一戳群友或私聊对象"},

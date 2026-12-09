@@ -50,7 +50,7 @@ func (t *dianaGroupRelationsTool) Name() string { return dianaGroupRelationsTool
 
 func (t *dianaGroupRelationsTool) Description() string {
 	return `画本群互动圈（关系图）并直接发到群里：默认以机器人为中心，也可以用 center_id 指定群友，其他头像按和中心人物的互动次数排成三圈，越靠里互动越多。` +
-		`用户说“我的”时用当前发言者的账号 ID；指定其他人时从 @、引用消息或成员查询中确认账号 ID，不凭昵称猜。` +
+		`用户说我的时用当前发言者的账号 ID；指定其他人时从 @、引用消息或成员查询中确认账号 ID，不凭昵称猜。` +
 		`图由运行时发送，调用后一句话交代即可；你看不到图，不要描述里面的数字。`
 }
 

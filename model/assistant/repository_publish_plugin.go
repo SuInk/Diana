@@ -453,7 +453,7 @@ func (p *RepositoryPublishPlugin) Manifest() PluginManifest {
 			{
 				Key:         repositoryPublishSettingToken,
 				Label:       "GitHub Token",
-				Description: "在“独立 Token”或“自动选择”模式下用于 Issue 与 PR 读写；Fine-grained token 只授予白名单仓库的 Issues: read and write 和 Pull requests: read and write（只用 Issue 功能时可不给后者），Classic token 适合需要跨仓库或更多 GitHub API 权限的场景，保存后不回显。",
+				Description: "在“独立 Token”或自动选择模式下用于 Issue 与 PR 读写；Fine-grained token 只授予白名单仓库的 Issues: read and write 和 Pull requests: read and write（只用 Issue 功能时可不给后者），Classic token 适合需要跨仓库或更多 GitHub API 权限的场景，保存后不回显。",
 				Type:        PluginSettingTypeString,
 				Default:     "",
 				Secret:      true,
@@ -482,14 +482,14 @@ func (p *RepositoryPublishPlugin) Manifest() PluginManifest {
 			},
 			{
 				Key: repositoryPublishSettingDraftUsers, Label: "Issue 草稿提交者（按用户）",
-				Description: "按“用户 ID = owner/repo, owner/repo”填写；这些用户在**私聊**里可以提交草稿，但不能直接写入 Issue。只在私聊生效——要放开群聊用“按群”那项。",
+				Description: "按“用户 ID = owner/repo, owner/repo”填写；这些用户在**私聊**里可以提交草稿，但不能直接写入 Issue。只在私聊生效——要放开群聊用按群那项。",
 				Type:        PluginSettingTypeString, Default: "",
 			},
 			{
 				Key: repositoryPublishSettingDraftGroups, Label: "Issue 草稿提交者（按群）",
 				Description: "按“群 ID = owner/repo, owner/repo”填写；该群成员可以提交草稿，但不能直接写入 Issue。默认群里所有人都算数；" +
 					"要收窄就在仓库后面加身份要求——owner/repo#group_admin 只对群主和群管理员生效，owner/repo#group_owner 只对群主生效。" +
-					"这里说的是发言人在群里的身份，和本插件的“Issue 管理人员”不是一回事。只想放开个别人时改用“按用户”那项。",
+					"这里说的是发言人在群里的身份，和本插件的“Issue 管理人员”不是一回事。只想放开个别人时改用按用户那项。",
 				Type: PluginSettingTypeString, Default: "",
 			},
 			{
@@ -504,7 +504,7 @@ func (p *RepositoryPublishPlugin) Manifest() PluginManifest {
 				Description: "按“群 ID = owner/repo, owner/repo”填写；该群成员可以直接创建和管理 Issue，请谨慎授予。默认群里所有人都算数；" +
 					"要收窄就在仓库后面加身份要求——owner/repo#group_admin 只对群主和群管理员生效，owner/repo#group_owner 只对群主生效。" +
 					"这里说的是发言人在群里的身份，和本项授予的“Issue 管理人员”不是一回事：前者由聊天平台决定，后者是这份名单。" +
-					"身份不达标的调用会被直接拒绝并说明原因。只想授权个别人时改用“按用户”那项——按用户的管理授权可在私聊和群聊读取，不受群身份要求限制；写操作也跨会话生效，仍需文字确认。",
+					"身份不达标的调用会被直接拒绝并说明原因。只想授权个别人时改用按用户那项——按用户的管理授权可在私聊和群聊读取，不受群身份要求限制；写操作也跨会话生效，仍需文字确认。",
 				Type: PluginSettingTypeString, Default: "",
 			},
 			{

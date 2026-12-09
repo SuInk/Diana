@@ -128,7 +128,7 @@ func maskRepositoryWatchText(text, repository, label string) string {
 // repositoryWatchMaskReferenceNote 加在跟评参考资料最前面。推送已经打了码，但模型能从
 // 正文、diff 里看到人名，接话时顺嘴说出来就白打了。
 func repositoryWatchMaskReferenceNote(label string) string {
-	return fmt.Sprintf("隐私要求：这个仓库在群里称为“%s”。回复里不要写出仓库的 owner/repo 路径、GitHub 链接和任何人的 GitHub 账号名，提到人时用“有人”“作者”这类说法。", label)
+	return fmt.Sprintf("隐私要求：这个仓库在群里称为“%s”。回复里不要写出仓库的 owner/repo 路径、GitHub 链接和任何人的 GitHub 账号名，提到人时用有人、作者这类说法。", label)
 }
 
 // resolveRepositoryWatchVisibility 在有动态要推的那一轮确认仓库是否私有，结果记在订阅上。

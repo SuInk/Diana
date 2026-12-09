@@ -60,7 +60,7 @@ func renderPreviewReviewQuestion(expect string) string {
 	if expect = strings.TrimSpace(expect); expect != "" {
 		lead = "这张图应当是：" + expect + "\n逐条列出画面里和这个要求不符、或者画得不对的地方："
 	}
-	return lead + "部件没连上或错位，该接触的没接触（比如脚没踩在踏板上、人没坐在座上、手没握住把手），比例失调，互相遮挡，缺了要求里的元素，文字写错。每条写清是哪个部件、错在哪。没有问题就只回答“没有问题”。"
+	return lead + "部件没连上或错位，该接触的没接触（比如脚没踩在踏板上、人没坐在座上、手没握住把手），比例失调，互相遮挡，缺了要求里的元素，文字写错。每条写清是哪个部件、错在哪。没有问题就只回答没有问题。"
 }
 
 // renderPreviewMessage 是预览结果里告诉模型下一步怎么做的话。结构错误要明说重写那部

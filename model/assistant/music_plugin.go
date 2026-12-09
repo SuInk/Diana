@@ -852,7 +852,7 @@ func (t *dianaMusicTool) InputSchema() map[string]any {
 			},
 			"sing_cover": map[string]any{
 				"type":        "boolean",
-				"description": "是否使用机器人自己的音色做 AI 翻唱（用户要求“你唱”时为 true，普通点歌放原曲为 false）",
+				"description": "是否使用机器人自己的音色做 AI 翻唱（用户要求你唱时为 true，普通点歌放原曲为 false）",
 			},
 			"pitch_shift": map[string]any{
 				"type":        "integer",

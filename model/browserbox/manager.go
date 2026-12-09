@@ -451,7 +451,7 @@ func (b *Bot) AllowsURL(rawURL string) bool { return b.m.Settings().HostAllowed(
 // Start 拉起这台机器人的浏览器。已经在跑就什么都不做。
 func (b *Bot) Start(ctx context.Context) error {
 	if !b.m.Settings().Enabled {
-		return errors.New("内置浏览器没有打开：先在“浏览器”页把来源选成“Diana 内置”")
+		return errors.New("内置浏览器没有打开：先在浏览器页把来源选成“Diana 内置”")
 	}
 	return b.m.start(ctx, b.id)
 }

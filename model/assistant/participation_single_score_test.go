@@ -155,7 +155,7 @@ func TestChatInTreatsAgreementAsChatButNotFabrication(t *testing.T) {
 		}
 	}
 	// 刻度分成三栏加换算，两头的情形和分数都还得在。
-	for _, want := range []string{"群友之间正在认真私聊/争执", "向全群提出、还没人回答的问题或求助", "落在“愿意接”的给 0.70 到 0.95", "落在“不接”的给 0.05 到 0.25"} {
+	for _, want := range []string{"群友之间正在认真私聊/争执", "向全群提出、还没人回答的问题或求助", "落在愿意接的给 0.70 到 0.95", "落在不接的给 0.05 到 0.25"} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("闲聊刻度缺失 %q", want)
 		}
@@ -413,7 +413,7 @@ func TestChatInPutsNaturalnessFirst(t *testing.T) {
 		"在讨论本人（本人的功能、配置、刚才说的话）而不是对本人说",
 		"“你”“你这里”默认指正在对话的那个人",
 		"叫它停、闭嘴、嫌它吵、多嘴或负面嫌弃",
-		"“可有可无”就是不接",
+		"可有可无就是不接",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("接话评分缺少 %q", want)

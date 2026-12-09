@@ -965,7 +965,7 @@ func (i *RepoPluginInstaller) Preview(ctx context.Context, rawURL string) (RepoP
 	preview := snapshot.preview()
 	preview.Risk.FloatingRef = strings.TrimSpace(snapshot.ref.Ref) == ""
 	if preview.Risk.FloatingRef {
-		preview.Risk.Warnings = append(preview.Risk.Warnings, "链接没有固定 tag 或提交，安装的是默认分支当前这一版（"+snapshot.commit[:12]+"）；之后“更新”会拉取届时的最新提交。")
+		preview.Risk.Warnings = append(preview.Risk.Warnings, "链接没有固定 tag 或提交，安装的是默认分支当前这一版（"+snapshot.commit[:12]+"）；之后更新会拉取届时的最新提交。")
 	}
 	return preview, nil
 }

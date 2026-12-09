@@ -131,7 +131,7 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 		return t.fail(ctx, dianaRenderMediaResult{Message: "发文件和渲染目前只对主人开放，这次不能用。"}, "")
 	}
 	if !t.settings.Bool(fileDeliverySettingRenderMedia, true) {
-		return t.fail(ctx, dianaRenderMediaResult{Message: "“文件交付”插件没有开启 HTML/动画渲染。"}, "")
+		return t.fail(ctx, dianaRenderMediaResult{Message: "文件交付插件没有开启 HTML/动画渲染。"}, "")
 	}
 	spec, err := t.parse(input)
 	if err != nil {

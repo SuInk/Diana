@@ -137,6 +137,6 @@ func (r *Runtime) failedSubagentTasksPrompt(event MessageEvent, cfg BotConfig) s
 
 const promptFailedSubagentTasks = "【后台任务失败】下面这些后台任务已经失败，结果没有发出去，也不会再自动发。有人问起就照实说没做成，别再说还在处理或做完会自动发；要再试就重新调用工具：\n{tasks}"
 
-var promptFailedSubagentTasksSpec = tailSpec("failed_subagent_tasks", "后台任务失败", "本会话一小时内有后台任务（生图、文档识别等）失败时注入，列出失败的任务和原因，免得模型照着受理时的“完成后自动发出”继续说还在处理。同类任务之后成功过就不再列。",
+var promptFailedSubagentTasksSpec = tailSpec("failed_subagent_tasks", "后台任务失败", "本会话一小时内有后台任务（生图、文档识别等）失败时注入，列出失败的任务和原因，免得模型照着受理时的完成后自动发出继续说还在处理。同类任务之后成功过就不再列。",
 	promptFailedSubagentTasks,
 	PromptVar{Name: "tasks", Description: "失败任务列表，每行是时间、任务名、task_id 和失败原因"})

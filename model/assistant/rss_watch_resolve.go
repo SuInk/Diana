@@ -174,7 +174,7 @@ func (p *RSSWatchPlugin) discoverFeed(ctx context.Context, pageURL string, setti
 			return candidate, feed, nil
 		}
 	}
-	return "", parsedFeed{}, fmt.Errorf("这个网页里没找到 RSS/Atom 地址：可以在网站上找找“RSS”“订阅”图标，把 Feed 链接贴过来")
+	return "", parsedFeed{}, fmt.Errorf("这个网页里没找到 RSS/Atom 地址：可以在网站上找找RSS、订阅图标，把 Feed 链接贴过来")
 }
 
 // feedLinksFromHTML 取页面 <link rel="alternate"> 里声明的 RSS/Atom 地址，按出现

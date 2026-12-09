@@ -79,8 +79,8 @@ func (card QQCard) payload() map[string]any {
 func messageStyleFinalizeField() agent.FinalizeField {
 	return agent.FinalizeField{
 		Name: messageStyleFinalizeFieldName,
-		Description: "这条回复的版式，平时不填。对方要求或内容适合时写：“小字”“中字”“大字”调正文字号，" +
-			"“居中”隐藏头像并让正文居中（适合短公告、诗句、卡片式内容），可用空格组合，如“大字 居中”。",
+		Description: "这条回复的版式，平时不填。对方要求或内容适合时写：小字、中字、大字调正文字号，" +
+			"居中隐藏头像并让正文居中（适合短公告、诗句、卡片式内容），可用空格组合，如“大字 居中”。",
 	}
 }
 

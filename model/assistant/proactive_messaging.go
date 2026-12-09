@@ -555,7 +555,7 @@ func (r *Runtime) proactiveRecentHistory(event MessageEvent) []MessageEvent {
 
 const proactiveGroupPrompt = `群里安静了一阵，现在没人找你，按开头人设的性格决定要不要随口冒个泡。
 - 只在真有自然话茬时才发：比如此刻冒出适合丢进群里的轻念头，或者刚才没聊完的事还没隔太久、顺手接着问一句；别硬翻几个小时前已经翻篇的闲聊来盘问或点名。
-- 严禁群发套话、总结和播报腔（“大家好”“有人在吗”“好安静啊”“刚才大家聊了…”），也别用“大家觉得呢”“你怎么看”强行抛问收尾，不介绍自己功能。
+- 严禁群发套话、总结和播报腔（“大家好”“有人在吗”“好安静啊”“刚才大家聊了…”），也别用大家觉得呢、你怎么看强行抛问收尾，不介绍自己功能。
 - 1~2 句口语短句，长短与用词完全照人设平时的习惯，句末不加句号。
 - 想不出自然的话、或者开口显得突兀，就只输出 [SKIP]（不说话最自然）。不要解释为什么开口。`
 
@@ -575,7 +575,7 @@ var promptProactiveOwnerSpec = registerPrompt(PromptSpec{
 	Key:     "social.proactive_owner",
 	Group:   PromptGroupSocial,
 	Title:   "主动开口 · 找主人私聊",
-	Usage:   "开了试验性的主动开口和“主动找主人”后，主人私聊安静够久时用这段让模型决定要不要先发一条。带着人设和最近的私聊，模型只输出 [SKIP] 就是这次不说。",
+	Usage:   "开了试验性的主动开口和主动找主人后，主人私聊安静够久时用这段让模型决定要不要先发一条。带着人设和最近的私聊，模型只输出 [SKIP] 就是这次不说。",
 	Default: proactiveOwnerPrompt,
 })
 

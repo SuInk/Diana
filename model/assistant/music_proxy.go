@@ -70,6 +70,6 @@ func noteMusicProxyProblem(ctx context.Context, endpoint string, status int, tra
 	case proxied && status == http.StatusForbidden:
 		recordMusicProxyProblem(ctx, "已经过网络代理，但 CDN 仍返回 403，代理出口不在中国大陆（检查代理软件是否让 qq.com 走了中国大陆节点）；香港、新加坡、日本等出口不一定能绕过，请换中国大陆出口的代理")
 	case !proxied && status == http.StatusForbidden && musicQQHost(parsed.Hostname()):
-		recordMusicProxyProblem(ctx, "QQ 音乐 CDN 返回 403，部署机出口不在中国大陆时会被拒绝，可在系统设置的“网络代理”里配置代理，并让代理软件对 qq.com 走中国大陆节点")
+		recordMusicProxyProblem(ctx, "QQ 音乐 CDN 返回 403，部署机出口不在中国大陆时会被拒绝，可在系统设置的网络代理里配置代理，并让代理软件对 qq.com 走中国大陆节点")
 	}
 }

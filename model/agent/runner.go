@@ -1502,7 +1502,7 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	// 措辞必须把「规划轮」和「用户消息」区分开:此前只写「每轮最多调用一个
 	// 工具」,模型把「轮」理解成「用户每发一条消息」,于是每调一次工具就收口,
 	// 让用户发「继续」才肯调下一次——多步任务永远走不完。预算写成具体数字。
-	rules := []string{"- 互不依赖的调用放同一步发（只读检索含 tools_execute 并行，其余顺序执行），有依赖的分步发；持续做到任务完成再只调 send 结束，不要停下来向用户要求“继续”。"}
+	rules := []string{"- 互不依赖的调用放同一步发（只读检索含 tools_execute 并行，其余顺序执行），有依赖的分步发；持续做到任务完成再只调 send 结束，不要停下来向用户要求继续。"}
 	// 设了上限才写预算；共享模式下上限按发言者可能不同，不写。
 	if withBudget && r.cfg.MaxSteps > 0 {
 		rules = append(rules, fmt.Sprintf("本轮最多调用 %d 次工具，并行各算一次。", r.cfg.MaxSteps))
@@ -1585,7 +1585,7 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 		rules = append(rules, "- 编写或修复代码时须按要求验证真实入口与边界（语法通过不等于行为正确）；测试失败须保留原失败用例查因修复并重跑，不得削弱断言，未验证项须说明。")
 	}
 	if hasAnyTool("write", "save_to_workspace", ManageFilesToolName) {
-		rules = append(rules, "- 声称文件“存好了”“发过去了”前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 files(action=save)，勿用 write 写文字描述冒充。")
+		rules = append(rules, "- 声称文件存好了、发过去了前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 files(action=save)，勿用 write 写文字描述冒充。")
 	}
 	fileToolsCore := r.loader == nil || r.loader.core["write"] || r.loader.core["save_to_workspace"]
 	if fileToolsCore && hasAnyTool("write", "save_to_workspace") {

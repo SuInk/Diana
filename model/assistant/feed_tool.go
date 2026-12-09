@@ -55,7 +55,7 @@ func (*dianaFeedTool) Name() string { return dianaFeedToolName }
 //   - 配图来源限制、生图异步要等落盘：代码会拒绝，但提前说能省掉白费的一轮。
 //   - 第一人称、不编造、不写别人隐私。
 func (*dianaFeedTool) Description() string {
-	return "往你自己的“动态”页发动态（kind=post）或日记（kind=diary），只在 WebUI 给主人看，不会发到群或私聊。" +
+	return "往你自己的动态页发动态（kind=post）或日记（kind=diary），只在 WebUI 给主人看，不会发到群或私聊。" +
 		"写日记前先 list 免得重复。主人评论了的动态用 list needs_reply=true 找出，再 comment 回复，一两句即可。" +
 		"配图只能用你自己生成或发过的图；生图是异步的，等文件落盘再发。" +
 		"用第一人称写自己的经历和想法，不编造，不写别人的隐私。"

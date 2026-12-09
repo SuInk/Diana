@@ -169,7 +169,7 @@ func TestParticipationPromptPinsBareImagesLow(t *testing.T) {
 		"没人问本人时不要主动回答梗图或普通截图里自带的问题",
 		"机器人刚要求该发送者发图而这就是那张图",
 		"随图文字明确在向全群提问求助",
-		"“我能看图并吐槽两句”不是给高 chat_in 的理由",
+		"我能看图并吐槽两句不是给高 chat_in 的理由",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("bare-image rule missing %q", want)

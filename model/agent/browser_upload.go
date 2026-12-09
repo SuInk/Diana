@@ -226,7 +226,7 @@ if (target) {
   }
   return {ok:true, via:"drop", into: describe(target)};
 }
-return {ok:false, error:"页面上没找到文件上传框；看看是不是要先点“上传图片”之类的按钮把它展开，或用 index/selector 指明拖放区"};
+return {ok:false, error:"页面上没找到文件上传框；看看是不是要先点上传图片之类的按钮把它展开，或用 index/selector 指明拖放区"};
 })()`, spec, jsString(base64.StdEncoding.EncodeToString(data)))
 }
 

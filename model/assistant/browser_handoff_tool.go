@@ -69,7 +69,7 @@ func (t *dianaBrowserHandoffTool) Description() string {
 
 func (t *dianaBrowserHandoffTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"reason", "task"}, map[string]any{
-		"reason":       toolStringParam(fmt.Sprintf("请主人做什么的动宾短语，如“登录小红书”，≤%d 字", browserHandoffReasonMaxRunes)),
+		"reason":       toolStringParam(fmt.Sprintf("请主人做什么的动宾短语，如登录小红书，≤%d 字", browserHandoffReasonMaxRunes)),
 		"task":         toolStringParam("写给醒来的自己：主人要什么、做到哪、接下来怎么做、最后回复什么"),
 		"wait_minutes": toolIntParam(fmt.Sprintf("最多等几分钟，默认 %d", defaultBrowserHandoffMinutes), 1, maxBrowserHandoffMinutes),
 	})
@@ -139,7 +139,7 @@ func (t *dianaBrowserHandoffTool) Run(ctx context.Context, input map[string]any)
 	}); err != nil {
 		return "", err
 	}
-	notice := fmt.Sprintf("%s这一步得你亲手来：打开控制台的“浏览器”页点“开始处理”，弄好了点“完成”，我接着往下做（%d 分钟内有效）",
+	notice := fmt.Sprintf("%s这一步得你亲手来：打开控制台的浏览器页点开始处理，弄好了点完成，我接着往下做（%d 分钟内有效）",
 		reason, minutes)
 	body, err := json.Marshal(browserHandoffResult{OK: true, Notice: notice, Message: "已经请主人接手，这一轮到此结束"})
 	if err != nil {

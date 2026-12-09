@@ -97,7 +97,7 @@ func (p *CallPlugin) Manifest() PluginManifest {
 		ID:              callPluginID,
 		Name:            "通话插件",
 		Version:         "0.2.0",
-		Description:     "主人给机器人打语音电话，机器人自动接听并实时对话，人设、记忆和私聊记录与私聊是同一份；也可以打开“接群语音通话”，群里有人邀请机器人加入群通话时它就加入，按那个群的身份聊。需要在 SnowLuma 容器里运行通话插件，并在模型分配里配好语音识别和语音合成。私聊来电都会接起来，接通后对方账号不是主人就立刻挂断；接不起来时机器人会私聊告诉主人原因。",
+		Description:     "主人给机器人打语音电话，机器人自动接听并实时对话，人设、记忆和私聊记录与私聊是同一份；也可以打开接群语音通话，群里有人邀请机器人加入群通话时它就加入，按那个群的身份聊。需要在 SnowLuma 容器里运行通话插件，并在模型分配里配好语音识别和语音合成。私聊来电都会接起来，接通后对方账号不是主人就立刻挂断；接不起来时机器人会私聊告诉主人原因。",
 		Official:        true,
 		BuiltIn:         true,
 		DefaultDisabled: true,
@@ -371,7 +371,7 @@ func (p *CallPlugin) loop(ctx context.Context, url, token string, calls *bridgeC
 			if errors.Is(err, errBridgeCallAgentAuth) {
 				if runtime, change := p.settings(); runtime != nil {
 					if profileID, problem := callPluginProfile(runtime, change); problem == "" {
-						p.tellOwner(runtime, profileID, "auth", "连不上容器里的通话插件："+err.Error()+"。改好之前你打来的电话都接不起来。令牌在插件页“通话插件”的设置里。")
+						p.tellOwner(runtime, profileID, "auth", "连不上容器里的通话插件："+err.Error()+"。改好之前你打来的电话都接不起来。令牌在插件页通话插件的设置里。")
 					}
 				}
 			}
@@ -729,10 +729,10 @@ func (s *bridgeCallSet) screen(ctx context.Context, msg callbridge.Message) {
 	target := bridgeCallTarget{profileID: ready.profileID, ownerID: ready.ownerID, caller: firstNonEmpty(invite.caller, msg.Name)}
 	switch {
 	case !invite.incoming:
-		s.plugin.noteCall("“语音通话”窗口不是来电，不处理（%s）", invite.how)
+		s.plugin.noteCall("语音通话窗口不是来电，不处理（%s）", invite.how)
 		return
 	case invite.group && !answerGroup:
-		s.plugin.noteCall("“%s”邀请加入群通话，没接：插件设置里没打开“接群语音通话”", target.caller)
+		s.plugin.noteCall("“%s”邀请加入群通话，没接：插件设置里没打开接群语音通话", target.caller)
 		return
 	case invite.group && invite.groupID == "":
 		s.plugin.noteCall("“%s”邀请加入群通话，没接：认不出是哪个群（%s）", target.caller, invite.how)
@@ -740,7 +740,7 @@ func (s *bridgeCallSet) screen(ctx context.Context, msg callbridge.Message) {
 	case invite.group:
 		target.groupID, target.groupName = invite.groupID, invite.groupName
 	case !change.Settings.Bool(callPluginSettingPrivate, true):
-		s.plugin.noteCall("“%s”私聊来电，没接：插件设置里关了“接主人的私聊电话”", target.caller)
+		s.plugin.noteCall("“%s”私聊来电，没接：插件设置里关了接主人的私聊电话", target.caller)
 		return
 	}
 	// 判断来电已经响了一会儿，从「响铃多久后接听」里扣掉。
@@ -783,7 +783,7 @@ func callPluginReadiness(ctx context.Context, runtime *Runtime, change PluginSta
 		return ready
 	}
 	if _, err := lookResolverCommand("ffmpeg"); err != nil {
-		ready.problem = "Diana 这台机器没装 ffmpeg，机器人说的话转不成电话里能播的声音。插件页“通话插件”的运行依赖里可以一键安装；Docker 部署换成完整版镜像"
+		ready.problem = "Diana 这台机器没装 ffmpeg，机器人说的话转不成电话里能播的声音。插件页通话插件的运行依赖里可以一键安装；Docker 部署换成完整版镜像"
 	}
 	return ready
 }
@@ -1082,7 +1082,7 @@ func callPluginProfile(runtime *Runtime, change PluginStateChange) (string, stri
 			return id, ""
 		}
 	}
-	return "", "没有启用了这个插件的 OneBot 机器人，在插件设置里选“接电话的机器人”"
+	return "", "没有启用了这个插件的 OneBot 机器人，在插件设置里选接电话的机器人"
 }
 
 func callPluginSeconds(settings SettingValues, key string, fallback time.Duration) time.Duration {
