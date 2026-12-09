@@ -58,6 +58,19 @@ func TestReplyRequestDistinguishesUnavailableAndInferredQuotes(t *testing.T) {
 	}
 }
 
+// 只发一张表情包的追发不能写成空文本，否则模型只在图片描述里看到一段画面，会当成要点评的内容。
+func TestReplyRequestStickerOnlySupplementKeepsPlaceholder(t *testing.T) {
+	event := MessageEvent{MessageID: "m_sticker", UserID: "u1", Segments: []MessageSegment{
+		{Type: "image", Data: map[string]string{"url": "http://x/s.gif", "sub_type": "1"}},
+	}}
+	if got := requestContextForReply(event, "").Text; got != "<sticker message_id=m_sticker/>" {
+		t.Fatalf("sticker-only supplement text=%q", got)
+	}
+	if got := updatedReplyRequestText("原话", []replyRequestContext{requestContextForReply(event, "")}); !strings.Contains(got, `"text":"<sticker message_id=m_sticker/>"`) {
+		t.Fatalf("placeholder must not be HTML-escaped: %s", got)
+	}
+}
+
 type quotedCorrectionProvider struct {
 	base *directReplyMergeProvider
 	t    *testing.T
