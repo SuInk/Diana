@@ -1972,100 +1972,26 @@
                 </ul>
                 <span class="hint">查资料、记忆、提醒、画图和读文件两种模式都能用。新建机器人默认标准模式。</span>
               </div>
-              <div class="field">
-                <label for="subtask-max-tasks">单轮最多子任务数（≤16）</label>
-                <input id="subtask-max-tasks" v-model.number="form.subtask_max_tasks" class="input" type="number" min="1" max="16" />
-              </div>
-              <div class="field">
-                <label for="subtask-max-concurrency">子任务最大并发（≤4）</label>
-                <input id="subtask-max-concurrency" v-model.number="form.subtask_max_concurrency" class="input" type="number" min="1" max="4" />
-              </div>
-              <div class="field wide">
-                <span class="hint">机器人同时最多开几个子任务（比如并行搜索），越多越快。</span>
-              </div>
               <div v-if="agentMode !== 'standard'" class="field wide">
-                <span class="hint">文件写入、浏览器和命令沙盒这些设置在安全模式下不起作用，切回标准模式后按原来的值生效。</span>
+                <span class="hint">下面这些设置在安全模式下不起作用，切回标准模式后按原来的值生效。</span>
               </div>
               <template v-if="agentMode === 'standard'">
                 <div class="field wide">
-                  <span class="hint">标准模式下，主人和管理员可以让机器人直接操作这台电脑：读写文件、执行命令、装软件，权限和运行 Diana 的账号一样。要收紧就切到安全模式。</span>
-                </div>
-                <!-- 存量部署升级后不会凭空拿到这些能力（那是静默扩权），所以给一次
-                     显式的「填入」：只改表单，仍然要用户自己点保存。 -->
-                <div class="field wide">
-                  <div class="cluster" style="gap: 8px">
-                    <button class="btn small ghost" type="button" :disabled="applyingAgentDefaults" @click="applyAgentDefaults">
-                      {{ applyingAgentDefaults ? "读取中…" : "填入推荐默认值" }}
-                    </button>
-                  </div>
-                  <span class="hint">
-                    把写入开关和沙盒模式填成新建机器人时的推荐值。只改这张表单，点「保存配置」才生效。
-                  </span>
-                </div>
-                <div class="field wide">
-                  <label class="switch">
-                    <input v-model="form.agent_file_write_enabled" type="checkbox" />
-                    <span class="track" aria-hidden="true"></span>
-                    <span class="switch-label">允许写入文件（write / edit / files）</span>
-                  </label>
-                  <span class="hint">
-                    默认打开。只能写 Diana 工作区里的文件，碰不到配置和数据库；删除的文件先进回收站。读文件不受这个开关影响。
-                  </span>
-                </div>
-                <div class="field wide">
-                  <label class="switch">
-                    <input v-model="form.agent_browser_control_enabled" type="checkbox" />
-                    <span class="track" aria-hidden="true"></span>
-                    <span class="switch-label">允许使用浏览器控制扩展（browser_ext_*）</span>
-                  </label>
-                  <span class="hint">
-                    默认关闭。让机器人操作你自己 Chrome 里的网页（带着你的登录状态）。还要在「浏览器」页连上自己的 Chrome 并授权网站。
-                  </span>
-                </div>
-                <div class="field wide">
-                  <label class="switch">
-                    <input v-model="form.agent_desktop_control_enabled" type="checkbox" />
-                    <span class="track" aria-hidden="true"></span>
-                    <span class="switch-label">允许使用桌面控制（desktop_*）</span>
-                  </label>
-                  <span class="hint">
-                    默认关闭。让机器人看和操作这台 Mac 上的窗口，只有主人能用。还要在「设置 → 桌面控制」里打开总开关。
-                  </span>
-                </div>
-                <div class="field wide">
-                  <label class="switch">
-                    <input v-model="form.agent_browser_box_disabled" type="checkbox" />
-                    <span class="track" aria-hidden="true"></span>
-                    <span class="switch-label">禁止这台机器人使用内置浏览器</span>
-                  </label>
-                  <span class="hint">
-                    默认允许主人通过机器人使用 Diana 内置浏览器（带着你在里面登录过的网站），群成员用不了。勾上后这台机器人完全不用它。
-                  </span>
-                </div>
-                <div class="field wide">
-                  <label class="switch">
-                    <input v-model="form.agent_sandbox_browser_enabled" type="checkbox" />
-                    <span class="track" aria-hidden="true"></span>
-                    <span class="switch-label">允许群友使用沙箱浏览器</span>
-                  </label>
-                  <span class="hint">
-                    默认关闭，交互浏览器只给主人用。打开后，群友让机器人在网页上点按钮、填表、做测试题时，每个人各开一个临时浏览器，不带任何登录状态、只能访问公网，空闲 5 分钟自动关掉并清空。macOS 上它整个关在系统沙箱里；其他系统（如 Windows）没有这一层，只靠 Chrome 自带的沙箱和公网代理。安全模式下、或「浏览器」页的个人浏览器权限里操作权限选了停用时不开。
-                  </span>
-                </div>
-                <div class="field wide">
-                  <label for="agent-sandbox">插件脚本沙盒</label>
+                  <label for="agent-browser-access">浏览器和沙箱</label>
                   <AppSelect
-                    id="agent-sandbox"
-                    v-model="commandSandboxMode"
+                    id="agent-browser-access"
+                    v-model="browserAccess"
                     :options="[
-                      { value: 'auto', label: '自动（有沙盒就用）' },
-                      { value: 'require', label: '强制（没有沙盒时插件脚本也拒绝执行）' },
-                      { value: 'off', label: '关闭（不用沙盒）' }
+                      { value: 'owner', label: '仅主人' },
+                      { value: 'all', label: '所有人' },
+                      { value: 'off', label: '关闭' }
                     ]"
                   />
-                  <span class="hint">
-                    插件脚本和装软件在这台电脑上运行时，是否放进沙盒隔离。Linux 需要装 <code>bubblewrap</code>，macOS 自带。
+                  <span v-if="browserAccess === 'owner'" class="hint">主人可以让机器人用 Diana 内置浏览器或你自己的 Chrome（带着登录状态）操作网页，群友用不了。</span>
+                  <span v-else-if="browserAccess === 'all'" class="hint">
+                    主人照常用。群友让机器人在网页上点按钮、填表、做测试题时，每个人各开一个临时浏览器，不带任何登录状态、只能访问公网，空闲 5 分钟自动关掉并清空。macOS 上它整个关在系统沙箱里；其他系统（如 Windows）只靠 Chrome 自带的沙箱和公网代理。「浏览器」页的个人浏览器权限里操作权限选了停用时不开。
                   </span>
+                  <span v-else class="hint">这台机器人不操作网页，主人也一样；读网页内容照常。</span>
                 </div>
                 <div class="field wide">
                   <label class="switch">
@@ -2756,35 +2682,18 @@ const replyFilterRequest = ref("");
 const replyFilterAssistSample = ref("");
 const replyFilterRequestInput = ref<HTMLTextAreaElement | null>(null);
 const replyFilterAssistBusy = ref(false);
-// AppSelect 要一个确定的值，而配置里这一项是可选的：留空按 auto。
-// 推荐默认值从后端要，不在前端抄一份——抄一份迟早和 DefaultBotConfig 对不上。
-const applyingAgentDefaults = ref(false);
-async function applyAgentDefaults(): Promise<void> {
-  if (!form.value) return;
-  applyingAgentDefaults.value = true;
-  try {
-    const defaults = await getAgentDefaults();
-    form.value.agent_file_write_enabled = defaults.agent_file_write_enabled;
-    form.value.agent_command_sandbox = defaults.agent_command_sandbox;
-    form.value.subtask_max_tasks = defaults.subtask_max_tasks;
-    form.value.subtask_max_concurrency = defaults.subtask_max_concurrency;
-    form.value.agent_command_timeout_ms = defaults.agent_command_timeout_ms;
-    if (defaults.agent_box_access) form.value.agent_box_access = defaults.agent_box_access;
-    if (defaults.agent_box_disk_limit_mb) form.value.agent_box_disk_limit_mb = defaults.agent_box_disk_limit_mb;
-    toastSuccess("已填入推荐默认值，点「保存配置」后生效");
-  } catch (err) {
-    toastError(err instanceof Error ? err.message : String(err));
-  } finally {
-    applyingAgentDefaults.value = false;
-  }
-}
-
 // Agent 模式。切进安全模式要二次确认：确认框按后端规则表列出会停掉的能力，再补上
 // 能便宜查到的现场情况（还在跑的编码任务、已启用的 MCP 服务）。确认之前表单不变，
 // 确认之后也只改表单，照常点「保存配置」才生效。
 const agentSafeModeCatalog = ref<AgentSafeModeCategory[]>([]);
 const agentBoxStatus = ref<{ available: boolean; reason?: string } | null>(null);
 // 留空按「仅主人」，和后端 NormalizeBoxAccess 一致。
+const browserAccess = computed<string>({
+  get: () => (["off", "all"].includes(form.value?.agent_browser_access ?? "") ? (form.value?.agent_browser_access as string) : "owner"),
+  set: (value) => {
+    if (form.value) form.value.agent_browser_access = value;
+  }
+});
 const boxAccess = computed<string>({
   get: () => (["off", "all"].includes(form.value?.agent_box_access ?? "") ? (form.value?.agent_box_access as string) : "owner"),
   set: (value) => {
@@ -2845,12 +2754,6 @@ const agentModeSelection = computed<string>({
   }
 });
 
-const commandSandboxMode = computed<string>({
-  get: () => form.value?.agent_command_sandbox || "auto",
-  set: (value) => {
-    if (form.value) form.value.agent_command_sandbox = value;
-  }
-});
 const privateAllowedUsers = ref<string[]>([]);
 const oneBotHTTPSecretDraft = ref("");
 const telegramTokenDraft = ref("");
@@ -5192,16 +5095,10 @@ function setForm(config: BotProfileConfig): void {
     telegram_rich_messages: config.telegram_rich_messages ?? true,
     qq_typing_enabled: config.qq_typing_enabled ?? true,
     // 后端归一化后总会回填 mode；旧配置没有该字段时按布尔开关折算。
-    // 沙盒模式后端会归一化后回填；旧配置没有这个字段时按 auto 展示。
-    agent_command_sandbox: config.agent_command_sandbox ?? "auto",
     agent_command_sandbox_allow_network: config.agent_command_sandbox_allow_network ?? false,
     agent_box_access: config.agent_box_access ?? 'owner',
     agent_box_disk_limit_mb: config.agent_box_disk_limit_mb ?? 5120,
-    agent_file_write_enabled: config.agent_file_write_enabled ?? false,
-    agent_browser_control_enabled: config.agent_browser_control_enabled ?? false,
-    agent_desktop_control_enabled: config.agent_desktop_control_enabled ?? false,
-    agent_browser_box_disabled: config.agent_browser_box_disabled ?? false,
-    agent_sandbox_browser_enabled: config.agent_sandbox_browser_enabled ?? false,
+    agent_browser_access: config.agent_browser_access ?? "owner",
     reply_reference_mode: config.reply_reference_mode ?? "auto",
     model_disclosure: config.model_disclosure ?? "everyone",
     repository_disclosure: config.repository_disclosure ?? "everyone",

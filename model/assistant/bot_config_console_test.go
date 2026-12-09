@@ -351,7 +351,7 @@ func TestConsoleConfigNeedsConfirmationScope(t *testing.T) {
 		{"bot", "update", map[string]any{"telegram_bot_token": "t"}, true},
 		{"bot", "update", map[string]any{"enabled": false}, true},
 		{"bot", "update", map[string]any{"owner_id": "x"}, true},
-		{"bot", "update", map[string]any{"agent_desktop_control_enabled": true}, true},
+		{"bot", "update", map[string]any{"agent_browser_access": "all"}, true},
 		{"bot", "create", map[string]any{}, true},
 		{"bot", "clone", map[string]any{}, true},
 		{"bot", "delete", nil, true},

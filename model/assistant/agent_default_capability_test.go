@@ -19,9 +19,6 @@ import (
 // agent_safe_mode_test.go）。run_command 不在默认注册表里：它跑在工作区容器里，见 boxCommandTool。
 func TestDefaultBotConfigShipsUsableAgentCapabilities(t *testing.T) {
 	cfg := standardModeBotConfig()
-	if !cfg.AgentFileWriteEnabled {
-		t.Fatal("新建配置没有打开写入")
-	}
 	registry, err := agent.NewDefaultToolRegistry((&Runtime{}).agentRegistryConfig(cfg.WithDefaults(), MessageEvent{}, true))
 	if err != nil {
 		t.Fatal(err)
@@ -169,23 +166,6 @@ func TestWorkspaceStoreFollowsBox(t *testing.T) {
 	forceBox(t, false)
 	if r.boxWorkspaceStore(group) != nil {
 		t.Fatal("Docker 不可用时工作区应回到宿主")
-	}
-}
-
-// 写入开关的默认值只作用于新建配置：存量部署当初关掉的，升级后仍然是关的。
-func TestWithDefaultsDoesNotGrantFileWriteToStoredConfigs(t *testing.T) {
-	stored := BotConfig{AgentEnabled: true, AgentFileWriteEnabled: false}.WithDefaults()
-	if stored.AgentFileWriteEnabled {
-		t.Fatal("存量配置的写入开关被默认值打开了")
-	}
-	registry, err := agent.NewDefaultToolRegistry((&Runtime{}).agentRegistryConfig(stored, MessageEvent{}, true))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range []string{"write", "edit"} {
-		if _, ok := registry.Get(tool); ok {
-			t.Fatalf("存量配置升级后凭空多出了 %s", tool)
-		}
 	}
 }
 

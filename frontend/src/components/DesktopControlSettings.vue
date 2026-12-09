@@ -4,20 +4,13 @@
     <section v-if="status?.authorize" class="card">
       <div class="card-header"><h2>开启步骤</h2><span class="badge" :class="stepsDone === steps.length ? 'ok' : ''">{{ stepsDone }}/{{ steps.length }}</span></div>
       <div class="card-body stack">
-        <p class="hint">按顺序走完就能让 Diana 操作这台 Mac。也可以直接在聊天里跟 Diana 说「打开电脑操作」，它会帮你打开第 1、5、6 步的开关；系统授权那两步只能你在这台 Mac 上点。</p>
+        <p class="hint">按顺序走完就能让 Diana 操作这台 Mac。也可以直接在聊天里跟 Diana 说「打开电脑操作」，它会帮你打开第 1、5 步的开关；系统授权那两步只能你在这台 Mac 上点。</p>
         <ol class="desktop-steps">
           <li v-for="(step, index) in steps" :key="step.key" class="desktop-step" :class="{ done: step.done }">
             <span class="desktop-step-mark" aria-hidden="true"><Check v-if="step.done" :size="14" /><template v-else>{{ index + 1 }}</template></span>
             <div class="desktop-step-body">
               <strong>{{ step.title }}</strong>
               <p class="hint">{{ step.hint }}</p>
-              <ul v-if="step.key === 'bot' && bots.length" class="desktop-bots">
-                <li v-for="bot in bots" :key="bot.id">
-                  <span class="badge" :class="bot.enabled ? 'ok' : ''">{{ bot.enabled ? '已开' : '未开' }}</span>
-                  {{ bot.name }}
-                  <a v-if="!bot.enabled" class="desktop-link" :href="`/bot?profile=${encodeURIComponent(bot.id)}&tab=advanced`">去打开</a>
-                </li>
-              </ul>
               <div v-if="!step.done && step.actions.length" class="cluster desktop-actions">
                 <button v-for="action in step.actions" :key="action.label" class="btn small" :class="{ primary: action.primary }" type="button" :disabled="busy || action.disabled" @click="action.run">{{ action.label }}</button>
               </div>
@@ -36,7 +29,7 @@
         <p v-if="status.detail" class="hint field wide">{{ status.detail }}</p>
         <p v-if="!status.helper_configured" class="hint field wide">桌面执行器目前只支持 macOS 14 或更新版本。</p>
         <div class="field wide desktop-option">
-          <div><label for="desktop-enabled">桌面控制</label><p class="hint">允许 Diana 查看已授权应用的窗口。还需在「机器人 → 配置 → 高级」里打开「允许使用桌面控制」。</p></div>
+          <div><label for="desktop-enabled">桌面控制</label><p class="hint">允许 Diana 查看已授权应用的窗口，只对主人生效；安全模式的机器人用不了。</p></div>
           <label class="switch"><input id="desktop-enabled" v-model="policy.enabled" type="checkbox" aria-label="启用桌面控制" /><span class="track" aria-hidden="true"></span></label>
         </div>
         <div class="field wide desktop-option">
@@ -76,7 +69,7 @@
 <script setup lang="ts">
 import { RefreshCw, Save, Hand, Check } from "@lucide/vue";
 import { computed, onBeforeUnmount, onMounted, ref } from "vue";
-import { controlDesktopJob, getBotProfileConfig, getDesktopJobs, getDesktopStatus, reconnectDesktop, requestDesktopPermission, saveDesktopPolicy, setDesktopTakeover, type DesktopJob, type DesktopPermissionKind, type DesktopPolicy, type DesktopStatus } from "../api";
+import { controlDesktopJob, getDesktopJobs, getDesktopStatus, reconnectDesktop, requestDesktopPermission, saveDesktopPolicy, setDesktopTakeover, type DesktopJob, type DesktopPermissionKind, type DesktopPolicy, type DesktopStatus } from "../api";
 import { toastSuccess } from "../lib/toast";
 const status = ref<DesktopStatus | null>(null);
 const policy = ref<DesktopPolicy>({ enabled: false, write_enabled: false });
@@ -87,7 +80,6 @@ const busy = ref(false);
 const error = ref("");
 const labels: Record<string, string> = { queued: "等待执行", running: "执行中", paused: "已暂停", waiting_confirm: "等待确认", succeeded: "已完成", failed: "失败", cancelled: "已取消" };
 const policyDirty = computed(() => !!status.value && JSON.stringify({ ...policy.value, allowed_apps: split(allowed.value), denied_apps: split(denied.value) }) !== JSON.stringify({ ...status.value.policy, allowed_apps: status.value.policy.allowed_apps || [], denied_apps: status.value.policy.denied_apps || [] }));
-const bots = ref<{ id: string; name: string; enabled: boolean }[]>([]);
 type StepAction = { label: string; run: () => void; primary?: boolean; disabled?: boolean };
 type Step = { key: string; title: string; hint: string; done: boolean; actions: StepAction[] };
 const appName = computed(() => status.value?.authorize?.name || "Diana");
@@ -116,14 +108,12 @@ const steps = computed<Step[]>(() => {
     permissionStep("screen_recording", "允许屏幕录制", "让 Diana 看得到窗口"),
     permissionStep("accessibility", "允许辅助功能", "让 Diana 能点击、输入和按键"),
     { key: "write", title: "允许点击与输入", done: s.policy.write_enabled, hint: "只想让 Diana 看看窗口可以跳过这一步。", actions: [{ label: "打开", run: () => enablePolicy({ write_enabled: true }), primary: true, disabled: !enabled }] },
-    { key: "bot", title: "给机器人打开桌面控制", done: bots.value.some(b => b.enabled), hint: "在机器人配置「高级」页签里打开「允许使用桌面控制」，只对主人生效。", actions: [] },
   ];
 });
 const stepsDone = computed(() => steps.value.filter(step => step.done).length);
 const takenOver = computed(() => status.value?.takeover || status.value?.connections.some(c => c.takeover));
 async function load(reset = false) {
-  const [s, j, cfg] = await Promise.all([getDesktopStatus(), getDesktopJobs(), getBotProfileConfig().catch(() => null)]);
-  if (cfg) bots.value = (cfg.profiles?.length ? cfg.profiles : [cfg]).map(p => ({ id: p.id || "", name: p.name || p.id || "机器人", enabled: !!p.agent_desktop_control_enabled }));
+  const [s, j] = await Promise.all([getDesktopStatus(), getDesktopJobs()]);
   status.value = s;
   jobs.value = j.jobs || [];
   if (reset) {
@@ -167,9 +157,6 @@ onBeforeUnmount(() => { if (timer) clearInterval(timer); });
 .desktop-step.done .desktop-step-body strong { color: var(--muted); }
 .desktop-step-body { display: grid; gap: 6px; min-width: 0; }
 .desktop-step-body strong { font-size: 13px; font-weight: 500; }
-.desktop-bots { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
-.desktop-bots li { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.desktop-link { font-size: 12.5px; }
 code { overflow-wrap: anywhere; }
 @media (max-width: 520px) { .desktop-option { align-items: flex-start; } }
 </style>

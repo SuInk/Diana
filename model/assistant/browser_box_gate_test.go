@@ -10,24 +10,7 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// 开关要能从 WebUI 存进配置再读回来。配置在这一层是逐字段抄的，
-// 漏抄一个字段的表现是「WebUI 上点了，保存后又变回原样」，界面上看不出原因。
-func TestBrowserBoxSwitchSurvivesPayloadRoundTrip(t *testing.T) {
-	cfg := standardModeBotConfig()
-	cfg.AgentBrowserBoxDisabled = true
-
-	payload := PayloadFromConfig(cfg)
-	if !payload.AgentBrowserBoxDisabled {
-		t.Fatal("配置转 payload 时丢了内置浏览器开关")
-	}
-	restored := ConfigFromPayload(payload, cfg)
-	if !restored.AgentBrowserBoxDisabled {
-		t.Fatal("payload 转回配置时丢了内置浏览器开关")
-	}
-}
-
-// 默认就该能用：内置浏览器已经是用户自己在那一页打开的，再要求逐台点一次
-// 等于打开了也不能用。
+// 内置浏览器是用户自己在「浏览器」页打开的，标准模式的机器人直接能用，安全模式不接。
 func TestBrowserBoxBridgeOnByDefault(t *testing.T) {
 	runtime := &Runtime{}
 	runtime.SetBrowserBox(stubBuiltinBrowser{url: "http://127.0.0.1:1234"})
@@ -35,10 +18,10 @@ func TestBrowserBoxBridgeOnByDefault(t *testing.T) {
 	if runtime.browserBoxFor(standardModeBotConfig()) == nil {
 		t.Fatal("默认就该拿到内置浏览器")
 	}
-	off := standardModeBotConfig()
-	off.AgentBrowserBoxDisabled = true
-	if runtime.browserBoxFor(off) != nil {
-		t.Fatal("显式关掉之后不该再拿到内置浏览器")
+	safe := standardModeBotConfig()
+	safe.AgentMode = AgentModeSafe
+	if runtime.browserBoxFor(safe) != nil {
+		t.Fatal("安全模式不该拿到内置浏览器")
 	}
 }
 

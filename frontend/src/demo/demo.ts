@@ -199,7 +199,7 @@ const oneBotProfile: BotProfileConfig = {
   reply_split_rules: [String.raw`（([ \t\x{3000}]*)[^）\n]{2,}$`],
   image_generation_daily_group_limit: 30, image_generation_daily_user_limit: 5,
   video_generation_daily_group_limit: 5, video_generation_daily_user_limit: 1,
-  cross_group_memory_enabled: true, world_book_enabled: true, mood_enabled: true, poke_reply_enabled: true, dict_segment_enabled: true, semantic_search_enabled: false, agent_enabled: true, agent_mode: "standard", subtask_max_tasks: 8, subtask_max_concurrency: 3,
+  cross_group_memory_enabled: true, world_book_enabled: true, mood_enabled: true, poke_reply_enabled: true, dict_segment_enabled: true, semantic_search_enabled: false, agent_enabled: true, agent_mode: "standard",
   max_bot_concurrency: 4, request_timeout_ms: 60_000, model_request_timeout_ms: 0,
   model_roles: {
     chat: { profile_id: "llm-chat", model: "gpt-6-sol", fallbacks: [{ profile_id: "llm-vision", model: "gpt-6-sol" }, { profile_id: "llm-intent", model: "gpt-5.6-terra", standby: true }] },
@@ -2307,13 +2307,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   if (path === "/api/assistant/agent-defaults")
     return json({
-      agent_file_write_enabled: true,
-      agent_command_sandbox: "auto",
-      subtask_max_tasks: 8,
-      subtask_max_concurrency: 3,
-      agent_command_timeout_ms: 10000,
-      agent_box_access: "owner",
-      agent_box_disk_limit_mb: 5120,
       agent_box_status: { available: false, reason: "Linux 上工作区容器只用 rootless Docker（见 docs/workbox.md），当前守护进程以 root 运行" },
       agent_safe_mode: demoAgentSafeMode
     });

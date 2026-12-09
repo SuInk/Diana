@@ -145,8 +145,6 @@ type dianaAgentConfigSnapshot struct {
 	Mode                    string                  `json:"mode,omitempty"`
 	SafeModeDisabled        []string                `json:"safe_mode_disabled,omitempty"`
 	WorkDir                 string                  `json:"work_dir,omitempty"`
-	SubtaskMaxTasks         int                     `json:"subtask_max_tasks"`
-	SubtaskMaxConcurrency   int                     `json:"subtask_max_concurrency"`
 	SkillRoots              []string                `json:"skill_roots,omitempty"`
 	MCPConfigPath           string                  `json:"mcp_config_path,omitempty"`
 	CommandTimeoutMS        int                     `json:"command_timeout_ms"`
@@ -378,8 +376,6 @@ func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
 			Mode:                    cfg.effectiveAgentMode(),
 			SafeModeDisabled:        agentSafeModeDisabledList(cfg),
 			WorkDir:                 AgentWorkspaceDir(),
-			SubtaskMaxTasks:         cfg.SubtaskMaxTasks,
-			SubtaskMaxConcurrency:   cfg.SubtaskMaxConcurrency,
 			SkillRoots:              append([]string(nil), cfg.AgentSkillRoots...),
 			MCPConfigPath:           cfg.AgentMCPConfigPath,
 			CommandTimeoutMS:        cfg.AgentCommandTimeoutMS,

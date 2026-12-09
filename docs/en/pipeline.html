@@ -224,11 +224,9 @@
           <li><div class="flow-node"><strong>Pick a source by priority</strong><p><code>browsersource.Pick</code>: built-in first, extension second by default; the first usable one wins.</p></div></li>
           <li><div class="flow-fork">
             <div class="flow-branch"><p class="flow-branch-label">Built-in: enabled and Chrome found</p><ol class="flow">
-              <li class="q"><div class="flow-node"><strong>Built-in browser turned off for this bot?</strong><p><code>agent_browser_box_disabled</code></p></div><div class="flow-exits"><span class="flow-exit"><b>Yes</b><code>browser_*</code> point at the external CDP address instead</span></div></li>
               <li class="end"><div class="flow-node"><strong>This bot's built-in browser</strong><p>Registers <code>browser_*</code>.</p></div></li>
             </ol></div>
             <div class="flow-branch"><p class="flow-branch-label">Extension: enabled, connected, not taken over</p><ol class="flow">
-              <li class="q"><div class="flow-node"><strong>Extension control on for this bot?</strong><p><code>agent_browser_control_enabled</code>, off by default.</p></div><div class="flow-exits"><span class="flow-exit"><b>No</b>same as "none usable" — no fallback to built-in</span></div></li>
               <li class="end"><div class="flow-node"><strong>Your own Chrome</strong><p>Registers <code>browser_ext_*</code>.</p></div></li>
             </ol></div>
             <div class="flow-branch"><p class="flow-branch-label">None usable</p><ol class="flow">

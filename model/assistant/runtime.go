@@ -896,8 +896,8 @@ const defaultAgentBrowserCDPURL = "http://127.0.0.1:9222"
 // 浏览器，所以跟着「Diana 内置」走；例外是机器人自己改过外部 CDP 地址——那是
 // 显式指定的浏览器，不该被全局选择悄悄收走。
 func (r *Runtime) browserToolsDisabledFor(cfg BotConfig) bool {
-	// 安全模式下整组交互式浏览器工具都不登记，见 AgentSafeModeRules。
-	if cfg.agentSafeMode() {
+	// 安全模式或档位选了「关闭」时整组交互式浏览器工具都不登记，见 AgentSafeModeRules。
+	if cfg.browserAccess() == BoxAccessOff {
 		return true
 	}
 	if cdpURL := strings.TrimSpace(cfg.AgentBrowserCDPURL); cdpURL != "" && cdpURL != defaultAgentBrowserCDPURL {
@@ -914,10 +914,18 @@ func (r *Runtime) SetUserBrowsers(pool *browserbox.UserSessionPool) {
 	r.mu.Unlock()
 }
 
-// sandboxBrowserEnabled：沙箱默认关，主人打开这台机器人的开关才给群友；打开了也在
-// 安全模式，或浏览器操作权限整个停用（「包括主人」都不让操作网页）时不开。
+// browserAccess 是这台机器人实际生效的「浏览器和沙箱」档位：安全模式一律按 off。
+func (cfg BotConfig) browserAccess() string {
+	if cfg.agentSafeMode() {
+		return BoxAccessOff
+	}
+	return NormalizeBoxAccess(cfg.AgentBrowserAccess)
+}
+
+// sandboxBrowserEnabled：档位选了「所有人」才给群友沙箱；浏览器操作权限整个停用
+// （「包括主人」都不让操作网页）时也不开。
 func (cfg BotConfig) sandboxBrowserEnabled() bool {
-	return cfg.AgentSandboxBrowserEnabled && !cfg.agentSafeMode() && cfg.AgentBrowserOperationAccess.WithDefaults().Mode != BrowserAccessDisabled
+	return cfg.browserAccess() == BoxAccessAll && cfg.AgentBrowserOperationAccess.WithDefaults().Mode != BrowserAccessDisabled
 }
 
 // browserPoolExecutable 是群友沙箱和个人浏览器池在 Runtime 自己建池子时用的浏览器
@@ -952,11 +960,11 @@ func (r *Runtime) personalBrowserFor(cfg BotConfig, event MessageEvent, hosts []
 // browserBoxFor 交出这台机器人自己的内置浏览器。用户在「浏览器」页把它打开就算数，不再要求
 // 每台机器人另点一次开关——那一步挡的是「登录态被借走」，而这件事由身份挡得更准：
 // browser_* 不在非主人的工具白名单里，只有主人能驱动它。想让某台机器人彻底碰不到，
-// 把这一档显式关掉。
+// 把「浏览器和沙箱」选成关闭。
 func (r *Runtime) browserBoxFor(cfg BotConfig) agent.BuiltinBrowserBridge {
-	// 安全模式连这台机器人的内置浏览器都不去取：BrowserFor 可能当场拉起一个带主人
+	// 安全模式或「关闭」档连这台机器人的内置浏览器都不去取：BrowserFor 可能当场拉起一个带主人
 	// 登录态的浏览器，工具摘不摘都不该让它存在。
-	if cfg.agentSafeMode() || cfg.AgentBrowserBoxDisabled || !r.browserSourceAllows(browsersource.Box) {
+	if cfg.browserAccess() == BoxAccessOff || !r.browserSourceAllows(browsersource.Box) {
 		return nil
 	}
 	r.mu.RLock()
@@ -971,7 +979,7 @@ func (r *Runtime) browserBoxFor(cfg BotConfig) agent.BuiltinBrowserBridge {
 // browserControlFor 只在都点头时才把控制面交出去：全局注入了控制面、浏览器来源
 // 选的是扩展，并且这台机器人自己那档开关也开着。
 func (r *Runtime) browserControlFor(cfg BotConfig) agent.BrowserControlBridge {
-	if cfg.agentSafeMode() || !cfg.AgentBrowserControlEnabled || !r.browserSourceAllows(browsersource.Extension) {
+	if cfg.browserAccess() == BoxAccessOff || !r.browserSourceAllows(browsersource.Extension) {
 		return nil
 	}
 	r.mu.RLock()
@@ -981,7 +989,7 @@ func (r *Runtime) browserControlFor(cfg BotConfig) agent.BrowserControlBridge {
 }
 
 func (r *Runtime) desktopControlFor(cfg BotConfig) agent.DesktopControlBridge {
-	if cfg.agentSafeMode() || !cfg.AgentDesktopControlEnabled {
+	if cfg.agentSafeMode() {
 		return nil
 	}
 	r.mu.RLock()
@@ -5255,9 +5263,8 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		WorkDir:                    AgentWorkspaceDir(),
 		SkillRoots:                 cfg.AgentSkillRoots,
 		MCPConfigPath:              cfg.AgentMCPConfigPath,
-		CommandSandbox:             cfg.AgentCommandSandbox,
 		CommandSandboxAllowNetwork: cfg.AgentCommandSandboxAllowNetwork,
-		FileWriteEnabled:           cfg.AgentFileWriteEnabled,
+		FileWriteEnabled:           cfg.agentFileWriteAllowed(),
 		CommandTimeoutMS:           cfg.AgentCommandTimeoutMS,
 		BrowserCDPURL:              cfg.AgentBrowserCDPURL,
 		BrowserTimeoutMS:           cfg.AgentBrowserTimeoutMS,

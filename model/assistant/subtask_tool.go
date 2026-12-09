@@ -20,8 +20,7 @@ import (
 
 const (
 	dianaSubtaskToolName         = "subtask"
-	defaultSubtaskMaxTasks       = 8
-	maximumSubtaskMaxTasks       = 16
+	subtaskMaxTasks              = 8
 	maximumSubtaskMaterialRunes  = 6000
 	maximumSubtaskObjectiveRunes = 1200
 	maximumExpertObjectiveRunes  = 1500
@@ -29,8 +28,7 @@ const (
 	maximumExpertCallsPerTurn    = 2
 	maximumSubtaskQueries        = 4
 	maximumSubtaskQueryRunes     = 512
-	defaultSubtaskMaxConcurrency = 3
-	maximumSubtaskMaxConcurrency = 4
+	subtaskMaxConcurrency        = 3
 	// searchSubtaskMaxSteps 给单个 search Worker 设工具调用硬上限（并行调用各算 1 次）。
 	// 1 次 web_search 可并行搜最多 10 条查询，1 次 browser_render 可用 url+urls 并行读
 	// 最多 3 页；6 次调用足够 2 批检索加 4 批一手正文核对，预算耗尽后 Runner 自动进入禁止
@@ -143,7 +141,6 @@ func (t *dianaSubtaskTool) Description() string {
 }
 
 func (t *dianaSubtaskTool) InputSchema() map[string]any {
-	maxTasks, maxConcurrency := t.limits()
 	modes := []string{subtaskModeAnalyze, subtaskModeSearch, subtaskModeAgent}
 	modeDesc := "analyze 只分析 material；search 可联网调查；agent 派一个带全套工具的后台子 agent。"
 	if t.expertAvailable() {
@@ -159,9 +156,9 @@ func (t *dianaSubtaskTool) InputSchema() map[string]any {
 		"source_policy": toolEnumParam("搜索来源偏好。", "primary", "balanced", "community"),
 	})
 	return toolObjectSchema(nil, map[string]any{
-		"tasks":           map[string]any{"type": "array", "description": fmt.Sprintf("一次提交 1–%d 个任务。", maxTasks), "minItems": 1, "maxItems": maxTasks, "items": task},
+		"tasks":           map[string]any{"type": "array", "description": fmt.Sprintf("一次提交 1–%d 个任务。", subtaskMaxTasks), "minItems": 1, "maxItems": subtaskMaxTasks, "items": task},
 		"then":            toolStringParam("agent 任务全部结束后的收尾要做什么，例如按顺序合并成一个文件发出、汇总成一条结论；不填就把各部分结果按顺序交付给对方。"),
-		"max_concurrency": toolIntParam(fmt.Sprintf("本批最大并发数，不填时使用机器人配置（当前 %d）。", maxConcurrency), 1, maxConcurrency),
+		"max_concurrency": toolIntParam(fmt.Sprintf("本批最大并发数，不填时为 %d。", subtaskMaxConcurrency), 1, subtaskMaxConcurrency),
 		"read_id":         toolStringParam("续读本轮某个子任务的完整结果：传结果里的 id，配合 start_line；不会重新执行。"),
 		"start_line":      toolIntParam("配合 read_id：从第几行开始读，从 1 起，传上次返回的 next_line。", 1, 100000000),
 	})
@@ -174,8 +171,7 @@ func (t *dianaSubtaskTool) Run(ctx context.Context, input map[string]any) (strin
 	if id := strings.TrimSpace(configToolString(input, "read_id")); id != "" {
 		return t.readOutput(ctx, id, intFromAny(input["start_line"]))
 	}
-	maxTasks, maxConcurrency := t.limits()
-	tasks, err := parseSubtaskRequests(input, maxTasks)
+	tasks, err := parseSubtaskRequests(input, subtaskMaxTasks)
 	if err != nil {
 		return "", err
 	}
@@ -183,11 +179,8 @@ func (t *dianaSubtaskTool) Run(ctx context.Context, input map[string]any) (strin
 		return "", err
 	}
 	concurrency := intFromAny(input["max_concurrency"])
-	if concurrency <= 0 {
-		concurrency = maxConcurrency
-	}
-	if concurrency > maxConcurrency {
-		concurrency = maxConcurrency
+	if concurrency <= 0 || concurrency > subtaskMaxConcurrency {
+		concurrency = subtaskMaxConcurrency
 	}
 	// agent 任务登记成后台批次马上返回，其余的照旧在这一轮里跑完。
 	var agents, inline []subtaskRequest
@@ -701,9 +694,8 @@ func subtaskStatus(err error) string {
 func (t *dianaSubtaskTool) reserve(count int) error {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	maxTasks, _ := t.limits()
-	if count <= 0 || t.calls+count > maxTasks {
-		return fmt.Errorf("diana subtask: 单轮最多 %d 个子任务，请把剩下的判断合并处理", maxTasks)
+	if count <= 0 || t.calls+count > subtaskMaxTasks {
+		return fmt.Errorf("diana subtask: 单轮最多 %d 个子任务，请把剩下的判断合并处理", subtaskMaxTasks)
 	}
 	t.calls += count
 	return nil
@@ -717,14 +709,6 @@ func (t *dianaSubtaskTool) reserveExpert() error {
 	}
 	t.expertCalls++
 	return nil
-}
-
-func (t *dianaSubtaskTool) limits() (int, int) {
-	if t == nil || t.runtime == nil {
-		return defaultSubtaskMaxTasks, defaultSubtaskMaxConcurrency
-	}
-	cfg := t.runtime.effectiveConfigForEvent(t.event).WithDefaults()
-	return cfg.SubtaskMaxTasks, cfg.SubtaskMaxConcurrency
 }
 
 var promptSubtaskSpec = registerPrompt(PromptSpec{

@@ -463,30 +463,18 @@ export interface BotProfileConfig extends SendRetrySettings {
   agent_enabled?: boolean;
   /** standard 标准模式（全部能力）/ safe 安全模式（关掉高风险能力，主人也一样）。新建默认 standard，safe 只在主人选择时开启。 */
   agent_mode?: string;
-  /** 单轮最多创建的搜索/分析子任务数。 */
-  subtask_max_tasks?: number;
-  /** 同一批子任务的最大并发数；仍受服务端全局并发限制。 */
-  subtask_max_concurrency?: number;
   agent_command_timeout_ms?: number;
-  /** auto / require / off；留空即 auto。 */
-  agent_command_sandbox?: string;
   agent_command_sandbox_allow_network?: boolean;
   /** 工作区容器里的 bash / sh_reset：off / owner（仅主人，默认）/ all。 */
   agent_box_access?: string;
   /** 每个会话工作区容器 /work 的大小上限（MB），默认 5120。 */
   agent_box_disk_limit_mb?: number;
-  /** 打开 write / edit / files 的写操作。新建配置默认打开。 */
-  agent_file_write_enabled?: boolean;
   agent_browser_cdp_url?: string;
   agent_browser_timeout_ms?: number;
   agent_browser_screenshot_access?: BrowserScreenshotAccess;
   agent_browser_operation_access?: BrowserOperationAccess;
-  /** 允许这台机器人使用浏览器控制扩展（browser_ext_*）。默认关闭。 */
-  agent_browser_control_enabled?: boolean;
-  /** 允许这台机器人使用桌面控制（desktop_*）。默认关闭，还要打开「设置 → 桌面控制」的总开关。 */
-  agent_desktop_control_enabled?: boolean;
-  agent_browser_box_disabled?: boolean;
-  agent_sandbox_browser_enabled?: boolean;
+  /** 浏览器和沙箱：off / owner（仅主人，默认）/ all（群友也用沙箱浏览器）。 */
+  agent_browser_access?: string;
 }
 
 export interface PluginSettingOption {
@@ -5104,15 +5092,8 @@ export interface GroupWordCloudResponse {
   cloud: GroupWordCloud;
 }
 
-/** 新建机器人时用的 Agent 推荐默认值。只读，不改任何东西。 */
+/** 设置页说明 Agent 能力用的事实。只读。 */
 export interface AgentRecommendedDefaults {
-  agent_file_write_enabled: boolean;
-  agent_command_sandbox: string;
-  subtask_max_tasks: number;
-  subtask_max_concurrency: number;
-  agent_command_timeout_ms: number;
-  agent_box_access?: string;
-  agent_box_disk_limit_mb?: number;
   /** 这台机器能不能起工作区容器；不能时 reason 写明原因。 */
   agent_box_status?: { available: boolean; reason?: string };
   /** 安全模式关掉的能力，按类别排好；界面的说明和确认框照它生成。 */

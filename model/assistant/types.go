@@ -1044,14 +1044,9 @@ type BotConfig struct {
 	// AgentMode 是 standard（标准，全部能力）或 safe（安全，关掉 AgentSafeModeRules
 	// 里的高风险能力，主人也一样）。新建机器人默认 standard，safe 只在主人选择时开启。
 	AgentMode             string   `json:"agent_mode,omitempty"`
-	SubtaskMaxTasks       int      `json:"subtask_max_tasks,omitempty"`
-	SubtaskMaxConcurrency int      `json:"subtask_max_concurrency,omitempty"`
 	AgentSkillRoots       []string `json:"agent_skill_roots,omitempty"`
 	AgentMCPConfigPath    string   `json:"agent_mcp_config_path,omitempty"`
 	AgentCommandTimeoutMS int      `json:"agent_command_timeout_ms,omitempty"`
-	// AgentCommandSandbox 见 agent.CommandSandbox* 常量：auto 有沙盒就用、
-	// require 没有就拒绝执行、off 完全不套。留空按 auto。
-	AgentCommandSandbox string `json:"agent_command_sandbox,omitempty"`
 	// AgentCommandSandboxAllowNetwork 放开沙盒内的网络。默认切断——命令能联网
 	// 就意味着读到的东西能被发出去，白名单挡不住这一层。
 	AgentCommandSandboxAllowNetwork bool `json:"agent_command_sandbox_allow_network,omitempty"`
@@ -1065,39 +1060,21 @@ type BotConfig struct {
 	// LegacyAgentMemberCommandEnabled 是旧的「群成员可运行命令」，只在加载时读：打开过的
 	// 换算成 AgentBoxAccess=all，随后清空，保存时不再输出。一次性迁移，2026-11-15 加入，
 	// 按迁移保留规则留到 2027-05-15 再删。
-	LegacyAgentMemberCommandEnabled bool `json:"agent_member_command_enabled,omitempty"`
-	// AgentFileWriteEnabled 打开 write_file / edit_file / save_to_workspace 和
-	// manage_files 的写操作，默认关闭。
-	// 读和写是两档权限：读错文件浪费一次调用，写错文件改的是磁盘。
-	AgentFileWriteEnabled        bool                    `json:"agent_file_write_enabled,omitempty"`
-	AgentBrowserCDPURL           string                  `json:"agent_browser_cdp_url,omitempty"`
-	AgentBrowserTimeoutMS        int                     `json:"agent_browser_timeout_ms,omitempty"`
-	AgentBrowserScreenshotAccess BrowserScreenshotAccess `json:"agent_browser_screenshot_access,omitempty"`
-	AgentBrowserOperationAccess  BrowserOperationAccess  `json:"agent_browser_operation_access,omitempty"`
-	// AgentBrowserControlEnabled 允许这台机器人使用浏览器控制扩展（browser_ext_*）。
-	// 默认关闭：那组工具操作的是用户日常浏览器里的登录态，多一台机器人能用
-	// 就多一处能借到这份登录态的地方，所以逐台显式打开。全局的总开关、站点
-	// 白名单和读写档位另由 WebUI 的浏览器控制页决定，两边都开才真的能用。
-	AgentBrowserControlEnabled bool `json:"agent_browser_control_enabled,omitempty"`
-	// AgentDesktopControlEnabled 允许这台机器人使用桌面控制（desktop_* 与 desktop_job_*）。
-	// 默认关闭：操作的是主人本机窗口画面，只对主人开放，且须另开桌面控制总开关并连接执行器。
-	AgentDesktopControlEnabled bool `json:"agent_desktop_control_enabled,omitempty"`
-	// AgentBrowserBoxDisabled 关掉这台机器人对 Diana 内置常驻浏览器
-	// （model/browserbox）的使用：browser_* 那组 CDP 工具本来会接到它上面，带着
-	// 用户在里面登录过的站点。
-	//
-	// 默认是开的，写成「关闭」而不是「启用」：内置浏览器本身就要用户先去那一页
-	// 打开、还要有浏览器可用，都做到了却还要逐台机器人再点一次，等于装好了默认
-	// 不能用。登录态的那层担心由身份挡着——browser_* 不在非主人的工具白名单里
-	// （见 RelationshipPolicy.allowedAgentToolNames），群成员拿不到这组工具，只有
-	// 主人能驱动它；用户按下接管时连主人也当场失效。
-	AgentBrowserBoxDisabled bool `json:"agent_browser_box_disabled,omitempty"`
-	// AgentSandboxBrowserEnabled 让群友也能用沙箱浏览器。沙箱是按人起的一次性
-	// Chrome，不带任何登录态、只能连公网，群成员（以及没开个人浏览器的私聊）让机器人
-	// 在网页上点、填、翻页时用它。默认关：交互浏览器默认只给主人，群友要主人逐台打开。
-	// 系统沙箱只在部分平台有（见 browserbox.OuterSandboxSupported），Windows 上只靠
-	// Chrome 自带的沙箱和公网代理。
-	AgentSandboxBrowserEnabled bool `json:"agent_sandbox_browser_enabled,omitempty"`
+	LegacyAgentMemberCommandEnabled bool                    `json:"agent_member_command_enabled,omitempty"`
+	AgentBrowserCDPURL              string                  `json:"agent_browser_cdp_url,omitempty"`
+	AgentBrowserTimeoutMS           int                     `json:"agent_browser_timeout_ms,omitempty"`
+	AgentBrowserScreenshotAccess    BrowserScreenshotAccess `json:"agent_browser_screenshot_access,omitempty"`
+	AgentBrowserOperationAccess     BrowserOperationAccess  `json:"agent_browser_operation_access,omitempty"`
+	// AgentBrowserAccess 是「浏览器和沙箱」三档，取值同 BoxAccess*：off 这台机器人不用
+	// 交互式浏览器（主人也不用，只剩一次性的 browser_render）；owner（默认）主人用内置
+	// 浏览器或自己的 Chrome；all 再让群友用沙箱浏览器——按人起的一次性 Chrome，不带任何
+	// 登录态、只能连公网。系统沙箱只在部分平台有（见 browserbox.OuterSandboxSupported），
+	// Windows 上只靠 Chrome 自带的沙箱和公网代理。安全模式一律按 off。
+	AgentBrowserAccess string `json:"agent_browser_access,omitempty"`
+	// LegacyAgentSandboxBrowserEnabled 是旧的「允许群友使用沙箱浏览器」，只在加载时读：
+	// 打开过的换算成 AgentBrowserAccess=all，随后清空，保存时不再输出。一次性迁移，
+	// 2026-12-10 加入，按迁移保留规则留到 2027-06-10 再删。
+	LegacyAgentSandboxBrowserEnabled bool `json:"agent_sandbox_browser_enabled,omitempty"`
 
 	// Weixin* 全部由扫码登录写入，界面不能手填：token 只有腾讯服务端发得出来。
 	WeixinBotToken string `json:"weixin_bot_token,omitempty"`
@@ -1747,24 +1724,17 @@ type ConfigPayload struct {
 	ModelRequestTimeoutMS           int64                     `json:"model_request_timeout_ms,omitempty"`
 	AgentEnabled                    bool                      `json:"agent_enabled,omitempty"`
 	AgentMode                       string                    `json:"agent_mode,omitempty"`
-	SubtaskMaxTasks                 int                       `json:"subtask_max_tasks,omitempty"`
-	SubtaskMaxConcurrency           int                       `json:"subtask_max_concurrency,omitempty"`
 	AgentSkillRoots                 []string                  `json:"agent_skill_roots,omitempty"`
 	AgentMCPConfigPath              string                    `json:"agent_mcp_config_path,omitempty"`
 	AgentCommandTimeoutMS           int                       `json:"agent_command_timeout_ms,omitempty"`
-	AgentCommandSandbox             string                    `json:"agent_command_sandbox,omitempty"`
 	AgentCommandSandboxAllowNetwork bool                      `json:"agent_command_sandbox_allow_network,omitempty"`
 	AgentBoxAccess                  string                    `json:"agent_box_access,omitempty"`
 	AgentBoxDiskLimitMB             int                       `json:"agent_box_disk_limit_mb,omitempty"`
-	AgentFileWriteEnabled           bool                      `json:"agent_file_write_enabled,omitempty"`
 	AgentBrowserCDPURL              string                    `json:"agent_browser_cdp_url,omitempty"`
 	AgentBrowserTimeoutMS           int                       `json:"agent_browser_timeout_ms,omitempty"`
 	AgentBrowserScreenshotAccess    *BrowserScreenshotAccess  `json:"agent_browser_screenshot_access,omitempty"`
 	AgentBrowserOperationAccess     *BrowserOperationAccess   `json:"agent_browser_operation_access,omitempty"`
-	AgentBrowserControlEnabled      bool                      `json:"agent_browser_control_enabled,omitempty"`
-	AgentDesktopControlEnabled      bool                      `json:"agent_desktop_control_enabled,omitempty"`
-	AgentBrowserBoxDisabled         bool                      `json:"agent_browser_box_disabled,omitempty"`
-	AgentSandboxBrowserEnabled      bool                      `json:"agent_sandbox_browser_enabled,omitempty"`
+	AgentBrowserAccess              string                    `json:"agent_browser_access,omitempty"`
 
 	// 微信只回显绑定的是哪个号；token 只在显式索取时回传，保存时永远不从 payload 读。
 	WeixinBotID              string `json:"weixin_bot_id,omitempty"`
@@ -2419,13 +2389,8 @@ func DefaultBotConfig() BotConfig {
 		// 新建的机器人默认标准模式，安全模式由主人在设置里明确选择。
 		// 存量机器人不受影响，它们的模式由 migrateAgentMode 按旧开关换算。
 		AgentMode:             AgentModeStandard,
-		SubtaskMaxTasks:       defaultSubtaskMaxTasks,
-		SubtaskMaxConcurrency: defaultSubtaskMaxConcurrency,
 		AgentSkillRoots:       []string{},
 		AgentCommandTimeoutMS: agent.DefaultCommandTimeoutMS,
-		AgentCommandSandbox:   agent.CommandSandboxAuto,
-		// 写入锁在数据目录下的 workspace 里，碰不到配置和数据库，所以默认打开。
-		AgentFileWriteEnabled: true,
 		AgentBrowserCDPURL:    defaultAgentBrowserCDPURL,
 		AgentBrowserTimeoutMS: agent.DefaultBrowserTimeoutMS,
 	}
@@ -2733,22 +2698,15 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	// 空值留空：那表示还没迁移过，由加载路径按旧开关换算，这里不替它做决定。
 	cfg.AgentMode = NormalizeAgentMode(cfg.AgentMode)
 	cfg.AgentEnabled = true
-	if cfg.SubtaskMaxTasks <= 0 {
-		cfg.SubtaskMaxTasks = defaults.SubtaskMaxTasks
-	}
-	if cfg.SubtaskMaxTasks > maximumSubtaskMaxTasks {
-		cfg.SubtaskMaxTasks = maximumSubtaskMaxTasks
-	}
-	if cfg.SubtaskMaxConcurrency <= 0 {
-		cfg.SubtaskMaxConcurrency = defaults.SubtaskMaxConcurrency
-	}
-	if cfg.SubtaskMaxConcurrency > maximumSubtaskMaxConcurrency {
-		cfg.SubtaskMaxConcurrency = maximumSubtaskMaxConcurrency
-	}
 	if cfg.LegacyAgentMemberCommandEnabled && strings.TrimSpace(cfg.AgentBoxAccess) == "" {
 		cfg.AgentBoxAccess = BoxAccessAll
 	}
 	cfg.LegacyAgentMemberCommandEnabled = false
+	if cfg.LegacyAgentSandboxBrowserEnabled && strings.TrimSpace(cfg.AgentBrowserAccess) == "" {
+		cfg.AgentBrowserAccess = BoxAccessAll
+	}
+	cfg.LegacyAgentSandboxBrowserEnabled = false
+	cfg.AgentBrowserAccess = NormalizeBoxAccess(cfg.AgentBrowserAccess)
 	cfg.AgentBoxAccess = NormalizeBoxAccess(cfg.AgentBoxAccess)
 	if cfg.AgentBoxDiskLimitMB <= 0 {
 		cfg.AgentBoxDiskLimitMB = DefaultBoxDiskLimitMB
@@ -2760,8 +2718,6 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	if cfg.AgentCommandTimeoutMS > agent.MaxAllowedCommandTimeoutMS {
 		cfg.AgentCommandTimeoutMS = agent.MaxAllowedCommandTimeoutMS
 	}
-	// 未知值按 auto 处理而不是静默关掉：配置写错不该变成「沙盒没了」。
-	cfg.AgentCommandSandbox = agent.NormalizeCommandSandboxMode(cfg.AgentCommandSandbox)
 	cfg.AgentBrowserScreenshotAccess = cfg.AgentBrowserScreenshotAccess.WithDefaults()
 	cfg.AgentBrowserOperationAccess = cfg.AgentBrowserOperationAccess.WithDefaults()
 	if cfg.AgentBrowserTimeoutMS <= 0 {
@@ -3147,24 +3103,17 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		ModelRequestTimeoutMS:           cfg.ModelRequestTimeout.Milliseconds(),
 		AgentEnabled:                    cfg.AgentEnabled,
 		AgentMode:                       cfg.AgentMode,
-		SubtaskMaxTasks:                 cfg.SubtaskMaxTasks,
-		SubtaskMaxConcurrency:           cfg.SubtaskMaxConcurrency,
 		AgentSkillRoots:                 append([]string(nil), cfg.AgentSkillRoots...),
 		AgentMCPConfigPath:              cfg.AgentMCPConfigPath,
 		AgentCommandTimeoutMS:           cfg.AgentCommandTimeoutMS,
-		AgentCommandSandbox:             cfg.AgentCommandSandbox,
 		AgentCommandSandboxAllowNetwork: cfg.AgentCommandSandboxAllowNetwork,
 		AgentBoxAccess:                  cfg.AgentBoxAccess,
 		AgentBoxDiskLimitMB:             cfg.AgentBoxDiskLimitMB,
-		AgentFileWriteEnabled:           cfg.AgentFileWriteEnabled,
 		AgentBrowserCDPURL:              cfg.AgentBrowserCDPURL,
 		AgentBrowserTimeoutMS:           cfg.AgentBrowserTimeoutMS,
 		AgentBrowserScreenshotAccess:    &cfg.AgentBrowserScreenshotAccess,
 		AgentBrowserOperationAccess:     &cfg.AgentBrowserOperationAccess,
-		AgentBrowserControlEnabled:      cfg.AgentBrowserControlEnabled,
-		AgentDesktopControlEnabled:      cfg.AgentDesktopControlEnabled,
-		AgentBrowserBoxDisabled:         cfg.AgentBrowserBoxDisabled,
-		AgentSandboxBrowserEnabled:      cfg.AgentSandboxBrowserEnabled,
+		AgentBrowserAccess:              cfg.AgentBrowserAccess,
 
 		// 微信只回显绑定的是哪个号，token 只在显式索取时回传。
 		WeixinBotID:              cfg.WeixinBotID,
@@ -3403,24 +3352,17 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		ModelRequestTimeout:             modelRequestTimeoutFromMilliseconds(payload.ModelRequestTimeoutMS),
 		AgentEnabled:                    payload.AgentEnabled,
 		AgentMode:                       agentModeFromPayload(payload, existing),
-		SubtaskMaxTasks:                 payload.SubtaskMaxTasks,
-		SubtaskMaxConcurrency:           payload.SubtaskMaxConcurrency,
 		AgentSkillRoots:                 append([]string(nil), payload.AgentSkillRoots...),
 		AgentMCPConfigPath:              payload.AgentMCPConfigPath,
 		AgentCommandTimeoutMS:           payload.AgentCommandTimeoutMS,
-		AgentCommandSandbox:             payload.AgentCommandSandbox,
 		AgentCommandSandboxAllowNetwork: payload.AgentCommandSandboxAllowNetwork,
 		AgentBoxAccess:                  payload.AgentBoxAccess,
 		AgentBoxDiskLimitMB:             payload.AgentBoxDiskLimitMB,
-		AgentFileWriteEnabled:           payload.AgentFileWriteEnabled,
 		AgentBrowserCDPURL:              payload.AgentBrowserCDPURL,
 		AgentBrowserTimeoutMS:           payload.AgentBrowserTimeoutMS,
 		AgentBrowserScreenshotAccess:    screenshotAccess,
 		AgentBrowserOperationAccess:     operationAccess,
-		AgentBrowserControlEnabled:      payload.AgentBrowserControlEnabled,
-		AgentDesktopControlEnabled:      payload.AgentDesktopControlEnabled,
-		AgentBrowserBoxDisabled:         payload.AgentBrowserBoxDisabled,
-		AgentSandboxBrowserEnabled:      payload.AgentSandboxBrowserEnabled,
+		AgentBrowserAccess:              payload.AgentBrowserAccess,
 	}.WithDefaults()
 	if cfg.OneBotHTTPSecret == "" {
 		cfg.OneBotHTTPSecret = existing.OneBotHTTPSecret

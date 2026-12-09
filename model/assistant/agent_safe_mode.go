@@ -305,11 +305,10 @@ func restrictAgentConfigForMode(cfg BotConfig, agentCfg agent.Config) agent.Conf
 	return agentCfg
 }
 
-// agentFileWriteAllowed 是「这台机器人能不能往工作目录写」的唯一判断：写入开关打开、
-// 且不在安全模式。不经过工具的写入（比如画图成品自动落进 outputs/）也要问它，
-// 只看 AgentFileWriteEnabled 会让安全模式下照样往磁盘写。
+// agentFileWriteAllowed 是「这台机器人能不能往工作目录写」的唯一判断：标准模式能写，
+// 安全模式不能。不经过工具的写入（比如画图成品自动落进 outputs/）也要问它。
 func (cfg BotConfig) agentFileWriteAllowed() bool {
-	return cfg.AgentFileWriteEnabled && !cfg.agentSafeMode()
+	return !cfg.agentSafeMode()
 }
 
 // applyAgentSafeMode 按 AgentSafeModeRules 把注册表收窄到安全模式。标准模式原样返回。

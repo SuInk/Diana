@@ -17,7 +17,6 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 	forceBox(t, true)
 	cfg := standardModeBotConfig()
 	cfg.BotAccount, cfg.OwnerID = "10000", "10001"
-	cfg.AgentFileWriteEnabled = true
 	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	defer rt.closeAgentRegistryCache()
 

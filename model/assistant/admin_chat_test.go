@@ -120,7 +120,7 @@ func TestAdminChatSafeModeKeepsSharedProcessesStopped(t *testing.T) {
 		`{"action":"tool","tool":"install_skill","input":{"name":"safe-fixture","content":"---\nname: safe-fixture\ndescription: Fixture\n---\nRead only."}}`,
 		`{"action":"final","content":"安全模式下不能安装"}`,
 	}}
-	r := NewRuntime(BotConfig{ID: "bot", AgentMode: AgentModeSafe, AgentFileWriteEnabled: true}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	r := NewRuntime(BotConfig{ID: "bot", AgentMode: AgentModeSafe}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	defer r.closeAgentRegistryCache()
 	response, err := r.RunAdminChat(context.Background(), "bot", agent.Request{Messages: AdminChatMessages([]llm.Message{{Role: llm.RoleUser, Content: "安装测试 Skill"}})})
 	if err != nil {

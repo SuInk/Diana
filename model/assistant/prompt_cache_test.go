@@ -310,7 +310,6 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 	cfg.GroupTriggers = []string{"Diana"}
 	cfg.AgentSkillRoots = []string{filepath.Join(workDir, "skills")}
 	cfg.AgentMCPConfigPath = filepath.Join(workDir, "missing-mcp.json")
-	cfg.AgentFileWriteEnabled = true
 	cfg.ReplySafetyMasterEnabled = boolPointer(false)
 	provider := &agentRequestRecorder{}
 	runtime := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) {

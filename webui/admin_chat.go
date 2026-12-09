@@ -140,14 +140,13 @@ func (h *BotHandler) getAdminChat(c *gin.Context) {
 		mode = assistant.AgentModeStandard
 	}
 	if mode == assistant.AgentModeSafe {
-		cfg.AgentFileWriteEnabled = false
 		cfg.AgentCommandSandboxAllowNetwork = false
 	}
 	c.JSON(http.StatusOK, gin.H{"session_id": session.ID, "profile_id": profile, "messages": decodeAdminChatMessages(stored, redact), "running": h.adminChatRunning(session.ID),
 		"agent_mode": mode,
 		"title":      adminChatPreview(redact(session.Title), 36, "新的管理会话"), "updated_at": session.UpdatedAt, "created_at": session.CreatedAt,
-		"command_enabled": mode != assistant.AgentModeSafe && assistant.NormalizeBoxAccess(cfg.AgentBoxAccess) != assistant.BoxAccessOff && boxStatusOK(), "file_write_enabled": cfg.AgentFileWriteEnabled,
-		"sandbox": cfg.AgentCommandSandbox, "network_enabled": cfg.AgentCommandSandboxAllowNetwork})
+		"command_enabled": mode != assistant.AgentModeSafe && assistant.NormalizeBoxAccess(cfg.AgentBoxAccess) != assistant.BoxAccessOff && boxStatusOK(), "file_write_enabled": mode != assistant.AgentModeSafe,
+		"sandbox": agent.CommandSandboxAuto, "network_enabled": cfg.AgentCommandSandboxAllowNetwork})
 }
 
 func (h *BotHandler) runAdminChat(c *gin.Context) {

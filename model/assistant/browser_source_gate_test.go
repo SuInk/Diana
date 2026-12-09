@@ -17,7 +17,6 @@ func TestBrowserSourceKeepsOnlyOneBrowser(t *testing.T) {
 	source := browsersource.Box
 	runtime.SetBrowserSource(func() string { return source })
 	cfg := standardModeBotConfig()
-	cfg.AgentBrowserControlEnabled = true
 
 	if runtime.browserBoxFor(cfg) == nil || runtime.browserToolsDisabledFor(cfg) {
 		t.Fatal("选内置浏览器时应交出内置浏览器并登记 CDP 工具")
@@ -57,7 +56,6 @@ func TestBrowserSourceUnsetKeepsLegacyBehavior(t *testing.T) {
 	runtime.SetBrowserBox(stubBuiltinBrowser{url: "http://127.0.0.1:1234"})
 	runtime.SetBrowserControl(stubBrowserControl{})
 	cfg := standardModeBotConfig()
-	cfg.AgentBrowserControlEnabled = true
 	if runtime.browserBoxFor(cfg) == nil || runtime.browserControlFor(cfg) == nil || runtime.browserToolsDisabledFor(cfg) {
 		t.Fatal("没注入来源时应保持旧行为")
 	}

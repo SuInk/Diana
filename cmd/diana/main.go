@@ -828,7 +828,7 @@ func main() {
 	botRuntime.SetBrowserControl(browserControlHub)
 	defer browserControlHub.CloseAll()
 	// 桌面控制：默认全关。策略与令牌落盘；本阶段无完整 WebUI 管理页。
-	// 打开总开关并连接执行器后，再在机器人配置里打开 agent_desktop_control_enabled。
+	// 打开总开关并连接执行器后，标准模式的机器人对主人就有 desktop_* 工具。
 	desktopControlRegistry := desktopctl.NewRegistry(ctx, sqliteStore)
 	desktopControlHub := desktopctl.NewHub(desktopControlRegistry)
 	desktopControlJobs := desktopctl.NewJobManager(ctx, sqliteStore)
