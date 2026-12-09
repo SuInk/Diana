@@ -165,7 +165,8 @@ func TestChatGatewayTailCarriesStickerCatalog(t *testing.T) {
 	cfg := BotConfig{ID: "bot-1", Platform: PlatformOneBotV11, AgentEnabled: true}.WithDefaults()
 	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	rt.SetMessageHistoryStore(store)
-	head, tail := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+	tail := rt.chatGatewayStableTail(group, cfg, nil)
 	if strings.Contains(head, stickerShortID(hash)) || strings.Contains(head, "<sticker_catalog>\n") {
 		t.Fatalf("贴纸目录不该进 head：%q", head)
 	}

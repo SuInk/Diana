@@ -19,32 +19,82 @@ func transcriptRecentLimit(cfg BotConfig) int {
 	return clampRecentMessageLimit(cfg.RecentMessageLimit) - 1
 }
 
-// transcriptFold 是和上一轮重复的聊天记录折起来后留下的占位，照搬 chatluna-character。
+// transcriptFold 是前面各轮发过的聊天记录省掉后留下的占位，写法照搬 chatluna-character。
 const transcriptFold = "..."
 
 // 主回复（群聊和私聊）的上下文照 chatluna-character（koishi-plugin-chatluna-character
-// src/plugins/chat.ts 的 prepareMessages）组织，每轮请求只有：
+// src/plugins/chat.ts 的 prepareMessages）组织：
 //
-//	system 人设和规则 → 上一轮的 user → 上一轮的回复 → 本轮的 user
+//	system 人设和规则 → 第 1 轮的 user → 第 1 轮的回复 → … → 上一轮的回复 → 本轮的 user
 //
 // 本轮的 user 是一整条：「# 最近消息」放最近的聊天记录，机器人自己说过的话和群友的话
 // 一样写成一行聊天记录、原文不动；「# 最后消息」放触发这一轮的消息；记忆、便签、表情包
-// 目录这些放在后面。上一轮只留它的 user 和最终回复（chatluna 的 modelCompletionCount
-// 默认 1），上一轮查过的工具结果不留；本轮和上一轮重复的聊天记录折成「...」。
+// 目录这些放在后面。以前各轮只留 user 和最终回复，查过的工具结果不留；前面各轮发过的
+// 聊天记录不再重发，开头写「...」。
 //
 // 生产 2026-12-07：以前每条群消息单独一条 user、自己的话是 assistant 消息，一次请求
-// 三百多条消息，模型照着历史里自己写过的长段落越写越长。改成这样以后不再追加续接，
-// 每轮请求约一万多 token，基本不命中前缀缓存，换来的是上下文和 chatluna 一致。
-type transcriptTurn struct {
-	// human 是上一轮完整的 user（聊天记录没折叠），只有文字，不带图。
+// 三百多条消息，模型照着历史里自己写过的长段落越写越长，于是改成这样。起初照 chatluna
+// 只留上一轮（modelCompletionCount 默认 1）：「上一轮」每回一句就换一次，前缀从第一条
+// user 起就和上次不同，12-08 主回复缓存命中从 87% 掉到 58%，每轮首个请求只命中
+// system 那一段。现在各轮按当时实际发出的原文累积、只往后接，前缀逐字不变。
+//
+// 上下文里的聊天记录不超过配置的「最近消息条数」：重新开始时只带最近一半，之后每轮
+// 只追加新的，累积到上限（或估算超过 transcriptRoundsBudget）就丢掉前面各轮、
+// 再从最近一半开始，缓存断这一次。一开始就带满窗口的话，来一条新消息就超，每轮都得
+// 重新开始，前缀永远接不上。
+type transcriptRound struct {
+	// human 是这一轮当时发出的 user 原文（折叠、去重之后的），只有文字，不带图：
+	// 带图的那一轮下一次请求从这里起和上次不同，之后又逐字接上。
 	human llm.Message
-	// reply 是上一轮实际发出去的回复正文。
+	// reply 是这一轮实际发出去的回复正文。
 	reply string
-	// recent 是上一轮「# 最近消息」里的各条，下一轮据此折叠重复部分。
-	recent []string
 }
 
-// transcriptTurnStore 按配置档和会话记上一轮，只在内存里，进程重启后第一轮没有上一轮。
+// transcriptTurn 是一个会话累积到现在的各轮。
+type transcriptTurn struct {
+	rounds []transcriptRound
+	// seen 是累积的各轮里已经发过的聊天记录，下一轮里原样再出现的不再发；它的条数
+	// 就是上下文里现有的聊天记录条数。
+	seen map[string]bool
+	// background 是各轮里已经发过的「# 记忆与背景」「# 提示」里的常驻块，原样再出现就不再发。
+	background map[string]bool
+	// stable 是重新开始那一轮冻结下来的常驻块（见 transcriptStableGroup），放在 system
+	// 后面、各轮前面，累积期间逐字不变。
+	stable []llm.Message
+}
+
+// transcriptStableGroup 是常驻块的 ContextGroup 前缀：实体索引、结论来源、表情包目录、
+// 主人账号这些很少变、也不跟着本轮发言者变的块。它们放在累积的各轮前面，累积到上限
+// 重新开始时，前缀照样从 system 一直接到这些块末尾（12-08 回放：放在每轮末尾时每次
+// 重新开始都只命中 system 那一段）。累积期间新出现或变了的块只在当轮发一次，
+// 冻结的那份等下次重新开始再换。同名提醒、权限、记忆联想这些跟着本轮变的不标。
+const transcriptStableGroup = "transcript_stable:"
+
+func isTranscriptStable(message llm.Message) bool {
+	return strings.HasPrefix(message.ContextGroup, transcriptStableGroup)
+}
+
+// last 是最后一轮；没有时返回零值。
+func (turn transcriptTurn) last() transcriptRound {
+	if len(turn.rounds) == 0 {
+		return transcriptRound{}
+	}
+	return turn.rounds[len(turn.rounds)-1]
+}
+
+// setReply 补上本轮实际发出的回复。
+func (turn *transcriptTurn) setReply(reply string) {
+	if len(turn.rounds) > 0 {
+		turn.rounds[len(turn.rounds)-1].reply = reply
+	}
+}
+
+func (turn transcriptTurn) sameAs(other transcriptTurn) bool {
+	return len(turn.rounds) == len(other.rounds) && turn.last().reply == other.last().reply &&
+		turn.last().human.Content == other.last().human.Content
+}
+
+// transcriptTurnStore 按配置档和会话记累积的各轮，只在内存里，进程重启后从头开始。
 type transcriptTurnStore struct {
 	mu    sync.Mutex
 	turns map[string]transcriptTurn
@@ -80,7 +130,7 @@ func (s *transcriptTurnStore) restore(key string, previous transcriptTurn, had b
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	current, ok := s.turns[key]
-	if !ok || current.reply != written.reply || current.human.Content != written.human.Content {
+	if !ok || !current.sameAs(written) {
 		return
 	}
 	if had {
@@ -124,9 +174,17 @@ func (s *transcriptTurnStore) forget(key string, needles ...string) {
 		return
 	}
 	for _, needle := range needles {
-		if strings.Contains(turn.human.Content, needle) {
-			delete(s.turns, key)
-			return
+		for _, round := range turn.rounds {
+			if strings.Contains(round.human.Content, needle) {
+				delete(s.turns, key)
+				return
+			}
+		}
+		for _, message := range turn.stable {
+			if strings.Contains(message.Content, needle) {
+				delete(s.turns, key)
+				return
+			}
 		}
 	}
 }
@@ -219,14 +277,15 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 	if ok {
 		previous = &turn
 	}
-	build := buildTranscriptContext(messages, ownLine, previous, transcriptRecentLimit(cfg))
+	budget := min(transcriptRoundsBudget, r.promptContextWindowTokens(event, cfg)/4)
+	build := buildTranscriptContext(messages, ownLine, previous, transcriptRecentLimit(cfg), budget)
 	build.generation = generation
 	return build
 }
 
 // buildTranscriptContext 是 transcriptContext 不依赖运行时的部分。messages 的最后一条
 // user 是当前消息，它后面的（工具进度存档这类）原样接在本轮 user 后面。
-func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn, recentLimit int) transcriptBuild {
+func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn, recentLimit int, budget int64) transcriptBuild {
 	head := 0
 	for head < len(messages) && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem {
 		head++
@@ -242,8 +301,25 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		return transcriptBuild{messages: messages}
 	}
 	var recent, background, hints []string
+	var stable []llm.Message
+	// stableHint 记下哪些提示是常驻块：没冻结进前面那份的，和背景一样只发一次。
+	stableHint := map[string]bool{}
 	var images []llm.ContentPart
 	for _, message := range messages[head:current] {
+		if isTranscriptStable(message) {
+			text := strings.TrimSpace(llmMessageText(message))
+			if text == "" {
+				continue
+			}
+			stable = append(stable, llm.Message{Role: message.Role, Content: text, Priority: message.Priority, AtomicText: true})
+			if message.Role == llm.RoleSystem {
+				hints = append(hints, text)
+				stableHint[text] = true
+			} else {
+				background = append(background, text)
+			}
+			continue
+		}
 		switch message.Role {
 		case llm.RoleSystem:
 			if text := strings.TrimSpace(message.Content); text != "" {
@@ -280,7 +356,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	}
 	lastText = historyChatlunaTags(lastText)
 
-	render := func(lines []string) string {
+	render := func(lines, background, hints []string) string {
 		var b strings.Builder
 		b.WriteString("# 最近消息\n")
 		b.WriteString(strings.Join(lines, "\n\n"))
@@ -296,46 +372,119 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		return b.String()
 	}
-	full := llm.Message{Role: llm.RoleUser, Content: render(recent), Priority: llm.MessagePriorityCurrent}
-	shown := recent
-	if previous != nil {
-		shown = foldTranscriptRecent(previous.recent, recent)
+	full := llm.Message{Role: llm.RoleUser, Content: render(recent, background, hints), Priority: llm.MessagePriorityCurrent}
+
+	// 接着上文累积：前面各轮发过的聊天记录不再发，只发新的和变了的（图片描述补上了、
+	// 引用内容变了）。以前照 chatluna 只折「上一轮末尾 = 本轮开头」的连续一段，中间
+	// 一条变了就整段不折：12-08 生产连续 16 轮里只有 2 轮折上，每轮照样重发 3～10k 字。
+	var rounds []transcriptRound
+	sent := map[string]bool{}
+	seen := map[string]bool{}
+	var shown []string
+	var frozen []llm.Message
+	continued := false
+	if previous != nil && len(previous.rounds) > 0 {
+		var fresh []string
+		for _, line := range recent {
+			if !previous.seen[line] {
+				fresh = append(fresh, line)
+			}
+		}
+		if len(previous.seen)+len(fresh) <= recentLimit &&
+			transcriptRoundsTokens(previous.rounds)+llm.EstimateTextTokens(full.Content) <= budget {
+			continued = true
+			rounds = append(rounds, previous.rounds...)
+			for line := range previous.seen {
+				seen[line] = true
+			}
+			for block := range previous.background {
+				sent[block] = true
+			}
+			frozen = previous.stable
+			shown = append([]string{transcriptFold}, fresh...)
+		}
+	}
+	if !continued {
+		// 重新开始：只带最近一半，留出往后追加的余量；常驻块冻结成现在这份。
+		shown = recent[max(0, len(recent)-max(1, recentLimit/2)):]
+		frozen = stable
+	}
+	for _, message := range frozen {
+		sent[message.Content] = true
+	}
+	var shownHints []string
+	for _, hint := range hints {
+		if stableHint[hint] {
+			if sent[hint] {
+				continue
+			}
+			sent[hint] = true
+		}
+		shownHints = append(shownHints, hint)
+	}
+	for _, line := range shown {
+		if line != transcriptFold {
+			seen[line] = true
+		}
+	}
+	var shownBackground []string
+	for _, block := range background {
+		if !sent[block] {
+			shownBackground = append(shownBackground, block)
+		}
+		sent[block] = true
 	}
 	human := full
-	human.Content = render(shown)
+	human.Content = render(shown, shownBackground, shownHints)
+	sentHuman := human
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
 	}
 
 	out := append([]llm.Message(nil), messages[:head]...)
-	if previous != nil && strings.TrimSpace(previous.reply) != "" {
-		out = append(out, previous.human, llm.Message{Role: llm.RoleAssistant, Content: previous.reply, Priority: llm.MessagePriorityHistory})
+	// 常驻块紧跟 system：系统那几段并成一条接在开头的 system 后面，资料那几段并成一条
+	// user（来自群聊记忆，只当资料，不升成 system）。
+	var stableSystem, stableData []string
+	for _, message := range frozen {
+		if message.Role == llm.RoleSystem {
+			stableSystem = append(stableSystem, message.Content)
+		} else {
+			stableData = append(stableData, message.Content)
+		}
+	}
+	if len(stableSystem) > 0 {
+		out = append(out, llm.Message{Role: llm.RoleSystem, Content: strings.Join(stableSystem, "\n\n"), Priority: llm.MessagePrioritySystem})
+	}
+	if len(stableData) > 0 {
+		out = append(out, llm.Message{Role: llm.RoleUser, Content: "# 常驻资料\n" + strings.Join(stableData, "\n\n"), Priority: llm.MessagePriorityMemory, AtomicText: true})
+	}
+	for _, round := range rounds {
+		if strings.TrimSpace(round.reply) == "" {
+			continue
+		}
+		out = append(out, round.human, llm.Message{Role: llm.RoleAssistant, Content: round.reply, Priority: llm.MessagePriorityHistory})
 	}
 	out = append(out, human)
 	out = append(out, messages[current+1:]...)
-	return transcriptBuild{messages: out, turn: transcriptTurn{human: full, recent: recent}}
+	next := transcriptTurn{
+		rounds:     append(rounds, transcriptRound{human: sentHuman}),
+		seen:       seen,
+		background: sent,
+		stable:     frozen,
+	}
+	return transcriptBuild{messages: out, turn: next}
 }
 
-// foldTranscriptRecent 把本轮开头和上一轮末尾重复的聊天记录折成「...」，照搬
-// chatluna-character 的做法：找最长的「上一轮的后 n 条 = 本轮的前 n 条」。
-func foldTranscriptRecent(previous, current []string) []string {
-	overlap := min(len(previous), len(current))
-	for ; overlap > 0; overlap-- {
-		matched := true
-		for index := 0; index < overlap; index++ {
-			if previous[len(previous)-overlap+index] != current[index] {
-				matched = false
-				break
-			}
-		}
-		if matched {
-			break
-		}
+// transcriptRoundsBudget 是累积各轮的估算 token 上限（再不超过上下文窗口的四分之一），
+// 聊天记录很长、还没到条数上限时兜底。超过就重新开始，缓存断一次。
+const transcriptRoundsBudget int64 = 32000
+
+func transcriptRoundsTokens(rounds []transcriptRound) int64 {
+	var total int64
+	for _, round := range rounds {
+		total += llm.EstimateTextTokens(round.human.Content) + llm.EstimateTextTokens(round.reply)
 	}
-	if overlap == 0 {
-		return current
-	}
-	return append([]string{transcriptFold}, current[overlap:]...)
+	return total
 }
 
 // ownReplyText 认出机器人以前发出的一次回复（纯文本，或只含 send 调用的那种），

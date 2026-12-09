@@ -107,9 +107,8 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	appendPromptSection(&head, rules.String())
 	wrapXMLSection(&head, "platform", chatGatewayPlatformPrompt(cfg))
 
+	// 表情包目录不在这里，见 chatGatewayStableTail。
 	var tail strings.Builder
-	// 目录 6 小时刷新一次，放尾部（不进 head）。
-	appendPromptSection(&tail, r.chatGatewayStickerCatalogPrompt(event, cfg))
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
 			continue
@@ -133,6 +132,12 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 		wrapXMLSection(&tail, "voice_mode", voiceText)
 	}
 	return strings.TrimSpace(head.String()), strings.TrimSpace(tail.String())
+}
+
+// chatGatewayStableTail 是尾部里很少变、也不跟着发言者变的那几段：表情包目录（6 小时
+// 刷新一次）和主人账号（只看配置，主人出现过才写）。不进 head：它们一变 head 就变。
+func (r *Runtime) chatGatewayStableTail(event MessageEvent, cfg BotConfig, history []MessageEvent) string {
+	return joinPromptSections(r.chatGatewayStickerCatalogPrompt(event, cfg), chatGatewayOwnerHint(cfg, event, history))
 }
 
 // chatGatewayOwnerHint 在极简聊天模式下仅在主人出场时补极短一行英文账号识别，
