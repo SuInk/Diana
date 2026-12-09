@@ -48,7 +48,7 @@ export const resolverDemoManifest: PluginManifest & { can_ask_agent: boolean } =
     { key: "zhihu_cookie", label: "知乎 Cookie", description: "所有机器人共用的知乎 Cookie，需要包含 z_c0 和 d_c0。已配置时留空沿用，点击清除后保存才删除；知乎不登录读不到正文，不配置时只能按普通网页抓取。", type: "string", default: "", secret: true },
     { key: "ytdlp_cookies_path", label: "yt-dlp Cookie 文件路径", description: "共享的 Netscape 格式 Cookie 文件路径。检测只检查文件可读性与格式，不代表已登录。", type: "string", default: "" },
     { key: "proxy_url", label: "解析代理", description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。", type: "string", default: "" },
-    { key: "proxy_scope", label: "解析代理范围", description: "按链接所属平台决定走不走解析代理，接口、短链、媒体下载和 yt-dlp 一致。「仅国内平台」只让 B 站、抖音、小红书、微博、知乎、小黑盒走代理，YouTube、X、GitHub 等直连，适合海外服务器配国内代理。", type: "select", default: "all", options: [{ value: "all", label: "全部平台" }, { value: "domestic", label: "仅国内平台" }] },
+    { key: "proxy_platforms", label: "走解析代理的平台", description: "按链接所属平台决定走不走解析代理，接口、短链、媒体下载和 yt-dlp 一致；没勾的直连。海外服务器配国内代理时，只勾 B 站、抖音、小红书、微博、知乎、小黑盒这些国内平台即可。「其他网站」指认不出平台的普通链接。", type: "multi_select", default: [...platformOptions.map(option => option.value), "other"], options: [...platformOptions.map(option => ({ value: option.value, label: option.label.replace(/（.*）$/, "") })), { value: "other", label: "其他网站" }] },
     { key: "ytdlp_cookies_from_browser", label: "yt-dlp 浏览器凭据来源", description: "所有机器人共用的 yt-dlp 浏览器名称或配置档；留空不读取浏览器 Cookie。", type: "string", default: "" }
   ]
 };

@@ -1549,7 +1549,7 @@ const (
 	resolverSettingYTDLPCookies   = "ytdlp_cookies_path"
 	resolverSettingCookiesBrowser = "ytdlp_cookies_from_browser"
 	resolverSettingProxyURL       = "proxy_url"
-	resolverSettingProxyScope     = "proxy_scope"
+	resolverSettingProxyPlatforms = "proxy_platforms"
 
 	defaultResolverMaxLinks        = 5
 	defaultResolverTimeoutSeconds  = 20
@@ -1834,15 +1834,12 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 				Default:     "",
 			},
 			{
-				Key:     resolverSettingProxyScope,
-				Label:   "解析代理范围",
-				Type:    PluginSettingTypeSelect,
-				Default: resolverProxyScopeAll,
-				Options: []PluginSettingOption{
-					{Value: resolverProxyScopeAll, Label: "全部平台"},
-					{Value: resolverProxyScopeDomestic, Label: "仅国内平台"},
-				},
-				Description: "按链接所属平台决定走不走解析代理，接口、短链、媒体下载和 yt-dlp 一致。「仅国内平台」只让 B 站、抖音、小红书、微博、知乎、小黑盒走代理，YouTube、X、GitHub 等直连，适合海外服务器配国内代理。",
+				Key:         resolverSettingProxyPlatforms,
+				Label:       "走解析代理的平台",
+				Description: "按链接所属平台决定走不走解析代理，接口、短链、媒体下载和 yt-dlp 一致；没勾的直连。海外服务器配国内代理时，只勾 B 站、抖音、小红书、微博、知乎、小黑盒这些国内平台即可。「其他网站」指认不出平台的普通链接。",
+				Type:        PluginSettingTypeMultiSelect,
+				Default:     resolverProxyPlatformKeys(),
+				Options:     resolverProxyPlatformOptions(),
 			},
 			{Key: resolverSettingCookiesBrowser, Label: "yt-dlp 浏览器凭据来源", Description: "所有机器人共用的 yt-dlp 浏览器名称或配置档；留空不读取浏览器 Cookie。", Type: PluginSettingTypeString, Default: ""},
 		},
@@ -1871,7 +1868,8 @@ type resolverCredentials struct {
 	YTDLPCookies   string
 	CookiesBrowser string
 	ProxyURL       string
-	ProxyScope     string
+	// ProxyPlatforms 是走解析代理的平台；nil 表示没设置过，全部走代理。
+	ProxyPlatforms []string
 }
 
 // Missing credentials stay empty; process environment is read only during migration.
@@ -1884,8 +1882,17 @@ func resolverCredentialsFromSettings(settings SettingValues) resolverCredentials
 		YTDLPCookies:   strings.TrimSpace(settings.String(resolverSettingYTDLPCookies, "")),
 		CookiesBrowser: strings.TrimSpace(settings.String(resolverSettingCookiesBrowser, "")),
 		ProxyURL:       strings.TrimSpace(settings.String(resolverSettingProxyURL, "")),
-		ProxyScope:     strings.TrimSpace(settings.String(resolverSettingProxyScope, resolverProxyScopeAll)),
+		ProxyPlatforms: resolverProxyPlatformsFromSettings(settings),
 	}
+}
+
+// resolverProxyPlatformsFromSettings 读「走解析代理的平台」：没设置过返回 nil（全部走），
+// 设置成全不勾返回空切片（全部直连）。
+func resolverProxyPlatformsFromSettings(settings SettingValues) []string {
+	if _, configured := settings[resolverSettingProxyPlatforms]; !configured {
+		return nil
+	}
+	return append([]string{}, settings.StringSlice(resolverSettingProxyPlatforms)...)
 }
 
 // resolveOptions 汇总一次消息解析用到的生效设置。
@@ -2358,10 +2365,6 @@ var resolverPlatforms = []struct {
 	{"github", "GitHub", []string{"github.com"}, false, true},
 }
 
-// resolverDomesticPlatforms 是「解析代理范围：仅国内平台」时走代理的平台：
-// 海外服务器直连它们常被风控（B 站接口回 412）或 CDN 超时。
-var resolverDomesticPlatforms = []string{"bilibili", "xiaohongshu", "zhihu", "weibo", "douyin", "heybox"}
-
 // platformSupportsMedia 判断平台是否有真正的媒体提取分支。
 // resolveSocialMedia 的分发和启用平台的标注都以这里为准，避免三处清单各自漂移。
 func platformSupportsMedia(key string) bool {
@@ -2437,6 +2440,20 @@ func resolverPlatformOptions() []PluginSettingOption {
 		options = append(options, PluginSettingOption{Value: platform.key, Label: label})
 	}
 	return options
+}
+
+// resolverProxyPlatformKeys 是「走解析代理的平台」的默认值：全部平台加其他网站。
+func resolverProxyPlatformKeys() []string {
+	return append(resolverPlatformKeys(), resolverProxyOtherSites)
+}
+
+// resolverProxyPlatformOptions 生成「走解析代理的平台」的勾选项。
+func resolverProxyPlatformOptions() []PluginSettingOption {
+	options := make([]PluginSettingOption, 0, len(resolverPlatforms)+1)
+	for _, platform := range resolverPlatforms {
+		options = append(options, PluginSettingOption{Value: platform.key, Label: platform.label})
+	}
+	return append(options, PluginSettingOption{Value: resolverProxyOtherSites, Label: "其他网站"})
 }
 
 // compactWhitespace 压缩文本中的连续空白。

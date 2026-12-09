@@ -155,39 +155,65 @@ func TestResolverHTTPClientConnectsDirectlyWithoutProxy(t *testing.T) {
 	resp.Body.Close()
 }
 
-func resolverScopedProxyContext(proxyURL, scope, linkPlatform string) context.Context {
-	ctx := withResolverCredentials(context.Background(), resolverCredentials{ProxyURL: proxyURL, ProxyScope: scope})
+// resolverScopedProxyContext 建一个只让 platforms 走代理的上下文；platforms 为 nil
+// 表示没设置过。linkPlatform 为 "-" 表示没有链接上下文。
+func resolverScopedProxyContext(proxyURL string, platforms []string, linkPlatform string) context.Context {
+	ctx := withResolverCredentials(context.Background(), resolverCredentials{ProxyURL: proxyURL, ProxyPlatforms: platforms})
 	if linkPlatform != "-" {
 		ctx = withResolverLinkPlatform(ctx, linkPlatform)
 	}
 	return ctx
 }
 
-// 「仅国内平台」按链接所属平台决定：B 站链接引出的 CDN 直链走代理，
+var resolverTestDomesticPlatforms = []string{"bilibili", "xiaohongshu", "zhihu", "weibo", "douyin", "heybox"}
+
+// 「走解析代理的平台」按链接所属平台决定：B 站链接引出的 CDN 直链走代理，
 // YouTube 链接哪怕请求的是 B 站域名也直连；没有链接上下文时按目标域名认。
-func TestResolverProxyScopeFollowsLinkPlatform(t *testing.T) {
+func TestResolverProxyPlatformsFollowLinkPlatform(t *testing.T) {
 	const cdn = "https://upos-sz-mirror08c.bilivideo.com/video.m4s"
+	domestic := resolverTestDomesticPlatforms
 	for _, tc := range []struct {
-		name, scope, link, target string
-		want                      bool
+		name      string
+		platforms []string
+		link      string
+		target    string
+		want      bool
 	}{
-		{"all scope proxies overseas", resolverProxyScopeAll, "youtube", "https://www.youtube.com/watch?v=x", true},
-		{"unset scope keeps proxying everything", "", "x", "https://api.x.com/", true},
-		{"domestic link covers its CDN", resolverProxyScopeDomestic, "bilibili", cdn, true},
-		{"domestic scope skips overseas link", resolverProxyScopeDomestic, "youtube", "https://www.youtube.com/watch?v=x", false},
-		{"overseas link stays direct even to a domestic host", resolverProxyScopeDomestic, "github", "https://api.bilibili.com/", false},
-		{"unknown link stays direct", resolverProxyScopeDomestic, "", "https://example.com/", false},
-		{"no link context falls back to target host", resolverProxyScopeDomestic, "-", "https://api.bilibili.com/x/web-interface/nav", true},
-		{"no link context and overseas target", resolverProxyScopeDomestic, "-", "https://api.github.com/", false},
+		{"unset proxies everything", nil, "x", "https://api.x.com/", true},
+		{"unset proxies unknown sites", nil, "", "https://example.com/", true},
+		{"default selection proxies unknown sites", resolverProxyPlatformKeys(), "", "https://example.com/", true},
+		{"nothing ticked connects directly", []string{}, "bilibili", cdn, false},
+		{"ticked link covers its CDN", domestic, "bilibili", cdn, true},
+		{"unticked link stays direct", domestic, "youtube", "https://www.youtube.com/watch?v=x", false},
+		{"unticked link stays direct even to a ticked host", domestic, "github", "https://api.bilibili.com/", false},
+		{"unknown link stays direct unless other is ticked", domestic, "", "https://example.com/", false},
+		{"other covers unknown links", []string{resolverProxyOtherSites}, "", "https://example.com/", true},
+		{"other alone leaves known platforms direct", []string{resolverProxyOtherSites}, "youtube", "https://www.youtube.com/", false},
+		{"single platform pick", []string{"youtube"}, "youtube", "https://rr1---sn.googlevideo.com/v", true},
+		{"no link context falls back to target host", domestic, "-", "https://api.bilibili.com/x/web-interface/nav", true},
+		{"no link context and unticked target", domestic, "-", "https://api.github.com/", false},
 	} {
-		ctx := resolverScopedProxyContext("http://127.0.0.1:7890", tc.scope, tc.link)
+		ctx := resolverScopedProxyContext("http://127.0.0.1:7890", tc.platforms, tc.link)
 		if got := resolverProxyCovers(ctx, tc.target); got != tc.want {
 			t.Errorf("%s: covers = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
 
-func TestResolverProxyScopeAppliesToHTTPAndYTDLP(t *testing.T) {
+func TestResolverProxyPlatformsFromSettings(t *testing.T) {
+	if got := resolverCredentialsFromSettings(SettingValues{}).ProxyPlatforms; got != nil {
+		t.Fatalf("unset proxy platforms = %q, want nil (proxy everything)", got)
+	}
+	if got := resolverCredentialsFromSettings(SettingValues{resolverSettingProxyPlatforms: []any{}}).ProxyPlatforms; got == nil || len(got) != 0 {
+		t.Fatalf("empty selection = %#v, want an empty non-nil slice (proxy nothing)", got)
+	}
+	got := resolverCredentialsFromSettings(SettingValues{resolverSettingProxyPlatforms: []any{"bilibili", "other"}}).ProxyPlatforms
+	if !slices.Equal(got, []string{"bilibili", "other"}) {
+		t.Fatalf("proxy platforms = %q", got)
+	}
+}
+
+func TestResolverProxyPlatformsApplyToHTTPAndYTDLP(t *testing.T) {
 	allowResolverTestTargets(t)
 	stub := newResolverProxyStub(t)
 	direct := 0
@@ -197,7 +223,7 @@ func TestResolverProxyScopeAppliesToHTTPAndYTDLP(t *testing.T) {
 	}))
 	defer target.Close()
 
-	overseas := resolverScopedProxyContext(stub.URL, resolverProxyScopeDomestic, "youtube")
+	overseas := resolverScopedProxyContext(stub.URL, resolverTestDomesticPlatforms, "youtube")
 	resp, err := resolverHTTPClient(overseas, 5*time.Second).Get(target.URL)
 	if err != nil {
 		t.Fatalf("overseas link outside the proxy scope must connect directly: %v", err)
@@ -213,7 +239,7 @@ func TestResolverProxyScopeAppliesToHTTPAndYTDLP(t *testing.T) {
 		cleanup()
 	}
 
-	domestic := resolverScopedProxyContext(stub.URL, resolverProxyScopeDomestic, "bilibili")
+	domestic := resolverScopedProxyContext(stub.URL, resolverTestDomesticPlatforms, "bilibili")
 	if !downloadURLToFile(domestic, "http://upos-sz-mirror08c.bilivideo.com/v.m4s", filepath.Join(t.TempDir(), "v.m4s"), nil, 1<<20) {
 		t.Fatalf("domestic download through proxy failed; proxy saw %q", stub.requests())
 	}
