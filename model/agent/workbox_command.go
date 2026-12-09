@@ -19,7 +19,7 @@ import (
 const BoxCommandDescription = `在本会话的工作区目录里用 bash 运行命令（工作区容器，Linux，可联网）；files(action=save)、write 存的文件就在这里，路径写相对路径（如 downloads/a.mp4）。` +
 	`git clone、curl 下载、rg/grep 检索、python3/node 跑脚本、ffmpeg/imagemagick 处理文件都在这里做；Python 临时依赖直接用 uv run --no-project --with <包名> python（如 gmpy2、numpy、pillow），项目用 uv add / uv run，独立 CLI 用 uvx。` +
 	`遇到大数计算、代码验证、给公开仓库打补丁（git format-patch）或处理文件，直接动手跑并把产物路径交给 send_file、render_media 交付实际文件，别把几百行刷进正文；给人看、要复制的文本产物写成 .md、正文放进 Markdown 代码块，不必是 .txt。` +
-	`目录持久保存但有大小上限（结果里的 cwd），别的会话看不到；pip/npm/uv 装的包落在 .home。` +
+	`目录持久保存但有大小上限（结果里的 cwd），别的会话看不到；pip/npm/uv/pixi 装的包落在 .home；系统目录只读、没有 root，apt 用不了，gcc、make 这类系统工具用 pixi global install 装。` +
 	`容器连不到本机和内网，只能访问公网；里面没有任何凭据。不用于网页搜索、计时、提醒和后台驻留，这些有专用工具；job 脚本轮询外部状态时，两次查询之间用 sleep 等待是例外。`
 
 // BoxCommandSchema 是 run_command 的参数，照 Pi bash：command + timeout（秒）。

@@ -21,6 +21,19 @@ RUN apt-get update \
       iptables \
  && rm -rf /var/lib/apt/lists/*
 
+# pixi 0.84.2：不要 root 的包管理器（conda-forge 源）。根文件系统只读、命令不是 root，
+# apt 装不了；gcc、make 这类系统工具让各范围用 pixi global install 自己装，落在
+# 自己的 .home/.pixi，计入该范围的磁盘上限、随范围重置清空，别的范围看不到。
+RUN arch="$(uname -m)" \
+ && case "$arch" in \
+      aarch64) sum=68995ac4a33d821f0080c1af4fb6fec4efd6dc3022c490d9dd904a2a7065610c ;; \
+      x86_64)  sum=32523b4d1f43ca1583579252bbf7f977f83e4ce16f1333225379ece9f46bff0c ;; \
+      *) echo "pixi: unsupported arch $arch" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /usr/local/bin/pixi "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-${arch}-unknown-linux-musl" \
+ && echo "$sum  /usr/local/bin/pixi" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/pixi
+
 RUN userdel --remove node \
  && useradd --uid 1000 --no-create-home --home-dir /work/.home --shell /bin/bash box \
  && mkdir -p /work \
@@ -30,7 +43,7 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     UV_CACHE_DIR=/work/.home/.cache/uv \
     UV_LINK_MODE=copy \
     NPM_CONFIG_PREFIX=/work/.home/.npm-global \
-    PATH=/work/.home/.local/bin:/work/.home/.npm-global/bin:/usr/local/bin:/usr/bin:/bin \
+    PATH=/work/.home/.local/bin:/work/.home/.pixi/bin:/work/.home/.npm-global/bin:/usr/local/bin:/usr/bin:/bin \
     LANG=C.UTF-8 \
     TZ=Asia/Shanghai
 

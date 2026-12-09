@@ -362,7 +362,7 @@ func (b *WorkBox) uidArg() string {
 	return uid + ":" + uid
 }
 
-// scopeEnv 是这个范围每次 exec 带的环境变量：pip/npm/uv 的用户安装和缓存都落在范围
+// scopeEnv 是这个范围每次 exec 带的环境变量：pip/npm/uv/pixi 的用户安装和缓存都落在范围
 // 自己的 .home，临时文件落在自己的 tmp，不和别的范围共用。
 func (b *WorkBox) scopeEnv() []string {
 	root := b.Root()
@@ -372,7 +372,7 @@ func (b *WorkBox) scopeEnv() []string {
 		"TMPDIR=" + root + "/" + boxTmpDir,
 		"UV_CACHE_DIR=" + home + "/.cache/uv",
 		"NPM_CONFIG_PREFIX=" + home + "/.npm-global",
-		"PATH=" + home + "/.local/bin:" + home + "/.npm-global/bin:/usr/local/bin:/usr/bin:/bin",
+		"PATH=" + home + "/.local/bin:" + home + "/.pixi/bin:" + home + "/.npm-global/bin:/usr/local/bin:/usr/bin:/bin",
 	}
 }
 
