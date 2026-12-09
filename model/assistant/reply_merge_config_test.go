@@ -1,7 +1,6 @@
 package assistant
 
 import (
-	"context"
 	"encoding/json"
 	"testing"
 )
@@ -29,46 +28,5 @@ func TestReplyMergeThresholdConfigRoundTrip(t *testing.T) {
 	}
 	if got := DefaultGroupConfig("g", cfg).ReplyMergeConfidencePercent; got != 0 {
 		t.Fatalf("new group must inherit dynamically, got %d", got)
-	}
-}
-
-func TestReplyMergeThresholdGroupOverrideControlsMerging(t *testing.T) {
-	provider := &topicTestProvider{result: `{"relation":"supplement","confidence":0.78}`}
-	for _, tc := range []struct {
-		name       string
-		bot, group int
-		want       string
-	}{
-		{"default", 0, 0, "supplement"},
-		{"strict bot inherited", 90, 0, "uncertain"},
-		{"group relaxes threshold", 90, 75, "supplement"},
-		{"group tightens threshold", 75, 90, "uncertain"},
-		{"updated bot inherited", 70, 0, "supplement"},
-		{"boundary", 78, 0, "supplement"},
-		{"below configured threshold", 79, 0, "uncertain"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			r := topicTestRuntime(provider)
-			cfg := r.ProfileConfig("")
-			cfg.ReplyMergeConfidencePercent = tc.bot
-			if err := r.ApplyProfiles(context.Background(), NewProfileSet(cfg), nil); err != nil {
-				t.Fatal(err)
-			}
-			r.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{
-				"g": {GroupID: "g", ReplyMergeConfidencePercent: tc.group},
-			}})
-			root := directedGroupMessage("root", "user", "说明当前情况")
-			root.GroupID = "g"
-			follow := root
-			follow.MessageID = "follow"
-			if got := r.classifyDirectReplyTopic(context.Background(), root, nil, follow, "再补充一个条件"); got != tc.want {
-				t.Fatalf("relation=%s want=%s", got, tc.want)
-			}
-			provider.result = `{"relation":"independent","confidence":1}`
-			if got := r.classifyDirectReplyTopic(context.Background(), root, nil, follow, "另一个问题"); got != "uncertain" {
-				t.Fatalf("independent message merged: %s", got)
-			}
-			provider.result = `{"relation":"supplement","confidence":0.78}`
-		})
 	}
 }

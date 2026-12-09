@@ -104,7 +104,7 @@ func (r *Runtime) autoReferenceBackloggedReply(event MessageEvent) bool {
 }
 
 // replyQuoteCandidates 是这一轮回复可以挂引用的消息，按时间从旧到新：触发消息本身，
-// 加上同一个人追发并进这一轮、还没撤回的补充。auto 档把它们都列给模型，让模型挑回复
+// 加上同一个人接进这一轮、还没撤回的消息。别人接进来的不算：回复主要还是在回这个人。auto 档把它们都列给模型，让模型挑回复
 // 第一句接的那条；以前只给最晚一条，可回复第一句接的常是更早那句（生产 2026-11-12：
 // 「你也是」之后追发「欲火焚身」和一张贴纸，回复「这还差不多」接的是「你也是」，
 // 引用却只能挂在贴纸上）。
@@ -113,8 +113,10 @@ func (r *Runtime) autoReferenceBackloggedReply(event MessageEvent) bool {
 // 在回那张表情。
 func (r *Runtime) replyQuoteCandidates(ctx context.Context, event MessageEvent) []MessageEvent {
 	candidates := []MessageEvent{event}
-	for _, supplement := range r.directReplySupplements(ctx) {
-		item := supplement.Event
+	for _, item := range r.steeredTurnEvents(ctx, event) {
+		if strings.TrimSpace(item.UserID) != strings.TrimSpace(event.UserID) {
+			continue
+		}
 		if strings.TrimSpace(item.MessageID) == "" || r.inboundTriggerRecalled(item) {
 			continue
 		}

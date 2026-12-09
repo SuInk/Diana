@@ -128,28 +128,25 @@ func TestSessionTurnGateEpochInvalidatesStaleJudgement(t *testing.T) {
 	release()
 }
 
-// 有轮在跑时，直接找机器人的消息接进它；带图的、前面已经有人排着的不接。
+// 有轮在跑时，直接找机器人的消息接进它；带图的、前面已经有人排着的不接；这一轮结束时
+// 没取走的交回来另起一轮。
 func TestSteerIntoRunningTurn(t *testing.T) {
 	r := &Runtime{}
 	root := gateTestEvent("1", "a")
-	if r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+	if r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗", true) {
 		t.Fatal("nothing is running, nothing to steer into")
 	}
 	ctx, release, _ := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), root)
-	defer release()
-	if r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
-		t.Fatal("the running turn has not opened its agent yet")
-	}
-	steer, closeSteer := r.openSessionSteer(ctx, root)
+	steer := r.sessionSteerFor(ctx, root)
 	if steer == nil {
-		t.Fatal("turn holding the gate should open a steer")
+		t.Fatal("turn holding the gate should have a steer open")
 	}
-	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗", true) {
 		t.Fatal("another sender's mention should be steered in")
 	}
 	image := gateTestEvent("3", "c")
 	image.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"file": "x.png"}}}
-	if r.steerIntoRunningTurn(image, "") {
+	if r.steerIntoRunningTurn(image, "", true) {
 		t.Fatal("media must not be steered in")
 	}
 	if !steer.Pending() {
@@ -159,16 +156,19 @@ func TestSteerIntoRunningTurn(t *testing.T) {
 	if len(taken) != 1 || steer.Pending() {
 		t.Fatalf("take = %d messages", len(taken))
 	}
-	if !r.steerIntoRunningTurn(gateTestEvent("4", "d"), "还有我") {
+	if !r.steerIntoRunningTurn(gateTestEvent("4", "d"), "还有我", true) {
 		t.Fatal("second mention should be steered in")
 	}
-	left := closeSteer()
+	r.turnGateMu.Lock()
+	left := r.turnGates[sessionTurnKey(root)].steer.closeLocked()
+	r.turnGateMu.Unlock()
 	if len(left) != 1 || left[0].Event.MessageID != "4" {
 		t.Fatalf("leftovers = %+v", left)
 	}
-	if r.steerIntoRunningTurn(gateTestEvent("5", "e"), "晚了") {
+	if r.steerIntoRunningTurn(gateTestEvent("5", "e"), "晚了", true) {
 		t.Fatal("closed steer must not accept messages")
 	}
+	release()
 }
 
 // 同一条消息只接一次；一轮最多接 sessionSteerMaxMessages 条，再来的不接、排到这一轮后面。
@@ -177,25 +177,24 @@ func TestSteerIntoRunningTurnDedupesAndCaps(t *testing.T) {
 	root := gateTestEvent("1", "a")
 	ctx, release, _ := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), root)
 	defer release()
-	steer, closeSteer := r.openSessionSteer(ctx, root)
-	defer closeSteer()
+	steer := r.sessionSteerFor(ctx, root)
 	for range 3 {
-		if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+		if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗", true) {
 			t.Fatal("a message already steered in should still report steered")
 		}
 	}
 	if len(steer.Take()) != 1 {
 		t.Fatal("take should return one prompt")
 	}
-	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") || steer.Pending() {
+	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗", true) || steer.Pending() {
 		t.Fatal("a message already taken by the turn must not be steered in again")
 	}
 	for i := 1; i < sessionSteerMaxMessages; i++ {
-		if !r.steerIntoRunningTurn(gateTestEvent(fmt.Sprintf("m%d", i), "c"), "还有") {
+		if !r.steerIntoRunningTurn(gateTestEvent(fmt.Sprintf("m%d", i), "c"), "还有", true) {
 			t.Fatalf("message %d should be steered in", i)
 		}
 	}
-	if r.steerIntoRunningTurn(gateTestEvent("over", "c"), "再来") {
+	if r.steerIntoRunningTurn(gateTestEvent("over", "c"), "再来", true) {
 		t.Fatal("messages beyond the cap must wait for the next turn")
 	}
 	steer.r.turnGateMu.Lock()
@@ -204,6 +203,10 @@ func TestSteerIntoRunningTurnDedupesAndCaps(t *testing.T) {
 	if pending != sessionSteerMaxMessages-1 {
 		t.Fatalf("pending = %d, want %d", pending, sessionSteerMaxMessages-1)
 	}
+	// 测试用的空 Runtime 答不了剩下的，关掉接入口再放开回复权。
+	steer.r.turnGateMu.Lock()
+	steer.closeLocked()
+	steer.r.turnGateMu.Unlock()
 }
 
 // retryCountingInboundStore 记每条入站事件被重新排队的次数。

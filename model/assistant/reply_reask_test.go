@@ -31,7 +31,7 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 	// 回复风格提示可能追加在工具结果之后，按最近的业务消息识别测试阶段。
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		content := req.Messages[i].Content
-		if strings.Contains(content, "【你处理这一轮期间，又有人直接找你") {
+		if strings.Contains(content, sessionSteerPrompt) {
 			// 接进来的追问随调查那一轮的下一步一起答，不算追问自己开的一轮。
 			continue
 		}
@@ -43,14 +43,12 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 	finalize := func(text string) (*llm.GenerateResponse, error) {
 		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "final", Name: "send", Arguments: map[string]any{"content": text}}}}, nil
 	}
-	if strings.Contains(body, "【你处理这一轮期间，又有人直接找你") {
+	if strings.Contains(body, sessionSteerPrompt) {
 		p.mu.Lock()
 		p.steered = true
 		p.mu.Unlock()
 	}
 	switch {
-	case strings.Contains(body, directReplyTopicPrompt):
-		return &llm.GenerateResponse{Text: `{"relation":"` + p.relation + `","confidence":0.9}`}, nil
 	case strings.Contains(body, "发送前审核器"):
 		return &llm.GenerateResponse{Text: `{"send_confidence":0.99,"account_safe":true,"count_refusal":false}`}, nil
 	case len(req.Tools) == 0:
@@ -101,9 +99,9 @@ func runReaskFrom(t *testing.T, relation, reaskUser string) (*reaskProvider, []s
 		defer provider.mu.Unlock()
 		return provider.searched
 	})
-	// 慢调查跑了一阵才追问，不算紧接着说，合不合并只看判断器。
+	// 慢调查跑了一阵才追问。
 	reask := directedGroupMessage("20002", reaskUser, "在吗")
-	reask.Time = 1_800_000_000 + int64(senderQuickFollowUpWindow/time.Second) + 30
+	reask.Time = 1_800_000_000 + 60
 	_ = runtime.HandleEvent(withOutboundTurn(context.Background(), "turn-2"), reask)
 	if sent := channel.sentSnapshot(); len(sent) != 0 {
 		t.Fatalf("reask sent its own reply while the first turn was running: %+v", sent)

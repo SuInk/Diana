@@ -321,15 +321,12 @@ func (r *Runtime) replyAsOwner(ctx context.Context, event MessageEvent, text str
 	ctx = r.withDebugTraceContext(ctx, event)
 	ctx = withContextBudgetCap(ctx, r.effectiveConfigForEvent(event).MaxContextTokens)
 	r.noteDirectedInbound(event)
-	r.noteSenderTurnArrival(event)
 	ctx, prepared, routedText, handled, outcome := r.prepareMessageEventWithContext(ctx, event)
 	if !handled {
-		r.finishSenderTurn(event)
 		return nil
 	}
 	ctx, release, err := r.acquireReplyTurn(ctx, prepared)
 	if err != nil {
-		r.finishSenderTurn(event)
 		return err
 	}
 	defer release()

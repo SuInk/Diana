@@ -191,64 +191,23 @@ func (r *Runtime) clearSessionPendingTurns(session string) int {
 	}
 	r.routeParkMu.Unlock()
 
-	type pendingHandoffItem struct {
-		inboundID  string
-		event      MessageEvent
-		absorberID string
+	r.turnGateMu.Lock()
+	for key, gate := range r.turnGates {
+		if (key == session || strings.HasPrefix(key, session+"|profile:")) && gate != nil && gate.steer != nil {
+			// 接进来还没被取走的不再另起一轮答：会话已经重置。
+			cleared += len(gate.steer.closeLocked())
+		}
 	}
-	var handoffs []pendingHandoffItem
+	r.turnGateMu.Unlock()
+
 	mergePrefix := session + "|profile:"
 	r.replyInterruptMu.Lock()
-	for key, active := range r.activeDirectReplies {
-		if strings.HasPrefix(key, mergePrefix) {
-			if active != nil {
-				active.decideLocked(false)
-			}
-			delete(r.activeDirectReplies, key)
-		}
-	}
-	for key, turns := range r.senderTurns {
-		if !strings.HasPrefix(key, mergePrefix) {
-			continue
-		}
-		for _, turn := range turns {
-			if turn == nil {
-				continue
-			}
-			if turn.live && turn.turnID != "" && r.liveAbsorbers != nil {
-				if count := r.liveAbsorbers[turn.turnID] - 1; count <= 0 {
-					delete(r.liveAbsorbers, turn.turnID)
-				} else {
-					r.liveAbsorbers[turn.turnID] = count
-				}
-				turn.live = false
-			}
-			if turn.supersededBy != "" && !turn.final {
-				handoffs = append(handoffs, pendingHandoffItem{
-					inboundID:  turn.inboundID,
-					event:      turn.event,
-					absorberID: turn.absorberID,
-				})
-			}
-			turn.final = true
-			turn.absorbed = nil
-		}
-		delete(r.senderTurns, key)
-	}
 	for key := range r.latestDirectedInbound {
 		if strings.HasPrefix(key, mergePrefix) {
 			delete(r.latestDirectedInbound, key)
 		}
 	}
 	r.replyInterruptMu.Unlock()
-
-	if handoffStore := r.inboundHandoffStore(); handoffStore != nil {
-		for _, item := range handoffs {
-			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_ = handoffStore.FinalizeInboundHandoff(ctx, InboundHandoffRef{ID: item.inboundID, Event: item.event}, item.absorberID)
-			cancel()
-		}
-	}
 
 	r.mu.RLock()
 	inboundStore, _ := r.inboundStore.(InboundSessionResetStore)

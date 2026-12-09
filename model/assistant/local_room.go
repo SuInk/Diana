@@ -593,15 +593,12 @@ func (r *Runtime) replyInLocalRoom(ctx context.Context, room LocalRoom, member s
 	if event.ToMe {
 		r.noteDirectedInbound(event)
 	}
-	r.noteSenderTurnArrival(event)
 	prepared, routedText, handled, outcome := r.prepareMessageEvent(ctx, event)
 	if !handled {
-		r.finishSenderTurn(event)
 		return
 	}
 	ctx, release, err := r.acquireReplyTurn(ctx, prepared)
 	if err != nil {
-		r.finishSenderTurn(event)
 		return
 	}
 	defer release()

@@ -603,13 +603,6 @@ type Runtime struct {
 	replyInterruptMu      sync.Mutex
 	recalledInbound       map[string]time.Time
 	latestDirectedInbound map[string]directedInboundMark
-	directReplySeq        uint64
-	activeDirectReplies   map[string]*activeDirectReply
-	// senderTurns 按会话+发送者登记已接手、还没收尾的消息，见 sender_burst.go。
-	senderTurns   map[string][]*senderTurn
-	senderTurnSeq uint64
-	// liveAbsorbers 是本进程里正在跑、手上压着连发交接的接手轮次（按入站事件 ID 计数）。
-	liveAbsorbers map[string]int
 	// recentTriggeredDeliveries 记下提醒和事件触发任务刚找过谁，见 triggered_delivery.go。
 	triggeredDeliveryMu       sync.Mutex
 	recentTriggeredDeliveries map[string]time.Time
@@ -1062,7 +1055,6 @@ func NewRuntime(cfg BotConfig, channel Channel, plugins *PluginManager, llmStore
 		groupStopBySession:      map[string]groupStopState{},
 		semanticQueryBreaker:    semanticQueryBreaker{maxCooldown: semanticQueryBreakerMaxCooldown},
 		semanticIndexBreaker:    semanticQueryBreaker{maxCooldown: 15 * time.Minute},
-		activeDirectReplies:     map[string]*activeDirectReply{},
 		proactiveRouteDebounce:  defaultProactiveRouteDebounce,
 		errorNoticeBursts:       map[string]*errorNoticeBurst{},
 		errorNoticeQuiet:        defaultErrorNoticeBurstQuiet,
@@ -2231,9 +2223,6 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		r.record(r.decisionEventRecord(event, text, "ignored_bot_message"))
 		return ctx, event, text, false, "ignored_bot_message"
 	}
-	// 语音转写、图片和文件解析、转发展开都在上面做完了：从这一刻起它才能被同一个人
-	// 后到的消息接走（见 sender_burst.go）。
-	r.noteSenderTurnReady(event)
 	if r.governanceBlocked(event, text) {
 		return ctx, event, text, false, "governance_blocked"
 	}
@@ -2391,13 +2380,9 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		}
 	}
 	successOutcome := "replied"
-	if rootMessageID, merged := r.mergeIntoActiveDirectReply(ctx, event, text); merged {
-		event.routingReason = fmt.Sprintf("已并入同一用户正在生成的回复（触发消息 %s），不再单独判断或发送", rootMessageID)
-		r.record(r.decisionEventRecord(event, text, "merged_into_reply"))
-		return finishWithoutReply("merged_into_reply")
-	}
-	// 会话里正有一轮在跑：直接找机器人的消息不另起一轮，接进那一轮的下一步，见 session_turn_gate.go。
-	if handled && r.steerIntoRunningTurn(event, text) {
+	// 会话里正有一轮在跑：叫机器人的消息、这一轮正在回答的人接着说的话不另起一轮，
+	// 接进那一轮的下一步，见 session_turn_gate.go。
+	if r.steerIntoRunningTurn(event, text, handled) {
 		r.updateUserMemory(event, 0)
 		event.routingReason = "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复"
 		r.record(r.decisionEventRecord(event, text, inboundOutcomeSteeredIntoTurn))
@@ -2564,29 +2549,7 @@ func (r *Runtime) replyAndRecord(ctx context.Context, event MessageEvent, text s
 			successOutcome = "replied_direct_followup"
 		}
 	}
-	// 同一个人连发：已经交给后一条的这一轮立刻收尾，不等；这一轮接过来的前几条在
-	// 它结束时结算——真的回出去了才落定，没回出去就把它们放回去自己回答。
-	// 见 sender_burst.go。
-	event, burstOutcome, burstDone := r.claimSenderBurst(ctx, event, text, successOutcome)
-	if burstDone {
-		r.enqueueHistoryImageDescriptions(event)
-		r.finishSenderTurn(event)
-		return burstOutcome, nil
-	}
-	defer func() {
-		r.settleSenderBurst(ctx, event)
-		r.finishSenderTurn(event)
-	}()
-	outcome, err := r.replyAndRecordTurn(ctx, event, text, successOutcome)
-	// 生成期间被后一条接走（发送闸门拦下，或者还没发就被接走）：按交出去收尾。
-	if handed, ok, redispatch := r.handOffSenderTurn(event, text, successOutcome, true); ok {
-		r.recordHandedOff(event, text, handed)
-		if redispatch {
-			r.redispatchHandedOff(event, text, successOutcome)
-		}
-		return handed, nil
-	}
-	return outcome, err
+	return r.replyAndRecordTurn(ctx, event, text, successOutcome)
 }
 
 // unpromptedReplyTurn 报告这一轮是机器人主动插话：接话评分或闲聊插话选出来的，
@@ -2608,6 +2571,8 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		return "", err
 	}
 	defer releaseTurn()
+	// 这一轮在回答他：他接着说的话接进这一轮，见 session_turn_gate.go。
+	r.noteSessionTurnSender(ctx, event)
 	if sessionTurnWaited(ctx) {
 		// 排在别的轮后面：预处理时取的历史里还没有那一轮的回复，按现在的重新取。
 		history, _ := r.sessionContextHistory(event)
@@ -2618,44 +2583,16 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 	record := r.decisionEventRecord(event, text, successOutcome)
 	record.At = start
 	replyCtx := withReplyTurnStart(withExternalSideEffectLedger(withReplyTriggerGate(withReplySuppressionSendGuard(ctx))), start)
-	// 工具一写外部系统就同步给连发交接：这一轮哪怕随后出错、什么都没发，也不能再算
-	// 交出去——否则被放回队列重跑时，工具会再调一遍（见 sender_burst.go）。
-	if successOutcome == "replied" || successOutcome == "replied_direct_followup" || event.proactiveReply || event.chatInReply {
-		var finish func()
-		replyCtx, finish = r.beginDirectReply(replyCtx, event, false)
-		defer finish()
+	if (successOutcome == "replied" || successOutcome == "replied_direct_followup" || event.proactiveReply || event.chatInReply) && r.burstChatMessage(event, directedInboundText(event)) {
+		replyCtx = withChatReplyTurn(replyCtx)
 	}
-	onExternalSideEffect(replyCtx, func() {
-		r.sealDirectReply(replyCtx)
-		r.markSenderTurnSideEffect(event)
-	})
-	// 重来的那一版带着上一版执行过的工具接着答，见 reply_redo_tools.go。
-	replyCtx = withReplyRedoTools(replyCtx)
-	var reply string
-	for attempt := 0; attempt < 3; attempt++ {
-		// Two regeneration opportunities cover normal typing bursts. Seal before
-		// the final attempt so an endless stream cannot starve this reply forever;
-		// later messages resume the ordinary routing path. 补充从不取消正在进行的
-		// 这一版，只在它跑完、发送前发现漏了补充时整轮重来。
-		if attempt == 2 {
-			r.sealDirectReply(replyCtx)
-		}
-		attemptEvent := event
-		if attempt > 0 {
-			attemptEvent.replyHistoryLoaded = false
-			attemptEvent.replyHistory = nil
-		}
-		attemptCtx, transcriptUndo := withTranscriptUndo(r.directReplyAttemptContext(replyCtx))
-		reply, err = r.replyTo(attemptCtx, attemptEvent, text)
-		// 这一版没发出去就撤回它写的续接记录，否则重来的那一版（和以后几轮）会以为
-		// 它已经回过了。纯静默轮本身不写续接记录，这里只撤回异常/重跑写入的记录。
-		var silentFinish *modelSilentFinishError
-		if err != nil && !errors.As(err, &silentFinish) {
-			r.rollbackTranscriptTurn(transcriptUndo)
-		}
-		if !directReplyAttemptSupplemented(err) {
-			break
-		}
+	attemptCtx, transcriptUndo := withTranscriptUndo(replyCtx)
+	reply, err := r.replyTo(attemptCtx, event, text)
+	// 这一轮没发出去就撤回它写的续接记录，否则以后几轮会以为它已经回过了。
+	// 纯静默轮本身不写续接记录，这里只撤回异常写入的记录。
+	var silentFinish *modelSilentFinishError
+	if err != nil && !errors.As(err, &silentFinish) {
+		r.rollbackTranscriptTurn(transcriptUndo)
 	}
 	r.abandonReplyStream(ctx, event)
 	timelineOutcome := "replied"
@@ -2663,9 +2600,6 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		timelineOutcome = "not_replied"
 	}
 	r.recordReplyTimeline(ctx, timelineOutcome)
-	if err == nil {
-		r.noteSenderTurnReplyComplete(event)
-	}
 	record.Duration = time.Since(start).Milliseconds()
 	// 出错也要带上：resolver 可能已经把图发出去了才在后面某步失败，这时事件页
 	// 只写「处理异常」会让人以为什么都没发。
@@ -4377,7 +4311,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			return resp.Reply, nil
 		}
 	}
-	r.openDirectReply(ctx)
 	olderSummary := ""
 	sessionThread := ""
 	summaryRecompressed := false
@@ -4618,10 +4551,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		dependencyHistory := mergeMessageHistory(replyHistory, latestHistory, len(replyHistory)+len(latestHistory))
 		if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))); len(images) > 0 {
 			dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil}
-			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
-			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
-		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, r.withLaterSenderMessages(turnMessageIDs, replyHistory, event))
+		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, r.withSteeredMessages(ctx, event, turnMessageIDs))
 		if entityIndexMessage != nil {
 			messages = append(messages, *entityIndexMessage)
 		}
@@ -4724,19 +4655,13 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		event.imageContextNotice = "有历史或插件来源图片已失效并被单独跳过；不要推测这些图片的内容。"
 	}
 	contextImageURLs = withoutMessageImageURLs(contextImageURLs, messages)
-	// 追发合并进来的那几条，图片也要一起带上。
-	//
-	// 下面 updatedReplyRequestText 只把补充消息的「文字」并进当前问题，图片段一直
-	// 留在各自的事件里没人取。于是「先发一张图、再补一张图问哪个好」这种一轮两图
-	// 的场景，模型只收到根消息那一张，而正文里明明写着两张——它既答不准，也说不清
-	// 该处理哪一张。媒体按 segmentMediaTurnKey 去重，来源消息号照样标在段上。
+	// 积压合并进来的那几条，图片也要一起带上，否则模型只收到根消息那一张。
+	// 媒体按 segmentMediaTurnKey 去重，来源消息号照样标在段上。
 	var replyNow time.Time
 	if boolValue(cfg.PromptInjectTime, true) {
 		replyNow = r.replyClockNow(cfg, event)
 	}
-	// 只取一次快照：媒体和文字用同一批补充，且读到的这批记成本版已覆盖。
-	promptSupplements := r.directReplySupplementsForPrompt(ctx)
-	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(append(append([]proactiveReplyCandidate(nil), promptSupplements...), backlogReplyTurnFromContext(ctx)...)))
+	messageEvent := attachInboundTurnMedia(event, replyTurnCandidateEvents(backlogReplyTurnFromContext(ctx)))
 	currentAnnotation := promptAnnotation{
 		BotID:        firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
 		WakeGuidance: cfg.prompt(promptWakeOnlySpec),
@@ -4750,9 +4675,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	} else {
 		currentText = currentPromptTextWithSemanticContext(event, cleanText, semanticContext, currentAnnotation)
 	}
-	unrenderedSupplements := filterUnrenderedTurnCandidates(promptSupplements, renderedTurnIDs)
 	unrenderedBacklog := filterUnrenderedTurnCandidates(backlogReplyTurnFromContext(ctx), renderedTurnIDs)
-	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(unrenderedSupplements, event))
 	currentText = backlogReplyRequestText(currentText, event, unrenderedBacklog)
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
 	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
@@ -4823,9 +4746,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		currentMessage = appendLLMMessageText(currentMessage, "【群成员头像匹配】\n"+avatarMatch)
 	}
 	currentMessage.Priority = llm.MessagePriorityCurrent
-	// 点名承接哪几条连发由这里决定，同时把还卡在路由里的那几条接过来：提示词里
-	// 点名的和交接过来的是同一批（见 sender_burst.go）。
-	event.carryOver, event.carryOverSet = r.claimCarryOver(ctx, event, replyHistory), true
+	// 同一个人更早连发、还没回的那几条，这一轮点名承接。
+	event.carryOver, event.carryOverSet = pendingEarlierMessages(replyHistory, event, pendingEarlierMessagesLimit, cfg), true
 	event.replyQuoteCandidates = r.replyQuoteCandidates(ctx, event)
 	if carryNote := turnCarryOverNote(cfg, event, replyHistory); carryNote != "" {
 		messages = append(messages, llm.Message{
@@ -5212,7 +5134,6 @@ func (r *Runtime) deliverResolverMessages(ctx context.Context, event MessageEven
 	if alreadyDelivered {
 		r.recordSentMessage(ctx, directMsg)
 		outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
-		r.noteSenderTurnDelivered(ctx, event)
 		cleanupLocalMediaFilesLater(resp.VideoURLs, resolverLocalMediaTTL)
 		return reply, nil
 	}
@@ -5371,15 +5292,11 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	promptSession := r.groupPromptSession(event)
 	// replyKey 只给主回复（含没走极简聊天的）：记设置页的请求构成、重跑时沿用上一版的工具结果。
 	replyKey := ""
-	var redoTools *replyRedoTools
 	if purpose := llmUsagePurposeFromContext(ctx); purpose == "" || purpose == PurposeReply {
-		redoTools = replyRedoToolsFromContext(ctx)
 		replyKey = replySessionKey(event)
 	}
-	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx)
-	// 别人这时候直接找机器人，接进这一轮的下一步，见 session_turn_gate.go。
-	steer, closeSteer := r.openSessionSteer(ctx, event)
-	interjections := combineInterjections(directInterjections, steerInterjections(steer))
+	// 这一轮跑着时新来的、接进这一轮的消息，下一步规划前取走，见 session_turn_gate.go。
+	interjections := steerInterjections(r.sessionSteerFor(ctx, event))
 	observer := r.agentRunObserver(event)
 	identity := callerIdentityForEvent(cfg, event)
 	identity.Background = backgroundRunContext(ctx)
@@ -5401,7 +5318,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		LoadedTools:   promptSession.loadedTools(),
 		ToolsLoaded:   promptSession.rememberTools,
 		Interjections: interjections,
-		Redo:          redoTools.previous(),
 		Directed:      event.ToMe || event.Kind == EventKindPrivate,
 		CallerClock:   gatewayMode,
 	})
@@ -5409,12 +5325,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		// 纯文本里的 <sticker>/<react> 先摘成收尾字段，后面的播报、续接记录和静默判断都只看正文。
 		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields, r.shownStickerShortIDs(event))
 	}
-	if err == nil {
-		redoTools.remember(resp.Executed)
-	}
-	stopInterjections()
-	// 接进来却没赶上被取走的，这一轮结束后另起一轮答。
-	r.replySteerLeftovers(closeSteer())
 	if replyKey != "" && err == nil {
 		r.recordReplyContext(event, cfg, requestRecorder)
 	}
@@ -7412,7 +7322,7 @@ func (r *Runtime) resolveModelReplyTargetID(ctx context.Context, event MessageEv
 		r.recordOutgoingReplyDiscard(ctx, event, "invalid_target")
 		return ""
 	}
-	knownCandidate := id == strings.TrimSpace(event.MessageID) || r.directReplyIncludesMessage(ctx, id)
+	knownCandidate := id == strings.TrimSpace(event.MessageID) || r.steeredIntoTurn(ctx, event, id)
 	if !knownCandidate {
 		for _, candidate := range event.replyQuoteCandidates {
 			if strings.TrimSpace(candidate.MessageID) == id {
@@ -7657,9 +7567,7 @@ func (r *Runtime) sendWithMessageIDs(ctx context.Context, event MessageEvent, re
 // 处理，只按平台长度兜底。
 func (r *Runtime) sendErrorNoticeWithEvidence(ctx context.Context, event MessageEvent, text string) ([]string, bool, error) {
 	cfg := r.effectiveConfigForEvent(event)
-	// 错误提示不是模型对这条消息的回答，不能让连发交接据此落定（见 sender_burst.go），
-	// 落库后也按系统报错提示渲染，不当作机器人自己说的话。
-	ctx = withoutCarryOverDelivery(ctx)
+	// 落库后按系统报错提示渲染，不当作机器人自己说的话。
 	ctx = withSubscriptionPush(ctx, subscriptionPushErrorNotice)
 	// 错误提示是对当前这条消息的回应，引用照旧、不额外 @：真正要点名的是订阅推送。
 	messageIDs, err := r.deliverChunks(ctx, event, splitReply(text, notificationChunkSize), cfg, outboundDecoration{ReplyToCurrent: true})
@@ -8004,44 +7912,6 @@ func (r *Runtime) sendChannelPayloadWithRetry(ctx context.Context, msg OutgoingM
 		}
 	}
 	return nil, fmt.Errorf("diana: send failed after %d attempts: %w", attempts, lastErr)
-}
-
-// withLaterSenderMessages 在历史跳过名单里加上当前发言者在触发消息之后、还可能并进
-// 本轮的消息。入站消息一到就进历史，合并判定要再等几秒，判成补充时 Agent 已经拿着
-// 含这条的历史在跑，补充又以【补充】接进下一步，同一句话在请求里出现两遍，还排在
-// 当前消息前面。11-01～02 生产 125 个带补充的主回复请求里 72 个如此。
-//
-// 只跳过还在连发登记表里的（路由中、等着并进来或自己在回答的）。已经单独定案、
-// 注销了登记的（判了不接话、自己回完了）既不会以【补充】接进来，也不会再有人回，
-// 从历史里拿掉就整句丢了：12-09 生产里群友要大家定时发生日祝福，6 秒后同一人补了
-// 日期，路由判它在回别人、不接话，本轮历史又把它跳过，机器人反问是哪天。
-func (r *Runtime) withLaterSenderMessages(skip map[string]bool, history []MessageEvent, event MessageEvent) map[string]bool {
-	sender := strings.TrimSpace(event.UserID)
-	if sender == "" || event.Outbound {
-		return skip
-	}
-	var out map[string]bool
-	for _, item := range history {
-		messageID := strings.TrimSpace(item.MessageID)
-		if messageID == "" || item.Outbound || item.Time <= event.Time ||
-			strings.TrimSpace(item.UserID) != sender || item.GroupID != event.GroupID {
-			continue
-		}
-		if !skip[messageID] && !r.senderTurnOpen(item) {
-			continue
-		}
-		if out == nil {
-			out = make(map[string]bool, len(skip)+1)
-			for id := range skip {
-				out[id] = true
-			}
-		}
-		out[messageID] = true
-	}
-	if out == nil {
-		return skip
-	}
-	return out
 }
 
 func (r *Runtime) rememberOutgoingWithMessageID(ctx context.Context, source MessageEvent, msg OutgoingMessage, messageID string) {
@@ -8453,16 +8323,11 @@ func (r *Runtime) sendForwardNodesWithResult(ctx context.Context, event MessageE
 		return r.callOneBotAPIForEvent(callCtx, event, action, params)
 	})
 	if err != nil {
-		if errors.Is(err, errOutboundOutcomeUnconfirmed) {
-			r.noteSenderTurnUnconfirmed(ctx, event)
-		}
 		return nil, err
 	}
 	outboundTurnFromContext(ctx).recordSentForward(len(nodes))
 	outboundTurnFromContext(ctx).recordSentMessageID(apiMessageID(result))
 	r.groupOwnSends.note(event, time.Now())
-	// 和逐条发送一样：确认送达（含结果不明后确认到的）才算回出去。
-	r.noteSenderTurnDelivered(ctx, event)
 	return result, nil
 }
 

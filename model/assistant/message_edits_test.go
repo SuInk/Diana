@@ -131,10 +131,9 @@ func TestRuntimeKnownMessageEditStopsBeforeInboundSideEffects(t *testing.T) {
 		}
 		runtime.replyInterruptMu.Lock()
 		directed := len(runtime.latestDirectedInbound)
-		turns := len(runtime.senderTurns)
 		runtime.replyInterruptMu.Unlock()
-		if directed != 0 || turns != 0 {
-			t.Fatalf("known edit registered as a new user turn: directed=%d sender_turns=%d", directed, turns)
+		if directed != 0 {
+			t.Fatalf("known edit registered as a new user turn: directed=%d", directed)
 		}
 	})
 
@@ -170,10 +169,9 @@ func TestRuntimeKnownMessageEditStopsBeforeInboundSideEffects(t *testing.T) {
 		}
 		runtime.replyInterruptMu.Lock()
 		directed := len(runtime.latestDirectedInbound)
-		turns := len(runtime.senderTurns)
 		runtime.replyInterruptMu.Unlock()
-		if directed != 0 || turns != 0 {
-			t.Fatalf("known private edit registered as a new user turn: directed=%d sender_turns=%d", directed, turns)
+		if directed != 0 {
+			t.Fatalf("known private edit registered as a new user turn: directed=%d", directed)
 		}
 	})
 

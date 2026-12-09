@@ -6,25 +6,36 @@ import (
 	"testing"
 )
 
-// 同一个人追发并进这一轮后，回复引用挂在最晚那条上，不再挂在最早的触发消息上
+// 同一个人接着说的话接进这一轮后，回复引用挂在最晚那条上，不再挂在最早的触发消息上
 // （生产 2026-11-03：「我听到了」之后连发四条点评，回复讲点评，引用的却是「我听到了」）。
 func replyAnchorTestRuntime(mode ReplyDecorationMode) (*Runtime, *recordingChannel) {
 	channel := &recordingChannel{}
-	p := &topicTestProvider{result: `{"relation":"supplement","confidence":0.99}`}
+	p := &burstReplyProvider{}
 	r := NewRuntime(BotConfig{BotAccount: "42", ReplyReferenceMode: mode}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 	return r, channel
+}
+
+// steeredReplyTurn 让 root 拿到回复权、开着接入口，模拟这一轮正在跑。
+func steeredReplyTurn(t *testing.T, r *Runtime, root MessageEvent) context.Context {
+	t.Helper()
+	ctx, release, err := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-"+root.MessageID), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release)
+	r.noteSessionTurnSender(ctx, root)
+	return ctx
 }
 
 func mergedReplyTurn(t *testing.T, r *Runtime) (context.Context, MessageEvent, MessageEvent) {
 	t.Helper()
 	root := directedGroupMessage("10001", "user", "我听到了")
 	root.Time = 100
-	ctx, finish := r.beginDirectReply(context.Background(), root)
-	t.Cleanup(finish)
+	ctx := steeredReplyTurn(t, r, root)
 	follow := directedGroupMessage("10005", "user", "opus 那版最难听")
 	follow.Time = 110
-	if _, merged := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !merged {
-		t.Fatal("follow-up not merged")
+	if !r.steerIntoRunningTurn(follow, follow.RawMessage, true) {
+		t.Fatal("follow-up not steered in")
 	}
 	return ctx, root, follow
 }
@@ -99,6 +110,7 @@ func TestModelMarkerForMergedFollowUpIsKept(t *testing.T) {
 
 // 补的是一张贴纸：那只是个反应，不进引用候选，on 档自动引用也不挂在它上面
 // （生产 2026-11-12：「欲火焚身」之后甩了张贴纸，回复「这还差不多」挂在了贴纸下面）。
+// 现在带图的消息本来就不接进这一轮。
 func TestReplyQuoteCandidatesSkipStickerOnlyFollowUp(t *testing.T) {
 	r, _ := replyAnchorTestRuntime(ReplyDecorationAuto)
 	ctx, root, follow := mergedReplyTurn(t, r)
@@ -106,8 +118,8 @@ func TestReplyQuoteCandidatesSkipStickerOnlyFollowUp(t *testing.T) {
 		Kind: EventKindGroup, GroupID: root.GroupID, UserID: root.UserID, MessageID: "10007", Time: 120,
 		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"file_id": "s1", "sub_type": "telegram_sticker", "summary": "😆"}}},
 	}
-	if _, merged := r.mergeIntoActiveDirectReply(ctx, sticker, ""); !merged {
-		t.Fatal("sticker follow-up not merged")
+	if r.steerIntoRunningTurn(sticker, "", false) {
+		t.Fatal("a sticker carries media and must not be steered in")
 	}
 	candidates := r.replyQuoteCandidates(ctx, root)
 	if len(candidates) != 2 || candidates[0].MessageID != root.MessageID || candidates[1].MessageID != follow.MessageID {
@@ -125,15 +137,14 @@ func TestReplyAnchorPrefersMessageAddressedToBot(t *testing.T) {
 	r, channel := replyAnchorTestRuntime(ReplyDecorationOn)
 	root := directedGroupMessage("20001", "user", "你先获取头像再那个")
 	root.Time = 100
-	ctx, finish := r.beginDirectReply(context.Background(), root)
-	t.Cleanup(finish)
+	ctx := steeredReplyTurn(t, r, root)
 	aside := MessageEvent{
 		Kind: EventKindGroup, GroupID: root.GroupID, UserID: root.UserID, MessageID: "20002", Time: 112,
 		RawMessage: "哦你们一个学校的",
 		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "哦你们一个学校的"}}},
 	}
-	if _, merged := r.mergeIntoActiveDirectReply(ctx, aside, aside.RawMessage); !merged {
-		t.Fatal("aside not merged")
+	if !r.steerIntoRunningTurn(aside, aside.RawMessage, false) {
+		t.Fatal("aside from the same sender not steered in")
 	}
 	if got := r.replyAnchorEvent(ctx, root).MessageID; got != root.MessageID {
 		t.Fatalf("anchor = %q, want the message addressed to the bot %q", got, root.MessageID)
@@ -156,11 +167,10 @@ func TestReplyAnchorKeepsLatestWhenNoneAddressBot(t *testing.T) {
 		}
 	}
 	root := plain("30001", "我听到了", 100)
-	ctx, finish := r.beginDirectReply(context.Background(), root)
-	t.Cleanup(finish)
+	ctx := steeredReplyTurn(t, r, root)
 	follow := plain("30002", "感觉就 opus 最难听", 110)
-	if _, merged := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !merged {
-		t.Fatal("follow-up not merged")
+	if !r.steerIntoRunningTurn(follow, follow.RawMessage, false) {
+		t.Fatal("follow-up from the same sender not steered in")
 	}
 	if got := r.replyAnchorEvent(ctx, root).MessageID; got != follow.MessageID {
 		t.Fatalf("anchor = %q, want latest %q", got, follow.MessageID)

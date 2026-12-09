@@ -174,20 +174,6 @@ func (r *Runtime) refreshRememberedMessageEdit(event MessageEvent, storedSession
 	}
 	r.mu.Unlock()
 
-	// A not-yet-claimed event has a routing placeholder with no durable inbound
-	// ID. Refresh that placeholder so the worker sees the edited event. Once it
-	// has been claimed, keep the turn's original processing snapshot intact.
-	mergeKey := directReplyMergeKey(event)
-	if mergeKey == "" {
-		return event
-	}
-	r.replyInterruptMu.Lock()
-	if turn := r.senderTurnLocked(mergeKey, strings.TrimSpace(event.MessageID)); turn != nil && turn.inboundID == "" && turn.stage == senderTurnRouting {
-		if !messageEventRevisionOlder(event, turn.event) {
-			turn.event = event
-		}
-	}
-	r.replyInterruptMu.Unlock()
 	return event
 }
 

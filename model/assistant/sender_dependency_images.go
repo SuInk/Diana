@@ -44,6 +44,9 @@ const (
 	senderDependencyImageMaxImages = 4
 	// senderDependencyImageDownloadBudget 是下载原图的总时限。
 	senderDependencyImageDownloadBudget = 60 * time.Second
+	// senderDependencyImageLateWindow 是当前消息之后还认的补图时长：先问「哪个好」、
+	// 几十秒内补上图，图也算在这一问上。
+	senderDependencyImageLateWindow = 60 * time.Second
 	// 看不了图时等描述的时限：第一张、之后每张、封顶。
 	senderDependencyDescriptionFirstBudget = 90 * time.Second
 	senderDependencyDescriptionExtraBudget = 30 * time.Second
@@ -175,7 +178,7 @@ func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEve
 		if item.Time < windowStart {
 			break
 		}
-		if item.Time > event.Time+int64(senderImageFollowUpWindow/time.Second) || isPokeHistoryEvent(item) {
+		if item.Time > event.Time+int64(senderDependencyImageLateWindow/time.Second) || isPokeHistoryEvent(item) {
 			continue
 		}
 		if event.Kind == EventKindGroup && !samePromptGroupScope(event, item) {

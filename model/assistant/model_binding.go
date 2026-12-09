@@ -52,8 +52,7 @@ const (
 	// 下面几个以前只是调用点里的字面量，没进这张表：界面上指不了，也没法单独绑，
 	// 实际跟着「本次调用的分组」跑。它们问的都要写出成段文字（RSS 那个还要写出
 	// 发给用户的通知正文），归后台生成。
-	PurposeRSSWatchJudge    = "rss_watch_judge"
-	PurposeDirectReplyTopic = "direct_reply_topic"
+	PurposeRSSWatchJudge = "rss_watch_judge"
 	// 下面两个也是写给用户看的话，以前不在表里：旁路调用查不到归属就按意图识别
 	// 取模型，意图识别绑了只做判断的模型时，它们每次都先失败一次再降级。
 	// PurposeQQFeedbackReply 是 QQ 官方单聊回复被赞踩后回的那一句，见 qq_feedback.go。
@@ -108,7 +107,6 @@ var llmPurposeGroup = map[string]string{
 	// 发出前同步跑，见 replyPathPurposes。提示改写的结果直接发进聊天，往往是对话模型
 	// 刚出错的时候，再绕回对话模型最不稳，人设由 withUserFacingPersona 补上。
 	PurposeSemanticReference:       llm.GroupBackground,
-	PurposeDirectReplyTopic:        llm.GroupBackground,
 	PurposeContextSummary:          llm.GroupBackground,
 	PurposeForwardContentSafety:    llm.GroupBackground,
 	PurposeReplyAccountSafety:      llm.GroupBackground,
@@ -144,7 +142,7 @@ var modelBindingGroups = []string{
 // replyPathPurposes 是后台生成里在这一轮回复发出前同步跑的用途：对方在等，没设思考
 // 强度时按低档兜底，见 withRouterReasoningFallbackRun。
 var replyPathPurposes = map[string]bool{
-	PurposeSemanticReference: true, PurposeDirectReplyTopic: true, PurposeContextSummary: true,
+	PurposeSemanticReference: true, PurposeContextSummary: true,
 	PurposeForwardContentSafety: true, PurposeReplyAccountSafety: true, PurposeReplySuppression: true,
 	PurposeUpstreamRejectionNotice: true, PurposeAccountSafetyNotice: true, PurposeErrorNotice: true,
 	PurposeQQFeedbackReply:   true,

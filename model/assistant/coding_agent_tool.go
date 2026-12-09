@@ -235,8 +235,6 @@ func (t *dianaCodingTool) announceCodingJob(ctx context.Context, text string) bo
 		log.Printf("diana coding accept card not sent: %v", err)
 		return false
 	}
-	// 话已经出去了：这一轮不能再被合并重来，否则重新生成时会把受理消息再发一遍。
-	t.runtime.sealDirectReply(ctx)
 	return true
 }
 
@@ -247,7 +245,6 @@ func (t *dianaCodingTool) postCodingResultBody(ctx context.Context, body string)
 		log.Printf("diana coding result body not posted: %v", err)
 		return false
 	}
-	t.runtime.sealDirectReply(ctx)
 	return true
 }
 

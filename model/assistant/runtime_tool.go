@@ -337,7 +337,6 @@ func (r *Runtime) sendForwardPluginResponse(ctx context.Context, event MessageEv
 					r.recordSentMessage(ctx, message)
 				}
 			}
-			r.noteSenderTurnDelivered(ctx, event)
 			cleanupLocalMediaFilesLater(resolverPluginResponseVideoURLs(resp, messages), resolverLocalMediaTTL)
 			return nil
 		}

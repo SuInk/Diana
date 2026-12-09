@@ -279,7 +279,6 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, outgoingMessageFingerprint(msg))
 	if alreadyDelivered {
 		outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
-		r.noteSenderTurnDelivered(ctx, event)
 		return replayedOutboundResult(replayedMessageID), nil
 	}
 	r.recordInboundDelivery(outboundTurnID(ctx), event, OutboundDeliveryGenerated, "", "")
@@ -303,9 +302,6 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	})
 	if err != nil {
 		r.recordInboundDelivery(outboundTurnID(ctx), event, OutboundDeliveryFailed, "", err.Error())
-		if errors.Is(err, errOutboundOutcomeUnconfirmed) {
-			r.noteSenderTurnUnconfirmed(ctx, event)
-		}
 		return nil, err
 	}
 	messageID := apiMessageID(result)
@@ -333,10 +329,6 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	outboundTurnFromContext(ctx).recordSentMessageID(messageID)
 	r.groupOwnSends.note(event, time.Now())
 	if outboundContextRememberEnabled(ctx) {
-		// 连发交接据此落定（见 sender_burst.go）。结果不明的发送经回推或历史确认送达后
-		// 也走到这里（confirmOutboundOutcome 返回成功）；确认不了的是
-		// errOutboundOutcomeUnconfirmed 另记为结果不明，不能通过补充消息重排而重发。
-		r.noteSenderTurnDelivered(ctx, event)
 		if !r.rememberTelegramPhotoResults(ctx, event, msg, result) {
 			r.rememberOutgoingWithMessageIDAndTime(ctx, event, msg, messageID, sentTime)
 		}

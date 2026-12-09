@@ -170,7 +170,7 @@ func (r *Runtime) handleImageTaskFailure(ctx context.Context, item reservedSubag
 		if rewritten, ok := r.rewriteNoticeText(ctx, item.event, advice.personaSource(item.task.Name), cfg.PromptOverrides.text(promptErrorNoticeSpec), PurposeErrorNotice); ok {
 			persona = true
 			notice = rewritten
-			sendErr = r.sendSubagentFollowup(withoutCarryOverDelivery(ctx), item.event, rewritten)
+			sendErr = r.sendSubagentFollowup(ctx, item.event, rewritten)
 			sent = sendErr == nil
 		}
 	}

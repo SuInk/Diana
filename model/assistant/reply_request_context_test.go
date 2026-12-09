@@ -2,7 +2,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -14,27 +13,6 @@ func quotedPowerEvent(id, watts string) MessageEvent {
 	event := directedGroupMessage(id, "user", "")
 	event.Quoted = &QuotedMessage{MessageID: "quote-" + id, UserID: "author", SenderName: "TeaSU", RawMessage: "按" + watts + "W算吧"}
 	return event
-}
-
-func TestReplyClassifierRetainsOriginalAndAcceptedQuotes(t *testing.T) {
-	root := quotedPowerEvent("root", "45")
-	prior := quotedPowerEvent("prior", "80")
-	p := &topicTestProvider{result: `{"relation":"repeat","confidence":0.99}`}
-	p.onTopic = func(req llm.GenerateRequest) {
-		var payload struct {
-			Original map[string]any        `json:"original_question_quoted"`
-			Prior    []replyRequestContext `json:"accepted_supplement_requests"`
-		}
-		if err := json.Unmarshal([]byte(req.Messages[1].Content), &payload); err != nil {
-			t.Fatal(err)
-		}
-		if payload.Original["text"] != "按45W算吧" || len(payload.Prior) != 1 || payload.Prior[0].Quoted["text"] != "按80W算吧" {
-			t.Fatalf("lost quote conditions: %+v", payload)
-		}
-	}
-	r := topicTestRuntime(p)
-	follow := directedGroupMessage("next", "user", "继续按刚才的算")
-	r.classifyDirectReplyTopic(context.Background(), root, []proactiveReplyCandidate{{Event: prior}}, follow, follow.RawMessage)
 }
 
 func TestReplyRequestDistinguishesUnavailableAndInferredQuotes(t *testing.T) {
@@ -64,16 +42,11 @@ type quotedCorrectionProvider struct {
 }
 
 func (p *quotedCorrectionProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	for _, m := range req.Messages {
-		if strings.Contains(m.Content, directReplyTopicPrompt) {
-			return &llm.GenerateResponse{Text: `{"relation":"correction","confidence":0.99}`}, nil
-		}
-	}
 	resp, err := p.base.Generate(ctx, req)
 	if err == nil && resp != nil && !strings.Contains(resp.Text, "send_confidence") && len(p.base.requestsSnapshot()) == 2 {
 		var found bool
 		for _, m := range req.Messages {
-			if (strings.Contains(m.Content, "当前同轮补充消息") || strings.Contains(m.Content, "用户在你处理期间发来的补充")) && strings.Contains(m.Content, "按80W算吧") {
+			if strings.Contains(m.Content, sessionSteerPrompt) && strings.Contains(m.Content, "按80W算吧") {
 				found = true
 			}
 		}
@@ -113,8 +86,8 @@ func TestQuotedCorrectionRegeneratesWithEffectiveRequest(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("reply did not finish")
 	}
-	if handled || outcome != "merged_into_reply" {
-		t.Fatalf("correction not merged: %s", outcome)
+	if handled || outcome != inboundOutcomeSteeredIntoTurn {
+		t.Fatalf("correction not steered in: %s", outcome)
 	}
 	if sent := r.channel.(*recordingChannel).sentSnapshot(); len(sent) != 1 || sent[0].Text != "按80W计算，一小时耗电0.08度" {
 		t.Fatalf("stale reply sent: %+v", sent)

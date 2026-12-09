@@ -14,9 +14,8 @@ import (
 // （补充、修正，或撤回后的重发），旧回复在首条消息发出之前放弃，由新消息
 // 那一轮结合上下文一并回答，避免群里连着发出高度重复的回复。
 //
-// 这套按「直呼登记」取代的机制不管私聊，也不管走追发合并（beginDirectReply）的
-// 那些轮次。同一个人连发的取代由 sender_burst.go 负责，群聊私聊都算：私聊队列
-// 早已不是按会话串行，连发两三条同样会被各回一遍。
+// 这套按「直呼登记」取代的机制不管私聊，也不管对话回复的轮次（withChatReplyTurn）：
+// 同一个人在对话回复跑着时说的话接进那一轮（见 session_turn_gate.go），不需要丢掉重答。
 //
 // 撤回本身不取消回复：用户只撤回没重发时机器人照常回答（产品决策——撤回的
 // 话往往正是想被看到的那句）。撤回登记只有一个用途：回复一条已撤回的消息时
@@ -151,9 +150,8 @@ func (r *Runtime) noteDirectedInbound(event MessageEvent) {
 // 直接叫我了」。让位之后由直呼那一轮一并回答，pendingEarlierMessage 会让它
 // 明确承接前一条，不会显得前一条被跳过。
 func (r *Runtime) inboundTriggerSuperseded(ctx context.Context, event MessageEvent) bool {
-	// These turns only regenerate for semantically accepted supplements. A new
-	// directed message on another topic must never cancel their pending answer.
-	if _, ok := ctx.Value(directReplyRunContextKey{}).(directReplyRunContext); ok {
+	// 对话回复的轮次不让位：后来的话接进这一轮，丢掉这一版只会让人干等。
+	if chatReplyTurn(ctx) {
 		return false
 	}
 	if event.Kind == EventKindPrivate {
@@ -168,12 +166,6 @@ func (r *Runtime) inboundTriggerSuperseded(ctx context.Context, event MessageEve
 	mark, ok := r.latestDirectedInbound[key]
 	r.replyInterruptMu.Unlock()
 	if !ok || mark.messageID == messageID || time.Since(mark.at) > replyInterruptRetention {
-		return false
-	}
-	// A newer directed message may already have been folded into this active
-	// direct-reply run. In that case regeneration covers the newer trigger, so
-	// treating it as an external superseding turn would discard the merged reply.
-	if r.directReplyIncludesMessage(ctx, mark.messageID) {
 		return false
 	}
 	if r.shouldHandleChatTrigger(event, directedInboundText(event)) {
@@ -192,12 +184,7 @@ func (r *Runtime) interruptedReplyError(ctx context.Context, event MessageEvent)
 	// 看不到成功，而随后那一轮会因为草稿已被消费而报告失败，最后呈现为
 	// 「创建成功却提示失败」。
 	if hasExternalSideEffect(ctx) {
-		r.sealDirectReply(ctx)
-		r.markSenderTurnSideEffect(event)
 		return nil
-	}
-	if r.directReplyHasNewSupplements(ctx) {
-		return errDirectReplySupplemented
 	}
 	if r.inboundTriggerSuperseded(ctx, event) {
 		return errReplyTriggerSuperseded
@@ -205,14 +192,19 @@ func (r *Runtime) interruptedReplyError(ctx context.Context, event MessageEvent)
 	if err := r.triggeredDeliveryCoversProactiveReply(event); err != nil {
 		return err
 	}
-	// 同一个人后到的消息已经接过了这一轮（连发取代，或者文字那一轮把这张图当候选
-	// 依赖图一起答了）。只拦对话回复：链接解析、插件指令没有人会替它们补发。
-	// 没被取代就在同一把锁里记成「开始发送」，之后不再被连发取代：半截话比多回一条更糟。
-	_, inDirectRun := ctx.Value(directReplyRunContextKey{}).(directReplyRunContext)
-	if !r.passSenderTurnSendGate(event, inDirectRun) {
-		return errReplyTriggerSuperseded
-	}
 	return nil
+}
+
+// chatReplyTurnContextKey 标记这一轮是对话回复（不是链接解析、插件指令、主人命令）。
+type chatReplyTurnContextKey struct{}
+
+func withChatReplyTurn(ctx context.Context) context.Context {
+	return context.WithValue(ctx, chatReplyTurnContextKey{}, true)
+}
+
+func chatReplyTurn(ctx context.Context) bool {
+	chat, _ := ctx.Value(chatReplyTurnContextKey{}).(bool)
+	return chat
 }
 
 func directedInboundText(event MessageEvent) string {

@@ -69,7 +69,6 @@ func TestTextPurposesStayOffIntent(t *testing.T) {
 		PurposeMemorySummary:        llm.GroupBackground,
 		PurposeRelationshipEvaluate: llm.GroupBackground,
 		PurposeContextSummary:       llm.GroupBackground,
-		PurposeDirectReplyTopic:     llm.GroupBackground,
 		PurposeErrorNotice:          llm.GroupBackground,
 		PurposeReplySuppression:     llm.GroupBackground,
 		PurposeQQFeedbackReply:      llm.GroupBackground,

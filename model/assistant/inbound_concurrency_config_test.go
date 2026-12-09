@@ -113,34 +113,29 @@ func (p *concurrentBurstProvider) stats() (int, int) {
 	return p.replies, p.maxActiv
 }
 
-// TestPrivateBurstFoldsIntoActiveDirectReply：私聊连发的补充或重复现在并入正在生成的回复。
-func TestPrivateBurstFoldsIntoActiveDirectReply(t *testing.T) {
-	provider := &capturingLLMProvider{reply: `{"relation":"repeat","confidence":0.95,"reason":"同一个请求再说一遍"}`}
+// TestPrivateBurstSteersIntoRunningTurn：私聊连发的后几句接进正在跑的那一轮，别人的私聊不接。
+func TestPrivateBurstSteersIntoRunningTurn(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "owner"},
-		nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+		nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return &capturingLLMProvider{}, nil })
 	root := privateEvent("30004", "burst-1", "戳我一下")
-	if key := directReplyMergeKey(root); key == "" {
-		t.Fatal("private chat has no direct reply merge key")
-	}
-	ctx, finish := runtime.beginDirectReply(context.Background(), root)
-	defer finish()
-
+	ctx, release, _ := runtime.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), root)
+	defer release()
+	runtime.noteSessionTurnSender(ctx, root)
 	for _, follow := range []string{"burst-2", "burst-3"} {
 		event := privateEvent("30004", follow, "戳我")
-		if rootID, merged := runtime.mergeIntoActiveDirectReply(ctx, event, event.RawMessage); !merged || rootID != "burst-1" {
-			t.Fatalf("private follow-up %s merged=%v root=%q", follow, merged, rootID)
+		if !runtime.steerIntoRunningTurn(event, event.RawMessage, true) {
+			t.Fatalf("private follow-up %s not steered in", follow)
 		}
 	}
-	// 别人的私聊不会并进这个人的回复。
-	if _, merged := runtime.mergeIntoActiveDirectReply(ctx, privateEvent("999", "other", "戳我"), "戳我"); merged {
-		t.Fatal("another user's private message merged into this reply")
+	// 别人的私聊是另一个会话，不会接进这个人的回复。
+	if runtime.steerIntoRunningTurn(privateEvent("999", "other", "戳我"), "戳我", true) {
+		t.Fatal("another user's private message steered into this reply")
 	}
 }
 
 // TestPrivateBurstUnderConcurrency 在真实队列上跑一遍连发三句，只验证并发档位本身。
-// 这里的模型不会把连发判成重复或补充，所以每句仍然单独回复；合并由上面那个测试覆盖。
-// 三句的消息时间各隔两分钟，超出连发取代的窗口（sender_burst.go），取代由
-// sender_burst_test.go 覆盖——否则还没开始生成的那句会等后一句的结果，并发数就测不准了。
+// 串行时一句一句回；并行时后几句可能在预处理完时赶上前一句还在生成，接进那一轮一起回，
+// 所以发送条数在 1 到 3 之间，但生成回复的轮次同一时刻只有一轮。
 func TestPrivateBurstUnderConcurrency(t *testing.T) {
 	t.Run("serial", func(t *testing.T) {
 		replies, maxActive, sent := runPrivateBurst(t, 1)
@@ -153,8 +148,8 @@ func TestPrivateBurstUnderConcurrency(t *testing.T) {
 	})
 	t.Run("parallel", func(t *testing.T) {
 		replies, maxActive, sent := runPrivateBurst(t, 2)
-		if replies < 3 || len(sent) != 3 {
-			t.Fatalf("parallel burst produced %d replies / %d sends, want 3 / 3 when follow-ups are not classified as repeats%s", replies, len(sent), describeSentMessages(sent))
+		if replies < 1 || len(sent) < 1 || len(sent) > 3 {
+			t.Fatalf("parallel burst produced %d replies / %d sends, want 1 to 3 sends%s", replies, len(sent), describeSentMessages(sent))
 		}
 		// 预处理可以并行，生成回复的轮次一个会话同一时刻只有一轮（session_turn_gate.go）。
 		if maxActive != 1 {

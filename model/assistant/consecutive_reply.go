@@ -268,17 +268,13 @@ func consecutiveReplyContext(previous replyTurnRecord, event MessageEvent, arriv
 	return builder.String()
 }
 
-// messageSentAt 取这条消息最早的可信时间：进程内记下的到达时间，或平台给的发送
-// 时间（秒级）。交回队列重排后到达记录可能是重排那一刻，平台时间不会变；秒级
-// 截断最多把答案发出后一秒内的消息算成发出前，那么短的时间对方也来不及看答案。
+// messageSentAt 取平台给的发送时间（秒级）。秒级截断最多把答案发出后一秒内的消息
+// 算成发出前，那么短的时间对方也来不及看答案。
 func (r *Runtime) messageSentAt(event MessageEvent) time.Time {
-	arrived := r.senderTurnArrivedAt(event, time.Time{})
 	if event.Time > 0 {
-		if sent := time.Unix(event.Time, 0); arrived.IsZero() || sent.Before(arrived) {
-			return sent
-		}
+		return time.Unix(event.Time, 0)
 	}
-	return arrived
+	return time.Time{}
 }
 
 // truncateReplyExcerpt 取回复开头的一段，压成一行。

@@ -104,7 +104,7 @@ func TestRouterAndReplyPathDefaultToLowReasoningFallback(t *testing.T) {
 		return provider, nil
 	})
 
-	purposes := []string{PurposeProactiveReplyRouter, PurposeReplySendAudit, PurposeDirectReplyTopic, PurposeMemoryExtract}
+	purposes := []string{PurposeProactiveReplyRouter, PurposeReplySendAudit, PurposeMemoryExtract}
 	for _, purpose := range purposes {
 		ctx := withLLMUsagePurpose(context.Background(), purpose)
 		if _, err := r.runLLMRouterProviderOnce(ctx, func(client LLMProvider) (string, error) {

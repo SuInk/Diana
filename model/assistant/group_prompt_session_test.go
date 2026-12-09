@@ -218,48 +218,10 @@ func TestGroupPromptConcurrentToolsAndReset(t *testing.T) {
 	}
 }
 
-// 11-02 生产样本：触发消息「起义嘛」之后三秒同一人补了「有点意思」，它入站就进了
-// 历史，几秒后又被判成补充接进 Agent 的下一步，请求里出现两遍。本轮历史应跳过它，
-// 别人的消息和触发之前的消息照常保留。
-func TestTurnHistorySkipsSenderMessagesAfterTrigger(t *testing.T) {
-	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	at := func(id, user, text string, unix int64) MessageEvent {
-		return MessageEvent{Kind: EventKindGroup, GroupID: "40001", MessageID: id, UserID: user, SenderName: user, RawMessage: text, Time: unix}
-	}
-	earlier := at("50001", "30001", "y 字天团", 1793585300)
-	current := at("50002", "30001", "起义嘛", 1793585363)
-	other := at("50003", "30002", "在呢，怎么啦？", 1793585364)
-	supplement := at("50004", "30001", "有点意思", 1793585366)
-	history := []MessageEvent{earlier, current, other, supplement}
-	// 补充还在路由里，连发登记表里有它。
-	r.noteSenderTurnArrival(supplement)
-	skip := r.withLaterSenderMessages(map[string]bool{"50009": true}, history, current)
-	if !skip["50004"] || !skip["50009"] || skip["50001"] || skip["50003"] {
-		t.Fatalf("skip = %v", skip)
-	}
-	stable := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
-	var joined strings.Builder
-	for _, message := range stable {
-		joined.WriteString(message.Content)
-		joined.WriteString("\n")
-	}
-	if strings.Contains(joined.String(), "有点意思") {
-		t.Fatalf("later supplement stayed in history:\n%s", joined.String())
-	}
-	for _, want := range []string{"y 字天团", "在呢，怎么啦？"} {
-		if !strings.Contains(joined.String(), want) {
-			t.Fatalf("missing %q:\n%s", want, joined.String())
-		}
-	}
-	if got := r.withLaterSenderMessages(nil, []MessageEvent{earlier, current, other}, current); got != nil {
-		t.Fatalf("nothing later from sender, skip = %v", got)
-	}
-}
-
-// 12-09 生产：群友喊大家定时给自己发生日祝福，6 秒后同一人补了日期；补的那条单独
-// 过路由判了不接话、登记已注销，既不会以【补充】接进来也没人再回。本轮历史又跳过
-// 它，机器人反问是哪天。已定案的后续消息要留在历史里。
-func TestTurnHistoryKeepsSettledLaterSenderMessages(t *testing.T) {
+// 同一个人在触发消息之后说的话：已经接进这一轮的，本轮历史跳过它（它会作为接入消息
+// 交给 Agent，不该在请求里出现两遍）；没接进来的（12-09 生产：群友喊大家定时发生日
+// 祝福，6 秒后补了日期，路由判它不接话）留在历史里，否则机器人会反问是哪天。
+func TestTurnHistorySkipsOnlySteeredSenderMessages(t *testing.T) {
 	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	at := func(id, user, text string, unix int64) MessageEvent {
 		return MessageEvent{Kind: EventKindGroup, GroupID: "40001", MessageID: id, UserID: user, SenderName: user, RawMessage: text, Time: unix}
@@ -267,26 +229,29 @@ func TestTurnHistoryKeepsSettledLaterSenderMessages(t *testing.T) {
 	current := at("10021", "30001", "大家帮我定个生日祝福帖", 1793585400)
 	settled := at("10022", "30001", "12 月 18", 1793585406)
 	other := at("10023", "30002", "哪天呀", 1793585406)
-	pending := at("10024", "30001", "再补一句", 1793585408)
-	r.noteSenderTurnArrival(settled)
-	r.finishSenderTurn(settled)
-	r.noteSenderTurnArrival(pending)
-	history := []MessageEvent{current, settled, other, pending}
-	skip := r.withLaterSenderMessages(nil, history, current)
-	if skip["10022"] || skip["10023"] || !skip["10024"] {
+	steered := at("10024", "30001", "再补一句", 1793585408)
+	ctx, release, _ := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), current)
+	defer release()
+	r.noteSessionTurnSender(ctx, current)
+	if !r.steerIntoRunningTurn(steered, steered.RawMessage, false) {
+		t.Fatal("later message from the sender being answered should be steered in")
+	}
+	history := []MessageEvent{current, settled, other, steered}
+	skip := r.withSteeredMessages(ctx, current, map[string]bool{"10029": true})
+	if skip["10022"] || skip["10023"] || !skip["10024"] || !skip["10029"] {
 		t.Fatalf("skip = %v", skip)
 	}
-	stable := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
+	stable := r.stableGroupHistory(ctx, current, r.effectiveConfigForEvent(current), history, true, skip)
 	var joined strings.Builder
 	for _, message := range stable {
 		joined.WriteString(message.Content)
 		joined.WriteString("\n")
 	}
-	if !strings.Contains(joined.String(), "12 月 18") {
-		t.Fatalf("settled later message dropped from history:\n%s", joined.String())
+	if !strings.Contains(joined.String(), "12 月 18") || !strings.Contains(joined.String(), "哪天呀") {
+		t.Fatalf("message not steered in dropped from history:\n%s", joined.String())
 	}
 	if strings.Contains(joined.String(), "再补一句") {
-		t.Fatalf("pending supplement stayed in history:\n%s", joined.String())
+		t.Fatalf("steered message stayed in history:\n%s", joined.String())
 	}
 }
 

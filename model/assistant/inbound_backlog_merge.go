@@ -229,11 +229,10 @@ func backlogReplyTurnFromContext(ctx context.Context) []proactiveReplyCandidate 
 	return turn
 }
 
-// replyTurnCandidates 是这一轮除了回复对象以外一起作答的全部消息：主动回复批次、同一个人
-// 追发的补充，以及积压合并进来的消息。
+// replyTurnCandidates 是这一轮除了回复对象以外一起作答的全部消息：主动回复批次和积压
+// 合并进来的消息。这一轮跑着时新来的走接入口，见 session_turn_gate.go。
 func (r *Runtime) replyTurnCandidates(ctx context.Context) []proactiveReplyCandidate {
-	candidates := r.directReplySupplements(ctx)
-	return append(candidates, backlogReplyTurnFromContext(ctx)...)
+	return backlogReplyTurnFromContext(ctx)
 }
 
 // filterUnrenderedTurnCandidates 滤掉已作为独立同轮补充消息注入进请求列表的候选，

@@ -99,7 +99,5 @@ func (t *dianaInstallPackageTool) announce(ctx context.Context, text string) boo
 		log.Printf("diana install notice not sent: %v", err)
 		return false
 	}
-	// 话已经出去了，这一轮不能再被合并重来，否则提醒会重复发。
-	t.runtime.sealDirectReply(ctx)
 	return true
 }
