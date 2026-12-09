@@ -24,11 +24,20 @@ var (
 //  2. 剥离外层残留的 <send>...</send> 标签，避免旧协议习惯泄漏到静默判断或正文；
 //  3. 空正文、以 <silent/> 开头或显式 silent 指令按静默收尾，<silent reason="..."/> 的原因
 //     （没写 reason 时取标记后面那句话）记进 silentReason（只进事件和日志，不发给用户）；
-//  4. 其余正文去掉夹在中间的 silent 标记后返回。
+//  4. 正文里残留的 XML 工具调用剥掉（send 里的正文救回来），只剩调用时静默；
+//  5. 其余正文去掉夹在中间的 silent 标记后返回。
 func parsePlainTextReplyOutput(raw string) (text string, silent bool, silentReason string) {
 	cleaned := strings.TrimSpace(plainTextThinkPattern.ReplaceAllString(raw, ""))
 	if match := plainTextOuterSendTagPattern.FindStringSubmatch(cleaned); len(match) == 2 && !strings.Contains(strings.ToLower(match[1]), "</send>") {
 		cleaned = strings.TrimSpace(match[1])
+	}
+	// 网关没解析掉的 XML 工具调用走到这里时已经执行不了（收尾、中途消息），只留调用外的
+	// 正文或 send 里的正文；什么都不剩就不说话，绝不把协议发出去。
+	if salvaged, found := SalvageXMLToolCalls(cleaned); found {
+		if salvaged == "" {
+			return "", true, "模型把工具调用写成了正文，没有可发送的内容"
+		}
+		cleaned = salvaged
 	}
 	if cleaned == "" {
 		return "", true, "模型返回空正文，保持静默"

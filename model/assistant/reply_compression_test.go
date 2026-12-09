@@ -44,43 +44,29 @@ func compressionTestRuntime(provider *compressionTestProvider) *Runtime {
 	return NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 }
 
-// 出站最后一道闸：被渲染成人话的工具调用不是回复正文，宁可整轮按失败记账，也不能
-// 发出去。生产事故（2026-09-09 群聊）就是下面这一整行被当成回复发进了群。
-func TestRenderedToolCallNeverLeavesTheOutboundPath(t *testing.T) {
-	leaked := `调用工具：agent_finalize，参数：{"content":"对，确实会跳！\nWARP 用的本来就是 Cloudflare 的动态共享 IP 池，纯纯是负优化喵～"}`
-	for _, reply := range []string{leaked, replySingleMarker + leaked} {
-		p := &compressionTestProvider{err: errors.New("must not call")}
-		got, err := compressionTestRuntime(p).prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, reply)
-		if !errors.Is(err, errRenderedToolCallReply) {
-			t.Fatalf("渲染出来的工具调用应被拦下，实际 got=%q err=%v", got, err)
-		}
-		if got != "" {
-			t.Fatalf("拦截后不能带出任何正文：%q", got)
-		}
-	}
-}
-
-// 别的路径（改写、润色）带出来的收尾标签在出站前剥掉，正文照发；只剩标签就拦下。
-func TestInlineFinalizeTagStrippedOnOutboundPath(t *testing.T) {
+// 出站最后一道闸：XML 写法的工具调用不是回复正文。夹在正文里的剥掉、正文照发；整段
+// 只有调用时宁可整轮按失败记账，也不能发出去（2026-12-08 群里就是这段被拆成五条发了出去）。
+func TestXMLToolCallNeverLeavesTheOutboundPath(t *testing.T) {
+	leaked := "<tool_call>\n<function=tools_execute>\n<parameter=name>search</parameter>\n<parameter=input>{\"action\":\"web\",\"queries\":[\"谷歌 大香蕉3 nano banana\"]}</parameter>\n</function>\n</tool_call>"
 	p := &compressionTestProvider{err: errors.New("must not call")}
 	rt := compressionTestRuntime(p)
-	got, err := rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, `风控看的是整体行为模式[agent_finalize content="风控" render="" silent="false"/>]`)
-	if err != nil || got != "风控看的是整体行为模式" {
-		t.Fatalf("got=%q err=%v", got, err)
+	for _, reply := range []string{leaked, replySingleMarker + leaked} {
+		got, err := rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, reply)
+		if !errors.Is(err, errLeakedToolCallReply) || got != "" {
+			t.Fatalf("XML tool call should be blocked: got=%q err=%v", got, err)
+		}
 	}
-	got, err = rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, "[agent_finalize][/agent_finalize]")
-	if !errors.Is(err, errRenderedToolCallReply) || got != "" {
-		t.Fatalf("tag-only reply should be blocked: got=%q err=%v", got, err)
+	got, err := rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, "出了呀\n"+leaked)
+	if err != nil || got != "出了呀" {
+		t.Fatalf("got=%q err=%v", got, err)
 	}
 }
 
-// 整段是收尾信封（线上 10-27 是成对标签包着信封）时出站前救回 content，
-// 不能把 {"content": 发出去；静默信封不发。
+// 整段是收尾信封时出站前救回 content，不能把 {"content": 发出去。
 func TestFinalizeEnvelopeUnwrappedOnOutboundPath(t *testing.T) {
 	p := &compressionTestProvider{err: errors.New("must not call")}
 	rt := compressionTestRuntime(p)
 	for _, leaked := range []string{
-		`[agent_finalize]{"content": "早上好呀<diana-message/>今天也要加油", "silent": false, "silent_reason": "", "sticker": "", "task_state": null}[/agent_finalize]`,
 		`{"content": "早上好呀<diana-message/>今天也要加油", "silent": false, "sticker": "", "sticker_order": ""}`,
 	} {
 		got, err := rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, leaked)
@@ -88,14 +74,9 @@ func TestFinalizeEnvelopeUnwrappedOnOutboundPath(t *testing.T) {
 			t.Fatalf("%q => got=%q err=%v", leaked, got, err)
 		}
 	}
-	got, err := rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, `[agent_finalize]{"content":"","silent":true,"sticker":""}[/agent_finalize]`)
-	var silent *modelSilentFinishError
-	if !errors.As(err, &silent) || got != "" {
-		t.Fatalf("silent envelope should not send: got=%q err=%v", got, err)
-	}
 	// 正文里引了一段信封形状的 JSON 时整段照发，不吞前面的话。
 	quoted := `格式长这样：{"content":"hi","silent":false}`
-	got, err = rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, quoted)
+	got, err := rt.prepareGeneratedReply(context.Background(), BotConfig{MaxReplyChars: 8000}, quoted)
 	if err != nil || !strings.Contains(got, "格式长这样") || !strings.Contains(got, `"content"`) {
 		t.Fatalf("quoted JSON should send as-is: got=%q err=%v", got, err)
 	}

@@ -455,10 +455,19 @@ run:
 			return fail(err)
 		}
 		resp.ToolCalls = r.normalizeLegacySendCalls(resp.ToolCalls)
+		stripDuplicateXMLToolCalls(resp)
 		lastProvider = resp.Provider
 		lastModel = resp.Model
 		usage = addLLMUsage(usage, resp.Usage)
 		lastText = strings.TrimSpace(resp.Text)
+		// 没有原生调用、正文却是 XML 写法的工具调用：网关没解析，交给下面的 parseAction
+		// 按调用执行，纯文本直出模式也不能把它当成这一轮的回复。
+		xmlToolCall := false
+		if len(resp.ToolCalls) == 0 {
+			if action, found := xmlToolCallAction(lastText); found && action.Action == "tool" {
+				xmlToolCall = true
+			}
+		}
 		emitRunEvent(ctx, req.Observer, RunEvent{
 			TraceID:      traceID,
 			Phase:        RunPhaseModelCompleted,
@@ -471,22 +480,22 @@ run:
 		})
 		// 收尾这一步回来时同一个人又补了一句：答案还没发出去，带着补充重做这一步，
 		// 合成一份答案，不先发一条没看到补充的回复。下一圈开头会把补充接进上下文。
-		isFinalStep := finalStep(resp, lastText, r.cfg.FinalizeFields...)
-		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 {
+		isFinalStep := finalStep(resp, lastText)
+		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 && !xmlToolCall {
 			isFinalStep = true
 		}
 		if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() && isFinalStep {
 			interjectionRedos++
 			continue
 		}
-		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 {
+		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 && !xmlToolCall {
 			text, silent, silentReason := parsePlainTextReplyOutput(lastText)
 			if silent {
 				return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: silentReason}, "silent")
 			}
 			return finish(text, "plain_text")
 		}
-		action, ok := parseAction(lastText, r.cfg.FinalizeFields...)
+		action, ok := parseAction(lastText)
 		nativeToolCall := len(resp.ToolCalls) > 0
 		var nativeCall llm.ToolCall
 		nativeCallIndex := 0
@@ -1193,6 +1202,7 @@ run:
 			return fail(errors.New("LLM returned an empty finalization response"))
 		}
 		resp.ToolCalls = r.normalizeLegacySendCalls(resp.ToolCalls)
+		stripDuplicateXMLToolCalls(resp)
 		lastProvider = resp.Provider
 		lastModel = resp.Model
 		usage = addLLMUsage(usage, resp.Usage)
@@ -1241,7 +1251,7 @@ run:
 		}
 		return finish(action.Content, finishReason)
 	}
-	if action, ok := parseAction(finalText, r.cfg.FinalizeFields...); ok && action.Action == "final" {
+	if action, ok := parseAction(finalText); ok && action.Action == "final" {
 		if action.Silent && !imageTaskQueued {
 			return finishSilent(action, finishReason)
 		}
@@ -1266,7 +1276,7 @@ run:
 	if lastText == "" {
 		lastText = "这次处理没有生成可发送的最终回复，请稍后再试。"
 	}
-	if action, ok := parseAction(lastText, r.cfg.FinalizeFields...); ok && action.Action == "tool" {
+	if action, ok := parseAction(lastText); ok && action.Action == "tool" {
 		return finish("这次处理没有顺利收尾；已经执行过的操作不会重复执行，请稍后再试。", finishReason)
 	}
 	if looksLikeAgentAction(lastText) {
@@ -1924,15 +1934,11 @@ type llmAction struct {
 	Files []FinalizeFile `json:"-"`
 }
 
-// parseAction 解析模型输出的 Agent JSON 动作。declared 是调用方追加的收尾字段，
-// 用来认出包在收尾标签里的信封。
-func parseAction(text string, declared ...FinalizeField) (llmAction, bool) {
-	// 供应商把 function call 渲染成人话时既不是 JSON 动作也不是自然语言正文，
-	// 必须先认出来：收尾调用救回正文，其余交给协议修复，绝不当正文往下走。
-	if action, rendered := renderedToolCallAction(text); rendered {
-		return action, action.Action != ""
-	}
-	if action, inline := inlineFinalizeAction(text, declared...); inline {
+// parseAction 解析模型输出的 Agent JSON 动作。
+func parseAction(text string) (llmAction, bool) {
+	// 网关没解析掉的 XML 工具调用（见 xml_tool_call.go）既不是 JSON 动作也不是正文：
+	// 按调用执行，只有 send 时按收尾解码，绝不当正文往下走。
+	if action, found := xmlToolCallAction(text); found {
 		return action, true
 	}
 	// 兼容模型把 JSON 包在 Markdown code fence 或前后带解释文本的情况。
@@ -2060,7 +2066,7 @@ func plainTextNeedsRepair(text string) bool {
 }
 
 func looksLikeAgentAction(text string) bool {
-	if LooksLikeRenderedToolCall(text) {
+	if _, _, found := extractXMLToolCalls(text); found {
 		return true
 	}
 	candidate := strings.ToLower(extractJSON(text))

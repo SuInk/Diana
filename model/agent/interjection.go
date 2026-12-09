@@ -21,10 +21,10 @@ type Interjections interface {
 const maxInterjectionRedos = 2
 
 // finalStep 报告这一步是不是收尾：只调了 send，或者文本协议下给出了最终答案。
-func finalStep(resp *llm.GenerateResponse, text string, declared ...FinalizeField) bool {
+func finalStep(resp *llm.GenerateResponse, text string) bool {
 	if len(resp.ToolCalls) > 0 {
 		return onlySendCalls(resp.ToolCalls)
 	}
-	action, ok := parseAction(text, declared...)
+	action, ok := parseAction(text)
 	return (ok && action.Action == "final") || (!ok && !looksLikeAgentAction(text))
 }
