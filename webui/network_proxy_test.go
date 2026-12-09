@@ -96,8 +96,8 @@ func TestNetworkProxyHandlerTestReportsExit(t *testing.T) {
 	if seen != "http://trace.example/cdn-cgi/trace" {
 		t.Fatalf("proxy saw %q", seen)
 	}
-	code, out = networkProxyRequest(t, router, http.MethodPost, "/api/system/network-proxy/test", `{"url":"http://u:hunter2@127.0.0.1:1"}`)
-	if code != 200 || out["ok"] == true || strings.Contains(out["error"].(string), "hunter2") {
+	code, out = networkProxyRequest(t, router, http.MethodPost, "/api/system/network-proxy/test", `{"url":"http://user:secret@127.0.0.1:1"}`)
+	if code != 200 || out["ok"] == true || strings.Contains(out["error"].(string), "secret") {
 		t.Fatalf("unreachable proxy = %d %#v", code, out)
 	}
 }

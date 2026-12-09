@@ -24,7 +24,7 @@ func TestMigrateLegacyNetworkProxyPicksFirstAndReportsOthers(t *testing.T) {
 	}
 	profiles := []BotConfig{
 		{ID: "tg1", Name: "小 T", LegacyTelegramProxyURL: "socks5://u:secret@10.0.0.1:1080"},
-		{ID: "tg2", LegacyTelegramProxyURL: "http://u:pw2@10.0.0.3:8080"},
+		{ID: "tg2", LegacyTelegramProxyURL: "http://user:password@10.0.0.3:8080"},
 	}
 	got, ok := MigrateLegacyNetworkProxy(states, profiles)
 	if !ok || got.URL != "socks5://u:secret@10.0.0.1:1080" {
@@ -36,7 +36,7 @@ func TestMigrateLegacyNetworkProxyPicksFirstAndReportsOthers(t *testing.T) {
 		}
 	}
 	// 和选中地址相同的不算冲突；提示里不能出现密码。
-	if strings.Contains(got.Notice, "小 T") || strings.Contains(got.Notice, "secret") || strings.Contains(got.Notice, "pw2") {
+	if strings.Contains(got.Notice, "小 T") || strings.Contains(got.Notice, "secret") || strings.Contains(got.Notice, "password") {
 		t.Fatalf("notice = %q", got.Notice)
 	}
 }
