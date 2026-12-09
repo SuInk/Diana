@@ -418,3 +418,85 @@ func TestBuildTranscriptContextFreezesStableBlocksBeforeRounds(t *testing.T) {
 		t.Fatalf("重新开始时冻结成新版: %#v", restarted.messages)
 	}
 }
+
+// 生产 12-10：重新开始那轮只带了窗口后一半，下一轮把前一半从没发过的旧记录当成新的，
+// 接在上一轮回复后面，时间倒着走。只发窗口里第一条发过的记录往后的新记录。
+func TestBuildTranscriptContextDoesNotAppendOlderUnsentLines(t *testing.T) {
+	previous := &transcriptTurn{
+		rounds: []transcriptRound{{human: llm.Message{Role: llm.RoleUser, Content: "上一轮"}, reply: "回复"}},
+		seen:   map[string]bool{"[12-10 02:29:00 #m3] 晴天（50001）: 三": true, "[12-10 02:30:00 #m4] 晴天（50001）: 四": true},
+	}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Content: "[12-10 02:25:00 #m1] 雨天（50002）: 一", SourceKey: "k1"},
+		{Role: llm.RoleUser, Content: "[12-10 02:26:00 #m2] 雨天（50002）: 二", SourceKey: "k2"},
+		{Role: llm.RoleUser, Content: "[12-10 02:29:00 #m3] 晴天（50001）: 三", SourceKey: "k3"},
+		{Role: llm.RoleUser, Content: "[12-10 02:30:00 #m4] 晴天（50001）: 四", SourceKey: "k4"},
+		{Role: llm.RoleUser, Content: "[12-10 02:31:00 #m5] 雨天（50002）: 五", SourceKey: "k5"},
+		{Role: llm.RoleUser, Content: "[2026-12-10 02:32:00（UTC+08:00） 星期四 #m6] 雨天（50002）: 当前"},
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, previous, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+	got := build.messages[len(build.messages)-1].Content
+	if !strings.HasPrefix(got, "# 最近消息\n...\n\n[12-10 02:31:00 #m5] 雨天（50002）: 五\n\n# 最后消息\n") {
+		t.Fatalf("比已发记录更早、没发过的不应接在后面: %q", got)
+	}
+	if build.turn.seen["[12-10 02:25:00 #m1] 雨天（50002）: 一"] || len(build.turn.seen) != 3 {
+		t.Fatalf("没发的旧记录不应记成已发: %#v", build.turn.seen)
+	}
+	if !build.turn.lastIDs["m6"] || !build.turn.ids["m5"] {
+		t.Fatalf("要记下这轮出现过的消息 ID: ids=%#v last=%#v", build.turn.ids, build.turn.lastIDs)
+	}
+}
+
+// 生产 12-10：上一轮的「最后消息」下一轮换成短时间戳又出现在「最近消息」里，机器人
+// 上一轮的回复也又作为聊天记录发了一遍；两者都已经在上下文里了，不再重发。
+func TestBuildTranscriptContextSkipsPreviousLastMessageAndOwnReply(t *testing.T) {
+	previous := &transcriptTurn{
+		rounds:  []transcriptRound{{human: llm.Message{Role: llm.RoleUser, Content: "上一轮"}, reply: "写几十行 JS 串起来跑"}},
+		seen:    map[string]bool{"[12-10 02:30:00 #m1] 晴天（50001）: 一": true},
+		ids:     map[string]bool{"m1": true, "m2": true},
+		lastIDs: map[string]bool{"m2": true},
+	}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Content: "[12-10 02:30:00 #m1] 晴天（50001）: 一", SourceKey: "k1"},
+		{Role: llm.RoleUser, Content: "[12-10 02:33:14 #m2] 晴天（50001）: codemode 真的可以提高效率", SourceKey: "k2"},
+		{Role: llm.RoleAssistant, Content: "写几十行 JS 串起来跑", SourceKey: "k3"},
+		{Role: llm.RoleUser, Content: "[12-10 02:35:00 #m4] 雨天（50002）: 新的一条", SourceKey: "k4"},
+		{Role: llm.RoleUser, Content: "当前"},
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, previous, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+	got := build.messages[len(build.messages)-1].Content
+	if !strings.HasPrefix(got, "# 最近消息\n...\n\n[12-10 02:35:00 #m4] 雨天（50002）: 新的一条\n\n# 最后消息\n当前") {
+		t.Fatalf("上一轮的最后消息和自己的回复不应重发: %q", got)
+	}
+}
+
+// 被引用的消息已经在上下文里时，引用只留 <quote id/>，不再附原文；不在的照常附上。
+func TestBuildTranscriptContextCollapsesQuoteOfPresentMessage(t *testing.T) {
+	quoted := func(id, text string) string {
+		return "<quote id='" + id + "'/>" + text + "\n<quoted_message>\n小雪（50003）: 很长的一段原文\n</quoted_message>"
+	}
+	previous := &transcriptTurn{
+		rounds: []transcriptRound{{human: llm.Message{Role: llm.RoleUser, Content: "上一轮"}, reply: "回复"}},
+		seen:   map[string]bool{"[12-10 02:31:35 #m1] 小雪（50003）: 很长的一段原文": true},
+		ids:    map[string]bool{"m1": true},
+	}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Content: "[12-10 02:31:35 #m1] 小雪（50003）: 很长的一段原文", SourceKey: "k1"},
+		{Role: llm.RoleUser, Content: "[12-10 02:35:00 #m2] 雨天（50002）: " + quoted("m9", "窗口外的"), SourceKey: "k2"},
+		{Role: llm.RoleUser, Content: "[2026-12-10 02:37:06（UTC+08:00） 星期四 #m3] 雨夹雪（50004）: " + quoted("m1", "我也是")},
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, previous, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+	got := build.messages[len(build.messages)-1].Content
+	if !strings.Contains(got, "雨天（50002）: <quote id='m9'/>窗口外的\n<quoted_message>") {
+		t.Fatalf("引用的消息不在上下文里要附原文: %q", got)
+	}
+	if !strings.Contains(got, "雨夹雪（50004）: <quote id='m1'/>我也是") || strings.Count(got, "<quoted_message>") != 1 {
+		t.Fatalf("引用的消息已在上下文里不再附原文: %q", got)
+	}
+	if !build.turn.seen["[12-10 02:35:00 #m2] 雨天（50002）: "+quoted("m9", "窗口外的")] {
+		t.Fatalf("已发记录按原文记，下一轮才认得出: %#v", build.turn.seen)
+	}
+}

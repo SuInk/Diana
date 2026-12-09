@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"regexp"
 	"strings"
 	"sync"
 
@@ -56,6 +57,12 @@ type transcriptTurn struct {
 	// seen 是累积的各轮里已经发过的聊天记录，下一轮里原样再出现的不再发；它的条数
 	// 就是上下文里现有的聊天记录条数。
 	seen map[string]bool
+	// ids 是累积的各轮里已经出现过的消息 ID（聊天记录和各轮的「最后消息」）：引用的
+	// 是其中一条时，引用原文不再展开。
+	ids map[string]bool
+	// lastIDs 是各轮「最后消息」的 ID。下一轮它换成短时间戳出现在「最近消息」里，
+	// 文字和当时不一样，按文字认不出是发过的，按 ID 跳过。
+	lastIDs map[string]bool
 	// background 是各轮里已经发过的「# 记忆与背景」「# 提示」里的常驻块，原样再出现就不再发。
 	background map[string]bool
 	// stable 是重新开始那一轮冻结下来的常驻块（见 transcriptStableGroup），放在 system
@@ -305,6 +312,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	// stableHint 记下哪些提示是常驻块：没冻结进前面那份的，和背景一样只发一次。
 	stableHint := map[string]bool{}
 	var images []llm.ContentPart
+	// ownReplies 记下聊天记录里机器人自己的话：和累积各轮的回复一样的，已经作为
+	// assistant 消息在上下文里了，不再当聊天记录重发。
+	ownReplies := map[string]string{}
 	for _, message := range messages[head:current] {
 		if isTranscriptStable(message) {
 			text := strings.TrimSpace(llmMessageText(message))
@@ -327,7 +337,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			}
 		case llm.RoleAssistant:
 			if text := ownReplyText(message); text != "" {
-				recent = append(recent, ownLine(message, text))
+				line := ownLine(message, text)
+				recent = append(recent, line)
+				ownReplies[historyChatlunaTags(line)] = text
 			}
 		case llm.RoleUser:
 			text := strings.TrimSpace(llmMessageText(message))
@@ -380,22 +392,25 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	var rounds []transcriptRound
 	sent := map[string]bool{}
 	seen := map[string]bool{}
+	ids := map[string]bool{}
+	lastIDs := map[string]bool{}
 	var shown []string
 	var frozen []llm.Message
 	continued := false
 	if previous != nil && len(previous.rounds) > 0 {
-		var fresh []string
-		for _, line := range recent {
-			if !previous.seen[line] {
-				fresh = append(fresh, line)
-			}
-		}
+		fresh := transcriptFreshLines(recent, previous, ownReplies)
 		if len(previous.seen)+len(fresh) <= recentLimit &&
 			transcriptRoundsTokens(previous.rounds)+llm.EstimateTextTokens(full.Content) <= budget {
 			continued = true
 			rounds = append(rounds, previous.rounds...)
 			for line := range previous.seen {
 				seen[line] = true
+			}
+			for id := range previous.ids {
+				ids[id] = true
+			}
+			for id := range previous.lastIDs {
+				lastIDs[id] = true
 			}
 			for block := range previous.background {
 				sent[block] = true
@@ -422,10 +437,24 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		shownHints = append(shownHints, hint)
 	}
+	// 引用的消息已经在上下文里（前面各轮或本轮更早的一行）时，引用原文不再展开：
+	// 12-10 生产里一条长消息先作为聊天记录出现，下一轮被引用时又整段贴了一遍。
+	shownLines := make([]string, 0, len(shown))
 	for _, line := range shown {
-		if line != transcriptFold {
-			seen[line] = true
+		if line == transcriptFold {
+			shownLines = append(shownLines, line)
+			continue
 		}
+		seen[line] = true
+		shownLines = append(shownLines, transcriptCollapseQuote(line, ids))
+		if id := transcriptLineID(line); id != "" {
+			ids[id] = true
+		}
+	}
+	lastText = transcriptCollapseQuote(lastText, ids)
+	if id := transcriptLineID(lastText); id != "" {
+		ids[id] = true
+		lastIDs[id] = true
 	}
 	var shownBackground []string
 	for _, block := range background {
@@ -435,7 +464,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		sent[block] = true
 	}
 	human := full
-	human.Content = render(shown, shownBackground, shownHints)
+	human.Content = render(shownLines, shownBackground, shownHints)
 	sentHuman := human
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
@@ -469,10 +498,77 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	next := transcriptTurn{
 		rounds:     append(rounds, transcriptRound{human: sentHuman}),
 		seen:       seen,
+		ids:        ids,
+		lastIDs:    lastIDs,
 		background: sent,
 		stable:     frozen,
 	}
 	return transcriptBuild{messages: out, turn: next}
+}
+
+// transcriptFreshLines 挑出本轮要接着发的聊天记录：前面各轮发过的不再发，只发新的和
+// 变了的（图片描述补上了、引用内容变了）。
+//
+// 只从窗口里第一条发过的记录往后挑：重新开始那轮只带了窗口后一半，前一半从没发过，
+// 以前下一轮把它们当成新的接在上一轮回复后面，时间倒着走（生产 12-10：02:37 的一轮
+// 先列 02:25～02:28，后面才是 02:33 以后的），也白占累积条数、更早触发重新开始。
+// 上一轮的「最后消息」和机器人自己已经在 assistant 里的回复，也不再当聊天记录重发。
+func transcriptFreshLines(recent []string, previous *transcriptTurn, ownReplies map[string]string) []string {
+	start := 0
+	for index, line := range recent {
+		if previous.seen[line] || previous.ids[transcriptLineID(line)] {
+			start = index
+			break
+		}
+	}
+	replies := map[string]bool{}
+	for _, round := range previous.rounds {
+		if reply := strings.TrimSpace(round.reply); reply != "" {
+			replies[reply] = true
+		}
+	}
+	var fresh []string
+	for _, line := range recent[start:] {
+		if previous.seen[line] || previous.lastIDs[transcriptLineID(line)] {
+			continue
+		}
+		if text, ok := ownReplies[line]; ok && replies[strings.TrimSpace(text)] {
+			continue
+		}
+		fresh = append(fresh, line)
+	}
+	return fresh
+}
+
+// transcriptLineIDPattern 取聊天记录行首方括号里的消息 ID（historyLinePrefix 写的
+// 「[12-10 02:33:14 #ID]」，「最后消息」是带年份和星期的长写法，同样以「#ID]」结尾）。
+var transcriptLineIDPattern = regexp.MustCompile(`^\[[^\]\n]*#([^\s\]]+)\]`)
+
+func transcriptLineID(line string) string {
+	if match := transcriptLineIDPattern.FindStringSubmatch(line); match != nil {
+		return match[1]
+	}
+	return ""
+}
+
+// transcriptQuotedPattern 匹配引用 <quote id='ID'/> 后面附的那段 <quoted_message>。
+// 指代判断选中的 <resolved_reference> 带着「是哪条」的判断，不折。
+var (
+	transcriptQuoteIDPattern = regexp.MustCompile(`<quote id='([^'\n]+)'/>`)
+	transcriptQuotedPattern  = regexp.MustCompile(`(?s)\n?<` + quotedMessageTag + `>\n.*?\n</` + quotedMessageTag + `>`)
+)
+
+// transcriptCollapseQuote 在被引用的消息已经在上下文里时去掉附的引用原文，只留
+// <quote id/>，模型按 ID 往前找得到那条。
+func transcriptCollapseQuote(line string, present map[string]bool) string {
+	if !strings.Contains(line, "<"+quotedMessageTag+">") {
+		return line
+	}
+	match := transcriptQuoteIDPattern.FindStringSubmatch(line)
+	if match == nil || !present[match[1]] {
+		return line
+	}
+	return transcriptQuotedPattern.ReplaceAllString(line, "")
 }
 
 // transcriptRoundsBudget 是累积各轮的估算 token 上限（再不超过上下文窗口的四分之一），
