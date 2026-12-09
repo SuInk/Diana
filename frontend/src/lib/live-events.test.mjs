@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createLiveEventSync, hasUnlistedNewest, isSameLiveEvent } from "./live-events.ts";
+import { createLiveEventSync, hasUnlistedNewest, isSameLiveEvent, liveFeedKey, mergeLiveFeedEvent } from "./live-events.ts";
 
 const listed = { id: "e1", message_id: "30001", kind: "group", group_id: "10001", user_id: "20001", profile_id: "bot-a" };
 
@@ -104,4 +104,22 @@ test("new events exist only when the newest under current filters is not already
   assert.equal(hasUnlistedNewest({ id: "e1" }, ["e1", "e2"]), false);
   assert.equal(hasUnlistedNewest({ id: "e3" }, ["e1", "e2"]), true);
   assert.equal(hasUnlistedNewest({ id: "e3" }, []), true);
+});
+
+test("同一条消息反复推送时原地更新，不往实时列表顶上叠", () => {
+  const a = { at: "1", message_id: "m1", kind: "group", group_id: "g", user_id: "u1", decision: "pending" };
+  const b = { at: "2", message_id: "m2", kind: "group", group_id: "g", user_id: "u2" };
+  let feed = mergeLiveFeedEvent([], a, 60);
+  feed = mergeLiveFeedEvent(feed, b, 60);
+  for (let i = 0; i < 500; i++) feed = mergeLiveFeedEvent(feed, { ...a, at: String(10 + i), decision: "not_replied" }, 60);
+  assert.equal(feed.length, 2);
+  assert.equal(feed[0].message_id, "m2");
+  assert.equal(feed[1].decision, "not_replied");
+  assert.equal(liveFeedKey(feed[1], 1), liveFeedKey(a, 0));
+});
+
+test("没有消息号的事件照旧加在顶上并按上限截断", () => {
+  let feed = [];
+  for (let i = 0; i < 5; i++) feed = mergeLiveFeedEvent(feed, { at: String(i), kind: "notice" }, 3);
+  assert.deepEqual(feed.map(event => event.at), ["4", "3", "2"]);
 });

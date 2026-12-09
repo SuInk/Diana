@@ -209,7 +209,7 @@
           <div v-if="feed.length > 0" class="event-feed">
             <article
               v-for="(event, index) in feed"
-              :key="`${event.at}-${index}`"
+              :key="liveFeedKey(event, index)"
               class="event-item dashboard-feed-item"
               :class="{ 'is-error': !!(event.error || event.decision === 'error') }"
               role="button"
@@ -422,6 +422,7 @@ import {
   type StatsOverviewResponse
 } from "../api";
 import { pushStatsSnapshot, pushStatusSnapshot, scopedStats, stream, type BotEvent } from "../lib/stream";
+import { liveFeedKey } from "../lib/live-events";
 import { navigate } from "../router";
 import { botScope, matchesBotScope } from "../lib/bot-scope";
 import {
