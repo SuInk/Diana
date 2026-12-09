@@ -1076,7 +1076,7 @@
               <div v-if="isOneBotPlatform && form.forward_reply_enabled" class="field">
                 <label for="bot-forward-chunks">合并转发块数</label>
                 <input id="bot-forward-chunks" v-model.number="form.forward_reply_chunk_threshold" class="input" type="number" min="1" step="1" inputmode="numeric" placeholder="留空不按块数触发" />
-                <span class="hint">回复超过这么多条就改发卡片，默认 5（即 6 条起）。</span>
+                <span class="hint">回复超过这么多条就改发卡片，默认 8（即 9 条起）。</span>
               </div>
               <div class="field">
                 <label for="bot-reply-reference-mode">群聊引用原消息</label>
