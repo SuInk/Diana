@@ -1682,7 +1682,7 @@ func privateHistorySessionPrefix(event MessageEvent) string {
 }
 
 func historyToolEventText(event MessageEvent) string {
-	text := strings.TrimSpace(PlainText(event.Segments))
+	text := strings.TrimSpace(promptPlainText(event.Segments))
 	if hasImageSegment(event.Segments) {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}
@@ -1713,7 +1713,7 @@ func historyToolQuotedText(quoted *QuotedMessage) string {
 	if quoted == nil {
 		return ""
 	}
-	text := strings.TrimSpace(PlainText(quoted.Segments))
+	text := strings.TrimSpace(promptPlainText(quoted.Segments))
 	if hasImageSegment(quoted.Segments) {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}

@@ -98,8 +98,8 @@ func TestEnrichAtMentionNamesReachesHistoryAddressingAndPrivacyMask(t *testing.T
 		{Role: llm.RoleSystem, Content: addressingPrompt(enriched, r.effectiveConfigForEvent(enriched))},
 	}})
 	historyLine := protected.Messages[0].Content
-	if strings.Contains(historyLine, "10001") || !strings.Contains(historyLine, "@Alice（u_") {
-		t.Fatalf("脱敏后历史行 = %q，期望 @Alice（u_…）且不含真实账号", historyLine)
+	if strings.Contains(historyLine, "10001") || !strings.Contains(historyLine, "<at name='Alice'>u_") {
+		t.Fatalf("脱敏后历史行 = %q，期望 <at name='Alice'>u_…</at> 且不含真实账号", historyLine)
 	}
 	addrLine := protected.Messages[1].Content
 	if strings.Contains(addrLine, "10001") || !strings.Contains(addrLine, "Alice(") {
@@ -162,7 +162,7 @@ func TestStableHistoryAndChatHistoryToolResolveLegacyUnnamedAt(t *testing.T) {
 	if len(stable) != 1 {
 		t.Fatalf("stable len = %d, want 1", len(stable))
 	}
-	if !strings.Contains(stable[0].Content, "@Alice（10001）") || !strings.Contains(stable[0].Content, "@Diana（10000）") {
+	if !strings.Contains(stable[0].Content, "<at name='Alice'>10001</at>") || !strings.Contains(stable[0].Content, "<at name='Diana'>10000</at>") {
 		t.Fatalf("stableGroupHistory 未补齐旧历史与引用中的 @ 昵称：%q", stable[0].Content)
 	}
 

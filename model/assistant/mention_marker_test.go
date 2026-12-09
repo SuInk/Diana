@@ -460,3 +460,32 @@ func TestChatHistoryItemRendersAtTags(t *testing.T) {
 		t.Fatalf("chatHistoryItem text = %q, want %q", got, want)
 	}
 }
+
+// 生产 12-10：群名片「Diana（bot）」被 @ 时，先写成「@Diana（bot）（账号）」再用正则拆，
+// 拆成了 <at name='Diana'>bot</at>（账号）。给模型看的正文直接从 at 段生成标签。
+func TestPromptPlainTextRendersAtTagsFromSegments(t *testing.T) {
+	segments := []MessageSegment{
+		{Type: "at", Data: map[string]string{"qq": "100200301", "name": "Diana（bot）"}},
+		{Type: "text", Data: map[string]string{"text": "为什么是小狐狸"}},
+		{Type: "at", Data: map[string]string{"qq": "all"}},
+	}
+	if got, want := promptPlainText(segments), "<at name='Diana（bot）'>100200301</at> 为什么是小狐狸"; got != want {
+		t.Fatalf("promptPlainText = %q, want %q", got, want)
+	}
+	if got := PlainText(segments); got != "@Diana（bot）（100200301） 为什么是小狐狸" {
+		t.Fatalf("PlainText 的写法不变: %q", got)
+	}
+}
+
+// 当前消息的正文是清洗过的文字，按 at 段里的账号精确换成标签。
+func TestSegmentAtTags(t *testing.T) {
+	segments := []MessageSegment{
+		{Type: "at", Data: map[string]string{"qq": "100200301", "name": "Diana（bot）"}},
+		{Type: "at", Data: map[string]string{"qq": "100200302"}},
+	}
+	got := segmentAtTags("@Diana（bot）（100200301） 问 @100200302 和 @1002003021 `@Diana（bot）（100200301）`", segments)
+	want := "<at name='Diana（bot）'>100200301</at> 问 <at>100200302</at> 和 @1002003021 `@Diana（bot）（100200301）`"
+	if got != want {
+		t.Fatalf("segmentAtTags = %q, want %q", got, want)
+	}
+}

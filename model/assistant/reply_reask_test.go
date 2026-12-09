@@ -35,7 +35,7 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 			// 接进来的追问随调查那一轮的下一步一起答，不算追问自己开的一轮。
 			continue
 		}
-		if strings.Contains(content, "search 执行成功") || strings.Contains(content, "chat_history 执行成功") || strings.Contains(content, "@42 在吗") || strings.Contains(content, "@42 查一下") {
+		if strings.Contains(content, "search 执行成功") || strings.Contains(content, "chat_history 执行成功") || strings.Contains(content, "<at>42</at> 在吗") || strings.Contains(content, "<at>42</at> 查一下") {
 			last = content
 			break
 		}
@@ -55,7 +55,7 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 		return &llm.GenerateResponse{Text: `{"send_confidence":0.99,"account_safe":true,"count_refusal":false}`}, nil
 	case len(req.Tools) == 0:
 		return &llm.GenerateResponse{Text: `{}`}, nil
-	case strings.Contains(last, "@42 在吗"):
+	case strings.Contains(last, "<at>42</at> 在吗"):
 		p.mu.Lock()
 		p.reaskPrompt = body
 		p.mu.Unlock()
@@ -70,7 +70,7 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 			return nil, ctx.Err()
 		}
 		return finalize("调查结果：确有其事")
-	case strings.Contains(last, "@42 查一下"):
+	case strings.Contains(last, "<at>42</at> 查一下"):
 		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "t1", Name: "search", Arguments: map[string]any{"action": "chat", "operation": "recent"}}}}, nil
 	}
 	p.t.Errorf("unexpected research request: last=%q", last)

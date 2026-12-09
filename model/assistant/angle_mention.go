@@ -59,7 +59,8 @@ func qqOfficialMentionSegments(text, quotedID string) (string, []MessageSegment)
 // 「@昵称（别名）」，别名还原后把账号当正文发进了群。写成标签以后，照抄出来的就是一个 @。
 
 // historyAtMentionPattern 匹配 AtMentionText 入库时写下的「@昵称（ID）」。只认全角括号，
-// 那是 AtMentionText 自己的写法。
+// 那是 AtMentionText 自己的写法。有 at 段的正文已经直接写成 <at> 标签（promptPlainText、
+// segmentAtTags），这里只给只剩纯文字的旧记录兜底。
 var historyAtMentionPattern = regexp.MustCompile(mentionCodeSpanAlternation +
 	`@([^@\n（）()<>]{1,32}?)（([A-Za-z0-9_-]{1,64})）`)
 
@@ -76,6 +77,48 @@ func historyAtTags(text string) string {
 		name := strings.ReplaceAll(strings.TrimSpace(match[1]), "'", "’")
 		return "<at name='" + name + "'>" + match[2] + "</at>"
 	})
+}
+
+// chatAtTag 是带昵称的 <at name='昵称'>账号</at>。昵称里的单引号和尖括号换成全角，
+// 免得截断属性或被当成标签。
+func chatAtTag(userID, name string) string {
+	userID = strings.TrimSpace(userID)
+	name = strings.NewReplacer("'", "’", "<", "＜", ">", "＞").Replace(strings.TrimSpace(name))
+	if name == "" {
+		return chatMentionTag(userID)
+	}
+	return "<at name='" + name + "'>" + userID + "</at>"
+}
+
+// segmentAtTags 把已经拼好的当前消息正文里的「@昵称（账号）」「@账号」换成 <at> 标签。
+// 当前消息的正文是上游清洗过的（去了触发词等），没法从 at 段重新生成，这里按 at 段里
+// 的账号精确去找：括号里必须正好是这个账号，昵称自带括号也不会拆错。
+func segmentAtTags(text string, segments []MessageSegment) string {
+	if !strings.Contains(text, "@") {
+		return text
+	}
+	done := map[string]bool{}
+	for _, segment := range segments {
+		qq := strings.TrimSpace(segment.Data["qq"])
+		if segment.Type != "at" || qq == "" || qq == "all" || done[qq] {
+			continue
+		}
+		done[qq] = true
+		quoted := regexp.QuoteMeta(qq)
+		pattern := regexp.MustCompile(mentionCodeSpanAlternation + `@(?:([^@\n<>]{1,64}?)（` + quoted + `）|` + quoted + `(?:[^A-Za-z0-9_-]|$))`)
+		text = pattern.ReplaceAllStringFunc(text, func(token string) string {
+			if isMentionCodeSpan(token) {
+				return token
+			}
+			match := pattern.FindStringSubmatch(token)
+			if match[1] != "" {
+				return chatAtTag(qq, match[1])
+			}
+			// 「@账号」后面带出来的那个字符原样留下。
+			return chatAtTag(qq, AtMentionName(segment)) + strings.TrimPrefix(token, "@"+qq)
+		})
+	}
+	return text
 }
 
 // chatMentionTag 是给模型看的 @ 写法，和聊天记录、回复里的一致。内部和出站仍用
