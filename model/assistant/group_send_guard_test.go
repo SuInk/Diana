@@ -315,14 +315,14 @@ func TestResolverAlternativeUsesSameBackoffGate(t *testing.T) {
 		t.Fatalf("sendDirectPluginResponse() error = %v", err)
 	}
 	messages := channel.attemptMessages("123456")
-	if len(messages) != 3 {
+	if len(messages) != 4 {
 		t.Fatalf("attempted messages = %#v", messages)
 	}
 	if len(messages[0].VideoURLs) != 1 || len(messages[1].VideoURLs) != 0 || messages[1].Text != "链接解析结果" {
 		t.Fatalf("media fallback attempts = %#v", messages)
 	}
-	if got := channel.apiActionCount("upload_group_file"); got != 1 {
-		t.Fatalf("upload_group_file calls = %d, want 1", got)
+	if files := sentFileSegments(messages); len(files) != 1 || files[0].Data["name"] != "video.mp4" {
+		t.Fatalf("file fallback = %#v", files)
 	}
 }
 

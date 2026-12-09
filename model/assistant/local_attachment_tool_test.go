@@ -3,6 +3,7 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"image"
 	"image/png"
@@ -12,7 +13,9 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -91,31 +94,106 @@ func TestQQOfficialFileDeliveryTools(t *testing.T) {
 	}
 }
 
-func TestFileAttachmentOneBotTransportUnchanged(t *testing.T) {
+// sentFileSegments 取出只带一个文件段的消息里的文件段：文件统一走 send 发出。
+func sentFileSegments(messages []OutgoingMessage) []MessageSegment {
+	var files []MessageSegment
+	for _, msg := range messages {
+		if len(msg.Segments) == 1 && msg.Segments[0].Type == "file" {
+			files = append(files, msg.Segments[0])
+		}
+	}
+	return files
+}
+
+func TestFileAttachmentOneBotSendsFileSegment(t *testing.T) {
 	for _, group := range []bool{true, false} {
 		t.Run(fmt.Sprintf("group=%t", group), func(t *testing.T) {
-			channel := &scriptedChannel{}
+			channel := &recordingChannel{}
 			r := NewRuntime(BotConfig{Platform: PlatformOneBotV11}, channel, NewPluginManager(), nil, nil, nil, nil)
 			event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindPrivate, UserID: "10001"}
-			action, targetKey := "upload_private_file", "user_id"
 			if group {
 				event.Kind, event.GroupID = EventKindGroup, "10001"
-				action, targetKey = "upload_group_file", "group_id"
 			}
 			if err := r.sendFileAttachment(context.Background(), event, "notes.md", []byte("hello")); err != nil {
 				t.Fatal(err)
 			}
-			if len(channel.sent) != 0 || len(channel.apiCalls) != 1 || channel.apiCalls[0] != action {
-				t.Fatalf("sent=%v, apiCalls=%v", channel.sent, channel.apiCalls)
+			sent := channel.sentSnapshot()
+			files := sentFileSegments(sent)
+			if len(sent) != 1 || len(files) != 1 || files[0].Data["name"] != "notes.md" || len(channel.callsSnapshot()) != 0 {
+				t.Fatalf("sent=%#v calls=%#v", sent, channel.callsSnapshot())
 			}
-			params := channel.apiParams[0]
-			if params["name"] != "notes.md" || params[targetKey] != int64(10001) {
-				t.Fatalf("params=%#v", params)
+			if group && sent[0].GroupID != "10001" || !group && sent[0].UserID != "10001" {
+				t.Fatalf("wrong target: %#v", sent[0])
 			}
-			if _, err := os.Stat(params["file"].(string)); !os.IsNotExist(err) {
+			if _, err := os.Stat(files[0].Data["file"]); !os.IsNotExist(err) {
 				t.Fatalf("attachment snapshot was not cleaned up: %v", err)
 			}
 		})
+	}
+}
+
+type fileDeliveryAuditStore struct {
+	*memoryInboundEventStore
+	mu     sync.Mutex
+	stages []OutboundDeliveryStage
+}
+
+func (s *fileDeliveryAuditStore) RecordInboundEventDelivery(_ context.Context, _ MessageEvent, stage OutboundDeliveryStage, _ string, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.stages = append(s.stages, stage)
+	return nil
+}
+
+func (s *fileDeliveryAuditStore) RecordInboundEventSelfEcho(context.Context, MessageEvent, time.Time) error {
+	return nil
+}
+
+// 文件统一走 send，投递记录和消息历史和普通消息一样记：12-09 生产上群文件发出去
+// 了，WebUI 的投递记录里没有，模型下一轮也读不到自己发过文件。
+func TestFileAttachmentRecordsDeliveryAndHistory(t *testing.T) {
+	channel := &recordingChannel{}
+	r := NewRuntime(BotConfig{Platform: PlatformOneBotV11, BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+	store := &fileDeliveryAuditStore{memoryInboundEventStore: newMemoryInboundEventStore()}
+	r.SetInboundEventStore(store)
+	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "10001", UserID: "10002", SelfID: "42", MessageID: "m1"}
+	r.remember(event)
+
+	if err := r.sendFileAttachment(context.Background(), event, "paper.pdf", []byte("%PDF-1.5")); err != nil {
+		t.Fatal(err)
+	}
+	store.mu.Lock()
+	stages := append([]OutboundDeliveryStage(nil), store.stages...)
+	store.mu.Unlock()
+	want := []OutboundDeliveryStage{OutboundDeliveryGenerated, OutboundDeliverySendAttempted, OutboundDeliveryAcknowledged}
+	if fmt.Sprint(stages) != fmt.Sprint(want) {
+		t.Fatalf("delivery stages = %v, want %v", stages, want)
+	}
+	history := r.contextHistory(event)
+	if len(history) != 2 || !history[1].Outbound || PlainText(history[1].Segments) != "[文件:paper.pdf]" {
+		t.Fatalf("history = %#v", history)
+	}
+}
+
+func TestFileAttachmentFailureRecordsFailedDelivery(t *testing.T) {
+	channel := &recordingChannel{sendErr: errors.New("upload rejected")}
+	r := NewRuntime(BotConfig{Platform: PlatformOneBotV11, BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+	store := &fileDeliveryAuditStore{memoryInboundEventStore: newMemoryInboundEventStore()}
+	r.SetInboundEventStore(store)
+	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "10001", UserID: "10002", SelfID: "42", MessageID: "m1"}
+	r.remember(event)
+
+	if err := r.sendFileAttachment(context.Background(), event, "paper.pdf", []byte("%PDF-1.5")); err == nil {
+		t.Fatal("expected upload error")
+	}
+	store.mu.Lock()
+	stages := append([]OutboundDeliveryStage(nil), store.stages...)
+	store.mu.Unlock()
+	if len(stages) == 0 || stages[len(stages)-1] != OutboundDeliveryFailed {
+		t.Fatalf("delivery stages = %v", stages)
+	}
+	if history := r.contextHistory(event); len(history) != 1 {
+		t.Fatalf("failed upload entered history: %#v", history)
 	}
 }
 

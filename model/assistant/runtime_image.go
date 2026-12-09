@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"path/filepath"
 	"regexp"
-	"strconv"
 	"strings"
 	"time"
 
@@ -1293,45 +1292,28 @@ func (r *Runtime) uploadResolverVideoFile(ctx context.Context, event MessageEven
 	if err != nil {
 		return err
 	}
+	event.Platform = platform
 	if !IsOneBotPlatform(platform) {
-		event.Platform = platform
 		return r.sendOutgoing(ctx, event, routeOutgoingToEvent(event, OutgoingMessage{VideoURLs: []string{upload.Path}}))
 	}
-	if r.channel == nil {
-		return fmt.Errorf("diana: channel is not configured")
-	}
-	file := upload.Path
-	// 桥可能运行在容器或另一台机器上，宿主机路径对它不可见；能生成共享
-	// URL 时优先传 URL，桥端会自行下载后再上传。
-	if sharedURL, ok := r.shareLocalMedia(upload.Path); ok {
-		file = sharedURL
-	}
-	params := map[string]any{
-		"file": file,
-		"name": upload.Name,
-	}
-	action := "upload_private_file"
-	if event.Kind == EventKindGroup {
-		groupID, err := strconv.ParseInt(event.GroupID, 10, 64)
-		if err != nil {
-			return fmt.Errorf("diana: invalid group id %q", event.GroupID)
+	return r.sendLocalFile(ctx, event, upload.Path, upload.Name)
+}
+
+// sendLocalFile 把本地文件作为一条文件消息发到当前会话。文件和普通消息一样走
+// send：投递审计、重跑去重和消息历史都在那里记，接入端负责把文件段传上去。
+// OneBot 的桥可能运行在容器或另一台机器上，宿主机路径对它不可见；能生成共享
+// URL 时优先传 URL，桥端会自行下载后再上传。
+func (r *Runtime) sendLocalFile(ctx context.Context, event MessageEvent, path, name string) error {
+	file := path
+	if IsOneBotPlatform(event.Platform) {
+		if sharedURL, ok := r.shareLocalMedia(path); ok {
+			file = sharedURL
 		}
-		action = "upload_group_file"
-		params["group_id"] = groupID
-	} else {
-		userID, err := strconv.ParseInt(event.UserID, 10, 64)
-		if err != nil {
-			return fmt.Errorf("diana: invalid user id %q", event.UserID)
-		}
-		params["user_id"] = userID
 	}
-	if blockedErr := r.blockedGroupSendError(event); blockedErr != nil {
-		return blockedErr
-	}
-	_, err = r.executeOutboundCall(ctx, event, action, func(callCtx context.Context) (map[string]any, error) {
-		return r.callOneBotAPIForEvent(callCtx, event, action, params)
-	})
-	return err
+	return r.sendOutgoing(ctx, event, OutgoingMessage{Segments: []MessageSegment{{
+		Type: "file",
+		Data: map[string]string{"file": file, "name": name},
+	}}})
 }
 
 func appendHistoryImageSegments(segments []MessageSegment, imageURLs []string) []MessageSegment {

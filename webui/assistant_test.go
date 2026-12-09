@@ -327,7 +327,7 @@ func iMessageProfile() assistant.BotConfig {
 	return assistant.BotConfig{Enabled: true, Platform: assistant.PlatformIMessage, IMessageServerURL: "http://mac:1234", IMessagePassword: "secret", IMessageWebhookToken: "hook-token-0123456789abcdef", SystemPrompt: "before"}
 }
 
-// TestBotHandlerGroupTestSendsMessage 验证QQ群收发测试会调用当前 channel 发群消息。
+// TestBotHandlerGroupTestSendsMessage 验证QQ群收发测试和其他消息一样经 send 发到当前 channel。
 func TestBotHandlerGroupTestSendsMessage(t *testing.T) {
 	channel := &recordingFakeChannel{}
 	runtime := assistant.NewRuntime(assistant.DefaultBotConfig(), channel, assistant.NewDefaultPluginManager(), nil, nil, nil, nil)
@@ -344,22 +344,8 @@ func TestBotHandlerGroupTestSendsMessage(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if len(channel.calls) != 1 {
-		t.Fatalf("calls = %#v", channel.calls)
-	}
-	call := channel.calls[0]
-	if call.action != "send_group_msg" {
-		t.Fatalf("action = %q", call.action)
-	}
-	if call.params["group_id"] != int64(123456) {
-		t.Fatalf("group_id = %#v", call.params["group_id"])
-	}
-	segments, ok := call.params["message"].([]map[string]any)
-	if !ok || len(segments) != 1 {
-		t.Fatalf("message = %#v", call.params["message"])
-	}
-	if segments[0]["type"] != "text" {
-		t.Fatalf("segment type = %#v", segments[0])
+	if len(channel.sent) != 1 || channel.sent[0].GroupID != "123456" || channel.sent[0].Text != "测试消息" {
+		t.Fatalf("sent = %#v", channel.sent)
 	}
 	var payload groupTestResponse
 	if err := json.NewDecoder(rec.Body).Decode(&payload); err != nil {
@@ -405,8 +391,8 @@ func TestBotHandlerGroupTestRequiresNumericGroupID(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if len(channel.calls) != 0 {
-		t.Fatalf("calls = %#v", channel.calls)
+	if len(channel.calls) != 0 || len(channel.sent) != 0 {
+		t.Fatalf("calls = %#v sent = %#v", channel.calls, channel.sent)
 	}
 }
 
@@ -560,6 +546,18 @@ func (c fakeChannel) Send(context.Context, assistant.OutgoingMessage) error { re
 type recordingFakeChannel struct {
 	fakeChannel
 	calls []apiCall
+	sent  []assistant.OutgoingMessage
+}
+
+// SendWithResult 记录发出的消息，并模拟 OneBot 标准的 message_id 返回。
+func (c *recordingFakeChannel) SendWithResult(_ context.Context, msg assistant.OutgoingMessage) (map[string]any, error) {
+	c.sent = append(c.sent, msg)
+	return map[string]any{"message_id": int64(42)}, nil
+}
+
+func (c *recordingFakeChannel) Send(ctx context.Context, msg assistant.OutgoingMessage) error {
+	_, err := c.SendWithResult(ctx, msg)
+	return err
 }
 
 type apiCall struct {

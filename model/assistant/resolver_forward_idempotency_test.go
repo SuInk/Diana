@@ -389,18 +389,16 @@ func TestResolverFilesFollowCardAndAreNotResentOnReplay(t *testing.T) {
 	if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-zhihu"), event, resp); err != nil {
 		t.Fatal(err)
 	}
-	if countRecordingCalls(channel, "send_group_forward_msg") != 1 || countRecordingCalls(channel, "upload_group_file") != 1 {
+	if countRecordingCalls(channel, "send_group_forward_msg") != 1 {
 		t.Fatalf("calls = %#v", channel.calls)
 	}
-	for _, call := range channel.calls {
-		if call.action == "upload_group_file" && call.params["name"] != "标题.md" {
-			t.Fatalf("upload params = %#v", call.params)
-		}
+	if files := sentFileSegments(channel.sentSnapshot()); len(files) != 1 || files[0].Data["name"] != "标题.md" {
+		t.Fatalf("files = %#v", files)
 	}
 	if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-zhihu"), event, resp); err != nil {
 		t.Fatal(err)
 	}
-	if countRecordingCalls(channel, "send_group_forward_msg") != 1 || countRecordingCalls(channel, "upload_group_file") != 1 {
-		t.Fatalf("replay resent: forward=%d upload=%d", countRecordingCalls(channel, "send_group_forward_msg"), countRecordingCalls(channel, "upload_group_file"))
+	if files := sentFileSegments(channel.sentSnapshot()); countRecordingCalls(channel, "send_group_forward_msg") != 1 || len(files) != 1 {
+		t.Fatalf("replay resent: forward=%d files=%d", countRecordingCalls(channel, "send_group_forward_msg"), len(files))
 	}
 }

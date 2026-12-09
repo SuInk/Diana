@@ -72,9 +72,5 @@ func (r *Runtime) sendFileAttachment(ctx context.Context, event MessageEvent, na
 	if err = os.WriteFile(snapshot, data, 0600); err != nil {
 		return err
 	}
-	// Telegram 和 QQ 官方走富媒体上传；只有 OneBot 用群文件/私聊文件动作。
-	if platform == PlatformTelegram || platform == PlatformQQOfficial {
-		return r.sendOutgoing(ctx, event, OutgoingMessage{Segments: []MessageSegment{{Type: "file", Data: map[string]string{"file": snapshot, "name": name}}}})
-	}
-	return r.uploadResolverVideoFile(ctx, event, resolverVideoUpload{Path: snapshot, Name: name})
+	return r.sendLocalFile(ctx, event, snapshot, name)
 }

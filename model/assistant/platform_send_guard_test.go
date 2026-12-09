@@ -332,8 +332,8 @@ func TestAdminGroupSendUsesOneBotBindingForGuardAndDelivery(t *testing.T) {
 	if _, err := r.SendGroupMessage(context.Background(), "123456", "admin test"); err != nil {
 		t.Fatal(err)
 	}
-	if calls := qq.callsSnapshot(); len(calls) != 1 || calls[0].action != "send_group_msg" {
-		t.Fatalf("admin send did not select QQ: %#v", calls)
+	if sent := qq.sentSnapshot(); len(sent) != 1 || sent[0].GroupID != "123456" || sent[0].Text != "admin test" {
+		t.Fatalf("admin send did not select QQ: %#v", sent)
 	}
 	if len(tg.callsSnapshot()) != 0 || len(tg.sentSnapshot()) != 0 {
 		t.Fatal("admin OneBot send reached Telegram")

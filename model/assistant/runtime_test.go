@@ -3378,7 +3378,7 @@ func TestRuntimeResolverLocalVideoUploadsFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sendDirectPluginResponse() error = %v", err)
 	}
-	if len(channel.sent) != 2 {
+	if len(channel.sent) != 3 {
 		t.Fatalf("sent = %#v", channel.sent)
 	}
 	if len(channel.sent[0].VideoURLs) != 0 || channel.sent[0].Text != "链接解析结果" {
@@ -3387,12 +3387,9 @@ func TestRuntimeResolverLocalVideoUploadsFile(t *testing.T) {
 	if !strings.Contains(channel.sent[1].Text, "改用文件发送") {
 		t.Fatalf("notice = %#v", channel.sent[1])
 	}
-	uploadCalls := recordedCallsByAction(channel.calls, "upload_group_file")
-	if len(uploadCalls) != 1 {
-		t.Fatalf("calls = %#v", channel.calls)
-	}
-	if uploadCalls[0].params["file"] != videoPath || uploadCalls[0].params["name"] != "video.mp4" {
-		t.Fatalf("params = %#v", uploadCalls[0].params)
+	files := sentFileSegments(channel.sent[2:])
+	if len(files) != 1 || files[0].Data["file"] != videoPath || files[0].Data["name"] != "video.mp4" {
+		t.Fatalf("files = %#v", channel.sent[2:])
 	}
 }
 
@@ -3436,7 +3433,8 @@ func TestRuntimeResolverLocalVideoShareFailureFallsBackToFile(t *testing.T) {
 	if err := os.WriteFile(videoPath, []byte("fake video"), 0o600); err != nil {
 		t.Fatalf("WriteFile() error = %v", err)
 	}
-	channel := &recordingChannel{sendErr: errors.New("send failed")}
+	recorder := &recordingChannel{}
+	channel := videoRejectingChannel{recorder}
 	sharer := &recordingLocalMediaSharer{url: "http://127.0.0.1:18080/api/assistant/media/token"}
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
 	runtime.SetLocalMediaSharer(sharer)
@@ -3450,10 +3448,24 @@ func TestRuntimeResolverLocalVideoShareFailureFallsBackToFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sendDirectPluginResponse() error = %v", err)
 	}
-	uploadCalls := recordedCallsByAction(channel.calls, "upload_group_file")
-	if len(uploadCalls) != 1 {
-		t.Fatalf("calls = %#v", channel.calls)
+	if files := sentFileSegments(recorder.sentSnapshot()); len(files) != 1 || files[0].Data["file"] != sharer.url {
+		t.Fatalf("sent = %#v", recorder.sentSnapshot())
 	}
+}
+
+// videoRejectingChannel 拒收带视频的消息，其余照常记录：模拟接入端拒发视频、只能改发文件。
+type videoRejectingChannel struct{ *recordingChannel }
+
+func (c videoRejectingChannel) Send(ctx context.Context, msg OutgoingMessage) error {
+	_, err := c.SendWithResult(ctx, msg)
+	return err
+}
+
+func (c videoRejectingChannel) SendWithResult(ctx context.Context, msg OutgoingMessage) (map[string]any, error) {
+	if len(msg.VideoURLs) > 0 {
+		return nil, errors.New("send failed")
+	}
+	return c.recordingChannel.SendWithResult(ctx, msg)
 }
 
 func TestRuntimeImageGenerationCommandSendsImage(t *testing.T) {

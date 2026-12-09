@@ -1801,8 +1801,7 @@ func (r *Runtime) SendGroupMessage(ctx context.Context, groupID string, text str
 	if text == "" {
 		return nil, fmt.Errorf("diana: message is required")
 	}
-	parsedGroupID, err := strconv.ParseInt(groupID, 10, 64)
-	if err != nil {
+	if _, err := strconv.ParseInt(groupID, 10, 64); err != nil {
 		return nil, fmt.Errorf("diana: invalid group id %q", groupID)
 	}
 	event, err := r.soleOneBotTarget()
@@ -1810,17 +1809,8 @@ func (r *Runtime) SendGroupMessage(ctx context.Context, groupID string, text str
 		return nil, err
 	}
 	event.Kind, event.GroupID = EventKindGroup, groupID
-	if blockedErr := r.blockedGroupSendError(event); blockedErr != nil {
-		return nil, blockedErr
-	}
-	segments := buildOutgoingSegments(OutgoingMessage{Text: text})
-	ctx = withOutboundConfirmFingerprint(ctx, outboundFingerprintFromSegments(segments))
-	return r.executeOutboundCall(ctx, event, "send_group_msg", func(callCtx context.Context) (map[string]any, error) {
-		return r.callOneBotAPIForEvent(callCtx, event, "send_group_msg", map[string]any{
-			"group_id": parsedGroupID,
-			"message":  segments,
-		})
-	})
+	// 和其他消息一样走 send：群级拦截、退避、送达确认和消息历史都在那里。
+	return r.sendOutgoingWithResult(ctx, event, OutgoingMessage{Text: text})
 }
 
 // Status 返回机器人运行时状态快照。
