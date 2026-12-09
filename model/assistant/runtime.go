@@ -5596,7 +5596,7 @@ var speakerVariantTools = []string{
 func (r *Runtime) sharedAgentTools(event MessageEvent) map[string]bool {
 	shared := r.allowedAgentToolNamesForEvent(event, RelationshipPolicy{})
 	if r != nil && r.effectiveConfigForEvent(event).sandboxBrowserEnabled() {
-		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate", "browser_wait", "browser_screenshot", "browser_captcha"} {
+		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_upload", "browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate", "browser_wait", "browser_screenshot", "browser_captcha"} {
 			shared[name] = true
 		}
 	}

@@ -212,7 +212,7 @@ func (f *fakeCDP) serve(conn *websocket.Conn, id string) {
 func browserToolsFor(t *testing.T, f *fakeCDP, tabs *browserTabRegistry, key string, timeout time.Duration) *ToolRegistry {
 	t.Helper()
 	registry := NewToolRegistry()
-	registry.RegisterBrowserTools(t.TempDir(), Config{BrowserCDPURL: f.server.URL, BrowserTimeoutMS: int(timeout / time.Millisecond)}.WithDefaults())
+	registry.RegisterBrowserTools(t.TempDir(), Config{BrowserCDPURL: f.server.URL, BrowserTimeoutMS: int(timeout / time.Millisecond), ChatImages: fixedChatImages{}}.WithDefaults())
 	for _, name := range InteractiveBrowserToolNames {
 		tool, _ := registry.Get(name)
 		base := browserToolBaseOf(tool)
@@ -249,6 +249,8 @@ func browserToolBaseOf(tool Tool) *browserToolBase {
 	case *BrowserEvalTool:
 		return &v.base
 	case *BrowserCaptchaTool:
+		return &v.base
+	case *BrowserUploadTool:
 		return &v.base
 	}
 	panic(fmt.Sprintf("unknown browser tool %T", tool))

@@ -27,6 +27,7 @@ var browserActionVerbs = map[string]string{
 	"browser_text":       "读取页面",
 	"browser_click":      "点击",
 	"browser_type":       "输入",
+	"browser_upload":     "上传图片",
 	"browser_screenshot": "截图",
 	"browser_tabs":       "管理标签页",
 	"browser_scroll":     "滚动",

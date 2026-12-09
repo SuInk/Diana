@@ -77,7 +77,7 @@ func TestPersistentBrowserReachesLocalHostsButRenderDoesNot(t *testing.T) {
 
 func TestBrowserToolsAreRepeatable(t *testing.T) {
 	registry := NewToolRegistry()
-	registry.RegisterBrowserTools(t.TempDir(), Config{}.WithDefaults())
+	registry.RegisterBrowserTools(t.TempDir(), Config{ChatImages: fixedChatImages{}}.WithDefaults())
 	for _, name := range InteractiveBrowserToolNames {
 		tool, ok := registry.Get(name)
 		if !ok {

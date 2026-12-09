@@ -140,7 +140,7 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 		allowed["browser_screenshot"] = true
 	}
 	if allowed != nil && personal != nil {
-		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_tabs"} {
+		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_upload", "browser_tabs"} {
 			allowed[name] = true
 		}
 		if personal.PublicSandbox() {
@@ -548,6 +548,7 @@ func (r *Runtime) agentRegistryConfig(cfg BotConfig, event MessageEvent, owner b
 		BuiltinBrowser:              r.browserBoxFor(cfg),
 		BrowserToolsDisabled:        r.browserToolsDisabledFor(cfg),
 		BrowserSessionKey:           browserSessionKey(cfg, event),
+		ChatImages:                  chatImageSource{runtime: r, event: event},
 		// 长期保存区按机器人分目录，索引里记下是谁让存的。
 		WorkspaceBotID:   firstNonEmpty(event.ProfileID, cfg.ID),
 		WorkspaceActorID: event.UserID,
