@@ -147,7 +147,23 @@ func RunReleaseApplyHelper(planPath string) error {
 	if err := validateReleaseApplyPlan(plan); err != nil {
 		return err
 	}
-	if err := applyReleasePlan(plan, defaultReleaseApplyHooks()); err != nil {
+	return runReleaseApplyHelper(plan, defaultReleaseApplyHooks())
+}
+
+// runReleaseApplyHelper 在安装锁里执行一份计划。拿不到锁说明另一个助手正在
+// 装：这一份不碰程序和数据库、不写更新状态，只清掉自己的暂存目录退出，
+// 重启和健康检查由正在装的那个助手负责。
+func runReleaseApplyHelper(plan releaseApplyPlan, hooks releaseApplyHooks) error {
+	lock, err := acquireReleaseApplyLock(plan.updatesDir(), releaseApplyLockWait)
+	if err != nil {
+		if errors.Is(err, errReleaseApplyLocked) {
+			_ = os.RemoveAll(plan.WorkRoot)
+		}
+		return fmt.Errorf("lock release update: %w", err)
+	}
+	defer lock.release()
+	defer finishReleaseHandoff(plan)
+	if err := applyReleasePlan(plan, hooks); err != nil {
 		if !errors.Is(err, errReleaseUpdateRolledBack) {
 			_ = writeReleaseState(plan, releaseUpdateState{
 				TargetVersion: plan.TargetVersion,

@@ -445,6 +445,11 @@ func (u *ReleasePackageUpdater) Status(context.Context) (Status, error) {
 	progress := u.progress
 	status.Updating = u.operationActive
 	u.progressMu.RUnlock()
+	// 上一个进程交给助手的安装还没结束（本进程多半就是管理器用旧程序临时拉
+	// 起来的），这段时间同样算更新中，别再下载和安装同一个版本。
+	if _, active := activeReleaseHandoff(u.updatesDir(), time.Now()); active {
+		status.Updating = true
+	}
 	status.UpdatePhase = progress.phase
 	status.DownloadedBytes = progress.done
 	status.DownloadTotal = progress.total
@@ -502,6 +507,10 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		u.setProgress("", 0, 0)
 	}()
 	if u.handoffStarted {
+		return Result{}, ErrUpdateInProgress
+	}
+	// 助手还在装上一份包时，下面清理暂存目录会把它正在用的那份删掉。
+	if _, active := activeReleaseHandoff(u.updatesDir(), time.Now()); active {
 		return Result{}, ErrUpdateInProgress
 	}
 
@@ -710,6 +719,9 @@ func (u *ReleasePackageUpdater) InstallDownloaded(ctx context.Context) (Result, 
 	if u.handoffStarted {
 		return Result{}, ErrUpdateInProgress
 	}
+	if _, active := activeReleaseHandoff(u.updatesDir(), time.Now()); active {
+		return Result{}, ErrUpdateInProgress
+	}
 	pending, ok := u.pendingUpdate()
 	if !ok {
 		return Result{}, errors.New("updater: no downloaded release is ready to install")
@@ -735,7 +747,12 @@ func (u *ReleasePackageUpdater) InstallDownloaded(ctx context.Context) (Result, 
 	if runtime.GOOS == "windows" {
 		helperPath += ".exe"
 	}
+	// 标记先于助手写下：旧进程退出后管理器拉起的新进程要靠它认出安装还没完。
+	if err := beginReleaseHandoff(plan, time.Now()); err != nil {
+		return Result{}, err
+	}
 	if err := u.startHelper(helperPath, pending.PlanPath, plan.LogPath); err != nil {
+		finishReleaseHandoff(plan)
 		return Result{}, fmt.Errorf("start release update helper: %w", err)
 	}
 	u.handoffStarted = true
