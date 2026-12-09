@@ -557,6 +557,9 @@ func (r *ToolRegistry) RegisterBrowserTools(root string, cfg Config) {
 		r.Register(&BrowserTextTool{base: base})
 		r.Register(&BrowserClickTool{base: base})
 		r.Register(&BrowserTypeTool{base: base})
+		if cfg.ChatImages != nil {
+			r.Register(&BrowserUploadTool{base: base, images: cfg.ChatImages})
+		}
 		if cfg.PersonalBrowser != nil {
 			r.Register(&PersonalBrowserTabsTool{base: base})
 		}
@@ -618,6 +621,7 @@ func BrowserToolFamily() ToolFamily {
 			{Action: "text", Tool: "browser_text"},
 			{Action: "click", Tool: "browser_click"},
 			{Action: "type", Tool: "browser_type"},
+			{Action: "upload", Tool: "browser_upload"},
 			{Action: "press_key", Tool: "browser_press_key"},
 			{Action: "select", Tool: "browser_select"},
 			{Action: "scroll", Tool: "browser_scroll"},
@@ -640,7 +644,7 @@ func BrowserToolFamily() ToolFamily {
 // InteractiveBrowserToolNames 是 RegisterBrowserTools 登记的全部工具，WebUI 和提示词
 // 按这份名单判断「交互式浏览器在不在」，不再各抄一份。
 var InteractiveBrowserToolNames = []string{
-	"browser_open", "browser_text", "browser_click", "browser_type", "browser_screenshot",
+	"browser_open", "browser_text", "browser_click", "browser_type", "browser_upload", "browser_screenshot",
 	"browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate",
 	"browser_select", "browser_wait", "browser_eval", "browser_captcha",
 }

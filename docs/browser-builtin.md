@@ -70,6 +70,7 @@ CDP 地址。只有一个前提：WebUI「浏览器」页的「Diana 内置浏�
 | `browser_screenshot` | 截可见区域，**图直接交给模型看**；图上的坐标能直接交给 `browser_click` |
 | `browser_click` | 按选择器或按 x/y 坐标点击，走真实鼠标事件，支持右键、双击 |
 | `browser_type` | 输入文字，走真实键盘输入（React、Vue 的受控输入框也认），可回车提交 |
+| `browser_upload` | 把聊天里的一张图片放进当前页的上传框，用于以图搜图（SauceNAO、Yandex 图片等）；不弹系统文件对话框，没有上传框的拖放区派发一次 drop。群友的沙箱浏览器、个人浏览器也有，只能取当前会话里的图 |
 | `browser_press_key` | 按键：Enter、Escape、方向键、PageDown、`Control+A` 这类组合键 |
 | `browser_scroll` | 滚整页、滚某个容器、把元素滚进视口 |
 | `browser_select` | 选下拉框 |

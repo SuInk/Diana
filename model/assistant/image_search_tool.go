@@ -70,7 +70,7 @@ func (t *dianaImageSearchTool) Run(ctx context.Context, input map[string]any) (s
 	}
 	question := strings.TrimSpace(configToolString(input, "question"))
 
-	imageBytes, resolvedID, err := t.resolveImageBytes(ctx, messageID, index)
+	imageBytes, resolvedID, err := resolveChatImageBytes(ctx, t.runtime, t.event, messageID, index)
 	if err != nil {
 		return marshalImageSearchResult(dianaImageSearchResult{
 			OK:      false,
@@ -114,16 +114,17 @@ func (t *dianaImageSearchTool) Run(ctx context.Context, input map[string]any) (s
 	return marshalImageSearchResult(res), nil
 }
 
-// resolveImageBytes 按「指定 message_id → 当前消息自带图 → 引用消息/语义指代来源」顺序取出图片原字节。
-func (t *dianaImageSearchTool) resolveImageBytes(ctx context.Context, messageID string, index int) ([]byte, string, error) {
+// resolveChatImageBytes 按「指定 message_id → 当前消息自带图 → 引用消息/语义指代来源」
+// 顺序取出图片原字节。识图溯源和浏览器上传图片共用，只认得当前会话里的消息。
+func resolveChatImageBytes(ctx context.Context, runtime *Runtime, event MessageEvent, messageID string, index int) ([]byte, string, error) {
 	if messageID == "" {
-		if data, err := loadImageBytesFromSegments(ctx, t.event.Segments, index); err == nil {
-			return data, strings.TrimSpace(t.event.MessageID), nil
+		if data, err := loadImageBytesFromSegments(ctx, event.Segments, index); err == nil {
+			return data, strings.TrimSpace(event.MessageID), nil
 		}
-		if t.event.Quoted != nil && strings.TrimSpace(t.event.Quoted.MessageID) != "" {
-			messageID = strings.TrimSpace(t.event.Quoted.MessageID)
+		if event.Quoted != nil && strings.TrimSpace(event.Quoted.MessageID) != "" {
+			messageID = strings.TrimSpace(event.Quoted.MessageID)
 		} else {
-			for _, id := range eventSemanticSourceMessageIDs(t.event) {
+			for _, id := range eventSemanticSourceMessageIDs(event) {
 				if trimmed := strings.TrimSpace(id); trimmed != "" {
 					messageID = trimmed
 					break
@@ -135,7 +136,7 @@ func (t *dianaImageSearchTool) resolveImageBytes(ctx context.Context, messageID 
 		}
 	}
 
-	source, found, persistState := newDianaHistoryImagesTool(t.runtime, t.event).findSourceEvent(ctx, messageID)
+	source, found, persistState := newDianaHistoryImagesTool(runtime, event).findSourceEvent(ctx, messageID)
 	if !found {
 		return nil, "", fmt.Errorf("当前会话里找不到消息 %s", messageID)
 	}
@@ -149,10 +150,10 @@ func (t *dianaImageSearchTool) resolveImageBytes(ctx context.Context, messageID 
 		return nil, "", fmt.Errorf("消息 %s 里只有 %d 张图，没有第 %d 张", messageID, len(refs), index)
 	}
 	ref := refs[index-1]
-	segment := t.runtime.prepareHistoricalImageSegment(ctx, source, ref)
+	segment := runtime.prepareHistoricalImageSegment(ctx, source, ref)
 	setHistoricalStillImageSegment(&source, ref, segment)
 	if persistState && historicalImageStateChanged(original, source) {
-		t.runtime.updateHistoricalImageState(source)
+		runtime.updateHistoricalImageState(source)
 	}
 	data, err := loadImageBytesFromSegments(ctx, []MessageSegment{segment}, 1)
 	if err != nil {

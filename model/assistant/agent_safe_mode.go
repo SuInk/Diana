@@ -207,6 +207,7 @@ var AgentSafeModeRules = []AgentSafeModeRule{
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_text", Reason: "读取带主人登录态的浏览器页面"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_click", Reason: "操作带主人登录态的浏览器"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_type", Reason: "操作带主人登录态的浏览器"},
+	{Category: safeModeCategoryActAsOwner, Tool: "browser_upload", Reason: "往带主人登录态的浏览器页面里上传聊天图片"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_screenshot", Reason: "读取带主人登录态的浏览器页面"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_tabs", Reason: "操作带主人登录态的浏览器"},
 	{Category: safeModeCategoryActAsOwner, Tool: "browser_scroll", Reason: "操作带主人登录态的浏览器"},
