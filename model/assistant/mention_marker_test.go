@@ -435,6 +435,22 @@ func TestHistoryAtTags(t *testing.T) {
 	}
 }
 
+// 生产 12-10：群名片「Diana（bot）」自带全角括号，@ 被拆成 <at name='Diana'>bot</at>（ID）。
+// ID 取紧挨着的最后一对括号，前面的归昵称；隔开的括号不并进来。
+func TestHistoryAtTagsNameWithParens(t *testing.T) {
+	cases := map[string]string{
+		"@Diana（bot）（100200301） 为什么是小狐狸":   "<at name='Diana（bot）'>100200301</at> 为什么是小狐狸",
+		"@Diana（机器人）（100200301） 在吗":        "<at name='Diana（机器人）'>100200301</at> 在吗",
+		"@小红（100200301） 你好（x）":             "<at name='小红'>100200301</at> 你好（x）",
+		"@甲（100200302） @乙（bot）（100200303）": "<at name='甲'>100200302</at> <at name='乙（bot）'>100200303</at>",
+	}
+	for input, want := range cases {
+		if got := historyAtTags(input); got != want {
+			t.Fatalf("historyAtTags(%q) = %q, want %q", input, got, want)
+		}
+	}
+}
+
 func TestNormalizeAtTags(t *testing.T) {
 	known := func(id string) bool { return id == "100200301" }
 	cases := map[string]string{

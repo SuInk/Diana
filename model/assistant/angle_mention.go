@@ -59,9 +59,11 @@ func qqOfficialMentionSegments(text, quotedID string) (string, []MessageSegment)
 // 「@昵称（别名）」，别名还原后把账号当正文发进了群。写成标签以后，照抄出来的就是一个 @。
 
 // historyAtMentionPattern 匹配 AtMentionText 入库时写下的「@昵称（ID）」。只认全角括号，
-// 那是 AtMentionText 自己的写法。
+// 那是 AtMentionText 自己的写法。ID 是紧挨着的最后一对括号：昵称自己带全角括号时
+// （群名片「Diana（bot）」），前面几对算昵称。以前只取第一对，12-10 生产把
+// 「@Diana（bot）（ID）」拆成了 <at name='Diana'>bot</at>（ID），@ 的人成了「bot」。
 var historyAtMentionPattern = regexp.MustCompile(mentionCodeSpanAlternation +
-	`@([^@\n（）()<>]{1,32}?)（([A-Za-z0-9_-]{1,64})）`)
+	`@([^@\n（）()<>]{1,32}?)((?:（[^@\n（）()<>]{1,32}）)*)（([A-Za-z0-9_-]{1,64})）`)
 
 // historyAtTags 把聊天记录里的「@昵称（ID）」换成 <at name='昵称'>ID</at>。
 func historyAtTags(text string) string {
@@ -73,8 +75,8 @@ func historyAtTags(text string) string {
 			return token
 		}
 		match := historyAtMentionPattern.FindStringSubmatch(token)
-		name := strings.ReplaceAll(strings.TrimSpace(match[1]), "'", "’")
-		return "<at name='" + name + "'>" + match[2] + "</at>"
+		name := strings.ReplaceAll(strings.TrimSpace(match[1]+match[2]), "'", "’")
+		return "<at name='" + name + "'>" + match[3] + "</at>"
 	})
 }
 
