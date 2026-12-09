@@ -320,3 +320,31 @@ func TestEventTriggerFiresThroughInboundPipeline(t *testing.T) {
 		return false
 	})
 }
+
+// 发回创建者的事件通知：正文是模型写的发言，和提醒一样按聊天分条；「触发了」那行
+// 单独一条，引语里的换行压成空格，不会把引号拆开。
+func TestEventTriggerOriginNoticeSplitsLikeChat(t *testing.T) {
+	withFastSendTiming(t)
+	now := time.Now()
+	spec := EventTrigger{
+		Event: eventTriggerEventMessage, UserIDs: []string{"30003"}, Action: eventTriggerActionMessage,
+		DeliverTo: eventTriggerDeliverOrigin, WatchAnywhere: true, ExpiresAt: now.Add(time.Hour),
+	}
+	item := eventTriggerFixture(t, spec, now.Add(-time.Minute))
+	item.GroupID, item.UserID = "", "10001"
+	channel := &scriptedChannel{}
+	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "30003", MessageID: "m1", Time: now.Unix()}
+
+	if err := runtime.deliverEventTrigger(context.Background(), item, spec, event, "在吗\n有人吗", "他来啦\n快去回他"); err != nil {
+		t.Fatal(err)
+	}
+	var texts []string
+	for _, msg := range channel.sent {
+		texts = append(texts, msg.Text)
+	}
+	want := []string{"触发了：30003 在群 20001 里说「在吗 有人吗」", "他来啦", "快去回他"}
+	if strings.Join(texts, "|") != strings.Join(want, "|") {
+		t.Fatalf("sent = %#v, want %#v", texts, want)
+	}
+}
