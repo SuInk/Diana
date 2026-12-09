@@ -102,6 +102,11 @@ const (
 	inboundOutcomeSupersededReplyTurn = "superseded_reply_turn"
 	// inboundOutcomeLegacySupersededMediaTurn 是旧版相邻媒体合并留下的终态，只读不写。
 	inboundOutcomeLegacySupersededMediaTurn = "superseded_media_turn"
+	// inboundOutcomeSteeredIntoTurn 标记接进会话里正在跑的那一轮、自己不再单独回复的消息
+	// （见 session_turn_gate.go）。接进去就算处理完：没赶上被那一轮取走的由
+	// replySteerLeftovers 另起一轮回答，不靠入站队列重排。它和同一个人连发的交接
+	// （merged_into_reply）是两回事，不能共用结果，否则会被当成撤销的交接立刻重排。
+	inboundOutcomeSteeredIntoTurn = "steered_into_turn"
 )
 
 // InboundReplayWindow is the maximum recovery window. Each reconnect normally

@@ -199,8 +199,15 @@ type sessionSteer struct {
 	r       *Runtime
 	key     string
 	pending []proactiveReplyCandidate
-	closed  bool
+	// admitted 记这一轮接进来过的消息 ID（取走的也算），同一条消息只接一次，
+	// 接进来的总数也不超过 sessionSteerMaxMessages。
+	admitted map[string]struct{}
+	closed   bool
 }
+
+// sessionSteerMaxMessages 是一轮最多接进来的消息条数，和积压包、接话等待批同一个上限。
+// 再来的排在这一轮后面，轮到时按最新历史另答。
+const sessionSteerMaxMessages = backlogMessageMaxItems
 
 // openSessionSteer 在持有回复权的这一轮跑 Agent 期间打开接入口。返回的函数关闭它，
 // 交回还没被取走的消息，由调用方另起一轮。
@@ -228,6 +235,10 @@ func (r *Runtime) openSessionSteer(ctx context.Context, event MessageEvent) (*se
 
 // steerIntoRunningTurn 把直接找机器人的消息接进会话里正在跑的那一轮。带媒体的、
 // 前面已经有消息排着的不接：媒体要随用户消息进提示词，排着的那几条先到先答。
+//
+// 同一条消息只接一次：已经接进来的再来（入站重投之类）直接报接进了，不再追加。
+// 2026-12-09 生产上接进来的消息被当成连发交接重新排队，同一条被反复接进同一轮几十万次，
+// 那一轮的上下文涨到两千多万字、一直在重新规划停不下来。
 func (r *Runtime) steerIntoRunningTurn(event MessageEvent, text string) bool {
 	key := sessionTurnKey(event)
 	if key == "" || strings.TrimSpace(event.MessageID) == "" || eventHasTurnMedia(event) || event.imageLoadErr != nil {
@@ -239,7 +250,19 @@ func (r *Runtime) steerIntoRunningTurn(event MessageEvent, text string) bool {
 	if gate == nil || !gate.running || len(gate.waiters) > 0 || gate.steer == nil || gate.steer.closed {
 		return false
 	}
-	gate.steer.pending = append(gate.steer.pending, proactiveReplyCandidate{Event: event, Text: text, QueuedAt: time.Now()})
+	steer := gate.steer
+	messageID := strings.TrimSpace(event.MessageID)
+	if _, seen := steer.admitted[messageID]; seen {
+		return true
+	}
+	if len(steer.admitted) >= sessionSteerMaxMessages {
+		return false
+	}
+	if steer.admitted == nil {
+		steer.admitted = map[string]struct{}{}
+	}
+	steer.admitted[messageID] = struct{}{}
+	steer.pending = append(steer.pending, proactiveReplyCandidate{Event: event, Text: text, QueuedAt: time.Now()})
 	return true
 }
 

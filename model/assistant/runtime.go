@@ -318,6 +318,8 @@ func DescribeEventOutcome(outcome string) (decision string, reason string, handl
 		return "replied", "群聊主动回复路由判断这条消息值得回答", true
 	case "merged_into_reply":
 		return "not_replied", "消息已并入同一用户正在生成的回复，不再单独回答", false
+	case inboundOutcomeSteeredIntoTurn:
+		return "not_replied", "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复", false
 	case "ignored_duplicate_reply": // 兼容历史事件展示；运行时不再产生该结果。
 		return "not_replied", "发送前语义检查确认内容已在近期成功发送，本轮无新增内容", false
 	case "error_replied":
@@ -2398,8 +2400,8 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	if handled && r.steerIntoRunningTurn(event, text) {
 		r.updateUserMemory(event, 0)
 		event.routingReason = "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复"
-		r.record(r.decisionEventRecord(event, text, "merged_into_reply"))
-		return finishWithoutReply("merged_into_reply")
+		r.record(r.decisionEventRecord(event, text, inboundOutcomeSteeredIntoTurn))
+		return finishWithoutReply(inboundOutcomeSteeredIntoTurn)
 	}
 	considerProactive, proactiveSkipReason := false, ""
 	if !handled {
