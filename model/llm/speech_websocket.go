@@ -17,6 +17,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SuInk/diana/model/netproxy"
 	"github.com/google/uuid"
 	"github.com/gorilla/websocket"
 )
@@ -34,7 +35,7 @@ const (
 )
 
 func speechWebsocketDialer(timeout time.Duration) *websocket.Dialer {
-	return &websocket.Dialer{Proxy: http.ProxyFromEnvironment, HandshakeTimeout: timeout}
+	return &websocket.Dialer{Proxy: netproxy.ForDefault, HandshakeTimeout: timeout}
 }
 
 // websocketURL 把配置档里的 http(s) 地址换成 ws(s)；测试用本地地址代替官方服务。

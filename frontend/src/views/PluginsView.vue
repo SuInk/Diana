@@ -439,20 +439,8 @@
         </section>
         <section class="music-proxy">
           <h3>网络代理</h3>
-          <p class="hint">设置后点上方「测试全部」，会实测下载每家开头一小段音频。</p>
-          <p v-if="musicProxyStatus && settingsForm.proxy_mode" class="music-source-detail" :class="musicProxyStatus.ok ? '' : 'err'" role="status">{{ musicProxyStatus.message }}</p>
-          <div class="stack plugin-settings-form">
-            <PluginSettingField
-              v-for="spec in musicProxySpecs"
-              :key="spec.key"
-              :spec="spec"
-              :form="settingsForm"
-              :clearing="clearSecrets.includes(spec.key)"
-              :secret-configured="secretConfigured(spec.key)"
-              :secret-placeholder="secretPlaceholder(spec.key)"
-              @toggle-clear="toggleClearSecret"
-            />
-          </div>
+          <p class="hint">部署机在海外时，QQ 音乐 CDN 会拒绝下载音频（403），要经中国大陆出口。代理在<a href="#" @click.prevent="openNetworkProxySettings">设置 → 网络代理</a>里配置，所有功能共用；让代理软件对 qq.com 走中国大陆节点。点上方「测试全部」会实测下载每家开头一小段音频。</p>
+          <p v-if="musicProxyStatus" class="music-source-detail" :class="musicProxyStatus.ok ? '' : 'err'" role="status">{{ musicProxyStatus.message }}</p>
         </section>
         <section class="music-playback">
           <h3>播放</h3>
@@ -1096,8 +1084,7 @@ const musicPlatforms = [
 ] as const;
 const musicCredentialKeys = new Set(musicPlatforms.flatMap((item) => [`${item.key}_api_base`, `${item.key}_cookie`]));
 // 启用和顺序放在曲库列表上，不再在下方「播放」里重复一份。
-const musicProxyKeys = ["proxy_mode", "proxy_url", "proxy_scope"];
-const musicListOwnedKeys = new Set([...musicCredentialKeys, ...musicProxyKeys, "enabled_sources", "preferred_source"]);
+const musicListOwnedKeys = new Set([...musicCredentialKeys, "enabled_sources", "preferred_source"]);
 const musicNumberKeys = new Set(["max_duration_seconds", "max_file_mb", "timeout_seconds"]);
 const musicAdvancedKeys = new Set(["silk_encoder_path"]);
 // 开关在前、音质次之，三个数字并一行，很少改的路径收进「高级」；后端新加的设置项落在 lead 末尾，不会被漏掉。
@@ -1110,11 +1097,6 @@ const musicPlaybackSpecs = computed(() => {
     advanced: rest.filter((spec) => musicAdvancedKeys.has(spec.key)),
   };
 });
-// 代理三项单独成一节，地址和范围只在选了代理来源时出现。
-const musicProxySpecs = computed(() =>
-  musicProxyKeys
-    .map((key) => musicSpec(key))
-    .filter((spec): spec is PluginSettingSpec => !!spec && (!spec.show_when || spec.show_when.values.includes(String(settingsForm.value[spec.show_when.key] ?? "")))));
 const musicAutoOrder = computed(() => String(settingsForm.value.preferred_source ?? "") === "");
 const musicExpanded = ref("");
 const musicEnabledSources = computed<string[]>(() => {
@@ -1146,13 +1128,6 @@ watch(settingsTarget, (target) => {
   musicExpanded.value = "";
   if (target?.manifest.id !== musicPluginID) return;
   musicExpanded.value = musicPlatforms.find((item) => musicSourceEnabled(item.key) && !musicCookieConfigured(item.key))?.key ?? "";
-  void testMusicSettings(true);
-});
-
-// 换了代理来源就静默重测：沿用链接解析、系统代理有没有配上，只有后端看得到。
-watch(() => settingsForm.value.proxy_mode, (mode, previous) => {
-  if (!isMusicSettings.value || previous === undefined || mode === previous) return;
-  musicProxyStatus.value = null;
   void testMusicSettings(true);
 });
 
@@ -1955,6 +1930,13 @@ async function closeSettings(): Promise<void> {
     if (!confirmed) { resolverChecks.resume(); return; }
   }
   discardSettings();
+}
+
+// 跳去系统设置前先走正常的关闭流程：有没保存的改动要先问，插件页留在缓存里时弹窗也不能还开着。
+async function openNetworkProxySettings(): Promise<void> {
+  await closeSettings();
+  if (settingsTarget.value) return;
+  navigate("settings", { page: "network" });
 }
 
 async function resetSettings(): Promise<void> {

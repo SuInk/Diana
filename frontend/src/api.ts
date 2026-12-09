@@ -204,7 +204,6 @@ export interface BotProfileConfig extends SendRetrySettings {
   telegram_bot_token?: string;
   telegram_bot_token_configured?: boolean;
   telegram_api_base_url?: string;
-  telegram_proxy_url?: string;
   /** 默认抑制其他 Bot 的群消息；语义判断提到本机器人时放行。 */
   telegram_suppress_bot_messages?: boolean;
   telegram_rich_messages?: boolean;
@@ -2343,9 +2342,8 @@ export interface MusicConnectionStatus {
   message: string;
 }
 
-// 音乐代理实际落在哪；地址只有协议、主机和端口，不含账号密码。
+// 全局网络代理实际落在哪；地址只有协议、主机和端口，不含账号密码。
 export interface MusicProxyStatus {
-  mode: string;
   ok: boolean;
   address?: string;
   message: string;
@@ -2744,6 +2742,16 @@ export function emptyWorkspaceTrash(): Promise<{ deleted_files: number; deleted_
   return requestJSON<{ deleted_files: number; deleted_bytes: number }>("/api/workspace/trash/empty", { method: "POST" });
 }
 
+/** 系统设置里唯一的出站代理。url 里的密码以 ****** 回显，原样提交表示不改。 */
+export interface NetworkProxySettings { url: string; source?: string; env_url?: string; notice?: string; }
+export interface NetworkProxyTestResult { ok: boolean; ip?: string; location?: string; latency_ms?: number; error?: string; }
+export function getNetworkProxy(): Promise<NetworkProxySettings> { return requestJSON<NetworkProxySettings>("/api/system/network-proxy"); }
+export function saveNetworkProxy(url: string): Promise<NetworkProxySettings> {
+  return requestJSON<NetworkProxySettings>("/api/system/network-proxy", { method: "PUT", body: JSON.stringify({ url }) });
+}
+export function testNetworkProxy(url: string): Promise<NetworkProxyTestResult> {
+  return requestJSON<NetworkProxyTestResult>("/api/system/network-proxy/test", { method: "POST", body: JSON.stringify({ url }) });
+}
 export interface HistoryMediaPolicy { retention_days: number; max_mb: number; }
 export function getHistoryMediaPolicy(): Promise<HistoryMediaPolicy> { return requestJSON<HistoryMediaPolicy>("/api/system/history-media"); }
 export function saveHistoryMediaPolicy(policy: HistoryMediaPolicy): Promise<HistoryMediaPolicy> {

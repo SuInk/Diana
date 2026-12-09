@@ -1548,7 +1548,6 @@ const (
 	resolverSettingZhihuCookie    = "zhihu_cookie"
 	resolverSettingYTDLPCookies   = "ytdlp_cookies_path"
 	resolverSettingCookiesBrowser = "ytdlp_cookies_from_browser"
-	resolverSettingProxyURL       = "proxy_url"
 
 	defaultResolverMaxLinks        = 5
 	defaultResolverTimeoutSeconds  = 20
@@ -1606,7 +1605,7 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          resolverPluginID,
 		Name:        "链接解析",
-		Version:     "0.3.18",
+		Version:     "0.3.19",
 		Description: "官方内置 Go 社交媒体解析器，可提取并发送 B 站、YouTube、X、小红书、抖音、微博和小黑盒的图片或视频，展开 X 站内长文正文，并读取 GitHub 仓库、Issue 和 PR 的正文摘要，并解析微博和小黑盒帖子的图文与视频；配置知乎 Cookie 后可读取知乎回答、问题、专栏文章和想法，正文过长时排版成 Markdown 文件发出。",
 		Official:    true,
 		BuiltIn:     true,
@@ -1825,13 +1824,6 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 				Type:        PluginSettingTypeString,
 				Default:     "",
 			},
-			{
-				Key:         resolverSettingProxyURL,
-				Label:       "解析代理",
-				Description: "所有机器人解析与 yt-dlp 共用的代理地址，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080。链接解析的请求全部经它出站；需要按平台或域名分流的，在代理软件里配规则。",
-				Type:        PluginSettingTypeString,
-				Default:     "",
-			},
 			{Key: resolverSettingCookiesBrowser, Label: "yt-dlp 浏览器凭据来源", Description: "所有机器人共用的 yt-dlp 浏览器名称或配置档；留空不读取浏览器 Cookie。", Type: PluginSettingTypeString, Default: ""},
 		},
 	}
@@ -1858,7 +1850,6 @@ type resolverCredentials struct {
 	ZhihuCookie    string
 	YTDLPCookies   string
 	CookiesBrowser string
-	ProxyURL       string
 }
 
 // Missing credentials stay empty; process environment is read only during migration.
@@ -1870,7 +1861,6 @@ func resolverCredentialsFromSettings(settings SettingValues) resolverCredentials
 		ZhihuCookie:    strings.TrimSpace(settings.String(resolverSettingZhihuCookie, "")),
 		YTDLPCookies:   strings.TrimSpace(settings.String(resolverSettingYTDLPCookies, "")),
 		CookiesBrowser: strings.TrimSpace(settings.String(resolverSettingCookiesBrowser, "")),
-		ProxyURL:       strings.TrimSpace(settings.String(resolverSettingProxyURL, "")),
 	}
 }
 

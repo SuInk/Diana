@@ -208,7 +208,6 @@ func TestResolverCredentialsFromSettings(t *testing.T) {
 	values := SettingValues{
 		resolverSettingBiliSessdata: "  bili%2Csession  ",
 		resolverSettingDouyinCookie: "  dy  ",
-		resolverSettingProxyURL:     "http://127.0.0.1:7890",
 	}
 	creds := resolverCredentialsFromSettings(values)
 	if creds.DouyinCookie != "dy" {
@@ -220,9 +219,6 @@ func TestResolverCredentialsFromSettings(t *testing.T) {
 	ctx := withResolverCredentials(context.Background(), creds)
 	if got := bilibiliDownloadHeaders(ctx, nil)["Cookie"]; got != "SESSDATA=bili%2Csession" {
 		t.Fatalf("B 站下载请求没有携带 SESSDATA：%q", got)
-	}
-	if creds.ProxyURL != "http://127.0.0.1:7890" {
-		t.Fatalf("代理读取错误：%q", creds.ProxyURL)
 	}
 	if creds.XHSCookie != "" {
 		t.Fatalf("未配置项应为空，实际 %q", creds.XHSCookie)

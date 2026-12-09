@@ -51,7 +51,7 @@ test("copy clears identity, topology, all platform credentials and their saved i
     source[`${field}_configured`] = true;
     source[`${field}_preview`] = "masked";
   }
-  Object.assign(source, { qq_app_id: "old", weixin_bot_id: "old@im.bot", onebot_ws_endpoint: "ws://old", telegram_proxy_url: "http://user:password@proxy" });
+  Object.assign(source, { qq_app_id: "old", weixin_bot_id: "old@im.bot", onebot_ws_endpoint: "ws://old" });
   const draft = copyBotConfiguration(source, defaults);
   for (const field of credentials) {
     assert.equal(draft[field], undefined, field);
@@ -59,7 +59,7 @@ test("copy clears identity, topology, all platform credentials and their saved i
     assert.equal(draft[`${field}_preview`], undefined, field);
     assert.equal(source[field], "secret", "source was modified");
   }
-  for (const field of ["id", "bot_account", "avatar_url", "profiles", "message_relays", "qq_app_id", "weixin_bot_id", "onebot_ws_endpoint", "telegram_proxy_url"]) assert.equal(draft[field], undefined, field);
+  for (const field of ["id", "bot_account", "avatar_url", "profiles", "message_relays", "qq_app_id", "weixin_bot_id", "onebot_ws_endpoint"]) assert.equal(draft[field], undefined, field);
   assert.equal(draft.connection_profile_id, "");
   assert.equal(draft.onebot_reverse_ws_endpoint, defaults.onebot_reverse_ws_endpoint);
 });

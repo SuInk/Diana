@@ -928,7 +928,6 @@ type botTransportConfig struct {
 	OneBotAccessToken    string
 	TelegramBotToken     string
 	TelegramAPIBaseURL   string
-	TelegramProxyURL     string
 	TelegramRichMessages bool
 	// 微信凭据是扫码时整组换掉的，同一台机器人重扫之后必须重建长轮询。
 	WeixinBotToken string
@@ -1000,7 +999,6 @@ func enabledBotTransports(set assistant.ProfileSet) []botTransportConfig {
 			OneBotAccessToken:    profile.OneBotAccessToken,
 			TelegramBotToken:     profile.TelegramBotToken,
 			TelegramAPIBaseURL:   profile.TelegramAPIBaseURL,
-			TelegramProxyURL:     profile.TelegramProxyURL,
 			TelegramRichMessages: profile.TelegramRichMessagesEnabled(),
 			WeixinBotToken:       profile.WeixinBotToken,
 			WeixinBaseURL:        profile.WeixinBaseURL,
@@ -1429,7 +1427,7 @@ func (h *BotHandler) testMusicConnections(c *gin.Context) {
 		h.writeError(c, http.StatusInternalServerError, "plugin_music_test", errors.New("music plugin has unexpected implementation"), "official.music", nil)
 		return
 	}
-	c.JSON(http.StatusOK, gin.H{"sources": music.TestConnections(c.Request.Context(), settings), "proxy": music.ProxyStatus(settings)})
+	c.JSON(http.StatusOK, gin.H{"sources": music.TestConnections(c.Request.Context(), settings), "proxy": music.ProxyStatus()})
 }
 
 func (h *BotHandler) testResolverCredentials(c *gin.Context) {

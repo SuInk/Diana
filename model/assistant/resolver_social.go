@@ -124,7 +124,6 @@ func (p *ResolverPlugin) resolveSocialMedia(ctx context.Context, req PluginReque
 		BiliSessdata: bilibiliSessdata(ctx), DouyinCookie: resolverDouyinCookie(ctx),
 		XHSCookie: resolverXHSCookie(ctx), YTDLPCookies: resolverYTDLPCookies(ctx),
 		ZhihuCookie:    resolverZhihuCookie(ctx),
-		ProxyURL:       resolverProxyURL(ctx),
 		CookiesBrowser: credentialFromContext(ctx, func(c resolverCredentials) string { return c.CookiesBrowser }),
 	}
 	if !hasResolverCredentials(ctx) {

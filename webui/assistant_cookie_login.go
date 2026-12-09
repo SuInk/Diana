@@ -5,13 +5,11 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"net/url"
 	"regexp"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/SuInk/diana/model/assistant"
 	"github.com/SuInk/diana/model/netguard"
 	"github.com/gin-gonic/gin"
 	"golang.org/x/net/html"
@@ -36,19 +34,8 @@ func (h *BotHandler) testResolverCookieLogin(c *gin.Context) {
 		c.JSON(400, gin.H{"error": err.Error()})
 		return
 	}
+	// 和解析一样按系统设置里的网络代理出站；目标地址写死，只连 YouTube。
 	client := netguard.NewPublicHTTPClient(20 * time.Second)
-	_, settings, _ := h.runtime.Plugins().PluginForConfiguration(assistant.ResolverPluginID, "")
-	if proxy := strings.TrimSpace(settings.String("proxy_url", "")); proxy != "" {
-		parsed, err := url.Parse(proxy)
-		if err != nil || parsed.Host == "" || (parsed.Scheme != "http" && parsed.Scheme != "https" && parsed.Scheme != "socks5" && parsed.Scheme != "socks5h") {
-			c.JSON(200, youtubeCookieLogin{"unknown", "解析代理配置无效，无法检测登录状态。"})
-			return
-		}
-		// The proxy is an administrator setting; the destination remains fixed.
-		transport := http.DefaultTransport.(*http.Transport).Clone()
-		transport.Proxy = http.ProxyURL(parsed)
-		client = &http.Client{Transport: transport, Timeout: 20 * time.Second}
-	}
 	defer client.CloseIdleConnections()
 	c.JSON(200, probeYouTubeCookieLogin(c.Request.Context(), payload.Content, client))
 }

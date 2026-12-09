@@ -24,6 +24,7 @@ import (
 	"github.com/SuInk/diana/internal/procgroup"
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/netguard"
+	"github.com/SuInk/diana/model/netproxy"
 )
 
 const (
@@ -244,7 +245,8 @@ func prepareYTDLPResolverArgs(ctx context.Context, args []string, raw string) ([
 	if browser != "" {
 		args = append(args, "--cookies-from-browser", browser)
 	}
-	if proxy := resolverProxyURL(ctx); proxy != "" {
+	// 子进程不经 Go 的 Transport，全局网络代理要显式交给它；没配时 yt-dlp 照旧认进程环境变量。
+	if proxy := netproxy.URL(); proxy != "" {
 		args = append(args, "--proxy", proxy)
 	}
 	// yt-dlp 已废弃通过 --add-header 传递 Cookie，改为写入临时 Netscape cookie 文件，
@@ -330,13 +332,6 @@ func resolverYTDLPCookies(ctx context.Context) string {
 		return value
 	}
 	return strings.TrimSpace(os.Getenv("DIANA_YTDLP_COOKIES"))
-}
-
-func resolverProxyURL(ctx context.Context) string {
-	if value := credentialFromContext(ctx, func(c resolverCredentials) string { return c.ProxyURL }); value != "" || hasResolverCredentials(ctx) {
-		return value
-	}
-	return firstNonEmpty(os.Getenv("DIANA_RESOLVER_PROXY"), os.Getenv("RESOLVER_PROXY"))
 }
 
 func resolverDouyinCookie(ctx context.Context) string {
@@ -769,7 +764,7 @@ func fetchBilibiliJSON(ctx context.Context, raw string, referer string, out any)
 	if strings.TrimSpace(referer) != "" {
 		req.Header.Set("Referer", referer)
 	}
-	client := resolverHTTPClient(ctx, 15*time.Second)
+	client := netguard.NewPublicHTTPClient(15 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		recordResolverFailure(ctx, "B站接口", err.Error())
@@ -809,7 +804,7 @@ func resolveBilibiliURL(ctx context.Context, raw string) string {
 	for key, value := range bilibiliDownloadHeaders(ctx, nil) {
 		req.Header.Set(key, value)
 	}
-	client := resolverHTTPClient(ctx, 10*time.Second)
+	client := netguard.NewPublicHTTPClient(10 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return raw
@@ -1056,7 +1051,7 @@ func fetchFinalURLDetails(ctx context.Context, raw string, headers map[string]st
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	client := resolverHTTPClient(ctx, 12*time.Second)
+	client := netguard.NewPublicHTTPClient(12 * time.Second)
 	resp, err := client.Do(req)
 	if err != nil {
 		return "", 0, err
@@ -1088,7 +1083,7 @@ func fetchResolverBody(ctx context.Context, raw string, headers map[string]strin
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	client := resolverHTTPClient(ctx, defaultPlatformTimeout)
+	client := netguard.NewPublicHTTPClient(defaultPlatformTimeout)
 	resp, err := client.Do(req)
 	if err != nil {
 		recordResolverFailure(ctx, "元数据请求", err.Error())
@@ -1435,7 +1430,7 @@ func downloadURLToFile(ctx context.Context, raw string, path string, headers map
 		req.Header.Set(key, value)
 	}
 	// 大文件按带宽要下好几分钟，不能套元数据请求的 60 秒；由解析总预算统一截止。
-	client := resolverHTTPClient(ctx, resolverSocialBudget)
+	client := netguard.NewPublicHTTPClient(resolverSocialBudget)
 	resp, err := client.Do(req)
 	if err != nil {
 		log.Printf("resolver media download failed for %s: %v", redactURLQuery(raw), err)

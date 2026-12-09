@@ -18,6 +18,8 @@ import (
 	"runtime"
 	"strings"
 	"time"
+
+	"github.com/SuInk/diana/model/netproxy"
 )
 
 const (
@@ -34,7 +36,7 @@ func downloadFileWithFallback(ctx context.Context, client *http.Client, urls []s
 		return errors.New("没有可用的下载地址")
 	}
 	if client == nil {
-		client = &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment}}
+		client = &http.Client{Transport: &http.Transport{Proxy: netproxy.ForDefault}}
 	}
 	if err := os.MkdirAll(filepath.Dir(destPath), 0o755); err != nil {
 		return err

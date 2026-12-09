@@ -22,7 +22,7 @@ function draft(overrides) {
     platform: "onebot-v11",
     onebot_transport: "reverse_ws", onebot_ws_endpoint: "", onebot_http_url: "", onebot_http_secret: "",
     onebot_reverse_ws_endpoint: "ws://127.0.0.1:18080/onebot/v11/ws", owner_id: "", onebot_access_token: "",
-    telegram_bot_token: "", telegram_api_base_url: "", telegram_proxy_url: "",
+    telegram_bot_token: "", telegram_api_base_url: "",
     qq_app_id: "", qq_app_secret: "", qq_sandbox: false,
     imessage_server_url: "", imessage_password: "", imessage_webhook_token: "",
     ...overrides
@@ -79,8 +79,8 @@ test("OneBot keeps its endpoint and reverse-WS token rules", () => {
 
 // 换平台保存时只提交这一个平台的接入字段：另一套接入信息跟着已存配置走，不被清空。
 test("saving one platform does not touch the other platforms' fields", () => {
-  const telegram = wizard(draft({ platform: "telegram", telegram_bot_token: "123:abc", telegram_proxy_url: " http://127.0.0.1:7890 " })).platformPayload();
-  assert.deepEqual({ ...telegram }, { telegram_bot_token: "123:abc", telegram_api_base_url: "", telegram_proxy_url: "http://127.0.0.1:7890" });
+  const telegram = wizard(draft({ platform: "telegram", telegram_bot_token: "123:abc" })).platformPayload();
+  assert.deepEqual({ ...telegram }, { telegram_bot_token: "123:abc", telegram_api_base_url: "" });
   assert.equal("onebot_reverse_ws_endpoint" in telegram, false);
   assert.equal("onebot_access_token" in telegram, false);
 

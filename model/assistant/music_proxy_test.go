@@ -14,61 +14,13 @@ import (
 	"testing"
 )
 
-func TestMusicProxyScopeCoversOnlyQQByDefault(t *testing.T) {
-	cfg := musicProxyConfigFromSettings(SettingValues{musicSettingProxyMode: musicProxyCustom})
-	for host, want := range map[string]bool{
-		"ws.stream.qqmusic.qq.com": true,
-		"u.y.qq.com":               true,
-		"c6.y.qq.com.":             true,
-		"music.163.com":            false,
-		"notqq.com":                false,
-	} {
-		if got := cfg.covers(host); got != want {
-			t.Fatalf("covers(%q) = %v, want %v", host, got, want)
-		}
-	}
-	all := musicProxyConfigFromSettings(SettingValues{musicSettingProxyMode: musicProxySystem, musicSettingProxyScope: musicProxyScopeAll})
-	if !all.covers("music.163.com") {
-		t.Fatal("scope all should cover every source")
-	}
-	if off := musicProxyConfigFromSettings(SettingValues{musicSettingProxyScope: musicProxyScopeAll}); off.covers("u.y.qq.com") {
-		t.Fatal("empty mode must keep the direct path")
-	}
-}
-
-// 选了代理却拿不到地址时要报错，不能静默直连：直连的结果就是那个 403。
-func TestMusicProxyRefusesToFallBackToDirect(t *testing.T) {
-	t.Setenv("DIANA_RESOLVER_PROXY", "")
-	t.Setenv("RESOLVER_PROXY", "")
-	fetcher := &musicFetcher{}
-	for _, tc := range []struct {
-		settings SettingValues
-		want     string
-	}{
-		{SettingValues{musicSettingProxyMode: musicProxyCustom}, "代理地址没填"},
-		{SettingValues{musicSettingProxyMode: musicProxyResolver}, "链接解析没填「解析代理」"},
-		{SettingValues{musicSettingProxyMode: musicProxyCustom, musicSettingProxyURL: "ftp://user:hunter2@proxy.example:21"}, "只支持"},
-	} {
-		_, err := fetcher.httpClient(musicConfigFromSettings(tc.settings), true, "u.y.qq.com")
-		if err == nil || !strings.Contains(err.Error(), tc.want) {
-			t.Fatalf("httpClient(%v) error = %v, want %q", tc.settings, err, tc.want)
-		}
-		if err != nil && strings.Contains(err.Error(), "hunter2") {
-			t.Fatalf("proxy password leaked into error: %v", err)
-		}
-	}
-	// 只代理 QQ 音乐时，代理没配好不该连累网易云。
-	if _, err := fetcher.httpClient(musicConfigFromSettings(SettingValues{musicSettingProxyMode: musicProxyCustom}), true, "music.163.com"); err != nil {
-		t.Fatalf("netease should stay direct when only QQ is proxied: %v", err)
-	}
-}
-
-func TestMusicProxyResolverModeUsesLinkParserProxy(t *testing.T) {
+// 配了全局网络代理后，曲库对外请求都经它出站。
+func TestMusicRequestsGoThroughGlobalProxy(t *testing.T) {
 	proxy, seen := musicRecordingProxy(t, http.StatusPartialContent)
-	fetcher := &musicFetcher{resolverProxy: func() string { return proxy }}
-	cfg := musicConfigFromSettings(SettingValues{musicSettingProxyMode: musicProxyResolver, musicSettingProxyScope: musicProxyScopeAll})
-	if !fetcher.probeAudio(context.Background(), cfg, "http://1.1.1.1/song.m4a", map[string]string{"Referer": "https://y.qq.com/"}) {
-		t.Fatal("probe through the link parser proxy failed")
+	useGlobalProxy(t, proxy)
+	cfg := musicConfigFromSettings(SettingValues{})
+	if !(&musicFetcher{}).probeAudio(context.Background(), cfg, "http://1.1.1.1/song.m4a", map[string]string{"Referer": "https://y.qq.com/"}) {
+		t.Fatal("probe through the global proxy failed")
 	}
 	if got := <-seen; got.URL != "http://1.1.1.1/song.m4a" || got.Range != "bytes=0-1023" || got.Referer != "https://y.qq.com/" {
 		t.Fatalf("proxy saw %#v", got)
@@ -86,12 +38,8 @@ func TestMusicProxyFailuresAreDistinguishable(t *testing.T) {
 	listener.Close()
 
 	for proxy, want := range map[string]string{forbidden: "代理出口不在中国大陆", closed: "代理可能连不上"} {
-		cfg := musicConfigFromSettings(SettingValues{
-			musicSettingProxyMode:  musicProxyCustom,
-			musicSettingProxyURL:   proxy,
-			musicSettingProxyScope: musicProxyScopeAll,
-			musicSettingTimeout:    5,
-		})
+		useGlobalProxy(t, proxy)
+		cfg := musicConfigFromSettings(SettingValues{musicSettingTimeout: 5})
 		ctx, diagnostics := withMusicDiagnostics(context.Background())
 		if (&musicFetcher{}).probeAudio(ctx, cfg, "http://1.1.1.1/song.m4a", nil) {
 			t.Fatalf("probe via %s unexpectedly succeeded", proxy)
@@ -104,13 +52,14 @@ func TestMusicProxyFailuresAreDistinguishable(t *testing.T) {
 
 // 没配代理时 QQ 的 403 也要点明是出口问题，不然用户会去换 Cookie。
 func TestMusicDirectQQForbiddenSuggestsProxy(t *testing.T) {
+	useGlobalProxy(t, "")
 	ctx, diagnostics := withMusicDiagnostics(context.Background())
-	noteMusicProxyProblem(ctx, musicConfig{}, "https://ws.stream.qqmusic.qq.com/C400.m4a?vkey=x", http.StatusForbidden, nil)
-	if !strings.Contains(diagnostics.proxyProblem(), "配置中国大陆出口的代理") {
+	noteMusicProxyProblem(ctx, "https://ws.stream.qqmusic.qq.com/C400.m4a?vkey=x", http.StatusForbidden, nil)
+	if !strings.Contains(diagnostics.proxyProblem(), "网络代理") {
 		t.Fatalf("problem = %q", diagnostics.proxyProblem())
 	}
 	ctx, diagnostics = withMusicDiagnostics(context.Background())
-	noteMusicProxyProblem(ctx, musicConfig{}, "https://m701.music.126.net/a.mp3", http.StatusForbidden, nil)
+	noteMusicProxyProblem(ctx, "https://m701.music.126.net/a.mp3", http.StatusForbidden, nil)
 	if diagnostics.proxyProblem() != "" {
 		t.Fatalf("netease 403 should not blame the exit: %q", diagnostics.proxyProblem())
 	}
@@ -124,12 +73,8 @@ func TestPrepareSongVoiceSurfacesProxyProblem(t *testing.T) {
 	}
 	closed := "http://" + listener.Addr().String()
 	listener.Close()
-	cfg := musicConfigFromSettings(SettingValues{
-		musicSettingProxyMode:  musicProxyCustom,
-		musicSettingProxyURL:   closed,
-		musicSettingProxyScope: musicProxyScopeAll,
-		musicSettingTimeout:    5,
-	})
+	useGlobalProxy(t, closed)
+	cfg := musicConfigFromSettings(SettingValues{musicSettingTimeout: 5})
 	cfg.OutputDir = t.TempDir()
 	ctx, _ := withMusicDiagnostics(context.Background())
 	_, err = NewMusicPlugin(nil).prepareSongVoice(ctx, cfg, song{Source: "qq", ID: "1", PlayURL: "http://1.1.1.1/song.m4a"})
@@ -140,10 +85,10 @@ func TestPrepareSongVoiceSurfacesProxyProblem(t *testing.T) {
 
 // 经代理请求失败的提示只留底层原因，不带出请求地址里的 vkey 和 uin。
 func TestMusicProxyProblemDropsRequestURL(t *testing.T) {
-	cfg := musicConfigFromSettings(SettingValues{musicSettingProxyMode: musicProxyCustom, musicSettingProxyURL: "http://127.0.0.1:1", musicSettingProxyScope: musicProxyScopeAll})
+	useGlobalProxy(t, "http://127.0.0.1:1")
 	ctx, diagnostics := withMusicDiagnostics(context.Background())
 	endpoint := "https://ws.stream.qqmusic.qq.com/C400.m4a?vkey=secret&uin=12345"
-	noteMusicProxyProblem(ctx, cfg, endpoint, 0, &url.Error{Op: "Get", URL: endpoint, Err: errors.New("proxyconnect tcp: connection refused")})
+	noteMusicProxyProblem(ctx, endpoint, 0, &url.Error{Op: "Get", URL: endpoint, Err: errors.New("proxyconnect tcp: connection refused")})
 	if problem := diagnostics.proxyProblem(); !strings.Contains(problem, "connection refused") || strings.Contains(problem, "vkey") || strings.Contains(problem, "uin=") {
 		t.Fatalf("problem = %q", problem)
 	}
@@ -163,27 +108,20 @@ func musicRecordingProxy(t *testing.T, status int) (string, <-chan musicProxiedR
 	return server.URL, seen
 }
 
-// 选了沿用链接解析或系统代理时，设置页要说清代理实际落在哪、没配上时缺什么。
-func TestMusicProxyStatusExplainsWhereTheProxyComesFrom(t *testing.T) {
-	for _, name := range []string{"DIANA_RESOLVER_PROXY", "RESOLVER_PROXY", "HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy", "NO_PROXY", "no_proxy"} {
-		t.Setenv(name, "")
-	}
-	resolverProxy := ""
+// 设置页要说清代理实际落在哪，不回显账号密码。
+func TestMusicProxyStatusReportsGlobalProxy(t *testing.T) {
 	plugin := NewMusicPlugin(nil)
-	plugin.fetcher.resolverProxy = func() string { return resolverProxy }
-
-	if got := plugin.ProxyStatus(SettingValues{}); !got.OK || got.Message != "未使用代理，所有曲库直连" {
+	useGlobalProxy(t, "")
+	if got := plugin.ProxyStatus(); !got.OK || !strings.Contains(got.Message, "直连") {
 		t.Fatalf("off = %#v", got)
 	}
-	if got := plugin.ProxyStatus(SettingValues{musicSettingProxyMode: musicProxyResolver}); got.OK || !strings.Contains(got.Message, "链接解析没填") {
-		t.Fatalf("resolver unset = %#v", got)
+	useGlobalProxy(t, "socks5://user:hunter2@10.0.0.2:1080")
+	got := plugin.ProxyStatus()
+	if !got.OK || got.Address != "socks5://10.0.0.2:1080" || strings.Contains(got.Message+got.Address, "hunter2") {
+		t.Fatalf("set = %#v", got)
 	}
-	resolverProxy = "socks5://user:hunter2@10.0.0.2:1080"
-	got := plugin.ProxyStatus(SettingValues{musicSettingProxyMode: musicProxyResolver, musicSettingProxyScope: musicProxyScopeAll})
-	if !got.OK || got.Address != "socks5://10.0.0.2:1080" || !strings.Contains(got.Message, "全部曲库") || !strings.Contains(got.Message, "链接解析") {
-		t.Fatalf("resolver set = %#v", got)
-	}
-	if strings.Contains(got.Message+got.Address, "hunter2") {
-		t.Fatalf("proxy password leaked: %#v", got)
+	useGlobalProxy(t, "ftp://10.0.0.2:21")
+	if got := plugin.ProxyStatus(); got.OK {
+		t.Fatalf("bad address should not be OK: %#v", got)
 	}
 }

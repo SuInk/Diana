@@ -746,7 +746,10 @@ type BotConfig struct {
 	OneBotAccessToken           string `json:"onebot_access_token,omitempty"`
 	TelegramBotToken            string `json:"telegram_bot_token,omitempty"`
 	TelegramAPIBaseURL          string `json:"telegram_api_base_url,omitempty"`
-	TelegramProxyURL            string `json:"telegram_proxy_url,omitempty"`
+	// LegacyTelegramProxyURL 是改成全局网络代理前每个 Telegram 机器人自己的代理地址，
+	// 只给启动时的一次性迁移读（见 MigrateLegacyNetworkProxy），WebUI 不再读写。
+	// 迁移代码 2026-12 加入，按 AGENTS.md 保留 6 个月。
+	LegacyTelegramProxyURL      string `json:"telegram_proxy_url,omitempty"`
 	TelegramRichMessages        *bool  `json:"telegram_rich_messages,omitempty"`
 	TelegramSuppressBotMessages *bool  `json:"telegram_suppress_bot_messages,omitempty"`
 	QQTypingEnabled             *bool  `json:"qq_typing_enabled,omitempty"`
@@ -1593,7 +1596,6 @@ type ConfigPayload struct {
 	TelegramBotToken            string             `json:"telegram_bot_token,omitempty"`
 	TelegramBotTokenConfigured  bool               `json:"telegram_bot_token_configured,omitempty"`
 	TelegramAPIBaseURL          string             `json:"telegram_api_base_url,omitempty"`
-	TelegramProxyURL            string             `json:"telegram_proxy_url,omitempty"`
 	TelegramRichMessages        *bool              `json:"telegram_rich_messages,omitempty"`
 	TelegramSuppressBotMessages *bool              `json:"telegram_suppress_bot_messages,omitempty"`
 	QQTypingEnabled             *bool              `json:"qq_typing_enabled,omitempty"`
@@ -3005,7 +3007,6 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		OneBotAccessTokenPreview:    maskSecretPreview(cfg.OneBotAccessToken),
 		TelegramBotTokenConfigured:  cfg.TelegramBotToken != "",
 		TelegramAPIBaseURL:          cfg.TelegramAPIBaseURL,
-		TelegramProxyURL:            cfg.TelegramProxyURL,
 		TelegramRichMessages:        copyBoolPointer(cfg.TelegramRichMessages),
 		TelegramSuppressBotMessages: copyBoolPointer(cfg.TelegramSuppressBotMessages),
 		QQTypingEnabled:             copyBoolPointer(cfg.QQTypingEnabled),
@@ -3267,7 +3268,6 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		OneBotAccessToken:           payload.OneBotAccessToken,
 		TelegramBotToken:            payload.TelegramBotToken,
 		TelegramAPIBaseURL:          payload.TelegramAPIBaseURL,
-		TelegramProxyURL:            payload.TelegramProxyURL,
 		TelegramRichMessages:        copyBoolPointer(payload.TelegramRichMessages),
 		TelegramSuppressBotMessages: copyBoolPointer(payload.TelegramSuppressBotMessages),
 		QQTypingEnabled:             copyBoolPointer(payload.QQTypingEnabled),

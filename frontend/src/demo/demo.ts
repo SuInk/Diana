@@ -254,7 +254,7 @@ let plugins: PluginState[] = [
   { manifest: resolverDemoManifest, installed: true, enabled: false },
   {
     manifest: {
-      id: "official.music", name: "音乐增强", version: "0.3.6", description: "支持网易云和 QQ 音乐点歌、链接解析及本地 Seed-VC 机器人音色 AI 翻唱。OneBot QQ 和 QQ 官方机器人发送语音，Telegram 上传歌曲并使用原生音乐播放器，其他平台发送歌曲来源链接。", official: true, built_in: true, permissions: ["模型工具", "网络请求", "文件写入", "消息发送"],
+      id: "official.music", name: "音乐增强", version: "0.3.7", description: "支持网易云和 QQ 音乐点歌、链接解析及本地 Seed-VC 机器人音色 AI 翻唱。OneBot QQ 和 QQ 官方机器人发送语音，Telegram 上传歌曲并使用原生音乐播放器，其他平台发送歌曲来源链接。", official: true, built_in: true, permissions: ["模型工具", "网络请求", "文件写入", "消息发送"],
       settings: [
         { key: "enabled_sources", label: "启用曲库", type: "multi_select", default: ["netease", "qq"], options: [{ value: "netease", label: "网易云音乐" }, { value: "qq", label: "QQ 音乐" }], description: "一首歌在这家是会员专享、在那家能试听是常事。勾多几家，一家放不出来就自动换下一家。" },
         { key: "preferred_source", label: "曲库优先级", type: "select", default: "", options: [{ value: "", label: "自动" }, { value: "netease", label: "网易云音乐" }, { value: "qq", label: "QQ 音乐" }], description: "点歌时先问哪家。自动按实测登录态排：会员有效的先问，登录但不是会员的其次，没填或失效的最后。选了某家就固定先问它。分享链接始终用链接自己的平台。" },
@@ -262,9 +262,6 @@ let plugins: PluginState[] = [
         { key: "netease_cookie", label: "网易云 MUSIC_U Cookie", type: "string", default: "", secret: true, description: "登录 Cookie 里的 MUSIC_U，用于会员音质和受限曲目。每天自动续期一次并写回这里。" },
         { key: "qq_api_base", label: "QQ 音乐自建 API 地址", type: "string", default: "", description: "自建 QQMusicApi 的地址，Node 版和 L-1124 版都认。留空走官方接口，无登录态时多数曲目取不到播放地址。" },
         { key: "qq_cookie", label: "QQ 音乐 Cookie", type: "string", default: "", secret: true, description: "完整的 Cookie 串，用于会员和独家曲目。在 y.qq.com 用 QQ 登录后复制的整串 Cookie 会自动续期并写回这里；QQMusicApi 的 musicid/musickey 带 refresh_key 时经自建接口续期。" },
-        { key: "proxy_mode", label: "音乐代理", type: "select", default: "", global_only: true, options: [{ value: "", label: "不使用" }, { value: "custom", label: "自定义地址" }, { value: "resolver", label: "沿用链接解析的代理" }, { value: "system", label: "系统代理（HTTPS_PROXY 等环境变量）" }], description: "部署机在海外时，QQ 音乐 CDN 会拒绝下载音频（403），需要经中国大陆出口的代理。只影响曲库的官方接口和音频下载，自建 API 照旧直连。" },
-        { key: "proxy_url", label: "代理地址", type: "string", default: "", secret: true, global_only: true, show_when: { key: "proxy_mode", values: ["custom"] }, description: "支持 http://、https://、socks5://、socks5h://，可带账号密码，例如 socks5://user:pass@1.2.3.4:1080。" },
-        { key: "proxy_scope", label: "代理范围", type: "select", default: "qq", global_only: true, options: [{ value: "qq", label: "仅 QQ 音乐" }, { value: "all", label: "全部曲库" }], show_when: { key: "proxy_mode", values: ["custom", "resolver", "system"] }, description: "网易云在海外通常能直接下载，默认只让 QQ 音乐走代理。" },
         { key: "bitrate", label: "音质", type: "select", default: "320000", options: [{ value: "128000", label: "标准 128k" }, { value: "192000", label: "较高 192k" }, { value: "320000", label: "极高 320k" }], description: "只对网易云的自建 API 生效；其余情况由平台自己决定码率。" },
         { key: "max_duration_seconds", label: "最长时长", type: "number", default: 600, min: 30, max: 1800, step: 30, unit: "秒" },
         { key: "max_file_mb", label: "最大文件", type: "number", default: 20, min: 1, max: 100, step: 1, unit: "MB" },
@@ -1277,14 +1274,17 @@ function json(value: unknown, status = 200): Response {
   return new Response(JSON.stringify(value), { status, headers: { "Content-Type": "application/json; charset=utf-8", "Cache-Control": "no-store" } });
 }
 
-// demo 里的「解析代理」填了 127.0.0.1:7890、系统没设代理变量，切换来源能看到两种提示。
-function demoMusicProxyStatus(mode: string): { mode: string; ok: boolean; address?: string; message: string } {
-  switch (mode) {
-    case "custom": return { mode, ok: false, message: "音乐代理选了自定义地址，但代理地址没填" };
-    case "resolver": return { mode, ok: true, address: "http://127.0.0.1:7890", message: "QQ 音乐经 http://127.0.0.1:7890 出站（来自链接解析的「解析代理」）" };
-    case "system": return { mode, ok: false, message: "音乐代理选了系统代理，但进程环境变量里没有 HTTPS_PROXY / HTTP_PROXY，或 QQ 音乐域名被 NO_PROXY 排除" };
-    default: return { mode, ok: true, message: "未使用代理，所有曲库直连" };
-  }
+// demo 里的网络代理：迁移过来一条 socks5 地址，带一次性迁移提示，测试出口给一个国内 IP。
+let demoNetworkProxy: { url: string; source?: string; notice?: string } = {
+  url: "socks5://diana:******@127.0.0.1:7890",
+  source: "setting",
+  notice: "已把「链接解析」的代理地址迁成网络代理。现在 Diana 的所有对外请求都经它出站，本机和局域网地址直连；哪些站点走代理由代理软件的规则决定。这些旧地址没有保留：Telegram 机器人「小 T」（http://127.0.0.1:8080）。需要不同出口的，请在代理软件里按域名配规则。"
+};
+
+function demoMusicProxyStatus(): { ok: boolean; address?: string; message: string } {
+  if (!demoNetworkProxy.url) return { ok: true, message: "未配置网络代理，所有曲库直连" };
+  const address = demoNetworkProxy.url.replace(/\/\/[^@/]*@/, "//");
+  return { ok: true, address, message: `曲库请求经网络代理 ${address} 出站，走不走代理由代理软件的规则决定；本机和局域网的自建 API 直连` };
 }
 
 function bodyOf(init?: RequestInit): Record<string, unknown> {
@@ -1374,7 +1374,7 @@ const demoRuntimeConfig: RuntimeConfigSnapshot = {
     { name: "DIANA_DEPLOYMENT", label: "部署方式", set: false },
     { name: "TZ", label: "时区", set: true, value: "Asia/Shanghai" },
     { name: "DIANA_GITHUB_TOKEN", label: "GitHub Token", secret: true, set: true },
-    { name: "DIANA_RESOLVER_PROXY", label: "解析代理", set: false }
+    { name: "DIANA_PROXY", label: "网络代理", secret: true, set: false }
   ]
 };
 let demoHistoryMediaPolicy = { retention_days: 180, max_mb: 10240 };
@@ -1616,6 +1616,19 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   const voiceEngine = voiceEngineDemoResponse(path, method, body, init);
   if (voiceEngine) return voiceEngine;
 
+  if (path === "/api/system/network-proxy") {
+    if (method === "PUT") {
+      const url = String(body.url ?? "").trim();
+      if (url && !/^(https?|socks5h?):\/\/[^/]+/.test(url)) return json({ error: "代理地址只支持 http、https、socks5、socks5h" }, 400);
+      demoNetworkProxy = { url, source: url ? "setting" : undefined };
+    }
+    return json(demoNetworkProxy);
+  }
+  if (path === "/api/system/network-proxy/test") {
+    const url = String(body.url ?? "").trim() || demoNetworkProxy.url;
+    if (!url) return json({ ok: false, error: "没有可测试的代理地址" });
+    return json({ ok: true, ip: "203.0.113.7", location: "CN", latency_ms: 186 });
+  }
   if (path === "/api/system/history-media") {
     if (method === "POST") {
       demoHistoryMediaPolicy = { retention_days: Number(body.retention_days), max_mb: Number(body.max_mb) };
@@ -2579,7 +2592,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
           message: "能搜到歌，但测试曲取不到播放地址，多半是会员已到期"
         }
       ],
-      proxy: demoMusicProxyStatus(String((body.settings as Record<string, unknown> | undefined)?.proxy_mode ?? ""))
+      proxy: demoMusicProxyStatus()
     });
   }
   const pluginMatch = path.match(/^\/api\/assistant\/plugins\/([^/]+)\/(install|uninstall|enabled|settings)$/);

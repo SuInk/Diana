@@ -151,8 +151,6 @@ type musicFetcher struct {
 	// saveCookie 把续期后的 Cookie 写回插件设置，见 MusicPlugin.saveSourceCookie。
 	// 为空时（测试里直接构造的 fetcher）只在内存里用新 Cookie。
 	saveCookie func(ctx context.Context, source, cookie string) error
-	// resolverProxy 读链接解析的「解析代理」，音乐代理选「沿用链接解析」时用。
-	resolverProxy func() string
 }
 
 type musicDiagnosticsKey struct{}
@@ -207,22 +205,16 @@ func (d *musicDiagnostics) credentialProblem() string {
 	return d.credential
 }
 
-// host 是这次请求的目标：代理没配好只拦范围内的曲库，范围外的照常直连。
-func (f *musicFetcher) httpClient(cfg musicConfig, guarded bool, host string) (*http.Client, error) {
+// httpClient 挑客户端：对外抓取走 netguard 的公网客户端，管理员自建的接口走普通客户端。
+// 两者都按全局网络代理出站，本机和局域网地址直连。
+func (f *musicFetcher) httpClient(cfg musicConfig, guarded bool) *http.Client {
 	if f != nil && f.client != nil {
-		return f.client, nil
+		return f.client
 	}
 	if !guarded {
-		return &http.Client{Timeout: cfg.Timeout}, nil
+		return &http.Client{Timeout: cfg.Timeout}
 	}
-	proxy, err := f.proxyFunc(cfg)
-	if err != nil {
-		if cfg.Proxy.covers(host) {
-			return nil, err
-		}
-		proxy = nil
-	}
-	return netguard.NewPublicHTTPClientVia(cfg.Timeout, proxy), nil
+	return netguard.NewPublicHTTPClient(cfg.Timeout)
 }
 
 func (f *musicFetcher) request(ctx context.Context, cfg musicConfig, endpoint string, guarded bool, headers map[string]string) (*http.Response, bool) {
@@ -239,18 +231,12 @@ func (f *musicFetcher) send(ctx context.Context, cfg musicConfig, method, endpoi
 	for key, value := range headers {
 		req.Header.Set(key, value)
 	}
-	client, err := f.httpClient(cfg, guarded, req.URL.Hostname())
-	if err != nil {
-		recordMusicFailure(ctx, "%v", err)
-		recordMusicProxyProblem(ctx, err.Error())
-		return nil, false
-	}
-	resp, err := client.Do(req)
+	resp, err := f.httpClient(cfg, guarded).Do(req)
 	if err != nil {
 		log.Printf("music request failed for %s: %v", redactURLQuery(endpoint), err)
 		recordMusicFailure(ctx, "请求 %s 失败：%v", redactURLQuery(endpoint), err)
 		if guarded {
-			noteMusicProxyProblem(ctx, cfg, endpoint, 0, err)
+			noteMusicProxyProblem(ctx, endpoint, 0, err)
 		}
 		return nil, false
 	}
@@ -258,7 +244,7 @@ func (f *musicFetcher) send(ctx context.Context, cfg musicConfig, method, endpoi
 		log.Printf("music bad status for %s: %s", redactURLQuery(endpoint), resp.Status)
 		recordMusicFailure(ctx, "请求 %s 返回 %s", redactURLQuery(endpoint), resp.Status)
 		if guarded {
-			noteMusicProxyProblem(ctx, cfg, endpoint, resp.StatusCode, nil)
+			noteMusicProxyProblem(ctx, endpoint, resp.StatusCode, nil)
 		}
 		resp.Body.Close()
 		return nil, false

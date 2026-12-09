@@ -182,7 +182,6 @@ func NewChannelForConfig(cfg BotConfig) Channel {
 		return NewTelegramChannel(TelegramConfig{
 			BotToken:     cfg.TelegramBotToken,
 			APIBaseURL:   cfg.TelegramAPIBaseURL,
-			ProxyURL:     cfg.TelegramProxyURL,
 			RichMessages: cfg.TelegramRichMessagesEnabled(),
 		})
 	case PlatformQQOfficial:

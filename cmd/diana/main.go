@@ -40,6 +40,7 @@ import (
 	"github.com/SuInk/diana/model/ghmirror"
 	"github.com/SuInk/diana/model/hostinfo"
 	"github.com/SuInk/diana/model/llm"
+	"github.com/SuInk/diana/model/netproxy"
 	"github.com/SuInk/diana/model/storage"
 	"github.com/SuInk/diana/model/updater"
 	"github.com/SuInk/diana/model/version"
@@ -260,6 +261,12 @@ func main() {
 	// 安卓 Termux 里没有 /etc/resolv.conf，纯 Go 解析器会去问 [::1]:53，全部域名解析失败。
 	// 必须赶在任何联网之前改好，子命令也一样要联网。
 	termux.ConfigureDNS()
+	// 全局网络代理：默认 Transport 和 WebSocket 拨号器都按它出站，同样要赶在任何联网之前。
+	// 这里先认环境变量 DIANA_PROXY，读到数据库里的设置后再换上。
+	netproxy.Install()
+	if err := netproxy.Configure(""); err != nil {
+		log.Printf("网络代理环境变量格式不对，走代理的请求会失败: %v", err)
+	}
 	// 编码任务的审批 hook：编码 CLI 以这个子命令回调 Diana 自己，问一句「这一步
 	// 能不能做」。它必须在任何配置加载之前处理掉——这是个短命的一问一答进程，
 	// 不该去连数据库，也不该往日志里写启动信息。
@@ -482,6 +489,17 @@ func main() {
 	runtimePersistor := webui.NewRuntimePersistor(botProfileStore)
 	runtimePersistor.SetAppLogWriter(sqliteStore)
 	plugins := assistant.NewDefaultPluginManager()
+	if savedPluginStates, _, err := sqliteStore.LoadPluginStates(ctx); err != nil {
+		log.Fatal(err)
+	} else {
+		// 要在 Restore 之前：Restore 会按清单清掉旧的代理设置键。
+		migrateLegacyNetworkProxy(ctx, sqliteStore, savedPluginStates, botProfileStore.Profiles().Profiles)
+	}
+	networkProxyHandler, err := webui.NewNetworkProxyHandler(ctx, sqliteStore)
+	if err != nil {
+		log.Fatal(err)
+	}
+	networkProxyHandler.SetLogStore(sqliteStore)
 	if savedPluginStates, ok, err := sqliteStore.LoadPluginStates(ctx); err != nil {
 		log.Fatal(err)
 	} else if ok {
@@ -775,6 +793,7 @@ func main() {
 	systemHandler.Register(router)
 	mediaCacheHandler.Register(router)
 	historyMediaHandler.Register(router)
+	networkProxyHandler.Register(router)
 	webui.NewStorageUsageHandler(sqliteStore.Path()).Register(router)
 	workspaceHandler := webui.NewAgentWorkspaceHandler(assistant.AgentWorkspaceDir, botRuntime)
 	workspaceHandler.SetLogStore(sqliteStore)
