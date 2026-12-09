@@ -58,7 +58,7 @@ func TestBrowserHandoffToolRequestsAndEndsTurn(t *testing.T) {
 		t.Fatalf("应当按默认 15 分钟登记，句号去掉：%v %v", browser.reasons, browser.waits)
 	}
 	notice, done := tool.TerminalResult(output)
-	if !done || !strings.Contains(notice, "登录小红书") || !strings.Contains(notice, "开始处理") || !strings.Contains(notice, "「完成」") {
+	if !done || !strings.Contains(notice, "登录小红书") || !strings.Contains(notice, "开始处理") || !strings.Contains(notice, "完成") {
 		t.Fatalf("这一轮应当以交接说明收尾：%q %v", notice, done)
 	}
 
@@ -136,9 +136,9 @@ func TestResumeAfterBrowserHandoff(t *testing.T) {
 	mu.Lock()
 	defer mu.Unlock()
 	if len(prompts) != 1 {
-		t.Fatalf("只有「完成」该跑模型，实际跑了 %d 次", len(prompts))
+		t.Fatalf("只有“完成”该跑模型，实际跑了 %d 次", len(prompts))
 	}
-	for _, want := range []string{"帮我把小红书收藏导出来", "打开收藏页导出", "做完了「登录小红书」"} {
+	for _, want := range []string{"帮我把小红书收藏导出来", "打开收藏页导出", "做完了“登录小红书”"} {
 		if !strings.Contains(prompts[0], want) {
 			t.Fatalf("接着做的提示里缺 %q：%s", want, prompts[0])
 		}

@@ -46,7 +46,7 @@ CREATE INDEX IF NOT EXISTS idx_sticker_assets_namespace_kind_time
 CREATE INDEX IF NOT EXISTS idx_sticker_assets_profile_kind_time
   ON sticker_assets(profile_id, kind, event_time DESC);
 -- 表情包专用的检索标签。和 image_descriptions 分开：那份描述是给聊天上下文看的客观描述，
--- 这份是按「借这张图想说什么」写的，行存在即表示已经标注过（标签可以为空）。
+-- 这份是按借这张图想说什么写的，行存在即表示已经标注过（标签可以为空）。
 CREATE TABLE IF NOT EXISTS sticker_tags (
   content_sha256 TEXT PRIMARY KEY,
   gist TEXT NOT NULL,
@@ -60,7 +60,7 @@ CREATE TABLE IF NOT EXISTS sticker_blocklist (
   created_at INTEGER NOT NULL,
   PRIMARY KEY (profile_id, content_sha256)
 );
--- 机器人在某个会话里发过哪张表情包：用来避免连发同一张，也算作这张图「还在用」。
+-- 机器人在某个会话里发过哪张表情包：用来避免连发同一张，也算作这张图还在用。
 CREATE TABLE IF NOT EXISTS sticker_usage (
   session TEXT NOT NULL,
   content_sha256 TEXT NOT NULL,

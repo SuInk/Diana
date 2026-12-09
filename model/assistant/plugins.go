@@ -93,7 +93,7 @@ func withErrorNoticeSetting(manifest PluginManifest) PluginManifest {
 	manifest.Settings = append(settings, PluginSettingSpec{
 		Key:         pluginErrorNoticeSetting,
 		Label:       "发送错误通知",
-		Description: "这个插件失败时是否在聊天里说明。关掉后失败仍然记入事件和日志，只是不再打扰聊天。机器人的「错误提示」关掉时，这里开着也不会发。",
+		Description: "这个插件失败时是否在聊天里说明。关掉后失败仍然记入事件和日志，只是不再打扰聊天。机器人的错误提示关掉时，这里开着也不会发。",
 		Type:        PluginSettingTypeBool,
 		Default:     true,
 	})
@@ -1695,7 +1695,7 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 				Label: "视频清晰度上限",
 				// 注意和大小上限的联动：调高清晰度但不放大 max_video_mb，
 				// 结果是下完才发现超限被丢弃，白费带宽和时间。
-				Description: "下载时选择的最高分辨率。调高后建议同步放宽「视频大小上限」，否则容易下完才因超限被丢弃。",
+				Description: "下载时选择的最高分辨率。调高后建议同步放宽视频大小上限，否则容易下完才因超限被丢弃。",
 				Type:        PluginSettingTypeSelect,
 				Default:     "720",
 				Options: []PluginSettingOption{
@@ -1936,7 +1936,7 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 			if key != "" && !slices.Contains(opts.enabledPlatforms, key) {
 				// 未启用的平台整条跳过，不进上下文。跳过必须留痕，否则用户
 				// 只看到「链接没反应」，无法区分是开关没勾还是解析失败。
-				recordResolverMediaLog(ctx, req, raw, key, false, "platform_disabled: 「"+label+"」未在链接解析的启用平台里勾选")
+				recordResolverMediaLog(ctx, req, raw, key, false, "platform_disabled: “"+label+"”未在链接解析的启用平台里勾选")
 				continue
 			}
 		}

@@ -154,7 +154,7 @@ func (p *RSSWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         recurringFailureAlertSettingKey,
 				Label:       "连续失败几次才报",
-				Description: "订阅连着失败到这个次数才在聊天里说一声，一轮故障只报一次，恢复后再说一声好了。抖一下就报警只会让人不再看这类消息。报不报看下面的「发送错误通知」和机器人配置里的「出错时在聊天里提示」，任一关着都不报。",
+				Description: "订阅连着失败到这个次数才在聊天里说一声，一轮故障只报一次，恢复后再说一声好了。抖一下就报警只会让人不再看这类消息。报不报看下面的发送错误通知和机器人配置里的出错时在聊天里提示，任一关着都不报。",
 				Type:        PluginSettingTypeNumber,
 				Default:     defaultRecurringFailureAlertThreshold,
 				Min:         settingRange(1),

@@ -145,7 +145,7 @@ var oneBotReactionEmojiIDs = map[string]string{
 
 const oneBotReactionPalette = "10068问号（太抽象/什么鬼）、264捂脸（笑哭：我服了/神金）、128560紧张（有点恶心/太超前）、" +
 	"265辣眼睛（地铁老人手机：轻度逆天）、424续标识（狂按红按钮：太逆天了，常用）、76赞、" +
-	"123NO（摇手指调侃不赞同）、128557大哭（玩笑式「不——」）、49拥抱（安慰）、66爱心、" +
+	"123NO（摇手指调侃不赞同）、128557大哭（玩笑式“不——”）、49拥抱（安慰）、66爱心、" +
 	"124OK、282敬礼、10024✨、128293🔥、127881🎉。"
 
 func offersReactionFinalizeField(platform string, event MessageEvent) bool {

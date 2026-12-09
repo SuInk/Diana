@@ -45,9 +45,9 @@ func (r *Runtime) resolvePluginID(name string) (PluginState, error) {
 	case 1:
 		return byName[0], nil
 	case 0:
-		return PluginState{}, fmt.Errorf("没有找到插件「%s」，先用 list 查看插件 ID", name)
+		return PluginState{}, fmt.Errorf("没有找到插件“%s”，先用 list 查看插件 ID", name)
 	default:
-		return PluginState{}, fmt.Errorf("有多个插件叫「%s」，请改用插件 ID", name)
+		return PluginState{}, fmt.Errorf("有多个插件叫“%s”，请改用插件 ID", name)
 	}
 }
 
@@ -58,7 +58,7 @@ func (r *Runtime) setPluginEnabledForEvent(ctx context.Context, event MessageEve
 		return PluginState{}, err
 	}
 	if !state.Installed {
-		return PluginState{}, fmt.Errorf("插件「%s」未安装，请在 WebUI 插件页安装", state.Manifest.Name)
+		return PluginState{}, fmt.Errorf("插件“%s”未安装，请在 WebUI 插件页安装", state.Manifest.Name)
 	}
 	profileID := r.eventProfileID(event)
 	updated, err := r.plugins.SetEnabledForProfile(state.Manifest.ID, profileID, enabled)

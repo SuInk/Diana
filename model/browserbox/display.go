@@ -15,7 +15,7 @@ import (
 var ErrNoDisplay = errors.New("有头模式需要图形界面：当前环境既没有 DISPLAY/WAYLAND_DISPLAY，" +
 	"也没装 Xvfb。完整版镜像自带 Xvfb；slim 镜像和自建的裸机部署要自己装（Debian/Ubuntu：" +
 	"apt-get install -y xvfb，容器里加 docker exec -u root <容器名>），装完重开这个开关。" +
-	"另一条路是干脆关掉「有头」——实时画面走 CDP screencast，无头一样看得见、也能接管")
+	"另一条路是干脆关掉有头——实时画面走 CDP screencast，无头一样看得见、也能接管")
 
 // Xvfb 相关的实现在 internal/xvfb，网页渲染也用它开有头 Chrome。这里留几个名字，
 // 内置浏览器其余的代码照旧调用。

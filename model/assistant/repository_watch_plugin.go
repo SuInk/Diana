@@ -365,7 +365,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         pluginSettingAskAgent,
 				Label:       "允许机器人跟评",
-				Description: "事实清单发出去之后，让机器人像群成员那样再顺口说一句反应。它只是感想，不承载「改了什么」——那些以清单为准。关闭后只发送确定性的变更明细。",
+				Description: "事实清单发出去之后，让机器人像群成员那样再顺口说一句反应。它只是感想，不承载改了什么——那些以清单为准。关闭后只发送确定性的变更明细。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},
@@ -388,7 +388,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         repositoryCredentialSettingList,
 				Label:       "GitHub 凭据列表",
-				Description: "由凭据编辑器维护；每条凭据有自己的名字和认证方式，仓库可在「仓库管理」里各自选用。",
+				Description: "由凭据编辑器维护；每条凭据有自己的名字和认证方式，仓库可在仓库管理里各自选用。",
 				Type:        PluginSettingTypeString,
 				Default:     "",
 			},
@@ -428,7 +428,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         recurringFailureAlertSettingKey,
 				Label:       "连续失败几次才报",
-				Description: "订阅连着失败到这个次数才在聊天里说一声，一轮故障只报一次，恢复后再说一声好了。抖一下就报警只会让人不再看这类消息。报不报看下面的「发送错误通知」和机器人配置里的「出错时在聊天里提示」，任一关着都不报。",
+				Description: "订阅连着失败到这个次数才在聊天里说一声，一轮故障只报一次，恢复后再说一声好了。抖一下就报警只会让人不再看这类消息。报不报看下面的发送错误通知和机器人配置里的出错时在聊天里提示，任一关着都不报。",
 				Type:        PluginSettingTypeNumber,
 				Default:     defaultRecurringFailureAlertThreshold,
 				Min:         settingRange(1),
@@ -457,7 +457,7 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         repositoryWatchSettingTemplateHeader,
 				Label:       "推送模板",
-				Description: "整条通知的组装格式，可用 {repository} {summary} {body}。{body} 是五类动态的事实清单，排版固定为「类型 + 标识 + 标题」加「谁于何时做了什么 · 链接」两行。单独一行写 " + notificationSplitMarker + " 表示从这里分成下一条消息发送，删掉那一行则合并成一条。占位符所在行替换后为空会整行删除。",
+				Description: "整条通知的组装格式，可用 {repository} {summary} {body}。{body} 是五类动态的事实清单，排版固定为“类型 + 标识 + 标题”加“谁于何时做了什么 · 链接”两行。单独一行写 " + notificationSplitMarker + " 表示从这里分成下一条消息发送，删掉那一行则合并成一条。占位符所在行替换后为空会整行删除。",
 				Type:        PluginSettingTypeText,
 				Rows:        10,
 				Default:     "",
@@ -1796,12 +1796,12 @@ func (p *RepositoryWatchPlugin) getJSONAccept(ctx context.Context, path string, 
 		case http.StatusForbidden, http.StatusTooManyRequests:
 			if strings.TrimSpace(resp.Header.Get("X-RateLimit-Remaining")) == "0" {
 				if token == "" {
-					return fmt.Errorf("GitHub API 匿名请求额度已耗尽（公开仓库同样受限）。请前往「插件 → 仓库更新订阅 → 设置」配置 GitHub Token，或等待额度恢复")
+					return fmt.Errorf("GitHub API 匿名请求额度已耗尽（公开仓库同样受限）。请前往“插件 → 仓库更新订阅 → 设置”配置 GitHub Token，或等待额度恢复")
 				}
-				return fmt.Errorf("GitHub API Token 请求额度已耗尽。请等待额度恢复，或前往「插件 → 仓库更新订阅 → 设置」更换 Token")
+				return fmt.Errorf("GitHub API Token 请求额度已耗尽。请等待额度恢复，或前往“插件 → 仓库更新订阅 → 设置”更换 Token")
 			}
 			if resp.StatusCode == http.StatusTooManyRequests || strings.Contains(strings.ToLower(message), "rate limit") {
-				return fmt.Errorf("GitHub API 暂时限流。请稍后重试；未配置 Token 时，可前往「插件 → 仓库更新订阅 → 设置」配置")
+				return fmt.Errorf("GitHub API 暂时限流。请稍后重试；未配置 Token 时，可前往“插件 → 仓库更新订阅 → 设置”配置")
 			}
 			if token != "" {
 				return fmt.Errorf("GitHub Token 权限不足；私有仓库需要 Contents: read，启用 PR 时还需要 Pull requests: read")

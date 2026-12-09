@@ -253,9 +253,9 @@ func (e llmProviderAttemptError) label() string {
 	profile := strings.TrimSpace(e.profile)
 	switch {
 	case profile != "" && len(detail) > 0:
-		return fmt.Sprintf("配置档「%s」(%s)", profile, strings.Join(detail, " · "))
+		return fmt.Sprintf("配置档“%s”(%s)", profile, strings.Join(detail, " · "))
 	case profile != "":
-		return fmt.Sprintf("配置档「%s」", profile)
+		return fmt.Sprintf("配置档“%s”", profile)
 	default:
 		return strings.Join(detail, " · ")
 	}

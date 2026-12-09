@@ -85,8 +85,8 @@ func (t *dianaCrossSessionTool) CatalogDescription() string {
 func (t *dianaCrossSessionTool) Description() string {
 	// 发完怎么交代、pending（未加好友、内容已存）时怎么说，都由 Run 的结果
 	// Message 现场给出，这里不重复。
-	base := "把内容发到另一条会话，最常见是主动私聊：有人说「私聊发我」「别发群里」，或只关乎一个人的长篇。" +
-		"被要求就当场发完，别回一句「等你来私聊」推回去；对方没要求、只是想避人耳目或已说过的话不要发。不能发回当前会话。"
+	base := "把内容发到另一条会话，最常见是主动私聊：有人说私聊发我、别发群里，或只关乎一个人的长篇。" +
+		"被要求就当场发完，别回一句等你来私聊推回去；对方没要求、只是想避人耳目或已说过的话不要发。不能发回当前会话。"
 	if t.owner {
 		base += "主人可指定 user_id 或 group_id，默认发给当前说话人的私聊；带 profile_id 发到名下另一台机器人（别的平台）的群或私聊。"
 	} else {
@@ -100,7 +100,7 @@ func (t *dianaCrossSessionTool) Description() string {
 
 func (t *dianaCrossSessionTool) InputSchema() map[string]any {
 	properties := map[string]any{
-		"message":       toolStringParam("完整正文，≤" + itoa(crossSessionMaxRunes) + " 字，勿写「见私聊」占位；分条用 <diana-message/>；只转附件时可留空"),
+		"message":       toolStringParam("完整正文，≤" + itoa(crossSessionMaxRunes) + " 字，勿写见私聊占位；分条用 <diana-message/>；只转附件时可留空"),
 		"forward_media": toolBoolParam("把当前消息和它引用的消息里的图片、视频、语音、文件一并发过去"),
 		"message_ids": toolStringArrayParam("要原样转发的消息 ID，按发送顺序，≤" + itoa(crossSessionMaxForwards) +
 			" 条；只能是当前会话里的消息，从上下文逐字复制，勿猜。填了这里就不要再把原文写进 message"),

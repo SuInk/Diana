@@ -367,7 +367,7 @@ func (p *MusicPlugin) Manifest() PluginManifest {
 				Label:       "同时发送歌曲信息",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
-				Description: "在语音前补一条「歌名 - 歌手」，否则群里只看到一条不知道是什么的语音。",
+				Description: "在语音前补一条“歌名 - 歌手”，否则群里只看到一条不知道是什么的语音。",
 			},
 			{
 				Key:     musicSettingCoverMode,
@@ -379,7 +379,7 @@ func (p *MusicPlugin) Manifest() PluginManifest {
 					{Value: musicCoverAlways, Label: "全部翻唱（点歌一律用机器人音色唱）"},
 					{Value: musicCoverOff, Label: "关闭翻唱（始终播放原曲）"},
 				},
-				Description: "需先在「模型提供商 → 本地语音与唱歌引擎」一键安装 Seed-VC 并上传角色参考音频，推理闲置后自动休眠释放显存。",
+				Description: "需先在“模型提供商 → 本地语音与唱歌引擎”一键安装 Seed-VC 并上传角色参考音频，推理闲置后自动休眠释放显存。",
 			},
 			{
 				Key:         musicSettingSilkEncoder,
@@ -621,7 +621,7 @@ func (p *MusicPlugin) prepareSongVoiceWithCover(ctx context.Context, cfg musicCo
 		if engine == nil || !engine.SeedVCInstalled() {
 			if explicitCover {
 				cleanupLocalMediaFile(path)
-				return "", false, fmt.Errorf("本地 Seed-VC 翻唱引擎尚未安装，请先在控制台「模型提供商 → 本地语音与唱歌引擎」一键安装并上传角色参考音频")
+				return "", false, fmt.Errorf("本地 Seed-VC 翻唱引擎尚未安装，请先在控制台“模型提供商 → 本地语音与唱歌引擎”一键安装并上传角色参考音频")
 			}
 		} else {
 			coverCtx, coverCancel := context.WithTimeout(ctx, musicCoverTimeout)
@@ -839,7 +839,7 @@ func musicVoiceMessages(cfg musicConfig, item song, record string, covered bool)
 func (t *dianaMusicTool) Name() string { return musicToolName }
 
 func (t *dianaMusicTool) Description() string {
-	return `按歌名或歌手点播歌曲，或用机器人自己的音色 AI 翻唱歌曲：QQ 发语音，Telegram 发音频，其他平台发链接。当用户说「唱一首…」「用你的声音唱…」时将 sing_cover 设为 true；普通「放首…」设为 false。聊音乐、问歌词不用。点歌会完成本次回复，不再重复发文字；AI 翻唱在后台做，返回 song_cover_queued 时只回一句在唱了，唱好会自动发出。没有可用音频时如实说明，不说播放成功。`
+	return `按歌名或歌手点播歌曲，或用机器人自己的音色 AI 翻唱歌曲：QQ 发语音，Telegram 发音频，其他平台发链接。当用户说“唱一首…”“用你的声音唱…”时将 sing_cover 设为 true；普通“放首…”设为 false。聊音乐、问歌词不用。点歌会完成本次回复，不再重复发文字；AI 翻唱在后台做，返回 song_cover_queued 时只回一句在唱了，唱好会自动发出。没有可用音频时如实说明，不说播放成功。`
 }
 
 func (t *dianaMusicTool) InputSchema() map[string]any {
@@ -848,11 +848,11 @@ func (t *dianaMusicTool) InputSchema() map[string]any {
 		"properties": map[string]any{
 			"query": map[string]any{
 				"type":        "string",
-				"description": "「歌名 歌手」",
+				"description": "“歌名 歌手”",
 			},
 			"sing_cover": map[string]any{
 				"type":        "boolean",
-				"description": "是否使用机器人自己的音色做 AI 翻唱（用户要求「你唱」时为 true，普通点歌放原曲为 false）",
+				"description": "是否使用机器人自己的音色做 AI 翻唱（用户要求你唱时为 true，普通点歌放原曲为 false）",
 			},
 			"pitch_shift": map[string]any{
 				"type":        "integer",

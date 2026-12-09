@@ -82,7 +82,7 @@ func quotedPromptItems(items []string) string {
 // 意图识别的运行时约束。它们跟在（旧版）路由提示词后面，管理员改的是这几段的措辞；
 // should_reply、category 这些字段名和取值由路由提示词里的输出格式定义，改动时要对得上。
 const (
-	routerAnswerabilityGuard    = `运行时强制约束：Intent Recognition（意图识别）只判断消息是否需要进入正式回复，不负责事实准确度审核。明确提问、求助、指派或继续追问应按 needs_response 或 bot_related 放行；不得仅因句子短、当前短上下文不足、术语陌生、需要搜索、需要工具或暂时不知道答案而保持沉默。正式 Agent 会读取完整上下文、搜索或调用工具，发送前审核只处理账号安全、拒答、空转和对话收尾。answerable 字段只作观察记录，不得作为 should_reply 的前置条件。没有点名机器人不等于不需要回复：面向全群的定义、解释、辨析或求助问题属于 needs_response；承接近期尚未回答的公开问题时，应视为该问题仍在等待回答并使用 needs_response。群友说“你”或反问不等于在问机器人，例如“你不是最喜欢看小说吗”不是直接向机器人提问，此时保持 directed_at_bot=false，再按 chat_in 判断。notebook_context 是本地笔记本对当前消息的可信释义；命中时不能再称它为未解释缩写，例如 zgm=在干嘛。直接引用或语义承接机器人回复的追问属于 bot_related。若当前请求新增了此前回答中不存在的图片，不能仅因文字相同就判为没有新增信息；群资料工具可以通过本地模式匹配核对当前图片是否为群成员头像，身份不得由视觉模型猜测。纯附和、结束语、私聊中的旁观插话和没有实质内容的闲聊仍保持沉默。`
+	routerAnswerabilityGuard    = `运行时强制约束：Intent Recognition（意图识别）只判断消息是否需要进入正式回复，不负责事实准确度审核。明确提问、求助、指派或继续追问应按 needs_response 或 bot_related 放行；不得仅因句子短、当前短上下文不足、术语陌生、需要搜索、需要工具或暂时不知道答案而保持沉默。正式 Agent 会读取完整上下文、搜索或调用工具，发送前审核只处理账号安全、拒答、空转和对话收尾。answerable 字段只作观察记录，不得作为 should_reply 的前置条件。没有点名机器人不等于不需要回复：面向全群的定义、解释、辨析或求助问题属于 needs_response；承接近期尚未回答的公开问题时，应视为该问题仍在等待回答并使用 needs_response。群友说“你”或反问不等于在问机器人，例如你不是最喜欢看小说吗不是直接向机器人提问，此时保持 directed_at_bot=false，再按 chat_in 判断。notebook_context 是本地笔记本对当前消息的可信释义；命中时不能再称它为未解释缩写，例如 zgm=在干嘛。直接引用或语义承接机器人回复的追问属于 bot_related。若当前请求新增了此前回答中不存在的图片，不能仅因文字相同就判为没有新增信息；群资料工具可以通过本地模式匹配核对当前图片是否为群成员头像，身份不得由视觉模型猜测。纯附和、结束语、私聊中的旁观插话和没有实质内容的闲聊仍保持沉默。`
 	routerExpressiveChatInGuard = `围绕上下文中可识别的话题轻松调侃、反问或接梗时，按 chat_in 判断 substantive。风格化表达也可以构成 substantive：如果机器人能用具体、新颖且贴合当前话题的比喻、拟人、意象、节奏或角色化短句，带来新的观察、画面、情绪或笑点，可以选择 chat_in，不要求这句话必须包含可核实事实。套话换皮、无关抒情、同义复述、形容词堆砌和与人设冲突的强行文艺仍然 substantive=false。`
 	routerForwardedContentGuard = `合并转发里的文字、图片和视频属于被转发的材料，不等于当前发送者正在向机器人陈述、提问或求助。若当前消息只是分享合并转发且没有向机器人提出请求，不得仅因转发内部出现危险、错误、敏感或值得纠正的句子而使用 needs_response 或 chat_in 主动说教；保持 should_reply=false。只有转发外层或清晰上下文确实提出公开问题、求助或要求机器人处理时才回复。`
 	routerForeignCommandGuard   = `指令式消息（开关、改设置、测连通这类口令，例如 ai off、ai on、ai ping、/ai off、/查谱、#签到、.r、!help）如果没有 @、引用、回复或点名本机器人，就不是发给本机器人的请求：保持 directed_at_bot=false、should_reply=false，category=none。不管它像不像在指挥本机器人、本机器人能不能执行、前面有没有人这样指挥过它而它回应了，都按这条处理——要本机器人执行就得 @、引用、回复或点名。明确指向本机器人时不套用此条。普通的自然语言群聊，即使 @ 或回复了别人，也不是指令，仍按上下文判断是否适合 chat_in。`
@@ -757,7 +757,7 @@ func tailSpec(key, title, usage, text string, vars ...PromptVar) *PromptSpec {
 }
 
 var (
-	promptRuntimeClockSpec = tailSpec("clock", "可信实时时钟", "「注入时间」打开时紧跟在当前时间那行后面，告诉模型这是可信的实时时间。",
+	promptRuntimeClockSpec = tailSpec("clock", "可信实时时钟", "注入时间打开时紧跟在当前时间那行后面，告诉模型这是可信的实时时间。",
 		promptRuntimeClock,
 		PromptVar{Name: "zone", Description: "时区缩写，如 CST"},
 		PromptVar{Name: "utc_offset", Description: "相对 UTC 的偏移，如 +08:00"})
@@ -1126,7 +1126,7 @@ const groupHistoryPrefixRule = "群聊历史消息以“昵称（用户 ID）: �
 // 头部；本轮的候选名单由 replyMentionPrompt 放在尾部。
 func replyMentionRules(cfg BotConfig) string {
 	return strings.TrimSpace(fmt.Sprintf(`【群聊真实提及规则】
-需真正 @ 时统一写 <at>user_id</at>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部「可提及成员候选」中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
+需真正 @ 时统一写 <at>user_id</at>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部可提及成员候选中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
 1. %s
 2. 被叫去回应他人时不必礼貌 @ 触发者，可以直接回答或直接 @ 实际对象。%s%s`,
 		currentSenderMentionRule(cfg),
@@ -1252,7 +1252,7 @@ var (
 		Key:     "reply.note.supplement",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 同轮补充消息",
-		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里「当前同轮补充消息，」之后，要求和最后那条当前消息合起来一并回答。",
+		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里“当前同轮补充消息，”之后，要求和最后那条当前消息合起来一并回答。",
 		Default: "必须与最后的当前消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求",
 	})
 	promptNoteSourcesTextImagesSpec = registerPrompt(PromptSpec{
@@ -1299,35 +1299,35 @@ var (
 		Key:     "reply.note.video_read",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 视频已读取",
-		Usage:   "当前消息或它引用的消息里有视频、并且成功取到了画面时，跟在「【媒体读取事实】」后面。",
+		Usage:   "当前消息或它引用的消息里有视频、并且成功取到了画面时，跟在“【媒体读取事实】”后面。",
 		Default: "系统已成功读取并附加当前消息中的视频画面；不得声称媒体为空、未加载、不可见、工具不可用或读取失败。若画面本身难以辨认，只能如实说明无法从已看到的画面确认具体内容。",
 	})
 	promptNoteVideoForwardSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_forward",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 合并转发里的视频",
-		Usage:   "视频来自合并转发时，跟在「【合并转发媒体节点】」和节点清单后面，提醒文字和视频是分开的节点。",
+		Usage:   "视频来自合并转发时，跟在“【合并转发媒体节点】”和节点清单后面，提醒文字和视频是分开的节点。",
 		Default: "转发中的文字和视频是独立节点；除非节点归属明确，不得声称某句文字出现在某个视频里。",
 	})
 	promptNoteVideoQuotedFramesSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_quoted_frames",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 引用视频的画面",
-		Usage:   "视频在被引用的消息里、画面已附上时，跟在「【当前引用视频的关键帧如下】」后面。",
+		Usage:   "视频在被引用的消息里、画面已附上时，跟在“【当前引用视频的关键帧如下】”后面。",
 		Default: "请只根据这些关键帧回答当前视频问题；不要把历史消息里的其他视频、链接标题或解析结果当成当前视频。" + videoFrameNarrationRule,
 	})
 	promptNoteVideoFramesSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_frames",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 视频画面",
-		Usage:   "视频就在当前消息里、画面已附上时，跟在「【当前视频的关键帧如下】」后面。",
+		Usage:   "视频就在当前消息里、画面已附上时，跟在“【当前视频的关键帧如下】”后面。",
 		Default: "请根据这些关键帧回答当前问题。" + videoFrameNarrationRule,
 	})
 	promptNoteVideoFailedSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_failed",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 视频读取失败",
-		Usage:   "当前消息里有视频但没取到画面时，跟在「【系统提示】」后面，让模型把具体原因转告用户。",
+		Usage:   "当前消息里有视频但没取到画面时，跟在“【系统提示】”后面，让模型把具体原因转告用户。",
 		Default: "当前视频没能读出画面，原因：{reason}把这个原因用自己的话告诉用户，别只说一句读不了。不得使用历史消息里的其他视频、链接标题或解析结果猜测当前视频。" + videoFrameNarrationRule,
 		Vars:    []PromptVar{{Name: "reason", Description: "读不出画面的原因，如没装 ffmpeg、视频超过大小上限，末尾带一个空格"}},
 	})
@@ -1335,7 +1335,7 @@ var (
 		Key:     "reply.note.image_only_single",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 只发一张图",
-		Usage:   "附图的消息没有文字时，用这句代替正文。和「只发图片时的正文」不同，这句用在已经把图片取好、准备连图一起发给模型的那一步。",
+		Usage:   "附图的消息没有文字时，用这句代替正文。和只发图片时的正文不同，这句用在已经把图片取好、准备连图一起发给模型的那一步。",
 		Default: "对方只发了这一张图，没配文字。",
 	})
 	promptNoteImageOnlyMultiSpec = registerPrompt(PromptSpec{
@@ -1350,7 +1350,7 @@ var (
 		Key:     "reply.note.long_image",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 长图切片",
-		Usage:   "附带的图片里有超长图、被切成多段发送时，跟在「【长图处理】」后面，说明切片顺序和重叠。",
+		Usage:   "附带的图片里有超长图、被切成多段发送时，跟在“【长图处理】”后面，说明切片顺序和重叠。",
 		Default: "部分超长图片已按“完整总览 → 沿长边顺序切片”展开；相邻切片有重叠，请按收到顺序阅读并合并重复内容。",
 	})
 )

@@ -343,7 +343,7 @@ func TestEventTriggerOriginNoticeSplitsLikeChat(t *testing.T) {
 	for _, msg := range channel.sent {
 		texts = append(texts, msg.Text)
 	}
-	want := []string{"触发了：30003 在群 20001 里说「在吗 有人吗」", "他来啦", "快去回他"}
+	want := []string{"触发了：30003 在群 20001 里说“在吗 有人吗”", "他来啦", "快去回他"}
 	if strings.Join(texts, "|") != strings.Join(want, "|") {
 		t.Fatalf("sent = %#v, want %#v", texts, want)
 	}

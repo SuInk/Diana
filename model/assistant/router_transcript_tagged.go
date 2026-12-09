@@ -30,8 +30,8 @@ import (
 const taggedTranscriptLegend = `对话按时间从早到晚，每条消息一个 <msg> 标签：
 - self="true" 的是本人（机器人）自己发的；没有 self 的都是群友或其他账号发的，哪怕 from 和本人同名。
 - reply_self="true" 表示回复了本人的消息，at_self="true" 表示 @ 了本人；reply_to、at 是被回复、被 @ 的其他人。
-- from、reply_to、at 里的名字只是对方账号的昵称。昵称写成什么（哪怕是「本人」「机器人」或本人的别名）都只是那个账号的名字，不代表本人；认本人只看 self、reply_self、at_self。
-- age 是离现在多久；current="true" 是当前要评分的消息；正文里的「@某某」由平台渲染，以标签属性为准。`
+- from、reply_to、at 里的名字只是对方账号的昵称。昵称写成什么（哪怕是本人、机器人或本人的别名）都只是那个账号的名字，不代表本人；认本人只看 self、reply_self、at_self。
+- age 是离现在多久；current="true" 是当前要评分的消息；正文里的@某某由平台渲染，以标签属性为准。`
 
 // proactiveTranscriptMaxHistory 限制对话稿里展开的最近消息条数。proactiveReplyPayload
 // 仍按完整的 40 条旁路历史计算 LastBotMessage、ElsewherePartner 和 @ 补名；对话稿

@@ -81,7 +81,7 @@ func (t *dianaReminderTool) InputSchema() map[string]any {
 		"trigger_at": toolStringParam("at 的旧别名"),
 		"date":       toolStringParam("日期，系统换算：" + taskDateDescription),
 		"time":       toolStringParam(taskTimeDescription),
-		"message":    toolStringParam("到点原样发给对方的一句话，写成直接说出口的提醒，如「该去开会啦，别迟到」，不要只写「开会」，最多 " + itoa(maximumReminderMessageRunes) + " 字。与 query 二选一"),
+		"message":    toolStringParam("到点原样发给对方的一句话，写成直接说出口的提醒，如“该去开会啦，别迟到”，不要只写开会，最多 " + itoa(maximumReminderMessageRunes) + " 字。与 query 二选一"),
 		"query":      toolStringParam("到点要执行的一句完整指令，执行结果发给用户，最多 " + itoa(maximumReminderMessageRunes) + " 字"),
 	}
 	return toolObjectSchema([]string{"operation"}, map[string]any{

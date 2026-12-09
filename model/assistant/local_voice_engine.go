@@ -44,7 +44,7 @@ func (r *Runtime) synthesizeRouteSpeech(ctx context.Context, route mediaSlotRout
 	if req.API == llm.SpeechAPICosyVoiceLocal {
 		engine := r.localVoiceEngine()
 		if engine == nil || !engine.CosyVoiceInstalled() {
-			return nil, errors.New("本地 CosyVoice 2 引擎尚未安装，请先在「模型提供商 → 本地语音与唱歌引擎」一键安装")
+			return nil, errors.New("本地 CosyVoice 2 引擎尚未安装，请先在“模型提供商 → 本地语音与唱歌引擎”一键安装")
 		}
 		if req.Timeout > 0 {
 			var cancel context.CancelFunc

@@ -446,7 +446,7 @@ func formatStructuredMemoryContextWithTokenBudget(profile UserMemoryProfile, pol
 // structuredMemoryTimeRule 讲清记忆里的时间怎么读。记忆是过去写下的：正文里的
 // 「今天、早上、刚才」相对的是记下那天，不是现在；吃药、生病、喝酒这类一时的状态
 // 过了那天就不能当成正在发生。
-const structuredMemoryTimeRule = "每条记忆的「记于」是写下它的日期，不是现在；正文里的今天、早上、刚才等说法都相对那一天。一时的状态（吃药、生病、喝酒、在外地、心情）只说明当时，不要当成此刻仍在发生，需要时先问一句。\n"
+const structuredMemoryTimeRule = "每条记忆的记于是写下它的日期，不是现在；正文里的今天、早上、刚才等说法都相对那一天。一时的状态（吃药、生病、喝酒、在外地、心情）只说明当时，不要当成此刻仍在发生，需要时先问一句。\n"
 
 const portraitContextHeader = "\n人员画像（只属于上方当前发言者；账号等身份不可套给他正在询问的其他人，只在自然相关时用上，不要主动背出来）："
 const portraitContextEnd = "\n【当前发言者画像结束；其他人的身份以对应姓名的消息或来源为准】\n"

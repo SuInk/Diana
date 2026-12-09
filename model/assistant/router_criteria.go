@@ -72,6 +72,6 @@ var promptRouterCriteriaGuardSpec = registerPrompt(PromptSpec{
 	Key:     "routing.criteria.guard",
 	Group:   PromptGroupRouting,
 	Title:   "补充判据 · 收尾",
-	Usage:   "跟在补充判据后面、整段评分提示词的最后一句：说明判据怎么用，再把输出格式重申一遍。它是模型读到的最后一句，改动时保留「只输出那个 JSON」的要求。",
+	Usage:   "跟在补充判据后面、整段评分提示词的最后一句：说明判据怎么用，再把输出格式重申一遍。它是模型读到的最后一句，改动时保留“只输出那个 JSON”的要求。",
 	Default: routerCriteriaContractGuard,
 })

@@ -190,7 +190,7 @@ func BrowserSandboxFallback(diagnostics string) bool {
 	if !browserSandbox.fellBack {
 		browserSandbox.fellBack = true
 		browserSandbox.reason = compactBrowserError(diagnostics)
-		log.Printf("WARN 浏览器沙箱起不来，按「自动」档去掉沙箱重试：%s", browserSandbox.reason)
+		log.Printf("WARN 浏览器沙箱起不来，按自动档去掉沙箱重试：%s", browserSandbox.reason)
 	}
 	return true
 }
@@ -211,7 +211,7 @@ func WithBrowserSandboxHint(err error) error {
 	if reason := browserRootWithoutAccount(); reason != "" {
 		hint = reason
 	}
-	return fmt.Errorf("%w（%s：当前是「仅沙箱」档。Ubuntu 23.10+ 等用 AppArmor 限制了用户命名空间的系统需由管理员放开；放不开可以在浏览器页「更多设置 → 浏览器沙箱」改成「自动」）", err, hint)
+	return fmt.Errorf("%w（%s：当前是仅沙箱档。Ubuntu 23.10+ 等用 AppArmor 限制了用户命名空间的系统需由管理员放开；放不开可以在浏览器页“更多设置 → 浏览器沙箱”改成自动）", err, hint)
 }
 
 // browserSandboxFailure 认 Chromium 因沙箱起不来而退出的几种输出：root 被拒、

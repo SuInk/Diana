@@ -91,7 +91,7 @@ func addressingForEvent(event MessageEvent, cfg BotConfig) messageAddressing {
 const messageAddressingRule = "【当前消息的对话对象】标明会话类型（chat_type=private 一对一私聊，无需点名；group 群聊）、引用对象（reply_target=self 你 / other 他人 / none 无 / unknown 未知）与本条 @ 提及（mentions）。勿把 unknown 当自己，勿仅凭正文含“你”或 @ 断定在喊你；旁观接话时勿冒充被引用或被提及的人。"
 
 // 这段同时附在旧版意图路由的运行时约束末尾，两处读同一个覆盖值。
-var promptMessageAddressingSpec = ruleSpec("message_addressing", "引用与提及关系说明", "每轮放在历史之前的稳定头部，说明尾部「当前消息的对话对象」各字段的含义；旧版意图路由也会附上。chat_type、reply_target、mentions 这些字段名和取值由运行时生成，改动时保持原样。", messageAddressingRule)
+var promptMessageAddressingSpec = ruleSpec("message_addressing", "引用与提及关系说明", "每轮放在历史之前的稳定头部，说明尾部当前消息的对话对象各字段的含义；旧版意图路由也会附上。chat_type、reply_target、mentions 这些字段名和取值由运行时生成，改动时保持原样。", messageAddressingRule)
 
 // addressingPrompt 以紧凑键值对渲染本轮的引用与提及关系，省去冗余空字段与 JSON 语法噪音。
 func addressingPrompt(event MessageEvent, cfg BotConfig) string {

@@ -170,7 +170,7 @@ func twitterArticleBlocksText(blocks []twitterArticleBlock) string {
 			ordered++
 			text = fmt.Sprintf("%d. %s", ordered, strings.TrimSpace(text))
 		case "blockquote":
-			text = "「" + strings.TrimSpace(text) + "」"
+			text = "“" + strings.TrimSpace(text) + "”"
 		}
 		lines = append(lines, text)
 	}

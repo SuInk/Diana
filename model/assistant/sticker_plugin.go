@@ -97,7 +97,7 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 			{
 				Key:         stickerSettingIncludeGeneric,
 				Label:       "收录未命名动画表情",
-				Description: "把名称只有“动画表情”的图片也纳入随机候选；关闭后只使用带具体名称的表情包。",
+				Description: "把名称只有动画表情的图片也纳入随机候选；关闭后只使用带具体名称的表情包。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},

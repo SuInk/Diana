@@ -176,7 +176,7 @@ func (t *dianaExtensionAccessTool) setBotTier(ctx context.Context, base BotConfi
 	return toolJSON(map[string]any{
 		"id":       id,
 		"bot_tier": tier,
-		"message":  fmt.Sprintf("已把 %s 的机器人默认档设为「%s」，后续会话生效", id, extensionTierWord(tier)),
+		"message":  fmt.Sprintf("已把 %s 的机器人默认档设为“%s”，后续会话生效", id, extensionTierWord(tier)),
 	})
 }
 
@@ -225,7 +225,7 @@ func (t *dianaExtensionAccessTool) editGroup(ctx context.Context, base BotConfig
 		} else {
 			entry.Tier = tier
 			access[id] = entry
-			message = fmt.Sprintf("已把 %s 在群 %s 设为「%s」", id, groupID, extensionTierWord(tier))
+			message = fmt.Sprintf("已把 %s 在群 %s 设为“%s”", id, groupID, extensionTierWord(tier))
 		}
 	case "allow", "deny":
 		target := strings.TrimSpace(configToolString(input, "user_id"))

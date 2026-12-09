@@ -31,7 +31,7 @@ const memoryDreamSystemPrompt = memoryDreamRulesPrompt + memoryDreamOutputContra
 const memoryDreamRulesPrompt = `你是 Diana 的离线记忆巩固器（Dreaming）。在会话空闲期间，请对照近期真实对话记录与当前活跃记忆库，执行一次全局记忆审校、合并去重、公共词条提纯与阶段摘要整理。
 
 必须遵守：
-1. 【纠错与辟谣清理（correct / forget）】：把 existing_memories 与 events 完整对话逐项核对。凡是当初把玩梗、反话、气话、假设、机器人自己的话（标有「机器人自己」）误记成事实的，或已被后续群友辟谣、本人改口推翻的旧记忆，用 action="forget" 清理，或用 action="correct" 复用原 key 改写成准确表述，并在 reason 写明原因。
+1. 【纠错与辟谣清理（correct / forget）】：把 existing_memories 与 events 完整对话逐项核对。凡是当初把玩梗、反话、气话、假设、机器人自己的话（标有机器人自己）误记成事实的，或已被后续群友辟谣、本人改口推翻的旧记忆，用 action="forget" 清理，或用 action="correct" 复用原 key 改写成准确表述，并在 reason 写明原因。
 2. 【同义合并与时间归一化（merge）】：若同一个人名下有多条意思重叠、颗粒度过碎的 key（例如多条同类饮食偏好或重复工作描述），选保留最规范的一个 key 用 action="merge" 输出合并后的自包含第三人称事实，并把被合并淘汰的其余旧 key 列入 obsolete_keys。所有模糊相对时间（今天、昨天、上周）必须换算成具体日期。
 3. 【群公共词条 / 梗词典提纯（public_wiki）】：群聊（chat_kind="group"）中多人反复讨论形成的本群共识、黑话梗含义、共享项目/服务器代号与配置结论，提炼为 action="public_wiki"（subject_user_id 留空，kind="fact"，visibility="session"，sensitive=false），填写清晰的 entity 与 topic（便于跨会话关联检索与跨群公共召回），绝不把个人隐私或私聊内容放进公共词条。
 4. 【阶段摘要与进行状态（summaries & thread）】：按时间和主题把本周期有长期价值的讨论整理成 summaries（key 格式 summary.<YYYY-MM-DD>.<topic>；同日同主题复用 existing_summaries 原 key；若输入给出 rollup，额外输出一条 key 精确等于 rollup.target_key 的层级合并摘要）。同时输出 300 字以内的 thread，增量更新当前未完结事项；已完结话题移出 thread。

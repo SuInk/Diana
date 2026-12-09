@@ -38,7 +38,7 @@ type dianaRuntimeModelResult struct {
 	ImageModels   []dianaRuntimeModelResult `json:"image_models,omitempty"`
 }
 
-const dianaRuntimeModelReplyGuidance = "回答「你用的什么模型」时报 model_id 的原文，" +
+const dianaRuntimeModelReplyGuidance = "回答你用的什么模型时报 model_id 的原文，" +
 	"不要拿 config_name 顶替——那只是这套配置在控制台里的名字。对方追问供应商或接口再讲 provider 和 protocol。"
 
 // runtimeModelGroupLabel 把分组标识说成用途。

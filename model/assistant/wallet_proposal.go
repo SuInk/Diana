@@ -175,7 +175,7 @@ func (r *Runtime) decideWalletProposal(ctx context.Context, store WalletStore, e
 		strings.TrimSpace(event.UserID), strings.TrimSpace(event.SenderName), r.clock())
 	switch {
 	case errors.Is(err, ErrWalletInsufficient):
-		return fmt.Sprintf("零花钱不够买「%s」了，这次没扣。提议还留着，补了零花钱再确认一次就行。", proposal.Item)
+		return fmt.Sprintf("零花钱不够买“%s”了，这次没扣。提议还留着，补了零花钱再确认一次就行。", proposal.Item)
 	case errors.Is(err, ErrWalletProposalClosed):
 		return "这个购买提议已经处理过或过期了。"
 	case err != nil:
@@ -183,9 +183,9 @@ func (r *Runtime) decideWalletProposal(ctx context.Context, store WalletStore, e
 		return "处理购买提议失败了，请稍后再试或看服务日志。"
 	}
 	if decided.Status == WalletProposalApproved {
-		return fmt.Sprintf("好，「%s」买下了，扣了 %s。", decided.Item, formatWalletYuan(decided.PriceCents, false))
+		return fmt.Sprintf("好，“%s”买下了，扣了 %s。", decided.Item, formatWalletYuan(decided.PriceCents, false))
 	}
-	return fmt.Sprintf("好，「%s」不买了，钱没动。", decided.Item)
+	return fmt.Sprintf("好，“%s”不买了，钱没动。", decided.Item)
 }
 
 // walletSpeakerIsOwner 报告这条消息是不是主人本人发的。花钱只有主人能点头，管理员不行。

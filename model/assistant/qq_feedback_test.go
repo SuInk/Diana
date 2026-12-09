@@ -119,10 +119,10 @@ func TestQQFeedbackLikeIsRecordedAndReplied(t *testing.T) {
 		t.Fatal(err)
 	}
 	notices := store.texts()
-	if len(notices) != 1 || notices[0] != "[通知] 对方给回复「明天北京有小雨，记得带伞」点了赞" {
+	if len(notices) != 1 || notices[0] != "[通知] 对方给回复“明天北京有小雨，记得带伞”点了赞" {
 		t.Fatalf("notices = %#v", notices)
 	}
-	if lines := qqFeedbackHistoryLines(runtime); len(lines) != 1 || lines[0] != "[回复反馈] 给回复「明天北京有小雨，记得带伞」点了赞" {
+	if lines := qqFeedbackHistoryLines(runtime); len(lines) != 1 || lines[0] != "[回复反馈] 给回复“明天北京有小雨，记得带伞”点了赞" {
 		t.Fatalf("history = %#v", lines)
 	}
 	sent := channel.sentSnapshot()
@@ -164,7 +164,7 @@ func TestQQFeedbackDislikeIsRecordedAndMayStaySilent(t *testing.T) {
 		t.Fatalf("last history = %#v", narration)
 	}
 	line := qqFeedbackHistoryPromptText(narration)
-	if !strings.Contains(line, "[回复反馈，不是对方说的话] 对方给你的回复「明天北京有小雨，记得带伞」点了踩") {
+	if !strings.Contains(line, "[回复反馈，不是对方说的话] 对方给你的回复“明天北京有小雨，记得带伞”点了踩") {
 		t.Fatalf("prompt line = %q", line)
 	}
 }
@@ -185,7 +185,7 @@ func TestQQFeedbackCancelIsRecordedWithoutReply(t *testing.T) {
 	if err := runtime.handleNotice(context.Background(), qqFeedbackTestNotice("LIKE", 0)); err != nil {
 		t.Fatal(err)
 	}
-	if notices := store.texts(); len(notices) != 1 || notices[0] != "[通知] 对方取消了对回复「明天北京有小雨，记得带伞」的赞踩" {
+	if notices := store.texts(); len(notices) != 1 || notices[0] != "[通知] 对方取消了对回复“明天北京有小雨，记得带伞”的赞踩" {
 		t.Fatalf("notices = %#v", notices)
 	}
 	if lines := qqFeedbackHistoryLines(runtime); len(lines) != 1 {

@@ -58,7 +58,7 @@ func (*dianaSelfNoteTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
 		"operation": toolEnumParam("revise 改写已有条目；purge 清空全部，仅主人",
 			"add", "revise", "delete", "list", "purge"),
-		"topic":            toolStringParam("类别标签，如「说话方式」，≤" + itoa(SelfNoteTopicMaxRunes) + " 字"),
+		"topic":            toolStringParam("类别标签，如说话方式，≤" + itoa(SelfNoteTopicMaxRunes) + " 字"),
 		"content":          toolStringParam("add/revise 必填：一句话一件事，≤" + itoa(SelfNoteContentMaxRunes) + " 字"),
 		"id":               toolStringParam("revise/delete 必填：条目 ID"),
 		"reason":           toolStringParam("delete：不再成立的原因"),

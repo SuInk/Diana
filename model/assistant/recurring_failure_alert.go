@@ -151,7 +151,7 @@ func reminderPausesOnAuthFailure(item Reminder, cause error) bool {
 
 // reminderAuthPauseNotice 是鉴权失败到阈值、任务被自动暂停时发的那条告警。
 func reminderAuthPauseNotice(item Reminder, cause error) string {
-	return fmt.Sprintf("%s连续 %d 次执行失败，看起来是凭证失效了：%s 已自动暂停，不再重试；修好凭证后恢复（让我恢复这条订阅，或在管理界面的任务页点「恢复」）。",
+	return fmt.Sprintf("%s连续 %d 次执行失败，看起来是凭证失效了：%s 已自动暂停，不再重试；修好凭证后恢复（让我恢复这条订阅，或在管理界面的任务页点恢复）。",
 		recurringSubscriptionKindLabel(item), item.ConsecutiveFailures, publicTaskErrorMessage(cause))
 }
 

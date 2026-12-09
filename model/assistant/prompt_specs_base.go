@@ -9,7 +9,7 @@ var promptChineseSlangSpec = registerPrompt(PromptSpec{
 	Key:     "reply.chinese_slang",
 	Group:   PromptGroupReplyBase,
 	Title:   "中文梗与修辞",
-	Usage:   "「中文梗提示」开关打开时，紧跟在人设后面。",
+	Usage:   "中文梗提示开关打开时，紧跟在人设后面。",
 	Default: defaultPromptChineseSlang,
 })
 
@@ -26,7 +26,7 @@ var promptTimeTemplateSpec = registerPrompt(PromptSpec{
 	Key:     "reply.time_template",
 	Group:   PromptGroupReplyBase,
 	Title:   "当前时间",
-	Usage:   "「注入时间」打开时，作为尾部实时时钟的第一行。",
+	Usage:   "注入时间打开时，作为尾部实时时钟的第一行。",
 	Default: defaultPromptTimeTemplate,
 	Vars: []PromptVar{
 		{Name: "datetime", Description: "机器人所在机器的当前时间，如 2026-09-23 14:05:00"},
@@ -38,7 +38,7 @@ var promptGroupSenderSpec = registerPrompt(PromptSpec{
 	Key:     "reply.group_sender",
 	Group:   PromptGroupReplyBase,
 	Title:   "群聊发言者",
-	Usage:   "群聊里「注入发言者」打开时，放在历史之后，告诉模型这一轮是谁在说话。",
+	Usage:   "群聊里注入发言者打开时，放在历史之后，告诉模型这一轮是谁在说话。",
 	Default: defaultPromptGroupSenderTemplate,
 	Vars: []PromptVar{
 		{Name: "sender", Description: "当前发言者的昵称和用户 ID"},
@@ -57,7 +57,7 @@ var promptWakeOnlySpec = registerPrompt(PromptSpec{
 	Key:     "reply.wake_only",
 	Group:   PromptGroupReplyBase,
 	Title:   "只叫一声时的指引",
-	Usage:   "用户只 @ 了机器人或喊了名字、没说别的时附上，告诉模型别只回「在呢」。",
+	Usage:   "用户只 @ 了机器人或喊了名字、没说别的时附上，告诉模型别只回在呢。",
 	Default: defaultPromptWakeOnly,
 })
 
@@ -73,6 +73,6 @@ var promptLegacyRouterSpec = registerPrompt(PromptSpec{
 	Key:     "routing.legacy_router",
 	Group:   PromptGroupRouting,
 	Title:   "旧版意图路由",
-	Usage:   "只在没有启用「参与度」评分的旧配置上使用：判断一批群消息里有没有该回的、回哪条。启用参与度后改用接话评分，这段不再发送。",
+	Usage:   "只在没有启用参与度评分的旧配置上使用：判断一批群消息里有没有该回的、回哪条。启用参与度后改用接话评分，这段不再发送。",
 	Default: defaultProactiveReplyRouterPrompt,
 })

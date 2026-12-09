@@ -364,7 +364,7 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 			quoted = append(quoted, "一张图(message_id="+strings.TrimSpace(item.MessageID)+")")
 			continue
 		}
-		quoted = append(quoted, "「"+string(preview)+"」")
+		quoted = append(quoted, "“"+string(preview)+"”")
 	}
 	switch {
 	case len(earlier) == 1 && images == 1:

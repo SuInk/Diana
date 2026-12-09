@@ -543,7 +543,7 @@ func (r *Runtime) resolveCodingApproval(event MessageEvent, request codingApprov
 		if err := rememberCodingAlwaysAllow(path, request.Pattern, event.UserID, request.Detail); err != nil {
 			remembered = "（这类操作没记住：" + err.Error() + "，下次还会问）"
 		} else {
-			remembered = fmt.Sprintf("以后「%s」这类操作我不再问了，想恢复就用编码工具的 approvals 清空。", request.Pattern)
+			remembered = fmt.Sprintf("以后“%s”这类操作我不再问了，想恢复就用编码工具的 approvals 清空。", request.Pattern)
 		}
 	}
 	select {

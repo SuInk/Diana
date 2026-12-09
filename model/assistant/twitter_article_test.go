@@ -70,7 +70,7 @@ func TestParseTwitterPostResponseExpandsAttachedArticle(t *testing.T) {
 		"· 第二条",
 		"1. 先做这个",
 		"2. 再做那个",
-		"「引用一句」",
+		"“引用一句”",
 		"结尾。",
 	}, "\n")
 	if post.Article.Text != want {

@@ -420,7 +420,7 @@ relation 只能是以下五类：
 - uncertain：无法从可见信息确定上述关系；需要看未提供的图片或更多背景才能判断。
 按语义与要求判断，不按相同词语、称呼或发送间隔判断。不同对象也可能是对原条件的明确纠正；共享对象或话题也可能是独立请求。
 same_sender、same_session、original_reply_sent 和 original_recalled 是运行时提供的状态。撤回后重发是参考信息，不代表内容必然相同，也不代表必然换题。
-例如：原问“茯砖茶是啥”，新问“茯砖茶是啥@机器人”，应为 repeat；原问“安排两天行程”，新说“改为三天”，应为 correction；新说“还要带老人”，应为 supplement；新说“另外写一个完全不同的方案”，应为 independent。
+例如：原问茯砖茶是啥，新问茯砖茶是啥@机器人，应为 repeat；原问安排两天行程，新说改为三天，应为 correction；新说还要带老人，应为 supplement；新说另外写一个完全不同的方案，应为 independent。
 若原问题围绕某人的身份，后来另问另一家公司的收益模式，不能仅因共享背景而并入原问题。`
 
 const directReplyTopicContract = `

@@ -357,7 +357,7 @@ func (t *dianaGitHubTool) Description() string {
 	}
 	// 非主人的授权清单按发言者变，放进尾部（见 accessPrompt）。工具定义排在请求最前面，
 	// 同一个群里有授权和没授权的人交替说话时，描述一变整段前缀缓存连同历史都作废。
-	return description + "\n写入授权限于哪些仓库以尾部「GitHub 授权」为准；公开仓库照常可读，别以未授权为由拒读。"
+	return description + "\n写入授权限于哪些仓库以尾部“GitHub 授权”为准；公开仓库照常可读，别以未授权为由拒读。"
 }
 
 // accessPrompt 是非主人那份按发言者变化的授权说明，由系统提示词放在尾部。主人的
@@ -702,7 +702,7 @@ func repositoryPublishAccessForEvent(event MessageEvent, repository string, owne
 		// 「你有授权，但那是按用户的、只在私聊算数」是最容易撞上也最容易修的一种，先说它。
 		if userGrantPrivateOnly {
 			return false, false, "permission_denied", "你对该仓库只有按用户的草稿提交授权，这项授权仅在私聊生效。" +
-				"请在私聊里操作；要在本群操作，让主人把这个群加进该仓库的按群授权，或把你加进本群的「群聊草稿审批人」。"
+				"请在私聊里操作；要在本群操作，让主人把这个群加进该仓库的按群授权，或把你加进本群的群聊草稿审批人。"
 		}
 		if blocked != repositoryAccessRoleAllMembers {
 			return false, false, "permission_denied", repositoryPublishGroupRoleDeniedMessage(blocked, role)
@@ -761,8 +761,8 @@ func repositoryPublishEffectiveGroupRoles(settings SettingValues) (repositoryAcc
 // repositoryPublishGroupRoleDeniedMessage 说清楚差在哪：是身份不够，还是平台压根
 // 没告诉我们身份。后者要写明，否则群主自己被拒会以为是配置错了。
 func repositoryPublishGroupRoleDeniedMessage(requirement repositoryAccessRole, role GroupRole) string {
-	const tail = "（这里说的是你在群里的身份，不是 Diana 的「Issue 管理人员」名单。" +
-		"想在本群单独放行某个人，让主人把他加进「群聊草稿审批人（按群）」；也可配置该仓库的按用户管理授权。）"
+	const tail = "（这里说的是你在群里的身份，不是 Diana 的“Issue 管理人员”名单。" +
+		"想在本群单独放行某个人，让主人把他加进“群聊草稿审批人（按群）”；也可配置该仓库的按用户管理授权。）"
 	if label := GroupRoleLabel(role); label != "" {
 		return "本群对该仓库的授权只对" + requirement.label() + "生效，你当前的群身份是" + label + "，已拒绝。" + tail
 	}
@@ -855,12 +855,12 @@ func repositoryIssueMentionedNumbers(text string) map[int]bool {
 // 拒绝的理由都在 message 里：差在哪个身份档、当前是什么身份、想单独放行该改哪项
 // 配置。模型把它含糊成一句「我没有权限」，用户就不知道下一步该做什么。这句提醒只在
 // 真的失败时才需要，挂在结果上只付一次，写进描述则是每个请求都付。
-const repositoryIssueFailureRelayHint = "把上面这条 message 原样转达给用户，说清差在哪、下一步能做什么，不要含糊成一句「我没有权限」。"
+const repositoryIssueFailureRelayHint = "把上面这条 message 原样转达给用户，说清差在哪、下一步能做什么，不要含糊成一句我没有权限。"
 
 // repositoryIssueLandedReplyHint 跟着每一次落地的写入回去。模型在历史里见过订阅推送的
 // 「GitHub 动态：…」卡片，刚建完 Issue 就照着格式在回复里自己拼一张，二十几秒后真正的
 // 推送再来一张。说清楚卡片由订阅负责，它只需要用自己的话交代结果。
-const repositoryIssueLandedReplyHint = "用自己的话简短说明结果并附上链接即可，不要照着「GitHub 动态：…」这类订阅推送卡片的格式自己拼一张；订阅了这个仓库的会话，卡片由系统自动推送。"
+const repositoryIssueLandedReplyHint = "用自己的话简短说明结果并附上链接即可，不要照着“GitHub 动态：…”这类订阅推送卡片的格式自己拼一张；订阅了这个仓库的会话，卡片由系统自动推送。"
 
 func (r repositoryIssueResult) fail(code, message string) repositoryIssueResult {
 	r.OK = false
@@ -987,7 +987,7 @@ func (t *dianaGitHubTool) validateWriteAccess(repository string, owner bool) (st
 			return "user_token_required", "当前授权用户尚未配置自己的 GitHub Token。"
 		}
 		if mode == repositoryPublishUserAuthInherit && repositoryPublishAuthMode(t.settings) == repositoryPublishAuthToken && t.effectiveGlobalToken() == "" {
-			return "token_required", "当前用户沿用的全局认证方式要求配置 GitHub Token，请在「GitHub 仓库 · 设置」里填写。"
+			return "token_required", "当前用户沿用的全局认证方式要求配置 GitHub Token，请在“GitHub 仓库 · 设置”里填写。"
 		}
 		return "", ""
 	}
@@ -996,7 +996,7 @@ func (t *dianaGitHubTool) validateWriteAccess(repository string, owner bool) (st
 	}
 	mode := repositoryPublishAuthMode(t.settings)
 	if mode == repositoryPublishAuthToken && t.effectiveGlobalToken() == "" {
-		return "token_required", "当前认证方式要求配置 GitHub Token，请在「GitHub 仓库 · 设置」里填写。"
+		return "token_required", "当前认证方式要求配置 GitHub Token，请在“GitHub 仓库 · 设置”里填写。"
 	}
 	return "", ""
 }
@@ -1065,7 +1065,7 @@ func (t *dianaGitHubTool) validatePersonalReadCredential() (string, string) {
 		return "user_token_required", "当前授权用户尚未配置自己的 GitHub Token。"
 	}
 	if mode == repositoryPublishUserAuthInherit && repositoryPublishAuthMode(t.settings) == repositoryPublishAuthToken && t.effectiveGlobalToken() == "" {
-		return "token_required", "当前用户沿用的全局认证方式要求配置 GitHub Token，请在「GitHub 仓库 · 设置」里填写。"
+		return "token_required", "当前用户沿用的全局认证方式要求配置 GitHub Token，请在“GitHub 仓库 · 设置”里填写。"
 	}
 	return "", ""
 }
@@ -3744,10 +3744,10 @@ func (t *dianaGitHubTool) repositoryPublishCredential(ctx context.Context, repos
 	// 用户自己配了 Token 的情况上面已经处理；到这里先看目标仓库有没有绑定凭据。
 	if credential, credentialToken, ok := t.repositoryBoundCredential(repository); ok {
 		if credential.authMode() == repositoryCredentialAuthGH {
-			t.setCredentialSource("凭据「" + credential.label() + "」（gh CLI）")
+			t.setCredentialSource("凭据“" + credential.label() + "”（gh CLI）")
 			return t.repositoryPublishGHCredential(ctx)
 		}
-		t.setCredentialSource("凭据「" + credential.label() + "」")
+		t.setCredentialSource("凭据“" + credential.label() + "”")
 		return credentialToken, nil
 	}
 	token := strings.TrimSpace(t.settings.String(repositoryPublishSettingToken, ""))
@@ -3961,7 +3961,7 @@ func repositoryIssueFailureMessage(code string) string {
 	case "permission_denied":
 		return "GitHub 拒绝了操作；请确认当前凭据对目标仓库具有所需权限（Issue 需要 Issues 权限，PR 评论和 review 需要 Pull requests 权限）。"
 	case "token_required":
-		return "当前认证方式要求配置 GitHub Token，请在「GitHub 仓库 · 设置」里填写。"
+		return "当前认证方式要求配置 GitHub Token，请在“GitHub 仓库 · 设置”里填写。"
 	case "gh_unavailable":
 		return "当前系统未安装 gh，无法使用 GitHub CLI 认证。"
 	case "gh_auth_required":

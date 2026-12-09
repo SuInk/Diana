@@ -33,7 +33,7 @@ var promptWorkspaceKeepIndexSpec = registerPrompt(PromptSpec{
 	Vars: []PromptVar{
 		{Name: "keep_dir", Description: "这台机器人长期区的相对路径，形如 keep/<机器人>"},
 		{Name: "count", Description: "长期区里登记过、文件仍在的条目数"},
-		{Name: "entries", Description: "最近保存的至多 20 条，每行「路径  说明」，超出时末尾注明还有几条"},
+		{Name: "entries", Description: "最近保存的至多 20 条，每行“路径  说明”，超出时末尾注明还有几条"},
 	},
 })
 

@@ -98,7 +98,7 @@ func (t *ManageFilesTool) Run(ctx context.Context, input map[string]any) (string
 		return t.stat(ctx, store, rel)
 	case "move", "copy", "delete", "mkdir":
 		if !t.writeEnabled {
-			return "", fmt.Errorf("文件写入没有打开（机器人配置里的「允许写入文件」），manage_files 现在只能 stat")
+			return "", fmt.Errorf("文件写入没有打开（机器人配置里的允许写入文件），manage_files 现在只能 stat")
 		}
 	default:
 		return "", fmt.Errorf("action 必须是 %s 之一", strings.Join(t.actions(), "、"))

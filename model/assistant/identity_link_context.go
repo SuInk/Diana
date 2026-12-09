@@ -240,7 +240,7 @@ const promptSpeakerLinkedAccountsPrivate = "当前发言者已核实和这些账
 
 var promptSpeakerLinkedAccountsSpec = tailSpec("speaker_linked_accounts", "发言者的关联账号", "当前发言者在别的平台上有已核实的关联账号时，紧跟在 <speaker_identity> 后面放在尾部。",
 	promptSpeakerLinkedAccounts,
-	PromptVar{Name: "accounts", Description: "关联账号列表，如「Telegram @alice（12345）」"})
+	PromptVar{Name: "accounts", Description: "关联账号列表，如“Telegram @alice（12345）”"})
 
 // linkedIdentityPrompt 是尾部那一句关联账号说明，没有关联时为空。只进尾部：它随
 // 发言者变化，放进稳定前缀会让每换一个人说话就切断一次缓存。

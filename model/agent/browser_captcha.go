@@ -157,7 +157,7 @@ for (const sel of ["#recaptcha-anchor", "#checkbox[aria-checked]", ".recaptcha-c
   document.querySelectorAll(sel).forEach(el => addBox(el, true));
 }
 for (const el of document.querySelectorAll("[role=checkbox], input[type=checkbox]")) addBox(el, false);
-// 「点击完成验证」式按钮：验证码容器里、按钮字样。
+// 点击完成验证式按钮：验证码容器里、按钮字样。
 for (const el of document.querySelectorAll("button,[role=button],input[type=button],.geetest_radar_tip,[class*=verify-btn],[class*=verify_btn]")) {
   if (!trusted && !scoped(el)) continue;
   const t = (el.innerText || el.getAttribute("aria-label") || el.value || "").replace(/\s+/g, " ").trim();
@@ -186,7 +186,7 @@ for (const el of document.querySelectorAll("[class*=slider],[id*=slider],[class*
   if (scopeEl && scopeEl.querySelector && scopeEl.querySelector("canvas,[class*=puzzle],[class*=jigsaw],[class*=slice],[class*=bgimg],[class*=bg_img],[id*=puzzle],[class*=block]")) puzzle = true;
   const done = DONE.test(scopeText.slice(0, 500)) || el.getAttribute("aria-valuenow") === "100";
   if (!done && !puzzle && scopeEl && scopeEl.setAttribute) {
-    // 给把手和容器留标记：拖完之后那次验证靠它们认「文案变成功 / 组件整个收掉」。
+    // 给把手和容器留标记：拖完之后那次验证靠它们认“文案变成功 / 组件整个收掉”。
     el.setAttribute("data-diana-handle", "1");
     scopeEl.setAttribute("data-diana-scope", "1");
   }
@@ -517,7 +517,7 @@ type BrowserCaptchaTool struct {
 func (t *BrowserCaptchaTool) Name() string { return "browser_captcha" }
 
 func (t *BrowserCaptchaTool) Description() string {
-	return `尝试自动过当前页面的人机验证：reCAPTCHA、Cloudflare Turnstile、hCaptcha 这类勾选框和「拖到最右」的简单滑块，用真实鼠标点掉或拖过去。图片点选、缺口拼图、短信/邮箱验证码自己做不了，工具会如实说明，那种情况用 handoff 请主人。`
+	return `尝试自动过当前页面的人机验证：reCAPTCHA、Cloudflare Turnstile、hCaptcha 这类勾选框和拖到最右的简单滑块，用真实鼠标点掉或拖过去。图片点选、缺口拼图、短信/邮箱验证码自己做不了，工具会如实说明，那种情况用 handoff 请主人。`
 }
 
 func (t *BrowserCaptchaTool) InputSchema() map[string]any {

@@ -33,7 +33,7 @@ func elsewherePartnerPrompt(cfg BotConfig, event MessageEvent, history []Message
 		return ""
 	}
 	return "【这句可能不是对你说的】当前消息没有点你的名、没有 @ 你，也没有引用你；发送者最近几条一直在跟 " + partner + " 来回说话。" +
-		"先判断这句是不是对你说的：如果是说给 " + partner + " 的，里面的「你」指的是对方，问题和要求都不是给你的，最后 send 填 silent=true 不出声，不要接过来替人答。" +
+		"先判断这句是不是对你说的：如果是说给 " + partner + " 的，里面的“你”指的是对方，问题和要求都不是给你的，最后 send 填 silent=true 不出声，不要接过来替人答。" +
 		"确实是在跟你说话时照常回复。"
 }
 

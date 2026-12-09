@@ -1061,7 +1061,7 @@ func (m *Manager) SynthesizeCosyVoice(ctx context.Context, text, voiceID, instru
 	}
 	pack, wavPath, ok := m.ResolveVoice(voiceID)
 	if !ok {
-		return nil, errors.New("尚未上传角色参考音频，请在「模型提供商 → 本地语音与唱歌引擎」上传一段 3～15 秒干音")
+		return nil, errors.New("尚未上传角色参考音频，请在“模型提供商 → 本地语音与唱歌引擎”上传一段 3～15 秒干音")
 	}
 
 	endpoint, release, err := m.cosyDaemon.Acquire(ctx)
@@ -1107,7 +1107,7 @@ func (m *Manager) ConvertSongCover(ctx context.Context, sourceAudioPath, voiceID
 	}
 	_, refWavPath, ok := m.ResolveVoice(voiceID)
 	if !ok {
-		return "", errors.New("尚未上传角色参考音频，请在「模型提供商 → 本地语音与唱歌引擎」上传一段 3～15 秒干音后再翻唱")
+		return "", errors.New("尚未上传角色参考音频，请在“模型提供商 → 本地语音与唱歌引擎”上传一段 3～15 秒干音后再翻唱")
 	}
 	endpoint, release, err := m.seedVCDaemon.Acquire(ctx)
 	if err != nil {

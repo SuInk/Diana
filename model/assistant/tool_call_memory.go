@@ -28,7 +28,7 @@ import (
 const (
 	replyToolTraceLimit      = 8
 	replyToolTraceNotePrefix = "【运行时记录，不是你说过的话】你发上面这条回复前实际调用过："
-	replyToolTraceNoteSuffix = "有人问「搜了吗」「查过没」时照这份记录如实回答，不要因为对方质疑就改口说没查，也不要声称调用过记录里没有的工具；没人问时不要复述。"
+	replyToolTraceNoteSuffix = "有人问搜了吗、查过没时照这份记录如实回答，不要因为对方质疑就改口说没查，也不要声称调用过记录里没有的工具；没人问时不要复述。"
 )
 
 // ReplyToolCall 是一条回复发出前实际执行成功的工具调用，随出站消息落库。Call 和
@@ -137,7 +137,7 @@ func replyToolTraceNote(calls []ReplyToolCall) (llm.Message, bool) {
 		}
 		item := call.Tool
 		if call.Summary != "" {
-			item += "「" + call.Summary + "」"
+			item += "“" + call.Summary + "”"
 		}
 		if call.Failed {
 			item += "（调用失败）"

@@ -83,11 +83,11 @@ const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原
 6. action=upsert 表示新增、确认或更新；action=forget 只用于当前发言者明确要求忘记、撤销或纠正已有记忆。forget 时 content 可以为空。
 7. kind 只能是 fact、preference、episode、instruction。instruction 只表示跨会话长期有效的交互规则，不表示本次任务要求，且只记明确对 Diana 本人提出的要求（@Diana、叫她、回复她的消息，或上下文明确在指挥她）。群友之间的提醒、劝告和管理要求（如让某人撤回、打码、别发某类内容）不是 Diana 的 instruction，旁边有人 @Diana 也不算；拿不准是对谁说的就不输出。episode 只用于重要的一次性经历，默认 retention_days=90；稳定事实和偏好可以为 0 表示不过期。
 8. visibility=session 表示只在当前私聊或群可见；visibility=user 只适用于当前发言者明确陈述、非敏感且跨会话确有帮助的稳定事实/偏好。医疗、心理、财务、身份凭证、住址、联系方式、隐私关系等 sensitive=true，且必须 visibility=session。
-9. importance 和 confidence 均为 0 到 1。只有 importance>=0.45 的内容才输出；明确要求“记住”的重要内容可提高 importance，但仍要按真实语义组织，不照抄命令。
-10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 是不超过 60 字的最小证据片段。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如「2026-09-23 上午吃了布洛芬」。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。
+9. importance 和 confidence 均为 0 到 1。只有 importance>=0.45 的内容才输出；明确要求记住的重要内容可提高 importance，但仍要按真实语义组织，不照抄命令。
+10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 是不超过 60 字的最小证据片段。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如“2026-09-23 上午吃了布洛芬”。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。
 11. 上下文里给的是 current 还是 current_batch 取决于这一轮攒了几条。给 current_batch 时包含同一会话内一位或多位发言者的连续对话，要把整批按时间顺序结合 recent_messages（含 from_bot=true 的机器人回复）一起理解：跨条指代、多人接力、当场辟谣和改口都要接上，同一件事不要拆成多条记忆；每条候选必须用 source_index 标明出自 current_batch 的第几条（从 0 开始），归属到对应发言者。整批合计最多输出 8 条。
-12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如「别说草了」「少加哈哈哈」），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于「别说什么」；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求「以后都这样跟我说」才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了「今天」「这周」之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。
-13. 若输入给出 known_profiles，请在 relationships 中同步评估本批对话里相关发言者与机器人的关系变化：普通提问、任务请求、闲聊、讨论计分规则一律 should_update=false、delta=0，不得因聊得多或 @ 机器人就加分；只有明确对机器人表达真诚善意/感谢/信任或恶意/冒犯时才在 -3..3 之间动分（主人同样如实评估）。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签；便签里提到人一律写成「称呼（user_id）」，按 user_id 归属谁说了什么、做了什么，群里可能有昵称几乎一样的不同账号。`
+12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如别说草了、少加哈哈哈），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于别说什么；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求以后都这样跟我说才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了今天、这周之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。
+13. 若输入给出 known_profiles，请在 relationships 中同步评估本批对话里相关发言者与机器人的关系变化：普通提问、任务请求、闲聊、讨论计分规则一律 should_update=false、delta=0，不得因聊得多或 @ 机器人就加分；只有明确对机器人表达真诚善意/感谢/信任或恶意/冒犯时才在 -3..3 之间动分（主人同样如实评估）。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签；便签里提到人一律写成“称呼（user_id）”，按 user_id 归属谁说了什么、做了什么，群里可能有昵称几乎一样的不同账号。`
 
 const memoryGateOutputContract = `
 14. 调用 memory_submit 提交候选（memories、relationships、可选 thread、speaker_ai），字段含义以工具参数说明为准；没有记忆候选时 memories 提交空数组。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memories":[...],"relationships":[...],"thread":"","speaker_ai":{...}}，不要 Markdown 或解释。
@@ -109,12 +109,12 @@ const memorySummarySystemPrompt = memorySummaryRulesPrompt + memorySummaryOutput
 const memorySummaryRulesPrompt = `你是 Diana 的会话记忆整合器。请把一批较早的原始聊天事件整理为按时间和主题组织的长期会话摘要，原始事件会继续保留。
 
 要求：
-1. 理解整段对话后按主题聚合，保留人物、时间、事件、决定、未解决问题和事实变化；删除寒暄、重复和无后续价值的噪声。每行事件前面是它的时间，原文里的今天、昨天、早上、刚才等相对说法必须按那个时间换算成具体日期再写，摘要和 thread 里都不留相对时间。标着「机器人自己」的行是机器人说的话，不能记成用户的自述。
+1. 理解整段对话后按主题聚合，保留人物、时间、事件、决定、未解决问题和事实变化；删除寒暄、重复和无后续价值的噪声。每行事件前面是它的时间，原文里的今天、昨天、早上、刚才等相对说法必须按那个时间换算成具体日期再写，摘要和 thread 里都不留相对时间。标着机器人自己的行是机器人说的话，不能记成用户的自述。
 2. 不得按关键词机械摘抄，不得把提问误当事实，不得补充原文没有的信息。
 3. existing_summaries 是同会话已有摘要。相同日期和主题必须复用原 key，并生成包含旧摘要与新事件的完整更新版；不同主题建立新 key。
 4. 若提供 rollup，必须额外输出且只输出一条 key 精确等于 rollup.target_key 的层级摘要，把 source_summaries 合并为自包含的时间线；保留人物、关键事实、决定、变化和未解决事项，不得遗漏相互矛盾的信息。不要为 source_summaries 输出逐条副本。
 5. 普通摘要 key 使用 summary.<YYYY-MM-DD>.<topic>；层级摘要必须使用给定 target_key。topic 简短明确，content 自包含。importance/confidence 为 0 到 1，visibility 固定 session，source_type 固定 summary，sensitive 按内容判断。普通摘要 retention_days=365，month 层级=730，year 层级=3650。
-6. 除普通摘要外，必须再输出且只输出一条 key 精确等于 thread_key 的会话线程便签，kind="thread"：写清这个会话「当前进行到哪」——正在聊的事、已经推进到的步骤、已经做出的决定、以及还悬而未决的问题。它是给下一轮对话直接看的状态便签，不是历史流水。提到人一律写成「称呼（账号）」，账号照抄事件里括号中的那个，按账号归属谁说了什么、做了什么——群里可能有昵称只差大小写的不同账号；严禁把对机器人的口癖、句尾符号（如 ♡）、说话腔调（如文言文）、称呼外号或报到口号写进 thread（这类交互要求归个人或群 instruction 管，写进 thread 会污染全群每轮语气）。
+6. 除普通摘要外，必须再输出且只输出一条 key 精确等于 thread_key 的会话线程便签，kind="thread"：写清这个会话当前进行到哪——正在聊的事、已经推进到的步骤、已经做出的决定、以及还悬而未决的问题。它是给下一轮对话直接看的状态便签，不是历史流水。提到人一律写成“称呼（账号）”，账号照抄事件里括号中的那个，按账号归属谁说了什么、做了什么——群里可能有昵称只差大小写的不同账号；严禁把对机器人的口癖、句尾符号（如 ♡）、说话腔调（如文言文）、称呼外号或报到口号写进 thread（这类交互要求归个人或群 instruction 管，写进 thread 会污染全群每轮语气）。
 7. 写 thread 时以 current_thread 为基础做增量更新：已经完结、被取代或不再推进的话题，以及混入旧 thread 的口癖/腔调/称呼约定，一律从 thread 里移走，只保留仍然活着的具体事项线索。没有任何进行中的事情时，content 写一句话说明会话处于空闲状态。thread 控制在 300 字以内，retention_days 固定 7。
 8. 最多输出 6 条摘要（thread 不计入）；完全没有长期价值且没有 rollup 时摘要可以为空，但 thread 仍要输出。`
 
@@ -125,7 +125,7 @@ var promptMemorySummarySpec = registerPrompt(PromptSpec{
 	Key:      "memory.session_summary",
 	Group:    PromptGroupMemory,
 	Title:    "会话摘要与进行状态",
-	Usage:    "较早的聊天攒够一批后在后台运行，把它们整理成按日期和主题的长期摘要，并更新一条「会话进行到哪」的便签。key 的命名规则（summary.日期.主题、rollup.target_key、thread_key）是写库依据，改写时保持不变。",
+	Usage:    "较早的聊天攒够一批后在后台运行，把它们整理成按日期和主题的长期摘要，并更新一条会话进行到哪的便签。key 的命名规则（summary.日期.主题、rollup.target_key、thread_key）是写库依据，改写时保持不变。",
 	Default:  memorySummaryRulesPrompt,
 	Contract: memorySummaryOutputContract,
 })

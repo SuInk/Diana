@@ -81,9 +81,9 @@ func (r *Runtime) recordLLMCallFailure(ctx context.Context, event MessageEvent, 
 		return
 	}
 	label := firstNonEmpty(strings.TrimSpace(failure.profile.Name), strings.TrimSpace(failure.profile.ID))
-	message := "模型「" + model + "」调用失败"
+	message := "模型“" + model + "”调用失败"
 	if label != "" {
-		message = "模型「" + model + "」（" + label + "）调用失败"
+		message = "模型“" + model + "”（" + label + "）调用失败"
 	}
 	if recovered {
 		message += "，已由后备接上"

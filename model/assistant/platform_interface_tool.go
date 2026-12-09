@@ -196,7 +196,7 @@ func (t *dianaPlatformTool) Description() string {
 	// requester_access 那句来自 #877：模型把请求人的权限当成机器人自己的群身份。
 	// 各操作配哪些参数写在参数说明里，平台不支持、参数缺失由 Run 返回具体错误。
 	base := "读群资料、核验成员、拉成员名单、撤回我自己的消息，以及群管操作（各平台通用）。只在用户明确要求时调用；被拒绝不要换工具绕过，没成功不要说已完成。" +
-		"说错话要撤回必须调 recall，光说「当我没说」消息不会消失；撤回失败就如实说并直接发更正。" +
+		"说错话要撤回必须调 recall，光说当我没说消息不会消失；撤回失败就如实说并直接发更正。" +
 		"结果里的 requester_access 是请求人的权限，不是机器人的。"
 	base += "OneBot 的 member_info 在当前群未查到成员时继续查 QQ 个人资料；profile 只说明账号资料，不能据此断言在群或自动 @。"
 	base += "group_list 查机器人加了几个群，明细只有主人能看，别人问只报群数。"
@@ -424,7 +424,7 @@ func (t *dianaPlatformTool) runGroupList(ctx context.Context, operation string, 
 		t.runtime.recordPlatformInterfaceOperation(t.event, operation, access, owner, "", nil)
 		return t.marshalGroupList(operation, access, owner, groups, map[string]any{
 			"source": "group_configs",
-			"note":   "这个平台没有「列出已加入的群」接口，这里只有控制台里有配置的群，不是全部。",
+			"note":   "这个平台没有列出已加入的群接口，这里只有控制台里有配置的群，不是全部。",
 		})
 	}
 	// 不带 no_cache 的话 NapCat / SnowLuma 返回的是启动时的快照，新加的群不在里面。

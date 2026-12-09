@@ -104,7 +104,7 @@ func withBuiltinSpeechProfiles(set llm.ProfileSet, slot string) llm.ProfileSet {
 func (route mediaSlotRoute) label() string {
 	parts := make([]string, 0, 2)
 	if name := strings.TrimSpace(route.Name); name != "" {
-		parts = append(parts, "「"+name+"」")
+		parts = append(parts, "“"+name+"”")
 	}
 	if route.Model != "" {
 		parts = append(parts, route.Model)

@@ -89,12 +89,12 @@ func (r *Runtime) ResidentContextForGroup(ctx context.Context, profileID, groupI
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockPromptRules, Label: "固定提示词规则", Content: rules,
-		Note: "按「全部工具都注册」计算，是上限；实际注入哪几条随本轮注册的工具增减。随发言者变化的那段（权限、昵称、语气锚点）在请求尾部，不在这里。",
+		Note: "按全部工具都注册计算，是上限；实际注入哪几条随本轮注册的工具增减。随发言者变化的那段（权限、昵称、语气锚点）在请求尾部，不在这里。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockWorldBook, Label: "世界书常驻设定", Content: r.worldBookContext(ctx, event, ""),
 		Budget: worldBookContextTokenBudget,
-		Note:   "只含标了「常驻」的节点；按关键词触发的设定要命中才进。",
+		Note:   "只含标了常驻的节点；按关键词触发的设定要命中才进。",
 	})
 	selfNotes, _ := r.selfNoteContext(ctx, event)
 	snapshot.appendBlock(ResidentContextBlock{
@@ -107,7 +107,7 @@ func (r *Runtime) ResidentContextForGroup(ctx context.Context, profileID, groupI
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockSessionNote, Label: "会话便签", Content: r.sessionThreadNote(ctx, event), Budget: sessionThreadBudget(window),
-		Note: "这个会话「聊到哪一步」的便签，由后台随对话滚动更新。",
+		Note: "这个会话聊到哪一步的便签，由后台随对话滚动更新。",
 	})
 	r.appendAgentFootprintBlocks(&snapshot, profileID, groupID)
 	return snapshot
@@ -188,7 +188,7 @@ func (r *Runtime) appendAgentFootprintBlocks(snapshot *ResidentContextSnapshot, 
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockAgentTools, Label: "常驻工具定义", Content: strings.Join(footprint.toolNames, "\n"),
 		Tokens: footprint.toolTokens,
-		Note:   "这些工具每一步都带完整 schema，数字按 schema 估算，正文只列名字。从机器人配置「上下文」的常驻名单里拿掉，就会挪进上面的目录。",
+		Note:   "这些工具每一步都带完整 schema，数字按 schema 估算，正文只列名字。从机器人配置上下文的常驻名单里拿掉，就会挪进上面的目录。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockSkills, Label: "Skill 目录与常驻正文", Content: footprint.skillsCatalog,

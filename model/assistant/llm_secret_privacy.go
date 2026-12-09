@@ -60,7 +60,7 @@ var promptSecretPrivacySpec = registerPrompt(PromptSpec{
 	Key:      "reply.secret_privacy",
 	Group:    PromptGroupReplyRules,
 	Title:    "敏感信息隐私代理",
-	Usage:    "开启「对模型隐藏密钥和个人信息」时，加在每次请求第一条 system 消息最前面，说明这些值已换成占位符。末尾「逐字照抄占位符」那句是锁定的，代理靠它把占位符换回原值。",
+	Usage:    "开启对模型隐藏密钥和个人信息时，加在每次请求第一条 system 消息最前面，说明这些值已换成占位符。末尾逐字照抄占位符那句是锁定的，代理靠它把占位符换回原值。",
 	Default:  llmSecretPrivacyIntro,
 	Contract: llmSecretPrivacyContract,
 })

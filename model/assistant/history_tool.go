@@ -1841,7 +1841,7 @@ func (t *dianaChatHistoryTool) resolveSearchSenders(ctx context.Context, senderI
 		return nil, nil, "", fmt.Errorf("按昵称查找发言人失败: %w", err)
 	}
 	if len(speakers) == 0 {
-		return nil, nil, "", fmt.Errorf("聊天记录里没有昵称、旧昵称或用户名含「%s」的发言人；换个写法，或不填 sender_name、把昵称放进 query 做全文检索", senderName)
+		return nil, nil, "", fmt.Errorf("聊天记录里没有昵称、旧昵称或用户名含“%s”的发言人；换个写法，或不填 sender_name、把昵称放进 query 做全文检索", senderName)
 	}
 	candidates := len(preferExactSpeakers(speakers, 0))
 	resolved := preferExactSpeakers(speakers, maximumResolvedSenders)

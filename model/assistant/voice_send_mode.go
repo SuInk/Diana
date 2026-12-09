@@ -14,7 +14,7 @@ import (
 
 const promptPersistentVoice = "你这条回复会被合成为语音发出去：写成能直接念出口的口语，不用 Markdown、列表、表情符号和括号里的动作描写，不超过 {max_chars} 字。确实要给链接、代码或长清单时照常写，这种回复会改发文字。"
 
-var promptPersistentVoiceSpec = tailSpec("persistent_voice", "常驻语音模式", "模型分配里语音合成的发送模式设为「常驻」时注入：告诉模型回复会被念出来，写成口语、控制字数。",
+var promptPersistentVoiceSpec = tailSpec("persistent_voice", "常驻语音模式", "模型分配里语音合成的发送模式设为常驻时注入：告诉模型回复会被念出来，写成口语、控制字数。",
 	promptPersistentVoice,
 	PromptVar{Name: "max_chars", Description: "语音合成的单次字数上限"})
 

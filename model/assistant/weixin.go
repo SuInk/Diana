@@ -114,7 +114,7 @@ func (c *WeixinChannel) Connect(ctx context.Context, handler EventHandler) error
 	if strings.TrimSpace(cfg.BotToken) == "" {
 		// 没登录不是连接故障，重试也不会自己好。挂着等配置更新，免得外层按失败
 		// 退避重连刷一屏日志。
-		c.setStatus(false, "", "尚未扫码登录：请在 WebUI「机器人 → 接入」里扫码绑定微信")
+		c.setStatus(false, "", "尚未扫码登录：请在 WebUI“机器人 → 接入”里扫码绑定微信")
 		<-ctx.Done()
 		return ctx.Err()
 	}

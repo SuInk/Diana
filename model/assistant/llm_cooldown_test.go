@@ -503,10 +503,10 @@ func TestReportLLMFailoverShowsProfileNames(t *testing.T) {
 	if len(entries) != 2 {
 		t.Fatalf("entries = %#v", entries)
 	}
-	if got := entries[0].Message; got != "模型配置「b888a613」调用失败，已切到「sub2api」" {
+	if got := entries[0].Message; got != "模型配置“b888a613”调用失败，已切到“sub2api”" {
 		t.Fatalf("message = %q", got)
 	}
-	if got := entries[1].Message; got != "模型配置「sub2api / gpt-6-sol」调用失败，已切到「sub2api / gpt-5.6-terra」" {
+	if got := entries[1].Message; got != "模型配置“sub2api / gpt-6-sol”调用失败，已切到“sub2api / gpt-5.6-terra”" {
 		t.Fatalf("同档换模型 message = %q", got)
 	}
 	if entries[1].Metadata["from"] != "p1" || entries[1].Metadata["to"] != "p1" || entries[1].Metadata["to_model"] != "gpt-5.6-terra" {

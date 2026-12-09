@@ -94,7 +94,7 @@ func TestMarkedBotPrivateMessageSuppressedUnlessAddressed(t *testing.T) {
 }
 
 func TestMarkedBotPrivatePromptRejectsMentionHeuristics(t *testing.T) {
-	for _, want := range []string{"默认不回应", "「有没有点到你」不是判据", "needs_reply"} {
+	for _, want := range []string{"默认不回应", "有没有点到你不是判据", "needs_reply"} {
 		if !strings.Contains(markedBotPrivateMessagePrompt, want) {
 			t.Fatalf("private marked-bot prompt missing %q", want)
 		}

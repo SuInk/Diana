@@ -92,7 +92,7 @@ func TestLegacyReplyToolCallsRenderAsNote(t *testing.T) {
 	if len(messages) != 3 || !llm.IsHistoryReplyMessage(messages[0]) || messages[2].Role != llm.RoleUser {
 		t.Fatalf("rendered = %#v", messages)
 	}
-	for _, want := range []string{"web_search「MoE」", "browser_render「https://ai.google.dev/」（调用失败）", "不要因为对方质疑就改口说没查"} {
+	for _, want := range []string{"web_search“MoE”", "browser_render“https://ai.google.dev/”（调用失败）", "不要因为对方质疑就改口说没查"} {
 		if !strings.Contains(messages[2].Content, want) {
 			t.Fatalf("note missing %q:\n%s", want, messages[2].Content)
 		}
