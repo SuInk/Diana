@@ -14,7 +14,7 @@ func truncateTelegramDraft(text string, entities []telegramEntitySpec) (string, 
 		previous := limit
 		for _, entity := range entities {
 			switch entity.Type {
-			case "mention", "text_mention", "text_link":
+			case "mention", "text_mention", "text_link", "url":
 				if entity.Offset < limit && entity.Offset+entity.Length > limit {
 					limit = entity.Offset
 				}

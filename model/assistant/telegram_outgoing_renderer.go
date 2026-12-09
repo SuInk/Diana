@@ -240,6 +240,7 @@ func (r *telegramOutgoingRenderer) markdown(text string) (string, []telegramEnti
 		}
 		kept = append(kept, entity)
 	}
+	kept = appendTelegramBareURLEntities(buffer.text, kept)
 	return buffer.text, compatibleTelegramEntities(kept)
 }
 
