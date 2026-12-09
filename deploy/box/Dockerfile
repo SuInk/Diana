@@ -8,8 +8,6 @@ FROM node:24-trixie-slim@sha256:54f84b4cf8432b21aaffd5d3ce8d41e12cea0d10d33c09d2
 # uv 0.13.6, pinned to the official multi-platform image digest.
 COPY --from=ghcr.io/astral-sh/uv:0.13.6@sha256:af22a52f5eafef3d78e551599d405c02df61919d18028f0cea8eda93bc9986d0 /uv /uvx /usr/local/bin/
 
-# gcc/g++/make 在这里装：运行期根文件系统只读、命令不是 root，apt 装不进去，
-# 群里「用 C 写一个跑跑看」又很常见，现场靠 pip 版 zig 凑编译器每个范围要多占近 1 GB。
 # iptables 只给 Diana 起的一次性防火墙容器用（它带 NET_ADMIN 进 box 的网络命名空间
 # 写出站规则）；box 本身 cap-drop ALL，跑不了它。
 RUN apt-get update \
@@ -17,12 +15,24 @@ RUN apt-get update \
       bash ca-certificates curl wget git jq file procps less nano tree unzip zip xz-utils \
       ripgrep fd-find sqlite3 bc \
       python3 python3-pip python3-venv python3-pil python3-numpy python3-requests \
-      gcc g++ libc6-dev make \
       ffmpeg imagemagick poppler-utils qrencode \
       fontconfig fonts-noto-cjk fonts-noto-color-emoji \
       chromium \
       iptables \
  && rm -rf /var/lib/apt/lists/*
+
+# pixi 0.84.2：不要 root 的包管理器（conda-forge 源）。根文件系统只读、命令不是 root，
+# apt 装不了；gcc、make 这类系统工具让各范围用 pixi global install 自己装，落在
+# 自己的 .home/.pixi，计入该范围的磁盘上限、随范围重置清空，别的范围看不到。
+RUN arch="$(uname -m)" \
+ && case "$arch" in \
+      aarch64) sum=68995ac4a33d821f0080c1af4fb6fec4efd6dc3022c490d9dd904a2a7065610c ;; \
+      x86_64)  sum=32523b4d1f43ca1583579252bbf7f977f83e4ce16f1333225379ece9f46bff0c ;; \
+      *) echo "pixi: unsupported arch $arch" >&2; exit 1 ;; \
+    esac \
+ && curl -fsSL -o /usr/local/bin/pixi "https://github.com/prefix-dev/pixi/releases/download/v0.84.2/pixi-${arch}-unknown-linux-musl" \
+ && echo "$sum  /usr/local/bin/pixi" | sha256sum -c - \
+ && chmod 0755 /usr/local/bin/pixi
 
 RUN userdel --remove node \
  && useradd --uid 1000 --no-create-home --home-dir /work/.home --shell /bin/bash box \
@@ -33,7 +43,7 @@ ENV PIP_BREAK_SYSTEM_PACKAGES=1 \
     UV_CACHE_DIR=/work/.home/.cache/uv \
     UV_LINK_MODE=copy \
     NPM_CONFIG_PREFIX=/work/.home/.npm-global \
-    PATH=/work/.home/.local/bin:/work/.home/.npm-global/bin:/usr/local/bin:/usr/bin:/bin \
+    PATH=/work/.home/.local/bin:/work/.home/.pixi/bin:/work/.home/.npm-global/bin:/usr/local/bin:/usr/bin:/bin \
     LANG=C.UTF-8 \
     TZ=Asia/Shanghai
 
