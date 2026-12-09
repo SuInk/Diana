@@ -548,11 +548,6 @@
           />
           <span class="hint">关闭后普通文字的换行会合成一段，不影响发几条。</span>
         </div>
-        <div class="field">
-          <label for="group-reply-merge-confidence">合并回复置信度阈值（%）</label>
-          <input id="group-reply-merge-confidence" v-model.number="editing.reply_merge_confidence_percent" class="input" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="留空跟随机器人" />
-          <span class="hint">对方在回复前又补了一句时，并进同一次回复。填 1–100，越低越容易合并，留空跟随机器人。</span>
-        </div>
         <div class="field wide">
           <label for="group-account-safety">本群账号安全审核</label>
           <AppSelect
@@ -1809,7 +1804,6 @@ async function saveEditing(): Promise<void> {
       ...groupVideoGenerationLimitsPayload(current),
       forward_reply_chunk_threshold: forwardModeOf(current) === "custom" ? optionalForwardThreshold(current.forward_reply_chunk_threshold) : undefined,
       forward_reply_enabled: forwardModeOf(current) === "custom" ? true : current.forward_reply_enabled,
-      reply_merge_confidence_percent: Number(current.reply_merge_confidence_percent) || 0,
       recall_reply_auto_delete_delay_seconds: recallDeleteDelay,
       max_context_tokens: followNumber(current.max_context_tokens),
       recent_message_limit: followNumber(current.recent_message_limit),

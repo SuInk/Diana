@@ -140,17 +140,6 @@ func directReplyMergeKey(event MessageEvent) string {
 	return sessionKey(event) + "|profile:" + strings.TrimSpace(event.ProfileID) + "|sender:" + strings.TrimSpace(event.UserID)
 }
 
-// defaultReplyMergeConfidencePercent 是旧版追发合并的话题判断门槛。话题判断已经删了，
-// 设置项暂时保留（配置文件和控制台里还有它），读进来不生效。
-const defaultReplyMergeConfidencePercent = 75
-
-func normalizeReplyMergeConfidencePercent(value int) int {
-	if value <= 0 {
-		return defaultReplyMergeConfidencePercent
-	}
-	return min(100, value)
-}
-
 func directReplyQuotedContext(quoted *QuotedMessage) map[string]any {
 	if quoted == nil {
 		return nil

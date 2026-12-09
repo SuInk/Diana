@@ -732,7 +732,6 @@ type BotConfig struct {
 
 	ConnectionReplyPrefix       bool   `json:"connection_reply_prefix,omitempty"`
 	ConnectionProfileID         string `json:"connection_profile_id,omitempty"`
-	ReplyMergeConfidencePercent int    `json:"reply_merge_confidence_percent,omitempty"`
 	ID                          string `json:"id,omitempty"`
 	Name                        string `json:"name,omitempty"`
 	Platform                    string `json:"platform,omitempty"`
@@ -1407,11 +1406,9 @@ type GroupConfig struct {
 	InheritanceMigrated     bool  `json:"inheritance_migrated,omitempty"`
 	ReplyPreserveLineBreaks *bool `json:"reply_preserve_line_breaks,omitempty"`
 	// ReplyLineSplitEnabled 的 nil 同样保留，发送时跟随所属机器人。
-	ReplyLineSplitEnabled *bool `json:"reply_line_split_enabled,omitempty"`
-	TypingDelayEnabled    *bool `json:"typing_delay_enabled,omitempty"`
-	// Zero follows the bot's current merge threshold.
-	ReplyMergeConfidencePercent int      `json:"reply_merge_confidence_percent,omitempty"`
-	MarkedBotIDs                []string `json:"marked_bot_ids,omitempty"`
+	ReplyLineSplitEnabled *bool    `json:"reply_line_split_enabled,omitempty"`
+	TypingDelayEnabled    *bool    `json:"typing_delay_enabled,omitempty"`
+	MarkedBotIDs          []string `json:"marked_bot_ids,omitempty"`
 	// BotProfileID 指明这份群配置属于哪台机器人。两台机器人可以同时在一个群里，
 	// 各自的触发词、回复频率和人格都该各管各的。空值是升级前的老记录，迁移时会
 	// 归给当时的当前配置档。
@@ -1570,14 +1567,13 @@ type ConfigPayload struct {
 
 	StickerReplyOrder StickerReplyOrder `json:"sticker_reply_order,omitempty"`
 
-	ConnectionReplyPrefix       bool            `json:"connection_reply_prefix,omitempty"`
-	ConnectionProfileID         string          `json:"connection_profile_id,omitempty"`
-	ReplyMergeConfidencePercent int             `json:"reply_merge_confidence_percent,omitempty"`
-	ID                          string          `json:"id,omitempty"`
-	Name                        string          `json:"name,omitempty"`
-	Platform                    string          `json:"platform,omitempty"`
-	AvatarURL                   string          `json:"avatar_url,omitempty"`
-	Profiles                    []ConfigPayload `json:"profiles,omitempty"`
+	ConnectionReplyPrefix bool            `json:"connection_reply_prefix,omitempty"`
+	ConnectionProfileID   string          `json:"connection_profile_id,omitempty"`
+	ID                    string          `json:"id,omitempty"`
+	Name                  string          `json:"name,omitempty"`
+	Platform              string          `json:"platform,omitempty"`
+	AvatarURL             string          `json:"avatar_url,omitempty"`
+	Profiles              []ConfigPayload `json:"profiles,omitempty"`
 	// MessageRelays 是跨机器人的消息互通链路，读接口一并回传给 WebUI。
 	MessageRelays               []MessageRelayPair `json:"message_relays,omitempty"`
 	Enabled                     bool               `json:"enabled"`
@@ -1932,7 +1928,6 @@ func (cfg GroupConfig) WithDefaults(groupID string, base BotConfig) GroupConfig 
 	if cfg.ChatModel != nil {
 		cfg.ChatModel = NormalizeGroupChatModel(cfg.ChatModel)
 	}
-	cfg.ReplyMergeConfidencePercent = max(0, min(100, cfg.ReplyMergeConfidencePercent))
 	cfg.sendRetrySettings = cfg.sendRetrySettings.clamped()
 	cfg.MarkedBotIDs = cleanStrings(append([]string(nil), cfg.MarkedBotIDs...))
 	cfg.Participation = copyParticipation(cfg.Participation)
@@ -2368,7 +2363,6 @@ func DefaultBotConfig() BotConfig {
 		ChatInEnabled:                boolPointer(true),
 		ChatInLevel:                  defaultChatInLevel,
 		NaturalInterjectionEnabled:   boolPointer(false),
-		ReplyMergeConfidencePercent:  defaultReplyMergeConfidencePercent,
 		MaxReplyChars:                3500,
 		ReplyMaxBubbles:              replyMaxChatBubbles,
 		ForwardReplyChunkThreshold:   forwardReplyChunkCountThreshold,
@@ -2448,7 +2442,6 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	cfg.ImageGenerationCooldownSeconds = min(max(cfg.ImageGenerationCooldownSeconds, 0), 86400)
 	cfg.VideoGenerationCooldownSeconds = min(max(cfg.VideoGenerationCooldownSeconds, 0), 86400)
 	cfg.StickerReplyOrder = normalizeStickerReplyOrder(cfg.StickerReplyOrder)
-	cfg.ReplyMergeConfidencePercent = normalizeReplyMergeConfidencePercent(cfg.ReplyMergeConfidencePercent)
 	cfg.Participation = copyParticipation(cfg.Participation)
 	defaults := DefaultBotConfig()
 	hasResponseMode := strings.TrimSpace(string(cfg.ResponseMode)) != ""
@@ -3094,7 +3087,6 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		MaxInputChars:                   cfg.MaxInputChars,
 		MaxReplyChars:                   cfg.MaxReplyChars,
 		NaturalReplySplitEnabled:        copyBoolPointer(cfg.NaturalReplySplitEnabled),
-		ReplyMergeConfidencePercent:     cfg.ReplyMergeConfidencePercent,
 		ReplyPreserveLineBreaks:         copyBoolPointer(cfg.ReplyPreserveLineBreaks),
 		ReplyLineSplitEnabled:           copyBoolPointer(cfg.ReplyLineSplitEnabled),
 		TypingDelayEnabled:              copyBoolPointer(cfg.TypingDelayEnabled),
@@ -3351,7 +3343,6 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		MaxInputChars:                   payload.MaxInputChars,
 		MaxReplyChars:                   payload.MaxReplyChars,
 		NaturalReplySplitEnabled:        copyBoolPointer(payload.NaturalReplySplitEnabled),
-		ReplyMergeConfidencePercent:     payload.ReplyMergeConfidencePercent,
 		ReplyPreserveLineBreaks:         copyBoolPointer(payload.ReplyPreserveLineBreaks),
 		ReplyLineSplitEnabled:           copyBoolPointer(payload.ReplyLineSplitEnabled),
 		TypingDelayEnabled:              copyBoolPointer(payload.TypingDelayEnabled),

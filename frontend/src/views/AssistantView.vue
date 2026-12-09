@@ -1116,11 +1116,6 @@
                 />
                 <span class="hint">回复带表情时，表情先发还是文字先发。表情没来得及准备好时会跳过，先发文字。</span>
               </div>
-              <div class="field">
-                <label for="bot-reply-merge-confidence">合并回复置信度阈值（%）</label>
-                <input id="bot-reply-merge-confidence" v-model.number="form.reply_merge_confidence_percent" class="input" type="number" min="1" max="100" step="1" inputmode="numeric" placeholder="75" />
-                <span class="hint">对方在机器人回复前又补了一句时，把它并进同一次回复。数值越低越容易合并，留空默认 75。</span>
-              </div>
             </div>
           </section>
 
@@ -5620,7 +5615,6 @@ async function save(): Promise<void> {
       ...mediaGenerationCooldownPayload(current),
       timezone: (current.timezone ?? "").trim(),
       forward_reply_chunk_threshold: Number(current.forward_reply_chunk_threshold) || 0,
-      reply_merge_confidence_percent: Number(current.reply_merge_confidence_percent) || 0,
       ...sendRetryPayload(current),
       typing_delay_per_char_ms: Number(current.typing_delay_per_char_ms) || 0,
       imessage_poll_seconds: Math.max(0, Math.round(Number(current.imessage_poll_seconds) || 0)),

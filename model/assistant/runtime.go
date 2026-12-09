@@ -1972,9 +1972,6 @@ func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
 		cfg.TypingDelayEnabled = copyBoolPointer(groupCfg.TypingDelayEnabled)
 	}
 	overrideIfSet(&cfg.ReplyMaxBubbles, groupCfg.ReplyMaxBubbles)
-	if groupCfg.ReplyMergeConfidencePercent > 0 {
-		cfg.ReplyMergeConfidencePercent = groupCfg.ReplyMergeConfidencePercent
-	}
 	overrideIfSet(&cfg.DirectReplyChunkSize, groupCfg.DirectReplyChunkSize)
 	if groupCfg.ForwardReplyThreshold != nil {
 		cfg.ForwardReplyThreshold = *groupCfg.ForwardReplyThreshold
