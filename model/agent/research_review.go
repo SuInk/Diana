@@ -271,7 +271,7 @@ func classifyResearchReviewMessage(msg llm.Message) (text string, images []llm.C
 }
 
 func isResearchReviewCandidateImageMessage(text string) bool {
-	return strings.Contains(text, "【同一发言者稍早发的图") || strings.Contains(text, "【最近上下文中的图片")
+	return strings.Contains(text, "<sender_earlier_images>") || strings.Contains(text, "<recent_context_images>")
 }
 
 func extractResearchReviewMessageParts(msg llm.Message) (string, []llm.ContentPart) {
@@ -308,7 +308,7 @@ func isResearchReviewNoiseMessage(msg llm.Message, text string) bool {
 	for _, prefix := range []string{
 		systemNoteHeader,
 		"[跨群历史",
-		"【关系、权限与分层长期记忆",
+		"<long_term_memory>",
 		"【你的零花钱】",
 		"【可提及成员候选",
 		"【写最终回复前】",
@@ -317,7 +317,7 @@ func isResearchReviewNoiseMessage(msg llm.Message, text string) bool {
 		"【本轮提醒】",
 		"【当前发言者工具",
 		"【当前发言者适用的工具规则】",
-		"【图片内容】下面这些图没有附原图",
+		"<image_descriptions>",
 	} {
 		if strings.HasPrefix(text, prefix) {
 			return true
@@ -329,10 +329,10 @@ func isResearchReviewNoiseMessage(msg llm.Message, text string) bool {
 func hasResearchReviewCurrentMarker(text string) bool {
 	for _, marker := range []string{
 		"【当前需要回复的消息】",
-		"【用户在你处理期间发来的补充",
+		"<interjections>",
 		"【你另一条回复刚发到了这里",
-		"【同一发言者稍早发的图",
-		"【最近上下文中的图片",
+		"<sender_earlier_images>",
+		"<recent_context_images>",
 		"【引用消息",
 		"【当前消息引用的历史图片",
 		"【群成员头像匹配】",

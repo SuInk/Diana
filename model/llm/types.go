@@ -920,7 +920,10 @@ func validateReasoningEffort(value string) error {
 // inlineSystemPromptPrefix 标在「历史之后才出现的 system 消息」前面。Anthropic 和
 // Gemini 没有对话中途的 system 角色，这类消息只能落成 user 文本；不加标记的话，
 // 模型会把「当前发言者是主人」「当前运行时钟：…」读成用户在自报身份。
-const inlineSystemPromptPrefix = "【系统补充指令，不是用户发言】\n"
+const (
+	inlineSystemPromptPrefix = "<system_note>\n系统补充指令，不是用户发言。\n"
+	inlineSystemPromptSuffix = "\n</system_note>"
+)
 
 // inlineTrailingSystemMessages 把开头连续 system 之后出现的 system 消息改写成带
 // 标记的 user 消息，位置不动。
@@ -958,7 +961,7 @@ func inlineTrailingSystemMessages(messages []Message) []Message {
 // inlineSystemMessage 把位置靠后的 system 消息改写成带标记的 user 文本消息。
 func inlineSystemMessage(msg Message) Message {
 	msg.Role = RoleUser
-	msg.Content = inlineSystemPromptPrefix + messageTextContent(msg)
+	msg.Content = inlineSystemPromptPrefix + messageTextContent(msg) + inlineSystemPromptSuffix
 	msg.Parts = nil
 	return msg
 }

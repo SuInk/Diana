@@ -207,6 +207,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 			contractMessage.Content += "\n\n" + stableNotesText
 		}
 	}
+	if contractMessage != nil {
+		contractMessage.Content += systemNoteFooter
+	}
 	// 头部顺序：调用方的 SOUL.md 人设与固定规范排最前（首因锚点），紧跟 Runner 的工具协议与目录；
 	// 尾部顺序：Runner 的逐轮环境排在记忆之后、调用方本轮收尾锚点（人设提醒、时钟、引用标记）之前，
 	// 让收尾锚点紧贴最后一条当前用户消息（近因锚点）。
@@ -1806,7 +1809,7 @@ func messagesCarryRuntimeClock(messages []llm.Message) bool {
 		if message.Role == llm.RoleSystem && strings.Contains(message.Content, RuntimeClockMarker) {
 			return true
 		}
-		if message.Role == llm.RoleUser && strings.Contains(message.Content, "【消息时间：") {
+		if message.Role == llm.RoleUser && strings.Contains(message.Content, "<message_time value=") {
 			return true
 		}
 	}
@@ -2122,15 +2125,15 @@ func currentUserRequestText(req Request) string {
 			continue
 		}
 		text := strings.TrimSpace(message.Content)
-		for _, marker := range []string{"\n\n【被引用的消息】", "\n\n【指代判断选中的历史消息】", "【合并转发 "} {
+		for _, marker := range []string{"<quoted_message>", "<resolved_reference>", "【合并转发 "} {
 			if markerIndex := strings.Index(text, marker); markerIndex >= 0 {
 				text = text[:markerIndex]
 			}
 		}
 		text = strings.TrimSpace(strings.TrimPrefix(text, "【当前需要回复的消息】"))
-		if strings.HasPrefix(text, "【消息时间：") {
-			if end := strings.Index(text, "】"); end >= 0 {
-				text = strings.TrimSpace(text[end+len("】"):])
+		if strings.HasPrefix(text, "<message_time value=") {
+			if end := strings.Index(text, "/>"); end >= 0 {
+				text = strings.TrimSpace(text[end+len("/>"):])
 			}
 		}
 		return text

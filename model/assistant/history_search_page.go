@@ -203,13 +203,13 @@ func historyResultPage(result dianaChatHistoryResult, all []dianaChatHistoryItem
 			result.Message = strings.TrimSpace(result.Message + fmt.Sprintf(" 本页仅返回 %d / %d 条%s，还剩 %d 条未读，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。", len(result.Items), result.Total, windowLabel, result.RemainingCount, next))
 		}
 		if result.searchPage != nil && result.RemainingCount >= chatHistoryCodeModeThreshold && budget <= agent.ToolOutputMaxChars {
-			result.PageNote = fmt.Sprintf("【未读完】本页仅覆盖 %d / %d 条%s，还有 %d 条未读，未读完不能当成完整时段总结。剩余较多，请用 codemode 按 cursor=next_cursor 循环（limit:500）或按时段 Promise.all 并行调 tools.chat_history，在脚本里只保留 local_time、sender、text（跳过上下文已有的近期时段）合并返回；若仍未读完，回复里必须说明只覆盖了哪段时间。",
+			result.PageNote = fmt.Sprintf("<unfinished_page>本页仅覆盖 %d / %d 条%s，还有 %d 条未读，未读完不能当成完整时段总结。剩余较多，请用 codemode 按 cursor=next_cursor 循环（limit:500）或按时段 Promise.all 并行调 tools.chat_history，在脚本里只保留 local_time、sender、text（跳过上下文已有的近期时段）合并返回；若仍未读完，回复里必须说明只覆盖了哪段时间。</unfinished_page>",
 				len(result.Items), result.Total, windowLabel, result.RemainingCount)
 		} else if result.searchPage != nil {
-			result.PageNote = fmt.Sprintf("【未读完】本页仅覆盖 %d / %d 条%s，还有 %d 条未读，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。",
+			result.PageNote = fmt.Sprintf("<unfinished_page>本页仅覆盖 %d / %d 条%s，还有 %d 条未读，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。</unfinished_page>",
 				len(result.Items), result.Total, windowLabel, result.RemainingCount, next)
 		} else {
-			result.PageNote = fmt.Sprintf("【未读完】本页仅返回 %d / %d 条%s，还有 %d 条未读，%s；未读完前不得当成完整总结。",
+			result.PageNote = fmt.Sprintf("<unfinished_page>本页仅返回 %d / %d 条%s，还有 %d 条未读，%s；未读完前不得当成完整总结。</unfinished_page>",
 				len(result.Items), result.Total, windowLabel, result.RemainingCount, next)
 		}
 	}

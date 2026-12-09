@@ -166,7 +166,7 @@ func TestRelationshipContextDoesNotListBaselineAsGrants(t *testing.T) {
 			t.Fatalf("context still advertises the quota (%q):\n%s", unwanted, permissionContext)
 		}
 	}
-	if !strings.Contains(relationshipPermissionContext(RelationshipPolicyFor(UserMemoryProfile{}, "owner", "owner")), "【当前发言者身份】主人") {
+	if !strings.Contains(relationshipPermissionContext(RelationshipPolicyFor(UserMemoryProfile{}, "owner", "owner")), "<speaker_identity>主人") {
 		t.Fatal("owner context lost its current identity")
 	}
 

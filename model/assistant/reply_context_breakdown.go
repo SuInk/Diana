@@ -67,6 +67,9 @@ const (
 
 var replyContextBlockTitle = regexp.MustCompile(`^【([^】]+)】`)
 
+// replyContextBlockTag 认 XML 标签开头的块（<entity_index>、<memory_cues> 这类）。
+var replyContextBlockTag = regexp.MustCompile(`^<([a-z][a-z0-9_]*)[\s>/]`)
+
 // replyContextPastCurrentLine 认往轮的当前消息：只追加上下文里它们原样留在前缀中，
 // 行首是带年份、时区和星期的「[2026-12-06 18:30:03（UTC+08:00） 星期日 #m_…]」
 // （chatGatewayCurrentMessageText），historyLinePattern 只认短日期，认不出来，以前
@@ -78,7 +81,7 @@ var replyContextPastCurrentLine = regexp.MustCompile(`^\[\d{4}-\d{2}-\d{2} \d{2}
 const replyContextTailName = "尾部与运行时提示"
 
 // replyContextNormalizedTitle 归整块标题：24 字以内保持原文，超过 24 字的说明型标题
-// （如【记忆线索（本地记忆命中……）】、【圈内实体与术语索引（常驻目录……）】）取括号或逗号前的主标题，
+// （如【较早上下文压缩摘要，仅用于理解背景……】这类）取括号或逗号前的主标题，
 // 避免因为括号附注较长而整体落入不透明的「其他段落」。
 func replyContextNormalizedTitle(raw string) string {
 	raw = strings.TrimSpace(raw)
@@ -118,6 +121,10 @@ func replyContextBlock(index, last int, message llm.Message, headEnd int) (name,
 	}
 	if match := replyContextBlockTitle.FindStringSubmatch(content); match != nil {
 		return replyContextNormalizedTitle(match[1]), "changing"
+	}
+	// 尾部 system 那一条由好几段拼成，开头碰巧是哪个标签不代表整条，仍归「尾部与运行时提示」。
+	if match := replyContextBlockTag.FindStringSubmatch(content); match != nil && message.Role != llm.RoleSystem {
+		return "<" + match[1] + ">", "changing"
 	}
 	if message.Role == llm.RoleSystem {
 		return replyContextTailName, "changing"

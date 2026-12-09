@@ -4407,11 +4407,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	} else {
 		systemHead, systemTail = r.systemPromptPartsWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry)
 		// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
-		// 【主人】只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面：
-		// 续接按「【」开头的行切段，后面紧跟新段，不会粘上随消息变的行。
+		// <owner> 只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面。
 		systemTail = joinPromptSections(systemTail, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
 	}
-	systemTail = joinPromptSections(systemTail, r.speakerLookalikePrompt(ctx, cfg, event))
 	ruleDecision, ruleMatched := r.evaluateReplyRules(ctx, event, cleanText, replyHistory, cfg)
 	if ruleMatched && strings.TrimSpace(ruleDecision.Rule.LLMProfileID) != "" {
 		ctx = context.WithValue(ctx, replyRuleContextKey{}, strings.TrimSpace(ruleDecision.Rule.LLMProfileID))
@@ -4567,7 +4565,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				}
 				volatile = append(volatile, llm.Message{
 					Role:       llm.RoleUser,
-					Content:    sessionThreadPromptPrefix + thread,
+					Content:    sessionThreadPromptPrefix + thread + sessionThreadPromptSuffix,
 					Priority:   llm.MessagePrioritySummary,
 					AtomicText: true,
 				})
@@ -4589,13 +4587,13 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				AtomicText: true,
 			})
 		}
-		const summaryPrefix = "【较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要】\n"
+		const summaryPrefix = "<earlier_summary>\n较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要。\n"
 		summaryBudget := contextShareBudget(r.promptContextWindowTokens(event, cfg), compressedSummaryTokenShare) - llm.EstimateTextTokens(summaryPrefix)
 		olderSummary, summaryRecompressed = r.promptContextSummary(event, sessionThread, summaryBudget)
 		if olderSummary != "" {
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
-				Content:    summaryPrefix + olderSummary,
+				Content:    summaryPrefix + olderSummary + "\n</earlier_summary>",
 				Priority:   llm.MessagePrioritySummary,
 				AtomicText: true,
 			})
@@ -4828,7 +4826,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if carryNote := turnCarryOverNote(cfg, event, replyHistory); carryNote != "" {
 		messages = append(messages, llm.Message{
 			Role:           llm.RoleSystem,
-			Content:        "【连发承接】\n" + carryNote,
+			Content:        "<burst_carry>\n" + carryNote + "\n</burst_carry>",
 			Priority:       llm.MessagePrioritySystem,
 			TrailingSystem: true,
 		})
@@ -7272,7 +7270,7 @@ func contextMessageTiming(eventTime int64, location *time.Location) string {
 	if eventTime <= 0 {
 		return ""
 	}
-	return "【消息时间：" + formatZonedTime(time.Unix(eventTime, 0).In(location), "2006-01-02 15:04:05") + "】"
+	return "<message_time value=\"" + formatZonedTime(time.Unix(eventTime, 0).In(location), "2006-01-02 15:04:05") + "\"/>"
 }
 
 func currentMessageTiming(eventTime int64, fallback time.Time, location *time.Location) string {
@@ -7285,7 +7283,7 @@ func currentMessageTiming(eventTime int64, fallback time.Time, location *time.Lo
 	default:
 		return ""
 	}
-	return "【消息时间：" + formatZonedTime(at, "2006-01-02 15:04:05") + " " + chineseWeekday(at.Weekday()) + "】"
+	return "<message_time value=\"" + formatZonedTime(at, "2006-01-02 15:04:05") + " " + chineseWeekday(at.Weekday()) + "\"/>"
 }
 
 func eventHasSegmentType(event MessageEvent, segmentType string) bool {

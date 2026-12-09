@@ -68,7 +68,7 @@ func TestReplyToFieldAndMessageHeadersOfferMergedMessages(t *testing.T) {
 	}
 	cur := currentPromptText(root, root.RawMessage)
 	sup := proactiveTurnPromptTextAt(follow, follow.RawMessage, follow.Time, cfg.PromptOverrides)
-	if !strings.Contains(cur, "【message_id="+root.MessageID+"】") || !strings.Contains(sup, "【message_id="+follow.MessageID+"】") {
+	if !strings.Contains(cur, "<message_id value=\""+root.MessageID+"\"/>") || !strings.Contains(sup, "<message_id value=\""+follow.MessageID+"\"/>") {
 		t.Fatalf("expected message_id tags on both root and supplement:\ncur=%s\nsup=%s", cur, sup)
 	}
 

@@ -563,11 +563,11 @@ func TestReplyContextBlockClassifiesClockAndLongTitles(t *testing.T) {
 	}{
 		{agent.RuntimeClockMarker + "2026-12-05 20:26:50（时区 CST）", "当前运行时钟"},
 		{"当前时间：2026-12-05 20:26:50 星期六", "当前运行时钟"},
-		{memoryCuePromptPrefix + "- 华为运动健康：睡眠页", "【记忆线索】"},
-		{memoryEntityIndexPromptPrefix + "- 柯蕾特：岛娘", "【圈内实体与术语索引】"},
+		{memoryCuePromptPrefix + "- 华为运动健康：睡眠页", "<memory_cues>"},
+		{memoryEntityIndexPromptPrefix + "- 柯蕾特：岛娘", "<entity_index>"},
 		{"【较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要】\n摘要内容", "【较早上下文压缩摘要】"},
-		{"【当前同轮补充消息，和下一条一起答】Alice: 补一句", "【当前同轮补充消息，和下一条一起答】"},
-		{"【插件事实结果，必须完整使用】\n内容", "【插件事实结果，必须完整使用】"},
+		{"<same_turn_supplement>\n当前同轮补充消息，和下一条一起答\nAlice: 补一句\n</same_turn_supplement>", "<same_turn_supplement>"},
+		{"<plugin_facts>\n插件事实结果，必须完整使用。\n内容\n</plugin_facts>", "<plugin_facts>"},
 	}
 	for _, tc := range cases {
 		name, kind := replyContextBlock(2, 10, llm.Message{Role: llm.RoleUser, Content: tc.content}, 1)

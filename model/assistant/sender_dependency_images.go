@@ -344,6 +344,7 @@ func (r *Runtime) senderDependencyMessage(ctx context.Context, current MessageEv
 	header := senderDependencyHeader(current, dependency.toolHint)
 	for _, image := range images {
 		if image.Source.Time >= current.Time || image.Source.UserID != current.UserID {
+			header = strings.Replace(header, senderDependencyTag, recentContextImagesTag, 1)
 			header = strings.Replace(header, "同一发言者稍早发的图", "最近上下文中的图片", 1)
 			header = strings.Replace(header, promptSenderIdentity(current)+" 在这条消息之前单独发了下面这些图", "下面是最近上下文中的普通图片，可能来自不同发言者，也可能在本条消息之后补发；作者、时间和来源消息逐张标明", 1)
 			break
@@ -379,8 +380,23 @@ func (r *Runtime) prepareSenderDependencyImages(ctx context.Context, images []se
 	return out
 }
 
+// 候选图那一段的标签：默认是同一发言者稍早发的图，混进别人或之后补发的图时换成
+// 最近上下文中的图片。research_review 按这两个标签认出候选图消息。
+const (
+	senderDependencyTag    = "<sender_earlier_images>"
+	recentContextImagesTag = "<recent_context_images>"
+)
+
+// senderDependencyClosing 按开头的标签给出对应的结束标签。
+func senderDependencyClosing(header string) string {
+	if strings.HasPrefix(header, recentContextImagesTag) {
+		return "</recent_context_images>"
+	}
+	return "</sender_earlier_images>"
+}
+
 func senderDependencyHeader(current MessageEvent, toolHint bool) string {
-	header := "【同一发言者稍早发的图（候选，不是本条消息自带的）】\n" +
+	header := senderDependencyTag + "\n同一发言者稍早发的图（候选，不是本条消息自带的）。\n" +
 		promptSenderIdentity(current) + " 在这条消息之前单独发了下面这些图。本条消息可能在说其中某张，也可能跟它们无关——结合正文和上下文判断；" +
 		"拿不准指的是哪张，就问一句，或在回复里说明你按哪张理解。"
 	if toolHint {
@@ -446,6 +462,7 @@ func (r *Runtime) senderDependencyPixelMessage(ctx context.Context, current Mess
 		// 一张都没下下来：退回文字版，至少把能说的说清楚。
 		return r.senderDependencyDescriptionMessage(ctx, current, images, header)
 	}
+	parts = append(parts, llm.ContentPart{Type: llm.ContentPartText, Text: senderDependencyClosing(header)})
 	return llm.Message{Role: llm.RoleUser, Parts: parts, Priority: llm.MessagePriorityCurrent}
 }
 
@@ -471,6 +488,7 @@ func (r *Runtime) senderDependencyDescriptionMessage(ctx context.Context, curren
 	if len(pending) > 0 {
 		lines = append(lines, "【还没读到的图】"+strings.Join(pending, "、")+" 的内容你现在不知道。如果这条消息问的正是它们，如实说还没看清、稍后再看，不要编内容。")
 	}
+	lines = append(lines, senderDependencyClosing(header))
 	return llm.Message{Role: llm.RoleUser, Content: strings.Join(lines, "\n"), Priority: llm.MessagePriorityCurrent, AtomicText: true}
 }
 

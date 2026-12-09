@@ -33,7 +33,7 @@ func TestOwnerAccountPromptOnlyWhenOwnerAppears(t *testing.T) {
 		"quoted":    {quoted},
 		"mentioned": {mentioned},
 	} {
-		if got := ownerAccountPrompt(cfg, current, history); !strings.HasPrefix(got, "【主人】") || !strings.Contains(got, "10001") {
+		if got := ownerAccountPrompt(cfg, current, history); !strings.HasPrefix(got, "<owner>\n按当前配置") || !strings.Contains(got, "10001") {
 			t.Fatalf("%s: owner prompt = %q", name, got)
 		}
 	}

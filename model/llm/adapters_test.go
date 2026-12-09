@@ -1723,8 +1723,8 @@ func TestTrailingSystemMessagesStayInPlace(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// JSON 会把前缀里的换行转义，所以只比对标记本身。
-	marker := strings.TrimSpace(inlineSystemPromptPrefix)
+	// JSON 会把前缀里的换行和尖括号转义，所以只比对说明文字。
+	marker := "系统补充指令，不是用户发言"
 	if strings.Contains(string(encoded), `"role":"system"`) || !strings.Contains(string(encoded), marker) {
 		t.Fatalf("responses inline system item=%s", encoded)
 	}
@@ -1736,7 +1736,7 @@ func TestTrailingSystemMessagesStayInPlace(t *testing.T) {
 	if chatMessages[0].Role != "system" || chatMessages[0].Content != "人设" {
 		t.Fatalf("leading system must stay a system message: %#v", chatMessages[0])
 	}
-	if chatMessages[3].Role != "user" || chatMessages[3].Content != inlineSystemPromptPrefix+"当前运行时钟：2026-09-03 12:00:00" {
+	if chatMessages[3].Role != "user" || chatMessages[3].Content != inlineSystemPromptPrefix+"当前运行时钟：2026-09-03 12:00:00"+inlineSystemPromptSuffix {
 		t.Fatalf("trailing system message=%#v", chatMessages[3])
 	}
 	// 转换不得改动调用方的切片：探针和预算层还会再读一遍同一批消息。
@@ -1821,7 +1821,7 @@ func TestLoadedContractsStayAfterStablePrefixOnWire(t *testing.T) {
 						}
 						previous = index
 					}
-					if strings.Count(string(wire), strings.TrimSpace(inlineSystemPromptPrefix)) != 2 {
+					if strings.Count(string(wire), "系统补充指令，不是用户发言") != 2 {
 						t.Fatalf("contract/clock inline markers missing or duplicated: %s", wire)
 					}
 					changed := append([]Message(nil), messages...)

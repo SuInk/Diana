@@ -827,7 +827,7 @@ func repositoryIssueCurrentRequestText(event MessageEvent) string {
 }
 
 func repositoryIssueStripUntrustedContext(text string) string {
-	for _, marker := range []string{"\n\n【被引用的消息】", "\n\n【指代判断选中的历史消息】", "【合并转发 "} {
+	for _, marker := range []string{"<" + quotedMessageTag + ">", "<" + resolvedReferenceTag + ">", "【合并转发 "} {
 		if index := strings.Index(text, marker); index >= 0 {
 			text = text[:index]
 		}

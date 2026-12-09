@@ -41,7 +41,7 @@ func TestPromptNoteOverridesReachCurrentMessage(t *testing.T) {
 func TestPromptNoteOverridesReachSupplementAndImageOnly(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, UserID: "10001", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "再补一句"}}}}
 	supplement := proactiveTurnPromptTextAt(event, "", 0, PromptOverrides{promptNoteSupplementSpec.Key: "和下一条一起答"})
-	if !strings.HasPrefix(supplement, "【当前同轮补充消息，和下一条一起答】") {
+	if !strings.HasPrefix(supplement, "<same_turn_supplement>\n当前同轮补充消息，和下一条一起答\n") {
 		t.Fatalf("同轮补充的覆盖没有生效：%s", supplement)
 	}
 
