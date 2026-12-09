@@ -5,7 +5,7 @@ import { reactive, readonly } from "vue";
 import { scopeStatsSnapshot } from "../api";
 import { notifyConfigurationChanged, type ConfigurationKind } from "./configuration-sync";
 import type { BotStatus, StatsSnapshot } from "../api";
-import type { LiveEventRef, LiveEventSource } from "./live-events";
+import { mergeLiveFeedEvent, type LiveEventRef, type LiveEventSource } from "./live-events";
 
 export type BotEvent = NonNullable<BotStatus["recent_events"]>[number];
 
@@ -63,7 +63,7 @@ function handleStats(raw: string): void {
 function handleBotEvent(raw: string): void {
   try {
     const event = JSON.parse(raw) as BotEvent;
-    state.events = [event, ...state.events].slice(0, MAX_LIVE_EVENTS);
+    state.events = mergeLiveFeedEvent(state.events, event, MAX_LIVE_EVENTS);
     notifyLiveEvent(event, "result");
   } catch {
     /* 忽略坏帧 */

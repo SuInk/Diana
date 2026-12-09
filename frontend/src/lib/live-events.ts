@@ -118,3 +118,25 @@ export function hasUnlistedNewest(newest: { id: string } | undefined, listedIDs:
   }
   return true;
 }
+
+/**
+ * 把一条结果推送并进控制台的实时事件列表。同一条消息再次推送（处理状态更新，或后端
+ * 异常时反复重排）原地换成最新的，不再往顶上叠一条：否则一条消息一秒推几百次，列表
+ * 整页被冲下去、每次全量重排，页面一直跳。没有消息号的事件认不出是谁，照旧加在顶上。
+ */
+export function mergeLiveFeedEvent<T extends LiveEventRef>(events: readonly T[], incoming: T, max: number): T[] {
+  const index = events.findIndex((event) => isSameLiveEvent(event, incoming));
+  if (index >= 0) {
+    const next = events.slice();
+    next[index] = incoming;
+    return next;
+  }
+  return [incoming, ...events].slice(0, max);
+}
+
+/** 实时事件列表的 v-for key：有消息号按消息认，同一条更新时 DOM 原地复用。 */
+export function liveFeedKey(event: LiveEventRef & { at?: string }, index: number): string {
+  const messageID = event.message_id?.trim();
+  if (messageID) return `${event.profile_id ?? ""}|${event.kind ?? ""}|${event.group_id ?? ""}|${event.user_id ?? ""}|${messageID}`;
+  return `${event.at ?? ""}#${index}`;
+}
