@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"log"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -1328,10 +1329,55 @@ func (r *Runtime) uploadResolverVideoFile(ctx context.Context, event MessageEven
 	if blockedErr := r.blockedGroupSendError(event); blockedErr != nil {
 		return blockedErr
 	}
-	_, err = r.executeOutboundCall(ctx, event, action, func(callCtx context.Context) (map[string]any, error) {
+	// 群文件和私聊文件不走 send_*_msg，但投递审计、同一轮重跑去重和消息历史要和普通
+	// 消息一样记：不记的话 WebUI 的投递记录里看不到这个文件，模型下一轮读历史也不知道
+	// 自己已经把文件发出去了。
+	fileMsg := routeOutgoingToEvent(event, OutgoingMessage{Segments: []MessageSegment{{
+		Type: "file",
+		Data: map[string]string{"name": upload.Name},
+	}}})
+	stepKey, replayedMessageID, alreadyDelivered := r.claimOutboundStep(ctx, resolverUploadFingerprint(action, event, upload))
+	if alreadyDelivered {
+		outboundTurnFromContext(ctx).recordSentMessageID(replayedMessageID)
+		return nil
+	}
+	turnID := outboundTurnID(ctx)
+	r.recordInboundDelivery(turnID, event, OutboundDeliveryGenerated, "", "")
+	r.recordInboundDelivery(turnID, event, OutboundDeliverySendAttempted, "", "")
+	result, err := r.executeOutboundCall(ctx, event, action, func(callCtx context.Context) (map[string]any, error) {
 		return r.callOneBotAPIForEvent(callCtx, event, action, params)
 	})
-	return err
+	if err != nil {
+		r.recordInboundDelivery(turnID, event, OutboundDeliveryFailed, "", err.Error())
+		return err
+	}
+	messageID := apiMessageID(result)
+	r.recordInboundDelivery(turnID, event, OutboundDeliveryAcknowledged, messageID, "")
+	r.recordOutboundStep(ctx, stepKey, messageID)
+	r.recordSentMessage(ctx, fileMsg)
+	outboundTurnFromContext(ctx).recordSentMessageID(messageID)
+	if outboundContextRememberEnabled(ctx) {
+		r.rememberOutgoingWithMessageIDAndTime(ctx, event, fileMsg, messageID, apiMessageTime(result))
+	}
+	return nil
+}
+
+// resolverUploadFingerprint 是文件上传在出站步骤账本里的指纹：同一轮重跑时同名、同大小
+// 的文件已经传过就不再传第二遍。
+func resolverUploadFingerprint(action string, event MessageEvent, upload resolverVideoUpload) string {
+	size := int64(-1)
+	if info, err := os.Stat(upload.Path); err == nil {
+		size = info.Size()
+	}
+	return strings.Join([]string{
+		"action=" + action,
+		"platform=" + event.Platform,
+		"profile=" + event.ProfileID,
+		"group=" + event.GroupID,
+		"user=" + event.UserID,
+		"name=" + upload.Name,
+		"size=" + strconv.FormatInt(size, 10),
+	}, "\n")
 }
 
 func appendHistoryImageSegments(segments []MessageSegment, imageURLs []string) []MessageSegment {
