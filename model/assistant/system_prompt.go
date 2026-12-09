@@ -14,7 +14,7 @@ package assistant
 // 一个字都不写；每条规则都要能对应到一个真实出过的问题，否则就是在稀释注意力。
 const (
 	// promptGroupScope 说明当前场景。群聊里不是每条消息都该接话。
-	promptGroupScope = "当前是群聊，只有用户提到你或触发别名时才回复。"
+	promptGroupScope = "当前是群聊，只有用户提到你或触发词时才回复。"
 
 	// promptGroupScopeProactive 是主动接话那一轮的版本。
 	//
@@ -42,7 +42,7 @@ const (
 	// 自己叫什么：机器人配置上的「名称」字段从不进提示词（它只用于合并转发的显示名
 	// 和事件记录），人设又不一定写了名字，于是私聊里问它「你叫什么」只能靠瞎猜。
 	// 称呼是身份的一部分，不分群聊私聊。
-	promptAliasPrefix = "你的称呼和触发别名："
+	promptAliasPrefix = "你的称呼和触发词："
 	// promptAliasRule 解决的是「别名同时是普通词」的歧义，例如有人叫
 	// Diana、也有人在聊叫 Diana 的游戏角色。
 	promptAliasRule = "。按上下文判断：叫你或说你时以第一人称理解和回应，不另造同名第三人；指其他人名、作品、账号或固定词组时保留原义。"
@@ -52,7 +52,7 @@ var promptGroupScopeSpec = registerPrompt(PromptSpec{
 	Key:     "reply.group_scope",
 	Group:   PromptGroupReplyRules,
 	Title:   "群聊场景（被点名）",
-	Usage:   "群聊里有人提到机器人或触发别名、机器人被叫来回复时放在尾部，说明当前是群聊、这一轮是被点名。",
+	Usage:   "群聊里有人提到机器人或触发词、机器人被叫来回复时放在尾部，说明当前是群聊、这一轮是被点名。",
 	Default: promptGroupScope,
 })
 
@@ -94,8 +94,8 @@ var promptBotNameSpec = registerPrompt(PromptSpec{
 var promptAliasSpec = registerPrompt(PromptSpec{
 	Key:     "reply.aliases",
 	Group:   PromptGroupReplyRules,
-	Title:   "称呼与触发别名",
-	Usage:   "配置了触发别名时注入（群聊私聊都有），告诉模型别人怎么叫它，以及别名同时是普通词时怎么判断。",
+	Title:   "称呼与触发词",
+	Usage:   "配置了触发词时注入（群聊私聊都有），告诉模型别人怎么叫它，以及别名同时是普通词时怎么判断。",
 	Default: promptAliasPrefix + "{aliases}" + promptAliasRule,
 	Vars:    []PromptVar{{Name: "aliases", Description: "配置的全部别名，带引号、用顿号分隔"}},
 })
