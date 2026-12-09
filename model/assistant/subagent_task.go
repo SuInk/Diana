@@ -380,7 +380,7 @@ func (r *Runtime) runPluginTask(rootCtx context.Context, item reservedSubagentTa
 					reason = fmt.Sprintf("超过任务时限（%s），已停止。", formatCodingDuration(timeout))
 				}
 				r.recordFailedSubagentTask(item, reason)
-				message := fmt.Sprintf("后台任务「%s」执行失败：%s", item.task.Name, reason)
+				message := fmt.Sprintf("后台任务“%s”执行失败：%s", item.task.Name, reason)
 				_ = r.sendDiagnosticFollowup(rootCtx, item.event, subagentTaskPluginID(item), message)
 			}
 			r.recordSubagentTaskLog(context.Background(), item, applog.KindError, applog.LevelError, "后台任务执行失败", err.Error())
@@ -404,7 +404,7 @@ func (r *Runtime) runPluginTask(rootCtx context.Context, item reservedSubagentTa
 			r.setError(err.Error())
 			r.recordSubagentTaskLog(context.Background(), item, applog.KindError, applog.LevelError, "后台任务结果发送失败", err.Error())
 			r.persistSubagentTask(item, "failed", PluginTaskProgress{}, err, true)
-			_ = r.sendDiagnosticFollowup(rootCtx, item.event, subagentTaskPluginID(item), fmt.Sprintf("后台任务「%s」已经完成，但结果发送失败：%s", item.task.Name, publicChatErrorMessage(err)))
+			_ = r.sendDiagnosticFollowup(rootCtx, item.event, subagentTaskPluginID(item), fmt.Sprintf("后台任务“%s”已经完成，但结果发送失败：%s", item.task.Name, publicChatErrorMessage(err)))
 			r.removeSubagentTask(item.key, item.id)
 			return
 		}
@@ -412,7 +412,7 @@ func (r *Runtime) runPluginTask(rootCtx context.Context, item reservedSubagentTa
 	}
 	reply := strings.TrimSpace(result.Reply)
 	if reply == "" && !sent {
-		reply = fmt.Sprintf("后台任务「%s」已完成，但没有生成可发送的结果。", item.task.Name)
+		reply = fmt.Sprintf("后台任务“%s”已完成，但没有生成可发送的结果。", item.task.Name)
 	}
 	if reply != "" {
 		if err := r.sendSubagentFollowup(rootCtx, item.event, reply); err != nil {

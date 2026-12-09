@@ -27,7 +27,7 @@ type unsupportedPlatformChannel struct {
 
 func newUnsupportedPlatformChannel(cfg BotConfig) *unsupportedPlatformChannel {
 	reason := UnsupportedPlatformMessage(cfg.Platform)
-	log.Printf("diana 机器人「%s」(%s) 未接入：%s", strings.TrimSpace(cfg.Name), strings.TrimSpace(cfg.ID), reason)
+	log.Printf("diana 机器人“%s”(%s) 未接入：%s", strings.TrimSpace(cfg.Name), strings.TrimSpace(cfg.ID), reason)
 	return &unsupportedPlatformChannel{platform: NormalizePlatformID(cfg.Platform), reason: reason, since: time.Now()}
 }
 

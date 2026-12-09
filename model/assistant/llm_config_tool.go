@@ -30,7 +30,7 @@ func (t *dianaLLMConfigTool) Description() string {
 	return `管理 Diana 模型切换、启停与调度策略，不改供应商地址和密钥。` +
 		`仅主人明确要求修改机器人配置时调用，讨论或推荐模型不调用。` +
 		`本群用 scope=group，整个机器人用 bot；reset 恢复本群继承。` +
-		`未明确点名视觉、意图、生图等用途时只改 role=chat，「全局/全都切过去」指 scope=bot 而非所有用途。` +
+		`未明确点名视觉、意图、生图等用途时只改 role=chat，“全局/全都切过去”指 scope=bot 而非所有用途。` +
 		`先 list 取准确供应商和模型，同名不猜；enable/disable/set_strategy 仅支持 bot。` +
 		`切换将目标置首并保留后备；更新前实测，失败保留原配置，image 会生成不发送的测试图。`
 }

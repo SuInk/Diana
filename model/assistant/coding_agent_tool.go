@@ -49,7 +49,7 @@ func (t *dianaCodingTool) InputSchema() map[string]any {
 		"before_line": toolIntParam("tail 往前翻：只看这一行之前的动作，传上次返回的 tail_first_line。", 1, 100000000),
 		"detail_line": toolIntParam("status 续读：指令、最近动作、结果连起来从第几行开始，传上次返回的 detail_next_line。", 1, 100000000),
 		"offset":      toolIntParam("list 翻页：跳过前几个任务，传上次返回的 next_offset。", 0, 100000),
-		"clear":       toolBoolParam("approvals 专用：清空主人说过「以后都同意」的操作类别。"),
+		"clear":       toolBoolParam("approvals 专用：清空主人说过“以后都同意”的操作类别。"),
 		"decision":    toolEnumParam("decide 专用：allow 同意这一次，always 同意并以后这类都不再问，deny 拒绝。", "allow", "always", "deny"),
 	})
 }

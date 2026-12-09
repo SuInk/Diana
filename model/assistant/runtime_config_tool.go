@@ -101,7 +101,7 @@ func (t *dianaRuntimeConfigTool) Run(ctx context.Context, input map[string]any) 
 		return "", fmt.Errorf("未知配置项 %q，先用 get 查看", key)
 	}
 	if !field.BotEditable {
-		return "", fmt.Errorf("%s 不能在聊天里改，请到控制台「设置 → 启动配置」修改", key)
+		return "", fmt.Errorf("%s 不能在聊天里改，请到控制台“设置 → 启动配置”修改", key)
 	}
 	if !toolInputBool(input, "confirmed") {
 		return "", errors.New("修改前要先向主人复述配置项和新值，得到明确同意后带 confirmed=true 再调用")

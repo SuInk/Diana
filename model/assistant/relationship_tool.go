@@ -43,7 +43,7 @@ type dianaRelationshipResult struct {
 
 // relationshipReplyGuidance 约束模型怎么把这份数据说出来。
 const relationshipReplyGuidance = "围绕用户实际问的那件事回答，用自然的中文，不要把结果按字段抄成清单。" +
-	"reminder_schedule_limit 只在用户明确问「能建几个」时才说，平时不要主动报出来——真建满时创建工具会当场说明。" +
+	"reminder_schedule_limit 只在用户明确问“能建几个”时才说，平时不要主动报出来——真建满时创建工具会当场说明。" +
 	"recent_changes 是最近几次增减分，回答好感度时默认顺带说一下：用一两句自然的话交代最近是涨是跌、大概什么时候、因为什么，不要逐条列成清单；没有记录就一个字都不提。用户追问细节时再把每一条的时间和原因说清楚。" +
 	"回复里需要真正 @ 目标时，原样使用结果中的 mention_cq，不要写成普通文本的 @账号。" +
 	"portrait 是这个人的长期画像，群里谁都查得到，被问到就照实说；但只在用户问起、或它和当前话题自然相关时才提，不要主动把整份画像念出来。"
@@ -84,7 +84,7 @@ func (t *dianaRelationshipTool) Name() string {
 func (t *dianaRelationshipTool) CollapseCatalogSignature() bool { return true }
 
 func (t *dianaRelationshipTool) CatalogDescription() string {
-	return "查好感度、关系等级、互动与人员画像（榜单和画像对群成员公开，不以隐私拒绝；问及好感/关系变化必须先查目标本人，不编「隐藏数据」）；记改住处职业等用 portrait_set/forget；主人可设改好感"
+	return "查好感度、关系等级、互动与人员画像（榜单和画像对群成员公开，不以隐私拒绝；问及好感/关系变化必须先查目标本人，不编“隐藏数据”）；记改住处职业等用 portrait_set/forget；主人可设改好感"
 }
 
 func (t *dianaRelationshipTool) Description() string {
@@ -93,10 +93,10 @@ func (t *dianaRelationshipTool) Description() string {
 	// 「只讲他问的那件事」防模型把结果按字段抄成清单、顺口报提醒额度。
 	// relationship 在 replyFeaturedTools 里，目录写全文。
 	return `查好感度、关系等级、互动记录和人员画像；主人可设定或增减好感度；可写画像。` +
-		`问或说起自己、被 @ 或指定成员的好感度、分数变化、关系或互动时必须先查目标本人，不要猜，不说查不了，也不编「隐藏数据」。` +
+		`问或说起自己、被 @ 或指定成员的好感度、分数变化、关系或互动时必须先查目标本人，不要猜，不说查不了，也不编“隐藏数据”。` +
 		`只讲对方问的那件事：问好感度说分数和关系，问怎么变的才讲增减分和原因，不按字段罗列、不报提醒额度。` +
 		`榜单和画像对群成员公开，不以隐私拒绝。用户让记住、改掉或忘掉自己的住处、职业等情况时当场 portrait_set/portrait_forget。` +
-		`「你能做什么」用 capabilities。`
+		`“你能做什么”用 capabilities。`
 }
 
 // InputSchema 声明参数契约。「拿到结果后怎么说话」不在这里，也不在 Description
@@ -252,7 +252,7 @@ func (t *dianaRelationshipTool) runPortraitOperation(ctx context.Context, operat
 			return "", fmt.Errorf("portrait_value 不能为空")
 		}
 		update.PortraitTraits = []UserPortraitTrait{trait}
-		message = fmt.Sprintf("已把「%s」记进画像的%s栏。", trait.Value, trait.Label)
+		message = fmt.Sprintf("已把“%s”记进画像的%s栏。", trait.Value, trait.Label)
 		writeEvents = []MessageEvent{t.targetMemoryEvent(targetID, "")}
 	} else {
 		t.runtime.mu.RLock()
@@ -273,17 +273,17 @@ func (t *dianaRelationshipTool) runPortraitOperation(ctx context.Context, operat
 				existing := make([]string, 0)
 				for _, trait := range state.merged.Portrait {
 					if trait.Field == field {
-						existing = append(existing, "「"+trait.Value+"」")
+						existing = append(existing, "“"+trait.Value+"”")
 					}
 				}
 				if len(existing) == 0 {
 					return "", fmt.Errorf("画像的%s栏是空的，没有可删的内容", PortraitFieldLabel(field))
 				}
-				return "", fmt.Errorf("%s栏里没有唯一匹配「%s」的条目，现有：%s；portrait_value 请照抄要删的那条", PortraitFieldLabel(field), value, strings.Join(existing, "、"))
+				return "", fmt.Errorf("%s栏里没有唯一匹配“%s”的条目，现有：%s；portrait_value 请照抄要删的那条", PortraitFieldLabel(field), value, strings.Join(existing, "、"))
 			}
 			matchedValue := matches[0]
 			update.PortraitValueRemovals = []UserPortraitTrait{{Field: field, Value: matchedValue}}
-			message = fmt.Sprintf("已从画像的%s栏删掉「%s」，同栏其他条目保留。", PortraitFieldLabel(field), matchedValue)
+			message = fmt.Sprintf("已从画像的%s栏删掉“%s”，同栏其他条目保留。", PortraitFieldLabel(field), matchedValue)
 			if portraitHasValue(state.current.Portrait, field, matchedValue) {
 				writeEvents = append(writeEvents, t.targetMemoryEvent(targetID, ""))
 			}

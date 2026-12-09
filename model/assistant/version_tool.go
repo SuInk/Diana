@@ -135,7 +135,7 @@ type dianaVersionResult struct {
 }
 
 const dianaVersionReplyGuidanceCommon = "像回答一句闲聊那样说，别把字段抄成清单：问版本就说版本号，" +
-	"问「多久没更新」再讲更新时间和已经跑了多久，问「有没有新版本」再讲最新版和能不能升。"
+	"问“多久没更新”再讲更新时间和已经跑了多久，问“有没有新版本”再讲最新版和能不能升。"
 
 const dianaVersionReplyGuidance = dianaVersionReplyGuidanceCommon +
 	"问项目地址就把 repository_url 原样发出来。" +

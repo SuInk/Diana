@@ -483,7 +483,7 @@ func mcpPresetConfig(presetID, transportID string, values map[string]string, sto
 			for _, field := range transport.Fields {
 				value := strings.TrimSpace(values[field.Key])
 				if field.Required && value == "" && !(field.Secret && storedSecrets) {
-					return nil, fmt.Errorf("请填写「%s」", field.Label)
+					return nil, fmt.Errorf("请填写“%s”", field.Label)
 				}
 				clean[field.Key] = value
 			}

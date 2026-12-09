@@ -139,7 +139,7 @@ func callScreenBridge(r *Runtime, event MessageEvent) (*bridgeCallSet, error) {
 		return nil, errors.New("通话插件没开")
 	}
 	if !settings.Bool(callPluginSettingScreen, true) {
-		return nil, errors.New("通话插件设置里关了「允许机器人操作容器屏幕」")
+		return nil, errors.New("通话插件设置里关了“允许机器人操作容器屏幕”")
 	}
 	calls := bridge.currentCalls()
 	if calls == nil || calls.currentLink() == nil {

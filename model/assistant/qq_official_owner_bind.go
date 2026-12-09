@@ -69,10 +69,10 @@ func ownerBindCodeKey(profileID, code string) string {
 	return profileID + "\x00" + code
 }
 
-const ownerBindReminder = "提醒：我还没有绑定主人。QQ 官方机器人看不到 QQ 号，如果你是主人，请发「绑定主人」给我获取验证码，再填进 Diana 控制台。"
+const ownerBindReminder = "提醒：我还没有绑定主人。QQ 官方机器人看不到 QQ 号，如果你是主人，请发“绑定主人”给我获取验证码，再填进 Diana 控制台。"
 
 func ownerBindCodeReply(code string) string {
-	return fmt.Sprintf("绑定验证码：%s（%d 分钟内有效）。请在 Diana 控制台打开这台机器人的设置，在「主人用户 ID」下填入它。", code, int(ownerBindCodeTTL.Minutes()))
+	return fmt.Sprintf("绑定验证码：%s（%d 分钟内有效）。请在 Diana 控制台打开这台机器人的设置，在“主人用户 ID”下填入它。", code, int(ownerBindCodeTTL.Minutes()))
 }
 
 // handleOwnerBind 处理还没主人的 QQ 官方机器人收到的消息：「绑定主人」就地回一个验证码并返回
@@ -188,7 +188,7 @@ func (r *Runtime) BindOwnerByCode(profileID, code string) (string, error) {
 	}
 	r.ownerBind.mu.Unlock()
 	if !ok || !r.clock().Before(pending.expiresAt) {
-		return "", fmt.Errorf("验证码不对或已过期，请给机器人发「绑定主人」重新获取")
+		return "", fmt.Errorf("验证码不对或已过期，请给机器人发“绑定主人”重新获取")
 	}
 	_, err := r.commitProfileChange(profileID, func(profile *BotConfig) error {
 		if qqOfficialOwnerBound(profile.OwnerID) {

@@ -71,11 +71,11 @@ func (s ProfileSet) ValidateConnections() error {
 			return fmt.Errorf("复用来源与当前监听连接冲突，请选择当前连接的来源机器人，或先停用其他独立连接")
 		}
 		if resolved.Enabled && resolved.OneBotTransport == OneBotTransportReverseWS && strings.TrimSpace(resolved.OneBotAccessToken) == "" {
-			return fmt.Errorf("机器人「%s」的复用来源未配置反向 WebSocket Access Token，请先配置来源连接", profile.Name)
+			return fmt.Errorf("机器人“%s”的复用来源未配置反向 WebSocket Access Token，请先配置来源连接", profile.Name)
 		}
 		resolved.ConnectionProfileID = ""
 		if err := resolved.Validate(); err != nil {
-			return fmt.Errorf("机器人「%s」的复用连接不可用：%w", profile.Name, err)
+			return fmt.Errorf("机器人“%s”的复用连接不可用：%w", profile.Name, err)
 		}
 	}
 	return nil
@@ -132,7 +132,7 @@ func (s ProfileSet) ValidateIndependentConnection(profile BotConfig) error {
 			continue
 		}
 		if websocketConnectionKey(source) == key {
-			return fmt.Errorf("该 WebSocket 地址已由机器人「%s」使用，请在连接来源中选择复用它的连接，或填写不同的地址", source.Name)
+			return fmt.Errorf("该 WebSocket 地址已由机器人“%s”使用，请在连接来源中选择复用它的连接，或填写不同的地址", source.Name)
 		}
 	}
 	return nil

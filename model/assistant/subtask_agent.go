@@ -44,7 +44,7 @@ const subtaskAgentWorkerPrompt = `【子 agent 模式】你是主回复派出的
 - 不要给会话发消息或文件，交付由收尾那一步统一做；任务明确要你发的除外。
 - 没做成的部分照实写出来和原因，不要说成做完了。`
 
-const subtaskAgentFinishPrompt = `【子 agent 收尾】你之前把一件大活拆给了后台的子 agent，它们现在都结束了，结果在下面。按「收尾要求」把事情做完：要合并、发文件就调用工具去做（几个文本文件按顺序接成一个发出，用 send_file 的 paths），然后用 send 写一条给对方的回复，说清做成了什么。子 agent 没做成的部分照实转告，不要说成做完了。`
+const subtaskAgentFinishPrompt = `【子 agent 收尾】你之前把一件大活拆给了后台的子 agent，它们现在都结束了，结果在下面。按“收尾要求”把事情做完：要合并、发文件就调用工具去做（几个文本文件按顺序接成一个发出，用 send_file 的 paths），然后用 send 写一条给对方的回复，说清做成了什么。子 agent 没做成的部分照实转告，不要说成做完了。`
 
 type subtaskAgentRunKey struct{}
 

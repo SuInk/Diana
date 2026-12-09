@@ -85,14 +85,14 @@ func searchSkill(content, query string, budget int) (string, error) {
 			partial = append(partial, m)
 		}
 	}
-	matches, lead := all, fmt.Sprintf("SKILL.md 里含有「%s」的行：共 %d 处", query, len(all))
+	matches, lead := all, fmt.Sprintf("SKILL.md 里含有“%s”的行：共 %d 处", query, len(all))
 	if len(all) == 0 {
 		if len(partial) == 0 {
-			return fmt.Sprintf("SKILL.md 里没有含「%s」的行。换个关键词，或者不带 query 从头读，看章节目录。", query), nil
+			return fmt.Sprintf("SKILL.md 里没有含“%s”的行。换个关键词，或者不带 query 从头读，看章节目录。", query), nil
 		}
 		sort.SliceStable(partial, func(i, j int) bool { return partial[i].hits > partial[j].hits })
 		matches = partial
-		lead = fmt.Sprintf("SKILL.md 里没有同一行含全部「%s」的；含其中部分词的行共 %d 处，含得多的排前面", query, len(partial))
+		lead = fmt.Sprintf("SKILL.md 里没有同一行含全部“%s”的；含其中部分词的行共 %d 处，含得多的排前面", query, len(partial))
 	}
 	shown := min(len(matches), skillSearchMaxMatches)
 	result, _, err := fitEntries(shown, budget, func(n int) (string, error) {

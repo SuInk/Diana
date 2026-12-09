@@ -369,7 +369,7 @@ func governanceSuccessMessage(operation string, req governanceRequest) string {
 	case platformOpUnmuteAll:
 		return "已关闭全员禁言。"
 	case platformOpSetGroupName:
-		return "群名已改为「" + req.text + "」。"
+		return "群名已改为“" + req.text + "”。"
 	case platformOpInviteLink:
 		return "已生成邀请链接。"
 	case platformOpSetAdmin:

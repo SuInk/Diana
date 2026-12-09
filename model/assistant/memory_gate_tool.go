@@ -108,7 +108,7 @@ func memoryGateSubmitTool() llm.ToolDefinition {
 		map[string]any{
 			"speaker_ai":    memorySpeakerAISchema(),
 			"relationships": memoryRelationshipObservationSchema(),
-			"thread":        toolStringParam("可选：300 字以内更新本会话『当前聊到哪、还有什么未决事项』的便签；无变化可留空"),
+			"thread":        toolStringParam("可选：300 字以内更新本会话‘当前聊到哪、还有什么未决事项’的便签；无变化可留空"),
 		},
 	)
 }

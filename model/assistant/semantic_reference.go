@@ -94,7 +94,7 @@ var promptSemanticReferenceSpec = registerPrompt(PromptSpec{
 	Key:      "routing.semantic_reference",
 	Group:    PromptGroupRouting,
 	Title:    "指代的是哪条历史消息",
-	Usage:    "消息可能在指某条历史消息或媒体（「这张图」「上面那个视频」「前面说的方案」），而回复模型直接看不到那条媒体时，从候选里挑出被指的那几条，当作引用交给回复。",
+	Usage:    "消息可能在指某条历史消息或媒体（“这张图”“上面那个视频”“前面说的方案”），而回复模型直接看不到那条媒体时，从候选里挑出被指的那几条，当作引用交给回复。",
 	Default:  semanticReferenceBody,
 	Contract: semanticReferenceContract,
 })

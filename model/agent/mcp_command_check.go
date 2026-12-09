@@ -85,7 +85,7 @@ func checkLocalMCPCommand(server mcpServerConfig) error {
 // localMCPCommandError 把「命令不在」翻译成用户能照着做的一段话。三条出路都给全：
 // 换一个带着这个依赖的镜像／安装包、填自己装好的路径、改接一个已经跑起来的远程实例。
 func localMCPCommandError(server mcpServerConfig, err error) error {
-	hint := "请确认运行 Diana 的镜像或安装包里带着这个依赖，或在表单的「可执行文件」里填已经装好的绝对路径"
+	hint := "请确认运行 Diana 的镜像或安装包里带着这个依赖，或在表单的“可执行文件”里填已经装好的绝对路径"
 	if presetHasRemoteTransport(server.Preset) {
 		hint += "，也可以改用远程地址那一项，接一个已经跑起来的服务"
 	}

@@ -45,7 +45,7 @@ const (
 )
 
 func imageAvatarsParam() map[string]any {
-	return describedParam(`用作原图的头像，优先于当前消息里的图。图片模型自己看得到头像，prompt 里写「换成参考头像里的角色」即可，别凭猜测或聊天里别的图描述头像人物的外貌。type：sender 发送者，bot 你自己，group 本群（别的群把群号填进 id），member 某个成员（id 填 user_id，当前平台账号，按名字指人先查出 id）`, map[string]any{
+	return describedParam(`用作原图的头像，优先于当前消息里的图。图片模型自己看得到头像，prompt 里写“换成参考头像里的角色”即可，别凭猜测或聊天里别的图描述头像人物的外貌。type：sender 发送者，bot 你自己，group 本群（别的群把群号填进 id），member 某个成员（id 填 user_id，当前平台账号，按名字指人先查出 id）`, map[string]any{
 		"type": "array",
 		"items": toolObjectSchema([]string{"type"}, map[string]any{
 			"type": map[string]any{"type": "string", "enum": []string{imageAvatarTypeSender, imageAvatarTypeBot, imageAvatarTypeGroup, imageAvatarTypeMember}},

@@ -114,7 +114,7 @@ func TestReplyPromptExplainsImageFailure(t *testing.T) {
 // 问题。说明里要带上具体原因，并且不许再含糊成「没加载出来」。
 func TestImageFailureNoticeReportsRealCause(t *testing.T) {
 	notDelivered := newVisionNotDeliveredError("deepseek-v4-pro", "我无法查看这张图片")
-	upstream := errors.New("配置档「sub2api」调用失败：Upstream request failed https://example.invalid/v1?key=abc")
+	upstream := errors.New("配置档“sub2api”调用失败：Upstream request failed https://example.invalid/v1?key=abc")
 	event := MessageEvent{Segments: []MessageSegment{
 		{Type: "image", Data: map[string]string{"url": "a", recallImageFailureKey: classifyImageDescriptionFailure(notDelivered), recallImageFailureDetailKey: imageFailureDetail(notDelivered)}},
 		{Type: "image", Data: map[string]string{"url": "b", recallImageFailureKey: imageFailureUnavailable}},
@@ -125,7 +125,7 @@ func TestImageFailureNoticeReportsRealCause(t *testing.T) {
 		notice := imageFailureNotice(event, attached)
 		for _, want := range []string{
 			"识图模型 deepseek-v4-pro 没收到图片", "Upstream request failed", "识图调用报错", "识图超时",
-			"照实告诉对方", "不要含糊成「图没加载出来」", "不要说对方没发",
+			"照实告诉对方", "不要含糊成“图没加载出来”", "不要说对方没发",
 		} {
 			if !strings.Contains(notice, want) {
 				t.Fatalf("attached=%v notice missing %q:\n%s", attached, want, notice)

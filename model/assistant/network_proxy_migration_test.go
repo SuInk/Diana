@@ -30,7 +30,7 @@ func TestMigrateLegacyNetworkProxyPicksFirstAndReportsOthers(t *testing.T) {
 	if !ok || got.URL != "socks5://u:secret@10.0.0.1:1080" {
 		t.Fatalf("got %#v ok=%v, want the resolver proxy", got, ok)
 	}
-	for _, want := range []string{"「链接解析」", "「音乐增强」（http://10.0.0.2:3128）", "Telegram 机器人「tg2」（http://10.0.0.3:8080）"} {
+	for _, want := range []string{"“链接解析”", "“音乐增强”（http://10.0.0.2:3128）", "Telegram 机器人“tg2”（http://10.0.0.3:8080）"} {
 		if !strings.Contains(got.Notice, want) {
 			t.Fatalf("notice = %q, want %q", got.Notice, want)
 		}

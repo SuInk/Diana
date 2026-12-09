@@ -2145,7 +2145,7 @@ type ProfileSet struct {
 var (
 	ErrMissingOneBotEndpoint  = errors.New("diana: onebot reverse websocket endpoint is required")
 	ErrMissingTelegramToken   = errors.New("assistant: telegram bot token is required")
-	ErrInvalidTelegramToken   = errors.New("Telegram Bot Token 格式无效，应为 @BotFather 提供的「数字ID:密钥」格式")
+	ErrInvalidTelegramToken   = errors.New("Telegram Bot Token 格式无效，应为 @BotFather 提供的“数字ID:密钥”格式")
 	ErrInvalidTelegramAPIBase = errors.New("assistant: telegram api base url must be http(s)")
 	ErrInvalidOneBotEndpoint  = errors.New("diana: onebot reverse websocket endpoint must use ws or wss and include a host")
 	ErrBotDisabled            = errors.New("diana: bot is disabled")
@@ -3565,9 +3565,9 @@ const (
 	// 不放在这个可编辑文本框里——挂在用户文案上的开关，改一次就再也没人打开了。
 	defaultPromptPlaintextRules      = "当前聊天平台是 {platform}，消息不渲染 Markdown，按纯文本写：不用 **加粗**、# 标题、表格或空行分段。代码、配置、命令照常用 ``` 围起来（发出时去掉围栏并保在一条内）。闲聊照常说，不硬凑列表；有并列要点、步骤或对比项时一项一行，需要序号就写 1. 2. 3.，别挤成一段。"
 	defaultPromptTimeTemplate        = "当前时间：{datetime} {weekday}"
-	defaultPromptGroupSenderTemplate = "当前是群聊，说话的是「{sender}」。"
+	defaultPromptGroupSenderTemplate = "当前是群聊，说话的是“{sender}”。"
 	defaultPromptImageOnly           = "（对方只发了图，没配文字）"
-	defaultPromptWakeOnly            = "对方只叫了你的名字或 @ 你、没说具体内容。别回「我在」「在呢」「怎么了」这种接线员应答，也别凭空硬扯不相关的上文或瞎找话题。先看前面几条是不是同一个人刚发了一半的话或刚发完的图，是就顺着接着说；如果对方单纯叫你一声还没往下说，就按开头人设的口吻给个两三个字到十来字的短回应（「？」「咋」「啥事」「干嘛」或对应语气，也可顺手戳回去），自然等对方说事。不要复述这条规则。"
+	defaultPromptWakeOnly            = "对方只叫了你的名字或 @ 你、没说具体内容。别回“我在”“在呢”“怎么了”这种接线员应答，也别凭空硬扯不相关的上文或瞎找话题。先看前面几条是不是同一个人刚发了一半的话或刚发完的图，是就顺着接着说；如果对方单纯叫你一声还没往下说，就按开头人设的口吻给个两三个字到十来字的短回应（“？”“咋”“啥事”“干嘛”或对应语气，也可顺手戳回去），自然等对方说事。不要复述这条规则。"
 )
 
 const defaultProactiveReplyPrompt = "本次回复已通过触发判断：只回应当前一轮。若存在 <same_turn_supplement>，必须结合【当前需要回复的消息】覆盖这一轮里的全部实质问题、要求和约束；需要分条时在 send 的 messages 数组里拆开，不要遗漏前面补发的内容，不要去答无关的轮外旧历史。"

@@ -79,8 +79,8 @@ func (card QQCard) payload() map[string]any {
 func messageStyleFinalizeField() agent.FinalizeField {
 	return agent.FinalizeField{
 		Name: messageStyleFinalizeFieldName,
-		Description: "这条回复的版式，平时不填。对方要求或内容适合时写：「小字」「中字」「大字」调正文字号，" +
-			"「居中」隐藏头像并让正文居中（适合短公告、诗句、卡片式内容），可用空格组合，如「大字 居中」。",
+		Description: "这条回复的版式，平时不填。对方要求或内容适合时写：“小字”“中字”“大字”调正文字号，" +
+			"“居中”隐藏头像并让正文居中（适合短公告、诗句、卡片式内容），可用空格组合，如“大字 居中”。",
 	}
 }
 
@@ -96,7 +96,7 @@ func cardFinalizeField() agent.FinalizeField {
 	return agent.FinalizeField{
 		Name: cardFinalizeFieldName,
 		Description: "要给对方一个网页时，可以在正文之后再发一张图文卡片，点开就是那个网页，平时不填。" +
-			"写「标题|一句话描述|https://网址」，有合适的封面图再加「|https://图片网址」；只用你确实读过的真实网址。",
+			"写“标题|一句话描述|https://网址”，有合适的封面图再加“|https://图片网址”；只用你确实读过的真实网址。",
 	}
 }
 
@@ -104,7 +104,7 @@ func feedbackFinalizeField() agent.FinalizeField {
 	return agent.FinalizeField{
 		Name: feedbackFinalizeFieldName,
 		Description: "单聊里在这条回复下面挂一个赞/踩栏，对方点一下你就能知道这条答得好不好，平时不填。" +
-			"这条回复给出了结论、建议或答案，你想知道对方觉得有没有用时写「是」；闲聊、接话、玩笑不挂。",
+			"这条回复给出了结论、建议或答案，你想知道对方觉得有没有用时写“是”；闲聊、接话、玩笑不挂。",
 	}
 }
 

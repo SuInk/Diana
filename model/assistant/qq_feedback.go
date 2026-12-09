@@ -87,7 +87,7 @@ func qqFeedbackFromEvent(event MessageEvent) (action, opt string, ok bool) {
 func qqFeedbackPhrase(action, opt, excerpt string) string {
 	target := "回复"
 	if excerpt != "" {
-		target = "回复「" + excerpt + "」"
+		target = "回复“" + excerpt + "”"
 	}
 	switch action {
 	case qqFeedbackLike:
@@ -247,14 +247,14 @@ var promptQQFeedbackReplySpec = registerPrompt(PromptSpec{
 		"像真人一样决定要不要回应。被踩了：通常简短接一句，结合最近聊天猜猜哪里没答好，或者直接问对方哪里不对，不要长篇道歉，也不要重新回答一遍；" +
 		"被赞了：多数时候不用说话，偶尔自然地接一句也行，不要每次都说谢谢。" +
 		"reply 是 1 到 30 个字的一句话，自然口语，不解释什么是赞踩，不用括号描写动作；不回应时 reply 留空。" +
-		"这一下只能回一句话：查不了东西，之后也不会有下文，所以不要答应「我再查查」「等我重新看看」这类接下来要做的事。",
+		"这一下只能回一句话：查不了东西，之后也不会有下文，所以不要答应“我再查查”“等我重新看看”这类接下来要做的事。",
 	Contract: "只输出一个 JSON 对象：{\"reply\":\"\"}",
 	Vars: []PromptVar{
 		{Name: "who", Description: "点赞踩的人的昵称，没有昵称时是用户 ID"},
-		{Name: "target", Description: "被评价的回复，带开头一段原文；查不到原文时是「一条回复」"},
-		{Name: "action", Description: "「赞」或「踩」"},
+		{Name: "target", Description: "被评价的回复，带开头一段原文；查不到原文时是“一条回复”"},
+		{Name: "action", Description: "“赞”或“踩”"},
 		{Name: "tone", Description: "按双方好感度和关系给出的语气要求"},
-		{Name: "recent_chat", Description: "最近几条聊天记录，没有时是一句「最近没有聊天记录。」"},
+		{Name: "recent_chat", Description: "最近几条聊天记录，没有时是一句“最近没有聊天记录。”"},
 	},
 })
 
@@ -266,7 +266,7 @@ func (r *Runtime) generateQQFeedbackReply(ctx context.Context, chatEvent Message
 	policy := relationshipPolicyForEvent(cfg, profile, chatEvent)
 	target := "一条回复"
 	if excerpt != "" {
-		target = "回复「" + excerpt + "」"
+		target = "回复“" + excerpt + "”"
 	}
 	actionName := "赞"
 	if action == qqFeedbackDislike {

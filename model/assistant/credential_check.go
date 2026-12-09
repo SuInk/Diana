@@ -96,7 +96,7 @@ func cookieFieldValue(value, name string) string {
 func pastedCookieNameHint(value, name string) string {
 	value = strings.TrimSpace(value)
 	if strings.Contains(value, ";") || strings.HasPrefix(strings.ToUpper(value), strings.ToUpper(name)+"=") {
-		return "这里只填 " + name + " 的值，不要带「" + name + "=」或其他 Cookie 字段。"
+		return "这里只填 " + name + " 的值，不要带“" + name + "=”或其他 Cookie 字段。"
 	}
 	return ""
 }

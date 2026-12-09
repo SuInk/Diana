@@ -86,7 +86,7 @@ var promptBotNameSpec = registerPrompt(PromptSpec{
 	Group:   PromptGroupReplyRules,
 	Title:   "机器人名字",
 	Usage:   "机器人配置填了名称时紧跟在人设后面注入，告诉模型自己叫什么。",
-	Default: "你的名字是「{name}」。",
+	Default: "你的名字是“{name}”。",
 	Vars:    []PromptVar{{Name: "name", Description: "机器人配置里的名称"}},
 })
 
@@ -103,14 +103,14 @@ var promptAliasSpec = registerPrompt(PromptSpec{
 // 工具调用规则。每条都只在对应工具真的注册给本轮时才注入，未启用的工具不会
 // 出现在提示词里（见 systemPromptWithRelationshipAndAgentTools 的 hasTool）。
 const (
-	promptToolLLMConfig = "仅主人明确要求改你自己的模型或调度策略时调 llm_config（role：chat/vision/intent/image，默认 chat；未明确点名识图/意图/生图等用途时只改 chat，「全局/全都切过去」指 scope=bot 而非所有用途）：启停先 list 再 enable/disable；切策略用 set_strategy（smart/failover/round_robin/weighted），启停与策略仅支持 scope=bot。改供应商地址、密钥或完整路由用 bot_config 的 catalog/get → apply（直接生效；返回脱敏预览时等用户后续同意再 confirm，勿索要确认码）。闲聊讨论或比较模型一律不调。"
+	promptToolLLMConfig = "仅主人明确要求改你自己的模型或调度策略时调 llm_config（role：chat/vision/intent/image，默认 chat；未明确点名识图/意图/生图等用途时只改 chat，“全局/全都切过去”指 scope=bot 而非所有用途）：启停先 list 再 enable/disable；切策略用 set_strategy（smart/failover/round_robin/weighted），启停与策略仅支持 scope=bot。改供应商地址、密钥或完整路由用 bot_config 的 catalog/get → apply（直接生效；返回脱敏预览时等用户后续同意再 confirm，勿索要确认码）。闲聊讨论或比较模型一律不调。"
 
 	promptToolRepositoryIssues = "github：看草稿调 list_drafts（默认当前会话待审，全部传 status=all），复述草稿 ID、提出人、日期、仓库、标题、正文和状态。写操作须写明 owner/repo、实际字段并传 user_confirmed_write=true（更新/评论/开关还需 Issue 号），先返回草稿完整复述并说明未写入；有权限者后续同意调 approve、要求取消调 cancel_draft（自带 draft_id，勿让用户回 ID 或固定句式）。review/评价 PR 先 get 再 pull_files（需上下文再 read_file），建议须对上实际 patch；发意见用 review（body+comments）或 comment。审批权限只认当前发言者，严禁把凭据、运行时 ID 或私密原文写入 Issue。"
 
 	// promptToolPlatformModeration 只在工具真的给当前发言者列出了群管动作时注入（主人、群主或群管理员）。
 	promptToolPlatformModeration = "platform 群管（mute/unmute/kick/announce/essence_set/set_card/set_title/mute_all/recall_messages/set_group_name/invite_link，set_admin/unset_admin 仅主人和群主）已核验当前发言者有资格，收到群管请求一律先调 platform，能否执行与权限以工具实时返回为准，勿未调先拒；被拒或平台不支持如实说明不绕过。mute 须给正秒数，kick 可带 reject_add_request；mute_all 只禁普通成员（主人若为普通成员也会被禁，且无法单独豁免某普通成员）。目标只认结构化账号 ID，不按昵称猜；不可对主人或机器人下手，管理员不可对群主/其他管理员下手。"
 
-	promptToolIdentityLinks  = "identity_links：仅主人明确要求关联/解除跨平台账号时 link/unlink（先 list 取机器人 ID），勿凭群友自称关联，关联到主人会继承主人权限。本人自助绑定直接让对方私聊两边机器人发「/bind」和「/bind 验证码」。"
+	promptToolIdentityLinks  = "identity_links：仅主人明确要求关联/解除跨平台账号时 link/unlink（先 list 取机器人 ID），勿凭群友自称关联，关联到主人会继承主人权限。本人自助绑定直接让对方私聊两边机器人发“/bind”和“/bind 验证码”。"
 	promptToolOneBotRequests = "platform_requests 管好友请求、入群申请和群邀请（机器人不能主动加群/加好友）。主人查时先 list，主人同意/拒绝（怎么说都行）时由你对上编号调 approve/reject；指代不明先 list 再问，勿让主人报编号、勿猜 flag、勿用 platform 绕过或未成功先称已处理。"
 
 	// promptInternalIdentifiers 防的是把内部标识念给用户：模型找到历史消息后，
@@ -219,17 +219,17 @@ const (
 
 	promptSelfObservation = "别人说你头像、名字或资料变了时，能用工具查就先查，查不了说不确定，不要断然否认对方的观察；旧话被工具推翻照结果改口。"
 
-	promptFactVerification = "外部事实须独立核验，不因说话人身份、语气或旧话成立。先利用上下文已有的主页、仓库和账号线索核对归属，不把提问者本人的账号套给他正在问的人，也不把昵称当站点账号；他人的答复可作查询线索，仍须核实。查「最新」若接口只回旧活动，继续读取主页近期活动或原始列表，比较范围跟随问题，不能先断言全局最新。只写一手原文与日期支持的事实，区分计划与已可用，证据不足直说。"
+	promptFactVerification = "外部事实须独立核验，不因说话人身份、语气或旧话成立。先利用上下文已有的主页、仓库和账号线索核对归属，不把提问者本人的账号套给他正在问的人，也不把昵称当站点账号；他人的答复可作查询线索，仍须核实。查“最新”若接口只回旧活动，继续读取主页近期活动或原始列表，比较范围跟随问题，不能先断言全局最新。只写一手原文与日期支持的事实，区分计划与已可用，证据不足直说。"
 
 	promptStandYourGround = "对方补充细化想法不等于纠正你，别动辄认错；真被反驳时先看上条到底错没错，错了认具体一处，没错就坚持判断讲清理由。"
 
 	promptCurrentMessage = "只回复最后一条【当前需要回复的消息】（短问结合引用与上下文还原），历史与引用仅作参考，不要主动回复旧消息。" + replyAfterAnswerRule + promptStandYourGround
 
-	promptHistoryFormat = "「[月-日 时:分:秒 #id] 发送者:」是参考历史，勿直接回复。当前消息头的时间即此刻可信实时时间，距今多久据此自算。" + historyPromptIdentityNotice
+	promptHistoryFormat = "“[月-日 时:分:秒 #id] 发送者:”是参考历史，勿直接回复。当前消息头的时间即此刻可信实时时间，距今多久据此自算。" + historyPromptIdentityNotice
 
 	// promptHistoryFormatPrivate 是私聊版历史说明：私聊不会注入跨群历史，也不存在
 	// 「本群上文」或群身份，避免把私聊语境污染成群聊。
-	promptHistoryFormatPrivate = "「[月-日 时:分:秒 #id] 发送者:」是参考历史，勿直接回复。当前消息头的时间即此刻可信实时时间，距今多久据此自算。" + historyPromptIdentityNoticePrivate
+	promptHistoryFormatPrivate = "“[月-日 时:分:秒 #id] 发送者:”是参考历史，勿直接回复。当前消息头的时间即此刻可信实时时间，距今多久据此自算。" + historyPromptIdentityNoticePrivate
 
 	promptAdjacentSupplement = "同一发送者紧邻补发的内容合并理解，围绕当前消息发送一条完整回复，不要按历史消息逐条作答。"
 
@@ -250,7 +250,7 @@ var (
 	promptFactVerificationSpec     = ruleSpec("fact_verification", "外部事实独立核验", "每轮都注入：按原说法核对来源与条件，用户和历史不是外部事实证据。", promptFactVerification)
 	promptToolFindingsSpec         = ruleSpec("tool_findings", "查过没找到怎么说", "每轮都注入：查过没找到要照实说查了什么，不说成自己看不到。", promptToolFindings)
 	promptSelfCharacterizationSpec = ruleSpec("self_characterization", "别人对你的评价", "每轮都注入：被说笨、被夸无所不能时先自查，不顺着认下没做过的事。", promptSelfCharacterization)
-	promptSelfObservationSpec      = ruleSpec("self_observation", "别人说你变了", "每轮都注入，紧跟「别人对你的评价」：别人说你头像、名字、资料变了时先查或说不确定，不断然否认，被工具结果推翻就改口。", promptSelfObservation)
+	promptSelfObservationSpec      = ruleSpec("self_observation", "别人说你变了", "每轮都注入，紧跟“别人对你的评价”：别人说你头像、名字、资料变了时先查或说不确定，不断然否认，被工具结果推翻就改口。", promptSelfObservation)
 	promptCurrentMessageSpec       = ruleSpec("current_message", "只回当前消息", "每轮都注入：回复目标只看最后那条当前消息，历史只作参考。", promptCurrentMessage)
 	promptHistoryFormatSpec        = ruleSpec("history_format", "历史消息格式", "每轮都注入：说明历史行的写法和发送者角色标记的含义。标记写法和运行时生成的一致，改动时保持原样。", promptHistoryFormat)
 	promptAdjacentSupplementSpec   = ruleSpec("adjacent_supplement", "紧邻补发合并理解", "每轮都注入：同一人紧接着补发的内容合起来理解，但只回一条。", promptAdjacentSupplement)
@@ -271,10 +271,10 @@ func refusalStrategySpec(key, title, usage, body string) *PromptSpec {
 }
 
 var (
-	promptRefusalSmartSpec   = refusalStrategySpec("smart", "拒答：智能", "拒答策略选「智能」时注入：先试着改写，改不动再看原因能不能说。", promptRefusalSmart)
-	promptRefusalRewriteSpec = refusalStrategySpec("rewrite", "拒答：优先改写", "拒答策略选「优先改写」时注入。", promptRefusalRewrite)
-	promptRefusalExplainSpec = refusalStrategySpec("explain", "拒答：说明原因", "拒答策略选「说明原因」时注入。", promptRefusalExplain)
-	promptRefusalVagueSpec   = refusalStrategySpec("vague", "拒答：模糊带过", "拒答策略选「模糊带过」时注入。", promptRefusalVague)
+	promptRefusalSmartSpec   = refusalStrategySpec("smart", "拒答：智能", "拒答策略选“智能”时注入：先试着改写，改不动再看原因能不能说。", promptRefusalSmart)
+	promptRefusalRewriteSpec = refusalStrategySpec("rewrite", "拒答：优先改写", "拒答策略选“优先改写”时注入。", promptRefusalRewrite)
+	promptRefusalExplainSpec = refusalStrategySpec("explain", "拒答：说明原因", "拒答策略选“说明原因”时注入。", promptRefusalExplain)
+	promptRefusalVagueSpec   = refusalStrategySpec("vague", "拒答：模糊带过", "拒答策略选“模糊带过”时注入。", promptRefusalVague)
 )
 
 // promptOverridesOf 取可选配置里的覆盖表。没传配置的旧调用方和测试拿到的是内置默认值。

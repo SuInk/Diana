@@ -263,7 +263,7 @@ func validatePromptOverrides(overrides PromptOverrides) error {
 		if spec, _, ok := promptOverrideDefault(key); ok {
 			title = spec.Title
 		}
-		return fmt.Errorf("提示词「%s」不能超过 %d 字", title, PromptOverrideMaxRunes)
+		return fmt.Errorf("提示词“%s”不能超过 %d 字", title, PromptOverrideMaxRunes)
 	}
 	return nil
 }

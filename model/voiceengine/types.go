@@ -272,5 +272,5 @@ func directorySizeBytes(root string) int64 {
 var ErrEngineNotInstalled = errors.New("本地语音引擎尚未安装")
 
 func wrapEngineNotInstalled(name string) error {
-	return fmt.Errorf("%s：%w（请在「模型提供商 → 本地语音与唱歌引擎」一键安装）", name, ErrEngineNotInstalled)
+	return fmt.Errorf("%s：%w（请在“模型提供商 → 本地语音与唱歌引擎”一键安装）", name, ErrEngineNotInstalled)
 }

@@ -56,7 +56,7 @@ func classifyImageFailure(err error, timedOut bool, timeout time.Duration) image
 		return imageFailureAdvice{
 			Category: "not_configured",
 			Reason:   "还没有配置可用的图片模型",
-			Advice:   "请管理员在「模型」页给图片生成指定一个支持生图的配置档。",
+			Advice:   "请管理员在“模型”页给图片生成指定一个支持生图的配置档。",
 		}
 	case errors.Is(err, errContentPolicyRejection) || isContentPolicyRejection(err) ||
 		containsAny("moderation_blocked", "safety system", "image_generation_user_error"):
@@ -112,7 +112,7 @@ func classifyImageFailure(err error, timedOut bool, timeout time.Duration) image
 	return imageFailureAdvice{
 		Category: "other",
 		Reason:   strings.TrimRight(publicTaskErrorMessage(err), "。"),
-		Advice:   "稍后再试；仍然失败的话请管理员到「记录」里查看这条消息的调试记录。",
+		Advice:   "稍后再试；仍然失败的话请管理员到“记录”里查看这条消息的调试记录。",
 	}
 }
 

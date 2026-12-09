@@ -35,8 +35,8 @@ const (
 )
 
 var (
-	promptLineBreaksPreserveSpec = styleSpec("line_breaks.preserve", "保留段落换行", "「保留换行」打开时每轮注入。", promptLineBreaksPreserve)
-	promptLineBreaksCompactSpec  = styleSpec("line_breaks.compact", "收拢多余换行", "「保留换行」关闭时每轮注入，替代上一条。", promptLineBreaksCompact)
+	promptLineBreaksPreserveSpec = styleSpec("line_breaks.preserve", "保留段落换行", "“保留换行”打开时每轮注入。", promptLineBreaksPreserve)
+	promptLineBreaksCompactSpec  = styleSpec("line_breaks.compact", "收拢多余换行", "“保留换行”关闭时每轮注入，替代上一条。", promptLineBreaksCompact)
 )
 
 func replyLineBreakPrompt(cfg BotConfig) string {

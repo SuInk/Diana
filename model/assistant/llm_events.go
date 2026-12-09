@@ -162,7 +162,7 @@ func (r *Runtime) reportLLMEvent(event llmEvent) {
 		}
 		entry.Metadata["stream"] = event.Stream
 	case llmEventContextShrink:
-		entry.Message = fmt.Sprintf("模型「%s」报上下文超限，已收小到 %d tokens 重发", event.Model, event.MaxContextTokens)
+		entry.Message = fmt.Sprintf("模型“%s”报上下文超限，已收小到 %d tokens 重发", event.Model, event.MaxContextTokens)
 		entry.Metadata["max_context_tokens"] = event.MaxContextTokens
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
@@ -182,11 +182,11 @@ func llmFailoverMessage(event llmEvent, location *time.Location) string {
 		if location == nil {
 			location = time.Local
 		}
-		return fmt.Sprintf("模型配置「%s」%s，冷却到 %s 再试，已切到「%s」", from, reason, mark.until.In(location).Format("15:04:05"), to)
+		return fmt.Sprintf("模型配置“%s”%s，冷却到 %s 再试，已切到“%s”", from, reason, mark.until.In(location).Format("15:04:05"), to)
 	case mark.counted && mark.failures < mark.threshold:
-		return fmt.Sprintf("模型配置「%s」%s（连续第 %d/%d 次），这次先切到「%s」，下次仍先用它", from, reason, mark.failures, mark.threshold, to)
+		return fmt.Sprintf("模型配置“%s”%s（连续第 %d/%d 次），这次先切到“%s”，下次仍先用它", from, reason, mark.failures, mark.threshold, to)
 	default:
-		return fmt.Sprintf("模型配置「%s」%s，已切到「%s」", from, reason, to)
+		return fmt.Sprintf("模型配置“%s”%s，已切到“%s”", from, reason, to)
 	}
 }
 

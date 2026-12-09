@@ -120,7 +120,7 @@ func TestSynthesizeSpeechStopsOnContentPolicy(t *testing.T) {
 	if llm.MediaErrorKindOf(err) != llm.MediaErrorContentPolicy || backupCalls.Load() != 0 {
 		t.Fatalf("err=%v backupCalls=%d", err, backupCalls.Load())
 	}
-	if !strings.Contains(err.Error(), "「p1」") {
+	if !strings.Contains(err.Error(), "“p1”") {
 		t.Fatalf("error must name the route: %v", err)
 	}
 }

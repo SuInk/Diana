@@ -36,7 +36,7 @@ const dianaImageFixToolName = "image_fix"
 // imageFixMaxImages 是一次更正最多重写几张图。
 const imageFixMaxImages = 4
 
-const imageFixInstruction = "\n\n群友指出：「%s」。先对照画面核对这个说法：画面特征对得上，或者画面里没有能否定它的东西，就以它为准重写描述——相关的角色、作品、人物或物品直接按它写，注明「据群友更正」，不再写原来的判断，也不再标「疑似」；画面和它明显矛盾（比如说是猫，画面里是狗），就忽略它照常描述。"
+const imageFixInstruction = "\n\n群友指出：“%s”。先对照画面核对这个说法：画面特征对得上，或者画面里没有能否定它的东西，就以它为准重写描述——相关的角色、作品、人物或物品直接按它写，注明“据群友更正”，不再写原来的判断，也不再标“疑似”；画面和它明显矛盾（比如说是猫，画面里是狗），就忽略它照常描述。"
 
 // imageFixPrefix 是视觉模型重写失败时的兜底：原描述前面加一行更正，至少下次读到的
 // 人知道这里被纠正过。
@@ -54,13 +54,13 @@ func newDianaImageFixTool(r *Runtime, event MessageEvent) *dianaImageFixTool {
 func (t *dianaImageFixTool) Name() string { return dianaImageFixToolName }
 
 func (t *dianaImageFixTool) Description() string {
-	return "更正图片摘要。聊天里图片的摘要是视觉模型猜的，常认错角色、人物、作品、物品。群友说出某张图里其实是谁、是什么、出自哪里，而摘要写错了或没认出来时，必须调用它记下正确说法，否则下次有人发这张图你还会认错。你准备回「原来是X」「我认错了」「那我猜错了」时，就是该调用的时候，和回复一起调用。叫你的名字、评价、玩梗、提问、要表情包、说法和摘要一致都不算。"
+	return "更正图片摘要。聊天里图片的摘要是视觉模型猜的，常认错角色、人物、作品、物品。群友说出某张图里其实是谁、是什么、出自哪里，而摘要写错了或没认出来时，必须调用它记下正确说法，否则下次有人发这张图你还会认错。你准备回“原来是X”“我认错了”“那我猜错了”时，就是该调用的时候，和回复一起调用。叫你的名字、评价、玩梗、提问、要表情包、说法和摘要一致都不算。"
 }
 
 func (t *dianaImageFixTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"message_id", "fix"}, map[string]any{
 		"message_id": toolStringParam("那张图所在消息的 message_id，照抄 <image message_id=…> 或 <media message_id=…/> 里的值"),
-		"fix":        toolStringParam("一句完整的正确说法，有旧说法一并点出，如「这是舞萌的百合咲，不是蔚蓝档案的白洲梓」"),
+		"fix":        toolStringParam("一句完整的正确说法，有旧说法一并点出，如“这是舞萌的百合咲，不是蔚蓝档案的白洲梓”"),
 	})
 }
 

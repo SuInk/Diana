@@ -1227,7 +1227,7 @@ func (r *Runtime) Start(parent context.Context) error {
 			// 以前这条 return 走在清空 lastError 之前，接口看到的是「没在跑，也没有
 			// 错误」，前端只能显示成「等待连接」，看起来像接入端没连上，实际是压根
 			// 没启动过，原因只在进程的标准输出里。
-			err = fmt.Errorf("机器人「%s」配置无效：%w", profile.Name, err)
+			err = fmt.Errorf("机器人“%s”配置无效：%w", profile.Name, err)
 			r.lastError = err.Error()
 			r.updatedAt = time.Now()
 			r.mu.Unlock()
@@ -1416,7 +1416,7 @@ func validateEnabledProfiles(set ProfileSet) error {
 		// 平台已下线的机器人不建连，也不拦其它机器人的配置改动。
 		if resolved, err := set.ResolveConnection(profile); err == nil && resolved.Enabled && profileRunnable(resolved) {
 			if err := resolved.Validate(); err != nil {
-				return fmt.Errorf("机器人「%s」配置无效：%w", profile.Name, err)
+				return fmt.Errorf("机器人“%s”配置无效：%w", profile.Name, err)
 			}
 		}
 	}
@@ -3210,7 +3210,7 @@ var promptLegacyRouteInstructionSpec = registerPrompt(PromptSpec{
 	Key:      "routing.route_instruction.legacy",
 	Group:    PromptGroupRouting,
 	Title:    "旧版意图路由 · 任务说明",
-	Usage:    "没有启用「参与度」评分时，放在发给意图识别模型的那条消息开头，说明这一批群消息要判断什么。",
+	Usage:    "没有启用“参与度”评分时，放在发给意图识别模型的那条消息开头，说明这一批群消息要判断什么。",
 	Default:  legacyRouteInstruction,
 	Contract: legacyRouteInstructionContract,
 })
@@ -3219,7 +3219,7 @@ var promptParticipationRouteInstructionSpec = registerPrompt(PromptSpec{
 	Key:      "routing.route_instruction.participation",
 	Group:    PromptGroupRouting,
 	Title:    "接话评分 · 消息开头的任务说明",
-	Usage:    "启用「参与度」评分时，放在发给评分模型的那条消息开头。正文里点了 directed、score、reason 几个字段名，改动时保持不变。",
+	Usage:    "启用“参与度”评分时，放在发给评分模型的那条消息开头。正文里点了 directed、score、reason 几个字段名，改动时保持不变。",
 	Default:  participationRouteInstruction,
 	Contract: participationRouteInstructionContract,
 })
@@ -3413,7 +3413,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	if newImageEvidence && decision.ShouldReply && decision.RequestsResponse {
 		matchCtx, matchCancel := context.WithTimeout(ctx, avatarMatchTimeout)
 		if match, matchErr := r.matchCurrentGroupMemberAvatar(matchCtx, event); matchErr == nil && match.Matched {
-			event.avatarMatchContext = fmt.Sprintf("本地图片模式匹配确认：当前图片与本群成员「%s」的当前头像一致（相似度 %.3f，第二候选 %.3f）。这是运行时比对结果，不是视觉模型猜测。", match.DisplayName, match.Score, match.RunnerUpScore)
+			event.avatarMatchContext = fmt.Sprintf("本地图片模式匹配确认：当前图片与本群成员“%s”的当前头像一致（相似度 %.3f，第二候选 %.3f）。这是运行时比对结果，不是视觉模型猜测。", match.DisplayName, match.Score, match.RunnerUpScore)
 		}
 		matchCancel()
 	}
@@ -3933,7 +3933,7 @@ var promptSocialReplyGuardSpec = registerPrompt(PromptSpec{
 	Key:     "routing.social_reply_guard",
 	Group:   PromptGroupRouting,
 	Title:   "旧版意图路由 · 社交性回应",
-	Usage:   "旧版意图路由下打开「社交性回应」时追加：群友直接对机器人打招呼、夸奖、调侃也回一句。输出格式写在正文里，改动时保持字段名和取值（category、directed_at_bot 等）不变。",
+	Usage:   "旧版意图路由下打开“社交性回应”时追加：群友直接对机器人打招呼、夸奖、调侃也回一句。输出格式写在正文里，改动时保持字段名和取值（category、directed_at_bot 等）不变。",
 	Default: socialReplyGuard,
 })
 
@@ -7333,9 +7333,9 @@ func currentMessageOnlyMentionsOrReplies(event MessageEvent, text string) bool {
 // 人偶」。用户发的是一段视频，不是一叠图片，聊天里没人这么说话。
 //
 // 约束的是措辞，不是依据：只依据画面这条限制仍然写在上面那几句里。
-const videoFrameNarrationRule = "回答时一律称它为「视频」：不要出现「帧」「关键帧」「抽帧」「截图」这类字眼，" +
+const videoFrameNarrationRule = "回答时一律称它为“视频”：不要出现“帧”“关键帧”“抽帧”“截图”这类字眼，" +
 	"也不要按第几帧、第几张来叙述。抽帧是内部实现，用户发出来的是一段视频。" +
-	"唯一的例外是对方专门问你「怎么读的视频」这类实现问题，那时候可以照实说是抽了几张画面来看。"
+	"唯一的例外是对方专门问你“怎么读的视频”这类实现问题，那时候可以照实说是抽了几张画面来看。"
 
 func hasKnownResolverPlatformURL(event MessageEvent, text string) bool {
 	return len(knownResolverPlatformURLs(resolverSourceText(event, text))) > 0

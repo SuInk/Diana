@@ -426,7 +426,7 @@ func (m *PluginManager) ImportSearchProviders(imported []SearchProvider) error {
 		}
 		provider.ClearAPIKey = false
 		if providers, _, err = upsertSearchProvider(providers, keys, provider); err != nil {
-			return fmt.Errorf("搜索提供商「%s」：%w", provider.Name, err)
+			return fmt.Errorf("搜索提供商“%s”：%w", provider.Name, err)
 		}
 	}
 	materializeFreshSearchDefaults(&state)

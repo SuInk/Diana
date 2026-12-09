@@ -69,7 +69,7 @@ func (t *dianaBrowserHandoffTool) Description() string {
 
 func (t *dianaBrowserHandoffTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"reason", "task"}, map[string]any{
-		"reason":       toolStringParam(fmt.Sprintf("请主人做什么的动宾短语，如「登录小红书」，≤%d 字", browserHandoffReasonMaxRunes)),
+		"reason":       toolStringParam(fmt.Sprintf("请主人做什么的动宾短语，如“登录小红书”，≤%d 字", browserHandoffReasonMaxRunes)),
 		"task":         toolStringParam("写给醒来的自己：主人要什么、做到哪、接下来怎么做、最后回复什么"),
 		"wait_minutes": toolIntParam(fmt.Sprintf("最多等几分钟，默认 %d", defaultBrowserHandoffMinutes), 1, maxBrowserHandoffMinutes),
 	})
@@ -139,7 +139,7 @@ func (t *dianaBrowserHandoffTool) Run(ctx context.Context, input map[string]any)
 	}); err != nil {
 		return "", err
 	}
-	notice := fmt.Sprintf("%s这一步得你亲手来：打开控制台的「浏览器」页点「开始处理」，弄好了点「完成」，我接着往下做（%d 分钟内有效）",
+	notice := fmt.Sprintf("%s这一步得你亲手来：打开控制台的“浏览器”页点“开始处理”，弄好了点“完成”，我接着往下做（%d 分钟内有效）",
 		reason, minutes)
 	body, err := json.Marshal(browserHandoffResult{OK: true, Notice: notice, Message: "已经请主人接手，这一轮到此结束"})
 	if err != nil {
@@ -179,7 +179,7 @@ func (r *Runtime) resumeAfterBrowserHandoff(job browserHandoffJob, outcome strin
 		return
 	case browserHandoffExpired:
 		// 没人处理不值得再跑一轮模型，说一声就好。
-		_ = browserHandoffSend(r, ctx, job.event, fmt.Sprintf("「%s」那一步等了 %d 分钟没人处理，先搁着了，需要的话再叫我",
+		_ = browserHandoffSend(r, ctx, job.event, fmt.Sprintf("“%s”那一步等了 %d 分钟没人处理，先搁着了，需要的话再叫我",
 			job.reason, int(job.wait/time.Minute)))
 		return
 	case browserHandoffDone, browserHandoffFailed:
@@ -193,12 +193,12 @@ func (r *Runtime) resumeAfterBrowserHandoff(job browserHandoffJob, outcome strin
 	if !relationship.Owner {
 		return
 	}
-	result := fmt.Sprintf("主人已经在内置浏览器里做完了「%s」，浏览器交还给你了。先确认页面确实到了该到的状态（比如已经登录），再接着把待办做完，最后把结果告诉主人。", job.reason)
+	result := fmt.Sprintf("主人已经在内置浏览器里做完了“%s”，浏览器交还给你了。先确认页面确实到了该到的状态（比如已经登录），再接着把待办做完，最后把结果告诉主人。", job.reason)
 	if job.answer != "" {
-		result = fmt.Sprintf("「%s」要的东西主人已经直接在聊天里发来了：%s。用 browser 的 type 把它填进页面对应的输入框，确认进入下一步，再接着把待办做完，最后把结果告诉主人。", job.reason, job.answer)
+		result = fmt.Sprintf("“%s”要的东西主人已经直接在聊天里发来了：%s。用 browser 的 type 把它填进页面对应的输入框，确认进入下一步，再接着把待办做完，最后把结果告诉主人。", job.reason, job.answer)
 	}
 	if outcome == browserHandoffFailed {
-		result = fmt.Sprintf("主人表示「%s」这一步做不了。不要再为同一步请主人接手；能换个办法就换，换不了就简短告诉主人现在卡在哪。", job.reason)
+		result = fmt.Sprintf("主人表示“%s”这一步做不了。不要再为同一步请主人接手；能换个办法就换，换不了就简短告诉主人现在卡在哪。", job.reason)
 	}
 	messages := []llm.Message{
 		{

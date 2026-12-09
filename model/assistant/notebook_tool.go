@@ -64,7 +64,7 @@ func (t *dianaNotebookTool) Description() string {
 	return `维护 Diana 的笔记本，记需要长期准确的事：梗和黑话、群规、偏好忌口、事件、待办、人物。` +
 		`命中的条目会自动出现在【笔记本命中】里，对方问某个说法什么意思或要翻笔记本时才 get/list。` +
 		`有人解释了没记过的说法、或用法和现有释义明显不同时，不等吩咐就 upsert；同一个词改原条目并在 note 写改了什么，不另建。` +
-		`一个人说某条「不对」先记成补充，回复说清两种用法各是谁的。没人解释、自己也拿不准就不记，普通词、一次性玩笑和随口闲聊不记。`
+		`一个人说某条“不对”先记成补充，回复说清两种用法各是谁的。没人解释、自己也拿不准就不记，普通词、一次性玩笑和随口闲聊不记。`
 }
 
 // InputSchema 声明参数契约。aliases 的说明保留「没有触发词基本命不中」：
@@ -141,7 +141,7 @@ func (t *dianaNotebookTool) get(ctx context.Context, store NotebookStore, input 
 	return marshalDianaNotebookResult(dianaNotebookResult{
 		OK:      true,
 		Action:  "missing",
-		Message: "笔记本里没有「" + term + "」。如果这轮对话里有人解释了它，可以用 upsert 记下来。",
+		Message: "笔记本里没有“" + term + "”。如果这轮对话里有人解释了它，可以用 upsert 记下来。",
 	})
 }
 
@@ -223,7 +223,7 @@ func (t *dianaNotebookTool) upsert(ctx context.Context, store NotebookStore, inp
 	}
 	// 全局条目在按会话分本时归主人管，和删改（resolveWritableEntry）同一口径，补充说法也不行。
 	if found && isNotebookGlobalScope(existingScope) && !shared && !t.relationship.Owner {
-		return "", fmt.Errorf("「%s」是全局条目，只有主人能改", existing.Term)
+		return "", fmt.Errorf("“%s”是全局条目，只有主人能改", existing.Term)
 	}
 	// 没记作者的条目（控制台旧写入、作者列出现之前的老条目）只认主人定稿：以前空作者被当成
 	// 「谁都能改」，主人在控制台立的世界书、群规，群友一句话就能覆盖。
@@ -235,7 +235,7 @@ func (t *dianaNotebookTool) upsert(ctx context.Context, store NotebookStore, inp
 			return marshalDianaNotebookResult(dianaNotebookResult{
 				OK:      true,
 				Action:  "unchanged",
-				Message: "「" + existing.Term + "」已经有同样的说法，没有改动。",
+				Message: "“" + existing.Term + "”已经有同样的说法，没有改动。",
 				Scope:   existingScope,
 				Entry:   &existing,
 			})
@@ -264,7 +264,7 @@ func (t *dianaNotebookTool) upsert(ctx context.Context, store NotebookStore, inp
 		return marshalDianaNotebookResult(dianaNotebookResult{
 			OK:      true,
 			Action:  "supplemented",
-			Message: "「" + entry.Term + "」已有释义（" + author + " 记的），这次的说法记为补充说法并存，没有覆盖原释义。回复时两种说法都可以提，说清各是谁的用法；主人或当初记它的人确认后才会改成主释义。",
+			Message: "“" + entry.Term + "”已有释义（" + author + " 记的），这次的说法记为补充说法并存，没有覆盖原释义。回复时两种说法都可以提，说清各是谁的用法；主人或当初记它的人确认后才会改成主释义。",
 			Scope:   entry.ScopeKey,
 			Entry:   &entry,
 		})
@@ -294,9 +294,9 @@ func (t *dianaNotebookTool) upsert(ctx context.Context, store NotebookStore, inp
 	if err != nil {
 		return "", err
 	}
-	action, message := "updated", "已更新「"+entry.Term+"」的释义，这是第 "+itoa(entry.Version)+" 版。"
+	action, message := "updated", "已更新“"+entry.Term+"”的释义，这是第 "+itoa(entry.Version)+" 版。"
 	if created {
-		action, message = "created", "已记住「"+entry.Term+"」。"
+		action, message = "created", "已记住“"+entry.Term+"”。"
 	}
 	return marshalDianaNotebookResult(dianaNotebookResult{
 		OK:      true,
@@ -334,7 +334,7 @@ func (t *dianaNotebookTool) delete(ctx context.Context, store NotebookStore, inp
 		return marshalDianaNotebookResult(dianaNotebookResult{
 			OK:      true,
 			Action:  "already_deleted",
-			Message: "「" + entry.Term + "」之前已经作废过了。",
+			Message: "“" + entry.Term + "”之前已经作废过了。",
 			Scope:   scope,
 			Entry:   &entry,
 		})
@@ -346,12 +346,12 @@ func (t *dianaNotebookTool) delete(ctx context.Context, store NotebookStore, inp
 		return "", err
 	}
 	if !found {
-		return "", fmt.Errorf("笔记本里没有「%s」", term)
+		return "", fmt.Errorf("笔记本里没有“%s”", term)
 	}
 	return marshalDianaNotebookResult(dianaNotebookResult{
 		OK:      true,
 		Action:  "deleted",
-		Message: "已作废「" + deleted.Term + "」，修订记录还留着，说错了可以 restore 回来。",
+		Message: "已作废“" + deleted.Term + "”，修订记录还留着，说错了可以 restore 回来。",
 		Scope:   scope,
 		Entry:   &deleted,
 	})
@@ -372,12 +372,12 @@ func (t *dianaNotebookTool) restore(ctx context.Context, store NotebookStore, in
 		return "", err
 	}
 	if !found {
-		return "", fmt.Errorf("笔记本里没有「%s」", term)
+		return "", fmt.Errorf("笔记本里没有“%s”", term)
 	}
 	return marshalDianaNotebookResult(dianaNotebookResult{
 		OK:      true,
 		Action:  "restored",
-		Message: "已恢复「" + entry.Term + "」。",
+		Message: "已恢复“" + entry.Term + "”。",
 		Scope:   scope,
 		Entry:   &entry,
 	})
@@ -397,14 +397,14 @@ func (t *dianaNotebookTool) resolveWritableEntry(ctx context.Context, store Note
 			continue
 		}
 		if isNotebookGlobalScope(scope) && !shared && !t.relationship.Owner {
-			return "", NotebookEntry{}, fmt.Errorf("「%s」是全局条目，只有主人能改", entry.Term)
+			return "", NotebookEntry{}, fmt.Errorf("“%s”是全局条目，只有主人能改", entry.Term)
 		}
 		if !t.relationship.Owner && (entry.AuthorUserID == "" || entry.AuthorUserID != strings.TrimSpace(t.event.UserID)) {
-			return "", NotebookEntry{}, fmt.Errorf("「%s」不是你记下的条目，只有主人或当初记它的人能改", entry.Term)
+			return "", NotebookEntry{}, fmt.Errorf("“%s”不是你记下的条目，只有主人或当初记它的人能改", entry.Term)
 		}
 		return scope, entry, nil
 	}
-	return "", NotebookEntry{}, fmt.Errorf("笔记本里没有「%s」", term)
+	return "", NotebookEntry{}, fmt.Errorf("笔记本里没有“%s”", term)
 }
 
 func marshalDianaNotebookResult(result dianaNotebookResult) (string, error) {

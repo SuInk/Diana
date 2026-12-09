@@ -246,9 +246,9 @@ func (t *dianaBrowserHandoffTool) llmBrowserSolveGuidance(reason string) (string
 // 由调用方回退到控制台交接。
 func (t *dianaBrowserHandoffTool) startBrowserQRHandoff(ctx context.Context, bridge agent.BuiltinBrowserBridge, session, reason, task, original string, wait time.Duration, qr *agent.BrowserQRCode) (string, error) {
 	minutes := int(wait / time.Minute)
-	text := fmt.Sprintf("「%s」这步要你扫一下：用对应的 App 扫上面这个码，扫完确认后我这边自动接着做（%d 分钟内有效，码过期了我会重发新的）", reason, minutes)
+	text := fmt.Sprintf("“%s”这步要你扫一下：用对应的 App 扫上面这个码，扫完确认后我这边自动接着做（%d 分钟内有效，码过期了我会重发新的）", reason, minutes)
 	if qr.ConsentClicked > 0 {
-		text = fmt.Sprintf("「%s」这步要你扫一下：协议我替你勾了，用对应的 App 扫上面这个码，扫完确认后我这边自动接着做（%d 分钟内有效，码过期了我会重发新的）", reason, minutes)
+		text = fmt.Sprintf("“%s”这步要你扫一下：协议我替你勾了，用对应的 App 扫上面这个码，扫完确认后我这边自动接着做（%d 分钟内有效，码过期了我会重发新的）", reason, minutes)
 	}
 	if _, err := t.runtime.deliverHandoffPrivately(ctx, t.event, text, qr.Image); err != nil {
 		return "", err
@@ -292,7 +292,7 @@ func (r *Runtime) watchBrowserHandoffQR(ctx context.Context, key string, bridge 
 	case "cancelled":
 		// 浏览器没了或新一轮顶上来：不打扰，让人重新说一遍。
 	default:
-		_ = browserHandoffSend(r, context.Background(), job.event, fmt.Sprintf("「%s」那张二维码等了 %d 分钟也没扫上，先搁着了，需要的话再叫我", reason, minutes))
+		_ = browserHandoffSend(r, context.Background(), job.event, fmt.Sprintf("“%s”那张二维码等了 %d 分钟也没扫上，先搁着了，需要的话再叫我", reason, minutes))
 	}
 }
 
@@ -300,7 +300,7 @@ func (r *Runtime) watchBrowserHandoffQR(ctx context.Context, key string, bridge 
 // 带着答案唤醒。
 func (t *dianaBrowserHandoffTool) startBrowserCodeHandoff(ctx context.Context, reason, task, original string, wait time.Duration) (string, error) {
 	minutes := int(wait / time.Minute)
-	text := fmt.Sprintf("「%s」需要验证码：收到后直接回给我（就是那一串数字），我填进去接着做；%d 分钟内有效", reason, minutes)
+	text := fmt.Sprintf("“%s”需要验证码：收到后直接回给我（就是那一串数字），我填进去接着做；%d 分钟内有效", reason, minutes)
 	if _, err := t.runtime.deliverHandoffPrivately(ctx, t.event, text, ""); err != nil {
 		return "", err
 	}

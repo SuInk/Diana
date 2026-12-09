@@ -83,20 +83,20 @@ func legacyProxySources(states map[string]PersistedPluginState, profiles []BotCo
 		}
 	}
 	resolver := states[resolverPluginID]
-	add("「链接解析」", resolver.Settings, legacyResolverProxyURL)
+	add("“链接解析”", resolver.Settings, legacyResolverProxyURL)
 	// 共用设置之前的老数据里，解析代理按机器人存过一份。
 	for _, id := range slices.Sorted(maps.Keys(resolver.ProfileSettings)) {
-		add("「链接解析」", resolver.ProfileSettings[id], legacyResolverProxyURL)
+		add("“链接解析”", resolver.ProfileSettings[id], legacyResolverProxyURL)
 	}
 	music := states[musicPluginID]
 	if mode, _ := music.Settings[legacyMusicProxyMode].(string); strings.TrimSpace(mode) == "custom" {
-		add("「音乐增强」", music.Settings, legacyMusicProxyURL)
+		add("“音乐增强”", music.Settings, legacyMusicProxyURL)
 	}
 	// 「沿用链接解析的代理」不用单独处理：解析代理已经排在最前面；「系统代理」由下面的环境变量覆盖。
 	for _, profile := range profiles {
 		if raw := strings.TrimSpace(profile.LegacyTelegramProxyURL); raw != "" {
 			name := firstNonEmpty(strings.TrimSpace(profile.Name), strings.TrimSpace(profile.ID))
-			sources = append(sources, legacyProxySource{label: "Telegram 机器人「" + name + "」", url: raw})
+			sources = append(sources, legacyProxySource{label: "Telegram 机器人“" + name + "”", url: raw})
 		}
 	}
 	for _, name := range legacyProxyEnvNames {

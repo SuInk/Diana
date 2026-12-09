@@ -89,7 +89,7 @@ func (t *phoneCallTool) Run(_ context.Context, input map[string]any) (string, er
 	if t.event.Kind == EventKindGroup && strings.TrimSpace(t.event.GroupID) != "" {
 		target.groupID, target.groupName = t.event.GroupID, t.event.GroupName
 		steps = "在客户端主窗口里：点顶部搜索框，输入群号 " + t.event.GroupID + " 回车打开群聊；点群聊标题栏右侧的电话图标（语音通话）；" +
-			"在弹出的选成员框里输入主人的账号 " + ready.ownerID + " 回车勾上，再点「确定」。每一步先截图或读元素看清楚再点。"
+			"在弹出的选成员框里输入主人的账号 " + ready.ownerID + " 回车勾上，再点“确定”。每一步先截图或读元素看清楚再点。"
 	} else {
 		steps = "在客户端主窗口里：点顶部搜索框，输入主人的账号 " + ready.ownerID + " 回车打开私聊；点会话标题栏右侧的电话图标（语音通话）。每一步先截图或读元素看清楚再点。"
 	}

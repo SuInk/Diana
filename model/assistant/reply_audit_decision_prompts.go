@@ -41,12 +41,12 @@ func registerAuditDecisionPrompts() map[string]auditDecisionPrompts {
 		})}
 		if q.Kind == llm.DecisionNoul {
 			prompts.trueCriteria = registerPrompt(PromptSpec{
-				Key: base + ".true", Group: PromptGroupAudit, Title: title + " · 什么算「是」",
-				Usage: "什么情况下这道是非题答「是」。", Default: q.TrueCriteria,
+				Key: base + ".true", Group: PromptGroupAudit, Title: title + " · 什么算“是”",
+				Usage: "什么情况下这道是非题答“是”。", Default: q.TrueCriteria,
 			})
 			prompts.falseCrit = registerPrompt(PromptSpec{
-				Key: base + ".false", Group: PromptGroupAudit, Title: title + " · 什么算「否」",
-				Usage: "什么情况下这道是非题答「否」。", Default: q.FalseCriteria,
+				Key: base + ".false", Group: PromptGroupAudit, Title: title + " · 什么算“否”",
+				Usage: "什么情况下这道是非题答“否”。", Default: q.FalseCriteria,
 			})
 		}
 		if q.Kind == llm.DecisionChoice {
@@ -56,7 +56,7 @@ func registerAuditDecisionPrompts() map[string]auditDecisionPrompts {
 			}
 			prompts.options = registerPrompt(PromptSpec{
 				Key: base + ".options", Group: PromptGroupAudit, Title: title + " · 各选项含义",
-				Usage:   "一行一个「值：描述」。冒号前的值不能改，只改描述；删掉的行、写错的值沿用内置描述。",
+				Usage:   "一行一个“值：描述”。冒号前的值不能改，只改描述；删掉的行、写错的值沿用内置描述。",
 				Default: strings.Join(lines, "\n"),
 			})
 		}

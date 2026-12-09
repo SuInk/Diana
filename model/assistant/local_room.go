@@ -208,7 +208,7 @@ func (r *Runtime) normalizeLocalRoom(room LocalRoom) (LocalRoom, error) {
 			return room, fmt.Errorf("没有 ID 为 %s 的机器人", id)
 		}
 		if r.profileDisabled(id) {
-			return room, fmt.Errorf("机器人「%s」已停用", firstNonEmpty(cfg.Name, id))
+			return room, fmt.Errorf("机器人“%s”已停用", firstNonEmpty(cfg.Name, id))
 		}
 		members = append(members, id)
 	}

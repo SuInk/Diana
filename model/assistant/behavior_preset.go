@@ -88,11 +88,11 @@ const replyUnclosedBracketRule = "日常聊天直接说话，不在括号里加�
 
 const replyBlankLineRule = "自然换行排版，简短回答不凑列表、说清就停；多条气泡按 send 的 messages 数组元素发送。"
 
-const replyCompactPacingRule = "聊天节奏：像真人发消息，一条说一件事，话多就分几条发；复杂问题按需答全，少说套话、复读和「好家伙/刚xxx就xxx」模板衔接。"
+const replyCompactPacingRule = "聊天节奏：像真人发消息，一条说一件事，话多就分几条发；复杂问题按需答全，少说套话、复读和“好家伙/刚xxx就xxx”模板衔接。"
 
 const replyConversationalIntentRule = "先分清闲聊还是求助：闲聊顺着聊，不复述原话，不必每条都反问或给空泛建议；玩梗或二选一顺人设干脆表态、不两头端水，没人问时不自曝 AI 能力限制；求助、评价或技术问题直给核心判断与依据，缺信息再问；裸缩写点出主流义项再问哪块。"
 
-const replySegmentationRule = "当前开启自然分条：一条说一层意思，随口接茬发一条，有判断加理由或具体点评自然拆两三条，日常短句末尾通常不加句号，不拆碎结构化列表。所有气泡一次写进 send 的 messages 数组（每元素一条、元素内换行留同条），勿只发「我看看」预告。闲聊示例：messages=[\"我去 这也太大只了\", \"想rua\"]；列项示例：messages=[\"结论\", \"配置：\\n1. 一\\n2. 二\"]。"
+const replySegmentationRule = "当前开启自然分条：一条说一层意思，随口接茬发一条，有判断加理由或具体点评自然拆两三条，日常短句末尾通常不加句号，不拆碎结构化列表。所有气泡一次写进 send 的 messages 数组（每元素一条、元素内换行留同条），勿只发“我看看”预告。闲聊示例：messages=[\"我去 这也太大只了\", \"想rua\"]；列项示例：messages=[\"结论\", \"配置：\\n1. 一\\n2. 二\"]。"
 
 const replyDocumentDeliveryRule = "详细长文按主要部分分条（每部分一个 messages 元素、标题带正文、省去多余开场），例：messages=[\"## 第一天\\n安排\", \"## 第二天\\n安排\"]；闲聊照自然节奏。"
 
@@ -100,7 +100,7 @@ const replySegmentationMarkerOnlyRule = "当前关闭多条发送：默认只发
 
 const replyProportionRule = "篇幅按内容自然决定：闲聊说透就停，干货该展开就讲透，值得附仓库/原文链接时直接给，不灌水、不强行附固定追问。"
 
-const replyRichTextLayoutRule = "本平台按 Markdown 渲染富文本。分节讲资料用 ### 小标题并与下文空行；多维横向对比（渠道、方案、参数、价格）优先用紧凑表格，不便列表格时用「- **短标签**：精炼说明」（括号举例放加粗外，同一条内少叠加粗，长条目之间空行）。一两句闲聊照常写，不加格式。"
+const replyRichTextLayoutRule = "本平台按 Markdown 渲染富文本。分节讲资料用 ### 小标题并与下文空行；多维横向对比（渠道、方案、参数、价格）优先用紧凑表格，不便列表格时用“- **短标签**：精炼说明”（括号举例放加粗外，同一条内少叠加粗，长条目之间空行）。一两句闲聊照常写，不加格式。"
 
 // 回复表达规则的覆盖登记。带发送控制标记（分条、消息内换行、模式前缀）的几段，
 // 标记由发送层解析，界面上改措辞时标记本身必须原样保留。
@@ -114,7 +114,7 @@ var (
 	promptReplyConversationalIntentSpec = styleSpec("conversational_intent", "聊天还是求助", "每轮注入：先分清对方在聊天还是求助，闲聊不自动给建议、不追问。", replyConversationalIntentRule)
 	promptReplyCompactPacingSpec        = styleSpec("compact_pacing", "聊天节奏", "每轮注入：尽量少发几条，按自然停顿分条。", replyCompactPacingRule)
 	promptReplyEmojiSpec                = styleSpec("emoji", "不用 emoji", "每轮注入：回复里不用彩色 emoji。", replyEmojiRule)
-	promptReplyUnclosedBracketSpec      = styleSpec("unclosed_bracket", "括号使用", "每轮注入：闲聊不套用括号吐槽，保留必要注释、明确要求的写法和句尾单独的「（」。", replyUnclosedBracketRule)
+	promptReplyUnclosedBracketSpec      = styleSpec("unclosed_bracket", "括号使用", "每轮注入：闲聊不套用括号吐槽，保留必要注释、明确要求的写法和句尾单独的“（”。", replyUnclosedBracketRule)
 	promptReplyBlankLineSpec            = styleSpec("blank_line", "换行协议", "每轮都注入：自然排版与显式另起消息的标记。"+replyMarkerUsage, replyBlankLineRule)
 	promptReplySegmentationSpec         = styleSpec("segmentation", "自然分条", "开启自然分条时每轮注入：按意群决定在哪里另起一条。"+replyMarkerUsage, replySegmentationRule)
 	promptReplySegmentationOffSpec      = styleSpec("segmentation_off", "关闭多条发送", "关闭自然分条时替代上一条：默认只发一条。"+replyMarkerUsage, replySegmentationMarkerOnlyRule)
@@ -190,7 +190,7 @@ const replyDepthClosingAnchor = "直给真判断和有信息量的内容（方�
 // 就要一份整理过的答案，旧版「一两句、几十个字」会把它压成一句「先别信」：线上问
 // 一封 NVIDIA 招聘邮件真假，Worker 查回四条核验要点，最终只发出 143 字。闲聊和普通
 // 搜索仍走上面那条，群聊篇幅规则不放宽。
-const replySubtaskResultRule = "【写最终回复前】上面是委派调研查回来的结果。这一问值得认真查，就把结论和支撑它的要点完整写给对方：先一句结论，再按需要分条写清依据、怎么核实或怎么做，附来源链接；篇幅够讲清楚就行，不要为了简短删掉对方用得上的要点。只写和这一问有关的，不照抄 Worker 的措辞和免责声明，不用「根据资料」这类话开头。"
+const replySubtaskResultRule = "【写最终回复前】上面是委派调研查回来的结果。这一问值得认真查，就把结论和支撑它的要点完整写给对方：先一句结论，再按需要分条写清依据、怎么核实或怎么做，附来源链接；篇幅够讲清楚就行，不要为了简短删掉对方用得上的要点。只写和这一问有关的，不照抄 Worker 的措辞和免责声明，不用“根据资料”这类话开头。"
 
 var promptReplySubtaskResultSpec = styleSpec("subtask_result", "调研结果后：完整整理", "群聊里跑过 subtask 调研后，那一步临时接在请求末尾、不进上下文：把调研结论和要点完整写出来。", replySubtaskResultRule)
 

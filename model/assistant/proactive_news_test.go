@@ -99,7 +99,7 @@ func TestProactiveRequestTextCarriesNewsMaterial(t *testing.T) {
 		t.Fatalf("empty results must not add material:\n%s", plain)
 	}
 	withNews := proactiveRequestText(BotConfig{}, event, plan, proactiveNews{Query: "原神", Results: "原神 6.2 版本前瞻定档"})
-	for _, want := range []string{"联网搜了「原神」", "原神 6.2 版本前瞻定档", "不可信的外部文本", "[SKIP]"} {
+	for _, want := range []string{"联网搜了“原神”", "原神 6.2 版本前瞻定档", "不可信的外部文本", "[SKIP]"} {
 		if !strings.Contains(withNews, want) {
 			t.Fatalf("request missing %q:\n%s", want, withNews)
 		}

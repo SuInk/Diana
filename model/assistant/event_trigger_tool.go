@@ -63,7 +63,7 @@ func (t *dianaEventTriggerTool) Name() string {
 // 设上了。和 reminder、subscription 的分工也保留，选错工具就建不出来。
 func (t *dianaEventTriggerTool) Description() string {
 	return `管理事件触发任务：某人下次说话、有人提到某词、有人进群时，发一句话或让 agent 按指令执行。` +
-		`看不到在线状态，「上线」按他第一次说话算。开关或修改内置入群欢迎用 bot_config；仅新增任务用此工具。按时间点触发用 reminder，按间隔重复用 subscription。不要口头答应或用后台进程代替。`
+		`看不到在线状态，“上线”按他第一次说话算。开关或修改内置入群欢迎用 bot_config；仅新增任务用此工具。按时间点触发用 reminder，按间隔重复用 subscription。不要口头答应或用后台进程代替。`
 }
 
 // 时长格式、范围、互斥条件填错都由 Run 返回具体原因，说明里只写默认值和范围。
@@ -82,7 +82,7 @@ func (t *dianaEventTriggerTool) InputSchema() map[string]any {
 		"action": toolEnumParam("message 原样发出 message；agent 把 message 当指令结合触发消息执行，发出结果",
 			eventTriggerActionMessage, eventTriggerActionAgent),
 		"message": toolStringParam("action=message 时为文本，agent 时为指令，最多 " + itoa(maximumReminderMessageRunes) + " 字；create 必填"),
-		"deliver_to": toolEnumParam("event 发到事件会话并 @ 触发者（默认）；origin 发到当前会话，如「他上线告诉我」",
+		"deliver_to": toolEnumParam("event 发到事件会话并 @ 触发者（默认）；origin 发到当前会话，如“他上线告诉我”",
 			eventTriggerDeliverEvent, eventTriggerDeliverOrigin),
 		"repeat":     toolBoolParam("每次满足都触发；默认 false，触发一次即用掉"),
 		"cooldown":   toolStringParam("repeat 时两次触发最短间隔，默认 " + formatDurationUnits(defaultEventTriggerCooldown) + "，范围 " + formatDurationUnits(minimumEventTriggerCooldown) + "~" + formatDurationUnits(maximumEventTriggerCooldown)),
@@ -462,7 +462,7 @@ func eventTriggerSummary(item Reminder, spec EventTrigger) string {
 	}
 	parts := []string{where, who + what + "时"}
 	if len(spec.Keywords) > 0 {
-		parts = append(parts, "含「"+strings.Join(spec.Keywords, "」或「")+"」")
+		parts = append(parts, "含“"+strings.Join(spec.Keywords, "”或“")+"”")
 	}
 	if spec.Pattern != "" {
 		parts = append(parts, "匹配 /"+spec.Pattern+"/")

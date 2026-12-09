@@ -318,7 +318,7 @@ func (t *GrepTool) Name() string           { return "grep" }
 func (t *GrepTool) CodeModeParallel() bool { return true }
 
 func (t *GrepTool) Description() string {
-	return `在工作目录内按内容检索文件，返回「路径:行号: 内容」。定位代码或配置比逐个 read 快。`
+	return `在工作目录内按内容检索文件，返回“路径:行号: 内容”。定位代码或配置比逐个 read 快。`
 }
 
 func (t *GrepTool) InputSchema() map[string]any {

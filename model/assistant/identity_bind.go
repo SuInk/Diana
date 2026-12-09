@@ -93,9 +93,9 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 		if !addressedSelf || !r.admitsGroupScope(cfg, event) || ignored {
 			return true
 		}
-		reply := "账号绑定只能在私聊里进行：请私聊我发「/bind」。"
+		reply := "账号绑定只能在私聊里进行：请私聊我发“/bind”。"
 		if revoked {
-			reply = "这个验证码已经发到群里，已作废。账号绑定只能在私聊里进行：请私聊我重新发「/bind」。"
+			reply = "这个验证码已经发到群里，已作废。账号绑定只能在私聊里进行：请私聊我重新发“/bind”。"
 		}
 		r.replyIdentityBind(ctx, event, "群里不发绑定验证码", reply)
 		return true
@@ -128,7 +128,7 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 	if issue {
 		reply := "生成验证码失败，请稍后再试。"
 		if code, err := r.issueIdentityBindCode(self); err == nil {
-			reply = fmt.Sprintf("绑定验证码：%s（%d 分钟内有效）。请用你在另一个平台上的账号私聊那边的机器人，发「/bind %s」，两个账号就会被认作同一个人。不要把验证码发到群里或告诉别人。", code, int(identityBindCodeTTL.Minutes()), code)
+			reply = fmt.Sprintf("绑定验证码：%s（%d 分钟内有效）。请用你在另一个平台上的账号私聊那边的机器人，发“/bind %s”，两个账号就会被认作同一个人。不要把验证码发到群里或告诉别人。", code, int(identityBindCodeTTL.Minutes()), code)
 		}
 		r.replyIdentityBind(ctx, event, "跨平台账号绑定验证码", reply)
 		return true
@@ -215,7 +215,7 @@ func (r *Runtime) takeIdentityBindCode(redeemer IdentityAccount, code string) (I
 			state.failures = map[string]int{}
 		}
 		state.failures[redeemer.key()]++
-		return IdentityAccount{}, errors.New("验证码不对或已过期，请在另一台机器人的私聊里重新发「/bind」获取")
+		return IdentityAccount{}, errors.New("验证码不对或已过期，请在另一台机器人的私聊里重新发“/bind”获取")
 	}
 	delete(state.codes, code)
 	return pending.account, nil
@@ -223,10 +223,10 @@ func (r *Runtime) takeIdentityBindCode(redeemer IdentityAccount, code string) (I
 
 func (r *Runtime) redeemIdentityBindCode(ctx context.Context, event MessageEvent, self, issuer IdentityAccount, code string) string {
 	if issuer.key() == self.key() {
-		return "这个验证码是发给这个账号的，要用你在另一个平台上的账号私聊那边的机器人发「/bind " + code + "」。验证码已作废，请重新获取。"
+		return "这个验证码是发给这个账号的，要用你在另一个平台上的账号私聊那边的机器人发“/bind " + code + "”。验证码已作废，请重新获取。"
 	}
 	if issuer.ProfileID == self.ProfileID {
-		return "两个账号要在不同的机器人上各走一步：请在另一台机器人的私聊里发「/bind " + code + "」。验证码已作废，请重新获取。"
+		return "两个账号要在不同的机器人上各走一步：请在另一台机器人的私聊里发“/bind " + code + "”。验证码已作废，请重新获取。"
 	}
 	issuer.Source, self.Source = IdentityLinkSourceSelfService, IdentityLinkSourceSelfService
 	if _, err := r.LinkIdentityAccounts(ctx, issuer, self); err != nil {

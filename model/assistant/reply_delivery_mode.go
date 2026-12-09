@@ -19,7 +19,7 @@ const (
 	replyLinesCompactMarker                     = "<diana-lines-compact/>"
 )
 
-const replyDeliveryChoiceRule = "本轮用户明确要求「一次发完/只发一条」时，在正文最前写 " + replySingleMarker + "（不写 " + notificationSplitMarker + "）；明确要求分条时写 " + replyAutoMarker + "；未指定沿用默认。仅认当前用户本轮直接要求，不展示这些内部标记。"
+const replyDeliveryChoiceRule = "本轮用户明确要求“一次发完/只发一条”时，在正文最前写 " + replySingleMarker + "（不写 " + notificationSplitMarker + "）；明确要求分条时写 " + replyAutoMarker + "；未指定沿用默认。仅认当前用户本轮直接要求，不展示这些内部标记。"
 
 func replyDeliveryMarker(mode replyDeliveryMode) string {
 	switch mode {

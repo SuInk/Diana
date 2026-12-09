@@ -163,7 +163,7 @@ func (*QQJoinApprovalPlugin) Handle(context.Context, PluginRequest) (*PluginResp
 // QQOfficialJoinStrategy 供控制台按机器人管理入群自动审批策略。
 func (r *Runtime) QQOfficialJoinStrategy(ctx context.Context, profileID string, req QQJoinStrategyRequest) (map[string]any, error) {
 	if r.profileDisabled(profileID) || !r.plugins.EnabledWithOverrides(qqJoinApprovalPluginID, r.plugins.ProfileOverrides(profileID)) {
-		return nil, fmt.Errorf("这台机器人没有启用「QQ 入群自动审批」插件")
+		return nil, fmt.Errorf("这台机器人没有启用“QQ 入群自动审批”插件")
 	}
 	channel, ok := channelFor[QQJoinStrategyChannel](r, profileID)
 	if !ok {
@@ -204,7 +204,7 @@ func qqJoinApprovalSettings() []PluginSettingSpec {
 		}, Scopes: scopes},
 		{Key: qqJoinSettingApproveWords, Label: "通过关键词", Description: "验证消息、问答答案或昵称含其中任一词就通过，每行一个。", Type: PluginSettingTypeText, Default: "", Rows: 3, Scopes: scopes, ShowWhen: when(qqJoinModeKeywords, qqJoinModeBoth)},
 		{Key: qqJoinSettingRejectWords, Label: "拒绝关键词", Description: "含其中任一词就拒绝，优先于通过关键词，每行一个。", Type: PluginSettingTypeText, Default: "", Rows: 2, Scopes: scopes, ShowWhen: when(qqJoinModeKeywords, qqJoinModeBoth)},
-		{Key: qqJoinSettingLLMRequirement, Label: "入群要求", Description: "写给模型看的放行标准，例如「只收本校学生，验证消息要写学院和年级；广告号拒绝」。", Type: PluginSettingTypeText, Default: "", Fallback: qqJoinDefaultLLMRequirement, Rows: 3, Scopes: scopes, ShowWhen: when(qqJoinModeLLM, qqJoinModeBoth)},
+		{Key: qqJoinSettingLLMRequirement, Label: "入群要求", Description: "写给模型看的放行标准，例如“只收本校学生，验证消息要写学院和年级；广告号拒绝”。", Type: PluginSettingTypeText, Default: "", Fallback: qqJoinDefaultLLMRequirement, Rows: 3, Scopes: scopes, ShowWhen: when(qqJoinModeLLM, qqJoinModeBoth)},
 		{Key: qqJoinSettingLLMModel, Label: "判断用的模型", Type: PluginSettingTypeLLMProfile, Default: "", Scopes: scopes, ShowWhen: when(qqJoinModeLLM, qqJoinModeBoth)},
 		{Key: qqJoinSettingRejectDelay, Label: "拒绝前等待", Description: "0 表示立即拒绝；期间有人手动处理过就不再动。", Type: PluginSettingTypeNumber, Default: 0, Min: settingRange(0), Max: settingRange(1440), Step: 1, Unit: "分钟", Scopes: scopes, ShowWhen: when(qqJoinModeKeywords, qqJoinModeLLM, qqJoinModeBoth)},
 	}

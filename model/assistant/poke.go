@@ -210,7 +210,7 @@ func (t *dianaPokeTool) Run(ctx context.Context, input map[string]any) (string, 
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf(`{"ok":true,"user_id":%q,"action":%q,"message":"已经戳了对方一下，正文里不要再说「我戳了你」。"}`, target, action), nil
+	return fmt.Sprintf(`{"ok":true,"user_id":%q,"action":%q,"message":"已经戳了对方一下，正文里不要再说“我戳了你”。"}`, target, action), nil
 }
 
 // pokeTargetInEvent 核对目标确实出现在当前这条消息里。

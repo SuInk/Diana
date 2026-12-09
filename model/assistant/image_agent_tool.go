@@ -31,7 +31,7 @@ const (
 
 // errImageEditSourceNotFound 在受理时返回给模型，模型据此让用户补图，
 // 不会先答应「在画了」。
-var errImageEditSourceNotFound = errors.New("没有找到可编辑的图片：当前消息、引用链和明确指定的历史消息里都没有可用原图。这次没有开始画，不要对用户说「在画了」；要改的图在聊天记录或「稍早发的图」里的话，把它的 message_id 填进 source_message_ids 重新调用，否则请让用户重新发送图片，或直接引用那张图片再说要怎么改")
+var errImageEditSourceNotFound = errors.New("没有找到可编辑的图片：当前消息、引用链和明确指定的历史消息里都没有可用原图。这次没有开始画，不要对用户说“在画了”；要改的图在聊天记录或“稍早发的图”里的话，把它的 message_id 填进 source_message_ids 重新调用，否则请让用户重新发送图片，或直接引用那张图片再说要怎么改")
 
 const (
 	dianaImageToolName       = "image"
@@ -75,7 +75,7 @@ type dianaImageToolResult struct {
 // imagePendingNote 跟着受理成功的工具结果一起给模型。
 // 「讲清准备画什么」和「send 带 task_state=pending」以前写在系统提示词里：受理之后才用得上，
 // 跟着结果给，模型正好在写这条回复时读到。
-const imagePendingNote = "图还在后台画，用户现在还看不到，画完由运行时自动发出。send 时带 task_state=pending，用一句话说这次准备画什么（主体、动作、场景），让对方知道是不是他要的；别只回「已受理」。这条回复只能按「还没看到图」来写：别说画好了，也别评价成品的构图、配色和画风。挂按钮的话写等图时能说的话，比如补充要求、换个方向、问还要多久；不要写「好可爱」「再来一张」「还能改改吗」这类看过成品才会说的话。"
+const imagePendingNote = "图还在后台画，用户现在还看不到，画完由运行时自动发出。send 时带 task_state=pending，用一句话说这次准备画什么（主体、动作、场景），让对方知道是不是他要的；别只回“已受理”。这条回复只能按“还没看到图”来写：别说画好了，也别评价成品的构图、配色和画风。挂按钮的话写等图时能说的话，比如补充要求、换个方向、问还要多久；不要写“好可爱”“再来一张”“还能改改吗”这类看过成品才会说的话。"
 
 // imageSourcesUsedNote 跟着 sources_used 一起给模型：光给一张来历表，模型未必会拿它
 // 去对自己的说法。
@@ -170,7 +170,7 @@ func (t *dianaImageTool) Description() string {
 	// SVG 那句要排在目录截断前：用户说「画个 xx 的 svg」时模型默认手写 SVG，只拼得出
 	// 几何图形。只在 format 枚举里加 svg 时回放 0/9；加上这句后明说要 svg 的请求 3/3 改用
 	// 生图转矢量，历史里一直手写、或点名比赛手写的仍会手写。
-	return `异步生成或编辑图片，后台完成后自动发送。人物、动物、场景这类插画要 SVG 时也用它，填 format=svg 先出图再描成矢量文件；手写 SVG 只适合图表、图标和简单几何。当前可用：` + t.availableOperationsText() + `。受理后运行时会告诉用户开始处理，你直接写文字回复，不等图、不重复调用、不再说「正在处理」。用户要先查资料的，先查完，prompt 只写已确认的事实。说用了哪些原图以结果 sources_used 为准。quota_exceeded 为 true 时照 notice 转告，不换途径出图。`
+	return `异步生成或编辑图片，后台完成后自动发送。人物、动物、场景这类插画要 SVG 时也用它，填 format=svg 先出图再描成矢量文件；手写 SVG 只适合图表、图标和简单几何。当前可用：` + t.availableOperationsText() + `。受理后运行时会告诉用户开始处理，你直接写文字回复，不等图、不重复调用、不再说“正在处理”。用户要先查资料的，先查完，prompt 只写已确认的事实。说用了哪些原图以结果 sources_used 为准。quota_exceeded 为 true 时照 notice 转告，不换途径出图。`
 }
 
 // imageAnnouncementSubjectMaxRunes 是开场白里能带上的画面描述长度上限。
@@ -242,7 +242,7 @@ func (t *dianaImageTool) InputSchema() map[string]any {
 	properties := map[string]any{
 		"operation": toolEnumParam("generate 凭文字出新图；edit 以图或头像为底修改。省略时有原图来源按 edit", operations...),
 		"prompt":    toolStringParam("给图片模型的完整自包含提示词，不用对话口吻和上下文指代"),
-		"caption":   toolStringParam("随图的一句话，用平时聊天口吻，别写「图片生成完成」这类系统提示；可留空只发图"),
+		"caption":   toolStringParam("随图的一句话，用平时聊天口吻，别写“图片生成完成”这类系统提示；可留空只发图"),
 	}
 	// 画幅来自线上：用户要竖版海报、改竖版梗图时 prompt 写了「竖向画面」，成品仍是正方形。
 	properties["aspect"] = toolEnumParam("画幅，省略为 square。竖版海报、手机壁纸填 portrait，横幅、电脑壁纸填 landscape；改图时按原图的横竖选", dianaImageAspectSquare, dianaImageAspectPortrait, dianaImageAspectLandscape)
@@ -841,7 +841,7 @@ func dianaImageTaskKey(event MessageEvent, request dianaImageToolRequest) string
 
 // 次数用完时最容易出的两种岔子：模型照样说「在画了」，或者换个工具（搜图、HTML
 // 渲染、插件）变相交一张图。两样都要明确堵住。
-const promptImageQuotaExceeded = "【本轮图片任务】{notice}。这次没有开始画，之后也不会补发。照实把这句话告诉用户，不要说「在画了」「马上发出来」，不要再调用 image，也不要改用搜图、HTML 渲染、浏览器、插件或其他任何途径变相出图。"
+const promptImageQuotaExceeded = "【本轮图片任务】{notice}。这次没有开始画，之后也不会补发。照实把这句话告诉用户，不要说“在画了”“马上发出来”，不要再调用 image，也不要改用搜图、HTML 渲染、浏览器、插件或其他任何途径变相出图。"
 
 var promptImageQuotaExceededSpec = registerPrompt(PromptSpec{
 	Key:     "media.image_quota_exceeded",
@@ -850,7 +850,7 @@ var promptImageQuotaExceededSpec = registerPrompt(PromptSpec{
 	Usage:   "本群或这个人今天的生图次数用完时，告诉正式回复如实转告、别换别的途径出图。",
 	Default: promptImageQuotaExceeded,
 	Vars: []PromptVar{
-		{Name: "notice", Description: "给用户的说明，如「今天本群的生图次数已用完（10/10），明天再来」"},
+		{Name: "notice", Description: "给用户的说明，如“今天本群的生图次数已用完（10/10），明天再来”"},
 	},
 })
 

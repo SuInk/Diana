@@ -24,7 +24,7 @@ func TestSystemPromptStatesPerReplyToolBudget(t *testing.T) {
 	if !strings.Contains(prompt, "8 次") {
 		t.Fatalf("提示词应写明本条回复内的工具预算,实际:%s", prompt)
 	}
-	if !strings.Contains(prompt, "不要停下来向用户要求「继续」") {
+	if !strings.Contains(prompt, "不要停下来向用户要求“继续”") {
 		t.Fatalf("提示词应明确禁止中途向用户要「继续」,实际:%s", prompt)
 	}
 	if strings.Contains(prompt, "每轮最多调用一个工具") {

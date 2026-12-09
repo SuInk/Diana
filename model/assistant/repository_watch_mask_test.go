@@ -54,7 +54,7 @@ func TestRepositoryWatchMasksPrivateRepositoryPush(t *testing.T) {
 			t.Fatalf("masked push lost %q:\n%s", kept, message)
 		}
 	}
-	if !strings.HasPrefix(reference, "隐私要求：这个仓库在群里称为「私有仓库」") {
+	if !strings.HasPrefix(reference, "隐私要求：这个仓库在群里称为“私有仓库”") {
 		t.Fatalf("reference should start with the privacy note:\n%s", reference)
 	}
 	if strings.Contains(reference, "github.com") {

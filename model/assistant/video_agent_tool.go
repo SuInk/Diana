@@ -95,7 +95,7 @@ func (t *dianaVideoTool) Run(ctx context.Context, input map[string]any) (string,
 		return "", fmt.Errorf("当前用户没有生成图片或视频的权限")
 	}
 	if !t.runtime.mediaSlotConfigured(withModelConfigEvent(ctx, t.event), mediaSlotVideo) {
-		return "", fmt.Errorf("视频生成：%w，请主人在模型分配里给「视频生成」选好提供商和模型", errMediaSlotNotConfigured)
+		return "", fmt.Errorf("视频生成：%w，请主人在模型分配里给“视频生成”选好提供商和模型", errMediaSlotNotConfigured)
 	}
 	request, err := t.prepareRequest(ctx, input)
 	if err != nil {
@@ -350,7 +350,7 @@ func (r *Runtime) shareGeneratedVideo(platform string, result *llm.VideoResult) 
 
 // 视频次数用完时同样要堵住两种岔子：照样说「在生成了」，或者拿生图、拼图、网页
 // 之类变相交一段「视频」。
-const promptVideoQuotaExceeded = "【本轮视频任务】{notice}。这次没有开始生成，之后也不会补发。照实把这句话告诉用户，不要说「在生成了」「马上发出来」，不要再调用 video，也不要改用生图、拼接图片、网页、浏览器、插件或其他任何途径变相交付视频。"
+const promptVideoQuotaExceeded = "【本轮视频任务】{notice}。这次没有开始生成，之后也不会补发。照实把这句话告诉用户，不要说“在生成了”“马上发出来”，不要再调用 video，也不要改用生图、拼接图片、网页、浏览器、插件或其他任何途径变相交付视频。"
 
 var promptVideoQuotaExceededSpec = registerPrompt(PromptSpec{
 	Key:     "media.video_quota_exceeded",
@@ -359,7 +359,7 @@ var promptVideoQuotaExceededSpec = registerPrompt(PromptSpec{
 	Usage:   "本群或这个人今天的视频生成次数用完时，告诉正式回复如实转告、别换别的途径交付。",
 	Default: promptVideoQuotaExceeded,
 	Vars: []PromptVar{
-		{Name: "notice", Description: "给用户的说明，如「今天本群的视频生成次数已用完（3/3），明天再来」"},
+		{Name: "notice", Description: "给用户的说明，如“今天本群的视频生成次数已用完（3/3），明天再来”"},
 	},
 })
 

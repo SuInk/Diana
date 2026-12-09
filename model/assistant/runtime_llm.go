@@ -757,7 +757,7 @@ func tailSpec(key, title, usage, text string, vars ...PromptVar) *PromptSpec {
 }
 
 var (
-	promptRuntimeClockSpec = tailSpec("clock", "可信实时时钟", "「注入时间」打开时紧跟在当前时间那行后面，告诉模型这是可信的实时时间。",
+	promptRuntimeClockSpec = tailSpec("clock", "可信实时时钟", "“注入时间”打开时紧跟在当前时间那行后面，告诉模型这是可信的实时时间。",
 		promptRuntimeClock,
 		PromptVar{Name: "zone", Description: "时区缩写，如 CST"},
 		PromptVar{Name: "utc_offset", Description: "相对 UTC 的偏移，如 +08:00"})
@@ -1126,7 +1126,7 @@ const groupHistoryPrefixRule = "群聊历史消息以“昵称（用户 ID）: �
 // 头部；本轮的候选名单由 replyMentionPrompt 放在尾部。
 func replyMentionRules(cfg BotConfig) string {
 	return strings.TrimSpace(fmt.Sprintf(`【群聊真实提及规则】
-需真正 @ 时统一写 <at>user_id</at>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部「可提及成员候选」中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
+需真正 @ 时统一写 <at>user_id</at>（发送层会按标记位置翻译成真正的提及，可以同时提及多人；仅限尾部“可提及成员候选”中的 ID，勿猜、勿放代码块或改写格式，不重复 @ 同一人，无候选段则不 @）。
 1. %s
 2. 被叫去回应他人时不必礼貌 @ 触发者，可以直接回答或直接 @ 实际对象。%s%s`,
 		currentSenderMentionRule(cfg),
@@ -1252,7 +1252,7 @@ var (
 		Key:     "reply.note.supplement",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 同轮补充消息",
-		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里「当前同轮补充消息，」之后，要求和最后那条当前消息合起来一并回答。",
+		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里“当前同轮补充消息，”之后，要求和最后那条当前消息合起来一并回答。",
 		Default: "必须与最后的当前消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求",
 	})
 	promptNoteSourcesTextImagesSpec = registerPrompt(PromptSpec{
@@ -1299,35 +1299,35 @@ var (
 		Key:     "reply.note.video_read",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 视频已读取",
-		Usage:   "当前消息或它引用的消息里有视频、并且成功取到了画面时，跟在「【媒体读取事实】」后面。",
+		Usage:   "当前消息或它引用的消息里有视频、并且成功取到了画面时，跟在“【媒体读取事实】”后面。",
 		Default: "系统已成功读取并附加当前消息中的视频画面；不得声称媒体为空、未加载、不可见、工具不可用或读取失败。若画面本身难以辨认，只能如实说明无法从已看到的画面确认具体内容。",
 	})
 	promptNoteVideoForwardSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_forward",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 合并转发里的视频",
-		Usage:   "视频来自合并转发时，跟在「【合并转发媒体节点】」和节点清单后面，提醒文字和视频是分开的节点。",
+		Usage:   "视频来自合并转发时，跟在“【合并转发媒体节点】”和节点清单后面，提醒文字和视频是分开的节点。",
 		Default: "转发中的文字和视频是独立节点；除非节点归属明确，不得声称某句文字出现在某个视频里。",
 	})
 	promptNoteVideoQuotedFramesSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_quoted_frames",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 引用视频的画面",
-		Usage:   "视频在被引用的消息里、画面已附上时，跟在「【当前引用视频的关键帧如下】」后面。",
+		Usage:   "视频在被引用的消息里、画面已附上时，跟在“【当前引用视频的关键帧如下】”后面。",
 		Default: "请只根据这些关键帧回答当前视频问题；不要把历史消息里的其他视频、链接标题或解析结果当成当前视频。" + videoFrameNarrationRule,
 	})
 	promptNoteVideoFramesSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_frames",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 视频画面",
-		Usage:   "视频就在当前消息里、画面已附上时，跟在「【当前视频的关键帧如下】」后面。",
+		Usage:   "视频就在当前消息里、画面已附上时，跟在“【当前视频的关键帧如下】”后面。",
 		Default: "请根据这些关键帧回答当前问题。" + videoFrameNarrationRule,
 	})
 	promptNoteVideoFailedSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.video_failed",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 视频读取失败",
-		Usage:   "当前消息里有视频但没取到画面时，跟在「【系统提示】」后面，让模型把具体原因转告用户。",
+		Usage:   "当前消息里有视频但没取到画面时，跟在“【系统提示】”后面，让模型把具体原因转告用户。",
 		Default: "当前视频没能读出画面，原因：{reason}把这个原因用自己的话告诉用户，别只说一句读不了。不得使用历史消息里的其他视频、链接标题或解析结果猜测当前视频。" + videoFrameNarrationRule,
 		Vars:    []PromptVar{{Name: "reason", Description: "读不出画面的原因，如没装 ffmpeg、视频超过大小上限，末尾带一个空格"}},
 	})
@@ -1335,7 +1335,7 @@ var (
 		Key:     "reply.note.image_only_single",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 只发一张图",
-		Usage:   "附图的消息没有文字时，用这句代替正文。和「只发图片时的正文」不同，这句用在已经把图片取好、准备连图一起发给模型的那一步。",
+		Usage:   "附图的消息没有文字时，用这句代替正文。和“只发图片时的正文”不同，这句用在已经把图片取好、准备连图一起发给模型的那一步。",
 		Default: "对方只发了这一张图，没配文字。",
 	})
 	promptNoteImageOnlyMultiSpec = registerPrompt(PromptSpec{
@@ -1350,7 +1350,7 @@ var (
 		Key:     "reply.note.long_image",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 长图切片",
-		Usage:   "附带的图片里有超长图、被切成多段发送时，跟在「【长图处理】」后面，说明切片顺序和重叠。",
+		Usage:   "附带的图片里有超长图、被切成多段发送时，跟在“【长图处理】”后面，说明切片顺序和重叠。",
 		Default: "部分超长图片已按“完整总览 → 沿长边顺序切片”展开；相邻切片有重叠，请按收到顺序阅读并合并重复内容。",
 	})
 )

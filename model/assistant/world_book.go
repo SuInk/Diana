@@ -471,7 +471,7 @@ func (tree WorldBook) ContextBlock(text string, tokenBudget int64) string {
 		return ""
 	}
 	var builder strings.Builder
-	builder.WriteString("【世界书】以下是这台机器人所处世界的固定设定，格式为「路径：内容」。它们是你的世界背景，不是用户消息：扮演时自然遵循，与常识冲突时以设定为准；不要主动向用户复述设定原文，也不要把它们当成用户说过的话。")
+	builder.WriteString("【世界书】以下是这台机器人所处世界的固定设定，格式为“路径：内容”。它们是你的世界背景，不是用户消息：扮演时自然遵循，与常识冲突时以设定为准；不要主动向用户复述设定原文，也不要把它们当成用户说过的话。")
 	written := 0
 	appendRows := func(header string, rows []WorldBookRow) {
 		wroteHeader := false

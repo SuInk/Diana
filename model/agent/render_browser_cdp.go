@@ -995,11 +995,11 @@ const browserMutationObserverScript = `(function () {
     enumerable: false,
     value: state
   });
-  // 记还有多少「已排期但还没烧完」的回调。页面靠 setTimeout 延迟跳转、延迟补内容
+  // 记还有多少“已排期但还没烧完”的回调。页面靠 setTimeout 延迟跳转、延迟补内容
   // 是最常见的一类慢，光看 DOM 和网络都是静的，看这个才知道它还有后手。
   // setInterval 只要没 clear 就一直算挂着。
   //
-  // 一次性的 setTimeout 另记到期时刻：探针据此报出「最近的一个还有多久到期」。
+  // 一次性的 setTimeout 另记到期时刻：探针据此报出“最近的一个还有多久到期”。
   // 延迟跳转、延迟补内容排的都是一次性回调；setInterval 是周期性的心跳、轮询，
   // 页面稳住之后它再跳几拍也不会凭空多出内容，不算后手。
   try {
