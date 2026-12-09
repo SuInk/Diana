@@ -50,13 +50,14 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	var head strings.Builder
 	wrapXMLSection(&head, "persona", cfg.personaPrompt())
 	name := strings.TrimSpace(cfg.Name)
+	// 这里列的是群聊触发词，不是名字的别名，照实叫「触发词」。
 	aliases := quotedPromptItems(cfg.GroupTriggers)
 	if name != "" && aliases != "" {
-		wrapXMLSection(&head, "identity", fmt.Sprintf("名字：%q（别名：%s；上下文里提到这些都是在说你）。", name, aliases))
+		wrapXMLSection(&head, "identity", fmt.Sprintf("名字：%q（触发词：%s；上下文里提到这些都是在说你）。", name, aliases))
 	} else if name != "" {
 		wrapXMLSection(&head, "identity", fmt.Sprintf("名字：%q。", name))
 	} else if aliases != "" {
-		wrapXMLSection(&head, "identity", fmt.Sprintf("别名：%s（上下文里提到这些都是在说你）。", aliases))
+		wrapXMLSection(&head, "identity", fmt.Sprintf("触发词：%s（上下文里提到这些都是在说你）。", aliases))
 	}
 
 	var rules strings.Builder
