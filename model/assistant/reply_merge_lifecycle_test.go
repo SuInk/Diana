@@ -20,7 +20,7 @@ func TestReplyMergeAdmissionByCapability(t *testing.T) {
 		for _, text := range []string{"解释 stdout", "#cmd", "Diana #cmd", "#diana", "[CQ:at,qq=42] /new", "https://x.com/example/status/123456789"} {
 			t.Run(string(kind)+"/"+text, func(t *testing.T) {
 				p := &topicTestProvider{result: `{"relation":"repeat","confidence":0.99}`}
-				plugins := NewPluginManager(prefixCommandPlugin{}, duplicateResolverPlugin{}, NewStatusCommandPlugin())
+				plugins := newCommandPluginManager(prefixCommandPlugin{}, duplicateResolverPlugin{})
 				r := NewRuntime(BotConfig{ID: "merge-test", BotAccount: "42", OwnerID: "user", GroupTriggers: []string{"Diana"}}, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return p, nil })
 				if _, err := plugins.SetEnabledForProfile(statusCommandPluginID, r.profileOrder[0], true); err != nil {
 					t.Fatal(err)

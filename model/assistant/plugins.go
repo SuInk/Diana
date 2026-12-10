@@ -53,6 +53,9 @@ type PluginManifest struct {
 	PlatformNotes map[string]string   `json:"platform_notes,omitempty"`
 	Permissions   []string            `json:"permissions,omitempty"`
 	Settings      []PluginSettingSpec `json:"settings,omitempty"`
+	// Commands 是插件提供的聊天指令。声明了指令的插件要实现 ChatCommandPlugin；
+	// 插件关着时这些指令不存在，消息照常当普通聊天走。见 chat_command_plugins.go。
+	Commands []PluginCommandSpec `json:"commands,omitempty"`
 }
 
 func allPluginPlatforms() []string {
@@ -484,6 +487,7 @@ func NewDefaultPluginManager() *PluginManager {
 		NewFileDeliveryPlugin(),
 		NewCodingAgentPlugin(),
 		NewStatusCommandPlugin(),
+		NewSessionCommandsPlugin(),
 		capabilities,
 	)
 	manager.builtInBrowser = true

@@ -195,17 +195,17 @@ func TestMemberCommandsDisabledTurnsOffStatusPhraseForMembers(t *testing.T) {
 				ev.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "#diana"}}}
 				return ev
 			}
-			if got := rt.statusCommandActive(phrase("30000"), "#diana"); got != tt.memberSees {
+			if got := rt.phraseCommandActive(phrase("30000"), "#diana"); got != tt.memberSees {
 				t.Fatalf("member #diana active=%v, want %v", got, tt.memberSees)
 			}
 			if got := rt.shouldHandlePlugin(phrase("30000"), "#diana"); got != tt.memberSees {
 				t.Fatalf("member #diana wakes bot=%v, want %v", got, tt.memberSees)
 			}
-			if reply, handled := rt.replyStatusCommand(context.Background(), phrase("30000"), "#diana"); handled != tt.memberSees || (handled && !strings.Contains(reply, "Diana 状态")) {
+			if reply, handled := rt.replyPhraseCommand(context.Background(), phrase("30000"), "#diana"); handled != tt.memberSees || (handled && !strings.Contains(reply, "Diana 状态")) {
 				t.Fatalf("member #diana reply=%q handled=%v", reply, handled)
 			}
 			for _, manager := range []string{"10001", "10002"} {
-				if !rt.statusCommandActive(phrase(manager), "#diana") {
+				if !rt.phraseCommandActive(phrase(manager), "#diana") {
 					t.Fatalf("manager %s should always be able to use #diana", manager)
 				}
 			}

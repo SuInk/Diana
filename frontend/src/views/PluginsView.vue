@@ -119,7 +119,7 @@
 
         <p class="plugin-card-desc" :title="pluginDisplayDescription(plugin)">{{ pluginDisplayDescription(plugin) }}</p>
 
-        <div v-if="plugin.runtime_status || plugin.manifest.permissions?.length || showFooter(plugin) || groupExceptions(plugin).length || closedGroupsWithPlugin(plugin).length" class="plugin-card-bottom">
+        <div v-if="plugin.runtime_status || plugin.manifest.permissions?.length || plugin.manifest.commands?.length || showFooter(plugin) || groupExceptions(plugin).length || closedGroupsWithPlugin(plugin).length" class="plugin-card-bottom">
           <!-- 权限在左，设置等操作在右；有无设置都不再改变卡片的基础高度。 -->
           <div class="plugin-card-meta">
             <!-- 依赖列表展开后比整张卡片还高，行内展开会把这一条撑得和邻居完全
@@ -180,6 +180,18 @@
               @click="exceptionsTarget = plugin"
             >
               <span class="plugin-dependency-count warn">{{ closedGroupsWithPlugin(plugin).length }} 个群开了插件但群已关闭</span>
+            </button>
+
+            <!-- 插件提供的聊天指令，和权限一样走弹窗，卡片高度不变。 -->
+            <button
+              v-if="plugin.manifest.commands?.length"
+              class="plugin-perms-head"
+              type="button"
+              title="查看聊天指令"
+              data-plugin-commands
+              @click="commandsTarget = plugin"
+            >
+              {{ plugin.manifest.commands.length }} 条指令
             </button>
 
             <!-- 和运行依赖一样走弹窗：权限标签展开后会把这一行顶高一截，
@@ -608,6 +620,29 @@
     </Modal>
 
     <Modal
+      v-if="commandsTarget"
+      :title="`${commandsTarget.manifest.name} · 聊天指令`"
+      @close="commandsTarget = null"
+    >
+      <p class="plugin-dependencies-hint">
+        插件开着时这些指令才生效，不经过模型、不进上下文。斜杠指令私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息；口令整条消息只写它就行。
+        关掉机器人或群的「响应普通成员的指令」后，普通成员发的指令一律不理。
+      </p>
+      <ul class="plugin-command-list">
+        <li v-for="command in commandsTarget.manifest.commands" :key="command.name">
+          <div class="plugin-command-head">
+            <code>{{ command.usage }}</code>
+            <span class="badge" :class="{ warn: !command.member_allowed }">{{ command.member_allowed ? "群成员可用" : "仅主人和管理员" }}</span>
+          </div>
+          <p>{{ command.description }}</p>
+        </li>
+      </ul>
+      <template #footer>
+        <button class="btn primary" type="button" @click="commandsTarget = null">完成</button>
+      </template>
+    </Modal>
+
+    <Modal
       v-if="permissionsTarget"
       :title="`${permissionsTarget.manifest.name} · 权限`"
       @close="permissionsTarget = null"
@@ -781,6 +816,33 @@
 </template>
 
 <style scoped>
+.plugin-command-list {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 12px;
+}
+
+.plugin-command-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.plugin-command-head code {
+  font-family: var(--font-mono, ui-monospace, monospace);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.plugin-command-list p {
+  margin: 4px 0 0;
+  color: var(--text-secondary);
+  font-size: 13px;
+}
+
 .repo-install-tabs {
   width: 100%;
   margin-bottom: 16px;
@@ -978,6 +1040,7 @@ const dependenciesLoading = ref(false);
 const busyDependency = ref("");
 const dependenciesTarget = ref<PluginState | null>(null);
 const permissionsTarget = ref<PluginState | null>(null);
+const commandsTarget = ref<PluginState | null>(null);
 
 const dependencyHints: Record<string, string> = {
   [resolverPluginID]: "缺少这些命令时，对应平台的解析会失败；可直接在这里安装。",
@@ -1784,7 +1847,7 @@ const visiblePlugins = computed(() => {
     if (status.value === "off" && on) return false;
     if (keyword === "") return true;
     const m = plugin.manifest;
-    const haystack = [pluginDisplayName(plugin), pluginDisplayDescription(plugin), m.name, m.description, ...(m.permissions ?? [])].join(" ").toLowerCase();
+    const haystack = [pluginDisplayName(plugin), pluginDisplayDescription(plugin), m.name, m.description, ...(m.permissions ?? []), ...(m.commands ?? []).map((command) => command.usage)].join(" ").toLowerCase();
     return haystack.includes(keyword);
   });
 });
@@ -2140,6 +2203,7 @@ async function installDependency(dependency: ResolverDependency): Promise<void> 
 watch(botScope, () => {
   discardSettings();
   permissionsTarget.value = null;
+  commandsTarget.value = null;
   dependenciesTarget.value = null;
   exceptionsTarget.value = null;
   plugins.value = [];

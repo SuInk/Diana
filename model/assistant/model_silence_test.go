@@ -255,7 +255,7 @@ func TestModelSilenceRefusedReasons(t *testing.T) {
 func TestSlashCommandNeverReachesTheModel(t *testing.T) {
 	provider := &silentFinishProvider{finals: []string{silentFinal("我不想回")}}
 	channel := &recordingChannel{}
-	runtime := newSilentFinishRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, channel, provider)
+	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, channel, newCommandPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 
 	event := privateEvent("10001", "owner-cmd", "/status")
 	reply, err := runtime.replyTo(context.Background(), event, event.RawMessage)

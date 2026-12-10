@@ -63,7 +63,7 @@ func (r *Runtime) handleIdentityBind(ctx context.Context, event MessageEvent) bo
 	if event.Kind != EventKindGroup && event.Kind != EventKindPrivate {
 		return false
 	}
-	if event.Kind == EventKindGroup && event.Quoted == nil && len(replyReferenceIDs(event.Segments)) > 0 && mayContainRegisteredSlashCommand(event) {
+	if event.Kind == EventKindGroup && event.Quoted == nil && len(replyReferenceIDs(event.Segments)) > 0 && r.mayContainRegisteredSlashCommand(event) {
 		event = r.enrichReplyReference(ctx, event)
 	}
 	probe := event

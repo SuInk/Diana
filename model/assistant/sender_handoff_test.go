@@ -79,7 +79,7 @@ func TestOwnerCommandDoesNotAbsorbEarlierQuestion(t *testing.T) {
 	disabled := false
 	channel := &recordingChannel{}
 	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001", GroupTriggers: []string{"Diana"}, BotReplyLoopDetectionEnabled: &disabled},
-		channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+		channel, newCommandPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	first := privateEvent("10001", "20161", "明天几点开会")
 	command := privateEvent("10001", "20162", "/status")
 	first.Time, command.Time = 1_800_000_000, 1_800_000_002

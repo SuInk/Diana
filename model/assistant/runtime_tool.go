@@ -66,14 +66,6 @@ func (r *Runtime) pluginOverridesForEvent(event MessageEvent) map[string]bool {
 			out[id] = enabled
 		}
 	}
-	// 关掉「响应普通成员的指令」时，#diana 口令对普通成员按插件关闭算：不叫醒、不回卡片，
-	// 这条消息照常当普通聊天走。放在开关聚合点上，唤醒判断、状态卡片和插件链路一起生效。
-	if strings.TrimSpace(event.UserID) != "" && r.ignoresMemberCommand(event) {
-		if out == nil {
-			out = map[string]bool{}
-		}
-		out[statusCommandPluginID] = false
-	}
 	return out
 }
 
@@ -147,6 +139,10 @@ func (r *Runtime) shouldHandlePlugin(event MessageEvent, text string) bool {
 	}
 	if event.Kind == EventKindGroup && r.isGroupDisabled(strings.TrimSpace(event.ProfileID), event.GroupID) {
 		return false
+	}
+	// 口令指令（如 #diana）不用 @ 也能叫醒机器人。
+	if r.phraseCommandActive(event, text) {
+		return true
 	}
 	return r.plugins.ShouldHandleWithOverrides(event, text, r.pluginOverridesForEvent(event))
 }

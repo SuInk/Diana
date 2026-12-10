@@ -45,13 +45,20 @@ func (p *StatusCommandPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:      statusCommandPluginID,
 		Name:    "状态查询",
-		Version: "0.1.1",
+		Version: "0.1.2",
 		Description: "群里或私聊发一条 " + statusCommandTrigger +
-			"（整条消息只有这一个词）就回一张运行状态卡片：版本、平台、已运行时长。" +
+			"（整条消息只有这一个词，@机器人 不算在内）就回一张运行状态卡片：版本、平台、已运行时长。" +
 			"不经过模型，回复固定且立刻返回，用来确认机器人还活着。默认开启，同一会话默认冷却 5 秒。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
+		Commands: []PluginCommandSpec{{
+			Name:          statusCommandTrigger,
+			Kind:          PluginCommandPhrase,
+			Usage:         statusCommandTrigger,
+			Description:   "回一张运行状态卡片（版本、平台、已运行时长），不用 @ 也能叫醒",
+			MemberAllowed: true,
+		}},
 		Settings: []PluginSettingSpec{{
 			Key:         statusCommandCooldownSetting,
 			Label:       "冷却时间",
@@ -66,19 +73,15 @@ func (p *StatusCommandPlugin) Manifest() PluginManifest {
 	}
 }
 
-// ShouldHandle 让这条口令不需要触发词或 @ 也能叫醒机器人。
-func (p *StatusCommandPlugin) ShouldHandle(_ MessageEvent, text string) bool {
-	return isStatusCommand(text)
+// Handle 不参与普通回复链路：口令由核心在进入模型之前派发给 RunChatCommand。
+func (p *StatusCommandPlugin) Handle(context.Context, PluginRequest) (*PluginResponse, error) {
+	return nil, nil
 }
 
-// Handle 每条消息都会被调用一次（ShouldHandle 只管准不准进门，不管派发给谁），
-// 所以这里必须自己再判一次，否则插件一开机器人就对所有消息回状态卡片。
-func (p *StatusCommandPlugin) Handle(ctx context.Context, req PluginRequest) (*PluginResponse, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	if !isStatusCommand(req.Text) {
-		return nil, nil
+// RunChatCommand 回状态卡片。冷却中返回空串，核心静默消费这条口令，不让它继续进入普通回复链路。
+func (p *StatusCommandPlugin) RunChatCommand(ctx context.Context, req ChatCommandRequest) string {
+	if ctx.Err() != nil {
+		return ""
 	}
 	now := time.Now()
 	if p.now != nil {
@@ -86,13 +89,9 @@ func (p *StatusCommandPlugin) Handle(ctx context.Context, req PluginRequest) (*P
 	}
 	cooldown := time.Duration(req.Settings.Int(statusCommandCooldownSetting, int(defaultStatusCommandCooldown/time.Second))) * time.Second
 	if !p.takeCooldown(req.Event, now, cooldown) {
-		// Handled=true 让运行时静默消费冷却中的口令，避免它继续进入普通回复链路。
-		return &PluginResponse{Handled: true}, nil
+		return ""
 	}
-	return &PluginResponse{
-		Handled: true,
-		Reply:   statusCardText(req.BuildInfo, now),
-	}, nil
+	return statusCardText(req.BuildInfo, now)
 }
 
 func (p *StatusCommandPlugin) takeCooldown(event MessageEvent, now time.Time, cooldown time.Duration) bool {
@@ -135,14 +134,6 @@ func statusCommandCooldownKey(event MessageEvent) string {
 		firstNonEmpty(strings.TrimSpace(event.ProfileID), strings.TrimSpace(event.SelfID)),
 		sessionKey(event),
 	}, "\x00")
-}
-
-// isStatusCommand 判断整条消息是不是这个口令。
-//
-// 全匹配指的是「整条消息只有这一个词」，前后空白和大小写不算内容：手机输入法会
-// 自动把首字母大写，末尾也常带一个空格，为这个不认反而像是坏了。
-func isStatusCommand(text string) bool {
-	return strings.EqualFold(strings.TrimSpace(text), statusCommandTrigger)
 }
 
 // statusCardText 拼出状态卡片。字段拿不到时写「未知」，不猜也不省略——少一行会让
@@ -204,48 +195,4 @@ func formatStatusUptime(d time.Duration) string {
 	default:
 		return fmt.Sprintf("%d分钟", minutes)
 	}
-}
-
-// statusCommandActive 判断这条消息是不是已开启的 #diana 口令。
-//
-// 回复链路上有不少环节会顺手花模型 token：长期记忆入队、跨群语义检索、语义索引、
-// 话题承接解析、发送前审核。这些对一张本地拼出来的固定卡片都没有意义，入口处用它
-// 把这些环节短路掉。插件关着时 #diana 只是一条普通消息，照常走原来的路径。
-func (r *Runtime) statusCommandActive(event MessageEvent, text string) bool {
-	if r == nil || r.plugins == nil || !isStatusCommand(r.statusCommandBody(event, text)) {
-		return false
-	}
-	return r.plugins.EnabledWithOverrides(statusCommandPluginID, r.pluginOverridesForEvent(event))
-}
-
-// statusCommandBody 摘掉指向本机的 @ 再交给口令判断：「#diana @机器人」「@机器人 #diana」
-// 都是在点名本机查状态。只摘本机：「#diana @别的机器人」仍不算，多机器人群里不抢答。
-func (r *Runtime) statusCommandBody(event MessageEvent, text string) string {
-	cfg := r.effectiveConfigForEvent(event)
-	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
-	body := botMentionStrippedText(event, text, botID)
-	if rest, matchedSelf, _ := stripLeadingUsernameMention(body, event); matchedSelf {
-		body = rest
-	}
-	if rest, matchedSelf := stripTrailingSelfUsernameMention(body, event); matchedSelf {
-		body = rest
-	}
-	return body
-}
-
-// replyStatusCommand 在进入任何模型环节之前直接生成状态卡片。
-func (r *Runtime) replyStatusCommand(ctx context.Context, event MessageEvent, text string) (string, bool) {
-	if !r.statusCommandActive(event, text) {
-		return "", false
-	}
-	resp, err := r.plugins.RunOneWithGroupOverrides(ctx, statusCommandPluginID, PluginRequest{
-		Event:     event,
-		Text:      r.statusCommandBody(event, text),
-		Channel:   r.channel,
-		BuildInfo: r.currentBuildInfo(),
-	}, r.pluginOverridesForEvent(event), r.pluginSettingOverridesForEvent(event))
-	if err != nil || resp == nil || !resp.Handled {
-		return "", false
-	}
-	return strings.TrimSpace(resp.Reply), true
 }

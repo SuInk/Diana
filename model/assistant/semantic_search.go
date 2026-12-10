@@ -195,7 +195,7 @@ func (r *Runtime) enqueueSemanticIndexForSession(event MessageEvent, session str
 	active := r.semanticSearchActive(botConfig)
 	// 已知编辑只刷新历史和词面索引，不触发新的模型调用。语义侧只排一个
 	// tombstone；无论新正文长短，都不会为这次 edit 再请求 embedding。
-	if !item.invalidate && active && !r.groupDormant(event) && !r.statusCommandActive(event, PlainText(event.Segments)) {
+	if !item.invalidate && active && !r.groupDormant(event) && !r.phraseCommandActive(event, PlainText(event.Segments)) {
 		// 纯图片消息的正文是空的，只有图片描述能代表它。描述是后台异步生成的：
 		// 第一次入库时通常还没有，等描述落库后 refreshMessageImageSearchText 会把
 		// 这条消息重新排一次索引，那时才真正进向量库。

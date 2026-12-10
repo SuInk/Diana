@@ -167,10 +167,10 @@ func TestStatusPhraseAcceptsSelfMentionEitherSide(t *testing.T) {
 			// 每个用例一台新机器人：同一群的状态卡片有冷却。
 			rt := newTrailingMentionRuntime(t, nil)
 			text := PlainText(tt.event.Segments)
-			if got := rt.statusCommandActive(tt.event, text); got != tt.active {
+			if got := rt.phraseCommandActive(tt.event, text); got != tt.active {
 				t.Fatalf("statusCommandActive = %v, want %v", got, tt.active)
 			}
-			reply, handled := rt.replyStatusCommand(context.Background(), tt.event, rt.cleanInput(tt.event, text))
+			reply, handled := rt.replyPhraseCommand(context.Background(), tt.event, rt.cleanInput(tt.event, text))
 			if handled != tt.active || (handled && !strings.Contains(reply, "Diana 状态")) {
 				t.Fatalf("replyStatusCommand reply=%q handled=%v", reply, handled)
 			}
