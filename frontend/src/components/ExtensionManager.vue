@@ -48,9 +48,9 @@
         </div>
         <p class="plugin-card-desc" :title="item.description || item.source">{{ item.description || item.source || '本地扩展' }}</p>
         <p v-if="item.error" class="error-text">{{ item.error }}</p>
-        <!-- Skill 正文带不带在「机器人 → 上下文」里改，和工具名单同一页：这里是「装了
+        <!-- Skill 正文带不带在「机器人 → 能力」里改，和工具名单同一页：这里是「装了
              什么」，那里是「每轮花多少」。卡片上只显示当前档位。 -->
-        <p v-if="botScope && kind === 'skill' && item.enabled && item.resident !== undefined" class="plugin-card-desc">正文：{{ item.resident ? '常驻' : '按需' }}（在机器人配置「上下文」里改）</p>
+        <p v-if="botScope && kind === 'skill' && item.enabled && item.resident !== undefined" class="plugin-card-desc">正文：{{ item.resident ? '常驻' : '按需' }}（在机器人配置「能力」里改）</p>
         <!-- 结构照插件卡片来：左边轻量信息、右边操作，横排版式靠这层排序。 -->
         <div class="plugin-card-bottom">
           <div class="plugin-card-meta"><span class="extension-audience-note">{{ item.managed ? '可管理' : '只读' }}</span></div>
