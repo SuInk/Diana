@@ -171,7 +171,10 @@
               <div class="event-detail-meta">
                 <span v-if="event.platform" class="badge">{{ platformLabel(event.platform) }}</span>
                 <span class="badge">{{ eventKindLabel(event.kind) }}</span>
-                <span class="badge" :class="decisionClass(event)">{{ decisionLabel(event) }}</span>
+                <span class="badge" :class="decisionClass(event)">
+                  <LoaderCircle v-if="isInFlightEvent(event)" :size="12" class="spin" aria-hidden="true" />
+                  {{ decisionLabel(event) }}
+                </span>
                 <span v-if="event.edited" class="badge" :title="event.edit_time ? `编辑于 ${formatTime(event.edit_time)}` : '消息已编辑'">已编辑</span>
                 <span v-if="event.recalls?.length" class="badge warn">{{ eventHasTelegramProbeRecall(event) ? "已不可访问" : "已撤回" }}</span>
                 <span v-if="event.duration_ms" class="muted">{{ formatDuration(event.duration_ms) }}</span>
@@ -258,7 +261,7 @@
               </div>
 
               <div v-if="!isNoticeEvent(event)" class="event-decision" :class="decisionClass(event)">
-                <component :is="decisionIcon(event)" :class="{ spin: isProcessingEvent(event) }" :size="16" aria-hidden="true" />
+                <component :is="decisionIcon(event)" :class="{ spin: isInFlightEvent(event) }" :size="16" aria-hidden="true" />
                 <div>
                   <div class="event-decision-heading">
                     <strong>{{ decisionReasonLabel(event) }}</strong>
@@ -1699,6 +1702,18 @@ function isProcessingEvent(event: AssistantEventDetail): boolean {
   return event.decision === "processing" || (event.status === "processing" && event.decision === "pending");
 }
 
+// 还在排队等机器人处理：入站队列里没轮到，或者挂进接话评分等待批还没评。好友/入群申请那类
+// 「等待处理」是在等主人，outcome 不为空，不算。
+function isQueuedEvent(event: AssistantEventDetail): boolean {
+  if (event.decision !== "pending" || isProcessingEvent(event)) return false;
+  return !event.outcome || event.outcome === "merged_into_backlog_turn";
+}
+
+// 排队和处理中都是机器人这边还在动，状态标签和图标转圈。
+function isInFlightEvent(event: AssistantEventDetail): boolean {
+  return isProcessingEvent(event) || isQueuedEvent(event);
+}
+
 function decisionLabel(event: AssistantEventDetail): string {
   if (isNoticeEvent(event)) return "已记录";
   if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return "已并入";
@@ -1721,7 +1736,7 @@ function decisionClass(event: AssistantEventDetail): string {
 function decisionIcon(event: AssistantEventDetail): Component {
   if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return MessageCircleReply;
   if (event.decision === "replied" || event.handled) return CheckCircle2;
-  if (isProcessingEvent(event)) return LoaderCircle;
+  if (isInFlightEvent(event)) return LoaderCircle;
   if (event.decision === "pending") return TimerReset;
   if (event.decision === "error") return TriangleAlert;
   return MessageCircleOff;
