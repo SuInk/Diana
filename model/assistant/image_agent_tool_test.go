@@ -21,11 +21,13 @@ import (
 
 func TestDianaImageAgentToolGeneratesFromResolvedPrompt(t *testing.T) {
 	var submittedPrompt, submittedSize string
+	announced := newImageAnnouncementGate(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/media" {
 			writeTestPNG(w)
 			return
 		}
+		announced.wait()
 		if r.URL.Path != "/v1/images/generations" {
 			t.Fatalf("path = %q", r.URL.Path)
 		}
@@ -76,6 +78,7 @@ func TestDianaImageAgentToolGeneratesFromResolvedPrompt(t *testing.T) {
 		"caption": "按检索结果画好了。",
 		"aspect":  "portrait",
 	})
+	announced.open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -417,11 +420,13 @@ func TestDianaImageToolEditsEachSourceSeparately(t *testing.T) {
 		editMu    sync.Mutex
 		editCalls [][]string
 	)
+	announced := newImageAnnouncementGate(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/media" {
 			writeTestPNG(w)
 			return
 		}
+		announced.wait()
 		if r.URL.Path != "/v1/images/edits" {
 			t.Errorf("path = %q", r.URL.Path)
 			http.Error(w, "unexpected path", http.StatusNotFound)
@@ -473,6 +478,7 @@ func TestDianaImageToolEditsEachSourceSeparately(t *testing.T) {
 		"prompt":      "改成赛博朋克风格，保持人物身份特征",
 		"source_mode": "each",
 	})
+	announced.open()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -832,11 +838,13 @@ func TestImagePromptsRequireSubjectWithoutClaimingResult(t *testing.T) {
 
 // 群友要「画完直接发成表情」：QQ 上成品按表情包的形状发，别的平台不给这个参数。
 func TestDianaImageToolSendsGeneratedStickerAsQQSticker(t *testing.T) {
+	announced := newImageAnnouncementGate(t)
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/media" {
 			writeTestPNG(w)
 			return
 		}
+		announced.wait()
 		w.Header().Set("Content-Type", "application/json")
 		_, _ = w.Write([]byte(`{"data":[{"b64_json":"c3RpY2tlcg=="}]}`))
 	}))
@@ -860,7 +868,9 @@ func TestDianaImageToolSendsGeneratedStickerAsQQSticker(t *testing.T) {
 	if _, ok := tool.(*dianaImageTool).InputSchema()["properties"].(map[string]any)["sticker"]; !ok {
 		t.Fatal("QQ image tool must offer sticker")
 	}
-	if _, err := tool.Run(context.Background(), map[string]any{"prompt": "一只举着「收到」牌子的柴犬，白底", "sticker": true}); err != nil {
+	_, err := tool.Run(context.Background(), map[string]any{"prompt": "一只举着「收到」牌子的柴犬，白底", "sticker": true})
+	announced.open()
+	if err != nil {
 		t.Fatal(err)
 	}
 	waitForCondition(t, 2*time.Second, func() bool { return runtime.activeSubagentTaskCount() == 0 })
@@ -875,5 +885,32 @@ func TestDianaImageToolSendsGeneratedStickerAsQQSticker(t *testing.T) {
 	data, _ := segments[len(segments)-1]["data"].(map[string]string)
 	if segments[len(segments)-1]["type"] != "image" || data["sub_type"] != "1" || data["summary"] != "[动画表情]" {
 		t.Fatalf("segments = %#v", segments)
+	}
+}
+
+// imageAnnouncementGate 让假图片接口等工具把开场白发完再出图。
+//
+// 工具先把任务交给后台、再同步发开场白，假接口又是瞬间返回：机器一忙（CI 上几个
+// 测试进程并行时），后台任务的成品就会抢在开场白前面发出去，断言「先开场白后成品」
+// 就看调度脸色。真实生图要好几秒，碰不上这种抢跑。用例在 Run 返回（开场白已发）后
+// open，接口才放行。
+type imageAnnouncementGate struct {
+	ch   chan struct{}
+	once sync.Once
+}
+
+func newImageAnnouncementGate(t *testing.T) *imageAnnouncementGate {
+	gate := &imageAnnouncementGate{ch: make(chan struct{})}
+	// 用例中途失败没走到 open 时也放行，免得假接口一直挂着拖住 server.Close。
+	t.Cleanup(gate.open)
+	return gate
+}
+
+func (g *imageAnnouncementGate) open() { g.once.Do(func() { close(g.ch) }) }
+
+func (g *imageAnnouncementGate) wait() {
+	select {
+	case <-g.ch:
+	case <-time.After(10 * time.Second):
 	}
 }
