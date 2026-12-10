@@ -2494,7 +2494,7 @@ func TestRuntimeProactiveReplyRecordsSemanticDecision(t *testing.T) {
 		t.Fatalf("route logs = %#v", logs.entries)
 	}
 	metadata := routeLogs[0].Metadata
-	if metadata["allowed"] != true || metadata["parsed"] != true || metadata["relevance_level"] != "on" || metadata["chat_level"] != "low" || metadata["confidence"] != nil || metadata["threshold"] != nil {
+	if metadata["allowed"] != true || metadata["parsed"] != true || metadata["relevance_level"] != nil || metadata["chat_level"] != "low" || metadata["confidence"] != nil || metadata["threshold"] != nil {
 		t.Fatalf("route metadata = %#v", metadata)
 	}
 }
