@@ -1498,9 +1498,9 @@ code {
 .login-card {
   display: flex;
   flex-direction: column;
-  gap: 14px;
-  width: min(360px, 100%);
-  padding: 32px 28px;
+  gap: 12px;
+  width: min(340px, 100%);
+  padding: 28px 24px;
   border-radius: var(--radius-lg, 14px);
   background: var(--card);
   border: 1px solid var(--border);
@@ -1516,7 +1516,7 @@ code {
 .login-logo {
   display: block;
   align-self: center;
-  width: min(220px, 100%);
+  width: min(170px, 100%);
   height: auto;
   color: var(--accent);
   transition: color 180ms ease;
@@ -1705,7 +1705,9 @@ code {
 .owner-pair-status {
   margin: 0;
   text-align: center;
-  font-size: 12.5px;
+  font-size: 12px;
+  /* 卡片收窄后提示语会折行，均分两行，别把最后两个字单独甩到下一行。 */
+  text-wrap: balance;
 }
 
 .owner-pair-status {
@@ -7654,8 +7656,15 @@ a.nav-action {
   gap: 4px;
 }
 
+/* 手机上卡片几乎占满整屏宽，桌面那套留白和大 Logo 会把下半截挤出首屏：
+   收紧内边距、间距和 Logo，让密码登录和快速登录一屏看全。 */
 @media (max-width: 480px) {
-  .login-screen { padding-top: 88px; }
+  .login-screen { padding: 64px 16px 24px; }
+  .login-card { gap: 10px; padding: 22px 18px; }
+  .login-card > .muted { margin-bottom: 2px; }
+  .login-logo { width: min(150px, 100%); }
+  .owner-pair-code { min-height: 50px; }
+  .owner-pair-code span { font-size: 24px; }
 }
 
 /* 标签旁边挂「已修改」和恢复按钮的那一行：留空用默认 / 跟随机器人的文本框共用。 */
