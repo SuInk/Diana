@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -15,9 +16,9 @@ import (
 
 type testLedgerMemoryStore struct {
 	*testStructuredMemoryStore
-	ledgerMu      sync.Mutex
-	ledgers       []MemoryLedgerRecord
-	latestDreamAt map[string]time.Time
+	ledgerMu    sync.Mutex
+	ledgers     []MemoryLedgerRecord
+	latestDream map[string]DreamCursor
 }
 
 func (s *testLedgerMemoryStore) RecordMemoryLedger(_ context.Context, record MemoryLedgerRecord) (MemoryLedgerRecord, error) {
@@ -29,10 +30,10 @@ func (s *testLedgerMemoryStore) RecordMemoryLedger(_ context.Context, record Mem
 	}
 	s.ledgers = append(s.ledgers, record)
 	if record.Stage == MemoryLedgerStageDream && record.Status != MemoryLedgerStatusFailed {
-		if s.latestDreamAt == nil {
-			s.latestDreamAt = map[string]time.Time{}
+		if s.latestDream == nil {
+			s.latestDream = map[string]DreamCursor{}
 		}
-		s.latestDreamAt[record.BotProfileID+"|"+record.Session] = record.CreatedAt
+		s.latestDream[record.BotProfileID+"|"+record.Session] = DreamCursor{At: record.CreatedAt, WindowEnd: record.WindowEnd}
 	}
 	return record, nil
 }
@@ -57,11 +58,11 @@ func (s *testLedgerMemoryStore) SummarizeMemoryLedger(_ context.Context, _ Memor
 	return MemoryLedgerSummary{TotalRuns: len(s.ledgers)}, nil
 }
 
-func (s *testLedgerMemoryStore) LatestDreamAt(_ context.Context, botProfileID, session string) (time.Time, bool, error) {
+func (s *testLedgerMemoryStore) LatestDream(_ context.Context, botProfileID, session string) (DreamCursor, bool, error) {
 	s.ledgerMu.Lock()
 	defer s.ledgerMu.Unlock()
-	at, ok := s.latestDreamAt[botProfileID+"|"+session]
-	return at, ok, nil
+	cursor, ok := s.latestDream[botProfileID+"|"+session]
+	return cursor, ok, nil
 }
 
 type usageMockLLMProvider struct {
@@ -388,5 +389,138 @@ func TestDreamPatrolTriggersAfterIdleAndRespectsCooldown(t *testing.T) {
 	runtime.runDreamPatrolOnce(context.Background(), store, idleNow.Add(3*time.Hour))
 	if len(store.enqueued) != 1 {
 		t.Fatalf("dream patrol ignored 18h cooldown: %#v", store.enqueued)
+	}
+}
+
+// dreamTimelineStore 是只给做梦取消息用的消息库：按会话存一条时间线，按秒区间取。
+type dreamTimelineStore struct {
+	events []MessageEvent
+}
+
+func (s *dreamTimelineStore) AppendMessageEvent(context.Context, string, MessageEvent) error {
+	return nil
+}
+
+func (s *dreamTimelineStore) ListRecentMessageEvents(_ context.Context, _ string, limit int) ([]MessageEvent, error) {
+	if len(s.events) > limit {
+		return append([]MessageEvent(nil), s.events[len(s.events)-limit:]...), nil
+	}
+	return append([]MessageEvent(nil), s.events...), nil
+}
+
+func (s *dreamTimelineStore) ListMessageEventsBetween(_ context.Context, _ string, fromTime, throughTime int64) ([]MessageEvent, error) {
+	var out []MessageEvent
+	for _, event := range s.events {
+		if event.Time >= fromTime && event.Time <= throughTime {
+			out = append(out, event)
+		}
+	}
+	return out, nil
+}
+
+// 热闹的群两次做梦之间远不止一段的量：做梦要从上次整理到的位置往后一段一段接着
+// 整理，而不是只看最近一段，否则前面的消息滑出回复窗口后就再也没有去处。
+func TestDreamWorksThroughBacklogFromLedgerCursor(t *testing.T) {
+	const session = "bot-main:group:9003"
+	store := &testLedgerMemoryStore{testStructuredMemoryStore: &testStructuredMemoryStore{}}
+	provider := &usageMockLLMProvider{
+		model: "k3",
+		reply: `{"memory_ops":[],"summaries":[{"key":"summary.2026-12-10.screen","topic":"扛幕布","content":"2026-12-10 上午 Alice 说要把三米二的投影幕布搬上15楼，幕布进不了电梯。","confidence":0.9,"importance":0.7}],"thread":"大家在聊扛幕布。","summary_note":"整理一段"}`,
+	}
+	runtime := NewRuntime(BotConfig{ID: "bot-main", BotAccount: "42"}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	runtime.SetStructuredMemoryStore(store)
+
+	cursor := time.Date(2026, 12, 10, 1, 0, 0, 0, time.UTC)
+	timeline := &dreamTimelineStore{}
+	text := func(i int) string { return fmt.Sprintf("第%03d句", i) }
+	// 游标之前已经整理过的 5 条，不该再进来。
+	for i := 0; i < 5; i++ {
+		timeline.events = append(timeline.events, MessageEvent{
+			Kind: EventKindGroup, ProfileID: "bot-main", GroupID: "9003", UserID: "u1", SenderName: "Alice",
+			MessageID: fmt.Sprintf("old-%d", i), Time: cursor.Add(time.Duration(i-5) * time.Minute).Unix(),
+			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "整理过的旧话"}}},
+		})
+	}
+	for i := 0; i < 200; i++ {
+		at := cursor.Add(time.Duration(i+1) * 10 * time.Second)
+		if i == dreamMaxSampleEvents {
+			// 和上一条同一秒：段尾不能把这一秒切开。
+			at = cursor.Add(time.Duration(i) * 10 * time.Second)
+		}
+		timeline.events = append(timeline.events, MessageEvent{
+			Kind: EventKindGroup, ProfileID: "bot-main", GroupID: "9003", UserID: "u1", SenderName: "Alice",
+			MessageID: fmt.Sprintf("m-%d", i), Time: at.Unix(),
+			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": text(i)}}},
+		})
+	}
+	runtime.SetMessageHistoryStore(timeline)
+	now := cursor.Add(2 * time.Hour)
+	runtime.now = func() time.Time { return now }
+	_, _ = store.RecordMemoryLedger(context.Background(), MemoryLedgerRecord{
+		BotProfileID: "bot-main", Session: session, Stage: MemoryLedgerStageDream,
+		Status: MemoryLedgerStatusApplied, WindowEnd: cursor, CreatedAt: cursor.Add(time.Minute),
+	})
+	job := MemoryJob{ID: "dream-1", Attempts: 1, Payload: MemoryJobPayload{
+		Kind: MemoryJobDream, ProfileID: "bot-main", Session: session, GroupID: "9003",
+		Event: MessageEvent{Kind: EventKindGroup, ProfileID: "bot-main", GroupID: "9003"},
+	}}
+
+	first, err := runtime.executeDreamMemoryJob(context.Background(), store, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt := provider.last.Messages[len(provider.last.Messages)-1].Content
+	if strings.Contains(prompt, "整理过的旧话") || !strings.Contains(prompt, text(0)) || strings.Contains(prompt, text(dreamMaxSampleEvents-1)) {
+		t.Fatalf("first chunk should start right after the cursor and stop before the split second: %s", prompt)
+	}
+	if first.MessageCount != dreamMaxSampleEvents-1 {
+		t.Fatalf("first chunk size = %d, want %d", first.MessageCount, dreamMaxSampleEvents-1)
+	}
+	if strings.Contains(prompt, "current_thread") {
+		t.Fatalf("an old chunk must not see the current thread: %s", prompt)
+	}
+	for _, req := range store.applied {
+		for _, candidate := range req.Candidates {
+			if candidate.Kind == MemoryKindThread {
+				t.Fatalf("an old chunk must not rewrite the thread: %#v", candidate)
+			}
+		}
+	}
+
+	// 后面还有没整理的：巡检不等空闲、不看冷却，按新游标排下一段，且同一游标只排一次。
+	runtime.runDreamPatrolOnce(context.Background(), store, now)
+	if len(store.enqueued) != 1 || store.enqueued[0].TriggerReason != "积压消息分段做梦" ||
+		store.enqueued[0].Nonce != fmt.Sprintf("backlog:%d", first.WindowEnd.Unix()) {
+		t.Fatalf("backlog dream not enqueued from the new cursor: %#v", store.enqueued)
+	}
+
+	second, err := runtime.executeDreamMemoryJob(context.Background(), store, MemoryJob{ID: "dream-2", Attempts: 1, Payload: store.enqueued[0]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prompt = provider.last.Messages[len(provider.last.Messages)-1].Content
+	if !strings.Contains(prompt, text(dreamMaxSampleEvents-1)) || !strings.Contains(prompt, text(199)) || strings.Contains(prompt, text(dreamMaxSampleEvents-2)) {
+		t.Fatalf("second chunk should pick up exactly where the first stopped: %s", prompt)
+	}
+	if second.MessageCount != 200-(dreamMaxSampleEvents-1) {
+		t.Fatalf("second chunk size = %d", second.MessageCount)
+	}
+	// 追平之后这一段就是「现在」，便签照常更新；巡检回到等空闲、看冷却。
+	threadWritten := false
+	for _, req := range store.applied {
+		for _, candidate := range req.Candidates {
+			if candidate.Kind == MemoryKindThread {
+				threadWritten = true
+			}
+		}
+	}
+	if !threadWritten {
+		t.Fatal("the chunk that reaches the present should update the thread")
+	}
+	runtime.runDreamPatrolOnce(context.Background(), store, now.Add(time.Minute))
+	if len(store.enqueued) != 1 {
+		t.Fatalf("caught-up session should wait for idle again: %#v", store.enqueued)
 	}
 }

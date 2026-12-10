@@ -124,6 +124,7 @@ func TestMemoryLedgerRecordListSummarizeAndPrune(t *testing.T) {
 		Status:        assistant.MemoryLedgerStatusApplied,
 		TriggerReason: "控制台手动触发",
 		MessageCount:  48,
+		WindowEnd:     base.Add(90 * time.Minute),
 		Participants:  []assistant.MemoryLedgerParticipant{{UserID: "u1", SenderName: "Alice"}},
 		MemoryChanges: []assistant.MemoryLedgerMemoryChange{
 			{Action: "merged", Key: "preference.drink.coffee", Kind: "preference", SubjectUserID: "u1", SubjectName: "Alice", Content: "Alice只喝无糖冰美式", Reason: "合并重复饮品偏好"},
@@ -143,9 +144,9 @@ func TestMemoryLedgerRecordListSummarizeAndPrune(t *testing.T) {
 		t.Fatalf("record dream ledger: rec=%#v err=%v", dreamRec, err)
 	}
 
-	latestDream, ok, err := store.LatestDreamAt(ctx, "bot-a", "bot-a:group:1001")
-	if err != nil || !ok || !latestDream.Equal(base.Add(2*time.Hour)) {
-		t.Fatalf("LatestDreamAt = (%v, %v, %v)", latestDream, ok, err)
+	latestDream, ok, err := store.LatestDream(ctx, "bot-a", "bot-a:group:1001")
+	if err != nil || !ok || !latestDream.At.Equal(base.Add(2*time.Hour)) || !latestDream.WindowEnd.Equal(base.Add(90*time.Minute)) {
+		t.Fatalf("LatestDream = (%v, %v, %v)", latestDream, ok, err)
 	}
 
 	summary, err := store.SummarizeMemoryLedger(ctx, assistant.MemoryLedgerFilter{BotProfileID: "bot-a"})
