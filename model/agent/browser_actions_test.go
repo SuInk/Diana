@@ -250,7 +250,19 @@ setTimeout(() => { const p = document.createElement("p"); p.id = "late"; p.textC
 // startIntegrationChrome 按常驻浏览器的参数起一个 Chrome，返回调试地址。
 func startIntegrationChrome(t *testing.T, executable, root string) string {
 	t.Helper()
-	args := PersistentBrowserArgs(root+"/profile", root+"/cache", root+"/crash", true, 0, 1280, 800)
+	return startIntegrationChromeMode(t, executable, root, true)
+}
+
+// startIntegrationChromeHeadful 起有头 Chrome：桌面上生产默认的跑法，
+// 验证类实测要看真实判决时用。
+func startIntegrationChromeHeadful(t *testing.T, executable, root string) string {
+	t.Helper()
+	return startIntegrationChromeMode(t, executable, root, false)
+}
+
+func startIntegrationChromeMode(t *testing.T, executable, root string, headless bool) string {
+	t.Helper()
+	args := PersistentBrowserArgs(root+"/profile", root+"/cache", root+"/crash", headless, 0, 1280, 800)
 	cmd := exec.Command(executable, append(args, "about:blank")...)
 	cmd.Env = BrowserLaunchEnvironment(os.Environ(), root)
 	stderr, err := cmd.StderrPipe()

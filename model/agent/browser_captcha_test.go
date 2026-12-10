@@ -235,7 +235,13 @@ func TestRealSiteCaptchaSweep(t *testing.T) {
 		"https://linux.do/login",
 	}
 	root := t.TempDir()
-	cdpURL := startIntegrationChrome(t, executable, root)
+	// 有头是桌面上生产的默认跑法：验证组件给不给渲染差的就是这个。
+	var cdpURL string
+	if os.Getenv("DIANA_BROWSER_HEADFUL") == "1" {
+		cdpURL = startIntegrationChromeHeadful(t, executable, root)
+	} else {
+		cdpURL = startIntegrationChrome(t, executable, root)
+	}
 	registry := NewToolRegistry()
 	registry.RegisterBrowserTools(root, Config{BrowserCDPURL: cdpURL}.WithDefaults())
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
@@ -286,7 +292,12 @@ func TestRealSiteFingerprintProbe(t *testing.T) {
 		t.Skip(err)
 	}
 	root := t.TempDir()
-	cdpURL := startIntegrationChrome(t, executable, root)
+	var cdpURL string
+	if os.Getenv("DIANA_BROWSER_HEADFUL") == "1" {
+		cdpURL = startIntegrationChromeHeadful(t, executable, root)
+	} else {
+		cdpURL = startIntegrationChrome(t, executable, root)
+	}
 	registry := NewToolRegistry()
 	registry.RegisterBrowserTools(root, Config{BrowserCDPURL: cdpURL}.WithDefaults())
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
@@ -314,6 +325,83 @@ func TestRealSiteFingerprintProbe(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Logf("sannysoft: %s", out)
+}
+
+// TestRealSiteQRSweep 打公网扫码登录页：认码、勾协议、抠图。认不到时先点一下
+// 「扫码登录」页签（不少站默认开密码页签）再认一次，区分「真没码」和「藏在页签
+// 后面」。只记录不硬断言：各家页签/风控各异，要的是现场数据。env 门控同 sweep。
+func TestRealSiteQRSweep(t *testing.T) {
+	if os.Getenv("DIANA_BROWSER_TOOLS_INTEGRATION") != "1" {
+		t.Skip("set DIANA_BROWSER_TOOLS_INTEGRATION=1 to run Chrome integration")
+	}
+	executable, err := FindBrowserExecutable("")
+	if err != nil {
+		t.Skip(err)
+	}
+	sites := []string{
+		"https://passport.bilibili.com/login",
+		"https://www.zhihu.com/signin",
+		"https://login.taobao.com",
+		"https://passport.jd.com/new/login.aspx",
+		"https://im.dingtalk.com",
+		"https://w.qq.com",
+	}
+	root := t.TempDir()
+	var cdpURL string
+	if os.Getenv("DIANA_BROWSER_HEADFUL") == "1" {
+		cdpURL = startIntegrationChromeHeadful(t, executable, root)
+	} else {
+		cdpURL = startIntegrationChrome(t, executable, root)
+	}
+	registry := NewToolRegistry()
+	registry.RegisterBrowserTools(root, Config{BrowserCDPURL: cdpURL, BrowserSessionKey: "qr-sweep"}.WithDefaults())
+	ctx, cancel := context.WithTimeout(context.Background(), 4*time.Minute)
+	defer cancel()
+	run := func(name string, input map[string]any) (string, error) {
+		t.Helper()
+		tool, _ := registry.Get(name)
+		return tool.Run(ctx, input)
+	}
+	// 页面上找写着「扫码」的可点元素点一下：开的是密码页签就切到扫码页。
+	const qrTab = `(() => {
+		const els = Array.from(document.querySelectorAll("a,button,[role=tab],li,span,div"));
+		const el = els.find(e => {
+			const t = (e.innerText || "").trim();
+			const r = e.getBoundingClientRect();
+			return /扫码|二维码|QR/i.test(t) && t.length < 12 && r.width > 10 && r.height > 10 && r.bottom > 0 && r.top < innerHeight;
+		});
+		if (!el) return "no tab";
+		el.click();
+		return "clicked: " + (el.innerText || "").trim().slice(0, 20);
+	})()`
+	for _, site := range sites {
+		if _, err := run("browser_open", map[string]any{"url": site}); err != nil {
+			t.Logf("%-45s open: %v", site, err)
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal(ctx.Err())
+		case <-time.After(5 * time.Second):
+		}
+		qr := TryBuiltinBrowserQR(ctx, cdpBridge(cdpURL), "qr-sweep", 15*time.Second)
+		if qr == nil {
+			if clicked, err := run("browser_eval", map[string]any{"script": qrTab}); err == nil {
+				t.Logf("%-45s tab: %s", site, clicked)
+				select {
+				case <-ctx.Done():
+					t.Fatal(ctx.Err())
+				case <-time.After(4 * time.Second):
+				}
+				qr = TryBuiltinBrowserQR(ctx, cdpBridge(cdpURL), "qr-sweep", 15*time.Second)
+			}
+		}
+		if qr == nil {
+			t.Logf("%-45s qr: nil", site)
+			continue
+		}
+		t.Logf("%-45s qr: found consent=%d image=%dB url=%s", site, qr.ConsentClicked, len(qr.Image), qr.URL)
+	}
 }
 
 // cdpBridge 是只有一个调试地址的内置浏览器桩，给 TryBuiltinBrowser* 用。
