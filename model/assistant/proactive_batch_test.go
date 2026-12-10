@@ -11,7 +11,7 @@ import (
 
 func TestProactiveReplyBatchRoutesOnceAndSelectsTarget(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"should_reply":true,"confidence":0.97,"category":"needs_response","target_message_id":"message-1","turn_message_ids":["message-1"],"directed_at_bot":false,"answerable":true}`,
+		`{"relevance":{"directed":false,"reason":"在说去吃饭"},"chat_in":{"score":0.05,"reason":"没什么可接"},"burst_1":{"directed":true,"reason":"在问报错怎么处理"}}`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",
@@ -62,35 +62,6 @@ func TestProactiveReplyBatchRoutesOnceAndSelectsTarget(t *testing.T) {
 	}
 }
 
-func TestProactiveReplyBatchReplacesLegacyRouterPrompt(t *testing.T) {
-	provider := &sequenceLLMProvider{replies: []string{
-		`{"should_reply":true,"confidence":0.97,"category":"needs_response","target_message_id":"message-1","turn_message_ids":["message-1"],"directed_at_bot":false,"answerable":true}`,
-	}}
-	runtime := NewRuntime(BotConfig{
-		BotAccount:              "42",
-		ProactiveReplyChance:    1,
-		ProactiveReplyThreshold: 0.8,
-		PromptOverrides:         PromptOverrides{promptLegacyRouterSpec.Key: "custom proactive router prompt"},
-	}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	candidate := proactiveReplyCandidate{
-		Event: MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "message-1"},
-		Text:  "这个报错应该怎么处理",
-	}
-
-	_, _, _, allowed := runtime.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{candidate})
-	if !allowed {
-		t.Fatal("configured proactive router should allow the selected question")
-	}
-	if len(provider.requests) != 1 || len(provider.requests[0].Messages) == 0 {
-		t.Fatalf("router requests = %#v", provider.requests)
-	}
-	if got := provider.requests[0].Messages[0].Content; strings.Contains(got, "custom proactive router prompt") || !strings.Contains(got, "闲聊档位：low") {
-		t.Fatalf("router prompt = %q", got)
-	}
-}
-
 func TestProactiveReplyRouterTimeoutKeepsQuestionsSilent(t *testing.T) {
 	// 路由超时以前会退回一条词表规则：扫到问号或「怎么/为什么」就当成公开问题强行
 	// 回答。那是拿关键词判断语义意图，而且判错的方向是「本来不该说话却开口」。
@@ -131,7 +102,7 @@ func TestProactiveReplyRouterTimeoutKeepsStatementSilent(t *testing.T) {
 
 func TestProactiveReplyBatchSelectsCompleteSemanticTurn(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"should_reply":true,"confidence":0.99,"category":"bot_related","target_message_id":"message-3","turn_message_ids":["message-1","message-2","message-3"],"directed_at_bot":true,"answerable":true}`,
+		`{"relevance":{"directed":true,"reason":"连着在问算式"},"chat_in":{"score":0.1,"reason":"不是闲聊"},"burst_1":{"directed":true,"reason":"在问算式"},"burst_2":{"directed":true,"reason":"在问算式"}}`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",
@@ -150,12 +121,13 @@ func TestProactiveReplyBatchSelectsCompleteSemanticTurn(t *testing.T) {
 	if !allowed || event.MessageID != "message-3" || text != "4+8" {
 		t.Fatalf("route = event %q text %q allowed %v", event.MessageID, text, allowed)
 	}
-	if len(turn) != 3 {
-		t.Fatalf("turn = %#v, want all three messages", turn)
+	// 同一个人连发的几条合成一次回复：最新一条是回复对象，前面的挂在 burstTargets 上一起回答。
+	if len(turn) != 1 || len(event.burstTargets) != 2 {
+		t.Fatalf("turn = %d, burst targets = %#v, want message-3 answering the two before it", len(turn), event.burstTargets)
 	}
-	for index, want := range []string{"message-1", "message-2", "message-3"} {
-		if turn[index].Event.MessageID != want {
-			t.Fatalf("turn[%d] = %q, want %q", index, turn[index].Event.MessageID, want)
+	for index, want := range []string{"message-1", "message-2"} {
+		if event.burstTargets[index].Event.MessageID != want {
+			t.Fatalf("burstTargets[%d] = %q, want %q", index, event.burstTargets[index].Event.MessageID, want)
 		}
 	}
 }

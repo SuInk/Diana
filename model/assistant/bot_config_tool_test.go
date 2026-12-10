@@ -40,9 +40,6 @@ func TestBotConfigOffOverridesInheritedParticipation(t *testing.T) {
 	if r.ProfileConfig("a").Participation.Desire != 75 || r.effectiveConfigForEvent(MessageEvent{ProfileID: "b"}).Participation.Desire != 100 {
 		t.Fatal("group update changed robot defaults")
 	}
-	if !(proactiveReplyDecision{ShouldReply: true, Category: "bot_related", DirectedAtBot: true}).allows(0, r.effectiveConfigForEvent(event).chatInSettings()) {
-		t.Fatal("off blocked explicit requests")
-	}
 	data, _ := json.Marshal(store.set)
 	var restored GroupConfigSet
 	if err := json.Unmarshal(data, &restored); err != nil {

@@ -85,14 +85,11 @@ func TestForeignCommandRuleReachesEveryRouter(t *testing.T) {
 	const custom = "未点名本机的外部指令必须静默；普通群聊继续判断。"
 	overrides := PromptOverrides{
 		promptParticipationForeignCommandSpec.Key: custom,
-		promptRouterForeignCommandSpec.Key:        custom,
 	}
 	for name, text := range map[string]string{
 		"评分模型":    participationScorePromptWith(overrides),
 		"判断模型相关度": participationDecisionSpec(overrides, 0).Questions[0].Instructions,
 		"判断模型闲聊":  participationDecisionSpec(overrides, 0).Questions[1].Instructions,
-		"旧版对话路由":  proactiveReplyRouterSystemPrompt("", BotConfig{PromptOverrides: overrides}),
-		"旧版判断路由":  proactiveReplyDecisionSpec(nil, overrides).Questions[0].Instructions,
 	} {
 		if !strings.Contains(text, custom) {
 			t.Fatalf("%s 没有收到外部指令规则：%s", name, text)
@@ -100,83 +97,10 @@ func TestForeignCommandRuleReachesEveryRouter(t *testing.T) {
 	}
 }
 
-func TestProactiveReplyDecisionSpecRendersParsableDecision(t *testing.T) {
-	candidates := []proactiveReplyCandidate{
-		{Event: MessageEvent{MessageID: "101"}, Text: "有人知道这个报错吗"},
-		{Event: MessageEvent{MessageID: "102"}, Text: "补一张截图"},
-	}
-	spec := proactiveReplyDecisionSpec(candidates, nil)
-	if err := spec.Validate(); err != nil {
-		t.Fatalf("spec is invalid: %v", err)
-	}
-	raw, err := spec.RenderDecisionAnswers(map[string]llm.DecisionAnswer{
-		"should_reply":      {Kind: llm.DecisionNoul, Noul: 0.93},
-		"category":          {Kind: llm.DecisionChoice, Choice: "needs_response", Confidence: 0.8},
-		"directed_at_bot":   {Kind: llm.DecisionNoul, Noul: 0.2},
-		"answerable":        {Kind: llm.DecisionNoul, Noul: 0.9},
-		"substantive":       {Kind: llm.DecisionNoul, Noul: 0.85},
-		"requests_response": {Kind: llm.DecisionNoul, Noul: 0.95},
-		"blocker":           {Kind: llm.DecisionChoice, Choice: proactiveBlockerNone, Confidence: 0.9},
-		"target_message_id": {Kind: llm.DecisionChoice, Choice: "102", Confidence: 0.7},
-		"turn_101":          {Kind: llm.DecisionNoul, Noul: 0.8},
-		"turn_102":          {Kind: llm.DecisionNoul, Noul: 0.9},
-	})
-	if err != nil {
-		t.Fatalf("render failed: %v", err)
-	}
-	decision, parsed := parseProactiveReplyDecision(raw)
-	if !parsed {
-		t.Fatalf("the rendered decision did not parse: %s", raw)
-	}
-	if !decision.ShouldReply || decision.Category != "needs_response" {
-		t.Fatalf("unexpected decision: %+v (%s)", decision, raw)
-	}
-	if decision.TargetMessageID != "102" {
-		t.Fatalf("expected the chosen target, got %s", raw)
-	}
-	if len(decision.TurnMessageIDs) != 2 {
-		t.Fatalf("expected both turn messages, got %s", raw)
-	}
-	if strings.TrimSpace(decision.Reason) == "" {
-		t.Fatalf("expected a synthesized reason, got %s", raw)
-	}
-	if decision.Confidence < 0.9 {
-		t.Fatalf("expected the noul probability as confidence, got %s", raw)
-	}
-}
-
-func TestProactiveReplyDecisionSpecLetsTheModelPickNoTarget(t *testing.T) {
-	spec := proactiveReplyDecisionSpec([]proactiveReplyCandidate{{Event: MessageEvent{MessageID: "101"}, Text: "草"}}, nil)
-	raw, err := spec.RenderDecisionAnswers(map[string]llm.DecisionAnswer{
-		"should_reply":      {Kind: llm.DecisionNoul, Noul: 0.04},
-		"category":          {Kind: llm.DecisionChoice, Choice: "none", Confidence: 0.9},
-		"directed_at_bot":   {Kind: llm.DecisionNoul, Noul: 0.02},
-		"answerable":        {Kind: llm.DecisionNoul, Noul: 0.3},
-		"substantive":       {Kind: llm.DecisionNoul, Noul: 0.1},
-		"requests_response": {Kind: llm.DecisionNoul, Noul: 0.05},
-		"blocker":           {Kind: llm.DecisionChoice, Choice: proactiveBlockerLowValue, Confidence: 0.88},
-		"target_message_id": {Kind: llm.DecisionChoice, Choice: proactiveReplyNoTarget, Confidence: 0.9},
-		"turn_101":          {Kind: llm.DecisionNoul, Noul: 0.1},
-	})
-	if err != nil {
-		t.Fatalf("render failed: %v", err)
-	}
-	decision, parsed := parseProactiveReplyDecision(raw)
-	if !parsed {
-		t.Fatalf("the rendered decision did not parse: %s", raw)
-	}
-	if decision.ShouldReply || decision.TargetMessageID != "" || len(decision.TurnMessageIDs) != 0 {
-		t.Fatalf("expected a silent decision without a target: %s", raw)
-	}
-	if decision.Blocker != proactiveBlockerLowValue {
-		t.Fatalf("expected the blocker to survive, got %s", raw)
-	}
-}
-
 // 路由请求必须带着题目表：绑对话模型时它是死重量，绑判断模型时它是唯一的契约来源。
 func TestProactiveReplyRouteCarriesTheDecisionSpec(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"should_reply":false,"confidence":0.9,"category":"none","blocker":"low_value","reason":"只是附和"}`,
+		`{"relevance":{"directed":false,"reason":"只是附和"},"chat_in":{"score":0.05,"reason":"只是附和"},"burst_1":{"directed":false,"reason":"只是附和"}}`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",

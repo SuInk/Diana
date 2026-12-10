@@ -68,11 +68,3 @@ var promptProactiveReplySpec = registerPrompt(PromptSpec{
 	Usage:   "意图识别判定要主动回复某条消息时，拼在正式回复的系统提示词里。",
 	Default: defaultProactiveReplyPrompt,
 })
-
-var promptLegacyRouterSpec = registerPrompt(PromptSpec{
-	Key:     "routing.legacy_router",
-	Group:   PromptGroupRouting,
-	Title:   "旧版意图路由",
-	Usage:   "只在没有启用参与度评分的旧配置上使用：判断一批群消息里有没有该回的、回哪条。启用参与度后改用接话评分，这段不再发送。",
-	Default: defaultProactiveReplyRouterPrompt,
-})

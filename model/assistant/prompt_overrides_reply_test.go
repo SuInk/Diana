@@ -59,11 +59,4 @@ func TestReplyPromptPlaceholdersRender(t *testing.T) {
 	if len(messages) != 2 || messages[0].Content != "每条最多 120 字。" {
 		t.Fatalf("长度预算 = %#v", messages)
 	}
-
-	router := proactiveReplyRouterPromptForChatIn("", "", chatInSettings{Enabled: true, Level: ChatInLevelLow}, false, BotConfig{
-		PromptOverrides: PromptOverrides{promptRouterChatInLevelSpec.Key: "档位 {level}（{label}）。"},
-	})
-	if !strings.HasSuffix(router, "\n\n档位 low（"+ChatInLevelLow.Label()+"）。") {
-		t.Fatalf("路由档位说明 = %q", router)
-	}
 }

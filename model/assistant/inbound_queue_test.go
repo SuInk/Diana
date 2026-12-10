@@ -1543,7 +1543,7 @@ func TestInboundBacklogDoesNotHandOverDirectTrigger(t *testing.T) {
 
 // 没有直接触发时，积压的候选和当前这条一起进主动回复路由：只判一次，路由挑中的积压消息成为回复对象。
 func TestInboundBacklogRoutesHeldProactiveCandidatesTogether(t *testing.T) {
-	provider := &sequenceLLMProvider{replies: []string{`{"should_reply":true,"confidence":0.97,"category":"needs_response","target_message_id":"message-1","turn_message_ids":["message-1","message-2"],"directed_at_bot":false,"answerable":true}`}}
+	provider := &sequenceLLMProvider{replies: []string{`{"relevance":{"directed":false,"reason":"在说自己也遇到了"},"chat_in":{"score":0.05,"reason":"不是闲聊"},"burst_1":{"directed":true,"reason":"在问报错怎么处理"}}`}}
 	runtime := NewRuntime(BotConfig{
 		BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
 	}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
@@ -1587,9 +1587,6 @@ func TestInboundBacklogRoutesHeldProactiveCandidatesTogether(t *testing.T) {
 	}
 	if event.MessageID != "message-1" {
 		t.Fatalf("回复对象=%q, want message-1", event.MessageID)
-	}
-	if len(event.backlogTurn) != 1 || event.backlogTurn[0].Event.MessageID != "message-2" {
-		t.Fatalf("同轮消息=%#v, want message-2", event.backlogTurn)
 	}
 }
 

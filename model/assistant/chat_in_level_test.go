@@ -6,92 +6,15 @@ package assistant
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 )
-
-func TestChatInSettingsResolveLevelsAndOverrides(t *testing.T) {
-	on := true
-	off := false
-
-	medium := chatInSettingsFrom(&on, ChatInLevelMedium, 0, 0)
-	high := chatInSettingsFrom(&on, ChatInLevelHigh, 0, 0)
-	if !medium.Enabled || !high.Enabled {
-		t.Fatalf("levels should stay enabled: %#v %#v", medium, high)
-	}
-	// 档位越高越爱说话：阈值更低、采样率更高。
-	if !(high.Threshold < medium.Threshold && high.Chance > medium.Chance) {
-		t.Fatalf("higher level is not chattier: medium=%#v high=%#v", medium, high)
-	}
-
-	// off 档位必须压过开关，避免“开着但档位是关”这种自相矛盾的状态。
-	if settings := chatInSettingsFrom(&on, ChatInLevelOff, 0, 0); settings.Enabled {
-		t.Fatalf("off level must win over the switch: %#v", settings)
-	}
-	// 总开关关闭时，任何档位都不放行。
-	if settings := chatInSettingsFrom(&off, ChatInLevelMax, 0, 0); settings.Enabled {
-		t.Fatalf("switch off must disable every level: %#v", settings)
-	}
-
-	// 显式自定义覆盖档位预设。
-	custom := chatInSettingsFrom(&on, ChatInLevelLow, 0.72, 0.9)
-	if custom.Threshold != 0.72 || custom.Chance != 0.9 {
-		t.Fatalf("explicit overrides ignored: %#v", custom)
-	}
-	// 未设置的项仍然回落到档位预设。
-	partial := chatInSettingsFrom(&on, ChatInLevelHigh, 0, 0)
-	if partial.Threshold != chatInLevelPresets[ChatInLevelHigh].Threshold {
-		t.Fatalf("partial override should keep the preset: %#v", partial)
-	}
-
-	// 无法识别的档位回落到默认档，而不是变成关闭或零值。
-	fallback := chatInSettingsFrom(nil, ChatInLevel("不存在的档位"), 0, 0)
-	if fallback.Level != defaultChatInLevel || !fallback.Enabled {
-		t.Fatalf("unknown level should fall back to the default: %#v", fallback)
-	}
-}
-
-func TestChatInDecisionRequiresSubstantiveContent(t *testing.T) {
-	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelMedium, 0, 0)
-	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelMedium, 0, 0)
-
-	substantive := `{"should_reply":true,"confidence":0.93,"category":"chat_in","directed_at_bot":false,"answerable":true,"substantive":true}`
-	filler := `{"should_reply":true,"confidence":0.99,"category":"chat_in","directed_at_bot":false,"answerable":true,"substantive":false}`
-
-	decision, ok := parseProactiveReplyDecision(substantive)
-	if !ok || !decision.chatIn() {
-		t.Fatalf("chat_in decision did not parse: %#v ok=%v", decision, ok)
-	}
-	if !decision.allows(0.9, enabled) {
-		t.Fatalf("substantive chat-in should be allowed: %#v", decision)
-	}
-	// 关掉开关后，同一条判定必须被拒。
-	if decision.allows(0.9, disabled) {
-		t.Fatalf("chat-in must be blocked while disabled: %#v", decision)
-	}
-
-	// 没有实质内容时，置信度再高也不放行——这正是“不要无意义插话”的闸门。
-	empty, ok := parseProactiveReplyDecision(filler)
-	if !ok {
-		t.Fatalf("filler decision did not parse")
-	}
-	if empty.allows(0.9, enabled) {
-		t.Fatalf("filler chat-in must be blocked: %#v", empty)
-	}
-
-	// 闲聊插话走自己的阈值，不受主动回复阈值影响。
-	lowConfidence, _ := parseProactiveReplyDecision(`{"should_reply":true,"confidence":0.89,"category":"chat_in","directed_at_bot":false,"answerable":true,"substantive":true}`)
-	if lowConfidence.allows(0.99, enabled) != (0.89 >= enabled.Threshold) {
-		t.Fatalf("chat-in should use its own threshold %.2f: %#v", enabled.Threshold, lowConfidence)
-	}
-}
 
 func TestLegacyNaturalInterjectionMigratesToMaxReplyDesire(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.NaturalInterjectionEnabled = boolPointer(true)
 	settings := cfg.chatInSettings()
-	if !settings.Enabled || settings.Participation.Desire != 100 || settings.Chance != 1 || settings.Participation.CooldownSeconds != 30 {
+	if settings.Participation.Desire != 100 || settings.Participation.CooldownSeconds != 30 {
 		t.Fatalf("legacy natural interjection settings = %#v", settings)
 	}
 }
@@ -105,7 +28,7 @@ func TestNaturalInterjectionCanBeConfiguredPerGroup(t *testing.T) {
 	if settings := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "natural"}).chatInSettings(); settings.Participation.Desire != 100 || settings.Participation.CooldownSeconds != 30 {
 		t.Fatalf("natural group settings = %#v", settings)
 	}
-	if settings := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "quiet"}).chatInSettings(); settings.Natural {
+	if settings := runtime.effectiveConfigForEvent(MessageEvent{Kind: EventKindGroup, GroupID: "quiet"}).chatInSettings(); settings.Participation.Desire == 100 {
 		t.Fatalf("quiet group settings = %#v", settings)
 	}
 }
@@ -127,74 +50,6 @@ func TestChatInGenerationDeclineStaysSilent(t *testing.T) {
 	}
 	if _, active := runtime.activeReplySuppression(event, time.Now()); active {
 		t.Fatal("a silent chat-in decline must not activate user suppression")
-	}
-}
-
-func TestChatInRouterPromptReflectsSwitch(t *testing.T) {
-	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelHigh, 0, 0)
-	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelHigh, 0, 0)
-
-	onPrompt := proactiveReplyRouterPromptForChatIn("路由器提示词", "", enabled, false)
-	if !strings.Contains(onPrompt, "当前闲聊插话档位") || !strings.Contains(onPrompt, string(ChatInLevelHigh)) {
-		t.Fatalf("enabled prompt missing level: %q", onPrompt)
-	}
-	offPrompt := proactiveReplyRouterPromptForChatIn("路由器提示词", "", disabled, false)
-	if !strings.Contains(offPrompt, "禁止使用 category=chat_in") {
-		t.Fatalf("disabled prompt should ban the category: %q", offPrompt)
-	}
-}
-
-func TestProactiveRouterPromptKeepsShortQuestionAndTopicGuidance(t *testing.T) {
-	enabled := chatInSettingsFrom(boolPointer(true), ChatInLevelLow, 0, 0)
-	disabled := chatInSettingsFrom(boolPointer(false), ChatInLevelLow, 0, 0)
-
-	for _, prompt := range []string{
-		proactiveReplyRouterPromptForChatIn("旧版自定义路由提示词", "", enabled, false),
-		proactiveReplyRouterPromptForChatIn("旧版自定义路由提示词", "", disabled, false),
-	} {
-		for _, want := range []string{
-			"没有点名机器人不等于不需要回复",
-			"定义、解释、辨析或求助问题",
-			"不得仅因句子短",
-			"应视为该问题仍在等待回答并使用 needs_response",
-		} {
-			if !strings.Contains(prompt, want) {
-				t.Fatalf("router prompt missing %q: %q", want, prompt)
-			}
-		}
-	}
-
-	onPrompt := proactiveReplyRouterPromptForChatIn("旧版自定义路由提示词", "", enabled, false)
-	for _, want := range []string{
-		"围绕上下文中可识别的话题",
-		"按 chat_in 判断 substantive",
-		"轻松调侃、反问或接梗",
-		"风格化表达也可以构成 substantive",
-		"新的观察、画面、情绪或笑点",
-		"不要求这句话必须包含可核实事实",
-		"形容词堆砌",
-		"你不是最喜欢看小说吗",
-		"directed_at_bot=false",
-	} {
-		if !strings.Contains(onPrompt, want) {
-			t.Fatalf("enabled router prompt missing topic guidance %q: %q", want, onPrompt)
-		}
-	}
-
-	for _, want := range []string{
-		"面向全群提出的定义、解释、辨析或求助问题",
-		"不属于 needs_response",
-		"满足第 6.1 至 6.4 条时才可使用 chat_in",
-		"短语省略问号或谓语本身不能作为 substantive=false 的理由",
-		"轻松调侃、反问或接梗",
-		"风格化表达不要求包含可核实事实",
-		"套话换皮、无关抒情、同义复述和形容词堆砌",
-		"你不是最喜欢看小说吗",
-		"应视为该问题仍在等待回答并使用 needs_response",
-	} {
-		if !strings.Contains(defaultProactiveReplyRouterPrompt, want) {
-			t.Fatalf("default router prompt missing %q", want)
-		}
 	}
 }
 
@@ -262,7 +117,7 @@ func TestChatInOffIsNotResurrectedByNaturalInterjection(t *testing.T) {
 		ChatInLevel:                ChatInLevelOff,
 		NaturalInterjectionEnabled: boolPointer(true),
 	}.chatInSettings()
-	if settings.Enabled || settings.Natural {
+	if settings.Participation.Desire != 0 {
 		t.Fatalf("chat-in off was reopened by natural mode: %#v", settings)
 	}
 	// 其余档位的旧开关迁移成极高回复欲望，但仍保留频率限制。
@@ -271,7 +126,7 @@ func TestChatInOffIsNotResurrectedByNaturalInterjection(t *testing.T) {
 		ChatInLevel:                ChatInLevelLow,
 		NaturalInterjectionEnabled: boolPointer(true),
 	}.chatInSettings()
-	if !on.Enabled || on.Participation.Desire != 100 || on.Participation.CooldownSeconds != 30 {
+	if on.Participation.Desire != 100 || on.Participation.CooldownSeconds != 30 {
 		t.Fatalf("legacy natural mode did not migrate to max desire: %#v", on)
 	}
 }
@@ -289,8 +144,8 @@ func TestResponseModePresetClearsChatInFineTuning(t *testing.T) {
 	if preset.ChatInThreshold != 0 || preset.ChatInChance != 0 || preset.ChatInCooldownSeconds != 5 {
 		t.Fatalf("preset kept stale fine-tuning: %#v", preset)
 	}
-	if settings := preset.chatInSettings(); settings.Participation.Desire != 25 || settings.Threshold != 0 {
-		t.Fatalf("effective threshold = %v, want the level preset", settings.Threshold)
+	if settings := preset.chatInSettings(); settings.Participation.Desire != 25 {
+		t.Fatalf("effective desire = %d, want the level preset", settings.Participation.Desire)
 	}
 	// 自定义模式下这三项仍然是用户说了算。
 	custom := BotConfig{
@@ -323,36 +178,6 @@ func TestChatInCooldownIsNotConsumedByRoutingAlone(t *testing.T) {
 	}
 }
 
-// TestSocialReplyGuardOnlyAppearsWhenEnabled 盯住社交性回应这条规则的注入。
-//
-// 线上现象：群友说一句「笨笨」，路由判成 directed_at_bot=true、answerable=true、
-// substantive=false，于是 category=none 保持沉默。对助手型人设这是对的，对陪聊型
-// 人设就是装死。开关打开时才补这条规则，关着不能污染默认提示词。
-func TestSocialReplyGuardOnlyAppearsWhenEnabled(t *testing.T) {
-	chatIn := chatInSettings{Enabled: true, Level: ChatInLevelMedium, Threshold: 0.9}
-
-	off := proactiveReplyRouterPromptForChatIn("", "", chatIn, false)
-	if strings.Contains(off, socialReplyGuard) {
-		t.Fatalf("开关关着却注入了社交性回应规则：\n%s", off)
-	}
-
-	on := proactiveReplyRouterPromptForChatIn("", "", chatIn, true)
-	if !strings.Contains(on, socialReplyGuard) {
-		t.Fatalf("开关打开却没有注入社交性回应规则：\n%s", on)
-	}
-	// 打开之后原有的守则一条都不能少：这条是加法，不是换一套提示词。
-	if !strings.Contains(on, "当前闲聊插话档位") {
-		t.Fatalf("注入社交规则时丢掉了闲聊档位说明：\n%s", on)
-	}
-
-	// 规则本身必须写清楚放行边界，否则「被搭话就回」会退化成什么都回。
-	for _, want := range []string{"directed_at_bot=true", "不是对机器人说的话", "别再说话", "已经回过"} {
-		if !strings.Contains(socialReplyGuard, want) {
-			t.Fatalf("社交性回应规则缺少边界约束 %q：%s", want, socialReplyGuard)
-		}
-	}
-}
-
 // TestSocialReplyEnabledFlowsFromGroupConfig 群级开关要真的生效。GroupConfig 里
 // 存了却没拷回生效配置，就是又一个「填了不生效」的输入框。
 func TestSocialReplyEnabledFlowsFromGroupConfig(t *testing.T) {
@@ -371,30 +196,4 @@ func TestSocialReplyEnabledFlowsFromGroupConfig(t *testing.T) {
 	if boolValue(quiet.SocialReplyEnabled, false) {
 		t.Fatal("群级关掉的社交性回应没有生效")
 	}
-}
-
-// chatInSettingsFrom 解析开关、档位和自定义覆盖，得到最终生效参数。显式设置的
-// threshold/chance 覆盖档位预设，这样“多档位”和“精细自定义”可以共存。
-func chatInSettingsFrom(enabled *bool, level ChatInLevel, threshold, chance float64) chatInSettings {
-	normalized := level.Normalized()
-	if normalized == "" {
-		normalized = defaultChatInLevel
-	}
-	settings := chatInSettings{Enabled: boolValue(enabled, true), Level: normalized}
-	if normalized == ChatInLevelOff {
-		settings.Enabled = false
-	}
-	preset := chatInLevelPresets[normalized]
-	if preset.Threshold <= 0 {
-		preset = chatInLevelPresets[defaultChatInLevel]
-	}
-	settings.Threshold = preset.Threshold
-	settings.Chance = preset.Chance
-	if threshold > 0 && threshold <= 1 {
-		settings.Threshold = threshold
-	}
-	if chance > 0 && chance <= 1 {
-		settings.Chance = chance
-	}
-	return settings
 }

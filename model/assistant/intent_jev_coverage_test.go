@@ -15,7 +15,7 @@ import (
 // 解析器读回去。少一条，绑上 Jev 就会在那条路径上先失败一次再降级。
 func TestEveryIntentPurposeCanRunOnDecisionModel(t *testing.T) {
 	specs := map[string]*llm.DecisionSpec{
-		PurposeProactiveReplyRouter:  proactiveReplyDecisionSpec(nil, nil),
+		PurposeProactiveReplyRouter:  participationDecisionSpec(nil, 0),
 		PurposeProactiveReplyQuality: replyAuditDecisionSpec(replyAuditNeed{AccountSafety: true}),
 		PurposeReplySendAudit:        replyAuditDecisionSpec(replyAuditNeed{AccountSafety: true}),
 	}

@@ -274,56 +274,6 @@ func avatarSimilarity(left, right []float64) float64 {
 	return correlation*0.8 + mae*0.2
 }
 
-func stillImageContentHashes(segments []MessageSegment) map[string]bool {
-	hashes := map[string]bool{}
-	for _, segment := range segments {
-		if segment.Type != "image" || strings.EqualFold(strings.TrimSpace(segment.Data["source_type"]), "video_frame") {
-			continue
-		}
-		if hash := strings.TrimSpace(segment.Data[imageContentSHA256Key]); hash != "" {
-			hashes[hash] = true
-		}
-	}
-	return hashes
-}
-
-// imageEvidenceNewSinceLastBot is deliberately structural: it compares image
-// identities and message roles, never words such as “again” or “different”. A
-// router may call repeated text low-value only when the attached evidence is
-// actually the same.
-func imageEvidenceNewSinceLastBot(event MessageEvent, history []MessageEvent, botAccount string) bool {
-	current := stillImageContentHashes(event.Segments)
-	if len(current) == 0 {
-		return false
-	}
-	seenBot := false
-	previous := map[string]bool{}
-	for index := len(history) - 1; index >= 0; index-- {
-		item := history[index]
-		if strings.TrimSpace(item.MessageID) == strings.TrimSpace(event.MessageID) {
-			continue
-		}
-		if event.Time > 0 && item.Time > 0 && event.Time-item.Time > 5*60 {
-			break
-		}
-		if assistantHistoryEvent(item, botAccount) {
-			seenBot = true
-		}
-		for hash := range stillImageContentHashes(item.Segments) {
-			previous[hash] = true
-		}
-	}
-	if !seenBot {
-		return false
-	}
-	for hash := range current {
-		if !previous[hash] {
-			return true
-		}
-	}
-	return false
-}
-
 // avatarMatchAnnotation 群里有人直接发一张头像时，先自己比一次，比中了把结论附在
 // 当前消息后面。
 //

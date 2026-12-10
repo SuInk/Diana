@@ -10,8 +10,6 @@ import (
 // ResponseMode controls how readily the bot joins an unaddressed group chat.
 type ResponseMode string
 
-const assistantRequestThreshold = 0.7
-
 const (
 	ResponseModeQuiet       ResponseMode = "quiet"
 	ResponseModeAssistant   ResponseMode = "assistant"

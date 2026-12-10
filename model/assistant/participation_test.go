@@ -83,16 +83,20 @@ func TestParticipationIndependentCooldownDefaults(t *testing.T) {
 func TestParticipationIsSoleIntentGate(t *testing.T) {
 	cfg := BotConfig{ChatInLevel: ChatInLevelMax, ProactiveReplyChance: .01, ChatInThreshold: 1, ChatInCooldownSeconds: 600}.WithDefaults()
 	settings := cfg.chatInSettings()
-	decision := proactiveReplyDecision{ShouldReply: true, Category: "chat_in", Scores: testParticipationScores(30, 80), Confidence: .01, Substantive: false}
-	if !decision.allows(.99, settings) || settings.Chance != 1 || settings.Participation.CooldownSeconds != 600 {
+	// 旧的阈值、采样率和置信度都不再参与：闲聊分过线就放行，叫停（不在说本人且闲聊记 0）不放行。
+	ratings, err := parseParticipationRatings(`{"relevance":{"directed":false,"reason":"群友之间"},"chat_in":{"score":0.3,"reason":"可以接"}}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if allowed, _ := settings.Participation.ratingsAllow(ratings); !allowed || settings.Participation.CooldownSeconds != 600 {
 		t.Fatal("legacy gate still active")
 	}
-	decision.ShouldReply = false
-	if decision.allows(0, settings) {
+	*ratings.ChatIn.Score = 0
+	if allowed, _ := settings.Participation.ratingsAllow(ratings); allowed {
 		t.Fatal("model silence overridden")
 	}
-	prompt := proactiveReplyRouterPromptForChatIn("旧规则：没有新信息不能发言", "", settings, false)
-	if strings.Contains(prompt, "旧规则") || !strings.Contains(prompt, "闲聊档位：always") {
+	prompt := proactiveReplyRouteSystemPrompt(cfg, settings)
+	if !strings.Contains(prompt, "闲聊档位：always") {
 		t.Fatal(prompt)
 	}
 	if got := copyParticipation(&ParticipationPreferences{Desire: -1, Social: 101}); got.Desire != 0 || got.Social != 100 {
@@ -103,7 +107,7 @@ func TestParticipationIsSoleIntentGate(t *testing.T) {
 // 语义判断没有闲聊冷却：机器人刚插过话，评分本身看得到，不再另加固定秒数的硬闸。
 // 冷却只留给规则和普通两种不调模型的模式，按机器人、按群各算各的。
 func TestParticipationCooldownOnlyLimitsRandomModes(t *testing.T) {
-	provider := &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.72,"category":"chat_in","scores":{"relevance":{"score":30,"reason":"群友间的讨论"},"substance":{"score":80,"reason":"有具体信息补充"}},"substantive":false,"target_message_id":"m","reason":"适合自然接话"}`}
+	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":false,"reason":"适合自然接话"},"chat_in":{"score":0.9,"reason":"适合自然接话"}}`}
 	r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{Desire: 100, CooldownSeconds: 30}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot-a", GroupID: "g", UserID: "u", MessageID: "m", RawMessage: "茶喝完了"}
 	route := func(e MessageEvent) bool {

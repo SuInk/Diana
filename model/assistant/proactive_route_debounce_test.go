@@ -176,7 +176,7 @@ func TestProactiveBatchIgnoredRecordsPerMessageVerdict(t *testing.T) {
 	}
 }
 
-const legacyQuietRoute = `{"should_reply":false,"confidence":0.2,"category":"chat","directed_at_bot":false,"answerable":true}`
+const quietRoute = `{"relevance":{"directed":false,"reason":"群友之间"},"chat_in":{"score":0.05,"reason":"没什么可接"},"burst_1":{"directed":false,"reason":"群友之间"},"burst_2":{"directed":false,"reason":"群友之间"}}`
 
 // parkTestRuntime 起一个「运行中」的 runtime：等待批只在运行时启用。
 func parkTestRuntime(t *testing.T, cfg BotConfig, replies ...string) (*Runtime, *sequenceLLMProvider, *memoryInboundEventStore) {
@@ -227,7 +227,7 @@ func routerInput(provider *sequenceLLMProvider, index int) string {
 
 // 三个人几秒内连发：每条都登记进等待批、worker 立刻收工，安静下来后只评一次，三条都在评分输入里。
 func TestProactiveRouteParkMergesBurstIntoOneRoute(t *testing.T) {
-	runtime, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8}, legacyQuietRoute)
+	runtime, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8}, quietRoute)
 	runtime.proactiveRouteDebounce = 300 * time.Millisecond
 	now := time.Now()
 	texts := []string{"这个报错应该怎么处理？", "我也遇到了同样的报错", "重启试试"}
@@ -323,7 +323,7 @@ func TestProactiveRouteParkMaxMessagesRoutesImmediately(t *testing.T) {
 
 // @ 机器人的消息不等，进来时只接走同一发送者的等待候选；其他群友的等待候选留在原批里照常评分。
 func TestProactiveRouteParkTakenByDirectMessage(t *testing.T) {
-	runtime, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8}, legacyQuietRoute)
+	runtime, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8}, quietRoute)
 	runtime.proactiveRouteDebounce = 200 * time.Millisecond
 	now := time.Now()
 	sameUser := enqueueParkTestEvent(t, store, debounceTestEvent("message-1", "user-1", "有人知道怎么配代理吗", now))
