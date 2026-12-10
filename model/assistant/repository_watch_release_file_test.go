@@ -48,15 +48,16 @@ func TestRepositoryWatchReadsFullReleaseBody(t *testing.T) {
 }
 
 // 更新说明做成 .md 文件：文件名取仓库名和 tag，内容是标题、链接和原始 Markdown。
-// 关掉设置、打码推送、没有正文时都不做文件。
+// 默认不发；打开设置后才做，打码推送、没有正文时也不做。
 func TestRepositoryWatchReleaseFiles(t *testing.T) {
+	on := SettingValues{repositoryWatchSettingReleaseNotesFile: true}
 	body := repositoryWatchLongReleaseBody()
 	change := repositoryWatchChange{Releases: []repositoryWatchRelease{
 		{Tag: "v1.2.0", Name: "Demo v1.2.0", Body: body, URL: "https://github.com/acme/demo/releases/tag/v1.2.0"},
 		{Tag: "v1.2.0-rc/1", Body: "  "},
 	}}
 
-	files := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, change, SettingValues{})
+	files := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, change, on)
 	if len(files) != 1 || files[0].Name != "demo-v1.2.0.md" {
 		t.Fatalf("files = %#v", files)
 	}
@@ -68,16 +69,19 @@ func TestRepositoryWatchReleaseFiles(t *testing.T) {
 		t.Fatalf("file should keep the whole body with LF line endings")
 	}
 
-	unsafe := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, repositoryWatchChange{Releases: []repositoryWatchRelease{{Tag: "v2.0.0-rc/1 测试", Body: "x"}}}, SettingValues{})
+	unsafe := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, repositoryWatchChange{Releases: []repositoryWatchRelease{{Tag: "v2.0.0-rc/1 测试", Body: "x"}}}, on)
 	if len(unsafe) != 1 || unsafe[0].Name != "demo-v2.0.0-rc_1.md" {
 		t.Fatalf("unsafe tag file = %#v", unsafe)
+	}
+	if got := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, change, SettingValues{}); got != nil {
+		t.Fatalf("release notes file should be off by default: %#v", got)
 	}
 	if got := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, change, SettingValues{repositoryWatchSettingReleaseNotesFile: false}); got != nil {
 		t.Fatalf("disabled setting should not build files: %#v", got)
 	}
 	masked := repositoryWatchPublicDemo
 	masked.RepositoryPrivate = boolPointer(true)
-	if got := repositoryWatchReleaseFiles(masked, change, SettingValues{}); got != nil {
+	if got := repositoryWatchReleaseFiles(masked, change, on); got != nil {
 		t.Fatalf("masked push should not build files: %#v", got)
 	}
 }
@@ -120,7 +124,7 @@ func (c repositoryWatchUploadFailingChannel) SendWithResult(ctx context.Context,
 // 不让这一轮算作投递失败（否则下一轮会把卡片重推一遍）。
 func TestRepositoryWatchSendsReleaseFileAfterCard(t *testing.T) {
 	change := repositoryWatchChange{Repository: "acme/demo", Releases: []repositoryWatchRelease{{Tag: "v1.2.0", Body: "## 新增功能\n- 一项", URL: "https://github.com/acme/demo/releases/tag/v1.2.0"}}}
-	files := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, change, SettingValues{})
+	files := repositoryWatchReleaseFiles(repositoryWatchPublicDemo, change, SettingValues{repositoryWatchSettingReleaseNotesFile: true})
 
 	for _, tc := range []struct {
 		name       string

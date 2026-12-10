@@ -450,9 +450,9 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         repositoryWatchSettingReleaseNotesFile,
 				Label:       "Release 推送附带更新说明文件",
-				Description: "发布新版本时，在推送卡片后面把 Release 正文作为 .md 文件发出来，想看完整更新说明的人点开就行；版本重点由跟评用一段话讲。Telegram、QQ 官方机器人和 OneBot 支持发文件，其他平台只发卡片。私有仓库打码推送时不发文件。",
+				Description: "发布新版本时，在推送卡片后面把 Release 正文作为 .md 文件发出来，想看完整更新说明的人点开就行。默认关闭，只发卡片和跟评。Telegram、QQ 官方机器人和 OneBot 支持发文件，其他平台只发卡片。私有仓库打码推送时不发文件。",
 				Type:        PluginSettingTypeBool,
-				Default:     true,
+				Default:     false,
 			},
 			{
 				Key:         repositoryWatchSettingTemplateHeader,
