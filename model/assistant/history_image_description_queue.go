@@ -32,6 +32,10 @@ import (
 //     排队上。普通任务仍是单线、只在没有加急任务在跑时开工，规则不变。
 //   - 失败 historyImageDescriptionMaxFailures 次后自动路径不再重试；模型或用户真的
 //     读这张图时（explicit/加急）还会再试。
+//   - 上游整体不可用（限流、并发超限、503）不算这张图的失败：整个队列暂停
+//     imageDescribeOutageHold，图放回队尾等恢复后再做；暂停期间新来的加急请求也只排队、
+//     不让前台干等。生产 12-10 19:53 Kimi 并发名额被占满时，三张图各被加急路径在半分钟
+//     里连打三四次，全部记成「放弃」，之后再也不会自动补描述。
 
 const (
 	// historyImageDescriptionMaxFailures 之后自动路径放弃这张图。
@@ -201,6 +205,13 @@ func (r *Runtime) pushHistoryImageDescriptionJob(job *historyImageDescJob) chan 
 		r.historyImageDescMu.Unlock()
 		return nil
 	}
+	// 上游不可用期间加急也做不成：照常排队等恢复，但不让前台等它。
+	// 返回 nil 告诉调用方别等；任务本身仍留在队里。
+	demoted := job.urgent && now.Before(r.historyImageDescOutageUntil)
+	if demoted {
+		job.urgent = false
+		job.explicit = true
+	}
 	if existing := r.historyImageDescJobs[job.hash]; existing != nil {
 		var preempt context.CancelFunc
 		existing.sticker = existing.sticker || job.sticker
@@ -223,9 +234,12 @@ func (r *Runtime) pushHistoryImageDescriptionJob(job *historyImageDescJob) chan 
 			preempt()
 		}
 		r.wakeHistoryImageDescriptionWorker()
+		if demoted {
+			return nil
+		}
 		return done
 	}
-	if failure, failed := r.historyImageDescFailed[job.hash]; failed && !job.urgent {
+	if failure, failed := r.historyImageDescFailed[job.hash]; failed && !job.urgent && !demoted {
 		if failure.retryAt.After(now) || (failure.count >= historyImageDescriptionMaxFailures && !job.explicit) {
 			r.historyImageDescMu.Unlock()
 			return nil
@@ -254,6 +268,9 @@ func (r *Runtime) pushHistoryImageDescriptionJob(job *historyImageDescJob) chan 
 		}()
 	} else {
 		r.wakeHistoryImageDescriptionWorker()
+	}
+	if demoted {
+		return nil
 	}
 	return job.done
 }
@@ -371,14 +388,18 @@ func (r *Runtime) nextHistoryImageDescriptionJob() *historyImageDescJob {
 			return nil
 		}
 		head := r.historyImageDescQueue[0]
-		if head.urgent && r.historyImageDescUrgentRunning < historyImageDescriptionUrgentConcurrency {
+		if time.Now().Before(r.historyImageDescOutageUntil) {
+			// 上游不可用：谁都不开工，空闲轮询到点再看。
+			head = nil
+		}
+		if head != nil && head.urgent && r.historyImageDescUrgentRunning < historyImageDescriptionUrgentConcurrency {
 			r.historyImageDescQueue = r.historyImageDescQueue[1:]
 			r.historyImageDescUrgentRunning++
 			head.running, head.countedUrgent = true, true
 			r.historyImageDescMu.Unlock()
 			return head
 		}
-		if !head.urgent && r.historyImageDescRunning == nil && r.historyImageDescUrgentRunning == 0 &&
+		if head != nil && !head.urgent && r.historyImageDescRunning == nil && r.historyImageDescUrgentRunning == 0 &&
 			r.historyImageDescFront == 0 && r.activeCount() == 0 {
 			r.historyImageDescQueue = r.historyImageDescQueue[1:]
 			r.historyImageDescRunning = head
@@ -436,6 +457,24 @@ func (r *Runtime) runHistoryImageDescriptionJob(job *historyImageDescJob) {
 			r.historyImageDescQueue[position] = job
 		}
 		r.historyImageDescMu.Unlock()
+		return
+	}
+	if err != nil && base.Err() == nil && isLLMUpstreamOutage(err) {
+		// 上游整体不可用不是这张图的问题：不计次，整队暂停一会儿，图放回队尾。
+		// 加急的降成普通任务，等它的前台照常按自己的期限收手。
+		pauseUntil := time.Now().Add(imageDescribeOutageHold)
+		if pauseUntil.After(r.historyImageDescOutageUntil) {
+			r.historyImageDescOutageUntil = pauseUntil
+		}
+		retry := &historyImageDescJob{
+			hash: job.hash, source: job.source, event: job.event, indexEvent: job.indexEvent,
+			explicit: job.explicit || job.urgent, sticker: job.sticker, done: make(chan struct{}),
+		}
+		r.historyImageDescJobs[job.hash] = retry
+		r.insertHistoryImageDescriptionJobLocked(retry)
+		close(job.done)
+		r.historyImageDescMu.Unlock()
+		log.Printf("diana history image description paused, upstream unavailable: message_id=%s resume_after=%s err=%v", job.event.MessageID, imageDescribeOutageHold, err)
 		return
 	}
 	delete(r.historyImageDescJobs, job.hash)
