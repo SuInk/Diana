@@ -164,12 +164,13 @@ func TestReviewRepro09_SharedConnectionDeliversPrivateMessageToOneProfile(t *tes
 // 问题 11：多机器人时，好几处判定只读主配置 r.cfg，忽略事件所属的机器人。
 func TestReviewRepro11_MultiBotChecksUseEventProfile(t *testing.T) {
 	newRuntime := func() *Runtime {
-		r := NewRuntime(BotConfig{ID: "a", OwnerID: "900", BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, &testBotMarkersSaver{}, nil)
+		r := NewRuntime(BotConfig{ID: "a", OwnerID: "900", BotAccount: "42"}, nilChannel{}, newCommandPluginManager(), nil, nil, &testBotMarkersSaver{}, nil)
 		// 群开关落在群配置里，聊天指令要有地方写。
 		r.SetGroupConfigStore(&testWritableGroupConfigStore{})
 		r.SetProfiles(ProfileSet{Profiles: []BotConfig{
-			{ID: "a", OwnerID: "900", BotAccount: "42"},
-			{ID: "b", OwnerID: "901", BotAccount: "43", DisabledUsers: []string{"bad"}},
+			// 指令由插件提供，停用的机器人插件全关，所以两台都要显式启用。
+			{ID: "a", OwnerID: "900", BotAccount: "42", Enabled: true},
+			{ID: "b", OwnerID: "901", BotAccount: "43", DisabledUsers: []string{"bad"}, Enabled: true},
 		}})
 		return r
 	}

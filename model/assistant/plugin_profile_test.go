@@ -64,13 +64,11 @@ func TestRuntimePluginSwitchUsesEventProfileAndGroupOverride(t *testing.T) {
 			if enabled != (profile != "qq-a") {
 				t.Fatalf("profile %q kind %q enabled = %v", profile, kind, enabled)
 			}
-			overrides := r.pluginOverridesForEvent(event)
-			if got := m.ShouldHandleWithOverrides(event, "#diana", overrides); got != enabled {
+			if got := r.phraseCommandActive(event, "#diana"); got != enabled {
 				t.Fatalf("profile %q direct trigger = %v", profile, got)
 			}
-			response, err := m.RunOneWithOverrides(context.Background(), statusCommandPluginID, PluginRequest{Event: event, Text: "#diana"}, overrides)
-			if err != nil || (response != nil) != enabled {
-				t.Fatalf("profile %q dispatch response=%v err=%v", profile, response, err)
+			if _, handled := r.replyPhraseCommand(context.Background(), event, "#diana"); handled != enabled {
+				t.Fatalf("profile %q dispatch handled=%v", profile, handled)
 			}
 		}
 	}

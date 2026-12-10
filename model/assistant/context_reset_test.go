@@ -41,7 +41,7 @@ func (s *resetHistoryTestStore) ListContextMessageEvents(_ context.Context, sess
 
 func TestContextResetExcludesPersistentHistoryFromBothPromptPaths(t *testing.T) {
 	store := &resetHistoryTestStore{memoryMessageHistoryStore: newMemoryMessageHistoryStore(), offsets: map[string]int{}}
-	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, newCommandPluginManager(), nil, nil, nil, nil)
 	runtime.SetMessageHistoryStore(store)
 	event := MessageEvent{Kind: EventKindGroup, ProfileID: "bot", GroupID: "one", UserID: "owner", MessageID: "old", Time: time.Now().Unix(), RawMessage: "旧话题"}
 	other := event
@@ -70,7 +70,7 @@ func TestContextResetExcludesPersistentHistoryFromBothPromptPaths(t *testing.T) 
 	}
 	for _, restarted := range []bool{false, true} {
 		if restarted {
-			runtime = NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+			runtime = NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, newCommandPluginManager(), nil, nil, nil, nil)
 			runtime.SetMessageHistoryStore(store)
 		}
 		if got := runtime.contextHistory(command); len(got) != 0 {
@@ -99,7 +99,7 @@ func TestContextResetExcludesPersistentHistoryFromBothPromptPaths(t *testing.T) 
 }
 
 func TestContextResetFailureDoesNotClaimSuccessOrClearMemory(t *testing.T) {
-	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, newCommandPluginManager(), nil, nil, nil, nil)
 	store := &resetHistoryTestStore{memoryMessageHistoryStore: newMemoryMessageHistoryStore(), resetErr: errors.New("write failed")}
 	runtime.SetMessageHistoryStore(store)
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "owner", MessageID: "old", RawMessage: "保留"}
@@ -123,7 +123,7 @@ func TestContextResetFailureDoesNotClaimSuccessOrClearMemory(t *testing.T) {
 }
 
 func TestContextResetGroupCommandRequiresAddressingSelf(t *testing.T) {
-	runtime := NewRuntime(BotConfig{OwnerID: "owner", BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "owner", BotAccount: "42"}, nilChannel{}, newCommandPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "one", UserID: "owner", SelfID: "42", SelfUsername: "diana_bot"}
 	if runtime.shouldHandleChatTrigger(event, "/new") {
 		t.Fatal("bare group /new must not trigger")
@@ -134,7 +134,7 @@ func TestContextResetGroupCommandRequiresAddressingSelf(t *testing.T) {
 }
 
 func TestContextResetChecksCurrentProfileOwner(t *testing.T) {
-	runtime := NewRuntime(BotConfig{OwnerID: "default-owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "default-owner"}, nilChannel{}, newCommandPluginManager(), nil, nil, nil, nil)
 	runtime.profileConfigs = map[string]BotConfig{"other": {OwnerID: "profile-owner"}}
 	event := MessageEvent{Kind: EventKindPrivate, ProfileID: "other", MessageID: "m1", UserID: "default-owner"}
 	if reply, handled := runtime.handleSlashControlCommand(context.Background(), event, "/new"); !handled || !strings.Contains(reply, "权限不足") {
@@ -172,7 +172,7 @@ func TestNewSessionControlCommandAuthEpochTargetAndZeroContextLeak(t *testing.T)
 		BotAccount: "10001",
 		OwnerID:    "owner-1",
 	}
-	runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(cfg, channel, newCommandPluginManager(), nil, nil, nil, nil)
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
 	runtime.SetMessageHistoryStore(store)
 
@@ -413,7 +413,7 @@ func TestNewSessionControlAbortsInFlightTurnSubagentAndPendingQueues(t *testing.
 		OwnerID:                      "owner",
 		BotReplyLoopDetectionEnabled: &disabled,
 	}
-	runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(cfg, channel, newCommandPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return blocker, nil
 	})
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})

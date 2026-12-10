@@ -1839,7 +1839,7 @@ func TestRuntimeOwnerCommandsListProfilesAndClearHistory(t *testing.T) {
 			},
 		},
 	}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), store, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, newCommandPluginManager(), store, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "cmd-model"}
 
 	reply, handled := runtime.handleSlashControlCommand(ctx, event, "/model")

@@ -27,7 +27,7 @@ func TestSlashCommandsHelpStatusStopCompactBoxAndTask(t *testing.T) {
 		OwnerID:                      "owner-1",
 		BotReplyLoopDetectionEnabled: &disabled,
 	}
-	runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(cfg, channel, newCommandPluginManager(NewPlatformInterfacePlugin(), NewStickerPlugin()), nil, nil, nil, func() (LLMProvider, error) {
 		return blocker, nil
 	})
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
@@ -238,7 +238,7 @@ func TestSlashStatusReportsModelCacheAndContextUsage(t *testing.T) {
 			}},
 		},
 	}
-	rt := NewRuntime(cfg, channel, NewPluginManager(), llmStore, nil, nil, nil)
+	rt := NewRuntime(cfg, channel, newCommandPluginManager(), llmStore, nil, nil, nil)
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
 
 	ev := MessageEvent{
@@ -330,7 +330,7 @@ func (s sessionResetHistoryStore) ContextResetAt(context.Context, string) (time.
 func TestSlashStatusCacheRateIsSessionCumulative(t *testing.T) {
 	ctx := context.Background()
 	cfg := BotConfig{ID: "onebot-diana", Platform: PlatformOneBotV11, Enabled: true, BotAccount: "10000", OwnerID: "10001"}
-	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt := NewRuntime(cfg, &recordingChannel{}, newCommandPluginManager(), nil, nil, nil, nil)
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
 	logs := &sessionCacheLogWriter{usage: applog.SessionCacheUsage{Calls: 4, InputTokens: 6500, CachedInputTokens: 4400}}
 	rt.SetAppLogWriter(logs)

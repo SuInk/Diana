@@ -626,6 +626,18 @@ export interface PluginManifest {
   platforms?: string[];
   platform_notes?: Record<string, string>;
   settings?: PluginSettingSpec[];
+  /** 插件提供的聊天指令；插件关着时这些指令不存在。 */
+  commands?: PluginCommandSpec[];
+}
+
+export interface PluginCommandSpec {
+  /** slash 是不带斜杠的指令名，phrase 是整条口令。 */
+  name: string;
+  kind: "slash" | "phrase";
+  usage: string;
+  description: string;
+  /** 为 false 时只有主人和管理员能用。 */
+  member_allowed?: boolean;
 }
 
 export interface PluginState {

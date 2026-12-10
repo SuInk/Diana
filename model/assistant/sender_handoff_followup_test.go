@@ -59,7 +59,7 @@ func TestSenderBurstNeverAbsorbsPrefixedPluginCommands(t *testing.T) {
 // 主人命令只有一张表：执行和纯判断都从它走。表里每一条都得被纯判断认出来，
 // 执行那边也确实接得住（这里只跑没有副作用的几条）。
 func TestOwnerCommandTableDrivesBothPaths(t *testing.T) {
-	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, nilChannel{}, newCommandPluginManager(NewStickerPlugin()), nil, nil, nil, nil)
 	for _, text := range []string{"/help", "/status", "/new", "/stop", "/compact", "/box reset", "/task", "/model", "/remove"} {
 		event := privateEvent("10001", "20321-"+text, text)
 		if !runtime.wouldHandleOwnerCommand(event, text) {

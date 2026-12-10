@@ -1940,9 +1940,10 @@ func (r *Runtime) renderLLMProfiles() string {
 	}
 	// 按列表原顺序输出，不再按名字排序：组内顺序就是降级顺序，排过序的列表会把
 	// 这个含义抹掉。以前用 * 标出激活项，那个概念已经没有了。
+	// 编号给 /model <序号> 用（照 AstrBot 的 /provider <序号>）：手机上打一个数字比打配置名省事。
 	lines := []string{"提供商配置列表（组内自上而下即降级顺序）："}
-	for _, profile := range set.Profiles {
-		lines = append(lines, fmt.Sprintf("- %s [%s] (%s / %s)", profile.Name, llm.NormalizeProfileGroup(profile.Group), profile.Config.Provider, profile.Config.Model))
+	for i, profile := range set.Profiles {
+		lines = append(lines, fmt.Sprintf("%d. %s [%s] (%s / %s)", i+1, profile.Name, llm.NormalizeProfileGroup(profile.Group), profile.Config.Provider, profile.Config.Model))
 	}
 	return strings.Join(lines, "\n")
 }

@@ -145,16 +145,36 @@ func (p *PlatformInterfacePlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          platformInterfacePluginID,
 		Name:        "平台接口",
-		Version:     "0.1.5",
+		Version:     "0.1.6",
 		Description: "官方内置的跨平台群操作能力：读取群资料、成员与公告（Telegram 为当前置顶），撤回机器人自己发出的消息；普通成员在机器人具备管理员身份时可撤回自己在当前群发的消息；主人、群主和群管理员可在机器人具备管理员身份时禁言、解禁、踢人，发删群公告、设精华、改名片和头衔、改群名、生成邀请链接、开关全员禁言、撤回成员消息；主人和群主可任免管理员；主人可让机器人退群、查看好友列表，并审批好友与入群申请。支持 OneBot v11、Telegram 与 QQ 官方机器人（QQ 群可撤回自己的消息、禁言和踢人，其余群管在 QQ 频道里可用），平台做不到的操作会明确说明。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"platform:group:read", "platform:group:moderate:owner"},
+		Commands: []PluginCommandSpec{{
+			Name:          "recall",
+			Kind:          PluginCommandSlash,
+			Usage:         "/recall",
+			Description:   "群聊引用消息发送，撤回该消息，不经过模型",
+			MemberAllowed: true,
+			// 撤回成功时本来就不回话，禁言中照样能撤。
+			RunsWhileMuted: true,
+		}},
 	}
 }
 
 func (p *PlatformInterfacePlugin) Handle(context.Context, PluginRequest) (*PluginResponse, error) {
 	return nil, nil
+}
+
+// RunChatCommand 执行 /recall。权限和 platform 工具的撤回门禁一致，见 recall_command.go。
+func (p *PlatformInterfacePlugin) RunChatCommand(ctx context.Context, req ChatCommandRequest) string {
+	if req.runtime == nil || req.Command.Name != "recall" {
+		return ""
+	}
+	if req.Args != "" {
+		return "用法：/recall（群聊中引用要撤回的消息发送）"
+	}
+	return req.runtime.executeRecallSlashCommand(ctx, req.Event)
 }
 
 type dianaPlatformTool struct {

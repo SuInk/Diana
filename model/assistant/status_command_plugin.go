@@ -10,10 +10,14 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/SuInk/diana/model/applog"
+	"github.com/SuInk/diana/model/llm"
 )
 
 const (
 	statusCommandPluginID        = "official.status-command"
+	statusSlashCommand           = "status"
 	statusCommandCooldownSetting = "cooldown_seconds"
 	defaultStatusCommandCooldown = 5 * time.Second
 	maximumStatusCommandCooldown = time.Hour
@@ -45,17 +49,34 @@ func (p *StatusCommandPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:      statusCommandPluginID,
 		Name:    "状态查询",
-		Version: "0.1.1",
-		Description: "群里或私聊发一条 " + statusCommandTrigger +
-			"（整条消息只有这一个词）就回一张运行状态卡片：版本、平台、已运行时长。" +
-			"不经过模型，回复固定且立刻返回，用来确认机器人还活着。默认开启，同一会话默认冷却 5 秒。",
+		Version: "0.1.2",
+		Description: "查机器人状态的两条指令，都不经过模型、立刻返回。" + statusCommandTrigger +
+			"：群里或私聊发这一个词（@机器人 不算在内）就回一张运行状态卡片（版本、平台、已运行时长），" +
+			"不用 @ 也能叫醒，用来确认机器人还活着，同一会话默认冷却 5 秒。" +
+			"/status：再加上当前模型、缓存命中率和上下文占用，群里需 @机器人；群成员看到的是不含配置名和供应商的裁剪版。默认开启。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
+		Commands: []PluginCommandSpec{
+			{
+				Name:          statusCommandTrigger,
+				Kind:          PluginCommandPhrase,
+				Usage:         statusCommandTrigger,
+				Description:   "回一张运行状态卡片（版本、平台、已运行时长），不用 @ 也能叫醒",
+				MemberAllowed: true,
+			},
+			{
+				Name:          statusSlashCommand,
+				Kind:          PluginCommandSlash,
+				Usage:         "/status",
+				Description:   "查看运行状态、当前模型、缓存命中率与上下文占用",
+				MemberAllowed: true,
+			},
+		},
 		Settings: []PluginSettingSpec{{
 			Key:         statusCommandCooldownSetting,
 			Label:       "冷却时间",
-			Description: "同一群或私聊两次状态回复之间的最短间隔；设为 0 可关闭冷却。",
+			Description: "同一群或私聊两次 #diana 状态卡片之间的最短间隔；设为 0 可关闭冷却。/status 要 @机器人 才响应，不受冷却限制。",
 			Type:        PluginSettingTypeNumber,
 			Default:     int(defaultStatusCommandCooldown / time.Second),
 			Min:         settingRange(0),
@@ -66,19 +87,26 @@ func (p *StatusCommandPlugin) Manifest() PluginManifest {
 	}
 }
 
-// ShouldHandle 让这条口令不需要触发词或 @ 也能叫醒机器人。
-func (p *StatusCommandPlugin) ShouldHandle(_ MessageEvent, text string) bool {
-	return isStatusCommand(text)
+// Handle 不参与普通回复链路：口令由核心在进入模型之前派发给 RunChatCommand。
+func (p *StatusCommandPlugin) Handle(context.Context, PluginRequest) (*PluginResponse, error) {
+	return nil, nil
 }
 
-// Handle 每条消息都会被调用一次（ShouldHandle 只管准不准进门，不管派发给谁），
-// 所以这里必须自己再判一次，否则插件一开机器人就对所有消息回状态卡片。
-func (p *StatusCommandPlugin) Handle(ctx context.Context, req PluginRequest) (*PluginResponse, error) {
-	if err := ctx.Err(); err != nil {
-		return nil, err
+// RunChatCommand 执行 /status 和 #diana。#diana 冷却中返回空串，核心静默消费这条口令，
+// 不让它继续进入普通回复链路。
+func (p *StatusCommandPlugin) RunChatCommand(ctx context.Context, req ChatCommandRequest) string {
+	if ctx.Err() != nil {
+		return ""
 	}
-	if !isStatusCommand(req.Text) {
-		return nil, nil
+	if req.Command.Name == statusSlashCommand {
+		if req.runtime == nil {
+			return ""
+		}
+		if req.Args != "" {
+			return "用法：/status"
+		}
+		// 普通成员看裁剪版；关掉成员指令时根本走不到这里（见 isIgnoredSlashCommand）。
+		return req.runtime.renderSlashStatus(ctx, req.Event, req.Manager)
 	}
 	now := time.Now()
 	if p.now != nil {
@@ -86,13 +114,9 @@ func (p *StatusCommandPlugin) Handle(ctx context.Context, req PluginRequest) (*P
 	}
 	cooldown := time.Duration(req.Settings.Int(statusCommandCooldownSetting, int(defaultStatusCommandCooldown/time.Second))) * time.Second
 	if !p.takeCooldown(req.Event, now, cooldown) {
-		// Handled=true 让运行时静默消费冷却中的口令，避免它继续进入普通回复链路。
-		return &PluginResponse{Handled: true}, nil
+		return ""
 	}
-	return &PluginResponse{
-		Handled: true,
-		Reply:   statusCardText(req.BuildInfo, now),
-	}, nil
+	return statusCardText(req.BuildInfo, now)
 }
 
 func (p *StatusCommandPlugin) takeCooldown(event MessageEvent, now time.Time, cooldown time.Duration) bool {
@@ -135,14 +159,6 @@ func statusCommandCooldownKey(event MessageEvent) string {
 		firstNonEmpty(strings.TrimSpace(event.ProfileID), strings.TrimSpace(event.SelfID)),
 		sessionKey(event),
 	}, "\x00")
-}
-
-// isStatusCommand 判断整条消息是不是这个口令。
-//
-// 全匹配指的是「整条消息只有这一个词」，前后空白和大小写不算内容：手机输入法会
-// 自动把首字母大写，末尾也常带一个空格，为这个不认反而像是坏了。
-func isStatusCommand(text string) bool {
-	return strings.EqualFold(strings.TrimSpace(text), statusCommandTrigger)
 }
 
 // statusCardText 拼出状态卡片。字段拿不到时写「未知」，不猜也不省略——少一行会让
@@ -206,31 +222,213 @@ func formatStatusUptime(d time.Duration) string {
 	}
 }
 
-// statusCommandActive 判断这条消息是不是已开启的 #diana 口令。
-//
-// 回复链路上有不少环节会顺手花模型 token：长期记忆入队、跨群语义检索、语义索引、
-// 话题承接解析、发送前审核。这些对一张本地拼出来的固定卡片都没有意义，入口处用它
-// 把这些环节短路掉。插件关着时 #diana 只是一条普通消息，照常走原来的路径。
-func (r *Runtime) statusCommandActive(event MessageEvent, text string) bool {
-	if r == nil || r.plugins == nil || !isStatusCommand(text) {
-		return false
+// configuredChatModelLabel 返回「配置名 / 模型 ID」，给主人和管理员看。
+func (r *Runtime) configuredChatModelLabel(cfg BotConfig) string {
+	name, model := r.configuredChatModel(cfg)
+	switch {
+	case name != "" && model != "":
+		return name + " / " + model
+	case model != "":
+		return model
+	default:
+		return name
 	}
-	return r.plugins.EnabledWithOverrides(statusCommandPluginID, r.pluginOverridesForEvent(event))
 }
 
-// replyStatusCommand 在进入任何模型环节之前直接生成状态卡片。
-func (r *Runtime) replyStatusCommand(ctx context.Context, event MessageEvent, text string) (string, bool) {
-	if !r.statusCommandActive(event, text) {
+// configuredChatModel 返回聊天主模型的配置名和模型 ID。
+func (r *Runtime) configuredChatModel(cfg BotConfig) (name string, model string) {
+	r.mu.RLock()
+	store := r.llmStore
+	r.mu.RUnlock()
+	if store == nil {
+		return "", ""
+	}
+	set := store.Profiles().WithDefaults()
+	var profiles []llm.Profile
+	if len(cfg.ModelRoles) > 0 {
+		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat, cfg.ModelRoles)
+	}
+	if len(profiles) == 0 {
+		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat)
+	}
+	if len(profiles) == 0 {
+		profiles = llmProfilesInGroup(set, llm.GroupChat)
+	}
+	if len(profiles) == 0 {
+		if first, ok := set.FirstProfile(); ok {
+			profiles = []llm.Profile{first}
+		}
+	}
+	if len(profiles) == 0 {
+		return "", ""
+	}
+	primary := profiles[0]
+	return strings.TrimSpace(primary.Name), strings.TrimSpace(primary.Config.Model)
+}
+
+// renderSlashStatus 拼 /status 的回复。full 给主人和管理员：带模型配置名、供应商和全进程
+// 的活跃回复数。普通成员看到的是裁剪版：只有本会话自己的数据和模型 ID，不露配置名
+// （常带着账号或用途备注）、供应商和其它会话的运行情况。
+func (r *Runtime) renderSlashStatus(ctx context.Context, event MessageEvent, full bool) string {
+	now := r.clock()
+	cfg := r.effectiveConfigForEvent(event)
+	card := statusCardText(r.currentBuildInfo(), now)
+	session := sessionKey(event)
+	contextCount := len(r.contextHistory(event))
+	subagents := len(r.sessionSubagentStatuses(session))
+
+	replyRec, hasReplyRec := r.replyContexts.sessionRecord(replySessionKey(event), now)
+
+	var configuredModel string
+	if full {
+		configuredModel = r.configuredChatModelLabel(cfg)
+	} else {
+		_, configuredModel = r.configuredChatModel(cfg)
+	}
+	lastModel := ""
+	lastProvider := ""
+	if hasReplyRec && replyRec.model != "" {
+		lastModel = replyRec.model
+		if full {
+			lastProvider = replyRec.provider
+		}
+	}
+
+	modelLine := "未配置"
+	switch {
+	case lastModel != "" && configuredModel != "":
+		if configuredModel == lastModel || strings.HasSuffix(configuredModel, "/ "+lastModel) {
+			modelLine = configuredModel
+		} else {
+			modelLine = fmt.Sprintf("%s（配置：%s）", lastModel, configuredModel)
+		}
+	case lastModel != "" && lastProvider != "":
+		modelLine = lastProvider + " / " + lastModel
+	case lastModel != "":
+		modelLine = lastModel
+	case configuredModel != "":
+		modelLine = configuredModel + "（本会话尚无请求）"
+	}
+
+	var estTotalTokens, estNewTokens int64
+	if hasReplyRec {
+		for _, seg := range replyRec.segments {
+			estTotalTokens += seg.Tokens
+			estNewTokens += seg.NewTokens
+		}
+	}
+
+	cacheLine, cumulative := r.sessionCacheLine(ctx, event, now)
+	if !cumulative {
+		cacheLine = "暂无本会话调用记录"
+	}
+	if !cumulative && hasReplyRec {
+		switch {
+		case replyRec.inputTokens > 0:
+			cached := replyRec.cachedTokens
+			if cached > replyRec.inputTokens {
+				cached = replyRec.inputTokens
+			}
+			hitPct := float64(cached) * 100 / float64(replyRec.inputTokens)
+			cacheLine = fmt.Sprintf("%.1f%%（%d / %d tokens）", hitPct, cached, replyRec.inputTokens)
+		case estTotalTokens > 0:
+			reused := estTotalTokens - estNewTokens
+			if reused < 0 {
+				reused = 0
+			}
+			estPct := float64(reused) * 100 / float64(estTotalTokens)
+			cacheLine = fmt.Sprintf("供应商未上报（前缀复用估算 %.1f%%）", estPct)
+		}
+	}
+
+	window := int64(0)
+	if hasReplyRec && replyRec.window > 0 {
+		window = replyRec.window
+	}
+	if window <= 0 {
+		window = r.promptContextWindowTokens(event, cfg)
+	}
+	usedTokens := int64(0)
+	if hasReplyRec && replyRec.inputTokens > 0 {
+		usedTokens = replyRec.inputTokens
+	} else if estTotalTokens > 0 {
+		usedTokens = estTotalTokens
+	}
+	summaryTag := ""
+	if strings.TrimSpace(r.contextSummary(event)) != "" {
+		summaryTag = "（含压缩摘要）"
+	}
+	contextLine := fmt.Sprintf("窗口上限 %d tokens%s", window, summaryTag)
+	if usedTokens > 0 && window > 0 {
+		usedPct := float64(usedTokens) * 100 / float64(window)
+		contextLine = fmt.Sprintf("%d / %d tokens（%.1f%%）%s", usedTokens, window, usedPct, summaryTag)
+	} else if window > 0 {
+		contextLine = fmt.Sprintf("0 / %d tokens（尚无本会话请求）%s", window, summaryTag)
+	}
+
+	lines := []string{
+		card,
+		"当前模型：" + modelLine,
+		"缓存命中率：" + cacheLine,
+		"上下文占用：" + contextLine,
+	}
+	if full {
+		lines = append(lines, fmt.Sprintf("活跃回复协程：%d", r.activeCount()))
+	}
+	lines = append(lines,
+		fmt.Sprintf("本会话上下文消息：%d 条", contextCount),
+		fmt.Sprintf("本会话后台子代理：%d 个", subagents),
+	)
+	return strings.Join(lines, "\n")
+}
+
+// contextResetTimeReader 读会话最近一次 /new 的时刻，存储层的 SQLiteStore 满足它。
+type contextResetTimeReader interface {
+	ContextResetAt(ctx context.Context, session string) (time.Time, error)
+}
+
+// sessionCacheLine 照雨夹雪（mizorewww/pi-extension-telegram-agent 的
+// src/observability/status.ts）按会话累计缓存命中率：从调用记录里把本会话今天 0 点起
+// （今天 /new 过就从 /new 起）所有模型调用的输入和命中加起来算。只看上一轮第一步请求
+// 时，主模型限流切到兜底模型的那一步必然冷启动，卡片上就是 0%，可同一轮后面几步和
+// 之前的回复其实都在命中。读不到调用记录时 ok 为 false，交给调用方退回单次请求的口径。
+func (r *Runtime) sessionCacheLine(ctx context.Context, event MessageEvent, now time.Time) (string, bool) {
+	reader, ok := r.appLogWriter().(applog.SessionCacheUsageReader)
+	if !ok {
 		return "", false
 	}
-	resp, err := r.plugins.RunOneWithGroupOverrides(ctx, statusCommandPluginID, PluginRequest{
-		Event:     event,
-		Text:      text,
-		Channel:   r.channel,
-		BuildInfo: r.currentBuildInfo(),
-	}, r.pluginOverridesForEvent(event), r.pluginSettingOverridesForEvent(event))
-	if err != nil || resp == nil || !resp.Handled {
-		return "", false
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	from := "今天 0 点起"
+	r.mu.RLock()
+	resets, _ := r.messageStore.(contextResetTimeReader)
+	r.mu.RUnlock()
+	if resets != nil {
+		if at, err := resets.ContextResetAt(ctx, sessionKey(event)); err == nil && at.After(since) && at.Before(now) {
+			since, from = at, "本会话 /new 后"
+		}
 	}
-	return strings.TrimSpace(resp.Reply), true
+	query := applog.SessionCacheQuery{
+		ProfileID: event.ProfileID,
+		Platform:  r.currentPlatform(event),
+		GroupID:   event.GroupID,
+		Since:     since,
+		Until:     now,
+	}
+	if query.GroupID == "" {
+		query.UserID = event.UserID
+	}
+	usage, err := reader.SessionCacheUsage(ctx, query)
+	switch {
+	case err != nil:
+		return "", false
+	case usage.Calls == 0:
+		return from + "暂无调用记录", true
+	case usage.InputTokens <= 0:
+		return fmt.Sprintf("供应商未上报（%s累计 %d 次调用）", from, usage.Calls), true
+	}
+	cached := min(usage.CachedInputTokens, usage.InputTokens)
+	hitPct := float64(cached) * 100 / float64(usage.InputTokens)
+	return fmt.Sprintf("%.1f%%（%s累计 %d 次调用，%d / %d tokens）", hitPct, from, usage.Calls, cached, usage.InputTokens), true
 }

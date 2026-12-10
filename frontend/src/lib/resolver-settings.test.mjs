@@ -352,7 +352,7 @@ test("actual scope watcher and KeepAlive/unmount hooks synchronously abort pendi
       watch: (...args) => { const stop = watch(...args); stops.push(stop); return stop; },
       onDeactivated: (callback) => { callbacks.deactivate = callback; },
       onBeforeUnmount: (callback) => { callbacks.unmount = callback; },
-      permissionsTarget: ref(null), dependenciesTarget: ref(null), exceptionsTarget: ref(null), reload: async () => {},
+      permissionsTarget: ref(null), commandsTarget: ref(null), dependenciesTarget: ref(null), exceptionsTarget: ref(null), reload: async () => {},
     });
     for (const statement of ast.statements) {
       const text = statement.getText(ast);

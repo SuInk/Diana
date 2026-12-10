@@ -2324,7 +2324,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		ctx = r.rebindProactiveRoutedContext(ctx, prev, event, nil)
 		restriction, blocked = r.activeReplySuppression(event, now)
 	}
-	statusCommand := r.statusCommandActive(event, text)
+	phraseCommand := r.phraseCommandActive(event, text)
 	// 这里只加载本会话历史。
 	history, _ := r.sessionContextHistory(event)
 	event.replyHistory = history
@@ -2376,7 +2376,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	}
 	// Long-term extraction is durable and asynchronous. It never blocks reply
 	// routing and resolver/video-only messages do not enter the LLM memory gate.
-	if !statusCommand {
+	if !phraseCommand {
 		r.enqueueEventMemory(event, memoryEventText(event))
 	}
 	handled := r.shouldHandle(event, text)
@@ -4253,14 +4253,14 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 		return reply, nil
 	}
-	if reply, handled := r.replyStatusCommand(ctx, event, cleanText); handled {
-		// #diana 是本地状态卡片，不经过话题解析、插件上下文和发送前审核这些要花 token 的环节。
-		// 冷却中的口令也在这里结束，只是不发送空回复。
+	if reply, handled := r.replyPhraseCommand(ctx, event, cleanText); handled {
+		// 口令指令（如 #diana）由插件本地拼回复，不经过话题解析、插件上下文和发送前审核这些
+		// 要花 token 的环节。冷却中的口令也在这里结束，只是不发送空回复。
 		if strings.TrimSpace(reply) == "" {
 			return "", nil
 		}
-		// 卡片是固定格式，整条原样发：开着「换行分条」时，标题行不像列表项，会被
-		// 单独拆成一条，剩下几行「版本: …」才留在一起。
+		// 指令回复是固定格式，整条原样发：开着「换行分条」时，状态卡片的标题行不像列表项，
+		// 会被单独拆成一条，剩下几行「版本: …」才留在一起。
 		cardEvent := event
 		cardEvent.replyDeliveryMode = replyDeliverySingle
 		cardEvent.replyLineBreakMode = replyLinesPreserve

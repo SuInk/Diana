@@ -73,7 +73,7 @@ func TestSenderBurstNeverAbsorbsOwnerCommands(t *testing.T) {
 			provider := &burstReplyProvider{}
 			disabled := false
 			runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001", BotReplyLoopDetectionEnabled: &disabled},
-				&recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+				&recordingChannel{}, newCommandPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			first := privateEvent("10001", "20221", command)
 			second := privateEvent("10001", "20222", "今天天气怎么样")
 			first.Time, second.Time = 1_800_000_000, 1_800_000_002
@@ -93,7 +93,7 @@ func TestSenderBurstNeverAbsorbsOwnerCommands(t *testing.T) {
 		})
 	}
 	// 普通话术不是控制命令，照常能接。
-	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "10001"}, nilChannel{}, newCommandPluginManager(), nil, nil, nil, nil)
 	if runtime.wouldHandleOwnerCommand(privateEvent("10002", "20223", "随便聊聊"), "随便聊聊") {
 		t.Fatal("ordinary message must not match owner/control command")
 	}

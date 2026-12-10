@@ -14,8 +14,12 @@ import (
 
 // 全匹配就是全匹配：口令前后可以有空白、大小写随意，但夹在一句话里不算。
 func TestStatusCommandMatchesOnlyExactCommand(t *testing.T) {
+	rt := newTrailingMentionRuntime(t, nil)
+	phrase := func(text string) MessageEvent {
+		return trailingMentionEvent(trailingMentionMember, textSeg(text))
+	}
 	for _, text := range []string{"#diana", "  #diana  ", "#Diana", "#DIANA", "\n#diana\n"} {
-		if !isStatusCommand(text) {
+		if !rt.phraseCommandActive(phrase(text), text) {
 			t.Fatalf("%q 应当被认成口令", text)
 		}
 	}
@@ -26,9 +30,8 @@ func TestStatusCommandMatchesOnlyExactCommand(t *testing.T) {
 		"##diana",
 		"diana",
 		"#dian",
-		"",
 	} {
-		if isStatusCommand(text) {
+		if rt.phraseCommandActive(phrase(text), text) {
 			t.Fatalf("%q 不该被认成口令", text)
 		}
 	}
@@ -50,19 +53,12 @@ func TestStatusCommandIgnoresOtherMessages(t *testing.T) {
 func TestStatusCommandReply(t *testing.T) {
 	plugin := NewStatusCommandPlugin()
 	started := time.Now().Add(-(3*24*time.Hour + 11*time.Hour + 51*time.Minute))
-	resp, err := plugin.Handle(context.Background(), PluginRequest{
-		Text:      " #diana ",
+	reply := plugin.RunChatCommand(context.Background(), ChatCommandRequest{
 		BuildInfo: BuildInfo{Version: "v0.8.68", StartedAt: started},
 	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if resp == nil || !resp.Handled {
-		t.Fatalf("口令没有被接管：%#v", resp)
-	}
-	lines := strings.Split(resp.Reply, "\n")
+	lines := strings.Split(reply, "\n")
 	if len(lines) != 4 {
-		t.Fatalf("卡片行数 = %d：%q", len(lines), resp.Reply)
+		t.Fatalf("卡片行数 = %d：%q", len(lines), reply)
 	}
 	if lines[0] != "Diana 状态" {
 		t.Fatalf("首行 = %q", lines[0])
@@ -181,19 +177,22 @@ func TestBuiltInPluginsStillDefaultToEnabled(t *testing.T) {
 
 // 关着的时候不该被口令叫醒。
 func TestStatusCommandNotTriggeredWhileDisabled(t *testing.T) {
-	manager := NewDefaultPluginManager()
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "100200301", UserID: "10086"}
-	if !manager.ShouldHandleWithOverrides(event, statusCommandTrigger, nil) {
+	rt := newTrailingMentionRuntime(t, nil)
+	event := trailingMentionEvent(trailingMentionMember, textSeg(statusCommandTrigger))
+	if !rt.shouldHandlePlugin(event, statusCommandTrigger) {
 		t.Fatal("插件默认开启，口令应当叫醒机器人")
 	}
-	if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", false); err != nil {
+	if _, err := rt.plugins.SetEnabledForProfile(statusCommandPluginID, event.ProfileID, false); err != nil {
 		t.Fatal(err)
 	}
-	overrides := manager.ProfileOverrides("qq")
-	if manager.ShouldHandleWithOverrides(event, statusCommandTrigger, overrides) {
+	if rt.shouldHandlePlugin(event, statusCommandTrigger) {
 		t.Fatal("插件关闭后口令不该叫醒机器人")
 	}
-	if manager.ShouldHandleWithOverrides(event, "今天天气怎么样", overrides) {
+	if reply, handled := rt.replyPhraseCommand(context.Background(), event, statusCommandTrigger); handled {
+		t.Fatalf("插件关闭后口令不该被接管：%q", reply)
+	}
+	other := trailingMentionEvent(trailingMentionMember, textSeg("今天天气怎么样"))
+	if rt.shouldHandlePlugin(other, "今天天气怎么样") {
 		t.Fatal("普通消息不该叫醒机器人")
 	}
 }
@@ -202,38 +201,33 @@ func TestStatusCommandCooldownIsPerConversation(t *testing.T) {
 	plugin := NewStatusCommandPlugin()
 	now := time.Unix(1_700_000_000, 0)
 	plugin.now = func() time.Time { return now }
-	request := PluginRequest{
-		Event:    MessageEvent{Platform: PlatformOneBotV11, ProfileID: "qq", Kind: EventKindGroup, GroupID: "100"},
-		Text:     statusCommandTrigger,
+	request := ChatCommandRequest{
+		Event:    MessageEvent{Platform: PlatformOneBotV11, ProfileID: "qq", Kind: EventKindGroup, GroupID: "100200401"},
 		Settings: SettingValues{statusCommandCooldownSetting: 5},
 	}
+	run := func() string { return plugin.RunChatCommand(context.Background(), request) }
 
-	first, err := plugin.Handle(context.Background(), request)
-	if err != nil || first == nil || !first.Handled || first.Reply == "" {
-		t.Fatalf("首次查询没有回复：resp=%#v err=%v", first, err)
+	if run() == "" {
+		t.Fatal("首次查询没有回复")
 	}
-	second, err := plugin.Handle(context.Background(), request)
-	if err != nil || second == nil || !second.Handled || second.Reply != "" {
-		t.Fatalf("冷却中的查询没有被静默消费：resp=%#v err=%v", second, err)
-	}
-
-	request.Event.GroupID = "200"
-	other, err := plugin.Handle(context.Background(), request)
-	if err != nil || other == nil || other.Reply == "" {
-		t.Fatalf("冷却串到了另一个群：resp=%#v err=%v", other, err)
+	if reply := run(); reply != "" {
+		t.Fatalf("冷却中的查询没有被静默消费：%q", reply)
 	}
 
-	request.Event.GroupID = "100"
+	request.Event.GroupID = "100200402"
+	if run() == "" {
+		t.Fatal("冷却串到了另一个群")
+	}
+
+	request.Event.GroupID = "100200401"
 	now = now.Add(5 * time.Second)
-	after, err := plugin.Handle(context.Background(), request)
-	if err != nil || after == nil || after.Reply == "" {
-		t.Fatalf("冷却结束后没有回复：resp=%#v err=%v", after, err)
+	if run() == "" {
+		t.Fatal("冷却结束后没有回复")
 	}
 
 	request.Settings[statusCommandCooldownSetting] = 0
-	immediate, err := plugin.Handle(context.Background(), request)
-	if err != nil || immediate == nil || immediate.Reply == "" {
-		t.Fatalf("关闭冷却后没有立即回复：resp=%#v err=%v", immediate, err)
+	if run() == "" {
+		t.Fatal("关闭冷却后没有立即回复")
 	}
 }
 
@@ -296,7 +290,7 @@ func TestRuntimeStatusCommandRepliesWithoutLLM(t *testing.T) {
 
 	// 同一群立即再查会命中冷却：口令已经被插件处理，但没有空消息，也不转给模型。
 	event.MessageID = "status-2"
-	if reply, handled := botRuntime.replyStatusCommand(context.Background(), event, statusCommandTrigger); !handled || reply != "" {
+	if reply, handled := botRuntime.replyPhraseCommand(context.Background(), event, statusCommandTrigger); !handled || reply != "" {
 		t.Fatalf("冷却中的口令 reply=%q handled=%t", reply, handled)
 	}
 	if got := llmCalls.Load(); got != 0 {
