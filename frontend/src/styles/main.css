@@ -2426,6 +2426,20 @@ code {
   align-items: center;
 }
 
+.reply-filter-replace-row {
+  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr) auto;
+}
+
+@media (max-width: 560px) {
+  .reply-filter-replace-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .reply-filter-replace-row > :nth-child(2) {
+    grid-column: 1;
+  }
+}
+
 .reply-filter-empty {
   margin: 0;
   font-size: 12.5px;

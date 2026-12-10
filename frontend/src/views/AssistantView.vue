@@ -962,14 +962,22 @@
               <div class="field wide">
                 <label>回复过滤正则</label>
                 <div class="reply-filter-list">
-                  <div v-for="(_, index) in replyFilterRulesDraft" :key="index" class="reply-filter-row">
+                  <div v-for="(rule, index) in replyFilterRulesDraft" :key="index" class="reply-filter-row reply-filter-replace-row">
                     <input
-                      v-model="replyFilterRulesDraft[index]"
-                      class="input mono"
+                      v-model="rule.pattern"
+                      class="input mono reply-filter-pattern"
                       type="text"
                       spellcheck="false"
                       :aria-label="`回复过滤正则第 ${index + 1} 条`"
                       placeholder="一条 Go 正则，例如 ～+$"
+                    />
+                    <input
+                      v-model="rule.replace"
+                      class="input mono"
+                      type="text"
+                      spellcheck="false"
+                      :aria-label="`回复过滤正则第 ${index + 1} 条的替换文字`"
+                      placeholder="替换为（留空则删除）"
                     />
                     <button class="btn small" type="button" :aria-label="`删除第 ${index + 1} 条`" @click="removeReplyFilterRule(index)">删除</button>
                   </div>
@@ -987,7 +995,7 @@
                     class="textarea"
                     rows="3"
                     aria-label="测试用的回复样例"
-                    placeholder="贴一段回复样例，看看上面的规则会删掉什么"
+                    placeholder="贴一段回复样例，看看上面的规则会删掉或换掉什么"
                   ></textarea>
                   <div class="reply-filter-actions">
                     <button class="btn small primary" type="button" :disabled="replyFilterTestBusy || !replyFilterSample.trim()" @click="runReplyFilterTest">
@@ -999,6 +1007,7 @@
                       <li v-for="(step, index) in replyFilterTestResult.steps" :key="index">
                         <code>{{ step.rule }}</code>
                         <span v-if="step.error" class="reply-filter-error">{{ step.error }}</span>
+                        <span v-else-if="step.removed.length && step.replace">把 {{ step.removed.map((item) => `「${item}」`).join("、") }} 换成「{{ step.replace }}」</span>
                         <span v-else-if="step.removed.length">删掉 {{ step.removed.map((item) => `「${item}」`).join("、") }}</span>
                         <span v-else class="muted">没命中</span>
                       </li>
@@ -1007,7 +1016,7 @@
                     <pre class="reply-filter-result">{{ replyFilterTestResult.result || "（整条被删光，这一轮不发送）" }}</pre>
                   </template>
                 </div>
-                <span class="hint">回复里匹配到的内容发送前删掉，每行一条正则，适合去掉改不掉的口头禅。整条被删光就不发。点「恢复默认」可找回默认规则。</span>
+                <span class="hint">回复里匹配到的内容发送前删掉，每行一条正则，适合去掉改不掉的口头禅。填了「替换为」就换成那段文字，可用 $1 引用括号里捕获的内容。整条被删光就不发。点「恢复默认」可找回默认规则。</span>
               </div>
               <div class="field wide">
                 <label>分条正则</label>
@@ -2410,6 +2419,7 @@ import {
   generatePersona,
   assistReplyFilterRule,
   testReplyFilters,
+  type ReplyFilterRule,
   type ReplyFilterTestResponse,
   exportPromptFile,
   importPromptFile,
@@ -2670,7 +2680,7 @@ const welcomeTemplatesDraft = ref("");
 const proactiveGroupsDraft = ref("");
 // 旧版群名单，只读展示；清空后所有群跟随机器人。
 const proactiveGroupIDs = computed(() => parseProactiveGroupIDs(proactiveGroupsDraft.value));
-const replyFilterRulesDraft = ref<string[]>([]);
+const replyFilterRulesDraft = ref<ReplyFilterRuleDraft[]>([]);
 const replyFilterResetBusy = ref(false);
 const replySplitRulesDraft = ref<string[]>([]);
 const replySplitResetBusy = ref(false);
@@ -5151,7 +5161,7 @@ function setForm(config: BotProfileConfig): void {
   triggersDraft.value = formatTriggerWords(config.group_triggers ?? []);
   welcomeTemplatesDraft.value = (config.welcome_templates ?? []).join("\n");
   proactiveGroupsDraft.value = (config.proactive_messaging?.group_ids ?? []).join("\n");
-  replyFilterRulesDraft.value = [...(config.reply_filter_rules ?? [])];
+  replyFilterRulesDraft.value = replyFilterDraftFrom(config.reply_filter_rules);
   replySplitRulesDraft.value = [...(config.reply_split_rules ?? [])];
   replyFilterTestResult.value = null;
   privateAllowedUsers.value = [...(config.private_admission?.allowed_users ?? [])];
@@ -5184,12 +5194,28 @@ function onWeixinLoginUpdated(config: BotProfileConfig): void {
 // 人设变量取配置里的机器人名称，不取触发别名。
 const personaDisplayName = computed(() => form.value?.name?.trim() || "");
 
+type ReplyFilterRuleDraft = { pattern: string; replace: string };
+
+function replyFilterDraftFrom(rules?: ReplyFilterRule[]): ReplyFilterRuleDraft[] {
+  return (rules ?? []).map((rule) =>
+    typeof rule === "string" ? { pattern: rule, replace: "" } : { pattern: rule.pattern, replace: rule.replace ?? "" }
+  );
+}
+
+// 不带替换的规则仍按纯字符串提交，和后端存的格式一致。
+function replyFilterRulesPayload(): ReplyFilterRule[] {
+  return replyFilterRulesDraft.value
+    .map((rule) => ({ pattern: rule.pattern.trim(), replace: rule.replace }))
+    .filter((rule) => rule.pattern !== "")
+    .map((rule) => (rule.replace ? rule : rule.pattern));
+}
+
 function addReplyFilterRule(rule: string): void {
-  replyFilterRulesDraft.value.push(rule);
+  replyFilterRulesDraft.value.push({ pattern: rule, replace: "" });
   if (rule) return;
   // 手动加的空行直接把光标放进去，不用再点一次。
   void nextTick(() => {
-    const inputs = document.querySelectorAll<HTMLInputElement>(".reply-filter-row input");
+    const inputs = document.querySelectorAll<HTMLInputElement>(".reply-filter-pattern");
     inputs[inputs.length - 1]?.focus();
   });
 }
@@ -5235,7 +5261,7 @@ async function resetReplyFilterRules(): Promise<void> {
     const defaults = await getNewBotProfileDefaults(current.platform || "onebot-v11");
     if (form.value !== current || JSON.stringify(replyFilterRulesDraft.value) !== before) return;
     if (!Array.isArray(defaults.reply_filter_rules)) throw new Error("服务端未返回默认回复过滤规则，请升级后重试");
-    replyFilterRulesDraft.value = [...defaults.reply_filter_rules];
+    replyFilterRulesDraft.value = replyFilterDraftFrom(defaults.reply_filter_rules);
     replyFilterTestResult.value = null;
     toastSuccess("已恢复默认回复过滤规则，保存配置后生效");
   } catch (error) {
@@ -5249,7 +5275,7 @@ async function runReplyFilterTest(): Promise<void> {
   if (replyFilterTestBusy.value || !replyFilterSample.value.trim()) return;
   replyFilterTestBusy.value = true;
   try {
-    replyFilterTestResult.value = await testReplyFilters(replyFilterRulesDraft.value, replyFilterSample.value);
+    replyFilterTestResult.value = await testReplyFilters(replyFilterRulesPayload(), replyFilterSample.value);
   } catch (error) {
     toastError(error instanceof Error ? error.message : "测试失败");
   } finally {
@@ -5520,7 +5546,7 @@ async function save(): Promise<void> {
         .split("\n")
         .map((item) => item.trim())
         .filter((item) => item !== ""),
-      reply_filter_rules: replyFilterRulesDraft.value.map((item) => item.trim()).filter((item) => item !== ""),
+      reply_filter_rules: replyFilterRulesPayload(),
       reply_split_rules: replySplitRulesDraft.value.map((item) => item.trim()).filter((item) => item !== ""),
       welcome_llm_cooldown_seconds: Number(current.welcome_llm_cooldown_seconds) || 0,
       proactive_messaging: proactivePayload(current.proactive_messaging, proactiveGroupsDraft.value),

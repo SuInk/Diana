@@ -196,6 +196,10 @@ const oneBotProfile: BotProfileConfig = {
   reply_account_safety_audit_default: FALLBACK_ACCOUNT_SAFETY_RULES,
   proactive_reply_chance: 1, proactive_reply_threshold: 0.9, max_reply_chars: 0,
   sticker_reply_order: "before",
+  reply_filter_rules: [
+    String.raw`</?diana-[^<>\n]*>`,
+    { pattern: String.raw`<sticker>([^<>\n]*)</sticker>`, replace: "[表情]" }
+  ],
   reply_split_rules: [String.raw`（([ \t\x{3000}]*)[^）\n]{2,}$`],
   image_generation_daily_group_limit: 30, image_generation_daily_user_limit: 5,
   video_generation_daily_group_limit: 5, video_generation_daily_user_limit: 1,
@@ -2317,6 +2321,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     reply_filter_rules: [
       String.raw`</?diana-[^<>\n]*>`,
       String.raw`\[\[?/?[A-Z]+_(REPLY|LINES|REFUSE)_[A-Z]+\]\]?`,
+      String.raw`<sticker>[^<>\n]*</sticker>`,
     ],
     reply_split_rules: [String.raw`（([ \t\x{3000}]*)[^）\n]{2,}$`],
     platform: url.searchParams.get("platform") || "onebot-v11", enabled: true, owner_login_enabled: true,
@@ -3010,12 +3015,13 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     // 演示模式没有 Go 后端，用浏览器正则近似；真实环境由后端按 RE2 计算。
     let text = String(body.text ?? "");
     const steps = (Array.isArray(body.rules) ? body.rules : []).map((rule) => {
-      const source = String(rule);
+      const source = typeof rule === "string" ? rule : String((rule as { pattern?: unknown })?.pattern ?? "");
+      const replace = typeof rule === "string" ? "" : String((rule as { replace?: unknown })?.replace ?? "");
       try {
         const pattern = new RegExp(source, "gm");
         const removed = text.match(pattern) ?? [];
-        text = text.replace(pattern, "");
-        return { rule: source, removed };
+        text = text.replace(pattern, replace);
+        return { rule: source, replace: replace || undefined, removed };
       } catch (error) {
         return { rule: source, removed: [], error: `回复过滤规则 "${source}" 不是合法的正则` };
       }
