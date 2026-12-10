@@ -1827,9 +1827,10 @@
                   />
                   <span v-if="browserAccess === 'owner'" class="hint">主人可以让机器人用 Diana 内置浏览器或你自己的 Chrome（带着登录状态）操作网页，群友用不了。</span>
                   <span v-else-if="browserAccess === 'all'" class="hint">
-                    主人照常用。群友让机器人在网页上点按钮、填表、做测试题时，每个人各开一个临时浏览器，不带任何登录状态、只能访问公网，空闲 5 分钟自动关掉并清空。macOS 上它整个关在系统沙箱里；其他系统（如 Windows）只靠 Chrome 自带的沙箱和公网代理。「浏览器」页的个人浏览器权限里操作权限选了停用时不开。
+                    主人照常用。群友让机器人在网页上点按钮、填表、做测试题时，每个人各开一个临时浏览器，不带任何登录状态、只能访问公网，空闲 5 分钟自动关掉并清空。macOS 和 Linux 上它整个关在系统沙箱里；没有系统沙箱的机器（如 Windows、安卓 Termux）只靠 Chrome 自带的沙箱和公网代理。「浏览器」页的个人浏览器权限里操作权限选了停用时不开。
                   </span>
                   <span v-else class="hint">这台机器人不操作网页，主人也一样；读网页内容照常。</span>
+                  <span v-if="browserAccess === 'all' && guestOuterSandbox === 'none'" class="hint warn-text">{{ guestOuterSandboxMissingWarning }}</span>
                 </div>
                 <div class="field wide">
                   <label class="switch">
@@ -2406,6 +2407,8 @@ import { sendRetryFields, sendRetryPayload, sendRetryValidationError } from "../
 import { timezoneOptions } from "../lib/timezone-options";
 import { botImageGenerationLimitsPayload, botVideoGenerationLimitsPayload, mediaGenerationCooldownPayload } from "../lib/media-generation-quota";
 import {
+  getBrowserSource,
+  type GuestOuterSandbox,
   deleteBotProfile,
   generatePersona,
   assistReplyFilterRule,
@@ -2659,6 +2662,22 @@ const browserAccess = computed<string>({
     if (form.value) form.value.agent_browser_access = value;
   }
 });
+// 群友浏览器实际用上的那一层系统沙箱，选「所有人」时才去问；读不到就不提醒。
+const guestOuterSandbox = ref<GuestOuterSandbox | null>(null);
+const guestOuterSandboxMissingWarning =
+  "这台机器没有系统沙箱：群友浏览器只靠 Chrome 自带的沙箱和公网代理。安卓 Termux 上连 Chrome 自带的沙箱也是关的，群友发来的网页一旦利用浏览器漏洞，就能读写这台机器上 Diana 的数据和配置。";
+watch(
+  browserAccess,
+  async (value) => {
+    if (value !== "all" || guestOuterSandbox.value !== null) return;
+    try {
+      guestOuterSandbox.value = (await getBrowserSource()).guest_outer_sandbox;
+    } catch {
+      // 读不到只是不显示这条提醒。
+    }
+  },
+  { immediate: true }
+);
 const boxAccess = computed<string>({
   get: () => (["off", "all"].includes(form.value?.agent_box_access ?? "") ? (form.value?.agent_box_access as string) : "owner"),
   set: (value) => {
