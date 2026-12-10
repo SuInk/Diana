@@ -15,13 +15,13 @@
 
 主人可用 `{"operation":"get","section":"all","scope":"bot"}` 查询完整脱敏诊断，也可选择 `bot`、`runtime`、`llm`、`skills`、`paths`。诊断部分只读且仅主人可用，范围可省略或传 `bot`；默认 `section=settings` 查询或修改实际生效的接话和欢迎设置。群管理员无法借诊断入口读取完整机器人配置、凭据状态或主机路径。
 
-只关闭本群闲聊使用 `{"operation":"update","scope":"group","chat_level":"off"}`；关闭两条主动接话分支时同时设置 `relevance_level=off` 和 `chat_level=off`。已进入直接回复流程的请求不受这两个主动分支开关影响。
+只关闭本群闲聊使用 `{"operation":"update","scope":"group","chat_level":"off"}`；只回 @ 和提及、完全不主动接话使用 `proactive_mode=mention`。已进入直接回复流程的请求不受这两个主动分支开关影响。
 
-`relevance_level` 是回应提问开关，只支持 `on/off`；`chat_level` 支持 `off/minimal/low/medium/high/always`（关/极低/低/中/高/总是），四个评分档位的门槛为 0.90/0.70/0.50/0.30。回复条件为回应提问已开启且当前消息在跟机器人说话，或闲聊分达标。语义判断没有闲聊冷却。独立可回答门槛已移除，不再提交 `answerability_level` 或 `substance_level`，也不声称修改了该门槛。
+`relevance_level`（回应提问开关）已移除，传入会被拒绝；`chat_level` 支持 `off/minimal/low/medium/high/always`（关/极低/低/中/高/总是），四个评分档位的门槛为 0.90/0.70/0.50/0.30。回复条件为当前消息在跟机器人说话，或闲聊分达标。语义判断没有闲聊冷却。独立可回答门槛已移除，不再提交 `answerability_level` 或 `substance_level`，也不声称修改了该门槛。
 
 闲聊分支按模型评分和档位门槛放行。评分 JSON 解析失败时自动重试一次，仍解析失败才按未放行处理。总是档位不覆盖停止或重复循环；`cooldown_seconds` 为 0–3600，只对 `rules`、`random` 两种模式生效，0 表示不限制。旧 `extreme` 闲聊档位按 `high` 读取，旧相关度档位除 `off` 外都按 `on` 读取。
 
-回复触发分两层，被问「触发模式」时两层都要说。明确触发（@、引用回复机器人、命中群触发词）直接进入回复，`group_settings.trigger_word_mode`（`loose` / `smart` / `strict`，旧名 `trigger_mode` 仍可写入）只管触发词怎样算命中。主动接话由 `proactive_mode` 决定，有三种：`semantic` 对每条候选消息调用接话评分模型；`rules` 是规则触发（省 Token），不调用评分模型，冷却结束后以 `rule_chance`（0–100，默认 30）为基础概率、按群活跃度、问句、内容多少、是否接着跟机器人对话、两人对话和回复疲劳等本地信号调整后抽签；`random` 是普通模式，也不调用评分模型，每条按 `rule_chance` 固定概率抽签。这两种模式下 `relevance_level`、`chat_level` 和评分门槛在该模式下不生效。返回里的 `proactive` 对象给出实际生效的模式，只列该模式真正参与判定的值（语义判断：`relevance_level`、`chat_level`、`chat_threshold`；规则和普通：`rule_chance`、`cooldown_seconds`），不再返回原始 `participation`，免得模型把旧版欲望值和 0–100 门槛当成生效参数报出去；旧配置的 `participation.trigger_mode` 为空，按 `semantic` 显示。规则和普通模式下 `desire_level=off` 把 `rule_chance` 归零，其他档位在概率为 0 时恢复默认 30。详见 [rule-trigger.md](rule-trigger.md)。
+回复触发分两层，被问「触发模式」时两层都要说。明确触发（@、引用回复机器人、命中群触发词）直接进入回复，`group_settings.trigger_word_mode`（`loose` / `smart` / `strict`，旧名 `trigger_mode` 仍可写入）只管触发词怎样算命中。主动接话由 `proactive_mode` 决定，有四种：`mention` 仅 @ 和提及，只回应明确触发、从不主动接话，不调用评分模型；`semantic` 对每条候选消息调用接话评分模型；`rules` 是规则触发（省 Token），不调用评分模型，冷却结束后以 `rule_chance`（0–100，默认 30）为基础概率、按群活跃度、问句、内容多少、是否接着跟机器人对话、两人对话和回复疲劳等本地信号调整后抽签；`random` 是普通模式，也不调用评分模型，每条按 `rule_chance` 固定概率抽签。这两种模式下 `chat_level` 和评分门槛在该模式下不生效。返回里的 `proactive` 对象给出实际生效的模式，只列该模式真正参与判定的值（语义判断：`chat_level`、`chat_threshold`；仅 @ 和提及：只有模式本身；规则和普通：`rule_chance`、`cooldown_seconds`），不再返回原始 `participation`，免得模型把旧版欲望值和 0–100 门槛当成生效参数报出去；旧配置的 `participation.trigger_mode` 为空，按 `semantic` 显示。语义判断下 `desire_level=off` 切到 `mention`，其他档位从 `mention` 切回 `semantic`；规则和普通模式下 `desire_level=off` 把 `rule_chance` 归零，其他档位在概率为 0 时恢复默认 30。详见 [rule-trigger.md](rule-trigger.md)。
 
 旧调用的 `desire_level=off` 同时关闭两条接话分支。历史数值门槛仍保留在配置中，但不控制当前接话判定。修改欲望不会清空其他设置和冷却。更新时复制当前实际生效设置，只修改指定字段，保存成功后返回实际生效的 `proactive`；失败会明确报错，不以口头承诺代替配置操作。其他群和机器人默认设置保持各自范围。
 

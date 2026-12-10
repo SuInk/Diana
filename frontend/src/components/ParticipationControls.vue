@@ -12,9 +12,21 @@ const id = useId();
 const value = computed(() => props.modelValue ?? (props.level ? participationPreset(props.level) : props.inheritedValue ?? participationPreset("low")));
 const inherited = computed(() => props.inheritable && !props.modelValue && !props.level);
 const cooldownSeconds = computed(() => value.value.cooldown_seconds ?? defaultParticipationCooldownSeconds);
-// 规则触发和普通模式都不调用接话评分模型，共用概率和冷却两项设置。
-const triggerMode = computed(() => value.value.trigger_mode === "rules" || value.value.trigger_mode === "random" ? value.value.trigger_mode : "semantic");
-const rules = computed(() => triggerMode.value !== "semantic");
+// 规则触发、普通和仅 @ 和提及都不调用接话评分模型；前两种共用概率和冷却两项设置。
+const triggerModes = ["semantic", "rules", "random", "mention"] as const;
+type TriggerMode = typeof triggerModes[number];
+const triggerModeOptions = [
+  { value: "semantic", label: "语义判断（现有模式）" },
+  { value: "rules", label: "规则触发（智能概率，省 Token）" },
+  { value: "random", label: "普通（固定概率，省 Token）" },
+  { value: "mention", label: "仅 @ 和提及（不主动接话）" },
+];
+const triggerMode = computed<TriggerMode>(() => triggerModes.find(mode => mode === value.value.trigger_mode) ?? "semantic");
+const semantic = computed(() => triggerMode.value === "semantic");
+const chanceMode = computed(() => triggerMode.value === "rules" || triggerMode.value === "random");
+function setTriggerMode(mode: string) {
+  emit("update:modelValue", { ...value.value, trigger_mode: triggerModes.find(item => item === mode) ?? "semantic" });
+}
 const preset = computed(() => participationPresetName(value.value));
 
 type RatingKey = "chat_level";
@@ -42,15 +54,6 @@ const settings = [
 
 function ratingLevel(key: RatingKey) {
   return value.value[key] ?? (preset.value === "off" ? "off" : preset.value === "max" ? "always" : preset.value);
-}
-// 回应提问只有开关：明确在跟机器人说话就回。旧配置里的七档名称除 off 以外都算打开。
-const relevanceEnabled = computed(() => {
-  const stored = value.value.relevance_level;
-  if (stored === undefined) return preset.value !== "off";
-  return stored !== "off";
-});
-function setRelevanceEnabled(enabled: boolean) {
-  emit("update:modelValue", { ...value.value, relevance_level: enabled ? "on" : "off" });
 }
 // 「频繁参与」已去掉，后端把旧配置里的 extreme 按「积极参与」执行，这里也照这样显示。
 function displayedLevel(key: RatingKey) {
@@ -120,11 +123,12 @@ function updateCriteria(event: Event) {
         <section class="participation-setting">
           <div class="setting-copy">
             <label :for="id + '-mode'">触发模式</label>
-            <p class="setting-help">规则触发和普通模式省去接话评分调用；回复生成、工具和其他审核仍可能使用模型。</p>
+            <p v-if="triggerMode === 'mention'" class="setting-help">只回应 @、引用回复和命中的称呼，从不主动接话，也不调用接话评分。</p>
+            <p v-else class="setting-help">规则触发和普通模式省去接话评分调用；回复生成、工具和其他审核仍可能使用模型。</p>
           </div>
-          <AppSelect :id="id + '-mode'" aria-label="触发模式" :model-value="triggerMode" :options="[{value:'semantic',label:'语义判断（现有模式）'},{value:'rules',label:'规则触发（智能概率，省 Token）'},{value:'random',label:'普通（固定概率，省 Token）'}]" @update:model-value="emit('update:modelValue', { ...value, trigger_mode: $event === 'rules' || $event === 'random' ? $event : 'semantic' })" />
+          <AppSelect :id="id + '-mode'" aria-label="触发模式" :model-value="triggerMode" :options="triggerModeOptions" @update:model-value="setTriggerMode" />
         </section>
-        <section v-if="rules" class="participation-setting">
+        <section v-if="chanceMode" class="participation-setting">
           <div class="setting-copy">
             <label :for="id + '-chance'">随机接话概率（%）</label>
             <p v-if="triggerMode === 'rules'" class="setting-help">@、引用回复和命中配置称呼直接进入回复；其他消息以此为基础概率接话，不调用模型：群里聊得快、两人正在对话、内容很少（如「哈哈」、纯表情）时调低；问句、冷场后第一句时调高，最多到两倍；有人接着跟机器人对话时最多到 2.5 倍。默认 30%；填 100 总是接话，填 0 只回应明确触发。称呼仍使用现有匹配档位。</p>
@@ -137,25 +141,14 @@ function updateCriteria(event: Event) {
             <span class="hint">只限制随机接话，不限制 @、引用回复和称呼触发。不做语义判断；其他机器人仅明确 @ 或回复本机时放行。</span>
           </div>
         </section>
-        <section v-if="!rules" class="participation-setting">
-          <div class="setting-copy">
-            <label :for="id + '-relevance'">回应提问</label>
-            <p class="setting-help">明确在跟你说话时回应。关掉之后只靠主动闲聊开口。</p>
-          </div>
-          <label class="switch relevance-switch">
-            <input :id="id + '-relevance'" type="checkbox" :checked="relevanceEnabled" @change="setRelevanceEnabled(($event.target as HTMLInputElement).checked)" />
-            <span class="track" aria-hidden="true"></span>
-            <span class="switch-label">{{ relevanceEnabled ? "开启" : "关闭" }}</span>
-          </label>
-        </section>
-        <section v-for="setting in rules ? [] : settings" :key="setting.key" class="participation-setting">
+        <section v-for="setting in semantic ? settings : []" :key="setting.key" class="participation-setting">
           <div class="setting-copy">
             <label :for="id + '-' + setting.key">{{ setting.label }}</label>
             <p class="setting-help">{{ setting.description }}</p>
           </div>
           <AppSelect :id="id + '-' + setting.key" :aria-label="setting.label" :model-value="displayedLevel(setting.key)" :options="setting.options" @update:model-value="setRatingLevel(setting.key, $event)" />
         </section>
-        <section v-if="!rules" class="participation-setting merge-setting">
+        <section v-if="semantic" class="participation-setting merge-setting">
           <div class="setting-copy">
             <label :for="id + '-merge-window'">合并判断</label>
             <p class="setting-help">没人叫机器人的消息先等一会儿，期间的群消息合成一次接话评分，逐条判断回哪条，省评分调用。@、引用、点名和私聊不等。</p>
@@ -172,7 +165,7 @@ function updateCriteria(event: Event) {
           </div>
           <span class="hint">从这批最早那条算起最多等这么久，攒满条数立即判断。默认 3 秒、{{ maxMergeMessages }} 条；调长更省，没人叫时的接话会相应变慢。</span>
         </section>
-        <section v-if="!rules && (!criteriaOptional || criteria?.trim())" class="participation-setting criteria-setting">
+        <section v-if="semantic && (!criteriaOptional || criteria?.trim())" class="participation-setting criteria-setting">
           <div class="setting-copy">
             <label :for="id + '-criteria'">补充判据</label>
             <p v-if="criteriaOptional" class="setting-help">旧版留下的补充判据，仍会拼进评分提示词。内置判据现在可以在下面的「接话评分提示词」里直接改，这里清空后不再显示。</p>
@@ -182,19 +175,19 @@ function updateCriteria(event: Event) {
           <textarea :id="id + '-criteria'" class="textarea" rows="3" :maxlength="proactiveCriteriaMaxLength" :value="criteriaText" placeholder="例：群里叫「鸽子」是催更，不是骂人。不要接和考试答案有关的话题。" @input="updateCriteria"></textarea>
         </section>
       </div>
-      <p v-if="!rules" class="hint participation-gate-hint">
+      <p v-if="semantic" class="hint participation-gate-hint">
         闲聊档位括号里是后端的评分门槛：档位越积极，要求的分数越低（“很少插话”最严 ≥0.90，“积极参与”最松 ≥0.18，放宽给主对话自己决定是否静默）。
-        “回应提问”和“主动闲聊”是两条独立通道，任意一条达标就会开口。
+        明确在跟它说话的消息总会回应，不看闲聊档位。
       </p>
-      <details v-if="!rules" class="participation-explanation">
+      <details v-if="semantic" class="participation-explanation">
         <summary>了解判断逻辑</summary>
         <div class="explanation-body">
-          <p>满足“回应提问”或“主动闲聊”任意一项，就进入回复流程。关闭其中一项，只关闭对应的接话途径。</p>
+          <p>模型认定明确在跟你说话，或满足“主动闲聊”，就进入回复流程。只想回 @ 和提及、不要模型判断时，把触发模式切到“仅 @ 和提及”。</p>
           <p>机器人刚插过话时，评分会看到这一点，自己压低闲聊分；不另设固定的冷却时间。</p>
           <p>问某个群友本人才知道的事（去不去、做没做）不算在问你。附和、接梗算正常闲聊；原样复读、给没依据的说法编理由，闲聊分会很低。</p>
           <p>需要搜索或调用工具不代表无法回答。停止请求和重复循环仍保持沉默；已经进入直接回复流程的请求不受这里的路由条件影响。</p>
           <p>补充判据只拼在内置评分提示词的尾部，用来读懂本群的称呼、黑话和禁区。它不改评分口径，也不改档位和冷却，改不了的输出格式要求仍然收在最后一句。群里填了就只用群里这份，不和机器人那份叠加。</p>
-          <p>回应提问只判断是或否：模型认定明确在跟你说话（@、叫你的名字、接着你的话说），就回应，不打分。只有主动闲聊按分数和档位判断，档位越积极，评分门槛越低。</p>
+          <p>是否在跟你说话只判断是或否：模型认定明确在跟你说话（叫你的名字、接着你的话说），就回应，不打分。只有主动闲聊按分数和档位判断，档位越积极，评分门槛越低。</p>
         </div>
       </details>
     </template>
@@ -212,7 +205,6 @@ function updateCriteria(event: Event) {
 .setting-copy { display: grid; gap: 4px; min-width: 0; }
 .setting-copy > label { display: block; margin: 0; color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.5; }
 .participation-setting > .app-select, .configuration-source > .app-select { width: 260px; max-width: 100%; min-width: 0; }
-.relevance-switch { justify-self: start; }
 .setting-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .cooldown-setting { margin-top: 8px; }
 .merge-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 260px; max-width: 100%; }

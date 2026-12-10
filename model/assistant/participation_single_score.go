@@ -22,7 +22,7 @@ type participationRelevance struct {
 
 // participationRatings 是模型对当前消息的接话判断。
 //
-// 回应提问不打分：它问的是「是不是明确在跟机器人说话」，答案只有是或否，给它一个
+// 「在不在跟机器人说话」不打分：它问的是「是不是明确在跟机器人说话」，答案只有是或否，给它一个
 // 0~1 的分数，模型就会在 0.45 和 0.55 之间摇摆，程序再拿门槛去切，同一类消息这次回
 // 下次不回。只有闲聊是真正有松紧的，保留分数和档位。
 type participationRatings struct {
@@ -195,21 +195,9 @@ func validParticipationLevel(s string) bool {
 	return false
 }
 
-// ratingLevels 返回回应提问开关（on/off）和闲聊档位。
-//
-// 回应提问以前是七档，旧配置里存的档位名照样读：off 算关，其余一律算开。
-func (p ParticipationPreferences) ratingLevels() (string, string) {
-	r, c := p.RelevanceLevel, p.ChatLevel
-	switch {
-	case r == "off":
-	case r == "on" || validParticipationLevel(r):
-		r = "on"
-	default:
-		r = "on"
-		if p.replyLevel() == ChatInLevelOff {
-			r = "off"
-		}
-	}
+// chatLevel 返回闲聊档位；没存档位的旧配置按旧版欲望数值换算。
+func (p ParticipationPreferences) chatLevel() string {
+	c := p.ChatLevel
 	if !validParticipationLevel(c) {
 		c = string(p.replyLevel())
 		if c == "max" {
@@ -224,7 +212,7 @@ func (p ParticipationPreferences) ratingLevels() (string, string) {
 	if c == "extreme" {
 		c = "high"
 	}
-	return r, c
+	return c
 }
 
 // chatLevelThresholds 是四个评分档位的闲聊分门槛；off 从不放行，always 总是放行。
@@ -248,13 +236,12 @@ func (p ParticipationPreferences) ratingsAllow(v participationRatings) (bool, bo
 	if v.Relevance.Directed == nil || v.ChatIn.Score == nil {
 		return false, false
 	}
-	r, c := p.ratingLevels()
 	// 没在跟机器人说话、闲聊又记 0，表示对方叫停或正在机械循环；always 也不越过它。
 	if !*v.Relevance.Directed && *v.ChatIn.Score == 0 {
 		return false, false
 	}
-	related := r == "on" && *v.Relevance.Directed
-	chat := ratingPasses(*v.ChatIn.Score, c)
+	related := *v.Relevance.Directed
+	chat := ratingPasses(*v.ChatIn.Score, p.chatLevel())
 	return related || chat, !related && chat
 }
 
@@ -263,8 +250,7 @@ func (r *Runtime) recordParticipationRatings(ctx context.Context, event MessageE
 	if w == nil {
 		return
 	}
-	a, b := cfg.participationPreferences().ratingLevels()
 	// custom_criteria 让「这次评分带没带管理员那段判据」可回溯：不记的话，补充判据
 	// 改坏了导致的沉默和模型自己判成沉默，在事件中心里长得一模一样。
-	_ = w.AppendLog(ctx, applog.Entry{Kind: applog.KindOperation, Level: applog.LevelInfo, Action: "proactive_reply_route", Message: "模型已完成接话评分", Actor: oneBotEventActor(event), Target: event.MessageID, Metadata: map[string]any{"group_id": event.GroupID, "ratings": v, "relevance_level": a, "chat_level": b, "parsed": parsed, "allowed": allowed, "retried": retried, "custom_criteria": customRouterCriteria(cfg.ProactiveReplyExtraCriteria) != "", "reason": event.routingReason, "raw": truncateRunesFromStart(raw, 1000)}})
+	_ = w.AppendLog(ctx, applog.Entry{Kind: applog.KindOperation, Level: applog.LevelInfo, Action: "proactive_reply_route", Message: "模型已完成接话评分", Actor: oneBotEventActor(event), Target: event.MessageID, Metadata: map[string]any{"group_id": event.GroupID, "ratings": v, "chat_level": cfg.participationPreferences().chatLevel(), "parsed": parsed, "allowed": allowed, "retried": retried, "custom_criteria": customRouterCriteria(cfg.ProactiveReplyExtraCriteria) != "", "reason": event.routingReason, "raw": truncateRunesFromStart(raw, 1000)}})
 }

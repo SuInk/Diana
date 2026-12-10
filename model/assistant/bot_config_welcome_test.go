@@ -10,7 +10,7 @@ import (
 
 func TestBotConfigWelcomeGroupUpdatesDoNotCreateTasksOrChangeParticipation(t *testing.T) {
 	base := BotConfig{ID: "a", Enabled: true, OwnerID: "owner", BotAccount: "bot", WelcomeMessage: "欢迎 {user_id}",
-		Participation: &ParticipationPreferences{Desire: 75, RelevanceLevel: "on", ChatLevel: "high", CooldownSeconds: 120}}
+		Participation: &ParticipationPreferences{Desire: 75, ChatLevel: "high", CooldownSeconds: 120}}
 	channel := &recordingChannel{}
 	tasks := &stubReminderStore{}
 	r := NewRuntime(base, channel, NewPluginManager(), nil, tasks, nil, nil)

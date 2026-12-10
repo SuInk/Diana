@@ -1,7 +1,6 @@
 export interface ParticipationPreferences {
-  trigger_mode?: "semantic" | "rules" | "random";
+  trigger_mode?: "semantic" | "rules" | "random" | "mention";
   rule_chance?: number;
-	 relevance_level?: string;
 	 chat_level?: string;
   desire: number;
   social: number;

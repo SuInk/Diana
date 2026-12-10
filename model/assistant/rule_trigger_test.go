@@ -34,6 +34,17 @@ func TestRuleTriggerRoutingWithoutModel(t *testing.T) {
 	}
 }
 
+// 仅 @ 和提及：不调评分模型，规则概率填 100 也不主动接话。
+func TestMentionModeNeverInterjects(t *testing.T) {
+	cfg := BotConfig{Participation: &ParticipationPreferences{TriggerMode: triggerModeMention, RuleChance: 100, ChatLevel: "always"}}
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { t.Fatal("mention mode must not call routing model"); return nil, nil })
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "m", RawMessage: "有人知道吗？"}
+	got, _, _, allowed := r.routeProactiveReplyBatch(context.Background(), []proactiveReplyCandidate{{Event: event, Text: event.RawMessage}})
+	if allowed || !strings.Contains(got.routingReason, "仅 @ 和提及") {
+		t.Fatalf("allowed=%t reason=%q", allowed, got.routingReason)
+	}
+}
+
 func TestRuleTriggerStableSample(t *testing.T) {
 	e := MessageEvent{Kind: EventKindGroup, GroupID: "g", MessageID: "m"}
 	for percent := 0; percent <= 100; percent++ {
@@ -132,7 +143,7 @@ func TestRuleTriggerDefaultChancePreservesZero(t *testing.T) {
 }
 
 func TestBotConfigSwitchesProactiveMode(t *testing.T) {
-	base := BotConfig{ID: "a", OwnerID: "owner", Participation: &ParticipationPreferences{Desire: 75, RelevanceLevel: "on", ChatLevel: "low", RuleChance: 30, CooldownSeconds: 15}}
+	base := BotConfig{ID: "a", OwnerID: "owner", Participation: &ParticipationPreferences{Desire: 75, ChatLevel: "low", RuleChance: 30, CooldownSeconds: 15}}
 	r := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetProfiles(ProfileSet{Profiles: []BotConfig{base}})
 	r.SetGroupConfigStore(&testWritableGroupConfigStore{})

@@ -10,7 +10,7 @@ import (
 
 func TestBotConfigOffOverridesInheritedParticipation(t *testing.T) {
 	r80, s90 := 80, 90
-	base := BotConfig{ID: "a", OwnerID: "owner", Participation: &ParticipationPreferences{Desire: 75, RelevanceLevel: "high", ChatLevel: "always", CooldownSeconds: 120, RelevanceThreshold: &r80, SubstanceThreshold: &s90}, ProactiveReplyThreshold: .93}
+	base := BotConfig{ID: "a", OwnerID: "owner", Participation: &ParticipationPreferences{Desire: 75, ChatLevel: "always", CooldownSeconds: 120, RelevanceThreshold: &r80, SubstanceThreshold: &s90}, ProactiveReplyThreshold: .93}
 	r := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetProfiles(ProfileSet{Profiles: []BotConfig{base, {ID: "b", OwnerID: "other", Participation: &ParticipationPreferences{Desire: 100, CooldownSeconds: 30}}}})
 	store := &testWritableGroupConfigStore{}
@@ -27,12 +27,12 @@ func TestBotConfigOffOverridesInheritedParticipation(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &response); err != nil {
 		t.Fatal(err)
 	}
-	if response.Proactive["relevance_level"] != "off" || response.Proactive["chat_level"] != "off" {
-		t.Fatal("returned success without disabling participation")
+	if response.Proactive["mode"] != triggerModeMention {
+		t.Fatalf("returned success without disabling participation: %v", response.Proactive)
 	}
 	actual := r.effectiveConfigForEvent(event).participationPreferences()
-	if a, b := actual.ratingLevels(); a != "off" || b != "off" {
-		t.Fatalf("new rating branches still enabled: %s %s", a, b)
+	if actual.TriggerMode != triggerModeMention {
+		t.Fatalf("semantic mode still enabled: %+v", actual)
 	}
 	if actual.Desire != 0 || actual.CooldownSeconds != 120 || actual.relevanceThreshold() != 80 || actual.substanceThreshold() != 90 {
 		t.Fatalf("effective preferences wrong: %+v", actual)
@@ -56,12 +56,21 @@ func TestBotConfigOffOverridesInheritedParticipation(t *testing.T) {
 	if actual.Desire != 25 || actual.CooldownSeconds != 0 || actual.relevanceThreshold() != 80 || actual.substanceThreshold() != 90 {
 		t.Fatalf("partial update lost values: %+v", actual)
 	}
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "update", "relevance_level": "on", "chat_level": "off"}); err != nil {
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "update", "chat_level": "off"}); err != nil {
 		t.Fatal(err)
 	}
 	actual = r.effectiveConfigForEvent(event).participationPreferences()
-	if actual.RelevanceLevel != "on" || actual.ChatLevel != "off" || actual.CooldownSeconds != 0 {
+	if actual.TriggerMode != triggerModeSemantic || actual.ChatLevel != "off" || actual.CooldownSeconds != 0 {
 		t.Fatalf("new fields not applied: %+v", actual)
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "update", "relevance_level": "on"}); err == nil {
+		t.Fatal("removed relevance_level still accepted")
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "update", "proactive_mode": "mention"}); err != nil {
+		t.Fatal(err)
+	}
+	if actual = r.effectiveConfigForEvent(event).participationPreferences(); actual.TriggerMode != triggerModeMention {
+		t.Fatalf("mention mode not applied: %+v", actual)
 	}
 }
 
@@ -195,7 +204,7 @@ func TestChangingMemberLevelPreservesParticipationInheritance(t *testing.T) {
 // 0–100 的相关度、实质内容门槛不参与现行判定，返回里出现就会被当成生效参数报出去。
 func TestBotConfigGetShowsOnlyLiveParticipationValues(t *testing.T) {
 	relevance, substance := 60, 80
-	r := NewRuntime(BotConfig{OwnerID: "owner", Participation: &ParticipationPreferences{Desire: 75, Social: 75, Followup: 75, CooldownSeconds: 13, RelevanceThreshold: &relevance, SubstanceThreshold: &substance, RelevanceLevel: "on", ChatLevel: "medium"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	r := NewRuntime(BotConfig{OwnerID: "owner", Participation: &ParticipationPreferences{Desire: 75, Social: 75, Followup: 75, CooldownSeconds: 13, RelevanceThreshold: &relevance, SubstanceThreshold: &substance, ChatLevel: "medium"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	r.SetGroupConfigStore(&testWritableGroupConfigStore{})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "owner"}
 	raw, err := newDianaBotConfigTool(r, event).Run(context.Background(), map[string]any{"operation": "get"})
@@ -220,7 +229,7 @@ func TestBotConfigGetShowsOnlyLiveParticipationValues(t *testing.T) {
 		t.Fatal(err)
 	}
 	p := result.Proactive
-	if p["mode"] != "semantic" || p["relevance_level"] != "on" || p["chat_level"] != "medium" || p["chat_threshold"] != 0.5 || p["cooldown_seconds"] != nil {
+	if p["mode"] != "semantic" || p["relevance_level"] != nil || p["chat_level"] != "medium" || p["chat_threshold"] != 0.5 || p["cooldown_seconds"] != nil {
 		t.Fatalf("proactive view = %#v", p)
 	}
 }

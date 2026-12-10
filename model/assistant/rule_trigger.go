@@ -11,7 +11,8 @@ import (
 	"unicode"
 )
 
-// 不调用接话评分模型的两种触发模式，都以 rule_chance 为概率：
+// 不调用接话评分模型的三种触发模式。mention（仅 @ 和提及）只回应 @、引用回复和
+// 命中的称呼，从不主动接话。另外两种都以 rule_chance 为概率：
 //   - rules（规则触发）：rule_chance 是基础概率，再按本地已有的信号乘几个系数。
 //   - random（普通）：每条消息都按 rule_chance 原样抽签，不看上下文。
 //
@@ -34,8 +35,10 @@ import (
 // 最终概率封顶为基础概率的两倍，接着跟机器人对话时放宽到 2.5 倍；rule_chance 填
 // 100 视为「总是接」，不做调整，填 0 仍然只回应明确触发。
 const (
-	triggerModeRules  = "rules"
-	triggerModeRandom = "random"
+	triggerModeSemantic = "semantic"
+	triggerModeRules    = "rules"
+	triggerModeRandom   = "random"
+	triggerModeMention  = "mention"
 
 	ruleChanceActivityWindow  = 2 * 60 // 秒
 	ruleChanceActivityRef     = 6
@@ -216,13 +219,13 @@ func describeRuleChanceFactors(factors []ruleChanceFactor) string {
 	return strings.Join(parts, "，")
 }
 
-// ruleTriggerEnabled 报告是否不调用接话评分模型：规则触发和普通两种模式都是。
+// ruleTriggerEnabled 报告是否不调用接话评分模型：规则触发、普通和仅 @ 和提及三种模式都是。
 func (cfg BotConfig) ruleTriggerEnabled() bool {
-	if cfg.Participation == nil {
-		return false
+	switch cfg.participationPreferences().TriggerMode {
+	case triggerModeRules, triggerModeRandom, triggerModeMention:
+		return true
 	}
-	mode := cfg.Participation.TriggerMode
-	return mode == triggerModeRules || mode == triggerModeRandom
+	return false
 }
 
 // Stable per bot, conversation and message: retries do not draw another ticket.
@@ -250,15 +253,15 @@ func (r *Runtime) routeRuleReply(candidates []proactiveReplyCandidate, cfg BotCo
 	p := cfg.participationPreferences()
 	latest := candidates[len(candidates)-1]
 	event, text := latest.Event, latest.Text
-	label := "规则触发"
-	if p.TriggerMode == triggerModeRandom {
-		label = "普通模式"
+	label := map[string]string{triggerModeRandom: "普通模式", triggerModeMention: "仅 @ 和提及"}[p.TriggerMode]
+	if label == "" {
+		label = "规则触发"
 	}
 	allowed := false
 	switch {
 	case event.Kind != EventKindGroup || !r.admits(cfg, event) || r.replyGateBlocksUser(cfg, event):
 		event.routingReason = label + "：当前会话或权限不允许主动接话"
-	case p.RuleChance == 0:
+	case p.TriggerMode == triggerModeMention || p.RuleChance == 0:
 		event.routingReason = label + "：仅回应 @、引用回复和配置的称呼，未调用接话评分"
 	default:
 		now := time.Now()

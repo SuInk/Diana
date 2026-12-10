@@ -13,7 +13,7 @@ import (
 func TestParticipationCriteriaOverrideReachesBothConsumers(t *testing.T) {
 	const custom = "只有叫了「小助手」才算在跟机器人说话。"
 	overrides := PromptOverrides{promptParticipationRelevanceTrueSpec.Key: custom}
-	prefs := ParticipationPreferences{RelevanceLevel: "on", ChatLevel: "medium"}
+	prefs := ParticipationPreferences{ChatLevel: "medium"}
 
 	prompt := prefs.promptWith(overrides)
 	if !strings.Contains(prompt, "true："+custom+"\n") || strings.Contains(prompt, participationRelevanceTrue) {
@@ -22,7 +22,7 @@ func TestParticipationCriteriaOverrideReachesBothConsumers(t *testing.T) {
 	if !strings.HasSuffix(prompt, participationScoreContract) {
 		t.Fatalf("覆盖之后输出格式不在最后：%s", prompt)
 	}
-	if !strings.HasPrefix(prompt, "本轮回应提问：开；闲聊档位：medium。") {
+	if !strings.HasPrefix(prompt, "本轮闲聊档位：medium。") {
 		t.Fatalf("开关与档位那行变了：%s", prompt)
 	}
 

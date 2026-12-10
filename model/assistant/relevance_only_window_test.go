@@ -13,7 +13,7 @@ import (
 func newRelevanceOnlyRuntime(provider *privateClosingProvider, chatLevel string) *Runtime {
 	return NewRuntime(BotConfig{
 		BotAccount: "42", OwnerID: "owner", BotReplyLoopDetectionEnabled: boolPointer(false),
-		Participation: &ParticipationPreferences{Desire: 100, RelevanceLevel: "on", ChatLevel: chatLevel},
+		Participation: &ParticipationPreferences{Desire: 100, ChatLevel: chatLevel},
 	}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 }
 
@@ -27,7 +27,7 @@ func routeCalls(t *testing.T, runtime *Runtime, provider *privateClosingProvider
 	return after - before, routed.routingReason
 }
 
-// TestRelevanceOnlyRoutingNeedsRecentBotReply 闲聊关、回应提问开时，机器人说话超过
+// TestRelevanceOnlyRoutingNeedsRecentBotReply 语义判断下闲聊关时，机器人说话超过
 // 30 分钟、之后又过了 3 条消息才不调接话评分；两个条件有一个没到就照常评分。
 func TestRelevanceOnlyRoutingNeedsRecentBotReply(t *testing.T) {
 	provider := &privateClosingProvider{}

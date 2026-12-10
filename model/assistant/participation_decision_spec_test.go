@@ -53,7 +53,7 @@ func TestParticipationDecisionStopSnapsToZero(t *testing.T) {
 	if *ratings.ChatIn.Score != 0 {
 		t.Fatalf("expected the stop level to render as 0, got %s", raw)
 	}
-	p := ParticipationPreferences{RelevanceLevel: "on", ChatLevel: "always"}
+	p := ParticipationPreferences{ChatLevel: "always"}
 	if allowed, _ := p.ratingsAllow(ratings); allowed {
 		t.Fatalf("always still chimed in after a stop: %s", raw)
 	}
