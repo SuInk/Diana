@@ -30,7 +30,7 @@ func TestPromptContextPreloadFetchesLayersConcurrently(t *testing.T) {
 	event := gateCurrentEvent()
 	event.UserID = "u2"
 
-	preload := runtime.startPromptContextPreload(context.Background(), event, "哈哈哈", true)
+	preload := runtime.startPromptContextPreload(context.Background(), event, "哈哈哈", nil, true)
 	preload.wait()
 
 	if !strings.Contains(preload.sessionThread, "排查上下文变短") {
@@ -47,7 +47,7 @@ func TestPromptContextPreloadSkipsMediaIndexWhenAgentCannotFetch(t *testing.T) {
 		gateTextEvent("m2", 2, "第二条"),
 		gateTextEvent("m3", 3, "第三条"),
 	)
-	preload := runtime.startPromptContextPreload(context.Background(), gateCurrentEvent(), "哈哈哈", false)
+	preload := runtime.startPromptContextPreload(context.Background(), gateCurrentEvent(), "哈哈哈", nil, false)
 	preload.wait()
 
 	// 取不到原图的部署走的是前置指代解析，索引白算一次就是白花的开销。

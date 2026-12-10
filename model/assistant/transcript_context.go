@@ -458,6 +458,14 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	}
 	var shownBackground []string
 	for _, block := range background {
+		if strings.HasPrefix(block, earlierRecallPromptPrefix) {
+			// 召回的更早原话按条去重：相邻几轮召回的片段常常只差一两条，整块比对
+			// 次次都算新的，同一段对话会一轮轮重发。
+			if block = transcriptEarlierRecallFresh(block, ids); block != "" {
+				shownBackground = append(shownBackground, block)
+			}
+			continue
+		}
 		if !sent[block] {
 			shownBackground = append(shownBackground, block)
 		}
@@ -543,6 +551,41 @@ func transcriptFreshLines(recent []string, previous *transcriptTurn, ownReplies 
 // transcriptLineIDPattern 取聊天记录行首方括号里的消息 ID（historyLinePrefix 写的
 // 「[12-10 02:33:14 #ID]」，「最后消息」是带年份和星期的长写法，同样以「#ID]」结尾）。
 var transcriptLineIDPattern = regexp.MustCompile(`^\[[^\]\n]*#([^\s\]]+)\]`)
+
+// transcriptEarlierRecallFresh 去掉召回块里已经在上下文里的消息（前面各轮的聊天记录、
+// 最后消息、召回过的），剩下的消息 ID 记进 ids；一条不剩时返回空。每条消息以带时间的
+// 行首开头，正文里的换行和引用跟着它走；没有消息 ID 的认不出发没发过，照留。
+func transcriptEarlierRecallFresh(block string, ids map[string]bool) string {
+	body := strings.TrimSuffix(strings.TrimPrefix(block, earlierRecallPromptPrefix), earlierRecallPromptSuffix)
+	var entries []string
+	for _, line := range strings.Split(strings.TrimRight(body, "\n"), "\n") {
+		if len(entries) == 0 || transcriptEntryStartPattern.MatchString(line) {
+			entries = append(entries, line)
+			continue
+		}
+		entries[len(entries)-1] += "\n" + line
+	}
+	var fresh []string
+	for _, entry := range entries {
+		id := transcriptLineID(entry)
+		if id != "" && ids[id] {
+			continue
+		}
+		if id != "" {
+			ids[id] = true
+		}
+		fresh = append(fresh, entry)
+	}
+	if len(fresh) == 0 {
+		return ""
+	}
+	return earlierRecallPromptPrefix + strings.Join(fresh, "\n") + "\n" + earlierRecallPromptSuffix
+}
+
+// transcriptEntryStartPattern 是一条历史行的开头（historyLinePrefix）。正文里有人手写
+// 同样格式的一行时，那行起会被当成另一条：ID 发过就少发这一截，没发过照发，原文不改，
+// 伪造不出身份（身份标记另由 neutralizeIdentityMarkers 中和）。
+var transcriptEntryStartPattern = regexp.MustCompile(`^\[(\d\d-\d\d \d\d:\d\d:\d\d|历史)[ \]]`)
 
 func transcriptLineID(line string) string {
 	if match := transcriptLineIDPattern.FindStringSubmatch(line); match != nil {
