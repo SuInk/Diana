@@ -64,6 +64,10 @@ func TestInfoFamilyAdvertisesRepositoryOnlyWhenDisclosed(t *testing.T) {
 		if strings.Contains(withheld.Description, "开源地址") {
 			t.Fatalf("modelPublic=%v 不公开时族描述仍宣称能查项目地址: %q", modelPublic, withheld.Description)
 		}
+		// 主聊天不注入 version_no_repository 尾部规则，「不公开」得写在目录这一行里。
+		if !strings.Contains(withheld.Description, "不对外公开") {
+			t.Fatalf("modelPublic=%v 不公开时目录没说明不公开: %q", modelPublic, withheld.Description)
+		}
 		for _, member := range withheld.Members {
 			if strings.Contains(member.Summary, "开源地址") {
 				t.Fatalf("不公开时成员 %q 仍宣称能查项目地址", member.Action)
@@ -72,14 +76,34 @@ func TestInfoFamilyAdvertisesRepositoryOnlyWhenDisclosed(t *testing.T) {
 	}
 }
 
-// github 描述开头那句是目录里唯一的一行（截到第一个分号、最多 40 字），点 Star 要在里面。
-func TestGitHubToolCatalogLineMentionsStar(t *testing.T) {
-	description := (&dianaGitHubTool{}).Description()
-	first, _, _ := strings.Cut(description, "；")
-	if !strings.Contains(first, "点 Star") {
-		t.Fatalf("目录那句没提点 Star: %q", first)
+// github 描述开头那句是目录里唯一的一行（截到第一个分号、最多 40 字）。「允许 GitHub
+// Star」开着时点 Star 要在里面；关着时不提，免得模型去点了才发现没开。
+func TestGitHubToolCatalogLineFollowsStarSetting(t *testing.T) {
+	for _, enabled := range []bool{true, false} {
+		tool := &dianaGitHubTool{settings: SettingValues{repositoryPublishSettingStarEnabled: enabled}}
+		first, _, _ := strings.Cut(tool.Description(), "；")
+		if got := strings.Contains(first, "点 Star"); got != enabled {
+			t.Fatalf("starEnabled=%v 目录那句提没提点 Star = %v: %q", enabled, got, first)
+		}
+		if n := len([]rune(first)); n > 40 {
+			t.Fatalf("目录那句 %d 字，会被截断: %q", n, first)
+		}
 	}
-	if n := len([]rune(first)); n > 40 {
-		t.Fatalf("目录那句 %d 字，会被截断: %q", n, first)
+}
+
+// 主人那份说明：开着时教怎么点，关着时告诉主人去哪开。
+func TestGitHubToolOwnerStarGuidanceFollowsSetting(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.OwnerID = "10001"
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001"}
+
+	off := (&dianaGitHubTool{runtime: rt, event: event, settings: SettingValues{}}).Description()
+	if !strings.Contains(off, "允许 GitHub Star") || strings.Contains(off, "operation=star") {
+		t.Fatalf("关着时应提示去哪开、不教怎么点: %q", off)
+	}
+	on := (&dianaGitHubTool{runtime: rt, event: event, settings: SettingValues{repositoryPublishSettingStarEnabled: true}}).Description()
+	if !strings.Contains(on, "operation=star") {
+		t.Fatalf("开着时应说明怎么点: %q", on)
 	}
 }
