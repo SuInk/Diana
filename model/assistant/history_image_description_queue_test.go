@@ -58,7 +58,8 @@ func newQueueTestRuntime(t *testing.T, provider *queueVisionProvider, timeout, b
 	t.Helper()
 	store := newRecallImageTestStore()
 	// 识图队列不再另设总期限，每次识图请求按单次模型请求上限计时。
-	runtime := NewRuntime(BotConfig{BotAccount: "bot", ModelRequestTimeout: timeout}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	// 队列测试测的是后台描述本身，按「图片描述：总是」跑（默认按需时普通任务不入队）。
+	runtime := NewRuntime(BotConfig{BotAccount: "bot", ModelRequestTimeout: timeout, AutoImageDescription: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(store)
@@ -349,7 +350,7 @@ func newStickerTagQueueRuntime(t *testing.T, plugins *PluginManager) (*Runtime, 
 	t.Helper()
 	provider := &promptRecordingVisionProvider{}
 	store := &stickerTagQueueStore{recallImageTestStore: newRecallImageTestStore(), tags: map[string]StickerTagRecord{}}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, nilChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "bot", AutoImageDescription: boolPointer(true)}, nilChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(store)
@@ -426,9 +427,9 @@ func TestHistoryImageDescriptionKeepsGenericPromptWithoutSticker(t *testing.T) {
 	}
 }
 
-// 回复前看完图：上下文里刚发出、还没描述的图，渲染历史前先等它描述完，不拿
-// 「尚无缓存描述」去回答。群里正忙（后台识图不开工）时也一样。
-func TestPromptHistoryWaitsForUndescribedImages(t *testing.T) {
+// 渲染历史不等识图：还没描述的图带占位先渲染，同时加急排进队列（群里正忙、普通
+// 任务不开工时也照做），描述写好后下一轮重画。
+func TestPromptHistoryQueuesUndescribedImagesWithoutWaiting(t *testing.T) {
 	provider := &queueVisionProvider{}
 	runtime, _ := newQueueTestRuntime(t, provider, 5*time.Second, time.Hour)
 	item, _ := multiImageEvent(t, "bot-edited-image", 1)
@@ -439,13 +440,22 @@ func TestPromptHistoryWaitsForUndescribedImages(t *testing.T) {
 	runtime.beginHistoryImageDescriptionForeground()
 	defer runtime.endHistoryImageDescriptionForeground()
 
-	stable := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), []MessageEvent{item}, true, nil)
-	var text strings.Builder
-	for _, message := range stable {
-		text.WriteString(message.Content)
+	render := func() string {
+		stable := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), []MessageEvent{item}, true, nil)
+		var text strings.Builder
+		for _, message := range stable {
+			text.WriteString(message.Content)
+		}
+		return text.String()
 	}
-	if strings.Contains(text.String(), historyImageDescriptionPending) || !strings.Contains(text.String(), "识图的描述") {
-		t.Fatalf("history rendered before the image was described: %q", text.String())
+	if first := render(); !strings.Contains(first, historyImageDescriptionPending) {
+		t.Fatalf("history should render with a placeholder instead of waiting: %q", first)
+	}
+	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runtime.awaitHistoryImageDescriptions(waitCtx, item)
+	if second := render(); strings.Contains(second, historyImageDescriptionPending) || !strings.Contains(second, "识图的描述") {
+		t.Fatalf("the urgent job should describe the image while foreground is busy and the next render should pick it up: %q", second)
 	}
 }
 

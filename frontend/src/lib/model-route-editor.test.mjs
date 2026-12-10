@@ -38,6 +38,11 @@ test("media preprocessing lives only in capability settings", () => {
   assert.equal(source.match(/<h2>媒体预处理<\/h2>/g)?.length, 1);
   assert.equal(tabOf("<h2>媒体预处理</h2>"), "capability");
   assert.match(source, /的「媒体解析」里选/);
+  // 图片提前描述的开关放在常用分区的视觉理解下，不再放在媒体预处理卡片里。
+  const mediaStart = source.indexOf("<h2>媒体预处理</h2>");
+  const media = source.slice(mediaStart, source.indexOf("</section>", mediaStart));
+  assert.ok(!media.includes("form.auto_image_description"));
+  assert.match(source, /role\.key === 'vision'" class="model-role-params">[\s\S]{0,300}form\.auto_image_description/);
 });
 
 test("advanced keeps only rarely touched technical settings", () => {

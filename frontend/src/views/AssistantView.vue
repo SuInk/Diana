@@ -695,6 +695,18 @@
                     <span v-if="field.hint" class="hint">{{ field.hint }}</span>
                   </label>
                 </div>
+                <!-- 提前描述的开关放在常用分区的视觉理解下，不收进折叠：它是最影响额度的一项。描述由媒体解析写，媒体解析在细分用途里，没单独配时沿用视觉理解。 -->
+                <div v-if="role.key === 'vision'" class="model-role-params">
+                  <label class="field">
+                    <span>图片描述</span>
+                    <AppSelect
+                      :model-value="form.auto_image_description ? 'always' : 'on_demand'"
+                      :options="imageDescriptionTimingOptions"
+                      @update:model-value="(value) => { if (form) form.auto_image_description = value === 'always'; }"
+                    />
+                    <span class="hint">描述由「媒体解析」写，没单独配时用这里的模型。</span>
+                  </label>
+                </div>
                 <!-- 超时和看图方式平时不用动，收成一行摘要；超时填错时自动展开。 -->
                 <details v-if="role.key === 'chat'" class="model-role-extras" :open="chatExtrasOpen || modelRequestTimeoutInvalid" @toggle="chatExtrasOpen = ($event.target as HTMLDetailsElement).open">
                   <summary>超时 {{ modelRequestTimeoutSummary }} · 看图 {{ imageInputModeLabel }}<span>修改</span></summary>
@@ -1943,30 +1955,23 @@
             </div>
           </section>
 
-          <!-- 媒体预处理：决定图片、视频如何转成可供上下文使用的文字。用哪个模型在「模型」页。 -->
+          <!-- 媒体预处理：决定视频、文件如何转成可供上下文使用的文字。图片要不要提前描述在「模型」页的视觉理解下。 -->
           <section class="card">
             <div class="card-header">
               <div>
                 <h2>媒体预处理</h2>
-                <span class="card-sub">收到图片和视频时先在后台读一遍</span>
+                <span class="card-sub">收到视频和文件时先在后台读一遍</span>
               </div>
             </div>
             <div class="card-body form-grid">
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.auto_image_description" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">自动生成图片描述</span>
-                </label>
-              </div>
               <div class="field wide">
                 <label class="switch">
                   <input v-model="form.auto_video_preprocess" type="checkbox" />
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">自动下载视频并提取关键帧</span>
                 </label>
-                <span class="hint">关闭后不再自动看群里的图片和视频，被问到时才去看，可以省模型额度。</span>
-                <span class="hint">看图看视频用的模型在<a href="#" @click.prevent="editorTab = 'model'">「模型」标签</a>的「媒体解析」里选。</span>
+                <span class="hint">关闭后不再自动看群里的视频，被问到时才去看，可以省模型额度。</span>
+                <span class="hint">图片要不要提前描述在<a href="#" @click.prevent="editorTab = 'model'">「模型」标签</a>的「视觉理解」下；看图看视频用的模型在「模型」标签的「媒体解析」里选。</span>
               </div>
               <!-- 文件解析已内化为基础能力，原插件页的参数挪到这里。 -->
               <div class="field wide">
@@ -1990,8 +1995,8 @@
               </div>
               <div class="field">
                 <label for="bot-maxcontext">单次请求上下文上限</label>
-                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" placeholder="留空跟随模型窗口" />
-                <span class="hint">一次调用最多带多少 token 上下文进去。留空按提供商配置档的模型窗口，填了只会收紧不会放宽。</span>
+                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" placeholder="默认 128000" />
+                <span class="hint">一次调用最多带多少 token 上下文进去。留空按 128000；超过模型窗口时按模型窗口算，只会收紧不会放宽。</span>
               </div>
               <div class="field">
                 <label for="bot-recentmessages">最近消息条数</label>
@@ -2088,10 +2093,6 @@
               </div>
               <div class="cluster">
                 <span v-if="promptOverrideCount" class="badge accent">改过 {{ promptOverrideCount }} 段</span>
-                <button class="btn small" type="button" :disabled="promptFileBusy || promptYamlEditing" title="在页面里直接改全部内置提示词" @click="startPromptYamlEdit">
-                  <Pencil :size="14" aria-hidden="true" />
-                  编辑
-                </button>
                 <button class="btn small" type="button" :disabled="promptFileBusy" title="导出全部内置提示词，改完可以导回来" @click="downloadPromptFile">
                   <Download :size="14" aria-hidden="true" />
                   导出
@@ -2108,17 +2109,7 @@
               </div>
             </div>
             <!-- 两百多段，默认收起：大多数人一辈子不用打开，展开了会把整页撑到一万多像素。 -->
-            <!-- 整份就地编辑：内容和导出的文件一模一样，应用时走和导入同一套宽松读取。 -->
-            <div v-if="promptYamlEditing" class="card-body stack prompt-yaml-editor">
-              <textarea v-model="promptYamlDraft" class="textarea prompt-yaml-text" rows="28" spellcheck="false" aria-label="全部内置提示词"></textarea>
-              <p v-if="promptYamlError" class="prompt-yaml-error">{{ promptYamlError }}</p>
-              <div class="cluster">
-                <button class="btn small primary" type="button" :disabled="promptFileBusy" @click="applyPromptYamlEdit">应用</button>
-                <button class="btn small" type="button" :disabled="promptFileBusy" @click="promptYamlEditing = false">取消</button>
-                <span class="hint">应用后整份替换当前配置，没写到的项用默认值。点「保存配置」才生效。</span>
-              </div>
-            </div>
-            <div v-else-if="promptOverridesOpen" class="card-body">
+            <div v-if="promptOverridesOpen" class="card-body">
               <PromptOverridesEditor :model-value="form.prompt_overrides" @update:model-value="value => { if (form) form.prompt_overrides = value; }" />
             </div>
           </section>
@@ -2602,43 +2593,6 @@ async function downloadPromptFile(): Promise<void> {
     URL.revokeObjectURL(url);
   } catch (error) {
     toastError(error instanceof Error ? error.message : "导出失败");
-  } finally {
-    promptFileBusy.value = false;
-  }
-}
-
-const promptYamlEditing = ref(false);
-const promptYamlDraft = ref("");
-const promptYamlError = ref("");
-
-async function startPromptYamlEdit(): Promise<void> {
-  promptFileBusy.value = true;
-  try {
-    promptYamlDraft.value = await exportPromptFile(form.value?.prompt_overrides);
-    promptYamlError.value = "";
-    promptYamlEditing.value = true;
-  } catch (error) {
-    toastError(error instanceof Error ? error.message : "读取提示词失败");
-  } finally {
-    promptFileBusy.value = false;
-  }
-}
-
-async function applyPromptYamlEdit(): Promise<void> {
-  if (!form.value) return;
-  promptFileBusy.value = true;
-  try {
-    const result = await importPromptFile(promptYamlDraft.value);
-    form.value.prompt_overrides = result.overrides && Object.keys(result.overrides).length ? result.overrides : undefined;
-    promptYamlEditing.value = false;
-    promptYamlError.value = "";
-    toastSuccess(result.changed ? `已应用 ${result.changed} 段改动，保存配置后生效` : "都是默认原文，已恢复默认，保存配置后生效");
-    if (result.unknown?.length) {
-      toastError(`这一版没有这几段提示词，已跳过：${result.unknown.slice(0, 6).join("、")}${result.unknown.length > 6 ? ` 等 ${result.unknown.length} 段` : ""}`);
-    }
-  } catch (error) {
-    // 格式错误留在编辑框下面：带行号，改完直接再点应用。
-    promptYamlError.value = error instanceof Error ? error.message : "格式不对，没能读出来";
   } finally {
     promptFileBusy.value = false;
   }
@@ -3158,9 +3112,14 @@ const triggerModeOptions: AppSelectOption[] = [
 
 // 拒答话术。默认「智能」：什么时候能绕开、什么时候原因本身不能说，是看语境的
 // 判断，固定档位在群里连着触发几次会很假。
-// 看图方式：描述本来就会写，默认只给描述，要细节时带着问题问视觉理解。
+// 看图方式：对话模型能看图就直接看当前的图；看不了就给描述，要细节时带着问题问视觉理解。
+// 图片描述什么时候写：默认按需（省额度），或者总是提前写（检索、聊天记录都有描述）。
+const imageDescriptionTimingOptions: AppSelectOption[] = [
+  { value: "on_demand", label: "按需（推荐）", hint: "只描述要回复时上下文里的图和被问到的图，省额度；没描述过的图搜不到" },
+  { value: "always", label: "总是", hint: "收到就在后台描述，聊天记录和检索都用得上" }
+];
 const imageInputModeOptions: AppSelectOption[] = [
-  { value: "auto", label: "自动（推荐）", hint: "平时看描述，要看细节时带着问题问视觉理解" },
+  { value: "auto", label: "自动（推荐）", hint: "对话模型能看图就直接看当前的图，否则看描述、要细节时问视觉理解" },
   { value: "text", label: "仅文字描述", hint: "只看描述，不再追问" }
 ];
 
@@ -5144,7 +5103,7 @@ function setForm(config: BotProfileConfig): void {
     chat_in_threshold: undefined,
     chat_in_chance: undefined,
     response_mode: "custom",
-    auto_image_description: config.auto_image_description ?? true,
+    auto_image_description: config.auto_image_description ?? false,
     auto_video_preprocess: config.auto_video_preprocess ?? true,
     image_input_mode: config.image_input_mode ?? "auto",
     llm_streaming_enabled: config.llm_streaming_enabled ?? true,

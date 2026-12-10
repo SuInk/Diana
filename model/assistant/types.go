@@ -971,8 +971,9 @@ type BotConfig struct {
 	Timezone string `json:"timezone,omitempty"`
 
 	// MaxContextTokens 限定这个机器人单次请求最多用掉多少上下文 token。
-	// 0 表示不额外限制，跟随提供商配置档的窗口。它只能收紧不能放宽：配置档说
-	// 模型只有 32K，这里填 200K 也不会真的发出 200K 的请求。
+	// 没填按 defaultMaxContextTokens（128K）：百万窗口的模型也不该每轮把窗口塞满，
+	// 一轮带几十万 token 又慢又贵。它只能收紧不能放宽：配置档说模型只有 32K，这里
+	// 填 200K 也不会真的发出 200K 的请求；要更大的上下文就填更大的数。
 	// 上下文大小只留这一个设置：聊天历史的预算是固定值（见 recentHistoryBudget），
 	// 旁路回看条数也是固定值（sideHistoryLookback）。旧配置里的
 	// recent_history_token_budget、recent_context_limit 键照常能读，只是不再生效。
@@ -1688,9 +1689,8 @@ type ConfigPayload struct {
 	LLMIdentityMaskingEnabled *bool `json:"llm_identity_masking_enabled,omitempty"`
 	LLMIdentityBodyAccounts   *bool `json:"llm_identity_body_account_mapping_enabled,omitempty"`
 	LLMSecretMaskingEnabled   *bool `json:"llm_secret_masking_enabled,omitempty"`
-	// MaxContextTokens 限定这个机器人单次请求最多用掉多少上下文 token。
-	// 0 表示不额外限制，跟随提供商配置档的窗口。它只能收紧不能放宽：配置档说
-	// 模型只有 32K，这里填 200K 也不会真的发出 200K 的请求。
+	// MaxContextTokens 限定这个机器人单次请求最多用掉多少上下文 token，没填按
+	// defaultMaxContextTokens，见 BotConfig.MaxContextTokens。
 	MaxContextTokens                int64                     `json:"max_context_tokens,omitempty"`
 	RecentMessageLimit              int                       `json:"recent_message_limit,omitempty"`
 	HistoryBackfillMessageLimit     int                       `json:"history_backfill_message_limit,omitempty"`
@@ -2299,6 +2299,9 @@ func (s ProfileSet) WithDefaults() ProfileSet {
 }
 
 // DefaultBotConfig 返回 OneBot v11 机器人默认配置。
+// defaultMaxContextTokens 是没填「单次请求上下文上限」时的上限，见 BotConfig.MaxContextTokens。
+const defaultMaxContextTokens = 128_000
+
 func DefaultBotConfig() BotConfig {
 	// 默认不开启机器人，避免首次启动服务就暴露 OneBot 连接面。
 	return BotConfig{
@@ -2632,8 +2635,8 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	if cfg.QQTypingEnabled == nil {
 		cfg.QQTypingEnabled = boolPointer(true)
 	}
-	if cfg.MaxContextTokens < 0 {
-		cfg.MaxContextTokens = 0
+	if cfg.MaxContextTokens <= 0 {
+		cfg.MaxContextTokens = defaultMaxContextTokens
 	}
 	cfg.RecentMessageLimit = clampRecentMessageLimit(cfg.RecentMessageLimit)
 	if cfg.HistoryBackfillMessageLimit <= 0 {

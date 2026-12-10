@@ -354,7 +354,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	}
 	groups, recent := historyContextMetadata(localHistory, event.Time, cfg.BotAccount)
 	if direct {
-		r.awaitPromptHistoryImages(ctx, event, history, old)
+		r.prioritizePromptHistoryImages(event, history, old)
 	}
 	resolveAt := r.atMentionNameResolver(ctx, event, history...)
 	entries := make(map[string]GroupPromptHistoryEntry, len(history))
@@ -511,14 +511,18 @@ func appendHistoryReplyText(prev llm.Message, nextText string) llm.Message {
 	return merged
 }
 
-// awaitPromptHistoryImages 在回复前把上下文里还没描述的图看完：要渲染进历史、带图
-// 却还没有描述的条目，一起加急识图，最多等 replyImageDescriptionWait。11-20 线上
-// Diana 18:48:43 发出改图，群友 18:49:21 问「文字是什么」，那张图的历史条目只有
-// 「尚无缓存描述」，模型去看了群友的原图，把原图的字说成改图的。条目又是渲染一次
-// 就缓存的，描述 18:51 补上以后这一条照旧是占位。等不完的条目带着占位渲染，下一轮
-// 重画（historyEntryImagePending），不会一直停在占位上。
-func (r *Runtime) awaitPromptHistoryImages(ctx context.Context, event MessageEvent, history []MessageEvent, rendered map[string]GroupPromptHistoryEntry) {
-	var pending []MessageEvent
+// prioritizePromptHistoryImages 把上下文里要渲染、却还没有描述的图加急排进描述队列，
+// 回复不等它们：没写好的条目带着占位渲染，下一轮重画（historyEntryImagePending），
+// 不会一直停在占位上。
+//
+// 以前这里最多等 replyImageDescriptionWait（45 秒）。起因是 11-20 线上 Diana 18:48:43
+// 发出改图，群友 18:49:21 问「文字是什么」，那张图的历史条目只有「尚无缓存描述」。
+// 可等的代价落在每一轮上：12-09～12-10 生产 QQ 带图的回复调模型前中位多等 21 秒，
+// 等的多是没人在问的图（表情包、几条之前的截图）。用户真在问的那张图走引用和指代
+// 解析，按当前图处理（原图或当场描述），不靠这里兜底；模型要看历史里的图还有
+// history_media。
+func (r *Runtime) prioritizePromptHistoryImages(event MessageEvent, history []MessageEvent, rendered map[string]GroupPromptHistoryEntry) {
+	queued := 0
 	for _, item := range history {
 		if historicalStillImageCount(item) == 0 || (item.MessageID != "" && item.MessageID == event.MessageID) {
 			continue
@@ -527,17 +531,14 @@ func (r *Runtime) awaitPromptHistoryImages(ctx context.Context, event MessageEve
 			continue
 		}
 		if r.historyImageDescriptionsGivenUp(item) {
-			// 自动路径已经放弃的图（下不下来、识图一直失败）不每轮再等一遍。
+			// 自动路径已经放弃的图（下不下来、识图一直失败）不每轮再催一遍。
 			continue
 		}
-		pending = append(pending, item)
+		queued += len(r.enqueueHistoryImageDescriptionsWithPolicy(item, true, true))
+		if queued >= replyImageDescriptionMaxImages {
+			return
+		}
 	}
-	if len(pending) == 0 {
-		return
-	}
-	waitCtx, cancel := context.WithTimeout(ctx, replyImageDescriptionWait)
-	defer cancel()
-	r.awaitHistoryImageDescriptions(waitCtx, pending...)
 }
 
 // historyEntryImagePending 报告这条渲染好的历史里还有图没描述。

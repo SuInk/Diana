@@ -114,9 +114,16 @@ func (p *finalReplyProvider) snapshot() []llm.GenerateRequest {
 }
 
 func imageInputModeTestStore() *stubLLMProfileStore {
-	return &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{{ID: "chat", Group: llm.GroupChat, Config: llm.ProviderConfig{
-		Provider: llm.ProviderOpenAICompatible, APIKey: "key", Model: "chat-model",
-	}}}}}
+	return imageInputModeTestStoreWith()
+}
+
+// imageInputModeTestStoreWith 的对话模型在模型清单里标了这些输入模态；不传就是没标。
+func imageInputModeTestStoreWith(modalities ...string) *stubLLMProfileStore {
+	cfg := llm.ProviderConfig{Provider: llm.ProviderOpenAICompatible, APIKey: "key", Model: "chat-model"}
+	if len(modalities) > 0 {
+		cfg.Models = []llm.ModelInfo{{ID: "chat-model", InputModalities: modalities}}
+	}
+	return &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{{ID: "chat", Group: llm.GroupChat, Config: cfg}}}}
 }
 
 func TestImageInputModeNormalizeAndPayload(t *testing.T) {
@@ -138,24 +145,38 @@ func TestImageInputModeNormalizeAndPayload(t *testing.T) {
 	}
 }
 
-// 有模型配置库时消息里的图换成描述；删掉的 off 档存在旧配置里也照样写描述。
+// 自动档：对话模型确认能收图才给原图，没标模态的照旧给描述；仅文字描述档一律给描述。
+// 删掉的 off 档存在旧配置里也照样写描述。
 func TestImageInputModeDecidesDescriptions(t *testing.T) {
+	ctx := context.Background()
+	raw := BotConfig{}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), imageInputModeTestStore(), nil, nil, nil)
-	if !runtime.imageDescriptionsInPrompt() {
-		t.Fatal("with an llm store images should be replaced by descriptions")
+	if !runtime.imageDescriptionsInPrompt(ctx, raw) {
+		t.Fatal("a chat model without known modalities should get descriptions")
 	}
-	if !(BotConfig{ImageInputMode: "off"}).backgroundImageDescriptionEnabled() {
-		t.Fatal("a legacy off config must keep the background description queue")
+	textOnly := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), imageInputModeTestStoreWith("text"), nil, nil, nil)
+	if !textOnly.imageDescriptionsInPrompt(ctx, raw) {
+		t.Fatal("a text-only chat model should get descriptions")
 	}
-	if !(BotConfig{}).backgroundImageDescriptionEnabled() {
-		t.Fatal("the default keeps background descriptions")
+	vision := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), imageInputModeTestStoreWith("text", "image"), nil, nil, nil)
+	if vision.imageDescriptionsInPrompt(ctx, raw) {
+		t.Fatal("auto mode should hand images to a chat model that accepts them")
+	}
+	if !vision.imageDescriptionsInPrompt(ctx, BotConfig{ImageInputMode: ImageInputModeText}) {
+		t.Fatal("text mode always uses descriptions")
+	}
+	if !(BotConfig{ImageInputMode: "off", AutoImageDescription: boolPointer(true)}).backgroundImageDescriptionEnabled() {
+		t.Fatal("a legacy off config must still honor always-describe")
+	}
+	if (BotConfig{}).backgroundImageDescriptionEnabled() {
+		t.Fatal("the default describes images on demand only")
 	}
 	if (BotConfig{AutoImageDescription: boolPointer(false)}).backgroundImageDescriptionEnabled() {
 		t.Fatal("turning auto description off stops the background queue")
 	}
 	// 没有模型配置库时写描述和回答是同一个模型，照原样给图。
 	embedded := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	if embedded.imageDescriptionsInPrompt() {
+	if embedded.imageDescriptionsInPrompt(ctx, BotConfig{}) {
 		t.Fatal("without an llm store the image should be attached as is")
 	}
 }
@@ -263,10 +284,10 @@ func TestHistoryMediaReadsDescribedCurrentImage(t *testing.T) {
 // 端到端：默认档主回复的请求里一张原图都没有，描述在当前消息里；旧配置里存着已删掉的
 // off 也按默认档走。
 func TestReplyImageInputModeEndToEnd(t *testing.T) {
-	requestsFor := func(t *testing.T, mode ImageInputMode) []llm.GenerateRequest {
+	requestsFor := func(t *testing.T, mode ImageInputMode, store *stubLLMProfileStore) []llm.GenerateRequest {
 		t.Helper()
 		provider := &finalReplyProvider{}
-		runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentEnabled: true, ImageInputMode: mode, ReplySafetyMasterEnabled: boolPointer(false)}, nilChannel{}, NewDefaultPluginManager(), imageInputModeTestStore(), nil, nil, nil)
+		runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentEnabled: true, ImageInputMode: mode, ReplySafetyMasterEnabled: boolPointer(false)}, nilChannel{}, NewDefaultPluginManager(), store, nil, nil, nil)
 		runtime.SetLLMProviderConfigFactory(func(llm.ProviderConfig) (LLMProvider, error) { return provider, nil })
 		event := MessageEvent{
 			Kind: EventKindPrivate, UserID: "owner", MessageID: "30004", ProfileID: "qq", RawMessage: "这是啥",
@@ -287,7 +308,7 @@ func TestReplyImageInputModeEndToEnd(t *testing.T) {
 
 	for _, mode := range []ImageInputMode{ImageInputModeAuto, "off"} {
 		found := false
-		for _, request := range requestsFor(t, mode) {
+		for _, request := range requestsFor(t, mode, imageInputModeTestStore()) {
 			if messagesContainImages(request.Messages) {
 				t.Fatalf("%s: leaked pixels into a request: %s", mode, requestTextForPrivacyTest(request))
 			}
@@ -295,6 +316,21 @@ func TestReplyImageInputModeEndToEnd(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("%s: the reply request should carry the image description", mode)
+		}
+	}
+
+	// 对话模型标了能收图：自动档把原图直接交给它；仅文字描述档照旧只给描述。
+	vision := requestsFor(t, ImageInputModeAuto, imageInputModeTestStoreWith("text", "image"))
+	attached := false
+	for _, request := range vision {
+		attached = attached || messagesContainImages(request.Messages)
+	}
+	if !attached {
+		t.Fatal("auto with an image-capable chat model should attach the original image")
+	}
+	for _, request := range requestsFor(t, ImageInputModeText, imageInputModeTestStoreWith("text", "image")) {
+		if messagesContainImages(request.Messages) {
+			t.Fatalf("text mode leaked pixels into a request: %s", requestTextForPrivacyTest(request))
 		}
 	}
 }
