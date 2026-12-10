@@ -253,7 +253,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if err != nil {
 			return nil, err
 		}
-		registerAssistantToolFamilies(agentRegistry, cfg)
+		registerAssistantToolFamilies(agentRegistry, cfg, relationship)
 		agentRegistry.DenyTools(deniedTools...)
 	}
 	attachCapabilityRegistry(pluginTools, agentRegistry)

@@ -99,18 +99,27 @@ var runtimeModelFamilyMember = agent.ToolFamilyMember{Action: "model", Tool: dia
 
 // infoToolFamily 把全员可用的只读自检信息（内置能力、版本、所用模型、身份核实）收成一个 info 族，保持公共缓存前缀稳定。
 // modelPublic 为 true（模型身份对所有人公开）时才带「查模型」，否则它在 admin 族里。
-func infoToolFamily(modelPublic bool) agent.ToolFamily {
+// repositoryPublic 为 true（项目地址对当前发言者公开）时目录写明 version 能查项目开源地址：
+// 收进族以后模型只看得到这一行，没写的话被叫去「给 Diana 点 star」也想不到自己有仓库
+// （生产 2026-12-10 Telegram 群回「我哪来的 repo」）。默认对所有人公开，前缀照样稳定。
+func infoToolFamily(modelPublic, repositoryPublic bool) agent.ToolFamily {
+	version := "当前版本"
+	versionSummary := "查看当前运行版本与更新状态"
+	if repositoryPublic {
+		version = "当前版本与项目开源地址"
+		versionSummary = "查看当前运行版本、更新状态与项目开源地址（源码仓库）"
+	}
 	family := agent.ToolFamily{
 		Name:        dianaInfoFamilyName,
-		Description: "查询内置能力、当前版本或核实账号身份（问能做什么、某功能怎么运作先查 capabilities）。",
+		Description: "查询内置能力、" + version + "或核实账号身份（问能做什么、某功能怎么运作先查 capabilities）。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "capabilities", Tool: "capabilities", Summary: "检索机器人支持的功能与机制说明"},
-			{Action: "version", Tool: dianaVersionToolName, Summary: "查看当前运行版本与更新状态"},
+			{Action: "version", Tool: dianaVersionToolName, Summary: versionSummary},
 			{Action: "identity_check", Tool: dianaIdentityCheckToolName, Summary: "核对账号身份与主从权限"},
 		},
 	}
 	if modelPublic {
-		family.Description = "查询内置能力、当前版本、所用模型或核实账号身份（问能做什么、某功能怎么运作先查 capabilities；问是什么模型用 model）。"
+		family.Description = "查询内置能力、" + version + "、所用模型或核实账号身份（问能做什么、某功能怎么运作先查 capabilities；问是什么模型用 model）。"
 		family.Members = append(family.Members, runtimeModelFamilyMember)
 	}
 	return family
@@ -219,7 +228,7 @@ func recallInputToChat(input map[string]any) map[string]any {
 
 // registerAssistantToolFamilies 把高重叠度的工具折叠为领域工具族，
 // 保持底层成员工具的权限、安全模式与日志不变，同时大幅压减模型看到的目录行数与 schema 体积。
-func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig) {
+func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig, relationship RelationshipPolicy) {
 	if registry == nil {
 		return
 	}
@@ -232,6 +241,6 @@ func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig) 
 	registry.RegisterFamily(socialToolFamily())
 	registry.RegisterFamily(workToolFamily())
 	modelPublic := modelPublicToMembers(cfg)
-	registry.RegisterFamily(infoToolFamily(modelPublic))
+	registry.RegisterFamily(infoToolFamily(modelPublic, repositoryDisclosedTo(cfg, relationship.Owner)))
 	registry.RegisterFamily(adminToolFamily(modelPublic))
 }

@@ -75,7 +75,6 @@ func (s *stubReleaseStatusProvider) ReleaseStatus(context.Context) (ReleaseStatu
 
 func TestDianaVersionToolReportsReleaseStatus(t *testing.T) {
 	provider := &stubReleaseStatusProvider{status: ReleaseStatus{
-		RepositoryURL:     "https://github.com/SuInk/Diana",
 		DeploymentMode:    "release",
 		CurrentVersion:    "v0.8.57",
 		LatestVersion:     "v0.8.58",
@@ -85,7 +84,7 @@ func TestDianaVersionToolReportsReleaseStatus(t *testing.T) {
 		UpdateSupported:   true,
 	}}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	runtime.SetBuildInfo(BuildInfo{Version: "v0.8.57", BuildType: "release"})
+	runtime.SetBuildInfo(BuildInfo{Version: "v0.8.57", BuildType: "release", RepositoryURL: "https://github.com/SuInk/Diana"})
 	runtime.SetReleaseStatusProvider(provider)
 
 	result := runVersionTool(t, runtime)
@@ -110,12 +109,16 @@ func TestDianaVersionToolReportsReleaseStatus(t *testing.T) {
 // 检查失败时说「查不到」，不要把「没查到新版本」说成「已经是最新」。
 func TestDianaVersionToolAdmitsFailedUpdateCheck(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	runtime.SetBuildInfo(BuildInfo{Version: "v0.8.57", BuildType: "release"})
+	runtime.SetBuildInfo(BuildInfo{Version: "v0.8.57", BuildType: "release", RepositoryURL: "https://github.com/SuInk/Diana"})
 	runtime.SetReleaseStatusProvider(&stubReleaseStatusProvider{err: context.DeadlineExceeded})
 
 	result := runVersionTool(t, runtime)
 	if !strings.Contains(result.UpdateState, "查不到最新版本") {
 		t.Fatalf("update state = %q", result.UpdateState)
+	}
+	// 项目地址启动时就定了，不该跟着更新检查一起失败。
+	if result.RepositoryURL != "https://github.com/SuInk/Diana" {
+		t.Fatalf("更新检查失败时丢了项目地址: %q", result.RepositoryURL)
 	}
 	if result.LatestVersion != "" {
 		t.Fatalf("failed check must not report a latest version: %+v", result)
@@ -208,13 +211,12 @@ func TestVersionDescriptionAnswersOnlyWhatWasAsked(t *testing.T) {
 // 项目地址不公开时，收掉的只有地址这一项：版本、运行时长照答。
 func TestDianaVersionToolWithholdsRepositoryURL(t *testing.T) {
 	provider := &stubReleaseStatusProvider{status: ReleaseStatus{
-		RepositoryURL:   "https://github.com/SuInk/Diana",
 		DeploymentMode:  "release",
 		LatestVersion:   "v0.8.58",
 		UpdateSupported: true,
 	}}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	runtime.SetBuildInfo(BuildInfo{Version: "v0.8.57", BuildType: "release"})
+	runtime.SetBuildInfo(BuildInfo{Version: "v0.8.57", BuildType: "release", RepositoryURL: "https://github.com/SuInk/Diana"})
 	runtime.SetReleaseStatusProvider(provider)
 
 	result := runVersionToolWithDisclosure(t, runtime, false)

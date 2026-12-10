@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	goruntime "runtime"
+	"strings"
 	"time"
 )
 
@@ -42,9 +43,6 @@ type ReleaseStatus struct {
 	UnsupportedReason string
 	// SwitchToReleaseAvailable 表示当前是源码构建，可以显式换成正式 Release 包。
 	SwitchToReleaseAvailable bool
-	// RepositoryURL 是这个项目的开源地址。群里问「你源码在哪」时，不给它就只能
-	// 靠模型编一个像模像样的 GitHub 链接。
-	RepositoryURL string
 }
 
 // ReleaseStatusProvider 让机器人问到「有没有新版本」时拿到真实结论。
@@ -81,6 +79,10 @@ type BuildInfo struct {
 	BuildType string
 	// StartedAt 是本次进程启动时间。
 	StartedAt time.Time
+	// RepositoryURL 是这个部署跟随的开源仓库地址（源码部署取 git 远端，其余是官方
+	// 仓库）。启动时定下来，不跟更新检查走：它既要进 version 的结果，也要写进主聊天
+	// 的 <identity>，更新检查失败时也得有。
+	RepositoryURL string
 }
 
 // SetBuildInfo 注入版本信息。没注入时 version 如实说不知道，而不是编一个。
@@ -180,6 +182,7 @@ func (t *dianaVersionTool) Run(ctx context.Context, _ map[string]any) (string, e
 	}
 	result := dianaVersionResult{
 		Version:       info.Version,
+		RepositoryURL: t.repositoryURL(info),
 		BuildType:     buildTypeLabel(info.BuildType),
 		ReplyGuidance: guidance,
 	}
@@ -209,6 +212,14 @@ func (t *dianaVersionTool) Run(ctx context.Context, _ map[string]any) (string, e
 	return string(body), nil
 }
 
+// repositoryURL 只在地址对当前发言者公开时给出。
+func (t *dianaVersionTool) repositoryURL(info BuildInfo) string {
+	if !t.discloseRepository {
+		return ""
+	}
+	return strings.TrimSpace(info.RepositoryURL)
+}
+
 // applyReleaseStatus 补上「有没有新版本」。查不到就整块留空：说不知道好过报一个
 // 过期或猜出来的结论，而且这一步绝不能拖住回复。
 func (t *dianaVersionTool) applyReleaseStatus(ctx context.Context, result *dianaVersionResult, now time.Time) {
@@ -222,9 +233,6 @@ func (t *dianaVersionTool) applyReleaseStatus(ctx context.Context, result *diana
 	if err != nil {
 		result.UpdateState = "查不到最新版本（更新检查失败），只能说说本地这份。"
 		return
-	}
-	if t.discloseRepository {
-		result.RepositoryURL = status.RepositoryURL
 	}
 	result.DeploymentMode = deploymentModeLabel(status.DeploymentMode)
 	result.LatestVersion = status.LatestVersion
