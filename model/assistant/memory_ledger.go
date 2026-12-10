@@ -98,8 +98,10 @@ type MemoryLedgerRecord struct {
 
 // MemoryLedgerFilter 控制控制台账本的筛选与翻页。
 type MemoryLedgerFilter struct {
-	BotProfileID     string
-	Stage            string
+	BotProfileID string
+	Stage        string
+	// Session 只看这一个会话（精确匹配）。
+	Session          string
 	Statuses         []string
 	ChatKind         string
 	GroupID          string
@@ -144,4 +146,18 @@ type MemoryLedgerStore interface {
 type DreamCursor struct {
 	At        time.Time
 	WindowEnd time.Time
+}
+
+// SessionDreamCursor 是某个会话最近一次没失败的做梦。
+type SessionDreamCursor struct {
+	ProfileID string
+	Session   string
+	DreamCursor
+}
+
+// DreamCursorLister 列出每个会话最近一次没失败的做梦。启动时用它把重启前积下、
+// 还没整理的会话补进做梦巡检名单：巡检名单只在内存里，原先要等重启后又来够消息
+// 才认得这个会话。
+type DreamCursorLister interface {
+	ListDreamCursors(ctx context.Context) ([]SessionDreamCursor, error)
 }

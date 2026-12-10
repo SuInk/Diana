@@ -210,6 +210,7 @@ func (r *Runtime) runMemoryCoordinator(ctx context.Context, leaseOwner string, r
 	go func() {
 		defer recoverGoroutinePanic("memory_runtime.dreamPatrol")
 		defer workers.Done()
+		r.seedDreamBacklogSessions(ctx, store, time.Now())
 		patrolTicker := time.NewTicker(dreamPatrolInterval)
 		defer patrolTicker.Stop()
 		for {
