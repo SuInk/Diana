@@ -52,6 +52,46 @@
     </section>
   </div>
 
+  <!-- 总览：照真实版面画六张统计卡、日历和运行信息两张卡、实时事件，文字用透明占位文字
+       撑出真实行高，配置读到后卡片原地换上数字，不再从「一张柱状图卡」跳成整页。 -->
+  <div v-else-if="currentView === 'dashboard'" class="view-skeleton" role="status" :aria-label="label">
+    <header class="view-header" aria-hidden="true">
+      <div class="view-title"><p><span class="skeleton skeleton-text">机器人运行状态、消息量和实时事件</span></p></div>
+      <div class="view-actions dashboard-skel-actions"><SkeletonBlock width="220px" height="35px" /><SkeletonBlock width="124px" height="32px" /></div>
+    </header>
+    <div class="stack" aria-hidden="true">
+      <div class="stat-grid dashboard-stats">
+        <div v-for="n in 6" :key="n" class="card stat-card">
+          <span class="stat-label"><span class="skeleton skeleton-text">今日消息</span></span>
+          <span class="stat-value"><SkeletonBlock width="3ch" height="24px" inline /></span>
+          <span class="stat-foot"><span class="skeleton skeleton-text">回复率 00.0% · 环比 +00%</span></span>
+        </div>
+      </div>
+      <div class="dashboard-insights">
+        <section class="card dashboard-chart">
+          <div class="card-header"><SkeletonBlock width="150px" height="20px" /><SkeletonBlock class="dashboard-skel-switch" width="121px" height="35px" /></div>
+          <div class="card-body"><LoadingSkeleton kind="calendar" /></div>
+        </section>
+        <section class="card dashboard-runtime">
+          <div class="card-header"><SkeletonBlock width="64px" height="20px" /></div>
+          <div class="card-body">
+            <div class="dashboard-runtime-grid">
+              <div v-for="n in 6" :key="n" class="dashboard-runtime-item">
+                <span class="stat-label"><span class="skeleton skeleton-text">运行时长</span></span>
+                <span class="dashboard-runtime-value"><span class="skeleton skeleton-text">00 分钟</span></span>
+                <span v-if="n === 4" class="dashboard-runtime-hint"><span class="skeleton skeleton-text">峰值 000 MB · 均值 000 MB</span></span>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+      <section class="card">
+        <div class="card-header"><div class="cluster"><SkeletonBlock width="157px" height="22px" /></div><SkeletonBlock width="93px" height="31px" /></div>
+        <div class="card-body"><LoadingSkeleton kind="feed" /></div>
+      </section>
+    </div>
+  </div>
+
   <!-- 其余页面的整页占位：页面代码首次下载、机器人配置还没读到这两段都用它。 -->
   <div v-else class="view-skeleton">
     <header class="view-header" aria-hidden="true">
@@ -85,7 +125,6 @@ withDefaults(defineProps<{ label?: string }>(), { label: "正在加载页面" })
 const isChatView = computed(() => currentView.value === "chat" || currentView.value === "admin-chat");
 
 const kinds: Partial<Record<ViewID, SkeletonKind>> = {
-  dashboard: "chart",
   bot: "bots",
   groups: "groups",
   plugins: "plugins",
@@ -117,6 +156,16 @@ const count = computed(() => (kind.value === "bots" ? 2 : kind.value === "form" 
 </script>
 
 <style scoped>
+/* 总览表头的范围切换和「更多范围」之间是 8px，和总览页自己的排法一致。 */
+.dashboard-skel-actions {
+  gap: 8px;
+}
+
+/* 日历卡右上的「消息 / Token」切换靠右。 */
+.dashboard-skel-switch {
+  margin-left: auto;
+}
+
 .chat-view-skeleton {
   display: grid;
   grid-template-columns: 280px minmax(0, 1fr);

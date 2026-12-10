@@ -2,7 +2,7 @@
      Licensed under the Limited Redistribution License in the repository root. -->
 
 <template>
-  <section class="activity-heatmap stack" aria-label="活跃时段">
+  <section class="activity-heatmap stack" aria-label="活跃时段" :aria-busy="pending || undefined">
     <div class="activity-head">
       <div class="activity-title-group">
         <h3>活跃时段</h3>
@@ -26,14 +26,15 @@
       </div>
     </div>
 
-    <LoadingSkeleton v-if="loading && !data" kind="chart" label="正在读取活跃时段" />
-    <p v-else-if="error" class="hint text-err" style="margin: 0">{{ error }}</p>
+    <p v-if="error && !pending" class="hint text-err" style="margin: 0">{{ error }}</p>
+    <!-- 还没读到时也照真实版面排（空矩阵、三张小卡），只把数字和格子换成闪烁占位：
+         另画一套骨架总会差几像素，数据一到弹窗就跳。 -->
     <template v-else>
       <div class="activity-tiles">
-        <div v-for="tile in tiles" :key="tile.label" class="activity-tile" :title="tile.hint">
+        <div v-for="tile in tiles" :key="tile.label" class="activity-tile" :title="pending ? undefined : tile.hint">
           <span class="muted">{{ tile.label }}</span>
-          <strong>{{ tile.value }}</strong>
-          <span class="muted activity-tile-foot">{{ tile.foot }}</span>
+          <strong><span :class="{ 'skeleton skeleton-text': pending }">{{ pending ? "周一 20 时" : tile.value }}</span></strong>
+          <span class="muted activity-tile-foot"><span :class="{ 'skeleton skeleton-text': pending }">{{ pending ? "每周 000 条" : tile.foot }}</span></span>
         </div>
       </div>
 
@@ -56,8 +57,9 @@
               :key="`c${day}-${hour}`"
               type="button"
               class="activity-cell"
-              :class="{ pointed: pointed && pointed.day === day && pointed.hour === hour }"
-              :style="{ background: cellColor(count) }"
+              :class="{ pointed: pointed && pointed.day === day && pointed.hour === hour, skeleton: pending }"
+              :style="pending ? undefined : { background: cellColor(count) }"
+              :disabled="pending"
               :aria-label="cellText(day, hour, count)"
               @mouseenter="pointed = { day, hour }"
               @focus="pointed = { day, hour }"
@@ -68,7 +70,8 @@
       </div>
 
       <div class="activity-readout">
-        <span v-if="pointedText">{{ pointedText }}</span>
+        <span v-if="pending" class="muted"><span class="skeleton skeleton-text">指向或点按格子查看具体数字（0000-00-00 ~ 0000-00-00，共 0 条）</span></span>
+        <span v-else-if="pointedText">{{ pointedText }}</span>
         <span v-else-if="totalMessages === 0" class="muted">{{ scopeLabel }}{{ dateSpanText || windowLabel }}内暂无收到消息</span>
         <span v-else class="muted">指向或点按格子查看具体数字（{{ dateSpanText }}，共 {{ formatNumber(totalMessages) }} 条）</span>
         <span class="activity-legend muted" aria-hidden="true">
@@ -91,7 +94,6 @@ import { computed, onMounted, ref, watch } from "vue";
 import { getStatsActivity, type ActivityWindowID, type StatsActivity } from "../api";
 import { activityLevel, activityLevelColor, activityTimezoneNote } from "../lib/activity";
 import { formatNumber, formatTime } from "../lib/format";
-import LoadingSkeleton from "./LoadingSkeleton.vue";
 import AppSelect from "./AppSelect.vue";
 
 const props = defineProps<{
@@ -146,6 +148,8 @@ watch(
   }
 );
 
+// 第一次读取还没回来：版面照排，数字和格子先闪着占位。
+const pending = computed(() => loading.value && !data.value);
 const current = computed(() => data.value?.windows.find((window) => window.id === selected.value) ?? null);
 const cellsMatrix = computed<number[][]>(() => current.value?.cells ?? emptyMatrix);
 const totalMessages = computed(() => current.value?.total ?? 0);
@@ -179,8 +183,9 @@ const dateSpanText = computed(() => {
 
 // 选「7 天」时每一行（周一至周日）恰好对应最近 7 天里的唯一一天，直接标出 MM/DD。
 const weekdayDates = computed<string[]>(() => {
-  if (selected.value !== "7d" || !data.value) return [];
-  const end = data.value.until ? new Date(data.value.until) : new Date();
+  // 还没读到时先按浏览器的今天排日期，行标签宽度和数据到了之后一致，格子不横移。
+  if (selected.value !== "7d") return [];
+  const end = data.value?.until ? new Date(data.value.until) : new Date();
   if (Number.isNaN(end.getTime())) return [];
   const map = Array.from({ length: 7 }, () => "");
   for (let offset = 0; offset < 7; offset++) {

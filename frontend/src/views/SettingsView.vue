@@ -143,7 +143,36 @@
           </div>
           <div class="card-body">
             <p v-if="storageError" class="error" role="alert">{{ storageError }}</p>
-            <LoadingSkeleton v-if="!storage || (storage.scanning && !storage.scanned_at && storage.diana_bytes === 0)" kind="chart" label="正在统计存储占用" />
+            <!-- 首次统计还没出结果：照真实版面排环形图、图例和分类条。三项磁盘图例的名字
+                 是固定的，照写；只有大小和占比在闪，结果到了不挪位置。 -->
+            <div v-if="!storage || (storage.scanning && !storage.scanned_at && storage.diana_bytes === 0)" role="status" aria-label="正在统计存储占用" aria-busy="true">
+              <div class="storage-overview" aria-hidden="true">
+                <div class="storage-donut-skeleton"><span class="skeleton" /></div>
+                <ul class="storage-legend">
+                  <li v-for="label in ['Diana 数据目录', '其它程序与系统', '可用空间']" :key="label" class="storage-legend-row">
+                    <span class="storage-legend-dot skeleton"></span>
+                    <span class="storage-legend-label">{{ label }}</span>
+                    <span class="storage-legend-size"><span class="skeleton skeleton-text">00.0 GB</span></span>
+                    <span class="storage-legend-percent muted"><span class="skeleton skeleton-text">00.0%</span></span>
+                  </li>
+                </ul>
+              </div>
+              <div class="storage-breakdown" aria-hidden="true">
+                <div class="storage-breakdown-head">
+                  <h3>数据目录里是什么</h3>
+                  <span class="muted"><span class="skeleton skeleton-text">000 MB · 0,000 个文件</span></span>
+                </div>
+                <div class="storage-bar"><span class="skeleton" style="flex: 1; border-radius: 0"></span></div>
+                <ul class="storage-legend storage-legend-wide">
+                  <li v-for="n in 6" :key="n" class="storage-legend-row">
+                    <span class="storage-legend-dot skeleton"></span>
+                    <span class="storage-legend-label"><span class="skeleton skeleton-text">分类名称</span></span>
+                    <span class="storage-legend-size"><span class="skeleton skeleton-text">00 MB</span></span>
+                    <span class="storage-legend-percent muted"><span class="skeleton skeleton-text">00%</span></span>
+                  </li>
+                </ul>
+              </div>
+            </div>
             <template v-else>
               <div class="storage-overview">
                 <StorageDonut
@@ -1135,6 +1164,22 @@ onBeforeUnmount(() => {
   align-items: center;
   gap: 24px;
   flex-wrap: wrap;
+}
+
+/* 和 StorageDonut 同尺寸：160 见方、半径 62、线宽 16，挖空中间只留一圈在闪。 */
+.storage-donut-skeleton {
+  width: 160px;
+  height: 160px;
+  flex: none;
+  padding: 10px;
+}
+
+.storage-donut-skeleton > .skeleton {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  mask: radial-gradient(closest-side, transparent calc(100% - 16px), #000 calc(100% - 15.5px));
 }
 
 .storage-breakdown {

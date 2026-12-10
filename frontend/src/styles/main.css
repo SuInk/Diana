@@ -3008,76 +3008,117 @@ a.nav-action {
 }
 
 
-/* 柱状 sparkline */
-.spark-plot {
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 0 8px;
-  align-items: start;
-}
-
-.spark-y {
+/* 每日消息量日历（GitHub 贡献图样式）。放在全局而不是组件里：加载骨架要用同一套
+   格子尺寸画占位，数据到了只换格子颜色，卡片不跳。 */
+.activity-calendar {
   display: flex;
   flex-direction: column;
-  justify-content: space-between;
-  align-items: flex-end;
-  height: 56px;
-  color: var(--muted);
-  font-size: 10.5px;
-  font-variant-numeric: tabular-nums;
-  line-height: 1;
-}
-
-.spark-plot-main {
+  gap: 8px;
   min-width: 0;
 }
 
-.spark-bars {
-  display: flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 56px;
+/* 滚动条藏起来：Windows 上它会占一截高度，卡片底部会多出一条。触控板和
+   手指照样能横向滑动，打开时已经停在最近这头。 */
+.calendar-scroll {
+  overflow-x: auto;
+  scrollbar-width: none;
 }
 
-.spark-bars .bar {
-  flex: 1;
-  min-width: 3px;
-  height: 100%;
-  border-radius: 3px 3px 0 0;
-  background: var(--accent-soft);
-  position: relative;
-  transition: background 0.15s ease;
+.calendar-scroll::-webkit-scrollbar {
+  display: none;
 }
 
-.spark-bars .bar .bar-fill {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  border-radius: 3px 3px 0 0;
-  background: var(--accent);
-  opacity: 0.85;
+.calendar-grid {
+  display: grid;
+  grid-template-rows: 15px repeat(7, auto);
+  gap: 3px;
+  /* 至少铺满卡片宽度，放不下 10px 的格子时才撑开、横向滚动。 */
+  width: 100%;
+  min-width: max-content;
 }
 
-.spark-bars .bar .bar-err {
-  position: absolute;
-  bottom: 0;
-  left: 0;
-  right: 0;
-  border-radius: 0;
-  background: var(--err);
-}
-
-.spark-bars .bar:hover {
-  background: color-mix(in srgb, var(--accent) 25%, transparent);
-}
-
-.spark-axis {
-  display: flex;
-  justify-content: space-between;
+.calendar-month {
+  width: 0;
   font-size: 11px;
-  color: var(--muted);
-  margin-top: 4px;
+  line-height: 15px;
+  white-space: nowrap;
+}
+
+.calendar-corner,
+.calendar-weekday {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  padding-right: 4px;
+  background: var(--surface);
+  /* 往右多盖住列间那 3px 空隙，滚到底下的格子连一条边都不露。 */
+  box-shadow: 3px 0 0 var(--surface);
+}
+
+/* 每行都撑满整行高：没写字的二四六日也要有底色，不然滚到底下的格子只在一三五被盖住，
+   其余几行露出半截，左边就参差不齐。 */
+.calendar-weekday {
+  display: flex;
+  align-items: center;
+  font-size: 10px;
+  line-height: 10px;
+}
+
+.calendar-cell {
+  width: 100%;
+  aspect-ratio: 1;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  /* 和 GitHub 一样只压一圈几乎看不出的内描边，空格子不显成一个个小框。 */
+  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.06);
+  cursor: pointer;
+}
+
+.calendar-cell:focus-visible {
+  outline: 2px solid var(--text);
+  outline-offset: 1px;
+}
+
+.calendar-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+}
+
+.calendar-footnote {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.calendar-legend {
+  display: inline-flex;
+  flex-shrink: 0;
+  align-items: center;
+  gap: 3px;
+}
+
+.calendar-legend i {
+  width: 10px;
+  height: 10px;
+  border-radius: 2px;
+}
+
+.calendar-tooltip {
+  position: fixed;
+  z-index: 1000;
+  padding: 4px 8px;
+  border-radius: 6px;
+  background: var(--text);
+  color: var(--surface);
+  font-size: 12px;
+  white-space: nowrap;
+  pointer-events: none;
+  transform: translate(-50%, calc(-100% - 6px));
 }
 
 /* 事件流 */
@@ -6940,8 +6981,10 @@ a.nav-action {
   cursor: default;
 }
 
-.loading-skeleton .spark-bars .skeleton-block {
-  flex: 1;
+/* 骨架格子沿用日历格子的小圆角，不吃 .skeleton 的大圆角；也不可点。 */
+.loading-skeleton .calendar-cell {
+  border-radius: 2px;
+  cursor: default;
 }
 
 .loading-skeleton .log-row > .skeleton-block {

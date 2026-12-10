@@ -38,7 +38,7 @@ test("collection skeletons reuse their content layouts without interactive place
     tasks: "task-list",
     sessions: "session-list",
     form: "form-grid",
-    chart: "spark-plot",
+    calendar: "calendar-grid",
     feed: "event-feed"
   };
   for (const [kind, layout] of Object.entries(layouts)) {
@@ -48,6 +48,16 @@ test("collection skeletons reuse their content layouts without interactive place
     assert.ok(html.includes('aria-hidden="true"'));
     assert.ok(!/<(?:button|input|a)\b/.test(html), `${kind} must not create interactive placeholders`);
   }
+});
+
+test("calendar skeleton draws the real year grid with static labels and shimmering cells", async () => {
+  const html = await render(LoadingSkeleton, { kind: "calendar", label: "Loading calendar" });
+  assert.ok(html.includes("repeat(53, minmax(10px, 1fr))"), "same columns as the real calendar");
+  assert.equal((html.match(/class="calendar-weekday muted"/g) ?? []).length, 7);
+  const cells = (html.match(/class="skeleton calendar-cell"/g) ?? []).length;
+  assert.ok(cells > 52 * 7 && cells <= 53 * 7, `past days are cells, future days stay blank (got ${cells})`);
+  assert.ok(/class="calendar-month muted">\d+月</.test(html), "month labels are real text");
+  assert.ok(html.includes("calendar-legend"));
 });
 
 test("plugin skeleton follows the saved arrangement", async () => {

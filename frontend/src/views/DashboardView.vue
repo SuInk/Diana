@@ -170,9 +170,16 @@
             <div class="dashboard-runtime-grid">
               <div v-for="item in runtimeItems" :key="item.label" class="dashboard-runtime-item">
                 <span class="stat-label"><component :is="item.icon" :size="13" aria-hidden="true" />{{ item.label }}</span>
-                <SkeletonBlock v-if="initialLoading" width="64px" height="20px" />
-                <span v-else class="dashboard-runtime-value" :title="item.title ?? item.value">{{ item.value }}</span>
-                <span v-if="!initialLoading && item.hint" class="dashboard-runtime-hint" :title="item.title">{{ item.hint }}</span>
+                <!-- 占位用透明文字撑出真实行高；内存那格数据到了会多一行峰值和均值，先把这行留出来，
+                     加载完卡片不长高。 -->
+                <template v-if="initialLoading">
+                  <span class="dashboard-runtime-value"><span class="skeleton skeleton-text">00 分钟</span></span>
+                  <span v-if="item.hintSlot" class="dashboard-runtime-hint"><span class="skeleton skeleton-text">峰值 000 MB · 均值 000 MB</span></span>
+                </template>
+                <template v-else>
+                  <span class="dashboard-runtime-value" :title="item.title ?? item.value">{{ item.value }}</span>
+                  <span v-if="item.hint" class="dashboard-runtime-hint" :title="item.title">{{ item.hint }}</span>
+                </template>
               </div>
             </div>
             <button
@@ -447,7 +454,6 @@ import ActivityCalendar from "../components/ActivityCalendar.vue";
 import ActivityHeatmap from "../components/ActivityHeatmap.vue";
 import LatencyDetail from "../components/LatencyDetail.vue";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
-import SkeletonBlock from "../components/SkeletonBlock.vue";
 import TokenUsageBreakdown from "../components/TokenUsageBreakdown.vue";
 import GroupTokenUsage from "../components/GroupTokenUsage.vue";
 import { cacheUsageDisplay, cacheUtilization, splitCacheUsage, type UsageGroup } from "../lib/llm-usage";
@@ -1190,13 +1196,13 @@ const memoryHistory = computed(() => {
   };
 });
 
-const runtimeItems = computed<{ label: string; icon: typeof Clock; value: string; hint?: string; title?: string }[]>(() => {
+const runtimeItems = computed<{ label: string; icon: typeof Clock; value: string; hint?: string; title?: string; hintSlot?: boolean }[]>(() => {
   const server = stats.value?.server;
   return [
     { label: "运行时长", icon: Clock, value: stats.value ? formatUptime(stats.value.uptime_seconds) : "—" },
     { label: "插件", icon: Puzzle, value: stats.value ? `${stats.value.bot.plugins_enabled} / ${stats.value.bot.plugins_total}` : "—" },
     { label: "CPU", icon: Cpu, value: processMetricsReady.value ? formatPercent(server?.process_cpu_percent) : "—" },
-    { label: "内存", icon: MemoryStick, value: processMetricsReady.value ? formatBytes(server?.process_memory_bytes) : "—", hint: memoryHistory.value?.hint, title: memoryHistory.value?.title },
+    { label: "内存", icon: MemoryStick, value: processMetricsReady.value ? formatBytes(server?.process_memory_bytes) : "—", hint: memoryHistory.value?.hint, title: memoryHistory.value?.title, hintSlot: true },
     { label: "存储", icon: HardDrive, value: server?.process_storage_bytes ? formatBytes(server.process_storage_bytes) : "统计中…" },
     { label: "最近事件", icon: Activity, value: stats.value?.last_event_at ? formatRelative(stats.value.last_event_at) : "—" }
   ];
