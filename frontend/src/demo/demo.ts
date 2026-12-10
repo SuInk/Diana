@@ -301,7 +301,7 @@ let plugins: PluginState[] = [
         { key: "follow_up_include_patch", label: "跟评读取受限代码片段", description: "开启后会把经过严格裁剪的 patch 发送给当前 LLM Provider；私有仓库请谨慎开启。", type: "bool", default: false },
         { key: "default_interval_seconds", label: "默认检查周期", type: "number", default: 60, min: 30, max: 86400, unit: "秒" },
         { key: "failure_alert_threshold", label: "连续失败几次才报", description: "订阅连着失败到这个次数才在聊天里说一声，一轮故障只报一次，恢复后再说一声好了。报不报看下面的「发送错误通知」和机器人配置里的「出错时在聊天里提示」，任一关着都不报。", type: "number", default: 5, min: 1, max: 100, step: 1, unit: "次" },
-        { key: "release_notes_file", label: "Release 推送附带更新说明文件", description: "发布新版本时，在推送卡片后面把 Release 正文作为 .md 文件发出来，想看完整更新说明的人点开就行；版本重点由跟评用一段话讲。Telegram、QQ 官方机器人和 OneBot 支持发文件，其他平台只发卡片。私有仓库打码推送时不发文件。", type: "bool", default: true },
+        { key: "release_notes_file", label: "Release 推送附带更新说明文件", description: "发布新版本时，在推送卡片后面把 Release 正文作为 .md 文件发出来，想看完整更新说明的人点开就行。默认关闭，只发卡片和跟评。Telegram、QQ 官方机器人和 OneBot 支持发文件，其他平台只发卡片。私有仓库打码推送时不发文件。", type: "bool", default: false },
         { key: "template_header", label: "推送模板", description: "整条通知的组装格式，可用 {repository} {summary} {body}。{body} 是五类动态的事实清单。单独一行写 <diana-message/> 表示从这里分成下一条消息发送。占位符所在行替换后为空会整行删除。", type: "text", default: "", fallback: demoRepositoryWatchTemplateFallback, rows: 10 },
         { key: "error_notice", label: "发送错误通知", description: "这个插件失败时是否在聊天里说明。关掉后失败仍然记入事件和日志，只是不再打扰聊天。机器人的「错误提示」关掉时，这里开着也不会发。", type: "bool", default: true }
       ]

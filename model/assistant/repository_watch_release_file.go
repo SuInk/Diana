@@ -21,13 +21,13 @@ var repositoryWatchFileNameUnsafe = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
 // repositoryWatchReleaseFiles 把这一轮要报的 Release 正文各做成一个 .md 文件。
 //
 // 更新说明动辄几万字，塞进卡片会刷出十几条消息；卡片只报版本号、时间和链接，
-// 版本重点交给跟评用一段话讲，全文放进文件，想看的人点开。文件内容就是 GitHub
+// 全文可以放进文件，想看的人点开。文件内容就是 GitHub
 // 上的原始 Markdown，不做降级——文件是拿去看的，不是拿来在聊天气泡里排版的。
 //
-// 和卡片一样按「每类动态展示条数」取最新的几条；打码推送不发（正文里满是 @作者和
-// 链接），设置里关掉也不发。
+// 默认不发，群里只看卡片和跟评；设置里打开才发。和卡片一样按「每类动态展示条数」
+// 取最新的几条；打码推送不发（正文里满是 @作者和链接）。
 func repositoryWatchReleaseFiles(item Reminder, change repositoryWatchChange, settings SettingValues) []repositoryWatchFile {
-	if !settings.Bool(repositoryWatchSettingReleaseNotesFile, true) || repositoryWatchMasked(item) {
+	if !settings.Bool(repositoryWatchSettingReleaseNotesFile, false) || repositoryWatchMasked(item) {
 		return nil
 	}
 	change = limitRepositoryWatchChange(change, settings.Int(repositoryWatchSettingLimit, repositoryWatchDefaultLimit))
