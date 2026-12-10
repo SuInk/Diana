@@ -1359,3 +1359,34 @@ func TestUnboundedToolStillInheritsCancellation(t *testing.T) {
 		t.Fatal("explicit parent deadline was detached")
 	}
 }
+
+func TestSplitToolObservationRoundTripsEveryGuidance(t *testing.T) {
+	output := "{\"ok\":true}\n\n第二段：中间也有空行"
+	for _, test := range []struct {
+		tool      string
+		success   bool
+		remaining int
+		guidance  string
+	}{
+		{"chat_history", true, -1, toolGuidanceContinue},
+		{"chat_history", true, 3, toolGuidanceContinue},
+		{WebSearchToolName, true, 2, toolGuidanceWebSearch},
+		{browserRenderToolName, true, 2, toolGuidanceBrowserRender},
+		{WebSearchToolName, false, 0, toolGuidanceFailed},
+	} {
+		message := toolObservationMessage(test.tool, output, test.success, test.remaining)
+		head, got, tail, ok := SplitToolObservation(message)
+		if !ok || got != output || tail != "\n\n"+test.guidance || head+got+tail != message || !strings.HasPrefix(head, "工具 "+test.tool+" 执行") {
+			t.Fatalf("%s success=%v: head=%q output=%q tail=%q ok=%v", test.tool, test.success, head, got, tail, ok)
+		}
+	}
+	for _, text := range []string{
+		"普通的聊天记录，没有工具框架",
+		"工具 chat_history 执行成功：\n结果后面没有续写指引",
+		"工具 x\n执行成功：\n跨行的开头不算\n\n" + toolGuidanceContinue,
+	} {
+		if _, _, _, ok := SplitToolObservation(text); ok {
+			t.Fatalf("split unframed text: %q", text)
+		}
+	}
+}

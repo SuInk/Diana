@@ -1444,23 +1444,59 @@ func cloneToolInput(input map[string]any) map[string]any {
 	return cloned
 }
 
+// 工具结果消息末尾给对话模型的续写指引，按工具和成败四选一。具名出来是为了
+// SplitToolObservation 能按同一份文字把它从消息里拆回来。
+const (
+	toolGuidanceContinue      = "请基于结果继续；信息已足够时用 send 回复并结束本轮。"
+	toolGuidanceWebSearch     = "搜索结果和摘要是候选来源，不等于已读取原始页面。优先读取目标官网、官方文档和官方仓库。若候选来源只有第三方文章，先从正文或 links 追踪官方出处并用 browser_render 打开；找不到官方入口时用实体名加官网/官方文档查询，不从转载直接收尾。仅官方页面无法访问或未覆盖问题时使用第三方并标明限制。根据实际原文核对技术、能力、版本与价格，正文附出处；视频页面若只有简介和评论，不得当成已读视频转写，技术机制另找可阅读的一手文档；原文不足或不是一手来源时继续打开最相关页面。确有新的信息缺口才补搜，用实体名加一个查证目标，不堆 OR、不重复站内搜索。无法核实时如实说明限制。"
+	toolGuidanceBrowserRender = "本次只读取了返回 url 的页面，links 指向的页面尚未读取。若这是搜索引擎结果页，标题和摘要只是线索，必须从 links 选最相关的一手来源再用 browser_render 打开正文；不能以搜索结果页代替原文收尾。原文 truncated=true 或提示正文截断且缺少答案所需细节时，优先对该 url 调用 browser_render，arguments 填 {\"url\":\"来源真实网址\",\"find\":\"机制/条件的关键术语，用 | 分隔\"} 读取整页匹配段落，不要再用同页标题或 site: 搜索代替页内查找。答复只引用实际读过且支持结论的来源 URL；技术问题优先官方文档、源码或论文，不拿相近概念替代用户点名的概念。"
+	toolGuidanceFailed        = "不要原样重复同一调用；请分析错误后调整参数、改用其他工具，或如实 send 说明限制。"
+)
+
+var toolObservationGuidances = []string{toolGuidanceContinue, toolGuidanceWebSearch, toolGuidanceBrowserRender, toolGuidanceFailed}
+
 func toolObservationMessage(tool, output string, success bool, remaining int) string {
 	status := "成功"
-	guidance := "请基于结果继续；信息已足够时用 send 回复并结束本轮。"
+	guidance := toolGuidanceContinue
 	if success && tool == WebSearchToolName {
-		guidance = "搜索结果和摘要是候选来源，不等于已读取原始页面。优先读取目标官网、官方文档和官方仓库。若候选来源只有第三方文章，先从正文或 links 追踪官方出处并用 browser_render 打开；找不到官方入口时用实体名加官网/官方文档查询，不从转载直接收尾。仅官方页面无法访问或未覆盖问题时使用第三方并标明限制。根据实际原文核对技术、能力、版本与价格，正文附出处；视频页面若只有简介和评论，不得当成已读视频转写，技术机制另找可阅读的一手文档；原文不足或不是一手来源时继续打开最相关页面。确有新的信息缺口才补搜，用实体名加一个查证目标，不堆 OR、不重复站内搜索。无法核实时如实说明限制。"
+		guidance = toolGuidanceWebSearch
 	}
 	if success && tool == browserRenderToolName {
-		guidance = "本次只读取了返回 url 的页面，links 指向的页面尚未读取。若这是搜索引擎结果页，标题和摘要只是线索，必须从 links 选最相关的一手来源再用 browser_render 打开正文；不能以搜索结果页代替原文收尾。原文 truncated=true 或提示正文截断且缺少答案所需细节时，优先对该 url 调用 browser_render，arguments 填 {\"url\":\"来源真实网址\",\"find\":\"机制/条件的关键术语，用 | 分隔\"} 读取整页匹配段落，不要再用同页标题或 site: 搜索代替页内查找。答复只引用实际读过且支持结论的来源 URL；技术问题优先官方文档、源码或论文，不拿相近概念替代用户点名的概念。"
+		guidance = toolGuidanceBrowserRender
 	}
 	if !success {
 		status = "失败"
-		guidance = "不要原样重复同一调用；请分析错误后调整参数、改用其他工具，或如实 send 说明限制。"
+		guidance = toolGuidanceFailed
 	}
 	if remaining < 0 {
 		return fmt.Sprintf("工具 %s 执行%s：\n%s\n\n%s", tool, status, output, guidance)
 	}
 	return fmt.Sprintf("工具 %s 执行%s（剩余工具预算 %d）：\n%s\n\n%s", tool, status, max(remaining, 0), output, guidance)
+}
+
+// SplitToolObservation 把 toolObservationMessage 拼出的工具结果消息拆回三段：开头
+// 那行「工具 X 执行成功：」、工具输出本身、末尾给对话模型的续写指引。拼接
+// head+output+tail 等于原文。不是这个格式的返回 ok=false。
+//
+// 给只该处理工具输出的旁路用，比如超预算时把工具结果交给摘要模型：整条交过去，
+// 摘要模型会把末尾的「请基于结果继续；信息已足够时用 send 回复」当成对它的要求，
+// 写出一句人设回话当摘要（2026-12-09 生产上出现过）。
+func SplitToolObservation(content string) (head, output, tail string, ok bool) {
+	if !strings.HasPrefix(content, "工具 ") {
+		return "", "", "", false
+	}
+	end := strings.Index(content, "：\n")
+	if end < 0 || strings.Contains(content[:end], "\n") {
+		return "", "", "", false
+	}
+	head = content[:end+len("：\n")]
+	rest := content[len(head):]
+	for _, guidance := range toolObservationGuidances {
+		if suffix := "\n\n" + guidance; strings.HasSuffix(rest, suffix) {
+			return head, strings.TrimSuffix(rest, suffix), suffix, true
+		}
+	}
+	return "", "", "", false
 }
 
 func finalizationInstruction(reason, customTail string) string {
