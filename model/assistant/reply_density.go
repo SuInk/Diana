@@ -29,10 +29,17 @@ const (
 	// 来回有没有目的。
 	//
 	// 问这一句不额外花钱：空转判断和表达质量、账号安全共用发送前那一次审核调用，
-	// 密度只是同一份载荷里多一个字段。两条起判：一来一回两次之后才谈得上「一连串
-	// 来回」，再早就没有东西可判。判成「无目的」的后果由审核自己的判据兜底——有明确
+	// 密度只是同一份载荷里多一个字段。空转判断本身要回到第四条才发起（见
+	// replyLoopAuditMinPriorReplies），那时密度早过了这条线，所以机器人账号每次都会被问。判成「无目的」的后果由审核自己的判据兜底——有明确
 	// 任务在推进一律 false、拿不准一律 false——密度只负责把问题递上去。
 	replyDensityDenseLimit = 2
+	// replyLoopAuditMinPriorReplies 是发起空转判断的门：10 分钟内已经回过同一个账号这么多条，
+	// 当前这条就是第四条，才值得问一句是不是在空转。两台机器人四十秒一来一回，三分钟内就到。
+	replyLoopAuditMinPriorReplies = 3
+	// replyLoopAuditMinPriorRepliesForBots 是已知机器人（见 senderKnownAsBot）的那道门：
+	// 回过它一条、它又接上来就判。两台机器人互相接话不会自己停，真人那边要等的四条，
+	// 在四十秒一来一回的节奏里已经是好几轮白白回出去的话。
+	replyLoopAuditMinPriorRepliesForBots = 1
 )
 
 type replyDensityHit struct {
@@ -97,8 +104,17 @@ func (r *Runtime) recordReplyDensitySend(event MessageEvent, now time.Time) {
 
 // replyDensityForAudit 在回得很密时返回给审核的密度证据。
 func (r *Runtime) replyDensityForAudit(event MessageEvent, now time.Time) (replyDensity, bool) {
-	if !r.replyDensityApplies(event) {
+	hits, ok := r.replyDensityHits(event, now)
+	if !ok || hits < replyDensityDenseLimit {
 		return replyDensity{}, false
+	}
+	return replyDensity{BotRepliesToSender: hits, WindowMinutes: int(replyDensityWindow / time.Minute)}, true
+}
+
+// replyDensityHits 返回窗口内回这个账号的条数；第二个返回值为 false 表示这个账号不计密度。
+func (r *Runtime) replyDensityHits(event MessageEvent, now time.Time) (int, bool) {
+	if !r.replyDensityApplies(event) {
+		return 0, false
 	}
 	key := botReplyLoopKey(event, event.UserID)
 	r.replyDensity.mu.Lock()
@@ -109,10 +125,7 @@ func (r *Runtime) replyDensityForAudit(event MessageEvent, now time.Time) (reply
 	} else {
 		r.replyDensity.byKey[key] = hits
 	}
-	if len(hits) < replyDensityDenseLimit {
-		return replyDensity{}, false
-	}
-	return replyDensity{BotRepliesToSender: len(hits), WindowMinutes: int(replyDensityWindow / time.Minute)}, true
+	return len(hits), true
 }
 
 func (r *Runtime) resetReplyDensityUser(userID string) {
@@ -128,4 +141,21 @@ func (r *Runtime) resetReplyDensityUser(userID string) {
 		}
 	}
 	r.replyDensity.mu.Unlock()
+}
+
+// replyLoopDenseEnough 报告最近是不是已经回这个账号回得足够密、值得发起空转判断。
+// 只读本地计数，不花钱。开没开空转检测由调用方（replyAuditNeed）按这一轮的配置判，
+// 这里不再按运行时配置挡一遍。
+func (r *Runtime) replyLoopDenseEnough(event MessageEvent, now time.Time) bool {
+	if r == nil || strings.TrimSpace(event.UserID) == "" {
+		return false
+	}
+	key := botReplyLoopKey(event, event.UserID)
+	r.replyDensity.mu.Lock()
+	density := len(pruneReplyDensityHits(append([]replyDensityHit(nil), r.replyDensity.byKey[key]...), now))
+	r.replyDensity.mu.Unlock()
+	if r.senderKnownAsBot(event) {
+		return density >= replyLoopAuditMinPriorRepliesForBots
+	}
+	return density >= replyLoopAuditMinPriorReplies
 }

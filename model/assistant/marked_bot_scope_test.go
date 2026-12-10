@@ -140,6 +140,7 @@ func TestReplyAuditPassesMarkerEvidenceForLoop(t *testing.T) {
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "嗯 拜"}}},
 	}
 	rememberPrivateBotReply(runtime, "30004", "bot-marker", time.Now())
+	seedReplyDensity(runtime, event, 1)
 	need := runtime.replyAuditNeed(event, event.RawMessage, runtime.effectiveConfigForEvent(event), false)
 	if !need.Loop {
 		t.Fatal("marked bot DM right after a bot reply is not a loop candidate")

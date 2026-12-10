@@ -58,8 +58,11 @@ func TestReplyAuditOnlyJudgesPurposeWhenDense(t *testing.T) {
 	if _, err := r.auditReplyBeforeSend(context.Background(), event, "Diana 接着演", "好呀", r.effectiveConfigForEvent(event), false); err != nil {
 		t.Fatal(err)
 	}
-	if payload := requestTextContent(provider.requestsSnapshot()[0]); strings.Contains(payload, `"exchange_density":`) {
-		t.Fatalf("不密时审核载荷不该带密度：%s", payload)
+	// 回得不密时连空转判断都不发起（见 replyLoopAuditMinPriorReplies），有别的原因发了审核也不带密度。
+	for _, request := range provider.requestsSnapshot() {
+		if payload := requestTextContent(request); strings.Contains(payload, `"exchange_density":`) {
+			t.Fatalf("不密时审核载荷不该带密度：%s", payload)
+		}
 	}
 }
 

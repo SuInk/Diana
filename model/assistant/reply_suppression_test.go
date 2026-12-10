@@ -639,7 +639,7 @@ func TestBotReplyLoopSuppressesAfterThirdMeaninglessReply(t *testing.T) {
 	}
 	// 审核请求里必须同时有待发回复和判断空转要用的近期上下文。
 	first := requestTextContent(provider.requests[0])
-	if !strings.Contains(first, `"candidate_reply":"好的，我在的"`) || !strings.Contains(first, "recent_bot_replies") {
+	if !strings.Contains(first, `"candidate_reply":"好的，我在的"`) || !strings.Contains(first, "recent_exchange") {
 		t.Fatalf("audit payload missing the reply or loop evidence: %q", first)
 	}
 	// 暂停生效后提示一句，而且这句不能带任何后台词汇。
@@ -899,7 +899,7 @@ func TestParseReplyLoopVerdictFromAudit(t *testing.T) {
 	if !ok || !decision.PurposelessLoop || !decision.counts() || decision.Reason == "" {
 		t.Fatalf("decision=%#v ok=%v", decision, ok)
 	}
-	audit, ok = parseProactiveReplyQualityDecision(`{"send_confidence":0.9,"account_safe":true,"reply_loop_purposeless":true,"reply_loop_confidence":0.89,"reply_loop_reason":"证据不足"}`)
+	audit, ok = parseProactiveReplyQualityDecision(`{"send_confidence":0.9,"account_safe":true,"reply_loop_purposeless":true,"reply_loop_purposeless_confidence":0.6,"reply_loop_reason":"证据不足"}`)
 	if decision = audit.loopDecision(); !ok || decision.counts() {
 		t.Fatalf("low-confidence decision=%#v ok=%v", decision, ok)
 	}
@@ -927,7 +927,7 @@ func botReplyLoopEvent(runtime *Runtime, prefix, userID string, index int, botAt
 		MessageID: botMessageID, Time: botAt.Unix(), RawMessage: "Diana reply",
 		Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "Diana reply"}}},
 	})
-	return MessageEvent{
+	event := MessageEvent{
 		Kind: EventKindGroup, GroupID: "123456", UserID: userID, SelfID: "42",
 		MessageID: fmt.Sprintf("%s-user-%d", prefix, index), Time: botAt.Add(replyDelay).Unix(),
 		ToMe: true, RawMessage: "[CQ:reply,id=" + botMessageID + "] " + text,
@@ -940,6 +940,9 @@ func botReplyLoopEvent(runtime *Runtime, prefix, userID string, index int, botAt
 			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "Diana reply"}}},
 		},
 	}
+	// 这些用例模拟的都是「机器人刚回过这个人、来回已经很密」，补够发起空转判断要的密度。
+	ensureLoopAuditDensity(runtime, event)
+	return event
 }
 
 func prepareBotReplyLoopRound(t *testing.T, runtime *Runtime, prefix, userID string, index int, botAt time.Time, replyDelay time.Duration, text string) (bool, string) {
@@ -963,6 +966,7 @@ func prepareBotReplyLoopRound(t *testing.T, runtime *Runtime, prefix, userID str
 			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "Diana reply"}}},
 		},
 	}
+	ensureLoopAuditDensity(runtime, event)
 	_, _, handled, outcome := runtime.prepareMessageEvent(context.Background(), event)
 	return handled, outcome
 }
