@@ -823,6 +823,14 @@ type Runtime struct {
 	historyImageDescReady         map[string]struct{}
 	historyImageDescFailed        map[string]historyImageDescFailure
 	historyImageDescFront         int
+	// historyImageDescOutageUntil 是上游不可用（限流、并发超限、503）后整个识图队列
+	// 暂停到的时间，见 runHistoryImageDescriptionJob。
+	historyImageDescOutageUntil time.Time
+	// imageDescribeFlights 让几条识图路径对同一张图共用一次调用和最近一次上游失败；
+	// imageDescribeSlots 是所有识图路径共用的并发名额。见 image_describe_flight.go。
+	imageDescribeMu      sync.Mutex
+	imageDescribeFlights map[string]*imageDescribeFlight
+	imageDescribeSlots   chan struct{}
 	// 测试用来缩短失败退避；零值取 historyImageDescriptionRetryBackoff。
 	historyImageDescBackoff time.Duration
 	agentRegistryMu         sync.Mutex

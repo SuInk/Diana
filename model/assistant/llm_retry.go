@@ -27,6 +27,12 @@ var errModelRequestTimeout = errors.New("diana: single model request timeout")
 // 的同账号重试（maxRequestScopedRetryDelay / openAIOAuth429MaxRetryDelay）。
 const llmSameProfileRetryMaxWait = 8 * time.Second
 
+// llmConcurrencyLimitMaxRetries 是并发超限时原地重试的次数。并发名额要等占着它的请求
+// 跑完才空出来，默认两次重试（等 0.7s、1.4s）总共只等两秒多，生产上 Kimi 回
+// 「concurrent request limit」后两次重试全撞上，又没有可切的候选，这条消息就没了回复。
+// 按上面的翻倍退避，6 次重试一共约等 26 秒，够一两个在跑的回复生成完。
+const llmConcurrencyLimitMaxRetries = 6
+
 // llmRequestTimeoutDefault 是单次模型请求的统一上限：「单次模型请求超时」没配（0）
 // 时用它。每次请求、每次重试、每个候选各自重新计时，超时就换下一个候选，直到候选
 // 全部试完；整条调用不再另设总期限。
@@ -212,7 +218,11 @@ func generateWithTransientRetryPolicy(ctx context.Context, provider LLMProvider,
 		if shouldFailoverWithoutSameProfileRetry(err) {
 			return resp, err
 		}
-		if attempt >= maxRetries {
+		retryLimit := maxRetries
+		if maxRetries > 0 && isLLMConcurrencyLimitError(err) {
+			retryLimit = max(maxRetries, llmConcurrencyLimitMaxRetries)
+		}
+		if attempt >= retryLimit {
 			return resp, err
 		}
 		if ctxErr := ctx.Err(); ctxErr != nil {

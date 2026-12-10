@@ -4,10 +4,16 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"image"
+	"image/color"
+	"image/png"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -298,6 +304,8 @@ func TestUrgentHistoryImageDescriptionsRunInParallel(t *testing.T) {
 		event, eventHashes := multiImageEvent(t, fmt.Sprintf("urgent-%d", index), 1)
 		hash := fmt.Sprintf("%064x", 100+index)
 		event.Segments[0].Data[imageContentSHA256Key] = hash
+		// 每张图的内容要真的不同：同样字节的图会被识图去重合并成一次调用。
+		event.Segments[0].Data["cached_file"] = distinctImageFixture(t, index)
 		eventHashes[0] = hash
 		events = append(events, event)
 		hashes = append(hashes, eventHashes...)
@@ -588,4 +596,24 @@ func TestImageAvatarSources(t *testing.T) {
 			t.Fatalf("%#v should be rejected with a hint, err = %v", bad, err)
 		}
 	}
+}
+
+// distinctImageFixture 写一张颜色各不相同的小图：同样字节的图会被识图去重合并成一次调用。
+func distinctImageFixture(t *testing.T, index int) string {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, 2, 2))
+	for x := range 2 {
+		for y := range 2 {
+			img.Set(x, y, color.RGBA{R: uint8(40 * index), G: 128, B: uint8(255 - 40*index), A: 255})
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatal(err)
+	}
+	out := filepath.Join(t.TempDir(), fmt.Sprintf("image-%d.png", index))
+	if err := os.WriteFile(out, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return out
 }

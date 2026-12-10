@@ -720,6 +720,12 @@ func (r *Runtime) describeCachedImage(ctx context.Context, event MessageEvent, s
 		},
 	}
 	callCtx := withLLMUsagePurpose(withLLMUsageContext(r.withIdentityPrivacyContext(ctx, event, nil), event), purpose)
+	return r.describeImageOnce(ctx, purpose+"\x00"+system+"\x00"+instruction+"\x00"+readyImages[0], func() (string, error) {
+		return r.describeCachedImageCall(callCtx, request)
+	})
+}
+
+func (r *Runtime) describeCachedImageCall(callCtx context.Context, request llm.GenerateRequest) (string, error) {
 	return r.runLLMProviderForGroup(callCtx, llm.GroupVision, func(client LLMProvider) (string, error) {
 		response, err := client.Generate(callCtx, request)
 		if err != nil {

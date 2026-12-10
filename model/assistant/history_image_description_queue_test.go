@@ -448,3 +448,81 @@ func TestPromptHistoryWaitsForUndescribedImages(t *testing.T) {
 		t.Fatalf("history rendered before the image was described: %q", text.String())
 	}
 }
+
+// 生产 12-10 19:53：Kimi 并发名额被占满，三张图各被连打三四次后记成「放弃」。上游整体
+// 不可用不算这张图的失败：不计次、整队暂停、图留在队里，恢复后照常做完。
+func TestHistoryImageDescriptionUpstreamOutagePausesWithoutCounting(t *testing.T) {
+	var fail atomic.Bool
+	fail.Store(true)
+	provider := &queueVisionProvider{behave: func(context.Context, int) error {
+		if fail.Load() {
+			return errors.New("503 Service Unavailable")
+		}
+		return nil
+	}}
+	runtime, store := newQueueTestRuntime(t, provider, time.Second, -1)
+	event, hashes := multiImageEvent(t, "outage", 1)
+
+	runtime.enqueueHistoryImageDescriptions(event)
+	paused := func() bool {
+		runtime.historyImageDescMu.Lock()
+		defer runtime.historyImageDescMu.Unlock()
+		return time.Now().Before(runtime.historyImageDescOutageUntil)
+	}
+	waitForCondition(t, 10*time.Second, paused)
+	runtime.historyImageDescMu.Lock()
+	count := runtime.historyImageDescFailed[hashes[0]].count
+	_, queued := runtime.historyImageDescJobs[hashes[0]]
+	runtime.historyImageDescMu.Unlock()
+	if count != 0 || !queued {
+		t.Fatalf("failure count=%d queued=%t, want 0 and still queued", count, queued)
+	}
+	calls, _ := provider.snapshot()
+	time.Sleep(600 * time.Millisecond)
+	if again, _ := provider.snapshot(); again != calls {
+		t.Fatalf("queue kept calling during the pause: %d -> %d", calls, again)
+	}
+
+	// 上游恢复、暂停到期：同一张图的失败记录和队列暂停都过了期。
+	fail.Store(false)
+	runtime.imageDescribeMu.Lock()
+	for _, flight := range runtime.imageDescribeFlights {
+		flight.failedUntil = time.Time{}
+	}
+	runtime.imageDescribeMu.Unlock()
+	runtime.historyImageDescMu.Lock()
+	runtime.historyImageDescOutageUntil = time.Time{}
+	runtime.historyImageDescMu.Unlock()
+	runtime.wakeHistoryImageDescriptionWorker()
+	waitForCondition(t, 5*time.Second, func() bool { return describedCount(store, hashes) == 1 })
+}
+
+// 暂停期间前台要的图照样入队，但不返回等待信号：做不成的识图不该拖住这一轮回复。
+func TestAwaitHistoryImageDescriptionsDoesNotWaitDuringOutage(t *testing.T) {
+	provider := &queueVisionProvider{}
+	runtime, store := newQueueTestRuntime(t, provider, time.Second, -1)
+	event, hashes := multiImageEvent(t, "outage-urgent", 1)
+	runtime.historyImageDescMu.Lock()
+	runtime.historyImageDescOutageUntil = time.Now().Add(time.Minute)
+	runtime.historyImageDescMu.Unlock()
+
+	if pending := runtime.enqueueHistoryImageDescriptionsWithPolicy(event, true, true); len(pending) != 0 {
+		t.Fatalf("pending=%d, want foreground not to wait", len(pending))
+	}
+	runtime.historyImageDescMu.Lock()
+	job := runtime.historyImageDescJobs[hashes[0]]
+	runtime.historyImageDescMu.Unlock()
+	if job == nil || job.urgent {
+		t.Fatalf("job=%+v, want queued as a normal job", job)
+	}
+	time.Sleep(400 * time.Millisecond)
+	if calls, _ := provider.snapshot(); calls != 0 {
+		t.Fatalf("calls=%d during outage", calls)
+	}
+	// 恢复后照常做完，worker 随队列清空退出。
+	runtime.historyImageDescMu.Lock()
+	runtime.historyImageDescOutageUntil = time.Time{}
+	runtime.historyImageDescMu.Unlock()
+	runtime.wakeHistoryImageDescriptionWorker()
+	waitForCondition(t, 5*time.Second, func() bool { return describedCount(store, hashes) == 1 })
+}

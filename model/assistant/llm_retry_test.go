@@ -1162,3 +1162,56 @@ func TestStreamTransportErrorRetriesTransparently(t *testing.T) {
 		t.Fatalf("calls=%d resp=%+v err=%v", inner.calls, resp, err)
 	}
 }
+
+type succeedAfterErrorsProvider struct {
+	calls     int
+	succeedAt int
+	err       error
+}
+
+func (p *succeedAfterErrorsProvider) Generate(context.Context, llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.calls++
+	if p.calls >= p.succeedAt {
+		return &llm.GenerateResponse{Text: "ok"}, nil
+	}
+	return nil, p.err
+}
+
+// 生产 12-10：Kimi 回 403「concurrent request limit」，默认两次重试只等了两秒多就放弃，
+// 聊天模型又没有可切的候选，私聊里一条表情包就没了回复。并发超限要多等几轮。
+func TestConcurrencyLimitRetriesLongerThanDefault(t *testing.T) {
+	kimiErr := errors.New(`配置档“kimi”(openai_responses · k3) 调用失败：diana: llm stream failed: POST "https://api.kimi.com/coding/v1/responses": 403 Forbidden {"message":"You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again.","type":"access_terminated_error"}`)
+	provider := &succeedAfterErrorsProvider{succeedAt: 5, err: kimiErr}
+	resp, err := generateWithTransientRetryPolicy(context.Background(), provider, llm.GenerateRequest{}, true, 0, llmTransientMaxRetries, 0)
+	if err != nil || resp == nil || resp.Text != "ok" {
+		t.Fatalf("resp=%v err=%v, want success after concurrency limit clears", resp, err)
+	}
+
+	always := &fixedRetryErrorProvider{err: kimiErr}
+	if _, err := generateWithTransientRetryPolicy(context.Background(), always, llm.GenerateRequest{}, true, 0, llmTransientMaxRetries, 0); err == nil {
+		t.Fatal("want error when the limit never clears")
+	}
+	if always.calls != llmConcurrencyLimitMaxRetries+1 {
+		t.Fatalf("calls=%d, want %d", always.calls, llmConcurrencyLimitMaxRetries+1)
+	}
+}
+
+// 按频率限流（429）和关掉重试的调用方不受影响。
+func TestConcurrencyLimitRetryLeavesOtherErrorsAlone(t *testing.T) {
+	rateLimited := &fixedRetryErrorProvider{err: errors.New("HTTP 429 Too Many Requests")}
+	_, _ = generateWithTransientRetryPolicy(context.Background(), rateLimited, llm.GenerateRequest{}, true, 0, llmTransientMaxRetries, 0)
+	if rateLimited.calls != llmTransientMaxRetries+1 {
+		t.Fatalf("429 calls=%d, want %d", rateLimited.calls, llmTransientMaxRetries+1)
+	}
+	disabled := &fixedRetryErrorProvider{err: errors.New("HTTP 403: You've reached your concurrent request limit.")}
+	_, _ = generateWithTransientRetryPolicy(context.Background(), disabled, llm.GenerateRequest{}, false, 0, llmTransientMaxRetries, 0)
+	if disabled.calls != 1 {
+		t.Fatalf("retry disabled calls=%d, want 1", disabled.calls)
+	}
+}
+
+func TestKimiConcurrencyLimitCountsAsUpstreamOutage(t *testing.T) {
+	if !isLLMUpstreamOutage(errors.New(`403 Forbidden {"message":"You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."}`)) {
+		t.Fatal("Kimi concurrency limit should defer memory jobs like other upstream outages")
+	}
+}
