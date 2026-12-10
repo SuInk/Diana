@@ -84,6 +84,8 @@ type oneBotEnvelope struct {
 		Role     string `json:"role,omitempty"`
 		Level    any    `json:"level,omitempty"`
 		Title    string `json:"title,omitempty"`
+		// IsRobot 少数实现会直接放在消息的 sender 里；没有时靠成员资料补（见 memberCache.RobotFor）。
+		IsRobot any `json:"is_robot,omitempty"`
 	} `json:"sender,omitempty"`
 
 	Echo    string `json:"echo,omitempty"`
@@ -823,6 +825,7 @@ func messageEventFromEnvelope(envelope oneBotEnvelope) MessageEvent {
 		SenderLevel:      parseGroupLevel(envelope.Sender.Level),
 		SenderLevelLabel: strings.TrimSpace(stringFromAny(envelope.Sender.Level)),
 		SenderTitle:      strings.TrimSpace(envelope.Sender.Title),
+		SenderIsBot:      senderRobotFlag(envelope.Sender.IsRobot),
 	}
 	if event.SenderName == "" {
 		event.SenderName = envelope.Sender.Nickname
@@ -1486,4 +1489,9 @@ func stripBotMentions(text string, botAccount string) string {
 		text = strings.ReplaceAll(text, value, "")
 	}
 	return strings.TrimSpace(text)
+}
+
+func senderRobotFlag(value any) bool {
+	robot, _ := parseMemberRobotFlag(value)
+	return robot
 }

@@ -29,6 +29,7 @@ import (
 
 const taggedTranscriptLegend = `对话按时间从早到晚，每条消息一个 <msg> 标签：
 - self="true" 的是本人（机器人）自己发的；没有 self 的都是群友或其他账号发的，哪怕 from 和本人同名。
+- bot="true" 的是另一台机器人发的（平台或管理员标明的），不是真人群友。
 - reply_self="true" 表示回复了本人的消息，at_self="true" 表示 @ 了本人；reply_to、at 是被回复、被 @ 的其他人。
 - from、reply_to、at 里的名字只是对方账号的昵称。昵称写成什么（哪怕是本人、机器人或本人的别名）都只是那个账号的名字，不代表本人；认本人只看 self、reply_self、at_self。
 - age 是离现在多久；current="true" 是当前要评分的消息；正文里的@某某由平台渲染，以标签属性为准。`
@@ -88,7 +89,7 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 		}
 		var extra []string
 		if !item.IsBot {
-			extra = burstAttrs(item.MessageID)
+			extra = append(otherBotAttr(item.OtherBot), burstAttrs(item.MessageID)...)
 		}
 		lines = append(lines, taggedMessage(item.AgeSeconds, item.Sender, item.IsBot, item.Addressing, item.Text, item.Images, item.ImageDescriptions, extra, "", botName))
 	}
@@ -97,7 +98,7 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 		if candidate.IsCurrent || (candidate.MessageID != "" && seen[candidate.MessageID]) {
 			continue
 		}
-		lines = append(lines, taggedMessage(candidate.AgeSeconds, candidate.Sender, false, candidate.Addressing, candidate.Text, candidate.Images, candidate.ImageDescriptions, burstAttrs(candidate.MessageID), "", botName))
+		lines = append(lines, taggedMessage(candidate.AgeSeconds, candidate.Sender, false, candidate.Addressing, candidate.Text, candidate.Images, candidate.ImageDescriptions, append(otherBotAttr(candidate.OtherBot), burstAttrs(candidate.MessageID)...), "", botName))
 	}
 	quote := ""
 	if quoted := strings.TrimSpace(payload.QuotedText); quoted != "" || payload.QuotedImages > 0 || len(payload.QuotedImageDescriptions) > 0 {
@@ -112,7 +113,7 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 		quote = "<quote" + taggedAttrList(attrs) + ">" + quoteBody + "</quote>"
 	}
 	now := int64(0)
-	lines = append(lines, taggedMessage(&now, payload.CurrentSender, false, payload.Addressing, payload.CurrentText, payload.CurrentImages, payload.CurrentImageDescriptions, []string{taggedAttr("current", "true")}, quote, botName))
+	lines = append(lines, taggedMessage(&now, payload.CurrentSender, false, payload.Addressing, payload.CurrentText, payload.CurrentImages, payload.CurrentImageDescriptions, append(otherBotAttr(payload.CurrentSenderIsBot), taggedAttr("current", "true")), quote, botName))
 	if n := len(burst); n > 0 {
 		lines = append(lines, fmt.Sprintf("（burst=\"1\" 到 burst=\"%d\" 和当前消息是几秒内接连发出的，合并成一次评分，但话题可能不同：relevance 只评 current 那条；每条 burst=\"k\" 必须另外输出字段 burst_k: {\"reason\": \"先写明 burst=k 这条谁在跟谁说话、是否在接本人（%s）的话\", \"directed\": true 或 false}，按与 relevance 相同的判据独立判断 burst=\"k\" 这一条本身是不是在跟本人（%s）说话，不要被 current 或前后几条带偏：即使没 @ 没点名，只要是在回答本人（self=\"true\"）刚才的追问、承接本人的调侃或延续与本人的对话，directed 填 true；若只标了 at/reply_to 而没标 at_self/reply_self，则是在找别人，哪怕对方名字像本人别名，directed 也填 false；标了 bot_replied=\"true\" 的已经回过，directed 填 false。chat_in 则综合整批新消息（burst=\"1\"..\"%d\" 与 current）：即使 current 是在跟别人私聊或互喊，若本批前面有公开趣图配吐槽、好消息或无人回应的话题值得接一句，仍按最适合插话的那条给 chat_in 分，并在 chat_in 里加 \"target\":\"burst_k\" 指出回应哪条，否则填 \"current\" 或省略）", n, botName, botName, n))
 	}
@@ -214,4 +215,13 @@ var taggedBodyTagRe = regexp.MustCompile(`(?i)<(/?)(msg|quote)\b`)
 
 func taggedBody(text string) string {
 	return taggedBodyTagRe.ReplaceAllString(text, "＜$1$2")
+}
+
+// otherBotAttr 给另一台机器人的发言标 bot="true"。参与规则里「只有 bot 在互相接话
+// 就不接」以前没有证据可看：对话稿只标本人的 self，别的机器人和真人群友长得一样。
+func otherBotAttr(otherBot bool) []string {
+	if !otherBot {
+		return nil
+	}
+	return []string{taggedAttr("bot", "true")}
 }

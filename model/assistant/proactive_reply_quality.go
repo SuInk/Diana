@@ -451,7 +451,8 @@ type replyAuditNeed struct {
 	// 顺带判一下是不是在叫停。判出来只记本群的静默窗口，这条回复照发。它只搭其它
 	// 几项的车，自己不触发审核。
 	GroupStop bool
-	// MarkedBot 表示这个账号被管理员在某个群里标记成了机器人。只有这类账号会被问
+	// MarkedBot 表示这个账号是另一台机器人：管理员标记的，或平台自己标明的（见
+	// senderKnownAsBot）。只有这类账号会被问
 	// 「有没有目的」。
 	MarkedBot bool
 	// Density 表示机器人回这个账号回得很密、对方又被标记为机器人，要额外判这一串来回
@@ -495,7 +496,11 @@ func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig
 	if need.Loop {
 		need.LoopSuppress = nonOwner
 		need.LoopAtThreshold = nonOwner && replySuppressionEnabled(cfg) && r.botReplyLoopAtThreshold(event, time.Now())
-		need.MarkedBot = r.accountMarkedAsBot(event)
+		// 平台标明的机器人（QQ is_robot、Telegram is_bot）和管理员手工标记的一样问「有没有
+		// 目的」。只问「有没有内容」不够：2026-12-10 早上和一台 QQ 官方机器人来回二十多轮，
+		// 每轮双方都有几句话，审核二十四次只判中一次空转；同一批请求补上 exchange_density
+		// 回放，十次里八次判「没目的」。
+		need.MarkedBot = r.senderKnownAsBot(event)
 		if need.MarkedBot {
 			if density, dense := r.replyDensityForAudit(event, time.Now()); dense {
 				need.Density = &density

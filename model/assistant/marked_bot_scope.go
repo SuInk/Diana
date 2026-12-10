@@ -30,3 +30,15 @@ func (r *Runtime) accountMarkedAsBot(event MessageEvent) bool {
 	}
 	return slices.Contains(r.profileMarkedBotIDs(event), userID)
 }
+
+// senderKnownAsBot 汇总「这条消息是另一台机器人发的」的所有来源：平台自己的标记
+// （Telegram is_bot、QQ 成员资料 is_robot）和管理员手工标记。本机自己的发言不算。
+func (r *Runtime) senderKnownAsBot(event MessageEvent) bool {
+	if r == nil || event.Outbound || event.selfSent || r.isSelfMessage(event) {
+		return false
+	}
+	if event.SenderIsBot || r.accountMarkedAsBot(event) {
+		return true
+	}
+	return event.Kind == EventKindGroup && r.members.cachedRobot(event.GroupID, event.UserID)
+}

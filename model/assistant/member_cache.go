@@ -26,7 +26,12 @@ type memberInfo struct {
 	Role  string
 	Title string
 	Name  string
-	At    time.Time
+	// Robot 是平台自己给的「这个账号是机器人」标记（QQ 成员资料里的 is_robot，
+	// QQ 官方机器人和第三方托管的 bot 号都会带）。RobotKnown 区分「查过、不是」和
+	// 「没查到」：大多数 OneBot 实现消息事件里不带这个字段，只能靠成员资料补。
+	Robot      bool
+	RobotKnown bool
+	At         time.Time
 }
 
 // memberCache 缓存群成员的群等级与身份。
@@ -106,7 +111,7 @@ func (c *memberCache) Observe(event MessageEvent) {
 		name = ""
 	}
 	// 等级、身份和昵称都没有就没什么可记的，不要用空值把已有缓存冲掉。
-	if event.SenderLevel <= 0 && role == "" && name == "" {
+	if event.SenderLevel <= 0 && role == "" && name == "" && !event.SenderIsBot {
 		return
 	}
 	existing, _ := c.lookup(groupID, userID)
@@ -123,8 +128,43 @@ func (c *memberCache) Observe(event MessageEvent) {
 	if name != "" {
 		info.Name = name
 	}
+	if event.SenderIsBot {
+		info.Robot, info.RobotKnown = true, true
+	}
 	info.At = c.clock()
 	c.store(groupID, userID, info)
+}
+
+// cachedRobot 只读缓存，不发查询：给历史消息补标记用，那些消息早就处理完了。
+func (c *memberCache) cachedRobot(groupID string, userID string) bool {
+	if c == nil {
+		return false
+	}
+	groupID, userID = strings.TrimSpace(groupID), strings.TrimSpace(userID)
+	if groupID == "" || userID == "" {
+		return false
+	}
+	info, ok := c.lookup(groupID, userID)
+	return ok && info.RobotKnown && info.Robot
+}
+
+// RobotFor 报告平台是否把这个群成员标成了机器人。第二个返回值为 false 表示还没
+// 查到，这时在后台查一次成员资料，当前这条消息按普通成员处理：两台机器人互相
+// 接话时第二条起就能认出来，等这一次查询不值得拖住消息链路。
+func (c *memberCache) RobotFor(event MessageEvent) (bool, bool) {
+	if c == nil || event.Kind != EventKindGroup {
+		return false, false
+	}
+	groupID := strings.TrimSpace(event.GroupID)
+	userID := strings.TrimSpace(event.UserID)
+	if groupID == "" || userID == "" {
+		return false, false
+	}
+	if info, ok := c.lookup(groupID, userID); ok && info.RobotKnown {
+		return info.Robot, true
+	}
+	c.refreshAsync(event)
+	return false, false
 }
 
 // NameFor 返回缓存中该群成员的显示名（群名片或昵称），未命中返回空串。
@@ -277,10 +317,37 @@ func (c *memberCache) refreshAsync(event MessageEvent) {
 		if info.Title == "<nil>" {
 			info.Title = ""
 		}
-		if info.Level <= 0 && info.Role == "" && info.Name == "" {
+		info.Robot, info.RobotKnown = parseMemberRobotFlag(data["is_robot"])
+		if !info.RobotKnown && existing.RobotKnown {
+			info.Robot, info.RobotKnown = existing.Robot, true
+		}
+		if info.Level <= 0 && info.Role == "" && info.Name == "" && !info.RobotKnown {
 			// 这个实现就是不给等级和名字，记空值只会让下次继续白跑一趟。
 			return
 		}
 		c.store(groupID, userID, info)
 	}()
+}
+
+// parseMemberRobotFlag 读成员资料里的 is_robot。各实现有的给布尔，有的给 0/1，
+// 没有这个字段就当没查到。
+func parseMemberRobotFlag(value any) (bool, bool) {
+	switch v := value.(type) {
+	case bool:
+		return v, true
+	case float64:
+		return v != 0, true
+	case int:
+		return v != 0, true
+	case int64:
+		return v != 0, true
+	case string:
+		switch strings.ToLower(strings.TrimSpace(v)) {
+		case "1", "true":
+			return true, true
+		case "0", "false":
+			return false, true
+		}
+	}
+	return false, false
 }

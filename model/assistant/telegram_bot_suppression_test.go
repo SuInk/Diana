@@ -56,7 +56,8 @@ func TestTelegramBotSemanticGateScope(t *testing.T) {
 		{"bot group", MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, SenderIsBot: true}, false, true},
 		{"human", MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup}, false, false},
 		{"private", MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, SenderIsBot: true}, false, false},
-		{"other platform", MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, SenderIsBot: true}, false, false},
+		// QQ 成员资料标了 is_robot 的账号同样要判，见 runtime_inbound.go。
+		{"qq robot", MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, SenderIsBot: true}, false, true},
 		{"disabled", MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, SenderIsBot: true}, true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

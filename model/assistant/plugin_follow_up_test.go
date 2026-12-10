@@ -742,7 +742,15 @@ func TestResolverDuplicateLinkStillAnswersDirectedReviewRequest(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool {
 		return len(channel.sentSnapshot()) == 1
 	})
-	if len(channel.callsSnapshot()) != 1 {
+	// 只数转发卡片：机器人刚在群里说过话，同一个人再开口时会顺带查一次成员资料
+	// （看是不是 QQ 标明的机器人），那不是这里要拦的东西。
+	forwardCards := 0
+	for _, call := range channel.callsSnapshot() {
+		if call.action == "send_group_forward_msg" {
+			forwardCards++
+		}
+	}
+	if forwardCards != 1 {
 		t.Fatalf("duplicate forward card should stay suppressed, calls = %#v", channel.callsSnapshot())
 	}
 	if got := channel.sentSnapshot()[0].Text; got != "1199元给到150W规格还挺能打喵" {

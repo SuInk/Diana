@@ -136,6 +136,22 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 	}
 	if r.members != nil {
 		r.members.Observe(event)
+		// QQ 自己知道哪些群成员是机器人（官方机器人、托管的 bot 号），成员资料里
+		// 带 is_robot。以前 Diana 不读它，只认管理员手工标记和 Telegram 的 is_bot：
+		// 2026-12-10 早上一台 QQ 官方机器人和 Diana 在群里你一句我一句接了二十分钟，
+		// 两边都没 @ 对方，审核每次都只当是普通群友在闲聊。
+		//
+		// 缓存里没有时只在本机最近十分钟在这个群说过话时才去查成员资料：互相接话的
+		// 循环必须先有本机开口，其余消息每条都查一次只是白白多打接口。
+		if IsOneBotPlatform(event.Platform) && !event.SenderIsBot {
+			if r.members.cachedRobot(event.GroupID, event.UserID) {
+				event.SenderIsBot = true
+			} else if last, ok := r.lastBotReplyAt(event); ok && time.Since(last) <= replyDensityWindow {
+				if robot, known := r.members.RobotFor(event); known && robot {
+					event.SenderIsBot = true
+				}
+			}
+		}
 	}
 	// 规则防御只判定、登记和后台处罚；消息照常落历史、给插件看，到回复判断前再拦。
 	r.enforceGroupGovernance(ctx, event)

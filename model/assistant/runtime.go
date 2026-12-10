@@ -3308,6 +3308,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 			Images:            imageSegmentCount(candidate.Event.Segments),
 			ImageDescriptions: r.historyImageCachedSegmentDescriptions(ctx, candidate.Event.Segments),
 			AgeSeconds:        proactiveReplyMessageAge(latest.Event.Time, candidate.Event.Time),
+			OtherBot:          r.senderKnownAsBot(candidate.Event),
 		}
 		// 最后一条候选就是当前消息，评分契约里它的正文和图数已经在 current_text、
 		// current_images 里了，候选里再抄一遍，同一句话就进了两次提示词。这里只留
@@ -3566,9 +3567,11 @@ func selectProactiveReplyTurn(candidates []proactiveReplyCandidate, targetMessag
 }
 
 type proactiveReplyPayload struct {
-	Addressing                    messageAddressing          `json:"addressing"`
-	CurrentText                   string                     `json:"current_text"`
-	CurrentSender                 string                     `json:"current_sender,omitempty"`
+	Addressing    messageAddressing `json:"addressing"`
+	CurrentText   string            `json:"current_text"`
+	CurrentSender string            `json:"current_sender,omitempty"`
+	// CurrentSenderIsBot 和历史、候选里的 OtherBot 一样，只给对话稿标 bot="true"。
+	CurrentSenderIsBot            bool                       `json:"-"`
 	CurrentImages                 int                        `json:"current_images"`
 	CurrentImageDescriptions      []string                   `json:"current_image_descriptions,omitempty"`
 	BotAccount                    string                     `json:"bot_account,omitempty"`
@@ -3609,6 +3612,8 @@ type proactiveReplyCandidatePayload struct {
 	Images            int               `json:"images,omitempty"`
 	ImageDescriptions []string          `json:"image_descriptions,omitempty"`
 	AgeSeconds        *int64            `json:"age_seconds,omitempty"`
+	// OtherBot 表示发这条的是另一台机器人（平台标记或管理员标记），见 senderKnownAsBot。
+	OtherBot bool `json:"-"`
 	// IsCurrent 表示这条就是 current_text 那条当前消息，正文不再重复一遍。
 	IsCurrent bool `json:"is_current,omitempty"`
 }
@@ -3620,7 +3625,9 @@ type proactiveReplyHistoryItem struct {
 	Images            int               `json:"images,omitempty"`
 	ImageDescriptions []string          `json:"image_descriptions,omitempty"`
 	IsBot             bool              `json:"is_bot,omitempty"`
-	AgeSeconds        *int64            `json:"age_seconds,omitempty"`
+	// OtherBot 表示这条是另一台机器人发的（IsBot 是本人自己），只给对话稿标 bot="true"。
+	OtherBot   bool   `json:"-"`
+	AgeSeconds *int64 `json:"age_seconds,omitempty"`
 	// UserID 只给程序侧数「窗口里有几个人在说话」用，不进路由提示词：模型按 sender
 	// 称呼理解对话，多一个数字账号只会让它把 ID 当成正文的一部分复述出去。
 	UserID string `json:"-"`
@@ -3649,13 +3656,14 @@ func botAliasesForEvent(event MessageEvent, cfg BotConfig) []string {
 func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proactiveReplyPayload {
 	cfg := r.effectiveConfigForEvent(event)
 	payload := proactiveReplyPayload{
-		Addressing:       addressingForEvent(event, cfg),
-		CurrentText:      strings.TrimSpace(text),
-		CurrentSender:    strings.TrimSpace(event.SenderNameOrID()),
-		CurrentImages:    imageSegmentCount(event.Segments),
-		BotAccount:       firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
-		BotAliases:       botAliasesForEvent(event, cfg),
-		RecentImageCount: len(r.localImageEditSourceImages(event)),
+		Addressing:         addressingForEvent(event, cfg),
+		CurrentText:        strings.TrimSpace(text),
+		CurrentSender:      strings.TrimSpace(event.SenderNameOrID()),
+		CurrentSenderIsBot: r.senderKnownAsBot(event),
+		CurrentImages:      imageSegmentCount(event.Segments),
+		BotAccount:         firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
+		BotAliases:         botAliasesForEvent(event, cfg),
+		RecentImageCount:   len(r.localImageEditSourceImages(event)),
 	}
 	if event.Kind == EventKindGroup {
 		payload.AvailableReplyTools = append(payload.AvailableReplyTools,
@@ -3702,6 +3710,7 @@ func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proacti
 			UserID:     strings.TrimSpace(item.UserID),
 			MessageID:  strings.TrimSpace(item.MessageID),
 		}
+		historyItem.OtherBot = !historyItem.IsBot && r.senderKnownAsBot(item)
 		if historyItem.IsBot && payload.LastBotMessage == nil {
 			lastBotMessage := historyItem
 			if botText := proactiveReplyBotMessageText(item, event.UserID); botText != "" {
