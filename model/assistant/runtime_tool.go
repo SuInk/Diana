@@ -1270,7 +1270,8 @@ func (r *Runtime) runClaimedRepositoryWatch(ctx context.Context, item Reminder) 
 	item.PendingDeliveryReference = reference
 	item.PendingRepositoryAnchorsJSON = encodeRepositoryWatchPendingAnchors(&change)
 	item.PendingDeliveredTargets = nil
-	if err := r.sendRepositoryWatchChange(ctx, item, message, &change, repositoryWatchReleaseFiles(item, change, settings)...); err != nil {
+	attachments := append(repositoryWatchReleaseFiles(item, change, settings), r.repositoryWatchReleaseImages(ctx, item, change, settings)...)
+	if err := r.sendRepositoryWatchChange(ctx, item, message, &change, attachments...); err != nil {
 		return startedAt, repositoryWatchStageFailure(repositoryWatchFailureStageDelivery, err)
 	}
 	// 事实卡片已经送到，跟评失败不该让这次轮询算作失败。
@@ -1338,7 +1339,7 @@ func (r *Runtime) sendRepositoryWatch(ctx context.Context, item Reminder, messag
 // 更新推送引用当初宣布它的那条消息,首次出现则记下本次消息 ID 供以后引用。
 // 补投恢复持久化的条目编号；旧版待投递记录没有明细时只发不引不记。
 //
-// files 是卡片之后随附的文件（Release 更新说明），每个目标的卡片确实发出去以后
+// files 是卡片之后随附的文件或图片（Release 更新说明），每个目标的卡片确实发出去以后
 // 紧跟着发；发不出去只记日志，不算投递失败——否则一次群文件上传失败就会让整张
 // 卡片在下一轮重推。补投时只有落盘的卡片正文，不带文件。
 func (r *Runtime) sendRepositoryWatchChange(ctx context.Context, item Reminder, message string, change *repositoryWatchChange, files ...repositoryWatchFile) error {
