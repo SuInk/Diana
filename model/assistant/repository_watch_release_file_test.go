@@ -160,3 +160,53 @@ func TestRepositoryWatchSendsReleaseFileAfterCard(t *testing.T) {
 		t.Fatalf("redelivery should not upload files: %#v", uploads)
 	}
 }
+
+// 更新说明图片默认不画；画的正文超长时按整行截短，末尾指向 Release 页面。
+func TestRepositoryWatchReleaseImageMarkdown(t *testing.T) {
+	change := repositoryWatchChange{Releases: []repositoryWatchRelease{{Tag: "v1.2.0", Body: "## 新增功能\n- 一项"}}}
+	if got := (&Runtime{}).repositoryWatchReleaseImages(context.Background(), repositoryWatchPublicDemo, change, SettingValues{}); got != nil {
+		t.Fatalf("release notes image should be off by default: %#v", got)
+	}
+
+	short := repositoryWatchRelease{Body: "## 新增功能\r\n- 一项\r\n"}
+	if got := repositoryWatchReleaseImageMarkdown(short); got != "## 新增功能\n- 一项" {
+		t.Fatalf("short body = %q", got)
+	}
+	if got := repositoryWatchReleaseImageMarkdown(repositoryWatchRelease{Body: "  "}); got != "" {
+		t.Fatalf("empty body = %q", got)
+	}
+
+	long := repositoryWatchRelease{Body: repositoryWatchLongReleaseBody(), URL: "https://github.com/acme/demo/releases/tag/v1.2.0"}
+	got := repositoryWatchReleaseImageMarkdown(long)
+	note := "\n\n……更新说明较长，完整内容见 Release 页面：https://github.com/acme/demo/releases/tag/v1.2.0"
+	if !strings.HasSuffix(got, note) || strings.Contains(got, "收尾句") {
+		t.Fatalf("long body tail = %q", truncateRunes(got[max(0, len(got)-300):], 300))
+	}
+	kept := strings.TrimSuffix(got, note)
+	if utf8.RuneCountInString(kept) > repositoryWatchReleaseImageMaxRunes || !strings.HasPrefix(strings.ReplaceAll(long.Body, "\r\n", "\n"), kept+"\n") {
+		t.Fatalf("long body should be cut on a line boundary within the limit, got %d runes", utf8.RuneCountInString(kept))
+	}
+}
+
+// 图片附件按图片发在卡片后面，而不是当群文件上传。
+func TestRepositoryWatchSendsReleaseImageAfterCard(t *testing.T) {
+	change := repositoryWatchChange{Repository: "acme/demo", Releases: []repositoryWatchRelease{{Tag: "v1.2.0", Body: "## 新增功能\n- 一项"}}}
+	recorder := &recordingChannel{}
+	runtime := NewRuntime(BotConfig{}, recorder, NewPluginManager(), nil, &stubReminderStore{}, nil, nil)
+	_ = runtime.reminders.SaveReminders([]Reminder{repositoryWatchPublicDemo})
+	image := repositoryWatchFile{Name: "v1.2.0.png", Data: []byte("\x89PNG\r\n\x1a\nfake"), Image: true}
+
+	if err := runtime.sendRepositoryWatchChange(context.Background(), repositoryWatchPublicDemo, "GitHub 动态：acme/demo\nRelease v1.2.0", &change, image); err != nil {
+		t.Fatal(err)
+	}
+	sent := recorder.sentSnapshot()
+	if len(sent) != 2 || !strings.Contains(sent[0].Text, "Release v1.2.0") {
+		t.Fatalf("card = %#v", sent)
+	}
+	if len(sent[1].ImageURLs) != 1 || !strings.HasPrefix(sent[1].ImageURLs[0], "data:image/png;base64,") || sent[1].GroupID != "20005" {
+		t.Fatalf("image = %#v", sent[1])
+	}
+	if uploads := recordedCallsByAction(recorder.callsSnapshot(), "upload_group_file"); len(uploads) != 0 {
+		t.Fatalf("image should not be uploaded as a group file: %#v", uploads)
+	}
+}

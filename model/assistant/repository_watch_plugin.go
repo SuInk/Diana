@@ -31,7 +31,8 @@ const (
 	repositoryWatchSettingLimit   = "summary_commit_limit"
 	repositoryWatchSettingPatch   = "follow_up_include_patch"
 
-	repositoryWatchSettingReleaseNotesFile = "release_notes_file"
+	repositoryWatchSettingReleaseNotesFile  = "release_notes_file"
+	repositoryWatchSettingReleaseNotesImage = "release_notes_image"
 	// repositoryWatchReleaseBodyMaxRunes 是 Release 正文的读取上限，取 GitHub 自己的
 	// 正文长度上限（125000 字符）：更新说明文件要发全文，读的时候不能先截一刀。
 	repositoryWatchReleaseBodyMaxRunes = 125000
@@ -451,6 +452,13 @@ func (p *RepositoryWatchPlugin) Manifest() PluginManifest {
 				Key:         repositoryWatchSettingReleaseNotesFile,
 				Label:       "Release 推送附带更新说明文件",
 				Description: "发布新版本时，在推送卡片后面把 Release 正文作为 .md 文件发出来，想看完整更新说明的人点开就行。默认关闭，只发卡片和跟评。Telegram、QQ 官方机器人和 OneBot 支持发文件，其他平台只发卡片。私有仓库打码推送时不发文件。",
+				Type:        PluginSettingTypeBool,
+				Default:     false,
+			},
+			{
+				Key:         repositoryWatchSettingReleaseNotesImage,
+				Label:       "Release 推送附带更新说明图片",
+				Description: "发布新版本时，在推送卡片后面把 Release 正文排版成一张长图发出来。更新说明太长时只画前面一部分，末尾注明完整内容看 Release 页面。默认关闭。需要内置网页渲染可用；私有仓库打码推送时不发图片。",
 				Type:        PluginSettingTypeBool,
 				Default:     false,
 			},
