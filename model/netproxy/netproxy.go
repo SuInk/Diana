@@ -77,7 +77,20 @@ func Install() {
 	if transport, ok := http.DefaultTransport.(*http.Transport); ok {
 		transport.Proxy = For
 	}
-	websocket.DefaultDialer.Proxy = For
+	websocket.DefaultDialer.Proxy = ForWebSocket
+}
+
+// ForWebSocket 是给 gorilla/websocket 拨号用的 For。它自带的代理实现只认 socks5，
+// 碰到 socks5h 直接报 unknown scheme；而它的 socks5 本来就把域名交给代理解析，
+// 和 socks5h 是同一回事，所以这里把 socks5h 换成 socks5 交给它。
+func ForWebSocket(req *http.Request) (*url.URL, error) {
+	proxy, err := For(req)
+	if err != nil || proxy == nil || proxy.Scheme != "socks5h" {
+		return proxy, err
+	}
+	converted := *proxy
+	converted.Scheme = "socks5"
+	return &converted, nil
 }
 
 // Local 判断目标是不是本机或局域网：这些地址始终直连。
