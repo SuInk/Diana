@@ -695,9 +695,25 @@ func (r *Runtime) describeRecallImage(ctx context.Context, event MessageEvent, s
 	return r.describeCachedImage(ctx, event, source, cfg.prompt(promptRecallImageSystemSpec), cfg.prompt(promptRecallImageInstructionSpec), "image_description_cache")
 }
 
-func (r *Runtime) describeStickerImage(ctx context.Context, event MessageEvent, source string) (string, error) {
+// describeStickerImage 给表情包做标注。表情包插件开了按标准筛表情包时，同一次调用顺带按
+// 标准判一句，判定按 hash 存下并从返回的标注里删掉，见 sticker_standard.go。
+func (r *Runtime) describeStickerImage(ctx context.Context, event MessageEvent, source, hash string) (string, error) {
 	cfg := r.effectiveConfigForEvent(event)
-	return r.describeCachedImage(ctx, event, source, cfg.prompt(promptStickerSystemSpec), cfg.prompt(promptStickerInstructionSpec), "sticker_description")
+	instruction := cfg.prompt(promptStickerInstructionSpec)
+	standard := r.stickerStandardEnabled(event)
+	if standard {
+		instruction += stickerStandardInstruction(cfg)
+	}
+	annotation, err := r.describeCachedImage(ctx, event, source, cfg.prompt(promptStickerSystemSpec), instruction, "sticker_description")
+	if err != nil || !standard {
+		return annotation, err
+	}
+	annotation, fit, reason, found := splitStickerStandard(annotation)
+	if !found {
+		fit, reason = true, ""
+	}
+	r.saveStickerStandardVerdict(cfg, hash, fit, reason)
+	return annotation, nil
 }
 
 func (r *Runtime) describeCachedImage(ctx context.Context, event MessageEvent, source, system, instruction, purpose string) (string, error) {

@@ -21,6 +21,7 @@ var (
 	chatGatewayReactTagPattern       = regexp.MustCompile(`(?is)<react\b([^>]*?)/?>(?:\s*</react\s*>)?`)
 	chatGatewayExpressionAttrPattern = regexp.MustCompile(`(?i)\b(emoji|id)\s*=\s*["']?([^"'\s/>]+)`)
 	chatGatewayAnyTagPattern         = regexp.MustCompile(`<[^>]*>`)
+	chatGatewayInlineCodePattern     = regexp.MustCompile("`[^`\n]*`")
 	// 贴纸短 ID 的裸写法；只认本轮给模型看过的，边界在 bareStickerShortIDAt 里判。
 	chatGatewayBareStickerIDPattern = regexp.MustCompile(`(?i)s_[0-9a-z]{5}`)
 )
@@ -32,8 +33,11 @@ type chatGatewayExpressions struct {
 	reactionTarget string
 }
 
-// extractChatGatewayExpressions 摘掉代码块外的 <sticker> 与 <react> 标签，返回剩下的
-// 正文和第一处表情包、第一处贴表情。表情包写在任何正文之前就算「先甩图」。
+// extractChatGatewayExpressions 摘掉代码块和行内代码以外的 <sticker> 与 <react> 标签，返回
+// 剩下的正文和第一处表情包、第一处贴表情。表情包写在任何正文之前就算「先甩图」。
+//
+// 行内代码里的标签是在讲写法，不是要发：2026-12-11 线上一个 bot 向群友解释「回消息时写
+// `<sticker>…</sticker>`」，标签被摘掉只剩一对空反引号，那张表情包还真发了出去。
 func extractChatGatewayExpressions(text string) (string, chatGatewayExpressions) {
 	var found chatGatewayExpressions
 	if !strings.Contains(text, "<") {
@@ -46,9 +50,29 @@ func extractChatGatewayExpressions(text string) (string, chatGatewayExpressions)
 			sawText = sawText || strings.TrimSpace(segments[i]) != ""
 			continue
 		}
-		segments[i] = extractChatGatewayExpressionSegment(segments[i], &found, &sawText)
+		segments[i] = outsideInlineCode(segments[i], &sawText, func(part string) string {
+			return extractChatGatewayExpressionSegment(part, &found, &sawText)
+		})
 	}
 	return strings.Join(segments, "```"), found
+}
+
+// outsideInlineCode 只对行内代码（同一行里成对的反引号，和 legacyLayoutTokens 一个口径）以外的
+// 部分调用 fn；行内代码原样保留并算作正文。
+func outsideInlineCode(segment string, sawText *bool, fn func(string) string) string {
+	var builder strings.Builder
+	last := 0
+	for _, loc := range chatGatewayInlineCodePattern.FindAllStringIndex(segment, -1) {
+		builder.WriteString(fn(segment[last:loc[0]]))
+		builder.WriteString(segment[loc[0]:loc[1]])
+		*sawText = *sawText || strings.TrimSpace(segment[loc[0]+1:loc[1]-1]) != ""
+		last = loc[1]
+	}
+	if last == 0 {
+		return fn(segment)
+	}
+	builder.WriteString(fn(segment[last:]))
+	return builder.String()
 }
 
 func extractChatGatewayExpressionSegment(segment string, found *chatGatewayExpressions, sawText *bool) string {

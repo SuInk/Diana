@@ -30,6 +30,10 @@ func TestExtractChatGatewayExpressions(t *testing.T) {
 		{name: "first of each wins", in: "<sticker>a</sticker>x<sticker>b</sticker><react emoji=\"1\"/><react emoji=\"2\"/>", text: "x", want: chatGatewayExpressions{sticker: "a", stickerBefore: true, reaction: "1"}},
 		{name: "code fence kept", in: "写法是\n```\n<sticker>关键词</sticker>\n```", text: "写法是\n```\n<sticker>关键词</sticker>\n```"},
 		{name: "sticker after fence", in: "```\ncode\n```<sticker>得意</sticker>", text: "```\ncode\n```", want: chatGatewayExpressions{sticker: "得意"}},
+		{name: "inline code kept", in: "我回消息时写 `<sticker>s_k3f9a</sticker>`，平台就照着发", text: "我回消息时写 `<sticker>s_k3f9a</sticker>`，平台就照着发"},
+		{name: "sticker after inline code", in: "写 `<react emoji=\"76\"/>` 就行<sticker>得意</sticker>", text: "写 `<react emoji=\"76\"/>` 就行", want: chatGatewayExpressions{sticker: "得意"}},
+		{name: "unpaired backtick", in: "反引号 ` 不成对<sticker>得意</sticker>", text: "反引号 ` 不成对", want: chatGatewayExpressions{sticker: "得意"}},
+		{name: "backticks across lines are not code", in: "第一行 `\n<sticker>得意</sticker>\n第三行 `", text: "第一行 `\n\n第三行 `", want: chatGatewayExpressions{sticker: "得意"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

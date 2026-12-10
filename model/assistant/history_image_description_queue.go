@@ -532,7 +532,7 @@ func (r *Runtime) describeHistoryImageJob(ctx context.Context, job *historyImage
 	var category string
 	if tagSticker {
 		var annotation string
-		annotation, err = r.describeStickerImage(ctx, job.event, job.source)
+		annotation, err = r.describeStickerImage(ctx, job.event, job.source, job.hash)
 		description, tags, category = parseStickerAnnotation(annotation)
 	} else {
 		description, err = r.describeRecallImage(ctx, job.event, job.source)
