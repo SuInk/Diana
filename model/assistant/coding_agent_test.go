@@ -257,7 +257,8 @@ func fakeCodingCLI(t *testing.T, script string) string {
 func codingTestRuntime(t *testing.T, cli string, workspace string) (*Runtime, SettingValues, MessageEvent) {
 	t.Helper()
 	channel := &concurrentRecordingChannel{}
-	rt := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "1"}, channel, NewPluginManager(NewCodingAgentPlugin()), nil, nil, nil, nil)
+	// 长结果按段逐条发，默认段间隔 300ms，几千行的报告光等间隔就要二十来秒。
+	rt := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "1", SendChunkIntervalMS: 1}, channel, NewPluginManager(NewCodingAgentPlugin()), nil, nil, nil, nil)
 	settings := codingSettings(map[string]any{
 		codingAgentSettingCommand:    cli,
 		codingAgentSettingWorkspaces: "demo=" + workspace,

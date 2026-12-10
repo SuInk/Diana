@@ -46,9 +46,12 @@ type LLMProviderConfigFactory func(llm.ProviderConfig) (LLMProvider, error)
 
 type replyRuleContextKey struct{}
 
+// llmTransientRetryDelay 是同一候选遇到瞬时错误后第一次重试前的等待，之后逐次翻倍。
+// 整包测试在 TestMain 里把它压到毫秒级：几十个重试/降级用例各要白等 0.7+1.4 秒。
+var llmTransientRetryDelay = 700 * time.Millisecond
+
 const (
 	proactiveReplyRouteConcurrency = 8
-	llmTransientRetryDelay         = 700 * time.Millisecond
 	llmTransientMaxRetries         = 2
 
 	// auditPersistTimeout 是「落库留痕，失败只打日志」这类写入的预算：入站判决原因、

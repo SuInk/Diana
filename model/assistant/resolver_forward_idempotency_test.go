@@ -7,6 +7,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -93,6 +95,7 @@ func TestResolverReplaySkipsWhenStatsAndTempMediaPathsChange(t *testing.T) {
 		runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
 		runtime.SetInboundEventStore(store)
 		event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001", MessageID: "m-x-1", SelfID: "42"}
+		attempt1Image, attempt2Image := resolverTempImage(t, "attempt1"), resolverTempImage(t, "attempt2")
 
 		first := PluginResponse{
 			Handled: true,
@@ -100,9 +103,9 @@ func TestResolverReplaySkipsWhenStatsAndTempMediaPathsChange(t *testing.T) {
 			Forward: true,
 			ForwardMessages: []OutgoingMessage{
 				{Text: "识别：小蓝鸟学习版\n作者：Author (@author)\n文案：第一版翻译\n浏览 1.7万 · 点赞 84 · 转推 8 · 收藏 123 · 回复 8"},
-				{ImageURLs: []string{"/tmp/diana-resolver-image-attempt1/image.jpg"}},
+				{ImageURLs: []string{attempt1Image}},
 			},
-			ImageURLs:            []string{"/tmp/diana-resolver-image-attempt1/image.jpg"},
+			ImageURLs:            []string{attempt1Image},
 			ResolverResourceKeys: []string{"x:100001"},
 		}
 		ctx1 := withOutboundTurn(context.Background(), "turn-x-1")
@@ -120,9 +123,9 @@ func TestResolverReplaySkipsWhenStatsAndTempMediaPathsChange(t *testing.T) {
 			Forward: true,
 			ForwardMessages: []OutgoingMessage{
 				{Text: "识别：小蓝鸟学习版\n作者：Author (@author)\n文案：第二版重译\n浏览 1.8万 · 点赞 87 · 转推 8 · 收藏 128 · 回复 9"},
-				{ImageURLs: []string{"/tmp/diana-resolver-image-attempt2/image.jpg"}},
+				{ImageURLs: []string{attempt2Image}},
 			},
-			ImageURLs:            []string{"/tmp/diana-resolver-image-attempt2/image.jpg"},
+			ImageURLs:            []string{attempt2Image},
 			ResolverResourceKeys: []string{"x:100001"},
 		}
 		ctx2 := withOutboundTurn(context.Background(), "turn-x-1")
@@ -157,11 +160,11 @@ func TestResolverReplaySkipsWhenStatsAndTempMediaPathsChange(t *testing.T) {
 				ImageURLs: []string{imagePath},
 			}
 		}
-		if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-no-key"), event, makeResp("播放 1.2万 · 点赞 300", "/var/folders/xx/diana-resolver-image-a/image.jpg")); err != nil {
+		if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-no-key"), event, makeResp("播放 1.2万 · 点赞 300", resolverTempImage(t, "a"))); err != nil {
 			t.Fatalf("first delivery failed: %v", err)
 		}
 		firstSends := countRecordingSends(channel)
-		if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-no-key"), event, makeResp("播放 1.3万 · 点赞 315", "/var/folders/xx/diana-resolver-image-b/image.jpg")); err != nil {
+		if _, err := runtime.deliverResolverResponse(withOutboundTurn(context.Background(), "turn-no-key"), event, makeResp("播放 1.3万 · 点赞 315", resolverTempImage(t, "b"))); err != nil {
 			t.Fatalf("replay delivery failed: %v", err)
 		}
 		if got := countRecordingSends(channel); got != firstSends {
@@ -186,13 +189,13 @@ func TestResolverReplaySkipsWhenStatsAndTempMediaPathsChange(t *testing.T) {
 			}
 		}
 		ctx1 := withOutboundTurn(context.Background(), "turn-direct")
-		if _, err := runtime.deliverResolverResponse(ctx1, event, makeDirect("浏览 500 · 点赞 10", "/tmp/diana-resolver-image-1/image.jpg")); err != nil {
+		if _, err := runtime.deliverResolverResponse(ctx1, event, makeDirect("浏览 500 · 点赞 10", resolverTempImage(t, "1"))); err != nil {
 			t.Fatalf("first direct delivery failed: %v", err)
 		}
 		firstSends := countRecordingSends(channel)
 
 		ctx2 := withOutboundTurn(context.Background(), "turn-direct")
-		if _, err := runtime.deliverResolverResponse(ctx2, event, makeDirect("浏览 600 · 点赞 12", "/tmp/diana-resolver-image-2/image.jpg")); err != nil {
+		if _, err := runtime.deliverResolverResponse(ctx2, event, makeDirect("浏览 600 · 点赞 12", resolverTempImage(t, "2"))); err != nil {
 			t.Fatalf("replay direct delivery failed: %v", err)
 		}
 		if got := countRecordingSends(channel); got != firstSends {
@@ -401,4 +404,20 @@ func TestResolverFilesFollowCardAndAreNotResentOnReplay(t *testing.T) {
 	if files := sentFileSegments(channel.sentSnapshot()); countRecordingCalls(channel, "send_group_forward_msg") != 1 || len(files) != 1 {
 		t.Fatalf("replay resent: forward=%d files=%d", countRecordingCalls(channel, "send_group_forward_msg"), len(files))
 	}
+}
+
+// resolverTempImage 在临时目录下放一张真实存在的图，模拟解析器每次尝试各自的临时
+// 下载目录。路径必须真的存在：出站记历史时会等本地媒体落盘，等不到要白等
+// historyMediaReadyTimeout（5 秒）。
+func resolverTempImage(t *testing.T, attempt string) string {
+	t.Helper()
+	dir := filepath.Join(t.TempDir(), "diana-resolver-image-"+attempt)
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatalf("MkdirAll() error = %v", err)
+	}
+	path := filepath.Join(dir, "image.jpg")
+	if err := os.WriteFile(path, []byte("fake image "+attempt), 0o600); err != nil {
+		t.Fatalf("WriteFile() error = %v", err)
+	}
+	return path
 }
