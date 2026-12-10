@@ -42,6 +42,18 @@ type llmFailurePolicy struct {
 // "You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."
 var llmRateLimitMarkers = []string{"rate limit", "rate_limit", "ratelimit", "rate-limited", "rate limited", "concurrency limit", "concurrent request", "too many requests", "限流", "请求过于频繁"}
 
+// llmConcurrencyLimitMarkers 是限流里专指「同时在跑的请求太多」的字样。它和按频率
+// 限流不同：放行的时机是别的请求跑完，模型一次生成常要十几秒，几百毫秒后重试多半还撞上。
+var llmConcurrencyLimitMarkers = []string{"concurrency limit", "concurrent request"}
+
+// isLLMConcurrencyLimitError 认出并发超限：先得按限流处理（retry），再看正文是不是在说并发。
+func isLLMConcurrencyLimitError(err error) bool {
+	if err == nil || !llmErrorPolicy(err).retry {
+		return false
+	}
+	return containsAnyMarker(strings.ToLower(err.Error()), llmConcurrencyLimitMarkers)
+}
+
 func llmErrorPolicy(err error) llmFailurePolicy {
 	if err == nil || errors.Is(err, errLLMOutputCommitted) || errors.Is(err, context.Canceled) {
 		return llmFailurePolicy{}
@@ -188,6 +200,8 @@ func isLLMUpstreamOutage(err error) bool {
 	for _, marker := range []string{
 		"502 bad gateway", "503 service unavailable",
 		"429 too many requests", "rate_limit_error", "concurrency limit exceeded",
+		// Kimi 的并发超限是 403 加这句话，不带 429 字样。
+		"concurrent request limit",
 		"service temporarily unavailable", "upstream service temporarily unavailable",
 	} {
 		if strings.Contains(text, marker) {

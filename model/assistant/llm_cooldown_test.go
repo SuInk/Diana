@@ -389,8 +389,8 @@ func TestLLMCooldownSnapshotKeepsLastCallAcrossClear(t *testing.T) {
 	}
 }
 
-// 额度用完不走原地重试，单候选时也一样；限流、并发超限和普通 503 先在原模型上
-// 重试两次；Retry-After 超过原地等待上限时直接交给降级链。
+// 额度用完不走原地重试，单候选时也一样；限流和普通 503 先在原模型上重试两次，
+// 并发超限要等别的请求跑完，多重试几次；Retry-After 超过原地等待上限时直接交给降级链。
 func TestSameProfileRetryByFailureKind(t *testing.T) {
 	cases := []struct {
 		err      error
@@ -399,7 +399,7 @@ func TestSameProfileRetryByFailureKind(t *testing.T) {
 		{errors.New(accountsLimitedErrText), 1},
 		{errors.New("503 Service Unavailable: RESOURCE_EXHAUSTED"), 1},
 		{errors.New("429 Too Many Requests"), 3},
-		{errors.New("llm stream failed: Concurrency limit exceeded for account, please retry later"), 3},
+		{errors.New("llm stream failed: Concurrency limit exceeded for account, please retry later"), llmConcurrencyLimitMaxRetries + 1},
 		{errors.New("429 Too Many Requests: retry after 1ms"), 3},
 		{errors.New("429 Too Many Requests: retry after 60s"), 1},
 		{errors.New("503 Service Unavailable"), 3},
