@@ -7592,12 +7592,12 @@ func (r *Runtime) fillTelegramMentionsFromDirectory(event MessageEvent, ids []st
 	}
 }
 
-// normalizeOutgoingMentions 先把写歪的提及标记扶正，再丢掉 id 不可用的那些，见
-// mention_marker.go 里那段说明。放在 resolveOutgoingMentionNames 之前：查昵称是给
-// 留下来的标记用的，先扶正再清理，后面各平台的翻译就只会拿到正规标记和真账号。
-func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMessage) OutgoingMessage {
+// canonicalizeMentions 把模型写歪的各种 @（diana-at 变体、<@ID>、群里的「@成员ID」）
+// 扶正成标准提及标记，并丢掉 id 不可用的。投递前要做；改写回复口吻前也要做，改写
+// 只按标准标记记下并还原 @，没扶正的写法会在改写时丢掉。
+func (r *Runtime) canonicalizeMentions(event MessageEvent, text string) string {
 	acceptable := func(id string) bool { return mentionIDAcceptable(event.Platform, id) }
-	text := dropUnusableDianaMentions(normalizeDianaMentionVariants(msg.Text), acceptable)
+	text = dropUnusableDianaMentions(normalizeDianaMentionVariants(text), acceptable)
 	participants := r.recentParticipantIDs(event)
 	known := func(id string) bool { return participants[id] && acceptable(id) }
 	// <at>ID</at> 是教给模型的唯一 @ 写法，和以前的 <diana-at id/> 一样只看 ID 合不合法，
@@ -7607,6 +7607,14 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	if event.Kind == EventKindGroup {
 		text = promotePlainIDMentions(text, known)
 	}
+	return text
+}
+
+// normalizeOutgoingMentions 先把写歪的提及标记扶正，再丢掉 id 不可用的那些，见
+// mention_marker.go 里那段说明。放在 resolveOutgoingMentionNames 之前：查昵称是给
+// 留下来的标记用的，先扶正再清理，后面各平台的翻译就只会拿到正规标记和真账号。
+func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMessage) OutgoingMessage {
+	text := r.canonicalizeMentions(event, msg.Text)
 	text = dropResidualDianaReplyMarkers(text)
 	text = stripLeakedControlMarkers(text)
 	if strings.Contains(strings.ToLower(text), stickerShortIDPrefix) {
