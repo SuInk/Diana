@@ -39,10 +39,9 @@ func (*dianaBotConfigTool) InputSchema() map[string]any {
 		"payload":                      map[string]any{"type": "object", "additionalProperties": map[string]any{}, "description": "apply 改动的字段；更新为补丁，数组按完整列表替换；不可把脱敏占位符作为新值。"},
 		"scope":                        toolEnumParam("settings 默认群聊 group、私聊 bot；诊断省略或传 bot。不支持跨机器人或群。", "group", "bot"),
 		"section":                      toolEnumParam("默认 settings：接话和欢迎设置，可局部 update；其他部分仅主人 get 脱敏诊断。", "settings", "all", "bot", "llm", "skills", "runtime", "paths"),
-		"desire_level":                 toolEnumParam("回复欲望；off 关主动插话，明确请求仍回复。", "off", "low", "medium", "high", "max"),
-		"proactive_mode":               toolEnumParam("主动接话的触发模式：semantic 每条调用评分模型判断；rules 规则触发，按本地信号调整 rule_chance 后抽签；random 普通模式，按 rule_chance 固定概率抽签。后两种不调用评分模型（省 Token）。", "semantic", "rules", "random"),
+		"desire_level":                 toolEnumParam("回复欲望；off 关主动插话，只回 @、引用和称呼。", "off", "low", "medium", "high", "max"),
+		"proactive_mode":               toolEnumParam("主动接话的触发模式：semantic 每条调用评分模型判断；rules 规则触发，按本地信号调整 rule_chance 后抽签；random 普通模式，按 rule_chance 固定概率抽签；mention 仅回应 @、引用回复和称呼，从不主动接话。后三种不调用评分模型（省 Token）。", "semantic", "rules", "random", "mention"),
 		"rule_chance":                  toolIntParam("rules、random 模式的接话概率（百分比）：rules 以它为基础按本地信号调整，random 固定用它；100 总是接话，0 只回应明确触发。", 0, 100),
-		"relevance_level":              toolEnumParam("on：明确跟机器人说话时回应。", "on", "off"),
 		"chat_level":                   toolEnumParam("闲聊档位，按本群近一小时的插话需求动态控制频率；always 不限频率。", "off", "minimal", "low", "medium", "high", "always"),
 		"cooldown_seconds":             toolIntParam("rules、random 模式的随机接话冷却秒数，0 关闭；semantic 模式没有冷却。", 0, 3600),
 		"minimum_reply_member_level":   toolIntParam("最低回复成员等级，仅 OneBot 群。", 0, maximumReplyMemberLevel),
@@ -155,7 +154,7 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 	var clearedGroups []string
 	var behavior []behaviorValue
 	if op == "update" {
-		allowed := map[string]bool{"operation": true, "scope": true, "section": true, "desire_level": true, "relevance_level": true, "chat_level": true, "proactive_mode": true, "rule_chance": true, "cooldown_seconds": true, "minimum_reply_member_level": true,
+		allowed := map[string]bool{"operation": true, "scope": true, "section": true, "desire_level": true, "chat_level": true, "proactive_mode": true, "rule_chance": true, "cooldown_seconds": true, "minimum_reply_member_level": true,
 			"welcome_enabled": true, "welcome_message": true, "welcome_mode": true, "welcome_templates": true, "welcome_llm_cooldown_seconds": true,
 			"behavior": true, "clear_group_overrides": true, "group_settings": true, "plugin_settings": true, "plugin": true, "fields": true, "list_fields": true}
 		for key := range input {
@@ -174,43 +173,36 @@ func (t *dianaBotConfigTool) Run(ctx context.Context, input map[string]any) (out
 				return "", fmt.Errorf("无效回复欲望档位")
 			}
 			prefs.Desire = desire
-			if level == "off" {
-				prefs.RelevanceLevel = "off"
-				prefs.ChatLevel = "off"
-			} else {
+			// 语义判断下关话痨就是切到「仅 @ 和提及」，重新打开时切回语义判断。
+			switch {
+			case level == "off" && (prefs.TriggerMode == "" || prefs.TriggerMode == triggerModeSemantic):
+				prefs.TriggerMode = triggerModeMention
+			case level != "off" && prefs.TriggerMode == triggerModeMention:
+				prefs.TriggerMode = triggerModeSemantic
+			}
+			if level != "off" {
 				prefs.ChatLevel = level
 				if level == "max" {
 					prefs.ChatLevel = "always"
 				}
-				if prefs.RelevanceLevel == "off" {
-					prefs.RelevanceLevel = "on"
-				}
 			}
 			changed = true
 		}
-		for _, field := range []struct {
-			key    string
-			target *string
-		}{{"relevance_level", &prefs.RelevanceLevel}, {"chat_level", &prefs.ChatLevel}} {
-			if raw, exists := input[field.key]; exists {
-				level, ok := raw.(string)
-				if field.key == "relevance_level" && ok && level != "on" && level != "off" {
-					return "", fmt.Errorf("relevance_level 只能是 on 或 off")
-				}
-				if !ok || (field.key != "relevance_level" && !validParticipationLevel(level)) {
-					return "", fmt.Errorf("无效评分档位 %s", field.key)
-				}
-				if level == "extreme" {
-					level = "high" // 「频繁参与」已去掉，见 ratingLevels
-				}
-				*field.target = level
-				changed = true
+		if raw, exists := input["chat_level"]; exists {
+			level, ok := raw.(string)
+			if !ok || !validParticipationLevel(level) {
+				return "", fmt.Errorf("无效评分档位 chat_level")
 			}
+			if level == "extreme" {
+				level = "high" // 「频繁参与」已去掉，见 chatLevel
+			}
+			prefs.ChatLevel = level
+			changed = true
 		}
 		if raw, ok := input["proactive_mode"]; ok {
 			mode, _ := raw.(string)
-			if mode != "semantic" && mode != triggerModeRules && mode != triggerModeRandom {
-				return "", fmt.Errorf("proactive_mode 只能是 semantic、rules 或 random")
+			if mode != triggerModeSemantic && mode != triggerModeRules && mode != triggerModeRandom && mode != triggerModeMention {
+				return "", fmt.Errorf("proactive_mode 只能是 semantic、rules、random 或 mention")
 			}
 			prefs.TriggerMode = mode
 			changed = true
@@ -490,17 +482,20 @@ func (*dianaBotConfigTool) CanonicalOperation(input map[string]any) string {
 // 群友听。旧配置的 participation.trigger_mode 是空的，单独摆出模式也免得模型只看到
 // 群设置里的触发词档位，把它当成全部的「触发模式」。
 func proactiveModeView(p ParticipationPreferences) map[string]any {
+	if p.TriggerMode == triggerModeMention {
+		return map[string]any{"mode": triggerModeMention, "label": "仅 @ 和提及", "note": "只回应 @、引用回复和命中的称呼，从不主动接话，不调用接话评分模型；chat_level、rule_chance 不生效"}
+	}
 	if p.TriggerMode == triggerModeRandom {
 		return map[string]any{"mode": triggerModeRandom, "label": "普通（固定概率，省 Token）", "rule_chance": p.RuleChance, "cooldown_seconds": p.CooldownSeconds,
-			"note": "未被点名的消息不调用接话评分模型，每条都按 rule_chance 固定概率抽签，不看上下文；relevance_level、chat_level 不生效"}
+			"note": "未被点名的消息不调用接话评分模型，每条都按 rule_chance 固定概率抽签，不看上下文；chat_level 不生效"}
 	}
 	if p.TriggerMode == triggerModeRules {
 		return map[string]any{"mode": triggerModeRules, "label": "规则触发（省 Token）", "rule_chance": p.RuleChance, "cooldown_seconds": p.CooldownSeconds,
-			"note": "未被点名的消息不调用接话评分模型，以 rule_chance 为基础概率、按本地信号调整后抽签；relevance_level、chat_level 不生效"}
+			"note": "未被点名的消息不调用接话评分模型，以 rule_chance 为基础概率、按本地信号调整后抽签；chat_level 不生效"}
 	}
-	relevance, chat := p.ratingLevels()
-	view := map[string]any{"mode": "semantic", "label": "语义判断", "relevance_level": relevance, "chat_level": chat,
-		"note": "未被点名的消息调用一次接话评分模型，模型只给两项：是否在跟机器人说话（是/否）和闲聊分（0–1）。回应提问开着且判为在跟机器人说话就接；否则闲聊分达到 chat_level 的门槛才接。没有其他门槛或欲望参数；改成 proactive_mode=rules 可省掉这次评分调用"}
+	chat := p.chatLevel()
+	view := map[string]any{"mode": triggerModeSemantic, "label": "语义判断", "chat_level": chat,
+		"note": "未被点名的消息调用一次接话评分模型，模型只给两项：是否在跟机器人说话（是/否）和闲聊分（0–1）。判为在跟机器人说话就接；否则闲聊分达到 chat_level 的门槛才接。没有其他门槛或欲望参数；改成 proactive_mode=rules 可省掉这次评分调用"}
 	if threshold, ok := chatLevelThresholds[chat]; ok {
 		view["chat_threshold"] = threshold
 	}

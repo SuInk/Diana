@@ -39,7 +39,7 @@ type ParticipationPreferences struct {
 	MergeMaxMessages   int  `json:"merge_max_messages,omitempty"`
 	RelevanceThreshold *int `json:"relevance_threshold,omitempty"`
 	SubstanceThreshold *int `json:"substance_threshold,omitempty"`
-	// RelevanceLevel 是「回应提问」开关：on 或 off。旧配置里的七档名称读作 on（off 除外）。
+	// RelevanceLevel 是已去掉的「回应提问」开关，只在 copyParticipation 里读旧配置。
 	RelevanceLevel string `json:"relevance_level,omitempty"`
 	ChatLevel      string `json:"chat_level,omitempty"`
 }
@@ -60,9 +60,18 @@ func copyParticipation(p *ParticipationPreferences) *ParticipationPreferences {
 		return nil
 	}
 	v := *p
-	if v.TriggerMode != triggerModeRules && v.TriggerMode != triggerModeRandom && v.TriggerMode != "" {
-		v.TriggerMode = "semantic"
+	switch v.TriggerMode {
+	case "", triggerModeSemantic, triggerModeRules, triggerModeRandom, triggerModeMention:
+	default:
+		v.TriggerMode = triggerModeSemantic
 	}
+	// 「回应提问」开关已去掉：语义判断总会回应明确在跟它说话的消息。旧配置里回应
+	// 提问和闲聊都关着，就是只回 @ 和提及，读成 mention 模式；只关回应提问的读成
+	// 语义判断。旧值读完即丢，存回去就不再带。
+	if p.legacyMentionOnly() {
+		v.TriggerMode = triggerModeMention
+	}
+	v.RelevanceLevel = ""
 	v.RuleChance = max(0, min(100, v.RuleChance))
 	v.Desire = max(0, min(100, v.Desire))
 	v.Social = max(0, min(100, v.Social))
@@ -81,6 +90,21 @@ func copyParticipation(p *ParticipationPreferences) *ParticipationPreferences {
 		v.SubstanceThreshold = &value
 	}
 	return &v
+}
+
+// legacyMentionOnly 报告旧配置是不是「回应提问」和闲聊都关：显式存了 relevance_level=off，
+// 或者只有旧版欲望数值、欲望为 0。已经选过触发模式的不算。
+func (p ParticipationPreferences) legacyMentionOnly() bool {
+	if p.TriggerMode != "" && p.TriggerMode != triggerModeSemantic || p.chatLevel() != "off" {
+		return false
+	}
+	switch p.RelevanceLevel {
+	case "off":
+		return true
+	case "":
+		return p.TriggerMode == "" && p.ChatLevel == "" && p.replyLevel() == ChatInLevelOff
+	}
+	return false
 }
 
 func (cfg BotConfig) participationPreferences() ParticipationPreferences {
@@ -102,7 +126,11 @@ func (cfg BotConfig) participationPreferences() ParticipationPreferences {
 	if cooldown <= 0 {
 		cooldown = defaultParticipationCooldownSeconds
 	}
-	return ParticipationPreferences{RuleChance: defaultRuleTriggerChance, Desire: desire, Social: desire, Followup: desire, Restraint: 100 - desire, Information: 100 - desire, CooldownSeconds: min(3600, cooldown)}
+	mode := ""
+	if level == ChatInLevelOff {
+		mode = triggerModeMention
+	}
+	return ParticipationPreferences{TriggerMode: mode, RuleChance: defaultRuleTriggerChance, Desire: desire, Social: desire, Followup: desire, Restraint: 100 - desire, Information: 100 - desire, CooldownSeconds: min(3600, cooldown)}
 }
 
 // Legacy numeric preferences are read only to select a named participation level.
@@ -125,25 +153,19 @@ func (p ParticipationPreferences) prompt() string {
 	return p.promptWith(nil)
 }
 
-// promptWith 用机器人的提示词覆盖拼评分提示词。开头那行把开关与档位念给模型听，
+// promptWith 用机器人的提示词覆盖拼评分提示词。开头那行把闲聊档位念给模型听，
 // 取值由程序填进占位符。
 func (p ParticipationPreferences) promptWith(overrides PromptOverrides) string {
-	r, c := p.ratingLevels()
-	relevance := "开"
-	if r == "off" {
-		relevance = "关"
-	}
-	return overrides.render(promptParticipationHeaderSpec, map[string]string{"relevance": relevance, "chat_level": c}) + "\n" + participationScorePromptWith(overrides)
+	return overrides.render(promptParticipationHeaderSpec, map[string]string{"chat_level": p.chatLevel()}) + "\n" + participationScorePromptWith(overrides)
 }
 
 var promptParticipationHeaderSpec = registerPrompt(PromptSpec{
 	Key:     "routing.participation.header",
 	Group:   PromptGroupRouting,
-	Title:   "接话评分 · 本轮开关与档位",
-	Usage:   "接话评分提示词的第一行，把本轮回应提问开关和闲聊档位告诉模型。开关和档位由程序执行，这行只是念给模型听。",
-	Default: "本轮回应提问：{relevance}；闲聊档位：{chat_level}。开关和档位由程序执行，不要按它们倒推评分。",
+	Title:   "接话评分 · 本轮档位",
+	Usage:   "接话评分提示词的第一行，把本轮闲聊档位告诉模型。档位由程序执行，这行只是念给模型听。",
+	Default: "本轮闲聊档位：{chat_level}。档位由程序执行，不要按它倒推评分。",
 	Vars: []PromptVar{
-		{Name: "relevance", Description: "回应提问开关：开 或 关"},
 		{Name: "chat_level", Description: "闲聊档位名，如 low、medium"},
 	},
 })
@@ -266,7 +288,7 @@ var promptParticipationRelevanceTrueSpec = registerPrompt(PromptSpec{
 	Key:     "routing.participation.relevance_true",
 	Group:   PromptGroupRouting,
 	Title:   "接话评分 · 算作在跟本人说话",
-	Usage:   "接话评分里是不是在跟当前角色本人说话判为是的情形。评分模型和判断模型共用这段；判为是且回应提问打开时机器人一定接话。",
+	Usage:   "接话评分里是不是在跟当前角色本人说话判为是的情形。评分模型和判断模型共用这段；判为是时机器人一定接话。",
 	Default: participationRelevanceTrue,
 })
 

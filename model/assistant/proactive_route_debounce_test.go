@@ -266,7 +266,7 @@ func TestProactiveRouteParkMergesBurstIntoOneRoute(t *testing.T) {
 // 合并窗口比防抖长：防抖早就过了也继续等，窗口里来的消息并进同一批。
 func TestProactiveRouteParkMergeWindowWaitsPastDebounce(t *testing.T) {
 	cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
-		Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", RelevanceLevel: "on", MergeWindowSeconds: 2}}
+		Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", MergeWindowSeconds: 2}}
 	runtime, provider, store := parkTestRuntime(t, cfg)
 	runtime.proactiveRouteDebounce = 50 * time.Millisecond
 	now := time.Now()
@@ -291,7 +291,7 @@ func TestProactiveRouteParkMergeWindowWaitsPastDebounce(t *testing.T) {
 // 攒满条数上限就在当前 worker 里当场评，等着的一起带上。
 func TestProactiveRouteParkMaxMessagesRoutesImmediately(t *testing.T) {
 	cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
-		Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", RelevanceLevel: "on", MergeWindowSeconds: 60, MergeMaxMessages: 3}}
+		Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", MergeWindowSeconds: 60, MergeMaxMessages: 3}}
 	runtime, provider, store := parkTestRuntime(t, cfg)
 	runtime.proactiveRouteDebounce = time.Second
 	now := time.Now()
@@ -455,7 +455,6 @@ func TestFlushProactiveRouteParkRebindsTraceProgressOutboundAndPendingOnBurstTar
 			Desire:             25,
 			CooldownSeconds:    30,
 			ChatLevel:          "minimal",
-			RelevanceLevel:     "on",
 			MergeWindowSeconds: 1,
 		},
 	}
@@ -593,7 +592,6 @@ func TestPrepareMessageEventWithContextRebindsOnImmediateBurstRoute(t *testing.T
 			Desire:             25,
 			CooldownSeconds:    30,
 			ChatLevel:          "minimal",
-			RelevanceLevel:     "on",
 			MergeWindowSeconds: 60,
 			MergeMaxMessages:   2,
 		},
@@ -674,7 +672,6 @@ func TestFlushProactiveRouteParkRepliesCrossSenderTargetsIndependently(t *testin
 			Desire:             25,
 			CooldownSeconds:    30,
 			ChatLevel:          "minimal",
-			RelevanceLevel:     "on",
 			MergeWindowSeconds: 1,
 		},
 	}
@@ -777,7 +774,6 @@ func TestPrepareMessageEventWithContextLaunchesCrossSenderPeerIndependently(t *t
 			Desire:             25,
 			CooldownSeconds:    30,
 			ChatLevel:          "minimal",
-			RelevanceLevel:     "on",
 			MergeWindowSeconds: 60,
 			MergeMaxMessages:   2,
 		},

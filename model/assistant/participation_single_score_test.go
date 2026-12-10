@@ -41,28 +41,52 @@ func TestAnswerabilityNoLongerGatesReplies(t *testing.T) {
 		}
 	}
 }
+
+// 「回应提问」开关去掉后，旧配置照旧意读：回应提问和闲聊都关的读成仅 @ 和提及，
+// 只关回应提问的读成语义判断，旧值不再带出去。
+func TestLegacyRelevanceOffMigratesToMentionMode(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		in   ParticipationPreferences
+		want string
+	}{
+		{"both off", ParticipationPreferences{RelevanceLevel: "off", ChatLevel: "off"}, triggerModeMention},
+		{"both off semantic", ParticipationPreferences{TriggerMode: triggerModeSemantic, RelevanceLevel: "off", ChatLevel: "off"}, triggerModeMention},
+		{"legacy desire 0", ParticipationPreferences{Desire: 0}, triggerModeMention},
+		{"relevance off chat on", ParticipationPreferences{RelevanceLevel: "off", ChatLevel: "low"}, ""},
+		{"rules keeps rules", ParticipationPreferences{TriggerMode: triggerModeRules, RelevanceLevel: "off", ChatLevel: "off"}, triggerModeRules},
+		// 迁移过的配置再选回语义判断，不能又被读成 mention。
+		{"chosen semantic", ParticipationPreferences{TriggerMode: triggerModeSemantic, Desire: 0}, triggerModeSemantic},
+	} {
+		got := copyParticipation(&tc.in)
+		if got.TriggerMode != tc.want || got.RelevanceLevel != "" {
+			t.Fatalf("%s: got %+v", tc.name, got)
+		}
+	}
+	if p := (BotConfig{ChatInEnabled: boolPointer(false)}).participationPreferences(); p.TriggerMode != triggerModeMention {
+		t.Fatalf("legacy chat_in off = %+v", p)
+	}
+}
+
 func testRatings(directed bool, c float64) participationRatings {
 	return participationRatings{Relevance: participationRelevance{Directed: &directed, Reason: "相关度原因"}, ChatIn: participationRating{Score: &c, Reason: "闲聊原因"}}
 }
 func TestParticipationRatingsORAndOff(t *testing.T) {
 	for _, tc := range []struct {
-		a, b     string
+		b        string
 		directed bool
 		c        float64
 		want     bool
 	}{
-		// 回应提问只看是或否，不看分数。
-		{"on", "medium", true, 0.1, true},
-		{"on", "medium", false, 0.8, true}, {"on", "medium", false, 0.49, false},
-		{"off", "medium", true, 0.1, false}, {"on", "off", false, 1, false},
-		{"off", "off", true, 1, false},
-		{"off", "always", false, 0.01, true},
+		// 在跟机器人说话只看是或否，不看分数，也不看闲聊档位。
+		{"medium", true, 0.1, true},
+		{"medium", false, 0.8, true}, {"medium", false, 0.49, false},
+		{"off", false, 1, false}, {"off", true, 0, true},
+		{"always", false, 0.01, true},
 		// 没在叫机器人、闲聊又记 0 是叫停，always 也不越过。
-		{"on", "always", false, 0, false},
-		// 旧配置里的七档名称一律读作打开。
-		{"high", "off", true, 0, true}, {"minimal", "off", false, 0.6, false},
+		{"always", false, 0, false},
 	} {
-		p := ParticipationPreferences{RelevanceLevel: tc.a, ChatLevel: tc.b}
+		p := ParticipationPreferences{ChatLevel: tc.b}
 		got, _ := p.ratingsAllow(testRatings(tc.directed, tc.c))
 		if got != tc.want {
 			t.Fatalf("%+v got %v", tc, got)
@@ -74,7 +98,7 @@ func TestParticipationRatingsProtocol(t *testing.T) {
 	if _, err := parseParticipationRatings(good); err != nil {
 		t.Fatal(err)
 	}
-	// 回应提问不接受分数，也不接受字符串形式的布尔值；闲聊分仍要在 0~1。
+	// directed 不接受分数，也不接受字符串形式的布尔值；闲聊分仍要在 0~1。
 	for _, raw := range []string{`true`, `0.8`, `{"score":0.8,"reason":"x"}`,
 		strings.Replace(good, `"directed":false`, `"score":0.25`, 1), strings.Replace(good, `"directed":false`, `"directed":"false"`, 1),
 		strings.Replace(good, "0.80", "1.25", 1), strings.Replace(good, "0.80", `"0.80"`, 1)} {
@@ -180,24 +204,16 @@ func TestParticipationLevelBoundaries(t *testing.T) {
 		if !ratingPasses(threshold, level) || ratingPasses(threshold-0.01, level) {
 			t.Fatalf("boundary %s %.2f", level, threshold)
 		}
-		// 回应提问只剩开关，旧档位名一律读作打开。
-		p := ParticipationPreferences{RelevanceLevel: level, ChatLevel: level}
-		r, c := p.ratingLevels()
-		if r != "on" || c != level {
-			t.Fatalf("lost %s: relevance=%s chat=%s", level, r, c)
+		if c := (ParticipationPreferences{ChatLevel: level}).chatLevel(); c != level {
+			t.Fatalf("lost %s: chat=%s", level, c)
 		}
 	}
 	// 旧配置里存的 extreme 读作「积极参与（≥0.18）」，0.10 的明确硬噪声仍不放行。
-	if _, c := (ParticipationPreferences{RelevanceLevel: "on", ChatLevel: "extreme"}).ratingLevels(); c != "high" {
+	if c := (ParticipationPreferences{ChatLevel: "extreme"}).chatLevel(); c != "high" {
 		t.Fatalf("extreme 读成了 %s，应当按 high 执行", c)
 	}
-	if allowed, _ := (ParticipationPreferences{RelevanceLevel: "on", ChatLevel: "extreme"}).ratingsAllow(testRatings(false, 0.10)); allowed {
+	if allowed, _ := (ParticipationPreferences{ChatLevel: "extreme"}).ratingsAllow(testRatings(false, 0.10)); allowed {
 		t.Fatal("旧的 extreme 配置不该放行 0.10 的硬噪声")
-	}
-	for value, want := range map[string]string{"on": "on", "off": "off"} {
-		if r, _ := (ParticipationPreferences{RelevanceLevel: value, ChatLevel: "low"}).ratingLevels(); r != want {
-			t.Fatalf("回应提问 %s 读成了 %s", value, r)
-		}
 	}
 	if ratingPasses(1, "off") || !ratingPasses(0, "always") || ratingPasses(1, "invalid") {
 		t.Fatal("off/always/invalid mismatch")
@@ -207,7 +223,7 @@ func TestParticipationRoutingWithoutHourlyQuota(t *testing.T) {
 	for _, level := range []string{"minimal", "low", "medium", "high", "always"} {
 		t.Run(level, func(t *testing.T) {
 			provider := &capturingLLMProvider{reply: `{"relevance":{"directed":false,"reason":"群内闲聊"},"chat_in":{"score":0.9,"reason":"适合接话"}}`}
-			r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{RelevanceLevel: "off", ChatLevel: level, CooldownSeconds: 0}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{ChatLevel: level, CooldownSeconds: 0}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 			event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "m", RawMessage: "接着聊"}
 			// 关闭冷却后，已发送的闲聊数不能产生隐藏配额。
 			for i := 0; i < 30; i++ {
@@ -223,7 +239,7 @@ func TestParticipationRoutingWithoutHourlyQuota(t *testing.T) {
 
 func TestParticipationRatingsRouting(t *testing.T) {
 	provider := &capturingLLMProvider{}
-	r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{RelevanceLevel: "medium", ChatLevel: "high", CooldownSeconds: 30}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{ChatLevel: "high", CooldownSeconds: 30}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "m", RawMessage: "接着聊"}
 	// 新会话、没有历史需求或插话配额，达到档位评分就应放行。
 	for _, tc := range []struct {
@@ -306,7 +322,7 @@ func TestParticipationRatingsRetryOnceOnParseFailure(t *testing.T) {
 	newRuntime := func(replies ...string) (*Runtime, *scriptedRouterProvider, *captureAppLogs, MessageEvent) {
 		provider := &scriptedRouterProvider{replies: replies}
 		logs := &captureAppLogs{}
-		r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{RelevanceLevel: "medium", ChatLevel: "medium", CooldownSeconds: 30}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+		r := NewRuntime(BotConfig{Participation: &ParticipationPreferences{ChatLevel: "medium", CooldownSeconds: 30}}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 		r.SetAppLogWriter(logs)
 		return r, provider, logs, MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "m", RawMessage: "Diana 这个怎么弄"}
 	}
@@ -356,11 +372,7 @@ func TestParticipationRatingsRetryOnceOnParseFailure(t *testing.T) {
 
 func TestParticipationRatingsPromptAndConfig(t *testing.T) {
 	for _, level := range []string{"off", "low", "medium", "high", "always"} {
-		relevance := "on"
-		if level == "off" {
-			relevance = "off"
-		}
-		p := ParticipationPreferences{RelevanceLevel: relevance, ChatLevel: level}
+		p := ParticipationPreferences{ChatLevel: level}
 		prompt := p.prompt()
 		// 旧协议的开关字段不能回来；directed 的 true/false 是新协议本身，不在禁用之列。
 		for _, banned := range []string{"should_reply", "substance", "confidence", "category"} {
@@ -380,13 +392,8 @@ func TestParticipationRatingsPromptAndConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		restored := ConfigFromPayload(payload, BotConfig{}).participationPreferences()
-		a, b := restored.ratingLevels()
-		wantRelevance := "on"
-		if relevance == "off" {
-			wantRelevance = "off"
-		}
-		if a != wantRelevance || b != level {
-			t.Fatalf("lost levels %s %s", a, b)
+		if b := restored.chatLevel(); b != level {
+			t.Fatalf("lost level %s", b)
 		}
 	}
 }

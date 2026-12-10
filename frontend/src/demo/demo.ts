@@ -3596,9 +3596,8 @@ function demoParticipationPreview(body: Record<string, unknown>) {
     const custom = spec?.format_key ? overrides[spec.format_key]?.trim() : "";
     return custom ? "\n" + custom : spec?.contract ?? "";
   };
-  const participation = (body.participation as { relevance_level?: string; chat_level?: string } | undefined) ?? {};
+  const participation = (body.participation as { chat_level?: string } | undefined) ?? {};
   const header = text("routing.participation.header")
-    .split("{relevance}").join(participation.relevance_level === "off" ? "关" : "开")
     .split("{chat_level}").join(participation.chat_level ?? "low");
   const willingness = "【什么情况下愿意接话】\n" + text("routing.participation.willingness") + "\n" + text("routing.participation.willingness_scale");
   let system = [

@@ -871,13 +871,13 @@
               <div class="field wide">
                 <ParticipationControls :key="form.id" :model-value="form.participation" :criteria="form.proactive_reply_extra_criteria" criteria-optional @update:model-value="setParticipation" @update:criteria="value => { if (form) form.proactive_reply_extra_criteria = value; }" />
               </div>
-              <div v-if="form.participation?.trigger_mode !== 'rules' && form.participation?.trigger_mode !== 'random'" class="field wide participation-prompt">
+              <div v-if="(form.participation?.trigger_mode ?? 'semantic') === 'semantic'" class="field wide participation-prompt">
                 <label>接话评分提示词</label>
                 <span class="hint">两个框连起来就是判断「要不要接话」用的提示词，改完可以在下面预览。</span>
                 <div class="participation-prompt-part">
-                  <span class="participation-prompt-title">回应提问</span>
+                  <span class="participation-prompt-title">是否在跟它说话</span>
                   <span class="hint">开头部分：怎么判断别人是不是在跟它说话。</span>
-                  <PromptSectionsEditor name="回应提问提示词" title-prefix="接话评分 · " :keys="relevancePromptKeys" :model-value="form.prompt_overrides" @update:model-value="value => { if (form) form.prompt_overrides = value; }" />
+                  <PromptSectionsEditor name="是否在跟它说话提示词" title-prefix="接话评分 · " :keys="relevancePromptKeys" :model-value="form.prompt_overrides" @update:model-value="value => { if (form) form.prompt_overrides = value; }" />
                 </div>
                 <div class="participation-prompt-part">
                   <span class="participation-prompt-title">主动闲聊</span>

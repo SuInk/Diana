@@ -3209,17 +3209,6 @@ func (r *Runtime) proactiveReplyConsideration(event MessageEvent, text string) (
 	return true, ""
 }
 
-// participationClosed 报告「回应提问」和「闲聊」两个开关是不是都关了。都关时
-// 主动回复路由一定判「不接话」，routeProactiveReplyBatch 开头就是按这个收住的。
-func participationClosed(cfg BotConfig) bool {
-	participation := cfg.chatInSettings().Participation
-	if participation == nil {
-		return false
-	}
-	relatedLevel, chatLevel := participation.ratingLevels()
-	return relatedLevel == "off" && chatLevel == "off"
-}
-
 func (r *Runtime) shouldHandleProactiveReply(ctx context.Context, event MessageEvent, text string) bool {
 	_, _, _, allowed := r.routeProactiveReplyBatch(ctx, []proactiveReplyCandidate{{Event: event, Text: text}})
 	return allowed
@@ -3278,12 +3267,8 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		return event, text, nil, false
 	}
 	chatIn := cfg.chatInSettings()
-	if participationClosed(cfg) {
-		event.routingReason = "回应提问与闲聊均已关闭，不主动接话"
-		return event, text, nil, false
-	}
 	if r.relevanceOnlyDormant(event, cfg, time.Now()) {
-		event.routingReason = "闲聊已关闭，机器人上次在这里说话已超过 30 分钟、之后也过了 3 条消息，回应提问只等 @、引用或点名，未调用接话评分"
+		event.routingReason = "闲聊已关闭，机器人上次在这里说话已超过 30 分钟、之后也过了 3 条消息，只等 @、引用或点名，未调用接话评分"
 		return event, text, nil, false
 	}
 	// 群里刚有人叫停：不跑模型，直接沉默。靠提示词让评分自己记住「刚被要求闭嘴」
@@ -3292,7 +3277,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		event.routingReason = groupStopRoutingReason(stop, time.Now().In(profileLocation(event.ProfileID)))
 		return event, text, nil, false
 	}
-	if _, chatLevel := chatIn.Participation.ratingLevels(); r.skipStickerOnlyRouting(candidates, cfg, chatLevel) {
+	if r.skipStickerOnlyRouting(candidates, cfg, chatIn.Participation.chatLevel()) {
 		event.routingReason = "群友发的纯表情包，没有 @、引用或点名，机器人最近也没在这里说话，未调用接话评分"
 		return event, text, nil, false
 	}
