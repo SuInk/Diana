@@ -40,7 +40,7 @@ func (*dianaBotConfigTool) InputSchema() map[string]any {
 		"scope":                        toolEnumParam("settings 默认群聊 group、私聊 bot；诊断省略或传 bot。不支持跨机器人或群。", "group", "bot"),
 		"section":                      toolEnumParam("默认 settings：接话和欢迎设置，可局部 update；其他部分仅主人 get 脱敏诊断。", "settings", "all", "bot", "llm", "skills", "runtime", "paths"),
 		"desire_level":                 toolEnumParam("回复欲望；off 关主动插话，只回 @、引用和称呼。", "off", "low", "medium", "high", "max"),
-		"proactive_mode":               toolEnumParam("主动接话的触发模式：semantic 每条调用评分模型判断；rules 规则触发，按本地信号调整 rule_chance 后抽签；random 普通模式，按 rule_chance 固定概率抽签；mention 仅回应 @、引用回复和称呼，从不主动接话。后三种不调用评分模型（省 Token）。", "semantic", "rules", "random", "mention"),
+		"proactive_mode":               toolEnumParam("主动接话触发模式：semantic 调评分模型判断；rules 按本地信号调整 rule_chance 后抽签；random 按 rule_chance 固定概率抽签；mention 只回 @、引用和称呼，不主动接话。后三种不调评分模型。", "semantic", "rules", "random", "mention"),
 		"rule_chance":                  toolIntParam("rules、random 模式的接话概率（百分比）：rules 以它为基础按本地信号调整，random 固定用它；100 总是接话，0 只回应明确触发。", 0, 100),
 		"chat_level":                   toolEnumParam("闲聊档位，按本群近一小时的插话需求动态控制频率；always 不限频率。", "off", "minimal", "low", "medium", "high", "always"),
 		"cooldown_seconds":             toolIntParam("rules、random 模式的随机接话冷却秒数，0 关闭；semantic 模式没有冷却。", 0, 3600),
