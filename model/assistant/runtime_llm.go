@@ -1049,6 +1049,7 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 		appendPromptSection(&tail, r.stickerCatalogPrompt(event, cfg))
 	}
 	appendPromptSection(&tail, r.failedSubagentTasksPrompt(event, cfg))
+	appendPromptSection(&tail, r.detachedTurnsPrompt(event, cfg))
 	if mood := strings.TrimSpace(r.moodToneForConfig(cfg, event.ProfileID)); mood != "" {
 		appendPromptSection(&tail, "【当前心情】\n"+mood)
 	}

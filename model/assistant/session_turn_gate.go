@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"log"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SuInk/diana/model/agent"
@@ -68,6 +69,14 @@ func (r *Runtime) sessionTurnGateLocked(key string) *sessionTurnGate {
 	return gate
 }
 
+// sessionTurnReleaseKey 挂着这一轮拿到回复权时的放开函数，跑太久时由 detachLongTurn 提前调。
+// 放开函数只生效一次，原调用方结束时再调不会把后来那一轮的回复权放掉。
+type sessionTurnReleaseKey struct{}
+
+func withSessionTurnRelease(ctx context.Context, release func()) context.Context {
+	return context.WithValue(ctx, sessionTurnReleaseKey{}, release)
+}
+
 func sessionTurnHeld(ctx context.Context, key string) bool {
 	held, _ := ctx.Value(sessionTurnHeldKey{}).(string)
 	return held != "" && held == key
@@ -114,14 +123,16 @@ func (r *Runtime) acquireSessionTurn(ctx context.Context, event MessageEvent) (c
 		gate.running = true
 		gate.epoch++
 		r.turnGateMu.Unlock()
-		return held, r.sessionTurnRelease(key), nil
+		release := r.sessionTurnRelease(key)
+		return withSessionTurnRelease(held, release), release, nil
 	}
 	ready := make(chan struct{})
 	gate.waiters = append(gate.waiters, ready)
 	r.turnGateMu.Unlock()
 	select {
 	case <-ready:
-		return context.WithValue(held, sessionTurnWaitedKey{}, true), r.sessionTurnRelease(key), nil
+		release := r.sessionTurnRelease(key)
+		return withSessionTurnRelease(context.WithValue(held, sessionTurnWaitedKey{}, true), release), release, nil
 	case <-ctx.Done():
 		r.turnGateMu.Lock()
 		for i, waiter := range gate.waiters {
@@ -149,7 +160,8 @@ func (r *Runtime) tryAcquireSessionTurnAt(ctx context.Context, key string, epoch
 	gate.running = true
 	gate.epoch++
 	r.turnGateMu.Unlock()
-	return context.WithValue(ctx, sessionTurnHeldKey{}, key), r.sessionTurnRelease(key), true
+	release := r.sessionTurnRelease(key)
+	return withSessionTurnRelease(context.WithValue(ctx, sessionTurnHeldKey{}, key), release), release, true
 }
 
 // sessionTurnIdleEpoch 报告会话现在有没有轮在跑或排着，以及当前 epoch。
@@ -188,6 +200,60 @@ func (r *Runtime) sessionTurnRelease(key string) func() {
 		gate.running = false
 		r.turnGateMu.Unlock()
 		r.wakeProactiveRouteAwaitingTurn(key)
+	}
+}
+
+// sessionTurnDetachAfterDefault 是一轮占着回复权的时长，超过就交出去转后台。
+//
+// 一轮一会话之后，慢活全在这一轮里同步做会把整个群卡住：2026-12-10 生产上一轮
+// clone 仓库、构建旧版官网再截图跑了 7 分钟，期间群里四十多条消息，接话评分一直挂着，
+// 第一条回复 6 分 42 秒后才发出。普通带工具的一轮在 90 秒内答完，到点还在跑的多半是
+// 这种大活：回复权交给后面的消息和接话评分，这一轮不截断、不出声，在后台接着做完照常发。
+const sessionTurnDetachAfterDefault = 90 * time.Second
+
+// detachLongTurn 在持有回复权的这一轮跑 Agent 时开计时，到点就关掉这一轮的接入口
+// （已经接进来的照样由它答，新来的进下一轮），登记成后台还在跑的回复（后面的轮次在
+// 尾部看得到它，见 detached_turn_context.go），再放开回复权。返回的函数在 Agent 跑完时
+// 调，停掉计时并报告这一轮是不是已经转了后台。
+func (r *Runtime) detachLongTurn(ctx context.Context, event MessageEvent, steer *sessionSteer) func() bool {
+	key := sessionTurnKey(event)
+	release, _ := ctx.Value(sessionTurnReleaseKey{}).(func())
+	if key == "" || release == nil || !sessionTurnHeld(ctx, key) {
+		return func() bool { return false }
+	}
+	after := r.sessionTurnDetachAfter
+	if after <= 0 {
+		after = sessionTurnDetachAfterDefault
+	}
+	var mu sync.Mutex
+	finished, detached := false, false
+	unlist := func() {}
+	started := time.Now()
+	timer := time.AfterFunc(after, func() {
+		mu.Lock()
+		if finished {
+			mu.Unlock()
+			return
+		}
+		detached = true
+		// 先登记再放开：后面拿到回复权的那一轮组装上下文时一定看得到它。
+		unlist = r.detachedTurns.add(event, started)
+		mu.Unlock()
+		r.turnGateMu.Lock()
+		if gate := r.turnGates[key]; gate != nil && steer != nil && gate.steer == steer {
+			gate.steer = nil
+		}
+		r.turnGateMu.Unlock()
+		log.Printf("diana session turn detached: key=%s message=%s after=%s", key, event.MessageID, time.Since(started).Round(time.Second))
+		release()
+	})
+	return func() bool {
+		timer.Stop()
+		mu.Lock()
+		defer mu.Unlock()
+		finished = true
+		unlist()
+		return detached
 	}
 }
 
