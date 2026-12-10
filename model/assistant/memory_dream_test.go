@@ -527,7 +527,8 @@ func TestDreamReadsLogAndSearchesBacklog(t *testing.T) {
 	// 检索走主聊天的 search 后端，会话和时间范围由做梦定死，模型传的 group_id、from_time 不算数。
 	if toolResult.Role != llm.RoleTool || toolResult.ToolName != "search" ||
 		!strings.Contains(toolResult.Content, "三米二的幕布进不了电梯") || !strings.Contains(toolResult.Content, `"group_id":"9003"`) ||
-		!strings.Contains(toolResult.Content, "2026-12-09 11:13:01 ~ 2026-12-09 16:13:00") {
+		!strings.Contains(toolResult.Content, cursor.Add(time.Second).In(profileLocation("bot-main")).Format("2006-01-02 15:04:05")+" ~ "+
+			cursor.Add(300*time.Minute).In(profileLocation("bot-main")).Format("2006-01-02 15:04:05")) {
 		t.Fatalf("search should hit the backlog of this session only: %#v", toolResult)
 	}
 	if record.MessageCount != 300 || !record.WindowEnd.Equal(cursor.Add(300*time.Minute)) || record.InputTokens != 150 {
