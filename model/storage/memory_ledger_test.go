@@ -247,3 +247,47 @@ VALUES ('ev-1', 'bot:group:1', 'group', '1', 'u1', 'm1', ?, ?, 'done', 1, ?, ?, 
 		t.Fatalf("prunedInbound=%d err=%v, want 1", prunedInbound, err)
 	}
 }
+
+// 启动补积压按会话取最近一次没失败的做梦：更早的和失败的都不算。
+func TestListDreamCursorsTakesLatestNonFailedDreamPerSession(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "ledger.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	base := time.Date(2026, 12, 9, 3, 0, 0, 0, time.UTC)
+	record := func(session, status, stage string, created, windowEnd time.Time) {
+		t.Helper()
+		if _, err := store.RecordMemoryLedger(ctx, assistant.MemoryLedgerRecord{
+			BotProfileID: "bot-a", Session: session, Stage: stage, Status: status,
+			WindowEnd: windowEnd, CreatedAt: created,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	record("bot-a:group:1001", assistant.MemoryLedgerStatusApplied, assistant.MemoryLedgerStageDream, base, base.Add(-time.Hour))
+	record("bot-a:group:1001", assistant.MemoryLedgerStatusApplied, assistant.MemoryLedgerStageDream, base.Add(2*time.Hour), base.Add(90*time.Minute))
+	record("bot-a:group:1001", assistant.MemoryLedgerStatusFailed, assistant.MemoryLedgerStageDream, base.Add(5*time.Hour), base.Add(4*time.Hour))
+	record("bot-a:group:1001", assistant.MemoryLedgerStatusApplied, assistant.MemoryLedgerStageWindow, base.Add(6*time.Hour), base.Add(6*time.Hour))
+	record("bot-a:group:1002", assistant.MemoryLedgerStatusApplied, assistant.MemoryLedgerStageDream, base.Add(time.Hour), base.Add(30*time.Minute))
+
+	cursors, err := store.ListDreamCursors(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]assistant.SessionDreamCursor{}
+	for _, cursor := range cursors {
+		got[cursor.Session] = cursor
+	}
+	if len(got) != 2 {
+		t.Fatalf("cursors = %#v", cursors)
+	}
+	if c := got["bot-a:group:1001"]; c.ProfileID != "bot-a" || !c.At.Equal(base.Add(2*time.Hour)) || !c.WindowEnd.Equal(base.Add(90*time.Minute)) {
+		t.Fatalf("group 1001 cursor = %#v", c)
+	}
+	if c := got["bot-a:group:1002"]; !c.At.Equal(base.Add(time.Hour)) || !c.WindowEnd.Equal(base.Add(30*time.Minute)) {
+		t.Fatalf("group 1002 cursor = %#v", c)
+	}
+}

@@ -177,6 +177,10 @@ func memoryLedgerWhere(filter assistant.MemoryLedgerFilter, includeCursor bool) 
 		conditions = append(conditions, "stage = ?")
 		args = append(args, stage)
 	}
+	if session := strings.TrimSpace(filter.Session); session != "" {
+		conditions = append(conditions, "session = ?")
+		args = append(args, session)
+	}
 	if filter.Statuses != nil && len(filter.Statuses) == 0 {
 		conditions = append(conditions, "0")
 	} else if len(filter.Statuses) > 0 {
@@ -412,4 +416,40 @@ WHERE id IN (SELECT id FROM memory_ledger WHERE created_at < ? ORDER BY created_
 			return total, nil
 		}
 	}
+}
+
+// ListDreamCursors 返回每个会话最近一次没失败的做梦（时间和整理到的位置）。
+func (s *SQLiteStore) ListDreamCursors(ctx context.Context) ([]assistant.SessionDreamCursor, error) {
+	defer s.observeStorage(ctx, "ListDreamCursors", "read")()
+	if s == nil || s.db == nil {
+		return nil, nil
+	}
+	// SQLite 里只有一个 MAX 的聚合查询，其余裸列取自 MAX 所在的那一行。
+	rows, err := s.eventReader().QueryContext(ctx, `
+SELECT bot_profile_id, session, MAX(created_at), window_end
+FROM memory_ledger
+WHERE stage = 'dream' AND status != 'failed' AND session != ''
+GROUP BY bot_profile_id, session`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var out []assistant.SessionDreamCursor
+	for rows.Next() {
+		var profileID, session string
+		var createdNano, windowEndNano int64
+		if err := rows.Scan(&profileID, &session, &createdNano, &windowEndNano); err != nil {
+			return nil, err
+		}
+		if createdNano <= 0 {
+			continue
+		}
+		item := assistant.SessionDreamCursor{ProfileID: profileID, Session: session}
+		item.At = time.Unix(0, createdNano).UTC()
+		if windowEndNano > 0 {
+			item.WindowEnd = time.Unix(0, windowEndNano).UTC()
+		}
+		out = append(out, item)
+	}
+	return out, rows.Err()
 }
