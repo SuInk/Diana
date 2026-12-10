@@ -286,11 +286,15 @@ func TestGroupOutboundBackoffDropsWhenReplyDeadlineInterruptsRetry(t *testing.T)
 	channel.alwaysFail["123456"] = true
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
 	policy := fastOutboundDeliveryPolicy()
-	policy.InitialDelay = 100 * time.Millisecond
-	policy.MaximumDelay = 100 * time.Millisecond
-	policy.FailureWindow = time.Second
-	ctx, cancel := context.WithTimeout(withOutboundDeliveryPolicy(context.Background(), policy), 5*time.Millisecond)
+	policy.InitialDelay = 900 * time.Millisecond
+	policy.MaximumDelay = 900 * time.Millisecond
+	policy.FailureWindow = 10 * time.Second
+	ctx, cancel := context.WithCancel(withOutboundDeliveryPolicy(context.Background(), policy))
 	defer cancel()
+	// 期限从第一次发送开始算，落在退避等待里。原来是建 ctx 时就起一个 5ms 的期限，
+	// CI 机器一忙，第一次发送前就到期了，走的是「一次都没发过」的分支，测试随机失败。
+	var once sync.Once
+	channel.onSend = func() { once.Do(func() { time.AfterFunc(50*time.Millisecond, cancel) }) }
 
 	err := runtime.send(ctx, MessageEvent{Kind: EventKindGroup, GroupID: "123456"}, "drop without regenerating")
 	if !errors.Is(err, errOutboundDeliveryDropped) {
@@ -436,6 +440,7 @@ type scriptedBackoffChannel struct {
 	messages          map[string][]OutgoingMessage
 	apiActions        []string
 	listAttempts      int
+	onSend            func()
 }
 
 func newScriptedBackoffChannel(groupIDs ...string) *scriptedBackoffChannel {
@@ -459,6 +464,9 @@ func (c *scriptedBackoffChannel) Send(_ context.Context, msg OutgoingMessage) er
 	groupID := msg.GroupID
 	c.attempts[groupID] = append(c.attempts[groupID], msg.Text)
 	c.messages[groupID] = append(c.messages[groupID], msg)
+	if c.onSend != nil {
+		c.onSend()
+	}
 	if len(c.attemptErrors) > 0 {
 		err := c.attemptErrors[0]
 		c.attemptErrors = c.attemptErrors[1:]
