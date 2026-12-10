@@ -16,6 +16,7 @@ import (
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/applog"
+	"github.com/SuInk/diana/model/billing"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -158,10 +159,17 @@ func (r *Runtime) recordLLMUsage(ctx context.Context, event MessageEvent, provid
 			entry.Metadata["decode_tokens_per_second"] = decode
 		}
 	}
+	// 供应商是答出这次调用的那个配置档（降级后可能不是排第一的那个），计费按它分账。
+	if served, ok := servedLLMProfile(ctx); ok {
+		entry.Metadata["provider_id"] = served.ID
+		entry.Metadata["provider_name"] = served.Name
+	}
 	if usage.InputTokens == 0 && usage.OutputTokens == 0 && usage.TotalTokens == 0 {
 		// 调用确实发生了，只是上游没报用量。标出来，免得被当成「这次没花钱」。
 		entry.Metadata["usage_missing"] = true
 	}
+	// 折算费用：金额和当时的单价写进这条日志，同时累加进按日汇总表。
+	r.billUsage(ctx, event, model, billing.Usage{Input: usage.InputTokens, Output: usage.OutputTokens, CachedInput: usage.CachedInputTokens}, purpose, entry.Metadata)
 	// 调用方的 ctx 可能正好在这时到期或被取消（带超时的旁路调用很常见），用它写日志
 	// 会把刚花掉的用量丢掉。
 	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)

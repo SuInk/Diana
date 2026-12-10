@@ -231,7 +231,8 @@ import {
   House,
   Newspaper,
   Users,
-  Wrench
+  Wrench,
+  Receipt
 } from "@lucide/vue";
 import { currentView, navItemForView, navSections, navigate, type ViewID } from "./router";
 import { markSpaceSeen, refreshSpaceUnread, spaceUnread } from "./lib/space-unread";
@@ -280,6 +281,7 @@ const MemoryView = lazyView(() => import("./views/MemoryView.vue"));
 const HomeView = lazyView(() => import("./views/HomeView.vue"));
 const SettingsView = lazyView(() => import("./views/SettingsView.vue"));
 const WorkspaceView = lazyView(() => import("./views/WorkspaceView.vue"));
+const BillingView = lazyView(() => import("./views/BillingView.vue"));
 
 const VIEW_CACHE_LIMIT = 16;
 
@@ -305,6 +307,7 @@ const viewComponents: Record<ViewID, Component> = {
   logs: RecordsView,
   favorability: RecordsView,
   ledger: RecordsView,
+  billing: BillingView,
   settings: SettingsView
 };
 
@@ -427,6 +430,7 @@ const viewTitles: Record<ViewID, string> = {
   logs: "运行记录",
   favorability: "运行记录",
   ledger: "运行记录",
+  billing: "费用",
   settings: "设置"
 };
 
@@ -569,6 +573,7 @@ function navIcon(id: ViewID): Component {
     logs: FileClock,
     favorability: Heart,
     ledger: BookOpenCheck,
+    billing: Receipt,
     settings: Wrench
   };
   return icons[id] ?? LayoutGrid;

@@ -32,6 +32,8 @@ type llmAttemptFailure struct {
 type llmAttemptCollector struct {
 	mu       sync.Mutex
 	failures []llmAttemptFailure
+	// served 是最终答出这次调用的供应商（配置档）；没经过降级 provider 的直连调用为空。
+	served *llm.Profile
 }
 
 type llmAttemptCollectorKey struct{}
@@ -60,6 +62,37 @@ func noteLLMAttemptFailure(ctx context.Context, profile llm.Profile, req llm.Gen
 		err:     err,
 		elapsed: elapsed,
 	})
+}
+
+// noteLLMAttemptServed 记下最终成功的那一档，计费按它归到供应商名下。
+func noteLLMAttemptServed(ctx context.Context, profile llm.Profile) {
+	if ctx == nil {
+		return
+	}
+	collector, _ := ctx.Value(llmAttemptCollectorKey{}).(*llmAttemptCollector)
+	if collector == nil {
+		return
+	}
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	collector.served = &profile
+}
+
+// servedLLMProfile 取 noteLLMAttemptServed 记下的供应商。
+func servedLLMProfile(ctx context.Context) (llm.Profile, bool) {
+	if ctx == nil {
+		return llm.Profile{}, false
+	}
+	collector, _ := ctx.Value(llmAttemptCollectorKey{}).(*llmAttemptCollector)
+	if collector == nil {
+		return llm.Profile{}, false
+	}
+	collector.mu.Lock()
+	defer collector.mu.Unlock()
+	if collector.served == nil {
+		return llm.Profile{}, false
+	}
+	return *collector.served, true
 }
 
 func (c *llmAttemptCollector) snapshot() []llmAttemptFailure {

@@ -1,0 +1,658 @@
+<!-- Copyright (c) 2025-now SuInk.
+     Licensed under the Limited Redistribution License in the repository root. -->
+
+<template>
+  <div>
+    <header class="view-header">
+      <div class="view-title">
+        <p>按模型单价把每次调用折算成钱，按天、模型、群和用途统计花费</p>
+      </div>
+      <div class="view-actions">
+        <button v-if="dirty" class="btn" type="button" :disabled="saving" @click="resetDraft">放弃修改</button>
+        <button v-if="dirty" class="btn primary" type="button" :disabled="saving" @click="save">
+          <Save :size="15" aria-hidden="true" />
+          {{ saving ? "保存中…" : "保存设置" }}
+        </button>
+        <button class="btn" type="button" :disabled="loading" @click="loadAll">
+          <RefreshCw :size="15" :class="{ spin: loading }" aria-hidden="true" />
+          刷新
+        </button>
+      </div>
+    </header>
+
+    <div class="stack">
+      <div class="billing-toolbar">
+        <div class="segmented" role="tablist" aria-label="费用页分区">
+          <button v-for="item in tabs" :key="item.id" type="button" role="tab" :aria-selected="tab === item.id" :class="{ active: tab === item.id }" @click="tab = item.id">
+            {{ item.label }}<span v-if="item.id === 'prices' && unpricedModels" class="tab-dot" :title="`${unpricedModels} 个模型未定价`" />
+          </button>
+        </div>
+        <!-- 常用四档平铺，长跨度与自定义收进下拉，和总览页同一个节奏。 -->
+        <div v-if="tab === 'overview'" class="range-controls">
+          <div class="segmented" role="radiogroup" aria-label="常用统计范围">
+            <button v-for="option in billingQuickRanges" :key="option.value" type="button" role="radio" :aria-checked="rangeKey === option.value" :class="{ active: rangeKey === option.value }" @click="selectRange(option.value)">
+              {{ option.label }}
+            </button>
+          </div>
+          <AppSelect
+            class="extra-range-select"
+            :class="{ 'is-selected': Boolean(extraRangeValue) }"
+            aria-label="更多统计范围"
+            placeholder="更多范围"
+            :model-value="extraRangeValue"
+            :options="billingExtraRanges"
+            @update:model-value="selectRange($event as BillingRangeKey)"
+          />
+          <DateRangePicker v-if="rangeKey === 'custom'" v-model:from="customFrom" v-model:to="customTo" :open-signal="datePickerSignal" @change="reloadOverview" />
+        </div>
+      </div>
+
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
+
+      <!-- 总览 -->
+      <template v-if="tab === 'overview'">
+        <div class="stat-grid billing-stats">
+          <StatCard :label="rangeLabel" :loading="!overview" :value="money(overview?.window.cost_micros)" :foot="windowFoot">
+            <template #icon><Receipt :size="14" aria-hidden="true" /></template>
+          </StatCard>
+          <StatCard v-if="rangeKey !== 'today'" label="今日" :loading="!overview" :value="money(overview?.today.cost_micros)" :foot="callsFoot(overview?.today)">
+            <template #icon><CalendarDays :size="14" aria-hidden="true" /></template>
+          </StatCard>
+          <StatCard v-if="rangeKey !== 'this-month'" label="本月" :loading="!overview" :value="money(overview?.month.cost_micros)" :foot="monthFoot">
+            <template #icon><CalendarRange :size="14" aria-hidden="true" /></template>
+          </StatCard>
+        </div>
+
+        <p v-if="overview?.window.unpriced_calls" class="unpriced-note">
+          <CircleHelp :size="14" aria-hidden="true" />
+          <span>{{ formatCount(overview.window.unpriced_calls) }} 次调用没有单价，未计入金额</span>
+          <button type="button" class="link-button" @click="tab = 'prices'">补单价</button>
+        </p>
+
+        <section class="card">
+          <div class="card-header"><h2>{{ weekly ? "每周花费" : "每日花费" }}</h2></div>
+          <div class="card-body">
+            <div v-if="!overview" class="daily-chart" aria-hidden="true">
+              <SkeletonBlock height="160px" />
+              <div class="chart-axis"><SkeletonBlock width="40px" height="14px" /><SkeletonBlock width="40px" height="14px" /></div>
+            </div>
+            <EmptyState v-else-if="!overview.window.calls" title="这段时间没有记账的调用" hint="计费上线前的调用只记了 token；可以在「价格」里用调用日志补齐历史。" />
+            <div v-else class="daily-chart" @mouseleave="hoverBar = -1">
+              <svg :viewBox="`0 0 ${chart.width} ${chart.height}`" preserveAspectRatio="none" role="img" :aria-label="`${overview.from} 到 ${overview.to} 的花费柱状图`">
+                <line v-for="tick in chart.ticks" :key="tick.y" :x1="0" :x2="chart.width" :y1="tick.y" :y2="tick.y" class="grid-line" />
+                <g v-for="(bar, index) in chart.bars" :key="bar.day">
+                  <rect :x="bar.slotX" y="0" :width="bar.slotWidth" :height="chart.height" fill="transparent" @mouseenter="hoverBar = index" />
+                  <path :d="bar.path" class="bar" :class="{ active: hoverBar === index, partial: bar.partial }" />
+                </g>
+              </svg>
+              <div class="chart-axis">
+                <span>{{ shortDay(buckets[0]?.day) }}</span>
+                <span>峰值 {{ money(chart.max) }}</span>
+                <span>{{ shortDay(buckets[buckets.length - 1]?.end) }}</span>
+              </div>
+              <div v-if="hoverBar >= 0 && buckets[hoverBar]" class="chart-tip" :style="{ left: `${Math.min(85, Math.max(15, ((hoverBar + 0.5) / buckets.length) * 100))}%` }">
+                <strong>{{ buckets[hoverBar].label }}</strong>
+                <small v-if="buckets[hoverBar].partial" class="warn-text">区间开头只覆盖 {{ buckets[hoverBar].days }} 天，不是整周</small>
+                <span>{{ money(buckets[hoverBar].cost_micros) }}</span>
+                <small>{{ formatCount(buckets[hoverBar].calls) }} 次调用 · {{ formatTokens(buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens) }} Token</small>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header"><h2>按模型</h2><span class="card-sub">实际调用的模型，含判断、记忆、识图等后台调用</span></div>
+          <div class="card-body table-wrap">
+            <table class="billing-table">
+              <thead><tr><th>模型</th><th>花费</th><th class="col-wide">占比</th><th>调用</th><th class="col-wide">输入</th><th class="col-wide">输出</th><th class="col-wide">缓存命中</th></tr></thead>
+              <tbody>
+                <tr v-for="row in overview?.by_model ?? []" :key="row.key">
+                  <td>
+                    <span class="mono">{{ row.key || "未知模型" }}</span>
+                    <small v-if="row.unpriced_calls" class="warn-text">{{ formatCount(row.unpriced_calls) }} 次未定价</small>
+                    <small class="narrow-only">{{ share(row.cost_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
+                  </td>
+                  <td><strong>{{ money(row.cost_micros) }}</strong></td>
+                  <td class="col-wide">{{ share(row.cost_micros) }}</td>
+                  <td>{{ formatCount(row.calls) }}</td>
+                  <td class="col-wide">{{ formatTokens(row.input_tokens) }}</td>
+                  <td class="col-wide">{{ formatTokens(row.output_tokens) }}</td>
+                  <td class="col-wide">{{ formatTokens(row.cached_input_tokens) }}</td>
+                </tr>
+                <tr v-if="overview && !overview.by_model.length"><td colspan="7" class="muted">暂无记录</td></tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+
+        <div class="billing-split">
+          <section class="card">
+            <div class="card-header"><h2>按供应商</h2><span class="card-sub">按实际答出调用的那一家算，降级到备用的归备用</span></div>
+            <div class="card-body table-wrap">
+              <table class="billing-table">
+                <thead><tr><th>供应商</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in overview?.by_provider ?? []" :key="row.key">
+                    <td>
+                      <template v-if="row.key">{{ row.name || row.key }}</template>
+                      <template v-else>未记录供应商<small>直连调用，或计费上线前的记录</small></template>
+                    </td>
+                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
+                    <td>{{ share(row.cost_micros) }}</td>
+                    <td>{{ formatCount(row.calls) }}</td>
+                  </tr>
+                  <tr v-if="overview && !overview.by_provider.length"><td colspan="4" class="muted">暂无记录</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="card">
+            <div class="card-header"><h2>按群</h2><span class="card-sub">私聊和后台调用不进群排行</span></div>
+            <div class="card-body table-wrap">
+              <table class="billing-table">
+                <thead><tr><th>群聊</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in (overview?.by_group ?? []).slice(0, 20)" :key="row.key">
+                    <td>{{ groupName(row.group_id ?? "") }}<small>{{ row.group_id }}<template v-if="!botScope"> · {{ formatBotProfileLabel(row.profile_id) }}</template></small></td>
+                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
+                    <td>{{ share(row.cost_micros) }}</td>
+                    <td>{{ formatCount(row.calls) }}</td>
+                  </tr>
+                  <tr v-if="overview && !overview.by_group.length"><td colspan="4" class="muted">暂无群聊花费</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section class="card">
+            <div class="card-header"><h2>按用途</h2><span class="card-sub">钱花在回复、判断还是后台任务上</span></div>
+            <div class="card-body table-wrap">
+              <table class="billing-table">
+                <thead><tr><th>用途</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+                <tbody>
+                  <tr v-for="row in overview?.by_purpose ?? []" :key="row.key">
+                    <td>{{ usagePurposeLabel(row.key) }}</td>
+                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
+                    <td>{{ share(row.cost_micros) }}</td>
+                    <td>{{ formatCount(row.calls) }}</td>
+                  </tr>
+                  <tr v-if="overview && !overview.by_purpose.length"><td colspan="4" class="muted">暂无记录</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+        </div>
+
+        <section v-if="!botScope && (overview?.by_profile.length ?? 0) > 1" class="card">
+          <div class="card-header"><h2>按机器人</h2></div>
+          <div class="card-body table-wrap">
+            <table class="billing-table">
+              <thead><tr><th>机器人</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
+              <tbody>
+                <tr v-for="row in overview?.by_profile ?? []" :key="row.key">
+                  <td>{{ formatBotProfileLabel(row.profile_id) }}</td>
+                  <td><strong>{{ money(row.cost_micros) }}</strong></td>
+                  <td>{{ share(row.cost_micros) }}</td>
+                  <td>{{ formatCount(row.calls) }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </template>
+
+      <!-- 价格 -->
+      <template v-else-if="tab === 'prices' && draft">
+        <section class="card">
+          <div class="card-header"><h2>计价设置</h2></div>
+          <div class="card-body form-grid">
+            <div class="field">
+              <label>显示币种</label>
+              <div class="segmented" role="radiogroup" aria-label="显示币种">
+                <button type="button" role="radio" :aria-checked="draft.currency === 'USD'" :class="{ active: draft.currency === 'USD' }" @click="draft.currency = 'USD'">美元 $</button>
+                <button type="button" role="radio" :aria-checked="draft.currency === 'CNY'" :class="{ active: draft.currency === 'CNY' }" @click="draft.currency = 'CNY'">人民币 ¥</button>
+              </div>
+              <span class="hint">账本始终按美元记，币种只影响显示和输入</span>
+            </div>
+            <div v-if="draft.currency === 'CNY'" class="field">
+              <label for="billing-rate">美元兑人民币汇率</label>
+              <input id="billing-rate" v-model.number="draft.cny_per_usd" class="input" type="number" min="0.01" step="0.01" />
+              <span class="hint">改汇率不改历史账，只改显示</span>
+            </div>
+            <div class="field">
+              <label for="billing-multiplier">目录价倍率</label>
+              <input id="billing-multiplier" v-model.number="draft.multiplier" class="input" type="number" min="0" step="0.05" />
+              <span class="hint">乘在 models.dev 原厂价上，表达中转站折扣，如 0.5 为五折；手动覆盖价不受影响</span>
+            </div>
+            <div class="field">
+              <label for="billing-backfill">用调用日志补齐历史</label>
+              <div class="backfill-row">
+                <AppSelect id="billing-backfill" v-model="backfillDays" :options="backfillOptions" />
+                <button class="btn" type="button" :disabled="backfilling" @click="runBackfill">{{ backfilling ? "补齐中…" : "补齐" }}</button>
+              </div>
+              <span class="hint">只补账本里完全没有记录的日子，按现在的单价折算；受调用日志保留期限制</span>
+            </div>
+          </div>
+        </section>
+
+        <section class="card">
+          <div class="card-header">
+            <h2>模型单价</h2>
+            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次 models.dev 原厂价</span>
+          </div>
+          <div class="card-body">
+            <form class="add-override" @submit.prevent="startOverride(newModel)">
+              <input v-model="newModel" class="input" placeholder="输入模型名，给它手动定价" aria-label="新覆盖价的模型名" />
+              <button class="btn" type="submit" :disabled="!newModel.trim()"><Plus :size="15" aria-hidden="true" />添加覆盖价</button>
+            </form>
+            <div class="table-wrap">
+              <table class="billing-table prices">
+                <thead><tr><th>模型</th><th>近 90 天</th><th>来源</th><th>输入</th><th>输出</th><th>缓存读</th><th>按次</th><th /></tr></thead>
+                <tbody>
+                  <template v-for="row in priceRows" :key="row.model">
+                    <tr :class="{ unpriced: !row.priced && !draftOverride(row.model) }">
+                      <td><span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note">{{ draftOverride(row.model)?.note }}</small></td>
+                      <td>{{ row.calls ? `${formatCount(row.calls)} 次 · ${money(row.cost_micros)}` : "—" }}</td>
+                      <td>
+                        <span v-if="draftOverride(row.model)" class="badge accent">手动覆盖</span>
+                        <span v-else-if="row.catalog" class="badge" :title="`models.dev 采信 ${row.catalog_provider} 的标价`">models.dev · {{ row.catalog_provider }}<template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
+                        <span v-else class="badge warn">未定价</span>
+                      </td>
+                      <template v-if="effectivePrice(row)">
+                        <td>{{ unit(effectivePrice(row)!.input) }}</td>
+                        <td>{{ unit(effectivePrice(row)!.output) }}</td>
+                        <td>{{ unit(effectivePrice(row)!.cache_read) }}</td>
+                        <td>{{ effectivePrice(row)!.per_call ? money(Math.round(effectivePrice(row)!.per_call! * 1_000_000)) : "—" }}</td>
+                      </template>
+                      <td v-else colspan="4" class="muted">没有单价，调用不计入金额</td>
+                      <td class="row-actions">
+                        <button class="btn small" type="button" @click="startOverride(row.model)">{{ draftOverride(row.model) ? "编辑" : "覆盖" }}</button>
+                        <button v-if="draftOverride(row.model)" class="btn small ghost danger" type="button" @click="removeOverride(row.model)">移除</button>
+                      </td>
+                    </tr>
+                    <tr v-if="editing && editing.model.toLowerCase() === row.model.toLowerCase()" class="edit-row">
+                      <td colspan="8">
+                        <form class="override-form" @submit.prevent="commitOverride">
+                          <div class="field"><label>输入 / 百万 token</label><input v-model.number="editing.input" class="input" type="number" min="0" step="any" required /></div>
+                          <div class="field"><label>输出 / 百万 token</label><input v-model.number="editing.output" class="input" type="number" min="0" step="any" required /></div>
+                          <div class="field"><label>缓存读 / 百万 token</label><input v-model.number="editing.cache_read" class="input" type="number" min="0" step="any" placeholder="留空按输入价" /></div>
+                          <div class="field"><label>按次</label><input v-model.number="editing.per_call" class="input" type="number" min="0" step="any" placeholder="0" /></div>
+                          <div class="field wide-note"><label>备注</label><input v-model="editing.note" class="input" placeholder="例如：某中转站 0.3 倍" /></div>
+                          <div class="override-actions">
+                            <button v-if="row.catalog" class="btn small ghost" type="button" @click="fillFromCatalog(row)">填入原厂价</button>
+                            <button class="btn small" type="button" @click="editing = null">取消</button>
+                            <button class="btn small primary" type="submit">确定</button>
+                          </div>
+                          <p class="hint">按「{{ draft.currency === "CNY" ? "人民币" : "美元" }}」填写；确定后还需点右上角「保存设置」才生效</p>
+                        </form>
+                      </td>
+                    </tr>
+                  </template>
+                  <tr v-if="pricesLoaded && !priceRows.length"><td colspan="8" class="muted">还没有调用记录。可以先输入模型名添加覆盖价。</td></tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </section>
+      </template>
+    </div>
+  </div>
+</template>
+
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { CalendarDays, CalendarRange, CircleHelp, Plus, Receipt, RefreshCw, Save } from "@lucide/vue";
+import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
+import DateRangePicker from "../components/DateRangePicker.vue";
+import EmptyState from "../components/EmptyState.vue";
+import SkeletonBlock from "../components/SkeletonBlock.vue";
+import StatCard from "../components/StatCard.vue";
+import {
+  backfillBilling, getBillingOverview, getBillingPrices, listBotGroups, saveBillingSettings,
+  type BillingAmount, type BillingOverview, type BillingPriceOverride, type BillingPriceRow, type BillingSettings, type BotGroupSummary
+} from "../api";
+import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
+import {
+  billingExtraRanges, billingQuickRanges, bucketDailyCosts, displayToUSD, formatLocalDay, formatMoney, formatUnitPrice,
+  projectPeriodSpend, resolveBillingRange, usdToDisplay, type BillingRangeKey
+} from "../lib/billing";
+import { usagePurposeLabel } from "../lib/llm-usage";
+import { toastError, toastSuccess } from "../lib/toast";
+
+type Tab = "overview" | "prices";
+const tabs: { id: Tab; label: string }[] = [
+  { id: "overview", label: "统计" },
+  { id: "prices", label: "价格" }
+];
+const TAB_KEY = "diana:billing-tab";
+const RANGE_KEY = "diana:billing-range";
+const tab = ref<Tab>(readStored(TAB_KEY) === "prices" ? "prices" : "overview");
+const allRanges = [...billingQuickRanges, ...billingExtraRanges];
+const rangeKey = ref<BillingRangeKey>(allRanges.find((item) => item.value === readStored(RANGE_KEY) && item.value !== "custom")?.value ?? "30d");
+const extraRangeValue = computed(() => (billingExtraRanges.some((item) => item.value === rangeKey.value) ? rangeKey.value : ""));
+const customFrom = ref("");
+const customTo = ref("");
+const datePickerSignal = ref(0);
+const loading = ref(false);
+const saving = ref(false);
+const backfilling = ref(false);
+const error = ref("");
+const overview = ref<BillingOverview | null>(null);
+const saved = ref<BillingSettings | null>(null);
+const draft = ref<BillingSettings | null>(null);
+const prices = ref<BillingPriceRow[]>([]);
+const pricesLoaded = ref(false);
+const groups = ref<BotGroupSummary[]>([]);
+const hoverBar = ref(-1);
+const newModel = ref("");
+const backfillDays = ref("90");
+const backfillOptions: AppSelectOption[] = [
+  { value: "30", label: "近 30 天" },
+  { value: "90", label: "近 90 天" },
+  { value: "366", label: "近一年" },
+  { value: "731", label: "近两年" }
+];
+
+// 覆盖价编辑行里的数是按显示币种填的，确定时再换回美元。
+interface OverrideEdit { model: string; input: number; output: number; cache_read?: number; per_call?: number; note?: string }
+const editing = ref<OverrideEdit | null>(null);
+
+function readStored(key: string): string {
+  try { return window.localStorage.getItem(key) ?? ""; } catch { return ""; }
+}
+function store(key: string, value: string): void {
+  try { window.localStorage.setItem(key, value); } catch { /* 存不下不影响使用 */ }
+}
+watch(tab, (value) => store(TAB_KEY, value));
+
+const fallbackMoney = { currency: "USD" as const, cny_per_usd: 7.2 };
+const money = (micros?: number) => formatMoney(micros ?? 0, draft.value ?? saved.value ?? fallbackMoney);
+const unit = (usd?: number) => formatUnitPrice(usd, draft.value ?? fallbackMoney);
+const unitLabel = computed(() => `单价为每百万 token 的${draft.value?.currency === "CNY" ? "人民币" : "美元"}价`);
+const formatCount = (value: number) => value.toLocaleString("zh-CN");
+function formatTokens(value: number): string {
+  if (value >= 1e9) return `${(value / 1e9).toFixed(2)}B`;
+  if (value >= 1e6) return `${(value / 1e6).toFixed(2)}M`;
+  if (value >= 1e4) return `${(value / 1e3).toFixed(1)}K`;
+  return formatCount(value);
+}
+function callsFoot(amount?: BillingAmount): string {
+  return amount ? `${formatCount(amount.calls)} 次调用` : "";
+}
+const windowFoot = computed(() => {
+  const window = overview.value?.window;
+  if (!window) return "";
+  return `日均 ${money(Math.round(window.cost_micros / Math.max(1, overview.value!.daily.length)))}`;
+});
+const rangeLabel = computed(() => {
+  if (rangeKey.value === "custom") return "所选范围";
+  return allRanges.find((item) => item.value === rangeKey.value)?.label ?? "所选范围";
+});
+const monthFoot = computed(() => {
+  const month = overview.value?.month;
+  if (!month) return "";
+  const now = new Date();
+  const start = formatLocalDay(new Date(now.getFullYear(), now.getMonth(), 1));
+  return `月底约 ${money(projectPeriodSpend(month.cost_micros, start, "month"))}`;
+});
+function share(micros: number): string {
+  const total = overview.value?.window.cost_micros ?? 0;
+  return total > 0 ? `${((micros / total) * 100).toFixed(1)}%` : "—";
+}
+function shortDay(day?: string): string {
+  if (!day) return "";
+  const multiYear = overview.value && overview.value.from.slice(0, 4) !== overview.value.to.slice(0, 4);
+  return multiYear ? day : day.slice(5);
+}
+function groupName(id: string): string {
+  return groups.value.find((group) => group.group_id === id)?.group_name || "群聊";
+}
+
+const buckets = computed(() => bucketDailyCosts(overview.value?.daily ?? []));
+const weekly = computed(() => (overview.value?.daily.length ?? 0) > 92);
+const chart = computed(() => {
+  const width = 720;
+  const height = 160;
+  const max = Math.max(1, ...buckets.value.map((item) => item.cost_micros));
+  const slot = width / Math.max(1, buckets.value.length);
+  // 柱与柱之间留 2px 以上的空隙，柱顶 4px 圆角、底部贴基线；只有一两根时别撑满整行。
+  const barWidth = Math.max(2, Math.min(40, slot - 2));
+  const bars = buckets.value.map((item, index) => {
+    const h = item.cost_micros > 0 ? Math.max(2, (item.cost_micros / max) * (height - 8)) : 0;
+    const x = index * slot + (slot - barWidth) / 2;
+    const y = height - h;
+    const r = Math.min(4, barWidth / 2, h);
+    const path = h <= 0 ? "" : `M${x},${height} V${y + r} Q${x},${y} ${x + r},${y} H${x + barWidth - r} Q${x + barWidth},${y} ${x + barWidth},${y + r} V${height} Z`;
+    return { day: item.day, path, partial: item.partial, slotX: index * slot, slotWidth: slot };
+  });
+  const ticks = [0.25, 0.5, 0.75].map((ratio) => ({ y: height - ratio * (height - 8) }));
+  return { width, height, max, bars, ticks };
+});
+
+const priceRows = computed(() => {
+  const rows = [...prices.value];
+  // 草稿里新加、还没保存的覆盖价也列出来。
+  for (const item of draft.value?.overrides ?? []) {
+    if (!rows.some((row) => row.model.toLowerCase() === item.model.toLowerCase())) {
+      rows.push({ model: item.model, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: true });
+    }
+  }
+  if (editing.value && !rows.some((row) => row.model.toLowerCase() === editing.value!.model.toLowerCase())) {
+    rows.unshift({ model: editing.value.model, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: false });
+  }
+  return rows;
+});
+const unpricedModels = computed(() => prices.value.filter((row) => !row.priced && row.calls > 0 && !draftOverride(row.model)).length);
+
+function draftOverride(model: string): BillingPriceOverride | undefined {
+  return draft.value?.overrides.find((item) => item.model.toLowerCase() === model.toLowerCase());
+}
+
+/** 按草稿算这一行生效的单价（美元），让改倍率、改覆盖价在保存前就能看到效果。 */
+function effectivePrice(row: BillingPriceRow): { input: number; output: number; cache_read?: number; per_call?: number } | null {
+  const override = draftOverride(row.model);
+  if (override) return override;
+  if (!row.catalog) return null;
+  const multiplier = draft.value?.multiplier ?? 1;
+  return { input: row.catalog.input * multiplier, output: row.catalog.output * multiplier, cache_read: (row.catalog.cache_read ?? 0) * multiplier };
+}
+
+function startOverride(model: string): void {
+  const name = model.trim();
+  if (!name || !draft.value) return;
+  const existing = draftOverride(name);
+  const settings = draft.value;
+  const show = (usd?: number) => (usd ? usdToDisplay(usd, settings) : undefined);
+  editing.value = existing
+    ? { model: existing.model, input: usdToDisplay(existing.input, settings), output: usdToDisplay(existing.output, settings), cache_read: show(existing.cache_read), per_call: show(existing.per_call), note: existing.note }
+    : { model: name, input: 0, output: 0 };
+  newModel.value = "";
+  if (!existing) {
+    const row = prices.value.find((item) => item.model.toLowerCase() === name.toLowerCase());
+    if (row?.catalog) fillFromCatalog(row);
+    else void lookupCatalog(name);
+  }
+}
+
+async function lookupCatalog(model: string): Promise<void> {
+  try {
+    const result = await getBillingPrices(model);
+    const row = result.models.find((item) => item.model.toLowerCase() === model.toLowerCase());
+    if (row?.catalog && editing.value?.model.toLowerCase() === model.toLowerCase() && !editing.value.input && !editing.value.output) fillFromCatalog(row);
+  } catch { /* 查不到参考价就手填 */ }
+}
+
+function fillFromCatalog(row: BillingPriceRow): void {
+  if (!editing.value || !row.catalog || !draft.value) return;
+  editing.value.input = usdToDisplay(row.catalog.input, draft.value);
+  editing.value.output = usdToDisplay(row.catalog.output, draft.value);
+  editing.value.cache_read = row.catalog.cache_read ? usdToDisplay(row.catalog.cache_read, draft.value) : undefined;
+}
+
+function commitOverride(): void {
+  if (!editing.value || !draft.value) return;
+  const settings = draft.value;
+  const edit = editing.value;
+  const toUSD = (value?: number) => (value ? displayToUSD(Number(value), settings) : 0);
+  const next: BillingPriceOverride = {
+    model: edit.model, input: toUSD(edit.input), output: toUSD(edit.output),
+    cache_read: toUSD(edit.cache_read) || undefined, per_call: toUSD(edit.per_call) || undefined, note: edit.note?.trim() || undefined
+  };
+  const index = settings.overrides.findIndex((item) => item.model.toLowerCase() === edit.model.toLowerCase());
+  if (index >= 0) settings.overrides.splice(index, 1, next);
+  else settings.overrides.push(next);
+  editing.value = null;
+}
+
+function removeOverride(model: string): void {
+  if (!draft.value) return;
+  draft.value.overrides = draft.value.overrides.filter((item) => item.model.toLowerCase() !== model.toLowerCase());
+  if (editing.value?.model.toLowerCase() === model.toLowerCase()) editing.value = null;
+}
+
+const dirty = computed(() => Boolean(draft.value && saved.value && JSON.stringify(draft.value) !== JSON.stringify(saved.value)));
+
+function adopt(settings: BillingSettings): void {
+  saved.value = settings;
+  draft.value = JSON.parse(JSON.stringify(settings)) as BillingSettings;
+}
+function resetDraft(): void {
+  if (saved.value) adopt(saved.value);
+  editing.value = null;
+}
+
+function selectRange(value: BillingRangeKey): void {
+  if (!value) return;
+  rangeKey.value = value;
+  if (value === "custom") {
+    if (!customFrom.value && !customTo.value) {
+      const preset = resolveBillingRange("7d");
+      customFrom.value = preset.from;
+      customTo.value = preset.to;
+    }
+    datePickerSignal.value++;
+  } else {
+    store(RANGE_KEY, value);
+  }
+  reloadOverview();
+}
+
+let generation = 0;
+async function loadOverview(): Promise<void> {
+  const request = ++generation;
+  const range = resolveBillingRange(rangeKey.value, new Date(), { from: customFrom.value, to: customTo.value });
+  const result = await getBillingOverview(range, botScope.value);
+  if (request !== generation) return;
+  overview.value = result;
+  if (!dirty.value) adopt(result.settings);
+}
+function reloadOverview(): void {
+  overview.value = null;
+  hoverBar.value = -1;
+  error.value = "";
+  void loadOverview().catch((cause) => { error.value = cause instanceof Error ? cause.message : "读取费用数据失败"; });
+}
+async function loadPrices(): Promise<void> {
+  const result = await getBillingPrices();
+  prices.value = result.models;
+  pricesLoaded.value = true;
+  if (!saved.value) adopt(result.settings);
+}
+async function loadAll(): Promise<void> {
+  loading.value = true;
+  error.value = "";
+  try {
+    await Promise.all([loadOverview(), loadPrices(), listBotGroups(false, "").then((response) => { groups.value = response.groups; }).catch(() => undefined)]);
+  } catch (cause) {
+    error.value = cause instanceof Error ? cause.message : "读取费用数据失败";
+  } finally {
+    loading.value = false;
+  }
+}
+
+async function save(): Promise<void> {
+  if (!draft.value) return;
+  if (editing.value) commitOverride();
+  saving.value = true;
+  try {
+    const result = await saveBillingSettings(draft.value);
+    adopt(result);
+    toastSuccess("计费设置已保存");
+    await Promise.all([loadOverview(), loadPrices()]);
+  } catch (cause) {
+    toastError(cause instanceof Error ? cause.message : "保存失败");
+  } finally {
+    saving.value = false;
+  }
+}
+
+async function runBackfill(): Promise<void> {
+  backfilling.value = true;
+  try {
+    const result = await backfillBilling(Number(backfillDays.value));
+    toastSuccess(result.filled_days ? `已补齐 ${result.filled_days} 天的记录` : "没有需要补齐的日子");
+    await Promise.all([loadOverview(), loadPrices()]);
+  } catch (cause) {
+    toastError(cause instanceof Error ? cause.message : "补齐失败");
+  } finally {
+    backfilling.value = false;
+  }
+}
+
+watch(botScope, reloadOverview);
+onMounted(() => { void loadAll(); });
+</script>
+
+<style scoped>
+.billing-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.range-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.extra-range-select { width: 124px; min-width: 116px; }
+.extra-range-select :deep(.app-select-trigger) { height: 32px; padding-inline: 10px; font-size: 12.5px; }
+.extra-range-select.is-selected :deep(.app-select-trigger) { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
+.tab-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--warn); vertical-align: middle; }
+.error { color: var(--err); }
+/* 窄屏统计卡排两列；三张时区间合计占满一行，今日和本月并排，别空出半格。 */
+@media (max-width: 520px) {
+  .billing-stats > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
+}
+.unpriced-note { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--warn); }
+.link-button { border: 0; padding: 0; background: none; color: var(--accent-strong); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
+.warn-text { color: var(--warn) !important; }
+.table-wrap { overflow-x: auto; container-type: inline-size; }
+.billing-table .narrow-only { display: none; }
+/* 卡片窄到放不下七列时，占比和 Token 收进模型名下面一行，表格不再横向滚动。 */
+@container (max-width: 560px) {
+  .billing-table .col-wide { display: none; }
+  .billing-table .narrow-only { display: block; }
+  .billing-table td:first-child { white-space: normal; word-break: break-all; }
+}
+.billing-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
+.billing-table th, .billing-table td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); }
+.billing-table th { font-weight: 600; color: var(--text-secondary); font-size: 12px; }
+.billing-table th:first-child, .billing-table td:first-child { text-align: left; }
+.billing-table td small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 3px; }
+.billing-table tr.unpriced td:first-child .mono { color: var(--warn); }
+.billing-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
+.billing-table tr.edit-row td { background: var(--accent-soft); white-space: normal; }
+.billing-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
+.daily-chart { position: relative; }
+.daily-chart svg { display: block; width: 100%; height: 160px; }
+.grid-line { stroke: var(--border); stroke-width: 1; vector-effect: non-scaling-stroke; }
+.bar { fill: var(--accent); opacity: 0.85; }
+.bar.active { opacity: 1; fill: var(--accent-strong); }
+.bar.partial { opacity: 0.4; }
+.bar.partial.active { opacity: 0.6; }
+.chart-axis { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
+.chart-tip { position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: 12px; white-space: nowrap; color: var(--text); }
+.chart-tip small { color: var(--muted); }
+.backfill-row { display: flex; gap: 8px; align-items: center; }
+.backfill-row :deep(.app-select) { flex: 1; min-width: 0; }
+.add-override { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.add-override .input { flex: 1; min-width: 200px; max-width: 420px; }
+.override-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 12px; align-items: end; text-align: left; padding: 4px 0; }
+.override-form .wide-note { grid-column: span 2; }
+.override-actions { display: flex; gap: 6px; justify-content: flex-end; grid-column: 1 / -1; }
+.override-form .hint { grid-column: 1 / -1; margin: 0; font-size: 11.5px; color: var(--muted); }
+@media (max-width: 640px) {
+  .override-form .wide-note { grid-column: 1 / -1; }
+}
+</style>

@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { bucketDailyCosts, displayToUSD, formatMoney, formatUnitPrice, projectPeriodSpend, resolveBillingRange, usdToDisplay } from "./billing.ts";
+
+const usd = { currency: "USD", cny_per_usd: 7.2 };
+const cny = { currency: "CNY", cny_per_usd: 7 };
+
+test("金额按币种换算，小额多留几位", () => {
+  assert.equal(formatMoney(12_345_678, usd), "$12.35");
+  assert.equal(formatMoney(2_000_000, cny), "¥14.00");
+  assert.equal(formatMoney(12_340, usd), "$0.012");
+  assert.equal(formatMoney(1_234, usd), "$0.0012");
+  assert.equal(formatMoney(0, usd), "$0.00");
+  assert.equal(formatMoney(Number.NaN, usd), "$0.00");
+});
+
+test("覆盖价输入按显示币种来回换算，存的始终是美元", () => {
+  assert.equal(usdToDisplay(10, cny), 70);
+  assert.equal(displayToUSD(70, cny), 10);
+  assert.equal(displayToUSD(5, usd), 5);
+  assert.equal(displayToUSD(5, { currency: "CNY", cny_per_usd: 0 }), 0);
+});
+
+test("单价显示", () => {
+  assert.equal(formatUnitPrice(2.5, usd), "$2.5");
+  assert.equal(formatUnitPrice(0, usd), "—");
+  assert.equal(formatUnitPrice(1, cny), "¥7");
+});
+
+test("按已过时间外推本周期花费，周期刚开始不外推", () => {
+  const now = new Date(2026, 11, 16, 0, 0, 0);
+  // 12 月过了 15 天，花了 15 → 31 天约 31。
+  assert.equal(projectPeriodSpend(15, "2026-12-01", "month", now), 31);
+  assert.equal(projectPeriodSpend(15, "2026-12-01", "month", new Date(2026, 11, 1, 1)), 15);
+  assert.equal(projectPeriodSpend(15, "bad", "month", now), 15);
+});
+
+test("范围档位换成两端都含的本地日期", () => {
+  const now = new Date(2026, 2, 15, 10);
+  assert.deepEqual(resolveBillingRange("today", now), { from: "2026-03-15", to: "2026-03-15" });
+  assert.deepEqual(resolveBillingRange("7d", now), { from: "2026-03-09", to: "2026-03-15" });
+  assert.deepEqual(resolveBillingRange("30d", now), { from: "2026-02-14", to: "2026-03-15" });
+  assert.deepEqual(resolveBillingRange("this-month", now), { from: "2026-03-01", to: "2026-03-15" });
+  // 上月是整月，2 月只有 28 天。
+  assert.deepEqual(resolveBillingRange("last-month", now), { from: "2026-02-01", to: "2026-02-28" });
+  assert.deepEqual(resolveBillingRange("last-month", new Date(2026, 0, 5)), { from: "2025-12-01", to: "2025-12-31" });
+  assert.deepEqual(resolveBillingRange("365d", now).from, "2025-03-16");
+  assert.deepEqual(resolveBillingRange("custom", now, { from: "2026-03-10", to: "2026-03-01" }), { from: "2026-03-01", to: "2026-03-10" });
+  assert.deepEqual(resolveBillingRange("custom", now, { from: "", to: "2026-03-10" }), { from: "2026-03-04", to: "2026-03-10" });
+});
+
+test("三个月以内按天出柱，更长按周从末尾往前合并", () => {
+  const day = (index) => ({ day: `d${index}`, cost_micros: 1, calls: 2, input_tokens: 3, output_tokens: 4 });
+  const daily = bucketDailyCosts(Array.from({ length: 92 }, (_, i) => day(i)));
+  assert.equal(daily.length, 92);
+  assert.equal(daily.some((item) => item.partial), false);
+  const weekly = bucketDailyCosts(Array.from({ length: 100 }, (_, i) => day(i)));
+  assert.equal(weekly.length, 15);
+  // 100 = 2 + 14×7：凑不满一周的是最早那根，最近一周完整。
+  assert.deepEqual([weekly[0].days, weekly[0].partial, weekly[0].cost_micros, weekly[0].label], [2, true, 2, "d0 ~ d1"]);
+  assert.deepEqual([weekly[14].days, weekly[14].partial, weekly[14].calls, weekly[14].label], [7, false, 14, "d93 ~ d99"]);
+});

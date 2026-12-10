@@ -25,6 +25,7 @@ export type ViewID =
   | "logs"
   | "favorability"
   | "ledger"
+  | "billing"
   | "settings";
 
 // NavGroupID 是侧边栏的分组。分组本来就存在，只是以前只写在下面这段注释里：
@@ -37,7 +38,7 @@ export interface NavGroup {
   label: string;
 }
 
-// 总览作为入口不分组，设置归入控制台自身的系统分组。
+// 总览和费用作为入口不分组，设置归入控制台自身的系统分组。
 export const navGroups: NavGroup[] = [
   { id: "setup", label: "配置" },
   { id: "capabilities", label: "能力" },
@@ -59,6 +60,7 @@ export interface NavItem {
 // 然后才是记忆、任务这些日常项，事件（含日志）属于出问题时才翻的记录页，放后面。
 export const navItems: NavItem[] = [
   { id: "dashboard", label: "总览", hint: "运行状态与实时事件" },
+  { id: "billing", label: "费用", hint: "模型调用花费统计与单价" },
   { id: "provider", label: "提供商", hint: "提供商接入、凭据与模型分组", group: "setup" },
   { id: "bot", label: "机器人", hint: "OneBot v11 接入与行为", group: "setup" },
   { id: "groups", label: "群管理", hint: "群管理员自助配置", group: "setup" },
@@ -98,7 +100,7 @@ export function navSections(): { group?: NavGroup; items: NavItem[] }[] {
   return sections;
 }
 
-const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "notebook", "world-book", "feed", "space", "self-notes", "plugins", "browser", "workspace", "logs", "favorability", "ledger", "settings"]);
+const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "notebook", "world-book", "feed", "space", "self-notes", "plugins", "browser", "workspace", "logs", "favorability", "ledger", "billing", "settings"]);
 
 // 首页：地址栏里是根路径，也是所有认不出来的地址的落点。
 const homeView: ViewID = "dashboard";

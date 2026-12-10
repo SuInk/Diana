@@ -1,0 +1,147 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package webui
+
+import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SuInk/diana/model/billing"
+	"github.com/SuInk/diana/model/storage"
+	"github.com/gin-gonic/gin"
+)
+
+func newBillingTestRouter(t *testing.T) (*gin.Engine, *storage.SQLiteStore) {
+	t.Helper()
+	gin.SetMode(gin.TestMode)
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "billing.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	handler := &BotHandler{logs: store, sqlite: store}
+	router := gin.New()
+	handler.registerBillingRoutes(router, "/api/assistant")
+	return router, store
+}
+
+func billingRequest(router *gin.Engine, method, path, body string) *httptest.ResponseRecorder {
+	recorder := httptest.NewRecorder()
+	request := httptest.NewRequest(method, path, strings.NewReader(body))
+	request.Header.Set("Content-Type", "application/json")
+	router.ServeHTTP(recorder, request)
+	return recorder
+}
+
+// 保存时校验并回填默认值；不合法的设置返回 400，库里的不变。
+func TestBillingSettingsEndpointValidates(t *testing.T) {
+	router, store := newBillingTestRouter(t)
+	ok := billingRequest(router, http.MethodPut, "/api/assistant/billing/settings", `{"currency":"CNY","overrides":[{"model":" relay-model ","input":1,"output":2}]}`)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", ok.Code, ok.Body.String())
+	}
+	bad := billingRequest(router, http.MethodPut, "/api/assistant/billing/settings", `{"overrides":[{"model":"x","input":-1}]}`)
+	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "单价") {
+		t.Fatalf("status=%d body=%s", bad.Code, bad.Body.String())
+	}
+	settings, err := store.BillingSettings(context.Background())
+	if err != nil || settings.Currency != billing.CurrencyCNY || len(settings.Overrides) != 1 || settings.Overrides[0].Model != "relay-model" || settings.Multiplier != 1 {
+		t.Fatalf("settings=%#v err=%v", settings, err)
+	}
+}
+
+// 总览按区间逐日补齐空白日，今日/本月/区间各算各的；区间参数校验。
+func TestBillingOverviewAggregates(t *testing.T) {
+	router, store := newBillingTestRouter(t)
+	ctx := context.Background()
+	now := time.Now().Local()
+	today := now.Format(billing.DayLayout)
+	for _, row := range []billing.DailyRow{
+		{Day: today, ProfileID: "qq", GroupID: "200", Purpose: "reply", Model: "m1", ProviderID: "p1", ProviderName: "主中转", Calls: 2, CostMicros: 3_000_000},
+		{Day: today, ProfileID: "qq", Purpose: "", Model: "m2", Calls: 1, UnpricedCalls: 1},
+		{Day: "2020-01-15", ProfileID: "qq", Model: "old", Calls: 1, CostMicros: 7},
+	} {
+		if err := store.AddBillingDaily(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get := func(query string) (billingOverview, int) {
+		result := billingRequest(router, http.MethodGet, "/api/assistant/billing/overview"+query, "")
+		var overview billingOverview
+		_ = json.Unmarshal(result.Body.Bytes(), &overview)
+		return overview, result.Code
+	}
+	overview, code := get("?from=" + now.AddDate(0, 0, -6).Format(billing.DayLayout) + "&to=" + today)
+	if code != http.StatusOK {
+		t.Fatalf("status=%d", code)
+	}
+	if len(overview.Daily) != 7 || overview.Daily[6].Day != today || overview.Daily[6].CostMicros != 3_000_000 {
+		t.Fatalf("daily=%#v", overview.Daily)
+	}
+	if overview.Today.Calls != 3 || overview.Today.UnpricedCalls != 1 || overview.Month.CostMicros != 3_000_000 || overview.Window.CostMicros != 3_000_000 {
+		t.Fatalf("today=%#v month=%#v window=%#v", overview.Today, overview.Month, overview.Window)
+	}
+	if len(overview.ByGroup) != 1 || overview.ByGroup[0].GroupID != "200" || len(overview.ByModel) != 2 || overview.ByModel[0].Key != "m1" {
+		t.Fatalf("groups=%#v models=%#v", overview.ByGroup, overview.ByModel)
+	}
+	if len(overview.ByPurpose) != 2 || overview.ByPurpose[1].Key != "unlabeled" {
+		t.Fatalf("purposes=%#v", overview.ByPurpose)
+	}
+	if len(overview.ByProvider) != 2 || overview.ByProvider[0].Key != "p1" || overview.ByProvider[0].Name != "主中转" || overview.ByProvider[1].Key != "" {
+		t.Fatalf("providers=%#v", overview.ByProvider)
+	}
+	// 过去的整月：区间里只有那天的记录，今日和本月照旧按当前时间算。
+	past, code := get("?from=2020-01-01&to=2020-01-31")
+	if code != http.StatusOK || past.Window.CostMicros != 7 || len(past.Daily) != 31 || past.Today.CostMicros != 3_000_000 {
+		t.Fatalf("past=%d %#v", code, past.Window)
+	}
+	// 不传参数默认近 30 天。
+	if defaults, _ := get(""); len(defaults.Daily) != 30 || defaults.To != today {
+		t.Fatalf("default range=%s..%s (%d)", defaults.From, defaults.To, len(defaults.Daily))
+	}
+	for _, query := range []string{"?from=2026-13-01", "?from=2026-02-01&to=2026-01-01", "?from=2020-01-01&to=2026-01-01"} {
+		if _, code := get(query); code != http.StatusBadRequest {
+			t.Fatalf("%s status=%d", query, code)
+		}
+	}
+}
+
+// 价格表列出用过的模型和覆盖价，标明来源；未定价的模型 priced 为 false。
+func TestBillingPricesListsUsedAndOverriddenModels(t *testing.T) {
+	router, store := newBillingTestRouter(t)
+	ctx := context.Background()
+	today := time.Now().Local().Format(billing.DayLayout)
+	_ = store.AddBillingDaily(ctx, billing.DailyRow{Day: today, Model: "gpt-4o", Calls: 5})
+	_ = store.AddBillingDaily(ctx, billing.DailyRow{Day: today, Model: "mystery-model-xyz", Calls: 1, UnpricedCalls: 1})
+	_ = store.SaveBillingSettings(ctx, billing.Settings{Overrides: []billing.PriceOverride{{Model: "my-relay", Input: 1, Output: 2}}})
+	result := billingRequest(router, http.MethodGet, "/api/assistant/billing/prices", "")
+	var body struct {
+		Models []billingPriceRow `json:"models"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	byModel := map[string]billingPriceRow{}
+	for _, row := range body.Models {
+		byModel[row.Model] = row
+	}
+	if row := byModel["gpt-4o"]; !row.Priced || row.Rate == nil || row.Rate.Source != billing.SourceModelsDev || row.Calls != 5 {
+		t.Fatalf("gpt-4o=%#v", row)
+	}
+	if row := byModel["mystery-model-xyz"]; row.Priced {
+		t.Fatalf("mystery=%#v", row)
+	}
+	if row := byModel["my-relay"]; !row.Priced || row.Override == nil || row.Rate.Source != billing.SourceOverride {
+		t.Fatalf("override=%#v", row)
+	}
+	if body.Models[0].Model != "gpt-4o" {
+		t.Fatalf("按用量排序：%#v", body.Models[0])
+	}
+}
