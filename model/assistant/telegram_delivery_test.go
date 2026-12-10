@@ -19,7 +19,7 @@ func TestTelegramIgnoresForwardThresholdWithoutAudit(t *testing.T) {
 				{"no merge", "第一条" + notificationSplitMarker + "第二条", 0, []string{"第一条", "第二条"}},
 				{"single", replySingleMarker + "第一条" + notificationSplitMarker + "第二条", 1, []string{"第一条\n第二条"}},
 				{"over capacity", strings.Repeat("甲", 3000) + notificationSplitMarker + strings.Repeat("乙", 3000), 1, []string{strings.Repeat("甲", 3000), strings.Repeat("乙", 3000)}},
-				{"rich text", "**标题**" + notificationSplitMarker + "```python" + notificationLineMarker + "print(1)" + notificationLineMarker + "```", 1, []string{"标题", "print(1)"}},
+				{"rich text", "看**标题**" + notificationSplitMarker + "```python" + notificationLineMarker + "print(1)" + notificationLineMarker + "```", 1, []string{"看标题", "print(1)"}},
 				{"quote and spoiler", "> 原话😀" + notificationSplitMarker + "||结局😀||", 1, []string{"原话😀", "结局😀"}},
 				{"expandable quote", "**> 折叠一😀" + notificationLineMarker + "> 折叠二||", 1, []string{"折叠一😀\n折叠二"}},
 				{"mention capacity", strings.Repeat("甲", 2050) + "<diana-at id=\"10001\"/>" + notificationSplitMarker + strings.Repeat("乙", 2020), 1, []string{strings.Repeat("甲", 2050) + "@" + strings.Repeat("名", 60), strings.Repeat("乙", 2020)}},
