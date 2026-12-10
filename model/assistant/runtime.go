@@ -9826,6 +9826,7 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	for index, part := range parts {
 		parts[index] = strings.TrimSpace(restoreExplicitReplyLines(part))
 	}
+	parts = joinDanglingReplyParts(parts, preserveBlank)
 	groups := lineSplitReplyParts(parts, limits, preserveBlank)
 	var out []string
 	for _, pieces := range groups {

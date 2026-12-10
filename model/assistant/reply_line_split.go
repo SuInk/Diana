@@ -118,6 +118,9 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			pendingBlank = false
 			group = append(group, line)
 			inBlock = true
+		case inBlock && !pendingBlank && isTitledListItem(group[len(group)-1]):
+			// 「1. **标题**」下面紧跟的一行是这一项的正文，不缩进也跟着它走。
+			group = append(group, line)
 		case inBlock && line != trimmed:
 			// 缩进续行：属于上一个列表项。
 			if pendingBlank {
@@ -143,6 +146,102 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 		}
 	}
 	return out
+}
+
+// joinDanglingReplyParts 把分开了就读不下去的相邻两条并回一条。分条的边界有两种来源：
+// 模型写的 <diana-message/>，和主聊天里空行分段转成的显式分条（见
+// chatGatewayNormalizeReply）；两种之后都不再跨条合并，所以悬着的在这里接上：
+//
+//	前一条以小节标题收尾                               和下一条并，标题不单独挂着
+//	前一条以冒号收尾，下一条以列表、代码块或引用开头   并，冒号是在引出这份清单；
+//	                                                   后面是普通的话就不并，「它重
+//	                                                   而且底子不合适：」本身是一句话
+//	下一条的列表接着前一条的列表往下（编号续上、同种项目符号）  并，一份清单不拆两头
+//
+// 下一条以引用标记开头的是在回另一个人，不并。12-10 Telegram 上「关键内容：」单独一条、
+// 四个编号小节各占一条；同一天「它重而且底子不合适：」后面模型写了分条标记，列表被
+// 拆到下一条。
+func joinDanglingReplyParts(parts []string, preserveBlank bool) []string {
+	separator := "\n"
+	if preserveBlank {
+		separator = "\n\n"
+	}
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		if part == "" {
+			continue
+		}
+		if n := len(out); n > 0 && replyPartsBelongTogether(out[n-1], part) {
+			out[n-1] += separator + part
+			continue
+		}
+		out = append(out, part)
+	}
+	return out
+}
+
+func replyPartsBelongTogether(previous, next string) bool {
+	head := strings.TrimSpace(firstLine(next))
+	if _, _, quoted := extractOutgoingReplyMarker(head); quoted {
+		return false
+	}
+	tail := strings.TrimSpace(lastLine(previous))
+	if isDocumentSectionLabel(tail) {
+		return true
+	}
+	if isReplyBlockLeadIn(tail) && isMarkdownBlockEdge(head) {
+		return true
+	}
+	return continuesReplyList(previous, head)
+}
+
+// continuesReplyList 报告以 head 开头的下一条是否接着 previous 里最后一个列表项往下：
+// 编号正好加一，或者两边是同一种项目符号。
+func continuesReplyList(previous, head string) bool {
+	lines := strings.Split(previous, "\n")
+	for index := len(lines) - 1; index >= 0; index-- {
+		line := lines[index]
+		if line != strings.TrimLeft(line, " \t") || !isListReplyLine(line) {
+			continue
+		}
+		if number, numbered := orderedReplyItemNumber(head); numbered {
+			last, ok := orderedReplyItemNumber(line)
+			return ok && number == last+1
+		}
+		marker := replyBulletMarker(head)
+		return marker != 0 && marker == replyBulletMarker(line)
+	}
+	return false
+}
+
+// replyBulletMarker 取出项目符号行的符号（- * + •），不是项目符号行返回 0。
+func replyBulletMarker(line string) rune {
+	line = stripLeadingReplyDecorationsForStructure(line)
+	for _, marker := range []rune{'-', '*', '+', '•'} {
+		if rest, ok := strings.CutPrefix(line, string(marker)+" "); ok && strings.TrimSpace(rest) != "" {
+			return marker
+		}
+	}
+	return 0
+}
+
+// isTitledListItem 认出整项只是一个加粗小标题的编号行（「1. **能力确实跨过了门槛**」）：
+// 模型常这样写，正文另起一行、不缩进。12-10 Telegram 上最后一项的正文因此被拆成单独一条。
+func isTitledListItem(line string) bool {
+	if line != strings.TrimLeft(line, " \t") {
+		return false
+	}
+	if _, numbered := orderedReplyItemNumber(line); !numbered {
+		return false
+	}
+	rest := strings.TrimLeft(stripLeadingReplyDecorationsForStructure(line), "0123456789")
+	for _, mark := range []string{".", "、", ")", "）"} {
+		if strings.HasPrefix(rest, mark) {
+			rest = strings.TrimSpace(rest[len(mark):])
+			break
+		}
+	}
+	return strings.HasPrefix(rest, "**") && strings.HasSuffix(rest, "**") && isDocumentSectionLabel(rest)
 }
 
 // orderedReplyItemNumber 读出「1. …」「2、…」「3）…」这类编号行的序号。

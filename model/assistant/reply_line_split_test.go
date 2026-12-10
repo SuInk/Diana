@@ -435,3 +435,103 @@ func TestLineSplitMergeSeparatesProseFromListOnRichText(t *testing.T) {
 		t.Fatalf("plain text merge = %q", got[0])
 	}
 }
+
+// 12-10 Telegram 上一条回复写成「开场白⏎⏎关键内容：⏎⏎1. **标题**⏎正文⏎⏎2. …」，
+// 空行分段变成显式分条，「关键内容：」自成一条，每个编号小节又各占一条。真人会发成
+// 结论 / 引导语连同整份清单 / 评论 三块。
+func TestTelegramBlankLineLeadInStaysWithList(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformTelegram, ReplyLineSplitEnabled: boolPointer(true), ReplyMaxBubbles: 5, MaxReplyChars: 3500}.WithDefaults()
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001"}
+	raw := strings.Join([]string{
+		"读完了，核心结论：**GLM-5.3 已经能端到端自动挖洞**",
+		"",
+		"关键内容：",
+		"",
+		"1. **能力确实跨过了门槛**",
+		"ExploitBench 上端到端成功 50/410，和前沿闭源模型相当",
+		"",
+		"2. **实测案例挺吓人**",
+		"有研究员用它一天之内找到好几个 0day",
+		"",
+		"3. **护栏形同虚设**",
+		"消融后拒答率从 90% 打到 2%",
+		"",
+		"不过读的时候要留个心眼",
+	}, "\n")
+	got := splitEventChatReply(chatGatewayNormalizeReply(raw), cfg, event)
+	want := []string{
+		"读完了，核心结论：**GLM-5.3已经能端到端自动挖洞**",
+		"关键内容：\n\n1. **能力确实跨过了门槛**\nExploitBench上端到端成功50/410，和前沿闭源模型相当\n\n2. **实测案例挺吓人**\n有研究员用它一天之内找到好几个0day\n\n3. **护栏形同虚设**\n消融后拒答率从90% 打到2%",
+		"不过读的时候要留个心眼",
+	}
+	if strings.Join(got, "\n---\n") != strings.Join(want, "\n---\n") {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
+
+func TestLineSplitJoinsDanglingReplyParts(t *testing.T) {
+	cases := []struct {
+		name  string
+		parts []string
+		want  []string
+	}{
+		{
+			name:  "colon sentence keeps the list the model split off",
+			parts: []string{"但雨夹雪说得对，它重而且底子不合适：", "1. x86 优先\n2. 内核差得远\n3. 做不到秒克隆", "<diana-quote id=\"m_1\"/>不过两条路得先选一条"},
+			want:  []string{"但雨夹雪说得对，它重而且底子不合适：\n1. x86 优先\n2. 内核差得远\n3. 做不到秒克隆", "<diana-quote id=\"m_1\"/>不过两条路得先选一条"},
+		},
+		{
+			name:  "colon sentence followed by prose stays apart",
+			parts: []string{"但它重而且底子不合适：", "我还是推荐容器方案"},
+			want:  []string{"但它重而且底子不合适：", "我还是推荐容器方案"},
+		},
+		{
+			name:  "section heading joins whatever follows",
+			parts: []string{"**结论**", "能用"},
+			want:  []string{"**结论**\n能用"},
+		},
+		{
+			name:  "whole numbered list joins, not only the first item",
+			parts: []string{"关键内容：", "1. **甲**\n正文一", "2. **乙**\n正文二", "3. **丙**", "不过要留个心眼"},
+			want:  []string{"关键内容：\n1. **甲**\n正文一\n2. **乙**\n正文二\n3. **丙**", "不过要留个心眼"},
+		},
+		{
+			name:  "bullet list split by blank lines joins",
+			parts: []string{"要带的：", "- 护照", "- 充电器"},
+			want:  []string{"要带的：\n- 护照\n- 充电器"},
+		},
+		{
+			name:  "restarted or skipped numbering stays apart",
+			parts: []string{"1. 先这样", "1. 换个思路", "3. 跳号了"},
+			want:  []string{"1. 先这样", "1. 换个思路", "3. 跳号了"},
+		},
+		{
+			name:  "quoted reply never joins the lead-in",
+			parts: []string{"**结论**", "<diana-quote id=\"m_2\"/>- 你说的对"},
+			want:  []string{"**结论**", "<diana-quote id=\"m_2\"/>- 你说的对"},
+		},
+	}
+	for _, tc := range cases {
+		got := joinDanglingReplyParts(tc.parts, false)
+		if strings.Join(got, "\n---\n") != strings.Join(tc.want, "\n---\n") {
+			t.Fatalf("%s: got %#v, want %#v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// 12-10 Telegram：模型在「它重而且底子不合适：」后面写了分条标记，1～3 点被拆到下一条。
+func TestTelegramExplicitSplitAfterColonKeepsList(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformTelegram, ReplyLineSplitEnabled: boolPointer(true), ReplyMaxBubbles: 5, MaxReplyChars: 3500}.WithDefaults()
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001"}
+	raw := "能改，emulator 源码是开放的\n但雨夹雪说得对，它重而且底子不合适：" + notificationSplitMarker +
+		"1. x86 优先的设计\n2. 内核和真机差得远\n3. 做不到秒克隆十台\n\nLinux 上拿容器方案当底子改，省太多"
+	got := splitEventChatReply(raw, cfg, event)
+	want := []string{
+		"能改，emulator 源码是开放的",
+		"但雨夹雪说得对，它重而且底子不合适：\n\n1. x86 优先的设计\n2. 内核和真机差得远\n3. 做不到秒克隆十台",
+		"Linux 上拿容器方案当底子改，省太多",
+	}
+	if strings.Join(got, "\n---\n") != strings.Join(want, "\n---\n") {
+		t.Fatalf("got %#v, want %#v", got, want)
+	}
+}
