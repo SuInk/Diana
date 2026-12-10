@@ -81,8 +81,8 @@ func (decision proactiveReplyQualityDecision) loopDecision() botReplyLoopAIDecis
 		Reason:     decision.ReplyLoopReason,
 	}
 	confident := false
-	keep := func(flag bool, confidence float64) bool {
-		if !flag || confidence < botReplyLoopAIConfidenceThreshold || confidence > 1 {
+	keep := func(flag bool, confidence, threshold float64) bool {
+		if !flag || confidence < threshold || confidence > 1 {
 			return false
 		}
 		if !confident || confidence < loop.Confidence {
@@ -91,8 +91,8 @@ func (decision proactiveReplyQualityDecision) loopDecision() botReplyLoopAIDecis
 		confident = true
 		return true
 	}
-	loop.MeaninglessLoop = keep(decision.ReplyLoopMeaningless, decision.ReplyLoopConfidence)
-	loop.PurposelessLoop = keep(decision.ReplyLoopPurposeless, decision.ReplyLoopPurposelessConfidence)
+	loop.MeaninglessLoop = keep(decision.ReplyLoopMeaningless, decision.ReplyLoopConfidence, botReplyLoopAIConfidenceThreshold)
+	loop.PurposelessLoop = keep(decision.ReplyLoopPurposeless, decision.ReplyLoopPurposelessConfidence, botReplyLoopPurposelessConfidenceThreshold)
 	return loop
 }
 
@@ -179,7 +179,7 @@ var promptReplyAuditLoopSpec = registerPrompt(PromptSpec{
 	Group: PromptGroupAudit,
 	Title: "发送前审核 · 空转",
 	Usage: "这条消息够得上空转候选时接在审核请求后面：判断机器人是不是在为没内容的消息反复接茬。",
-	Default: `空转（loop_check）：机器人是不是在为没有内容的消息反复接茬。recent_same_sender_messages、recent_bot_replies 只用来判这一项。
+	Default: `空转（loop_check）：机器人是不是在为没有内容的消息反复接茬。recent_exchange 是机器人（self="true"）和这个人最近的来回，从早到晚，age 是离现在多久，只用来判这一项。
 reply_loop_meaningless=true 必须同时满足：当前消息没有实质内容（纯附和、复读、只有称呼或标点、机械重复上一条），候选回复也只是接了句同样没内容的话，近期消息显示这个模式已重复好几轮。只重复一两次、对方在提问、给信息、表达情绪、玩梗、闲聊有来有回，都是 false。答案发出后同一人追问、反驳、换个说法再问，是在要求重答，不算空转。拿不准一律 false：判 true 会暂停响应这个账号。
 original_request_context 是当前请求及其引用，只用来理解在追问哪条答案。
 输出 "reply_loop_meaningless" 和 "reply_loop_confidence"（0 到 1；没有空转时表示这是正常对话的把握）；判 true 时加一句 "reply_loop_reason"。`,
@@ -350,11 +350,8 @@ func (r *Runtime) runReplyAudit(ctx context.Context, event MessageEvent, input, 
 	}
 	// 空转证据只在需要判这一项时才带上：不需要的时候多塞几条历史，既浪费 token，
 	// 也给了审核器拿历史去否定回复的机会（提示词开头那段说明就是为此写的）。
-	if len(evidence.RecentSameSenderMessages) > 0 {
-		fields["recent_same_sender_messages"] = evidence.RecentSameSenderMessages
-	}
-	if len(evidence.RecentBotReplies) > 0 {
-		fields["recent_bot_replies"] = evidence.RecentBotReplies
+	if len(evidence.RecentExchange) > 0 {
+		fields["recent_exchange"] = evidence.RecentExchange
 	}
 	if need.Loop && event.Quoted != nil {
 		// 引用是这次追问的语义对象；只有引用 ID，审核器看不见用户在纠正哪句话。
@@ -492,7 +489,13 @@ func (r *Runtime) replyAuditNeed(event MessageEvent, input string, cfg BotConfig
 	if !boolValue(cfg.BotReplyLoopDetectionEnabled, false) {
 		return need
 	}
-	need.candidate, need.Loop = r.botReplyLoopCandidate(event, input)
+	// 空转要先有「回得很密」才谈得上：10 分钟内已经回过这个账号至少
+	// replyLoopAuditMinPriorReplies 条，才为它发起这一问。以前每条 @、引用、点名都判，
+	// 2026-12-04 到 12-10 七天判了约 1600 次，只计数一次、一次暂停都没开，约 1350 次
+	// 审核调用纯粹是为它发出去的；按这道门过滤，同一批记录只剩约 330 次。
+	if r.replyLoopDenseEnough(event, time.Now()) {
+		need.candidate, need.Loop = r.botReplyLoopCandidate(event, input)
+	}
 	if need.Loop {
 		need.LoopSuppress = nonOwner
 		need.LoopAtThreshold = nonOwner && replySuppressionEnabled(cfg) && r.botReplyLoopAtThreshold(event, time.Now())

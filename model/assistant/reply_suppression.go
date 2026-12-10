@@ -26,7 +26,12 @@ const (
 	replyRefusalWindow                = 30 * time.Minute
 	botReplyLoopWindow                = 30 * time.Minute
 	botReplyLoopAIConfidenceThreshold = 0.90
-	replyRefusalAuditConfidence       = 0.90
+	// botReplyLoopPurposelessConfidenceThreshold 是「这串来回没有目的」的计数门槛。这一问
+	// 只对已知是机器人的账号发（见 replyAuditNeed），真人不受它影响，所以不用和「没内容」
+	// 一样卡在 0.90：判断模型判「没目的」时的把握多在 0.65–0.9，2026-12-10 那段和 QQ 官方
+	// 机器人来回二十分钟的循环回放十次，判「没目的」的八次里只有一次过 0.90，暂停永远攒不够。
+	botReplyLoopPurposelessConfidenceThreshold = 0.65
+	replyRefusalAuditConfidence                = 0.90
 )
 
 var replySuppressionAccountPattern = regexp.MustCompile(`[1-9][0-9]{4,13}`)
@@ -115,7 +120,12 @@ func (decision botReplyLoopAIDecision) counts() bool {
 }
 
 func (decision botReplyLoopAIDecision) confident() bool {
-	return decision.Confidence >= botReplyLoopAIConfidenceThreshold && decision.Confidence <= 1
+	// 两项各有各的门槛（见 loopDecision）；判中了「没目的」时，总置信度可以是它那档。
+	threshold := botReplyLoopAIConfidenceThreshold
+	if decision.PurposelessLoop {
+		threshold = botReplyLoopPurposelessConfidenceThreshold
+	}
+	return decision.Confidence >= threshold && decision.Confidence <= 1
 }
 
 func consumeReplyControlIntent(reply string) (string, replyControlIntent) {
@@ -441,38 +451,49 @@ func (r *Runtime) botReplyLoopCandidate(event MessageEvent, text string) (botRep
 // botReplyLoopEvidence 是判断空转要用的近期上下文。它跟着发送前审核一起发出去，
 // 不再单独占一次模型调用（见 auditReplyBeforeSend）。
 type botReplyLoopEvidence struct {
-	RecentSameSenderMessages []string
-	RecentBotReplies         []string
+	// RecentExchange 是机器人和当前发送者最近的来回，从早到晚一条一个 <msg>，带
+	// 离现在多久。以前拆成「对方最近几句」「机器人最近几句」两张清单，谁接了谁、
+	// 隔多久、来回了几轮都看不出来：2026-12-10 早上和另一台机器人四十秒一来一回接了
+	// 二十分钟，审核每次只看得出「这一句还有内容」，二十四次判中一次。
+	RecentExchange []string
 }
 
-// collectBotReplyLoopEvidence 取同一发送者最近几条消息和机器人最近几条回复。
-// 空转是「一来一回都没有内容、而且重复了好几轮」，只看单条看不出来。
+const botReplyLoopExchangeLimit = 12
+
+// collectBotReplyLoopEvidence 取机器人和同一发送者最近的来回。空转是「一来一回都
+// 没有内容、而且重复了好几轮」，只看单条看不出来。
 func (r *Runtime) collectBotReplyLoopEvidence(event MessageEvent, history []MessageEvent) botReplyLoopEvidence {
-	evidence := botReplyLoopEvidence{}
-	botID := firstNonEmpty(strings.TrimSpace(r.effectiveConfigForEvent(event).BotAccount), strings.TrimSpace(event.SelfID))
-	for i := len(history) - 1; i >= 0; i-- {
-		item := history[i]
-		if len(evidence.RecentSameSenderMessages) < 5 &&
-			item.MessageID != event.MessageID &&
-			strings.TrimSpace(item.UserID) == strings.TrimSpace(event.UserID) {
-			if text := strings.TrimSpace(historyPlainText(item)); text != "" {
-				evidence.RecentSameSenderMessages = append(evidence.RecentSameSenderMessages, truncateRunesFromStart(text, 400))
-			}
-		}
-		if len(evidence.RecentBotReplies) < 3 {
-			if strings.TrimSpace(item.botReply) != "" || assistantHistoryEvent(item, botID) {
-				if text := strings.TrimSpace(firstNonEmpty(item.botReply, historyPlainText(item))); text != "" {
-					evidence.RecentBotReplies = append(evidence.RecentBotReplies, truncateRunesFromStart(text, 300))
-				}
-			}
-		}
-		if len(evidence.RecentSameSenderMessages) >= 5 && len(evidence.RecentBotReplies) >= 3 {
+	cfg := r.effectiveConfigForEvent(event)
+	botID := firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))
+	botName := "本人"
+	for _, alias := range botAliasesForEvent(event, cfg) {
+		if alias = strings.TrimSpace(alias); alias != "" {
+			botName = alias
 			break
 		}
 	}
-	reverseStrings(evidence.RecentSameSenderMessages)
-	reverseStrings(evidence.RecentBotReplies)
-	return evidence
+	senderID := strings.TrimSpace(event.UserID)
+	none := messageAddressing{ReplyTarget: "none"}
+	var lines []string
+	for i := len(history) - 1; i >= 0 && len(lines) < botReplyLoopExchangeLimit; i-- {
+		item := history[i]
+		if item.MessageID != "" && item.MessageID == event.MessageID {
+			continue
+		}
+		age := proactiveReplyMessageAge(event.Time, item.Time)
+		switch {
+		case strings.TrimSpace(item.botReply) != "" || assistantHistoryEvent(item, botID):
+			if text := strings.TrimSpace(firstNonEmpty(item.botReply, historyPlainText(item))); text != "" {
+				lines = append(lines, taggedMessage(age, "", true, none, truncateRunesFromStart(text, 300), 0, nil, nil, "", botName))
+			}
+		case strings.TrimSpace(item.UserID) == senderID:
+			if text := strings.TrimSpace(historyPlainText(item)); text != "" {
+				lines = append(lines, taggedMessage(age, item.SenderNameOrID(), false, none, truncateRunesFromStart(text, 400), 0, nil, otherBotAttr(r.senderKnownAsBot(item)), "", botName))
+			}
+		}
+	}
+	reverseStrings(lines)
+	return botReplyLoopEvidence{RecentExchange: lines}
 }
 
 func reverseStrings(items []string) {

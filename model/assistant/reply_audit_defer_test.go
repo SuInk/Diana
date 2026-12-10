@@ -18,6 +18,7 @@ func TestReplyAuditDefersWhenNothingBlocksSend(t *testing.T) {
 	cfg := runtime.effectiveConfigForEvent(event)
 	cfg.ReplySafetyMasterEnabled = boolPointer(false)
 	cfg.BotReplyLoopDetectionEnabled = boolPointer(true)
+	seedReplyDensity(runtime, event, replyLoopAuditMinPriorReplies)
 
 	prepared := runtime.prepareReplyAuditOrDefer(context.Background(), event, "哈哈", "哈哈哈", cfg, false, true)
 	if !prepared.deferred || !prepared.need.Loop {
@@ -80,6 +81,7 @@ func TestDeferredLoopAuditBlocksAtThreshold(t *testing.T) {
 	for i := 0; i < defaultBotReplyLoopThreshold-1; i++ {
 		event := botReplyLoopEvent(runtime, "deferloop", "23456", i, start.Add(time.Duration(i)*5*time.Minute), time.Minute, "在吗")
 		cfg := runtime.effectiveConfigForEvent(event)
+		seedReplyDensity(runtime, event, replyLoopAuditMinPriorReplies)
 		prepared := runtime.prepareReplyAuditOrDefer(context.Background(), event, "在吗", "在的", cfg, false, true)
 		if !prepared.deferred || !prepared.need.Loop {
 			t.Fatalf("round %d: 没到阈值的空转候选应当挪到发送后：deferred=%v need=%+v", i, prepared.deferred, prepared.need)
