@@ -627,7 +627,10 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 		}
 		// 12-09 Telegram 上模型把五个设备参数写成「- Brand：google」这样的圆点列表，
 		// 渲染出来左边缩进一大截；主人要的是数字标号。
-		lines = append(lines, markdown+"。解释东西、列步骤或比较几样东西时用 Markdown 排版，并列的几项用数字编号（1. 2. 3.）一行一项，不用圆点列表；日常闲聊不用。")
+		// 12-10 这句原来写「比较几样东西时……用数字编号」，代码块的用法也没从旧路径
+		// （reply.platform_rich_text）搬过来：模型把启动参数夹在行内代码里、几样东西的
+		// 对比也写成编号列表，从来不出代码块和表格。
+		lines = append(lines, markdown+"。解释东西、列步骤时用 Markdown 排版：并列的几项用数字编号（1. 2. 3.）一行一项，不用圆点列表；几样东西按同几个方面对比时用表格；命令、配置、参数和代码放进 ``` 代码块；日常闲聊不用。")
 	}
 	if limits := chatSplitLimitsFrom(cfg); limits.SingleMessage {
 		lines = append(lines, "整条回复作为一条消息发出。")
