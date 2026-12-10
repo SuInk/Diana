@@ -212,10 +212,25 @@ func formatStatusUptime(d time.Duration) string {
 // 话题承接解析、发送前审核。这些对一张本地拼出来的固定卡片都没有意义，入口处用它
 // 把这些环节短路掉。插件关着时 #diana 只是一条普通消息，照常走原来的路径。
 func (r *Runtime) statusCommandActive(event MessageEvent, text string) bool {
-	if r == nil || r.plugins == nil || !isStatusCommand(text) {
+	if r == nil || r.plugins == nil || !isStatusCommand(r.statusCommandBody(event, text)) {
 		return false
 	}
 	return r.plugins.EnabledWithOverrides(statusCommandPluginID, r.pluginOverridesForEvent(event))
+}
+
+// statusCommandBody 摘掉指向本机的 @ 再交给口令判断：「#diana @机器人」「@机器人 #diana」
+// 都是在点名本机查状态。只摘本机：「#diana @别的机器人」仍不算，多机器人群里不抢答。
+func (r *Runtime) statusCommandBody(event MessageEvent, text string) string {
+	cfg := r.effectiveConfigForEvent(event)
+	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
+	body := botMentionStrippedText(event, text, botID)
+	if rest, matchedSelf, _ := stripLeadingUsernameMention(body, event); matchedSelf {
+		body = rest
+	}
+	if rest, matchedSelf := stripTrailingSelfUsernameMention(body, event); matchedSelf {
+		body = rest
+	}
+	return body
 }
 
 // replyStatusCommand 在进入任何模型环节之前直接生成状态卡片。
@@ -225,7 +240,7 @@ func (r *Runtime) replyStatusCommand(ctx context.Context, event MessageEvent, te
 	}
 	resp, err := r.plugins.RunOneWithGroupOverrides(ctx, statusCommandPluginID, PluginRequest{
 		Event:     event,
-		Text:      text,
+		Text:      r.statusCommandBody(event, text),
 		Channel:   r.channel,
 		BuildInfo: r.currentBuildInfo(),
 	}, r.pluginOverridesForEvent(event), r.pluginSettingOverridesForEvent(event))

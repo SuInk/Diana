@@ -126,12 +126,14 @@ func (r *Runtime) inspectSlashControlCommand(event MessageEvent, fallbackText st
 				continue
 			case "at":
 				qq := strings.TrimSpace(segment.Data["qq"])
+				if botID != "" && qq == botID {
+					// 「/status @机器人」：@ 写在指令后面同样是点名本机，摘掉它，不算参数。
+					explicitSelfPrefix = true
+					sb.WriteByte(' ')
+					continue
+				}
 				if !startedText {
-					if botID != "" && qq == botID {
-						explicitSelfPrefix = true
-					} else {
-						explicitOtherPrefix = true
-					}
+					explicitOtherPrefix = true
 					continue
 				}
 				sb.WriteString(" @")
@@ -171,6 +173,10 @@ func (r *Runtime) inspectSlashControlCommand(event MessageEvent, fallbackText st
 	if !strings.HasPrefix(head, "/") {
 		return parsedSlashCommand{}, false, false
 	}
+	if stripped, matchedSelf := stripTrailingSelfUsernameMention(rest, event); matchedSelf {
+		rest = stripped
+		explicitSelfPrefix = true
+	}
 	cmd, target, hasTarget := strings.Cut(strings.TrimPrefix(head, "/"), "@")
 	name := strings.ToLower(strings.TrimSpace(cmd))
 	if !registeredSlashCommands[name] {
@@ -202,17 +208,37 @@ func stripLeadingUsernameMention(body string, event MessageEvent) (rest string, 
 	if target == "" {
 		return body, false, false
 	}
-	selfUsername := strings.TrimPrefix(strings.TrimSpace(event.SelfUsername), "@")
-	if selfUsername != "" && strings.EqualFold(selfUsername, target) {
-		return tail, true, true
+	return tail, usernameMentionsSelf(event, target), true
+}
+
+// stripTrailingSelfUsernameMention 处理纯文本里写在指令后面的「@本机用户名」（Telegram 这类
+// 平台的 @ 是正文的一部分，没有单独的 at 段）。只摘末尾那个、而且只认本机：后置 @ 指向别人时
+// 原样留在参数里，群聊照旧判为没点名本机，多机器人群里单独 /cmd 不抢答的规则不变。
+func stripTrailingSelfUsernameMention(args string, event MessageEvent) (string, bool) {
+	args = strings.TrimSpace(args)
+	idx := strings.LastIndexFunc(args, unicode.IsSpace)
+	last := args[idx+1:]
+	if !strings.HasPrefix(last, "@") {
+		return args, false
+	}
+	target := strings.TrimPrefix(last, "@")
+	if target == "" || !usernameMentionsSelf(event, target) {
+		return args, false
+	}
+	return strings.TrimSpace(args[:idx+1]), true
+}
+
+func usernameMentionsSelf(event MessageEvent, target string) bool {
+	if selfUsername := strings.TrimPrefix(strings.TrimSpace(event.SelfUsername), "@"); selfUsername != "" && strings.EqualFold(selfUsername, target) {
+		return true
 	}
 	for _, mention := range event.MentionTargets {
 		if mention.Target == "self" && strings.TrimSpace(mention.Username) != "" &&
 			strings.EqualFold(strings.TrimPrefix(strings.TrimSpace(mention.Username), "@"), target) {
-			return tail, true, true
+			return true
 		}
 	}
-	return tail, false, true
+	return false
 }
 
 func splitFirstCommandToken(text string) (string, string) {
