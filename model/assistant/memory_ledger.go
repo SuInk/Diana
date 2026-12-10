@@ -136,5 +136,12 @@ type MemoryLedgerStore interface {
 	RecordMemoryLedger(ctx context.Context, record MemoryLedgerRecord) (MemoryLedgerRecord, error)
 	ListMemoryLedger(ctx context.Context, filter MemoryLedgerFilter) ([]MemoryLedgerRecord, error)
 	SummarizeMemoryLedger(ctx context.Context, filter MemoryLedgerFilter) (MemoryLedgerSummary, error)
-	LatestDreamAt(ctx context.Context, botProfileID, session string) (time.Time, bool, error)
+	LatestDream(ctx context.Context, botProfileID, session string) (DreamCursor, bool, error)
+}
+
+// DreamCursor 是某会话最近一次没失败的做梦：什么时候做的（自动做梦冷却看它），
+// 以及当时整理到了哪条消息（WindowEnd，下一次从这里往后接着整理）。
+type DreamCursor struct {
+	At        time.Time
+	WindowEnd time.Time
 }

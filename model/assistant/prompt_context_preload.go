@@ -29,6 +29,8 @@ type promptContextPreload struct {
 	walletContext       string
 	memoryEntityIndex   string
 	memoryCueContext    string
+	// earlierHistory 是向量召回的、已滑出最近消息窗口的相关原话，见 earlierHistoryRecall。
+	earlierHistory []MessageEvent
 	// selfFactContext 是按触发词带上的「关于自己的事实」，纯本地匹配，不需要并发。
 	selfFactContext string
 	// selfNoteUsage 是自述层进入全局预算之前的自有账。
@@ -43,13 +45,14 @@ func (r *Runtime) startPromptContextPreload(
 	ctx context.Context,
 	event MessageEvent,
 	queryText string,
+	history []MessageEvent,
 	wantMediaIndex bool,
 ) *promptContextPreload {
 	preload := &promptContextPreload{
 		selfFactContext: capabilitySelfFactContext(memoryRetrievalText(event, queryText)),
 	}
 
-	preload.wg.Add(8)
+	preload.wg.Add(9)
 	go func() {
 		defer recoverGoroutinePanic("prompt_context_preload.go:48")
 		defer preload.wg.Done()
@@ -89,6 +92,11 @@ func (r *Runtime) startPromptContextPreload(
 		defer recoverGoroutinePanic("prompt_context_preload.go:memory_cue")
 		defer preload.wg.Done()
 		preload.memoryCueContext = r.memoryCueContext(ctx, event, queryText)
+	}()
+	go func() {
+		defer recoverGoroutinePanic("prompt_context_preload.go:earlier_history")
+		defer preload.wg.Done()
+		preload.earlierHistory = r.earlierHistoryRecall(ctx, event, queryText, history)
 	}()
 	if wantMediaIndex {
 		preload.wg.Add(1)

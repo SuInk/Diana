@@ -24,6 +24,10 @@ const (
 	dreamAutoCooldown    = 18 * time.Hour
 	dreamMinAutoMessages = 15
 	dreamMaxSampleEvents = 120
+	// dreamBacklogLookback 是按游标补做积压时最远回看多久。滑出窗口的消息只靠做梦
+	// 归纳，游标太旧时（很久没做过梦、或刚上线这套游标）不追到底：再往前的部分早
+	// 已不是「当前在聊的事」，一口气补几十段只是白花钱。
+	dreamBacklogLookback = 48 * time.Hour
 )
 
 const memoryDreamSystemPrompt = memoryDreamRulesPrompt + memoryDreamOutputContract
@@ -66,6 +70,9 @@ type dreamSessionActivity struct {
 	lastDreamAt        time.Time
 	messagesSinceDream int
 	pendingEvents      []MessageEvent
+	// backlog 表示上一次做梦只整理完了游标后的一段，后面还有没整理的消息：巡检
+	// 不等空闲、不看冷却，接着做下一段。
+	backlog bool
 }
 
 type dreamTrackerState struct {
@@ -111,7 +118,7 @@ func (r *Runtime) noteDreamSessionActivity(event MessageEvent, session string, c
 	}
 }
 
-func (r *Runtime) markDreamCompleted(profileID, session string, at time.Time) {
+func (r *Runtime) markDreamCompleted(profileID, session string, at time.Time, backlog bool) {
 	r.dreamTracker.mu.Lock()
 	defer r.dreamTracker.mu.Unlock()
 	if r.dreamTracker.sessions == nil {
@@ -126,6 +133,7 @@ func (r *Runtime) markDreamCompleted(profileID, session string, at time.Time) {
 	entry.lastDreamAt = at
 	entry.messagesSinceDream = 0
 	entry.pendingEvents = nil
+	entry.backlog = backlog
 }
 
 func (r *Runtime) runDreamPatrolOnce(ctx context.Context, store StructuredMemoryStore, now time.Time) {
@@ -135,18 +143,27 @@ func (r *Runtime) runDreamPatrolOnce(ctx context.Context, store StructuredMemory
 		sample    MessageEvent
 		events    []MessageEvent
 		lastDream time.Time
+		backlog   bool
 	}
 	var ready []candidate
 	r.dreamTracker.mu.Lock()
 	for key, entry := range r.dreamTracker.sessions {
-		if entry == nil || entry.messagesSinceDream < dreamMinAutoMessages {
+		if entry == nil {
 			continue
 		}
-		if now.Sub(entry.lastActivityAt) < dreamIdleSilence {
-			continue
-		}
-		if !entry.lastDreamAt.IsZero() && now.Sub(entry.lastDreamAt) < dreamAutoCooldown {
-			continue
+		// 积压够一整段就不等空闲：热闹的群可能一整天都没有 45 分钟的空档，而做梦
+		// 一次只整理一段，等下去前面的消息就永远轮不到。
+		backlog := entry.backlog || entry.messagesSinceDream >= dreamMaxSampleEvents
+		if !backlog {
+			if entry.messagesSinceDream < dreamMinAutoMessages {
+				continue
+			}
+			if now.Sub(entry.lastActivityAt) < dreamIdleSilence {
+				continue
+			}
+			if !entry.lastDreamAt.IsZero() && now.Sub(entry.lastDreamAt) < dreamAutoCooldown {
+				continue
+			}
 		}
 		sep := strings.IndexByte(key, 0)
 		profileID, session := "", key
@@ -159,6 +176,7 @@ func (r *Runtime) runDreamPatrolOnce(ctx context.Context, store StructuredMemory
 			sample:    entry.sample,
 			events:    append([]MessageEvent(nil), entry.pendingEvents...),
 			lastDream: entry.lastDreamAt,
+			backlog:   backlog,
 		})
 	}
 	r.dreamTracker.mu.Unlock()
@@ -168,27 +186,39 @@ func (r *Runtime) runDreamPatrolOnce(ctx context.Context, store StructuredMemory
 		if r.profileDisabled(item.profileID) || r.groupDormant(item.sample) {
 			continue
 		}
+		var cursor DreamCursor
 		if ledgerStore != nil {
-			if lastAt, ok, err := ledgerStore.LatestDreamAt(ctx, item.profileID, item.session); err == nil && ok {
-				if now.Sub(lastAt) < dreamAutoCooldown {
+			if latest, ok, err := ledgerStore.LatestDream(ctx, item.profileID, item.session); err == nil && ok {
+				cursor = latest
+				if !item.backlog && now.Sub(latest.At) < dreamAutoCooldown {
 					r.dreamTracker.mu.Lock()
 					if entry := r.dreamTracker.sessions[dreamScopeKey(item.profileID, item.session)]; entry != nil {
-						entry.lastDreamAt = lastAt
+						entry.lastDreamAt = latest.At
 					}
 					r.dreamTracker.mu.Unlock()
 					continue
 				}
 			}
 		}
-		dayBucket := now.In(profileLocation(item.profileID)).Format("2006-01-02")
+		triggerReason := "会话空闲自动做梦"
+		nonce := now.In(profileLocation(item.profileID)).Format("2006-01-02")
+		if item.backlog {
+			// 积压段按游标去重：同一个游标只排一次，上一段做完游标前移才会排下一段，
+			// 巡检每两分钟来一次也不会把同一段排好几遍。
+			triggerReason = "积压消息分段做梦"
+			nonce = "backlog:" + nonce
+			if !cursor.WindowEnd.IsZero() {
+				nonce = fmt.Sprintf("backlog:%d", cursor.WindowEnd.Unix())
+			}
+		}
 		enqueueCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 		_, inserted, err := store.EnqueueMemoryJob(enqueueCtx, MemoryJobPayload{
 			Kind:          MemoryJobDream,
 			ProfileID:     item.profileID,
 			Session:       item.session,
 			GroupID:       item.sample.GroupID,
-			TriggerReason: "会话空闲自动做梦",
-			Nonce:         dayBucket,
+			TriggerReason: triggerReason,
+			Nonce:         nonce,
 			Event:         item.sample,
 			Events:        item.events,
 		})
@@ -275,8 +305,8 @@ func (r *Runtime) DreamTargetsForProfile(ctx context.Context, profileID string) 
 	out := make([]DreamTargetSummary, 0, len(seen))
 	for _, item := range seen {
 		if ledgerStore != nil && item.LastDreamAt.IsZero() {
-			if lastAt, ok, err := ledgerStore.LatestDreamAt(ctx, item.ProfileID, item.Session); err == nil && ok {
-				item.LastDreamAt = lastAt
+			if latest, ok, err := ledgerStore.LatestDream(ctx, item.ProfileID, item.Session); err == nil && ok {
+				item.LastDreamAt = latest.At
 			}
 		}
 		out = append(out, *item)
@@ -485,9 +515,9 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		return MemoryLedgerRecord{}, nil
 	}
 
-	events := r.collectDreamEvents(ctx, session, sample, job.Payload.Events)
+	events, more := r.collectDreamEvents(ctx, store, session, sample, job.Payload.Events, job.Payload.Manual)
 	if len(events) == 0 && !job.Payload.Manual {
-		r.markDreamCompleted(profileID, session, time.Now())
+		r.markDreamCompleted(profileID, session, time.Now(), false)
 		return MemoryLedgerRecord{}, nil
 	}
 	if len(events) > 0 {
@@ -583,9 +613,11 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 
 	threadKey := ThreadMemoryKey(session)
 	currentThread := ""
+	// 后面还有没整理的消息时，这一段是旧聊天：只拿来写摘要和记忆。便签说的是「现在
+	// 聊到哪」，拿旧段去更新只会把它倒退回几个小时前，所以既不给也不收。
 	if threads, tErr := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
 		Session: session, Now: now, MaxCandidates: 4, Kinds: []MemoryKind{MemoryKindThread}, CurrentSessionOnly: true,
-	}); tErr == nil {
+	}); tErr == nil && !more {
 		for _, item := range threads {
 			if content := strings.TrimSpace(item.Content); content != "" {
 				currentThread = content
@@ -877,7 +909,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 			Content: truncateRunes(strings.TrimSpace(s.Content), 240),
 		})
 	}
-	if threadText := strings.TrimSpace(env.Thread); threadText != "" && threadText != currentThread {
+	if threadText := strings.TrimSpace(env.Thread); threadText != "" && threadText != currentThread && !more {
 		summaryCandidates = append(summaryCandidates, MemoryCandidate{
 			Action:        MemoryActionUpsert,
 			Key:           threadKey,
@@ -923,7 +955,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		r.transcriptTurns.forget(replySessionKey(sample), forgottenNeedles...)
 	}
 
-	r.markDreamCompleted(profileID, session, now)
+	r.markDreamCompleted(profileID, session, now, more)
 
 	status := MemoryLedgerStatusNoop
 	if len(memChanges) > 0 {
@@ -960,7 +992,28 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 	return savedRecord, nil
 }
 
-func (r *Runtime) collectDreamEvents(ctx context.Context, session string, sample MessageEvent, seeded []MessageEvent) []MessageEvent {
+// collectDreamEvents 取这次做梦要整理的消息，第二个返回值表示游标后面还有没整理完的。
+//
+// 自动做梦从上一次做梦整理到的位置（账本里的 window_end）往后接着取，取最早的一段。
+// 以前固定取「最近 120 条」：热闹的群两次做梦之间远不止 120 条，前面的消息既滑出了
+// 回复窗口、又永远轮不到做梦，就哪儿都找不到了。游标落在账本里，重启也不丢。
+//
+// 没有游标（第一次做梦）或手动做梦时仍取最近的一段：手动是想看「现在」整理成什么样。
+func (r *Runtime) collectDreamEvents(ctx context.Context, store StructuredMemoryStore, session string, sample MessageEvent, seeded []MessageEvent, manual bool) ([]MessageEvent, bool) {
+	r.mu.RLock()
+	msgStore := r.messageStore
+	r.mu.RUnlock()
+	timeline, hasTimeline := msgStore.(MessageTimelineStore)
+	if !manual && hasTimeline {
+		if ledgerStore, ok := store.(MemoryLedgerStore); ok {
+			if cursor, found, err := ledgerStore.LatestDream(ctx, sample.ProfileID, session); err == nil && found && !cursor.WindowEnd.IsZero() {
+				if events, more, ok := r.dreamEventsAfterCursor(ctx, timeline, session, cursor.WindowEnd); ok {
+					return events, more
+				}
+			}
+		}
+	}
+
 	var collected []MessageEvent
 	seen := map[string]bool{}
 	push := func(items []MessageEvent) {
@@ -983,7 +1036,6 @@ func (r *Runtime) collectDreamEvents(ctx context.Context, session string, sample
 	r.dreamTracker.mu.Unlock()
 
 	r.mu.RLock()
-	msgStore := r.messageStore
 	memHistory := append([]MessageEvent(nil), r.history[session]...)
 	r.mu.RUnlock()
 	if msgStore != nil {
@@ -1001,7 +1053,34 @@ func (r *Runtime) collectDreamEvents(ctx context.Context, session string, sample
 	if len(collected) > dreamMaxSampleEvents {
 		collected = collected[len(collected)-dreamMaxSampleEvents:]
 	}
-	return collected
+	return collected, false
+}
+
+// dreamEventsAfterCursor 取游标之后最早的一段消息。第三个返回值为 false 表示没取成，
+// 调用方退回「最近一段」。
+//
+// 段尾不切开同一秒的消息：游标按秒记，切在一秒中间的话，下一段从下一秒开始，这一秒
+// 剩下的几条就漏了。
+func (r *Runtime) dreamEventsAfterCursor(ctx context.Context, timeline MessageTimelineStore, session string, windowEnd time.Time) ([]MessageEvent, bool, bool) {
+	now := r.clock()
+	from := windowEnd.Unix() + 1
+	if floor := now.Add(-dreamBacklogLookback).Unix(); from < floor {
+		from = floor
+	}
+	loadCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	events, err := timeline.ListMessageEventsBetween(loadCtx, session, from, now.Unix())
+	cancel()
+	if err != nil {
+		return nil, false, false
+	}
+	if len(events) <= dreamMaxSampleEvents {
+		return events, false, true
+	}
+	cut := dreamMaxSampleEvents
+	for cut > 1 && events[cut].Time == events[cut-1].Time {
+		cut--
+	}
+	return events[:cut], true, true
 }
 
 func compactDreamEventLine(event MessageEvent) string {

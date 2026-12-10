@@ -348,29 +348,39 @@ FROM memory_ledger`+where, args...).Scan(
 	return summary, nil
 }
 
-// LatestDreamAt 查询某机器人下某会话最近一次成功或无变更做梦完成的时间，用于自动做梦冷却。
-func (s *SQLiteStore) LatestDreamAt(ctx context.Context, botProfileID, session string) (time.Time, bool, error) {
-	defer s.observeStorage(ctx, "LatestDreamAt", "read")()
+// LatestDream 查询某机器人下某会话最近一次成功或无变更的做梦：完成时间用于自动
+// 做梦冷却，window_end 是那次整理到的最后一条消息，下一次从这里往后接着整理。
+func (s *SQLiteStore) LatestDream(ctx context.Context, botProfileID, session string) (assistant.DreamCursor, bool, error) {
+	defer s.observeStorage(ctx, "LatestDream", "read")()
 	if s == nil || s.db == nil {
-		return time.Time{}, false, nil
+		return assistant.DreamCursor{}, false, nil
 	}
 	session = strings.TrimSpace(session)
 	if session == "" {
-		return time.Time{}, false, nil
+		return assistant.DreamCursor{}, false, nil
 	}
-	var createdNano sql.NullInt64
+	var createdNano, windowEndNano int64
 	err := s.eventReader().QueryRowContext(ctx, `
-SELECT MAX(created_at)
+SELECT created_at, window_end
 FROM memory_ledger
-WHERE bot_profile_id = ? AND session = ? AND stage = 'dream' AND status != 'failed'`,
-		strings.TrimSpace(botProfileID), session).Scan(&createdNano)
-	if errors.Is(err, sql.ErrNoRows) || !createdNano.Valid || createdNano.Int64 <= 0 {
-		return time.Time{}, false, nil
+WHERE bot_profile_id = ? AND session = ? AND stage = 'dream' AND status != 'failed'
+ORDER BY created_at DESC, id DESC
+LIMIT 1`,
+		strings.TrimSpace(botProfileID), session).Scan(&createdNano, &windowEndNano)
+	if errors.Is(err, sql.ErrNoRows) {
+		return assistant.DreamCursor{}, false, nil
 	}
 	if err != nil {
-		return time.Time{}, false, err
+		return assistant.DreamCursor{}, false, err
 	}
-	return time.Unix(0, createdNano.Int64).UTC(), true, nil
+	if createdNano <= 0 {
+		return assistant.DreamCursor{}, false, nil
+	}
+	cursor := assistant.DreamCursor{At: time.Unix(0, createdNano).UTC()}
+	if windowEndNano > 0 {
+		cursor.WindowEnd = time.Unix(0, windowEndNano).UTC()
+	}
+	return cursor, true, nil
 }
 
 // PruneMemoryLedger 按截止时间分批清理过期的记忆账本记录。

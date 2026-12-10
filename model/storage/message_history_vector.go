@@ -133,6 +133,19 @@ WHERE id IN (SELECT id FROM message_events WHERE session = ? AND message_id = ?)
 // 算点积，不逐条分配），第二步按分数从高到低分批读 payload，在这里再滤掉已知编辑
 // 标记的行，凑够 limit 就停。11-26 在 miku 上实测跨会话第一步 0.05 秒（原查询 0.64）。
 func (s *SQLiteStore) SearchMessageEventsByVector(ctx context.Context, query assistant.MessageHistoryVectorQuery) ([]assistant.MessageEvent, error) {
+	hits, err := s.SearchMessageEventVectorHits(ctx, query)
+	if err != nil || len(hits) == 0 {
+		return nil, err
+	}
+	events := make([]assistant.MessageEvent, len(hits))
+	for index, hit := range hits {
+		events[index] = hit.Event
+	}
+	return events, nil
+}
+
+// SearchMessageEventVectorHits 和 SearchMessageEventsByVector 一样检索，结果带上相似度。
+func (s *SQLiteStore) SearchMessageEventVectorHits(ctx context.Context, query assistant.MessageHistoryVectorQuery) ([]assistant.MessageVectorHit, error) {
 	defer s.observeStorage(ctx, "SearchMessageEventsByVector", "read")()
 	if s == nil || s.db == nil || !s.historyVectors {
 		return nil, nil
@@ -233,8 +246,8 @@ const messageVectorPayloadBatch = 32
 // A known edit marks its row before the best-effort physical vector delete.
 // Filtering the row here closes the commit/crash and delete-failure windows:
 // an old vector can remain on disk temporarily, but it cannot be recalled.
-func (s *SQLiteStore) loadVectorHitEvents(ctx context.Context, hits []messageVectorHit, limit int) ([]assistant.MessageEvent, error) {
-	events := make([]assistant.MessageEvent, 0, min(limit, len(hits)))
+func (s *SQLiteStore) loadVectorHitEvents(ctx context.Context, hits []messageVectorHit, limit int) ([]assistant.MessageVectorHit, error) {
+	events := make([]assistant.MessageVectorHit, 0, min(limit, len(hits)))
 	for start := 0; start < len(hits) && len(events) < limit; start += messageVectorPayloadBatch {
 		batch := hits[start:min(start+messageVectorPayloadBatch, len(hits))]
 		args := make([]any, len(batch))
@@ -272,7 +285,7 @@ AND COALESCE(json_extract(payload, '$.edit_refresh_only'), 0) = 0`, args...)
 			if err := json.Unmarshal([]byte(payload), &event); err != nil {
 				continue
 			}
-			events = append(events, event)
+			events = append(events, assistant.MessageVectorHit{Event: event, Score: hit.score})
 			if len(events) == limit {
 				break
 			}

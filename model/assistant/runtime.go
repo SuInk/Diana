@@ -229,6 +229,18 @@ type MessageHistoryVectorStore interface {
 	SearchMessageEventsByVector(ctx context.Context, query MessageHistoryVectorQuery) ([]MessageEvent, error)
 }
 
+// MessageVectorHit 是向量检索的一条命中和它的余弦相似度。
+type MessageVectorHit struct {
+	Event MessageEvent
+	Score float64
+}
+
+// MessageHistoryVectorHitStore 是带相似度的向量检索。自动召回要看命中比噪声高出多少，
+// 只拿排好序的消息判断不了；存储不支持时自动召回整体关闭。
+type MessageHistoryVectorHitStore interface {
+	SearchMessageEventVectorHits(ctx context.Context, query MessageHistoryVectorQuery) ([]MessageVectorHit, error)
+}
+
 type ImageDescriptionStore interface {
 	GetImageDescription(ctx context.Context, contentSHA256 string) (ImageDescriptionRecord, bool, error)
 	SaveImageDescription(ctx context.Context, record ImageDescriptionRecord) error
@@ -4384,7 +4396,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if !authoritativePluginContext {
 		// event 到这里已经不会再被改写，三层要查存储层的只读上下文可以并发预取；
 		// 下面建工具表的时间正好用来等它们。
-		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, agentCanFetchMedia)
+		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, replyHistory, agentCanFetchMedia)
 	}
 	var agentRegistry *agent.ToolRegistry
 	if !authoritativePluginContext {
@@ -4521,6 +4533,14 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
 				Content:    memoryCueContext,
+				Priority:   llm.MessagePriorityMemory,
+				AtomicText: true,
+			})
+		}
+		if earlier := renderEarlierHistoryRecall(ctx, event, cfg, contextPreload.earlierHistory); earlier != "" {
+			volatile = append(volatile, llm.Message{
+				Role:       llm.RoleUser,
+				Content:    earlier,
 				Priority:   llm.MessagePriorityMemory,
 				AtomicText: true,
 			})

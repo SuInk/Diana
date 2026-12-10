@@ -500,3 +500,39 @@ func TestBuildTranscriptContextCollapsesQuoteOfPresentMessage(t *testing.T) {
 		t.Fatalf("已发记录按原文记，下一轮才认得出: %#v", build.turn.seen)
 	}
 }
+
+// 相邻几轮召回的更早原话常常只差一两条：已经在上下文里的（前面各轮召回过的、聊天记录
+// 里有的）不再写，一条不剩就整块不发。一条消息的换行跟着它走。
+func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
+	recall := func(entries ...string) llm.Message {
+		return llm.Message{Role: llm.RoleUser, Content: earlierRecallPromptPrefix + strings.Join(entries, "\n") + "\n" + earlierRecallPromptSuffix, Priority: llm.MessagePriorityMemory}
+	}
+	a := "[12-10 09:32:11 #e1] 甲（50001）: 这是投影幕布"
+	b := "[12-10 09:33:19 #e2] 甲（50001）: 我家住在15楼\n第二行"
+	c := "[12-10 09:33:30 #e3] 甲（50001）: 吊不进去"
+	rounds := [][]llm.Message{
+		{recall(a, b)},
+		{recall(a, b, c)},
+		{recall(b, c)},
+	}
+	var state *transcriptTurn
+	var got []string
+	for index, extra := range rounds {
+		messages := []llm.Message{{Role: llm.RoleSystem, Content: "人设"}}
+		messages = append(messages, extra...)
+		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[12-10 16:5" + string(rune('0'+index)) + ":00 #c" + string(rune('0'+index)) + "] 甲（50001）: 扛上来了", Priority: llm.MessagePriorityCurrent})
+		build := buildTranscriptContext(messages, transcriptOwnLine, state, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+		got = append(got, build.messages[len(build.messages)-1].Content)
+		build.turn.setReply("好")
+		state = &build.turn
+	}
+	if !strings.Contains(got[0], a) || !strings.Contains(got[0], b) {
+		t.Fatalf("first round should carry the whole recall:\n%s", got[0])
+	}
+	if strings.Contains(got[1], "#e1") || strings.Contains(got[1], "#e2") || !strings.Contains(got[1], c) {
+		t.Fatalf("second round should only add the new message:\n%s", got[1])
+	}
+	if strings.Contains(got[2], "earlier_messages") {
+		t.Fatalf("third round has nothing new and should skip the block:\n%s", got[2])
+	}
+}
