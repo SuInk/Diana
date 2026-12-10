@@ -25,6 +25,11 @@ func (r *Runtime) requiresTelegramBotMentionJudgment(event MessageEvent) bool {
 			return false
 		}
 		// 标记按填写的范围生效（见 marked_bot_scope.go）：群里标的只管本群，机器人级的管全部。
+		// QQ 成员资料标了 is_robot 的账号（见 runtime_inbound.go）和 Telegram 的 is_bot
+		// 一样，是平台给的事实，按同一个判据走。
+		if event.SenderIsBot && IsOneBotPlatform(event.Platform) {
+			return true
+		}
 		return r.accountMarkedAsBot(event) || event.Platform == PlatformTelegram &&
 			event.SenderIsBot && boolValue(cfg.TelegramSuppressBotMessages, true)
 	case EventKindPrivate:
