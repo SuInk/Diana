@@ -125,6 +125,33 @@ func TestBudgetTextPreservesHistoricalToolPair(t *testing.T) {
 	}
 }
 
+// Agent 的工具结果末尾带着给对话模型的续写指引（「请基于结果继续；信息已足够时
+// 用 send 回复并结束本轮」）。整条交给摘要模型时，它偶尔把这句当成对自己的要求，
+// 写出一句人设回话当摘要。摘要模型只该看到工具输出，开头那行和续写指引原样留在
+// 消息里。
+func TestBudgetTextSummarizesOnlyToolOutputOfAgentObservation(t *testing.T) {
+	head := "工具 chat_history 执行成功（剩余工具预算 3）：\n"
+	output := strings.Repeat("old result ", 9000)
+	tail := "\n\n请基于结果继续；信息已足够时用 send 回复并结束本轮。"
+	req := llm.GenerateRequest{Messages: []llm.Message{
+		{Role: llm.RoleUser, Content: "old question"},
+		{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{ID: "read-1", Name: "chat_history"}}},
+		{Role: llm.RoleTool, ToolCallID: "read-1", ToolName: "chat_history", Content: head + output + tail},
+		{Role: llm.RoleUser, Content: "new question"},
+	}}
+	calls := 0
+	got := fitBudgetText(context.Background(), req, 10000, &calls, nil, func(_ context.Context, text string, _ int64) (string, error) {
+		if text != output {
+			t.Fatalf("summarizer got more than the tool output: head=%v tail=%v", strings.Contains(text, "执行成功"), strings.Contains(text, "send"))
+		}
+		return "confirmed earlier findings", nil
+	})
+	want := head + budgetSummaryPrefix + "confirmed earlier findings" + tail
+	if calls != 1 || got.Messages[2].Content != want {
+		t.Fatalf("summarized observation = %q, want %q", got.Messages[2].Content, want)
+	}
+}
+
 // 摘要次数是硬上限，就该花在最大的那几条上。线上抓到过上下文 12 万 token、只超
 // 1228 就整轮失败的：两次调用的输入分别只有 605 和 645 token，都花在了最靠前的
 // 小消息上，后面躺着几条大得多的历史没人碰。

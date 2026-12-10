@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -41,10 +42,13 @@ func fitBudgetText(ctx context.Context, req llm.GenerateRequest, budget int64, c
 	// 两次调用的输入分别只有 605 和 645 token——都花在了最靠前的两条小消息上，
 	// 加起来省了不到 800，而后面躺着几条大得多的历史。按体积倒序取，同样两次调用
 	// 能省出几个数量级。
+	// Agent 的工具结果消息只摘要中间的工具输出：开头那行和末尾的续写指引原样
+	// 留在消息里，不交给摘要模型（见 agent.SplitToolObservation）。
 	type budgetTextCandidate struct {
-		index int
-		text  string
-		cost  int64
+		index      int
+		text       string
+		head, tail string
+		cost       int64
 	}
 	candidates := make([]budgetTextCandidate, 0, len(req.Messages))
 	for i, message := range req.Messages {
@@ -68,12 +72,16 @@ func fitBudgetText(ctx context.Context, req llm.GenerateRequest, budget int64, c
 			pieces = []string{message.Content}
 		}
 		text := strings.Join(pieces, "\n")
-		cost := llm.EstimateTextTokens(text)
+		head, output, tail, framed := agent.SplitToolObservation(text)
+		if !framed {
+			head, output, tail = "", text, ""
+		}
+		cost := llm.EstimateTextTokens(output)
 		// 已经是摘要的不再摘要：同一轮描述完图片后的第二遍以前会把它再压一次。
-		if cost <= 256 || isBudgetSummaryText(text) {
+		if cost <= 256 || isBudgetSummaryText(output) {
 			continue
 		}
-		candidates = append(candidates, budgetTextCandidate{index: i, text: text, cost: cost})
+		candidates = append(candidates, budgetTextCandidate{index: i, text: output, head: head, tail: tail, cost: cost})
 	}
 	// 体积相同的按原顺序，先压更早的那条。
 	sort.SliceStable(candidates, func(a, b int) bool { return candidates[a].cost > candidates[b].cost })
@@ -111,7 +119,7 @@ func fitBudgetText(ctx context.Context, req llm.GenerateRequest, budget int64, c
 			req.Messages = append([]llm.Message(nil), req.Messages...)
 		}
 		message := req.Messages[candidate.index]
-		message.Content = summary
+		message.Content = candidate.head + summary + candidate.tail
 		message.Parts = nil
 		message.AtomicText = true
 		req.Messages[candidate.index] = message
