@@ -1243,12 +1243,12 @@ func TestSystemUpdateHandlerRepositoryURL(t *testing.T) {
 	forked := NewSystemUpdateHandler(fakeSystemUpdater{
 		status: updater.Status{Root: "/tmp/repo", RemoteURL: "https://github.com/example/repo.git"},
 	})
-	if got := forked.repositoryURL(context.Background()); got != "https://github.com/example/repo" {
+	if got := forked.RepositoryURL(context.Background()); got != "https://github.com/example/repo" {
 		t.Fatalf("forked repository url = %q", got)
 	}
 
 	packaged := NewSystemUpdateHandler(fakeSystemUpdater{err: updater.ErrRemoteNotConfigured})
-	if got := packaged.repositoryURL(context.Background()); got != "https://github.com/SuInk/Diana" {
+	if got := packaged.RepositoryURL(context.Background()); got != "https://github.com/SuInk/Diana" {
 		t.Fatalf("packaged repository url = %q", got)
 	}
 }

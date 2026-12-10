@@ -322,6 +322,9 @@ func (t *dianaGitHubTool) Name() string {
 // 和 PR：……」这种名词清单后，回放里主人说「把某人好感度改到 50」，gpt-6-sol 有
 // 6/10 次先拿 repo_search 随便搜一个词，换回这句后 0/8。
 //
+// 这句会在第一个分号处截断、最多 40 字放进工具目录，模型多半只看这一句：点 Star
+// 不写在前面，主人叫它点 star 时它回「我没有 GitHub 账号」（生产 2026-12-10）。
+//
 // 后面只留模型不说就会做错的几条：
 //   - 推荐仓库用 repo_search/repo，不靠网页搜索或印象。
 //   - 读代码和 diff 用专门的 operation，GitHub 链接按路径映射，不改用网页渲染
@@ -332,7 +335,7 @@ func (t *dianaGitHubTool) Name() string {
 // 续读参数由结果 message 给出，确认码流程写在 user_confirmed_write 和草稿结果的
 // message 里，「被拒绝时把 message 原样转达」在 repositoryIssueResult.fail 里。
 func (t *dianaGitHubTool) Description() string {
-	description := `找仓库、搜索和管理 GitHub Issues，并读取、评论和 review Pull Request；具体做什么由 operation 决定。授权管理人员对该仓库的读写权限在私聊和群聊均生效；写入仍需白名单、有效凭据和后续用户文字确认（主人点 Star 除外）。单独源码读取授权仅限私聊，群聊结果会展示在当前群。
+	description := `找仓库、点 Star、读代码，搜索管理 Issues，评论和 review PR；具体做什么由 operation 决定。授权管理人员对该仓库的读写权限在私聊和群聊均生效；写入仍需白名单、有效凭据和后续用户文字确认（主人点 Star 除外）。单独源码读取授权仅限私聊，群聊结果会展示在当前群。
 推荐仓库用 repo_search/repo 查 star 和推送时间，不靠网页搜索。读代码和 diff 用 pull_files/commit_files/compare_files/read_file/list_files，链接按 /pull、/commit、/compare、/blob、/tree 对应，不用网页渲染。review 前先 pull_files；review 只评论，不批准不合并。update/close/reopen 仅 Issue，改前先 get。`
 	if t == nil || t.runtime == nil {
 		return description

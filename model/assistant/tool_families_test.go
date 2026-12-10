@@ -80,8 +80,8 @@ func TestSharedDomainToolFamiliesStayPurelyShared(t *testing.T) {
 		mediaToolFamily(),
 		socialToolFamily(),
 		workToolFamily(),
-		infoToolFamily(false),
-		infoToolFamily(true),
+		infoToolFamily(false, false),
+		infoToolFamily(true, true),
 	} {
 		for _, member := range family.Members {
 			if !shared[member.Tool] {

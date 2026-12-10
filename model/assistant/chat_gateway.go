@@ -40,6 +40,20 @@ func chatGatewayActive(ctx context.Context) bool {
 	return purpose == "" || purpose == PurposeReply
 }
 
+// chatGatewayRepositoryURL 是写进 <identity> 的项目地址。只拿 version 工具查的话，
+// 模型没被直接问「源码在哪」就想不到自己有仓库，被叫去点 star 回「我哪来的 repo」；
+// 查到发出去了，下一轮工具结果不在上下文里，又改口说刚才那个链接是自己编的、自己
+// 是闭源的（生产 2026-12-10 Telegram 群）。
+//
+// 只在对所有人公开时写：head 要对同一群里所有发言者一字不差（前缀缓存），仅主人
+// 可见时不放这里，主人照样能用 version 查。
+func (r *Runtime) chatGatewayRepositoryURL(cfg BotConfig) string {
+	if !repositoryDisclosedTo(cfg, false) {
+		return ""
+	}
+	return strings.TrimSpace(r.currentBuildInfo().RepositoryURL)
+}
+
 // chatGatewaySystemPromptParts 组装极简聊天模式的系统提示词。
 // head 保持对同一群内所有发言者完全稳定（保证前缀缓存高命中），只放人设、身份称呼
 // 与精简聊天/工具委派规则；tail 只放确实随本轮变化的轻量化场景补充和精简贴纸目录，
@@ -52,12 +66,19 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	name := strings.TrimSpace(cfg.Name)
 	// 这里列的是群聊触发词，不是名字的别名，照实叫「触发词」。
 	aliases := quotedPromptItems(cfg.GroupTriggers)
+	var identity []string
 	if name != "" && aliases != "" {
-		wrapXMLSection(&head, "identity", fmt.Sprintf("名字：%q（触发词：%s；上下文里提到这些都是在说你）。", name, aliases))
+		identity = append(identity, fmt.Sprintf("名字：%q（触发词：%s；上下文里提到这些都是在说你）。", name, aliases))
 	} else if name != "" {
-		wrapXMLSection(&head, "identity", fmt.Sprintf("名字：%q。", name))
+		identity = append(identity, fmt.Sprintf("名字：%q。", name))
 	} else if aliases != "" {
-		wrapXMLSection(&head, "identity", fmt.Sprintf("触发词：%s（上下文里提到这些都是在说你）。", aliases))
+		identity = append(identity, fmt.Sprintf("触发词：%s（上下文里提到这些都是在说你）。", aliases))
+	}
+	if repo := r.chatGatewayRepositoryURL(cfg); repo != "" {
+		identity = append(identity, fmt.Sprintf("你自己的开源仓库：%s。", repo))
+	}
+	if len(identity) > 0 {
+		wrapXMLSection(&head, "identity", strings.Join(identity, "\n"))
 	}
 
 	var rules strings.Builder
