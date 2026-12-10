@@ -1609,6 +1609,97 @@ function demoWebChat(profile: string): DemoWebChatMessage[] {
   return history;
 }
 
+// 费用页演示数据：按天生成确定的花费曲线，金额一律是微美元，和后端口径一致。
+let demoBillingSettings: import("../api").BillingSettings = {
+  currency: "USD", cny_per_usd: 7.2, multiplier: 0.6,
+  overrides: [{ model: "gpt-5.6-terra", input: 1.2, output: 4.8, cache_read: 0.12, note: "演示中转站报价" }]
+};
+const demoBillingModels = [
+  { model: "gpt-5.6-terra", share: 0.46, price: { input: 1.2, output: 4.8, cache_read: 0.12 } },
+  { model: "gpt-6-sol", share: 0.34, price: { input: 2.5, output: 15, cache_read: 0.25 } },
+  { model: "claude-sonnet-5", share: 0.17, price: { input: 3, output: 15, cache_read: 0.3 } },
+  { model: "演示图片模型", share: 0.03, price: null }
+];
+const demoBillingGroups = [
+  { profile_id: "bot-onebot", platform: "onebot-v11", group_id: "100200418", share: 0.38 },
+  { profile_id: "bot-onebot", platform: "onebot-v11", group_id: "100200301", share: 0.31 },
+  { profile_id: "bot-onebot", platform: "onebot-v11", group_id: "100200519", share: 0.12 }
+];
+const demoBillingPurposes = [["reply", 0.52], ["proactive_reply_router", 0.21], ["memory_extract", 0.11], ["image_description", 0.09], ["unlabeled", 0.07]] as const;
+
+function demoBillingDay(offset: number): { day: string; cost: number; calls: number } {
+  const date = new Date(now - offset * 86_400_000);
+  const day = `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const weekend = date.getDay() === 0 || date.getDay() === 6 ? 1.35 : 1;
+  // 慢波看季节起伏，快波周期约 5 天、整周相加基本抵消，按周合并时不会一高一低交替。
+  const wave = 1 + 0.25 * Math.sin(offset / 40) + 0.12 * Math.sin(offset * 1.25);
+  const cost = Math.round(820_000 * weekend * wave);
+  return { day, cost, calls: Math.round(cost / 2_600) };
+}
+
+function demoBillingAmount(cost: number, calls: number) {
+  return { cost_micros: cost, calls, input_tokens: calls * 3_400, output_tokens: calls * 260, cached_input_tokens: calls * 1_900, unpriced_calls: Math.round(calls * 0.02) };
+}
+
+function demoBilling(path: string, method: string, url: URL, body: Record<string, unknown>): Response {
+  if (path === "/api/assistant/billing/settings") {
+    if (method === "PUT") demoBillingSettings = body as unknown as import("../api").BillingSettings;
+    return json(demoBillingSettings);
+  }
+  if (path === "/api/assistant/billing/backfill") return json({ filled_days: 0 });
+  if (path === "/api/assistant/billing/prices") {
+    const rows: import("../api").BillingPriceRow[] = demoBillingModels.map((item, index) => {
+      const override = demoBillingSettings.overrides.find((entry) => entry.model.toLowerCase() === item.model.toLowerCase());
+      const catalog = item.price && index > 0 ? { input: item.price.input, output: item.price.output, cache_read: item.price.cache_read } : undefined;
+      const calls = Math.round(4_200 * item.share * 3);
+      return {
+        model: item.model, calls, cost_micros: item.price ? Math.round(70_000_000 * item.share) : 0, unpriced_calls: item.price ? 0 : calls,
+        priced: Boolean(override || catalog), catalog, catalog_provider: catalog ? (item.model.startsWith("claude") ? "anthropic" : "openai") : undefined,
+        override,
+        rate: override ? { source: "override", ...override } : catalog ? { source: "models.dev", provider: "openai", multiplier: demoBillingSettings.multiplier, ...catalog } : undefined
+      };
+    });
+    const query = url.searchParams.get("model")?.trim();
+    if (query && !rows.some((row) => row.model.toLowerCase() === query.toLowerCase())) {
+      rows.push({ model: query, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: true, catalog: { input: 1, output: 4 }, catalog_provider: "openai" });
+    }
+    for (const override of demoBillingSettings.overrides) {
+      if (!rows.some((row) => row.model.toLowerCase() === override.model.toLowerCase())) rows.push({ model: override.model, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: true, override });
+    }
+    return json({ settings: demoBillingSettings, models: rows });
+  }
+  if (path === "/api/assistant/billing/overview") {
+    const dayKey = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+    const todayDate = new Date(now);
+    const today = dayKey(todayDate);
+    const to = url.searchParams.get("to") || today;
+    const from = url.searchParams.get("from") || dayKey(new Date(now - 29 * 86_400_000));
+    // 演示数据只造今天往前两年的花费，区间里更早或晚于今天的日子按 0 计。
+    const offsetOf = (day: string) => Math.round((Date.parse(`${today}T00:00:00`) - Date.parse(`${day}T00:00:00`)) / 86_400_000);
+    const daily: (ReturnType<typeof demoBillingAmount> & { day: string })[] = [];
+    for (let cursor = new Date(`${from}T00:00:00`); dayKey(cursor) <= to; cursor = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 1)) {
+      const offset = offsetOf(dayKey(cursor));
+      const item = offset >= 0 && offset < 730 ? demoBillingDay(offset) : { cost: 0, calls: 0 };
+      daily.push({ day: dayKey(cursor), ...demoBillingAmount(item.cost, item.calls) });
+    }
+    const total = (rows: { cost_micros: number; calls: number }[]) => demoBillingAmount(rows.reduce((sum, row) => sum + row.cost_micros, 0), rows.reduce((sum, row) => sum + row.calls, 0));
+    const window = total(daily);
+    const monthRows = Array.from({ length: todayDate.getDate() }, (_, offset) => { const item = demoBillingDay(offset); return { cost_micros: item.cost, calls: item.calls }; });
+    const month = total(monthRows);
+    const todayAmount = total(monthRows.slice(0, 1));
+    const slice = (key: string, share: number, extra: Record<string, string> = {}) => ({ key, ...extra, ...demoBillingAmount(Math.round(window.cost_micros * share), Math.round(window.calls * share)) });
+    return json({
+      settings: demoBillingSettings, from, to, today: todayAmount, month, window, daily,
+      by_model: window.calls ? demoBillingModels.map((item) => ({ ...slice(item.model, item.share), ...(item.price ? { unpriced_calls: 0 } : { cost_micros: 0, unpriced_calls: Math.round(window.calls * item.share) }) })) : [],
+      by_group: window.calls ? demoBillingGroups.map((item) => slice(`${item.profile_id}\u0000${item.group_id}`, item.share, { profile_id: item.profile_id, platform: item.platform, group_id: item.group_id })) : [],
+      by_purpose: window.calls ? demoBillingPurposes.map(([purpose, share]) => slice(purpose, share)) : [],
+      by_provider: window.calls ? [slice("demo-relay", 0.71, { name: "演示中转站" }), slice("demo-official", 0.24, { name: "演示官方直连" }), slice("", 0.05)] : [],
+      by_profile: window.calls ? [slice("bot-onebot", 0.86, { profile_id: "bot-onebot" }), slice("bot-telegram", 0.14, { profile_id: "bot-telegram" })] : []
+    });
+  }
+  return json({ error: "演示模式不支持这个费用接口" }, 404);
+}
+
 async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
   const raw = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
   const url = new URL(raw, window.location.origin);
@@ -2627,6 +2718,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     plugins = [...plugins]; demoStatus.plugins = plugins; return json(demoPluginForProfile(plugin, profile));
   }
 
+  if (path.startsWith("/api/assistant/billing/")) return demoBilling(path, method, url, body);
   if (path === "/api/assistant/llm-usage" && method === "GET") {
     const profile=url.searchParams.get("profile") || "";
     const hours=Number(url.searchParams.get("hours") || 24);

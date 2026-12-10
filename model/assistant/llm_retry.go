@@ -420,6 +420,7 @@ func (p *registryFailoverLLMProvider) Generate(ctx context.Context, req llm.Gene
 			p.current = index
 			p.cooldowns.noteCall(candidate.profile, true)
 			p.cooldowns.clear(candidate.profile)
+			noteLLMAttemptServed(ctx, candidate.profile)
 			return resp, nil
 		}
 		failover := shouldFailoverLLMError(err)
@@ -526,6 +527,7 @@ func (p *profileFailoverLLMProvider) Generate(ctx context.Context, req llm.Gener
 				if p.activate != nil {
 					p.activate(p.profiles[index].ID)
 				}
+				noteLLMAttemptServed(ctx, p.profiles[index])
 				return resp, nil
 			}
 		}

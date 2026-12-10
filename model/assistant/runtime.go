@@ -728,6 +728,7 @@ type Runtime struct {
 	liveSeqProbedAt map[string]time.Time
 	// groupQuota 缓存按群额度的用量读数，避免每条消息都去扫一遍用量日志。
 	groupQuota groupModelQuotaCache
+	billing    billingState
 	// mediaQuota 管生图这类按天限次的预占，见 media_generation_quota.go。
 	mediaQuota          mediaGenerationQuota
 	seqGapActive        atomic.Int32

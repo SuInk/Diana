@@ -1,0 +1,395 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package webui
+
+import (
+	"context"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/SuInk/diana/model/billing"
+	"github.com/SuInk/diana/model/llm"
+	"github.com/gin-gonic/gin"
+)
+
+// 费用页的接口：设置（币种、倍率、覆盖价、预算）、总览、价格表和历史回填。
+// 金额一律以微美元整数下发，币种换算交给前端，免得两边各算一遍对不上。
+
+type billingBackfiller interface {
+	BackfillBillingDaily(ctx context.Context, pricer billing.Pricer, since, until time.Time) (int, error)
+}
+
+type billingSettingsInvalidator interface {
+	InvalidateBillingSettings()
+}
+
+func (h *BotHandler) registerBillingRoutes(router gin.IRouter, base string) {
+	router.GET(base+"/billing/settings", h.billingSettings)
+	router.PUT(base+"/billing/settings", h.saveBillingSettings)
+	router.GET(base+"/billing/overview", h.billingOverview)
+	router.GET(base+"/billing/prices", h.billingPrices)
+	router.POST(base+"/billing/backfill", h.billingBackfill)
+}
+
+func (h *BotHandler) billingStore(c *gin.Context) (billing.Store, bool) {
+	store, ok := h.logs.(billing.Store)
+	if !ok || store == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "计费存储不可用"})
+		return nil, false
+	}
+	return store, true
+}
+
+func (h *BotHandler) billingSettings(c *gin.Context) {
+	store, ok := h.billingStore(c)
+	if !ok {
+		return
+	}
+	settings, err := store.BillingSettings(c.Request.Context())
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_settings", err, "", nil)
+		return
+	}
+	c.JSON(http.StatusOK, settings)
+}
+
+func (h *BotHandler) saveBillingSettings(c *gin.Context) {
+	store, ok := h.billingStore(c)
+	if !ok {
+		return
+	}
+	var request billing.Settings
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "计费设置格式不对"})
+		return
+	}
+	normalized, err := request.Normalize()
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	if err := store.SaveBillingSettings(c.Request.Context(), normalized); err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_settings_save", err, "", nil)
+		return
+	}
+	if invalidator, ok := h.runtime.(billingSettingsInvalidator); ok {
+		invalidator.InvalidateBillingSettings()
+	}
+	c.JSON(http.StatusOK, normalized)
+}
+
+type billingAmount struct {
+	CostMicros        int64 `json:"cost_micros"`
+	Calls             int64 `json:"calls"`
+	InputTokens       int64 `json:"input_tokens"`
+	OutputTokens      int64 `json:"output_tokens"`
+	CachedInputTokens int64 `json:"cached_input_tokens"`
+	UnpricedCalls     int64 `json:"unpriced_calls"`
+}
+
+func (a *billingAmount) add(row billing.DailyRow) {
+	a.CostMicros += row.CostMicros
+	a.Calls += row.Calls
+	a.InputTokens += row.InputTokens
+	a.OutputTokens += row.OutputTokens
+	a.CachedInputTokens += row.CachedInputTokens
+	a.UnpricedCalls += row.UnpricedCalls
+}
+
+type billingDay struct {
+	Day string `json:"day"`
+	billingAmount
+}
+
+type billingSlice struct {
+	Key       string `json:"key"`
+	ProfileID string `json:"profile_id,omitempty"`
+	Platform  string `json:"platform,omitempty"`
+	GroupID   string `json:"group_id,omitempty"`
+	// Name 是供应商的名字，取区间里最后一次记账时的叫法（改过名的以新名为准）。
+	Name string `json:"name,omitempty"`
+	billingAmount
+}
+
+type billingOverview struct {
+	Settings billing.Settings `json:"settings"`
+	// From、To 是统计区间，两端都含，服务器本地日期。
+	From      string         `json:"from"`
+	To        string         `json:"to"`
+	Today     billingAmount  `json:"today"`
+	Month     billingAmount  `json:"month"`
+	Window    billingAmount  `json:"window"`
+	Daily     []billingDay   `json:"daily"`
+	ByModel   []billingSlice `json:"by_model"`
+	ByGroup   []billingSlice `json:"by_group"`
+	ByPurpose []billingSlice `json:"by_purpose"`
+	ByProfile []billingSlice `json:"by_profile"`
+	// ByProvider 按答出调用的供应商（配置档）分；key 为空表示没记到供应商的调用。
+	ByProvider []billingSlice `json:"by_provider"`
+}
+
+// maxBillingRangeDays 是一次统计最多跨的天数：按日汇总表很小，两年也只是几万行。
+const maxBillingRangeDays = 731
+
+func billingDaysParam(c *gin.Context) (int, bool) {
+	days := 30
+	if raw := strings.TrimSpace(c.Query("days")); raw != "" {
+		value, err := strconv.Atoi(raw)
+		if err != nil || value < 1 || value > maxBillingRangeDays {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "days 必须在 1 到 731 之间"})
+			return 0, false
+		}
+		days = value
+	}
+	return days, true
+}
+
+// billingRangeParam 读统计区间：from/to 是本地日期（两端都含），都不传时默认近 30 天，
+// 只传一头时另一头取今天或往前 30 天。
+func billingRangeParam(c *gin.Context, now time.Time) (time.Time, time.Time, bool) {
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
+	parse := func(key string, fallback time.Time) (time.Time, bool) {
+		raw := strings.TrimSpace(c.Query(key))
+		if raw == "" {
+			return fallback, true
+		}
+		day, err := time.ParseInLocation(billing.DayLayout, raw, now.Location())
+		if err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": key + " 必须是 YYYY-MM-DD 格式的日期"})
+			return time.Time{}, false
+		}
+		return day, true
+	}
+	to, ok := parse("to", today)
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	from, ok := parse("from", to.AddDate(0, 0, -29))
+	if !ok {
+		return time.Time{}, time.Time{}, false
+	}
+	if from.After(to) {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "开始日期不能晚于结束日期"})
+		return time.Time{}, time.Time{}, false
+	}
+	if to.Sub(from) >= maxBillingRangeDays*24*time.Hour {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "统计区间最多 731 天"})
+		return time.Time{}, time.Time{}, false
+	}
+	return from, to, true
+}
+
+func (h *BotHandler) billingOverview(c *gin.Context) {
+	store, ok := h.billingStore(c)
+	if !ok {
+		return
+	}
+	now := time.Now().Local()
+	fromDay, toDay, ok := billingRangeParam(c, now)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	settings, err := store.BillingSettings(ctx)
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_overview", err, "", nil)
+		return
+	}
+	today := now.Format(billing.DayLayout)
+	windowStart, windowEnd := fromDay.Format(billing.DayLayout), toDay.Format(billing.DayLayout)
+	monthStart := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location()).Format(billing.DayLayout)
+	// 一次读出区间和本月（今日在本月里），再按行分到各个合计。
+	rows, err := store.BillingDaily(ctx, billing.SpendFilter{ProfileID: botProfileScope(c)}, min(windowStart, monthStart), max(windowEnd, today))
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_overview", err, "", nil)
+		return
+	}
+	out := billingOverview{Settings: settings, From: windowStart, To: windowEnd, Daily: []billingDay{}}
+	for day := fromDay; !day.After(toDay); day = day.AddDate(0, 0, 1) {
+		out.Daily = append(out.Daily, billingDay{Day: day.Format(billing.DayLayout)})
+	}
+	daily := map[string]*billingDay{}
+	for index := range out.Daily {
+		daily[out.Daily[index].Day] = &out.Daily[index]
+	}
+	models, groups, purposes, profiles, providers := map[string]*billingSlice{}, map[string]*billingSlice{}, map[string]*billingSlice{}, map[string]*billingSlice{}, map[string]*billingSlice{}
+	slice := func(target map[string]*billingSlice, key string, build func() billingSlice) *billingSlice {
+		if target[key] == nil {
+			item := build()
+			item.Key = key
+			target[key] = &item
+		}
+		return target[key]
+	}
+	for _, row := range rows {
+		if row.Day >= monthStart && row.Day <= today {
+			out.Month.add(row)
+		}
+		if row.Day == today {
+			out.Today.add(row)
+		}
+		if row.Day < windowStart || row.Day > windowEnd {
+			continue
+		}
+		out.Window.add(row)
+		if day := daily[row.Day]; day != nil {
+			day.add(row)
+		}
+		slice(models, row.Model, func() billingSlice { return billingSlice{} }).add(row)
+		purpose := row.Purpose
+		if purpose == "" {
+			purpose = "unlabeled"
+		}
+		slice(purposes, purpose, func() billingSlice { return billingSlice{} }).add(row)
+		// 行按日期升序，后来的名字覆盖先前的。
+		provider := slice(providers, row.ProviderID, func() billingSlice { return billingSlice{} })
+		provider.add(row)
+		if row.ProviderName != "" {
+			provider.Name = row.ProviderName
+		}
+		slice(profiles, row.ProfileID, func() billingSlice { return billingSlice{ProfileID: row.ProfileID, Platform: row.Platform} }).add(row)
+		if row.GroupID != "" {
+			key := row.ProfileID + "\x00" + row.GroupID
+			slice(groups, key, func() billingSlice {
+				return billingSlice{ProfileID: row.ProfileID, Platform: row.Platform, GroupID: row.GroupID}
+			}).add(row)
+		}
+	}
+	out.ByModel, out.ByGroup, out.ByPurpose, out.ByProfile = sortedBillingSlices(models), sortedBillingSlices(groups), sortedBillingSlices(purposes), sortedBillingSlices(profiles)
+	out.ByProvider = sortedBillingSlices(providers)
+	c.JSON(http.StatusOK, out)
+}
+
+func sortedBillingSlices(items map[string]*billingSlice) []billingSlice {
+	out := make([]billingSlice, 0, len(items))
+	for _, item := range items {
+		out = append(out, *item)
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].CostMicros != out[j].CostMicros {
+			return out[i].CostMicros > out[j].CostMicros
+		}
+		if out[i].Calls != out[j].Calls {
+			return out[i].Calls > out[j].Calls
+		}
+		return out[i].Key < out[j].Key
+	})
+	return out
+}
+
+type billingPriceRow struct {
+	Model string `json:"model"`
+	// Calls 和 CostMicros 是近 90 天的用量，按它排序，常用模型排在前面。
+	Calls         int64                  `json:"calls"`
+	CostMicros    int64                  `json:"cost_micros"`
+	UnpricedCalls int64                  `json:"unpriced_calls"`
+	Priced        bool                   `json:"priced"`
+	Rate          *billing.Rate          `json:"rate,omitempty"`
+	Catalog       *llm.ModelPrice        `json:"catalog,omitempty"`
+	CatalogFrom   string                 `json:"catalog_provider,omitempty"`
+	Override      *billing.PriceOverride `json:"override,omitempty"`
+}
+
+// billingPrices 列出近 90 天用过的模型和所有覆盖价，各自的生效单价和目录参考价。
+// 带 model 参数时额外查这个模型（供添加覆盖价时看参考价）。
+func (h *BotHandler) billingPrices(c *gin.Context) {
+	store, ok := h.billingStore(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	settings, err := store.BillingSettings(ctx)
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_prices", err, "", nil)
+		return
+	}
+	now := time.Now().Local()
+	rows, err := store.BillingDaily(ctx, billing.SpendFilter{}, now.AddDate(0, 0, -89).Format(billing.DayLayout), now.Format(billing.DayLayout))
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_prices", err, "", nil)
+		return
+	}
+	byModel := map[string]*billingPriceRow{}
+	order := []string{}
+	add := func(model string) *billingPriceRow {
+		key := strings.ToLower(strings.TrimSpace(model))
+		if key == "" {
+			return nil
+		}
+		if byModel[key] == nil {
+			byModel[key] = &billingPriceRow{Model: strings.TrimSpace(model)}
+			order = append(order, key)
+		}
+		return byModel[key]
+	}
+	for _, row := range rows {
+		if item := add(row.Model); item != nil {
+			item.Calls += row.Calls
+			item.CostMicros += row.CostMicros
+			item.UnpricedCalls += row.UnpricedCalls
+		}
+	}
+	for index := range settings.Overrides {
+		if item := add(settings.Overrides[index].Model); item != nil {
+			override := settings.Overrides[index]
+			item.Override = &override
+		}
+	}
+	add(c.Query("model"))
+	pricer := billing.Pricer{Settings: settings}
+	out := make([]billingPriceRow, 0, len(order))
+	for _, key := range order {
+		item := byModel[key]
+		if rate, ok := pricer.RateFor(item.Model); ok {
+			item.Priced, item.Rate = true, &rate
+		}
+		if price, provider, ok := llm.LookupModelPrice(item.Model); ok {
+			item.Catalog, item.CatalogFrom = &price, provider
+		}
+		out = append(out, *item)
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Calls != out[j].Calls {
+			return out[i].Calls > out[j].Calls
+		}
+		return strings.ToLower(out[i].Model) < strings.ToLower(out[j].Model)
+	})
+	c.JSON(http.StatusOK, gin.H{"settings": settings, "models": out})
+}
+
+func (h *BotHandler) billingBackfill(c *gin.Context) {
+	store, ok := h.billingStore(c)
+	if !ok {
+		return
+	}
+	backfiller, ok := h.logs.(billingBackfiller)
+	if !ok {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "计费存储不支持回填"})
+		return
+	}
+	days, ok := billingDaysParam(c)
+	if !ok {
+		return
+	}
+	ctx := c.Request.Context()
+	settings, err := store.BillingSettings(ctx)
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_backfill", err, "", nil)
+		return
+	}
+	now := time.Now().Local()
+	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(days - 1))
+	filled, err := backfiller.BackfillBillingDaily(ctx, billing.Pricer{Settings: settings}, since, now)
+	if err != nil {
+		h.writeError(c, http.StatusInternalServerError, "billing_backfill", err, "", nil)
+		return
+	}
+	if invalidator, ok := h.runtime.(billingSettingsInvalidator); ok {
+		invalidator.InvalidateBillingSettings()
+	}
+	c.JSON(http.StatusOK, gin.H{"filled_days": filled})
+}

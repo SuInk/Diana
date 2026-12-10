@@ -5336,6 +5336,116 @@ export function getGroupTokenUsage(profile: string, hours: number, bounds?: { si
   return requestJSON(`/api/assistant/llm-usage?${params}`);
 }
 
+// 费用：模型调用按单价折算成钱。金额一律以微美元（1e-6 USD）整数下发，
+// 换算成人民币只在显示时做，见 lib/billing.ts。
+export type BillingCurrency = "USD" | "CNY";
+
+export interface BillingPriceOverride {
+  model: string;
+  input: number;
+  output: number;
+  cache_read?: number;
+  per_call?: number;
+  note?: string;
+}
+
+export interface BillingSettings {
+  currency: BillingCurrency;
+  cny_per_usd: number;
+  multiplier: number;
+  overrides: BillingPriceOverride[];
+}
+
+export interface BillingAmount {
+  cost_micros: number;
+  calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  cached_input_tokens: number;
+  unpriced_calls: number;
+}
+
+export interface BillingSlice extends BillingAmount {
+  key: string;
+  profile_id?: string;
+  platform?: string;
+  group_id?: string;
+  /** 供应商名字（按供应商分时才有）。 */
+  name?: string;
+}
+
+export interface BillingOverview {
+  settings: BillingSettings;
+  /** 统计区间，两端都含，服务器本地日期。 */
+  from: string;
+  to: string;
+  today: BillingAmount;
+  month: BillingAmount;
+  window: BillingAmount;
+  daily: (BillingAmount & { day: string })[];
+  by_model: BillingSlice[];
+  by_group: BillingSlice[];
+  by_purpose: BillingSlice[];
+  by_profile: BillingSlice[];
+  /** 按答出调用的供应商分；key 为空是没记到供应商的调用。 */
+  by_provider: BillingSlice[];
+}
+
+export interface BillingRate {
+  source: "override" | "models.dev";
+  provider?: string;
+  input: number;
+  output: number;
+  cache_read?: number;
+  per_call?: number;
+  multiplier?: number;
+}
+
+export interface BillingCatalogPrice {
+  input: number;
+  output: number;
+  cache_read?: number;
+  cache_write?: number;
+  context_over_200k?: { input: number; output: number; cache_read?: number };
+}
+
+export interface BillingPriceRow {
+  model: string;
+  calls: number;
+  cost_micros: number;
+  unpriced_calls: number;
+  priced: boolean;
+  rate?: BillingRate;
+  catalog?: BillingCatalogPrice;
+  catalog_provider?: string;
+  override?: BillingPriceOverride;
+}
+
+export function getBillingSettings(): Promise<BillingSettings> {
+  return requestJSON<BillingSettings>("/api/assistant/billing/settings");
+}
+
+export function saveBillingSettings(settings: BillingSettings): Promise<BillingSettings> {
+  return requestJSON<BillingSettings>("/api/assistant/billing/settings", { method: "PUT", body: JSON.stringify(settings) });
+}
+
+export function getBillingOverview(range: { from: string; to: string }, profile = ""): Promise<BillingOverview> {
+  const params = new URLSearchParams({ from: range.from, to: range.to });
+  if (profile) params.set("profile", profile);
+  return requestJSON<BillingOverview>(`/api/assistant/billing/overview?${params}`);
+}
+
+export function getBillingPrices(model = ""): Promise<{ settings: BillingSettings; models: BillingPriceRow[] }> {
+  const params = new URLSearchParams();
+  if (model.trim()) params.set("model", model.trim());
+  const suffix = params.size > 0 ? `?${params}` : "";
+  return requestJSON(`/api/assistant/billing/prices${suffix}`);
+}
+
+export function backfillBilling(days: number): Promise<{ filled_days: number }> {
+  return requestJSON(`/api/assistant/billing/backfill?days=${days}`, { method: "POST" });
+}
+
 // 小窝：机器人自己的零花钱账本。金额一律以分为单位。
 export type WalletEntryKind = "allowance" | "adjust" | "spend" | "refund";
 

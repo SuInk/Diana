@@ -367,6 +367,7 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.GET(base+"/status", h.status)
 	router.GET(base+"/auto-info", h.autoInfo)
 	router.GET(base+"/llm-usage", h.llmUsage)
+	h.registerBillingRoutes(router, base)
 	router.GET(base+"/events", h.listEvents)
 	router.GET(base+"/events/:id/trace", h.eventTrace)
 	router.POST(base+"/events/:id/retry", h.retryFailedEvent)

@@ -5,7 +5,7 @@
 
 // 生成随版本打包的 models.dev 快照：go generate ./model/llm（或 make models-dev）。
 //
-// 只留 Diana 用得到的字段（服务商 API 地址、模型名称、模态、窗口、输出上限和思考档位），
+// 只留 Diana 用得到的字段（服务商 API 地址、模型名称、模态、窗口、输出上限、思考档位和单价），
 // 键按字母序、gzip 头不带时间，同样的数据生成的文件逐字节相同，不会凭空出 diff。
 package main
 
@@ -34,12 +34,30 @@ type modalities struct {
 	Output []string `json:"output,omitempty"`
 }
 
+// cost 是每百万 token 的美元单价，费用页按它把用量折算成钱。context_over_200k 是
+// 输入超过 20 万 token 时整次调用改用的那一档。
+type cost struct {
+	Input           float64   `json:"input,omitempty"`
+	Output          float64   `json:"output,omitempty"`
+	CacheRead       float64   `json:"cache_read,omitempty"`
+	CacheWrite      float64   `json:"cache_write,omitempty"`
+	ContextOver200K *costTier `json:"context_over_200k,omitempty"`
+}
+
+type costTier struct {
+	Input      float64 `json:"input,omitempty"`
+	Output     float64 `json:"output,omitempty"`
+	CacheRead  float64 `json:"cache_read,omitempty"`
+	CacheWrite float64 `json:"cache_write,omitempty"`
+}
+
 type model struct {
 	CanonicalModelID string          `json:"canonical_model_id,omitempty"`
 	Name             string          `json:"name,omitempty"`
 	ReasoningOptions json.RawMessage `json:"reasoning_options,omitempty"`
 	Modalities       modalities      `json:"modalities,omitzero"`
 	Limit            limit           `json:"limit,omitzero"`
+	Cost             *cost           `json:"cost,omitempty"`
 }
 
 type provider struct {
