@@ -79,7 +79,7 @@ func (h *LLMConfigHandler) replyFilterAssist(c *gin.Context) {
 		h.writeError(c, statusUpstreamFailed, "llm_reply_filter_assist", fmt.Errorf("模型没有返回可用内容"), cfg.Model, llmLogMetadata(cfg, ""))
 		return
 	}
-	if err := assistant.ValidateReplyFilterRules([]string{rule}); err != nil {
+	if err := assistant.ValidateReplyFilterRules([]assistant.ReplyFilterRule{{Pattern: rule}}); err != nil {
 		h.writeError(c, statusUpstreamFailed, "llm_reply_filter_assist", fmt.Errorf("模型写的规则不能用：%w", err), cfg.Model, llmLogMetadata(cfg, ""))
 		return
 	}
@@ -88,8 +88,9 @@ func (h *LLMConfigHandler) replyFilterAssist(c *gin.Context) {
 }
 
 type replyFilterTestPayload struct {
-	Rules []string `json:"rules"`
-	Text  string   `json:"text"`
+	// Rules 每条可以是纯正则字符串，也可以是 {"pattern","replace"}，同保存的配置。
+	Rules []assistant.ReplyFilterRule `json:"rules"`
+	Text  string                      `json:"text"`
 }
 
 // replyFilterTest 用发送时同一套 Go 正则跑一遍样例，浏览器的正则和 RE2 写法有差异。
@@ -99,9 +100,9 @@ func (h *LLMConfigHandler) replyFilterTest(c *gin.Context) {
 		h.writeError(c, http.StatusBadRequest, "reply_filter_test", err, "", nil)
 		return
 	}
-	rules := make([]string, 0, len(payload.Rules))
+	rules := make([]assistant.ReplyFilterRule, 0, len(payload.Rules))
 	for _, rule := range payload.Rules {
-		if rule = strings.TrimSpace(rule); rule != "" {
+		if rule.Pattern = strings.TrimSpace(rule.Pattern); rule.Pattern != "" {
 			rules = append(rules, rule)
 		}
 	}

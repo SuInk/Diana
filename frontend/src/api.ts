@@ -272,8 +272,8 @@ export interface BotProfileConfig extends SendRetrySettings {
   maibot_reply_style?: string;
   /** 后端当前实际使用的内置回复口吻，只读，供编辑器展示和恢复。 */
   reply_tone_default?: string;
-  /** 回复过滤正则，每条命中的内容在发送前从回复里删掉。 */
-  reply_filter_rules?: string[];
+  /** 回复过滤正则，每条命中的内容在发送前从回复里删掉，带 replace 的换成那段文字。 */
+  reply_filter_rules?: ReplyFilterRule[];
   reply_split_rules?: string[];
   response_mode?: "quiet" | "assistant" | "standard" | "active" | "super_active" | "custom";
   /** 记录完整模型上下文、工具参数和调用结果；默认关闭。 */
@@ -1848,8 +1848,12 @@ export function assistReplyFilterRule(
   });
 }
 
+/** 一条回复过滤规则：纯字符串是只删除的正则；带替换时是对象，replace 里可用 $1 引用捕获组。 */
+export type ReplyFilterRule = string | { pattern: string; replace?: string };
+
 export interface ReplyFilterTestStep {
   rule: string;
+  replace?: string;
   removed: string[];
   error?: string;
 }
@@ -1860,7 +1864,7 @@ export interface ReplyFilterTestResponse {
 }
 
 /** 用发送时同一套 Go 正则跑一遍样例，不保存规则。 */
-export function testReplyFilters(rules: string[], text: string): Promise<ReplyFilterTestResponse> {
+export function testReplyFilters(rules: ReplyFilterRule[], text: string): Promise<ReplyFilterTestResponse> {
   return requestJSON<ReplyFilterTestResponse>("/api/assistant/reply-filter/test", {
     method: "POST",
     body: JSON.stringify({ rules, text })

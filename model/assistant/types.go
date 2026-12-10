@@ -800,9 +800,9 @@ type BotConfig struct {
 	SystemPrompt     string `json:"system_prompt,omitempty"`
 	ReplyComposer    string `json:"reply_composer,omitempty"`
 	MaiBotReplyStyle string `json:"maibot_reply_style,omitempty"`
-	// ReplyFilterRules 是主人写的正则，命中的内容在发送前从回复里删掉，见 reply_filter.go。
+	// ReplyFilterRules 是主人写的正则，命中的内容在发送前从回复里删掉或换成替换文字，见 reply_filter.go。
 	// 不带 omitempty：nil 表示没设置过、补上默认规则，空列表表示主人清空了，要原样存住。
-	ReplyFilterRules []string `json:"reply_filter_rules"`
+	ReplyFilterRules []ReplyFilterRule `json:"reply_filter_rules"`
 	// ReplySplitRules 是分条正则：命中处另起一条消息，见 reply_split_rules.go。
 	// nil / 空列表的区别同 ReplyFilterRules。
 	ReplySplitRules []string     `json:"reply_split_rules"`
@@ -1604,7 +1604,7 @@ type ConfigPayload struct {
 	SystemPrompt                   string               `json:"system_prompt,omitempty"`
 	ReplyComposer                  string               `json:"reply_composer,omitempty"`
 	MaiBotReplyStyle               string               `json:"maibot_reply_style,omitempty"`
-	ReplyFilterRules               []string             `json:"reply_filter_rules"`
+	ReplyFilterRules               []ReplyFilterRule    `json:"reply_filter_rules"`
 	ReplySplitRules                []string             `json:"reply_split_rules"`
 	ReplyToneDefault               string               `json:"reply_tone_default,omitempty"`
 	ResponseMode                   ResponseMode         `json:"response_mode,omitempty"`
@@ -2459,7 +2459,7 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	if cfg.ReplyFilterRules == nil {
 		cfg.ReplyFilterRules = defaults.ReplyFilterRules
 	} else {
-		cfg.ReplyFilterRules = cleanStrings(cfg.ReplyFilterRules)
+		cfg.ReplyFilterRules = cleanReplyFilterRules(cfg.ReplyFilterRules)
 	}
 	if hasResponseMode {
 		cfg.ResponseMode = cfg.ResponseMode.Normalized()
@@ -2775,7 +2775,7 @@ func (cfg BotConfig) Validate() error {
 	if err := validatePromptOverrides(cfg.PromptOverrides); err != nil {
 		return err
 	}
-	if err := validateReplyFilterRules(cleanStrings(cfg.ReplyFilterRules)); err != nil {
+	if err := validateReplyFilterRules(cleanReplyFilterRules(cfg.ReplyFilterRules)); err != nil {
 		return err
 	}
 	if err := validateReplySplitRules(cleanStrings(cfg.ReplySplitRules)); err != nil {
@@ -2995,8 +2995,8 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		SystemPrompt:                    cfg.SystemPrompt,
 		ReplyComposer:                   cfg.ReplyComposer,
 		MaiBotReplyStyle:                cfg.MaiBotReplyStyle,
-		ReplyFilterRules:                cloneReplyFilterRules(cfg.ReplyFilterRules),
-		ReplySplitRules:                 cloneReplyFilterRules(cfg.ReplySplitRules),
+		ReplyFilterRules:                cloneRuleList(cfg.ReplyFilterRules),
+		ReplySplitRules:                 cloneRuleList(cfg.ReplySplitRules),
 		ReplyToneDefault:                DefaultReplyTone,
 		ResponseMode:                    cfg.ResponseMode,
 		ReplyStyle:                      cfg.ReplyStyle,
@@ -3246,8 +3246,8 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		SystemPrompt:                    payload.SystemPrompt,
 		ReplyComposer:                   payload.ReplyComposer,
 		MaiBotReplyStyle:                payload.MaiBotReplyStyle,
-		ReplyFilterRules:                cloneReplyFilterRules(payload.ReplyFilterRules),
-		ReplySplitRules:                 cloneReplyFilterRules(payload.ReplySplitRules),
+		ReplyFilterRules:                cloneRuleList(payload.ReplyFilterRules),
+		ReplySplitRules:                 cloneRuleList(payload.ReplySplitRules),
 		ResponseMode:                    payload.ResponseMode,
 		ReplyStyle:                      payload.ReplyStyle,
 		DebugModeEnabled:                copyBoolPointer(payload.DebugModeEnabled),
