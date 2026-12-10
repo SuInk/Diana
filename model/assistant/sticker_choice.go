@@ -61,7 +61,8 @@ func stickerChoiceFeedback(query string, lines []string) string {
 
 // stickerChoiceLines 按关键词搜出可以给模型挑的候选，每张一行「- s_xxxxx: 标签 — 画面」。
 // 只给已按当前方式标注过的：没标注的（多是只看过第一帧的旧动图）画面可能不对，后台补标注。
-// 本会话最近自己发过的不给，按短 ID 发时也会被拦下。
+// 本会话最近自己发过的、开了按标准筛选时判过不合标准的不给，按短 ID 发时也会被拦下；给出去的
+// 几张还没判过的在后台补标。
 func (r *Runtime) stickerChoiceLines(ctx context.Context, event MessageEvent, query string) []string {
 	_, settings, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event)
 	if !enabled {
@@ -82,7 +83,7 @@ func (r *Runtime) stickerChoiceLines(ctx context.Context, event MessageEvent, qu
 	botID := firstNonEmpty(strings.TrimSpace(r.effectiveConfigForEvent(event).BotAccount), strings.TrimSpace(event.SelfID))
 	recent := r.recentBotStickerHashes(event, botID, stickerRecentNoRepeat)
 	var lines []string
-	var untagged []stickerCandidate
+	var offered, untagged []stickerCandidate
 	for _, candidate := range picked[:matched] {
 		if len(lines) >= stickerChoiceMaxCandidates {
 			break
@@ -96,8 +97,10 @@ func (r *Runtime) stickerChoiceLines(ctx context.Context, event MessageEvent, qu
 		}
 		if line := stickerBriefLine(candidate.Hash, candidate.Tags, candidate.Description, candidate.Summary); line != "" {
 			lines = append(lines, line)
+			offered = append(offered, candidate)
 		}
 	}
 	tool.tagCandidatesInBackground(ctx, untagged)
+	r.backfillStickerStandard(event, settings, stickerStandardSubjects(offered))
 	return lines
 }

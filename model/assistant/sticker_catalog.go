@@ -160,11 +160,18 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 	}
 
 	includeGeneric := settings.Bool(stickerSettingIncludeGeneric, true)
-	// 只收已标注（Tagged=true）且本地缓存可读的，本会话的排在前面。
+	hashes := make([]string, 0, len(assets))
+	for _, a := range assets {
+		hashes = append(hashes, strings.ToLower(strings.TrimSpace(a.ContentSHA256)))
+	}
+	unfit := r.knownUnfitStickers(ctx, event, settings, hashes)
+	styles := stickerStyleFilter(settings)
+	// 只收已标注（Tagged=true）且本地缓存可读的，本会话的排在前面。本会话最近自己发过的、
+	// 判过不合标准的、不在“发送的画风”里的不收。
 	var local, remote []StickerAsset
 	for _, a := range assets {
 		hash := strings.ToLower(strings.TrimSpace(a.ContentSHA256))
-		if !a.Tagged || !validSHA256(hash) {
+		if !a.Tagged || !validSHA256(hash) || stickerSentWithin(a.LastSentAt, now) || unfit[hash] || !stickerStyleAllowed(styles, a.Category) {
 			continue
 		}
 		summary := normalizeStickerSummary(a.Summary)
@@ -203,6 +210,7 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 	}
 
 	lines := make([]string, 0, stickerCatalogMaxEntries)
+	var listed []stickerStandardSubject
 	seenHash := map[string]bool{}
 	seenPrimaryTag := map[string]int{}
 	for pass := 0; pass < 2 && len(lines) < stickerCatalogMaxEntries; pass++ {
@@ -233,6 +241,7 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 				continue
 			}
 			seenHash[hash] = true
+			listed = append(listed, stickerStandardSubject{Hash: hash, Path: a.Path})
 			if primaryTag != "" {
 				seenPrimaryTag[primaryTag]++
 			}
@@ -240,6 +249,7 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 		}
 	}
 	text := strings.Join(lines, "\n")
+	r.backfillStickerStandard(event, settings, listed)
 
 	r.stickerCatalogMu.Lock()
 	if r.stickerCatalogCache == nil {

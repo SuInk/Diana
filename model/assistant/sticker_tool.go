@@ -46,6 +46,9 @@ const (
 	// 命中的候选先取「返回数量 × 这个倍数」进池子，再按分数加权抽，排名靠前的更容易被抽中。
 	stickerMatchedPoolFactor = 2
 	stickerSendRateWindow    = time.Hour
+	// 本会话这么久内自己发过的不再拿给模型，按短 ID 也发不出去。以前只拦最近 10 条消息里
+	// 自己发过的，热闹的群一分钟就滑出去了：2026-12-10 一个群 5 分钟里同一张发了三次。
+	stickerNoRepeatWindow = 3 * time.Hour
 	// 自动配图时最多试几张命中的：没按多帧标注过的要当场重看，重看后对不上就换下一张。
 	stickerPrepareAttempts = 3
 )
@@ -267,8 +270,9 @@ func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (strin
 			t.setPreviewParts(attached)
 		}
 		t.rememberSearchCandidates(given)
-		// 只给真正给出去的那几张打标签。
+		// 只给真正给出去的那几张打标签、补判标准。
 		t.tagCandidatesInBackground(ctx, given)
+		t.runtime.backfillStickerStandard(t.event, t.settings, stickerStandardSubjects(given))
 		return body, nil
 	case "send":
 		var selected *stickerCandidate
@@ -457,7 +461,7 @@ func (t *dianaStickerTool) prepareBestMatch(ctx context.Context, query string) (
 
 // annotateNow 当场给一张候选重做表情包标注（动图按多帧分镜看），更新候选并存下标签。
 func (t *dianaStickerTool) annotateNow(ctx context.Context, candidate *stickerCandidate) bool {
-	annotation, err := t.runtime.describeStickerImage(ctx, t.event, candidate.Path)
+	annotation, err := t.runtime.describeStickerImage(ctx, t.event, candidate.Path, candidate.Hash)
 	if err != nil {
 		log.Printf("diana sticker annotate failed: %v", err)
 		return false
@@ -708,8 +712,71 @@ func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stic
 			}
 		}
 	}
-	rankStickerCandidates(candidates, query, time.Now().Unix())
-	return candidates, nil
+	now := time.Now()
+	candidates = t.dropUnwantedStickers(ctx, candidates, now)
+	rankStickerCandidates(candidates, query, now.Unix())
+	return t.keepAllowedStyles(ctx, candidates), nil
+}
+
+// stickerStyleBackfillLimit 是只发部分画风时，一次检索最多在后台补判几张没判过画风的命中图。
+const stickerStyleBackfillLimit = 3
+
+// keepAllowedStyles 按“发送的画风”去掉别的画风。没判过画风的先不给；其中命中关键词、排在
+// 前面的几张在后台补标注，下次就能按画风给出。
+func (t *dianaStickerTool) keepAllowedStyles(ctx context.Context, candidates []stickerCandidate) []stickerCandidate {
+	allowed := stickerStyleFilter(t.settings)
+	if allowed == nil {
+		return candidates
+	}
+	var backfill []stickerCandidate
+	kept := candidates[:0]
+	for _, candidate := range candidates {
+		if candidate.FromAssets && !candidate.CategoryKnown && candidate.Score > 0 && len(backfill) < stickerStyleBackfillLimit {
+			backfill = append(backfill, candidate)
+		}
+		if stickerStyleAllowed(allowed, candidate.Category) {
+			kept = append(kept, candidate)
+		}
+	}
+	t.tagCandidatesInBackground(ctx, backfill)
+	return kept
+}
+
+// dropUnwantedStickers 去掉本会话 stickerNoRepeatWindow 内自己发过的，以及开了按标准筛选时
+// 已经判过不合标准的。
+func (t *dianaStickerTool) dropUnwantedStickers(ctx context.Context, candidates []stickerCandidate, now time.Time) []stickerCandidate {
+	hashes := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.Hash != "" {
+			hashes = append(hashes, strings.ToLower(candidate.Hash))
+		}
+	}
+	unfit := t.runtime.knownUnfitStickers(ctx, t.event, t.settings, hashes)
+	kept := candidates[:0]
+	for _, candidate := range candidates {
+		if stickerSentWithin(candidate.LastSentAt, now) || unfit[strings.ToLower(candidate.Hash)] {
+			continue
+		}
+		kept = append(kept, candidate)
+	}
+	return kept
+}
+
+// stickerSentWithin 判断本会话的上次发送是否还在 stickerNoRepeatWindow 内。
+func stickerSentWithin(lastSentAt int64, now time.Time) bool {
+	return lastSentAt > 0 && now.Sub(time.Unix(lastSentAt, 0)) < stickerNoRepeatWindow
+}
+
+// stickerStandardSubjects 把候选换成补判要用的内容。
+func stickerStandardSubjects(candidates []stickerCandidate) []stickerStandardSubject {
+	subjects := make([]stickerStandardSubject, 0, len(candidates))
+	for _, candidate := range candidates {
+		if candidate.Hash == "" {
+			continue
+		}
+		subjects = append(subjects, stickerStandardSubject{Hash: strings.ToLower(candidate.Hash), Path: candidate.Path})
+	}
+	return subjects
 }
 
 func stickerCandidatesFromAssets(assets []StickerAsset, currentSession string, includeGeneric bool) []stickerCandidate {
@@ -1122,7 +1189,7 @@ func (t *dianaStickerTool) enrichCandidateDescriptions(ctx context.Context, cand
 				if strings.TrimSpace(candidate.Description) != "" || candidate.Hash == "" {
 					continue
 				}
-				annotation, err := t.runtime.describeStickerImage(ctx, t.event, candidate.Path)
+				annotation, err := t.runtime.describeStickerImage(ctx, t.event, candidate.Path, candidate.Hash)
 				if err != nil {
 					continue
 				}
@@ -1178,7 +1245,7 @@ func (t *dianaStickerTool) tagCandidatesInBackground(ctx context.Context, candid
 	go func() {
 		defer recoverGoroutinePanic("sticker_tool.go:tag")
 		for _, candidate := range pending {
-			annotation, err := t.runtime.describeStickerImage(tagCtx, t.event, candidate.Path)
+			annotation, err := t.runtime.describeStickerImage(tagCtx, t.event, candidate.Path, candidate.Hash)
 			if err == nil {
 				gist, tags, category := parseStickerAnnotation(annotation)
 				t.runtime.saveStickerReannotation(candidate, compactRecallImageDescription(gist), tags, category)

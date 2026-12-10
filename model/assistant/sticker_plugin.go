@@ -18,6 +18,10 @@ const (
 	stickerSettingLibraryLimit = "library_capacity"
 	stickerSettingTurnLimit    = "turn_limit"
 	stickerSettingHourlyLimit  = "hourly_limit"
+	// stickerSettingStandardFilter 打开后按主人写的标准筛表情包，见 sticker_standard.go。
+	stickerSettingStandardFilter = "standard_filter"
+	// stickerSettingStyles 是只发哪些画风大类，见 stickerStyleFilter。
+	stickerSettingStyles = "styles"
 )
 
 // StickerPlugin exposes a conversation-local sticker library backed by durable message history.
@@ -29,8 +33,8 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          stickerPluginID,
 		Name:        "表情包发送",
-		Version:     "0.2.7",
-		Description: "启用内置 Agent 后，从持久表情资产库中按关键词检索候选；当前会话和其他群聊、私聊（默认共享）各有独立配额。Agent 查看候选的名称、标签与简介后选择一张发送，显式搜索时也会把候选预览图带给支持识图的模型；刚发过的会往后排（在别的群刚发过的也算，一天内逐渐恢复）。",
+		Version:     "0.2.8",
+		Description: "启用内置 Agent 后，从持久表情资产库中按关键词检索候选；当前会话和其他群聊、私聊（默认共享）各有独立配额。Agent 查看候选的名称、标签与简介后选择一张发送，显式搜索时也会把候选预览图带给支持识图的模型；本会话几小时内发过的不再给，更早发过的往后排（在别的群刚发过的也算，一天内逐渐恢复）；可选按自定标准筛掉不合适的表情包、只发某几种画风。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
@@ -78,6 +82,21 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 				Max:         settingRange(120),
 			},
 			{
+				Key:         stickerSettingStandardFilter,
+				Label:       "按标准筛表情包",
+				Description: "开启后，识图模型给表情包做标注时顺带按提示词「表情包标注 · 发送标准」判一句合不合，不另花调用，判过不合的之后不再拿给模型挑。标准可在提示词设置里改，写想要什么样的图，比如“可爱、画面干净，不要实拍糊图”；改了之后旧判定作废。开启前收的旧图没判过，照常给，拿给模型看时每次在后台补标几张（每张一次看图调用）。",
+				Type:        PluginSettingTypeBool,
+				Default:     false,
+			},
+			{
+				Key:         stickerSettingStyles,
+				Label:       "发送的画风",
+				Description: "只发勾选画风的表情包，全选（默认）不筛。画风是标注时由识图模型判的大类，偶尔会判错；还没判过画风的旧图在只勾部分画风时先不发，被关键词搜到时在后台补判一次（一次看图调用）。",
+				Type:        PluginSettingTypeMultiSelect,
+				Default:     append([]string(nil), StickerCategories...),
+				Options:     stickerStyleOptions(),
+			},
+			{
 				Key:         stickerSettingLibraryLimit,
 				Label:       "每个会话表情包上限",
 				Description: "每个群聊或私聊最多收录多少张不同的表情包。超出后淘汰最久没人发、机器人也最久没用过的；只移出表情包库，聊天记录里的图片不受影响。",
@@ -109,6 +128,37 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 			},
 		},
 	}
+}
+
+func stickerStyleOptions() []PluginSettingOption {
+	options := make([]PluginSettingOption, 0, len(StickerCategories))
+	for _, category := range StickerCategories {
+		options = append(options, PluginSettingOption{Value: category, Label: category})
+	}
+	return options
+}
+
+// stickerStyleFilter 返回允许发的画风大类；没设或全选时返回 nil，表示不筛。和界面上多选框的
+// 说法一致，一个都没勾就是全部停用，返回空表，什么画风都不发。
+func stickerStyleFilter(settings SettingValues) map[string]bool {
+	if _, set := settings[stickerSettingStyles]; !set {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, value := range settings.StringSlice(stickerSettingStyles) {
+		if category := NormalizeStickerCategory(value); category != "" {
+			allowed[category] = true
+		}
+	}
+	if len(allowed) == len(StickerCategories) {
+		return nil
+	}
+	return allowed
+}
+
+// stickerStyleAllowed 判断一张表情包的画风能不能发；没判过画风的只在不筛时能发。
+func stickerStyleAllowed(allowed map[string]bool, category string) bool {
+	return allowed == nil || allowed[NormalizeStickerCategory(category)]
 }
 
 func (p *StickerPlugin) Handle(context.Context, PluginRequest) (*PluginResponse, error) {
