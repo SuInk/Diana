@@ -233,7 +233,7 @@ func TestHistoryImageDescriptionRunsInBackgroundAndReusesCache(t *testing.T) {
 	imagePath, hash := writeRecallImageFixture(t)
 	store := newRecallImageTestStore()
 	provider := &recallImageVisionProvider{}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "bot", AutoImageDescription: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(store)
@@ -269,7 +269,7 @@ func TestHistoryVideoFrameDescriptionRunsInBackground(t *testing.T) {
 	imagePath, hash := writeRecallImageFixture(t)
 	store := newRecallImageTestStore()
 	provider := &recallImageVisionProvider{}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "bot", AutoImageDescription: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(store)
@@ -304,7 +304,7 @@ func TestHistoryImageDescriptionWaitsForVisibleReplyWorker(t *testing.T) {
 	imagePath, hash := writeRecallImageFixture(t)
 	store := newRecallImageTestStore()
 	provider := &recallImageVisionProvider{}
-	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{AutoImageDescription: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(store)

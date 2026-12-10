@@ -3797,8 +3797,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	defer r.endHistoryImageDescriptionForeground()
 	cfg := r.effectiveConfigForEvent(event)
 	// 图片交付方式挂在 ctx 上，这一轮拼出来的每条消息、每一步模型调用都认它。
-	imageTextOnly := r.imageDescriptionsInPrompt()
-	if imageTextOnly {
+	if r.imageDescriptionsInPrompt(ctx, cfg) {
 		ctx = withImageTextMode(ctx, r, event)
 	}
 	directQuotedReply := explicitlyRepliesToBot(event, cfg)
@@ -4032,6 +4031,11 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	ruleDecision, ruleMatched := r.evaluateReplyRules(ctx, event, cleanText, replyHistory, cfg)
 	if ruleMatched && strings.TrimSpace(ruleDecision.Rule.LLMProfileID) != "" {
 		ctx = context.WithValue(ctx, replyRuleContextKey{}, strings.TrimSpace(ruleDecision.Rule.LLMProfileID))
+		// 规则换了回复模型：起跑时按原分配判成「能收图」的，这里按规则指定的那个重判，
+		// 它收不了图就从这一步起换成描述（模型出口也会把已经拼进去的图换掉）。
+		if imageTextModeFromContext(ctx) == nil && r.imageDescriptionsInPrompt(ctx, cfg) {
+			ctx = withImageTextMode(ctx, r, event)
+		}
 	}
 	// 请求按「稳定前缀在前、逐条消息变化的内容在后」排列：
 	//
@@ -4912,8 +4916,12 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		}
 		ownsRegistry = true
 	}
-	// 图片描述会进提示词、又有缓存可改时才挂上，见 image_fix_tool.go。
-	if r.imageDescriptionsInPrompt() && r.recallImageDescriptionStore() != nil {
+	// 图片描述会进提示词、又有缓存可改时才挂上，见 image_fix_tool.go。当前图原样给对话
+	// 模型的轮次里，聊天记录的图照样是缓存描述，所以只看有没有模型配置库，不看这一轮的档位。
+	r.mu.RLock()
+	describesHistoryImages := r.llmStore != nil
+	r.mu.RUnlock()
+	if describesHistoryImages && r.recallImageDescriptionStore() != nil {
 		registry.Register(newDianaImageFixTool(r, event))
 	}
 	// 常驻名单要等注册表建好才算得出来：名单记的是插件、MCP 服务和工具的 ID，

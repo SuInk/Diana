@@ -51,7 +51,7 @@ func TestHistoryImageDescriptionBackfillsSearchText(t *testing.T) {
 	imagePath, hash := writeRecallImageFixture(t)
 	store := newSearchExtraTestStore()
 	provider := &recallImageVisionProvider{}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "bot", AutoImageDescription: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(store)
@@ -230,7 +230,7 @@ func TestExistingImageDescriptionStillBackfillsSearchText(t *testing.T) {
 	imagePath, hash := writeRecallImageFixture(t)
 	store := newSearchExtraTestStore()
 	provider := &recallImageVisionProvider{}
-	runtime := NewRuntime(BotConfig{BotAccount: "bot"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "bot", AutoImageDescription: boolPointer(true)}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	runtime.SetMessageHistoryStore(store)

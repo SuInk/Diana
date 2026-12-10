@@ -395,7 +395,8 @@ func TestDropSummarizedHistoryKeepsEventsStillInMemory(t *testing.T) {
 }
 
 func TestPromptContextWindowFollowsTheModelWindow(t *testing.T) {
-	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	// 机器人上限放到比模型窗口大，看的是模型窗口本身；默认 128K 的上限见下一个测试。
+	runtime := NewRuntime(BotConfig{MaxContextTokens: 1_000_000}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20004", UserID: "1", MessageID: "1"}
 	cfg := runtime.effectiveConfigForEvent(event)
 
@@ -446,8 +447,9 @@ func TestBotContextCapOnlyTightensTheModelWindow(t *testing.T) {
 	runtime.mu.Unlock()
 
 	base := runtime.effectiveConfigForEvent(event)
-	if got := runtime.promptContextWindowTokens(event, base); got != 200000 {
-		t.Fatalf("uncapped window = %d, want the model's 200000", got)
+	// 没填上限按默认 128K：模型窗口更大也不会每轮塞满。
+	if got := runtime.promptContextWindowTokens(event, base); got != defaultMaxContextTokens {
+		t.Fatalf("default window = %d, want %d", got, defaultMaxContextTokens)
 	}
 
 	capped := base

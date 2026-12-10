@@ -508,7 +508,7 @@ func (r *Runtime) runHistoryImageDescriptionJob(job *historyImageDescJob) {
 
 func (r *Runtime) describeHistoryImageJob(ctx context.Context, job *historyImageDescJob) error {
 	cfg := r.effectiveConfigForEvent(job.event)
-	if !job.explicit && !boolValue(cfg.AutoImageDescription, true) {
+	if !job.explicit && !cfg.backgroundImageDescriptionEnabled() {
 		return nil
 	}
 	store := r.recallImageDescriptionStore()

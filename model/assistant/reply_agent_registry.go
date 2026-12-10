@@ -16,7 +16,8 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 	overrides := r.pluginOverridesForEvent(event)
 	settingOverrides := r.pluginSettingOverridesForEvent(event)
 	imageMode := normalizeImageInputMode(cfg.ImageInputMode)
-	imageTextOnly := r.imageDescriptionsInPrompt()
+	// 回复轮起跑时已经判过并挂在 ctx 上；定时任务等别的入口没挂，按同一规则现判。
+	imageTextOnly := imageTextModeFromContext(ctx) != nil || r.imageDescriptionsInPrompt(ctx, cfg)
 	var agentRegistry *agent.ToolRegistry
 
 	var pluginTools []agent.Tool

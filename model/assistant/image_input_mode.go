@@ -19,8 +19,10 @@ import (
 // ImageInputMode 决定对话模型怎么看图。带图的消息始终由对话模型回答，不再整轮
 // 切到视觉理解；视觉理解只做 Hermes 里 auxiliary.vision 那件事：替对话模型看图。
 //
-//   - auto（默认）：消息里的图只给视觉理解写的描述；要看细节时对话模型调
-//     history_media 带上问题，视觉理解看图作答、只回文字（Hermes 的 vision_analyze）。
+//   - auto（默认）：对话模型确认能收图时，当前消息和引用的图原样交给它，不等描述；
+//     收不了图时消息里的图只给视觉理解写的描述，要看细节时对话模型调 history_media
+//     带上问题，视觉理解看图作答、只回文字（Hermes 的 vision_analyze）。两种情况下
+//     聊天记录里的图都只给描述，后台照常写，回复不等它（见 prioritizePromptHistoryImages）。
 //   - text：只给描述，history_media 也只返回描述，不再追问。
 //
 // 以前还有一档 off：不经过视觉理解，原图直接交给对话模型，后台描述也停掉。12-09 删掉：
@@ -46,17 +48,72 @@ func normalizeImageInputMode(mode ImageInputMode) ImageInputMode {
 	}
 }
 
-// imageDescriptionsInPrompt 表示这一轮消息里的图换成描述。没有模型配置库（单一
-// 提供商的嵌入用法）时写描述和回答是同一个模型，描述不会更便宜，照原样给图。
-func (r *Runtime) imageDescriptionsInPrompt() bool {
+// imageDescriptionsInPrompt 表示这一轮消息里的图换成描述。
+//
+//   - 没有模型配置库（单一提供商的嵌入用法）时写描述和回答是同一个模型，描述不会
+//     更便宜，照原样给图。
+//   - 仅文字描述档一律换成描述。
+//   - 自动档看这一轮回复会用到的对话模型：主模型和启用的备用模型都确认能收图，
+//     当前消息和引用的图就原样交给它，不再先等视觉理解写描述。生产 12-09～12-10
+//     QQ 带图的回复要先等描述，调模型前中位多等 21 秒；12-10 用 k3 回放同一批请求，
+//     原图只让模型调用多花 1.5～2.5 秒、每张多 1.6k 左右输入 token，还省下一次带
+//     思考的识图调用。有一个模型收不了图（或者清单里没标）就照旧给描述：一轮里可能
+//     切到任何一个备用，图不能发给收不了图的模型。
+func (r *Runtime) imageDescriptionsInPrompt(ctx context.Context, cfg BotConfig) bool {
 	r.mu.RLock()
-	defer r.mu.RUnlock()
-	return r.llmStore != nil
+	store := r.llmStore
+	r.mu.RUnlock()
+	if store == nil {
+		return false
+	}
+	if normalizeImageInputMode(cfg.ImageInputMode) == ImageInputModeText {
+		return true
+	}
+	return !r.replyModelsAcceptImages(ctx, store)
 }
 
-// backgroundImageDescriptionEnabled 是后台描述队列的开关：关了自动描述就不再写描述。
+// replyModelsAcceptImages 报告这一轮回复可能用到的每个对话模型都确认能直接收图。
+// 回复规则指定了配置档时只看那一个。
+func (r *Runtime) replyModelsAcceptImages(ctx context.Context, store LLMProfileStore) bool {
+	set := store.Profiles().WithDefaults()
+	var profiles []llm.Profile
+	if profileID, ok := replyRuleLLMProfileID(ctx); ok {
+		for _, profile := range set.Profiles {
+			if strings.TrimSpace(profile.ID) == profileID {
+				profiles = []llm.Profile{profile}
+				break
+			}
+		}
+	} else {
+		// 和真正发请求时（runRawLLMProviderForGroup）取同一份模型分配。
+		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat, r.modelRolesForContext(ctx))
+		if len(profiles) == 0 {
+			profiles = llmProfilesInGroup(set, llm.GroupChat)
+		}
+		if len(profiles) == 0 {
+			profiles = fallbackProfilesForGroup(set, llm.GroupChat)
+		}
+	}
+	if len(profiles) == 0 {
+		return false
+	}
+	for _, profile := range profiles {
+		if !profile.Config.ModelAcceptsImageInput(profile.Config.Model) {
+			return false
+		}
+	}
+	return true
+}
+
+// backgroundImageDescriptionEnabled 是后台描述队列的开关（界面上「图片描述：总是」）。
+//
+// 默认按需：只描述真要用的图——要回复时上下文里的图、history_media 和翻聊天记录读到
+// 的图、发言人刚发的那张被问到的图（都走 explicit/加急任务，不看这个开关）。以前默认
+// 每张都描述，群里大半的图没人问，视觉理解的额度花在了用不上的地方；当前消息和引用
+// 的图又能直接给原图，不再依赖提前写好的描述。代价是没描述过的图在语义检索、按内容
+// 找图里搜不到，要的话选「总是」。
 func (cfg BotConfig) backgroundImageDescriptionEnabled() bool {
-	return boolValue(cfg.AutoImageDescription, true)
+	return boolValue(cfg.AutoImageDescription, false)
 }
 
 type imageTextModeKey struct{}
