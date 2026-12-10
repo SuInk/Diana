@@ -282,7 +282,7 @@ func TestNotebookContextInjectsMatchedEntries(t *testing.T) {
 
 func TestProactiveRouterReceivesMatchedNotebookContext(t *testing.T) {
 	store := newMemoryNotebookStore()
-	provider := &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.98,"category":"needs_response","target_message_id":"m1","turn_message_ids":["m1"],"directed_at_bot":false,"answerable":true,"substantive":true,"requests_response":true,"blocker":"none","reason":"笔记本说明 zgm 是公开询问在干嘛"}`}
+	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":true,"reason":"笔记本说明 zgm 是公开询问在干嘛"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`}
 	runtime := NewRuntime(BotConfig{
 		OwnerID: "10001", BotAccount: "10000", ProactiveReplyThreshold: 0.9, ProactiveReplyChance: 1,
 	}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {

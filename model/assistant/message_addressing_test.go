@@ -10,7 +10,7 @@ import (
 )
 
 func TestBatchedCandidatesKeepTheirOwnReplyTargets(t *testing.T) {
-	provider := &qualityTestProvider{reply: `{"should_reply":false,"category":"none","reason":"test"}`}
+	provider := &qualityTestProvider{reply: `{"relevance":{"directed":false,"reason":"test"},"chat_in":{"score":0,"reason":"test"},"burst_1":{"directed":false,"reason":"test"}}`}
 	r := NewRuntime(BotConfig{BotAccount: "bot", OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	first := MessageEvent{Kind: EventKindGroup, SelfID: "bot", GroupID: "g", UserID: "owner", MessageID: "first", Quoted: &QuotedMessage{MessageID: "self-message", UserID: "bot"}}
 	second := first

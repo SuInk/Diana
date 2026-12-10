@@ -32,7 +32,6 @@ func TestConfigPayloadKeepsEditablePrompts(t *testing.T) {
 		Enabled:      true,
 		SystemPrompt: "custom system prompt",
 		PromptOverrides: PromptOverrides{
-			promptLegacyRouterSpec.Key:   "custom router prompt",
 			promptProactiveReplySpec.Key: "custom proactive reply prompt",
 		},
 	}, BotConfig{}).WithDefaults()
@@ -40,9 +39,6 @@ func TestConfigPayloadKeepsEditablePrompts(t *testing.T) {
 
 	if payload.SystemPrompt != "custom system prompt" {
 		t.Fatalf("SystemPrompt = %q", payload.SystemPrompt)
-	}
-	if got := payload.PromptOverrides[promptLegacyRouterSpec.Key]; got != "custom router prompt" {
-		t.Fatalf("router override = %q", got)
 	}
 	if got := payload.PromptOverrides[promptProactiveReplySpec.Key]; got != "custom proactive reply prompt" {
 		t.Fatalf("proactive reply override = %q", got)

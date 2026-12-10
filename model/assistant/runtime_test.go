@@ -203,7 +203,7 @@ func TestRuntimeReplyToBotTriggersReplyDirectly(t *testing.T) {
 			Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "这个结论来自公开文档。"}}},
 		},
 	}
-	provider := &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.96,"category":"bot_related","target_message_id":"reply-1","turn_message_ids":["reply-1"],"directed_at_bot":true,"answerable":true,"reason":"用户在追问机器人刚才结论的依据，现有上下文足够回答"}`}
+	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":true,"reason":"用户在追问机器人刚才结论的依据，现有上下文足够回答"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",
 		ProactiveReplyChance:    0.000001,
@@ -341,7 +341,7 @@ func TestOrdinaryReplyHasNoRequestTimeoutDeadline(t *testing.T) {
 }
 
 func TestRuntimeDoesNotOverrideModelSilenceForDirectedFollowup(t *testing.T) {
-	provider := &capturingLLMProvider{reply: `{"should_reply":false,"confidence":0.99,"category":"none","target_message_id":"","turn_message_ids":[],"directed_at_bot":true,"answerable":false,"requests_response":true,"blocker":"no_capability","reason":"群成员实时人数属于不可访问的群内数据"}`}
+	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":false,"reason":"群成员实时人数属于不可访问的群内数据"},"chat_in":{"score":0.05,"reason":"群成员实时人数属于不可访问的群内数据"}}`}
 	runtime := NewRuntime(BotConfig{
 		AgentEnabled:            true,
 		BotAccount:              "42",
@@ -368,7 +368,7 @@ func TestRuntimeDoesNotOverrideModelSilenceForDirectedFollowup(t *testing.T) {
 	if allowed || routed.proactiveReply || len(turn) != 1 {
 		t.Fatalf("route event=%#v turn=%#v allowed=%v", routed, turn, allowed)
 	}
-	if !strings.Contains(routed.routingReason, "允许回复 false") {
+	if !strings.Contains(routed.routingReason, "在跟机器人说话：否") {
 		t.Fatalf("routing reason = %q", routed.routingReason)
 	}
 	if len(provider.request.Messages) < 2 {
@@ -391,13 +391,13 @@ func TestRuntimeJudgesProactiveGroupMessagesImmediately(t *testing.T) {
 	}{
 		{
 			name:        "selected",
-			routeReply:  `{"should_reply":true,"confidence":0.97,"category":"needs_response","target_message_id":"message-1","turn_message_ids":["message-1"],"directed_at_bot":false,"answerable":true}`,
+			routeReply:  `{"relevance":{"directed":true,"reason":"测试"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`,
 			wantHandled: true,
 			wantOutcome: "replied_proactive",
 		},
 		{
 			name:        "not selected",
-			routeReply:  `{"should_reply":false,"confidence":0.98,"category":"none","target_message_id":"","turn_message_ids":[],"directed_at_bot":false,"answerable":false,"reason":"普通闲聊无需插话"}`,
+			routeReply:  `{"relevance":{"directed":false,"reason":"普通闲聊无需插话"},"chat_in":{"score":0.05,"reason":"普通闲聊无需插话"}}`,
 			wantHandled: false,
 			wantOutcome: "ignored",
 		},
@@ -665,7 +665,7 @@ func TestDefaultBotConfigKeepsFortyMessagesAndCompressesAtOneHundred(t *testing.
 	if cfg.ProactiveReplyThreshold != 0.9 {
 		t.Fatalf("proactive reply threshold = %v, want 0.9", cfg.ProactiveReplyThreshold)
 	}
-	if strings.TrimSpace(cfg.SystemPrompt) == "" || strings.TrimSpace(cfg.prompt(promptLegacyRouterSpec)) == "" || strings.TrimSpace(cfg.prompt(promptProactiveReplySpec)) == "" {
+	if strings.TrimSpace(cfg.SystemPrompt) == "" || strings.TrimSpace(cfg.prompt(promptProactiveReplySpec)) == "" {
 		t.Fatal("editable prompt defaults must not be empty")
 	}
 }
@@ -2451,7 +2451,7 @@ func TestRememberStripsReplyRuntimeState(t *testing.T) {
 }
 
 func TestRuntimeProactiveReplyRecordsSemanticDecision(t *testing.T) {
-	provider := &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.82,"category":"bot_related","directed_at_bot":true,"answerable":true,"reason":"明确承接了机器人上一条回复且问题可回答"}`}
+	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":true,"reason":"明确承接了机器人上一条回复且问题可回答"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`}
 	logs := &captureAppLogs{}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",
@@ -2473,7 +2473,7 @@ func TestRuntimeProactiveReplyRecordsSemanticDecision(t *testing.T) {
 	if !allowed {
 		t.Fatal("qualified bot follow-up should pass the semantic router")
 	}
-	for _, want := range []string{"允许回复", "明确承接了机器人上一条回复", "接话判断"} {
+	for _, want := range []string{"在跟机器人说话：是", "明确承接了机器人上一条回复"} {
 		if !strings.Contains(routed.routingReason, want) {
 			t.Fatalf("routing reason %q missing %q", routed.routingReason, want)
 		}
@@ -2492,7 +2492,7 @@ func TestRuntimeProactiveReplyRecordsSemanticDecision(t *testing.T) {
 		t.Fatalf("route logs = %#v", logs.entries)
 	}
 	metadata := routeLogs[0].Metadata
-	if metadata["allowed"] != true || metadata["parsed"] != true || metadata["reply_level"] != ChatInLevelLow || metadata["confidence"] != nil || metadata["threshold"] != nil || metadata["directed_at_bot"] != true {
+	if metadata["allowed"] != true || metadata["parsed"] != true || metadata["relevance_level"] != "on" || metadata["chat_level"] != "low" || metadata["confidence"] != nil || metadata["threshold"] != nil {
 		t.Fatalf("route metadata = %#v", metadata)
 	}
 }
@@ -2580,7 +2580,7 @@ func TestRuntimeProactiveReplyPayloadIdentifiesCorrectionToRecentBotReply(t *tes
 }
 
 func TestRuntimeRoutesContextualNovelRemarkAsChatIn(t *testing.T) {
-	provider := &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.99,"category":"chat_in","scores":{"relevance":{"score":40,"reason":"仍在讨论离线小说"},"substance":{"score":80,"reason":"可补充提前缓存整本以免跳章联网的建议"}},"target_message_id":"novel-remark","turn_message_ids":["novel-remark"],"directed_at_bot":false,"answerable":true,"substantive":true,"reason":"可以补充离线阅读的具体省流量建议"}`}
+	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":false,"reason":"可以补充离线阅读的具体省流量建议"},"chat_in":{"score":0.9,"reason":"可以补充离线阅读的具体省流量建议"}}`}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:            "42",
 		ChatInEnabled:         boolPointer(true),
@@ -2649,7 +2649,7 @@ func TestRuntimeRoutesContextualNovelRemarkAsChatIn(t *testing.T) {
 }
 
 func TestRuntimeProactiveReplyKeepsBotFollowupAcrossSameSenderImage(t *testing.T) {
-	provider := &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.97,"category":"bot_related","directed_at_bot":true,"answerable":true}`}
+	provider := &capturingLLMProvider{reply: `{"relevance":{"directed":true,"reason":"测试"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",
 		ProactiveReplyChance:    1,
@@ -2719,8 +2719,8 @@ func TestRuntimeProactiveReplyKeepsBotFollowupAcrossSameSenderImage(t *testing.T
 
 func TestRuntimeProactiveReplyRoutesClearQuestionsAtStrictThreshold(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"should_reply":true,"confidence":0.96,"category":"needs_response","directed_at_bot":false,"answerable":true}`,
-		`{"should_reply":true,"confidence":0.96,"category":"needs_response","directed_at_bot":false,"answerable":true}`,
+		`{"relevance":{"directed":true,"reason":"测试"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`,
+		`{"relevance":{"directed":true,"reason":"测试"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",
@@ -2750,7 +2750,7 @@ func TestRuntimeProactiveReplyRoutesClearQuestionsAtStrictThreshold(t *testing.T
 func TestRuntimeRoutesPureGroupImageButDoesNotReplyWhenUnrelated(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"should_reply":false,"confidence":0.98,"category":"none"}`,
+		`{"relevance":{"directed":false,"reason":"测试"},"chat_in":{"score":0.05,"reason":"测试"}}`,
 	}}
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
@@ -2817,7 +2817,7 @@ func TestRuntimeProactiveReplyUsesRoutingProfile(t *testing.T) {
 		defer attemptsMu.Unlock()
 		attempts = append(attempts, cfg.Model)
 		if len(attempts) == 1 {
-			return &capturingLLMProvider{reply: `{"should_reply":true,"confidence":0.98,"category":"needs_response","directed_at_bot":false,"answerable":true}`}, nil
+			return &capturingLLMProvider{reply: `{"relevance":{"directed":true,"reason":"测试"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`}, nil
 		}
 		return &capturingLLMProvider{reply: "我也插一句。"}, nil
 	})
@@ -2897,43 +2897,10 @@ func TestRuntimeProactiveReplySplitsBeforeCompression(t *testing.T) {
 	}
 }
 
-func TestProactiveReplyDecisionRequiresStrictThresholdAndCategory(t *testing.T) {
-	tests := []struct {
-		name      string
-		raw       string
-		threshold float64
-		want      bool
-	}{
-		{name: "clear request above threshold", raw: `{"should_reply":true,"confidence":0.96,"category":"needs_response","directed_at_bot":false,"answerable":true}`, threshold: 0.9, want: true},
-		{name: "bot related at threshold", raw: "```json\n{\"should_reply\":true,\"confidence\":0.9,\"category\":\"bot_related\",\"directed_at_bot\":true,\"answerable\":true}\n```", threshold: 0.9, want: true},
-		{name: "bot follow-up accuracy deferred to send audit", raw: `{"should_reply":true,"confidence":0.99,"category":"bot_related","directed_at_bot":true,"answerable":false}`, threshold: 0.9, want: true},
-		{name: "low confidence bot follow-up", raw: `{"should_reply":true,"confidence":0.89,"category":"bot_related","directed_at_bot":true,"answerable":true}`, threshold: 0.9, want: false},
-		{name: "below threshold", raw: `{"should_reply":true,"confidence":0.89,"category":"needs_response","directed_at_bot":false,"answerable":true}`, threshold: 0.9, want: false},
-		{name: "group question accuracy deferred to send audit", raw: `{"should_reply":true,"confidence":0.99,"category":"needs_response","directed_at_bot":false,"answerable":false}`, threshold: 0.9, want: true},
-		{name: "unrelated bot category", raw: `{"should_reply":true,"confidence":0.99,"category":"bot_related","directed_at_bot":false,"answerable":true}`, threshold: 0.9, want: false},
-		{name: "unapproved category", raw: `{"should_reply":true,"confidence":0.99,"category":"casual_chat"}`, threshold: 0.9, want: false},
-		{name: "negative decision", raw: `{"should_reply":false,"confidence":0.99,"category":"none"}`, threshold: 0.9, want: false},
-		{name: "missing confidence", raw: `{"should_reply":true,"category":"needs_response"}`, threshold: 0.9, want: false},
-		{name: "missing category", raw: `{"should_reply":true,"confidence":0.99}`, threshold: 0.9, want: false},
-		{name: "out of range", raw: `{"should_reply":true,"confidence":1.1,"category":"needs_response","directed_at_bot":false,"answerable":true}`, threshold: 0.9, want: false},
-		{name: "invalid json", raw: `{"should_reply":true`, threshold: 0.9, want: false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			decision, ok := parseProactiveReplyDecision(tt.raw)
-			// 这些用例都不是闲聊插话，用关闭态确认它们的判定完全不受新档位影响。
-			got := ok && decision.allows(tt.threshold, chatInSettings{})
-			if got != tt.want {
-				t.Fatalf("decision=%#v ok=%v got=%v want=%v", decision, ok, got, tt.want)
-			}
-		})
-	}
-}
-
 func TestRuntimeProactiveReplyDoesNotRateLimitQualifiedMessages(t *testing.T) {
 	provider := &sequenceLLMProvider{replies: []string{
-		`{"should_reply":true,"confidence":0.99,"category":"needs_response","directed_at_bot":false,"answerable":true}`,
-		`{"should_reply":true,"confidence":0.99,"category":"bot_related","directed_at_bot":true,"answerable":true}`,
+		`{"relevance":{"directed":true,"reason":"测试"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`,
+		`{"relevance":{"directed":true,"reason":"测试"},"chat_in":{"score":0.1,"reason":"不是闲聊"}}`,
 	}}
 	runtime := NewRuntime(BotConfig{
 		BotAccount:              "42",

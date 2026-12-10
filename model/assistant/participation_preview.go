@@ -11,7 +11,9 @@ import (
 // proactiveReplyRouteSystemPrompt 是接话判断那一步的系统提示词。运行时和界面预览走
 // 同一个函数，预览看到的就是实际发出去的那一份。
 func proactiveReplyRouteSystemPrompt(cfg BotConfig, chatIn chatInSettings) string {
-	prompt := proactiveReplyRouterPromptForChatIn(cfg.prompt(promptLegacyRouterSpec), cfg.ProactiveReplyExtraCriteria, chatIn, boolValue(cfg.SocialReplyEnabled, false), cfg)
+	// 评分档位和口径由 Participation 决定；管理员的补充判据只拼在尾部，评分契约
+	// （两项、裸 JSON）不交给用户改。
+	prompt := appendRouterCriteria(chatIn.Participation.promptWith(cfg.PromptOverrides), cfg.ProactiveReplyExtraCriteria, cfg.PromptOverrides)
 	// 使用正式回复相同的人设展开方式，但只取精简身份摘要，避免把上千字回复格式与表情清单塞进接话判断。
 	identity, _ := json.Marshal(struct {
 		Name    string `json:"name"`
