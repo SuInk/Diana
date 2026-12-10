@@ -103,8 +103,10 @@ var runtimeModelFamilyMember = agent.ToolFamilyMember{Action: "model", Tool: dia
 // 收进族以后模型只看得到这一行，没写的话被叫去「给 Diana 点 star」也想不到自己有仓库
 // （生产 2026-12-10 Telegram 群回「我哪来的 repo」）。默认对所有人公开，前缀照样稳定。
 func infoToolFamily(modelPublic, repositoryPublic bool) agent.ToolFamily {
-	version := "当前版本"
-	versionSummary := "查看当前运行版本与更新状态"
+	// 不公开时也要写明「不对外公开」：主聊天路径不注入 version_no_repository 那条尾部规则，
+	// 只写「当前版本」的话，被问源码在哪模型可能自己编一个 GitHub 链接。
+	version := "当前版本（项目地址不对外公开）"
+	versionSummary := "查看当前运行版本与更新状态（项目地址不对外公开）"
 	if repositoryPublic {
 		version = "当前版本与项目开源地址"
 		versionSummary = "查看当前运行版本、更新状态与项目开源地址（源码仓库）"
