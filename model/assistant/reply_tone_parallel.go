@@ -136,10 +136,22 @@ func adoptDeferredTone(ctx context.Context, tone *deferredReplyTone, event Messa
 	return toned
 }
 
+// hasReplyTargetMessage 判断这一轮有没有一条「要回复的消息」。改写的提示词以那条
+// 消息为回复对象（见 maibotreply.TargetBlock）；冷场主动开口、入群欢迎这类凭空
+// 构造的事件没有消息 ID、正文和消息段，交给改写只会让它以为有人发了条空消息，
+// 回一句「诶？」把草稿扔掉，所以这类轮次直接用草稿。
+// proactiveReply 不能当判据：机器人主动插话回复真实消息时它也为真。
+func hasReplyTargetMessage(event MessageEvent) bool {
+	return strings.TrimSpace(event.MessageID) != "" ||
+		strings.TrimSpace(event.RawMessage) != "" ||
+		len(event.Segments) > 0 ||
+		event.Quoted != nil
+}
+
 // composeAndPrepareReply 是 generateReply 的收尾：maibot 回复器先改写措辞，再整理成
 // 可发送的回复。主回复链路装了延迟器时，改写放到后台，这里先把草稿交回去审核。
 func (r *Runtime) composeAndPrepareReply(ctx context.Context, cfg BotConfig, event MessageEvent, messages []llm.Message, draft string) (string, error) {
-	if cfg.ReplyComposer != "maibot" {
+	if cfg.ReplyComposer != "maibot" || !hasReplyTargetMessage(event) {
 		return r.prepareGeneratedReply(ctx, cfg, draft, event)
 	}
 	tone := deferredReplyToneFromContext(ctx)

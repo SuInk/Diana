@@ -112,6 +112,9 @@ func (r *Runtime) maiBotReplyerMessages(cfg BotConfig, event MessageEvent, sourc
 func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event MessageEvent, messages []llm.Message, draft string) string {
 	body, intent := consumeReplyControlIntent(draft)
 	replyID, body, quoted := extractOutgoingReplyMarker(body)
+	// 改写稿里的 @ 一律去掉、再按草稿还原，这里只认标准标记；投递前才扶正的写法
+	// （<@ID>、「@成员ID」等）先扶正，否则会随改写丢掉。
+	body = r.canonicalizeMentions(event, body)
 	mentionIDs := mentionedIDsInText(body)
 	body = strings.TrimSpace(dianaMentionMarkerPattern.ReplaceAllString(body, ""))
 	if body == "" {
