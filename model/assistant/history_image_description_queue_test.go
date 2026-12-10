@@ -500,7 +500,7 @@ func TestHistoryImageDescriptionUpstreamOutagePausesWithoutCounting(t *testing.T
 // 暂停期间前台要的图照样入队，但不返回等待信号：做不成的识图不该拖住这一轮回复。
 func TestAwaitHistoryImageDescriptionsDoesNotWaitDuringOutage(t *testing.T) {
 	provider := &queueVisionProvider{}
-	runtime, _ := newQueueTestRuntime(t, provider, time.Second, -1)
+	runtime, store := newQueueTestRuntime(t, provider, time.Second, -1)
 	event, hashes := multiImageEvent(t, "outage-urgent", 1)
 	runtime.historyImageDescMu.Lock()
 	runtime.historyImageDescOutageUntil = time.Now().Add(time.Minute)
@@ -519,4 +519,10 @@ func TestAwaitHistoryImageDescriptionsDoesNotWaitDuringOutage(t *testing.T) {
 	if calls, _ := provider.snapshot(); calls != 0 {
 		t.Fatalf("calls=%d during outage", calls)
 	}
+	// 恢复后照常做完，worker 随队列清空退出。
+	runtime.historyImageDescMu.Lock()
+	runtime.historyImageDescOutageUntil = time.Time{}
+	runtime.historyImageDescMu.Unlock()
+	runtime.wakeHistoryImageDescriptionWorker()
+	waitForCondition(t, 5*time.Second, func() bool { return describedCount(store, hashes) == 1 })
 }

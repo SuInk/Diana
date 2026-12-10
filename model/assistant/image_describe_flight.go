@@ -70,6 +70,7 @@ func (r *Runtime) describeImageOnce(ctx context.Context, raw string, call func()
 				return "", flight.err
 			}
 			delete(r.imageDescribeFlights, key)
+			r.imageDescribeMu.Unlock()
 			continue
 		default:
 		}
