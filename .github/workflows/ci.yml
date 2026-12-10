@@ -36,6 +36,7 @@ jobs:
       value: ${{ steps.version.outputs.value }}
       channel: ${{ steps.version.outputs.channel }}
       canary: ${{ steps.version.outputs.canary }}
+      desktop_helper: ${{ steps.helper.outputs.needed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -91,6 +92,26 @@ jobs:
           echo "channel=${CHANNEL}" >> "${GITHUB_OUTPUT}"
           echo "value=${BUILD_VERSION}" >> "${GITHUB_OUTPUT}"
           echo "canary=${CANARY}" >> "${GITHUB_OUTPUT}"
+
+      # macOS runner 稀缺，PR 上排队常比编译本身（不到一分钟）久得多。只有 PR 动了 helper
+      # 源码或它的打包流程才在 PR 上编；push（main 的 Canary、v* 标签）和手动触发一律照编，
+      # 保证要发出去的 macOS 完整包里一定带着它。
+      - name: Decide whether to build the macOS desktop helper
+        id: helper
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          NEEDED=true
+          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
+            if git diff --name-only "${BASE_SHA}" HEAD | grep -qE '^(native/macos/|scripts/build-local-mac\.sh$|\.github/workflows/ci\.yml$)'; then
+              echo "PR 改动涉及 macOS helper，照常编译"
+            else
+              NEEDED=false
+              echo "PR 未改动 macOS helper，跳过编译"
+            fi
+          fi
+          echo "needed=${NEEDED}" >> "${GITHUB_OUTPUT}"
 
   audit:
     name: Public Repo Audit
@@ -149,8 +170,9 @@ jobs:
           go mod tidy
           git diff --exit-code go.mod go.sum
 
+      # model/assistant 单包五分钟，拆成几个进程和其余包并行跑，见脚本说明。
       - name: Test
-        run: go test ./...
+        run: ./scripts/ci-go-test.sh
 
   desktop:
     name: Desktop Typecheck Build
@@ -214,6 +236,9 @@ jobs:
   desktop-helper:
     name: Build macOS desktop helper
     runs-on: macos-latest
+    needs:
+      - build-version
+    if: needs.build-version.outputs.desktop_helper == 'true'
     steps:
       - uses: actions/checkout@v4
       - name: Compile both architectures
@@ -242,6 +267,12 @@ jobs:
       - build-version
       - frontend-next
       - desktop-helper
+    # desktop-helper 在不涉及它的 PR 上会被跳过；跳过也算数，否则 build 会被连带跳过。
+    if: >-
+      ${{ !cancelled()
+      && needs.build-version.result == 'success'
+      && needs.frontend-next.result == 'success'
+      && (needs.desktop-helper.result == 'success' || needs.desktop-helper.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -288,7 +319,7 @@ jobs:
           path: release/frontend-next-dist
 
       - name: Download desktop helper
-        if: matrix.goos == 'darwin'
+        if: matrix.goos == 'darwin' && needs.desktop-helper.result == 'success'
         uses: actions/download-artifact@v4
         with:
           name: desktop-helper-macos
@@ -335,7 +366,7 @@ jobs:
 
           mkdir -p "${package_dir}"
           go build -trimpath -ldflags="${ldflags}" -o "${package_dir}/diana" ./cmd/diana
-          if [ "${{ matrix.goos }}" = darwin ]; then
+          if [ "${{ matrix.goos }}" = darwin ] && [ "${{ needs.desktop-helper.result }}" = success ]; then
             cp release/desktop/desktopctl-helper "${package_dir}/desktopctl-helper"
             chmod +x "${package_dir}/desktopctl-helper"
           fi

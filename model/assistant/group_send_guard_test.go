@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/applog"
 )
 
 func TestReplyAndRecordStopsAfterTerminalGroupSendFailure(t *testing.T) {
@@ -286,20 +288,34 @@ func TestGroupOutboundBackoffDropsWhenReplyDeadlineInterruptsRetry(t *testing.T)
 	channel.alwaysFail["123456"] = true
 	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
 	policy := fastOutboundDeliveryPolicy()
-	policy.InitialDelay = 900 * time.Millisecond
-	policy.MaximumDelay = 900 * time.Millisecond
-	policy.FailureWindow = 10 * time.Second
+	policy.InitialDelay = 100 * time.Millisecond
+	policy.MaximumDelay = 100 * time.Millisecond
+	policy.FailureWindow = time.Minute
 	ctx, cancel := context.WithCancel(withOutboundDeliveryPolicy(context.Background(), policy))
 	defer cancel()
-	// 期限从第一次发送开始算，落在退避等待里。原来是建 ctx 时就起一个 5ms 的期限，
-	// CI 机器一忙，第一次发送前就到期了，走的是「一次都没发过」的分支，测试随机失败。
-	var once sync.Once
-	channel.onSend = func() { once.Do(func() { time.AfterFunc(50*time.Millisecond, cancel) }) }
+	// 回复截止时间必须落在「第一次已经失败、正在退避」这段里：截止早于第一次投递时
+	// 什么都没发出去，按约定原样返回 ctx.Err()。用固定超时卡这个时机，在慢机器上
+	// 会在第一次投递前就到点，所以改成在退避日志写下时结束 ctx。
+	runtime.SetAppLogWriter(appLogWriterFunc(func(_ context.Context, entry applog.Entry) error {
+		if entry.Action == "outbound_delivery_backoff" {
+			cancel()
+		}
+		return nil
+	}))
 
 	err := runtime.send(ctx, MessageEvent{Kind: EventKindGroup, GroupID: "123456"}, "drop without regenerating")
 	if !errors.Is(err, errOutboundDeliveryDropped) {
 		t.Fatalf("send error = %v", err)
 	}
+	if got := len(channel.attemptTexts("123456")); got != 1 {
+		t.Fatalf("attempts = %d, want the deadline to stop the retry after the first failure", got)
+	}
+}
+
+type appLogWriterFunc func(context.Context, applog.Entry) error
+
+func (f appLogWriterFunc) AppendLog(ctx context.Context, entry applog.Entry) error {
+	return f(ctx, entry)
 }
 
 func TestResolverAlternativeUsesSameBackoffGate(t *testing.T) {
@@ -440,7 +456,6 @@ type scriptedBackoffChannel struct {
 	messages          map[string][]OutgoingMessage
 	apiActions        []string
 	listAttempts      int
-	onSend            func()
 }
 
 func newScriptedBackoffChannel(groupIDs ...string) *scriptedBackoffChannel {
@@ -464,9 +479,6 @@ func (c *scriptedBackoffChannel) Send(_ context.Context, msg OutgoingMessage) er
 	groupID := msg.GroupID
 	c.attempts[groupID] = append(c.attempts[groupID], msg.Text)
 	c.messages[groupID] = append(c.messages[groupID], msg)
-	if c.onSend != nil {
-		c.onSend()
-	}
 	if len(c.attemptErrors) > 0 {
 		err := c.attemptErrors[0]
 		c.attemptErrors = c.attemptErrors[1:]

@@ -29,6 +29,8 @@ func TestMain(m *testing.M) {
 	// 工作区容器的范围目录默认不可用：用例不该真去起容器，要用的自己换成假的（见 forceBoxStore）。
 	boxScopeStore = func(string, int64) (agent.FileStore, error) { return nil, errors.New("tests: no box scope store") }
 	typingDelayDefaultDisabled.Store(true)
+	// 瞬时错误的重试间隔压到毫秒级：重试和降级用例要的是次数和顺序，不是真等 0.7+1.4 秒。
+	llmTransientRetryDelay = 5 * time.Millisecond
 	// 机器人没填时区、本机又是裸 UTC 时按北京时间（见 DefaultBotLocation）。CI 就是
 	// 这种环境，而大量用例拿进程本地时间算期望值；显式设 TZ=UTC 让两者一致。按北京
 	// 时间兜底这条本身由 bot_timezone_test 里换掉 systemLocation 的用例单独覆盖。

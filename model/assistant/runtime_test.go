@@ -1724,6 +1724,8 @@ func TestRuntimeDefaultForwardChunkThreshold(t *testing.T) {
 			cfg := DefaultBotConfig()
 			cfg.BotAccount = "42"
 			cfg.ForwardReplyEnabled = boolPointer(true)
+			// 默认配置的段间隔是聊天风格的 1.2 秒，逐条发 8 块光等间隔就要八秒多。
+			cfg.SendChunkIntervalMS = 1
 			runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
 			err := runtime.send(context.Background(), MessageEvent{
 				Kind:      EventKindGroup,
