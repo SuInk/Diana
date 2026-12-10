@@ -8,8 +8,11 @@ import (
 	"fmt"
 	"log"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 const sessionCommandsPluginID = "official.session-commands"
@@ -39,7 +42,7 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要"},
 			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅重置本会话工作区容器（保留上下文）"},
 			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务"},
-			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [配置名] [模型]", Description: "不带参数查看当前模型和配置列表；带模型名就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
+			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [序号|配置名/模型|模型]", Description: "不带参数查看当前模型和带编号的配置列表；带参数就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
 				// 换模型前要实测目标模型，图片模型的探测最长 90 秒（modelSwitchImageProbeTimeout）。
 				Timeout: 2 * time.Minute},
 		},
@@ -253,12 +256,14 @@ func (r *Runtime) runSlashTask(ctx context.Context, event MessageEvent, args str
 	}
 }
 
-const slashModelUsage = "用法：/model 查看；/model <模型> 切换对话模型；/model <配置名> <模型> 指定配置；" +
+const slashModelUsage = "用法：/model 查看；/model <模型> 切换对话模型；/model <配置名>/<模型> 指定配置；/model <序号> 换成列表里那套配置的默认模型；" +
 	"前面加 vision、intent、image 改对应用途；/model 群 <模型> 只改本群，/model 群 重置 恢复跟随机器人。"
 
-// runSlashModel 查看或切换模型。切换和主人用自然语言让 llm_config 工具换模型走同一条路
-// （applyLLMConfigCommand）：先问后端模型列表、实测目标模型可用，再写进模型分配；机器人
-// 关了「聊天里改模型」时一样不让改。
+// runSlashModel 查看或切换模型。写法照主流机器人：OpenClaw、Hermes 的「/model 提供商/模型」，
+// 只写模型名时按唯一匹配找配置；AstrBot 的「/provider 序号」。
+//
+// 切换和主人用自然语言让 llm_config 工具换模型走同一条路（applyLLMConfigCommand）：先问后端
+// 模型列表、实测目标模型可用，再写进模型分配；机器人关了「聊天里改模型」时一样不让改。
 func (r *Runtime) runSlashModel(ctx context.Context, event MessageEvent, args string) string {
 	fields := strings.Fields(args)
 	if len(fields) == 0 {
@@ -276,13 +281,11 @@ func (r *Runtime) runSlashModel(ctx context.Context, event MessageEvent, args st
 			return r.resetSlashGroupModel(event)
 		}
 	}
-	switch len(fields) {
-	case 1:
-		command.Model = fields[0]
-	case 2:
-		command.ProviderName, command.Model = fields[0], fields[1]
-	default:
+	if len(fields) != 1 {
 		return slashModelUsage
+	}
+	if reply := r.resolveSlashModelTarget(fields[0], &command); reply != "" {
+		return reply
 	}
 	result := r.applyLLMConfigCommand(ctx, event, command, r.llmModelLister())
 	recordLLMConfigSkillLog(ctx, PluginRequest{
@@ -293,6 +296,36 @@ func (r *Runtime) runSlashModel(ctx context.Context, event MessageEvent, args st
 		AppLogs:  r.appLogWriter(),
 	}, result, nil)
 	return result.Reply
+}
+
+// resolveSlashModelTarget 把「序号」「配置名/模型」「模型」三种写法落到 llmConfigCommand 上。
+// 带斜杠时只有斜杠前面真是一套配置的名称或 ID 才拆开：OpenRouter 这类模型 ID 自己就带斜杠
+// （moonshotai/kimi-k2），这时整串当模型名。返回非空表示写法有误，直接回给用户。
+func (r *Runtime) resolveSlashModelTarget(target string, command *llmConfigCommand) string {
+	r.mu.RLock()
+	store := r.llmStore
+	r.mu.RUnlock()
+	var profiles []llm.Profile
+	if store != nil {
+		profiles = store.Profiles().Profiles
+	}
+	if index, err := strconv.Atoi(target); err == nil {
+		if index < 1 || index > len(profiles) {
+			return fmt.Sprintf("序号 %d 不在列表里，发 /model 查看编号。", index)
+		}
+		command.ProviderID = profiles[index-1].ID
+		return ""
+	}
+	if prefix, model, ok := strings.Cut(target, "/"); ok && model != "" {
+		for _, profile := range profiles {
+			if profile.ID == prefix || strings.EqualFold(profile.Name, prefix) {
+				command.ProviderID, command.Model = profile.ID, model
+				return ""
+			}
+		}
+	}
+	command.Model = target
+	return ""
 }
 
 // renderSlashModel 先说这个会话现在实际用哪个对话模型，再列配置和用法。

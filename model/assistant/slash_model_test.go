@@ -75,10 +75,46 @@ func TestSlashModelSwitchesChatModel(t *testing.T) {
 		t.Fatalf("/model 不该改提供商配置本身: %#v", got)
 	}
 
-	// 带配置名的写法。
-	reply, _ = runtime.handleSlashControlCommand(context.Background(), slashModelEvent("100200002", "/model 主配置 example-chat-model", "model-3"), "")
+	// 「配置名/模型」写法，和 OpenClaw、Hermes 的「提供商/模型」一致。
+	reply, _ = runtime.handleSlashControlCommand(context.Background(), slashModelEvent("100200002", "/model 主配置/example-chat-model", "model-3"), "")
 	if !strings.Contains(reply, "已把对话模型换成 example-chat-model") {
-		t.Fatalf("/model <配置名> <模型> reply=%q", reply)
+		t.Fatalf("/model <配置名>/<模型> reply=%q", reply)
+	}
+}
+
+func TestSlashModelResolvesIndexAndSlashedModelIDs(t *testing.T) {
+	runtime, store := newSlashModelRuntime(t)
+	store.set.Profiles = append(store.set.Profiles, llm.Profile{ID: "router", Name: "路由", Group: "default", Config: llm.ProviderConfig{
+		Provider: llm.ProviderOpenAICompatible, APIKey: "valid-key", Model: "vendor/example-model",
+	}})
+	cases := []struct {
+		target            string
+		wantID, wantModel string
+	}{
+		// 序号按 /model 列表里的编号，换成那套配置的默认模型。
+		{target: "2", wantID: "router"},
+		// 斜杠前面是配置 ID 也认。
+		{target: "router/other-model", wantID: "router", wantModel: "other-model"},
+		// 斜杠前面不是配置名时整串当模型名，OpenRouter 式模型 ID 不会被拆坏。
+		{target: "vendor/example-model", wantModel: "vendor/example-model"},
+		{target: "example-pro-model", wantModel: "example-pro-model"},
+	}
+	for _, tc := range cases {
+		command := llmConfigCommand{}
+		if reply := runtime.resolveSlashModelTarget(tc.target, &command); reply != "" {
+			t.Fatalf("%s: reply=%q", tc.target, reply)
+		}
+		if command.ProviderID != tc.wantID || command.Model != tc.wantModel {
+			t.Fatalf("%s: command=%#v", tc.target, command)
+		}
+	}
+	for _, bad := range []string{"0", "3"} {
+		if reply := runtime.resolveSlashModelTarget(bad, &llmConfigCommand{}); !strings.Contains(reply, "不在列表里") {
+			t.Fatalf("序号 %s reply=%q", bad, reply)
+		}
+	}
+	if list := runtime.renderSlashModel(slashModelEvent("100200002", "/model", "m")); !strings.Contains(list, "1. 主配置") || !strings.Contains(list, "2. 路由") {
+		t.Fatalf("列表没有编号：\n%s", list)
 	}
 }
 
@@ -87,8 +123,8 @@ func TestSlashModelRejectsMembersAndBadArguments(t *testing.T) {
 	if reply, _ := runtime.handleSlashControlCommand(context.Background(), slashModelEvent("100200003", "/model example-pro-model", "model-4"), ""); !strings.Contains(reply, "权限不足") {
 		t.Fatalf("member /model reply=%q", reply)
 	}
-	if reply, _ := runtime.handleSlashControlCommand(context.Background(), slashModelEvent("100200002", "/model a b c", "model-5"), ""); !strings.HasPrefix(reply, "用法：") {
-		t.Fatalf("/model a b c reply=%q", reply)
+	if reply, _ := runtime.handleSlashControlCommand(context.Background(), slashModelEvent("100200002", "/model a b", "model-5"), ""); !strings.HasPrefix(reply, "用法：") {
+		t.Fatalf("/model a b reply=%q", reply)
 	}
 	if reply, _ := runtime.handleSlashControlCommand(context.Background(), slashModelEvent("100200002", "/model 群 重置", "model-6"), ""); !strings.Contains(reply, "只能在群聊") {
 		t.Fatalf("private /model 群 重置 reply=%q", reply)
