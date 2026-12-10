@@ -806,6 +806,19 @@
       "default": "当前收拢普通说明中的多余换行，结论、理由和必要补充写在同一段；列表、代码、表格和引用原文保留结构，本轮明确排版要求优先。"
     },
     {
+      "key": "reply.detached_turns",
+      "group": "reply_tail",
+      "title": "后台还在跑的回复",
+      "usage": "本会话有回复跑太久、交出回复权转到后台接着做时注入，列出还在做的消息，免得后面的轮次以为没人接过、从头再做一遍。那一轮跑完就不再列。",
+      "default": "【后台还在跑的回复】下面这些消息你之前已经接下，还没答完，正在后台接着做，做完会自己发出：\n{turns}",
+      "vars": [
+        {
+          "name": "turns",
+          "description": "还在后台跑的消息列表，每行是开始时间、发送者、message_id 和原消息摘要"
+        }
+      ]
+    },
+    {
       "key": "reply.speaker_linked_accounts",
       "group": "reply_tail",
       "title": "发言者的关联账号",

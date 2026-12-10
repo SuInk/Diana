@@ -295,3 +295,80 @@ func TestProactiveFlushWaitsForRunningTurn(t *testing.T) {
 		t.Fatalf("park after release = %+v, want it woken for one more judgement", park)
 	}
 }
+
+// 跑太久的一轮到点交出回复权：排着的下一轮拿到闸门，新消息不再接进旧的那一轮，
+// 已经接进来的仍归它答；旧调用方结束时再放一次也不会把新那一轮的回复权放掉。
+func TestDetachLongTurnHandsSessionToNextTurn(t *testing.T) {
+	r := &Runtime{sessionTurnDetachAfter: 20 * time.Millisecond}
+	first := gateTestEvent("1", "a")
+	ctx, releaseFirst, err := r.acquireSessionTurn(context.Background(), first)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := sessionTurnKey(first)
+	steer := &sessionSteer{r: r, key: key}
+	r.turnGateMu.Lock()
+	r.turnGates[key].steer = steer
+	r.turnGateMu.Unlock()
+	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "早来的") {
+		t.Fatal("running turn should take a direct message before detaching")
+	}
+
+	stop := r.detachLongTurn(ctx, first, steer)
+	next := make(chan func(), 1)
+	go func() {
+		_, release, err := r.acquireSessionTurn(context.Background(), gateTestEvent("3", "c"))
+		if err != nil {
+			next <- nil
+			return
+		}
+		next <- release
+	}()
+	var releaseNext func()
+	select {
+	case releaseNext = <-next:
+	case <-time.After(time.Second):
+		t.Fatal("next turn never got the session after detach")
+	}
+	if releaseNext == nil {
+		t.Fatal("next turn acquire failed")
+	}
+	if r.steerIntoRunningTurn(gateTestEvent("4", "d"), "晚来的") {
+		t.Fatal("detached turn must not take new direct messages")
+	}
+	if !steer.Pending() {
+		t.Fatal("message admitted before detach should stay with the detached turn")
+	}
+	if !stop() {
+		t.Fatal("stop should report the turn was detached")
+	}
+	releaseFirst()
+	if _, idle := r.sessionTurnIdleEpoch(key); idle {
+		t.Fatal("original release must not free the session held by the next turn")
+	}
+	releaseNext()
+	if _, idle := r.sessionTurnIdleEpoch(key); !idle {
+		t.Fatal("session should be idle after the next turn ends")
+	}
+}
+
+// 到点前跑完的一轮不交出回复权，照常由调用方放开。
+func TestDetachLongTurnStopsBeforeDeadline(t *testing.T) {
+	r := &Runtime{sessionTurnDetachAfter: time.Hour}
+	event := gateTestEvent("1", "a")
+	ctx, release, err := r.acquireSessionTurn(context.Background(), event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.detachLongTurn(ctx, event, nil)() {
+		t.Fatal("turn finished early should not count as detached")
+	}
+	if _, idle := r.sessionTurnIdleEpoch(sessionTurnKey(event)); idle {
+		t.Fatal("session should still be held until the caller releases")
+	}
+	release()
+	// 不持有闸门的 ctx（后台任务之类）不计时。
+	if r.detachLongTurn(context.Background(), event, nil)() {
+		t.Fatal("ctx without the session turn should never detach")
+	}
+}

@@ -748,6 +748,8 @@ type Runtime struct {
 	subagentRecent      map[string]SubagentTaskStatus
 	// failedTasks 是近期失败的后台任务，进回复尾部，见 subagent_failure_context.go。
 	failedTasks failedSubagentTaskLog
+	// detachedTurns 是交出回复权、还在后台跑的轮次，进回复尾部，见 detached_turn_context.go。
+	detachedTurns detachedTurnLog
 	// backgroundAgents 是后台长任务每轮的记录，status 查询用；归 subagentMu 管。
 	backgroundStartMu sync.Mutex
 	backgroundAgents  map[string]*backgroundAgentState
@@ -778,6 +780,8 @@ type Runtime struct {
 	// turnGates 让每个会话同一时刻只跑一轮回复，见 session_turn_gate.go。
 	turnGateMu sync.Mutex
 	turnGates  map[string]*sessionTurnGate
+	// sessionTurnDetachAfter 是一轮占着回复权多久后交出去转后台，0 用 sessionTurnDetachAfterDefault。
+	sessionTurnDetachAfter time.Duration
 	// proactiveRouteDebounce 是接话评分前的防抖窗口，见 proactive_route_debounce.go。
 	proactiveRouteDebounce time.Duration
 	// 连续失败时的错误提示节流状态，见 error_notice_burst.go。
@@ -5402,6 +5406,8 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx)
 	// 别人这时候直接找机器人，接进这一轮的下一步，见 session_turn_gate.go。
 	steer, closeSteer := r.openSessionSteer(ctx, event)
+	// 跑太久就把回复权交出去，这一轮在后台接着做完，见 detachLongTurn。
+	stopDetach := r.detachLongTurn(ctx, event, steer)
 	interjections := combineInterjections(directInterjections, steerInterjections(steer))
 	observer := r.agentRunObserver(event)
 	identity := callerIdentityForEvent(cfg, event)
@@ -5435,13 +5441,15 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if err == nil {
 		redoTools.remember(resp.Executed)
 	}
+	detached := stopDetach()
 	stopInterjections()
 	// 接进来却没赶上被取走的，这一轮结束后另起一轮答。
 	r.replySteerLeftovers(closeSteer())
 	if replyKey != "" && err == nil {
 		r.recordReplyContext(event, cfg, requestRecorder)
 	}
-	if transcriptKey != "" && err == nil {
+	if transcriptKey != "" && err == nil && !detached {
+		// 转过后台的一轮不记：中间可能已经有新的一轮记过了，拿组装时的旧底子写回去会盖掉它。
 		// 照 chatluna：发出了回复才记进累积的各轮；静默的一轮不记，下一轮仍接着更早那一轮。
 		// 记在 Agent 跑完时，回复还没过审核、也没发出；这一版最后被丢掉的话由
 		// rollbackTranscriptTurn 撤回。
