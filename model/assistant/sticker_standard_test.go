@@ -250,7 +250,17 @@ func TestStickerStandardFilterJudgesWithAnnotation(t *testing.T) {
 	if candidate, err := tool.prepareBestMatch(context.Background(), stickerShortID(crudeHash)); err != nil || candidate != nil {
 		t.Fatalf("unfit sticker must not send by short ID: %#v %v", candidate, err)
 	}
-	if catalog := rt.stickerCatalogPrompt(event, cfg); strings.Contains(catalog, stickerShortID(crudeHash)) {
+	// 判定先落库、再作废目录缓存，上面只等到了落库：机器一忙，这里取目录时缓存可能
+	// 还没作废。等它作废，而不是拿此刻的快照下结论。
+	leftCatalog := func() bool {
+		catalog = rt.stickerCatalogPrompt(event, cfg)
+		return !strings.Contains(catalog, stickerShortID(crudeHash))
+	}
+	deadline = time.Now().Add(5 * time.Second)
+	for !leftCatalog() && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if strings.Contains(catalog, stickerShortID(crudeHash)) {
 		t.Fatalf("unfit sticker must leave the catalog:\n%s", catalog)
 	}
 	time.Sleep(50 * time.Millisecond)
