@@ -182,7 +182,7 @@ func joinDanglingReplyParts(parts []string, preserveBlank bool) []string {
 
 func replyPartsBelongTogether(previous, next string) bool {
 	head := strings.TrimSpace(firstLine(next))
-	if _, _, quoted := extractOutgoingReplyMarker(head); quoted {
+	if strings.HasPrefix(head, replyMarkerPrefix) {
 		return false
 	}
 	tail := strings.TrimSpace(lastLine(previous))

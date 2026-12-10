@@ -1666,14 +1666,14 @@ func TestRuntimeBotbrReplySendsMultipleMessages(t *testing.T) {
 		GroupID:   "123456",
 		UserID:    "10001",
 		MessageID: "msg-1",
-	}, "刚刚撤回的是两条："+notificationSplitMarker+"1. A"+notificationSplitMarker+"2. B")
+	}, "刚刚撤回了两条"+notificationSplitMarker+"一条是甲"+notificationSplitMarker+"另一条是乙")
 	if err != nil {
 		t.Fatalf("send() error = %v", err)
 	}
 	if len(channel.sent) != 3 {
 		t.Fatalf("sent = %#v", channel.sent)
 	}
-	want := []string{"刚刚撤回的是两条：", "1. A", "2. B"}
+	want := []string{"刚刚撤回了两条", "一条是甲", "另一条是乙"}
 	for i := range want {
 		if channel.sent[i].Text != want[i] {
 			t.Fatalf("sent[%d].Text = %q, want %q", i, channel.sent[i].Text, want[i])
