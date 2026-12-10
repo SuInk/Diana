@@ -727,17 +727,6 @@
             </div>
           </section>
 
-          <!-- 联网搜索：每台机器人自己的开关、来源顺序与参数。提供商本身在「提供商」页统一管理。 -->
-          <section class="card">
-            <div class="card-header">
-              <h2>联网搜索</h2>
-              <span class="badge" :class="form.web_search_override?.disabled ? '' : 'accent'">{{ searchSummary }}</span>
-            </div>
-            <div class="card-body stack">
-              <SearchRoutingPanel :model-value="form.web_search_override" @update:model-value="(value) => { if (form) form.web_search_override = value; }" />
-            </div>
-          </section>
-
           <!-- 模型调用 -->
           <section class="card">
             <div class="card-header">
@@ -1768,192 +1757,20 @@
 
         </div>
 
-        <!-- 上下文：分同一个窗口的几件事放在一起。工具档位原来在扩展页，那一排标签
-             其余几项都是「装了什么」，只有它是「这些东西占多少预算」，和这里的几个
-             上限才是一回事。 -->
-        <div v-show="editorTab === 'context'" class="stack">
+        <!-- 能力：机器人能做什么。联网搜索是最基础的能力，排第一；再往下是内置 Agent、
+             工具常驻、记忆和媒体预处理。平时不用动的技术参数放「高级」。 -->
+        <div v-show="editorTab === 'capability'" class="stack">
+          <!-- 联网搜索：每台机器人自己的开关、来源顺序与参数。提供商本身在「提供商」页统一管理。 -->
           <section class="card">
             <div class="card-header">
-              <h2>每轮带什么</h2>
+              <h2>联网搜索</h2>
+              <span class="badge" :class="form.web_search_override?.disabled ? '' : 'accent'">{{ searchSummary }}</span>
             </div>
-            <div class="card-body form-grid">
-              <div class="field wide">
-                <span class="hint">每次回复会带上最近的聊天记录、记忆和工具结果，总量不超过下面的「单次请求上下文上限」。想看某一轮具体带了什么，去<a href="#" @click.prevent="navigate('events')">运行记录</a>里。</span>
-              </div>
-              <div class="field">
-                <label for="bot-maxcontext">单次请求上下文上限</label>
-                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" placeholder="留空跟随模型窗口" />
-                <span class="hint">一次调用最多带多少 token 上下文进去。留空按提供商配置档的模型窗口，填了只会收紧不会放宽。</span>
-              </div>
-              <div class="field">
-                <label for="bot-recentmessages">最近消息条数</label>
-                <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" placeholder="40" />
-                <span class="hint">每次回复带上最近几条聊天记录，含触发这一轮的那条，5–200，默认 40。条数再多，总量也不超过上面的上下文上限。</span>
-              </div>
-              <div class="field wide">
-                <ReplyContextChart :profile="form.id || ''" />
-              </div>
+            <div class="card-body stack">
+              <SearchRoutingPanel :model-value="form.web_search_override" @update:model-value="(value) => { if (form) form.web_search_override = value; }" />
             </div>
           </section>
 
-          <!-- 媒体预处理：决定图片、视频如何转成可供上下文使用的文字。用哪个模型在「模型」页。 -->
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>媒体预处理</h2>
-                <span class="card-sub">收到图片和视频时先在后台读一遍</span>
-              </div>
-            </div>
-            <div class="card-body form-grid">
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.auto_image_description" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">自动生成图片描述</span>
-                </label>
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.auto_video_preprocess" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">自动下载视频并提取关键帧</span>
-                </label>
-                <span class="hint">关闭后不再自动看群里的图片和视频，被问到时才去看，可以省模型额度。</span>
-                <span class="hint">看图看视频用的模型在<a href="#" @click.prevent="editorTab = 'model'">「模型」标签</a>的「媒体解析」里选。</span>
-              </div>
-              <!-- 文件解析已内化为基础能力，原插件页的参数挪到这里。 -->
-              <div class="field wide">
-                <span class="plugin-setting-group-label">文件附件</span>
-                <span class="hint">群友发来的文本、代码、PDF、Office、EPUB 等附件会先读出文字再交给模型。下面的参数所有机器人共用。</span>
-                <BuiltInPluginSettings ref="fileParserSettings" plugin-id="official.file-parser-go" :primary="['scanned_ocr_backend', 'deepseek_api_key']" />
-              </div>
-            </div>
-          </section>
-
-          <!-- 隐私代理：发给模型的上下文中，账号 ID 换成别名、密钥和个人信息换成占位符。 -->
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>隐私代理</h2>
-              </div>
-              <span class="badge" :class="form.llm_identity_masking_enabled || form.llm_secret_masking_enabled ? 'accent' : ''">{{ form.llm_identity_masking_enabled || form.llm_secret_masking_enabled ? "已启用" : "已关闭" }}</span>
-            </div>
-            <div class="card-body form-grid">
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.llm_identity_masking_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏账号 ID（默认开启）</span>
-                </label>
-                <span class="hint">
-                  开启时，账号、群号和消息 ID 在发给模型前换成 im_user_xxx 这类别名，模型调用工具或发消息时再自动换回真实 ID。
-                  关闭后模型直接看到真实 ID，适合需要让模型按原始账号查人、对账的场景。
-                </span>
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" :disabled="!form.llm_identity_masking_enabled" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">正文里的账号也换成别名（默认开启）</span>
-                </label>
-                <span class="hint">
-                  有人在消息里直接写 QQ 号时，先向平台核实是不是本群成员，是就换成同一个别名，模型能认出是谁、也能拿去查；订单号等其他数字原样保留，手机号由下面的开关处理。
-                  关闭后正文里没在聊天记录中出现过的号码按原样发给模型。只在上面的隐私开关打开时生效。
-                </span>
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.llm_secret_masking_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏密钥和个人信息（默认开启）</span>
-                </label>
-                <span class="hint">
-                  开启时，消息和工具结果里的密钥、令牌、密码、身份证号、银行卡号、手机号和邮箱在发给模型前换成 pv_api_key_xxx 这类占位符，执行命令或调用工具时再换回原值，模型不用逐字重抄长串，也拿不到原文。
-                  回复里密钥只显示掩码，手机号、身份证号、银行卡号和邮箱显示原文。关闭后模型直接看到原文。
-                </span>
-              </div>
-            </div>
-          </section>
-
-          <section class="card">
-            <div class="card-body">
-              <AgentResidencyPanel ref="residencyPanel" :profile="form.id || ''" />
-            </div>
-          </section>
-
-          <!-- 记忆：长期记忆一直开着，这里管共享范围和检索方式。 -->
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>记忆</h2>
-                <span class="card-sub">长期记忆一直开着；这里管记忆共享、检索和笔记本自动学习</span>
-              </div>
-            </div>
-            <div class="card-body form-grid">
-              <div class="field wide memory-settings">
-                <label class="switch">
-                  <input v-model="form.cross_group_memory_enabled" type="checkbox" title="公共事实和摘要按相关性跨群召回，无需共同成员；原始聊天可由模型按需用聊天记录工具跨群检索（需提问者也在目标群）" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">跨群记忆</span>
-                </label>
-              </div>
-              <div class="field wide memory-settings">
-                <label class="switch">
-                  <input v-model="form.cross_platform_memory_enabled" type="checkbox" title="需要双方机器人都开跨平台记忆；仅共享非敏感群公共记忆，不合并会话上下文" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">跨平台记忆</span>
-                </label>
-              </div>
-              <div class="field wide memory-settings">
-                <label class="switch">
-                  <input v-model="form.dict_segment_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">词典分词</span>
-                </label>
-                <span class="hint">搜聊天记录和记忆时更准，多占约 130MB 内存；关闭要重启 Diana 才生效。</span>
-              </div>
-              <div class="field wide memory-settings">
-                <label class="switch">
-                  <input v-model="form.semantic_search_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">语义检索</span>
-                </label>
-                <span class="hint">按意思搜聊天记录，比如搜「有什么吃的推荐」能找到「凤爪味道不错」。每条消息会多调用一次向量模型，模型在<a href="#" @click.prevent="editorTab = 'model'; selectedModelRole = 'embedding'">「模型」标签</a>的「向量嵌入」里选；没配时用内置的本地模型，第一次开启时自动下载。</span>
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.notebook_shared_scope_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">笔记本跟随机器人（群聊私聊共用一本）</span>
-                </label>
-                <span class="hint">
-                  默认打开：主动记下、群友明确解释或联网查实的新条目都写进机器人的共用笔记，群聊私聊通用。
-                  关掉后按会话隔离：一个群记下的只在这个群生效，别的群查不到，只有主人能写全局笔记本。
-                  切换不会搬动已有条目，各会话里已经记下的仍在自己会话里优先生效，可以在「笔记本」页按作用域逐条改。
-                </span>
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.slang_learning_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">自动学习群里的黑话</span>
-                </label>
-                <span class="hint">
-                  默认开启，可单独关闭，不影响长期记忆。复用长期记忆提取：群友明确解释或确认的叫法直接记入笔记本，不需要联网，不覆盖已有或已作废条目；共享范围遵循「笔记本跟随机器人」，默认群聊私聊共享。
-                  未知含义的说法，同一个群里至少两个人说过三次后再联网查证，查实的作为词条写进笔记本，标「自动」，可以照常改或作废。
-                  查不实的会等出现更多次再查，几轮都查不实就不再管。每台机器人每天最多查证 20 次，需要开着联网搜索；作废过的词不会被写回来。
-                </span>
-              </div>
-              <div class="field wide">
-                <label for="bot-backfill-limit">回补 / 重试条数</label>
-                <input id="bot-backfill-limit" v-model.number="form.history_backfill_message_limit" class="input" inputmode="numeric" min="1" max="100" placeholder="1" />
-                <span class="hint">重启或断线恢复后，每个群或私聊最多补回几条错过的 @ 和私聊，默认 3。</span>
-              </div>
-            </div>
-          </section>
-        </div>
-
-        <div v-show="editorTab === 'advanced'" class="stack">
           <!-- Agent -->
           <!-- 以前这里是「启用 Agent」开关，现在换成模式：Agent 两种模式下都开着，
                安全模式只关高风险能力。说明文字照后端规则表生成，不在这里另写一份。 -->
@@ -2035,6 +1852,190 @@
                 <span class="plugin-setting-group-label">发文件</span>
                 <span class="hint">模型可以把写好的代码、文档打包成文件发到会话，也能把 HTML/SVG 渲染成图片、视频或 GIF 发出。下面的参数所有机器人共用。</span>
                 <BuiltInPluginSettings ref="fileDeliverySettings" plugin-id="official.file-delivery" :primary="['owner_only', 'preview']" />
+              </div>
+            </div>
+          </section>
+
+          <!-- 工具常驻：哪些工具每轮都带上，占多少上下文预算。 -->
+          <section class="card">
+            <div class="card-body">
+              <AgentResidencyPanel ref="residencyPanel" :profile="form.id || ''" />
+            </div>
+          </section>
+
+          <!-- 记忆：长期记忆一直开着，这里管共享范围和检索方式。 -->
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2>记忆</h2>
+                <span class="card-sub">长期记忆一直开着；这里管记忆共享、检索和笔记本自动学习</span>
+              </div>
+            </div>
+            <div class="card-body form-grid">
+              <div class="field wide memory-settings">
+                <label class="switch">
+                  <input v-model="form.cross_group_memory_enabled" type="checkbox" title="公共事实和摘要按相关性跨群召回，无需共同成员；原始聊天可由模型按需用聊天记录工具跨群检索（需提问者也在目标群）" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">跨群记忆</span>
+                </label>
+              </div>
+              <div class="field wide memory-settings">
+                <label class="switch">
+                  <input v-model="form.cross_platform_memory_enabled" type="checkbox" title="需要双方机器人都开跨平台记忆；仅共享非敏感群公共记忆，不合并会话上下文" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">跨平台记忆</span>
+                </label>
+              </div>
+              <div class="field wide memory-settings">
+                <label class="switch">
+                  <input v-model="form.dict_segment_enabled" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">词典分词</span>
+                </label>
+                <span class="hint">搜聊天记录和记忆时更准，多占约 130MB 内存；关闭要重启 Diana 才生效。</span>
+              </div>
+              <div class="field wide memory-settings">
+                <label class="switch">
+                  <input v-model="form.semantic_search_enabled" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">语义检索</span>
+                </label>
+                <span class="hint">按意思搜聊天记录，比如搜「有什么吃的推荐」能找到「凤爪味道不错」。每条消息会多调用一次向量模型，模型在<a href="#" @click.prevent="editorTab = 'model'; selectedModelRole = 'embedding'">「模型」标签</a>的「向量嵌入」里选；没配时用内置的本地模型，第一次开启时自动下载。</span>
+              </div>
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.notebook_shared_scope_enabled" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">笔记本跟随机器人（群聊私聊共用一本）</span>
+                </label>
+                <span class="hint">
+                  默认打开：主动记下、群友明确解释或联网查实的新条目都写进机器人的共用笔记，群聊私聊通用。
+                  关掉后按会话隔离：一个群记下的只在这个群生效，别的群查不到，只有主人能写全局笔记本。
+                  切换不会搬动已有条目，各会话里已经记下的仍在自己会话里优先生效，可以在「笔记本」页按作用域逐条改。
+                </span>
+              </div>
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.slang_learning_enabled" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">自动学习群里的黑话</span>
+                </label>
+                <span class="hint">
+                  默认开启，可单独关闭，不影响长期记忆。复用长期记忆提取：群友明确解释或确认的叫法直接记入笔记本，不需要联网，不覆盖已有或已作废条目；共享范围遵循「笔记本跟随机器人」，默认群聊私聊共享。
+                  未知含义的说法，同一个群里至少两个人说过三次后再联网查证，查实的作为词条写进笔记本，标「自动」，可以照常改或作废。
+                  查不实的会等出现更多次再查，几轮都查不实就不再管。每台机器人每天最多查证 20 次，需要开着联网搜索；作废过的词不会被写回来。
+                </span>
+              </div>
+              <div class="field wide">
+                <label for="bot-backfill-limit">回补 / 重试条数</label>
+                <input id="bot-backfill-limit" v-model.number="form.history_backfill_message_limit" class="input" inputmode="numeric" min="1" max="100" placeholder="1" />
+                <span class="hint">重启或断线恢复后，每个群或私聊最多补回几条错过的 @ 和私聊，默认 3。</span>
+              </div>
+            </div>
+          </section>
+
+          <!-- 媒体预处理：决定图片、视频如何转成可供上下文使用的文字。用哪个模型在「模型」页。 -->
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2>媒体预处理</h2>
+                <span class="card-sub">收到图片和视频时先在后台读一遍</span>
+              </div>
+            </div>
+            <div class="card-body form-grid">
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.auto_image_description" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">自动生成图片描述</span>
+                </label>
+              </div>
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.auto_video_preprocess" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">自动下载视频并提取关键帧</span>
+                </label>
+                <span class="hint">关闭后不再自动看群里的图片和视频，被问到时才去看，可以省模型额度。</span>
+                <span class="hint">看图看视频用的模型在<a href="#" @click.prevent="editorTab = 'model'">「模型」标签</a>的「媒体解析」里选。</span>
+              </div>
+              <!-- 文件解析已内化为基础能力，原插件页的参数挪到这里。 -->
+              <div class="field wide">
+                <span class="plugin-setting-group-label">文件附件</span>
+                <span class="hint">群友发来的文本、代码、PDF、Office、EPUB 等附件会先读出文字再交给模型。下面的参数所有机器人共用。</span>
+                <BuiltInPluginSettings ref="fileParserSettings" plugin-id="official.file-parser-go" :primary="['scanned_ocr_backend', 'deepseek_api_key']" />
+              </div>
+            </div>
+          </section>
+        </div>
+
+        <!-- 高级：平时不用动的技术参数——每轮带多少上下文、隐私代理、运行和内置提示词。 -->
+        <div v-show="editorTab === 'advanced'" class="stack">
+          <section class="card">
+            <div class="card-header">
+              <h2>每轮带什么</h2>
+            </div>
+            <div class="card-body form-grid">
+              <div class="field wide">
+                <span class="hint">每次回复会带上最近的聊天记录、记忆和工具结果，总量不超过下面的「单次请求上下文上限」。想看某一轮具体带了什么，去<a href="#" @click.prevent="navigate('events')">运行记录</a>里。</span>
+              </div>
+              <div class="field">
+                <label for="bot-maxcontext">单次请求上下文上限</label>
+                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" placeholder="留空跟随模型窗口" />
+                <span class="hint">一次调用最多带多少 token 上下文进去。留空按提供商配置档的模型窗口，填了只会收紧不会放宽。</span>
+              </div>
+              <div class="field">
+                <label for="bot-recentmessages">最近消息条数</label>
+                <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" placeholder="40" />
+                <span class="hint">每次回复带上最近几条聊天记录，含触发这一轮的那条，5–200，默认 40。条数再多，总量也不超过上面的上下文上限。</span>
+              </div>
+              <div class="field wide">
+                <ReplyContextChart :profile="form.id || ''" />
+              </div>
+            </div>
+          </section>
+
+          <!-- 隐私代理：发给模型的上下文中，账号 ID 换成别名、密钥和个人信息换成占位符。 -->
+          <section class="card">
+            <div class="card-header">
+              <div>
+                <h2>隐私代理</h2>
+              </div>
+              <span class="badge" :class="form.llm_identity_masking_enabled || form.llm_secret_masking_enabled ? 'accent' : ''">{{ form.llm_identity_masking_enabled || form.llm_secret_masking_enabled ? "已启用" : "已关闭" }}</span>
+            </div>
+            <div class="card-body form-grid">
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.llm_identity_masking_enabled" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">对模型隐藏账号 ID（默认开启）</span>
+                </label>
+                <span class="hint">
+                  开启时，账号、群号和消息 ID 在发给模型前换成 im_user_xxx 这类别名，模型调用工具或发消息时再自动换回真实 ID。
+                  关闭后模型直接看到真实 ID，适合需要让模型按原始账号查人、对账的场景。
+                </span>
+              </div>
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" :disabled="!form.llm_identity_masking_enabled" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">正文里的账号也换成别名（默认开启）</span>
+                </label>
+                <span class="hint">
+                  有人在消息里直接写 QQ 号时，先向平台核实是不是本群成员，是就换成同一个别名，模型能认出是谁、也能拿去查；订单号等其他数字原样保留，手机号由下面的开关处理。
+                  关闭后正文里没在聊天记录中出现过的号码按原样发给模型。只在上面的隐私开关打开时生效。
+                </span>
+              </div>
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.llm_secret_masking_enabled" type="checkbox" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">对模型隐藏密钥和个人信息（默认开启）</span>
+                </label>
+                <span class="hint">
+                  开启时，消息和工具结果里的密钥、令牌、密码、身份证号、银行卡号、手机号和邮箱在发给模型前换成 pv_api_key_xxx 这类占位符，执行命令或调用工具时再换回原值，模型不用逐字重抄长串，也拿不到原文。
+                  回复里密钥只显示掩码，手机号、身份证号、银行卡号和邮箱显示原文。关闭后模型直接看到原文。
+                </span>
               </div>
             </div>
           </section>
@@ -3071,7 +3072,7 @@ const editorTabs = [
   { key: "model", label: "模型" },
   { key: "persona", label: "人设" },
   { key: "behavior", label: "行为" },
-  { key: "context", label: "上下文" },
+  { key: "capability", label: "能力" },
   { key: "advanced", label: "高级" }
 ] as const;
 type EditorTab = (typeof editorTabs)[number]["key"];
@@ -5875,13 +5876,17 @@ watch(editorTab, (tab) => {
 // 能回列表；侧栏再换机器人由 followBotScope 跟。
 //
 // 地址点名的优先：?profile=<id> 是编辑页自己写进地址的（刷新、分享链接）；别处（运行
-// 记录里的上下文构成）跳过来时带着 ?tab=context，那边看到工具占了多少，这边才是改它
-// 的地方——没带 profile 就用侧栏选着的那台，只有一台时就是它。返回是否打开了编辑页。
+// 记录里的上下文构成）跳过来时带着 ?tab=capability，那边看到工具占了多少，这边的工具
+// 常驻才是改它的地方——没带 profile 就用侧栏选着的那台，只有一台时就是它。返回是否打开了编辑页。
+//
+// 「能力」标签以前叫「上下文」（tab=context），工具常驻、记忆这些卡片都从那里挪过来，
+// 旧链接和书签照样打开「能力」。
 function openRequestedProfile(initial = false): boolean {
   if (platformPickerOpen.value) return false;
   const query = viewQuery();
   const requestedID = query.get("profile");
-  const requestedTab = query.get("tab") as EditorTab | null;
+  const rawTab = query.get("tab");
+  const requestedTab = (rawTab === "context" ? "capability" : rawTab) as EditorTab | null;
   const validTab = requestedTab && editorTabs.some((tab) => tab.key === requestedTab) ? requestedTab : null;
   if (!requestedID && !validTab && !(initial && botScope.value !== ALL_PROFILES)) return false;
   const target = requestedID

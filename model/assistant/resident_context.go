@@ -188,7 +188,7 @@ func (r *Runtime) appendAgentFootprintBlocks(snapshot *ResidentContextSnapshot, 
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockAgentTools, Label: "常驻工具定义", Content: strings.Join(footprint.toolNames, "\n"),
 		Tokens: footprint.toolTokens,
-		Note:   "这些工具每一步都带完整 schema，数字按 schema 估算，正文只列名字。从机器人配置上下文的常驻名单里拿掉，就会挪进上面的目录。",
+		Note:   "这些工具每一步都带完整 schema，数字按 schema 估算，正文只列名字。从机器人配置能力页的常驻名单里拿掉，就会挪进上面的目录。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockSkills, Label: "Skill 目录与常驻正文", Content: footprint.skillsCatalog,

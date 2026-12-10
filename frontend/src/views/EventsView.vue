@@ -1612,7 +1612,7 @@ async function retryAllFailed(): Promise<void> {
 
 function openContextSettings(): void {
   contextOpen.value = false;
-  navigate("bot", botScope.value ? { profile: botScope.value, tab: "context" } : { tab: "context" });
+  navigate("bot", botScope.value ? { profile: botScope.value, tab: "capability" } : { tab: "capability" });
 }
 
 const contextBudget = computed(() => response.value?.context_budget ?? null);

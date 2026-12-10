@@ -7,17 +7,44 @@ import { parse } from "@vue/compiler-sfc";
 import { modelRequestTimeoutSeconds } from "./configuration-sync.ts";
 
 const source = readFileSync(new URL("../views/AssistantView.vue", import.meta.url), "utf8");
-test("media preprocessing lives only in context settings", () => {
+// 各张卡片在哪个标签：模板里每个标签是一段 v-show 块，卡片标题落在哪两个块开头之间就属于哪个标签。
+function tabOf(heading) {
+  const at = source.indexOf(heading);
+  assert.ok(at >= 0, heading);
+  let owner = null;
+  for (const match of source.matchAll(/v-show="editorTab === '(\w+)'"/g)) {
+    if (match.index < at) owner = match[1];
+  }
+  return owner;
+}
+
+test("capability tab lists what the bot can do, web search first", () => {
+  assert.match(source, /\{ key: "capability", label: "能力" \}/);
+  const tabStart = source.indexOf("editorTab === 'capability'");
+  const headings = [...source.slice(tabStart, source.indexOf("editorTab === 'advanced'")).matchAll(/<h2>([^<]+)<\/h2>/g)].map(match => match[1]);
+  assert.deepEqual(headings, ["联网搜索", "内置 Agent", "记忆", "媒体预处理"]);
+  assert.equal(tabOf("<AgentResidencyPanel"), "capability");
+  assert.ok(source.indexOf("<AgentResidencyPanel") > source.indexOf("<h2>内置 Agent</h2>"));
+  assert.ok(source.indexOf("<AgentResidencyPanel") < source.indexOf("<h2>记忆</h2>"));
+  assert.equal(source.match(/<h2>联网搜索<\/h2>/g)?.length, 1);
+});
+
+test("old ?tab=context links open the capability tab", () => {
+  assert.doesNotMatch(source, /key: "context"/);
+  assert.match(source, /rawTab === "context" \? "capability" : rawTab/);
+});
+
+test("media preprocessing lives only in capability settings", () => {
   assert.equal(source.match(/<h2>媒体预处理<\/h2>/g)?.length, 1);
-  assert.ok(source.indexOf("<h2>媒体预处理</h2>") > source.indexOf("editorTab === 'context'"));
-  assert.ok(source.indexOf("<h2>媒体预处理</h2>") < source.indexOf("editorTab === 'advanced'"));
+  assert.equal(tabOf("<h2>媒体预处理</h2>"), "capability");
   assert.match(source, /的「媒体解析」里选/);
 });
 
-test("privacy proxy lives only in context settings", () => {
-  assert.equal(source.match(/<h2>隐私代理<\/h2>/g)?.length, 1);
-  assert.ok(source.indexOf("<h2>隐私代理</h2>") > source.indexOf("editorTab === 'context'"));
-  assert.ok(source.indexOf("<h2>隐私代理</h2>") < source.indexOf("editorTab === 'advanced'"));
+test("advanced keeps only rarely touched technical settings", () => {
+  for (const heading of ["每轮带什么", "隐私代理", "运行", "内置提示词"]) {
+    assert.equal(source.match(new RegExp(`<h2>${heading}</h2>`, "g"))?.length, 1, heading);
+    assert.equal(tabOf(`<h2>${heading}</h2>`), "advanced", heading);
+  }
 });
 
 test("model scheduling keeps purpose help concise and points to shared recovery settings", () => {
