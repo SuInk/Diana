@@ -42,6 +42,18 @@ export interface CalendarWeek {
   days: CalendarCell[];
 }
 
+/** GitHub 的尺寸：10px 格子、3px 间距，53 周正好一年。10px 是下限，卡片更宽时格子放大。
+ * 日历和它的加载骨架共用这一套，数据到了格子不挪位置。 */
+export const calendarWeeks = 53;
+export const calendarGridColumns = (weeks: number) => `22px repeat(${weeks}, minmax(10px, 1fr))`;
+/** 左侧只标一三五，和 GitHub 一样隔行标，七行都写挤在一起看不清。 */
+export const calendarWeekdayLabels = ["一", "", "三", "", "五", "", ""];
+
+/** 浏览器所在地的今天。只给加载骨架排月份用，真实日历以服务器给的 today 为准。 */
+export function localCalendarToday(now = new Date()): string {
+  return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+}
+
 // 日期一律按 UTC 解析、按 UTC 加减：这些是服务器本地的日历日，和浏览器所在时区无关，
 // 用本地时间算会在夏令时切换那天多出或少掉一天。
 function parseDate(value: string): Date {

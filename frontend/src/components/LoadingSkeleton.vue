@@ -148,11 +148,29 @@
       <div class="field wide"><SkeletonBlock width="132px" height="38px" /></div>
     </div>
 
-    <div v-else-if="kind === 'chart'" class="spark-plot" aria-hidden="true">
-      <div class="spark-y"><SkeletonBlock v-for="n in 3" :key="n" width="22px" height="10px" /></div>
-      <div class="spark-plot-main">
-        <div class="spark-bars"><SkeletonBlock v-for="n in 24" :key="n" height="56px" /></div>
-        <div class="spark-axis"><SkeletonBlock width="32px" height="16px" /><SkeletonBlock width="32px" height="16px" /></div>
+    <!-- 每日消息量日历：和真实日历同一套网格。星期、月份、图例不依赖数据，照真样子画；
+         只有格子和底部口径在闪，数据到了格子换上颜色，卡片高度一丝不动。 -->
+    <div v-else-if="kind === 'calendar'" class="activity-calendar" aria-hidden="true">
+      <div ref="calendarScroller" class="calendar-scroll">
+        <div class="calendar-grid" :style="{ gridTemplateColumns: calendarGridColumns(calendarColumns.length) }">
+          <span class="calendar-corner" />
+          <span v-for="(week, index) in calendarColumns" :key="`m${index}`" class="calendar-month muted">{{ week.month ? `${week.month}月` : "" }}</span>
+          <template v-for="weekday in 7" :key="`r${weekday}`">
+            <span class="calendar-weekday muted">{{ calendarWeekdayLabels[weekday - 1] }}</span>
+            <template v-for="week in calendarColumns" :key="week.days[weekday - 1].date">
+              <span v-if="week.days[weekday - 1].count !== null" class="skeleton calendar-cell" />
+              <span v-else />
+            </template>
+          </template>
+        </div>
+      </div>
+      <div class="calendar-footer">
+        <SkeletonBlock width="168px" height="12px" />
+        <span class="calendar-legend muted">
+          少
+          <i v-for="level in 5" :key="level" :style="{ background: activityLevelColor(level - 1) }" />
+          多
+        </span>
       </div>
     </div>
 
@@ -169,12 +187,24 @@
 </template>
 
 <script setup lang="ts">
+import { computed, nextTick, onMounted, ref } from "vue";
+import { activityLevelColor, buildActivityCalendar, calendarGridColumns, calendarWeekdayLabels, calendarWeeks, localCalendarToday } from "../lib/activity";
 import SkeletonBlock from "./SkeletonBlock.vue";
 
-withDefaults(defineProps<{
-  kind: "bots" | "bot-editor" | "groups" | "plugins" | "providers" | "users" | "notebook" | "logs" | "tasks" | "sessions" | "form" | "chart" | "feed";
+const props = withDefaults(defineProps<{
+  kind: "bots" | "bot-editor" | "groups" | "plugins" | "providers" | "users" | "notebook" | "logs" | "tasks" | "sessions" | "form" | "calendar" | "feed";
   count?: number;
   layout?: "tiles" | "rows";
   label?: string;
 }>(), { count: 3, layout: "tiles", label: "正在加载" });
+
+// 月份按浏览器的今天排，和服务器差一天也只是月初那一列可能错一格，比整排闪烁的空条像样。
+const calendarColumns = computed(() => (props.kind === "calendar" ? buildActivityCalendar(localCalendarToday(), [], calendarWeeks) : []));
+
+// 窄屏时和真实日历一样先停在最近这头，数据到了视野不跳。
+const calendarScroller = ref<HTMLElement | null>(null);
+onMounted(async () => {
+  await nextTick();
+  if (calendarScroller.value) calendarScroller.value.scrollLeft = calendarScroller.value.scrollWidth;
+});
 </script>

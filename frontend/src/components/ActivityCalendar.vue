@@ -6,19 +6,19 @@
        放大（始终是正方形），最近一周总贴着卡片右边，不在右边空出一截；
        月份在上，只标一三五；悬停浮出当天读数；底部左边说口径，右边是图例。 -->
   <section class="activity-calendar" :aria-label="isTokenMetric ? '每日 Token 用量' : '每日消息量'">
-    <LoadingSkeleton v-if="loading && !data" kind="chart" :label="isTokenMetric ? '正在读取每日 Token 用量' : '正在读取每日消息量'" />
+    <LoadingSkeleton v-if="loading && !data" kind="calendar" :label="isTokenMetric ? '正在读取每日 Token 用量' : '正在读取每日消息量'" />
     <p v-else-if="error" class="hint text-err" style="margin: 0">{{ error }}</p>
     <template v-else-if="data">
       <div ref="scroller" class="calendar-scroll">
         <div
           class="calendar-grid"
-          :style="{ gridTemplateColumns: `${labelWidth}px repeat(${columns.length}, minmax(${cellSize}px, 1fr))` }"
+          :style="{ gridTemplateColumns: calendarGridColumns(columns.length) }"
           @mouseleave="pointed = null"
         >
           <span class="calendar-corner" />
           <span v-for="(week, index) in columns" :key="`m${index}`" class="calendar-month muted">{{ week.month ? `${week.month}月` : "" }}</span>
           <template v-for="weekday in 7" :key="`r${weekday}`">
-            <span class="calendar-weekday muted">{{ weekday % 2 === 1 && weekday < 7 ? weekdayShort[weekday - 1] : "" }}</span>
+            <span class="calendar-weekday muted">{{ calendarWeekdayLabels[weekday - 1] }}</span>
             <template v-for="week in columns" :key="`${week.days[weekday - 1].date}`">
               <button
                 v-if="week.days[weekday - 1].count !== null"
@@ -54,7 +54,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, watch } from "vue";
 import { getStatsActivity, type StatsActivity } from "../api";
-import { activityLevel, activityLevelColor, activityTimezoneNote, buildActivityCalendar } from "../lib/activity";
+import { activityLevel, activityLevelColor, activityTimezoneNote, buildActivityCalendar, calendarGridColumns, calendarWeekdayLabels, calendarWeeks } from "../lib/activity";
 import { formatCompactNumber, formatNumber } from "../lib/format";
 import LoadingSkeleton from "./LoadingSkeleton.vue";
 
@@ -63,13 +63,8 @@ const emit = defineEmits<{ caption: [text: string] }>();
 
 const isTokenMetric = computed(() => props.metric === "tokens");
 
-const weekdayShort = ["一", "二", "三", "四", "五", "六", "日"];
 const weekdayLong = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"];
 const legendLevels = [0, 1, 2, 3, 4];
-// GitHub 的尺寸：10px 格子、3px 间距，53 周正好一年。10px 是下限，卡片更宽时格子放大。
-const cellSize = 10;
-const labelWidth = 22;
-const weeks = 53;
 
 const scroller = ref<HTMLElement | null>(null);
 const data = ref<StatsActivity | null>(null);
@@ -118,7 +113,7 @@ const activeDays = computed(() => {
   return isTokenMetric.value ? (data.value.token_days ?? []) : data.value.days;
 });
 
-const columns = computed(() => (data.value && activeDays.value ? buildActivityCalendar(data.value.today, activeDays.value, weeks) : []));
+const columns = computed(() => (data.value && activeDays.value ? buildActivityCalendar(data.value.today, activeDays.value, calendarWeeks) : []));
 const visible = computed(() => columns.value.flatMap((week) => week.days).filter((cell) => cell.count !== null));
 const peak = computed(() => Math.max(0, ...visible.value.map((cell) => cell.count ?? 0)));
 
@@ -154,116 +149,3 @@ const footnote = computed(() => {
   return isTokenMetric.value ? "按模型调用的日期统计 Token 用量" : "按收到消息的日期统计";
 });
 </script>
-
-<style scoped>
-.activity-calendar {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* 滚动条藏起来：Windows 上它会占一截高度，卡片底部会多出一条。触控板和
-   手指照样能横向滑动，打开时已经停在最近这头。 */
-.calendar-scroll {
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.calendar-scroll::-webkit-scrollbar {
-  display: none;
-}
-
-.calendar-grid {
-  display: grid;
-  grid-template-rows: 15px repeat(7, auto);
-  gap: 3px;
-  /* 至少铺满卡片宽度，放不下 10px 的格子时才撑开、横向滚动。 */
-  width: 100%;
-  min-width: max-content;
-}
-
-.calendar-month {
-  width: 0;
-  font-size: 11px;
-  line-height: 15px;
-  white-space: nowrap;
-}
-
-.calendar-corner,
-.calendar-weekday {
-  position: sticky;
-  left: 0;
-  z-index: 1;
-  padding-right: 4px;
-  background: var(--surface);
-  /* 往右多盖住列间那 3px 空隙，滚到底下的格子连一条边都不露。 */
-  box-shadow: 3px 0 0 var(--surface);
-}
-
-/* 每行都撑满整行高：没写字的二四六日也要有底色，不然滚到底下的格子只在一三五被盖住，
-   其余几行露出半截，左边就参差不齐。 */
-.calendar-weekday {
-  display: flex;
-  align-items: center;
-  font-size: 10px;
-  line-height: 10px;
-}
-
-.calendar-cell {
-  width: 100%;
-  aspect-ratio: 1;
-  padding: 0;
-  border: none;
-  border-radius: 2px;
-  /* 和 GitHub 一样只压一圈几乎看不出的内描边，空格子不显成一个个小框。 */
-  box-shadow: inset 0 0 0 1px rgba(127, 127, 127, 0.06);
-  cursor: pointer;
-}
-
-.calendar-cell:focus-visible {
-  outline: 2px solid var(--text);
-  outline-offset: 1px;
-}
-
-.calendar-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  font-size: 11.5px;
-}
-
-.calendar-footnote {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.calendar-legend {
-  display: inline-flex;
-  flex-shrink: 0;
-  align-items: center;
-  gap: 3px;
-}
-
-.calendar-legend i {
-  width: 10px;
-  height: 10px;
-  border-radius: 2px;
-}
-
-.calendar-tooltip {
-  position: fixed;
-  z-index: 1000;
-  padding: 4px 8px;
-  border-radius: 6px;
-  background: var(--text);
-  color: var(--surface);
-  font-size: 12px;
-  white-space: nowrap;
-  pointer-events: none;
-  transform: translate(-50%, calc(-100% - 6px));
-}
-</style>

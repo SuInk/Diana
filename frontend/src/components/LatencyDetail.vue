@@ -20,7 +20,54 @@
       </div>
     </div>
 
-    <LoadingSkeleton v-if="loading && !data" kind="form" label="正在读取响应耗时" />
+    <!-- 第一次读取时照真实版面排：四张小卡、阶段表、最慢最快两列。标签和表头不依赖
+         数据，照真样子写；只有数字在闪，数据到了弹窗高度不跳。 -->
+    <div v-if="loading && !data" class="stack latency-skeleton" style="gap: 12px" role="status" aria-label="正在读取响应耗时" aria-busy="true">
+      <div class="latency-tiles" aria-hidden="true">
+        <div v-for="label in ['P50', 'P90', 'P99', '平均']" :key="label" class="latency-tile">
+          <span class="muted">{{ label }}</span>
+          <strong><span class="skeleton skeleton-text">0.0s</span></strong>
+          <span class="latency-trend"><span class="skeleton skeleton-text">↑ 00%</span></span>
+        </div>
+      </div>
+      <p class="hint" style="margin: 0" aria-hidden="true"><span class="skeleton skeleton-text">样本 000 次回复，前一段 000 次。趋势和紧挨着的前一段等长时间比，变慢标红、变快标绿。</span></p>
+      <div class="latency-table-wrap" aria-hidden="true">
+        <table class="table latency-table">
+          <thead>
+            <tr>
+              <th>阶段</th>
+              <th class="num col-samples">样本</th>
+              <th class="num">平均</th>
+              <th class="num">P50</th>
+              <th class="num">P90</th>
+              <th class="num">P99</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr v-for="label in skeletonPhases" :key="label">
+              <th>{{ label }}</th>
+              <td class="num col-samples"><span class="skeleton skeleton-text">000</span></td>
+              <td v-for="n in 4" :key="n" class="num"><span class="skeleton skeleton-text">0.0s</span></td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+      <div class="latency-extremes" aria-hidden="true">
+        <div v-for="title in ['最慢', '最快']" :key="title" class="stack" style="gap: 6px">
+          <h3>{{ title }}</h3>
+          <!-- 后端每侧最多给 5 条（latencyExtremes），样本够多时就是 5 条。 -->
+          <article v-for="n in 5" :key="n" class="latency-sample">
+            <div class="latency-sample-head">
+              <strong><span class="skeleton skeleton-text">00.0s</span></strong>
+              <span class="muted latency-sample-where"><span class="skeleton skeleton-text">群聊名称 · 发送者</span></span>
+            </div>
+            <div class="latency-sample-phases">
+              <span v-for="badge in 3" :key="badge" class="badge skeleton skeleton-text">模型 0.0s</span>
+            </div>
+          </article>
+        </div>
+      </div>
+    </div>
     <p v-else-if="error" class="hint text-err" style="margin: 0">{{ error }}</p>
     <p v-else-if="!current || current.total.samples === 0" class="hint" style="margin: 0">
       {{ windowLabel }}里没有回复出去的消息，没有耗时可以统计。
@@ -107,7 +154,6 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { getStatsLatency, type LatencyDistribution, type LatencyWindowID, type ReplyLatencySample, type StatsLatency } from "../api";
 import { formatDurationMS, formatNumber, formatRelative, formatTime } from "../lib/format";
-import LoadingSkeleton from "./LoadingSkeleton.vue";
 
 const props = defineProps<{
   profileId: string;
@@ -185,6 +231,9 @@ function trend(now: number, before: number | undefined): Trend | null {
   const percent = `${Math.round(Math.abs(change) * 100)}%`;
   return change > 0 ? { text: `慢 ${percent}`, tone: "text-err", hint } : { text: `快 ${percent}`, tone: "text-ok", hint };
 }
+
+// 骨架里的阶段行和下面 phases 的顺序一致，数据到了表格行数不变。
+const skeletonPhases = ["整轮", "开始前等待", "首 token", "模型推理", "工具执行"];
 
 const tiles = computed(() => {
   const total = current.value?.total;
