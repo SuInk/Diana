@@ -38,7 +38,7 @@ func newSlashStatusMemberRuntime(t *testing.T, botEnabled, groupEnabled *bool) *
 			MaxContextTokens:    128000,
 		},
 	}}}}
-	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(NewStatusCommandPlugin()), llmStore, nil, nil, nil)
+	rt := NewRuntime(cfg, &recordingChannel{}, newCommandPluginManager(NewPlatformInterfacePlugin()), llmStore, nil, nil, nil)
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
 	store := &testWritableGroupConfigStore{}
 	if _, err := store.SaveGroupConfig(GroupConfig{

@@ -316,7 +316,11 @@ func (r *Runtime) handleInboundSlashCommand(ctx context.Context, event MessageEv
 	if muted && !binding.spec.RunsWhileMuted && !cfg.IsManagerEvent(event) {
 		return true, nil
 	}
-	execCtx, execCancel := context.WithTimeout(context.WithoutCancel(ctx), 20*time.Second)
+	timeout := defaultChatCommandTimeout
+	if binding.plugin != nil {
+		timeout = binding.spec.timeout()
+	}
+	execCtx, execCancel := context.WithTimeout(context.WithoutCancel(ctx), timeout)
 	defer execCancel()
 	reply := r.executeSlashControlCommand(execCtx, event, parsed)
 	record := r.decisionEventRecord(event, "/"+parsed.name, "replied")

@@ -31,7 +31,7 @@ func newTrailingMentionRuntime(t *testing.T, llmCalls *atomic.Int32) *Runtime {
 		BotAccount: trailingMentionBotID,
 		OwnerID:    trailingMentionOwnerID,
 	}
-	rt := NewRuntime(cfg, &recordingChannel{}, NewPluginManager(NewStatusCommandPlugin()), nil, nil, nil, func() (LLMProvider, error) {
+	rt := NewRuntime(cfg, &recordingChannel{}, newCommandPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		if llmCalls != nil {
 			llmCalls.Add(1)
 		}

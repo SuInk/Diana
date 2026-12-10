@@ -28,7 +28,7 @@ func newStickerRemoveRuntime(t *testing.T, library ...string) (*Runtime, *sticke
 	for _, hash := range library {
 		store.library[hash] = true
 	}
-	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, newCommandPluginManager(NewStickerPlugin()), nil, nil, nil, nil)
 	runtime.SetMessageHistoryStore(store)
 	return runtime, store
 }

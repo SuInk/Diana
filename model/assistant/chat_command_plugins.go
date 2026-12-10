@@ -7,6 +7,7 @@ import (
 	"context"
 	"sort"
 	"strings"
+	"time"
 )
 
 // 聊天指令由插件提供：插件在清单里声明 Commands，再实现 ChatCommandPlugin 执行。
@@ -37,6 +38,18 @@ type PluginCommandSpec struct {
 	// RunsWhileMuted 让指令在机器人被禁言时照样执行（回复照旧发不出去）。
 	// 撤回这种结果本身就是效果、不靠回话的指令才该开。
 	RunsWhileMuted bool `json:"-"`
+	// Timeout 是执行这条指令最多等多久，零值用默认的 defaultChatCommandTimeout。要等外部
+	// 服务的指令（/model 换模型前要实测目标模型）才需要放宽。
+	Timeout time.Duration `json:"-"`
+}
+
+const defaultChatCommandTimeout = 20 * time.Second
+
+func (spec PluginCommandSpec) timeout() time.Duration {
+	if spec.Timeout > 0 {
+		return spec.Timeout
+	}
+	return defaultChatCommandTimeout
 }
 
 // ChatCommandRequest 是交给插件执行的一条指令。

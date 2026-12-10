@@ -10,15 +10,12 @@ import (
 	"sort"
 	"strings"
 	"time"
-
-	"github.com/SuInk/diana/model/applog"
-	"github.com/SuInk/diana/model/llm"
 )
 
 const sessionCommandsPluginID = "official.session-commands"
 
-// SessionCommandsPlugin 提供看状态和管会话的斜杠指令：/status、/new、/stop、/compact、
-// /box reset、/task、/model。指令怎么认、群里要不要点名、谁能用由核心统一管
+// SessionCommandsPlugin 提供管会话的斜杠指令：/new、/stop、/compact、/box reset、/task、
+// /model。查状态的 /status 和 #diana 在状态查询插件里。指令怎么认、群里要不要点名、谁能用由核心统一管
 // （见 chat_command_plugins.go），这里只管执行。默认开启，不需要的机器人或群可以在插件页关掉，
 // 关掉后这些指令按普通消息处理。
 type SessionCommandsPlugin struct{}
@@ -30,21 +27,21 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 		ID:      sessionCommandsPluginID,
 		Name:    "会话指令",
 		Version: "0.1.0",
-		Description: "提供 /status、/new、/stop、/compact、/box reset、/task、/model 这组斜杠指令：" +
-			"查看运行状态和上下文占用、开新会话、中断任务、压缩上下文、重置工作区、管理后台任务。" +
-			"指令不经过模型、不进上下文；私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息。" +
-			"/status 群成员可用，其余仅主人和管理员。",
+		Description: "提供 /new、/stop、/compact、/box reset、/task、/model 这组斜杠指令：" +
+			"开新会话、中断任务、压缩上下文、重置工作区、管理后台任务、查看和切换模型。" +
+			"指令不经过模型、不进上下文，仅主人和管理员可用；私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
 		Commands: []PluginCommandSpec{
-			{Name: "status", Kind: PluginCommandSlash, Usage: "/status", Description: "查看运行状态、当前模型、缓存命中率与上下文占用", MemberAllowed: true},
 			{Name: "new", Kind: PluginCommandSlash, Usage: "/new", Description: "中断在途任务并开启新会话（清空上下文与工作区容器）"},
 			{Name: "stop", Kind: PluginCommandSlash, Usage: "/stop", Description: "中断本会话正在进行的回复与后台任务（保留上下文）"},
 			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要"},
 			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅重置本会话工作区容器（保留上下文）"},
 			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务"},
-			{Name: "model", Kind: PluginCommandSlash, Usage: "/model", Description: "查看当前模型配置列表"},
+			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [配置名] [模型]", Description: "不带参数查看当前模型和配置列表；带模型名就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
+				// 换模型前要实测目标模型，图片模型的探测最长 90 秒（modelSwitchImageProbeTimeout）。
+				Timeout: 2 * time.Minute},
 		},
 	}
 }
@@ -60,12 +57,6 @@ func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatComm
 		return ""
 	}
 	switch req.Command.Name {
-	case "status":
-		if args != "" {
-			return "用法：/status"
-		}
-		// 普通成员看裁剪版；关掉成员指令时根本走不到这里（见 isIgnoredSlashCommand）。
-		return r.renderSlashStatus(ctx, event, req.Manager)
 	case "new":
 		if args != "" {
 			return "用法：/new"
@@ -105,224 +96,10 @@ func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatComm
 	case "task":
 		return r.runSlashTask(ctx, event, args)
 	case "model":
-		if args != "" {
-			return "用法：/model"
-		}
-		return r.renderLLMProfiles()
+		return r.runSlashModel(ctx, event, args)
 	default:
 		return ""
 	}
-}
-
-// configuredChatModelLabel 返回「配置名 / 模型 ID」，给主人和管理员看。
-func (r *Runtime) configuredChatModelLabel(cfg BotConfig) string {
-	name, model := r.configuredChatModel(cfg)
-	switch {
-	case name != "" && model != "":
-		return name + " / " + model
-	case model != "":
-		return model
-	default:
-		return name
-	}
-}
-
-// configuredChatModel 返回聊天主模型的配置名和模型 ID。
-func (r *Runtime) configuredChatModel(cfg BotConfig) (name string, model string) {
-	r.mu.RLock()
-	store := r.llmStore
-	r.mu.RUnlock()
-	if store == nil {
-		return "", ""
-	}
-	set := store.Profiles().WithDefaults()
-	var profiles []llm.Profile
-	if len(cfg.ModelRoles) > 0 {
-		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat, cfg.ModelRoles)
-	}
-	if len(profiles) == 0 {
-		profiles, _ = r.roleBoundProfiles(PurposeReply, set, llm.GroupChat)
-	}
-	if len(profiles) == 0 {
-		profiles = llmProfilesInGroup(set, llm.GroupChat)
-	}
-	if len(profiles) == 0 {
-		if first, ok := set.FirstProfile(); ok {
-			profiles = []llm.Profile{first}
-		}
-	}
-	if len(profiles) == 0 {
-		return "", ""
-	}
-	primary := profiles[0]
-	return strings.TrimSpace(primary.Name), strings.TrimSpace(primary.Config.Model)
-}
-
-// renderSlashStatus 拼 /status 的回复。full 给主人和管理员：带模型配置名、供应商和全进程
-// 的活跃回复数。普通成员看到的是裁剪版：只有本会话自己的数据和模型 ID，不露配置名
-// （常带着账号或用途备注）、供应商和其它会话的运行情况。
-func (r *Runtime) renderSlashStatus(ctx context.Context, event MessageEvent, full bool) string {
-	now := r.clock()
-	cfg := r.effectiveConfigForEvent(event)
-	card := statusCardText(r.currentBuildInfo(), now)
-	session := sessionKey(event)
-	contextCount := len(r.contextHistory(event))
-	subagents := len(r.sessionSubagentStatuses(session))
-
-	replyRec, hasReplyRec := r.replyContexts.sessionRecord(replySessionKey(event), now)
-
-	var configuredModel string
-	if full {
-		configuredModel = r.configuredChatModelLabel(cfg)
-	} else {
-		_, configuredModel = r.configuredChatModel(cfg)
-	}
-	lastModel := ""
-	lastProvider := ""
-	if hasReplyRec && replyRec.model != "" {
-		lastModel = replyRec.model
-		if full {
-			lastProvider = replyRec.provider
-		}
-	}
-
-	modelLine := "未配置"
-	switch {
-	case lastModel != "" && configuredModel != "":
-		if configuredModel == lastModel || strings.HasSuffix(configuredModel, "/ "+lastModel) {
-			modelLine = configuredModel
-		} else {
-			modelLine = fmt.Sprintf("%s（配置：%s）", lastModel, configuredModel)
-		}
-	case lastModel != "" && lastProvider != "":
-		modelLine = lastProvider + " / " + lastModel
-	case lastModel != "":
-		modelLine = lastModel
-	case configuredModel != "":
-		modelLine = configuredModel + "（本会话尚无请求）"
-	}
-
-	var estTotalTokens, estNewTokens int64
-	if hasReplyRec {
-		for _, seg := range replyRec.segments {
-			estTotalTokens += seg.Tokens
-			estNewTokens += seg.NewTokens
-		}
-	}
-
-	cacheLine, cumulative := r.sessionCacheLine(ctx, event, now)
-	if !cumulative {
-		cacheLine = "暂无本会话调用记录"
-	}
-	if !cumulative && hasReplyRec {
-		switch {
-		case replyRec.inputTokens > 0:
-			cached := replyRec.cachedTokens
-			if cached > replyRec.inputTokens {
-				cached = replyRec.inputTokens
-			}
-			hitPct := float64(cached) * 100 / float64(replyRec.inputTokens)
-			cacheLine = fmt.Sprintf("%.1f%%（%d / %d tokens）", hitPct, cached, replyRec.inputTokens)
-		case estTotalTokens > 0:
-			reused := estTotalTokens - estNewTokens
-			if reused < 0 {
-				reused = 0
-			}
-			estPct := float64(reused) * 100 / float64(estTotalTokens)
-			cacheLine = fmt.Sprintf("供应商未上报（前缀复用估算 %.1f%%）", estPct)
-		}
-	}
-
-	window := int64(0)
-	if hasReplyRec && replyRec.window > 0 {
-		window = replyRec.window
-	}
-	if window <= 0 {
-		window = r.promptContextWindowTokens(event, cfg)
-	}
-	usedTokens := int64(0)
-	if hasReplyRec && replyRec.inputTokens > 0 {
-		usedTokens = replyRec.inputTokens
-	} else if estTotalTokens > 0 {
-		usedTokens = estTotalTokens
-	}
-	summaryTag := ""
-	if strings.TrimSpace(r.contextSummary(event)) != "" {
-		summaryTag = "（含压缩摘要）"
-	}
-	contextLine := fmt.Sprintf("窗口上限 %d tokens%s", window, summaryTag)
-	if usedTokens > 0 && window > 0 {
-		usedPct := float64(usedTokens) * 100 / float64(window)
-		contextLine = fmt.Sprintf("%d / %d tokens（%.1f%%）%s", usedTokens, window, usedPct, summaryTag)
-	} else if window > 0 {
-		contextLine = fmt.Sprintf("0 / %d tokens（尚无本会话请求）%s", window, summaryTag)
-	}
-
-	lines := []string{
-		card,
-		"当前模型：" + modelLine,
-		"缓存命中率：" + cacheLine,
-		"上下文占用：" + contextLine,
-	}
-	if full {
-		lines = append(lines, fmt.Sprintf("活跃回复协程：%d", r.activeCount()))
-	}
-	lines = append(lines,
-		fmt.Sprintf("本会话上下文消息：%d 条", contextCount),
-		fmt.Sprintf("本会话后台子代理：%d 个", subagents),
-	)
-	return strings.Join(lines, "\n")
-}
-
-// contextResetTimeReader 读会话最近一次 /new 的时刻，存储层的 SQLiteStore 满足它。
-type contextResetTimeReader interface {
-	ContextResetAt(ctx context.Context, session string) (time.Time, error)
-}
-
-// sessionCacheLine 照雨夹雪（mizorewww/pi-extension-telegram-agent 的
-// src/observability/status.ts）按会话累计缓存命中率：从调用记录里把本会话今天 0 点起
-// （今天 /new 过就从 /new 起）所有模型调用的输入和命中加起来算。只看上一轮第一步请求
-// 时，主模型限流切到兜底模型的那一步必然冷启动，卡片上就是 0%，可同一轮后面几步和
-// 之前的回复其实都在命中。读不到调用记录时 ok 为 false，交给调用方退回单次请求的口径。
-func (r *Runtime) sessionCacheLine(ctx context.Context, event MessageEvent, now time.Time) (string, bool) {
-	reader, ok := r.appLogWriter().(applog.SessionCacheUsageReader)
-	if !ok {
-		return "", false
-	}
-	ctx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location())
-	from := "今天 0 点起"
-	r.mu.RLock()
-	resets, _ := r.messageStore.(contextResetTimeReader)
-	r.mu.RUnlock()
-	if resets != nil {
-		if at, err := resets.ContextResetAt(ctx, sessionKey(event)); err == nil && at.After(since) && at.Before(now) {
-			since, from = at, "本会话 /new 后"
-		}
-	}
-	query := applog.SessionCacheQuery{
-		ProfileID: event.ProfileID,
-		Platform:  r.currentPlatform(event),
-		GroupID:   event.GroupID,
-		Since:     since,
-		Until:     now,
-	}
-	if query.GroupID == "" {
-		query.UserID = event.UserID
-	}
-	usage, err := reader.SessionCacheUsage(ctx, query)
-	switch {
-	case err != nil:
-		return "", false
-	case usage.Calls == 0:
-		return from + "暂无调用记录", true
-	case usage.InputTokens <= 0:
-		return fmt.Sprintf("供应商未上报（%s累计 %d 次调用）", from, usage.Calls), true
-	}
-	cached := min(usage.CachedInputTokens, usage.InputTokens)
-	hitPct := float64(cached) * 100 / float64(usage.InputTokens)
-	return fmt.Sprintf("%.1f%%（%s累计 %d 次调用，%d / %d tokens）", hitPct, from, usage.Calls, cached, usage.InputTokens), true
 }
 
 func (r *Runtime) runSlashStop(event MessageEvent) string {
@@ -474,4 +251,72 @@ func (r *Runtime) runSlashTask(ctx context.Context, event MessageEvent, args str
 	default:
 		return "用法：/task [status] 或 /task cancel <任务ID|all>"
 	}
+}
+
+const slashModelUsage = "用法：/model 查看；/model <模型> 切换对话模型；/model <配置名> <模型> 指定配置；" +
+	"前面加 vision、intent、image 改对应用途；/model 群 <模型> 只改本群，/model 群 重置 恢复跟随机器人。"
+
+// runSlashModel 查看或切换模型。切换和主人用自然语言让 llm_config 工具换模型走同一条路
+// （applyLLMConfigCommand）：先问后端模型列表、实测目标模型可用，再写进模型分配；机器人
+// 关了「聊天里改模型」时一样不让改。
+func (r *Runtime) runSlashModel(ctx context.Context, event MessageEvent, args string) string {
+	fields := strings.Fields(args)
+	if len(fields) == 0 {
+		return r.renderSlashModel(event)
+	}
+	command := llmConfigCommand{}
+	switch head := strings.ToLower(fields[0]); head {
+	case llmConfigRoleChat, llmConfigRoleVision, llmConfigRoleIntent, llmConfigRoleImage:
+		command.Role = head
+		fields = fields[1:]
+	case "群", "group":
+		command.Scope = "group"
+		fields = fields[1:]
+		if len(fields) == 1 && (fields[0] == "重置" || strings.EqualFold(fields[0], "reset")) {
+			return r.resetSlashGroupModel(event)
+		}
+	}
+	switch len(fields) {
+	case 1:
+		command.Model = fields[0]
+	case 2:
+		command.ProviderName, command.Model = fields[0], fields[1]
+	default:
+		return slashModelUsage
+	}
+	result := r.applyLLMConfigCommand(ctx, event, command, r.llmModelLister())
+	recordLLMConfigSkillLog(ctx, PluginRequest{
+		Event:    event,
+		Text:     "/model " + args,
+		OwnerID:  r.effectiveConfigForEvent(event).OwnerIDForEvent(event),
+		LLMStore: r.llmStore,
+		AppLogs:  r.appLogWriter(),
+	}, result, nil)
+	return result.Reply
+}
+
+// renderSlashModel 先说这个会话现在实际用哪个对话模型，再列配置和用法。
+func (r *Runtime) renderSlashModel(event MessageEvent) string {
+	current := r.configuredChatModelLabel(r.effectiveConfigForEvent(event))
+	if current == "" {
+		current = "未配置"
+	}
+	return strings.Join([]string{"当前对话模型：" + current, r.renderLLMProfiles(), slashModelUsage}, "\n")
+}
+
+func (r *Runtime) resetSlashGroupModel(event MessageEvent) string {
+	if event.Kind != EventKindGroup || strings.TrimSpace(event.GroupID) == "" {
+		return "只能在群聊里恢复本群的模型。"
+	}
+	cfg, err := r.modelConfigForEvent(event)
+	if err != nil {
+		return "恢复失败：" + err.Error()
+	}
+	if !boolValue(cfg.OwnerLLMConfigEnabled, true) {
+		return "当前机器人已关闭聊天里改模型。"
+	}
+	if err := r.saveGroupChatModel(event, GroupChatModel{}); err != nil {
+		return "恢复失败：" + err.Error()
+	}
+	return "本群已恢复跟随机器人的对话模型。"
 }

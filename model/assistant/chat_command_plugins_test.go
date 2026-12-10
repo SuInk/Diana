@@ -81,6 +81,10 @@ func TestBuiltInPluginCommandsAreUniqueAndImplemented(t *testing.T) {
 	if _, ok := seen[PluginCommandPhrase+":"+statusCommandTrigger]; !ok {
 		t.Fatal("默认插件里没有提供 #diana")
 	}
+	// 查状态的两条指令在同一个插件里，一个开关管两条。
+	if seen[PluginCommandSlash+":status"] != statusCommandPluginID || seen[PluginCommandPhrase+":"+statusCommandTrigger] != statusCommandPluginID {
+		t.Fatalf("/status 和 #diana 应当都由状态查询插件提供：%v", seen)
+	}
 }
 
 // 默认开启：升级上来的机器人 /status 这些指令照旧能用。
@@ -114,21 +118,35 @@ func TestDisabledPluginRemovesItsCommands(t *testing.T) {
 	if _, err := rt.plugins.SetEnabledForProfile(sessionCommandsPluginID, "onebot-commands", false); err != nil {
 		t.Fatal(err)
 	}
-	status := ownerCommandEvent("/status")
-	if rt.isSlashControlCommand(status, "") || rt.isIgnoredSlashCommand(status, "") {
-		t.Fatal("会话指令插件关掉后 /status 应当当普通消息处理")
+	newSession := ownerCommandEvent("/new")
+	if rt.isSlashControlCommand(newSession, "") || rt.isIgnoredSlashCommand(newSession, "") {
+		t.Fatal("会话指令插件关掉后 /new 应当当普通消息处理")
 	}
-	if reply, handled := rt.handleSlashControlCommand(context.Background(), status, ""); handled {
-		t.Fatalf("插件关掉后 /status 不该被接管：%q", reply)
+	if reply, handled := rt.handleSlashControlCommand(context.Background(), newSession, ""); handled {
+		t.Fatalf("插件关掉后 /new 不该被接管：%q", reply)
 	}
 	after := help()
-	for _, gone := range []string{"/status", "/new", "/compact"} {
+	for _, gone := range []string{"/new", "/compact", "/model"} {
 		if strings.Contains(after, gone) {
 			t.Fatalf("插件关掉后 /help 还列着 %s：\n%s", gone, after)
 		}
 	}
-	if !strings.Contains(after, "/recall") {
-		t.Fatalf("别的插件的指令不受影响：\n%s", after)
+	// /status 和 #diana 在状态查询插件里，不跟着会话指令走。
+	for _, kept := range []string{"/status", "#diana", "/recall"} {
+		if !strings.Contains(after, kept) {
+			t.Fatalf("别的插件的指令 %s 不受影响：\n%s", kept, after)
+		}
+	}
+
+	if _, err := rt.plugins.SetEnabledForProfile(statusCommandPluginID, "onebot-commands", false); err != nil {
+		t.Fatal(err)
+	}
+	if rt.isSlashControlCommand(ownerCommandEvent("/status"), "") {
+		t.Fatal("状态查询插件关掉后 /status 应当当普通消息处理")
+	}
+	phrase := ownerCommandEvent("#diana")
+	if rt.phraseCommandActive(phrase, "#diana") {
+		t.Fatal("状态查询插件关掉后 #diana 应当当普通消息处理")
 	}
 
 	if _, err := rt.plugins.SetEnabledForProfile(platformInterfacePluginID, "onebot-commands", false); err != nil {
