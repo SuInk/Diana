@@ -370,6 +370,10 @@ type OutgoingMessage struct {
 	// LiteralText keeps cached user-authored text from being interpreted as
 	// Diana reply/mention controls or Telegram Markdown during disclosure.
 	LiteralText bool
+	// LiteralCode 列出原文里要按等宽显示的片段，只对 LiteralText 生效，目前只有 Telegram
+	// 用到：指令回复里的口令（#diana）不加等宽会被客户端识别成话题标签。复读、转发用户原话
+	// 不填它，原话里的 #话题 照旧是标签。
+	LiteralCode []string
 	// NoPlainAtMentions prevents bare "@<digits>" in external subscription text
 	// (such as GitHub or Twitter handles) from becoming OneBot CQ at segments,
 	// while preserving explicit MentionUserID, <diana-at/>, and CQ media segments.

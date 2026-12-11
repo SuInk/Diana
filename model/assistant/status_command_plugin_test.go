@@ -244,6 +244,7 @@ func pluginStateByID(states []PluginState, id string) (PluginState, bool) {
 // 而且完全不喊模型。
 func TestRuntimeStatusCommandRepliesWithoutLLM(t *testing.T) {
 	manager := NewPluginManager(NewStatusCommandPlugin())
+	openStatusCommandsToAll(t, manager)
 	if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", true); err != nil {
 		t.Fatal(err)
 	}
@@ -304,6 +305,7 @@ func TestRuntimeStatusCommandRepliesWithoutLLM(t *testing.T) {
 // 开着「换行分条」时卡片也整条发：标题行「Diana 状态」不像列表项，曾被单独拆成一条。
 func TestRuntimeStatusCommandSendsCardAsOneMessageWithLineSplit(t *testing.T) {
 	manager := NewPluginManager(NewStatusCommandPlugin())
+	openStatusCommandsToAll(t, manager)
 	if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", true); err != nil {
 		t.Fatal(err)
 	}
@@ -340,6 +342,7 @@ func TestRuntimeStatusCommandSendsCardAsOneMessageWithLineSplit(t *testing.T) {
 func TestRuntimeStatusCommandSilentWhileDisabled(t *testing.T) {
 	run := func(text string) (sent int, llmCalls int32) {
 		manager := NewPluginManager(NewStatusCommandPlugin())
+		openStatusCommandsToAll(t, manager)
 		if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", false); err != nil {
 			t.Fatal(err)
 		}
@@ -380,6 +383,7 @@ func TestRuntimeStatusCommandSilentWhileDisabled(t *testing.T) {
 // #diana 回的是本地拼出来的固定卡片，不该为它付这一次调用。
 func TestRuntimeStatusCommandSkipsReplyAuditModelCall(t *testing.T) {
 	manager := NewPluginManager(NewStatusCommandPlugin())
+	openStatusCommandsToAll(t, manager)
 	if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", true); err != nil {
 		t.Fatal(err)
 	}
@@ -412,5 +416,89 @@ func TestRuntimeStatusCommandSkipsReplyAuditModelCall(t *testing.T) {
 	}
 	if sent := channel.sentSnapshot(); len(sent) != 1 || !strings.Contains(sent[0].Text, "Diana 状态") {
 		t.Fatalf("回复 = %#v", sent)
+	}
+}
+
+// openStatusCommandsToAll 把状态查询的可用范围放开给所有人：默认仅主人和管理员，
+// 以群成员身份发 #diana、/status 的用例要先调它。
+func openStatusCommandsToAll(t *testing.T, manager *PluginManager) {
+	t.Helper()
+	if _, err := manager.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandAudienceSetting: CommandAudienceAll}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// 默认只有主人和管理员能用：群成员发口令当普通消息，发 /status 回权限不足；/help 也不标「群成员可用」。
+func TestStatusCommandsDefaultToManagersOnly(t *testing.T) {
+	rt := newChatCommandRuntime(t)
+	member := trailingMentionEvent(trailingMentionMember, textSeg(statusCommandTrigger))
+	member.ProfileID = "onebot-commands"
+	if rt.phraseCommandActive(member, statusCommandTrigger) {
+		t.Fatal("默认群成员发口令不该触发")
+	}
+	owner := trailingMentionEvent(trailingMentionOwnerID, textSeg(statusCommandTrigger))
+	owner.ProfileID = "onebot-commands"
+	if !rt.phraseCommandActive(owner, statusCommandTrigger) {
+		t.Fatal("主人发口令应当触发")
+	}
+	if help := rt.renderSlashHelp(owner); strings.Contains(help, "/status：查看运行状态、当前模型、缓存命中率与上下文占用（群成员可用）") {
+		t.Fatalf("默认 /status 不该标群成员可用：\n%s", help)
+	}
+	openStatusCommandsToAll(t, rt.plugins)
+	if !rt.phraseCommandActive(member, statusCommandTrigger) {
+		t.Fatal("放开给所有人后群成员发口令应当触发")
+	}
+}
+
+// 自定义触发词：换了以后认新词、不再认 #diana，/help 跟着显示；清空恢复 #diana。
+func TestStatusCommandCustomTrigger(t *testing.T) {
+	rt := newChatCommandRuntime(t)
+	event := func(text string) MessageEvent {
+		ev := trailingMentionEvent(trailingMentionOwnerID, textSeg(text))
+		ev.ProfileID = "onebot-commands"
+		return ev
+	}
+	if _, err := rt.plugins.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandPhraseSetting: " #小D "}); err != nil {
+		t.Fatal(err)
+	}
+	if !rt.phraseCommandActive(event("#小d"), "#小d") {
+		t.Fatal("自定义触发词应当被认成口令（不区分大小写）")
+	}
+	if rt.phraseCommandActive(event(statusCommandTrigger), statusCommandTrigger) {
+		t.Fatal("换了触发词后 #diana 不该再触发")
+	}
+	reply, handled := rt.replyPhraseCommand(context.Background(), event("#小D"), "#小D")
+	if !handled || !strings.Contains(reply, "Diana 状态") {
+		t.Fatalf("自定义触发词 reply=%q handled=%v", reply, handled)
+	}
+	if help := rt.renderSlashHelp(event("/help")); !strings.Contains(help, "- #小D：") {
+		t.Fatalf("/help 应当显示自定义触发词：\n%s", help)
+	}
+
+	if _, err := rt.plugins.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandPhraseSetting: ""}); err != nil {
+		t.Fatal(err)
+	}
+	if !rt.phraseCommandActive(event(statusCommandTrigger), statusCommandTrigger) {
+		t.Fatal("清空触发词后应当恢复 #diana")
+	}
+}
+
+// 指令回复带上当前口令，Telegram 据此把 #diana 标成等宽，不让客户端识别成话题标签。
+func TestSlashReplyMarksCommandPhrasesAsCode(t *testing.T) {
+	rt := newChatCommandRuntime(t)
+	channel := rt.channel.(*recordingChannel)
+	if _, err := rt.plugins.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandPhraseSetting: "#小D"}); err != nil {
+		t.Fatal(err)
+	}
+	event := ownerCommandEvent("/help")
+	if _, err := rt.replyTo(context.Background(), event, PlainText(event.Segments)); err != nil {
+		t.Fatal(err)
+	}
+	sent := channel.sentSnapshot()
+	if len(sent) != 1 || !sent[0].LiteralText || len(sent[0].LiteralCode) != 1 || sent[0].LiteralCode[0] != "#小D" {
+		t.Fatalf("sent = %#v", sent)
+	}
+	if !strings.Contains(sent[0].Text, "- #小D：") {
+		t.Fatalf("/help = %q", sent[0].Text)
 	}
 }

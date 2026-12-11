@@ -638,6 +638,10 @@ export interface PluginCommandSpec {
   description: string;
   /** 为 false 时只有主人和管理员能用。 */
   member_allowed?: boolean;
+  /** 设了就由这个插件设置决定谁能用：值为 all 时群成员可用，此时不看 member_allowed。 */
+  audience_setting?: string;
+  /** 口令指令可自定义时指向的插件设置，非空值代替 name 当口令。 */
+  phrase_setting?: string;
 }
 
 export interface PluginState {

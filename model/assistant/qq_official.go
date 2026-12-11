@@ -794,10 +794,14 @@ func (c *QQOfficialChannel) SendWithResult(ctx context.Context, msg OutgoingMess
 		extras := suggestions || feedback || markdownStyle
 		if !isGuild {
 			source, mentionIDs := text, []string(nil)
-			if isGroup {
+			if isGroup && !msg.LiteralText {
 				source, mentionIDs = qqOfficialMentionPlaceholders(msg.Text)
 			}
-			markdownContent, markdown = qqOfficialMarkdownContent(source)
+			// 原文（指令回复、复读、照原文转发）按纯文本发：里面碰巧像 Markdown 的写法
+			// 不是排版，「- #diana」按 Markdown 发会被 QQ 渲染成加粗标题。
+			if !msg.LiteralText {
+				markdownContent, markdown = qqOfficialMarkdownContent(source)
+			}
 			if (keyboard || keyboardTemplate != "" || extras || len(mentionIDs) > 0) && !markdown {
 				// 按钮、推荐回复、赞踩栏、版式和群里的 @ 都只能放在 Markdown 消息上，大白话也得换成 Markdown 发。
 				markdownContent, markdown = qqMarkdownLineBreaks(source), true

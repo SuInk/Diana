@@ -53,6 +53,7 @@ func TestRuntimePluginSwitchUsesEventProfileAndGroupOverride(t *testing.T) {
 		{ID: "qq-b", Platform: PlatformOneBotV11, Enabled: true},
 		{ID: "tg", Platform: PlatformTelegram, Enabled: true},
 	}})
+	openStatusCommandsToAll(t, m)
 	if _, err := m.SetEnabledForProfile(statusCommandPluginID, "qq-a", false); err != nil {
 		t.Fatal(err)
 	}

@@ -402,6 +402,8 @@ func (c *TelegramChannel) SendWithResult(ctx context.Context, msg OutgoingMessag
 			// 有可信用户名时用 @username，否则以昵称和用户 ID 提及；Markdown 和
 			// 提及共用 UTF-16 实体坐标，不依赖 parse_mode 或把昵称当成格式解析。
 			text, entities = renderTelegramOutgoingText(text, msg.MentionNames, msg.MentionUsernames)
+		} else {
+			entities = telegramLiteralCodeEntities(text, msg.LiteralCode)
 		}
 		if utf16Length(text) > telegramTextLimit {
 			return nil, fmt.Errorf("telegram: 文本超过单条消息上限，请降低回复字符上限或允许分条")

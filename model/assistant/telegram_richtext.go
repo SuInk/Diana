@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -383,6 +384,46 @@ func shiftEntitiesAfter(entities []telegramEntitySpec, offset, delta int) []tele
 		if entity.Length < 0 {
 			entity.Length = 0
 		}
+	}
+	return entities
+}
+
+// telegramLiteralCodeEntities 给原文里每处出现的指定片段挂 code entity，片段之间不重叠。
+func telegramLiteralCodeEntities(text string, spans []string) []telegramEntitySpec {
+	type byteSpan struct{ start, end int }
+	var found []byteSpan
+	for _, span := range spans {
+		if span = strings.TrimSpace(span); span == "" {
+			continue
+		}
+		for from := 0; from < len(text); {
+			index := strings.Index(text[from:], span)
+			if index < 0 {
+				break
+			}
+			start := from + index
+			end := start + len(span)
+			overlaps := false
+			for _, existing := range found {
+				if start < existing.end && existing.start < end {
+					overlaps = true
+					break
+				}
+			}
+			if !overlaps {
+				found = append(found, byteSpan{start, end})
+			}
+			from = end
+		}
+	}
+	sort.Slice(found, func(i, j int) bool { return found[i].start < found[j].start })
+	entities := make([]telegramEntitySpec, 0, len(found))
+	for _, span := range found {
+		entities = append(entities, telegramEntitySpec{
+			Type:   "code",
+			Offset: utf16Length(text[:span.start]),
+			Length: utf16Length(text[span.start:span.end]),
+		})
 	}
 	return entities
 }

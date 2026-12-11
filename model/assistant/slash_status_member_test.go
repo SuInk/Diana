@@ -40,6 +40,8 @@ func newSlashStatusMemberRuntime(t *testing.T, botEnabled, groupEnabled *bool) *
 	}}}}
 	rt := NewRuntime(cfg, &recordingChannel{}, newCommandPluginManager(NewPlatformInterfacePlugin()), llmStore, nil, nil, nil)
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	// 这里测的是成员指令开关和裁剪版，状态查询的可用范围先放开给所有人。
+	openStatusCommandsToAll(t, rt.plugins)
 	store := &testWritableGroupConfigStore{}
 	if _, err := store.SaveGroupConfig(GroupConfig{
 		GroupID:               "20000",

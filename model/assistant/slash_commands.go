@@ -373,7 +373,7 @@ func (r *Runtime) executeSlashControlCommand(ctx context.Context, event MessageE
 	if !ok {
 		return ""
 	}
-	if !binding.spec.MemberAllowed {
+	if !r.commandMemberAllowed(event, binding) {
 		if denied, ok := requireSlashManager(cfg, event); !ok {
 			return denied
 		}
@@ -388,8 +388,12 @@ func (r *Runtime) renderSlashHelp(event MessageEvent) string {
 		"- /help：查看指令列表",
 	}
 	for _, binding := range r.enabledChatCommands(event) {
-		line := "- " + binding.spec.Usage + "：" + binding.spec.Description
-		if binding.spec.MemberAllowed {
+		usage := binding.spec.Usage
+		if binding.spec.Kind == PluginCommandPhrase {
+			usage = r.commandPhrase(event, binding)
+		}
+		line := "- " + usage + "：" + binding.spec.Description
+		if r.commandMemberAllowed(event, binding) {
 			line += "（群成员可用）"
 		}
 		lines = append(lines, line)
