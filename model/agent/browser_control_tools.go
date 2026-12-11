@@ -14,12 +14,9 @@ import (
 
 // BrowserControlBridge 是浏览器控制扩展的下发入口，由 model/browserctl.Hub 实现。
 //
-// 它和 browser_* 那组 CDP 工具是两回事：CDP 那边是 Diana 自己起的一次性浏览器，
-// 这边是用户日常浏览器里装的扩展，带着用户的登录态，所以每一条都要过
-// browserctl 的授权边界，而且用户随时能按下接管把 Diana 挡在外面。
-// 这组工具里没有截图：浏览器的截图接口要 <all_urls> 或 activeTab 这种「当前页随便读」
-// 的权限，比「只授权白名单站点」宽得多。要页面内容用 browser_ext_read；要出图用
-// browser_screenshot，那条链路跑在 Diana 自己的一次性浏览器里，不碰用户登录态。
+// browser 的 extension_* 动作由扩展在用户自己的浏览器里执行。每条请求都由
+// browserctl 检查站点和操作权限，用户可以随时接管。扩展只授权指定站点，所以不提供
+// 需要 <all_urls> 或 activeTab 权限的截图能力。
 type BrowserControlBridge interface {
 	// Ready 表示现在能不能下发：总开关开着、有扩展连着、且没人在接管。
 	Ready() bool
@@ -75,7 +72,7 @@ type BrowserExtTabsTool struct {
 func (t *BrowserExtTabsTool) Name() string { return "browser_ext_tabs" }
 
 func (t *BrowserExtTabsTool) Description() string {
-	return `列出用户浏览器里已授权站点的标签页，拿 tab_id 给其他 browser_ext_* 用。`
+	return `列出用户浏览器里已授权站点的标签页，把返回的 id 填到其他 extension_* 动作的 extension_tab_id。`
 }
 
 func (t *BrowserExtTabsTool) InputSchema() map[string]any {
@@ -140,15 +137,18 @@ func (t *BrowserExtReadTool) Run(ctx context.Context, input map[string]any) (str
 		out.Text, out.Offset, out.TotalChars = chunk, min(max(offset, 0), len(text)), len(text)
 		if end < len(text) {
 			out.NextOffset = end
-			args := map[string]any{"offset": end}
+			args := map[string]any{"action": "extension_read", "offset": end}
+			if connection != "" {
+				args["connection"] = connection
+			}
 			if selector != "" {
 				args["selector"] = selector
 			}
 			if tabID != 0 {
-				args["tab_id"] = tabID
+				args["extension_tab_id"] = tabID
 			}
 			call, _ := json.Marshal(args)
-			out.ReadNotice = fmt.Sprintf("页面文字共 %d 字，这次给到第 %d 字，后面还有 %d 字没给。需要后面的内容就调 browser_ext_read，参数 %s。没读到的部分不能当成页面没写。", len(text), end, len(text)-end, call)
+			out.ReadNotice = fmt.Sprintf("页面文字共 %d 字，这次给到第 %d 字，后面还有 %d 字没给。需要后面的内容就用 browser，参数 %s。没读到的部分不能当成页面没写。", len(text), end, len(text)-end, call)
 		}
 		return out
 	})
@@ -197,7 +197,7 @@ type BrowserExtClickTool struct {
 func (t *BrowserExtClickTool) Name() string { return "browser_ext_click" }
 
 func (t *BrowserExtClickTool) Description() string {
-	return `点击用户浏览器里已授权页面上的元素。写操作，会在用户账号下留下真实痕迹，只读授权下会被拒；先用 browser_ext_read 确认目标。`
+	return `点击用户浏览器里已授权页面上的元素。写操作，会在用户账号下留下真实痕迹，只读授权下会被拒；先用 browser 的 extension_read 确认目标。`
 }
 
 func (t *BrowserExtClickTool) InputSchema() map[string]any {
@@ -257,6 +257,18 @@ func (t *BrowserExtTypeTool) Run(ctx context.Context, input map[string]any) (str
 		return "", err
 	}
 	return jsonOutput(result.Data)
+}
+
+func browserExtensionFamilyMembers() []ToolFamilyMember {
+	// 扩展的数字 ID 和 CDP 的字符串 ID 各有自己的字段。
+	tabID := map[string]string{"tab_id": "extension_tab_id"}
+	return []ToolFamilyMember{
+		{Action: "extension_tabs", Tool: "browser_ext_tabs"},
+		{Action: "extension_read", Tool: "browser_ext_read", ParamNames: tabID},
+		{Action: "extension_open", Tool: "browser_ext_open", ParamNames: tabID},
+		{Action: "extension_click", Tool: "browser_ext_click", ParamNames: tabID},
+		{Action: "extension_type", Tool: "browser_ext_type", ParamNames: tabID},
+	}
 }
 
 // RegisterBrowserControlTools 登记浏览器控制扩展工具。

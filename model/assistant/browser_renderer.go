@@ -277,7 +277,7 @@ func browserRenderableURL(rawURL string) bool {
 
 // 预读进主回复上下文的第一页：正文和每个跳转前页面各给多少字。保持预读原来的量级
 // （正文 8000 字，跳转前页面列前 3 个、各 1200 字），主回复的上下文体积、缓存命中和费用不变；
-// 后面的部分写明用 browser_render 续读，是分页不是裁剪。
+// 后面的部分写明用 browser 的 read 动作续读，是分页不是裁剪。
 const (
 	browserPrereadTextChars     = 8000
 	browserPrereadPreviousChars = 1200
@@ -300,7 +300,7 @@ func renderedPageContext(page agent.RenderedPage) string {
 	}
 	for index, previous := range page.PreviousPages {
 		if index == browserPrereadPreviousPages {
-			builder.WriteString(fmt.Sprintf("\n  跳转前页面还有 %d 个没列出，在对 %s 调 browser_render 结果的 previous_pages 里", len(page.PreviousPages)-index, page.RequestedURL))
+			builder.WriteString(fmt.Sprintf("\n  跳转前页面还有 %d 个没列出，用 browser 的 read 动作读取 %s，从结果的 previous_pages 查看", len(page.PreviousPages)-index, page.RequestedURL))
 			break
 		}
 		builder.WriteString(fmt.Sprintf("\n  跳转前页面 %d：%s", index+1, previous.URL))
@@ -317,7 +317,7 @@ func renderedPageContext(page agent.RenderedPage) string {
 			builder.WriteString("\n    可见正文：\n")
 			builder.WriteString(indentText(text, "    "))
 			if total := utf8.RuneCountInString(previous.Text); next < total {
-				builder.WriteString(fmt.Sprintf("\n    状态：这一页正文共 %d 字，这里只给了前 %d 字；完整内容在对 %s 调 browser_render 结果的 previous_pages 里", total, next, page.RequestedURL))
+				builder.WriteString(fmt.Sprintf("\n    状态：这一页正文共 %d 字，这里只给了前 %d 字；完整内容用 browser 的 read 动作读取 %s，从结果的 previous_pages 查看", total, next, page.RequestedURL))
 			}
 		}
 	}
@@ -339,8 +339,8 @@ func renderedPageContext(page agent.RenderedPage) string {
 		builder.WriteString("\n  可见正文：\n")
 		builder.WriteString(indentText(text, "  "))
 		if total := utf8.RuneCountInString(page.Text); next < total {
-			call, _ := json.Marshal(map[string]any{"url": page.RequestedURL, "offset": next})
-			builder.WriteString(fmt.Sprintf("\n  状态：正文共 %d 字，这里只给了前 %d 字，后面 %d 字没给；需要就调 browser_render，参数 %s", total, next, total-next, call))
+			call, _ := json.Marshal(map[string]any{"action": "read", "url": page.RequestedURL, "offset": next})
+			builder.WriteString(fmt.Sprintf("\n  状态：正文共 %d 字，这里只给了前 %d 字，后面 %d 字没给；需要就调 browser，参数 %s", total, next, total-next, call))
 		}
 	}
 	if page.Truncated {

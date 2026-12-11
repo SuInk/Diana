@@ -80,7 +80,7 @@ type browserRenderPendingPage struct {
 	Note         string `json:"note"`
 }
 
-const browserRenderPendingNote = "这一页还没读完，已在后台接着读。先用已经读到的页面回答；确实需要这一页时，对这个网址单独再调一次 browser_render，读完了会直接返回。"
+const browserRenderPendingNote = "这一页还没读完，已在后台接着读。先用已经读到的页面回答；确实需要这一页时，对这个网址单独再调一次 browser 的 read，读完了会直接返回。"
 
 type browserRenderRead struct {
 	done     chan struct{}

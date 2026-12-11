@@ -120,6 +120,64 @@ func TestDeferredDefinitionsRemainByteStable(t *testing.T) {
 	}
 }
 
+func TestResidentBrowserKeepsPublicReadSchemaWithScopedDeferredActions(t *testing.T) {
+	makeRegistry := func(tools ...Tool) *ToolRegistry {
+		registry := NewToolRegistry(append([]Tool{NewBrowserRenderTool(nil)}, tools...)...)
+		registry.RegisterFamily(BrowserToolFamily())
+		return registry
+	}
+	owner := makeRegistry(&countingTool{name: "browser_open"})
+	member := makeRegistry()
+	core := []string{BrowserToolFamilyName}
+	shared := map[string]bool{browserRenderToolName: true}
+	ownerLoader := newDeferredToolLoader(owner, core, shared, nil)
+	memberLoader := newDeferredToolLoader(member, core, shared, nil)
+	ownerDefs := ownerLoader.filter(owner.Definitions())
+	memberDefs := memberLoader.filter(member.Definitions())
+	if !reflect.DeepEqual(ownerDefs, memberDefs) {
+		t.Fatalf("resident definitions differ by permission: owner=%v member=%v", ownerDefs, memberDefs)
+	}
+	if names := toolDefinitionNames(memberDefs); !reflect.DeepEqual(names, []string{BrowserToolFamilyName, ToolsLoadToolName, ToolsExecuteToolName}) {
+		t.Fatalf("resident tool names = %v", names)
+	}
+	properties, _ := memberDefs[0].Parameters["properties"].(map[string]any)
+	action, _ := properties["action"].(map[string]any)
+	if !reflect.DeepEqual(action["enum"], []any{"read"}) {
+		t.Fatalf("resident browser actions = %v, want read only", action["enum"])
+	}
+	if catalog := ownerLoader.catalog(); catalog != memberLoader.catalog() || !strings.Contains(catalog, "- browser(") {
+		t.Fatalf("browser should be discoverable in a stable catalog: %q / %q", catalog, memberLoader.catalog())
+	}
+	if entries := owner.OwnerToolCatalog(shared, nil); len(entries) != 0 {
+		t.Fatalf("mixed browser family should not look owner-only: %v", entries)
+	}
+	for _, item := range []struct {
+		loader   *deferredToolLoader
+		wantOpen bool
+	}{
+		{ownerLoader, true},
+		{memberLoader, false},
+	} {
+		if contract, err := item.loader.Run(context.Background(), map[string]any{"query": "browser"}); err != nil || strings.Contains(contract, `"open"`) != item.wantOpen {
+			t.Fatalf("full browser contract = %s, err = %v, want open = %v", contract, err, item.wantOpen)
+		}
+		call := llmAction{Tool: ToolsExecuteToolName, Input: map[string]any{
+			"name": BrowserToolFamilyName, "input": map[string]any{"action": "open"},
+		}}
+		_, err := item.loader.dispatch(call)
+		if (err == nil) != item.wantOpen {
+			t.Fatalf("tools_execute browser open err = %v, want open = %v", err, item.wantOpen)
+		}
+	}
+	withoutRead := NewToolRegistry(&countingTool{name: "common"}, NewWebpageScreenshotTool(nil), &countingTool{name: "browser_open"})
+	withoutRead.RegisterFamily(BrowserToolFamily())
+	sharedScreenshot := map[string]bool{"common": true, "webpage_screenshot": true}
+	loader := newDeferredToolLoader(withoutRead, []string{"common"}, sharedScreenshot, nil)
+	if catalog := loader.catalog(); !strings.Contains(catalog, "- browser(") || len(withoutRead.OwnerToolCatalog(sharedScreenshot, []string{"common"})) != 0 {
+		t.Fatalf("public screenshots are hidden from the catalog without read: %q", catalog)
+	}
+}
+
 type dispatchTestClient struct {
 	replies  []*llm.GenerateResponse
 	requests []llm.GenerateRequest

@@ -54,6 +54,9 @@ func (r *Runner) parallelReadAction(call llm.ToolCall) (llmAction, bool) {
 	}
 	origTool := action.Tool
 	origInput := cloneToolInput(action.Input)
+	if call.Name != ToolsExecuteToolName {
+		action.Tool, action.Input = r.registry.normalizeFamilyCall(action.Tool, action.Input)
+	}
 	resolvedTool, resolvedInput, err := r.registry.resolveFamilyCall(action.Tool, action.Input)
 	if err != nil {
 		return action, false

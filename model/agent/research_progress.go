@@ -81,7 +81,7 @@ func (p researchProgress) note() string {
 		fmt.Fprintf(&builder, "已读页面 %d 个（%s）。", len(urls), strings.Join(urls, "；"))
 	}
 	if len(p.read) == 0 && len(p.candidates) > 0 {
-		fmt.Fprintf(&builder, "\n已经搜了 %d 次还没读页面，再换关键词多半还是同一批摘要。可从下面选择与问题相关的原始资料核对；互不依赖的页面可用 browser_render 的 url + urls 并行读取：\n", len(p.searches))
+		fmt.Fprintf(&builder, "\n已经搜了 %d 次还没读页面，再换关键词多半还是同一批摘要。可从下面选择与问题相关的原始资料核对；互不依赖的页面可用 browser 的 read，传 url + urls 并行读取：\n", len(p.searches))
 		builder.WriteString(p.candidateList())
 		builder.WriteString("\n名称和用户说法不完全一致的官方页（别名、改名、型号写法不同）也要打开核对，不能因为名字没对上就当作不存在。")
 	} else if len(p.candidates) > 0 {

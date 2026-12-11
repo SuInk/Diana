@@ -72,10 +72,51 @@ func (l *deferredToolLoader) isShared(name string) bool {
 	return true
 }
 
+// browserReadFamily 为原生调用保留公网读页。完整的 browser 契约随权限变化，由
+// tool_search 返回，并继续通过同名 tools_execute 调用。
+func (l *deferredToolLoader) browserReadFamily() *toolFamilyTool {
+	tool, _ := l.registry.Get(BrowserToolFamilyName)
+	family, ok := tool.(*toolFamilyTool)
+	if !ok {
+		return nil
+	}
+	for _, member := range family.members {
+		if member.action == "read" && member.tool.Name() == browserRenderToolName {
+			return &toolFamilyTool{
+				family: ToolFamily{
+					Name:        BrowserToolFamilyName,
+					Description: "读取公开网页。其他已授权动作通过同名 tools_execute 调用，用 tool_search 查看。",
+				},
+				members: []toolFamilyResolved{member},
+			}
+		}
+	}
+	return nil
+}
+
+// browserPublicCatalog keeps shared actions discoverable without advertising the per-user contract.
+func (l *deferredToolLoader) browserPublicCatalog() bool {
+	tool, _ := l.registry.Get(BrowserToolFamilyName)
+	family, ok := tool.(*toolFamilyTool)
+	if !ok {
+		return false
+	}
+	for _, member := range family.members {
+		if l.shared == nil || l.shared[member.tool.Name()] {
+			return true
+		}
+	}
+	return false
+}
+
 // catalog 列出公共的非常驻工具，不看本轮已加载的状态：系统提示词要保持稳定才能命中缓存。
 func (l *deferredToolLoader) catalog() string {
 	var builder strings.Builder
 	for _, name := range l.registry.PresentedNames() {
+		if name == BrowserToolFamilyName && l.browserPublicCatalog() {
+			builder.WriteString("- browser(" + catalogSignatureOverflow + "): 公网读页、浏览器操作与截图，按当前会话授权。\n")
+			continue
+		}
 		if l.core[name] || !l.isShared(name) {
 			continue
 		}
@@ -123,6 +164,9 @@ func (r *ToolRegistry) OwnerToolCatalog(shared map[string]bool, coreTools []stri
 	loader := newDeferredToolLoader(r, append([]string{FinalizeToolName}, coreTools...), shared, nil)
 	var out []OwnerTool
 	for _, name := range r.PresentedNames() {
+		if name == BrowserToolFamilyName && loader.browserPublicCatalog() {
+			continue
+		}
 		if loader.core[name] || loader.isShared(name) {
 			continue
 		}
@@ -206,9 +250,25 @@ func (l *deferredToolLoader) filter(definitions []llm.ToolDefinition) []llm.Tool
 	}
 	out := make([]llm.ToolDefinition, 0, len(definitions)+2)
 	for _, definition := range definitions {
-		if l.core[definition.Name] || definition.Name == finalizeToolName {
-			out = append(out, definition)
+		if !l.core[definition.Name] && definition.Name != finalizeToolName {
+			continue
 		}
+		if definition.Name == BrowserToolFamilyName {
+			if read := l.browserReadFamily(); read != nil {
+				definition = ToolDefinitionFor(read)
+				definition.Description = "读公开网页。url 填网址或搜索编号，urls 并行读取，find 用 | 分词，offset 续读。其他动作走 tools_execute。"
+				parameters := definition.Parameters["properties"].(map[string]any)
+				// The full on-demand contract still includes engine and detailed parameter help.
+				delete(parameters, "engine")
+				for _, parameter := range parameters {
+					if schema, ok := parameter.(map[string]any); ok {
+						delete(schema, "description")
+					}
+				}
+				definition.Parameters["required"] = []string{"action", "url"}
+			}
+		}
+		out = append(out, definition)
 	}
 	return append(out,
 		llm.ToolDefinition{Name: ToolsLoadToolName, Description: l.Description(), Parameters: l.InputSchema()},
@@ -746,7 +806,7 @@ func (l *deferredToolLoader) search(query string) []string {
 	}
 	var hits []hit
 	for _, name := range l.registry.PresentedNames() {
-		if l.core[name] {
+		if l.core[name] && (name != BrowserToolFamilyName || l.browserReadFamily() == nil) {
 			continue
 		}
 		tool, ok := l.registry.Get(name)

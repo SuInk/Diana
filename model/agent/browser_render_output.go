@@ -219,12 +219,12 @@ func (s browserRenderSequence) readNotice(next int) string {
 			left = append(left, fmt.Sprintf("%s还有 %d 条", names[seg.kind], rest))
 		}
 	}
-	args := map[string]any{"url": firstNonEmptyString(s.page.RequestedURL, s.page.URL), "offset": next}
+	args := map[string]any{"action": "read", "url": firstNonEmptyString(s.page.RequestedURL, s.page.URL), "offset": next}
 	if s.find != "" {
 		args["find"] = s.find
 	}
 	call, _ := json.Marshal(args)
-	return "这一页没给完：" + strings.Join(left, "，") + "。需要后面的内容就再调一次 browser_render，参数 " + string(call) + "（find 保持不变，offset 照抄）。" +
+	return "这一页没给完：" + strings.Join(left, "，") + "。需要后面的内容就再调一次 browser，参数 " + string(call) + "（find 保持不变，offset 照抄）。" +
 		fmt.Sprintf("%d 分钟内续读用的是这次读到的页面；过了这个时间会重新读取，页面若有变化，位置可能对不上。", int(browserRenderReadTTL.Minutes())) +
 		"没读到的部分不能当成页面没写。"
 }

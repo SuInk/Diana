@@ -1000,7 +1000,7 @@ func (t *BrowserEvalTool) pagedResult(ctx context.Context, id string, text []run
 		if end < len(text) {
 			page.NextOffset = end
 			call, _ := json.Marshal(map[string]any{"result_id": id, "offset": end})
-			page.ReadNotice = fmt.Sprintf("脚本结果共 %d 字，这次给到第 %d 字，后面还有 %d 字没给。接着读就调 browser_eval，参数 %s，不用再带 script，脚本不会重跑。", len(text), end, len(text)-end, call)
+			page.ReadNotice = fmt.Sprintf("脚本结果共 %d 字，这次给到第 %d 字，后面还有 %d 字没给。接着读就调 browser 的 eval，参数 %s，不用再带 script，脚本不会重跑。", len(text), end, len(text)-end, call)
 		}
 		return page
 	})

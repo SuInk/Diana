@@ -11,7 +11,7 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// 预读进上下文的是第一页：正文和跳转前页面保持原来的量级，后面的写明用 browser_render
+// 预读进上下文的是第一页：正文和跳转前页面保持原来的量级，后面的写明用 browser 的 read 动作
 // 带 offset 续读。
 func TestRenderedPageContextGivesFirstPageAndContinuation(t *testing.T) {
 	var text strings.Builder
@@ -28,7 +28,7 @@ func TestRenderedPageContextGivesFirstPageAndContinuation(t *testing.T) {
 	if !strings.Contains(context, lines[0]) || !strings.Contains(context, lines[len(lines)-1]) || strings.Contains(context, "第 1999 行正文") {
 		t.Fatal("context should carry exactly the first page of the text")
 	}
-	if !strings.Contains(context, fmt.Sprintf(`"offset":%d`, next)) || !strings.Contains(context, "browser_render") {
+	if !strings.Contains(context, fmt.Sprintf(`"offset":%d`, next)) || !strings.Contains(context, `调 browser，参数 {"action":"read"`) {
 		t.Fatalf("continuation missing: %s", context[len(context)-400:])
 	}
 	if strings.Contains(context, "https://example.com/p3") || !strings.Contains(context, "还有 2 个没列出") {

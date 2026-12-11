@@ -6,6 +6,7 @@ package browserctl
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -123,8 +124,8 @@ func TestDispatchRejectsWriteOpWhenReadOnly(t *testing.T) {
 func TestDispatchRejectsHostOutsideAllowlist(t *testing.T) {
 	hub, _, conn := newTestHub(t, readWritePolicy(), []TabInfo{{ID: 3, URL: "https://bank.test/", Active: true}})
 	_, err := hub.Dispatch(context.Background(), Command{Op: OpPageRead})
-	if ErrorCode(err) != CodeHostDenied {
-		t.Fatalf("白名单外站点应被拒，得到 %v", err)
+	if ErrorCode(err) != CodeHostDenied || !strings.Contains(err.Error(), "browser 的 extension_open") {
+		t.Fatalf("白名单外站点应被拒并提示如何打开授权站点，得到 %v", err)
 	}
 	_, err = hub.Dispatch(context.Background(), Command{Op: OpPageOpen, URL: "https://bank.test/transfer"})
 	if ErrorCode(err) != CodeHostDenied {
@@ -157,15 +158,23 @@ func TestDispatchTabsListHidesUnauthorizedTabs(t *testing.T) {
 }
 
 func TestDispatchRejectsUnknownTab(t *testing.T) {
-	hub, _, _ := newTestHub(t, readWritePolicy(), []TabInfo{{ID: 1, URL: "https://example.com/a", Active: true}})
+	hub, _, _ := newTestHub(t, readWritePolicy(), []TabInfo{
+		{ID: 1, URL: "https://example.com/a"},
+		{ID: 2, URL: "https://bank.test/", Active: true},
+		{ID: 3, URL: "https://example.com/b"},
+	})
 	_, err := hub.Dispatch(context.Background(), Command{Op: OpPageRead, TabID: 42})
-	if ErrorCode(err) != CodeTabUnknown {
-		t.Fatalf("未知标签页应被拒，得到 %v", err)
+	if ErrorCode(err) != CodeTabUnknown || !strings.Contains(err.Error(), "browser 的 extension_tabs") {
+		t.Fatalf("未知标签页应被拒并提示如何列出已授权标签页，得到 %v", err)
 	}
 	// 白名单外的标签页也走同一条路径，不透露它是什么站点。
 	_, err = hub.Dispatch(context.Background(), Command{Op: OpPageRead, TabID: 2})
-	if ErrorCode(err) != CodeTabUnknown {
+	if ErrorCode(err) != CodeTabUnknown || strings.Contains(err.Error(), "bank.test") {
 		t.Fatalf("白名单外标签页应报 tab_unknown，得到 %v", err)
+	}
+	_, err = hub.Dispatch(context.Background(), Command{Op: OpPageRead})
+	if ErrorCode(err) != CodeBadRequest || !strings.Contains(err.Error(), "extension_tab_id") {
+		t.Fatalf("活动页未授权且有多个候选时应提示扩展标签页参数，得到 %v", err)
 	}
 }
 

@@ -26,36 +26,33 @@ type dianaScreenshotTool struct {
 }
 
 func (r *Runtime) wrapScreenshotTools(registry *agent.ToolRegistry, event MessageEvent) {
+	var sources []*dianaScreenshotTool
 	for _, name := range []string{"browser_screenshot", "webpage_screenshot"} {
 		tool, ok := registry.Get(name)
 		if !ok {
 			continue
 		}
-		if _, wrapped := tool.(*dianaScreenshotTool); wrapped {
+		if wrapped, ok := tool.(*dianaScreenshotTool); ok {
+			sources = append(sources, wrapped)
 			continue
 		}
 		source, ok := tool.(agent.ToolResultPartsTool)
 		if !ok {
 			continue
 		}
-		registry.Register(&dianaScreenshotTool{source: source, runtime: r, event: event, images: map[string]string{}})
+		wrapped := &dianaScreenshotTool{source: source, runtime: r, event: event, images: map[string]string{}}
+		registry.Register(wrapped)
+		sources = append(sources, wrapped)
+	}
+	if len(sources) > 0 {
+		registry.Register(&dianaSendScreenshotTool{sources: sources})
 	}
 }
 
 func (t *dianaScreenshotTool) Name() string          { return t.source.Name() }
 func (t *dianaScreenshotTool) RepeatableCalls() bool { return true }
 func (t *dianaScreenshotTool) Description() string {
-	return t.source.Description() + " action=capture（默认）把本次截图交给模型查看，并返回 image_id；确认画面后，action=send 和该 ID 将原图发送到当前会话。图片 ID 仅本轮有效，不能读取任何本机文件，也不能指定其他接收者。"
-}
-
-// CatalogDescription 是按需目录里的那一句。目录只列第一句、截到三十几个字，原来那句
-// 「截取公网页面的可见窗口并附加真实画面」不提还要第二步：生产 12-06 k3 没取定义就直接
-// 截图，看完调收尾的 send 说「给你截了张图」，图根本没发出去。所以把两步写进第一句。
-func (t *dianaScreenshotTool) CatalogDescription() string {
-	if t.Name() == "webpage_screenshot" {
-		return "截公网网页给自己看，要发出去再调一次本工具 action=send。"
-	}
-	return "截浏览器当前页给自己看，要发出去再调一次本工具 action=send。"
+	return t.source.Description() + " 截图交给模型查看并返回 image_id；发图用 browser 的 send_screenshot 动作。"
 }
 
 func (t *dianaScreenshotTool) InputSchema() map[string]any {
@@ -74,65 +71,99 @@ func (t *dianaScreenshotTool) InputSchema() map[string]any {
 	return base
 }
 func (t *dianaScreenshotTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	action := configToolString(input, "action")
+	if action == "send" {
+		return sendScreenshot(ctx, configToolString(input, "image_id"), t)
+	}
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.parts = nil
-	switch configToolString(input, "action") {
-	case "", "capture":
-		if len(t.images) >= 8 {
-			return "", fmt.Errorf("本轮最多保留 8 张截图")
-		}
-		output, err := t.source.Run(ctx, input)
-		if err != nil {
-			return "", err
-		}
-		parts := t.source.ToolResultParts(output)
-		if len(parts) != 1 || parts[0].Type != llm.ContentPartImageURL || parts[0].ImageURL == "" {
-			return "", fmt.Errorf("截图没有返回可查看的真实图片")
-		}
-		var result map[string]any
-		if err := json.Unmarshal([]byte(output), &result); err != nil {
-			return "", err
-		}
-		var token [16]byte
-		if _, err := rand.Read(token[:]); err != nil {
-			return "", err
-		}
-		id := "screenshot_" + hex.EncodeToString(token[:])
-		t.images[id] = parts[0].ImageURL
-		t.parts = parts
-		result["image_id"] = id
-		// 写成可以照抄的下一步：只写「用 action=send」时，k3 当成了收尾的 send 工具，
-		// 而 send 的 files 只认工作区路径，截图就这么丢了（生产 2026-12-06）。
-		result["message"] = fmt.Sprintf("截图只给你自己看了，还没发出去。要发给对方，再调一次 %s（tools_execute 的 name 填 %s），input 写 {\"action\":\"send\",\"image_id\":\"%s\"}；这一步不是 send 工具，send 的 files 带不上截图。没发出去之前别说已经截图给对方。", t.Name(), t.Name(), id)
-		data, err := json.Marshal(result)
-		return string(data), err
-	case "send":
-		id := configToolString(input, "image_id")
-		image, ok := t.images[id]
-		if !ok {
-			return "", fmt.Errorf("截图 ID 无效，请先在本轮 capture 查看截图")
-		}
-		shared, paths, err := t.runtime.shareAgentImages(ctx, t.event.Platform, []string{image})
-		if err != nil {
-			return "", err
-		}
-		defer func() {
-			for _, path := range paths {
-				cleanupLocalMediaFile(path)
-			}
-		}()
-		if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, OutgoingMessage{ImageURLs: shared})); err != nil {
-			return "", fmt.Errorf("发送截图失败：%w", err)
-		}
-		delete(t.images, id)
-		return `{"status":"sent","message":"截图已发送到当前会话，不要重复发送。"}`, nil
-	default:
+	if action != "" && action != "capture" {
 		return "", fmt.Errorf("action 必须是 capture 或 send")
 	}
+	if configToolString(input, "image_id") != "" {
+		return "", fmt.Errorf("发送已有截图请调用 browser 的 send_screenshot，并传入 image_id")
+	}
+	if len(t.images) >= 8 {
+		return "", fmt.Errorf("本轮最多保留 8 张截图")
+	}
+	output, err := t.source.Run(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	parts := t.source.ToolResultParts(output)
+	if len(parts) != 1 || parts[0].Type != llm.ContentPartImageURL || parts[0].ImageURL == "" {
+		return "", fmt.Errorf("截图没有返回可查看的真实图片")
+	}
+	var result map[string]any
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return "", err
+	}
+	var token [16]byte
+	if _, err := rand.Read(token[:]); err != nil {
+		return "", err
+	}
+	id := "screenshot_" + hex.EncodeToString(token[:])
+	t.images[id] = parts[0].ImageURL
+	t.parts = parts
+	result["image_id"] = id
+	result["message"] = fmt.Sprintf("截图已供查看，要发给对方请调用 browser，参数 {\"action\":\"send_screenshot\",\"image_id\":\"%s\"}。拿到 status=sent 后再确认已发送。", id)
+	data, err := json.Marshal(result)
+	return string(data), err
 }
 func (t *dianaScreenshotTool) ToolResultParts(string) []llm.ContentPart {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return append([]llm.ContentPart(nil), t.parts...)
+}
+
+type dianaSendScreenshotTool struct {
+	sources []*dianaScreenshotTool
+}
+
+func (t *dianaSendScreenshotTool) Name() string          { return "browser_send_screenshot" }
+func (t *dianaSendScreenshotTool) RepeatableCalls() bool { return true }
+func (t *dianaSendScreenshotTool) Description() string {
+	return "按 image_id 把本轮截图发到当前会话。返回 status=sent 后再确认已发送。"
+}
+func (t *dianaSendScreenshotTool) InputSchema() map[string]any {
+	return toolObjectSchema([]string{"image_id"}, map[string]any{
+		"image_id": toolStringParam("本轮 screenshot 或 screenshot_url 返回的图片 ID"),
+	})
+}
+func (t *dianaSendScreenshotTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	return sendScreenshot(ctx, configToolString(input, "image_id"), t.sources...)
+}
+
+func sendScreenshot(ctx context.Context, id string, sources ...*dianaScreenshotTool) (string, error) {
+	for _, source := range sources {
+		if output, err := source.send(ctx, id); output != "" || err != nil {
+			return output, err
+		}
+	}
+	return "", fmt.Errorf("截图 ID 无效，请使用本轮 screenshot 或 screenshot_url 返回的 image_id")
+}
+
+func (t *dianaScreenshotTool) send(ctx context.Context, id string) (string, error) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.parts = nil
+	image, ok := t.images[id]
+	if !ok {
+		return "", nil
+	}
+	shared, paths, err := t.runtime.shareAgentImages(ctx, t.event.Platform, []string{image})
+	if err != nil {
+		return "", err
+	}
+	defer func() {
+		for _, path := range paths {
+			cleanupLocalMediaFile(path)
+		}
+	}()
+	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, OutgoingMessage{ImageURLs: shared})); err != nil {
+		return "", fmt.Errorf("发送截图失败：%w", err)
+	}
+	delete(t.images, id)
+	return `{"status":"sent","message":"截图已发送到当前会话，不要重复发送。"}`, nil
 }

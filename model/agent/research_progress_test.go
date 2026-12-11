@@ -62,13 +62,13 @@ func TestRunnerNudgesReadingWithoutBlockingFinalAnswer(t *testing.T) {
 	if strings.Contains(first, `"providers"`) || strings.Contains(first, `"budget"`) {
 		t.Fatalf("diagnostics should be stripped from the model view:\n%s", first)
 	}
-	if !strings.Contains(first, "browser_render") {
+	if !strings.Contains(first, "browser 的 read") {
 		t.Fatalf("should nudge reading right after the first search:\n%s", first)
 	}
 
 	second := requestContent(client.requests[2])
 	nudge := second[strings.LastIndex(second, "本轮调研进度"):]
-	if !strings.Contains(nudge, "已搜索 2 次") || !strings.Contains(nudge, "browser_render") {
+	if !strings.Contains(nudge, "已搜索 2 次") || !strings.Contains(nudge, "browser 的 read") {
 		t.Fatalf("nudge missing:\n%s", nudge)
 	}
 	official := strings.Index(nudge, "ai.google.dev")

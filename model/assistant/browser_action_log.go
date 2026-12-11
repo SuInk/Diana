@@ -23,26 +23,27 @@ const BrowserActionLogAction = "browser_action"
 // browserActionVerbs 是记进日志的动作名。browser_render 不在里面：它是一次性隔离
 // 渲染、不带登录态，插件自己已经记了一条。
 var browserActionVerbs = map[string]string{
-	"browser_open":       "打开网页",
-	"browser_text":       "读取页面",
-	"browser_click":      "点击",
-	"browser_type":       "输入",
-	"browser_upload":     "上传图片",
-	"browser_screenshot": "截图",
-	"browser_tabs":       "管理标签页",
-	"browser_scroll":     "滚动",
-	"browser_press_key":  "按键",
-	"browser_navigate":   "前进后退",
-	"browser_select":     "选择下拉项",
-	"browser_wait":       "等待页面",
-	"browser_eval":       "执行脚本",
-	"browser_captcha":    "自动过人机验证",
-	"browser_handoff":    "请你接管",
-	"browser_ext_tabs":   "查看标签页",
-	"browser_ext_read":   "读取页面",
-	"browser_ext_open":   "打开网页",
-	"browser_ext_click":  "点击",
-	"browser_ext_type":   "输入",
+	"browser_open":            "打开网页",
+	"browser_text":            "读取页面",
+	"browser_click":           "点击",
+	"browser_type":            "输入",
+	"browser_upload":          "上传图片",
+	"browser_screenshot":      "截图",
+	"browser_tabs":            "管理标签页",
+	"browser_scroll":          "滚动",
+	"browser_press_key":       "按键",
+	"browser_navigate":        "前进后退",
+	"browser_select":          "选择下拉项",
+	"browser_wait":            "等待页面",
+	"browser_eval":            "执行脚本",
+	"browser_captcha":         "自动过人机验证",
+	"browser_handoff":         "请你接管",
+	"browser_ext_tabs":        "查看标签页",
+	"browser_ext_read":        "读取页面",
+	"browser_ext_open":        "打开网页",
+	"browser_ext_click":       "点击",
+	"browser_ext_type":        "输入",
+	"browser_send_screenshot": "发送截图",
 }
 
 // browserActionEntry 把一次浏览器工具调用整理成操作记录。不是浏览器工具时返回 false。
@@ -61,6 +62,10 @@ func browserActionEntry(event MessageEvent, runEvent agent.RunEvent) (applog.Ent
 	if strings.HasPrefix(runEvent.Tool, "browser_ext_") {
 		source = "extension"
 		who = "机器人在你的 Chrome 里"
+	}
+	if runEvent.Tool == "browser_send_screenshot" {
+		source = "screenshot"
+		who = "机器人"
 	}
 	pageURL := strings.TrimSpace(inputString(runEvent.ToolInput, "url"))
 	selector := strings.TrimSpace(inputString(runEvent.ToolInput, "selector"))

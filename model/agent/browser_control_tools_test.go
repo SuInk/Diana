@@ -70,6 +70,79 @@ func TestBrowserControlToolsRegisteredWithBridge(t *testing.T) {
 	}
 }
 
+func TestBrowserFamilyRoutesExtensionActionsWithTheirOwnTabID(t *testing.T) {
+	bridge := &stubBridge{ready: true, result: browserctl.Result{OK: true, Data: json.RawMessage(`{"text":"正文"}`)}}
+	registry, err := NewDefaultToolRegistry(Config{WorkDir: t.TempDir(), BrowserControl: bridge})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	for _, name := range registry.PresentedNames() {
+		if strings.HasPrefix(name, "browser_ext_") {
+			t.Fatalf("extension tool listed separately: %s", name)
+		}
+	}
+	tool, ok := registry.Get("browser")
+	if !ok {
+		t.Fatal("missing unified browser")
+	}
+	fields := memberSchema(tool)["properties"].(map[string]any)
+	if fields["tab_id"].(map[string]any)["type"] != "string" || fields["extension_tab_id"].(map[string]any)["type"] != "integer" {
+		t.Fatalf("wrong tab ID schemas: tab_id=%v extension_tab_id=%v", fields["tab_id"], fields["extension_tab_id"])
+	}
+
+	ctx := context.Background()
+	if _, err := tool.Run(ctx, map[string]any{"action": "extension_read", "extension_tab_id": float64(7), "connection": "test"}); err != nil {
+		t.Fatal(err)
+	}
+	if bridge.last.Op != browserctl.OpPageRead || bridge.last.TabID != 7 || bridge.last.Connection != "test" {
+		t.Fatalf("unexpected extension command: %+v", bridge.last)
+	}
+
+	name, input := registry.normalizeFamilyCall("browser_ext_read", map[string]any{"tab_id": float64(9)})
+	if name != "browser" || input["action"] != "extension_read" || input["extension_tab_id"] != float64(9) {
+		t.Fatalf("old read call did not normalize: %q %v", name, input)
+	}
+	if _, err := tool.Run(ctx, input); err != nil || bridge.last.TabID != 9 {
+		t.Fatalf("old read call did not reach its tab: %+v, %v", bridge.last, err)
+	}
+	for _, mismatched := range []map[string]any{
+		{"action": "extension_click", "tab_id": "9", "selector": "#go"},
+		{"action": "screenshot", "extension_tab_id": float64(9)},
+	} {
+		if _, err := tool.Run(ctx, mismatched); err == nil || !strings.Contains(err.Error(), "extension_tab_id") {
+			t.Fatalf("wrong tab ID field was not rejected: %v", err)
+		}
+	}
+	_, conflicting := registry.normalizeFamilyCall("browser_ext_read", map[string]any{"tab_id": float64(9), "extension_tab_id": float64(7)})
+	if _, err := tool.Run(ctx, conflicting); err == nil || bridge.last.TabID != 9 {
+		t.Fatalf("conflicting tab IDs reached the extension: %+v, %v", bridge.last, err)
+	}
+
+	bridge.failure = errors.New("当前扩展只读")
+	if _, err := tool.Run(ctx, map[string]any{"action": "extension_click", "selector": "#go", "extension_tab_id": float64(7)}); !errors.Is(err, bridge.failure) {
+		t.Fatalf("extension permission result was lost: %v", err)
+	}
+}
+
+func TestBrowserFamilyShowsExtensionWithoutCDP(t *testing.T) {
+	registry, err := NewDefaultToolRegistry(Config{WorkDir: t.TempDir(), BrowserToolsDisabled: true, BrowserControl: &stubBridge{ready: true}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = registry.Close() })
+	tool, ok := registry.Get("browser")
+	if !ok {
+		t.Fatal("extension actions missing with CDP disabled")
+	}
+	if schemaEnumAllows(memberSchema(tool)["properties"].(map[string]any)["action"].(map[string]any)["enum"], "screenshot") {
+		t.Fatal("extension-only registry offered a CDP screenshot")
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"action": "extension_tabs"}); err != nil {
+		t.Fatal(err)
+	}
+}
+
 func TestBrowserControlToolsExcludedFromExtensionScope(t *testing.T) {
 	// 共享扩展底座按 ExtensionScope 取字段并算缓存键。控制面句柄不可序列化，
 	// 也不该按机器人拆出第二套 MCP 进程，所以必须不在其中。
@@ -111,7 +184,7 @@ func TestBrowserExtReadPassesParamsAndPagesFullText(t *testing.T) {
 		if calls > 100 {
 			t.Fatal("pagination did not finish")
 		}
-		out, err := tool.Run(ctx, map[string]any{"tab_id": float64(7), "offset": offset})
+		out, err := tool.Run(ctx, map[string]any{"tab_id": float64(7), "connection": "test", "offset": offset})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -122,6 +195,11 @@ func TestBrowserExtReadPassesParamsAndPagesFullText(t *testing.T) {
 		got.WriteString(page.Text)
 		if page.NextOffset == 0 {
 			break
+		}
+		for _, param := range []string{`"action":"extension_read"`, `"connection":"test"`, `"extension_tab_id":7`, fmt.Sprintf(`"offset":%d`, page.NextOffset)} {
+			if !strings.Contains(page.ReadNotice, param) {
+				t.Fatalf("read notice missing %s: %s", param, page.ReadNotice)
+			}
 		}
 		offset = page.NextOffset
 	}

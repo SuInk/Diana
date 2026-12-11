@@ -460,6 +460,23 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 	}
 }
 
+func TestChatGatewayKeepsOnlyPublicNativeBrowserHistory(t *testing.T) {
+	var history []llm.Message
+	for _, action := range []string{"read", "screenshot"} {
+		id := llm.HistoryToolCallIDPrefix + action
+		history = append(history,
+			llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{
+				ID: id, Name: agent.BrowserToolFamilyName, Arguments: map[string]any{"action": action},
+			}}},
+			llm.Message{Role: llm.RoleTool, ToolCallID: id, ToolName: agent.BrowserToolFamilyName, Content: "result"},
+		)
+	}
+	out := sanitizeChatGatewayHistoryMessages(history, map[string]bool{agent.BrowserToolFamilyName: true}, false)
+	if len(out) != 2 || out[1].ToolCallID != llm.HistoryToolCallIDPrefix+"read" {
+		t.Fatalf("unexpected browser history: %+v", out)
+	}
+}
+
 func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
 	t.Run("multi-bubble per-message reply tags", func(t *testing.T) {
 		cfg := DefaultBotConfig()
