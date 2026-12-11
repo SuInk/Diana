@@ -38,7 +38,8 @@ func capabilitySelfFactContext(text string) string {
 	if len(facts) == 0 {
 		return ""
 	}
-	return "【关于我自己的已知事实】下面是关于我（Diana）自身的确定信息。本轮话题涉及时以此为准，不要凭印象另说；和话题无关就忽略，也不要主动提起。\n" + strings.Join(facts, "\n")
+	return "<self_facts>\n关于我自己的已知事实，下面是关于我（Diana）自身的确定信息。本轮话题涉及时以此为准，不要凭印象另说；和话题无关就忽略，也不要主动提起。\n" +
+		strings.Join(facts, "\n") + "\n</self_facts>"
 }
 
 func capabilityTriggersMatch(triggers []capabilityTrigger, text string) bool {
