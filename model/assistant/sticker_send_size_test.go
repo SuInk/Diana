@@ -50,16 +50,16 @@ func writeStickerTestImage(t *testing.T, dir, name string, width, height int) (s
 	return path, imageBytesSHA256(body.Bytes())
 }
 
-func TestStickerSendSizeOnlyShrinksPastQQThreshold(t *testing.T) {
+func TestStickerSendSizeOnlyShrinksPastLimit(t *testing.T) {
 	for _, tc := range []struct{ w, h, wantW, wantH int }{
-		{723, 723, 723, 723},
+		{160, 160, 160, 160},
 		{40, 40, 40, 40},
-		{724, 724, 720, 720},
-		{1000, 500, 720, 360},
-		{300, 1200, 180, 720},
-		{5000, 1, 720, 1},
+		{161, 161, 160, 160},
+		{1000, 500, 160, 80},
+		{300, 1200, 40, 160},
+		{5000, 1, 160, 1},
 	} {
-		if w, h := stickerSendSize(tc.w, tc.h); w != tc.wantW || h != tc.wantH {
+		if w, h := stickerSendSize(tc.w, tc.h, 160); w != tc.wantW || h != tc.wantH {
 			t.Errorf("%dx%d -> %dx%d, want %dx%d", tc.w, tc.h, w, h, tc.wantW, tc.wantH)
 		}
 	}
@@ -68,11 +68,11 @@ func TestStickerSendSizeOnlyShrinksPastQQThreshold(t *testing.T) {
 func TestStickerSendPathResizesLargePNGKeepingAlpha(t *testing.T) {
 	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
 	src := t.TempDir()
-	path, hash := writeStickerTestImage(t, src, "big.png", 724, 724)
+	path, hash := writeStickerTestImage(t, src, "big.png", 161, 161)
 	original, _ := os.ReadFile(path)
 
-	got := stickerSendPath(path, hash)
-	if got == path || !strings.HasSuffix(got, hash+"-720.png") {
+	got := stickerSendPath(path, hash, 160)
+	if got == path || !strings.HasSuffix(got, hash+"-160.png") {
 		t.Fatalf("send path = %q", got)
 	}
 	file, err := os.Open(got)
@@ -84,16 +84,16 @@ func TestStickerSendPathResizesLargePNGKeepingAlpha(t *testing.T) {
 	if err != nil || format != "png" {
 		t.Fatalf("decode resized: format=%q err=%v", format, err)
 	}
-	if b := decoded.Bounds(); b.Dx() != 720 || b.Dy() != 720 {
+	if b := decoded.Bounds(); b.Dx() != 160 || b.Dy() != 160 {
 		t.Fatalf("resized = %v", b)
 	}
-	if _, _, _, a := decoded.At(10, 360).RGBA(); a != 0 {
+	if _, _, _, a := decoded.At(10, 80).RGBA(); a != 0 {
 		t.Fatalf("transparent area alpha = %d", a)
 	}
 	if after, _ := os.ReadFile(path); !bytes.Equal(after, original) {
 		t.Fatal("original sticker was modified")
 	}
-	if again := stickerSendPath(path, hash); again != got {
+	if again := stickerSendPath(path, hash, 160); again != got {
 		t.Fatalf("cached variant not reused: %q vs %q", again, got)
 	}
 }
@@ -101,12 +101,12 @@ func TestStickerSendPathResizesLargePNGKeepingAlpha(t *testing.T) {
 func TestStickerSendPathLeavesOthersUntouched(t *testing.T) {
 	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
 	src := t.TempDir()
-	small, smallHash := writeStickerTestImage(t, src, "small.png", 723, 500)
-	if got := stickerSendPath(small, smallHash); got != small {
+	small, smallHash := writeStickerTestImage(t, src, "small.png", 160, 120)
+	if got := stickerSendPath(small, smallHash, 160); got != small {
 		t.Fatalf("small sticker resized: %q", got)
 	}
 	animated, gifHash := writeStickerTestImage(t, src, "big.gif", 800, 800)
-	if got := stickerSendPath(animated, gifHash); got != animated {
+	if got := stickerSendPath(animated, gifHash, 160); got != animated {
 		t.Fatalf("gif resized: %q", got)
 	}
 	apng, apngHash := writeStickerTestImage(t, src, "big-apng.png", 800, 800)
@@ -117,22 +117,22 @@ func TestStickerSendPathLeavesOthersUntouched(t *testing.T) {
 	if err := os.WriteFile(apng, body, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := stickerSendPath(apng, apngHash); got != apng {
+	if got := stickerSendPath(apng, apngHash, 160); got != apng {
 		t.Fatalf("apng resized: %q", got)
 	}
 	broken := filepath.Join(src, "broken.png")
 	if err := os.WriteFile(broken, []byte("not an image"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if got := stickerSendPath(broken, ""); got != broken {
+	if got := stickerSendPath(broken, "", 160); got != broken {
 		t.Fatalf("undecodable sticker changed: %q", got)
 	}
-	if got := stickerSendPath(filepath.Join(src, "missing.png"), ""); got != filepath.Join(src, "missing.png") {
+	if got := stickerSendPath(filepath.Join(src, "missing.png"), "", 160); got != filepath.Join(src, "missing.png") {
 		t.Fatalf("missing sticker changed: %q", got)
 	}
 	photo, photoHash := writeStickerTestImage(t, src, "photo.jpg", 1440, 900)
-	got := stickerSendPath(photo, photoHash)
-	if !strings.HasSuffix(got, photoHash+"-720.jpg") {
+	got := stickerSendPath(photo, photoHash, 160)
+	if !strings.HasSuffix(got, photoHash+"-160.jpg") {
 		t.Fatalf("jpeg send path = %q", got)
 	}
 	file, err := os.Open(got)
@@ -140,7 +140,7 @@ func TestStickerSendPathLeavesOthersUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	if config, format, err := image.DecodeConfig(file); err != nil || format != "jpeg" || config.Width != 720 || config.Height != 450 {
+	if config, format, err := image.DecodeConfig(file); err != nil || format != "jpeg" || config.Width != 160 || config.Height != 100 {
 		t.Fatalf("jpeg resized = %+v %q %v", config, format, err)
 	}
 }
@@ -149,7 +149,7 @@ func TestStickerSendPathLeavesOthersUntouched(t *testing.T) {
 func TestStickerSendVariantForQQOfficial(t *testing.T) {
 	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
 	path, hash := writeStickerTestImage(t, t.TempDir(), "big.png", 1000, 800)
-	send := stickerSendPath(path, hash)
+	send := stickerSendPath(path, hash, 160)
 	msg := stickerOutgoingMessage(PlatformQQOfficial, "", stickerCandidate{Path: path, Hash: hash, SendPath: send, Summary: "无语"})
 	if len(msg.ImageURLs) != 1 || msg.ImageURLs[0] != send || msg.StickerOriginalFiles[send] != path || len(msg.Segments) != 0 {
 		t.Fatalf("qq official msg = %#v", msg)
@@ -168,5 +168,42 @@ func TestStickerSendVariantForQQOfficial(t *testing.T) {
 	}
 	if history := outgoingSegmentsForHistory(plain); history[0].Data["cached_file"] != "" {
 		t.Fatalf("unresized sticker history = %#v", history[0].Data)
+	}
+}
+
+// 缩小开关挂在表情包插件设置里，默认开。
+func TestStickerPluginQQOfficialShrinkSettingDefaultsOn(t *testing.T) {
+	for _, spec := range NewStickerPlugin().Manifest().Settings {
+		if spec.Key == stickerSettingQQOfficialShrink {
+			if spec.Type != PluginSettingTypeBool || spec.Default != true {
+				t.Fatalf("setting = %#v", spec)
+			}
+			return
+		}
+	}
+	t.Fatal("qq_official_shrink setting missing")
+}
+
+// 长边可在设置里改，缓存按尺寸分开存；设成 0 不缩。
+func TestStickerSendPathHonorsConfiguredLongEdge(t *testing.T) {
+	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
+	path, hash := writeStickerTestImage(t, t.TempDir(), "big.png", 600, 300)
+	got := stickerSendPath(path, hash, 300)
+	if !strings.HasSuffix(got, hash+"-300.png") {
+		t.Fatalf("send path = %q", got)
+	}
+	file, err := os.Open(got)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+	if config, _, err := image.DecodeConfig(file); err != nil || config.Width != 300 || config.Height != 150 {
+		t.Fatalf("resized = %+v %v", config, err)
+	}
+	if other := stickerSendPath(path, hash, 160); other == got || !strings.HasSuffix(other, hash+"-160.png") {
+		t.Fatalf("160 variant = %q", other)
+	}
+	if same := stickerSendPath(path, hash, 0); same != path {
+		t.Fatalf("zero limit resized: %q", same)
 	}
 }

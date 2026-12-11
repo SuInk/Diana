@@ -19,16 +19,15 @@ import (
 )
 
 const (
-	// stickerSendMaxLongEdge 是 QQ 按原尺寸显示普通图片的最大长边：群友实测 723×723 照原样
-	// 占位，724×724 就被当成大图按气泡宽度重新渲染，比原图还大一圈。
-	stickerSendMaxLongEdge = 723
-	// stickerSendTargetLongEdge 是超线后缩到的长边，离临界值留几个像素的余量。
-	stickerSendTargetLongEdge = 720
-	stickerSendDirName        = "sticker-send"
+	// stickerSendDefaultLongEdge 是官方机器人发表情包默认的最大长边，插件设置里可改。
+	// QQ 把普通图片显示成一个固定大小的方框（实测 499～723 一样大，724 起撑满气泡），
+	// 对表情包来说都太大；实发对比下来缩到 160 看着才像表情。
+	stickerSendDefaultLongEdge = 160
+	stickerSendDirName         = "sticker-send"
 )
 
-// stickerSendPath 返回 QQ 官方机器人上实际要发的那张文件：长边不超过 723 的原样发，超了就
-// 等比缩到长边 720，缩好的按原图哈希缓存在历史媒体目录下，下次直接复用。
+// stickerSendPath 返回 QQ 官方机器人上实际要发的那张文件：长边不超过 longEdge 的原样发，超了就
+// 等比缩到长边 longEdge，缩好的按原图哈希缓存在历史媒体目录下，下次直接复用。
 //
 // 只有官方机器人需要：它发不了 QQ 表情，表情包只能当普通图片发，大图就撑满气泡。
 // 个人号（OneBot）按表情形式发（sub_type=1），QQ 本来就按小表情显示，不用缩。
@@ -37,14 +36,14 @@ const (
 // 标准库只解第一帧，缩了就成了静图；读不出尺寸、解不了码或写不了缓存的也原样发，不能因为想
 // 压一下让表情包发不出去。PNG 保持 PNG 和透明通道，JPEG 按高质量重编码，其他能
 // 解码的格式（如 WebP）编成 PNG。
-func stickerSendPath(path, hash string) string {
+func stickerSendPath(path, hash string, longEdge int) string {
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return path
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil || format == "gif" || isAnimatedPNG(format, body) ||
-		max(config.Width, config.Height) <= stickerSendMaxLongEdge ||
+		longEdge <= 0 || max(config.Width, config.Height) <= longEdge ||
 		int64(config.Width)*int64(config.Height) > maxLLMImagePixels {
 		return path
 	}
@@ -60,12 +59,12 @@ func stickerSendPath(path, hash string) string {
 	if format == "jpeg" {
 		ext = ".jpg"
 	}
-	target := filepath.Join(dir, stickerSendDirName, fmt.Sprintf("%s-%d%s", hash, stickerSendTargetLongEdge, ext))
+	target := filepath.Join(dir, stickerSendDirName, fmt.Sprintf("%s-%d%s", hash, longEdge, ext))
 	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 		touchMediaFile(target)
 		return target
 	}
-	resized, err := resizeStickerForSend(body, format)
+	resized, err := resizeStickerForSend(body, format, longEdge)
 	if err != nil {
 		log.Printf("diana sticker resize skipped: %v", err)
 		return path
@@ -77,13 +76,13 @@ func stickerSendPath(path, hash string) string {
 	return target
 }
 
-func resizeStickerForSend(body []byte, format string) ([]byte, error) {
+func resizeStickerForSend(body []byte, format string, longEdge int) ([]byte, error) {
 	decoded, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("decode sticker: %w", err)
 	}
 	bounds := decoded.Bounds()
-	width, height := stickerSendSize(bounds.Dx(), bounds.Dy())
+	width, height := stickerSendSize(bounds.Dx(), bounds.Dy(), longEdge)
 	// NRGBA 保留透明通道，CatmullRom 缩小时边缘最干净。
 	canvas := image.NewNRGBA(image.Rect(0, 0, width, height))
 	golangdraw.CatmullRom.Scale(canvas, canvas.Bounds(), decoded, bounds, draw.Src, nil)
@@ -111,14 +110,14 @@ func isAnimatedPNG(format string, body []byte) bool {
 	return bytes.Contains(head, []byte("acTL"))
 }
 
-// stickerSendSize 把长边压到 720，短边按比例跟着走，至少留 1 像素。
-func stickerSendSize(width, height int) (int, int) {
+// stickerSendSize 把长边压到 limit，短边按比例跟着走，至少留 1 像素。
+func stickerSendSize(width, height, limit int) (int, int) {
 	long := max(width, height)
-	if long <= stickerSendMaxLongEdge {
+	if long <= limit {
 		return width, height
 	}
 	scale := func(side int) int {
-		return max(1, (side*stickerSendTargetLongEdge+long/2)/long)
+		return max(1, (side*limit+long/2)/long)
 	}
 	return scale(width), scale(height)
 }

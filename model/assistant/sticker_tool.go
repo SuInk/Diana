@@ -383,8 +383,8 @@ func (t *dianaStickerTool) deliver(ctx context.Context, selected stickerCandidat
 		return reason, nil
 	}
 	platform := t.runtime.currentPlatform(t.event)
-	if platform == PlatformQQOfficial {
-		selected.SendPath = stickerSendPath(selected.Path, selected.Hash)
+	if platform == PlatformQQOfficial && t.settings.Bool(stickerSettingQQOfficialShrink, true) {
+		selected.SendPath = stickerSendPath(selected.Path, selected.Hash, t.settings.Int(stickerSettingQQOfficialLongEdge, stickerSendDefaultLongEdge))
 	}
 	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, stickerOutgoingMessage(platform, t.event.ProfileID, selected))); err != nil {
 		if !errors.Is(err, ErrOutboundOutcomeUnknown) && !errors.Is(err, errOutboundOutcomeUnconfirmed) {
