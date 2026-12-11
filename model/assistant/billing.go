@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/SuInk/diana/model/billing"
+	"github.com/SuInk/diana/model/llm"
 )
 
 // 费用统计接在用量记账后面：每次调用按单价折算成钱，写进调用日志的元数据和按日
@@ -64,19 +65,37 @@ func (r *Runtime) billingSettings(ctx context.Context, store billing.Store) bill
 	return settings
 }
 
-// billUsage 折算一次调用的费用，写进日志元数据和按日汇总表。
+// BillingPlanFor 判断某个供应商（配置档 ID）调这个模型是不是走包月套餐，按配置档的
+// API 地址认。没记到供应商的直连调用按当前配置认。
+func (r *Runtime) BillingPlanFor(providerID, model string) (llm.PlanModel, bool) {
+	if r == nil || r.llmStore == nil {
+		return llm.PlanModel{}, false
+	}
+	providerID = strings.TrimSpace(providerID)
+	if providerID == "" {
+		return llm.LookupPlanModel(r.llmStore.Current(), model)
+	}
+	for _, profile := range r.llmStore.Profiles().Profiles {
+		if profile.ID == providerID {
+			return llm.LookupPlanModel(profile.Config, model)
+		}
+	}
+	return llm.PlanModel{}, false
+}
+
 func metadataText(metadata map[string]any, key string) string {
 	text, _ := metadata[key].(string)
 	return strings.TrimSpace(text)
 }
 
+// billUsage 折算一次调用的费用，写进日志元数据和按日汇总表。
 func (r *Runtime) billUsage(ctx context.Context, event MessageEvent, model string, usage billing.Usage, purpose string, metadata map[string]any) {
 	store := r.billingStore()
 	if store == nil {
 		return
 	}
 	settings := r.billingSettings(ctx, store)
-	rate, priced := billing.Pricer{Settings: settings}.RateFor(model)
+	charge := billing.Pricer{Settings: settings, Plan: r.BillingPlanFor}.Charge(metadataText(metadata, "provider_id"), model, usage)
 	row := billing.DailyRow{
 		Day:       time.Now().Format(billing.DayLayout),
 		ProfileID: strings.TrimSpace(r.eventProfileID(event)), Platform: r.currentPlatform(event), GroupID: strings.TrimSpace(event.GroupID),
@@ -87,14 +106,19 @@ func (r *Runtime) billUsage(ctx context.Context, event MessageEvent, model strin
 	if event.Kind != EventKindGroup {
 		row.GroupID = ""
 	}
-	if priced {
-		cost, applied := rate.Cost(usage)
-		row.CostMicros = cost
-		metadata["cost_micros"] = cost
-		metadata["price"] = applied
-	} else {
-		row.UnpricedCalls = 1
+	row.AddCharge(charge, 1)
+	switch {
+	case charge.Plan != "":
+		metadata["cost_plan"] = charge.Plan
+		if charge.Reference != nil {
+			metadata["plan_reference_micros"] = charge.ReferenceMicros
+			metadata["plan_reference_price"] = *charge.Reference
+		}
+	case charge.Unpriced:
 		metadata["cost_unpriced"] = true
+	default:
+		metadata["cost_micros"] = charge.CostMicros
+		metadata["price"] = *charge.Rate
 	}
 	writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
 	defer cancel()

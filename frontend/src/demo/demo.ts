@@ -1637,8 +1637,13 @@ function demoBillingDay(offset: number): { day: string; cost: number; calls: num
   return { day, cost, calls: Math.round(cost / 2_600) };
 }
 
+// 另有约一成调用走演示的包月编程套餐（k3），不计花费，只给按量折算的参考值。
 function demoBillingAmount(cost: number, calls: number) {
-  return { cost_micros: cost, calls, input_tokens: calls * 3_400, output_tokens: calls * 260, cached_input_tokens: calls * 1_900, unpriced_calls: Math.round(calls * 0.02) };
+  const planCalls = Math.round(calls * 0.1);
+  return {
+    cost_micros: cost, calls, input_tokens: calls * 3_400, output_tokens: calls * 260, cached_input_tokens: calls * 1_900, unpriced_calls: Math.round(calls * 0.02),
+    plan_calls: planCalls, plan_reference_micros: planCalls * 7_400, plan_unrated_calls: 0
+  };
 }
 
 function demoBilling(path: string, method: string, url: URL, body: Record<string, unknown>): Response {
@@ -1646,7 +1651,7 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
     if (method === "PUT") demoBillingSettings = body as unknown as import("../api").BillingSettings;
     return json(demoBillingSettings);
   }
-  if (path === "/api/assistant/billing/backfill") return json({ filled_days: 0 });
+  if (path === "/api/assistant/billing/backfill") return json({ filled_days: 0, repriced_rows: 0 });
   if (path === "/api/assistant/billing/prices") {
     const rows: import("../api").BillingPriceRow[] = demoBillingModels.map((item, index) => {
       const override = demoBillingSettings.overrides.find((entry) => entry.model.toLowerCase() === item.model.toLowerCase());
@@ -1659,6 +1664,12 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
         rate: override ? { source: "override", ...override } : catalog ? { source: "models.dev", provider: "openai", multiplier: demoBillingSettings.multiplier, ...catalog } : undefined
       };
     });
+    if (!demoBillingSettings.overrides.some((entry) => entry.model.toLowerCase() === "k3")) {
+      rows.unshift({
+        model: "k3", calls: 1_260, cost_micros: 0, unpriced_calls: 0, plan_calls: 1_260, priced: false,
+        plan: { provider: "kimi-code-plan-cn", canonical: "moonshotai/kimi-k3" }, reference: { input: 3, output: 15, cache_read: 0.3 }, reference_provider: "moonshotai"
+      });
+    }
     const query = url.searchParams.get("model")?.trim();
     if (query && !rows.some((row) => row.model.toLowerCase() === query.toLowerCase())) {
       rows.push({ model: query, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: true, catalog: { input: 1, output: 4 }, catalog_provider: "openai" });
@@ -1690,10 +1701,18 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
     const slice = (key: string, share: number, extra: Record<string, string> = {}) => ({ key, ...extra, ...demoBillingAmount(Math.round(window.cost_micros * share), Math.round(window.calls * share)) });
     return json({
       settings: demoBillingSettings, from, to, today: todayAmount, month, window, daily,
-      by_model: window.calls ? demoBillingModels.map((item) => ({ ...slice(item.model, item.share), ...(item.price ? { unpriced_calls: 0 } : { cost_micros: 0, unpriced_calls: Math.round(window.calls * item.share) }) })) : [],
+      by_model: window.calls ? [
+        ...demoBillingModels.map((item) => ({ ...slice(item.model, item.share), plan_calls: 0, plan_reference_micros: 0, ...(item.price ? { unpriced_calls: 0 } : { cost_micros: 0, unpriced_calls: Math.round(window.calls * item.share) }) })),
+        { ...slice("k3", 0), calls: window.plan_calls, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros }
+      ] : [],
       by_group: window.calls ? demoBillingGroups.map((item) => slice(`${item.profile_id}\u0000${item.group_id}`, item.share, { profile_id: item.profile_id, platform: item.platform, group_id: item.group_id })) : [],
       by_purpose: window.calls ? demoBillingPurposes.map(([purpose, share]) => slice(purpose, share)) : [],
-      by_provider: window.calls ? [slice("demo-relay", 0.71, { name: "演示中转站" }), slice("demo-official", 0.24, { name: "演示官方直连" }), slice("", 0.05)] : [],
+      by_provider: window.calls ? [
+        { ...slice("demo-relay", 0.71, { name: "演示中转站" }), plan_calls: 0, plan_reference_micros: 0 },
+        { ...slice("demo-official", 0.24, { name: "演示官方直连" }), plan_calls: 0, plan_reference_micros: 0 },
+        { ...slice("demo-kimi", 0, { name: "演示编程套餐" }), calls: window.plan_calls, plan_calls: window.plan_calls, plan_reference_micros: window.plan_reference_micros },
+        { ...slice("", 0.05), plan_calls: 0, plan_reference_micros: 0 }
+      ] : [],
       by_profile: window.calls ? [slice("bot-onebot", 0.86, { profile_id: "bot-onebot" }), slice("bot-telegram", 0.14, { profile_id: "bot-telegram" })] : []
     });
   }

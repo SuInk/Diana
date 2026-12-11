@@ -60,3 +60,74 @@ func TestBundledSnapshotHasPrices(t *testing.T) {
 		t.Fatalf("gpt-4o: %#v %q %v", price, provider, ok)
 	}
 }
+
+// 按 API 地址认套餐：路径对得上的套餐服务商优先于同主机的开放平台；套餐里标了价的
+// 模型、或第一家登记它的不是套餐，都不算套餐调用。
+func TestLookupPlanModelByBaseURL(t *testing.T) {
+	catalog := newModelsDevCatalogFromJSON([]byte(`{
+		"zhipuai": {"api": "https://open.bigmodel.cn/api/paas/v4", "models": {"glm-5.3": {}}},
+		"zhipuai-coding-plan": {"api": "https://open.bigmodel.cn/api/coding/paas/v4", "models": {"glm-5.3": {"canonical_model_id": "zhipuai/glm-5.3"}}},
+		"kimi-code-plan-cn": {"api": "https://api.kimi.com/coding/v1", "models": {"k3": {"canonical_model_id": "moonshotai/kimi-k3"}, "priced": {}}}
+	}`))
+	priced := func(provider, model string) bool { return provider == "kimi-code-plan-cn" && model == "priced" }
+	kimi := ProviderConfig{Provider: ProviderOpenAICompatible, BaseURL: "https://api.kimi.com/coding/v1/"}
+	plan, ok := catalog.lookupPlanModel(kimi, "K3", priced)
+	if !ok || plan.Provider != "kimi-code-plan-cn" || plan.Canonical != "moonshotai/kimi-k3" {
+		t.Fatalf("kimi plan = %#v %v", plan, ok)
+	}
+	if _, ok := catalog.lookupPlanModel(kimi, "priced", priced); ok {
+		t.Fatal("套餐里标了价的模型按量计费，不算套餐")
+	}
+	coding := ProviderConfig{Provider: ProviderOpenAICompatible, BaseURL: "https://open.bigmodel.cn/api/coding/paas/v4"}
+	if plan, ok := catalog.lookupPlanModel(coding, "glm-5.3", priced); !ok || plan.Provider != "zhipuai-coding-plan" {
+		t.Fatalf("coding plan = %#v %v", plan, ok)
+	}
+	open := ProviderConfig{Provider: ProviderOpenAICompatible, BaseURL: "https://open.bigmodel.cn/api/paas/v4"}
+	if _, ok := catalog.lookupPlanModel(open, "glm-5.3", priced); ok {
+		t.Fatal("开放平台地址不该认成套餐")
+	}
+	if _, ok := catalog.lookupPlanModel(ProviderConfig{Provider: ProviderOpenAICompatible, BaseURL: "https://relay.example.com/v1"}, "k3", priced); ok {
+		t.Fatal("不认识的地址不该认成套餐")
+	}
+}
+
+// 参考价取 canonical 那家自己的标价，不取别家以同一串 ID 登记的价。
+func TestLookupCanonicalPricePrefersNamedProvider(t *testing.T) {
+	index, err := decodeModelPrices([]byte(`{
+		"openrouter": {"models": {"moonshotai/kimi-k3": {"cost": {"input": 0.1, "output": 1}}}},
+		"moonshotai": {"models": {"kimi-k3": {"cost": {"input": 3, "output": 15}}}},
+		"relay": {"models": {"glm-5.3": {"cost": {"input": 1, "output": 1}}}}
+	}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	x := &modelPriceIndex{byID: index}
+	x.once.Do(func() {})
+	if price, provider, ok := x.lookupCanonical(nil, "moonshotai/kimi-k3"); !ok || provider != "moonshotai" || price.Input != 3 {
+		t.Fatalf("kimi = %#v %s %v", price, provider, ok)
+	}
+	// 那家没标价时按模型 ID 退回目录价。
+	if price, provider, ok := x.lookupCanonical(nil, "zhipuai/glm-5.3"); !ok || provider != "relay" || price.Input != 1 {
+		t.Fatalf("glm = %#v %s %v", price, provider, ok)
+	}
+}
+
+// 套餐服务商按名字里独立的 plan 段认。
+func TestIsPlanProvider(t *testing.T) {
+	for provider, want := range map[string]bool{"kimi-code-plan-cn": true, "zai-coding-plan": true, "stepfun-step-plan": true, "planetscale": false, "moonshotai": false} {
+		if got := isPlanProvider(provider); got != want {
+			t.Errorf("%s = %v", provider, got)
+		}
+	}
+}
+
+// 真实快照里 Kimi 官方编程套餐的 k3 能认出来，参考价是开放平台的 kimi-k3。
+func TestBundledKimiCodePlan(t *testing.T) {
+	plan, ok := LookupPlanModel(ProviderConfig{Provider: ProviderOpenAICompatible, BaseURL: "https://api.kimi.com/coding/v1"}, "k3")
+	if !ok || plan.Canonical != "moonshotai/kimi-k3" {
+		t.Fatalf("plan = %#v %v", plan, ok)
+	}
+	if price, provider, ok := LookupCanonicalPrice(plan.Canonical); !ok || provider != "moonshotai" || price.Input <= 0 {
+		t.Fatalf("reference = %#v %s %v", price, provider, ok)
+	}
+}
