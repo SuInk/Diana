@@ -18,8 +18,13 @@ func TestCapabilitySelfFactContextTriggers(t *testing.T) {
 		"OneBot 反向 ws 填什么",
 	}
 	for _, text := range hits {
-		if got := capabilitySelfFactContext(text); !strings.Contains(got, "SnowLuma") {
+		got := capabilitySelfFactContext(text)
+		if !strings.Contains(got, "SnowLuma") {
 			t.Fatalf("%q should inject the QQ client fact, got %q", text, got)
+		}
+		// 和主回复上下文里别的块一样用成对的 XML 标签，不再用全角【】标题。
+		if !strings.HasPrefix(got, "<self_facts>\n") || !strings.HasSuffix(got, "\n</self_facts>") || strings.Contains(got, "【") {
+			t.Fatalf("%q self facts should be wrapped in <self_facts>, got %q", text, got)
 		}
 	}
 	misses := []string{
