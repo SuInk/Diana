@@ -38,6 +38,8 @@ func newTrailingMentionRuntime(t *testing.T, llmCalls *atomic.Int32) *Runtime {
 		return &capturingLLMProvider{reply: "不应该调用"}, nil
 	})
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	// 这组用例以群成员身份发指令，状态查询默认仅主人，先放开给所有人。
+	openStatusCommandsToAll(t, rt.plugins)
 	store := &testWritableGroupConfigStore{}
 	if _, err := store.SaveGroupConfig(GroupConfig{GroupID: trailingMentionGroupID, Enabled: true, EnabledSet: true}, cfg); err != nil {
 		t.Fatal(err)

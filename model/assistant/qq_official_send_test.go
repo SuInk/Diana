@@ -577,6 +577,24 @@ func TestQQOfficialKeepsPlainTextAsMsgType0(t *testing.T) {
 	}
 }
 
+// 原文（指令回复等）即使长得像 Markdown 也按纯文本发：/help 里「- #diana」按 Markdown
+// 发会被 QQ 渲染成加粗标题。
+func TestQQOfficialSendsLiteralTextAsMsgType0(t *testing.T) {
+	api := newQQFakeAPI(t)
+	channel := api.channel()
+	text := "可用指令：\n- /help：查看指令列表\n- #diana：回一张运行状态卡片"
+	if err := channel.Send(context.Background(), OutgoingMessage{GroupID: "G", Text: text, LiteralText: true, PassiveReplyMessageID: "in1"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(api.messages) != 1 {
+		t.Fatalf("messages = %#v", api.messages)
+	}
+	msg := api.messages[0]
+	if msg["msg_type"].(float64) != 0 || msg["content"] != text || msg["markdown"] != nil || msg["msg_id"] != "in1" {
+		t.Fatalf("literal message = %#v", msg)
+	}
+}
+
 // Markdown 被平台拒收时降成纯文本重发，回复不能整条丢掉。
 func TestQQOfficialFallsBackToPlainWhenMarkdownRejected(t *testing.T) {
 	api := newQQFakeAPI(t)

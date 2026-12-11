@@ -35,6 +35,12 @@ type PluginCommandSpec struct {
 	// MemberAllowed 为 false 时只有主人和管理员能用，普通成员发了回权限不足。
 	// 关掉「响应普通成员的指令」时，普通成员发的任何指令都当没看见。
 	MemberAllowed bool `json:"member_allowed,omitempty"`
+	// AudienceSetting 指向插件的一个 select 设置，让主人在插件页决定谁能用：值为
+	// CommandAudienceAll 时群成员可用，其余值只有主人和管理员能用。设了它就不看 MemberAllowed。
+	AudienceSetting string `json:"audience_setting,omitempty"`
+	// PhraseSetting 只对 phrase 指令有意义：指向插件的一个字符串设置，填了就用它代替 Name
+	// 当口令，留空仍认 Name。
+	PhraseSetting string `json:"phrase_setting,omitempty"`
 	// RunsWhileMuted 让指令在机器人被禁言时照样执行（回复照旧发不出去）。
 	// 撤回这种结果本身就是效果、不靠回话的指令才该开。
 	RunsWhileMuted bool `json:"-"`
@@ -42,6 +48,12 @@ type PluginCommandSpec struct {
 	// 服务的指令（/model 换模型前要实测目标模型）才需要放宽。
 	Timeout time.Duration `json:"-"`
 }
+
+// 指令可用范围设置的两个取值。
+const (
+	CommandAudienceManagers = "managers"
+	CommandAudienceAll      = "all"
+)
 
 const defaultChatCommandTimeout = 20 * time.Second
 
@@ -174,6 +186,28 @@ func (r *Runtime) runChatCommand(ctx context.Context, event MessageEvent, bindin
 	})
 }
 
+// commandMemberAllowed 报告普通成员能不能用这条指令：清单写了 AudienceSetting 的按这个
+// 会话生效的插件设置算，没写的看清单里的 MemberAllowed。
+func (r *Runtime) commandMemberAllowed(event MessageEvent, binding chatCommandBinding) bool {
+	if binding.spec.AudienceSetting == "" {
+		return binding.spec.MemberAllowed
+	}
+	_, settings, _ := r.pluginWithSettingsForEvent(binding.pluginID, event)
+	return settings.String(binding.spec.AudienceSetting, CommandAudienceManagers) == CommandAudienceAll
+}
+
+// commandPhrase 返回口令指令在这个会话里实际要认的那句话。
+func (r *Runtime) commandPhrase(event MessageEvent, binding chatCommandBinding) string {
+	if binding.spec.PhraseSetting == "" {
+		return binding.spec.Name
+	}
+	_, settings, _ := r.pluginWithSettingsForEvent(binding.pluginID, event)
+	if phrase := strings.TrimSpace(settings.String(binding.spec.PhraseSetting, "")); phrase != "" {
+		return phrase
+	}
+	return binding.spec.Name
+}
+
 // phraseCommand 判断整条消息是不是一条已启用的口令指令（如 #diana）。
 //
 // 回复链路上有不少环节会顺手花模型 token：长期记忆入队、跨群语义检索、语义索引、
@@ -194,13 +228,13 @@ func (r *Runtime) phraseCommand(event MessageEvent, text string) (chatCommandBin
 	}
 	body := strings.TrimSpace(r.commandBodyText(event, text))
 	for _, binding := range phrases {
-		if !strings.EqualFold(body, binding.spec.Name) {
+		if !strings.EqualFold(body, r.commandPhrase(event, binding)) {
 			continue
 		}
 		if strings.TrimSpace(event.UserID) != "" && r.ignoresMemberCommand(event) {
 			return chatCommandBinding{}, false
 		}
-		if !binding.spec.MemberAllowed && !r.effectiveConfigForEvent(event).IsManagerEvent(event) {
+		if !r.commandMemberAllowed(event, binding) && !r.effectiveConfigForEvent(event).IsManagerEvent(event) {
 			return chatCommandBinding{}, false
 		}
 		return binding, true

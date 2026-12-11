@@ -19,11 +19,13 @@ const (
 	statusCommandPluginID        = "official.status-command"
 	statusSlashCommand           = "status"
 	statusCommandCooldownSetting = "cooldown_seconds"
+	statusCommandAudienceSetting = "audience"
+	statusCommandPhraseSetting   = "trigger"
 	defaultStatusCommandCooldown = 5 * time.Second
 	maximumStatusCommandCooldown = time.Hour
 )
 
-// statusCommandTrigger 是这个插件唯一认的口令。要求整条消息就是它——群里聊天
+// statusCommandTrigger 是默认口令，插件设置「触发词」可以换成别的。要求整条消息就是它——群里聊天
 // 提到「#diana 怎么样了」不该被当成查状态，那是给模型回答的。
 const statusCommandTrigger = "#diana"
 
@@ -49,34 +51,52 @@ func (p *StatusCommandPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:      statusCommandPluginID,
 		Name:    "状态查询",
-		Version: "0.1.2",
-		Description: "查机器人状态的两条指令，都不经过模型、立刻返回。" + statusCommandTrigger +
-			"：群里或私聊发这一个词（@机器人 不算在内）就回一张运行状态卡片（版本、平台、已运行时长），" +
+		Version: "0.1.3",
+		Description: "查机器人状态的两条指令，都不经过模型、立刻返回。触发词（默认 " + statusCommandTrigger +
+			"，可在设置里改）：群里或私聊发这一个词（@机器人 不算在内）就回一张运行状态卡片（版本、平台、已运行时长），" +
 			"不用 @ 也能叫醒，用来确认机器人还活着，同一会话默认冷却 5 秒。" +
-			"/status：再加上当前模型、缓存命中率和上下文占用，群里需 @机器人；群成员看到的是不含配置名和供应商的裁剪版。默认开启。",
+			"/status：再加上当前模型、缓存命中率和上下文占用，群里需 @机器人。" +
+			"两条指令默认只有主人和管理员能用，可在设置里放开给所有人；群成员看到的 /status 是不含配置名和供应商的裁剪版。默认开启。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
 		Commands: []PluginCommandSpec{
 			{
-				Name:          statusCommandTrigger,
-				Kind:          PluginCommandPhrase,
-				Usage:         statusCommandTrigger,
-				Description:   "回一张运行状态卡片（版本、平台、已运行时长），不用 @ 也能叫醒",
-				MemberAllowed: true,
+				Name:            statusCommandTrigger,
+				Kind:            PluginCommandPhrase,
+				Usage:           statusCommandTrigger,
+				Description:     "回一张运行状态卡片（版本、平台、已运行时长），不用 @ 也能叫醒",
+				AudienceSetting: statusCommandAudienceSetting,
+				PhraseSetting:   statusCommandPhraseSetting,
 			},
 			{
-				Name:          statusSlashCommand,
-				Kind:          PluginCommandSlash,
-				Usage:         "/status",
-				Description:   "查看运行状态、当前模型、缓存命中率与上下文占用",
-				MemberAllowed: true,
+				Name:            statusSlashCommand,
+				Kind:            PluginCommandSlash,
+				Usage:           "/status",
+				Description:     "查看运行状态、当前模型、缓存命中率与上下文占用",
+				AudienceSetting: statusCommandAudienceSetting,
 			},
 		},
 		Settings: []PluginSettingSpec{{
+			Key:         statusCommandAudienceSetting,
+			Label:       "可用范围",
+			Description: "谁能用触发词和 /status。选「所有人」后群成员也能查，看到的 /status 是不含配置名和供应商的裁剪版；仍受机器人设置里「响应普通成员的指令」开关约束。",
+			Type:        PluginSettingTypeSelect,
+			Default:     CommandAudienceManagers,
+			Options: []PluginSettingOption{
+				{Value: CommandAudienceManagers, Label: "仅主人和管理员（默认）"},
+				{Value: CommandAudienceAll, Label: "所有人"},
+			},
+		}, {
+			Key:         statusCommandPhraseSetting,
+			Label:       "触发词",
+			Description: "换掉 " + statusCommandTrigger + "，比如「#小D」。整条消息就是这个词才触发，不区分大小写；留空恢复 " + statusCommandTrigger + "。",
+			Type:        PluginSettingTypeString,
+			Default:     statusCommandTrigger,
+		}, {
 			Key:         statusCommandCooldownSetting,
 			Label:       "冷却时间",
-			Description: "同一群或私聊两次 #diana 状态卡片之间的最短间隔；设为 0 可关闭冷却。/status 要 @机器人 才响应，不受冷却限制。",
+			Description: "同一群或私聊两次用触发词查状态之间的最短间隔；设为 0 可关闭冷却。/status 要 @机器人 才响应，不受冷却限制。",
 			Type:        PluginSettingTypeNumber,
 			Default:     int(defaultStatusCommandCooldown / time.Second),
 			Min:         settingRange(0),
@@ -105,7 +125,7 @@ func (p *StatusCommandPlugin) RunChatCommand(ctx context.Context, req ChatComman
 		if req.Args != "" {
 			return "用法：/status"
 		}
-		// 普通成员看裁剪版；关掉成员指令时根本走不到这里（见 isIgnoredSlashCommand）。
+		// 普通成员看裁剪版；可用范围是仅主人或关掉成员指令时，普通成员根本走不到这里。
 		return req.runtime.renderSlashStatus(ctx, req.Event, req.Manager)
 	}
 	now := time.Now()

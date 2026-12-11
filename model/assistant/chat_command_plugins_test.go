@@ -168,6 +168,13 @@ func TestPluginCommandAccessFromManifest(t *testing.T) {
 	}
 	member = trailingMentionEvent(trailingMentionMember, atSeg(trailingMentionBotID), textSeg(" /status"))
 	member.ProfileID = "onebot-commands"
+	// /status 的可用范围由插件设置决定：默认仅主人和管理员，放开后群成员也能用。
+	reply, handled = rt.handleSlashControlCommand(context.Background(), member, "")
+	if !handled || !strings.Contains(reply, "权限不足") {
+		t.Fatalf("default member /status reply=%q handled=%v", reply, handled)
+	}
+	openStatusCommandsToAll(t, rt.plugins)
+	member.MessageID += "-again"
 	reply, handled = rt.handleSlashControlCommand(context.Background(), member, "")
 	if !handled || !strings.Contains(reply, "Diana 状态") {
 		t.Fatalf("member /status reply=%q handled=%v", reply, handled)

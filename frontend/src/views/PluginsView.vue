@@ -631,8 +631,8 @@
       <ul class="plugin-command-list">
         <li v-for="command in commandsTarget.manifest.commands" :key="command.name">
           <div class="plugin-command-head">
-            <code>{{ command.usage }}</code>
-            <span class="badge" :class="{ warn: !command.member_allowed }">{{ command.member_allowed ? "群成员可用" : "仅主人和管理员" }}</span>
+            <code>{{ commandUsage(commandsTarget, command) }}</code>
+            <span class="badge" :class="{ warn: !commandMemberAllowed(commandsTarget, command) }">{{ commandMemberAllowed(commandsTarget, command) ? "群成员可用" : "仅主人和管理员" }}</span>
           </div>
           <p>{{ command.description }}</p>
         </li>
@@ -987,6 +987,7 @@ import {
   listBotGroups,
   type PluginRuntimeStatus,
   type PluginSettingSpec,
+  type PluginCommandSpec,
   type PluginState,
   type RepoPluginPreview,
   type ResolverDependency,
@@ -1041,6 +1042,22 @@ const busyDependency = ref("");
 const dependenciesTarget = ref<PluginState | null>(null);
 const permissionsTarget = ref<PluginState | null>(null);
 const commandsTarget = ref<PluginState | null>(null);
+
+// 指令弹窗按插件当前设置显示：可用范围和自定义口令都可能在设置里改过。
+function commandSettingValue(plugin: PluginState, key: string): unknown {
+  return plugin.settings?.[key] ?? plugin.manifest.settings?.find((spec) => spec.key === key)?.default;
+}
+
+function commandMemberAllowed(plugin: PluginState, command: PluginCommandSpec): boolean {
+  if (!command.audience_setting) return Boolean(command.member_allowed);
+  return commandSettingValue(plugin, command.audience_setting) === "all";
+}
+
+function commandUsage(plugin: PluginState, command: PluginCommandSpec): string {
+  if (!command.phrase_setting) return command.usage;
+  const phrase = String(commandSettingValue(plugin, command.phrase_setting) ?? "").trim();
+  return phrase || command.usage;
+}
 
 const dependencyHints: Record<string, string> = {
   [resolverPluginID]: "缺少这些命令时，对应平台的解析会失败；可直接在这里安装。",
