@@ -1438,6 +1438,42 @@ let demoWorkspaceNodes: DemoWorkspaceNode[] = [
   { path: ".diana/keep-index/bot-onebot.json", kind: "file", size: 312, modified: before(1440), protected: true, text: '{\n  "entries": [\n    { "path": "keep/bot-onebot/周报模板.md", "description": "群里约定的周报格式" }\n  ]\n}\n' }
 ];
 
+// 工作区容器：每个会话一个范围目录，路径第一段是范围名。最后一个范围是还没认出会话的旧范围。
+const demoBoxScopes = [
+  { scope: "s-5f1c2a9be03d7714", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "group:100200001", session_label: "群 100200001" },
+  { scope: "s-a07e44c1d9b2f630", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "private:10086", session_label: "私聊 10086" },
+  { scope: "s-00000000c0ffee01" }
+];
+const demoBoxNodes: DemoWorkspaceNode[] = [
+  { path: "s-5f1c2a9be03d7714/outputs", kind: "dir", modified: before(12) },
+  { path: "s-5f1c2a9be03d7714/outputs/群活跃度.png", kind: "file", size: 184_220, modified: before(12) },
+  { path: "s-5f1c2a9be03d7714/outputs/活跃度统计.csv", kind: "file", size: 2_310, modified: before(13), text: "日期,消息数\n09-20,812\n09-21,1033\n" },
+  { path: "s-5f1c2a9be03d7714/inbox", kind: "dir", modified: before(40) },
+  { path: "s-5f1c2a9be03d7714/inbox/论文.pdf", kind: "file", size: 1_482_113, modified: before(40) },
+  { path: "s-5f1c2a9be03d7714/square.py", kind: "file", size: 412, modified: before(90), text: "import math\n\nprint(math.isqrt(1_000_000))\n" },
+  { path: "s-5f1c2a9be03d7714/.home", kind: "dir", modified: before(90) },
+  { path: "s-5f1c2a9be03d7714/tmp", kind: "dir", modified: before(90) },
+  { path: "s-a07e44c1d9b2f630/notes.md", kind: "file", size: 96, modified: before(300), text: "# 待办\n\n- 周五前把参考图发给画师\n" },
+  { path: "s-00000000c0ffee01/旧资料.pdf", kind: "file", size: 902_331, modified: before(5000) }
+];
+
+function demoBoxListing(scope: string, rel: string): Response {
+  if (!demoBoxScopes.some((item) => item.scope === scope)) return json({ error: "找不到这个路径" }, 404);
+  const dir = rel ? `${scope}/${rel}` : scope;
+  if (rel && !demoBoxNodes.some((node) => node.path === dir && node.kind === "dir")) return json({ error: "找不到这个路径" }, 404);
+  const entries = demoBoxNodes
+    .filter((node) => demoWorkspaceParent(node.path) === dir)
+    .map((node) => ({
+      name: node.path.split("/").pop()!,
+      path: node.path.slice(scope.length + 1),
+      kind: node.kind,
+      size: node.kind === "file" ? node.size ?? 0 : 0,
+      modified: node.modified
+    }))
+    .sort((a, b) => ((a.kind === "dir") !== (b.kind === "dir") ? (a.kind === "dir" ? -1 : 1) : a.name.toLowerCase().localeCompare(b.name.toLowerCase())));
+  return json({ root: `/work/${scope}`, path: rel, exists: true, entries });
+}
+
 function demoWorkspaceParent(path: string): string {
   const slash = path.lastIndexOf("/");
   return slash < 0 ? "" : path.slice(0, slash);
@@ -1552,8 +1588,8 @@ function demoWorkspaceDelete(path: string): { trash_path: string } | { error: st
   return { trash_path: trashPath };
 }
 
-function demoWorkspaceFile(rel: string, download: boolean): Response {
-  const node = demoWorkspaceNodes.find((item) => item.path === rel && item.kind === "file");
+function demoWorkspaceFile(rel: string, download: boolean, nodes: DemoWorkspaceNode[] = demoWorkspaceNodes): Response {
+  const node = nodes.find((item) => item.path === rel && item.kind === "file");
   if (!node) return json({ error: "找不到这个路径" }, 404);
   const name = rel.split("/").pop()!;
   const disposition = `${download ? "attachment" : "inline"}; filename*=UTF-8''${encodeURIComponent(name)}`;
@@ -1847,6 +1883,17 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json(demoMediaCachePolicy);
   }
 
+  if (path === "/api/workspace/box") {
+    return json({ available: true, root: "/work", scopes: demoBoxScopes });
+  }
+  if (path === "/api/system/workspace" && url.searchParams.get("box")) {
+    return demoBoxListing(url.searchParams.get("box")!, (url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, ""));
+  }
+  if (path === "/api/system/workspace/file" && url.searchParams.get("box")) {
+    const scope = url.searchParams.get("box")!;
+    const rel = (url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, "");
+    return demoWorkspaceFile(`${scope}/${rel}`, url.searchParams.get("download") === "1", demoBoxNodes);
+  }
   if (path === "/api/system/workspace") {
     return demoWorkspaceListing((url.searchParams.get("path") ?? "").replace(/^\/+|\/+$/g, ""));
   }

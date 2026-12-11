@@ -1286,8 +1286,63 @@ func BoxFor(key string) (*WorkBox, error) {
 	if err != nil {
 		return nil, err
 	}
+	// 范围目录名是哈希，文件页要靠登记的 key 认出是哪个会话；记不下来不影响命令。
+	if err := boxScopes.recordKey(scope, key); err != nil {
+		log.Printf("diana agent: %v", err)
+	}
 	value, _ := boxRegistry.LoadOrStore(key, &WorkBox{host: sharedBoxContainer(docker), key: key, scope: scope, uid: uid})
 	return value.(*WorkBox), nil
+}
+
+// BoxScope 是登记过的一个会话范围。Key 是 BoxFor 收到的会话 key；这项登记加上之前建的
+// 范围没有记下 key，要等那个会话再用一次工作区才补上。
+type BoxScope struct {
+	Scope string
+	UID   int
+	Key   string
+}
+
+// BoxScopes 列出登记过的所有会话范围，按范围名排序。只读宿主上的登记表，不碰容器。
+func BoxScopes() ([]BoxScope, error) {
+	boxScopes.mu.Lock()
+	defer boxScopes.mu.Unlock()
+	if err := boxScopes.loadLocked(); err != nil {
+		return nil, err
+	}
+	scopes := make([]BoxScope, 0, len(boxScopes.uids))
+	for name, uid := range boxScopes.uids {
+		scopes = append(scopes, BoxScope{Scope: name, UID: uid, Key: boxScopes.keys[name]})
+	}
+	slices.SortFunc(scopes, func(a, b BoxScope) int { return strings.Compare(a.Scope, b.Scope) })
+	return scopes, nil
+}
+
+// BoxScopeFileStore 返回一个登记过的范围目录，给控制台文件页浏览用；以范围 uid 访问，
+// 和那个会话自己看到的一样。容器停着时第一次访问会把它拉起来。
+func BoxScopeFileStore(scope string) (FileStore, error) {
+	docker, reason := boxRuntime()
+	if reason != "" {
+		return nil, boxErrorf("工作区容器不可用：%s", reason)
+	}
+	boxScopes.mu.Lock()
+	err := boxScopes.loadLocked()
+	uid, ok := boxScopes.uids[scope]
+	key := boxScopes.keys[scope]
+	boxScopes.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	if !ok {
+		return nil, &fs.PathError{Op: "open", Path: scope, Err: fs.ErrNotExist}
+	}
+	if key != "" {
+		workBox, err := BoxFor(key)
+		if err != nil {
+			return nil, err
+		}
+		return NewBoxFileStore(workBox), nil
+	}
+	return NewBoxFileStore(&WorkBox{host: sharedBoxContainer(docker), scope: scope, uid: uid}), nil
 }
 
 // ---- 范围 uid 登记 ----------------------------------------------------------------
@@ -1307,6 +1362,7 @@ type boxScopeUIDs struct {
 	loaded bool
 	next   int
 	uids   map[string]int
+	keys   map[string]string
 }
 
 var boxScopes = &boxScopeUIDs{}
@@ -1331,31 +1387,67 @@ func boxStateDir() string {
 type boxScopeFile struct {
 	Next   int            `json:"next"`
 	Scopes map[string]int `json:"scopes"`
+	// Keys 是范围名 → 会话 key，只给控制台认出范围属于哪个会话，不参与 uid 分配。
+	Keys map[string]string `json:"keys,omitempty"`
+}
+
+func (s *boxScopeUIDs) loadLocked() error {
+	if s.loaded {
+		return nil
+	}
+	next, uids, keys := boxScopeUIDBase, map[string]int{}, map[string]string{}
+	if s.dir != "" {
+		data, err := os.ReadFile(filepath.Join(s.dir, boxScopesFile))
+		if err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return boxErrorf("工作区范围登记读取失败：%v", err)
+		}
+		if err == nil {
+			var file boxScopeFile
+			if err := json.Unmarshal(data, &file); err != nil {
+				return boxErrorf("工作区范围登记损坏：%v", err)
+			}
+			next = max(file.Next, boxScopeUIDBase)
+			for name, uid := range file.Scopes {
+				uids[name] = uid
+				next = max(next, uid+1)
+			}
+			for name, key := range file.Keys {
+				if _, ok := uids[name]; ok {
+					keys[name] = key
+				}
+			}
+		}
+	}
+	s.next, s.uids, s.keys, s.loaded = next, uids, keys, true
+	return nil
+}
+
+// recordKey 记下范围对应的会话 key，已经记过就不再写盘。
+func (s *boxScopeUIDs) recordKey(scope, key string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.loadLocked(); err != nil {
+		return err
+	}
+	if _, ok := s.uids[scope]; !ok || s.keys[scope] == key {
+		return nil
+	}
+	s.keys[scope] = key
+	if s.dir == "" {
+		return nil
+	}
+	if err := s.saveLocked(s.next); err != nil {
+		delete(s.keys, scope)
+		return err
+	}
+	return nil
 }
 
 func (s *boxScopeUIDs) uidFor(scope string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.loaded {
-		s.next, s.uids = boxScopeUIDBase, map[string]int{}
-		if s.dir != "" {
-			data, err := os.ReadFile(filepath.Join(s.dir, boxScopesFile))
-			if err != nil && !errors.Is(err, fs.ErrNotExist) {
-				return 0, boxErrorf("工作区范围登记读取失败：%v", err)
-			}
-			if err == nil {
-				var file boxScopeFile
-				if err := json.Unmarshal(data, &file); err != nil {
-					return 0, boxErrorf("工作区范围登记损坏：%v", err)
-				}
-				s.next = max(file.Next, boxScopeUIDBase)
-				for name, uid := range file.Scopes {
-					s.uids[name] = uid
-					s.next = max(s.next, uid+1)
-				}
-			}
-		}
-		s.loaded = true
+	if err := s.loadLocked(); err != nil {
+		return 0, err
 	}
 	if uid, ok := s.uids[scope]; ok {
 		return uid, nil
@@ -1377,7 +1469,7 @@ func (s *boxScopeUIDs) uidFor(scope string) (int, error) {
 }
 
 func (s *boxScopeUIDs) saveLocked(next int) error {
-	data, err := json.MarshalIndent(boxScopeFile{Next: next, Scopes: s.uids}, "", "  ")
+	data, err := json.MarshalIndent(boxScopeFile{Next: next, Scopes: s.uids, Keys: s.keys}, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -48,6 +48,7 @@ type AgentWorkspaceHandler struct {
 	runtime agentWorkspaceRuntime
 	logs    AppLogWriter
 	now     func() time.Time
+	box     agentWorkspaceBoxBackend
 }
 
 // agentWorkspaceRuntime 是文件页要用到的运行时能力：按机器人 ID 认出长期区归谁，
@@ -64,7 +65,7 @@ const agentWorkspaceListLimit = 1000
 // NewAgentWorkspaceHandler 创建文件页的接口；runtime 可以为 nil（只是认不出机器人名字、
 // 不报闲置的编码工作区）。
 func NewAgentWorkspaceHandler(root func() string, runtime agentWorkspaceRuntime) *AgentWorkspaceHandler {
-	return &AgentWorkspaceHandler{root: root, runtime: runtime, now: time.Now}
+	return &AgentWorkspaceHandler{root: root, runtime: runtime, now: time.Now, box: defaultAgentWorkspaceBox(root)}
 }
 
 // SetLogStore 注入操作日志写入器：删除和清空回收站都记一笔。
@@ -74,6 +75,7 @@ func (h *AgentWorkspaceHandler) Register(router gin.IRouter) {
 	router.GET("/api/system/workspace", h.list)
 	router.GET("/api/system/workspace/file", h.file)
 	router.GET("/api/workspace/files", h.overview)
+	router.GET("/api/workspace/box", h.boxOverview)
 	router.POST("/api/workspace/delete", h.delete)
 	router.POST("/api/workspace/trash/empty", h.emptyTrash)
 }
@@ -137,6 +139,10 @@ func (h *AgentWorkspaceHandler) list(c *gin.Context) {
 	rel, ok := workspaceRelPath(c.Query("path"))
 	if !ok {
 		writeError(c, http.StatusBadRequest, errors.New("路径必须在工作区之内"))
+		return
+	}
+	if scope := strings.TrimSpace(c.Query("box")); scope != "" {
+		h.boxList(c, scope, rel)
 		return
 	}
 	listing, err := listAgentWorkspace(h.root(), rel)
@@ -218,19 +224,24 @@ func listAgentWorkspace(root, rel string) (AgentWorkspaceListing, error) {
 		}
 		listing.Entries = append(listing.Entries, entry)
 	}
-	sort.Slice(listing.Entries, func(i, j int) bool {
-		a, b := listing.Entries[i], listing.Entries[j]
-		if (a.Kind == "dir") != (b.Kind == "dir") {
-			return a.Kind == "dir"
-		}
-		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
-	})
+	sortWorkspaceEntries(listing.Entries)
 	if len(listing.Entries) > agentWorkspaceListLimit {
 		listing.Entries = listing.Entries[:agentWorkspaceListLimit]
 		listing.Truncated = true
 	}
 	listing.Area = agent.WorkspaceAreaOf(filepath.ToSlash(rel))
 	return listing, nil
+}
+
+// sortWorkspaceEntries 目录在前，再按名字不分大小写排。
+func sortWorkspaceEntries(entries []AgentWorkspaceEntry) {
+	sort.Slice(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
+		if (a.Kind == "dir") != (b.Kind == "dir") {
+			return a.Kind == "dir"
+		}
+		return strings.ToLower(a.Name) < strings.ToLower(b.Name)
+	})
 }
 
 // workspaceLinkEscapes 判断链接解析之后是不是落在工作区外面，只用来在列表里打标记。
@@ -298,6 +309,10 @@ func (h *AgentWorkspaceHandler) file(c *gin.Context) {
 		writeError(c, http.StatusBadRequest, errors.New("路径必须是工作区里的文件"))
 		return
 	}
+	if scope := strings.TrimSpace(c.Query("box")); scope != "" {
+		h.boxFile(c, scope, rel)
+		return
+	}
 	file, err := os.Open(filepath.Join(root, rel))
 	if err != nil {
 		writeWorkspaceError(c, err)
@@ -326,13 +341,18 @@ func (h *AgentWorkspaceHandler) file(c *gin.Context) {
 	}
 	c.Header("Content-Type", contentType)
 	c.Header("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": info.Name()}))
-	// 文件是 Agent 写的，内容不可信：禁止嗅探，也不让它在控制台的源里跑脚本。PDF 例外：
-	// 带 sandbox 的响应浏览器不肯用内置阅读器打开，而阅读器里的脚本本来就和页面隔离。
+	writeWorkspaceFileSecurityHeaders(c, contentType)
+	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
+}
+
+// writeWorkspaceFileSecurityHeaders：文件是 Agent 写的，内容不可信：禁止嗅探，也不让它在
+// 控制台的源里跑脚本。PDF 例外：带 sandbox 的响应浏览器不肯用内置阅读器打开，而阅读器里的
+// 脚本本来就和页面隔离。
+func writeWorkspaceFileSecurityHeaders(c *gin.Context, contentType string) {
 	c.Header("X-Content-Type-Options", "nosniff")
 	if contentType != "application/pdf" {
 		c.Header("Content-Security-Policy", "default-src 'none'; style-src 'unsafe-inline'; sandbox")
 	}
-	http.ServeContent(c.Writer, c.Request, info.Name(), info.ModTime(), file)
 }
 
 type workspaceDeleteRequest struct {
@@ -445,6 +465,8 @@ func writeWorkspaceError(c *gin.Context, err error) {
 		writeError(c, http.StatusNotFound, errors.New("找不到这个路径"))
 	case errors.Is(err, errWorkspaceNotDir):
 		writeError(c, http.StatusBadRequest, err)
+	case errors.Is(err, fs.ErrPermission):
+		writeError(c, http.StatusForbidden, errors.New("没有权限打开这个路径"))
 	default:
 		writeError(c, http.StatusInternalServerError, err)
 	}
