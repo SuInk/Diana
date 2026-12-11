@@ -423,7 +423,7 @@ func TestRuntimeStatusCommandSkipsReplyAuditModelCall(t *testing.T) {
 // 以群成员身份发 #diana、/status 的用例要先调它。
 func openStatusCommandsToAll(t *testing.T, manager *PluginManager) {
 	t.Helper()
-	if _, err := manager.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandAudienceSetting: CommandAudienceAll}); err != nil {
+	if _, err := manager.UpdateSettings(statusCommandPluginID, map[string]any{commandAudienceSettingKey: CommandAudienceAll}); err != nil {
 		t.Fatal(err)
 	}
 }
