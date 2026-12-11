@@ -1,7 +1,7 @@
 // Copyright (c) 2025-now SuInk.
 // Licensed under the Limited Redistribution License in the repository root.
 
-import type { WorkspaceArea, WorkspaceEntry } from "../api";
+import type { WorkspaceArea, WorkspaceBoxScope, WorkspaceEntry } from "../api";
 
 // 分区按「多久会被清掉」排：长期保存区最该看，回收站和兜底的「其它」垫底。
 // 后端返回的顺序不作数，新加的区没登记时排在最后，不会因为不认识就被藏起来。
@@ -31,6 +31,16 @@ export function workspaceQuotaPercent(bytes: number, quota: number | undefined):
 export function workspaceAreaTarget(area: Pick<WorkspaceArea, "path">): string {
   const path = area.path.replace(/^(\.\/)+|^\/+|\/+$/g, "");
   return path === "." ? "" : path;
+}
+
+/**
+ * 工作区容器里一个范围的卡片文字：title 是会话（「群 123」），sub 是哪台机器人、哪个平台。
+ * 还没认出是哪个会话的范围只有哈希目录名，标成「未认出的会话」。
+ */
+export function workspaceBoxScopeLabel(scope: WorkspaceBoxScope): { title: string; sub: string } {
+  if (!scope.session) return { title: "未认出的会话", sub: scope.scope };
+  const bot = scope.bot_name || scope.bot_id || "未知机器人";
+  return { title: scope.session_label || scope.session, sub: scope.platform ? `${bot} · ${scope.platform}` : bot };
 }
 
 const TRASH_DIR = ".trash";

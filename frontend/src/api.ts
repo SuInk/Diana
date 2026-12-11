@@ -2682,15 +2682,47 @@ export interface WorkspaceListing {
   area?: WorkspaceAreaHint;
 }
 
-export function listWorkspace(path: string): Promise<WorkspaceListing> {
-  return requestJSON<WorkspaceListing>(`/api/system/workspace?${new URLSearchParams({ path }).toString()}`);
+/** box 是工作区容器里的范围目录名；空串是宿主工作目录。 */
+function workspaceParams(path: string, box: string): URLSearchParams {
+  const params = new URLSearchParams({ path });
+  if (box) params.set("box", box);
+  return params;
+}
+
+export function listWorkspace(path: string, box = ""): Promise<WorkspaceListing> {
+  return requestJSON<WorkspaceListing>(`/api/system/workspace?${workspaceParams(path, box).toString()}`);
 }
 
 /** 预览和下载共用一个地址，download 为真时后端一律按附件给。 */
-export function workspaceFileURL(path: string, download = false): string {
-  const params = new URLSearchParams({ path });
+export function workspaceFileURL(path: string, download = false, box = ""): string {
+  const params = workspaceParams(path, box);
   if (download) params.set("download", "1");
   return `/api/system/workspace/file?${params.toString()}`;
+}
+
+/**
+ * 工作区容器里的一个会话范围（机器人 × 平台 × 群或私聊）。范围目录名是哈希；session 为空
+ * 表示还没认出是哪个会话（这项登记加上之前建的范围，要等那个会话再用一次工作区才补上）。
+ */
+export interface WorkspaceBoxScope {
+  scope: string;
+  bot_id?: string;
+  bot_name?: string;
+  platform?: string;
+  session?: string;
+  session_label?: string;
+}
+
+export interface WorkspaceBoxOverview {
+  available: boolean;
+  /** 容器不可用的原因 */
+  reason?: string;
+  root: string;
+  scopes: WorkspaceBoxScope[];
+}
+
+export function getWorkspaceBox(): Promise<WorkspaceBoxOverview> {
+  return requestJSON<WorkspaceBoxOverview>("/api/workspace/box");
 }
 
 /** 概览里只报告不处理的条目：根下散落的文件、闲置的编码工作区。 */

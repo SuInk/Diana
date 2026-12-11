@@ -1166,3 +1166,28 @@ func TestRunBoxCheckReturnsExitCodeAndOutputTail(t *testing.T) {
 		t.Fatal("empty command must be an error")
 	}
 }
+
+// 范围登记顺带记会话 key，给控制台认出范围；只记登记过的范围，重启后还在，不影响 uid 分配。
+func TestBoxScopeKeysPersist(t *testing.T) {
+	dir := t.TempDir()
+	first := &boxScopeUIDs{dir: dir}
+	if err := first.recordKey("s-a", "k-a"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := first.keys["s-a"]; ok {
+		t.Fatal("unregistered scope must not get a key")
+	}
+	if _, err := first.uidFor("s-a"); err != nil {
+		t.Fatal(err)
+	}
+	if err := first.recordKey("s-a", "k-a"); err != nil {
+		t.Fatal(err)
+	}
+	reloaded := &boxScopeUIDs{dir: dir}
+	if uid, _ := reloaded.uidFor("s-b"); uid != boxScopeUIDBase+1 {
+		t.Fatalf("next uid after reload = %d", uid)
+	}
+	if reloaded.keys["s-a"] != "k-a" {
+		t.Fatalf("keys after reload = %v", reloaded.keys)
+	}
+}

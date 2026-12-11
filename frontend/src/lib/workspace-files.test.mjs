@@ -3,6 +3,7 @@ import test from "node:test";
 import {
   sortWorkspaceAreas,
   workspaceAreaTarget,
+  workspaceBoxScopeLabel,
   workspaceCanDelete,
   workspaceInTrash,
   workspacePreviewKind,
@@ -87,4 +88,13 @@ test("预览方式按扩展名认，认不出的先当文本", () => {
   assert.equal(workspacePreviewKind("notes.md"), "text");
   assert.equal(workspacePreviewKind(".env"), "text");
   assert.equal(workspacePreviewKind("README"), "text");
+});
+
+test("容器范围卡片：认出的写会话和机器人，认不出的给目录名", () => {
+  assert.deepEqual(
+    workspaceBoxScopeLabel({ scope: "s-1", bot_id: "b1", bot_name: "阿一", platform: "qq", session: "group:123", session_label: "群 123" }),
+    { title: "群 123", sub: "阿一 · qq" }
+  );
+  assert.deepEqual(workspaceBoxScopeLabel({ scope: "s-2", bot_id: "b9", session: "private:7" }), { title: "private:7", sub: "b9" });
+  assert.deepEqual(workspaceBoxScopeLabel({ scope: "s-3" }), { title: "未认出的会话", sub: "s-3" });
 });
