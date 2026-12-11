@@ -11,7 +11,7 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// 生产原文（2026-12-08 群 1127671893，k3 经 openai_responses 网关）：tool_calls 已经解析好了，
+// 生产原文（2026-12-08，k3 经 openai_responses 网关）：tool_calls 已经解析好了，
 // 正文里还留着这整段，被当成中途消息按行拆成五条发进了群。
 const leakedXMLToolCall = "<tool_call>\n<function=tools_execute>\n<parameter=name>search</parameter>\n<parameter=input>{\"action\":\"web\",\"queries\":[\"谷歌 大香蕉3 nano banana\",\"Gemini Nano Banana 3 发布\"]}</parameter>\n</function>\n</tool_call>"
 
@@ -196,6 +196,63 @@ func TestParsePlainTextReplyOutputDropsXMLToolCall(t *testing.T) {
 		t.Fatalf("text = %q silent = %v", text, silent)
 	}
 	if text, silent, _ := parsePlainTextReplyOutput("出了呀\n" + leakedXMLToolCall); silent || text != "出了呀" {
+		t.Fatalf("text = %q silent = %v", text, silent)
+	}
+}
+
+// 生产原文（2026-12-11，k3 纯文本直出）：没有原生调用，整段被当回复发出，图也没画。
+const leakedCallSyntax = "懂了，是被降智后呆滞的流口水\ntools_execute({\"name\": \"image\", \"input\": {\"prompt\": \"Q版小女孩，表情呆滞、嘴角流口水\", \"operation\": \"generate\", \"aspect\": \"square\"}})"
+
+func TestExtractCallSyntaxToolCall(t *testing.T) {
+	calls, rest, found := extractXMLToolCalls(leakedCallSyntax)
+	if !found || rest != "懂了，是被降智后呆滞的流口水" || len(calls) != 1 {
+		t.Fatalf("found=%v rest=%q calls=%#v", found, rest, calls)
+	}
+	input, _ := calls[0].Arguments["input"].(map[string]any)
+	if calls[0].Name != "tools_execute" || calls[0].Arguments["name"] != "image" || input["operation"] != "generate" {
+		t.Fatalf("call = %#v", calls[0])
+	}
+	if calls, rest, found := extractXMLToolCalls(`  lookup({"query": "warp"});`); !found || rest != "" || len(calls) != 1 || calls[0].Arguments["query"] != "warp" {
+		t.Fatalf("found=%v rest=%q calls=%#v", found, rest, calls)
+	}
+}
+
+func TestExtractCallSyntaxIgnoresProse(t *testing.T) {
+	for _, text := range []string{
+		"world.execute(me);",
+		"f(x) = x + 1",
+		"可以写 lookup({\"query\": \"warp\"}) 这样调",
+		"lookup({不是 JSON})",
+		"lookup({\"query\": \"warp\"}",
+		"(括号里的话)",
+	} {
+		if calls, rest, found := extractXMLToolCalls(text); found || rest != text {
+			t.Fatalf("%q misread as tool call: calls=%#v rest=%q", text, calls, rest)
+		}
+	}
+}
+
+func TestPlainTextModeExecutesCallSyntaxWrittenAsText(t *testing.T) {
+	tool := &plainTextModeStubTool{name: "lookup", output: "ok"}
+	client := &plainTextModeClient{responses: []*llm.GenerateResponse{
+		{Text: "懂了\nlookup({\"task\": \"nano banana 3\"})"},
+		{Text: "出了呀"},
+	}}
+	runner, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{
+		{Role: llm.RoleSystem, Content: "You are Diana.", Priority: llm.MessagePrioritySystem},
+		{Role: llm.RoleUser, Content: "谷歌大香蕉3是不是已经出了", Priority: llm.MessagePriorityCurrent},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tool.calls != 1 || resp.Text != "出了呀" {
+		t.Fatalf("tool calls = %d, text = %q", tool.calls, resp.Text)
+	}
+	if text, silent, _ := parsePlainTextReplyOutput(leakedCallSyntax); silent || text != "懂了，是被降智后呆滞的流口水" {
 		t.Fatalf("text = %q silent = %v", text, silent)
 	}
 }
