@@ -137,6 +137,8 @@ type Rate struct {
 	PerCall   float64 `json:"per_call,omitempty"`
 	// Multiplier 只对 models.dev 价生效，记下来方便复核。
 	Multiplier float64 `json:"multiplier,omitempty"`
+	// ApproximatedBy 非空表示目录里没有原名，是去掉思考档位后缀按这个型号近似的价。
+	ApproximatedBy string `json:"approximated_by,omitempty"`
 	// over200K 是长上下文那一档，不随记录保存：保存的是实际用到的那一档。
 	over200K *llm.ModelPriceTier
 }
@@ -179,7 +181,7 @@ func (p Pricer) RateFor(model string) (Rate, bool) {
 		multiplier = 1
 	}
 	return Rate{
-		Source: SourceModelsDev, Provider: provider, Multiplier: multiplier,
+		Source: SourceModelsDev, Provider: provider, Multiplier: multiplier, ApproximatedBy: price.ApproximatedBy,
 		Input: price.Input, Output: price.Output, CacheRead: price.CacheRead, over200K: price.Over200K,
 	}, true
 }

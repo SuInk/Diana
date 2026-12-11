@@ -244,7 +244,7 @@
         <section class="card">
           <div class="card-header">
             <h2>模型单价</h2>
-            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（不计入花费），最后用 models.dev 原厂价</span>
+            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（不计入花费），最后用 models.dev 原厂价（名字带思考档位后缀的按原型号近似）</span>
           </div>
           <div class="card-body">
             <form class="add-override" @submit.prevent="startOverride(newModel)">
@@ -262,7 +262,7 @@
                       <td>
                         <span v-if="draftOverride(row.model)" class="badge accent">手动覆盖</span>
                         <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，不计入花费`">包月套餐 · {{ row.plan.provider }}</span>
-                        <span v-else-if="row.catalog" class="badge" :title="`models.dev 采信 ${row.catalog_provider} 的标价`">models.dev · {{ row.catalog_provider }}<template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
+                        <span v-else-if="row.catalog" class="badge" :title="catalogTitle(row)">models.dev · {{ row.catalog_provider }}<template v-if="row.catalog.approximated_by"> · 按 {{ row.catalog.approximated_by }} 近似</template><template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
                         <span v-else class="badge warn">未定价</span>
                       </td>
                       <template v-if="row.plan && !draftOverride(row.model)">
@@ -463,6 +463,12 @@ const unpricedModels = computed(() => prices.value.filter((row) => !row.priced &
 function planFoot(amount: BillingAmount): string {
   const reference = amount.plan_reference_micros ? ` · 按量约 ${money(amount.plan_reference_micros)}` : "";
   return `套餐内 ${formatCount(amount.plan_calls)} 次${reference}`;
+}
+
+function catalogTitle(row: BillingPriceRow): string {
+  const base = `models.dev 采信 ${row.catalog_provider} 的标价`;
+  const approximated = row.catalog?.approximated_by;
+  return approximated ? `目录里没有 ${row.model}，去掉思考档位后缀后按 ${approximated} 的价近似；${base}` : base;
 }
 
 function referenceTitle(row: BillingPriceRow): string {

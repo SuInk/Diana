@@ -23,6 +23,9 @@ type ModelPrice struct {
 	CacheWrite float64 `json:"cache_write,omitempty"`
 	// Over200K 是输入超过 20 万 token 时整次调用改用的那一档（Gemini、Claude 长上下文）。
 	Over200K *ModelPriceTier `json:"context_over_200k,omitempty"`
+	// ApproximatedBy 非空表示目录里没有这个模型名，是去掉思考档位后缀后按这个 ID
+	// 近似查到的价。
+	ApproximatedBy string `json:"approximated_by,omitempty"`
 }
 
 // ModelPriceTier 是分段价里的一档。
@@ -68,14 +71,37 @@ func (x *modelPriceIndex) lookup(source []byte, model string) (ModelPrice, strin
 	candidates := x.byID[key]
 	if len(candidates) == 0 {
 		if slash := strings.LastIndex(key, "/"); slash >= 0 {
-			candidates = x.byID[key[slash+1:]]
+			key = key[slash+1:]
+			candidates = x.byID[key]
 		}
 	}
-	if len(candidates) == 0 {
-		return ModelPrice{}, "", false
+	approximated := ""
+	for base := key; len(candidates) == 0; {
+		trimmed, ok := trimReasoningSuffix(base)
+		if !ok {
+			return ModelPrice{}, "", false
+		}
+		base = trimmed
+		candidates, approximated = x.byID[base], base
 	}
 	chosen := pickPriceCandidate(candidates)
-	return chosen.price, chosen.provider, true
+	price := chosen.price
+	price.ApproximatedBy = approximated
+	return price, chosen.provider, true
+}
+
+// reasoningSuffixes 是中转站常把思考档位拼进模型名的后缀（gemini-3.8-flash-high、
+// claude-opus-5-5-low）。档位只改请求参数、不改单价，去掉后按原型号近似定价。
+// 不含 max：qwen3-max 这类是独立型号；也不含 priority 这类服务等级，那一档实际更贵。
+var reasoningSuffixes = []string{"-none", "-minimal", "-low", "-medium", "-high", "-xhigh", "-thinking"}
+
+func trimReasoningSuffix(id string) (string, bool) {
+	for _, suffix := range reasoningSuffixes {
+		if base, ok := strings.CutSuffix(id, suffix); ok && base != "" {
+			return base, true
+		}
+	}
+	return id, false
 }
 
 // pickPriceCandidate 先按原厂顺序挑；都不是原厂时取各家标价里出现次数最多的那个
