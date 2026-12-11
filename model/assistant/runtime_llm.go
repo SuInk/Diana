@@ -1197,8 +1197,8 @@ var (
 		Key:     "reply.note.supplement",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 同轮补充消息",
-		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里“当前同轮补充消息，”之后，要求和最后那条当前消息合起来一并回答。",
-		Default: "必须与最后的当前消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求",
+		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里“当前同轮补充消息，”之后，要求和这一轮的其它消息合起来一并回答。补充消息按时间排在当前消息后面。",
+		Default: "必须与本轮前面的消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求",
 	})
 	promptNoteSourcesTextImagesSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.sources_text_images",
@@ -1327,6 +1327,11 @@ func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentT
 	text := strings.TrimSpace(promptPlainText(event.Segments))
 	if text == "" && !hasImageSegment(event.Segments) {
 		text = strings.TrimSpace(firstNonEmpty(fallbackText, event.RawMessage))
+	}
+	// 图在正文里占位，和触发消息一样标明是哪条消息的：只发一张图的补充以前没有
+	// 文字，只剩一张不知道排在哪儿的图。
+	if tags := currentImagePlaceholders(event); len(tags) > 0 {
+		text = strings.TrimSpace(text + "\n" + strings.Join(tags, "\n"))
 	}
 	if text == "" {
 		return ""

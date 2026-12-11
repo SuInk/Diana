@@ -73,3 +73,13 @@ func TestCurrentPromptTextKeepsMentionsCleanWithoutBoilerplateNotes(t *testing.T
 		}
 	}
 }
+
+// 只发一张图的同轮补充也要有正文：图在正文里占位，标明是哪条消息的。
+func TestSupplementTextKeepsImagePlaceholder(t *testing.T) {
+	image := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "m_3", Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": image}}}}
+	got := proactiveTurnPromptTextAt(event, "", 0, nil)
+	if !strings.Contains(got, ": <image message_id=m_3/>\n</same_turn_supplement>") {
+		t.Fatalf("只发图的补充应带图的占位：%s", got)
+	}
+}

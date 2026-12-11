@@ -562,3 +562,52 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 		t.Fatalf("third round has nothing new and should skip the block:\n%s", got[2])
 	}
 }
+
+// 同轮补充比触发消息晚：按时间接在「# 最后消息」里触发消息后面，不进「# 最近消息」；
+// 触发消息已经带上的补充图只附一遍，顺序和正文一致。生产 12-11：连发三张表情包，
+// 后两张排到了第一张前面，模型读成先笑后坐牢。
+func TestBuildTranscriptContextPutsTurnSupplementsAfterLastMessage(t *testing.T) {
+	image := func(id, url string) []llm.ContentPart {
+		return []llm.ContentPart{
+			{Type: llm.ContentPartText, Text: "<sticker message_id=" + id + "/>"},
+			{Type: llm.ContentPartImageURL, ImageURL: url},
+		}
+	}
+	supplement := func(id, text, url string) llm.Message {
+		return llm.Message{
+			Role: llm.RoleUser, Content: text, Priority: llm.MessagePriorityCurrent, ContextGroup: transcriptTurnGroup,
+			Parts: append([]llm.ContentPart{{Type: llm.ContentPartText, Text: text}}, image(id, url)...),
+		}
+	}
+	currentText := "[2026-12-11 19:51:11 #m_1] [坐牢]\n<sticker message_id=m_1/>"
+	currentParts := []llm.ContentPart{{Type: llm.ContentPartText, Text: currentText}}
+	for _, item := range [][2]string{{"m_1", "u1"}, {"m_2", "u2"}, {"m_3", "u3"}} {
+		currentParts = append(currentParts, image(item[0], item[1])...)
+	}
+	messages := []llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Content: "[12-11 16:22:21 #m_0] 晴天（50001）: 早", SourceKey: "k0"},
+		supplement("m_2", "<same_turn_supplement>\n19:51:18 晴天: [笑]\n<sticker message_id=m_2/>\n</same_turn_supplement>", "u2"),
+		supplement("m_3", "<same_turn_supplement>\n19:51:22 晴天: <sticker message_id=m_3/>\n</same_turn_supplement>", "u3"),
+		{Role: llm.RoleUser, Content: currentText, Parts: currentParts, Priority: llm.MessagePriorityCurrent},
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+	human := build.messages[len(build.messages)-1]
+	want := "# 最近消息\n[12-11 16:22:21 #m_0] 晴天（50001）: 早\n\n# 最后消息\n" + currentText + "\n\n" +
+		messages[2].Content + "\n\n" + messages[3].Content
+	if human.Content != want {
+		t.Fatalf("同轮补充应按时间接在最后消息后面:\n%s\n---want---\n%s", human.Content, want)
+	}
+	var order []string
+	for _, part := range human.Parts[1:] {
+		if part.Type == llm.ContentPartImageURL {
+			order = append(order, part.ImageURL)
+		} else {
+			order = append(order, part.Text)
+		}
+	}
+	wantOrder := []string{"<sticker message_id=m_1/>", "u1", "<sticker message_id=m_2/>", "u2", "<sticker message_id=m_3/>", "u3"}
+	if !reflect.DeepEqual(order, wantOrder) {
+		t.Fatalf("图应去重并按时间排: %v", order)
+	}
+}

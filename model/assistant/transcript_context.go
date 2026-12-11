@@ -81,6 +81,12 @@ func isTranscriptStable(message llm.Message) bool {
 	return strings.HasPrefix(message.ContextGroup, transcriptStableGroup)
 }
 
+// transcriptTurnGroup 标出同轮补充：触发这一轮之后、回复发出之前同一个人接着发的
+// 消息。它们比触发消息晚，渲染时按时间接在「# 最后消息」里触发消息后面，不当聊天
+// 记录放进「# 最近消息」。生产 12-11：连发三张表情包，后两张被排在「最近消息」里、
+// 第一张成了「最后消息」，模型读成先笑后坐牢，回了一句顺序颠倒的话。
+const transcriptTurnGroup = "transcript_turn"
+
 // last 是最后一轮；没有时返回零值。
 func (turn transcriptTurn) last() transcriptRound {
 	if len(turn.rounds) == 0 {
@@ -312,7 +318,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	var transient []llm.Message
 	// stableHint 记下哪些提示是常驻块：没冻结进前面那份的，和背景一样只发一次。
 	stableHint := map[string]bool{}
-	var images []llm.ContentPart
+	var images, turnImages []llm.ContentPart
+	var turn []string
 	// ownReplies 记下聊天记录里机器人自己的话：和累积各轮的回复一样的，已经作为
 	// assistant 消息在上下文里了，不再当聊天记录重发。
 	ownReplies := map[string]string{}
@@ -348,6 +355,13 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			}
 		case llm.RoleUser:
 			text := strings.TrimSpace(llmMessageText(message))
+			if message.ContextGroup == transcriptTurnGroup {
+				turnImages = append(turnImages, llmImageParts(message)...)
+				if text != "" {
+					turn = append(turn, text)
+				}
+				continue
+			}
 			images = append(images, llmImageParts(message)...)
 			if text == "" {
 				continue
@@ -364,7 +378,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		recent = recent[len(recent)-recentLimit:]
 	}
 	last := messages[current]
-	images = append(images, llmImageParts(last)...)
+	// 同轮补充的图排在触发消息的图后面；触发消息往往已经把它们一并附上了（见
+	// attachInboundTurnMedia），同一张图只留第一次出现的那份。
+	images = dedupeImageParts(append(append(images, llmImageParts(last)...), turnImages...))
 	lastText := strings.TrimSpace(llmMessageText(last))
 
 	// 聊天记录里的 @ 和引用照 chatluna 写成 <at>、<quote> 标签，见 historyChatlunaTags。
@@ -372,6 +388,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		recent[index] = historyChatlunaTags(recent[index])
 	}
 	lastText = historyChatlunaTags(lastText)
+	for _, text := range turn {
+		lastText += "\n\n" + historyChatlunaTags(text)
+	}
 
 	render := func(lines, background, hints []string) string {
 		var b strings.Builder
@@ -676,6 +695,38 @@ func llmImageParts(message llm.Message) []llm.ContentPart {
 		}
 	}
 	return parts
+}
+
+// dedupeImageParts 去掉重复的图（按 ImageURL），连同紧挨在它前面的标签一起去掉。
+func dedupeImageParts(parts []llm.ContentPart) []llm.ContentPart {
+	out := make([]llm.ContentPart, 0, len(parts))
+	seen := map[string]bool{}
+	var label *llm.ContentPart
+	for _, part := range parts {
+		if part.Type == llm.ContentPartText {
+			if label != nil {
+				out = append(out, *label)
+			}
+			label = &part
+			continue
+		}
+		if part.Type == llm.ContentPartImageURL && part.ImageURL != "" {
+			if seen[part.ImageURL] {
+				label = nil
+				continue
+			}
+			seen[part.ImageURL] = true
+		}
+		if label != nil {
+			out = append(out, *label)
+			label = nil
+		}
+		out = append(out, part)
+	}
+	if label != nil {
+		out = append(out, *label)
+	}
+	return out
 }
 
 // isImageLabelPart 认出图的标签：紧挨在图前面的文字段。第一段文字是正文，不算标签。
