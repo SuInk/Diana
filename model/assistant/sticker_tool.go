@@ -93,7 +93,7 @@ type stickerCandidate struct {
 	FromAssets    bool
 	Path          string
 	Hash          string
-	// SendPath 是 QQ 上实际发出去的文件（大图缩过的那张，见 stickerSendPath），空就发 Path。
+	// SendPath 是 QQ 官方机器人上实际发出去的文件（大图缩过的那张，见 stickerSendPath），空就发 Path。
 	SendPath string
 	// StickerFileID 是平台原贴纸 ID（Telegram file_id），只对 StickerProfileID 那台机器人有效。
 	StickerFileID    string
@@ -383,7 +383,7 @@ func (t *dianaStickerTool) deliver(ctx context.Context, selected stickerCandidat
 		return reason, nil
 	}
 	platform := t.runtime.currentPlatform(t.event)
-	if stickerSizedForQQ(platform) {
+	if platform == PlatformQQOfficial {
 		selected.SendPath = stickerSendPath(selected.Path, selected.Hash)
 	}
 	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, stickerOutgoingMessage(platform, t.event.ProfileID, selected))); err != nil {
@@ -403,17 +403,12 @@ func (t *dianaStickerTool) deliver(ctx context.Context, selected stickerCandidat
 func stickerOutgoingMessage(platform, profileID string, selected stickerCandidate) OutgoingMessage {
 	name := firstNonEmpty(selected.Summary, "动画表情")
 	if IsOneBotPlatform(platform) {
-		data := map[string]string{
+		return OutgoingMessage{Segments: []MessageSegment{{Type: "image", Data: map[string]string{
 			// 不带 cached_file：组装 OneBot 消息时它会盖掉 file，把发送前换好的分享地址又换回
 			// 宿主机路径。带上哈希：这条消息进聊天记录后还会被认成表情包，按哈希才能认出是同一张。
 			"file": selected.Path, "sub_type": "1", "summary": "[" + name + "]",
 			imageContentSHA256Key: selected.Hash,
-		}
-		if send := strings.TrimSpace(selected.SendPath); send != "" && send != selected.Path {
-			data["file"] = send
-			data[stickerOriginalFileKey] = selected.Path
-		}
-		return OutgoingMessage{Segments: []MessageSegment{{Type: "image", Data: data}}}
+		}}}}
 	}
 	label := "表情包"
 	if described := firstNonEmpty(selected.Summary, truncateRunes(selected.Description, 60)); described != "" {
@@ -425,7 +420,7 @@ func stickerOutgoingMessage(platform, profileID string, selected stickerCandidat
 		msg.StickerOriginalFiles = map[string]string{send: selected.Path}
 	}
 	if platform == PlatformTelegram && selected.StickerFileID != "" && selected.StickerProfileID == profileID {
-		msg.StickerFileIDs = map[string]string{msg.ImageURLs[0]: selected.StickerFileID}
+		msg.StickerFileIDs = map[string]string{selected.Path: selected.StickerFileID}
 	}
 	return msg
 }

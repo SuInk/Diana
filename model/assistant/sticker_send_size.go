@@ -19,20 +19,19 @@ import (
 )
 
 const (
-	// stickerSendMaxLongEdge 是 QQ 按原尺寸显示图片的最大长边：群友实测 723×723 照原样占位，
-	// 724×724 就被当成大图按气泡宽度重新渲染，比原图还大一圈。
+	// stickerSendMaxLongEdge 是 QQ 按原尺寸显示普通图片的最大长边：群友实测 723×723 照原样
+	// 占位，724×724 就被当成大图按气泡宽度重新渲染，比原图还大一圈。
 	stickerSendMaxLongEdge = 723
 	// stickerSendTargetLongEdge 是超线后缩到的长边，离临界值留几个像素的余量。
 	stickerSendTargetLongEdge = 720
-	// stickerOriginalFileKey 记着发出去的缩小版对应的原图。聊天记录要指回原图：机器人
-	// 自己发的表情包也按「哈希 + 缓存文件」进表情包库，缓存文件换成缩小版，下次发之前
-	// 按原图哈希校验就对不上了。组装 OneBot 消息时去掉，不发给接入端。
-	stickerOriginalFileKey = "diana_original_file"
-	stickerSendDirName     = "sticker-send"
+	stickerSendDirName        = "sticker-send"
 )
 
-// stickerSendPath 返回 QQ（个人号和官方机器人）上实际要发的那张文件：长边不超过 723 的原样发，超了就
+// stickerSendPath 返回 QQ 官方机器人上实际要发的那张文件：长边不超过 723 的原样发，超了就
 // 等比缩到长边 720，缩好的按原图哈希缓存在历史媒体目录下，下次直接复用。
+//
+// 只有官方机器人需要：它发不了 QQ 表情，表情包只能当普通图片发，大图就撑满气泡。
+// 个人号（OneBot）按表情形式发（sub_type=1），QQ 本来就按小表情显示，不用缩。
 //
 // 只缩不放：小图 QQ 会自己撑到最小显示尺寸，这边补不出像素。动图（GIF、APNG）不缩：
 // 标准库只解第一帧，缩了就成了静图；读不出尺寸、解不了码或写不了缓存的也原样发，不能因为想
@@ -124,30 +123,16 @@ func stickerSendSize(width, height int) (int, int) {
 	return scale(width), scale(height)
 }
 
-// stickerSizedForQQ 判断表情包要不要按 QQ 的显示阈值缩：走桥的 OneBot（QQ 个人号）
-// 和 QQ 官方机器人发出去都由 QQ 客户端渲染，同一条 723 的线。
-func stickerSizedForQQ(platform string) bool {
-	return IsOneBotPlatform(platform) || platform == PlatformQQOfficial
-}
-
 // restoreStickerOriginalFiles 把发出去的缩小版换回原图再进聊天记录：cached_file 指向原图，
-// 原图哈希也就随之保住（见 cacheImageSegmentsDetailed 对已有 cached_file 的处理）。
-// 原图记在消息段的 stickerOriginalFileKey 上（OneBot 表情包段），或按发出去的地址记在
-// originals 里（按普通图片发的通道，如 QQ 官方机器人）。
+// 记录里的哈希就还是原图的，按哈希缓存的识图描述能直接复用，不会把缩小版当成一张新图
+// 再识一遍。originals 按发出去的地址索引原图。
 func restoreStickerOriginalFiles(segments []MessageSegment, originals map[string]string) []MessageSegment {
 	for index, segment := range segments {
-		if segment.Type != "image" {
-			continue
-		}
-		original := strings.TrimSpace(segment.Data[stickerOriginalFileKey])
-		if original == "" {
-			original = strings.TrimSpace(originals[segment.Data["file"]])
-		}
-		if original == "" {
+		original := strings.TrimSpace(originals[segment.Data["file"]])
+		if segment.Type != "image" || original == "" {
 			continue
 		}
 		data := cloneSegmentData(segment.Data)
-		delete(data, stickerOriginalFileKey)
 		data["cached_file"] = original
 		segments[index].Data = data
 	}

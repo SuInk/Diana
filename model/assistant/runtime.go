@@ -7797,7 +7797,7 @@ func outgoingSegmentsForHistory(msg OutgoingMessage) []MessageSegment {
 			}
 			segments = append(segments, MessageSegment{Type: segment.Type, Data: cloneSegmentData(segment.Data)})
 		}
-		return prependOutgoingReferenceSegments(restoreStickerOriginalFiles(segments, nil), msg)
+		return prependOutgoingReferenceSegments(segments, msg)
 	}
 	segments := make([]MessageSegment, 0, len(msg.ImageURLs)+len(msg.VideoURLs)+1)
 	if msg.ImagesFirst {
