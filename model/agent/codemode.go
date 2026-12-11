@@ -99,7 +99,7 @@ func newCodeModeTool() (*codeModeTool, error) {
 
 func (*codeModeTool) Name() string { return codeModeToolName }
 func (*codeModeTool) Description() string {
-	return "异步 JS 编排：多步、循环或筛选大结果时用；单次直接调原工具。await tools.<名>({参数}) 照签名填参，免 tool_search；返回已解析 JSON（带 => 直取字段，未标先 return Object.keys(r)），只 return 所需字段。store/load 存状态；web_search/browser_render/chat_history 等只读可 Promise.all 并发；有 send 时可 await tools.send({messages,reaction,sticker}) 中途先发。无 Node/联网。"
+	return "异步 JS 编排：多步、循环或筛选大结果时用；单次直接调原工具。await tools.<名>({参数}) 照签名填参，免 tool_search；返回已解析 JSON（带 => 直取字段，未标先 return Object.keys(r)），只 return 所需字段。store/load 存状态；web_search、chat_history 等只读工具可 Promise.all 并发，读多个网页可用 browser 的 read 和 urls；有 send 时可 await tools.send({messages,reaction,sticker}) 中途先发。无 Node/联网。"
 }
 func (*codeModeTool) InputSchema() map[string]any {
 	return map[string]any{"type": "object", "properties": map[string]any{"code": map[string]any{"type": "string", "description": "异步 JavaScript 函数体；只 return 需要的字段，不要返回整个工具结果。"}, "fresh": map[string]any{"type": "boolean", "description": "跳过本次请求两分钟内成功网页结果的缓存。"}, "max_output_tokens": map[string]any{"type": "integer", "minimum": 1, "description": "结果给你的上限，默认 10000 token；超出时只给首尾"}}, "required": []string{"code"}, "additionalProperties": false}

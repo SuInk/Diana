@@ -287,7 +287,7 @@ func (p *subtaskSearchProbeProvider) Generate(ctx context.Context, req llm.Gener
 		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "search-1", Name: agent.WebSearchToolName, Arguments: map[string]any{"query": "official source"}}}}, nil
 	}
 	if call == 2 {
-		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "read-1", Name: "browser_render", Arguments: map[string]any{"url": "https://example.com/source"}}}}, nil
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "read-1", Name: agent.BrowserToolFamilyName, Arguments: map[string]any{"action": "read", "url": "https://example.com/source"}}}}, nil
 	}
 	return &llm.GenerateResponse{Text: "已核验：https://example.com/source"}, nil
 }
@@ -352,8 +352,8 @@ func TestSearchSubtaskOnlyExposesReadOnlyResearchTools(t *testing.T) {
 		t.Fatal("worker did not use its dedicated system prompt")
 	}
 	for _, definition := range requests[0].Tools {
-		if definition.Name == "forbidden_write" {
-			t.Fatalf("search worker received forbidden tool: %#v", requests[0].Tools)
+		if definition.Name == "forbidden_write" || definition.Name == "browser_render" {
+			t.Fatalf("search worker received unexpected tool: %#v", requests[0].Tools)
 		}
 	}
 	for _, request := range requests {
@@ -366,7 +366,15 @@ func TestSearchSubtaskOnlyExposesReadOnlyResearchTools(t *testing.T) {
 	foundSearch, foundBrowser := false, false
 	for _, definition := range requests[0].Tools {
 		foundSearch = foundSearch || definition.Name == agent.WebSearchToolName
-		foundBrowser = foundBrowser || definition.Name == "browser_render"
+		if definition.Name == agent.BrowserToolFamilyName {
+			foundBrowser = true
+			properties, _ := definition.Parameters["properties"].(map[string]any)
+			action, _ := properties["action"].(map[string]any)
+			actions, _ := action["enum"].([]any)
+			if len(actions) != 1 || actions[0] != "read" {
+				t.Fatalf("search worker browser actions = %v, want read only", actions)
+			}
+		}
 	}
 	if !foundSearch || !foundBrowser {
 		t.Fatalf("search worker tools = %#v", requests[0].Tools)

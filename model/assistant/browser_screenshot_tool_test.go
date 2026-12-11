@@ -18,6 +18,7 @@ import (
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 type screenshotBrowserStub struct{ data []byte }
@@ -90,9 +91,7 @@ func TestScreenshotViewAndTelegramDeliveryStayInCurrentReply(t *testing.T) {
 	if err := json.Unmarshal([]byte(output), &result); err != nil || result.ImageID == "" {
 		t.Fatalf("no image ID: %s %v", output, err)
 	}
-	// 附言要写成可以照抄的第二步，并说清不是收尾的 send 工具：生产上 k3 只看到「用
-	// action=send」，调了 send 说「给你截了张图」，图没发出去。
-	for _, want := range []string{"还没发出去", `"action":"send","image_id":"` + result.ImageID + `"`, "tools_execute 的 name 填 webpage_screenshot", "不是 send 工具"} {
+	for _, want := range []string{"调用 browser", `"action":"send_screenshot","image_id":"` + result.ImageID + `"`, "status=sent"} {
 		if !strings.Contains(result.Message, want) {
 			t.Fatalf("capture message misses %q: %s", want, result.Message)
 		}
@@ -131,20 +130,92 @@ func TestScreenshotViewAndTelegramDeliveryStayInCurrentReply(t *testing.T) {
 	}
 }
 
-// 按需目录只列第一句、截到三十几个字：两步用法必须写进这一句，没取定义直接调用的
-// 模型也知道截完还要再调一次 action=send。
-func TestScreenshotCatalogLineMentionsSendStep(t *testing.T) {
-	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	registry := agent.NewToolRegistry(agent.NewWebpageScreenshotTool(screenshotBrowserStub{data: assistantScreenshotPNG(t)}))
-	r.wrapScreenshotTools(registry, MessageEvent{Kind: EventKindGroup, GroupID: "1", UserID: "2"})
-	tool, _ := registry.Get("webpage_screenshot")
-	described, ok := tool.(agent.ToolCatalogDescription)
-	if !ok {
-		t.Fatal("screenshot wrapper must give its own catalog line")
+type interactiveScreenshotStub struct{ *agent.WebpageScreenshotTool }
+
+func (interactiveScreenshotStub) Name() string { return "browser_screenshot" }
+
+func TestBrowserScreenshotRunnerSendsFromBothSources(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	data := assistantScreenshotPNG(t)
+	capture := screenshotBrowserStub{data: data}
+	registry := agent.NewToolRegistry(newBuiltInBrowserRenderer(capture).AgentTools()...)
+	registry.Register(interactiveScreenshotStub{agent.NewWebpageScreenshotTool(capture)})
+	registry.RegisterFamily(agent.BrowserToolFamily())
+	var delivered int
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		file, _, err := req.FormFile("photo")
+		if err != nil {
+			t.Error(err)
+			http.Error(w, "missing photo", http.StatusBadRequest)
+			return
+		}
+		defer file.Close()
+		got, err := io.ReadAll(file)
+		if err != nil || !bytes.Equal(got, data) || req.FormValue("chat_id") != "-100123" {
+			t.Error("wrong photo or destination")
+		}
+		delivered++
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":42}}`))
+	}))
+	defer api.Close()
+	r := NewRuntime(BotConfig{Platform: PlatformTelegram}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
+	r.wrapScreenshotTools(registry, MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123", UserID: "123"})
+	catalog := registry.SystemPromptCatalog()
+	if strings.Count(catalog, "- browser:") != 1 || !strings.Contains(catalog, "send_screenshot(image_id)") || strings.Contains(catalog, "webpage_screenshot") {
+		t.Fatalf("browser catalog = %s", catalog)
 	}
-	line := described.CatalogDescription()
-	if !strings.Contains(line, "action=send") || len([]rune(strings.SplitN(line, "。", 2)[0])) > 36 {
-		t.Fatalf("catalog first sentence must fit the 36-rune purpose and name the send step: %q", line)
+	var imageID string
+	turns := []struct{ tool, action string }{
+		{"browser", "screenshot_url"}, {"browser", "send_screenshot"},
+		{"browser", "screenshot"}, {"browser", "send_screenshot"},
+		{"browser", "screenshot"}, {"browser_screenshot", "send"},
+		{"browser", "screenshot_url"}, {"browser", "send"},
+	}
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, index int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		if index == len(turns) {
+			return &llm.GenerateResponse{Text: "图已发出"}, nil
+		}
+		if index > len(turns) {
+			return nil, fmt.Errorf("unexpected call %d", index)
+		}
+		turn := turns[index]
+		input := map[string]any{"action": turn.action}
+		if index%2 == 0 {
+			input["url"] = "https://example.com"
+		} else {
+			if imageID == "" {
+				return nil, fmt.Errorf("capture failed before call %d", index)
+			}
+			input["image_id"] = imageID
+			imageID = ""
+		}
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
+			ID: fmt.Sprintf("call%d", index), Name: agent.ToolsExecuteToolName,
+			Arguments: map[string]any{"name": turn.tool, "input": input},
+		}}}, nil
+	}}
+	runner, err := agent.NewRunner(provider, agent.Config{PlainTextReplyMode: true, MaxSteps: 12, CoreTools: []string{agent.BrowserToolFamilyName}}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	response, err := runner.Run(context.Background(), agent.Request{
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "把截图发出来"}},
+		Observer: func(_ context.Context, run agent.RunEvent) {
+			if run.Phase != agent.RunPhaseToolCompleted {
+				return
+			}
+			var result struct {
+				ImageID string `json:"image_id"`
+			}
+			if json.Unmarshal([]byte(run.ToolOutput), &result) == nil && result.ImageID != "" {
+				imageID = result.ImageID
+			}
+		},
+	})
+	if err != nil || delivered != len(turns)/2 {
+		t.Fatalf("delivered %d photos, response=%+v, err=%v", delivered, response, err)
 	}
 }
 
@@ -165,6 +236,10 @@ func TestPublicScreenshotIsBuiltInAndDoesNotGrantLoggedBrowser(t *testing.T) {
 			if _, ok := registry.Get(name); ok {
 				t.Fatalf("public screenshot granted %s", name)
 			}
+		}
+		browser, ok := registry.Get("browser")
+		if !ok || !strings.Contains(browser.Description(), "send_screenshot") || strings.Contains(browser.Description(), "- screenshot：") {
+			t.Fatalf("wrong public browser contract: %v", browser)
 		}
 	}
 }

@@ -4,7 +4,7 @@
 
 它和[一次性浏览器渲染](browser-rendering.md)、[内置浏览器](browser-builtin.md)都是两回事，不互相替代：
 
-| | 一次性渲染（`browser_render`） | 浏览器控制扩展（`browser_ext_*`） |
+| | 一次性渲染（`browser` 的 `read`、`screenshot_url`） | 浏览器控制扩展（`browser` 的 `extension_*` 动作） |
 | --- | --- | --- |
 | 浏览器 | Diana 自己起的一次性 Chromium | 用户日常使用的浏览器 |
 | 登录态 | 没有，每次全新 profile | 用户自己的，Diana 不接触 Cookie 和密码 |
@@ -25,7 +25,7 @@
 6. **轮到扩展**：这一轮得轮到扩展当浏览器来源：「浏览器」页里勾选了「我自己的 Chrome」，且排在它前面的内置浏览器用不上或没勾，见文档站[链路 · 浏览器机制](https://suink.github.io/Diana/pipeline#browser)。
 7. **浏览器权限**：用户在扩展选项页把白名单里那些站点的权限授给扩展。
 
-另外，`browser_ext_*` 走的是 Agent 工具的关系档位：**只有主人能用**。群成员的工具白名单里没有这组工具，所以别人在群里怎么说都调不动你的浏览器。
+扩展动作还受 Agent 工具的关系档位约束，**只有主人能用**。群成员的工具白名单里没有这些动作，所以群成员无法驱动你的浏览器。
 
 前六项在 Diana 侧判断，第七项在浏览器侧——扩展没拿到站点权限时，Chrome 自己就不会让它碰那个页面。
 
@@ -51,19 +51,23 @@
 
 连接是**扩展主动连 Diana**，所以 Diana 不需要能访问用户的机器，只要用户的浏览器能访问 Diana 的 WebUI 地址即可。令牌放在握手帧里而不是 URL 上，不会进访问日志、反代日志和浏览器历史。公网部署请务必用 HTTPS：扩展会把 `https://` 地址换成 `wss://`。
 
-## 工具
+## 浏览器动作
 
-| 工具 | 档位 | 说明 |
+模型用同一个 `browser` 工具调用扩展，通过 `action` 选择操作。
+
+| `action` | 档位 | 说明 |
 | --- | --- | --- |
-| `browser_ext_tabs` | 读 | 列出白名单内的标签页。清单由控制面按策略筛过，用户其余标签页不可见，也不会打扰扩展 |
-| `browser_ext_read` | 读 | 读页面或某个元素的可见文字 |
-| `browser_ext_open` | 写 | 在白名单站点内导航 |
-| `browser_ext_click` | 写 | 点击元素 |
-| `browser_ext_type` | 写 | 填输入框，可选回车提交；密码框会被扩展拒绝 |
+| `extension_tabs` | 读 | 列出白名单内的标签页。清单由控制面按策略筛过，用户其余标签页不可见，也不会打扰扩展 |
+| `extension_read` | 读 | 读页面或某个元素的可见文字 |
+| `extension_open` | 写 | 在白名单站点内导航 |
+| `extension_click` | 写 | 点击元素 |
+| `extension_type` | 写 | 填输入框，可选回车提交；密码框会被扩展拒绝 |
+
+模型指定标签页时，把 `extension_tabs` 返回的整数 `id` 填入 `extension_tab_id`，例如 `{"action":"extension_read","extension_tab_id":7}`。
 
 页面在导航后跳到白名单外时，控制面会丢掉这次回执的正文，只报「已跳转到未授权站点」——扩展先拦一道，控制面不只信扩展。
 
-**没有截图。** 浏览器的截图接口（`captureVisibleTab`）要么要 `<all_urls>`、要么要 `activeTab`，都是「当前这一页随便读」级别的权限，比「只授权白名单站点」宽得多；为一张图把扩展权限放大到全网不值得。要页面内容用 `browser_ext_read`；要截图就把来源换成 Diana 内置浏览器，用 `browser_screenshot`：它截的是内置浏览器（或机器人配置的外部 CDP 浏览器）里的页面，不经过你的 Chrome。
+**截图由 Diana 的浏览器提供。** 扩展只授权白名单站点。Chrome 的截图接口 `captureVisibleTab` 需要 `<all_urls>` 或 `activeTab` 权限，所以扩展只提供页面读取和操作。内置或外接 CDP 浏览器可以用 `browser` 的 `screenshot` 截取其标签页。要把图发到当前对话，再用 `send_screenshot` 传入返回的 `image_id`。
 
 ## 资源开销与限制
 

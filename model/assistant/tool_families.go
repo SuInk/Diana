@@ -159,7 +159,7 @@ func adminToolFamily(modelPublic bool) agent.ToolFamily {
 	return family
 }
 
-// assistantSearchToolFamily 把联网搜索、读网页、精准聊天记录检索与自动通用识图统一收进
+// assistantSearchToolFamily 把联网搜索、精准聊天记录检索与自动通用识图统一收进
 // 一个 search 工具族；全部成员对主人和群友一致且均为只读并行工具，是主聊天常驻的
 // 检索入口，其余工具走按需目录，最大化 KV 前缀稳定性。
 //
@@ -170,7 +170,7 @@ func adminToolFamily(modelPublic bool) agent.ToolFamily {
 func assistantSearchToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        agent.SearchFamilyName,
-		Description: "统一只读检索：联网(web)、读网页(read)、翻聊天记录(chat)、识图溯源(image)。",
+		Description: "统一只读检索：联网(web)、翻聊天记录(chat)、识图溯源(image)。",
 		Members: []agent.ToolFamilyMember{
 			{
 				Action:       "web",
@@ -179,14 +179,7 @@ func assistantSearchToolFamily() agent.ToolFamily {
 				ExposeParams: []string{"query", "queries", "recency", "domains"},
 			},
 			{
-				Action:       "read",
-				Tool:         "browser_render",
-				Summary:      "读网页正文（支持 urls 并行和 find 定位）",
-				ExposeParams: []string{"url", "urls", "find", "offset", "engine"},
-			},
-			{
-				// cursor 必须暴露：结果让模型「传 cursor=next_cursor 续读」，族 schema 里没有它时，
-				// 模型只看得到 read 的 offset（续读位置），会把游标串塞进 offset 被整数校验拦下。
+				// cursor 必须暴露：聊天记录结果用 next_cursor 给下一页的续读位置。
 				Action:       "chat",
 				Tool:         dianaChatHistoryToolName,
 				Summary:      "翻聊天记录：陌生人名、外号、梗或以前聊过的事拿不准先用 query 查，别凭读音或印象猜（结果附相关记忆、画像、笔记本）；按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人用 sessions 列各平台机器人的会话，profile_id 读",
@@ -198,8 +191,9 @@ func assistantSearchToolFamily() agent.ToolFamily {
 				Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）；看不懂或不知出处的图先用这个，别把截图里的界面碎字拿去 web 搜",
 			},
 		},
-		// recall 并进了 chat：老对话、codemode 脚本和模型惯性写法照旧能用。
+		// 老对话和 codemode 脚本里的 search.read、search.recall 仍然可用。
 		Redirects: map[string]agent.ToolCallRedirect{
+			"read":   {Tool: agent.BrowserToolFamilyName, Action: "read"},
 			"recall": {Tool: agent.SearchFamilyName, Action: "chat", Rewrite: recallInputToChat},
 		},
 		FormerNames: map[string]func(map[string]any) map[string]any{

@@ -120,7 +120,7 @@ func (c *Connection) resolveTarget(policy Policy, cmd Command) (TabInfo, error) 
 		// 找不到有两种可能：标签页关了，或者它在白名单外。两者都不该继续，
 		// 也都不该告诉模型「那个标签页现在是什么站点」。
 		return TabInfo{}, commandError(CodeTabUnknown,
-			"标签页 %d 不存在，或不在已授权的站点范围内；先用 browser_ext_tabs 看一眼", cmd.TabID)
+			"标签页 %d 不存在，或不在已授权的站点范围内；先用 browser 的 extension_tabs 列出标签页", cmd.TabID)
 	}
 	for _, tab := range tabs {
 		if tab.Active {
@@ -132,10 +132,10 @@ func (c *Connection) resolveTarget(policy Policy, cmd Command) (TabInfo, error) 
 	}
 	if len(tabs) == 0 {
 		return TabInfo{}, commandError(CodeHostDenied,
-			"当前没有任何已授权站点的标签页；先用 browser_ext_open 打开一个白名单内的页面")
+			"当前没有任何已授权站点的标签页；先用 browser 的 extension_open 打开一个白名单内的页面")
 	}
 	return TabInfo{}, commandError(CodeBadRequest,
-		"当前活动标签页不在授权范围内，请用 tab_id 指定 browser_ext_tabs 列出的标签页")
+		"当前活动标签页不在授权范围内，用 browser 的 extension_tabs 列出标签页，再把选中的 id 填到 extension_tab_id")
 }
 
 func hostDeniedError(rawURL string) error {

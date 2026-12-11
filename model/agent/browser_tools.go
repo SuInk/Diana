@@ -636,7 +636,7 @@ func (t *BrowserScreenshotTool) Description() string {
 	if t.base.sandbox {
 		return `截取沙箱浏览器当前页面并附加真实画面，可点元素框出并标上编号，和返回的 elements 清单一致。`
 	}
-	return `截取已打开的登录浏览器页面并附加真实画面。url 必须是已打开标签页的完整地址，不会打开、点击或输入网页；公开网页请用 webpage_screenshot。多个页面时必须明确指定 url 或 tab_id。`
+	return `截取已打开的登录浏览器页面并附加真实画面。url 必须是已打开标签页的完整地址，不会打开、点击或输入网页；公开网页请用 browser 的 screenshot_url。多个页面时必须明确指定 url 或 tab_id。`
 }
 
 func (t *BrowserScreenshotTool) InputSchema() map[string]any {
@@ -916,7 +916,7 @@ return {
 				args["selector"] = selector
 			}
 			call, _ := json.Marshal(args)
-			out.ReadNotice = fmt.Sprintf("页面文字共 %d 字，这次给到第 %d 字，后面还有 %d 字没给。需要后面的内容就调 browser_text，参数 %s（同一标签页）。没读到的部分不能当成页面没写。", len(text), end, len(text)-end, call)
+			out.ReadNotice = fmt.Sprintf("页面文字共 %d 字，这次给到第 %d 字，后面还有 %d 字没给。需要后面的内容就调 browser 的 text，参数 %s（同一标签页）。没读到的部分不能当成页面没写。", len(text), end, len(text)-end, call)
 		}
 		return out
 	})

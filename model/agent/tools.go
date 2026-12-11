@@ -226,6 +226,8 @@ func NewDefaultToolRegistry(cfg Config) (*ToolRegistry, error) {
 	}
 	if !cfg.BrowserToolsDisabled {
 		registry.RegisterBrowserTools(root, cfg)
+	} else {
+		registry.RegisterFamily(BrowserToolFamily())
 	}
 	registry.RegisterBrowserControlTools(root, cfg)
 	registry.RegisterDesktopTools(root, cfg)
@@ -595,17 +597,13 @@ func (r *ToolRegistry) RegisterBrowserTools(root string, cfg Config) {
 // sandboxBrowserFamilyDescription 是群友拿到的 browser：不带登录态的公网沙箱，同一个
 // 会话里前后几轮共用同一个页面。browser_render 只读一次、不能点，答题、小游戏、翻页
 // 这类要在页面上一步步操作的事要用它。
-const sandboxBrowserFamilyDescription = "操作不带登录态的公网沙箱浏览器，同一个会话里一直是同一个页面，可以一步步点下去：测试题、小游戏、表单、要点下一页、展开的页面都用它，search(action=read) 只能读一次、不能点。每步结果带 elements 清单，形如 [3]<button>开始测试</button>，click/type 填 index 按编号操作；截图上的编号框和清单对应，画在 canvas 上的内容看截图按 x/y 点。嵌入的 iframe 也会列出来。"
+const sandboxBrowserFamilyDescription = "操作不带登录态的公网沙箱浏览器，同一个会话里一直是同一个页面，可以一步步点下去：测试题、小游戏、表单、要点下一页、展开的页面都用它，read 只读取公开网页正文。每步结果带 elements 清单，形如 [3]<button>开始测试</button>，click/type 填 index 按编号操作；截图上的编号框和清单对应，画在 canvas 上的内容看截图按 x/y 点。嵌入的 iframe 也会列出来。"
 
-// BrowserToolFamilyName 是交互式浏览器对模型呈现的工具名。
+// BrowserToolFamilyName 是浏览器能力对模型呈现的工具名。
 const BrowserToolFamilyName = "browser"
 
-// BrowserToolFamily 把交互式浏览器的十几个工具呈现成一个 browser：目录里只占一行，
-// 用哪个动作由 action 选。成员仍按各自的名字登记和裁剪权限（个人浏览器只有其中几个，
-// 安全模式整组摘掉），所以这里只管对外长什么样。browser_render 是一次性的公网沙盒，
-// 用得最多，单独保留。
-//
-// 标签页和前进后退这两个成员自己还有一层 action，在这里摊平成各自的动作。
+// BrowserToolFamily 统一公开网页、交互会话与 Chrome 扩展的对外入口。
+// 各成员仍独立登记，按原有权限出现。成员的子动作在这里摊平。
 func BrowserToolFamily() ToolFamily {
 	tabs := func(action, summary string, optional bool) ToolFamilyMember {
 		return ToolFamilyMember{Action: "tabs_" + action, Tool: "browser_tabs", Fixed: map[string]any{"action": action}, FixedOptional: optional, Summary: summary}
@@ -615,8 +613,10 @@ func BrowserToolFamily() ToolFamily {
 	}
 	return ToolFamily{
 		Name:        BrowserToolFamilyName,
-		Description: "操作带登录态的交互式浏览器：打开页面、读正文、点击、输入、截图、管理标签页。只是读公开网页用 search(action=read)，要登录态或要在页面上操作时才用这个。",
-		Members: []ToolFamilyMember{
+		Description: "读公开网页、操作已授权的浏览器会话、截图并发图。",
+		Members: append([]ToolFamilyMember{
+			{Action: "read", Tool: browserRenderToolName, Summary: "在隔离环境读取公开网页正文，urls 批量读取，find 定位，offset 续读。", ExposeParams: []string{"url", "urls", "find", "offset", "engine"}},
+			{Action: "screenshot_url", Tool: "webpage_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "截取公开网址（必填 url）；要发图，拿返回的 image_id 调 send_screenshot。"},
 			{Action: "open", Tool: "browser_open"},
 			{Action: "text", Tool: "browser_text"},
 			{Action: "click", Tool: "browser_click"},
@@ -626,7 +626,8 @@ func BrowserToolFamily() ToolFamily {
 			{Action: "select", Tool: "browser_select"},
 			{Action: "scroll", Tool: "browser_scroll"},
 			{Action: "wait", Tool: "browser_wait"},
-			{Action: "screenshot", Tool: "browser_screenshot"},
+			{Action: "screenshot", Tool: "browser_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "截取交互会话中已打开的标签页；要发图，拿返回的 image_id 调 send_screenshot。"},
+			{Action: "send_screenshot", Tool: "browser_send_screenshot"},
 			tabs("list", "列出标签页，返回的 tab_id 可用于其他动作。", true),
 			tabs("switch", "切到 tab_id 那一页，之后的动作作用在它上面。", false),
 			tabs("close", "关闭 tab_id 那一页，省略时关当前页。", false),
@@ -637,6 +638,9 @@ func BrowserToolFamily() ToolFamily {
 			{Action: "eval", Tool: "browser_eval"},
 			{Action: "captcha", Tool: "browser_captcha"},
 			{Action: "handoff", Tool: "browser_handoff"},
+		}, browserExtensionFamilyMembers()...),
+		Redirects: map[string]ToolCallRedirect{
+			"send": {Tool: BrowserToolFamilyName, Action: "send_screenshot"},
 		},
 	}
 }

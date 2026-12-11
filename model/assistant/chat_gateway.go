@@ -506,7 +506,9 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, allowedTools map
 			if msg.Role == llm.RoleAssistant && len(msg.ToolCalls) > 0 {
 				hasLegacyTool := false
 				for _, call := range msg.ToolCalls {
-					if !allowedTools[call.Name] {
+					// The native browser schema only exposes public read. Other browser
+					// actions use tools_execute and keep that envelope in history.
+					if !allowedTools[call.Name] || (call.Name == agent.BrowserToolFamilyName && configToolString(call.Arguments, "action") != "read") {
 						hasLegacyTool = true
 						break
 					}
@@ -551,8 +553,8 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, allowedTools map
 }
 
 // prepareChatGatewayRun 把主回复的完整工具表和配置收成主聊天的运行形态：纯文本直出，
-// 常驻工具只有 search 族、send（通话中加 hang_up），其余工具都进按需目录，由主模型用
-// tools_execute 直接调用（零额外模型调用，见 docs/deferred-tools.md）。
+// 常驻检索提供 search 和 browser 的公网读页，其他按需工具由主模型用 tools_execute
+// 直接调用（零额外模型调用，见 docs/deferred-tools.md）。
 func prepareChatGatewayRun(messages []llm.Message, agentCfg agent.Config, registry *agent.ToolRegistry, stripEmoji bool) (agent.Config, []llm.Message) {
 	runCfg := agentCfg
 	runCfg.PlainTextReplyMode = true
@@ -589,10 +591,19 @@ func chatGatewayCoreTools(registry *agent.ToolRegistry, shared map[string]bool) 
 		core = append(core, agent.SearchFamilyName)
 	} else {
 		// 没注册 search 族时（精简注册表）退回直连成员工具。
-		for _, name := range []string{"web_search", "browser_render", dianaChatHistoryToolName} {
+		for _, name := range []string{"web_search", dianaChatHistoryToolName} {
 			if _, ok := registry.Get(name); ok {
 				core = append(core, name)
 			}
+		}
+	}
+	// 公网读页原来常驻在 search，迁入 browser 后仍可直接调用。只有交互动作的
+	// 注册表不因此把 browser 放进核心层。
+	if _, ok := registry.Get("browser_render"); ok {
+		if _, grouped := registry.Get(agent.BrowserToolFamilyName); grouped {
+			core = append(core, agent.BrowserToolFamilyName)
+		} else {
+			core = append(core, "browser_render")
 		}
 	}
 	// 核心层按回放结果取舍（docs/main-loop-toolset.md 第 3 步）：codemode 和工作区的

@@ -46,6 +46,8 @@ type ToolFamilyMember struct {
 	// ExposeParams 非空时，族对外暴露的 JSON Schema 只收录这里列出的高频参数，
 	// 避免把冷门参数全部平铺进每轮请求的工具定义；分发执行时仍按成员完整 schema 放行。
 	ExposeParams []string
+	// ParamNames 是成员字段到族字段的映射，用于区分同名但类型不同的参数。
+	ParamNames map[string]string
 }
 
 // ToolFamily 声明一个工具族：对外的名字、目录里的第一句和各动作对应的成员。
@@ -176,8 +178,11 @@ func (r *ToolRegistry) familyTool(name string) (Tool, bool) {
 	if !ok {
 		return nil, false
 	}
-	tool := &toolFamilyTool{family: family}
+	tool := &toolFamilyTool{family: family, paramAliases: map[string]string{}}
 	for _, member := range family.Members {
+		for name, alias := range member.ParamNames {
+			tool.paramAliases[alias] = name
+		}
 		target, ok := r.getRegistered(member.Tool)
 		if !ok || !familyMemberAvailable(member, memberSchema(target)) {
 			continue
@@ -188,6 +193,7 @@ func (r *ToolRegistry) familyTool(name string) (Tool, bool) {
 			fixed:        member.Fixed,
 			summary:      member.Summary,
 			exposeParams: member.ExposeParams,
+			paramNames:   member.ParamNames,
 		})
 	}
 	if len(tool.members) == 0 {
@@ -220,6 +226,14 @@ type toolFamilyResolved struct {
 	fixed        map[string]any
 	summary      string
 	exposeParams []string
+	paramNames   map[string]string
+}
+
+func familyParamName(paramNames map[string]string, name string) string {
+	if renamed := paramNames[name]; renamed != "" {
+		return renamed
+	}
+	return name
 }
 
 // familyMemberAvailable 判断一个动作在这份成员工具上做不做得了：它替成员填的参数，
@@ -264,8 +278,9 @@ func schemaEnumAllows(enum any, value any) bool {
 // toolFamilyTool 是族对外的那个工具。它自己也能执行（按 action 转给成员），但主回复
 // 链路不靠它：Runner 在分发时已经换回成员工具，见 resolveFamilyCall。
 type toolFamilyTool struct {
-	family  ToolFamily
-	members []toolFamilyResolved
+	family       ToolFamily
+	members      []toolFamilyResolved
+	paramAliases map[string]string
 }
 
 func (t *toolFamilyTool) Name() string { return t.family.Name }
@@ -299,7 +314,7 @@ func (t *toolFamilyTool) CatalogDescription() string {
 		var required []string
 		for _, name := range requiredSchemaFields(memberSchema(member.tool)) {
 			if _, fixed := member.fixed[name]; !fixed {
-				required = append(required, name)
+				required = append(required, familyParamName(member.paramNames, name))
 			}
 		}
 		if len(required) > 0 {
@@ -321,7 +336,7 @@ func (t *toolFamilyTool) Description() string {
 		var required []string
 		for _, name := range requiredSchemaFields(memberSchema(member.tool)) {
 			if _, fixed := member.fixed[name]; !fixed {
-				required = append(required, name)
+				required = append(required, familyParamName(member.paramNames, name))
 			}
 		}
 		if len(required) > 0 {
@@ -366,6 +381,7 @@ func (t *toolFamilyTool) InputSchema() map[string]any {
 				hasHiddenParams = true
 				continue
 			}
+			name = familyParamName(member.paramNames, name)
 			if existing, exists := properties[name]; !exists {
 				properties[name] = cloneDeferredInput(definition)
 			} else if existingSpec, ok := existing.(map[string]any); ok {
@@ -531,8 +547,22 @@ func (t *toolFamilyTool) resolve(input map[string]any) (Tool, map[string]any, er
 		if member.action != action {
 			continue
 		}
-		memberInput := familyMemberInput(memberSchema(member.tool), input, member.fixed)
-		if schema := memberSchema(member.tool); schema != nil {
+		schema := memberSchema(member.tool)
+		fields, _ := schema["properties"].(map[string]any)
+		for alias, name := range t.paramAliases {
+			if _, used := fields[name]; !used {
+				continue
+			}
+			expected := familyParamName(member.paramNames, name)
+			if expected == alias && input[name] != nil {
+				return nil, nil, fmt.Errorf("%s 的 %s=%s 请用 %s 指定目标，不要传 %s", t.family.Name, toolFamilyActionField, action, alias, name)
+			}
+			if expected != alias && input[alias] != nil {
+				return nil, nil, fmt.Errorf("%s 的 %s=%s 请用 %s 指定目标，不要传 %s", t.family.Name, toolFamilyActionField, action, expected, alias)
+			}
+		}
+		memberInput := familyMemberInput(schema, input, member.fixed, member.paramNames)
+		if schema != nil {
 			if err := validateToolInput(schema, memberInput); err != nil {
 				return nil, nil, fmt.Errorf("%s 的 %s=%s 参数不对：%w", t.family.Name, toolFamilyActionField, action, err)
 			}
@@ -572,11 +602,16 @@ func requiredSchemaFields(schema map[string]any) []string {
 // 里有的参数，再补上这个动作替成员填好的参数。合并后的 schema 列着所有动作的参数，
 // 模型会顺手把用不上的填成 null，原样交给成员会被它自己的 additionalProperties 拒掉。
 // 成员没有声明参数时，除 action 外原样传。
-func familyMemberInput(schema map[string]any, input map[string]any, fixed map[string]any) map[string]any {
+func familyMemberInput(schema map[string]any, input map[string]any, fixed map[string]any, paramNames map[string]string) map[string]any {
 	fields, hasFields := schema["properties"].(map[string]any)
 	out := make(map[string]any, len(input)+len(fixed))
+	for name, publicName := range paramNames {
+		if value := input[publicName]; value != nil {
+			out[name] = cloneDeferredInput(value)
+		}
+	}
 	for name, value := range input {
-		if name == toolFamilyActionField {
+		if name == toolFamilyActionField || paramNames[name] != "" {
 			continue
 		}
 		if hasFields {
@@ -638,7 +673,7 @@ func (r *ToolRegistry) normalizeFamilyCall(name string, input map[string]any) (s
 		if existing, _ := out[toolFamilyActionField].(string); strings.TrimSpace(existing) == "" {
 			out[toolFamilyActionField] = action
 		}
-		return family, dropNullInputs(out)
+		return r.redirectFamilyCall(family, dropNullInputs(out))
 	}
 	if family, _, ok := r.familyOfMember(name); ok {
 		if _, presented := r.familyTool(family.Name); !presented {
@@ -662,7 +697,12 @@ func (r *ToolRegistry) normalizeFamilyCall(name string, input map[string]any) (s
 			rest := make(map[string]any, len(input))
 			for key, value := range input {
 				if _, fixed := member.Fixed[key]; !fixed {
-					rest[key] = value
+					publicName := familyParamName(member.ParamNames, key)
+					if publicName != key && input[publicName] != nil {
+						// 两种字段同时传时保留冲突，交给族报错，避免静默选错目标。
+						publicName = key
+					}
+					rest[publicName] = value
 				}
 			}
 			input = rest
@@ -682,6 +722,9 @@ func (r *ToolRegistry) normalizeFamilyCall(name string, input map[string]any) (s
 				if member.Action == match[2] {
 					return withAction(family.Name, member.Action)
 				}
+			}
+			if _, redirected := family.Redirects[match[2]]; redirected {
+				return withAction(family.Name, match[2])
 			}
 		}
 	}

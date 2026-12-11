@@ -114,8 +114,8 @@ func TestSearchFamilyFoldsRecallIntoChat(t *testing.T) {
 	}
 	properties, _ := search.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
 	actions, _ := properties["action"].(map[string]any)["enum"].([]any)
-	if !reflect.DeepEqual(actions, []any{"web", "read", "chat", "image"}) {
-		t.Fatalf("search actions = %v, want web/read/chat/image", actions)
+	if !reflect.DeepEqual(actions, []any{"web", "chat", "image"}) {
+		t.Fatalf("search actions = %v, want web/chat/image", actions)
 	}
 	if cursor, _ := properties["cursor"].(map[string]any); cursor["type"] != "string" {
 		t.Fatalf("search should expose cursor as string, got %#v", properties["cursor"])
@@ -125,6 +125,9 @@ func TestSearchFamilyFoldsRecallIntoChat(t *testing.T) {
 	}
 
 	family := assistantSearchToolFamily()
+	if got := family.Redirects["read"]; got.Tool != agent.BrowserToolFamilyName || got.Action != "read" {
+		t.Fatalf("search read redirect = %#v", got)
+	}
 	if got := family.Redirects["recall"]; got.Tool != agent.SearchFamilyName || got.Action != "chat" || got.Rewrite == nil {
 		t.Fatalf("search recall redirect = %#v", got)
 	}

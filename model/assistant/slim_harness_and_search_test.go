@@ -100,16 +100,16 @@ func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
 	}
 	defer reg.Close()
 
-	// 核心层：send、search 族，加上回放里放进来才真被调用的 codemode / read / work；
+	// 核心层：send、search、browser，加上回放里放进来才真被调用的 codemode / read / work；
 	// 标准模式下写入跟着模式开着，write / edit 也在。cron 一族留在目录里。
 	core := chatGatewayCoreTools(reg, nil)
-	want := []string{agent.FinalizeToolName, agent.SearchFamilyName, agent.CodeModeToolName, "read", "write", "edit", dianaWorkFamilyName}
+	want := []string{agent.FinalizeToolName, agent.SearchFamilyName, agent.BrowserToolFamilyName, agent.CodeModeToolName, "read", "write", "edit", dianaWorkFamilyName}
 	if strings.Join(core, ",") != strings.Join(want, ",") {
 		t.Fatalf("primary core tools = %#v, want %v", core, want)
 	}
 	// 发言者专属的工具（不在 SharedTools 里）不进核心层，留在尾部目录，保持前缀对谁都一样。
 	shared := map[string]bool{agent.FinalizeToolName: true, agent.SearchFamilyName: true, agent.CodeModeToolName: true, dianaWorkFamilyName: true}
-	if got := chatGatewayCoreTools(reg, shared); strings.Join(got, ",") != agent.FinalizeToolName+","+agent.SearchFamilyName+","+agent.CodeModeToolName+","+dianaWorkFamilyName {
+	if got := chatGatewayCoreTools(reg, shared); strings.Join(got, ",") != agent.FinalizeToolName+","+agent.SearchFamilyName+","+agent.BrowserToolFamilyName+","+agent.CodeModeToolName+","+dianaWorkFamilyName {
 		t.Fatalf("speaker-only tools leaked into core: %#v", got)
 	}
 
@@ -411,14 +411,14 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 		t.Fatal(err)
 	}
 	defs := runner.ToolDefinitions()
-	// 核心层：codemode、read、search 族、work 族、send，加按需目录的 tool_search /
+	// 核心层：browser、codemode、read、search、work、send，加按需目录的 tool_search /
 	// tools_execute；标准模式下写入跟着模式开着，write / edit 也在；cron 等其余工具都只在
 	// 目录里占一行。这里没开放工作区容器，bash 不在。
 	var names []string
 	for _, def := range defs {
 		names = append(names, def.Name)
 	}
-	want := []string{agent.CodeModeToolName, "edit", "read", agent.SearchFamilyName, dianaWorkFamilyName, "write", agent.ToolsLoadToolName, agent.ToolsExecuteToolName, agent.FinalizeToolName}
+	want := []string{agent.BrowserToolFamilyName, agent.CodeModeToolName, "edit", "read", agent.SearchFamilyName, dianaWorkFamilyName, "write", agent.ToolsLoadToolName, agent.ToolsExecuteToolName, agent.FinalizeToolName}
 	if strings.Join(names, ",") != strings.Join(want, ",") {
 		t.Fatalf("primary tool definitions = %v, want %v", names, want)
 	}
