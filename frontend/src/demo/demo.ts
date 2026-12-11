@@ -1440,9 +1440,9 @@ let demoWorkspaceNodes: DemoWorkspaceNode[] = [
 
 // 工作区容器：每个会话一个范围目录，路径第一段是范围名。最后一个范围是还没认出会话的旧范围。
 const demoBoxScopes = [
-  { scope: "s-5f1c2a9be03d7714", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "group:20240001", session_label: "群 20240001" },
+  { scope: "s-5f1c2a9be03d7714", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "group:100200001", session_label: "群 100200001" },
   { scope: "s-a07e44c1d9b2f630", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "private:10086", session_label: "私聊 10086" },
-  { scope: "s-c8ef2e63b42d1552" }
+  { scope: "s-00000000c0ffee01" }
 ];
 const demoBoxNodes: DemoWorkspaceNode[] = [
   { path: "s-5f1c2a9be03d7714/outputs", kind: "dir", modified: before(12) },
@@ -1450,11 +1450,11 @@ const demoBoxNodes: DemoWorkspaceNode[] = [
   { path: "s-5f1c2a9be03d7714/outputs/活跃度统计.csv", kind: "file", size: 2_310, modified: before(13), text: "日期,消息数\n09-20,812\n09-21,1033\n" },
   { path: "s-5f1c2a9be03d7714/inbox", kind: "dir", modified: before(40) },
   { path: "s-5f1c2a9be03d7714/inbox/论文.pdf", kind: "file", size: 1_482_113, modified: before(40) },
-  { path: "s-5f1c2a9be03d7714/solve_square.py", kind: "file", size: 412, modified: before(90), text: "import math\n\nprint(math.isqrt(1_000_000))\n" },
+  { path: "s-5f1c2a9be03d7714/square.py", kind: "file", size: 412, modified: before(90), text: "import math\n\nprint(math.isqrt(1_000_000))\n" },
   { path: "s-5f1c2a9be03d7714/.home", kind: "dir", modified: before(90) },
   { path: "s-5f1c2a9be03d7714/tmp", kind: "dir", modified: before(90) },
   { path: "s-a07e44c1d9b2f630/notes.md", kind: "file", size: 96, modified: before(300), text: "# 待办\n\n- 周五前把参考图发给画师\n" },
-  { path: "s-c8ef2e63b42d1552/paper.pdf", kind: "file", size: 902_331, modified: before(5000) }
+  { path: "s-00000000c0ffee01/旧资料.pdf", kind: "file", size: 902_331, modified: before(5000) }
 ];
 
 function demoBoxListing(scope: string, rel: string): Response {
