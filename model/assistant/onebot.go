@@ -381,6 +381,7 @@ func buildOutgoingSegments(msg OutgoingMessage) []map[string]any {
 				continue
 			}
 			data := cloneSegmentData(segment.Data)
+			delete(data, stickerOriginalFileKey)
 			if (segmentType == "image" || segmentType == "video") && strings.TrimSpace(data["cached_file"]) != "" {
 				data["file"] = data["cached_file"]
 			}
