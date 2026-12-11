@@ -5363,6 +5363,12 @@ export interface BillingAmount {
   output_tokens: number;
   cached_input_tokens: number;
   unpriced_calls: number;
+  /** 走包月套餐的调用，不计入 cost_micros。 */
+  plan_calls: number;
+  /** 套餐调用按开放平台价折算的参考值（微美元）。 */
+  plan_reference_micros: number;
+  /** 套餐调用里查不到参考价、没折算进去的次数。 */
+  plan_unrated_calls: number;
 }
 
 export interface BillingSlice extends BillingAmount {
@@ -5392,7 +5398,7 @@ export interface BillingOverview {
 }
 
 export interface BillingRate {
-  source: "override" | "models.dev";
+  source: "override" | "models.dev" | "plan-reference";
   provider?: string;
   input: number;
   output: number;
@@ -5414,7 +5420,13 @@ export interface BillingPriceRow {
   calls: number;
   cost_micros: number;
   unpriced_calls: number;
+  plan_calls?: number;
   priced: boolean;
+  /** 近 90 天有调用走了包月套餐：provider 是 models.dev 的套餐服务商，canonical 是对应的开放平台模型。 */
+  plan?: { provider: string; canonical?: string };
+  /** 对应开放平台模型的按量价，只作参考。 */
+  reference?: BillingCatalogPrice;
+  reference_provider?: string;
   rate?: BillingRate;
   catalog?: BillingCatalogPrice;
   catalog_provider?: string;
@@ -5442,7 +5454,7 @@ export function getBillingPrices(model = ""): Promise<{ settings: BillingSetting
   return requestJSON(`/api/assistant/billing/prices${suffix}`);
 }
 
-export function backfillBilling(days: number): Promise<{ filled_days: number }> {
+export function backfillBilling(days: number): Promise<{ filled_days: number; repriced_rows: number }> {
   return requestJSON(`/api/assistant/billing/backfill?days=${days}`, { method: "POST" });
 }
 

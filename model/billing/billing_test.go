@@ -112,3 +112,68 @@ func TestNormalizeFillsDefaultsAndValidates(t *testing.T) {
 		}
 	}
 }
+
+// 记账顺序：覆盖价 > 包月套餐 > 目录价。套餐调用不计花费，按开放平台价给参考值，
+// 不乘目录价倍率；对应模型查不到价时只记套餐、不折算。
+func TestChargePrecedenceAndPlanReference(t *testing.T) {
+	pricer := Pricer{
+		Settings: Settings{Multiplier: 0.5, Overrides: []PriceOverride{{Model: "glm-5.3", Input: 1}}},
+		Lookup:   fixedLookup(map[string]llm.ModelPrice{"k3": {Input: 100, Output: 100}, "glm-5.3": {Input: 100}}),
+		Plan: func(providerID, model string) (llm.PlanModel, bool) {
+			if providerID != "kimi" {
+				return llm.PlanModel{}, false
+			}
+			canonical := map[string]string{"k3": "moonshotai/kimi-k3", "glm-5.3": "zhipuai/glm-5.3"}[model]
+			return llm.PlanModel{Provider: "kimi-code-plan-cn", Canonical: canonical}, true
+		},
+		Reference: func(canonical string) (llm.ModelPrice, string, bool) {
+			return llm.ModelPrice{Input: 3, Output: 15, CacheRead: 0.3}, "moonshotai", canonical == "moonshotai/kimi-k3"
+		},
+	}
+	usage := Usage{Input: 1000, CachedInput: 400, Output: 100}
+
+	plan := pricer.Charge("kimi", "k3", usage)
+	// 600×3 + 400×0.3 + 100×15 = 3420，不乘 0.5。
+	if plan.Plan != "kimi-code-plan-cn" || plan.CostMicros != 0 || plan.Unpriced || plan.Reference == nil || plan.ReferenceMicros != 3420 || plan.Reference.Source != SourcePlanReference {
+		t.Fatalf("plan = %#v", plan)
+	}
+	// 覆盖价优先于套餐：填了就是实际成交价。
+	if override := pricer.Charge("kimi", "glm-5.3", usage); override.Plan != "" || override.Rate == nil || override.CostMicros != 1000 {
+		t.Fatalf("override = %#v", override)
+	}
+	// 别的供应商调同名模型照目录价算。
+	if catalog := pricer.Charge("relay", "k3", usage); catalog.Plan != "" || catalog.CostMicros != (100*1000+100*100)/2 {
+		t.Fatalf("catalog = %#v", catalog)
+	}
+	unrated := Pricer{Plan: pricer.Plan, Reference: pricer.Reference}.Charge("kimi", "kimi-for-coding", usage)
+	if unrated.Plan == "" || unrated.Reference != nil || unrated.Unpriced {
+		t.Fatalf("unrated = %#v", unrated)
+	}
+	var row DailyRow
+	row.AddCharge(plan, 1)
+	row.AddCharge(unrated, 2)
+	row.AddCharge(Charge{Unpriced: true}, 1)
+	if row.PlanCalls != 3 || row.PlanReferenceMicros != 3420 || row.PlanUnratedCalls != 2 || row.UnpricedCalls != 1 || row.CostMicros != 0 {
+		t.Fatalf("row = %#v", row)
+	}
+}
+
+// 合计重算：按次价乘次数，长上下文分档按平均每次的输入判断。
+func TestChargeCallsUsesPerCallAverage(t *testing.T) {
+	pricer := Pricer{
+		Settings: Settings{Overrides: []PriceOverride{{Model: "per-call", Input: 1, PerCall: 0.01}}},
+		Lookup: fixedLookup(map[string]llm.ModelPrice{
+			"tiered": {Input: 1, Over200K: &llm.ModelPriceTier{Input: 2}},
+		}),
+	}
+	if got := pricer.ChargeCalls("", "per-call", Usage{Input: 1000}, 3); got.CostMicros != 1000+30_000 {
+		t.Fatalf("per-call = %d", got.CostMicros)
+	}
+	// 两次各 15 万：合计 30 万超线，但每次都没超，按低档。
+	if got := pricer.ChargeCalls("", "tiered", Usage{Input: 300_000}, 2); got.CostMicros != 300_000 {
+		t.Fatalf("tier low = %d", got.CostMicros)
+	}
+	if got := pricer.ChargeCalls("", "tiered", Usage{Input: 500_000}, 2); got.CostMicros != 1_000_000 {
+		t.Fatalf("tier high = %d", got.CostMicros)
+	}
+}

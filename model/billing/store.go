@@ -27,6 +27,28 @@ type DailyRow struct {
 	CachedInputTokens int64  `json:"cached_input_tokens"`
 	CostMicros        int64  `json:"cost_micros"`
 	UnpricedCalls     int64  `json:"unpriced_calls"`
+	// PlanCalls 是走包月套餐的调用，不计入 CostMicros；PlanReferenceMicros 是它们按
+	// 开放平台价折算的参考值，PlanUnratedCalls 是其中查不到参考价、没折算进去的。
+	PlanCalls           int64 `json:"plan_calls"`
+	PlanReferenceMicros int64 `json:"plan_reference_micros"`
+	PlanUnratedCalls    int64 `json:"plan_unrated_calls"`
+}
+
+// AddCharge 把 calls 次调用的记账结果计进这一行（不含 Calls 和 token）。
+func (r *DailyRow) AddCharge(charge Charge, calls int64) {
+	switch {
+	case charge.Plan != "":
+		r.PlanCalls += calls
+		if charge.Reference != nil {
+			r.PlanReferenceMicros += charge.ReferenceMicros
+		} else {
+			r.PlanUnratedCalls += calls
+		}
+	case charge.Unpriced:
+		r.UnpricedCalls += calls
+	default:
+		r.CostMicros += charge.CostMicros
+	}
 }
 
 // SpendFilter 限定汇总的范围，空字段不限。

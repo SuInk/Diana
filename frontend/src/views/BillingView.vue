@@ -68,6 +68,12 @@
           <span>{{ formatCount(overview.window.unpriced_calls) }} 次调用没有单价，未计入金额</span>
           <button type="button" class="link-button" @click="tab = 'prices'">补单价</button>
         </p>
+        <p v-if="overview?.window.plan_calls" class="plan-note">
+          <Package :size="14" aria-hidden="true" />
+          <span>
+            {{ formatCount(overview.window.plan_calls) }} 次调用走包月套餐，不计入花费；按开放平台价折算约 <strong>{{ money(overview.window.plan_reference_micros) }}</strong>（仅供参考）<template v-if="overview.window.plan_unrated_calls">，其中 {{ formatCount(overview.window.plan_unrated_calls) }} 次查不到参考价未折算</template>
+          </span>
+        </p>
 
         <section class="card">
           <div class="card-header"><h2>{{ weekly ? "每周花费" : "每日花费" }}</h2></div>
@@ -110,6 +116,7 @@
                   <td>
                     <span class="mono">{{ row.key || "未知模型" }}</span>
                     <small v-if="row.unpriced_calls" class="warn-text">{{ formatCount(row.unpriced_calls) }} 次未定价</small>
+                    <small v-if="row.plan_calls">{{ planFoot(row) }}</small>
                     <small class="narrow-only">{{ share(row.cost_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
                   </td>
                   <td><strong>{{ money(row.cost_micros) }}</strong></td>
@@ -134,7 +141,7 @@
                 <tbody>
                   <tr v-for="row in overview?.by_provider ?? []" :key="row.key">
                     <td>
-                      <template v-if="row.key">{{ row.name || row.key }}</template>
+                      <template v-if="row.key">{{ row.name || row.key }}<small v-if="row.plan_calls">{{ planFoot(row) }}</small></template>
                       <template v-else>未记录供应商<small>直连调用，或计费上线前的记录</small></template>
                     </td>
                     <td><strong>{{ money(row.cost_micros) }}</strong></td>
@@ -229,7 +236,7 @@
                 <AppSelect id="billing-backfill" v-model="backfillDays" :options="backfillOptions" />
                 <button class="btn" type="button" :disabled="backfilling" @click="runBackfill">{{ backfilling ? "补齐中…" : "补齐" }}</button>
               </div>
-              <span class="hint">只补账本里完全没有记录的日子，按现在的单价折算；受调用日志保留期限制</span>
+              <span class="hint">从调用日志补账本里完全没有记录的日子，并按现在的单价和套餐识别重算整行未定价的记录；受调用日志保留期限制</span>
             </div>
           </div>
         </section>
@@ -237,7 +244,7 @@
         <section class="card">
           <div class="card-header">
             <h2>模型单价</h2>
-            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次 models.dev 原厂价</span>
+            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（不计入花费），最后用 models.dev 原厂价</span>
           </div>
           <div class="card-body">
             <form class="add-override" @submit.prevent="startOverride(newModel)">
@@ -249,15 +256,25 @@
                 <thead><tr><th>模型</th><th>近 90 天</th><th>来源</th><th>输入</th><th>输出</th><th>缓存读</th><th>按次</th><th /></tr></thead>
                 <tbody>
                   <template v-for="row in priceRows" :key="row.model">
-                    <tr :class="{ unpriced: !row.priced && !draftOverride(row.model) }">
+                    <tr :class="{ unpriced: !row.priced && !row.plan && !draftOverride(row.model) }">
                       <td><span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note">{{ draftOverride(row.model)?.note }}</small></td>
                       <td>{{ row.calls ? `${formatCount(row.calls)} 次 · ${money(row.cost_micros)}` : "—" }}</td>
                       <td>
                         <span v-if="draftOverride(row.model)" class="badge accent">手动覆盖</span>
+                        <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，不计入花费`">包月套餐 · {{ row.plan.provider }}</span>
                         <span v-else-if="row.catalog" class="badge" :title="`models.dev 采信 ${row.catalog_provider} 的标价`">models.dev · {{ row.catalog_provider }}<template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
                         <span v-else class="badge warn">未定价</span>
                       </td>
-                      <template v-if="effectivePrice(row)">
+                      <template v-if="row.plan && !draftOverride(row.model)">
+                        <template v-if="row.reference">
+                          <td class="muted" :title="referenceTitle(row)">参考 {{ unit(row.reference.input) }}</td>
+                          <td class="muted" :title="referenceTitle(row)">{{ unit(row.reference.output) }}</td>
+                          <td class="muted" :title="referenceTitle(row)">{{ unit(row.reference.cache_read) }}</td>
+                          <td class="muted">—</td>
+                        </template>
+                        <td v-else colspan="4" class="muted">套餐内不计花费；查不到对应的按量价，不折算</td>
+                      </template>
+                      <template v-else-if="effectivePrice(row)">
                         <td>{{ unit(effectivePrice(row)!.input) }}</td>
                         <td>{{ unit(effectivePrice(row)!.output) }}</td>
                         <td>{{ unit(effectivePrice(row)!.cache_read) }}</td>
@@ -300,7 +317,7 @@
 
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { CalendarDays, CalendarRange, CircleHelp, Plus, Receipt, RefreshCw, Save } from "@lucide/vue";
+import { CalendarDays, CalendarRange, CircleHelp, Package, Plus, Receipt, RefreshCw, Save } from "@lucide/vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import DateRangePicker from "../components/DateRangePicker.vue";
 import EmptyState from "../components/EmptyState.vue";
@@ -441,7 +458,17 @@ const priceRows = computed(() => {
   }
   return rows;
 });
-const unpricedModels = computed(() => prices.value.filter((row) => !row.priced && row.calls > 0 && !draftOverride(row.model)).length);
+const unpricedModels = computed(() => prices.value.filter((row) => !row.priced && !row.plan && row.calls > 0 && !draftOverride(row.model)).length);
+
+function planFoot(amount: BillingAmount): string {
+  const reference = amount.plan_reference_micros ? ` · 按量约 ${money(amount.plan_reference_micros)}` : "";
+  return `套餐内 ${formatCount(amount.plan_calls)} 次${reference}`;
+}
+
+function referenceTitle(row: BillingPriceRow): string {
+  const canonical = row.plan?.canonical ? `${row.plan.canonical}，` : "";
+  return `按量折算参考价：${canonical}取 ${row.reference_provider ?? "models.dev"} 的标价，只用来估算套餐值多少，不计入花费`;
+}
 
 function draftOverride(model: string): BillingPriceOverride | undefined {
   return draft.value?.overrides.find((item) => item.model.toLowerCase() === model.toLowerCase());
@@ -589,7 +616,11 @@ async function runBackfill(): Promise<void> {
   backfilling.value = true;
   try {
     const result = await backfillBilling(Number(backfillDays.value));
-    toastSuccess(result.filled_days ? `已补齐 ${result.filled_days} 天的记录` : "没有需要补齐的日子");
+    const parts = [
+      result.filled_days ? `补齐 ${result.filled_days} 天的记录` : "",
+      result.repriced_rows ? `重算 ${result.repriced_rows} 条未定价的记录` : ""
+    ].filter(Boolean);
+    toastSuccess(parts.length ? `已${parts.join("，")}` : "没有需要补齐或重算的记录");
     await Promise.all([loadOverview(), loadPrices()]);
   } catch (cause) {
     toastError(cause instanceof Error ? cause.message : "补齐失败");
@@ -615,6 +646,8 @@ onMounted(() => { void loadAll(); });
   .billing-stats > :first-child:nth-last-child(3) { grid-column: 1 / -1; }
 }
 .unpriced-note { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--warn); }
+.plan-note { display: flex; align-items: center; gap: 6px; margin: 0; font-size: 12.5px; color: var(--muted); }
+.plan-note strong { color: var(--text); font-weight: 600; }
 .link-button { border: 0; padding: 0; background: none; color: var(--accent-strong); font: inherit; cursor: pointer; text-decoration: underline; text-underline-offset: 2px; }
 .warn-text { color: var(--warn) !important; }
 .table-wrap { overflow-x: auto; container-type: inline-size; }

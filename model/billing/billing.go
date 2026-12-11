@@ -35,6 +35,9 @@ const DefaultCNYPerUSD = 7.2
 const (
 	SourceOverride  = "override"
 	SourceModelsDev = "models.dev"
+	// SourcePlanReference 是包月套餐调用的按量折算参考价：取开放平台同款模型的
+	// models.dev 原厂价，不乘倍率，只给参考值，不计入花费。
+	SourcePlanReference = "plan-reference"
 )
 
 // Settings 是整个实例共用的计费设置。价格按模型算，与机器人无关，所以不分机器人存。
@@ -141,10 +144,17 @@ type Rate struct {
 // LookupFunc 按模型名查目录价，测试里可以换掉。
 type LookupFunc func(model string) (llm.ModelPrice, string, bool)
 
+// PlanFunc 判断某个供应商（配置档 ID）调这个模型是不是走包月套餐。
+type PlanFunc func(providerID, model string) (llm.PlanModel, bool)
+
 // Pricer 按设置给模型定价。零值可用，查的是内置 models.dev 快照。
 type Pricer struct {
 	Settings Settings
 	Lookup   LookupFunc
+	// Plan 为空时不识别包月套餐，查不到价的一律算未定价。
+	Plan PlanFunc
+	// Reference 查套餐模型对应开放平台模型的按量价，为空时用内置快照。
+	Reference LookupFunc
 }
 
 // RateFor 返回模型的单价；ok 为 false 表示未定价。
@@ -153,10 +163,8 @@ func (p Pricer) RateFor(model string) (Rate, bool) {
 	if model == "" {
 		return Rate{}, false
 	}
-	for _, item := range p.Settings.Overrides {
-		if strings.EqualFold(item.Model, model) {
-			return Rate{Source: SourceOverride, Input: item.Input, Output: item.Output, CacheRead: item.CacheRead, PerCall: item.PerCall}, true
-		}
+	if rate, ok := p.overrideRate(model); ok {
+		return rate, true
 	}
 	lookup := p.Lookup
 	if lookup == nil {
@@ -172,6 +180,95 @@ func (p Pricer) RateFor(model string) (Rate, bool) {
 	}
 	return Rate{
 		Source: SourceModelsDev, Provider: provider, Multiplier: multiplier,
+		Input: price.Input, Output: price.Output, CacheRead: price.CacheRead, over200K: price.Over200K,
+	}, true
+}
+
+func (p Pricer) overrideRate(model string) (Rate, bool) {
+	for _, item := range p.Settings.Overrides {
+		if strings.EqualFold(item.Model, model) {
+			return Rate{Source: SourceOverride, Input: item.Input, Output: item.Output, CacheRead: item.CacheRead, PerCall: item.PerCall}, true
+		}
+	}
+	return Rate{}, false
+}
+
+// Charge 是一次调用的记账结果，三选一：有单价（Rate 非空）、包月套餐（Plan 非空）、
+// 未定价（Unpriced）。
+type Charge struct {
+	CostMicros int64
+	Rate       *Rate
+	Unpriced   bool
+	// Plan 是套餐服务商 ID。套餐调用不计入花费，只在 Reference 非空时给一个按量折算的
+	// 参考值 ReferenceMicros；Reference 为空表示对应的开放平台模型也查不到价。
+	Plan            string
+	ReferenceMicros int64
+	Reference       *Rate
+}
+
+// Charge 给一次调用记账。手动覆盖价优先——填了就是实际成交价，套餐也照它算；其次认
+// 包月套餐；最后才查 models.dev 目录价。套餐要先于目录价判断，否则 glm-5.3 这种开放
+// 平台也卖的模型会被按量计价。
+func (p Pricer) Charge(providerID, model string, usage Usage) Charge {
+	return p.ChargeCalls(providerID, model, usage, 1)
+}
+
+// ChargeCalls 给同一供应商、同一模型的 calls 次调用合计记账，usage 是这些调用的合计。
+// 长上下文分档按平均每次的输入判断，按次价乘次数；单次调用时与 Charge 完全一致。
+func (p Pricer) ChargeCalls(providerID, model string, usage Usage, calls int64) Charge {
+	model = strings.TrimSpace(model)
+	calls = max(calls, 1)
+	if rate, ok := p.overrideRate(model); ok && model != "" {
+		cost, applied := rate.costCalls(usage, calls)
+		return Charge{CostMicros: cost, Rate: &applied}
+	}
+	if p.Plan != nil && model != "" {
+		if plan, ok := p.Plan(strings.TrimSpace(providerID), model); ok {
+			charge := Charge{Plan: plan.Provider}
+			if rate, ok := p.referenceRate(plan.Canonical); ok {
+				charge.ReferenceMicros, rate = rate.costCalls(usage, calls)
+				charge.Reference = &rate
+			}
+			return charge
+		}
+	}
+	rate, ok := p.RateFor(model)
+	if !ok {
+		return Charge{Unpriced: true}
+	}
+	cost, applied := rate.costCalls(usage, calls)
+	return Charge{CostMicros: cost, Rate: &applied}
+}
+
+func (r Rate) costCalls(usage Usage, calls int64) (int64, Rate) {
+	if calls <= 1 {
+		return r.Cost(usage)
+	}
+	if r.over200K != nil && usage.Input/calls <= longContextThreshold {
+		r.over200K = nil
+	}
+	perCall := r.PerCall
+	r.PerCall = 0
+	// 平均输入超过分档线时合计必然也超过，Cost 会换到高一档；按次价单独乘次数。
+	cost, applied := r.Cost(usage)
+	applied.PerCall = perCall
+	return cost + int64(math.Round(perCall*MicrosPerUSD*float64(calls))), applied
+}
+
+func (p Pricer) referenceRate(canonical string) (Rate, bool) {
+	if strings.TrimSpace(canonical) == "" {
+		return Rate{}, false
+	}
+	lookup := p.Reference
+	if lookup == nil {
+		lookup = llm.LookupCanonicalPrice
+	}
+	price, provider, ok := lookup(canonical)
+	if !ok {
+		return Rate{}, false
+	}
+	return Rate{
+		Source: SourcePlanReference, Provider: provider,
 		Input: price.Input, Output: price.Output, CacheRead: price.CacheRead, over200K: price.Over200K,
 	}, true
 }

@@ -6,6 +6,7 @@ package webui
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -13,6 +14,7 @@ import (
 
 	"github.com/SuInk/diana/model/billing"
 	"github.com/SuInk/diana/model/llm"
+	"github.com/SuInk/diana/model/storage"
 	"github.com/gin-gonic/gin"
 )
 
@@ -20,11 +22,25 @@ import (
 // 金额一律以微美元整数下发，币种换算交给前端，免得两边各算一遍对不上。
 
 type billingBackfiller interface {
-	BackfillBillingDaily(ctx context.Context, pricer billing.Pricer, since, until time.Time) (int, error)
+	BackfillBillingDaily(ctx context.Context, pricer billing.Pricer, since, until time.Time) (storage.BackfillResult, error)
 }
 
 type billingSettingsInvalidator interface {
 	InvalidateBillingSettings()
+}
+
+// billingPlanResolver 由运行时实现：按供应商配置档的 API 地址认包月套餐。
+type billingPlanResolver interface {
+	BillingPlanFor(providerID, model string) (llm.PlanModel, bool)
+}
+
+// billingPricer 是带套餐识别的定价器；运行时不在（测试、未启动）时不认套餐。
+func (h *BotHandler) billingPricer(settings billing.Settings) billing.Pricer {
+	pricer := billing.Pricer{Settings: settings}
+	if resolver, ok := h.runtime.(billingPlanResolver); ok {
+		pricer.Plan = resolver.BillingPlanFor
+	}
+	return pricer
 }
 
 func (h *BotHandler) registerBillingRoutes(router gin.IRouter, base string) {
@@ -89,9 +105,16 @@ type billingAmount struct {
 	OutputTokens      int64 `json:"output_tokens"`
 	CachedInputTokens int64 `json:"cached_input_tokens"`
 	UnpricedCalls     int64 `json:"unpriced_calls"`
+	// 包月套餐的调用不计入 CostMicros，按量折算的参考值单独给。
+	PlanCalls           int64 `json:"plan_calls"`
+	PlanReferenceMicros int64 `json:"plan_reference_micros"`
+	PlanUnratedCalls    int64 `json:"plan_unrated_calls"`
 }
 
 func (a *billingAmount) add(row billing.DailyRow) {
+	a.PlanCalls += row.PlanCalls
+	a.PlanReferenceMicros += row.PlanReferenceMicros
+	a.PlanUnratedCalls += row.PlanUnratedCalls
 	a.CostMicros += row.CostMicros
 	a.Calls += row.Calls
 	a.InputTokens += row.InputTokens
@@ -284,9 +307,15 @@ func sortedBillingSlices(items map[string]*billingSlice) []billingSlice {
 type billingPriceRow struct {
 	Model string `json:"model"`
 	// Calls 和 CostMicros 是近 90 天的用量，按它排序，常用模型排在前面。
-	Calls         int64                  `json:"calls"`
-	CostMicros    int64                  `json:"cost_micros"`
-	UnpricedCalls int64                  `json:"unpriced_calls"`
+	Calls         int64 `json:"calls"`
+	CostMicros    int64 `json:"cost_micros"`
+	UnpricedCalls int64 `json:"unpriced_calls"`
+	PlanCalls     int64 `json:"plan_calls"`
+	// Plan 非空表示近 90 天有调用走了包月套餐；Reference 是对应开放平台模型的按量价，
+	// 只作参考。
+	Plan          *llm.PlanModel         `json:"plan,omitempty"`
+	Reference     *llm.ModelPrice        `json:"reference,omitempty"`
+	ReferenceFrom string                 `json:"reference_provider,omitempty"`
 	Priced        bool                   `json:"priced"`
 	Rate          *billing.Rate          `json:"rate,omitempty"`
 	Catalog       *llm.ModelPrice        `json:"catalog,omitempty"`
@@ -314,6 +343,7 @@ func (h *BotHandler) billingPrices(c *gin.Context) {
 		return
 	}
 	byModel := map[string]*billingPriceRow{}
+	providersByModel := map[string][]string{}
 	order := []string{}
 	add := func(model string) *billingPriceRow {
 		key := strings.ToLower(strings.TrimSpace(model))
@@ -331,6 +361,11 @@ func (h *BotHandler) billingPrices(c *gin.Context) {
 			item.Calls += row.Calls
 			item.CostMicros += row.CostMicros
 			item.UnpricedCalls += row.UnpricedCalls
+			item.PlanCalls += row.PlanCalls
+			key := strings.ToLower(item.Model)
+			if !slices.Contains(providersByModel[key], row.ProviderID) {
+				providersByModel[key] = append(providersByModel[key], row.ProviderID)
+			}
 		}
 	}
 	for index := range settings.Overrides {
@@ -340,10 +375,22 @@ func (h *BotHandler) billingPrices(c *gin.Context) {
 		}
 	}
 	add(c.Query("model"))
-	pricer := billing.Pricer{Settings: settings}
+	pricer := h.billingPricer(settings)
 	out := make([]billingPriceRow, 0, len(order))
 	for _, key := range order {
 		item := byModel[key]
+		for _, providerID := range providersByModel[key] {
+			if pricer.Plan == nil {
+				break
+			}
+			if plan, ok := pricer.Plan(providerID, item.Model); ok {
+				item.Plan = &plan
+				if price, provider, ok := llm.LookupCanonicalPrice(plan.Canonical); ok && plan.Canonical != "" {
+					item.Reference, item.ReferenceFrom = &price, provider
+				}
+				break
+			}
+		}
 		if rate, ok := pricer.RateFor(item.Model); ok {
 			item.Priced, item.Rate = true, &rate
 		}
@@ -383,7 +430,7 @@ func (h *BotHandler) billingBackfill(c *gin.Context) {
 	}
 	now := time.Now().Local()
 	since := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, now.Location()).AddDate(0, 0, -(days - 1))
-	filled, err := backfiller.BackfillBillingDaily(ctx, billing.Pricer{Settings: settings}, since, now)
+	result, err := backfiller.BackfillBillingDaily(ctx, h.billingPricer(settings), since, now)
 	if err != nil {
 		h.writeError(c, http.StatusInternalServerError, "billing_backfill", err, "", nil)
 		return
@@ -391,5 +438,5 @@ func (h *BotHandler) billingBackfill(c *gin.Context) {
 	if invalidator, ok := h.runtime.(billingSettingsInvalidator); ok {
 		invalidator.InvalidateBillingSettings()
 	}
-	c.JSON(http.StatusOK, gin.H{"filled_days": filled})
+	c.JSON(http.StatusOK, result)
 }

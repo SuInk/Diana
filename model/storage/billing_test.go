@@ -5,6 +5,7 @@ package storage
 
 import (
 	"context"
+	"database/sql"
 	"path/filepath"
 	"testing"
 	"time"
@@ -138,11 +139,9 @@ func TestBackfillBillingDailyFillsOnlyMissingDays(t *testing.T) {
 	}}
 	since, until := day1.Add(-12*time.Hour), day2.Add(12*time.Hour)
 	for range 2 {
-		filled, err := store.BackfillBillingDaily(ctx, pricer, since, until)
-		if err != nil {
+		if _, err := store.BackfillBillingDaily(ctx, pricer, since, until); err != nil {
 			t.Fatal(err)
 		}
-		_ = filled
 	}
 	rows, err := store.BillingDaily(ctx, billing.SpendFilter{}, day1.Format(billing.DayLayout), day2.Format(billing.DayLayout))
 	if err != nil {
@@ -167,5 +166,130 @@ func TestBackfillBillingDailyFillsOnlyMissingDays(t *testing.T) {
 	}
 	if day1Cost != 2000+42 || day1Unpriced != 1 || day1Calls != 3 || day2Cost != 5 || privateGroup || !providerKept {
 		t.Fatalf("day1 cost=%d unpriced=%d calls=%d day2=%d privateGroup=%v rows=%#v", day1Cost, day1Unpriced, day1Calls, day2Cost, privateGroup, rows)
+	}
+}
+
+// 套餐调用：补日志时认出套餐（日志里记了 cost_plan 的照用），整行未定价的旧行重算成
+// 套餐或覆盖价；部分未定价的行拆不开，不动。反复补齐结果不变。
+func TestBackfillBillingDailyPlanAndReprice(t *testing.T) {
+	store := newBillingTestStore(t)
+	ctx := context.Background()
+	day1 := time.Date(2026, 12, 1, 12, 0, 0, 0, time.Local)
+	day2 := day1.AddDate(0, 0, 1)
+	entries := []applog.Entry{
+		{Action: "llm_usage", CreatedAt: day1, Metadata: map[string]any{"profile_id": "qq", "model": "k3", "provider_id": "kimi", "input_tokens": 1000, "output_tokens": 100}},
+		{Action: "llm_usage", CreatedAt: day1, Metadata: map[string]any{"profile_id": "qq", "model": "k3", "provider_id": "kimi", "input_tokens": 1, "cost_plan": "kimi-code-plan-cn", "plan_reference_micros": 7}},
+	}
+	for _, entry := range entries {
+		entry.Kind, entry.Level, entry.Message = applog.KindOperation, applog.LevelInfo, "x"
+		if err := store.AppendLog(ctx, entry); err != nil {
+			t.Fatal(err)
+		}
+	}
+	day := day2.Format(billing.DayLayout)
+	old := []billing.DailyRow{
+		// 上线当天按旧规则记成了未定价的套餐调用。
+		{Day: day, ProfileID: "qq", Model: "k3", ProviderID: "kimi", Calls: 2, InputTokens: 2000, OutputTokens: 200, UnpricedCalls: 2},
+		// 之后才填了覆盖价的模型。
+		{Day: day, ProfileID: "qq", Model: "custom", Calls: 1, InputTokens: 1000, UnpricedCalls: 1},
+		// 只有一部分未定价：拆不开，不动。
+		{Day: day, ProfileID: "qq", Model: "custom", Purpose: "reply", Calls: 2, InputTokens: 1000, CostMicros: 9, UnpricedCalls: 1},
+		// 仍然查不到价的保持未定价。
+		{Day: day, ProfileID: "qq", Model: "mystery", Calls: 1, InputTokens: 10, UnpricedCalls: 1},
+	}
+	for _, row := range old {
+		if err := store.AddBillingDaily(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	pricer := billing.Pricer{
+		Settings: billing.Settings{Overrides: []billing.PriceOverride{{Model: "custom", Input: 1, PerCall: 0.001}}},
+		Lookup:   func(string) (llm.ModelPrice, string, bool) { return llm.ModelPrice{}, "", false },
+		Plan: func(providerID, model string) (llm.PlanModel, bool) {
+			if providerID == "kimi" && model == "k3" {
+				return llm.PlanModel{Provider: "kimi-code-plan-cn", Canonical: "moonshotai/kimi-k3"}, true
+			}
+			return llm.PlanModel{}, false
+		},
+		Reference: func(canonical string) (llm.ModelPrice, string, bool) {
+			return llm.ModelPrice{Input: 3, Output: 15}, "moonshotai", canonical == "moonshotai/kimi-k3"
+		},
+	}
+	since, until := day1.Add(-12*time.Hour), day2.Add(12*time.Hour)
+	first, err := store.BackfillBillingDaily(ctx, pricer, since, until)
+	if err != nil || first.FilledDays != 1 || first.RepricedRows != 2 {
+		t.Fatalf("first = %#v %v", first, err)
+	}
+	second, err := store.BackfillBillingDaily(ctx, pricer, since, until)
+	if err != nil || second.FilledDays != 0 || second.RepricedRows != 0 {
+		t.Fatalf("second = %#v %v", second, err)
+	}
+	rows, err := store.BillingDaily(ctx, billing.SpendFilter{}, day1.Format(billing.DayLayout), day)
+	if err != nil {
+		t.Fatal(err)
+	}
+	find := func(day, model, purpose string) billing.DailyRow {
+		for _, row := range rows {
+			if row.Day == day && row.Model == model && row.Purpose == purpose {
+				return row
+			}
+		}
+		t.Fatalf("missing %s %s %q in %#v", day, model, purpose, rows)
+		return billing.DailyRow{}
+	}
+	// 日志补的一天：一条按现规则认成套餐（1000×3+100×15=4500），一条照日志里的 7。
+	if got := find(day1.Format(billing.DayLayout), "k3", ""); got.PlanCalls != 2 || got.PlanReferenceMicros != 4500+7 || got.CostMicros != 0 || got.UnpricedCalls != 0 {
+		t.Fatalf("day1 k3 = %#v", got)
+	}
+	// 重算：2000×3+200×15=9000。
+	if got := find(day, "k3", ""); got.PlanCalls != 2 || got.PlanReferenceMicros != 9000 || got.UnpricedCalls != 0 || got.CostMicros != 0 {
+		t.Fatalf("day2 k3 = %#v", got)
+	}
+	// 覆盖价：1000×1 + 按次 0.001 美元 = 2000。
+	if got := find(day, "custom", ""); got.CostMicros != 2000 || got.UnpricedCalls != 0 {
+		t.Fatalf("custom = %#v", got)
+	}
+	if got := find(day, "custom", "reply"); got.CostMicros != 9 || got.UnpricedCalls != 1 {
+		t.Fatalf("partial row should stay = %#v", got)
+	}
+	if got := find(day, "mystery", ""); got.UnpricedCalls != 1 {
+		t.Fatalf("mystery = %#v", got)
+	}
+}
+
+// v0.9.19 建的汇总表没有套餐三列，打开时补上，旧数据保留。
+func TestBillingSchemaAddsPlanColumns(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "old.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.Exec(`CREATE TABLE llm_cost_daily (
+  day TEXT NOT NULL, profile_id TEXT NOT NULL DEFAULT '', platform TEXT NOT NULL DEFAULT '', group_id TEXT NOT NULL DEFAULT '',
+  purpose TEXT NOT NULL DEFAULT '', model TEXT NOT NULL DEFAULT '', provider_id TEXT NOT NULL DEFAULT '', provider_name TEXT NOT NULL DEFAULT '',
+  calls INTEGER NOT NULL DEFAULT 0, input_tokens INTEGER NOT NULL DEFAULT 0, output_tokens INTEGER NOT NULL DEFAULT 0,
+  cached_input_tokens INTEGER NOT NULL DEFAULT 0, cost_micros INTEGER NOT NULL DEFAULT 0, unpriced_calls INTEGER NOT NULL DEFAULT 0,
+  updated_at INTEGER NOT NULL, PRIMARY KEY (day, profile_id, platform, group_id, purpose, model, provider_id));
+INSERT INTO llm_cost_daily (day, model, calls, cost_micros, updated_at) VALUES ('2026-12-01', 'old', 3, 11, 0);`); err != nil {
+		t.Fatal(err)
+	}
+	_ = db.Close()
+	store, err := NewSQLiteStore(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	ctx := context.Background()
+	if err := store.AddBillingDaily(ctx, billing.DailyRow{Day: "2026-12-01", Model: "k3", Calls: 1, PlanCalls: 1, PlanReferenceMicros: 5}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := store.BillingDaily(ctx, billing.SpendFilter{}, "2026-12-01", "2026-12-01")
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("rows = %#v %v", rows, err)
+	}
+	for _, row := range rows {
+		if row.Model == "old" && (row.Calls != 3 || row.CostMicros != 11 || row.PlanCalls != 0) || row.Model == "k3" && row.PlanReferenceMicros != 5 {
+			t.Fatalf("row = %#v", row)
+		}
 	}
 }
