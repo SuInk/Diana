@@ -101,7 +101,7 @@ func (t *dianaVideoTool) Run(ctx context.Context, input map[string]any) (string,
 	if err != nil {
 		return "", err
 	}
-	result, err := t.enqueue(ctx, request)
+	result, start, err := t.enqueue(ctx, request)
 	var quotaErr *mediaGenerationQuotaError
 	if errors.As(err, &quotaErr) {
 		// 超限是明确的业务结果，不是工具故障：给模型一句能照念的话，别让它去重试。
@@ -126,6 +126,8 @@ func (t *dianaVideoTool) Run(ctx context.Context, input map[string]any) (string,
 			result.Announced = true
 		}
 	}
+	// 开场白发完才放后台任务跑，免得成品抢在开场白前面发出去。
+	start()
 	body, err := json.Marshal(result)
 	if err != nil {
 		return "", err
@@ -197,17 +199,17 @@ func (t *dianaVideoTool) taskTimeout() time.Duration {
 	return timeout + dianaVideoTimeoutGrace
 }
 
-func (t *dianaVideoTool) enqueue(ctx context.Context, request dianaVideoRequest) (dianaVideoToolResult, error) {
+func (t *dianaVideoTool) enqueue(ctx context.Context, request dianaVideoRequest) (dianaVideoToolResult, func(), error) {
 	taskKey := dianaVideoTaskKey(t.event, request)
 	result := dianaVideoToolResult{OK: true, Queued: true, Mode: request.mode()}
 	// 同样的任务已经在跑就直接复用，不占次数。
 	if duplicate, ok := t.runtime.duplicatePluginTask(t.event, PluginTask{Key: taskKey}); ok {
 		result.TaskID, result.Reused = duplicate.ID, true
-		return result, nil
+		return result, noopStart, nil
 	}
 	quota, err := t.runtime.reserveMediaGeneration(ctx, t.event, MediaGenerationVideo, 1)
 	if err != nil {
-		return dianaVideoToolResult{}, err
+		return dianaVideoToolResult{}, noopStart, err
 	}
 	request.quota = quota
 	task := PluginTask{
@@ -229,29 +231,28 @@ func (t *dianaVideoTool) enqueue(ctx context.Context, request dianaVideoRequest)
 	reservation := t.runtime.reservePluginTasksForTurn(ctx, t.event, []PluginTask{task})
 	if !reservation.handled {
 		quota.release()
-		return dianaVideoToolResult{}, fmt.Errorf("视频任务无法启动")
+		return dianaVideoToolResult{}, noopStart, fmt.Errorf("视频任务无法启动")
 	}
 	if len(reservation.reserved) > 0 {
 		result.TaskID = reservation.reserved[0].id
+		result.Note = "任务已受理，视频还没生成出来；完成后运行时会自动发送。回复里只说准备生成什么，不要描述成品。"
 		if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
 			sink.deferTask(
 				func() { t.runtime.startPluginTaskReservation(reservation) },
 				func() { t.runtime.cancelPluginTaskReservation(reservation) },
 			)
-		} else {
-			t.runtime.startPluginTaskReservation(reservation)
+			return result, noopStart, nil
 		}
-		result.Note = "任务已受理，视频还没生成出来；完成后运行时会自动发送。回复里只说准备生成什么，不要描述成品。"
-		return result, nil
+		return result, func() { t.runtime.startPluginTaskReservation(reservation) }, nil
 	}
 	// 查重和预约之间同样的任务刚被别人受理：复用它，这边的预占退回。
 	quota.release()
 	if len(reservation.duplicates) > 0 {
 		result.TaskID = reservation.duplicates[0].ID
 		result.Reused = true
-		return result, nil
+		return result, noopStart, nil
 	}
-	return dianaVideoToolResult{}, fmt.Errorf("视频任务无法启动")
+	return dianaVideoToolResult{}, noopStart, fmt.Errorf("视频任务无法启动")
 }
 
 func dianaVideoStartedMessage(request dianaVideoRequest, result dianaVideoToolResult) string {
