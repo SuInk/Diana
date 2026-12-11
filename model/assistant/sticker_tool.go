@@ -383,7 +383,7 @@ func (t *dianaStickerTool) deliver(ctx context.Context, selected stickerCandidat
 		return reason, nil
 	}
 	platform := t.runtime.currentPlatform(t.event)
-	if IsOneBotPlatform(platform) {
+	if stickerSizedForQQ(platform) {
 		selected.SendPath = stickerSendPath(selected.Path, selected.Hash)
 	}
 	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, stickerOutgoingMessage(platform, t.event.ProfileID, selected))); err != nil {
@@ -420,8 +420,12 @@ func stickerOutgoingMessage(platform, profileID string, selected stickerCandidat
 		label += "：" + described
 	}
 	msg := OutgoingMessage{ImageURLs: []string{selected.Path}, ImageLabels: []string{label}}
+	if send := strings.TrimSpace(selected.SendPath); send != "" && send != selected.Path {
+		msg.ImageURLs = []string{send}
+		msg.StickerOriginalFiles = map[string]string{send: selected.Path}
+	}
 	if platform == PlatformTelegram && selected.StickerFileID != "" && selected.StickerProfileID == profileID {
-		msg.StickerFileIDs = map[string]string{selected.Path: selected.StickerFileID}
+		msg.StickerFileIDs = map[string]string{msg.ImageURLs[0]: selected.StickerFileID}
 	}
 	return msg
 }

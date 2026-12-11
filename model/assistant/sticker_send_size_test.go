@@ -179,3 +179,29 @@ func TestStickerSendVariantRecordsOriginalInHistory(t *testing.T) {
 		t.Fatalf("unresized sticker carries original key: %#v", unchanged.Segments[0].Data)
 	}
 }
+
+// QQ 官方机器人按普通图片上传表情包，同样由 QQ 客户端渲染：发缩小版，聊天记录指回原图。
+func TestStickerSendVariantForQQOfficial(t *testing.T) {
+	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
+	if !stickerSizedForQQ(PlatformQQOfficial) || !stickerSizedForQQ(PlatformOneBotV11) || stickerSizedForQQ(PlatformTelegram) {
+		t.Fatal("unexpected platforms sized for QQ")
+	}
+	path, hash := writeStickerTestImage(t, t.TempDir(), "big.png", 1000, 800)
+	send := stickerSendPath(path, hash)
+	msg := stickerOutgoingMessage(PlatformQQOfficial, "", stickerCandidate{Path: path, Hash: hash, SendPath: send, Summary: "无语"})
+	if len(msg.ImageURLs) != 1 || msg.ImageURLs[0] != send || msg.StickerOriginalFiles[send] != path || len(msg.Segments) != 0 {
+		t.Fatalf("qq official msg = %#v", msg)
+	}
+	history := outgoingSegmentsForHistory(msg)
+	if len(history) != 1 || history[0].Data["cached_file"] != path {
+		t.Fatalf("history = %#v", history)
+	}
+	cached, failures := cacheImageSegmentsDetailed(context.Background(), PlatformQQOfficial, 1, "group", "g", "bot", "m1", history)
+	if len(failures) != 0 || cached[0].Data[imageContentSHA256Key] != hash {
+		t.Fatalf("cached = %#v failures=%v", cached[0].Data, failures)
+	}
+	plain := stickerOutgoingMessage(PlatformTelegram, "", stickerCandidate{Path: path})
+	if plain.ImageURLs[0] != path || plain.StickerOriginalFiles != nil {
+		t.Fatalf("telegram msg = %#v", plain)
+	}
+}

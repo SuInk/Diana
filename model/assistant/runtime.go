@@ -7797,7 +7797,7 @@ func outgoingSegmentsForHistory(msg OutgoingMessage) []MessageSegment {
 			}
 			segments = append(segments, MessageSegment{Type: segment.Type, Data: cloneSegmentData(segment.Data)})
 		}
-		return prependOutgoingReferenceSegments(restoreStickerOriginalFiles(segments), msg)
+		return prependOutgoingReferenceSegments(restoreStickerOriginalFiles(segments, nil), msg)
 	}
 	segments := make([]MessageSegment, 0, len(msg.ImageURLs)+len(msg.VideoURLs)+1)
 	if msg.ImagesFirst {
@@ -7833,7 +7833,7 @@ func outgoingSegmentsForHistory(msg OutgoingMessage) []MessageSegment {
 			segments = append(segments, MessageSegment{Type: "record", Data: map[string]string{"file": audio}})
 		}
 	}
-	return prependOutgoingReferenceSegments(segments, msg)
+	return prependOutgoingReferenceSegments(restoreStickerOriginalFiles(segments, msg.StickerOriginalFiles), msg)
 }
 
 func prependOutgoingReferenceSegments(segments []MessageSegment, msg OutgoingMessage) []MessageSegment {

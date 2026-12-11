@@ -31,7 +31,7 @@ const (
 	stickerSendDirName     = "sticker-send"
 )
 
-// stickerSendPath 返回 QQ 上实际要发的那张文件：长边不超过 723 的原样发，超了就
+// stickerSendPath 返回 QQ（个人号和官方机器人）上实际要发的那张文件：长边不超过 723 的原样发，超了就
 // 等比缩到长边 720，缩好的按原图哈希缓存在历史媒体目录下，下次直接复用。
 //
 // 只缩不放：小图 QQ 会自己撑到最小显示尺寸，这边补不出像素。动图（GIF、APNG）不缩：
@@ -124,12 +124,26 @@ func stickerSendSize(width, height int) (int, int) {
 	return scale(width), scale(height)
 }
 
+// stickerSizedForQQ 判断表情包要不要按 QQ 的显示阈值缩：走桥的 OneBot（QQ 个人号）
+// 和 QQ 官方机器人发出去都由 QQ 客户端渲染，同一条 723 的线。
+func stickerSizedForQQ(platform string) bool {
+	return IsOneBotPlatform(platform) || platform == PlatformQQOfficial
+}
+
 // restoreStickerOriginalFiles 把发出去的缩小版换回原图再进聊天记录：cached_file 指向原图，
 // 原图哈希也就随之保住（见 cacheImageSegmentsDetailed 对已有 cached_file 的处理）。
-func restoreStickerOriginalFiles(segments []MessageSegment) []MessageSegment {
+// 原图记在消息段的 stickerOriginalFileKey 上（OneBot 表情包段），或按发出去的地址记在
+// originals 里（按普通图片发的通道，如 QQ 官方机器人）。
+func restoreStickerOriginalFiles(segments []MessageSegment, originals map[string]string) []MessageSegment {
 	for index, segment := range segments {
+		if segment.Type != "image" {
+			continue
+		}
 		original := strings.TrimSpace(segment.Data[stickerOriginalFileKey])
-		if segment.Type != "image" || original == "" {
+		if original == "" {
+			original = strings.TrimSpace(originals[segment.Data["file"]])
+		}
+		if original == "" {
 			continue
 		}
 		data := cloneSegmentData(segment.Data)
