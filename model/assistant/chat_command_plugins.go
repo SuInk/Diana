@@ -208,6 +208,17 @@ func (r *Runtime) commandPhrase(event MessageEvent, binding chatCommandBinding) 
 	return binding.spec.Name
 }
 
+// enabledCommandPhrases 返回这个会话里已启用的口令，指令回复在 Telegram 上把它们标成等宽。
+func (r *Runtime) enabledCommandPhrases(event MessageEvent) []string {
+	var phrases []string
+	for _, binding := range r.enabledChatCommands(event) {
+		if binding.spec.Kind == PluginCommandPhrase {
+			phrases = append(phrases, r.commandPhrase(event, binding))
+		}
+	}
+	return phrases
+}
+
 // phraseCommand 判断整条消息是不是一条已启用的口令指令（如 #diana）。
 //
 // 回复链路上有不少环节会顺手花模型 token：长期记忆入队、跨群语义检索、语义索引、

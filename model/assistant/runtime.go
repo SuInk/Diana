@@ -3766,7 +3766,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		if reply == "" {
 			return "", nil
 		}
-		if err := r.ReplyPlainText(withoutOutboundContextRemember(withoutReplyTriggerGate(ctx)), event, reply); err != nil {
+		msg := OutgoingMessage{Text: reply, LiteralText: true, LiteralCode: r.enabledCommandPhrases(event)}
+		if err := r.sendOutgoing(withoutOutboundContextRemember(withoutReplyTriggerGate(ctx)), event, msg); err != nil {
 			return "", err
 		}
 		return reply, nil

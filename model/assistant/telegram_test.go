@@ -18,6 +18,7 @@ import (
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf16"
 )
 
 type telegramPartialFailureChannel struct {
@@ -1334,4 +1335,37 @@ func TestTelegramStuckPollLoopReportsOffline(t *testing.T) {
 		time.Sleep(20 * time.Millisecond)
 	}
 	t.Fatal("status stayed connected while the poll loop was stuck")
+}
+
+// 指令回复按原文发，口令挂 code entity：纯文本里的 #diana 会被 Telegram 识别成话题标签。
+// 没填 LiteralCode 的原文（复读、转发用户原话）不挂任何 entity，#话题 照旧是标签。
+func TestTelegramLiteralCodeSpans(t *testing.T) {
+	api := newFakeTelegramAPI(t, nil)
+	ch := api.channel()
+	text := "可用指令：\n- /help：查看指令列表\n- #小D：回一张运行状态卡片，发 #小D 就行"
+	if err := ch.Send(context.Background(), OutgoingMessage{GroupID: "-100123", Text: text, LiteralText: true, LiteralCode: []string{"#小D", " "}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ch.Send(context.Background(), OutgoingMessage{GroupID: "-100123", Text: "复读 #话题", LiteralText: true}); err != nil {
+		t.Fatal(err)
+	}
+	calls := api.callsOf("sendMessage")
+	if len(calls) != 2 || calls[0].Params["text"] != text {
+		t.Fatalf("calls = %#v", calls)
+	}
+	entities, _ := calls[0].Params["entities"].([]any)
+	if len(entities) != 2 {
+		t.Fatalf("entities = %#v", calls[0].Params["entities"])
+	}
+	for _, raw := range entities {
+		entity := raw.(map[string]any)
+		offset, length := int(entity["offset"].(float64)), int(entity["length"].(float64))
+		units := utf16.Encode([]rune(text))
+		if entity["type"] != "code" || string(utf16.Decode(units[offset:offset+length])) != "#小D" {
+			t.Fatalf("entity = %#v", entity)
+		}
+	}
+	if _, ok := calls[1].Params["entities"]; ok {
+		t.Fatalf("没有 LiteralCode 的原文不该挂 entity：%#v", calls[1].Params)
+	}
 }

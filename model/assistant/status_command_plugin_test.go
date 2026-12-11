@@ -482,3 +482,23 @@ func TestStatusCommandCustomTrigger(t *testing.T) {
 		t.Fatal("清空触发词后应当恢复 #diana")
 	}
 }
+
+// 指令回复带上当前口令，Telegram 据此把 #diana 标成等宽，不让客户端识别成话题标签。
+func TestSlashReplyMarksCommandPhrasesAsCode(t *testing.T) {
+	rt := newChatCommandRuntime(t)
+	channel := rt.channel.(*recordingChannel)
+	if _, err := rt.plugins.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandPhraseSetting: "#小D"}); err != nil {
+		t.Fatal(err)
+	}
+	event := ownerCommandEvent("/help")
+	if _, err := rt.replyTo(context.Background(), event, PlainText(event.Segments)); err != nil {
+		t.Fatal(err)
+	}
+	sent := channel.sentSnapshot()
+	if len(sent) != 1 || !sent[0].LiteralText || len(sent[0].LiteralCode) != 1 || sent[0].LiteralCode[0] != "#小D" {
+		t.Fatalf("sent = %#v", sent)
+	}
+	if !strings.Contains(sent[0].Text, "- #小D：") {
+		t.Fatalf("/help = %q", sent[0].Text)
+	}
+}
