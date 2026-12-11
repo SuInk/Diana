@@ -388,7 +388,10 @@ type OutgoingMessage struct {
 	// 小图文件；有 ID 时通道直接按原贴纸转发，ID 失效才退回发文件。按地址索引，
 	// 审核拿掉某张图时不用跟着对齐下标。
 	StickerFileIDs map[string]string
-	ImageAlbum     bool
+	// StickerOriginalFiles 按 ImageURLs 里的地址索引缩小发送前的原图（见 stickerSendPath），
+	// 只用来让聊天记录指回原图，不发给平台。
+	StickerOriginalFiles map[string]string
+	ImageAlbum           bool
 	// ImagesAsStickers 让 OneBot 把 ImageURLs 按 QQ 表情包发（图片段带 sub_type=1 和
 	// summary），对方看到的是能直接添加到表情的小图。用于生成的表情包；其他平台忽略。
 	ImagesAsStickers     bool

@@ -93,6 +93,8 @@ type stickerCandidate struct {
 	FromAssets    bool
 	Path          string
 	Hash          string
+	// SendPath 是 QQ 官方机器人上实际发出去的文件（大图缩过的那张，见 stickerSendPath），空就发 Path。
+	SendPath string
 	// StickerFileID 是平台原贴纸 ID（Telegram file_id），只对 StickerProfileID 那台机器人有效。
 	StickerFileID    string
 	StickerProfileID string
@@ -380,7 +382,11 @@ func (t *dianaStickerTool) deliver(ctx context.Context, selected stickerCandidat
 	if reason != "" {
 		return reason, nil
 	}
-	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, stickerOutgoingMessage(t.runtime.currentPlatform(t.event), t.event.ProfileID, selected))); err != nil {
+	platform := t.runtime.currentPlatform(t.event)
+	if platform == PlatformQQOfficial && t.settings.Bool(stickerSettingQQOfficialShrink, true) {
+		selected.SendPath = stickerSendPath(selected.Path, selected.Hash, t.settings.Int(stickerSettingQQOfficialLongEdge, stickerSendDefaultLongEdge))
+	}
+	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, stickerOutgoingMessage(platform, t.event.ProfileID, selected))); err != nil {
 		if !errors.Is(err, ErrOutboundOutcomeUnknown) && !errors.Is(err, errOutboundOutcomeUnconfirmed) {
 			release()
 		}
@@ -409,6 +415,10 @@ func stickerOutgoingMessage(platform, profileID string, selected stickerCandidat
 		label += "：" + described
 	}
 	msg := OutgoingMessage{ImageURLs: []string{selected.Path}, ImageLabels: []string{label}}
+	if send := strings.TrimSpace(selected.SendPath); send != "" && send != selected.Path {
+		msg.ImageURLs = []string{send}
+		msg.StickerOriginalFiles = map[string]string{send: selected.Path}
+	}
 	if platform == PlatformTelegram && selected.StickerFileID != "" && selected.StickerProfileID == profileID {
 		msg.StickerFileIDs = map[string]string{selected.Path: selected.StickerFileID}
 	}
