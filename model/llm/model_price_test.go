@@ -53,6 +53,32 @@ func TestPriceLookupNormalizesModelID(t *testing.T) {
 	}
 }
 
+// 目录里没有的「型号-思考档位」去掉档位后缀按原型号近似，可叠加多段，也接在去前缀
+// 后面；原名查得到的不近似；max、priority 这类后缀不去。
+func TestPriceLookupApproximatesReasoningSuffix(t *testing.T) {
+	var index modelPriceIndex
+	index.once.Do(func() {
+		index.byID, _ = decodeModelPrices([]byte(`{
+			"google": {"models": {"gemini-x": {"cost": {"input": 1, "output": 2}}, "gemini-x-high": {"cost": {"input": 9, "output": 9}}}},
+			"openai": {"models": {"gpt-y": {"cost": {"input": 3, "output": 4}}}}
+		}`))
+	})
+	for id, want := range map[string]string{"gemini-x-low": "gemini-x", "relay/GEMINI-X-medium": "gemini-x", "gpt-y-xhigh-thinking": "gpt-y"} {
+		price, _, ok := index.lookup(nil, id)
+		if !ok || price.ApproximatedBy != want {
+			t.Errorf("%s: %#v %v", id, price, ok)
+		}
+	}
+	if price, _, ok := index.lookup(nil, "gemini-x-high"); !ok || price.ApproximatedBy != "" || price.Input != 9 {
+		t.Fatalf("原名查得到时不该近似：%#v", price)
+	}
+	for _, id := range []string{"gpt-y-max", "gpt-y-priority", "-low"} {
+		if _, _, ok := index.lookup(nil, id); ok {
+			t.Errorf("%s 不该近似查到", id)
+		}
+	}
+}
+
 // 打包的快照里要真的带单价，生成器漏字段时这里先报。
 func TestBundledSnapshotHasPrices(t *testing.T) {
 	price, provider, ok := LookupModelPrice("gpt-4o")

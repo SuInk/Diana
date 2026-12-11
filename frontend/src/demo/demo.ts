@@ -1617,7 +1617,7 @@ let demoBillingSettings: import("../api").BillingSettings = {
 const demoBillingModels = [
   { model: "gpt-5.6-terra", share: 0.46, price: { input: 1.2, output: 4.8, cache_read: 0.12 } },
   { model: "gpt-6-sol", share: 0.34, price: { input: 2.5, output: 15, cache_read: 0.25 } },
-  { model: "claude-sonnet-5", share: 0.17, price: { input: 3, output: 15, cache_read: 0.3 } },
+  { model: "claude-sonnet-5-high", share: 0.17, price: { input: 3, output: 15, cache_read: 0.3, approximated_by: "claude-sonnet-5" } },
   { model: "演示图片模型", share: 0.03, price: null }
 ];
 const demoBillingGroups = [
@@ -1655,7 +1655,7 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
   if (path === "/api/assistant/billing/prices") {
     const rows: import("../api").BillingPriceRow[] = demoBillingModels.map((item, index) => {
       const override = demoBillingSettings.overrides.find((entry) => entry.model.toLowerCase() === item.model.toLowerCase());
-      const catalog = item.price && index > 0 ? { input: item.price.input, output: item.price.output, cache_read: item.price.cache_read } : undefined;
+      const catalog = item.price && index > 0 ? { ...item.price } : undefined;
       const calls = Math.round(4_200 * item.share * 3);
       return {
         model: item.model, calls, cost_micros: item.price ? Math.round(70_000_000 * item.share) : 0, unpriced_calls: item.price ? 0 : calls,

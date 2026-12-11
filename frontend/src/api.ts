@@ -5405,6 +5405,7 @@ export interface BillingRate {
   cache_read?: number;
   per_call?: number;
   multiplier?: number;
+  approximated_by?: string;
 }
 
 export interface BillingCatalogPrice {
@@ -5413,6 +5414,8 @@ export interface BillingCatalogPrice {
   cache_read?: number;
   cache_write?: number;
   context_over_200k?: { input: number; output: number; cache_read?: number };
+  /** 目录里没有原名，去掉思考档位后缀后按这个型号近似的价。 */
+  approximated_by?: string;
 }
 
 export interface BillingPriceRow {
