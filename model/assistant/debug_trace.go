@@ -252,6 +252,10 @@ func sanitizeDebugGenerateRequest(req llm.GenerateRequest) llm.GenerateRequest {
 	cloned.Messages = make([]llm.Message, len(req.Messages))
 	for index, message := range req.Messages {
 		cloned.Messages[index] = message
+		if message.Transient {
+			cloned.Messages[index] = llm.Message{Role: message.Role, Content: "[本轮状态已省略]"}
+			continue
+		}
 		if platformDebugProtocolMessage(message) {
 			cloned.Messages[index].Content = "[platform tool Agent protocol payload omitted]"
 		}

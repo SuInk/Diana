@@ -165,6 +165,32 @@ func TestBuildTranscriptContextAppendsAcrossRounds(t *testing.T) {
 	}
 }
 
+func TestBuildTranscriptContextKeepsTransientStatusOutOfLaterTurns(t *testing.T) {
+	status := llm.Message{Role: llm.RoleUser, Content: "<status>草稿 draft_1 待审批</status>", Transient: true}
+	first := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		status,
+		{Role: llm.RoleUser, Content: "请发草稿", Priority: llm.MessagePriorityCurrent},
+	}, transcriptOwnLine, nil, 10, transcriptRoundsBudget)
+	if len(first.messages) != 3 || !reflect.DeepEqual(first.messages[1], status) ||
+		!strings.Contains(first.messages[2].Content, "# 最后消息\n请发草稿") {
+		t.Fatalf("本轮需要同时发送状态和真实用户消息: %#v", first.messages)
+	}
+	first.turn.setReply("草稿已提交")
+	next := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Content: "继续聊天", Priority: llm.MessagePriorityCurrent},
+	}, transcriptOwnLine, &first.turn, 10, transcriptRoundsBudget)
+	if len(next.messages) != 4 || !strings.Contains(next.messages[1].Content, "请发草稿") || next.messages[2].Content != "草稿已提交" {
+		t.Fatalf("下一轮需要保留真实聊天: %#v", next.messages)
+	}
+	for _, message := range next.messages {
+		if strings.Contains(message.Content, "draft_1") {
+			t.Fatalf("临时状态进入下一轮: %q", message.Content)
+		}
+	}
+}
+
 // 生产 12-08：窗口中间一条聊天记录变了（图片描述后来补上），按连续一段折叠就整段重发。
 // 逐条判断：没变的不发，变了的那条照发。
 func TestBuildTranscriptContextSkipsSeenLinesAroundChangedOne(t *testing.T) {

@@ -5,7 +5,6 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"strings"
 
 	"github.com/SuInk/diana/model/applog"
@@ -31,7 +30,7 @@ func (r *Runtime) recordTemporaryMemoryContext(ctx context.Context, event Messag
 	for _, message := range fitted {
 		content := strings.TrimSpace(message.Content)
 		switch {
-		case strings.HasPrefix(content, privateThreadStateMarker):
+		case message.Transient && strings.HasPrefix(content, turnStatusStart) && strings.Contains(content, privateThreadStateMarker):
 			privateStateInjected = true
 		case strings.HasPrefix(content, strings.TrimSpace(sessionThreadPromptPrefix)):
 			sessionThread = strings.TrimSpace(strings.TrimSuffix(strings.TrimPrefix(content, strings.TrimSpace(sessionThreadPromptPrefix)), sessionThreadPromptSuffix))
@@ -40,13 +39,9 @@ func (r *Runtime) recordTemporaryMemoryContext(ctx context.Context, event Messag
 	items := make([]map[string]any, 0, len(preload.threadStates)+1)
 	if privateStateInjected {
 		for _, state := range preload.threadStates {
-			var payload any
-			if json.Unmarshal(state.State, &payload) != nil {
-				payload = string(state.State)
-			}
 			items = append(items, map[string]any{
 				"id": state.ID, "kind": "private_thread_state", "task_kind": state.TaskKind,
-				"scope": state.Scope, "content": payload, "version": state.Version, "expires_at": state.ExpiresAt,
+				"scope": state.Scope, "content": "记录状态来源和版本，正文仅用于本轮请求。", "version": state.Version, "expires_at": state.ExpiresAt,
 				"source_message_id": state.SourceMessageID,
 			})
 		}

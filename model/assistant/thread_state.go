@@ -10,6 +10,8 @@ import (
 	"fmt"
 	"strings"
 	"time"
+
+	"github.com/SuInk/diana/internal/secretmask"
 )
 
 const (
@@ -19,6 +21,7 @@ const (
 	maximumThreadStateTTL          = 24 * time.Hour
 	maximumThreadStatePayloadBytes = 8 * 1024
 	maximumActiveThreadStates      = 4
+	threadStateInlineStatusBytes   = 3 * 1024
 	// threadStateLockedKeysField 是 state 里记录「锁定字段」的保留键。锁定的字段在任务结束
 	// 前不能被改写：线上一局群聊猜谜，谜底存进了发起者的个人范围，别人来问时读不到，
 	// 模型就重新出题并一路改写谜底，前后答案自相矛盾。
@@ -133,20 +136,41 @@ func (r *Runtime) privateThreadStateContextDetailed(ctx context.Context, event M
 		ID        string           `json:"id"`
 		Scope     ThreadStateScope `json:"scope"`
 		TaskKind  string           `json:"task_kind"`
-		State     json.RawMessage  `json:"state"`
+		State     json.RawMessage  `json:"state,omitempty"`
 		Version   int              `json:"version"`
 		ExpiresAt string           `json:"expires_at"`
+		ReadVia   string           `json:"read_via,omitempty"`
 	}
 	payload := make([]privateState, 0, len(items))
+	remaining := threadStateInlineStatusBytes
 	for _, item := range items {
-		payload = append(payload, privateState{
+		entry := privateState{
 			ID:        item.ID,
 			Scope:     item.Scope,
 			TaskKind:  item.TaskKind,
-			State:     append(json.RawMessage(nil), item.State...),
 			Version:   item.Version,
 			ExpiresAt: item.ExpiresAt.Format(time.RFC3339),
+		}
+		masked := secretmask.Known(string(item.State))
+		masked = secretmask.QuotedCredentialPattern.ReplaceAllStringFunc(masked, func(field string) string {
+			parts := secretmask.QuotedCredentialPattern.FindStringSubmatch(field)
+			key := strings.ToLower(parts[2])
+			// Game state uses secret_word for a hidden answer, not a credential.
+			if key == "secret_word" || !secretmask.SensitiveName(key) {
+				return field
+			}
+			return parts[1] + `"[REDACTED]"`
 		})
+		masked = secretmask.TokenPattern.ReplaceAllString(masked, "[REDACTED]")
+		masked = secretmask.PrivateKeyPattern.ReplaceAllString(masked, "[REDACTED]")
+		state := json.RawMessage(masked)
+		if len(state) <= remaining && json.Valid(state) {
+			entry.State = state
+			remaining -= len(state)
+		} else {
+			entry.ReadVia = "用 thread_state 的 get 传入本条 scope 和 task_kind"
+		}
+		payload = append(payload, entry)
 	}
 	encoded, err := json.Marshal(payload)
 	if err != nil {

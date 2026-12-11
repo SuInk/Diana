@@ -768,6 +768,10 @@ func (r *Runtime) systemPromptWithRelationshipAndAgentTools(event MessageEvent, 
 //
 // 语气锚点留在 tail 末尾的理由和以前一样：离生成越近越管用，现在它离得更近了。
 func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEvent, pluginResponses []PluginResponse, proactiveTriggered bool, relationship RelationshipPolicy, agentEnabled bool, registry *agent.ToolRegistry) (string, string) {
+	return r.buildSystemPromptParts(event, pluginResponses, proactiveTriggered, relationship, agentEnabled, registry, true)
+}
+
+func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []PluginResponse, proactiveTriggered bool, relationship RelationshipPolicy, agentEnabled bool, registry *agent.ToolRegistry, includeMoodTone bool) (string, string) {
 	cfg := r.effectiveConfigForEvent(event)
 	// 工具用法提示跟着工具面走：管理员拿到主人那套工具，提示也按主人给。
 	tools := relationship.toolScope()
@@ -981,8 +985,10 @@ func (r *Runtime) systemPromptPartsWithRelationshipAndAgentTools(event MessageEv
 	}
 	appendPromptSection(&tail, r.failedSubagentTasksPrompt(event, cfg))
 	appendPromptSection(&tail, r.detachedTurnsPrompt(event, cfg))
-	if mood := strings.TrimSpace(r.moodToneForConfig(cfg, event.ProfileID)); mood != "" {
-		appendPromptSection(&tail, "【当前心情】\n"+mood)
+	if includeMoodTone {
+		if mood := strings.TrimSpace(r.moodToneForConfig(cfg, event.ProfileID)); mood != "" {
+			appendPromptSection(&tail, "【当前心情】\n"+mood)
+		}
 	}
 	if perm := strings.TrimSpace(relationshipPermissionContextForEvent(event, relationship, cfg)); perm != "" {
 		appendPromptSection(&tail, perm)

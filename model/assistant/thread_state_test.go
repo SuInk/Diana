@@ -187,10 +187,11 @@ func TestThreadStateToolPersistsAndInjectsPrivateContext(t *testing.T) {
 	runtime.SetThreadStateStore(store)
 	event := MessageEvent{ProfileID: "bot-1", Kind: EventKindGroup, GroupID: "group-1", UserID: "user-a", MessageID: "m1"}
 	tool := newDianaThreadStateTool(runtime, event)
+	const exampleToken, plainCredential = "ghp_" + "example000000000000000", "this-value-has-no-token-prefix"
 
 	output, err := tool.Run(context.Background(), map[string]any{
 		"operation": "set", "task_kind": "guess.character",
-		"state": map[string]any{"target": "DIO", "rules": []any{"yes", "no", "uncertain"}},
+		"state": map[string]any{"target": "DIO", "rules": []any{"yes", "no", "uncertain"}, "example": exampleToken, "api_key": plainCredential},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -199,7 +200,8 @@ func TestThreadStateToolPersistsAndInjectsPrivateContext(t *testing.T) {
 		t.Fatalf("tool output = %s", output)
 	}
 	contextText := runtime.privateThreadStateContext(context.Background(), event)
-	if !strings.Contains(contextText, privateThreadStateMarker) || !strings.Contains(contextText, `"target":"DIO"`) {
+	if !strings.Contains(contextText, privateThreadStateMarker) || !strings.Contains(contextText, `"target":"DIO"`) ||
+		strings.Contains(contextText, exampleToken) || strings.Contains(contextText, plainCredential) {
 		t.Fatalf("private context = %q", contextText)
 	}
 	other := event
@@ -215,6 +217,31 @@ func TestThreadStateToolPersistsAndInjectsPrivateContext(t *testing.T) {
 	}
 	if got := runtime.privateThreadStateContext(context.Background(), event); got != "" {
 		t.Fatalf("completed state still injected: %q", got)
+	}
+}
+
+func TestLongThreadStateUsesToolReferenceInStatus(t *testing.T) {
+	runtime, _ := threadStateTestRuntime(t)
+	event := MessageEvent{ProfileID: "bot-1", Kind: EventKindGroup, GroupID: "group-1", UserID: "user-a", MessageID: "m1"}
+	ctx := context.Background()
+	tool := newDianaThreadStateTool(runtime, event)
+	details := strings.Repeat("x", threadStateInlineStatusBytes+1)
+	if _, err := tool.Run(ctx, map[string]any{
+		"operation": "set", "scope": "session", "task_kind": "game.gomoku",
+		"state": map[string]any{"moves": details},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	status := turnStatusMessage(ctx, nil, runtime.privateThreadStateContext(ctx, event))
+	if !status.Transient || !strings.Contains(status.Content, `"task_kind":"game.gomoku"`) ||
+		!strings.Contains(status.Content, `"read_via":`) || strings.Contains(status.Content, details) {
+		t.Fatalf("status should carry a tool reference without the full state: %s", status.Content)
+	}
+	retrieved, err := tool.Run(ctx, map[string]any{
+		"operation": "get", "scope": "session", "task_kind": "game.gomoku",
+	})
+	if err != nil || !strings.Contains(retrieved, details) {
+		t.Fatalf("full thread state should remain readable: %q, %v", retrieved, err)
 	}
 }
 
@@ -280,6 +307,7 @@ func TestThreadStatePromptAndPermissions(t *testing.T) {
 func TestThreadStateDebugTraceShowsStateButCarryoverExcludesIt(t *testing.T) {
 	secret := "DIO-PRIVATE-TARGET"
 	req := llm.GenerateRequest{Messages: []llm.Message{
+		turnStatusMessage(context.Background(), nil, "transient-"+secret),
 		{Role: llm.RoleUser, Content: privateThreadStateMarker + ` [{"state":{"target":"` + secret + `"}}]`},
 		{
 			Role: llm.RoleAssistant,
@@ -297,13 +325,13 @@ func TestThreadStateDebugTraceShowsStateButCarryoverExcludesIt(t *testing.T) {
 	sanitized := sanitizeDebugGenerateRequest(req)
 	encoded, _ := json.Marshal(sanitized)
 	if strings.Count(string(encoded), secret) != 3 {
-		t.Fatalf("调用链里的请求应完整显示状态注入、set 参数和工具返回：%s", encoded)
+		t.Fatalf("调用链应省略本轮状态，保留既有工具调用记录：%s", encoded)
 	}
-	sanitized.Messages[1].ToolCalls[0].Arguments["state"] = "mutated"
-	if req.Messages[1].ToolCalls[0].Arguments["state"] == "mutated" {
+	sanitized.Messages[2].ToolCalls[0].Arguments["state"] = "mutated"
+	if req.Messages[2].ToolCalls[0].Arguments["state"] == "mutated" {
 		t.Fatal("调试记录和原请求共用了同一份工具参数")
 	}
-	response := sanitizeDebugGenerateResponse(req, &llm.GenerateResponse{Text: secret, ToolCalls: req.Messages[1].ToolCalls})
+	response := sanitizeDebugGenerateResponse(req, &llm.GenerateResponse{Text: secret, ToolCalls: req.Messages[2].ToolCalls})
 	encoded, _ = json.Marshal(response)
 	if !strings.Contains(string(encoded), secret) {
 		t.Fatalf("调用链里的模型回复应显示状态内容：%s", encoded)

@@ -236,6 +236,33 @@ func TestBotFieldNeedsConfirmationSkipsStyleToggles(t *testing.T) {
 	}
 }
 
+func TestPendingConfigStatusOmitsCredentialValues(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.ID, cfg.OwnerID = "b", "owner"
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	r.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
+	ctx := context.Background()
+	event := MessageEvent{ProfileID: "b", Kind: EventKindPrivate, UserID: "owner", MessageID: "1"}
+	const secret = "fake-pending-token-abc123"
+	r.stageBotFields(event, map[string]any{"telegram_bot_token": secret})
+	if got := newDianaBotConfigTool(r, event).pendingConfigStatus(ctx); got != "" {
+		t.Fatalf("same-message status = %q", got)
+	}
+	event.MessageID = "2"
+	if got := newDianaBotConfigTool(r, event).pendingConfigStatus(ctx); !strings.Contains(got, "telegram_bot_token") || strings.Contains(got, secret) {
+		t.Fatalf("pending status = %q", got)
+	}
+	other := event
+	other.UserID = "guest"
+	if got := newDianaBotConfigTool(r, other).pendingConfigStatus(ctx); got != "" {
+		t.Fatalf("another user saw pending status = %q", got)
+	}
+	r.discardPendingConfig(event)
+	if got := newDianaBotConfigTool(r, event).pendingConfigStatus(ctx); got != "" {
+		t.Fatalf("discarded config appeared in status = %q", got)
+	}
+}
+
 // update 暂存的连接字段和 apply 暂存的控制台改动共用一份暂存：后一次替换前一次，
 // confirm 只应用最新那份；群友连控制台资源都读不到。
 func TestBotConfigSharesOnePendingSlotAcrossUpdateAndApply(t *testing.T) {

@@ -1,6 +1,8 @@
 package assistant
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"maps"
 	"reflect"
@@ -150,6 +152,34 @@ func (r *Runtime) pendingConfigView(event MessageEvent) map[string]any {
 		return map[string]any{"fields": redactedPendingPatch(pending.fields)}
 	}
 	return map[string]any{"resource": pending.resource, "resource_action": pending.action, "target": pending.target, "keys": fieldKeys(pending.payload)}
+}
+
+// pendingConfigStatus exposes the names of staged settings without copying
+// credential values, targets, or paths from the pending change.
+func (t *dianaBotConfigTool) pendingConfigStatus(ctx context.Context) string {
+	if t == nil || t.runtime == nil || backgroundRunContext(ctx) || isBackgroundAgentRun(ctx) ||
+		t.event.MessageID == "" || strings.TrimSpace(t.event.UserID) == "" {
+		return ""
+	}
+	t.runtime.mu.RLock()
+	pending, ok := t.runtime.pendingConfig[configPendingKey(t.event)]
+	t.runtime.mu.RUnlock()
+	if !ok || !time.Now().Before(pending.expires) || t.event.MessageID == pending.messageID {
+		return ""
+	}
+	base, err := t.runtime.modelConfigForEvent(t.event)
+	if err != nil || !base.IsManagerEvent(t.event) {
+		return ""
+	}
+	view := map[string]any{"fields": fieldKeys(pending.fields)}
+	if pending.resource != "" {
+		view = map[string]any{"resource": pending.resource, "resource_action": pending.action}
+	}
+	data, err := json.Marshal(view)
+	if err != nil {
+		return ""
+	}
+	return "当前会话有暂存的配置改动。仅在本条消息明确同意这项改动时，调用 bot_config confirm。\n" + string(data)
 }
 
 // redactedPendingPatch 回显暂存内容时遮住凭据，只说改了哪些键。
