@@ -195,6 +195,16 @@ func (r *Runtime) moodToneForConfig(cfg BotConfig, profileID string) string {
 	return cfg.prompt(promptMoodHappySpec)
 }
 
+func (r *Runtime) moodStatusForConfig(cfg BotConfig, profileID string) string {
+	if !boolValue(cfg.MoodEnabled, false) {
+		return ""
+	}
+	if tone := strings.TrimSpace(r.moodToneForConfig(cfg, profileID)); tone != "" {
+		return "心情：不错。\n" + tone
+	}
+	return "心情：平稳，沿用平时语气。"
+}
+
 const promptMoodHappy = "你现在心情不错：语气轻快些，更愿意接梗和打趣，照样保持十几字短句，不借着开心变啰嗦，没人问就不解释为什么开心。"
 
 var promptMoodHappySpec = tailSpec("mood.happy", "心情：不错", "开启心情后默认放在尾部；最近被骂得多、跌到开心线以下时暂时不放。", promptMoodHappy)

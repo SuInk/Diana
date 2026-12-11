@@ -3985,6 +3985,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	summaryRecompressed := false
 	var threadUsage contextLayerUsage
 	var contextPreload *promptContextPreload
+	var threadState string
 	if !authoritativePluginContext {
 		// event 到这里已经不会再被改写，三层要查存储层的只读上下文可以并发预取；
 		// 下面建工具表的时间正好用来等它们。
@@ -4012,7 +4013,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		systemHead, systemTail = r.chatGatewaySystemPromptParts(event, pluginResponses, cfg, relationship)
 		stableTail = r.chatGatewayStableTail(event, cfg, replyHistory)
 	} else {
-		systemHead, systemTail = r.systemPromptPartsWithRelationshipAndAgentTools(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry)
+		systemHead, systemTail = r.buildSystemPromptParts(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry, false)
 		// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
 		// <owner> 只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面。
 		systemTail = joinPromptSections(systemTail, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
@@ -4051,14 +4052,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	if !authoritativePluginContext {
 		contextPreload.wait()
-		if threadState := strings.TrimSpace(contextPreload.threadState); threadState != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    threadState,
-				Priority:   llm.MessagePriorityPlugin,
-				AtomicText: true,
-			})
-		}
+		threadState = contextPreload.threadState
 		// 结构化记忆接管后 contextSummary 恒为空，这条通道一直空转。改由会话线程
 		// 便签填上：被裁掉的历史不该只剩离散事实点，叙事线索也要有人接。两者互斥，
 		// 没有存储层的部署仍然走旧的流水摘要。
@@ -4452,6 +4446,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			Priority:       llm.MessagePrioritySystem,
 			TrailingSystem: true,
 		})
+	}
+	moodStatus := r.moodStatusForConfig(cfg, event.ProfileID)
+	if status := turnStatusMessage(ctx, agentRegistry, moodStatus, threadState); status.Content != "" {
+		messages = append(messages, status)
 	}
 	messages = append(messages, currentMessage)
 	r.recordTemporaryMemoryContext(ctx, event, cfg, messages, contextPreload)

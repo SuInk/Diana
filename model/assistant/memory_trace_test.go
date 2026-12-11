@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -24,7 +25,7 @@ func TestRecordTemporaryMemoryContextOnlyRecordsInjectedState(t *testing.T) {
 	}
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: "system", Priority: llm.MessagePrioritySystem},
-		{Role: llm.RoleUser, Content: privateThreadStateMarker + `\n[{"id":"state-a"}]`, Priority: llm.MessagePriorityPlugin, AtomicText: true},
+		turnStatusMessage(context.Background(), nil, privateThreadStateMarker+`\n[{"id":"state-a"}]`),
 		{Role: llm.RoleUser, Content: sessionThreadPromptPrefix + "正在排查 Telegram", Priority: llm.MessagePrioritySummary, AtomicText: true},
 		{Role: llm.RoleUser, Content: "继续", Priority: llm.MessagePriorityCurrent},
 	}
@@ -39,5 +40,8 @@ func TestRecordTemporaryMemoryContextOnlyRecordsInjectedState(t *testing.T) {
 	}
 	if memories[0]["task_kind"] != "guess.character" || memories[1]["content"] != "正在排查 Telegram" {
 		t.Fatalf("memories = %#v", memories)
+	}
+	if payload, _ := json.Marshal(memories[0]); strings.Contains(string(payload), "DIO") {
+		t.Fatalf("temporary state body recorded in event audit: %s", payload)
 	}
 }

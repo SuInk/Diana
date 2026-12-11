@@ -291,15 +291,15 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 }
 
 // buildTranscriptContext 是 transcriptContext 不依赖运行时的部分。messages 的最后一条
-// user 是当前消息，它后面的（工具进度存档这类）原样接在本轮 user 后面。
+// 非临时 user 是当前消息，它后面的（工具进度存档这类）原样接在本轮 user 后面。
 func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, string) string, previous *transcriptTurn, recentLimit int, budget int64) transcriptBuild {
 	head := 0
-	for head < len(messages) && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem {
+	for head < len(messages) && messages[head].Role == llm.RoleSystem && !messages[head].TrailingSystem && !messages[head].Transient {
 		head++
 	}
 	current := -1
 	for index := len(messages) - 1; index >= head; index-- {
-		if messages[index].Role == llm.RoleUser {
+		if messages[index].Role == llm.RoleUser && !messages[index].Transient {
 			current = index
 			break
 		}
@@ -309,6 +309,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	}
 	var recent, background, hints []string
 	var stable []llm.Message
+	var transient []llm.Message
 	// stableHint 记下哪些提示是常驻块：没冻结进前面那份的，和背景一样只发一次。
 	stableHint := map[string]bool{}
 	var images []llm.ContentPart
@@ -316,6 +317,10 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	// assistant 消息在上下文里了，不再当聊天记录重发。
 	ownReplies := map[string]string{}
 	for _, message := range messages[head:current] {
+		if message.Transient {
+			transient = append(transient, message)
+			continue
+		}
 		if isTranscriptStable(message) {
 			text := strings.TrimSpace(llmMessageText(message))
 			if text == "" {
@@ -501,6 +506,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		out = append(out, round.human, llm.Message{Role: llm.RoleAssistant, Content: round.reply, Priority: llm.MessagePriorityHistory})
 	}
+	out = append(out, transient...)
 	out = append(out, human)
 	out = append(out, messages[current+1:]...)
 	next := transcriptTurn{

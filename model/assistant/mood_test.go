@@ -90,6 +90,42 @@ func TestMoodToneForConfigGates(t *testing.T) {
 	}
 }
 
+func TestTurnMoodStatusTracksDecayAndKeepsOverrides(t *testing.T) {
+	const customTone = "用轻快俏皮的语气。"
+	cfg := BotConfig{ID: "bot", MoodEnabled: boolPointer(true), PromptOverrides: PromptOverrides{promptMoodHappySpec.Key: customTone}}
+	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	now := time.Date(2026, 9, 1, 12, 0, 0, 0, time.Local)
+	runtime.now = func() time.Time { return now }
+	ctx := context.Background()
+	event := MessageEvent{ProfileID: "bot", Kind: EventKindPrivate, UserID: "user"}
+
+	status := turnStatusMessage(ctx, nil, runtime.moodStatusForConfig(cfg, event.ProfileID))
+	if !status.Transient || !strings.Contains(status.Content, "心情：不错") || !strings.Contains(status.Content, customTone) {
+		t.Fatalf("enabled mood status = %#v", status)
+	}
+	_, mainTail := runtime.buildSystemPromptParts(event, nil, false, RelationshipPolicy{}, false, nil, false)
+	_, followUpTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, false, nil)
+	if strings.Contains(mainTail, customTone) || !strings.Contains(followUpTail, customTone) {
+		t.Fatal("mood should come from status in the main reply and remain in the follow-up prompt")
+	}
+
+	runtime.bumpMood(event.ProfileID, -4, now)
+	if status := runtime.moodStatusForConfig(cfg, event.ProfileID); !strings.Contains(status, "心情：平稳") || strings.Contains(status, customTone) {
+		t.Fatalf("quiet mood status = %q", status)
+	}
+	if status := runtime.moodStatusForConfig(cfg, "another-bot"); !strings.Contains(status, "心情：不错") {
+		t.Fatalf("another profile inherited quiet mood: %q", status)
+	}
+	now = now.Add(3 * time.Hour)
+	if status := runtime.moodStatusForConfig(cfg, event.ProfileID); !strings.Contains(status, "心情：不错") {
+		t.Fatalf("recovered mood status = %q", status)
+	}
+	cfg.MoodEnabled = boolPointer(false)
+	if status := runtime.moodStatusForConfig(cfg, event.ProfileID); status != "" {
+		t.Fatalf("disabled mood status = %q", status)
+	}
+}
+
 type moodMemoryStore struct {
 	mu     sync.Mutex
 	states map[string]MoodSnapshot
