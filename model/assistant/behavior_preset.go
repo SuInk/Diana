@@ -177,10 +177,11 @@ const (
 
 // defaultForwardReplyThreshold 是新建 OneBot 机器人的合并转发字数默认值。
 //
-// 240 字大约是 QQ 聊天窗口一屏的量：再长就该收进转发卡片，否则一次回复刷掉整个
-// 群的可视区域。以前是 140，两三条正常分条的回答加起来就过线，聊天也被收进卡片。只作用于新建配置——0 仍然表示「关掉这条触发」，已经在
-// 跑的部署升级后不会凭空多出转发卡片（见 BotConfig.WithDefaults）。
-const defaultForwardReplyThreshold = 240
+// 合并转发主要靠块数触发（forwardReplyChunkCountThreshold）；字数只兜住真正的长文，
+// 所以默认放得很宽。以前是 240，一屏多一点的普通回答也被收进卡片，群里看着不自然。
+// 只作用于新建配置——0 仍然表示「关掉这条触发」，已经在跑的部署升级后不会凭空多出
+// 转发卡片（见 BotConfig.WithDefaults）。
+const defaultForwardReplyThreshold = 2000
 
 const replyDepthClosingAnchor = "直给真判断和有信息量的内容（方案漏洞与风险直说），不敷衍灌水，也不强行客套收尾。"
 
