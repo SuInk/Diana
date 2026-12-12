@@ -138,12 +138,20 @@ func TestPrivateBurstFoldsIntoActiveDirectReply(t *testing.T) {
 }
 
 // TestPrivateBurstUnderConcurrency 在真实队列上跑一遍连发三句，只验证并发档位本身。
-// 这里的模型不会把连发判成重复或补充，所以每句仍然单独回复；合并由上面那个测试覆盖。
+// 这里的模型不会把连发判成重复或补充；合并由上面那个测试覆盖。
 // 三句的消息时间各隔两分钟，超出连发取代的窗口（sender_burst.go），取代由
 // sender_burst_test.go 覆盖——否则还没开始生成的那句会等后一句的结果，并发数就测不准了。
+//
+// 串行档位下一句处理完才取下一句，每句各回一条。并行档位下后面的句子会在前一轮还在
+// 生成时预处理完，私聊算直接找机器人，按 session_turn_gate.go 接进正在跑的那一轮：
+// 赶上被下一步取走就和前面一起答成一条，赶上收尾就另起一轮补答。走哪条看时机，所以
+// 这里不卡发送条数，只卡「同一时刻只有一轮在生成」和「每句不是自己回了就是接进了
+// 一轮」——接进来的消息怎么取走、怎么补答由 session_turn_gate_test.go 覆盖。
+// 补答在后台另起一轮（replySteerLeftovers），那时入站记录早已结算，所以 runPrivateBurst
+// 等记录结算后还要等会话安静下来才停，否则补答会被半路停掉，只剩生成没有发送。
 func TestPrivateBurstUnderConcurrency(t *testing.T) {
 	t.Run("serial", func(t *testing.T) {
-		replies, maxActive, sent := runPrivateBurst(t, 1)
+		replies, maxActive, sent, _ := runPrivateBurst(t, 1)
 		if replies != 3 || len(sent) != 3 {
 			t.Fatalf("serial burst produced %d replies / %d sends, want 3 / 3%s", replies, len(sent), describeSentMessages(sent))
 		}
@@ -152,9 +160,19 @@ func TestPrivateBurstUnderConcurrency(t *testing.T) {
 		}
 	})
 	t.Run("parallel", func(t *testing.T) {
-		replies, maxActive, sent := runPrivateBurst(t, 2)
-		if replies < 3 || len(sent) != 3 {
-			t.Fatalf("parallel burst produced %d replies / %d sends, want 3 / 3 when follow-ups are not classified as repeats%s", replies, len(sent), describeSentMessages(sent))
+		replies, maxActive, sent, outcomes := runPrivateBurst(t, 2)
+		answered := 0
+		for _, outcome := range outcomes {
+			switch outcome {
+			case "replied":
+				answered++
+			case inboundOutcomeSteeredIntoTurn:
+			default:
+				t.Fatalf("parallel burst outcomes = %q, want each message replied or steered into the running turn%s", outcomes, describeSentMessages(sent))
+			}
+		}
+		if answered == 0 || len(sent) < 1 || len(sent) > 3 || replies < len(sent) {
+			t.Fatalf("parallel burst produced %d replies / %d sends with outcomes %q, want 1-3 sends and at least one message answered on its own%s", replies, len(sent), outcomes, describeSentMessages(sent))
 		}
 		// 预处理可以并行，生成回复的轮次一个会话同一时刻只有一轮（session_turn_gate.go）。
 		if maxActive != 1 {
@@ -173,7 +191,7 @@ func describeSentMessages(sent []OutgoingMessage) string {
 	return builder.String()
 }
 
-func runPrivateBurst(t *testing.T, privateConcurrency int) (replies, maxActive int, sent []OutgoingMessage) {
+func runPrivateBurst(t *testing.T, privateConcurrency int) (replies, maxActive int, sent []OutgoingMessage, outcomes []string) {
 	t.Helper()
 	store := newMemoryInboundEventStore()
 	channel := newQueueTestChannel()
@@ -186,6 +204,7 @@ func runPrivateBurst(t *testing.T, privateConcurrency int) (replies, maxActive i
 	runtime.SetInboundEventStore(store)
 
 	ids := make([]string, 0, 3)
+	var turnKey string
 	base := time.Now().Add(-4 * time.Minute).Unix()
 	for index, messageID := range []string{"p-1", "p-2", "p-3"} {
 		event := MessageEvent{
@@ -198,6 +217,7 @@ func runPrivateBurst(t *testing.T, privateConcurrency int) (replies, maxActive i
 			t.Fatalf("enqueue %s inserted=%v err=%v", messageID, inserted, err)
 		}
 		ids = append(ids, id)
+		turnKey = sessionTurnKey(event)
 	}
 	startTestRuntime(t, runtime)
 	// 等到 done 就够了：回复在 CompleteInboundEvent 之前同步发完，done 之后这条链路
@@ -210,6 +230,7 @@ func runPrivateBurst(t *testing.T, privateConcurrency int) (replies, maxActive i
 		}
 		return true
 	})
+	waitForSessionQuiet(t, runtime, provider, turnKey)
 	if err := runtime.Stop(); err != nil {
 		t.Fatal(err)
 	}
@@ -218,5 +239,35 @@ func runPrivateBurst(t *testing.T, privateConcurrency int) (replies, maxActive i
 	channel.mu.Lock()
 	sent = append([]OutgoingMessage(nil), channel.sent...)
 	channel.mu.Unlock()
-	return replies, maxActive, sent
+	for _, id := range ids {
+		outcome, _ := store.outcomeAndAttempts(id)
+		outcomes = append(outcomes, outcome)
+	}
+	return replies, maxActive, sent, outcomes
+}
+
+// waitForSessionQuiet 等这个会话没有在跑、也没有排队的回复轮，模型也不在生成，并且
+// 连续 quietFor 都是这样。接进来没赶上的消息由前一轮收尾时起协程补答，协程要等前一轮
+// 放开回复权才去排队，中间那一下闸门是空的；要求持续安静一小段就不会把这个空当当成结束。
+func waitForSessionQuiet(t *testing.T, runtime *Runtime, provider *concurrentBurstProvider, turnKey string) {
+	t.Helper()
+	const quietFor = 300 * time.Millisecond
+	var quietSince time.Time
+	waitForCondition(t, 10*time.Second, func() bool {
+		runtime.turnGateMu.Lock()
+		gate := runtime.turnGates[turnKey]
+		busy := gate != nil && (gate.running || len(gate.waiters) > 0)
+		runtime.turnGateMu.Unlock()
+		provider.mu.Lock()
+		generating := provider.active > 0
+		provider.mu.Unlock()
+		if busy || generating || runtime.activeCount() > 0 {
+			quietSince = time.Time{}
+			return false
+		}
+		if quietSince.IsZero() {
+			quietSince = time.Now()
+		}
+		return time.Since(quietSince) >= quietFor
+	})
 }
