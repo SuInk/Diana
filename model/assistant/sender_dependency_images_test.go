@@ -176,7 +176,7 @@ func requestText(req llm.GenerateRequest) string {
 func (p *scriptedReplyProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	body := requestText(req)
 	switch {
-	case strings.Contains(body, "2-3 句话以内，用中文，直接给描述不要客套"):
+	case strings.Contains(body, "请为这张图片生成可复用的客观中文描述"):
 		if p.describeErr != nil {
 			return nil, p.describeErr
 		}
