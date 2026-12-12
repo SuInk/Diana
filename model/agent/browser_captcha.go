@@ -514,7 +514,7 @@ type BrowserCaptchaTool struct {
 	base browserToolBase
 }
 
-func (t *BrowserCaptchaTool) Name() string { return "browser_captcha" }
+func (t *BrowserCaptchaTool) Name() string { return t.base.toolPrefix + "browser_captcha" }
 
 func (t *BrowserCaptchaTool) Description() string {
 	return `尝试自动过当前页面的人机验证：reCAPTCHA、Cloudflare Turnstile、hCaptcha 这类勾选框和拖到最右的简单滑块，用真实鼠标点掉或拖过去。图片点选、缺口拼图、短信/邮箱验证码自己做不了，工具会如实说明，那种情况用 handoff 请主人。`

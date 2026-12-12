@@ -1071,14 +1071,12 @@ type BotConfig struct {
 	AgentBrowserTimeoutMS           int                     `json:"agent_browser_timeout_ms,omitempty"`
 	AgentBrowserScreenshotAccess    BrowserScreenshotAccess `json:"agent_browser_screenshot_access,omitempty"`
 	AgentBrowserOperationAccess     BrowserOperationAccess  `json:"agent_browser_operation_access,omitempty"`
-	// AgentBrowserAccess 是「浏览器和沙箱」三档，取值同 BoxAccess*：off 这台机器人不用
-	// 交互式浏览器（主人也不用，只剩一次性的 browser_render）；owner（默认）主人用内置
-	// 浏览器或自己的 Chrome；all 再让群友用沙箱浏览器——按人起的一次性 Chrome，不带任何
-	// 登录态、只能连公网。系统沙箱只在部分平台有（见 browserbox.OuterSandboxSupported），
-	// Windows 上只靠 Chrome 自带的沙箱和公网代理。安全模式一律按 off。
-	AgentBrowserAccess string `json:"agent_browser_access,omitempty"`
+	// AgentBrowserAccess 控制带登录态的浏览器（owner/off）。沙箱浏览器另按
+	// AgentSandboxBrowserAccess（off/owner/all）授权，默认关闭。
+	AgentBrowserAccess        string `json:"agent_browser_access,omitempty"`
+	AgentSandboxBrowserAccess string `json:"agent_sandbox_browser_access,omitempty"`
 	// LegacyAgentSandboxBrowserEnabled 是旧的「允许群友使用沙箱浏览器」，只在加载时读：
-	// 打开过的换算成 AgentBrowserAccess=all，随后清空，保存时不再输出。一次性迁移，
+	// 打开过的换算成 AgentSandboxBrowserAccess=all，随后清空，保存时不再输出。一次性迁移，
 	// 2026-12-10 加入，按迁移保留规则留到 2027-06-10 再删。
 	LegacyAgentSandboxBrowserEnabled bool `json:"agent_sandbox_browser_enabled,omitempty"`
 
@@ -1738,6 +1736,7 @@ type ConfigPayload struct {
 	AgentBrowserScreenshotAccess    *BrowserScreenshotAccess  `json:"agent_browser_screenshot_access,omitempty"`
 	AgentBrowserOperationAccess     *BrowserOperationAccess   `json:"agent_browser_operation_access,omitempty"`
 	AgentBrowserAccess              string                    `json:"agent_browser_access,omitempty"`
+	AgentSandboxBrowserAccess       string                    `json:"agent_sandbox_browser_access,omitempty"`
 
 	// 微信只回显绑定的是哪个号；token 只在显式索取时回传，保存时永远不从 payload 读。
 	WeixinBotID              string `json:"weixin_bot_id,omitempty"`
@@ -2704,11 +2703,22 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 		cfg.AgentBoxAccess = BoxAccessAll
 	}
 	cfg.LegacyAgentMemberCommandEnabled = false
-	if cfg.LegacyAgentSandboxBrowserEnabled && strings.TrimSpace(cfg.AgentBrowserAccess) == "" {
-		cfg.AgentBrowserAccess = BoxAccessAll
+	// 旧版 all 表示主人用登录态、群友用临时沙箱。新字段优先，显式关闭不能被旧值重新打开。
+	// 2026-12-13 加入，至少保留到 2027-06-13。
+	browser := strings.TrimSpace(cfg.AgentBrowserAccess)
+	sandbox := strings.ToLower(strings.TrimSpace(cfg.AgentSandboxBrowserAccess))
+	if sandbox == "" && (NormalizeBoxAccess(browser) == BoxAccessAll || browser == "" && cfg.LegacyAgentSandboxBrowserEnabled) {
+		sandbox = BoxAccessAll
 	}
 	cfg.LegacyAgentSandboxBrowserEnabled = false
-	cfg.AgentBrowserAccess = NormalizeBoxAccess(cfg.AgentBrowserAccess)
+	cfg.AgentBrowserAccess = BoxAccessOwner
+	if NormalizeBoxAccess(browser) == BoxAccessOff {
+		cfg.AgentBrowserAccess = BoxAccessOff
+	}
+	if sandbox != BoxAccessOwner && sandbox != BoxAccessAll {
+		sandbox = BoxAccessOff
+	}
+	cfg.AgentSandboxBrowserAccess = sandbox
 	cfg.AgentBoxAccess = NormalizeBoxAccess(cfg.AgentBoxAccess)
 	if cfg.AgentBoxDiskLimitMB <= 0 {
 		cfg.AgentBoxDiskLimitMB = DefaultBoxDiskLimitMB
@@ -3115,6 +3125,7 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		AgentBrowserScreenshotAccess:    &cfg.AgentBrowserScreenshotAccess,
 		AgentBrowserOperationAccess:     &cfg.AgentBrowserOperationAccess,
 		AgentBrowserAccess:              cfg.AgentBrowserAccess,
+		AgentSandboxBrowserAccess:       cfg.AgentSandboxBrowserAccess,
 
 		// 微信只回显绑定的是哪个号，token 只在显式索取时回传。
 		WeixinBotID:              cfg.WeixinBotID,
@@ -3363,6 +3374,7 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		AgentBrowserScreenshotAccess:    screenshotAccess,
 		AgentBrowserOperationAccess:     operationAccess,
 		AgentBrowserAccess:              payload.AgentBrowserAccess,
+		AgentSandboxBrowserAccess:       payload.AgentSandboxBrowserAccess,
 	}.WithDefaults()
 	if cfg.OneBotHTTPSecret == "" {
 		cfg.OneBotHTTPSecret = existing.OneBotHTTPSecret

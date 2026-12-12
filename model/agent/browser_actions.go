@@ -366,7 +366,7 @@ type BrowserTabsTool struct {
 	base browserToolBase
 }
 
-func (t *BrowserTabsTool) Name() string { return "browser_tabs" }
+func (t *BrowserTabsTool) Name() string { return t.base.toolPrefix + "browser_tabs" }
 
 func (t *BrowserTabsTool) Description() string {
 	return `列出、切换、关闭或新开浏览器标签页；切换后其他浏览器工具作用在那一页。`
@@ -511,7 +511,7 @@ type BrowserScrollTool struct {
 	base browserToolBase
 }
 
-func (t *BrowserScrollTool) Name() string { return "browser_scroll" }
+func (t *BrowserScrollTool) Name() string { return t.base.toolPrefix + "browser_scroll" }
 
 func (t *BrowserScrollTool) Description() string {
 	return `滚动页面，或把某个元素滚进视口。`
@@ -586,7 +586,7 @@ type BrowserPressKeyTool struct {
 	base browserToolBase
 }
 
-func (t *BrowserPressKeyTool) Name() string { return "browser_press_key" }
+func (t *BrowserPressKeyTool) Name() string { return t.base.toolPrefix + "browser_press_key" }
 
 func (t *BrowserPressKeyTool) Description() string {
 	return `按键盘键，走真实按键事件，支持组合键。`
@@ -653,7 +653,7 @@ type BrowserNavigateTool struct {
 	base browserToolBase
 }
 
-func (t *BrowserNavigateTool) Name() string { return "browser_navigate" }
+func (t *BrowserNavigateTool) Name() string { return t.base.toolPrefix + "browser_navigate" }
 
 func (t *BrowserNavigateTool) Description() string {
 	return `当前标签页后退、前进或刷新，返回新页面文本。`
@@ -819,7 +819,7 @@ type BrowserWaitTool struct {
 	base browserToolBase
 }
 
-func (t *BrowserWaitTool) Name() string { return "browser_wait" }
+func (t *BrowserWaitTool) Name() string { return t.base.toolPrefix + "browser_wait" }
 
 func (t *BrowserWaitTool) Description() string {
 	return `等某个元素或文字出现，或单纯等一会儿。超时返回 found=false，不算失败。`

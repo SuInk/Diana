@@ -59,10 +59,12 @@ type PersonalBrowserBridge interface {
 }
 
 type browserToolBase struct {
-	root    string
-	cdpURL  string
-	builtin BuiltinBrowserBridge
-	timeout time.Duration
+	// 仅在同一轮同时提供登录态浏览器和沙箱时，沙箱工具用独立的名称。
+	toolPrefix string
+	root       string
+	cdpURL     string
+	builtin    BuiltinBrowserBridge
+	timeout    time.Duration
 	// session 记着这个对话正在操作哪个标签页。同一个对话的前后几轮共用一份（见
 	// Config.BrowserSessionKey），不同对话各用各的：两个群同时让机器人开网页，不会
 	// 一个刚打开、另一个就把同一页跳走。
@@ -228,7 +230,7 @@ type BrowserOpenTool struct {
 }
 
 func (t *BrowserOpenTool) Name() string {
-	return "browser_open"
+	return t.base.toolPrefix + "browser_open"
 }
 
 func (t *BrowserOpenTool) RepeatableCalls() bool { return true }
@@ -323,7 +325,7 @@ type BrowserTextTool struct {
 }
 
 func (t *BrowserTextTool) Name() string {
-	return "browser_text"
+	return t.base.toolPrefix + "browser_text"
 }
 
 func (t *BrowserTextTool) Description() string {
@@ -358,7 +360,7 @@ type BrowserClickTool struct {
 }
 
 func (t *BrowserClickTool) Name() string {
-	return "browser_click"
+	return t.base.toolPrefix + "browser_click"
 }
 
 func (t *BrowserClickTool) Description() string {
@@ -489,7 +491,7 @@ type BrowserTypeTool struct {
 }
 
 func (t *BrowserTypeTool) Name() string {
-	return "browser_type"
+	return t.base.toolPrefix + "browser_type"
 }
 
 func (t *BrowserTypeTool) Description() string {
@@ -630,7 +632,7 @@ type BrowserScreenshotTool struct {
 
 func (t *BrowserScreenshotTool) RepeatableCalls() bool { return true }
 
-func (t *BrowserScreenshotTool) Name() string { return "browser_screenshot" }
+func (t *BrowserScreenshotTool) Name() string { return t.base.toolPrefix + "browser_screenshot" }
 
 func (t *BrowserScreenshotTool) Description() string {
 	if t.base.sandbox {
@@ -694,7 +696,7 @@ func (t *BrowserScreenshotTool) Run(ctx context.Context, input map[string]any) (
 	if t.base.sandbox && requestedURL == "" && tabID == "" {
 		tabID = t.base.personal.CurrentTab()
 		if tabID == "" {
-			return "", errors.New("沙箱浏览器还没打开网页，先用 browser 的 open 打开")
+			return "", errors.New("沙箱浏览器还没打开网页，先用沙箱的 open 打开")
 		}
 	}
 	var target browserTarget
@@ -1223,7 +1225,7 @@ func (b browserToolBase) pickPersonalOrOwnerTarget(ctx context.Context, endpoint
 
 type PersonalBrowserTabsTool struct{ base browserToolBase }
 
-func (t *PersonalBrowserTabsTool) Name() string { return "browser_tabs" }
+func (t *PersonalBrowserTabsTool) Name() string { return t.base.toolPrefix + "browser_tabs" }
 func (t *PersonalBrowserTabsTool) Description() string {
 	return "列出本人浏览器中白名单网站的标签页，用于查找登录跳转或弹窗；返回的 tab_id 可用于打开、读取、点击、输入及截图。"
 }

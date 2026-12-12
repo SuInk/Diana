@@ -541,15 +541,38 @@ func (r *ToolRegistry) Register(tool Tool) {
 
 // RegisterBrowserTools 登记基于 Chrome DevTools Protocol 的浏览器工具。
 func (r *ToolRegistry) RegisterBrowserTools(root string, cfg Config) {
+	r.registerBrowserTools(root, cfg, "")
+}
+
+// RegisterSandboxBrowser 在主人的普通浏览器旁另挂一个沙箱。只传入临时会话，
+// 不能回退到内置浏览器、外接 CDP 或 Chrome 扩展。截图只返回画面。
+func (r *ToolRegistry) RegisterSandboxBrowser(cfg Config, session interface {
+	PersonalBrowserBridge
+	PublicSandboxBrowser
+}) {
+	if !session.PublicSandbox() || cfg.BrowserOperationDisabled {
+		return
+	}
+	r.registerBrowserTools(cfg.WorkDir, Config{
+		BrowserTimeoutMS:            cfg.WithDefaults().BrowserTimeoutMS,
+		BrowserSessionKey:           "sandbox:" + cfg.BrowserSessionKey,
+		PersonalBrowser:             session,
+		BrowserScreenshotRestricted: true,
+		ChatImages:                  cfg.ChatImages,
+	}, "sandbox_")
+}
+
+func (r *ToolRegistry) registerBrowserTools(root string, cfg Config, prefix string) {
 	timeout := time.Duration(cfg.BrowserTimeoutMS) * time.Millisecond
 	base := browserToolBase{
-		root:     root,
-		cdpURL:   cfg.BrowserCDPURL,
-		builtin:  cfg.BuiltinBrowser,
-		timeout:  timeout,
-		session:  browserTabs.session(cfg.BrowserSessionKey),
-		tabs:     browserTabs,
-		personal: cfg.PersonalBrowser, allowedHosts: cfg.BrowserOperationHosts,
+		toolPrefix: prefix,
+		root:       root,
+		cdpURL:     cfg.BrowserCDPURL,
+		builtin:    cfg.BuiltinBrowser,
+		timeout:    timeout,
+		session:    browserTabs.session(cfg.BrowserSessionKey),
+		tabs:       browserTabs,
+		personal:   cfg.PersonalBrowser, allowedHosts: cfg.BrowserOperationHosts,
 	}
 	if sandbox, ok := cfg.PersonalBrowser.(PublicSandboxBrowser); ok && sandbox.PublicSandbox() {
 		base.sandbox = true
@@ -590,6 +613,14 @@ func (r *ToolRegistry) RegisterBrowserTools(root string, cfg Config) {
 	family := BrowserToolFamily()
 	if base.sandbox {
 		family.Description = sandboxBrowserFamilyDescription
+	}
+	if prefix != "" {
+		family.Name = prefix + family.Name
+		family.Description = "要求使用沙箱、无登录态浏览时选这个工具，后续操作继续用它。" + family.Description
+		family.Redirects = nil
+		for i := range family.Members {
+			family.Members[i].Tool = prefix + family.Members[i].Tool
+		}
 	}
 	r.RegisterFamily(family)
 }

@@ -1802,23 +1802,34 @@
                 <span class="hint">下面这些设置在安全模式下不起作用，切回标准模式后按原来的值生效。</span>
               </div>
               <template v-if="agentMode === 'standard'">
-                <div class="field wide">
-                  <label for="agent-browser-access">浏览器和沙箱</label>
+                <div class="field">
+                  <label for="agent-browser-access">登录态浏览器</label>
                   <AppSelect
                     id="agent-browser-access"
                     v-model="browserAccess"
                     :options="[
                       { value: 'owner', label: '仅主人' },
-                      { value: 'all', label: '所有人' },
                       { value: 'off', label: '关闭' }
                     ]"
                   />
-                  <span v-if="browserAccess === 'owner'" class="hint">主人可以让机器人用 Diana 内置浏览器或你自己的 Chrome（带着登录状态）操作网页，群友用不了。</span>
-                  <span v-else-if="browserAccess === 'all'" class="hint">
-                    主人照常用。群友让机器人在网页上点按钮、填表、做测试题时，每个人各开一个临时浏览器，不带任何登录状态、只能访问公网，空闲 5 分钟自动关掉并清空。macOS 和 Linux 上它整个关在系统沙箱里；没有系统沙箱的机器（如 Windows、安卓 Termux）只靠 Chrome 自带的沙箱和公网代理。「浏览器」页的个人浏览器权限里操作权限选了停用时不开。
-                  </span>
-                  <span v-else class="hint">这台机器人不操作网页，主人也一样；读网页内容照常。</span>
-                  <span v-if="browserAccess === 'all' && guestOuterSandbox === 'none'" class="hint warn-text">{{ guestOuterSandboxMissingWarning }}</span>
+                  <span v-if="browserAccess === 'owner'" class="hint">用 Diana 内置浏览器或自己的 Chrome 操作已登录的网站。群友不能使用主人的登录状态。</span>
+                  <span v-else class="hint">停用内置浏览器、Chrome 扩展、外接 CDP 和个人浏览器。沙箱浏览器和读取公开网页不受影响。</span>
+                </div>
+                <div class="field">
+                  <label for="agent-sandbox-browser-access">沙箱浏览器</label>
+                  <AppSelect
+                    id="agent-sandbox-browser-access"
+                    v-model="sandboxBrowserAccess"
+                    :options="[
+                      { value: 'off', label: '关闭' },
+                      { value: 'owner', label: '仅主人' },
+                      { value: 'all', label: '所有人' }
+                    ]"
+                  />
+                  <span class="hint">每人用独立的临时浏览器点网页、填表，不带已有登录状态，只能访问公网。空闲 5 分钟后清空。</span>
+                  <span v-if="sandboxBrowserAccess !== 'off' && form.agent_browser_operation_access?.mode === 'disabled'" class="hint warn-text">「浏览器」页已停用操作权限，沙箱浏览器暂不可用。</span>
+                  <span v-else-if="sandboxBrowserAccess !== 'off' && browserAccess === 'owner'" class="hint">主人可以直接说“用沙箱浏览器打开”。</span>
+                  <span v-if="sandboxBrowserAccess === 'all' && guestOuterSandbox === 'none'" class="hint warn-text">{{ guestOuterSandboxMissingWarning }}</span>
                 </div>
                 <div class="field wide">
                   <label class="switch">
@@ -1843,7 +1854,7 @@
                     这台机器用不了工作区容器，哪一档都不提供 bash：{{ agentBoxStatus.reason }}
                   </span>
                   <span class="hint">
-                    让机器人在隔离的 Docker 容器里执行命令（下载、跑脚本等），碰不到这台电脑的文件和内网。每个群、每个私聊各用一个容器；选「所有人」时群成员也能用。需要本机装好 Docker（Linux 只支持 rootless Docker），Termux 不支持；第一次使用要等几分钟构建。
+                    用 Docker 跑命令、执行脚本和处理文件。每个群、每个私聊各用一个工作区，容器休眠后文件仍保留。选「所有人」时，同群成员共享工作区文件。需要 Docker，Linux 仅支持 rootless Docker，Termux 不支持。
                     详见 <a href="https://github.com/SuInk/Diana/blob/main/docs/workbox.md" target="_blank" rel="noopener">工作区容器说明</a>。
                   </span>
                 </div>
@@ -2507,6 +2518,7 @@ import {
   agentModeOptions,
   needsSafeModeConfirm,
   normalizeAgentMode,
+  normalizeBrowserPermissions,
   safeModeImpactLines,
   safeModeSwitchConfirm,
   type AgentMode,
@@ -2644,9 +2656,15 @@ const agentSafeModeCatalog = ref<AgentSafeModeCategory[]>([]);
 const agentBoxStatus = ref<{ available: boolean; reason?: string } | null>(null);
 // 留空按「仅主人」，和后端 NormalizeBoxAccess 一致。
 const browserAccess = computed<string>({
-  get: () => (["off", "all"].includes(form.value?.agent_browser_access ?? "") ? (form.value?.agent_browser_access as string) : "owner"),
+  get: () => form.value?.agent_browser_access ?? "owner",
   set: (value) => {
     if (form.value) form.value.agent_browser_access = value;
+  }
+});
+const sandboxBrowserAccess = computed<string>({
+  get: () => form.value?.agent_sandbox_browser_access ?? "off",
+  set: (value) => {
+    if (form.value) form.value.agent_sandbox_browser_access = value;
   }
 });
 // 群友浏览器实际用上的那一层系统沙箱，选「所有人」时才去问；读不到就不提醒。
@@ -2654,7 +2672,7 @@ const guestOuterSandbox = ref<GuestOuterSandbox | null>(null);
 const guestOuterSandboxMissingWarning =
   "这台机器没有系统沙箱：群友浏览器只靠 Chrome 自带的沙箱和公网代理。安卓 Termux 上连 Chrome 自带的沙箱也是关的，群友发来的网页一旦利用浏览器漏洞，就能读写这台机器上 Diana 的数据和配置。";
 watch(
-  browserAccess,
+  sandboxBrowserAccess,
   async (value) => {
     if (value !== "all" || guestOuterSandbox.value !== null) return;
     try {
@@ -5076,7 +5094,7 @@ function setForm(config: BotProfileConfig): void {
     agent_command_sandbox_allow_network: config.agent_command_sandbox_allow_network ?? false,
     agent_box_access: config.agent_box_access ?? 'owner',
     agent_box_disk_limit_mb: config.agent_box_disk_limit_mb ?? 5120,
-    agent_browser_access: config.agent_browser_access ?? "owner",
+    ...normalizeBrowserPermissions(config.agent_browser_access, config.agent_sandbox_browser_access),
     reply_reference_mode: config.reply_reference_mode ?? "auto",
     model_disclosure: config.model_disclosure ?? "everyone",
     repository_disclosure: config.repository_disclosure ?? "everyone",

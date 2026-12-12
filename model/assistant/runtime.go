@@ -942,7 +942,7 @@ func (r *Runtime) SetUserBrowsers(pool *browserbox.UserSessionPool) {
 	r.mu.Unlock()
 }
 
-// browserAccess 是这台机器人实际生效的「浏览器和沙箱」档位：安全模式一律按 off。
+// browserAccess 是这台机器人实际生效的「登录态浏览器」档位：安全模式一律按 off。
 func (cfg BotConfig) browserAccess() string {
 	if cfg.agentSafeMode() {
 		return BoxAccessOff
@@ -950,10 +950,12 @@ func (cfg BotConfig) browserAccess() string {
 	return NormalizeBoxAccess(cfg.AgentBrowserAccess)
 }
 
-// sandboxBrowserEnabled：档位选了「所有人」才给群友沙箱；浏览器操作权限整个停用
-// （「包括主人」都不让操作网页）时也不开。
-func (cfg BotConfig) sandboxBrowserEnabled() bool {
-	return cfg.browserAccess() == BoxAccessAll && cfg.AgentBrowserOperationAccess.WithDefaults().Mode != BrowserAccessDisabled
+// 登录态浏览器和公网沙箱独立授权。安全模式和全局停用操作仍同时限制两者。
+func (cfg BotConfig) sandboxBrowserAllowed(owner bool) bool {
+	if cfg.agentSafeMode() || cfg.AgentBrowserOperationAccess.WithDefaults().Mode == BrowserAccessDisabled {
+		return false
+	}
+	return cfg.AgentSandboxBrowserAccess == BoxAccessAll || owner && cfg.AgentSandboxBrowserAccess == BoxAccessOwner
 }
 
 // browserPoolExecutable 是群友沙箱和个人浏览器池在 Runtime 自己建池子时用的浏览器
@@ -988,7 +990,7 @@ func (r *Runtime) personalBrowserFor(cfg BotConfig, event MessageEvent, hosts []
 // browserBoxFor 交出这台机器人自己的内置浏览器。用户在「浏览器」页把它打开就算数，不再要求
 // 每台机器人另点一次开关——那一步挡的是「登录态被借走」，而这件事由身份挡得更准：
 // browser_* 不在非主人的工具白名单里，只有主人能驱动它。想让某台机器人彻底碰不到，
-// 把「浏览器和沙箱」选成关闭。
+// 把「登录态浏览器」选成关闭。
 func (r *Runtime) browserBoxFor(cfg BotConfig) agent.BuiltinBrowserBridge {
 	// 安全模式或「关闭」档连这台机器人的内置浏览器都不去取：BrowserFor 可能当场拉起一个带主人
 	// 登录态的浏览器，工具摘不摘都不该让它存在。
@@ -5233,7 +5235,7 @@ var speakerVariantTools = []string{
 // 只看群配置、不看本轮发言者，所以同一个群里对谁都是同一份。
 func (r *Runtime) sharedAgentTools(event MessageEvent) map[string]bool {
 	shared := r.allowedAgentToolNamesForEvent(event, RelationshipPolicy{})
-	if r != nil && r.effectiveConfigForEvent(event).sandboxBrowserEnabled() {
+	if r != nil && r.effectiveConfigForEvent(event).sandboxBrowserAllowed(false) {
 		for _, name := range []string{"browser_open", "browser_text", "browser_click", "browser_type", "browser_upload", "browser_tabs", "browser_scroll", "browser_press_key", "browser_navigate", "browser_wait", "browser_screenshot", "browser_captcha"} {
 			shared[name] = true
 		}

@@ -44,7 +44,7 @@ type BrowserUploadTool struct {
 	images ChatImageSource
 }
 
-func (t *BrowserUploadTool) Name() string { return "browser_upload" }
+func (t *BrowserUploadTool) Name() string { return t.base.toolPrefix + "browser_upload" }
 
 // RepeatableCalls 见 RepeatableTool：页面没接住、换个站再传同一张图都是正常操作。
 func (t *BrowserUploadTool) RepeatableCalls() bool { return true }
