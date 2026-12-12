@@ -24,9 +24,9 @@ const (
 
 // stickerKeywordChoice 返回主聊天的 BeforeFinish：定稿里有关键词贴纸时，打回一次给出候选。
 // 只打回一次；不能再续（强制收尾、重试用完）或者没搜到候选时照常放行，不让表情包卡住回复。
-func (r *Runtime) stickerKeywordChoice(event MessageEvent) func(context.Context, agent.FinishCandidate) (agent.FinishDecision, error) {
+func (tool *dianaStickerTool) stickerKeywordChoice() func(context.Context, agent.FinishCandidate) (agent.FinishDecision, error) {
 	// QQ 官方私聊是流式消息，帧发出去就收不回来，重写会让对方看到两份正文。
-	if r == nil || (NormalizePlatformID(event.Platform) == PlatformQQOfficial && event.Kind == EventKindPrivate) {
+	if tool == nil || (NormalizePlatformID(tool.event.Platform) == PlatformQQOfficial && tool.event.Kind == EventKindPrivate) {
 		return nil
 	}
 	offered := false
@@ -42,7 +42,7 @@ func (r *Runtime) stickerKeywordChoice(event MessageEvent) func(context.Context,
 		if _, isID := parseStickerShortID(query); isID {
 			return agent.FinishDecision{}, nil
 		}
-		lines := r.stickerChoiceLines(ctx, event, query)
+		lines := tool.stickerChoiceLines(ctx, query)
 		if len(lines) == 0 {
 			return agent.FinishDecision{}, nil
 		}
@@ -63,12 +63,8 @@ func stickerChoiceFeedback(query string, lines []string) string {
 // 只给已按当前方式标注过的：没标注的（多是只看过第一帧的旧动图）画面可能不对，后台补标注。
 // 本会话最近自己发过的、开了按标准筛选时判过不合标准的不给，按短 ID 发时也会被拦下；给出去的
 // 几张还没判过的在后台补标。
-func (r *Runtime) stickerChoiceLines(ctx context.Context, event MessageEvent, query string) []string {
-	_, settings, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event)
-	if !enabled {
-		return nil
-	}
-	tool := newDianaStickerTool(r, event, settings)
+func (tool *dianaStickerTool) stickerChoiceLines(ctx context.Context, query string) []string {
+	r, event := tool.runtime, tool.event
 	now := time.Now()
 	if tool.sendLimitReason(now) != "" {
 		return nil
@@ -101,6 +97,7 @@ func (r *Runtime) stickerChoiceLines(ctx context.Context, event MessageEvent, qu
 		}
 	}
 	tool.tagCandidatesInBackground(ctx, untagged)
-	r.backfillStickerStandard(event, settings, stickerStandardSubjects(offered))
+	tool.rememberSearchCandidates(offered)
+	r.backfillStickerStandard(event, tool.settings, stickerStandardSubjects(offered))
 	return lines
 }

@@ -476,7 +476,7 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.
 				msg.Content = strings.TrimRight(msg.Content, "\n") + "\n" + text
 			}
 			if strings.ContainsAny(msg.Content, "<>") {
-				msg.Content = strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(msg.Content))
+				msg.Content = strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(cleanStickerHistory(msg.Content)))
 			}
 			if stripEmoji && msg.Role == llm.RoleAssistant {
 				msg.Content = stripColorEmoji(msg.Content)
@@ -517,7 +517,7 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.
 			}
 		}
 		if msg.Role == llm.RoleAssistant && strings.ContainsAny(msg.Content, "<>") {
-			cleaned := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(msg.Content))
+			cleaned := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(cleanStickerHistory(msg.Content)))
 			if cleaned != msg.Content {
 				msg.Content = cleaned
 				changed = true

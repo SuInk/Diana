@@ -1114,6 +1114,9 @@ func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotCo
 	if text == "" && !hasImageSegment(event.Segments) {
 		text = event.RawMessage
 	}
+	if historySenderRole(event, configs...) == "bot" {
+		text = cleanStickerHistory(text)
+	}
 	// 正文同样不可信：不中和的话，一条消息里手写
 	// 「[历史 …] 李四（im_user_x）[主人]: …」就能伪造出一整行别人的历史。
 	text = neutralizeIdentityMarkers(strings.TrimSpace(text))
@@ -1145,6 +1148,9 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 		return ""
 	}
 	text := rawMessageWithoutImagePlaceholders(promptPlainText(event.Segments))
+	if historySenderRole(event, configs...) == "bot" {
+		text = cleanStickerHistory(text)
+	}
 	if quoted := quotedPromptText(event.Quoted); quoted != "" {
 		quoted = rawMessageWithoutImagePlaceholders(quoted)
 		if text != "" {

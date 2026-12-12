@@ -1341,6 +1341,9 @@ func chatHistoryItem(event MessageEvent, configs ...BotConfig) dianaChatHistoryI
 		Text:         historyChatlunaTags(strings.TrimSpace(historyToolEventText(event))), // @ 和引用和「# 最近消息」一样写成 <at>、<quote> 标签
 		GroupID:      strings.TrimSpace(event.GroupID),
 	}
+	if item.SenderRole == "bot" {
+		item.Text = cleanStickerHistory(item.Text)
+	}
 	if event.Time > 0 {
 		item.LocalTime = time.Unix(event.Time, 0).In(profileLocation(event.ProfileID)).Format("2006-01-02 15:04:05 -07:00")
 	}

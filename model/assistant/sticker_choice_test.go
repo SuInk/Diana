@@ -46,7 +46,9 @@ func TestStickerKeywordChoiceOffersTaggedCandidatesOnce(t *testing.T) {
 	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return nil, os.ErrInvalid })
 	rt.SetMessageHistoryStore(store)
 
-	hook := rt.stickerKeywordChoice(event)
+	_, settings, _ := rt.pluginWithSettingsForEvent(stickerPluginID, event)
+	tool := newDianaStickerTool(rt, event, settings)
+	hook := tool.stickerKeywordChoice()
 	if hook == nil {
 		t.Fatal("group chat should get the sticker choice hook")
 	}
@@ -65,6 +67,10 @@ func TestStickerKeywordChoiceOffersTaggedCandidatesOnce(t *testing.T) {
 	if !strings.Contains(decision.Feedback, stickerShortID(blueHatHash)) || !strings.Contains(decision.Feedback, "瞪眼张嘴") {
 		t.Fatalf("feedback should list the tagged candidate with its picture:\n%s", decision.Feedback)
 	}
+	id := stickerShortID(blueHatHash)
+	if clean, got := parseStickerMarkup("<"+id+"></"+id+">", stickerShortIDs(tool.shownStickerHashes())); clean != "" || got.query != id {
+		t.Fatalf("failed to recover ID offered by search: %q %+v", clean, got)
+	}
 	if strings.Contains(decision.Feedback, stickerShortID(blueBedHash)) {
 		t.Fatalf("untagged candidate must not be offered:\n%s", decision.Feedback)
 	}
@@ -75,7 +81,7 @@ func TestStickerKeywordChoiceOffersTaggedCandidatesOnce(t *testing.T) {
 
 func TestStickerKeywordChoiceSkipsQQOfficialPrivateStreams(t *testing.T) {
 	rt := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	if rt.stickerKeywordChoice(MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate}) != nil {
+	if newDianaStickerTool(rt, MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate}, nil).stickerKeywordChoice() != nil {
 		t.Fatal("QQ official private replies stream committed frames and must not be rewritten")
 	}
 }
