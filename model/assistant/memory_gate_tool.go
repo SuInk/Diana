@@ -30,17 +30,17 @@ type memoryLLMOutput struct {
 // memoryCandidateSchema 描述一条候选记忆。存储层要校验的枚举全部写进 schema，
 // 于是非法的 kind 或 visibility 在解码阶段就写不出来，而不是一路走到 Go 代码
 // 才被拒绝——记忆作业跑在后台，被拒绝就是静默丢一条记忆。
-func memoryCandidateSchema(actions, kinds, sourceTypes, visibilities []string) map[string]any {
+func memoryCandidateSchema(contentDescription string, actions, kinds, sourceTypes, visibilities []string) map[string]any {
 	return toolObjectSchema(
 		[]string{"action", "key", "kind", "topic", "source_type", "confidence", "importance", "visibility", "sensitive"},
 		map[string]any{
-			"action":         toolEnumParam("upsert 新增、确认或更新；forget 只用于明确要求忘记", actions...),
+			"action":         toolEnumParam("upsert 新增、确认或更新；用户明确否定旧记录且未给出新事实，或要求忘记时，用原 key 做 forget", actions...),
 			"key":            toolStringParam("稳定且颗粒度足够细的记忆键，例如 preference.food.spicy"),
 			"kind":           toolEnumParam("记忆类型", kinds...),
 			"topic":          toolStringParam("简短主题"),
 			"entity":         toolStringParam("记忆涉及的实体，可选"),
-			"content":        toolStringParam("自包含、无歧义的第三人称事实；forget 时可为空"),
-			"evidence":       toolStringParam("不超过 60 字的最小证据片段"),
+			"content":        toolStringParam(contentDescription),
+			"evidence":       toolStringParam("explicit 写入必填，逐字摘自 source_index 对应的 text，连续且不超过 60 字"),
 			"source_type":    toolEnumParam("来源类型", sourceTypes...),
 			"confidence":     toolNumberParam("0 到 1；inferred 必须不低于 0.90", 0, 1),
 			"importance":     toolNumberParam("0 到 1", 0, 1),
@@ -97,6 +97,7 @@ func memoryGateSubmitTool() llm.ToolDefinition {
 		"提交本次短窗合批的候选长期记忆、发言者 AI 判定、机器人心情变化，以及当前会话进行状态。",
 		memoryGateMaxCandidates,
 		memoryCandidateSchema(
+			"只写发言者本人的事实、偏好、长期要求或重要经历，用第三人称。不要收录问答实录或机器人给出的答案细节；纠错只保留有依据的更正，forget 时可为空",
 			[]string{string(MemoryActionUpsert), string(MemoryActionForget)},
 			[]string{string(MemoryKindFact), string(MemoryKindPreference), string(MemoryKindEpisode), string(MemoryKindInstruction)},
 			[]string{string(MemorySourceExplicit), string(MemorySourceInferred)},
@@ -106,7 +107,7 @@ func memoryGateSubmitTool() llm.ToolDefinition {
 			"speaker_ai":       memorySpeakerAISchema(),
 			"speaker_ai_batch": memorySpeakerAIBatchSchema(),
 			"mood_delta":       toolIntParam("这批对话整体对机器人心情的影响，-3 到 3，普通对话填 0", -3, 3),
-			"thread":           toolStringParam("可选：300 字以内更新本会话‘当前聊到哪、还有什么未决事项’的便签；无变化可留空"),
+			"thread":           toolStringParam("可选，300 字以内。只记话题进展和未决事项。谁否认了什么必须有本人原话，指代不明时只写待核实，不从旧便签推断。"),
 		},
 	)
 }
@@ -173,6 +174,7 @@ func memorySummarySubmitTool() llm.ToolDefinition {
 		"提交整合后的会话摘要，以及固定的一条 thread 会话状态便签。",
 		memorySummaryMaxCandidates,
 		memoryCandidateSchema(
+			"自包含、无歧义的第三人称事实",
 			[]string{string(MemoryActionUpsert)},
 			[]string{string(MemoryKindSummary), string(MemoryKindThread)},
 			[]string{string(MemorySourceSummary)},

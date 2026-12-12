@@ -582,8 +582,21 @@ func (s *SQLiteStore) ApplyMemoryCandidates(ctx context.Context, request assista
 			scopeKey = memorySessionNamespace(request.Session) + "user:" + subjectUserID
 		}
 		key := candidate.Key
+		// 同一主题可以发生多次，只有新经历才按来源分键。纠错时门控回传的是
+		// existing_memories 里的完整键，再拼一次来源会让错误和更正同时生效。
+		existingEpisode := false
 		if candidate.Kind == assistant.MemoryKindEpisode && candidate.Action == assistant.MemoryActionUpsert {
-			key += "." + shortMemoryHash(firstNonEmptyMemory(request.SourceMessageID, sourceTime.Format(time.RFC3339Nano)))
+			if hasEpisodeSourceSuffix(key) {
+				err := tx.QueryRowContext(ctx, `SELECT EXISTS(
+					SELECT 1 FROM memory_items WHERE scope_key = ? AND subject_user_id = ?
+					AND memory_key = ? AND kind = 'episode')`, scopeKey, subjectUserID, key).Scan(&existingEpisode)
+				if err != nil {
+					return nil, err
+				}
+			}
+			if !existingEpisode {
+				key = normalizeMemoryKey(key) + "." + shortMemoryHash(firstNonEmptyMemory(request.SourceMessageID, sourceTime.Format(time.RFC3339Nano)))
+			}
 		}
 		sourceMessageID := memorySourceMessageID(request, candidate, sourceTime)
 		if processed, found, err := findMemoryBySourceAndKey(ctx, tx, request.Session, sourceMessageID, subjectUserID, key); err != nil {
@@ -607,6 +620,14 @@ func (s *SQLiteStore) ApplyMemoryCandidates(ctx context.Context, request assista
 			if exists && memorySessionNamespace(legacy.SourceSession) == memorySessionNamespace(request.Session) {
 				active, found = legacy, true
 			}
+		}
+		// 过期的纠错任务不能复活已遗忘的经历，也不能覆盖更晚的更正。
+		if existingEpisode && (!found || active.Kind != assistant.MemoryKindEpisode) {
+			continue
+		}
+		if found && active.Kind == assistant.MemoryKindEpisode &&
+			(sourceTime.Before(active.SourceEventTime) || sourceTime.Before(active.LastVerifiedAt)) {
+			continue
 		}
 		if candidate.Action == assistant.MemoryActionForget {
 			if !found {
@@ -1017,7 +1038,12 @@ func normalizeMemoryCandidate(candidate assistant.MemoryCandidate, request assis
 	if candidate.Action != assistant.MemoryActionUpsert && candidate.Action != assistant.MemoryActionForget {
 		return assistant.MemoryCandidate{}, false
 	}
-	candidate.Key = normalizeMemoryKey(candidate.Key)
+	// 原键最多 96 字，存储追加的来源后缀不在这个限制内；历史上还可能叠过多次。
+	if raw := strings.TrimSpace(candidate.Key); candidate.Kind == assistant.MemoryKindEpisode && hasEpisodeSourceSuffix(raw) {
+		candidate.Key = raw
+	} else {
+		candidate.Key = normalizeMemoryKey(candidate.Key)
+	}
 	candidate.Topic = truncateMemoryText(strings.TrimSpace(candidate.Topic), 80)
 	candidate.Entity = truncateMemoryText(strings.TrimSpace(candidate.Entity), 80)
 	contentLimit := 320
@@ -1256,6 +1282,15 @@ func truncateMemoryText(value string, maxRunes int) string {
 		return string(runes)
 	}
 	return string(runes[:maxRunes])
+}
+
+func hasEpisodeSourceSuffix(key string) bool {
+	i := strings.LastIndexByte(key, '.')
+	if i <= 0 || len(key)-i-1 != 12 {
+		return false
+	}
+	_, err := hex.DecodeString(key[i+1:])
+	return err == nil
 }
 
 func shortMemoryHash(value string) string {

@@ -72,6 +72,8 @@ const MemoryEventJobDelay = 6 * time.Minute
 // 就全被丢掉，长期记忆悄无声息地停止生长。
 const memoryGateSystemPrompt = memoryGateRulesPrompt + memoryGateOutputContract
 
+const memoryEvidenceRule = "先剔除只有机器人回答才提供的细节，再提取记忆。引用、追问、惊讶或提出另一种可能都不代表用户确认。旧记忆与原话冲突时以原话为准；thread 只记讨论进展和待核实之处，不抄答案。"
+
 const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原文已经单独、永久保存在事件日志中；你的任务不是复述聊天，而是只提议值得形成派生长期记忆的内容。
 
 必须遵守：
@@ -80,11 +82,11 @@ const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原
 3. 提醒、订阅、待办已有独立任务系统，不要重复写成长期记忆。
 4. source_type=explicit 只用于当前发言者直接明确陈述；需要结合上下文推断时用 inferred。inferred 必须 confidence>=0.90，拿不准就不输出。
 5. 每条记忆必须有稳定且颗粒度足够细的 key，例如 preference.food.spicy、profile.pet.cat、instruction.reply_style。更新、否定或要求忘记已有记忆时必须复用 existing_memories 中的原 key；不要用笼统的 profile、preference、chat 作为 key。
-6. action=upsert 表示新增、确认或更新；action=forget 只用于当前发言者明确要求忘记、撤销或纠正已有记忆。forget 时 content 可以为空。
+6. action=upsert 表示新增、确认或更新；action=forget 只用于当前发言者明确要求忘记、撤销或纠正已有记忆。用户指出猜错了，只能确认旧记忆错误、没有值得长期保留的新事实时，用原 key 做 forget，不要再写一条猜测。forget 时 content 可以为空。
 7. kind 只能是 fact、preference、episode、instruction。instruction 只表示跨会话长期有效的交互规则，不表示本次任务要求，且只记明确对 Diana 本人提出的要求（@Diana、叫她、回复她的消息，或上下文明确在指挥她）。群友之间的提醒、劝告和管理要求（如让某人撤回、打码、别发某类内容）不是 Diana 的 instruction，旁边有人 @Diana 也不算；拿不准是对谁说的就不输出。episode 只用于重要的一次性经历，默认 retention_days=90；稳定事实和偏好可以为 0 表示不过期。
 8. visibility=session 表示只在当前私聊或群可见；visibility=user 只适用于当前发言者明确陈述、非敏感且跨会话确有帮助的稳定事实/偏好。医疗、心理、财务、身份凭证、住址、联系方式、隐私关系等 sensitive=true，且必须 visibility=session。
 9. importance 和 confidence 均为 0 到 1。只有 importance>=0.45 的内容才输出；明确要求记住的重要内容可提高 importance，但仍要按真实语义组织，不照抄命令。
-10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 是不超过 60 字的最小证据片段。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如“2026-09-23 上午吃了布洛芬”。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。
+10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 要从 source_index 指向的发言者正文 text 中逐字摘录一段连续原话（不超过 60 字）。不得拼接多条消息或抄 quoted。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如“2026-09-23 上午吃了布洛芬”。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。` + memoryEvidenceRule + `
 11. 上下文里给的是 current 还是 current_batch 取决于这一轮攒了几条。给 current_batch 时包含同一会话内一位或多位发言者的连续对话，要把整批按时间顺序结合 recent_messages（含 from_bot=true 的机器人回复）一起理解：跨条指代、多人接力、当场辟谣和改口都要接上，同一件事不要拆成多条记忆；每条候选必须用 source_index 标明出自 current_batch 的第几条（从 0 开始），归属到对应发言者。整批合计最多输出 8 条。
 12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如别说草了、少加哈哈哈），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于别说什么；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求以后都这样跟我说才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了今天、这周之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。
 13. mood_delta 只表示整批对话对机器人此刻心情的影响。明确对机器人表达善意或感谢时填 1 到 3，恶意冒犯时填 -1 到 -3，普通闲聊、任务请求或拿不准时填 0。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签；便签里提到人一律写成“称呼（user_id）”，按 user_id 归属谁说了什么、做了什么，群里可能有昵称几乎一样的不同账号。`
@@ -110,7 +112,7 @@ const memorySummaryRulesPrompt = `你是 Diana 的会话记忆整合器。请把
 
 要求：
 1. 理解整段对话后按主题聚合，保留人物、时间、事件、决定、未解决问题和事实变化；删除寒暄、重复和无后续价值的噪声。每行事件前面是它的时间，原文里的今天、昨天、早上、刚才等相对说法必须按那个时间换算成具体日期再写，摘要和 thread 里都不留相对时间。标着机器人自己的行是机器人说的话，不能记成用户的自述。
-2. 不得按关键词机械摘抄，不得把提问误当事实，不得补充原文没有的信息。
+2. 不得按关键词机械摘抄，不得把提问误当事实，不得补充原文没有的信息。` + memoryEvidenceRule + `
 3. existing_summaries 是同会话已有摘要。相同日期和主题必须复用原 key，并生成包含旧摘要与新事件的完整更新版；不同主题建立新 key。
 4. 若提供 rollup，必须额外输出且只输出一条 key 精确等于 rollup.target_key 的层级摘要，把 source_summaries 合并为自包含的时间线；保留人物、关键事实、决定、变化和未解决事项，不得遗漏相互矛盾的信息。不要为 source_summaries 输出逐条副本。
 5. 普通摘要 key 使用 summary.<YYYY-MM-DD>.<topic>；层级摘要必须使用给定 target_key。topic 简短明确，content 自包含。importance/confidence 为 0 到 1，visibility 固定 session，source_type 固定 summary，sensitive 按内容判断。普通摘要 retention_days=365，month 层级=730，year 层级=3650。
@@ -133,11 +135,13 @@ var promptMemorySummarySpec = registerPrompt(PromptSpec{
 var memoryProfileGroups = []string{"memory", "memories", "recall"}
 
 type memoryGatePayload struct {
-	Current          *memoryGateEvent   `json:"current,omitempty"`
-	CurrentBatch     []memoryGateEvent  `json:"current_batch,omitempty"`
+	// 先交代背景，最后放作为提取依据的本人原话，避免把最近一条机器人回复
+	// 当成这批对话的最终结论。
 	RecentMessages   []memoryGateEvent  `json:"recent_messages,omitempty"`
 	ExistingMemories []memoryGateMemory `json:"existing_memories,omitempty"`
 	CurrentThread    string             `json:"current_thread,omitempty"`
+	Current          *memoryGateEvent   `json:"current,omitempty"`
+	CurrentBatch     []memoryGateEvent  `json:"current_batch,omitempty"`
 }
 
 type memoryGateEvent struct {
@@ -556,7 +560,7 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 	if len(speakerOrder) == 1 {
 		singleSubject = speakerOrder[0]
 	}
-	current := memoryGateEventFromMessage(last.event, last.text)
+	current := memoryGateEventFromMessage(last.event, last.text, gateCfg.BotAccount)
 	gatePayload := memoryGatePayload{
 		Current:          &current,
 		RecentMessages:   r.memoryGateRecentEvents(last.event),
@@ -566,7 +570,7 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		gatePayload.Current = nil
 		batch := make([]memoryGateEvent, 0, len(sources))
 		for _, source := range sources {
-			batch = append(batch, memoryGateEventFromMessage(source.event, source.text))
+			batch = append(batch, memoryGateEventFromMessage(source.event, source.text, gateCfg.BotAccount))
 		}
 		gatePayload.CurrentBatch = batch
 		gatePayload.RecentMessages = memoryGateEventsExcluding(gatePayload.RecentMessages, batch)
@@ -588,10 +592,11 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 	if err != nil {
 		return err
 	}
-	instruction := "请对当前消息执行短窗记忆提取。上下文 JSON：\n"
+	instruction := "请对当前消息执行短窗记忆提取。"
 	if len(sources) > 1 {
-		instruction = "请对 current_batch 里的整段对话执行短窗记忆合批提取，每条候选用 source_index 标明出自第几条（从 0 开始）。上下文 JSON：\n"
+		instruction = "请对 current_batch 里的整段对话执行短窗记忆合批提取，每条候选用 source_index 标明出自第几条（从 0 开始）。"
 	}
+	instruction += "仅从本批发言者自己的原话提取。recent_messages、quoted 和旧记忆只帮助理解指代。提问、求助、求讲解通常没有长期价值；即使需要纠正旧记录，也只改错处，不要把机器人的解答、推测或作品剧情写进 memories 或 thread。上下文 JSON：\n"
 	slang := slangLearningActive(gateCfg, last.event)
 	systemPrompt := gateCfg.prompt(promptMemoryGateSpec)
 	if slang {
@@ -682,8 +687,30 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		grouped := make([][]MemoryCandidate, len(sources))
 		for _, candidate := range parsed.Memories {
 			index := len(sources) - 1
-			if candidate.SourceIndex != nil && *candidate.SourceIndex >= 0 && *candidate.SourceIndex < len(sources) {
+			indexed := candidate.SourceIndex != nil && *candidate.SourceIndex >= 0 && *candidate.SourceIndex < len(sources)
+			if indexed {
 				index = *candidate.SourceIndex
+			} else if len(speakerOrder) > 1 {
+				// 多人批里猜错下标会把更正甚至遗忘操作落到无关的人名下。
+				continue
+			}
+			// explicit 只能由本人正文作证。引用、机器人回答和旧摘要只作背景，
+			// 不接受模型把它们拼成证据。遗忘只撤销旧记录，不新增事实。
+			if candidate.Action != MemoryActionForget && candidate.SourceType == MemorySourceExplicit {
+				evidence := strings.Join(strings.Fields(candidate.Evidence), " ")
+				if evidence == "" {
+					continue
+				}
+				// 单人批漏标时，按原话回溯到最近一条匹配的发言，保留真实来源时间。
+				if !indexed {
+					for index > 0 && !strings.Contains(sources[index].text, evidence) {
+						index--
+					}
+				}
+				if !strings.Contains(sources[index].text, evidence) {
+					continue
+				}
+				candidate.Evidence = evidence
 			}
 			grouped[index] = append(grouped[index], candidate)
 		}
@@ -1065,9 +1092,10 @@ func (r *Runtime) processSummaryMemoryJob(ctx context.Context, store StructuredM
 	if err != nil {
 		return fmt.Errorf("apply conversation summaries: %w", err)
 	}
+	r.memoryEntityIndex.invalidateChanged(written)
 	if rollup != nil && memoryRollupWasWritten(written, rollup.TargetKey) {
 		r.clearMemoryRollupBackoff(job.Payload.Session)
-		if err := forgetRolledUpSummaries(ctx, store, job, first, last, rollup); err != nil {
+		if err := r.forgetRolledUpSummaries(ctx, store, job, first, last, rollup); err != nil {
 			return err
 		}
 	}
@@ -1195,7 +1223,7 @@ func memoryRollupWasWritten(items []StructuredMemoryItem, targetKey string) bool
 	return false
 }
 
-func forgetRolledUpSummaries(ctx context.Context, store StructuredMemoryStore, job MemoryJob, first, last MessageEvent, rollup *memorySummaryRollup) error {
+func (r *Runtime) forgetRolledUpSummaries(ctx context.Context, store StructuredMemoryStore, job MemoryJob, first, last MessageEvent, rollup *memorySummaryRollup) error {
 	const batchSize = 8
 	for offset := 0; offset < len(rollup.Items); offset += batchSize {
 		end := min(offset+batchSize, len(rollup.Items))
@@ -1207,7 +1235,7 @@ func forgetRolledUpSummaries(ctx context.Context, store StructuredMemoryStore, j
 				Confidence: 1, Importance: item.Importance, Visibility: MemoryVisibilitySession,
 			})
 		}
-		_, err := store.ApplyMemoryCandidates(ctx, MemoryWriteRequest{
+		retired, err := store.ApplyMemoryCandidates(ctx, MemoryWriteRequest{
 			Session: job.Payload.Session, EventKind: first.Kind, GroupID: first.GroupID,
 			SourceMessageID: fmt.Sprintf("summary-rollup-forget:%s:%d", job.ID, offset),
 			SourceEventTime: memoryEventTime(last), Candidates: candidates,
@@ -1215,6 +1243,7 @@ func forgetRolledUpSummaries(ctx context.Context, store StructuredMemoryStore, j
 		if err != nil {
 			return fmt.Errorf("retire rolled-up conversation summaries: %w", err)
 		}
+		r.memoryEntityIndex.invalidateChanged(retired)
 	}
 	return nil
 }
@@ -1586,7 +1615,7 @@ func parseMemoryGateResponse(raw string) ([]MemoryCandidate, *memorySpeakerAI, e
 }
 
 func memoryEventEligible(cfg BotConfig, event MessageEvent, text string) bool {
-	if event.Kind != EventKindGroup && event.Kind != EventKindPrivate {
+	if event.Outbound || event.SenderIsBot || (event.Kind != EventKindGroup && event.Kind != EventKindPrivate) {
 		return false
 	}
 	if strings.TrimSpace(event.UserID) == "" || (strings.TrimSpace(cfg.BotAccount) != "" && event.UserID == cfg.BotAccount) {
@@ -1676,24 +1705,40 @@ func memoryEventTime(event MessageEvent) time.Time {
 	return time.Now().In(profileLocation(event.ProfileID))
 }
 
-func memoryGateEventFromMessage(event MessageEvent, text string) memoryGateEvent {
+func memoryGateEventFromMessage(event MessageEvent, text string, botAccount string) memoryGateEvent {
 	item := memoryGateEvent{
 		Time:      memoryEventTime(event).Format(time.RFC3339),
 		UserID:    strings.TrimSpace(event.UserID),
 		Sender:    strings.TrimSpace(event.SenderNameOrID()),
-		FromBot:   event.Outbound,
+		FromBot:   event.Outbound || event.SenderIsBot,
 		Text:      truncateRunesFromStart(strings.TrimSpace(text), 500),
 		GroupID:   strings.TrimSpace(event.GroupID),
 		MessageID: strings.TrimSpace(event.MessageID),
 	}
+	// 短窗门控只从人的发言提取。保留机器人接过话的时间与引用关系，
+	// 不把回答正文再喂回去，否则它可能把自己猜的细节记成用户事实。
+	isSelf := func(id string) bool {
+		id = strings.TrimSpace(id)
+		return id != "" && (id == strings.TrimSpace(event.SelfID) || id == strings.TrimSpace(botAccount))
+	}
+	if item.FromBot || isSelf(item.UserID) {
+		item.FromBot = true
+		item.Text = ""
+		return item
+	}
 	if event.Quoted != nil {
-		item.Quoted = truncateRunesFromStart(quotedPromptText(event.Quoted), 300)
+		if isSelf(event.Quoted.UserID) {
+			item.Quoted = "[引用机器人回复]"
+		} else {
+			item.Quoted = truncateRunesFromStart(quotedPromptText(event.Quoted), 300)
+		}
 	}
 	return item
 }
 
 func (r *Runtime) memoryGateRecentEvents(current MessageEvent) []memoryGateEvent {
 	history, _ := r.sessionContextHistory(current)
+	botAccount := firstNonEmpty(current.SelfID, r.effectiveConfigForEvent(current).BotAccount)
 	items := make([]memoryGateEvent, 0, memoryGateRecentMax)
 	for index := len(history) - 1; index >= 0 && len(items) < memoryGateRecentMax; index-- {
 		event := history[index]
@@ -1704,7 +1749,7 @@ func (r *Runtime) memoryGateRecentEvents(current MessageEvent) []memoryGateEvent
 		if text == "" {
 			continue
 		}
-		item := memoryGateEventFromMessage(event, text)
+		item := memoryGateEventFromMessage(event, text, botAccount)
 		item.Text = truncateRunesFromStart(item.Text, memoryGateRecentTextCap)
 		if item.Quoted != "" {
 			item.Quoted = truncateRunesFromStart(item.Quoted, memoryGateRecentQuoteCap)

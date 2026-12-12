@@ -435,6 +435,11 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			}
 			message.ContextGroup = groups[entry.Key]
 			message.SourceKey = entry.Key
+			message.HistoryTime = item.Time
+			// 和用户行一样用这份历史的原始事件，合并气泡时留首条的时间和消息号。
+			if message.Role == llm.RoleAssistant {
+				message.HistoryPrefix = historyLinePrefix(item)
+			}
 			stable = append(stable, message)
 		}
 		hasPrevReply = len(stable) >= 2 && isPureHistoryReplyPair(stable[len(stable)-2], stable[len(stable)-1])

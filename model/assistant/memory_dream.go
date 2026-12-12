@@ -943,6 +943,7 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 			if applyErr != nil {
 				return MemoryLedgerRecord{}, fmt.Errorf("apply dream memory ops: %w", applyErr)
 			}
+			r.memoryEntityIndex.invalidateChanged(written)
 			for _, item := range written {
 				if item.Status != MemoryStatusForgotten {
 					continue
@@ -1024,9 +1025,10 @@ func (r *Runtime) executeDreamMemoryJob(ctx context.Context, store StructuredMem
 		if sumErr != nil {
 			return MemoryLedgerRecord{}, fmt.Errorf("apply dream summaries: %w", sumErr)
 		}
+		r.memoryEntityIndex.invalidateChanged(writtenSummaries)
 		if rollup != nil && memoryRollupWasWritten(writtenSummaries, rollup.TargetKey) {
 			r.clearMemoryRollupBackoff(session)
-			if err := forgetRolledUpSummaries(ctx, store, job, first, sample, rollup); err != nil {
+			if err := r.forgetRolledUpSummaries(ctx, store, job, first, sample, rollup); err != nil {
 				return MemoryLedgerRecord{}, err
 			}
 		}

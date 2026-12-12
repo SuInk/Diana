@@ -611,3 +611,124 @@ func TestBuildTranscriptContextPutsTurnSupplementsAfterLastMessage(t *testing.T)
 		t.Fatalf("图应去重并按时间排: %v", order)
 	}
 }
+
+// 主聊天按 token 预算取历史。一条旧回复滑出旁路的 40 条快照后，仍可能留在主聊天中。
+func TestTranscriptKeepsReplyPrefixOutsideSideHistory(t *testing.T) {
+	cfg := BotConfig{Name: "Diana", BotAccount: "10000"}.WithDefaults()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", SelfID: "10000", UserID: "30001", MessageID: "9", Time: 500, replyHistoryLoaded: true}
+	anchor := MessageEvent{Kind: EventKindGroup, GroupID: event.GroupID, SelfID: event.SelfID, UserID: event.UserID, MessageID: "1", Time: 100, RawMessage: "讲讲剧情"}
+	guess := MessageEvent{Kind: EventKindGroup, GroupID: event.GroupID, SelfID: event.SelfID, UserID: event.SelfID, MessageID: "2", Time: 102, Outbound: true, RawMessage: "我猜是甲"}
+	second := guess
+	second.MessageID, second.Time, second.RawMessage = "3", 103, "甲的结局"
+	history := []MessageEvent{anchor, guess, second}
+	key := replySessionKey(event)
+	build := func(current string) transcriptBuild {
+		stable := r.stableGroupHistory(context.Background(), event, cfg, history, true, nil)
+		messages := sanitizeChatGatewayHistoryMessages(stable, nil, false)
+		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: current, Priority: llm.MessagePriorityCurrent})
+		return r.transcriptContext(key, event, cfg, messages)
+	}
+	event.replyHistory = history
+	first := build("猜错了")
+	if got := first.turn.last().human.Content; !strings.Contains(got, historyLinePrefix(guess)+"Diana（10000）: 我猜是甲\n甲的结局") {
+		t.Fatalf("合并气泡要沿用首条的时间和消息号: %s", got)
+	}
+	first.turn.setReply("认错了")
+	r.transcriptTurns.putUndoable(nil, key, first.generation, first.turn)
+	event.replyHistory = nil
+	next := build("那我的剧透呢")
+	if got := next.turn.last().human.Content; got != "# 最近消息\n...\n\n# 最后消息\n那我的剧透呢" {
+		t.Fatalf("旧猜测不应作为新消息重发: %s", got)
+	}
+}
+
+func TestTranscriptSkipsSplitReplyAlreadyInRounds(t *testing.T) {
+	previous := oneRound("讲讲剧情", "第一句"+notificationSplitMarker+"第二句")
+	messages := []llm.Message{
+		{Role: llm.RoleAssistant, Content: "第一句\n第二句", SourceKey: "reply"},
+		{Role: llm.RoleUser, Content: "第一句\n第二句", SourceKey: "echo"},
+		{Role: llm.RoleUser, Content: "然后呢"},
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, &previous, 39, transcriptRoundsBudget)
+	if got := build.turn.last().human.Content; got != "# 最近消息\n...\n\n第一句\n第二句\n\n# 最后消息\n然后呢" {
+		t.Fatalf("应去重机器人分条回复，保留用户原话: %s", got)
+	}
+}
+
+func TestTranscriptAddsLateImageDescriptionOnceWithoutRepeatingLastMessage(t *testing.T) {
+	const original = "[2026-12-13 00:54:56 #42] 甲: 看这个\n<image message_id=42/>"
+	previous := oneRound(original, "好")
+	previous.lastIDs = map[string]bool{"42": true}
+	const description = "<image message_id=42>视频标题\n第二行</image>"
+	messages := []llm.Message{
+		{Role: llm.RoleUser, SourceKey: "old", Content: "[12-13 00:54:56 #42] 甲: 看这个\n<image message_id=11>引用的图</image>\n" + description},
+		{Role: llm.RoleUser, Content: "讲讲剧情"},
+	}
+	first := buildTranscriptContext(messages, transcriptOwnLine, &previous, 39, transcriptRoundsBudget)
+	if got := first.turn.last().human.Content; !strings.HasSuffix(got, "# 记忆与背景\n早前消息的图片描述补充：\n"+description) || strings.Contains(got, "看这个") || strings.Contains(got, "引用的图") {
+		t.Fatalf("只补原图的描述: %s", got)
+	}
+	first.turn.setReply("稍等")
+	next := buildTranscriptContext(messages, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
+	if got := next.turn.last().human.Content; strings.Contains(got, "视频标题") || strings.Contains(got, "看这个") {
+		t.Fatalf("原话和描述都已发过: %s", got)
+	}
+}
+
+func TestTranscriptSourceIdentityAndLateHistory(t *testing.T) {
+	history := func(id, body string, at int64) llm.Message {
+		return llm.Message{Role: llm.RoleUser, SourceKey: "group|uid|" + id, HistoryTime: at, Content: body}
+	}
+	last := llm.Message{Role: llm.RoleUser, Content: "当前", Priority: llm.MessagePriorityCurrent}
+	first := buildTranscriptContext([]llm.Message{
+		history("1", "[12-13 01:07:00 #1] 甲（123）: 原话", 100),
+		history("2", "[12-13 01:09:00 #2] 乙（456）: 更正", 200),
+		last,
+	}, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+	first.turn.setReply("知道了")
+	next := buildTranscriptContext([]llm.Message{
+		history("1", "[历史] 换名（123）: 原话", 100),
+		history("2", "[12-13 01:09:00 #2] 乙（456）: 更正", 200),
+		history("3", "[12-13 01:10:00 #3] 乙（456）: 新问题", 300),
+		history("4", "[12-13 01:08:00 #4] 甲（123）: 补录", 150),
+		last,
+	}, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
+	got := next.turn.last().human.Content
+	recent, _, _ := strings.Cut(got, "# 最后消息")
+	if strings.Contains(got, "原话") || strings.Contains(recent, "补录") || !strings.Contains(recent, "新问题") || !strings.Contains(got, "早前消息补录") {
+		t.Fatalf("显示格式变化不应触发重发，补录只能作为背景: %s", got)
+	}
+}
+
+func TestTranscriptImageUpdateForOrdinaryHistory(t *testing.T) {
+	image := llm.Message{Role: llm.RoleUser, Content: "[12-13 01:07:00 #1] 甲（123）: 猜猜看\n<image message_id=1/>", SourceKey: "1", HistoryTime: 100}
+	last := llm.Message{Role: llm.RoleUser, Content: "当前"}
+	first := buildTranscriptContext([]llm.Message{image, last}, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+	first.turn.setReply("等一下")
+	image.Content = strings.ReplaceAll(image.Content, "id=1/>", "id=1>新图描述</image>")
+	next := buildTranscriptContext([]llm.Message{image, last}, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
+	got := next.turn.last().human.Content
+	if strings.Contains(got, "猜猜看") || !strings.Contains(got, "早前消息的图片描述补充") || !strings.Contains(got, "新图描述") {
+		t.Fatal(got)
+	}
+}
+
+func TestTranscriptDropsReplacedEntityIndex(t *testing.T) {
+	index := llm.Message{Role: llm.RoleUser, ContextGroup: transcriptStableGroup + "entity_index", Content: "过时的公共资料"}
+	last := llm.Message{Role: llm.RoleUser, Content: "当前"}
+	first := buildTranscriptContext([]llm.Message{index, last}, transcriptOwnLine, nil, 39, transcriptRoundsBudget)
+	first.turn.setReply("好的")
+	for _, text := range []string{"更正后的资料", ""} {
+		index.Content = text
+		next := buildTranscriptContext([]llm.Message{index, last}, transcriptOwnLine, &first.turn, 39, transcriptRoundsBudget)
+		for _, m := range next.messages {
+			if strings.Contains(m.Content, "过时的公共资料") {
+				t.Fatal(m.Content)
+			}
+		}
+		if text != "" && !strings.Contains(next.messages[0].Content, text) {
+			t.Fatal(next.messages)
+		}
+	}
+}

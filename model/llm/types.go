@@ -115,6 +115,9 @@ type Message struct {
 	// SourceKey 是这条历史消息来自哪条聊天消息（调用方的去重键）。只在本地编排时用，
 	// 不发给供应商。
 	SourceKey string `json:"-"`
+	// HistoryPrefix 是历史回复对应的时间和消息号，供本地还原聊天记录。
+	HistoryPrefix string `json:"-"`
+	HistoryTime   int64  `json:"-"`
 	// Transient marks context to send for the current turn without carrying it into later turns.
 	Transient bool `json:"-"`
 	// CacheBreakpoint marks the last message of a stable prompt prefix.
