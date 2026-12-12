@@ -281,8 +281,37 @@ func TestHistoryMediaReadsDescribedCurrentImage(t *testing.T) {
 	}
 }
 
-// 端到端：默认档主回复的请求里一张原图都没有，描述在当前消息里；旧配置里存着已删掉的
-// off 也按默认档走。
+func TestHasCaptionedImage(t *testing.T) {
+	text := MessageSegment{Type: "text", Data: map[string]string{"text": "真麻烦"}}
+	at := MessageSegment{Type: "at", Data: map[string]string{"qq": "42"}}
+	image := MessageSegment{Type: "image", Data: map[string]string{"url": imageInputModeTestPNG, "summary": "[图片]"}}
+	for _, tc := range []struct {
+		name     string
+		segments []MessageSegment
+		want     bool
+	}{
+		{"caption after image", []MessageSegment{at, image, text}, true},
+		{"multiple images", []MessageSegment{text, image, image}, true},
+		{"no caption", []MessageSegment{at, image, {Type: "text", Data: map[string]string{"text": " "}}}, false},
+		{"text only", []MessageSegment{text}, false},
+		{"missing source", []MessageSegment{text, {Type: "image"}}, false},
+	} {
+		if got := hasCaptionedImage(tc.segments); got != tc.want {
+			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
+		}
+	}
+	for key, value := range map[string]string{
+		"sub_type": "1", "source_type": "video_frame", imageUnavailableKey: "true",
+		inboundTurnMediaKey: "true", "forward_id": "123",
+	} {
+		other := MessageSegment{Type: "image", Data: map[string]string{"url": imageInputModeTestPNG, key: value}}
+		if hasCaptionedImage([]MessageSegment{text, other}) {
+			t.Errorf("%s should not count as a captioned image", key)
+		}
+	}
+}
+
+// 附原图和只给描述都要把配文提示放到当前消息里，旧配置里的 off 按自动档走。
 func TestReplyImageInputModeEndToEnd(t *testing.T) {
 	requestsFor := func(t *testing.T, mode ImageInputMode, store *stubLLMProfileStore) []llm.GenerateRequest {
 		t.Helper()
@@ -302,6 +331,10 @@ func TestReplyImageInputModeEndToEnd(t *testing.T) {
 		requests := provider.snapshot()
 		if len(requests) == 0 {
 			t.Fatal("provider was not called")
+		}
+		current := requests[0].Messages
+		if got := llmMessageText(current[len(current)-1]); strings.Count(got, promptNoteCaptionedImageSpec.Default) != 1 || !strings.Contains(got, "这是啥") {
+			t.Fatalf("%s: expected the caption and one image note in the current message: %s", mode, got)
 		}
 		return requests
 	}

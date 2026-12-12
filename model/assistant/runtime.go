@@ -4368,6 +4368,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if annotation := r.avatarMatchAnnotation(ctx, event); annotation != "" {
 		currentText += "\n\n" + annotation
 	}
+	if hasCaptionedImage(event.Segments) {
+		currentText += "\n\n" + cfg.prompt(promptNoteCaptionedImageSpec)
+	}
 	currentMessage, currentImageFailures := llmMessageFromEventWithVideoFramesDiagnostics(withPromptOverrides(ctx, cfg.PromptOverrides), messageEvent, currentText, contextImageURLs)
 	if len(currentImageFailures) > 0 {
 		return "", newImageMediaUnavailableError(currentImageFailures)

@@ -1286,6 +1286,13 @@ var (
 		Default: "用户发送了 {images} 张图片，请逐张查看并综合回答。",
 		Vars:    promptNoteSourceVars("images"),
 	})
+	promptNoteCaptionedImageSpec = registerPrompt(PromptSpec{
+		Key:     "reply.note.captioned_image",
+		Group:   PromptGroupReplyRules,
+		Title:   "当前消息注解 · 图片配文",
+		Usage:   "同一条消息里有文字和普通图片时，提醒模型结合截图里的细节理解配文。",
+		Default: "如果截图里的内容能解释配文，就挑一个相关的具体细节接话，别只泛泛附和或追问图里已经说清的事。",
+	})
 	promptNoteLongImageSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.long_image",
 		Group:   PromptGroupReplyRules,
@@ -1705,6 +1712,30 @@ func currentImagePlaceholders(event MessageEvent) []string {
 		tags = append(tags, currentImageTag(messageID, segment))
 	}
 	return tags
+}
+
+// 只看这条消息自己带的图文。拼好的正文里即使只有 @ 和图片占位，也已经有字了。
+func hasCaptionedImage(segments []MessageSegment) bool {
+	var caption, image bool
+	for _, segment := range segments {
+		switch segment.Type {
+		case "text":
+			if text := strings.TrimSpace(segment.Data["text"]); text != "" && text != "[图片]" {
+				caption = true
+			}
+		case "image":
+			if !recallStillImageSegment(segment) || segment.Data[inboundTurnMediaKey] == "true" || segment.Data["forward_id"] != "" {
+				continue
+			}
+			if _, sticker := StickerSegmentLabel(segment); !sticker && len(availableImageURLs([]MessageSegment{segment})) > 0 {
+				image = true
+			}
+		}
+		if caption && image {
+			return true
+		}
+	}
+	return false
 }
 
 func imageOnlyPrompt(text string, event MessageEvent) bool {
