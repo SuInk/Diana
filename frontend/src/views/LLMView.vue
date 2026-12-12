@@ -450,7 +450,7 @@
                 <span class="track" aria-hidden="true"></span>
                 <span class="switch-label">自动同步模型</span>
               </label>
-              <span v-if="form.auto_sync_models" class="hint">每 6 小时从上游拉一次清单：新模型自动加入，已有模型一个都不删。要清理上游下架的模型，点「同步模型列表」。</span>
+              <span v-if="form.auto_sync_models" class="hint">每 6 小时自动加入上游新模型，不删已有模型。</span>
               <ModelCatalogEditor
                 v-model="modelOptions"
                 :disabled="modelsLoading || busy"
