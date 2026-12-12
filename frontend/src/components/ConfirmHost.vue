@@ -4,6 +4,10 @@
 <template>
   <Modal v-if="confirmState.open" :title="confirmState.title" @close="settleConfirm(false)">
     <p class="confirm-message">{{ confirmState.message }}</p>
+    <label v-if="confirmState.checkboxLabel" class="check-item confirm-checkbox">
+      <input v-model="confirmState.checked" type="checkbox" />
+      {{ confirmState.checkboxLabel }}
+    </label>
     <template #footer>
       <button class="btn" type="button" @click="settleConfirm(false)">取消</button>
       <button
@@ -31,5 +35,9 @@ import { confirmState, settleConfirm } from "../lib/confirm";
   line-height: 1.6;
   /* 较长的警告（比如切到安全模式）按段落和条目换行，单行消息不受影响。 */
   white-space: pre-line;
+}
+
+.confirm-checkbox {
+  margin-top: 14px;
 }
 </style>

@@ -204,27 +204,6 @@
       <SearchProviderManager ref="searchManager" :key="searchProvidersVersion" hide-create />
     </div>
 
-    <!-- 一键刷新模型列表的结果：逐个列出这次新加的模型 -->
-    <Modal v-if="refreshResult" :title="`刷新模型列表 · ${refreshResult.name}`" @close="refreshResult = null">
-      <div class="stack" style="gap: 10px">
-        <template v-if="refreshResult.added.length > 0">
-          <p style="margin: 0">新增 {{ refreshResult.added.length }} 个模型，已加进列表并启用：</p>
-          <ul class="refresh-added-models">
-            <li v-for="model in refreshResult.added" :key="model.id">
-              <span class="mono">{{ model.id }}</span>
-              <span class="muted">{{ modelCapabilitySummary(model) }}</span>
-            </li>
-          </ul>
-        </template>
-        <p v-else style="margin: 0">上游没有新模型，列表已是最新（共 {{ refreshResult.total }} 个模型）。</p>
-        <p class="hint" style="margin: 0">已有的模型一个都没删。要清理上游下架的模型，进编辑页点「同步模型列表」。</p>
-      </div>
-      <template #footer>
-        <button v-if="refreshResult.added.length > 0" class="btn ghost" type="button" @click="editRefreshedProfile">编辑模型列表</button>
-        <button class="btn primary" type="button" @click="refreshResult = null">知道了</button>
-      </template>
-    </Modal>
-
     <!-- 单配置连通测试弹窗 -->
     <Modal v-if="testTarget" :title="`测试 · ${testTarget.name || testTarget.model}`" @close="testTarget = null">
       <div class="stack" style="gap: 10px">
@@ -445,6 +424,10 @@
                 <span class="track" aria-hidden="true"></span>
                 <span class="switch-label">自动同步模型</span>
               </label>
+              <span v-if="!confirmModelRefresh" class="hint model-refresh-restore">
+                列表上的「刷新模型列表」已设为不再确认。
+                <button class="link-button" type="button" @click="restoreModelRefreshConfirm">恢复确认</button>
+              </span>
               <span v-if="form.auto_sync_models" class="hint">每 6 小时从上游拉一次清单：新模型自动加入，已有模型一个都不删。要清理上游下架的模型，点「同步模型列表」。</span>
               <ModelCatalogEditor
                 v-model="modelOptions"
@@ -566,7 +549,8 @@ import { viewPath, viewQuery } from "../router";
 import SearchProviderManager from "../components/SearchProviderManager.vue";
 import LocalVoiceEnginePanel from "../components/LocalVoiceEnginePanel.vue";
 import ModelCatalogEditor from "../components/ModelCatalogEditor.vue";
-import { modelCapabilitySummary, syncModelMetadata } from "../lib/model-metadata";
+import { syncModelMetadata } from "../lib/model-metadata";
+import { setModelRefreshConfirm, shouldConfirmModelRefresh } from "../lib/model-refresh-confirm";
 import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
 import { AudioLines, Boxes, ChevronDown, ChevronUp, Clapperboard, Copy, Download, Eye, EyeOff, Globe, Image as ImageIcon, Pencil, Play, Plus, RefreshCw, Save, Trash2, Upload } from "@lucide/vue";
@@ -589,7 +573,7 @@ import {
   type LLMModelInfo,
   type Provider
 } from "../api";
-import { askConfirm } from "../lib/confirm";
+import { askConfirm, askConfirmWithCheckbox } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
 import Modal from "../components/Modal.vue";
 import { resolveSpeechAPI, speechAPILabel, speechParamWarning, speechServiceFields, speechServices, updateSpeechParam, videoAPIOptions, videoServiceBaseURLs } from "../lib/speech-params";
@@ -1394,24 +1378,30 @@ async function save(): Promise<void> {
 
 
 const refreshingModelsID = ref("");
-const refreshResult = ref<{ id: string; name: string; added: LLMModelInfo[]; total: number } | null>(null);
+const confirmModelRefresh = ref(shouldConfirmModelRefresh());
 
-// refreshModels 是卡片上的一键刷新。直接落库、没有保存前反悔的机会，所以后端只加
-// 不删；要清理上游下架的模型，进编辑页点「同步模型列表」。结果弹窗列出新加的模型。
+// refreshModels 是卡片上的一键刷新。直接落库、没有保存前反悔的机会，所以先确认（可勾
+// 「下次不再确认」），后端只加不删；要清理上游下架的模型，进编辑页点「同步模型列表」。
 async function refreshModels(profile: LLMConfig): Promise<void> {
   if (!profile.id || refreshingModelsID.value) return;
+  if (confirmModelRefresh.value) {
+    const { confirmed, checked } = await askConfirmWithCheckbox({
+      title: `刷新模型列表 · ${profile.name || profile.model}`,
+      message: "从上游拉取最新模型列表并直接保存。新模型会加进来并启用，已有的模型一个都不删。",
+      confirmLabel: "刷新",
+      checkboxLabel: "下次不再确认"
+    });
+    if (!confirmed) return;
+    if (checked) {
+      setModelRefreshConfirm(false);
+      confirmModelRefresh.value = false;
+    }
+  }
   refreshingModelsID.value = profile.id;
   try {
-    const { added_models: addedIDs, ...set } = await refreshConfigProfileModels(profile.id);
+    const { added_models: added, ...set } = await refreshConfigProfileModels(profile.id);
     profileSet.value = set;
-    const saved = set.profiles?.find((item) => item.id === profile.id) ?? profile;
-    const models = saved.models ?? [];
-    refreshResult.value = {
-      id: profile.id,
-      name: profile.name || profile.model,
-      added: addedIDs.map((id) => models.find((model) => model.id === id) ?? { id }),
-      total: profileModelCount(saved)
-    };
+    toastSuccess(modelRefreshSummary(added));
   } catch (error) {
     toastError(error instanceof Error ? error.message : "刷新模型列表失败");
   } finally {
@@ -1419,10 +1409,17 @@ async function refreshModels(profile: LLMConfig): Promise<void> {
   }
 }
 
-function editRefreshedProfile(): void {
-  const target = profiles.value.find((profile) => profile.id === refreshResult.value?.id);
-  refreshResult.value = null;
-  if (target) startEdit(target);
+// modelRefreshSummary 把新增的模型名写进提示，多了只列前三个。
+function modelRefreshSummary(added: string[]): string {
+  if (added.length === 0) return "上游没有新模型，列表已是最新";
+  const names = added.slice(0, 3).join("、");
+  return added.length > 3 ? `新增 ${added.length} 个模型：${names} 等` : `新增 ${added.length} 个模型：${names}`;
+}
+
+function restoreModelRefreshConfirm(): void {
+  setModelRefreshConfirm(true);
+  confirmModelRefresh.value = true;
+  toastSuccess("刷新模型列表前会重新确认");
 }
 
 async function clone(profile: LLMConfig): Promise<void> {
