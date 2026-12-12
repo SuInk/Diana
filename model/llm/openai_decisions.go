@@ -15,8 +15,6 @@ import (
 	"github.com/SuInk/diana/model/netguard"
 )
 
-const openAIDecisionsDefaultModel = "gpt-6-luna"
-
 type openAIDecisionsClient struct {
 	cfg    ProviderConfig
 	client *http.Client
@@ -69,15 +67,12 @@ func (c *openAIDecisionsClient) Generate(ctx context.Context, req GenerateReques
 	if len(req.Decision.Questions) > 400 {
 		return nil, fmt.Errorf("llm: Decisions supports at most 400 questions")
 	}
-	if req.Model == "" {
-		req.Model = openAIDecisionsDefaultModel
-	}
 	if strings.TrimSpace(c.cfg.APIKey) == "" {
 		return nil, ErrMissingAPIKey
 	}
 	input, err := openAIDecisionInput(req.Messages)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errDecisionInputUnsupported, err)
 	}
 	questions := make([]openAIDecisionQuestion, 0, len(req.Decision.Questions))
 	for _, q := range req.Decision.Questions {
@@ -133,8 +128,14 @@ func (c *openAIDecisionsClient) Generate(ctx context.Context, req GenerateReques
 	if err != nil {
 		return nil, fmt.Errorf("llm: provider response read failed: %w", err)
 	}
+	if decisionEndpointMissingStatus(response.StatusCode) {
+		return nil, fmt.Errorf("%w: status %d", errDecisionEndpointMissing, response.StatusCode)
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("llm: provider request failed with status %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("%w: response is not JSON", errDecisionEndpointMissing)
 	}
 	var decoded struct {
 		Model   string                 `json:"model"`
@@ -204,7 +205,7 @@ func (c *openAIDecisionsClient) Generate(ctx context.Context, req GenerateReques
 	}
 	usage := Usage{InputTokens: decoded.Usage.InputTokens, OutputTokens: decoded.Usage.OutputTokens, CachedInputTokens: decoded.Usage.InputTokensDetails.CachedTokens}
 	usage.TotalTokens = usage.InputTokens + usage.OutputTokens
-	return &GenerateResponse{Provider: ProviderOpenAIDecisions, Model: model, Text: text, Usage: usage, ContinuationScope: continuationScope(c.cfg, req.Model)}, nil
+	return &GenerateResponse{Provider: c.cfg.EffectiveProvider(), Model: model, Text: text, Usage: usage, ContinuationScope: continuationScope(c.cfg, req.Model)}, nil
 }
 
 func decisionNumberInRange(value *float64, min, max float64) bool {

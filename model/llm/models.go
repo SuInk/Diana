@@ -62,6 +62,9 @@ type ModelInfo struct {
 	ContextWindowTokens     int64    `json:"context_window_tokens,omitempty"`
 	MaxInputTokens          int64    `json:"max_input_tokens,omitempty"`
 	MaxOutputTokens         int64    `json:"max_output_tokens,omitempty"`
+	// SupportedGenerationMethods 是 Gemini 模型清单声明的调用方法（generateContent、
+	// createDecision 等），据此判断判断类请求能不能、要不要走 Decisions 接口。
+	SupportedGenerationMethods []string `json:"supported_generation_methods,omitempty"`
 	// 本地补充的模型和手动覆盖值独立于上游清单，重新同步时仍须保留。
 	Custom                bool               `json:"custom,omitempty"`
 	ContextWindowOverride int64              `json:"context_window_override,omitempty"`
@@ -89,10 +92,6 @@ func DefaultModel(provider Provider) string {
 		return DefaultGeminiModel
 	case ProviderAnthropic:
 		return DefaultAnthropicModel
-	case ProviderOpenAIDecisions:
-		return openAIDecisionsDefaultModel
-	case ProviderGeminiDecisions:
-		return geminiDecisionsDefaultModel
 	case ProviderTypeSafe:
 		return DefaultTypeSafeModel
 	default:
@@ -128,32 +127,6 @@ func ListModels(ctx context.Context, cfg ProviderConfig, opts ...ClientOption) (
 		return listGeminiModels(ctx, cfg, options.httpClient)
 	case ProviderAnthropic:
 		return listAnthropicModels(ctx, cfg, options.httpClient)
-	case ProviderOpenAIDecisions:
-		cfg.BaseURL = strings.TrimSuffix(openAIDecisionsEndpoint(cfg.BaseURL), "/decisions")
-		models, err := requestOpenAICompatibleModels(ctx, options.httpClient, cfg.BaseURL, "models", cfg.APIKey, cfg.UserAgentWithDefault(), cfg.NormalizedHeaders())
-		if err != nil {
-			return nil, err
-		}
-		var supported []ModelInfo
-		for _, model := range models {
-			if model.ID == openAIDecisionsDefaultModel {
-				supported = append(supported, model)
-			}
-		}
-		return supported, nil
-	case ProviderGeminiDecisions:
-		cfg.BaseURL = geminiDecisionsModelBaseURL(cfg.BaseURL)
-		models, err := listGeminiModels(ctx, cfg, options.httpClient)
-		if err != nil {
-			return nil, err
-		}
-		var supported []ModelInfo
-		for _, model := range models {
-			if isGeminiDecisionModel(model.ID) {
-				supported = append(supported, model)
-			}
-		}
-		return supported, nil
 	case ProviderTypeSafe:
 		// System One 接口没有模型列表端点。jev-latest 会跟着上游滚动，固定版本号
 		// 需要时在界面里手填。
@@ -223,7 +196,7 @@ func listGeminiModels(ctx context.Context, cfg ProviderConfig, client *http.Clie
 				continue
 			}
 			seen[id] = true
-			models = append(models, ModelInfo{ID: id, Name: strings.TrimSpace(item.DisplayName), Object: "model", OwnedBy: "google", ContextWindowTokens: item.InputTokenLimit, MaxInputTokens: item.InputTokenLimit, MaxOutputTokens: item.OutputTokenLimit})
+			models = append(models, ModelInfo{ID: id, Name: strings.TrimSpace(item.DisplayName), Object: "model", OwnedBy: "google", ContextWindowTokens: item.InputTokenLimit, MaxInputTokens: item.InputTokenLimit, MaxOutputTokens: item.OutputTokenLimit, SupportedGenerationMethods: item.SupportedMethods})
 		}
 		pageToken = strings.TrimSpace(payload.NextPageToken)
 		if pageToken == "" {

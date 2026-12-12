@@ -772,8 +772,6 @@ function providerLabel(provider: Provider, apiStyle?: LLMConfig["api_style"]): s
     openai_compatible: "OpenAI 兼容",
     gemini: "Gemini",
     anthropic: "Anthropic",
-    openai_decisions: "OpenAI Decisions 判断模型",
-    gemini_decisions: "Gemini Decisions 判断模型",
     typesafe: "TypeSafe 判断模型"
   };
   return labels[normalized];
