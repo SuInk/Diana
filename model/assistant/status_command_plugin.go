@@ -19,7 +19,6 @@ const (
 	statusCommandPluginID        = "official.status-command"
 	statusSlashCommand           = "status"
 	statusCommandCooldownSetting = "cooldown_seconds"
-	statusCommandAudienceSetting = "audience"
 	statusCommandPhraseSetting   = "trigger"
 	defaultStatusCommandCooldown = 5 * time.Second
 	maximumStatusCommandCooldown = time.Hour
@@ -66,7 +65,7 @@ func (p *StatusCommandPlugin) Manifest() PluginManifest {
 				Kind:            PluginCommandPhrase,
 				Usage:           statusCommandTrigger,
 				Description:     "回一张运行状态卡片（版本、平台、已运行时长），不用 @ 也能叫醒",
-				AudienceSetting: statusCommandAudienceSetting,
+				AudienceSetting: commandAudienceSettingKey,
 				PhraseSetting:   statusCommandPhraseSetting,
 			},
 			{
@@ -74,20 +73,11 @@ func (p *StatusCommandPlugin) Manifest() PluginManifest {
 				Kind:            PluginCommandSlash,
 				Usage:           "/status",
 				Description:     "查看运行状态、当前模型、缓存命中率与上下文占用",
-				AudienceSetting: statusCommandAudienceSetting,
+				AudienceSetting: commandAudienceSettingKey,
 			},
 		},
-		Settings: []PluginSettingSpec{{
-			Key:         statusCommandAudienceSetting,
-			Label:       "可用范围",
-			Description: "谁能用触发词和 /status。选「所有人」后群成员也能查，看到的 /status 是不含配置名和供应商的裁剪版；仍受机器人设置里「响应普通成员的指令」开关约束。",
-			Type:        PluginSettingTypeSelect,
-			Default:     CommandAudienceManagers,
-			Options: []PluginSettingOption{
-				{Value: CommandAudienceManagers, Label: "仅主人和管理员（默认）"},
-				{Value: CommandAudienceAll, Label: "所有人"},
-			},
-		}, {
+		Settings: []PluginSettingSpec{commandAudienceSetting(CommandAudienceManagers,
+			"谁能用触发词和 /status。选「所有人」后群成员也能查，看到的 /status 是不含配置名和供应商的裁剪版；"), {
 			Key:         statusCommandPhraseSetting,
 			Label:       "触发词",
 			Description: "换掉 " + statusCommandTrigger + "，比如「#小D」。整条消息就是这个词才触发，不区分大小写；留空恢复 " + statusCommandTrigger + "。",

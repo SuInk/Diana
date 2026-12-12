@@ -180,3 +180,63 @@ func TestPluginCommandAccessFromManifest(t *testing.T) {
 		t.Fatalf("member /status reply=%q handled=%v", reply, handled)
 	}
 }
+
+// 平台接口、表情包发送各有一个「可用范围」下拉框，默认值保持升级前的行为。会话指令
+// （含 /model）会清空、中断会话或换模型，没有下拉框，始终只给主人和管理员。
+func TestPluginCommandAudienceDropdowns(t *testing.T) {
+	rt := newChatCommandRuntime(t)
+	member := func(text string) MessageEvent {
+		ev := trailingMentionEvent(trailingMentionMember, atSeg(trailingMentionBotID), textSeg(" "+text))
+		ev.ProfileID = "onebot-commands"
+		return ev
+	}
+	allowed := func(text, name string) bool {
+		binding, ok := rt.slashCommand(member(text), name)
+		if !ok {
+			t.Fatalf("%s 没有注册", text)
+		}
+		return rt.commandMemberAllowed(member(text), binding)
+	}
+	for _, tt := range []struct {
+		plugin string
+		cmds   []string
+		def    bool
+	}{
+		{platformInterfacePluginID, []string{"recall"}, true},
+		{stickerPluginID, []string{"remove"}, false},
+	} {
+		for _, name := range tt.cmds {
+			if got := allowed("/"+name, name); got != tt.def {
+				t.Fatalf("%s /%s 默认 member allowed=%v, want %v", tt.plugin, name, got, tt.def)
+			}
+		}
+		flipped := CommandAudienceAll
+		if tt.def {
+			flipped = CommandAudienceManagers
+		}
+		if _, err := rt.plugins.UpdateSettings(tt.plugin, map[string]any{commandAudienceSettingKey: flipped}); err != nil {
+			t.Fatal(err)
+		}
+		for _, name := range tt.cmds {
+			if got := allowed("/"+name, name); got == tt.def {
+				t.Fatalf("%s 改成 %s 后 /%s member allowed=%v", tt.plugin, flipped, name, got)
+			}
+		}
+	}
+	for _, name := range []string{"new", "stop", "compact", "box", "task", "model"} {
+		if allowed("/"+name, name) {
+			t.Fatalf("会话指令 /%s 应当始终仅限主人和管理员", name)
+		}
+	}
+	if _, err := rt.plugins.UpdateSettings(sessionCommandsPluginID, map[string]any{commandAudienceSettingKey: CommandAudienceAll}); err == nil {
+		t.Fatal("会话指令不该有可用范围设置")
+	}
+	reply, handled := rt.handleSlashControlCommand(context.Background(), member("/model"), "")
+	if !handled || !strings.Contains(reply, "权限不足") {
+		t.Fatalf("member /model reply=%q handled=%v", reply, handled)
+	}
+	reply, handled = rt.handleSlashControlCommand(context.Background(), member("/recall"), "")
+	if !handled || !strings.Contains(reply, "权限不足") {
+		t.Fatalf("收回后 member /recall reply=%q handled=%v", reply, handled)
+	}
+}

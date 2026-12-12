@@ -55,6 +55,31 @@ const (
 	CommandAudienceAll      = "all"
 )
 
+// commandAudienceSettingKey 是提供指令的插件里「可用范围」下拉框的设置键，各插件共用。
+const commandAudienceSettingKey = "audience"
+
+// commandAudienceSetting 生成插件的「可用范围」下拉框：管这个插件提供的全部指令。
+// defaultValue 取插件升级前的行为，升级上来的机器人不会因此变化。
+func commandAudienceSetting(defaultValue, description string) PluginSettingSpec {
+	label := func(value, text string) string {
+		if value == defaultValue {
+			return text + "（默认）"
+		}
+		return text
+	}
+	return PluginSettingSpec{
+		Key:         commandAudienceSettingKey,
+		Label:       "可用范围",
+		Description: description + "仍受机器人设置里「响应普通成员的指令」开关约束。",
+		Type:        PluginSettingTypeSelect,
+		Default:     defaultValue,
+		Options: []PluginSettingOption{
+			{Value: CommandAudienceManagers, Label: label(CommandAudienceManagers, "仅主人和管理员")},
+			{Value: CommandAudienceAll, Label: label(CommandAudienceAll, "所有人")},
+		},
+	}
+}
+
 const defaultChatCommandTimeout = 20 * time.Second
 
 func (spec PluginCommandSpec) timeout() time.Duration {

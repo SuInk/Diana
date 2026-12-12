@@ -37,16 +37,17 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          stickerPluginID,
 		Name:        "表情包发送",
-		Version:     "0.2.9",
+		Version:     "0.2.10",
 		Description: "启用内置 Agent 后，从持久表情资产库中按关键词检索候选；当前会话和其他群聊、私聊（默认共享）各有独立配额。Agent 查看候选的名称、标签与简介后选择一张发送，显式搜索时也会把候选预览图带给支持识图的模型；本会话几小时内发过的不再给，更早发过的往后排（在别的群刚发过的也算，一天内逐渐恢复）；可选按自定标准筛掉不合适的表情包、只发某几种画风。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
 		Commands: []PluginCommandSpec{{
-			Name:        "remove",
-			Kind:        PluginCommandSlash,
-			Usage:       "/remove",
-			Description: "引用表情包图片发送，移出表情包库并拉黑",
+			Name:            "remove",
+			Kind:            PluginCommandSlash,
+			Usage:           "/remove",
+			Description:     "引用表情包图片发送，移出表情包库并拉黑",
+			AudienceSetting: commandAudienceSettingKey,
 		}},
 		Settings: []PluginSettingSpec{
 			{
@@ -148,6 +149,7 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 				Unit:        "像素",
 				ShowWhen:    &PluginSettingCondition{Key: stickerSettingQQOfficialShrink, Values: []string{"true"}},
 			},
+			commandAudienceSetting(CommandAudienceManagers, "谁能用 /remove。选「所有人」后群成员也能把表情包移出库并拉黑；"),
 		},
 	}
 }
