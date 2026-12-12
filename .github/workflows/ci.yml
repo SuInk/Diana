@@ -25,7 +25,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.26.6"
+  GO_VERSION: "1.26.12"
   NODE_VERSION: "22"
 
 jobs:
@@ -152,6 +152,25 @@ jobs:
       # model/assistant 单包五分钟，拆成几个进程和其余包并行跑，见脚本说明。
       - name: Test
         run: ./scripts/ci-go-test.sh
+
+  vulncheck:
+    name: Go Vulnerability Check
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache-dependency-path: go.sum
+
+      # 只在代码确实调用到的已知漏洞上失败：依赖里有漏洞但没走到的不报。
+      # 标准库的修复跟着 GO_VERSION 走，所以升 Go 版本时 CI、Dockerfile、
+      # go.mod 的 toolchain 要一起改。
+      - name: govulncheck
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
   desktop:
     name: Desktop Typecheck Build

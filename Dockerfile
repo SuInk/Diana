@@ -10,7 +10,7 @@ RUN npm ci
 COPY frontend/ ./
 RUN npm run build
 
-FROM --platform=$BUILDPLATFORM golang:1.26.6-alpine AS backend
+FROM --platform=$BUILDPLATFORM golang:1.26.12-alpine AS backend
 ARG BUILD_VERSION=dev
 ARG TARGETOS
 ARG TARGETARCH
