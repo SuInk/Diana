@@ -11,86 +11,88 @@
       <button class="btn small primary" type="button" @click="startCreate"><Plus :size="14" aria-hidden="true" />添加订阅</button>
     </div>
 
-    <form v-if="editing" class="repository-watch-editor" @submit.prevent="saveEditor">
-      <div class="form-grid repository-watch-form">
-        <div class="field wide">
-          <label>内置新闻源</label>
-          <div class="segmented" role="tablist" aria-label="新闻主题">
-            <button v-for="topic in rssPresetTopics" :key="topic.id" type="button" role="tab" :aria-selected="presetTopic === topic.id" :class="{ active: presetTopic === topic.id }" @click="presetTopic = topic.id">{{ topic.label }}</button>
-          </div>
-          <div class="rss-preset-list">
-            <button v-for="preset in currentPresetSources" :key="preset.url" type="button" class="rss-preset-chip" :class="{ active: hasSource(preset.url) }" :aria-pressed="hasSource(preset.url)" :title="preset.url" @click="togglePreset(preset)"><Check v-if="hasSource(preset.url)" :size="13" aria-hidden="true" />{{ preset.name }}<span v-if="preset.english" class="rss-preset-lang">英文</span></button>
-          </div>
-          <span class="hint">点选就加进这条订阅，可以跨主题多选；选好后只要在下面选发到哪里。</span>
-        </div>
-        <div class="field wide">
-          <label for="rss-watch-paste">粘贴链接添加</label>
-          <div class="rss-source-row">
-            <input id="rss-watch-paste" v-model.trim="pasteInput" class="input" type="text" placeholder="网站或 RSS 链接、X 主页或 @用户名、B 站空间 / 直播间 / 番剧链接" :disabled="resolving" @keydown.enter.prevent="addPasted" />
-            <button class="btn small" type="button" :disabled="resolving || !pasteInput" @click="addPasted"><LoaderCircle v-if="resolving" :size="14" class="spin" aria-hidden="true" /><Plus v-else :size="14" aria-hidden="true" />{{ resolving ? "识别中" : "识别并添加" }}</button>
-          </div>
-          <span class="hint">贴网站首页也行，会自动找它的 RSS 地址。B 站空间动态容易被风控，建议在链接解析插件里配置 B 站 SESSDATA。</span>
-        </div>
-        <div class="field wide">
-          <label>已选来源（{{ form.sources.length }}/{{ maximumSources }}）</label>
-          <div v-if="form.sources.length" class="target-list">
-            <div v-for="(source, index) in form.sources" :key="source.kind + source.value" class="rss-source-row">
-              <div class="rss-source-picked">
-                <div class="cluster"><span class="badge">{{ sourceKindLabel(source.kind) }}</span><strong>{{ source.label }}</strong></div>
-                <span v-if="source.recent?.length" class="hint">最近：{{ source.recent.join(" / ") }}</span>
-                <span v-else-if="source.kind !== 'twitter' && source.label !== source.value" class="hint rss-source-value">{{ source.value }}</span>
-              </div>
-              <button class="btn small ghost danger icon-only" type="button" title="移除这个来源" aria-label="移除这个来源" @click="form.sources.splice(index, 1)"><Trash2 :size="14" aria-hidden="true" /></button>
+    <Modal v-if="editing" :title="editingTask ? '编辑订阅' : '添加订阅'" wide @close="stopEditing">
+      <form id="rss-watch-editor-form" @submit.prevent="saveEditor">
+        <div class="form-grid repository-watch-form">
+          <div class="field wide">
+            <label>内置新闻源</label>
+            <div class="segmented" role="tablist" aria-label="新闻主题">
+              <button v-for="topic in rssPresetTopics" :key="topic.id" type="button" role="tab" :aria-selected="presetTopic === topic.id" :class="{ active: presetTopic === topic.id }" @click="presetTopic = topic.id">{{ topic.label }}</button>
             </div>
+            <div class="rss-preset-list">
+              <button v-for="preset in currentPresetSources" :key="preset.url" type="button" class="rss-preset-chip" :class="{ active: hasSource(preset.url) }" :aria-pressed="hasSource(preset.url)" :title="preset.url" @click="togglePreset(preset)"><Check v-if="hasSource(preset.url)" :size="13" aria-hidden="true" />{{ preset.name }}<span v-if="preset.english" class="rss-preset-lang">英文</span></button>
+            </div>
+            <span class="hint">点选就加进这条订阅，可以跨主题多选；选好后只要在下面选发到哪里。</span>
           </div>
-          <span v-else class="hint">还没有来源：从上面的内置新闻源点选，或粘贴链接添加。</span>
-        </div>
-        <div class="field wide">
-          <label>推送什么</label>
-          <div class="rss-preset-list">
-            <button v-for="template in ruleTemplates" :key="template.id" type="button" class="rss-preset-chip" :class="{ active: activeTemplate === template.id }" :aria-pressed="activeTemplate === template.id" @click="applyTemplate(template)"><Check v-if="activeTemplate === template.id" :size="13" aria-hidden="true" />{{ template.label }}</button>
+          <div class="field wide">
+            <label for="rss-watch-paste">粘贴链接添加</label>
+            <div class="rss-source-row">
+              <input id="rss-watch-paste" v-model.trim="pasteInput" class="input" type="text" placeholder="网站或 RSS 链接、X 主页或 @用户名、B 站空间 / 直播间 / 番剧链接" :disabled="resolving" @keydown.enter.prevent="addPasted" />
+              <button class="btn small" type="button" :disabled="resolving || !pasteInput" @click="addPasted"><LoaderCircle v-if="resolving" :size="14" class="spin" aria-hidden="true" /><Plus v-else :size="14" aria-hidden="true" />{{ resolving ? "识别中" : "识别并添加" }}</button>
+            </div>
+            <span class="hint">贴网站首页也行，会自动找它的 RSS 地址。B 站空间动态容易被风控，建议在链接解析插件里配置 B 站 SESSDATA。</span>
           </div>
-          <span class="hint">点一下填好推送方式和规则，下面还能接着改。</span>
-        </div>
-        <div class="field">
-          <label for="rss-watch-mode">推送方式</label>
-          <AppSelect id="rss-watch-mode" v-model="form.delivery_mode" :options="deliveryModeOptions" aria-label="推送方式" />
-          <span v-if="form.delivery_mode === 'all'" class="hint">不筛选，发送全部新条目。</span>
-        </div>
-        <div v-if="form.delivery_mode === 'llm'" class="field">
-          <label for="rss-watch-judge-model">判断模型</label>
-          <AppSelect id="rss-watch-judge-model" v-model="form.judge_model_id" :options="judgeModelOptions" aria-label="判断模型" />
-          <span class="hint">默认跟随通知机器人的对话模型。</span>
-        </div>
-        <div v-if="form.delivery_mode !== 'all'" class="field wide">
-          <div class="rss-watch-field-label">
-            <label for="rss-watch-judge">{{ form.delivery_mode === "regex" ? "正则表达式" : "判断与回复规则" }}</label>
-            <button class="btn small ghost" type="button" @click="openAssist(form.delivery_mode === 'regex' ? 'regex' : 'judge')"><Sparkles :size="13" aria-hidden="true" />AI 帮写</button>
+          <div class="field wide">
+            <label>已选来源（{{ form.sources.length }}/{{ maximumSources }}）</label>
+            <div v-if="form.sources.length" class="target-list">
+              <div v-for="(source, index) in form.sources" :key="source.kind + source.value" class="rss-source-row">
+                <div class="rss-source-picked">
+                  <div class="cluster"><span class="badge">{{ sourceKindLabel(source.kind) }}</span><strong>{{ source.label }}</strong></div>
+                  <span v-if="source.recent?.length" class="hint">最近：{{ source.recent.join(" / ") }}</span>
+                  <span v-else-if="source.kind !== 'twitter' && source.label !== source.value" class="hint rss-source-value">{{ source.value }}</span>
+                </div>
+                <button class="btn small ghost danger icon-only" type="button" title="移除这个来源" aria-label="移除这个来源" @click="form.sources.splice(index, 1)"><Trash2 :size="14" aria-hidden="true" /></button>
+              </div>
+            </div>
+            <span v-else class="hint">还没有来源：从上面的内置新闻源点选，或粘贴链接添加。</span>
           </div>
-          <textarea id="rss-watch-judge" v-model.trim="form.judge_prompt" class="input rss-watch-rule" rows="5" required :placeholder="form.delivery_mode === 'regex' ? '例如：(?i)release|更新|发布' : '例如：仅在正式版发布时通知。默认发送原文；需要处理时直接写“翻译成中文”或“总结三点”。'"></textarea>
-          <span v-if="form.delivery_mode === 'regex'" class="hint">匹配标题和正文，命中后发送原文；筛选不调用模型。使用 Go 正则语法，支持 (?i) 忽略大小写；不支持前后查找和反向引用。</span>
-          <span v-else class="hint">模型默认同时判断文字、图片、视频画面和音频。未明确要求加工时发送原文；明确要求翻译、总结或改写时才发送处理后的内容。分析工具不可用时退回文字判断，原文链接和媒体会自动保留。</span>
-        </div>
-        <div class="field">
-          <label for="rss-watch-interval">检查周期</label>
-          <AppSelect id="rss-watch-interval" v-model="intervalValue" :options="intervalOptions" aria-label="检查周期" />
-          <span class="hint">多久看一次有没有新内容，默认 15 分钟。</span>
-        </div>
-        <div class="field wide"><label>通知目标</label><SubscriptionTargetsEditor v-model="form.notification_targets" :profiles="profiles" :default-profile="form.profile_id" :plugin-ids='["official.rss-watch"]' /></div>
-        <div class="field wide">
-          <label>送达方式</label>
-          <div class="segmented repository-watch-destination" role="radiogroup" aria-label="送达方式">
-            <button type="button" role="radio" :aria-checked="form.topic_delivery === 'push'" :class="{ active: form.topic_delivery === 'push' }" @click="form.topic_delivery = 'push'">直接推送</button>
-            <button type="button" role="radio" :aria-checked="form.topic_delivery === 'pool'" :class="{ active: form.topic_delivery === 'pool' }" @click="form.topic_delivery = 'pool'">放进话题池</button>
+          <div class="field wide">
+            <label>推送什么</label>
+            <div class="rss-preset-list">
+              <button v-for="template in ruleTemplates" :key="template.id" type="button" class="rss-preset-chip" :class="{ active: activeTemplate === template.id }" :aria-pressed="activeTemplate === template.id" @click="applyTemplate(template)"><Check v-if="activeTemplate === template.id" :size="13" aria-hidden="true" />{{ template.label }}</button>
+            </div>
+            <span class="hint">点一下填好推送方式和规则，下面还能接着改。</span>
           </div>
-          <span class="hint">{{ form.topic_delivery === "pool" ? "命中的条目不发群，留在话题池里 48 小时，等群里冷场、机器人主动开口时拿最新的几条找话题；每个群提过一次就不再提。需要该群开着主动开口，以及其中的「群里冷场时联网找新鲜事聊」，私聊目标不使用话题池。" : "命中的条目立即发到通知目标。" }}</span>
+          <div class="field">
+            <label for="rss-watch-mode">推送方式</label>
+            <AppSelect id="rss-watch-mode" v-model="form.delivery_mode" :options="deliveryModeOptions" aria-label="推送方式" />
+            <span v-if="form.delivery_mode === 'all'" class="hint">不筛选，发送全部新条目。</span>
+          </div>
+          <div v-if="form.delivery_mode === 'llm'" class="field">
+            <label for="rss-watch-judge-model">判断模型</label>
+            <AppSelect id="rss-watch-judge-model" v-model="form.judge_model_id" :options="judgeModelOptions" aria-label="判断模型" />
+            <span class="hint">默认跟随通知机器人的对话模型。</span>
+          </div>
+          <div v-if="form.delivery_mode !== 'all'" class="field wide">
+            <div class="rss-watch-field-label">
+              <label for="rss-watch-judge">{{ form.delivery_mode === "regex" ? "正则表达式" : "判断与回复规则" }}</label>
+              <button class="btn small ghost" type="button" @click="openAssist(form.delivery_mode === 'regex' ? 'regex' : 'judge')"><Sparkles :size="13" aria-hidden="true" />AI 帮写</button>
+            </div>
+            <textarea id="rss-watch-judge" v-model.trim="form.judge_prompt" class="input rss-watch-rule" rows="5" required :placeholder="form.delivery_mode === 'regex' ? '例如：(?i)release|更新|发布' : '例如：仅在正式版发布时通知。默认发送原文；需要处理时直接写“翻译成中文”或“总结三点”。'"></textarea>
+            <span v-if="form.delivery_mode === 'regex'" class="hint">匹配标题和正文，命中后发送原文；筛选不调用模型。使用 Go 正则语法，支持 (?i) 忽略大小写；不支持前后查找和反向引用。</span>
+            <span v-else class="hint">模型默认同时判断文字、图片、视频画面和音频。未明确要求加工时发送原文；明确要求翻译、总结或改写时才发送处理后的内容。分析工具不可用时退回文字判断，原文链接和媒体会自动保留。</span>
+          </div>
+          <div class="field">
+            <label for="rss-watch-interval">检查周期</label>
+            <AppSelect id="rss-watch-interval" v-model="intervalValue" :options="intervalOptions" aria-label="检查周期" />
+            <span class="hint">多久看一次有没有新内容，默认 15 分钟。</span>
+          </div>
+          <div class="field wide"><label>通知目标</label><SubscriptionTargetsEditor v-model="form.notification_targets" :profiles="profiles" :default-profile="form.profile_id" :plugin-ids='["official.rss-watch"]' /></div>
+          <div class="field wide">
+            <label>送达方式</label>
+            <div class="segmented repository-watch-destination" role="radiogroup" aria-label="送达方式">
+              <button type="button" role="radio" :aria-checked="form.topic_delivery === 'push'" :class="{ active: form.topic_delivery === 'push' }" @click="form.topic_delivery = 'push'">直接推送</button>
+              <button type="button" role="radio" :aria-checked="form.topic_delivery === 'pool'" :class="{ active: form.topic_delivery === 'pool' }" @click="form.topic_delivery = 'pool'">放进话题池</button>
+            </div>
+            <span class="hint">{{ form.topic_delivery === "pool" ? "命中的条目不发群，留在话题池里 48 小时，等群里冷场、机器人主动开口时拿最新的几条找话题；每个群提过一次就不再提。需要该群开着主动开口，以及其中的「群里冷场时联网找新鲜事聊」，私聊目标不使用话题池。" : "命中的条目立即发到通知目标。" }}</span>
+          </div>
         </div>
-      </div>
-      <div class="repository-watch-editor-actions">
+      </form>
+      <template #footer>
         <button class="btn small" type="button" :disabled="saving" @click="stopEditing">取消</button>
-        <button class="btn small primary" type="submit" :disabled="saving"><LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />{{ editingTask ? "保存订阅" : "创建订阅" }}</button>
-      </div>
-    </form>
+        <button class="btn small primary" type="submit" form="rss-watch-editor-form" :disabled="saving"><LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />{{ editingTask ? "保存订阅" : "创建订阅" }}</button>
+      </template>
+    </Modal>
 
     <div v-if="loading" class="repository-watch-manager-empty"><LoaderCircle :size="16" class="spin" aria-hidden="true" />正在加载订阅</div>
     <div v-else-if="watches.length" class="repository-watch-manager-list">

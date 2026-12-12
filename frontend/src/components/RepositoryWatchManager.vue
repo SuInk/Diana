@@ -14,174 +14,176 @@
       </button>
     </div>
 
-    <form v-if="editing" class="repository-watch-editor" @submit.prevent="saveEditor">
-      <div class="form-grid repository-watch-form">
-        <div class="field wide">
-          <label for="plugin-watch-repository">GitHub 仓库</label>
-          <input id="plugin-watch-repository" v-model.trim="form.repository" class="input" type="text" placeholder="owner/repository 或 GitHub 链接" />
-          <span class="hint">下方的通知与 Issue 配置只作用于这一个仓库；公开仓库高频检查也建议配置上方 Token。</span>
-        </div>
-        <div class="field">
-          <label for="plugin-watch-branch">分支</label>
-          <input id="plugin-watch-branch" v-model.trim="form.branch" class="input" type="text" placeholder="留空使用默认分支" />
-        </div>
-        <div class="field">
-          <label for="plugin-watch-display-name">推送显示名</label>
-          <input id="plugin-watch-display-name" v-model.trim="form.display_name" class="input" type="text" maxlength="40" placeholder="留空：私有仓库显示为「私有仓库」" />
-          <span class="hint">推送和告警里用它代替 owner/repo。</span>
-        </div>
-        <div class="field">
-          <label for="plugin-watch-mask">推送打码</label>
-          <AppSelect id="plugin-watch-mask" v-model="form.mask" :options="maskOptions" />
-          <span class="hint">打码时不写仓库路径和任何人的 GitHub 账号，也不带链接；机器人接话时同样不会说出来。</span>
-        </div>
-        <div class="field">
-          <div class="repository-watch-interval-label">
-            <label for="plugin-watch-interval">检查周期</label>
-            <span class="badge" :class="props.tokenConfigured ? 'accent' : 'warn'">
-              {{ props.tokenConfigured ? "Token 模式" : "匿名模式" }}
-            </span>
+    <Modal v-if="editing" :title="editingTask ? '编辑仓库订阅' : '添加仓库订阅'" wide initial-focus="#plugin-watch-repository" @close="stopEditing">
+      <form id="repository-watch-editor-form" @submit.prevent="saveEditor">
+        <div class="form-grid repository-watch-form">
+          <div class="field wide">
+            <label for="plugin-watch-repository">GitHub 仓库</label>
+            <input id="plugin-watch-repository" v-model.trim="form.repository" class="input" type="text" placeholder="owner/repository 或 GitHub 链接" />
+            <span class="hint">下方的通知与 Issue 配置只作用于这一个仓库；公开仓库高频检查也建议配置上方 Token。</span>
           </div>
-          <div class="input-group">
-            <input id="plugin-watch-interval" v-model.number="form.interval_seconds" class="input" type="number" :min="minimumIntervalSeconds" :max="maximumIntervalSeconds" step="1" />
-            <span class="repository-watch-unit">秒</span>
+          <div class="field">
+            <label for="plugin-watch-branch">分支</label>
+            <input id="plugin-watch-branch" v-model.trim="form.branch" class="input" type="text" placeholder="留空使用默认分支" />
           </div>
-          <span class="hint">当前模式默认 {{ formatInterval(defaultIntervalSeconds) }}；可设置 30 秒至 365 天。启用类型越多，每轮 GitHub API 请求越多。</span>
-        </div>
-        <div class="field">
-          <label for="plugin-watch-credential">使用的凭据</label>
-          <AppSelect id="plugin-watch-credential" v-model="selectedCredential" :options="credentialOptions" :disabled="!repositoryKey(form.repository ?? '')" />
-          <span class="hint">这个仓库的更新检查和 Issue 操作都走选中的凭据；留空则使用公共 Token。凭据在「Token」标签页里管理。</span>
-        </div>
-        <div v-if="!form.notification_enabled" class="field wide">
-          <label for="plugin-watch-profile">发送机器人</label>
-          <AppSelect id="plugin-watch-profile" v-model="form.profile_id" :options="profileOptions" />
-        </div>
-        <div class="field wide repository-notification-settings">
-          <div class="repository-section-title"><span id="watch-notify-title">仓库通知</span><label class="switch"><input v-model="form.notification_enabled" type="checkbox" aria-labelledby="watch-notify-title" /><span class="track" aria-hidden="true"></span></label></div>
-          <span class="hint">开启后把选中类型的更新摘要发送到这里配置的私聊或群聊；关闭后仍保留仓库检查状态。</span>
-          <div class="issue-role-block">
-            <div class="issue-role-head">
-              <span id="watch-scopes-title">监控内容</span>
-              <span class="hint">选择要检查的更新类型；启用类型越多，每轮 GitHub API 请求越多。</span>
-            </div>
-            <div class="repository-watch-scopes" role="group" aria-labelledby="watch-scopes-title">
-              <label class="check-item"><input v-model="form.watch_commits" type="checkbox" />Commit</label>
-              <label class="check-item"><input v-model="form.watch_pull_requests" type="checkbox" />PR</label>
-              <label class="check-item"><input v-model="form.watch_issues" type="checkbox" />Issue</label>
-              <label class="check-item"><input v-model="form.watch_releases" type="checkbox" />Release</label>
-              <label class="check-item"><input v-model="form.watch_stars" type="checkbox" />Star</label>
-            </div>
-            <div class="field repository-watch-star-field">
-              <label for="watch-blocked-users">屏蔽用户的通知</label>
-              <input id="watch-blocked-users" v-model="form.blocked_users_text" class="input" type="text" placeholder="GitHub 用户名或主页链接，多个用逗号分隔" @blur="form.blocked_users_text = githubUserLogins(form.blocked_users_text).join(', ')" />
-              <GitHubUserNameHint :value="form.blocked_users_text" />
-              <span class="hint">仅影响本条订阅。自动识别用户名、@用户名或主页链接，不区分大小写。按 Issue / PR 创建者、Commit 作者、Release 发布者和 Star 操作者屏蔽；无法识别 GitHub 账号的提交仍会通知。清空恢复接收，不补发已跳过的动态。</span>
-            </div>
-            <div v-if="form.watch_pull_requests" class="field repository-watch-star-field">
-              <label id="watch-pull-events-title">PR 通知哪些动态</label>
-              <div class="repository-watch-scopes" role="group" aria-labelledby="watch-pull-events-title">
-                <label v-for="kind in pullEventKinds" :key="kind.value" class="check-item">
-                  <input :checked="form.pull_request_events.includes(kind.value)" type="checkbox" @change="toggleEvent(form.pull_request_events, kind.value)" />{{ kind.label }}
-                </label>
-              </div>
-              <span class="hint">不勾选则不接收 PR 动态；全部勾选表示全部接收。「更新」包含评论、改标题和新推的提交，量最大。</span>
-            </div>
-            <div v-if="form.watch_issues" class="field repository-watch-star-field">
-              <label id="watch-issue-events-title">Issue 通知哪些动态</label>
-              <div class="repository-watch-scopes" role="group" aria-labelledby="watch-issue-events-title">
-                <label v-for="kind in issueEventKinds" :key="kind.value" class="check-item">
-                  <input :checked="form.issue_events.includes(kind.value)" type="checkbox" @change="toggleEvent(form.issue_events, kind.value)" />{{ kind.label }}
-                </label>
-              </div>
-              <span class="hint">不勾选则不接收 Issue 动态；全部勾选表示全部接收。「更新」包含评论和改标题，量最大。</span>
-            </div>
-            <div v-if="form.watch_releases" class="field repository-watch-star-field">
-              <label id="watch-release-kinds-title">Release 通知哪些版本</label>
-              <div class="repository-watch-scopes" role="group" aria-labelledby="watch-release-kinds-title">
-                <label v-for="kind in releaseKinds" :key="kind.value" class="check-item">
-                  <input :checked="form.release_kinds.includes(kind.value)" type="checkbox" @change="toggleEvent(form.release_kinds, kind.value)" />{{ kind.label }}
-                </label>
-              </div>
-              <span class="hint">不勾选则不接收 Release 动态；全部勾选表示全部接收。认的是 GitHub 的预发布标记，不看标签里有没有写 rc、beta。草稿版本任何时候都不推送。</span>
-            </div>
-            <div v-if="form.watch_stars" class="field repository-watch-star-field">
-              <label for="watch-star-mode">Star 通知模式</label>
-              <AppSelect id="watch-star-mode" :model-value="form.star_notify_mode" :options="starModeOptions" @update:model-value="form.star_notify_mode = $event === 'milestone' ? 'milestone' : 'growth'" />
-            </div>
-            <div v-if="form.watch_stars && form.star_notify_mode === 'growth'" class="field repository-watch-star-field">
-              <label for="watch-star-threshold">Star 增长通知阈值</label>
-              <input id="watch-star-threshold" v-model.number="form.star_notify_threshold" class="input" type="number" min="1" max="1000000" step="1" />
-              <span class="hint">累计新增达到该数量后再通知；默认 1。</span>
-            </div>
-            <div v-if="form.watch_stars && form.star_notify_mode === 'milestone'" class="field wide repository-watch-star-field">
-              <label for="watch-star-milestones">Star 里程碑</label>
-              <input id="watch-star-milestones" v-model.trim="form.star_milestones_text" class="input" type="text" placeholder="100, 500, 1000" />
-              <span class="hint">跨过指定绝对 Star 数时通知；已越过的里程碑不会补发。</span>
-            </div>
+          <div class="field">
+            <label for="plugin-watch-display-name">推送显示名</label>
+            <input id="plugin-watch-display-name" v-model.trim="form.display_name" class="input" type="text" maxlength="40" placeholder="留空：私有仓库显示为「私有仓库」" />
+            <span class="hint">推送和告警里用它代替 owner/repo。</span>
           </div>
-          <SubscriptionTargetsEditor v-if="form.notification_enabled" v-model="form.notification_targets" :profiles="profiles" :default-profile="form.profile_id" :plugin-ids='["official.repository-watch", "official.repository-publish"]' />
-        </div>
-        <div class="field wide repository-notification-settings">
-          <div class="repository-section-title"><span id="watch-issue-title">Issue 管理</span><label class="switch"><input v-model="form.issue_enabled" type="checkbox" aria-labelledby="watch-issue-title" /><span class="track" aria-hidden="true"></span></label></div>
-          <span class="hint">开启后，此仓库允许通过机器人操作 Issue：管理人员可直接创建和管理，草稿人只能提交草稿、由管理人员确认写入。</span>
-          <template v-if="form.issue_enabled">
-            <!-- 群列表拉不到时下拉框只会变成空的，不说一声用户会以为自己没进群。 -->
-            <p v-if="groupsLoading" class="hint">正在读取已加入的群聊…</p>
-            <p v-else-if="groupsWarning" class="hint warn-text">{{ groupsWarning }}</p>
-            <p v-if="multiPlatform" class="hint">不同平台的群 ID 不一样（比如 QQ 官方和 OneBot），同一个群要让几台机器人都认，就给每台机器人各加一条。</p>
+          <div class="field">
+            <label for="plugin-watch-mask">推送打码</label>
+            <AppSelect id="plugin-watch-mask" v-model="form.mask" :options="maskOptions" />
+            <span class="hint">打码时不写仓库路径和任何人的 GitHub 账号，也不带链接；机器人接话时同样不会说出来。</span>
+          </div>
+          <div class="field">
+            <div class="repository-watch-interval-label">
+              <label for="plugin-watch-interval">检查周期</label>
+              <span class="badge" :class="props.tokenConfigured ? 'accent' : 'warn'">
+                {{ props.tokenConfigured ? "Token 模式" : "匿名模式" }}
+              </span>
+            </div>
+            <div class="input-group">
+              <input id="plugin-watch-interval" v-model.number="form.interval_seconds" class="input" type="number" :min="minimumIntervalSeconds" :max="maximumIntervalSeconds" step="1" />
+              <span class="repository-watch-unit">秒</span>
+            </div>
+            <span class="hint">当前模式默认 {{ formatInterval(defaultIntervalSeconds) }}；可设置 30 秒至 365 天。启用类型越多，每轮 GitHub API 请求越多。</span>
+          </div>
+          <div class="field">
+            <label for="plugin-watch-credential">使用的凭据</label>
+            <AppSelect id="plugin-watch-credential" v-model="selectedCredential" :options="credentialOptions" :disabled="!repositoryKey(form.repository ?? '')" />
+            <span class="hint">这个仓库的更新检查和 Issue 操作都走选中的凭据；留空则使用公共 Token。凭据在「Token」标签页里管理。</span>
+          </div>
+          <div v-if="!form.notification_enabled" class="field wide">
+            <label for="plugin-watch-profile">发送机器人</label>
+            <AppSelect id="plugin-watch-profile" v-model="form.profile_id" :options="profileOptions" />
+          </div>
+          <div class="field wide repository-notification-settings">
+            <div class="repository-section-title"><span id="watch-notify-title">仓库通知</span><label class="switch"><input v-model="form.notification_enabled" type="checkbox" aria-labelledby="watch-notify-title" /><span class="track" aria-hidden="true"></span></label></div>
+            <span class="hint">开启后把选中类型的更新摘要发送到这里配置的私聊或群聊；关闭后仍保留仓库检查状态。</span>
             <div class="issue-role-block">
-              <div class="issue-role-head"><span id="watch-managers-title">管理人员</span><span class="hint">管理人员可以读取该仓库的私有信息，群聊读取结果会展示在当前群。按用户管理授权在私聊和群聊均可读写；写入仍需确认码。按群授权仍遵守配置的群身份要求。</span></div>
-              <div class="target-list" role="group" aria-labelledby="watch-managers-title">
-                <div v-for="(member, index) in form.issue_managers" :key="`manager-${index}`" class="target-row" :class="{ 'with-bot': profileOptions.length > 1 }">
-                  <AppSelect v-if="profileOptions.length > 1" :model-value="memberProfile(member)" :options="profileOptions" aria-label="管理人员所在的机器人" @update:model-value="member.profile_id = String($event ?? ''); member.group_id = ''; member.user_id = ''" />
-                  <AppSelect v-model="member.destination" :options="accessSubjectOptions" :aria-label="`管理人员授权对象`" />
-                  <div v-if="member.destination === 'group'" class="target-group">
-                    <AppSelect v-if="groupOptionsFor(member).length" :model-value="member.group_id ?? ''" :options="groupOptionsFor(member)" :aria-label="`管理人员群聊`" @update:model-value="member.group_id = String($event ?? '')" />
-                    <input v-else v-model.trim="member.group_id" class="input" type="text" placeholder="群号或 Chat ID" aria-label="管理人员群号或 Chat ID" />
-                    <AppSelect :model-value="member.role ?? defaultGroupRole" :options="groupRoleOptions" aria-label="管理人员生效的群身份" @update:model-value="member.role = String($event ?? defaultGroupRole)" />
-                  </div>
-                  <div v-else class="target-user">
-                    <input v-model.trim="member.user_id" class="input" type="text" placeholder="用户 ID" aria-label="管理人员用户 ID" />
-                    <AccountNameHint :user-id="member.user_id" :profile="memberProfile(member)" />
-                  </div>
-                  <button class="btn small ghost danger icon-only" type="button" title="移除管理人员" aria-label="移除管理人员" @click="form.issue_managers.splice(index, 1)"><Trash2 :size="14" aria-hidden="true" /></button>
+              <div class="issue-role-head">
+                <span id="watch-scopes-title">监控内容</span>
+                <span class="hint">选择要检查的更新类型；启用类型越多，每轮 GitHub API 请求越多。</span>
+              </div>
+              <div class="repository-watch-scopes" role="group" aria-labelledby="watch-scopes-title">
+                <label class="check-item"><input v-model="form.watch_commits" type="checkbox" />Commit</label>
+                <label class="check-item"><input v-model="form.watch_pull_requests" type="checkbox" />PR</label>
+                <label class="check-item"><input v-model="form.watch_issues" type="checkbox" />Issue</label>
+                <label class="check-item"><input v-model="form.watch_releases" type="checkbox" />Release</label>
+                <label class="check-item"><input v-model="form.watch_stars" type="checkbox" />Star</label>
+              </div>
+              <div class="field repository-watch-star-field">
+                <label for="watch-blocked-users">屏蔽用户的通知</label>
+                <input id="watch-blocked-users" v-model="form.blocked_users_text" class="input" type="text" placeholder="GitHub 用户名或主页链接，多个用逗号分隔" @blur="form.blocked_users_text = githubUserLogins(form.blocked_users_text).join(', ')" />
+                <GitHubUserNameHint :value="form.blocked_users_text" />
+                <span class="hint">仅影响本条订阅。自动识别用户名、@用户名或主页链接，不区分大小写。按 Issue / PR 创建者、Commit 作者、Release 发布者和 Star 操作者屏蔽；无法识别 GitHub 账号的提交仍会通知。清空恢复接收，不补发已跳过的动态。</span>
+              </div>
+              <div v-if="form.watch_pull_requests" class="field repository-watch-star-field">
+                <label id="watch-pull-events-title">PR 通知哪些动态</label>
+                <div class="repository-watch-scopes" role="group" aria-labelledby="watch-pull-events-title">
+                  <label v-for="kind in pullEventKinds" :key="kind.value" class="check-item">
+                    <input :checked="form.pull_request_events.includes(kind.value)" type="checkbox" @change="toggleEvent(form.pull_request_events, kind.value)" />{{ kind.label }}
+                  </label>
                 </div>
-                <button class="btn small ghost" type="button" @click="form.issue_managers.push({ destination: 'private', user_id: '', role: 'group_admin' })"><Plus :size="14" aria-hidden="true" />添加管理人员</button>
-                <p v-if="!form.issue_managers.length" class="hint">至少添加一名管理人员，草稿才有人确认。</p>
+                <span class="hint">不勾选则不接收 PR 动态；全部勾选表示全部接收。「更新」包含评论、改标题和新推的提交，量最大。</span>
+              </div>
+              <div v-if="form.watch_issues" class="field repository-watch-star-field">
+                <label id="watch-issue-events-title">Issue 通知哪些动态</label>
+                <div class="repository-watch-scopes" role="group" aria-labelledby="watch-issue-events-title">
+                  <label v-for="kind in issueEventKinds" :key="kind.value" class="check-item">
+                    <input :checked="form.issue_events.includes(kind.value)" type="checkbox" @change="toggleEvent(form.issue_events, kind.value)" />{{ kind.label }}
+                  </label>
+                </div>
+                <span class="hint">不勾选则不接收 Issue 动态；全部勾选表示全部接收。「更新」包含评论和改标题，量最大。</span>
+              </div>
+              <div v-if="form.watch_releases" class="field repository-watch-star-field">
+                <label id="watch-release-kinds-title">Release 通知哪些版本</label>
+                <div class="repository-watch-scopes" role="group" aria-labelledby="watch-release-kinds-title">
+                  <label v-for="kind in releaseKinds" :key="kind.value" class="check-item">
+                    <input :checked="form.release_kinds.includes(kind.value)" type="checkbox" @change="toggleEvent(form.release_kinds, kind.value)" />{{ kind.label }}
+                  </label>
+                </div>
+                <span class="hint">不勾选则不接收 Release 动态；全部勾选表示全部接收。认的是 GitHub 的预发布标记，不看标签里有没有写 rc、beta。草稿版本任何时候都不推送。</span>
+              </div>
+              <div v-if="form.watch_stars" class="field repository-watch-star-field">
+                <label for="watch-star-mode">Star 通知模式</label>
+                <AppSelect id="watch-star-mode" :model-value="form.star_notify_mode" :options="starModeOptions" @update:model-value="form.star_notify_mode = $event === 'milestone' ? 'milestone' : 'growth'" />
+              </div>
+              <div v-if="form.watch_stars && form.star_notify_mode === 'growth'" class="field repository-watch-star-field">
+                <label for="watch-star-threshold">Star 增长通知阈值</label>
+                <input id="watch-star-threshold" v-model.number="form.star_notify_threshold" class="input" type="number" min="1" max="1000000" step="1" />
+                <span class="hint">累计新增达到该数量后再通知；默认 1。</span>
+              </div>
+              <div v-if="form.watch_stars && form.star_notify_mode === 'milestone'" class="field wide repository-watch-star-field">
+                <label for="watch-star-milestones">Star 里程碑</label>
+                <input id="watch-star-milestones" v-model.trim="form.star_milestones_text" class="input" type="text" placeholder="100, 500, 1000" />
+                <span class="hint">跨过指定绝对 Star 数时通知；已越过的里程碑不会补发。</span>
               </div>
             </div>
-            <div class="issue-role-block">
-              <div class="issue-role-head"><span id="watch-drafters-title">草稿人</span><span class="hint">可以提出需求并生成 Issue 草稿，不能直接写入 GitHub。管理人员自动也是草稿人，不必在这里重复添加。</span></div>
-              <div class="target-list" role="group" aria-labelledby="watch-drafters-title">
-                <div v-for="(member, index) in form.issue_drafters" :key="`drafter-${index}`" class="target-row" :class="{ 'with-bot': profileOptions.length > 1 }">
-                  <AppSelect v-if="profileOptions.length > 1" :model-value="memberProfile(member)" :options="profileOptions" aria-label="草稿人所在的机器人" @update:model-value="member.profile_id = String($event ?? ''); member.group_id = ''; member.user_id = ''" />
-                  <AppSelect v-model="member.destination" :options="accessSubjectOptions" :aria-label="`草稿人授权对象`" />
-                  <div v-if="member.destination === 'group'" class="target-group">
-                    <AppSelect v-if="groupOptionsFor(member).length" :model-value="member.group_id ?? ''" :options="groupOptionsFor(member)" :aria-label="`草稿人群聊`" @update:model-value="member.group_id = String($event ?? '')" />
-                    <input v-else v-model.trim="member.group_id" class="input" type="text" placeholder="群号或 Chat ID" aria-label="草稿人群号或 Chat ID" />
-                    <AppSelect :model-value="member.role ?? defaultGroupRole" :options="groupRoleOptions" aria-label="草稿人生效的群身份" @update:model-value="member.role = String($event ?? defaultGroupRole)" />
+            <SubscriptionTargetsEditor v-if="form.notification_enabled" v-model="form.notification_targets" :profiles="profiles" :default-profile="form.profile_id" :plugin-ids='["official.repository-watch", "official.repository-publish"]' />
+          </div>
+          <div class="field wide repository-notification-settings">
+            <div class="repository-section-title"><span id="watch-issue-title">Issue 管理</span><label class="switch"><input v-model="form.issue_enabled" type="checkbox" aria-labelledby="watch-issue-title" /><span class="track" aria-hidden="true"></span></label></div>
+            <span class="hint">开启后，此仓库允许通过机器人操作 Issue：管理人员可直接创建和管理，草稿人只能提交草稿、由管理人员确认写入。</span>
+            <template v-if="form.issue_enabled">
+              <!-- 群列表拉不到时下拉框只会变成空的，不说一声用户会以为自己没进群。 -->
+              <p v-if="groupsLoading" class="hint">正在读取已加入的群聊…</p>
+              <p v-else-if="groupsWarning" class="hint warn-text">{{ groupsWarning }}</p>
+              <p v-if="multiPlatform" class="hint">不同平台的群 ID 不一样（比如 QQ 官方和 OneBot），同一个群要让几台机器人都认，就给每台机器人各加一条。</p>
+              <div class="issue-role-block">
+                <div class="issue-role-head"><span id="watch-managers-title">管理人员</span><span class="hint">管理人员可以读取该仓库的私有信息，群聊读取结果会展示在当前群。按用户管理授权在私聊和群聊均可读写；写入仍需确认码。按群授权仍遵守配置的群身份要求。</span></div>
+                <div class="target-list" role="group" aria-labelledby="watch-managers-title">
+                  <div v-for="(member, index) in form.issue_managers" :key="`manager-${index}`" class="target-row" :class="{ 'with-bot': profileOptions.length > 1 }">
+                    <AppSelect v-if="profileOptions.length > 1" :model-value="memberProfile(member)" :options="profileOptions" aria-label="管理人员所在的机器人" @update:model-value="member.profile_id = String($event ?? ''); member.group_id = ''; member.user_id = ''" />
+                    <AppSelect v-model="member.destination" :options="accessSubjectOptions" :aria-label="`管理人员授权对象`" />
+                    <div v-if="member.destination === 'group'" class="target-group">
+                      <AppSelect v-if="groupOptionsFor(member).length" :model-value="member.group_id ?? ''" :options="groupOptionsFor(member)" :aria-label="`管理人员群聊`" @update:model-value="member.group_id = String($event ?? '')" />
+                      <input v-else v-model.trim="member.group_id" class="input" type="text" placeholder="群号或 Chat ID" aria-label="管理人员群号或 Chat ID" />
+                      <AppSelect :model-value="member.role ?? defaultGroupRole" :options="groupRoleOptions" aria-label="管理人员生效的群身份" @update:model-value="member.role = String($event ?? defaultGroupRole)" />
+                    </div>
+                    <div v-else class="target-user">
+                      <input v-model.trim="member.user_id" class="input" type="text" placeholder="用户 ID" aria-label="管理人员用户 ID" />
+                      <AccountNameHint :user-id="member.user_id" :profile="memberProfile(member)" />
+                    </div>
+                    <button class="btn small ghost danger icon-only" type="button" title="移除管理人员" aria-label="移除管理人员" @click="form.issue_managers.splice(index, 1)"><Trash2 :size="14" aria-hidden="true" /></button>
                   </div>
-                  <div v-else class="target-user">
-                    <input v-model.trim="member.user_id" class="input" type="text" placeholder="用户 ID" aria-label="草稿人用户 ID" />
-                    <AccountNameHint :user-id="member.user_id" :profile="memberProfile(member)" />
-                  </div>
-                  <button class="btn small ghost danger icon-only" type="button" title="移除草稿人" aria-label="移除草稿人" @click="form.issue_drafters.splice(index, 1)"><Trash2 :size="14" aria-hidden="true" /></button>
+                  <button class="btn small ghost" type="button" @click="form.issue_managers.push({ destination: 'private', user_id: '', role: 'group_admin' })"><Plus :size="14" aria-hidden="true" />添加管理人员</button>
+                  <p v-if="!form.issue_managers.length" class="hint">至少添加一名管理人员，草稿才有人确认。</p>
                 </div>
-                <button class="btn small ghost" type="button" @click="form.issue_drafters.push({ destination: 'group', group_id: '', role: defaultGroupRole })"><Plus :size="14" aria-hidden="true" />添加草稿人</button>
               </div>
-            </div>
-          </template>
+              <div class="issue-role-block">
+                <div class="issue-role-head"><span id="watch-drafters-title">草稿人</span><span class="hint">可以提出需求并生成 Issue 草稿，不能直接写入 GitHub。管理人员自动也是草稿人，不必在这里重复添加。</span></div>
+                <div class="target-list" role="group" aria-labelledby="watch-drafters-title">
+                  <div v-for="(member, index) in form.issue_drafters" :key="`drafter-${index}`" class="target-row" :class="{ 'with-bot': profileOptions.length > 1 }">
+                    <AppSelect v-if="profileOptions.length > 1" :model-value="memberProfile(member)" :options="profileOptions" aria-label="草稿人所在的机器人" @update:model-value="member.profile_id = String($event ?? ''); member.group_id = ''; member.user_id = ''" />
+                    <AppSelect v-model="member.destination" :options="accessSubjectOptions" :aria-label="`草稿人授权对象`" />
+                    <div v-if="member.destination === 'group'" class="target-group">
+                      <AppSelect v-if="groupOptionsFor(member).length" :model-value="member.group_id ?? ''" :options="groupOptionsFor(member)" :aria-label="`草稿人群聊`" @update:model-value="member.group_id = String($event ?? '')" />
+                      <input v-else v-model.trim="member.group_id" class="input" type="text" placeholder="群号或 Chat ID" aria-label="草稿人群号或 Chat ID" />
+                      <AppSelect :model-value="member.role ?? defaultGroupRole" :options="groupRoleOptions" aria-label="草稿人生效的群身份" @update:model-value="member.role = String($event ?? defaultGroupRole)" />
+                    </div>
+                    <div v-else class="target-user">
+                      <input v-model.trim="member.user_id" class="input" type="text" placeholder="用户 ID" aria-label="草稿人用户 ID" />
+                      <AccountNameHint :user-id="member.user_id" :profile="memberProfile(member)" />
+                    </div>
+                    <button class="btn small ghost danger icon-only" type="button" title="移除草稿人" aria-label="移除草稿人" @click="form.issue_drafters.splice(index, 1)"><Trash2 :size="14" aria-hidden="true" /></button>
+                  </div>
+                  <button class="btn small ghost" type="button" @click="form.issue_drafters.push({ destination: 'group', group_id: '', role: defaultGroupRole })"><Plus :size="14" aria-hidden="true" />添加草稿人</button>
+                </div>
+              </div>
+            </template>
+          </div>
         </div>
-      </div>
-      <div class="repository-watch-editor-actions">
-        <button class="btn small" type="button" :disabled="saving" @click="stopEditing">取消</button>
-        <button class="btn small primary" type="submit" :disabled="saving">
-          <LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />
-          {{ editingTask ? "保存订阅" : "创建订阅" }}
-        </button>
-      </div>
-    </form>
+      </form>
+      <template #footer>
+          <button class="btn small" type="button" :disabled="saving" @click="stopEditing">取消</button>
+          <button class="btn small primary" type="submit" form="repository-watch-editor-form" :disabled="saving">
+            <LoaderCircle v-if="saving" :size="14" class="spin" aria-hidden="true" />
+            {{ editingTask ? "保存订阅" : "创建订阅" }}
+          </button>
+      </template>
+    </Modal>
 
     <div v-if="loading" class="repository-watch-manager-empty">
       <LoaderCircle :size="16" class="spin" aria-hidden="true" />
@@ -253,6 +255,7 @@ import AccountNameHint from "./AccountNameHint.vue";
 import GitHubUserNameHint from "./GitHubUserNameHint.vue";
 import { githubUserLogins } from "../lib/github-user-input";
 import AppSelect from "./AppSelect.vue";
+import Modal from "./Modal.vue";
 
 const props = defineProps<{
   defaultProfileId?: string;

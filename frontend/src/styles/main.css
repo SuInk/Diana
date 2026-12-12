@@ -5135,21 +5135,10 @@ a.nav-action {
   margin-bottom: 14px;
 }
 
-.repository-watch-editor {
-  padding: 16px 0;
-  border-top: 1px solid var(--border);
-  border-bottom: 1px solid var(--border);
-}
-
-.repository-watch-editor-actions,
 .repository-watch-manager-actions {
   display: flex;
   justify-content: flex-end;
   gap: 7px;
-}
-
-.repository-watch-editor-actions {
-  margin-top: 14px;
 }
 
 .repository-notification-settings {
