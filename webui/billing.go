@@ -99,13 +99,16 @@ func (h *BotHandler) saveBillingSettings(c *gin.Context) {
 }
 
 type billingAmount struct {
+	// TotalMicros 是费用页统一显示的花费：按量花费 CostMicros 加上套餐调用按开放平台价
+	// 折算的 PlanReferenceMicros。账本里两者分开存，这里只在汇总时相加。
+	TotalMicros       int64 `json:"total_micros"`
 	CostMicros        int64 `json:"cost_micros"`
 	Calls             int64 `json:"calls"`
 	InputTokens       int64 `json:"input_tokens"`
 	OutputTokens      int64 `json:"output_tokens"`
 	CachedInputTokens int64 `json:"cached_input_tokens"`
 	UnpricedCalls     int64 `json:"unpriced_calls"`
-	// 包月套餐的调用不计入 CostMicros，按量折算的参考值单独给。
+	// 包月套餐的调用不计入 CostMicros，按开放平台价折算的值单独给，并计入 TotalMicros。
 	PlanCalls           int64 `json:"plan_calls"`
 	PlanReferenceMicros int64 `json:"plan_reference_micros"`
 	PlanUnratedCalls    int64 `json:"plan_unrated_calls"`
@@ -121,6 +124,7 @@ func (a *billingAmount) add(row billing.DailyRow) {
 	a.OutputTokens += row.OutputTokens
 	a.CachedInputTokens += row.CachedInputTokens
 	a.UnpricedCalls += row.UnpricedCalls
+	a.TotalMicros = a.CostMicros + a.PlanReferenceMicros
 }
 
 type billingDay struct {
@@ -293,8 +297,8 @@ func sortedBillingSlices(items map[string]*billingSlice) []billingSlice {
 		out = append(out, *item)
 	}
 	sort.Slice(out, func(i, j int) bool {
-		if out[i].CostMicros != out[j].CostMicros {
-			return out[i].CostMicros > out[j].CostMicros
+		if out[i].TotalMicros != out[j].TotalMicros {
+			return out[i].TotalMicros > out[j].TotalMicros
 		}
 		if out[i].Calls != out[j].Calls {
 			return out[i].Calls > out[j].Calls
@@ -311,6 +315,8 @@ type billingPriceRow struct {
 	CostMicros    int64 `json:"cost_micros"`
 	UnpricedCalls int64 `json:"unpriced_calls"`
 	PlanCalls     int64 `json:"plan_calls"`
+	// PlanReferenceMicros 是套餐调用按开放平台价的折算值，费用页与 CostMicros 合起来显示。
+	PlanReferenceMicros int64 `json:"plan_reference_micros,omitempty"`
 	// Plan 非空表示近 90 天有调用走了包月套餐；Reference 是对应开放平台模型的按量价，
 	// 只作参考。
 	Plan          *llm.PlanModel         `json:"plan,omitempty"`
@@ -362,6 +368,7 @@ func (h *BotHandler) billingPrices(c *gin.Context) {
 			item.CostMicros += row.CostMicros
 			item.UnpricedCalls += row.UnpricedCalls
 			item.PlanCalls += row.PlanCalls
+			item.PlanReferenceMicros += row.PlanReferenceMicros
 			key := strings.ToLower(item.Model)
 			if !slices.Contains(providersByModel[key], row.ProviderID) {
 				providersByModel[key] = append(providersByModel[key], row.ProviderID)

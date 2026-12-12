@@ -96,7 +96,8 @@ export function resolveBillingRange(key: BillingRangeKey, now = new Date(), cust
   }
 }
 
-export interface DailyCost { day: string; cost_micros: number; calls: number; input_tokens: number; output_tokens: number }
+/** total_micros 是统一显示的花费（按量 + 套餐折算），plan_reference_micros 是其中的套餐折算部分。 */
+export interface DailyCost { day: string; total_micros: number; plan_reference_micros: number; calls: number; input_tokens: number; output_tokens: number }
 export interface CostBucket extends DailyCost { label: string; end: string; days: number; partial: boolean }
 
 /**
@@ -113,7 +114,8 @@ export function bucketDailyCosts(daily: DailyCost[]): CostBucket[] {
     out.unshift({
       day: first.day, end: last.day, days: chunk.length, partial: chunk.length < size,
       label: chunk.length === 1 ? first.day : `${first.day} ~ ${last.day}`,
-      cost_micros: chunk.reduce((sum, item) => sum + item.cost_micros, 0),
+      total_micros: chunk.reduce((sum, item) => sum + item.total_micros, 0),
+      plan_reference_micros: chunk.reduce((sum, item) => sum + item.plan_reference_micros, 0),
       calls: chunk.reduce((sum, item) => sum + item.calls, 0),
       input_tokens: chunk.reduce((sum, item) => sum + item.input_tokens, 0),
       output_tokens: chunk.reduce((sum, item) => sum + item.output_tokens, 0)

@@ -36,7 +36,7 @@ const (
 	SourceOverride  = "override"
 	SourceModelsDev = "models.dev"
 	// SourcePlanReference 是包月套餐调用的按量折算参考价：取开放平台同款模型的
-	// models.dev 原厂价，不乘倍率，只给参考值，不计入花费。
+	// models.dev 原厂价，不乘倍率。账本里不计入按量花费，费用页汇总时并入统一显示的花费。
 	SourcePlanReference = "plan-reference"
 )
 
@@ -201,8 +201,9 @@ type Charge struct {
 	CostMicros int64
 	Rate       *Rate
 	Unpriced   bool
-	// Plan 是套餐服务商 ID。套餐调用不计入花费，只在 Reference 非空时给一个按量折算的
-	// 参考值 ReferenceMicros；Reference 为空表示对应的开放平台模型也查不到价。
+	// Plan 是套餐服务商 ID。套餐调用不计入 CostMicros，只在 Reference 非空时给一个按量
+	// 折算值 ReferenceMicros（费用页把它并入统一显示的花费）；Reference 为空表示对应的
+	// 开放平台模型也查不到价。
 	Plan            string
 	ReferenceMicros int64
 	Reference       *Rate

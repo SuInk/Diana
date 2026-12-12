@@ -52,13 +52,13 @@
       <!-- 总览 -->
       <template v-if="tab === 'overview'">
         <div class="stat-grid billing-stats">
-          <StatCard :label="rangeLabel" :loading="!overview" :value="money(overview?.window.cost_micros)" :foot="windowFoot">
+          <StatCard :label="rangeLabel" :loading="!overview" :value="money(overview?.window.total_micros)" :foot="windowFoot">
             <template #icon><Receipt :size="14" aria-hidden="true" /></template>
           </StatCard>
-          <StatCard v-if="rangeKey !== 'today'" label="今日" :loading="!overview" :value="money(overview?.today.cost_micros)" :foot="callsFoot(overview?.today)">
+          <StatCard v-if="rangeKey !== 'today'" label="今日" :loading="!overview" :value="money(overview?.today.total_micros)" :foot="callsFoot(overview?.today)">
             <template #icon><CalendarDays :size="14" aria-hidden="true" /></template>
           </StatCard>
-          <StatCard v-if="rangeKey !== 'this-month'" label="本月" :loading="!overview" :value="money(overview?.month.cost_micros)" :foot="monthFoot">
+          <StatCard v-if="rangeKey !== 'this-month'" label="本月" :loading="!overview" :value="money(overview?.month.total_micros)" :foot="monthFoot">
             <template #icon><CalendarRange :size="14" aria-hidden="true" /></template>
           </StatCard>
         </div>
@@ -71,7 +71,7 @@
         <p v-if="overview?.window.plan_calls" class="plan-note">
           <Package :size="14" aria-hidden="true" />
           <span>
-            {{ formatCount(overview.window.plan_calls) }} 次调用走包月套餐，不计入花费；按开放平台价折算约 <strong>{{ money(overview.window.plan_reference_micros) }}</strong>（仅供参考）<template v-if="overview.window.plan_unrated_calls">，其中 {{ formatCount(overview.window.plan_unrated_calls) }} 次查不到参考价未折算</template>
+            花费含 {{ formatCount(overview.window.plan_calls) }} 次包月套餐调用，按开放平台同款模型的按量价折算 <strong>{{ money(overview.window.plan_reference_micros) }}</strong> 计入（套餐实际按月付费）<template v-if="overview.window.plan_unrated_calls">，其中 {{ formatCount(overview.window.plan_unrated_calls) }} 次查不到按量价未折算</template>
           </span>
         </p>
 
@@ -99,7 +99,8 @@
               <div v-if="hoverBar >= 0 && buckets[hoverBar]" class="chart-tip" :style="{ left: `${Math.min(85, Math.max(15, ((hoverBar + 0.5) / buckets.length) * 100))}%` }">
                 <strong>{{ buckets[hoverBar].label }}</strong>
                 <small v-if="buckets[hoverBar].partial" class="warn-text">区间开头只覆盖 {{ buckets[hoverBar].days }} 天，不是整周</small>
-                <span>{{ money(buckets[hoverBar].cost_micros) }}</span>
+                <span>{{ money(buckets[hoverBar].total_micros) }}</span>
+                <small v-if="buckets[hoverBar].plan_reference_micros">其中套餐折算 {{ money(buckets[hoverBar].plan_reference_micros) }}</small>
                 <small>{{ formatCount(buckets[hoverBar].calls) }} 次调用 · {{ formatTokens(buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens) }} Token</small>
               </div>
             </div>
@@ -117,10 +118,10 @@
                     <span class="mono">{{ row.key || "未知模型" }}</span>
                     <small v-if="row.unpriced_calls" class="warn-text">{{ formatCount(row.unpriced_calls) }} 次未定价</small>
                     <small v-if="row.plan_calls">{{ planFoot(row) }}</small>
-                    <small class="narrow-only">{{ share(row.cost_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
+                    <small class="narrow-only">{{ share(row.total_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
                   </td>
-                  <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                  <td class="col-wide">{{ share(row.cost_micros) }}</td>
+                  <td><strong>{{ money(row.total_micros) }}</strong></td>
+                  <td class="col-wide">{{ share(row.total_micros) }}</td>
                   <td>{{ formatCount(row.calls) }}</td>
                   <td class="col-wide">{{ formatTokens(row.input_tokens) }}</td>
                   <td class="col-wide">{{ formatTokens(row.output_tokens) }}</td>
@@ -144,8 +145,8 @@
                       <template v-if="row.key">{{ row.name || row.key }}<small v-if="row.plan_calls">{{ planFoot(row) }}</small></template>
                       <template v-else>未记录供应商<small>直连调用，或计费上线前的记录</small></template>
                     </td>
-                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                    <td>{{ share(row.cost_micros) }}</td>
+                    <td><strong>{{ money(row.total_micros) }}</strong></td>
+                    <td>{{ share(row.total_micros) }}</td>
                     <td>{{ formatCount(row.calls) }}</td>
                   </tr>
                   <tr v-if="overview && !overview.by_provider.length"><td colspan="4" class="muted">暂无记录</td></tr>
@@ -161,8 +162,8 @@
                 <tbody>
                   <tr v-for="row in (overview?.by_group ?? []).slice(0, 20)" :key="row.key">
                     <td>{{ groupName(row.group_id ?? "") }}<small>{{ row.group_id }}<template v-if="!botScope"> · {{ formatBotProfileLabel(row.profile_id) }}</template></small></td>
-                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                    <td>{{ share(row.cost_micros) }}</td>
+                    <td><strong>{{ money(row.total_micros) }}</strong></td>
+                    <td>{{ share(row.total_micros) }}</td>
                     <td>{{ formatCount(row.calls) }}</td>
                   </tr>
                   <tr v-if="overview && !overview.by_group.length"><td colspan="4" class="muted">暂无群聊花费</td></tr>
@@ -177,9 +178,9 @@
                 <thead><tr><th>用途</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
                 <tbody>
                   <tr v-for="row in overview?.by_purpose ?? []" :key="row.key">
-                    <td>{{ usagePurposeLabel(row.key) }}</td>
-                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                    <td>{{ share(row.cost_micros) }}</td>
+                    <td>{{ usagePurposeLabel(row.key) }}<small v-if="row.plan_calls">{{ planFoot(row) }}</small></td>
+                    <td><strong>{{ money(row.total_micros) }}</strong></td>
+                    <td>{{ share(row.total_micros) }}</td>
                     <td>{{ formatCount(row.calls) }}</td>
                   </tr>
                   <tr v-if="overview && !overview.by_purpose.length"><td colspan="4" class="muted">暂无记录</td></tr>
@@ -197,8 +198,8 @@
               <tbody>
                 <tr v-for="row in overview?.by_profile ?? []" :key="row.key">
                   <td>{{ formatBotProfileLabel(row.profile_id) }}</td>
-                  <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                  <td>{{ share(row.cost_micros) }}</td>
+                  <td><strong>{{ money(row.total_micros) }}</strong></td>
+                  <td>{{ share(row.total_micros) }}</td>
                   <td>{{ formatCount(row.calls) }}</td>
                 </tr>
               </tbody>
@@ -244,7 +245,7 @@
         <section class="card">
           <div class="card-header">
             <h2>模型单价</h2>
-            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（不计入花费），最后用 models.dev 原厂价（名字带思考档位后缀的按原型号近似）</span>
+            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（按开放平台同款模型的按量价折算计入花费），最后用 models.dev 原厂价（名字带思考档位后缀的按原型号近似）</span>
           </div>
           <div class="card-body">
             <form class="add-override" @submit.prevent="startOverride(newModel)">
@@ -258,10 +259,10 @@
                   <template v-for="row in priceRows" :key="row.model">
                     <tr :class="{ unpriced: !row.priced && !row.plan && !draftOverride(row.model) }">
                       <td><span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note">{{ draftOverride(row.model)?.note }}</small></td>
-                      <td>{{ row.calls ? `${formatCount(row.calls)} 次 · ${money(row.cost_micros)}` : "—" }}</td>
+                      <td>{{ row.calls ? `${formatCount(row.calls)} 次 · ${money(row.cost_micros + (row.plan_reference_micros ?? 0))}` : "—" }}</td>
                       <td>
                         <span v-if="draftOverride(row.model)" class="badge accent">手动覆盖</span>
-                        <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，不计入花费`">包月套餐 · {{ row.plan.provider }}</span>
+                        <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，按开放平台同款模型的按量价折算计入花费`">包月套餐 · {{ row.plan.provider }}</span>
                         <span v-else-if="row.catalog" class="badge" :title="catalogTitle(row)">models.dev · {{ row.catalog_provider }}<template v-if="row.catalog.approximated_by"> · 按 {{ row.catalog.approximated_by }} 近似</template><template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
                         <span v-else class="badge warn">未定价</span>
                       </td>
@@ -272,7 +273,7 @@
                           <td class="muted" :title="referenceTitle(row)">{{ unit(row.reference.cache_read) }}</td>
                           <td class="muted">—</td>
                         </template>
-                        <td v-else colspan="4" class="muted">套餐内不计花费；查不到对应的按量价，不折算</td>
+                        <td v-else colspan="4" class="muted">查不到对应的按量价，套餐调用不折算、不计入花费</td>
                       </template>
                       <template v-else-if="effectivePrice(row)">
                         <td>{{ unit(effectivePrice(row)!.input) }}</td>
@@ -398,7 +399,8 @@ function callsFoot(amount?: BillingAmount): string {
 const windowFoot = computed(() => {
   const window = overview.value?.window;
   if (!window) return "";
-  return `日均 ${money(Math.round(window.cost_micros / Math.max(1, overview.value!.daily.length)))}`;
+  const average = `日均 ${money(Math.round(window.total_micros / Math.max(1, overview.value!.daily.length)))}`;
+  return window.plan_reference_micros ? `${average} · 含套餐折算 ${money(window.plan_reference_micros)}` : average;
 });
 const rangeLabel = computed(() => {
   if (rangeKey.value === "custom") return "所选范围";
@@ -409,10 +411,10 @@ const monthFoot = computed(() => {
   if (!month) return "";
   const now = new Date();
   const start = formatLocalDay(new Date(now.getFullYear(), now.getMonth(), 1));
-  return `月底约 ${money(projectPeriodSpend(month.cost_micros, start, "month"))}`;
+  return `月底约 ${money(projectPeriodSpend(month.total_micros, start, "month"))}`;
 });
 function share(micros: number): string {
-  const total = overview.value?.window.cost_micros ?? 0;
+  const total = overview.value?.window.total_micros ?? 0;
   return total > 0 ? `${((micros / total) * 100).toFixed(1)}%` : "—";
 }
 function shortDay(day?: string): string {
@@ -429,12 +431,12 @@ const weekly = computed(() => (overview.value?.daily.length ?? 0) > 92);
 const chart = computed(() => {
   const width = 720;
   const height = 160;
-  const max = Math.max(1, ...buckets.value.map((item) => item.cost_micros));
+  const max = Math.max(1, ...buckets.value.map((item) => item.total_micros));
   const slot = width / Math.max(1, buckets.value.length);
   // 柱与柱之间留 2px 以上的空隙，柱顶 4px 圆角、底部贴基线；只有一两根时别撑满整行。
   const barWidth = Math.max(2, Math.min(40, slot - 2));
   const bars = buckets.value.map((item, index) => {
-    const h = item.cost_micros > 0 ? Math.max(2, (item.cost_micros / max) * (height - 8)) : 0;
+    const h = item.total_micros > 0 ? Math.max(2, (item.total_micros / max) * (height - 8)) : 0;
     const x = index * slot + (slot - barWidth) / 2;
     const y = height - h;
     const r = Math.min(4, barWidth / 2, h);
@@ -461,8 +463,8 @@ const priceRows = computed(() => {
 const unpricedModels = computed(() => prices.value.filter((row) => !row.priced && !row.plan && row.calls > 0 && !draftOverride(row.model)).length);
 
 function planFoot(amount: BillingAmount): string {
-  const reference = amount.plan_reference_micros ? ` · 按量约 ${money(amount.plan_reference_micros)}` : "";
-  return `套餐内 ${formatCount(amount.plan_calls)} 次${reference}`;
+  const reference = amount.plan_reference_micros ? ` · 折算 ${money(amount.plan_reference_micros)}` : " · 查不到按量价";
+  return `含套餐 ${formatCount(amount.plan_calls)} 次${reference}`;
 }
 
 function catalogTitle(row: BillingPriceRow): string {
@@ -473,7 +475,7 @@ function catalogTitle(row: BillingPriceRow): string {
 
 function referenceTitle(row: BillingPriceRow): string {
   const canonical = row.plan?.canonical ? `${row.plan.canonical}，` : "";
-  return `按量折算参考价：${canonical}取 ${row.reference_provider ?? "models.dev"} 的标价，只用来估算套餐值多少，不计入花费`;
+  return `按量折算参考价：${canonical}取 ${row.reference_provider ?? "models.dev"} 的标价，套餐调用按它折算计入花费`;
 }
 
 function draftOverride(model: string): BillingPriceOverride | undefined {
