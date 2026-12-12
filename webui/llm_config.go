@@ -79,7 +79,8 @@ type llmConfigPayload struct {
 	Models           []llm.ModelInfo              `json:"models,omitempty"`
 	// AutoSyncModels 用指针：nil 是这个客户端没提交，保留旧值。
 	AutoSyncModels *bool `json:"auto_sync_models,omitempty"`
-	// ModelsSyncedAt 是只读回显：最近一次后台自动同步成功的时间（RFC 3339）。
+	// ModelsSyncedAt 是只读回显：最近一次从上游刷新模型列表成功的时间（RFC 3339），
+	// 后台自动同步和列表上的一键刷新都会更新它。
 	ModelsSyncedAt string            `json:"models_synced_at,omitempty"`
 	Model          string            `json:"model"`
 	ImageModel     string            `json:"image_model,omitempty"`
@@ -183,6 +184,7 @@ func (h *LLMConfigHandler) Register(router gin.IRouter) {
 	router.POST("/api/llm/config/delete", h.deleteProfile)
 	router.POST("/api/llm/config/import", h.importProfiles)
 	router.POST("/api/llm/config/reorder", h.reorderProfiles)
+	router.POST("/api/llm/config/refresh-models", h.refreshModels)
 	router.GET("/api/llm/models", h.models)
 	router.POST("/api/llm/models", h.models)
 	router.POST("/api/llm/test", h.test)

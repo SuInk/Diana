@@ -331,7 +331,7 @@ type ProviderConfig struct {
 	// AutoSyncModels 打开后，后台定时把上游清单里的新模型加进 Models、更新已有模型的
 	// 上游信息；只加不删，上游没返回的模型保留，清理下架模型靠界面上的手动同步。
 	AutoSyncModels bool `json:"auto_sync_models,omitempty"`
-	// ModelsSyncedAt 是最近一次自动同步成功的时间，只作界面回显。
+	// ModelsSyncedAt 是最近一次从上游刷新模型列表成功的时间（自动同步或一键刷新），只作界面回显。
 	ModelsSyncedAt      time.Time         `json:"models_synced_at,omitempty"`
 	Model               string            `json:"model"`
 	ImageModel          string            `json:"image_model,omitempty"`

@@ -146,3 +146,41 @@ func TestLLMConfigSaveKeepsAutoSyncSettings(t *testing.T) {
 		t.Fatal("explicit false did not turn auto sync off")
 	}
 }
+
+// 列表上的一键刷新：不要求打开自动同步，按已保存配置拉清单，只加不删，返回新增数。
+func TestLLMRefreshModelsButtonAddsWithoutRemoving(t *testing.T) {
+	store := autoSyncTestStore(false)
+	handler := NewLLMConfigHandler(store)
+	handler.SetModelListFactory(func(context.Context, llm.ProviderConfig) ([]llm.ModelInfo, error) {
+		return []llm.ModelInfo{{ID: "old"}, {ID: "fresh"}}, nil
+	})
+	router := testRouter(handler)
+	refresh := func(id string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest(http.MethodPost, "/api/llm/config/refresh-models", bytes.NewReader([]byte(`{"id":"`+id+`"}`)))
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+
+	rec := refresh(store.Profiles().Profiles[0].ID)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	var payload llmModelsRefreshPayload
+	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.ModelsAdded != 1 || len(payload.Profiles) != 1 || payload.Profiles[0].ModelsSyncedAt == "" {
+		t.Fatalf("payload = added %d, profiles %d", payload.ModelsAdded, len(payload.Profiles))
+	}
+	cfg := store.Profiles().Profiles[0].Config
+	if got := modelIDs(cfg.Models); len(got) != 3 || got[0] != "old" || got[1] != "fresh" || got[2] != "pinned" {
+		t.Fatalf("models = %v", got)
+	}
+	if cfg.AutoSyncModels {
+		t.Fatal("refresh must not turn on auto sync")
+	}
+	if rec := refresh("missing"); rec.Code != http.StatusNotFound {
+		t.Fatalf("missing profile status = %d", rec.Code)
+	}
+}

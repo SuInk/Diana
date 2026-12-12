@@ -78,6 +78,16 @@
                     <ChevronDown :size="13" aria-hidden="true" />
                   </button>
                 </span>
+                <button
+                  class="btn small ghost"
+                  type="button"
+                  :disabled="busy || refreshingModelsID === profile.id"
+                  title="从上游刷新模型列表：新模型加进来，已有的不删"
+                  :aria-label="`刷新提供商 ${profile.name || profile.model} 的模型列表`"
+                  @click="refreshModels(profile)"
+                >
+                  <RefreshCw :size="13" aria-hidden="true" :class="{ spin: refreshingModelsID === profile.id }" />
+                </button>
                 <button class="btn small ghost" type="button" title="测试这套配置" :aria-label="`测试提供商 ${profile.name || profile.model}`" @click="openTest(profile)">
                   <Play :size="13" aria-hidden="true" />
                 </button>
@@ -541,6 +551,7 @@ import LoadingSkeleton from "../components/LoadingSkeleton.vue";
 import { AudioLines, Boxes, ChevronDown, ChevronUp, Clapperboard, Copy, Download, Eye, EyeOff, Globe, Image as ImageIcon, Pencil, Play, Plus, RefreshCw, Save, Trash2, Upload } from "@lucide/vue";
 import {
   cloneConfigProfile,
+  refreshConfigProfileModels,
   deleteConfigProfile,
   exportConfig,
   exportSearchProviders,
@@ -1360,6 +1371,25 @@ async function save(): Promise<void> {
   }
 }
 
+
+const refreshingModelsID = ref("");
+
+// refreshModels 是卡片上的一键刷新。直接落库、没有保存前反悔的机会，所以后端只加
+// 不删；要清理上游下架的模型，进编辑页点「同步模型列表」。
+async function refreshModels(profile: LLMConfig): Promise<void> {
+  if (!profile.id || refreshingModelsID.value) return;
+  refreshingModelsID.value = profile.id;
+  try {
+    const result = await refreshConfigProfileModels(profile.id);
+    const { models_added: added, ...set } = result;
+    profileSet.value = set;
+    toastSuccess(added > 0 ? `新增 ${added} 个模型` : "模型列表已是最新");
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "刷新模型列表失败");
+  } finally {
+    refreshingModelsID.value = "";
+  }
+}
 
 async function clone(profile: LLMConfig): Promise<void> {
   if (!profile.id) {

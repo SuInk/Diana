@@ -2415,6 +2415,22 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     llmConfig = { ...llmConfig, profiles };
     return json(llmConfig);
   }
+  if (path === "/api/llm/config/refresh-models") {
+    // 演示：上游多了一个新模型，只加不删。
+    const id = String(body.id ?? "");
+    let added = 0;
+    const profiles = (llmConfig.profiles ?? []).map((profile) => {
+      if (profile.id !== id) return profile;
+      const models = [...(profile.models ?? [])];
+      if (!models.some((model) => model.id === "gpt-6.2-sol-preview")) {
+        models.push({ id: "gpt-6.2-sol-preview", input_modalities: ["text", "image"], output_modalities: ["text"], context_window_tokens: 1_050_000 });
+        added = 1;
+      }
+      return { ...profile, models, models_synced_at: new Date().toISOString() };
+    });
+    llmConfig = { ...llmConfig, profiles };
+    return json({ ...llmConfig, models_added: added });
+  }
   const llmAction = path.match(/^\/api\/llm\/config\/(activate|clone|delete|reorder)$/)?.[1];
   if (llmAction) return json(mutateLLM(llmAction, body));
   if (path === "/api/llm/config/import") { llmConfig = { ...llmConfig, ...(body as unknown as Partial<LLMConfig>) }; return json(llmConfig); }

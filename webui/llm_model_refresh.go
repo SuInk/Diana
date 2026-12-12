@@ -1,0 +1,158 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+package webui
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/SuInk/diana/model/llm"
+	"github.com/gin-gonic/gin"
+)
+
+const (
+	// llmModelAutoSyncInterval 是两次后台同步的间隔。上游上新模型以天计，几小时一次
+	// 足够跟上，又不至于让聚合站的模型列表接口被频繁拉取。
+	llmModelAutoSyncInterval = 6 * time.Hour
+	// llmModelAutoSyncStartDelay 让启动时的第一次同步避开初始化高峰。
+	llmModelAutoSyncStartDelay = time.Minute
+	// llmModelAutoSyncTimeout 是单个提供商拉清单的上限；后台任务不急，比界面宽松。
+	llmModelAutoSyncTimeout = 30 * time.Second
+)
+
+// RunModelAutoSync 在后台定时刷新打开了「自动同步模型」的提供商，直到 ctx 结束。
+func (h *LLMConfigHandler) RunModelAutoSync(ctx context.Context) {
+	timer := time.NewTimer(llmModelAutoSyncStartDelay)
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-timer.C:
+		}
+		h.syncAutoModels(ctx, time.Now())
+		timer.Reset(llmModelAutoSyncInterval)
+	}
+}
+
+// syncAutoModels 逐个同步打开了自动同步的提供商。
+func (h *LLMConfigHandler) syncAutoModels(ctx context.Context, now time.Time) {
+	for _, profile := range h.store.Profiles().Profiles {
+		if !profile.Config.AutoSyncModels {
+			continue
+		}
+		if _, err := h.refreshProfileModels(ctx, profile, now, true); err != nil && !errors.Is(err, errProfileChangedDuringRefresh) {
+			log.Printf("llm model auto sync %s: %v", profile.ID, err)
+			recordError(ctx, h.logs, "llm_models_auto_sync", err, profile.ID, llmLogMetadata(profile.Config, profile.ID))
+		}
+	}
+}
+
+// errProfileChangedDuringRefresh 表示拉清单期间这套配置的地址、密钥或开关被改过，
+// 拉到的清单不再对应它，这次结果作废。
+var errProfileChangedDuringRefresh = errors.New("提供商配置在刷新期间被修改，请重试")
+
+// refreshProfileModels 从上游拉一次模型清单并写回，后台自动同步和列表上的一键刷新
+// 共用。两者都直接落库、没有保存前反悔的机会，所以只加不删（见 keepMissingModels）。
+// 拉清单在锁外进行，写回时重新读最新配置集，只改这一套的模型列表。返回新增的模型数。
+func (h *LLMConfigHandler) refreshProfileModels(ctx context.Context, profile llm.Profile, now time.Time, auto bool) (int, error) {
+	cfg := profile.Config
+	listCtx, cancel := context.WithTimeout(ctx, llmModelAutoSyncTimeout)
+	models, err := h.listModels(listCtx, cfg)
+	cancel()
+	if err != nil {
+		return 0, err
+	}
+	// 空清单多半是上游临时故障，不当成「上游没有模型」。
+	if len(models) == 0 {
+		return 0, fmt.Errorf("provider returned no models")
+	}
+
+	set := h.store.Profiles()
+	for i := range set.Profiles {
+		current := set.Profiles[i].Config
+		if set.Profiles[i].ID != profile.ID {
+			continue
+		}
+		if auto && !current.AutoSyncModels || current.Provider != cfg.Provider || current.APIKey != cfg.APIKey ||
+			strings.TrimSpace(current.BaseURL) != strings.TrimSpace(cfg.BaseURL) {
+			return 0, errProfileChangedDuringRefresh
+		}
+		before := len(current.Models)
+		current.Models = keepMissingModels(llm.SyncModelList(models, current.Models), current.Models)
+		current.ModelsSyncedAt = now
+		set.Profiles[i].Config = current
+		if err := h.store.SaveProfiles(set); err != nil {
+			return 0, err
+		}
+		added := len(current.Models) - before
+		action, message := "llm_models_refresh", "模型列表已刷新"
+		if auto {
+			action, message = "llm_models_auto_sync", "模型列表已自动同步"
+		}
+		recordOperation(ctx, h.logs, action, message, profile.ID, map[string]any{
+			"provider": string(cfg.Provider),
+			"count":    len(current.Models),
+			"added":    added,
+		})
+		return added, nil
+	}
+	return 0, errProfileChangedDuringRefresh
+}
+
+// refreshModels 是提供商列表上的「刷新模型列表」按钮：按已保存的配置拉一次上游清单。
+func (h *LLMConfigHandler) refreshModels(c *gin.Context) {
+	var payload struct {
+		ID string `json:"id"`
+	}
+	if err := c.ShouldBindJSON(&payload); err != nil {
+		h.writeError(c, 400, "llm_models_refresh", err, "", nil)
+		return
+	}
+	id := strings.TrimSpace(payload.ID)
+	for _, profile := range h.store.Profiles().Profiles {
+		if profile.ID != id {
+			continue
+		}
+		added, err := h.refreshProfileModels(c.Request.Context(), profile, time.Now(), false)
+		if err != nil {
+			status := statusUpstreamFailed
+			if errors.Is(err, errProfileChangedDuringRefresh) {
+				status = http.StatusConflict
+			}
+			h.writeError(c, status, "llm_models_refresh", err, id, llmLogMetadata(profile.Config, id))
+			return
+		}
+		c.JSON(200, llmModelsRefreshPayload{llmConfigPayload: h.profileSetPayload(h.store.Profiles()), ModelsAdded: added})
+		return
+	}
+	h.writeError(c, 404, "llm_models_refresh", fmt.Errorf("profile %q not found", id), id, nil)
+}
+
+type llmModelsRefreshPayload struct {
+	llmConfigPayload
+	ModelsAdded int `json:"models_added"`
+}
+
+// keepMissingModels 把上游这次没返回的模型补回去：后台同步只加不删。中转站偶尔少
+// 返回几个模型，早期手填的 ID 也没有 custom 标记，静默删掉可能拿走机器人正在用的
+// 模型；真要清理下架模型，到编辑页点「同步模型列表」，那里删了还能在保存前反悔。
+func keepMissingModels(merged, stored []llm.ModelInfo) []llm.ModelInfo {
+	seen := make(map[string]bool, len(merged))
+	for _, model := range merged {
+		seen[model.ID] = true
+	}
+	for _, model := range stored {
+		if !seen[model.ID] {
+			seen[model.ID] = true
+			merged = append(merged, model)
+		}
+	}
+	return merged
+}
