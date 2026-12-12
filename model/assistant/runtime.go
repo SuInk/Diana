@@ -4289,6 +4289,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				continue
 			}
 			turnMessage.Priority = llm.MessagePriorityCurrent
+			turnMessage.ContextGroup = transcriptTurnGroup
 			if runtimeLLMMessageEmpty(turnMessage) {
 				continue
 			}
