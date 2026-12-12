@@ -512,6 +512,7 @@ func (r *Runtime) allowedAgentToolNamesForEvent(event MessageEvent, relationship
 	// 按群放行、不按人：没授权的人由工具的 Run 拦下，见 repositoryPublishToolExposed。
 	if enabled && r.repositoryPublishToolExposedForEvent(event, settings) {
 		allowed[dianaGitHubToolName] = true
+		allowed[dianaGitHubReadFileToolName] = true
 	}
 	// 管的是仓库订阅，不往仓库里写，所以只认管理人员名单，不看 Issue 写入白名单。
 	if enabled && len(repositoryWatchManagedRepositories(event, settings)) > 0 {

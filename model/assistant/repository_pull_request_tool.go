@@ -434,12 +434,8 @@ type githubRepositoryContent struct {
 // readFile 读仓库里一个文件的完整内容（带行号）。pull_files 只有 diff，review 时要看改动
 // 周围的代码就得读原文件；以前模型只能去渲染 GitHub 网页。给了 PR number 时默认读 PR
 // head 那一版，行号和行内评论要用的 RIGHT 行号一致。
-func (t *dianaGitHubTool) readFile(ctx context.Context, repository string, input map[string]any) repositoryIssueResult {
+func (t *dianaGitHubTool) readFile(ctx context.Context, repository, path string, input map[string]any) repositoryIssueResult {
 	result := repositoryIssueResult{Operation: "read_file", Repository: repository}
-	path := strings.Trim(strings.TrimSpace(configToolString(input, "path")), "/")
-	if path == "" || strings.Contains(path, "..") {
-		return result.fail("invalid_input", "read_file 必须提供仓库内的文件 path。")
-	}
 	ref := strings.TrimSpace(configToolString(input, "ref"))
 	if number := repositoryIssueNumber(input); number > 0 && ref == "" {
 		result.RequestedNumber = number

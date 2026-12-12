@@ -279,8 +279,10 @@ func TestReplyToolDefinitionsStableAcrossGroupSpeakers(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer registry.Close()
-		if _, ok := registry.Get(dianaGitHubToolName); !ok {
-			t.Fatalf("user %s: github tool not registered", user)
+		for _, name := range []string{dianaGitHubToolName, dianaGitHubReadFileToolName} {
+			if _, ok := registry.Get(name); !ok {
+				t.Fatalf("user %s: %s tool not registered", user, name)
+			}
 		}
 		raw, err := json.Marshal(registry.Definitions())
 		if err != nil {

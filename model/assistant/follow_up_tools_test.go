@@ -21,7 +21,7 @@ func (t followUpStubTool) Run(context.Context, map[string]any) (string, error) {
 
 func TestFollowUpRegistryKeepsOnlyReadOnlyTools(t *testing.T) {
 	registry := agent.NewToolRegistry()
-	for _, name := range []string{agent.WebSearchToolName, sandboxedBrowserToolName, dianaChatHistoryToolName, dianaGitHubToolName, "bash", "write", dianaCrossSessionToolName, "memory"} {
+	for _, name := range []string{agent.WebSearchToolName, sandboxedBrowserToolName, dianaChatHistoryToolName, dianaGitHubToolName, dianaGitHubReadFileToolName, "bash", "write", dianaCrossSessionToolName, "memory"} {
 		registry.Register(followUpStubTool{name: name})
 	}
 	restrictFollowUpRegistry(registry)
@@ -31,7 +31,7 @@ func TestFollowUpRegistryKeepsOnlyReadOnlyTools(t *testing.T) {
 		}
 	}
 	got := strings.Join(followUpToolNames(registry), ",")
-	if got != "web_search,browser_render,chat_history,github" {
+	if got != "web_search,browser_render,chat_history,github,github_read_file" {
 		t.Fatalf("只读白名单不对：%s", got)
 	}
 	if err := registry.OperationDisabledError(dianaGitHubToolName, map[string]any{"operation": "comment"}); err == nil {
