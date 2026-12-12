@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -36,7 +37,7 @@ func TestDianaChatHistoryToolRecentKeepsNewestEventsWhenMemoryExceedsLimit(t *te
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if got := historyMessageIDsFromItems(result.Items); strings.Join(got, ",") != "message-4,message-5,message-6" {
+	if got := historyLineIDs(result); strings.Join(got, ",") != "message-4,message-5,message-6" {
 		t.Fatalf("recent message ids = %q", got)
 	}
 }
@@ -67,24 +68,19 @@ func TestDianaChatHistoryToolSearchDefersNearbyAnswerToAround(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Items) != 2 {
-		t.Fatalf("search items = %#v", result.Items)
+	ids := historyLineIDs(result)
+	if len(ids) != 2 || !slices.Contains(ids, "praise") {
+		t.Fatalf("search messages = %q", result.Messages)
 	}
-	var praise dianaChatHistoryItem
-	for _, item := range result.Items {
-		if item.MessageID == "praise" {
-			praise = item
-		}
-	}
-	raw, err = newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1"}).Run(context.Background(), map[string]any{"operation": "around", "message_id": praise.MessageID, "before": 0, "after": 3})
+	raw, err = newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1"}).Run(context.Background(), map[string]any{"operation": "around", "message_id": "praise", "before": 0, "after": 3})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Items) != 4 || result.Items[3].Text != "维也纳" {
-		t.Fatalf("expanded answer = %#v", result.Items)
+	if lines := historyLines(result); len(lines) != 4 || !strings.HasSuffix(lines[3], ": 维也纳") {
+		t.Fatalf("expanded answer = %q", result.Messages)
 	}
 }
 
@@ -152,14 +148,6 @@ func historyMessageIDs(events []MessageEvent) []string {
 	return ids
 }
 
-func historyMessageIDsFromItems(items []dianaChatHistoryItem) []string {
-	ids := make([]string, 0, len(items))
-	for _, item := range items {
-		ids = append(ids, item.MessageID)
-	}
-	return ids
-}
-
 func TestDianaChatHistoryToolReadsAroundQuotedMessageBeyondShortContext(t *testing.T) {
 	setSideHistoryLookback(t, 3)
 	runtime := NewRuntime(BotConfig{ContextSummaryThreshold: 3}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -207,11 +195,12 @@ func TestDianaChatHistoryToolReadsAroundQuotedMessageBeyondShortContext(t *testi
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.AnchorMessageID != "quoted" || len(result.Items) != 4 {
+	lines, ids := historyLines(result), historyLineIDs(result)
+	if result.AnchorMessageID != "quoted" || len(lines) != 4 {
 		t.Fatalf("result = %#v", result)
 	}
-	if result.Items[0].MessageID != "settings-image" || result.Items[0].ImageCount != 1 || result.Items[1].MessageID != "settings-text" || result.Items[1].Text != "项目版本可以在设置页查看" || result.Items[2].MessageID != "quoted" {
-		t.Fatalf("items = %#v", result.Items)
+	if ids[0] != "settings-image" || !strings.Contains(lines[0], "图片1") || ids[1] != "settings-text" || !strings.HasSuffix(lines[1], ": 项目版本可以在设置页查看") || ids[2] != "quoted" {
+		t.Fatalf("messages = %q", result.Messages)
 	}
 }
 
@@ -292,7 +281,7 @@ func TestDianaChatHistoryToolCrossGroupSearchRequiresOptInAndKeepsNamespace(t *t
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Items) != 1 || result.Items[0].GroupID != "other" {
+	if len(historyLines(result)) != 1 || !strings.Contains(result.Messages, "[群 other] ") {
 		t.Fatalf("result = %#v", result)
 	}
 }
@@ -426,7 +415,7 @@ func TestDianaChatHistoryToolRangeListsWholeWindow(t *testing.T) {
 		t.Fatal(err)
 	}
 	// 默认 newest，和 tg_messages 默认 desc 一样最新的在前。
-	if got := strings.Join(historyMessageIDsFromItems(result.Items), ","); got != "inside-2,inside-1" {
+	if got := strings.Join(historyLineIDs(result), ","); got != "inside-2,inside-1" {
 		t.Fatalf("range message ids = %q", got)
 	}
 	if result.Total != 2 || result.Limited {
@@ -459,7 +448,7 @@ func TestDianaChatHistoryToolRangePagesWithNextFromTime(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &first); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(historyMessageIDsFromItems(first.Items), ","); got != "m1,m2" {
+	if got := strings.Join(historyLineIDs(first), ","); got != "m1,m2" {
 		t.Fatalf("first page = %q", got)
 	}
 	if !first.Limited || first.Total != 5 || first.NextFromTime != base+120+1 {
@@ -476,7 +465,7 @@ func TestDianaChatHistoryToolRangePagesWithNextFromTime(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &second); err != nil {
 		t.Fatal(err)
 	}
-	if got := strings.Join(historyMessageIDsFromItems(second.Items), ","); got != "m3,m4" {
+	if got := strings.Join(historyLineIDs(second), ","); got != "m3,m4" {
 		t.Fatalf("second page = %q", got)
 	}
 }
@@ -503,7 +492,7 @@ func TestDianaChatHistoryToolRangeHonorsNewestOrder(t *testing.T) {
 		if page.Order != "newest" || page.NextFromTime != 0 {
 			t.Fatalf("page = %+v", page)
 		}
-		pages = append(pages, strings.Join(historyMessageIDsFromItems(page.Items), ","))
+		pages = append(pages, strings.Join(historyLineIDs(page), ","))
 		if !page.HasMore {
 			break
 		}
@@ -543,11 +532,11 @@ func TestDianaChatHistoryToolRangeReadsWholeLargeWindow(t *testing.T) {
 		if err := json.Unmarshal([]byte(raw), &result); err != nil {
 			t.Fatal(err)
 		}
-		for _, item := range result.Items {
-			if seen[item.MessageID] {
-				t.Fatalf("duplicate %s", item.MessageID)
+		for _, id := range historyLineIDs(result) {
+			if seen[id] {
+				t.Fatalf("duplicate %s", id)
 			}
-			seen[item.MessageID] = true
+			seen[id] = true
 		}
 		if !result.HasMore {
 			break
@@ -580,7 +569,7 @@ func TestDianaChatHistoryToolRangeReportsEmptyWindow(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if !result.OK || result.Total != 0 || len(result.Items) != 0 {
+	if !result.OK || result.Total != 0 || result.Messages != "" {
 		t.Fatalf("result = %+v", result)
 	}
 	if !strings.Contains(result.Message, "没有消息") {
@@ -607,7 +596,7 @@ func TestDianaChatHistoryToolSearchWithoutQueryFallsBackToRange(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Action != "range" || len(result.Items) != 1 {
+	if result.Action != "range" || len(historyLines(result)) != 1 {
 		t.Fatalf("result = %+v", result)
 	}
 }
@@ -655,7 +644,7 @@ func TestDianaChatHistoryToolRangeTreatsDateOnlyThroughAsWholeDay(t *testing.T) 
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Items) != 1 {
+	if len(historyLines(result)) != 1 {
 		t.Fatalf("date-only window missed the message: %+v", result)
 	}
 }
@@ -756,7 +745,7 @@ func TestCrossGroupSearchBySenderWithoutQuery(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Sender != "owner" || len(result.Items) != 1 || !strings.Contains(result.Message, "列出该账号的发言") {
+	if result.Sender != "owner" || len(historyLines(result)) != 1 || !strings.Contains(result.Message, "列出该账号的发言") {
 		t.Fatalf("result = %#v", result)
 	}
 }
@@ -896,22 +885,22 @@ func TestDianaChatHistoryToolCombinesFiltersWithoutOperation(t *testing.T) {
 	}
 
 	combined := run(map[string]any{"sender_user_id": "alice", "query": "部署"})
-	if combined.Action != "search" || strings.Join(historyMessageIDsFromItems(combined.Items), ",") != "a-deploy" {
-		t.Fatalf("发送者和关键词应当取交集：action=%s ids=%v", combined.Action, historyMessageIDsFromItems(combined.Items))
+	if combined.Action != "search" || strings.Join(historyLineIDs(combined), ",") != "a-deploy" {
+		t.Fatalf("发送者和关键词应当取交集：action=%s ids=%v", combined.Action, historyLineIDs(combined))
 	}
 	if recent := run(map[string]any{"limit": 2}); recent.Action != "recent" {
 		t.Fatalf("什么条件都不给应当读最近消息：%s", recent.Action)
 	}
 
 	byID := run(map[string]any{"ids": []any{"b-lunch", "a-deploy", "missing-1", "a-deploy"}})
-	if byID.Action != "ids" || strings.Join(historyMessageIDsFromItems(byID.Items), ",") != "b-lunch,a-deploy" {
-		t.Fatalf("ids 应当按给定顺序返回、去重：%v", historyMessageIDsFromItems(byID.Items))
+	if byID.Action != "ids" || strings.Join(historyLineIDs(byID), ",") != "b-lunch,a-deploy" {
+		t.Fatalf("ids 应当按给定顺序返回、去重：%v", historyLineIDs(byID))
 	}
 	if !strings.Contains(byID.Message, "missing-1") {
 		t.Fatalf("找不到的 ID 应当写明：%q", byID.Message)
 	}
-	if byID.Items[0].Text != "吃面" {
-		t.Fatalf("ids 应当返回原文：%#v", byID.Items[0])
+	if !strings.HasSuffix(historyLines(byID)[0], ": 吃面") {
+		t.Fatalf("ids 应当返回原文：%q", byID.Messages)
 	}
 }
 
@@ -946,7 +935,7 @@ func TestDianaChatHistoryToolHonorsFiltersAndBoundsEverywhere(t *testing.T) {
 		return result
 	}
 	ids := func(result dianaChatHistoryResult) string {
-		return strings.Join(historyMessageIDsFromItems(result.Items), ",")
+		return strings.Join(historyLineIDs(result), ",")
 	}
 
 	if got := run(map[string]any{"operation": "range", "sender_user_id": "alice", "days": 30}); got.Action != "search" || ids(got) != "a-new,a-old" {

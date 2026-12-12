@@ -90,7 +90,7 @@ func TestOwnerCrossSessionSearchCoversOwnedOtherBots(t *testing.T) {
 	if !slices.Equal(store.query.SenderUserIDs, []string{"31415"}) {
 		t.Fatalf("按昵称解析出的账号不对：%+v", store.query.SenderUserIDs)
 	}
-	for _, fragment := range []string{`"bot_profile_id":"tg"`, `"bot_platform":"telegram"`, "你名下所有机器人", "传 profile_id"} {
+	for _, fragment := range []string{"[机器人 tg telegram] ", "你名下所有机器人", "传 profile_id"} {
 		if !strings.Contains(output, fragment) {
 			t.Fatalf("输出缺少 %s：%s", fragment, output)
 		}

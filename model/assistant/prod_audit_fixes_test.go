@@ -219,8 +219,8 @@ func TestGitHubPublicCredentialExposureAndHistoryMessageRange(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &parsed); err != nil {
 		t.Fatal(err)
 	}
-	if len(parsed.Items) != 2 || parsed.Items[0].MessageID != "102" || parsed.Items[1].MessageID != "103" {
-		t.Fatalf("unexpected range items: %#v", parsed.Items)
+	if ids := historyLineIDs(parsed); len(ids) != 2 || ids[0] != "102" || ids[1] != "103" {
+		t.Fatalf("unexpected range messages: %q", parsed.Messages)
 	}
 }
 

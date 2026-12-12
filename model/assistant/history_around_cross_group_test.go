@@ -24,11 +24,12 @@ func TestHistoryAroundFindsMessageInOtherGroupWithoutGroupID(t *testing.T) {
 		t.Fatalf("漏传 group_id 时应自动定位到其他群：%v", err)
 	}
 	got := decodeHistoryPage(t, raw)
-	if len(got.Items) != 3 || got.Items[1].Text != "那个 dsh 远程项目有 7.6k star" {
-		t.Fatalf("items=%+v", got.Items)
+	lines := historyLines(got)
+	if len(lines) != 3 || !strings.HasSuffix(lines[1], ": 那个 dsh 远程项目有 7.6k star") {
+		t.Fatalf("messages=%q", got.Messages)
 	}
-	if !strings.Contains(got.Message, "group-1") || got.Items[1].GroupID != "group-1" {
-		t.Fatalf("结果要标明来自哪个群：message=%q item=%+v", got.Message, got.Items[1])
+	if !strings.Contains(got.Message, "group-1") || !strings.Contains(lines[1], "[群 group-1] ") {
+		t.Fatalf("结果要标明来自哪个群：message=%q line=%q", got.Message, lines[1])
 	}
 }
 
@@ -94,7 +95,7 @@ func TestHistoryAroundLocatesOtherGroupThroughStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := decodeHistoryPage(t, raw); len(got.Items) == 0 || got.Items[0].Text != "只在库里" {
+	if got := decodeHistoryPage(t, raw); len(historyLines(got)) == 0 || !strings.HasSuffix(historyLines(got)[0], ": 只在库里") {
 		t.Fatalf("got=%+v", got)
 	}
 }
@@ -112,7 +113,7 @@ func TestHistoryAroundCrossGroupChecksRequesterMembership(t *testing.T) {
 	if err != nil {
 		t.Fatalf("group-1 的成员应当能展开 group-1：%v", err)
 	}
-	if got := decodeHistoryPage(t, raw); len(got.Items) == 0 || got.Items[0].Text != "一群的消息" {
+	if got := decodeHistoryPage(t, raw); len(historyLines(got)) == 0 || !strings.HasSuffix(historyLines(got)[0], ": 一群的消息") {
 		t.Fatalf("got=%+v", got)
 	}
 
@@ -159,16 +160,17 @@ func TestHistoryOwnerReadsOtherPrivateChat(t *testing.T) {
 			t.Fatalf("%s: 主人应能读别人私聊的前后文：%v", name, err)
 		}
 		got := decodeHistoryPage(t, raw)
-		if len(got.Items) != 3 || got.Items[1].Text != "我的理发师是3号" || got.Items[1].PrivateChatUserID != "alice" || !strings.Contains(got.Message, "alice") {
-			t.Fatalf("%s: message=%q items=%+v", name, got.Message, got.Items)
+		lines := historyLines(got)
+		if len(lines) != 3 || !strings.HasSuffix(lines[1], ": 我的理发师是3号") || !strings.Contains(lines[1], "[私聊 alice] ") || !strings.Contains(got.Message, "alice") {
+			t.Fatalf("%s: message=%q messages=%q", name, got.Message, got.Messages)
 		}
 	}
 	raw, err := tool.Run(context.Background(), map[string]any{"ids": []any{"p-target"}, "private_chat_user_id": "alice"})
 	if err != nil {
 		t.Fatalf("主人应能按编号读别人私聊的原文：%v", err)
 	}
-	if got := decodeHistoryPage(t, raw); len(got.Items) != 1 || got.Items[0].PrivateChatUserID != "alice" {
-		t.Fatalf("ids items=%+v", got.Items)
+	if got := decodeHistoryPage(t, raw); len(historyLines(got)) != 1 || !strings.Contains(got.Messages, "[私聊 alice] ") {
+		t.Fatalf("ids messages=%q", got.Messages)
 	}
 
 	stranger := newDianaChatHistoryTool(r, MessageEvent{Kind: EventKindPrivate, UserID: "bob", Time: 200})

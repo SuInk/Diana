@@ -187,7 +187,12 @@ func historyResultPage(result dianaChatHistoryResult, all []dianaChatHistoryItem
 			result.PageWindow = first + " ~ " + last
 		}
 	}
-	result.Items = compactHistoryPageItems(slice, result)
+	if result.Action == "recalls" {
+		result.Items = compactHistoryPageItems(slice, result)
+	} else {
+		result.Items = nil
+		result.Messages = chatHistoryLines(slice, result)
+	}
 	if result.HasMore && result.RemainingCount > 0 {
 		next := "传 cursor=next_cursor、其他参数不变接着读"
 		if result.searchPage == nil {
@@ -198,19 +203,19 @@ func historyResultPage(result dianaChatHistoryResult, all []dianaChatHistoryItem
 			windowLabel = "（" + result.PageWindow + "）"
 		}
 		if cut > 0 {
-			result.Message = strings.TrimSpace(result.Message + fmt.Sprintf(" 单次结果上限 %d 字，本页装下 %d 条%s，另有 %d 条没装下，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。", budget, len(result.Items), windowLabel, cut, next))
+			result.Message = strings.TrimSpace(result.Message + fmt.Sprintf(" 单次结果上限 %d 字，本页装下 %d 条%s，另有 %d 条没装下，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。", budget, len(slice), windowLabel, cut, next))
 		} else {
-			result.Message = strings.TrimSpace(result.Message + fmt.Sprintf(" 本页仅返回 %d / %d 条%s，还剩 %d 条未读，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。", len(result.Items), result.Total, windowLabel, result.RemainingCount, next))
+			result.Message = strings.TrimSpace(result.Message + fmt.Sprintf(" 本页仅返回 %d / %d 条%s，还剩 %d 条未读，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。", len(slice), result.Total, windowLabel, result.RemainingCount, next))
 		}
 		if result.searchPage != nil && result.RemainingCount >= chatHistoryCodeModeThreshold && budget <= agent.ToolOutputMaxChars {
-			result.PageNote = fmt.Sprintf("<unfinished_page>本页仅覆盖 %d / %d 条%s，还有 %d 条未读，未读完不能当成完整时段总结。剩余较多，请用 codemode 按 cursor=next_cursor 循环（limit:500）或按时段 Promise.all 并行调 tools.chat_history，在脚本里只保留 local_time、sender、text（跳过上下文已有的近期时段）合并返回；若仍未读完，回复里必须说明只覆盖了哪段时间。</unfinished_page>",
-				len(result.Items), result.Total, windowLabel, result.RemainingCount)
+			result.PageNote = fmt.Sprintf("<unfinished_page>本页仅覆盖 %d / %d 条%s，还有 %d 条未读，未读完不能当成完整时段总结。剩余较多，请用 codemode 按 cursor=next_cursor 循环（limit:500）或按时段 Promise.all 并行调 tools.chat_history，把各页的 messages 按顺序拼起来返回（跳过上下文已有的近期时段）；若仍未读完，回复里必须说明只覆盖了哪段时间。</unfinished_page>",
+				len(slice), result.Total, windowLabel, result.RemainingCount)
 		} else if result.searchPage != nil {
 			result.PageNote = fmt.Sprintf("<unfinished_page>本页仅覆盖 %d / %d 条%s，还有 %d 条未读，%s；未读完前不得当成完整时段总结，也不得断言没有其他记录。</unfinished_page>",
-				len(result.Items), result.Total, windowLabel, result.RemainingCount, next)
+				len(slice), result.Total, windowLabel, result.RemainingCount, next)
 		} else {
 			result.PageNote = fmt.Sprintf("<unfinished_page>本页仅返回 %d / %d 条%s，还有 %d 条未读，%s；未读完前不得当成完整总结。</unfinished_page>",
-				len(result.Items), result.Total, windowLabel, result.RemainingCount, next)
+				len(slice), result.Total, windowLabel, result.RemainingCount, next)
 		}
 	}
 	return result

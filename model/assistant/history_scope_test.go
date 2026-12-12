@@ -20,7 +20,7 @@ func TestHistorySearchExplicitGroupFromPrivateDoesNotSearchOldAnswers(t *testing
 		t.Fatal(err)
 	}
 	got := decodeHistoryPage(t, raw)
-	if len(got.Items) != 1 || got.Items[0].MessageID != "original" || got.GroupID != "group-1" || got.Scope != "current" {
+	if ids := historyLineIDs(got); len(ids) != 1 || ids[0] != "original" || got.GroupID != "group-1" || got.Scope != "current" {
 		t.Fatalf("wrong actual scope: %+v", got)
 	}
 	if !strings.Contains(got.Message, "不是其中人物资料") {

@@ -29,7 +29,7 @@ func TestHistoryPageKeepsWholeItemsAndDefersRest(t *testing.T) {
 	for i := 0; i < 50; i++ {
 		result.Items = append(result.Items, dianaChatHistoryItem{MessageID: fmt.Sprint(i), LocalTime: fmt.Sprintf("2026-11-13 23:%02d:00 +08:00", 59-i), Sender: "用户", Text: text, ImageDescriptions: []string{description}})
 	}
-	raw, err := marshalDianaChatHistoryResult(context.Background(), result)
+	raw, err := marshalHistoryResultPage(context.Background(), result)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -40,16 +40,14 @@ func TestHistoryPageKeepsWholeItemsAndDefersRest(t *testing.T) {
 	if got.ReturnedCount < 1 || got.ReturnedCount >= 50 || !got.HasMore || got.SearchComplete {
 		t.Fatalf("invalid paging: %+v", got)
 	}
-	for _, item := range got.Items {
-		if item.Text != text || len(item.ImageDescriptions) != 1 || item.ImageDescriptions[0] != description {
-			t.Fatalf("item content was shortened: %+v", item)
-		}
+	if strings.Count(got.Messages, text) != got.ReturnedCount || strings.Count(got.Messages, description) != got.ReturnedCount {
+		t.Fatalf("item content was shortened: %q", got.Messages)
 	}
 	cursor, err := decodeHistorySearchCursor(got.NextCursor)
 	if err != nil || cursor.Offset != 5+got.ReturnedCount || got.RemainingCount != 100-cursor.Offset {
 		t.Fatalf("cursor skipped evidence: %+v %v", cursor, err)
 	}
-	if got.PageWindow != "2026-11-13 23:59:00 +08:00 ~ "+got.Items[len(got.Items)-1].LocalTime || !strings.Contains(got.Message, "next_cursor") {
+	if got.PageWindow != "2026-11-13 23:59:00 +08:00 ~ "+fmt.Sprintf("2026-11-13 23:%02d:00 +08:00", 59-(got.ReturnedCount-1)) || !strings.Contains(got.Message, "next_cursor") {
 		t.Fatalf("page window or continuation missing: %q %q", got.PageWindow, got.Message)
 	}
 }
@@ -60,7 +58,7 @@ func TestHistoryPageFitsWithoutNotice(t *testing.T) {
 	for i := 0; i < 18; i++ {
 		result.Items = append(result.Items, dianaChatHistoryItem{MessageID: fmt.Sprint(i), Sender: "用户", Text: strings.Repeat("快递内容", 100)})
 	}
-	raw, err := marshalDianaChatHistoryResult(context.Background(), result)
+	raw, err := marshalHistoryResultPage(context.Background(), result)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +82,7 @@ func TestHistoryPageListsUnreturnedIDsForUnpagedResults(t *testing.T) {
 
 func mustMarshalHistory(t *testing.T, result dianaChatHistoryResult) string {
 	t.Helper()
-	raw, err := marshalDianaChatHistoryResult(context.Background(), result)
+	raw, err := marshalHistoryResultPage(context.Background(), result)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -107,11 +105,11 @@ func TestHistorySearchOldestCursorResumesAndRejectsDifferentScope(t *testing.T) 
 			t.Fatal(err)
 		}
 		got := decodeHistoryPage(t, raw)
-		for _, item := range got.Items {
-			if seen[item.MessageID] {
+		for _, id := range historyLineIDs(got) {
+			if seen[id] {
 				t.Fatal("duplicate cursor row")
 			}
-			seen[item.MessageID] = true
+			seen[id] = true
 		}
 		if got.SearchComplete != (page == 2) {
 			t.Fatalf("incorrect completeness: %+v", got)
@@ -154,7 +152,7 @@ func TestHistoryRangeCursorKeepsSameSecondMessages(t *testing.T) {
 		t.Fatal(err)
 	}
 	second := decodeHistoryPage(t, raw)
-	if len(second.Items) != 1 || !second.SearchComplete || second.Items[0].MessageID == first.Items[1].MessageID {
+	if ids := historyLineIDs(second); len(ids) != 1 || !second.SearchComplete || ids[0] == historyLineIDs(first)[1] {
 		t.Fatalf("lost same-second remainder: %+v", second)
 	}
 }
@@ -172,7 +170,7 @@ func TestHistoryAroundCrossGroupRequiresOptInAndUsesSourceSession(t *testing.T) 
 		t.Fatal(err)
 	}
 	got := decodeHistoryPage(t, raw)
-	if len(got.Items) != 1 || got.Items[0].Text != "old evidence" {
+	if len(historyLineIDs(got)) != 1 || !strings.Contains(got.Messages, ": old evidence") {
 		t.Fatalf("wrong source session: %+v", got)
 	}
 	r2 := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -188,29 +186,23 @@ func TestHistoryBudgetNeverDropsRequestedAroundAnchor(t *testing.T) {
 	}
 	r.Items[70].MessageID = "anchor"
 	got := decodeHistoryPage(t, mustMarshalHistory(t, r))
-	for _, item := range got.Items {
-		if item.MessageID == "anchor" {
+	for _, id := range historyLineIDs(got) {
+		if id == "anchor" {
 			return
 		}
 	}
 	t.Fatal("around anchor was clipped away")
 }
 
-// 单群分页结果省略每条重复的 group_id、纯文本 content_types、冗余 event_time 和默认
-// sender_role=user；机器人角色、非纯文本类型、撤回探测时间语义和跨群 group_id 都保留。
-func TestHistoryPageCompactsRedundantItemFields(t *testing.T) {
+// 撤回记录仍按字段给出：单群时省略每条重复的 group_id、纯文本 content_types、冗余 event_time
+// 和默认 sender_role=user；机器人角色、非纯文本类型和撤回探测时间语义保留。
+func TestHistoryRecallPageCompactsRedundantItemFields(t *testing.T) {
 	result := dianaChatHistoryResult{
 		OK:      true,
-		Action:  "range",
+		Action:  "recalls",
 		Scope:   "current",
 		GroupID: "group-1",
 		Total:   3,
-		searchPage: &historySearchCursor{
-			Version: 1,
-			Scope:   historySearchScope("group:group-1", "", "range", "oldest"),
-			From:    100,
-			Through: 300,
-		},
 		Items: []dianaChatHistoryItem{
 			{
 				MessageID:        "1",
@@ -250,9 +242,8 @@ func TestHistoryPageCompactsRedundantItemFields(t *testing.T) {
 			},
 		},
 	}
-	raw := mustMarshalHistory(t, result)
-	got := decodeHistoryPage(t, raw)
-	if got.GroupID != "group-1" || len(got.Items) != 3 {
+	got := decodeHistoryPage(t, mustMarshalHistory(t, result))
+	if got.GroupID != "group-1" || len(got.Items) != 3 || got.Messages != "" {
 		t.Fatalf("unexpected header or count: %+v", got)
 	}
 	if got.Items[0].GroupID != "" || len(got.Items[0].ContentTypes) != 0 || got.Items[0].Time != 0 || got.Items[0].SenderRole != "" || got.Items[0].QuotedSenderRole != "" {
@@ -263,17 +254,6 @@ func TestHistoryPageCompactsRedundantItemFields(t *testing.T) {
 	}
 	if got.Items[2].Time != 300 {
 		t.Fatalf("probe event_time dropped: %+v", got.Items[2])
-	}
-	// 跨群结果每条必须保留各自的 group_id。
-	cross := dianaChatHistoryResult{
-		OK:     true,
-		Action: "search",
-		Scope:  "all",
-		Total:  1,
-		Items:  []dianaChatHistoryItem{{MessageID: "9", LocalTime: "2026-11-29 10:00:00 +08:00", Sender: "Alice", Text: "跨群", GroupID: "group-2"}},
-	}
-	if gotCross := decodeHistoryPage(t, mustMarshalHistory(t, cross)); gotCross.Items[0].GroupID != "group-2" {
-		t.Fatalf("cross-group item lost group_id: %+v", gotCross.Items[0])
 	}
 }
 
@@ -327,12 +307,12 @@ func TestHistoryPageUnreadLimitWarnsAndGuidesCodeMode(t *testing.T) {
 	if !strings.Contains(large.Message, "还剩 3162 条未读") || !strings.Contains(large.PageNote, "codemode") || !strings.Contains(large.PageNote, "limit:500") {
 		t.Fatalf("large warning missing codemode hint: msg=%q note=%q", large.Message, large.PageNote)
 	}
-	if strings.LastIndex(largeRaw, `"page_note"`) < strings.LastIndex(largeRaw, `"items"`) {
-		t.Fatalf("page_note should appear after items at tail of JSON")
+	if strings.LastIndex(largeRaw, `"page_note"`) < strings.LastIndex(largeRaw, `"messages"`) {
+		t.Fatalf("page_note should appear after messages at tail of JSON")
 	}
 
 	// 在 codemode 子调用预算内（> ToolOutputMaxChars）：不重复给 codemode 指引。
-	inCodeModeRaw, err := marshalDianaChatHistoryResult(agent.WithToolOutputBudget(context.Background(), agent.ToolOutputMaxChars*5), makeResult(3172))
+	inCodeModeRaw, err := marshalHistoryResultPage(agent.WithToolOutputBudget(context.Background(), agent.ToolOutputMaxChars*5), makeResult(3172))
 	if err != nil {
 		t.Fatal(err)
 	}

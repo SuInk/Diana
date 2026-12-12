@@ -490,7 +490,7 @@ func (t *dianaChatHistoryTool) runOnOwnedBot(ctx context.Context, operation stri
 		}
 	}
 	result.Message = strings.TrimSpace(result.Message + " 这是机器人 " + target.profile.ID + "（" + platform + "）那边的会话，不是当前会话。")
-	return marshalDianaChatHistoryResult(ctx, result)
+	return t.marshalResult(ctx, result)
 }
 
 func marshalOwnedBotSessions(payload map[string]any) (string, error) {
