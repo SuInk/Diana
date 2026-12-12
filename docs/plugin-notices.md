@@ -123,7 +123,7 @@ RSS 订阅和仓库订阅另有一项 `failure_alert_threshold`（「连续失�
 
 ## X 订阅配图
 
-X（Twitter）订阅通过 FxTwitter 获取动态时，会保留 `media.photos` 中的图片供通知使用，
+X（Twitter）订阅无论来自 X 官方 API、x.com 公开主页还是 FxTwitter（顺序见 [RSS/Twitter 订阅与媒体](rss-media.md)），都会保留推文配图供通知使用，
 图片地址不进入 LLM 判断提示词。判断器仍只根据文字决定是否通知。
 
 - 回复引用完整推文链接（兼容 `x.com` 和 `twitter.com` 的 status 地址），或唯一属于某条动态的正文链接时，附上该条动态的图片。
