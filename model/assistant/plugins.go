@@ -1755,7 +1755,7 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 			{
 				Key:         resolverSettingEnabledPlatforms,
 				Label:       "启用平台",
-				Description: "勾选的平台会解析链接并进入模型上下文，默认启用除 GitHub 外的全部平台。关闭平台只停止解析，不清除登录凭据；凭据可提前配置并独立检测。",
+				Description: "勾选的平台会解析链接并进入模型上下文，默认启用除 GitHub 外的全部平台；列表以外的网站不会自动抓取。关闭平台只停止解析，不清除登录凭据；凭据可提前配置并独立检测。",
 				Type:        PluginSettingTypeMultiSelect,
 				Default:     resolverDefaultPlatformKeys(),
 				Options:     resolverPlatformOptions(),
@@ -1937,7 +1937,12 @@ func (p *ResolverPlugin) Handle(ctx context.Context, req PluginRequest) (*Plugin
 		if parsed, err := url.Parse(raw); err == nil {
 			key, label := platformKeyAndLabel(parsed.Hostname())
 			platform = key
-			if key != "" && !slices.Contains(opts.enabledPlatforms, key) {
+			if key == "" {
+				// 平台表以外的网站不自动抓取，内置浏览器也不自动渲染（见 builtInBrowserRenderer）；
+				// 模型要看就自己调 browser_render。
+				continue
+			}
+			if !slices.Contains(opts.enabledPlatforms, key) {
 				// 未启用的平台整条跳过，不进上下文。跳过必须留痕，否则用户
 				// 只看到「链接没反应」，无法区分是开关没勾还是解析失败。
 				recordResolverMediaLog(ctx, req, raw, key, false, "platform_disabled: “"+label+"”未在链接解析的启用平台里勾选")
@@ -2249,20 +2254,28 @@ func knownResolverPlatformURLs(text string) []string {
 	return out
 }
 
+// isKnownResolverPlatformURL 判断链接是否归某个能下载媒体的平台处理。域名一律查
+// resolverPlatforms，不另列清单：两处各列一份时，新短链域名只加进一处，就会被
+// 原生解析当成未知站点、只抓网页标题而不下视频。
 func isKnownResolverPlatformURL(raw string) bool {
-	parsed, err := url.Parse(raw)
-	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
-		return false
+	switch key := resolverURLPlatform(raw); key {
+	case "weibo":
+		return weiboStatusID(raw) != ""
+	case "heybox":
+		return heyboxLinkID(raw) != ""
+	default:
+		return platformSupportsMedia(key)
 	}
-	return isKnownResolverPlatformHost(parsed.Hostname()) || heyboxLinkID(raw) != "" || weiboStatusID(raw) != ""
 }
 
-func isKnownResolverPlatformHost(host string) bool {
-	return hostMatchesDomain(host, "bilibili.com", "b23.tv", "bili2233.cn") ||
-		hostMatchesDomain(host, "youtube.com", "youtu.be") ||
-		hostMatchesDomain(host, "x.com", "twitter.com") ||
-		hostMatchesDomain(host, xiaohongshuHosts...) ||
-		hostMatchesDomain(host, "douyin.com")
+// resolverURLPlatform 返回 http(s) 链接所属的平台键，未知平台为空。
+func resolverURLPlatform(raw string) string {
+	parsed, err := url.Parse(strings.TrimSpace(raw))
+	if err != nil || (parsed.Scheme != "http" && parsed.Scheme != "https") {
+		return ""
+	}
+	key, _ := platformKeyAndLabel(parsed.Hostname())
+	return key
 }
 
 // resolveURL 获取链接平台、标题和摘要。fetched 为 false 表示抓取失败，
@@ -2307,6 +2320,9 @@ func (p *ResolverPlugin) resolveURL(ctx context.Context, raw string, opts resolv
 	return builder.String(), ok
 }
 
+// bilibiliShortLinkHosts 是 B 站分享短链的域名，要先跟随跳转才能拿到视频地址。
+var bilibiliShortLinkHosts = []string{"b23.tv", "bili2233.cn"}
+
 // platformName 根据域名识别常见平台名称。
 // resolverPlatforms 是链接解析认识的平台清单；启用平台勾选项与平台识别共用同一张表。
 //
@@ -2322,7 +2338,7 @@ var resolverPlatforms = []struct {
 	// 不下载媒体，但比只抓标题多得多。
 	text bool
 }{
-	{"bilibili", "Bilibili", []string{"bilibili.com", "b23.tv"}, true, false},
+	{"bilibili", "Bilibili", append([]string{"bilibili.com"}, bilibiliShortLinkHosts...), true, false},
 	{"youtube", "YouTube", []string{"youtube.com", "youtu.be"}, true, false},
 	{"x", "X / Twitter", []string{"x.com", "twitter.com"}, true, false},
 	{"xiaohongshu", "小红书", xiaohongshuHosts, true, false},
@@ -2361,10 +2377,8 @@ func platformParsesNatively(key string) bool {
 func platformKeyAndLabel(host string) (string, string) {
 	host = strings.ToLower(strings.TrimPrefix(host, "www."))
 	for _, platform := range resolverPlatforms {
-		for _, candidate := range platform.hosts {
-			if host == candidate || strings.HasSuffix(host, "."+candidate) {
-				return platform.key, platform.label
-			}
+		if hostMatchesDomain(host, platform.hosts...) {
+			return platform.key, platform.label
 		}
 	}
 	return "", host

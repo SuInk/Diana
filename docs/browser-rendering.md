@@ -4,6 +4,10 @@
 
 网页渲染统一使用 Chromium / Google Chrome。插件不再下载或回退到 Obscura；此前手动安装的 Obscura 文件不会被自动删除。
 
+## 哪些链接会自动读
+
+群里消息（含引用的消息）里的链接，只有属于链接解析里已勾选的平台、而链接解析本身又没接手时（比如知乎没配 Cookie、关了媒体下载），才自动预读一次。平台表以外的网站、没勾选的平台一律不自动读，链接解析插件没开时什么都不预读；模型要看就自己调 `browser_render`，和参考项目一样按需读取。
+
 ## 读网页先走 TinyFish
 
 搜索设置里配了 TinyFish（填了 key、来源列表里没停用）时，`browser_render` 和群里链接的自动读取先调 TinyFish 的 fetch 接口：一次 HTTP 请求拿到整页 markdown、最终网址、描述和站内链接，不起浏览器。这是照参考项目 [mizorewww/pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent) 的 `search` 工具做的，那边读页只走这一个接口。整页按网址缓存 15 分钟，模型对同一页换 `find` 再读不重新抓。

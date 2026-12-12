@@ -430,7 +430,20 @@ func TestHistoryImageDescriptionKeepsGenericPromptWithoutSticker(t *testing.T) {
 // 渲染历史不等识图：还没描述的图带占位先渲染，同时加急排进队列（群里正忙、普通
 // 任务不开工时也照做），描述写好后下一轮重画。
 func TestPromptHistoryQueuesUndescribedImagesWithoutWaiting(t *testing.T) {
-	provider := &queueVisionProvider{}
+	// 识图先卡住，等第一次渲染看完占位再放行：不然加急任务在 CI 上可能抢在第一次
+	// 渲染之前就写好描述，占位断言随机失败。
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseVision := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseVision()
+	provider := &queueVisionProvider{behave: func(ctx context.Context, _ int) error {
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
 	runtime, _ := newQueueTestRuntime(t, provider, 5*time.Second, time.Hour)
 	item, _ := multiImageEvent(t, "bot-edited-image", 1)
 	current := MessageEvent{Kind: EventKindGroup, GroupID: item.GroupID, UserID: "user-2", MessageID: "ask-text", Time: item.Time + 38}
@@ -451,6 +464,7 @@ func TestPromptHistoryQueuesUndescribedImagesWithoutWaiting(t *testing.T) {
 	if first := render(); !strings.Contains(first, historyImageDescriptionPending) {
 		t.Fatalf("history should render with a placeholder instead of waiting: %q", first)
 	}
+	releaseVision()
 	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	runtime.awaitHistoryImageDescriptions(waitCtx, item)
