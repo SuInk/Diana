@@ -5692,6 +5692,31 @@ a.nav-action {
   gap: 12px;
 }
 
+/* 一键刷新模型列表的结果弹窗：新增模型逐行列出，太多时在弹窗内滚动。 */
+.refresh-added-models {
+  display: grid;
+  gap: 6px;
+  max-height: 320px;
+  margin: 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.refresh-added-models li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  padding: 7px 10px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+
+.refresh-added-models .muted {
+  font-size: 12px;
+}
+
 .model-sync-row {
   display: flex;
   align-items: center;

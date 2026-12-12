@@ -169,7 +169,7 @@ let llmConfig: LLMConfig = {
   model: "gpt-6-sol",
   api_key_configured: true,
   profiles: [
-    { id: "llm-chat", name: "主对话模型", group: "default", description: "群聊、私聊与 Agent 主回复", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6-sol", models: modelCatalog, max_output_tokens: 4096, effective_max_output_tokens: 4096, max_output_tokens_source: "user", effective_context_window_tokens: 128_000, effective_max_context_tokens: 128_000, context_window_source: "fallback", catalog_context_window_tokens: 1_050_000, role_bindings: [{ bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", role: "chat", role_label: "对话", model: "gpt-5.6-terra" }] },
+    { id: "llm-chat", name: "主对话模型", group: "default", description: "群聊、私聊与 Agent 主回复", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6-sol", models: modelCatalog, auto_sync_models: true, models_synced_at: "2026-12-12T02:00:00Z", max_output_tokens: 4096, effective_max_output_tokens: 4096, max_output_tokens_source: "user", effective_context_window_tokens: 128_000, effective_max_context_tokens: 128_000, context_window_source: "fallback", catalog_context_window_tokens: 1_050_000, role_bindings: [{ bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", role: "chat", role_label: "对话", model: "gpt-5.6-terra" }] },
     { id: "llm-vision", name: "视觉理解", group: "vision", description: "图片理解与 OCR", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-6-sol", models: modelCatalog, max_output_tokens_source: "provider", effective_context_window_tokens: 128_000, effective_max_context_tokens: 128_000, context_window_source: "fallback", catalog_context_window_tokens: 1_050_000 },
     { id: "llm-intent", name: "主动回复判断", group: "intent", description: "群聊语义路由和机器人识别", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-5.6-terra", models: modelCatalog, effective_context_window_tokens: 400_000, effective_max_context_tokens: 400_000, context_window_source: "user", catalog_context_window_tokens: 400_000 },
     { id: "llm-image", name: "图片生成", group: "image", description: "独立图片生成测试链路", provider: "openai_compatible", api_style: "responses", api_key_configured: true, api_key_preview: "sk-pr…8X2a", base_url: "https://api.openai.com/v1", model: "gpt-image-2.5-sunburst", image_model: "gpt-image-2.5-sunburst", models: modelCatalog },
@@ -2414,6 +2414,23 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     if (index >= 0) profiles[index] = saved; else profiles.push(saved);
     llmConfig = { ...llmConfig, profiles };
     return json(llmConfig);
+  }
+  if (path === "/api/llm/config/refresh-models") {
+    // 演示：上游多了一个新模型。preview 只返回、不保存；确认时带 add 才加进去。
+    const id = String(body.id ?? "");
+    const fresh = { id: "gpt-6.2-sol-preview", input_modalities: ["text", "image"], output_modalities: ["text"], context_window_tokens: 1_050_000 };
+    const target = (llmConfig.profiles ?? []).find((profile) => profile.id === id);
+    const isNew = !(target?.models ?? []).some((model) => model.id === fresh.id);
+    if (body.preview) return json({ ...llmConfig, added_models: isNew ? [fresh] : [] });
+    const add = Array.isArray(body.add) ? body.add : [];
+    const added = isNew && add.includes(fresh.id) ? [fresh] : [];
+    llmConfig = {
+      ...llmConfig,
+      profiles: (llmConfig.profiles ?? []).map((profile) => profile.id === id
+        ? { ...profile, models: [...(profile.models ?? []), ...added], models_synced_at: new Date().toISOString() }
+        : profile)
+    };
+    return json({ ...llmConfig, added_models: added });
   }
   const llmAction = path.match(/^\/api\/llm\/config\/(activate|clone|delete|reorder)$/)?.[1];
   if (llmAction) return json(mutateLLM(llmAction, body));

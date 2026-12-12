@@ -432,8 +432,17 @@ func main() {
 		log.Fatal(err)
 	}
 	llm.SetOutputTokenCeiling(appCfg.LLMRuntime.OutputTokenMax)
-	// models.dev 快照随版本打包，和请求时查窗口共用一份。
+	// models.dev 目录先用随版本打包的快照，后台定时拉最新的一份换上，查窗口、单价、
+	// 思考档位和补全模型列表都读这一份。
 	modelCatalog := llm.SharedModelsDevCatalog()
+	modelsDevCacheDir := ""
+	if sqliteStore.Path() != "" {
+		modelsDevCacheDir = llm.ModelsDevCacheDir(filepath.Dir(sqliteStore.Path()))
+	}
+	go func() {
+		defer recoverGoroutinePanic("models_dev_refresh")
+		modelCatalog.RunRemoteRefresh(ctx, llm.ModelsDevRefreshOptions{CacheDir: modelsDevCacheDir, AppVersion: runtimeVersion})
+	}()
 	// 模型列表从当前提供商读取；公共目录只补全后端省略的模态和 token 限制。
 	modelListFactory := func(ctx context.Context, cfg llm.ProviderConfig) ([]llm.ModelInfo, error) {
 		models, err := llm.ListModels(ctx, cfg)
@@ -445,6 +454,11 @@ func main() {
 	handler := webui.NewLLMConfigHandler(store)
 	handler.SetModelListFactory(modelListFactory)
 	handler.SetLogStore(sqliteStore)
+	// 打开了「自动同步模型」的提供商由后台定时刷新模型列表。
+	go func() {
+		defer recoverGoroutinePanic("llm_model_auto_sync")
+		handler.RunModelAutoSync(ctx)
+	}()
 	systemUpdater, err := newSystemUpdater(appCfg.Update)
 	if err != nil {
 		log.Fatal(err)

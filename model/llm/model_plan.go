@@ -19,7 +19,10 @@ type PlanModel struct {
 // 第一家登记了这个模型的说了算——它是套餐服务商且没给这个模型标价，就算套餐调用。
 // 只看模型名分不出来：glm-5.3 在开放平台按量计价，在编程套餐里同名却是包月的。
 func LookupPlanModel(cfg ProviderConfig, model string) (PlanModel, bool) {
-	return sharedModelsDevCatalog.lookupPlanModel(cfg, model, sharedModelPriceIndex.provided)
+	data := sharedModelsDevCatalog.load()
+	return sharedModelsDevCatalog.lookupPlanModel(cfg, model, func(provider, model string) bool {
+		return data.prices.provided(data.source, provider, model)
+	})
 }
 
 func (c *ModelsDevCatalog) lookupPlanModel(cfg ProviderConfig, model string, priced func(provider, model string) bool) (PlanModel, bool) {
@@ -68,7 +71,8 @@ func isPlanProvider(provider string) bool {
 // 「服务商/模型」，先取那家服务商自己的标价；那家没标价时退回按模型 ID 查原厂价。
 // 不能直接拿整串去查：「moonshotai/kimi-k3」这个 ID 在 OpenRouter 也登记着，价不一样。
 func LookupCanonicalPrice(canonical string) (ModelPrice, string, bool) {
-	return sharedModelPriceIndex.lookupCanonical(modelsDevSnapshot, canonical)
+	data := sharedModelsDevCatalog.load()
+	return data.prices.lookupCanonical(data.source, canonical)
 }
 
 func (x *modelPriceIndex) lookupCanonical(source []byte, canonical string) (ModelPrice, string, bool) {
@@ -87,8 +91,8 @@ func (x *modelPriceIndex) lookupCanonical(source []byte, canonical string) (Mode
 }
 
 // provided 说 models.dev 里这家服务商有没有给这个模型标价。
-func (x *modelPriceIndex) provided(provider, model string) bool {
-	x.once.Do(func() { x.byID = decodeModelPriceIndex(modelsDevSnapshot) })
+func (x *modelPriceIndex) provided(source []byte, provider, model string) bool {
+	x.once.Do(func() { x.byID = decodeModelPriceIndex(source) })
 	for _, candidate := range x.byID[strings.ToLower(model)] {
 		if candidate.provider == provider {
 			return true

@@ -64,6 +64,7 @@
                 </div>
                 <div class="row-sub">
                   {{ providerLabel(profile.provider, profile.api_style) }} · {{ profileAddress(profile) }} · {{ profileModelCount(profile) }} 个模型
+                  <template v-if="profile.auto_sync_models"> · <span :title="modelSyncTitle(profile)">自动同步</span></template>
                   <template v-if="profile.description"> · {{ profile.description }}</template>
                 </div>
                 <div class="row-sub provider-usage" :class="{ unused: !profile.role_bindings?.length }">{{ usageSummary(profile) }}</div>
@@ -77,8 +78,18 @@
                     <ChevronDown :size="13" aria-hidden="true" />
                   </button>
                 </span>
+                <button
+                  class="btn small ghost"
+                  type="button"
+                  :disabled="busy || refreshingModelsID === profile.id"
+                  title="从上游刷新模型列表：新模型加进来，已有的不删"
+                  :aria-label="`刷新提供商 ${profile.name || profile.model} 的模型列表`"
+                  @click="refreshModels(profile)"
+                >
+                  <RefreshCw :size="13" aria-hidden="true" :class="{ spin: refreshingModelsID === profile.id }" />
+                </button>
                 <button class="btn small ghost" type="button" title="测试这套配置" :aria-label="`测试提供商 ${profile.name || profile.model}`" @click="openTest(profile)">
-                  <Play :size="13" aria-hidden="true" />
+                  <FlaskConical :size="13" aria-hidden="true" />
                 </button>
                 <button class="btn small ghost" type="button" :aria-label="`编辑提供商 ${profile.name || profile.model}`" @click="startEdit(profile)">
                   <Pencil :size="13" aria-hidden="true" />
@@ -192,6 +203,32 @@
     <div v-if="providerTab === 'search'" id="provider-panel-search" role="tabpanel" aria-labelledby="provider-tab-search" class="stack">
       <SearchProviderManager ref="searchManager" :key="searchProvidersVersion" hide-create />
     </div>
+
+    <!-- 一键刷新模型列表：先列出上游新出的模型，确认才加进列表，取消什么都不改 -->
+    <Modal v-if="refreshResult" :title="`刷新模型列表 · ${refreshResult.name}`" @close="refreshResult = null">
+      <div class="stack" style="gap: 10px">
+        <template v-if="refreshResult.added.length > 0">
+          <p style="margin: 0">上游新出了 {{ refreshResult.added.length }} 个模型，确认后加进列表并启用：</p>
+          <ul class="refresh-added-models">
+            <li v-for="model in refreshResult.added" :key="model.id">
+              <span class="mono">{{ model.id }}</span>
+              <span class="muted">{{ modelCapabilitySummary(model) }}</span>
+            </li>
+          </ul>
+        </template>
+        <p v-else style="margin: 0">上游没有新模型，列表已是最新（共 {{ refreshResult.total }} 个模型）。</p>
+        <p class="hint" style="margin: 0">已有的模型不会删除。要清理上游下架的模型，进编辑页点「同步模型列表」。</p>
+      </div>
+      <template #footer>
+        <template v-if="refreshResult.added.length > 0">
+          <button class="btn" type="button" :disabled="refreshApplying" @click="refreshResult = null">取消</button>
+          <button class="btn primary" type="button" :disabled="refreshApplying" @click="applyRefreshedModels">
+            {{ refreshApplying ? "添加中…" : `确认添加 ${refreshResult.added.length} 个` }}
+          </button>
+        </template>
+        <button v-else class="btn primary" type="button" @click="refreshResult = null">知道了</button>
+      </template>
+    </Modal>
 
     <!-- 单配置连通测试弹窗 -->
     <Modal v-if="testTarget" :title="`测试 · ${testTarget.name || testTarget.model}`" @close="testTarget = null">
@@ -408,6 +445,12 @@
                   </button>
                 </span>
               </div>
+              <label class="switch">
+                <input v-model="form.auto_sync_models" type="checkbox" />
+                <span class="track" aria-hidden="true"></span>
+                <span class="switch-label">自动同步模型</span>
+              </label>
+              <span v-if="form.auto_sync_models" class="hint">每 6 小时自动加入上游新模型，不删已有模型。</span>
               <ModelCatalogEditor
                 v-model="modelOptions"
                 :disabled="modelsLoading || busy"
@@ -528,12 +571,13 @@ import { viewPath, viewQuery } from "../router";
 import SearchProviderManager from "../components/SearchProviderManager.vue";
 import LocalVoiceEnginePanel from "../components/LocalVoiceEnginePanel.vue";
 import ModelCatalogEditor from "../components/ModelCatalogEditor.vue";
-import { syncModelMetadata } from "../lib/model-metadata";
+import { modelCapabilitySummary, syncModelMetadata } from "../lib/model-metadata";
 import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
-import { AudioLines, Boxes, ChevronDown, ChevronUp, Clapperboard, Copy, Download, Eye, EyeOff, Globe, Image as ImageIcon, Pencil, Play, Plus, RefreshCw, Save, Trash2, Upload } from "@lucide/vue";
+import { AudioLines, Boxes, ChevronDown, ChevronUp, Clapperboard, Copy, Download, Eye, EyeOff, FlaskConical, Globe, Image as ImageIcon, Pencil, Play, Plus, RefreshCw, Save, Trash2, Upload } from "@lucide/vue";
 import {
   cloneConfigProfile,
+  refreshConfigProfileModels,
   deleteConfigProfile,
   exportConfig,
   exportSearchProviders,
@@ -617,6 +661,7 @@ interface LLMFormState {
   user_agent: string;
   description: string;
   context_window_tokens: string;
+  auto_sync_models: boolean;
   /** default 表示跟随模型，保存时显式提交，好把之前设过的值清掉。 */
 }
 
@@ -637,6 +682,7 @@ const emptyForm: LLMFormState = {
   user_agent: "",
   description: "",
   context_window_tokens: "",
+  auto_sync_models: false,
 };
 
 const profileSet = ref<LLMConfig | null>(null);
@@ -1047,6 +1093,11 @@ function profileModelCount(profile: LLMConfig): number {
   return ids.size;
 }
 
+function modelSyncTitle(profile: LLMConfig): string {
+  if (!profile.models_synced_at) return "每 6 小时按上游清单刷新，还没有同步过";
+  return `每 6 小时按上游清单刷新，上次同步：${new Date(profile.models_synced_at).toLocaleString()}`;
+}
+
 function sectionModelCount(items: LLMConfig[]): number {
   const ids = new Set<string>();
   for (const profile of items) {
@@ -1117,6 +1168,7 @@ function startEdit(profile: LLMConfig, mode: EditorMode = "model"): void {
     description: profile.description ?? "",
     // 老配置没填窗口时先填上默认值（清单里有就用清单的），保存前人能看到、能改。
     context_window_tokens: profile.context_window_tokens ? String(profile.context_window_tokens) : "",
+    auto_sync_models: Boolean(profile.auto_sync_models),
   };
   selectedService.value = detectLLMService(profile.base_url, normalizedProvider);
   modelOptions.value = [...(profile.models ?? [])];
@@ -1230,6 +1282,7 @@ function formToPayload(): LLMConfig {
     base_url: form.value.base_url.trim() || undefined,
     api_key: form.value.api_key.trim() || undefined,
     models: modelOptions.value,
+    auto_sync_models: form.value.auto_sync_models,
     user_agent: form.value.user_agent.trim() || undefined,
     // 必须每次都提交：后端把缺省的 headers 当成「这个客户端没提交」而保留旧值，
     // 省略掉的话清空输入框永远删不掉已经填过的头。
@@ -1344,6 +1397,41 @@ async function save(): Promise<void> {
   }
 }
 
+
+const refreshingModelsID = ref("");
+const refreshResult = ref<{ id: string; name: string; added: LLMModelInfo[]; total: number } | null>(null);
+const refreshApplying = ref(false);
+
+// refreshModels 是卡片上的一键刷新：先预览上游新出的模型，弹窗里确认才保存，取消什么
+// 都不改。只加不删；要清理上游下架的模型，进编辑页点「同步模型列表」。
+async function refreshModels(profile: LLMConfig): Promise<void> {
+  if (!profile.id || refreshingModelsID.value) return;
+  refreshingModelsID.value = profile.id;
+  try {
+    const { added_models: added } = await refreshConfigProfileModels(profile.id, { preview: true });
+    refreshResult.value = { id: profile.id, name: profile.name || profile.model, added, total: profileModelCount(profile) };
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "刷新模型列表失败");
+  } finally {
+    refreshingModelsID.value = "";
+  }
+}
+
+async function applyRefreshedModels(): Promise<void> {
+  const result = refreshResult.value;
+  if (!result || refreshApplying.value) return;
+  refreshApplying.value = true;
+  try {
+    const { added_models: added, ...set } = await refreshConfigProfileModels(result.id, { add: result.added.map((model) => model.id) });
+    profileSet.value = set;
+    refreshResult.value = null;
+    toastSuccess(`已添加 ${added.length} 个模型`);
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "添加模型失败");
+  } finally {
+    refreshApplying.value = false;
+  }
+}
 
 async function clone(profile: LLMConfig): Promise<void> {
   if (!profile.id) {

@@ -38,7 +38,7 @@ export interface NavGroup {
   label: string;
 }
 
-// 总览和费用作为入口不分组，设置归入控制台自身的系统分组。
+// 总览作为入口不分组，单独在最上面；设置归入控制台自身的系统分组。
 export const navGroups: NavGroup[] = [
   { id: "setup", label: "配置" },
   { id: "capabilities", label: "能力" },
@@ -57,10 +57,10 @@ export interface NavItem {
 }
 
 // 顺序按「装机器人时的实际操作顺序」排：先看总览，再配模型、机器人、扩展和各个群，
-// 然后才是记忆、任务这些日常项，事件（含日志）属于出问题时才翻的记录页，放后面。
+// 然后才是记忆、任务这些日常项，事件（含日志）属于出问题时才翻的记录页，放后面，
+// 费用同样是回头查看的页面，跟在记录后面。
 export const navItems: NavItem[] = [
   { id: "dashboard", label: "总览", hint: "运行状态与实时事件" },
-  { id: "billing", label: "费用", hint: "模型调用花费统计与单价" },
   { id: "provider", label: "提供商", hint: "提供商接入、凭据与模型分组", group: "setup" },
   { id: "bot", label: "机器人", hint: "OneBot v11 接入与行为", group: "setup" },
   { id: "groups", label: "群管理", hint: "群管理员自助配置", group: "setup" },
@@ -72,6 +72,7 @@ export const navItems: NavItem[] = [
   { id: "users", label: "记忆", hint: "人员、笔记本与世界书", group: "operate", covers: ["notebook", "world-book"] },
   { id: "space", label: "小窝", hint: "机器人的房间、钱包、自述与动态", group: "operate", covers: ["self-notes", "feed"] },
   { id: "events", label: "记录", hint: "消息处理、回复决策、运行日志、好感画像与记忆账本", group: "operate", covers: ["logs", "favorability", "ledger"] },
+  { id: "billing", label: "用量", hint: "模型调用次数、花费统计与单价", group: "operate" },
   { id: "settings", label: "设置", hint: "主题与系统更新", group: "system" }
 ];
 

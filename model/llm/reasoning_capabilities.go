@@ -29,15 +29,16 @@ func knownReasoningEfforts(values []string) []string {
 // prefer the canonical publisher, otherwise require catalog entries to agree.
 // Unknown/ambiguous models remain unrestricted; never infer limits from a prefix.
 func (c *ModelsDevCatalog) ReasoningEfforts(cfg ProviderConfig, model string) []string {
-	catalog, apis := c.data()
-	for _, provider := range modelsDevProviderIDs(cfg, apis) {
+	data := c.load()
+	catalog := data.providers
+	for _, provider := range modelsDevProviderIDs(cfg, data.apis) {
 		if info, ok := catalog[provider][model]; ok && len(info.ReasoningEfforts) > 0 {
 			return slices.Clone(info.ReasoningEfforts)
 		}
 	}
-	c.reasoningOnce.Do(func() {
-		c.reasoningIndex = map[string][]string{}
-		c.canonicalReasoningIndex = map[string][]string{}
+	data.reasoningOnce.Do(func() {
+		data.reasoningIndex = map[string][]string{}
+		data.canonicalReasoningIndex = map[string][]string{}
 		for provider, models := range catalog {
 			for id, info := range models {
 				if len(info.ReasoningEfforts) == 0 {
@@ -45,15 +46,15 @@ func (c *ModelsDevCatalog) ReasoningEfforts(cfg ProviderConfig, model string) []
 				}
 				canonicalProvider, canonicalID, _ := strings.Cut(info.CanonicalModelID, "/")
 				if canonicalProvider == provider && canonicalID == id {
-					c.canonicalReasoningIndex[id] = slices.Clone(info.ReasoningEfforts)
-					c.canonicalReasoningIndex[info.CanonicalModelID] = slices.Clone(info.ReasoningEfforts)
+					data.canonicalReasoningIndex[id] = slices.Clone(info.ReasoningEfforts)
+					data.canonicalReasoningIndex[info.CanonicalModelID] = slices.Clone(info.ReasoningEfforts)
 				}
 				for _, key := range []string{id, bareModelName(id)} {
-					previous, exists := c.reasoningIndex[key]
+					previous, exists := data.reasoningIndex[key]
 					if !exists {
-						c.reasoningIndex[key] = slices.Clone(info.ReasoningEfforts)
+						data.reasoningIndex[key] = slices.Clone(info.ReasoningEfforts)
 					} else if !slices.Equal(previous, info.ReasoningEfforts) {
-						c.reasoningIndex[key] = nil
+						data.reasoningIndex[key] = nil
 					}
 				}
 			}
@@ -61,14 +62,14 @@ func (c *ModelsDevCatalog) ReasoningEfforts(cfg ProviderConfig, model string) []
 	})
 	// 网关常给模型加前缀（devin/gpt-6-sol），去掉前缀后同样先认官方发布方。
 	for _, key := range []string{model, bareModelName(model)} {
-		if efforts := c.canonicalReasoningIndex[key]; len(efforts) > 0 {
+		if efforts := data.canonicalReasoningIndex[key]; len(efforts) > 0 {
 			return slices.Clone(efforts)
 		}
 	}
-	if efforts, exists := c.reasoningIndex[model]; exists {
+	if efforts, exists := data.reasoningIndex[model]; exists {
 		return slices.Clone(efforts)
 	}
-	return slices.Clone(c.reasoningIndex[bareModelName(model)])
+	return slices.Clone(data.reasoningIndex[bareModelName(model)])
 }
 
 func (cfg ProviderConfig) SupportedReasoningEfforts(model string) []string {

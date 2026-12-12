@@ -208,7 +208,7 @@ import type { Component } from "vue";
 import {
   Bot,
   Activity,
-  BrainCircuit,
+  Server,
   CalendarClock,
   FileClock,
   Heart,
@@ -232,7 +232,7 @@ import {
   Newspaper,
   Users,
   Wrench,
-  Receipt
+  ChartColumn
 } from "@lucide/vue";
 import { currentView, navItemForView, navSections, navigate, type ViewID } from "./router";
 import { markSpaceSeen, refreshSpaceUnread, spaceUnread } from "./lib/space-unread";
@@ -430,7 +430,7 @@ const viewTitles: Record<ViewID, string> = {
   logs: "运行记录",
   favorability: "运行记录",
   ledger: "运行记录",
-  billing: "费用",
+  billing: "用量",
   settings: "设置"
 };
 
@@ -561,7 +561,7 @@ function navIcon(id: ViewID): Component {
     chat: MessagesSquare,
     events: Activity,
     tasks: CalendarClock,
-    provider: BrainCircuit,
+    provider: Server,
     bot: Bot,
     plugins: PlugZap,
     browser: Globe,
@@ -573,7 +573,7 @@ function navIcon(id: ViewID): Component {
     logs: FileClock,
     favorability: Heart,
     ledger: BookOpenCheck,
-    billing: Receipt,
+    billing: ChartColumn,
     settings: Wrench
   };
   return icons[id] ?? LayoutGrid;

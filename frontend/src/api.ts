@@ -33,6 +33,10 @@ export interface LLMConfig {
   api_key_preview?: string;
   base_url?: string;
   models?: LLMModelInfo[];
+  /** 后台定时按上游清单刷新模型列表，保留手动添加、停用和改过设置的模型。 */
+  auto_sync_models?: boolean;
+  /** 只读：最近一次后台自动同步成功的时间。 */
+  models_synced_at?: string;
   model: string;
   image_model?: string;
   user_agent?: string;
@@ -1782,6 +1786,17 @@ export function cloneConfigProfile(id: string): Promise<LLMConfig> {
   return requestJSON<LLMConfig>("/api/llm/config/clone", {
     method: "POST",
     body: JSON.stringify({ id })
+  });
+}
+
+/**
+ * 按已保存的配置从上游拉一次模型清单，只加不删。分两步：preview 只返回会新加的模型、
+ * 不保存；确认后传 add（要加的模型 ID）才保存，且只加这些。
+ */
+export function refreshConfigProfileModels(id: string, step: { preview: true } | { add: string[] }): Promise<LLMConfig & { added_models: LLMModelInfo[] }> {
+  return requestJSON<LLMConfig & { added_models: LLMModelInfo[] }>("/api/llm/config/refresh-models", {
+    method: "POST",
+    body: JSON.stringify({ id, ...step })
   });
 }
 

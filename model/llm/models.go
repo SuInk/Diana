@@ -671,3 +671,37 @@ func uniqueModels(models []ModelInfo) []ModelInfo {
 	}
 	return out
 }
+
+// SyncModelList 用上游清单刷新已保存的模型列表，和前端 syncModelMetadata 同一套规则：
+// 上游返回的模型按上游信息更新，但沿用本地的停用、手动添加和覆盖值；上游不再返回的
+// 模型只有带本地设置的才保留，其余视为下架移除。
+func SyncModelList(synced, stored []ModelInfo) []ModelInfo {
+	previous := make(map[string]ModelInfo, len(stored))
+	for _, model := range stored {
+		previous[model.ID] = model
+	}
+	result := make([]ModelInfo, 0, len(synced)+len(stored))
+	seen := make(map[string]bool, len(synced)+len(stored))
+	for _, model := range synced {
+		if model.ID == "" || seen[model.ID] {
+			continue
+		}
+		seen[model.ID] = true
+		saved := previous[model.ID]
+		model.Custom = saved.Custom
+		model.Disabled = saved.Disabled
+		model.ContextWindowOverride = saved.ContextWindowOverride
+		model.CapabilitiesOverride = saved.CapabilitiesOverride
+		result = append(result, model)
+	}
+	for _, model := range stored {
+		if seen[model.ID] {
+			continue
+		}
+		if model.Disabled || model.Custom || model.ContextWindowOverride > 0 || model.CapabilitiesOverride != nil {
+			seen[model.ID] = true
+			result = append(result, model)
+		}
+	}
+	return result
+}
