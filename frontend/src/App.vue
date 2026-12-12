@@ -208,7 +208,7 @@ import type { Component } from "vue";
 import {
   Bot,
   Activity,
-  BrainCircuit,
+  Server,
   CalendarClock,
   FileClock,
   Heart,
@@ -561,7 +561,7 @@ function navIcon(id: ViewID): Component {
     chat: MessagesSquare,
     events: Activity,
     tasks: CalendarClock,
-    provider: BrainCircuit,
+    provider: Server,
     bot: Bot,
     plugins: PlugZap,
     browser: Globe,

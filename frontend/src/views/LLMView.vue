@@ -89,7 +89,7 @@
                   <RefreshCw :size="13" aria-hidden="true" :class="{ spin: refreshingModelsID === profile.id }" />
                 </button>
                 <button class="btn small ghost" type="button" title="测试这套配置" :aria-label="`测试提供商 ${profile.name || profile.model}`" @click="openTest(profile)">
-                  <Play :size="13" aria-hidden="true" />
+                  <FlaskConical :size="13" aria-hidden="true" />
                 </button>
                 <button class="btn small ghost" type="button" :aria-label="`编辑提供商 ${profile.name || profile.model}`" @click="startEdit(profile)">
                   <Pencil :size="13" aria-hidden="true" />
@@ -574,7 +574,7 @@ import ModelCatalogEditor from "../components/ModelCatalogEditor.vue";
 import { modelCapabilitySummary, syncModelMetadata } from "../lib/model-metadata";
 import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 import LoadingSkeleton from "../components/LoadingSkeleton.vue";
-import { AudioLines, Boxes, ChevronDown, ChevronUp, Clapperboard, Copy, Download, Eye, EyeOff, Globe, Image as ImageIcon, Pencil, Play, Plus, RefreshCw, Save, Trash2, Upload } from "@lucide/vue";
+import { AudioLines, Boxes, ChevronDown, ChevronUp, Clapperboard, Copy, Download, Eye, EyeOff, FlaskConical, Globe, Image as ImageIcon, Pencil, Play, Plus, RefreshCw, Save, Trash2, Upload } from "@lucide/vue";
 import {
   cloneConfigProfile,
   refreshConfigProfileModels,
