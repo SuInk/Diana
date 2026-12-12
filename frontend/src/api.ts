@@ -5396,7 +5396,10 @@ export interface BillingPriceOverride {
 export interface BillingSettings {
   currency: BillingCurrency;
   cny_per_usd: number;
+  /** 默认倍率，乘在 models.dev 原厂价上。 */
   multiplier: number;
+  /** 按供应商（配置档 ID）单独设的倍率，没列出的用默认倍率；0 表示免费渠道。 */
+  provider_multipliers?: Record<string, number>;
   overrides: BillingPriceOverride[];
 }
 
@@ -5452,6 +5455,8 @@ export interface BillingRate {
   cache_read?: number;
   per_call?: number;
   multiplier?: number;
+  /** multiplier 是供应商单独设的倍率。 */
+  provider_multiplier?: boolean;
   approximated_by?: string;
 }
 
@@ -5465,8 +5470,12 @@ export interface BillingCatalogPrice {
   approximated_by?: string;
 }
 
+/** 价格表的一行：同一模型经几个供应商调用过就拆成几行，各按该供应商的倍率定价。 */
 export interface BillingPriceRow {
   model: string;
+  /** 答出调用的供应商（配置档）ID 和记账时的名字；直连或没调用过时为空。 */
+  provider_id?: string;
+  provider_name?: string;
   calls: number;
   cost_micros: number;
   unpriced_calls: number;
