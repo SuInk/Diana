@@ -259,7 +259,7 @@
                   <template v-for="row in priceRows" :key="row.model">
                     <tr :class="{ unpriced: isUnpriced(row) }">
                       <td>
-                        <span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note">{{ draftOverride(row.model)?.note }}</small>
+                        <span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note" class="col-wide">{{ draftOverride(row.model)?.note }}</small>
                         <small class="narrow-only" :class="{ 'warn-text': isUnpriced(row) }">{{ sourceText(row) }}</small>
                         <small class="narrow-only">{{ priceText(row) }}</small>
                       </td>
@@ -290,27 +290,7 @@
                       </template>
                       <td v-else colspan="4" class="muted col-wide">没有单价，调用不计入金额</td>
                       <td>
-                        <div class="row-actions">
-                          <button class="btn small" type="button" @click="startOverride(row.model)">{{ draftOverride(row.model) ? "编辑" : "覆盖" }}</button>
-                          <button v-if="draftOverride(row.model)" class="btn small ghost danger" type="button" @click="removeOverride(row.model)">移除</button>
-                        </div>
-                      </td>
-                    </tr>
-                    <tr v-if="editing && editing.model.toLowerCase() === row.model.toLowerCase()" class="edit-row">
-                      <td colspan="8">
-                        <form class="override-form" @submit.prevent="commitOverride">
-                          <div class="field"><label>输入 / 百万 token</label><input v-model.number="editing.input" class="input" type="number" min="0" step="any" required /></div>
-                          <div class="field"><label>输出 / 百万 token</label><input v-model.number="editing.output" class="input" type="number" min="0" step="any" required /></div>
-                          <div class="field"><label>缓存读 / 百万 token</label><input v-model.number="editing.cache_read" class="input" type="number" min="0" step="any" placeholder="留空按输入价" /></div>
-                          <div class="field"><label>按次</label><input v-model.number="editing.per_call" class="input" type="number" min="0" step="any" placeholder="0" /></div>
-                          <div class="field wide-note"><label>备注</label><input v-model="editing.note" class="input" placeholder="例如：某中转站 0.3 倍" /></div>
-                          <div class="override-actions">
-                            <button v-if="row.catalog" class="btn small ghost" type="button" @click="fillFromCatalog(row)">填入原厂价</button>
-                            <button class="btn small" type="button" @click="editing = null">取消</button>
-                            <button class="btn small primary" type="submit">确定</button>
-                          </div>
-                          <p class="hint">按「{{ draft.currency === "CNY" ? "人民币" : "美元" }}」填写；确定后还需点右上角「保存设置」才生效</p>
-                        </form>
+                        <button class="btn small" type="button" @click="startOverride(row.model)">{{ draftOverride(row.model) ? "编辑" : "覆盖" }}</button>
                       </td>
                     </tr>
                   </template>
@@ -322,6 +302,23 @@
         </section>
       </template>
     </div>
+
+    <Modal v-if="editing && draft" :title="`${draftOverride(editing.model) ? '编辑' : '添加'}覆盖价 · ${editing.model}`" initial-focus="#override-input" @close="editing = null">
+      <form id="billing-override-form" class="override-form" @submit.prevent="commitOverride">
+        <div class="field"><label for="override-input">输入 / 百万 token</label><input id="override-input" v-model.number="editing.input" class="input" type="number" min="0" step="any" required /></div>
+        <div class="field"><label for="override-output">输出 / 百万 token</label><input id="override-output" v-model.number="editing.output" class="input" type="number" min="0" step="any" required /></div>
+        <div class="field"><label for="override-cache">缓存读 / 百万 token</label><input id="override-cache" v-model.number="editing.cache_read" class="input" type="number" min="0" step="any" placeholder="留空按输入价" /></div>
+        <div class="field"><label for="override-per-call">按次</label><input id="override-per-call" v-model.number="editing.per_call" class="input" type="number" min="0" step="any" placeholder="0" /></div>
+        <div class="field wide-note"><label for="override-note">备注</label><input id="override-note" v-model="editing.note" class="input" placeholder="例如：某中转站 0.3 倍" /></div>
+        <p class="hint">按「{{ draft.currency === "CNY" ? "人民币" : "美元" }}」填写；确定后还需点右上角「保存设置」才生效</p>
+      </form>
+      <template #footer>
+        <button v-if="draftOverride(editing.model)" class="btn danger override-remove" type="button" @click="removeOverride(editing.model)">移除覆盖价</button>
+        <button v-if="editingCatalog" class="btn ghost" type="button" @click="fillFromCatalog(editingCatalog)">填入原厂价</button>
+        <button class="btn ghost" type="button" @click="editing = null">取消</button>
+        <button class="btn primary" type="submit" form="billing-override-form">确定</button>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -331,6 +328,7 @@ import { CalendarDays, CalendarRange, CircleHelp, Package, Plus, Receipt, Refres
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import DateRangePicker from "../components/DateRangePicker.vue";
 import EmptyState from "../components/EmptyState.vue";
+import Modal from "../components/Modal.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
 import StatCard from "../components/StatCard.vue";
 import {
@@ -382,6 +380,8 @@ const backfillOptions: AppSelectOption[] = [
 // 覆盖价编辑行里的数是按显示币种填的，确定时再换回美元。
 interface OverrideEdit { model: string; input: number; output: number; cache_read?: number; per_call?: number; note?: string }
 const editing = ref<OverrideEdit | null>(null);
+// 弹窗里「填入原厂价」用的目录价：用过的模型直接取价格表那一行，新模型现查。
+const editingCatalog = ref<BillingPriceRow | null>(null);
 
 function readStored(key: string): string {
   try { return window.localStorage.getItem(key) ?? ""; } catch { return ""; }
@@ -464,9 +464,6 @@ const priceRows = computed(() => {
       rows.push({ model: item.model, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: true });
     }
   }
-  if (editing.value && !rows.some((row) => row.model.toLowerCase() === editing.value!.model.toLowerCase())) {
-    rows.unshift({ model: editing.value.model, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: false });
-  }
   return rows;
 });
 const unpricedModels = computed(() => prices.value.filter((row) => isUnpriced(row) && row.calls > 0).length);
@@ -477,7 +474,8 @@ function isUnpriced(row: BillingPriceRow): boolean {
 
 // 窄屏时来源和单价列收起，改在模型名下面用这两行概括。
 function sourceText(row: BillingPriceRow): string {
-  if (draftOverride(row.model)) return "手动覆盖";
+  const override = draftOverride(row.model);
+  if (override) return override.note ? `手动覆盖 · ${override.note}` : "手动覆盖";
   if (row.plan) return `包月套餐 · ${row.plan.provider}`;
   if (row.catalog) return `models.dev · ${row.catalog_provider}${draft.value && draft.value.multiplier !== 1 ? ` ×${draft.value.multiplier}` : ""}`;
   return "未定价";
@@ -531,18 +529,20 @@ function startOverride(model: string): void {
     ? { model: existing.model, input: usdToDisplay(existing.input, settings), output: usdToDisplay(existing.output, settings), cache_read: show(existing.cache_read), per_call: show(existing.per_call), note: existing.note }
     : { model: name, input: 0, output: 0 };
   newModel.value = "";
-  if (!existing) {
-    const row = prices.value.find((item) => item.model.toLowerCase() === name.toLowerCase());
-    if (row?.catalog) fillFromCatalog(row);
-    else void lookupCatalog(name);
-  }
+  const row = prices.value.find((item) => item.model.toLowerCase() === name.toLowerCase());
+  editingCatalog.value = row?.catalog ? row : null;
+  if (row?.catalog) {
+    if (!existing) fillFromCatalog(row);
+  } else void lookupCatalog(name, !existing);
 }
 
-async function lookupCatalog(model: string): Promise<void> {
+async function lookupCatalog(model: string, fill: boolean): Promise<void> {
   try {
     const result = await getBillingPrices(model);
     const row = result.models.find((item) => item.model.toLowerCase() === model.toLowerCase());
-    if (row?.catalog && editing.value?.model.toLowerCase() === model.toLowerCase() && !editing.value.input && !editing.value.output) fillFromCatalog(row);
+    if (!row?.catalog || editing.value?.model.toLowerCase() !== model.toLowerCase()) return;
+    editingCatalog.value = row;
+    if (fill && !editing.value.input && !editing.value.output) fillFromCatalog(row);
   } catch { /* 查不到参考价就手填 */ }
 }
 
@@ -703,8 +703,6 @@ onMounted(() => { void loadAll(); });
 .billing-table th:first-child, .billing-table td:first-child { text-align: left; }
 .billing-table td small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 3px; }
 .billing-table tr.unpriced td:first-child .mono { color: var(--warn); }
-.billing-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
-.billing-table tr.edit-row td { background: var(--accent-soft); white-space: normal; }
 .billing-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .daily-chart { position: relative; }
 .daily-chart svg { display: block; width: 100%; height: 160px; }
@@ -720,11 +718,8 @@ onMounted(() => { void loadAll(); });
 .backfill-row :deep(.app-select) { flex: 1; min-width: 0; }
 .add-override { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .add-override .input { flex: 1; min-width: 200px; max-width: 420px; }
-.override-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 12px; align-items: end; text-align: left; padding: 4px 0; }
-.override-form .wide-note { grid-column: span 2; }
-.override-actions { display: flex; gap: 6px; justify-content: flex-end; grid-column: 1 / -1; }
+.override-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.override-form .wide-note { grid-column: 1 / -1; }
+.override-remove { margin-right: auto; }
 .override-form .hint { grid-column: 1 / -1; margin: 0; font-size: 11.5px; color: var(--muted); }
-@media (max-width: 640px) {
-  .override-form .wide-note { grid-column: 1 / -1; }
-}
 </style>
