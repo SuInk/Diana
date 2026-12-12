@@ -275,6 +275,15 @@ export function resolveSpeechAPI(explicit = "", baseURL = ""): string {
 const behaviorKeys = new Set(["send_mode", "max_chars", "private_enabled", "max_duration_seconds"]);
 export function isSpeechBehaviorParam(key: string): boolean { return behaviorKeys.has(key); }
 
+// speechParamWarning 给字段挂按当前取值算出的提醒，没有就返回空串。GPT-SoVITS 填了参考音频却没填
+// 参考文本时，服务端不报错，而是悄悄退到无参考文本模式：音色和语气贴得没那么像，也不能并行推理。
+export function speechParamWarning(api: string, params: Record<string, string>, key: string): string {
+  if (api === "gpt_sovits" && key === "prompt_text" && params.ref_audio_path?.trim() && !params.prompt_text?.trim()) {
+    return "没填参考文本时，GPT-SoVITS 会改用无参考文本模式，音色和语气会差一些。请逐字填写参考音频里说的话，填错比不填更糟。";
+  }
+  return "";
+}
+
 export function speechServiceFields(role: "tts" | "stt" | "video", params: Record<string, string>, baseURL: string): MediaParamField[] {
   // 视频接口不按地址猜，没选就是 Sora 格式。
   if (role === "video") return mediaParamFields("video", params.api ?? "");

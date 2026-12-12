@@ -375,6 +375,7 @@
                 <textarea v-else-if="field.multiline" class="input" rows="3" :value="form.speech_params[role.key]?.[field.key] ?? ''" :placeholder="field.placeholder" @change="event => setProviderSpeechParam(role.key, field.key, (event.target as HTMLTextAreaElement).value)" />
                 <input v-else class="input" :value="form.speech_params[role.key]?.[field.key] ?? ''" :placeholder="field.placeholder" @change="event => setProviderSpeechParam(role.key, field.key, (event.target as HTMLInputElement).value)" />
                 <span v-if="field.hint" class="hint">{{ field.hint }}</span>
+                <span v-if="speechWarningFor(role.key, field.key)" class="hint warn-text">{{ speechWarningFor(role.key, field.key) }}</span>
               </label>
             </div>
           </template>
@@ -552,7 +553,7 @@ import {
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
 import Modal from "../components/Modal.vue";
-import { resolveSpeechAPI, speechAPILabel, speechServiceFields, speechServices, updateSpeechParam, videoAPIOptions, videoServiceBaseURLs } from "../lib/speech-params";
+import { resolveSpeechAPI, speechAPILabel, speechParamWarning, speechServiceFields, speechServices, updateSpeechParam, videoAPIOptions, videoServiceBaseURLs } from "../lib/speech-params";
 import AppSwitch from "../components/AppSwitch.vue";
 import AppSelect from "../components/AppSelect.vue";
 import type { AppSelectOption } from "../components/AppSelect.vue";
@@ -804,6 +805,11 @@ const editorParamRoles = computed(() => speechRoles.filter((role) => videoOnly.v
 function speechFieldsFor(role: "tts" | "stt" | "video") {
   // 语音服务已经在连接一节选过，参数里不再重复列接口。
   return speechServiceFields(role, form.value.speech_params[role] ?? {}, form.value.base_url).filter((field) => !(mediaOnly.value && field.key === "api"));
+}
+function speechWarningFor(role: "tts" | "stt" | "video", key: string): string {
+  if (role !== "tts") return "";
+  const params = form.value.speech_params.tts ?? {};
+  return speechParamWarning(resolveSpeechAPI(params.api, form.value.base_url), params, key);
 }
 const videoServiceOptions = videoAPIOptions.map((option) => ({ ...option, value: option.value || "sora" }));
 // Sora 格式在参数里是空的 api；下拉框不收空值，用 "sora" 代替。
