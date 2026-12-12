@@ -124,6 +124,7 @@ func (r *Runtime) saveStickerStandardVerdict(cfg BotConfig, hash string, fit boo
 		return
 	}
 	r.stickerCatalogMu.Lock()
+	r.stickerCatalogEpoch++
 	for session, entry := range r.stickerCatalogCache {
 		if entry.hashes[hash] {
 			delete(r.stickerCatalogCache, session)
