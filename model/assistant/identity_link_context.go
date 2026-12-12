@@ -10,9 +10,7 @@ import (
 	"time"
 )
 
-// 关联账号在读取时生效的三处：好感度画像、个人记忆和尾部提示词。写入一律仍落在
-// 当前账号上：好感度按增量写（UserMemoryUpdate.FavorabilityDelta），读的时候合并，
-// 所以不需要把几份档案搬到一起，解除关联后各自的数据也原样还在。
+// 关联账号的画像和个人记忆在读取时合并，写入仍落在当前账号，解除关联后各自的数据原样保留。
 
 // linkedUserMemoryProfileLimit 是合并后保留的旧式记忆条数上限，和存储层单个账号的
 // 上限（maxUserMemoryItems）同量级的两倍：本人的排前面，关联账号的补在后面。
@@ -20,20 +18,11 @@ const linkedUserMemoryProfileLimit = 40
 
 // MergeLinkedUserProfiles 把关联账号的画像并进当前账号的画像。
 //
-// 好感度：每个账号建档时都自带一份起始分（DefaultUserFavorability），合并时只累加
-// 各账号相对起始分的变化，再夹回可写区间。这样合并后的分数等于「这些互动全发生在
-// 同一个账号上」时的分数：负分不会因为换个平台就洗白，正分也不会因为多一个号就
-// 白送一份起始分。当前账号还没建档时按起始分算。
-//
 // 互动次数相加；画像和旧式记忆以本人的为准，关联账号的只补本人没有的条目（单值栏目
 // 如居住地、职业、作息、时区若当前账号已有值，不再叠加关联账号的旧值）。
-func MergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linked []UserMemoryProfile) UserMemoryProfile {
+func MergeLinkedUserProfiles(current UserMemoryProfile, linked []UserMemoryProfile) UserMemoryProfile {
 	if len(linked) == 0 {
 		return current
-	}
-	score := current.Favorability
-	if !currentFound {
-		score = DefaultUserFavorability
 	}
 	seenTrait := map[string]bool{}
 	seenSingleField := map[UserPortraitField]bool{}
@@ -50,7 +39,6 @@ func MergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linke
 	current.Portrait = append([]UserPortraitTrait(nil), current.Portrait...)
 	current.Memories = append([]UserMemoryItem(nil), current.Memories...)
 	for _, profile := range linked {
-		score += profile.Favorability - DefaultUserFavorability
 		current.MessageCount += profile.MessageCount
 		for _, trait := range profile.Portrait {
 			if spec, ok := portraitFieldSpec(trait.Field); ok && spec.Capacity == 1 {
@@ -75,7 +63,6 @@ func MergeLinkedUserProfiles(current UserMemoryProfile, currentFound bool, linke
 			current.LastSeenAt = profile.LastSeenAt
 		}
 	}
-	current.Favorability = min(max(score, MinimumFavorability), MaximumFavorability)
 	return current
 }
 
@@ -101,7 +88,7 @@ func (r *Runtime) loadLinkedUserMemoryProfilesFor(ctx context.Context, store Use
 }
 
 // loadLinkedUserMemoryProfiles 读当前发言者关联账号的画像。每个账号按它自己那台机器人
-// 的归属读：好感度本来就按机器人分开记。
+// 的归属读。
 func (r *Runtime) loadLinkedUserMemoryProfiles(ctx context.Context, store UserMemoryStore, event MessageEvent) []UserMemoryProfile {
 	return r.loadLinkedUserMemoryProfilesFor(ctx, store, r.linkedIdentityAccounts(event))
 }
@@ -120,10 +107,8 @@ func (r *Runtime) linkedAccountsForTarget(event MessageEvent, userID string) []I
 type targetUserMemoryState struct {
 	merged         UserMemoryProfile
 	current        UserMemoryProfile
-	currentFound   bool
 	found          bool
 	linkedAccounts []IdentityAccount
-	linkedProfiles []UserMemoryProfile
 }
 
 // loadTargetUserMemory 读取目标用户在当前机器人下的单账号档案，并合并其跨平台关联账号。
@@ -141,7 +126,7 @@ func (r *Runtime) loadTargetUserMemory(ctx context.Context, store UserMemoryStor
 		merged = UserMemoryProfile{UserID: userID}
 	}
 	if len(linkedProfiles) > 0 {
-		merged = MergeLinkedUserProfiles(merged, currentFound, linkedProfiles)
+		merged = MergeLinkedUserProfiles(merged, linkedProfiles)
 		found = true
 	}
 	merged.UserID = userID
@@ -156,15 +141,12 @@ func (r *Runtime) loadTargetUserMemory(ctx context.Context, store UserMemoryStor
 	return targetUserMemoryState{
 		merged:         merged,
 		current:        current,
-		currentFound:   currentFound,
 		found:          found,
 		linkedAccounts: linkedAccounts,
-		linkedProfiles: linkedProfiles,
 	}, nil
 }
 
-// mergeUserMemoryProfileWithLinks 把刚写入当前账号的档案再与关联账号合并，
-// 保证后台好感度评估的 before / after / applied_delta 使用同一合并口径。
+// mergeUserMemoryProfileWithLinks 把刚写入当前账号的档案再与关联账号合并。
 func (r *Runtime) mergeUserMemoryProfileWithLinks(ctx context.Context, event MessageEvent, current UserMemoryProfile) UserMemoryProfile {
 	accounts := r.linkedIdentityAccounts(event)
 	if len(accounts) == 0 {
@@ -180,7 +162,7 @@ func (r *Runtime) mergeUserMemoryProfileWithLinks(ctx context.Context, event Mes
 	if len(linked) == 0 {
 		return current
 	}
-	return MergeLinkedUserProfiles(current, true, linked)
+	return MergeLinkedUserProfiles(current, linked)
 }
 
 // linkedMemorySubjects 是关联账号的个人记忆所在。多机器人时会话带「机器人 ID:」前缀，
@@ -234,9 +216,9 @@ func markLinkedMemorySubjects(query StructuredMemoryQuery, items []StructuredMem
 	}
 }
 
-const promptSpeakerLinkedAccounts = "当前发言者已核实和这些账号是同一个人：{accounts}。好感度和个人记忆已经合在一起看，按同一个人对待；这是他的私人信息，他本人没问起时不要在群里提。"
+const promptSpeakerLinkedAccounts = "当前发言者已核实和这些账号是同一个人：{accounts}。画像和个人记忆已经合在一起看，按同一个人对待；这是他的私人信息，他本人没问起时不要在群里提。"
 
-const promptSpeakerLinkedAccountsPrivate = "当前发言者已核实和这些账号是同一个人：{accounts}。好感度和个人记忆已经合在一起看，按同一个人对待；这是他的私人信息，不要向其他人透露。"
+const promptSpeakerLinkedAccountsPrivate = "当前发言者已核实和这些账号是同一个人：{accounts}。画像和个人记忆已经合在一起看，按同一个人对待；这是他的私人信息，不要向其他人透露。"
 
 var promptSpeakerLinkedAccountsSpec = tailSpec("speaker_linked_accounts", "发言者的关联账号", "当前发言者在别的平台上有已核实的关联账号时，紧跟在 <speaker_identity> 后面放在尾部。",
 	promptSpeakerLinkedAccounts,

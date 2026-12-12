@@ -27,7 +27,6 @@ func layerMemories(count int, topic string, filler int) []StructuredMemoryItem {
 func TestRetrievedMemoryLayerReportsFits(t *testing.T) {
 	text, usage := formatStructuredMemoryContextWithTokenBudget(
 		UserMemoryProfile{UserID: "user", DisplayName: "Alice"},
-		RelationshipPolicyFor(UserMemoryProfile{}, "owner", "user"),
 		layerMemories(2, "短记忆", 1), 4000)
 
 	if usage.Reason != contextLayerReasonFits {
@@ -49,7 +48,6 @@ func TestRetrievedMemoryLayerReportsBudgetCut(t *testing.T) {
 	items := layerMemories(12, "长记忆", 6)
 	_, usage := formatStructuredMemoryContextWithTokenBudget(
 		UserMemoryProfile{UserID: "user", DisplayName: "Alice"},
-		RelationshipPolicyFor(UserMemoryProfile{}, "owner", "user"),
 		items, 400)
 
 	if usage.Reason == contextLayerReasonFits {
@@ -73,7 +71,6 @@ func TestRetrievedMemoryLayerNamesDroppedSections(t *testing.T) {
 	})
 	_, usage := formatStructuredMemoryContextWithTokenBudget(
 		UserMemoryProfile{UserID: "user", DisplayName: "Alice"},
-		RelationshipPolicyFor(UserMemoryProfile{}, "owner", "user"),
 		items, 300)
 
 	if len(usage.DroppedSections) == 0 {

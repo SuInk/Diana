@@ -177,7 +177,7 @@ func TestCapabilityDiscoveryExplainsHostAccessWithoutGrantingIt(t *testing.T) {
 				user = "owner"
 			}
 			event := MessageEvent{UserID: user, Kind: EventKindPrivate}
-			policy := RelationshipPolicyFor(UserMemoryProfile{}, "owner", user)
+			policy := RelationshipPolicyFor("owner", user)
 			registry, err := r.newReplyAgentRegistry(context.Background(), r.ProfileConfig(""), event, policy, nil)
 			if err != nil {
 				t.Fatal(err)

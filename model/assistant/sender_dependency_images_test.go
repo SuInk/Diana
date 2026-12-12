@@ -425,7 +425,7 @@ func TestImageToolOperationFollowsSources(t *testing.T) {
 		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", Model: "gpt-test", ImageModel: "gpt-image-2",
 	})}, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: "10001", MessageID: "m1"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := &dianaImageTool{runtime: runtime, event: event, relationship: policy}
 
 	request, err := tool.prepareRequest(map[string]any{"prompt": "机器人风格", "avatars": []any{map[string]any{"type": "member", "id": "20002"}}})
@@ -469,7 +469,7 @@ func TestImageToolResultReportsSourcesUsed(t *testing.T) {
 			{Type: "text", Data: map[string]string{"text": "把 autumn 头像变成机器人风格"}},
 		},
 	}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := &dianaImageTool{runtime: runtime, event: event, relationship: policy}
 	request, err := tool.prepareRequest(map[string]any{"prompt": "机器人风格", "avatars": []any{map[string]any{"type": "member", "id": "20002"}}})
 	if err != nil {

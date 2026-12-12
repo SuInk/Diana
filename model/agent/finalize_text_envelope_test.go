@@ -14,7 +14,7 @@ import (
 // 整段 JSON 被原样发到群里。这里锁住「信封在正文位置也要按收尾解码」。
 func TestRunnerDecodesFinalizeEnvelopeEmittedAsPlainText(t *testing.T) {
 	client := &scriptedClient{responses: []string{
-		`{"content":"主人是然然最亲近的人呀。<diana-message/>你的好感度是 100。","silent":false,"silent_reason":null,"task_state":null,"claims":null}`,
+		`{"content":"主人是然然最亲近的人呀。<diana-message/>你发过 100 条消息。","silent":false,"silent_reason":null,"task_state":null,"claims":null}`,
 	}}
 	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 3}, nil)
 	if err != nil {
@@ -24,7 +24,7 @@ func TestRunnerDecodesFinalizeEnvelopeEmittedAsPlainText(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Text != "主人是然然最亲近的人呀。<diana-message/>你的好感度是 100。" {
+	if resp.Text != "主人是然然最亲近的人呀。<diana-message/>你发过 100 条消息。" {
 		t.Fatalf("Text = %q", resp.Text)
 	}
 }

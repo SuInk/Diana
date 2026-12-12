@@ -60,7 +60,7 @@ func TestRenderMediaRejectsBeforeRendering(t *testing.T) {
 
 func TestRenderMediaFailureIsLogged(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	logs := &captureRelationLogs{}
+	logs := &captureRenderLogs{}
 	runtime.SetAppLogWriter(logs)
 	tool := newDianaRenderMediaTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "555", UserID: "1"}, nil, RelationshipPolicy{})
 	if _, err := tool.Run(context.Background(), map[string]any{"format": "html", "content": "<p>x</p>"}); err != nil {

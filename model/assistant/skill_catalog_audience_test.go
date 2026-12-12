@@ -53,8 +53,8 @@ func TestGroupSkillCatalogIsIdenticalForEverySpeaker(t *testing.T) {
 	speakers := []speaker{
 		{name: "主人", userID: "owner", relationship: RelationshipPolicy{Owner: true}, canRead: true},
 		{name: "管理员", userID: "manager", relationship: RelationshipPolicy{Admin: true}, canRead: true},
-		{name: "成员甲", userID: "member-a", relationship: RelationshipPolicy{Score: 60}},
-		{name: "成员乙", userID: "member-b", relationship: RelationshipPolicy{Score: -20}},
+		{name: "成员甲", userID: "member-a", relationship: RelationshipPolicy{}},
+		{name: "成员乙", userID: "member-b", relationship: RelationshipPolicy{}},
 	}
 	var firstCatalog, firstName string
 	for _, who := range speakers {

@@ -71,7 +71,7 @@ func TestBoxToolsFollowAccessLevelAndDocker(t *testing.T) {
 		return command
 	}
 	forceBox(t, true)
-	owner, memberPolicy := RelationshipPolicy{Owner: true}, RelationshipPolicy{Score: 60}
+	owner, memberPolicy := RelationshipPolicy{Owner: true}, RelationshipPolicy{}
 	ownerOnly := standardModeBotConfig()
 	if got := ownerOnly.WithDefaults().AgentBoxAccess; got != BoxAccessOwner {
 		t.Fatalf("默认档位 = %q，想要仅主人", got)
@@ -260,7 +260,7 @@ func TestBoxAllPromotesCommandAndFileDeliveryToCoreTools(t *testing.T) {
 		cfg.AgentBoxAccess = access
 		rt := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)
 		defer rt.closeAgentRegistryCache()
-		policy := RelationshipPolicy{Owner: owner, Score: 60}
+		policy := RelationshipPolicy{Owner: owner}
 		reg, err := rt.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, policy, newDianaFileDeliveryTool(rt, event, nil, policy))
 		if err != nil {
 			t.Fatal(err)

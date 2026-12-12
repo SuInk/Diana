@@ -18,7 +18,7 @@ func TestAssistantUserEditsAndDeletesExactProfile(t *testing.T) {
 	store, router := newAssistantUsersTestRouter(t)
 	ctx := context.Background()
 	for _, id := range []string{"", "bot-a", "bot-b"} {
-		_, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: id, UserID: "10001", SenderName: "Original", RawMessage: "remember me"}, assistant.UserMemoryUpdate{FavorabilityDelta: 2})
+		_, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: id, UserID: "10001", SenderName: "Original", RawMessage: "remember me"}, assistant.UserMemoryUpdate{})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -28,7 +28,7 @@ func TestAssistantUserEditsAndDeletesExactProfile(t *testing.T) {
 		if err != nil || !found {
 			t.Fatalf("profile: %v %v", found, err)
 		}
-		p.DisplayName, p.Favorability, p.Memories = "Edited", 1000, nil
+		p.DisplayName, p.Memories = "Edited", nil
 		body, _ := json.Marshal(map[string]any{"profile": p})
 		request := func(method, suffix string, want int) {
 			t.Helper()
@@ -42,36 +42,21 @@ func TestAssistantUserEditsAndDeletesExactProfile(t *testing.T) {
 		}
 		request(http.MethodPut, "", http.StatusBadRequest)
 		request(http.MethodPut, "?profile=bot-b", http.StatusBadRequest)
-		for _, value := range []int{-101, 1001} {
-			invalid := p
-			invalid.Favorability = value
-			body, _ = json.Marshal(map[string]any{"profile": invalid})
-			request(http.MethodPut, "?profile="+id, http.StatusBadRequest)
-		}
-		body, _ = json.Marshal(map[string]any{"profile": p})
 		request(http.MethodPut, "?profile="+id, http.StatusOK)
 		request(http.MethodPut, "?profile="+id, http.StatusConflict)
 		request(http.MethodDelete, "?profile="+id, http.StatusConflict)
 		after, _, err := store.GetUserMemoryExact(ctx, id, "10001")
-		if err != nil || after.DisplayName != "Edited" || after.Favorability != 1000 || len(after.Memories) != 0 || after.MessageCount != p.MessageCount || !after.LastSeenAt.Equal(p.LastSeenAt) {
+		if err != nil || after.DisplayName != "Edited" || len(after.Memories) != 0 || after.MessageCount != p.MessageCount || !after.LastSeenAt.Equal(p.LastSeenAt) {
 			t.Fatalf("after: %+v %v", after, err)
-		}
-		changes, err := store.ListUserFavorabilityChangesExact(ctx, id, "10001", 50)
-		if err != nil || len(changes) != 2 || changes[0].Source != "manual" {
-			t.Fatalf("changes: %+v %v", changes, err)
 		}
 		body, _ = json.Marshal(map[string]any{"profile": after})
 		request(http.MethodDelete, "?profile="+id, http.StatusOK)
 		if _, found, err := store.GetUserMemoryExact(ctx, id, "10001"); err != nil || found {
 			t.Fatalf("deleted: %v %v", found, err)
 		}
-		changes, err = store.ListUserFavorabilityChangesExact(ctx, id, "10001", 50)
-		if err != nil || len(changes) != 0 {
-			t.Fatalf("remaining changes: %+v %v", changes, err)
-		}
 	}
 	p, found, err := store.GetUserMemoryExact(ctx, "bot-b", "10001")
-	if err != nil || !found || p.DisplayName != "Original" || p.Favorability != 12 {
+	if err != nil || !found || p.DisplayName != "Original" {
 		t.Fatalf("other bot modified: %+v %v", p, err)
 	}
 }
@@ -82,7 +67,7 @@ func TestAssistantUserEditsAndDeletesExactProfile(t *testing.T) {
 func TestAssistantUserManualPortraitIsNormalized(t *testing.T) {
 	store, router := newAssistantUsersTestRouter(t)
 	ctx := context.Background()
-	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10001", SenderName: "Original", RawMessage: "hi"}, assistant.UserMemoryUpdate{FavorabilityDelta: 1}); err != nil {
+	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10001", SenderName: "Original", RawMessage: "hi"}, assistant.UserMemoryUpdate{}); err != nil {
 		t.Fatal(err)
 	}
 	save := func(traits []assistant.UserPortraitTrait) *httptest.ResponseRecorder {
@@ -127,20 +112,18 @@ func TestAssistantUserManualPortraitIsNormalized(t *testing.T) {
 	}
 }
 
-func TestAssistantUserListAndDetailExposeMergedLinkedFavorability(t *testing.T) {
+func TestAssistantUserDetailMergesLinkedPortraitAndMessageCounts(t *testing.T) {
 	store, router := newAssistantUsersTestRouter(t)
 	ctx := context.Background()
-	qqScore, tgScore := 189, 21
-	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10001", SenderName: "Alice", RawMessage: "hi"}, assistant.UserMemoryUpdate{SetFavorability: &qqScore}); err != nil {
+	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10001", SenderName: "Alice", RawMessage: "hi"}, assistant.UserMemoryUpdate{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-b", UserID: "20001", SenderName: "AliceTG", RawMessage: "hello"}, assistant.UserMemoryUpdate{
-		SetFavorability: &tgScore,
-		PortraitTraits:  []assistant.UserPortraitTrait{{Field: assistant.PortraitFieldResidence, Label: "居住地点", Value: "住在杭州", Source: assistant.PortraitSourceStated}},
+		PortraitTraits: []assistant.UserPortraitTrait{{Field: assistant.PortraitFieldResidence, Label: "居住地点", Value: "住在杭州", Source: assistant.PortraitSourceStated}},
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10002", SenderName: "Bob", RawMessage: "yo"}, assistant.UserMemoryUpdate{FavorabilityDelta: 5}); err != nil {
+	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot-a", UserID: "10002", SenderName: "Bob", RawMessage: "yo"}, assistant.UserMemoryUpdate{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := store.LinkIdentityAccounts(ctx,
@@ -150,29 +133,6 @@ func TestAssistantUserListAndDetailExposeMergedLinkedFavorability(t *testing.T) 
 		t.Fatal(err)
 	}
 
-	// 列表接口：已关联的账号带 merged_favorability=200，未关联的账号不带。
-	listReq := httptest.NewRequest(http.MethodGet, "/api/assistant/users?profile=bot-a", nil)
-	listRes := httptest.NewRecorder()
-	router.ServeHTTP(listRes, listReq)
-	if listRes.Code != http.StatusOK {
-		t.Fatalf("list status=%d body=%s", listRes.Code, listRes.Body.String())
-	}
-	var listBody assistantUsersResponse
-	if err := json.Unmarshal(listRes.Body.Bytes(), &listBody); err != nil {
-		t.Fatal(err)
-	}
-	byID := map[string]assistantUserSummary{}
-	for _, user := range listBody.Users {
-		byID[user.UserID] = user
-	}
-	if byID["10001"].Favorability != 189 || byID["10001"].MergedFavorability == nil || *byID["10001"].MergedFavorability != 200 {
-		t.Fatalf("linked user list summary = %+v", byID["10001"])
-	}
-	if byID["10002"].MergedFavorability != nil {
-		t.Fatalf("unlinked user must not have merged_favorability: %+v", byID["10002"])
-	}
-
-	// 详情接口：profile 保留单账号原值 189（供编辑表单用），linked_summary 给出合并后的 200、消息数 2、画像 1、账号数 2。
 	detailReq := httptest.NewRequest(http.MethodGet, "/api/assistant/users/10001?profile=bot-a", nil)
 	detailRes := httptest.NewRecorder()
 	router.ServeHTTP(detailRes, detailReq)
@@ -183,8 +143,8 @@ func TestAssistantUserListAndDetailExposeMergedLinkedFavorability(t *testing.T) 
 	if err := json.Unmarshal(detailRes.Body.Bytes(), &detailBody); err != nil {
 		t.Fatal(err)
 	}
-	if detailBody.Profile.Favorability != 189 || detailBody.LinkedSummary == nil ||
-		detailBody.LinkedSummary.Favorability != 200 || detailBody.LinkedSummary.MessageCount != 2 ||
+	if detailBody.Profile.MessageCount != 1 || len(detailBody.Profile.Portrait) != 0 || detailBody.LinkedSummary == nil ||
+		detailBody.LinkedSummary.MessageCount != 2 ||
 		detailBody.LinkedSummary.PortraitCount != 1 || detailBody.LinkedSummary.AccountCount != 2 {
 		t.Fatalf("linked user detail = %+v", detailBody)
 	}

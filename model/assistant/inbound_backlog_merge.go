@@ -179,7 +179,7 @@ func (r *Runtime) mergeBacklogMessages(event MessageEvent, text string, held []b
 	}
 	// 回复对象换成了积压包里的触发消息。当前这条已经进过历史，这里补上它自己的记忆和决策记录。
 	r.enqueueEventMemory(event, memoryEventText(event))
-	r.updateUserMemory(event, 0)
+	r.updateUserMemory(event)
 	event.routingReason = fmt.Sprintf("队列积压，已和之前的触发消息 %s 合并成一轮回复", strings.TrimSpace(anchor.Event.MessageID))
 	r.record(r.decisionEventRecord(event, text, "merged_into_backlog_turn"))
 	merged := anchor.Event

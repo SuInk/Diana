@@ -50,7 +50,6 @@ func memoryStalenessDecay(age time.Duration) float64 {
 }
 
 func (r *Runtime) memoryContext(ctx context.Context, event MessageEvent, queryText string) string {
-	cfg := r.effectiveConfigForEvent(event)
 	profile, ok := r.loadUserMemoryProfile(ctx, event)
 	if !ok {
 		profile = UserMemoryProfile{
@@ -58,13 +57,12 @@ func (r *Runtime) memoryContext(ctx context.Context, event MessageEvent, queryTe
 			DisplayName: strings.TrimSpace(event.SenderNameOrID()),
 		}
 	}
-	policy := relationshipPolicyForEvent(cfg, profile, event)
-	text, _ := r.memoryContextWithProfile(ctx, event, queryText, profile, policy)
+	text, _ := r.memoryContextWithProfile(ctx, event, queryText, profile)
 	return text
 }
 
 // memoryContextWithProfile 同时返回本层的自有账，见 contextLayerUsage。
-func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEvent, queryText string, profile UserMemoryProfile, policy RelationshipPolicy) (string, contextLayerUsage) {
+func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEvent, queryText string, profile UserMemoryProfile) (string, contextLayerUsage) {
 	cfg := r.effectiveConfigForEvent(event)
 	window := r.promptContextWindowTokens(event, cfg)
 	memoryBudget := retrievedMemoryBudget(window) + coreMemoryBudget(window)
@@ -75,7 +73,7 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 		}
 	}
 	coreOnly := func(reason string) (string, contextLayerUsage) {
-		text := fitUserMemoryCoreToTokenBudget(profile, policy, memoryBudget)
+		text := fitUserMemoryCoreToTokenBudget(profile, memoryBudget)
 		return text, contextLayerUsage{
 			Layer:          "retrieved_memory",
 			Budget:         memoryBudget,
@@ -99,7 +97,7 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 	if err != nil {
 		cancel()
 		log.Printf("diana structured memory load failed: %v", err)
-		text, usage := formatStructuredMemoryContextWithTokenBudget(profile, policy, nil, memoryBudget)
+		text, usage := formatStructuredMemoryContextWithTokenBudget(profile, nil, memoryBudget)
 		return text, usage
 	}
 	if crossGroup || len(crossPlatformPrefixes) > 0 {
@@ -132,7 +130,7 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 	markLinkedMemorySubjects(query, items)
 	ranked := rankStructuredMemories(items, event, queryText, time.Now())
 	r.touchRetrievedMemories(ctx, store, ranked)
-	text, usage, selected := formatStructuredMemoryContextWithTokenBudgetDetailed(profile, policy, ranked, memoryBudget)
+	text, usage, selected := formatStructuredMemoryContextWithTokenBudgetDetailed(profile, ranked, memoryBudget)
 	r.recordRetrievedMemoryContext(ctx, event, selected)
 	// 候选是存储层捞回来的全部，排序阶段（相关性门槛 + MMR 条数上限）先砍一刀，
 	// token 配额再砍一刀。两刀以前都不留痕，于是「记忆没提到某件事」既可能是没
@@ -431,15 +429,15 @@ func rankStructuredMemoriesWith(items []StructuredMemoryItem, event MessageEvent
 	return ranked
 }
 
-func formatStructuredMemoryContext(profile UserMemoryProfile, policy RelationshipPolicy, items []StructuredMemoryItem) string {
+func formatStructuredMemoryContext(profile UserMemoryProfile, items []StructuredMemoryItem) string {
 	// Preserve the legacy helper for focused tests and callers outside prompt
 	// orchestration. Runtime prompts use the model-derived token budget below.
-	text, _ := formatStructuredMemoryContextWithTokenBudget(profile, policy, items, int64(structuredMemoryContextBudget)*2)
+	text, _ := formatStructuredMemoryContextWithTokenBudget(profile, items, int64(structuredMemoryContextBudget)*2)
 	return text
 }
 
-func formatStructuredMemoryContextWithTokenBudget(profile UserMemoryProfile, policy RelationshipPolicy, items []StructuredMemoryItem, tokenBudget int64) (string, contextLayerUsage) {
-	text, usage, _ := formatStructuredMemoryContextWithTokenBudgetDetailed(profile, policy, items, tokenBudget)
+func formatStructuredMemoryContextWithTokenBudget(profile UserMemoryProfile, items []StructuredMemoryItem, tokenBudget int64) (string, contextLayerUsage) {
+	text, usage, _ := formatStructuredMemoryContextWithTokenBudgetDetailed(profile, items, tokenBudget)
 	return text, usage
 }
 
@@ -451,7 +449,7 @@ const structuredMemoryTimeRule = "每条记忆的记于是写下它的日期，�
 const portraitContextHeader = "\n人员画像（只属于上方当前发言者；账号等身份不可套给他正在询问的其他人，只在自然相关时用上，不要主动背出来）："
 const portraitContextEnd = "\n【当前发言者画像结束；其他人的身份以对应姓名的消息或来源为准】\n"
 
-func formatStructuredMemoryContextWithTokenBudgetDetailed(profile UserMemoryProfile, policy RelationshipPolicy, items []StructuredMemoryItem, tokenBudget int64) (string, contextLayerUsage, []StructuredMemoryItem) {
+func formatStructuredMemoryContextWithTokenBudgetDetailed(profile UserMemoryProfile, items []StructuredMemoryItem, tokenBudget int64) (string, contextLayerUsage, []StructuredMemoryItem) {
 	var builder strings.Builder
 	displayName := strings.TrimSpace(profile.DisplayName)
 	if displayName == "" {
@@ -465,23 +463,7 @@ func formatStructuredMemoryContextWithTokenBudgetDetailed(profile UserMemoryProf
 		builder.WriteString(profile.UserID)
 		builder.WriteString("）")
 	}
-	// 只留关系等级，不再写好感度数值和累计互动次数。
-	//
-	// 这两个数在提示词里是纯负担：promptLongTermMemory 本来就规定「不要报出好感度
-	// 数值，除非用户明确问起」，而真被问起时 relationship 工具的描述又要求「必须调用，
-	// 不要根据上下文猜测」——也就是说这两个数平时不让用、要用时必须另外查，摆在这里
-	// 从来不会被正当引用。
-	//
-	// 代价却很实在：累计互动**每条消息都加一**。这一段排在历史之后，数字一变，它后面
-	// 的媒体索引、来源、工具记录、对话对象、时钟全部整体位移，供应商前缀缓存从这里断。
-	// 本机实测连发两条，前 70 条消息逐字相同，却只命中到系统提示词结束（16128），历史
-	// 段一个 token 都没算进去。
-	//
-	// 关系等级保留：它决定语气，取值稳定（同一个人连续几百条消息都是同一档），不会
-	// 每轮推动后面的内容。
-	// 画像和好感度、关系等级一样属于固定核心：它答的是「这个人是谁」，被预算
-	// 挤掉的话机器人只能退回泛泛而谈。条数由 portraitFieldSpecs 的容量封顶，长
-	// 度可控，不参与下面各段的裁剪。
+	// 互动次数每条消息都变，写进这里会打断前缀缓存。画像是固定核心，不参与下面各段的裁剪。
 	if lines := FormatPortraitLines(profile.Portrait); lines != "" {
 		builder.WriteString(portraitContextHeader)
 		builder.WriteString(lines)
@@ -565,22 +547,14 @@ sectionsLoop:
 	return text, usage, selected
 }
 
-func fitUserMemoryCoreToTokenBudget(profile UserMemoryProfile, policy RelationshipPolicy, tokenBudget int64) string {
-	core := profile
-	// 原始发言缓冲已经不进提示词了（见 formatUserMemoryContext），这里只剩画像
-	// 可以让。逐条丢弃最近发言那一轮循环随之删掉。
-	text := formatUserMemoryContext(core, policy)
+func fitUserMemoryCoreToTokenBudget(profile UserMemoryProfile, tokenBudget int64) string {
+	text := formatUserMemoryContext(profile)
 	if llm.EstimateTextTokens(text) <= tokenBudget {
 		return text
 	}
-	core.Portrait = nil
-	text = formatUserMemoryContext(core, policy)
-	if llm.EstimateTextTokens(text) <= tokenBudget {
-		return text
-	}
-	// Relationship, favorability and interaction count are the fixed core; the
-	// verbose tone lives in the system tail, so there is nothing left to shed.
-	return text
+	// 画像放不下时，保留发言者标识。
+	profile.Portrait = nil
+	return formatUserMemoryContext(profile)
 }
 
 func formatStructuredMemoryLine(item StructuredMemoryItem) string {

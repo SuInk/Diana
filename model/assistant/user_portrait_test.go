@@ -142,20 +142,18 @@ func TestUserMemoryContextCarriesPortrait(t *testing.T) {
 	profile := UserMemoryProfile{
 		UserID:       "10005",
 		DisplayName:  "Alice",
-		Favorability: 30,
 		MessageCount: 40,
 		Memories:     []UserMemoryItem{{Text: "上周问过怎么配置反向代理"}},
 		Portrait: MergePortraitTraits(nil, []UserPortraitTrait{
 			{Field: PortraitFieldResidence, Value: "住在杭州", Source: PortraitSourceStated, UpdatedAt: base},
 		}, base),
 	}
-	policy := RelationshipPolicyFor(profile, "owner", "10005")
-	text := formatUserMemoryContext(profile, policy)
+	text := formatUserMemoryContext(profile)
 	if !strings.Contains(text, "人员画像") || !strings.Contains(text, "居住地点：住在杭州") {
 		t.Fatalf("portrait missing from prompt: %s", text)
 	}
 
-	structured := formatStructuredMemoryContext(profile, policy, nil)
+	structured := formatStructuredMemoryContext(profile, nil)
 	if !strings.Contains(structured, "居住地点：住在杭州") {
 		t.Fatalf("portrait missing from structured memory prompt: %s", structured)
 	}
@@ -177,17 +175,17 @@ func TestUserMemoryContextCarriesPortrait(t *testing.T) {
 
 	// 预算够核心加画像时，画像留着。
 	budget := llm.EstimateTextTokens(text)
-	trimmed := fitUserMemoryCoreToTokenBudget(profile, policy, budget)
+	trimmed := fitUserMemoryCoreToTokenBudget(profile, budget)
 	if !strings.Contains(trimmed, "住在杭州") {
 		t.Fatalf("portrait should survive a budget that fits it: %s", trimmed)
 	}
 
-	// 预算连画像都装不下时，才轮到画像让位，关系核心留到最后。
+	// 预算连画像都装不下时，才轮到画像让位，发言者标识留到最后。
 	tight := llm.EstimateTextTokens(formatUserMemoryContext(UserMemoryProfile{
 		UserID: profile.UserID, DisplayName: profile.DisplayName,
-		Favorability: profile.Favorability, MessageCount: profile.MessageCount,
-	}, policy))
-	squeezed := fitUserMemoryCoreToTokenBudget(profile, policy, tight)
+		MessageCount: profile.MessageCount,
+	}))
+	squeezed := fitUserMemoryCoreToTokenBudget(profile, tight)
 	if strings.Contains(squeezed, "住在杭州") {
 		t.Fatalf("portrait should be dropped when it does not fit: %s", squeezed)
 	}

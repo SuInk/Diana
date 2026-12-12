@@ -248,7 +248,7 @@ func TestFeedContentNormalizationKeepsParagraphs(t *testing.T) {
 }
 
 func TestFeedToolIsOwnerOnly(t *testing.T) {
-	if RelationshipPolicyFor(UserMemoryProfile{}, "owner", "member").allowedAgentToolNames()[dianaFeedToolName] {
+	if RelationshipPolicyFor("owner", "member").allowedAgentToolNames()[dianaFeedToolName] {
 		t.Fatal("feed_post must not be granted to non-owner members")
 	}
 }

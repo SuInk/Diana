@@ -615,7 +615,7 @@ func BrowserToolFamily() ToolFamily {
 		Name:        BrowserToolFamilyName,
 		Description: "读公开网页、操作已授权的浏览器会话、截图并发图。",
 		Members: append([]ToolFamilyMember{
-			{Action: "read", Tool: browserRenderToolName, Summary: "在隔离环境读取公开网页正文，urls 批量读取，find 定位，offset 续读。", ExposeParams: []string{"url", "urls", "find", "offset", "engine"}},
+			{Action: "read", Tool: browserRenderToolName, Summary: "在隔离环境读取公开网页正文，urls 批量读取，find 定位，offset 续读。"},
 			{Action: "screenshot_url", Tool: "webpage_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "截取公开网址（必填 url）；要发图，拿返回的 image_id 调 send_screenshot。"},
 			{Action: "open", Tool: "browser_open"},
 			{Action: "text", Tool: "browser_text"},

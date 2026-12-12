@@ -264,8 +264,7 @@ func TestPlainTextReplyModeAllowSendToolSupportsMidTurnMultipleSends(t *testing.
 	}
 }
 
-// 主聊天（纯文本直出 + 常驻名单）的 Agent 系统提示词只有按需目录：没有旧的 send 协议
-// 和工具规则，按需工具也不进工具定义；发言者专属的目录行在尾部，同样不带规则。
+// 显式指定 CoreTools 的纯文本任务仍支持按需目录，主聊天不再使用这种配置。
 func TestPlainTextReplyModeWithCoreToolsShowsOnlyCatalog(t *testing.T) {
 	shared := &plainTextModeStubTool{name: "poke", output: "戳了"}
 	ownerOnly := &plainTextModeStubTool{name: "owner_ops", output: "ok"}
@@ -397,5 +396,149 @@ func TestPlainTextSendToolCallTextSendsSideTextBeforeTools(t *testing.T) {
 	)
 	if len(sends) != 0 {
 		t.Fatalf("side text must stay unsent when the option is off: %q", sends)
+	}
+}
+
+func TestPlainTextNativeToolsExposeBrowserAndPreserveLegacyCall(t *testing.T) {
+	open := &familyTestTool{name: "browser_open", schema: toolObjectSchema([]string{"url"}, map[string]any{"url": toolStringParam("地址")})}
+	readSchema := (&BrowserRenderTool{}).InputSchema()
+	readSchema["properties"].(map[string]any)["new_field"] = toolStringParam("新增参数")
+	registry := NewToolRegistry(&familyTestTool{name: browserRenderToolName, schema: readSchema}, open, &countingTool{name: FinalizeToolName})
+	registry.RegisterFamily(BrowserToolFamily())
+	const input = `{"action":"open","url":"https://example.org"}`
+	legacy := llm.ToolCall{ID: "demo-open", Name: ToolsExecuteToolName, Arguments: map[string]any{"name": "browser", "input": input}}
+	client := &plainTextModeClient{responses: []*llm.GenerateResponse{
+		{ToolCalls: []llm.ToolCall{legacy}},
+		{Text: "页面已打开"},
+	}}
+	runner, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "打开示例页面"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(client.requests) != 2 || len(resp.Steps) != 1 || resp.Steps[0].Tool != open.name || len(open.inputs) != 1 || open.inputs[0]["url"] != "https://example.org" {
+		t.Fatalf("legacy call did not reach browser_open: steps=%+v inputs=%+v", resp.Steps, open.inputs)
+	}
+	for _, req := range client.requests {
+		if names := strings.Join(toolDefinitionNames(req.Tools), ","); names != "browser,send" {
+			t.Fatalf("want full browser family and a single send, got %s", names)
+		}
+		props := req.Tools[0].Parameters["properties"].(map[string]any)
+		actions := props["action"].(map[string]any)["enum"].([]any)
+		if len(actions) != 2 || actions[0] != "read" || actions[1] != "open" || props["engine"] == nil || props["urls"] == nil || props["new_field"] == nil {
+			t.Fatalf("reduced browser schema: %#v", props)
+		}
+	}
+	calls := SucceededToolCalls(resp.Executed.Messages)
+	if len(calls) != 1 || calls[0].Name != legacy.Name || calls[0].ID != legacy.ID || calls[0].Arguments["input"] != input {
+		t.Fatalf("provider call envelope changed: %+v", calls)
+	}
+	registry.Remove(open.name)
+	if _, err := registry.NativeHistoryToolCall(legacy); err == nil {
+		t.Fatal("legacy envelope must not restore a revoked browser action")
+	}
+	if actions := familyActions(t, registry, "browser"); len(actions) != 1 || actions[0] != "read" {
+		t.Fatalf("actions after removal = %v", actions)
+	}
+	read := llm.ToolCall{Name: ToolsExecuteToolName, Arguments: map[string]any{"name": "browser", "input": map[string]any{"action": "read", "url": "https://example.org"}}}
+	if action, ok := runner.parallelReadAction(read); !ok || action.Tool != browserRenderToolName {
+		t.Fatalf("legacy read not eligible for parallel execution: %+v", action)
+	}
+}
+
+func TestPlainTextNativeToolValidationAndNameConflicts(t *testing.T) {
+	registry, _ := familyTestRegistry()
+	registry.DenyTools("owner_demo")
+	runner, err := NewRunner(&plainTextModeClient{}, Config{PlainTextReplyMode: true}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, action := range []llmAction{
+		{Tool: "page", Input: map[string]any{"action": "open"}},
+		{Tool: "page", Input: map[string]any{"action": "open", "url": true}},
+		{Tool: ToolsExecuteToolName, Input: map[string]any{"name": "page", "input": "malformed"}},
+		{Tool: ToolsExecuteToolName, Input: map[string]any{"name": "page", "input": map[string]any{"action": "tabs_drop"}}},
+		{Tool: ToolsExecuteToolName, Input: map[string]any{"name": "owner_demo", "input": map[string]any{}}},
+		{Tool: ToolsExecuteToolName, Input: map[string]any{"name": FinalizeToolName, "input": map[string]any{}}},
+	} {
+		if _, err := runner.dispatchAction(action); err == nil {
+			t.Errorf("invalid call accepted: %#v", action)
+		}
+	}
+	registry.Register(&countingTool{name: "page"})
+	registry.Register(&countingTool{name: ToolsExecuteToolName})
+	for _, action := range []llmAction{
+		{Tool: "page_open", Input: map[string]any{"url": "https://example.org"}},
+		{Tool: ToolsExecuteToolName, Input: map[string]any{"key": "demo"}},
+	} {
+		if got, err := runner.dispatchAction(action); err != nil || got.Tool != action.Tool {
+			t.Errorf("registered tool %q redirected: %#v, %v", action.Tool, got, err)
+		}
+	}
+}
+
+func TestPlainTextPendingLookupRetriesBeforeSending(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		first *llm.GenerateResponse
+	}{
+		{"plain", &llm.GenerateResponse{Text: "哦哦，我刚才理解错了\n稍等翻翻<diana-message/>"}},
+		{"send", &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "s1", Name: "send", Arguments: map[string]any{"messages": []any{"明白了", "我去查一下。"}}}}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &plainTextModeStubTool{name: "lookup", output: "在杭州"}
+			client := &plainTextModeClient{responses: []*llm.GenerateResponse{
+				tc.first,
+				{Text: "我去查一下", ToolCalls: []llm.ToolCall{{ID: "c1", Name: tool.name, Arguments: map[string]any{"task": "住处"}}}},
+				{Text: "你住在杭州。"},
+			}}
+			runner, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true}, NewToolRegistry(tool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runner.Close()
+			resp, err := runner.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "我住哪？"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if resp.Text != "你住在杭州。" || len(client.requests) != 3 || tool.calls != 1 {
+				t.Fatalf("reply %q, requests=%d calls=%d", resp.Text, len(client.requests), tool.calls)
+			}
+			msgs := client.requests[1].Messages
+			last := msgs[len(msgs)-1]
+			if !strings.Contains(last.Content, "还没调用查询工具") || last.ToolError || (tc.name == "send" && (last.Role != llm.RoleTool || last.ToolCallID != "s1")) {
+				t.Fatalf("feedback = %#v", last)
+			}
+		})
+	}
+}
+
+func TestPlainTextPendingLookupIsBounded(t *testing.T) {
+	for _, tc := range []struct {
+		directed  bool
+		wantCalls int
+		wantText  string
+	}{{true, 2, "这次没能发起查询，暂时没有结果。"}, {false, 1, "我先查查，稍等"}} {
+		client := &plainTextModeClient{responses: []*llm.GenerateResponse{{Text: "我先查查，稍等"}, {Text: "我再搜搜"}}}
+		runner, err := NewRunner(client, Config{PlainTextReplyMode: true}, NewToolRegistry(&plainTextModeStubTool{name: "lookup"}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := runner.Run(context.Background(), Request{Directed: tc.directed, Messages: []llm.Message{{Role: llm.RoleUser, Content: "帮我查查"}}})
+		runner.Close()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.Text != tc.wantText || len(client.requests) != tc.wantCalls {
+			t.Fatalf("reply %q, requests=%d", resp.Text, len(client.requests))
+		}
+	}
+	for _, s := range []string{"我查一下，查到了，周五。", "你让我去查一下？", "他说「我去查查」", "稍等", "你自己翻翻", "查不到，我没法查"} {
+		if pendingLookup(s) {
+			t.Errorf("误拦 %q", s)
+		}
 	}
 }

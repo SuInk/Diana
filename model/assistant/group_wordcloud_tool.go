@@ -13,8 +13,6 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// 群聊词云的聊天入口，和关系图挂在同一个插件下：都是「拿本群历史画张图发出来」，
-// 开关、默认区间和字体依赖都是同一套，没必要让部署方再管一个插件。
 const dianaGroupWordCloudToolName = "group_wordcloud"
 
 // GroupWordCloudStore 是消息存储里能数词频的那部分能力。
@@ -67,10 +65,10 @@ func (t *dianaGroupWordCloudTool) Run(ctx context.Context, input map[string]any)
 	}
 	rangeID := strings.TrimSpace(configToolString(input, "range"))
 	if rangeID == "" {
-		rangeID = t.settings.String(groupRelationsSettingDefaultRange, "7d")
+		rangeID = t.settings.String(wordCloudSettingDefaultRange, "7d")
 	}
-	rangeID = normalizeRelationRange(rangeID)
-	since, ok := relationRangeSince(rangeID, time.Now())
+	rangeID = normalizeWordCloudRange(rangeID)
+	since, ok := wordCloudRangeSince(rangeID, time.Now())
 	if !ok {
 		return marshalWordCloudResult(dianaGroupWordCloudResult{Message: "统计区间只支持 24h、7d、30d、all。", Range: rangeID}), nil
 	}
@@ -138,4 +136,34 @@ func marshalWordCloudResult(result dianaGroupWordCloudResult) string {
 		return `{"ok":false,"message":"结果序列化失败"}`
 	}
 	return string(encoded)
+}
+
+func normalizeWordCloudRange(value string) string {
+	switch strings.ToLower(strings.TrimSpace(value)) {
+	case "24h", "1d":
+		return "24h"
+	case "30d":
+		return "30d"
+	case "all":
+		return "all"
+	case "", "7d":
+		return "7d"
+	default:
+		return strings.ToLower(strings.TrimSpace(value))
+	}
+}
+
+func wordCloudRangeSince(rangeID string, now time.Time) (time.Time, bool) {
+	switch rangeID {
+	case "24h":
+		return now.Add(-24 * time.Hour), true
+	case "7d":
+		return now.Add(-7 * 24 * time.Hour), true
+	case "30d":
+		return now.Add(-30 * 24 * time.Hour), true
+	case "all":
+		return time.Time{}, true
+	default:
+		return time.Time{}, false
+	}
 }

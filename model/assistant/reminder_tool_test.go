@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestDianaReminderToolCreatesListsAndDeletesReminder(t *testing.T) {
@@ -151,7 +153,7 @@ func TestDianaReminderBatchUsesRemainingQuota(t *testing.T) {
 	}
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, store, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", Favorability: 60, MessageCount: 30}
+	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", MessageCount: 30}
 	runtime.SetUserMemoryStore(memory)
 	tool := newDianaReminderTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "20002"})
 	raw, err := tool.Run(context.Background(), map[string]any{
@@ -180,7 +182,7 @@ func TestDianaReminderUsedItemsDoNotConsumeQuota(t *testing.T) {
 	}}}
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, store, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", Favorability: 60, MessageCount: 30}
+	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", MessageCount: 30}
 	runtime.SetUserMemoryStore(memory)
 	raw, err := newDianaReminderTool(runtime, MessageEvent{UserID: "20002"}).Run(context.Background(), map[string]any{
 		"operation": "create",
@@ -283,11 +285,30 @@ func TestDelayedInboundReminderFiresImmediatelyFromOriginalMessageTime(t *testin
 	}
 }
 
+func requireNativeCronAction(t *testing.T, req llm.GenerateRequest, want string) {
+	t.Helper()
+	for _, tool := range req.Tools {
+		if tool.Name != dianaCronFamilyName {
+			continue
+		}
+		properties, _ := tool.Parameters["properties"].(map[string]any)
+		action, _ := properties["action"].(map[string]any)
+		actions, _ := action["enum"].([]any)
+		for _, value := range actions {
+			if value == want {
+				return
+			}
+		}
+		t.Fatalf("native cron actions = %v, missing %q", actions, want)
+	}
+	t.Fatal("native cron tool missing from first request")
+}
+
 func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	store := &stubReminderStore{}
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"reminder","input":{"operation":"create","delay":"1m","message":"睡觉"}}}]`,
+		`tool_calls:[{"id":"exec-1","name":"cron","arguments":{"action":"reminder","operation":"create","delay":"1m","message":"睡觉"}}]`,
 		`好，一分钟后提醒你睡觉。`,
 	}}
 	runtime := NewRuntime(BotConfig{
@@ -319,9 +340,7 @@ func TestRuntimeAgentCanCreateNaturalLanguageReminder(t *testing.T) {
 	if len(provider.requests) != 2 {
 		t.Fatalf("requests = %d", len(provider.requests))
 	}
-	if !requestMessagesContain(provider.requests[0].Messages, "- "+dianaCronFamilyName+"(") {
-		t.Fatalf("on-demand catalog did not list cron: %#v", provider.requests[0].Messages)
-	}
+	requireNativeCronAction(t, provider.requests[0], "reminder")
 }
 
 func TestScheduleSupportsOneMinutePolling(t *testing.T) {

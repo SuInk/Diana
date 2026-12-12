@@ -49,7 +49,7 @@ const (
 	// memoryEventBatchMax 是一次短窗合批最多带几条新消息。
 	//
 	// 按整个会话合批能同时看清多人接力、当场辟谣与机器人回复反应，一次调用合并产出
-	// 长期记忆、好感度、人员画像、AI 账号判定与会话进行状态，摊薄固定前缀开销。
+	// 长期记忆、心情变化、AI 账号判定与会话进行状态，摊薄固定前缀开销。
 	memoryEventBatchMax = MemoryWindowBatchMax
 	// 门控附带已有记忆的检索与上限：相关性召回保住改口复用原 key，重要度兜底收窄
 	// 以控制老用户的动态输入体积。
@@ -77,7 +77,7 @@ const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原
 必须遵守：
 1. 逐句理解语义、指代、引用和最近上下文，不得用关键词、前缀、子串或正则机械判断。
 2. 只记录关于当前发言者的稳定事实、持续偏好、长期交互要求，或未来仍有明显价值的重要情景。普通问题、一次性任务、寒暄、玩梗、短暂情绪、媒体占位、链接、机器人回答、未经证实的第三方传闻都不记。当前任务里的格式要求、分析角度、修改意见、验收条件和临时约束即使表达得很明确，也只属于工作记忆；除非语义明确要求今后跨话题默认遵循或长期记住，否则绝不能写成 instruction。
-3. 提醒、订阅、待办已有独立任务系统，不要重复写成长期记忆。好感度也由独立关系系统维护。
+3. 提醒、订阅、待办已有独立任务系统，不要重复写成长期记忆。
 4. source_type=explicit 只用于当前发言者直接明确陈述；需要结合上下文推断时用 inferred。inferred 必须 confidence>=0.90，拿不准就不输出。
 5. 每条记忆必须有稳定且颗粒度足够细的 key，例如 preference.food.spicy、profile.pet.cat、instruction.reply_style。更新、否定或要求忘记已有记忆时必须复用 existing_memories 中的原 key；不要用笼统的 profile、preference、chat 作为 key。
 6. action=upsert 表示新增、确认或更新；action=forget 只用于当前发言者明确要求忘记、撤销或纠正已有记忆。forget 时 content 可以为空。
@@ -87,11 +87,11 @@ const memoryGateRulesPrompt = `你是 Diana 的长期记忆门控器。消息原
 10. content 必须写成自包含、无歧义的第三人称事实，保留实体；evidence 是不超过 60 字的最小证据片段。最多输出 5 条。content 里不得出现今天、昨天、早上、刚才、这周这类相对时间：按该条消息的 time 换算成具体日期（需要时带时段）再写，例如“2026-09-23 上午吃了布洛芬”。吃药、生病、喝酒、出行这类只在当时成立的状态只能写成带日期的 episode，不能写成 fact。from_bot=true 的是机器人自己说的话，只能用来理解上下文，不能当成任何人的自述。
 11. 上下文里给的是 current 还是 current_batch 取决于这一轮攒了几条。给 current_batch 时包含同一会话内一位或多位发言者的连续对话，要把整批按时间顺序结合 recent_messages（含 from_bot=true 的机器人回复）一起理解：跨条指代、多人接力、当场辟谣和改口都要接上，同一件事不要拆成多条记忆；每条候选必须用 source_index 标明出自 current_batch 的第几条（从 0 开始），归属到对应发言者。整批合计最多输出 8 条。
 12. 群聊里有人要 Diana 在这个群别再说某个具体的词、口头禅、表情或称呼（例如别说草了、少加哈哈哈），哪怕语气是调侃，也算长期交互要求，不按玩梗跳过：kind=instruction，applies_to=group，importance 不低于 0.6，content 写清是谁要求 Diana 在本群不再说什么。applies_to=group 的要求对全群生效、谁都能撤销，所以只用于别说什么；让 Diana 加口头禅、换语气、学某种腔调或句尾符号的不填 applies_to，仍只对本人生效（当场顺口起哄、试玩一两句的角色扮演或口癖调侃直接按玩梗跳过，只有明确要求以后都这样跟我说才记 instruction，未写期限时填 retention_days=14）。applies_to=group 说了今天、这周之类的期限按它填 retention_days，没说填 0，系统默认 30 天后失效。群里任何人明确说又可以说了，就对 existing_memories 里 applies_to=group 的那条用原 key 做 forget。
-13. 若输入给出 known_profiles，请在 relationships 中同步评估本批对话里相关发言者与机器人的关系变化：普通提问、任务请求、闲聊、讨论计分规则一律 should_update=false、delta=0，不得因聊得多或 @ 机器人就加分；只有明确对机器人表达真诚善意/感谢/信任或恶意/冒犯时才在 -3..3 之间动分（主人同样如实评估）。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签；便签里提到人一律写成“称呼（user_id）”，按 user_id 归属谁说了什么、做了什么，群里可能有昵称几乎一样的不同账号。`
+13. mood_delta 只表示整批对话对机器人此刻心情的影响。明确对机器人表达善意或感谢时填 1 到 3，恶意冒犯时填 -1 到 -3，普通闲聊、任务请求或拿不准时填 0。若有进行中的话题变化，顺带在 thread 写出 300 字以内的本会话当前进展便签；便签里提到人一律写成“称呼（user_id）”，按 user_id 归属谁说了什么、做了什么，群里可能有昵称几乎一样的不同账号。`
 
 const memoryGateOutputContract = `
-14. 调用 memory_submit 提交候选（memories、relationships、可选 thread、speaker_ai），字段含义以工具参数说明为准；没有记忆候选时 memories 提交空数组。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memories":[...],"relationships":[...],"thread":"","speaker_ai":{...}}，不要 Markdown 或解释。
-15. 不管有没有候选，都对发言者评估机器人/AI 自动发言可能性（单人批填 speaker_ai，多人批也可填在各发言者 relationships[].ai_likelihood）：固定人设台词、报接口错误、客服百科腔、旁人当 bot 使唤等结合判断，看不出来给 0.5 以下。from_bot=true 的是 Diana 自己，不在判断范围内。`
+14. 调用 memory_submit 提交候选（memories、可选 thread、mood_delta、speaker_ai 或 speaker_ai_batch），字段含义以工具参数说明为准；没有记忆候选时 memories 提交空数组。只有在不支持工具调用时，才退回输出合法 JSON 对象 {"memories":[...],"thread":"","mood_delta":0,"speaker_ai":{...}}，不要 Markdown 或解释。
+15. 不管有没有候选，都对发言者评估机器人/AI 自动发言可能性（单人批填 speaker_ai，多人批按 user_id 填 speaker_ai_batch，每位发言者一条）：固定人设台词、报接口错误、客服百科腔、旁人当 bot 使唤等结合判断，看不出来给 0.5 以下。from_bot=true 的是 Diana 自己，不在判断范围内。`
 
 var promptMemoryGateSpec = registerPrompt(PromptSpec{
 	Key:      "memory.gate",
@@ -133,19 +133,11 @@ var promptMemorySummarySpec = registerPrompt(PromptSpec{
 var memoryProfileGroups = []string{"memory", "memories", "recall"}
 
 type memoryGatePayload struct {
-	Current          *memoryGateEvent         `json:"current,omitempty"`
-	CurrentBatch     []memoryGateEvent        `json:"current_batch,omitempty"`
-	RecentMessages   []memoryGateEvent        `json:"recent_messages,omitempty"`
-	ExistingMemories []memoryGateMemory       `json:"existing_memories,omitempty"`
-	KnownProfiles    []memoryGateKnownProfile `json:"known_profiles,omitempty"`
-	CurrentThread    string                   `json:"current_thread,omitempty"`
-}
-
-type memoryGateKnownProfile struct {
-	UserID       string `json:"user_id"`
-	Sender       string `json:"sender,omitempty"`
-	CurrentScore int    `json:"current_score"`
-	MessageCount int    `json:"message_count"`
+	Current          *memoryGateEvent   `json:"current,omitempty"`
+	CurrentBatch     []memoryGateEvent  `json:"current_batch,omitempty"`
+	RecentMessages   []memoryGateEvent  `json:"recent_messages,omitempty"`
+	ExistingMemories []memoryGateMemory `json:"existing_memories,omitempty"`
+	CurrentThread    string             `json:"current_thread,omitempty"`
 }
 
 type memoryGateEvent struct {
@@ -580,27 +572,6 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		gatePayload.RecentMessages = memoryGateEventsExcluding(gatePayload.RecentMessages, batch)
 	}
 
-	// 附带发言者关系分数与已知画像，让同一次短窗调用合并评估好感度与人员画像。
-	beforeProfiles := map[string]UserMemoryProfile{}
-	r.mu.RLock()
-	hasUserMemory := r.userMemory != nil
-	r.mu.RUnlock()
-	if hasUserMemory {
-		knownProfiles := make([]memoryGateKnownProfile, 0, len(speakerOrder))
-		for _, uid := range speakerOrder {
-			ev := sources[speakerLast[uid]].event
-			prof, _ := r.loadUserMemoryProfile(ctx, ev)
-			beforeProfiles[uid] = prof
-			knownProfiles = append(knownProfiles, memoryGateKnownProfile{
-				UserID:       uid,
-				Sender:       speakerNames[uid],
-				CurrentScore: prof.Favorability,
-				MessageCount: prof.MessageCount,
-			})
-		}
-		gatePayload.KnownProfiles = knownProfiles
-	}
-
 	threadKey := ThreadMemoryKey(session)
 	if threads, tErr := store.ListStructuredMemories(ctx, StructuredMemoryQuery{
 		Session: session, Now: now, MaxCandidates: 4, Kinds: []MemoryKind{MemoryKindThread}, CurrentSessionOnly: true,
@@ -617,9 +588,9 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 	if err != nil {
 		return err
 	}
-	instruction := "请对当前消息执行短窗记忆与关系提取。上下文 JSON：\n"
+	instruction := "请对当前消息执行短窗记忆提取。上下文 JSON：\n"
 	if len(sources) > 1 {
-		instruction = "请对 current_batch 里的整段对话执行短窗记忆与关系合批提取，每条候选用 source_index 标明出自第几条（从 0 开始）。上下文 JSON：\n"
+		instruction = "请对 current_batch 里的整段对话执行短窗记忆合批提取，每条候选用 source_index 标明出自第几条（从 0 开始）。上下文 JSON：\n"
 	}
 	slang := slangLearningActive(gateCfg, last.event)
 	systemPrompt := gateCfg.prompt(promptMemoryGateSpec)
@@ -641,31 +612,10 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		triggerReason = fmt.Sprintf("满 %d 条短窗合批", MemoryWindowBatchMax)
 	}
 
-	recordFailedRelationships := func(model string, failErr error) {
-		if !hasUserMemory || failErr == nil {
-			return
-		}
-		for _, uid := range speakerOrder {
-			srcIdx, ok := speakerLast[uid]
-			if !ok {
-				continue
-			}
-			ev := sources[srcIdx].event
-			ev.UserID = uid
-			before := beforeProfiles[uid]
-			r.recordRelationshipEvaluationOutcome(ev, sources[srcIdx].text, relationshipEvaluationResult{
-				profile: before,
-				model:   model,
-				err:     failErr,
-			}, before, RelationshipEvaluationFailed, nil)
-		}
-	}
-
 	llmOut, err := r.runLLMMemoryProviderWithUsage(ctx, func(client LLMProvider) (memoryLLMOutput, error) {
 		return generateMemoryToolEnvelope(ctx, client, messages, memoryGateSubmitToolFor(slang))
 	})
 	if err != nil {
-		recordFailedRelationships("", err)
 		r.recordMemoryLedger(ctx, MemoryLedgerRecord{
 			BotProfileID:  strings.TrimSpace(last.event.ProfileID),
 			Session:       session,
@@ -686,7 +636,6 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 	}
 	parsed, err := parseMemoryGateEnvelope(llmOut.Raw)
 	if err != nil {
-		recordFailedRelationships(llmOut.Model, err)
 		r.recordMemoryLedger(ctx, MemoryLedgerRecord{
 			BotProfileID:      strings.TrimSpace(last.event.ProfileID),
 			Session:           session,
@@ -829,20 +778,15 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		}
 	}
 
-	// 关系分与心情放在记忆写入之后：记忆写入失败会整批重试并重跑模型，先改分的话
-	// 同一批消息的好感度和心情会被重复加减。
+	// 记忆落库失败会整批重试。等写入成功再记发言者判断和机器人心情，避免重复累计。
 	observedAISpeakers := map[string]bool{}
-	var portraitChanges []MemoryLedgerPortraitChange
-	var favChanges []MemoryLedgerFavorabilityChange
-	totalMoodDelta := 0
-
 	sourceUserIDs := make([]string, len(sources))
 	for index, source := range sources {
 		sourceUserIDs[index] = strings.TrimSpace(source.event.UserID)
 	}
-	for _, rel := range parsed.Relationships {
-		uid, srcIdx, ok := resolveMemoryGateRelationshipSource(rel, sourceUserIDs, speakerLast)
-		if !ok {
+	for _, observation := range parsed.SpeakerAIBatch {
+		uid, srcIdx, ok := resolveMemoryGateSpeakerSource(observation, sourceUserIDs, speakerLast)
+		if !ok || observedAISpeakers[uid] || observation.Likelihood == nil {
 			continue
 		}
 		speakerEvent := sources[srcIdx].event
@@ -850,117 +794,59 @@ func (r *Runtime) processEventMemoryJobs(ctx context.Context, store StructuredMe
 		if name := speakerNames[uid]; name != "" && strings.TrimSpace(speakerEvent.SenderName) == "" {
 			speakerEvent.SenderName = name
 		}
-		speakerText := sources[srcIdx].text
-
-		if rel.AILikelihood != nil {
-			observedAISpeakers[uid] = true
-			r.observeSpeakerAI(ctx, speakerEvent, &memorySpeakerAI{
-				Likelihood: *rel.AILikelihood,
-				Reason:     strings.TrimSpace(rel.AIReason),
-			})
-		}
-
-		if !hasUserMemory {
-			continue
-		}
-		decision := relationshipEvaluationDecision{
-			ShouldUpdate: rel.ShouldUpdate,
-			Delta:        max(-3, min(3, rel.Delta)),
-			Confidence:   rel.Confidence,
-			Reason:       strings.TrimSpace(rel.Reason),
-		}
-		if !decision.ShouldUpdate {
-			decision.Delta = 0
-		}
-		delta := decision.effectiveDelta()
-		totalMoodDelta += delta
-		before, hadBefore := beforeProfiles[uid]
-		if !hadBefore {
-			before, _ = r.loadUserMemoryProfile(ctx, speakerEvent)
-		}
-		after, stored := before, true
-		if delta != 0 {
-			after, stored = r.applyEvaluatedRelationshipUpdate(speakerEvent, delta, decision.Reason, nil)
-			if stored {
-				after = r.mergeUserMemoryProfileWithLinks(ctx, speakerEvent, after)
-			}
-		}
-		evalResult := relationshipEvaluationResult{
-			decision:  decision,
-			profile:   before,
-			model:     llmOut.Model,
-			evaluated: true,
-		}
-		if stored {
-			status := relationshipEvaluationStatus(decision, before, after)
-			r.recordRelationshipEvaluation(ctx, speakerEvent, before, after, decision, status, nil)
-			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, after, status, nil)
-			appliedDelta := after.Favorability - before.Favorability
-			if appliedDelta != 0 {
-				favChanges = append(favChanges, MemoryLedgerFavorabilityChange{
-					UserID:      uid,
-					SenderName:  speakerNames[uid],
-					BeforeScore: before.Favorability,
-					AfterScore:  after.Favorability,
-					Delta:       appliedDelta,
-					Reason:      decision.Reason,
-				})
-			}
-		} else {
-			evalResult.err = errRelationshipEvaluationStore
-			r.recordRelationshipEvaluationOutcome(speakerEvent, speakerText, evalResult, before, RelationshipEvaluationFailed, nil)
-		}
+		observedAISpeakers[uid] = true
+		r.observeSpeakerAI(ctx, speakerEvent, &memorySpeakerAI{
+			Likelihood: *observation.Likelihood,
+			Reason:     strings.TrimSpace(observation.Reason),
+		})
 	}
-	if totalMoodDelta != 0 {
-		r.bumpMood(last.event.ProfileID, totalMoodDelta, now)
-	}
+	moodDelta := max(-3, min(3, parsed.MoodDelta))
+	r.bumpMood(last.event.ProfileID, moodDelta, now)
 	if memorySourcesSingleSpeaker(sources, func(source gateSource) string { return source.event.UserID }) && !observedAISpeakers[strings.TrimSpace(last.event.UserID)] {
 		r.observeSpeakerAI(ctx, last.event, parsed.SpeakerAI)
 	}
 
 	status := MemoryLedgerStatusNoop
-	if len(memChanges) > 0 || len(portraitChanges) > 0 || len(favChanges) > 0 {
+	if len(memChanges) > 0 || moodDelta != 0 {
 		status = MemoryLedgerStatusApplied
 	}
 	r.recordMemoryLedger(ctx, MemoryLedgerRecord{
-		BotProfileID:        strings.TrimSpace(last.event.ProfileID),
-		Session:             session,
-		ChatKind:            chatKind,
-		GroupID:             strings.TrimSpace(last.event.GroupID),
-		Stage:               MemoryLedgerStageWindow,
-		Status:              status,
-		TriggerReason:       triggerReason,
-		MessageCount:        len(sources),
-		WindowStart:         winStart,
-		WindowEnd:           winEnd,
-		Participants:        participants,
-		MemoryChanges:       memChanges,
-		PortraitChanges:     portraitChanges,
-		FavorabilityChanges: favChanges,
-		MoodDelta:           totalMoodDelta,
-		Model:               llmOut.Model,
-		InputTokens:         llmOut.Usage.InputTokens,
-		CachedInputTokens:   llmOut.Usage.CachedInputTokens,
-		OutputTokens:        llmOut.Usage.OutputTokens,
-		TotalTokens:         llmOut.Usage.TotalTokens,
-		DurationMS:          time.Since(startedAt).Milliseconds(),
-		SummaryNote:         buildWindowLedgerNote(len(sources), memChanges, portraitChanges, favChanges),
-		CreatedAt:           now,
+		BotProfileID:      strings.TrimSpace(last.event.ProfileID),
+		Session:           session,
+		ChatKind:          chatKind,
+		GroupID:           strings.TrimSpace(last.event.GroupID),
+		Stage:             MemoryLedgerStageWindow,
+		Status:            status,
+		TriggerReason:     triggerReason,
+		MessageCount:      len(sources),
+		WindowStart:       winStart,
+		WindowEnd:         winEnd,
+		Participants:      participants,
+		MemoryChanges:     memChanges,
+		MoodDelta:         moodDelta,
+		Model:             llmOut.Model,
+		InputTokens:       llmOut.Usage.InputTokens,
+		CachedInputTokens: llmOut.Usage.CachedInputTokens,
+		OutputTokens:      llmOut.Usage.OutputTokens,
+		TotalTokens:       llmOut.Usage.TotalTokens,
+		DurationMS:        time.Since(startedAt).Milliseconds(),
+		SummaryNote:       buildWindowLedgerNote(len(sources), memChanges, moodDelta),
+		CreatedAt:         now,
 	})
 	return nil
 }
 
-// resolveMemoryGateRelationshipSource 把模型给的一条关系评估对回本批里的发言者和消息。
+// resolveMemoryGateSpeakerSource 把模型给的一条 AI 判断对回本批里的发言者和消息。
 // user_id 必须是本批实际发言的人：模型可能写出 recent_messages 里的旁人、昵称或编造的
-// ID，原样采用会给不相干的人改分、建档。source_index 指向的消息不是这个人说的时，
+// ID，原样采用会给不相干的人建档。source_index 指向的消息不是这个人说的时，
 // 退回他在本批的最后一条。
-func resolveMemoryGateRelationshipSource(rel memoryGateRelationshipItem, sourceUserIDs []string, speakerLast map[string]int) (string, int, bool) {
-	validIndex := rel.SourceIndex != nil && *rel.SourceIndex >= 0 && *rel.SourceIndex < len(sourceUserIDs)
-	uid := strings.TrimSpace(rel.UserID)
+func resolveMemoryGateSpeakerSource(observation memoryGateSpeakerAI, sourceUserIDs []string, speakerLast map[string]int) (string, int, bool) {
+	validIndex := observation.SourceIndex != nil && *observation.SourceIndex >= 0 && *observation.SourceIndex < len(sourceUserIDs)
+	uid := strings.TrimSpace(observation.UserID)
 	if uid == "" {
 		switch {
 		case validIndex:
-			uid = sourceUserIDs[*rel.SourceIndex]
+			uid = sourceUserIDs[*observation.SourceIndex]
 		case len(speakerLast) == 1:
 			// 单人批次里没写归属也只可能是这一个人。
 			for only := range speakerLast {
@@ -974,25 +860,22 @@ func resolveMemoryGateRelationshipSource(rel memoryGateRelationshipItem, sourceU
 	if uid == "" || !ok {
 		return "", 0, false
 	}
-	if validIndex && sourceUserIDs[*rel.SourceIndex] == uid {
-		return uid, *rel.SourceIndex, true
+	if validIndex && sourceUserIDs[*observation.SourceIndex] == uid {
+		return uid, *observation.SourceIndex, true
 	}
 	return uid, last, true
 }
 
-func buildWindowLedgerNote(msgCount int, mem []MemoryLedgerMemoryChange, portraits []MemoryLedgerPortraitChange, favs []MemoryLedgerFavorabilityChange) string {
-	if len(mem) == 0 && len(portraits) == 0 && len(favs) == 0 {
-		return fmt.Sprintf("审阅 %d 条消息，无新增记忆或关系变动", msgCount)
+func buildWindowLedgerNote(msgCount int, mem []MemoryLedgerMemoryChange, moodDelta int) string {
+	if len(mem) == 0 && moodDelta == 0 {
+		return fmt.Sprintf("审阅 %d 条消息，无新增记忆或心情变化", msgCount)
 	}
 	var parts []string
 	if len(mem) > 0 {
 		parts = append(parts, fmt.Sprintf("记忆 %d 条", len(mem)))
 	}
-	if len(portraits) > 0 {
-		parts = append(parts, fmt.Sprintf("画像 %d 项", len(portraits)))
-	}
-	if len(favs) > 0 {
-		parts = append(parts, fmt.Sprintf("好感 %d 人变动", len(favs)))
+	if moodDelta != 0 {
+		parts = append(parts, fmt.Sprintf("心情 %+d", moodDelta))
 	}
 	return fmt.Sprintf("合批 %d 条消息：%s", msgCount, strings.Join(parts, "、"))
 }
@@ -1659,22 +1542,19 @@ func memorySourcesSingleSpeaker[T any](sources []T, userID func(T) string) bool 
 	return first != ""
 }
 
-type memoryGateRelationshipItem struct {
-	UserID       string   `json:"user_id"`
-	SourceIndex  *int     `json:"source_index,omitempty"`
-	ShouldUpdate bool     `json:"should_update"`
-	Delta        int      `json:"delta"`
-	Confidence   float64  `json:"confidence"`
-	Reason       string   `json:"reason"`
-	AILikelihood *float64 `json:"ai_likelihood,omitempty"`
-	AIReason     string   `json:"ai_reason,omitempty"`
+type memoryGateSpeakerAI struct {
+	UserID      string   `json:"user_id"`
+	SourceIndex *int     `json:"source_index,omitempty"`
+	Likelihood  *float64 `json:"likelihood"`
+	Reason      string   `json:"reason"`
 }
 
 type memoryGateResponseEnvelope struct {
-	Memories      []MemoryCandidate            `json:"memories"`
-	SpeakerAI     *memorySpeakerAI             `json:"speaker_ai"`
-	Relationships []memoryGateRelationshipItem `json:"relationships"`
-	Thread        string                       `json:"thread"`
+	Memories       []MemoryCandidate     `json:"memories"`
+	SpeakerAI      *memorySpeakerAI      `json:"speaker_ai"`
+	SpeakerAIBatch []memoryGateSpeakerAI `json:"speaker_ai_batch"`
+	MoodDelta      int                   `json:"mood_delta"`
+	Thread         string                `json:"thread"`
 }
 
 func parseMemoryGateEnvelope(raw string) (memoryGateResponseEnvelope, error) {
@@ -1690,8 +1570,8 @@ func parseMemoryGateEnvelope(raw string) (memoryGateResponseEnvelope, error) {
 	if len(envelope.Memories) > memoryGateMaxCandidates {
 		envelope.Memories = envelope.Memories[:memoryGateMaxCandidates]
 	}
-	if len(envelope.Relationships) > 8 {
-		envelope.Relationships = envelope.Relationships[:8]
+	if len(envelope.SpeakerAIBatch) > memoryGateMaxSpeakers {
+		envelope.SpeakerAIBatch = envelope.SpeakerAIBatch[:memoryGateMaxSpeakers]
 	}
 	return envelope, nil
 }

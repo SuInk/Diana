@@ -82,7 +82,7 @@ func TestSystemHeadIsStableAcrossTurnKinds(t *testing.T) {
 	lineSplit := true
 	runtime := NewRuntime(BotConfig{OwnerID: "10001", ReplyLineSplitEnabled: &lineSplit}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	base := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", RawMessage: "在吗"}
-	relationship := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(base), UserMemoryProfile{}, base.UserID)
+	relationship := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(base), base.UserID)
 	parts := func(event MessageEvent, proactive bool, plugins []PluginResponse) (string, string) {
 		return runtime.systemPromptPartsWithRelationshipAndAgentTools(event, plugins, proactive, relationship, true, nil)
 	}
@@ -119,7 +119,7 @@ func TestSystemHeadIsStableAcrossTurnKinds(t *testing.T) {
 func TestGroupScopeOverrideStillAppliesInTail(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002", RawMessage: "在吗"}
-	_, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), UserMemoryProfile{}, event.UserID), true, nil)
+	_, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), event.UserID), true, nil)
 	if strings.Contains(tail, promptGroupScope) || strings.Contains(tail, promptGroupScopeProactive) {
 		t.Fatalf("默认群聊不再注入动态场景块：tail=%q", tail)
 	}

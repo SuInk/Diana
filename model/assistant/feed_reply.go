@@ -172,7 +172,7 @@ func (r *Runtime) feedReplyOnce(profileID, postID string) error {
 	}
 
 	event := MessageEvent{Platform: cfg.Platform, ProfileID: cfg.ID, Kind: EventKindPrivate}
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, "webui", "webui")
+	relationship := RelationshipPolicyFor("webui", "webui")
 	// 不开 Agent：一次普通补全，没有工具可调。
 	messages := []llm.Message{
 		{

@@ -15,6 +15,7 @@ const (
 	dreamSubmitToolName  = "dream_submit"
 	// 短窗合批一次覆盖多人对话，最多 8 条记忆候选；摘要最多 6 条外加固定的一条 thread 便签。
 	memoryGateMaxCandidates    = 8
+	memoryGateMaxSpeakers      = 8
 	memorySummaryMaxCandidates = 7
 	dreamMaxMemoryOps          = 12
 	dreamMaxSummaries          = 6
@@ -79,25 +80,21 @@ func memorySpeakerAISchema() map[string]any {
 	})
 }
 
-func memoryRelationshipObservationSchema() map[string]any {
-	return toolItemsParam("本批对话里各发言者的关系好感度变化与 AI 发言判定；无变化或普通闲聊可只填 delta=0 或省略", 8,
-		[]string{"user_id", "should_update", "delta", "confidence", "reason"},
+func memorySpeakerAIBatchSchema() map[string]any {
+	return toolItemsParam("多人对话中每位发言者的 AI 发言判定，同一账号只给一次", memoryGateMaxSpeakers,
+		[]string{"user_id", "likelihood", "reason"},
 		map[string]any{
-			"user_id":       toolStringParam("发言者 user_id，必须来自 current/current_batch"),
-			"source_index":  toolIntParam("代表该发言者本次互动的消息在 current_batch 中的下标（从 0 开始）", 0, 32),
-			"should_update": toolBoolParam("本段发言是否对双方关系产生真实变化；普通提问和闲聊为 false"),
-			"delta":         toolIntParam("好感度变化：-3 到 3，普通对话填 0", -3, 3),
-			"confidence":    toolNumberParam("关系判断把握度，0 到 1", 0, 1),
-			"reason":        toolStringParam("不超过 40 字的原因说明"),
-			"ai_likelihood": toolNumberParam("该账号是机器人或 AI 自动发言的可能性，0 到 1", 0, 1),
-			"ai_reason":     toolStringParam("AI 判定的简短依据"),
+			"user_id":      toolStringParam("发言者 user_id，必须来自 current_batch"),
+			"source_index": toolIntParam("该发言者的消息在 current_batch 中的下标，从 0 开始", 0, 32),
+			"likelihood":   toolNumberParam("该账号是机器人或 AI 自动发言的可能性，0 到 1", 0, 1),
+			"reason":       toolStringParam("AI 判定的简短依据"),
 		},
 	)
 }
 
 func memoryGateSubmitTool() llm.ToolDefinition {
 	return memorySubmitTool(
-		"提交本次短窗合批的候选长期记忆、发言者关系观察，以及当前会话进行状态。",
+		"提交本次短窗合批的候选长期记忆、发言者 AI 判定、机器人心情变化，以及当前会话进行状态。",
 		memoryGateMaxCandidates,
 		memoryCandidateSchema(
 			[]string{string(MemoryActionUpsert), string(MemoryActionForget)},
@@ -106,9 +103,10 @@ func memoryGateSubmitTool() llm.ToolDefinition {
 			[]string{string(MemoryVisibilitySession), string(MemoryVisibilityUser)},
 		),
 		map[string]any{
-			"speaker_ai":    memorySpeakerAISchema(),
-			"relationships": memoryRelationshipObservationSchema(),
-			"thread":        toolStringParam("可选：300 字以内更新本会话‘当前聊到哪、还有什么未决事项’的便签；无变化可留空"),
+			"speaker_ai":       memorySpeakerAISchema(),
+			"speaker_ai_batch": memorySpeakerAIBatchSchema(),
+			"mood_delta":       toolIntParam("这批对话整体对机器人心情的影响，-3 到 3，普通对话填 0", -3, 3),
+			"thread":           toolStringParam("可选：300 字以内更新本会话‘当前聊到哪、还有什么未决事项’的便签；无变化可留空"),
 		},
 	)
 }

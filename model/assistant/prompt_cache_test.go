@@ -62,7 +62,7 @@ func TestPromptCacheProbeIgnoresExpectedTailChurn(t *testing.T) {
 			{Role: llm.RoleSystem, Content: "稳定人设与规则"},
 			{Role: llm.RoleUser, Content: "[历史 2026-09-03 10:00:00] 小林: 旧问题"},
 			{Role: llm.RoleAssistant, Content: "旧回复", CacheBreakpoint: true},
-			{Role: llm.RoleSystem, Content: "关系等级：熟悉"},
+			{Role: llm.RoleSystem, Content: "当前发言者：小林"},
 			{Role: llm.RoleSystem, Content: clock},
 			{Role: llm.RoleUser, Content: "【当前需要回复的消息】新问题"},
 		}}
@@ -105,7 +105,7 @@ func TestReplyPresentationChangesOnlyPromptTail(t *testing.T) {
 	cfg := BotConfig{}.WithDefaults()
 	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "group-a", UserID: "alice", RawMessage: "test"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{}, "owner", "alice")
+	policy := RelationshipPolicyFor("owner", "alice")
 	var previous promptCachePayloadObservation
 	var firstHead string
 	for index, mode := range []replyDeliveryMode{replyDeliveryAuto, replyDeliverySingle} {
@@ -273,7 +273,7 @@ func TestReplyToolDefinitionsStableAcrossGroupSpeakers(t *testing.T) {
 	r := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)
 	definitions := func(user, role string) (string, string) {
 		event := MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: user, SelfID: "10000", SenderRole: role, Platform: PlatformOneBotV11}
-		policy := RelationshipPolicyFor(UserMemoryProfile{}, "10001", user)
+		policy := RelationshipPolicyFor("10001", user)
 		registry, err := r.newReplyAgentRegistry(context.Background(), r.ProfileConfig(""), event, policy, nil)
 		if err != nil {
 			t.Fatal(err)
@@ -299,10 +299,9 @@ func TestReplyToolDefinitionsStableAcrossGroupSpeakers(t *testing.T) {
 	}
 }
 
-// 主人和群友在同一个群里交替说话时，发给模型的工具定义、Agent system 和人设头部
-// 必须逐字相同：主人专属工具列在目录的「仅主人可用」里（agent.Config.OwnerTools），取自
-// 主人上一次回复时的快照，所以先让主人说一句。
-func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
+// 工具按当前权限给全，不同权限会产生不同的工具前缀。同一发言者再次说话时
+// 工具列表和稳定的系统消息仍要保持逐字一致。
+func TestReplyPrefixStableWithinToolScope(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
 	workDir := t.TempDir()
 	cfg := standardModeBotConfig()
@@ -340,35 +339,31 @@ func TestReplyPrefixSameForOwnerAndMember(t *testing.T) {
 		return builder.String(), req
 	}
 	firstOwner, _ := prefix("10001", "m0")
-	member, _ := prefix("20002", "m1")
+	member, memberReq := prefix("20002", "m1")
 	owner, ownerReq := prefix("10001", "m2")
-	if firstOwner != owner {
-		t.Fatal("owner prefix must be stable across the owner's own turns")
+	secondMember, _ := prefix("20002", "m3")
+	if firstOwner != owner || member != secondMember {
+		t.Fatal("each speaker's tool and system prefix must remain stable across turns")
 	}
-	if !strings.Contains(member, "仅主人可用") || !strings.Contains(member, "- write: ") {
-		t.Fatalf("member catalog must list owner tools as owner-only:\n%s", member)
-	}
-	if member != owner {
-		a, b := []rune(member), []rune(owner)
-		i := 0
-		for i < len(a) && i < len(b) && a[i] == b[i] {
-			i++
+	for _, prefix := range []string{owner, member} {
+		if strings.Contains(prefix, "<tools_catalog>") || strings.Contains(prefix, "- write: ") {
+			t.Fatal("native tool definitions should not duplicate a deferred catalog")
 		}
-		t.Fatalf("prefix diverges at rune %d:\nmember: %q\nowner:  %q", i, string(a[max(0, i-80):min(len(a), i+160)]), string(b[max(0, i-80):min(len(b), i+160)]))
 	}
 	if strings.Contains(member, promptTaskRepositoryWatch) {
 		t.Fatal("repository watch rule depends on the speaker and must stay in the tail")
 	}
-	// 主聊天的工具定义是核心层（send、search 族和对谁都一样的 codemode / read / bash /
-	// work 等）加按需目录的 tool_search / tools_execute；主人专属的 write / edit 只列在
-	// 目录的「仅主人可用」里，前缀对主人和群友完全一致。
-	for _, def := range ownerReq.Tools {
-		if def.Name == "write" || def.Name == "edit" {
-			t.Fatalf("owner-only %s must stay in the owner-only catalog, not the core tool definitions", def.Name)
+	for _, tc := range []struct {
+		req   llm.GenerateRequest
+		owner bool
+	}{{ownerReq, true}, {memberReq, false}} {
+		names := map[string]bool{}
+		for _, def := range tc.req.Tools {
+			names[def.Name] = true
 		}
-	}
-	if len(ownerReq.Tools) == 0 || len(ownerReq.Tools) > 9 {
-		t.Fatalf("expected compact primary tool surface (<=9 tools), got %d", len(ownerReq.Tools))
+		if names["write"] != tc.owner || names["edit"] != tc.owner || !names[dianaSocialFamilyName] || !names[dianaCronFamilyName] {
+			t.Fatalf("unexpected tool scope for owner=%v: %v", tc.owner, names)
+		}
 	}
 }
 

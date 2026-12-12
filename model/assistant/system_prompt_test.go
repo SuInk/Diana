@@ -132,7 +132,7 @@ func TestCustomPlaintextRulesAreKept(t *testing.T) {
 func TestGroupScopeFollowsWhoStartedTheTurn(t *testing.T) {
 	base := BotConfig{}.WithDefaults()
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, "1")
+	relationship := RelationshipPolicyFor(base.OwnerID, "1")
 	prompt := func(event MessageEvent) string {
 		return runtime.systemPromptWithRelationshipAndAgentTools(event, nil, false, relationship, true, nil)
 	}
@@ -234,7 +234,7 @@ func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T
 		Time:       1700000000,
 		RawMessage: "那个双平台绑定验证码发一下",
 	}
-	rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(privateEvent), UserMemoryProfile{Favorability: 0}, privateEvent.UserID)
+	rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(privateEvent), privateEvent.UserID)
 	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(privateEvent, nil, false, rel, true, nil)
 
 	if !strings.Contains(head, promptPrivateScope) {
@@ -265,8 +265,8 @@ func TestPrivateChatScopeIsExplicitAndAvoidsGroupMisleadingPhrasing(t *testing.T
 	earlier := privateEvent
 	earlier.MessageID = "m-private-0"
 	earlier.Time = privateEvent.Time - 10
-	earlier.RawMessage = "查询好感度"
-	earlier.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "查询好感度"}}}
+	earlier.RawMessage = "查看我的画像"
+	earlier.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": "查看我的画像"}}}
 	privateEvent.carryOver = []MessageEvent{earlier}
 	privateEvent.carryOverSet = true
 	burst := pendingEarlierMessagesPrompt(cfg, privateEvent, nil)
@@ -319,7 +319,7 @@ func TestPrivatePromptOverridesTakePrecedence(t *testing.T) {
 	}.WithDefaults()
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindPrivate, ProfileID: "bot-a", UserID: "u1", RawMessage: "你好"}
-	rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), UserMemoryProfile{}, event.UserID)
+	rel := RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(event), event.UserID)
 	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, rel, true, nil)
 	for _, want := range []string{"自定义私聊场景", "自定义静默规则", "自定义历史格式", "自定义身份规则"} {
 		if !strings.Contains(head, want) {

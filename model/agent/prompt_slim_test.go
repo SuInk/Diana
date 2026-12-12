@@ -63,12 +63,12 @@ func TestSharedDeferredCatalogCompactsNonFeaturedTools(t *testing.T) {
 
 func TestRenderExtensionsPromptCompact(t *testing.T) {
 	got := RenderExtensionsPrompt([]ExtensionState{
-		{ID: "p1", Name: "群聊关系图", Kind: ExtensionKindBuiltin, Enabled: true},
+		{ID: "p1", Name: "群聊词云", Kind: ExtensionKindBuiltin, Enabled: true},
 		{ID: "p2", Name: "联网搜索", Kind: ExtensionKindBuiltin, Enabled: true},
 		{ID: "p3", Name: "AI 图片检测", Kind: ExtensionKindBuiltin, Enabled: false},
 		{ID: "m1", Name: "luckin", Kind: ExtensionKindMCP, Enabled: true},
 	})
-	for _, want := range []string{"【扩展状态】", "已启用插件：群聊关系图、联网搜索", "未启用插件：AI 图片检测", "MCP：luckin(启用)", "list_capabilities"} {
+	for _, want := range []string{"【扩展状态】", "已启用插件：群聊词云、联网搜索", "未启用插件：AI 图片检测", "MCP：luckin(启用)", "list_capabilities"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("compact extensions prompt missing %q: %s", want, got)
 		}

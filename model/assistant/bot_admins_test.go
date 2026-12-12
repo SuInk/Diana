@@ -64,7 +64,7 @@ func TestAdminIdentityIsSeparateFromOwner(t *testing.T) {
 		if cfg.IsOwnerEvent(event) != test.owner || cfg.IsAdminEvent(event) != test.admin || cfg.IsManagerEvent(event) != test.manager {
 			t.Fatalf("%s: owner=%v admin=%v manager=%v", test.user, cfg.IsOwnerEvent(event), cfg.IsAdminEvent(event), cfg.IsManagerEvent(event))
 		}
-		policy := relationshipPolicyForEvent(cfg, UserMemoryProfile{}, event)
+		policy := relationshipPolicyForEvent(cfg, event)
 		if policy.Owner != test.owner || policy.Admin != test.admin || policy.Manages() != test.manager {
 			t.Fatalf("%s: policy=%+v", test.user, policy)
 		}
@@ -133,7 +133,7 @@ func TestAdminGetsManagementToolsButNotAdminManagement(t *testing.T) {
 		{adminTestUser, false, false, false, false},
 	} {
 		event := adminTestEvent(test.user)
-		policy := relationshipPolicyForEvent(r.ProfileConfig("a"), UserMemoryProfile{}, event)
+		policy := relationshipPolicyForEvent(r.ProfileConfig("a"), event)
 		registry, err := r.newAgentRegistry(context.Background(), r.ProfileConfig("a"), event, policy)
 		if err != nil {
 			t.Fatal(err)

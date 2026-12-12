@@ -62,3 +62,18 @@ func parsePlainTextReplyOutput(raw string) (text string, silent bool, silentReas
 	}
 	return cleaned, false, ""
 }
+
+const pendingLookupFeedback = "<system_note>上一条没有发出，本轮还没调用查询工具。先看本轮状态，功能已下线或工具不支持就如实说明，不要说已经查过。能查询就现在调用对应工具，得到结果再完整回答，不要让对方继续等。</system_note>"
+
+// 只匹配最后一句明确表示自己马上要查、让对方等的短句。单独的「稍等」、
+// 转述、问句和后面已经给出结果的回复不算。具体调用哪个工具仍由模型决定。
+var pendingLookupPattern = regexp.MustCompile(
+	`(?:^|[\s，,。！!…])(?:(?:稍等|等我|等一下)[啊哈下]?[，,\s]*我?|我)` +
+		`(?:这就|现在|先|再|来|去|帮你|给你){0,3}(?:查查|翻翻|搜搜|找找|查一查|翻一翻|搜一搜|找一找|[查翻搜找](?:一下|下)?)` +
+		`(?:记录|历史|资料|聊天记录)?[啊哦哈呀]?(?:[，,\s]*(?:稍等|等我|等一下)[啊哈下]?)?[。！!…~～.\s]*$`)
+
+func pendingLookup(text string) bool {
+	text = strings.ReplaceAll(text, "<diana-message/>", "\n")
+	text = strings.ReplaceAll(text, "<diana-br/>", "\n")
+	return pendingLookupPattern.MatchString(text)
+}

@@ -51,49 +51,37 @@ type MemoryLedgerPortraitChange struct {
 	Source     string `json:"source,omitempty"`
 }
 
-// MemoryLedgerFavorabilityChange 记录本次任务落库的一条好感度变化。
-type MemoryLedgerFavorabilityChange struct {
-	UserID      string `json:"user_id"`
-	SenderName  string `json:"sender_name,omitempty"`
-	BeforeScore int    `json:"before_score"`
-	AfterScore  int    `json:"after_score"`
-	Delta       int    `json:"delta"`
-	Reason      string `json:"reason,omitempty"`
-}
-
 // MemoryLedgerRecord 是后台短窗合批与做梦深整的持久化账本行。
 type MemoryLedgerRecord struct {
-	ID                      int64                            `json:"id"`
-	BotProfileID            string                           `json:"bot_profile_id,omitempty"`
-	Session                 string                           `json:"session"`
-	ChatKind                string                           `json:"chat_kind"`
-	GroupID                 string                           `json:"group_id,omitempty"`
-	Stage                   string                           `json:"stage"`
-	Manual                  bool                             `json:"manual,omitempty"`
-	Status                  string                           `json:"status"`
-	TriggerReason           string                           `json:"trigger_reason,omitempty"`
-	MessageCount            int                              `json:"message_count"`
-	WindowStart             time.Time                        `json:"window_start,omitempty"`
-	WindowEnd               time.Time                        `json:"window_end,omitempty"`
-	Participants            []MemoryLedgerParticipant        `json:"participants"`
-	MemoryChanges           []MemoryLedgerMemoryChange       `json:"memory_changes"`
-	MemoryChangeCount       int                              `json:"memory_change_count"`
-	PortraitChanges         []MemoryLedgerPortraitChange     `json:"portrait_changes"`
-	PortraitChangeCount     int                              `json:"portrait_change_count"`
-	FavorabilityChanges     []MemoryLedgerFavorabilityChange `json:"favorability_changes"`
-	FavorabilityChangeCount int                              `json:"favorability_change_count"`
-	MoodDelta               int                              `json:"mood_delta,omitempty"`
-	StyleUpdated            bool                             `json:"style_updated,omitempty"`
-	StylePreview            string                           `json:"style_preview,omitempty"`
-	Model                   string                           `json:"model,omitempty"`
-	InputTokens             int64                            `json:"input_tokens"`
-	CachedInputTokens       int64                            `json:"cached_input_tokens"`
-	OutputTokens            int64                            `json:"output_tokens"`
-	TotalTokens             int64                            `json:"total_tokens"`
-	DurationMS              int64                            `json:"duration_ms"`
-	SummaryNote             string                           `json:"summary_note,omitempty"`
-	Error                   string                           `json:"error,omitempty"`
-	CreatedAt               time.Time                        `json:"created_at"`
+	ID                  int64                        `json:"id"`
+	BotProfileID        string                       `json:"bot_profile_id,omitempty"`
+	Session             string                       `json:"session"`
+	ChatKind            string                       `json:"chat_kind"`
+	GroupID             string                       `json:"group_id,omitempty"`
+	Stage               string                       `json:"stage"`
+	Manual              bool                         `json:"manual,omitempty"`
+	Status              string                       `json:"status"`
+	TriggerReason       string                       `json:"trigger_reason,omitempty"`
+	MessageCount        int                          `json:"message_count"`
+	WindowStart         time.Time                    `json:"window_start,omitempty"`
+	WindowEnd           time.Time                    `json:"window_end,omitempty"`
+	Participants        []MemoryLedgerParticipant    `json:"participants"`
+	MemoryChanges       []MemoryLedgerMemoryChange   `json:"memory_changes"`
+	MemoryChangeCount   int                          `json:"memory_change_count"`
+	PortraitChanges     []MemoryLedgerPortraitChange `json:"portrait_changes"`
+	PortraitChangeCount int                          `json:"portrait_change_count"`
+	MoodDelta           int                          `json:"mood_delta,omitempty"`
+	StyleUpdated        bool                         `json:"style_updated,omitempty"`
+	StylePreview        string                       `json:"style_preview,omitempty"`
+	Model               string                       `json:"model,omitempty"`
+	InputTokens         int64                        `json:"input_tokens"`
+	CachedInputTokens   int64                        `json:"cached_input_tokens"`
+	OutputTokens        int64                        `json:"output_tokens"`
+	TotalTokens         int64                        `json:"total_tokens"`
+	DurationMS          int64                        `json:"duration_ms"`
+	SummaryNote         string                       `json:"summary_note,omitempty"`
+	Error               string                       `json:"error,omitempty"`
+	CreatedAt           time.Time                    `json:"created_at"`
 }
 
 // MemoryLedgerFilter 控制控制台账本的筛选与翻页。
@@ -118,19 +106,18 @@ type MemoryLedgerFilter struct {
 
 // MemoryLedgerSummary 汇总筛选范围内的短窗与做梦开销和产出。
 type MemoryLedgerSummary struct {
-	TotalRuns           int   `json:"total_runs"`
-	WindowRuns          int   `json:"window_runs"`
-	DreamRuns           int   `json:"dream_runs"`
-	AppliedRuns         int   `json:"applied_runs"`
-	FailedRuns          int   `json:"failed_runs"`
-	MemoryChanges       int   `json:"memory_changes"`
-	PortraitChanges     int   `json:"portrait_changes"`
-	FavorabilityChanges int   `json:"favorability_changes"`
-	StyleUpdates        int   `json:"style_updates"`
-	InputTokens         int64 `json:"input_tokens"`
-	CachedInputTokens   int64 `json:"cached_input_tokens"`
-	OutputTokens        int64 `json:"output_tokens"`
-	TotalTokens         int64 `json:"total_tokens"`
+	TotalRuns         int   `json:"total_runs"`
+	WindowRuns        int   `json:"window_runs"`
+	DreamRuns         int   `json:"dream_runs"`
+	AppliedRuns       int   `json:"applied_runs"`
+	FailedRuns        int   `json:"failed_runs"`
+	MemoryChanges     int   `json:"memory_changes"`
+	PortraitChanges   int   `json:"portrait_changes"`
+	StyleUpdates      int   `json:"style_updates"`
+	InputTokens       int64 `json:"input_tokens"`
+	CachedInputTokens int64 `json:"cached_input_tokens"`
+	OutputTokens      int64 `json:"output_tokens"`
+	TotalTokens       int64 `json:"total_tokens"`
 }
 
 // MemoryLedgerStore 是 StructuredMemoryStore 的可选扩展能力，记录并查询整理账本。

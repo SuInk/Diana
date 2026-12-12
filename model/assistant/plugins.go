@@ -480,7 +480,7 @@ func NewDefaultPluginManager() *PluginManager {
 		NewRepositoryWatchPlugin(nil),
 		NewRepositoryPublishPlugin(nil),
 		NewRSSWatchPlugin(nil),
-		NewGroupRelationsPlugin(),
+		NewGroupWordCloudPlugin(),
 		NewStickerPlugin(),
 		NewCallPlugin(),
 		NewQQJoinApprovalPlugin(),

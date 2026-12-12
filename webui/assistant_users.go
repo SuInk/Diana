@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -49,8 +48,8 @@ func (h *BotHandler) editAssistantUser(c *gin.Context) {
 	}
 	remove := c.Request.Method == http.MethodDelete
 	if !remove {
-		if p.Favorability < assistant.MinimumFavorability || p.Favorability > assistant.MaximumFavorability || len([]rune(p.DisplayName)) > 200 || len(p.Memories) > 20 || len(p.Portrait) > 100 {
-			c.JSON(http.StatusBadRequest, gin.H{"error": "昵称、好感度或记忆条数超出限制"})
+		if len([]rune(p.DisplayName)) > 200 || len(p.Memories) > 20 || len(p.Portrait) > 100 {
+			c.JSON(http.StatusBadRequest, gin.H{"error": "昵称长度、画像或记忆条数超出限制"})
 			return
 		}
 		for _, item := range p.Memories {
@@ -95,7 +94,6 @@ func (h *BotHandler) editAssistantUser(c *gin.Context) {
 }
 
 type assistantLinkedUserSummary struct {
-	Favorability  int `json:"favorability"`
 	MessageCount  int `json:"message_count"`
 	PortraitCount int `json:"portrait_count"`
 	AccountCount  int `json:"account_count"`
@@ -105,10 +103,9 @@ type assistantUserSummary struct {
 	assistant.UserMemoryProfile
 	// MemoryCount 数的是原始发言缓冲（profile.Memories），不是长期记忆。真正的
 	// 长期记忆条数在 StructuredMemoryCount 里。
-	MemoryCount           int  `json:"memory_count"`
-	StructuredMemoryCount int  `json:"structured_memory_count"`
-	PortraitCount         int  `json:"portrait_count"`
-	MergedFavorability    *int `json:"merged_favorability,omitempty"`
+	MemoryCount           int `json:"memory_count"`
+	StructuredMemoryCount int `json:"structured_memory_count"`
+	PortraitCount         int `json:"portrait_count"`
 }
 
 type assistantUsersResponse struct {
@@ -122,22 +119,20 @@ type assistantUsersResponse struct {
 }
 
 type assistantUserDetailResponse struct {
-	Profile             assistant.UserMemoryProfile        `json:"profile"`
-	FavorabilityChanges []assistant.UserFavorabilityChange `json:"favorability_changes"`
-	// PortraitFields 是画像的栏目表，控制台按它排版并显示空栏，不必自己再抄一份
-	// 字段到中文的映射。
+	Profile assistant.UserMemoryProfile `json:"profile"`
+	// PortraitFields 提供画像各栏的中文名称、含义和容量。
 	PortraitFields []assistant.PortraitFieldSpec `json:"portrait_fields"`
 	// StructuredMemories 才是门控器写出来的长期记忆。Profile.Memories 是原始发言
 	// 的环形缓冲，只留给排查用，控制台按「最近发言」显示。
 	StructuredMemories []assistant.StructuredMemoryItem `json:"structured_memories"`
-	// LinkedSummary 在该账号存在跨平台关联账号时，展示运行时按同一个人合并后的好感度、
-	// 消息总数与画像条数；编辑表单仍只修改当前机器人下这一个账号的原值。
+	// LinkedSummary 汇总跨平台关联账号的消息总数与画像条数。
+	// 编辑表单只修改当前机器人下的单个账号。
 	LinkedSummary *assistantLinkedUserSummary `json:"linked_summary,omitempty"`
 }
 
-func linkedIdentityGroup(profile assistant.UserMemoryProfile, links []assistant.IdentityAccount) (*assistant.IdentityAccount, []assistant.IdentityAccount) {
+func linkedIdentityAccounts(profile assistant.UserMemoryProfile, links []assistant.IdentityAccount) []assistant.IdentityAccount {
 	if len(links) == 0 || strings.TrimSpace(profile.UserID) == "" {
-		return nil, nil
+		return nil
 	}
 	var self *assistant.IdentityAccount
 	for i := range links {
@@ -152,7 +147,7 @@ func linkedIdentityGroup(profile assistant.UserMemoryProfile, links []assistant.
 		break
 	}
 	if self == nil || strings.TrimSpace(self.PersonID) == "" {
-		return nil, nil
+		return nil
 	}
 	others := make([]assistant.IdentityAccount, 0)
 	for _, item := range links {
@@ -164,17 +159,14 @@ func linkedIdentityGroup(profile assistant.UserMemoryProfile, links []assistant.
 		}
 		others = append(others, item)
 	}
-	if len(others) == 0 {
-		return nil, nil
-	}
-	return self, others
+	return others
 }
 
 func (h *BotHandler) linkedUserSummary(ctx context.Context, profile assistant.UserMemoryProfile, links []assistant.IdentityAccount) *assistantLinkedUserSummary {
 	if h.sqlite == nil {
 		return nil
 	}
-	_, others := linkedIdentityGroup(profile, links)
+	others := linkedIdentityAccounts(profile, links)
 	if len(others) == 0 {
 		return nil
 	}
@@ -185,83 +177,12 @@ func (h *BotHandler) linkedUserSummary(ctx context.Context, profile assistant.Us
 			linkedProfiles = append(linkedProfiles, other)
 		}
 	}
-	merged := assistant.MergeLinkedUserProfiles(profile, true, linkedProfiles)
+	merged := assistant.MergeLinkedUserProfiles(profile, linkedProfiles)
 	return &assistantLinkedUserSummary{
-		Favorability:  merged.Favorability,
 		MessageCount:  merged.MessageCount,
 		PortraitCount: len(merged.Portrait),
 		AccountCount:  1 + len(others),
 	}
-}
-
-// mergedFavorabilityChanges 读取当前账号及其跨平台关联账号的好感度变更明细，
-// 附带来源平台标签按时间新到旧合并，方便在人员详情页对照顶部「合并好感」排查。
-func (h *BotHandler) mergedFavorabilityChanges(ctx context.Context, profile assistant.UserMemoryProfile, links []assistant.IdentityAccount, limit int) ([]assistant.UserFavorabilityChange, error) {
-	self, others := linkedIdentityGroup(profile, links)
-	if len(others) == 0 {
-		changes, err := h.sqlite.ListUserFavorabilityChangesExact(ctx, profile.BotProfileID, profile.UserID, limit)
-		if err != nil {
-			return nil, err
-		}
-		if changes == nil {
-			return []assistant.UserFavorabilityChange{}, nil
-		}
-		return changes, nil
-	}
-	type changeSource struct {
-		profileID string
-		userID    string
-		platform  string
-	}
-	sources := make([]changeSource, 0, 2+len(others))
-	sources = append(sources, changeSource{
-		profileID: profile.BotProfileID,
-		userID:    profile.UserID,
-		platform:  self.Platform,
-	})
-	if strings.TrimSpace(self.ProfileID) != strings.TrimSpace(profile.BotProfileID) {
-		sources = append(sources, changeSource{
-			profileID: self.ProfileID,
-			userID:    self.UserID,
-			platform:  self.Platform,
-		})
-	}
-	for _, account := range others {
-		sources = append(sources, changeSource{
-			profileID: account.ProfileID,
-			userID:    account.UserID,
-			platform:  account.Platform,
-		})
-	}
-	seen := make(map[int64]bool)
-	merged := make([]assistant.UserFavorabilityChange, 0, limit)
-	for _, source := range sources {
-		items, err := h.sqlite.ListUserFavorabilityChangesExact(ctx, source.profileID, source.userID, limit)
-		if err != nil {
-			return nil, err
-		}
-		platform := assistant.IdentityPlatformDisplayName(source.platform)
-		for _, item := range items {
-			if item.ID > 0 {
-				if seen[item.ID] {
-					continue
-				}
-				seen[item.ID] = true
-			}
-			item.Platform = platform
-			merged = append(merged, item)
-		}
-	}
-	sort.SliceStable(merged, func(i, j int) bool {
-		if !merged[i].CreatedAt.Equal(merged[j].CreatedAt) {
-			return merged[i].CreatedAt.After(merged[j].CreatedAt)
-		}
-		return merged[i].ID > merged[j].ID
-	})
-	if len(merged) > limit {
-		merged = merged[:limit]
-	}
-	return merged, nil
 }
 
 // listAssistantUsers 返回机器人记住的人员画像列表，供控制台人员管理使用。
@@ -292,7 +213,6 @@ func (h *BotHandler) listAssistantUsers(c *gin.Context) {
 			memoryCounts[profileID] = counts
 		}
 	}
-	links, _ := h.sqlite.ListIdentityLinks(c.Request.Context())
 	users := make([]assistantUserSummary, 0, len(profiles))
 	for _, profile := range profiles {
 		summary := assistantUserSummary{
@@ -300,10 +220,6 @@ func (h *BotHandler) listAssistantUsers(c *gin.Context) {
 			MemoryCount:           len(profile.Memories),
 			StructuredMemoryCount: memoryCounts[profile.BotProfileID][profile.UserID],
 			PortraitCount:         len(profile.Portrait),
-		}
-		if linked := h.linkedUserSummary(c.Request.Context(), profile, links); linked != nil {
-			score := linked.Favorability
-			summary.MergedFavorability = &score
 		}
 		// 列表只要条数，正文放在详情接口，避免人员多时响应过大。
 		summary.Memories = nil
@@ -321,7 +237,7 @@ func (h *BotHandler) listAssistantUsers(c *gin.Context) {
 	})
 }
 
-// getAssistantUser 返回单个人员的长期记忆与好感度变更历史。
+// getAssistantUser 返回单个人员的画像与长期记忆。
 func (h *BotHandler) getAssistantUser(c *gin.Context) {
 	if h.sqlite == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "人员画像存储未配置"})
@@ -341,11 +257,6 @@ func (h *BotHandler) getAssistantUser(c *gin.Context) {
 		return
 	}
 	links, _ := h.sqlite.ListIdentityLinks(c.Request.Context())
-	changes, err := h.mergedFavorabilityChanges(c.Request.Context(), profile, links, 50)
-	if err != nil {
-		h.writeError(c, http.StatusInternalServerError, "users_get", err, userID, nil)
-		return
-	}
 	if profile.Memories == nil {
 		profile.Memories = []assistant.UserMemoryItem{}
 	}
@@ -362,17 +273,16 @@ func (h *BotHandler) getAssistantUser(c *gin.Context) {
 	}
 	linkedSummary := h.linkedUserSummary(c.Request.Context(), profile, links)
 	c.JSON(http.StatusOK, assistantUserDetailResponse{
-		Profile:             profile,
-		FavorabilityChanges: changes,
-		PortraitFields:      assistant.PortraitFieldSpecs(),
-		StructuredMemories:  memories,
-		LinkedSummary:       linkedSummary,
+		Profile:            profile,
+		PortraitFields:     assistant.PortraitFieldSpecs(),
+		StructuredMemories: memories,
+		LinkedSummary:      linkedSummary,
 	})
 }
 
 // clearAssistantUserMemories 清空一个人身上的长期记忆，或只清其中一条。
 //
-// 人员记录本身不动：好感度、画像和原始发言缓冲都留着。要连人一起删走
+// 人员记录本身不动：画像和原始发言缓冲都留着。要连人一起删走
 // DELETE /users/:id。
 func (h *BotHandler) clearAssistantUserMemories(c *gin.Context) {
 	if h.sqlite == nil {

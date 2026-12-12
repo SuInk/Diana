@@ -14,22 +14,9 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-func TestRelationRenderDependenciesReportFontAndBrowserSeparately(t *testing.T) {
-	browser := ResolverDependency{
-		Name:      browserDependencyName,
-		Available: true,
-		Path:      "/test/chrome",
-		Version:   "Chromium test",
-	}
-	deps := RelationRenderDependencies([]ResolverDependency{browser})
-	if len(deps) != 2 {
+func TestWordCloudDependenciesOnlyRequireFont(t *testing.T) {
+	if deps := WordCloudDependencies(); len(deps) != 1 || deps[0].Name != cjkFontDependencyName {
 		t.Fatalf("dependencies=%#v", deps)
-	}
-	if deps[0].Name != relationFontDependencyName {
-		t.Fatalf("first dependency should report the font path: %#v", deps[0])
-	}
-	if deps[1].Name != browserDependencyName || !deps[1].Available || deps[1].Path != browser.Path {
-		t.Fatalf("browser probe was not preserved: %#v", deps[1])
 	}
 }
 

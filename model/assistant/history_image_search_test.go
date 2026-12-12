@@ -196,7 +196,7 @@ func TestRefreshMessageImageSearchTextStopsWhenMediaRevisionIsStale(t *testing.T
 func TestHistoryToolKeepsMessageIDsOutOfReplies(t *testing.T) {
 	base := BotConfig{}.WithDefaults()
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, "1")
+	relationship := RelationshipPolicyFor(base.OwnerID, "1")
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"}
 	prompt := runtime.systemPromptWithRelationshipAndAgentTools(event, nil, false, relationship, true, nil)
 	if !strings.Contains(prompt, promptInternalIdentifiers) {

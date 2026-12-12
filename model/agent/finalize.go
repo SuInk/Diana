@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"strings"
 	"unicode/utf8"
 
@@ -401,6 +402,8 @@ func (r *Runner) turnDefinitions(imagePending bool) []llm.ToolDefinition {
 	if r.cfg.PlainTextReplyMode && !r.cfg.PlainTextAllowSendTool {
 		return definitions
 	}
+	// send 由 Runner 解释，注册表同名项不能再给模型第二份相冲突的定义。
+	definitions = slices.DeleteFunc(definitions, func(def llm.ToolDefinition) bool { return def.Name == finalizeToolName })
 	return append(definitions, finalizeToolDefinitionForConfig(r.cfg, imagePending))
 }
 

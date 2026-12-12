@@ -16,7 +16,7 @@ THEMES = [
     ("outbound", r"outbound|sendOutgoing|sendChunk|delivery|deliverMessage|broadcast|relayMessage|sendText|sendImage|sendVoice|typing|notice|replyMerge|chunk"),
     ("inbound", r"inbound|ingest|enqueue|dequeue|processMessage|handleEvent|onMessage|queueItem|gap"),
     ("llm", r"llm|prompt|completion|chatEvent|buildMessage|messageHistory|contextHistory|token|budget|modelConfig|provider"),
-    ("memory", r"memory|recall|semantic|notebook|persona|worldBook|favorability|relationship|portrait"),
+    ("memory", r"memory|recall|semantic|notebook|persona|worldBook|relationship|portrait"),
     ("image", r"image|avatar|sticker|ocr|media|voice|audio|video"),
     ("tool", r"tool|plugin|agent|schedule|reminder|subscribe|repository|skill"),
 ]

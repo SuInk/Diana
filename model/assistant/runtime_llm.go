@@ -492,7 +492,7 @@ func (r *Runtime) runLLMRouterProviderWithRetry(ctx context.Context, retryTransi
 	roles := r.modelRolesForContext(ctx)
 	// 旁路调用以前一律按 intent 分组取候选，用途自己归在哪一组不起作用——因为
 	// 「本次调用的分组」排在「用途归属的分组」前面。后台生成拆出来之后这条必须
-	// 改：不然记忆抽取、好感度评估照样落在意图识别那一档上，拆了等于没拆。
+	// 改：不然记忆抽取照样落在意图识别那一档上，拆了等于没拆。
 	group := llm.GroupIntent
 	if owner := ModelBindingGroupOf(llmUsagePurposeFromContext(ctx)); owner != "" {
 		group = owner
@@ -666,7 +666,7 @@ func (r *Runtime) systemPrompt(event MessageEvent, pluginResponses []PluginRespo
 }
 
 func (r *Runtime) systemPromptWithMode(event MessageEvent, pluginResponses []PluginResponse, proactiveTriggered bool) string {
-	return r.systemPromptWithRelationship(event, pluginResponses, proactiveTriggered, relationshipPolicyForEvent(r.effectiveConfigForEvent(event), UserMemoryProfile{}, event))
+	return r.systemPromptWithRelationship(event, pluginResponses, proactiveTriggered, relationshipPolicyForEvent(r.effectiveConfigForEvent(event), event))
 }
 
 func (r *Runtime) systemPromptWithRelationship(event MessageEvent, pluginResponses []PluginResponse, proactiveTriggered bool, relationship RelationshipPolicy) string {
@@ -759,7 +759,7 @@ func (r *Runtime) systemPromptWithRelationshipAndAgentTools(event MessageEvent, 
 //   - head 只依赖机器人配置、本群配置和本轮注册的工具：同一个群里不管谁说话、
 //     说什么，它逐字节相同。它作为第一条 system 消息发出，供应商的前缀缓存
 //     （tools → system → messages）从它开始命中，后面的历史才有机会一起命中。
-//   - tail 随「谁在说话、这条说了什么」变化：权限档位、主人专属工具规则、群聊场景
+//   - tail 随「谁在说话、这条说了什么」变化：发言者身份、主人专属工具规则、群聊场景
 //     （被点名 / 主动接话）、主动接话与闲聊插话说明、换行分条、插件结果为准、发言者
 //     昵称、命中的别名、时段与心情语气、语气锚点。它由调用方作为独立 system
 //     消息放在历史之后、当前消息之前。以前这段直接拼在同一条 system 里，换一个
@@ -776,9 +776,7 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 	// 工具用法提示跟着工具面走：管理员拿到主人那套工具，提示也按主人给。
 	tools := relationship.toolScope()
 	var builder strings.Builder
-	// tail 收集随发言者权限档位变化的段落（主人专属工具规则、按好感度解锁的日程
-	// 工具规则）。注入条件保持原样，只是不写进 head：夹在中间会让它后面几千 token
-	// 的稳定规则永远命中不了供应商的前缀缓存。
+	// 随发言者身份变化的规则放在尾部，避免打断稳定的前缀缓存。
 	var tail strings.Builder
 	// speakerRules 收随发言者变化的工具规则，在尾部单独成段（见 speakerToolRulesBlock）。
 	var speakerRules strings.Builder
@@ -880,9 +878,6 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 		dst := placeInto(&toolRulesBuf, dianaChatHistoryToolName, dianaHistoryImagesToolName)
 		appendPromptSection(dst, cfg.prompt(promptInternalIdentifiersSpec))
 	}
-	if agentEnabled && tools.Owner && hasTool("relationship") {
-		speakerRules.WriteString("\n" + cfg.prompt(promptOwnerRelationshipTargetSpec))
-	}
 	if agentEnabled && tools.Owner && hasAnyTool("tasks", "reminder", dianaSubscriptionToolName) {
 		speakerRules.WriteString("\n" + cfg.prompt(promptOwnerTaskTargetSpec))
 	}
@@ -931,7 +926,7 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 	case EventKindPrivate:
 		appendPromptSection(&historyBuf, cfg.prompt(promptPrivateScopeSpec))
 	}
-	appendPromptSection(&historyBuf, cfg.prompt(promptRelationshipTierSpec)+identityAuthorityPrompt(event, cfg))
+	appendPromptSection(&historyBuf, identityAuthorityPrompt(event, cfg))
 	appendPromptSection(&historyBuf, cfg.prompt(promptLongTermMemorySpec))
 	historyBuf.WriteString("\n" + structuredMemoryTimeRule + capabilityPermissionRule)
 	appendPromptSection(&historyBuf, cfg.prompt(promptMessageAddressingSpec))

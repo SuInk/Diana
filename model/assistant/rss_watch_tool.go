@@ -162,7 +162,7 @@ func (t *dianaRSSWatchTool) Run(ctx context.Context, input map[string]any) (stri
 	switch operation {
 	case "create", "add":
 		// 额度按被代建的人算，和周期查询、一次性提醒同一个口径：主人替别人建，
-		// 占的是对方的名额，上限也看对方的好感度，不能借主人的 50 个绕过去。
+		// 占的是对方的名额，上限也按对方的身份计算，不能借主人的 50 个绕过去。
 		targetEvent := t.event
 		targetEvent.UserID = targetID
 		if err := t.runtime.ensureRecurringTaskCapacity(targetEvent, t.runtime.relationshipPolicy(ctx, targetEvent).personalScheduleLimit()); err != nil {
@@ -255,7 +255,7 @@ func (r *Runtime) ensureRecurringTaskCapacity(event MessageEvent, limit int) err
 		return fmt.Errorf("当前未启用定时任务存储")
 	}
 	if limit <= 0 {
-		return fmt.Errorf("当前关系等级没有个人定时订阅权限")
+		return fmt.Errorf("当前没有个人定时订阅额度")
 	}
 	r.reminderMu.Lock()
 	defer r.reminderMu.Unlock()
@@ -278,7 +278,7 @@ func (r *Runtime) activeRecurringTaskCount(items []Reminder, event MessageEvent)
 }
 
 // taskCountsTowardQuota 报告一条任务算不算进 event.UserID 在这台机器人上的额度。
-// 上限来自好感度，而好感度是按机器人各记各的，所以名额也按机器人分：在 A 上
+// 名额按机器人分开计算，在 A 上
 // 建的任务不能吃掉 B 给的名额。没有归属的老任务按 sameBotAsEvent 算在每台头上，
 // 宁可少给名额也不多给。
 func (r *Runtime) taskCountsTowardQuota(item Reminder, event MessageEvent) bool {

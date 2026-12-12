@@ -84,7 +84,7 @@ func (cfg BotConfig) IsAdminEvent(event MessageEvent) bool {
 }
 
 // IsManagerEvent 报告发送者有没有管理权限：主人或管理员。宿主命令、插件、配置、扩展
-// 这类管理入口用它；好感度、人设、通知、额度这类主人关系仍然只认 IsOwnerEvent。
+// 这类管理入口用它；人设、通知、额度这类主人关系仍然只认 IsOwnerEvent。
 func (cfg BotConfig) IsManagerEvent(event MessageEvent) bool {
 	return cfg.IsOwnerEvent(event) || cfg.IsAdminEvent(event)
 }
@@ -131,10 +131,10 @@ func callerIdentityForEvent(cfg BotConfig, event MessageEvent) agent.CallerIdent
 	return identity
 }
 
-func relationshipPolicyForEvent(cfg BotConfig, profile UserMemoryProfile, event MessageEvent) RelationshipPolicy {
+func relationshipPolicyForEvent(cfg BotConfig, event MessageEvent) RelationshipPolicy {
 	admin := cfg.IsAdminEvent(event)
 	cfg.OwnerID = cfg.OwnerIDForEvent(event)
-	policy := RelationshipPolicyForConfig(cfg, profile, event.UserID)
+	policy := RelationshipPolicyForConfig(cfg, event.UserID)
 	policy.Admin = admin && !policy.Owner
 	return policy
 }

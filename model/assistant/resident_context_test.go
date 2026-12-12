@@ -139,4 +139,19 @@ func TestResidentContextIncludesAgentFootprint(t *testing.T) {
 	if block := residentBlock(other, ResidentBlockAgentPrompt); !strings.Contains(block.Note, "别处") {
 		t.Fatalf("fallback note = %q", block.Note)
 	}
+
+	primaryCfg, _ := prepareChatGatewayRun(nil, agent.Config{CoreTools: []string{"common"}}, registry, false)
+	primary, err := agent.NewRunner(&scopeRouteProvider{}, primaryCfg, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	runtime.rememberAgentFootprint(MessageEvent{Kind: EventKindGroup, ProfileID: "bot-a", GroupID: "123456"}, primary)
+	snapshot = runtime.ResidentContextForGroup(context.Background(), "bot-a", "123456")
+	tools = residentBlock(snapshot, ResidentBlockAgentTools)
+	if tools.Content != "common\nrare\nsend" || tools.Tokens != llm.EstimateToolDefinitionsTokens(primary.ToolDefinitions()) {
+		t.Fatalf("primary chat tools block = %#v", tools)
+	}
+	if block := residentBlock(snapshot, ResidentBlockAgentPrompt); strings.Contains(block.Content, "<tools_catalog>") {
+		t.Fatalf("unexpected deferred catalog in primary chat: %#v", block)
+	}
 }

@@ -317,20 +317,3 @@ func insertHeadHTML(page, css string) string {
 	}
 	return page[:insertion] + css + page[insertion:]
 }
-
-// The Go raster path uses one font and no complex shaping. Route these labels
-// to Chromium instead of producing disconnected letters or missing glyphs.
-func relationTextNeedsBrowser(font *sfnt.Font, text string) bool {
-	for _, r := range text {
-		if unicode.IsSpace(r) || unicode.IsControl(r) {
-			continue
-		}
-		if unicode.In(r, unicode.Arabic, unicode.Hebrew, unicode.Thai, unicode.Devanagari, unicode.Bengali, unicode.Tamil) || unicode.IsMark(r) || unicode.Is(unicode.Cf, r) || (r >= 0x1f000 && r <= 0x1faff) {
-			return true
-		}
-		if !fontCoversGlyphs(font, []rune{r}) {
-			return true
-		}
-	}
-	return false
-}

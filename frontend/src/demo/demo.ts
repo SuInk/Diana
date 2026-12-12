@@ -42,8 +42,6 @@ import type {
   RSSWatchSource,
   StatsSnapshot,
   UpdateStatus,
-  UserFavorabilityChange,
-  RelationshipEvaluation,
   MemoryLedgerRecord,
   MemoryLedgerSummary,
   DreamTargetItem,
@@ -101,8 +99,8 @@ const demoResidentContext = {
     { key: "world_book", label: "世界书常驻设定", tokens: 0, budget: 1_200, note: "只含标了「常驻」的节点；按关键词触发的设定要命中才进。" },
     { key: "self_notes", label: "自述", tokens: 0, budget: 1_200, note: "机器人自己写的自我认知，默认关闭。" },
     { key: "session_thread", label: "会话便签", tokens: 0, budget: 1_200, note: "这个会话「聊到哪一步」的便签，由后台随对话滚动更新。" },
-    { key: "agent_protocol", label: "Agent 协议与按需工具目录", tokens: 4_310, content: "（演示数据：Agent 协议、按需工具目录、扩展说明和规则。）", note: "按需工具只进这份目录（名字加一句用途），要用时先 tools_load。取自这个会话最近一轮回复。" },
-    { key: "agent_tools", label: "常驻工具定义", tokens: 5_102, content: "web_search\nremember\npoke\ntools_load\ntools_execute\nagent_finalize", note: "这些工具每一步都带完整 schema，数字按 schema 估算，正文只列名字。从机器人配置能力页的常驻名单里拿掉，就会挪进上面的目录。" },
+    { key: "agent_protocol", label: "Agent 补充说明", tokens: 4_310, content: "（演示数据：扩展说明和工具使用规则。）", note: "主聊天直接提供当前可用工具的定义。其他启用延迟加载的任务仍会列出目录。取自这个会话最近一轮回复。" },
+    { key: "agent_tools", label: "常驻工具定义", tokens: 5_102, content: "search\nnotes\nsocial\nmedia\ncron\nwork\ninfo\nsend", note: "主聊天每步都带上该发言者可用的全部工具。这里只列工具名，数字按完整定义估算，权限或插件变化会影响开销。" },
     { key: "skills", label: "Skill 目录与常驻正文", tokens: 430, content: "（演示数据：Skill 目录。）", note: "只含配成常驻的 Skill 正文；声明了触发词的要命中才带，不在底价里。" }
   ]
 };
@@ -256,6 +254,21 @@ let plugins: PluginState[] = [
   { manifest: { id: 'official.web-search', name: '联网搜索', version: '0.3.4', description: '为对话提供实时联网搜索。搜索服务在提供商页统一管理，开关与来源按机器人配置。', official: true, built_in: true, permissions: ['network:http', 'llm:tool'], settings: [{ key: 'max_results', label: '每次结果上限', type: 'number', default: 5 }] }, installed: true, enabled: true },
   { manifest: { id: "official.file-parser-go", name: "文件解析", version: "0.3.5", description: "官方内置文件解析能力；按内容识别文本与编码，支持文本、代码、SVG、PDF、Office、ODF、EPUB 和视频关键帧。", official: true, built_in: true, internal: true, permissions: ["network:http", "message:read", "file:parse", "llm:multiple", "task:notify"], settings: [{ key: "max_file_bytes", label: "文档文件大小上限", description: "超过该大小的文本、PDF、Office、ODF 和 EPUB 不下载、不解析。", type: "size", default: 33554432, min: 65536, max: 268435456 }, { key: "max_video_file_bytes", label: "视频文件抽帧上限", description: "超过该大小的视频文件不下载、不抽取关键帧。", type: "size", default: 209715200, min: 65536, max: 268435456 }, { key: "max_chars", label: "提取文本上限", description: "一条消息里的文件合计提取进 LLM 上下文的最大字符数。", type: "number", default: 24000, min: 500, max: 100000, step: 500, unit: "字符" }, { key: "scanned_ocr_backend", label: "扫描版 PDF 识别方式", description: "DeepSeek OCR 整份上传识别，按页计费、通常比逐页视觉模型快；接口失败时自动退回本机识别。", type: "select", default: "vision", options: [{ value: "vision", label: "本机识别 + 视觉模型逐页转写" }, { value: "deepseek", label: "DeepSeek OCR 接口" }] }, { key: "deepseek_api_key", label: "DeepSeek API Key", description: "选 DeepSeek OCR 时必填，和对话用的是同一个 Key。", type: "string", default: "", secret: true, show_when: { key: "scanned_ocr_backend", values: ["deepseek"] } }] }, installed: true, enabled: true },
   { manifest: resolverDemoManifest, installed: true, enabled: false },
+  {
+    manifest: {
+      id: "group_relations", name: "群聊词云", version: "0.1.5", description: "根据本群已有的消息记录统计高频词，生成词云并发到群里。",
+      official: true, built_in: true, permissions: ["message:read", "message:send"],
+      settings: [{
+        key: "default_range", label: "默认统计区间", type: "select", default: "7d",
+        description: "用户没说看多久时按这个算。说了就听用户的。",
+        options: [
+          { value: "24h", label: "最近 24 小时" }, { value: "7d", label: "最近 7 天（默认）" },
+          { value: "30d", label: "最近 30 天" }, { value: "all", label: "全部记录" }
+        ]
+      }]
+    },
+    installed: true, enabled: true
+  },
   {
     manifest: {
       id: "official.music", name: "音乐增强", version: "0.3.7", description: "支持网易云和 QQ 音乐点歌、链接解析及本地 Seed-VC 机器人音色 AI 翻唱。OneBot QQ 和 QQ 官方机器人发送语音，Telegram 上传歌曲并使用原生音乐播放器，其他平台发送歌曲来源链接。", official: true, built_in: true, permissions: ["模型工具", "网络请求", "文件写入", "消息发送"],
@@ -529,8 +542,8 @@ const demoIdentityPeople: IdentityPerson[] = [
   }
 ];
 
-const demoLinkedAccountProfiles: Record<string, { favorability: number; message_count: number; portrait_count: number }> = {
-  "bot-telegram:880024": { favorability: 28, message_count: 320, portrait_count: 1 }
+const demoLinkedAccountProfiles: Record<string, { message_count: number; portrait_count: number }> = {
+  "bot-telegram:880024": { message_count: 320, portrait_count: 1 }
 };
 
 function demoLinkedSummaryFor(user: UserMemoryProfile) {
@@ -538,19 +551,16 @@ function demoLinkedSummaryFor(user: UserMemoryProfile) {
     person.accounts.length > 1 && person.accounts.some((account) => account.user_id === user.user_id)
   );
   if (!group) return undefined;
-  let score = user.favorability;
   let messages = user.message_count;
   let portraits = user.portrait?.length ?? 0;
   for (const account of group.accounts) {
     if (account.user_id === user.user_id) continue;
     const other = demoLinkedAccountProfiles[`${account.profile_id}:${account.user_id}`];
     if (!other) continue;
-    score += other.favorability - 10;
     messages += other.message_count;
     portraits += other.portrait_count;
   }
   return {
-    favorability: Math.min(1000, Math.max(-100, score)),
     message_count: messages,
     portrait_count: portraits,
     account_count: group.accounts.length
@@ -559,7 +569,7 @@ function demoLinkedSummaryFor(user: UserMemoryProfile) {
 
 const demoUsers: UserMemoryProfile[] = [
   {
-    user_id: "100200711", display_name: "青禾", favorability: 62, message_count: 1843, last_seen_at: before(2), updated_at: before(2),
+    bot_profile_id: "bot-onebot", user_id: "100200711", display_name: "青禾", message_count: 1843, last_seen_at: before(2), updated_at: before(2),
     portrait: [
       { field: "residence", label: "居住地点", value: "住在杭州", source: "stated", updated_at: before(1400) },
       { field: "occupation", label: "职业", value: "做后端开发", source: "stated", updated_at: before(2600) },
@@ -573,7 +583,7 @@ const demoUsers: UserMemoryProfile[] = [
     ]
   },
   {
-    user_id: "100200913", display_name: "星野", favorability: 35, message_count: 622, last_seen_at: before(31), updated_at: before(31),
+    bot_profile_id: "bot-onebot", user_id: "100200913", display_name: "星野", message_count: 622, last_seen_at: before(31), updated_at: before(31),
     portrait: [
       { field: "occupation", label: "职业", value: "在做视觉设计", source: "inferred", updated_at: before(2100) },
       { field: "interest", label: "兴趣爱好", value: "喜欢复古电车和胶片质感", source: "stated", updated_at: before(2100) }
@@ -584,17 +594,22 @@ const demoUsers: UserMemoryProfile[] = [
     ]
   },
   {
-    user_id: "100200914", display_name: "白榆", favorability: 12, message_count: 208, last_seen_at: before(47), updated_at: before(47),
+    bot_profile_id: "bot-onebot", user_id: "100200914", display_name: "白榆", message_count: 208, last_seen_at: before(47), updated_at: before(47),
     memories: [{ text: "对产品界面的开发者工具风格很感兴趣", source: "group", group_id: "100200301", at: before(47) }]
   },
   {
-    user_id: "100200888", display_name: "路人甲", favorability: -8, message_count: 96, last_seen_at: before(3000), updated_at: before(3000),
+    bot_profile_id: "bot-onebot", user_id: "100200888", display_name: "路人甲", message_count: 96, last_seen_at: before(3000), updated_at: before(3000),
     memories: [{ text: "多次刷屏广告链接，已被设计群屏蔽", source: "group", group_id: "100200519", at: before(3000) }]
   },
   {
-    user_id: "100200777", display_name: "小澄", favorability: 0, message_count: 341, last_seen_at: before(5), updated_at: before(5),
+    bot_profile_id: "bot-onebot", user_id: "100200777", display_name: "小澄", message_count: 341, last_seen_at: before(5), updated_at: before(5),
     ai: { likelihood: 0.91, reason: "只在被点名时回复，回答是百科式总结，群友吐槽它是 bot", observations: 6, likely: true, updated_at: before(5) },
     memories: []
+  },
+  {
+    bot_profile_id: "bot-telegram", user_id: "880031", display_name: "Kana", message_count: 22, last_seen_at: before(12), updated_at: before(12),
+    portrait: [{ field: "timezone", label: "时区", value: "Asia/Tokyo", source: "inferred", updated_at: before(240) }],
+    memories: [{ text: "分流出口，指 ai 服务代理到 us（", source: "group", group_id: "-100200620", at: before(12) }]
   }
 ];
 
@@ -712,28 +727,6 @@ function demoNotebookScopes(): NotebookScopeSummary[] {
   return [...scopes.values()];
 }
 
-const demoFavorabilityChanges: Record<string, UserFavorabilityChange[]> = {
-  "100200711": [
-    { id: 3, user_id: "100200711", delta: 2, before_score: 60, after_score: 62, source: "interaction", reason: "耐心帮群友排查了部署问题", group_id: "100200301", created_at: before(300) },
-    { id: 2, user_id: "100200711", delta: 10, before_score: 50, after_score: 60, source: "owner_set", reason: "活动奖励", operator_id: "100200001", created_at: before(4300) },
-    { id: 1, user_id: "100200711", delta: 1, before_score: 49, after_score: 50, source: "interaction", reason: "明确表达感谢", group_id: "100200418", created_at: before(6000) }
-  ],
-  "100200888": [
-    { id: 4, user_id: "100200888", delta: -3, before_score: -5, after_score: -8, source: "interaction", reason: "重复发送广告内容", group_id: "100200519", created_at: before(3000) }
-  ]
-};
-
-// 后台好感度评估：每种结果各给一两条，有两条带画像，演示站「全部」里能看到全部分类。
-const demoRelationshipEvaluations: RelationshipEvaluation[] = [
-  { id: 9, bot_profile_id: "bot-onebot", user_id: "100200711", sender_name: "青禾", group_id: "100200301", message_text: "@Diana 帮我总结一下今天的发布变更，谢啦", status: "changed", proposed_delta: 1, applied_delta: 1, before_score: 61, after_score: 62, confidence: 0.92, reason: "真诚道谢，互动友好", model: "gpt-5.6-terra", portrait: [{ field: "occupation", label: "职业", value: "后端工程师", source: "stated" }], created_at: before(2) },
-  { id: 8, bot_profile_id: "bot-onebot", user_id: "100200913", sender_name: "星野", group_id: "100200519", message_text: "画一张雨夜城市里的复古电车", status: "unchanged", proposed_delta: 0, applied_delta: 0, before_score: 35, after_score: 35, confidence: 0.96, reason: "普通的生图请求，不影响关系", model: "gpt-5.6-terra", portrait: [{ field: "interest", label: "兴趣爱好", value: "喜欢复古电车和雨夜街景", source: "inferred" }], created_at: before(31) },
-  { id: 7, bot_profile_id: "bot-onebot", user_id: "100200914", sender_name: "白榆", group_id: "100200418", message_text: "你今天好像有点笨哦", status: "low_confidence", proposed_delta: -1, applied_delta: 0, before_score: 12, after_score: 12, confidence: 0.55, reason: "可能是玩笑，也可能在抱怨，不好判断", model: "gpt-5.6-terra", created_at: before(47) },
-  { id: 6, bot_profile_id: "bot-onebot", user_id: "100200001", sender_name: "主人", message_text: "今天也辛苦你了", status: "capped", proposed_delta: 2, applied_delta: 0, before_score: 200, after_score: 200, confidence: 0.9, reason: "主人的关心", model: "gpt-5.6-terra", created_at: before(95) },
-  { id: 5, bot_profile_id: "bot-onebot", user_id: "100200913", sender_name: "星野", group_id: "100200519", message_text: "刚才那张图太好看了！", status: "skipped", proposed_delta: 0, applied_delta: 0, before_score: 0, after_score: 0, confidence: 0, error: "后台评估同时进行的数量已满，这一轮跳过", created_at: before(120) },
-  { id: 4, bot_profile_id: "bot-onebot", user_id: "100200888", sender_name: "路人甲", group_id: "100200519", message_text: "加群领福利，私聊我", status: "changed", proposed_delta: -3, applied_delta: -3, before_score: -5, after_score: -8, confidence: 0.97, reason: "重复发送广告内容", model: "gpt-5.6-terra", created_at: before(3000) },
-  { id: 3, bot_profile_id: "bot-onebot", user_id: "100200711", sender_name: "青禾", group_id: "100200301", message_text: "部署好了，多亏你", status: "failed", proposed_delta: 0, applied_delta: 0, before_score: 60, after_score: 60, confidence: 0, error: "context deadline exceeded（模拟数据）", created_at: before(3200) }
-];
-
 let demoLedgerSeq = 20;
 const demoMemoryLedger: MemoryLedgerRecord[] = [
   {
@@ -802,8 +795,6 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
       { user_id: "100200711", sender_name: "青禾", field: "routine", label: "作息", value: "常在晚十点后集中合代码", source: "inferred" }
     ],
     portrait_change_count: 1,
-    favorability_changes: [],
-    favorability_change_count: 0,
     style_updated: true,
     style_preview: "偏工程师节奏，短句直奔结论，常拿「开摆」「上灰度」互怼调侃，句末少用句号。",
     model: "claude-opus-4-6",
@@ -846,10 +837,6 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
       { user_id: "100200711", sender_name: "青禾", field: "occupation", label: "职业", value: "后端工程师", source: "stated" }
     ],
     portrait_change_count: 1,
-    favorability_changes: [
-      { user_id: "100200711", sender_name: "青禾", before_score: 61, after_score: 62, delta: 1, reason: "真诚感谢帮忙汇总今日发布变更" }
-    ],
-    favorability_change_count: 1,
     mood_delta: 1,
     model: "gpt-5.6-terra",
     input_tokens: 2140,
@@ -857,7 +844,7 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
     output_tokens: 245,
     total_tokens: 2385,
     duration_ms: 1280,
-    summary_note: "单次合批提取 9 条群聊：新增 1 条指令记忆、更新青禾画像并好感 +1",
+    summary_note: "单次合批提取 9 条群聊：新增 1 条指令记忆、更新青禾画像",
     created_at: before(38)
   },
   {
@@ -876,15 +863,13 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
     memory_change_count: 0,
     portrait_changes: [],
     portrait_change_count: 0,
-    favorability_changes: [],
-    favorability_change_count: 0,
     model: "gpt-5.6-terra",
     input_tokens: 1790,
     cached_input_tokens: 1536,
     output_tokens: 68,
     total_tokens: 1858,
     duration_ms: 820,
-    summary_note: "审阅 6 条日常生图讨论，无新增长期记忆或关系变动",
+    summary_note: "审阅 6 条日常生图讨论，没有需要更新的长期记忆",
     created_at: before(95)
   },
   {
@@ -917,8 +902,6 @@ const demoMemoryLedger: MemoryLedgerRecord[] = [
       { user_id: "880031", sender_name: "Kana", field: "timezone", label: "时区", value: "Asia/Tokyo", source: "inferred" }
     ],
     portrait_change_count: 1,
-    favorability_changes: [],
-    favorability_change_count: 0,
     model: "claude-sonnet-5",
     input_tokens: 3120,
     cached_input_tokens: 1536,
@@ -1067,7 +1050,7 @@ const browserDependencies: ResolverDependency[] = [
     installable: true,
     installer: "系统包管理器"
   },
-  { name: "cjk-font", purpose: "中文字体：关系图与中文截图", available: false, detail: "没有找到能画中文的字体文件", installable: true, installer: "Diana 下载 Noto Sans CJK SC（约 16 MiB）" }
+  { name: "cjk-font", purpose: "中文字体：词云与中文截图", available: false, detail: "没有找到能画中文的字体文件", installable: true, installer: "Diana 下载 Noto Sans CJK SC（约 16 MiB）" }
 ];
 
 const updateStatus: UpdateStatus = { root: "/opt/diana", head_commit: "26ebc1bed07e9e5b", head_subject: "真实 WebUI Pages 演示", dirty: false, update_available: true, restart_required: false, download_ready: false, last_fetched_at: before(4) };
@@ -1995,7 +1978,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       detected: true,
       dependencies: [
         { name: "browser-renderer", purpose: "网页渲染：使用系统 Chromium / Google Chrome", available: true, version: "Chromium 141", installable: true },
-        { name: "cjk-font", purpose: "中文字体：关系图与中文截图", available: false, detail: "没有找到能画中文的字体文件", installable: true, installer: "apt-get" },
+        { name: "cjk-font", purpose: "中文字体：词云与中文截图", available: false, detail: "没有找到能画中文的字体文件", installable: true, installer: "apt-get" },
         { name: "display", purpose: "开真窗口：图形会话或 Xvfb 虚拟屏（可选）", available: true, version: "Xvfb 虚拟屏", installable: false }
       ]
     };
@@ -2576,9 +2559,16 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       plugins: {
         "official.nonebot-plugin-resolver-go": dependencies,
         "core.browser-renderer": browserDependencies,
+        group_relations: browserDependencies.filter((dep) => dep.name === "cjk-font"),
         "official.call-plugin": [{ ...dependencies[0], purpose: "把机器人说的话转成 QQ 通话能播的声音" }]
       }
     });
+  if (path === "/api/assistant/plugins/dependencies/cjk-font/install") {
+    const font = browserDependencies.find((dep) => dep.name === "cjk-font")!;
+    font.available = true;
+    font.detail = "Noto Sans CJK SC（演示）";
+    return json({ dependency: font, plugins: { "core.browser-renderer": browserDependencies, group_relations: [font] } });
+  }
   if (path.startsWith("/api/assistant/plugins/dependencies/") && path.endsWith("/install")) return json({ dependency: dependencies[0], resolver: dependencies });
   if (path === "/api/assistant/reply-context") {
     // 示意数据：块的种类和先后照后端 replyContextSegments 的分法，大小是演示用的量级。
@@ -2832,8 +2822,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json({ config });
   }
 
-  const relationsMatch = path.match(/^\/api\/assistant\/groups\/([^/]+)\/relations$/);
-  if (relationsMatch && method === "GET") return json({ range: "7d", graph: demoGroupRelationGraph(decodeURIComponent(relationsMatch[1]), url.searchParams.get("center") ?? "") });
   const wordCloudMatch = path.match(/^\/api\/assistant\/groups\/([^/]+)\/wordcloud$/);
   if (wordCloudMatch && method === "GET") return json(demoWordCloud(decodeURIComponent(wordCloudMatch[1]), url.searchParams.get("range") || "7d"));
 
@@ -2867,50 +2855,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       }
     }
     return json({ ok: true, updated });
-  }
-
-  if (path === "/api/assistant/favorability/evaluations") {
-    const statuses = (url.searchParams.get("status") ?? "").split(",").filter(Boolean);
-    const statusGiven = url.searchParams.has("status");
-    const fieldsGiven = url.searchParams.has("portrait_field");
-    const userID = url.searchParams.get("user_id") ?? "";
-    const search = (url.searchParams.get("q") ?? "").trim();
-    const person = (url.searchParams.get("person") ?? "").trim();
-    const since = Number(url.searchParams.get("since") ?? 0) * 1000;
-    const searchable = (item: RelationshipEvaluation) => [item.user_id, item.sender_name, item.group_id, item.message_text, item.reason,
-      item.model, item.error, ...(item.portrait ?? []).flatMap((trait) => [trait.label, trait.value])].join("\n");
-    const groupID = url.searchParams.get("group_id") ?? "";
-    const portraitOnly = url.searchParams.get("portrait") === "1";
-    const hasPortrait = (item: RelationshipEvaluation) => (item.portrait?.length ?? 0) > 0;
-    const direction = url.searchParams.get("direction") ?? "";
-    const chat = url.searchParams.get("chat") ?? "";
-    const fields = (url.searchParams.get("portrait_field") ?? "").split(",").filter(Boolean);
-    const source = url.searchParams.get("portrait_source") ?? "";
-    const minConfidence = Number(url.searchParams.get("min_confidence") ?? 0);
-    const model = url.searchParams.get("model") ?? "";
-    const directionMatches = (delta: number) =>
-      !direction || (direction === "up" && delta > 0) || (direction === "down" && delta < 0) ||
-      (direction === "changed" && delta !== 0) || (direction === "none" && delta === 0);
-    const evaluations = demoRelationshipEvaluations.filter((item) =>
-      (!statusGiven || statuses.includes(item.status)) &&
-      (!userID || item.user_id === userID) &&
-      (!search || searchable(item).includes(search)) &&
-      (!person || item.user_id.includes(person) || (item.sender_name ?? "").includes(person)) &&
-      (!since || Date.parse(item.created_at) >= since) &&
-      (!groupID || item.group_id === groupID) &&
-      (!portraitOnly || hasPortrait(item)) &&
-      directionMatches(item.applied_delta) &&
-      (!chat || (chat === "group") === Boolean(item.group_id)) &&
-      (!fieldsGiven || !hasPortrait(item) || (item.portrait ?? []).some((trait) => fields.includes(trait.field))) &&
-      (!source || (item.portrait ?? []).some((trait) => trait.source === source)) &&
-      item.confidence >= minConfidence &&
-      (!model || (item.model ?? "").includes(model)));
-    const portraitFields = [
-      { field: "residence", label: "居住地点" }, { field: "occupation", label: "职业" }, { field: "routine", label: "作息" },
-      { field: "habit", label: "生活习惯" }, { field: "interest", label: "兴趣爱好" }, { field: "relation", label: "家庭与关系" },
-      { field: "timezone", label: "时区" }, { field: "other", label: "其他" }
-    ];
-    return json({ evaluations, portrait_fields: portraitFields });
   }
 
   if (path === "/api/assistant/ledger/dream-targets") {
@@ -2984,8 +2928,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       memory_change_count: 1,
       portrait_changes: [],
       portrait_change_count: 0,
-      favorability_changes: [],
-      favorability_change_count: 0,
       model: "claude-opus-4-6",
       input_tokens: 3560,
       cached_input_tokens: 2048,
@@ -3053,7 +2995,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         if (item.status === "failed") acc.failed_runs += 1;
         acc.memory_changes += item.memory_change_count;
         acc.portrait_changes += item.portrait_change_count;
-        acc.favorability_changes += item.favorability_change_count;
         if (item.style_updated) acc.style_updates += 1;
         acc.input_tokens += item.input_tokens;
         acc.cached_input_tokens += item.cached_input_tokens;
@@ -3069,7 +3010,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         failed_runs: 0,
         memory_changes: 0,
         portrait_changes: 0,
-        favorability_changes: 0,
         style_updates: 0,
         input_tokens: 0,
         cached_input_tokens: 0,
@@ -3092,13 +3032,16 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
 
   if (path === "/api/assistant/users") {
     const keyword = (url.searchParams.get("q") ?? "").trim();
-    const matched = demoUsers.filter((user) => !keyword || user.user_id.includes(keyword) || (user.display_name ?? "").includes(keyword));
+    const profile = url.searchParams.get("profile") ?? "";
+    const matched = demoUsers.filter((user) =>
+      (!profile || user.bot_profile_id === profile) &&
+      (!keyword || user.user_id.includes(keyword) || (user.display_name ?? "").includes(keyword))
+    );
     const sort = url.searchParams.get("sort") ?? "updated";
     const order = url.searchParams.get("order") === "asc" ? "asc" : "desc";
     const sortKeys: Record<string, (user: (typeof demoUsers)[number]) => number> = {
       updated: (user) => Date.parse(user.updated_at ?? "") || 0,
       last_seen: (user) => Date.parse(user.last_seen_at ?? "") || 0,
-      favorability: (user) => user.favorability ?? 0,
       messages: (user) => user.message_count ?? 0
     };
     const keyOf = sortKeys[sort] ?? sortKeys.updated;
@@ -3109,8 +3052,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       portrait: undefined,
       memory_count: user.memories?.length ?? 0,
       structured_memory_count: demoStructuredMemories[user.user_id]?.length ?? 0,
-      portrait_count: user.portrait?.length ?? 0,
-      merged_favorability: demoLinkedSummaryFor(user)?.favorability
+      portrait_count: user.portrait?.length ?? 0
     }));
     return json({ users, total: matched.length, query: keyword || undefined, sort, order, limit: 50, offset: 0 });
   }
@@ -3382,11 +3324,11 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   const userMatch = path.match(/^\/api\/assistant\/users\/([^/]+)$/);
   if (userMatch) {
-    const user = demoUsers.find((item) => item.user_id === decodeURIComponent(userMatch[1]));
+    const profile = url.searchParams.get("profile");
+    const user = demoUsers.find((item) => item.user_id === decodeURIComponent(userMatch[1]) && (profile == null || item.bot_profile_id === profile));
     if (!user) return json({ error: "人员不存在或还没有画像记录" }, 404);
     return json({
       profile: user,
-      favorability_changes: demoFavorabilityChanges[user.user_id] ?? [],
       portrait_fields: demoPortraitFields,
       structured_memories: demoStructuredMemories[user.user_id] ?? [],
       linked_summary: demoLinkedSummaryFor(user)
@@ -3490,8 +3432,8 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       user: url.searchParams.get("user") ?? "",
       query: url.searchParams.get("q") ?? "",
       private_chats: [
-        { user_id: "880024", user_name: "Demo User", events: 46, bot_profile_id: "bot-telegram", avatar_url: demoRelationAvatar(3) },
-        { user_id: "100200711", user_name: "青禾", events: 12, bot_profile_id: "bot-onebot", avatar_url: demoRelationAvatar(5) }
+        { user_id: "880024", user_name: "Demo User", events: 46, bot_profile_id: "bot-telegram", avatar_url: demoUserAvatar(3) },
+        { user_id: "100200711", user_name: "青禾", events: 12, bot_profile_id: "bot-onebot", avatar_url: demoUserAvatar(5) }
       ],
       // 上下文占比和常驻内容以前在演示里整块缺席：入口那一行永远不出现，
       // 看不出真实排版，也没法点进去看弹窗。
@@ -3793,27 +3735,9 @@ function demoParsePromptFile(source: string): { overrides: Record<string, string
 }
 
 // 演示头像：不能用真实 QQ 头像，就按序号画一张有底色和表情的小图，看起来像头像就行。
-function demoRelationAvatar(seed: number): string {
+function demoUserAvatar(seed: number): string {
   const hue = (seed * 47) % 360;
   const mouth = seed % 3 === 0 ? "M24 41 Q32 47 40 41" : seed % 3 === 1 ? "M25 42 L39 42" : "M24 43 Q32 37 40 43";
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="hsl(${hue},70%,72%)"/><stop offset="1" stop-color="hsl(${(hue + 40) % 360},65%,52%)"/></linearGradient></defs><rect width="64" height="64" fill="url(#g)"/><circle cx="32" cy="34" r="17" fill="hsl(${hue},40%,93%)"/><circle cx="26" cy="32" r="2.4" fill="#333"/><circle cx="38" cy="32" r="2.4" fill="#333"/><path d="${mouth}" stroke="#333" stroke-width="2.2" fill="none" stroke-linecap="round"/></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
-}
-
-function demoGroupRelationGraph(groupID: string, center = "") {
-  const botID = "10000";
-  const names = ["阿星", "小鹿", "白桃乌龙", "鱼丸", "今天也想睡觉", "Kuro", "柚子", "南瓜", "七七", "老陈", "Mio", "葡萄冻", "一只猫猫", "阿泽", "星野", "小林", "汤圆", "Nana", "橘子汽水", "阿木", "雪碧", "豆豆", "Leo", "芋圆", "青柠", "可乐", "小周", "Ray", "布丁", "山竹"];
-  const nodes = [
-    { user_id: botID, display_name: "Diana", messages: 120, favorability: 0, is_bot: true, avatar_url: demoRelationAvatar(7) },
-    ...names.map((name, index) => ({ user_id: String(20001 + index), display_name: name, messages: Math.round(160 / (index + 1.4)) + 3, favorability: 40 - index * 6, avatar_url: demoRelationAvatar(index + 11) }))
-  ];
-  const edges: { source: string; target: string; weight: number }[] = [];
-  names.forEach((_, index) => { if (index % 5 !== 4) edges.push({ source: botID, target: String(20001 + index), weight: Math.max(1, 30 - index * 3) }); });
-  for (let i = 0; i < names.length; i++) for (let j = i + 1; j < names.length; j += 3) {
-    const weight = Math.max(1, 14 - i - j);
-    if ((i + j) % 2 === 0) edges.push({ source: String(20001 + i), target: String(20001 + j), weight });
-  }
-  edges.sort((a, b) => b.weight - a.weight);
-  const centerID = nodes.some((node) => node.user_id === center) ? center : botID;
-  return { group_id: groupID, bot_id: botID, center_id: centerID, messages: 1860, participants: 42, nodes, edges };
 }

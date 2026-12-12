@@ -182,13 +182,13 @@ func (r *Runtime) appendAgentFootprintBlocks(snapshot *ResidentContextSnapshot, 
 		source = "这个会话还没回复过，取自这台机器人最近一轮别处的回复（" + footprint.at.Format("01-02 15:04") + "）；群开关和发言者权限不同，工具会有出入"
 	}
 	snapshot.appendBlock(ResidentContextBlock{
-		Key: ResidentBlockAgentPrompt, Label: "Agent 协议与按需工具目录", Content: footprint.systemPrompt,
-		Note: "按需工具只进这份目录（名字、参数签名加一句用途），要用时直接 tools_execute；签名放不下的几个才先 tool_search。" + source + "。",
+		Key: ResidentBlockAgentPrompt, Label: "Agent 补充说明", Content: footprint.systemPrompt,
+		Note: "主聊天直接提供当前可用工具的定义，不另加按需目录。其他启用延迟加载的任务仍会列出目录。" + source + "。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockAgentTools, Label: "常驻工具定义", Content: strings.Join(footprint.toolNames, "\n"),
 		Tokens: footprint.toolTokens,
-		Note:   "这些工具每一步都带完整 schema，数字按 schema 估算，正文只列名字。从机器人配置能力页的常驻名单里拿掉，就会挪进上面的目录。",
+		Note:   "主聊天每步都带上该发言者可用的全部工具。这里只列工具名，数字按完整定义估算，权限或插件变化会影响开销。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockSkills, Label: "Skill 目录与常驻正文", Content: footprint.skillsCatalog,

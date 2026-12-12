@@ -177,7 +177,7 @@ func InstallResolverDependency(ctx context.Context, name string) (ResolverDepend
 	if name == browserDependencyName {
 		return installBrowserDependency(ctx)
 	}
-	if name == relationFontDependencyName {
+	if name == cjkFontDependencyName {
 		return installCJKFontDependency(ctx)
 	}
 
@@ -397,7 +397,7 @@ func installableDependency(name string) bool {
 	if _, ok := resolverDependencySpecByName(name); ok {
 		return true
 	}
-	return name == browserDependencyName || name == relationFontDependencyName
+	return name == browserDependencyName || name == cjkFontDependencyName
 }
 
 // resolverBrewCask 标出 Homebrew 里属于 cask 的依赖。

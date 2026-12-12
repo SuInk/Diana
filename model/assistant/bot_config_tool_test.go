@@ -107,7 +107,7 @@ func TestBotConfigRejectsInvalidFieldsAndPersistenceFailure(t *testing.T) {
 func TestGroupToolsAndSkillsDoNotExposeOldMixedTool(t *testing.T) {
 	r := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "g", UserID: "member"}
-	registry, err := r.newAgentRegistry(context.Background(), r.ProfileConfig("a"), event, RelationshipPolicyFor(UserMemoryProfile{}, "owner", "member"), newDianaGroupTool(r, event), newDianaBotConfigTool(r, event))
+	registry, err := r.newAgentRegistry(context.Background(), r.ProfileConfig("a"), event, RelationshipPolicyFor("owner", "member"), newDianaGroupTool(r, event), newDianaBotConfigTool(r, event))
 	if err != nil {
 		t.Fatal(err)
 	}

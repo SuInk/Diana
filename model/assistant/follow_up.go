@@ -369,7 +369,7 @@ func (r *Runtime) followUpCommentWithReference(ctx context.Context, kind followU
 	}
 	// 系统提示词拆成静态头部（人设/风格）和动态尾部（本群风格/状态）：静态头部固定在开头
 	// 便于跨群复用前缀缓存，动态尾部放到历史之后。
-	rel := relationshipPolicyForEvent(cfg, UserMemoryProfile{}, source)
+	rel := relationshipPolicyForEvent(cfg, source)
 	systemHead, systemTail := r.systemPromptPartsWithRelationshipAndAgentTools(source, nil, false, rel, cfg.AgentEnabled, nil)
 	if strings.TrimSpace(systemHead) == "" {
 		systemHead = r.systemPrompt(source, nil)

@@ -65,7 +65,7 @@ func TestDianaImageToolSVGSendsImageThenVectorFile(t *testing.T) {
 	runtime.SetMediaStore(mediaStore(t))
 	runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: server.URL + "/media"})
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "svg-image"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy)
 
 	if _, err := tool.Run(context.Background(), map[string]any{
@@ -111,7 +111,7 @@ func TestDianaImageToolSVGFormatValidation(t *testing.T) {
 		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", Model: "gpt-test", ImageModel: "gpt-image-2",
 	})}, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m1"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := &dianaImageTool{runtime: runtime, event: event, relationship: policy}
 
 	request, err := tool.prepareRequest(map[string]any{"operation": "generate", "prompt": "猫", "format": "SVG"})

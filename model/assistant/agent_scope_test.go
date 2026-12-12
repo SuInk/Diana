@@ -68,7 +68,7 @@ func TestAgentRegistryExposesLLMConfigOnlyToOwner(t *testing.T) {
 		wantTool     bool
 	}{
 		{name: "owner", event: MessageEvent{Kind: EventKindPrivate, UserID: "owner"}, relationship: RelationshipPolicy{Owner: true}, wantTool: true},
-		{name: "non-owner", event: MessageEvent{Kind: EventKindPrivate, UserID: "member"}, relationship: RelationshipPolicy{Score: 60}, wantTool: false},
+		{name: "non-owner", event: MessageEvent{Kind: EventKindPrivate, UserID: "member"}, relationship: RelationshipPolicy{}, wantTool: false},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -139,7 +139,7 @@ func TestSystemPromptOmitsUnselectedToolRules(t *testing.T) {
 		MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "owner"},
 		nil,
 		false,
-		RelationshipPolicy{Owner: true, AllowPersonalSchedule: true},
+		RelationshipPolicy{Owner: true},
 		true,
 		registry,
 	)
@@ -179,7 +179,7 @@ func TestReplyToUsesSingleAgentDecisionWithoutPreRouter(t *testing.T) {
 	}
 	foundRules := false
 	for _, message := range provider.replyRequest.Messages {
-		if strings.Contains(message.Content, "<rules>") && strings.Contains(message.Content, "tools_execute") {
+		if strings.Contains(message.Content, "<rules>") && strings.Contains(message.Content, "直接调用工具列表里的工具") {
 			foundRules = true
 		}
 	}
@@ -271,7 +271,7 @@ func TestMemberMCPPermissionIsOptInPerRobot(t *testing.T) {
 	cfg.AgentMCPConfigPath = filepath.Join(dbDir, "missing-mcp.json")
 	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "member", ProfileID: "bot-a"}
-	member := RelationshipPolicy{Score: 60}
+	member := RelationshipPolicy{}
 
 	// 底座按已经跑起来的共享扩展模拟：一个 MCP 服务，发现了一个工具。
 	baseCfg := runtime.agentRegistryConfig(cfg.WithDefaults(), event, true)
@@ -434,7 +434,7 @@ func TestMemberSkillPermissionOpensOnlyTheChosenSkill(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "member", ProfileID: "bot-a"}
 
-	registry, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, RelationshipPolicy{Score: 60})
+	registry, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, RelationshipPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -467,7 +467,7 @@ func TestMemberSkillPermissionOpensOnlyTheChosenSkill(t *testing.T) {
 	// 另一台机器人没开，同一份 skill 目录下成员仍然只有内置协议那几份。
 	other := event
 	other.ProfileID = "bot-b"
-	closed, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), other, RelationshipPolicy{Score: 60})
+	closed, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), other, RelationshipPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -525,7 +525,7 @@ func TestGroupExtensionAccessOverridesBotTier(t *testing.T) {
 		_, ok := registry.Get("mcp__probe__ping")
 		return ok
 	}
-	member := RelationshipPolicy{Score: 60}
+	member := RelationshipPolicy{}
 	owner := RelationshipPolicy{Owner: true}
 	adminEvent := event
 	adminEvent.SenderRole = "admin"
@@ -656,7 +656,7 @@ func TestGroupExtensionTierOverridesBotLevelDisable(t *testing.T) {
 		_, ok := registry.Get("mcp__probe__ping")
 		return ok
 	}
-	member := RelationshipPolicy{Score: 60}
+	member := RelationshipPolicy{}
 	owner := RelationshipPolicy{Owner: true}
 
 	// 本群没设过：跟随机器人，停用照旧。

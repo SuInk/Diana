@@ -34,8 +34,6 @@ CREATE TABLE IF NOT EXISTS memory_ledger (
   memory_change_count INTEGER NOT NULL DEFAULT 0,
   portrait_changes TEXT NOT NULL DEFAULT '[]',
   portrait_change_count INTEGER NOT NULL DEFAULT 0,
-  favorability_changes TEXT NOT NULL DEFAULT '[]',
-  favorability_change_count INTEGER NOT NULL DEFAULT 0,
   mood_delta INTEGER NOT NULL DEFAULT 0,
   style_updated INTEGER NOT NULL DEFAULT 0,
   style_preview TEXT NOT NULL DEFAULT '',
@@ -92,12 +90,8 @@ func (s *SQLiteStore) RecordMemoryLedger(ctx context.Context, record assistant.M
 	if record.PortraitChanges == nil {
 		record.PortraitChanges = []assistant.MemoryLedgerPortraitChange{}
 	}
-	if record.FavorabilityChanges == nil {
-		record.FavorabilityChanges = []assistant.MemoryLedgerFavorabilityChange{}
-	}
 	record.MemoryChangeCount = len(record.MemoryChanges)
 	record.PortraitChangeCount = len(record.PortraitChanges)
-	record.FavorabilityChangeCount = len(record.FavorabilityChanges)
 	if record.TotalTokens == 0 && (record.InputTokens > 0 || record.OutputTokens > 0) {
 		record.TotalTokens = record.InputTokens + record.OutputTokens
 	}
@@ -111,10 +105,6 @@ func (s *SQLiteStore) RecordMemoryLedger(ctx context.Context, record assistant.M
 		return record, err
 	}
 	portraitsJSON, err := json.Marshal(record.PortraitChanges)
-	if err != nil {
-		return record, err
-	}
-	favJSON, err := json.Marshal(record.FavorabilityChanges)
 	if err != nil {
 		return record, err
 	}
@@ -141,17 +131,15 @@ INSERT INTO memory_ledger (
   message_count, window_start, window_end, participants,
   memory_changes, memory_change_count,
   portrait_changes, portrait_change_count,
-  favorability_changes, favorability_change_count,
   mood_delta, style_updated, style_preview,
   model, input_tokens, cached_input_tokens, output_tokens, total_tokens, duration_ms,
   summary_note, error, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		strings.TrimSpace(record.BotProfileID), record.Session, strings.TrimSpace(record.ChatKind), strings.TrimSpace(record.GroupID),
 		record.Stage, manualInt, record.Status, strings.TrimSpace(record.TriggerReason),
 		record.MessageCount, windowStart, windowEnd, string(participantsJSON),
 		string(memoriesJSON), record.MemoryChangeCount,
 		string(portraitsJSON), record.PortraitChangeCount,
-		string(favJSON), record.FavorabilityChangeCount,
 		record.MoodDelta, styleInt, strings.TrimSpace(record.StylePreview),
 		strings.TrimSpace(record.Model), record.InputTokens, record.CachedInputTokens, record.OutputTokens, record.TotalTokens, record.DurationMS,
 		strings.TrimSpace(record.SummaryNote), strings.TrimSpace(record.Error), createdNano,
@@ -201,12 +189,12 @@ func memoryLedgerWhere(filter assistant.MemoryLedgerFilter, includeCursor bool) 
 	}
 	if person := strings.TrimSpace(filter.Person); person != "" {
 		pattern := "%" + escapeSQLiteLike(person) + "%"
-		conditions = append(conditions, `(participants LIKE ? ESCAPE '\' OR memory_changes LIKE ? ESCAPE '\' OR portrait_changes LIKE ? ESCAPE '\' OR favorability_changes LIKE ? ESCAPE '\')`)
-		args = append(args, pattern, pattern, pattern, pattern)
+		conditions = append(conditions, `(participants LIKE ? ESCAPE '\' OR memory_changes LIKE ? ESCAPE '\' OR portrait_changes LIKE ? ESCAPE '\')`)
+		args = append(args, pattern, pattern, pattern)
 	}
 	if query := strings.TrimSpace(filter.Query); query != "" {
 		pattern := "%" + escapeSQLiteLike(query) + "%"
-		columns := []string{"session", "group_id", "trigger_reason", "participants", "memory_changes", "portrait_changes", "favorability_changes", "style_preview", "model", "summary_note", "error"}
+		columns := []string{"session", "group_id", "trigger_reason", "participants", "memory_changes", "portrait_changes", "style_preview", "model", "summary_note", "error"}
 		parts := make([]string, 0, len(columns))
 		for _, col := range columns {
 			parts = append(parts, col+` LIKE ? ESCAPE '\'`)
@@ -242,6 +230,22 @@ func memoryLedgerWhere(filter assistant.MemoryLedgerFilter, includeCursor bool) 
 	return " WHERE " + strings.Join(conditions, " AND "), args
 }
 
+// 旧短窗摘要最后一项可能是已停用的计分统计。仅调整展示，不重写历史账本。
+func windowLedgerDisplayNote(note string) string {
+	if strings.HasPrefix(note, "审阅 ") && strings.HasSuffix(note, "，无新增记忆或关系变动") {
+		return strings.TrimSuffix(note, "或关系变动")
+	}
+	if strings.HasPrefix(note, "合批 ") && strings.HasSuffix(note, " 人变动") {
+		if prefix, _, ok := strings.Cut(note, "、好感 "); ok {
+			return prefix
+		}
+		if prefix, _, ok := strings.Cut(note, "：好感 "); ok {
+			return prefix
+		}
+	}
+	return note
+}
+
 // ListMemoryLedger 按时间倒序列出记忆账本记录，BeforeID 向前翻页。
 func (s *SQLiteStore) ListMemoryLedger(ctx context.Context, filter assistant.MemoryLedgerFilter) ([]assistant.MemoryLedgerRecord, error) {
 	defer s.observeStorage(ctx, "ListMemoryLedger", "read")()
@@ -259,7 +263,6 @@ SELECT id, bot_profile_id, session, chat_kind, group_id, stage, manual, status, 
        message_count, window_start, window_end, participants,
        memory_changes, memory_change_count,
        portrait_changes, portrait_change_count,
-       favorability_changes, favorability_change_count,
        mood_delta, style_updated, style_preview,
        model, input_tokens, cached_input_tokens, output_tokens, total_tokens, duration_ms,
        summary_note, error, created_at
@@ -274,14 +277,13 @@ FROM memory_ledger`+where+` ORDER BY id DESC LIMIT ?`, args...)
 		var record assistant.MemoryLedgerRecord
 		var manualInt, styleInt int
 		var winStart, winEnd, createdNano int64
-		var participantsRaw, memoriesRaw, portraitsRaw, favRaw string
+		var participantsRaw, memoriesRaw, portraitsRaw string
 		if err := rows.Scan(
 			&record.ID, &record.BotProfileID, &record.Session, &record.ChatKind, &record.GroupID,
 			&record.Stage, &manualInt, &record.Status, &record.TriggerReason,
 			&record.MessageCount, &winStart, &winEnd, &participantsRaw,
 			&memoriesRaw, &record.MemoryChangeCount,
 			&portraitsRaw, &record.PortraitChangeCount,
-			&favRaw, &record.FavorabilityChangeCount,
 			&record.MoodDelta, &styleInt, &record.StylePreview,
 			&record.Model, &record.InputTokens, &record.CachedInputTokens, &record.OutputTokens, &record.TotalTokens, &record.DurationMS,
 			&record.SummaryNote, &record.Error, &createdNano,
@@ -289,6 +291,9 @@ FROM memory_ledger`+where+` ORDER BY id DESC LIMIT ?`, args...)
 			return nil, err
 		}
 		record.Manual = manualInt != 0
+		if record.Stage == assistant.MemoryLedgerStageWindow {
+			record.SummaryNote = windowLedgerDisplayNote(record.SummaryNote)
+		}
 		record.StyleUpdated = styleInt != 0
 		if winStart > 0 {
 			record.WindowStart = time.Unix(0, winStart).UTC()
@@ -308,10 +313,6 @@ FROM memory_ledger`+where+` ORDER BY id DESC LIMIT ?`, args...)
 		_ = json.Unmarshal([]byte(portraitsRaw), &record.PortraitChanges)
 		if record.PortraitChanges == nil {
 			record.PortraitChanges = []assistant.MemoryLedgerPortraitChange{}
-		}
-		_ = json.Unmarshal([]byte(favRaw), &record.FavorabilityChanges)
-		if record.FavorabilityChanges == nil {
-			record.FavorabilityChanges = []assistant.MemoryLedgerFavorabilityChange{}
 		}
 		records = append(records, record)
 	}
@@ -334,7 +335,6 @@ SELECT COUNT(*),
        COALESCE(SUM(CASE WHEN status = 'failed' THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(memory_change_count), 0),
        COALESCE(SUM(portrait_change_count), 0),
-       COALESCE(SUM(favorability_change_count), 0),
        COALESCE(SUM(CASE WHEN style_updated != 0 THEN 1 ELSE 0 END), 0),
        COALESCE(SUM(input_tokens), 0),
        COALESCE(SUM(cached_input_tokens), 0),
@@ -343,7 +343,7 @@ SELECT COUNT(*),
 FROM memory_ledger`+where, args...).Scan(
 		&summary.TotalRuns, &summary.WindowRuns, &summary.DreamRuns,
 		&summary.AppliedRuns, &summary.FailedRuns,
-		&summary.MemoryChanges, &summary.PortraitChanges, &summary.FavorabilityChanges, &summary.StyleUpdates,
+		&summary.MemoryChanges, &summary.PortraitChanges, &summary.StyleUpdates,
 		&summary.InputTokens, &summary.CachedInputTokens, &summary.OutputTokens, &summary.TotalTokens,
 	)
 	if err != nil {

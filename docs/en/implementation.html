@@ -64,7 +64,7 @@
         <div class="memory-layers">
           <article><span>01</span><h3>Recent context</h3><p>Keeps the latest messages of the current session, serving quotes, follow-ups and continuous conversation first.</p></article>
           <article><span>02</span><h3>Compacted summaries</h3><p>Once history passes a threshold, topics, conclusions and open items are distilled to cut repeated tokens.</p></article>
-          <article><span>03</span><h3>Long-term facts</h3><p>Stable facts, preferences and relationships are extracted asynchronously with their source, confidence and update time.</p></article>
+          <article><span>03</span><h3>Long-term facts</h3><p>Stable facts, preferences and notable events are extracted asynchronously with their source, confidence and update time.</p></article>
           <article><span>04</span><h3>Retrieval on demand</h3><p>Searchable by time, keyword, user, group and platform; cross-group and cross-channel access are gated by separate switches.</p></article>
         </div>
         <p>Retrieval narrows with structured filters first, then ranks by textual relevance and time decay, and finally passes the model only the matching evidence. Summaries are not recomputed when configuration reloads — they expire only when the input history changes or the summary version is bumped.</p>

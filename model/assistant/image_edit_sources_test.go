@@ -280,7 +280,7 @@ func TestRoutedEditUsesNamedNonAdjacentImage(t *testing.T) {
 	runtime.remember(newer)
 	current := editSourceText("question", editSourceUserID, "把之前那个人发的照片改成黑白")
 	current.Time = 1015
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", current.UserID)
+	policy := RelationshipPolicyFor("owner", current.UserID)
 	tool := &dianaImageTool{runtime: runtime, event: current, relationship: policy}
 	ctx, _ := withImageAnnouncementSink(context.Background())
 	req, err := tool.prepareRequest(map[string]any{"operation": "edit", "prompt": "将原图变为黑白", "source_message_ids": []any{"old-photo"}})

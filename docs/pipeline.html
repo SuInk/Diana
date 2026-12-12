@@ -155,11 +155,11 @@
           <li class="q"><div class="flow-node"><strong>主人命令 / 状态命令？只是可解析链接？</strong></div><div class="flow-exits"><span class="flow-exit go"><b>命令</b>直接发送，不过审核</span><span class="flow-exit go"><b>链接</b>只解析链接，按资源去重后发送</span></div></li>
           <li class="q"><div class="flow-node"><strong>插件处理</strong><p>可能启动后台任务，也可能直接给出回复。</p></div><div class="flow-exits"><span class="flow-exit go"><b>插件直接回复</b>审核后发送，不调用对话模型</span></div></li>
           <li><div class="flow-node"><strong>组装上下文与工具</strong><p>见下方提示词顺序。回复规则可以指定本轮的模型配置，或把回复换成语音。</p></div></li>
-          <li class="q"><div class="flow-node"><strong>开了 Agent 且关系允许用工具？</strong></div><div class="flow-exits"><span class="flow-exit go"><b>是</b>Agent 运行</span><span class="flow-exit go"><b>否</b>一次模型调用，有图或音频走视觉分组</span></div></li>
+          <li class="q"><div class="flow-node"><strong>开了 Agent 且有可用工具？</strong></div><div class="flow-exits"><span class="flow-exit go"><b>是</b>Agent 运行</span><span class="flow-exit go"><b>否</b>一次模型调用，有图或音频走视觉分组</span></div></li>
           <li><div class="flow-node"><strong>整理格式</strong><p>取出控制标记；拦下写成文字的工具调用；平台不支持富文本时转纯文本；超长先在自然边界拆、再单独拆代码块，还不行就用模型压缩（30 秒、每条最多 2 次）。</p></div></li>
           <li class="q"><div class="flow-node"><strong>发送前审核</strong></div><div class="flow-exits"><span class="flow-exit"><b>拦下</b>对应的 <code>ignored_*</code></span></div></li>
           <li><div class="flow-node"><strong>分条发送</strong><p>见下一节。</p></div><div class="flow-exits"><span class="flow-exit loop"><b>发送时发现补充消息</b>回到准备，重新生成</span></div></li>
-          <li class="end"><div class="flow-node"><strong>记录</strong><p>历史、消息 ID、投递阶段、事件结果；规则和普通模式的随机接话冷却开始计时；排入关系评估。</p></div></li>
+          <li class="end"><div class="flow-node"><strong>记录</strong><p>历史、消息 ID、投递阶段、事件结果；规则和普通模式的随机接话冷却开始计时。</p></div></li>
         </ol>
         <h3>提示词顺序</h3>
         <p>系统头（SOUL.md、固定规则、工具规则）→ 摘要检查点 → 稳定历史 → <strong>缓存断点</strong> → 可变块（插件上下文、会话状态、记忆、笔记本、世界书、自我笔记、媒体索引、最近引用来源、最近工具调用）→ 同轮候选消息 → 依赖图 → 系统尾（说话人）→ 时钟 → 装饰规则 → 当前消息。断点之前的内容在同一个群里轮与轮之间保持不变，让上游的前缀缓存命中。发给模型的请求里真实的用户 ID、群号换成别名，回复和工具调用里再换回来。</p>
@@ -184,7 +184,7 @@
 
       <section class="section searchable" id="agent">
         <div class="section-heading"><p class="eyebrow">03 Agent 运行</p><h2>一步只做一件事</h2></div>
-        <p>机器人开了 Agent 且对方的关系允许用工具时，这一轮由 <code>Runner.Run</code> 生成：模型每一步要么调用工具，要么只调 <code>send</code> 收尾；<code>send</code> 和其他工具同一步调用时是中途说一句，本轮继续。</p>
+        <p>机器人开了 Agent 且当前发言者有可用工具时，这一轮由 <code>Runner.Run</code> 生成：模型每一步要么调用工具，要么只调 <code>send</code> 收尾；<code>send</code> 和其他工具同一步调用时是中途说一句，本轮继续。</p>
         <ol class="flow">
           <li><div class="flow-node"><strong>组装配置</strong><p>不设工具调用次数上限；主人单次工具输出 20000 字，其他人 8000 字。单工具 60 秒，收尾预留 20 秒，协议修复 3 次。</p></div></li>
           <li><div class="flow-node"><strong>组装工具</strong><p>核心工具每轮直接可用；其余只在目录里列一行，先 <code>tools_load</code> 再经 <code>tools_execute</code> 调用。按权限白名单与机器人 / 群级扩展开关裁剪，无权工具回答「没有权限」而不是「不存在」。群聊加载过的工具随群会话快照跨轮恢复。</p></div></li>

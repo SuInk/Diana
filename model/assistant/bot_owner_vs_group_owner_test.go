@@ -11,7 +11,7 @@ import (
 
 // 机器人的主人和群主是两个人，给模型看的数据里也不能同名。
 //
-// OneBot 的群成员角色用 owner 表示群主，历史上主人也叫 owner——关系等级、脱敏
+// OneBot 的群成员角色用 owner 表示群主，历史上主人也叫 owner——主人标记、脱敏
 // 别名前缀、工具结果里的布尔字段全是这一个词。模型读到 im_owner_xxx 或
 // "owner": true，就顺理成章地把机器人的主人说成群主。现在主人一律叫 bot_owner，
 // 光秃秃的 owner 只剩群主一个意思。
@@ -24,7 +24,7 @@ func TestBotOwnerLabelsNeverCollideWithGroupOwnerRole(t *testing.T) {
 	}
 
 	if groupRoles[RelationshipOwnerRole] {
-		t.Fatalf("关系等级 %q 和群成员角色撞名了", RelationshipOwnerRole)
+		t.Fatalf("主人标记 %q 和群成员角色撞名了", RelationshipOwnerRole)
 	}
 	for _, role := range identityAliasRoles {
 		if groupRoles[role] {
@@ -56,7 +56,7 @@ func TestBotOwnerLabelsNeverCollideWithGroupOwnerRole(t *testing.T) {
 func TestGroupPromptExplainsBotOwnerDistinction(t *testing.T) {
 	base := BotConfig{}.WithDefaults()
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, "1")
+	relationship := RelationshipPolicyFor(base.OwnerID, "1")
 
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "123", UserID: "1"}
 	if prompt := runtime.systemPromptWithRelationshipAndAgentTools(group, nil, false, relationship, true, nil); !strings.Contains(prompt, promptGroupOwnerDistinction) {

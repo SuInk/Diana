@@ -22,7 +22,7 @@ func TestReplyPromptOverridesReachSystemPrompt(t *testing.T) {
 	}
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", RawMessage: "hi"}
-	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicyFor(UserMemoryProfile{}, "owner", "u1"), true, nil)
+	head, tail := runtime.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicyFor("owner", "u1"), true, nil)
 	if !strings.Contains(head, "\n查过没找到就直说。\n") || strings.Contains(head, promptToolFindings) {
 		t.Fatalf("工具结果规则没有被覆盖：\n%s", head)
 	}

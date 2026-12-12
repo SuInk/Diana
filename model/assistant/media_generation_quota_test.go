@@ -312,7 +312,7 @@ func TestImageToolCountsOnlySuccessfulGenerations(t *testing.T) {
 			runtime.SetMediaStore(mediaStore(t))
 			runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: server.URL + "/media"})
 			event := MessageEvent{Kind: EventKindGroup, ProfileID: "qq", GroupID: "20001", UserID: "20002", MessageID: "quota-1"}
-			policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "10001", event.UserID)
+			policy := RelationshipPolicyFor("10001", event.UserID)
 			run := func(messageID, prompt string) dianaImageToolResult {
 				t.Helper()
 				event.MessageID = messageID
@@ -611,7 +611,7 @@ func imageQuotaToolRuntime(t *testing.T, serverURL string, groupLimit int64) (*R
 	runtime.SetMediaStore(mediaStore(t))
 	runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: serverURL + "/media"})
 	event := MessageEvent{Kind: EventKindGroup, ProfileID: "qq", GroupID: "20001", UserID: "20002", MessageID: "quota-reuse"}
-	return runtime, event, RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "10001", event.UserID)
+	return runtime, event, RelationshipPolicyFor("10001", event.UserID)
 }
 
 // 配额必须经过 WebUI 的读写转换后仍能拦住第二次生成，而不只是 JSON 中有值。

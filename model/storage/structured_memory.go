@@ -174,7 +174,7 @@ WHERE id = ? AND status = 'pending'
 // ClaimMemoryJobBatch 一次领走可以合并处理的一批任务。
 //
 // 短窗合批按「同一会话、同一机器人」聚合整段对话（不再按单个发言者拆单），让一次
-// 模型调用同时看清多人互动并产出好感度、画像、长期记忆与会话线程；摘要与做梦任务
+// 模型调用同时看清多人互动并产出画像、长期记忆与会话线程；摘要与做梦任务
 // 各自独立，单独返回。
 func (s *SQLiteStore) ClaimMemoryJobBatch(ctx context.Context, leaseOwner string, leaseUntil time.Time, max int) ([]assistant.MemoryJob, error) {
 	defer s.observeStorage(ctx, "ClaimMemoryJobBatch", "write")()

@@ -202,10 +202,6 @@
               <button v-if="group.configured" class="btn small ghost group-card-delete" type="button" title="删除群配置" aria-label="删除群配置" :disabled="deleting" @click="pendingDelete = group">
                 <Trash2 :size="14" aria-hidden="true" />
               </button>
-              <button class="btn small ghost" type="button" @click="openRelations(group, group.group_name)">
-                <Users :size="14" aria-hidden="true" />
-                互动圈
-              </button>
               <button class="btn small ghost" type="button" @click="openWordCloud(group, group.group_name)">
                 <Cloud :size="13" aria-hidden="true" />
                 词云
@@ -244,7 +240,7 @@
       <div class="stack" style="gap: 12px">
         <div class="segmented" role="radiogroup" aria-label="按时间范围统计词频">
           <button
-            v-for="option in relationRangeOptions"
+            v-for="option in wordCloudRangeOptions"
             :key="option.value"
             type="button"
             role="radio"
@@ -261,43 +257,6 @@
     </Modal>
 
     <!-- 群配置编辑弹窗 -->
-    <Modal
-      v-if="relationsGroupID"
-      :title="`${relationsGroupName || `群 ${relationsGroupID}`} · 互动圈`"
-      wide
-      @close="closeRelations"
-    >
-      <div class="stack" style="gap: 12px">
-        <div class="cluster" style="gap: 12px; justify-content: space-between">
-          <div class="segmented" role="radiogroup" aria-label="按时间范围统计互动圈">
-            <button
-              v-for="option in relationRangeOptions"
-              :key="option.value"
-              type="button"
-              role="radio"
-              :aria-checked="relationsRange === option.value"
-              :class="{ active: relationsRange === option.value }"
-              @click="selectRelationsRange(option.value)"
-            >
-              {{ option.label }}
-            </button>
-          </div>
-          <AppSelect
-            v-if="relationCenterOptions.length > 1"
-            style="min-width: 200px"
-            aria-label="以谁为中心"
-            searchable
-            :model-value="relationsCenter"
-            :disabled="relationsLoading"
-            :options="relationCenterOptions"
-            @update:model-value="selectRelationsCenter"
-          />
-        </div>
-        <p v-if="relationsLoading" class="muted">正在统计…</p>
-        <GroupRelationChart v-else-if="relationsGraph" :graph="relationsGraph" @select="selectRelationsCenter" />
-      </div>
-    </Modal>
-
     <Modal v-if="editing" :title="`${editingGroupName || `群 ${editing.group_id}`} · 配置`" wide @close="editing = null">
       <div class="form-grid">
         <div class="field wide">
@@ -760,7 +719,6 @@ import {
   saveBotGroup,
   saveBotGroupSwitches,
   deleteBotGroup,
-  getGroupRelations,
   getGroupWordCloud,
   fetchAssistantUserNames,
   listManagedExtensions,
@@ -773,12 +731,10 @@ import {
   type BotGroupSummary,
   type GroupDisabledMode,
   type AssistantEventRange,
-  type GroupRelationGraph,
   type GroupWordCloud
 } from "../api";
 import EmptyState from "../components/EmptyState.vue";
 import IdChipInput from "../components/IdChipInput.vue";
-import GroupRelationChart from "../components/GroupRelationChart.vue";
 import GroupWordCloudChart from "../components/GroupWordCloudChart.vue";
 import GroupPluginSettings from "../components/GroupPluginSettings.vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
@@ -911,82 +867,12 @@ const connectionPeers = ref<ConnectionPeer[]>([]);
 const searchQuery = ref("");
 const showGroupTools = ref(false);
 const newGroupID = ref("");
-const relationRangeOptions: Array<{ value: AssistantEventRange; label: string }> = [
+const wordCloudRangeOptions: Array<{ value: AssistantEventRange; label: string }> = [
   { value: "24h", label: "24h" },
   { value: "7d", label: "7d" },
   { value: "30d", label: "30d" },
   { value: "all", label: "全部" }
 ];
-const relationsGroupID = ref("");
-const relationsGroupName = ref("");
-const relationsProfileID = ref("");
-const relationsRange = ref<AssistantEventRange>("7d");
-const relationsGraph = ref<GroupRelationGraph | null>(null);
-const relationsLoading = ref(false);
-
-// 中心留空就是机器人。候选人取自上一次拉到的图：发言前几十名加上机器人和当前中心。
-const relationsCenter = ref("");
-const relationCenterOptions = computed(() => {
-  const nodes = relationsGraph.value?.nodes ?? [];
-  const bot = nodes.find((node) => node.is_bot);
-  return [
-    { value: "", label: `以 ${bot?.display_name?.trim() || "机器人"} 为中心`, avatar: bot?.avatar_url },
-    ...nodes.filter((node) => !node.is_bot).map((node) => ({ value: node.user_id, label: `以 ${node.display_name?.trim() || node.user_id} 为中心`, hint: node.user_id, avatar: node.avatar_url }))
-  ];
-});
-
-function selectRelationsCenter(value: string): void {
-  const graph = relationsGraph.value;
-  if (!graph || relationsLoading.value) return;
-  const bot = graph.bot_id || graph.nodes.find((node) => node.is_bot)?.user_id || "";
-  const next = value === bot ? "" : value;
-  if (relationsCenter.value === next) return;
-  if (next && !graph.nodes.some((node) => node.user_id === next)) return;
-  // 候选人和全图的边都已在当前响应中，换中心只需重新布局。
-  // 保留节点及头像 URL，避免重新请求、卸载图表和将无哈希地址换成另一条 URL。
-  relationsCenter.value = next;
-  relationsGraph.value = { ...graph, center_id: next || bot };
-}
-
-function openRelations(group: BotGroupConfig, groupName = ""): void {
-  relationsGroupID.value = group.group_id;
-  relationsGroupName.value = groupName;
-  relationsProfileID.value = group.bot_profile_id || botScope.value;
-  relationsCenter.value = "";
-  relationsGraph.value = null;
-  void loadRelations();
-}
-
-function closeRelations(): void {
-  relationsGroupID.value = "";
-  relationsGraph.value = null;
-}
-
-function selectRelationsRange(value: AssistantEventRange): void {
-  if (relationsRange.value === value) return;
-  relationsRange.value = value;
-  relationsGraph.value = null;
-  void loadRelations();
-}
-
-async function loadRelations(): Promise<void> {
-  const groupID = relationsGroupID.value;
-  if (!groupID) return;
-  relationsLoading.value = true;
-  try {
-    const response = await getGroupRelations(groupID, relationsRange.value, relationsCenter.value, relationsProfileID.value);
-    // 期间可能已经关掉弹窗或换了群，回来的结果不该覆盖当前状态。
-    if (relationsGroupID.value !== groupID) return;
-    relationsGraph.value = response.graph;
-    // 选的人这段时间没发过言，后端会退回机器人，选择框跟着回去。
-    if (response.graph.center_id === response.graph.bot_id) relationsCenter.value = "";
-  } catch (error) {
-    toastError(error instanceof Error ? error.message : "互动圈加载失败");
-  } finally {
-    relationsLoading.value = false;
-  }
-}
-
 const wordCloudGroupID = ref("");
 const wordCloudGroupName = ref("");
 const wordCloudProfileID = ref("");

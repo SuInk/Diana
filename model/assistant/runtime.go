@@ -260,14 +260,6 @@ type UserMemoryStore interface {
 	GetUserMemory(ctx context.Context, botProfileID, userID string) (UserMemoryProfile, bool, error)
 }
 
-type UserFavorabilityHistoryStore interface {
-	// ListUserFavorabilityChanges 新到旧（id 倒序）列出变化记录；beforeID>0 时只取 id
-	// 更小（更早）的，供键集翻页。
-	ListUserFavorabilityChanges(ctx context.Context, botProfileID, userID string, beforeID int64, limit int) ([]UserFavorabilityChange, error)
-	// CountUserFavorabilityChanges 数 beforeID 之前（beforeID<=0 时是全部）的变化条数。
-	CountUserFavorabilityChanges(ctx context.Context, botProfileID, userID string, beforeID int64) (int, error)
-}
-
 type ConfigSaver interface {
 	SaveBotConfig(BotConfig)
 }
@@ -1649,22 +1641,6 @@ func (r *Runtime) getGroupInfo(ctx context.Context, groupID string, call oneBotA
 	return oneBotGroupInfoFromData(groupID, data), nil
 }
 
-func (r *Runtime) GetGroupMemberInfo(ctx context.Context, groupID string, userID string) (OneBotGroupMemberInfo, error) {
-	profile, err := r.soleAdminProfile(false)
-	if err != nil {
-		return OneBotGroupMemberInfo{}, err
-	}
-	return r.getGroupMemberInfoForEvent(ctx, MessageEvent{ProfileID: profile.ID, Platform: profile.Platform}, groupID, userID)
-}
-
-// GetGroupMemberInfoForProfile 查询所选机器人平台上的群名片和昵称。
-func (r *Runtime) GetGroupMemberInfoForProfile(ctx context.Context, profileID, groupID, userID string) (OneBotGroupMemberInfo, error) {
-	if strings.TrimSpace(profileID) == "" {
-		return r.GetGroupMemberInfo(ctx, groupID, userID)
-	}
-	return r.getGroupMemberInfoForEvent(ctx, MessageEvent{ProfileID: profileID}, groupID, userID)
-}
-
 func (r *Runtime) getGroupMemberInfoForEvent(ctx context.Context, event MessageEvent, groupID string, userID string) (OneBotGroupMemberInfo, error) {
 	ctx = withDirectoryEvent(ctx, event)
 	if provider, ok := eventChannelFor[GroupMemberChannel](r, event); ok {
@@ -2278,7 +2254,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	// 响应限制命令是本地控制指令、不花 token，放它照旧落到 shouldHandle 那条老路，不拦。
 	if cfg := r.effectiveConfigForEvent(event); event.Kind == EventKindGroup && !r.admitsGroupScope(cfg, event) {
 		r.enqueueEventMemory(event, memoryEventText(event))
-		if profile, stored := r.updateUserMemory(event, 0); stored {
+		if profile, stored := r.updateUserMemory(event); stored {
 			event.userProfile = profile
 			event.userProfileLoaded = true
 		}
@@ -2301,7 +2277,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 			event.mutedJudgeOnly = reason
 		} else {
 			r.enqueueEventMemory(event, memoryEventText(event))
-			if profile, stored := r.updateUserMemory(event, 0); stored {
+			if profile, stored := r.updateUserMemory(event); stored {
 				event.userProfile = profile
 				event.userProfileLoaded = true
 			}
@@ -2319,7 +2295,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	if event.Kind == EventKindGroup {
 		if verdict := r.groupModelQuotaExceeded(ctx, event); verdict.Exceeded {
 			r.enqueueEventMemory(event, memoryEventText(event))
-			if profile, stored := r.updateUserMemory(event, 0); stored {
+			if profile, stored := r.updateUserMemory(event); stored {
 				event.userProfile = profile
 				event.userProfileLoaded = true
 			}
@@ -2340,7 +2316,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	// 别人那条以后常常只被顺带一句，甚至被整个略过。同一个人的连发另有 sender_burst 管。
 	if event.backlogProbe != nil && !r.shouldHandle(event, text) && r.inboundBacklogShouldHandOver(ctx, *event.backlogProbe, now) {
 		r.enqueueEventMemory(event, memoryEventText(event))
-		if profile, stored := r.updateUserMemory(event, 0); stored {
+		if profile, stored := r.updateUserMemory(event); stored {
 			event.userProfile = profile
 			event.userProfileLoaded = true
 		}
@@ -2375,20 +2351,20 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		return finishWithoutReply("ignored_member_level")
 	}
 	if blocked {
-		r.updateUserMemory(event, 0)
+		r.updateUserMemory(event)
 		r.recordReplySuppressionBlocked(event, restriction)
 		r.record(r.decisionEventRecord(event, text, "ignored_response_suppression"))
 		return finishWithoutReply("ignored_response_suppression")
 	}
 	// 上一条消息的复盘是异步的，可能刚好在这中间把暂停开出来，这里再确认一次。
 	if concurrentRestriction, concurrentlyBlocked := r.activeReplySuppression(event, time.Now()); concurrentlyBlocked {
-		r.updateUserMemory(event, 0)
+		r.updateUserMemory(event)
 		r.recordReplySuppressionBlocked(event, concurrentRestriction)
 		r.record(r.decisionEventRecord(event, text, "ignored_response_suppression"))
 		return finishWithoutReply("ignored_response_suppression")
 	}
 	if videoOnlyMessage(event, text) {
-		r.updateUserMemory(event, 0)
+		r.updateUserMemory(event)
 		r.record(r.decisionEventRecord(event, text, "ignored_video"))
 		return finishWithoutReply("ignored_video")
 	}
@@ -2429,7 +2405,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	}
 	// 会话里正有一轮在跑：直接找机器人的消息不另起一轮，接进那一轮的下一步，见 session_turn_gate.go。
 	if handled && r.steerIntoRunningTurn(ctx, event, text) {
-		r.updateUserMemory(event, 0)
+		r.updateUserMemory(event)
 		event.routingReason = "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复"
 		r.record(r.decisionEventRecord(event, text, inboundOutcomeSteeredIntoTurn))
 		return finishWithoutReply(inboundOutcomeSteeredIntoTurn)
@@ -2454,7 +2430,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 			// 不当场评：登记进等待批，worker 立刻收工，见 proactive_route_debounce.go。
 			var parked bool
 			if parked, proactiveCandidates = r.parkProactiveRoute(event, proactiveCandidates); parked {
-				r.updateUserMemory(event, 0)
+				r.updateUserMemory(event)
 				event.routingReason = "排队等接话判断：等群里安静下来，和前后几条一起判断一次要不要接话。评完这里会换成结论"
 				// 还没评、也没开始生成，事件页显示「等待处理」；评中后由
 				// recordProactiveReplyProcessing 换成「处理中」。
@@ -2484,9 +2460,8 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	if !handled && strings.TrimSpace(event.routingReason) == "" {
 		event.routingReason = proactiveSkipReason
 	}
-	// Persist the interaction immediately, but keep the optional semantic
-	// relationship evaluation off the user-visible reply critical path.
-	if profile, stored := r.updateUserMemory(event, 0); stored {
+	// Persist the interaction before preparing the reply.
+	if profile, stored := r.updateUserMemory(event); stored {
 		event.userProfile = profile
 		event.userProfileLoaded = true
 	}
@@ -3883,6 +3858,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 		return reply, nil
 	}
+	if reply := retiredSocialLookupReply(event, cleanText, firstNonEmpty(event.SelfID, cfg.BotAccount)); reply != "" {
+		if err := r.send(ctx, event, reply); err != nil {
+			return "", err
+		}
+		return reply, nil
+	}
 	if event.imageLoadErr != nil && hasImageSegment(event.Segments) {
 		return "", event.imageLoadErr
 	}
@@ -3892,11 +3873,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			return reply, err
 		}
 	}
-	userProfile := event.userProfile
-	if !event.userProfileLoaded {
-		userProfile, _ = r.loadUserMemoryProfile(ctx, event)
-	}
-	relationship := relationshipPolicyForEvent(cfg, userProfile, event)
+	relationship := relationshipPolicyForEvent(cfg, event)
 	event = r.enrichRecentTextReference(ctx, event, cleanText, replyHistory)
 	overrides := r.pluginOverridesForEvent(event)
 	settingOverrides := r.pluginSettingOverridesForEvent(event)
@@ -3926,8 +3903,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	var pluginResponses []PluginResponse
 	{
 		// agent 模式下窗口外媒体改由 durableMediaIndex 以文字索引进提示词，模型
-		// 自己决定要不要取原图，不再每条消息都付一次前置路由调用。工具被关系等级
-		// 挡掉时没有取图手段，仍然回退到路由器。
+		// 自己决定要不要取原图，不再每条消息都付一次前置路由调用。工具不可用时
+		// 仍然回退到路由器。
 		if r.shouldResolveSemanticReference(ctx, cfg, event, agentCanFetchMedia) {
 			event = r.enrichSemanticReference(ctx, event, cleanText)
 		}
@@ -4459,7 +4436,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		})
 	}
 	moodStatus := r.moodStatusForConfig(cfg, event.ProfileID)
-	if status := turnStatusMessage(ctx, agentRegistry, moodStatus, threadState); status.Content != "" {
+	if status := turnStatusMessage(ctx, agentRegistry, moodStatus, threadState, retiredSocialFeatureStatus(cleanText)); status.Content != "" {
 		messages = append(messages, status)
 	}
 	messages = append(messages, currentMessage)
@@ -4895,7 +4872,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		DesktopControl:             r.desktopControlFor(cfg),
 		BuiltinBrowser:             r.browserBoxFor(cfg),
 		BrowserToolsDisabled:       r.browserToolsDisabledFor(cfg),
-		CoreTools:                  replyAgentCoreTools,
 	}
 	if event.Kind == EventKindGroup {
 		agentCfg.SubtaskResultReminder = cfg.PromptOverrides.text(promptReplySubtaskResultSpec)
@@ -4922,11 +4898,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if describesHistoryImages && r.recallImageDescriptionStore() != nil {
 		registry.Register(newDianaImageFixTool(r, event))
 	}
-	// 常驻名单要等注册表建好才算得出来：名单记的是插件、MCP 服务和工具的 ID，
-	// 得知道这一轮到底注册了哪些工具、哪条 MCP 和插件各带了哪几个。
-	agentCfg.CoreTools = r.agentCoreTools(event, registry)
-	agentCfg.SharedTools = r.sharedAgentTools(event)
-	agentCfg.FeaturedTools = replyFeaturedTools
 	if _, ok := registry.Get(dianaStickerToolName); ok {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, stickerFinalizeFields(cfg.StickerReplyOrder)...)
 	}
@@ -4965,6 +4936,12 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		// 再把历史里的抹掉就是 0/185。界面上改过「不用 emoji」的措辞时不动历史，那可能就是想要 emoji。
 		stripEmoji := cfg.prompt(promptReplyEmojiSpec) == promptReplyEmojiSpec.Default
 		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry, stripEmoji)
+	} else {
+		// 只有按需加载的任务需要读取常驻名单、主人目录和群会话中的已加载工具。
+		runCfg.CoreTools = r.agentCoreTools(event, registry)
+		runCfg.SharedTools = r.sharedAgentTools(event)
+		runCfg.FeaturedTools = replyFeaturedTools
+		runCfg.OwnerTools = r.ownerToolsForRun(ctx, event, relationship, registry, runCfg)
 	}
 	// 主回复照 chatluna-character 组织上下文，见 transcript_context.go。只认主回复链路
 	// （它挂着 transcriptUndo）：浏览器交接后接着做这类自己拼消息的入口原样发，也不记成上一轮。
@@ -4977,7 +4954,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		transcript = r.transcriptContext(transcriptKey, event, cfg, messages)
 		messages = transcript.messages
 	}
-	runCfg.OwnerTools = r.ownerToolsForRun(ctx, event, relationship, registry, runCfg)
 	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
 	if err != nil {
 		if ownsRegistry && registry != nil {
@@ -4998,7 +4974,10 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if carryover, ok := r.agentCarryoverMessage(event); ok {
 		messages = append(messages, carryover)
 	}
-	promptSession := r.groupPromptSession(event)
+	var promptSession *groupPromptSession
+	if len(runCfg.CoreTools) != 0 {
+		promptSession = r.groupPromptSession(event)
+	}
 	// replyKey 只给主回复（含没走极简聊天的）：记设置页的请求构成、重跑时沿用上一版的工具结果。
 	replyKey := ""
 	var redoTools *replyRedoTools
@@ -5182,25 +5161,8 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 	return wrapped.Generate(ctx, req)
 }
 
-// replyAgentCoreTools 是主回复每一步都带完整定义的工具：只剩收尾，其余全部按需加载
-// （agent.Config.CoreTools；名单为空等于不按需，所以留 send 占位）。
-//
-// 以前 web_search、platform 等 10 个工具常驻，tools 数组按发言者身份不同（platform 的
-// 群管操作、主人专属工具），主人、管理员和群友交替说话时前缀从这里断开。全部按需后
-// tools 数组只有 send、tool_search、tools_execute，对谁都一样。2026-10-26 用
-// 生产请求经 deepseek-flash 回放 112 条、新旧各两次：第一步选对工具 163/224 对 164/224，
-// 取得定义后第二步 83/88 直接执行了它；代价是一个群第一次用某个工具时多一步。
-//
-// 原先常驻、或「什么时候该用」只写在描述里的工具（戳一戳、群管）进 replyFeaturedTools，
-// 在目录里写完整描述：目录在缓存前缀里，多写几百字几乎不花钱，压成一行模型就不会想到去加载。
-//
-// image_fix 也常驻：它要在模型口头认错的同一步被调用，放进按需目录就得先 tool_search，
-// 模型不会为「顺手记一笔」多走这一步。定义对谁都一样，不影响前缀缓存。
-//
-// web_search 11-21 起常驻：按需时要查就得 tools_execute 套一层，swe-2 嫌麻烦，直接 send
-// 「搜不到」「看了眼」。11-20～21 生产 swe-2 主回复只有 19% 的轮次调过工具，「说了没做」
-// 19/340 全出在它身上。同批里查过事实的 swe-2 请求回放，见 PR 正文。雨夹雪的 search
-// 也是直接给的原生工具。
+// replyAgentCoreTools 是启用延迟加载的任务默认采用的常驻名单。主聊天在
+// prepareChatGatewayRun 里清空名单，每步都用当前发言者的全部原生工具。
 var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.SearchFamilyName, dianaImageFixToolName, dianaReactionToolName, dianaStickerToolName, agent.CodeModeToolName}
 
 // replyFeaturedTools 在按需目录里写完整描述，见 replyAgentCoreTools。

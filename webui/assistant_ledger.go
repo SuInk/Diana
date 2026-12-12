@@ -47,6 +47,17 @@ var memoryLedgerStatuses = map[string]bool{
 	assistant.MemoryLedgerStatusFailed:  true,
 }
 
+// allowedValue 只放行白名单里的取值，别的一律当不限。
+func allowedValue(value string, allowed ...string) string {
+	value = strings.TrimSpace(value)
+	for _, candidate := range allowed {
+		if value == candidate {
+			return value
+		}
+	}
+	return ""
+}
+
 func (h *BotHandler) listMemoryLedger(c *gin.Context) {
 	if h.sqlite == nil {
 		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "记忆账本存储未配置"})

@@ -593,7 +593,7 @@ func (c *TelegramChannel) sendMedia(ctx context.Context, chatID, threadID, metho
 //
 // Telegram 不认内联数据：既不是 URL 也不是本地文件的字符串会被当成 file_id，
 // 结果是「wrong remote file identifier specified: Wrong padding length」。各个
-// 调用方（关系图、渲染图、插件）都按 OneBot 的习惯交 data URI，在通道这一层统一
+// 调用方（词云、渲染图、插件）都按 OneBot 的习惯交 data URI，在通道这一层统一
 // 换成文件走 multipart，比要求每个入口各自记得转换可靠。
 func materializeTelegramInlineMedia(msg OutgoingMessage) (OutgoingMessage, func(), error) {
 	dir := ""

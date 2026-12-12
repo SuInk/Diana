@@ -47,7 +47,7 @@ func TestUserAIJudgmentRoundTrip(t *testing.T) {
 
 	// 档案的其余写入不能冲掉 AI 判断。
 	event := assistant.MessageEvent{Kind: assistant.EventKindPrivate, ProfileID: "bot", UserID: "30001", SenderName: "小澄"}
-	if _, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{FavorabilityDelta: 1}); err != nil {
+	if _, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{}); err != nil {
 		t.Fatal(err)
 	}
 	profile, _, _ = store.GetUserMemoryExact(ctx, "bot", "30001")

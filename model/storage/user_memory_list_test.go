@@ -70,8 +70,7 @@ func TestSQLiteStoreListUserMemoriesPagingAndSearch(t *testing.T) {
 	}
 }
 
-// 人员画像按机器人各记一份：同一个人在两台机器人那儿是两段关系，好感度和记忆
-// 都不该串。
+// 人员画像按机器人各记一份：昵称和记忆不能串。
 func TestUserMemoryIsScopedPerBotProfile(t *testing.T) {
 	ctx := context.Background()
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "user-scope.db"))
@@ -81,12 +80,11 @@ func TestUserMemoryIsScopedPerBotProfile(t *testing.T) {
 	defer func() { _ = store.Close() }()
 
 	onebot := assistant.MessageEvent{Kind: assistant.EventKindGroup, ProfileID: "bot-onebot", GroupID: "g1", UserID: "u1", SenderName: "青禾"}
-	telegram := assistant.MessageEvent{Kind: assistant.EventKindPrivate, ProfileID: "bot-telegram", UserID: "u1", SenderName: "青禾"}
-	// 单次增量上限是 ±3，两边取不同的合法值，串台时一眼看得出来。
-	if _, err := store.UpdateUserMemory(ctx, onebot, assistant.UserMemoryUpdate{FavorabilityDelta: 3}); err != nil {
+	telegram := assistant.MessageEvent{Kind: assistant.EventKindPrivate, ProfileID: "bot-telegram", UserID: "u1", SenderName: "云朵"}
+	if _, err := store.UpdateUserMemory(ctx, onebot, assistant.UserMemoryUpdate{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpdateUserMemory(ctx, telegram, assistant.UserMemoryUpdate{FavorabilityDelta: 1}); err != nil {
+	if _, err := store.UpdateUserMemory(ctx, telegram, assistant.UserMemoryUpdate{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -98,8 +96,8 @@ func TestUserMemoryIsScopedPerBotProfile(t *testing.T) {
 	if err != nil || !ok {
 		t.Fatalf("telegram profile ok=%v err=%v", ok, err)
 	}
-	if first.Favorability == second.Favorability {
-		t.Fatalf("两台机器人拿到了同一份好感度: %d / %d", first.Favorability, second.Favorability)
+	if first.DisplayName != onebot.SenderName || second.DisplayName != telegram.SenderName {
+		t.Fatalf("两台机器人的昵称串了: %q / %q", first.DisplayName, second.DisplayName)
 	}
 
 	scoped, total, err := store.ListUserMemories(ctx, "bot-telegram", "", 50, 0)
@@ -160,7 +158,7 @@ VALUES ('u1', '老用户', 42, 7, '[]', '', '2026-08-24T00:00:00Z')`); err != ni
 	}
 
 	owned, ok, err := store.GetUserMemory(ctx, "bot-onebot", "u1")
-	if err != nil || !ok || owned.Favorability != 42 {
+	if err != nil || !ok || owned.MessageCount != 7 {
 		t.Fatalf("当前档没有继承历史画像: ok=%v profile=%#v err=%v", ok, owned, err)
 	}
 	if _, ok, err := store.GetUserMemory(ctx, "bot-telegram", "u1"); err != nil || ok {
@@ -178,7 +176,7 @@ func TestSQLiteStoreListUserMemoriesSorting(t *testing.T) {
 	}
 	defer func() { _ = store.Close() }()
 
-	seed := func(userID string, favorability int, messages int, at int64) {
+	seed := func(userID string, messages int, at int64) {
 		for i := 0; i < messages; i++ {
 			event := assistant.MessageEvent{
 				Kind:       assistant.EventKindGroup,
@@ -193,15 +191,14 @@ func TestSQLiteStoreListUserMemoriesSorting(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		score := favorability
 		admin := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "20001", UserID: userID, SenderName: userID}
-		if _, err := store.UpdateUserMemory(ctx, admin, assistant.UserMemoryUpdate{SetFavorability: &score, Administrative: true}); err != nil {
+		if _, err := store.UpdateUserMemory(ctx, admin, assistant.UserMemoryUpdate{Administrative: true}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	seed("u-chatty", 10, 3, 1_700_000_100)
-	seed("u-liked", 50, 1, 1_700_000_050)
-	seed("u-silent", 30, 0, 0)
+	seed("u-chatty", 3, 1_700_000_100)
+	seed("u-liked", 1, 1_700_000_050)
+	seed("u-silent", 0, 0)
 
 	ids := func(sort, order string) []string {
 		profiles, _, err := store.ListUserMemoriesSorted(ctx, "", "", sort, order, 10, 0)
@@ -215,12 +212,6 @@ func TestSQLiteStoreListUserMemoriesSorting(t *testing.T) {
 		return out
 	}
 
-	if got := ids("favorability", "desc"); !reflect.DeepEqual(got, []string{"u-liked", "u-silent", "u-chatty"}) {
-		t.Fatalf("好感度倒序 = %v", got)
-	}
-	if got := ids("favorability", "asc"); !reflect.DeepEqual(got, []string{"u-chatty", "u-silent", "u-liked"}) {
-		t.Fatalf("好感度正序 = %v", got)
-	}
 	if got := ids("messages", "desc"); !reflect.DeepEqual(got, []string{"u-chatty", "u-liked", "u-silent"}) {
 		t.Fatalf("消息数倒序 = %v", got)
 	}
@@ -235,7 +226,37 @@ func TestSQLiteStoreListUserMemoriesSorting(t *testing.T) {
 	if len(injected) != 3 {
 		t.Fatalf("非法排序键没有回落到默认排序: %v", injected)
 	}
-	if sort, order := NormalizeUserMemorySort("FAVORABILITY", "ASC"); sort != "favorability" || order != "asc" {
+	if sort, order := NormalizeUserMemorySort("MESSAGES", "ASC"); sort != "messages" || order != "asc" {
 		t.Fatalf("NormalizeUserMemorySort 大小写不敏感失败: %s/%s", sort, order)
+	}
+}
+
+// 空归属的写只动空归属那一行，不能先按「不限」读到别台机器人的档案，再整份抄过去改。
+func TestSQLiteStoreUnscopedWriteDoesNotCopyAnotherBotsProfile(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "unscoped.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+
+	scoped := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "20001", UserID: "10002", MessageID: "30001", ProfileID: "bot-a"}
+	scoped.SenderName = "青禾"
+	if _, err := store.UpdateUserMemory(ctx, scoped, assistant.UserMemoryUpdate{}); err != nil {
+		t.Fatal(err)
+	}
+	unscoped := scoped
+	unscoped.ProfileID = ""
+	unscoped.SenderName = ""
+	updated, err := store.UpdateUserMemory(ctx, unscoped, assistant.UserMemoryUpdate{Administrative: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if updated.MessageCount != 0 || updated.DisplayName != "" {
+		t.Fatalf("unscoped write started from bot-a's profile: %#v", updated)
+	}
+	profile, ok, err := store.GetUserMemoryExact(ctx, "bot-a", "10002")
+	if err != nil || !ok || profile.MessageCount != 1 || profile.DisplayName != scoped.SenderName {
+		t.Fatalf("bot-a profile = %#v, %v, %v; want untouched", profile, ok, err)
 	}
 }

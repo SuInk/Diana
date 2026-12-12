@@ -25,10 +25,6 @@ func TestBackgroundGroupSplitsFromIntent(t *testing.T) {
 	if !ok || role.Model != "gemini-flash" {
 		t.Fatalf("记忆抽取该走后台：%#v", role)
 	}
-	role, ok = modelRoleFor(roles, PurposeRelationshipEvaluate, llm.GroupBackground)
-	if !ok || role.Model != "gemini-flash" {
-		t.Fatalf("好感度评估该走后台：%#v", role)
-	}
 }
 
 // 后台生成没单独配时跟随对话——和界面上其余几档的默认一致。
@@ -40,7 +36,7 @@ func TestBackgroundFollowsChatWhenUnset(t *testing.T) {
 		"intent": {ProfileID: "jev", Model: "jev-latest"},
 		"chat":   {ProfileID: "terra", Model: "gpt-terra"},
 	}
-	for _, purpose := range []string{PurposeMemoryExtract, PurposeRelationshipEvaluate, PurposeContextSummary, PurposeRSSWatchJudge} {
+	for _, purpose := range []string{PurposeMemoryExtract, PurposeContextSummary, PurposeRSSWatchJudge} {
 		role, ok := modelRoleFor(roles, purpose, llm.GroupBackground)
 		if !ok || role.Model != "gpt-terra" {
 			t.Fatalf("%s 没单独配时该跟随对话：%#v", purpose, role)
@@ -77,7 +73,7 @@ func TestGroupKeysAreBindable(t *testing.T) {
 
 // 归属关系要能回答「不单独配的话跟着谁」，界面靠它写提示。
 func TestBackgroundPurposesReportTheirGroup(t *testing.T) {
-	for _, purpose := range []string{PurposeMemoryExtract, PurposeMemorySummary, PurposeRelationshipEvaluate} {
+	for _, purpose := range []string{PurposeMemoryExtract, PurposeMemorySummary} {
 		if got := ModelBindingGroupOf(purpose); got != llm.GroupBackground {
 			t.Fatalf("%s 归属 = %q", purpose, got)
 		}

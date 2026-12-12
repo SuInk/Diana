@@ -125,7 +125,7 @@ func TestRuntimeAgentUsesTTSForModelSelectedVoiceRequest(t *testing.T) {
 	server, _ := gptSoVITSTestServer(t, testWAVBytes())
 	t.Setenv("DIANA_TTS_OUTPUT_DIR", t.TempDir())
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"tts","input":{"text":"晚上好呀，今天也要开心。"}}}]`,
+		`tool_calls:[{"id":"exec-1","name":"tts","arguments":{"text":"晚上好呀，今天也要开心。"}}]`,
 	}}
 	channel := &recordingChannel{}
 	store := &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{gptSoVITSProfile(server.URL)}}}
@@ -157,10 +157,16 @@ func TestRuntimeAgentUsesTTSForModelSelectedVoiceRequest(t *testing.T) {
 	if len(segments) != 1 || segments[0]["type"] != "record" {
 		t.Fatalf("segments=%#v", segments)
 	}
-	// 主聊天直接从按需目录调 tts，语音发出就结束，不再经过后台代理那一轮。
-	if len(provider.requests) == 0 || !requestMessagesContain(provider.requests[0].Messages, "- tts(") {
-		t.Fatalf("requests=%d, tts missing from on-demand catalog", len(provider.requests))
+	// 主模型直接调用 tts，语音发出就结束。
+	if len(provider.requests) != 1 {
+		t.Fatalf("requests = %d, want one native tts call", len(provider.requests))
 	}
+	for _, tool := range provider.requests[0].Tools {
+		if tool.Name == voiceTTSToolName {
+			return
+		}
+	}
+	t.Fatal("native tts tool missing from first request")
 }
 
 func testWAVBytes() []byte {

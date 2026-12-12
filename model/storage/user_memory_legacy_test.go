@@ -37,9 +37,7 @@ func TestUserMemoryIgnoresLegacyRomanceColumn(t *testing.T) {
 				Kind: assistant.EventKindPrivate, ProfileID: "bot", UserID: "user", SenderName: "老用户",
 				Segments: []assistant.MessageSegment{{Type: "text", Data: map[string]string{"text": "我住在杭州"}}},
 			}
-			score := 80
 			before, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{
-				SetFavorability: &score,
 				PortraitTraits: []assistant.UserPortraitTrait{
 					{Field: assistant.PortraitFieldResidence, Value: "住在杭州", Source: assistant.PortraitSourceStated, Confidence: 0.95},
 				},
@@ -47,7 +45,7 @@ func TestUserMemoryIgnoresLegacyRomanceColumn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if _, err := store.db.ExecContext(ctx, `UPDATE user_profiles SET romance = ? WHERE bot_profile_id = 'bot' AND user_id = 'user'`, tc.state); err != nil {
+			if _, err := store.db.ExecContext(ctx, `UPDATE user_profiles SET favorability = 80, romance = ? WHERE bot_profile_id = 'bot' AND user_id = 'user'`, tc.state); err != nil {
 				t.Fatal(err)
 			}
 			if err := store.Close(); err != nil {
@@ -66,17 +64,17 @@ func TestUserMemoryIgnoresLegacyRomanceColumn(t *testing.T) {
 				t.Fatalf("legacy user list failed: profiles=%#v total=%d err=%v", profiles, total, err)
 			}
 			body, err := json.Marshal(profiles)
-			if err != nil || strings.Contains(string(body), "romance") {
+			if err != nil || strings.Contains(string(body), "romance") || strings.Contains(string(body), "favorability") {
 				t.Fatalf("legacy state leaked into user response: %s err=%v", body, err)
 			}
 			event.Segments[0].Data["text"] = "今天也辛苦啦"
-			updated, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{FavorabilityDelta: 1})
-			if err != nil || updated.Favorability != 81 || updated.MessageCount != 2 || len(updated.Memories) != 2 || !reflect.DeepEqual(updated.Portrait, before.Portrait) {
+			updated, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{})
+			if err != nil || updated.MessageCount != 2 || len(updated.Memories) != 2 || !reflect.DeepEqual(updated.Portrait, before.Portrait) {
 				t.Fatalf("legacy user update failed: profile=%#v err=%v", updated, err)
 			}
-			changes, err := store.ListUserFavorabilityChanges(ctx, "bot", "user", 0, 10)
-			if err != nil || len(changes) != 2 || changes[0].Delta != 1 || changes[0].Before != 80 || changes[0].After != 81 {
-				t.Fatalf("favorability history changed: changes=%#v err=%v", changes, err)
+			var oldScore int
+			if err := store.db.QueryRow("SELECT favorability FROM user_profiles WHERE bot_profile_id = 'bot' AND user_id = 'user'").Scan(&oldScore); err != nil || oldScore != 80 {
+				t.Fatalf("legacy column changed: %d err=%v", oldScore, err)
 			}
 			if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot", UserID: "new-user"}, assistant.UserMemoryUpdate{}); err != nil {
 				t.Fatalf("new user on legacy database: %v", err)

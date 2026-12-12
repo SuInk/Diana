@@ -411,7 +411,7 @@ func TestPlatformToolMemberRegistryRetainsReadTool(t *testing.T) {
 		context.Background(),
 		cfg.WithDefaults(),
 		event,
-		RelationshipPolicy{Score: 10},
+		RelationshipPolicy{},
 		newDianaPlatformTool(context.Background(), runtime, event),
 		newDianaLLMConfigTool(runtime, event),
 	)

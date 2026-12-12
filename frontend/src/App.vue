@@ -211,7 +211,6 @@ import {
   Server,
   CalendarClock,
   FileClock,
-  Heart,
   BookOpenCheck,
   FolderOpen,
   LayoutGrid,
@@ -305,7 +304,6 @@ const viewComponents: Record<ViewID, Component> = {
   browser: BrowserBoxView,
   workspace: WorkspaceView,
   logs: RecordsView,
-  favorability: RecordsView,
   ledger: RecordsView,
   billing: BillingView,
   settings: SettingsView
@@ -428,7 +426,6 @@ const viewTitles: Record<ViewID, string> = {
   space: "小窝",
   "self-notes": "小窝",
   logs: "运行记录",
-  favorability: "运行记录",
   ledger: "运行记录",
   billing: "用量",
   settings: "设置"
@@ -571,7 +568,6 @@ function navIcon(id: ViewID): Component {
     space: House,
     workspace: FolderOpen,
     logs: FileClock,
-    favorability: Heart,
     ledger: BookOpenCheck,
     billing: ChartColumn,
     settings: Wrench

@@ -332,10 +332,10 @@ func TestBotHandlerRepoPluginInstallRefusesSilentOverwrite(t *testing.T) {
 	}
 }
 
-// group_relations 是不带 official. 前缀的内置插件，安装器要认出来。
+// 群聊词云是不带 official. 前缀的内置插件，安装器要认出来。
 func TestBotHandlerRepoPluginRefusesBuiltInID(t *testing.T) {
 	manifest := repoPluginManifest()
-	manifest["id"] = assistant.GroupRelationsPluginID
+	manifest["id"] = assistant.GroupWordCloudPluginID
 	h, _, _, _, _ := newRepoPluginTestHandler(t, manifest, map[string]string{
 		"SKILL.md": repoPluginSkill(),
 	}, "HEAD")
@@ -351,7 +351,7 @@ func TestBotHandlerRepoPluginRefusesBuiltInID(t *testing.T) {
 	if !strings.Contains(rec.Body.String(), "内置插件") {
 		t.Fatalf("错误信息应说明是内置插件: %s", rec.Body.String())
 	}
-	state, ok := h.runtime.Plugins().Get(assistant.GroupRelationsPluginID)
+	state, ok := h.runtime.Plugins().Get(assistant.GroupWordCloudPluginID)
 	if !ok || !state.Manifest.BuiltIn {
 		t.Fatalf("内置插件被改写: %+v", state.Manifest)
 	}

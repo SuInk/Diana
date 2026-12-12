@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -86,7 +87,7 @@ func TestLoadedDataURLMarksQuotedSourceImagesAttached(t *testing.T) {
 	}
 }
 
-func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
+func TestChatGatewayPrivateSilentRule(t *testing.T) {
 	rt := NewRuntime(BotConfig{
 		Name:         "Diana",
 		BotAccount:   "bot",
@@ -94,25 +95,6 @@ func TestChatGatewayCoreToolsAndPrivateSilentRule(t *testing.T) {
 		AgentEnabled: true,
 	}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "owner", MessageID: "m1"}
-	reg, err := rt.newReplyAgentRegistry(context.Background(), rt.effectiveConfigForEvent(event), event, RelationshipPolicy{Owner: true}, nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer reg.Close()
-
-	// 核心层：send、search、browser，加上回放里放进来才真被调用的 codemode / read / work；
-	// 标准模式下写入跟着模式开着，write / edit 也在。cron 一族留在目录里。
-	core := chatGatewayCoreTools(reg, nil)
-	want := []string{agent.FinalizeToolName, agent.SearchFamilyName, agent.BrowserToolFamilyName, agent.CodeModeToolName, "read", "write", "edit", dianaWorkFamilyName}
-	if strings.Join(core, ",") != strings.Join(want, ",") {
-		t.Fatalf("primary core tools = %#v, want %v", core, want)
-	}
-	// 发言者专属的工具（不在 SharedTools 里）不进核心层，留在尾部目录，保持前缀对谁都一样。
-	shared := map[string]bool{agent.FinalizeToolName: true, agent.SearchFamilyName: true, agent.CodeModeToolName: true, dianaWorkFamilyName: true}
-	if got := chatGatewayCoreTools(reg, shared); strings.Join(got, ",") != agent.FinalizeToolName+","+agent.SearchFamilyName+","+agent.BrowserToolFamilyName+","+agent.CodeModeToolName+","+dianaWorkFamilyName {
-		t.Fatalf("speaker-only tools leaked into core: %#v", got)
-	}
-
 	privHead, _ := rt.chatGatewaySystemPromptParts(event, nil, rt.effectiveConfigForEvent(event), RelationshipPolicy{Owner: true})
 	if !strings.Contains(privHead, "直接问你的问题一定要回") {
 		t.Fatalf("private chat prompt should discourage silent drops on direct questions: %q", privHead)
@@ -382,7 +364,7 @@ func TestMemoryCueFiltersNoiseStopTermsAndFieldNameLabel(t *testing.T) {
 	}
 }
 
-func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
+func TestChatGatewayExposesAllRegisteredToolDefinitions(t *testing.T) {
 	cfg := BotConfig{
 		Name:         "Diana",
 		BotAccount:   "bot",
@@ -399,6 +381,10 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 	defer reg.Close()
 
 	fullCfg := agent.Config{
+		CoreTools:            []string{"search"},
+		SharedTools:          map[string]bool{"search": true},
+		FeaturedTools:        []string{"memory"},
+		OwnerTools:           []agent.OwnerTool{{Name: "unavailable_owner"}},
 		FinalizeFilesEnabled: true,
 		FinalizeFields:       append(append(stickerFinalizeFields(StickerReplyOrderAuto), reactionFinalizeFields(PlatformOneBotV11)...), replyToFinalizeField()),
 		MidTurnSend: func(context.Context, agent.MidTurnSendInput) (string, error) {
@@ -406,34 +392,27 @@ func TestChatGatewayPrimaryToolSchemasStayCompact(t *testing.T) {
 		},
 	}
 	primaryCfg, _ := prepareChatGatewayRun(nil, fullCfg, reg, false)
+	if primaryCfg.CoreTools != nil || primaryCfg.SharedTools != nil || primaryCfg.FeaturedTools != nil || primaryCfg.OwnerTools != nil {
+		t.Fatal("primary chat must not inherit deferred tool settings or an owner catalog")
+	}
 	runner, err := agent.NewRunner(replyContextEchoProvider{}, primaryCfg, reg)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defs := runner.ToolDefinitions()
-	// 核心层：browser、codemode、read、search、work、send，加按需目录的 tool_search /
-	// tools_execute；标准模式下写入跟着模式开着，write / edit 也在；cron 等其余工具都只在
-	// 目录里占一行。这里没开放工作区容器，bash 不在。
-	var names []string
-	for _, def := range defs {
-		names = append(names, def.Name)
+	want := reg.Definitions()
+	if len(defs) != len(want)+1 || defs[len(defs)-1].Name != agent.FinalizeToolName {
+		t.Fatalf("expected %d native definitions plus send, got %d", len(want), len(defs))
 	}
-	want := []string{agent.BrowserToolFamilyName, agent.CodeModeToolName, "edit", "read", agent.SearchFamilyName, dianaWorkFamilyName, "write", agent.ToolsLoadToolName, agent.ToolsExecuteToolName, agent.FinalizeToolName}
-	if strings.Join(names, ",") != strings.Join(want, ",") {
-		t.Fatalf("primary tool definitions = %v, want %v", names, want)
+	for i, full := range want {
+		if !reflect.DeepEqual(defs[i], full) {
+			t.Errorf("missing or reduced schema for %s", full.Name)
+		}
 	}
-	raw, err := json.Marshal(defs)
-	if err != nil {
-		t.Fatal(err)
-	}
-	runeCount := len([]rune(string(raw)))
-	t.Logf("primary tool definitions size: %d runes (%d bytes)", runeCount, len(raw))
-	// 12-08 search 族给 chat 补上 cursor（约 60 字）时从 9000 放到 9100：缺了它模型会把
-	// next_cursor 塞进 read 的整数 offset，翻页直接失败。
-	// 12-10 删掉「允许写入文件」开关、写入跟着模式走后放到 9400：以前这里量的配置关着写入，
-	// 少算了 write / edit（约 290 字），而新建机器人默认就开着写入，生产上一直带着这两个。
-	if runeCount > 9400 {
-		t.Fatalf("primary tool schema bloated to %d runes (want <= 9400): %s", runeCount, string(raw))
+	if n := llm.EstimateToolDefinitionsTokens(defs); n == 0 {
+		t.Fatal("full definitions not included in token estimate")
+	} else {
+		t.Logf("primary tool definitions: %d tools, %d estimated tokens", len(defs), n)
 	}
 }
 

@@ -6,12 +6,14 @@ package assistant
 import (
 	"bytes"
 	"context"
-	"github.com/SuInk/diana/model/applog"
 	"image"
 	"image/color"
 	"image/png"
 	"strings"
+	"sync"
 	"testing"
+
+	"github.com/SuInk/diana/model/applog"
 )
 
 // SVG 是模型写的，最终会进浏览器。沙箱屏蔽了内网和 localhost，但那不是不净化的
@@ -190,7 +192,7 @@ func TestTrimRenderScreenshotKeepsBlankImage(t *testing.T) {
 // 人不知道该去开哪个开关。
 func TestRenderToolRefusesWhenCoreBrowserUnavailable(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	logs := &captureRelationLogs{}
+	logs := &captureRenderLogs{}
 	runtime.SetAppLogWriter(logs)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "555", UserID: "10001", MessageID: "m1"}
 
@@ -327,5 +329,71 @@ func TestSizeSVGFromViewBox(t *testing.T) {
 		if got := sizeSVGFromViewBox(input); got != want {
 			t.Errorf("sizeSVGFromViewBox(%s) = %s, want %s", input, got, want)
 		}
+	}
+}
+
+type captureRenderLogs struct {
+	mu      sync.Mutex
+	entries []applog.Entry
+}
+
+func (c *captureRenderLogs) AppendLog(_ context.Context, entry applog.Entry) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.entries = append(c.entries, entry)
+	return nil
+}
+
+func (c *captureRenderLogs) find(action string) (applog.Entry, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for _, entry := range c.entries {
+		if entry.Action == action {
+			return entry, true
+		}
+	}
+	return applog.Entry{}, false
+}
+
+func decodePNG(t *testing.T, raw []byte) image.Image {
+	t.Helper()
+	img, err := png.Decode(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("解码 PNG：%v", err)
+	}
+	return img
+}
+
+// inkInHeader 数标题区里有多少非背景像素。
+func inkInHeader(img image.Image) int {
+	bounds := img.Bounds()
+	count := 0
+	for y := bounds.Min.Y; y < min(bounds.Max.Y, bounds.Min.Y+110); y++ {
+		for x := bounds.Min.X; x < bounds.Max.X; x++ {
+			if !isBackgroundPixel(img, x, y) {
+				count++
+			}
+		}
+	}
+	return count
+}
+
+func isBackgroundPixel(img image.Image, x, y int) bool {
+	r, g, b, _ := img.At(x, y).RGBA()
+	return r>>8 == 0xff && g>>8 == 0xff && b>>8 == 0xff
+}
+
+// TestCJKFontRejectsFontsWithoutGlyphs 挑字体必须验货。文件名像中文字体不代表
+// 真有中文字形：发行版里 .ttc 的点阵分卷、补全字体都能骗过文件名匹配。
+func TestCJKFontRejectsFontsWithoutGlyphs(t *testing.T) {
+	if fontHasCJKGlyphs(nil) {
+		t.Fatal("空字体被判成能画中文")
+	}
+	font, path, err := LoadCJKFont()
+	if err != nil {
+		t.Skipf("这台机器上没有能画中文的字体：%v", err)
+	}
+	if !fontHasCJKGlyphs(font) {
+		t.Fatalf("挑中的字体 %s 画不了中文", path)
 	}
 }

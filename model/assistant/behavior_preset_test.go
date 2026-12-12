@@ -122,7 +122,7 @@ func TestSystemPromptEndsWithReplyStyleClosingAnchor(t *testing.T) {
 	base := BotConfig{ReplyStyle: ReplyStyleHuman}.WithDefaults()
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "1"}
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, event.UserID)
+	relationship := RelationshipPolicyFor(base.OwnerID, event.UserID)
 	prompt := runtime.systemPromptWithRelationshipAndAgentTools(event, nil, true, relationship, true, nil)
 	if !strings.HasPrefix(prompt, "## 基本设定") || strings.Contains(prompt, "# 内置默认") || strings.Contains(prompt, "【收尾人设提醒】") {
 		t.Fatalf("system prompt should lead with SOUL.md without leading H1 title or closing anchor bloat: %q", prompt)
@@ -271,7 +271,7 @@ func TestSystemPromptKeepsPerMessageContentOutOfTheCacheablePrefix(t *testing.T)
 	prompt := func(userID, sender, text string) string {
 		event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: userID, SenderName: sender, RawMessage: text}
 		return runtime.systemPromptWithRelationshipAndAgentTools(event, nil, false,
-			RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, userID), true, nil)
+			RelationshipPolicyFor(base.OwnerID, userID), true, nil)
 	}
 
 	var stableHead string
@@ -306,17 +306,17 @@ func TestSystemPromptKeepsPerMessageContentOutOfTheCacheablePrefix(t *testing.T)
 	if ratio := sharedPromptPrefixRatio(alice, owner); ratio < 0.75 {
 		t.Fatalf("owner and member diverge after only %.0f%% of the prompt", ratio*100)
 	}
-	// 同一发言者连续发言时，权限档位段落和昵称也稳定，前缀应一路延伸到命中别名之前。
+	// 同一发言者连续发言时，身份段落和昵称也稳定，前缀应一路延伸到命中别名之前。
 	if ratio := sharedPromptPrefixRatio(alice, aliceAgain); ratio < 0.95 {
 		t.Fatalf("consecutive messages from the same member share only %.0f%% of the prompt prefix", ratio*100)
 	}
 
-	// 两个同档位成员的提示词按行拆开比较，差异只允许出现在发送者昵称、当前群身份和命中别名上，
+	// 两个普通成员的提示词按行拆开比较，差异只允许出现在发送者昵称、当前群身份和命中别名上，
 	// 以此保证挪动位置没有丢段、也没有串档。
 	for line, count := range promptLineDiff(alice, bob) {
 		if count != 0 && !strings.Contains(line, "Alice") && !strings.Contains(line, "Bob") &&
 			!strings.Contains(line, "当前消息命中的配置别名") && !strings.HasPrefix(line, "【当前发言者群身份】") {
-			t.Fatalf("unexpected line-level difference between two same-tier members: %q", line)
+			t.Fatalf("unexpected line-level difference between two members: %q", line)
 		}
 	}
 
@@ -331,8 +331,8 @@ func TestSystemPromptKeepsPerMessageContentOutOfTheCacheablePrefix(t *testing.T)
 		t.Fatal("owner-only tool rules leaked to an ordinary member")
 	}
 	for _, item := range []string{alice, bob, owner} {
-		if !strings.Contains(item, promptRelationshipTierRules) {
-			t.Fatal("relationship permission context missing from the prompt")
+		if !strings.Contains(item, promptIdentityAuthorityRules) {
+			t.Fatal("identity authority rules missing from the prompt")
 		}
 		if strings.Contains(item, "当前好感度：") || strings.Contains(item, "【收尾人设提醒】") {
 			t.Fatal("dynamic favorability or closing persona reminder should no longer sit in tail")

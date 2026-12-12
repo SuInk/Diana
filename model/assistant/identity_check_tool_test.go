@@ -86,7 +86,7 @@ func TestIdentityCheckTargetsOtherAccount(t *testing.T) {
 
 // 这个工具要挡的就是非主人的身份声称，所以非主人必须也能调用它。
 func TestIdentityCheckAvailableToNonOwner(t *testing.T) {
-	allowed := RelationshipPolicy{Score: 10}.allowedAgentToolNames()
+	allowed := RelationshipPolicy{}.allowedAgentToolNames()
 	if allowed == nil {
 		t.Fatal("非主人应当有工具白名单")
 	}
@@ -101,9 +101,9 @@ func TestRelationshipContextStatesOwnershipBothWays(t *testing.T) {
 	if !strings.Contains(ownerCtx, "<speaker_identity>主人") {
 		t.Fatalf("主人身份未明确声明: %s", ownerCtx)
 	}
-	strangerCtx := relationshipPermissionContext(RelationshipPolicy{Score: 0})
+	strangerCtx := relationshipPermissionContext(RelationshipPolicy{})
 	if strangerCtx != "" {
-		t.Fatalf("默认普通成员不应产生动态身份/好感度块: %q", strangerCtx)
+		t.Fatalf("默认普通成员不应产生动态身份块: %q", strangerCtx)
 	}
 	if !strings.Contains(capabilityPermissionRule, "默认把发言者视为普通成员") {
 		t.Fatalf("稳定头部应包含普通成员默认口径: %q", capabilityPermissionRule)

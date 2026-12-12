@@ -39,7 +39,7 @@ const (
 
 	maxPortraitValueRunes    = 60
 	maxPortraitEvidenceRunes = 60
-	// minPortraitConfidence 与关系评估同源：画像写错比不写更糟，宁可漏。
+	// minPortraitConfidence 只用于推断的画像：画像写错比不写更糟，宁可漏。
 	minPortraitConfidence = 0.75
 )
 

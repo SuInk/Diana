@@ -166,10 +166,11 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	catalogSkills, audience := r.registry.skillCatalogView(residentSkillsOnly(skills))
 	catalog, deliveredSkills := renderSkillsCatalog(withSkillAudience(catalogSkills, audience), r.cfg.SkillsListBudget)
 	var stableNotes []string
-	if catalog != "" && hasAgentSystem && r.cfg.PlainTextReplyMode && strings.TrimSpace(r.cfg.SystemPrompt) == "" {
-		// 主聊天（纯文本直出）各段都用 XML 标签分隔，skills 目录和工具目录一样按会话固定，
+	if catalog != "" && r.cfg.PlainTextReplyMode && strings.TrimSpace(r.cfg.SystemPrompt) == "" {
+		// 主聊天直接给原生工具时没有按需目录，仍把 skills 目录作为固定的 XML 段，
 		// 并进 Runner 自己的 system 段，不再单独一条「系统补充指令」user 消息。
-		agentSystem.Content += "\n\n<skills>\n" + strings.TrimSpace(catalog) + "\n</skills>"
+		agentSystem.Content = strings.TrimSpace(agentSystem.Content + "\n\n<skills>\n" + strings.TrimSpace(catalog) + "\n</skills>")
+		hasAgentSystem = true
 	} else if catalog != "" {
 		stableNotes = append(stableNotes, catalog)
 	}
@@ -300,6 +301,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	interjectionRedos := 0
 	// formatRejected 是格式退回（纯文本没走 send、空 send）的预算，一轮一次。
 	formatRejected := false
+	lookupRetried := false
 	// detailReviewed 保证联网收尾的细节复核只跑一次，见 reviewUnsupportedDetails。
 	detailReviewed := false
 	lastToolSignature := ""
@@ -483,22 +485,13 @@ run:
 		})
 		// 收尾这一步回来时同一个人又补了一句：答案还没发出去，带着补充重做这一步，
 		// 合成一份答案，不先发一条没看到补充的回复。下一圈开头会把补充接进上下文。
-		isFinalStep := finalStep(resp, lastText)
-		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 && !xmlToolCall {
-			isFinalStep = true
-		}
+		plainReply := r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 && !xmlToolCall
+		isFinalStep := plainReply || finalStep(resp, lastText)
 		if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() && isFinalStep {
 			interjectionRedos++
 			continue
 		}
-		if r.cfg.PlainTextReplyMode && len(resp.ToolCalls) == 0 && !xmlToolCall {
-			text, silent, silentReason := parsePlainTextReplyOutput(lastText)
-			if silent {
-				return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: silentReason}, "silent")
-			}
-			return finish(text, "plain_text")
-		}
-		action, ok := parseAction(lastText)
+		var action llmAction
 		nativeToolCall := len(resp.ToolCalls) > 0
 		var nativeCall llm.ToolCall
 		nativeCallIndex := 0
@@ -526,6 +519,29 @@ run:
 				action = llmAction{Action: "tool", Tool: nativeCall.Name, Input: nativeCall.Arguments}
 			}
 			ok = true
+		} else if plainReply {
+			text, silent, silentReason := parsePlainTextReplyOutput(lastText)
+			if silent {
+				return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: silentReason}, "silent")
+			}
+			action, ok = llmAction{Action: "final", Content: text}, true
+		} else {
+			action, ok = parseAction(lastText)
+		}
+		// 单独的 send 和直出正文都会结束本轮。只拦截点名回复中尚未发起的查询，
+		// 不重跑已执行的工具，也不干预工具同一步的中途消息。
+		if r.cfg.PlainTextReplyMode && req.Directed && len(steps) == 0 && action.Action == "final" &&
+			!action.Silent && len(action.Files) == 0 && !r.deliversFinalizeField(action.Fields) && pendingLookup(action.Content) {
+			if lookupRetried {
+				return finish("这次没能发起查询，暂时没有结果。", "lookup_not_started")
+			}
+			lookupRetried = true
+			emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "只说要查询，未调用工具")
+			messages = appendFinishFeedback(messages, resp, lastText, pendingLookupFeedback)
+			continue
+		}
+		if plainReply {
+			return finish(action.Content, "plain_text")
 		}
 		// all-terminate 规则：同一步里 send 和其他工具一起发来时，若调用方开启了 MidTurnSend，
 		// 在跑耗时工具之前先把 send 立即发出去（不结束本轮），让对方立刻看到进展/贴表情/贴纸。
@@ -1693,12 +1709,11 @@ func (r *Runner) coreToolOutputCatalog(hasTool func(string) bool) string {
 	return strings.Join(items, "；")
 }
 
-// plainTextCatalogPrompt 是纯文本直出（主聊天）模式的 Agent 系统提示词：只有按需工具目录
-// 和怎么调用它的一句话。人设、聊天规则由调用方自己的系统提示词给；旧的 send 协议和
-// 工具规则不进来，单个工具什么时候用写在它自己的描述里。没有按需目录时返回空。
+// plainTextCatalogPrompt 在主聊天里只保留停用说明。人设和聊天规则由调用方给出，
+// 工具用法随原生定义提供。显式启用延迟加载的纯文本任务仍附带按需目录。
 func (r *Runner) plainTextCatalogPrompt() string {
 	if r.loader == nil {
-		return ""
+		return r.registry.DisabledSummary()
 	}
 	catalog := r.loader.catalog()
 	if owner := renderOwnerToolsCatalog(r.cfg.OwnerTools); owner != "" {
@@ -1719,7 +1734,12 @@ func (r *Runner) plainTextCatalogPrompt() string {
 // dispatchAction 把模型的一次调用解开成真正要执行的工具：先拆 tools_execute 的信封、
 // 按已加载的契约校验，再把对工具族的调用换回成员工具和成员自己的参数。
 func (r *Runner) dispatchAction(action llmAction) (llmAction, error) {
-	action, err := r.loader.dispatch(action)
+	var err error
+	if r.loader == nil && r.cfg.PlainTextReplyMode {
+		action, err = r.registry.nativeAction(action)
+	} else {
+		action, err = r.loader.dispatch(action)
+	}
 	if err != nil {
 		return action, err
 	}

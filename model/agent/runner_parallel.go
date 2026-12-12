@@ -45,6 +45,10 @@ type parallelRead struct {
 // Resolve the execution target without replacing the provider's call envelope.
 func (r *Runner) parallelReadAction(call llm.ToolCall) (llmAction, bool) {
 	action := llmAction{Action: "tool", Tool: call.Name, Input: cloneToolInput(call.Arguments)}
+	if r.loader == nil && r.cfg.PlainTextReplyMode {
+		action, err := r.dispatchAction(action)
+		return action, err == nil && parallelReadTools[action.Tool]
+	}
 	if call.Name == ToolsExecuteToolName {
 		var err error
 		action, err = r.loader.dispatch(action)

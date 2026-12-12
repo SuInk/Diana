@@ -28,7 +28,7 @@ var themes = []struct {
 	{"outbound", regexp.MustCompile(`(?i)outbound|sendOutgoing|sendChunk|delivery|deliverMessage|broadcast|relayMessage|sendText|sendImage|sendVoice|typing|replyMerge|chunk`)},
 	{"inbound", regexp.MustCompile(`(?i)inbound|ingest|enqueue|dequeue|processMessage|handleEvent|onMessage|queueItem|gap`)},
 	{"llm", regexp.MustCompile(`(?i)llm|prompt|completion|chatEvent|buildMessage|messageHistory|contextHistory|token|budget|modelConfig|provider`)},
-	{"memory", regexp.MustCompile(`(?i)memory|recall|semantic|notebook|persona|worldBook|favorability|relationship|portrait`)},
+	{"memory", regexp.MustCompile(`(?i)memory|recall|semantic|notebook|persona|worldBook|relationship|portrait`)},
 	{"image", regexp.MustCompile(`(?i)image|avatar|sticker|ocr|media|voice|audio|video`)},
 	{"tool", regexp.MustCompile(`(?i)tool|plugin|agent|schedule|reminder|subscribe|repository|skill`)},
 }

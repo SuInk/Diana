@@ -70,6 +70,19 @@ VALUES ('legacy-1', 'event', 'group:123', '{"kind":"event","session":"group:123"
 	}
 }
 
+func TestLegacyWindowLedgerDisplayNote(t *testing.T) {
+	for raw, want := range map[string]string{
+		"合批 12 条消息：记忆 1 条、画像 1 项、好感 2 人变动": "合批 12 条消息：记忆 1 条、画像 1 项",
+		"合批 7 条消息：好感 1 人变动":                "合批 7 条消息",
+		"审阅 3 条消息，无新增记忆或关系变动":              "审阅 3 条消息，无新增记忆",
+		"合批 3 条消息：心情 +1":                   "合批 3 条消息：心情 +1",
+	} {
+		if got := windowLedgerDisplayNote(raw); got != want {
+			t.Errorf("windowLedgerDisplayNote(%q) = %q, want %q", raw, got, want)
+		}
+	}
+}
+
 func TestMemoryLedgerRecordListSummarizeAndPrune(t *testing.T) {
 	ctx := context.Background()
 	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "ledger.db"))
@@ -99,16 +112,13 @@ func TestMemoryLedgerRecordListSummarizeAndPrune(t *testing.T) {
 		PortraitChanges: []assistant.MemoryLedgerPortraitChange{
 			{UserID: "u1", SenderName: "Alice", Field: "habit", Label: "生活习惯", Value: "每天喝冰美式", Source: "stated"},
 		},
-		FavorabilityChanges: []assistant.MemoryLedgerFavorabilityChange{
-			{UserID: "u1", SenderName: "Alice", BeforeScore: 20, AfterScore: 22, Delta: 2, Reason: "友好互动"},
-		},
 		MoodDelta:         2,
 		Model:             "gemini-2.5-flash",
 		InputTokens:       1800,
 		CachedInputTokens: 1200,
 		OutputTokens:      240,
 		DurationMS:        850,
-		SummaryNote:       "合并 12 条对话：新增 1 条记忆、1 项画像、好感 +2",
+		SummaryNote:       "合并 12 条对话：新增 1 条记忆、1 项画像",
 		CreatedAt:         base,
 	})
 	if err != nil || winRec.ID <= 0 {

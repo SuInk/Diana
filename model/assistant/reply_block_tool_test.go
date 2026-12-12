@@ -273,7 +273,7 @@ func TestReplyBlockToolReachesGroupAdmins(t *testing.T) {
 	runtime, _, _ := newReplyBlockRuntime(nil, nil, "owner")
 	event := replyBlockEvent("30001")
 	registry, err := runtime.newAgentRegistry(context.Background(), runtime.ProfileConfig("bot-1"), event,
-		RelationshipPolicyFor(UserMemoryProfile{}, "10001", "30001"), newDianaReplyBlockTool(runtime, event))
+		RelationshipPolicyFor("10001", "30001"), newDianaReplyBlockTool(runtime, event))
 	if err != nil {
 		t.Fatal(err)
 	}
