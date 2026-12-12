@@ -124,8 +124,21 @@ func embedTextsGemini(ctx context.Context, cfg ProviderConfig, texts []string, o
 		}
 		vectors[position] = item.Values
 	}
-	// Gemini API 的 batchEmbedContents 不报 token 用量。
-	return vectors, Usage{}, nil
+	return vectors, geminiEmbeddingUsage(resp.UsageMetadata), nil
+}
+
+// geminiEmbeddingUsage 取 batchEmbedContents 报的用量：整批只报一个输入 token 数，
+// 向量没有输出 token。上游没报时返回零值，由用量统计标成未报用量。
+func geminiEmbeddingUsage(meta *genai.UsageMetadata) Usage {
+	if meta == nil {
+		return Usage{}
+	}
+	input := int64(meta.PromptTokenCount)
+	total := int64(meta.TotalTokenCount)
+	if total <= 0 {
+		total = input
+	}
+	return Usage{InputTokens: input, TotalTokens: total}
 }
 
 func truncateForError(payload []byte) string {
