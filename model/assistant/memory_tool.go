@@ -454,6 +454,8 @@ func (t *dianaMemoryTool) forget(ctx context.Context, store StructuredMemoryStor
 	if !forgotten {
 		return "", fmt.Errorf("这条记忆已经不是生效状态")
 	}
+	items[0].Status = MemoryStatusForgotten
+	r.memoryEntityIndex.invalidateChanged(items[:1])
 	needles := []string{items[0].Content}
 	if items[0].ID != "" {
 		needles = append(needles, "[memory_id="+items[0].ID+"]")

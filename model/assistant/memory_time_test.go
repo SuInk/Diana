@@ -56,7 +56,7 @@ func TestBotOwnMessagesAreNotAttributedToTheUser(t *testing.T) {
 	if strings.Contains(line, "10001") || !strings.Contains(line, "机器人自己") {
 		t.Fatalf("summary line = %q", line)
 	}
-	gate := memoryGateEventFromMessage(outbound, "你早上吃了布洛芬，别喝酒")
+	gate := memoryGateEventFromMessage(outbound, "你早上吃了布洛芬，别喝酒", "")
 	if !gate.FromBot {
 		t.Fatalf("gate event not marked as the bot's own: %#v", gate)
 	}

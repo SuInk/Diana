@@ -210,3 +210,25 @@ func TestMemoryCueIgnoresSelfNameAndActionWords(t *testing.T) {
 		t.Fatalf("expected only the 楚河弈 cue, got %q", cue)
 	}
 }
+
+func TestMemoryEntityIndexRejectsStaleFillAfterCorrection(t *testing.T) {
+	var cache memoryEntityIndexCache
+	now := time.Now()
+	_, _, revision := cache.get("group", now)
+	cache.set("group", "旧说法", now, revision)
+	cache.invalidateChanged([]StructuredMemoryItem{{Kind: MemoryKindFact, SubjectUserID: "alice", SupersedesID: "personal"}})
+	if got, ok, _ := cache.get("group", now); !ok || got != "旧说法" {
+		t.Fatal("个人记忆不应清空公共索引")
+	}
+	cache.invalidateChanged([]StructuredMemoryItem{{Kind: MemoryKindFact, SupersedesID: "public"}})
+	cache.set("group", "迟到的旧说法", now, revision)
+	_, ok, current := cache.get("group", now)
+	if ok || current == revision {
+		t.Fatal("纠正后旧请求仍能写回")
+	}
+	cache.set("group", "新说法", now, current)
+	cache.invalidateChanged([]StructuredMemoryItem{{Kind: MemoryKindSummary, Status: MemoryStatusForgotten}})
+	if _, ok, _ := cache.get("group", now); ok {
+		t.Fatal("已删除的摘要仍在索引中")
+	}
+}

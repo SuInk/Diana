@@ -576,3 +576,50 @@ func TestForgetStructuredMemoryByID(t *testing.T) {
 		t.Fatalf("forgotten memory still listed: %#v, %v", items, err)
 	}
 }
+
+func TestEpisodeCorrectionReusesFullKeyAcrossSources(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "episodes.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+	base := "episode." + strings.Repeat("a", 88)
+	write := func(id, key, body string, at int64, action assistant.MemoryCandidateAction) []assistant.StructuredMemoryItem {
+		t.Helper()
+		items, err := store.ApplyMemoryCandidates(ctx, assistant.MemoryWriteRequest{
+			Session: "group:123", EventKind: assistant.EventKindGroup, SubjectUserID: "alice",
+			SourceMessageID: id, SourceEventTime: time.Unix(at, 0),
+			Candidates: []assistant.MemoryCandidate{{
+				Key: key, Action: action, Kind: assistant.MemoryKindEpisode, Topic: "看视频",
+				Content: body, SourceType: assistant.MemorySourceExplicit, Confidence: 0.95, Importance: 0.6,
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return items
+	}
+	upsert := assistant.MemoryActionUpsert
+	first := write("m1", base, "甲", 100, upsert)[0]
+	other := write("m2", base, "乙", 200, upsert)[0]
+	correction := write("m3", first.Key, "丙", 300, upsert)[0]
+	if first.Key == other.Key || correction.Key != first.Key || correction.SupersedesID != first.ID || correction.Version != 2 {
+		t.Fatalf("独立经历或纠错版本不对: %#v %#v %#v", first, other, correction)
+	}
+	if retry := write("m3", first.Key, "重试", 300, upsert); len(retry) != 1 || retry[0].ID != correction.ID {
+		t.Fatalf("重试产生了新版本: %#v", retry)
+	}
+	if stale := write("m4", first.Key, "过期任务", 250, upsert); len(stale) != 0 {
+		t.Fatalf("旧任务覆盖更正: %#v", stale)
+	}
+	if stale := write("late-forget", first.Key, "", 250, assistant.MemoryActionForget); len(stale) != 0 {
+		t.Fatalf("迟到的撤销删除了更晚的更正: %#v", stale)
+	}
+	if forgotten := write("m5", first.Key, "", 400, assistant.MemoryActionForget); len(forgotten) != 1 || forgotten[0].ID != correction.ID {
+		t.Fatalf("未能按原键遗忘: %#v", forgotten)
+	}
+	if stale := write("m6", first.Key, "遗忘后重放", 350, upsert); len(stale) != 0 {
+		t.Fatalf("已遗忘的经历被复活: %#v", stale)
+	}
+}

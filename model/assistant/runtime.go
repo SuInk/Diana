@@ -4110,10 +4110,13 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				AtomicText: true,
 			})
 		}
+		// 记忆线索和会话便签每轮从当前有效版本读取，不随旧对话冻结。
+		// 即使本轮没命中或条目被撤销，也不会回放上一轮的截断旧文。
 		if memoryCueContext := contextPreload.memoryCueContext; memoryCueContext != "" {
 			volatile = append(volatile, llm.Message{
 				Role:       llm.RoleUser,
 				Content:    memoryCueContext,
+				Transient:  true,
 				Priority:   llm.MessagePriorityMemory,
 				AtomicText: true,
 			})
@@ -4178,6 +4181,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				volatile = append(volatile, llm.Message{
 					Role:       llm.RoleUser,
 					Content:    sessionThreadPromptPrefix + thread + sessionThreadPromptSuffix,
+					Transient:  true,
 					Priority:   llm.MessagePrioritySummary,
 					AtomicText: true,
 				})

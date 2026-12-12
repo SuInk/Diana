@@ -72,9 +72,9 @@ func TestNotebookLearningCapturedReplay(t *testing.T) {
 func notebookLearningFixture() (MessageEvent, memoryGatePayload, notebookLearningCandidate) {
 	event := notebookTestEvent("human", "UbUntU")
 	event.MessageID = "explanation"
-	use := memoryGateEventFromMessage(event, "计算机科学导论让我安装uuu")
+	use := memoryGateEventFromMessage(event, "计算机科学导论让我安装uuu", "")
 	use.MessageID = "use"
-	explanation := memoryGateEventFromMessage(event, "UbUntU")
+	explanation := memoryGateEventFromMessage(event, "UbUntU", "")
 	return event, memoryGatePayload{CurrentBatch: []memoryGateEvent{use, explanation}}, notebookLearningCandidate{
 		Term: "uuu", Meaning: "本群对 Ubuntu 的简称", EvidenceMessageIDs: []string{"use"}, ConfirmationMessageID: "explanation",
 	}

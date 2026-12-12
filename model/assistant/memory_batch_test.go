@@ -105,8 +105,8 @@ func TestMemoryGateBatchesSeveralMessagesIntoOneCall(t *testing.T) {
 	}
 }
 
-// source_index 缺失或越界时归到最新那条，不能丢候选。
-func TestMemoryGateBatchFallsBackToNewestSource(t *testing.T) {
+// 单人批次遗漏或错填下标时，可用本人原话恢复来源。
+func TestMemoryGateBatchFallsBackToMatchingEvidence(t *testing.T) {
 	reply := `{"memories":[
 		{"action":"upsert","key":"profile.city","kind":"fact","topic":"居住地","content":"Alice住在杭州","evidence":"我在杭州","source_type":"explicit","confidence":0.95,"importance":0.6,"visibility":"session","sensitive":false},
 		{"action":"upsert","key":"profile.job","kind":"fact","topic":"职业","content":"Alice在写后端","evidence":"我写后端","source_type":"explicit","confidence":0.95,"importance":0.6,"visibility":"session","sensitive":false,"source_index":9}
@@ -116,7 +116,8 @@ func TestMemoryGateBatchFallsBackToNewestSource(t *testing.T) {
 	if err := runtime.processEventMemoryJobs(context.Background(), memory, payloads); err != nil {
 		t.Fatal(err)
 	}
-	if len(memory.applied) != 1 || memory.applied[0].SourceMessageID != "m2" || len(memory.applied[0].Candidates) != 2 {
+	if len(memory.applied) != 2 || memory.applied[0].SourceMessageID != "m1" || memory.applied[1].SourceMessageID != "m2" ||
+		memory.applied[0].Candidates[0].Key != "profile.city" || memory.applied[1].Candidates[0].Key != "profile.job" {
 		t.Fatalf("applied = %#v", memory.applied)
 	}
 }
@@ -142,5 +143,52 @@ func TestMemoryGateSingleMessageKeepsCurrentShape(t *testing.T) {
 	}
 	if _, ok := payload["current"]; !ok {
 		t.Fatalf("单条必须给 current：%v", payload)
+	}
+}
+
+func TestMemoryGateOmitsBotAnswersFromHistoryAndQuotes(t *testing.T) {
+	runtime, memory, provider := batchMemoryRuntime(t, `{"memories":[]}`)
+	guess := batchPayload("r1", "我猜是甲", 110).Event
+	guess.UserID, guess.SenderName, guess.Outbound = "bot", "Diana", true
+	input := []MemoryJobPayload{batchPayload("m1", "讲讲吧", 100), batchPayload("m2", "不是甲", 120)}
+	input[1].Event.Quoted = &QuotedMessage{UserID: "bot", MessageID: "r1", RawMessage: "我猜是甲"}
+	input[1].Event.replyHistoryLoaded = true
+	input[1].Event.replyHistory = []MessageEvent{input[0].Event, guess}
+	if err := runtime.processEventMemoryJobs(context.Background(), memory, input); err != nil {
+		t.Fatal(err)
+	}
+	body := provider.request.Messages[1].Content
+	var payload memoryGatePayload
+	if err := json.Unmarshal([]byte(body[strings.Index(body, "{"):]), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if len(payload.RecentMessages) != 1 || !payload.RecentMessages[0].FromBot || strings.Contains(body, "我猜是甲") ||
+		len(payload.CurrentBatch) != 2 || payload.CurrentBatch[1].Text != "不是甲" || payload.CurrentBatch[1].Quoted != "[引用机器人回复]" ||
+		strings.Index(body, `"recent_messages"`) > strings.Index(body, `"current_batch"`) {
+		t.Fatalf("门控不应收到机器人猜测，只保留引用关系和用户的纠正: %s", body)
+	}
+}
+
+func TestMemoryGateOnlyAcceptsEvidenceFromIndexedSpeaker(t *testing.T) {
+	runtime, memory, _ := batchMemoryRuntime(t, `{"memories":[
+		{"key":"bad.quote","action":"upsert","source_type":"explicit","source_index":0,"evidence":"我是机器人"},
+		{"key":"bad.other","action":"upsert","source_type":"explicit","source_index":0,"evidence":"我喜欢红茶"},
+		{"key":"bad.empty","action":"upsert","source_type":"explicit","source_index":0},
+		{"key":"bad.join","action":"upsert","source_type":"explicit","source_index":0,"evidence":"猜错了 / 我喜欢红茶"},
+		{"key":"bad.index","action":"forget","source_index":8},
+		{"key":"bad.missing","action":"forget"},
+		{"key":"valid","action":"upsert","source_type":"explicit","source_index":1,"evidence":"我喜欢红茶"}
+	]}`)
+	input := []MemoryJobPayload{batchPayload("1", "猜错了", 100), batchPayload("2", "我喜欢红茶", 101)}
+	input[1].Event.UserID = "bob"
+	input[1].Event.SenderName = "Bob"
+	if err := runtime.processEventMemoryJobs(context.Background(), memory, input); err != nil {
+		t.Fatal(err)
+	}
+	if len(memory.applied) != 1 || memory.applied[0].SubjectUserID != "bob" || len(memory.applied[0].Candidates) != 1 || memory.applied[0].Candidates[0].Key != "valid" {
+		t.Fatalf("写入了无关来源: %#v", memory.applied)
+	}
+	if memoryEventEligible(BotConfig{}, MessageEvent{Kind: EventKindPrivate, UserID: "alice", Outbound: true}, "我是机器人") {
+		t.Fatal("私聊出站消息不能作为对方的自述")
 	}
 }

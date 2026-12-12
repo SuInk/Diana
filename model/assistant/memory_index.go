@@ -41,23 +41,27 @@ type memoryEntityIndexCacheEntry struct {
 
 // memoryEntityIndexCache 按会话/可见域缓存轻量常驻实体索引，零值可用。
 type memoryEntityIndexCache struct {
-	mu      sync.Mutex
-	entries map[string]memoryEntityIndexCacheEntry
+	mu       sync.Mutex
+	entries  map[string]memoryEntityIndexCacheEntry
+	revision uint64
 }
 
-func (c *memoryEntityIndexCache) get(key string, now time.Time) (string, bool) {
+func (c *memoryEntityIndexCache) get(key string, now time.Time) (string, bool, uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	entry, ok := c.entries[key]
 	if !ok || now.After(entry.expiresAt) {
-		return "", false
+		return "", false, c.revision
 	}
-	return entry.text, true
+	return entry.text, true, c.revision
 }
 
-func (c *memoryEntityIndexCache) set(key, text string, now time.Time) {
+func (c *memoryEntityIndexCache) set(key, text string, now time.Time, revision uint64) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if revision != c.revision {
+		return // 查询期间发生过纠正，不能把查询到的旧版写回。
+	}
 	if c.entries == nil {
 		c.entries = make(map[string]memoryEntityIndexCacheEntry)
 	}
@@ -71,6 +75,24 @@ func (c *memoryEntityIndexCache) set(key, text string, now time.Time) {
 	c.entries[key] = memoryEntityIndexCacheEntry{
 		text:      text,
 		expiresAt: now.Add(memoryEntityIndexTTL),
+	}
+}
+
+// 公共资料可能也出现在允许跨群召回的私聊索引中。仅在公共事实或摘要被替换、
+// 遗忘时失效，不因个人偏好、会话便签的频繁更新打断所有群的缓存。
+func (c *memoryEntityIndexCache) invalidateChanged(items []StructuredMemoryItem) {
+	for _, item := range items {
+		if item.SubjectUserID != "" || (item.Kind != MemoryKindFact && item.Kind != MemoryKindSummary) {
+			continue
+		}
+		if item.SupersedesID == "" && item.Status != MemoryStatusForgotten {
+			continue
+		}
+		c.mu.Lock()
+		c.revision++
+		c.entries = nil
+		c.mu.Unlock()
+		return
 	}
 }
 
@@ -108,7 +130,8 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 	if event.Kind == EventKindPrivate {
 		cacheKey += "\x00u=" + strings.TrimSpace(event.UserID)
 	}
-	if cached, ok := r.memoryEntityIndex.get(cacheKey, now); ok {
+	cached, ok, revision := r.memoryEntityIndex.get(cacheKey, now)
+	if ok {
 		return cached
 	}
 
@@ -207,7 +230,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 	}
 
 	if len(entries) == 0 {
-		r.memoryEntityIndex.set(cacheKey, "", now)
+		r.memoryEntityIndex.set(cacheKey, "", now, revision)
 		return ""
 	}
 	sort.SliceStable(entries, func(i, j int) bool {
@@ -243,7 +266,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 	if written > 0 {
 		result = strings.TrimSpace(builder.String()) + "\n</entity_index>"
 	}
-	r.memoryEntityIndex.set(cacheKey, result, now)
+	r.memoryEntityIndex.set(cacheKey, result, now, revision)
 	return result
 }
 
@@ -370,6 +393,12 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 			label = firstNonEmpty(strings.TrimSpace(m.item.Entity), strings.TrimSpace(m.item.Topic), strings.TrimSpace(m.item.SubjectName))
 		}
 		var meta []string
+		switch m.item.SourceType {
+		case MemorySourceInferred:
+			meta = append(meta, "推断，未确认")
+		case MemorySourceSummary:
+			meta = append(meta, "对话摘要")
+		}
 		if m.item.SourceGroupID != "" && m.item.SourceGroupID != event.GroupID {
 			if boolValue(cfg.CrossGroupMemoryEnabled, false) {
 				meta = append(meta, "其他群")

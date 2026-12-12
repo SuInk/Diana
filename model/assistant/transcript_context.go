@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 
@@ -29,8 +30,8 @@ const transcriptFold = "..."
 //	system 人设和规则 → 第 1 轮的 user → 第 1 轮的回复 → … → 上一轮的回复 → 本轮的 user
 //
 // 本轮的 user 是一整条：「# 最近消息」放最近的聊天记录，机器人自己说过的话和群友的话
-// 一样写成一行聊天记录、原文不动；「# 最后消息」放触发这一轮的消息；记忆、便签、表情包
-// 目录这些放在后面。以前各轮只留 user 和最终回复，查过的工具结果不留；前面各轮发过的
+// 一样写成一行聊天记录、原文不动；「# 最后消息」放触发这一轮的消息。记忆线索和便签
+// 只随本轮发送，避免把已经纠正的旧版留在前面。以前各轮只留 user 和最终回复，查过的工具结果不留；前面各轮发过的
 // 聊天记录不再重发，开头写「...」。
 //
 // 生产 2026-12-07：以前每条群消息单独一条 user、自己的话是 assistant 消息，一次请求
@@ -57,6 +58,9 @@ type transcriptTurn struct {
 	// seen 是累积的各轮里已经发过的聊天记录，下一轮里原样再出现的不再发；它的条数
 	// 就是上下文里现有的聊天记录条数。
 	seen map[string]bool
+	// sources 用会话内的原始事件键去重，保存上次展示的行以区分补充与重复。
+	sources map[string]string
+	latest  int64
 	// ids 是累积的各轮里已经出现过的消息 ID（聊天记录和各轮的「最后消息」）：引用的
 	// 是其中一条时，引用原文不再展开。
 	ids map[string]bool
@@ -266,18 +270,14 @@ type transcriptBuild struct {
 
 // transcriptContext 把组装好的主回复消息改成 chatluna 样式，见 transcriptTurn。
 func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfig, messages []llm.Message) transcriptBuild {
-	events := map[string]MessageEvent{}
-	for _, item := range r.contextHistory(event) {
-		if key := messageHistoryDedupeKey(item); key != "" {
-			events[key] = item
-		}
-	}
 	name := firstNonEmpty(strings.TrimSpace(cfg.Name), "我")
 	botID := firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount))
 	ownLine := func(message llm.Message, text string) string {
-		prefix := "[历史] "
-		if item, ok := events[message.SourceKey]; ok {
-			prefix = historyLinePrefix(item)
+		// 主历史可比旁路快照长。再从旁路反查会让旧回复滑出窗口时丢掉前缀，
+		// 原本发过的行因此被当作新消息追加到最近一轮。
+		prefix := message.HistoryPrefix
+		if prefix == "" {
+			prefix = "[历史] "
 		}
 		speaker := name
 		if botID != "" {
@@ -293,6 +293,12 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 	budget := min(transcriptRoundsBudget, r.promptContextWindowTokens(event, cfg)/4)
 	build := buildTranscriptContext(messages, ownLine, previous, transcriptRecentLimit(cfg), budget)
 	build.generation = generation
+	if build.turn.lastIDs != nil {
+		build.turn.latest = max(build.turn.latest, event.Time)
+		if source := messageHistoryDedupeKey(event); source != "" {
+			build.turn.lastIDs[string(llm.RoleUser)+":"+source] = true
+		}
+	}
 	return build
 }
 
@@ -313,16 +319,14 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	if current < 0 {
 		return transcriptBuild{messages: messages}
 	}
-	var recent, background, hints []string
+	var recent []transcriptLine
+	var background, hints []string
 	var stable []llm.Message
 	var transient []llm.Message
 	// stableHint 记下哪些提示是常驻块：没冻结进前面那份的，和背景一样只发一次。
 	stableHint := map[string]bool{}
 	var images, turnImages []llm.ContentPart
 	var turn []string
-	// ownReplies 记下聊天记录里机器人自己的话：和累积各轮的回复一样的，已经作为
-	// assistant 消息在上下文里了，不再当聊天记录重发。
-	ownReplies := map[string]string{}
 	for _, message := range messages[head:current] {
 		if message.Transient {
 			transient = append(transient, message)
@@ -333,7 +337,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			if text == "" {
 				continue
 			}
-			stable = append(stable, llm.Message{Role: message.Role, Content: text, Priority: message.Priority, AtomicText: true})
+			stable = append(stable, llm.Message{Role: message.Role, Content: text, Priority: message.Priority, AtomicText: true, ContextGroup: message.ContextGroup})
 			if message.Role == llm.RoleSystem {
 				hints = append(hints, text)
 				stableHint[text] = true
@@ -349,9 +353,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			}
 		case llm.RoleAssistant:
 			if text := ownReplyText(message); text != "" {
-				line := ownLine(message, text)
-				recent = append(recent, line)
-				ownReplies[historyChatlunaTags(line)] = text
+				recent = append(recent, newTranscriptLine(message, ownLine(message, text), text))
 			}
 		case llm.RoleUser:
 			text := strings.TrimSpace(llmMessageText(message))
@@ -367,13 +369,18 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 				continue
 			}
 			if isHistoryMessage(message) || message.Priority == llm.MessagePriorityCurrent {
-				recent = append(recent, text)
+				recent = append(recent, newTranscriptLine(message, text, ""))
 			} else {
 				background = append(background, text)
 			}
 		}
 		// 以前几轮的工具调用和结果不进聊天记录，chatluna 里也没有。
 	}
+	// 稳定历史为复用缓存把迟到的记录接在末尾。首次渲染或重开窗口时也要
+	// 先恢复时序再截断，避免很早的补录挤掉真正的近况。同秒保留原顺序。
+	sort.SliceStable(recent, func(i, j int) bool {
+		return recent[i].at < recent[j].at
+	})
 	if len(recent) > recentLimit {
 		recent = recent[len(recent)-recentLimit:]
 	}
@@ -384,9 +391,6 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	lastText := strings.TrimSpace(llmMessageText(last))
 
 	// 聊天记录里的 @ 和引用照 chatluna 写成 <at>、<quote> 标签，见 historyChatlunaTags。
-	for index := range recent {
-		recent[index] = historyChatlunaTags(recent[index])
-	}
 	lastText = historyChatlunaTags(lastText)
 	for _, text := range turn {
 		lastText += "\n\n" + historyChatlunaTags(text)
@@ -408,7 +412,11 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		return b.String()
 	}
-	full := llm.Message{Role: llm.RoleUser, Content: render(recent, background, hints), Priority: llm.MessagePriorityCurrent}
+	var raw []string
+	for _, line := range recent {
+		raw = append(raw, line.text)
+	}
+	full := llm.Message{Role: llm.RoleUser, Content: render(raw, background, hints), Priority: llm.MessagePriorityCurrent}
 
 	// 接着上文累积：前面各轮发过的聊天记录不再发，只发新的和变了的（图片描述补上了、
 	// 引用内容变了）。以前照 chatluna 只折「上一轮末尾 = 本轮开头」的连续一段，中间
@@ -418,11 +426,15 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	seen := map[string]bool{}
 	ids := map[string]bool{}
 	lastIDs := map[string]bool{}
-	var shown []string
+	var shown []transcriptLine
+	sources := map[string]string{}
+	var latest int64
 	var frozen []llm.Message
 	continued := false
-	if previous != nil && len(previous.rounds) > 0 {
-		fresh := transcriptFreshLines(recent, previous, ownReplies)
+	// 常驻实体可能被更正或遗忘。只要这块有变化就重建前缀，不能一边
+	// 沿用旧版，一边在本轮末尾补新版。表情包目录等仍按原策略冻结。
+	if previous != nil && len(previous.rounds) > 0 && transcriptEntityIndex(previous.stable) == transcriptEntityIndex(stable) {
+		fresh, updates := transcriptFreshLines(recent, previous)
 		if len(previous.seen)+len(fresh) <= recentLimit &&
 			transcriptRoundsTokens(previous.rounds)+llm.EstimateTextTokens(full.Content) <= budget {
 			continued = true
@@ -440,7 +452,12 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 				sent[block] = true
 			}
 			frozen = previous.stable
-			shown = append([]string{transcriptFold}, fresh...)
+			latest = previous.latest
+			for key, text := range previous.sources {
+				sources[key] = text
+			}
+			shown = fresh
+			background = append(updates, background...)
 		}
 	}
 	if !continued {
@@ -464,10 +481,14 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	// 引用的消息已经在上下文里（前面各轮或本轮更早的一行）时，引用原文不再展开：
 	// 12-10 生产里一条长消息先作为聊天记录出现，下一轮被引用时又整段贴了一遍。
 	shownLines := make([]string, 0, len(shown))
-	for _, line := range shown {
-		if line == transcriptFold {
-			shownLines = append(shownLines, line)
-			continue
+	if continued {
+		shownLines = append(shownLines, transcriptFold)
+	}
+	for _, entry := range shown {
+		line := entry.text
+		latest = max(latest, entry.at)
+		if entry.key != "" {
+			sources[entry.key] = line
 		}
 		seen[line] = true
 		shownLines = append(shownLines, transcriptCollapseQuote(line, ids))
@@ -531,6 +552,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	next := transcriptTurn{
 		rounds:     append(rounds, transcriptRound{human: sentHuman}),
 		seen:       seen,
+		sources:    sources,
+		latest:     latest,
 		ids:        ids,
 		lastIDs:    lastIDs,
 		background: sent,
@@ -539,17 +562,56 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	return transcriptBuild{messages: out, turn: next}
 }
 
-// transcriptFreshLines 挑出本轮要接着发的聊天记录：前面各轮发过的不再发，只发新的和
-// 变了的（图片描述补上了、引用内容变了）。
-//
-// 只从窗口里第一条发过的记录往后挑：重新开始那轮只带了窗口后一半，前一半从没发过，
-// 以前下一轮把它们当成新的接在上一轮回复后面，时间倒着走（生产 12-10：02:37 的一轮
-// 先列 02:25～02:28，后面才是 02:33 以后的），也白占累积条数、更早触发重新开始。
-// 上一轮的「最后消息」和机器人自己已经在 assistant 里的回复，也不再当聊天记录重发。
-func transcriptFreshLines(recent []string, previous *transcriptTurn, ownReplies map[string]string) []string {
+func transcriptEntityIndex(messages []llm.Message) string {
+	for _, message := range messages {
+		if message.ContextGroup == transcriptStableGroup+"entity_index" {
+			return message.Content
+		}
+	}
+	return ""
+}
+
+type transcriptLine struct {
+	text, key, own string
+	at             int64
+}
+
+func newTranscriptLine(message llm.Message, text, own string) transcriptLine {
+	line := transcriptLine{text: historyChatlunaTags(text), own: own, at: message.HistoryTime}
+	// 一个带媒体的出站事件可以同时有回复正文和媒体行，两者都要保留。
+	if message.SourceKey != "" && (message.HistoryTime != 0 || message.HistoryPrefix != "" || transcriptLineID(text) != "") {
+		line.key = string(message.Role) + ":" + message.SourceKey
+	} else if id := transcriptLineID(text); id != "" {
+		line.key = "id:" + id
+	}
+	return line
+}
+
+var transcriptImagePattern = regexp.MustCompile(`(?s)<image message_id=([^\s>/]+)>.*?</image>`)
+
+// 图片描述到得比原图晚，单独补到背景里。只认同一条消息的图，不带上引用里的图。
+func transcriptImageUpdate(line, id, old string) string {
+	if id == "" || !strings.Contains(line, "</image>") {
+		return ""
+	}
+	var tags []string
+	for _, tag := range transcriptImagePattern.FindAllStringSubmatch(line, -1) {
+		if tag[1] == id && !strings.Contains(old, tag[0]) {
+			tags = append(tags, tag[0])
+		}
+	}
+	if len(tags) == 0 {
+		return ""
+	}
+	return "早前消息的图片描述补充：\n" + strings.Join(tags, "\n")
+}
+
+// 续接时跳过窗口开头未展示的旧记录。已出现过的消息按原始身份识别，
+// 迟到的记录和更新只能补充背景，不能越过上一轮的时间重新成为最近消息。
+func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn) ([]transcriptLine, []string) {
 	start := 0
 	for index, line := range recent {
-		if previous.seen[line] || previous.ids[transcriptLineID(line)] {
+		if previous.sources[line.key] != "" || previous.seen[line.text] || previous.ids[transcriptLineID(line.text)] || previous.lastIDs[line.key] {
 			start = index
 			break
 		}
@@ -557,20 +619,40 @@ func transcriptFreshLines(recent []string, previous *transcriptTurn, ownReplies 
 	replies := map[string]bool{}
 	for _, round := range previous.rounds {
 		if reply := strings.TrimSpace(round.reply); reply != "" {
-			replies[reply] = true
+			replies[strings.ReplaceAll(reply, notificationSplitMarker, "\n")] = true
 		}
 	}
-	var fresh []string
+	var fresh []transcriptLine
+	var updates []string
 	for _, line := range recent[start:] {
-		if previous.seen[line] || previous.lastIDs[transcriptLineID(line)] {
+		id := transcriptLineID(line.text)
+		old, seen := previous.sources[line.key]
+		trigger := previous.lastIDs[line.key] || (line.at == 0 && previous.lastIDs[id])
+		if seen || trigger {
+			if update := transcriptImageUpdate(line.text, id, old); update != "" {
+				updates = append(updates, update)
+			} else if seen && old != line.text && transcriptBody(old) != transcriptBody(line.text) {
+				updates = append(updates, "早前消息的内容更新：\n"+line.text)
+			}
 			continue
 		}
-		if text, ok := ownReplies[line]; ok && replies[strings.TrimSpace(text)] {
+		if ((line.key == "" || previous.sources == nil) && previous.seen[line.text]) || replies[line.own] {
+			continue
+		}
+		if line.at > 0 && line.at < previous.latest {
+			updates = append(updates, "早前消息补录：\n"+line.text)
 			continue
 		}
 		fresh = append(fresh, line)
 	}
-	return fresh
+	return fresh, updates
+}
+
+func transcriptBody(line string) string {
+	if _, body, ok := strings.Cut(line, ": "); ok {
+		return body
+	}
+	return line
 }
 
 // transcriptLineIDPattern 取聊天记录行首方括号里的消息 ID（historyLinePrefix 写的

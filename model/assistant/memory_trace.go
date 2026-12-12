@@ -14,7 +14,7 @@ import (
 // sessionThreadPromptSuffix 收住 <session_state>。
 const sessionThreadPromptSuffix = "\n</session_state>"
 
-const sessionThreadPromptPrefix = "<session_state>\n当前会话进行状态，用于接上正在聊的事；不要复述或直接回复它，也不要把里面提到的旧口癖、腔调、称呼或句尾符号当成说话规则。\n"
+const sessionThreadPromptPrefix = "<session_state>\n会话便签是对话摘要，只用于接上正在聊的事。里面的旧说法可能有误，以当事人后续纠正和原始资料为准；不要复述或直接回复它，也不要把里面提到的旧口癖、腔调、称呼或句尾符号当成说话规则。\n"
 
 // recordTemporaryMemoryContext records only the short-lived state that really
 // survives the final token budget. Ordinary recent chat history stays in the

@@ -129,3 +129,48 @@ func TestFitSessionThreadToBudgetKeepsShortNote(t *testing.T) {
 		t.Fatalf("zero budget should drop the note, got %q", got)
 	}
 }
+
+func TestSessionThreadAndMemoryCuesOnlyUseCurrentSnapshot(t *testing.T) {
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", RawMessage: "继续说说柯蕾特"}
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		return &llm.GenerateResponse{Text: "好的", Model: "test-chat"}, nil
+	}}
+	rt := NewRuntime(BotConfig{AgentEnabled: true, BotAccount: "42"}.WithDefaults(), &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	store := &testStructuredMemoryStore{}
+	rt.SetStructuredMemoryStore(store)
+	for i, version := range []string{"旧版本", "更正后", ""} {
+		store.mu.Lock()
+		store.items = nil
+		if version != "" {
+			store.items = []StructuredMemoryItem{
+				{ID: "thread", ScopeKey: sessionKey(event), Key: ThreadMemoryKey(sessionKey(event)), Kind: MemoryKindThread, Content: version + "会话便签"},
+				{ID: "episode", ScopeKey: sessionKey(event), SourceSession: sessionKey(event), Key: "episode.video", Kind: MemoryKindEpisode, Entity: "柯蕾特", Topic: "柯蕾特", Content: version + "柯蕾特剧情", SubjectUserID: event.UserID, Confidence: 0.95, Importance: 0.8, Visibility: MemoryVisibilitySession},
+			}
+		}
+		store.mu.Unlock()
+		event.MessageID = itoa(i + 1)
+		event.RawMessage = "继续说说柯蕾特，第" + event.MessageID + "次"
+		if _, err := rt.replyTo(context.Background(), event, event.RawMessage); err != nil {
+			t.Fatal(err)
+		}
+		provider.mu.Lock()
+		var req llm.GenerateRequest
+		for _, call := range provider.calls {
+			if strings.Contains(requestText(call.req), event.RawMessage) && strings.Contains(requestText(call.req), "# 最后消息") {
+				req = call.req
+			}
+		}
+		provider.mu.Unlock()
+		if len(req.Messages) == 0 {
+			t.Fatalf("第 %d 轮没有找到主回复请求", i+1)
+		}
+		text := requestText(req)
+		for _, suffix := range []string{"会话便签", "柯蕾特剧情"} {
+			for _, v := range []string{"旧版本", "更正后"} {
+				if strings.Contains(text, v+suffix) != (v == version) {
+					t.Fatalf("第 %d 轮的 %s 不符合当前快照 %q: %s", i+1, v+suffix, version, text)
+				}
+			}
+		}
+	}
+}
