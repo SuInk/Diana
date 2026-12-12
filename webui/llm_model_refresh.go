@@ -47,7 +47,7 @@ func (h *LLMConfigHandler) syncAutoModels(ctx context.Context, now time.Time) {
 		if !profile.Config.AutoSyncModels {
 			continue
 		}
-		if _, err := h.refreshProfileModels(ctx, profile, now, true); err != nil && !errors.Is(err, errProfileChangedDuringRefresh) {
+		if _, err := h.refreshProfileModels(ctx, profile, now, modelRefreshOptions{auto: true}); err != nil && !errors.Is(err, errProfileChangedDuringRefresh) {
 			log.Printf("llm model auto sync %s: %v", profile.ID, err)
 			recordError(ctx, h.logs, "llm_models_auto_sync", err, profile.ID, llmLogMetadata(profile.Config, profile.ID))
 		}
@@ -58,10 +58,19 @@ func (h *LLMConfigHandler) syncAutoModels(ctx context.Context, now time.Time) {
 // 拉到的清单不再对应它，这次结果作废。
 var errProfileChangedDuringRefresh = errors.New("提供商配置在刷新期间被修改，请重试")
 
+// modelRefreshOptions 区分三种用法。auto 是后台自动同步；preview 是列表上一键刷新的
+// 第一步，只算出会新加哪些模型、不落库；add 非空时是用户在弹窗里确认后的第二步，
+// 只加进确认过的这些模型，期间上游新冒出来的不会偷偷带进来。
+type modelRefreshOptions struct {
+	auto    bool
+	preview bool
+	add     map[string]bool
+}
+
 // refreshProfileModels 从上游拉一次模型清单并写回，后台自动同步和列表上的一键刷新
-// 共用。两者都直接落库、没有保存前反悔的机会，所以只加不删（见 keepMissingModels）。
-// 拉清单在锁外进行，写回时重新读最新配置集，只改这一套的模型列表。返回新增的模型 ID。
-func (h *LLMConfigHandler) refreshProfileModels(ctx context.Context, profile llm.Profile, now time.Time, auto bool) ([]string, error) {
+// 共用。规则只加不删（见 keepMissingModels）：已有模型更新上游信息，新模型加进来。
+// 拉清单在锁外进行，写回时重新读最新配置集，只改这一套的模型列表。返回新增的模型。
+func (h *LLMConfigHandler) refreshProfileModels(ctx context.Context, profile llm.Profile, now time.Time, opts modelRefreshOptions) ([]llm.ModelInfo, error) {
 	cfg := profile.Config
 	listCtx, cancel := context.WithTimeout(ctx, llmModelAutoSyncTimeout)
 	models, err := h.listModels(listCtx, cfg)
@@ -80,7 +89,7 @@ func (h *LLMConfigHandler) refreshProfileModels(ctx context.Context, profile llm
 		if set.Profiles[i].ID != profile.ID {
 			continue
 		}
-		if auto && !current.AutoSyncModels || current.Provider != cfg.Provider || current.APIKey != cfg.APIKey ||
+		if opts.auto && !current.AutoSyncModels || current.Provider != cfg.Provider || current.APIKey != cfg.APIKey ||
 			strings.TrimSpace(current.BaseURL) != strings.TrimSpace(cfg.BaseURL) {
 			return nil, errProfileChangedDuringRefresh
 		}
@@ -88,20 +97,33 @@ func (h *LLMConfigHandler) refreshProfileModels(ctx context.Context, profile llm
 		for _, model := range current.Models {
 			existing[model.ID] = true
 		}
-		current.Models = keepMissingModels(llm.SyncModelList(models, current.Models), current.Models)
+		if opts.add != nil {
+			allowed := models[:0:0]
+			for _, model := range models {
+				if existing[model.ID] || opts.add[model.ID] {
+					allowed = append(allowed, model)
+				}
+			}
+			models = allowed
+		}
+		merged := keepMissingModels(llm.SyncModelList(models, current.Models), current.Models)
+		added := []llm.ModelInfo{}
+		for _, model := range merged {
+			if !existing[model.ID] {
+				added = append(added, model)
+			}
+		}
+		if opts.preview {
+			return added, nil
+		}
+		current.Models = merged
 		current.ModelsSyncedAt = now
 		set.Profiles[i].Config = current
 		if err := h.store.SaveProfiles(set); err != nil {
 			return nil, err
 		}
-		added := []string{}
-		for _, model := range current.Models {
-			if !existing[model.ID] {
-				added = append(added, model.ID)
-			}
-		}
 		action, message := "llm_models_refresh", "模型列表已刷新"
-		if auto {
+		if opts.auto {
 			action, message = "llm_models_auto_sync", "模型列表已自动同步"
 		}
 		recordOperation(ctx, h.logs, action, message, profile.ID, map[string]any{
@@ -114,21 +136,32 @@ func (h *LLMConfigHandler) refreshProfileModels(ctx context.Context, profile llm
 	return nil, errProfileChangedDuringRefresh
 }
 
-// refreshModels 是提供商列表上的「刷新模型列表」按钮：按已保存的配置拉一次上游清单。
+// refreshModels 是提供商列表上的「刷新模型列表」按钮，分两步：preview 为真时只拉
+// 上游清单、返回会新加的模型给弹窗确认；确认后带上 add（确认的模型 ID）再调一次才
+// 落库。取消就什么都不改。
 func (h *LLMConfigHandler) refreshModels(c *gin.Context) {
 	var payload struct {
-		ID string `json:"id"`
+		ID      string   `json:"id"`
+		Preview bool     `json:"preview"`
+		Add     []string `json:"add"`
 	}
 	if err := c.ShouldBindJSON(&payload); err != nil {
 		h.writeError(c, 400, "llm_models_refresh", err, "", nil)
 		return
 	}
 	id := strings.TrimSpace(payload.ID)
+	opts := modelRefreshOptions{preview: payload.Preview}
+	if !payload.Preview {
+		opts.add = make(map[string]bool, len(payload.Add))
+		for _, model := range payload.Add {
+			opts.add[strings.TrimSpace(model)] = true
+		}
+	}
 	for _, profile := range h.store.Profiles().Profiles {
 		if profile.ID != id {
 			continue
 		}
-		added, err := h.refreshProfileModels(c.Request.Context(), profile, time.Now(), false)
+		added, err := h.refreshProfileModels(c.Request.Context(), profile, time.Now(), opts)
 		if err != nil {
 			status := statusUpstreamFailed
 			if errors.Is(err, errProfileChangedDuringRefresh) {
@@ -137,7 +170,7 @@ func (h *LLMConfigHandler) refreshModels(c *gin.Context) {
 			h.writeError(c, status, "llm_models_refresh", err, id, llmLogMetadata(profile.Config, id))
 			return
 		}
-		c.JSON(200, llmModelsRefreshPayload{llmConfigPayload: h.profileSetPayload(h.store.Profiles()), AddedModels: added})
+		c.JSON(200, llmModelsRefreshPayload{llmConfigPayload: h.profileSetPayload(h.store.Profiles()), AddedModels: llm.EnrichReasoningModels(profile.Config, added)})
 		return
 	}
 	h.writeError(c, 404, "llm_models_refresh", fmt.Errorf("profile %q not found", id), id, nil)
@@ -145,8 +178,8 @@ func (h *LLMConfigHandler) refreshModels(c *gin.Context) {
 
 type llmModelsRefreshPayload struct {
 	llmConfigPayload
-	// AddedModels 是这次新加进列表的模型 ID，界面弹窗逐个列出。
-	AddedModels []string `json:"added_models"`
+	// AddedModels 是会新加（preview）或已新加的模型，弹窗逐个列出名字和能力。
+	AddedModels []llm.ModelInfo `json:"added_models"`
 }
 
 // keepMissingModels 把上游这次没返回的模型补回去：后台同步只加不删。中转站偶尔少

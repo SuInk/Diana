@@ -2416,19 +2416,20 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json(llmConfig);
   }
   if (path === "/api/llm/config/refresh-models") {
-    // 演示：上游多了一个新模型，只加不删。
+    // 演示：上游多了一个新模型。preview 只返回、不保存；确认时带 add 才加进去。
     const id = String(body.id ?? "");
-    const added: string[] = [];
-    const profiles = (llmConfig.profiles ?? []).map((profile) => {
-      if (profile.id !== id) return profile;
-      const models = [...(profile.models ?? [])];
-      if (!models.some((model) => model.id === "gpt-6.2-sol-preview")) {
-        models.push({ id: "gpt-6.2-sol-preview", input_modalities: ["text", "image"], output_modalities: ["text"], context_window_tokens: 1_050_000 });
-        added.push("gpt-6.2-sol-preview");
-      }
-      return { ...profile, models, models_synced_at: new Date().toISOString() };
-    });
-    llmConfig = { ...llmConfig, profiles };
+    const fresh = { id: "gpt-6.2-sol-preview", input_modalities: ["text", "image"], output_modalities: ["text"], context_window_tokens: 1_050_000 };
+    const target = (llmConfig.profiles ?? []).find((profile) => profile.id === id);
+    const isNew = !(target?.models ?? []).some((model) => model.id === fresh.id);
+    if (body.preview) return json({ ...llmConfig, added_models: isNew ? [fresh] : [] });
+    const add = Array.isArray(body.add) ? body.add : [];
+    const added = isNew && add.includes(fresh.id) ? [fresh] : [];
+    llmConfig = {
+      ...llmConfig,
+      profiles: (llmConfig.profiles ?? []).map((profile) => profile.id === id
+        ? { ...profile, models: [...(profile.models ?? []), ...added], models_synced_at: new Date().toISOString() }
+        : profile)
+    };
     return json({ ...llmConfig, added_models: added });
   }
   const llmAction = path.match(/^\/api\/llm\/config\/(activate|clone|delete|reorder)$/)?.[1];

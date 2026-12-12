@@ -147,31 +147,39 @@ func TestLLMConfigSaveKeepsAutoSyncSettings(t *testing.T) {
 	}
 }
 
-// 列表上的一键刷新：不要求打开自动同步，按已保存配置拉清单，只加不删，返回新增数。
-func TestLLMRefreshModelsButtonAddsWithoutRemoving(t *testing.T) {
+// 列表上的一键刷新分两步：先预览不落库，确认后只加进确认过的模型；不要求打开自动
+// 同步，只加不删。预览和确认之间上游新冒出来的模型不会被带进来。
+func TestLLMRefreshModelsPreviewThenConfirm(t *testing.T) {
 	store := autoSyncTestStore(false)
 	handler := NewLLMConfigHandler(store)
+	upstream := []llm.ModelInfo{{ID: "old"}, {ID: "fresh", Name: "Fresh"}}
 	handler.SetModelListFactory(func(context.Context, llm.ProviderConfig) ([]llm.ModelInfo, error) {
-		return []llm.ModelInfo{{ID: "old"}, {ID: "fresh"}}, nil
+		return upstream, nil
 	})
 	router := testRouter(handler)
-	refresh := func(id string) *httptest.ResponseRecorder {
-		req := httptest.NewRequest(http.MethodPost, "/api/llm/config/refresh-models", bytes.NewReader([]byte(`{"id":"`+id+`"}`)))
+	id := store.Profiles().Profiles[0].ID
+	refresh := func(body string) (*httptest.ResponseRecorder, llmModelsRefreshPayload) {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodPost, "/api/llm/config/refresh-models", bytes.NewReader([]byte(body)))
 		rec := httptest.NewRecorder()
 		router.ServeHTTP(rec, req)
-		return rec
+		var payload llmModelsRefreshPayload
+		_ = json.Unmarshal(rec.Body.Bytes(), &payload)
+		return rec, payload
 	}
 
-	rec := refresh(store.Profiles().Profiles[0].ID)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	rec, preview := refresh(`{"id":"` + id + `","preview":true}`)
+	if rec.Code != http.StatusOK || len(preview.AddedModels) != 1 || preview.AddedModels[0].ID != "fresh" || preview.AddedModels[0].Name != "Fresh" {
+		t.Fatalf("preview = %d %s", rec.Code, rec.Body.String())
 	}
-	var payload llmModelsRefreshPayload
-	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
-		t.Fatal(err)
+	if got := modelIDs(store.Profiles().Profiles[0].Config.Models); len(got) != 2 {
+		t.Fatalf("preview saved models: %v", got)
 	}
-	if len(payload.AddedModels) != 1 || payload.AddedModels[0] != "fresh" || len(payload.Profiles) != 1 || payload.Profiles[0].ModelsSyncedAt == "" {
-		t.Fatalf("payload = added %v, profiles %d", payload.AddedModels, len(payload.Profiles))
+
+	upstream = append(upstream, llm.ModelInfo{ID: "sneaky"})
+	rec, applied := refresh(`{"id":"` + id + `","add":["fresh"]}`)
+	if rec.Code != http.StatusOK || len(applied.AddedModels) != 1 || applied.AddedModels[0].ID != "fresh" || applied.Profiles[0].ModelsSyncedAt == "" {
+		t.Fatalf("apply = %d %s", rec.Code, rec.Body.String())
 	}
 	cfg := store.Profiles().Profiles[0].Config
 	if got := modelIDs(cfg.Models); len(got) != 3 || got[0] != "old" || got[1] != "fresh" || got[2] != "pinned" {
@@ -180,7 +188,7 @@ func TestLLMRefreshModelsButtonAddsWithoutRemoving(t *testing.T) {
 	if cfg.AutoSyncModels {
 		t.Fatal("refresh must not turn on auto sync")
 	}
-	if rec := refresh("missing"); rec.Code != http.StatusNotFound {
+	if rec, _ := refresh(`{"id":"missing","preview":true}`); rec.Code != http.StatusNotFound {
 		t.Fatalf("missing profile status = %d", rec.Code)
 	}
 }

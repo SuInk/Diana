@@ -204,11 +204,11 @@
       <SearchProviderManager ref="searchManager" :key="searchProvidersVersion" hide-create />
     </div>
 
-    <!-- 一键刷新模型列表的结果：逐个列出这次新加的模型 -->
+    <!-- 一键刷新模型列表：先列出上游新出的模型，确认才加进列表，取消什么都不改 -->
     <Modal v-if="refreshResult" :title="`刷新模型列表 · ${refreshResult.name}`" @close="refreshResult = null">
       <div class="stack" style="gap: 10px">
         <template v-if="refreshResult.added.length > 0">
-          <p style="margin: 0">新增 {{ refreshResult.added.length }} 个模型，已加进列表并启用：</p>
+          <p style="margin: 0">上游新出了 {{ refreshResult.added.length }} 个模型，确认后加进列表并启用：</p>
           <ul class="refresh-added-models">
             <li v-for="model in refreshResult.added" :key="model.id">
               <span class="mono">{{ model.id }}</span>
@@ -217,11 +217,16 @@
           </ul>
         </template>
         <p v-else style="margin: 0">上游没有新模型，列表已是最新（共 {{ refreshResult.total }} 个模型）。</p>
-        <p class="hint" style="margin: 0">已有的模型一个都没删。要清理上游下架的模型，进编辑页点「同步模型列表」。</p>
+        <p class="hint" style="margin: 0">已有的模型不会删除。要清理上游下架的模型，进编辑页点「同步模型列表」。</p>
       </div>
       <template #footer>
-        <button v-if="refreshResult.added.length > 0" class="btn ghost" type="button" @click="editRefreshedProfile">编辑模型列表</button>
-        <button class="btn primary" type="button" @click="refreshResult = null">知道了</button>
+        <template v-if="refreshResult.added.length > 0">
+          <button class="btn" type="button" :disabled="refreshApplying" @click="refreshResult = null">取消</button>
+          <button class="btn primary" type="button" :disabled="refreshApplying" @click="applyRefreshedModels">
+            {{ refreshApplying ? "添加中…" : `确认添加 ${refreshResult.added.length} 个` }}
+          </button>
+        </template>
+        <button v-else class="btn primary" type="button" @click="refreshResult = null">知道了</button>
       </template>
     </Modal>
 
@@ -1395,23 +1400,16 @@ async function save(): Promise<void> {
 
 const refreshingModelsID = ref("");
 const refreshResult = ref<{ id: string; name: string; added: LLMModelInfo[]; total: number } | null>(null);
+const refreshApplying = ref(false);
 
-// refreshModels 是卡片上的一键刷新。直接落库、没有保存前反悔的机会，所以后端只加
-// 不删；要清理上游下架的模型，进编辑页点「同步模型列表」。结果弹窗列出新加的模型。
+// refreshModels 是卡片上的一键刷新：先预览上游新出的模型，弹窗里确认才保存，取消什么
+// 都不改。只加不删；要清理上游下架的模型，进编辑页点「同步模型列表」。
 async function refreshModels(profile: LLMConfig): Promise<void> {
   if (!profile.id || refreshingModelsID.value) return;
   refreshingModelsID.value = profile.id;
   try {
-    const { added_models: addedIDs, ...set } = await refreshConfigProfileModels(profile.id);
-    profileSet.value = set;
-    const saved = set.profiles?.find((item) => item.id === profile.id) ?? profile;
-    const models = saved.models ?? [];
-    refreshResult.value = {
-      id: profile.id,
-      name: profile.name || profile.model,
-      added: addedIDs.map((id) => models.find((model) => model.id === id) ?? { id }),
-      total: profileModelCount(saved)
-    };
+    const { added_models: added } = await refreshConfigProfileModels(profile.id, { preview: true });
+    refreshResult.value = { id: profile.id, name: profile.name || profile.model, added, total: profileModelCount(profile) };
   } catch (error) {
     toastError(error instanceof Error ? error.message : "刷新模型列表失败");
   } finally {
@@ -1419,10 +1417,20 @@ async function refreshModels(profile: LLMConfig): Promise<void> {
   }
 }
 
-function editRefreshedProfile(): void {
-  const target = profiles.value.find((profile) => profile.id === refreshResult.value?.id);
-  refreshResult.value = null;
-  if (target) startEdit(target);
+async function applyRefreshedModels(): Promise<void> {
+  const result = refreshResult.value;
+  if (!result || refreshApplying.value) return;
+  refreshApplying.value = true;
+  try {
+    const { added_models: added, ...set } = await refreshConfigProfileModels(result.id, { add: result.added.map((model) => model.id) });
+    profileSet.value = set;
+    refreshResult.value = null;
+    toastSuccess(`已添加 ${added.length} 个模型`);
+  } catch (error) {
+    toastError(error instanceof Error ? error.message : "添加模型失败");
+  } finally {
+    refreshApplying.value = false;
+  }
 }
 
 async function clone(profile: LLMConfig): Promise<void> {
