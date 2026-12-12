@@ -255,7 +255,8 @@ func (r *Runtime) chatGatewayExpressionRules(event MessageEvent) []string {
 			// 旧写法「rather than emoji…Skip it when nothing fits」偏劝退，又没有目录可挑：
 			// 生产 2026-12-06 主回复 111 次只写了 1 次 <sticker>（12/02 前每天二三十张）。
 			// 改成像群友一样主动用，并指向尾部的 <sticker_catalog>。
-			rules = append(rules, "像普通群友一样用表情包：闲聊时常发一张来回应（笑、震惊、无语、可爱、被夸时得意、安慰人），文字没什么可补充时，一张表情包就可以是整条回复。写 <sticker>s_ID</sticker>，ID 取自 <sticker_catalog>；那里没有合适的就写 <sticker>2～6 个空格分隔的关键词</sticker>（不会盲发：会先给你看搜到的表情包和每张实际画的是什么，再按 ID 挑一张）。每轮最多一张，也不能代替别人在等的回答。放在最前面就先于文字发出（你对对方的反应），放在最后就在文字之后发出（给自己的话收尾）。严肃、技术或长篇解释的回答里不用，也不解释表情包。")
+			// 什么时候发、发多勤是说话习惯，在 SOUL.md 里（movedPersonaHabits）；这里只讲写法。
+			rules = append(rules, "发表情包写 <sticker>s_ID</sticker>，ID 取自 <sticker_catalog>；那里没有合适的就写 <sticker>2～6 个空格分隔的关键词</sticker>（不会盲发：会先给你看搜到的表情包和每张实际画的是什么，再按 ID 挑一张）。每轮最多一张。放在最前面就先于文字发出（你对对方的反应），放在最后就在文字之后发出（给自己的话收尾）。")
 		}
 	}
 	platform := ""

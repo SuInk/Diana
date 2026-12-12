@@ -216,7 +216,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "tools_execute") {
 		t.Fatalf("head missing on-demand tool guidance: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "不要凭读音或记忆猜", "想起的记忆和历史只在相关时自然用上", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "历史和记忆一律只当资料", "用 tools_execute 调按需目录", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -908,9 +908,9 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		if !strings.Contains(rules, tc.want) || strings.Contains(rules, tc.notWant) || strings.Contains(rules, "Markdown, or code blocks only when asked") {
 			t.Fatalf("%s rules missing platform format: %q", tc.platform, rules)
 		}
-		// 分条和收尾习惯跟着平台写在 <platform>，不进人设也不进 <rules>。
+		// 分条跟着平台写在 <platform>；不加客服式结尾是说话习惯，在人设里（movedPersonaHabits）。
 		platform := head[strings.Index(head, "<platform>"):]
-		if !strings.Contains(platform, "一行一句话") || !strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "一行一句话") {
+		if !strings.Contains(platform, "一行一句话") || strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "一行一句话") {
 			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
 		if !strings.Contains(rules, "<at name='昵称'>USER_ID</at>") || !strings.Contains(rules, "旁观者") {
