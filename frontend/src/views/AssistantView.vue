@@ -4475,7 +4475,7 @@ function llmProviderLabel(provider: LLMConfig["provider"], apiStyle?: LLMConfig[
   const normalized = provider === "openai_compatible" ? (apiStyle === "chat_completions" ? "openai_chat" : "openai_responses") : provider;
   const labels: Record<LLMConfig["provider"], string> = {
     openai_responses: "OpenAI Responses",
-    openai_chat: "OpenAI Chat",
+    openai_chat: "OpenAI Completions",
     openai_compatible: "OpenAI 兼容",
     gemini: "Gemini",
     anthropic: "Anthropic",

@@ -720,7 +720,7 @@ const currentProviderKind = computed(() =>
 /** OpenAI 协议家族（Responses / Chat）支持自定义请求头、User-Agent 与 /v1 地址提示。 */
 const supportsOpenAIOptions = computed(() => currentProviderKind.value.supportsOpenAIOptions);
 
-/** 切换接入类型：在 OpenAI Responses 与 OpenAI Chat 之间互切时保留已填写地址和模型，其余按类型落到首个服务商。 */
+/** 切换接入类型：在 OpenAI Responses 与 OpenAI Completions 之间互切时保留已填写地址和模型，其余按类型落到首个服务商。 */
 function applyProviderKind(provider: string): void {
   const nextProvider = provider as Provider;
   if (isOpenAIProvider(form.value.provider) && isOpenAIProvider(nextProvider) && form.value.base_url.trim() !== "") {
@@ -768,7 +768,7 @@ function providerLabel(provider: Provider, apiStyle?: LLMConfig["api_style"]): s
   const normalized = normalizeOpenAIProvider(provider, apiStyle);
   const labels: Record<Provider, string> = {
     openai_responses: "OpenAI Responses",
-    openai_chat: "OpenAI Chat",
+    openai_chat: "OpenAI Completions",
     openai_compatible: "OpenAI 兼容",
     gemini: "Gemini",
     anthropic: "Anthropic",

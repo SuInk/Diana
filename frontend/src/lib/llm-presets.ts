@@ -46,7 +46,7 @@ export const llmProviderKinds: LLMProviderKind[] = [
   },
   {
     id: "openai_chat",
-    label: "OpenAI Chat",
+    label: "OpenAI Completions",
     hint: "使用 /v1/chat/completions 协议，兼容性最广，绝大多数代理、中转站和国产模型都支持",
     supportsOpenAIOptions: true,
     supportsAPIStyle: false
@@ -109,7 +109,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     apiStyle: "responses",
     baseURL: "https://api.deepseek.com",
     model: "",
-    hint: "DeepSeek Responses API，不支持时可切换为 OpenAI Chat 接入类型"
+    hint: "DeepSeek Responses API，不支持时可切换为 OpenAI Completions 接入类型"
   },
   {
     id: "openai",
@@ -139,7 +139,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     hint: "支持 /v1/responses 的代理、中转或自建服务"
   },
 
-  // —— OpenAI Chat (/v1/chat/completions) ——
+  // —— OpenAI Completions (/v1/chat/completions) ——
   {
     id: "deepseek-chat",
     label: "DeepSeek 官方",
@@ -165,7 +165,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     apiStyle: "chat_completions",
     baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
     model: "",
-    hint: "Gemini 的 OpenAI Chat 兼容层，中转站通常也走这个"
+    hint: "Gemini 的 OpenAI Completions 兼容层，中转站通常也走这个"
   },
   {
     id: "opencode-go",

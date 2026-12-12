@@ -5,7 +5,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { llmProviderKinds, defaultPresetForProvider, detectLLMService, normalizeOpenAIProvider, apiStyleForProvider } from "./llm-presets.ts";
 
-test("OpenAI Responses and OpenAI Chat are distinct top-level provider kinds", () => {
+test("OpenAI Responses and OpenAI Completions are distinct top-level provider kinds", () => {
   const responsesKind = llmProviderKinds.find(kind => kind.id === "openai_responses");
   const chatKind = llmProviderKinds.find(kind => kind.id === "openai_chat");
   assert.ok(responsesKind);
