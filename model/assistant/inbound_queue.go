@@ -102,10 +102,12 @@ const (
 	inboundOutcomeSupersededReplyTurn = "superseded_reply_turn"
 	// inboundOutcomeLegacySupersededMediaTurn 是旧版相邻媒体合并留下的终态，只读不写。
 	inboundOutcomeLegacySupersededMediaTurn = "superseded_media_turn"
-	// inboundOutcomeSteeredIntoTurn 标记接进会话里正在跑的那一轮、自己不再单独回复的消息
-	// （见 session_turn_gate.go）。接进去就算处理完：没赶上被那一轮取走的由
-	// replySteerLeftovers 另起一轮回答，不靠入站队列重排。它和同一个人连发的交接
-	// （merged_into_reply）是两回事，不能共用结果，否则会被当成撤销的交接立刻重排。
+	// inboundOutcomeSteeredIntoTurn 标记接进会话里正在跑的那一轮、而且那一轮（或补答的
+	// 那一轮）确实回出去了的消息（见 session_turn_gate.go、session_steer_settle.go）。
+	// 还没落定时是 inboundOutcomeSteeredPending。它和同一个人连发的交接
+	// （merged_into_reply、handed_off_pending）是两回事，结果和落库状态都不能共用：
+	// 交接的收尾会把「交接已撤销」的消息立刻重排，接进来的消息要是走那条路，入站重投时
+	// 会被反复重排、再接进同一轮（2026-12-09 生产上几十万次）。
 	inboundOutcomeSteeredIntoTurn = "steered_into_turn"
 )
 
@@ -600,8 +602,10 @@ func (r *Runtime) runInboundCoordinator(ctx context.Context, leaseOwner string, 
 		}()
 	}
 
-	// 上一个进程留下的待定连发交接没有哪一轮还能替它落定，先放回去（见 inbound_handoff.go）。
+	// 上一个进程留下的待定连发交接和待定的接入消息没有哪一轮还能替它们落定，先放回去
+	// （见 inbound_handoff.go、session_steer_settle.go）。
 	r.sweepInboundHandoffs(ctx)
+	r.sweepInboundSteers(ctx)
 	nextHandoffSweepAt := time.Now().Add(inboundHandoffSweepPeriod)
 	ticker := time.NewTicker(inboundPollInterval)
 	defer ticker.Stop()
@@ -693,6 +697,7 @@ func (r *Runtime) runInboundCoordinator(ctx context.Context, leaseOwner string, 
 			if !now.Before(nextHandoffSweepAt) {
 				nextHandoffSweepAt = now.Add(inboundHandoffSweepPeriod)
 				r.sweepInboundHandoffs(ctx)
+				r.sweepInboundSteers(ctx)
 			}
 			if status.DuplicateConnections > observedDuplicateConnections {
 				r.recordOneBotConnectionLifecycle(ctx, status, "duplicate_client_conflict", "已拒绝重复 OneBot 客户端连接", nil)
@@ -871,6 +876,8 @@ func (r *Runtime) runInboundWorker(ctx context.Context, leaseOwner string, store
 				err = nil
 			case processErr == nil && (outcome == inboundOutcomeHandedOffPending || outcome == "merged_into_reply"):
 				err = r.completeHandedOffInbound(commitCtx, store, item, leaseOwner)
+			case processErr == nil && outcome == inboundOutcomeSteeredIntoTurn:
+				err = r.completeSteeredInbound(commitCtx, store, item, leaseOwner)
 			case processErr == nil:
 				err = store.CompleteInboundEvent(commitCtx, item.ID, leaseOwner, outcome)
 				r.clearOutboundSteps(item.ID)
@@ -968,6 +975,7 @@ func (r *Runtime) processInboundQueueItem(ctx context.Context, item InboundQueue
 	ctx = withContextBudgetCap(ctx, r.effectiveConfigForEvent(item.Event).MaxContextTokens)
 	// 出站幂等账本按入站事件 ID 记账：失败重跑时已经送达的分片和媒体会被跳过。
 	ctx = withOutboundTurn(ctx, item.ID)
+	ctx = withInboundQueueItemID(ctx, item.ID)
 	// 同一个人先发图、隔几秒再发字，两条各走各的：以前这里会把图并进那句话（先问
 	// 一次模型「这句话指的是不是那张图」，再把图那条的任务注销），判错了收不回来，
 	// 而且图被当成这句话自带的，改图时连模型点名的头像都盖过去了。现在图那条是一条
