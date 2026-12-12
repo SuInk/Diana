@@ -8,9 +8,9 @@ import (
 	"fmt"
 	"image"
 	"image/draw"
-	"image/jpeg"
 	"image/png"
 	"log"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -19,10 +19,8 @@ import (
 )
 
 const (
-	// stickerSendDefaultLongEdge 是官方机器人发表情包默认的最大长边，插件设置里可改。
-	// QQ 把普通图片显示成一个固定大小的方框（实测 499～723 一样大，724 起撑满气泡），
-	// 对表情包来说都太大；实发对比下来缩到 160 看着才像表情。
-	stickerSendDefaultLongEdge = 160
+	// QQ 官方机器人默认将静态表情包等比缩到这个长边上限，只缩不放。
+	stickerSendDefaultLongEdge = 150
 	stickerSendDirName         = "sticker-send"
 )
 
@@ -32,18 +30,19 @@ const (
 // 只有官方机器人需要：它发不了 QQ 表情，表情包只能当普通图片发，大图就撑满气泡。
 // 个人号（OneBot）按表情形式发（sub_type=1），QQ 本来就按小表情显示，不用缩。
 //
-// 只缩不放：小图 QQ 会自己撑到最小显示尺寸，这边补不出像素。动图（GIF、APNG）不缩：
-// 标准库只解第一帧，缩了就成了静图；读不出尺寸、解不了码或写不了缓存的也原样发，不能因为想
-// 压一下让表情包发不出去。PNG 保持 PNG 和透明通道，JPEG 按高质量重编码，其他能
-// 解码的格式（如 WebP）编成 PNG。
+// 只缩不放。动图、读不出尺寸、解不了码或写不了缓存的原样发。静态缩图统一用 PNG，
+// 保留透明度，避免小字和细线因 JPEG 再次编码、色度降采样损失细节。
 func stickerSendPath(path, hash string, longEdge int) string {
+	if longEdge <= 0 {
+		return path
+	}
 	body, err := os.ReadFile(path)
 	if err != nil {
 		return path
 	}
 	config, format, err := image.DecodeConfig(bytes.NewReader(body))
 	if err != nil || format == "gif" || isAnimatedPNG(format, body) ||
-		longEdge <= 0 || max(config.Width, config.Height) <= longEdge ||
+		max(config.Width, config.Height) <= longEdge ||
 		int64(config.Width)*int64(config.Height) > maxLLMImagePixels {
 		return path
 	}
@@ -55,16 +54,13 @@ func stickerSendPath(path, hash string, longEdge int) string {
 	if !validSHA256(hash) {
 		hash = imageBytesSHA256(body)
 	}
-	ext := ".png"
-	if format == "jpeg" {
-		ext = ".jpg"
-	}
-	target := filepath.Join(dir, stickerSendDirName, fmt.Sprintf("%s-%d%s", hash, longEdge, ext))
+	// 算法名参与缓存键，避免复用旧版缩图。
+	target := filepath.Join(dir, stickerSendDirName, fmt.Sprintf("lanczos3-%s-%d.png", hash, longEdge))
 	if info, err := os.Stat(target); err == nil && info.Mode().IsRegular() && info.Size() > 0 {
 		touchMediaFile(target)
 		return target
 	}
-	resized, err := resizeStickerForSend(body, format, longEdge)
+	resized, err := resizeStickerForSend(body, longEdge)
 	if err != nil {
 		log.Printf("diana sticker resize skipped: %v", err)
 		return path
@@ -76,26 +72,32 @@ func stickerSendPath(path, hash string, longEdge int) string {
 	return target
 }
 
-func resizeStickerForSend(body []byte, format string, longEdge int) ([]byte, error) {
+func resizeStickerForSend(body []byte, longEdge int) ([]byte, error) {
 	decoded, _, err := image.Decode(bytes.NewReader(body))
 	if err != nil {
 		return nil, fmt.Errorf("decode sticker: %w", err)
 	}
 	bounds := decoded.Bounds()
 	width, height := stickerSendSize(bounds.Dx(), bounds.Dy(), longEdge)
-	// NRGBA 保留透明通道，CatmullRom 缩小时边缘最干净。
 	canvas := image.NewNRGBA(image.Rect(0, 0, width, height))
-	golangdraw.CatmullRom.Scale(canvas, canvas.Bounds(), decoded, bounds, draw.Src, nil)
+	stickerLanczos3.Scale(canvas, canvas.Bounds(), decoded, bounds, draw.Src, nil)
 	var out bytes.Buffer
-	if format == "jpeg" {
-		err = jpeg.Encode(&out, canvas, &jpeg.Options{Quality: 92})
-	} else {
-		err = png.Encode(&out, canvas)
-	}
-	if err != nil {
+	if err := png.Encode(&out, canvas); err != nil {
 		return nil, fmt.Errorf("encode sticker: %w", err)
 	}
 	return out.Bytes(), nil
+}
+
+// Lanczos3 的权重为 sinc(t) × sinc(t/3)。直接采样到目标尺寸，不再放大或锐化。
+var stickerLanczos3 = &golangdraw.Kernel{
+	Support: 3,
+	At: func(t float64) float64 {
+		if t == 0 {
+			return 1
+		}
+		x := math.Pi * t
+		return 3 * math.Sin(x) * math.Sin(x/3) / (x * x)
+	},
 }
 
 // isAnimatedPNG 认 APNG：动画控制块 acTL 必须出现在第一个 IDAT 之前。
