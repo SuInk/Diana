@@ -72,7 +72,14 @@ var pendingLookupPattern = regexp.MustCompile(
 		`(?:这就|现在|先|再|来|去|帮你|给你){0,3}(?:查查|翻翻|搜搜|找找|查一查|翻一翻|搜一搜|找一找|[查翻搜找](?:一下|下)?)` +
 		`(?:记录|历史|资料|聊天记录)?[啊哦哈呀]?(?:[，,\s]*(?:稍等|等我|等一下)[啊哈下]?)?[。！!…~～.\s]*$`)
 
-func pendingLookup(text string) bool {
+func pendingLookup(text string, steps []Step) bool {
+	// 参数校验失败会留下跳过的步骤，同一步发出的进度消息也会占一条。
+	// 只有真正执行了其他工具才能说明已经开始做事。
+	for _, step := range steps {
+		if !step.Skipped && step.Tool != finalizeToolName {
+			return false
+		}
+	}
 	text = strings.ReplaceAll(text, "<diana-message/>", "\n")
 	text = strings.ReplaceAll(text, "<diana-br/>", "\n")
 	return pendingLookupPattern.MatchString(text)

@@ -516,6 +516,38 @@ func TestPlainTextPendingLookupRetriesBeforeSending(t *testing.T) {
 	}
 }
 
+func TestPlainTextPendingLookupAfterRejectedCall(t *testing.T) {
+	tool := &plainTextModeStubTool{name: "lookup", output: "在杭州"}
+	client := &plainTextModeClient{responses: []*llm.GenerateResponse{
+		{Text: "我去查一下", ToolCalls: []llm.ToolCall{{ID: "bad", Name: tool.name, Arguments: map[string]any{}}}},
+		{Text: "稍等翻翻"},
+		{ToolCalls: []llm.ToolCall{{ID: "fixed", Name: tool.name, Arguments: map[string]any{"task": "住处"}}}},
+		{Text: "在杭州"},
+	}}
+	sends := 0
+	runner, err := NewRunner(client, Config{
+		PlainTextReplyMode: true, PlainTextAllowSendTool: true, PlainTextSendToolCallText: true,
+		MidTurnSend: func(context.Context, MidTurnSendInput) (string, error) {
+			sends++
+			return "已发送", nil
+		},
+	}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	resp, err := runner.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "我住哪？"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.Text != "在杭州" || len(client.requests) != 4 || tool.calls != 1 || sends != 1 || len(resp.Steps) != 3 || !resp.Steps[1].Skipped {
+		t.Fatalf("reply=%q requests=%d calls=%d sends=%d steps=%#v", resp.Text, len(client.requests), tool.calls, sends, resp.Steps)
+	}
+	if pendingLookup("稍等翻翻", resp.Steps) {
+		t.Fatal("a completed lookup must not trigger another retry")
+	}
+}
+
 func TestPlainTextPendingLookupIsBounded(t *testing.T) {
 	for _, tc := range []struct {
 		directed  bool
@@ -537,7 +569,7 @@ func TestPlainTextPendingLookupIsBounded(t *testing.T) {
 		}
 	}
 	for _, s := range []string{"我查一下，查到了，周五。", "你让我去查一下？", "他说「我去查查」", "稍等", "你自己翻翻", "查不到，我没法查"} {
-		if pendingLookup(s) {
+		if pendingLookup(s, nil) {
 			t.Errorf("误拦 %q", s)
 		}
 	}

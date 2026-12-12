@@ -530,8 +530,8 @@ run:
 		}
 		// 单独的 send 和直出正文都会结束本轮。只拦截点名回复中尚未发起的查询，
 		// 不重跑已执行的工具，也不干预工具同一步的中途消息。
-		if r.cfg.PlainTextReplyMode && req.Directed && len(steps) == 0 && action.Action == "final" &&
-			!action.Silent && len(action.Files) == 0 && !r.deliversFinalizeField(action.Fields) && pendingLookup(action.Content) {
+		if r.cfg.PlainTextReplyMode && req.Directed && action.Action == "final" &&
+			!action.Silent && len(action.Files) == 0 && !r.deliversFinalizeField(action.Fields) && pendingLookup(action.Content, steps) {
 			if lookupRetried {
 				return finish("这次没能发起查询，暂时没有结果。", "lookup_not_started")
 			}
