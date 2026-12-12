@@ -665,6 +665,8 @@ onMounted(() => { void loadAll(); });
   .billing-table .col-wide { display: none; }
   .billing-table .narrow-only { display: block; }
   .billing-table td:first-child { white-space: normal; word-break: break-all; }
+  /* 价格表列多、本来就靠横向滚动，模型列不保底会被挤成一列一个字。 */
+  .billing-table.prices td:first-child { min-width: 160px; word-break: normal; overflow-wrap: anywhere; }
 }
 .billing-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
 .billing-table th, .billing-table td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); }
