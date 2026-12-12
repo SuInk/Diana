@@ -132,7 +132,7 @@ func (p *RSSWatchPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:            rssWatchPluginID,
 		Name:          "RSS 订阅",
-		Version:       "0.2.13",
+		Version:       "0.2.14",
 		Description:   "订阅 RSS/Atom、指定 X (Twitter) 用户，或 B 站 UP 主动态、直播开播与番剧更新，一条订阅可以同时盯多个账号或 Feed 并共用一套规则；规则留空时直接推送全部新条目；填写规则后由 LLM 筛选并生成回复。",
 		Official:      true,
 		BuiltIn:       true,
@@ -172,6 +172,14 @@ func (p *RSSWatchPlugin) Manifest() PluginManifest {
 				Max:         settingRange(30),
 				Step:        1,
 				Unit:        "条",
+			},
+			{
+				Key:         rssWatchSettingXBearerToken,
+				Label:       "X API Bearer Token",
+				Description: "填了就优先用 X 官方 API 读 X 账号的时间线，按量计费（每条推文约 0.005 美元，同一条一天只计一次）。没填时读 x.com 公开主页（不用登录，只有最近几条原创和引用，不含纯转推），读不到再退回 FxTwitter 公共接口。",
+				Type:        PluginSettingTypeString,
+				Default:     "",
+				Secret:      true,
 			},
 		},
 	}
@@ -285,6 +293,12 @@ func (p *RSSWatchPlugin) checkWithItemLimit(ctx context.Context, feedURL, cursor
 // 路由已经下线。公共 RSSHub 的 X/Twitter 路由就属于后者——它现在把所有请求
 // 302 到 google.com/404，任何用户名都是这个结果，重试和改用户名都没有用。
 func feedFetchStatusError(requestedURL string, resp *http.Response) error {
+	// FxTwitter 的 404/500 是它自己抽风，同一个账号隔几秒就好。措辞避开「HTTP 404」：
+	// 那几个字会让任务按「源已失效」退避到 6 小时（见 reminderPermanentTargetFailure），
+	// 也会让人以为用户名填错了。生产 12-12 订阅的三个号就这样被拖到 6 小时一查。
+	if parsed, err := url.Parse(requestedURL); err == nil && strings.EqualFold(parsed.Hostname(), "api.fxtwitter.com") {
+		return fmt.Errorf("FxTwitter 接口返回 %d（公共接口不稳定，同一账号也时好时坏，不代表用户名有误）", resp.StatusCode)
+	}
 	hint := ""
 	if resp.StatusCode == http.StatusNotFound || resp.StatusCode == http.StatusGone {
 		if redirectedOffHost(requestedURL, resp) {
@@ -375,6 +389,14 @@ func (p *RSSWatchPlugin) fetchFeed(ctx context.Context, feedURL string, settings
 	if isBilibiliFeedURL(feedURL) {
 		return p.fetchBilibiliFeed(requestCtx, feedURL)
 	}
+	if handle := defaultTwitterFeedHandle(feedURL); handle != "" {
+		return p.fetchTwitterTimeline(requestCtx, feedURL, handle, settings)
+	}
+	return p.fetchHTTPFeed(requestCtx, feedURL)
+}
+
+// fetchHTTPFeed 按地址直接抓一次 RSS/Atom，或 FxTwitter 兼容的 JSON 时间线。
+func (p *RSSWatchPlugin) fetchHTTPFeed(requestCtx context.Context, feedURL string) (parsedFeed, error) {
 	body, _, err := p.fetchBody(requestCtx, feedURL, "application/rss+xml, application/atom+xml, application/xml, text/xml;q=0.9, */*;q=0.5")
 	if err != nil {
 		return parsedFeed{}, err
@@ -521,7 +543,7 @@ func twitterRawTextValue(raw json.RawMessage) string {
 	return ""
 }
 
-// parseTwitterStatusesFeed 把 X 时间线转成通用的 feed 条目。
+// parseTwitterStatusesFeed 把 FxTwitter 时间线转成通用的 feed 条目。
 func parseTwitterStatusesFeed(body []byte) (parsedFeed, error) {
 	var payload twitterStatusesResponse
 	if err := json.Unmarshal(body, &payload); err != nil {
@@ -530,12 +552,8 @@ func parseTwitterStatusesFeed(body []byte) (parsedFeed, error) {
 	if payload.Code != 0 && (payload.Code < 200 || payload.Code >= 300) {
 		return parsedFeed{}, fmt.Errorf("上游返回 code %d", payload.Code)
 	}
-	feed := parsedFeed{Items: make([]rssWatchItem, 0, len(payload.Results))}
+	posts := make([]xTimelinePost, 0, len(payload.Results))
 	for _, entry := range payload.Results {
-		id := strings.TrimSpace(entry.ID)
-		if id == "" {
-			continue
-		}
 		text := strings.TrimSpace(entry.Text)
 		if text == "" {
 			text = twitterRawTextValue(entry.RawText)
@@ -546,60 +564,45 @@ func parseTwitterStatusesFeed(body []byte) (parsedFeed, error) {
 		} else if parsed := parseFeedTime(entry.CreatedAt); !parsed.IsZero() {
 			published = parsed
 		}
-		author := strings.TrimSpace(entry.Author.Name)
-		if handle := strings.TrimSpace(entry.Author.ScreenName); handle != "" && author == "" {
-			author = "@" + handle
+		post := xTimelinePost{
+			ID:           strings.TrimSpace(entry.ID),
+			URL:          strings.TrimSpace(entry.URL),
+			Text:         text,
+			PublishedAt:  published,
+			AuthorName:   strings.TrimSpace(entry.Author.Name),
+			AuthorHandle: strings.TrimSpace(entry.Author.ScreenName),
+			// 普通转推只靠 reposted_by 区分，author 是原作者。
+			Repost: entry.RepostedBy != nil && strings.TrimSpace(entry.RepostedBy.ScreenName) != "",
+			Photos: fxTwitterPhotoURLs(entry.Media),
+			Videos: slices.Clone(entry.Media.Videos),
 		}
-		// 普通转推在时间线里和原创平级，作者是原作者，只靠 reposted_by 区分。推送抬头
-		// 写的是订阅的账号，不在正文里写明的话，转推就像是订阅的人自己发的：生产
-		// 11-16 订阅 @mizorewww，转推的 @qian_crypto 那条被当成本人发的推了。
-		// 引用推文则带着自己的正文和媒体，在下面展开。
-		if entry.RepostedBy != nil && strings.TrimSpace(entry.RepostedBy.ScreenName) != "" {
-			original := strings.TrimSpace(entry.Author.ScreenName)
-			if original != "" {
-				original = "@" + original
-			} else {
-				original = firstNonEmpty(author, "原作者")
-			}
-			text = "转推 " + original + "：\n" + text
-		}
-		photos := slices.Clone(entry.Media.Photos)
-		videos := slices.Clone(entry.Media.Videos)
 		if quote := entry.Quote; quote != nil {
 			quoteText := strings.TrimSpace(quote.Text)
 			if quoteText == "" {
 				quoteText = twitterRawTextValue(quote.RawText)
 			}
-			quoteLink := strings.TrimSpace(quote.URL)
-			if quoteText != "" || quoteLink != "" {
-				quoteAuthor := strings.TrimSpace(quote.Author.Name)
-				if handle := strings.TrimSpace(quote.Author.ScreenName); handle != "" {
-					quoteAuthor = "@" + handle
-				}
-				text += "\n\n引用推文 " + quoteAuthor + "\n" + quoteText + "\n" + quoteLink
-				photos = append(photos, quote.Media.Photos...)
-				videos = append(videos, quote.Media.Videos...)
+			post.Quote = &xTimelinePost{
+				URL:          strings.TrimSpace(quote.URL),
+				Text:         quoteText,
+				AuthorName:   strings.TrimSpace(quote.Author.Name),
+				AuthorHandle: strings.TrimSpace(quote.Author.ScreenName),
+				Photos:       fxTwitterPhotoURLs(quote.Media),
+				Videos:       slices.Clone(quote.Media.Videos),
 			}
 		}
-		var images []string
-		for _, photo := range photos {
-			if photoURL := strings.TrimSpace(photo.URL); photoURL != "" {
-				images = append(images, photoURL)
-			}
-		}
-		// X 帖子没有标题。以前拿正文前 120 字加「...」充当标题，和正文开头对不上，
-		// 原文推送时把这段又发了一遍。
-		feed.Items = append(feed.Items, rssWatchItem{
-			ID:          id,
-			Link:        strings.TrimSpace(entry.URL),
-			Author:      author,
-			Content:     text,
-			PublishedAt: published,
-			Images:      images,
-			Videos:      videos,
-		})
+		posts = append(posts, post)
 	}
-	return feed, nil
+	return twitterPostsFeed(posts), nil
+}
+
+func fxTwitterPhotoURLs(media twitterStatusMedia) []string {
+	var urls []string
+	for _, photo := range media.Photos {
+		if photoURL := strings.TrimSpace(photo.URL); photoURL != "" {
+			urls = append(urls, photoURL)
+		}
+	}
+	return urls
 }
 
 // parseRSSOrAtom 用 gofeed 解析 RSS 0.9x/1.0/2.0 与 Atom，编码声明、各种日期写法和
