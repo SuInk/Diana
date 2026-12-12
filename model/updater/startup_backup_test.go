@@ -56,7 +56,7 @@ func TestBackupDatabaseOnVersionChange(t *testing.T) {
 	if err != nil || len(entries) != releaseBackupMaxCount {
 		t.Fatalf("backups = %d, err = %v", len(entries), err)
 	}
-	if entries[0].Name() != "20260925T130000Z-v0.9.1" {
+	if entries[0].Name() != "20260925T140000Z-v0.9.2" {
 		t.Fatalf("oldest kept backup = %s", entries[0].Name())
 	}
 }
