@@ -3,7 +3,7 @@
 
 <!--
   记忆账本：记录后台两阶段记忆流水线（短窗会话合批提取 + 空闲做梦深整）的每一次执行。
-  既能查清某条长期记忆、群公共词条、画像、好感度或群风格是怎么来的，也能直观核对后台
+  既能查清某条长期记忆、群公共词条、画像或群风格是怎么来的，也能直观核对后台
   模型的调用频次、前缀缓存命中率与 Token 开销，并支持按会话手动触发一次「立即做梦」。
 -->
 <template>
@@ -43,9 +43,9 @@
         @activate="stageTab = stageTab === 'changes' ? 'all' : 'changes'"
       />
       <StatCard
-        label="画像与好感变动"
-        :value="`${formatNumber(summary.portrait_changes + summary.favorability_changes)} 项`"
-        :foot="`画像更新 ${formatNumber(summary.portrait_changes)} · 好感变动 ${formatNumber(summary.favorability_changes)}`"
+        label="人员画像更新"
+        :value="`${formatNumber(summary.portrait_changes)} 项`"
+        foot="包含用户自述和模型推断"
         :loading="loading && records.length === 0"
       />
       <StatCard
@@ -120,8 +120,8 @@
                   <button
                     type="button"
                     class="link-button"
-                    :title="`查看 ${person.user_id} 的好感与画像记录`"
-                    @click="openPerson(person.user_id)"
+                    :title="`查看 ${person.user_id} 的画像与记忆`"
+                    @click="openPerson(person.user_id, item.bot_profile_id)"
                   >
                     {{ person.sender_name || person.user_id }}
                   </button>
@@ -166,19 +166,8 @@
                 </template>
               </p>
 
-              <p v-if="item.favorability_changes?.length || item.mood_delta" class="log-detail">
-                <template v-if="item.favorability_changes?.length">
-                  关系变化：
-                  <template v-for="(fav, index) in item.favorability_changes" :key="fav.user_id + index">
-                    <template v-if="index > 0">；</template>
-                    {{ fav.sender_name || fav.user_id }}
-                    <span class="mono">{{ fav.before_score }} → {{ fav.after_score }}（{{ fav.delta > 0 ? `+${fav.delta}` : fav.delta }}）</span>
-                    <span v-if="fav.reason" class="muted">「{{ fav.reason }}」</span>
-                  </template>
-                </template>
-                <span v-if="item.mood_delta" class="muted" style="margin-left: 6px">
-                  心情 {{ item.mood_delta > 0 ? `+${item.mood_delta}` : item.mood_delta }}
-                </span>
+              <p v-if="item.mood_delta" class="log-detail">
+                心情 {{ item.mood_delta > 0 ? `+${item.mood_delta}` : item.mood_delta }}
               </p>
 
               <div v-if="item.style_updated && item.style_preview" class="ledger-style-box">
@@ -401,7 +390,6 @@ const summary = ref<MemoryLedgerSummary>({
   failed_runs: 0,
   memory_changes: 0,
   portrait_changes: 0,
-  favorability_changes: 0,
   style_updates: 0,
   input_tokens: 0,
   cached_input_tokens: 0,
@@ -615,8 +603,8 @@ function metaLine(item: MemoryLedgerRecord): string {
   return parts.join(" · ");
 }
 
-function openPerson(userID: string): void {
-  navigate("favorability", { user_id: userID });
+function openPerson(userID: string, profile?: string): void {
+  navigate("users", { user: userID, profile: profile || botScope.value });
 }
 
 function targetOptionKey(target: DreamTargetItem): string {

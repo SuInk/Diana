@@ -5,7 +5,7 @@
   <div>
     <header class="view-header">
       <div class="view-title">
-        <p>机器人记住的人员画像、长期记忆与好感度</p>
+        <p>机器人记住的人员画像与长期记忆</p>
       </div>
       <div class="view-actions">
         <button class="btn" type="button" :disabled="loading" @click="reload">
@@ -69,17 +69,10 @@
                 <strong>{{ user.display_name || "（未记录昵称）" }}</strong>
                 <span class="muted mono" style="font-size: 11.5px">{{ user.user_id }}</span>
                 <span v-if="!botScope" class="badge">{{ formatBotProfileLabel(user.bot_profile_id) }}</span>
-                <span class="badge" :class="favorabilityClass(user.favorability)">好感 {{ user.favorability }}</span>
-                <span
-                  v-if="user.merged_favorability != null"
-                  class="badge"
-                  :class="favorabilityClass(user.merged_favorability)"
-                  title="跨平台关联账号合并后的实际好感度"
-                >合并 {{ user.merged_favorability }}</span>
                 <span v-if="user.ai?.likely" class="badge" title="不作为学说话的参照">机器人</span>
               </div>
               <p class="log-detail">
-                长期记忆 {{ user.structured_memory_count ?? 0 }} 条 · 消息 {{ formatNumber(user.message_count) }} 条
+                画像 {{ user.portrait_count ?? 0 }} 项 · 长期记忆 {{ user.structured_memory_count ?? 0 }} 条 · 消息 {{ formatNumber(user.message_count) }} 条
                 <template v-if="user.last_seen_at"> · 最近活跃 {{ formatRelative(user.last_seen_at) }}</template>
               </p>
             </div>
@@ -113,10 +106,6 @@
             <label for="user-name">昵称</label>
             <input id="user-name" v-model="draft.display_name" class="input" maxlength="200" />
           </div>
-          <div class="field">
-            <label for="user-score">好感度</label>
-            <input id="user-score" v-model.number="draft.favorability" class="input" type="number" min="-100" max="1000" step="1" />
-          </div>
           <h3 class="detail-section-title">最近发言（排查缓冲）</h3>
           <div v-for="(memory, index) in draft.memories" :key="index" class="edit-row">
             <textarea v-model="memory.text" class="textarea" :aria-label="`最近发言 ${index + 1}`" rows="2" maxlength="1000" />
@@ -125,17 +114,6 @@
         </fieldset>
         <template v-else>
         <div class="cluster" style="gap: 8px">
-          <span class="badge" :class="favorabilityClass(detail.profile.favorability)">
-            {{ detail.linked_summary ? "本账号好感" : "好感度" }} {{ detail.profile.favorability }}
-          </span>
-          <span
-            v-if="detail.linked_summary"
-            class="badge"
-            :class="favorabilityClass(detail.linked_summary.favorability)"
-            :title="`跨平台关联共 ${detail.linked_summary.account_count} 个账号合并后的实际好感度`"
-          >
-            合并好感 {{ detail.linked_summary.favorability }}
-          </span>
           <span class="badge">
             消息 {{ formatNumber(detail.profile.message_count) }} 条<template v-if="detail.linked_summary">（合并 {{ formatNumber(detail.linked_summary.message_count) }} 条）</template>
           </span>
@@ -144,10 +122,26 @@
           </span>
         </div>
 
+        <section v-if="detail.profile.portrait?.length || detail.linked_summary?.portrait_count">
+          <h3 class="detail-section-title">
+            <span>人员画像（本账号 {{ detail.profile.portrait?.length ?? 0 }} 项）</span>
+            <span v-if="detail.linked_summary" class="muted">
+              {{ detail.linked_summary.account_count }} 个账号合并后 {{ detail.linked_summary.portrait_count }} 项
+            </span>
+          </h3>
+          <div v-if="detail.profile.portrait?.length" class="memory-item stack" style="gap: 6px">
+            <p v-for="(trait, index) in detail.profile.portrait" :key="trait.field + index" class="memory-text">
+              <span class="badge">{{ trait.label || trait.field }}</span>
+              {{ trait.value }}
+              <span v-if="trait.source === 'inferred'" class="muted">（推断）</span>
+            </p>
+          </div>
+        </section>
+
         <section>
           <h3 class="detail-section-title">跨平台关联账号</h3>
           <p class="muted" style="font-size: 12.5px; margin: 0 0 8px">
-            同一个人在不同机器人上的号。关联后好感度合并计算、个人记忆互通；关联到主人的号也算主人。本人在一台机器人私聊发「/bind」取验证码，再到另一台机器人私聊发「/bind 验证码」即可关联。
+            关联后，账号之间共享画像与个人记忆。关联到主人的账号也会获得主人权限。本人在一台机器人私聊发「/bind」取验证码，再到另一台机器人私聊发「/bind 验证码」即可关联。
           </p>
           <div v-if="linkedAccounts.length > 0" class="linked-accounts">
             <div v-for="account in linkedAccounts" :key="`${account.profile_id}:${account.platform}:${account.user_id}`" class="linked-account">
@@ -293,35 +287,6 @@
             </div>
           </template>
         </section>
-
-        <section>
-          <h3 class="detail-section-title">好感度变更（最近 {{ detail.favorability_changes.length }} 条）</h3>
-          <p v-if="detail.linked_summary" class="muted" style="font-size: 12.5px; margin-bottom: 6px">
-            包含跨平台关联账号变更；箭头内为对应账号当时的单号分值，聊天实际按顶部「合并好感」生效。
-          </p>
-          <p class="muted" style="font-size: 12.5px; margin-bottom: 8px">
-            <button type="button" class="btn ghost small" @click="openEvaluations(detail.profile)">查看每一次后台评估</button>
-          </p>
-          <div v-if="detail.favorability_changes.length > 0" class="stack" style="gap: 8px">
-            <article v-for="change in detail.favorability_changes" :key="change.id" class="memory-item">
-              <div class="cluster" style="gap: 6px">
-                <span v-if="change.platform" class="badge">{{ change.platform }}</span>
-                <span class="badge" :class="change.delta >= 0 ? 'ok' : 'err'">
-                  {{ change.delta >= 0 ? "+" : "" }}{{ change.delta }}
-                </span>
-                <span class="mono" style="font-size: 12.5px">{{ change.before_score }} → {{ change.after_score }}</span>
-                <span class="muted" style="font-size: 12px">{{ changeSourceLabel(change.source) }}</span>
-              </div>
-              <p v-if="change.reason" class="memory-text" style="margin-top: 4px">{{ change.reason }}</p>
-              <p class="log-detail">
-                {{ formatTime(change.created_at) }}
-                <template v-if="change.group_id"> · 群 {{ change.group_id }}</template>
-                <template v-if="change.operator_id"> · 操作人 {{ change.operator_id }}</template>
-              </p>
-            </article>
-          </div>
-          <EmptyState v-else title="暂无好感度变更记录" />
-        </section>
         </template>
       </div>
       <template #footer>
@@ -338,7 +303,7 @@
     <Modal v-if="confirmClearMemories && detail" title="清空长期记忆" @close="!clearingMemory && (confirmClearMemories = false)">
       <p>
         清空 {{ detail.profile.display_name || detail.profile.user_id }} 在此机器人下的 {{ structuredMemories.length }} 条长期记忆？
-        画像、好感度和聊天记录都保留。清空之后再聊到同样的事，机器人会重新记一遍——这是清空，不是不许再记。
+        画像和聊天记录都保留。清空之后再聊到同样的事，机器人可能重新记住。
       </p>
       <template #footer>
         <button class="btn ghost" :disabled="clearingMemory" @click="confirmClearMemories = false">取消</button>
@@ -359,7 +324,7 @@
     <Modal v-if="confirmUnlink" title="解除账号关联" @close="unlinking === '' && (confirmUnlink = null)">
       <p>
         把 {{ subscriptionPlatformLabel(confirmUnlink.platform) }} 账号 {{ confirmUnlink.display_name || confirmUnlink.user_id }}（{{ confirmUnlink.user_id }}）从这组关联里移出？
-        之后它的好感度和个人记忆不再和其余账号合并；如果是靠关联才算主人，也不再算主人。各账号自己的记录都保留。
+        解除后，这个账号不再与其他账号共享画像和记忆。通过关联获得的主人权限也会一并解除。各账号自己的记录都保留。
       </p>
       <template #footer>
         <button class="btn ghost" :disabled="unlinking !== ''" @click="confirmUnlink = null">取消</button>
@@ -369,7 +334,7 @@
       </template>
     </Modal>
     <Modal v-if="confirmDelete && detail" title="删除人员记录" @close="!saving && (confirmDelete = false)">
-      <p>删除 {{ detail.profile.display_name || detail.profile.user_id }} 在此机器人下的画像、最近发言缓冲、好感度历史和结构化长期记忆？聊天记录会保留，不会踢出群聊。后续互动可能重新建立人员记录，机器人也会重新记住新说的事。</p>
+      <p>删除 {{ detail.profile.display_name || detail.profile.user_id }} 在此机器人下的画像、最近发言缓冲和结构化长期记忆？聊天记录会保留，不会踢出群聊。后续互动可能重新建立人员记录，机器人也会重新记住新说的事。</p>
       <template #footer>
         <button class="btn ghost" :disabled="saving" @click="confirmDelete = false">取消</button>
         <button class="btn" :disabled="saving" @click="saveUser(true)"><Trash2 :size="15" />{{ saving ? "删除中…" : "删除人员" }}</button>
@@ -379,10 +344,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from "vue";
+import { computed, onActivated, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import AppSelect from "../components/AppSelect.vue";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
-import { navigate, viewQuery } from "../router";
+import { currentView, viewQuery } from "../router";
 import { ChevronDown, ChevronRight, ChevronUp, MessageSquareQuote, Pencil, RefreshCw, Save, Trash2, Unlink } from "@lucide/vue";
 import {
   getAssistantUser,
@@ -415,7 +380,6 @@ const PAGE_SIZE = 50;
 const SORT_OPTIONS: { value: AssistantUsersSort; label: string }[] = [
   { value: "updated", label: "最近更新" },
   { value: "last_seen", label: "最近活跃" },
-  { value: "favorability", label: "好感度" },
   { value: "messages", label: "消息数" }
 ];
 
@@ -446,10 +410,6 @@ function startEdit(): void {
 async function saveUser(remove = false): Promise<void> {
   const profile = remove ? detail.value?.profile : draft.value;
   if (!profile || saving.value) return;
-  if (!remove && (!Number.isInteger(profile.favorability) || profile.favorability < -100 || profile.favorability > 1000)) {
-    toastError("好感度请输入 -100 到 1000 之间的整数");
-    return;
-  }
   saving.value = true;
   try {
     await saveAssistantUser(profile, remove);
@@ -548,7 +508,7 @@ const detailTitle = computed(() => {
   if (!selected.value) return "";
   // 从别的页面按账号直接打开时，列表项里还没有名字，等详情回来再用档案里的。
   const name = selected.value.display_name || detail.value?.profile.display_name || selected.value.user_id;
-  return `${name} 的好感与记忆`;
+  return `${name} 的画像与记忆`;
 });
 
 async function fetchUsers(offset: number): Promise<void> {
@@ -668,12 +628,6 @@ function closeDetail(): void {
   detail.value = null;
 }
 
-function favorabilityClass(score: number): string {
-  if (score >= 50) return "ok";
-  if (score < 0) return "err";
-  return "";
-}
-
 function memoryKindLabel(kind: string): string {
   const labels: Record<string, string> = {
     fact: "事实",
@@ -695,16 +649,7 @@ function memorySourceLabel(source: string): string {
   return labels[source] ?? source;
 }
 
-function changeSourceLabel(source: string): string {
-  const labels: Record<string, string> = {
-    interaction: "日常互动",
-    manual: "手动调整",
-    owner_set: "主人设置"
-  };
-  return labels[source] ?? source;
-}
-
-// 换了机器人，画像和好感度都是另一份，列表和详情一起重置。
+// 换了机器人，画像和记忆都是另一份，列表和详情一起重置。
 watch(botScope, () => {
   selected.value = null;
   draft.value = null;
@@ -713,22 +658,25 @@ watch(botScope, () => {
   reload();
 });
 
-// 后台评估的时间线在「记录 → 好感与画像」，从这里跳过去只看这一个人。
-function openEvaluations(profile: UserMemoryProfile): void {
-  navigate("favorability", { user_id: profile.user_id });
+// 首次异步加载记忆页时，外层 KeepAlive 可能已激活，人员页只收到 mounted。
+// 再从账本进入则靠 activated 读取新链接。两个钩子同时触发时只请求一次。
+function openRequestedUser(): void {
+  if (currentView.value !== "users") return;
+  const params = viewQuery();
+  const userID = params.get("user")?.trim();
+  if (!userID) return;
+  const profileID = params.get("profile") ?? botScope.value;
+  if (selected.value?.user_id === userID && selected.value.bot_profile_id === profileID) return;
+  // openDetail 用对象身份忽略过期响应，需要和 selected 里的响应式代理保持一致。
+  void openDetail(reactive({ user_id: userID, bot_profile_id: profileID }) as UserMemoryProfile);
 }
 
 onMounted(() => {
   reload();
-  // 从好感与画像页点名字跳过来时直接打开这个人的详情。
-  const params = viewQuery();
-  const userID = params.get("user")?.trim();
-  if (userID) {
-    // 必须是响应式对象：openDetail 靠 selected.value === user 判断回来的请求是否还作数，
-    // ref 里存的是代理，传普通对象进去永远对不上，详情就一直停在加载中。
-    void openDetail(reactive({ user_id: userID, bot_profile_id: params.get("profile") ?? botScope.value }) as UserMemoryProfile);
-  }
+  openRequestedUser();
 });
+onActivated(openRequestedUser);
+onDeactivated(closeDetail);
 </script>
 
 <style scoped>

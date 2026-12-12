@@ -146,10 +146,8 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if r.identityLinkStore() != nil && (cfg.IsOwnerEvent(event) || isAdminChatRun(ctx)) {
 			extraTools = append(extraTools, newDianaIdentityLinksTool(r, event))
 		}
-		// 关系图按插件开关走：不是每个群都想让机器人画这个，渲染也要占一次
-		// 一次性浏览器。插件停用时模型看不到这个工具。
-		if _, settings, enabled := r.pluginWithSettingsForEvent(groupRelationsPluginID, event); enabled {
-			extraTools = append(extraTools, newDianaGroupRelationsTool(r, event, settings), newDianaGroupWordCloudTool(r, event, settings))
+		if _, settings, enabled := r.pluginWithSettingsForEvent(GroupWordCloudPluginID, event); enabled {
+			extraTools = append(extraTools, newDianaGroupWordCloudTool(r, event, settings))
 		}
 		// 请主人在内置浏览器里亲手做一步（登录、扫码、验证码）。浏览器工具本来就只有
 		// 主人能用，这个也只挂给主人；内置浏览器没开时挂上也只能失败，不挂。

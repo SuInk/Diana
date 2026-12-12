@@ -63,21 +63,6 @@ func TestRenderFontsMultilingualIntegration(t *testing.T) {
 	t.Logf("used %d font files; multilingual screenshot=%d bytes", len(files), len(raw))
 }
 
-func TestRelationRasterRequiresShapingForComplexScripts(t *testing.T) {
-	font, err := loadCJKFont("testdata/fonts/diana-cjk-test.otf")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if relationTextNeedsBrowser(font, "关系图") {
-		t.Fatal("simple CJK unexpectedly requires browser")
-	}
-	for _, text := range []string{"العربية", "नमस्ते", "ไทย", "😀"} {
-		if !relationTextNeedsBrowser(font, text) {
-			t.Fatalf("complex text silently sent to single-font raster: %s", text)
-		}
-	}
-}
-
 func TestRenderMarkdownHighDensityIntegration(t *testing.T) {
 	if os.Getenv("DIANA_RENDER_FONTS_INTEGRATION") != "1" {
 		t.Skip("requires installed browser and fonts")

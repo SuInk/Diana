@@ -68,20 +68,20 @@ func TestTextToOneBotSegmentsKeepsCQAt(t *testing.T) {
 }
 
 func TestTextToOneBotSegmentsConvertsPlainMention(t *testing.T) {
-	got := TextToOneBotSegments("看下 @10005 的好感度")
+	got := TextToOneBotSegments("看下 @10005 的画像")
 	if len(got) != 3 {
 		t.Fatalf("segments = %#v", got)
 	}
 	if got[1].Type != "at" || got[1].Data["qq"] != "10005" {
 		t.Fatalf("mention = %#v", got[1])
 	}
-	if got[2].Type != "text" || got[2].Data["text"] != " 的好感度" {
+	if got[2].Type != "text" || got[2].Data["text"] != " 的画像" {
 		t.Fatalf("text after mention = %#v", got[2])
 	}
 }
 
 func TestTextToOneBotSegmentsAddsSpaceAfterMention(t *testing.T) {
-	got := TextToOneBotSegments("[CQ:at,qq=10005]当前好感度是 5")
+	got := TextToOneBotSegments("[CQ:at,qq=10005]当前提醒有 5 个")
 	if len(got) != 3 || got[0].Type != "at" || got[1].Type != "text" || got[1].Data["text"] != " " {
 		t.Fatalf("segments = %#v", got)
 	}

@@ -54,7 +54,7 @@ func TestLocalExecutionCapabilitiesRemainRequestScoped(t *testing.T) {
 	if len(report["execution"]) == 0 {
 		t.Fatalf("execution report missing: %s", raw)
 	}
-	member, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), MessageEvent{Kind: EventKindPrivate, UserID: "member"}, RelationshipPolicy{Score: 60})
+	member, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), MessageEvent{Kind: EventKindPrivate, UserID: "member"}, RelationshipPolicy{})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -178,7 +178,7 @@ func TestRecordPromptContextBudgetEmitsCategoryBreakdown(t *testing.T) {
 	messages := []llm.Message{
 		{Role: llm.RoleSystem, Content: "人设与规则", Priority: llm.MessagePrioritySystem},
 		{Role: llm.RoleUser, Content: "【较早上下文压缩摘要】" + strings.Repeat("旧事", 50), Priority: llm.MessagePrioritySummary},
-		{Role: llm.RoleUser, Content: "【长期记忆】关系等级：熟人", Priority: llm.MessagePriorityMemory},
+		{Role: llm.RoleUser, Content: "【长期记忆】昵称：小林", Priority: llm.MessagePriorityMemory},
 		{Role: llm.RoleUser, Content: "更早的一句话", Priority: llm.MessagePriorityHistory},
 		{Role: llm.RoleUser, Content: "刚刚说的话", Priority: llm.MessagePriorityRecentHistory},
 		{Role: llm.RoleUser, Content: "现在的问题", Priority: llm.MessagePriorityCurrent},

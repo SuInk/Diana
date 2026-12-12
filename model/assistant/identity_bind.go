@@ -235,7 +235,7 @@ func (r *Runtime) redeemIdentityBindCode(ctx context.Context, event MessageEvent
 		}
 		return "关联失败，请稍后再试。"
 	}
-	reply := "已关联：你在" + identityAccountLabel(issuer) + "上的账号和这个账号现在被认作同一个人，好感度和个人记忆会合在一起看。"
+	reply := "已关联：你在" + identityAccountLabel(issuer) + "上的账号和这个账号现在被认作同一个人，画像和个人记忆会合在一起看。"
 	cfg := r.effectiveConfigForEvent(event)
 	probe := event
 	probe.linkedOwner = false

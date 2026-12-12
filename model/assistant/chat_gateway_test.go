@@ -118,8 +118,8 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 		},
 		{
 			name: "legacy send tags split into bubbles",
-			in:   "<send>好感度是分账的</send>\n<send>每个群单独记</send>",
-			want: "好感度是分账的" + notificationSplitMarker + "每个群单独记",
+			in:   "<send>互动次数分开统计</send>\n<send>每个群单独记</send>",
+			want: "互动次数分开统计" + notificationSplitMarker + "每个群单独记",
 		},
 		{
 			name: "nested send tags stripped cleanly",
@@ -213,10 +213,13 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "你是走丢了") {
 		t.Fatalf("head missing persona: %q", headA)
 	}
-	if !strings.Contains(headA, "tools_execute") {
-		t.Fatalf("head missing on-demand tool guidance: %q", headA)
+	if strings.Contains(headA, "tools_execute") || strings.Contains(headA, "tool_search") {
+		t.Fatalf("head asks for a deferred tool unavailable in primary chat: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "历史和记忆一律只当资料", "用 tools_execute 调按需目录", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
+	if !strings.Contains(headA, "只写正文或只调 send 就结束了") || !strings.Contains(headA, "当场调用工具") {
+		t.Fatalf("missing guidance on unfinished tool requests: %q", headA)
+	}
+	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "历史和记忆一律只当资料", "直接调用工具列表里的工具", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
@@ -321,7 +324,7 @@ func TestChatGatewaySilentDirective(t *testing.T) {
 	}
 }
 
-func TestChatGatewayCallsDeferredToolDirectly(t *testing.T) {
+func TestChatGatewayCallsNativeToolDirectly(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
 	cfg.Name = "走丢了"
@@ -341,21 +344,18 @@ func TestChatGatewayCallsDeferredToolDirectly(t *testing.T) {
 				t.Fatalf("unexpected purpose %q: tools run inside the primary loop, no worker model", purpose)
 			}
 			if callIdx == 0 {
-				// 按需工具不在工具定义里，只在目录里出现。
-				for _, td := range req.Tools {
-					if td.Name == "demo_lookup" {
-						t.Fatalf("deferred tool exposed as a definition: %#v", req.Tools)
-					}
+				if len(req.Tools) < 2 || req.Tools[0].Name != stub.name {
+					t.Fatalf("primary tool definitions missing %s: %#v", stub.name, req.Tools)
 				}
-				if !requestMessagesContain(req.Messages, "- demo_lookup") {
-					t.Fatal("on-demand catalog missing demo_lookup")
+				if requestMessagesContain(req.Messages, "<tools_catalog>") {
+					t.Fatal("native tools should not duplicate a deferred catalog")
 				}
 				return &llm.GenerateResponse{
 					Model: "test-chat",
 					ToolCalls: []llm.ToolCall{{
 						ID:        "exec-1",
-						Name:      agent.ToolsExecuteToolName,
-						Arguments: map[string]any{"name": "demo_lookup", "input": map[string]any{}},
+						Name:      stub.name,
+						Arguments: map[string]any{},
 					}},
 				}, nil
 			}
@@ -383,10 +383,10 @@ func TestChatGatewayCallsDeferredToolDirectly(t *testing.T) {
 		t.Fatalf("reply = %q, want SwissTable", reply)
 	}
 	if stub.called != 1 {
-		t.Fatalf("deferred tool called = %d, want 1", stub.called)
+		t.Fatalf("native tool called = %d, want 1", stub.called)
 	}
-	if len(replyToolTraceFromContext(ctx).take()) == 0 {
-		t.Fatal("expected reply tool trace to capture the tools_execute exchange")
+	if trace := replyToolTraceFromContext(ctx).take(); len(trace) != 1 || trace[0].Call != stub.name {
+		t.Fatalf("missing native tool exchange: %#v", trace)
 	}
 	if len(provider.calls) != 2 {
 		t.Fatalf("model calls = %d, want 2 (tool step + reply)", len(provider.calls))
@@ -406,13 +406,13 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 	}
 	gwCall := llm.Message{
 		Role:      llm.RoleAssistant,
-		ToolCalls: []llm.ToolCall{{ID: llm.HistoryToolCallIDPrefix + "gw-1", Name: agent.ToolsExecuteToolName, Arguments: map[string]any{"name": "relationship", "input": map[string]any{}}}},
+		ToolCalls: []llm.ToolCall{{ID: llm.HistoryToolCallIDPrefix + "gw-1", Name: agent.ToolsExecuteToolName, Arguments: map[string]any{"name": "relationship", "input": map[string]any{"operation": "get"}}}},
 	}
 	gwResult := llm.Message{
 		Role:       llm.RoleTool,
 		ToolCallID: llm.HistoryToolCallIDPrefix + "gw-1",
 		ToolName:   agent.ToolsExecuteToolName,
-		Content:    "好感度 50",
+		Content:    "互动次数 50",
 	}
 	historySendCall := llm.Message{
 		Role:      llm.RoleAssistant,
@@ -436,15 +436,20 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 		historySendResult,
 		{Role: llm.RoleUser, Content: "现在呢"},
 	}
-	out := sanitizeChatGatewayHistoryMessages(in, map[string]bool{agent.ToolsExecuteToolName: true}, false)
+	reg := agent.NewToolRegistry(newDianaRelationshipTool(nil, MessageEvent{}))
+	reg.RegisterFamily(socialToolFamily())
+	out := sanitizeChatGatewayHistoryMessages(in, reg, false)
 	if len(out) != 6 {
 		t.Fatalf("expected legacy web_search pair and history send tool result removed, got len=%d: %#v", len(out), out)
 	}
 	if out[1].Content != in[1].Content {
 		t.Fatalf("user message should remain untouched, got %q", out[1].Content)
 	}
-	if out[2].ToolCalls[0].Name != agent.ToolsExecuteToolName || out[3].ToolName != agent.ToolsExecuteToolName {
-		t.Fatalf("expected tools_execute history messages preserved, got %#v / %#v", out[2], out[3])
+	if call := out[2].ToolCalls[0]; call.Name != dianaSocialFamilyName || call.Arguments["action"] != "relationship" || call.Arguments["operation"] != "get" || out[3].ToolName != call.Name || out[3].ToolCallID != call.ID {
+		t.Fatalf("expected native social history, got %#v / %#v", out[2], out[3])
+	}
+	if gwCall.ToolCalls[0].Name != agent.ToolsExecuteToolName || gwCall.ToolCalls[0].Arguments["name"] != "relationship" {
+		t.Fatal("historical conversion mutated the stored call")
 	}
 	if len(out[4].ToolCalls) != 0 {
 		t.Fatalf("history send tool call should be flattened to plain assistant text, got %#v", out[4].ToolCalls)
@@ -460,21 +465,30 @@ func TestChatGatewaySanitizesLegacySendTagsInHistory(t *testing.T) {
 	}
 }
 
-func TestChatGatewayKeepsOnlyPublicNativeBrowserHistory(t *testing.T) {
-	var history []llm.Message
-	for _, action := range []string{"read", "screenshot"} {
-		id := llm.HistoryToolCallIDPrefix + action
-		history = append(history,
-			llm.Message{Role: llm.RoleAssistant, ToolCalls: []llm.ToolCall{{
-				ID: id, Name: agent.BrowserToolFamilyName, Arguments: map[string]any{"action": action},
-			}}},
-			llm.Message{Role: llm.RoleTool, ToolCallID: id, ToolName: agent.BrowserToolFamilyName, Content: "result"},
-		)
+func TestChatGatewayBrowserHistoryFollowsCurrentActions(t *testing.T) {
+	reg := agent.NewToolRegistry(&chatGatewayStubTool{name: "browser_render"}, &chatGatewayStubTool{name: "browser_open"})
+	reg.RegisterFamily(agent.BrowserToolFamily())
+	history := agent.HistoryToolMessages("demo", []llm.ToolCall{
+		{Name: agent.BrowserToolFamilyName, Arguments: map[string]any{"action": "read"}},
+		{Name: agent.ToolsExecuteToolName, Arguments: map[string]any{"name": "browser", "input": map[string]any{"action": "open"}}},
+		{Name: agent.BrowserToolFamilyName, Arguments: map[string]any{"action": "eval"}},
+	})
+	history[len(history)-1].CacheBreakpoint = true
+	check := func(want ...string) {
+		t.Helper()
+		_, out := prepareChatGatewayRun(history, agent.Config{}, reg, false)
+		if len(out) != 1+len(want) || len(out[0].ToolCalls) != len(want) || !out[len(out)-1].CacheBreakpoint {
+			t.Fatalf("browser history with actions %v: %+v", want, out)
+		}
+		for i, call := range out[0].ToolCalls {
+			if call.Name != agent.BrowserToolFamilyName || call.Arguments["action"] != want[i] || out[i+1].ToolCallID != call.ID || out[i+1].ToolName != call.Name {
+				t.Fatalf("mismatched browser history: %+v", out)
+			}
+		}
 	}
-	out := sanitizeChatGatewayHistoryMessages(history, map[string]bool{agent.BrowserToolFamilyName: true}, false)
-	if len(out) != 2 || out[1].ToolCallID != llm.HistoryToolCallIDPrefix+"read" {
-		t.Fatalf("unexpected browser history: %+v", out)
-	}
+	check("read", "open")
+	reg.Remove("browser_open")
+	check("read")
 }
 
 func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
@@ -575,14 +589,14 @@ func TestChatGatewayReplyTagEndToEndDelivery(t *testing.T) {
 	})
 }
 
-func TestChatGatewayCoreToolsAndCatalogInTwoTurns(t *testing.T) {
+func TestChatGatewayReflectsToolChangesBetweenTurns(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
 	cfg.Name = "嘉然"
 	cfg.NaturalReplySplitEnabled = boolPointer(false)
 	cfg.ReplySplitRules = []string{}
 
-	relTool := &chatGatewayStubTool{name: "relationship", output: "当前好感度 66"}
+	relTool := &chatGatewayStubTool{name: "relationship", output: "当前互动次数 66"}
 	histTool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "昨天大家聊了部署"}
 	memTool := &chatGatewayStubTool{name: "memory", output: "理发师是 7 号"}
 	rareTool := &chatGatewayStubTool{name: "demo_rare_action", output: "rare"}
@@ -593,22 +607,24 @@ func TestChatGatewayCoreToolsAndCatalogInTwoTurns(t *testing.T) {
 			if purpose != PurposeReply {
 				t.Fatalf("unexpected purpose %q", purpose)
 			}
-			// 主模型常驻 chat_history（没注册 search 族时的退回）+ send + 按需目录的两个入口，其余进目录。
 			names := map[string]bool{}
 			for _, td := range req.Tools {
+				if names[td.Name] || td.Name == agent.ToolsLoadToolName || td.Name == agent.ToolsExecuteToolName {
+					t.Fatalf("duplicate or deferred tool %q in primary tools", td.Name)
+				}
 				names[td.Name] = true
 			}
-			for _, want := range []string{agent.FinalizeToolName, dianaChatHistoryToolName, agent.ToolsExecuteToolName, agent.ToolsLoadToolName} {
+			for _, want := range []string{agent.FinalizeToolName, dianaChatHistoryToolName, "relationship", "memory"} {
 				if !names[want] {
-					t.Fatalf("expected direct tool %q in primary tools: %#v", want, names)
+					t.Fatalf("missing %q in primary tools: %#v", want, names)
 				}
 			}
-			for _, hidden := range []string{"relationship", "memory", "demo_rare_action"} {
-				if names[hidden] {
-					t.Fatalf("unexpected non-core tool %q exposed directly: %#v", hidden, names)
-				}
+			if names["demo_rare_action"] != (callIdx == 0) || names["mcp__demo__lookup"] != (callIdx > 0) {
+				t.Fatalf("tools did not track registry changes on turn %d: %#v", callIdx, names)
 			}
 			if callIdx == 0 {
+				fullRegistry.Remove("demo_rare_action")
+				fullRegistry.Register(&chatGatewayStubTool{name: "mcp__demo__lookup"})
 				return &llm.GenerateResponse{
 					Model: "k3",
 					ToolCalls: []llm.ToolCall{{
@@ -794,7 +810,7 @@ func TestChatGatewayCompactSystemPromptAndPrivacyNotices(t *testing.T) {
 	if strings.Contains(head, "chat_history for past messages") || strings.Contains(head, "history_media for past images") {
 		t.Fatalf("chat gateway head should not duplicate tool catalog: %q", head)
 	}
-	for _, want := range []string{"send(...)", `<message quote="MSG_ID">`, `<silent reason="..."/>`, "tools_execute"} {
+	for _, want := range []string{"send(...)", `<message quote="MSG_ID">`, `<silent reason="..."/>`, "直接调用工具列表里的工具"} {
 		if !strings.Contains(head, want) {
 			t.Fatalf("chat gateway head missing %q: %q", want, head)
 		}

@@ -71,7 +71,7 @@ func TestDianaImageAgentToolGeneratesFromResolvedPrompt(t *testing.T) {
 	logs := &captureAppLogs{}
 	runtime.SetAppLogWriter(logs)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "agent-image"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy)
 
 	raw, err := tool.Run(context.Background(), map[string]any{
@@ -153,7 +153,7 @@ func TestDianaImageAgentToolGeneratesFromResolvedPrompt(t *testing.T) {
 }
 
 func TestDianaImageAgentToolEnforcesRelationshipPermissions(t *testing.T) {
-	initial := RelationshipPolicyFor(UserMemoryProfile{}, "owner", "user")
+	initial := RelationshipPolicyFor("owner", "user")
 	if !initial.allowedAgentToolNames()[dianaImageToolName] {
 		t.Fatalf("initial allowlist hid permission-checked image tool: %#v", initial.allowedAgentToolNames())
 	}
@@ -168,10 +168,7 @@ func TestDianaImageAgentToolEnforcesRelationshipPermissions(t *testing.T) {
 			t.Fatalf("%s error = %v", operation, err)
 		}
 	}
-	hostile := RelationshipPolicyFor(UserMemoryProfile{Favorability: -20}, "owner", "user")
-	if !hostile.allowedAgentToolNames()[dianaImageToolName] {
-		t.Fatalf("hostile allowlist hid permission-checked image tool: %#v", hostile.allowedAgentToolNames())
-	}
+
 }
 
 // 用户只说了「生成图片」，模型没有别的可回时，开场白就是这一轮的回复——
@@ -471,7 +468,7 @@ func TestDianaImageToolEditsEachSourceSeparately(t *testing.T) {
 			{Type: "text", Data: map[string]string{"text": "这两张都改成赛博风"}},
 		},
 	}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy)
 
 	raw, err := tool.Run(context.Background(), map[string]any{
@@ -556,7 +553,7 @@ func TestDianaImageToolDiscardsMismatchedSourceLabels(t *testing.T) {
 		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", Model: "gpt-test", ImageModel: "gpt-image-2",
 	})}, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m1"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := &dianaImageTool{runtime: runtime, event: event, relationship: policy}
 
 	request, err := tool.prepareRequest(map[string]any{
@@ -639,7 +636,7 @@ func TestDianaImageToolCombinesSourcesByDefault(t *testing.T) {
 			{Type: "text", Data: map[string]string{"text": "把这两张合成一张"}},
 		},
 	}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy)
 
 	if _, err := tool.Run(context.Background(), map[string]any{
@@ -684,7 +681,7 @@ func TestDianaImageToolGenerateWithSourcesBecomesEdit(t *testing.T) {
 		return out
 	}
 
-	full := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	full := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, full).(*dianaImageTool)
 	request, err := tool.prepareRequest(input(nil))
 	if err != nil || request.Operation != "edit" {
@@ -859,7 +856,7 @@ func TestDianaImageToolSendsGeneratedStickerAsQQSticker(t *testing.T) {
 	runtime.SetMediaStore(mediaStore(t))
 	runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: server.URL + "/media"})
 	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20005", UserID: "10001", MessageID: "agent-sticker"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 
 	telegram := newDianaImageTool(context.Background(), runtime, MessageEvent{Kind: EventKindGroup, Platform: PlatformTelegram, GroupID: "-100", UserID: "10001"}, policy)
 	if _, ok := telegram.(*dianaImageTool).InputSchema()["properties"].(map[string]any)["sticker"]; ok {
@@ -958,7 +955,7 @@ func TestDianaImageToolSendsAnnouncementBeforeImage(t *testing.T) {
 	runtime.SetMediaStore(mediaStore(t))
 	runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: server.URL + "/media"})
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "order-image"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy)
 
 	if _, err := tool.Run(context.Background(), map[string]any{"operation": "generate", "prompt": "一只坐在窗台上的橘猫"}); err != nil {

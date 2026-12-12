@@ -72,7 +72,7 @@ func TestSemanticReferenceStillRunsWithoutAgentToolAccess(t *testing.T) {
 	ctx := context.Background()
 	event := gateCurrentEvent()
 
-	// 工具被关系等级挡掉时没有取图手段，仍要回退到路由器。
+	// 没有可用的取图工具时，仍要回退到路由器。
 	agent := BotConfig{}.WithDefaults()
 	if !runtime.shouldResolveSemanticReference(ctx, agent, event, false) {
 		t.Fatal("agent without tool access skipped resolution")

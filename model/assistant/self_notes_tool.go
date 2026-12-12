@@ -15,8 +15,8 @@ const defaultSelfNoteListLimit = 20
 
 // dianaSelfNoteTool 是模型维护自述的入口。
 //
-// 写入不需要主人权限：自述是它自己的自我描述，不是谁的特权，按好感度锁起来这个
-// 功能就等于没有。清空是主人专属——那是一次性抹掉全部修订史的操作。
+// 写入不需要主人权限：自述是它自己的自我描述，不是谁的特权。
+// 清空是主人专属——那是一次性抹掉全部修订史的操作。
 type dianaSelfNoteTool struct {
 	runtime      *Runtime
 	event        MessageEvent

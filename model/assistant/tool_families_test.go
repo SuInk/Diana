@@ -52,7 +52,7 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 		"list_capabilities", "mcp_install", "mcp_uninstall", "mcp_set_enabled", "install_skill", "uninstall_skill", "extension_access",
 		"memory", "notebook", "self_note", "thread_state",
 		"history_media", "plugin_media", "mcp_media", "telegram_images",
-		"relationship", "poke", "group_relations", "group_wordcloud", "feed_post",
+		"relationship", "poke", "group_wordcloud", "feed_post",
 		"subtask", "task", "job", "tasks",
 		"runtime_model", "capabilities", "version",
 		"llm_usage", "host_stats", "bot_config", "llm_config", "runtime_config",
@@ -63,7 +63,7 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 		}
 	}
 	// 下线工具连直接查找也应不存在。
-	for _, removed := range []string{"view_image", "remote_image", "ai_image_detect", "match_avatar"} {
+	for _, removed := range []string{"view_image", "remote_image", "ai_image_detect", "match_avatar", "group_relations"} {
 		if _, ok := reg.Get(removed); ok {
 			t.Errorf("removed tool %q should not be registered", removed)
 		}
@@ -151,8 +151,8 @@ func TestSearchFamilyFoldsRecallIntoChat(t *testing.T) {
 	}
 }
 
-// 每个对外暴露的参数都得是成员自己认的，拼错的名字会被分发层悄悄丢掉。
-func TestSearchFamilyExposeParamsAreMemberParams(t *testing.T) {
+// 所有成员的参数都在原生定义里，包括翻页、时间窗和按消息 ID 查询。
+func TestSearchFamilyExposesAllMemberParams(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
 	forceBox(t, true)
 	cfg := standardModeBotConfig()
@@ -165,15 +165,20 @@ func TestSearchFamilyExposeParamsAreMemberParams(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer reg.Close()
+	search, ok := reg.Get(agent.SearchFamilyName)
+	if !ok {
+		t.Fatal("missing search family")
+	}
+	exposed := search.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
 	for _, member := range assistantSearchToolFamily().Members {
 		tool, ok := reg.Get(member.Tool)
-		if !ok || len(member.ExposeParams) == 0 {
+		if !ok {
 			continue
 		}
 		memberProperties, _ := tool.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
-		for _, name := range member.ExposeParams {
-			if _, ok := memberProperties[name]; !ok {
-				t.Errorf("search action %q exposes %q but member %q does not accept it", member.Action, name, member.Tool)
+		for name := range memberProperties {
+			if _, ok := exposed[name]; !ok {
+				t.Errorf("search action %q hides %s.%s", member.Action, member.Tool, name)
 			}
 		}
 	}

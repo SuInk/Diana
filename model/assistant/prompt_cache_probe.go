@@ -415,8 +415,7 @@ func (p *promptCacheProbeLLMProvider) Generate(ctx context.Context, req llm.Gene
 // 非 system 消息每轮都不同，放进会话分叉探针只会刷噪声日志并挤占探针容量。
 func isSharedPrefixPromptCachePurpose(purpose string) bool {
 	switch strings.TrimSpace(purpose) {
-	case PurposeRelationshipEvaluate,
-		PurposeReplySendAudit,
+	case PurposeReplySendAudit,
 		PurposeProactiveReplyRouter,
 		PurposeProactiveReplyQuality,
 		PurposeReplyAccountSafety,

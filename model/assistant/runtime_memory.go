@@ -14,7 +14,7 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// SetUserMemoryStore 注入持久用户画像存储，用于记住所有人的长期偏好和好感度。
+// SetUserMemoryStore 注入持久用户画像存储，用于记住所有人的长期偏好。
 func (r *Runtime) SetUserMemoryStore(store UserMemoryStore) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -159,35 +159,17 @@ func (r *Runtime) recordRecallReplyDelete(event MessageEvent, messageID string, 
 	_ = writer.AppendLog(context.Background(), entry)
 }
 
-func (r *Runtime) updateUserMemory(event MessageEvent, favorabilityDelta int) (UserMemoryProfile, bool) {
+func (r *Runtime) updateUserMemory(event MessageEvent) (UserMemoryProfile, bool) {
 	// 从积压包里取出来当回复对象的消息，进包时已经记过这一次互动，别再数一遍。
-	if event.backlogHeld && favorabilityDelta == 0 && event.userProfileLoaded {
+	if event.backlogHeld && event.userProfileLoaded {
 		return event.userProfile, true
 	}
-	profile, stored := r.writeUserMemory(event, UserMemoryUpdate{FavorabilityDelta: favorabilityDelta})
+	profile, stored := r.writeUserMemory(event, UserMemoryUpdate{})
 	if stored {
-		// 写入只落当前单账号，但返回值会直接缓存在 event.userProfile 里供主回复语气、
-		// 跨平台画像与时区使用；必须立刻与关联账号合并，避免 replyTo 跳过 loadUserMemoryProfile
-		// 后误用未合并的单号分数。
+		// 写入只落当前账号，供主回复用的快照仍需合并关联账号的画像、互动次数和时区。
 		profile = r.mergeUserMemoryProfileWithLinks(context.Background(), event, profile)
 	}
 	return profile, stored
-}
-
-// applyEvaluatedRelationshipUpdate 落库一次后台评估的结果：好感度增减和这一轮
-// 观察到的画像。两者一起写，因为它们出自同一次评估——分两次写就是同一条消息在
-// 档案上留下两次修改。
-//
-// Administrative=true：评估是回复之后的后台动作，不是一次新的互动，不该再加一
-// 次互动次数——那一次在回复时已经记过了。
-func (r *Runtime) applyEvaluatedRelationshipUpdate(event MessageEvent, favorabilityDelta int, reason string, traits []UserPortraitTrait) (UserMemoryProfile, bool) {
-	return r.writeUserMemory(event, UserMemoryUpdate{
-		FavorabilityDelta:        favorabilityDelta,
-		FavorabilityChangeSource: "interaction",
-		FavorabilityChangeReason: strings.TrimSpace(reason),
-		PortraitTraits:           traits,
-		Administrative:           true,
-	})
 }
 
 func (r *Runtime) writeUserMemory(event MessageEvent, update UserMemoryUpdate) (UserMemoryProfile, bool) {
@@ -200,14 +182,12 @@ func (r *Runtime) writeUserMemory(event MessageEvent, update UserMemoryUpdate) (
 	if store == nil {
 		return UserMemoryProfile{}, false
 	}
-	cfg := r.effectiveConfigForEvent(event)
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 	defer cancel()
-	update.OwnerID = cfg.OwnerIDForEvent(event)
 	profile, err := r.saveUserMemory(ctx, store, event, update)
 	if err != nil {
 		log.Printf("diana user memory update failed: %v", err)
-		r.recordBackgroundFailure("user_memory_write_failed", "人员档案写入失败，这次的好感度、画像或互动次数没有记上", "", err,
+		r.recordBackgroundFailure("user_memory_write_failed", "人员档案写入失败，这次的画像或互动次数没有记上", "", err,
 			map[string]any{"user_id": event.UserID, "group_id": event.GroupID, "message_id": event.MessageID})
 		return UserMemoryProfile{}, false
 	}
@@ -259,7 +239,7 @@ func (r *Runtime) loadUserMemoryProfile(ctx context.Context, event MessageEvent)
 		profile = UserMemoryProfile{UserID: userID, DisplayName: event.SenderNameOrID()}
 	}
 	if len(linked) > 0 {
-		profile = MergeLinkedUserProfiles(profile, ok, linked)
+		profile = MergeLinkedUserProfiles(profile, linked)
 		ok = true
 	}
 	if !ok {
@@ -271,7 +251,7 @@ func (r *Runtime) loadUserMemoryProfile(ctx context.Context, event MessageEvent)
 	return profile, true
 }
 
-func formatUserMemoryContext(profile UserMemoryProfile, policy RelationshipPolicy) string {
+func formatUserMemoryContext(profile UserMemoryProfile) string {
 	if profile.UserID == "" {
 		return ""
 	}
@@ -286,13 +266,7 @@ func formatUserMemoryContext(profile UserMemoryProfile, policy RelationshipPolic
 	builder.WriteString("（")
 	builder.WriteString(profile.UserID)
 	builder.WriteString("）\n")
-	// 不写好感度数值和互动次数：两者都会推动这一段后面的内容，切断前缀缓存，
-	// 而好感度已经由 relationshipPermissionContext 在系统尾部给出一次，互动次数
-	// 则从来不该被引用（要用时 relationship 工具查得到）。
-	//
-	// 也不再列「已授权能力」：那份清单对谁都一样，摆在这里只会被当成特权复述出去。
-	// 能力问题由 capabilities 负责；语气要求和恋爱关系同样由
-	// relationshipPermissionContext 统一给出，不在这里重复。
+	// 累计互动次数每条消息都变，写进这里会切断前缀缓存。身份和权限由运行时提供。
 	if lines := FormatPortraitLines(profile.Portrait); lines != "" {
 		builder.WriteString(portraitContextHeader)
 		builder.WriteString(lines)

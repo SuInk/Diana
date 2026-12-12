@@ -91,7 +91,7 @@ func TestDianaScheduleBatchUsesRemainingQuota(t *testing.T) {
 	}
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, store, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", Favorability: 60, MessageCount: 30}
+	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", MessageCount: 30}
 	runtime.SetUserMemoryStore(memory)
 	tool := newDianaScheduleTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "20002"})
 	raw, err := tool.Run(context.Background(), map[string]any{
@@ -121,7 +121,7 @@ func TestDianaScheduleExecutedItemsStillConsumeQuota(t *testing.T) {
 	store.items[0].LastRunAt = time.Now().Add(-time.Minute)
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, store, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", Favorability: 60, MessageCount: 30}
+	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", MessageCount: 30}
 	runtime.SetUserMemoryStore(memory)
 	_, err := newDianaScheduleTool(runtime, MessageEvent{UserID: "20002"}).Run(context.Background(), map[string]any{
 		"operation": "create",
@@ -164,22 +164,22 @@ func TestDianaScheduleToolAllowsOneDefaultTaskAndRejectsShortIntervals(t *testin
 	}
 }
 
-func TestDianaScheduleToolAllowsFriendWithPersonalQuota(t *testing.T) {
+func TestDianaScheduleToolAllowsMemberWithPersonalQuota(t *testing.T) {
 	store := &stubReminderStore{}
 	runtime := NewRuntime(BotConfig{OwnerID: "10001"}, nilChannel{}, NewPluginManager(), nil, store, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", Favorability: 60, MessageCount: 30}
+	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", MessageCount: 30}
 	runtime.SetUserMemoryStore(memory)
 	tool := newDianaScheduleTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "20002"})
 
-	// 好感度高不再额外加额度：60 分和新人一样是 10 个。
+	// 普通成员每人最多创建 10 个周期任务。
 	for i := 0; i < 10; i++ {
 		if _, err := tool.Run(context.Background(), map[string]any{
 			"operation": "create",
 			"interval":  "6h",
 			"query":     fmt.Sprintf("查询第 %d 项", i+1),
 		}); err != nil {
-			t.Fatalf("friend schedule %d: %v", i, err)
+			t.Fatalf("member schedule %d: %v", i, err)
 		}
 	}
 	_, err := tool.Run(context.Background(), map[string]any{
@@ -231,7 +231,7 @@ func TestRuntimeAgentCanCreateScheduledQuery(t *testing.T) {
 	store := &stubReminderStore{}
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"subscription","input":{"operation":"create","kind":"schedule","interval":"6h","query":"查询最新公告并总结变化"}}}]`,
+		`tool_calls:[{"id":"exec-1","name":"cron","arguments":{"action":"subscription","operation":"create","kind":"schedule","interval":"6h","query":"查询最新公告并总结变化"}}]`,
 		`已建立每 6 小时执行一次的订阅。`,
 	}}
 	runtime := NewRuntime(BotConfig{
@@ -262,9 +262,7 @@ func TestRuntimeAgentCanCreateScheduledQuery(t *testing.T) {
 	if len(provider.requests) != 2 {
 		t.Fatalf("requests = %d", len(provider.requests))
 	}
-	if !requestMessagesContain(provider.requests[0].Messages, "- "+dianaCronFamilyName+"(") {
-		t.Fatal("on-demand catalog did not list cron")
-	}
+	requireNativeCronAction(t, provider.requests[0], "subscription")
 }
 
 func TestRuntimeDueScheduledQueryRunsAgentAndReschedules(t *testing.T) {

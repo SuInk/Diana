@@ -71,3 +71,22 @@ func TestHistoryToolMessagesCompactsOversizedArguments(t *testing.T) {
 		t.Fatal("caller arguments map was mutated in place")
 	}
 }
+
+func TestNativeHistoryToolCallChecksCurrentMember(t *testing.T) {
+	registry, members := familyTestRegistry()
+	registry.DisableOperations(testDisableReason, DisabledOperation{Tool: "page_tabs", Field: "action", Values: []string{"close"}})
+	for _, action := range []string{"open", "tabs_close", "tabs_list"} {
+		call := llm.ToolCall{ID: "demo", Name: "page", Arguments: map[string]any{"action": action}}
+		got, err := registry.NativeHistoryToolCall(call)
+		if action == "tabs_list" {
+			if err != nil || got.Name != call.Name || got.ID != call.ID || got.Arguments["action"] != action {
+				t.Fatalf("valid history changed: %+v, %v", got, err)
+			}
+		} else if err == nil {
+			t.Errorf("history accepted invalid or disabled action %q", action)
+		}
+	}
+	if len(members.tabs.inputs)+len(members.open.inputs) != 0 {
+		t.Fatal("history replay executed a tool")
+	}
+}

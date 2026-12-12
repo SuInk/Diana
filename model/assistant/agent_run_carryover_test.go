@@ -93,7 +93,7 @@ func TestAgentCarryoverAccumulatesAndExpires(t *testing.T) {
 
 // 存档不能跨发言人。群聊的 sessionKey 只有群号,只按会话存的话,
 // Autumn 没跑完的那轮会原样进 喵kuro 的下一轮:注入正文里带着 Autumn 的账号和
-// 「关系等级：主人」,末尾还写着「直接从未完成的部分继续」,模型于是接着办了
+// 「发言者身份：主人」,末尾还写着「直接从未完成的部分继续」,模型于是接着办了
 // Autumn 的事,还把 Autumn 的身份当成了当前发言人的。
 func TestAgentCarryoverDoesNotLeakAcrossSpeakers(t *testing.T) {
 	runtime := carryoverRuntime()
@@ -104,7 +104,7 @@ func TestAgentCarryoverDoesNotLeakAcrossSpeakers(t *testing.T) {
 		FinishReason: "tool_budget_exhausted",
 		Steps: []agent.Step{
 			{Tool: "notebook", Input: map[string]any{"term": "西格玛男", "actor": "autumn-uid"}, Output: "已记下：西格玛男 = 不做舔狗"},
-			{Tool: "relationship", Input: map[string]any{"target_user_id": "autumn-uid"}, Output: "关系等级：主人"},
+			{Tool: "relationship", Input: map[string]any{"target_user_id": "autumn-uid"}, Output: "发言者身份：主人"},
 		},
 	})
 

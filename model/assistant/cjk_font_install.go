@@ -74,7 +74,7 @@ func ensureCJKFont(ctx context.Context) (*sfnt.Font, string, error) {
 		dep := cjkFontDependency()
 		browserDepsMu.Lock()
 		for i := range browserDepsCache {
-			if browserDepsCache[i].Name == relationFontDependencyName {
+			if browserDepsCache[i].Name == cjkFontDependencyName {
 				browserDepsCache[i] = dep
 			}
 		}
@@ -149,7 +149,7 @@ func downloadVerifiedFont(ctx context.Context, client *http.Client, source, dest
 }
 
 func cjkFontDependency() ResolverDependency {
-	dep := ResolverDependency{Name: relationFontDependencyName, Purpose: "中文字体：关系图与中文截图"}
+	dep := ResolverDependency{Name: cjkFontDependencyName, Purpose: "中文字体：词云与中文截图"}
 	if _, path, err := LoadCJKFont(); err == nil {
 		dep.Available = true
 		dep.Path = path

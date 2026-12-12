@@ -63,16 +63,14 @@ func mediaToolFamily() agent.ToolFamily {
 	}
 }
 
-// socialToolFamily 把全员可用的好感度/关系、戳一戳、群关系图与词云收成一个 social 族，保持公共缓存前缀稳定。
-// 戳一戳、关系图和词云只在 QQ 上有，描述不逐个点名，免得 Telegram 上写着做不到的事。
+// socialToolFamily 按本轮实际开放的能力列出画像、戳一戳和词云。
 func socialToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaSocialFamilyName,
-		Description: "好感度/画像和群内互动，能做的见 action 列表（查好感/画像必须先查目标本人，榜单和画像对群成员公开、不以隐私拒绝、不编隐藏数据）。",
+		Description: "查询和维护人员画像，以及群内互动。以可用 action 为准。",
 		Members: []agent.ToolFamilyMember{
-			{Action: "relationship", Tool: "relationship", Summary: "查询好感度排行/画像，或由主人调整好感度"},
+			{Action: "relationship", Tool: "relationship", Summary: "查成员画像和个人累计消息数用 get。portrait_set / portrait_forget 记住或忘记画像"},
 			{Action: "poke", Tool: dianaPokeToolName, Summary: "戳一戳群友或私聊对象"},
-			{Action: "relations", Tool: dianaGroupRelationsToolName, Summary: "生成或查询本群成员互动关系图谱"},
 			{Action: "wordcloud", Tool: dianaGroupWordCloudToolName, Summary: "统计本群高频词并生成词云图"},
 		},
 	}
@@ -160,8 +158,7 @@ func adminToolFamily(modelPublic bool) agent.ToolFamily {
 }
 
 // assistantSearchToolFamily 把联网搜索、精准聊天记录检索与自动通用识图统一收进
-// 一个 search 工具族；全部成员对主人和群友一致且均为只读并行工具，是主聊天常驻的
-// 检索入口，其余工具走按需目录，最大化 KV 前缀稳定性。
+// 一个 search 工具族。保留可用成员的全部参数，支持同一步并行检索。
 //
 // 以前还有一个 recall 动作（并发查聊天记录、长期记忆、人物画像和笔记本），可它查聊天
 // 那一路就是在调 chat 的关键词搜索，模型常常 recall 一遍、再用 chat 把同一个词搜一遍
@@ -173,17 +170,14 @@ func assistantSearchToolFamily() agent.ToolFamily {
 		Description: "统一只读检索：联网(web)、翻聊天记录(chat)、识图溯源(image)。",
 		Members: []agent.ToolFamilyMember{
 			{
-				Action:       "web",
-				Tool:         agent.WebSearchToolName,
-				Summary:      "联网搜索（支持 queries 并行）",
-				ExposeParams: []string{"query", "queries", "recency", "domains"},
+				Action:  "web",
+				Tool:    agent.WebSearchToolName,
+				Summary: "联网搜索（支持 queries 并行）",
 			},
 			{
-				// cursor 必须暴露：聊天记录结果用 next_cursor 给下一页的续读位置。
-				Action:       "chat",
-				Tool:         dianaChatHistoryToolName,
-				Summary:      "翻聊天记录：陌生人名、外号、梗或以前聊过的事拿不准先用 query 查，别凭读音或印象猜（结果附相关记忆、画像、笔记本）；按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人用 sessions 列各平台机器人的会话，profile_id 读",
-				ExposeParams: []string{"operation", "message_id", "query", "sender_name", "sender_user_id", "scope", "group_id", "profile_id", "days", "order", "limit", "cursor"},
+				Action:  "chat",
+				Tool:    dianaChatHistoryToolName,
+				Summary: "翻聊天记录：陌生人名、外号、梗或以前聊过的事拿不准先用 query 查，别凭读音或印象猜（结果附相关记忆、画像、笔记本）；按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人可用 sessions 列出会话，指定 profile_id 读取其他机器人的记录",
 			},
 			{
 				Action:  "image",

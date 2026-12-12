@@ -74,7 +74,7 @@ func videoQuotaRuntime(t *testing.T, serverURL string, bot BotConfig, fallbackUR
 func runVideoTool(t *testing.T, runtime *Runtime, userID, messageID string) dianaVideoToolResult {
 	t.Helper()
 	event := MessageEvent{Platform: "onebot", Kind: EventKindGroup, ProfileID: "qq", GroupID: "20001", UserID: userID, MessageID: messageID}
-	raw, err := newDianaVideoTool(runtime, event, RelationshipPolicyFor(UserMemoryProfile{}, "10001", userID)).Run(context.Background(), map[string]any{"prompt": "海边日落"})
+	raw, err := newDianaVideoTool(runtime, event, RelationshipPolicyFor("10001", userID)).Run(context.Background(), map[string]any{"prompt": "海边日落"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -283,7 +283,7 @@ func TestVideoToolCountsSubmitCancelledMidRequest(t *testing.T) {
 	defer backup.Close()
 	runtime := videoQuotaRuntime(t, primary.URL, BotConfig{VideoGenerationDailyGroupLimit: 1}, backup.URL)
 	event := MessageEvent{Platform: "onebot", Kind: EventKindGroup, ProfileID: "qq", GroupID: "20001", UserID: "20002", MessageID: "cancel-1"}
-	tool := newDianaVideoTool(runtime, event, RelationshipPolicyFor(UserMemoryProfile{}, "10001", "20002")).(*dianaVideoTool)
+	tool := newDianaVideoTool(runtime, event, RelationshipPolicyFor("10001", "20002")).(*dianaVideoTool)
 	request, err := tool.prepareRequest(context.Background(), map[string]any{"prompt": "海边日落"})
 	if err != nil {
 		t.Fatal(err)

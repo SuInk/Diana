@@ -622,16 +622,14 @@
           {{ formatNumber(contextBudget.allocated) }}，其余留给系统提示、当前消息、工具结果与输出。
         </template>
         <template v-if="residentContext">
-          其中每轮都注入、与当前消息无关的内容合计
-          {{ formatNumber(residentContext.total_tokens) }} token，是这台机器人每轮的底价。
+          常驻内容合计约 {{ formatNumber(residentContext.total_tokens) }} token，工具开销会随权限和插件开关变化。
         </template>
       </p>
       <!-- 这里只说「这一轮长什么样」，改在机器人配置里：看见代价的地方给入口，
            但不在排查现场编辑配置。 -->
       <p class="card-sub">
-        底价里工具定义占多少、哪几项常驻，在机器人配置的
-        <a href="#" @click.prevent="openContextSettings">上下文</a>
-        标签里调。
+        主聊天每一步都带上当前发言者可用的全部工具。要调整延迟加载任务的工具名单或常驻 Skill，请到
+        <a href="#" @click.prevent="openContextSettings">机器人 → 能力</a>。
       </p>
       <template v-if="contextBudget">
         <div class="budget-bar" role="img" :aria-label="`各层合计 ${contextBudget.allocated} token，留白 ${contextBudget.headroom} token`">

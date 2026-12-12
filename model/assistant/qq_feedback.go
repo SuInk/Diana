@@ -253,7 +253,7 @@ var promptQQFeedbackReplySpec = registerPrompt(PromptSpec{
 		{Name: "who", Description: "点赞踩的人的昵称，没有昵称时是用户 ID"},
 		{Name: "target", Description: "被评价的回复，带开头一段原文；查不到原文时是一条回复"},
 		{Name: "action", Description: "“赞”或“踩”"},
-		{Name: "tone", Description: "按双方好感度和关系给出的语气要求"},
+		{Name: "tone", Description: "按发言者身份给出的语气要求"},
 		{Name: "recent_chat", Description: "最近几条聊天记录，没有时是一句“最近没有聊天记录。”"},
 	},
 })
@@ -263,7 +263,7 @@ func (r *Runtime) generateQQFeedbackReply(ctx context.Context, chatEvent Message
 	ctx = withLLMUsagePurpose(withLLMUsageContext(ctx, chatEvent), PurposeQQFeedbackReply)
 	profile, _ := r.loadUserMemoryProfile(ctx, chatEvent)
 	cfg := r.effectiveConfigForEvent(chatEvent)
-	policy := relationshipPolicyForEvent(cfg, profile, chatEvent)
+	policy := relationshipPolicyForEvent(cfg, chatEvent)
 	target := "一条回复"
 	if excerpt != "" {
 		target = "回复“" + excerpt + "”"

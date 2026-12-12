@@ -98,7 +98,8 @@
         <div class="table-wrap"><table><thead><tr><th>Role</th><th>Used for</th><th>How to test it</th></tr></thead><tbody>
           <tr><td>Chat</td><td>Final replies and agent reasoning</td><td>Check phrasing, tool calls and long context.</td></tr>
           <tr><td>Vision</td><td>Photos, screenshots, historical images</td><td>Send a real image and check small-text OCR, UI structure and multi-image relations.</td></tr>
-          <tr><td>Intent</td><td>Unprompted replies, suppression, relationship checks</td><td>Check latency, stable structured output and edge cases.</td></tr>
+          <tr><td>Intent</td><td>Unprompted reply decisions, quality checks and pre-send review</td><td>Check latency, stable structured output and edge cases.</td></tr>
+          <tr><td>Background generation</td><td>Memory extraction, summaries and notice rewrites</td><td>Check text generation and structured memory output.</td></tr>
           <tr><td>Image generation</td><td>Text-to-image and image editing</td><td>It must actually return an image — a text-only connectivity check is not enough.</td></tr>
         </tbody></table></div>
         <div class="callout"><strong>On by default</strong><p>"Detect other bots and stay quiet" is enabled by default to stop bots talking to each other in a loop. Turn it off only when you have a concrete reason.</p></div>
@@ -160,7 +161,7 @@
         <h3>Human-like behaviors</h3>
         <p>Bots → Behavior → Human-like adds three independent switches, all off by default:</p>
         <ul class="check-list">
-          <li><strong>Mood</strong> — the bot's mood rises and falls with how it is treated: compliments make it cheerful (lighter tone, more banter), abuse makes it glum (quieter, subdued), and a few quiet hours bring it back to neutral. It reuses the per-message relationship evaluation, costs no extra model call, only affects tone, and resets on restart.</li>
+          <li><strong>Mood</strong> — Each bot shares one mood across its conversations. Its tone starts out cheerful, returns to the configured persona after repeated insults, then gradually recovers. The background model assesses the effect of each batch of messages while extracting memories, without an extra model call. Mood affects tone only. It persists across restarts and continues to recover during downtime.</li>
           <li><strong>Style learning</strong> — about once a day per group, a background model reads recent member messages (senders replaced by letters) and writes a note of up to 300 characters on how that group talks: catchphrases and in-jokes with their meaning, message length, punctuation and emoji habits, how people tease each other. The note is added to replies. It shows up when editing the group on the Groups page, where you can rewrite it (manual notes are never overwritten automatically) or relearn it (after a confirmation, since it replaces the current note). You can also turn the style off for just that group: it is neither learned nor added to replies, and the note is kept. Groups the bot is off in, or doesn't reply in, are skipped. When a member asks the bot to stop saying a particular word in the group (for example a catchphrase), long-term memory records it as a group rule: it isn't tied to the person who asked, it is added after the style note, and the bot follows it no matter who it is replying to, even if the note lists that word. This works whether or not style learning is on. A group rule lapses after 30 days by default (or sooner if the member named a shorter period, like "not today"); asking again extends it, and anyone in the group can lift it by saying the word is fine again. Requests to add a catchphrase or switch tone still apply only to the person who asked.</li>
           <li><strong>Poke replies</strong> — when poked (OneBot only), it replies with one short line in persona, matched to how close you are; repeated pokes within 90 seconds get one reply, and if the model is unavailable it stays silent instead of erroring.</li>
         </ul>
@@ -168,7 +169,7 @@
 
       <section class="section searchable" id="agent">
         <div class="section-heading"><p class="eyebrow">Agent</p><h2>The model only sees what this situation allows</h2></div>
-        <p>The agent runner feeds structured tool results back to the model until it produces a final reply or hits the step limit. The tool registry narrows by platform, relationship permissions, group configuration and feature state.</p>
+        <p>The agent runner feeds structured tool results back to the model until it produces a final reply or hits the step limit. Available tools depend on the platform, the speaker's role, group settings and enabled features.</p>
         <div class="tool-grid">
           <article><h3>Built-in web search</h3><p>Web search ships with Diana and cannot be installed or removed. The model is told to search first for time-sensitive questions, fact checks, unfamiliar entities and recommendations.</p></article>
           <article><h3>Reminders and feeds</h3><p>One-off and recurring tasks share the same persistence; the console shows the schedule, next run, source and status.</p></article>

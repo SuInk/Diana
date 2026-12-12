@@ -382,7 +382,6 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.GET(base+"/stickers/:hash/image", h.stickerImage)
 	router.DELETE(base+"/stickers/:hash", h.deleteSticker)
 	router.GET(base+"/users", h.listAssistantUsers)
-	router.GET(base+"/favorability/evaluations", h.listRelationshipEvaluations)
 	router.GET(base+"/ledger", h.listMemoryLedger)
 	router.GET(base+"/ledger/dream-targets", h.listDreamTargets)
 	router.POST(base+"/ledger/dream", h.runMemoryDream)
@@ -1269,7 +1268,7 @@ func (h *BotHandler) pluginDependencies(c *gin.Context) {
 		"plugins": gin.H{
 			assistant.ResolverPluginID:            resolver,
 			assistant.BrowserRendererDependencyID: browser,
-			assistant.GroupRelationsPluginID:      assistant.RelationRenderDependencies(browser),
+			assistant.GroupWordCloudPluginID:      assistant.WordCloudDependencies(),
 			assistant.CallPluginID:                assistant.CallPluginDependencies(resolver),
 		},
 	})

@@ -30,7 +30,6 @@ const purposeLabels: Record<string, string> = {
   memory_summary: "记忆归纳",
   memory_dream: "做梦记忆巩固",
   context_summary_compaction: "上下文摘要",
-  relationship_evaluate: "好感度评估",
   media_parse: "媒体解析",
   image_description: "图片描述",
   image_describe: "图片描述",

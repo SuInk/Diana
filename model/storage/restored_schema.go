@@ -95,21 +95,6 @@ CREATE TABLE IF NOT EXISTS user_profiles (
   PRIMARY KEY (bot_profile_id, user_id)
 );
 
-CREATE TABLE IF NOT EXISTS user_favorability_changes (
-  id INTEGER PRIMARY KEY AUTOINCREMENT,
-  bot_profile_id TEXT NOT NULL DEFAULT '',
-  user_id TEXT NOT NULL,
-  delta INTEGER NOT NULL,
-  before_score INTEGER NOT NULL,
-  after_score INTEGER NOT NULL,
-  source TEXT NOT NULL,
-  reason TEXT,
-  operator_id TEXT,
-  group_id TEXT,
-  message_id TEXT,
-  created_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS memory_items (
   id TEXT PRIMARY KEY,
   scope_key TEXT NOT NULL,
@@ -304,7 +289,6 @@ CREATE INDEX IF NOT EXISTS idx_image_recognitions_created_at ON image_recognitio
 DELETE FROM voice_blobs
 WHERE audio_sha256 IN (SELECT DISTINCT audio_sha256 FROM voice_transcripts);
 CREATE INDEX IF NOT EXISTS idx_user_profiles_updated_at ON user_profiles(updated_at DESC);
-CREATE INDEX IF NOT EXISTS idx_user_favorability_changes_user_id ON user_favorability_changes(user_id, id DESC);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_memory_items_active_key ON memory_items(scope_key, subject_user_id, memory_key) WHERE status = 'active';
 CREATE INDEX IF NOT EXISTS idx_memory_items_subject_active ON memory_items(subject_user_id, status, importance DESC, confidence DESC, updated_at DESC);
 CREATE INDEX IF NOT EXISTS idx_memory_items_scope_active ON memory_items(scope_key, status, importance DESC, confidence DESC, updated_at DESC);
@@ -490,6 +474,10 @@ func (s *SQLiteStore) migrateUserProfilesToBotScope() error {
 		if err := s.rebuildUserProfilesWithBotScope(owner); err != nil {
 			return err
 		}
+	}
+	// 仅旧库需要继续迁移历史变更，不在新库创建这张表。
+	if exists, err := s.hasTable("user_favorability_changes"); err != nil || !exists {
+		return err
 	}
 	changesHas, err := s.hasColumn("user_favorability_changes", "bot_profile_id")
 	if err != nil {

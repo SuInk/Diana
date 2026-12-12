@@ -27,7 +27,7 @@ func newDianaIdentityLinksTool(runtime *Runtime, event MessageEvent) *dianaIdent
 func (*dianaIdentityLinksTool) Name() string { return dianaIdentityLinksToolName }
 
 func (*dianaIdentityLinksTool) Description() string {
-	return "查看、关联或解除跨平台账号关联（同一个人在不同机器人上的账号），仅主人。关联后好感度和个人记忆合在一起看，关联到主人的账号也按主人认。机器人 ID 和平台先 list 查。"
+	return "查看、关联或解除跨平台账号关联（同一个人在不同机器人上的账号），仅主人。关联后画像和个人记忆合在一起看，关联到主人的账号也按主人认。机器人 ID 和平台先 list 查。"
 }
 
 func (*dianaIdentityLinksTool) InputSchema() map[string]any {

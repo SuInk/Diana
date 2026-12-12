@@ -89,8 +89,9 @@ func RenderGroupWordCloudPNG(cloud GroupWordCloud) ([]byte, error) {
 	if len(trial) > 1 {
 		start = int(2 * float64(trial[0].size*trial[1].size) / float64(trial[0].size+trial[1].size))
 	}
-	canvas := newRasterCanvas(wordCloudImageWidth, wordCloudImageHeight, wordCloudBackground)
-	if placed := layout.place(cloud.Words, start, wordCloudSeed(cloud.Words), canvas.img); len(placed) == 0 {
+	canvas := image.NewRGBA(image.Rect(0, 0, wordCloudImageWidth, wordCloudImageHeight))
+	draw.Draw(canvas, canvas.Bounds(), image.NewUniform(wordCloudBackground), image.Point{}, draw.Src)
+	if placed := layout.place(cloud.Words, start, wordCloudSeed(cloud.Words), canvas); len(placed) == 0 {
 		return nil, fmt.Errorf("一个词都没放下")
 	}
 	if layout.err != nil {
@@ -98,7 +99,7 @@ func RenderGroupWordCloudPNG(cloud GroupWordCloud) ([]byte, error) {
 	}
 
 	var buffer bytes.Buffer
-	if err := png.Encode(&buffer, canvas.img); err != nil {
+	if err := png.Encode(&buffer, canvas); err != nil {
 		return nil, fmt.Errorf("编码词云 PNG：%w", err)
 	}
 	return buffer.Bytes(), nil

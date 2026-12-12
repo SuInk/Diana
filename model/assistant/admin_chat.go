@@ -92,7 +92,7 @@ func isAdminChatRun(ctx context.Context) bool {
 
 // 管理会话只有登录过的 WebUI 管理员进得来，按主人算。
 func adminChatRelationship() RelationshipPolicy {
-	return RelationshipPolicy{Owner: true, AllowImageGeneration: true, AllowImageEditing: true, AllowDocumentOCR: true, AllowPersonalSchedule: true}
+	return RelationshipPolicy{Owner: true, AllowImageGeneration: true, AllowImageEditing: true}
 }
 
 // adminChatCoreTools 是管理会话每一步都带完整定义的工具：原来那份注册表里的诊断、
@@ -117,7 +117,7 @@ var adminChatSessionBoundTools = []string{
 	dianaStickerToolName, dianaReactionToolName, dianaThreadStateToolName, dianaSelfNoteToolName, dianaWalletToolName,
 	dianaBrowserHandoffToolName, "relationship", dianaMemoryToolName,
 	// 出图的结果要随回复发进会话，WebUI 这边只收文字，生成了也看不到。
-	dianaImageToolName, dianaVideoToolName, dianaRenderToolName, dianaGroupRelationsToolName,
+	dianaImageToolName, dianaVideoToolName, dianaRenderToolName,
 	dianaGroupWordCloudToolName,
 	"reminder", dianaEventTriggerToolName, dianaSubscriptionToolName, dianaBackgroundTaskToolName, dianaBackgroundJobToolName,
 	replyBlockToolName,

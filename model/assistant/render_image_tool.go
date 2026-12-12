@@ -252,3 +252,13 @@ func marshalRenderResult(result dianaRenderResult) string {
 	}
 	return string(encoded)
 }
+
+// firstLineOf 只取错误的第一行：浏览器的报错常常拖着一整屏堆栈，群里发不下。
+func firstLineOf(value string) string {
+	for _, line := range strings.Split(value, "\n") {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return trimmed
+		}
+	}
+	return ""
+}

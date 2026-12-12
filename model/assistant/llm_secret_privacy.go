@@ -577,11 +577,10 @@ func mapStringsAny(value any, transform func(string) string) any {
 // 下次进上下文时会重新换成占位符，原文照样到不了模型。其余调用的正文都可能被发出去，
 // 按回复处理。
 var secretPrivacyDataPurposes = map[string]bool{
-	PurposeMemoryExtract:        true,
-	PurposeMemorySummary:        true,
-	PurposeMemoryDream:          true,
-	PurposeContextSummary:       true,
-	PurposeRelationshipEvaluate: true,
+	PurposeMemoryExtract:  true,
+	PurposeMemorySummary:  true,
+	PurposeMemoryDream:    true,
+	PurposeContextSummary: true,
 }
 
 type secretPrivacyProvider struct {

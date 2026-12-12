@@ -30,7 +30,7 @@ var (
 
 const browserDependencyName = "browser-renderer"
 
-const relationFontDependencyName = "cjk-font"
+const cjkFontDependencyName = "cjk-font"
 
 // 依赖分组 ID 对外导出，WebUI 用它在浏览器页展示内置网页渲染的依赖。
 const (
@@ -167,17 +167,10 @@ func verifiedBrowserInstallResult(installer string) (ResolverDependencyInstallRe
 }
 
 func browserDependencyGroup(deps []ResolverDependency) map[string][]ResolverDependency {
-	return map[string][]ResolverDependency{BrowserRendererDependencyID: deps, GroupRelationsPluginID: RelationRenderDependencies(deps)}
+	return map[string][]ResolverDependency{BrowserRendererDependencyID: deps, GroupWordCloudPluginID: WordCloudDependencies()}
 }
 
-// RelationRenderDependencies 展示中文字体与备用浏览器。复杂文字走浏览器排版，
-// 缺少的字体在首次出图时按需下载。
-func RelationRenderDependencies(browser []ResolverDependency) []ResolverDependency {
-	fontDep := cjkFontDependency()
-	result := []ResolverDependency{fontDep}
-	if dep, ok := resolverDependencyByName(browser, browserDependencyName); ok {
-		dep.Purpose = "浏览器渲染：用真实有头浏览器截图生成 PNG"
-		result = append(result, dep)
-	}
-	return result
+// 词云用 Go 直接绘制，只需中文字体。
+func WordCloudDependencies() []ResolverDependency {
+	return []ResolverDependency{cjkFontDependency()}
 }

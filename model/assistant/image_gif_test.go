@@ -53,7 +53,7 @@ func TestDianaImageToolGeneratesGIF(t *testing.T) {
 	sharer := &recordingLocalMediaSharer{url: server.URL + "/media"}
 	runtime.SetLocalMediaSharer(sharer)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "gif-image"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy)
 
 	schema := tool.(*dianaImageTool).InputSchema()["properties"].(map[string]any)
@@ -97,7 +97,7 @@ func TestDianaImageToolFormatValidation(t *testing.T) {
 		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", Model: "gpt-test", ImageModel: "gpt-image-2",
 	})}, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m1"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := &dianaImageTool{runtime: runtime, event: event, relationship: policy}
 
 	// 上游 edits 不出 GIF，要明确告诉模型改用 generate，而不是悄悄交一张静态图。
@@ -196,7 +196,7 @@ func TestGIFFallsBackToSpriteSheetWithoutAnimationModel(t *testing.T) {
 		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", BaseURL: server.URL + "/v1", Model: "gpt-test", ImageModel: "gpt-image-2",
 	})}, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m1"}
-	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	policy := RelationshipPolicyFor("owner", event.UserID)
 	tool := newDianaImageTool(context.Background(), runtime, event, policy).(*dianaImageTool)
 	properties := tool.InputSchema()["properties"].(map[string]any)
 	if enum, _ := properties["format"].(map[string]any)["enum"].([]string); !strings.Contains(strings.Join(enum, ","), "gif") {

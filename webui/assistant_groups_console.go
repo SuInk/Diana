@@ -68,7 +68,6 @@ func (h *BotHandler) registerConsoleGroupRoutes(router gin.IRouter) {
 	router.POST("/api/assistant/groups", h.saveConsoleGroup)
 	router.POST("/api/assistant/groups/switches", h.saveConsoleGroupSwitches)
 	router.DELETE("/api/assistant/groups/:id", h.deleteConsoleGroup)
-	router.GET("/api/assistant/groups/:id/relations", h.groupRelationGraph)
 	router.GET("/api/assistant/groups/:id/wordcloud", h.groupWordCloud)
 	router.GET("/api/assistant/groups/:id/avatar", h.groupAvatar)
 	h.registerAvatarRoutes(router)
@@ -347,59 +346,6 @@ func (h *BotHandler) groupAvatar(c *gin.Context) {
 	// 群头像几乎不变，让浏览器自己缓存，别让列表每次刷新都回源。
 	c.Header("Cache-Control", "private, max-age=3600")
 	c.Data(http.StatusOK, contentType, avatar.Data)
-}
-
-// groupRelationGraph 返回群聊关系图。默认以机器人为中心，center 传群友 QQ 号时
-// 换成以他为中心；这个人在区间内没发过言就退回机器人。
-func (h *BotHandler) groupRelationGraph(c *gin.Context) {
-	if h.sqlite == nil {
-		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "消息存储未配置"})
-		return
-	}
-	groupID := strings.TrimSpace(c.Param("id"))
-	if groupID == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "缺少群号"})
-		return
-	}
-	rangeID := strings.TrimSpace(c.DefaultQuery("range", "7d"))
-	since, ok := assistantEventsSince(rangeID, time.Now())
-	if !ok {
-		c.JSON(http.StatusBadRequest, gin.H{"error": "range 仅支持 1h、24h、7d、30d、all"})
-		return
-	}
-	// 中心节点优先用配置里的机器人账号：新群可能还没有机器人自己的发言，
-	// 光靠扫历史找不出中心，图就散成一堆互不相干的点。
-	profileID, ok := h.requireBotProfileScope(c)
-	if !ok {
-		return
-	}
-	config := h.botConfigForProfile(profileID)
-	botID := strings.TrimSpace(config.BotAccount)
-	graph, err := h.sqlite.GroupRelationGraphCenteredOn(c.Request.Context(), profileID, groupID, since, botID, c.Query("center"))
-	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
-		return
-	}
-	// 群内显示平台名片/昵称，不使用控制台配置名称或跨配置的历史用户画像。
-	botName := graph.BotID
-	if directory, ok := h.runtime.(interface {
-		GetGroupMemberInfoForProfile(context.Context, string, string, string) (assistant.OneBotGroupMemberInfo, error)
-	}); ok && graph.BotID != "" {
-		if member, err := directory.GetGroupMemberInfoForProfile(c.Request.Context(), profileID, groupID, graph.BotID); err == nil {
-			if name := strings.TrimSpace(member.Card); name != "" {
-				botName = name
-			} else if name := strings.TrimSpace(member.Nickname); name != "" {
-				botName = name
-			}
-		}
-	}
-	for index := range graph.Nodes {
-		if graph.Nodes[index].IsBot {
-			graph.Nodes[index].DisplayName = botName
-		}
-		graph.Nodes[index].AvatarURL = h.consoleAvatarURL(avatarKindMember, profileID, graph.Nodes[index].UserID)
-	}
-	c.JSON(http.StatusOK, gin.H{"range": rangeID, "graph": graph})
 }
 
 // groupWordCloud 返回群友一段时间内的高频词，机器人自己的发言不算。

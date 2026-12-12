@@ -130,8 +130,8 @@ func TestStructuredMemoryRankingExcludesUnrelatedFacts(t *testing.T) {
 		t.Fatalf("unrelated game preference leaked into cat query: %#v", ranked)
 	}
 	contextText := formatStructuredMemoryContext(UserMemoryProfile{
-		UserID: "user", DisplayName: "Alice", Favorability: 20, MessageCount: 12,
-	}, RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 12}, "owner", "user"), ranked)
+		UserID: "user", DisplayName: "Alice", MessageCount: 12,
+	}, ranked)
 	if !strings.Contains(contextText, "稳定事实") || !strings.Contains(contextText, "Alice的猫叫小白") || strings.Contains(contextText, "舞萌DX") {
 		t.Fatalf("compiled memory context = %s", contextText)
 	}
@@ -146,7 +146,7 @@ func TestStructuredMemoryDetailedFormatterReturnsOnlyInjectedItems(t *testing.T)
 		{ID: "short", Kind: MemoryKindFact, Topic: "饮食", Content: "喜欢清淡口味", Confidence: 0.95},
 		{ID: "long", Kind: MemoryKindFact, Topic: "超长", Content: strings.Repeat("很长的记忆内容", 500), Confidence: 0.95},
 	}
-	_, usage, selected := formatStructuredMemoryContextWithTokenBudgetDetailed(UserMemoryProfile{UserID: "user-1"}, RelationshipPolicy{Score: 10}, items, 300)
+	_, usage, selected := formatStructuredMemoryContextWithTokenBudgetDetailed(UserMemoryProfile{UserID: "user-1"}, items, 300)
 	if usage.SelectedItems != 1 || len(selected) != 1 || selected[0].ID != "short" {
 		t.Fatalf("usage=%#v selected=%#v", usage, selected)
 	}
@@ -767,5 +767,107 @@ func TestMemoryGateExistingMemoriesCompactPayloadAndLimit(t *testing.T) {
 		if !strings.Contains(raw, want) {
 			t.Fatalf("compact memoryGateMemory missing %s: %s", want, raw)
 		}
+	}
+}
+
+func TestMergedWindowEvaluationUsesEventProfileModelRole(t *testing.T) {
+	providerStore := &stubLLMProfileStore{set: llm.ProfileSet{Profiles: []llm.Profile{
+		{ID: "provider-a", Group: llm.GroupChat, Config: llm.ProviderConfig{Provider: llm.ProviderOpenAICompatible, Model: "model-a"}},
+		{ID: "provider-b", Group: llm.GroupChat, Config: llm.ProviderConfig{Provider: llm.ProviderOpenAICompatible, Model: "model-b"}},
+	}}}
+	botA := BotConfig{ID: "bot-a", Enabled: true, BotAccount: "bot-a", ModelRoles: map[string]ModelRole{"background": {ProfileID: "provider-a", Model: "model-a"}}}
+	botB := BotConfig{ID: "bot-b", Enabled: true, BotAccount: "bot-b", ModelRoles: map[string]ModelRole{"background": {ProfileID: "provider-b", Model: "model-b"}}}
+	runtime := NewRuntime(botA, nilChannel{}, NewPluginManager(), providerStore, nil, nil, nil)
+	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{botA, botB}})
+	memory := newMemoryUserMemoryStore()
+	memory.profiles["user"] = UserMemoryProfile{UserID: "user", MessageCount: 1}
+	runtime.SetUserMemoryStore(memory)
+	structured := &testStructuredMemoryStore{}
+	runtime.SetStructuredMemoryStore(structured)
+	event := MessageEvent{
+		Kind: EventKindPrivate, ProfileID: "bot-b", UserID: "user", MessageID: "message-b", ToMe: true,
+		RawMessage: "继续说这周末的计划", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "继续说这周末的计划"}}},
+	}
+	selected := ""
+	runtime.SetLLMProviderConfigFactory(func(cfg llm.ProviderConfig) (LLMProvider, error) {
+		selected = cfg.Model
+		return &capturingLLMProvider{reply: `{"memories":[]}`}, nil
+	})
+	if err := runtime.processEventMemoryJobs(context.Background(), structured, []MemoryJobPayload{{
+		Kind: MemoryJobEvent, ProfileID: event.ProfileID, Session: sessionKey(event), Event: event,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if selected != "model-b" {
+		t.Fatalf("merged window evaluation selected %q for event profile %q, want model-b", selected, event.ProfileID)
+	}
+}
+
+func TestMergedWindowOmitsKnownProfilesAndSharesCacheKey(t *testing.T) {
+	provider := &sequenceLLMProvider{replies: []string{
+		`{"memories":[]}`,
+		`{"memories":[]}`,
+	}}
+	memory := newMemoryUserMemoryStore()
+	memory.profiles["user-a"] = UserMemoryProfile{
+		UserID: "user-a", MessageCount: 2,
+		Portrait: []UserPortraitTrait{{Field: PortraitFieldResidence, Label: "居住地点", Value: "住在杭州", Source: PortraitSourceStated}},
+	}
+	memory.profiles["user-b"] = UserMemoryProfile{UserID: "user-b", MessageCount: 5}
+	structured := &testStructuredMemoryStore{}
+	runtime := NewRuntime(BotConfig{ID: "bot-a", BotAccount: "bot", OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	runtime.SetUserMemoryStore(memory)
+	runtime.SetStructuredMemoryStore(structured)
+
+	for i := 0; i < 20; i++ {
+		runtime.remember(MessageEvent{
+			Kind: EventKindGroup, ProfileID: "bot-a", GroupID: "group-1",
+			UserID: fmt.Sprintf("u%d", i%3), SenderName: fmt.Sprintf("群友%d", i%3),
+			MessageID: fmt.Sprintf("h%d", i), Time: int64(1000 + i*10),
+			Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": fmt.Sprintf("第%02d条历史发言", i)}}},
+		})
+	}
+
+	eventA := MessageEvent{
+		Kind: EventKindGroup, ProfileID: "bot-a", GroupID: "group-1", UserID: "user-a", MessageID: "m1",
+		SenderName: "Alice", RawMessage: "今天杭州天气真不错", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "今天杭州天气真不错"}}},
+	}
+	eventB := MessageEvent{
+		Kind: EventKindGroup, ProfileID: "bot-a", GroupID: "group-2", UserID: "user-b", MessageID: "m2",
+		SenderName: "Bob", RawMessage: "晚饭大家准备吃什么好", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "晚饭大家准备吃什么好"}}},
+	}
+	if err := runtime.processEventMemoryJobs(context.Background(), structured, []MemoryJobPayload{{
+		Kind: MemoryJobEvent, ProfileID: "bot-a", Session: sessionKey(eventA), GroupID: "group-1", Event: eventA,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := runtime.processEventMemoryJobs(context.Background(), structured, []MemoryJobPayload{{
+		Kind: MemoryJobEvent, ProfileID: "bot-a", Session: sessionKey(eventB), GroupID: "group-2", Event: eventB,
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.requests) != 2 {
+		t.Fatalf("requests = %d, want 2", len(provider.requests))
+	}
+	reqA, reqB := provider.requests[0], provider.requests[1]
+	if strings.Contains(reqA.Messages[0].Content, "relationships") || strings.Contains(reqA.Messages[0].Content, `"field":"residence"`) {
+		t.Fatalf("system prompt must not carry portrait_fields: %q", reqA.Messages[0].Content)
+	}
+	if strings.Contains(reqA.Messages[1].Content, "known_profiles") || strings.Contains(reqA.Messages[1].Content, `"known_portrait"`) || strings.Contains(reqA.Messages[1].Content, "住在杭州") {
+		t.Fatalf("payload must not carry known_portrait: %q", reqA.Messages[1].Content)
+	}
+	if reqA.PromptCacheKey == "" || reqA.PromptCacheKey != reqB.PromptCacheKey {
+		t.Fatalf("different groups should share memory_extract cache key: A=%q B=%q", reqA.PromptCacheKey, reqB.PromptCacheKey)
+	}
+	userMsg := reqA.Messages[1].Content
+	start := strings.Index(userMsg, "{")
+	var decoded memoryGatePayload
+	if err := json.Unmarshal([]byte(userMsg[start:]), &decoded); err != nil {
+		t.Fatalf("unmarshal payload: %v", err)
+	}
+	if len(decoded.RecentMessages) > memoryGateRecentMax {
+		t.Fatalf("recent_messages len = %d, want <= %d", len(decoded.RecentMessages), memoryGateRecentMax)
 	}
 }

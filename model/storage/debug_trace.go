@@ -155,7 +155,7 @@ func (s *SQLiteStore) debugTraceEmptyReason(row debugTraceEventRow, received boo
 	if received {
 		why := strings.TrimSpace(row.decisionReason)
 		if why == "" {
-			why = "处理结果为 " + firstNonEmptyText(row.outcome, "未知")
+			why = "处理结果为 " + firstNonEmptyString(row.outcome, "未知")
 		}
 		return "处理这条消息时调试模式是开着的，但它在调用模型之前就结束了：" + why + "。"
 	}

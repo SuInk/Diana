@@ -399,8 +399,7 @@ func TestCrossSessionToolRegistrationScope(t *testing.T) {
 		{"私聊里的普通成员", MessageEvent{Kind: EventKindPrivate, UserID: "555", Platform: PlatformOneBotV11}, false},
 		{"私聊里的主人", MessageEvent{Kind: EventKindPrivate, UserID: "999", Platform: PlatformOneBotV11}, true},
 	} {
-		profile, _ := runtime.loadUserMemoryProfile(context.Background(), item.event)
-		relationship := RelationshipPolicyForConfig(cfg, profile, item.event.UserID)
+		relationship := RelationshipPolicyForConfig(cfg, item.event.UserID)
 		got := item.event.Kind == EventKindGroup || relationship.Owner
 		if got != item.want {
 			t.Fatalf("%s：挂载与否 = %v，期望 %v", item.name, got, item.want)
@@ -408,11 +407,11 @@ func TestCrossSessionToolRegistrationScope(t *testing.T) {
 	}
 }
 
-// 关系等级不该把这件事挡在门外：「私聊发给我」是群里任何人都会提的要求。
+// 「私聊发给我」是群里任何人都会提的要求。
 // 指定群的 group_id 只对主人暴露；user_id 对非主人也暴露（但执行时只允许填当前说话人或留空），
 // 这样模型想联系跨群上下文里的另一个人时会把对方账号填进 user_id 并被明确拦下，而不是留空误发给当前说话人。
 func TestCrossSessionToolAvailableToNonOwnersWithNarrowerSchema(t *testing.T) {
-	policy := RelationshipPolicyFor(UserMemoryProfile{UserID: "555"}, "999", "555")
+	policy := RelationshipPolicyFor("999", "555")
 	if policy.Owner {
 		t.Fatal("测试前提不成立：555 不该是主人")
 	}

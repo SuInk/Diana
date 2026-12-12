@@ -1027,7 +1027,7 @@ const loadError = ref("");
 const busyID = ref("");
 
 const resolverPluginID = "official.nonebot-plugin-resolver-go";
-const groupRelationsPluginID = "group_relations";
+const groupWordCloudPluginID = "group_relations";
 const repositoryWatchPluginID = "official.repository-watch";
 const repositoryPublishPluginID = "official.repository-publish";
 const rssWatchPluginID = "official.rss-watch";
@@ -1061,8 +1061,8 @@ function commandUsage(plugin: PluginState, command: PluginCommandSpec): string {
 
 const dependencyHints: Record<string, string> = {
   [resolverPluginID]: "缺少这些命令时，对应平台的解析会失败；可直接在这里安装。",
-  [groupRelationsPluginID]:
-    "画关系图需要中文字体；没有的话可以一键下载，第一次画图时也会自动补上。"
+  [groupWordCloudPluginID]:
+    "绘制词云需要中文字体。可以在这里下载，首次生成词云时也会自动下载。"
 };
 
 function dependenciesFor(pluginID: string): ResolverDependency[] {
@@ -1078,7 +1078,6 @@ function missingDependencyCount(pluginID: string): number {
 }
 
 function hasDependencyProblem(pluginID: string): boolean {
-  if (pluginID === groupRelationsPluginID) return !dependenciesFor(pluginID).some((dep) => dep.name === "cjk-font" && dep.available);
   return missingDependencyCount(pluginID) > 0;
 }
 

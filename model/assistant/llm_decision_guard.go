@@ -13,7 +13,7 @@ import (
 )
 
 // 只做判断的模型（Jev 这类 System One 模型）不生成文本。意图识别这一档下面挂着十几个
-// 用途，其中上下文压缩、记忆提取、关系评估和几种提示改写都是要出文字的，整档绑过去
+// 用途，其中上下文压缩、记忆提取和几种提示改写都是要出文字的，整档绑过去
 // 必然有一半跑不起来。上游会直接拒绝，这里把拒绝翻译成「哪个用途、该怎么改」。
 func withDecisionOnlyNoticeRun(ctx context.Context, run llmProviderRunFunc) llmProviderRunFunc {
 	if run == nil {

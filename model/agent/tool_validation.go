@@ -105,7 +105,7 @@ func validateToolInput(schema map[string]any, input map[string]any) error {
 			reasons = append(reasons, reason)
 		}
 		visit(validation)
-		return fmt.Errorf("%s（参照 tool_search 返回的 inputSchema 改好后重新调用）", strings.Join(reasons, "; "))
+		return fmt.Errorf("%s（参照工具定义的 inputSchema 改好后重新调用）", strings.Join(reasons, "; "))
 	}
 	return nil
 }

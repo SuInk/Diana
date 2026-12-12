@@ -8,8 +8,8 @@
   <section class="rz">
     <header class="rz-head">
       <div>
-        <h3>每轮带上的工具和 Skill</h3>
-        <span class="rz-sub">勾上的每轮都带完整定义（Skill 带正文）；没勾的只在目录里占一行，模型用到时自己加载。</span>
+        <h3>工具和 Skill 的加载方式</h3>
+        <span class="rz-sub">主聊天每一步都会带上当前发言者可用的全部工具。下面的工具名单只影响启用了延迟加载的任务，勾选后每步都带完整定义。勾选 Skill 可让正文常驻。</span>
       </div>
       <button v-if="profileID && items.length" class="btn small" type="button" :aria-expanded="panelOpen" @click="panelOpen = !panelOpen">
         {{ panelOpen ? "收起" : "展开名单" }}
@@ -108,7 +108,7 @@
 
         <p v-if="!sections.length && !visibleSkills.length" class="hint">没有匹配的项。</p>
         </template>
-        <p class="hint rz-foot">开销按实际发给模型的工具定义估算，不含系统提示词和历史消息；数字取自这台机器人最近一轮回复。</p>
+        <p class="hint rz-foot">这里按最近一轮的工具估算延迟加载时的开销，不含系统提示词和历史消息。主聊天的工具开销可在「记录 → 事件明细 → 上下文占比」查看。</p>
       </template>
     </template>
   </section>
@@ -142,8 +142,7 @@ function toggleAll() {
   allOpen.value = !allOpen.value;
   for (const id of Object.keys(opened)) delete opened[id];
 }
-// 改动先攒在这里再一起提交。每点一下就发一次请求，等于用户调十项就把所有会话的
-// 前缀缓存作废十次——这一页自己写着那句代价，交互不能跟它对着干。
+// 改动攒在一起提交，避免每点一次就让延迟加载的任务重新计算前缀缓存。
 const pending = reactive<Record<string, Tier>>({});
 // reset 是「退回推荐名单」：它不是把每一项都改一遍，而是把这台机器人的名单整个撤掉，
 // 之后继续跟着版本走。所以它得单独记一笔，不能混在逐项改动里。
@@ -285,7 +284,7 @@ const statusText = computed(() => {
   if (skillDirtyCount.value) parts.push(`${skillDirtyCount.value} 个 Skill`);
   return `未保存：${parts.join('、')}会变，点「保存配置」生效`;
 });
-const statusTitle = computed(() => dirty.value && (reset.value || dirtyCount.value) ? '保存那一下会让所有会话的工具列表变一次、缓存重算一轮' : '');
+const statusTitle = computed(() => dirty.value && (reset.value || dirtyCount.value) ? '保存后，启用延迟加载的任务会按新名单发送工具定义，可能需要重新计算缓存。' : '');
 function toggleRow(row: AgentResidencyEntry) {
   if (row.kind === 'tool') {
     if (isResident(row)) remove(row);
@@ -366,9 +365,7 @@ function discard() {
 async function applyPending() {
   const profile = profileID.value;
   if (!profile || !dirty.value) return;
-  // 存的是整份名单，一次写完：名单本来就是一整件事，分几次写中间会出现「插件进去了、
-  // 单独拿掉的那个还没拿掉」这种谁都不想要的状态，而它每变一次，所有会话的工具列表
-  // 就跟着变一次。
+  // 一次写完整份名单，避免其它任务读到只改了一半的工具列表。
   if (reset.value || Object.keys(pending).length) {
     await saveAgentResidencyList(profile, reset.value ? null : residentRows.value.map(row => row.id));
   }

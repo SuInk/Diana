@@ -14,19 +14,14 @@ import (
 	"golang.org/x/image/font/sfnt"
 )
 
-// 关系图原先只能靠浏览器出图，理由写在 RenderGroupRelationHTML 上：位图要自己
-// 做字体光栅化，中文名字第一个就过不去。x/image/font 能做这件事，缺的只是一个字型
-// 文件——而浏览器画得出中文，本身就说明这台机器上有中文字体，找到它就行。
-//
-// 这里只找文件，不做渲染：找不到就让调用方退回浏览器，别在没有字形的机器上画出
-// 一排豆腐块——那比不出图更糟，因为它看起来像是成功了。
+// 词云和中文截图共用字体。旧版的字体环境变量仍可作为备用设置。
 const (
 	cjkFontEnvPrimary  = "DIANA_CJK_FONT"
 	cjkFontEnvFallback = "DIANA_RELATION_FONT"
 )
 
 // cjkFontNameHints 是文件名里出现就大概率含中文字形的片段，按优先级排。
-// 先要黑体类的无衬线，关系图上是小字号的人名，衬线和点阵都糊。
+// 先要黑体类的无衬线，词云里有小字号的文字，衬线和点阵都糊。
 var cjkFontNameHints = []string{
 	"notosanscjk", "notosanssc", "sourcehansans", "notosansmonocjk",
 	"pingfang", "hiraginosansgb", "msyh", "simhei", "microsoftyahei",

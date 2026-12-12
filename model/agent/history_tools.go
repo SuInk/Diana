@@ -47,6 +47,24 @@ func SucceededToolCalls(executed []llm.Message) []llm.ToolCall {
 	return calls
 }
 
+// NativeHistoryToolCall 把历史调用换成当前可用的原生工具名和参数，保留调用 ID。
+// 族工具还要核对具体动作是否仍可用，但展示时仍用族名。这里只做校验，不执行。
+func (r *ToolRegistry) NativeHistoryToolCall(call llm.ToolCall) (llm.ToolCall, error) {
+	action, err := r.nativeAction(llmAction{Tool: call.Name, Input: call.Arguments})
+	if err != nil {
+		return call, err
+	}
+	name, input, err := r.resolveFamilyCall(action.Tool, action.Input)
+	if err != nil {
+		return call, err
+	}
+	if err := r.OperationDisabledError(name, input); err != nil {
+		return call, err
+	}
+	call.Name, call.Arguments = action.Tool, action.Input
+	return call, nil
+}
+
 // historyToolArgMaxRunes 是历史工具调用参数里单个字符串保留的上限。历史调用只用来
 // 表明「那一轮确实调了工具、操作了什么目标」，防止模型空口承诺或忘了自己查过；动辄
 // 几千字的 codemode 脚本或长正文每轮原样重喂进上下文只会白占预算。

@@ -35,7 +35,6 @@ const (
 	PurposeMemoryExtract         = "memory_extract"
 	PurposeMemorySummary         = "memory_summary"
 	PurposeMemoryDream           = "memory_dream"
-	PurposeRelationshipEvaluate  = "relationship_evaluate"
 	PurposeForwardContentSafety  = "forward_content_safety"
 	PurposeReplyAccountSafety    = "reply_account_safety"
 	// PurposeReplySendAudit 是实际发出这次审核调用时用的用途名。它以前只是
@@ -103,7 +102,7 @@ var llmPurposeGroup = map[string]string{
 	// 出站图片审核要看图，意图识别那档可能绑着看不了图的判断模型，所以跟识图走。
 	PurposeOutboundImageSafety: llm.GroupVision,
 
-	// 后台生成：要写出成段文字、判断模型答不了的旁路调用都归这一档。好感度、长期记忆、
+	// 后台生成：要写出成段文字、判断模型答不了的旁路调用都归这一档。长期记忆、
 	// RSS 判定在回复之外异步跑；语义指代、上下文摘要、提示改写、戳一戳回应这些在回复
 	// 发出前同步跑，见 replyPathPurposes。提示改写的结果直接发进聊天，往往是对话模型
 	// 刚出错的时候，再绕回对话模型最不稳，人设由 withUserFacingPersona 补上。
@@ -125,11 +124,10 @@ var llmPurposeGroup = map[string]string{
 	PurposeMarkedBotPrivate:  llm.GroupBackground,
 	PurposeMarkedBotMention:  llm.GroupBackground,
 	// 来电判断要从群列表里挑出群号，不是是非题。
-	PurposeCallInvite:           llm.GroupBackground,
-	PurposeRelationshipEvaluate: llm.GroupBackground,
-	PurposeMemoryExtract:        llm.GroupBackground,
-	PurposeMemorySummary:        llm.GroupBackground,
-	PurposeRSSWatchJudge:        llm.GroupBackground,
+	PurposeCallInvite:    llm.GroupBackground,
+	PurposeMemoryExtract: llm.GroupBackground,
+	PurposeMemorySummary: llm.GroupBackground,
+	PurposeRSSWatchJudge: llm.GroupBackground,
 	// 入群审批在申请到达后异步判，没人在等回复，和 RSS 判定一样归后台。
 	PurposeQQJoinReview: llm.GroupBackground,
 }

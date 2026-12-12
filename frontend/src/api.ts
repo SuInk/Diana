@@ -3921,7 +3921,6 @@ export interface UserMemoryProfile {
 	bot_profile_id?: string;
   user_id: string;
   display_name?: string;
-  favorability: number;
   message_count: number;
   /** 原始发言缓冲，不是长期记忆；见 UserMemoryItem。 */
   memories?: UserMemoryItem[];
@@ -3931,8 +3930,6 @@ export interface UserMemoryProfile {
   /** 门控器写出来的长期记忆条数，和 memory_count 不是一回事。 */
   structured_memory_count?: number;
   portrait_count?: number;
-  /** 存在跨平台关联账号时，后端按同一个人合并计算出的实际好感度。 */
-  merged_favorability?: number;
   /** 像不像机器人：长期记忆门控顺带打的分，攒够几次才算数；主人可以手动改判。 */
   ai?: UserAIJudgment;
   last_seen_at?: string;
@@ -3950,91 +3947,6 @@ export interface UserAIJudgment {
   /** 当前是否算作机器人；算作机器人的人不作为学说话的参照。 */
   likely: boolean;
   updated_at?: string;
-}
-
-// RelationshipEvaluationStatus 是一次后台好感度评估的结果分类。
-export type RelationshipEvaluationStatus = "changed" | "capped" | "unchanged" | "low_confidence" | "failed" | "skipped";
-
-// RelationshipEvaluation 是一次后台好感度评估：不只是分数变了的，判 0、把握不够、
-// 失败和排满跳过的也在里面。
-export interface RelationshipEvaluation {
-  id: number;
-  bot_profile_id?: string;
-  user_id: string;
-  sender_name?: string;
-  group_id?: string;
-  message_id?: string;
-  message_text?: string;
-  status: RelationshipEvaluationStatus;
-  proposed_delta: number;
-  applied_delta: number;
-  before_score: number;
-  after_score: number;
-  confidence: number;
-  reason?: string;
-  model?: string;
-  error?: string;
-  // 同一次评估里记下的画像：分数没动、只记下了「职业是程序员」也算一次变化。
-  portrait?: RelationshipEvaluationPortrait[];
-  created_at: string;
-}
-
-export interface RelationshipEvaluationPortrait {
-  field: string;
-  label: string;
-  value: string;
-  source?: string;
-}
-
-export interface RelationshipEvaluationsResponse {
-  evaluations: RelationshipEvaluation[];
-  // 画像栏目表，高级筛选按它列可选栏目。
-  portrait_fields?: { field: string; label: string }[];
-  next_before_id?: number;
-}
-
-export interface RelationshipEvaluationsQuery {
-  profile?: string;
-  userID?: string;
-  // search 什么都搜（人、群、原话、原因、画像、模型、失败原因）；person 按 QQ 号或
-  // 昵称模糊找人；groupID 按群号精确筛；since 是 Unix 秒，只要这之后的。
-  search?: string;
-  person?: string;
-  groupID?: string;
-  since?: number;
-  statuses?: RelationshipEvaluationStatus[];
-  // portraitOnly 只要记下了画像的。
-  portraitOnly?: boolean;
-  // direction 按实际生效的分数：up 加分、down 减分、changed 有变化、none 没变。
-  direction?: "" | "up" | "down" | "changed" | "none";
-  chat?: "" | "group" | "private";
-  portraitFields?: string[];
-  portraitSource?: "" | "stated" | "inferred";
-  minConfidence?: number;
-  model?: string;
-  beforeID?: number;
-  limit?: number;
-}
-
-export function listRelationshipEvaluations(query: RelationshipEvaluationsQuery = {}): Promise<RelationshipEvaluationsResponse> {
-  const params = new URLSearchParams({ limit: String(query.limit ?? 50) });
-  if (query.profile) params.set("profile", query.profile);
-  if (query.userID) params.set("user_id", query.userID);
-  if (query.search) params.set("q", query.search);
-  if (query.person) params.set("person", query.person);
-  if (query.groupID) params.set("group_id", query.groupID);
-  if (query.since) params.set("since", String(query.since));
-  // 传了空列表是「一个都不要」，和不传（不限）不一样，所以只看有没有，不看长度。
-  if (query.statuses) params.set("status", query.statuses.join(","));
-  if (query.portraitOnly) params.set("portrait", "1");
-  if (query.direction) params.set("direction", query.direction);
-  if (query.chat) params.set("chat", query.chat);
-  if (query.portraitFields) params.set("portrait_field", query.portraitFields.join(","));
-  if (query.portraitSource) params.set("portrait_source", query.portraitSource);
-  if (query.minConfidence) params.set("min_confidence", String(query.minConfidence));
-  if (query.model) params.set("model", query.model);
-  if (query.beforeID) params.set("before_id", String(query.beforeID));
-  return requestJSON<RelationshipEvaluationsResponse>(`/api/assistant/favorability/evaluations?${params.toString()}`);
 }
 
 export type MemoryLedgerStage = "window" | "dream";
@@ -4067,15 +3979,6 @@ export interface MemoryLedgerPortraitChange {
   source?: string;
 }
 
-export interface MemoryLedgerFavorabilityChange {
-  user_id: string;
-  sender_name?: string;
-  before_score: number;
-  after_score: number;
-  delta: number;
-  reason?: string;
-}
-
 export interface MemoryLedgerRecord {
   id: number;
   bot_profile_id?: string;
@@ -4094,8 +3997,6 @@ export interface MemoryLedgerRecord {
   memory_change_count: number;
   portrait_changes: MemoryLedgerPortraitChange[];
   portrait_change_count: number;
-  favorability_changes: MemoryLedgerFavorabilityChange[];
-  favorability_change_count: number;
   mood_delta?: number;
   style_updated?: boolean;
   style_preview?: string;
@@ -4118,7 +4019,6 @@ export interface MemoryLedgerSummary {
   failed_runs: number;
   memory_changes: number;
   portrait_changes: number;
-  favorability_changes: number;
   style_updates: number;
   input_tokens: number;
   cached_input_tokens: number;
@@ -4193,21 +4093,6 @@ export function runMemoryDream(payload: { profile_id?: string; group_id?: string
   });
 }
 
-export interface UserFavorabilityChange {
-  id: number;
-  user_id: string;
-  platform?: string;
-  delta: number;
-  before_score: number;
-  after_score: number;
-  source: string;
-  reason?: string;
-  operator_id?: string;
-  group_id?: string;
-  message_id?: string;
-  created_at: string;
-}
-
 export interface AssistantUsersResponse {
   users: UserMemoryProfile[];
   total: number;
@@ -4219,7 +4104,7 @@ export interface AssistantUsersResponse {
   offset: number;
 }
 
-export type AssistantUsersSort = "updated" | "last_seen" | "favorability" | "messages";
+export type AssistantUsersSort = "updated" | "last_seen" | "messages";
 export type AssistantUsersOrder = "asc" | "desc";
 
 /**
@@ -4253,7 +4138,6 @@ export interface UserStructuredMemory {
 }
 
 export interface AssistantLinkedUserSummary {
-  favorability: number;
   message_count: number;
   portrait_count: number;
   account_count: number;
@@ -4261,7 +4145,6 @@ export interface AssistantLinkedUserSummary {
 
 export interface AssistantUserDetailResponse {
   profile: UserMemoryProfile;
-  favorability_changes: UserFavorabilityChange[];
   portrait_fields: PortraitFieldSpec[];
   structured_memories: UserStructuredMemory[];
   linked_summary?: AssistantLinkedUserSummary;
@@ -5098,39 +4981,6 @@ export function getHealth(): Promise<HealthResponse> {
   return requestJSON<HealthResponse>("/api/health");
 }
 
-export interface GroupRelationNode {
-  user_id: string;
-  display_name?: string;
-  messages: number;
-  favorability: number;
-  is_bot?: boolean;
-  avatar_url?: string;
-}
-
-export interface GroupRelationEdge {
-  source: string;
-  target: string;
-  weight: number;
-}
-
-export interface GroupRelationGraph {
-  group_id: string;
-  bot_id?: string;
-  /** 这张图的中心，默认等于 bot_id。 */
-  center_id?: string;
-  since?: string;
-  messages: number;
-  participants: number;
-  nodes: GroupRelationNode[];
-  edges: GroupRelationEdge[];
-  truncated?: boolean;
-}
-
-export interface GroupRelationResponse {
-  range: AssistantEventRange;
-  graph: GroupRelationGraph;
-}
-
 export interface GroupWordCloudWord {
   text: string;
   count: number;
@@ -5167,15 +5017,6 @@ export function getAgentDefaults(): Promise<AgentRecommendedDefaults> {
 /** 切到安全模式前的现场情况：这台机器人还在跑的编码任务数。只读。 */
 export function getAgentModeImpact(profile: string): Promise<{ running_coding_jobs: number; held_tasks?: number }> {
   return requestJSON(`/api/assistant/agent-mode/impact?profile=${encodeURIComponent(profile)}`);
-}
-
-// profile 是这个群所属的机器人。不带时后端认不出平台，会把 Telegram 群员的 ID
-// 当 QQ 号去 qlogo 取头像，拿回默认企鹅或陌生人的头像。
-export function getGroupRelations(groupID: string, range: AssistantEventRange = "7d", center = "", profile = ""): Promise<GroupRelationResponse> {
-  const params = new URLSearchParams({ range });
-  if (center) params.set("center", center);
-  if (profile) params.set("profile", profile);
-  return requestJSON<GroupRelationResponse>(`/api/assistant/groups/${encodeURIComponent(groupID)}/relations?${params.toString()}`);
 }
 
 export function getGroupWordCloud(groupID: string, range: AssistantEventRange = "7d", profile = ""): Promise<GroupWordCloudResponse> {

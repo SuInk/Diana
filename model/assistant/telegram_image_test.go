@@ -137,7 +137,7 @@ func TestTelegramImageRejectsNonFiles(t *testing.T) {
 	}
 }
 
-// 关系图、渲染图这类入口按 OneBot 习惯交 data URI。Telegram 会把它当 file_id，
+// 词云、渲染图这类入口按 OneBot 习惯交 data URI。Telegram 会把它当 file_id，
 // 回「Wrong padding length」；通道层要先落成文件再 multipart 上传。
 func TestTelegramUploadsInlineDataImageAsFile(t *testing.T) {
 	api := newFakeTelegramAPI(t, map[string]any{"sendPhoto": map[string]any{"message_id": 7}})

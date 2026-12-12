@@ -479,7 +479,7 @@
                 <div class="field wide">
                   <label>管理员账号</label>
                   <BotMarkerList :key="`admins-${form.id}`" v-model="form.admin_ids" item-label="管理员" input-label="管理员账号 ID" :placeholder="form.platform === 'telegram' ? '数字用户 ID 或 @用户名，逗号分隔' : '账号 ID，逗号分隔'" />
-                  <span class="hint">管理员能在聊天里管配置、插件和执行命令，但不能增减管理员，额度和好感度照普通用户算。主人也可以在聊天里说「把 12345 设为管理员」。</span>
+                  <span class="hint">管理员能在聊天里管配置、插件和执行命令，但不能增减管理员，额度与普通用户相同。主人也可以在聊天里说「把 12345 设为管理员」。</span>
                 </div>
                 <div class="field wide">
                   <label class="switch">
@@ -1724,8 +1724,8 @@
                   <span class="switch-label">情绪系统</span>
                 </label>
                 <span class="hint">
-                  心情随相处涨落：默认就是开心（语气轻快、爱接梗）；被骂得多了会暂时回到人设本来的语气，不会变低落，没人再惹它两三个小时就自己回到开心。
-                  复用关系评估的结果，不多花一次模型调用；只影响语气，不影响回答质量，重启后回到平静。
+                  机器人默认心情开心，语气轻快、爱接梗。被骂得多了会暂时恢复人设原本的语气，随后逐渐回到开心。
+                  整理记忆时会根据整批对话更新心情，不额外调用模型。重启后会保留心情。
                 </span>
               </div>
               <div class="field wide">
@@ -1866,7 +1866,7 @@
             </div>
           </section>
 
-          <!-- 工具常驻：哪些工具每轮都带上，占多少上下文预算。 -->
+          <!-- 延迟加载任务的工具常驻名单和 Skill 正文设置。 -->
           <section class="card">
             <div class="card-body">
               <AgentResidencyPanel ref="residencyPanel" :profile="form.id || ''" />
@@ -3455,9 +3455,9 @@ const purposeRoleRows: ModelRoleRow[] = [
   {
     key: "background",
     label: "后台生成",
-    sublabel: "好感度 · 记忆",
+    sublabel: "记忆 · 订阅",
     description:
-      "评估好感度、整理长期记忆、筛选订阅推送。在后台慢慢做，不影响回复速度，适合选便宜的模型。不指定时跟随对话。"
+      "整理长期记忆、判断发言者是否为机器人、更新机器人心情、筛选订阅推送。这些任务在后台运行，适合选便宜的模型。不指定时跟随对话。"
   }
 ];
 
@@ -5868,8 +5868,8 @@ watch(editorTab, (tab) => {
 // 能回列表；侧栏再换机器人由 followBotScope 跟。
 //
 // 地址点名的优先：?profile=<id> 是编辑页自己写进地址的（刷新、分享链接）；别处（运行
-// 记录里的上下文构成）跳过来时带着 ?tab=capability，那边看到工具占了多少，这边的工具
-// 常驻才是改它的地方——没带 profile 就用侧栏选着的那台，只有一台时就是它。返回是否打开了编辑页。
+// 记录里的上下文占比）跳过来时带着 ?tab=capability，可以调整工具名单和 Skill 正文。
+// 没带 profile 就用侧栏选着的那台，只有一台时就是它。返回是否打开了编辑页。
 //
 // 「能力」标签以前叫「上下文」（tab=context），工具常驻、记忆这些卡片都从那里挪过来，
 // 旧链接和书签照样打开「能力」。

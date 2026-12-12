@@ -694,9 +694,6 @@ func TestRuntimeUpdatesUserMemoryForProactiveGroupMessage(t *testing.T) {
 	if profile.DisplayName != "Alice" || profile.MessageCount != 1 || len(profile.Memories) != 1 || profile.Memories[0].Text != "我最近在看漫展" {
 		t.Fatalf("profile = %#v", profile)
 	}
-	if profile.Favorability != 0 {
-		t.Fatalf("proactive first message favorability = %d, want 0", profile.Favorability)
-	}
 }
 
 func TestRuntimeDoesNotAutoInjectUserMemoryContextToLLMPrompt(t *testing.T) {
@@ -709,7 +706,6 @@ func TestRuntimeDoesNotAutoInjectUserMemoryContextToLLMPrompt(t *testing.T) {
 	store.profiles["10001"] = UserMemoryProfile{
 		UserID:       "10001",
 		DisplayName:  "Alice",
-		Favorability: 16,
 		MessageCount: 7,
 		Portrait: []UserPortraitTrait{
 			{Field: PortraitFieldResidence, Label: "居住地点", Value: "住在上海", Source: PortraitSourceStated},
@@ -2438,7 +2434,7 @@ func TestRememberStripsReplyRuntimeState(t *testing.T) {
 		MessageID:          "current",
 		replyHistory:       []MessageEvent{{Kind: EventKindPrivate, UserID: "10001", MessageID: "older"}},
 		replyHistoryLoaded: true,
-		userProfile:        UserMemoryProfile{UserID: "10001", Favorability: 3},
+		userProfile:        UserMemoryProfile{UserID: "10001"},
 		userProfileLoaded:  true,
 	}
 	runtime.remember(event)
@@ -3007,15 +3003,15 @@ func TestSystemPromptHeadIsStableAcrossSpeakers(t *testing.T) {
 	}
 	owner := event("10001", "主人", "Diana 在吗")
 	member := event("10002", "路人", "随便聊聊")
-	ownerHead, ownerTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(owner, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(owner), UserMemoryProfile{}, owner.UserID), true, nil)
-	memberHead, memberTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(member, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(member), UserMemoryProfile{}, member.UserID), true, nil)
+	ownerHead, ownerTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(owner, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(owner), owner.UserID), true, nil)
+	memberHead, memberTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(member, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(member), member.UserID), true, nil)
 	if ownerHead != memberHead {
 		t.Fatalf("system head differs between speakers:\n%q\n%q", ownerHead, memberHead)
 	}
 	if ownerTail == memberTail {
 		t.Fatalf("speaker tail should differ between owner and member: %q", ownerTail)
 	}
-	for _, want := range []string{"主人", promptOwnerRelationshipTarget} {
+	for _, want := range []string{"主人", promptOwnerTaskTarget} {
 		if !strings.Contains(ownerTail, want) {
 			t.Fatalf("owner tail missing %q: %q", want, ownerTail)
 		}
@@ -3025,10 +3021,10 @@ func TestSystemPromptHeadIsStableAcrossSpeakers(t *testing.T) {
 			t.Fatalf("head must not carry speaker-specific text %q: %q", leaked, memberHead)
 		}
 	}
-	if strings.Contains(ownerHead, promptOwnerRelationshipTarget) || !strings.Contains(memberHead, promptHistoryFormat) {
+	if strings.Contains(ownerHead, promptOwnerTaskTarget) || !strings.Contains(memberHead, promptHistoryFormat) {
 		t.Fatalf("head content misplaced: %q", ownerHead)
 	}
-	if joined := runtime.systemPromptWithRelationshipAndAgentTools(owner, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(owner), UserMemoryProfile{}, owner.UserID), true, nil); joined != ownerHead+"\n"+ownerTail {
+	if joined := runtime.systemPromptWithRelationshipAndAgentTools(owner, nil, false, RelationshipPolicyForConfig(runtime.effectiveConfigForEvent(owner), owner.UserID), true, nil); joined != ownerHead+"\n"+ownerTail {
 		t.Fatalf("joined prompt = %q", joined)
 	}
 }
@@ -3473,7 +3469,7 @@ func TestRuntimeImageGenerationCommandSendsImage(t *testing.T) {
 	})}
 	runtime := NewRuntime(BotConfig{PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, OwnerID: "owner"}, channel, NewPluginManager(), store, nil, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
+	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", MessageCount: 10}
 	runtime.SetUserMemoryStore(memory)
 	provider := &sequenceLLMProvider{replies: []string{
 		`tool_calls:[{"id":"exec-2","name":"tools_execute","arguments":{"name":"image","input":{"operation":"generate","prompt":"一只猫"}}}]`,
@@ -3556,7 +3552,7 @@ func TestRuntimeImageGenerationRepliesWhileImageRunsInBackground(t *testing.T) {
 	}}
 	runtime := NewRuntime(BotConfig{PrivateAdmission: PrivateAdmission{Mode: PrivateAdmissionAll}, OwnerID: "owner"}, channel, NewPluginManager(), store, nil, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
+	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", MessageCount: 10}
 	runtime.SetUserMemoryStore(memory)
 	runtime.SetLLMProviderConfigFactory(func(llm.ProviderConfig) (LLMProvider, error) {
 		return provider, nil
@@ -3731,7 +3727,7 @@ func TestRuntimeImageEditCommandUsesRecentImageAndSendsImage(t *testing.T) {
 	})}
 	runtime := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "owner"}, channel, NewPluginManager(), store, nil, nil, nil)
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", Favorability: 20, MessageCount: 10}
+	memory.profiles["10001"] = UserMemoryProfile{UserID: "10001", MessageCount: 10}
 	runtime.SetUserMemoryStore(memory)
 	provider := &sequenceLLMProvider{replies: []string{
 		`tool_calls:[{"id":"exec-5","name":"tools_execute","arguments":{"name":"image","input":{"operation":"edit","prompt":"请编辑这张图片：肤色再深一点。保持原图主体、构图和身份一致，只修改用户明确要求的部分。","source_message_ids":["img-source"]}}}]`,
@@ -4367,14 +4363,12 @@ func (s *memoryMessageHistoryStore) ListRecentMessageEvents(_ context.Context, s
 }
 
 type memoryUserMemoryStore struct {
-	profiles            map[string]UserMemoryProfile
-	favorabilityChanges map[string][]UserFavorabilityChange
+	profiles map[string]UserMemoryProfile
 }
 
 func newMemoryUserMemoryStore() *memoryUserMemoryStore {
 	return &memoryUserMemoryStore{
-		profiles:            map[string]UserMemoryProfile{},
-		favorabilityChanges: map[string][]UserFavorabilityChange{},
+		profiles: map[string]UserMemoryProfile{},
 	}
 }
 
@@ -4393,12 +4387,6 @@ func (s *memoryUserMemoryStore) UpdateUserMemory(_ context.Context, event Messag
 	if event.SenderName != "" {
 		profile.DisplayName = event.SenderName
 	}
-	before := profile.Favorability
-	if update.SetFavorability != nil {
-		profile.Favorability = *update.SetFavorability
-	} else {
-		profile.Favorability += update.FavorabilityDelta
-	}
 	if !update.Administrative {
 		profile.MessageCount++
 		if text := strings.TrimSpace(PlainText(event.Segments)); text != "" {
@@ -4414,51 +4402,8 @@ func (s *memoryUserMemoryStore) UpdateUserMemory(_ context.Context, event Messag
 		}
 		profile.Portrait = MergePortraitTraits(profile.Portrait, update.PortraitTraits, time.Now())
 	}
-	if profile.Favorability != before {
-		source := strings.TrimSpace(update.FavorabilityChangeSource)
-		if source == "" {
-			source = "interaction"
-		}
-		s.favorabilityChanges[event.UserID] = append([]UserFavorabilityChange{{
-			ID:         int64(len(s.favorabilityChanges[event.UserID]) + 1),
-			UserID:     event.UserID,
-			Delta:      profile.Favorability - before,
-			Before:     before,
-			After:      profile.Favorability,
-			Source:     source,
-			Reason:     update.FavorabilityChangeReason,
-			OperatorID: update.FavorabilityChangeOperator,
-			GroupID:    event.GroupID,
-			MessageID:  event.MessageID,
-			CreatedAt:  time.Now().UTC(),
-		}}, s.favorabilityChanges[event.UserID]...)
-	}
 	s.profiles[event.UserID] = profile
 	return profile, nil
-}
-
-// favorabilityChangesBefore 照 SQLite 的语义：新到旧，beforeID>0 只要 id 更小的。
-func (s *memoryUserMemoryStore) favorabilityChangesBefore(userID string, beforeID int64) []UserFavorabilityChange {
-	changes := make([]UserFavorabilityChange, 0, len(s.favorabilityChanges[userID]))
-	for _, change := range s.favorabilityChanges[userID] {
-		if beforeID <= 0 || change.ID < beforeID {
-			changes = append(changes, change)
-		}
-	}
-	sort.SliceStable(changes, func(i, j int) bool { return changes[i].ID > changes[j].ID })
-	return changes
-}
-
-func (s *memoryUserMemoryStore) ListUserFavorabilityChanges(_ context.Context, _, userID string, beforeID int64, limit int) ([]UserFavorabilityChange, error) {
-	changes := s.favorabilityChangesBefore(userID, beforeID)
-	if limit > 0 && len(changes) > limit {
-		changes = changes[:limit]
-	}
-	return changes, nil
-}
-
-func (s *memoryUserMemoryStore) CountUserFavorabilityChanges(_ context.Context, _, userID string, beforeID int64) (int, error) {
-	return len(s.favorabilityChangesBefore(userID, beforeID)), nil
 }
 
 func (s *memoryUserMemoryStore) GetUserMemory(_ context.Context, botProfileID, userID string) (UserMemoryProfile, bool, error) {
@@ -4966,4 +4911,13 @@ func TestBotAliasesIncludePlatformUsername(t *testing.T) {
 	if len(cfg.GroupTriggers) != 1 {
 		t.Fatalf("配置里的触发词被改写：%#v", cfg.GroupTriggers)
 	}
+}
+
+func requestMessagesContain(messages []llm.Message, want string) bool {
+	for _, message := range messages {
+		if strings.Contains(message.Content, want) {
+			return true
+		}
+	}
+	return false
 }

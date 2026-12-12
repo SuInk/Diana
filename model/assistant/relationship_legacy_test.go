@@ -30,8 +30,8 @@ func TestLegacyRomanceFieldsAreIgnored(t *testing.T) {
 	if err := json.Unmarshal([]byte(`{"user_id":"user","favorability":80,"message_count":60,"romance":{"active":true,"since":"2026-08-01T12:00:00Z"}}`), &profile); err != nil {
 		t.Fatal(err)
 	}
-	policy := RelationshipPolicyForConfig(updated, profile, "user")
-	if !reflect.DeepEqual(policy, RelationshipPolicyFor(profile, "owner", "user")) {
+	policy := RelationshipPolicyForConfig(updated, "user")
+	if !reflect.DeepEqual(policy, RelationshipPolicyFor("owner", "user")) {
 		t.Fatalf("legacy state changed relationship policy: %#v", policy)
 	}
 	for name, value := range map[string]any{
@@ -42,7 +42,7 @@ func TestLegacyRomanceFieldsAreIgnored(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if strings.Contains(string(body), "romance") {
+		if strings.Contains(string(body), "romance") || strings.Contains(string(body), "favorability") {
 			t.Fatalf("%s still exposes removed fields: %s", name, body)
 		}
 	}
@@ -50,7 +50,7 @@ func TestLegacyRomanceFieldsAreIgnored(t *testing.T) {
 
 func TestRelationshipToolRejectsRemovedRomanceOperations(t *testing.T) {
 	memory := newMemoryUserMemoryStore()
-	before := UserMemoryProfile{UserID: "user", Favorability: 80, MessageCount: 60}
+	before := UserMemoryProfile{UserID: "user", MessageCount: 60}
 	memory.profiles["user"] = before
 	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.SetUserMemoryStore(memory)
@@ -60,7 +60,7 @@ func TestRelationshipToolRejectsRemovedRomanceOperations(t *testing.T) {
 			t.Fatalf("removed operation %q succeeded", operation)
 		}
 	}
-	if !reflect.DeepEqual(memory.profiles["user"], before) || len(memory.favorabilityChanges["user"]) != 0 {
+	if !reflect.DeepEqual(memory.profiles["user"], before) {
 		t.Fatalf("removed operation changed user data: %#v", memory.profiles["user"])
 	}
 	schema, err := json.Marshal(tool.InputSchema())

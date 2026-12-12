@@ -607,6 +607,10 @@ func TestBotHandlerGroupsPluginDependenciesByPlugin(t *testing.T) {
 	if len(payload.Plugins[assistant.ResolverPluginID]) == 0 {
 		t.Fatalf("resolver group = %#v", payload.Plugins[assistant.ResolverPluginID])
 	}
+	cloud := payload.Plugins[assistant.GroupWordCloudPluginID]
+	if len(cloud) != 1 || cloud[0].Name != "cjk-font" {
+		t.Fatalf("word cloud should only require a CJK font, got %#v", cloud)
+	}
 	browser := payload.Plugins[assistant.BrowserRendererDependencyID]
 	if len(browser) != 2 {
 		t.Fatalf("browser group = %#v", browser)

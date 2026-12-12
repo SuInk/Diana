@@ -612,7 +612,7 @@ func TestNativeToolMappingsForAnthropicAndGemini(t *testing.T) {
 	}
 	messages := []Message{
 		{Role: RoleAssistant, ToolCalls: []ToolCall{{ID: "call-1", Name: definition.Name, Arguments: map[string]any{"operation": "get"}}}},
-		{Role: RoleTool, ToolCallID: "call-1", ToolName: definition.Name, Content: `{"favorability":10}`},
+		{Role: RoleTool, ToolCallID: "call-1", ToolName: definition.Name, Content: `{"message_count":10}`},
 	}
 	if converted := anthropicMessages(messages, []ToolDefinition{definition}); len(converted) != 2 {
 		t.Fatalf("anthropic messages=%#v", converted)

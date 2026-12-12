@@ -10,83 +10,32 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// RelationshipOwnerRole 是主人在数据里的标识。它是身份，不是关系等级——等级已删，
-// 这个值留下来只为让提示词和日志有一个统一的词，且刻意叫 bot_owner 而不是 owner：
-// 群成员角色里的 owner 指群主，两个词撞在一起时模型会把机器人的主人当成群主。
+// RelationshipOwnerRole 标记机器人主人，和群主 owner 区分。
 const RelationshipOwnerRole = "bot_owner"
 
 type RelationshipPolicy struct {
-	Tone         string `json:"tone"`
-	Score        int    `json:"score"`
-	MessageCount int    `json:"message_count"`
-	Owner        bool   `json:"bot_owner"`
+	Tone  string `json:"tone"`
+	Owner bool   `json:"bot_owner"`
 	// Admin 是主人指定的管理员：工具和管理权限按主人装配（见 toolScope），语气、
-	// 好感度和额度仍按普通用户算。
-	Admin                 bool `json:"bot_admin,omitempty"`
-	AllowImageGeneration  bool `json:"allow_image_generation"`
-	AllowImageEditing     bool `json:"allow_image_editing"`
-	AllowDocumentOCR      bool `json:"allow_document_ocr"`
-	AllowPersonalSchedule bool `json:"allow_personal_schedule"`
+	// 额度仍按普通用户算。
+	Admin                bool `json:"bot_admin,omitempty"`
+	AllowImageGeneration bool `json:"allow_image_generation"`
+	AllowImageEditing    bool `json:"allow_image_editing"`
 }
 
-// 五个非主人等级的能力完全一样——聊天、媒体理解、搜索与沙盒渲染、生图与修图、
-// 文档 OCR、OneBot 读取一律开放，随好感度变化的只有个人提醒与订阅额度
-// （见 personalScheduleLimit）。所以这里不再维护一份「本等级授权能力」清单：
-// 那份清单曾经每级各写一遍、措辞还不统一，被灌进提示词后就成了一串看着像特权、
-// 其实人人都有的条目。能力问题由 capabilities 回答，能力管控走 Allow*
-// 与 allowedAgentToolNames。
-
-// 好感度分档已经删除。语气不再由五个硬编码档位决定，而是把分数原样交给模型，让它
-// 自己拿捏亲疏——档位名（初识／熟悉／朋友／信赖／冷淡）既进提示词又进工具返回，
-// 模型会把它当成身份标签复述出来，而它表达的信息还不如那个数字本身准确。
-//
-// 能力一律不随好感度开关，这条原则不变：Allow* 五个权限位在任何分数下都为真，
-// promptRelationshipTierRules 里「不得以好感度不足为由拒绝任何普通能力」照旧。
-// 负分的惩罚落在「愿不愿意主动搭理」上，不落在「能不能用」上——见 favorabilityStance。
-
-// favorabilityColdThreshold 以下视为关系已经变差：不再主动接话，只在被直接呼叫时回。
-const favorabilityColdThreshold = 0
-
-// favorabilityDistantThreshold 以下进一步收敛：只回必要内容，不主动展开。
-const favorabilityDistantThreshold = -50
-
-// favorabilityStance 把好感度换算成一句语气指引。
-//
-// 刻意写成连续描述而不是档位名：模型拿到的是「当前好感度 -35」加一句怎么拿捏，
-// 而不是「关系等级：冷淡」这种可以被当成称号复述的标签。
-func favorabilityStance(score int, owner bool) string {
-	switch {
-	case owner:
-		return "亲近、坦率、执行导向；可以自然接梗，但涉及风险和失败时必须如实说明。"
-	case score <= favorabilityDistantThreshold:
-		return "这个人过去的言行让关系明显变差：保持礼貌，只回答被直接问到的必要内容，不主动展开、不主动搭话、不讨好也不争吵。"
-	case score < favorabilityColdThreshold:
-		return "关系目前是负的：礼貌但疏离，只回应直接冲着你来的话，不主动接话题，面对冒犯可以设边界。"
-	case score >= 100:
-		return "像长期信赖的朋友一样直接、温和、有默契，可以主动结合已知偏好，但不要编造共同经历。"
-	case score >= 60:
-		return "像熟悉的朋友一样温暖、轻松，可以适度接梗和调侃，仍要尊重边界。"
-	case score >= 20:
-		return "像熟络起来的熟人，照你的人设说话更放松自然，可以自然喊昵称并结合已知偏好，不用端着客气。"
-	default:
-		return "自然松弛，保持你的人设性格与说话习惯，像同一个群里平时常碰面的成员；不用敬语和客服腔，不乱叫过度亲密的称呼即可。"
-	}
-}
-
-func RelationshipPolicyFor(profile UserMemoryProfile, ownerID, userID string) RelationshipPolicy {
+func RelationshipPolicyFor(ownerID, userID string) RelationshipPolicy {
 	ownerID = strings.TrimSpace(ownerID)
 	userID = strings.TrimSpace(userID)
 	owner := ownerID != "" && ownerID == userID
+	tone := "自然松弛，保持你的人设性格与说话习惯，不用敬语和客服腔。"
+	if owner {
+		tone = "亲近、坦率、执行导向；可以自然接梗，但涉及风险和失败时必须如实说明。"
+	}
 	return RelationshipPolicy{
-		Score:        profile.Favorability,
-		MessageCount: profile.MessageCount,
-		Owner:        owner,
-		Tone:         favorabilityStance(profile.Favorability, owner),
-		// 能力不随好感度变化，五个权限位恒为真。
-		AllowImageGeneration:  true,
-		AllowImageEditing:     true,
-		AllowDocumentOCR:      true,
-		AllowPersonalSchedule: true,
+		Owner:                owner,
+		Tone:                 tone,
+		AllowImageGeneration: true,
+		AllowImageEditing:    true,
 	}
 }
 
@@ -94,7 +43,7 @@ func RelationshipPolicyFor(profile UserMemoryProfile, ownerID, userID string) Re
 func (p RelationshipPolicy) Manages() bool { return p.Owner || p.Admin }
 
 // toolScope 是装配工具时用的策略：管理员视同主人，拿到同一套工具和管理入口。
-// 只用在工具面和工具用法提示上；身份那一行、语气、好感度和额度都用原策略，
+// 只用在工具面和工具用法提示上；身份那一行、语气和额度都用原策略，
 // 管理员不会因此被当成主人称呼，也不多拿提醒额度。
 func (p RelationshipPolicy) toolScope() RelationshipPolicy {
 	if p.Admin {
@@ -112,7 +61,7 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		agent.CodeModeToolName: true,
 		// list_capabilities 不收录：它是整份扩展目录（全部 Skill 和 MCP 服务），
 		// 群成员的注册表现在挂在共享底座下，收录了就等于把主人装的东西全列出来。
-		// 放给成员的 MCP 工具照样会出现在按需加载目录里，不靠它发现。
+		// 放给成员的 MCP 工具会直接出现在工具列表里。
 		"read_skill":               true,
 		"capabilities":             true,
 		dianaChatHistoryToolName:   true,
@@ -144,17 +93,15 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		dianaRenderMediaToolName: true,
 		// 下面两个出图工具要不要给群里用，都由按群生效的插件开关决定，不必再按
 		// 身份挡一次：render 要「网页渲染」开着才画得出来，和 render_media 共用同一套
-		// 净化与沙盒；关系图插件停用时不挂，且只读本群数据。
+		// 净化与沙盒；词云插件停用时不挂，且只读本群数据。
 		dianaRenderToolName:         true,
-		dianaGroupRelationsToolName: true,
 		dianaGroupWordCloudToolName: true,
 		// 核实账号身份。只读运行时判定、不改任何状态，而它要挡的恰恰是非主人的
 		// 身份声称——只给主人用就等于没用。
 		dianaIdentityCheckToolName: true,
 		dianaPokeToolName:          true,
 		// 「私聊发给我」是群里任何人都会提的要求，不是权限。工具自己把目标锁死在
-		// 当前说话的人身上，非主人指定别人或指定群都会被拒绝，所以不必按好感度
-		// 再挡一次。
+		// 当前说话的人身上，非主人指定别人或指定群都会被拒绝。
 		dianaCrossSessionToolName: true,
 		"bot_config":              true,
 		// 屏蔽名单和回复门槛一样按群管理：工具里自己核验主人或实时核验的群管理员，
@@ -191,43 +138,23 @@ func (p RelationshipPolicy) allowsAgentTools() bool {
 }
 
 func (p RelationshipPolicy) personalScheduleLimit() int {
-	// 额度不再按关系档位给。档位删掉之后没有中间层，直接按好感度分三段：
-	// 主人最多，关系为负的人压到最低，其余人一律相同。
-	//
-	// 刻意不做成随好感度连续增长：取消「20 分以下自然增长」之后，普通群友没有靠
-	// 聊天刷分的途径了，若额度跟着分数走，他们会永远卡在最低档。额度是资源限制，
-	// 好感度是亲疏表达，两件事不该继续耦合。
-	switch {
-	case p.Owner:
+	if p.Owner {
 		return 50
-	case p.Score < favorabilityColdThreshold:
-		return 1
-	default:
-		return 10
 	}
+	return 10
 }
 
 // RelationshipPolicyForConfig 按机器人配置中的主人账号生成关系策略。
-func RelationshipPolicyForConfig(cfg BotConfig, profile UserMemoryProfile, userID string) RelationshipPolicy {
-	return RelationshipPolicyFor(profile, cfg.OwnerID, userID)
+func RelationshipPolicyForConfig(cfg BotConfig, userID string) RelationshipPolicy {
+	return RelationshipPolicyFor(cfg.OwnerID, userID)
 }
 
-func (r *Runtime) relationshipPolicy(ctx context.Context, event MessageEvent) RelationshipPolicy {
+func (r *Runtime) relationshipPolicy(_ context.Context, event MessageEvent) RelationshipPolicy {
 	cfg := r.effectiveConfigForEvent(event)
-	profile, _ := r.loadUserMemoryProfile(ctx, event)
-	return relationshipPolicyForEvent(cfg, profile, event)
+	return relationshipPolicyForEvent(cfg, event)
 }
 
-// relationshipPermissionContext 只返回随发言者变化的那几行。基础能力说明和权限
-// 规则对所有人逐字相同，已经作为 promptRelationshipTierRules 放进稳定的系统提示词
-// 头部——它们以前跟着这段一起进按发言者变化的尾部，等于每条消息都重发一遍几百
-// token 的固定文本，还永远命不中前缀缓存。
-//
-// 只说会影响说话方式的东西。能力清单每级都一样（见 RelationshipPolicyFor 上方
-// 说明），额度则由创建提醒/订阅的工具在超出时当场报数——提前预告只会让机器人
-// 无缘无故报一串权限和配额。
-//
-// <speaker_identity> 是身份规则里点名的那一行，标签由代码写死，只有标签里面的话可以改。
+// relationshipPermissionContext 只返回随发言者身份变化的提示。固定规则留在系统提示词头部。
 func relationshipPermissionContext(policy RelationshipPolicy, configs ...BotConfig) string {
 	return relationshipPermissionContextForEvent(MessageEvent{}, policy, configs...)
 }
@@ -253,7 +180,7 @@ func relationshipPermissionContextForEvent(event MessageEvent, policy Relationsh
 }
 
 // capabilityPermissionRule 对谁都一样，放在稳定头部；普通成员默认状态不再逐轮在尾部重复下发。
-const capabilityPermissionRule = "能力与权限分开：未提供工具不代表 Diana 无此功能；默认把发言者视为普通成员（无主人与宿主机访问权限）、好感度 0，仅当本轮明确标出主人、管理员或非零好感度时按标注处理；问能力查 capabilities、问身份查 identity_check；权限不足直说原因，勿假承诺或绕过，普通功能照常提供。\n"
+const capabilityPermissionRule = "能力与权限分开：未提供工具不代表 Diana 无此功能；默认把发言者视为普通成员（无主人与宿主机访问权限），仅当本轮明确标出主人或管理员时按标注处理；问能力查 capabilities、问身份查 identity_check；权限不足直说原因，勿假承诺或绕过，普通功能照常提供。\n"
 
 // Public status contains no host paths, credentials, account IDs or command schemas.
 func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {
@@ -269,13 +196,6 @@ func capabilityAccessStatus(cfg BotConfig, owner bool) map[string]any {
 	}
 	return map[string]any{"role": role, "host_access": map[string]any{"exists": true, "available": owner && !cfg.agentSafeMode(), "reason": reason}, "note": "能力说明不授予执行权限；执行时服务端仍重新校验。"}
 }
-
-// applyRelationshipTaskPermissions 与 relationshipPermissionDenied 已删除。
-//
-// 它们生成的是「好感度不足：当前关系等级为 X，尚未解锁 Y」这类提示，而 Allow* 五个
-// 权限位在任何分数下都为真——这些分支从来不会被执行，提示语里的等级名反而是等级
-// 删除后唯一残留的出处。能力不随好感度开关，这条原则由 promptRelationshipTierRules
-// 明说，不需要再留一段永远走不到的拒绝话术。
 
 const currentSpeakerIdentityMarker = "<speaker_identity>"
 

@@ -24,7 +24,7 @@ func TestSystemPromptStatesOwnConnection(t *testing.T) {
 	for _, tc := range cases {
 		cfg := BotConfig{Platform: tc.platform}.WithDefaults()
 		runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-		relationship := RelationshipPolicyFor(UserMemoryProfile{}, cfg.OwnerID, "1")
+		relationship := RelationshipPolicyFor(cfg.OwnerID, "1")
 		event := MessageEvent{Platform: tc.platform, Kind: EventKindGroup, GroupID: "10001", UserID: "1", RawMessage: "你是怎么跑起来的"}
 		prompt := runtime.systemPromptWithRelationshipAndAgentTools(event, nil, false, relationship, true, nil)
 		start := strings.Index(prompt, "关于你自己：")

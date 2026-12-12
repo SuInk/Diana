@@ -780,7 +780,7 @@ type BotConfig struct {
 	BotAccount              string `json:"bot_account,omitempty"`
 	OwnerID                 string `json:"owner_id,omitempty"`
 	// AdminIDs 是主人另外指定的管理员账号：拿到全部管理权限（宿主命令、插件、配置、
-	// 扩展等），但不继承好感度、人设、通知和额度这些主人关系，也不能增减管理员。
+	// 扩展等），但不继承人设、通知和额度这些主人关系，也不能增减管理员。
 	AdminIDs              []string `json:"admin_ids,omitempty"`
 	OwnerLoginEnabled     bool     `json:"owner_login_enabled,omitempty"`
 	OwnerLLMConfigEnabled *bool    `json:"owner_llm_config_enabled,omitempty"`

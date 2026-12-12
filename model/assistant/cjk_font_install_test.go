@@ -83,7 +83,7 @@ func TestCJKFontCacheRecoversAfterMissingFontIsInstalled(t *testing.T) {
 	if _, got, err := LoadCJKFont(); err != nil || got != path {
 		t.Fatalf("missing-font result cached permanently: %q %v", got, err)
 	}
-	html, fontFiles, err := prepareRenderFontHTML(context.Background(), "<!doctype html><html><head></head><body>关系图</body></html>")
+	html, fontFiles, err := prepareRenderFontHTML(context.Background(), "<!doctype html><html><head></head><body>"+string(cjkFontProbeRunes)+"</body></html>")
 	if err != nil || !strings.Contains(html, "diana-font-0.ttf") || len(fontFiles) != 1 {
 		t.Fatalf("private font not embedded for Chrome: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestCJKFontInstallAndScreenshotIntegration(t *testing.T) {
 	if !dep.Available {
 		t.Fatalf("font unavailable after install: %+v", dep)
 	}
-	html, fontFiles, err := prepareRenderFontHTML(ctx, `<!doctype html><html><head><meta charset="utf-8"></head><body style="background:white;color:#123;padding:12px;font-size:22px"><h2>中文字体下载验证成功</h2><p>关系图、机器人、网页截图</p></body></html>`)
+	html, fontFiles, err := prepareRenderFontHTML(ctx, `<!doctype html><html><head><meta charset="utf-8"></head><body style="background:white;color:#123;padding:12px;font-size:22px"><h2>中文字体下载验证成功</h2><p>词云、机器人、网页截图</p></body></html>`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,7 +140,7 @@ func TestCJKFontInstallAndScreenshotIntegration(t *testing.T) {
 	if inkInHeader(decodePNG(t, raw)) < 100 {
 		t.Fatal("font screenshot contains no rendered text")
 	}
-	raster, err := RenderGroupRelationPNG(relationTestGraph(), "中文字体下载验证成功", "近 7 天", 12, nil)
+	raster, err := RenderGroupWordCloudPNG(GroupWordCloud{Words: []GroupWordCloudWord{{Text: "中文", Count: 3}, {Text: "词云", Count: 2}}})
 	if err != nil {
 		t.Fatal(err)
 	}

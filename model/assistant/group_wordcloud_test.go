@@ -157,3 +157,24 @@ func TestGroupWordCloudToolPagesWordsWithoutResending(t *testing.T) {
 		t.Fatalf("分页 = %s", partial)
 	}
 }
+
+func TestWordCloudRangeParsing(t *testing.T) {
+	now := time.Unix(1_700_000_000, 0)
+	cases := map[string]string{"": "7d", "7d": "7d", "24h": "24h", "1d": "24h", "30d": "30d", "ALL": "all"}
+	for input, want := range cases {
+		if got := normalizeWordCloudRange(input); got != want {
+			t.Fatalf("normalizeWordCloudRange(%q) = %q, want %q", input, got, want)
+		}
+	}
+	if _, ok := wordCloudRangeSince("nonsense", now); ok {
+		t.Fatal("非法区间应当被拒绝")
+	}
+	// all 表示不设起点，扫全部历史。
+	since, ok := wordCloudRangeSince("all", now)
+	if !ok || !since.IsZero() {
+		t.Fatalf("all = %v / %v", since, ok)
+	}
+	if since, ok := wordCloudRangeSince("24h", now); !ok || now.Sub(since) != 24*time.Hour {
+		t.Fatalf("24h = %v / %v", since, ok)
+	}
+}

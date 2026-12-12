@@ -97,13 +97,9 @@ func (p *usageMockLLMProvider) Generate(_ context.Context, req llm.GenerateReque
 func TestMergedShortWindowMultiSpeakerBatchWritesLedger(t *testing.T) {
 	store := &testLedgerMemoryStore{testStructuredMemoryStore: &testStructuredMemoryStore{}}
 	userMem := newMemoryUserMemoryStore()
-	userMem.profiles["u1"] = UserMemoryProfile{UserID: "u1", Favorability: 10, MessageCount: 3}
-	userMem.profiles["u2"] = UserMemoryProfile{UserID: "u2", Favorability: 20, MessageCount: 5}
+	userMem.profiles["u1"] = UserMemoryProfile{UserID: "u1", MessageCount: 3}
+	userMem.profiles["u2"] = UserMemoryProfile{UserID: "u2", MessageCount: 5}
 
-	src0 := 0
-	src1 := 1
-	_ = src0
-	_ = src1
 	provider := &usageMockLLMProvider{
 		model: "gemini-3-flash",
 		usage: llm.Usage{InputTokens: 1820, CachedInputTokens: 1400, OutputTokens: 210, TotalTokens: 2030},
@@ -126,27 +122,7 @@ func TestMergedShortWindowMultiSpeakerBatchWritesLedger(t *testing.T) {
 					"retention_days": 0
 				}
 			],
-			"relationships": [
-				{
-					"user_id": "u1",
-					"source_index": 0,
-					"should_update": false,
-					"delta": 0,
-					"confidence": 0.95,
-					"reason": "日常分享宠物情况"
-				},
-				{
-					"user_id": "u2",
-					"source_index": 1,
-					"should_update": true,
-					"delta": 2,
-					"confidence": 0.94,
-					"reason": "真诚感谢机器人帮忙排查配置",
-					"portrait": [
-						{"field": "occupation", "value": "做运维工程师", "evidence": "平时管 K8s 集群", "source": "stated", "confidence": 0.96}
-					]
-				}
-			],
+			"mood_delta": 2,
 			"thread": "群里刚聊完年糕打疫苗，Bob 正在核对 K8s 部署配置。"
 		}`,
 	}
@@ -178,7 +154,7 @@ func TestMergedShortWindowMultiSpeakerBatchWritesLedger(t *testing.T) {
 	if provider.calls != 1 {
 		t.Fatalf("expected 1 merged LLM call for multi-speaker session batch, got %d", provider.calls)
 	}
-	if got := userMem.profiles["u2"]; got.Favorability != 22 || len(got.Portrait) != 0 {
+	if got := userMem.profiles["u2"]; got.MessageCount != 5 || len(got.Portrait) != 0 {
 		t.Fatalf("u2 profile = %#v", got)
 	}
 	if len(store.ledgers) != 1 {
@@ -191,7 +167,7 @@ func TestMergedShortWindowMultiSpeakerBatchWritesLedger(t *testing.T) {
 	if rec.Model != "gemini-3-flash" || rec.InputTokens != 1820 || rec.CachedInputTokens != 1400 || rec.OutputTokens != 210 {
 		t.Fatalf("ledger token usage = %#v", rec)
 	}
-	if len(rec.Participants) != 2 || len(rec.MemoryChanges) != 2 || len(rec.PortraitChanges) != 0 || len(rec.FavorabilityChanges) != 1 || rec.MoodDelta != 2 {
+	if len(rec.Participants) != 2 || len(rec.MemoryChanges) != 2 || len(rec.PortraitChanges) != 0 || rec.MoodDelta != 2 {
 		t.Fatalf("ledger details = %#v", rec)
 	}
 }

@@ -14,17 +14,16 @@ import (
 	"testing"
 )
 
-// 多台机器人时，主人改别人的好感度必须改到本机那一行。以前手拼的事件漏了
-// ProfileID，写落进空归属，工具报「已更新为 50」，读回来还是 -23。
-func TestRelationshipSetWritesToCurrentBotProfile(t *testing.T) {
+// 多台机器人时，主人修改别人的画像必须改到本机那一行。
+func TestPortraitSetWritesToCurrentBotProfile(t *testing.T) {
 	memory := newMemoryUserMemoryStore()
-	memory.profiles["20002"] = UserMemoryProfile{BotProfileID: "bot-a", UserID: "20002", Favorability: -23, MessageCount: 40}
+	memory.profiles["20002"] = UserMemoryProfile{BotProfileID: "bot-a", UserID: "20002", MessageCount: 40}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{{ID: "bot-a", OwnerID: "20001"}, {ID: "bot-b", OwnerID: "20009"}}})
 	runtime.SetUserMemoryStore(memory)
 	tool := newDianaRelationshipTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "20001", ProfileID: "bot-a"})
 
-	raw, err := tool.Run(context.Background(), map[string]any{"operation": "set", "target_user_id": "20002", "value": 50})
+	raw, err := tool.Run(context.Background(), map[string]any{"operation": "portrait_set", "target_user_id": "20002", "portrait_field": "interest", "portrait_value": "打羽毛球"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -32,10 +31,10 @@ func TestRelationshipSetWritesToCurrentBotProfile(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatal(err)
 	}
-	if result.Target == nil || result.Target.Favorability != 50 {
+	if result.Target == nil || len(result.Target.Portrait) != 1 {
 		t.Fatalf("snapshot after set = %#v", result.Target)
 	}
-	if got := memory.profiles["20002"]; got.Favorability != 50 || got.BotProfileID != "bot-a" {
+	if got := memory.profiles["20002"]; len(got.Portrait) != 1 || got.MessageCount != 40 || got.BotProfileID != "bot-a" {
 		t.Fatalf("stored profile = %#v", got)
 	}
 }
@@ -61,22 +60,20 @@ func TestSaveUserMemoryRefusesUnscopedWriteWithSeveralBots(t *testing.T) {
 
 // 主人替别人建 RSS 订阅，额度按对方算，和周期查询、一次性提醒一个口径。
 func TestRSSWatchCreateForOtherUserUsesTargetQuota(t *testing.T) {
-	memory := newMemoryUserMemoryStore()
-	memory.profiles["20002"] = UserMemoryProfile{UserID: "20002", Favorability: -5}
-	store := &stubReminderStore{items: []Reminder{
-		{ID: "daily", Kind: ReminderKindQuery, OwnerID: "20002", UserID: "20002", IntervalSeconds: 86400},
-	}}
+	store := &stubReminderStore{}
+	for i := 0; i < 10; i++ {
+		store.items = append(store.items, Reminder{ID: itoa(i + 1), Kind: ReminderKindQuery, OwnerID: "20002", UserID: "20002", IntervalSeconds: 86400})
+	}
 	runtime := NewRuntime(BotConfig{OwnerID: "20001"}, nilChannel{}, NewPluginManager(), nil, store, nil, nil)
-	runtime.SetUserMemoryStore(memory)
 	tool := newDianaRSSWatchTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "30001", UserID: "20001"})
 
 	_, err := tool.Run(context.Background(), map[string]any{"operation": "create", "target_user_id": "20002", "feed_url": "https://example.com/feed.xml", "judge_prompt": "有新文章就说"})
-	if err == nil || !strings.Contains(err.Error(), "最多可创建 1 个") {
-		t.Fatalf("create for cold target err = %v, want target's quota of 1", err)
+	if err == nil || !strings.Contains(err.Error(), "最多可创建 10 个") {
+		t.Fatalf("create for member err = %v, want target's quota of 10", err)
 	}
 }
 
-// 名额跟好感度一样按机器人分：在 A 上建的任务不占 B 的名额，没归属的老任务两边都算。
+// 名额按机器人分：在 A 上建的任务不占 B 的名额，没归属的老任务两边都算。
 func TestRecurringQuotaIsCountedPerBot(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{{ID: "bot-a"}, {ID: "bot-b"}}})

@@ -63,16 +63,15 @@ func TestParticipationDecisionRoundTrips(t *testing.T) {
 // 正文却是空的。不论异步还是回复前同步跑，都归后台生成。
 func TestTextPurposesStayOffIntent(t *testing.T) {
 	writers := map[string]string{
-		PurposeRSSWatchJudge:        llm.GroupBackground,
-		PurposeQQJoinReview:         llm.GroupBackground,
-		PurposeMemoryExtract:        llm.GroupBackground,
-		PurposeMemorySummary:        llm.GroupBackground,
-		PurposeRelationshipEvaluate: llm.GroupBackground,
-		PurposeContextSummary:       llm.GroupBackground,
-		PurposeDirectReplyTopic:     llm.GroupBackground,
-		PurposeErrorNotice:          llm.GroupBackground,
-		PurposeReplySuppression:     llm.GroupBackground,
-		PurposeQQFeedbackReply:      llm.GroupBackground,
+		PurposeRSSWatchJudge:    llm.GroupBackground,
+		PurposeQQJoinReview:     llm.GroupBackground,
+		PurposeMemoryExtract:    llm.GroupBackground,
+		PurposeMemorySummary:    llm.GroupBackground,
+		PurposeContextSummary:   llm.GroupBackground,
+		PurposeDirectReplyTopic: llm.GroupBackground,
+		PurposeErrorNotice:      llm.GroupBackground,
+		PurposeReplySuppression: llm.GroupBackground,
+		PurposeQQFeedbackReply:  llm.GroupBackground,
 	}
 	for purpose, want := range writers {
 		if got := ModelBindingGroupOf(purpose); got != want {

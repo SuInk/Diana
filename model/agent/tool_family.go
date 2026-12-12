@@ -43,9 +43,6 @@ type ToolFamilyMember struct {
 	FixedOptional bool
 	// Summary 不为空时代替成员自己的说明，用在一个成员摊成几个动作的时候。
 	Summary string
-	// ExposeParams 非空时，族对外暴露的 JSON Schema 只收录这里列出的高频参数，
-	// 避免把冷门参数全部平铺进每轮请求的工具定义；分发执行时仍按成员完整 schema 放行。
-	ExposeParams []string
 	// ParamNames 是成员字段到族字段的映射，用于区分同名但类型不同的参数。
 	ParamNames map[string]string
 }
@@ -188,12 +185,11 @@ func (r *ToolRegistry) familyTool(name string) (Tool, bool) {
 			continue
 		}
 		tool.members = append(tool.members, toolFamilyResolved{
-			action:       member.Action,
-			tool:         target,
-			fixed:        member.Fixed,
-			summary:      member.Summary,
-			exposeParams: member.ExposeParams,
-			paramNames:   member.ParamNames,
+			action:     member.Action,
+			tool:       target,
+			fixed:      member.Fixed,
+			summary:    member.Summary,
+			paramNames: member.ParamNames,
 		})
 	}
 	if len(tool.members) == 0 {
@@ -221,12 +217,11 @@ func (r *ToolRegistry) familyPolicyDenied(name string) bool {
 }
 
 type toolFamilyResolved struct {
-	action       string
-	tool         Tool
-	fixed        map[string]any
-	summary      string
-	exposeParams []string
-	paramNames   map[string]string
+	action     string
+	tool       Tool
+	fixed      map[string]any
+	summary    string
+	paramNames map[string]string
 }
 
 func familyParamName(paramNames map[string]string, name string) string {
@@ -362,23 +357,11 @@ func (t *toolFamilyTool) InputSchema() map[string]any {
 		actions     []string
 	}
 	uses := map[string][]*usage{}
-	hasHiddenParams := false
 	for _, member := range t.members {
 		actions = append(actions, member.action)
 		fields, _ := memberSchema(member.tool)["properties"].(map[string]any)
-		var exposed map[string]bool
-		if len(member.exposeParams) > 0 {
-			exposed = make(map[string]bool, len(member.exposeParams))
-			for _, p := range member.exposeParams {
-				exposed[p] = true
-			}
-		}
 		for name, definition := range fields {
 			if _, fixed := member.fixed[name]; fixed || name == toolFamilyActionField {
-				continue
-			}
-			if exposed != nil && !exposed[name] {
-				hasHiddenParams = true
 				continue
 			}
 			name = familyParamName(member.paramNames, name)
@@ -428,15 +411,7 @@ func (t *toolFamilyTool) InputSchema() map[string]any {
 		"enum":        actions,
 		"description": "动作名",
 	}
-	schema := map[string]any{
-		"type":       "object",
-		"required":   []string{toolFamilyActionField},
-		"properties": properties,
-	}
-	if !hasHiddenParams {
-		schema["additionalProperties"] = false
-	}
-	return schema
+	return toolObjectSchema([]string{toolFamilyActionField}, properties)
 }
 
 // mergeFamilyPropertySchema 合并工具族里多个成员同名参数的约束（enum / maximum / minimum）：
@@ -676,6 +651,10 @@ func (r *ToolRegistry) normalizeFamilyCall(name string, input map[string]any) (s
 		return r.redirectFamilyCall(family, dropNullInputs(out))
 	}
 	if family, _, ok := r.familyOfMember(name); ok {
+		// PresentedNames 遇到同名的真实工具时保留成员原名，执行时也不能把调用改投给它。
+		if _, conflict := r.getRegistered(family.Name); conflict {
+			return name, input
+		}
 		if _, presented := r.familyTool(family.Name); !presented {
 			return name, input
 		}

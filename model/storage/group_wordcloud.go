@@ -12,7 +12,7 @@ import (
 	"github.com/SuInk/diana/model/assistant"
 )
 
-// groupWordCloudScanLimit 和关系图同一个道理：词频的头部在几万条上就稳定了。
+// groupWordCloudScanLimit 限制一次扫描的消息数：词频的头部在几万条上就稳定了。
 const groupWordCloudScanLimit = 30000
 
 // GroupWordCloudFor 统计一个群一段时间内的高频词。机器人自己的发言（outbound

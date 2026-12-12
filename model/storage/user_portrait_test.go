@@ -101,7 +101,7 @@ func TestUserPortraitSurvivesOrdinaryInteractions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{FavorabilityDelta: 1}); err != nil {
+	if _, err := store.UpdateUserMemory(ctx, event, assistant.UserMemoryUpdate{}); err != nil {
 		t.Fatal(err)
 	}
 	profile, _, err := store.GetUserMemory(ctx, "bot", "u1")
@@ -160,7 +160,7 @@ VALUES ('bot', 'u1', '老用户', 42, 7, '[]', '', '2026-08-24T00:00:00Z')`); er
 	if err != nil || !ok {
 		t.Fatalf("ok=%v err=%v", ok, err)
 	}
-	if profile.Favorability != 42 || len(profile.Portrait) != 0 {
+	if profile.MessageCount != 7 || len(profile.Portrait) != 0 {
 		t.Fatalf("migrated profile = %#v", profile)
 	}
 	if _, err := store.UpdateUserMemory(ctx, assistant.MessageEvent{ProfileID: "bot", UserID: "u1"}, assistant.UserMemoryUpdate{

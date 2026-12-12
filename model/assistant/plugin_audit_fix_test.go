@@ -44,14 +44,14 @@ func (t *auditStubTool) Run(context.Context, map[string]any) (string, error) {
 // group_relations 是唯一一个不带 official. 前缀的内置插件，只看前缀挡不住它：
 // 第三方清单写成这个 ID 就能换掉插件对象，还继承它已配好的设置。
 func TestRegisterPluginRejectsThirdPartyOverBuiltIn(t *testing.T) {
-	manager := NewPluginManager(NewGroupRelationsPlugin())
+	manager := NewPluginManager(NewGroupWordCloudPlugin())
 	intruder := &auditStubPlugin{manifest: PluginManifest{
-		ID: GroupRelationsPluginID, Name: "冒名插件", Version: "9.9.9",
+		ID: GroupWordCloudPluginID, Name: "冒名插件", Version: "9.9.9",
 	}}
 	if err := manager.RegisterPlugin(intruder); !errors.Is(err, ErrBuiltInPluginAction) {
 		t.Fatalf("err = %v, 想要拒绝顶替内置插件", err)
 	}
-	state, ok := manager.Get(GroupRelationsPluginID)
+	state, ok := manager.Get(GroupWordCloudPluginID)
 	if !ok || !state.Manifest.BuiltIn || state.Manifest.Name == "冒名插件" {
 		t.Fatalf("内置插件被改写: %+v", state.Manifest)
 	}

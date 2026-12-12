@@ -527,45 +527,87 @@ func deniedToolError(name string) error {
 	return fmt.Errorf("工具 %q 当前会话没有权限使用：它只对主人开放，或者没有对群成员开放。不要重试，直接说明这件事需要主人来做", name)
 }
 
+// unwrapExecute 只解开旧的 tools_execute 信封。延迟模式和原生模式共用同一份格式校验，
+// 解开的目标仍须通过当前注册表、参数和操作权限检查。
+func (r *ToolRegistry) unwrapExecute(action llmAction) (llmAction, error) {
+	// 有的模型把 input 对象额外 JSON 编码了一次。只拆这一层封装，随后
+	// 仍校验分发信封、工具权限和目标 schema；保留原调用供协议续接。
+	if raw, ok := action.Input["input"].(string); ok && json.Valid([]byte(raw)) {
+		var input map[string]any
+		if err := decoderFromString(raw).Decode(&input); err == nil && input != nil {
+			action.Input = cloneDeferredInput(action.Input).(map[string]any)
+			action.Input["input"] = input
+		}
+	}
+	// 也有模型把工具名写进了 input 里（{"input": {"name": "chat_history", ...}}），
+	// 线上 devin/swe-2 一轮里连犯三次直到放弃。信封只缺 name、input 里的 name 正好
+	// 是注册过的工具时才挪出来；目标工具自己的 name 参数不会被这样误拆，因为
+	// 正常调用的信封本来就带着 name。
+	if _, hasName := action.Input["name"]; !hasName && len(action.Input) == 1 {
+		if inner, ok := action.Input["input"].(map[string]any); ok {
+			if name, ok := inner["name"].(string); ok {
+				if _, exists := r.Get(strings.TrimSpace(name)); exists {
+					lifted := cloneDeferredInput(inner).(map[string]any)
+					delete(lifted, "name")
+					action.Input = map[string]any{"name": strings.TrimSpace(name), "input": lifted}
+				}
+			}
+		}
+	}
+	if err := validateToolInput(executeInputSchema(), action.Input); err != nil {
+		return action, executeEnvelopeError(action.Input, err)
+	}
+	name := strings.TrimSpace(action.Input["name"].(string))
+	input, ok := action.Input["input"].(map[string]any)
+	if !ok {
+		return action, fmt.Errorf("input 必须是 JSON 对象")
+	}
+	action.Tool, action.Input = name, cloneDeferredInput(input).(map[string]any)
+	return action, nil
+}
+
+// nativeAction 统一处理模型和历史记录中的原生调用与旧信封。始终按当前注册表和定义
+// 校验，不保存加载状态。族工具在分发给具体成员时还会核对该动作自己的参数。
+func (r *ToolRegistry) nativeAction(action llmAction) (llmAction, error) {
+	action.Tool = strings.TrimSpace(action.Tool)
+	if _, registered := r.getRegistered(action.Tool); action.Tool == ToolsExecuteToolName && !registered {
+		var err error
+		action, err = r.unwrapExecute(action)
+		if err != nil {
+			return action, err
+		}
+	} else {
+		// 工具可能原地补参数，不能影响供应商续接或再次渲染的历史。
+		action.Input = cloneDeferredInput(action.Input).(map[string]any)
+	}
+	action.Tool, action.Input = r.normalizeFamilyCall(action.Tool, action.Input)
+	tool, ok := r.Get(action.Tool)
+	if !ok || action.Tool == finalizeToolName {
+		if r.PolicyDenied(action.Tool) {
+			return action, r.denialError(action.Tool)
+		}
+		return action, fmt.Errorf("工具 %q 当前不可用，请从本轮工具列表里直接选择", action.Tool)
+	}
+	if schema := memberSchema(tool); schema != nil {
+		action.Input = coerceToolInputArrays(schema, action.Input)
+		if err := validateToolInput(schema, action.Input); err != nil {
+			return action, fmt.Errorf("工具 %q 参数不对：%w", action.Tool, err)
+		}
+	}
+	return action, nil
+}
+
 // dispatch expands only the internal action. Provider calls and IDs stay untouched.
 func (l *deferredToolLoader) dispatch(action llmAction) (llmAction, error) {
 	if action.Tool == ToolsExecuteToolName {
 		if l == nil {
 			return action, fmt.Errorf("当前未启用延迟工具，不能调用 tools_execute")
 		}
-		// 有的模型把 input 对象额外 JSON 编码了一次。只拆这一层封装，随后
-		// 仍校验分发信封、工具权限和目标 schema；保留原调用供协议续接。
-		if raw, ok := action.Input["input"].(string); ok && json.Valid([]byte(raw)) {
-			var input map[string]any
-			if err := decoderFromString(raw).Decode(&input); err == nil && input != nil {
-				action.Input = cloneDeferredInput(action.Input).(map[string]any)
-				action.Input["input"] = input
-			}
+		var err error
+		action, err = l.registry.unwrapExecute(action)
+		if err != nil {
+			return action, err
 		}
-		// 也有模型把工具名写进了 input 里（{"input": {"name": "chat_history", ...}}），
-		// 线上 devin/swe-2 一轮里连犯三次直到放弃。信封只缺 name、input 里的 name 正好
-		// 是注册过的工具时才挪出来；目标工具自己的 name 参数不会被这样误拆，因为
-		// 正常调用的信封本来就带着 name。
-		if _, hasName := action.Input["name"]; !hasName && len(action.Input) == 1 {
-			if inner, ok := action.Input["input"].(map[string]any); ok {
-				if name, ok := inner["name"].(string); ok {
-					if _, exists := l.registry.Get(strings.TrimSpace(name)); exists {
-						lifted := cloneDeferredInput(inner).(map[string]any)
-						delete(lifted, "name")
-						action.Input = map[string]any{"name": strings.TrimSpace(name), "input": lifted}
-					}
-				}
-			}
-		}
-		if err := validateToolInput(executeInputSchema(), action.Input); err != nil {
-			return action, executeEnvelopeError(action.Input, err)
-		}
-		name := action.Input["name"].(string)
-		input, ok := action.Input["input"].(map[string]any)
-		if !ok {
-			return action, fmt.Errorf("input 必须是 JSON 对象")
-		}
-		action.Tool, action.Input = name, cloneDeferredInput(input).(map[string]any)
 		return l.resolveLoaded(action)
 	}
 	if l != nil {

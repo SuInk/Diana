@@ -597,7 +597,7 @@ func findChromeExecutable(configured string) (string, error) {
 }
 
 // sandboxedChromeBaseArgs 是两条渲染路径共用的沙盒加固参数：CDP 那条（网页渲染）
-// 和一次性截图那条（关系图）。
+// 和一次性截图那条（HTML 转图片）。
 //
 // 抽出来之前截图自己手抄了一份子集，抄漏的不只是重复代码——它没有
 // --host-resolver-rules，也就是说那条路没有把 localhost 和内网域名挡掉，加固强度

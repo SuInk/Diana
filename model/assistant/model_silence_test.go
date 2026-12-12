@@ -303,7 +303,7 @@ func TestDescribeEventOutcomeExplainsModelSilence(t *testing.T) {
 func TestSilentFinishPromptSitsInTheStableHead(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentEnabled: true},
 		nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, "owner", "30004")
+	relationship := RelationshipPolicyFor("owner", "30004")
 
 	groupEvent := MessageEvent{Kind: EventKindGroup, GroupID: "900", UserID: "30004", MessageID: "prompt-g", RawMessage: "在吗"}
 	groupHead, groupTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(groupEvent, nil, false, relationship, true, nil)

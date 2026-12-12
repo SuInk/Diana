@@ -118,7 +118,7 @@ func TestProactiveRouterAttachesImageAtLowDetail(t *testing.T) {
 func TestProactiveAndChatInRulesLandInTail(t *testing.T) {
 	base := BotConfig{}.WithDefaults()
 	runtime := NewRuntime(base, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	relationship := RelationshipPolicyFor(UserMemoryProfile{}, base.OwnerID, "1")
+	relationship := RelationshipPolicyFor(base.OwnerID, "1")
 
 	triggeredHead, triggeredTail := runtime.systemPromptPartsWithRelationshipAndAgentTools(MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "1"}, nil, false, relationship, true, nil)
 	related := MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "1", proactiveReply: true}

@@ -19,7 +19,7 @@ const (
 const (
 	GroupChat   = DefaultProfileGroup
 	GroupIntent = "intent"
-	// GroupBackground 是后台生成：好感度评估、长期记忆抽取与归纳、RSS 判定，以及语义指代、
+	// GroupBackground 是后台生成：长期记忆抽取与归纳、RSS 判定，以及语义指代、
 	// 上下文摘要、戳一戳回应、各种提示改写这类回复前的旁路调用。它们都要写出成段文字，
 	// 只做判断的模型答不了。没单独配时跟随对话。
 	GroupBackground = "background"

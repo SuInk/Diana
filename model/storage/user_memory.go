@@ -14,14 +14,6 @@ import (
 )
 
 const (
-	// defaultUserFavorability 给新人一个小正分作起点，不从零开始：取消「20 分以下
-	// 自然增长」之后，好感度只由真实的善意与恶意驱动，起点为零会让每个新人
-	// 一开口就贴着负分边界。10 分是「陌生但无恶意」。
-	defaultUserFavorability = assistant.DefaultUserFavorability
-	// ownerUserFavorability 是主人的起始分，不是下限：主人一上来就是满信任，
-	// 但之后照样按互动记录涨落。等级由身份决定（见 RelationshipPolicyFor），
-	// 所以分数掉下来也不会把主人降级，只是如实反映最近处得怎么样。
-	ownerUserFavorability  = 100
 	maxUserMemoryItems     = 20
 	maxUserMemoryTextRunes = 180
 )
@@ -41,30 +33,21 @@ func (s *SQLiteStore) UpdateUserMemory(ctx context.Context, event assistant.Mess
 	}
 
 	// 读要和写落在同一行，所以精确匹配归属。GetUserMemory 的空归属表示「不限」，
-	// 拿它读会把别台机器人最近那份档案（好感度、记忆、恋爱状态）整份抄进空归属那
-	// 一行再改；这正是 relationship set 漏带 ProfileID 时发生的事。
+	// 拿它读会把别台机器人最近那份档案整份抄进空归属那一行。
 	botProfileID := strings.TrimSpace(event.ProfileID)
 	profile, ok, err := s.GetUserMemoryExact(ctx, botProfileID, userID)
 	if err != nil {
 		return assistant.UserMemoryProfile{}, err
 	}
-	ownerID := strings.TrimSpace(update.OwnerID)
 	if !ok {
 		profile = assistant.UserMemoryProfile{
-			UserID:       userID,
-			Favorability: initialUserFavorability(ownerID, userID),
-			Memories:     []assistant.UserMemoryItem{},
+			UserID:   userID,
+			Memories: []assistant.UserMemoryItem{},
 		}
 	}
-	previousFavorability := profile.Favorability
 	profile.BotProfileID = botProfileID
 	if name := strings.TrimSpace(event.SenderName); name != "" {
 		profile.DisplayName = name
-	}
-	if update.SetFavorability != nil {
-		profile.Favorability = clampUserFavorability(*update.SetFavorability)
-	} else {
-		profile.Favorability = clampUserFavorability(profile.Favorability + clampUserFavorabilityDelta(update.FavorabilityDelta))
 	}
 	if len(update.PortraitRemovals) > 0 || len(update.PortraitValueRemovals) > 0 || len(update.PortraitTraits) > 0 {
 		for _, field := range update.PortraitRemovals {
@@ -96,6 +79,7 @@ func (s *SQLiteStore) UpdateUserMemory(ctx context.Context, event assistant.Mess
 	if !profile.LastSeenAt.IsZero() {
 		lastSeen = profile.LastSeenAt.UTC().Format(time.RFC3339Nano)
 	}
+	// 旧表的 favorability 列为 NOT NULL 且无默认值。只在建档时填零，更新时保留旧值。
 	tx, err := s.beginWriteTx(ctx, "UpdateUserMemory")
 	if err != nil {
 		return assistant.UserMemoryProfile{}, err
@@ -104,31 +88,17 @@ func (s *SQLiteStore) UpdateUserMemory(ctx context.Context, event assistant.Mess
 	defer func() { _ = tx.Rollback() }()
 	_, err = tx.ExecContext(ctx, `
 INSERT INTO user_profiles (bot_profile_id, user_id, display_name, favorability, message_count, memories, portrait, last_seen_at, updated_at)
-VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+VALUES (?, ?, ?, 0, ?, ?, ?, ?, ?)
 ON CONFLICT(bot_profile_id, user_id) DO UPDATE SET
   display_name=excluded.display_name,
-  favorability=excluded.favorability,
   message_count=excluded.message_count,
   memories=excluded.memories,
   portrait=excluded.portrait,
   last_seen_at=excluded.last_seen_at,
   updated_at=excluded.updated_at
-`, botProfileID, profile.UserID, profile.DisplayName, profile.Favorability, profile.MessageCount, string(memories), portrait, lastSeen, profile.UpdatedAt.Format(time.RFC3339Nano))
+`, botProfileID, profile.UserID, profile.DisplayName, profile.MessageCount, string(memories), portrait, lastSeen, profile.UpdatedAt.Format(time.RFC3339Nano))
 	if err != nil {
 		return assistant.UserMemoryProfile{}, err
-	}
-	if profile.Favorability != previousFavorability && favorabilityChangeRequested(update) {
-		_, err = tx.ExecContext(ctx, `
-INSERT INTO user_favorability_changes (
-  bot_profile_id, user_id, delta, before_score, after_score, source, reason, operator_id, group_id, message_id, created_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-`, botProfileID, profile.UserID, profile.Favorability-previousFavorability, previousFavorability, profile.Favorability,
-			favorabilityChangeSource(update), strings.TrimSpace(update.FavorabilityChangeReason),
-			strings.TrimSpace(update.FavorabilityChangeOperator), strings.TrimSpace(event.GroupID),
-			strings.TrimSpace(event.MessageID), profile.UpdatedAt.Format(time.RFC3339Nano))
-		if err != nil {
-			return assistant.UserMemoryProfile{}, err
-		}
 	}
 	if err := tx.Commit(); err != nil {
 		return assistant.UserMemoryProfile{}, err
@@ -136,106 +106,12 @@ INSERT INTO user_favorability_changes (
 	return profile, nil
 }
 
-// ListUserFavorabilityChanges returns the newest real score changes first.
-// beforeID>0 只取 id 更小（更早）的，供键集翻页。
-func (s *SQLiteStore) ListUserFavorabilityChanges(ctx context.Context, botProfileID, userID string, beforeID int64, limit int) ([]assistant.UserFavorabilityChange, error) {
-	return s.listUserFavorabilityChanges(ctx, botProfileID, userID, beforeID, limit, false)
-}
-
-func (s *SQLiteStore) ListUserFavorabilityChangesExact(ctx context.Context, botProfileID, userID string, limit int) ([]assistant.UserFavorabilityChange, error) {
-	return s.listUserFavorabilityChanges(ctx, botProfileID, userID, 0, limit, true)
-}
-
-// CountUserFavorabilityChanges 数 beforeID 之前（beforeID<=0 时是全部）的变化条数，
-// 范围和 ListUserFavorabilityChanges 一致。
-func (s *SQLiteStore) CountUserFavorabilityChanges(ctx context.Context, botProfileID, userID string, beforeID int64) (int, error) {
-	defer s.observeStorage(ctx, "CountUserFavorabilityChanges", "read")()
-	if s == nil || s.db == nil {
-		return 0, nil
-	}
-	userID = strings.TrimSpace(userID)
-	if userID == "" {
-		return 0, nil
-	}
-	scopeCondition, scopeArgs := favorabilityScopeCondition(botProfileID)
-	args := append([]any{userID}, scopeArgs...)
-	if beforeID > 0 {
-		scopeCondition += " AND id < ?"
-		args = append(args, beforeID)
-	}
-	var count int
-	err := s.eventReader().QueryRowContext(ctx, `SELECT COUNT(1) FROM user_favorability_changes WHERE user_id = ?`+scopeCondition, args...).Scan(&count)
-	return count, err
-}
-
-func (s *SQLiteStore) listUserFavorabilityChanges(ctx context.Context, botProfileID, userID string, beforeID int64, limit int, exact bool) ([]assistant.UserFavorabilityChange, error) {
-	defer s.observeStorage(ctx, "listUserFavorabilityChanges", "read")()
-	if s == nil || s.db == nil {
-		return nil, nil
-	}
-	userID = strings.TrimSpace(userID)
-	if userID == "" || limit <= 0 {
-		return []assistant.UserFavorabilityChange{}, nil
-	}
-	scopeCondition, scopeArgs := favorabilityScopeCondition(botProfileID)
-	if exact {
-		scopeCondition, scopeArgs = " AND bot_profile_id = ?", []any{botProfileID}
-	}
-	if beforeID > 0 {
-		scopeCondition += " AND id < ?"
-		scopeArgs = append(scopeArgs, beforeID)
-	}
-	rows, err := s.eventReader().QueryContext(ctx, `
-SELECT id, user_id, delta, before_score, after_score, source, reason, operator_id, group_id, message_id, created_at
-FROM user_favorability_changes
-WHERE user_id = ?`+scopeCondition+`
-ORDER BY id DESC
-LIMIT ?
-`, append(append([]any{userID}, scopeArgs...), limit)...)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	changes := make([]assistant.UserFavorabilityChange, 0, min(limit, 64))
-	for rows.Next() {
-		var change assistant.UserFavorabilityChange
-		var reason, operatorID, groupID, messageID sql.NullString
-		var createdAt string
-		if err := rows.Scan(&change.ID, &change.UserID, &change.Delta, &change.Before, &change.After, &change.Source,
-			&reason, &operatorID, &groupID, &messageID, &createdAt); err != nil {
-			return nil, err
-		}
-		change.Reason = reason.String
-		change.OperatorID = operatorID.String
-		change.GroupID = groupID.String
-		change.MessageID = messageID.String
-		change.CreatedAt, _ = time.Parse(time.RFC3339Nano, createdAt)
-		changes = append(changes, change)
-	}
-	return changes, rows.Err()
-}
-
-func favorabilityChangeSource(update assistant.UserMemoryUpdate) string {
-	if source := strings.TrimSpace(update.FavorabilityChangeSource); source != "" {
-		return source
-	}
-	if update.SetFavorability != nil {
-		return "manual"
-	}
-	return "interaction"
-}
-
-func favorabilityChangeRequested(update assistant.UserMemoryUpdate) bool {
-	return update.SetFavorability != nil || update.FavorabilityDelta != 0
-}
-
 // userMemorySortColumns 是人员列表允许的排序键，值直接拼进 SQL，所以只认这张表
 // 里的写法，控制台传别的一律回落到默认排序。
 var userMemorySortColumns = map[string]string{
-	"updated":      "updated_at",
-	"last_seen":    "NULLIF(last_seen_at, '')",
-	"favorability": "favorability",
-	"messages":     "message_count",
+	"updated":   "updated_at",
+	"last_seen": "NULLIF(last_seen_at, '')",
+	"messages":  "message_count",
 }
 
 // NormalizeUserMemorySort 把控制台传来的排序参数收敛到受支持的取值，非法值回落
@@ -296,7 +172,7 @@ func (s *SQLiteStore) ListUserMemoriesSorted(ctx context.Context, botProfileID, 
 		return nil, 0, err
 	}
 	rows, err := s.eventReader().QueryContext(ctx, `
-SELECT bot_profile_id, user_id, display_name, favorability, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
+SELECT bot_profile_id, user_id, display_name, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
 FROM user_profiles`+where+`
 ORDER BY `+userMemoryOrderBy(sort, order)+`
 LIMIT ? OFFSET ?
@@ -312,7 +188,7 @@ LIMIT ? OFFSET ?
 		var memoriesRaw string
 		var portraitRaw, aiRaw sql.NullString
 		var lastSeenRaw, updatedRaw sql.NullString
-		if err := rows.Scan(&profile.BotProfileID, &profile.UserID, &displayName, &profile.Favorability, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw); err != nil {
+		if err := rows.Scan(&profile.BotProfileID, &profile.UserID, &displayName, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw); err != nil {
 			return nil, 0, err
 		}
 		profile.DisplayName = displayName.String
@@ -381,12 +257,12 @@ func (s *SQLiteStore) getUserMemory(ctx context.Context, botProfileID, userID st
 		scopeCondition, scopeArgs = " AND bot_profile_id = ?", []any{botProfileID}
 	}
 	err := s.eventReader().QueryRowContext(ctx, `
-SELECT bot_profile_id, user_id, display_name, favorability, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
+SELECT bot_profile_id, user_id, display_name, message_count, memories, portrait, ai_judgment, last_seen_at, updated_at
 FROM user_profiles
 WHERE user_id = ?`+scopeCondition+`
 ORDER BY updated_at DESC
 LIMIT 1
-`, append([]any{userID}, scopeArgs...)...).Scan(&profile.BotProfileID, &profile.UserID, &displayName, &profile.Favorability, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw)
+`, append([]any{userID}, scopeArgs...)...).Scan(&profile.BotProfileID, &profile.UserID, &displayName, &profile.MessageCount, &memoriesRaw, &portraitRaw, &aiRaw, &lastSeenRaw, &updatedRaw)
 	if err == sql.ErrNoRows {
 		return assistant.UserMemoryProfile{}, false, nil
 	}
@@ -521,37 +397,6 @@ func appendUserMemory(memories []assistant.UserMemoryItem, item assistant.UserMe
 	return memories
 }
 
-func clampUserFavorabilityDelta(delta int) int {
-	if delta < -3 {
-		return -3
-	}
-	if delta > 3 {
-		return 3
-	}
-	return delta
-}
-
-// initialUserFavorability 给新建的档案定起始分。主人从满信任起步，其余人从零
-// 开始；这只发生在建档那一次，之后主人和别人走同一套涨落规则。
-func initialUserFavorability(ownerID, userID string) int {
-	if ownerID != "" && ownerID == userID {
-		return ownerUserFavorability
-	}
-	return defaultUserFavorability
-}
-
-// clampUserFavorability 把分数夹进可写区间。主人没有专属下限——他的等级由身份
-// 决定，分数只是「最近处得怎么样」的如实记录，托底反而会把真实的疏远抹平。
-func clampUserFavorability(value int) int {
-	if value < assistant.MinimumFavorability {
-		return assistant.MinimumFavorability
-	}
-	if value > assistant.MaximumFavorability {
-		return assistant.MaximumFavorability
-	}
-	return value
-}
-
 func truncateUserMemoryText(text string) string {
 	runes := []rune(strings.TrimSpace(text))
 	if len(runes) <= maxUserMemoryTextRunes {
@@ -574,15 +419,6 @@ func parseUserProfileTime(value sql.NullString) time.Time {
 // userProfileScopeCondition 拼出机器人作用域条件。留空表示不限，交给调用方按
 // updated_at 取最近的一份。
 func userProfileScopeCondition(botProfileID string) (string, []any) {
-	if botProfileID = strings.TrimSpace(botProfileID); botProfileID != "" {
-		return " AND bot_profile_id = ?", []any{botProfileID}
-	}
-	return "", nil
-}
-
-// favorabilityScopeCondition 与 userProfileScopeCondition 同义，只是作用在
-// 好感度变更表上。
-func favorabilityScopeCondition(botProfileID string) (string, []any) {
 	if botProfileID = strings.TrimSpace(botProfileID); botProfileID != "" {
 		return " AND bot_profile_id = ?", []any{botProfileID}
 	}

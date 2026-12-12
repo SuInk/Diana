@@ -262,7 +262,7 @@ func TestUsesGeminiImplicitCache(t *testing.T) {
 	}
 }
 
-// 旁路静态前缀调用（审核、关系评估、记忆抽取、联网细节复核等）应跨群共享路由键，
+// 旁路静态前缀调用（审核、记忆抽取、联网细节复核等）应跨群共享路由键，
 // 且不写会话分叉日志；系统提示词或工具集变化时自动切槽。
 func TestPromptCacheSharedPrefixPurposesShareKeyAndSkipDivergence(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)

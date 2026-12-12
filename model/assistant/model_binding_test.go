@@ -18,11 +18,11 @@ func bindingRole(model string) ModelRole {
 // 用途优先于分组：单独给某个用途指了模型，就该盖过它所属分组的选择。
 func TestPurposeBindingOverridesItsGroup(t *testing.T) {
 	roles := normalizeModelRoles(map[string]ModelRole{
-		"intent":                    bindingRole("cheap-router"),
-		PurposeRelationshipEvaluate: bindingRole("careful-judge"),
+		"intent":              bindingRole("cheap-router"),
+		PurposeReplySendAudit: bindingRole("careful-judge"),
 	})
 
-	role, ok := modelRoleFor(roles, PurposeRelationshipEvaluate, llm.GroupIntent)
+	role, ok := modelRoleFor(roles, PurposeReplySendAudit, llm.GroupIntent)
 	if !ok || role.Model != "careful-judge" {
 		t.Fatalf("用途覆盖没生效: role=%#v ok=%v", role, ok)
 	}
