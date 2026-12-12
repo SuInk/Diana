@@ -24,7 +24,7 @@
       <div class="billing-toolbar">
         <div class="segmented" role="tablist" aria-label="用量页分区">
           <button v-for="item in tabs" :key="item.id" type="button" role="tab" :aria-selected="tab === item.id" :class="{ active: tab === item.id }" @click="tab = item.id">
-            {{ item.label }}<span v-if="item.id === 'prices' && unpricedModels" class="tab-dot" :title="`${unpricedModels} 个模型未定价`" />
+            {{ item.label }}
           </button>
         </div>
         <!-- 常用四档平铺，长跨度与自定义收进下拉，和总览页同一个节奏。 -->
@@ -474,8 +474,6 @@ const priceRows = computed(() => {
   }
   return rows;
 });
-const unpricedModels = computed(() => prices.value.filter((row) => isUnpriced(row) && row.calls > 0).length);
-
 function isUnpriced(row: BillingPriceRow): boolean {
   return !row.priced && !row.plan && !draftOverride(row.model);
 }
@@ -686,7 +684,6 @@ onMounted(() => { void loadAll(); });
 .extra-range-select { width: 124px; min-width: 116px; }
 .extra-range-select :deep(.app-select-trigger) { height: 32px; padding-inline: 10px; font-size: 12.5px; }
 .extra-range-select.is-selected :deep(.app-select-trigger) { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
-.tab-dot { display: inline-block; width: 6px; height: 6px; margin-left: 6px; border-radius: 50%; background: var(--warn); vertical-align: middle; }
 .error { color: var(--err); }
 /* 窄屏统计卡排两列；三张时区间合计占满一行，今日和本月并排，别空出半格。 */
 @media (max-width: 520px) {

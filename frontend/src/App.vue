@@ -232,7 +232,7 @@ import {
   Newspaper,
   Users,
   Wrench,
-  Receipt
+  ChartColumn
 } from "@lucide/vue";
 import { currentView, navItemForView, navSections, navigate, type ViewID } from "./router";
 import { markSpaceSeen, refreshSpaceUnread, spaceUnread } from "./lib/space-unread";
@@ -573,7 +573,7 @@ function navIcon(id: ViewID): Component {
     logs: FileClock,
     favorability: Heart,
     ledger: BookOpenCheck,
-    billing: Receipt,
+    billing: ChartColumn,
     settings: Wrench
   };
   return icons[id] ?? LayoutGrid;
