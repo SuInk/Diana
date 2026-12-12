@@ -22,7 +22,7 @@
 
     <div class="stack">
       <div class="billing-toolbar">
-        <div class="segmented" role="tablist" aria-label="费用页分区">
+        <div class="segmented" role="tablist" aria-label="用量页分区">
           <button v-for="item in tabs" :key="item.id" type="button" role="tab" :aria-selected="tab === item.id" :class="{ active: tab === item.id }" @click="tab = item.id">
             {{ item.label }}<span v-if="item.id === 'prices' && unpricedModels" class="tab-dot" :title="`${unpricedModels} 个模型未定价`" />
           </button>

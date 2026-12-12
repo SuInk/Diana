@@ -430,7 +430,7 @@ const viewTitles: Record<ViewID, string> = {
   logs: "运行记录",
   favorability: "运行记录",
   ledger: "运行记录",
-  billing: "费用",
+  billing: "用量",
   settings: "设置"
 };
 

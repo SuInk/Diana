@@ -72,7 +72,7 @@ export const navItems: NavItem[] = [
   { id: "users", label: "记忆", hint: "人员、笔记本与世界书", group: "operate", covers: ["notebook", "world-book"] },
   { id: "space", label: "小窝", hint: "机器人的房间、钱包、自述与动态", group: "operate", covers: ["self-notes", "feed"] },
   { id: "events", label: "记录", hint: "消息处理、回复决策、运行日志、好感画像与记忆账本", group: "operate", covers: ["logs", "favorability", "ledger"] },
-  { id: "billing", label: "费用", hint: "模型调用花费统计与单价", group: "operate" },
+  { id: "billing", label: "用量", hint: "模型调用次数、花费统计与单价", group: "operate" },
   { id: "settings", label: "设置", hint: "主题与系统更新", group: "system" }
 ];
 
