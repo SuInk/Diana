@@ -6,6 +6,7 @@ import (
 	"encoding/xml"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -17,6 +18,8 @@ type Name struct {
 	Emoji   string
 	English string
 	Chinese string
+	// Version is the Emoji version that introduced the sequence, e.g. 15.1.
+	Version float64
 }
 
 type node struct {
@@ -75,7 +78,11 @@ func load() (*node, error) {
 		if !ok || len(fields) < 3 {
 			return nil, fmt.Errorf("invalid embedded emoji entry: %s", line)
 		}
-		name := &Name{Emoji: fields[0], English: strings.Join(fields[2:], " ")}
+		version, err := strconv.ParseFloat(strings.TrimPrefix(fields[1], "E"), 64)
+		if err != nil || !strings.HasPrefix(fields[1], "E") {
+			return nil, fmt.Errorf("invalid embedded emoji version: %s", line)
+		}
+		name := &Name{Emoji: fields[0], English: strings.Join(fields[2:], " "), Version: version}
 		name.Chinese = chinese[strings.ReplaceAll(name.Emoji, "\ufe0f", "")]
 		current := root
 		for _, r := range name.Emoji {
