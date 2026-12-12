@@ -101,6 +101,14 @@ func (t *dianaVideoTool) Run(ctx context.Context, input map[string]any) (string,
 	if err != nil {
 		return "", err
 	}
+	// 和图片工具一样：没有回复轮次的 sink 时自建一个，任务等开场白发完再启动，
+	// 免得秒失败的通知排到开场白前面。
+	sink := imageAnnouncementSinkFrom(ctx)
+	ownSink := sink == nil
+	if ownSink {
+		ctx, sink = withImageAnnouncementSink(ctx)
+		defer sink.startPending()
+	}
 	result, err := t.enqueue(ctx, request)
 	var quotaErr *mediaGenerationQuotaError
 	if errors.As(err, &quotaErr) {
@@ -118,7 +126,7 @@ func (t *dianaVideoTool) Run(ctx context.Context, input map[string]any) (string,
 		return "", err
 	}
 	if announcement := dianaVideoStartedMessage(request, result); announcement != "" {
-		if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
+		if !ownSink {
 			sink.offer(announcement)
 		} else if sendErr := t.runtime.send(ctx, t.event, announcement); sendErr != nil {
 			log.Printf("diana video task announcement failed: %v", sendErr)

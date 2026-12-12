@@ -285,6 +285,15 @@ func (t *dianaImageTool) Run(ctx context.Context, input map[string]any) (string,
 	if err != nil {
 		return "", err
 	}
+	// 不在回复轮次里时没有现成的 sink，任务受理后会当场启动；假图片服务或上游秒回、
+	// 秒失败时，成图或失败通知就会抢在下面的开场白前面发出去。自建一个 sink 把任务
+	// 攒住，等开场白发完（发失败也一样）再启动，顺序和回复轮次里一致。
+	sink := imageAnnouncementSinkFrom(ctx)
+	ownSink := sink == nil
+	if ownSink {
+		ctx, sink = withImageAnnouncementSink(ctx)
+		defer sink.startPending()
+	}
 	result, err := t.enqueue(ctx, request)
 	var quotaErr *mediaGenerationQuotaError
 	if errors.As(err, &quotaErr) {
@@ -310,7 +319,7 @@ func (t *dianaImageTool) Run(ctx context.Context, input map[string]any) (string,
 	// 什么都没说才把开场白作为这一轮的回复发出去（见 drainPendingImageAnnouncement）。
 	// 不在回复轮次里（后台任务直接调工具）没有 final 可兜底，维持当场发送。
 	if announcement := dianaImageStartedMessage(request, result); announcement != "" {
-		if sink := imageAnnouncementSinkFrom(ctx); sink != nil {
+		if !ownSink {
 			sink.offer(announcement)
 		} else if sendErr := t.runtime.send(ctx, t.event, announcement); sendErr != nil {
 			// 开场白发不出去不影响任务本身，只记一笔。
