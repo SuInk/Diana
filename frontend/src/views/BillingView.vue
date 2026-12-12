@@ -305,12 +305,12 @@
 
     <Modal v-if="editing && draft" :title="`${draftOverride(editing.model) ? '编辑' : '添加'}覆盖价 · ${editing.model}`" initial-focus="#override-input" @close="editing = null">
       <form id="billing-override-form" class="override-form" @submit.prevent="commitOverride">
-        <div class="field"><label for="override-input">输入 / 百万 token</label><input id="override-input" v-model.number="editing.input" class="input" type="number" min="0" step="any" required /></div>
-        <div class="field"><label for="override-output">输出 / 百万 token</label><input id="override-output" v-model.number="editing.output" class="input" type="number" min="0" step="any" required /></div>
-        <div class="field"><label for="override-cache">缓存读 / 百万 token</label><input id="override-cache" v-model.number="editing.cache_read" class="input" type="number" min="0" step="any" placeholder="留空按输入价" /></div>
-        <div class="field"><label for="override-per-call">按次</label><input id="override-per-call" v-model.number="editing.per_call" class="input" type="number" min="0" step="any" placeholder="0" /></div>
+        <div class="field"><label for="override-input">输入（{{ currencySymbol }} / 百万 token）</label><input id="override-input" v-model.number="editing.input" class="input" type="number" min="0" step="any" required /></div>
+        <div class="field"><label for="override-output">输出（{{ currencySymbol }} / 百万 token）</label><input id="override-output" v-model.number="editing.output" class="input" type="number" min="0" step="any" required /></div>
+        <div class="field"><label for="override-cache">缓存读（{{ currencySymbol }} / 百万 token）</label><input id="override-cache" v-model.number="editing.cache_read" class="input" type="number" min="0" step="any" placeholder="留空按输入价" /></div>
+        <div class="field"><label for="override-per-call">按次（{{ currencySymbol }} / 次）</label><input id="override-per-call" v-model.number="editing.per_call" class="input" type="number" min="0" step="any" placeholder="0" /></div>
         <div class="field wide-note"><label for="override-note">备注</label><input id="override-note" v-model="editing.note" class="input" placeholder="例如：某中转站 0.3 倍" /></div>
-        <p class="hint">按「{{ draft.currency === "CNY" ? "人民币" : "美元" }}」填写；确定后还需点右上角「保存设置」才生效</p>
+        <p class="hint">确定后还需点右上角「保存设置」才生效</p>
       </form>
       <template #footer>
         <button v-if="draftOverride(editing.model)" class="btn danger override-remove" type="button" @click="removeOverride(editing.model)">移除覆盖价</button>
@@ -394,6 +394,7 @@ watch(tab, (value) => store(TAB_KEY, value));
 const fallbackMoney = { currency: "USD" as const, cny_per_usd: 7.2 };
 const money = (micros?: number) => formatMoney(micros ?? 0, draft.value ?? saved.value ?? fallbackMoney);
 const unit = (usd?: number) => formatUnitPrice(usd, draft.value ?? fallbackMoney);
+const currencySymbol = computed(() => (draft.value?.currency === "CNY" ? "¥" : "$"));
 const unitLabel = computed(() => `单价为每百万 token 的${draft.value?.currency === "CNY" ? "人民币" : "美元"}价`);
 const formatCount = (value: number) => value.toLocaleString("zh-CN");
 function formatTokens(value: number): string {
