@@ -31,15 +31,16 @@ export type ViewID =
 // NavGroupID 是侧边栏的分组。分组本来就存在，只是以前只写在下面这段注释里：
 // 「装机时先配什么、平时看什么、出问题翻什么」。11 个条目平铺时全都一样重，
 // 读的人得自己把它们分回三堆，所以现在把这条信息画出来。
-export type NavGroupID = "setup" | "capabilities" | "operate" | "system";
+export type NavGroupID = "stats" | "setup" | "capabilities" | "operate" | "system";
 
 export interface NavGroup {
   id: NavGroupID;
   label: string;
 }
 
-// 总览和费用作为入口不分组，设置归入控制台自身的系统分组。
+// 总览作为入口不分组，单独在最上面；费用单独一组；设置归入控制台自身的系统分组。
 export const navGroups: NavGroup[] = [
+  { id: "stats", label: "统计" },
   { id: "setup", label: "配置" },
   { id: "capabilities", label: "能力" },
   { id: "operate", label: "日常" },
@@ -60,7 +61,7 @@ export interface NavItem {
 // 然后才是记忆、任务这些日常项，事件（含日志）属于出问题时才翻的记录页，放后面。
 export const navItems: NavItem[] = [
   { id: "dashboard", label: "总览", hint: "运行状态与实时事件" },
-  { id: "billing", label: "费用", hint: "模型调用花费统计与单价" },
+  { id: "billing", label: "费用", hint: "模型调用花费统计与单价", group: "stats" },
   { id: "provider", label: "提供商", hint: "提供商接入、凭据与模型分组", group: "setup" },
   { id: "bot", label: "机器人", hint: "OneBot v11 接入与行为", group: "setup" },
   { id: "groups", label: "群管理", hint: "群管理员自助配置", group: "setup" },
