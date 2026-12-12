@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"crypto/sha256"
 	"regexp"
 	"strings"
 	"testing"
@@ -134,5 +135,44 @@ func TestChatHistoryLinesRegisterAccountsForPrivacyProxy(t *testing.T) {
 		if strings.Contains(protected, real) {
 			t.Fatalf("real id %s reached the model: %s", real, protected)
 		}
+	}
+}
+
+// 同一张表情包在一页里只带一次描述，再出现（包括被引用时）只写 ref；ref 由描述算出，
+// 另一页重新带描述时 ref 不变，codemode 拼起来的几页对得上。普通图片描述不去重。
+func TestChatHistoryLinesWriteRepeatedStickerOnce(t *testing.T) {
+	result := dianaChatHistoryResult{Action: "range", currentGroupID: "group-1"}
+	heart, sleepy := "<sticker>💖 猫猫比心</sticker>", "<sticker>😴 困得睁不开眼</sticker>"
+	items := []dianaChatHistoryItem{
+		{MessageID: "11", Sender: "阿杰", SenderUserID: "u1", ImageCount: 1, ImageDescriptions: []string{heart}},
+		{MessageID: "12", Sender: "小星", SenderUserID: "u2", ImageCount: 2, ImageDescriptions: []string{sleepy, heart}},
+		{MessageID: "13", Sender: "阿杰", SenderUserID: "u1", Text: "哈哈", QuotedMessageID: "12", QuotedSender: "小星", QuotedSenderUserID: "u2", QuotedImageCount: 1, QuotedImageDescriptions: []string{sleepy}},
+		{MessageID: "14", Sender: "小星", SenderUserID: "u2", ImageCount: 1, ImageDescriptions: []string{"图片1摘要=一张报错截图"}},
+		{MessageID: "15", Sender: "阿杰", SenderUserID: "u1", ImageCount: 1, ImageDescriptions: []string{"图片1摘要=一张报错截图"}},
+	}
+	heartRef := shortBase36Hash(sha256.Sum256([]byte("💖 猫猫比心")))
+	sleepyRef := shortBase36Hash(sha256.Sum256([]byte("😴 困得睁不开眼")))
+	got := strings.Split(chatHistoryLines(items, result), "\n")
+	want := []string{
+		"#11] 阿杰（u1）: <sticker ref=" + heartRef + ">💖 猫猫比心</sticker>",
+		"#12] 小星（u2）: <sticker ref=" + sleepyRef + ">😴 困得睁不开眼</sticker> <sticker ref=" + heartRef + "/>",
+		"#13] 阿杰（u1）: 哈哈 ↪ 小星（u2）: <sticker ref=" + sleepyRef + "/>",
+		"#14] 小星（u2）: 图片1摘要=一张报错截图",
+		"#15] 阿杰（u1）: 图片1摘要=一张报错截图",
+	}
+	if len(got) != len(want) {
+		t.Fatalf("lines=%q", got)
+	}
+	for index := range want {
+		if !strings.HasSuffix(got[index], want[index]) {
+			t.Fatalf("line %d = %q, want suffix %q", index, got[index], want[index])
+		}
+	}
+	if items[1].ImageDescriptions[1] != heart {
+		t.Fatalf("dedupe must not rewrite the caller's items: %q", items[1].ImageDescriptions)
+	}
+	nextPage := chatHistoryLines(items[1:2], result)
+	if !strings.Contains(nextPage, "<sticker ref="+heartRef+">💖 猫猫比心</sticker>") {
+		t.Fatalf("a new page should describe the sticker again under the same ref: %q", nextPage)
 	}
 }

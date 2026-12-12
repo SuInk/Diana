@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"crypto/sha256"
 	"strconv"
 	"strings"
 )
@@ -13,12 +14,48 @@ import (
 const chatHistoryQuoteLimit = 120
 
 // chatHistoryLines 把一页条目渲染成 messages 文本，一条一行（正文自带的换行照留）。
+// 同一张表情包在一页里只写一次描述，之后写 <sticker ref=…/>，见 chatHistoryStickers。
 func chatHistoryLines(items []dianaChatHistoryItem, result dianaChatHistoryResult) string {
 	lines := make([]string, 0, len(items))
+	stickers := chatHistoryStickers{}
 	for _, item := range items {
+		item.ImageDescriptions = stickers.dedupe(item.ImageDescriptions)
+		item.QuotedImageDescriptions = stickers.dedupe(item.QuotedImageDescriptions)
 		lines = append(lines, chatHistoryLine(item, result))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// chatHistoryStickers 记下这一页已经写过描述的表情包。群里来回刷的就那几十张：生产
+// 2026-12-12 一群近一千六百条里表情包出现 402 次、只有 99 张不同的，每次都搬一遍两三百
+// 字的描述，占了取回内容的三分之一。第一次出现写 <sticker ref=k3f9a>描述</sticker>，
+// 再出现只写 <sticker ref=k3f9a/>。ref 由描述算出，跨页不变：codemode 把几页拼起来时，
+// 同一张在每页第一次出现各带一次描述，ref 对得上。
+type chatHistoryStickers map[string]bool
+
+func (seen chatHistoryStickers) dedupe(descriptions []string) []string {
+	if len(descriptions) == 0 {
+		return descriptions
+	}
+	out := make([]string, len(descriptions))
+	for index, description := range descriptions {
+		out[index] = description
+		inner, ok := strings.CutPrefix(description, "<sticker>")
+		if !ok {
+			continue
+		}
+		if inner, ok = strings.CutSuffix(inner, "</sticker>"); !ok || strings.TrimSpace(inner) == "" {
+			continue
+		}
+		ref := shortBase36Hash(sha256.Sum256([]byte(inner)))
+		if seen[ref] {
+			out[index] = "<sticker ref=" + ref + "/>"
+			continue
+		}
+		seen[ref] = true
+		out[index] = "<sticker ref=" + ref + ">" + inner + "</sticker>"
+	}
+	return out
 }
 
 // chatHistoryLine 用主上下文的写法渲染一条历史：

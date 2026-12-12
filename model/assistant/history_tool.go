@@ -1779,7 +1779,7 @@ func isChatHistoryScopeAll(scope string) bool {
 // 但模型是在读完这份结果、手里正攥着一串 message_id 的时候动笔的，就近再说
 // 一遍比隔着几千 token 的规则管用。
 // chatHistoryIDNotice 说明 messages 的行格式，和主上下文的群聊记录同一套写法与身份说明。
-const chatHistoryIDNotice = "messages 每行是“[月-日 时:分:秒 #message_id] 昵称（账号）: 内容”，↪ 后是它引用的那条；message_id 只用于继续调用历史工具，不得写进给用户的回复；指认某条消息时用时间、发送者和内容描述。" + historyPromptIdentityNotice
+const chatHistoryIDNotice = "messages 每行是“[月-日 时:分:秒 #message_id] 昵称（账号）: 内容”，↪ 后是它引用的那条；<sticker ref=…/> 是前面带过描述的同一张表情包；message_id 只用于继续调用历史工具，不得写进给用户的回复；指认某条消息时用时间、发送者和内容描述。" + historyPromptIdentityNotice
 
 // chatHistoryQuoteNotice 在禁令之外给出真正该做的动作：把那条消息引用出来。
 // 平台只能引用当前会话里的消息：私聊里引用跨对话搜到的群消息，出站时查不到就被丢掉，
