@@ -47,8 +47,9 @@ func TestModelAutoSyncRefreshesEnabledProfiles(t *testing.T) {
 	handler.syncAutoModels(context.Background(), now)
 
 	cfg := store.Profiles().Profiles[0].Config
-	if got := modelIDs(cfg.Models); len(got) != 3 || got[0] != "new-a" || got[1] != "new-b" || got[2] != "pinned" {
-		t.Fatalf("models = %v, want upstream list plus the disabled local entry", got)
+	// 只加不删：上游没返回的 old 也留着，哪怕它没有 custom 标记。
+	if got := modelIDs(cfg.Models); len(got) != 4 || got[0] != "new-a" || got[1] != "new-b" || got[2] != "pinned" || got[3] != "old" {
+		t.Fatalf("models = %v, want upstream list plus every stored entry", got)
 	}
 	if !cfg.ModelsSyncedAt.Equal(now) {
 		t.Fatalf("synced at = %v, want %v", cfg.ModelsSyncedAt, now)

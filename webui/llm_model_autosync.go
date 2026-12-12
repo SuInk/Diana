@@ -75,7 +75,7 @@ func (h *LLMConfigHandler) syncProfileModels(ctx context.Context, profile llm.Pr
 			strings.TrimSpace(current.BaseURL) != strings.TrimSpace(cfg.BaseURL) {
 			return nil
 		}
-		current.Models = llm.SyncModelList(models, current.Models)
+		current.Models = keepMissingModels(llm.SyncModelList(models, current.Models), current.Models)
 		current.ModelsSyncedAt = now
 		set.Profiles[i].Config = current
 		if err := h.store.SaveProfiles(set); err != nil {
@@ -88,4 +88,21 @@ func (h *LLMConfigHandler) syncProfileModels(ctx context.Context, profile llm.Pr
 		return nil
 	}
 	return nil
+}
+
+// keepMissingModels 把上游这次没返回的模型补回去：后台同步只加不删。中转站偶尔少
+// 返回几个模型，早期手填的 ID 也没有 custom 标记，静默删掉可能拿走机器人正在用的
+// 模型；真要清理下架模型，到编辑页手动同步，那里删了还能在保存前反悔。
+func keepMissingModels(merged, stored []llm.ModelInfo) []llm.ModelInfo {
+	seen := make(map[string]bool, len(merged))
+	for _, model := range merged {
+		seen[model.ID] = true
+	}
+	for _, model := range stored {
+		if !seen[model.ID] {
+			seen[model.ID] = true
+			merged = append(merged, model)
+		}
+	}
+	return merged
 }

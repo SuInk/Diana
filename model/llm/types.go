@@ -328,8 +328,8 @@ type ProviderConfig struct {
 	APIFormat      APIFormat   `json:"api_format,omitempty"`
 	APIStyle       APIStyle    `json:"api_style,omitempty"`
 	Models         []ModelInfo `json:"models,omitempty"`
-	// AutoSyncModels 打开后，后台定时按上游清单刷新 Models，规则同界面上的手动同步：
-	// 上游新增的进来、下架的移除，手动添加、停用和改过能力/窗口的模型一律保留。
+	// AutoSyncModels 打开后，后台定时把上游清单里的新模型加进 Models、更新已有模型的
+	// 上游信息；只加不删，上游没返回的模型保留，清理下架模型靠界面上的手动同步。
 	AutoSyncModels bool `json:"auto_sync_models,omitempty"`
 	// ModelsSyncedAt 是最近一次自动同步成功的时间，只作界面回显。
 	ModelsSyncedAt      time.Time         `json:"models_synced_at,omitempty"`
