@@ -335,6 +335,8 @@ func DescribeEventOutcome(outcome string) (decision string, reason string, handl
 		return "not_replied", "消息已并入同一用户正在生成的回复，不再单独回答", false
 	case inboundOutcomeSteeredIntoTurn:
 		return "not_replied", "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复", false
+	case inboundOutcomeSteeredPending:
+		return "not_replied", "这个会话正有一轮回复在跑，这条已接进那一轮；那一轮没回出去的话，这条会重新回答", false
 	case "ignored_duplicate_reply": // 兼容历史事件展示；运行时不再产生该结果。
 		return "not_replied", "发送前语义检查确认内容已在近期成功发送，本轮无新增内容", false
 	case "error_replied":
@@ -784,6 +786,9 @@ type Runtime struct {
 	// turnGates 让每个会话同一时刻只跑一轮回复，见 session_turn_gate.go。
 	turnGateMu sync.Mutex
 	turnGates  map[string]*sessionTurnGate
+	// liveSteers 是本进程里接进了正在跑的那一轮、还没结算完的入站事件（按入站事件 ID），
+	// 见 session_steer_settle.go。和 turnGates 同一把锁。
+	liveSteers map[string]*steeredMessage
 	// sessionTurnDetachAfter 是一轮占着回复权多久后交出去转后台，0 用 sessionTurnDetachAfterDefault。
 	sessionTurnDetachAfter time.Duration
 	// proactiveRouteDebounce 是接话评分前的防抖窗口，见 proactive_route_debounce.go。
@@ -2420,7 +2425,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		return finishWithoutReply("merged_into_reply")
 	}
 	// 会话里正有一轮在跑：直接找机器人的消息不另起一轮，接进那一轮的下一步，见 session_turn_gate.go。
-	if handled && r.steerIntoRunningTurn(event, text) {
+	if handled && r.steerIntoRunningTurn(ctx, event, text) {
 		r.updateUserMemory(event, 0)
 		event.routingReason = "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复"
 		r.record(r.decisionEventRecord(event, text, inboundOutcomeSteeredIntoTurn))
@@ -2590,14 +2595,18 @@ func (r *Runtime) replyAndRecord(ctx context.Context, event MessageEvent, text s
 	// 同一个人连发：已经交给后一条的这一轮立刻收尾，不等；这一轮接过来的前几条在
 	// 它结束时结算——真的回出去了才落定，没回出去就把它们放回去自己回答。
 	// 见 sender_burst.go。
+	// 这一轮取走的、接进来的消息也在收尾时结算，见 session_steer_settle.go。
+	ctx, steered := withSteerSettlement(ctx, event)
 	event, burstOutcome, burstDone := r.claimSenderBurst(ctx, event, text, successOutcome)
 	if burstDone {
 		r.enqueueHistoryImageDescriptions(event)
+		r.settleSteered(ctx, event, steered)
 		r.finishSenderTurn(event)
 		return burstOutcome, nil
 	}
 	defer func() {
 		r.settleSenderBurst(ctx, event)
+		r.settleSteered(ctx, event, steered)
 		r.finishSenderTurn(event)
 	}()
 	outcome, err := r.replyAndRecordTurn(ctx, event, text, successOutcome)

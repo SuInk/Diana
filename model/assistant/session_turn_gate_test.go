@@ -6,7 +6,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"sync"
 	"testing"
 	"time"
 )
@@ -132,24 +131,24 @@ func TestSessionTurnGateEpochInvalidatesStaleJudgement(t *testing.T) {
 func TestSteerIntoRunningTurn(t *testing.T) {
 	r := &Runtime{}
 	root := gateTestEvent("1", "a")
-	if r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
 		t.Fatal("nothing is running, nothing to steer into")
 	}
 	ctx, release, _ := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), root)
 	defer release()
-	if r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
 		t.Fatal("the running turn has not opened its agent yet")
 	}
 	steer, closeSteer := r.openSessionSteer(ctx, root)
 	if steer == nil {
 		t.Fatal("turn holding the gate should open a steer")
 	}
-	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
 		t.Fatal("another sender's mention should be steered in")
 	}
 	image := gateTestEvent("3", "c")
 	image.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"file": "x.png"}}}
-	if r.steerIntoRunningTurn(image, "") {
+	if r.steerIntoRunningTurn(context.Background(), image, "") {
 		t.Fatal("media must not be steered in")
 	}
 	if !steer.Pending() {
@@ -159,14 +158,14 @@ func TestSteerIntoRunningTurn(t *testing.T) {
 	if len(taken) != 1 || steer.Pending() {
 		t.Fatalf("take = %d messages", len(taken))
 	}
-	if !r.steerIntoRunningTurn(gateTestEvent("4", "d"), "还有我") {
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("4", "d"), "还有我") {
 		t.Fatal("second mention should be steered in")
 	}
 	left := closeSteer()
-	if len(left) != 1 || left[0].Event.MessageID != "4" {
+	if len(left) != 1 || left[0].candidate.Event.MessageID != "4" {
 		t.Fatalf("leftovers = %+v", left)
 	}
-	if r.steerIntoRunningTurn(gateTestEvent("5", "e"), "晚了") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("5", "e"), "晚了") {
 		t.Fatal("closed steer must not accept messages")
 	}
 }
@@ -180,22 +179,22 @@ func TestSteerIntoRunningTurnDedupesAndCaps(t *testing.T) {
 	steer, closeSteer := r.openSessionSteer(ctx, root)
 	defer closeSteer()
 	for range 3 {
-		if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") {
+		if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
 			t.Fatal("a message already steered in should still report steered")
 		}
 	}
 	if len(steer.Take()) != 1 {
 		t.Fatal("take should return one prompt")
 	}
-	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "在吗") || steer.Pending() {
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") || steer.Pending() {
 		t.Fatal("a message already taken by the turn must not be steered in again")
 	}
 	for i := 1; i < sessionSteerMaxMessages; i++ {
-		if !r.steerIntoRunningTurn(gateTestEvent(fmt.Sprintf("m%d", i), "c"), "还有") {
+		if !r.steerIntoRunningTurn(context.Background(), gateTestEvent(fmt.Sprintf("m%d", i), "c"), "还有") {
 			t.Fatalf("message %d should be steered in", i)
 		}
 	}
-	if r.steerIntoRunningTurn(gateTestEvent("over", "c"), "再来") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("over", "c"), "再来") {
 		t.Fatal("messages beyond the cap must wait for the next turn")
 	}
 	steer.r.turnGateMu.Lock()
@@ -206,39 +205,11 @@ func TestSteerIntoRunningTurnDedupesAndCaps(t *testing.T) {
 	}
 }
 
-// retryCountingInboundStore 记每条入站事件被重新排队的次数。
-type retryCountingInboundStore struct {
-	*memoryInboundEventStore
-	retryMu sync.Mutex
-	retries map[string]int
-}
-
-func (s *retryCountingInboundStore) RetryInboundEvent(ctx context.Context, id string, leaseOwner string, at time.Time, reason string) error {
-	s.retryMu.Lock()
-	s.retries[id]++
-	s.retryMu.Unlock()
-	return s.memoryInboundEventStore.RetryInboundEvent(ctx, id, leaseOwner, at, reason)
-}
-
-func (s *retryCountingInboundStore) retryCount(id string) int {
-	s.retryMu.Lock()
-	defer s.retryMu.Unlock()
-	return s.retries[id]
-}
-
-func (s *retryCountingInboundStore) outcome(id string) string {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if record := s.records[id]; record != nil && record.state == "done" {
-		return record.outcome
-	}
-	return ""
-}
-
-// 别人在一轮跑着时 @ 机器人：入站队列里这条接进那一轮就算处理完，不能被当成连发交接
-// 重新排队。2026-12-09 生产上就是这样，同一条消息被重排、再接进同一轮几十万次。
-func TestSteeredInboundEventCompletesWithoutRequeue(t *testing.T) {
-	store := &retryCountingInboundStore{memoryInboundEventStore: newMemoryInboundEventStore(), retries: map[string]int{}}
+// 别人在一轮跑着时 @ 机器人：这条接进那一轮、那一轮回出去了就落定，不能被重新排队。
+// 2026-12-09 生产上接进来的消息被当成连发交接重排，同一条被重排、再接进同一轮几十万次。
+// 没答到时的重排见 session_steer_settle_test.go。
+func TestSteeredInboundEventSettlesWithoutRequeueWhenAnswered(t *testing.T) {
+	store := newSteerInboundStore()
 	provider := &directReplyMergeProvider{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{})}
 	channel := newQueueTestChannel()
 	runtime := newQueuedTestRuntime(channel, store, provider)
@@ -252,27 +223,31 @@ func TestSteeredInboundEventCompletesWithoutRequeue(t *testing.T) {
 	runtime.wakeInboundWorkers()
 	waitForSignal(t, provider.firstStarted)
 
-	follow := queuedDirectTestEvent("follow", now+1)
-	follow.UserID = "10002"
-	follow.RawMessage = "Diana 还有我的问题"
-	follow.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": follow.RawMessage}}}
+	follow := steerFollowEvent(now + 1)
 	followID, _, err := store.EnqueueInboundEvent(context.Background(), sessionKey(follow), follow)
 	if err != nil {
 		t.Fatal(err)
 	}
 	runtime.wakeInboundWorkers()
+	// 接进去时只是待定：那一轮还没回出去。
 	waitForCondition(t, 3*time.Second, func() bool { return store.outcome(followID) != "" })
+	if got := store.outcome(followID); got != inboundOutcomeSteeredPending {
+		t.Fatalf("follow outcome = %q, want %q", got, inboundOutcomeSteeredPending)
+	}
+	close(provider.releaseFirst)
+	waitForCondition(t, 5*time.Second, func() bool { return store.steerState(followID) == "steer_final" })
+	time.Sleep(200 * time.Millisecond)
 	if got := store.outcome(followID); got != inboundOutcomeSteeredIntoTurn {
 		t.Fatalf("follow outcome = %q, want %q", got, inboundOutcomeSteeredIntoTurn)
 	}
-	close(provider.releaseFirst)
-	waitForCondition(t, 5*time.Second, func() bool { return channel.sentCount() == 1 })
-	time.Sleep(200 * time.Millisecond)
-	if got := store.retryCount(followID); got != 0 {
-		t.Fatalf("steered event was requeued %d times", got)
+	if retries, releases := store.requeues(followID); retries != 0 || releases != 0 {
+		t.Fatalf("answered steered event was requeued: retries=%d releases=%d", retries, releases)
 	}
 	if got := channel.sentCount(); got != 1 {
 		t.Fatalf("sent %d replies, want one reply covering both", got)
+	}
+	if live := runtime.liveSteer(followID); live != nil {
+		t.Fatal("settled steer should leave liveSteers")
 	}
 }
 
@@ -310,7 +285,7 @@ func TestDetachLongTurnHandsSessionToNextTurn(t *testing.T) {
 	r.turnGateMu.Lock()
 	r.turnGates[key].steer = steer
 	r.turnGateMu.Unlock()
-	if !r.steerIntoRunningTurn(gateTestEvent("2", "b"), "早来的") {
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "早来的") {
 		t.Fatal("running turn should take a direct message before detaching")
 	}
 
@@ -333,7 +308,7 @@ func TestDetachLongTurnHandsSessionToNextTurn(t *testing.T) {
 	if releaseNext == nil {
 		t.Fatal("next turn acquire failed")
 	}
-	if r.steerIntoRunningTurn(gateTestEvent("4", "d"), "晚来的") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("4", "d"), "晚来的") {
 		t.Fatal("detached turn must not take new direct messages")
 	}
 	if !steer.Pending() {

@@ -262,9 +262,12 @@ const sessionSteerPrompt = "【你处理这一轮期间，又有人直接找你�
 // sessionSteer 是正在跑的这一轮对外开着的接入口：别人直接找机器人的消息放进来，
 // Agent 下一步规划前取走。
 type sessionSteer struct {
-	r       *Runtime
-	key     string
-	pending []proactiveReplyCandidate
+	r   *Runtime
+	key string
+	// pending 是接进来、还没被取走的；taken 是已经取进这一轮提示词的。两边都要等
+	// 这一轮（或补答那一轮）回出去才落定，见 session_steer_settle.go。
+	pending []*steeredMessage
+	taken   []*steeredMessage
 	// admitted 记这一轮接进来过的消息 ID（取走的也算），同一条消息只接一次，
 	// 接进来的总数也不超过 sessionSteerMaxMessages。
 	admitted map[string]struct{}
@@ -276,25 +279,32 @@ type sessionSteer struct {
 const sessionSteerMaxMessages = backlogMessageMaxItems
 
 // openSessionSteer 在持有回复权的这一轮跑 Agent 期间打开接入口。返回的函数关闭它，
-// 交回还没被取走的消息，由调用方另起一轮。
-func (r *Runtime) openSessionSteer(ctx context.Context, event MessageEvent) (*sessionSteer, func() []proactiveReplyCandidate) {
+// 交回还没被取走的消息，由调用方另起一轮；已经取走的交给这一轮收尾时结算
+// （replyAndRecord 挂在 ctx 上的 steerSettlement）。
+func (r *Runtime) openSessionSteer(ctx context.Context, event MessageEvent) (*sessionSteer, func() []*steeredMessage) {
 	key := sessionTurnKey(event)
 	if key == "" || !sessionTurnHeld(ctx, key) || outboundTurnFromContext(ctx) == nil {
-		return nil, func() []proactiveReplyCandidate { return nil }
+		return nil, func() []*steeredMessage { return nil }
 	}
 	steer := &sessionSteer{r: r, key: key}
 	r.turnGateMu.Lock()
 	r.sessionTurnGateLocked(key).steer = steer
 	r.turnGateMu.Unlock()
-	return steer, func() []proactiveReplyCandidate {
+	return steer, func() []*steeredMessage {
 		r.turnGateMu.Lock()
-		defer r.turnGateMu.Unlock()
 		if gate := r.turnGates[key]; gate != nil && gate.steer == steer {
 			gate.steer = nil
 		}
 		steer.closed = true
-		left := steer.pending
-		steer.pending = nil
+		left, taken := steer.pending, steer.taken
+		steer.pending, steer.taken = nil, nil
+		r.turnGateMu.Unlock()
+		if settlement := steerSettlementFromContext(ctx); settlement != nil {
+			settlement.add(taken...)
+		} else {
+			// 不经过 replyAndRecord 的轮次没有收尾结算，照旧取走就算答到。
+			r.finalizeSteered(ctx, taken)
+		}
 		return left
 	}
 }
@@ -305,7 +315,10 @@ func (r *Runtime) openSessionSteer(ctx context.Context, event MessageEvent) (*se
 // 同一条消息只接一次：已经接进来的再来（入站重投之类）直接报接进了，不再追加。
 // 2026-12-09 生产上接进来的消息被当成连发交接重新排队，同一条被反复接进同一轮几十万次，
 // 那一轮的上下文涨到两千多万字、一直在重新规划停不下来。
-func (r *Runtime) steerIntoRunningTurn(event MessageEvent, text string) bool {
+//
+// 从入站队列来的消息按入站事件 ID 登记进 liveSteers：入站 worker 收尾时据此写待定状态，
+// 巡检据此认出哪些待定的还有本进程里的轮次在管。
+func (r *Runtime) steerIntoRunningTurn(ctx context.Context, event MessageEvent, text string) bool {
 	key := sessionTurnKey(event)
 	if key == "" || strings.TrimSpace(event.MessageID) == "" || eventHasTurnMedia(event) || event.imageLoadErr != nil {
 		return false
@@ -328,7 +341,17 @@ func (r *Runtime) steerIntoRunningTurn(event MessageEvent, text string) bool {
 		steer.admitted = map[string]struct{}{}
 	}
 	steer.admitted[messageID] = struct{}{}
-	steer.pending = append(steer.pending, proactiveReplyCandidate{Event: event, Text: text, QueuedAt: time.Now()})
+	item := &steeredMessage{
+		candidate: proactiveReplyCandidate{Event: event, Text: text, QueuedAt: time.Now()},
+		inboundID: inboundQueueItemID(ctx),
+	}
+	if item.inboundID != "" {
+		if r.liveSteers == nil {
+			r.liveSteers = map[string]*steeredMessage{}
+		}
+		r.liveSteers[item.inboundID] = item
+	}
+	steer.pending = append(steer.pending, item)
 	return true
 }
 
@@ -342,11 +365,12 @@ func (s *sessionSteer) Take() []llm.Message {
 	s.r.turnGateMu.Lock()
 	taken := s.pending
 	s.pending = nil
+	s.taken = append(s.taken, taken...)
 	s.r.turnGateMu.Unlock()
 	if len(taken) == 0 {
 		return nil
 	}
-	data, err := json.Marshal(replyRequestContexts(taken))
+	data, err := json.Marshal(replyRequestContexts(steeredCandidates(taken)))
 	if err != nil {
 		return nil
 	}
@@ -362,23 +386,36 @@ func steerInterjections(s *sessionSteer) agent.Interjections {
 }
 
 // replySteerLeftovers 接进来却没赶上被取走的消息（这一轮已经收尾或出错）另起一轮：
-// 最新那条当回复对象，其余的一起答。
-func (r *Runtime) replySteerLeftovers(left []proactiveReplyCandidate) {
-	if len(left) == 0 {
+// 最新那条当回复对象，其余的一起答。这一轮回出去才落定；出错、没发出、拿不到回复权
+// （运行时停了）都撤销，由入站队列重新排队，见 session_steer_settle.go。
+func (r *Runtime) replySteerLeftovers(items []*steeredMessage) {
+	if len(items) == 0 {
 		return
 	}
-	latest := left[len(left)-1]
-	event, text := latest.Event, latest.Text
-	event.backlogTurn = mergeProactiveRouteCandidates(left[:len(left)-1], event.backlogTurn)
-	event.replyHistory, event.replyHistoryLoaded = nil, false
 	r.mu.RLock()
 	ctx := r.runCtx
 	r.mu.RUnlock()
 	if ctx == nil {
+		// 运行时已经停了：有入站队列兜底的交回队列，重启后再答；只有没有队列的才在这里补答。
+		var queued []*steeredMessage
+		items, queued = splitQueuedSteers(items, r.inboundSteerStore() != nil)
+		r.releaseSteered(context.Background(), queued)
+		if len(items) == 0 {
+			return
+		}
 		ctx = context.Background()
 	}
+	left := steeredCandidates(items)
+	latest := left[len(left)-1]
+	event, text := latest.Event, latest.Text
+	event.backlogTurn = mergeProactiveRouteCandidates(left[:len(left)-1], event.backlogTurn)
+	event.replyHistory, event.replyHistoryLoaded = nil, false
+	ctx, settlement := withSteerSettlement(ctx, event)
+	settlement.add(items...)
 	go func() {
 		defer recoverGoroutinePanic("session_turn_gate.steer_leftovers")
+		// 不管这一轮怎么结束（拿不到回复权、panic），replyAndRecord 没结算到的一律撤销。
+		defer func() { r.releaseSteered(ctx, settlement.take()) }()
 		ctx, release, err := r.acquireReplyTurn(ctx, event)
 		if err != nil {
 			return
