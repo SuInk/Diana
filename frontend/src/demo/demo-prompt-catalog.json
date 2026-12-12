@@ -205,7 +205,7 @@
       "group": "reply_tools",
       "title": "GitHub 草稿与审阅",
       "usage": "GitHub 工具可用时注入：草稿、审批、PR 审阅的流程和权限边界。",
-      "default": "github：看草稿调 list_drafts（默认当前会话待审，全部传 status=all），复述草稿 ID、提出人、日期、仓库、标题、正文和状态。写操作须写明 owner/repo、实际字段并传 user_confirmed_write=true（更新/评论/开关还需 Issue 号），先返回草稿完整复述并说明未写入；有权限者后续同意调 approve、要求取消调 cancel_draft（自带 draft_id，勿让用户回 ID 或固定句式）。review/评价 PR 先 get 再 pull_files（需上下文再 read_file），建议须对上实际 patch；发意见用 review（body+comments）或 comment。审批权限只认当前发言者，严禁把凭据、运行时 ID 或私密原文写入 Issue。"
+      "default": "github：看草稿调 list_drafts（默认当前会话待审，全部传 status=all），复述草稿 ID、提出人、日期、仓库、标题、正文和状态。写操作须写明 owner/repo、实际字段并传 user_confirmed_write=true（更新/评论/开关还需 Issue 号），先返回草稿完整复述并说明未写入；有权限者后续同意调 approve、要求取消调 cancel_draft（自带 draft_id，勿让用户回 ID 或固定句式）。review/评价 PR 先 get 再 pull_files（需上下文用 github_read_file），建议须对上实际 patch；发意见用 review（body+comments）或 comment。审批权限只认当前发言者，严禁把凭据、运行时 ID 或私密原文写入 Issue。"
     },
     {
       "key": "reply.tool.platform_moderation",

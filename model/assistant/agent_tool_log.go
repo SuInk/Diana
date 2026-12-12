@@ -38,7 +38,7 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 			switch runEvent.Tool {
 			case dianaPlatformToolName:
 				runError = "[platform tool error omitted]"
-			case dianaGitHubToolName:
+			case dianaGitHubToolName, dianaGitHubReadFileToolName:
 				runError = "[repository issue tool error omitted]"
 			}
 		}
@@ -156,7 +156,7 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 			if runEvent.Tool == dianaPlatformToolName {
 				toolInput, toolOutput = sanitizePlatformDebugToolCall(toolInput, toolOutput)
 				traceInput = toolInput
-			} else if runEvent.Tool == dianaGitHubToolName {
+			} else if runEvent.Tool == dianaGitHubToolName || runEvent.Tool == dianaGitHubReadFileToolName {
 				toolInput, toolOutput = sanitizeRepositoryIssuesDebugToolCall(toolInput, toolOutput)
 				traceInput = toolInput
 			}

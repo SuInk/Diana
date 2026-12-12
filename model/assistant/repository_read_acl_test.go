@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -64,11 +65,62 @@ func repositoryReadACLTool(server *httptest.Server, userID string, settings Sett
 
 func runRepositoryReadACL(t *testing.T, tool *dianaGitHubTool, repository string) repositoryIssueResult {
 	t.Helper()
-	return runRepositoryPublishToolOnce(t, tool, map[string]any{
-		"operation":  "read_file",
-		"repository": repository,
-		"path":       "README.md",
+	return runGitHubReadFile(t, tool, map[string]any{"repository": repository, "path": "README.md"})
+}
+
+func runGitHubReadFile(t *testing.T, tool *dianaGitHubTool, input map[string]any) repositoryIssueResult {
+	t.Helper()
+	reader := &dianaGitHubReadFileTool{github: tool}
+	raw, err := reader.Run(t.Context(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result repositoryIssueResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+func TestGitHubReadFileRequiresRepositoryAndPath(t *testing.T) {
+	reader := &dianaGitHubReadFileTool{}
+	schema := reader.InputSchema()
+	if required, _ := schema["required"].([]string); !slices.Equal(required, []string{"repository", "path"}) {
+		t.Fatalf("required = %v", required)
+	}
+	if _, ok := schema["properties"].(map[string]any)["operation"]; ok {
+		t.Fatal("读文件工具不能让模型选择写操作")
+	}
+	props := (&dianaGitHubTool{}).InputSchema()["properties"].(map[string]any)
+	if slices.Contains(props["operation"].(map[string]any)["enum"].([]string), "read_file") {
+		t.Fatal("通用工具不应再提供缺少必填路径的 read_file 选项")
+	}
+
+	github := &repositoryReadACLTestGitHub{}
+	server := httptest.NewServer(http.HandlerFunc(github.handler))
+	defer server.Close()
+	tool := repositoryReadACLTool(server, "stranger", SettingValues{
+		repositoryPublishSettingToken:   repositoryPublishTestToken,
+		repositoryPublishSettingTimeout: 5,
 	})
+	missing := runGitHubReadFile(t, tool, map[string]any{"repository": "acme/public-repo"})
+	if missing.FailureCode != "invalid_input" || !strings.Contains(missing.Message, "path") {
+		t.Fatalf("missing path = %#v", missing)
+	}
+	legacy := runRepositoryPublishToolOnce(t, tool, map[string]any{"operation": "read_file", "repository": "acme/public-repo"})
+	if legacy.FailureCode != "invalid_input" || !strings.Contains(legacy.Message, reader.Name()) || legacy.RelayHint == repositoryIssueFailureRelayHint {
+		t.Fatalf("旧调用缺 path 时应引导模型自行补全：%+v", legacy)
+	}
+	if github.count(func(string) bool { return true }) != 0 {
+		t.Fatal("路径缺失时不应请求 GitHub")
+	}
+	result := runGitHubReadFile(t, tool, map[string]any{
+		"repository": "acme/public-repo", "path": "README.md", "operation": "create",
+		"ref": "release", "start_line": 3, "end_line": 3,
+	})
+	if !result.OK || result.Operation != "read_file" || result.File == nil || result.File.Ref != "release" || result.File.Content != "3| func main() {}\n" {
+		t.Fatalf("file = %+v, message = %s", result.File, result.Message)
+	}
 }
 
 func TestRepositoryReadPublicRepoOpenToEveryone(t *testing.T) {

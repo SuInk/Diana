@@ -142,6 +142,25 @@ func TestAgentRunObserverRedactsPlatformDebugPayload(t *testing.T) {
 	}
 }
 
+func TestAgentRunObserverRedactsGitHubFile(t *testing.T) {
+	logs := &captureAppLogs{}
+	runtime := NewRuntime(BotConfig{DebugModeEnabled: boolPointer(true)}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	runtime.SetAppLogWriter(logs)
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "owner", MessageID: "message-read"}
+	ctx := runtime.withDebugTraceContext(t.Context(), event)
+	runtime.agentRunObserver(event)(ctx, agent.RunEvent{
+		Phase:      agent.RunPhaseToolCompleted,
+		Tool:       dianaGitHubReadFileToolName,
+		ToolInput:  map[string]any{"repository": "acme/demo", "path": "private-path"},
+		ToolOutput: `{"ok":true,"operation":"read_file","file":{"content":"private-source"}}`,
+		Error:      "GitHub rejected private-token",
+	})
+	entries := withoutEventReceived(logs.entriesSnapshot())
+	if len(entries) != 2 || strings.Contains(fmt.Sprintf("%#v", entries), "private-") {
+		t.Fatalf("文件工具未按仓库工具规则记录日志：%#v", entries)
+	}
+}
+
 func TestAgentRunObserverRedactsRepositoryIssueRequestPayload(t *testing.T) {
 	logs := &captureAppLogs{}
 	runtime := NewRuntime(BotConfig{DebugModeEnabled: boolPointer(true)}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)

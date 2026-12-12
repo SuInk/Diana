@@ -178,11 +178,12 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(repositoryPublishPluginID, event); enabled {
 			if plugin, ok := pluginValue.(*RepositoryPublishPlugin); ok {
 				if relationship.Owner || r.repositoryPublishToolExposedForEvent(event, settings) {
-					extraTools = append(extraTools, newDianaGitHubTool(r, event, plugin, settings))
+					github := newDianaGitHubTool(r, event, plugin, settings)
+					extraTools = append(extraTools, github, &dianaGitHubReadFileTool{github: github})
 				} else {
 					// 插件开着、只是这个人这个群不够格。不登记的话模型只会被告知
 					// 「不存在」，然后换个名字接着猜。
-					deniedTools = append(deniedTools, dianaGitHubToolName)
+					deniedTools = append(deniedTools, dianaGitHubToolName, dianaGitHubReadFileToolName)
 				}
 			}
 		}
