@@ -40,14 +40,14 @@ func TestMultiplierOnlyAppliesToCatalogPrice(t *testing.T) {
 		Settings: Settings{Multiplier: 0.5, Overrides: []PriceOverride{{Model: "Custom-Model", Input: 1, Output: 1}}},
 		Lookup:   fixedLookup(map[string]llm.ModelPrice{"gpt-x": {Input: 2, Output: 2}}),
 	}
-	rate, ok := pricer.RateFor("gpt-x")
+	rate, ok := pricer.RateFor("", "gpt-x")
 	if !ok || rate.Source != SourceModelsDev {
 		t.Fatalf("rate = %#v ok=%v", rate, ok)
 	}
 	if cost, _ := rate.Cost(Usage{Input: 1000}); cost != 1000 {
 		t.Fatalf("目录价打五折后 cost = %d, want 1000", cost)
 	}
-	override, ok := pricer.RateFor("custom-model")
+	override, ok := pricer.RateFor("", "custom-model")
 	if !ok || override.Source != SourceOverride {
 		t.Fatalf("覆盖价不分大小写匹配：%#v ok=%v", override, ok)
 	}
@@ -62,7 +62,7 @@ func TestOverrideWinsOverCatalog(t *testing.T) {
 		Settings: Settings{Overrides: []PriceOverride{{Model: "gpt-x", Input: 9, Output: 9, PerCall: 0.01}}},
 		Lookup:   fixedLookup(map[string]llm.ModelPrice{"gpt-x": {Input: 2, Output: 2}}),
 	}
-	rate, _ := pricer.RateFor("gpt-x")
+	rate, _ := pricer.RateFor("", "gpt-x")
 	cost, applied := rate.Cost(Usage{Input: 1000})
 	if applied.Source != SourceOverride || cost != 9000+10000 {
 		t.Fatalf("cost = %d applied = %#v", cost, applied)
@@ -71,7 +71,7 @@ func TestOverrideWinsOverCatalog(t *testing.T) {
 
 // 查不到价返回未定价，而不是 0 元。
 func TestUnknownModelIsUnpriced(t *testing.T) {
-	if _, ok := (Pricer{Lookup: fixedLookup(nil)}).RateFor("mystery"); ok {
+	if _, ok := (Pricer{Lookup: fixedLookup(nil)}).RateFor("", "mystery"); ok {
 		t.Fatal("未知模型应当未定价")
 	}
 }
@@ -79,7 +79,7 @@ func TestUnknownModelIsUnpriced(t *testing.T) {
 // 输入超过 20 万 token 时整次调用换到长上下文那一档，记下的单价也是那一档。
 func TestLongContextTier(t *testing.T) {
 	pricer := Pricer{Lookup: fixedLookup(map[string]llm.ModelPrice{"g": {Input: 1, Output: 2, Over200K: &llm.ModelPriceTier{Input: 2, Output: 4}}})}
-	rate, _ := pricer.RateFor("g")
+	rate, _ := pricer.RateFor("", "g")
 	short, _ := rate.Cost(Usage{Input: 200_000})
 	if short != 200_000 {
 		t.Fatalf("short = %d", short)
@@ -99,17 +99,72 @@ func TestNormalizeFillsDefaultsAndValidates(t *testing.T) {
 		t.Fatalf("defaults = %#v", settings)
 	}
 	cases := map[string]Settings{
-		"币种":   {Currency: "EUR"},
-		"重复":   {Overrides: []PriceOverride{{Model: "a", Input: 1}, {Model: "A", Input: 2}}},
-		"负价":   {Overrides: []PriceOverride{{Model: "a", Input: -1}}},
-		"空模型名": {Overrides: []PriceOverride{{Input: 1}}},
-		"倍率":   {Multiplier: -1},
-		"汇率":   {CNYPerUSD: 5000},
+		"币种":     {Currency: "EUR"},
+		"重复":     {Overrides: []PriceOverride{{Model: "a", Input: 1}, {Model: "A", Input: 2}}},
+		"负价":     {Overrides: []PriceOverride{{Model: "a", Input: -1}}},
+		"空模型名":   {Overrides: []PriceOverride{{Input: 1}}},
+		"倍率":     {Multiplier: -1},
+		"汇率":     {CNYPerUSD: 5000},
+		"供应商倍率":  {ProviderMultipliers: map[string]float64{"relay": 101}},
+		"供应商负倍率": {ProviderMultipliers: map[string]float64{"relay": -0.1}},
+		"供应商空ID": {ProviderMultipliers: map[string]float64{" ": 0.5}},
 	}
 	for name, input := range cases {
 		if _, err := input.Normalize(); err == nil {
 			t.Errorf("%s: 应当校验失败", name)
 		}
+	}
+}
+
+// 生效顺序：按模型的覆盖价 > 该供应商的倍率 > 默认倍率。没列出的供应商和直连调用
+// （供应商为空）用默认倍率；供应商单独设 0 表示免费，不当成没填。
+func TestProviderMultiplierPrecedence(t *testing.T) {
+	pricer := Pricer{
+		Settings: Settings{
+			Multiplier:          0.8,
+			ProviderMultipliers: map[string]float64{"relay": 0.5, "free": 0},
+			Overrides:           []PriceOverride{{Model: "fixed", Input: 3}},
+		},
+		Lookup: fixedLookup(map[string]llm.ModelPrice{"gpt-x": {Input: 2}, "fixed": {Input: 2}}),
+	}
+	usage := Usage{Input: 1_000_000}
+	cases := []struct {
+		provider, model string
+		want            int64
+		own             bool
+	}{
+		{"relay", "gpt-x", 1_000_000, true},
+		{" relay ", "gpt-x", 1_000_000, true},
+		{"official", "gpt-x", 1_600_000, false},
+		{"", "gpt-x", 1_600_000, false},
+		{"free", "gpt-x", 0, true},
+		{"relay", "fixed", 3_000_000, false},
+	}
+	for _, tc := range cases {
+		charge := pricer.Charge(tc.provider, tc.model, usage)
+		if charge.Rate == nil || charge.CostMicros != tc.want || charge.Rate.ProviderMultiplier != tc.own {
+			t.Errorf("%q/%s: charge = %#v rate = %#v, want %d own=%v", tc.provider, tc.model, charge, charge.Rate, tc.want, tc.own)
+		}
+	}
+}
+
+// 没有供应商倍率的老配置：所有供应商都按默认倍率，和以前一模一样；默认倍率没填按 1。
+func TestLegacySettingsUseGlobalMultiplier(t *testing.T) {
+	lookup := fixedLookup(map[string]llm.ModelPrice{"gpt-x": {Input: 2}})
+	for _, settings := range []Settings{{Multiplier: 0.5}, {}} {
+		want := int64(2_000_000)
+		if settings.Multiplier != 0 {
+			want = int64(2_000_000 * settings.Multiplier)
+		}
+		for _, provider := range []string{"", "relay"} {
+			if charge := (Pricer{Settings: settings, Lookup: lookup}).Charge(provider, "gpt-x", Usage{Input: 1_000_000}); charge.CostMicros != want {
+				t.Errorf("multiplier=%v provider=%q cost = %d, want %d", settings.Multiplier, provider, charge.CostMicros, want)
+			}
+		}
+	}
+	normalized, err := Settings{}.Normalize()
+	if err != nil || normalized.ProviderMultipliers == nil || len(normalized.ProviderMultipliers) != 0 {
+		t.Fatalf("normalized = %#v err = %v", normalized, err)
 	}
 }
 

@@ -1648,14 +1648,17 @@ function demoWebChat(profile: string): DemoWebChatMessage[] {
 // 费用页演示数据：按天生成确定的花费曲线，金额一律是微美元，和后端口径一致。
 let demoBillingSettings: import("../api").BillingSettings = {
   currency: "USD", cny_per_usd: 7.2, multiplier: 0.6,
+  // 演示「视觉理解」那个配置档走另一家中转，单独五折。
+  provider_multipliers: { "llm-vision": 0.5 },
   overrides: [{ model: "gpt-5.6-terra", input: 1.2, output: 4.8, cache_read: 0.12, note: "演示中转站报价" }]
 };
+// providers 是这个模型经哪些配置档（演示模型配置里的 ID）调用、各占几成；价格表按它拆行。
 const demoBillingModels = [
-  { model: "gpt-5.6-terra", share: 0.46, price: { input: 1.2, output: 4.8, cache_read: 0.12 } },
-  { model: "gpt-6-sol", share: 0.34, price: { input: 2.5, output: 15, cache_read: 0.25 } },
-  { model: "claude-sonnet-5-high", share: 0.17, price: { input: 3, output: 15, cache_read: 0.3, approximated_by: "claude-sonnet-5" } },
-  { model: "演示图片模型", share: 0.03, price: null }
-];
+  { model: "gpt-5.6-terra", share: 0.46, price: { input: 1.2, output: 4.8, cache_read: 0.12 }, providers: [["llm-intent", "主动回复判断", 1]] },
+  { model: "gpt-6-sol", share: 0.34, price: { input: 2.5, output: 15, cache_read: 0.25 }, providers: [["llm-chat", "主对话模型", 0.7], ["llm-vision", "视觉理解", 0.3]] },
+  { model: "claude-sonnet-5-high", share: 0.17, price: { input: 3, output: 15, cache_read: 0.3, approximated_by: "claude-sonnet-5" }, providers: [["llm-chat", "主对话模型", 1]] },
+  { model: "演示图片模型", share: 0.03, price: null, providers: [["llm-image", "图片生成", 1]] }
+] as const;
 const demoBillingGroups = [
   { profile_id: "bot-onebot", platform: "onebot-v11", group_id: "100200418", share: 0.38 },
   { profile_id: "bot-onebot", platform: "onebot-v11", group_id: "100200301", share: 0.31 },
@@ -1697,20 +1700,23 @@ function demoBilling(path: string, method: string, url: URL, body: Record<string
   }
   if (path === "/api/assistant/billing/backfill") return json({ filled_days: 0, repriced_rows: 0 });
   if (path === "/api/assistant/billing/prices") {
-    const rows: import("../api").BillingPriceRow[] = demoBillingModels.map((item, index) => {
+    const rows: import("../api").BillingPriceRow[] = demoBillingModels.flatMap((item, index) => item.providers.map(([providerID, providerName, part]): import("../api").BillingPriceRow => {
       const override = demoBillingSettings.overrides.find((entry) => entry.model.toLowerCase() === item.model.toLowerCase());
       const catalog = item.price && index > 0 ? { ...item.price } : undefined;
-      const calls = Math.round(4_200 * item.share * 3);
+      const calls = Math.round(4_200 * item.share * 3 * part);
+      const own = demoBillingSettings.provider_multipliers?.[providerID];
+      const multiplier = own ?? demoBillingSettings.multiplier;
       return {
-        model: item.model, calls, cost_micros: item.price ? Math.round(70_000_000 * item.share) : 0, unpriced_calls: item.price ? 0 : calls,
+        model: item.model, provider_id: providerID, provider_name: providerName, calls,
+        cost_micros: item.price ? Math.round(70_000_000 * item.share * part * (override ? 1 : multiplier / 0.6)) : 0, unpriced_calls: item.price ? 0 : calls,
         priced: Boolean(override || catalog), catalog, catalog_provider: catalog ? (item.model.startsWith("claude") ? "anthropic" : "openai") : undefined,
         override,
-        rate: override ? { source: "override", ...override } : catalog ? { source: "models.dev", provider: "openai", multiplier: demoBillingSettings.multiplier, ...catalog } : undefined
+        rate: override ? { source: "override", ...override } : catalog ? { source: "models.dev", provider: "openai", multiplier, provider_multiplier: own !== undefined, ...catalog } : undefined
       };
-    });
+    })).sort((a, b) => b.calls - a.calls);
     if (!demoBillingSettings.overrides.some((entry) => entry.model.toLowerCase() === "k3")) {
       rows.unshift({
-        model: "k3", calls: 1_260, cost_micros: 0, unpriced_calls: 0, plan_calls: 1_260, plan_reference_micros: 1_260 * 7_400, priced: false,
+        model: "k3", provider_id: "demo-kimi", provider_name: "演示编程套餐", calls: 1_260, cost_micros: 0, unpriced_calls: 0, plan_calls: 1_260, plan_reference_micros: 1_260 * 7_400, priced: false,
         plan: { provider: "kimi-code-plan-cn", canonical: "moonshotai/kimi-k3" }, reference: { input: 3, output: 15, cache_read: 0.3 }, reference_provider: "moonshotai"
       });
     }

@@ -6,7 +6,6 @@ package webui
 import (
 	"context"
 	"net/http"
-	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -308,8 +307,14 @@ func sortedBillingSlices(items map[string]*billingSlice) []billingSlice {
 	return out
 }
 
+// billingPriceRow 是价格表的一行。倍率按供应商分，所以同一模型经几个供应商调用过就
+// 拆成几行，各自算单价；没调用过的模型（只有覆盖价或现查的）一行，供应商为空。
 type billingPriceRow struct {
 	Model string `json:"model"`
+	// ProviderID 是答出调用的供应商（配置档）ID，ProviderName 是区间里最后一次记账时
+	// 它的名字；直连或没调用过时为空。
+	ProviderID   string `json:"provider_id,omitempty"`
+	ProviderName string `json:"provider_name,omitempty"`
 	// Calls 和 CostMicros 是近 90 天的用量，按它排序，常用模型排在前面。
 	Calls         int64 `json:"calls"`
 	CostMicros    int64 `json:"cost_micros"`
@@ -329,8 +334,8 @@ type billingPriceRow struct {
 	Override      *billing.PriceOverride `json:"override,omitempty"`
 }
 
-// billingPrices 列出近 90 天用过的模型和所有覆盖价，各自的生效单价和目录参考价。
-// 带 model 参数时额外查这个模型（供添加覆盖价时看参考价）。
+// billingPrices 列出近 90 天用过的模型（按供应商拆行）和所有覆盖价，各自的生效单价
+// 和目录参考价。带 model 参数时额外查这个模型（供添加覆盖价时看参考价）。
 func (h *BotHandler) billingPrices(c *gin.Context) {
 	store, ok := h.billingStore(c)
 	if !ok {
@@ -348,57 +353,63 @@ func (h *BotHandler) billingPrices(c *gin.Context) {
 		h.writeError(c, http.StatusInternalServerError, "billing_prices", err, "", nil)
 		return
 	}
-	byModel := map[string]*billingPriceRow{}
-	providersByModel := map[string][]string{}
+	byKey := map[string]*billingPriceRow{}
+	// rowsByModel 记每个模型（小写）拆出的行，覆盖价按模型生效，要挂到它的每一行上。
+	rowsByModel := map[string][]string{}
 	order := []string{}
-	add := func(model string) *billingPriceRow {
-		key := strings.ToLower(strings.TrimSpace(model))
-		if key == "" {
+	add := func(model, providerID string) *billingPriceRow {
+		model = strings.TrimSpace(model)
+		modelKey := strings.ToLower(model)
+		if modelKey == "" {
 			return nil
 		}
-		if byModel[key] == nil {
-			byModel[key] = &billingPriceRow{Model: strings.TrimSpace(model)}
+		key := modelKey + "\x00" + providerID
+		if byKey[key] == nil {
+			byKey[key] = &billingPriceRow{Model: model, ProviderID: providerID}
 			order = append(order, key)
+			rowsByModel[modelKey] = append(rowsByModel[modelKey], key)
 		}
-		return byModel[key]
+		return byKey[key]
 	}
 	for _, row := range rows {
-		if item := add(row.Model); item != nil {
+		if item := add(row.Model, strings.TrimSpace(row.ProviderID)); item != nil {
 			item.Calls += row.Calls
 			item.CostMicros += row.CostMicros
 			item.UnpricedCalls += row.UnpricedCalls
 			item.PlanCalls += row.PlanCalls
 			item.PlanReferenceMicros += row.PlanReferenceMicros
-			key := strings.ToLower(item.Model)
-			if !slices.Contains(providersByModel[key], row.ProviderID) {
-				providersByModel[key] = append(providersByModel[key], row.ProviderID)
+			// 行按日期升序，后来的名字覆盖先前的。
+			if row.ProviderName != "" {
+				item.ProviderName = row.ProviderName
 			}
 		}
 	}
 	for index := range settings.Overrides {
-		if item := add(settings.Overrides[index].Model); item != nil {
-			override := settings.Overrides[index]
-			item.Override = &override
+		override := settings.Overrides[index]
+		modelKey := strings.ToLower(strings.TrimSpace(override.Model))
+		if len(rowsByModel[modelKey]) == 0 {
+			add(override.Model, "")
+		}
+		for _, key := range rowsByModel[modelKey] {
+			byKey[key].Override = &override
 		}
 	}
-	add(c.Query("model"))
+	if query := strings.TrimSpace(c.Query("model")); len(rowsByModel[strings.ToLower(query)]) == 0 {
+		add(query, "")
+	}
 	pricer := h.billingPricer(settings)
 	out := make([]billingPriceRow, 0, len(order))
 	for _, key := range order {
-		item := byModel[key]
-		for _, providerID := range providersByModel[key] {
-			if pricer.Plan == nil {
-				break
-			}
-			if plan, ok := pricer.Plan(providerID, item.Model); ok {
+		item := byKey[key]
+		if pricer.Plan != nil {
+			if plan, ok := pricer.Plan(item.ProviderID, item.Model); ok {
 				item.Plan = &plan
 				if price, provider, ok := llm.LookupCanonicalPrice(plan.Canonical); ok && plan.Canonical != "" {
 					item.Reference, item.ReferenceFrom = &price, provider
 				}
-				break
 			}
 		}
-		if rate, ok := pricer.RateFor(item.Model); ok {
+		if rate, ok := pricer.RateFor(item.ProviderID, item.Model); ok {
 			item.Priced, item.Rate = true, &rate
 		}
 		if price, provider, ok := llm.LookupModelPrice(item.Model); ok {
@@ -410,7 +421,10 @@ func (h *BotHandler) billingPrices(c *gin.Context) {
 		if out[i].Calls != out[j].Calls {
 			return out[i].Calls > out[j].Calls
 		}
-		return strings.ToLower(out[i].Model) < strings.ToLower(out[j].Model)
+		if left, right := strings.ToLower(out[i].Model), strings.ToLower(out[j].Model); left != right {
+			return left < right
+		}
+		return out[i].ProviderID < out[j].ProviderID
 	})
 	c.JSON(http.StatusOK, gin.H{"settings": settings, "models": out})
 }

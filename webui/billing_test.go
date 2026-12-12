@@ -175,3 +175,82 @@ func TestBillingPricesListsUsedAndOverriddenModels(t *testing.T) {
 		t.Fatalf("按用量排序：%#v", body.Models[0])
 	}
 }
+
+// 供应商倍率随设置一起保存和读回；越界返回 400，库里的不变。
+func TestBillingSettingsSavesProviderMultipliers(t *testing.T) {
+	router, store := newBillingTestRouter(t)
+	ok := billingRequest(router, http.MethodPut, "/api/assistant/billing/settings", `{"multiplier":0.9,"provider_multipliers":{" relay ":0.5,"free":0}}`)
+	if ok.Code != http.StatusOK {
+		t.Fatalf("status=%d body=%s", ok.Code, ok.Body.String())
+	}
+	bad := billingRequest(router, http.MethodPut, "/api/assistant/billing/settings", `{"provider_multipliers":{"relay":120}}`)
+	if bad.Code != http.StatusBadRequest || !strings.Contains(bad.Body.String(), "relay") {
+		t.Fatalf("status=%d body=%s", bad.Code, bad.Body.String())
+	}
+	read := billingRequest(router, http.MethodGet, "/api/assistant/billing/settings", "")
+	var settings billing.Settings
+	if err := json.Unmarshal(read.Body.Bytes(), &settings); err != nil {
+		t.Fatal(err)
+	}
+	if settings.Multiplier != 0.9 || len(settings.ProviderMultipliers) != 2 || settings.ProviderMultipliers["relay"] != 0.5 {
+		t.Fatalf("settings=%#v", settings)
+	}
+	if value, ok := settings.ProviderMultipliers["free"]; !ok || value != 0 {
+		t.Fatalf("供应商倍率 0 要原样保留：%#v", settings.ProviderMultipliers)
+	}
+	stored, _ := store.BillingSettings(context.Background())
+	if stored.ProviderMultipliers["relay"] != 0.5 {
+		t.Fatalf("stored=%#v", stored)
+	}
+}
+
+// 同一模型经不同供应商调用过就拆行，各按自己的倍率定价；覆盖价按模型挂到每一行。
+func TestBillingPricesSplitsRowsByProvider(t *testing.T) {
+	router, store := newBillingTestRouter(t)
+	ctx := context.Background()
+	today := time.Now().Local().Format(billing.DayLayout)
+	for _, row := range []billing.DailyRow{
+		{Day: today, Model: "gpt-4o", ProviderID: "relay", ProviderName: "演示中转", Calls: 5},
+		{Day: today, Model: "gpt-4o", ProviderID: "official", ProviderName: "演示直连", Calls: 2},
+		{Day: today, Model: "my-relay", ProviderID: "relay", Calls: 1},
+		{Day: today, Model: "my-relay", ProviderID: "official", Calls: 1},
+	} {
+		if err := store.AddBillingDaily(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_ = store.SaveBillingSettings(ctx, billing.Settings{
+		Multiplier:          1,
+		ProviderMultipliers: map[string]float64{"relay": 0.5},
+		Overrides:           []billing.PriceOverride{{Model: "my-relay", Input: 1, Output: 2}},
+	})
+	result := billingRequest(router, http.MethodGet, "/api/assistant/billing/prices", "")
+	var body struct {
+		Models []billingPriceRow `json:"models"`
+	}
+	if err := json.Unmarshal(result.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]billingPriceRow{}
+	for _, row := range body.Models {
+		rows[row.Model+"/"+row.ProviderID] = row
+	}
+	if len(body.Models) != 4 {
+		t.Fatalf("models=%#v", body.Models)
+	}
+	relay, official := rows["gpt-4o/relay"], rows["gpt-4o/official"]
+	if relay.Rate == nil || relay.Rate.Multiplier != 0.5 || !relay.Rate.ProviderMultiplier || relay.Calls != 5 || relay.ProviderName != "演示中转" {
+		t.Fatalf("relay=%#v rate=%#v", relay, relay.Rate)
+	}
+	if official.Rate == nil || official.Rate.Multiplier != 1 || official.Rate.ProviderMultiplier || official.Calls != 2 {
+		t.Fatalf("official=%#v rate=%#v", official, official.Rate)
+	}
+	for _, key := range []string{"my-relay/relay", "my-relay/official"} {
+		if row := rows[key]; row.Override == nil || row.Rate == nil || row.Rate.Source != billing.SourceOverride {
+			t.Fatalf("%s=%#v", key, row)
+		}
+	}
+	if body.Models[0].Model != "gpt-4o" || body.Models[0].ProviderID != "relay" {
+		t.Fatalf("按用量排序：%#v", body.Models[0])
+	}
+}

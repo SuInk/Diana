@@ -8,7 +8,8 @@
 //   - 金额一律按美元记，单位是微美元（1e-6 USD）的整数。上游价目表都是美元；人民币
 //     只是界面上按汇率换算的显示方式，汇率改了历史金额不跟着变。
 //   - 单价是每百万 token 的美元价。优先用费用页里手动填的覆盖价，其次是随版本打包的
-//     models.dev 原厂价；都查不到记为「未定价」，不记成 0——0 会被当成免费调用。
+//     models.dev 原厂价（乘答出调用的供应商的倍率，没单独设就用默认倍率）；都查不到
+//     记为「未定价」，不记成 0——0 会被当成免费调用。
 //   - 每次调用记账时把当时用的单价一起存下来，事后改价不改写历史。
 package billing
 
@@ -46,10 +47,13 @@ type Settings struct {
 	Currency string `json:"currency"`
 	// CNYPerUSD 是人民币显示时的汇率。
 	CNYPerUSD float64 `json:"cny_per_usd"`
-	// Multiplier 乘在 models.dev 查到的原厂价上，表达中转站的折扣或加价，比如 0.5
-	// 表示按原厂价五折。手动覆盖价是实际成交价，不再乘倍率。
-	Multiplier float64         `json:"multiplier"`
-	Overrides  []PriceOverride `json:"overrides"`
+	// Multiplier 是默认倍率，乘在 models.dev 查到的原厂价上，表达中转站的折扣或加价，
+	// 比如 0.5 表示按原厂价五折。手动覆盖价是实际成交价，不再乘倍率。
+	Multiplier float64 `json:"multiplier"`
+	// ProviderMultipliers 按供应商（配置档 ID）单独设的倍率，没列出的供应商用默认倍率。
+	// 不同中转站折扣不同，同一模型走哪家就按哪家的倍率算。
+	ProviderMultipliers map[string]float64 `json:"provider_multipliers"`
+	Overrides           []PriceOverride    `json:"overrides"`
 }
 
 // PriceOverride 是手动填的单价，Model 与调用记录里的实际模型名比对，不分大小写。
@@ -65,11 +69,12 @@ type PriceOverride struct {
 
 // DefaultSettings 是什么都没配时的设置。
 func DefaultSettings() Settings {
-	return Settings{Currency: CurrencyUSD, CNYPerUSD: DefaultCNYPerUSD, Multiplier: 1, Overrides: []PriceOverride{}}
+	return Settings{Currency: CurrencyUSD, CNYPerUSD: DefaultCNYPerUSD, Multiplier: 1, ProviderMultipliers: map[string]float64{}, Overrides: []PriceOverride{}}
 }
 
 const (
 	maxOverrides  = 500
+	maxProviders  = 500
 	maxUnitPrice  = 10_000 // 美元/百万 token，再高多半是单位填错了
 	maxMultiplier = 100
 )
@@ -96,6 +101,22 @@ func (s Settings) Normalize() (Settings, error) {
 	if !finite(out.Multiplier) || out.Multiplier < 0 || out.Multiplier > maxMultiplier {
 		return s, fmt.Errorf("价格倍率需在 0 到 %d 之间", maxMultiplier)
 	}
+	if len(out.ProviderMultipliers) > maxProviders {
+		return s, fmt.Errorf("供应商倍率最多 %d 条", maxProviders)
+	}
+	providers := make(map[string]float64, len(out.ProviderMultipliers))
+	for id, value := range out.ProviderMultipliers {
+		id = strings.TrimSpace(id)
+		if id == "" {
+			return s, fmt.Errorf("供应商倍率缺少供应商 ID")
+		}
+		// 与默认倍率不同，这里 0 是明确填的值（免费渠道），不当成没填。
+		if !finite(value) || value < 0 || value > maxMultiplier {
+			return s, fmt.Errorf("供应商 %s 的倍率需在 0 到 %d 之间", id, maxMultiplier)
+		}
+		providers[id] = value
+	}
+	out.ProviderMultipliers = providers
 	if len(out.Overrides) > maxOverrides {
 		return s, fmt.Errorf("覆盖价最多 %d 条", maxOverrides)
 	}
@@ -135,8 +156,10 @@ type Rate struct {
 	Output    float64 `json:"output"`
 	CacheRead float64 `json:"cache_read,omitempty"`
 	PerCall   float64 `json:"per_call,omitempty"`
-	// Multiplier 只对 models.dev 价生效，记下来方便复核。
-	Multiplier float64 `json:"multiplier,omitempty"`
+	// Multiplier 只对 models.dev 价生效，记下来方便复核；是供应商单独设的倍率时
+	// ProviderMultiplier 为 true。
+	Multiplier         float64 `json:"multiplier,omitempty"`
+	ProviderMultiplier bool    `json:"provider_multiplier,omitempty"`
 	// ApproximatedBy 非空表示目录里没有原名，是去掉思考档位后缀按这个型号近似的价。
 	ApproximatedBy string `json:"approximated_by,omitempty"`
 	// over200K 是长上下文那一档，不随记录保存：保存的是实际用到的那一档。
@@ -159,8 +182,21 @@ type Pricer struct {
 	Reference LookupFunc
 }
 
-// RateFor 返回模型的单价；ok 为 false 表示未定价。
-func (p Pricer) RateFor(model string) (Rate, bool) {
+// MultiplierFor 返回某个供应商（配置档 ID）生效的倍率和它是不是单独设的；没单独设
+// 或 providerID 为空时用默认倍率。
+func (s Settings) MultiplierFor(providerID string) (float64, bool) {
+	if value, ok := s.ProviderMultipliers[strings.TrimSpace(providerID)]; ok {
+		return value, true
+	}
+	if s.Multiplier == 0 {
+		return 1, false
+	}
+	return s.Multiplier, false
+}
+
+// RateFor 返回经 providerID 这个供应商调用模型时的单价；ok 为 false 表示未定价。
+// 手动覆盖价按模型生效，与供应商无关；目录价乘该供应商的倍率。
+func (p Pricer) RateFor(providerID, model string) (Rate, bool) {
 	model = strings.TrimSpace(model)
 	if model == "" {
 		return Rate{}, false
@@ -176,12 +212,9 @@ func (p Pricer) RateFor(model string) (Rate, bool) {
 	if !ok {
 		return Rate{}, false
 	}
-	multiplier := p.Settings.Multiplier
-	if multiplier == 0 {
-		multiplier = 1
-	}
+	multiplier, own := p.Settings.MultiplierFor(providerID)
 	return Rate{
-		Source: SourceModelsDev, Provider: provider, Multiplier: multiplier, ApproximatedBy: price.ApproximatedBy,
+		Source: SourceModelsDev, Provider: provider, Multiplier: multiplier, ProviderMultiplier: own, ApproximatedBy: price.ApproximatedBy,
 		Input: price.Input, Output: price.Output, CacheRead: price.CacheRead, over200K: price.Over200K,
 	}, true
 }
@@ -235,7 +268,7 @@ func (p Pricer) ChargeCalls(providerID, model string, usage Usage, calls int64) 
 			return charge
 		}
 	}
-	rate, ok := p.RateFor(model)
+	rate, ok := p.RateFor(providerID, model)
 	if !ok {
 		return Charge{Unpriced: true}
 	}
@@ -303,7 +336,8 @@ func (r Rate) Cost(usage Usage) (int64, Rate) {
 	// 单价是美元/百万 token，记账单位是微美元，两个一百万正好约掉。
 	micros := float64(input-cached)*applied.Input + float64(cached)*cacheRate + float64(output)*applied.Output
 	micros += applied.PerCall * MicrosPerUSD
-	if applied.Source == SourceModelsDev && applied.Multiplier > 0 {
+	// 默认倍率的 0 是没填（按 1 算）；供应商单独设的 0 是免费渠道。
+	if applied.Source == SourceModelsDev && (applied.Multiplier > 0 || applied.ProviderMultiplier) {
 		micros *= applied.Multiplier
 	}
 	return int64(math.Round(micros)), applied

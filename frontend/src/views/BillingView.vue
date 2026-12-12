@@ -227,9 +227,9 @@
               <span class="hint">改汇率不改历史账，只改显示</span>
             </div>
             <div class="field">
-              <label for="billing-multiplier">目录价倍率</label>
+              <label for="billing-multiplier">默认倍率</label>
               <input id="billing-multiplier" v-model.number="draft.multiplier" class="input" type="number" min="0" step="0.05" />
-              <span class="hint">乘在 models.dev 原厂价上，表达中转站折扣，如 0.5 为五折；手动覆盖价不受影响</span>
+              <span class="hint">乘在 models.dev 原厂价上，表达中转站折扣，如 0.5 为五折；下面没单独设的提供商用它，手动覆盖价不受影响</span>
             </div>
             <div class="field">
               <label for="billing-backfill">用调用日志补齐历史</label>
@@ -239,13 +239,30 @@
               </div>
               <span class="hint">从调用日志补账本里完全没有记录的日子，并按现在的单价和套餐识别重算整行未定价的记录；受调用日志保留期限制</span>
             </div>
+            <div v-if="multiplierProviders.length" class="field wide">
+              <label>按提供商倍率</label>
+              <span class="hint">不同中转站折扣不同时分别填，调用按实际答出的提供商算；留空用默认倍率，填 0 表示免费</span>
+              <div class="provider-multipliers">
+                <div v-for="item in multiplierProviders" :key="item.id" class="provider-multiplier">
+                  <label :for="`billing-provider-${item.id}`">
+                    <span>{{ item.name }}</span>
+                    <small v-if="item.detail" :class="{ 'warn-text': item.missing }">{{ item.detail }}</small>
+                  </label>
+                  <input
+                    :id="`billing-provider-${item.id}`" class="input" type="number" min="0" step="0.05"
+                    :value="draft.provider_multipliers?.[item.id] ?? ''" :placeholder="`默认 ${draft.multiplier || 1}`"
+                    @input="setProviderMultiplier(item.id, ($event.target as HTMLInputElement).value)"
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         </section>
 
         <section class="card">
           <div class="card-header">
             <h2>模型单价</h2>
-            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（按开放平台同款模型的按量价折算计入花费），最后用 models.dev 原厂价（名字带思考档位后缀的按原型号近似）</span>
+            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型（经多个提供商调用的按提供商分行）和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（按开放平台同款模型的按量价折算计入花费），最后用 models.dev 原厂价（名字带思考档位后缀的按原型号近似）</span>
           </div>
           <div class="card-body">
             <form class="add-override" @submit.prevent="startOverride(newModel)">
@@ -256,10 +273,10 @@
               <table class="billing-table prices">
                 <thead><tr><th>模型</th><th>近 90 天</th><th class="col-wide">来源</th><th class="col-wide">输入</th><th class="col-wide">输出</th><th class="col-wide">缓存读</th><th class="col-wide">按次</th><th /></tr></thead>
                 <tbody>
-                  <template v-for="row in priceRows" :key="row.model">
+                  <template v-for="row in priceRows" :key="`${row.model}\u0000${row.provider_id ?? ''}`">
                     <tr :class="{ unpriced: isUnpriced(row) }">
                       <td>
-                        <span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note" class="col-wide">{{ draftOverride(row.model)?.note }}</small>
+                        <span class="mono">{{ row.model }}</span><small v-if="rowProviderLabel(row)">{{ rowProviderLabel(row) }}</small><small v-if="draftOverride(row.model)?.note" class="col-wide">{{ draftOverride(row.model)?.note }}</small>
                         <small class="narrow-only" :class="{ 'warn-text': isUnpriced(row) }">{{ sourceText(row) }}</small>
                         <small class="narrow-only">{{ priceText(row) }}</small>
                       </td>
@@ -270,7 +287,7 @@
                       <td class="col-wide">
                         <span v-if="draftOverride(row.model)" class="badge accent">手动覆盖</span>
                         <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，按开放平台同款模型的按量价折算计入花费`">包月套餐 · {{ row.plan.provider }}</span>
-                        <span v-else-if="row.catalog" class="badge" :title="catalogTitle(row)">models.dev · {{ row.catalog_provider }}<template v-if="row.catalog.approximated_by"> · 按 {{ row.catalog.approximated_by }} 近似</template><template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
+                        <span v-else-if="row.catalog" class="badge" :title="catalogTitle(row)">models.dev · {{ row.catalog_provider }}<template v-if="row.catalog.approximated_by"> · 按 {{ row.catalog.approximated_by }} 近似</template><template v-if="rowMultiplier(row) !== 1"> ×{{ rowMultiplier(row) }}</template></span>
                         <span v-else class="badge warn">未定价</span>
                       </td>
                       <template v-if="row.plan && !draftOverride(row.model)">
@@ -332,8 +349,8 @@ import Modal from "../components/Modal.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
 import StatCard from "../components/StatCard.vue";
 import {
-  backfillBilling, getBillingOverview, getBillingPrices, listBotGroups, saveBillingSettings,
-  type BillingAmount, type BillingCatalogPrice, type BillingOverview, type BillingPriceOverride, type BillingPriceRow, type BillingSettings, type BotGroupSummary
+  backfillBilling, getBillingOverview, getBillingPrices, getConfig, listBotGroups, saveBillingSettings,
+  type BillingAmount, type BillingCatalogPrice, type BillingOverview, type BillingPriceOverride, type BillingPriceRow, type BillingSettings, type BotGroupSummary, type LLMConfig
 } from "../api";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import {
@@ -367,6 +384,7 @@ const draft = ref<BillingSettings | null>(null);
 const prices = ref<BillingPriceRow[]>([]);
 const pricesLoaded = ref(false);
 const groups = ref<BotGroupSummary[]>([]);
+const llmProfiles = ref<LLMConfig[]>([]);
 const hoverBar = ref(-1);
 const newModel = ref("");
 const backfillDays = ref("90");
@@ -474,6 +492,43 @@ const priceRows = computed(() => {
   }
   return rows;
 });
+function apiHost(baseURL?: string): string {
+  try { return baseURL ? new URL(baseURL).host : ""; } catch { return baseURL ?? ""; }
+}
+function profileName(id: string): string {
+  return llmProfiles.value.find((profile) => profile.id === id)?.name ?? "";
+}
+// 倍率列表：模型配置里的每个提供商一行；已经删掉的配置如果还留着倍率也列出来，好清掉。
+const multiplierProviders = computed(() => {
+  const items = llmProfiles.value
+    .filter((profile) => profile.id)
+    .map((profile) => ({ id: profile.id!, name: profile.name || profile.id!, detail: apiHost(profile.base_url), missing: false }));
+  for (const id of Object.keys(draft.value?.provider_multipliers ?? {})) {
+    if (items.some((item) => item.id === id)) continue;
+    const recorded = prices.value.find((row) => row.provider_id === id)?.provider_name;
+    items.push({ id, name: recorded || id, detail: "配置已删除，清空即可移除", missing: true });
+  }
+  return items;
+});
+function setProviderMultiplier(id: string, raw: string): void {
+  if (!draft.value) return;
+  const next = { ...(draft.value.provider_multipliers ?? {}) };
+  const value = raw.trim() === "" ? NaN : Number(raw);
+  if (Number.isFinite(value)) next[id] = value;
+  else delete next[id];
+  draft.value.provider_multipliers = next;
+}
+/** 按草稿算某个提供商生效的倍率：单独设的优先，其余用默认倍率。 */
+function multiplierFor(providerID?: string): number {
+  const own = providerID ? draft.value?.provider_multipliers?.[providerID] : undefined;
+  if (own !== undefined) return own;
+  return draft.value?.multiplier || 1;
+}
+const rowMultiplier = (row: BillingPriceRow) => multiplierFor(row.provider_id);
+function rowProviderLabel(row: BillingPriceRow): string {
+  if (row.provider_id) return profileName(row.provider_id) || row.provider_name || row.provider_id;
+  return row.calls ? "未记录提供商" : "";
+}
 function isUnpriced(row: BillingPriceRow): boolean {
   return !row.priced && !row.plan && !draftOverride(row.model);
 }
@@ -483,7 +538,7 @@ function sourceText(row: BillingPriceRow): string {
   const override = draftOverride(row.model);
   if (override) return override.note ? `手动覆盖 · ${override.note}` : "手动覆盖";
   if (row.plan) return `包月套餐 · ${row.plan.provider}`;
-  if (row.catalog) return `models.dev · ${row.catalog_provider}${draft.value && draft.value.multiplier !== 1 ? ` ×${draft.value.multiplier}` : ""}`;
+  if (row.catalog) return `models.dev · ${row.catalog_provider}${rowMultiplier(row) !== 1 ? ` ×${rowMultiplier(row)}` : ""}`;
   return "未定价";
 }
 function priceText(row: BillingPriceRow): string {
@@ -502,7 +557,10 @@ function planFoot(amount: BillingAmount): string {
 }
 
 function catalogTitle(row: BillingPriceRow): string {
-  const base = `models.dev 采信 ${row.catalog_provider} 的标价`;
+  const multiplier = rowMultiplier(row);
+  const own = row.provider_id && draft.value?.provider_multipliers?.[row.provider_id] !== undefined;
+  const scale = multiplier === 1 ? "" : `，乘${own ? "该提供商的" : "默认"}倍率 ${multiplier}`;
+  const base = `models.dev 采信 ${row.catalog_provider} 的标价${scale}`;
   const approximated = row.catalog?.approximated_by;
   return approximated ? `目录里没有 ${row.model}，去掉思考档位后缀后按 ${approximated} 的价近似；${base}` : base;
 }
@@ -521,7 +579,7 @@ function effectivePrice(row: BillingPriceRow): { input: number; output: number; 
   const override = draftOverride(row.model);
   if (override) return override;
   if (!row.catalog) return null;
-  const multiplier = draft.value?.multiplier ?? 1;
+  const multiplier = rowMultiplier(row);
   return { input: row.catalog.input * multiplier, output: row.catalog.output * multiplier, cache_read: (row.catalog.cache_read ?? 0) * multiplier };
 }
 
@@ -584,6 +642,8 @@ function removeOverride(model: string): void {
 const dirty = computed(() => Boolean(draft.value && saved.value && JSON.stringify(draft.value) !== JSON.stringify(saved.value)));
 
 function adopt(settings: BillingSettings): void {
+  // 老版本后端不回这个字段；补成空表，免得草稿一补就显示有未保存的修改。
+  settings.provider_multipliers ??= {};
   saved.value = settings;
   draft.value = JSON.parse(JSON.stringify(settings)) as BillingSettings;
 }
@@ -633,7 +693,11 @@ async function loadAll(): Promise<void> {
   loading.value = true;
   error.value = "";
   try {
-    await Promise.all([loadOverview(), loadPrices(), listBotGroups(false, "").then((response) => { groups.value = response.groups; }).catch(() => undefined)]);
+    await Promise.all([
+      loadOverview(), loadPrices(),
+      listBotGroups(false, "").then((response) => { groups.value = response.groups; }).catch(() => undefined),
+      getConfig().then((config) => { llmProfiles.value = config.profiles ?? []; }).catch(() => undefined)
+    ]);
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : "读取费用数据失败";
   } finally {
@@ -720,6 +784,12 @@ onMounted(() => { void loadAll(); });
 .chart-axis { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 6px; font-variant-numeric: tabular-nums; }
 .chart-tip { position: absolute; top: 0; transform: translateX(-50%); pointer-events: none; display: flex; flex-direction: column; gap: 2px; padding: 8px 10px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); box-shadow: var(--shadow-sm); font-size: 12px; white-space: nowrap; color: var(--text); }
 .chart-tip small { color: var(--muted); }
+.provider-multipliers { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 8px 16px; margin-top: 4px; }
+.provider-multiplier { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.provider-multiplier label { display: flex; flex-direction: column; flex: 1; min-width: 0; font-size: 13px; color: var(--text); }
+.provider-multiplier label span, .provider-multiplier label small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.provider-multiplier label small { font-size: 11.5px; color: var(--muted); }
+.provider-multiplier .input { width: 96px; flex: none; }
 .backfill-row { display: flex; gap: 8px; align-items: center; }
 .backfill-row :deep(.app-select) { flex: 1; min-width: 0; }
 .add-override { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
