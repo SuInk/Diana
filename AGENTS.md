@@ -106,7 +106,7 @@
 - 如果存在升级前置条件或首次手动升级边界，必须明确说明。例如旧版本尚未包含 Release 自更新器时，不能暗示它可以通过 WebUI 自更新。
 - 升级指南必须分别覆盖适用的部署方式：完整 Release 包、Docker、源码部署。
 - Release 的 `安装与下载` 和 `升级指南` 必须以发布基线的 README 为准，直接提供与 README 一致、可执行的一键安装命令（macOS/Linux Shell、Windows PowerShell），并保持 Docker 命令、权限要求及升级方式一致。发布前逐项核对，不得只写手动下载解压步骤或仅放 README 链接代替命令；README 没有提供的一键方式不得自行编造。
-- 手动下载：Windows 是单个 `diana-windows-amd64.exe`，双击运行；macOS、Linux、Termux 是 `.tar.gz` 完整包，含内嵌了 WebUI 的单个程序（`diana`）及启动脚本，解压后运行 `run.sh`。都无需单独部署 WebUI 或安装 Node.js。`安装与下载` 必须给出按平台的下载直链表，并写明安卓包是 Termux 里跑的服务端、不是 App。不修改历史 Release 资产。发布前以实际产物核对这些说明。
+- 手动下载：Windows 是单个 `diana-windows-amd64.exe`，双击运行；Linux、Termux 是单个程序 `diana-linux-<架构>`、`diana-android-arm64`，`chmod +x` 后在所在文件夹里运行；macOS 是 `.tar.gz` 完整包，含内嵌了 WebUI 的单个程序（`diana`）、桌面控制助手及启动脚本，解压后运行 `run.sh`。都无需单独部署 WebUI 或安装 Node.js。`安装与下载` 必须给出按平台的下载直链表，并写明安卓包是 Termux 里跑的服务端、不是 App。不修改历史 Release 资产。发布前以实际产物核对这些说明。
 - PR 链接只能作为补充，不能代替更新点；引用时必须带标题或摘要，不能在相关链接中只写裸 PR 编号。
 - Release 正文末尾应提供完整版本对比链接，例如 `vX.Y.Z...vA.B.C`。
 
@@ -116,9 +116,9 @@
 - 发布前至少运行并通过：`gofmt -l .`、`git diff --check`、`scripts/test-serial.sh ./...`（全仓库）、前端依赖安装与生产构建。涉及依赖变化时还要执行安全审计。
 - 发布 PR 的 CI 必须验证 Go 测试、Vue 构建、Linux amd64/arm64、Darwin amd64/arm64、Windows amd64 和 Docker 镜像。
 - 标签构建完成后，确认 GitHub Release 不是 Draft；正式版不得是 Prerelease，Beta/RC 标签必须标记为 Prerelease，并检查所有预期资产均已上传。
-- Release 必须包含各支持平台的下载文件和自更新清单 `latest.json`，新程序和一键安装脚本统一从 `latest.json` 取 SHA-256 与安装名。过渡期另发旧版自更新器用的 `diana-windows-amd64.zip` 和 `SHA256SUMS`，当前 CI 的预期资产数量为 9（5 个 `.tar.gz` 完整包，含 Termux 用的 `diana-android-arm64.tar.gz`；`diana-windows-amd64.exe`；过渡用的 `.zip` 和 `SHA256SUMS`；`latest.json`）；若工作流调整了产物矩阵，应按工作流重新计算。
-- 完整包统一使用 `diana-<系统>-<架构>.tar.gz`，包内只放一个 `diana`，不附带 `diana-webui-<系统>-<架构>` 兼容副本；Windows 直接发布 `diana-windows-amd64.exe`，卸载脚本编在程序里。过渡期（CI 里标 LEGACY 的部分，几个版本后删）照旧给旧版自更新器发 `diana-windows-amd64.zip`、`SHA256SUMS`，包里保留 `frontend-next/dist`；`v0.9.10` 起的控制台可在 WebUI 里直接自动升级并迁移改名（`diana-webui` → `diana`），`v0.9.9` 及更早版本请重跑一键安装或手动安装。删掉过渡产物的那个版本，发布说明必须写明哪些旧版本要先重跑一键安装。
-- 发布后必须实际下载 Darwin ARM64 完整包、`diana-windows-amd64.exe` 及 `latest.json`，独立计算 SHA-256 并与 `latest.json` 和 GitHub Release 页面显示的摘要都一致，同时检查归档内只有一个 `diana` 程序（前端已内嵌）和启动脚本。
+- Release 必须包含各支持平台的下载文件和自更新清单 `latest.json`，新程序和一键安装脚本统一从 `latest.json` 取 SHA-256 与安装名。过渡期另发旧版自更新器用的 `diana-windows-amd64.zip` 和 `SHA256SUMS`，当前 CI 的预期资产数量为 12（3 个 Linux/Termux 单个程序 `diana-linux-amd64`、`diana-linux-arm64`、`diana-android-arm64`；`diana-windows-amd64.exe`；5 个 `.tar.gz` 完整包，其中 2 个 macOS 的常驻、3 个 Linux/Termux 的是过渡用；过渡用的 `.zip` 和 `SHA256SUMS`；`latest.json`）；若工作流调整了产物矩阵，应按工作流重新计算。
+- 完整包统一使用 `diana-<系统>-<架构>.tar.gz`，包内只放一个 `diana`，不附带 `diana-webui-<系统>-<架构>` 兼容副本；Windows 直接发布 `diana-windows-amd64.exe`，Linux、Termux 直接发布不带扩展名的程序本身，卸载脚本都编在程序里（一键安装的 `run.sh` 由安装脚本生成）。Linux、Termux 的 `.tar.gz` 也是过渡产物：v0.9.19 及更早的更新器只取清单里本平台第一条规则、装程序本身时不补执行位，所以 `latest.json` 里同一平台先列 `.tar.gz`、再列程序本身，新更新器取最后一条认得的规则。过渡期（CI 里标 LEGACY 的部分，几个版本后删）照旧给旧版自更新器发 `diana-windows-amd64.zip`、`SHA256SUMS`，包里保留 `frontend-next/dist`；`v0.9.10` 起的控制台可在 WebUI 里直接自动升级并迁移改名（`diana-webui` → `diana`），`v0.9.9` 及更早版本请重跑一键安装或手动安装。删掉过渡产物的那个版本，发布说明必须写明哪些旧版本要先重跑一键安装。
+- 发布后必须实际下载 Darwin ARM64 完整包、`diana-windows-amd64.exe`、`diana-linux-amd64` 及 `latest.json`，独立计算 SHA-256 并与 `latest.json` 和 GitHub Release 页面显示的摘要都一致，同时检查归档内只有一个 `diana` 程序（前端已内嵌）和启动脚本。
 - `latest.json` 的 `packages` 必须为每个平台写明更新规则（`asset`、`sha256`、`format`、`binary`、`install_as`），自更新器照它下载和改名，格式见 [docs/update-channels.md](docs/update-channels.md)。改包名或格式时只改 CI 里生成清单的那一段，不在更新器里加兼容分支。程序改名（`install_as` 变化）由更新器统一迁移：新程序换名落地、旧名留兼容软链接、一键安装的启动入口同步改名，失败整体回滚，见 `model/updater/release_rename.go`；发改名版本前，确认用户已经能自动升到带这套迁移的版本，并在发布说明里写明从哪个版本起才能自动升级。
 - 面向用户的 macOS 完整包使用 `macos` 而非 `darwin`，例如 `diana-macos-arm64.tar.gz`；内部 Go 交叉编译继续使用 `GOOS=darwin`。
 - Docker 发布需要确认版本标签成功生成；正式版更新 `latest`，Beta/RC 更新 `beta`，Canary 更新 `canary`，预发布不得覆盖 `latest`（包括对应的 `-slim` 标签）。

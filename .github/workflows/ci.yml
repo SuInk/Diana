@@ -394,6 +394,14 @@ jobs:
           legacy_frontend "${package_dir}"
           tar -czf "dist/${package_name}.tar.gz" -C release/package "${package_name}"
 
+          # Linux、Termux 直接发程序本身：端口默认就是 18080，run.sh 由一键安装脚本生成，
+          # 卸载脚本编在程序里。它们的 tar.gz 是过渡期兼容（LEGACY）：v0.9.19 及更早的
+          # 更新器只取清单里本平台的第一条规则，而且装程序本身时不补执行位，只能继续
+          # 吃 tar.gz；等用户都升过这一版再删，删的时候连同清单里的 tar.gz 规则一起删。
+          if [ "${{ matrix.goos }}" != darwin ]; then
+            cp "${package_dir}/diana" "dist/${package_name}"
+          fi
+
       # 完整包只有 release 作业会下载，条件和 release 保持一致：PR 和不发 Canary 的
       # main 推送只验交叉编译能过，不再把六个平台的安装包存进账号的产物配额。
       - name: Upload release artifacts
@@ -403,6 +411,9 @@ jobs:
           name: diana-package-${{ matrix.suffix }}
           path: |
             dist/*.tar.gz
+            dist/diana-linux-amd64
+            dist/diana-linux-arm64
+            dist/diana-android-arm64
             dist/diana-windows-*.exe
             dist/diana-windows-*.zip
           if-no-files-found: error
@@ -561,14 +572,16 @@ jobs:
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
           assets='[]'
-          for file in diana-*.tar.gz diana-windows-*.exe diana-windows-*.zip SHA256SUMS; do
+          for file in diana-*.tar.gz diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-windows-*.exe diana-windows-*.zip SHA256SUMS; do
             assets=$(jq --arg name "$file" --arg url "https://github.com/${RELEASE_REPOSITORY}/releases/download/${RELEASE_TAG}/${file}" --argjson size "$(stat -c %s "$file")" '. + [{name: $name, url: $url, size: $size}]' <<<"$assets")
           done
           # 每个平台的更新规则：下哪个文件、它的 sha256、包的格式、程序在包里的
           # 位置、装好后叫什么。更新器和安装脚本照这里走，以后改包名或格式只改这一段。
           # 摘要只写在这里，不另发校验文件；GitHub 的 Release 页面也会给每个文件显示 sha256。
+          # 同一平台列了多条时，旧更新器取第一条、新更新器取最后一条认得的：Linux、
+          # Termux 的程序本身排在过渡期的 tar.gz 后面，所以循环里 tar.gz 必须在前。
           packages='[]'
-          for file in diana-*.tar.gz diana-windows-*.exe; do
+          for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64; do
             name="${file%.tar.gz}"
             name="${name%.exe}"
             platform="${name#diana-}"
@@ -577,8 +590,10 @@ jobs:
             [ "$os" != macos ] || os=darwin
             if [[ "$file" == *.exe ]]; then
               format=exe binary="" install_as=diana.exe
-            else
+            elif [[ "$file" == *.tar.gz ]]; then
               format=tar.gz binary="${name}/diana" install_as=diana
+            else
+              format=exe binary="" install_as=diana
             fi
             sha256=$(sha256sum "$file" | cut -d ' ' -f 1)
             packages=$(jq --arg os "$os" --arg arch "$arch" --arg asset "$file" --arg sha256 "$sha256" --arg format "$format" --arg binary "$binary" --arg install_as "$install_as" \
@@ -700,9 +715,9 @@ jobs:
             echo "| Windows x64 | [diana-windows-amd64.exe](${download}/diana-windows-amd64.exe) | 放进单独的文件夹后双击运行，数据存在旁边的 \`data\` 目录 |"
             echo "| macOS Apple 芯片 | [diana-macos-arm64.tar.gz](${download}/diana-macos-arm64.tar.gz) | 解压后运行 \`./run.sh\` |"
             echo "| macOS Intel | [diana-macos-amd64.tar.gz](${download}/diana-macos-amd64.tar.gz) | 解压后运行 \`./run.sh\` |"
-            echo "| Linux x64 | [diana-linux-amd64.tar.gz](${download}/diana-linux-amd64.tar.gz) | 解压后运行 \`./run.sh\` |"
-            echo "| Linux ARM64 | [diana-linux-arm64.tar.gz](${download}/diana-linux-arm64.tar.gz) | 解压后运行 \`./run.sh\` |"
-            echo "| 安卓（Termux） | [diana-android-arm64.tar.gz](${download}/diana-android-arm64.tar.gz) | 在 Termux 里解压后运行 \`./run.sh\`，不是安卓 App |"
+            echo "| Linux x64 | [diana-linux-amd64](${download}/diana-linux-amd64) | 放进单独的文件夹，在里面 \`chmod +x diana-linux-amd64\` 后运行 \`./diana-linux-amd64\` |"
+            echo "| Linux ARM64 | [diana-linux-arm64](${download}/diana-linux-arm64) | 放进单独的文件夹，在里面 \`chmod +x diana-linux-arm64\` 后运行 \`./diana-linux-arm64\` |"
+            echo "| 安卓（Termux） | [diana-android-arm64](${download}/diana-android-arm64) | 放进 Termux 主目录下单独的文件夹，在里面 \`chmod +x diana-android-arm64\` 后运行 \`./diana-android-arm64\`，不是安卓 App |"
             echo
             echo "WebUI 已编进程序，不需要安装 Node.js。启动后浏览器打开 \`http://127.0.0.1:18080\`，首次启动时终端会打印管理员账号密码，只显示一次。每个文件的 SHA-256 写在 [latest.json](${download}/latest.json) 里，本页下方每个文件旁也有显示。"
             echo
@@ -725,6 +740,9 @@ jobs:
           make_latest: ${{ needs.build-version.outputs.channel == 'release' }}
           files: |
             release/*.tar.gz
+            release/diana-linux-amd64
+            release/diana-linux-arm64
+            release/diana-android-arm64
             release/diana-windows-*.exe
             release/diana-windows-*.zip
             release/SHA256SUMS

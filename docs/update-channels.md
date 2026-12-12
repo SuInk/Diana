@@ -57,11 +57,13 @@ CI 自动将 Beta/RC 标记为 GitHub Prerelease，不设置为最新正式 Rele
  "format": "exe", "install_as": "diana.exe"}
 {"os": "linux", "arch": "amd64", "asset": "diana-linux-amd64.tar.gz", "sha256": "b13f…ce8f",
  "format": "tar.gz", "binary": "diana-linux-amd64/diana", "install_as": "diana"}
+{"os": "linux", "arch": "amd64", "asset": "diana-linux-amd64", "sha256": "5c2a…91d0",
+ "format": "exe", "install_as": "diana"}
 ```
 
 - `asset`：要下载的文件，必须出现在同一版本的资产列表里，下载地址取自资产列表，不拿规则拼。
 - `sha256`：包的摘要。新程序和一键安装脚本只从这里取；过渡期另发的 `SHA256SUMS` 只给旧版更新器用；GitHub 的 Release 页面也会给每个文件显示 sha256，手动下载可以对照。较早的版本没有这个字段，更新器退回去读当时发的 `SHA256SUMS`。
-- `format`：`exe` 是程序本身，下载后直接改名替换；`tar.gz` 解压后取 `binary` 指的文件，同目录的 `run.sh`、`README.txt` 一并更新。
+- `format`：`exe` 是程序本身（Windows 的 `.exe`，Linux、Termux 不带扩展名），下载后补上执行位、改名替换；`tar.gz` 解压后取 `binary` 指的文件，同目录的 `run.sh`、`README.txt` 一并更新。目前只有 macOS 还是 `tar.gz`，因为包里另有桌面控制助手 `desktopctl-helper`。
 - `install_as`：装好后的程序名。和当前安装的程序名不同时，更新器顺带改名（`model/updater/release_rename.go`）：
   - 新程序装到新名字上，旧程序挪进本次备份；
   - 旧名字的位置留一个指向新程序的软链接，手写的启动脚本、PATH 里的 `diana` 命令照常能用（`.app` 里和 Windows 上不留，见下）；
@@ -71,6 +73,8 @@ CI 自动将 Beta/RC 标记为 GitHub Prerelease，不设置为最新正式 Rele
   `.app` 里不留软链接，因为会破坏整包签名；装在 `.app` 里却找不到旁边的 `start-installed.sh`（不是一键安装的）时拒绝改名，提示重跑一键安装。Windows 普通用户建不了软链接，只改 `diana.cmd` 和 `run.bat`，其他指向旧 `.exe` 的快捷方式要手动改。macOS 按路径记的授权（手动部署跑裸程序时）会跟着新路径失效，要在控制台重新请求授权；一键安装的 `.app` 按 identifier 记，不受影响。
 
   这套迁移从带它的版本起才有：更早的更新器遇到改名仍会拒绝，所以改名版本必须等用户先自动升到带迁移的版本之后再发。
+
+同一平台可以列多条规则：v0.9.19 及更早的更新器只取第一条，之后的更新器取最后一条格式认得的。换格式时把旧格式排前面、新格式排后面，新旧更新器各取各的。Linux、Termux 改发程序本身后就是这样过渡的：清单里先列 `tar.gz`、再列程序本身；v0.9.19 及更早的更新器装程序本身时不补执行位，只能继续取 `tar.gz`。等用户都升过带新规则的版本，再删掉 `tar.gz` 和它的规则。
 
 清单没有本平台的规则（较早的版本）时，按 `diana-<系统>-<架构>` 的命名约定找包。以后改包名或格式，只改 CI 里生成清单的那一段，已装好的更新器不用跟着改。
 

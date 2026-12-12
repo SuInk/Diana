@@ -183,6 +183,72 @@ func TestReleasePackageUpdaterStagesWindowsExecutable(t *testing.T) {
 	assertUpdaterTestContent(t, plan.StagedExecutable, string(program))
 }
 
+func TestReleasePackageUpdaterStagesBareLinuxExecutableAsRunnable(t *testing.T) {
+	// Linux、Termux 发的是程序本身：下载落盘是 0600，暂存时要补执行位，旁边没有随包文件。
+	assetName := "diana-linux-amd64"
+	program := []byte("new-linux-binary")
+	digest := sha256.Sum256(program)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/"+assetName {
+			http.NotFound(w, r)
+			return
+		}
+		_, _ = w.Write(program)
+	}))
+	defer server.Close()
+
+	installRoot := t.TempDir()
+	executable := filepath.Join(installRoot, "diana-webui")
+	database := filepath.Join(installRoot, "data", "diana.db")
+	writeUpdaterTestFile(t, executable, "old-binary", 0o700)
+	writeUpdaterTestFile(t, filepath.Join(installRoot, "run.sh"), "#!/bin/sh\n", 0o755)
+	writeUpdaterTestFile(t, database, "database", 0o600)
+	var planPath string
+	u, err := NewReleasePackageUpdater(ReleasePackageOptions{
+		CurrentVersion: "v0.4.0",
+		Executable:     executable,
+		DatabasePath:   database,
+		HealthURL:      server.URL + "/api/health",
+		HTTPClient:     server.Client(),
+		PlatformOS:     "linux",
+		PlatformArch:   "amd64",
+		HelperStarter: func(_, path, _ string) error {
+			planPath = path
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.Download(context.Background(), ReleasePackage{
+		Tag:       "v0.5.0",
+		Archive:   ReleaseAsset{Name: assetName, URL: server.URL + "/" + assetName},
+		SHA256:    hex.EncodeToString(digest[:]),
+		Format:    "exe",
+		InstallAs: "diana-webui",
+	}, false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := u.InstallDownloaded(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := readReleaseApplyPlan(planPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if filepath.Base(plan.StagedExecutable) != "diana-webui" || len(plan.OptionalFiles) != 0 || plan.RenamedExecutable != "" {
+		t.Fatalf("apply plan = %#v", plan)
+	}
+	assertUpdaterTestContent(t, plan.StagedExecutable, string(program))
+	info, err := os.Stat(plan.StagedExecutable)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm()&0o111 == 0 {
+		t.Fatalf("staged executable mode = %v, want executable", info.Mode().Perm())
+	}
+}
+
 func TestReleasePackageUpdaterFollowsManifestRule(t *testing.T) {
 	// 包名和命名约定不同、摘要直接写在清单里，更新器照清单走，不下载校验文件。
 	assetName := "diana-next-linux-amd64.tar.gz"

@@ -42,9 +42,12 @@ type ReleasePackageRule struct {
 	Checksums string `json:"checksums,omitempty"`
 }
 
+// platformPackageRule 取本平台最后一条格式认得的规则。v0.9.19 及更早的更新器只取
+// 第一条，所以换包格式时清单把旧格式排前面、新格式排后面，新旧更新器各取各的。
 func platformPackageRule(rules []ReleasePackageRule, goos, goarch string) (ReleasePackageRule, bool) {
-	for _, rule := range rules {
-		if rule.OS == goos && rule.Arch == goarch {
+	for index := len(rules) - 1; index >= 0; index-- {
+		rule := rules[index]
+		if rule.OS == goos && rule.Arch == goarch && updater.SupportedPackageFormat(rule.Format) {
 			return rule, true
 		}
 	}

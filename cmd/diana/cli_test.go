@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
@@ -36,26 +38,64 @@ func TestWindowsUninstallArgs(t *testing.T) {
 	}
 }
 
-func TestWindowsUninstallScriptRequiresInstallerMarker(t *testing.T) {
+func TestUninstallScriptUsesEmbeddedCopyForOneClickInstallations(t *testing.T) {
 	t.Setenv("TMPDIR", t.TempDir())
+	for _, tc := range []struct {
+		goos, ext string
+		want      []byte
+		marker    string
+	}{
+		{"windows", ".ps1", scripts.UninstallPowerShell, "$InstallDir"},
+		{"linux", ".sh", scripts.UninstallShell, "DIANA_INSTALL_DIR"},
+		{"android", ".sh", scripts.UninstallShell, "DIANA_INSTALL_DIR"},
+	} {
+		root := t.TempDir()
+		if _, _, err := uninstallScript(tc.goos, root); err == nil || !strings.Contains(err.Error(), "one-click installations") {
+			t.Fatalf("%s: uninstallScript() without marker error = %v", tc.goos, err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".installed-version"), []byte("v0.9.1\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		script, staged, err := uninstallScript(tc.goos, root)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := os.ReadFile(script)
+		_ = os.Remove(script)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !staged || filepath.Ext(script) != tc.ext || !bytes.Equal(got, tc.want) || !bytes.Contains(got, []byte(tc.marker)) {
+			t.Fatalf("%s: staged uninstall script %s does not match the embedded one", tc.goos, script)
+		}
+	}
+}
+
+func TestUninstallScriptFallsBackToPackagedScriptForManualDeployments(t *testing.T) {
 	root := t.TempDir()
-	if _, err := windowsUninstallScript(root); err == nil || !strings.Contains(err.Error(), "one-click installations") {
-		t.Fatalf("windowsUninstallScript() without marker error = %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(root, ".installed-version"), []byte("v0.9.1\n"), 0o600); err != nil {
+	packaged := filepath.Join(root, "uninstall.sh")
+	if err := os.WriteFile(packaged, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	script, err := windowsUninstallScript(root)
-	if err != nil {
-		t.Fatal(err)
+	script, staged, err := uninstallScript("darwin", root)
+	if err != nil || staged || script != packaged {
+		t.Fatalf("uninstallScript() = (%q, %v, %v), want packaged script", script, staged, err)
 	}
-	defer os.Remove(script)
-	got, err := os.ReadFile(script)
-	if err != nil {
-		t.Fatal(err)
+	if _, _, err := uninstallScript("windows", root); err == nil {
+		t.Fatal("windows must not run a script found beside a manually launched program")
 	}
-	if filepath.Ext(script) != ".ps1" || !bytes.Equal(got, scripts.UninstallPowerShell) || !bytes.Contains(got, []byte("$InstallDir")) {
-		t.Fatalf("staged uninstall script %s does not match the embedded one", script)
+}
+
+func TestUninstallCommandPassesInstallDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("PowerShell receives -InstallDir as an argument")
+	}
+	cmd := uninstallCommand("/tmp/diana-uninstall-1.sh", "/opt/diana", []string{"--yes"})
+	if !reflect.DeepEqual(cmd.Args, []string{"/bin/sh", "/tmp/diana-uninstall-1.sh", "--yes"}) {
+		t.Fatalf("args = %#v", cmd.Args)
+	}
+	if !slices.Contains(cmd.Env, "DIANA_INSTALL_DIR=/opt/diana") {
+		t.Fatal("uninstall command must pass the install directory")
 	}
 }
 

@@ -76,11 +76,11 @@ curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh 
 | Windows x64 | [diana-windows-amd64.exe](https://github.com/SuInk/Diana/releases/latest/download/diana-windows-amd64.exe) | 放进单独的文件夹后双击运行，数据存在旁边的 `data` 目录 |
 | macOS Apple 芯片 | [diana-macos-arm64.tar.gz](https://github.com/SuInk/Diana/releases/latest/download/diana-macos-arm64.tar.gz) | 解压后运行 `./run.sh` |
 | macOS Intel | [diana-macos-amd64.tar.gz](https://github.com/SuInk/Diana/releases/latest/download/diana-macos-amd64.tar.gz) | 解压后运行 `./run.sh` |
-| Linux x64 | [diana-linux-amd64.tar.gz](https://github.com/SuInk/Diana/releases/latest/download/diana-linux-amd64.tar.gz) | 解压后运行 `./run.sh` |
-| Linux ARM64 | [diana-linux-arm64.tar.gz](https://github.com/SuInk/Diana/releases/latest/download/diana-linux-arm64.tar.gz) | 解压后运行 `./run.sh` |
-| 安卓（Termux） | [diana-android-arm64.tar.gz](https://github.com/SuInk/Diana/releases/latest/download/diana-android-arm64.tar.gz) | 在 Termux 里解压后运行 `./run.sh`；它是跑在手机上的服务端，不是安卓 App。也可用上面的 Termux 一键命令 |
+| Linux x64 | [diana-linux-amd64](https://github.com/SuInk/Diana/releases/latest/download/diana-linux-amd64) | 放进单独的文件夹，在里面 `chmod +x diana-linux-amd64` 后运行 `./diana-linux-amd64` |
+| Linux ARM64 | [diana-linux-arm64](https://github.com/SuInk/Diana/releases/latest/download/diana-linux-arm64) | 放进单独的文件夹，在里面 `chmod +x diana-linux-arm64` 后运行 `./diana-linux-arm64` |
+| 安卓（Termux） | [diana-android-arm64](https://github.com/SuInk/Diana/releases/latest/download/diana-android-arm64) | 放进 Termux 主目录下单独的文件夹（共享存储里不能执行），在里面 `chmod +x diana-android-arm64` 后运行 `./diana-android-arm64`；它是跑在手机上的服务端，不是安卓 App。也可用上面的 Termux 一键命令 |
 
-WebUI 已编进程序，不需要装 Node.js。每个文件的 SHA-256 写在同一 Release 的 [`latest.json`](https://github.com/SuInk/Diana/releases/latest/download/latest.json) 里，Release 页面每个文件旁也有显示；历史版本见 [Releases](https://github.com/SuInk/Diana/releases)。手动下载的不会注册 `diana` 命令，管理命令用 `./diana <命令>`（Windows：`diana.exe <命令>`）。
+WebUI 已编进程序，不需要装 Node.js。每个文件的 SHA-256 写在同一 Release 的 [`latest.json`](https://github.com/SuInk/Diana/releases/latest/download/latest.json) 里，Release 页面每个文件旁也有显示；历史版本见 [Releases](https://github.com/SuInk/Diana/releases)。手动下载的不会注册 `diana` 命令，管理命令直接跟在程序后面，例如 `./diana-linux-amd64 <命令>`；macOS 完整包里是 `./diana <命令>`（Windows：`diana-windows-amd64.exe <命令>`）。
 
 **② 登录控制台。** 浏览器打开 `http://127.0.0.1:18080`（从别的设备访问就换成这台机器的 IP）。管理员账号密码在安装结束时显示在终端里，**只显示一次，请当场保存**；Docker 可用 `docker logs diana` 查看。忘了密码运行 `diana passwd` 重置。
 
