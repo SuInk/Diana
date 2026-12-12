@@ -879,6 +879,12 @@ func (r *Runtime) historyImageCachedSegmentDescriptions(ctx context.Context, seg
 // 让模型知道那是一句语气、不是要它点评的画面；前 ownSegments 段是机器人自己发的，
 // 其中的表情包只带一句画面，不带简介里的潜台词，见 ownStickerHistoryLine。
 //
+// 别人发的表情包优先写表情包标注里的简介（想借它说什么、什么情绪），没标注过才退回
+// 通用识图描述。通用描述写的是猫耳、发色、腮红、描边，一张两三百字：生产 2026-12-12
+// 总结一群近千条消息时，表情包占了取回内容的三分之一，中段被截掉没给模型看。没简介的
+// 由后台识图队列补标注（见 describeHistoryImageJob），这里不截短：通用描述开头多是
+// 「这是一张Q版动漫风格的贴纸插画」这类套话，截下来的那段几乎不带信息。
+//
 // 描述和语音转写都原样给全文。以前截到 400 字、截了也不说，模型把半截描述当成全部，
 // 回头问「图里还有什么」只能瞎补。
 func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments []MessageSegment, ownSegments int) []string {
@@ -908,6 +914,14 @@ func (r *Runtime) historyImageSegmentDescriptions(ctx context.Context, segments 
 					continue
 				}
 				sticker = true
+			}
+		}
+		if sticker {
+			if hash, ok := imageSegmentContentSHA256(segment); ok {
+				if gist := r.stickerGist(ctx, hash); gist != "" {
+					lines = append(lines, historyStickerLine(gist))
+					continue
+				}
 			}
 		}
 		description := strings.TrimSpace(segment.Data[recallImageDescriptionKey])

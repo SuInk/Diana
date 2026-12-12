@@ -54,7 +54,7 @@ func TestTelegramPersistedHistoryReply(t *testing.T) {
 			if err = json.Unmarshal([]byte(raw), &result); err != nil {
 				t.Fatal(err)
 			}
-			if len(result.Items) != 1 || result.Items[0].MessageID != "7" {
+			if ids := historyLineIDs(result); len(ids) != 1 || ids[0] != "7" {
 				t.Fatalf("history: %s", raw)
 			}
 			if len(runtime.history[sessionKey(event)]) != 0 {
@@ -63,7 +63,7 @@ func TestTelegramPersistedHistoryReply(t *testing.T) {
 			target := tc.target
 			if tc.alias {
 				scope := newIdentityPrivacyScope()
-				target = scope.registerMessageID(result.Items[0].MessageID)
+				target = scope.registerMessageID(historyLineIDs(result)[0])
 				ctx = withIdentityPrivacyScope(ctx, scope)
 			}
 			_, err = runtime.sendOutgoingWithResult(ctx, event, OutgoingMessage{GroupID: event.GroupID, ReplyMessageID: event.MessageID, Text: fmt.Sprintf("<diana-quote id=\"%s\"/>就是这条", target)})

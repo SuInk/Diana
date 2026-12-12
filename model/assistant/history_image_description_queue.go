@@ -519,14 +519,24 @@ func (r *Runtime) describeHistoryImageJob(ctx context.Context, job *historyImage
 	if err != nil {
 		return err
 	}
+	tagSticker := r.historyImageJobTagsSticker(job)
 	if found && strings.TrimSpace(record.Description) != "" {
+		// 表情包早有通用描述却没标注过（开插件之前收的，或先当普通图识过）：补一次
+		// 表情包标注，聊天记录里才写得出简介，不再搬两三百字的画面描述。通用描述不动。
+		if tagSticker && r.stickerGist(ctx, job.hash) == "" {
+			annotation, err := r.describeStickerImage(ctx, job.event, job.source, job.hash)
+			if err != nil {
+				return err
+			}
+			gist, tags, category := parseStickerAnnotation(annotation)
+			r.saveStickerTags(job.hash, compactRecallImageDescription(gist), tags, category)
+		}
 		r.markHistoryImageDescriptionReady(job.hash)
 		// 描述早就生成过（同一张表情包、或升级前留下的记录），但这条消息的
 		// 检索文本可能还是空的：顺手补上，老历史才搜得到。
 		r.refreshMessageImageSearchText(ctx, job.indexEvent)
 		return nil
 	}
-	tagSticker := r.historyImageJobTagsSticker(job)
 	var description string
 	var tags []string
 	var category string

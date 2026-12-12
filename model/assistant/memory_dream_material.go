@@ -227,7 +227,7 @@ func (r *Runtime) dreamChatSearch(sample MessageEvent, from, through time.Time) 
 		if err != nil {
 			return "检索失败：" + err.Error()
 		}
-		text, err := marshalDianaChatHistoryResult(ctx, result)
+		text, err := tool.marshalResult(ctx, result)
 		if err != nil {
 			return "检索失败：" + err.Error()
 		}

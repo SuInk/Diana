@@ -104,6 +104,11 @@ type StickerTagStore interface {
 	SaveStickerTags(context.Context, StickerTagRecord) error
 }
 
+// StickerGistStore 按图片哈希取表情包标注里的简介（StickerTagRecord.Gist）。
+type StickerGistStore interface {
+	GetStickerGist(ctx context.Context, contentSHA256 string) (string, bool, error)
+}
+
 type StickerUsageStore interface {
 	RecordStickerSent(ctx context.Context, session, contentSHA256 string, sentAt int64) error
 }

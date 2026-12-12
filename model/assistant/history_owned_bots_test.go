@@ -107,10 +107,10 @@ func TestOwnerReadsOtherBotHistoryWithProfileID(t *testing.T) {
 	r.mu.Unlock()
 	tool := newDianaChatHistoryTool(r, qqOwnerPrivateEvent())
 	output, err := tool.Run(context.Background(), map[string]any{"operation": "recent", "profile_id": "tg", "group_id": "-1001"})
-	if err != nil || !strings.Contains(output, "周末去爬山") || !strings.Contains(output, "不是当前会话") || !strings.Contains(output, `"bot_profile_id":"tg"`) {
+	if err != nil || !strings.Contains(output, "周末去爬山") || !strings.Contains(output, "不是当前会话") || !strings.Contains(output, "[机器人 tg telegram] ") {
 		t.Fatalf("recent output=%s err=%v", output, err)
 	}
-	// 检索结果给的 bot_profile_id 直接带进 around 就能读前后文。
+	// 检索结果行首 [机器人 …] 里的 profile 直接带进 around 就能读前后文。
 	output, err = tool.Run(context.Background(), map[string]any{"operation": "around", "message_id": "m1", "profile_id": "tg", "group_id": "-1001"})
 	if err != nil || !strings.Contains(output, "周末去爬山") {
 		t.Fatalf("around output=%s err=%v", output, err)

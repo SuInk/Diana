@@ -61,15 +61,23 @@ type dianaChatHistoryResult struct {
 	Guidance        string   `json:"guidance,omitempty"`
 	searchPage      *historySearchCursor
 	rangeTimes      []int64
-	OK              bool                   `json:"ok"`
-	Action          string                 `json:"action"`
-	Message         string                 `json:"message"`
-	AnchorMessageID string                 `json:"anchor_message_id,omitempty"`
-	Query           string                 `json:"query,omitempty"`
-	Window          string                 `json:"window,omitempty"`
-	Items           []dianaChatHistoryItem `json:"items"`
-	Total           int                    `json:"total"`
-	Limited         bool                   `json:"limited,omitempty"`
+	OK              bool   `json:"ok"`
+	Action          string `json:"action"`
+	Message         string `json:"message"`
+	AnchorMessageID string `json:"anchor_message_id,omitempty"`
+	Query           string `json:"query,omitempty"`
+	Window          string `json:"window,omitempty"`
+	// Items 只给撤回记录（recalls）用：那里每条要带状态、原发时间和探测发现时间，
+	// 拆成字段更不容易读错。读消息的操作一律用 Messages。
+	Items []dianaChatHistoryItem `json:"items,omitempty"`
+	// Messages 是本页消息，一条一行，写法和主上下文里的群聊记录相同（见 chatHistoryLine）。
+	// 以前每条是一个 JSON 对象，生产 12-12「总结最近 1k 条」那页平均一条 406 字、正文只占
+	// 13%，模型只好在 codemode 里自己挑字段，挑的时候连贴纸、图片的占位一起丢了。
+	Messages string `json:"messages,omitempty"`
+	// currentGroupID 是发起查询的群：本群的消息不再逐行标群号。
+	currentGroupID string
+	Total          int  `json:"total"`
+	Limited        bool `json:"limited,omitempty"`
 	// NextFromTime 在时间段没读完时给出续读起点，让模型能一段段读完再总结。
 	NextFromTime int64 `json:"next_from_time,omitempty"`
 	// Related 是带 query 搜索时顺带命中的长期记忆、人物画像和笔记本，见 history_related.go。
@@ -77,7 +85,7 @@ type dianaChatHistoryResult struct {
 	// TelegramRecallProbe explains the bounded active check used because the
 	// ordinary Bot API does not push deletion updates for normal group chats.
 	TelegramRecallProbe *telegramRecallProbeSummary `json:"telegram_recall_probe,omitempty"`
-	// PageNote 放在 items 之后、整个结果末尾，确保未读完提醒与 codemode 续读指引
+	// PageNote 放在 messages 之后、整个结果末尾，确保未读完提醒与 codemode 续读指引
 	// 紧贴模型决策边界，不被上万字的正文淹没。
 	PageNote string `json:"page_note,omitempty"`
 }
@@ -290,8 +298,8 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 		"order":                toolEnumParam("排序，默认 newest（relevance 不分页）", "newest", "oldest", "relevance"),
 		"cursor":               toolStringParam("翻页 next_cursor"),
 		"group_id":             toolStringParam("目标群 ID"),
-		"private_chat_user_id": toolStringParam("主人读别人和你的私聊：对方账号 ID（检索结果里的 private_chat_user_id），用于 around 和 ids"),
-		"profile_id":           toolStringParam("主人读其他机器人的会话：填 bot_profile_id，配 group_id 或 private_chat_user_id"),
+		"private_chat_user_id": toolStringParam("主人读别人和你的私聊：对方账号 ID（检索结果行首 [私聊 …] 里的账号），用于 around 和 ids"),
+		"profile_id":           toolStringParam("主人读其他机器人的会话：填检索结果行首 [机器人 …] 里的第一项，配 group_id 或 private_chat_user_id"),
 		"kind":                 toolEnumParam("sessions：会话类型，默认 all", "all", "group", "private"),
 		"from_time":            toolStringParam(`起始时间（Unix 秒或 "2006-01-02 15:04"）`),
 		"through_time":         toolStringParam("结束时间，格式同 from_time"),
@@ -305,7 +313,7 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 }
 
 func (t *dianaChatHistoryTool) OutputSchema() map[string]any {
-	item := toolObjectSchema([]string{"sender"}, map[string]any{
+	recall := toolObjectSchema([]string{"sender"}, map[string]any{
 		"message_id":     map[string]any{"type": "string"},
 		"local_time":     map[string]any{"type": "string"},
 		"sender":         map[string]any{"type": "string"},
@@ -324,7 +332,8 @@ func (t *dianaChatHistoryTool) OutputSchema() map[string]any {
 		"has_more":       map[string]any{"type": "boolean"},
 		"next_cursor":    map[string]any{"type": "string"},
 		"next_from_time": map[string]any{"type": "integer"},
-		"items":          map[string]any{"type": "array", "items": item},
+		"messages":       map[string]any{"type": "string", "description": "本页消息，一条一行"},
+		"items":          map[string]any{"type": "array", "items": recall, "description": "只有 recalls 返回"},
 		"ranks":          map[string]any{"type": "array", "items": rank},
 	})
 }
@@ -458,7 +467,7 @@ func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (s
 	if strings.TrimSpace(result.Message) != "" {
 		result.Message = strings.TrimSpace(result.Message) + " " + t.idNotice()
 	}
-	return marshalDianaChatHistoryResult(ctx, result)
+	return t.marshalResult(ctx, result)
 }
 
 // runOperation 执行一种读记录的操作，返回未序列化的结果。
@@ -893,7 +902,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		Message: "已在" + label + "内按指定时间顺序进行关键词检索，返回命中消息原文。",
 		Sender:  sender, ResolvedSenders: resolvedSenders,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page,
-		Guidance: "需要原文或前后文时调用 around，传 message_id；跨对话命中的群消息同时传 group_id；带 private_chat_user_id 的是和该账号的私聊，不在当前对话里；带 bot_profile_id 的是你名下其他机器人那边的消息，看前后文调用 around 时再传 profile_id（取 bot_profile_id）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
+		Guidance: "需要原文或前后文时调用 around，传 message_id；行首标了 [群 …] 的是别的群的消息，同时传那个 group_id；标了 [私聊 账号] 的是和该账号的私聊，不在当前对话里，传 private_chat_user_id；标了 [机器人 … ] 的是你名下其他机器人那边的消息，看前后文调用 around 时再传 profile_id（取方括号里的第一项）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
 	}
 	if !crossGroup {
 		result.GroupID = t.event.GroupID
@@ -1289,9 +1298,16 @@ func (t *dianaChatHistoryTool) items(ctx context.Context, events []MessageEvent)
 	cfg := t.runtime.effectiveConfigForEvent(t.event)
 	cfg.BotAccount = firstNonEmpty(cfg.BotAccount, t.event.SelfID)
 	resolveAt := t.runtime.atMentionNameResolver(ctx, t.event, events...)
+	// 账号写进了行内的「昵称（账号）」，不再是隐私代理按 JSON 键认得出的 sender_user_id；
+	// 和召回的早先历史一样（renderEarlierHistoryRecall），读到的每条都先登记进本轮 scope，
+	// 发给模型前账号、群号和消息号才会换成别名。
+	scope := identityPrivacyScopeFromContext(ctx)
 	for _, event := range events {
 		if event.Kind == EventKindNotice {
 			continue
+		}
+		if scope != nil {
+			scope.registerEvent(event)
 		}
 		event = applyAtMentionNames(event, resolveAt)
 		item := chatHistoryItem(event, cfg)
@@ -1762,7 +1778,8 @@ func isChatHistoryScopeAll(scope string) bool {
 // chatHistoryIDNotice 跟着每个结果一起回去。系统提示词里已经有同样的规则，
 // 但模型是在读完这份结果、手里正攥着一串 message_id 的时候动笔的，就近再说
 // 一遍比隔着几千 token 的规则管用。
-const chatHistoryIDNotice = "message_id 只用于继续调用历史工具，不得写进给用户的回复；指认某条消息时用时间、发送者和内容描述。" + historyIdentityNotice
+// chatHistoryIDNotice 说明 messages 的行格式，和主上下文的群聊记录同一套写法与身份说明。
+const chatHistoryIDNotice = "messages 每行是“[月-日 时:分:秒 #message_id] 昵称（账号）: 内容”，↪ 后是它引用的那条；<sticker ref=…/> 是前面带过描述的同一张表情包；message_id 只用于继续调用历史工具，不得写进给用户的回复；指认某条消息时用时间、发送者和内容描述。" + historyPromptIdentityNotice
 
 // chatHistoryQuoteNotice 在禁令之外给出真正该做的动作：把那条消息引用出来。
 // 平台只能引用当前会话里的消息：私聊里引用跨对话搜到的群消息，出站时查不到就被丢掉，
@@ -1784,7 +1801,9 @@ func (t *dianaChatHistoryTool) idNotice() string {
 	return chatHistoryIDNotice + chatHistoryEvidenceNotice + " " + chatHistoryQuoteNotice
 }
 
-func marshalDianaChatHistoryResult(ctx context.Context, result dianaChatHistoryResult) (string, error) {
+// marshalResult 序列化一页结果；发起查询的群记进 currentGroupID，本群的行不再标群号。
+func (t *dianaChatHistoryTool) marshalResult(ctx context.Context, result dianaChatHistoryResult) (string, error) {
+	result.currentGroupID = strings.TrimSpace(t.event.GroupID)
 	return marshalHistoryResultPage(ctx, result)
 }
 

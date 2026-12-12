@@ -11,10 +11,6 @@ import (
 
 const historyIdentityRoleNotice = "同账号 ID 即同一人；身份随时间变，不从历史称呼推断，账号标识仅供内部理解，勿在回复里照抄。"
 
-// historyIdentityNotice 对应 chat_history 工具返回的结构化字段。工具结果本来就是
-// JSON，字段名对模型是可见的，照旧说明；默认他人省略 sender_role 以省单页体积。
-const historyIdentityNotice = "历史昵称可能变更，同平台相同 sender_user_id 为同一人；sender_role=bot 为你自己，省略时为他人（不代表权限）；引用按 quoted_sender_user_id/quoted_sender_role 识别（bot 为你自己，省略为他人）。" + historyIdentityRoleNotice
-
 // 历史与当前成员只按账号标识关联；机器人自己的发言保留 [我] 以区别消息来源。
 const historyPromptIdentityNotice = "历史昵称可能变更，同平台括号内相同账号标识为同一人；[我] 仅表示机器人发言，他人不带权限标签。" + historyIdentityRoleNotice
 

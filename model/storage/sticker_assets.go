@@ -443,6 +443,27 @@ ON CONFLICT(content_sha256) DO UPDATE SET gist=excluded.gist, tags=excluded.tags
 	return err
 }
 
+// GetStickerGist 取这张表情包标注过的简介；没标注过，或标注了却没写出简介，found 为 false。
+func (s *SQLiteStore) GetStickerGist(ctx context.Context, contentSHA256 string) (string, bool, error) {
+	if s == nil || s.db == nil {
+		return "", false, nil
+	}
+	hash := strings.ToLower(strings.TrimSpace(contentSHA256))
+	if !validStickerAssetHash(hash) {
+		return "", false, nil
+	}
+	var gist string
+	err := s.db.QueryRowContext(ctx, `SELECT gist FROM sticker_tags WHERE content_sha256 = ?`, hash).Scan(&gist)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, nil
+	}
+	if err != nil {
+		return "", false, err
+	}
+	gist = strings.TrimSpace(gist)
+	return gist, gist != "", nil
+}
+
 // RecordStickerSent 记一次机器人在 session 里发出这张表情包。
 func (s *SQLiteStore) RecordStickerSent(ctx context.Context, session, contentSHA256 string, sentAt int64) error {
 	if s == nil || s.db == nil {
