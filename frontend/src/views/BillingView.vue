@@ -254,13 +254,20 @@
             </form>
             <div class="table-wrap">
               <table class="billing-table prices">
-                <thead><tr><th>模型</th><th>近 90 天</th><th>来源</th><th>输入</th><th>输出</th><th>缓存读</th><th>按次</th><th /></tr></thead>
+                <thead><tr><th>模型</th><th>近 90 天</th><th class="col-wide">来源</th><th class="col-wide">输入</th><th class="col-wide">输出</th><th class="col-wide">缓存读</th><th class="col-wide">按次</th><th /></tr></thead>
                 <tbody>
                   <template v-for="row in priceRows" :key="row.model">
-                    <tr :class="{ unpriced: !row.priced && !row.plan && !draftOverride(row.model) }">
-                      <td><span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note">{{ draftOverride(row.model)?.note }}</small></td>
-                      <td>{{ row.calls ? `${formatCount(row.calls)} 次 · ${money(row.cost_micros + (row.plan_reference_micros ?? 0))}` : "—" }}</td>
+                    <tr :class="{ unpriced: isUnpriced(row) }">
                       <td>
+                        <span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note">{{ draftOverride(row.model)?.note }}</small>
+                        <small class="narrow-only" :class="{ 'warn-text': isUnpriced(row) }">{{ sourceText(row) }}</small>
+                        <small class="narrow-only">{{ priceText(row) }}</small>
+                      </td>
+                      <td>
+                        <template v-if="row.calls"><strong>{{ money(row.cost_micros + (row.plan_reference_micros ?? 0)) }}</strong><small>{{ formatCount(row.calls) }} 次</small></template>
+                        <template v-else>—</template>
+                      </td>
+                      <td class="col-wide">
                         <span v-if="draftOverride(row.model)" class="badge accent">手动覆盖</span>
                         <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，按开放平台同款模型的按量价折算计入花费`">包月套餐 · {{ row.plan.provider }}</span>
                         <span v-else-if="row.catalog" class="badge" :title="catalogTitle(row)">models.dev · {{ row.catalog_provider }}<template v-if="row.catalog.approximated_by"> · 按 {{ row.catalog.approximated_by }} 近似</template><template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
@@ -268,23 +275,25 @@
                       </td>
                       <template v-if="row.plan && !draftOverride(row.model)">
                         <template v-if="row.reference">
-                          <td class="muted" :title="referenceTitle(row)">参考 {{ unit(row.reference.input) }}</td>
-                          <td class="muted" :title="referenceTitle(row)">{{ unit(row.reference.output) }}</td>
-                          <td class="muted" :title="referenceTitle(row)">{{ unit(row.reference.cache_read) }}</td>
-                          <td class="muted">—</td>
+                          <td class="muted col-wide" :title="referenceTitle(row)">参考 {{ unit(row.reference.input) }}</td>
+                          <td class="muted col-wide" :title="referenceTitle(row)">{{ unit(row.reference.output) }}</td>
+                          <td class="muted col-wide" :title="referenceTitle(row)">{{ unit(row.reference.cache_read) }}</td>
+                          <td class="muted col-wide">—</td>
                         </template>
-                        <td v-else colspan="4" class="muted">查不到对应的按量价，套餐调用不折算、不计入花费</td>
+                        <td v-else colspan="4" class="muted col-wide">查不到对应的按量价，套餐调用不折算、不计入花费</td>
                       </template>
                       <template v-else-if="effectivePrice(row)">
-                        <td>{{ unit(effectivePrice(row)!.input) }}</td>
-                        <td>{{ unit(effectivePrice(row)!.output) }}</td>
-                        <td>{{ unit(effectivePrice(row)!.cache_read) }}</td>
-                        <td>{{ effectivePrice(row)!.per_call ? money(Math.round(effectivePrice(row)!.per_call! * 1_000_000)) : "—" }}</td>
+                        <td class="col-wide">{{ unit(effectivePrice(row)!.input) }}</td>
+                        <td class="col-wide">{{ unit(effectivePrice(row)!.output) }}</td>
+                        <td class="col-wide">{{ unit(effectivePrice(row)!.cache_read) }}</td>
+                        <td class="col-wide">{{ effectivePrice(row)!.per_call ? money(Math.round(effectivePrice(row)!.per_call! * 1_000_000)) : "—" }}</td>
                       </template>
-                      <td v-else colspan="4" class="muted">没有单价，调用不计入金额</td>
-                      <td class="row-actions">
-                        <button class="btn small" type="button" @click="startOverride(row.model)">{{ draftOverride(row.model) ? "编辑" : "覆盖" }}</button>
-                        <button v-if="draftOverride(row.model)" class="btn small ghost danger" type="button" @click="removeOverride(row.model)">移除</button>
+                      <td v-else colspan="4" class="muted col-wide">没有单价，调用不计入金额</td>
+                      <td>
+                        <div class="row-actions">
+                          <button class="btn small" type="button" @click="startOverride(row.model)">{{ draftOverride(row.model) ? "编辑" : "覆盖" }}</button>
+                          <button v-if="draftOverride(row.model)" class="btn small ghost danger" type="button" @click="removeOverride(row.model)">移除</button>
+                        </div>
                       </td>
                     </tr>
                     <tr v-if="editing && editing.model.toLowerCase() === row.model.toLowerCase()" class="edit-row">
@@ -460,7 +469,28 @@ const priceRows = computed(() => {
   }
   return rows;
 });
-const unpricedModels = computed(() => prices.value.filter((row) => !row.priced && !row.plan && row.calls > 0 && !draftOverride(row.model)).length);
+const unpricedModels = computed(() => prices.value.filter((row) => isUnpriced(row) && row.calls > 0).length);
+
+function isUnpriced(row: BillingPriceRow): boolean {
+  return !row.priced && !row.plan && !draftOverride(row.model);
+}
+
+// 窄屏时来源和单价列收起，改在模型名下面用这两行概括。
+function sourceText(row: BillingPriceRow): string {
+  if (draftOverride(row.model)) return "手动覆盖";
+  if (row.plan) return `包月套餐 · ${row.plan.provider}`;
+  if (row.catalog) return `models.dev · ${row.catalog_provider}${draft.value && draft.value.multiplier !== 1 ? ` ×${draft.value.multiplier}` : ""}`;
+  return "未定价";
+}
+function priceText(row: BillingPriceRow): string {
+  if (row.plan && !draftOverride(row.model)) {
+    return row.reference ? `参考 输入 ${unit(row.reference.input)} · 输出 ${unit(row.reference.output)}` : "查不到按量价，不折算";
+  }
+  const price = effectivePrice(row);
+  if (!price) return "没有单价，不计入金额";
+  const perCall = price.per_call ? ` · 按次 ${money(Math.round(price.per_call * 1_000_000))}` : "";
+  return `输入 ${unit(price.input)} · 输出 ${unit(price.output)}${perCall}`;
+}
 
 function planFoot(amount: BillingAmount): string {
   const reference = amount.plan_reference_micros ? ` · 折算 ${money(amount.plan_reference_micros)}` : " · 查不到按量价";
@@ -665,8 +695,7 @@ onMounted(() => { void loadAll(); });
   .billing-table .col-wide { display: none; }
   .billing-table .narrow-only { display: block; }
   .billing-table td:first-child { white-space: normal; word-break: break-all; }
-  /* 价格表列多、本来就靠横向滚动，模型列不保底会被挤成一列一个字。 */
-  .billing-table.prices td:first-child { min-width: 160px; word-break: normal; overflow-wrap: anywhere; }
+  .billing-table.prices td:first-child { word-break: normal; overflow-wrap: anywhere; }
 }
 .billing-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
 .billing-table th, .billing-table td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); }
