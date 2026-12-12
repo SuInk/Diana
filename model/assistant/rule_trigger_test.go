@@ -208,7 +208,7 @@ func TestReplyTriggerCapabilityExplainsBothLayers(t *testing.T) {
 		if document.ID != "core:reply-trigger" {
 			continue
 		}
-		for _, want := range []string{"proactive_mode", "rules", "rule_chance", "省 Token", "trigger_word_mode", "loose"} {
+		for _, want := range []string{"proactive_mode", "rules", "rule_chance", "省 Token", "触发词"} {
 			if !strings.Contains(document.Title+document.Content, want) {
 				t.Fatalf("missing %q", want)
 			}

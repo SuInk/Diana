@@ -149,9 +149,6 @@ export interface LLMModelsResponse {
   models: LLMModelInfo[];
 }
 
-/** 群聊触发称呼的匹配松紧。loose 出现即触发；smart 在明显是谈论机器人时放行给插话判定；strict 还要求称呼位于句首或句尾。 */
-export type AliasTriggerMode = "loose" | "smart" | "strict";
-
 /** 拒答话术：决定机器人不正面回答时说什么。见后端 RefusalStrategy。 */
 export type RefusalStrategy = "smart" | "rewrite" | "explain" | "vague";
 
@@ -235,8 +232,6 @@ export interface BotProfileConfig extends SendRetrySettings {
   owner_login_enabled?: boolean;
   owner_llm_config_enabled?: boolean;
   group_triggers?: string[];
-  /** 触发称呼的匹配松紧；不设等同 smart。 */
-  group_trigger_mode?: AliasTriggerMode;
   /** 拒答话术；不设等同 smart（由模型按语境判断说不说原因）。 */
   refusal_strategy?: RefusalStrategy;
   /** 语气跟随一天的时间变化（深夜话少、清早迷糊、晚上松弛）；不设等同关闭。 */
@@ -762,8 +757,6 @@ export interface BotGroupConfig extends SendRetrySettings {
   /** 本群停用后怎么处理，覆盖机器人的「群停用后」；空或不设跟随机器人。 */
   disabled_mode?: GroupDisabledMode;
   group_triggers?: string[];
-  /** 本群触发称呼的匹配松紧；空串或不设表示沿用全局配置。 */
-  group_trigger_mode?: AliasTriggerMode | "";
   /** 本群的 SOUL.md，整份替换机器人的；留空沿用机器人的。 */
   system_prompt?: string;
   /** 兼容旧版回复模式；新界面统一映射为回复欲望。 */

@@ -34,7 +34,6 @@ var groupFieldRedirects = map[string]string{
 	"chat_model":                         "请用 llm_config 的 scope=group 切换",
 	"enabled":                            "请用 group_settings.enabled",
 	"group_triggers":                     "请用 group_settings.triggers",
-	"group_trigger_mode":                 "请用 group_settings.trigger_mode",
 	"plugin_overrides":                   "请用 group_settings.plugins",
 	"plugin_setting_overrides":           "请用 plugin_settings",
 }

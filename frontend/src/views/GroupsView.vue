@@ -324,16 +324,6 @@
           <span v-if="parseTriggerWords(triggersDraft).length" class="hint">已识别 {{ parseTriggerWords(triggersDraft).length }} 个触发词：{{ parseTriggerWords(triggersDraft).join(" · ") }}</span>
         </div>
         <div class="field wide">
-          <label for="group-trigger-mode">本群触发词匹配（留空用全局）</label>
-          <AppSelect
-            id="group-trigger-mode"
-            :model-value="editing.group_trigger_mode ?? ''"
-            :options="groupTriggerModeOptions"
-            @update:model-value="(value) => { if (editing) editing.group_trigger_mode = value as typeof editing.group_trigger_mode; }"
-          />
-          <span class="hint">智能档下，群里谈论机器人而不是叫它的消息不会强制回复。</span>
-        </div>
-        <div class="field wide">
           <label for="group-chat-model">本群聊天模型</label>
           <AppSelect id="group-chat-model" :model-value="groupChatModelValue" :options="groupChatModelOptions" searchable search-placeholder="搜索提供商或模型" @update:model-value="setGroupChatModel" />
           <span class="hint">默认跟随机器人。选了之后本群优先用这个模型，它不可用时仍按机器人原来的顺序换别的。</span>
@@ -875,14 +865,6 @@ function followNumber(value: unknown): number {
   const parsed = Number(value);
   return value === "" || value == null || !Number.isFinite(parsed) ? 0 : Math.max(0, Math.round(parsed));
 }
-
-// 空值代表「跟随全局」，与后端把空字符串当成未覆盖的约定一致。
-const groupTriggerModeOptions: AppSelectOption[] = [
-  { value: "", label: "跟随全局" },
-  { value: "smart", label: "智能" },
-  { value: "strict", label: "严格" },
-  { value: "loose", label: "宽松" }
-];
 
 const groupWelcomeModeOptions: AppSelectOption[] = [
   { value: "", label: "跟随全局" },

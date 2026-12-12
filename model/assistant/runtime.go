@@ -1962,9 +1962,6 @@ func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
 	if len(groupCfg.GroupTriggers) > 0 {
 		cfg.GroupTriggers = append([]string(nil), groupCfg.GroupTriggers...)
 	}
-	if strings.TrimSpace(string(groupCfg.GroupTriggerMode)) != "" {
-		cfg.GroupTriggerMode = groupCfg.GroupTriggerMode
-	}
 	if strings.TrimSpace(groupCfg.SystemPrompt) != "" {
 		cfg.SystemPrompt = groupCfg.SystemPrompt
 	}
@@ -3149,7 +3146,7 @@ func (r *Runtime) hasProactiveReplyRouter() bool {
 // matchedGroupAliases 返回本条消息里按当前匹配档位判定为「在叫机器人」的称呼。
 // fallback 只在消息没有段落时作为纯文本兜底，语义与 directEventText 一致。
 func matchedGroupAliases(event MessageEvent, cfg BotConfig, fallback string) []string {
-	return matchedAliasesInText(directEventText(event, fallback), cfg.GroupTriggers, aliasTriggerMode(cfg))
+	return matchedAliasesInText(directEventText(event, fallback), cfg.GroupTriggers)
 }
 
 // directEventText returns only text authored in the current message. Expanded
