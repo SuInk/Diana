@@ -216,6 +216,10 @@ func (r *Runtime) touchRetrievedMemories(ctx context.Context, store StructuredMe
 var memoryRetrievalMarkerPattern = regexp.MustCompile(`<diana-[a-z]+(?: id="[^"]*")?/>`)
 
 func memoryRetrievalText(event MessageEvent, current string) string {
+	// 「戳一戳」是事件旁白，拿它当关键词会命中其他群里无关的互动。
+	if isPokeHistoryEvent(event) {
+		return ""
+	}
 	// 标记是给模型和出站适配器看的协议写法，不是用户说的话。留在检索词里，
 	// 「diana」「id」会对上每一条提到 Diana 的摘要。
 	current = memoryRetrievalMarkerPattern.ReplaceAllString(current, " ")

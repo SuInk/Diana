@@ -118,6 +118,9 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 
 // earlierRecallQuery 是拿去查的文本：当前这条（带引用），前面接上同一个人刚连发的几条。
 func earlierRecallQuery(event MessageEvent, queryText string, history []MessageEvent) string {
+	if isPokeHistoryEvent(event) {
+		return ""
+	}
 	var parts []string
 	sender := strings.TrimSpace(event.UserID)
 	if sender != "" && event.Time > 0 {
@@ -127,7 +130,7 @@ func earlierRecallQuery(event MessageEvent, queryText string, history []MessageE
 			if item.Time > 0 && item.Time < earliest {
 				break
 			}
-			if item.Outbound || strings.TrimSpace(item.UserID) != sender || item.MessageID == event.MessageID {
+			if item.Outbound || isPokeHistoryEvent(item) || strings.TrimSpace(item.UserID) != sender || item.MessageID == event.MessageID {
 				continue
 			}
 			if text := strings.TrimSpace(historyPlainText(item)); text != "" {

@@ -206,7 +206,11 @@ func (t *dianaPokeTool) Run(ctx context.Context, input map[string]any) (string, 
 	if !pokeTargetInEvent(t.event, target) {
 		return "", fmt.Errorf("只能戳当前消息的发送者、被引用的人或被 @ 的人")
 	}
-	action, err := t.runtime.sendPoke(ctx, t.event, target, pokeSceneChat)
+	scene := pokeSceneChat
+	if isPokeHistoryEvent(t.event) {
+		scene = pokeSceneBack
+	}
+	action, err := t.runtime.sendPoke(ctx, t.event, target, scene)
 	if err != nil {
 		return "", err
 	}

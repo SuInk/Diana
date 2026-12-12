@@ -16,7 +16,9 @@ import (
 // <emoji>/<sticker>），收尾时摘出来交给原有的 finalizeSticker / finalizeReaction，
 // 不多一轮模型调用。
 var (
-	chatGatewayStickerOpenTailRegex  = regexp.MustCompile(chatGatewayCodePattern + `(?is)<sticker\b[^>]*>[^<]*$`)
+	chatGatewayStickerOpenTailRegex = regexp.MustCompile(chatGatewayCodePattern + `(?is)<sticker\b[^>]*>[^<]*$`)
+	// 模型偶尔把戳回工具写成 XML。只清掉伪调用，绝不从正文执行动作。
+	chatGatewayPokeTagPattern        = regexp.MustCompile(chatGatewayCodePattern + `(?is)<social\s+[^<>]*\baction\s*=\s*["']?poke\b[^<>]*>(?:\s*</social\s*>)?|<poke\b[^<>]*>(?:\s*</poke\s*>)?`)
 	chatGatewayReactTagPattern       = regexp.MustCompile(chatGatewayCodePattern + `(?is)<react\b([^>]*?)/?>(?:\s*</react\s*>)?`)
 	chatGatewayExpressionAttrPattern = regexp.MustCompile(`(?i)\b(emoji|id)\s*=\s*["']?([^"'\s/>]+)`)
 	chatGatewayAnyTagPattern         = regexp.MustCompile(`<[^>]*>`)
@@ -39,11 +41,21 @@ func extractChatGatewayExpressions(text string) (string, chatGatewayExpressions)
 	return extractChatGatewayReactions(text, sticker)
 }
 
+func stripPokeToolMarkup(text string) string {
+	return chatGatewayPokeTagPattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		return ""
+	})
+}
+
 func extractChatGatewayReactions(text string, sticker stickerMarkup) (string, chatGatewayExpressions) {
 	found := chatGatewayExpressions{sticker: sticker.query, stickerBefore: sticker.before}
 	if !strings.Contains(text, "<") {
 		return text, found
 	}
+	text = stripPokeToolMarkup(text)
 	text = chatGatewayReactTagPattern.ReplaceAllStringFunc(text, func(token string) string {
 		if isMentionCodeSpan(token) {
 			return token

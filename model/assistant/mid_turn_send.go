@@ -33,7 +33,7 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 		replyToTarget := strings.TrimSpace(input.FinalizeFields[replyToFinalizeFieldName])
 		stickerQuery := strings.TrimSpace(input.FinalizeFields[stickerFinalizeFieldName])
 		stickerOrder := strings.TrimSpace(input.FinalizeFields[stickerOrderFieldName])
-		rawText := strings.TrimSpace(input.Text)
+		rawText := strings.TrimSpace(stripPokeToolMarkup(input.Text))
 
 		var preparedFiles preparedFinalizeFiles
 		if len(input.FinalizeFiles) > 0 {

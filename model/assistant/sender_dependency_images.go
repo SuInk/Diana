@@ -158,6 +158,10 @@ func senderDependencyImages(history []MessageEvent, event MessageEvent, skip map
 // replyDependencyImages 在已触发回复时加载最近上下文中的普通图片，包括其他发言者
 // 以及判断期间新到的图。逐张标明来源，不修改当前消息，也不替模型决定指代关系。
 func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEvent, skip map[string]bool, botID string) []senderDependencyImage {
+	// 被戳没有图片指代，不能因此接走或取消上一条图片的回复。
+	if isPokeHistoryEvent(event) {
+		return nil
+	}
 	if event.Time <= 0 {
 		return senderDependencyImages(history, event, skip, botID)
 	}

@@ -4443,13 +4443,20 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		currentMessage = appendLLMMessageText(currentMessage, notice)
 	}
 	currentMessage.Priority = llm.MessagePriorityCurrent
-	// 点名承接哪几条连发由这里决定，同时把还卡在路由里的那几条接过来：提示词里
-	// 点名的和交接过来的是同一批（见 sender_burst.go）。
-	event.carryOver, event.carryOverSet = r.claimCarryOver(ctx, event, replyHistory), true
+	// 戳一戳没有正文，不能接管上一条消息，也不能按被戳时的历史把排队期间
+	// 已经答完的问题再标成待答。普通连发点名的和接管的仍是同一批。
+	poke := isPokeHistoryEvent(event)
+	var carryNote string
+	if !poke {
+		event.carryOver, event.carryOverSet = r.claimCarryOver(ctx, event, replyHistory), true
+		// 旁听时连发原话已经在最近消息里，不再列成待答问题。
+		chatIn = chatIn && optionalChatIn(event, cfg, nil)
+		if !chatIn {
+			carryNote = turnCarryOverNote(cfg, event, replyHistory)
+		}
+	}
 	event.replyQuoteCandidates = r.replyQuoteCandidates(ctx, event)
-	// 旁听时连发原话已经在最近消息里，不再列成待答问题。
-	chatIn = chatIn && optionalChatIn(event, cfg, nil)
-	if carryNote := turnCarryOverNote(cfg, event, replyHistory); !chatIn && carryNote != "" {
+	if carryNote != "" {
 		messages = append(messages, llm.Message{
 			Role:           llm.RoleSystem,
 			Content:        "<burst_carry>\n" + carryNote + "\n</burst_carry>",
@@ -4462,10 +4469,16 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		messages = append(messages, status)
 	}
 	messages = append(messages, currentMessage)
-	if chatIn {
-		// 图片和补充都读完再决定是否参与。临时提示不进入下一轮续接。
+	// 图片和补充都读完再决定是否参与。临时提示不进入下一轮续接。
+	var turnHint string
+	if poke && gatewayMode {
+		turnHint = pokeTurnHint(event, replyHistory)
+	} else if chatIn {
+		turnHint = chatInTurnStatus
+	}
+	if turnHint != "" {
 		messages = append(messages, llm.Message{
-			Role: llm.RoleUser, Content: chatInTurnStatus, Priority: llm.MessagePriorityCurrent,
+			Role: llm.RoleUser, Content: turnHint, Priority: llm.MessagePriorityCurrent,
 			Transient: true, AtomicText: true,
 		})
 	}
@@ -4537,7 +4550,10 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				if chatIn && silentFinish.chatInRead != nil {
 					r.noteSilentChatIn(event, promptSupplements, silentFinish.chatInRead)
 				}
-				r.notePrivateClosingSilence(event, cfg, time.Now())
+				// 戳回去或忽略一次戳一戳都不表示私聊已经道别。
+				if !poke {
+					r.notePrivateClosingSilence(event, cfg, time.Now())
+				}
 			}
 			if (stickerQuery != "" || reactionEmoji != "" || len(pendingFiles) > 0) && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
 				_ = r.withReplySuppressionOutboundGate(ctx, event, func(sendCtx context.Context) error {
