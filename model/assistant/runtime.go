@@ -4924,7 +4924,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if describesHistoryImages && r.recallImageDescriptionStore() != nil {
 		registry.Register(newDianaImageFixTool(r, event))
 	}
-	if _, ok := registry.Get(dianaStickerToolName); ok {
+	registeredSticker, hasSticker := registry.Get(dianaStickerToolName)
+	stickerTool, _ := registeredSticker.(*dianaStickerTool)
+	if hasSticker {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, stickerFinalizeFields(cfg.StickerReplyOrder)...)
 	}
 	if platform := r.currentPlatform(event); offersReactionFinalizeField(platform, event) {
@@ -5026,9 +5028,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
 	hooks := newReplyRunHooks(botHasExpertModel(cfg))
-	if gatewayMode && finalizeFieldOffered(agentCfg.FinalizeFields, stickerFinalizeFieldName) {
+	if gatewayMode && stickerTool != nil {
 		// 正文里写了关键词贴纸时先给候选让模型挑，见 sticker_choice.go。
-		hooks.BeforeFinish = r.stickerKeywordChoice(event)
+		hooks.BeforeFinish = stickerTool.stickerKeywordChoice()
 	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
 		Hooks:         hooks,
@@ -5044,7 +5046,13 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	})
 	if err == nil && gatewayMode {
 		// 纯文本里的 <sticker>/<react> 先摘成收尾字段，后面的播报、续接记录和静默判断都只看正文。
-		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields, r.shownStickerShortIDs(event))
+		var shown map[string]bool
+		if stickerTool != nil && strings.Contains(strings.ToLower(resp.Text), stickerShortIDPrefix) {
+			shown = stickerShortIDs(stickerTool.shownStickerHashes())
+		}
+		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields, shown)
+	} else if err == nil {
+		resp.Text = r.cleanOutgoingStickers(event, resp.Text)
 	}
 	if err == nil {
 		redoTools.remember(resp.Executed)
@@ -7240,9 +7248,7 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	text := r.canonicalizeMentions(event, msg.Text)
 	text = dropResidualDianaReplyMarkers(text)
 	text = stripLeakedControlMarkers(text)
-	if strings.Contains(strings.ToLower(text), stickerShortIDPrefix) {
-		text = stripBareStickerShortIDs(text, r.shownStickerShortIDs(event))
-	}
+	text = r.cleanOutgoingStickers(event, text)
 	if text == msg.Text {
 		return msg
 	}

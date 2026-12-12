@@ -16,14 +16,10 @@ import (
 // <emoji>/<sticker>），收尾时摘出来交给原有的 finalizeSticker / finalizeReaction，
 // 不多一轮模型调用。
 var (
-	chatGatewayStickerTagPattern     = regexp.MustCompile(`(?is)<sticker\b[^>]*>(.*?)</sticker\s*>`)
-	chatGatewayStickerOpenTailRegex  = regexp.MustCompile(`(?is)<sticker\b[^>]*>[^<]*$`)
-	chatGatewayReactTagPattern       = regexp.MustCompile(`(?is)<react\b([^>]*?)/?>(?:\s*</react\s*>)?`)
+	chatGatewayStickerOpenTailRegex  = regexp.MustCompile(chatGatewayCodePattern + `(?is)<sticker\b[^>]*>[^<]*$`)
+	chatGatewayReactTagPattern       = regexp.MustCompile(chatGatewayCodePattern + `(?is)<react\b([^>]*?)/?>(?:\s*</react\s*>)?`)
 	chatGatewayExpressionAttrPattern = regexp.MustCompile(`(?i)\b(emoji|id)\s*=\s*["']?([^"'\s/>]+)`)
 	chatGatewayAnyTagPattern         = regexp.MustCompile(`<[^>]*>`)
-	chatGatewayInlineCodePattern     = regexp.MustCompile("`[^`\n]*`")
-	// 贴纸短 ID 的裸写法；只认本轮给模型看过的，边界在 bareStickerShortIDAt 里判。
-	chatGatewayBareStickerIDPattern = regexp.MustCompile(`(?i)s_[0-9a-z]{5}`)
 )
 
 type chatGatewayExpressions struct {
@@ -39,77 +35,47 @@ type chatGatewayExpressions struct {
 // 行内代码里的标签是在讲写法，不是要发：2026-12-11 线上一个 bot 向群友解释「回消息时写
 // `<sticker>…</sticker>`」，标签被摘掉只剩一对空反引号，那张表情包还真发了出去。
 func extractChatGatewayExpressions(text string) (string, chatGatewayExpressions) {
-	var found chatGatewayExpressions
+	text, sticker := parseStickerMarkup(text, nil)
+	return extractChatGatewayReactions(text, sticker)
+}
+
+func extractChatGatewayReactions(text string, sticker stickerMarkup) (string, chatGatewayExpressions) {
+	found := chatGatewayExpressions{sticker: sticker.query, stickerBefore: sticker.before}
 	if !strings.Contains(text, "<") {
 		return text, found
 	}
-	segments := strings.Split(text, "```")
-	sawText := false
-	for i := range segments {
-		if i%2 == 1 {
-			sawText = sawText || strings.TrimSpace(segments[i]) != ""
-			continue
-		}
-		segments[i] = outsideInlineCode(segments[i], &sawText, func(part string) string {
-			return extractChatGatewayExpressionSegment(part, &found, &sawText)
-		})
-	}
-	return strings.Join(segments, "```"), found
-}
-
-// outsideInlineCode 只对行内代码（同一行里成对的反引号，和 legacyLayoutTokens 一个口径）以外的
-// 部分调用 fn；行内代码原样保留并算作正文。
-func outsideInlineCode(segment string, sawText *bool, fn func(string) string) string {
-	var builder strings.Builder
-	last := 0
-	for _, loc := range chatGatewayInlineCodePattern.FindAllStringIndex(segment, -1) {
-		builder.WriteString(fn(segment[last:loc[0]]))
-		builder.WriteString(segment[loc[0]:loc[1]])
-		*sawText = *sawText || strings.TrimSpace(segment[loc[0]+1:loc[1]-1]) != ""
-		last = loc[1]
-	}
-	if last == 0 {
-		return fn(segment)
-	}
-	builder.WriteString(fn(segment[last:]))
-	return builder.String()
-}
-
-func extractChatGatewayExpressionSegment(segment string, found *chatGatewayExpressions, sawText *bool) string {
-	if !strings.Contains(segment, "<") {
-		*sawText = *sawText || strings.TrimSpace(segment) != ""
-		return segment
-	}
-	if loc := chatGatewayStickerTagPattern.FindStringSubmatchIndex(segment); loc != nil && found.sticker == "" {
-		found.sticker = strings.TrimSpace(segment[loc[2]:loc[3]])
-		found.stickerBefore = !*sawText && strings.TrimSpace(chatGatewayAnyTagPattern.ReplaceAllString(segment[:loc[0]], "")) == ""
-	}
-	segment = chatGatewayStickerTagPattern.ReplaceAllString(segment, "")
-	for _, match := range chatGatewayReactTagPattern.FindAllStringSubmatch(segment, -1) {
-		if found.reaction != "" {
-			break
-		}
-		for _, attr := range chatGatewayExpressionAttrPattern.FindAllStringSubmatch(match[1], -1) {
-			switch strings.ToLower(attr[1]) {
-			case "emoji":
-				found.reaction = strings.TrimSpace(attr[2])
-			case "id":
-				found.reactionTarget = strings.TrimSpace(attr[2])
-			}
+	text = chatGatewayReactTagPattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
 		}
 		if found.reaction == "" {
-			found.reactionTarget = ""
+			for _, attr := range chatGatewayExpressionAttrPattern.FindAllStringSubmatch(token, -1) {
+				switch strings.ToLower(attr[1]) {
+				case "emoji":
+					found.reaction = strings.TrimSpace(attr[2])
+				case "id":
+					found.reactionTarget = strings.TrimSpace(attr[2])
+				}
+			}
+			if found.reaction == "" {
+				found.reactionTarget = ""
+			}
 		}
-	}
-	segment = chatGatewayReactTagPattern.ReplaceAllString(segment, "")
-	*sawText = *sawText || strings.TrimSpace(chatGatewayAnyTagPattern.ReplaceAllString(segment, "")) != ""
-	return segment
+		return ""
+	})
+	return text, found
 }
 
 // stripChatGatewayExpressionsForPreview 给流式预览用：模型还没写完的 <sticker> 也先藏起来。
 func stripChatGatewayExpressionsForPreview(text string) string {
+	text = chatGatewayStickerOpenTailRegex.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		return ""
+	})
 	text, _ = extractChatGatewayExpressions(text)
-	return chatGatewayStickerOpenTailRegex.ReplaceAllString(text, "")
+	return text
 }
 
 // applyChatGatewayExpressions 把正文里的内联标记转成收尾字段。send 已经填过的字段不覆盖；
@@ -123,15 +89,9 @@ func applyChatGatewayExpressions(resp *agent.Response, offered []agent.FinalizeF
 	if resp == nil {
 		return nil
 	}
-	text, found := extractChatGatewayExpressions(resp.Text)
-	if found.sticker == "" {
-		var bareID string
-		var bareBefore bool
-		text, bareID, bareBefore = extractBareStickerShortIDs(text, shownStickers)
-		found.sticker, found.stickerBefore = bareID, bareBefore
-	} else {
-		text, _, _ = extractBareStickerShortIDs(text, shownStickers)
-	}
+	text, sticker := parseStickerMarkup(resp.Text, shownStickers)
+	sticker.warnIfMalformed()
+	text, found := extractChatGatewayReactions(text, sticker)
 	if text == resp.Text {
 		return resp
 	}
@@ -158,60 +118,6 @@ func applyChatGatewayExpressions(resp *agent.Response, offered []agent.FinalizeF
 		merged.FinalizeFields = fields
 	}
 	return &merged
-}
-
-// stripBareStickerShortIDs 是发送前的兜底：代码块外裸写的、本轮给模型看过的短 ID 删掉，
-// 不管走的是极简主聊天还是完整 Agent 的 send。能当表情包发的在 applyChatGatewayExpressions 里已经摘过。
-func stripBareStickerShortIDs(text string, shownStickers map[string]bool) string {
-	text, _, _ = extractBareStickerShortIDs(text, shownStickers)
-	return text
-}
-
-// extractBareStickerShortIDs 删掉代码块外裸写的、shownStickers 里有的短 ID，返回剩下的正文、
-// 第一个 ID，以及它前面是否还没有正文（先甩图）。
-func extractBareStickerShortIDs(text string, shownStickers map[string]bool) (string, string, bool) {
-	if len(shownStickers) == 0 || !strings.Contains(strings.ToLower(text), stickerShortIDPrefix) {
-		return text, "", false
-	}
-	var first string
-	var firstBefore bool
-	segments := strings.Split(text, "```")
-	sawText := false
-	for i := range segments {
-		if i%2 == 1 {
-			sawText = sawText || strings.TrimSpace(segments[i]) != ""
-			continue
-		}
-		segment := segments[i]
-		var builder strings.Builder
-		last := 0
-		for _, loc := range chatGatewayBareStickerIDPattern.FindAllStringIndex(segment, -1) {
-			id := strings.ToLower(segment[loc[0]:loc[1]])
-			if loc[0] < last || !shownStickers[id] || !bareStickerShortIDAt(segment, loc[0], loc[1]) {
-				continue
-			}
-			before := segment[last:loc[0]]
-			if first == "" {
-				first = id
-				firstBefore = !sawText && strings.TrimSpace(chatGatewayAnyTagPattern.ReplaceAllString(before, "")) == ""
-			}
-			// 两边的空格只留一个：「提示呗 s_… 好」删完是「提示呗 好」。
-			last = loc[1]
-			if last < len(segment) && segment[last] == ' ' {
-				last++
-			} else {
-				before = strings.TrimSuffix(before, " ")
-			}
-			builder.WriteString(before)
-		}
-		if last > 0 {
-			builder.WriteString(segment[last:])
-			segment = builder.String()
-			segments[i] = segment
-		}
-		sawText = sawText || strings.TrimSpace(chatGatewayAnyTagPattern.ReplaceAllString(segment, "")) != ""
-	}
-	return strings.Join(segments, "```"), first, firstBefore
 }
 
 // bareStickerShortIDAt 判断 segment[start:end] 是不是独立的短 ID：前后不能紧挨英文字母、

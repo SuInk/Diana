@@ -102,8 +102,8 @@ func pendingDianaMarkupTail(text string) bool {
 	if start < 0 || strings.Contains(text[start:], ">") {
 		return false
 	}
-	tail := strings.TrimLeft(text[start+1:], " \t/")
-	for _, prefix := range []string{"diana-", "at ", "quote ", "reply ", "react ", "sticker"} {
+	tail := strings.ToLower(strings.TrimLeft(text[start+1:], " \t/"))
+	for _, prefix := range []string{"diana-", "at ", "quote ", "reply ", "react ", "sticker", "s_", "s sticker"} {
 		if strings.HasPrefix(prefix, tail) || strings.HasPrefix(tail, prefix) {
 			return true
 		}

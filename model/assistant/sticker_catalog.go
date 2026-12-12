@@ -330,6 +330,9 @@ func (r *Runtime) catalogStickerHashes(event MessageEvent) map[string]bool {
 	history := r.contextHistory(event)
 	for _, item := range history[max(0, len(history)-stickerPeerWindowMsgs):] {
 		for _, seg := range item.Segments {
+			if _, ok := StickerSegmentLabel(seg); !ok {
+				continue
+			}
 			if hash := strings.ToLower(strings.TrimSpace(seg.Data[imageContentSHA256Key])); validSHA256(hash) {
 				shown[hash] = true
 			}
@@ -338,10 +341,10 @@ func (r *Runtime) catalogStickerHashes(event MessageEvent) map[string]bool {
 	return shown
 }
 
-// shownStickerShortIDs 把 catalogStickerHashes 换成短 ID，给正文里裸写短 ID 的兜底用。
-func (r *Runtime) shownStickerShortIDs(event MessageEvent) map[string]bool {
+// stickerShortIDs 给畸形标签和正文里裸写的短 ID 兜底。
+func stickerShortIDs(hashes map[string]bool) map[string]bool {
 	ids := map[string]bool{}
-	for hash := range r.catalogStickerHashes(event) {
+	for hash := range hashes {
 		if id := stickerShortID(hash); id != "" {
 			ids[id] = true
 		}

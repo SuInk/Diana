@@ -4,6 +4,8 @@
 package assistant
 
 import (
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -78,7 +80,7 @@ func TestApplyChatGatewayExpressionsBareStickerShortID(t *testing.T) {
 	}
 }
 
-func TestStripBareStickerShortIDs(t *testing.T) {
+func TestParseBareStickerShortIDs(t *testing.T) {
 	shown := map[string]bool{"s_k3f9a": true}
 	cases := map[string]string{
 		"葡萄酒基本算主食s_k3f9a":          "葡萄酒基本算主食",
@@ -88,8 +90,8 @@ func TestStripBareStickerShortIDs(t *testing.T) {
 		"别的 s_zzzzz":               "别的 s_zzzzz",
 	}
 	for in, want := range cases {
-		if got := stripBareStickerShortIDs(in, shown); got != want {
-			t.Fatalf("stripBareStickerShortIDs(%q) = %q, want %q", in, got, want)
+		if got, _ := parseStickerMarkup(in, shown); got != want {
+			t.Fatalf("parseStickerMarkup(%q) = %q, want %q", in, got, want)
 		}
 	}
 }
@@ -208,5 +210,140 @@ func TestChatGatewayHistoryStripsBotEmojiOnlyWhenAsked(t *testing.T) {
 	}
 	if kept := sanitizeChatGatewayHistoryMessages(in, nil, false); kept[1].Content != "机器人以前的回复😏" {
 		t.Fatalf("没要求时不该改历史：%+v", kept)
+	}
+}
+
+func TestStickerMalformedMarkup(t *testing.T) {
+	shown := map[string]bool{"s_mb36o": true, "s_cycs0": true, "s_k3f9a": true}
+	offered := stickerFinalizeFields(StickerReplyOrderAuto)
+	for _, tc := range []struct{ in, text, id string }{
+		{"<sticker>s_k3f9a</sticker>", "", "s_k3f9a"},
+		{`<s sticker="s_k3f9a"></s>`, "", "s_k3f9a"},
+		{"<s_k3f9a></s_k3f9a>", "", "s_k3f9a"},
+		{`<s sticker=""></s>`, "", ""},
+		{"<></s_mb36o>", "", ""},
+		{"List<String>", "List<String>", ""},
+		{"<s_k3f9a></s_mb36o>", "", ""},
+		{`废稿<s sticker=""></s>`, "废稿", ""},
+		{`接<s sticker=""></sticker>`, "接", ""},
+		{"绕着走<s sticker=s_cycs0>", "绕着走", "s_cycs0"},
+		{"薅羊毛呀<>", "薅羊毛呀", ""},
+		{"没谁了<></s_mb36o>", "没谁了", ""},
+		{`来了<s sticker="s_mb36o"></s>`, "来了", "s_mb36o"},
+		{"来了<s_mb36o></s_mb36o>", "来了", "s_mb36o"},
+		{"<s_mb36o>好<sticker>s_cycs0</sticker>", "好", "s_cycs0"},
+		{"好<s_zzzzz></s_zzzzz>", "好", ""},
+		{"好<s sticker=s_zzzzz>", "好", ""},
+		{"好<sticker>s_zzzzz", "好", ""},
+		{"好<sticker>开心 猫猫", "好", ""},
+		{"好<sticker>开心\n下一句", "好\n下一句", ""},
+		{"好<s sticker=\"s_mb", "好", ""},
+		{"好</s_mb", "好", ""},
+		{"<message>好呀<></message>", "<message>好呀</message>", ""},
+		{"好<sticker message_id=42>猫</sticker>", "好", ""},
+		{"好<sticker>猫猫</sticker>", "好", "猫猫"},
+		{"好<sticker>猫猫</sticker><sticker>s_cycs0</sticker>", "好", "猫猫"},
+		{"<s_mb36o>好<sticker>猫猫 疑惑</sticker>", "好", "猫猫 疑惑"},
+	} {
+		got := applyChatGatewayExpressions(&agent.Response{Text: tc.in}, offered, shown)
+		if got.Text != tc.text || got.FinalizeFields[stickerFinalizeFieldName] != tc.id {
+			t.Errorf("%q -> %q, %v; want %q, %q", tc.in, got.Text, got.FinalizeFields, tc.text, tc.id)
+		}
+	}
+	for _, in := range []string{
+		"List<String> Foo<>", "a <> b", "<s>删除线</s>", `<img src="s_mb36o">`, "<sticker_catalog>目录</sticker_catalog>",
+		"`<s_mb36o></s_mb36o>`", "~~~\n<s sticker=s_mb36o>\n~~~", "```\n<sticker>s_mb36o</sticker>\n```",
+	} {
+		if got, found := parseStickerMarkup(in, shown); got != in || found != (stickerMarkup{}) {
+			t.Errorf("%q changed to %q, %+v", in, got, found)
+		}
+	}
+}
+
+func TestStickerFragmentsInHistoryAndDelivery(t *testing.T) {
+	const media = "<sticker message_id=42>小猫歪头</sticker> <sticker ref=smile/> <sticker>白猫打哈欠</sticker>"
+	const raw = "好<></s_mb36o>"
+	history := sanitizeChatGatewayHistoryMessages([]llm.Message{
+		{Role: llm.RoleAssistant, Content: media + raw},
+		{Role: llm.RoleUser, Content: raw},
+	}, nil, false)
+	if len(history) != 2 || history[0].Content != media+"好" || history[1].Content != raw {
+		t.Fatalf("history must preserve media and user text: %+v", history)
+	}
+	event := MessageEvent{Kind: EventKindGroup, UserID: "user", GroupID: "group", MessageID: "42", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": raw}}}}
+	if !strings.Contains(historyPromptTextAt(event, 0), raw) || chatHistoryItem(event).Text != raw {
+		t.Fatal("user text must survive")
+	}
+	event.Outbound = true
+	if strings.Contains(historyPromptTextAt(event, 0), "</s_") || chatHistoryItem(event).Text != "好" {
+		t.Fatal("bot text leaked into history")
+	}
+	if got := historyReplyMessages(event, raw); len(got) != 2 || got[0].ToolCalls[0].Arguments["messages"].([]string)[0] != "好" {
+		t.Fatalf("reply history=%v", got)
+	}
+	rt := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	if got := rt.normalizeOutgoingMentions(event, OutgoingMessage{Text: raw}); got.Text != "好" {
+		t.Fatalf("delivery=%q", got.Text)
+	}
+	for _, tail := range []string{"<s sticker=s_mb", "</s_mb", "<s_mb36o", "<S STICKER=", "</STICKER"} {
+		if !pendingDianaMarkupTail("好" + tail) {
+			t.Errorf("preview leaked %q", tail)
+		}
+	}
+}
+
+func TestStickerElementDelivery(t *testing.T) {
+	withFastSendTiming(t)
+	path, hash := writeStickerChoiceFixture(t, t.TempDir(), "smile")
+	id := stickerShortID(hash)
+	for _, tc := range []struct {
+		response string
+		text     string
+		sticker  bool
+	}{
+		{"<sticker>" + id + "</sticker>", "", true},
+		{`<s sticker="` + id + `"></s>`, "", true},
+		{"<" + id + "></" + id + ">", "", true},
+		{"好呀<" + id + "></" + id + ">", "好呀", true},
+		{"好呀<sticker>开心 笑脸</sticker>", "好呀", true},
+		{"好呀<sticker>开心 笑脸", "好呀", false},
+		{`<s sticker=""></s>`, "", false},
+		{"<></" + id + ">", "", false},
+		{"List<String>", "List<String>", false},
+	} {
+		t.Run(tc.response, func(t *testing.T) {
+			channel := &recordingChannel{}
+			event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "1", RawMessage: "来个表情包"}
+			provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				if !strings.Contains(requestText(req), id) {
+					t.Fatal("model did not receive the sticker ID")
+				}
+				return &llm.GenerateResponse{Text: tc.response, Model: "test-chat"}, nil
+			}}
+			rt := NewRuntime(BotConfig{AgentEnabled: true, StickerReplyOrder: StickerReplyOrderAfter}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			rt.SetMessageHistoryStore(&stickerAssetTestStore{
+				stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
+				assets:              []StickerAsset{{Session: sessionKey(event), Kind: event.Kind, UserID: event.UserID, Path: path, ContentSHA256: hash, Tagged: true, CategoryKnown: true, Tags: []string{"开心"}, Gist: "笑脸"}},
+			})
+			_, err := rt.replyTo(context.Background(), event, event.RawMessage)
+			var silent *modelSilentFinishError
+			if err != nil && !(tc.text == "" && errors.As(err, &silent)) {
+				t.Fatal(err)
+			}
+			sent := channel.sentSnapshot()
+			if tc.text != "" {
+				if len(sent) == 0 || sent[0].Text != tc.text {
+					t.Fatalf("expected text %q, got %#v", tc.text, sent)
+				}
+				sent = sent[1:]
+			}
+			if tc.sticker {
+				if len(sent) != 1 || sentStickerPath(sent[0]) != path {
+					t.Fatalf("expected one selected sticker, got %#v", sent)
+				}
+			} else if len(sent) != 0 {
+				t.Fatalf("unexpected delivery: %#v", sent)
+			}
+		})
 	}
 }
