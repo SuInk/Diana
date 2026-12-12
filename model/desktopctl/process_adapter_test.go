@@ -3,39 +3,56 @@ package desktopctl
 import (
 	"context"
 	"errors"
-	"io"
-	"os"
-	"path/filepath"
-	"runtime"
+	"image"
+	"image/color"
 	"strings"
 	"testing"
 	"time"
 )
 
-func processFixture(t *testing.T, script string) *ProcessAdapter {
+// fakeBackend is an in-memory executor, so the adapter's safety contract is
+// tested without a real cua-driver. Unset hooks return empty results.
+type fakeBackend struct {
+	windows  []WindowInfo
+	scene    func() string
+	elementz []Element
+	sent     []Command
+	targets  []*Element
+}
+
+func (f *fakeBackend) listWindows(context.Context) ([]WindowInfo, error) { return f.windows, nil }
+func (f *fakeBackend) capture(_ context.Context, id, bundle string) (ScreenshotPayload, error) {
+	data := ""
+	if f.scene != nil {
+		data = f.scene()
+	}
+	return ScreenshotPayload{WindowID: id, BundleID: bundle, Mime: "image/png", Data: data}, nil
+}
+func (f *fakeBackend) elements(context.Context, string, string) (ElementsPayload, error) {
+	return ElementsPayload{Elements: f.elementz}, nil
+}
+func (f *fakeBackend) dispatch(_ context.Context, c Command, element *Element) (ActionResult, error) {
+	f.sent = append(f.sent, c)
+	f.targets = append(f.targets, element)
+	return ActionResult{OK: true}, nil
+}
+func (f *fakeBackend) permissions(context.Context) (Permissions, error) { return Permissions{}, nil }
+func (f *fakeBackend) requestPermissions(context.Context) (Permissions, error) {
+	return Permissions{}, nil
+}
+
+func fakeAdapter(t *testing.T, backend *fakeBackend) *ProcessAdapter {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("Unix executable fixture")
+	if backend.scene == nil {
+		still := scenePNG(t, 4, 4, nil)
+		backend.scene = func() string { return still }
 	}
-	path := filepath.Join(t.TempDir(), "helper")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nset -eu\n"+script), 0700); err != nil {
-		t.Fatal(err)
-	}
-	a, err := NewProcessAdapter(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return a
+	return newProcessAdapter(backend, "/fake/cua-driver")
 }
 
 func TestProcessAdapterInputAndIdentity(t *testing.T) {
-	a := processFixture(t, `
-if [ "$1" = screenshot ]; then printf '\211PNG\r\n\032\nfixture'; exit 0; fi
-[ "$1" = type ] && [ "$2" = 42 ] && [ "$3" = --stdin ] && [ "$#" = 3 ]
-[ "$DIANA_TARGET_BUNDLE" = com.example.fixture ]
-[ "$(cat)" = 'hello $(no-shell-expansion)' ]
-printf '{"ok":true}'
-`)
+	backend := &fakeBackend{}
+	a := fakeAdapter(t, backend)
 	ctx := context.Background()
 	cmd := Command{WindowID: "42", ExpectedBundleID: "com.example.fixture", Text: "hello $(no-shell-expansion)"}
 	shot, err := a.screenshot(ctx, cmd.WindowID, cmd.ExpectedBundleID)
@@ -47,47 +64,14 @@ printf '{"ok":true}'
 	if err != nil || !got.OK || got.WindowID != "42" || got.BundleID != "com.example.fixture" {
 		t.Fatalf("receipt=%+v err=%v", got, err)
 	}
-}
-
-func TestProcessAdapterCancellationReleasesGate(t *testing.T) {
-	a := processFixture(t, `if [ "$1" = wait ]; then exec sleep 30; fi
-printf '{"windows":[]}'`)
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Millisecond)
-	defer cancel()
-	start := time.Now()
-	_, err := a.run(ctx, "", "", "wait")
-	if !errors.Is(err, context.DeadlineExceeded) || time.Since(start) > 3*time.Second {
-		t.Fatalf("cancellation: %v", err)
-	}
-	next, done := context.WithTimeout(context.Background(), time.Second)
-	defer done()
-	if _, err := a.ListWindows(next); err != nil {
-		t.Fatal(err)
-	}
-}
-
-func TestProcessAdapterPermissionAndInvalidOutput(t *testing.T) {
-	a := processFixture(t, `printf 'permission_denied: Screen Recording\n' >&2; exit 1`)
-	if _, err := a.Screenshot(context.Background(), "42"); ErrorCode(err) != CodePermissionDenied {
-		t.Fatalf("%v", err)
-	}
-	a = processFixture(t, `printf 'not PNG'`)
-	if _, err := a.Screenshot(context.Background(), "42"); ErrorCode(err) != CodeHelper {
-		t.Fatalf("%v", err)
-	}
-	b := &boundedOutput{limit: 3}
-	if _, err := b.Write([]byte("abcd")); err == nil || b.Len() != 0 {
-		t.Fatal("output limit bypassed")
+	if len(backend.sent) != 1 || backend.sent[0].Op != OpWindowType || backend.sent[0].Text != cmd.Text || backend.sent[0].ExpectedBundleID != "com.example.fixture" {
+		t.Fatalf("dispatched %+v", backend.sent)
 	}
 }
 
 func TestLocalProcessRefreshAndTrustedTarget(t *testing.T) {
-	a := processFixture(t, `
-case "$1" in
-screenshot) printf '\211PNG\r\n\032\nfixture' ;;
-list) printf '{"windows":[{"id":"42","app_name":"Fixture","bundle_id":"com.example.fixture","active":true}]}' ;;
-type) [ "$DIANA_TARGET_BUNDLE" = com.example.fixture ]; printf '{"ok":true}' ;;
-esac`)
+	backend := &fakeBackend{windows: []WindowInfo{{ID: "42", AppName: "Fixture", BundleID: "com.example.fixture", Active: true}}}
+	a := fakeAdapter(t, backend)
 	ctx := context.Background()
 	r := NewRegistry(ctx, nil)
 	_, _ = r.SetPolicy(ctx, writePolicy())
@@ -103,9 +87,12 @@ esac`)
 		t.Fatal(err)
 	}
 	cmd := Command{Op: OpWindowType, WindowID: "42", ExpectedBundleID: "forged", Text: "hello", Observation: shot.Observation}
-	_, err = h.Dispatch(ctx, cmd)
-	if err != nil {
+	if _, err = h.Dispatch(ctx, cmd); err != nil {
 		t.Fatal(err)
+	}
+	// 目标应用取自刚枚举的窗口清单，不信调用方传的 bundle。
+	if len(backend.sent) != 1 || backend.sent[0].ExpectedBundleID != "com.example.fixture" {
+		t.Fatalf("dispatched %+v", backend.sent)
 	}
 	c.SetTakeover(true, "test")
 	if _, err = h.Dispatch(ctx, Command{Op: OpWindowType, WindowID: "42", Text: "hello"}); ErrorCode(err) != CodeTakeover {
@@ -117,7 +104,7 @@ func TestLocalServiceReconnectAndDisable(t *testing.T) {
 	ctx := context.Background()
 	r := NewRegistry(ctx, nil)
 	h := NewHub(r)
-	s := NewLocalService(h, "")
+	s := NewLocalService(h)
 	s.adapter = &MockAdapter{}
 	defer s.Close()
 	s.Sync(ctx)
@@ -174,7 +161,7 @@ func TestJobCannotBypassConfirmationThroughPause(t *testing.T) {
 }
 
 func TestLocalRefreshRejectsReusedWindow(t *testing.T) {
-	a := processFixture(t, `printf '{"windows":[{"id":"42","bundle_id":"com.example.denied"}]}'`)
+	a := fakeAdapter(t, &fakeBackend{windows: []WindowInfo{{ID: "42", BundleID: "com.example.denied"}}})
 	ctx := context.Background()
 	r := NewRegistry(ctx, nil)
 	p := writePolicy()
@@ -280,14 +267,6 @@ func TestOldDispatchCannotUnbindNewCancellation(t *testing.T) {
 	}
 }
 
-func TestHelperOutputCopyCannotBypassLimit(t *testing.T) {
-	b := &boundedOutput{limit: 3}
-	_, err := io.Copy(b, io.LimitReader(strings.NewReader("too much output"), 100))
-	if err == nil || b.Len() > 3 {
-		t.Fatal("io.Copy bypassed helper output limit")
-	}
-}
-
 func TestDesktopStopSurvivesReconnectRestartAndPolicyChange(t *testing.T) {
 	ctx := context.Background()
 	store := &memoryStore{}
@@ -295,7 +274,7 @@ func TestDesktopStopSurvivesReconnectRestartAndPolicyChange(t *testing.T) {
 	_, _ = reg.SetPolicy(ctx, writePolicy())
 	hub := NewHub(reg)
 	defer hub.CloseAll()
-	local := NewLocalService(hub, "")
+	local := NewLocalService(hub)
 	local.adapter = &MockAdapter{}
 	local.Sync(ctx)
 	if err := hub.SetTakeover(ctx, true, "human"); err != nil {
@@ -324,22 +303,16 @@ func TestDesktopStopSurvivesReconnectRestartAndPolicyChange(t *testing.T) {
 
 func TestProcessRejectsStaleAndConsumedObservation(t *testing.T) {
 	ctx := context.Background()
-	a := processFixture(t, `case "$1" in
- screenshot) printf '\211PNG\r\n\032\n'; cat "${0}.scene" ;;
- type) printf '{"ok":true}' ;;
- esac`)
-	scene := a.path + ".scene"
-	if err := os.WriteFile(scene, []byte("before"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	before := scenePNG(t, 40, 40, nil)
+	changed := scenePNG(t, 40, 40, func(img *image.RGBA) { fill(img, 0, 0, 40, 40, color.RGBA{0, 0, 0, 255}) })
+	scene := before
+	a := fakeAdapter(t, &fakeBackend{scene: func() string { return scene }})
 	shot, err := a.screenshot(ctx, "42", "app")
 	if err != nil {
 		t.Fatal(err)
 	}
 	c := Command{WindowID: "42", ExpectedBundleID: "app", Text: "hello", Observation: shot.Observation}
-	if err = os.WriteFile(scene, []byte("changed"), 0600); err != nil {
-		t.Fatal(err)
-	}
+	scene = changed
 	if _, err = a.TypeText(ctx, c); ErrorCode(err) != CodeStaleObservation {
 		t.Fatal(err)
 	}
@@ -361,7 +334,7 @@ func TestProcessRejectsStaleAndConsumedObservation(t *testing.T) {
 }
 
 func TestProcessCancelledSequenceWaitDoesNotLeakGate(t *testing.T) {
-	a := processFixture(t, `printf '{"windows":[]}'`)
+	a := fakeAdapter(t, &fakeBackend{})
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 	if err := a.lockSequence(ctx); err == nil {
@@ -377,12 +350,8 @@ func TestProcessCancelledSequenceWaitDoesNotLeakGate(t *testing.T) {
 
 func TestProcessElementsScrollAndApprovalExpiry(t *testing.T) {
 	ctx := context.Background()
-	a := processFixture(t, `case "$1" in
- screenshot) printf '\211PNG\r\n\032\nfixture' ;;
- elements) printf '{"elements":[{"id":"0.1","role":"AXButton","label":"Test","enabled":true,"x":2,"y":3,"width":20,"height":20}]}' ;;
- element-click) [ "$3" = 0.1 ]; printf '{"ok":true}' ;;
- scroll) [ "$3" = 10 ] && [ "$4" = 12 ] && [ "$5" = 0 ] && [ "$6" = 200 ]; printf '{"ok":true}' ;;
- esac`)
+	backend := &fakeBackend{elementz: []Element{{ID: "0.1", Role: "AXButton", Label: "Test", Enabled: true, X: 2, Y: 3, Width: 20, Height: 20}}}
+	a := fakeAdapter(t, backend)
 	elements, err := a.Elements(ctx, Command{WindowID: "42", ExpectedBundleID: "app"})
 	if err != nil {
 		t.Fatal(err)
@@ -390,6 +359,9 @@ func TestProcessElementsScrollAndApprovalExpiry(t *testing.T) {
 	c := Command{Op: OpWindowClick, WindowID: "42", ExpectedBundleID: "app", ElementID: "0.1", Observation: elements.Observation}
 	if _, err = a.Click(ctx, c); err != nil {
 		t.Fatal(err)
+	}
+	if len(backend.targets) != 1 || backend.targets[0] == nil || backend.targets[0].ID != "0.1" {
+		t.Fatalf("element click target = %+v", backend.targets)
 	}
 	shot, err := a.screenshot(ctx, "42", "app")
 	if err != nil {
@@ -399,6 +371,9 @@ func TestProcessElementsScrollAndApprovalExpiry(t *testing.T) {
 	c = Command{Op: OpWindowScroll, WindowID: "42", ExpectedBundleID: "app", X: &x, Y: &y, DeltaY: 200, Observation: shot.Observation}
 	if _, err = a.Scroll(ctx, c); err != nil {
 		t.Fatal(err)
+	}
+	if sent := backend.sent[len(backend.sent)-1]; sent.Op != OpWindowScroll || *sent.X != 10 || *sent.Y != 12 || sent.DeltaX != 0 || sent.DeltaY != 200 {
+		t.Fatalf("scroll dispatched %+v", sent)
 	}
 	// An observation older than two minutes is rejected; the agent looks again.
 	shot, err = a.screenshot(ctx, "42", "app")
@@ -428,11 +403,7 @@ func TestDesktopAuditOmitsRawTextAndPixels(t *testing.T) {
 
 func TestTakeoverInvalidatesObservation(t *testing.T) {
 	ctx := context.Background()
-	a := processFixture(t, `case "$1" in
- list) printf '{"windows":[{"id":"42","bundle_id":"app","active":true}]}' ;;
- screenshot) printf '\211PNG\r\n\032\nfixture' ;;
- type) printf '{"ok":true}' ;;
- esac`)
+	a := fakeAdapter(t, &fakeBackend{windows: []WindowInfo{{ID: "42", BundleID: "app", Active: true}}})
 	reg := NewRegistry(ctx, nil)
 	_, _ = reg.SetPolicy(ctx, writePolicy())
 	hub := NewHub(reg)

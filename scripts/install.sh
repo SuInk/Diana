@@ -382,16 +382,14 @@ manifest_value() {
     awk -v RS='}' -v key="\"asset\":\"$1\"" -v field="\"$2\":\"" 'index($0, key) && (start = index($0, field)) { rest = substr($0, start + length(field)); print substr(rest, 1, index(rest, "\"") - 1); exit }'
 }
 
-# Linux、Termux 发的是程序本身；macOS 和还没发程序本身的旧版本（这个脚本总从 main
-# 取，--version 也能指定旧版本）用 tar.gz 完整包。
+# 发的是程序本身；还没发程序本身的旧版本（这个脚本总从 main 取，--version 也能
+# 指定旧版本）用 tar.gz 完整包。
 package_format=tar.gz
 archive_name="$package_name.tar.gz"
-if [ "$package_os" != "macos" ]; then
-  expected=$(manifest_value "$package_name" sha256)
-  if [ -n "$expected" ]; then
-    package_format=program
-    archive_name="$package_name"
-  fi
+expected=$(manifest_value "$package_name" sha256)
+if [ -n "$expected" ]; then
+  package_format=program
+  archive_name="$package_name"
 fi
 [ "$package_format" = program ] || expected=$(manifest_value "$archive_name" sha256)
 [ "$package_format" = program ] || need_command tar
@@ -647,14 +645,13 @@ assemble_macos_app() {
   write_macos_app_plist
   cp -f "$install_dir/$binary_name" "$macos_app_binary"
   chmod +x "$macos_app_binary"
-  rm -rf "$macos_app_dir/Contents/MacOS/frontend-next"
+  # 桌面控制改用按需下载的 cua-driver 后不再带 desktopctl-helper，旧 bundle 里的一并清掉。
+  rm -rf "$macos_app_dir/Contents/MacOS/frontend-next" "$macos_app_dir/Contents/MacOS/desktopctl-helper"
   # 主人自己放在安装目录里的 gitea-mcp 也同步进 bundle：MCP 预设会在主程序旁边找它。
-  for bundled in gitea-mcp desktopctl-helper; do
-    if [ -f "$install_dir/$bundled" ]; then
-      cp -f "$install_dir/$bundled" "$macos_app_dir/Contents/MacOS/$bundled"
-      chmod +x "$macos_app_dir/Contents/MacOS/$bundled"
-    fi
-  done
+  if [ -f "$install_dir/gitea-mcp" ]; then
+    cp -f "$install_dir/gitea-mcp" "$macos_app_dir/Contents/MacOS/gitea-mcp"
+    chmod +x "$macos_app_dir/Contents/MacOS/gitea-mcp"
+  fi
   sign_macos_app || info "macOS → codesign unavailable, permissions may need re-approval"
 }
 

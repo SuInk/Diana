@@ -16,7 +16,6 @@ type LocalService struct {
 	mu         sync.Mutex
 	hub        *Hub
 	adapter    Adapter
-	path       string
 	cuaPath    string
 	installer  *CUADriverInstaller
 	base       context.Context
@@ -25,9 +24,9 @@ type LocalService struct {
 	lastError  string
 }
 
-func NewLocalService(hub *Hub, path string) *LocalService { return &LocalService{hub: hub, path: path} }
+func NewLocalService(hub *Hub) *LocalService { return &LocalService{hub: hub} }
 
-// UseCUADriver prefers trycua's cua-driver over the native helper. path is an
+// UseCUADriver sets up trycua's cua-driver, the local executor. path is an
 // operator override (DIANA_CUA_DRIVER); installer fetches the pinned build on
 // demand when desktop control is first enabled. Either may be empty/nil.
 func (s *LocalService) UseCUADriver(path string, installer *CUADriverInstaller) {
@@ -93,7 +92,7 @@ func (s *LocalService) closeAdapter() {
 func (s *LocalService) Status() (bool, string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.path != "" || s.cuaPath != "" || s.installer != nil || s.adapter != nil, s.lastError
+	return s.cuaPath != "" || s.installer != nil || s.adapter != nil, s.lastError
 }
 
 // Executor names the backend in use, e.g. "cua-driver 0.38.0".
@@ -147,10 +146,9 @@ func (s *LocalService) Sync(ctx context.Context) {
 	s.lastError = ""
 }
 
-// newAdapter picks the executor. cua-driver wins when it is available; while
-// the pinned build is still downloading Diana waits instead of starting the
-// native helper, so the backend does not switch under a running task. Only a
-// failed download falls back to the helper.
+// newAdapter starts cua-driver: the operator's own build (DIANA_CUA_DRIVER) or
+// the pinned build downloaded on demand. Until one is ready the returned
+// message says why desktop control is not connected yet.
 func (s *LocalService) newAdapter(ctx context.Context) (*ProcessAdapter, string, string) {
 	cuaPath, label := s.cuaPath, "cua-driver（DIANA_CUA_DRIVER 指定）"
 	if cuaPath == "" {
@@ -163,7 +161,6 @@ func (s *LocalService) newAdapter(ctx context.Context) (*ProcessAdapter, string,
 		}
 		return a, label, ""
 	}
-	pending := ""
 	if s.installer != nil {
 		base := s.base
 		if base == nil {
@@ -178,19 +175,9 @@ func (s *LocalService) newAdapter(ctx context.Context) (*ProcessAdapter, string,
 			// A download that finished between Start and Status is picked up next tick.
 			return nil, "", "正在准备桌面执行器 cua-driver " + CUADriverVersion + "…"
 		}
-		pending = "cua-driver 下载失败：" + err.Error()
+		return nil, "", "cua-driver 下载失败：" + err.Error()
 	}
-	if s.path == "" {
-		if pending == "" {
-			pending = "未配置本机桌面执行器"
-		}
-		return nil, "", pending
-	}
-	a, err := NewProcessAdapter(s.path)
-	if err != nil {
-		return nil, "", err.Error()
-	}
-	return a, "desktopctl-helper", ""
+	return nil, "", "未配置本机桌面执行器"
 }
 
 func (s *LocalService) Process() *ProcessAdapter {

@@ -14,8 +14,7 @@ import (
 
 // cuaDriverBackend drives the desktop through trycua's cua-driver (MIT) over
 // MCP stdio. It only translates: observation versions, scene hashing and
-// post-action evidence stay in ProcessAdapter, exactly as with
-// the native helper.
+// post-action evidence stay in ProcessAdapter.
 //
 // Diana window IDs are "<pid>:<window_id>". Element IDs are the driver's row
 // index within the latest snapshot of that window; the snapshot token is kept
@@ -38,8 +37,8 @@ type cuaDriverCaller interface {
 
 func newCUADriverBackend(path string) (*cuaDriverBackend, error) {
 	// --direct runs the driver inside this child process, so macOS attributes
-	// Screen Recording / Accessibility to whatever runs Diana — the same grant
-	// model as the native helper, and no separate CuaDriver.app to register.
+	// Screen Recording / Accessibility to whatever runs Diana, with no separate
+	// CuaDriver.app to register.
 	session, err := newCUADriverSession(path, "mcp", "--direct")
 	if err != nil {
 		return nil, err

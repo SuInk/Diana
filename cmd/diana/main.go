@@ -837,19 +837,10 @@ func main() {
 	desktopControlHub.SetJobManager(desktopControlJobs)
 	botRuntime.SetDesktopControl(desktopControlHub)
 	defer desktopControlHub.CloseAll()
-	desktopHelperPath := strings.TrimSpace(os.Getenv("DIANA_DESKTOP_HELPER"))
-	if desktopHelperPath == "" {
-		if executable, err := os.Executable(); err == nil {
-			candidate := filepath.Join(filepath.Dir(executable), "desktopctl-helper")
-			if info, err := os.Stat(candidate); err == nil && info.Mode().IsRegular() {
-				desktopHelperPath = candidate
-			}
-		}
-	}
-	desktopLocal := desktopctl.NewLocalService(desktopControlHub, desktopHelperPath)
-	// 执行器优先用 trycua 的 cua-driver（MIT）：主人第一次打开桌面控制时按锁定版本
+	desktopLocal := desktopctl.NewLocalService(desktopControlHub)
+	// 执行器是 trycua 的 cua-driver（MIT）：主人第一次打开桌面控制时按锁定版本
 	// 下载到数据目录并校验 SHA-256，完整包不必为不用这项功能的人多带 50MB。
-	// DIANA_CUA_DRIVER 可指定自备的 cua-driver；下载失败时退回原生 helper。
+	// DIANA_CUA_DRIVER 可指定自备的 cua-driver。
 	desktopLocal.UseCUADriver(strings.TrimSpace(os.Getenv("DIANA_CUA_DRIVER")), desktopctl.NewCUADriverInstaller(
 		filepath.Join(dataDir, "desktop", "cua-driver"),
 		&http.Client{Timeout: 10 * time.Minute},

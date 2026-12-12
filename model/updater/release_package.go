@@ -673,11 +673,7 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		plan.Launchers = launchers
 	}
 	// uninstall.sh 跟着包走：程序改名后，旧的卸载脚本不认识新名字。
-	optionalNames := []string{"run.sh", "uninstall.sh", "README.txt"}
-	if runtime.GOOS == "darwin" {
-		optionalNames = append(optionalNames, "desktopctl-helper")
-	}
-	for _, name := range optionalNames {
+	for _, name := range []string{"run.sh", "uninstall.sh", "README.txt"} {
 		if regularFileExists(filepath.Join(packageRoot, name)) {
 			plan.OptionalFiles = append(plan.OptionalFiles, releaseApplyFile{
 				Target: filepath.Join(u.installRoot, name),

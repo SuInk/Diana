@@ -36,7 +36,6 @@ jobs:
       value: ${{ steps.version.outputs.value }}
       channel: ${{ steps.version.outputs.channel }}
       canary: ${{ steps.version.outputs.canary }}
-      desktop_helper: ${{ steps.helper.outputs.needed }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -92,26 +91,6 @@ jobs:
           echo "channel=${CHANNEL}" >> "${GITHUB_OUTPUT}"
           echo "value=${BUILD_VERSION}" >> "${GITHUB_OUTPUT}"
           echo "canary=${CANARY}" >> "${GITHUB_OUTPUT}"
-
-      # macOS runner 稀缺，PR 上排队常比编译本身（不到一分钟）久得多。只有 PR 动了 helper
-      # 源码或它的打包流程才在 PR 上编；push（main 的 Canary、v* 标签）和手动触发一律照编，
-      # 保证要发出去的 macOS 完整包里一定带着它。
-      - name: Decide whether to build the macOS desktop helper
-        id: helper
-        shell: bash
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: |
-          NEEDED=true
-          if [[ "${GITHUB_EVENT_NAME}" == pull_request ]]; then
-            if git diff --name-only "${BASE_SHA}" HEAD | grep -qE '^(native/macos/|scripts/build-local-mac\.sh$|\.github/workflows/ci\.yml$)'; then
-              echo "PR 改动涉及 macOS helper，照常编译"
-            else
-              NEEDED=false
-              echo "PR 未改动 macOS helper，跳过编译"
-            fi
-          fi
-          echo "needed=${NEEDED}" >> "${GITHUB_OUTPUT}"
 
   audit:
     name: Public Repo Audit
@@ -233,29 +212,6 @@ jobs:
           # Actions 产物存储是整个账号共享的配额，默认 90 天会把它堆满。
           retention-days: 3
 
-  desktop-helper:
-    name: Build macOS desktop helper
-    runs-on: macos-latest
-    needs:
-      - build-version
-    if: needs.build-version.outputs.desktop_helper == 'true'
-    steps:
-      - uses: actions/checkout@v4
-      - name: Compile both architectures
-        run: |
-          mkdir -p release/desktop
-          swiftc -O -target arm64-apple-macos14.0 -o release/desktop/helper-arm64 native/macos/desktopctl-helper.swift
-          swiftc -O -target x86_64-apple-macos14.0 -o release/desktop/helper-amd64 native/macos/desktopctl-helper.swift
-          lipo -create release/desktop/helper-arm64 release/desktop/helper-amd64 -output release/desktop/desktopctl-helper
-          codesign --force --sign - --identifier com.suink.diana.desktop-helper release/desktop/desktopctl-helper
-          release/desktop/desktopctl-helper permissions
-      - uses: actions/upload-artifact@v4
-        with:
-          name: desktop-helper-macos
-          path: release/desktop/desktopctl-helper
-          if-no-files-found: error
-          retention-days: 3
-
   build:
     name: Build WebUI
     runs-on: ubuntu-latest
@@ -266,13 +222,6 @@ jobs:
     needs:
       - build-version
       - frontend-next
-      - desktop-helper
-    # desktop-helper 在不涉及它的 PR 上会被跳过；跳过也算数，否则 build 会被连带跳过。
-    if: >-
-      ${{ !cancelled()
-      && needs.build-version.result == 'success'
-      && needs.frontend-next.result == 'success'
-      && (needs.desktop-helper.result == 'success' || needs.desktop-helper.result == 'skipped') }}
     strategy:
       fail-fast: false
       matrix:
@@ -318,13 +267,6 @@ jobs:
           name: frontend-next-dist
           path: release/frontend-next-dist
 
-      - name: Download desktop helper
-        if: matrix.goos == 'darwin' && needs.desktop-helper.result == 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: desktop-helper-macos
-          path: release/desktop
-
       - name: Build
         env:
           BUILD_VERSION: ${{ needs.build-version.outputs.value }}
@@ -366,10 +308,6 @@ jobs:
 
           mkdir -p "${package_dir}"
           go build -trimpath -ldflags="${ldflags}" -o "${package_dir}/diana" ./cmd/diana
-          if [ "${{ matrix.goos }}" = darwin ] && [ "${{ needs.desktop-helper.result }}" = success ]; then
-            cp release/desktop/desktopctl-helper "${package_dir}/desktopctl-helper"
-            chmod +x "${package_dir}/desktopctl-helper"
-          fi
           printf '%s\n' \
             "Diana ${BUILD_VERSION}" \
             '' \
@@ -394,13 +332,11 @@ jobs:
           legacy_frontend "${package_dir}"
           tar -czf "dist/${package_name}.tar.gz" -C release/package "${package_name}"
 
-          # Linux、Termux 直接发程序本身：端口默认就是 18080，run.sh 由一键安装脚本生成，
-          # 卸载脚本编在程序里。它们的 tar.gz 是过渡期兼容（LEGACY）：v0.9.19 及更早的
-          # 更新器只取清单里本平台的第一条规则，而且装程序本身时不补执行位，只能继续
+          # macOS、Linux、Termux 直接发程序本身：端口默认就是 18080，run.sh 由一键安装
+          # 脚本生成，卸载脚本编在程序里。tar.gz 是过渡期兼容（LEGACY）：v0.9.19 及更早
+          # 的更新器只取清单里本平台的第一条规则，而且装程序本身时不补执行位，只能继续
           # 吃 tar.gz；等用户都升过这一版再删，删的时候连同清单里的 tar.gz 规则一起删。
-          if [ "${{ matrix.goos }}" != darwin ]; then
-            cp "${package_dir}/diana" "dist/${package_name}"
-          fi
+          cp "${package_dir}/diana" "dist/${package_name}"
 
       # 完整包只有 release 作业会下载，条件和 release 保持一致：PR 和不发 Canary 的
       # main 推送只验交叉编译能过，不再把六个平台的安装包存进账号的产物配额。
@@ -414,6 +350,8 @@ jobs:
             dist/diana-linux-amd64
             dist/diana-linux-arm64
             dist/diana-android-arm64
+            dist/diana-macos-amd64
+            dist/diana-macos-arm64
             dist/diana-windows-*.exe
             dist/diana-windows-*.zip
           if-no-files-found: error
@@ -572,16 +510,16 @@ jobs:
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
           assets='[]'
-          for file in diana-*.tar.gz diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-windows-*.exe diana-windows-*.zip SHA256SUMS; do
+          for file in diana-*.tar.gz diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64 diana-windows-*.exe diana-windows-*.zip SHA256SUMS; do
             assets=$(jq --arg name "$file" --arg url "https://github.com/${RELEASE_REPOSITORY}/releases/download/${RELEASE_TAG}/${file}" --argjson size "$(stat -c %s "$file")" '. + [{name: $name, url: $url, size: $size}]' <<<"$assets")
           done
           # 每个平台的更新规则：下哪个文件、它的 sha256、包的格式、程序在包里的
           # 位置、装好后叫什么。更新器和安装脚本照这里走，以后改包名或格式只改这一段。
           # 摘要只写在这里，不另发校验文件；GitHub 的 Release 页面也会给每个文件显示 sha256。
-          # 同一平台列了多条时，旧更新器取第一条、新更新器取最后一条认得的：Linux、
-          # Termux 的程序本身排在过渡期的 tar.gz 后面，所以循环里 tar.gz 必须在前。
+          # 同一平台列了多条时，旧更新器取第一条、新更新器取最后一条认得的：macOS、
+          # Linux、Termux 的程序本身排在过渡期的 tar.gz 后面，所以循环里 tar.gz 必须在前。
           packages='[]'
-          for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64; do
+          for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64; do
             name="${file%.tar.gz}"
             name="${name%.exe}"
             platform="${name#diana-}"
@@ -713,8 +651,8 @@ jobs:
             echo "| 平台 | 文件 | 用法 |"
             echo "| --- | --- | --- |"
             echo "| Windows x64 | [diana-windows-amd64.exe](${download}/diana-windows-amd64.exe) | 放进单独的文件夹后双击运行，数据存在旁边的 \`data\` 目录 |"
-            echo "| macOS Apple 芯片 | [diana-macos-arm64.tar.gz](${download}/diana-macos-arm64.tar.gz) | 解压后运行 \`./run.sh\` |"
-            echo "| macOS Intel | [diana-macos-amd64.tar.gz](${download}/diana-macos-amd64.tar.gz) | 解压后运行 \`./run.sh\` |"
+            echo "| macOS Apple 芯片 | [diana-macos-arm64](${download}/diana-macos-arm64) | 放进单独的文件夹，在里面 \`chmod +x diana-macos-arm64\` 后运行 \`./diana-macos-arm64\`；浏览器下载的先 \`xattr -d com.apple.quarantine diana-macos-arm64\` |"
+            echo "| macOS Intel | [diana-macos-amd64](${download}/diana-macos-amd64) | 放进单独的文件夹，在里面 \`chmod +x diana-macos-amd64\` 后运行 \`./diana-macos-amd64\`；浏览器下载的先 \`xattr -d com.apple.quarantine diana-macos-amd64\` |"
             echo "| Linux x64 | [diana-linux-amd64](${download}/diana-linux-amd64) | 放进单独的文件夹，在里面 \`chmod +x diana-linux-amd64\` 后运行 \`./diana-linux-amd64\` |"
             echo "| Linux ARM64 | [diana-linux-arm64](${download}/diana-linux-arm64) | 放进单独的文件夹，在里面 \`chmod +x diana-linux-arm64\` 后运行 \`./diana-linux-arm64\` |"
             echo "| 安卓（Termux） | [diana-android-arm64](${download}/diana-android-arm64) | 放进 Termux 主目录下单独的文件夹，在里面 \`chmod +x diana-android-arm64\` 后运行 \`./diana-android-arm64\`，不是安卓 App |"
@@ -743,6 +681,8 @@ jobs:
             release/diana-linux-amd64
             release/diana-linux-arm64
             release/diana-android-arm64
+            release/diana-macos-amd64
+            release/diana-macos-arm64
             release/diana-windows-*.exe
             release/diana-windows-*.zip
             release/SHA256SUMS

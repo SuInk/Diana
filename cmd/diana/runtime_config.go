@@ -73,7 +73,6 @@ func runtimeConfigEnv() []runtimeconfig.EnvVar {
 		{Name: "DIANA_GITHUB_TOKEN", Label: "GitHub Token", Secret: true},
 		{Name: "GITHUB_TOKEN", Label: "GitHub Token（通用）", Secret: true},
 		{Name: "DIANA_TRUSTED_LOGIN_APPS_FILE", Label: "受信应用文件（旧）"},
-		{Name: "DIANA_DESKTOP_HELPER", Label: "桌面控制助手"},
 		{Name: "DIANA_CUA_DRIVER", Label: "CUA 驱动"},
 		{Name: "DIANA_BROWSER_DIR", Label: "浏览器数据目录"},
 		{Name: "DIANA_BROWSER_EXTENSION_DIR", Label: "浏览器扩展目录"},
