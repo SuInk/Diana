@@ -1325,7 +1325,7 @@ func currentMessageIDTag(event MessageEvent) string {
 	return "<message_id value=\"" + id + "\"/>"
 }
 
-func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentTime int64, overrides PromptOverrides) string {
+func proactiveTurnPromptText(event MessageEvent, fallbackText string, chatIn bool, overrides PromptOverrides) string {
 	text := strings.TrimSpace(promptPlainText(event.Segments))
 	if text == "" && !hasImageSegment(event.Segments) {
 		text = strings.TrimSpace(firstNonEmpty(fallbackText, event.RawMessage))
@@ -1341,7 +1341,11 @@ func proactiveTurnPromptTextAt(event MessageEvent, fallbackText string, currentT
 	if quoted := quotedPromptText(event.Quoted); quoted != "" {
 		text += "\n" + quoted
 	}
-	return "<same_turn_supplement>\n当前同轮补充消息，" + overrides.text(promptNoteSupplementSpec) + "\n" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + promptSenderIdentity(event) + ": " + text + "\n</same_turn_supplement>"
+	note := overrides.text(promptNoteSupplementSpec)
+	if chatIn && !overrides.isCustomized(promptNoteSupplementSpec) {
+		note = "结合上下文理解，后面的明确纠正为准。"
+	}
+	return "<same_turn_supplement>\n当前同轮补充消息，" + note + "\n" + contextMessageTiming(event.Time, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + promptSenderIdentity(event) + ": " + text + "\n</same_turn_supplement>"
 }
 
 func currentPromptText(event MessageEvent, text string) string {

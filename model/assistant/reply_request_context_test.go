@@ -66,7 +66,7 @@ func TestReplyRequestStickerOnlySupplementKeepsPlaceholder(t *testing.T) {
 	if got := requestContextForReply(event, "").Text; got != "<sticker message_id=m_sticker/>" {
 		t.Fatalf("sticker-only supplement text=%q", got)
 	}
-	if got := updatedReplyRequestText("原话", []replyRequestContext{requestContextForReply(event, "")}); !strings.Contains(got, `"text":"<sticker message_id=m_sticker/>"`) {
+	if got := updatedReplyRequestText("原话", []replyRequestContext{requestContextForReply(event, "")}, false); !strings.Contains(got, `"text":"<sticker message_id=m_sticker/>"`) {
 		t.Fatalf("placeholder must not be HTML-escaped: %s", got)
 	}
 }

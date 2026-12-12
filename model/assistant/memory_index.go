@@ -429,7 +429,7 @@ func memoryCueDistinctTerms(text string, botName string, botAliases ...string) [
 				break
 			}
 		}
-		if hasCJK && (len(runes) < 2 || isWeakTwoCharCJKTerm(runes)) {
+		if hasCJK && (len(runes) < 2 || isWeakMemoryCueFragment(runes)) {
 			continue
 		}
 		// 非 CJK（纯拉丁/数字）词要求至少 3 字符，防止 2 字母碎片（如 na / in / go）子串误撞词根或机器人名。
@@ -456,14 +456,19 @@ func memoryCueSelfNames(botName string, botAliases ...string) map[string]bool {
 	return names
 }
 
-// isWeakTwoCharCJKTerm 过滤以高频虚助词开头或结尾的 2 字中文切词碎片（如「在的」「不能」「是的」「我的」「人的」），
-// 避免日常闲聊里的虚词切片把不相关的旧摘要误拉进记忆线索。
-func isWeakTwoCharCJKTerm(runes []rune) bool {
-	if len(runes) != 2 {
+// 二字片段过滤首尾带虚词的组合。三字片段只在去掉一端的虚词后剩下停用词时过滤，
+// 避免「喜欢的」绕过「喜欢」的过滤命中无关正文，同时保留「不倒翁」等实词。
+func isWeakMemoryCueFragment(runes []rune) bool {
+	const weakChars = "的了吗呢吧啊呀哦嘛着过把被给在是有不就都也很太真这那谁哪怎么啥啦哈嗯额"
+	switch len(runes) {
+	case 2:
+		return strings.ContainsRune(weakChars, runes[0]) || strings.ContainsRune(weakChars, runes[1])
+	case 3:
+		return strings.ContainsRune(weakChars, runes[0]) && isMemoryCueStopTerm(string(runes[1:])) ||
+			strings.ContainsRune(weakChars, runes[2]) && isMemoryCueStopTerm(string(runes[:2]))
+	default:
 		return false
 	}
-	const weakChars = "的了吗呢吧啊呀哦嘛着过把被给在是有不就都也很太真这那谁哪怎么啥啦哈嗯额"
-	return strings.ContainsRune(weakChars, runes[0]) || strings.ContainsRune(weakChars, runes[1])
 }
 
 func isMemoryCueStopTerm(term string) bool {
@@ -488,7 +493,7 @@ func isMemoryCueStopTerm(term string) bool {
 }
 
 // memoryCueExactFieldValue 把 structuredMemoryLexicalScore 返回的字段名（「实体」「主题」「人物」）
-// 还原为实际命中的字段值，并过滤停用词和 2 字弱泛词，避免字段名本身泄漏为标签或短泛词误命中。
+// 还原为实际命中的字段值，并过滤停用词和弱片段，避免字段名本身泄漏为标签或短泛词误命中。
 func memoryCueExactFieldValue(item StructuredMemoryItem, exactField string) string {
 	var raw string
 	switch exactField {
@@ -510,7 +515,7 @@ func memoryCueExactFieldValue(item StructuredMemoryItem, exactField string) stri
 		return ""
 	}
 	runes := []rune(lower)
-	if len(runes) < 2 || isWeakTwoCharCJKTerm(runes) {
+	if len(runes) < 2 || isWeakMemoryCueFragment(runes) {
 		return ""
 	}
 	return trimmed

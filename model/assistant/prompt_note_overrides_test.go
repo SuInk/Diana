@@ -40,7 +40,7 @@ func TestPromptNoteOverridesReachCurrentMessage(t *testing.T) {
 // 同轮补充和只发图这两处不走 promptAnnotation，覆盖分别从参数和 ctx 上取。
 func TestPromptNoteOverridesReachSupplementAndImageOnly(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, UserID: "10001", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "再补一句"}}}}
-	supplement := proactiveTurnPromptTextAt(event, "", 0, PromptOverrides{promptNoteSupplementSpec.Key: "和下一条一起答"})
+	supplement := proactiveTurnPromptText(event, "", false, PromptOverrides{promptNoteSupplementSpec.Key: "和下一条一起答"})
 	if !strings.HasPrefix(supplement, "<same_turn_supplement>\n当前同轮补充消息，和下一条一起答\n") {
 		t.Fatalf("同轮补充的覆盖没有生效：%s", supplement)
 	}
@@ -78,8 +78,24 @@ func TestCurrentPromptTextKeepsMentionsCleanWithoutBoilerplateNotes(t *testing.T
 func TestSupplementTextKeepsImagePlaceholder(t *testing.T) {
 	image := "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "m_3", Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": image}}}}
-	got := proactiveTurnPromptTextAt(event, "", 0, nil)
+	got := proactiveTurnPromptText(event, "", false, nil)
 	if !strings.Contains(got, ": <image message_id=m_3/>\n</same_turn_supplement>") {
 		t.Fatalf("只发图的补充应带图的占位：%s", got)
+	}
+}
+
+func TestOptionalChatInSupplementKeepsTextWithoutRequiringAnAnswer(t *testing.T) {
+	event := MessageEvent{Kind: EventKindGroup, UserID: "24", RawMessage: "我这边也行了"}
+	for _, got := range []string{
+		proactiveTurnPromptText(event, event.RawMessage, true, nil),
+		updatedReplyRequestText("刚试了", []replyRequestContext{requestContextForReply(event, "")}, true),
+	} {
+		if !strings.Contains(got, event.RawMessage) || strings.Contains(got, "一并回答") || strings.Contains(got, "最终答案") {
+			t.Fatalf("旁听时只应补充上下文 %s", got)
+		}
+	}
+	custom := PromptOverrides{promptNoteSupplementSpec.Key: "自定义说明"}
+	if got := proactiveTurnPromptText(event, "", true, custom); !strings.Contains(got, "自定义说明") {
+		t.Fatalf("丢失自定义说明 %s", got)
 	}
 }

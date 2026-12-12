@@ -698,3 +698,71 @@ func TestResolverFollowUpLeavesNewQuestionToDialogue(t *testing.T) {
 		t.Fatalf("lost question or sent obsolete commentary: %#v", sent)
 	}
 }
+
+// 有意静默只结算实际读到的闲聊。媒体可能被后来的纯文本越过，不能只看版本号。
+func TestChatInSilentSettlement(t *testing.T) {
+	for _, direct := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ambient", true: "addressed"}[direct], func(t *testing.T) {
+			ctx := withOutboundTurn(context.Background(), "root-turn")
+			provider := &chatGatewayScriptProvider{}
+			channel := &recordingChannel{}
+			r := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			store := newHandoffInboundStore()
+			r.SetInboundEventStore(store)
+			root := MessageEvent{Kind: EventKindGroup, GroupID: "900", UserID: "23", MessageID: "root", RawMessage: "我试了", Time: time.Now().Unix(), proactiveReply: true, chatInReply: true}
+			ids := make(map[string]string)
+			merge := func(follow MessageEvent) {
+				t.Helper()
+				id, _, err := store.EnqueueInboundEvent(ctx, sessionKey(follow), follow)
+				if err != nil {
+					t.Fatal(err)
+				}
+				item, ok, err := store.ClaimNextInboundEvent(ctx, "worker", time.Now().Add(time.Minute))
+				if err != nil || !ok {
+					t.Fatalf("claim=%v err=%v", ok, err)
+				}
+				ids[follow.MessageID] = id
+				r.noteSenderTurnInbound(follow, id)
+				if _, ok := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !ok {
+					t.Fatal("merge rejected")
+				}
+				if err := r.completeHandedOffInbound(ctx, store, item, "worker"); err != nil {
+					t.Fatal(err)
+				}
+			}
+			calls := 0
+			provider.handler = func(_ context.Context, _ int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				body := requestText(req)
+				if strings.Contains(body, directReplyTopicPrompt) {
+					return &llm.GenerateResponse{Text: `{"relation":"supplement","confidence":0.99}`}, nil
+				}
+				calls++
+				switch calls {
+				case 1:
+					follow := MessageEvent{Kind: root.Kind, GroupID: root.GroupID, UserID: root.UserID, MessageID: "photo", RawMessage: "看这张", Time: root.Time + 1}
+					follow.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"url": "https://example.com/test.png"}}}
+					merge(follow)
+					follow.MessageID, follow.RawMessage, follow.Segments = "text", "现在有变化了", nil
+					if direct {
+						follow.ToMe, follow.RawMessage = true, "你再看看"
+					}
+					merge(follow)
+				case 2:
+					if !strings.Contains(body, "<interjections>") || strings.Contains(body, chatInInterjectionPrompt) == direct {
+						t.Fatalf("插话未传入或指向错误 direct=%v", direct)
+					}
+				default:
+					t.Fatalf("多余的生成 %d", calls)
+				}
+				return &llm.GenerateResponse{Text: `<silent reason="他们在聊"/>`, Model: "test-chat"}, nil
+			}
+			outcome, err := r.replyAndRecord(ctx, root, root.RawMessage, "replied_proactive")
+			if err != nil || outcome != "ignored_model_silent" || calls != 2 || len(channel.sentSnapshot()) != 0 {
+				t.Fatalf("outcome=%q err=%v calls=%d sent=%v", outcome, err, calls, channel.sentSnapshot())
+			}
+			if !store.hasPendingRecord(ids["photo"]) || store.hasPendingRecord(ids["text"]) != direct || (store.handoffStateOf("text") == "final") == direct {
+				t.Fatalf("静默结算错误 photo=%q text=%q", store.handoffStateOf("photo"), store.handoffStateOf("text"))
+			}
+		})
+	}
+}
