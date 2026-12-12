@@ -11,14 +11,14 @@ import (
 const telegramRichInboundReport = `{
   "update_id": 1,
   "message": {
-    "message_id": 367828,
+    "message_id": 1828,
     "date": 1765500000,
-    "chat": {"id": -1004402809405, "type": "supergroup", "title": "群"},
-    "from": {"id": 7776264871, "is_bot": true, "first_name": "小雪", "username": "xiaoxue_bot"},
+    "chat": {"id": -1001002003001, "type": "supergroup", "title": "群"},
+    "from": {"id": 100200001, "is_bot": true, "first_name": "小雪", "username": "xiaoxue_bot"},
     "reply_to_message": {
-      "message_id": 367821,
+      "message_id": 1821,
       "date": 1765499990,
-      "chat": {"id": -1004402809405, "type": "supergroup"},
+      "chat": {"id": -1001002003001, "type": "supergroup"},
       "from": {"id": 1001, "first_name": "Alice"},
       "text": "总结下最近1k条消息"
     },
@@ -85,7 +85,7 @@ func TestTelegramInboundRichMessageFlattensToText(t *testing.T) {
 		case "text":
 			text = segment.Data["text"]
 		case "reply":
-			hasReply = segment.Data["id"] == "367821"
+			hasReply = segment.Data["id"] == "1821"
 		}
 	}
 	if text != want || !hasReply {
