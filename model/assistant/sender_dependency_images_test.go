@@ -477,7 +477,7 @@ func TestImageToolResultReportsSourcesUsed(t *testing.T) {
 	}
 	// 带着开场白收集器：任务只预约不启动，测试不用真去调图片接口。
 	ctx, _ := withImageAnnouncementSink(context.Background())
-	result, err := tool.enqueue(ctx, request)
+	result, _, err := tool.enqueue(ctx, request)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -167,7 +167,9 @@ func TestImageToolEditResolvesSourcesBeforeQueueing(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _ = tool.enqueue(ctx, request)
+	if _, start, err := tool.enqueue(ctx, request); err == nil {
+		start()
+	}
 	if got := runtime.imageEditSources.recall(sessionKey(withImage), time.Now()); strings.Join(got, ",") != editSourceOriginal {
 		t.Fatalf("remembered sources = %#v", got)
 	}
@@ -227,7 +229,9 @@ func TestImageToolEditUsesModelSelectedSourceMessages(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	_, _ = tool.enqueue(ctx, request)
+	if _, start, err := tool.enqueue(ctx, request); err == nil {
+		start()
+	}
 	want := []string{secondA, secondB, editSourceOriginal}
 	if got := runtime.imageEditSources.recall(sessionKey(event), time.Now()); strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("sources = %#v, want %#v", got, want)
@@ -241,7 +245,7 @@ func TestImageToolEditUsesModelSelectedSourceMessages(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if _, err := tool.enqueue(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "source_message_ids 有误") {
+		if _, _, err := tool.enqueue(context.Background(), bad); err == nil || !strings.Contains(err.Error(), "source_message_ids 有误") {
 			t.Fatalf("enqueue(%v) error = %v", ids, err)
 		}
 	}
@@ -283,7 +287,7 @@ func TestRoutedEditUsesNamedNonAdjacentImage(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	result, err := tool.enqueue(ctx, req)
+	result, _, err := tool.enqueue(ctx, req)
 	if err != nil {
 		t.Fatal(err)
 	}

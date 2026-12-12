@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -912,5 +913,63 @@ func (g *imageAnnouncementGate) wait() {
 	select {
 	case <-g.ch:
 	case <-time.After(10 * time.Second):
+	}
+}
+
+// slowTextChannel 让纯文字消息晚一点才落地，模拟开场白发送慢于生图接口返回。
+type slowTextChannel struct {
+	*recordingChannel
+	delay time.Duration
+}
+
+func (c *slowTextChannel) Send(ctx context.Context, msg OutgoingMessage) error {
+	if len(msg.ImageURLs) == 0 {
+		time.Sleep(c.delay)
+	}
+	return c.recordingChannel.Send(ctx, msg)
+}
+
+func (c *slowTextChannel) SendWithResult(ctx context.Context, msg OutgoingMessage) (map[string]any, error) {
+	if err := c.Send(ctx, msg); err != nil {
+		return nil, err
+	}
+	return map[string]any{"message_id": int64(42)}, nil
+}
+
+// 不在回复轮次里时开场白当场发送，后台任务要等它发完才启动：以前任务先启动，
+// 生图接口回得快时成图抢在「开始生成图片…」前面发了出去。
+func TestDianaImageToolSendsAnnouncementBeforeImage(t *testing.T) {
+	generated := workspaceTestPNG(t, 4, 4)
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/media" {
+			writeTestPNG(w)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"data": []map[string]string{{"b64_json": base64.StdEncoding.EncodeToString(generated)}}})
+	}))
+	defer server.Close()
+	store := &stubLLMProfileStore{set: llm.NewProfileSet(llm.ProviderConfig{
+		Provider: llm.ProviderOpenAICompatible, APIKey: "secret", BaseURL: server.URL + "/v1",
+		Model: "gpt-test", ImageModel: "gpt-image-2",
+	})}
+	channel := &slowTextChannel{recordingChannel: &recordingChannel{}, delay: 200 * time.Millisecond}
+	runtime := NewRuntime(BotConfig{}, channel, NewPluginManager(), store, nil, nil, nil)
+	runtime.SetMediaStore(mediaStore(t))
+	runtime.SetLocalMediaSharer(&recordingLocalMediaSharer{url: server.URL + "/media"})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "order-image"}
+	policy := RelationshipPolicyFor(UserMemoryProfile{Favorability: 20, MessageCount: 10}, "owner", event.UserID)
+	tool := newDianaImageTool(context.Background(), runtime, event, policy)
+
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "generate", "prompt": "一只坐在窗台上的橘猫"}); err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 3*time.Second, func() bool { return runtime.activeSubagentTaskCount() == 0 })
+	sent := channel.sentSnapshot()
+	if len(sent) < 2 || !strings.Contains(sent[0].Text, "开始生成图片") || len(sent[0].ImageURLs) != 0 {
+		t.Fatalf("开场白要先于成图发出: %#v", sent)
+	}
+	if len(sent[1].ImageURLs) != 1 {
+		t.Fatalf("成图没在开场白之后发出: %#v", sent)
 	}
 }

@@ -285,7 +285,7 @@ func (t *dianaImageTool) Run(ctx context.Context, input map[string]any) (string,
 	if err != nil {
 		return "", err
 	}
-	result, err := t.enqueue(ctx, request)
+	result, start, err := t.enqueue(ctx, request)
 	var quotaErr *mediaGenerationQuotaError
 	if errors.As(err, &quotaErr) {
 		// 超限是明确的业务结果，不是工具故障：给模型一句能照念的话，别让它当成
@@ -319,6 +319,8 @@ func (t *dianaImageTool) Run(ctx context.Context, input map[string]any) (string,
 			result.Announced = true
 		}
 	}
+	// 开场白发完才放后台任务跑：生图接口回得快时，成图曾抢在开场白前面发出去。
+	start()
 	result.PendingNote = imagePendingNote
 	body, err := json.Marshal(result)
 	if err != nil {
@@ -459,7 +461,13 @@ func (t *dianaImageTool) sourcePlan(request dianaImageToolRequest) imageEditSour
 	}
 }
 
-func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequest) (dianaImageToolResult, error) {
+// noopStart 是 enqueue 不需要调用方再启动任务时返回的 start。
+func noopStart() {}
+
+// enqueue 受理并预约图片任务，返回的 start 才真正把任务放到后台跑。调用方要先
+// 发完开场白再调 start，否则成图可能先于开场白发出。处于回复轮次时任务已交给
+// sink 在回复发出后启动，start 什么都不做；复用已有任务时同样什么都不做。
+func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequest) (dianaImageToolResult, func(), error) {
 	name := "图片生成"
 	if request.Operation == "edit" {
 		name = "图片编辑"
@@ -469,12 +477,12 @@ func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequ
 			// 引用消息去找，见 image_edit_source_plan.go。
 			sources, used, err := t.runtime.resolveImageEditSources(ctx, t.event, t.sourcePlan(request))
 			if err != nil {
-				return dianaImageToolResult{}, err
+				return dianaImageToolResult{}, noopStart, err
 			}
 			request.Sources, request.SourcesUsed = sources, used
 		}
 		if len(request.Sources) == 0 {
-			return dianaImageToolResult{}, errImageEditSourceNotFound
+			return dianaImageToolResult{}, noopStart, errImageEditSourceNotFound
 		}
 		t.runtime.imageEditSources.remember(sessionKey(t.event), request.Sources, time.Now())
 	}
@@ -492,7 +500,7 @@ func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequ
 	// 请求不该被判「用完」。
 	if duplicate, ok := t.runtime.duplicatePluginTask(t.event, PluginTask{Key: taskKey}); ok {
 		result.TaskID, result.Reused = duplicate.ID, true
-		return result, nil
+		return result, noopStart, nil
 	}
 	// 放在找原图之后：原图都没有的话，该让用户补图，而不是先占掉一次次数。
 	amount := 1
@@ -501,7 +509,7 @@ func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequ
 	}
 	quota, err := t.runtime.reserveMediaGeneration(ctx, t.event, MediaGenerationImage, amount)
 	if err != nil {
-		return dianaImageToolResult{}, err
+		return dianaImageToolResult{}, noopStart, err
 	}
 	request.quota = quota
 	if t.persistsToWorkspace() {
@@ -546,7 +554,7 @@ func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequ
 	reservation := t.runtime.reservePluginTasksForTurn(ctx, t.event, []PluginTask{task})
 	if !reservation.handled {
 		quota.release()
-		return dianaImageToolResult{}, fmt.Errorf("图片任务无法启动")
+		return dianaImageToolResult{}, noopStart, fmt.Errorf("图片任务无法启动")
 	}
 	if len(reservation.reserved) > 0 {
 		result.TaskID = reservation.reserved[0].id
@@ -559,19 +567,18 @@ func (t *dianaImageTool) enqueue(ctx context.Context, request dianaImageToolRequ
 				func() { t.runtime.startPluginTaskReservation(reservation) },
 				func() { t.runtime.cancelPluginTaskReservation(reservation) },
 			)
-		} else {
-			t.runtime.startPluginTaskReservation(reservation)
+			return result, noopStart, nil
 		}
-		return result, nil
+		return result, func() { t.runtime.startPluginTaskReservation(reservation) }, nil
 	}
 	// 查重和预约之间同样的任务刚被别人受理：复用它，这边的预占退回。
 	quota.release()
 	if len(reservation.duplicates) > 0 {
 		result.TaskID = reservation.duplicates[0].ID
 		result.Reused = true
-		return result, nil
+		return result, noopStart, nil
 	}
-	return dianaImageToolResult{}, fmt.Errorf("图片任务无法启动")
+	return dianaImageToolResult{}, noopStart, fmt.Errorf("图片任务无法启动")
 }
 
 // taskTimeout 是整个图片任务的上限，和其它子任务一样取默认值。以前按第一个候选的
