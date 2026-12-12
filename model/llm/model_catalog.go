@@ -15,28 +15,42 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
-// models.dev 的数据随版本打包，不在运行时联网：同一个版本的行为是确定的，离线部署
-// 也一样，测试也不碰网络。更新快照跑 `make models-dev`（即 go generate），它拉取
-// https://models.dev/api.json，保留名称、模态、窗口、输出上限和思考档位，gzip 后写进仓库。
+// models.dev 的数据随版本打包，离线部署和测试都用这一份。更新快照跑 `make models-dev`
+// （即 go generate），它拉取 https://models.dev/api.json，保留名称、模态、窗口、输出
+// 上限、思考档位和单价，gzip 后写进仓库。运行时 RunRemoteRefresh 再定时拉最新的一份
+// 换上去（见 models_dev_remote.go），拉不到就一直用打包的。
 // 数据来自 sst/models.dev，MIT 许可。
 //
 //go:generate go run models_dev_gen.go
 //go:embed models_dev_snapshot.json.gz
 var modelsDevSnapshot []byte
 
-// ModelsDevCatalog 给模型列表补上 /models 接口常常不给的模态和 token 上限。数据来自
-// 随版本打包的 models.dev 快照。
+// ModelsDevCatalog 给模型列表补上 /models 接口常常不给的模态和 token 上限，也是查价、
+// 认思考档位和包月套餐的依据。数据先取随版本打包的快照，远程刷新成功后整份替换。
 type ModelsDevCatalog struct {
+	once sync.Once
+	// source 是随版本打包的快照（gzip），第一次用到时解开。
+	source  []byte
+	current atomic.Pointer[modelsDevData]
+	// bundledProviders 是打包快照里的服务商数，远程数据少于它一半就当作残缺不用。
+	bundledProviders int
+}
+
+// modelsDevData 是某一份 models.dev 数据解析后的全部索引。远程刷新时整份替换，
+// 读的一方拿到哪份就一直用哪份，不会读到新旧混在一起的状态。
+type modelsDevData struct {
+	// source 是这份数据的 gzip 原文，查价索引第一次用到时才从它解出来。
+	source    []byte
+	providers map[string]map[string]ModelInfo
+	// apis 是 models.dev 给每个服务商登记的 API 地址，用来按配置里的地址认出服务商。
+	apis                    map[string]string
 	reasoningOnce           sync.Once
 	reasoningIndex          map[string][]string
 	canonicalReasoningIndex map[string][]string
-	once                    sync.Once
-	source                  []byte
-	providers               map[string]map[string]ModelInfo
-	// apis 是 models.dev 给每个服务商登记的 API 地址，用来按配置里的地址认出服务商。
-	apis map[string]string
+	prices                  modelPriceIndex
 }
 
 // sharedModelsDevCatalog 是进程里唯一的一份，同步模型列表时用它补全模态和上限。
@@ -50,30 +64,53 @@ func SharedModelsDevCatalog() *ModelsDevCatalog {
 // newModelsDevCatalogFromJSON 用一份 api.json 格式的数据建目录，测试用。
 func newModelsDevCatalogFromJSON(body []byte) *ModelsDevCatalog {
 	catalog := &ModelsDevCatalog{}
-	catalog.once.Do(func() {
-		catalog.providers, catalog.apis, _ = decodeModelsDevCatalog(body)
-	})
+	catalog.once.Do(func() {})
+	providers, apis, _ := decodeModelsDevCatalog(body)
+	catalog.current.Store(&modelsDevData{providers: providers, apis: apis})
 	return catalog
 }
 
-// data 第一次用到时解压快照；解不开只记一条日志，按「目录里什么都没有」处理。
-func (c *ModelsDevCatalog) data() (map[string]map[string]ModelInfo, map[string]string) {
+// load 返回当前生效的那份数据。第一次用到时解开打包快照；解不开只记一条日志，按
+// 「目录里什么都没有」处理。远程数据已经换上的话不再碰打包快照。
+func (c *ModelsDevCatalog) load() *modelsDevData {
 	c.once.Do(func() {
 		if len(c.source) == 0 {
 			return
 		}
-		reader, err := gzip.NewReader(bytes.NewReader(c.source))
-		if err == nil {
-			var body []byte
-			if body, err = io.ReadAll(reader); err == nil {
-				c.providers, c.apis, err = decodeModelsDevCatalog(body)
-			}
-		}
+		data, err := newModelsDevData(c.source)
 		if err != nil {
 			log.Printf("llm: bundled models.dev snapshot unreadable: %v", err)
+			return
 		}
+		c.bundledProviders = len(data.providers)
+		c.current.CompareAndSwap(nil, data)
 	})
-	return c.providers, c.apis
+	if data := c.current.Load(); data != nil {
+		return data
+	}
+	return &modelsDevData{}
+}
+
+func (c *ModelsDevCatalog) data() (map[string]map[string]ModelInfo, map[string]string) {
+	data := c.load()
+	return data.providers, data.apis
+}
+
+// newModelsDevData 解开一份 gzip 快照并建好索引。
+func newModelsDevData(source []byte) (*modelsDevData, error) {
+	reader, err := gzip.NewReader(bytes.NewReader(source))
+	if err != nil {
+		return nil, err
+	}
+	body, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	providers, apis, err := decodeModelsDevCatalog(body)
+	if err != nil {
+		return nil, err
+	}
+	return &modelsDevData{source: source, providers: providers, apis: apis}, nil
 }
 
 // Enrich 给同步下来的模型列表补名称、模态和 token 上限；列表里已有的值不覆盖。

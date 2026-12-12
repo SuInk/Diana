@@ -14,7 +14,7 @@ import (
 	"sync"
 )
 
-// ModelPrice 是每百万 token 的美元单价，取自随版本打包的 models.dev 快照。
+// ModelPrice 是每百万 token 的美元单价，取自 models.dev 目录（打包快照或远程刷新）。
 // CacheRead 为 0 表示目录没给缓存价，计费时按普通输入价算。
 type ModelPrice struct {
 	Input      float64 `json:"input"`
@@ -54,12 +54,11 @@ type modelPriceIndex struct {
 	byID map[string][]priceCandidate
 }
 
-var sharedModelPriceIndex modelPriceIndex
-
 // LookupModelPrice 按模型 ID 查 models.dev 的单价，返回采信的服务商。ID 不分大小写；
 // 带「厂商/」前缀的（OpenRouter 风格）查不到时去掉前缀再查一次。
 func LookupModelPrice(model string) (ModelPrice, string, bool) {
-	return sharedModelPriceIndex.lookup(modelsDevSnapshot, model)
+	data := sharedModelsDevCatalog.load()
+	return data.prices.lookup(data.source, model)
 }
 
 func (x *modelPriceIndex) lookup(source []byte, model string) (ModelPrice, string, bool) {
@@ -144,17 +143,17 @@ func decodeModelPriceIndex(source []byte) map[string][]priceCandidate {
 	}
 	reader, err := gzip.NewReader(bytes.NewReader(source))
 	if err != nil {
-		log.Printf("llm: bundled models.dev prices unreadable: %v", err)
+		log.Printf("llm: models.dev prices unreadable: %v", err)
 		return nil
 	}
 	body, err := io.ReadAll(reader)
 	if err != nil {
-		log.Printf("llm: bundled models.dev prices unreadable: %v", err)
+		log.Printf("llm: models.dev prices unreadable: %v", err)
 		return nil
 	}
 	index, err := decodeModelPrices(body)
 	if err != nil {
-		log.Printf("llm: bundled models.dev prices unreadable: %v", err)
+		log.Printf("llm: models.dev prices unreadable: %v", err)
 	}
 	return index
 }
