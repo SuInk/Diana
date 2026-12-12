@@ -643,8 +643,11 @@ func readReleaseState(updatesRoot string) (releaseUpdateState, bool) {
 const (
 	// Update backups, including the database copy, are kept for this long
 	// after the update, and never more than releaseBackupMaxCount at a time.
+	// Each one holds a full database copy, which on long-running deployments
+	// runs to several GB, and canary installs update several times a day: two
+	// copies (this update's and the previous one) are enough to roll back.
 	releaseBackupRetention  = 3 * 24 * time.Hour
-	releaseBackupMaxCount   = 3
+	releaseBackupMaxCount   = 2
 	releaseBackupTimeLayout = "20060102T150405Z"
 )
 
