@@ -33,6 +33,10 @@ export interface LLMConfig {
   api_key_preview?: string;
   base_url?: string;
   models?: LLMModelInfo[];
+  /** 后台定时按上游清单刷新模型列表，保留手动添加、停用和改过设置的模型。 */
+  auto_sync_models?: boolean;
+  /** 只读：最近一次后台自动同步成功的时间。 */
+  models_synced_at?: string;
   model: string;
   image_model?: string;
   user_agent?: string;

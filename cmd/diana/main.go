@@ -445,6 +445,11 @@ func main() {
 	handler := webui.NewLLMConfigHandler(store)
 	handler.SetModelListFactory(modelListFactory)
 	handler.SetLogStore(sqliteStore)
+	// 打开了「自动同步模型」的提供商由后台定时刷新模型列表。
+	go func() {
+		defer recoverGoroutinePanic("llm_model_auto_sync")
+		handler.RunModelAutoSync(ctx)
+	}()
 	systemUpdater, err := newSystemUpdater(appCfg.Update)
 	if err != nil {
 		log.Fatal(err)

@@ -64,6 +64,7 @@
                 </div>
                 <div class="row-sub">
                   {{ providerLabel(profile.provider, profile.api_style) }} · {{ profileAddress(profile) }} · {{ profileModelCount(profile) }} 个模型
+                  <template v-if="profile.auto_sync_models"> · <span :title="modelSyncTitle(profile)">自动同步</span></template>
                   <template v-if="profile.description"> · {{ profile.description }}</template>
                 </div>
                 <div class="row-sub provider-usage" :class="{ unused: !profile.role_bindings?.length }">{{ usageSummary(profile) }}</div>
@@ -408,6 +409,12 @@
                   </button>
                 </span>
               </div>
+              <label class="switch">
+                <input v-model="form.auto_sync_models" type="checkbox" />
+                <span class="track" aria-hidden="true"></span>
+                <span class="switch-label">自动同步模型</span>
+              </label>
+              <span v-if="form.auto_sync_models" class="hint">每 6 小时按上游清单刷新：新模型自动加入，下架的移除。手动添加、停用或改过设置的模型会保留，不想用的请取消勾选而不是删除。</span>
               <ModelCatalogEditor
                 v-model="modelOptions"
                 :disabled="modelsLoading || busy"
@@ -617,6 +624,7 @@ interface LLMFormState {
   user_agent: string;
   description: string;
   context_window_tokens: string;
+  auto_sync_models: boolean;
   /** default 表示跟随模型，保存时显式提交，好把之前设过的值清掉。 */
 }
 
@@ -637,6 +645,7 @@ const emptyForm: LLMFormState = {
   user_agent: "",
   description: "",
   context_window_tokens: "",
+  auto_sync_models: false,
 };
 
 const profileSet = ref<LLMConfig | null>(null);
@@ -1047,6 +1056,11 @@ function profileModelCount(profile: LLMConfig): number {
   return ids.size;
 }
 
+function modelSyncTitle(profile: LLMConfig): string {
+  if (!profile.models_synced_at) return "每 6 小时按上游清单刷新，还没有同步过";
+  return `每 6 小时按上游清单刷新，上次同步：${new Date(profile.models_synced_at).toLocaleString()}`;
+}
+
 function sectionModelCount(items: LLMConfig[]): number {
   const ids = new Set<string>();
   for (const profile of items) {
@@ -1117,6 +1131,7 @@ function startEdit(profile: LLMConfig, mode: EditorMode = "model"): void {
     description: profile.description ?? "",
     // 老配置没填窗口时先填上默认值（清单里有就用清单的），保存前人能看到、能改。
     context_window_tokens: profile.context_window_tokens ? String(profile.context_window_tokens) : "",
+    auto_sync_models: Boolean(profile.auto_sync_models),
   };
   selectedService.value = detectLLMService(profile.base_url, normalizedProvider);
   modelOptions.value = [...(profile.models ?? [])];
@@ -1230,6 +1245,7 @@ function formToPayload(): LLMConfig {
     base_url: form.value.base_url.trim() || undefined,
     api_key: form.value.api_key.trim() || undefined,
     models: modelOptions.value,
+    auto_sync_models: form.value.auto_sync_models,
     user_agent: form.value.user_agent.trim() || undefined,
     // 必须每次都提交：后端把缺省的 headers 当成「这个客户端没提交」而保留旧值，
     // 省略掉的话清空输入框永远删不掉已经填过的头。

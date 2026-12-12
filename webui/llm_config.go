@@ -77,14 +77,18 @@ type llmConfigPayload struct {
 	APIKeyPreview    string                       `json:"api_key_preview,omitempty"`
 	BaseURL          string                       `json:"base_url,omitempty"`
 	Models           []llm.ModelInfo              `json:"models,omitempty"`
-	Model            string                       `json:"model"`
-	ImageModel       string                       `json:"image_model,omitempty"`
-	ImageBaseURL     string                       `json:"image_base_url,omitempty"`
-	ImageOrigin      string                       `json:"image_origin,omitempty"`
-	ImageTimeoutMS   int64                        `json:"image_timeout_ms,omitempty"`
-	UserAgent        string                       `json:"user_agent,omitempty"`
-	Headers          map[string]string            `json:"headers,omitempty"`
-	Temperature      *float64                     `json:"temperature,omitempty"`
+	// AutoSyncModels 用指针：nil 是这个客户端没提交，保留旧值。
+	AutoSyncModels *bool `json:"auto_sync_models,omitempty"`
+	// ModelsSyncedAt 是只读回显：最近一次后台自动同步成功的时间（RFC 3339）。
+	ModelsSyncedAt string            `json:"models_synced_at,omitempty"`
+	Model          string            `json:"model"`
+	ImageModel     string            `json:"image_model,omitempty"`
+	ImageBaseURL   string            `json:"image_base_url,omitempty"`
+	ImageOrigin    string            `json:"image_origin,omitempty"`
+	ImageTimeoutMS int64             `json:"image_timeout_ms,omitempty"`
+	UserAgent      string            `json:"user_agent,omitempty"`
+	Headers        map[string]string `json:"headers,omitempty"`
+	Temperature    *float64          `json:"temperature,omitempty"`
 	// 这两个是「用户手填的覆盖值」，不是当前生效值：指针类型才分得清「没提交这个
 	// 字段」（nil，保留旧值）和「清空了这个输入框」（0，改回自动）。以前它们是 int64，
 	// 清空输入框和没提交长得一样，于是填过的值永远删不掉。
@@ -679,6 +683,10 @@ func payloadFromConfig(cfg llm.ProviderConfig) llmConfigPayload {
 		Temperature:      cfg.Temperature,
 		MaxOutputTokens:  optionalTokenLimit(cfg.MaxOutputTokens),
 		TimeoutMS:        cfg.Timeout.Milliseconds(),
+		AutoSyncModels:   &cfg.AutoSyncModels,
+	}
+	if !cfg.ModelsSyncedAt.IsZero() {
+		payload.ModelsSyncedAt = cfg.ModelsSyncedAt.UTC().Format(time.RFC3339)
 	}
 	payload.ContextWindowTokens = optionalTokenLimit(raw.ContextWindowTokens)
 	payload.MaxContextTokens = optionalTokenLimit(raw.MaxContextTokens)
@@ -942,6 +950,9 @@ func configFromPayload(payload llmConfigPayload) llm.ProviderConfig {
 	if payload.MaxRPS != nil {
 		cfg.MaxRPS = *payload.MaxRPS
 	}
+	if payload.AutoSyncModels != nil {
+		cfg.AutoSyncModels = *payload.AutoSyncModels
+	}
 	// An explicitly empty model asks the save handler to discover the provider's
 	// model list before choosing the first available model.
 	if strings.TrimSpace(payload.Model) == "" {
@@ -964,6 +975,10 @@ func mergeUnsubmittedLLMConfig(payload llmConfigPayload, cfg, existing llm.Provi
 	if payload.MaxRPS == nil {
 		cfg.MaxRPS = existing.MaxRPS
 	}
+	if payload.AutoSyncModels == nil {
+		cfg.AutoSyncModels = existing.AutoSyncModels
+	}
+	cfg.ModelsSyncedAt = existing.ModelsSyncedAt
 	if existing.Provider == "" || !sameLLMProviderFamily(existing.Provider, cfg.Provider) {
 		return cfg
 	}

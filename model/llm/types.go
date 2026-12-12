@@ -319,15 +319,20 @@ type ProviderConfig struct {
 	// 自定义模板等）；存在的空对象表示使用服务默认值。JSON 键名沿用旧名。
 	SpeechParams map[string]map[string]string `json:"speech_params,omitempty"`
 	// RequestLimitID is the provider profile identity, shared by all robots.
-	RequestLimitID      string            `json:"-"`
-	MaxConcurrency      int               `json:"max_concurrency,omitempty"`
-	MaxRPS              float64           `json:"max_rps,omitempty"`
-	Provider            Provider          `json:"provider"`
-	APIKey              string            `json:"api_key,omitempty"`
-	BaseURL             string            `json:"base_url,omitempty"`
-	APIFormat           APIFormat         `json:"api_format,omitempty"`
-	APIStyle            APIStyle          `json:"api_style,omitempty"`
-	Models              []ModelInfo       `json:"models,omitempty"`
+	RequestLimitID string      `json:"-"`
+	MaxConcurrency int         `json:"max_concurrency,omitempty"`
+	MaxRPS         float64     `json:"max_rps,omitempty"`
+	Provider       Provider    `json:"provider"`
+	APIKey         string      `json:"api_key,omitempty"`
+	BaseURL        string      `json:"base_url,omitempty"`
+	APIFormat      APIFormat   `json:"api_format,omitempty"`
+	APIStyle       APIStyle    `json:"api_style,omitempty"`
+	Models         []ModelInfo `json:"models,omitempty"`
+	// AutoSyncModels 打开后，后台定时按上游清单刷新 Models，规则同界面上的手动同步：
+	// 上游新增的进来、下架的移除，手动添加、停用和改过能力/窗口的模型一律保留。
+	AutoSyncModels bool `json:"auto_sync_models,omitempty"`
+	// ModelsSyncedAt 是最近一次自动同步成功的时间，只作界面回显。
+	ModelsSyncedAt      time.Time         `json:"models_synced_at,omitempty"`
 	Model               string            `json:"model"`
 	ImageModel          string            `json:"image_model,omitempty"`
 	ImageBaseURL        string            `json:"image_base_url,omitempty"`
