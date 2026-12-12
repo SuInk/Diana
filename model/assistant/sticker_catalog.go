@@ -136,6 +136,7 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 		r.stickerCatalogMu.Unlock()
 		return entry.text
 	}
+	epoch := r.stickerCatalogEpoch
 	r.stickerCatalogMu.Unlock()
 
 	r.mu.RLock()
@@ -249,14 +250,20 @@ func (r *Runtime) stickerCatalogEntries(event MessageEvent, cfg BotConfig) strin
 		}
 	}
 	text := strings.Join(lines, "\n")
-	r.backfillStickerStandard(event, settings, listed)
 
+	// 重建期间缓存被作废过（判出了不合标准的图），这份目录读到的判定可能已经过时：
+	// 这一次照用，但不写回缓存，下次重新读。否则作废先于写回时，过时目录会顶着刚判
+	// 不合的图再挂 stickerCatalogTTL。
 	r.stickerCatalogMu.Lock()
-	if r.stickerCatalogCache == nil {
-		r.stickerCatalogCache = map[string]stickerCatalogCacheEntry{}
+	if r.stickerCatalogEpoch == epoch {
+		if r.stickerCatalogCache == nil {
+			r.stickerCatalogCache = map[string]stickerCatalogCacheEntry{}
+		}
+		r.stickerCatalogCache[session] = stickerCatalogCacheEntry{text: text, hashes: seenHash, expiresAt: now.Add(stickerCatalogTTL)}
 	}
-	r.stickerCatalogCache[session] = stickerCatalogCacheEntry{text: text, hashes: seenHash, expiresAt: now.Add(stickerCatalogTTL)}
 	r.stickerCatalogMu.Unlock()
+	// 补判放在写回缓存之后：它在后台判出不合时会作废缓存，得作废到这份刚写回的。
+	r.backfillStickerStandard(event, settings, listed)
 	return text
 }
 
