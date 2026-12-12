@@ -50,27 +50,26 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 		return nil, err
 	}
 	var personal *browserbox.UserBrowserSession
+	sandbox := cfg.sandboxBrowserAllowed(relationship.Owner)
+	// 私聊白名单优先使用个人浏览器。主人同时开启两项时，保留原有 browser，
+	// 另用 sandbox_browser 操作临时页面，两个会话的标签页和登录状态互不相通。
+	dualBrowser := relationship.Owner && sandbox && cfg.browserAccess() != BoxAccessOff
 	if !relationship.Owner && !agentCfg.BrowserOperationDisabled && cfg.browserAccess() != BoxAccessOff {
 		personal = r.personalBrowserFor(cfg, event, agentCfg.BrowserOperationHosts)
-		agentCfg.PersonalBrowser = personal
-		agentCfg.BuiltinBrowser = nil
-		agentCfg.BrowserControl = nil
-		agentCfg.BrowserCDPURL = ""
-		agentCfg.BrowserToolsDisabled = false
-	} else if !relationship.Owner && cfg.sandboxBrowserEnabled() {
-		// 没开个人浏览器的群友拿公网沙箱：不带任何登录态，只能连公网，所以不按网站
-		// 白名单收；截图只交回画面、不落盘。
+	} else if sandbox && !dualBrowser {
 		personal = r.sandboxBrowserFor(cfg, event)
-		agentCfg.PersonalBrowser = personal
-		agentCfg.BuiltinBrowser = nil
-		agentCfg.BrowserControl = nil
-		agentCfg.BrowserCDPURL = ""
-		agentCfg.BrowserToolsDisabled = false
 		agentCfg.BrowserOperationDisabled = false
 		agentCfg.BrowserOperationHosts = nil
 		agentCfg.BrowserScreenshotDisabled = false
 		agentCfg.BrowserScreenshotRestricted = true
 		agentCfg.BrowserScreenshotHosts = nil
+	}
+	if personal != nil {
+		agentCfg.PersonalBrowser = personal
+		agentCfg.BuiltinBrowser = nil
+		agentCfg.BrowserControl = nil
+		agentCfg.BrowserCDPURL = ""
+		agentCfg.BrowserToolsDisabled = false
 	}
 	transferred := false
 	defer func() {
@@ -100,6 +99,11 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 				registry.RegisterScopedSkills(agentCfg.BuiltinSkills, localSkills, agentCfg.ReservedSkillNames)
 			}
 		}
+	}
+	if dualBrowser {
+		session := r.sandboxBrowserFor(cfg, event)
+		registry.RegisterCloser(session)
+		registry.RegisterSandboxBrowser(agentCfg, session)
 	}
 	skillSource := localSkills
 	if base != nil {

@@ -472,8 +472,10 @@ export interface BotProfileConfig extends SendRetrySettings {
   agent_browser_timeout_ms?: number;
   agent_browser_screenshot_access?: BrowserScreenshotAccess;
   agent_browser_operation_access?: BrowserOperationAccess;
-  /** 浏览器和沙箱：off / owner（仅主人，默认）/ all（群友也用沙箱浏览器）。 */
+  /** 登录态浏览器：owner（默认）/ off。旧版 all 由加载时拆分。 */
   agent_browser_access?: string;
+  /** 沙箱浏览器：off（默认）/ owner / all。 */
+  agent_sandbox_browser_access?: string;
 }
 
 export interface PluginSettingOption {

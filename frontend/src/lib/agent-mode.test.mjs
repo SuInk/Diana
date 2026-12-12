@@ -5,6 +5,7 @@ import {
   agentModeLabel,
   needsSafeModeConfirm,
   normalizeAgentMode,
+  normalizeBrowserPermissions,
   safeModeRuleLabel,
   safeModeSwitchConfirm
 } from "./agent-mode.ts";
@@ -20,6 +21,23 @@ test("mode normalization mirrors the backend migration", () => {
   assert.equal(normalizeAgentMode(undefined, false), "safe");
   assert.equal(normalizeAgentMode("typo", false), "standard");
   assert.equal(agentModeLabel("safe"), "安全模式");
+});
+
+test("browser and sandbox permissions migrate once and stay independent", () => {
+  for (const [browser, sandbox, login, temporary] of [
+    [undefined, undefined, "owner", "off"],
+    ["all", undefined, "owner", "all"],
+    ["all", "off", "owner", "off"],
+    ["off", "owner", "off", "owner"],
+    ["off", "all", "off", "all"],
+    ["owner", "owner", "owner", "owner"],
+    ["owner", "unknown", "owner", "off"]
+  ]) {
+    assert.deepEqual(normalizeBrowserPermissions(browser, sandbox), {
+      agent_browser_access: login,
+      agent_sandbox_browser_access: temporary
+    });
+  }
 });
 
 test("only switching into safe mode asks for confirmation", () => {

@@ -10,6 +10,16 @@
 
 export type AgentMode = "standard" | "safe";
 
+// 旧版 all 同时开启登录态浏览器和群友沙箱。新字段显式关闭时优先采用新值。
+export function normalizeBrowserPermissions(browser?: string, sandbox?: string) {
+  const access = browser?.trim().toLowerCase();
+  const isolated = sandbox?.trim().toLowerCase() || (access === "all" ? "all" : "off");
+  return {
+    agent_browser_access: access === "off" ? "off" : "owner",
+    agent_sandbox_browser_access: isolated === "all" || isolated === "owner" ? isolated : "off"
+  };
+}
+
 export interface AgentSafeModeRule {
   category: string;
   tool: string;
