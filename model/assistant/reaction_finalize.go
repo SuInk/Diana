@@ -61,7 +61,7 @@ var telegramReactionEmojiAliases = map[string]string{
 // （https://bot.q.qq.com/wiki/develop/api-v2/openapi/emoji/model.html，含 type=1 系统表情与 type=2 Unicode 码点）。
 // 模型传数字 ID、中文名称或通用 emoji 都能直接发。
 var oneBotReactionEmojiIDs = map[string]string{
-	// 常用 QQ 群表态中文/简称别名（与工具说明推荐表态一一对应）
+	// 常用 QQ 群表态中文/简称别名
 	"问号":  "10068",  // ❔ 问号
 	"捂脸":  "264",    // 捂脸
 	"紧张":  "128560", // 😰 紧张
@@ -143,7 +143,7 @@ var oneBotReactionEmojiIDs = map[string]string{
 	"🐳": "128051", // 🐳 鲸鱼
 }
 
-const oneBotReactionPalette = "10068问号（太抽象/什么鬼）、264捂脸（笑哭：我服了/神金）、128560紧张（有点恶心/太超前）、" +
+const oneBotReactionPalette = "10068问号（太抽象/什么鬼）、128560紧张（有点恶心/太超前）、" +
 	"265辣眼睛（地铁老人手机：轻度逆天）、424续标识（狂按红按钮：太逆天了，常用）、76赞、" +
 	"123NO（摇手指调侃不赞同）、128557大哭（玩笑式“不——”）、49拥抱（安慰）、66爱心、" +
 	"124OK、282敬礼、10024✨、128293🔥、127881🎉。"
@@ -258,7 +258,7 @@ func (t *dianaReactionTool) Description() string {
 func (t *dianaReactionTool) InputSchema() map[string]any {
 	emojiDesc := "Telegram 支持的 reaction emoji（如 👍 ❤️ 🔥 🤣 🤔 🤯 😱 😢 🎉 👏 💯 🙏 👌 🫡 👀）"
 	if t != nil && IsOneBotPlatform(t.platform) {
-		emojiDesc = "QQ 表情数字 ID（见工具说明里的推荐表态，如 10068/264/265/424/76/123/128557/49/66/124/282）"
+		emojiDesc = "QQ 表情数字 ID（见工具说明里的推荐表态，如 10068/265/424/76/123/128557/49/66/124/282）"
 	}
 	return toolObjectSchema([]string{"emoji"}, map[string]any{
 		"emoji":      toolStringParam(emojiDesc),
@@ -334,21 +334,20 @@ func normalizeTelegramReactionEmoji(raw string) (string, bool) {
 
 func normalizeOneBotReactionEmojiID(raw string) (string, bool) {
 	val := strings.TrimSpace(raw)
-	if val == "" {
-		return "", false
-	}
-	if isNumericReactionID(val) {
-		return val, true
-	}
-	if mapped, ok := oneBotReactionEmojiIDs[val]; ok {
-		return mapped, true
-	}
-	if tg, ok := normalizeTelegramReactionEmoji(val); ok {
-		if mapped, ok := oneBotReactionEmojiIDs[tg]; ok {
-			return mapped, true
+	id := val
+	if !isNumericReactionID(val) {
+		id = oneBotReactionEmojiIDs[val]
+		if id == "" {
+			if tg, ok := normalizeTelegramReactionEmoji(val); ok {
+				id = oneBotReactionEmojiIDs[tg]
+			}
 		}
 	}
-	return "", false
+	// 统一按最终 QQ 编号跳过捂脸。保留别名映射，避免 🤦 回退到 Telegram 的 🤯 后误贴 424。
+	if id == "" || strings.TrimLeft(id, "0") == "264" {
+		return "", false
+	}
+	return id, true
 }
 
 func isNumericReactionID(id string) bool {

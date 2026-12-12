@@ -78,8 +78,6 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 	obCases := map[string]string{
 		"👍":   "76",
 		"👎":   "123",
-		"😂":   "264",
-		"🤣":   "264",
 		"🔥":   "128293",
 		"🤯":   "424",
 		"😱":   "128560",
@@ -87,10 +85,9 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 		"🙏":   "297",
 		"✨":   "10024",
 		"😡":   "326",
-		"264": "264",
+		"265": "265",
 		"424": "424",
 		"问号":  "10068",
-		"捂脸":  "264",
 		"紧张":  "128560",
 		"辣眼睛": "265",
 		"续标识": "424",
@@ -117,15 +114,46 @@ func TestNormalizeReactionEmojis(t *testing.T) {
 	if len(qqFields) == 0 || !strings.Contains(qqFields[0].Description, "QQ 表情回应") {
 		t.Fatalf("expected OneBot reaction finalize field description, got %#v", qqFields)
 	}
-	reactDesc := newDianaReactionTool(nil, MessageEvent{Platform: PlatformOneBotV11}).Description()
+	reactTool := newDianaReactionTool(nil, MessageEvent{Platform: PlatformOneBotV11})
+	reactDesc := reactTool.Description()
 	for _, want := range []string{"10068问号", "265辣眼睛", "424续标识", "123NO"} {
 		if !strings.Contains(reactDesc, want) {
 			t.Fatalf("expected OneBot react tool to include %q, got %q", want, reactDesc)
 		}
 	}
+	props := reactTool.InputSchema()["properties"].(map[string]any)
+	emojiDesc := props["emoji"].(map[string]any)["description"].(string)
+	for _, desc := range []string{reactDesc, emojiDesc} {
+		if strings.Contains(desc, "264") || strings.Contains(desc, "捂脸") {
+			t.Errorf("QQ 表情推荐里仍有捂脸：%s", desc)
+		}
+	}
 	tgFields := reactionFinalizeFields(PlatformTelegram)
 	if !strings.Contains(tgFields[0].Description, "Telegram 支持的 reaction emoji") {
 		t.Fatalf("expected Telegram finalize field to mention Telegram reaction emoji, got %q", tgFields[0].Description)
+	}
+}
+
+func TestOneBotReactionSkipsFacepalm(t *testing.T) {
+	for _, raw := range []string{"264", " 0264 ", "捂脸", "🤦", "🤦‍♂️", "🤦‍♀️", "😂", "🤣", "😆"} {
+		if id, ok := normalizeOneBotReactionEmojiID(raw); ok || id != "" {
+			t.Errorf("捂脸别名 %q 不应发出或改贴其他表情，得到 %q", raw, id)
+		}
+	}
+
+	channel := &recordingChannel{}
+	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
+	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "1001", UserID: "42", MessageID: "12"}
+	ctx := context.Background()
+	if _, err := newDianaReactionTool(rt, event).Run(ctx, map[string]any{"emoji": "264"}); err != nil {
+		t.Fatal(err)
+	}
+	rt.sendFinalizeReaction(ctx, event, "😂", "")
+	rt.sendFinalizeReaction(ctx, event, "辣眼睛", "")
+	calls := recordedCallsByAction(channel.callsSnapshot(), "set_msg_emoji_like")
+	if len(calls) != 1 || calls[0].params["emoji_id"] != "265" {
+		t.Fatalf("应只贴辣眼睛，实际调用：%#v", calls)
 	}
 }
 
