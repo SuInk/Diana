@@ -459,6 +459,13 @@
       ]
     },
     {
+      "key": "reply.note.captioned_image",
+      "group": "reply_rules",
+      "title": "当前消息注解 · 图片配文",
+      "usage": "同一条消息里有文字和普通图片时，提醒模型结合截图里的细节理解配文。",
+      "default": "如果截图里的内容能解释配文，就挑一个相关的具体细节接话，别只泛泛附和或追问图里已经说清的事。"
+    },
+    {
       "key": "reply.note.long_image",
       "group": "reply_rules",
       "title": "当前消息注解 · 长图切片",
