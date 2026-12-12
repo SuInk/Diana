@@ -314,7 +314,7 @@
       </form>
       <template #footer>
         <button v-if="draftOverride(editing.model)" class="btn danger override-remove" type="button" @click="removeOverride(editing.model)">移除覆盖价</button>
-        <button v-if="editingCatalog" class="btn ghost" type="button" @click="fillFromCatalog(editingCatalog)">填入原厂价</button>
+        <button v-if="editingPreset" class="btn ghost" type="button" @click="fillPreset(editingPreset.price)">{{ editingPreset.label }}</button>
         <button class="btn ghost" type="button" @click="editing = null">取消</button>
         <button class="btn primary" type="submit" form="billing-override-form">确定</button>
       </template>
@@ -333,7 +333,7 @@ import SkeletonBlock from "../components/SkeletonBlock.vue";
 import StatCard from "../components/StatCard.vue";
 import {
   backfillBilling, getBillingOverview, getBillingPrices, listBotGroups, saveBillingSettings,
-  type BillingAmount, type BillingOverview, type BillingPriceOverride, type BillingPriceRow, type BillingSettings, type BotGroupSummary
+  type BillingAmount, type BillingCatalogPrice, type BillingOverview, type BillingPriceOverride, type BillingPriceRow, type BillingSettings, type BotGroupSummary
 } from "../api";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import {
@@ -380,8 +380,15 @@ const backfillOptions: AppSelectOption[] = [
 // 覆盖价编辑行里的数是按显示币种填的，确定时再换回美元。
 interface OverrideEdit { model: string; input: number; output: number; cache_read?: number; per_call?: number; note?: string }
 const editing = ref<OverrideEdit | null>(null);
-// 弹窗里「填入原厂价」用的目录价：用过的模型直接取价格表那一行，新模型现查。
-const editingCatalog = ref<BillingPriceRow | null>(null);
+// 弹窗里预填和「填入…」按钮用的价：套餐模型取开放平台参考价，其余取目录原厂价；
+// 用过的模型直接取价格表那一行，新模型现查。
+interface PricePreset { price: BillingCatalogPrice; label: string }
+const editingPreset = ref<PricePreset | null>(null);
+function presetFor(row?: BillingPriceRow): PricePreset | null {
+  if (row?.plan && row.reference) return { price: row.reference, label: "填入参考价" };
+  if (row?.catalog) return { price: row.catalog, label: "填入原厂价" };
+  return null;
+}
 
 function readStored(key: string): string {
   try { return window.localStorage.getItem(key) ?? ""; } catch { return ""; }
@@ -531,27 +538,28 @@ function startOverride(model: string): void {
     : { model: name, input: 0, output: 0 };
   newModel.value = "";
   const row = prices.value.find((item) => item.model.toLowerCase() === name.toLowerCase());
-  editingCatalog.value = row?.catalog ? row : null;
-  if (row?.catalog) {
-    if (!existing) fillFromCatalog(row);
-  } else void lookupCatalog(name, !existing);
+  editingPreset.value = presetFor(row);
+  if (editingPreset.value) {
+    if (!existing) fillPreset(editingPreset.value.price);
+  } else if (!row) void lookupCatalog(name, !existing);
 }
 
 async function lookupCatalog(model: string, fill: boolean): Promise<void> {
   try {
     const result = await getBillingPrices(model);
     const row = result.models.find((item) => item.model.toLowerCase() === model.toLowerCase());
-    if (!row?.catalog || editing.value?.model.toLowerCase() !== model.toLowerCase()) return;
-    editingCatalog.value = row;
-    if (fill && !editing.value.input && !editing.value.output) fillFromCatalog(row);
+    const preset = presetFor(row);
+    if (!preset || editing.value?.model.toLowerCase() !== model.toLowerCase()) return;
+    editingPreset.value = preset;
+    if (fill && !editing.value.input && !editing.value.output) fillPreset(preset.price);
   } catch { /* 查不到参考价就手填 */ }
 }
 
-function fillFromCatalog(row: BillingPriceRow): void {
-  if (!editing.value || !row.catalog || !draft.value) return;
-  editing.value.input = usdToDisplay(row.catalog.input, draft.value);
-  editing.value.output = usdToDisplay(row.catalog.output, draft.value);
-  editing.value.cache_read = row.catalog.cache_read ? usdToDisplay(row.catalog.cache_read, draft.value) : undefined;
+function fillPreset(price: BillingCatalogPrice): void {
+  if (!editing.value || !draft.value) return;
+  editing.value.input = usdToDisplay(price.input, draft.value);
+  editing.value.output = usdToDisplay(price.output, draft.value);
+  editing.value.cache_read = price.cache_read ? usdToDisplay(price.cache_read, draft.value) : undefined;
 }
 
 function commitOverride(): void {
