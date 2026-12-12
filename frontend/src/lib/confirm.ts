@@ -15,13 +15,10 @@ export interface ConfirmRequest {
   message: string;
   confirmLabel?: string;
   danger?: boolean;
-  /** 非空时在消息下方显示一个勾选框，例如「下次不再确认」，结果由 askConfirmWithCheckbox 返回。 */
-  checkboxLabel?: string;
 }
 
 interface ConfirmState extends ConfirmRequest {
   open: boolean;
-  checked: boolean;
   resolve: ((ok: boolean) => void) | null;
 }
 
@@ -31,8 +28,6 @@ export const confirmState = reactive<ConfirmState>({
   message: "",
   confirmLabel: "确定",
   danger: false,
-  checkboxLabel: "",
-  checked: false,
   resolve: null
 });
 
@@ -46,17 +41,9 @@ export function askConfirm(request: ConfirmRequest): Promise<boolean> {
   confirmState.message = request.message;
   confirmState.confirmLabel = request.confirmLabel ?? "确定";
   confirmState.danger = request.danger ?? false;
-  confirmState.checkboxLabel = request.checkboxLabel ?? "";
-  confirmState.checked = false;
   return new Promise<boolean>((resolve) => {
     confirmState.resolve = resolve;
   });
-}
-
-/** 带勾选框的确认：返回是否确认，以及关闭时勾选框的状态。 */
-export async function askConfirmWithCheckbox(request: ConfirmRequest & { checkboxLabel: string }): Promise<{ confirmed: boolean; checked: boolean }> {
-  const confirmed = await askConfirm(request);
-  return { confirmed, checked: confirmState.checked };
 }
 
 export function settleConfirm(ok: boolean): void {
