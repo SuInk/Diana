@@ -323,6 +323,30 @@ func pendingEarlierImageOnly(item MessageEvent) bool {
 	return false
 }
 
+// 闲聊评分只表示可以参与。路由选中的同人连发里若另有定向消息，或用户
+// 后来直接叫了机器人，整轮仍按直接对话处理。积压合并有自己的回复要求。
+func optionalChatIn(event MessageEvent, cfg BotConfig, supplements []proactiveReplyCandidate) bool {
+	if event.Kind != EventKindGroup || !event.chatInReply || event.routingDirected ||
+		len(event.burstTargets) != 0 || addressedToSelf(event, cfg) {
+		return false
+	}
+	for _, earlier := range event.carryOver {
+		if earlier.routingDirected || addressedToSelf(earlier, cfg) {
+			return false
+		}
+	}
+	for _, candidate := range supplements {
+		if candidate.Event.routingDirected || addressedToSelf(candidate.Event, cfg) {
+			return false
+		}
+	}
+	return true
+}
+
+const chatInTurnStatus = `<chat_in>
+群里大家互相接话，你也可以搭一句。按时间读图和连发，先弄清他们在讨论什么。有人拿实际结果回应前面的说法时，想想这个结果对那句话意味着什么。要吐槽就贴着眼前这件事说，点到就收，别另外编个场景打比方。分清事实和猜测。只有复述、泛夸或硬凑的梗就用 <silent reason="..."/>。直接问你的正常答。
+</chat_in>`
+
 // turnCarryOverNote 仅在同人连发未回或对方刚在和别人对话时给出承接提醒，不再逐轮下发引用/@ 教学块。
 func turnCarryOverNote(cfg BotConfig, event MessageEvent, history []MessageEvent) string {
 	if event.Kind == EventKindPrivate {

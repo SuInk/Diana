@@ -2,6 +2,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"strings"
 	"testing"
@@ -72,11 +73,15 @@ func TestDirectReplySupplementJoinsRunningAgent(t *testing.T) {
 	ctx, finish := r.beginDirectReply(context.Background(), root)
 	defer finish()
 	attempt := r.directReplyAttemptContext(ctx)
-	interjections, stop := r.startDirectReplyInterjections(attempt)
+	interjections, stop := r.startDirectReplyInterjections(attempt, root, r.effectiveConfigForEvent(root))
 	defer stop()
-	follow := directedGroupMessage("follow", "user", "顺便说下价格")
-	if _, merged := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !merged {
-		t.Fatal("not merged")
+	for _, follow := range []MessageEvent{
+		directedGroupMessage("follow", "user", "茶农今年收了20斤"),
+		directedGroupMessage("next", "user", "分给了邻居一半"),
+	} {
+		if _, merged := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !merged {
+			t.Fatalf("not merged: %s", follow.MessageID)
+		}
 	}
 	if attempt.Err() != nil {
 		t.Fatalf("attempt canceled: %v", context.Cause(attempt))
@@ -85,8 +90,20 @@ func TestDirectReplySupplementJoinsRunningAgent(t *testing.T) {
 		t.Fatal("agent not told a supplement is waiting")
 	}
 	taken := interjections.Take()
-	if len(taken) != 1 || !strings.Contains(taken[0].Content, "顺便说下价格") || interjections.Pending() {
+	if len(taken) != 1 || interjections.Pending() {
 		t.Fatalf("taken = %#v", taken)
+	}
+	prompt, payload, ok := strings.Cut(strings.TrimPrefix(taken[0].Content, "<interjections>\n"), "\n")
+	if !ok || !strings.Contains(prompt, "省略的主语") || !strings.Contains(prompt, "谁对谁") || !strings.Contains(prompt, "对象和范围") {
+		t.Fatalf("missing guidance for split sentences: %s", prompt)
+	}
+	var requests []replyRequestContext
+	if err := json.Unmarshal([]byte(strings.TrimSuffix(payload, "\n</interjections>")), &requests); err != nil {
+		t.Fatal(err)
+	}
+	if len(requests) != 2 || requests[0].UserID != root.UserID || requests[1].UserID != root.UserID ||
+		!strings.Contains(requests[0].Text, "茶农今年收了20斤") || !strings.Contains(requests[1].Text, "分给了邻居一半") {
+		t.Fatalf("supplements lost their speaker or order: %+v", requests)
 	}
 	if r.directReplyHasNewSupplements(attempt) {
 		t.Fatal("answer judged stale after taking the supplement")
@@ -101,7 +118,7 @@ func TestDirectReplyUntakenInterjectionStillStale(t *testing.T) {
 	ctx, finish := r.beginDirectReply(context.Background(), root)
 	defer finish()
 	attempt := r.directReplyAttemptContext(ctx)
-	_, stop := r.startDirectReplyInterjections(attempt)
+	_, stop := r.startDirectReplyInterjections(attempt, root, r.effectiveConfigForEvent(root))
 	follow := directedGroupMessage("follow", "user", "顺便说下价格")
 	r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage)
 	stop()
@@ -118,7 +135,7 @@ func TestDirectReplyMediaSupplementWaitsForRewrite(t *testing.T) {
 	ctx, finish := r.beginDirectReply(context.Background(), root)
 	defer finish()
 	attempt := r.directReplyAttemptContext(ctx)
-	interjections, stop := r.startDirectReplyInterjections(attempt)
+	interjections, stop := r.startDirectReplyInterjections(attempt, root, r.effectiveConfigForEvent(root))
 	defer stop()
 	follow := directedGroupMessage("follow", "user", "就是这个")
 	follow.Segments = append(follow.Segments, MessageSegment{Type: "image", Data: map[string]string{"url": "https://example.com/a.png"}})
@@ -158,5 +175,31 @@ func TestDirectReplySupplementReadIntoPromptCountsAsCovered(t *testing.T) {
 	}
 	if r.directReplyHasNewSupplements(read) {
 		t.Fatal("supplement already in the prompt still judged stale")
+	}
+}
+
+// 群友先在接别人的话，补发时才转向机器人。两批分别判断，不能把
+// 第二批的提问也按旁听处理。
+func TestChatInInterjectionCanTurnIntoDirectQuestion(t *testing.T) {
+	r := topicTestRuntime(&topicTestProvider{result: `{"relation":"supplement","confidence":0.99}`})
+	root := MessageEvent{Kind: EventKindGroup, GroupID: "12345", UserID: "22", MessageID: "root", RawMessage: "我试过了", chatInReply: true, proactiveReply: true}
+	ctx, finish := r.beginDirectReply(context.Background(), root)
+	defer finish()
+	attempt := r.directReplyAttemptContext(ctx)
+	j, stop := r.startDirectReplyInterjections(attempt, root, r.effectiveConfigForEvent(root))
+	defer stop()
+	follow := MessageEvent{Kind: EventKindGroup, GroupID: root.GroupID, UserID: root.UserID, MessageID: "more", RawMessage: "刚才又试了一次"}
+	for _, direct := range []bool{false, true} {
+		if direct {
+			follow = directedGroupMessage("ask", root.UserID, "你帮忙看看？")
+			follow.GroupID = root.GroupID
+		}
+		if _, ok := r.mergeIntoActiveDirectReply(ctx, follow, follow.RawMessage); !ok {
+			t.Fatalf("补充未并入 %s", follow.MessageID)
+		}
+		got := j.Take()
+		if len(got) != 1 || strings.Contains(got[0].Content, "<silent ") == direct || strings.Contains(got[0].Content, "合在一起回复") != direct {
+			t.Fatalf("明确提问=%v，补充提示=%+v", direct, got)
+		}
 	}
 }

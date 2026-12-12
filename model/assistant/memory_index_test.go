@@ -79,6 +79,30 @@ func TestMemoryCueContextRecallsCrossGroupThreadAndSkipsSmallTalk(t *testing.T) 
 	}
 }
 
+func TestMemoryCueRejectsStopTermsWithParticles(t *testing.T) {
+	rt := NewRuntime(BotConfig{}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt.SetStructuredMemoryStore(&testStructuredMemoryStore{items: []StructuredMemoryItem{
+		{Kind: MemoryKindFact, Content: "不喜欢的零食可以送人"},
+		{Kind: MemoryKindFact, Topic: "模型的", Content: "换了供应商"},
+		{Kind: MemoryKindFact, Content: "桌上摆着不倒翁"},
+		{Kind: MemoryKindFact, Entity: "模型车", Content: "车轮可以拆卸"},
+	}})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001"}
+	for query, want := range map[string]string{
+		"他喜欢的模型车": "车轮",
+		"不喜欢不倒翁":  "桌上",
+		"模型的配色":   "",
+	} {
+		cue := rt.memoryCueContext(context.Background(), event, query)
+		if strings.Contains(cue, "零食") || strings.Contains(cue, "供应商") {
+			t.Errorf("%q recalled an unrelated memory via a stop term: %q", query, cue)
+		}
+		if want == "" && cue != "" || want != "" && !strings.Contains(cue, want) {
+			t.Errorf("%q: got %q, want %q", query, cue, want)
+		}
+	}
+}
+
 func TestMemoryEntityIndexContextAggregatesAndCaches(t *testing.T) {
 	now := time.Date(2026, 12, 5, 18, 0, 0, 0, time.UTC)
 	store := &testStructuredMemoryStore{

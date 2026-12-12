@@ -2571,7 +2571,7 @@ func (r *Runtime) replyAndRecord(ctx context.Context, event MessageEvent, text s
 		}
 	}
 	// 同一个人连发：已经交给后一条的这一轮立刻收尾，不等；这一轮接过来的前几条在
-	// 它结束时结算——真的回出去了才落定，没回出去就把它们放回去自己回答。
+	// 它结束时结算，未回复的消息交回队列，已读且主动静默的闲聊补充除外。
 	// 见 sender_burst.go。
 	// 这一轮取走的、接进来的消息也在收尾时结算，见 session_steer_settle.go。
 	ctx, steered := withSteerSettlement(ctx, event)
@@ -4028,6 +4028,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	var dependency *senderDependencyContext
 	dependencyIndex := -1
 	renderedTurnIDs := map[string]bool{}
+	chatIn := gatewayMode && len(backlogReplyTurnFromContext(ctx)) == 0 && event.chatInReply
 	volatile := pluginContextMessages(ctx, pluginResponses)
 	semanticReferenceContext := r.semanticReferenceContextBlock(ctx, event)
 	if semanticReferenceContext.Block != "" {
@@ -4113,6 +4114,13 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				Content:    memoryCueContext,
 				Priority:   llm.MessagePriorityMemory,
 				AtomicText: true,
+			})
+		}
+		// 跨群核对结果只对当前发言者有效，不能随本群聊天记录续接给下一位。
+		if opinion := contextPreload.forwardedOpinion; opinion != "" {
+			volatile = append(volatile, llm.Message{
+				Role: llm.RoleUser, Content: opinion, Priority: llm.MessagePriorityMemory,
+				AtomicText: true, Transient: true,
 			})
 		}
 		if earlier := renderEarlierHistoryRecall(ctx, event, cfg, contextPreload.earlierHistory); earlier != "" {
@@ -4202,6 +4210,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			})
 		}
 		turnCandidates := r.replyTurnCandidates(ctx)
+		chatIn = chatIn && optionalChatIn(event, cfg, turnCandidates)
 		turnMessageIDs := make(map[string]bool, len(turnCandidates))
 		for _, candidate := range turnCandidates {
 			if messageID := strings.TrimSpace(candidate.Event.MessageID); messageID != "" && messageID != event.MessageID {
@@ -4261,7 +4270,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			}
 			skippedImages := unavailableImageSegmentCount(candidateEvent.Segments)
 			candidateEvent = eventWithAvailableImages(candidateEvent)
-			candidateText := proactiveTurnPromptTextAt(candidateEvent, candidate.Text, event.Time, cfg.PromptOverrides)
+			candidateText := proactiveTurnPromptText(candidateEvent, candidate.Text, chatIn, cfg.PromptOverrides)
 			if skippedImages > 0 {
 				candidateText += fmt.Sprintf("\n【图片读取提示】该条历史补充中有 %d 张图片已失效并被单独跳过，不要推测其内容。", skippedImages)
 			}
@@ -4355,7 +4364,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	unrenderedSupplements := filterUnrenderedTurnCandidates(promptSupplements, renderedTurnIDs)
 	unrenderedBacklog := filterUnrenderedTurnCandidates(backlogReplyTurnFromContext(ctx), renderedTurnIDs)
-	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(unrenderedSupplements, event))
+	// 拼独立消息之后还可能收到直接找机器人的补充。
+	chatIn = chatIn && optionalChatIn(event, cfg, promptSupplements)
+	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(unrenderedSupplements, event), chatIn)
 	currentText = backlogReplyRequestText(currentText, event, unrenderedBacklog)
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
 	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
@@ -4430,7 +4441,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	// 点名的和交接过来的是同一批（见 sender_burst.go）。
 	event.carryOver, event.carryOverSet = r.claimCarryOver(ctx, event, replyHistory), true
 	event.replyQuoteCandidates = r.replyQuoteCandidates(ctx, event)
-	if carryNote := turnCarryOverNote(cfg, event, replyHistory); carryNote != "" {
+	// 旁听时连发原话已经在最近消息里，不再列成待答问题。
+	chatIn = chatIn && optionalChatIn(event, cfg, nil)
+	if carryNote := turnCarryOverNote(cfg, event, replyHistory); !chatIn && carryNote != "" {
 		messages = append(messages, llm.Message{
 			Role:           llm.RoleSystem,
 			Content:        "<burst_carry>\n" + carryNote + "\n</burst_carry>",
@@ -4443,6 +4456,13 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		messages = append(messages, status)
 	}
 	messages = append(messages, currentMessage)
+	if chatIn {
+		// 图片和补充都读完再决定是否参与。临时提示不进入下一轮续接。
+		messages = append(messages, llm.Message{
+			Role: llm.RoleUser, Content: chatInTurnStatus, Priority: llm.MessagePriorityCurrent,
+			Transient: true, AtomicText: true,
+		})
+	}
 	r.recordTemporaryMemoryContext(ctx, event, cfg, messages, contextPreload)
 	r.recordPromptContextBudget(ctx, event, cfg, messages, replyHistory, semanticReferenceContext, semanticContext, summaryRecompressed, contextPreload.layerUsage(threadUsage))
 
@@ -4508,6 +4528,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			pendingFiles := finalizeFiles.take()
 			// 用表情包、贴表情或发文件（中途或收尾）接了话时不算机器人沉默收尾，不能把私聊收尾计数顶满。
 			if stickerQuery == "" && reactionEmoji == "" && len(pendingFiles) == 0 && !finalizeReaction.hadMidTurn() {
+				if chatIn && silentFinish.chatInRead != nil {
+					r.noteSilentChatIn(event, promptSupplements, silentFinish.chatInRead)
+				}
 				r.notePrivateClosingSilence(event, cfg, time.Now())
 			}
 			if (stickerQuery != "" || reactionEmoji != "" || len(pendingFiles) > 0) && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
@@ -4988,7 +5011,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		redoTools = replyRedoToolsFromContext(ctx)
 		replyKey = replySessionKey(event)
 	}
-	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx)
+	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx, event, cfg)
 	// 别人这时候直接找机器人，接进这一轮的下一步，见 session_turn_gate.go。
 	steer, closeSteer := r.openSessionSteer(ctx, event)
 	// 跑太久就把回复权交出去，这一轮在后台接着做完，见 detachLongTurn。
@@ -5061,7 +5084,11 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if resp.Silent {
 		// 模型选择这一轮不说话。没有正文可整理，也不该被下游任何一条兜底文案补上；
 		// 调用方按「本轮不发送」处理。
-		return "", newModelSilentFinishError(resp.SilentReason)
+		silent := newModelSilentFinishError(resp.SilentReason)
+		if j, ok := directInterjections.(*directReplyInterjections); ok {
+			silent.chatInRead = j.chatInRead
+		}
+		return "", silent
 	}
 	text := resp.Text
 	if gatewayMode {

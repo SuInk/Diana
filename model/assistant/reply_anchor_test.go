@@ -67,7 +67,7 @@ func TestReplyToFieldAndMessageHeadersOfferMergedMessages(t *testing.T) {
 		t.Fatal("auto group reply should offer send.reply_to field")
 	}
 	cur := currentPromptText(root, root.RawMessage)
-	sup := proactiveTurnPromptTextAt(follow, follow.RawMessage, follow.Time, cfg.PromptOverrides)
+	sup := proactiveTurnPromptText(follow, follow.RawMessage, false, cfg.PromptOverrides)
 	if !strings.Contains(cur, "<message_id value=\""+root.MessageID+"\"/>") || !strings.Contains(sup, "<message_id value=\""+follow.MessageID+"\"/>") {
 		t.Fatalf("expected message_id tags on both root and supplement:\ncur=%s\nsup=%s", cur, sup)
 	}

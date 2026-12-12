@@ -103,6 +103,7 @@ type senderTurn struct {
 	turnID        string
 	absorbed      []*senderTurn
 	covered       map[string]bool
+	silentChatIn  map[string]bool
 	delivered     bool
 	replyComplete bool
 	// 已尝试发送但无法取得确认的答案不能重发；只结算该版本实际包含的请求。
@@ -634,8 +635,26 @@ func (r *Runtime) supersedeDependencyImageTurns(ctx context.Context, event Messa
 	r.markHandoffs(ctx, current.turnID, newly)
 }
 
-// settleSenderBurst 在接手那一轮结束时结算它接过来的交接：带着点名承接的提示词生成、
-// 而且模型回复真的发出去了，落定；否则撤销，让那几条自己回答。
+// 旁听时模型已经看过并决定不接的话，不应再作为独立提问重发。
+// 只结算送进这一版请求的同人补充，不标记已送达，也不替其它轮次或点名消息收尾。
+func (r *Runtime) noteSilentChatIn(event MessageEvent, supplements []proactiveReplyCandidate, read map[string]bool) {
+	for _, candidate := range supplements {
+		if id := strings.TrimSpace(candidate.Event.MessageID); id != "" {
+			read[id] = true
+		}
+	}
+	if len(read) == 0 {
+		return
+	}
+	r.replyInterruptMu.Lock()
+	defer r.replyInterruptMu.Unlock()
+	if current := r.senderTurnLocked(directReplyMergeKey(event), strings.TrimSpace(event.MessageID)); current != nil {
+		current.silentChatIn = read
+	}
+}
+
+// settleSenderBurst 在接手那一轮结束时结算交接。除已明确静默的闲聊补充，
+// 只有回复实际发出才落定，否则撤销，让那几条自己回答。
 func (r *Runtime) settleSenderBurst(ctx context.Context, event MessageEvent) {
 	key := directReplyMergeKey(event)
 	messageID := strings.TrimSpace(event.MessageID)
@@ -662,7 +681,9 @@ func (r *Runtime) settleSenderBurst(ctx context.Context, event MessageEvent) {
 			continue
 		}
 		item := settled{event: turn.event, text: turn.replayText, outcome: turn.replayOutcome, handedOff: turn.handedOff, inboundID: turn.inboundID, absorberID: turn.absorberID}
-		if ((current.delivered && current.replyComplete) || current.deliveryUnconfirmed) && current.covered[strings.TrimSpace(turn.event.MessageID)] {
+		id := strings.TrimSpace(turn.event.MessageID)
+		answered := ((current.delivered && current.replyComplete) || current.deliveryUnconfirmed) && current.covered[id]
+		if answered || current.silentChatIn[id] {
 			turn.final = true
 			finalized = append(finalized, item)
 			continue

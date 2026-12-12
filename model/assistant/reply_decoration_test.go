@@ -381,3 +381,31 @@ func TestQQOfficialDropLeadingSenderMentionKeepsOthers(t *testing.T) {
 		}
 	}
 }
+
+func TestOptionalChatInExcludesDirectedTurns(t *testing.T) {
+	cfg := BotConfig{BotAccount: "42", GroupTriggers: []string{"小茶"}}
+	base := MessageEvent{Kind: EventKindGroup, chatInReply: true, proactiveReply: true, RawMessage: "我试过了"}
+	if !optionalChatIn(base, cfg, []proactiveReplyCandidate{{Event: MessageEvent{RawMessage: "刚试的"}}}) {
+		t.Fatal("普通补发不改变旁听状态")
+	}
+	for _, change := range []func(*MessageEvent){
+		func(e *MessageEvent) { e.Kind = EventKindPrivate },
+		func(e *MessageEvent) { e.chatInReply = false },
+		func(e *MessageEvent) { e.routingDirected = true },
+		func(e *MessageEvent) { e.ToMe = true },
+		func(e *MessageEvent) { e.Quoted = &QuotedMessage{UserID: "42"} },
+		func(e *MessageEvent) { e.RawMessage = "小茶，你呢" },
+		func(e *MessageEvent) { e.carryOver = []MessageEvent{{ToMe: true}} },
+		func(e *MessageEvent) { e.burstTargets = []proactiveReplyCandidate{{Text: "你怎么看"}} },
+	} {
+		event := base
+		change(&event)
+		if optionalChatIn(event, cfg, nil) {
+			t.Fatalf("不应按旁听处理 %+v", event)
+		}
+	}
+	follow := directedGroupMessage("ask", "23", "能看看吗")
+	if optionalChatIn(base, cfg, []proactiveReplyCandidate{{Event: follow}}) {
+		t.Fatal("补发时点名了机器人")
+	}
+}

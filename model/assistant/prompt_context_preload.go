@@ -29,6 +29,7 @@ type promptContextPreload struct {
 	walletContext       string
 	memoryEntityIndex   string
 	memoryCueContext    string
+	forwardedOpinion    string
 	// earlierHistory 是向量召回的、已滑出最近消息窗口的相关原话，见 earlierHistoryRecall。
 	earlierHistory []MessageEvent
 	// selfFactContext 是按触发词带上的「关于自己的事实」，纯本地匹配，不需要并发。
@@ -92,6 +93,7 @@ func (r *Runtime) startPromptContextPreload(
 		defer recoverGoroutinePanic("prompt_context_preload.go:memory_cue")
 		defer preload.wg.Done()
 		preload.memoryCueContext = r.memoryCueContext(ctx, event, queryText)
+		preload.forwardedOpinion = r.forwardedOpinionContext(ctx, event, queryText, history)
 	}()
 	go func() {
 		defer recoverGoroutinePanic("prompt_context_preload.go:earlier_history")

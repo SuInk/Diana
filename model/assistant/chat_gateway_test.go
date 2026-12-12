@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
@@ -951,5 +952,43 @@ func TestPrepareChatGatewayRunSendsToolCallText(t *testing.T) {
 	runCfg, _ := prepareChatGatewayRun(nil, agent.Config{}, agent.NewToolRegistry(), false)
 	if !runCfg.PlainTextSendToolCallText {
 		t.Fatal("chat gateway should send the text written alongside tool calls")
+	}
+}
+
+func TestChatInBurstCanStaySilent(t *testing.T) {
+	provider := &chatGatewayScriptProvider{
+		handler: func(_ context.Context, _ int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			return &llm.GenerateResponse{Text: `<silent reason="他们在聊"/>`, Model: "test-chat"}, nil
+		},
+	}
+	channel := &recordingChannel{}
+	r := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "900", UserID: "23", MessageID: "first", Time: time.Now().Unix() - 5, RawMessage: "我刚试了"}
+	r.remember(event)
+	event.MessageID, event.RawMessage, event.Time = "second", "能打开了", event.Time+3
+	event.chatInReply, event.proactiveReply = true, true
+	outcome, err := r.replyAndRecord(context.Background(), event, event.RawMessage, "replied_proactive")
+	if err != nil || outcome != "ignored_model_silent" || len(channel.sentSnapshot()) != 0 {
+		t.Fatalf("不该发送消息 outcome=%q err=%v sent=%v", outcome, err, channel.sentSnapshot())
+	}
+	found := false
+	for _, call := range provider.calls {
+		for i, m := range call.req.Messages {
+			if strings.Contains(m.Content, "先明确回应") || strings.Contains(m.Content, "一起接住") {
+				t.Fatalf("仍要求逐条答 %s", m.Content)
+			}
+			if strings.Contains(m.Content, chatInTurnStatus) {
+				if i == 0 || !strings.Contains(call.req.Messages[i-1].Content, event.RawMessage) {
+					t.Fatal("旁听提示应紧跟当前消息")
+				}
+				if !m.Transient {
+					t.Fatal("旁听提示不应留在续接记录中")
+				}
+				found = true
+			}
+		}
+	}
+	if !found {
+		t.Fatal("未收到旁听提示")
 	}
 }

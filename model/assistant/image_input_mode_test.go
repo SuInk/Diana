@@ -434,7 +434,7 @@ func TestImageTextModeInlinesCurrentStickers(t *testing.T) {
 	follow := photoEvent("m_s", "10001", 1_800_000_001)
 	follow.Segments[0].Data[recallImageDescriptionKey] = `男人侧目假笑，像"心虚"`
 	follow.Segments[0].Data["sub_type"] = "1"
-	text := updatedReplyRequestText("虽然胜率只有不到 5%", []replyRequestContext{requestContextForReply(follow, "")})
+	text := updatedReplyRequestText("虽然胜率只有不到 5%", []replyRequestContext{requestContextForReply(follow, "")}, false)
 	merged := attachInboundTurnMedia(root, []MessageEvent{follow})
 	message, _ = llmMessageFromEventWithImageDetail(withImageTextMode(context.Background(), runtime, merged), merged, text, nil, "high")
 	if !strings.Contains(message.Content, `"text":"<sticker message_id=m_s>男人侧目假笑，像'心虚'</sticker>"`) || strings.Contains(message.Content, "image_descriptions") {

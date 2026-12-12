@@ -38,6 +38,8 @@ const modelSilentFinishReasonRunes = 120
 // 哨兵，写法和 conversationClosedError 保持一致。
 type modelSilentFinishError struct {
 	reason string
+	// 只有旁听时模型明确选择静默才带上已读的中途补充。正文被过滤为空不算。
+	chatInRead map[string]bool
 }
 
 func newModelSilentFinishError(reason string) *modelSilentFinishError {
