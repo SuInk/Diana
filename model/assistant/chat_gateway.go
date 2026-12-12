@@ -40,18 +40,20 @@ func chatGatewayActive(ctx context.Context) bool {
 	return purpose == "" || purpose == PurposeReply
 }
 
-// chatGatewayRepositoryURL 是写进 <identity> 的项目地址。只拿 version 工具查的话，
-// 模型没被直接问「源码在哪」就想不到自己有仓库，被叫去点 star 回「我哪来的 repo」；
-// 查到发出去了，下一轮工具结果不在上下文里，又改口说刚才那个链接是自己编的、自己
-// 是闭源的（生产 2026-12-10 Telegram 群）。
-//
-// 只在对所有人公开时写：head 要对同一群里所有发言者一字不差（前缀缓存），仅主人
-// 可见时不放这里，主人照样能用 version 查。
-func (r *Runtime) chatGatewayRepositoryURL(cfg BotConfig) string {
-	if !repositoryDisclosedTo(cfg, false) {
-		return ""
+// chatGatewayNameRule 告诉模型自己叫什么、群里喊哪些词是在叫它。这里列的是群聊
+// 触发词，不是名字的别名，照实叫「触发词」。
+func chatGatewayNameRule(cfg BotConfig) string {
+	name := strings.TrimSpace(cfg.Name)
+	aliases := quotedPromptItems(cfg.GroupTriggers)
+	switch {
+	case name != "" && aliases != "":
+		return fmt.Sprintf("你叫 %q（触发词：%s；上下文里提到这些都是在说你）。", name, aliases)
+	case name != "":
+		return fmt.Sprintf("你叫 %q。", name)
+	case aliases != "":
+		return fmt.Sprintf("触发词：%s（上下文里提到这些都是在说你）。", aliases)
 	}
-	return strings.TrimSpace(r.currentBuildInfo().RepositoryURL)
+	return ""
 }
 
 // chatGatewaySystemPromptParts 组装极简聊天模式的系统提示词。
@@ -59,30 +61,17 @@ func (r *Runtime) chatGatewayRepositoryURL(cfg BotConfig) string {
 // 与精简聊天/工具委派规则；tail 只放确实随本轮变化的轻量化场景补充和精简贴纸目录，
 // 不注入大段工具手册或全量表情包库。
 func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginResponses []PluginResponse, cfg BotConfig, relationship RelationshipPolicy) (string, string) {
-	// 各段用 XML 标签分隔：人设是主人写的 Markdown，紧跟着 Name 和 <rules>，不包起来
+	// 各段用 XML 标签分隔：人设是主人写的 Markdown，紧跟着 <rules>，不包起来
 	// 模型分不清人设在哪结束。人设原文一字不动。
 	var head strings.Builder
 	wrapXMLSection(&head, "persona", cfg.personaPrompt())
-	name := strings.TrimSpace(cfg.Name)
-	// 这里列的是群聊触发词，不是名字的别名，照实叫「触发词」。
-	aliases := quotedPromptItems(cfg.GroupTriggers)
-	var identity []string
-	if name != "" && aliases != "" {
-		identity = append(identity, fmt.Sprintf("名字：%q（触发词：%s；上下文里提到这些都是在说你）。", name, aliases))
-	} else if name != "" {
-		identity = append(identity, fmt.Sprintf("名字：%q。", name))
-	} else if aliases != "" {
-		identity = append(identity, fmt.Sprintf("触发词：%s（上下文里提到这些都是在说你）。", aliases))
-	}
-	if repo := r.chatGatewayRepositoryURL(cfg); repo != "" {
-		identity = append(identity, fmt.Sprintf("你自己的开源仓库：%s。", repo))
-	}
-	if len(identity) > 0 {
-		wrapXMLSection(&head, "identity", strings.Join(identity, "\n"))
-	}
-
 	var rules strings.Builder
 	rules.WriteString("<rules>\n")
+	// 名字和触发词是规则的一条，不另开 <identity>：单独一段身份事实（以前还带项目
+	// 仓库地址）只会让模型把自己往「一个开源程序」上想，和人设抢自我认知。
+	if line := chatGatewayNameRule(cfg); line != "" {
+		rules.WriteString("- " + line + "\n")
+	}
 	// 这两条是 WebUI 可改的「不用 emoji」「括号使用」，原文直接放进来，界面上的覆盖才对主聊天生效。
 	for _, spec := range []*PromptSpec{promptReplyEmojiSpec, promptReplyUnclosedBracketSpec} {
 		if text := strings.TrimSpace(cfg.prompt(spec)); text != "" {
