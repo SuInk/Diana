@@ -69,11 +69,11 @@ func decisionEndpointMissingStatus(status int) bool {
 	return status == 404 || status == 405 || status == 501
 }
 
-// missingDecisionEndpoints 记住哪些「接口地址 + 模型」没有 Decisions，一小时内不再
+// missingDecisionEndpoints 记住哪些「接口地址 + 模型」没有 Decisions，一天内不再
 // 先试一次再退回；过期后重新探测，上游后来支持了也能自动用上。
 var missingDecisionEndpoints = decisionEndpointMemory{until: map[string]time.Time{}}
 
-const missingDecisionEndpointTTL = time.Hour
+const missingDecisionEndpointTTL = 24 * time.Hour
 
 type decisionEndpointMemory struct {
 	mu    sync.Mutex
