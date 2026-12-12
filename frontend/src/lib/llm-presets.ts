@@ -46,7 +46,7 @@ export const llmProviderKinds: LLMProviderKind[] = [
   },
   {
     id: "openai_chat",
-    label: "OpenAI Chat",
+    label: "OpenAI Completions",
     hint: "使用 /v1/chat/completions 协议，兼容性最广，绝大多数代理、中转站和国产模型都支持",
     supportsOpenAIOptions: true,
     supportsAPIStyle: false
@@ -62,20 +62,6 @@ export const llmProviderKinds: LLMProviderKind[] = [
     id: "anthropic",
     label: "Anthropic 原生",
     hint: "直连 Claude Messages API，不经过 OpenAI 兼容层",
-    supportsOpenAIOptions: false,
-    supportsAPIStyle: false
-  },
-  {
-    id: "openai_decisions",
-    label: "OpenAI Decisions 判断模型",
-    hint: "只回答是非、单选和打分，可理解图片；仅用于判断类用途",
-    supportsOpenAIOptions: false,
-    supportsAPIStyle: false
-  },
-  {
-    id: "gemini_decisions",
-    label: "Gemini Decisions 判断模型",
-    hint: "只回答是非、单选和打分，支持图片与音频；仅用于判断类用途",
     supportsOpenAIOptions: false,
     supportsAPIStyle: false
   },
@@ -109,7 +95,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     apiStyle: "responses",
     baseURL: "https://api.deepseek.com",
     model: "",
-    hint: "DeepSeek Responses API，不支持时可切换为 OpenAI Chat 接入类型"
+    hint: "DeepSeek Responses API，不支持时可切换为 OpenAI Completions 接入类型"
   },
   {
     id: "openai",
@@ -139,7 +125,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     hint: "支持 /v1/responses 的代理、中转或自建服务"
   },
 
-  // —— OpenAI Chat (/v1/chat/completions) ——
+  // —— OpenAI Completions (/v1/chat/completions) ——
   {
     id: "deepseek-chat",
     label: "DeepSeek 官方",
@@ -165,7 +151,7 @@ export const llmServicePresets: LLMServicePreset[] = [
     apiStyle: "chat_completions",
     baseURL: "https://generativelanguage.googleapis.com/v1beta/openai/",
     model: "",
-    hint: "Gemini 的 OpenAI Chat 兼容层，中转站通常也走这个"
+    hint: "Gemini 的 OpenAI Completions 兼容层，中转站通常也走这个"
   },
   {
     id: "opencode-go",
@@ -226,46 +212,6 @@ export const llmServicePresets: LLMServicePreset[] = [
     baseURL: "",
     model: "",
     hint: "走代理或自建网关时填写"
-  },
-
-  // —— OpenAI Decisions 判断模型 ——
-  {
-    id: "openai-decisions",
-    label: "OpenAI 官方",
-    provider: "openai_decisions",
-    apiStyle: "",
-    baseURL: "https://api.openai.com/v1",
-    model: "gpt-6-luna",
-    hint: "使用 OpenAI API Key 调用 Decisions API，仅用于判断类用途"
-  },
-  {
-    id: "openai-decisions-custom",
-    label: "自定义地址",
-    provider: "openai_decisions",
-    apiStyle: "",
-    baseURL: "",
-    model: "gpt-6-luna",
-    hint: "需支持 /v1/decisions 协议"
-  },
-
-  // —— Gemini Decisions 判断模型 ——
-  {
-    id: "gemini-decisions",
-    label: "Google 官方",
-    provider: "gemini_decisions",
-    apiStyle: "",
-    baseURL: "https://generativelanguage.googleapis.com",
-    model: "gemini-decision-1",
-    hint: "使用 Gemini API Key 调用 /v1beta/decisions，仅用于判断类用途"
-  },
-  {
-    id: "gemini-decisions-custom",
-    label: "自定义地址",
-    provider: "gemini_decisions",
-    apiStyle: "",
-    baseURL: "",
-    model: "gemini-decision-1",
-    hint: "需支持 Gemini /v1beta/decisions 协议"
   },
 
   // —— TypeSafe 判断模型 ——

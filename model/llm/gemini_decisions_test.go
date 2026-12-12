@@ -65,8 +65,8 @@ func TestGeminiDecisionsContract(t *testing.T) {
 	}))
 	defer server.Close()
 
-	for _, suffix := range []string{"", "/v1beta", "/v1beta/decisions"} {
-		client, err := NewClient(ProviderConfig{Provider: ProviderGeminiDecisions, APIKey: "key", BaseURL: server.URL + suffix}, WithHTTPClient(server.Client()))
+	for _, suffix := range []string{"", "/v1beta"} {
+		client, err := NewClient(ProviderConfig{Provider: ProviderGemini, APIKey: "key", BaseURL: server.URL + suffix, Model: "gemini-decision-1"}, WithHTTPClient(server.Client()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -84,7 +84,7 @@ func TestGeminiDecisionsContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Provider != ProviderGeminiDecisions || resp.Model != "gemini-decision-1" || resp.Usage.InputTokens != 420 || resp.Usage.TotalTokens != 420 {
+		if resp.Provider != ProviderGemini || resp.Model != "gemini-decision-1" || resp.Usage.InputTokens != 420 || resp.Usage.TotalTokens != 420 {
 			t.Fatalf("bad result metadata: %+v", resp)
 		}
 		if !strings.Contains(resp.Text, `"score":0.5`) || !strings.Contains(resp.Text, `"directed":true`) || !strings.Contains(resp.Text, `"route":"reply"`) {
@@ -120,7 +120,7 @@ func TestGeminiDecisionsRejectsInvalidAndBlockedResponses(t *testing.T) {
 	client := newGeminiDecisionsClient(ProviderConfig{APIKey: "key", BaseURL: server.URL}, server.Client())
 	_, err := client.Generate(context.Background(), GenerateRequest{Decision: typeSafeTestSpec(), Messages: []Message{{Role: RoleUser, Content: "hi"}}})
 	var blocked *ContentBlockedError
-	if !errors.As(err, &blocked) || blocked.Provider != ProviderGeminiDecisions || blocked.Reason != "safety" {
+	if !errors.As(err, &blocked) || blocked.Provider != ProviderGemini || blocked.Reason != "safety" {
 		t.Fatalf("expected ContentBlockedError, got %v", err)
 	}
 }
@@ -145,33 +145,6 @@ func TestGeminiDecisionsErrors(t *testing.T) {
 	_, err := client.Generate(context.Background(), GenerateRequest{Decision: typeSafeTestSpec(), Messages: []Message{{Role: RoleUser, Content: "hi"}}})
 	if err == nil || !strings.Contains(err.Error(), "429") {
 		t.Fatal(err)
-	}
-}
-
-func TestGeminiDecisionsRegistryRoundTrip(t *testing.T) {
-	registry, err := RegistryFromDocument(ProviderRegistryDocument{
-		Version:   1,
-		Providers: []ProviderDefinition{{ID: "gdecisions", Protocol: ProtocolGeminiDecisions, Enabled: true}},
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if registry.Document().Providers[0].Protocol != ProtocolGeminiDecisions || protocolForConfig(ProviderConfig{Provider: ProviderGeminiDecisions}) != ProtocolGeminiDecisions {
-		t.Fatal("protocol lost")
-	}
-}
-
-func TestGeminiDecisionsListsOnlyDecisionModels(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1beta/models" || r.Header.Get("x-goog-api-key") != "key" {
-			t.Errorf("bad model request: %s", r.URL.Path)
-		}
-		io.WriteString(w, `{"models":[{"name":"models/gemini-decision-1","displayName":"Gemini Decision 1","inputTokenLimit":262144},{"name":"models/gemini-4-hydrogen","displayName":"Gemini 4 Hydrogen"}]}`)
-	}))
-	defer server.Close()
-	models, err := ListModels(context.Background(), ProviderConfig{Provider: ProviderGeminiDecisions, APIKey: "key", BaseURL: server.URL + "/v1beta/decisions"}, WithHTTPClient(server.Client()))
-	if err != nil || len(models) != 1 || models[0].ID != "gemini-decision-1" {
-		t.Fatalf("models=%+v err=%v", models, err)
 	}
 }
 
@@ -201,7 +174,7 @@ func TestGeminiNativeClientRoutesDecisionModels(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if calls != 1 || resp.Provider != ProviderGeminiDecisions || !strings.Contains(resp.Text, `"directed":true`) {
+	if calls != 1 || resp.Provider != ProviderGemini || !strings.Contains(resp.Text, `"directed":true`) {
 		t.Fatalf("calls=%d resp=%+v", calls, resp)
 	}
 	streamable := client.(interface {

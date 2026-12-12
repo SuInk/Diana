@@ -472,7 +472,7 @@ const serviceOptions = computed(() =>
   }))
 );
 
-/** 切换接入类型：在 OpenAI Responses 与 OpenAI Chat 之间互切时保留已填写地址。 */
+/** 切换接入类型：在 OpenAI Responses 与 OpenAI Completions 之间互切时保留已填写地址。 */
 function applyProviderKind(provider: string): void {
   const nextProvider = provider as Provider;
   if (isOpenAIProvider(llmForm.value.provider) && isOpenAIProvider(nextProvider) && llmForm.value.base_url.trim() !== "") {

@@ -30,25 +30,29 @@ WebUI 的模型配置里，接入类型选「TypeSafe 判断模型（Jev）」�
 - **没有工具调用。** 带工具的请求会被直接拒绝。
 - **多选拆成多题。** `turn_message_ids` 这种数组答案由逐条候选各问一次是非题拼出来，候选越多题目越多。
 
-## OpenAI Decisions
+## OpenAI Decisions 与 Gemini Decisions
 
-WebUI 的模型配置新增渠道时，接入类型选「OpenAI Decisions 判断模型」，服务商选「OpenAI 官方」。地址填 `https://api.openai.com/v1`，模型填 `gpt-6-luna`，使用 OpenAI API Key，保存后点测试连接。同步模型只保留当前 Decisions 接口支持的 `gpt-6-luna`；模型可见不代表余额和调用权限已经验证。
+这两家的判断接口不用单独建渠道。判断类用途（例如 `proactive_reply_router`）绑到的模型支持 Decisions 时，判断请求自动改走 Decisions 接口；同一个模型的聊天、摘要等请求照常走对话接口。做法参照 LiteLLM 的模型表：一个模型可以同时支持对话和 Decisions，按这次请求要什么来选接口。
 
-在机器人模型绑定中，将需要的判断用途（例如 `proactive_reply_router`）绑定到这个渠道。聊天、摘要和其他需要生成文字的用途继续使用对话模型。无需替换现有聊天渠道，也不要把 Decisions 配成 Responses 或 Chat Completions。
+| 模型 | 在哪个渠道 | 怎么认出来 | 判断请求 | 其他请求 |
+|---|---|---|---|---|
+| `gpt-6-luna` | OpenAI Responses / OpenAI Completions | 内置名单，按完整模型名匹配（OpenAI 的 `/v1/models` 不声明能力；`gpt-6-luna-healthcare`、`gpt-5.6-luna` 不支持） | `POST /v1/decisions` | 照常走对话接口 |
+| `gemini-decision-1` | Google Gemini 原生 | 同步模型时记下 `supportedGenerationMethods`：只有 `createDecision`、没有 `generateContent` | `POST /v1beta/decisions` | 报「绑定的是只做判断的模型」 |
 
-适配器调用 `POST /v1/decisions`，复用现有判断题、评分映射和阈值；是非题映射为 `predicate`，单选为 `choice`，评分为 `score`。保留系统提示词，并支持用户消息中的图片。当前适配器明确拒绝工具历史、音频等未支持的输入，以及文本生成和工具调用请求。上游拒答、缺题、重复题或非法概率会报错，不当成否定答案。
+Gemini 渠道没同步过模型清单（旧配置、手填的模型 ID）时，退回按 `gemini-decision-` 前缀认。以后哪个 Gemini 模型同时声明了 `generateContent` 和 `createDecision`，也会自动按上表第一行的方式分流。
 
-请求会传递缓存分区键，统计上游返回的输入 token 和缓存命中 token。Decisions 不生成文字，性能应比较端到端判断延迟，而非输出 TPS；实际速度取决于网络、输入长度和服务端负载。
+### 反代和中转站
 
-官方协议和价格见 [OpenAI Decisions 文档](https://developers.openai.com/api/docs/guides/decisions)。
+中转站常把 `gpt-6-luna` 列出来，却不转发 `/v1/decisions`。上游对 Decisions 回 404、405、501，或回的不是 JSON（例如 HTML 错误页）时，这次请求当场退回文字判断（判断题写进提示词、解析 JSON），并记住这个「接口地址 + 模型」一天（只在内存里，重启后重新探测），期间直接走文字判断，过期后重新探测。输入里有 Decisions 接不了的内容（工具历史、音频等）时同样走文字判断。
 
-## Gemini Decisions
+`gemini-decision-1` 没有文字接口可退，反代不支持就照实报错，不会当成否定答案。限流、鉴权失败这类真实错误也照实返回，不退回。
 
-有两种配置方式，二选一即可：
+### 适配细节
 
-1. **直接复用现有「Google Gemini 原生」渠道**：如果已经配好 Gemini 原生渠道（如 `gemini官方`），同步模型后会列出 `gemini-decision-1`；直接在机器人模型绑定里给判断用途选用该模型即可，运行时和测试连接都会自动切到 `POST /v1beta/decisions`，无需重复填 API Key。
-2. **单独新建「Gemini Decisions 判断模型」渠道**：接入类型选「Gemini Decisions 判断模型」，服务商选「Google 官方」（默认 `https://generativelanguage.googleapis.com`，模型 `gemini-decision-1`，请求头 `x-goog-api-key`）。同步模型只保留 `gemini-decision-*`，适合单独管理或走自定义代理地址。
+- OpenAI：是非题映射为 `predicate`，单选为 `choice`，评分为 `score`。保留系统提示词，支持用户消息中的图片。请求会传递缓存分区键，统计上游返回的输入 token 和缓存命中 token。官方协议和价格见 [OpenAI Decisions 文档](https://developers.openai.com/api/docs/guides/decisions)。
+- Gemini：`noul`（含 `true_description` / `false_description`）、`choice`、`score` 原样透传，整批题目共享同一份 `input` 前缀（只编码、计费一次），保留系统提示词并支持用户消息中的图片与音频。上游内容拦截（`prompt_feedback.block_reason`）会报错。
+- 两边都复用现有判断题、评分映射和阈值；上游拒答、缺题、重复题、多余题或非法概率会报错，不当成否定答案。Decisions 不生成文字，性能应比较端到端判断延迟，而非输出 TPS。
 
-在机器人模型绑定中，将需要的判断用途（例如 `proactive_reply_router`）绑定到 `gemini-decision-1`。聊天、摘要和其他需要生成文字的用途继续使用对话模型。
+### 从旧版升级
 
-适配器调用 `POST /v1beta/decisions`，复用现有判断题、评分映射和阈值：`noul`（含 `true_description` / `false_description`）、`choice`、`score` 原样透传，整批题目共享同一份 `input` 前缀（只编码、计费一次），保留系统提示词并支持用户消息中的图片与音频。当前适配器明确拒绝工具历史、不支持的内容类型，以及文本生成和工具调用请求；上游内容拦截（`prompt_feedback.block_reason`）、缺题、多余题或非法概率会报错，不当成否定答案。
+旧版的「OpenAI Decisions 判断模型」「Gemini Decisions 判断模型」两个接入类型已经删除。升级后首次启动会把已保存的这类渠道自动改成「OpenAI Responses」和「Google Gemini 原生」，地址去掉 `/decisions` 结尾，Key、模型和绑定都不变。

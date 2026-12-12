@@ -54,14 +54,6 @@ func geminiDecisionsEndpoint(base string) string {
 	return base + geminiDecisionsPath
 }
 
-func geminiDecisionsModelBaseURL(base string) string {
-	base = strings.TrimRight(strings.TrimSpace(base), "/")
-	if strings.HasSuffix(strings.ToLower(base), "/decisions") {
-		base = strings.TrimRight(base[:len(base)-len("/decisions")], "/")
-	}
-	return normalizeGeminiBaseURL(base)
-}
-
 type geminiDecisionQuestion struct {
 	Type         string `json:"type"`
 	Instructions string `json:"instructions"`
@@ -111,7 +103,7 @@ func (c *geminiDecisionsClient) Generate(ctx context.Context, req GenerateReques
 
 	input, err := geminiDecisionInputWithSystem(req.Messages, req.Decision.SystemInput)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("%w: %v", errDecisionInputUnsupported, err)
 	}
 
 	questions := make(map[string]geminiDecisionQuestion, len(req.Decision.Questions))
@@ -177,8 +169,14 @@ func (c *geminiDecisionsClient) Generate(ctx context.Context, req GenerateReques
 	if err != nil {
 		return nil, fmt.Errorf("llm: provider response read failed: %w", err)
 	}
+	if decisionEndpointMissingStatus(response.StatusCode) {
+		return nil, fmt.Errorf("%w: status %d: %s", errDecisionEndpointMissing, response.StatusCode, strings.TrimSpace(string(raw)))
+	}
 	if response.StatusCode < 200 || response.StatusCode >= 300 {
 		return nil, fmt.Errorf("llm: provider request failed with status %d: %s", response.StatusCode, strings.TrimSpace(string(raw)))
+	}
+	if !json.Valid(raw) {
+		return nil, fmt.Errorf("%w: response is not JSON", errDecisionEndpointMissing)
 	}
 
 	var decoded geminiDecisionResponse
@@ -187,7 +185,7 @@ func (c *geminiDecisionsClient) Generate(ctx context.Context, req GenerateReques
 	}
 	if decoded.PromptFeedback != nil && strings.TrimSpace(decoded.PromptFeedback.BlockReason) != "" {
 		return nil, &ContentBlockedError{
-			Provider: ProviderGeminiDecisions,
+			Provider: ProviderGemini,
 			Stage:    "prompt",
 			Reason:   strings.TrimSpace(decoded.PromptFeedback.BlockReason),
 			Message:  strings.TrimSpace(decoded.PromptFeedback.BlockReasonMessage),
@@ -249,7 +247,7 @@ func (c *geminiDecisionsClient) Generate(ctx context.Context, req GenerateReques
 		usage.TotalTokens = usage.InputTokens + usage.OutputTokens
 	}
 	return &GenerateResponse{
-		Provider:          ProviderGeminiDecisions,
+		Provider:          ProviderGemini,
 		Model:             req.Model,
 		Text:              text,
 		Usage:             usage,

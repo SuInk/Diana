@@ -68,6 +68,20 @@ func normalizeGeminiBaseURL(raw string) string {
 	return base
 }
 
+// generateDecision 按模型清单声明的 supportedGenerationMethods 选接口，见
+// decision_routing.go：只声明 createDecision 的模型（gemini-decision-1）什么请求都走
+// Decisions，要生成文字时由 Decisions 适配器报「只做判断」；同时支持两者的模型只在
+// 判断类请求时走 Decisions，上游没有这个接口就退回 generateContent。
+func (c *geminiClient) generateDecision(ctx context.Context, req GenerateRequest) (*GenerateResponse, bool, error) {
+	supported, decisionOnly := geminiDecisionSupport(c.cfg, req.Model)
+	if !decisionOnly && (!supported || !wantsDecision(req)) {
+		return nil, false, nil
+	}
+	return tryDecision(geminiDecisionsEndpoint(c.cfg.BaseURL), req.Model, decisionOnly, func() (*GenerateResponse, error) {
+		return newGeminiDecisionsClient(c.cfg, c.httpClient).Generate(ctx, req)
+	})
+}
+
 // Generate 调用 Gemini 模型生成回复。
 func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (result *GenerateResponse, resultErr error) {
 	defer func() {
@@ -76,8 +90,8 @@ func (c *geminiClient) Generate(ctx context.Context, req GenerateRequest) (resul
 		}
 	}()
 	req = req.withDefaults(c.cfg)
-	if isGeminiDecisionModel(req.Model) {
-		return newGeminiDecisionsClient(c.cfg, c.httpClient).Generate(ctx, req)
+	if resp, handled, err := c.generateDecision(ctx, req); handled {
+		return resp, err
 	}
 	req = applyContextBudget(req, c.cfg)
 	if err := validateGenerateRequest(req); err != nil {
@@ -194,19 +208,11 @@ func (c *geminiClient) Stream(ctx context.Context, req GenerateRequest) (streamE
 		}
 	}()
 	req = req.withDefaults(c.cfg)
-	if isGeminiDecisionModel(req.Model) {
-		resp, err := newGeminiDecisionsClient(c.cfg, c.httpClient).Generate(ctx, req)
+	if resp, handled, err := c.generateDecision(ctx, req); handled {
 		if err != nil {
 			return nil, err
 		}
-		out := make(chan ChatEvent, 2)
-		if resp.Text != "" {
-			out <- ChatEvent{Type: ChatEventTextDelta, Text: resp.Text}
-		}
-		usage := resp.Usage
-		out <- ChatEvent{Type: ChatEventDone, Usage: &usage, Response: resp}
-		close(out)
-		return out, nil
+		return decisionResponseEvents(resp), nil
 	}
 	req = applyContextBudget(req, c.cfg)
 	if err := validateGenerateRequest(req); err != nil {

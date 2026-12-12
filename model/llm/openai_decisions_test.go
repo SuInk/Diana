@@ -39,8 +39,8 @@ func TestOpenAIDecisionsContract(t *testing.T) {
 		io.WriteString(w, `{"model":"gpt-6-luna","answers":[{"name":"route","type":"choice","choice":"reply","confidence":0.8},{"name":"chat_in","type":"score","score":1,"confidence":0.7},{"name":"relevance","type":"predicate","probability":0.91}],"usage":{"input_tokens":1200,"input_tokens_details":{"cached_tokens":1024}}}`)
 	}))
 	defer server.Close()
-	for _, suffix := range []string{"", "/v1", "/v1/decisions"} {
-		client, err := NewClient(ProviderConfig{Provider: ProviderOpenAIDecisions, APIKey: "key", BaseURL: server.URL + suffix}, WithHTTPClient(server.Client()))
+	for _, suffix := range []string{"", "/v1"} {
+		client, err := NewClient(ProviderConfig{Provider: ProviderOpenAIResponses, APIKey: "key", BaseURL: server.URL + suffix, Model: "gpt-6-luna"}, WithHTTPClient(server.Client()))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -48,7 +48,7 @@ func TestOpenAIDecisionsContract(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if resp.Provider != ProviderOpenAIDecisions || resp.Usage.CachedInputTokens != 1024 || !strings.Contains(resp.Text, `"score":0.5`) || !strings.Contains(resp.Text, `"directed":true`) || !strings.Contains(resp.Text, `"route":"reply"`) {
+		if resp.Provider != ProviderOpenAIResponses || resp.Usage.CachedInputTokens != 1024 || !strings.Contains(resp.Text, `"score":0.5`) || !strings.Contains(resp.Text, `"directed":true`) || !strings.Contains(resp.Text, `"route":"reply"`) {
 			t.Fatalf("bad result: %+v", resp)
 		}
 	}
@@ -94,30 +94,6 @@ func TestOpenAIDecisionsErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 }
-func TestOpenAIDecisionsRegistryRoundTrip(t *testing.T) {
-	registry, err := RegistryFromDocument(ProviderRegistryDocument{Version: 1, Providers: []ProviderDefinition{{ID: "decisions", Protocol: ProtocolOpenAIDecisions, Enabled: true}}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if registry.Document().Providers[0].Protocol != ProtocolOpenAIDecisions || protocolForConfig(ProviderConfig{Provider: ProviderOpenAIDecisions}) != ProtocolOpenAIDecisions {
-		t.Fatal("protocol lost")
-	}
-}
-
-func TestOpenAIDecisionsListsOnlySupportedModel(t *testing.T) {
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/v1/models" {
-			t.Errorf("bad model path: %s", r.URL.Path)
-		}
-		io.WriteString(w, `{"data":[{"id":"gpt-6-luna"},{"id":"gpt-6.1-sol"},{"id":"text-embedding-3-small"}]}`)
-	}))
-	defer server.Close()
-	models, err := ListModels(context.Background(), ProviderConfig{Provider: ProviderOpenAIDecisions, APIKey: "key", BaseURL: server.URL + "/v1/decisions"}, WithHTTPClient(server.Client()))
-	if err != nil || len(models) != 1 || models[0].ID != "gpt-6-luna" {
-		t.Fatalf("models=%+v err=%v", models, err)
-	}
-}
-
 func TestOpenAIDecisionsInputRejectsUnsupportedEvidence(t *testing.T) {
 	for _, messages := range [][]Message{
 		nil,

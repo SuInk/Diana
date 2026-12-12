@@ -86,6 +86,9 @@ func (c *openAICompatibleClient) Generate(ctx context.Context, req GenerateReque
 		}
 	}()
 	req = req.withDefaults(c.cfg)
+	if resp, handled, err := c.generateDecision(ctx, req); handled {
+		return resp, err
+	}
 	req = applyContextBudget(req, c.cfg)
 	if err := validateGenerateRequest(req); err != nil {
 		return nil, fmt.Errorf("llm: local request validation failed: %w", err)
@@ -117,6 +120,18 @@ func (c *openAICompatibleClient) Generate(ctx context.Context, req GenerateReque
 	return response, nil
 }
 
+// generateDecision 让判断类请求在支持的模型上改走 /v1/decisions，见 decision_routing.go。
+// handled 为 false 时照常走 Responses/Chat：模型不支持、上游没有这个接口，或输入
+// Decisions 接不了。
+func (c *openAICompatibleClient) generateDecision(ctx context.Context, req GenerateRequest) (*GenerateResponse, bool, error) {
+	if !wantsDecision(req) || !openAISupportsDecisions(req.Model) {
+		return nil, false, nil
+	}
+	return tryDecision(openAIDecisionsEndpoint(c.cfg.BaseURL), req.Model, false, func() (*GenerateResponse, error) {
+		return newOpenAIDecisionsClient(c.cfg, c.httpClient).Generate(ctx, req)
+	})
+}
+
 func (c *openAICompatibleClient) generateForAPIFormat(ctx context.Context, req GenerateRequest) (*GenerateResponse, error) {
 	if c.cfg.APIFormatWithDefault() == APIFormatChatCompletions {
 		return c.generateChatCompletion(ctx, req)
@@ -131,6 +146,12 @@ func (c *openAICompatibleClient) Stream(ctx context.Context, req GenerateRequest
 			streamEvents = scopeContinuationEvents(ctx, streamEvents, continuationScope(c.cfg, req.Model))
 		}
 	}()
+	if resp, handled, err := c.generateDecision(ctx, req.withDefaults(c.cfg)); handled {
+		if err != nil {
+			return nil, err
+		}
+		return decisionResponseEvents(resp), nil
+	}
 	events, err := c.stream(ctx, req)
 	if err != nil {
 		return nil, err
