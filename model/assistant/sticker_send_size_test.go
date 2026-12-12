@@ -8,6 +8,7 @@ import (
 	"context"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/gif"
 	"image/jpeg"
 	"image/png"
@@ -66,13 +67,19 @@ func TestStickerSendSizeOnlyShrinksPastLimit(t *testing.T) {
 }
 
 func TestStickerSendPathResizesLargePNGKeepingAlpha(t *testing.T) {
-	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
+	cacheDir := t.TempDir()
+	t.Setenv("DIANA_HISTORY_MEDIA_DIR", cacheDir)
 	src := t.TempDir()
 	path, hash := writeStickerTestImage(t, src, "big.png", 161, 161)
 	original, _ := os.ReadFile(path)
 
+	// 旧版可能已经为同一原图生成了同尺寸的 PNG。
+	old := filepath.Join(cacheDir, stickerSendDirName, hash+"-160.png")
+	if err := writeAtomicMediaFile(old, original); err != nil {
+		t.Fatal(err)
+	}
 	got := stickerSendPath(path, hash, 160)
-	if got == path || !strings.HasSuffix(got, hash+"-160.png") {
+	if got == path || got == old || !strings.HasSuffix(got, hash+"-160.png") {
 		t.Fatalf("send path = %q", got)
 	}
 	file, err := os.Open(got)
@@ -130,9 +137,13 @@ func TestStickerSendPathLeavesOthersUntouched(t *testing.T) {
 	if got := stickerSendPath(filepath.Join(src, "missing.png"), "", 160); got != filepath.Join(src, "missing.png") {
 		t.Fatalf("missing sticker changed: %q", got)
 	}
-	photo, photoHash := writeStickerTestImage(t, src, "photo.jpg", 1440, 900)
+}
+
+func TestStickerSendJPEGResizesToLosslessPNG(t *testing.T) {
+	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
+	photo, photoHash := writeStickerTestImage(t, t.TempDir(), "photo.jpg", 1440, 900)
 	got := stickerSendPath(photo, photoHash, 160)
-	if !strings.HasSuffix(got, photoHash+"-160.jpg") {
+	if !strings.HasSuffix(got, photoHash+"-160.png") {
 		t.Fatalf("jpeg send path = %q", got)
 	}
 	file, err := os.Open(got)
@@ -140,12 +151,43 @@ func TestStickerSendPathLeavesOthersUntouched(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer file.Close()
-	if config, format, err := image.DecodeConfig(file); err != nil || format != "jpeg" || config.Width != 160 || config.Height != 100 {
+	if config, format, err := image.DecodeConfig(file); err != nil || format != "png" || config.Width != 160 || config.Height != 100 {
 		t.Fatalf("jpeg resized = %+v %q %v", config, format, err)
 	}
 }
 
-// QQ 官方机器人发不了表情，表情包按普通图片上传：发缩小版，聊天记录指回原图、哈希不变。
+// 只编码直接缩图的像素，不附加原图数据或做二次像素处理。
+func TestStickerResizesDirectlyWithoutPostprocessing(t *testing.T) {
+	src := image.NewNRGBA(image.Rect(0, 0, 480, 240))
+	for y := 0; y < 240; y++ {
+		for x := 0; x < 480; x++ {
+			v := uint8(180)
+			if x%15 < 4 {
+				v = 60
+			}
+			src.SetNRGBA(x, y, color.NRGBA{R: v, G: v, B: v, A: 255})
+		}
+	}
+	var original bytes.Buffer
+	if err := png.Encode(&original, src); err != nil {
+		t.Fatal(err)
+	}
+	body, err := resizeStickerForSend(original.Bytes(), 160)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := image.NewNRGBA(image.Rect(0, 0, 160, 80))
+	stickerLanczos3.Scale(want, want.Bounds(), src, src.Bounds(), draw.Src, nil)
+	var expected bytes.Buffer
+	if err := png.Encode(&expected, want); err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(body, expected.Bytes()) {
+		t.Fatal("sticker differs from the direct PNG thumbnail")
+	}
+}
+
+// 发送缩图后，聊天记录仍指回原图，哈希不变。
 func TestStickerSendVariantForQQOfficial(t *testing.T) {
 	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
 	path, hash := writeStickerTestImage(t, t.TempDir(), "big.png", 1000, 800)
@@ -171,17 +213,52 @@ func TestStickerSendVariantForQQOfficial(t *testing.T) {
 	}
 }
 
-// 缩小开关挂在表情包插件设置里，默认开。
-func TestStickerPluginQQOfficialShrinkSettingDefaultsOn(t *testing.T) {
-	for _, spec := range NewStickerPlugin().Manifest().Settings {
-		if spec.Key == stickerSettingQQOfficialShrink {
-			if spec.Type != PluginSettingTypeBool || spec.Default != true {
-				t.Fatalf("setting = %#v", spec)
-			}
-			return
-		}
+func TestQQOfficialStickerDefaultsTo150AndRespectsOverrides(t *testing.T) {
+	specs := NewStickerPlugin().Manifest().Settings
+	defaults := effectivePluginSettings(specs, nil)
+	if defaults[stickerSettingQQOfficialShrink] != true {
+		t.Fatalf("shrink default = %v", defaults[stickerSettingQQOfficialShrink])
 	}
-	t.Fatal("qq_official_shrink setting missing")
+	path, hash := writeStickerTestImage(t, t.TempDir(), "sticker.jpg", 720, 720)
+	original, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name     string
+		settings SettingValues
+		wantEdge int // 0 表示原文件
+	}{
+		{"no settings", nil, 150},
+		{"default", defaults, 150},
+		{"saved size only", SettingValues{stickerSettingQQOfficialLongEdge: 120}, 120},
+		{"off", effectivePluginSettings(specs, SettingValues{stickerSettingQQOfficialShrink: false}), 0},
+		{"saved size", effectivePluginSettings(specs, SettingValues{stickerSettingQQOfficialShrink: true, stickerSettingQQOfficialLongEdge: 160}), 160},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
+			api := newQQFakeAPI(t)
+			runtime := NewRuntime(BotConfig{Platform: PlatformQQOfficial}, api.channel(), NewPluginManager(), nil, nil, nil, nil)
+			event := MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate, UserID: "U", MessageID: "in1"}
+			tool := newDianaStickerTool(runtime, event, tc.settings)
+			if reason, err := tool.deliver(t.Context(), stickerCandidate{Path: path, Hash: hash}); err != nil || reason != "" {
+				t.Fatalf("deliver: reason=%q err=%v", reason, err)
+			}
+			if len(api.messages) != 1 || api.messages[0]["msg_type"] != float64(7) {
+				t.Fatalf("expected a single media message, got %#v", api.messages)
+			}
+			if tc.wantEdge == 0 {
+				if !bytes.Equal(api.put, original) {
+					t.Fatal("original sticker changed before upload")
+				}
+				return
+			}
+			cfg, format, err := image.DecodeConfig(bytes.NewReader(api.put))
+			if err != nil || format != "png" || cfg.Width != tc.wantEdge || cfg.Height != tc.wantEdge {
+				t.Fatalf("thumbnail = %+v %q %v", cfg, format, err)
+			}
+		})
+	}
 }
 
 // 长边可在设置里改，缓存按尺寸分开存；设成 0 不缩。

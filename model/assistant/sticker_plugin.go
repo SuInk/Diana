@@ -37,7 +37,7 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          stickerPluginID,
 		Name:        "表情包发送",
-		Version:     "0.2.10",
+		Version:     "0.2.11",
 		Description: "启用内置 Agent 后，从持久表情资产库中按关键词检索候选；当前会话和其他群聊、私聊（默认共享）各有独立配额。Agent 查看候选的名称、标签与简介后选择一张发送，显式搜索时也会把候选预览图带给支持识图的模型；本会话几小时内发过的不再给，更早发过的往后排（在别的群刚发过的也算，一天内逐渐恢复）；可选按自定标准筛掉不合适的表情包、只发某几种画风。",
 		Official:    true,
 		BuiltIn:     true,
@@ -134,14 +134,14 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 			{
 				Key:         stickerSettingQQOfficialShrink,
 				Label:       "QQ 官方机器人缩小表情包",
-				Description: "官方机器人发不了 QQ 表情，表情包只能当普通图片发、显示得很大。开启后长边超过下面尺寸的先等比缩小再发；动图不缩。默认开启。",
+				Description: "默认开启。超过长边上限的静态表情包会等比缩小再发送，小图和动图保持原样。关闭后发送原图。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},
 			{
 				Key:         stickerSettingQQOfficialLongEdge,
 				Label:       "官方机器人表情包最大长边",
-				Description: "缩小后的长边像素，只缩不放。QQ 会把 40～50 像素以下的图撑到最小尺寸，723 以上的撑满气泡。默认 160。",
+				Description: "缩图后的长边上限，默认 150 像素。数值越小，小字和细线越容易模糊。",
 				Type:        PluginSettingTypeNumber,
 				Default:     stickerSendDefaultLongEdge,
 				Min:         settingRange(50),
