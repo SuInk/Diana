@@ -26,6 +26,10 @@ type BuiltInBrowserRenderer struct {
 	// fetchers 是按搜索路由排好序的快速读取接口（TinyFish、DeepSeek）：依次试，
 	// 都失败才起本地浏览器。
 	fetchers []agent.PageFetchSource
+	// autoRenderURL 判断消息里（含引用）的链接能不能自动预读：只有链接解析里已启用的平台
+	// 才行，平台表以外的网站和没勾选的平台一律不自动读，模型要看就自己调 browser_render。
+	// 为 nil（链接解析插件没开）时不自动预读任何链接。
+	autoRenderURL func(string) bool
 	// skipCurrentURL 标记本轮已由链接解析原生接管的当前消息链接，避免再并发起一次无头浏览器预读。
 	skipCurrentURL func(string) bool
 }
@@ -67,15 +71,11 @@ func (r *Runtime) builtInBrowserRenderer(event MessageEvent) *BuiltInBrowserRend
 			}
 			downloadMedia := len(resolverSettings) == 0 || resolverSettings.Bool(resolverSettingDownloadMedia, true)
 			fetchTitle := resolverSettings.Bool(resolverSettingFetchTitle, true)
+			renderer.autoRenderURL = func(rawURL string) bool {
+				platform := resolverURLPlatform(rawURL)
+				return platform != "" && slices.Contains(enabledPlatforms, platform)
+			}
 			renderer.skipCurrentURL = func(rawURL string) bool {
-				parsed, err := url.Parse(strings.TrimSpace(rawURL))
-				if err != nil {
-					return false
-				}
-				platform, _ := platformKeyAndLabel(parsed.Hostname())
-				if platform == "" || !slices.Contains(enabledPlatforms, platform) {
-					return false
-				}
 				if isGitHubURL(rawURL) {
 					return downloadMedia || fetchTitle
 				}
@@ -115,8 +115,12 @@ func pageFetchSources(settings SettingValues) []agent.PageFetchSource {
 }
 
 func (p *BuiltInBrowserRenderer) Handle(ctx context.Context, req PluginRequest) (*PluginResponse, error) {
+	if p.autoRenderURL == nil {
+		return nil, nil
+	}
 	renderer := p.rendererFor()
 	urls := extractBrowserRenderURLsWithSkip(req, p.skipCurrentURL)
+	urls = slices.DeleteFunc(urls, func(rawURL string) bool { return !p.autoRenderURL(rawURL) })
 	if len(urls) == 0 {
 		return nil, nil
 	}

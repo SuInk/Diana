@@ -231,8 +231,12 @@ func TestHeyboxAndWeiboKnownResolverRoutingAndLogs(t *testing.T) {
 		t.Fatalf("enabled resolver URL should not also trigger browser_render: rendered=%d resp=%#v err=%v", rendered, resp, err)
 	}
 
-	// 停用链接解析插件时（例如未开启链接解析的机器人），内置浏览器照常接手并脱敏日志地址。
-	disabledRuntime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	// 关掉媒体下载时链接解析不接手，平台仍启用，内置浏览器照常接手并脱敏日志地址。
+	noMedia := enableResolverForTest(NewDefaultPluginManager())
+	if _, err := noMedia.UpdateSettings(resolverPluginID, map[string]any{resolverSettingDownloadMedia: false}); err != nil {
+		t.Fatal(err)
+	}
+	disabledRuntime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, noMedia, nil, nil, nil, nil)
 	logs := &captureAppLogs{}
 	browserWhenDisabled := disabledRuntime.builtInBrowserRenderer(cardEvent)
 	browserWhenDisabled.renderer = agent.PageRendererFunc(func(_ context.Context, raw string) (agent.RenderedPage, error) {
@@ -244,7 +248,7 @@ func TestHeyboxAndWeiboKnownResolverRoutingAndLogs(t *testing.T) {
 		Event:   MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10001", RawMessage: shareURL},
 		AppLogs: logs,
 	}); err != nil || resp == nil || rendered != 1 {
-		t.Fatalf("disabled resolver should fall back to browser_render: rendered=%d resp=%#v err=%v", rendered, resp, err)
+		t.Fatalf("resolver without media download should fall back to browser_render: rendered=%d resp=%#v err=%v", rendered, resp, err)
 	}
 	entries := logs.entriesSnapshot()
 	if len(entries) != 1 || entries[0].Target != wantCanonical || strings.Contains(entries[0].Target, "h_session_id") {

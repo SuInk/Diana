@@ -7,12 +7,33 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync/atomic"
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
 )
+
+// knownSiteBase 是通用抓取测试用的链接前缀。平台表以外的网站不再自动抓取，通用
+// 抓取只在已知平台的原生解析没接手时才走，所以测试要借一个已知平台的域名，
+// 由 knownSiteClient 把请求转到本地测试服务器。
+const knownSiteBase = "https://www.zhihu.com"
+
+func knownSiteClient(server *httptest.Server) *http.Client {
+	target, err := url.Parse(server.URL)
+	if err != nil {
+		panic(err)
+	}
+	client := server.Client()
+	base := client.Transport
+	client.Transport = roundTripFunc(func(req *http.Request) (*http.Response, error) {
+		req = req.Clone(req.Context())
+		req.URL.Scheme, req.URL.Host, req.Host = target.Scheme, target.Host, target.Host
+		return base.RoundTrip(req)
+	})
+	return client
+}
 
 // TestResolverFetchesOGMetaAfterRedirect 验证对应功能场景。
 func TestResolverFetchesOGMetaAfterRedirect(t *testing.T) {
@@ -41,8 +62,8 @@ func TestResolverFetchesOGMetaAfterRedirect(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
-	link := server.URL + "/short"
+	plugin := NewResolverPlugin(knownSiteClient(server))
+	link := knownSiteBase + "/short"
 	resp, err := plugin.Handle(context.Background(), PluginRequest{Text: "看这个 " + link})
 	if err != nil {
 		t.Fatalf("Handle() error = %v", err)
@@ -75,8 +96,8 @@ func TestResolverMarksBlockedPages(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
-	resp, err := plugin.Handle(context.Background(), PluginRequest{Text: server.URL})
+	plugin := NewResolverPlugin(knownSiteClient(server))
+	resp, err := plugin.Handle(context.Background(), PluginRequest{Text: knownSiteBase})
 	if err != nil {
 		t.Fatalf("Handle() error = %v", err)
 	}
@@ -92,7 +113,7 @@ func TestResolverBrowserFallbackWhenBlocked(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
+	plugin := NewResolverPlugin(knownSiteClient(server))
 	var gotCDPURL string
 	plugin.browserFetch = func(_ context.Context, cdpURL string, pageURL string) (agent.RenderedPage, error) {
 		gotCDPURL = cdpURL
@@ -104,7 +125,7 @@ func TestResolverBrowserFallbackWhenBlocked(t *testing.T) {
 	}
 
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
-		Text: server.URL,
+		Text: knownSiteBase,
 		Settings: SettingValues{
 			"browser_render":  true,
 			"browser_cdp_url": "http://127.0.0.1:19222",
@@ -132,14 +153,14 @@ func TestResolverBrowserFallbackRejectsBlockedPageText(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
+	plugin := NewResolverPlugin(knownSiteClient(server))
 	plugin.browserFetch = func(_ context.Context, _ string, pageURL string) (agent.RenderedPage, error) {
 		// 模拟风控页：没有标题，正文只有限制访问提示。
 		return agent.RenderedPage{URL: pageURL, Text: `{"error":{"message":"您当前请求存在异常，暂时限制本次访问。"}}`}, nil
 	}
 
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
-		Text:     server.URL,
+		Text:     knownSiteBase,
 		Settings: SettingValues{"browser_render": true},
 	})
 	if err != nil {
@@ -160,14 +181,14 @@ func TestResolverBrowserFallbackDisabledByDefault(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
+	plugin := NewResolverPlugin(knownSiteClient(server))
 	called := false
 	plugin.browserFetch = func(context.Context, string, string) (agent.RenderedPage, error) {
 		called = true
 		return agent.RenderedPage{}, nil
 	}
 
-	resp, err := plugin.Handle(context.Background(), PluginRequest{Text: server.URL})
+	resp, err := plugin.Handle(context.Background(), PluginRequest{Text: knownSiteBase})
 	if err != nil {
 		t.Fatalf("Handle() error = %v", err)
 	}
@@ -226,10 +247,10 @@ func TestResolverCacheDisabledByZeroTTL(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
+	plugin := NewResolverPlugin(knownSiteClient(server))
 	settings := SettingValues{"cache_ttl_minutes": 0}
 	for i := 0; i < 2; i++ {
-		if _, err := plugin.Handle(context.Background(), PluginRequest{Text: server.URL, Settings: settings}); err != nil {
+		if _, err := plugin.Handle(context.Background(), PluginRequest{Text: knownSiteBase, Settings: settings}); err != nil {
 			t.Fatalf("Handle() error = %v", err)
 		}
 	}
@@ -238,10 +259,10 @@ func TestResolverCacheDisabledByZeroTTL(t *testing.T) {
 	}
 
 	// 默认设置：第二次命中缓存不再请求。
-	plugin = NewResolverPlugin(server.Client())
+	plugin = NewResolverPlugin(knownSiteClient(server))
 	hits = 0
 	for i := 0; i < 2; i++ {
-		if _, err := plugin.Handle(context.Background(), PluginRequest{Text: server.URL}); err != nil {
+		if _, err := plugin.Handle(context.Background(), PluginRequest{Text: knownSiteBase}); err != nil {
 			t.Fatalf("Handle() error = %v", err)
 		}
 	}
@@ -258,9 +279,9 @@ func TestResolverSummaryLengthSetting(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
+	plugin := NewResolverPlugin(knownSiteClient(server))
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
-		Text:     server.URL,
+		Text:     knownSiteBase,
 		Settings: SettingValues{"summary_max_runes": 80},
 	})
 	if err != nil {
@@ -285,5 +306,27 @@ func TestMetaTagContentParsesAttributeOrders(t *testing.T) {
 	}
 	if got := metaTagContent(doc, "description"); got != "单引号描述" {
 		t.Fatalf("description = %q", got)
+	}
+}
+
+// 平台表以外的网站不自动抓取，连请求都不发，开着沙盒浏览器也一样。
+func TestResolverSkipsUnknownSites(t *testing.T) {
+	requested := false
+	plugin := NewResolverPlugin(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+		requested = true
+		return nil, http.ErrHandlerTimeout
+	})})
+	for _, sandboxed := range []bool{false, true} {
+		resp, err := plugin.Handle(context.Background(), PluginRequest{
+			Text:                    "看看 https://example.com/post/1",
+			Settings:                SettingValues{resolverSettingFetchTitle: true, resolverSettingDownloadMedia: true},
+			SandboxedBrowserEnabled: sandboxed,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if requested || resp != nil {
+			t.Fatalf("unknown site was fetched (sandboxed=%v): requested=%v resp=%#v", sandboxed, requested, resp)
+		}
 	}
 }

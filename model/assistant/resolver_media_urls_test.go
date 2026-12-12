@@ -47,9 +47,9 @@ func TestResolverFailedFetchStaysInContext(t *testing.T) {
 	}))
 	defer server.Close()
 
-	plugin := NewResolverPlugin(server.Client())
+	plugin := NewResolverPlugin(knownSiteClient(server))
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
-		Text:     server.URL + " 这是个啥",
+		Text:     knownSiteBase + " 这是个啥",
 		Event:    MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "10002"},
 		Settings: SettingValues{resolverSettingFetchTitle: true, resolverSettingDownloadMedia: false},
 	})

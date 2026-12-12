@@ -38,7 +38,7 @@ export const resolverDemoManifest: PluginManifest & { can_ask_agent: boolean } =
     { key: "timeout_seconds", label: "单链接抓取超时", description: "抓取单个网页标题的最长等待时间。", type: "number", default: 20, min: 2, max: 120, step: 1, unit: "秒" },
     { key: "browser_render", label: "浏览器渲染兜底", description: "直接抓取拿不到内容时，用本机 Chrome（CDP）渲染页面提取标题和摘要，可利用浏览器里的登录态；需要 Chrome 以 --remote-debugging-port 启动。", type: "bool", default: false },
     { key: "browser_cdp_url", label: "Chrome CDP 地址", description: "浏览器渲染兜底连接的 DevTools 地址。", type: "string", default: "http://127.0.0.1:9222" },
-    { key: "enabled_platforms", label: "启用平台", description: "勾选的平台会解析链接并进入模型上下文，默认启用除 GitHub 外的全部平台。关闭平台只停止解析，不清除登录凭据；凭据可提前配置并独立检测。", type: "multi_select", default: platformOptions.map(option => option.value).filter(value => value !== "github"), options: platformOptions },
+    { key: "enabled_platforms", label: "启用平台", description: "勾选的平台会解析链接并进入模型上下文，默认启用除 GitHub 外的全部平台；列表以外的网站不会自动抓取。关闭平台只停止解析，不清除登录凭据；凭据可提前配置并独立检测。", type: "multi_select", default: platformOptions.map(option => option.value).filter(value => value !== "github"), options: platformOptions },
     { key: "summary_max_runes", label: "摘要长度上限", description: "喂给模型的单条摘要最大字数。", type: "number", default: 140, min: 60, max: 400, step: 10, unit: "字" },
     { key: "cache_ttl_minutes", label: "解析缓存时长", description: "同一链接在缓存有效期内不重复抓取；0 表示关闭缓存。", type: "number", default: 10, min: 0, max: 120, step: 1, unit: "分钟" },
     { key: "user_agent", label: "抓取 User-Agent", description: "直接抓取网页时使用的 UA，留空使用内置 Chrome UA。", type: "string", default: "" },

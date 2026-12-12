@@ -793,7 +793,7 @@ func resolveBilibiliURL(ctx context.Context, raw string) string {
 	if err != nil {
 		return raw
 	}
-	if !hostMatchesDomain(parsed.Hostname(), "b23.tv", "bili2233.cn") {
+	if !hostMatchesDomain(parsed.Hostname(), bilibiliShortLinkHosts...) {
 		return raw
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodHead, raw, nil)
@@ -1629,19 +1629,19 @@ func envInt(key string, fallback int) int {
 }
 
 func isBilibiliURL(raw string) bool {
-	return urlMatchesDomain(raw, "bilibili.com", "b23.tv", "bili2233.cn")
+	return resolverURLPlatform(raw) == "bilibili"
 }
 
 func isDouyinURL(raw string) bool {
-	return urlMatchesDomain(raw, "douyin.com")
+	return resolverURLPlatform(raw) == "douyin"
 }
 
 func isXiaohongshuURL(raw string) bool {
-	return urlMatchesDomain(raw, xiaohongshuHosts...)
+	return resolverURLPlatform(raw) == "xiaohongshu"
 }
 
 func isTwitterURL(raw string) bool {
-	return urlMatchesDomain(raw, "x.com", "twitter.com")
+	return resolverURLPlatform(raw) == "x"
 }
 
 func redactURLQuery(raw string) string {

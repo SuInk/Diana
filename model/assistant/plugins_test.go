@@ -33,12 +33,12 @@ func TestResolverPlatformHostMatchingRejectsLookalikes(t *testing.T) {
 		"xiaohongshu.com.attacker.example",
 		"notdouyin.com",
 	} {
-		if isKnownResolverPlatformHost(host) {
+		if isKnownResolverPlatformURL("https://" + host + "/video/1") {
 			t.Fatalf("lookalike host %q was trusted", host)
 		}
 	}
 	for _, host := range []string{"bilibili.com", "www.bilibili.com", "m.youtube.com", "x.com", "www.xiaohongshu.com", "v.douyin.com"} {
-		if !isKnownResolverPlatformHost(host) {
+		if !isKnownResolverPlatformURL("https://" + host + "/video/1") {
 			t.Fatalf("real platform host %q was rejected", host)
 		}
 	}
@@ -253,7 +253,7 @@ func TestResolverPluginExtractsURLFromRawMessage(t *testing.T) {
 		return ""
 	}
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
-		Event: MessageEvent{RawMessage: "分享 https://example.com/post/1"},
+		Event: MessageEvent{RawMessage: "分享 https://www.zhihu.com/post/1"},
 	})
 	if err != nil {
 		t.Fatalf("Handle() error = %v", err)
@@ -1772,5 +1772,41 @@ func TestFileParserPluginFillsBudgetByWholeLinesInOrder(t *testing.T) {
 	}
 	if !strings.Contains(got, "c.txt") || !strings.Contains(got, "file_index=3") || strings.Contains(got, "第三个文件") {
 		t.Fatalf("装满后的文件只列名字并写明怎么读：%q", got)
+	}
+}
+
+// bili2233.cn 是 B 站 App 现在分享出来的短链域名。它曾只在「已知平台」判断里有、
+// 平台表里没有，结果被认成未知站点，只抓了网页标题和摘要，视频没下载。
+func TestBilibiliShortLinkHostsParseNatively(t *testing.T) {
+	for _, raw := range []string{"https://bili2233.cn/EFqfk2V", "https://b23.tv/abc", "https://www.bilibili.com/video/BV1xx411c7mD", "https://m.bilibili.com/video/BV1xx411c7mD"} {
+		if !isKnownResolverPlatformURL(raw) || !isBilibiliURL(raw) {
+			t.Fatalf("%q should be a known bilibili link", raw)
+		}
+		if key := resolverURLPlatform(raw); key != "bilibili" {
+			t.Fatalf("resolverURLPlatform(%q) = %q, want bilibili", raw, key)
+		}
+	}
+}
+
+// 已知平台判断从平台表推出来：能下媒体的平台按域名认，微博和小黑盒只认具体帖子，
+// 只抓文字的平台（知乎、GitHub）和普通网站不算。
+func TestKnownResolverPlatformURLFollowsPlatformTable(t *testing.T) {
+	cases := map[string]bool{
+		"https://youtu.be/dQw4w9WgXcQ":           true,
+		"https://x.com/user/status/1":            true,
+		"https://www.douyin.com/video/1":         true,
+		"https://www.xiaohongshu.com/explore/1":  true,
+		"https://weibo.com/1234567890/AbCdEfGhI": true,
+		"https://weibo.com/u/1234567890":         false,
+		"https://www.xiaoheihe.cn/":              false,
+		"https://github.com/SuInk/diana":         false,
+		"https://www.zhihu.com/question/1":       false,
+		"https://example.com/":                   false,
+		"ftp://www.bilibili.com/video/1":         false,
+	}
+	for raw, want := range cases {
+		if got := isKnownResolverPlatformURL(raw); got != want {
+			t.Errorf("isKnownResolverPlatformURL(%q) = %v, want %v", raw, got, want)
+		}
 	}
 }

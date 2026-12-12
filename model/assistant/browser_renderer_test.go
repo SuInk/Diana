@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -32,7 +31,7 @@ func TestDefaultPluginManagerDoesNotListBuiltInBrowserRenderer(t *testing.T) {
 
 func TestBuiltInBrowserRendererRendersQuotedURL(t *testing.T) {
 	var renderedURL string
-	plugin := newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
+	plugin := autoRenderAll(newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
 		renderedURL = rawURL
 		return agent.RenderedPage{
 			RequestedURL:    rawURL,
@@ -52,7 +51,7 @@ func TestBuiltInBrowserRendererRendersQuotedURL(t *testing.T) {
 				Text:  "即将跳转",
 			}},
 		}, nil
-	}))
+	})))
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
 		Text: "这是什么网站",
 		Event: MessageEvent{Quoted: &QuotedMessage{
@@ -75,10 +74,10 @@ func TestBuiltInBrowserRendererRendersQuotedURL(t *testing.T) {
 
 func TestBuiltInBrowserRendererSkipsAPIURLFromQuotedBotError(t *testing.T) {
 	var rendered bool
-	plugin := newBuiltInBrowserRenderer(agent.PageRendererFunc(func(context.Context, string) (agent.RenderedPage, error) {
+	plugin := autoRenderAll(newBuiltInBrowserRenderer(agent.PageRendererFunc(func(context.Context, string) (agent.RenderedPage, error) {
 		rendered = true
 		return agent.RenderedPage{}, nil
-	}))
+	})))
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
 		Text: "重试下",
 		Event: MessageEvent{
@@ -100,10 +99,10 @@ func TestBuiltInBrowserRendererSkipsAPIURLFromQuotedBotError(t *testing.T) {
 
 func TestBuiltInBrowserRendererKeepsAPIURLQuotedFromAnotherUser(t *testing.T) {
 	var renderedURL string
-	plugin := newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
+	plugin := autoRenderAll(newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
 		renderedURL = rawURL
 		return agent.RenderedPage{RequestedURL: rawURL, URL: rawURL, Sandboxed: true}, nil
-	}))
+	})))
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
 		Text: "看看这个接口",
 		Event: MessageEvent{
@@ -124,10 +123,10 @@ func TestBuiltInBrowserRendererKeepsAPIURLQuotedFromAnotherUser(t *testing.T) {
 
 func TestBuiltInBrowserRendererSkipsCurrentMediaTransportURL(t *testing.T) {
 	var rendered bool
-	plugin := newBuiltInBrowserRenderer(agent.PageRendererFunc(func(context.Context, string) (agent.RenderedPage, error) {
+	plugin := autoRenderAll(newBuiltInBrowserRenderer(agent.PageRendererFunc(func(context.Context, string) (agent.RenderedPage, error) {
 		rendered = true
 		return agent.RenderedPage{}, nil
-	}))
+	})))
 	mediaURL := "https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=image-1"
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
 		Text: "看看这张图",
@@ -149,10 +148,10 @@ func TestBuiltInBrowserRendererSkipsCurrentMediaTransportURL(t *testing.T) {
 
 func TestBuiltInBrowserRendererSkipsQuotedMediaButKeepsTextURL(t *testing.T) {
 	var rendered []string
-	plugin := newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
+	plugin := autoRenderAll(newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
 		rendered = append(rendered, rawURL)
 		return agent.RenderedPage{RequestedURL: rawURL, URL: rawURL, Sandboxed: true}, nil
-	}))
+	})))
 	mediaURL := "https://multimedia.nt.qq.com.cn/download?appid=1406&fileid=image-2"
 	pageURL := "https://example.com/guide"
 	resp, err := plugin.Handle(context.Background(), PluginRequest{
@@ -178,9 +177,9 @@ func TestBuiltInBrowserRendererSkipsQuotedMediaButKeepsTextURL(t *testing.T) {
 }
 
 func TestBuiltInBrowserRendererFailureIsSafeForUserContext(t *testing.T) {
-	plugin := newBuiltInBrowserRenderer(agent.PageRendererFunc(func(context.Context, string) (agent.RenderedPage, error) {
+	plugin := autoRenderAll(newBuiltInBrowserRenderer(agent.PageRendererFunc(func(context.Context, string) (agent.RenderedPage, error) {
 		return agent.RenderedPage{}, errors.New("open /private/example-user/secret: operation not permitted")
-	}))
+	})))
 	resp, err := plugin.Handle(context.Background(), PluginRequest{Text: "看看 https://example.com"})
 	if err != nil {
 		t.Fatal(err)
@@ -191,9 +190,9 @@ func TestBuiltInBrowserRendererFailureIsSafeForUserContext(t *testing.T) {
 }
 
 func TestBuiltInBrowserRendererProvidesAgentTool(t *testing.T) {
-	plugin := newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
+	plugin := autoRenderAll(newBuiltInBrowserRenderer(agent.PageRendererFunc(func(_ context.Context, rawURL string) (agent.RenderedPage, error) {
 		return agent.RenderedPage{RequestedURL: rawURL, URL: rawURL, Title: "ok", Sandboxed: true}, nil
-	}))
+	})))
 	tools := plugin.AgentTools()
 	if len(tools) != 1 || tools[0].Name() != "browser_render" {
 		t.Fatalf("tools = %#v", tools)
@@ -215,21 +214,43 @@ func TestBuiltInBrowserAgentToolHasNoPluginOverride(t *testing.T) {
 	}
 }
 
-func TestResolverDefersOrdinaryPageToSandboxedBrowser(t *testing.T) {
-	requested := false
-	plugin := NewResolverPlugin(&http.Client{Transport: roundTripFunc(func(_ *http.Request) (*http.Response, error) {
-		requested = true
-		return nil, errors.New("ordinary HTTP fetch should not run")
-	})})
-	resp, err := plugin.Handle(context.Background(), PluginRequest{
-		Text:                    "看看 https://example.com/app",
-		SandboxedBrowserEnabled: true,
-	})
-	if err != nil {
+// autoRenderAll 让直接构造的渲染器对任何链接都自动预读，用来单测提取和渲染本身；
+// 运行时按链接解析的平台设置决定哪些能读，见 TestBuiltInBrowserAutoRendersOnlyEnabledPlatforms。
+func autoRenderAll(p *BuiltInBrowserRenderer) *BuiltInBrowserRenderer {
+	p.autoRenderURL = func(string) bool { return true }
+	return p
+}
+
+// 平台表以外的网站和没勾选的平台都不自动预读，链接解析插件没开时什么都不预读；
+// 已启用、但链接解析没接手的平台链接（知乎没配 Cookie）照旧预读。
+func TestBuiltInBrowserAutoRendersOnlyEnabledPlatforms(t *testing.T) {
+	render := func(runtime *Runtime, text string) []string {
+		var rendered []string
+		browser := runtime.builtInBrowserRenderer(MessageEvent{Kind: EventKindGroup, GroupID: "20001"})
+		browser.renderer = agent.PageRendererFunc(func(_ context.Context, raw string) (agent.RenderedPage, error) {
+			rendered = append(rendered, raw)
+			return agent.RenderedPage{RequestedURL: raw, URL: raw, Title: "ok", Sandboxed: true}, nil
+		})
+		if _, err := browser.Handle(context.Background(), PluginRequest{Text: text, Event: MessageEvent{
+			Kind: EventKindGroup, GroupID: "20001",
+			Quoted: &QuotedMessage{RawMessage: "https://example.org/quoted"},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		return rendered
+	}
+	manager := enableResolverForTest(NewDefaultPluginManager())
+	if _, err := manager.UpdateSettings(resolverPluginID, map[string]any{"enabled_platforms": []any{"zhihu"}}); err != nil {
 		t.Fatal(err)
 	}
-	if requested || resp == nil || !resp.Handled || resp.Context != "" {
-		t.Fatalf("requested=%v resp=%#v", requested, resp)
+	enabled := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, manager, nil, nil, nil, nil)
+	got := render(enabled, "看看 https://example.com/a 和 https://weibo.com/u/1 和 https://www.zhihu.com/question/1")
+	if len(got) != 1 || got[0] != "https://www.zhihu.com/question/1" {
+		t.Fatalf("rendered = %v, want only the enabled zhihu link", got)
+	}
+	disabled := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+	if got := render(disabled, "看看 https://www.zhihu.com/question/1"); len(got) != 0 {
+		t.Fatalf("resolver off should not auto-render: %v", got)
 	}
 }
 
