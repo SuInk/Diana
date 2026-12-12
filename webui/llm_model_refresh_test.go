@@ -170,8 +170,8 @@ func TestLLMRefreshModelsButtonAddsWithoutRemoving(t *testing.T) {
 	if err := json.Unmarshal(rec.Body.Bytes(), &payload); err != nil {
 		t.Fatal(err)
 	}
-	if payload.ModelsAdded != 1 || len(payload.Profiles) != 1 || payload.Profiles[0].ModelsSyncedAt == "" {
-		t.Fatalf("payload = added %d, profiles %d", payload.ModelsAdded, len(payload.Profiles))
+	if len(payload.AddedModels) != 1 || payload.AddedModels[0] != "fresh" || len(payload.Profiles) != 1 || payload.Profiles[0].ModelsSyncedAt == "" {
+		t.Fatalf("payload = added %v, profiles %d", payload.AddedModels, len(payload.Profiles))
 	}
 	cfg := store.Profiles().Profiles[0].Config
 	if got := modelIDs(cfg.Models); len(got) != 3 || got[0] != "old" || got[1] != "fresh" || got[2] != "pinned" {

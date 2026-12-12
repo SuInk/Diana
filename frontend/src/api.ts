@@ -1789,9 +1789,9 @@ export function cloneConfigProfile(id: string): Promise<LLMConfig> {
   });
 }
 
-/** 按已保存的配置从上游拉一次模型清单，只加不删；models_added 是新增的模型数。 */
-export function refreshConfigProfileModels(id: string): Promise<LLMConfig & { models_added: number }> {
-  return requestJSON<LLMConfig & { models_added: number }>("/api/llm/config/refresh-models", {
+/** 按已保存的配置从上游拉一次模型清单，只加不删；added_models 是这次新加的模型 ID。 */
+export function refreshConfigProfileModels(id: string): Promise<LLMConfig & { added_models: string[] }> {
+  return requestJSON<LLMConfig & { added_models: string[] }>("/api/llm/config/refresh-models", {
     method: "POST",
     body: JSON.stringify({ id })
   });

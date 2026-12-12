@@ -2418,18 +2418,18 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/llm/config/refresh-models") {
     // 演示：上游多了一个新模型，只加不删。
     const id = String(body.id ?? "");
-    let added = 0;
+    const added: string[] = [];
     const profiles = (llmConfig.profiles ?? []).map((profile) => {
       if (profile.id !== id) return profile;
       const models = [...(profile.models ?? [])];
       if (!models.some((model) => model.id === "gpt-6.2-sol-preview")) {
         models.push({ id: "gpt-6.2-sol-preview", input_modalities: ["text", "image"], output_modalities: ["text"], context_window_tokens: 1_050_000 });
-        added = 1;
+        added.push("gpt-6.2-sol-preview");
       }
       return { ...profile, models, models_synced_at: new Date().toISOString() };
     });
     llmConfig = { ...llmConfig, profiles };
-    return json({ ...llmConfig, models_added: added });
+    return json({ ...llmConfig, added_models: added });
   }
   const llmAction = path.match(/^\/api\/llm\/config\/(activate|clone|delete|reorder)$/)?.[1];
   if (llmAction) return json(mutateLLM(llmAction, body));
