@@ -13,6 +13,12 @@ import (
 const emojiSemanticsGroup = "emoji_semantics"
 const emojiSemanticsLimit = 32
 
+// emojiSemanticsMinVersion: only emoji from Emoji 15.0 (2022) on get their
+// standard name inline. Older ones are well represented in training data and
+// read as tone; spelling out a literal name like 😰 → 冷汗 makes the model
+// answer the picture word for word ("怎么突然冒冷汗") instead of the mood.
+const emojiSemanticsMinVersion = 15.0
+
 var emojiTextURL = regexp.MustCompile("https?://[^\\s<>\"）]+")
 
 func withEmojiSemanticsRun(run llmProviderRunFunc) llmProviderRunFunc {
@@ -60,6 +66,9 @@ func annotateEmojiText(text string) string {
 	sort.SliceStable(names, func(i, j int) bool { return len(names[i].Emoji) > len(names[j].Emoji) })
 	replacements := make([]string, 0, len(names)*4)
 	for _, name := range names {
+		if name.Version < emojiSemanticsMinVersion {
+			continue
+		}
 		label := name.English
 		if name.Chinese != "" {
 			label = name.Chinese + " / " + label
@@ -68,6 +77,9 @@ func annotateEmojiText(text string) string {
 		label = strings.NewReplacer("\\", "", "\"", "’", "\n", " ").Replace(label)
 		annotated := name.Emoji + "（表情名称：" + label + "）"
 		replacements = append(replacements, annotated, annotated, name.Emoji, annotated)
+	}
+	if len(replacements) == 0 {
+		return text
 	}
 	replacer := strings.NewReplacer(replacements...)
 	var out strings.Builder

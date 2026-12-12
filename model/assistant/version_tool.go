@@ -80,8 +80,7 @@ type BuildInfo struct {
 	// StartedAt 是本次进程启动时间。
 	StartedAt time.Time
 	// RepositoryURL 是这个部署跟随的开源仓库地址（源码部署取 git 远端，其余是官方
-	// 仓库）。启动时定下来，不跟更新检查走：它既要进 version 的结果，也要写进主聊天
-	// 的 <identity>，更新检查失败时也得有。
+	// 仓库）。启动时定下来，不跟更新检查走：更新检查失败时 version 也得能给出地址。
 	RepositoryURL string
 }
 

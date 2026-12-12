@@ -10,10 +10,10 @@ import (
 
 const testRepositoryURL = "https://github.com/SuInk/Diana"
 
-// 生产 2026-12-10：被叫去「给 Diana 点 star」回「我哪来的 repo」，发出链接后下一轮
-// 又改口说链接是编的、自己是闭源的。项目地址对所有人公开时直接写进 <identity>，
-// 不同发言者看到的 head 仍一字不差。
-func TestChatGatewayIdentityCarriesRepositoryURL(t *testing.T) {
+// 主聊天 head 不再有 <identity> 段：名字和触发词并进 <rules>，项目仓库地址不写，
+// 要的时候用 version 查。单独一段身份事实会让模型把自己往开源程序上想，和人设抢
+// 自我认知。head 仍对同群所有发言者一字不差。
+func TestChatGatewayHeadHasNameRuleWithoutRepository(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Name = "Diana"
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -26,30 +26,13 @@ func TestChatGatewayIdentityCarriesRepositoryURL(t *testing.T) {
 	if headMember != headOwner {
 		t.Fatalf("head 随发言者变化，前缀缓存会失效:\nA=%q\nB=%q", headMember, headOwner)
 	}
-	start := strings.Index(headMember, "<identity>")
-	end := strings.Index(headMember, "</identity>")
-	if start < 0 || end < start {
-		t.Fatalf("head 缺 <identity>: %q", headMember)
+	if strings.Contains(headMember, "<identity>") || strings.Contains(headMember, testRepositoryURL) {
+		t.Fatalf("head 不该再有 <identity> 或项目地址: %q", headMember)
 	}
-	identity := headMember[start:end]
-	if !strings.Contains(identity, `名字："Diana"`) || !strings.Contains(identity, testRepositoryURL) {
-		t.Fatalf("<identity> 没带上名字和项目地址: %q", identity)
-	}
-}
-
-// 仅主人可见时 head 里不放地址（head 对群里所有人相同），主人照样能用 version 查。
-func TestChatGatewayIdentityOmitsRepositoryURLWhenOwnerOnly(t *testing.T) {
-	cfg := DefaultBotConfig()
-	cfg.Name = "Diana"
-	cfg.RepositoryDisclosure = RepositoryDisclosureOwner
-	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	rt.SetBuildInfo(BuildInfo{Version: "v1.0.0", RepositoryURL: testRepositoryURL})
-
-	for _, relationship := range []RelationshipPolicy{{}, {Owner: true}} {
-		head, _ := rt.chatGatewaySystemPromptParts(MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001"}, nil, cfg, relationship)
-		if strings.Contains(head, testRepositoryURL) {
-			t.Fatalf("仅主人可见时 head 泄露了项目地址: %q", head)
-		}
+	start := strings.Index(headMember, "<rules>")
+	end := strings.Index(headMember, "</rules>")
+	if start < 0 || end < start || !strings.Contains(headMember[start:end], `你叫 "Diana"`) {
+		t.Fatalf("<rules> 没带上名字: %q", headMember)
 	}
 }
 

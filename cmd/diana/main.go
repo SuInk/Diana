@@ -598,7 +598,7 @@ func main() {
 		Version:   runtimeVersion,
 		BuildType: version.BuildType(buildVersion),
 		StartedAt: time.Now(),
-		// 仓库地址启动时定一次：主聊天的 <identity> 每轮都要用，不能每轮去问 git。
+		// 仓库地址启动时定一次，version 每次查都用，不能每次去问 git。
 		RepositoryURL: systemHandler.RepositoryURL(ctx),
 	})
 	botRuntime.SetRepositoryIssueDraftStore(sqliteStore)
