@@ -1163,6 +1163,31 @@ func (r *Runtime) stickerTagStore() StickerTagStore {
 	return tagStore
 }
 
+func (r *Runtime) stickerGistStore() StickerGistStore {
+	r.mu.RLock()
+	store := r.messageStore
+	r.mu.RUnlock()
+	gistStore, _ := store.(StickerGistStore)
+	return gistStore
+}
+
+// stickerGist 取这张表情包标注过的简介，取不到返回空。
+func (r *Runtime) stickerGist(ctx context.Context, hash string) string {
+	store := r.stickerGistStore()
+	if store == nil || hash == "" {
+		return ""
+	}
+	gist, found, err := store.GetStickerGist(ctx, hash)
+	if err != nil {
+		log.Printf("diana sticker gist load failed: %v", err)
+		return ""
+	}
+	if !found {
+		return ""
+	}
+	return gist
+}
+
 func (r *Runtime) saveStickerTags(hash, gist string, tags []string, category string) {
 	store := r.stickerTagStore()
 	if store == nil || hash == "" {
