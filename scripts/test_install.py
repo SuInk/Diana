@@ -96,7 +96,7 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(result.stdout, 'system')
 
     def test_persistent_path_is_idempotent(self):
-        setup = section('ensure_command_dir_on_path() {', '\nif [ -f "$install_dir/uninstall.sh" ]')
+        setup = section('ensure_command_dir_on_path() {', '\n# `diana` 命令入口')
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             for shell, rc in [('zsh', '.zshrc'), ('bash', '.bashrc'),
@@ -108,6 +108,31 @@ class InstallerTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 text = (root / rc).read_text()
                 self.assertEqual(text.count('$HOME/.local/bin'), 1)
+
+
+    def test_package_selection_prefers_program_and_falls_back_to_archive(self):
+        # 清单里有程序本身就下它；旧版本只有 tar.gz 时退回完整包，安装名照清单取。
+        selection = section('manifest_value() {', 'case "$expected" in')
+        program = '{"asset":"diana-linux-amd64","sha256":"%s","format":"exe","install_as":"diana"}' % ('b' * 64)
+        archive = '{"asset":"diana-linux-amd64.tar.gz","sha256":"%s","format":"tar.gz","install_as":"diana-webui"}' % ('a' * 64)
+        cases = [
+            ('linux', [archive, program], 'program diana-linux-amd64 ' + 'b' * 64 + ' diana'),
+            ('linux', [archive], 'tar.gz diana-linux-amd64.tar.gz ' + 'a' * 64 + ' diana-webui'),
+            ('macos', [archive.replace('linux', 'macos'), program.replace('linux', 'macos')],
+             'program diana-macos-amd64 ' + 'b' * 64 + ' diana'),
+        ]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for package_os, packages, want in cases:
+                manifest = root / 'latest.json'
+                manifest.write_text('{"releases":[{"packages":[' + ',\n '.join(packages) + ']}]}')
+                result = self.run_shell(
+                    'need_command() { :; }\nbinary_name=diana\n' + selection +
+                    'printf "%s %s %s %s" "$package_format" "$archive_name" "$expected" "$binary_name"',
+                    root, manifest_path=str(manifest), package_os=package_os,
+                    package_name='diana-%s-amd64' % package_os, temp_dir=str(root))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(result.stdout, want)
 
 
 if __name__ == '__main__':

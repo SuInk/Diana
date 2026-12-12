@@ -92,8 +92,18 @@ func TestReleaseWorkflowPublishesOnlyCompletePackages(t *testing.T) {
 		t.Error("packages must not ship a second platform-suffixed binary")
 	}
 
-	if !strings.Contains(manifestScript, "for file in diana-*.tar.gz diana-windows-*.exe; do") {
-		t.Fatal("update rules must cover only the platform downloads")
+	// macOS、Linux、Termux 发程序本身；过渡期的 tar.gz 规则必须排在前面，v0.9.19 及更早的
+	// 更新器只取第一条，新更新器取最后一条。
+	for _, binary := range []string{"diana-linux-amd64", "diana-linux-arm64", "diana-android-arm64", "diana-macos-amd64", "diana-macos-arm64"} {
+		if !matches(uploadPatterns, "dist/"+binary) || !matches(publishPatterns, "release/"+binary) {
+			t.Errorf("bare program %s is not published", binary)
+		}
+	}
+	if !strings.Contains(buildScript, `cp "${package_dir}/diana" "dist/${package_name}"`) {
+		t.Error("macOS, Linux and Termux builds must publish the program itself")
+	}
+	if !strings.Contains(manifestScript, "for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64; do") {
+		t.Fatal("update rules must cover only the platform downloads, legacy tar.gz before the bare programs")
 	}
 	for _, fragment := range []string{
 		`install_as=diana.exe`,

@@ -69,13 +69,18 @@
 
       <section class="section searchable" id="manual-release">
         <div class="section-heading"><p class="eyebrow">Alternative</p><h2>Install a full release archive by hand</h2></div>
-        <p>For offline environments or where changes need manual approval, download the file for your platform and check its SHA-256 against the same release's <code>latest.json</code> or the digest shown on the Releases page. Windows gets a single <code>diana-windows-amd64.exe</code>: put it in a folder of its own and double-click it. macOS, Linux and Android Termux get a <code>.tar.gz</code> archive with the program and its launch scripts. The WebUI is built into the program, so there is no separate WebUI deployment and no Node.js to install.</p>
-        <pre><code># macOS Apple Silicon example
-shasum -a 256 diana-macos-arm64.tar.gz
-tar -xzf diana-macos-arm64.tar.gz
-cd diana-macos-arm64
-./run.sh</code></pre>
-        <div class="callout"><strong>First migration from an older release</strong><p>Windows now ships an .exe. For a transition period releases still carry the <code>diana-windows-amd64.zip</code> and <code>SHA256SUMS</code> that older consoles need, so consoles from v0.8.91 on can still update from the WebUI. v0.8.90 and earlier only recognize <code>diana-…</code> archives; rerun the one-click installer above or install the download by hand the first time.</p></div>
+        <p>For offline environments or where changes need manual approval, download the file for your platform and check its SHA-256 against the same release's <code>latest.json</code> or the digest shown on the Releases page. Every platform gets a single program (<code>diana-windows-amd64.exe</code>, <code>diana-macos-arm64</code>, <code>diana-linux-amd64</code> and so on): put it in a folder of its own and run it from there, after <code>chmod +x</code> on macOS, Linux and Termux; data goes in the <code>data</code> folder beside it. On macOS, remove the quarantine flag from a browser download with <code>xattr -d com.apple.quarantine</code> first. The WebUI is built into the program, so there is no separate WebUI deployment and no Node.js to install.</p>
+        <pre><code># Linux x64 example
+sha256sum diana-linux-amd64
+chmod +x diana-linux-amd64
+./diana-linux-amd64
+
+# macOS Apple Silicon example
+shasum -a 256 diana-macos-arm64
+xattr -d com.apple.quarantine diana-macos-arm64 2>/dev/null || true
+chmod +x diana-macos-arm64
+./diana-macos-arm64</code></pre>
+        <div class="callout"><strong>First migration from an older release</strong><p>Windows now ships an .exe. For a transition period releases still carry the <code>diana-windows-amd64.zip</code> and <code>SHA256SUMS</code> that older consoles need, so consoles from v0.8.91 on can still update from the WebUI. v0.8.90 and earlier only recognize <code>diana-…</code> archives; rerun the one-click installer above or install the download by hand the first time. macOS, Linux and Termux now ship a single program; for a transition period releases still carry their <code>.tar.gz</code>, so older consoles keep updating from the WebUI with it and switch to the single program once updated.</p></div>
       </section>
 
       <section class="section searchable" id="docker">

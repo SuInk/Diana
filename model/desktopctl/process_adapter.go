@@ -6,16 +6,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/binary"
-	"encoding/json"
-	"fmt"
-	"io"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strconv"
-	"strings"
 	"time"
 )
 
@@ -23,12 +14,11 @@ import (
 // versions bound to a captured scene and post-action evidence. Writes need no
 // human confirmation; the agent must look first, and a changed scene rejects
 // the action so it observes again.
-// The executor behind it is a desktopBackend — the native macOS helper or
-// cua-driver — whose path is operator configuration, never a model parameter.
+// The executor behind it is a desktopBackend (cua-driver), whose path is
+// operator configuration, never a model parameter.
 type ProcessAdapter struct {
 	backend      desktopBackend
 	path         string
-	gate         chan struct{}
 	sequence     chan struct{}
 	observations map[int64]processObservation
 }
@@ -49,17 +39,7 @@ type desktopBackend interface {
 }
 
 func newProcessAdapter(backend desktopBackend, path string) *ProcessAdapter {
-	return &ProcessAdapter{backend: backend, path: path, gate: make(chan struct{}, 1), sequence: make(chan struct{}, 1), observations: map[int64]processObservation{}}
-}
-
-// NewProcessAdapter drives the native macOS helper (desktopctl-helper).
-func NewProcessAdapter(path string) (*ProcessAdapter, error) {
-	if err := checkExecutable(path, "desktop helper"); err != nil {
-		return nil, err
-	}
-	a := newProcessAdapter(nil, path)
-	a.backend = helperBackend{adapter: a}
-	return a, nil
+	return &ProcessAdapter{backend: backend, path: path, sequence: make(chan struct{}, 1), observations: map[int64]processObservation{}}
 }
 
 // NewCUADriverAdapter drives trycua's cua-driver over MCP stdio.
@@ -71,172 +51,13 @@ func NewCUADriverAdapter(path string) (*ProcessAdapter, error) {
 	return newProcessAdapter(backend, path), nil
 }
 
-// Close stops a long-lived executor process; the native helper has none.
+// Close stops the long-lived executor process.
 func (a *ProcessAdapter) Close() {
 	if closer, ok := a.backend.(interface{ close() }); ok {
 		closer.close()
 	}
 }
 
-func checkExecutable(path, label string) error {
-	if !filepath.IsAbs(path) {
-		return fmt.Errorf("%s requires an absolute path", label)
-	}
-	info, err := os.Stat(path)
-	if err != nil {
-		return err
-	}
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0111 == 0 {
-		return fmt.Errorf("%s is not executable", label)
-	}
-	return nil
-}
-
-// helperBackend speaks the native helper's argv/stdout protocol.
-type helperBackend struct{ adapter *ProcessAdapter }
-
-func (h helperBackend) listWindows(ctx context.Context) ([]WindowInfo, error) {
-	raw, err := h.adapter.run(ctx, "", "", "list")
-	if err != nil {
-		return nil, err
-	}
-	var p WindowsPayload
-	if err = json.Unmarshal(raw, &p); err != nil {
-		return nil, commandError(CodeHelper, "helper 返回了无效窗口清单")
-	}
-	return p.Windows, nil
-}
-
-func (h helperBackend) capture(ctx context.Context, id, bundle string) (ScreenshotPayload, error) {
-	raw, err := h.adapter.run(ctx, "", bundle, "screenshot", id)
-	if err != nil {
-		return ScreenshotPayload{}, err
-	}
-	if len(raw) < 8 || !bytes.Equal(raw[:8], []byte{137, 80, 78, 71, 13, 10, 26, 10}) {
-		return ScreenshotPayload{}, commandError(CodeHelper, "helper 没有返回 PNG")
-	}
-	return ScreenshotPayload{WindowID: id, BundleID: bundle, Mime: "image/png", Data: base64.StdEncoding.EncodeToString(raw)}, nil
-}
-
-func (h helperBackend) elements(ctx context.Context, id, bundle string) (ElementsPayload, error) {
-	raw, err := h.adapter.run(ctx, "", bundle, "elements", id)
-	if err != nil {
-		return ElementsPayload{}, err
-	}
-	var p ElementsPayload
-	if json.Unmarshal(raw, &p) != nil {
-		return p, commandError(CodeHelper, "helper 返回了无效元素清单")
-	}
-	return p, nil
-}
-
-func (h helperBackend) dispatch(ctx context.Context, c Command, element *Element) (ActionResult, error) {
-	var input string
-	var args []string
-	switch c.Op {
-	case OpWindowClick:
-		if element != nil {
-			input, args = string(rawJSON(*element)), []string{"element-click", c.WindowID, c.ElementID}
-		} else {
-			if c.X == nil || c.Y == nil {
-				return ActionResult{}, commandError(CodeBadRequest, "点击需要坐标")
-			}
-			args = []string{"click", c.WindowID, strconv.FormatFloat(*c.X, 'f', -1, 64), strconv.FormatFloat(*c.Y, 'f', -1, 64), c.Button}
-		}
-	case OpWindowType:
-		input, args = c.Text, []string{"type", c.WindowID, "--stdin"}
-	case OpWindowKey:
-		args = []string{"key", c.WindowID, c.Key}
-	case OpWindowScroll:
-		if c.X == nil || c.Y == nil {
-			return ActionResult{}, commandError(CodeBadRequest, "滚动需要窗口内 x/y")
-		}
-		args = []string{"scroll", c.WindowID, strconv.FormatFloat(*c.X, 'f', -1, 64), strconv.FormatFloat(*c.Y, 'f', -1, 64), strconv.Itoa(c.DeltaX), strconv.Itoa(c.DeltaY)}
-	default:
-		return ActionResult{}, commandError(CodeUnsupportedOp, "helper 不支持指令：%s", c.Op)
-	}
-	raw, err := h.adapter.run(ctx, input, c.ExpectedBundleID, args...)
-	if err != nil {
-		return ActionResult{}, err
-	}
-	var result ActionResult
-	if json.Unmarshal(raw, &result) != nil || !result.OK {
-		return ActionResult{}, commandError(CodeHelper, "helper 返回了无效操作回执")
-	}
-	return result, nil
-}
-
-func (h helperBackend) permissions(ctx context.Context) (Permissions, error) {
-	return h.permissionCommand(ctx, "permissions")
-}
-
-func (h helperBackend) requestPermissions(ctx context.Context) (Permissions, error) {
-	return h.permissionCommand(ctx, "request-permissions")
-}
-
-func (h helperBackend) permissionCommand(ctx context.Context, command string) (Permissions, error) {
-	raw, err := h.adapter.run(ctx, "", "", command)
-	if err != nil {
-		return Permissions{}, err
-	}
-	var p Permissions
-	if json.Unmarshal(raw, &p) != nil {
-		return p, commandError(CodeHelper, "helper 权限回执无效")
-	}
-	return p, nil
-}
-
-type boundedOutput struct {
-	buffer bytes.Buffer
-	limit  int
-}
-
-func (b *boundedOutput) Len() int       { return b.buffer.Len() }
-func (b *boundedOutput) String() string { return b.buffer.String() }
-func (b *boundedOutput) Bytes() []byte  { return b.buffer.Bytes() }
-
-func (b *boundedOutput) Write(p []byte) (int, error) {
-	if len(p) > b.limit-b.Len() {
-		return 0, fmt.Errorf("desktop helper output exceeds limit")
-	}
-	return b.buffer.Write(p)
-}
-func (a *ProcessAdapter) run(ctx context.Context, input string, bundle string, args ...string) ([]byte, error) {
-	select {
-	case a.gate <- struct{}{}:
-		defer func() { <-a.gate }()
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-	cmd := exec.CommandContext(ctx, a.path, args...)
-	cmd.WaitDelay = time.Second
-	cmd.Stdin = strings.NewReader(input)
-	cmd.Env = append(os.Environ(), "DIANA_TARGET_BUNDLE="+bundle)
-	out := &boundedOutput{limit: 32 << 20}
-	errout := &boundedOutput{limit: 16 << 10}
-	cmd.Stdout = out
-	cmd.Stderr = errout
-	if err := cmd.Run(); err != nil {
-		if ctx.Err() != nil {
-			return nil, ctx.Err()
-		}
-		msg := strings.TrimSpace(errout.String())
-		code, _, _ := strings.Cut(msg, ":")
-		switch code {
-		case CodePermissionDenied, CodeWindowUnknown, CodeBadRequest, CodeUnsupportedOp, CodeTakeover, CodeStaleObservation:
-		default:
-			code = CodeHelper
-		}
-		if msg == "" {
-			msg = "桌面 helper 执行失败"
-		}
-		return nil, commandError(code, "%s", msg)
-	}
-	return out.Bytes(), nil
-}
 func (a *ProcessAdapter) ListWindows(ctx context.Context) ([]WindowInfo, error) {
 	return a.backend.listWindows(ctx)
 }
@@ -323,8 +144,6 @@ func (a *ProcessAdapter) action(ctx context.Context, c Command, op string) (Acti
 	}
 	return result, nil
 }
-
-var _ io.Writer = (*boundedOutput)(nil)
 
 type processObservation struct {
 	window, bundle string

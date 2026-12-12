@@ -83,7 +83,7 @@ func TestConsoleConfigTurnsOnDesktopControlFromChat(t *testing.T) {
 	bots := NewBotHandler(ctx, struct{ BotRuntime }{r})
 	registry := desktopctl.NewRegistry(ctx, nil)
 	hub := desktopctl.NewHub(registry)
-	local := desktopctl.NewLocalService(hub, "")
+	local := desktopctl.NewLocalService(hub)
 	defer local.Close()
 	m := NewConsoleConfigManager(bots, nil, nil, nil, nil, nil)
 	m.SetSwitchHandlers(ConsoleSwitchHandlers{DesktopControl: NewDesktopControlHandler(registry, hub, local, desktopctl.NewJobManager(ctx, nil))})

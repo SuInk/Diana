@@ -98,6 +98,13 @@ func (u *ReleasePackageUpdater) resolvePackage(release ReleasePackage) (resolved
 	return rule, nil
 }
 
+// SupportedPackageFormat 说明这个更新器认不认得清单里的包格式。同一平台在清单里
+// 可以列好几条规则：旧更新器只取第一条，新更新器取最后一条认得的，换格式时旧包
+// 排前面、新包排后面，两边都能升级。
+func SupportedPackageFormat(format string) bool {
+	return format == "exe" || format == "tar.gz"
+}
+
 func (u *ReleasePackageUpdater) resolvePackageFormat(release ReleasePackage) (resolvedReleasePackage, error) {
 	assetName := release.Archive.Name
 	if release.Format == "" {
@@ -600,9 +607,13 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 	}
 	var stagedExecutable string
 	if rule.format == "exe" {
-		// 发布的就是程序本身，没有包可解，改名放进暂存目录即可。
+		// 发布的就是程序本身，没有包可解，改名放进暂存目录即可。下载落盘是 0600，
+		// Linux、Termux 上要补执行位，不然新程序起不来。
 		stagedExecutable = filepath.Join(extractRoot, releaseInstallName(rule.installAs, u.binaryName))
 		if err := os.Rename(archivePath, stagedExecutable); err != nil {
+			return Result{}, err
+		}
+		if err := os.Chmod(stagedExecutable, 0o755); err != nil {
 			return Result{}, err
 		}
 	} else {
@@ -662,11 +673,7 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		plan.Launchers = launchers
 	}
 	// uninstall.sh 跟着包走：程序改名后，旧的卸载脚本不认识新名字。
-	optionalNames := []string{"run.sh", "uninstall.sh", "README.txt"}
-	if runtime.GOOS == "darwin" {
-		optionalNames = append(optionalNames, "desktopctl-helper")
-	}
-	for _, name := range optionalNames {
+	for _, name := range []string{"run.sh", "uninstall.sh", "README.txt"} {
 		if regularFileExists(filepath.Join(packageRoot, name)) {
 			plan.OptionalFiles = append(plan.OptionalFiles, releaseApplyFile{
 				Target: filepath.Join(u.installRoot, name),

@@ -147,7 +147,7 @@ type cuaDriverResult struct {
 }
 
 // cuaDriverToolError maps the driver's refusals onto Diana's protocol codes so
-// callers keep explaining failures the same way as with the native helper.
+// callers explain failures with Diana's own codes.
 func cuaDriverToolError(name string, result cuaDriverResult) error {
 	var payload struct {
 		Error   any    `json:"error"`

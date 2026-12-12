@@ -49,6 +49,26 @@ func TestReleasePackagePrefersManifestRuleOverNamingConvention(t *testing.T) {
 	}
 }
 
+func TestPlatformPackageRuleTakesLastSupportedRule(t *testing.T) {
+	// 换格式的过渡期清单里同一平台列两条：旧更新器取第一条 tar.gz，新更新器取后面的
+	// 程序本身；排在最后但格式不认得的规则跳过。
+	rules := []ReleasePackageRule{
+		{OS: "linux", Arch: "amd64", Asset: "diana-linux-amd64.tar.gz", Format: "tar.gz"},
+		{OS: "darwin", Arch: "arm64", Asset: "diana-macos-arm64.tar.gz", Format: "tar.gz"},
+		{OS: "linux", Arch: "amd64", Asset: "diana-linux-amd64", Format: "exe"},
+		{OS: "linux", Arch: "amd64", Asset: "diana-linux-amd64.zst", Format: "zst"},
+	}
+	if rule, ok := platformPackageRule(rules, "linux", "amd64"); !ok || rule.Asset != "diana-linux-amd64" {
+		t.Fatalf("linux rule = %#v, %v", rule, ok)
+	}
+	if rule, ok := platformPackageRule(rules, "darwin", "arm64"); !ok || rule.Asset != "diana-macos-arm64.tar.gz" {
+		t.Fatalf("darwin rule = %#v, %v", rule, ok)
+	}
+	if _, ok := platformPackageRule(rules, "windows", "amd64"); ok {
+		t.Fatal("windows has no rule")
+	}
+}
+
 func TestReleasePackageReadsPublishedManifestForAPIReleases(t *testing.T) {
 	var fetches atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

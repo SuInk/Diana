@@ -285,7 +285,6 @@ if [ -e "$install_dir/config.yaml" ] && { [ ! -r "$install_dir/config.yaml" ] ||
 fi
 
 need_command curl
-need_command tar
 need_command awk
 need_command mktemp
 need_command sed
@@ -364,10 +363,8 @@ fi
 package_name="diana-$package_os-$arch"
 compat_binary_name="diana-webui-$os-$arch"
 binary_name="diana"
-archive_name="$package_name.tar.gz"
 base_url="https://github.com/$repo/releases/download/$version"
 temp_dir=$(mktemp -d "${TMPDIR:-/tmp}/diana-install.XXXXXX")
-archive_path="$temp_dir/$archive_name"
 manifest_path="$temp_dir/latest.json"
 stage_dir="$temp_dir/stage"
 
@@ -378,12 +375,26 @@ trap cleanup EXIT HUP INT TERM
 
 download "Download → latest.json" "$base_url/latest.json" "$manifest_path"
 
-# 摘要和安装文件名写在 latest.json 的 packages 里。不依赖 jq：去掉空白后按 } 切成对象，
-# 找 asset 是本平台包的那一个，取它的 sha256 与 install_as。
-expected=$(tr -d ' \t\r\n' <"$manifest_path" |
-  awk -v RS='}' -v key="\"asset\":\"$archive_name\"" 'index($0, key) && match($0, /"sha256":"[0-9a-fA-F]*"/) { print substr($0, RSTART + 10, RLENGTH - 11); exit }')
-manifest_install_as=$(tr -d ' \t\r\n' <"$manifest_path" |
-  awk -v RS='}' -v key="\"asset\":\"$archive_name\"" 'index($0, key) && match($0, /"install_as":"[^"]*"/) { print substr($0, RSTART + 14, RLENGTH - 15); exit }')
+# 摘要和安装文件名写在 latest.json 的 packages 里。不依赖 jq：去掉空白后按 } 切成
+# 对象，找 asset 是给定文件的那一个，取它的某个字段（sha256、install_as）。
+manifest_value() {
+  tr -d ' \t\r\n' <"$manifest_path" |
+    awk -v RS='}' -v key="\"asset\":\"$1\"" -v field="\"$2\":\"" 'index($0, key) && (start = index($0, field)) { rest = substr($0, start + length(field)); print substr(rest, 1, index(rest, "\"") - 1); exit }'
+}
+
+# 发的是程序本身；还没发程序本身的旧版本（这个脚本总从 main 取，--version 也能
+# 指定旧版本）用 tar.gz 完整包。
+package_format=tar.gz
+archive_name="$package_name.tar.gz"
+expected=$(manifest_value "$package_name" sha256)
+if [ -n "$expected" ]; then
+  package_format=program
+  archive_name="$package_name"
+fi
+[ "$package_format" = program ] || expected=$(manifest_value "$archive_name" sha256)
+[ "$package_format" = program ] || need_command tar
+archive_path="$temp_dir/$archive_name"
+manifest_install_as=$(manifest_value "$archive_name" install_as)
 case "$manifest_install_as" in
   ""|*/*|*\\*|.|..) ;;
   *) binary_name="$manifest_install_as" ;;
@@ -405,9 +416,22 @@ fi
 [ "$actual" = "$expected" ] || fail "SHA-256 verification failed for $archive_name"
 info "SHA-256 verified"
 
-mkdir -p "$stage_dir"
-tar -xzf "$archive_path" -C "$stage_dir"
 package_dir="$stage_dir/$package_name"
+mkdir -p "$stage_dir"
+if [ "$package_format" = program ]; then
+  # 只有一个程序：改名放好，补上完整包里那份 run.sh。卸载脚本编在程序里。
+  mkdir -p "$package_dir"
+  mv "$archive_path" "$package_dir/$binary_name"
+  chmod +x "$package_dir/$binary_name"
+  printf '%s\n' \
+    '#!/usr/bin/env sh' \
+    'set -eu' \
+    'SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)' \
+    'export PORT="${PORT:-18080}"' \
+    "exec \"\$SCRIPT_DIR/$binary_name\" \"\$@\"" >"$package_dir/run.sh"
+else
+  tar -xzf "$archive_path" -C "$stage_dir"
+fi
 [ -x "$package_dir/$binary_name" ] || fail "release package does not contain $binary_name"
 
 legacy_install_dir="$service_home/.local/share/diana"
@@ -564,21 +588,21 @@ ensure_command_dir_on_path() {
   fi
 }
 
-if [ -f "$install_dir/uninstall.sh" ]; then
-  # 显式系统安装使用全局命令入口；默认使用当前用户的命令目录。
-  if [ "$install_scope" = "system" ]; then
-    command_dir="/usr/local/bin"
-  elif [ "$is_termux" = true ]; then
-    # $PREFIX/bin 本来就在 Termux 的 PATH 里，装完当前终端就能直接敲 diana。
-    command_dir="$PREFIX/bin"
-  else
-    command_dir="$HOME/.local/bin"
-  fi
-  mkdir -p "$command_dir"
-  ln -sfn "$install_dir/$binary_name" "$command_dir/diana"
-  if [ "$install_scope" != "system" ] && [ "$is_termux" != true ]; then
-    ensure_command_dir_on_path
-  fi
+# `diana` 命令入口。卸载走 `diana uninstall`：程序本身带着卸载脚本，Linux、Termux
+# 的安装目录里不再有 uninstall.sh。显式系统安装使用全局命令入口；默认使用当前
+# 用户的命令目录。
+if [ "$install_scope" = "system" ]; then
+  command_dir="/usr/local/bin"
+elif [ "$is_termux" = true ]; then
+  # $PREFIX/bin 本来就在 Termux 的 PATH 里，装完当前终端就能直接敲 diana。
+  command_dir="$PREFIX/bin"
+else
+  command_dir="$HOME/.local/bin"
+fi
+mkdir -p "$command_dir"
+ln -sfn "$install_dir/$binary_name" "$command_dir/diana"
+if [ "$install_scope" != "system" ] && [ "$is_termux" != true ]; then
+  ensure_command_dir_on_path
 fi
 
 # macOS 按代码签名身份记住授权（麦克风、完全磁盘访问、App 管理都挂在上面）。
@@ -621,14 +645,13 @@ assemble_macos_app() {
   write_macos_app_plist
   cp -f "$install_dir/$binary_name" "$macos_app_binary"
   chmod +x "$macos_app_binary"
-  rm -rf "$macos_app_dir/Contents/MacOS/frontend-next"
+  # 桌面控制改用按需下载的 cua-driver 后不再带 desktopctl-helper，旧 bundle 里的一并清掉。
+  rm -rf "$macos_app_dir/Contents/MacOS/frontend-next" "$macos_app_dir/Contents/MacOS/desktopctl-helper"
   # 主人自己放在安装目录里的 gitea-mcp 也同步进 bundle：MCP 预设会在主程序旁边找它。
-  for bundled in gitea-mcp desktopctl-helper; do
-    if [ -f "$install_dir/$bundled" ]; then
-      cp -f "$install_dir/$bundled" "$macos_app_dir/Contents/MacOS/$bundled"
-      chmod +x "$macos_app_dir/Contents/MacOS/$bundled"
-    fi
-  done
+  if [ -f "$install_dir/gitea-mcp" ]; then
+    cp -f "$install_dir/gitea-mcp" "$macos_app_dir/Contents/MacOS/gitea-mcp"
+    chmod +x "$macos_app_dir/Contents/MacOS/gitea-mcp"
+  fi
   sign_macos_app || info "macOS → codesign unavailable, permissions may need re-approval"
 }
 

@@ -25,8 +25,15 @@ EOF
   esac
 done
 
-script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-install_dir=$script_dir
+# `diana uninstall` 跑的是编进程序的副本，放在临时目录，由 DIANA_INSTALL_DIR 指明
+# 安装目录；直接运行完整包里附带的这份时按脚本自身位置找。
+if [ -n "${DIANA_INSTALL_DIR:-}" ]; then
+  install_dir=$DIANA_INSTALL_DIR
+  rerun_command="diana uninstall"
+else
+  install_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+  rerun_command=$0
+fi
 case "$install_dir" in
   ""|/|"$HOME") printf 'Unsafe Diana install directory: %s\n' "$install_dir" >&2; exit 1 ;;
 esac
@@ -34,7 +41,7 @@ esac
 install_scope=$(cat "$install_dir/.install-scope" 2>/dev/null || printf 'user')
 service_user=$(cat "$install_dir/.service-user" 2>/dev/null || id -un)
 if [ "$install_scope" = "system" ] && [ "$(id -u)" -ne 0 ]; then
-  printf 'System Diana installation requires sudo to uninstall: sudo %s' "$0" >&2
+  printf 'System Diana installation requires sudo to uninstall: sudo %s' "$rerun_command" >&2
   [ "$purge" = true ] && printf ' --purge' >&2
   [ "$assume_yes" = true ] && printf ' --yes' >&2
   printf '\n' >&2

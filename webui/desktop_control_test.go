@@ -19,7 +19,7 @@ func TestDesktopControlRequiresLoginAndHumanConfirmation(t *testing.T) {
 	ctx := context.Background()
 	registry := desktopctl.NewRegistry(ctx, nil)
 	hub := desktopctl.NewHub(registry)
-	local := desktopctl.NewLocalService(hub, "")
+	local := desktopctl.NewLocalService(hub)
 	defer local.Close()
 	jobs := desktopctl.NewJobManager(ctx, nil)
 	NewDesktopControlHandler(registry, hub, local, jobs).Register(router)

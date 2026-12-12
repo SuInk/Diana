@@ -60,9 +60,13 @@ func handleCLI(args []string) (bool, error) {
 	if err != nil {
 		return true, err
 	}
-	script, err := uninstallScriptPath(root)
+	script, staged, err := uninstallScript(runtime.GOOS, root)
 	if err != nil {
 		return true, err
+	}
+	// Windows 的卸载脚本放手在后台跑，删不得；其他平台跑完就收拾掉临时副本。
+	if staged && runtime.GOOS != "windows" {
+		defer os.Remove(script)
 	}
 	return true, runUninstallScript(script, root, args[1:])
 }
@@ -91,40 +95,46 @@ Run Diana without a command to start the WebUI service.
 `)
 }
 
-func uninstallScriptPath(root string) (string, error) {
-	if runtime.GOOS == "windows" {
-		return windowsUninstallScript(root)
+// uninstallScript 找卸载脚本。一键安装（目录里有安装器写下的版本标记）用编进程序
+// 的那份，写到临时目录再跑：Windows、Linux 和 Termux 只发一个程序，安装目录里
+// 没有脚本；macOS 目录里的旧脚本也可能停在上次整包安装时的版本。没有标记的手动
+// 部署，Unix 上退回解压出来的 uninstall.sh；Windows 没有可退的，免得在下载目录里
+// 直接双击运行的程序把旁边的文件当安装删掉。staged 表示返回的是临时副本。
+func uninstallScript(goos, root string) (script string, staged bool, err error) {
+	marker := filepath.Join(root, ".installed-version")
+	if _, err := os.Stat(marker); err == nil {
+		script, err := stageEmbeddedUninstallScript(goos)
+		return script, err == nil, err
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return "", false, fmt.Errorf("inspect installation marker: %w", err)
 	}
-	script := filepath.Join(root, "uninstall.sh")
+	if goos == "windows" {
+		return "", false, fmt.Errorf("no installation marker at %s; this command is available in one-click installations", marker)
+	}
+	script = filepath.Join(root, "uninstall.sh")
 	info, err := os.Stat(script)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("uninstall tool not found at %s; this command is available in one-click installations", script)
+			return "", false, fmt.Errorf("uninstall tool not found at %s; this command is available in one-click installations", script)
 		}
-		return "", fmt.Errorf("inspect uninstall tool: %w", err)
+		return "", false, fmt.Errorf("inspect uninstall tool: %w", err)
 	}
 	if !info.Mode().IsRegular() {
-		return "", fmt.Errorf("uninstall tool is not a regular file: %s", script)
+		return "", false, fmt.Errorf("uninstall tool is not a regular file: %s", script)
 	}
-	return script, nil
+	return script, false, nil
 }
 
-// windowsUninstallScript 把编进程序的卸载脚本写到临时目录。Windows 只发一个 exe，
-// 安装目录里没有脚本；用安装器写下的版本标记确认这是一键安装，免得在下载目录里
-// 直接双击运行的程序把旁边的文件当安装删掉。
-func windowsUninstallScript(root string) (string, error) {
-	marker := filepath.Join(root, ".installed-version")
-	if _, err := os.Stat(marker); err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return "", fmt.Errorf("no installation marker at %s; this command is available in one-click installations", marker)
-		}
-		return "", fmt.Errorf("inspect installation marker: %w", err)
+func stageEmbeddedUninstallScript(goos string) (string, error) {
+	pattern, content := "diana-uninstall-*.sh", scripts.UninstallShell
+	if goos == "windows" {
+		pattern, content = "diana-uninstall-*.ps1", scripts.UninstallPowerShell
 	}
-	file, err := os.CreateTemp("", "diana-uninstall-*.ps1")
+	file, err := os.CreateTemp("", pattern)
 	if err != nil {
 		return "", fmt.Errorf("stage uninstall tool: %w", err)
 	}
-	_, writeErr := file.Write(scripts.UninstallPowerShell)
+	_, writeErr := file.Write(content)
 	closeErr := file.Close()
 	if err := errors.Join(writeErr, closeErr); err != nil {
 		_ = os.Remove(file.Name())
@@ -156,7 +166,10 @@ func uninstallCommand(script, root string, args []string) *exec.Cmd {
 		return exec.Command("powershell.exe", commandArgs...)
 	}
 	commandArgs = append([]string{script}, args...)
-	return exec.Command("/bin/sh", commandArgs...)
+	cmd := exec.Command("/bin/sh", commandArgs...)
+	// 编进程序的脚本是从临时目录跑的，按自身位置找不到安装目录，由这里告诉它。
+	cmd.Env = append(os.Environ(), "DIANA_INSTALL_DIR="+root)
+	return cmd
 }
 
 func windowsUninstallArgs(args []string) []string {
