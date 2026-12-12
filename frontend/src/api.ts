@@ -5386,6 +5386,9 @@ export interface BillingSettings {
 }
 
 export interface BillingAmount {
+  /** 统一显示的花费：按量花费 cost_micros 加套餐折算 plan_reference_micros。 */
+  total_micros: number;
+  /** 按量计费的花费，不含套餐调用。 */
   cost_micros: number;
   calls: number;
   input_tokens: number;
@@ -5394,7 +5397,7 @@ export interface BillingAmount {
   unpriced_calls: number;
   /** 走包月套餐的调用，不计入 cost_micros。 */
   plan_calls: number;
-  /** 套餐调用按开放平台价折算的参考值（微美元）。 */
+  /** 套餐调用按开放平台价折算的值（微美元），计入 total_micros。 */
   plan_reference_micros: number;
   /** 套餐调用里查不到参考价、没折算进去的次数。 */
   plan_unrated_calls: number;
@@ -5453,6 +5456,8 @@ export interface BillingPriceRow {
   cost_micros: number;
   unpriced_calls: number;
   plan_calls?: number;
+  /** 套餐调用按开放平台价的折算值，显示时与 cost_micros 合计。 */
+  plan_reference_micros?: number;
   priced: boolean;
   /** 近 90 天有调用走了包月套餐：provider 是 models.dev 的套餐服务商，canonical 是对应的开放平台模型。 */
   plan?: { provider: string; canonical?: string };

@@ -50,13 +50,13 @@ test("范围档位换成两端都含的本地日期", () => {
 });
 
 test("三个月以内按天出柱，更长按周从末尾往前合并", () => {
-  const day = (index) => ({ day: `d${index}`, cost_micros: 1, calls: 2, input_tokens: 3, output_tokens: 4 });
+  const day = (index) => ({ day: `d${index}`, total_micros: 1, plan_reference_micros: 1, calls: 2, input_tokens: 3, output_tokens: 4 });
   const daily = bucketDailyCosts(Array.from({ length: 92 }, (_, i) => day(i)));
   assert.equal(daily.length, 92);
   assert.equal(daily.some((item) => item.partial), false);
   const weekly = bucketDailyCosts(Array.from({ length: 100 }, (_, i) => day(i)));
   assert.equal(weekly.length, 15);
   // 100 = 2 + 14×7：凑不满一周的是最早那根，最近一周完整。
-  assert.deepEqual([weekly[0].days, weekly[0].partial, weekly[0].cost_micros, weekly[0].label], [2, true, 2, "d0 ~ d1"]);
+  assert.deepEqual([weekly[0].days, weekly[0].partial, weekly[0].total_micros, weekly[0].plan_reference_micros, weekly[0].label], [2, true, 2, 2, "d0 ~ d1"]);
   assert.deepEqual([weekly[14].days, weekly[14].partial, weekly[14].calls, weekly[14].label], [7, false, 14, "d93 ~ d99"]);
 });

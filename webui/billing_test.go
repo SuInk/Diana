@@ -113,6 +113,36 @@ func TestBillingOverviewAggregates(t *testing.T) {
 	}
 }
 
+// 套餐调用按开放平台价折算的值计入统一花费 total_micros，排行也按它排；按量花费
+// cost_micros 仍只含按量计费的调用。
+func TestBillingOverviewFoldsPlanReferenceIntoTotal(t *testing.T) {
+	router, store := newBillingTestRouter(t)
+	ctx := context.Background()
+	today := time.Now().Local().Format(billing.DayLayout)
+	for _, row := range []billing.DailyRow{
+		{Day: today, ProfileID: "qq", Purpose: "reply", Model: "metered", ProviderID: "relay", Calls: 1, CostMicros: 1_000_000},
+		{Day: today, ProfileID: "qq", Purpose: "judge", Model: "k3", ProviderID: "kimi", Calls: 4, PlanCalls: 4, PlanReferenceMicros: 2_500_000},
+	} {
+		if err := store.AddBillingDaily(ctx, row); err != nil {
+			t.Fatal(err)
+		}
+	}
+	result := billingRequest(router, http.MethodGet, "/api/assistant/billing/overview?from="+today+"&to="+today, "")
+	var overview billingOverview
+	if err := json.Unmarshal(result.Body.Bytes(), &overview); err != nil || result.Code != http.StatusOK {
+		t.Fatalf("status=%d err=%v", result.Code, err)
+	}
+	if overview.Window.TotalMicros != 3_500_000 || overview.Window.CostMicros != 1_000_000 || overview.Today.TotalMicros != 3_500_000 || overview.Daily[0].TotalMicros != 3_500_000 {
+		t.Fatalf("window=%#v today=%#v daily=%#v", overview.Window, overview.Today, overview.Daily)
+	}
+	if len(overview.ByModel) != 2 || overview.ByModel[0].Key != "k3" || overview.ByModel[0].TotalMicros != 2_500_000 {
+		t.Fatalf("models=%#v", overview.ByModel)
+	}
+	if overview.ByProvider[0].Key != "kimi" || overview.ByPurpose[0].Key != "judge" {
+		t.Fatalf("providers=%#v purposes=%#v", overview.ByProvider, overview.ByPurpose)
+	}
+}
+
 // 价格表列出用过的模型和覆盖价，标明来源；未定价的模型 priced 为 false。
 func TestBillingPricesListsUsedAndOverriddenModels(t *testing.T) {
 	router, store := newBillingTestRouter(t)

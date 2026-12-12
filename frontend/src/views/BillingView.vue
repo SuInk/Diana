@@ -52,13 +52,13 @@
       <!-- 总览 -->
       <template v-if="tab === 'overview'">
         <div class="stat-grid billing-stats">
-          <StatCard :label="rangeLabel" :loading="!overview" :value="money(overview?.window.cost_micros)" :foot="windowFoot">
+          <StatCard :label="rangeLabel" :loading="!overview" :value="money(overview?.window.total_micros)" :foot="windowFoot">
             <template #icon><Receipt :size="14" aria-hidden="true" /></template>
           </StatCard>
-          <StatCard v-if="rangeKey !== 'today'" label="今日" :loading="!overview" :value="money(overview?.today.cost_micros)" :foot="callsFoot(overview?.today)">
+          <StatCard v-if="rangeKey !== 'today'" label="今日" :loading="!overview" :value="money(overview?.today.total_micros)" :foot="callsFoot(overview?.today)">
             <template #icon><CalendarDays :size="14" aria-hidden="true" /></template>
           </StatCard>
-          <StatCard v-if="rangeKey !== 'this-month'" label="本月" :loading="!overview" :value="money(overview?.month.cost_micros)" :foot="monthFoot">
+          <StatCard v-if="rangeKey !== 'this-month'" label="本月" :loading="!overview" :value="money(overview?.month.total_micros)" :foot="monthFoot">
             <template #icon><CalendarRange :size="14" aria-hidden="true" /></template>
           </StatCard>
         </div>
@@ -71,7 +71,7 @@
         <p v-if="overview?.window.plan_calls" class="plan-note">
           <Package :size="14" aria-hidden="true" />
           <span>
-            {{ formatCount(overview.window.plan_calls) }} 次调用走包月套餐，不计入花费；按开放平台价折算约 <strong>{{ money(overview.window.plan_reference_micros) }}</strong>（仅供参考）<template v-if="overview.window.plan_unrated_calls">，其中 {{ formatCount(overview.window.plan_unrated_calls) }} 次查不到参考价未折算</template>
+            花费含 {{ formatCount(overview.window.plan_calls) }} 次包月套餐调用，按开放平台同款模型的按量价折算 <strong>{{ money(overview.window.plan_reference_micros) }}</strong> 计入（套餐实际按月付费）<template v-if="overview.window.plan_unrated_calls">，其中 {{ formatCount(overview.window.plan_unrated_calls) }} 次查不到按量价未折算</template>
           </span>
         </p>
 
@@ -99,7 +99,8 @@
               <div v-if="hoverBar >= 0 && buckets[hoverBar]" class="chart-tip" :style="{ left: `${Math.min(85, Math.max(15, ((hoverBar + 0.5) / buckets.length) * 100))}%` }">
                 <strong>{{ buckets[hoverBar].label }}</strong>
                 <small v-if="buckets[hoverBar].partial" class="warn-text">区间开头只覆盖 {{ buckets[hoverBar].days }} 天，不是整周</small>
-                <span>{{ money(buckets[hoverBar].cost_micros) }}</span>
+                <span>{{ money(buckets[hoverBar].total_micros) }}</span>
+                <small v-if="buckets[hoverBar].plan_reference_micros">其中套餐折算 {{ money(buckets[hoverBar].plan_reference_micros) }}</small>
                 <small>{{ formatCount(buckets[hoverBar].calls) }} 次调用 · {{ formatTokens(buckets[hoverBar].input_tokens + buckets[hoverBar].output_tokens) }} Token</small>
               </div>
             </div>
@@ -117,10 +118,10 @@
                     <span class="mono">{{ row.key || "未知模型" }}</span>
                     <small v-if="row.unpriced_calls" class="warn-text">{{ formatCount(row.unpriced_calls) }} 次未定价</small>
                     <small v-if="row.plan_calls">{{ planFoot(row) }}</small>
-                    <small class="narrow-only">{{ share(row.cost_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
+                    <small class="narrow-only">{{ share(row.total_micros) }} · {{ formatTokens(row.input_tokens + row.output_tokens) }} Token</small>
                   </td>
-                  <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                  <td class="col-wide">{{ share(row.cost_micros) }}</td>
+                  <td><strong>{{ money(row.total_micros) }}</strong></td>
+                  <td class="col-wide">{{ share(row.total_micros) }}</td>
                   <td>{{ formatCount(row.calls) }}</td>
                   <td class="col-wide">{{ formatTokens(row.input_tokens) }}</td>
                   <td class="col-wide">{{ formatTokens(row.output_tokens) }}</td>
@@ -144,8 +145,8 @@
                       <template v-if="row.key">{{ row.name || row.key }}<small v-if="row.plan_calls">{{ planFoot(row) }}</small></template>
                       <template v-else>未记录供应商<small>直连调用，或计费上线前的记录</small></template>
                     </td>
-                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                    <td>{{ share(row.cost_micros) }}</td>
+                    <td><strong>{{ money(row.total_micros) }}</strong></td>
+                    <td>{{ share(row.total_micros) }}</td>
                     <td>{{ formatCount(row.calls) }}</td>
                   </tr>
                   <tr v-if="overview && !overview.by_provider.length"><td colspan="4" class="muted">暂无记录</td></tr>
@@ -161,8 +162,8 @@
                 <tbody>
                   <tr v-for="row in (overview?.by_group ?? []).slice(0, 20)" :key="row.key">
                     <td>{{ groupName(row.group_id ?? "") }}<small>{{ row.group_id }}<template v-if="!botScope"> · {{ formatBotProfileLabel(row.profile_id) }}</template></small></td>
-                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                    <td>{{ share(row.cost_micros) }}</td>
+                    <td><strong>{{ money(row.total_micros) }}</strong></td>
+                    <td>{{ share(row.total_micros) }}</td>
                     <td>{{ formatCount(row.calls) }}</td>
                   </tr>
                   <tr v-if="overview && !overview.by_group.length"><td colspan="4" class="muted">暂无群聊花费</td></tr>
@@ -177,9 +178,9 @@
                 <thead><tr><th>用途</th><th>花费</th><th>占比</th><th>调用</th></tr></thead>
                 <tbody>
                   <tr v-for="row in overview?.by_purpose ?? []" :key="row.key">
-                    <td>{{ usagePurposeLabel(row.key) }}</td>
-                    <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                    <td>{{ share(row.cost_micros) }}</td>
+                    <td>{{ usagePurposeLabel(row.key) }}<small v-if="row.plan_calls">{{ planFoot(row) }}</small></td>
+                    <td><strong>{{ money(row.total_micros) }}</strong></td>
+                    <td>{{ share(row.total_micros) }}</td>
                     <td>{{ formatCount(row.calls) }}</td>
                   </tr>
                   <tr v-if="overview && !overview.by_purpose.length"><td colspan="4" class="muted">暂无记录</td></tr>
@@ -197,8 +198,8 @@
               <tbody>
                 <tr v-for="row in overview?.by_profile ?? []" :key="row.key">
                   <td>{{ formatBotProfileLabel(row.profile_id) }}</td>
-                  <td><strong>{{ money(row.cost_micros) }}</strong></td>
-                  <td>{{ share(row.cost_micros) }}</td>
+                  <td><strong>{{ money(row.total_micros) }}</strong></td>
+                  <td>{{ share(row.total_micros) }}</td>
                   <td>{{ formatCount(row.calls) }}</td>
                 </tr>
               </tbody>
@@ -244,7 +245,7 @@
         <section class="card">
           <div class="card-header">
             <h2>模型单价</h2>
-            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（不计入花费），最后用 models.dev 原厂价（名字带思考档位后缀的按原型号近似）</span>
+            <span class="card-sub">{{ unitLabel }}。近 90 天用过的模型和手动覆盖过的模型；优先用覆盖价，其次认包月套餐（按开放平台同款模型的按量价折算计入花费），最后用 models.dev 原厂价（名字带思考档位后缀的按原型号近似）</span>
           </div>
           <div class="card-body">
             <form class="add-override" @submit.prevent="startOverride(newModel)">
@@ -253,54 +254,43 @@
             </form>
             <div class="table-wrap">
               <table class="billing-table prices">
-                <thead><tr><th>模型</th><th>近 90 天</th><th>来源</th><th>输入</th><th>输出</th><th>缓存读</th><th>按次</th><th /></tr></thead>
+                <thead><tr><th>模型</th><th>近 90 天</th><th class="col-wide">来源</th><th class="col-wide">输入</th><th class="col-wide">输出</th><th class="col-wide">缓存读</th><th class="col-wide">按次</th><th /></tr></thead>
                 <tbody>
                   <template v-for="row in priceRows" :key="row.model">
-                    <tr :class="{ unpriced: !row.priced && !row.plan && !draftOverride(row.model) }">
-                      <td><span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note">{{ draftOverride(row.model)?.note }}</small></td>
-                      <td>{{ row.calls ? `${formatCount(row.calls)} 次 · ${money(row.cost_micros)}` : "—" }}</td>
+                    <tr :class="{ unpriced: isUnpriced(row) }">
                       <td>
+                        <span class="mono">{{ row.model }}</span><small v-if="draftOverride(row.model)?.note" class="col-wide">{{ draftOverride(row.model)?.note }}</small>
+                        <small class="narrow-only" :class="{ 'warn-text': isUnpriced(row) }">{{ sourceText(row) }}</small>
+                        <small class="narrow-only">{{ priceText(row) }}</small>
+                      </td>
+                      <td>
+                        <template v-if="row.calls"><strong>{{ money(row.cost_micros + (row.plan_reference_micros ?? 0)) }}</strong><small>{{ formatCount(row.calls) }} 次</small></template>
+                        <template v-else>—</template>
+                      </td>
+                      <td class="col-wide">
                         <span v-if="draftOverride(row.model)" class="badge accent">手动覆盖</span>
-                        <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，不计入花费`">包月套餐 · {{ row.plan.provider }}</span>
+                        <span v-else-if="row.plan" class="badge" :title="`按供应商的 API 地址认出是 models.dev 的 ${row.plan.provider}，包月收费，按开放平台同款模型的按量价折算计入花费`">包月套餐 · {{ row.plan.provider }}</span>
                         <span v-else-if="row.catalog" class="badge" :title="catalogTitle(row)">models.dev · {{ row.catalog_provider }}<template v-if="row.catalog.approximated_by"> · 按 {{ row.catalog.approximated_by }} 近似</template><template v-if="draft.multiplier !== 1"> ×{{ draft.multiplier }}</template></span>
                         <span v-else class="badge warn">未定价</span>
                       </td>
                       <template v-if="row.plan && !draftOverride(row.model)">
                         <template v-if="row.reference">
-                          <td class="muted" :title="referenceTitle(row)">参考 {{ unit(row.reference.input) }}</td>
-                          <td class="muted" :title="referenceTitle(row)">{{ unit(row.reference.output) }}</td>
-                          <td class="muted" :title="referenceTitle(row)">{{ unit(row.reference.cache_read) }}</td>
-                          <td class="muted">—</td>
+                          <td class="muted col-wide" :title="referenceTitle(row)">参考 {{ unit(row.reference.input) }}</td>
+                          <td class="muted col-wide" :title="referenceTitle(row)">{{ unit(row.reference.output) }}</td>
+                          <td class="muted col-wide" :title="referenceTitle(row)">{{ unit(row.reference.cache_read) }}</td>
+                          <td class="muted col-wide">—</td>
                         </template>
-                        <td v-else colspan="4" class="muted">套餐内不计花费；查不到对应的按量价，不折算</td>
+                        <td v-else colspan="4" class="muted col-wide">查不到对应的按量价，套餐调用不折算、不计入花费</td>
                       </template>
                       <template v-else-if="effectivePrice(row)">
-                        <td>{{ unit(effectivePrice(row)!.input) }}</td>
-                        <td>{{ unit(effectivePrice(row)!.output) }}</td>
-                        <td>{{ unit(effectivePrice(row)!.cache_read) }}</td>
-                        <td>{{ effectivePrice(row)!.per_call ? money(Math.round(effectivePrice(row)!.per_call! * 1_000_000)) : "—" }}</td>
+                        <td class="col-wide">{{ unit(effectivePrice(row)!.input) }}</td>
+                        <td class="col-wide">{{ unit(effectivePrice(row)!.output) }}</td>
+                        <td class="col-wide">{{ unit(effectivePrice(row)!.cache_read) }}</td>
+                        <td class="col-wide">{{ effectivePrice(row)!.per_call ? money(Math.round(effectivePrice(row)!.per_call! * 1_000_000)) : "—" }}</td>
                       </template>
-                      <td v-else colspan="4" class="muted">没有单价，调用不计入金额</td>
-                      <td class="row-actions">
+                      <td v-else colspan="4" class="muted col-wide">没有单价，调用不计入金额</td>
+                      <td>
                         <button class="btn small" type="button" @click="startOverride(row.model)">{{ draftOverride(row.model) ? "编辑" : "覆盖" }}</button>
-                        <button v-if="draftOverride(row.model)" class="btn small ghost danger" type="button" @click="removeOverride(row.model)">移除</button>
-                      </td>
-                    </tr>
-                    <tr v-if="editing && editing.model.toLowerCase() === row.model.toLowerCase()" class="edit-row">
-                      <td colspan="8">
-                        <form class="override-form" @submit.prevent="commitOverride">
-                          <div class="field"><label>输入 / 百万 token</label><input v-model.number="editing.input" class="input" type="number" min="0" step="any" required /></div>
-                          <div class="field"><label>输出 / 百万 token</label><input v-model.number="editing.output" class="input" type="number" min="0" step="any" required /></div>
-                          <div class="field"><label>缓存读 / 百万 token</label><input v-model.number="editing.cache_read" class="input" type="number" min="0" step="any" placeholder="留空按输入价" /></div>
-                          <div class="field"><label>按次</label><input v-model.number="editing.per_call" class="input" type="number" min="0" step="any" placeholder="0" /></div>
-                          <div class="field wide-note"><label>备注</label><input v-model="editing.note" class="input" placeholder="例如：某中转站 0.3 倍" /></div>
-                          <div class="override-actions">
-                            <button v-if="row.catalog" class="btn small ghost" type="button" @click="fillFromCatalog(row)">填入原厂价</button>
-                            <button class="btn small" type="button" @click="editing = null">取消</button>
-                            <button class="btn small primary" type="submit">确定</button>
-                          </div>
-                          <p class="hint">按「{{ draft.currency === "CNY" ? "人民币" : "美元" }}」填写；确定后还需点右上角「保存设置」才生效</p>
-                        </form>
                       </td>
                     </tr>
                   </template>
@@ -312,6 +302,23 @@
         </section>
       </template>
     </div>
+
+    <Modal v-if="editing && draft" :title="`${draftOverride(editing.model) ? '编辑' : '添加'}覆盖价 · ${editing.model}`" initial-focus="#override-input" @close="editing = null">
+      <form id="billing-override-form" class="override-form" @submit.prevent="commitOverride">
+        <div class="field"><label for="override-input">输入（{{ currencySymbol }} / 百万 token）</label><input id="override-input" v-model.number="editing.input" class="input" type="number" min="0" step="any" required /></div>
+        <div class="field"><label for="override-output">输出（{{ currencySymbol }} / 百万 token）</label><input id="override-output" v-model.number="editing.output" class="input" type="number" min="0" step="any" required /></div>
+        <div class="field"><label for="override-cache">缓存读（{{ currencySymbol }} / 百万 token）</label><input id="override-cache" v-model.number="editing.cache_read" class="input" type="number" min="0" step="any" placeholder="留空按输入价" /></div>
+        <div class="field"><label for="override-per-call">按次（{{ currencySymbol }} / 次）</label><input id="override-per-call" v-model.number="editing.per_call" class="input" type="number" min="0" step="any" placeholder="0" /></div>
+        <div class="field wide-note"><label for="override-note">备注</label><input id="override-note" v-model="editing.note" class="input" placeholder="例如：某中转站 0.3 倍" /></div>
+        <p class="hint">确定后还需点右上角「保存设置」才生效</p>
+      </form>
+      <template #footer>
+        <button v-if="draftOverride(editing.model)" class="btn danger override-remove" type="button" @click="removeOverride(editing.model)">移除覆盖价</button>
+        <button v-if="editingPreset" class="btn ghost" type="button" @click="fillPreset(editingPreset.price)">{{ editingPreset.label }}</button>
+        <button class="btn ghost" type="button" @click="editing = null">取消</button>
+        <button class="btn primary" type="submit" form="billing-override-form">确定</button>
+      </template>
+    </Modal>
   </div>
 </template>
 
@@ -321,11 +328,12 @@ import { CalendarDays, CalendarRange, CircleHelp, Package, Plus, Receipt, Refres
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import DateRangePicker from "../components/DateRangePicker.vue";
 import EmptyState from "../components/EmptyState.vue";
+import Modal from "../components/Modal.vue";
 import SkeletonBlock from "../components/SkeletonBlock.vue";
 import StatCard from "../components/StatCard.vue";
 import {
   backfillBilling, getBillingOverview, getBillingPrices, listBotGroups, saveBillingSettings,
-  type BillingAmount, type BillingOverview, type BillingPriceOverride, type BillingPriceRow, type BillingSettings, type BotGroupSummary
+  type BillingAmount, type BillingCatalogPrice, type BillingOverview, type BillingPriceOverride, type BillingPriceRow, type BillingSettings, type BotGroupSummary
 } from "../api";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import {
@@ -372,6 +380,15 @@ const backfillOptions: AppSelectOption[] = [
 // 覆盖价编辑行里的数是按显示币种填的，确定时再换回美元。
 interface OverrideEdit { model: string; input: number; output: number; cache_read?: number; per_call?: number; note?: string }
 const editing = ref<OverrideEdit | null>(null);
+// 弹窗里预填和「填入…」按钮用的价：套餐模型取开放平台参考价，其余取目录原厂价；
+// 用过的模型直接取价格表那一行，新模型现查。
+interface PricePreset { price: BillingCatalogPrice; label: string }
+const editingPreset = ref<PricePreset | null>(null);
+function presetFor(row?: BillingPriceRow): PricePreset | null {
+  if (row?.plan && row.reference) return { price: row.reference, label: "填入参考价" };
+  if (row?.catalog) return { price: row.catalog, label: "填入原厂价" };
+  return null;
+}
 
 function readStored(key: string): string {
   try { return window.localStorage.getItem(key) ?? ""; } catch { return ""; }
@@ -384,6 +401,7 @@ watch(tab, (value) => store(TAB_KEY, value));
 const fallbackMoney = { currency: "USD" as const, cny_per_usd: 7.2 };
 const money = (micros?: number) => formatMoney(micros ?? 0, draft.value ?? saved.value ?? fallbackMoney);
 const unit = (usd?: number) => formatUnitPrice(usd, draft.value ?? fallbackMoney);
+const currencySymbol = computed(() => (draft.value?.currency === "CNY" ? "¥" : "$"));
 const unitLabel = computed(() => `单价为每百万 token 的${draft.value?.currency === "CNY" ? "人民币" : "美元"}价`);
 const formatCount = (value: number) => value.toLocaleString("zh-CN");
 function formatTokens(value: number): string {
@@ -398,7 +416,8 @@ function callsFoot(amount?: BillingAmount): string {
 const windowFoot = computed(() => {
   const window = overview.value?.window;
   if (!window) return "";
-  return `日均 ${money(Math.round(window.cost_micros / Math.max(1, overview.value!.daily.length)))}`;
+  const average = `日均 ${money(Math.round(window.total_micros / Math.max(1, overview.value!.daily.length)))}`;
+  return window.plan_reference_micros ? `${average} · 含套餐折算 ${money(window.plan_reference_micros)}` : average;
 });
 const rangeLabel = computed(() => {
   if (rangeKey.value === "custom") return "所选范围";
@@ -409,10 +428,10 @@ const monthFoot = computed(() => {
   if (!month) return "";
   const now = new Date();
   const start = formatLocalDay(new Date(now.getFullYear(), now.getMonth(), 1));
-  return `月底约 ${money(projectPeriodSpend(month.cost_micros, start, "month"))}`;
+  return `月底约 ${money(projectPeriodSpend(month.total_micros, start, "month"))}`;
 });
 function share(micros: number): string {
-  const total = overview.value?.window.cost_micros ?? 0;
+  const total = overview.value?.window.total_micros ?? 0;
   return total > 0 ? `${((micros / total) * 100).toFixed(1)}%` : "—";
 }
 function shortDay(day?: string): string {
@@ -429,12 +448,12 @@ const weekly = computed(() => (overview.value?.daily.length ?? 0) > 92);
 const chart = computed(() => {
   const width = 720;
   const height = 160;
-  const max = Math.max(1, ...buckets.value.map((item) => item.cost_micros));
+  const max = Math.max(1, ...buckets.value.map((item) => item.total_micros));
   const slot = width / Math.max(1, buckets.value.length);
   // 柱与柱之间留 2px 以上的空隙，柱顶 4px 圆角、底部贴基线；只有一两根时别撑满整行。
   const barWidth = Math.max(2, Math.min(40, slot - 2));
   const bars = buckets.value.map((item, index) => {
-    const h = item.cost_micros > 0 ? Math.max(2, (item.cost_micros / max) * (height - 8)) : 0;
+    const h = item.total_micros > 0 ? Math.max(2, (item.total_micros / max) * (height - 8)) : 0;
     const x = index * slot + (slot - barWidth) / 2;
     const y = height - h;
     const r = Math.min(4, barWidth / 2, h);
@@ -453,16 +472,35 @@ const priceRows = computed(() => {
       rows.push({ model: item.model, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: true });
     }
   }
-  if (editing.value && !rows.some((row) => row.model.toLowerCase() === editing.value!.model.toLowerCase())) {
-    rows.unshift({ model: editing.value.model, calls: 0, cost_micros: 0, unpriced_calls: 0, priced: false });
-  }
   return rows;
 });
-const unpricedModels = computed(() => prices.value.filter((row) => !row.priced && !row.plan && row.calls > 0 && !draftOverride(row.model)).length);
+const unpricedModels = computed(() => prices.value.filter((row) => isUnpriced(row) && row.calls > 0).length);
+
+function isUnpriced(row: BillingPriceRow): boolean {
+  return !row.priced && !row.plan && !draftOverride(row.model);
+}
+
+// 窄屏时来源和单价列收起，改在模型名下面用这两行概括。
+function sourceText(row: BillingPriceRow): string {
+  const override = draftOverride(row.model);
+  if (override) return override.note ? `手动覆盖 · ${override.note}` : "手动覆盖";
+  if (row.plan) return `包月套餐 · ${row.plan.provider}`;
+  if (row.catalog) return `models.dev · ${row.catalog_provider}${draft.value && draft.value.multiplier !== 1 ? ` ×${draft.value.multiplier}` : ""}`;
+  return "未定价";
+}
+function priceText(row: BillingPriceRow): string {
+  if (row.plan && !draftOverride(row.model)) {
+    return row.reference ? `参考 输入 ${unit(row.reference.input)} · 输出 ${unit(row.reference.output)}` : "查不到按量价，不折算";
+  }
+  const price = effectivePrice(row);
+  if (!price) return "没有单价，不计入金额";
+  const perCall = price.per_call ? ` · 按次 ${money(Math.round(price.per_call * 1_000_000))}` : "";
+  return `输入 ${unit(price.input)} · 输出 ${unit(price.output)}${perCall}`;
+}
 
 function planFoot(amount: BillingAmount): string {
-  const reference = amount.plan_reference_micros ? ` · 按量约 ${money(amount.plan_reference_micros)}` : "";
-  return `套餐内 ${formatCount(amount.plan_calls)} 次${reference}`;
+  const reference = amount.plan_reference_micros ? ` · 折算 ${money(amount.plan_reference_micros)}` : " · 查不到按量价";
+  return `含套餐 ${formatCount(amount.plan_calls)} 次${reference}`;
 }
 
 function catalogTitle(row: BillingPriceRow): string {
@@ -473,7 +511,7 @@ function catalogTitle(row: BillingPriceRow): string {
 
 function referenceTitle(row: BillingPriceRow): string {
   const canonical = row.plan?.canonical ? `${row.plan.canonical}，` : "";
-  return `按量折算参考价：${canonical}取 ${row.reference_provider ?? "models.dev"} 的标价，只用来估算套餐值多少，不计入花费`;
+  return `按量折算参考价：${canonical}取 ${row.reference_provider ?? "models.dev"} 的标价，套餐调用按它折算计入花费`;
 }
 
 function draftOverride(model: string): BillingPriceOverride | undefined {
@@ -499,26 +537,29 @@ function startOverride(model: string): void {
     ? { model: existing.model, input: usdToDisplay(existing.input, settings), output: usdToDisplay(existing.output, settings), cache_read: show(existing.cache_read), per_call: show(existing.per_call), note: existing.note }
     : { model: name, input: 0, output: 0 };
   newModel.value = "";
-  if (!existing) {
-    const row = prices.value.find((item) => item.model.toLowerCase() === name.toLowerCase());
-    if (row?.catalog) fillFromCatalog(row);
-    else void lookupCatalog(name);
-  }
+  const row = prices.value.find((item) => item.model.toLowerCase() === name.toLowerCase());
+  editingPreset.value = presetFor(row);
+  if (editingPreset.value) {
+    if (!existing) fillPreset(editingPreset.value.price);
+  } else if (!row) void lookupCatalog(name, !existing);
 }
 
-async function lookupCatalog(model: string): Promise<void> {
+async function lookupCatalog(model: string, fill: boolean): Promise<void> {
   try {
     const result = await getBillingPrices(model);
     const row = result.models.find((item) => item.model.toLowerCase() === model.toLowerCase());
-    if (row?.catalog && editing.value?.model.toLowerCase() === model.toLowerCase() && !editing.value.input && !editing.value.output) fillFromCatalog(row);
+    const preset = presetFor(row);
+    if (!preset || editing.value?.model.toLowerCase() !== model.toLowerCase()) return;
+    editingPreset.value = preset;
+    if (fill && !editing.value.input && !editing.value.output) fillPreset(preset.price);
   } catch { /* 查不到参考价就手填 */ }
 }
 
-function fillFromCatalog(row: BillingPriceRow): void {
-  if (!editing.value || !row.catalog || !draft.value) return;
-  editing.value.input = usdToDisplay(row.catalog.input, draft.value);
-  editing.value.output = usdToDisplay(row.catalog.output, draft.value);
-  editing.value.cache_read = row.catalog.cache_read ? usdToDisplay(row.catalog.cache_read, draft.value) : undefined;
+function fillPreset(price: BillingCatalogPrice): void {
+  if (!editing.value || !draft.value) return;
+  editing.value.input = usdToDisplay(price.input, draft.value);
+  editing.value.output = usdToDisplay(price.output, draft.value);
+  editing.value.cache_read = price.cache_read ? usdToDisplay(price.cache_read, draft.value) : undefined;
 }
 
 function commitOverride(): void {
@@ -663,6 +704,7 @@ onMounted(() => { void loadAll(); });
   .billing-table .col-wide { display: none; }
   .billing-table .narrow-only { display: block; }
   .billing-table td:first-child { white-space: normal; word-break: break-all; }
+  .billing-table.prices td:first-child { word-break: normal; overflow-wrap: anywhere; }
 }
 .billing-table { width: 100%; border-collapse: collapse; white-space: nowrap; font-variant-numeric: tabular-nums; font-size: 13px; }
 .billing-table th, .billing-table td { padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); }
@@ -670,8 +712,6 @@ onMounted(() => { void loadAll(); });
 .billing-table th:first-child, .billing-table td:first-child { text-align: left; }
 .billing-table td small { display: block; color: var(--muted); font-size: 11.5px; margin-top: 3px; }
 .billing-table tr.unpriced td:first-child .mono { color: var(--warn); }
-.billing-table .row-actions { display: flex; gap: 6px; justify-content: flex-end; }
-.billing-table tr.edit-row td { background: var(--accent-soft); white-space: normal; }
 .billing-split { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px; }
 .daily-chart { position: relative; }
 .daily-chart svg { display: block; width: 100%; height: 160px; }
@@ -687,11 +727,8 @@ onMounted(() => { void loadAll(); });
 .backfill-row :deep(.app-select) { flex: 1; min-width: 0; }
 .add-override { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
 .add-override .input { flex: 1; min-width: 200px; max-width: 420px; }
-.override-form { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 10px 12px; align-items: end; text-align: left; padding: 4px 0; }
-.override-form .wide-note { grid-column: span 2; }
-.override-actions { display: flex; gap: 6px; justify-content: flex-end; grid-column: 1 / -1; }
+.override-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: end; }
+.override-form .wide-note { grid-column: 1 / -1; }
+.override-remove { margin-right: auto; }
 .override-form .hint { grid-column: 1 / -1; margin: 0; font-size: 11.5px; color: var(--muted); }
-@media (max-width: 640px) {
-  .override-form .wide-note { grid-column: 1 / -1; }
-}
 </style>
