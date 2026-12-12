@@ -24,7 +24,7 @@ Diana 的设置和脱敏诊断用 `bot_config`。平台协议操作不会改这�
 - `relevance_level` 是「回应提问」开关：`on` 或 `off`。`chat_level` 可选 `off`、`minimal`、`low`、`medium`、`high`、`always`；四个打分档位的阈值分别是 0.90、0.70、0.50、0.30。消息是对 Diana 说的且开关打开时回复，或者冷却过后闲聊判断通过时回复。不要提交 `answerability_level` 或 `substance_level`：单独的「能否回答」关卡已经移除，旧的数值阈值也不控制这个判断。不要声称改了这个已移除的关卡。
 - 闲聊分支会暂停的情况：最近 10 分钟、最多 30 条上下文里，Diana 发了至少 3 条、占全部消息至少 25%，且除她以外不止一个人在说话。`chat_level=always` 不受这个占比限制；提问分支不受影响。打分返回的 JSON 解析不了会重试一次，再失败就丢弃这条消息。只想关闭闲聊，设 `chat_level=off`；两种主动回复都关，再加 `relevance_level=off`。旧的 `desire_level=off` 也会同时关掉两条路径。
 - `cooldown_seconds` 取 0 到 3600；0 表示不冷却，不是关掉插话。
-- 回复有两层触发，问到「触发模式」时两层都要讲。直接触发（@、引用机器人、群触发词）一定进入回复流程；`group_settings.trigger_word_mode`（`loose`、`smart`、`strict`）只决定触发词什么时候算数。主动插话看 `proactive_mode`：`semantic` 对每条候选消息调插话打分模型，用 `relevance_level`、`chat_level` 和冷却；`rules`（规则触发，省 Token）不调这个模型，冷却过后以 `rule_chance`（0–100 百分比，默认 30）为基础概率，再按本地信号调整（聊天节奏、提问、低信息量消息、有人接着和机器人聊、两人对聊、回复疲劳；最多是基础概率的两倍，接着聊时 2.5 倍，100 表示总是）抽样；`random`（普通）也不调模型，对每条消息按固定的 `rule_chance` 抽样。`rules` 和 `random` 下 `relevance_level`、`chat_level` 和阈值都不起作用，`rule_chance=0` 时只回应直接触发。省掉的只是打分调用：生成、工具、记忆、媒体和审核照常运行。返回的 `proactive` 对象显示实际生效的模式。
+- 回复有两层触发，问到「触发模式」时两层都要讲。直接触发（@、引用机器人、群触发词）一定进入回复流程；触发词出现就算数，只排除网址或路径里的出现和被引号整个括起来的引述，没有匹配档位可调。主动插话看 `proactive_mode`：`semantic` 对每条候选消息调插话打分模型，用 `relevance_level`、`chat_level` 和冷却；`rules`（规则触发，省 Token）不调这个模型，冷却过后以 `rule_chance`（0–100 百分比，默认 30）为基础概率，再按本地信号调整（聊天节奏、提问、低信息量消息、有人接着和机器人聊、两人对聊、回复疲劳；最多是基础概率的两倍，接着聊时 2.5 倍，100 表示总是）抽样；`random`（普通）也不调模型，对每条消息按固定的 `rule_chance` 抽样。`rules` 和 `random` 下 `relevance_level`、`chat_level` 和阈值都不起作用，`rule_chance=0` 时只回应直接触发。省掉的只是打分调用：生成、工具、记忆、媒体和审核照常运行。返回的 `proactive` 对象显示实际生效的模式。
 - 例：`{"operation":"update","scope":"group","proactive_mode":"rules","rule_chance":10}`。`rules` 和 `random` 下，`desire_level=off` 会把 `rule_chance` 设为 0。
 - 只有主人明确要改当前机器人的默认值时才用 `scope=bot`。群管理员经后端核验后只能改自己所在的当前群。
 - 只提交用户要求的字段。改插话意愿时要保留其他设置和冷却。不要提交旧字段 `chat_in_enabled`、`chat_in_level` 或 `natural_interjection_enabled`。
@@ -64,4 +64,4 @@ Diana 的设置和脱敏诊断用 `bot_config`。平台协议操作不会改这�
 
 ### 当前群设置
 
-当前群的 `enabled`、`triggers`、`trigger_mode` 和 `plugins` 用 `bot_config` 加 `scope=group` 和 `group_settings` 改。先读设置，找出已装插件的 ID；只发用户要求的开关。插件值是布尔值，或者 `null` 表示恢复继承。触发词数组为空或触发模式为空，表示恢复机器人默认值。内部能力和网页搜索不接受群开关。这些设置和其他群设置一样，实时核验主人或管理员权限。关闭一个群会按它现有的关闭模式处理；如果那个模式下聊天命令用不了，就到 WebUI 里重新打开。
+当前群的 `enabled`、`triggers` 和 `plugins` 用 `bot_config` 加 `scope=group` 和 `group_settings` 改。先读设置，找出已装插件的 ID；只发用户要求的开关。插件值是布尔值，或者 `null` 表示恢复继承。触发词数组为空表示恢复机器人默认值。内部能力和网页搜索不接受群开关。这些设置和其他群设置一样，实时核验主人或管理员权限。关闭一个群会按它现有的关闭模式处理；如果那个模式下聊天命令用不了，就到 WebUI 里重新打开。

@@ -835,19 +835,6 @@
                 <span v-if="parseTriggerWords(triggersDraft).length" class="hint">已识别 {{ parseTriggerWords(triggersDraft).length }} 个触发词：{{ parseTriggerWords(triggersDraft).join(" · ") }}</span>
                 <span class="hint">群聊中 @ 机器人或消息里出现触发词会触发；已准入的私聊会触发。</span>
               </div>
-              <div class="field wide">
-                <label for="bot-trigger-mode">触发词匹配</label>
-                <AppSelect
-                  id="bot-trigger-mode"
-                  :model-value="form.group_trigger_mode ?? 'smart'"
-                  :options="triggerModeOptions"
-                  @update:model-value="(value) => { if (form) form.group_trigger_mode = value as AliasTriggerMode; }"
-                />
-                <span class="hint">
-                  智能：出现触发词就回，但「「Diana」这名字挺好听」这类把触发词整个引起来的引述不算呼叫。
-                  严格：还要求触发词出现在句首或句尾。宽松：出现即回，连引述也算。
-                </span>
-              </div>
               <div v-if="currentPlatform === 'telegram'" class="field wide">
                 <label class="switch">
                   <input v-model="form.telegram_suppress_bot_messages" type="checkbox" />
@@ -2445,7 +2432,6 @@ import {
   type BotProfileConfig,
   type BotChannelStatus,
   type BotPlatform,
-  type AliasTriggerMode,
   type ImageInputMode,
   type RefusalStrategy,
   listWorldBook,
@@ -3122,12 +3108,6 @@ function trackHeaderHeight(): void {
 }
 const platformPickerOpen = ref(false);
 const creating = ref(false);
-
-const triggerModeOptions: AppSelectOption[] = [
-  { value: "smart", label: "智能（推荐）" },
-  { value: "strict", label: "严格" },
-  { value: "loose", label: "宽松" }
-];
 
 // 拒答话术。默认「智能」：什么时候能绕开、什么时候原因本身不能说，是看语境的
 // 判断，固定档位在群里连着触发几次会很假。
@@ -5129,7 +5109,6 @@ function setForm(config: BotProfileConfig): void {
     llm_identity_masking_enabled: config.llm_identity_masking_enabled ?? true,
     llm_identity_body_account_mapping_enabled: config.llm_identity_body_account_mapping_enabled ?? true,
     llm_secret_masking_enabled: config.llm_secret_masking_enabled ?? true,
-    group_trigger_mode: config.group_trigger_mode ?? "smart",
     refusal_strategy: config.refusal_strategy ?? "smart",
     prompt_inject_time: config.prompt_inject_time ?? true,
     prompt_inject_plaintext_rules: config.prompt_inject_plaintext_rules ?? true,

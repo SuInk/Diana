@@ -25,12 +25,12 @@ func TestBotConfigGroupSettingsScopeInheritanceAndValidation(t *testing.T) {
 	run := func(patch map[string]any) (string, error) {
 		return tool.Run(context.Background(), map[string]any{"operation": "update", "group_settings": patch})
 	}
-	raw, err := run(map[string]any{"enabled": false, "triggers": []any{"然然"}, "trigger_word_mode": "strict", "plugins": map[string]any{"test": false}})
+	raw, err := run(map[string]any{"enabled": false, "triggers": []any{"然然"}, "plugins": map[string]any{"test": false}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	group, _ := store.ConfigForGroup("a", "123")
-	if group.Enabled || !group.EnabledSet || !reflect.DeepEqual(group.GroupTriggers, []string{"然然"}) || group.GroupTriggerMode != AliasTriggerStrict || group.PluginOverrides["test"] {
+	if group.Enabled || !group.EnabledSet || !reflect.DeepEqual(group.GroupTriggers, []string{"然然"}) || group.PluginOverrides["test"] {
 		t.Fatalf("wrong saved settings: %+v", group)
 	}
 	var response map[string]any
@@ -48,7 +48,7 @@ func TestBotConfigGroupSettingsScopeInheritanceAndValidation(t *testing.T) {
 		{"plugins": map[string]any{"test": true, "missing": false}},
 		{"plugins": map[string]any{webSearchPluginID: false}},
 		{"plugins": map[string]any{"test": "false"}},
-		{"trigger_word_mode": "invalid"}, {"triggers": []any{42}}, {"enabled": "false"}, {"unknown": true},
+		{"trigger_word_mode": "strict"}, {"triggers": []any{42}}, {"enabled": "false"}, {"unknown": true},
 	} {
 		if _, err := run(patch); err == nil {
 			t.Fatalf("accepted %v", patch)
@@ -58,11 +58,11 @@ func TestBotConfigGroupSettingsScopeInheritanceAndValidation(t *testing.T) {
 			t.Fatalf("failed patch changed stored settings: %v", patch)
 		}
 	}
-	if _, err := run(map[string]any{"enabled": true, "triggers": []any{}, "trigger_mode": "", "plugins": map[string]any{"test": nil}}); err != nil {
+	if _, err := run(map[string]any{"enabled": true, "triggers": []any{}, "plugins": map[string]any{"test": nil}}); err != nil {
 		t.Fatal(err)
 	}
 	group, _ = store.ConfigForGroup("a", "123")
-	if !group.Enabled || len(group.PluginOverrides) != 0 || len(group.GroupTriggers) != 0 || group.GroupTriggerMode != "" {
+	if !group.Enabled || len(group.PluginOverrides) != 0 || len(group.GroupTriggers) != 0 {
 		t.Fatalf("inheritance not restored: %+v", group)
 	}
 	if got := r.effectiveConfigForEvent(event).GroupTriggers; !reflect.DeepEqual(got, []string{"Diana"}) {

@@ -241,7 +241,7 @@ func TestBodyAccountRoutingNeverQueriesPlatform(t *testing.T) {
 // 群消息走完整条入站链路但不需要回复时，也不能触发平台查询。
 func TestBodyAccountUnrepliedGroupMessageNeverQueriesPlatform(t *testing.T) {
 	channel := &bodyAccountChannel{members: map[string]OneBotGroupMemberInfo{"70007": {Role: "member"}}}
-	cfg := BotConfig{LLMIdentityMaskingEnabled: boolPointer(true), GroupTriggerMode: AliasTriggerStrict}
+	cfg := BotConfig{LLMIdentityMaskingEnabled: boolPointer(true)}
 	runtime := newBodyAccountRuntime(cfg, channel)
 	event := bodyAccountEvent("70007 今天没来")
 

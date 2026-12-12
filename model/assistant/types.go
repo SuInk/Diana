@@ -781,12 +781,11 @@ type BotConfig struct {
 	OwnerID                 string `json:"owner_id,omitempty"`
 	// AdminIDs 是主人另外指定的管理员账号：拿到全部管理权限（宿主命令、插件、配置、
 	// 扩展等），但不继承好感度、人设、通知和额度这些主人关系，也不能增减管理员。
-	AdminIDs              []string         `json:"admin_ids,omitempty"`
-	OwnerLoginEnabled     bool             `json:"owner_login_enabled,omitempty"`
-	OwnerLLMConfigEnabled *bool            `json:"owner_llm_config_enabled,omitempty"`
-	GroupTriggers         []string         `json:"group_triggers,omitempty"`
-	GroupTriggerMode      AliasTriggerMode `json:"group_trigger_mode,omitempty"`
-	DisabledGroups        []string         `json:"disabled_groups,omitempty"`
+	AdminIDs              []string `json:"admin_ids,omitempty"`
+	OwnerLoginEnabled     bool     `json:"owner_login_enabled,omitempty"`
+	OwnerLLMConfigEnabled *bool    `json:"owner_llm_config_enabled,omitempty"`
+	GroupTriggers         []string `json:"group_triggers,omitempty"`
+	DisabledGroups        []string `json:"disabled_groups,omitempty"`
 	// DisabledUsers 已废弃，只为读取旧配置保留：WithDefaults 会把它并进 ReplyGate.BlockedUsers。
 	DisabledUsers             []string         `json:"disabled_users,omitempty"`
 	MarkedBotIDs              []string         `json:"marked_bot_ids,omitempty"`
@@ -1402,12 +1401,11 @@ type GroupConfig struct {
 	// BotProfileID 指明这份群配置属于哪台机器人。两台机器人可以同时在一个群里，
 	// 各自的触发词、回复频率和人格都该各管各的。空值是升级前的老记录，迁移时会
 	// 归给当时的当前配置档。
-	BotProfileID     string           `json:"bot_profile_id,omitempty"`
-	GroupID          string           `json:"group_id"`
-	Enabled          bool             `json:"enabled"`
-	EnabledSet       bool             `json:"enabled_set,omitempty"`
-	GroupTriggers    []string         `json:"group_triggers,omitempty"`
-	GroupTriggerMode AliasTriggerMode `json:"group_trigger_mode,omitempty"`
+	BotProfileID  string   `json:"bot_profile_id,omitempty"`
+	GroupID       string   `json:"group_id"`
+	Enabled       bool     `json:"enabled"`
+	EnabledSet    bool     `json:"enabled_set,omitempty"`
+	GroupTriggers []string `json:"group_triggers,omitempty"`
 	// DisabledMode 覆盖机器人的「群停用后」，只在这个群停用时起作用；留空跟随机器人
 	// （GroupAdmission.DisabledMode）。
 	DisabledMode GroupDisabledMode `json:"disabled_mode,omitempty"`
@@ -1595,7 +1593,6 @@ type ConfigPayload struct {
 	OwnerLoginEnabled              bool                 `json:"owner_login_enabled,omitempty"`
 	OwnerLLMConfigEnabled          *bool                `json:"owner_llm_config_enabled,omitempty"`
 	GroupTriggers                  []string             `json:"group_triggers,omitempty"`
-	GroupTriggerMode               AliasTriggerMode     `json:"group_trigger_mode,omitempty"`
 	DisabledGroups                 []string             `json:"disabled_groups,omitempty"`
 	DisabledUsers                  []string             `json:"disabled_users,omitempty"`
 	MarkedBotIDs                   []string             `json:"marked_bot_ids,omitempty"`
@@ -1842,9 +1839,6 @@ func (cfg GroupConfig) clearInheritedSnapshots(base BotConfig) GroupConfig {
 	}
 	if sameStrings(cfg.GroupTriggers, func(c BotConfig) []string { return c.GroupTriggers }) {
 		cfg.GroupTriggers = nil
-	}
-	if cfg.GroupTriggerMode != "" && cfg.GroupTriggerMode == bot.GroupTriggerMode {
-		cfg.GroupTriggerMode = ""
 	}
 	if cfg.WelcomeEnabled == nil {
 		cfg.WelcomeEnabled = boolPointer(false)
@@ -2320,7 +2314,6 @@ func DefaultBotConfig() BotConfig {
 		Enabled:                 false,
 		OneBotReverseWSEndpoint: "ws://127.0.0.1:18080/onebot/v11/ws",
 		GroupTriggers:           []string{"Diana", "diana"},
-		GroupTriggerMode:        defaultAliasTriggerMode,
 		// 引用和 @ 默认交给模型自己判断。「每条都带」和「一条都不带」都不像真人，
 		// 而 auto 拿得到插话人数这类算得出来的信号（见 replyDecorationPrompt），
 		// 冷清时不带、需要点名时才带。
@@ -2988,7 +2981,6 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		OwnerLoginEnabled:               cfg.OwnerLoginEnabled,
 		OwnerLLMConfigEnabled:           copyBoolPointer(cfg.OwnerLLMConfigEnabled),
 		GroupTriggers:                   append([]string(nil), cfg.GroupTriggers...),
-		GroupTriggerMode:                cfg.GroupTriggerMode,
 		DisabledGroups:                  append([]string(nil), cfg.DisabledGroups...),
 		DisabledUsers:                   append([]string(nil), cfg.DisabledUsers...),
 		MarkedBotIDs:                    append([]string(nil), cfg.MarkedBotIDs...),
@@ -3238,7 +3230,6 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		OwnerLoginEnabled:           payload.OwnerLoginEnabled,
 		OwnerLLMConfigEnabled:       copyBoolPointer(payload.OwnerLLMConfigEnabled),
 		GroupTriggers:               payload.GroupTriggers,
-		GroupTriggerMode:            payload.GroupTriggerMode,
 		DisabledGroups:              payload.DisabledGroups,
 		DisabledUsers:               payload.DisabledUsers,
 		MarkedBotIDs:                append([]string(nil), payload.MarkedBotIDs...),
