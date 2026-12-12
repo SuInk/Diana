@@ -9,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/SuInk/diana/model/llm"
 )
 
 func pokeEnvelope(t *testing.T) oneBotEnvelope {
@@ -59,7 +61,9 @@ func TestHandlePokeNoticeGoesThroughMainChat(t *testing.T) {
 		owner  bool
 	}{{"10005", true}, {"10006", false}} {
 		channel := &recordingChannel{}
-		provider := &capturingLLMProvider{reply: "干嘛戳我呀"}
+		const joke = "想涨回去就多夸夸我嘛"
+		const comeback = "这可不算夸我哦"
+		provider := &capturingLLMProvider{reply: comeback}
 		runtime := NewRuntime(BotConfig{
 			BotAccount:       "10000",
 			OwnerID:          "10005",
@@ -69,11 +73,17 @@ func TestHandlePokeNoticeGoesThroughMainChat(t *testing.T) {
 			return provider, nil
 		})
 		poke := pokeTestEvent()
-		poke.UserID = tc.userID
+		poke.UserID, poke.Time = tc.userID, time.Now().Unix()
+		question := textEvent("111", tc.userID, "那我怎么涨分呀", poke.Time-15)
+		question.GroupID, question.SelfID = poke.GroupID, poke.SelfID
+		runtime.remember(question)
+		previous := textEvent("112", poke.SelfID, joke, poke.Time-5)
+		previous.GroupID, previous.SelfID, previous.Outbound = poke.GroupID, poke.SelfID, true
+		runtime.remember(previous)
 		if err := runtime.handleNotice(context.Background(), poke); err != nil {
 			t.Fatal(err)
 		}
-		if sent := waitForSentText(t, channel, "干嘛戳我呀"); sent.GroupID != "20002" {
+		if sent := waitForSentText(t, channel, comeback); sent.GroupID != "20002" {
 			t.Fatalf("sent = %#v", sent)
 		}
 		var prompt strings.Builder
@@ -81,13 +91,17 @@ func TestHandlePokeNoticeGoesThroughMainChat(t *testing.T) {
 			prompt.WriteString(message.Content + "\n")
 		}
 		text := prompt.String()
-		for _, want := range []string{"你是猫娘", pokeCurrentMessageText} {
+		for _, want := range []string{"你是猫娘", question.RawMessage, joke, pokeCurrentMessageText, pokeTurnStatus} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("user %s main chat prompt missing %q:\n%s", tc.userID, want, text)
 			}
 		}
 		if got := strings.Contains(text, currentSpeakerIdentityMarker+promptSpeakerOwner); got != tc.owner {
 			t.Fatalf("user %s owner marker = %v, want %v:\n%s", tc.userID, got, tc.owner, text)
+		}
+
+		if calls := recordedCallsByAction(channel.callsSnapshot(), "group_poke"); len(calls) != 0 {
+			t.Fatalf("unexpected poke alongside text reply: %#v", calls)
 		}
 
 		// 冷却期内的第二次戳只进历史，不再触发回复。
@@ -147,5 +161,99 @@ func TestClaimPokeReplyCooldown(t *testing.T) {
 	}
 	if !runtime.claimPokeReply("bot", "10005", now.Add(pokeReplyCooldown+time.Second)) {
 		t.Fatal("expired cooldown still blocking")
+	}
+}
+
+// 线上排队期间，上轮已经答完。戳一戳不应接管上轮，也不该检索同名的旧记忆。
+func TestPokeTurnDoesNotCarryEarlierQuestion(t *testing.T) {
+	channel := &recordingChannel{}
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, index int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		if index == 0 {
+			return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
+				ID: "back", Name: "social", Arguments: map[string]any{"action": "poke"},
+			}}}, nil
+		}
+		return &llm.GenerateResponse{Text: `<silent reason="已回应"/>`}, nil
+	}}
+	rt := NewRuntime(BotConfig{BotAccount: "10000", Platform: PlatformOneBotV11}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	now := time.Now().Unix()
+	question := textEvent("123", "10005", "科研世家是不是最厉害的", now-30)
+	question.Platform, question.GroupID, question.SelfID = PlatformOneBotV11, "20002", "10000"
+	rt.remember(question)
+	notice := pokeTestEvent()
+	notice.Time, notice.Platform = now, question.Platform
+	event, ok := rt.rememberReceivedPoke(notice)
+	if !ok {
+		t.Fatal("missing poke")
+	}
+	event.RawMessage = pokeCurrentMessageText
+	event.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": pokeCurrentMessageText}}}
+	if len(pendingEarlierMessages([]MessageEvent{question, event}, event, 1)) != 1 {
+		t.Fatal("fixture should reproduce the pending question before the poke")
+	}
+	if memoryRetrievalText(event, pokeCurrentMessageText) != "" || earlierRecallQuery(event, pokeCurrentMessageText, []MessageEvent{question}) != "" {
+		t.Fatal("poke triggered memory recall")
+	}
+	// 模拟戳一戳到达后才发完的上一轮答案，不能把它当成对方在接的梗。
+	answer := textEvent("124", event.SelfID, "科研世家总属性最高", now+1)
+	answer.Platform, answer.GroupID, answer.SelfID, answer.Outbound = event.Platform, event.GroupID, event.SelfID, true
+	rt.remember(answer)
+	if _, err := rt.replyAndRecord(context.Background(), event, pokeCurrentMessageText, "replied_poke"); err != nil {
+		t.Fatal(err)
+	}
+	if len(provider.calls) != 2 {
+		t.Fatalf("model calls = %d, want poke then silent", len(provider.calls))
+	}
+	req := provider.calls[0].req
+	if requestMessagesContain(req.Messages, "<burst_carry>") || !requestMessagesContain(req.Messages, queuedPokeTurnStatus) || requestMessagesContain(req.Messages, pokeTurnStatus) {
+		t.Fatal("expected only the poke instruction, without a carry-over reminder")
+	}
+	var description string
+	for _, tool := range req.Tools {
+		if tool.Name == "social" {
+			description = tool.Description
+		}
+	}
+	if !strings.Contains(description, "不要在回复里说戳了谁") {
+		t.Fatalf("missing poke rules in social: %s", description)
+	}
+	calls := recordedCallsByAction(channel.callsSnapshot(), "group_poke")
+	if len(calls) != 1 || stringFromAny(calls[0].params["user_id"]) != event.UserID || len(channel.sentSnapshot()) != 0 {
+		t.Fatalf("expected only a poke back, got %#v and %#v", calls, channel.sentSnapshot())
+	}
+}
+
+func TestPokeDoesNotClaimPhotosOrPolluteLaterRecall(t *testing.T) {
+	rt := pokeTestRuntime(&recordingChannel{})
+	poke := textEvent("local-poke-id", "555", pokeCurrentMessageText, 1000)
+	poke.SubType = pokeHistorySubType
+	photo := photoEvent("photo", "555", 995)
+	next := textEvent("question", "555", "这图怎么样", 1002)
+	history := []MessageEvent{photo, poke}
+	if got := rt.replyDependencyImages(history, poke, nil, "10000"); len(got) != 0 {
+		t.Fatalf("poke took over photos: %v", got)
+	}
+	if got := rt.replyDependencyImages(history, next, nil, "10000"); len(got) != 1 {
+		t.Fatalf("normal question lost photo: %v", got)
+	}
+	if got := earlierRecallQuery(next, next.RawMessage, history); strings.Contains(got, "戳一戳") || !strings.Contains(got, next.RawMessage) {
+		t.Fatalf("unexpected recall query: %q", got)
+	}
+}
+
+func TestPrivatePokeSilenceDoesNotCloseConversation(t *testing.T) {
+	channel := &recordingChannel{}
+	provider := &capturingLLMProvider{reply: `<silent reason="刚聊完"/>`}
+	rt := NewRuntime(BotConfig{BotAccount: "10000", Platform: PlatformOneBotV11}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	event := textEvent("local-poke-id", "555", pokeCurrentMessageText, time.Now().Unix())
+	event.Kind, event.GroupID, event.SubType = EventKindPrivate, "", pokeHistorySubType
+	event.Platform, event.SelfID = PlatformOneBotV11, "10000"
+	outcome, err := rt.replyAndRecord(context.Background(), event, pokeCurrentMessageText, "replied_poke")
+	if err != nil || outcome != "ignored_model_silent" || len(channel.sentSnapshot()) != 0 || rt.privateClosingCount(event, time.Now()) != 0 {
+		t.Fatalf("private poke outcome = %s, err = %v, sent = %v, closing = %d", outcome, err, channel.sentSnapshot(), rt.privateClosingCount(event, time.Now()))
 	}
 }

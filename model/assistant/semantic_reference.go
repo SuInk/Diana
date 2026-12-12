@@ -364,7 +364,7 @@ func (r *Runtime) semanticReferenceCandidates(ctx context.Context, event Message
 // 文本，比每条消息一次路由调用便宜，而且模型手里有描述，比路由器按时间顺序猜
 // 更准。没有可用的取图工具时，仍然回退到路由器。
 func (r *Runtime) shouldResolveSemanticReference(ctx context.Context, _ BotConfig, event MessageEvent, agentCanFetchMedia bool) bool {
-	if agentCanFetchMedia {
+	if agentCanFetchMedia || isPokeHistoryEvent(event) {
 		return false
 	}
 	return r.hasDurableMediaBeyondRecentContext(ctx, event)

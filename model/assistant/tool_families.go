@@ -70,7 +70,7 @@ func socialToolFamily() agent.ToolFamily {
 		Description: "查询和维护人员画像，以及群内互动。以可用 action 为准。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "relationship", Tool: "relationship", Summary: "查成员画像和个人累计消息数用 get。portrait_set / portrait_forget 记住或忘记画像"},
-			{Action: "poke", Tool: dianaPokeToolName, Summary: "戳一戳群友或私聊对象"},
+			{Action: "poke", Tool: dianaPokeToolName},
 			{Action: "wordcloud", Tool: dianaGroupWordCloudToolName, Summary: "统计本群高频词并生成词云图"},
 		},
 	}

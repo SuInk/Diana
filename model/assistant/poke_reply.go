@@ -32,6 +32,33 @@ const (
 	pokeCurrentMessageText = "[戳一戳] 戳了戳 你"
 )
 
+// 只放在本轮末尾，避免后面正常说话时还按戳一戳回应。
+const pokeTurnStatus = `<poke_notice>
+对方用 QQ 戳一戳回应你，没有附文字。先看你和这个人刚才的来回，尤其是你最后对他说的那句话。
+有梗先接梗。刚在互相打趣、你刚自嘲、逗他或抛了个俏皮的问题，他紧跟着这一下就算接了你的话。顺着那个具体细节往下玩一句短的，直接发文字，不用再戳。别复述动作、问为什么戳你或套用报到撒娇的话。
+别人的话题、已经答完的正事和之前的戳一戳都不用续。没梗可接时，熟人随手玩就只戳回去，偶尔也可只发一张合适的表情包。不熟、连戳或气氛严肃就用 <silent reason="..."/>。
+` + pokeToolInstructions
+
+// 排队时主聊天可能已经把刚生成的答案续进了上下文，动作发生时对方还没看到它。
+const queuedPokeTurnStatus = `<poke_notice>
+这一下戳一戳发生在你最近的发言之前，对方当时还没看到那条回复。这个动作没有附带新问题，别接着那条回复说，也别重答之前的问题。
+这轮不发文字。已经回应过或不适合戳回时直接用 <silent reason="..."/>。熟人随手玩可以只戳回去。
+` + pokeToolInstructions
+
+const pokeToolInstructions = `选择戳回去时才调用 social 工具，参数 {"action":"poke"}，默认就是对方。调用后静默收尾，失败也不重试、不补话。不要把工具调用写进正文。
+</poke_notice>`
+
+func pokeTurnHint(event MessageEvent, history []MessageEvent) string {
+	if event.Time > 0 {
+		for _, item := range history {
+			if item.Time > event.Time && item.Outbound && !isNarrationHistoryEvent(item) {
+				return queuedPokeTurnStatus
+			}
+		}
+	}
+	return pokeTurnStatus
+}
+
 // handlePokeNotice 处理戳一戳通知。每一戳都记进会话历史；只回「戳机器人」的，别人互戳不掺和。
 func (r *Runtime) handlePokeNotice(ctx context.Context, event MessageEvent) error {
 	// 进历史不看回应开关和准入：和普通消息一样，关着的群、没开回应的机器人也照样记住发生过什么。
