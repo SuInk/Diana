@@ -30,10 +30,10 @@ func TestEmbedTextsGeminiUsesBatchEmbedContents(t *testing.T) {
 		gotPath, gotKey, gotAuth = r.URL.Path, r.Header.Get("x-goog-api-key"), r.Header.Get("Authorization")
 		_ = json.NewDecoder(r.Body).Decode(&gotBody)
 		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"embeddings":[{"values":[0.1,0.2]},{"values":[0.3,0.4]}]}`))
+		_, _ = w.Write([]byte(`{"embeddings":[{"values":[0.1,0.2]},{"values":[0.3,0.4]}],"usageMetadata":{"promptTokenCount":9,"promptTokenDetails":[{"modality":"TEXT","tokenCount":9}]}}`))
 	}))
 	defer server.Close()
-	vectors, _, err := EmbedTextsWithUsage(context.Background(), ProviderConfig{
+	vectors, usage, err := EmbedTextsWithUsage(context.Background(), ProviderConfig{
 		Provider: ProviderGemini, APIKey: "gemini-key", BaseURL: server.URL, Model: "gemini-embedding-2",
 	}, []string{"凤爪味道不错", "有什么吃的推荐"}, WithHTTPClient(server.Client()))
 	if err != nil {
@@ -47,6 +47,11 @@ func TestEmbedTextsGeminiUsesBatchEmbedContents(t *testing.T) {
 	}
 	if len(vectors) != 2 || vectors[1][1] != float32(0.4) {
 		t.Fatalf("vectors = %v", vectors)
+	}
+	// 响应体照搬 Gemini API 的实测返回：整批一个 promptTokenCount，没有 totalTokenCount。
+	// 以前 SDK 不解析这个字段，每次调用都被记成未报用量、费用为 0。
+	if usage != (Usage{InputTokens: 9, TotalTokens: 9}) {
+		t.Fatalf("usage = %+v", usage)
 	}
 }
 
