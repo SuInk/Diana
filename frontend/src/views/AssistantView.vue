@@ -693,6 +693,7 @@
                       @change="(event) => setMediaParam(role.key, field.key, (event.target as HTMLInputElement).value)"
                     />
                     <span v-if="field.hint" class="hint">{{ field.hint }}</span>
+                    <span v-if="mediaParamWarning(role.key, field.key)" class="hint warn-text">{{ mediaParamWarning(role.key, field.key) }}</span>
                   </label>
                 </div>
                 <!-- 提前描述的开关放在常用分区的视觉理解下，不收进折叠：它是最影响额度的一项。描述由媒体解析写，媒体解析在细分用途里，没单独配时沿用视觉理解。 -->
@@ -2449,7 +2450,7 @@ import {
 import SearchRoutingPanel from "../components/SearchRoutingPanel.vue";
 import AccountNameHint from "../components/AccountNameHint.vue";
 import OwnerBindPanel from "../components/OwnerBindPanel.vue";
-import { builtinSpeechAPIs, mediaParamFields, resolveSpeechAPI, isSpeechBehaviorParam, updateSpeechParam, type MediaParamField } from "../lib/speech-params";
+import { builtinSpeechAPIs, mediaParamFields, resolveSpeechAPI, isSpeechBehaviorParam, speechParamWarning, updateSpeechParam, type MediaParamField } from "../lib/speech-params";
 import { SECRET_INPUT_ATTRS, telegramBotTokenError } from "../lib/secret-input";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import AppNumberInput from "../components/AppNumberInput.vue";
@@ -3504,13 +3505,23 @@ const mediaRoleRows: ModelRoleRow[] = [
   }
 ];
 
+function mediaRoleAPI(role: RoleKey): string {
+  const assignment = roleForm.value[role];
+  const builtin = builtinSpeechAPIs[assignment?.profile_id ?? ""];
+  // 视频接口不按地址猜，没选就是 Sora 格式。
+  if (role === "video") return assignment?.params?.api ?? "";
+  return builtin || resolveSpeechAPI(assignment?.params?.api, selectedRoleProfiles(role, assignment)[0]?.base_url);
+}
+
+function mediaParamWarning(role: RoleKey, key: string): string {
+  return role === "tts" ? speechParamWarning(mediaRoleAPI(role), roleForm.value[role]?.params ?? {}, key) : "";
+}
+
 function mediaParamFieldsFor(role: RoleKey): MediaParamField[] {
   const assignment = roleForm.value[role];
   const builtin = builtinSpeechAPIs[assignment?.profile_id ?? ""];
   const profile = selectedRoleProfiles(role, assignment)[0];
-  // 视频接口不按地址猜，没选就是 Sora 格式。
-  const api = role === "video" ? assignment?.params?.api ?? "" : builtin || resolveSpeechAPI(assignment?.params?.api, profile?.base_url);
-  const fields = mediaParamFields(role, api, Boolean(builtin));
+  const fields = mediaParamFields(role, mediaRoleAPI(role), Boolean(builtin));
   if (builtin) return fields;
   // 旧机器人配置仍可编辑；新建的服务参数统一到提供商，插槽只选模型。
   const legacy = Object.keys(assignment?.params ?? {}).some(key => !isSpeechBehaviorParam(key));

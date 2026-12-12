@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { builtinSpeechAPIs, speechAPILabel, speechServiceFields, mediaParamFields, resolveSpeechAPI, updateSpeechParam } from "./speech-params.ts";
+import { builtinSpeechAPIs, speechAPILabel, speechServiceFields, mediaParamFields, resolveSpeechAPI, speechParamWarning, updateSpeechParam } from "./speech-params.ts";
 
 test("provider speech settings expose service fields without robot behavior", () => {
   const fields = speechServiceFields("tts", {}, "https://api.breeze.blue/v1");
@@ -64,4 +64,14 @@ test("builtin local cosyvoice and whisper expose managed-friendly fields", () =>
   assert.match(whisperFields.find(field => field.key === "model_path").placeholder, /自动使用/);
   const sendMode = mediaParamFields("tts", "cosyvoice_local", true).find(field => field.key === "send_mode");
   assert.ok(sendMode.options.some(option => option.value === "mirror"));
+});
+
+test("GPT-SoVITS warns only when reference audio has no transcript", () => {
+  const ref = "/data/ref.wav";
+  assert.match(speechParamWarning("gpt_sovits", { ref_audio_path: ref }, "prompt_text"), /无参考文本模式/);
+  assert.match(speechParamWarning("gpt_sovits", { ref_audio_path: ref, prompt_text: "  " }, "prompt_text"), /无参考文本模式/);
+  assert.equal(speechParamWarning("gpt_sovits", { ref_audio_path: ref, prompt_text: "原文" }, "prompt_text"), "");
+  assert.equal(speechParamWarning("gpt_sovits", {}, "prompt_text"), "");
+  assert.equal(speechParamWarning("gpt_sovits", { ref_audio_path: ref }, "ref_audio_path"), "");
+  assert.equal(speechParamWarning("gsvi", { ref_audio_path: ref }, "prompt_text"), "");
 });
