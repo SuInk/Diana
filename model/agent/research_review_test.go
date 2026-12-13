@@ -215,17 +215,65 @@ func TestDirectReviewAcceptsNewEvidence(t *testing.T) {
 	tool := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"下周开始试点"}]}`}
 	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
 		{Text: "已经全部开放了，可以直接用"},
-		{Text: `{"unsupported":["全部开放"]}`},
+		{Text: `{"needs_search":true,"clarification":"你问的是哪天？"}`},
 		{ToolCalls: []llm.ToolCall{{ID: "s", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放时间"}}}},
 		{Text: "公告写的是下周开始试点"},
+		{Text: `{"unsupported":[]}`},
 	}}
 	r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(tool))
 	if err != nil {
 		t.Fatal(err)
 	}
 	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "开放了吗"}}})
-	if err != nil || resp.Text != "公告写的是下周开始试点" || tool.calls != 1 || len(client.requests) != 4 {
+	if err != nil || resp.Text != "公告写的是下周开始试点" || tool.calls != 1 || len(client.requests) != 5 {
 		t.Fatalf("resp=%v err=%v tools=%d requests=%d", resp, err, tool.calls, len(client.requests))
+	}
+	if !strings.Contains(requestContent(client.requests[1]), "needs_search") || !strings.Contains(requestContent(client.requests[4]), "下周开始试点") {
+		t.Fatal("补查前应判断是否需要搜索，补查后应按实际材料核对")
+	}
+}
+
+func TestDirectReviewHistoryIsNotExternalEvidence(t *testing.T) {
+	history := &familyTestTool{name: "chat_history", schema: toolObjectSchema([]string{"query"}, map[string]any{"query": toolStringParam("关键词")})}
+	web := &recordingSearchTool{output: `{"results":[{"title":"文档","snippet":"面向试用用户"}]}`}
+	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+		{ToolCalls: []llm.ToolCall{{ID: "h", Name: history.name, Arguments: map[string]any{"query": "试用"}}}},
+		{Text: "大家说行，那肯定都开放了"},
+		{Text: `{"needs_search":true}`},
+		{ToolCalls: []llm.ToolCall{{ID: "w", Name: WebSearchToolName, Arguments: map[string]any{"query": "试用范围"}}}},
+		{Text: "文档写的是试用用户"},
+		{Text: `{"unsupported":[]}`},
+	}}
+	r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 5}, NewToolRegistry(history, web))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "这个项目的试用有条件吗"}}})
+	if err != nil || len(history.inputs) != 1 || web.calls != 1 || len(client.requests) != 6 || resp.Text != "文档写的是试用用户" {
+		t.Fatalf("resp=%v err=%v history=%d web=%d requests=%d", resp, err, len(history.inputs), web.calls, len(client.requests))
+	}
+	if strings.Contains(requestContent(client.requests[2]), history.name) || strings.Contains(requestContent(client.requests[5]), history.name) {
+		t.Fatal("不应把群聊检索交给外部证据复核")
+	}
+}
+
+func TestDirectReviewEmptySearchCannotSupportReply(t *testing.T) {
+	tool := &familyTestTool{name: WebSearchToolName, schema: WebSearchInputSchema()}
+	registry := NewToolRegistry(tool)
+	registry.RegisterFamily(SearchToolFamily())
+	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+		{Text: "没问题，最新版已经支持了"},
+		{Text: `{"needs_search":true}`},
+		{ToolCalls: []llm.ToolCall{{ID: "lookup", Name: SearchFamilyName, Arguments: map[string]any{"action": "web", "query": "支持范围"}}}},
+		{Text: "我查过了，最新版支持"},
+	}}
+	r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "现在支持了吗"}}})
+	if err != nil || resp.Text != unverifiedReply || len(tool.inputs) != 1 || len(client.requests) != 4 {
+		t.Fatalf("resp=%v err=%v tools=%d requests=%d", resp, err, len(tool.inputs), len(client.requests))
 	}
 }
 
@@ -240,6 +288,7 @@ func TestResearchStepsFilterByExecutionAndSource(t *testing.T) {
 		{Tool: "memory", Output: "private"},
 		{Tool: "send", Output: "sent"},
 		{Tool: "bash", Output: `{"output":"still running"}`},
+		{Tool: WebSearchToolName, Output: `{"status":"no_results","results":[]}`},
 	}
 	got := researchSteps(steps)
 	if len(got) != 2 || got[0].Output != "data" || got[1].Output != "source" || !strings.Contains(steps[4].Output, "cwd") {

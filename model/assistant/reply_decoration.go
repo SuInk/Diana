@@ -400,16 +400,12 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 	default:
 		builder.WriteString("发送者刚连发了多条消息,前面的" + strings.Join(quoted, "、") + "你都还没有回复。")
 	}
-	if len(earlier) == 1 {
+	if event.Kind != EventKindPrivate {
+		builder.WriteString("先看引用和对话对象，判断前面的消息和当前这条是否相关。同一话题的补充、发给你的问题合在一条里回。指代不明或跟别人聊的只当背景，不要替对方补全意思或纠正猜测。")
+	} else if len(earlier) == 1 {
 		builder.WriteString("这一轮把它们一起接住:先明确回应那一条,再回应当前这条,别让对方觉得前一条被跳过。")
-		if event.Kind != EventKindPrivate {
-			builder.WriteString("如果那一条明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
-		}
 	} else {
 		builder.WriteString("这一轮只发一份回复,把它们一起接住:前面几条和当前这条合起来理解,别让对方觉得有哪条被跳过。")
-		if event.Kind != EventKindPrivate {
-			builder.WriteString("其中明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
-		}
 	}
 	return builder.String()
 }

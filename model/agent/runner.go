@@ -302,7 +302,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// formatRejected 是格式退回（纯文本没走 send、空 send）的预算，一轮一次。
 	formatRejected := false
 	lookupRetried := false
-	// detailReviewed 保证收尾的细节复核只跑一次，见 reviewUnsupportedDetails。
+	// 无资料的草稿和查到资料后的答复各最多核对一次。
 	detailReviewed := false
 	needsEvidence := false
 	lastToolSignature := ""
@@ -545,15 +545,21 @@ run:
 			continue
 		}
 		// 已经判为缺证据的草稿，不能只换个说法当作核实过。新的补充消息可改变问题。
-		if needsEvidence && action.Action == "final" && !action.Silent && len(researchSteps(steps)) == 0 {
-			return finish(unverifiedReply, "plain_text")
-		}
-		// 纯文本和 send 共用一次证据核对。放在纯文本快速返回之前，
+		// 纯文本和 send 共用证据核对。放在纯文本快速返回之前，
 		// 不把静默、工具中途消息或空正文送审。
 		if r.cfg.ResearchDetailReview && !detailReviewed && action.Action == "final" &&
-			!action.Silent && action.Content != "" && (len(steps) > 0 || (plainReply && req.Directed)) {
+			!action.Silent && action.Content != "" && (needsEvidence || len(steps) > 0 || (plainReply && req.Directed)) {
 			var unsupported, clarification string
-			if sources := researchSteps(steps); len(sources) > 0 || len(steps) == 0 {
+			sources := researchSteps(steps)
+			if needsEvidence && len(sources) == 0 {
+				return finish(unverifiedReply, "plain_text")
+			}
+			// 翻过群聊只能帮助理解语境，不能当作外部事实的出处。
+			// 不把历史工具查回的成员信息转交给复核模型。
+			direct := plainReply && req.Directed && !slices.ContainsFunc(steps, func(s Step) bool {
+				return s.Tool != "chat_history"
+			})
+			if len(sources) > 0 || direct {
 				detailReviewed = true
 				unsupported, clarification = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)
 			}
@@ -562,15 +568,16 @@ run:
 				continue
 			}
 			if unsupported != "" {
-				// 只有无工具的点名直出才允许直接澄清。工具回复仍交回主模型按证据改写。
-				if len(steps) == 0 && clarification != "" {
+				// 尚无外部资料的点名回复允许澄清。查到资料则按证据改写。
+				if direct && clarification != "" {
 					return finish(clarification, "plain_text")
 				}
 				protocolRepairs++
 				emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "收尾含未核实的细节")
-				if len(steps) == 0 {
+				if direct {
 					// 未发出的推测不要作为 assistant 历史回显，否则模型会把它当成已经说过的事实。
 					needsEvidence = true
+					detailReviewed = false
 					messages = append(messages, llm.Message{Role: llm.RoleUser, Content: directReviewFeedback})
 				} else {
 					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(unsupported, r.researchToolNames()))

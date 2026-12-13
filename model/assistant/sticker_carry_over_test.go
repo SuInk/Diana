@@ -32,13 +32,13 @@ func TestCarryOverSkipsStickerOnlyMessages(t *testing.T) {
 		t.Fatalf("纯表情包不该进连发承接：%q", got)
 	}
 
-	// 带正文的照旧要回答。
+	// 带正文的保留在上下文，群聊不强求逐条回应。
 	text := sticker
 	text.MessageID = "m-text"
 	text.Segments = append(text.Segments, MessageSegment{Type: "text", Data: map[string]string{"text": "还是 403"}})
 	wake.carryOver = []MessageEvent{sticker, text}
 	got := pendingEarlierMessagesPrompt(BotConfig{}, wake, nil)
-	if !strings.Contains(got, "先明确回应那一条") || strings.Contains(got, "m-sticker") {
+	if !strings.Contains(got, "还是 403") || !strings.Contains(got, "指代不明") || strings.Contains(got, "先明确回应") || strings.Contains(got, "m-sticker") {
 		t.Fatalf("应只承接带正文的那条：%q", got)
 	}
 
