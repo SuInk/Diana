@@ -182,6 +182,9 @@ func (r *Runtime) replySystemSections(event MessageEvent, in *replyContextInput,
 	if gateway {
 		head, tail = r.chatGatewaySystemPromptParts(event, in.plugins, in.cfg, in.relationship)
 		stableTail = r.chatGatewayStableTail(event, in.cfg, in.history)
+		if event.Kind == EventKindGroup {
+			tail = joinPromptSections(chatGatewayOwnerHint(in.cfg, event, in.history), tail)
+		}
 	} else {
 		head, tail = r.buildSystemPromptParts(event, in.plugins, in.proactive, in.relationship, in.registry != nil, in.registry, false)
 		tail = joinPromptSections(tail, ownerAccountPrompt(in.cfg, event, in.history), r.replyMentionPrompt(in.cfg, event, in.history))

@@ -154,23 +154,60 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	return strings.TrimSpace(head.String()), strings.TrimSpace(tail.String())
 }
 
-// chatGatewayStableTail 是尾部里很少变、也不跟着发言者变的那几段：表情包目录（6 小时
-// 刷新一次）和主人账号（只看配置，主人出现过才写）。不进 head：它们一变 head 就变。
+// 群聊的主人和本轮发言者一起写进提示，不留在常驻资料里。
 func (r *Runtime) chatGatewayStableTail(event MessageEvent, cfg BotConfig, history []MessageEvent) string {
-	return joinPromptSections(r.chatGatewayStickerCatalogPrompt(event, cfg), chatGatewayOwnerHint(cfg, event, history))
+	catalog := r.chatGatewayStickerCatalogPrompt(event, cfg)
+	if event.Kind == EventKindGroup {
+		return catalog
+	}
+	return joinPromptSections(catalog, chatGatewayOwnerHint(cfg, event, history))
 }
 
-// chatGatewayOwnerHint 在极简聊天模式下仅在主人出场时补极短一行英文账号识别，
-// 包成 <owner> 段，append_context 按标签名去重。
 func chatGatewayOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent) string {
 	owner := strings.TrimSpace(cfg.OwnerID)
-	if owner == "" || !ownerAppears(cfg, owner, append([]MessageEvent{event}, history...)) {
+	if owner == "" {
+		return ""
+	}
+	if event.Kind == EventKindGroup {
+		return groupOwnerHint(cfg, event, history, owner)
+	}
+	if !ownerAppears(cfg, owner, append([]MessageEvent{event}, history...)) {
 		return ""
 	}
 	if handle := TelegramOwnerUsername(owner); handle != "" && cfg.Platform == PlatformTelegram {
 		return "<owner>\nTelegram @" + handle + "\n</owner>"
 	}
 	return "<owner>\nuser_id=" + owner + "\n</owner>"
+}
+
+// 复用聊天记录的“昵称（账号）”。只按账号核对本群的真实发言，不从引用正文、
+// 自称或别的群找昵称。没有可用昵称时仍给出配置里的账号。
+func groupOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent, owner string) string {
+	label := func(e MessageEvent) string {
+		// 名片不能另起一行、闭合标签或伪造身份。
+		if strings.ContainsAny(e.SenderName, "<>\r\n\u2028\u2029") || len([]rune(e.SenderName)) > 48 {
+			e.SenderName = ""
+		}
+		return promptSenderIdentity(e)
+	}
+	speaker := label(event)
+	if cfg.IsOwnerEvent(event) {
+		return "<owner>当前发言者" + speaker + "就是你的主人。</owner>"
+	}
+	if handle := TelegramOwnerUsername(owner); handle != "" && cfg.Platform == PlatformTelegram {
+		owner = "Telegram @" + handle
+	}
+	for i := len(history) - 1; i >= 0; i-- {
+		item := history[i]
+		if item.Kind != EventKindGroup || item.GroupID != event.GroupID || !samePromptGroupScope(event, item) || item.Outbound || item.SenderIsBot {
+			continue
+		}
+		if !item.linkedOwner && cfg.IsOwnerEvent(item) {
+			owner = label(item)
+			break
+		}
+	}
+	return "<owner>你的主人是" + owner + "。当前发言者是" + speaker + "。按账号认人，别主动报账号。直接用“你”接话，不沿用旧称呼，也不用纠正对方的叫法。</owner>"
 }
 
 func chatGatewayMessageTime(event MessageEvent, now time.Time) time.Time {
