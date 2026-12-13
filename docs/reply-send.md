@@ -18,7 +18,7 @@
 
 - 模型只调 `send` 时直接作为本轮终结步骤收尾，不再额外发起一次全量草稿「说了却没做」复核（先前每次纯聊天收尾都要多花一次主模型调用，线上 81.8% 返回空结果、仅 2.7% 命中且存在误打回，徒增中位约 3 秒、均值 5 秒以上的回复延迟）。
 - 主聊天可以直接用纯文本收尾。仅启用 `PlainTextNotSent` 的其他调用方会先退回一次「只有 send 会发」（`agent.Config.PlainTextNotSent`）；第二次还是纯文本就当作 `send` 直接收尾。
-- 主聊天关闭联网细节复核。其他启用复核的调用方仅在实际调用过联网检索/网页读取时运行复核（`agent.Config.ResearchDetailReview`，见 `model/agent/research_review.go`），纯聊天零额外模型调用。
+- 主模型自行决定是否搜索和读取网页，直接返回最终回答。普通聊天和工具调用结束后都不另调模型审稿。
 
 ## 为什么
 
@@ -26,4 +26,4 @@
 - **改成必填的 `mode`（final/continue）没用**：swe-2 回放 15 条，continue 误用从 9 条降到 0，但静默从 1 涨到 5，该查、该改图的样本也不做事直接收了尾。
 - **去掉全量收尾复核**：11-26～28 线上 839 次收尾复核中，686 次（81.8%）输出空 JSON、仅 23 次（2.7%）命中且包含正常玩笑/如实说没看过的误打回；每次额外增加约 3～5.8 秒主模型往返，直接移除后纯聊天回到单次主模型调用。
 
-代码在 `model/agent/runner.go`（收尾）、`model/agent/finalize.go`（`send` 定义）、`model/agent/research_review.go`（联网细节复核）。
+代码在 `model/agent/runner.go`（收尾）、`model/agent/finalize.go`（`send` 定义）。

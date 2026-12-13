@@ -80,7 +80,7 @@ var lookupClaimPattern = regexp.MustCompile(
 		`(?:查|搜|查询|搜索|核实|核对)(?:到了|到的|了下|了一下|过了|过|了|到啦|完了)` +
 		`(?:$|[\s，,。！!：:、…—～~]|官网|公告|资料|记录|发现|结果|确实|是)`)
 
-// 发进度、回应和贴表情只负责投递，既不提供事实依据，也不能让收尾跳过复核。
+// 发进度、回应和贴表情只负责投递，不能算作执行过查询。
 func isReplyDeliveryTool(name string) bool {
 	return name == finalizeToolName || name == "react" || name == "sticker"
 }

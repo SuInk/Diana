@@ -3752,7 +3752,7 @@ func (r *Runtime) resolverEnabledForEvent(event MessageEvent) bool {
 }
 
 // imageGroundingHeading 是当前图片独立视觉描述的段头，紧跟描述正文。
-const imageGroundingHeading = "【当前图片的独立视觉描述，可能有识别误差；请与原图共同核对主题，搜索词必须来自这张图，不得改换成无关话题】"
+const imageGroundingHeading = "【当前图片的独立视觉描述，可能有识别误差。请对照原图。解释多主体或多格图时，按位置逐个说清谁在做什么、指向谁，再点出反差。外观相似不代表是同一个角色，别把一组人概括成一个人。搜索词必须来自这张图，不得改换成无关话题】"
 
 var promptImageGroundingSpec = registerPrompt(PromptSpec{
 	Key:     "media.image_grounding",
@@ -4541,8 +4541,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if transcriptKey != "" {
 		transcript = r.transcriptContext(transcriptKey, event, cfg, messages)
 		messages = transcript.messages
-		// 仅复核群聊主回复。私聊可能已开始流式投递。
-		runCfg.ResearchDetailReview = event.Kind == EventKindGroup
 	}
 	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
 	if err != nil {
@@ -4595,17 +4593,18 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		hooks.BeforeFinish = stickerTool.stickerKeywordChoice()
 	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
-		Hooks:         hooks,
-		Messages:      messages,
-		TraceID:       traceID,
-		Observer:      observer,
-		LoadedTools:   promptSession.loadedTools(),
-		ToolsLoaded:   promptSession.rememberTools,
-		Interjections: interjections,
-		Redo:          redoTools.previous(),
-		Directed:      event.ToMe || event.Kind == EventKindPrivate,
-		Proactive:     unpromptedReplyTurn(ctx, event),
-		CallerClock:   gatewayMode,
+		Hooks:            hooks,
+		LookupImageNotes: r.lookupImageNotes(ctx, event),
+		Messages:         messages,
+		TraceID:          traceID,
+		Observer:         observer,
+		LoadedTools:      promptSession.loadedTools(),
+		ToolsLoaded:      promptSession.rememberTools,
+		Interjections:    interjections,
+		Redo:             redoTools.previous(),
+		Directed:         event.ToMe || event.Kind == EventKindPrivate,
+		Proactive:        unpromptedReplyTurn(ctx, event),
+		CallerClock:      gatewayMode,
 	})
 	if err == nil && gatewayMode {
 		resp, err = parser.parse(resp, false)
@@ -4726,23 +4725,18 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 	if mode := firstImageTextMode(ctx, p.ctx); mode != nil {
 		req.Messages = mode.replaceImageParts(ctx, req.Messages)
 	}
-	// 工具中途带回的图也照样交给对话模型；只有语音还要走多模态那条路由。
-	// 联网细节复核只做证据核对，优先走后台生成分组（未单独绑定时仍自动回落到对话分组）。
+	// 工具中途带回的图也交给对话模型，语音走多模态路由。
 	group := llm.GroupChat
 	if messagesContainAudio(req.Messages) {
 		group = llm.GroupVision
-	} else if llm.CallPurpose(ctx) == agent.ResearchDetailReviewPurpose {
-		group = llm.GroupBackground
 	}
 	provider, err := p.providerForGroup(group)
 	if err != nil {
 		return nil, err
 	}
-	if group == llm.GroupChat || group == llm.GroupVision {
-		p.mu.Lock()
-		p.lastGroup = group
-		p.mu.Unlock()
-	}
+	p.mu.Lock()
+	p.lastGroup = group
+	p.mu.Unlock()
 	// Agent 每一轮的 ctx 来自 Runner，不带创建这个 provider 时的用途；补上它，
 	// 记账、调试轨迹和缓存键才认得出这是主回复，而不是落进 unlabeled。
 	ctx = withDefaultLLMUsagePurpose(ctx, llmUsagePurposeFromContext(p.ctx))

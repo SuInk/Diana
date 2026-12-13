@@ -423,7 +423,16 @@ func TestRegistryModelRoleFallbacksCanCrossGroupsAndModels(t *testing.T) {
 }
 
 func TestRegistryModelRoleGroupKeepsStreamingDuringFailover(t *testing.T) {
-	primary := &streamFailoverRegistryAdapter{streamErr: errors.New("503 service unavailable")}
+	checkStreamingFailover(t, errors.New("503 service unavailable"), 3)
+}
+
+func TestRegistryChatConcurrencyLimitUsesNextCandidate(t *testing.T) {
+	checkStreamingFailover(t, errors.New("403 Forbidden: You've reached your concurrent request limit."), 1)
+}
+
+func checkStreamingFailover(t *testing.T, failure error, wantCalls int) {
+	t.Helper()
+	primary := &streamFailoverRegistryAdapter{streamErr: failure}
 	backup := &streamFailoverRegistryAdapter{events: []llm.ChatEvent{
 		{Type: llm.ChatEventTextDelta, Text: "backup "},
 		{Type: llm.ChatEventTextDelta, Text: "stream"},
@@ -449,11 +458,13 @@ func TestRegistryModelRoleGroupKeepsStreamingDuringFailover(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	response, err := (&streamingLLMProvider{provider: provider}).Generate(context.Background(), llm.GenerateRequest{})
+	provider.recoveryPolicy.retryDelay = 0
+	ctx := withLLMUsagePurpose(context.Background(), PurposeReply)
+	response, err := (&streamingLLMProvider{provider: provider}).Generate(ctx, llm.GenerateRequest{})
 	if err != nil || response.Text != "backup stream" {
 		t.Fatalf("response=%#v err=%v", response, err)
 	}
-	if primary.streamCalls != 3 || backup.streamCalls != 1 || primary.generateCalls != 0 || backup.generateCalls != 0 {
+	if primary.streamCalls != wantCalls || backup.streamCalls != 1 || primary.generateCalls != 0 || backup.generateCalls != 0 {
 		t.Fatalf("primary stream/generate=%d/%d backup=%d/%d", primary.streamCalls, primary.generateCalls, backup.streamCalls, backup.generateCalls)
 	}
 }
@@ -1213,5 +1224,37 @@ func TestConcurrencyLimitRetryLeavesOtherErrorsAlone(t *testing.T) {
 func TestKimiConcurrencyLimitCountsAsUpstreamOutage(t *testing.T) {
 	if !isLLMUpstreamOutage(errors.New(`403 Forbidden {"message":"You've reached your concurrent request limit. Please wait for your ongoing requests to finish and try again."}`)) {
 		t.Fatal("Kimi concurrency limit should defer memory jobs like other upstream outages")
+	}
+}
+
+func TestProfileChatConcurrencyLimitUsesNextCandidate(t *testing.T) {
+	for _, purpose := range []string{PurposeReply, PurposeMemoryExtract} {
+		t.Run(purpose, func(t *testing.T) {
+			busy := errors.New("403 Forbidden: You've reached your concurrent request limit.")
+			first := &fixedRetryErrorProvider{err: busy}
+			last := &succeedAfterErrorsProvider{succeedAt: 5, err: busy}
+			provider, err := newProfileFailoverLLMProvider([]llm.Profile{
+				{ID: "a", Config: llm.ProviderConfig{Model: "a"}},
+				{ID: "b", Config: llm.ProviderConfig{Model: "b"}},
+			}, func(cfg llm.ProviderConfig) (LLMProvider, error) {
+				if cfg.Model == "a" {
+					return first, nil
+				}
+				return last, nil
+			}, true, nil, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			provider.recoveryPolicy.retryDelay = 0
+			ctx := withLLMUsagePurpose(context.Background(), purpose)
+			response, err := provider.Generate(ctx, llm.GenerateRequest{})
+			want := llmConcurrencyLimitMaxRetries + 1
+			if purpose == PurposeReply {
+				want = 1
+			}
+			if err != nil || response == nil || response.Text != "ok" || first.calls != want || last.calls != 5 {
+				t.Fatalf("first=%d last=%d response=%v err=%v", first.calls, last.calls, response, err)
+			}
+		})
 	}
 }

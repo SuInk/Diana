@@ -232,10 +232,10 @@ func TestPokeDoesNotClaimPhotosOrPolluteLaterRecall(t *testing.T) {
 	photo := photoEvent("photo", "555", 995)
 	next := textEvent("question", "555", "这图怎么样", 1002)
 	history := []MessageEvent{photo, poke}
-	if got := rt.replyDependencyImages(history, poke, nil, "10000"); len(got) != 0 {
+	if got := rt.replyDependencyImages(history, poke, nil, "10000", nil); len(got) != 0 {
 		t.Fatalf("poke took over photos: %v", got)
 	}
-	if got := rt.replyDependencyImages(history, next, nil, "10000"); len(got) != 1 {
+	if got := rt.replyDependencyImages(history, next, nil, "10000", nil); len(got) != 1 {
 		t.Fatalf("normal question lost photo: %v", got)
 	}
 	if got := earlierRecallQuery(next, next.RawMessage, history); strings.Contains(got, "戳一戳") || !strings.Contains(got, next.RawMessage) {

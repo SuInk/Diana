@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestBuildReplyContextOrder(t *testing.T) {
@@ -95,5 +96,105 @@ func TestBuildReplyContextAuthoritativePlugin(t *testing.T) {
 	}
 	if facts != 1 || current != 1 || out.dependencyIndex != -1 {
 		t.Fatalf("facts=%d, current=%d, dependency=%d", facts, current, out.dependencyIndex)
+	}
+}
+
+func TestReplyContextPendingHistoryPhoto(t *testing.T) {
+	for _, tc := range []struct {
+		name                         string
+		always, text, cached, hidden bool
+	}{
+		{name: "vision on demand"},
+		{name: "vision always", always: true},
+		{name: "text on demand", text: true},
+		{name: "text always", text: true, always: true},
+		{name: "existing description", cached: true},
+		{name: "outside active history", hidden: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := DefaultBotConfig()
+			cfg.AutoImageDescription = boolPointer(tc.always)
+			provider := &scriptedReplyProvider{description: "绿色界面上写着示例标题"}
+			r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			// 缺描述的用例不接缓存库，避免后台识图抢在渲染历史前写入描述。
+			// 文字模式仍要在本轮拿到描述，视觉模式仍要把原图交给主模型。
+			path, hash := writeRecallImageFixture(t)
+			photo := photoEvent("m_photo", "1001", 1000)
+			photo.Segments[0].Data = map[string]string{"cached_file": path, imageContentSHA256Key: hash}
+			if tc.cached {
+				store := newRecallImageTestStore()
+				if err := store.SaveImageDescription(context.Background(), ImageDescriptionRecord{ContentSHA256: hash, Description: "已有描述", Version: recallImageDescriptionVersion}); err != nil {
+					t.Fatal(err)
+				}
+				r.SetMessageHistoryStore(store)
+			}
+			event := textEvent("m_current", "1002", "那个是什么", 1216)
+			h := []MessageEvent{photo, textEvent("m_other", "1001", "这个功能好用", 1100)}
+			ctx := context.Background()
+			if tc.text {
+				ctx = withImageTextMode(ctx, r, event)
+			}
+			registry := agent.NewToolRegistry()
+			defer registry.Close()
+			in := replyContextInput{cfg: cfg, text: event.RawMessage, registry: registry, history: h, chatHistory: h, preload: &promptContextPreload{}}
+			if tc.hidden {
+				in.chatHistory = h[1:]
+			}
+			out, err := r.buildReplyContext(ctx, event, &in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tc.cached && !requestMessagesContain(out.messages, "已有描述") {
+				t.Fatal("未复用已有的图片描述")
+			}
+			if tc.hidden || tc.cached {
+				if out.dependency != nil {
+					t.Fatal("重复加载已描述或不在本轮历史里的图片")
+				}
+				return
+			}
+			if out.dependency == nil || dependencyIDs(out.dependency.images) != "m_photo#0" {
+				t.Fatal("没有补上跨发言者的历史图片")
+			}
+			turn := r.transcriptContext("test", out.event, cfg, out.messages)
+			body := requestText(llm.GenerateRequest{Messages: turn.messages})
+			if strings.Contains(body, historyImageDescriptionPending) || !strings.Contains(body, recentContextImagesTag) || !strings.Contains(body, "message_id=m_photo") {
+				t.Fatal("缺少图片来源")
+			}
+			if slices.ContainsFunc(turn.messages, llmMessageHasImagePart) == tc.text || strings.Contains(body, provider.description) != tc.text {
+				t.Fatalf("图片交付方式错误 text=%t", tc.text)
+			}
+		})
+	}
+}
+
+func TestReplyContextSupplementUsesAvailableImageNotes(t *testing.T) {
+	cfg := DefaultBotConfig()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	store := newRecallImageTestStore()
+	r.SetMessageHistoryStore(store)
+	path, hash := writeRecallImageFixture(t)
+	photo := photoEvent("m_photo", "1001", 1000)
+	photo.Segments[0].Data = map[string]string{"cached_file": path, imageContentSHA256Key: hash}
+	event := textEvent("m_question", "1001", "这是什么", 1003)
+	event.backlogTurn = []proactiveReplyCandidate{{Event: photo}}
+	ctx := withInboundReplyTurnContext(context.Background(), event)
+	notes := r.lookupImageNotes(ctx, event)
+	if notes == nil || notes(ctx) != "" {
+		t.Fatal("不应凭空补图像描述")
+	}
+	const desc = "横幅上写着示例二字"
+	if err := store.SaveImageDescription(ctx, ImageDescriptionRecord{ContentSHA256: hash, Description: desc, Version: recallImageDescriptionVersion}); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(notes(ctx), desc) {
+		t.Fatal("未读到迟到的识图结果")
+	}
+	turn, _ := r.replyTurnMessages(ctx, event, &replyContextInput{cfg: cfg}, event.backlogTurn, false)
+	if len(turn) != 1 || !llmMessageHasImagePart(turn[0]) || !strings.Contains(llmMessageText(turn[0]), desc) {
+		t.Fatal("同轮补充没有同时保留图片和现成的描述")
+	}
+	if r.lookupImageNotes(withImageTextMode(ctx, r, event), event) != nil {
+		t.Fatal("文字模式不应再重复补描述")
 	}
 }

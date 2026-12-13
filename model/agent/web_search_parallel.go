@@ -53,7 +53,11 @@ func (t *WebSearchTool) Run(ctx context.Context, input map[string]any) (string, 
 // split into two lanes that run side by side, each with its own ordered
 // fallback; the batch shares a deadline and total provider-call budget.
 func (t *WebSearchTool) search(ctx context.Context, input map[string]any) (webSearchResult, error) {
-	candidates, err := webSearchCandidates(input, t.maxQueries)
+	var notes string
+	if imageNotes, ok := ctx.Value(searchImageNotesKey{}).(func(context.Context) string); ok {
+		notes = imageNotes(ctx)
+	}
+	candidates, err := webSearchCandidatesWithImage(input, t.maxQueries, notes)
 	if err != nil {
 		return webSearchResult{}, err
 	}

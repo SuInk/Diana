@@ -99,7 +99,37 @@ type webSearchResult struct {
 	Content       string                    `json:"content,omitempty"`
 }
 
+type searchImageNotesKey struct{}
+
+// 只用模型已经决定公开检索、且在独立识图描述中逐字出现的完整短名称。
+// 图片或描述里的其他文字不会成为查询。原查询保留，补一条不附带猜测的对照。
+var quotedImageName = regexp.MustCompile(`[“「"]([\p{L}][\p{L}\p{N} +.-]{1,35})[”」"]`)
+
+func imageSearchName(notes string, queries []string) string {
+	for _, match := range quotedImageName.FindAllStringSubmatch(notes, -1) {
+		name := strings.TrimSpace(match[1])
+		if len([]rune(name)) < 2 || sanitizeExternalSearchQuery(name) != name {
+			continue
+		}
+		for _, query := range queries {
+			query = sanitizeExternalSearchQuery(normalizeWebSearchQuery(query))
+			if strings.Contains(query, "site:") || strings.Contains(query, "omitted]") {
+				continue
+			}
+			fields := " " + strings.ReplaceAll(query, `"`, "") + " "
+			if strings.Contains(fields, " "+name+" ") {
+				return name
+			}
+		}
+	}
+	return ""
+}
+
 func webSearchCandidates(input map[string]any, limit int) ([]webSearchQueryCandidate, error) {
+	return webSearchCandidatesWithImage(input, limit, "")
+}
+
+func webSearchCandidatesWithImage(input map[string]any, limit int, notes string) ([]webSearchQueryCandidate, error) {
 	if limit <= 0 {
 		limit = defaultWebSearchMaxQueries
 	}
@@ -155,6 +185,11 @@ func webSearchCandidates(input map[string]any, limit int) ([]webSearchQueryCandi
 			strategy = "primary"
 		}
 		appendCandidate(query, strategy)
+	}
+	if notes != "" && len(candidates) < limit {
+		if name := imageSearchName(notes, supplied); name != "" {
+			appendCandidate(name, "entity_only")
+		}
 	}
 	// 线上三轮回放：flash-low 问「Gemini 4」时一大半只搜一次「Gemini 4 release date」，
 	// 前排全是发布前的爆料，它就答「还没影」；提示词里要求补一条只写名称的检索词，它

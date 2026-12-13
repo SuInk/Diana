@@ -618,3 +618,18 @@ func TestPlainTextLookupClaimWithoutMentionIsBounded(t *testing.T) {
 		t.Fatalf("reply %q, reason=%q, requests=%d", resp.Text, resp.FinishReason, len(client.requests))
 	}
 }
+
+func TestPlainTextProactiveLookupNotStartedStaysSilent(t *testing.T) {
+	client := &plainTextModeClient{responses: []*llm.GenerateResponse{
+		{Text: "我查过了，今天。"}, {Text: "我查过了，明天。"},
+	}}
+	runner, err := NewRunner(client, Config{PlainTextReplyMode: true}, NewToolRegistry(&plainTextModeStubTool{name: "search"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	resp, err := runner.Run(context.Background(), Request{Proactive: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "快开始了"}}})
+	if err != nil || !resp.Silent || resp.Text != "" || len(client.requests) != 2 {
+		t.Fatalf("err=%v requests=%d response=%#v", err, len(client.requests), resp)
+	}
+}

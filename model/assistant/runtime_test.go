@@ -23,7 +23,6 @@ import (
 	"time"
 	"unicode/utf16"
 
-	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -2311,12 +2310,11 @@ func TestRuntimeCarriesCrossMessageImagesIntoFollowup(t *testing.T) {
 			UserID:     "10001",
 			MessageID:  "img-" + strconv.Itoa(index+1),
 			RawMessage: "[图片]",
-			Segments:   []MessageSegment{{Type: "image", Data: map[string]string{"url": imageURL}}},
+			Segments:   []MessageSegment{{Type: "image", Data: map[string]string{"url": imageURL, recallImageDescriptionKey: "示例图已有描述"}}},
 		})
 	}
 
-	// 隔了三分钟以上才问：图已经不算「刚发、还悬着」的候选依赖图（那种会随这一轮
-	// 附上原图，见 sender_dependency_images.go），这里测的是历史图按需取。
+	// 短窗口外已有描述的图不重复附原图，仍可按消息号取原图核对。
 	reply, err := runtime.replyTo(context.Background(), MessageEvent{
 		Kind:       EventKindPrivate,
 		Time:       400,
@@ -2336,7 +2334,7 @@ func TestRuntimeCarriesCrossMessageImagesIntoFollowup(t *testing.T) {
 		t.Fatalf("history images were eagerly attached to first request: %#v", firstRequest.Messages)
 	}
 	firstText := requestTextContent(firstRequest)
-	for _, want := range []string{"message_id=img-1", "message_id=img-2", "message_id=img-3", "<image message_id=img-1"} {
+	for _, want := range []string{"示例图已有描述", "message_id=img-1", "message_id=img-2", "message_id=img-3", "<image message_id=img-1"} {
 		if !strings.Contains(firstText, want) {
 			t.Fatalf("first request missing %q: %#v", want, firstRequest.Messages)
 		}
@@ -4576,10 +4574,6 @@ type sequenceLLMProvider struct {
 }
 
 func (p *sequenceLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	// 独立的事实复核不消耗主回复、路由或压缩用的脚本。
-	if llm.CallPurpose(ctx) == agent.ResearchDetailReviewPurpose {
-		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"unsupported":[]}`}, nil
-	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.requests = append(p.requests, req)

@@ -475,3 +475,20 @@ func TestHistoryPromptHidesOwnStickerDescriptions(t *testing.T) {
 		t.Fatalf("someone else's sticker keeps its description: %#v", lines)
 	}
 }
+
+func TestImageDeliveryFollowsReplyProfileOverride(t *testing.T) {
+	store := imageInputModeTestStoreWith("text", "image")
+	override := imageInputModeTestStoreWith("text").set.Profiles[0]
+	override.ID = "plain"
+	store.set.Profiles = append(store.set.Profiles, override)
+	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), store, nil, nil, nil)
+	for _, tc := range []struct {
+		profile  string
+		wantText bool
+	}{{"plain", true}, {"chat", false}, {"unknown", true}} {
+		ctx := context.WithValue(context.Background(), replyRuleContextKey{}, tc.profile)
+		if got := r.imageDescriptionsInPrompt(ctx, BotConfig{}); got != tc.wantText {
+			t.Fatalf("profile=%q text=%v", tc.profile, got)
+		}
+	}
+}

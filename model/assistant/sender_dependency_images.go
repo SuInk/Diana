@@ -156,8 +156,8 @@ func senderDependencyImages(history []MessageEvent, event MessageEvent, skip map
 }
 
 // replyDependencyImages 在已触发回复时加载最近上下文中的普通图片，包括其他发言者
-// 以及判断期间新到的图。逐张标明来源，不修改当前消息，也不替模型决定指代关系。
-func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEvent, skip map[string]bool, botID string) []senderDependencyImage {
+// 以及判断期间新到的图。短窗口外只补本轮历史里仍没有描述的普通图。
+func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEvent, skip map[string]bool, botID string, pending map[string]bool) []senderDependencyImage {
 	// 被戳没有图片指代，不能因此接走或取消上一条图片的回复。
 	if isPokeHistoryEvent(event) {
 		return nil
@@ -176,7 +176,7 @@ func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEve
 	botSpokeAfter := false
 	for index := len(history) - 1; index >= 0; index-- {
 		item := history[index]
-		if item.Time < windowStart {
+		if item.Time < windowStart && len(pending) == 0 {
 			break
 		}
 		if item.Time > event.Time+int64(senderImageFollowUpWindow/time.Second) || isPokeHistoryEvent(item) {
@@ -195,11 +195,18 @@ func (r *Runtime) replyDependencyImages(history []MessageEvent, event MessageEve
 			}
 			continue
 		}
+		if item.Time < windowStart && !pending[messageHistoryDedupeKey(item)] {
+			continue
+		}
 		if botSpokeAfter && strings.TrimSpace(item.UserID) != strings.TrimSpace(event.UserID) {
 			continue
 		}
 		for segmentIndex := len(item.Segments) - 1; segmentIndex >= 0; segmentIndex-- {
-			if dependencyImageCandidate(item.Segments[segmentIndex], repeated) {
+			segment := item.Segments[segmentIndex]
+			if item.Time < windowStart && strings.TrimSpace(segment.Data[recallImageDescriptionKey]) != "" {
+				continue
+			}
+			if dependencyImageCandidate(segment, repeated) {
 				picked = append(picked, senderDependencyImage{Source: item, SegmentIndex: segmentIndex})
 				if len(picked) >= replyImageDescriptionMaxImages {
 					break
@@ -354,10 +361,15 @@ func (r *Runtime) senderDependencyMessage(ctx context.Context, current MessageEv
 			break
 		}
 	}
+	var message llm.Message
 	if dependency.pixels {
-		return r.senderDependencyPixelMessage(ctx, current, images, header)
+		message = r.senderDependencyPixelMessage(ctx, current, images, header)
+	} else {
+		message = r.senderDependencyDescriptionMessage(ctx, current, images, header)
 	}
-	return r.senderDependencyDescriptionMessage(ctx, current, images, header)
+	// 候选图属于本轮。按历史排序会把没有历史时间的描述排在最前面，窗口一满就丢失。
+	message.ContextGroup = transcriptTurnGroup
+	return message
 }
 
 // prepareSenderDependencyImages 在下载时限内把原图取到本地，识图和附原图都要用。
@@ -385,7 +397,7 @@ func (r *Runtime) prepareSenderDependencyImages(ctx context.Context, images []se
 }
 
 // 候选图那一段的标签：默认是同一发言者稍早发的图，混进别人或之后补发的图时换成
-// 最近上下文中的图片。research_review 按这两个标签认出候选图消息。
+// 最近上下文中的图片。
 const (
 	senderDependencyTag    = "<sender_earlier_images>"
 	recentContextImagesTag = "<recent_context_images>"
@@ -476,13 +488,17 @@ func (r *Runtime) senderDependencyDescriptionMessage(ctx context.Context, curren
 		events = append(events, image.singleImageEvent())
 	}
 	waitCtx, cancel := context.WithTimeout(ctx, senderDependencyDescriptionBudget(len(images)))
+	defer cancel()
 	r.awaitHistoryImageDescriptions(waitCtx, events...)
-	cancel()
 	lines := []string{header}
 	var pending []string
 	for index, image := range images {
 		label := senderDependencyLabel(current, index, image, false)
-		if description := r.cachedImageSegmentDescription(ctx, image.segment()); description != "" {
+		description := r.cachedImageSegmentDescription(ctx, image.segment())
+		if mode := imageTextModeFromContext(ctx); description == "" && mode != nil && waitCtx.Err() == nil {
+			description = mode.segmentDescription(waitCtx, image.segment())
+		}
+		if description != "" {
 			lines = append(lines, label+"\n画面描述："+description)
 			continue
 		}

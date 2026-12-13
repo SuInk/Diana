@@ -527,7 +527,7 @@ func TestReplyDependencyImagesIncludeFollowUpBeforeReplyStarts(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			history := append([]MessageEvent{root}, tc.tail...)
-			if got := dependencyIDs(runtime.replyDependencyImages(history, root, tc.skip, "bot")); got != tc.want {
+			if got := dependencyIDs(runtime.replyDependencyImages(history, root, tc.skip, "bot", nil)); got != tc.want {
 				t.Fatalf("got %q want %q", got, tc.want)
 			}
 		})
