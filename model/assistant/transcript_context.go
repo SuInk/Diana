@@ -288,7 +288,8 @@ func (r *Runtime) transcriptContext(key string, event MessageEvent, cfg BotConfi
 	}
 	var previous *transcriptTurn
 	turn, generation, ok := r.transcriptTurns.get(key)
-	if ok {
+	// 新窗口不能沿用停聊前缓存的对话。仍保留 generation，正常执行撤销和遗忘校验。
+	if ok && !(event.Kind == EventKindGroup && turn.latest > 0 && event.Time-turn.latest >= groupChatPauseSeconds) {
 		previous = &turn
 	}
 	budget := min(transcriptRoundsBudget, r.promptContextWindowTokens(event, cfg)/4)
@@ -326,6 +327,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	var transient []llm.Message
 	// stableHint 记下哪些提示是常驻块：没冻结进前面那份的，和背景一样只发一次。
 	stableHint := map[string]bool{}
+	stableSeen := map[string]bool{}
 	var images, turnImages []llm.ContentPart
 	var turn []string
 	for _, message := range messages[head:current] {
@@ -338,6 +340,12 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			if text == "" {
 				continue
 			}
+			// 相同的常驻内容只注入一次，系统指令与用户资料分开判断。
+			key := string(message.Role) + "\x00" + text
+			if stableSeen[key] {
+				continue
+			}
+			stableSeen[key] = true
 			stable = append(stable, llm.Message{Role: message.Role, Content: text, Priority: message.Priority, AtomicText: true, ContextGroup: message.ContextGroup})
 			if message.Role == llm.RoleSystem {
 				hints = append(hints, text)
@@ -469,8 +477,13 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	for _, message := range frozen {
 		sent[message.Content] = true
 	}
-	var shownHints []string
+	var shownHints, retainedHints []string
+	hintSeen := map[string]bool{}
 	for _, hint := range hints {
+		if hintSeen[hint] {
+			continue
+		}
+		hintSeen[hint] = true
 		if stableHint[hint] {
 			if sent[hint] {
 				continue
@@ -478,6 +491,10 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			sent[hint] = true
 		}
 		shownHints = append(shownHints, hint)
+		// 发言者身份和未回复的连发只管当轮，换人后不能继续沿用。
+		if !strings.Contains(hint, currentSpeakerIdentityMarker) && !strings.HasPrefix(hint, "<burst_carry>") {
+			retainedHints = append(retainedHints, hint)
+		}
 	}
 	// 引用的消息已经在上下文里（前面各轮或本轮更早的一行）时，引用原文不再展开：
 	// 12-10 生产里一条长消息先作为聊天记录出现，下一轮被引用时又整段贴了一遍。
@@ -485,6 +502,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	if continued {
 		shownLines = append(shownLines, transcriptFold)
 	}
+	stickerDescriptions := map[string]string{}
 	for _, entry := range shown {
 		line := entry.text
 		latest = max(latest, entry.at)
@@ -492,7 +510,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 			sources[entry.key] = line
 		}
 		seen[line] = true
-		shownLines = append(shownLines, transcriptCollapseQuote(line, ids))
+		shownLines = append(shownLines, compactHistoryStickers(transcriptCollapseQuote(line, ids), stickerDescriptions))
 		if id := transcriptLineID(line); id != "" {
 			ids[id] = true
 		}
@@ -522,9 +540,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		sent[block] = true
 	}
 	human := full
-	human.Content = render(shownLines, shownBackground, shownHints)
+	human.Content = render(shownLines, shownBackground, retainedHints)
 	sentHuman := human
-	if len(recalled) > 0 {
+	if len(recalled) > 0 || len(retainedHints) != len(shownHints) {
 		human.Content = render(shownLines, append(shownBackground, recalled...), shownHints)
 	}
 	if len(images) > 0 {
@@ -593,6 +611,36 @@ func newTranscriptLine(message llm.Message, text, own string) transcriptLine {
 		line.key = "id:" + id
 	}
 	return line
+}
+
+var transcriptStickerPattern = regexp.MustCompile(`<sticker message_id=([^\s>/]+)>([^<>]+)</sticker>`)
+
+// 仅压缩同一批历史中完全相同的描述，保留每次发送的身份、时间和消息 ID。
+// 不判断两张图是否相同，也不跨轮引用可能被裁掉的旧记录。
+func compactHistoryStickers(line string, descriptions map[string]string) string {
+	if !strings.Contains(line, "</sticker>") {
+		return line
+	}
+	id := transcriptLineID(line)
+	if id == "" {
+		return line
+	}
+	return transcriptStickerPattern.ReplaceAllStringFunc(line, func(tag string) string {
+		m := transcriptStickerPattern.FindStringSubmatch(tag)
+		if m[1] != id {
+			return tag
+		}
+		first := descriptions[m[2]]
+		if first == "" {
+			descriptions[m[2]] = id
+			return tag
+		}
+		ref := "描述同 #" + first
+		if first == id || len(ref) >= len(m[2]) {
+			return tag
+		}
+		return "<sticker message_id=" + id + ">" + ref + "</sticker>"
+	})
 }
 
 var transcriptImagePattern = regexp.MustCompile(`(?s)<image message_id=([^\s>/]+)>.*?</image>`)

@@ -3978,11 +3978,15 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	summaryRecompressed := false
 	var threadUsage contextLayerUsage
 	var contextPreload *promptContextPreload
+	chatHistory := replyHistory
+	if chatGatewayActive(ctx) {
+		chatHistory = activeGroupHistory(event, replyHistory)
+	}
 	var threadState string
 	if !authoritativePluginContext {
 		// event 到这里已经不会再被改写，三层要查存储层的只读上下文可以并发预取；
 		// 下面建工具表的时间正好用来等它们。
-		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, replyHistory, agentCanFetchMedia)
+		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, chatHistory, agentCanFetchMedia)
 	}
 	var agentRegistry *agent.ToolRegistry
 	if !authoritativePluginContext {
@@ -4229,7 +4233,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
 			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
-		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, r.withLaterSenderMessages(turnMessageIDs, replyHistory, event))
+		stableHistory := r.stableGroupHistory(ctx, event, cfg, chatHistory, true, r.withLaterSenderMessages(turnMessageIDs, chatHistory, event))
 		if entityIndexMessage != nil {
 			messages = append(messages, *entityIndexMessage)
 		}

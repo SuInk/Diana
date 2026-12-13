@@ -628,7 +628,7 @@ func (r *ToolRegistry) registerBrowserTools(root string, cfg Config, prefix stri
 // sandboxBrowserFamilyDescription 是群友拿到的 browser：不带登录态的公网沙箱，同一个
 // 会话里前后几轮共用同一个页面。browser_render 只读一次、不能点，答题、小游戏、翻页
 // 这类要在页面上一步步操作的事要用它。
-const sandboxBrowserFamilyDescription = "操作不带登录态的公网沙箱浏览器，同一个会话里一直是同一个页面，可以一步步点下去：测试题、小游戏、表单、要点下一页、展开的页面都用它，read 只读取公开网页正文。每步结果带 elements 清单，形如 [3]<button>开始测试</button>，click/type 填 index 按编号操作；截图上的编号框和清单对应，画在 canvas 上的内容看截图按 x/y 点。嵌入的 iframe 也会列出来。"
+const sandboxBrowserFamilyDescription = "无登录态的公网沙箱，同会话保留页面。只读正文用 read；交互按 elements（含 iframe）编号 index 点击或输入，canvas 看截图按 x/y 点。"
 
 // BrowserToolFamilyName 是浏览器能力对模型呈现的工具名。
 const BrowserToolFamilyName = "browser"
@@ -646,8 +646,8 @@ func BrowserToolFamily() ToolFamily {
 		Name:        BrowserToolFamilyName,
 		Description: "读公开网页、操作已授权的浏览器会话、截图并发图。",
 		Members: append([]ToolFamilyMember{
-			{Action: "read", Tool: browserRenderToolName, Summary: "在隔离环境读取公开网页正文，urls 批量读取，find 定位，offset 续读。"},
-			{Action: "screenshot_url", Tool: "webpage_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "截取公开网址（必填 url）；要发图，拿返回的 image_id 调 send_screenshot。"},
+			{Action: "read", Tool: browserRenderToolName, Summary: "隔离读取公开正文，urls 批量，find 定位，offset 续读。"},
+			{Action: "screenshot_url", Tool: "webpage_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "公开网址截图（必填 url），发图用 send_screenshot。"},
 			{Action: "open", Tool: "browser_open"},
 			{Action: "text", Tool: "browser_text"},
 			{Action: "click", Tool: "browser_click"},
@@ -657,7 +657,7 @@ func BrowserToolFamily() ToolFamily {
 			{Action: "select", Tool: "browser_select"},
 			{Action: "scroll", Tool: "browser_scroll"},
 			{Action: "wait", Tool: "browser_wait"},
-			{Action: "screenshot", Tool: "browser_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "截取交互会话中已打开的标签页；要发图，拿返回的 image_id 调 send_screenshot。"},
+			{Action: "screenshot", Tool: "browser_screenshot", Fixed: map[string]any{"action": "capture"}, FixedOptional: true, Summary: "当前标签页截图，发图用 send_screenshot。"},
 			{Action: "send_screenshot", Tool: "browser_send_screenshot"},
 			tabs("list", "列出标签页，返回的 tab_id 可用于其他动作。", true),
 			tabs("switch", "切到 tab_id 那一页，之后的动作作用在它上面。", false),

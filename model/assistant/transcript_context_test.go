@@ -741,3 +741,66 @@ func TestTranscriptDropsReplacedEntityIndex(t *testing.T) {
 		}
 	}
 }
+
+func TestTranscriptCompactsRepeatedDescriptionsButKeepsTurns(t *testing.T) {
+	const desc = "一只橘猫趴在窗台打瞌睡，旁边的花盆里开着花"
+	line := func(id string) string {
+		return "[12-12 11:00:00 #" + id + "] 甲: <sticker message_id=" + id + ">" + desc + "</sticker>"
+	}
+	data := llm.Message{Role: llm.RoleUser, Content: "常驻资料原文", ContextGroup: transcriptStableGroup}
+	hint := llm.Message{Role: llm.RoleSystem, Content: "提示原文", TrailingSystem: true}
+	messages := []llm.Message{data, data, hint, hint,
+		{Role: llm.RoleUser, SourceKey: "a", Content: line("a")},
+		{Role: llm.RoleUser, SourceKey: "b", Content: line("b")},
+		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: line("c")}}
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, 40, transcriptRoundsBudget)
+	got := build.messages[len(build.messages)-1].Content
+	if !strings.Contains(got, line("a")) || !strings.Contains(got, "<sticker message_id=b>描述同 #a</sticker>") || !strings.Contains(got, line("c")) || strings.Count(got, "提示原文") != 1 || strings.Count(build.messages[0].Content, "常驻资料原文") != 1 {
+		t.Fatal(build.messages)
+	}
+	fresh := buildTranscriptContext(messages, transcriptOwnLine, nil, 2, transcriptRoundsBudget)
+	if !strings.Contains(fresh.messages[len(fresh.messages)-1].Content, line("b")) {
+		t.Fatal("first visible description must survive window trimming")
+	}
+}
+
+func TestTranscriptSpeakerAndCarryHintsExpireAfterTurn(t *testing.T) {
+	first := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleSystem, TrailingSystem: true, Content: speakerIdentityLine("管理员")},
+		{Role: llm.RoleSystem, TrailingSystem: true, Content: "<burst_carry>上句没回</burst_carry>"},
+		{Role: llm.RoleUser, Content: "甲之前的话", Priority: llm.MessagePriorityCurrent},
+	}, transcriptOwnLine, nil, 40, transcriptRoundsBudget)
+	if text := first.messages[1].Content; !strings.Contains(text, "管理员") || !strings.Contains(text, "上句没回") {
+		t.Fatal(text)
+	}
+	first.turn.setReply("收到了")
+	second := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Content: "乙的新话", Priority: llm.MessagePriorityCurrent},
+	}, transcriptOwnLine, &first.turn, 40, transcriptRoundsBudget)
+	if len(second.messages) != 4 || !strings.Contains(second.messages[1].Content, "甲之前的话") {
+		t.Fatal(second.messages)
+	}
+	for _, msg := range second.messages {
+		if strings.Contains(msg.Content, "管理员") || strings.Contains(msg.Content, "上句没回") {
+			t.Fatal(msg.Content)
+		}
+	}
+}
+
+func TestTranscriptGroupPauseDropsCachedRounds(t *testing.T) {
+	cfg := DefaultBotConfig()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	e := semanticTestEvent(200, "first", "上个话题")
+	key := replySessionKey(e)
+	prev := oneRound("旧消息", "旧回复")
+	prev.latest = e.Time
+	r.transcriptTurns.putUndoable(nil, key, 0, prev)
+	e.Time += groupChatPauseSeconds
+	e.MessageID = "next"
+	b := r.transcriptContext(key, e, cfg, []llm.Message{{Role: llm.RoleUser, Content: "新消息", Priority: llm.MessagePriorityCurrent}})
+	if len(b.turn.rounds) != 1 || len(b.messages) != 1 || !strings.Contains(b.messages[0].Content, "新消息") {
+		t.Fatal(b.messages)
+	}
+}
