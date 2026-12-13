@@ -864,9 +864,8 @@ type BotConfig struct {
 	// 候选回复只是又一句告别时就不再发出去。明确要求停止不受它约束，当场生效。
 	PrivateClosingGrace int `json:"private_closing_grace,omitempty"`
 	// InboundGroupConcurrency / InboundPrivateConcurrency 是同一会话可以同时
-	// 预处理的入站事件数（识图、转写、路由判断）。生成回复的轮次另由
-	// session_turn_gate.go 排成一条：多放几条预处理，后来的消息才能在这一轮跑的
-	// 时候接进来。
+	// 处理的入站事件数。群上限也限制不同发言人同时生成的回复数，
+	// 私聊和同一人的连发仍由 session_turn_gate.go 合并或排队。
 	InboundGroupConcurrency      int   `json:"inbound_group_concurrency,omitempty"`
 	InboundPrivateConcurrency    int   `json:"inbound_private_concurrency,omitempty"`
 	BotReplyLoopDetectionEnabled *bool `json:"bot_reply_loop_detection_enabled,omitempty"`
@@ -3591,9 +3590,7 @@ const (
 	defaultReplyRefusalThreshold      = 4
 	maxReplySuppressionMinutes        = 24 * 60
 	maxReplySuppressionThreshold      = 20
-	// 群 3、私聊 2，是同会话并行预处理的条数，不是并行生成的轮数：回复一个会话同一时刻
-	// 只跑一轮（session_turn_gate.go）。第二条消息得在第一轮还在跑时就预处理完，才赶得上
-	// 接进去；预处理串行时它永远等到上一轮发完，连发几句就回几遍。
+	// 群默认允许三人并行。私聊预处理允许两条，第二条才能赶在前一轮结束前补充。
 	defaultInboundGroupConcurrency   = 3
 	defaultInboundPrivateConcurrency = 2
 	// maxRecurringFailureAlertThreshold 是周期订阅失败告警次数的上限：真到几百次的

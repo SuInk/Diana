@@ -29,6 +29,9 @@ func publicChatErrorMessage(err error) string {
 	if err == nil {
 		return "请求处理失败，请稍后重试。"
 	}
+	if errors.Is(err, errReplyAttachment) {
+		return "图片或文件没能发出去，请稍后重试。"
+	}
 	if errors.Is(err, errImageMediaUnavailable) {
 		return publicImageMediaErrorMessage(err)
 	}

@@ -104,11 +104,18 @@ func runReaskFrom(t *testing.T, relation, reaskUser string) (*reaskProvider, []s
 	// 慢调查跑了一阵才追问，不算紧接着说，合不合并只看判断器。
 	reask := directedGroupMessage("20002", reaskUser, "在吗")
 	reask.Time = 1_800_000_000 + int64(senderQuickFollowUpWindow/time.Second) + 30
-	_ = runtime.HandleEvent(withOutboundTurn(context.Background(), "turn-2"), reask)
-	if sent := channel.sentSnapshot(); len(sent) != 0 {
+	// HandleEvent 只负责启动后台回复。不同人时先等第二条发出，保证两轮确实重叠。
+	release := sync.OnceFunc(func() { close(provider.release) })
+	defer release()
+	if err := runtime.HandleEvent(withOutboundTurn(context.Background(), "turn-2"), reask); err != nil {
+		t.Fatal(err)
+	}
+	if reaskUser != "10001" {
+		waitForCondition(t, 5*time.Second, func() bool { return len(channel.sentSnapshot()) > 0 })
+	} else if sent := channel.sentSnapshot(); len(sent) != 0 {
 		t.Fatalf("reask sent its own reply while the first turn was running: %+v", sent)
 	}
-	close(provider.release)
+	release()
 	<-done
 	texts := func() []string {
 		out := []string{}
@@ -136,7 +143,7 @@ func TestReaskMergedIntoLongReplyStaysSilent(t *testing.T) {
 	}
 }
 
-// 前一轮还在跑时追问别的事：会话里只跑一轮，追问接进那一轮的下一步，一起回一次，
+// 同一个人在前一轮还在跑时追问别的事，追问接进那一轮的下一步，一起回一次，
 // 不另起一轮、不各发一遍。
 func TestIndependentReaskSteersIntoRunningTurn(t *testing.T) {
 	provider, texts := runReask(t, "independent")
@@ -151,17 +158,15 @@ func TestIndependentReaskSteersIntoRunningTurn(t *testing.T) {
 	}
 }
 
-// 别人在这一轮跑的时候 @ 机器人：同样接进这一轮，不另起一轮。以前群里三轮并行，
-// 两轮各自看不见对方，同一件事各答一遍。
-func TestOtherSenderSteersIntoRunningTurn(t *testing.T) {
+// 第一轮还在等工具时，另一位群友可以先收到自己的回复。
+func TestOtherSenderGetsIndependentReply(t *testing.T) {
 	provider, texts := runReaskFrom(t, "independent", "10002")
-	if strings.Join(texts, "|") != "调查结果：确有其事" {
+	if strings.Join(texts, "|") != "还在查|调查结果：确有其事" {
 		t.Fatalf("sent = %q", texts)
 	}
 	provider.mu.Lock()
-	steered := provider.steered
-	provider.mu.Unlock()
-	if !steered {
-		t.Fatal("other sender's mention was not steered into the running turn")
+	defer provider.mu.Unlock()
+	if provider.steered || !strings.Contains(provider.reaskPrompt, "【同群其他人的独立请求】") {
+		t.Fatal("other sender's mention did not get its own turn")
 	}
 }

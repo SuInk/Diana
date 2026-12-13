@@ -398,7 +398,7 @@ func DescribeEventOutcome(outcome string) (decision string, reason string, handl
 	case "superseded_proactive_own_reply":
 		return "not_replied", chatInPreemptedReason, false
 	case "superseded_by_trigger_turn":
-		// 旧版接话评分那一批被直接触发的那一轮接走时落这个终态。现在会话里只跑一轮，
+		// 旧版接话评分那一批被直接触发的那一轮接走时落这个终态。现在接话独占会话，
 		// 评分作废后等那一轮结束重评，不再产生；库里的旧记录仍要能读出人话。
 		return "not_replied", "接话评分期间同一会话来了直接叫机器人的消息（@、引用、点名等），这几条已交给那一轮一起回，不再单独发送", false
 	case inboundOutcomeSupersededReplyTurn:
@@ -777,7 +777,7 @@ type Runtime struct {
 	// routeParkMu 守着 routeParks：按会话等着做接话评分的候选，见 proactive_route_debounce.go。
 	routeParkMu sync.Mutex
 	routeParks  map[string]*proactiveRoutePark
-	// turnGates 让每个会话同一时刻只跑一轮回复，见 session_turn_gate.go。
+	// turnGates 限制同群并发和同一人的回复顺序，见 session_turn_gate.go。
 	turnGateMu sync.Mutex
 	turnGates  map[string]*sessionTurnGate
 	// liveSteers 是本进程里接进了正在跑的那一轮、还没结算完的入站事件（按入站事件 ID），
@@ -2423,7 +2423,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		r.record(r.decisionEventRecord(event, text, "merged_into_reply"))
 		return finishWithoutReply("merged_into_reply")
 	}
-	// 会话里正有一轮在跑：直接找机器人的消息不另起一轮，接进那一轮的下一步，见 session_turn_gate.go。
+	// 同一人正有一轮在跑时，把后续消息接进自己的下一步，见 session_turn_gate.go。
 	if handled && r.steerIntoRunningTurn(ctx, event, text) {
 		r.updateUserMemory(event)
 		event.routingReason = "这个会话正有一轮回复在跑，这条已接进那一轮一起回，不再单独回复"
@@ -2631,7 +2631,7 @@ func unpromptedReplyTurn(ctx context.Context, event MessageEvent) bool {
 
 func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, text string, successOutcome string) (string, error) {
 	defer r.enqueueHistoryImageDescriptions(event)
-	// 会话里同一时刻只跑一轮，见 session_turn_gate.go。入站和接话评分在拿全局名额前
+	// 同群不同人可以并行，同一人轮流，见 session_turn_gate.go。入站和接话评分在拿全局名额前
 	// 已经排过；网页聊天、本地房间这类直接进来的在这里排。
 	ctx, releaseTurn, err := r.acquireSessionTurn(ctx, event)
 	if err != nil {
@@ -4081,9 +4081,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			// 挑不到、到了上限或者被叫停都不补文字，这一轮就是安静的。
 			stickerQuery, _ := finalizeSticker.take()
 			reactionEmoji, reactionTarget := finalizeReaction.take()
-			pendingFiles := finalizeFiles.take()
+			pendingFiles := finalizeFiles.prepared
 			// 用表情包、贴表情或发文件（中途或收尾）接了话时不算机器人沉默收尾，不能把私聊收尾计数顶满。
-			if stickerQuery == "" && reactionEmoji == "" && len(pendingFiles) == 0 && !finalizeReaction.hadMidTurn() {
+			if stickerQuery == "" && reactionEmoji == "" && pendingFiles.empty() && !finalizeReaction.hadMidTurn() {
 				if prompt.chatIn && silentFinish.chatInRead != nil {
 					r.noteSilentChatIn(event, prompt.supplements, silentFinish.chatInRead)
 				}
@@ -4092,19 +4092,22 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 					r.notePrivateClosingSilence(event, cfg, time.Now())
 				}
 			}
-			if (stickerQuery != "" || reactionEmoji != "" || len(pendingFiles) > 0) && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
-				_ = r.withReplySuppressionOutboundGate(ctx, event, func(sendCtx context.Context) error {
+			if (stickerQuery != "" || reactionEmoji != "" || !pendingFiles.empty()) && r.groupStopDropsReply(event, proactiveTriggered, time.Now()) == nil {
+				sendErr := r.withReplySuppressionOutboundGate(ctx, event, func(sendCtx context.Context) error {
 					if reactionEmoji != "" {
 						r.sendFinalizeReaction(sendCtx, event, reactionEmoji, reactionTarget)
 					}
 					if stickerQuery != "" {
 						r.sendFinalizeSticker(sendCtx, event, stickerQuery, false)
 					}
-					if len(pendingFiles) > 0 {
-						r.sendFinalizeFiles(sendCtx, event, relationship.toolScope().Owner, pendingFiles)
-					}
-					return nil
+					return r.deliverPreparedFinalizeFiles(sendCtx, event, pendingFiles)
 				})
+				if sendErr != nil {
+					return "", sendErr
+				}
+				if !pendingFiles.empty() {
+					return "", nil
+				}
 			}
 			return "", silentFinish
 		}
@@ -4230,19 +4233,22 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		if err := sendCtx.Err(); err != nil {
 			return err
 		}
-		var sendErr error
-		sentMessageIDs, sendErr = r.sendGeneratedReplyWithMessageIDs(sendCtx, event, reply)
-		if sendErr != nil {
-			return sendErr
+		var preparedFiles preparedFinalizeFiles
+		if stickerAllowed {
+			preparedFiles = finalizeFiles.prepared
 		}
-		r.applyReplyControlAfterSend(sendCtx, event, reply, controlIntent)
-		if stickerAllowed && !stickerFirst {
-			preparedSticker.deliver(sendCtx)
-		}
-		if pendingFiles := finalizeFiles.take(); stickerAllowed && len(pendingFiles) > 0 {
-			r.sendFinalizeFiles(sendCtx, event, relationship.toolScope().Owner, pendingFiles)
-		}
-		return nil
+		return r.deliverReplyWithFiles(sendCtx, event, preparedFiles, func() error {
+			var sendErr error
+			sentMessageIDs, sendErr = r.sendGeneratedReplyWithMessageIDs(sendCtx, event, reply)
+			if sendErr != nil {
+				return sendErr
+			}
+			r.applyReplyControlAfterSend(sendCtx, event, reply, controlIntent)
+			if stickerAllowed && !stickerFirst {
+				preparedSticker.deliver(sendCtx)
+			}
+			return nil
+		})
 	})
 	if err != nil {
 		return "", err
@@ -4574,10 +4580,10 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		replyKey = replySessionKey(event)
 	}
 	directInterjections, stopInterjections := r.startDirectReplyInterjections(ctx, event, cfg)
-	// 别人这时候直接找机器人，接进这一轮的下一步，见 session_turn_gate.go。
+	// 同一人这时候又直接找机器人，接进这一轮的下一步，见 session_turn_gate.go。
 	steer, closeSteer := r.openSessionSteer(ctx, event)
 	// 跑太久就把回复权交出去，这一轮在后台接着做完，见 detachLongTurn。
-	stopDetach := r.detachLongTurn(ctx, event, steer)
+	stopDetach := r.detachLongTurn(ctx, event)
 	interjections := combineInterjections(directInterjections, steerInterjections(steer))
 	observer := r.agentRunObserver(event)
 	identity := callerIdentityForEvent(cfg, event)
@@ -4588,9 +4594,22 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
 	hooks := newReplyRunHooks(botHasExpertModel(cfg))
+	prepare := hooks.PrepareRequest
+	hooks.PrepareRequest = func(callCtx context.Context, req llm.GenerateRequest) (llm.GenerateRequest, error) {
+		if note := r.parallelReplyContext(callCtx); note != "" {
+			req.Messages = append(slices.Clip(req.Messages), llm.Message{Role: llm.RoleUser, Content: note})
+		}
+		return prepare(callCtx, req)
+	}
 	if gatewayMode && stickerTool != nil {
 		// 正文里写了关键词贴纸时先给候选让模型挑，见 sticker_choice.go。
 		hooks.BeforeFinish = stickerTool.stickerKeywordChoice()
+	}
+	if agentCfg.FinalizeFilesEnabled {
+		r.reviewReplyFiles(&hooks, event, relationship.toolScope().Owner, finalizeFilesFromContext(ctx))
+		if cfg.agentFileWriteAllowed() {
+			runCtx = r.withGroupImageGrants(runCtx, event)
+		}
 	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
 		Hooks:            hooks,
@@ -4628,6 +4647,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		// rollbackTranscriptTurn 撤回。
 		silentWithoutDelivery := resp.Silent && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
 		if !silentWithoutDelivery && resp.Text != "" {
+			if turn, _ := ctx.Value(sessionTurnHeldKey{}).(*sessionTurn); turn != nil {
+				transcript.turn.epoch = turn.epoch
+			}
 			transcript.turn.setReply(resp.Text)
 			r.transcriptTurns.putUndoable(transcriptUndoFromContext(ctx), transcriptKey, transcript.generation, transcript.turn)
 		}
@@ -4641,7 +4663,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	replyToolTraceFromContext(ctx).add(resp.Executed.Messages)
 	finalizeStickerFromContext(ctx).set(resp.FinalizeFields[stickerFinalizeFieldName], resp.FinalizeFields[stickerOrderFieldName])
 	finalizeReactionFromContext(ctx).set(resp.FinalizeFields[reactionFinalizeFieldName], resp.FinalizeFields[reactionTargetFinalizeFieldName])
-	finalizeFilesFromContext(ctx).set(resp.FinalizeFiles)
 	finalizeReplyToFromContext(ctx).set(resp.FinalizeFields[replyToFinalizeFieldName])
 	finalizeButtonsFromContext(ctx).set(resp.FinalizeFields[buttonsFinalizeFieldName], event.UserID)
 	finalizeQQExtrasFromContext(ctx).set(resp.FinalizeFields)

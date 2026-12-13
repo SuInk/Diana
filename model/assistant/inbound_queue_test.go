@@ -335,6 +335,37 @@ func TestHistoryBackfillStillRetriesTransientPrivateFailure(t *testing.T) {
 	}
 }
 
+func TestHistoryBackfillIgnoresRemovedProfile(t *testing.T) {
+	store := newMemoryInboundEventStore()
+	channel := newQueueTestChannel()
+	channel.responses["get_group_list"] = map[string]any{"items": []any{map[string]any{"group_id": 123}, map[string]any{"group_id": 456}}}
+	multi := NewMultiChannel([]ChannelBinding{{ProfileID: "live", Platform: PlatformOneBotV11, Channel: channel}})
+	r := NewRuntime(BotConfig{ID: "live", Platform: PlatformOneBotV11}, multi, NewPluginManager(), nil, nil, nil, nil)
+	baseline := []HistorySession{
+		{Kind: EventKindGroup, ID: "123", ProfileID: "live", LastEventTime: 20},
+		{Kind: EventKindGroup, ID: "123", ProfileID: "removed", LastEventTime: 100},
+		{Kind: EventKindGroup, ID: "123", LastEventTime: 15},
+		{Kind: EventKindGroup, ID: "456", ProfileID: "removed", LastEventTime: 110},
+		{Kind: EventKindGroup, ID: "789", ProfileID: "removed", LastEventTime: 120},
+		{Kind: EventKindGroup, ID: "999", LastEventTime: 10},
+	}
+	got, err := r.backfillInboundHistoryFromSessions(context.Background(), store, baseline, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 3 || got[0].ID != "123" || got[0].LastEventTime != 20 || got[1].ID != "456" || got[1].LastEventTime != 20 || got[2].ID != "999" || got[2].LastEventTime != 10 || channel.callCount("get_group_msg_history") != 3 {
+		t.Fatalf("wrong history sessions: %+v", got)
+	}
+	for _, session := range got {
+		if session.ProfileID != "live" {
+			t.Fatalf("wrong profile: %+v", session)
+		}
+	}
+	if _, err := r.CallOneBotAPIForProfile(context.Background(), "removed", "get_group_list", nil); err == nil {
+		t.Fatal("unconfigured profile must still be rejected")
+	}
+}
+
 func TestHistoryBackfillBindsActiveProfileContext(t *testing.T) {
 	store := newMemoryInboundEventStore()
 	channel := NewMultiChannel([]ChannelBinding{{

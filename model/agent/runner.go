@@ -321,7 +321,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	var finalizeFiles []FinalizeFile
 	finishRetries := 0
 	finalApproved := false
-	reviewFinish := func(text, reason string, canContinue bool) (string, error) {
+	reviewFinish := func(text, reason string, files []FinalizeFile, canContinue bool) (string, error) {
 		if req.Hooks.BeforeFinish == nil {
 			return "", nil
 		}
@@ -330,7 +330,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		}
 		canContinue = canContinue && finishRetries < maxFinishRetries
 		decision, err := req.Hooks.BeforeFinish(ctx, FinishCandidate{
-			Text: text, Reason: reason, Steps: append([]Step(nil), steps...),
+			Text: text, Reason: reason, FinalizeFiles: append([]FinalizeFile(nil), files...), Steps: append([]Step(nil), steps...),
 			ModelTurns: modelTurns, CanContinue: canContinue,
 		})
 		if err != nil {
@@ -349,7 +349,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	}
 	finish := func(text, reason string) (*Response, error) {
 		if !finalApproved {
-			if _, err := reviewFinish(text, reason, false); err != nil {
+			if _, err := reviewFinish(text, reason, finalizeFiles, false); err != nil {
 				emitRunEvent(ctx, req.Observer, RunEvent{TraceID: traceID, Phase: RunPhaseFailed, ModelTurn: modelTurns, Error: err.Error(), Usage: usage})
 				return nil, err
 			}
@@ -419,6 +419,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 run:
 	for r.cfg.MaxSteps <= 0 || toolCalls < r.cfg.MaxSteps {
 		finalApproved = false
+		finalizeFields, finalizeFiles = nil, nil
 		planningCtx, cancel, ok := contextWithFinalizationReserve(ctx, time.Duration(r.cfg.FinalizationReserveMS)*time.Millisecond)
 		if !ok {
 			finishReason = "finalization_reserved"
@@ -707,7 +708,7 @@ run:
 			}
 		}
 		if (ok && action.Action == "final") || (!ok && !looksLikeAgentAction(lastText)) {
-			feedback, reviewErr := reviewFinish(action.Content, "candidate", true)
+			feedback, reviewErr := reviewFinish(action.Content, "candidate", r.finalizeFileValues(action), true)
 			if reviewErr != nil {
 				return fail(reviewErr)
 			}
@@ -1173,6 +1174,7 @@ run:
 	}
 
 	finalApproved = false
+	finalizeFields, finalizeFiles = nil, nil
 	// MaxSteps 限制工具推理轮数，不应吞掉最后一个工具结果。预算耗尽后额外
 	// 允许一次禁止工具调用的收尾，让模型基于已有观察生成可发送回复。
 	if finishReason == "final" {

@@ -238,7 +238,17 @@ func (t *pluginScriptTool) Run(ctx context.Context, input map[string]any) (strin
 	}
 	// The sandbox's writable root is always the Agent workspace. A package can
 	// opt into its own cwd for upstream code that relies on relative resources.
-	return runner.run(ctx, input, script.Command, args, cwd)
+	started := time.Now()
+	out, err := runner.run(ctx, input, script.Command, args, cwd)
+	if err == nil {
+		var result struct {
+			Output string `json:"output"`
+		}
+		if json.Unmarshal([]byte(out), &result) == nil {
+			observeWorkspaceImages(ctx, t.cfg, cwd, result.Output, input, started)
+		}
+	}
+	return out, err
 }
 
 func literalCommandEnvironment(overrides map[string]string) []string {

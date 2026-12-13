@@ -21,7 +21,6 @@ const steerFollowText = "Diana 还有我的问题"
 
 func steerFollowEvent(eventTime int64) MessageEvent {
 	follow := queuedDirectTestEvent("follow", eventTime)
-	follow.UserID = "10002"
 	follow.RawMessage = steerFollowText
 	follow.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": steerFollowText}}}
 	return follow
