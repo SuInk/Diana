@@ -25,17 +25,6 @@
 
 <img src="./docs/assets/diana-webui-overview-green.jpg" alt="Diana 콘솔 개요: 채널 상태, 메시지 통계, 시스템 리소스 및 실시간 이벤트 스트림" width="100%" />
 
-## 왜 Diana인가요
-
-셀프 호스팅 채팅 봇은 흔히 두 극단으로 나뉩니다. `@`로 부르지 않으면 묵묵부답이거나(혹은 능동 응답을 켜자마자 도배하는) 장난감이거나, Python/Node 환경과 YAML 설정을 한참 붙잡고도 왜 답장을 안 하는지 알 수 없는 블랙박스이거나.
-
-Diana는 ‘자연스러운 대화 감각’과 ‘실제로 일을 해내는 에이전트 역량’을 하나의 Go 단일 바이너리에 담았습니다. 한쪽은 주요 LLM(OpenAI 호환 API, Gemini, Anthropic)에, 다른 한쪽은 자주 쓰는 메신저에 동시에 연결하고 내장 웹 콘솔에서 모든 것을 관리합니다.
-
-- **눈치 있게 말하고, 조용할 땐 조용하게** — 멘션 없이도 적절한 순간에만 대화에 끼어듭니다. 계층형 메모리와 편집 가능한 노트북으로 약속과 규칙을 기억하며, 사진·영상 링크·노래 신청·이모티콘도 자연스럽게 다룹니다.
-- **채팅 안에서 곧바로 업무 처리** — 웹 검색, 문서 분석, 다이어그램 이미지 렌더링이 기본 탑재되어 있습니다. Skills·MCP·브라우저 도구는 물론 로컬 Claude Code / Codex에 코딩 작업까지 맡길 수 있습니다.
-- **3분 만에 실행, 모든 과정을 투명하게** — 명령어 한 줄로 설치되고 가정용 인터넷에서도 공인 IP 없이 바로 연결됩니다. 왜 답했는지, 왜 건너뛰었는지, 토큰을 얼마나 썼는지 이벤트 센터에서 한눈에 확인할 수 있습니다.
-- **데이터는 내 기기에, 권한은 안전하게 분리** — 설정·기억·로그가 모두 로컬 SQLite에 저장됩니다. **안전 모드**를 켜면 호스트 명령 실행·파일 쓰기·코딩 에이전트를 즉시 차단해 그룹 채팅의 프롬프트 인젝션을 막아 줍니다.
-
 ## 3분 만에 시작하기
 
 **① 설치.** 명령어 한 줄을 실행하면 최신 안정 버전을 내려받아 SHA-256 검증 후 바로 시작합니다.
@@ -194,7 +183,12 @@ PR을 환영합니다. 자세한 개발 규칙은 [CONTRIBUTING.md](./CONTRIBUTI
 
 ## 감사의 글
 
-[ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character) 개발팀에 감사드립니다. Diana는 그룹 대화의 맥락을 구성하고 답변을 여러 메시지로 나누는 방식과 진행 상황 안내와 최종 답변에서 인용 및 반응을 공통으로 처리하는 방식을 이 프로젝트에서 참고했습니다.
+다음 오픈 소스 프로젝트에 감사드립니다.
+
+- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [MaiBot](https://github.com/Mai-with-u/MaiBot)
+- [ChatLuna](https://github.com/ChatLunaLab/chatluna)
+- [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
 
 ## 라이선스
 

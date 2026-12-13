@@ -25,17 +25,6 @@ A self-hosted, single-binary AI agent — knows when to chime in and when to sta
 
 <img src="./docs/assets/diana-webui-overview-green.jpg" alt="Diana console overview: channel status, message stats, system resources and live event stream" width="100%" />
 
-## Why Diana
-
-Most self-hosted chat bots fall into two extremes: either a toy that stays dead until @-mentioned (or spams the chat the moment proactive replies are enabled), or a tangle of Python/Node runtimes and YAML files that goes silent with zero clue why.
-
-Diana packs natural chat presence and real agent capabilities into a single Go binary — connecting major LLMs (OpenAI-compatible APIs, Gemini, Anthropic) to the chat apps you already use, managed through a built-in web console.
-
-- **Knows when to speak — and when not to** — chimes into group chats naturally without being @-mentioned, remembers group norms and preferences in layered memory + an editable notebook, and handles images, video links, songs, and stickers.
-- **Gets real work done inside chat** — built-in web search, file parsing, and diagram rendering out of the box, plus an agent loop with Skills, MCP, browser tools, and local Claude Code / Codex coding agents.
-- **Up in minutes, zero guesswork** — one command to install, outbound connections with no public IP needed, browser-based setup, and an event center explaining why every message was answered or skipped and how many tokens it cost.
-- **Your data, clear security boundaries** — config, memory, and logs stay in local SQLite with no cloud dependency; **Safe Mode** isolates host commands, file writes, and coding agents in one switch to guard against prompt injection.
-
 ## Up and running in three minutes
 
 **① Install.** Copy one command and run it; the script downloads, verifies and starts Diana:
@@ -212,7 +201,12 @@ PRs are very welcome! Bug fixes, docs, and features are all fair game; for large
 
 ## Acknowledgments
 
-Thanks to [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character) for inspiring how Diana builds group chat context, splits replies into messages, and handles quotes and reactions in both progress updates and final replies.
+Thanks to these open-source projects.
+
+- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [MaiBot](https://github.com/Mai-with-u/MaiBot)
+- [ChatLuna](https://github.com/ChatLunaLab/chatluna)
+- [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
 
 ## License
 
