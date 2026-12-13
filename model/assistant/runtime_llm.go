@@ -1198,8 +1198,8 @@ var (
 		Key:     "reply.note.supplement",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 同轮补充消息",
-		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里“当前同轮补充消息，”之后，要求和这一轮的其它消息合起来一并回答。补充消息按时间排在当前消息后面。",
-		Default: "必须与本轮前面的消息合并理解并一并回答；若本消息明确纠正原要求，以纠正后的条件为准，保留未被修改的要求",
+		Usage:   "同一轮里用户补发的每条消息前都带这句，放在 <same_turn_supplement> 标签里“当前同轮补充消息，”之后，要求和这一轮的其它消息合起来一并回答。主聊天按发送时间排列本轮消息，补充可能早于或晚于触发消息。",
+		Default: "结合本轮各条消息一并回答。消息按发送时间从早到晚排列，要求有变化时以较晚的明确纠正为准，保留其余要求",
 	})
 	promptNoteSourcesTextImagesSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.sources_text_images",

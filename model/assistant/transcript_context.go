@@ -87,10 +87,8 @@ func isTranscriptStable(message llm.Message) bool {
 	return strings.HasPrefix(message.ContextGroup, transcriptStableGroup)
 }
 
-// transcriptTurnGroup 标出同轮补充：触发这一轮之后、回复发出之前同一个人接着发的
-// 消息。它们比触发消息晚，渲染时按时间接在「# 最后消息」里触发消息后面，不当聊天
-// 记录放进「# 最近消息」。生产 12-11：连发三张表情包，后两张被排在「最近消息」里、
-// 第一张成了「最后消息」，模型读成先笑后坐牢，回了一句顺序颠倒的话。
+// transcriptTurnGroup 标出同轮补充。它可能是触发前积压的消息，也可能是触发后的追发。
+// 两种都放在「# 最后消息」内，按发送时间和触发消息一起排列，不受历史窗口截断。
 const transcriptTurnGroup = "transcript_turn"
 
 // last 是最后一轮；没有时返回零值。
@@ -332,8 +330,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	// stableHint 记下哪些提示是常驻块：没冻结进前面那份的，和背景一样只发一次。
 	stableHint := map[string]bool{}
 	stableSeen := map[string]bool{}
-	var images, turnImages []llm.ContentPart
-	var turn []string
+	var images []llm.ContentPart
+	turn := []llm.Message{messages[current]}
 	for _, message := range messages[head:current] {
 		if message.Transient {
 			transient = append(transient, message)
@@ -369,14 +367,11 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 				recent = append(recent, newTranscriptLine(message, ownLine(message, text), text))
 			}
 		case llm.RoleUser:
-			text := strings.TrimSpace(llmMessageText(message))
 			if message.ContextGroup == transcriptTurnGroup {
-				turnImages = append(turnImages, llmImageParts(message)...)
-				if text != "" {
-					turn = append(turn, text)
-				}
+				turn = append(turn, message)
 				continue
 			}
+			text := strings.TrimSpace(llmMessageText(message))
 			images = append(images, llmImageParts(message)...)
 			if text == "" {
 				continue
@@ -397,17 +392,25 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	if len(recent) > recentLimit {
 		recent = recent[len(recent)-recentLimit:]
 	}
-	last := messages[current]
-	// 同轮补充的图排在触发消息的图后面；触发消息往往已经把它们一并附上了（见
-	// attachInboundTurnMedia），同一张图只留第一次出现的那份。
-	images = dedupeImageParts(append(append(images, llmImageParts(last)...), turnImages...))
-	lastText := strings.TrimSpace(llmMessageText(last))
-
-	// 聊天记录里的 @ 和引用照 chatluna 写成 <at>、<quote> 标签，见 historyChatlunaTags。
-	lastText = historyChatlunaTags(lastText)
-	for _, text := range turn {
-		lastText += "\n\n" + historyChatlunaTags(text)
+	// 触发消息先入列，同秒保留原顺序。没有时间的候选图片块仍留在后面。
+	// 文字、图片标签和原图按同一顺序取出，最后再去重，长图切片不会被打散。
+	numberFrom := -1
+	if messages[current].HistoryTime > 0 && len(turn) > 1 {
+		numberFrom = len(images)
+		sort.SliceStable(turn, func(i, j int) bool {
+			a, b := turn[i].HistoryTime, turn[j].HistoryTime
+			return a > 0 && (b == 0 || a < b)
+		})
 	}
+	var texts []string
+	for _, message := range turn {
+		if text := strings.TrimSpace(llmMessageText(message)); text != "" {
+			texts = append(texts, historyChatlunaTags(text))
+		}
+		images = append(images, llmImageParts(message)...)
+	}
+	images = dedupeImageParts(images, numberFrom)
+	lastText := strings.Join(texts, "\n\n")
 
 	var raw []string
 	for _, line := range recent {
@@ -504,7 +507,8 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 	}
 	lastText = transcriptCollapseQuote(lastText, ids)
-	if id := transcriptLineID(lastText); id != "" {
+	// 排序后第一条可能是更早的补充，续接历史仍需记住触发消息本身。
+	if id := transcriptLineID(strings.TrimSpace(llmMessageText(messages[current]))); id != "" {
 		ids[id] = true
 		lastIDs[id] = true
 	}
@@ -799,11 +803,13 @@ func llmImageParts(message llm.Message) []llm.ContentPart {
 }
 
 // dedupeImageParts 去掉重复的图（按 ImageURL），连同紧挨在它前面的标签一起去掉。
-func dedupeImageParts(parts []llm.ContentPart) []llm.ContentPart {
+// 多条消息合成一轮时，只给本轮去重后留下的原图标签编号。长图的切片共用一个标签。
+func dedupeImageParts(parts []llm.ContentPart, numberFrom int) []llm.ContentPart {
+	var labels []int
 	out := make([]llm.ContentPart, 0, len(parts))
 	seen := map[string]bool{}
 	var label *llm.ContentPart
-	for _, part := range parts {
+	for i, part := range parts {
 		if part.Type == llm.ContentPartText {
 			if label != nil {
 				out = append(out, *label)
@@ -819,6 +825,9 @@ func dedupeImageParts(parts []llm.ContentPart) []llm.ContentPart {
 			seen[part.ImageURL] = true
 		}
 		if label != nil {
+			if numberFrom >= 0 && i > numberFrom && part.Type == llm.ContentPartImageURL && strings.HasPrefix(label.Text, "<image message_id=") {
+				labels = append(labels, len(out))
+			}
 			out = append(out, *label)
 			label = nil
 		}
@@ -826,6 +835,11 @@ func dedupeImageParts(parts []llm.ContentPart) []llm.ContentPart {
 	}
 	if label != nil {
 		out = append(out, *label)
+	}
+	if len(labels) > 1 {
+		for n, index := range labels {
+			out[index].Text = "按发送顺序，第" + itoa(n+1) + "张图：" + out[index].Text
+		}
 	}
 	return out
 }

@@ -17,15 +17,15 @@ var closingMarks = map[rune]rune{
 	'（': '）', '(': ')', '[': ']', '{': '}', '〔': '〕',
 }
 
-// SplitSentences 只给未分条的单行闲聊兜底。按长度合并短句，最多三条。
+// SplitSentences 给单行闲聊断句，最多三条。已有分条时只处理达到长句阈值的正文。
 // 预览、长度检查、实际发送会多次处理同一段话，因此不用随机数选择断点。
-func SplitSentences(text string, limit int) []string {
+func SplitSentences(text string, limit int, alreadySplit bool) []string {
 	whole := []string{text}
 	if limit < 2 || strings.ContainsAny(text, "\n\r`<>|") || strings.Contains(text, "://") || strings.Contains(text, "**") {
 		return whole
 	}
 	runes := []rune(text)
-	if len(runes) < 10 {
+	if len(runes) < 10 || alreadySplit && len(runes) < minPauseReplyRunes {
 		return whole
 	}
 	var stack []rune

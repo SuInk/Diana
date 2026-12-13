@@ -198,3 +198,42 @@ func TestReplyContextSupplementUsesAvailableImageNotes(t *testing.T) {
 		t.Fatal("文字模式不应再重复补描述")
 	}
 }
+
+func TestReplyTurnImagesFollowMessageTimes(t *testing.T) {
+	cfg := DefaultBotConfig()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	photo := func(id string, at int64, width int) MessageEvent {
+		e := editSourceImage(id, testImageDataURL(t, width, 32))
+		e.Time = at
+		return e
+	}
+	early, current, late := photo("m_1", 1000, 32), photo("m_2", 1009, 40), photo("m_3", 1012, 48)
+	same := photo("m_same", current.Time, 52)
+	current.backlogTurn = []proactiveReplyCandidate{{Event: late}, {Event: early}, {Event: same}}
+	ctx := withInboundReplyTurnContext(t.Context(), current)
+	in := &replyContextInput{cfg: cfg, text: "这是什么"}
+	turn, rendered := r.replyTurnMessages(ctx, current, in, current.backlogTurn, false)
+	trigger, _, err := r.currentReplyMessage(ctx, in, &replyContext{event: current}, true, &semanticReferenceContext{}, rendered, turn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	build := buildTranscriptContext(append(turn, trigger), transcriptOwnLine, nil, 1, transcriptRoundsBudget)
+	human := build.messages[len(build.messages)-1]
+	if !build.turn.lastIDs[current.MessageID] {
+		t.Fatalf("lost trigger ID: %v", build.turn.lastIDs)
+	}
+	events := []MessageEvent{early, current, same, late}
+	if len(human.Parts) != 1+2*len(events) {
+		t.Fatalf("got %d parts, expected text and %d labeled images", len(human.Parts), len(events))
+	}
+	prev := -1
+	for i, event := range events {
+		label := currentImageTag(event.MessageID, event.Segments[0])
+		pos := strings.Index(human.Content, label)
+		wantLabel := "按发送顺序，第" + itoa(i+1) + "张图：" + label
+		if pos <= prev || strings.Count(human.Content, label) != 1 || human.Parts[1+2*i].Text != wantLabel || human.Parts[2+2*i].ImageURL != event.Segments[0].Data["url"] {
+			t.Fatalf("wrong text, label or pixels at %d (%s): %s", i, label, human.Content)
+		}
+		prev = pos
+	}
+}

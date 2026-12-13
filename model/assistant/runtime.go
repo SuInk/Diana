@@ -8955,13 +8955,7 @@ func splitVerbatimReply(reply string) []string {
 	return out
 }
 
-// splitChatReply 是聊天发言的分条：把一条回复切成几次发言。
-//
-// 消息边界由模型自己决定（send 工具的 messages 数组、同一步多次 send、或显式
-// <diana-message/> 标记）；元素内部的真实换行保留在同一条气泡里，不再按标点或
-// 启发式行分类自动猜分条。只有在主人显式开启「换行分条」开关时才按行拆条。
-//
-// 聊天配置不再限制条数或单条长度；是否收进合并转发由独立阈值决定。
+// 先保留模型指定的消息边界，再按配置处理换行和普通闲聊的标点。
 // splitChatReply 把回复切成实际要发的几条，每条去掉句号（见 chat_periods.go）和行尾的
 // 文字表情（见 chat_text_stickers.go）。
 func splitChatReply(reply string, limits chatSplitLimits) []string {
@@ -8993,11 +8987,11 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	for index, part := range parts {
 		parts[index] = strings.TrimSpace(restoreExplicitReplyLines(part))
 	}
-	if limits.SentenceSplit && len(parts) == 1 {
-		parts = splitPlainChatLine(parts[0], limits)
-	}
 	parts = joinDanglingReplyParts(parts, preserveBlank)
 	groups := lineSplitReplyParts(parts, limits, preserveBlank)
+	if limits.SentenceSplit && !limits.MarkerOnly && !limits.Document {
+		splitPlainChatLines(groups, limits)
+	}
 	var out []string
 	for _, pieces := range groups {
 		for _, segment := range pieces {
@@ -9133,11 +9127,12 @@ const replyMaxChatBubbles = 5
 // chatSplitLimits 是分条用到的几个阈值。它们全都来自机器人配置，凑成一个结构体
 // 是因为一路往下传五个 int 参数没人认得住哪个是哪个。
 type chatSplitLimits struct {
-	SentenceSplit bool // 纯文本聊天单行断句兜底
-	LineBreakMode replyLineBreakMode
-	SingleMessage bool // 本轮用户要求一条发送，优先于自然分条和显式分条标记。
-	ChunkSize     int  // 单条消息的硬上限，撞上了在最近的标点处切开
-	MaxBubbles    int  // 换行分条最多分出几条，超了就把相邻的行合并回去；0 表示用默认值
+	SentenceSplit    bool // 普通闲聊按标点断句
+	SentenceMaxChars int  // 超出单条字数限制时交给 replyLengthPlan
+	LineBreakMode    replyLineBreakMode
+	SingleMessage    bool // 本轮用户要求一条发送，优先于自然分条和显式分条标记。
+	ChunkSize        int  // 单条消息的硬上限，撞上了在最近的标点处切开
+	MaxBubbles       int  // 换行分条最多分出几条，超了就把相邻的行合并回去；0 表示用默认值
 	// MarkerOnly 关掉额外分条开关（如「换行分条」）：只认模型显式分条，换行只当排版。
 	MarkerOnly bool
 	// PreserveSoftNewlines 关闭发送层的软换行整理。它跟自然分条开关一起变化，

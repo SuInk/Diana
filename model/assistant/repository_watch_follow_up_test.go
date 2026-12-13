@@ -82,17 +82,21 @@ func TestRepositoryWatchFollowUpUsesExplicitChatSegmentation(t *testing.T) {
 	runtime.maybeSendRepositoryWatchFollowUp(context.Background(), item, "GitHub 动态：SuInk/Diana", "")
 
 	sent := channel.sentSnapshot()
-	if len(sent) != 2 {
-		t.Fatalf("两段仓库跟评没有自然分条：%#v", sent)
+	want := []string{
+		"这次看起来是在把桌面端自动更新整套串起来喵",
+		"包含各平台的发布产物、更新提示和安装流程，Linux还补了专门的应用逻辑喵",
+		"范围不小，合并前最好重点过一遍更新包校验、版本匹配和失败回退这些边界喵",
 	}
-	if got := []string{sent[0].Text, sent[1].Text}; !reflect.DeepEqual(got, strings.Split(reply, notificationSplitMarker)) {
-		t.Fatalf("分条内容不对：%#v", got)
+	if len(sent) != len(want) {
+		t.Fatalf("跟评应保留显式分界并拆开第一段长句，实际发出 %d 条", len(sent))
 	}
-	if sent[0].MentionUserID != "u1" || sent[1].MentionUserID != "" {
-		t.Fatalf("订阅者应只在第一条被 @：%#v", sent)
-	}
-	if sent[0].ReplyMessageID != "" || sent[1].ReplyMessageID != "" {
-		t.Fatalf("仓库跟评不应引用旧消息：%#v", sent)
+	for i, msg := range sent {
+		if msg.Text != want[i] || msg.ReplyMessageID != "" {
+			t.Fatalf("第 %d 条内容或引用不对：%q %q", i+1, msg.Text, msg.ReplyMessageID)
+		}
+		if i == 0 && msg.MentionUserID != "u1" || i > 0 && msg.MentionUserID != "" {
+			t.Fatalf("订阅者应只在第一条被 @：第 %d 条 @%q", i+1, msg.MentionUserID)
+		}
 	}
 }
 

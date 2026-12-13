@@ -815,3 +815,25 @@ func TestParallelGroupTranscriptKeepsNewerTurn(t *testing.T) {
 		t.Fatalf("late finish overwrote newer context: %+v", got)
 	}
 }
+
+func TestTurnImageNumbersSkipHistoryDuplicatesAndSlices(t *testing.T) {
+	label := func(id string) llm.ContentPart {
+		return llm.ContentPart{Type: llm.ContentPartText, Text: "<image message_id=" + id + "/>"}
+	}
+	image := func(url string) llm.ContentPart {
+		return llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: url}
+	}
+	parts := []llm.ContentPart{
+		label("old"), image("history"),
+		label("one"), image("overview"), image("slice1"), image("slice2"),
+		label("copy"), image("overview"), label("two"), image("second"),
+	}
+	got := dedupeImageParts(parts, 2)
+	want := append([]llm.ContentPart(nil), parts[:6]...)
+	want = append(want, parts[8:]...)
+	want[2].Text = "按发送顺序，第1张图：" + want[2].Text
+	want[6].Text = "按发送顺序，第2张图：" + want[6].Text
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("image order: %+v", got)
+	}
+}
