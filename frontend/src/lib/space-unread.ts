@@ -2,9 +2,9 @@
 // Licensed under the Limited Redistribution License in the repository root.
 
 import { ref } from "vue";
-import { getOwnSpace, listFeed, listSelfNotes } from "../api";
+import { getOwnSpace, listFeed } from "../api";
 
-// 侧栏「小窝」的小红点：她自己动过的东西（发了动态、改了自述、花了钱）比主人上次
+// 侧栏「小窝」的小红点：她自己动过的东西（发了动态、花了钱）比主人上次
 // 打开小窝更新时亮起。主人在控制台发的零花钱是自己做的，不算新动静。
 // 已读时间只存在这个浏览器里，换设备会再亮一次，无伤大雅。
 
@@ -43,7 +43,7 @@ export async function refreshSpaceUnread(profile: string): Promise<void> {
     spaceUnread.value = false;
     return;
   }
-  const [space, feed, notes] = await Promise.allSettled([getOwnSpace(scope), listFeed(scope), listSelfNotes(scope)]);
+  const [space, feed] = await Promise.allSettled([getOwnSpace(scope), listFeed(scope)]);
   let latest = 0;
   if (space.status === "fulfilled") {
     for (const entry of space.value.wallet.recent) {
@@ -52,9 +52,6 @@ export async function refreshSpaceUnread(profile: string): Promise<void> {
   }
   if (feed.status === "fulfilled") {
     for (const post of feed.value.posts) latest = Math.max(latest, time(post.created_at));
-  }
-  if (notes.status === "fulfilled") {
-    for (const note of notes.value.notes) latest = Math.max(latest, time(note.updated_at));
   }
   const seen = seenAt(profile);
   // 第一次打开控制台没有已读记录：把现状记成已读，不让老内容一上来就亮红点。

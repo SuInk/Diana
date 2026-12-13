@@ -3,16 +3,16 @@
 
 <!--
   自述：只读加删除。写入只有她自己能做，人代笔想加的内容属于 SOUL.md。
-  开关留在机器人配置里，和其他行为开关放在一起；这里只看她写了什么。
 -->
 <template>
   <div>
     <header class="view-header">
       <div class="view-title">
-        <p>她自己记下的关于自己的观察：说话习惯、偏好和毛病，跨群生效。人只能看和删，写只有她自己能写。</p>
+        <p>她自己记下的说话习惯、偏好和毛病，在启用插件的群聊和私聊中共享。你可以查看和删除。</p>
       </div>
       <div class="view-actions">
-        <button class="btn" type="button" :disabled="busy" @click="reload">
+        <button class="btn" type="button" @click="navigate('plugins')">返回插件</button>
+        <button class="btn" type="button" :disabled="busy || !botScope" @click="reload">
           <RefreshCw :size="15" aria-hidden="true" />
           刷新
         </button>
@@ -23,21 +23,16 @@
       </div>
     </header>
 
-    <LoadingSkeleton v-if="busy && !loaded" kind="notebook" :count="3" label="正在加载自述" />
+    <EmptyState v-if="!botScope" title="请在左侧选择具体机器人" hint="每台机器人的自述单独保存。" />
+    <LoadingSkeleton v-else-if="busy && !loaded" kind="notebook" :count="3" label="正在加载自述" />
+    <EmptyState v-else-if="!loaded" title="自述加载失败" hint="请点击刷新重试。" />
+    <p v-else-if="!enabled" class="hint">这台机器人已停用自述。单独开启的群仍可使用，已有记录可以继续清理。</p>
 
-    <div v-else-if="!enabled" class="card">
-      <div class="card-body self-notes-off">
-        <strong>自述还没开</strong>
-        <span class="hint">到「机器人 → 人设」里打开「允许它写自述」并保存。</span>
-        <button class="btn small" type="button" @click="navigate('bot')">去打开</button>
-      </div>
-    </div>
-
-    <EmptyState v-else-if="!notes.length" title="还没有写过自述" hint="她在相处中注意到关于自己的事时会自己记一条。">
+    <EmptyState v-if="loaded && enabled && !notes.length" title="还没有写过自述" hint="她在相处中注意到关于自己的事时会自己记一条。">
       <template #icon><NotebookPen :size="20" aria-hidden="true" /></template>
     </EmptyState>
 
-    <section v-else class="card">
+    <section v-if="notes.length" class="card">
       <div class="card-body">
         <ul class="self-note-rows">
           <li v-for="note in notes" :key="note.id">
@@ -56,7 +51,7 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { onActivated, ref } from "vue";
 import { NotebookPen, RefreshCw, Trash2, X } from "@lucide/vue";
 import { deleteSelfNote, listSelfNotes, purgeSelfNotes, type SelfNote } from "../api";
 import { botScope } from "../lib/bot-scope";
@@ -72,9 +67,11 @@ const busy = ref(false);
 const loaded = ref(false);
 
 async function run(action: () => Promise<{ notes?: SelfNote[]; enabled: boolean }>, success = ""): Promise<void> {
+  if (!botScope.value || busy.value) return;
   busy.value = true;
   try {
     const result = await action();
+    loaded.value = true;
     notes.value = result.notes ?? [];
     enabled.value = result.enabled;
     if (success) toastSuccess(success);
@@ -82,7 +79,6 @@ async function run(action: () => Promise<{ notes?: SelfNote[]; enabled: boolean 
     toastError(error instanceof Error ? error.message : "操作失败");
   } finally {
     busy.value = false;
-    loaded.value = true;
   }
 }
 
@@ -110,19 +106,11 @@ function source(note: SelfNote): string {
   return parts.filter(Boolean).join(" · ");
 }
 
-onMounted(() => void reload());
-// 自述按机器人隔离，换一台时上一台的列表留在屏幕上会让人以为这台也写过。
-watch(botScope, () => void reload());
+// 页面按机器人缓存。每次从插件页回来都要重新读取开关和条目。
+onActivated(() => void reload());
 </script>
 
 <style scoped>
-.self-notes-off {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-}
-
 /* 和钱包档的账目同一种行：正文在上，类别和来源一行小字在下，分隔线隔开。 */
 .self-note-rows {
   list-style: none;

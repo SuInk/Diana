@@ -115,14 +115,76 @@ func (s *stubSelfNoteStore) PurgeSelfNotes(_ context.Context, _, _, _ string, _ 
 
 func selfNoteTestRuntime(t *testing.T, enabled bool, store SelfNoteStore) *Runtime {
 	t.Helper()
-	runtime := NewRuntime(BotConfig{SelfNoteEnabled: boolPointer(enabled)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	plugins := NewPluginManager(selfNotesPlugin{})
+	if _, err := plugins.SetEnabledForProfile(selfNotesPluginID, "bot-1", enabled); err != nil {
+		t.Fatal(err)
+	}
+	runtime := NewRuntime(BotConfig{}, nilChannel{}, plugins, nil, nil, nil, nil)
 	if store != nil {
 		runtime.SetSelfNoteStore(store)
 	}
 	return runtime
 }
 
-func TestSelfNoteContextHonorsStoreAndConfigGate(t *testing.T) {
+func TestSelfNotesPluginMigration(t *testing.T) {
+	var set ProfileSet
+	if err := json.Unmarshal([]byte(`{"profiles":[{"id":"a","self_note_enabled":true},{"id":"b","self_note_enabled":false},{"id":"c","self_note_enabled":true}]}`), &set); err != nil {
+		t.Fatal(err)
+	}
+	plugins := NewDefaultPluginManager()
+	if plugins.SelfNotesEnabled("a") {
+		t.Fatal("new plugin should be off")
+	}
+	if _, err := plugins.SetEnabledForProfile(selfNotesPluginID, "c", false); err != nil {
+		t.Fatal(err)
+	}
+	plugins.MigrateProfileConfigurations(set.WithDefaults().Profiles)
+	if !plugins.SelfNotesEnabled("a") || plugins.SelfNotesEnabled("b") || plugins.SelfNotesEnabled("c") || plugins.SelfNotesEnabled("new") {
+		t.Fatal("expected only a to inherit its old switch")
+	}
+	if _, err := plugins.SetEnabledForProfile(selfNotesPluginID, "a", false); err != nil {
+		t.Fatal(err)
+	}
+	restarted := NewDefaultPluginManager()
+	restarted.Restore(plugins.Snapshot())
+	restarted.MigrateProfileConfigurations(set.Profiles)
+	if restarted.SelfNotesEnabled("a") {
+		t.Fatal("restart must not undo explicit disable")
+	}
+}
+
+func TestSelfNotesPluginGroupOverride(t *testing.T) {
+	ctx := context.Background()
+	store := &stubSelfNoteStore{notes: []SelfNote{{ID: "n1", Topic: "说话方式", Content: "先说结论"}}}
+	r := selfNoteTestRuntime(t, true, store)
+	r.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{
+		"12345": {GroupID: "12345", PluginOverrides: map[string]bool{selfNotesPluginID: false}},
+		"34567": {GroupID: "34567", PluginOverrides: map[string]bool{selfNotesPluginID: true}},
+	}})
+	check := func(groupID string, want bool) {
+		t.Helper()
+		event := MessageEvent{Kind: EventKindGroup, GroupID: groupID, UserID: "10001", ProfileID: "bot-1"}
+		registry, err := r.newReplyAgentRegistry(ctx, r.effectiveConfigForEvent(event), event, RelationshipPolicy{}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer registry.Close()
+		_, registered := registry.Get(dianaSelfNoteToolName)
+		block, _ := r.selfNoteContext(ctx, event)
+		if registered != want || strings.Contains(block, "先说结论") != want {
+			t.Fatalf("group %s: registered=%v block=%q want enabled=%v", groupID, registered, block, want)
+		}
+	}
+	check("12345", false)
+	check("23456", true)
+	if _, err := r.Plugins().SetEnabledForProfile(selfNotesPluginID, "bot-1", false); err != nil {
+		t.Fatal(err)
+	}
+	check("23456", false)
+	check("34567", true)
+}
+
+func TestSelfNoteContextHonorsStoreAndPluginGate(t *testing.T) {
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", ProfileID: "bot-1"}
 	store := &stubSelfNoteStore{notes: []SelfNote{{ID: "n1", Topic: "说话方式", Content: "一句说完就不铺三句"}}}
 

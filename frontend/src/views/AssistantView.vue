@@ -1644,27 +1644,6 @@
             </div>
           </section>
 
-          <!-- 自述只在这里开关；写下的条目在「小窝 → 自述」里看和删。 -->
-          <section class="card">
-            <div class="card-header">
-              <div>
-                <h2>自述</h2>
-                <span class="card-sub">它自己记下的关于自己的观察，跨群生效</span>
-              </div>
-              <button v-if="form.self_note_enabled" class="btn small" type="button" @click="navigate('self-notes')">查看自述</button>
-            </div>
-            <div class="card-body form-grid">
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.self_note_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">允许它写自述</span>
-                </label>
-                <span class="hint">默认关闭。让它把自己注意到的说话习惯和毛病记下来，之后照着改。记下的内容在「小窝 → 自述」里查看和删除。</span>
-              </div>
-            </div>
-          </section>
-
           <section class="card">
             <div class="card-header">
               <div>
@@ -5116,7 +5095,6 @@ function setForm(config: BotProfileConfig): void {
     cross_group_memory_enabled: config.cross_group_memory_enabled ?? false,
     cross_platform_memory_enabled: config.cross_platform_memory_enabled ?? false,
     world_book_enabled: config.world_book_enabled ?? true,
-    self_note_enabled: config.self_note_enabled ?? false,
     own_space_enabled: config.own_space_enabled ?? false,
     feed_auto_reply_enabled: config.feed_auto_reply_enabled ?? false,
     mood_enabled: config.mood_enabled ?? false,

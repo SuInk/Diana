@@ -250,7 +250,17 @@ function demoPluginForProfile(plugin: PluginState, profile: string): PluginState
   return { ...plugin, ...counts, enabled: plugin.profile_enabled?.[profile] ?? plugin.enabled, settings, secrets_configured: secrets };
 }
 
+const selfNotesPlugin: PluginState = {
+  manifest: {
+    id: "official.self-notes", name: "自述", version: "0.1.0", official: true, built_in: true, default_disabled: true,
+    permissions: ["llm:tool"],
+    description: "让机器人记下自己的说话习惯、偏好和常犯的毛病，供之后回复时参考。同一机器人的自述跨群共享，不会改写人设或权限。"
+  },
+  installed: true, enabled: false
+};
+
 let plugins: PluginState[] = [
+  selfNotesPlugin,
   { manifest: { id: 'official.web-search', name: '联网搜索', version: '0.3.4', description: '为对话提供实时联网搜索。搜索服务在提供商页统一管理，开关与来源按机器人配置。', official: true, built_in: true, permissions: ['network:http', 'llm:tool'], settings: [{ key: 'max_results', label: '每次结果上限', type: 'number', default: 5 }] }, installed: true, enabled: true },
   { manifest: { id: "official.file-parser-go", name: "文件解析", version: "0.3.5", description: "官方内置文件解析能力；按内容识别文本与编码，支持文本、代码、SVG、PDF、Office、ODF、EPUB 和视频关键帧。", official: true, built_in: true, internal: true, permissions: ["network:http", "message:read", "file:parse", "llm:multiple", "task:notify"], settings: [{ key: "max_file_bytes", label: "文档文件大小上限", description: "超过该大小的文本、PDF、Office、ODF 和 EPUB 不下载、不解析。", type: "size", default: 33554432, min: 65536, max: 268435456 }, { key: "max_video_file_bytes", label: "视频文件抽帧上限", description: "超过该大小的视频文件不下载、不抽取关键帧。", type: "size", default: 209715200, min: 65536, max: 268435456 }, { key: "max_chars", label: "提取文本上限", description: "一条消息里的文件合计提取进 LLM 上下文的最大字符数。", type: "number", default: 24000, min: 500, max: 100000, step: 500, unit: "字符" }, { key: "scanned_ocr_backend", label: "扫描版 PDF 识别方式", description: "DeepSeek OCR 整份上传识别，按页计费、通常比逐页视觉模型快；接口失败时自动退回本机识别。", type: "select", default: "vision", options: [{ value: "vision", label: "本机识别 + 视觉模型逐页转写" }, { value: "deepseek", label: "DeepSeek OCR 接口" }] }, { key: "deepseek_api_key", label: "DeepSeek API Key", description: "选 DeepSeek OCR 时必填，和对话用的是同一个 Key。", type: "string", default: "", secret: true, show_when: { key: "scanned_ocr_backend", values: ["deepseek"] } }] }, installed: true, enabled: true },
   { manifest: resolverDemoManifest, installed: true, enabled: false },
@@ -3366,7 +3376,8 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
 
   if (path === "/api/assistant/self-notes" && method === "GET") {
-    return json({ enabled: true, notes: demoSelfNotes });
+    const profile = url.searchParams.get("profile") ?? "";
+    return json({ enabled: demoPluginForProfile(selfNotesPlugin, profile).enabled, notes: demoSelfNotes });
   }
   if (path.startsWith("/api/assistant/self-notes/") && method !== "GET") {
     return json({ error: "演示模式不删除自述；正式部署里这里会删掉一条或清空全部。" }, 403);

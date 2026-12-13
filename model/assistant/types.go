@@ -999,10 +999,8 @@ type BotConfig struct {
 	// WorldBookEnabled 控制这台机器人要不要带上世界书（世界观设定库）。树是
 	// 全局一棵，这里只决定用不用；树是空的时候开着也不注入任何内容，所以默认开。
 	WorldBookEnabled *bool `json:"world_book_enabled,omitempty"`
-	// SelfNoteEnabled 控制这台机器人能不能自己写自述（自我认知）。默认关闭：
-	// 让机器人改写关于自己的描述是行为变化，不该在升级后突然发生。开着时它写的
-	// 条目只进提示词尾部的自述层，改不动人设正文，也改不动任何权限。
-	SelfNoteEnabled *bool `json:"self_note_enabled,omitempty"`
+	// LegacySelfNoteEnabled 仅用于首次迁移旧版人设开关，运行时只读插件状态。
+	LegacySelfNoteEnabled *bool `json:"self_note_enabled,omitempty"`
 	// OwnSpaceEnabled 控制这台机器人有没有「小窝」：零花钱钱包、愿望单和房间。
 	// 默认关闭，理由同自述——升级后她不该突然多出一个会花钱的账本。全是虚拟
 	// 账本，不接任何真实支付；设计见 docs/wallet.md。
@@ -1700,7 +1698,6 @@ type ConfigPayload struct {
 	CrossGroupMemoryEnabled         *bool                     `json:"cross_group_memory_enabled,omitempty"`
 	CrossPlatformMemoryEnabled      *bool                     `json:"cross_platform_memory_enabled,omitempty"`
 	WorldBookEnabled                *bool                     `json:"world_book_enabled,omitempty"`
-	SelfNoteEnabled                 *bool                     `json:"self_note_enabled,omitempty"`
 	OwnSpaceEnabled                 *bool                     `json:"own_space_enabled,omitempty"`
 	WalletQuickApproveCents         *int                      `json:"wallet_quick_approve_cents,omitempty"`
 	WalletAutoApproveCents          *int                      `json:"wallet_auto_approve_cents,omitempty"`
@@ -2374,7 +2371,6 @@ func DefaultBotConfig() BotConfig {
 		CrossGroupMemoryEnabled:      boolPointer(false),
 		CrossPlatformMemoryEnabled:   boolPointer(false),
 		WorldBookEnabled:             boolPointer(true),
-		SelfNoteEnabled:              boolPointer(false),
 		OwnSpaceEnabled:              boolPointer(false),
 		FeedAutoReplyEnabled:         boolPointer(false),
 		MoodEnabled:                  boolPointer(false),
@@ -2656,9 +2652,6 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	}
 	if cfg.WorldBookEnabled == nil {
 		cfg.WorldBookEnabled = boolPointer(true)
-	}
-	if cfg.SelfNoteEnabled == nil {
-		cfg.SelfNoteEnabled = boolPointer(false)
 	}
 	if cfg.OwnSpaceEnabled == nil {
 		cfg.OwnSpaceEnabled = boolPointer(false)
@@ -3089,7 +3082,6 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		CrossGroupMemoryEnabled:         copyBoolPointer(cfg.CrossGroupMemoryEnabled),
 		CrossPlatformMemoryEnabled:      copyBoolPointer(cfg.CrossPlatformMemoryEnabled),
 		WorldBookEnabled:                copyBoolPointer(cfg.WorldBookEnabled),
-		SelfNoteEnabled:                 copyBoolPointer(cfg.SelfNoteEnabled),
 		OwnSpaceEnabled:                 copyBoolPointer(cfg.OwnSpaceEnabled),
 		WalletQuickApproveCents:         copyIntPointer(cfg.WalletQuickApproveCents),
 		WalletAutoApproveCents:          copyIntPointer(cfg.WalletAutoApproveCents),
@@ -3338,7 +3330,6 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		CrossGroupMemoryEnabled:         copyBoolPointer(payload.CrossGroupMemoryEnabled),
 		CrossPlatformMemoryEnabled:      copyBoolPointer(payload.CrossPlatformMemoryEnabled),
 		WorldBookEnabled:                copyBoolPointer(payload.WorldBookEnabled),
-		SelfNoteEnabled:                 copyBoolPointer(payload.SelfNoteEnabled),
 		OwnSpaceEnabled:                 copyBoolPointer(payload.OwnSpaceEnabled),
 		WalletQuickApproveCents:         copyIntPointer(payload.WalletQuickApproveCents),
 		WalletAutoApproveCents:          copyIntPointer(payload.WalletAutoApproveCents),

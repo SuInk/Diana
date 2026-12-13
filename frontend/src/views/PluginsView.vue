@@ -210,6 +210,12 @@
           <footer v-if="showFooter(plugin)" class="plugin-card-foot">
             <template v-if="plugin.installed">
               <button
+                v-if="plugin.manifest.id === selfNotesPluginID"
+                class="btn small"
+                type="button"
+                @click="navigate('self-notes')"
+              >查看自述</button>
+              <button
                 v-if="hasSettingsDialog(plugin)"
                 class="btn small"
                 type="button"
@@ -1034,6 +1040,7 @@ const rssWatchPluginID = "official.rss-watch";
 // 入群自动审批的弹窗在规则设置下面再挂平台白名单策略面板。
 const qqJoinApprovalPluginID = "official.qq-join-approval";
 const musicPluginID = "official.music";
+const selfNotesPluginID = "official.self-notes";
 const stickerPluginID = "official.sticker-sender";
 // 依赖按插件 ID 分组；内置网页渲染的浏览器依赖改在浏览器页展示。
 const dependencyGroups = ref<Record<string, ResolverDependency[]>>({});
@@ -1930,12 +1937,11 @@ const layout = extensionLayout;
 const setLayout = setExtensionLayout;
 
 // 没有任何可点的动作时不渲染 footer，省掉一整行「无可配置项」。
-// 内置插件卸载不了，没有设置项就真的没事可做。
 function showFooter(plugin: PluginState): boolean {
   if (!plugin.installed) {
     return true;
   }
-  return hasSettingsDialog(plugin) || !plugin.manifest.built_in;
+  return plugin.manifest.id === selfNotesPluginID || hasSettingsDialog(plugin) || !plugin.manifest.built_in;
 }
 
 function secretConfigured(key: string): boolean {

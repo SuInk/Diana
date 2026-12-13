@@ -12,6 +12,35 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
+const selfNotesPluginID = "official.self-notes"
+
+type selfNotesPlugin struct{}
+
+func (selfNotesPlugin) Manifest() PluginManifest {
+	return PluginManifest{
+		ID:              selfNotesPluginID,
+		Name:            "自述",
+		Version:         "0.1.0",
+		Description:     "让机器人记下自己的说话习惯、偏好和常犯的毛病，供之后回复时参考。同一机器人的自述跨群共享，不会改写人设或权限。",
+		Official:        true,
+		BuiltIn:         true,
+		DefaultDisabled: true,
+		Platforms:       allPluginPlatforms(),
+		Permissions:     []string{"llm:tool"},
+	}
+}
+
+// 自述只通过上下文和 self_note 工具工作，不直接响应消息。
+func (selfNotesPlugin) Handle(context.Context, PluginRequest) (*PluginResponse, error) {
+	return nil, nil
+}
+
+// SelfNotesEnabled 返回控制台所选机器人的插件开关，群内实际生效状态还要看群覆盖。
+func (m *PluginManager) SelfNotesEnabled(profileID string) bool {
+	state, ok := m.Get(selfNotesPluginID)
+	return ok && state.Installed && state.ForProfile(profileID).Enabled
+}
+
 // 自述：机器人自己记下的「我是什么样的」。
 //
 // 人设正文（cfg.SystemPrompt）回答「它是谁、怎么说话」，由人来写，进系统提示词的
@@ -165,7 +194,7 @@ func (r *Runtime) selfNoteEnabled(event MessageEvent) bool {
 	if r.selfNoteStore() == nil || strings.TrimSpace(event.ProfileID) == "" {
 		return false
 	}
-	return boolValue(r.effectiveConfigForEvent(event).SelfNoteEnabled, false)
+	return r.plugins.EnabledWithOverrides(selfNotesPluginID, r.pluginOverridesForEvent(event))
 }
 
 // NormalizeSelfNoteTopic 清洗类别标签，空值回落到「自我」。

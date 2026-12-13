@@ -24,11 +24,10 @@ func residentBlock(snapshot ResidentContextSnapshot, key string) ResidentContext
 // 快照要能回答「它每轮到底被灌了些什么」：人设正文、固定规则、世界书常驻设定和
 // 自述都要给原文，token 用的是编排请求时同一个估算函数，数字对得上。
 func TestResidentContextSnapshotCarriesEveryAlwaysOnBlock(t *testing.T) {
-	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime := selfNoteTestRuntime(t, true, nil)
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{{
-		ID: "bot-a", Platform: PlatformOneBotV11, BotAccount: "42",
-		SystemPrompt:    "你叫甲，说话简短。",
-		SelfNoteEnabled: boolPointer(true),
+		ID: "bot-1", Enabled: true, Platform: PlatformOneBotV11, BotAccount: "42",
+		SystemPrompt: "你叫甲，说话简短。",
 	}}})
 	runtime.SetWorldBookStore(stubWorldBookStore{ok: true, tree: WorldBook{Nodes: []WorldBookNode{
 		{ID: "world", Title: "世界", Content: "故事发生在虚构城市枝江。", AlwaysOn: true},
@@ -36,7 +35,7 @@ func TestResidentContextSnapshotCarriesEveryAlwaysOnBlock(t *testing.T) {
 	}}.WithDefaults()})
 	runtime.SetSelfNoteStore(&stubSelfNoteStore{notes: []SelfNote{{ID: "n1", Topic: "说话方式", Content: "一句说完就不铺三句"}}})
 
-	snapshot := runtime.ResidentContextForGroup(context.Background(), "bot-a", "123456")
+	snapshot := runtime.ResidentContextForGroup(context.Background(), "bot-1", "123456")
 	if snapshot.GroupID != "123456" || snapshot.ContextWindow <= 0 {
 		t.Fatalf("snapshot = %#v", snapshot)
 	}

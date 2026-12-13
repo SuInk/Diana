@@ -440,8 +440,6 @@ export interface BotProfileConfig extends SendRetrySettings {
   cross_platform_memory_enabled?: boolean;
   /** 这台机器人要不要带上世界书（世界观设定库）；缺省开启，树为空时开着也不注入。 */
   world_book_enabled?: boolean;
-  /** 允许机器人自己写自述（自我认知），只进提示词尾部、改不动人设和权限；缺省关闭。 */
-  self_note_enabled?: boolean;
   /** 小窝：零花钱钱包、愿望单和房间，全是虚拟账本；缺省关闭。 */
   own_space_enabled?: boolean;
   /** 免确认码额度（分）：不超过它的购买提议主人回「同意」即可；缺省 0 表示每次都要确认码。 */
@@ -4389,7 +4387,7 @@ export interface SelfNote {
 
 export interface SelfNoteListResult {
   notes: SelfNote[];
-  /** 这台机器人有没有开自述。关着时列表为空，但「空」和「没开」是两件事。 */
+  /** 这台机器人的自述插件开关。停用后仍可清理已有记录。 */
   enabled: boolean;
 }
 

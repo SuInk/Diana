@@ -134,6 +134,16 @@ func (m *PluginManager) MigrateProfileConfigurations(profiles []BotConfig) bool 
 		if state.ProfileEnabled == nil {
 			state.ProfileEnabled = map[string]bool{}
 		}
+		// 旧版自述开关按机器人保存在人设里。只在首次迁移时补缺，不能覆盖
+		// 已经明确停用的插件，也不能在下次启动时重新打开。
+		if id == selfNotesPluginID {
+			for _, profile := range profiles {
+				profileID := strings.TrimSpace(profile.ID)
+				if _, exists := state.ProfileEnabled[profileID]; !exists && profileID != "" && profile.LegacySelfNoteEnabled != nil {
+					state.ProfileEnabled[profileID] = *profile.LegacySelfNoteEnabled
+				}
+			}
+		}
 		for _, id := range ids {
 			if _, ok := state.ProfileEnabled[id]; !ok {
 				state.ProfileEnabled[id] = state.Enabled

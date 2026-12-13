@@ -26,14 +26,8 @@ func (h *BotHandler) registerSelfNoteRoutes(router gin.IRouter, base string) {
 
 type selfNoteListResponse struct {
 	Notes []assistant.SelfNote `json:"notes"`
-	// Enabled 说明这台机器人有没有开自述。关着时列表是空的，但「空」和「没开」
-	// 是两件事：前者是它还没写过，后者是它根本写不了。
+	// 停用后仍可查看、清理已有记录。
 	Enabled bool `json:"enabled"`
-}
-
-// selfNoteEnabledForProfile 读开关。配置里是 *bool，缺省关闭。
-func selfNoteEnabledForProfile(cfg assistant.BotConfig) bool {
-	return cfg.SelfNoteEnabled != nil && *cfg.SelfNoteEnabled
 }
 
 type selfNoteDeletePayload struct {
@@ -67,7 +61,7 @@ func (h *BotHandler) listSelfNotes(c *gin.Context) {
 	profileID := h.selfNoteProfileID(c)
 	response := selfNoteListResponse{
 		Notes:   []assistant.SelfNote{},
-		Enabled: selfNoteEnabledForProfile(h.runtime.ProfileConfig(profileID)),
+		Enabled: h.runtime.Plugins().SelfNotesEnabled(profileID),
 	}
 	// 带上历史版本：改写过的和删掉的都留着，主人要看的正是「它后来怎么改了这条」。
 	notes, err := h.sqlite.ListSelfNotes(c.Request.Context(), profileID, queryBool(c.Query("include_inactive")), 0)

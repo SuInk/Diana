@@ -116,7 +116,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if r.threadStateStore() != nil {
 			extraTools = append(extraTools, newDianaThreadStateTool(r, event))
 		}
-		// 自述默认关着，开关在机器人配置上：工具和注入层要同时受它约束，否则
+		// 自述插件默认关闭：工具和注入层要同时受它约束，否则
 		// 模型会写进一个不会被读出来的地方。
 		if r.selfNoteEnabled(event) {
 			extraTools = append(extraTools, newDianaSelfNoteTool(r, event, relationship))
