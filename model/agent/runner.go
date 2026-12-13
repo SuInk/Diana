@@ -579,6 +579,12 @@ run:
 				interjectionRedos++
 				continue
 			}
+			// 只有搜索候选时，复核缺失不等于已经核对过正文。
+			if verdict.unavailable && len(sources) > 0 && !slices.ContainsFunc(sources, func(s Step) bool {
+				return s.Tool != webSearchToolName
+			}) {
+				return finish(unverifiedReply, "plain_text")
+			}
 			if verdict.unsupported != "" || verdict.needsSearch {
 				// 尚无外部资料的点名回复允许澄清。查到资料则按证据改写。
 				if direct && verdict.clarification != "" {

@@ -160,3 +160,29 @@ func TestEarlierHistoryRecallNeedsSemanticSearch(t *testing.T) {
 		t.Fatalf("recall must stay off without semantic search: recalled=%d embedded=%d calls=%d", len(recalled), len(embedded), store.calls)
 	}
 }
+
+func TestEarlierRecallChecksOldBlocksIndependently(t *testing.T) {
+	old := semanticTestEvent(1000, "a", "它终于到了")
+	other := semanticTestEvent(5000, "b", "今天也终于到了")
+	store := &earlierRecallStore{timeline: []MessageEvent{old, semanticTestEvent(1001, "c", "显卡已经签收"), other}}
+	anchors := []MessageVectorHit{{Event: old}, {Event: other}}
+	for _, tc := range []struct {
+		query string
+		now   int64
+		want  int
+	}{
+		{"显卡装好了吗", 200000, 2},
+		{"编译器兼容吗", 200000, 0},
+		{"送到哪了", 6000, 3},
+		{"GPU 型号", 200000, 0},
+	} {
+		got := earlierRecallWithNeighbors(context.Background(), store, "group", anchors, 5500, tc.now, tc.query)
+		if len(got) != tc.want {
+			t.Fatalf("%q: got %d want %d", tc.query, len(got), tc.want)
+		}
+	}
+	got := earlierRecallWithNeighbors(context.Background(), nil, "group", anchors, 5500, 200000, "终于到了")
+	if len(got) != 2 {
+		t.Fatalf("without timeline got %d", len(got))
+	}
+}

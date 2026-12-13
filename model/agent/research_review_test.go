@@ -74,12 +74,14 @@ func TestResearchDetailReviewPassesSupportedOrUnresearchedDrafts(t *testing.T) {
 
 func TestPlainTextResearchReview(t *testing.T) {
 	for _, tc := range []struct {
-		name, verdict string
-		rewrite       bool
+		name, verdict, want string
+		rewrite             bool
 	}{
-		{"unsupported", `{"unsupported":["所有地区"]}`, true},
-		{"supported", `{"unsupported":[]}`, false},
-		{"malformed", "invalid", false},
+		{"unsupported", `{"unsupported":["所有地区"]}`, "目前只看到三个城市试点", true},
+		{"supported", `{"unsupported":[]}`, "所有地区都已开放", false},
+		{"malformed", "invalid", unverifiedReply, false},
+		{"missing", "{}", unverifiedReply, false},
+		{"empty", "", unverifiedReply, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			tool := &recordingSearchTool{output: `{"results":[{"title":"试点通知","snippet":"本月仅在三个城市试点"}]}`}
@@ -100,9 +102,9 @@ func TestPlainTextResearchReview(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			want, count := "所有地区都已开放", 3
+			want, count := tc.want, 3
 			if tc.rewrite {
-				want, count = "目前只看到三个城市试点", 4
+				count = 4
 			}
 			if resp.Text != want || len(client.requests) != count || tool.calls != 1 {
 				t.Fatalf("text=%q calls=%d tools=%d", resp.Text, len(client.requests), tool.calls)
@@ -558,4 +560,14 @@ func (c *interjectionCheckingReviewClient) Generate(ctx context.Context, req llm
 		c.onTurn(c.turn, req)
 	}
 	return c.inner.Generate(ctx, req)
+}
+
+func TestReviewSeparatesSearchSnippetsFromPageText(t *testing.T) {
+	evidence := researchReviewEvidence([]Step{
+		{Tool: WebSearchToolName, Output: `{"results":[{"title":"全线提速","snippet":"部分线路试点"}]}`},
+		{Tool: browserRenderToolName, Output: `{"url":"https://example.org","text":"东线试运行"}`},
+	})
+	if strings.Count(evidence, "未核对正文") != 1 || !strings.Contains(evidence, "部分线路试点") || !strings.Contains(evidence, "东线试运行") {
+		t.Fatal(evidence)
+	}
 }
