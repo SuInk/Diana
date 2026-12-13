@@ -535,3 +535,17 @@ func TestTelegramExplicitSplitAfterColonKeepsList(t *testing.T) {
 		t.Fatalf("got %#v, want %#v", got, want)
 	}
 }
+
+func TestOneBotNumberedHeadingKeepsLastBodyAfterMarkdownRemoval(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11}.WithDefaults()
+	ev := MessageEvent{Platform: cfg.Platform, Kind: EventKindGroup}
+	raw := "**1. 甲**\n第一项解释\n\n**2. 乙**\n第二项解释\n\n**3. 丙**\n第三项解释\n\n**4. AI 洗白（AI Washing）**\n企业夸大人工智能的作用。这是一段解释。\n\n最后再聊两句"
+	body, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, chatGatewayNormalizeReply(raw), ev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := splitEventChatReply(body, cfg, ev)
+	if len(got) != 2 || !strings.Contains(got[0], "4. AI洗白（AI Washing）\n企业夸大") || got[1] != "最后再聊两句" {
+		t.Fatalf("numbered sections: %q", got)
+	}
+}

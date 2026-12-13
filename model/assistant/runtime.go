@@ -8978,6 +8978,9 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	for index, part := range parts {
 		parts[index] = strings.TrimSpace(restoreExplicitReplyLines(part))
 	}
+	if limits.SentenceSplit && len(parts) == 1 {
+		parts = splitPlainChatLine(parts[0], limits)
+	}
 	parts = joinDanglingReplyParts(parts, preserveBlank)
 	groups := lineSplitReplyParts(parts, limits, preserveBlank)
 	var out []string
@@ -9115,6 +9118,7 @@ const replyMaxChatBubbles = 5
 // chatSplitLimits 是分条用到的几个阈值。它们全都来自机器人配置，凑成一个结构体
 // 是因为一路往下传五个 int 参数没人认得住哪个是哪个。
 type chatSplitLimits struct {
+	SentenceSplit bool // 纯文本聊天单行断句兜底
 	LineBreakMode replyLineBreakMode
 	SingleMessage bool // 本轮用户要求一条发送，优先于自然分条和显式分条标记。
 	ChunkSize     int  // 单条消息的硬上限，撞上了在最近的标点处切开
