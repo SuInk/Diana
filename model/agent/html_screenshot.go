@@ -65,5 +65,27 @@ func captureHTMLScreenshot(ctx context.Context, req ScreenshotRequest) ([]byte, 
 	if req.Timeout <= 0 {
 		req.Timeout = defaultScreenshotTimeout
 	}
-	return captureFontReadyScreenshot(ctx, req)
+	shots, err := captureFontReadyScreenshots(ctx, req, false)
+	if err != nil {
+		return nil, err
+	}
+	return shots[0], nil
+}
+
+// CaptureHTMLPages captures a local template whose paginate() lays out one
+// [data-page] element per viewport after fonts load. All pages share a browser.
+func CaptureHTMLPages(ctx context.Context, req ScreenshotRequest) ([][]byte, error) {
+	if req.Width <= 0 || req.Height <= 0 || strings.TrimSpace(req.HTML) == "" {
+		return nil, errors.New("screenshot: missing page size or content")
+	}
+	if req.Timeout <= 0 {
+		req.Timeout = defaultScreenshotTimeout
+	}
+	req.DeviceScaleFactor = min(2, max(1, req.DeviceScaleFactor))
+	release, err := disposableBrowsers.acquire(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("screenshot: %w", err)
+	}
+	defer release()
+	return captureFontReadyScreenshots(ctx, req, true)
 }

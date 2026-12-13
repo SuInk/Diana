@@ -24,7 +24,7 @@ import (
 
 // Local generated pages with downloaded fonts need an explicit font-ready
 // barrier; a complete PNG may otherwise contain only the font-loading blank.
-func captureFontReadyScreenshot(ctx context.Context, req ScreenshotRequest) ([]byte, error) {
+func captureFontReadyScreenshots(ctx context.Context, req ScreenshotRequest, paginate bool) ([][]byte, error) {
 	executable, err := findChromeExecutable(req.Executable)
 	if err != nil {
 		return nil, err
@@ -102,17 +102,43 @@ func captureFontReadyScreenshot(ctx context.Context, req ScreenshotRequest) ([]b
 		_ = chromedp.Run(browser, chromedp.Evaluate(`JSON.stringify({faces:Array.from(document.fonts).map(f=>({family:f.family,status:f.status})),body:getComputedStyle(document.body).fontFamily})`, &states))
 		return nil, fmt.Errorf("screenshot: 字体未能加载：%s %s", states, diagnostics.String())
 	}
-	var raw []byte
-	if err := chromedp.Run(browser, chromedp.CaptureScreenshot(&raw)); err != nil {
-		return nil, err
+	count := 1
+	if paginate {
+		if err := chromedp.Run(browser, chromedp.Evaluate("window.paginate()", &count)); err != nil {
+			return nil, fmt.Errorf("screenshot pagination: %w", err)
+		}
+		if count < 1 || count > 12 {
+			return nil, fmt.Errorf("screenshot: invalid page count %d", count)
+		}
 	}
-	if len(raw) > maxScreenshotBytes {
-		return nil, fmt.Errorf("screenshot exceeds size limit")
+	shots := make([][]byte, count)
+	for i := range shots {
+		if paginate {
+			var fits bool
+			show := fmt.Sprintf(`(() => {
+			    const pages = document.querySelectorAll('[data-page]');
+			    pages.forEach((p,j) => p.hidden = j !== %d);
+			    return pages.length === %d && document.documentElement.scrollHeight <= innerHeight &&
+			        document.documentElement.scrollWidth <= innerWidth;
+			})()`, i, count)
+			if err := chromedp.Run(browser, chromedp.Evaluate(show, &fits)); err != nil {
+				return nil, err
+			}
+			if !fits {
+				return nil, fmt.Errorf("screenshot: page overflow")
+			}
+		}
+		if err := chromedp.Run(browser, chromedp.CaptureScreenshot(&shots[i])); err != nil {
+			return nil, err
+		}
+		if len(shots[i]) > maxScreenshotBytes {
+			return nil, fmt.Errorf("screenshot exceeds size limit")
+		}
+		if _, err := png.DecodeConfig(bytes.NewReader(shots[i])); err != nil {
+			return nil, err
+		}
 	}
-	if _, err := png.DecodeConfig(bytes.NewReader(raw)); err != nil {
-		return nil, err
-	}
-	return raw, nil
+	return shots, nil
 }
 
 func stageScreenshotFont(source, destination string) error {

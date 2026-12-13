@@ -17,11 +17,16 @@ func replyLineBreakMarker(mode replyLineBreakMode) string {
 	return ""
 }
 
-func configuredReplyLineBreakMode(cfg BotConfig) replyLineBreakMode {
+func configuredReplyLineBreakMode(cfg BotConfig, plain bool) replyLineBreakMode {
 	if cfg.ReplyPreserveLineBreaks == nil {
 		return ""
 	}
 	if boolValue(cfg.ReplyPreserveLineBreaks, true) {
+		// 纯文本气泡保留单换行，空行仍按默认规则收掉。本轮显式要求保留排版时
+		// 再由 replyLinesPreserve 覆盖，原样转发和富文本不受影响。
+		if plain {
+			return ""
+		}
 		return replyLinesPreserve
 	}
 	return replyLinesCompact

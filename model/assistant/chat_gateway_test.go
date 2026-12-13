@@ -955,7 +955,7 @@ func TestPrepareChatGatewayRunHasNoToolBudget(t *testing.T) {
 	}
 }
 
-// 主聊天 <rules> 带上当前平台的排版规则（QQ 纯文本、Telegram 富文本），群聊再写明 @ 和
+// 主聊天 <platform> 带上当前平台的排版规则（QQ 纯文本、Telegram 富文本），群聊再写明 @ 和
 // 引用标明对谁说话；这些都随机器人固定，留在稳定头部。
 func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 	group := MessageEvent{Kind: EventKindGroup, GroupID: "1001", UserID: "2001"}
@@ -963,7 +963,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 	for _, tc := range []struct {
 		platform, want, notWant string
 	}{
-		{PlatformOneBotV11, "不加 <send> 包裹", "Markdown"},
+		{PlatformOneBotV11, "当前聊天平台是 OneBot v11，消息不渲染 Markdown", "能渲染 Markdown"},
 		{PlatformQQOfficial, "能渲染 Markdown：标题", "Markdown, or code blocks only when asked"},
 		{PlatformTelegram, "能渲染 Markdown：加粗", "Markdown, or code blocks only when asked"},
 	} {
@@ -972,7 +972,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 		head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
 		rules := head[strings.Index(head, "<rules>"):]
-		if !strings.Contains(rules, tc.want) || strings.Contains(rules, tc.notWant) || strings.Contains(rules, "Markdown, or code blocks only when asked") {
+		if !strings.Contains(rules, "不加 <send> 包裹") || !strings.Contains(rules, tc.want) || strings.Contains(rules, tc.notWant) || strings.Contains(rules, "Markdown, or code blocks only when asked") {
 			t.Fatalf("%s rules missing platform format: %q", tc.platform, rules)
 		}
 		// 分条跟着平台写在 <platform>；不加客服式结尾是说话习惯，在人设里（movedPersonaHabits）。
@@ -994,6 +994,25 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	if head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{}); strings.Contains(head, "能渲染 Markdown") {
 		t.Fatalf("关掉平台排版注入后不该再带：%q", head)
+	}
+}
+
+func TestChatGatewayPlaintextRuleFollowsConfig(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11}
+	if got := chatGatewayPlatformPrompt(cfg); !strings.Contains(got, platformOutputRulesForConfig(cfg)) {
+		t.Fatalf("missing plain text rules: %q", got)
+	}
+	cfg.PromptOverrides = PromptOverrides{promptPlaintextRulesSpec.Key: "{platform} 只用文字"}
+	if got := chatGatewayPlatformPrompt(cfg); !strings.Contains(got, "OneBot v11 只用文字") || strings.Contains(got, "不渲染 Markdown") {
+		t.Fatalf("custom rule not applied: %q", got)
+	}
+	cfg.PromptOverrides[promptPlaintextRulesSpec.Key] = "只用文字"
+	if got := chatGatewayPlatformPrompt(cfg); !strings.Contains(got, "只用文字") || !strings.Contains(got, "OneBot v11") {
+		t.Fatalf("override lost platform name: %q", got)
+	}
+	cfg.PromptInjectPlaintextRules = boolPointer(false)
+	if got := chatGatewayPlatformPrompt(cfg); strings.Contains(got, "只用文字") || !strings.Contains(got, "OneBot v11") {
+		t.Fatalf("disabled rule or platform name: %q", got)
 	}
 }
 
@@ -1175,5 +1194,24 @@ func TestChatGatewayDistinguishesGroupOwnerFromBotOwner(t *testing.T) {
 	bothHead, bothTail := rt.chatGatewaySystemPromptParts(owner, nil, cfg, relationshipPolicyForEvent(cfg, owner))
 	if bothHead != head || !strings.Contains(bothTail, "<speaker_identity>主人") || strings.Contains(bothTail, "不要叫主人") {
 		t.Fatalf("群主兼任主人身份提示 = %q", bothTail)
+	}
+}
+
+func TestChatGatewayGroupAnswerDepth(t *testing.T) {
+	cfg := DefaultBotConfig()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	group := MessageEvent{Kind: EventKindGroup, GroupID: "100"}
+	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+	if strings.Count(head, replyProportionRule) != 1 || !strings.Contains(head, "两三句短话说清主线") || !strings.Contains(head, "推导时一次答全") {
+		t.Fatal("群聊应区分随口问图和明确要求详细解答")
+	}
+	cfg.PromptOverrides = PromptOverrides{promptReplyProportionSpec.Key: "按群里的习惯调整篇幅。"}
+	head, _ = rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+	if !strings.Contains(head, "按群里的习惯调整篇幅。") || strings.Contains(head, replyProportionRule) {
+		t.Fatal("自定义回答篇幅应替换群聊默认规则")
+	}
+	head, _ = rt.chatGatewaySystemPromptParts(MessageEvent{Kind: EventKindPrivate}, nil, cfg, RelationshipPolicy{})
+	if strings.Contains(head, "按群里的习惯调整篇幅。") || strings.Contains(head, replyProportionRule) {
+		t.Fatal("私聊不应注入群聊篇幅规则")
 	}
 }

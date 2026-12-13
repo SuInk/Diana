@@ -98,6 +98,11 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			number, numbered := orderedReplyItemNumber(trimmed)
 			continues := numbered && listNumber > 0 && number == listNumber+1
 			switch {
+			case !preserveBlankLines && inBlock && continues && i+1 < len(lines) &&
+				replyBulletMarker(group[len(group)-1]) != 0 && replyBulletMarker(lines[i+1]) != 0:
+				// 纯文本里两节各有自己的子项，按节发。普通连续编号仍整组一条。
+				flush()
+				listOut = len(out)
 			case !inBlock && continues && listOut >= 0:
 				flush()
 				group = []string{strings.Join(out[listOut:], separator)}
@@ -162,9 +167,9 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 // 下一条以引用标记开头的是在回另一个人，不并。12-10 Telegram 上「关键内容：」单独一条、
 // 四个编号小节各占一条；同一天「它重而且底子不合适：」后面模型写了分条标记，列表被
 // 拆到下一条。
-func joinDanglingReplyParts(parts []string, preserveBlank bool) []string {
+func joinDanglingReplyParts(parts []string, limits chatSplitLimits) []string {
 	separator := "\n"
-	if preserveBlank {
+	if limits.preserveBlankLines() {
 		separator = "\n\n"
 	}
 	out := make([]string, 0, len(parts))
@@ -172,7 +177,7 @@ func joinDanglingReplyParts(parts []string, preserveBlank bool) []string {
 		if part == "" {
 			continue
 		}
-		if n := len(out); n > 0 && replyPartsBelongTogether(out[n-1], part) {
+		if n := len(out); n > 0 && replyPartsBelongTogether(out[n-1], part, limits.PlainText) {
 			out[n-1] += separator + part
 			continue
 		}
@@ -181,7 +186,7 @@ func joinDanglingReplyParts(parts []string, preserveBlank bool) []string {
 	return out
 }
 
-func replyPartsBelongTogether(previous, next string) bool {
+func replyPartsBelongTogether(previous, next string, plainText bool) bool {
 	head := strings.TrimSpace(firstLine(next))
 	if strings.HasPrefix(head, replyMarkerPrefix) {
 		return false
@@ -191,6 +196,11 @@ func replyPartsBelongTogether(previous, next string) bool {
 		return true
 	}
 	if isReplyBlockLeadIn(tail) && isMarkdownBlockEdge(head) {
+		// 纯文本里「区别在这里：⏎⏎日票：…⏎⏎月票：…」已经分好段。
+		// 只把第一段接回引导语会破坏并列关系。同段内的紧凑清单仍按行分组。
+		if plainText && isLabeledReplyLine(head) && !isListReplyLine(head) && !isReplyQuoteLine(head) {
+			return false
+		}
 		return true
 	}
 	return continuesReplyList(previous, head)

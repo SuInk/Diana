@@ -89,3 +89,16 @@ func TestPlainReplyListNumberedAndKeptTogether(t *testing.T) {
 		t.Fatalf("list bubble missing, got %q", got)
 	}
 }
+
+func TestPlainReplyLeavesExistingSequenceAndDecimalsAlone(t *testing.T) {
+	for _, input := range []string{
+		"1. 安装\n2. 启动\n3. 验证",
+		"1. 甲\n2. 乙\n1. 新清单\n2. 结尾",
+		"1. 数据\n1.23\n2.34",
+		"1. 步骤\n  - 子项\n  - 子项",
+	} {
+		if got := markdownToPlain(input); got != input {
+			t.Errorf("changed sequence %q to %q", input, got)
+		}
+	}
+}

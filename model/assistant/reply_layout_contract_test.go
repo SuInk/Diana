@@ -85,3 +85,70 @@ func TestDisabledMultiMessageSkipsForwardCard(t *testing.T) {
 		t.Fatal("disabled split triggered card")
 	}
 }
+
+func TestPlainReplyNumberedSections(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyPreserveLineBreaks: boolPointer(true), ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
+	event := MessageEvent{Platform: cfg.Platform, Kind: EventKindGroup}
+	want := []string{"观察结果：\n1. 长期趋势\n- 甲\n- 乙", "2. 短期变化\n- 丙\n- 丁"}
+	for _, raw := range []string{
+		"观察结果：\n\n1. 长期趋势\n- 甲\n- 乙\n\n2. 短期变化\n* 丙\n+ 丁",
+		"观察结果：\n\n**1. 长期趋势**\n- 甲\n- 乙\n\n**2. 短期变化**\n- 丙\n- 丁",
+		"观察结果：\n\n1. 长期趋势\n1. 甲\n2. 乙\n\n2. 短期变化\n1. 丙\n2. 丁",
+	} {
+		text := chatGatewayNormalizeReply(raw)
+		body, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, text, event)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := splitEventChatReply(body, cfg, event)
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("raw=%q got=%q want=%q", raw, got, want)
+		}
+		if preview := replyPreviewChunks(cfg, event, text, replyControlIntent{}); !reflect.DeepEqual(preview, want) {
+			t.Errorf("raw=%q preview=%q want=%q", raw, preview, want)
+		}
+	}
+}
+
+func TestPlainReplyKeepsLinesWithoutParagraphGaps(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyPreserveLineBreaks: boolPointer(true), ReplyLineSplitEnabled: boolPointer(false)}
+	code := "```text\n1. 例子\n\n- 原文\n```"
+	for _, single := range []bool{true, false} {
+		cfg.NaturalReplySplitEnabled = boolPointer(!single)
+		limits := chatSplitLimitsFrom(cfg)
+		for _, raw := range []string{"甲\n \n\n乙\n\n" + code, "甲<diana-br/><diana-br/>乙\n" + code} {
+			if got := splitChatReply(raw, limits); !reflect.DeepEqual(got, []string{"甲\n乙\n" + code}) {
+				t.Errorf("single=%v got=%q", single, got)
+			}
+		}
+		raw := "甲\n\n乙"
+		if got := splitChatReply(replyLinesPreserveMarker+raw, limits); !reflect.DeepEqual(got, []string{raw}) {
+			t.Errorf("explicit layout lost: %q", got)
+		}
+		if got := splitForwardReply(raw, limits); !reflect.DeepEqual(got, []string{raw}) {
+			t.Errorf("forward layout lost: %q", got)
+		}
+	}
+}
+
+func TestPlainReplyKeepsParagraphsAfterColon(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
+	for _, kind := range []EventKind{EventKindPrivate, EventKindGroup} {
+		event := MessageEvent{Platform: cfg.Platform, Kind: kind}
+		for _, sep := range []string{"\n\n", notificationSplitMarker} {
+			raw := strings.Join([]string{"这两种票都是地铁站里能买到的通票，主要区别在有效期和使用次数上：", "**日票**：当天有效", "**月票**：当月有效"}, sep)
+			want := []string{"这两种票都是地铁站里能买到的通票，主要区别在有效期和使用次数上：", "日票：当天有效", "月票：当月有效"}
+			text := chatGatewayNormalizeReply(raw)
+			body, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, text, event)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := splitEventChatReply(body, cfg, event); !reflect.DeepEqual(got, want) {
+				t.Errorf("kind=%s sep=%q got=%q want=%q", kind, sep, got, want)
+			}
+			if got := replyPreviewChunks(cfg, event, text, replyControlIntent{}); !reflect.DeepEqual(got, want) {
+				t.Errorf("preview kind=%s sep=%q got=%q want=%q", kind, sep, got, want)
+			}
+		}
+	}
+}

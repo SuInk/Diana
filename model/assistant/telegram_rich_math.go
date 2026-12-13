@@ -22,6 +22,15 @@ const (
 // 单独成行的 $$…$$（可跨行）改写成 ```math 代码块，渲染器把它当公式块；
 // 行内的 $…$、$$…$$ 换成占位符。代码块和行内代码里的美元符号不动。
 func telegramRichExtractMath(markdown string) (string, []telegramRichMath, bool) {
+	return extractReplyMath(markdown, true)
+}
+
+func hasMathDelimiter(text string) bool {
+	return strings.Contains(text, "$") || strings.Contains(text, `\(`) || strings.Contains(text, `\[`)
+}
+
+// Telegram 的块公式要经过 Markdown 解析，截图则把块公式和行内公式一样留在原位。
+func extractReplyMath(markdown string, displayAsCode bool) (string, []telegramRichMath, bool) {
 	if strings.ContainsRune(markdown, tgMathOpen) || strings.ContainsRune(markdown, tgMathClose) {
 		return "", nil, false
 	}
@@ -44,15 +53,24 @@ func telegramRichExtractMath(markdown string) (string, []telegramRichMath, bool)
 			out = append(out, line)
 			continue
 		}
-		if strings.HasPrefix(trimmed, "$$") {
-			if expr, end, ok := telegramDisplayMath(lines, i); ok {
-				indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
-				out = append(out, indent+"```math", indent+expr, indent+"```")
+		open, close := "$$", "$$"
+		if !displayAsCode && strings.HasPrefix(trimmed, `\[`) {
+			open, close = `\[`, `\]`
+		}
+		if strings.HasPrefix(trimmed, open) {
+			if expr, end, ok := displayMathBetween(lines, i, open, close); ok {
+				if displayAsCode {
+					indent := line[:len(line)-len(strings.TrimLeft(line, " \t"))]
+					out = append(out, indent+"```math", indent+expr, indent+"```")
+				} else {
+					source := strings.Join(lines[i:end+1], "\n")
+					out = append(out, storeReplyMath(&maths, source, expr))
+				}
 				i = end
 				continue
 			}
 		}
-		out = append(out, telegramInlineMath(line, &maths))
+		out = append(out, telegramInlineMath(line, &maths, !displayAsCode))
 	}
 	return strings.Join(out, "\n"), maths, true
 }
@@ -72,13 +90,12 @@ func telegramFenceMarker(trimmed string) string {
 	return ""
 }
 
-// telegramDisplayMath 从以 $$ 开头的第 start 行起找闭合的 $$。闭合后面还跟着
-// 正文的不算公式块，交给行内处理。
-func telegramDisplayMath(lines []string, start int) (string, int, bool) {
-	first := strings.TrimPrefix(strings.TrimSpace(lines[start]), "$$")
-	if idx := strings.Index(first, "$$"); idx >= 0 {
+// displayMathBetween 只认独立成行的公式块，闭合标记后还有正文时交给行内处理。
+func displayMathBetween(lines []string, start int, open, close string) (string, int, bool) {
+	first := strings.TrimPrefix(strings.TrimSpace(lines[start]), open)
+	if idx := strings.Index(first, close); idx >= 0 {
 		expr := strings.TrimSpace(first[:idx])
-		if expr == "" || strings.TrimSpace(first[idx+2:]) != "" {
+		if expr == "" || strings.TrimSpace(first[idx+len(close):]) != "" {
 			return "", 0, false
 		}
 		return expr, start, true
@@ -86,8 +103,8 @@ func telegramDisplayMath(lines []string, start int) (string, int, bool) {
 	body := []string{first}
 	for j := start + 1; j < len(lines) && j < start+64; j++ {
 		trimmed := strings.TrimSpace(lines[j])
-		if idx := strings.Index(trimmed, "$$"); idx >= 0 {
-			if strings.TrimSpace(trimmed[idx+2:]) != "" {
+		if idx := strings.Index(trimmed, close); idx >= 0 {
+			if strings.TrimSpace(trimmed[idx+len(close):]) != "" {
 				return "", 0, false
 			}
 			body = append(body, trimmed[:idx])
@@ -105,8 +122,14 @@ func telegramDisplayMath(lines []string, start int) (string, int, bool) {
 	return "", 0, false
 }
 
+func storeReplyMath(maths *[]telegramRichMath, source, expr string) string {
+	index := len(*maths)
+	*maths = append(*maths, telegramRichMath{source: source, expression: expr})
+	return string(tgMathOpen) + strconv.Itoa(index) + string(tgMathClose)
+}
+
 // telegramInlineMath 替换一行里的行内公式，跳过反引号包住的行内代码。
-func telegramInlineMath(line string, maths *[]telegramRichMath) string {
+func telegramInlineMath(line string, maths *[]telegramRichMath, brackets bool) string {
 	var b strings.Builder
 	for i := 0; i < len(line); {
 		if line[i] == '`' {
@@ -122,16 +145,20 @@ func telegramInlineMath(line string, maths *[]telegramRichMath) string {
 			continue
 		}
 		if line[i] == '\\' && i+1 < len(line) {
+			if brackets && line[i+1] == '(' {
+				if end := strings.Index(line[i+2:], `\)`); end > 0 {
+					b.WriteString(storeReplyMath(maths, line[i:i+end+4], line[i+2:i+end+2]))
+					i += end + 4
+					continue
+				}
+			}
 			b.WriteString(line[i : i+2])
 			i += 2
 			continue
 		}
 		if line[i] == '$' {
 			if expr, size, ok := telegramInlineMathAt(line[i:]); ok {
-				b.WriteRune(tgMathOpen)
-				b.WriteString(strconv.Itoa(len(*maths)))
-				b.WriteRune(tgMathClose)
-				*maths = append(*maths, telegramRichMath{source: line[i : i+size], expression: expr})
+				b.WriteString(storeReplyMath(maths, line[i:i+size], expr))
 				i += size
 				continue
 			}

@@ -56,7 +56,8 @@ func splitPlainChatLines(groups [][]string, limits chatSplitLimits) {
 		if limits.SentenceMaxChars > 0 && utf8.RuneCountInString(body) > limits.SentenceMaxChars {
 			continue
 		}
-		if isStructuredReplyLine(body) || isReplyQuoteLine(body) || isDocumentSectionLabel(body) {
+		// 冒号结尾的引导语和小节标题都保持完整，避免再从中间的逗号拆开。
+		if isStructuredReplyLine(body) || isReplyQuoteLine(body) || isReplyBlockLeadIn(body) {
 			continue
 		}
 		parts := maibotreply.SplitSentences(body, remaining+1, len(groups) > 1)

@@ -106,6 +106,10 @@ func (r *Runtime) deliverChunks(ctx context.Context, event MessageEvent, chunks 
 			LiteralText:       decoration.LiteralText,
 			NoPlainAtMentions: subscriptionPushKindFromContext(ctx) != "",
 		}
+		if len(decoration.mathPages) > 0 {
+			msg.Text = chunk[:leadingAddressMarkersLength(chunk)]
+			msg.ImageURLs = decoration.mathPages
+		}
 		if !decoration.LiteralText && !isStandaloneRecordReply(chunk) {
 			msg.MarkdownStyle = finalizeQQExtrasFromContext(ctx).markdownStyle()
 		}
