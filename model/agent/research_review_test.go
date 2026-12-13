@@ -183,6 +183,34 @@ func TestDirectReviewClarificationIsPlainTextOnly(t *testing.T) {
 	}
 }
 
+func TestDirectReviewDistinguishesSentHistoryFromDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		previous llm.Message
+		sent     bool
+	}{
+		{"transcript", llm.Message{Role: llm.RoleAssistant, Content: "以前的回答", Priority: llm.MessagePriorityHistory}, true},
+		{"draft", llm.Message{Role: llm.RoleAssistant, Content: "以前的回答"}, false},
+		{"temporary", llm.Message{Role: llm.RoleAssistant, Content: "以前的回答", Priority: llm.MessagePriorityHistory, Transient: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &purposeCapturingReviewClient{}
+			r, err := NewRunner(client, Config{ResearchDetailReview: true}, NewToolRegistry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.reviewUnsupportedDetails(context.Background(), []llm.Message{tc.previous, {Role: llm.RoleUser, Content: "何时开放"}}, "已经开放，马上就能用", nil)
+			if len(client.requests) != 1 {
+				t.Fatalf("requests=%d", len(client.requests))
+			}
+			check := requestContent(client.requests[0])
+			if strings.Contains(check, "以前的回答") != tc.sent || strings.Contains(check, reviewPreviousReply) != tc.sent {
+				t.Fatalf("review context = %s", check)
+			}
+		})
+	}
+}
+
 func TestDirectReviewAcceptsNewEvidence(t *testing.T) {
 	tool := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"下周开始试点"}]}`}
 	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
