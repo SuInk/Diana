@@ -192,6 +192,10 @@ PR을 환영합니다. 자세한 개발 규칙은 [CONTRIBUTING.md](./CONTRIBUTI
 | [운영](https://suink.github.io/Diana/en/operations.html) | 업데이트 및 롤백, 로그 백업, 문제 해결 |
 | [라이브 데모](https://suink.github.io/Diana/demo/) | 샘플 데이터가 담긴 실제 콘솔 미리보기 |
 
+## 감사의 글
+
+[ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character) 개발팀에 감사드립니다. Diana는 그룹 대화의 맥락을 구성하고 답변을 여러 메시지로 나누는 방식과 진행 상황 안내와 최종 답변에서 인용 및 반응을 공통으로 처리하는 방식을 이 프로젝트에서 참고했습니다.
+
 ## 라이선스
 
 `Limited Redistribution License (SuInk)` — 자세한 내용은 [LICENSE](./LICENSE)를 확인하세요.

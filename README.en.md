@@ -210,6 +210,10 @@ PRs are very welcome! Bug fixes, docs, and features are all fair game; for large
 | [Operations](https://suink.github.io/Diana/operations.html) | Updates and rollback, log backup, troubleshooting |
 | [Live Demo](https://suink.github.io/Diana/demo/) | The real console with simulated data — click around |
 
+## Acknowledgments
+
+Thanks to [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character) for inspiring how Diana builds group chat context, splits replies into messages, and handles quotes and reactions in both progress updates and final replies.
+
 ## License
 
 `Limited Redistribution License (SuInk)` — see [LICENSE](./LICENSE).

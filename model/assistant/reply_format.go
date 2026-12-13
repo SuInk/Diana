@@ -57,7 +57,16 @@ func markdownProseToPlain(text string) string {
 	}
 	// 分隔线要在列表符号之前处理，避免 "---" 被当成列表项。
 	text = mdRulePattern.ReplaceAllString(text, "")
-	text = mdInlineCodePattern.ReplaceAllString(text, "$1")
+	// 含控制标签的示例要保留反引号，否则出站清理会把示例当成泄漏的指令。
+	text = mdInlineCodePattern.ReplaceAllStringFunc(text, func(span string) string {
+		body := strings.Trim(span, "`")
+		if strings.Contains(body, "<") {
+			if clean, _ := extractChatGatewayExpressions(body); clean != body || stripQuoteResidue(body) != body || normalizeDianaMarkup(body) != body || strings.Contains(body, replyMarkerPrefix) {
+				return span
+			}
+		}
+		return body
+	})
 	text = mdBoldPattern.ReplaceAllString(text, "$1$2")
 	text = mdHeadingPattern.ReplaceAllString(text, "")
 	text = mdLinkPattern.ReplaceAllStringFunc(text, func(match string) string {

@@ -124,7 +124,7 @@ func TestDeliverPreparedFinalizeFilesAndMidTurnPreflight(t *testing.T) {
 	// 中途 send 若 files 里有不存在的文件，必须在发送文字前就 preflight 失败，不发出半截文字。
 	beforeCount := len(ch.messages())
 	ctx, _ := withFinalizeReaction(context.Background(), false)
-	midSend := rt.makeMidTurnSendFunc(ctx, cfg, event, true)
+	midSend := rt.makeMidTurnSendFunc(ctx, cfg, event, true, nil)
 	if _, err := midSend(ctx, agent.MidTurnSendInput{
 		Text:          "马上发你",
 		FinalizeFiles: []agent.FinalizeFile{{Path: "out/missing.png"}},

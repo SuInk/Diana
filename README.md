@@ -230,6 +230,10 @@ go test ./...   # 后端测试
 | [运维](https://suink.github.io/Diana/operations.html) | 更新回滚、日志备份、故障排查 |
 | [在线演示](https://suink.github.io/Diana/demo/) | 真实控制台 + 模拟数据，随便点 |
 
+## 致谢
+
+感谢 [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character) 项目。Diana 的群聊上下文组织、消息分条，以及中途消息和最终回复共用的引用与表情解析，都参考了它的设计。
+
 ## 许可证
 
 `Limited Redistribution License (SuInk)`，详见 [LICENSE](./LICENSE)。

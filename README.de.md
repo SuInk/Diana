@@ -192,6 +192,10 @@ PRs sind herzlich willkommen! Details in [CONTRIBUTING.md](./CONTRIBUTING.md) un
 | [Betrieb](https://suink.github.io/Diana/en/operations.html) | Updates, Backups, Fehlerbehebung |
 | [Live-Demo](https://suink.github.io/Diana/demo/) | Die echte Konsole mit Beispieldaten |
 
+## Danksagung
+
+Vielen Dank an das Team von [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character). Sein Ansatz hat Diana bei der Aufbereitung des Gruppenchatverlaufs, der Aufteilung von Antworten in Nachrichten und der gemeinsamen Verarbeitung von Zitaten und Reaktionen in Zwischenmeldungen und endgültigen Antworten inspiriert.
+
 ## Lizenz
 
 `Limited Redistribution License (SuInk)` — siehe [LICENSE](./LICENSE).

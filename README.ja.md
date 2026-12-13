@@ -192,6 +192,10 @@ PR 歓迎です。詳細は [CONTRIBUTING.md](./CONTRIBUTING.md) および [AGEN
 | [運用](https://suink.github.io/Diana/en/operations.html) | アップデートとロールバック・バックアップ・トラブルシューティング |
 | [オンラインデモ](https://suink.github.io/Diana/demo/) | モックデータ入りの実コンソールをブラウザで体験 |
 
+## 謝辞
+
+[ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character) の開発者の皆さんに感謝します。Diana では、グループチャットの文脈の組み立て方、返信の分割方法、進捗報告と最終返信で共通の引用・リアクション処理に、その設計を参考にしました。
+
 ## ライセンス
 
 `Limited Redistribution License (SuInk)` — 詳細は [LICENSE](./LICENSE) をご覧ください。
