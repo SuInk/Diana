@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuInk/diana/model/llm"
 )
@@ -309,6 +310,7 @@ func TestParseUnsupportedDetails(t *testing.T) {
 }
 
 type purposeCapturingReviewClient struct {
+	deadline  time.Time
 	hidden    bool
 	purpose   string
 	fallbacks []string
@@ -317,6 +319,7 @@ type purposeCapturingReviewClient struct {
 }
 
 func (c *purposeCapturingReviewClient) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	c.deadline, _ = ctx.Deadline()
 	c.hidden = llm.HiddenOutput(ctx)
 	c.purpose = llm.CallPurpose(ctx)
 	c.fallbacks = append(c.fallbacks, req.ReasoningEffortFallback)
@@ -325,6 +328,37 @@ func (c *purposeCapturingReviewClient) Generate(ctx context.Context, req llm.Gen
 		return nil, errors.New("image unsupported")
 	}
 	return &llm.GenerateResponse{Text: `{"unsupported":[]}`}, nil
+}
+
+func TestLookupReviewDeadline(t *testing.T) {
+	client := &purposeCapturingReviewClient{}
+	runner, err := NewRunner(client, Config{MaxSteps: 2, ResearchDetailReview: true}, NewToolRegistry(&recordingSearchTool{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := func(ctx context.Context, steps []Step) {
+		t.Helper()
+		client.deadline = time.Time{}
+		runner.reviewUnsupportedDetails(ctx, []llm.Message{{Role: llm.RoleUser, Content: "申请有条件吗"}}, "可以直接报名，所有人都参加得了", steps)
+		if client.deadline.IsZero() {
+			t.Fatal("复核须有截止时间")
+		}
+	}
+	start := time.Now()
+	review(context.Background(), nil)
+	if !client.deadline.After(start.Add(15*time.Second)) || client.deadline.After(time.Now().Add(30*time.Second)) {
+		t.Fatalf("补查判断截止时间 %v", client.deadline)
+	}
+	review(context.Background(), []Step{{Tool: WebSearchToolName, Output: "有年龄限制"}})
+	if client.deadline.After(time.Now().Add(15 * time.Second)) {
+		t.Fatal("已有资料的复核不延长")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	review(ctx, nil)
+	if limit, _ := ctx.Deadline(); !client.deadline.Equal(limit) {
+		t.Fatal("补查判断应遵守本轮截止时间")
+	}
 }
 
 func TestResearchDetailReviewTagsCallPurpose(t *testing.T) {

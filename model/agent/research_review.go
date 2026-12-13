@@ -109,6 +109,7 @@ func (r *Runner) reviewUnsupportedDetails(ctx context.Context, history []llm.Mes
 		return "", ""
 	}
 	prompt := researchReviewPrompt
+	timeout := 15 * time.Second
 	evidence := researchReviewEvidence(steps)
 	if len(steps) == 0 {
 		quoted := currentQuestionHasQuote(history)
@@ -117,6 +118,9 @@ func (r *Runner) reviewUnsupportedDetails(ctx context.Context, history []llm.Mes
 		}
 		prompt = directReviewPrompt
 		if _, ok := r.registry.Get(webSearchToolName); ok {
+			// 这里还要判断是否补查。慢模型可能在原来的 15 秒内来不及返回，
+			// 导致未查证的草稿直接放行。仍受本轮上层截止时间限制。
+			timeout = 30 * time.Second
 			prompt = directLookupReview
 		}
 		if quoted || slices.ContainsFunc(history, isPriorReviewReply) {
@@ -126,7 +130,7 @@ func (r *Runner) reviewUnsupportedDetails(ctx context.Context, history []llm.Mes
 		return "", ""
 	}
 	question, images := researchReviewQuestionAndImages(history)
-	reviewCtx, cancel := context.WithTimeout(llm.WithCallPurpose(llm.WithHiddenOutput(ctx), ResearchDetailReviewPurpose), 15*time.Second)
+	reviewCtx, cancel := context.WithTimeout(llm.WithCallPurpose(llm.WithHiddenOutput(ctx), ResearchDetailReviewPurpose), timeout)
 	defer cancel()
 	userMessage := buildResearchReviewUserMessage(question, images, evidence, cleanDraft)
 	resp, err := r.client.Generate(reviewCtx, llm.GenerateRequest{
