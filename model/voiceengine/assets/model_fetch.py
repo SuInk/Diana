@@ -21,7 +21,8 @@ def folder_bytes(root: Path) -> int:
     total = 0
     for item in root.rglob("*"):
         try:
-            if item.is_file():
+            # Hugging Face 快照通过软链接引用 blobs，同一份权重只计一次。
+            if not item.is_symlink() and item.is_file():
                 total += item.stat().st_size
         except OSError:
             pass
@@ -64,7 +65,8 @@ def main() -> int:
     local_dir.mkdir(parents=True, exist_ok=True)
     roots = [local_dir]
     if args.hf_repo == "Plachta/Seed-VC":
-        roots.extend([local_dir.parent / "torch", local_dir.parent.parent / "repo" / "checkpoints"])
+        cache = local_dir.parent
+        roots = [cache, cache.parent / "repo" / "checkpoints"]
 
     def downloaded_bytes() -> int:
         return sum(folder_bytes(root) for root in roots)

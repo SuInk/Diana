@@ -27,6 +27,7 @@ def prepare_models(weights: Path, endpoint: str) -> None:
     # 与 inference.py 的缓存目录保持一致，避免第一次点歌时才下载辅助模型。
     cache = weights.parent
     repo = cache.parent / "repo"
+    os.environ["HF_HOME"] = str(cache / "hf")
     os.environ["TORCH_HOME"] = str(cache / "torch")
     sys.path.insert(0, str(repo))
     from demucs.pretrained import get_model

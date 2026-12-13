@@ -1,5 +1,6 @@
 """Offline checks for the embedded Seed-VC installer and inference command."""
 
+import os
 import sys
 import tempfile
 import unittest
@@ -33,6 +34,8 @@ class SeedVCTest(unittest.TestCase):
             sys.modules["huggingface_hub"].hf_hub_download = fetch
             model_fetch.download_via_hf("Plachta/Seed-VC", cache / "seedvc-weights", "https://hf-mirror.com")
             sys.modules["demucs.pretrained"].get_model.assert_called_once_with("htdemucs")
+            self.assertEqual(Path(os.environ["HF_HOME"]), cache / "hf")
+            self.assertEqual(Path(os.environ["TORCH_HOME"]), cache / "torch")
             self.assertEqual(downloads["lj1995/VoiceConversionWebUI", "rmvpe.pt"], repo / "checkpoints")
             self.assertEqual(downloads["openai/whisper-small", "model.safetensors"], repo / "checkpoints/hf_cache")
 
@@ -53,6 +56,14 @@ class SeedVCTest(unittest.TestCase):
                 self.assertEqual("--fp16" in cmd, device == "cpu")
             (cache / "seedvc-weights" / worker.CONFIG).unlink()
             self.assertNotIn("--checkpoint", command("cuda"))
+
+    @unittest.skipIf(os.name == "nt", "Windows may disallow symlinks")
+    def test_count_cached_files_once(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            (root / "blob").write_bytes(b"model")
+            (root / "snapshot").symlink_to(root / "blob")
+            self.assertEqual(model_fetch.folder_bytes(root), 5)
 
     def test_step_limits(self):
         self.assertEqual(worker.mps_steps(30, 2, 7), 30)
