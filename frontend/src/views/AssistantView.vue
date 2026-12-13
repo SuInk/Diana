@@ -1989,89 +1989,52 @@
           </section>
 
           <!-- 隐私代理：发给模型的上下文中，账号 ID 换成别名、密钥和个人信息换成占位符。 -->
-          <section class="card">
+          <section class="card privacy-card">
             <div class="card-header">
-              <div>
-                <h2>隐私代理</h2>
-              </div>
-              <span class="badge" :class="privacyProxyEnabled ? 'accent' : ''">{{ privacyProxyEnabled ? "已启用" : "已关闭" }}</span>
+              <h2>隐私代理</h2>
+              <span class="badge" :class="{ accent: privacy.full }" role="status">{{ privacy.label }}</span>
             </div>
             <div class="card-body form-grid">
               <div class="field wide">
                 <label class="switch">
                   <input v-model="form.llm_identity_masking_enabled" type="checkbox" />
                   <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏账号 ID（默认开启）</span>
+                  <span class="switch-label">对模型隐藏账号、群号和消息 ID</span>
                 </label>
-                <span class="hint">
-                  开启时，账号、群号和消息 ID 在发给模型前换成 im_user_xxx 这类别名，模型调用工具或发消息时再自动换回真实 ID。
-                  关闭后模型直接看到真实 ID，适合需要让模型按原始账号查人、对账的场景。
-                </span>
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" :disabled="!form.llm_identity_masking_enabled" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">正文里的账号也换成别名（默认开启）</span>
-                </label>
-                <span class="hint">
-                  有人在消息里直接写 QQ 号时，先向平台核实是不是本群成员，是就换成同一个别名，模型能认出是谁、也能拿去查；订单号等其他数字原样保留，手机号由下面的开关处理。
-                  关闭后正文里没在聊天记录中出现过的号码按原样发给模型。只在上面的隐私开关打开时生效。
-                </span>
+                <div v-if="form.llm_identity_masking_enabled" class="privacy-options">
+                  <label class="check-item">
+                    <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" />
+                    同时隐藏正文中的群成员 QQ 号
+                  </label>
+                </div>
               </div>
               <div class="field wide">
                 <label class="switch">
                   <input v-model="form.llm_secret_masking_enabled" type="checkbox" />
                   <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏密钥和凭据（默认开启）</span>
+                  <span class="switch-label">对模型隐藏密钥和凭据</span>
                 </label>
-                <span class="hint">
-                  开启时，消息和工具结果里的密钥、令牌、私钥和密码在发给模型前换成 pv_api_key_xxx 这类占位符，执行命令或调用工具时再换回原值，模型不用逐字重抄长串，也拿不到原文。
-                  回复里密钥只显示掩码，关闭后模型直接看到原文。
-                </span>
+                <span class="hint">{{ form.llm_secret_masking_enabled
+                  ? "工具执行时还原密钥、令牌和密码，回复中只显示掩码。"
+                  : "模型可读取密钥、令牌和密码原文。" }}</span>
               </div>
               <div class="field wide">
                 <label class="switch">
                   <input v-model="form.llm_personal_info_masking_enabled" type="checkbox" />
                   <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏个人号码和邮箱（默认开启）</span>
+                  <span id="bot-personal-label" class="switch-label">对模型隐藏个人号码和邮箱</span>
                 </label>
-                <span class="hint">
-                  开启时，下方勾选的个人号码和邮箱在发给模型前换成 pv_phone_xxx 这类占位符，工具参数和回复里再自动换回原文。
-                  关闭后模型直接看到原文；未单独配置时跟随上面开关的旧设置。
-                </span>
-              </div>
-              <div class="field wide">
-                <div class="form-grid privacy-sub-grid">
-                  <div class="field">
-                    <label class="switch">
-                      <input v-model="form.llm_id_card_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
-                      <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">身份证号</span>
+                <template v-if="form.llm_personal_info_masking_enabled">
+                  <div class="privacy-options" role="group" aria-labelledby="bot-personal-label">
+                    <label v-for="field in personalPrivacyFields" :key="field.key" class="check-item">
+                      <input v-model="form[field.key]" type="checkbox" />
+                      {{ field.label }}
                     </label>
                   </div>
-                  <div class="field">
-                    <label class="switch">
-                      <input v-model="form.llm_bank_card_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
-                      <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">银行卡号</span>
-                    </label>
-                  </div>
-                  <div class="field">
-                    <label class="switch">
-                      <input v-model="form.llm_phone_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
-                      <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">手机号</span>
-                    </label>
-                  </div>
-                  <div class="field">
-                    <label class="switch">
-                      <input v-model="form.llm_email_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
-                      <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">邮箱</span>
-                    </label>
-                  </div>
-                </div>
+                  <span class="hint">{{ privacy.personalCount
+                    ? "仅勾选项对模型隐藏，回复中会还原为原文。"
+                    : "未勾选任何类别，模型可看到原文。" }}</span>
+                </template>
               </div>
             </div>
           </section>
@@ -2415,6 +2378,7 @@ import { parseTriggerWords, formatTriggerWords } from "../lib/trigger-words";
 import { parseProactiveGroupIDs, proactiveFormValue, proactivePayload } from "../lib/proactive-messaging";
 import { currentView, navigate, viewPath, viewQuery } from "../router";
 import { ALL_PROFILES, botCreateRequested, botScope, setBotScope, setScopeLeaveGuard } from "../lib/bot-scope";
+import { botPrivacyDefaults, botPrivacySummary, personalPrivacyFields } from "../lib/bot-privacy";
 import { copyBotConfiguration } from "../lib/bot-config-copy";
 import { findWebSocketConnectionConflict } from "../lib/bot-connection-conflicts";
 import { botContextLimits, maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, useConfigurationRefresh } from "../lib/configuration-sync";
@@ -2599,16 +2563,7 @@ const chatPromptKeys = [
   "routing.participation.chat_in_levels"
 ];
 const promptOverrideCount = computed(() => Object.keys(form.value?.prompt_overrides ?? {}).length);
-const privacyProxyEnabled = computed(() => Boolean(
-  form.value?.llm_identity_masking_enabled
-  || form.value?.llm_secret_masking_enabled
-  || (form.value?.llm_personal_info_masking_enabled && (
-    form.value?.llm_id_card_masking_enabled
-    || form.value?.llm_bank_card_masking_enabled
-    || form.value?.llm_phone_masking_enabled
-    || form.value?.llm_email_masking_enabled
-  ))
-));
+const privacy = computed(() => botPrivacySummary(form.value ?? {}));
 
 // 内置提示词 YAML：导出的是编辑器里眼前这一份（可能还没保存），导入只填回编辑器，
 // 保存配置才生效——和改一段提示词是同一个节奏。
@@ -5094,8 +5049,6 @@ function setForm(config: BotProfileConfig): void {
   replyToneDraft.value = effectiveReplyTone(config.maibot_reply_style, replyToneDefault.value);
   accountSafetyRulesDefault.value = normalizeAccountSafetyRules(config.reply_account_safety_audit_default) || FALLBACK_ACCOUNT_SAFETY_RULES;
   accountSafetyRulesDraft.value = effectiveAccountSafetyRules(config.reply_account_safety_audit_prompt, accountSafetyRulesDefault.value);
-  const secretMaskingEnabled = config.llm_secret_masking_enabled ?? true;
-  const personalInfoMaskingEnabled = config.llm_personal_info_masking_enabled ?? secretMaskingEnabled;
   form.value = {
     ...config,
     ...botContextLimits(config),
@@ -5167,14 +5120,7 @@ function setForm(config: BotProfileConfig): void {
     auto_video_preprocess: config.auto_video_preprocess ?? true,
     image_input_mode: config.image_input_mode ?? "auto",
     llm_streaming_enabled: config.llm_streaming_enabled ?? true,
-    llm_identity_masking_enabled: config.llm_identity_masking_enabled ?? true,
-    llm_identity_body_account_mapping_enabled: config.llm_identity_body_account_mapping_enabled ?? true,
-    llm_secret_masking_enabled: secretMaskingEnabled,
-    llm_personal_info_masking_enabled: personalInfoMaskingEnabled,
-    llm_id_card_masking_enabled: config.llm_id_card_masking_enabled ?? true,
-    llm_bank_card_masking_enabled: config.llm_bank_card_masking_enabled ?? true,
-    llm_phone_masking_enabled: config.llm_phone_masking_enabled ?? true,
-    llm_email_masking_enabled: config.llm_email_masking_enabled ?? true,
+    ...botPrivacyDefaults(config),
     refusal_strategy: config.refusal_strategy ?? "smart",
     prompt_inject_time: config.prompt_inject_time ?? true,
     prompt_inject_plaintext_rules: config.prompt_inject_plaintext_rules ?? true,

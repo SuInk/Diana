@@ -2285,20 +2285,31 @@ code {
   font-size: 13.5px;
 }
 
-.switch:has(input:disabled) {
-  cursor: not-allowed;
-  opacity: 0.55;
+.privacy-card .hint,
+.privacy-options {
+  margin-inline-start: 48px;
 }
 
-.privacy-sub-grid {
-  padding-left: 14px;
-  border-left: 2px solid var(--border-strong);
-  gap: 10px 16px;
+.privacy-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
 }
 
-.privacy-sub-grid .field > label,
-.privacy-sub-grid .switch .switch-label {
-  font-weight: 400;
+.privacy-options .check-item {
+  min-height: 26px;
+  color: var(--text-secondary);
+}
+
+.privacy-options input {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .privacy-options[role="group"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 /* 徽标 / 状态 */
