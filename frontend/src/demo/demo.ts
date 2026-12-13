@@ -1283,7 +1283,7 @@ function json(value: unknown, status = 200): Response {
 // demo 里的网络代理：迁移过来一条 socks5 地址，带一次性迁移提示，测试出口给一个国内 IP。
 let demoNetworkProxy: { url: string; notice?: string } = {
   url: "socks5://diana:******@127.0.0.1:7890",
-  notice: "已把「链接解析」的代理地址迁成网络代理。现在 Diana 的所有对外请求都经它出站，本机和局域网地址直连；哪些站点走代理由代理软件的规则决定。这些旧地址没有保留：Telegram 机器人「小 T」（http://127.0.0.1:8080）。需要不同出口的，请在代理软件里按域名配规则。"
+  notice: "已沿用链接解析的代理地址。未保留的旧代理有 Telegram 机器人“小 T”（http://127.0.0.1:8080）。"
 };
 
 function demoMusicProxyStatus(): { ok: boolean; address?: string; message: string } {
@@ -1355,7 +1355,7 @@ let demoBrowserControlTokens: BrowserControlToken[] = [
 ];
 
 let demoMediaCachePolicy = { retention_days: 7, max_mb: 0 };
-// 演示用的启动配置：字段与 cmd/webui/runtime_config.go 的清单保持同一套。
+// 演示用的启动配置：字段与 cmd/diana/runtime_config.go 的清单保持同一套。
 const demoRuntimeItem = (key: string, label: string, kind: RuntimeConfigItem["kind"], def: string, value: string | null, extra: Partial<RuntimeConfigItem> = {}): RuntimeConfigItem => ({
   key, label, kind, default: def, editable: false, bot_editable: false, section: key.split(".")[0],
   value: value ?? def, file_value: value ?? def, file_set: value !== null, source: value !== null ? "config_file" : "default", pending: false, ...extra
@@ -1363,17 +1363,19 @@ const demoRuntimeItem = (key: string, label: string, kind: RuntimeConfigItem["ki
 const demoRuntimeConfig: RuntimeConfigSnapshot = {
   config_path: "data/config.yaml", config_exists: true, args: [], restart_needed: false,
   items: [
-    demoRuntimeItem("server.host", "监听地址", "string", "", null, { editable: true, bot_editable: true, risky: true, hint: "留空监听所有地址；填 127.0.0.1 后只有本机能打开控制台。" }),
+    demoRuntimeItem("server.host", "监听地址", "string", "", "127.0.0.1", { editable: true, bot_editable: true, risky: true, hint: "一键安装默认填 127.0.0.1，仅本机可访问。清空后会监听所有地址。" }),
     demoRuntimeItem("server.port", "端口", "port", "18080", "18080", { editable: true, bot_editable: true, risky: true, hint: "重启后控制台换到新端口；Docker 部署还要同步改端口映射，OneBot 反连地址也要跟着改。" }),
     demoRuntimeItem("server.trusted_proxies", "信任的反向代理", "list", "", null, { editable: true, bot_editable: true, hint: "只有这些地址转发来的 X-Forwarded-For 才会被采信，每行一个 IP 或网段。" }),
     demoRuntimeItem("storage.db_path", "数据库路径", "string", "data/diana.db", null, { editable: true, bot_editable: true, risky: true, hint: "不会搬旧数据：新路径没有库时重启后是一份空数据，要先把旧库文件复制过去。" }),
-    demoRuntimeItem("storage.debug_log_retention_days", "调试记录保留天数", "int", "0", "14", { editable: true, bot_editable: true, hint: "0 用内置默认值，-1 永久保留。" }),
-    demoRuntimeItem("storage.log_retention_days", "操作日志保留天数", "int", "0", null, { editable: true, bot_editable: true, hint: "0 用内置默认值，-1 永久保留。" }),
+    demoRuntimeItem("storage.debug_log_retention_days", "调试记录保留天数", "int", "0", "14", { resolved_default: "7", editable: true, bot_editable: true, hint: "0 用内置默认值，-1 永久保留。" }),
+    demoRuntimeItem("storage.log_retention_days", "操作日志保留天数", "int", "0", null, { resolved_default: "365", editable: true, bot_editable: true, hint: "0 用内置默认值，-1 永久保留。" }),
     demoRuntimeItem("storage.log_path", "日志文件", "string", "", "data/logs/diana.log", { editable: true, bot_editable: true, hint: "留空只写标准输出；Docker 部署默认写到数据目录。" }),
-    demoRuntimeItem("storage.media_max_mb", "单个媒体大小上限（MB）", "int", "0", null, { editable: true, bot_editable: true, hint: "0 用内置默认值。" }),
+    demoRuntimeItem("storage.media_dir", "媒体目录", "string", "", null, { resolved_default: "data/media", editable: true, bot_editable: true, risky: true, hint: "换目录不会搬旧文件，要自己复制过去。" }),
+    demoRuntimeItem("storage.media_cache_mb", "媒体磁盘缓存上限（MB）", "int", "0", null, { resolved_default: "512", editable: true, bot_editable: true, hint: "0 用内置默认值。" }),
+    demoRuntimeItem("storage.media_max_mb", "单个媒体大小上限（MB）", "int", "0", null, { resolved_default: "10", editable: true, bot_editable: true, hint: "0 用内置默认值。" }),
     demoRuntimeItem("admin.password", "初始管理员密码", "string", "", "已设置", { secret: true, hint: "只在第一次启动时使用。" }),
     demoRuntimeItem("update.release_enabled", "允许 Release 更新", "bool", "true", null, { editable: true, bot_editable: true, hint: "关掉后控制台不能下载安装新版本。" }),
-    demoRuntimeItem("llm_runtime.output_token_max", "默认最大输出 token", "int", "0", null, { editable: true, bot_editable: true, hint: "Anthropic 协议没填最大输出时代发的值，0 用 32000。" })
+    demoRuntimeItem("llm_runtime.output_token_max", "默认最大输出 token", "int", "0", null, { resolved_default: "32000", editable: true, bot_editable: true, hint: "Anthropic 协议没填最大输出时代发的值，0 用 32000。" })
   ],
   env: [
     { name: "DIANA_DEPLOYMENT", label: "部署方式", set: false },
@@ -1874,12 +1876,12 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   }
   if (path === "/api/system/network") {
     return json({
-      listen_host: "", port: "18080", hostname: "diana-demo", container: false,
+      listen_host: "127.0.0.1", port: "18080", hostname: "diana-demo", container: false,
       addresses: [
         { interface: "lo0", ip: "127.0.0.1", family: "ipv4", scope: "loopback", url: "http://127.0.0.1:18080" },
-        { interface: "lo0", ip: "::1", family: "ipv6", scope: "loopback", url: "http://[::1]:18080" },
-        { interface: "en0", ip: "192.168.1.23", family: "ipv4", scope: "lan", url: "http://192.168.1.23:18080" },
-        { interface: "utun3", ip: "100.88.1.4", family: "ipv4", scope: "lan", url: "http://100.88.1.4:18080" },
+        { interface: "lo0", ip: "::1", family: "ipv6", scope: "loopback" },
+        { interface: "en0", ip: "192.168.1.23", family: "ipv4", scope: "lan" },
+        { interface: "utun3", ip: "100.88.1.4", family: "ipv4", scope: "lan" },
         { interface: "en0", ip: "fe80::1c2a:3bff:fe4d:5e6f", family: "ipv6", scope: "link_local" }
       ],
       ...(url.searchParams.get("public") === "1" ? { public: { ip: "203.0.113.7", source: "https://api.ipify.org", checked_at: new Date().toISOString(), url: "http://203.0.113.7:18080" } } : {})

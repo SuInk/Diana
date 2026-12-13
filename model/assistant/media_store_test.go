@@ -303,7 +303,7 @@ func TestMediaStoreEvictsOverCap(t *testing.T) {
 }
 
 func TestMediaStoreDefaultDir(t *testing.T) {
-	if got := NewMediaStore("  ").Dir(); got != defaultMediaCacheDir {
+	if got := NewMediaStore("  ").Dir(); got != DefaultMediaCacheDir {
 		t.Fatalf("空目录应回落默认值，实际 %q", got)
 	}
 	custom := filepath.Join(t.TempDir(), "media")

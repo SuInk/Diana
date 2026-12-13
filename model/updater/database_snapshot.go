@@ -20,14 +20,14 @@ import (
 // 卡住时宁可退回逐文件复制，也不要让升级一直挂着。
 const databaseSnapshotTimeout = 10 * time.Minute
 
-// snapshotReleaseDatabase 用 VACUUM INTO 把数据库（连同 WAL 里还没合并的页）
+// SnapshotDatabase 用 VACUUM INTO 把数据库（连同 WAL 里还没合并的页）
 // 写成一个单文件快照。
 //
 // 逐文件复制会把 WAL 原样带上：有外部只读进程长期占着快照时 checkpoint 做不完，
 // WAL 能涨到主库的两倍多，每份升级备份跟着翻倍（生产上 3.5 GB 的库一份备份
 // 8.6 GB，三份 24 GB）。VACUUM INTO 只写当前可见的数据，备份大小约等于主库，
 // 而且只读源库，不动 WAL、也不需要拿写锁。
-func snapshotReleaseDatabase(databasePath, target string) error {
+func SnapshotDatabase(ctx context.Context, databasePath, target string) error {
 	uriPath := filepath.ToSlash(databasePath)
 	if filepath.VolumeName(databasePath) != "" && !strings.HasPrefix(uriPath, "/") {
 		uriPath = "/" + uriPath
@@ -56,7 +56,7 @@ func snapshotReleaseDatabase(databasePath, target string) error {
 	}
 	defer os.Remove(temporaryPath)
 
-	ctx, cancel := context.WithTimeout(context.Background(), databaseSnapshotTimeout)
+	ctx, cancel := context.WithTimeout(ctx, databaseSnapshotTimeout)
 	defer cancel()
 	if _, err := db.ExecContext(ctx, `VACUUM INTO ?`, temporaryPath); err != nil {
 		return fmt.Errorf("vacuum into snapshot: %w", err)

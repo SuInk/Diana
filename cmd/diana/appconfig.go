@@ -68,7 +68,7 @@ type storageConfig struct {
 	HistoryMediaMaxMB         int64 `yaml:"history_media_max_mb"`
 	// LogPath 为空表示只写标准输出。
 	LogPath string `yaml:"log_path"`
-	// MediaDir 为空表示放在数据库同级目录。
+	// MediaDir 为空时使用 assistant.DefaultMediaCacheDir。
 	MediaDir string `yaml:"media_dir"`
 	// MediaMaxMB / MediaCacheMB 为 0 表示用内置默认值。
 	MediaMaxMB   int `yaml:"media_max_mb"`

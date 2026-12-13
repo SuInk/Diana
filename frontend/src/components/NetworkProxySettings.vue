@@ -3,31 +3,26 @@
 
 <template>
   <section class="download-cache-settings">
-    <div class="card-header" style="justify-content: flex-end">
-      <button class="btn small ghost" type="button" :disabled="loading || saving" title="刷新网络代理" aria-label="刷新网络代理" @click="load">
-        <RefreshCw :size="14" aria-hidden="true" />
-      </button>
-    </div>
     <form class="card-body form-grid" @submit.prevent="save">
       <p v-if="error" class="error field wide" role="alert">{{ error }}</p>
-      <p v-if="settings?.notice" class="restart-banner field wide" role="status">{{ settings.notice }}</p>
       <div class="field wide">
-        <label for="network-proxy-url">代理地址</label>
+        <div class="proxy-heading">
+          <label for="network-proxy-url">代理地址</label>
+          <button class="btn small ghost" type="button" :disabled="loading || saving" title="刷新网络代理" aria-label="刷新网络代理" @click="load">
+            <RefreshCw :size="14" aria-hidden="true" />
+          </button>
+        </div>
         <input
           id="network-proxy-url"
           v-model="draft"
           class="input mono"
-          placeholder="留空直连，例如 http://127.0.0.1:7890 或 socks5://127.0.0.1:1080"
+          placeholder="例如 http://127.0.0.1:7890"
           autocomplete="off"
           spellcheck="false"
           :disabled="loading || saving"
         />
-        <span class="hint">支持 http、https、socks5、socks5h，可带账号密码；保存后密码以 ****** 显示，不改就原样保存。</span>
+        <span class="hint">支持 HTTP、HTTPS、SOCKS5 和 SOCKS5H。保留 ****** 可沿用原密码。</span>
       </div>
-      <p class="hint field wide">
-        填了地址后，Diana 的所有对外请求都经它出站：模型接口、链接解析和 yt-dlp、音乐、Telegram、网页抓取、系统更新等。本机和局域网地址（127.0.0.1、192.168.x.x、Docker 服务名）始终直连。
-        Diana 不做分流，哪些网站走代理、走哪个节点，请在代理软件（如 Clash）的规则里配置。代理只认这里，不读 HTTPS_PROXY 等环境变量。
-      </p>
       <div class="field wide">
         <div class="cluster">
           <button class="btn primary" type="submit" :disabled="loading || saving || !dirty">
@@ -44,6 +39,9 @@
         <span v-if="result.ok">出口 IP <span class="mono">{{ result.ip || "未知" }}</span> · 地区 {{ result.location || "未知" }} · {{ result.latency_ms }} ms</span>
         <span v-else>测试失败：{{ result.error }}</span>
       </p>
+      <AppDisclosure v-if="settings?.notice" id="proxy-migration" class="field wide" title="查看代理迁移详情">
+        <span class="hint">{{ settings.notice }}</span>
+      </AppDisclosure>
     </form>
   </section>
 </template>
@@ -52,6 +50,7 @@
 import { computed, onMounted, ref } from "vue";
 import { Activity, RefreshCw, Save } from "@lucide/vue";
 import { getNetworkProxy, saveNetworkProxy, testNetworkProxy, type NetworkProxySettings, type NetworkProxyTestResult } from "../api";
+import AppDisclosure from "./AppDisclosure.vue";
 import { toastSuccess } from "../lib/toast";
 
 const settings = ref<NetworkProxySettings | null>(null);
@@ -87,7 +86,7 @@ async function save() {
   try {
     apply(await saveNetworkProxy(draft.value.trim()));
     result.value = null;
-    toastSuccess(draft.value ? "网络代理已保存，之后的对外请求经它出站" : "已清空网络代理，对外请求直连");
+    toastSuccess(draft.value ? "网络代理已保存" : "网络代理已关闭");
   } catch (err) {
     error.value = err instanceof Error ? err.message : String(err);
   } finally {
@@ -95,7 +94,7 @@ async function save() {
   }
 }
 
-// 测的是输入框里的地址，没保存也能先试；留空时测环境变量提供的那条。
+// 测的是输入框里的地址，没保存也能先试。
 async function test() {
   testing.value = true;
   result.value = null;
@@ -110,3 +109,9 @@ async function test() {
 
 onMounted(load);
 </script>
+
+<style scoped>
+.proxy-heading { display: flex; align-items: center; justify-content: space-between; }
+.proxy-heading label { font-weight: 600; font-size: 12.5px; color: var(--text-secondary); }
+.app-disclosure { align-items: flex-start; overflow-wrap: anywhere; }
+</style>

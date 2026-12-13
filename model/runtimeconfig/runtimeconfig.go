@@ -52,14 +52,16 @@ const (
 // BotEditable 是主人在私聊里能不能让机器人改；后者必须是前者的子集，
 // 只放改错了也不会让服务连不上、也不涉及安全边界的项。
 type Field struct {
-	Key         string `json:"key"`
-	Label       string `json:"label"`
-	Kind        Kind   `json:"kind"`
-	Default     string `json:"default"`
-	Hint        string `json:"hint,omitempty"`
-	Editable    bool   `json:"editable"`
-	BotEditable bool   `json:"bot_editable"`
-	Secret      bool   `json:"secret,omitempty"`
+	Key     string `json:"key"`
+	Label   string `json:"label"`
+	Kind    Kind   `json:"kind"`
+	Default string `json:"default"`
+	// ResolvedDefault 是空串或 0 对应的实际默认值，仅供展示，不改变原文比较和写回语义。
+	ResolvedDefault string `json:"resolved_default,omitempty"`
+	Hint            string `json:"hint,omitempty"`
+	Editable        bool   `json:"editable"`
+	BotEditable     bool   `json:"bot_editable"`
+	Secret          bool   `json:"secret,omitempty"`
 	// Risky 标出改错会让控制台连不上或换掉数据位置的项，前端保存前要单独确认。
 	Risky bool   `json:"risky,omitempty"`
 	Min   *int64 `json:"min,omitempty"`

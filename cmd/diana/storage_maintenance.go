@@ -127,7 +127,7 @@ func startStorageMaintenance(parent context.Context, store *storage.SQLiteStore,
 			// 仍有完整明细可查；调试追踪体量大，继续默认按 7 天清理。
 			runCtx, stop := context.WithTimeout(ctx, 2*time.Minute)
 			count, err := store.PruneLogs(runCtx,
-				logRetentionCutoff(now, cfg.DebugLogRetentionDays, 7),
+				logRetentionCutoff(now, cfg.DebugLogRetentionDays, defaultDebugLogRetentionDays),
 				logRetentionCutoff(now, cfg.LogRetentionDays, defaultAppLogRetentionDays))
 			stop()
 			if err != nil && ctx.Err() == nil {
@@ -135,7 +135,7 @@ func startStorageMaintenance(parent context.Context, store *storage.SQLiteStore,
 			} else if count > 0 {
 				log.Printf("storage maintenance: deleted %d expired logs; freed database pages can be reused", count)
 			}
-			if days, err := store.PruneDebugTraceFiles(logRetentionCutoff(now, cfg.DebugLogRetentionDays, 7)); err != nil {
+			if days, err := store.PruneDebugTraceFiles(logRetentionCutoff(now, cfg.DebugLogRetentionDays, defaultDebugLogRetentionDays)); err != nil {
 				log.Printf("storage maintenance: prune debug trace files: %v", err)
 			} else if days > 0 {
 				log.Printf("storage maintenance: deleted %d days of expired debug trace files", days)
@@ -167,6 +167,8 @@ func startStorageMaintenance(parent context.Context, store *storage.SQLiteStore,
 // completedMemoryJobRetentionDays 是已完成记忆任务留作入队去重的天数，理由见
 // PruneCompletedMemoryJobs。
 const completedMemoryJobRetentionDays = 7
+
+const defaultDebugLogRetentionDays = 7
 
 // defaultAppLogRetentionDays 是普通操作与错误日志的默认保留天数。
 const defaultAppLogRetentionDays = 365

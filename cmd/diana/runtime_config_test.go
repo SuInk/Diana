@@ -27,3 +27,26 @@ func TestRuntimeConfigFieldsBotMatchesAdmin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestRuntimeConfigResolvedDefaults(t *testing.T) {
+	want := map[string]string{
+		"storage.debug_log_retention_days": "7", "storage.log_retention_days": "365",
+		"storage.download_cache_retention_days": "7", "storage.history_media_retention_days": "-1",
+		"storage.media_max_mb": "10", "storage.media_cache_mb": "512",
+		"storage.media_dir": "data/media", "llm_runtime.output_token_max": "32000", "update.root": ".",
+	}
+	for _, field := range runtimeConfigFields() {
+		if field.Key == "server.host" && (field.Default != "" || field.ResolvedDefault != "") {
+			t.Fatal("an omitted host must retain wildcard binding")
+		}
+		if value, ok := want[field.Key]; ok {
+			if field.ResolvedDefault != value || (field.Kind == "int" && field.Default != "0") {
+				t.Errorf("%s: default %q resolves to %q, want %q", field.Key, field.Default, field.ResolvedDefault, value)
+			}
+			delete(want, field.Key)
+		}
+	}
+	if len(want) != 0 {
+		t.Fatalf("missing fields: %v", want)
+	}
+}

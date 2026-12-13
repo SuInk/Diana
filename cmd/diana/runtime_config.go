@@ -5,7 +5,10 @@ package main
 
 import (
 	"os"
+	"strconv"
 
+	"github.com/SuInk/diana/model/assistant"
+	"github.com/SuInk/diana/model/llm"
 	"github.com/SuInk/diana/model/runtimeconfig"
 )
 
@@ -29,35 +32,37 @@ func runtimeConfigFields() []runtimeconfig.Field {
 }
 
 func baseRuntimeConfigFields() []runtimeconfig.Field {
-	days := func(key, label, def, hint string) runtimeconfig.Field {
-		return runtimeconfig.Field{Key: key, Label: label, Kind: runtimeconfig.KindInt, Default: def, Hint: hint,
+	var defaults appConfig
+	defaults.applyDeploymentDefaults()
+	days := func(key, label string, fallback int, hint string) runtimeconfig.Field {
+		return runtimeconfig.Field{Key: key, Label: label, Kind: runtimeconfig.KindInt, Default: "0", ResolvedDefault: strconv.Itoa(fallback), Hint: hint,
 			Editable: true, Min: runtimeconfig.Int64(-1), Max: runtimeconfig.Int64(36500)}
 	}
 	return []runtimeconfig.Field{
-		{Key: "server.host", Label: "监听地址", Kind: runtimeconfig.KindString, Default: "", Hint: "留空监听所有地址；填 127.0.0.1 后只有本机能打开控制台。", Editable: true, Risky: true},
+		{Key: "server.host", Label: "监听地址", Kind: runtimeconfig.KindString, Default: "", Hint: "一键安装默认填 127.0.0.1，仅本机可访问。清空后会监听所有地址。", Editable: true, Risky: true},
 		{Key: "server.port", Label: "端口", Kind: runtimeconfig.KindPort, Default: "18080", Hint: "重启后控制台换到新端口；Docker 部署还要同步改端口映射，OneBot 反连地址也要跟着改。", Editable: true, Risky: true},
 		{Key: "server.trusted_proxies", Label: "信任的反向代理", Kind: runtimeconfig.KindList, Hint: "只有这些地址转发来的 X-Forwarded-For 才会被采信，每行一个 IP 或网段。", Editable: true},
 		{Key: "server.frontend_dist", Label: "前端目录", Kind: runtimeconfig.KindString, Hint: "留空使用内嵌前端。", Editable: true, Risky: true},
 		{Key: "storage.db_path", Label: "数据库路径", Kind: runtimeconfig.KindString, Default: "data/diana.db", Hint: "不会搬旧数据：新路径没有库时重启后是一份空数据，要先把旧库文件复制过去。", Editable: true, Risky: true},
-		days("storage.debug_log_retention_days", "调试记录保留天数", "0", "0 用内置默认值，-1 永久保留。"),
-		days("storage.log_retention_days", "操作日志保留天数", "0", "0 用内置默认值（操作与错误日志 365 天；LLM 用量与失败记录长期保留用于统计），-1 永久保留。"),
-		{Key: "storage.download_cache_retention_days", Label: "下载缓存保留天数", Kind: runtimeconfig.KindInt, Default: "0", Hint: "在「下载缓存」页保存过之后以页面为准。"},
+		days("storage.debug_log_retention_days", "调试记录保留天数", defaultDebugLogRetentionDays, "0 用内置默认值，-1 永久保留。"),
+		days("storage.log_retention_days", "操作日志保留天数", defaultAppLogRetentionDays, "0 使用内置策略，-1 永久保留。LLM 用量与失败记录长期保留。"),
+		{Key: "storage.download_cache_retention_days", Label: "下载缓存保留天数", Kind: runtimeconfig.KindInt, Default: "0", ResolvedDefault: strconv.Itoa((assistant.MediaDownloadCachePolicy{}).WithDefaults().RetentionDays), Hint: "在「下载缓存」页保存过之后以页面为准。"},
 		{Key: "storage.download_cache_max_mb", Label: "下载缓存容量上限（MB）", Kind: runtimeconfig.KindInt, Default: "0", Hint: "在「下载缓存」页保存过之后以页面为准。"},
-		{Key: "storage.history_media_retention_days", Label: "历史媒体保留天数", Kind: runtimeconfig.KindInt, Default: "0", Hint: "在「媒体与文件」页保存过之后以页面为准。"},
+		{Key: "storage.history_media_retention_days", Label: "历史媒体保留天数", Kind: runtimeconfig.KindInt, Default: "0", ResolvedDefault: strconv.Itoa((assistant.HistoryMediaRetentionPolicy{}).WithDefaults().RetentionDays), Hint: "在「媒体与文件」页保存过之后以页面为准。"},
 		{Key: "storage.history_media_max_mb", Label: "历史媒体容量上限（MB）", Kind: runtimeconfig.KindInt, Default: "0", Hint: "在「媒体与文件」页保存过之后以页面为准。"},
-		{Key: "storage.log_path", Label: "日志文件", Kind: runtimeconfig.KindString, Hint: "留空只写标准输出；Docker 部署默认写到数据目录。", Editable: true},
-		{Key: "storage.media_dir", Label: "媒体目录", Kind: runtimeconfig.KindString, Hint: "留空放在数据库同级目录。换目录不会搬旧文件，要自己复制过去。", Editable: true, Risky: true},
-		{Key: "storage.media_max_mb", Label: "单个媒体大小上限（MB）", Kind: runtimeconfig.KindInt, Default: "0", Hint: "0 用内置默认值。", Editable: true, Min: runtimeconfig.Int64(0), Max: runtimeconfig.Int64(1 << 20)},
-		{Key: "storage.media_cache_mb", Label: "媒体内存缓存（MB）", Kind: runtimeconfig.KindInt, Default: "0", Hint: "0 用内置默认值。", Editable: true, Min: runtimeconfig.Int64(0), Max: runtimeconfig.Int64(1 << 20)},
+		{Key: "storage.log_path", Label: "日志文件", Kind: runtimeconfig.KindString, ResolvedDefault: defaults.Storage.LogPath, Hint: "留空只写标准输出；Docker 部署默认写到数据目录。", Editable: true},
+		{Key: "storage.media_dir", Label: "媒体目录", Kind: runtimeconfig.KindString, ResolvedDefault: assistant.DefaultMediaCacheDir, Hint: "换目录不会搬旧文件，要自己复制过去。", Editable: true, Risky: true},
+		{Key: "storage.media_max_mb", Label: "单个媒体大小上限（MB）", Kind: runtimeconfig.KindInt, Default: "0", ResolvedDefault: strconv.Itoa(assistant.DefaultMediaMaxBytes >> 20), Hint: "0 用内置默认值。", Editable: true, Min: runtimeconfig.Int64(0), Max: runtimeconfig.Int64(1 << 20)},
+		{Key: "storage.media_cache_mb", Label: "媒体磁盘缓存上限（MB）", Kind: runtimeconfig.KindInt, Default: "0", ResolvedDefault: strconv.Itoa(assistant.DefaultMediaCacheBytes >> 20), Hint: "0 用内置默认值。", Editable: true, Min: runtimeconfig.Int64(0), Max: runtimeconfig.Int64(1 << 20)},
 		{Key: "storage.local_media_base_url", Label: "本地媒体对外地址", Kind: runtimeconfig.KindString, Hint: "留空按反连握手地址自动推断。", Editable: true},
 		{Key: "admin.username", Label: "初始管理员账号", Kind: runtimeconfig.KindString, Hint: "只在第一次启动、还没有管理员时使用；之后在「访问安全」里改。"},
 		{Key: "admin.password", Label: "初始管理员密码", Kind: runtimeconfig.KindString, Secret: true, Hint: "只在第一次启动时使用。"},
-		{Key: "update.root", Label: "源码目录", Kind: runtimeconfig.KindString, Hint: "源码部署拉取更新的仓库位置。", Editable: true, Risky: true},
+		{Key: "update.root", Label: "源码目录", Kind: runtimeconfig.KindString, ResolvedDefault: ".", Hint: "源码部署拉取更新的仓库位置。", Editable: true, Risky: true},
 		{Key: "update.apply_enabled", Label: "允许源码更新", Kind: runtimeconfig.KindBool, Default: "true", Hint: "关掉后控制台不能拉取源码更新。", Editable: true},
 		{Key: "update.release_enabled", Label: "允许 Release 更新", Kind: runtimeconfig.KindBool, Default: "true", Hint: "关掉后控制台不能下载安装新版本。", Editable: true},
 		{Key: "update.work_dir", Label: "更新工作目录", Kind: runtimeconfig.KindString, Hint: "留空跟着数据目录走。", Editable: true, Risky: true},
 		{Key: "update.group_test_enabled", Label: "群测试通道", Kind: runtimeconfig.KindBool, Default: "false", Editable: true},
-		{Key: "llm_runtime.output_token_max", Label: "默认最大输出 token", Kind: runtimeconfig.KindInt, Default: "0", Hint: "Anthropic 协议没填最大输出时代发的值，0 用 32000。", Editable: true, Min: runtimeconfig.Int64(0), Max: runtimeconfig.Int64(1 << 20)},
+		{Key: "llm_runtime.output_token_max", Label: "默认最大输出 token", Kind: runtimeconfig.KindInt, Default: "0", ResolvedDefault: strconv.FormatInt(llm.DefaultOutputTokenCeiling, 10), Hint: "Anthropic 协议没填最大输出时代发的值，0 用 32000。", Editable: true, Min: runtimeconfig.Int64(0), Max: runtimeconfig.Int64(1 << 20)},
 	}
 }
 

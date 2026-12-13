@@ -20,11 +20,11 @@ import (
 )
 
 const (
-	defaultMediaCacheDir = "data/media"
+	DefaultMediaCacheDir = "data/media"
 	// 单张图片上限。聊天里的图片很少超过这个体积，超了多半不是正常图片。
-	defaultMediaMaxBytes = 10 << 20
+	DefaultMediaMaxBytes = 10 << 20
 	// 缓存目录总量上限，超出后按最后使用时间淘汰最旧的文件。
-	defaultMediaCacheBytes = 512 << 20
+	DefaultMediaCacheBytes = 512 << 20
 	mediaFetchTimeout      = 60 * time.Second
 )
 
@@ -45,12 +45,12 @@ type MediaStore struct {
 // NewMediaStore 创建媒体存储。dir 为空时使用默认目录。
 func NewMediaStore(dir string) *MediaStore {
 	if strings.TrimSpace(dir) == "" {
-		dir = defaultMediaCacheDir
+		dir = DefaultMediaCacheDir
 	}
 	return &MediaStore{
 		dir:        dir,
-		maxBytes:   defaultMediaMaxBytes,
-		cacheBytes: defaultMediaCacheBytes,
+		maxBytes:   DefaultMediaMaxBytes,
+		cacheBytes: DefaultMediaCacheBytes,
 		client:     &http.Client{Timeout: mediaFetchTimeout},
 	}
 }

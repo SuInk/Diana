@@ -2523,6 +2523,7 @@ export interface RuntimeConfigItem {
   label: string;
   kind: "string" | "int" | "bool" | "list" | "port";
   default: string;
+  resolved_default?: string;
   hint?: string;
   editable: boolean;
   bot_editable: boolean;
@@ -2637,6 +2638,34 @@ export interface StorageUsage {
 
 export function getStorageUsage(): Promise<StorageUsage> {
   return requestJSON<StorageUsage>("/api/system/storage");
+}
+
+export interface DataBackup {
+  id: string;
+  created_at: string;
+  version: string;
+  messages: number;
+  media: number;
+  files: number;
+  bytes: number;
+}
+
+export function getDataBackupStatus(): Promise<{ pending: DataBackup | null }> {
+  return requestJSON("/api/system/backup");
+}
+
+export function exportDataBackup(): Promise<DataBackup> {
+  return requestJSON("/api/system/backup/export", { method: "POST" });
+}
+
+export function previewDataBackup(file: File): Promise<DataBackup> {
+  const body = new FormData();
+  body.append("backup", file);
+  return requestJSON("/api/system/backup/import", { method: "POST", body });
+}
+
+export function changeDataRestore(action: "confirm" | "cancel", id: string): Promise<{ pending: DataBackup | null }> {
+  return requestJSON(`/api/system/backup/${action}`, { method: "POST", body: JSON.stringify({ id }) });
 }
 
 export interface StorageUpdateBackupCleanupResult {
