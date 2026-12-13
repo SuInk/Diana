@@ -268,7 +268,6 @@
       @pointerdown="onSettingsPointerDown"
       @close="closeSettings"
     >
-      <p v-if="settingsSpecs.length && !isResolverSettings" class="hint">这些设置所有机器人共用，保存或恢复默认会影响每个用到这个插件的机器人。</p>
       <section v-if="settingsTarget.runtime_status" class="plugin-settings-section-head plugin-runtime-status" data-runtime-status-detail>
         <div class="cluster">
           <h3>运行状态</h3>
@@ -303,7 +302,7 @@
         />
       </details>
 
-      <p v-if="settingsSpecs.length" class="hint">所有机器人共用此插件配置，启用状态各自独立。</p>
+      <p v-if="settingsSpecs.length" class="plugin-scope-hint">所有机器人共用此插件配置，可分别启用或停用。</p>
       <p v-if="settingsTarget.shared_config_source" class="hint">这份共用设置是从机器人「{{ formatBotProfileLabel(settingsTarget.shared_config_source) }}」的设置迁过来的，原来那份还保留着。</p>
       <div v-if="isGitHubSettings" class="segmented github-settings-tabs" role="tablist" aria-label="GitHub 仓库设置">
         <button type="button" role="tab" :aria-selected="githubSettingsTab === 'config'" :class="{ active: githubSettingsTab === 'config' }" @click="githubSettingsTab = 'config'">配置信息</button>
@@ -378,97 +377,76 @@
         </button>
       </template>
       <template v-if="isMusicSettings">
-        <section class="music-sources">
-          <div class="music-sources-head">
-            <h3>曲库</h3>
-            <button class="btn small" type="button" :disabled="testingMusic" @click="testMusicSettings()">
-              <RefreshCw :size="14" :class="{ spin: testingMusic }" aria-hidden="true" />
-              {{ testingMusic ? "测试中…" : "测试全部" }}
+        <section class="resolver-platform-section music-sources">
+          <div class="resolver-platform-heading">
+            <h3>曲库与 Cookie</h3>
+            <button class="btn small" type="button" :disabled="savingSettings || testingMusic" @click="musicChecks.test(musicEnabledSources)">
+              {{ testingMusic ? "检测中…" : "一键检测" }}
             </button>
           </div>
-          <p class="hint">{{ musicListHint }}</p>
-          <ul class="music-source-list">
-            <li
-              v-for="(platform, index) in orderedMusicPlatforms"
-              :key="platform.key"
-              class="music-source-row"
-              :class="{ 'is-disabled': !musicSourceEnabled(platform.key), 'is-open': musicExpanded === platform.key }"
-            >
-              <div class="music-source-head">
-                <button
-                  type="button"
-                  class="music-source-toggle"
-                  :aria-expanded="musicExpanded === platform.key"
-                  :aria-controls="`music-source-${platform.key}`"
-                  @click="musicExpanded = musicExpanded === platform.key ? '' : platform.key"
-                >
-                  <span class="music-source-rank" aria-hidden="true">{{ musicSourceEnabled(platform.key) ? musicEnabledRank(platform.key) : "–" }}</span>
-                  <span class="music-source-name">{{ platform.label }}</span>
-                  <span class="badge" :class="musicStatusClass(platform.key)">{{ musicStatusLabel(platform.key) }}</span>
-                </button>
-                <button
-                  v-if="!musicAutoOrder && musicSourceEnabled(platform.key) && index > 0"
-                  class="btn small ghost icon-only"
-                  type="button"
-                  :aria-label="`把${platform.label}设为首选`"
-                  title="设为首选"
-                  @click="settingsForm.preferred_source = platform.key"
-                >
-                  <ArrowUp :size="14" aria-hidden="true" />
-                </button>
-                <label class="switch" :title="musicSourceToggleTitle(platform.key)">
-                  <input
-                    type="checkbox"
-                    :aria-label="`启用${platform.label}`"
-                    :checked="musicSourceEnabled(platform.key)"
-                    :disabled="musicSourceEnabled(platform.key) && musicEnabledCount <= 1"
-                    @change="toggleMusicSource(platform.key, $event)"
+          <p class="hint">点曲库名启停，点插头检测登录和播放，点铅笔编辑 Cookie 或自建 API。</p>
+          <div class="model-chips resolver-platform-list">
+            <section v-for="platform in orderedMusicPlatforms" :key="platform.key" class="resolver-platform-row" :aria-label="platform.label">
+              <ResolverPlatformChip
+                music :name="platform.label" :enabled="musicSourceEnabled(platform.key)" :disabled="savingSettings"
+                :toggle-disabled="musicSourceEnabled(platform.key) && musicEnabledSources.length <= 1"
+                :title="musicSourceEnabled(platform.key) && musicEnabledSources.length <= 1 ? '至少启用一个曲库' : undefined"
+                :status="musicRowStatus(platform.key)" :can-test="musicSourceEnabled(platform.key) && !musicResults[platform.key]?.pending"
+                @toggle="toggleMusicSource(platform.key, $event)" @edit="editingMusicPlatform = platform.key"
+                @test="musicChecks.test([platform.key])"
+              />
+              <Modal v-if="editingMusicPlatform === platform.key" :title="`${platform.label} · Cookie`" initial-focus=".modal-header > button" @close="editingMusicPlatform = ''">
+                <template #heading>
+                  <ResolverLoginStatus :name="platform.label" :status="musicRowStatus(platform.key)" />
+                </template>
+                <div class="stack plugin-settings-form">
+                  <p v-if="musicResultDetail(platform.key)" class="music-source-detail" :class="musicRowStatus(platform.key).color" role="status">{{ musicResultDetail(platform.key) }}</p>
+                  <PluginSettingField
+                    v-if="musicSpec(`${platform.key}_cookie`)"
+                    :spec="musicSpec(`${platform.key}_cookie`)!"
+                    :form="settingsForm"
+                    :clearing="clearSecrets.includes(`${platform.key}_cookie`)"
+                    :secret-configured="secretConfigured(`${platform.key}_cookie`)"
+                    :secret-placeholder="secretPlaceholder(`${platform.key}_cookie`)"
+                    @toggle-clear="toggleClearSecret"
                   />
-                  <span class="track" aria-hidden="true"></span>
-                </label>
-                <ChevronDown class="music-source-chevron" :size="15" aria-hidden="true" />
-              </div>
-              <div v-if="musicExpanded === platform.key" :id="`music-source-${platform.key}`" class="music-source-body">
-                <PluginSettingField
-                  v-if="musicSpec(`${platform.key}_cookie`)"
-                  :spec="musicSpec(`${platform.key}_cookie`)!"
-                  :form="settingsForm"
-                  :clearing="clearSecrets.includes(`${platform.key}_cookie`)"
-                  :secret-configured="secretConfigured(`${platform.key}_cookie`)"
-                  :secret-placeholder="secretPlaceholder(`${platform.key}_cookie`)"
-                  @toggle-clear="toggleClearSecret"
-                />
-                <p v-if="musicCredentialHint(platform.key)" class="music-credential-hint">{{ musicCredentialHint(platform.key) }}</p>
-                <p v-if="musicResultDetail(platform.key)" class="music-source-detail" :class="musicStatusClass(platform.key)">{{ musicResultDetail(platform.key) }}</p>
-                <details class="music-advanced" :open="musicAPIConfigured(platform.key)">
-                  <summary>高级：自建 API 地址</summary>
-                  <p class="music-platform-guide">{{ platform.guide }}</p>
-                  <PluginSettingField v-if="musicSpec(`${platform.key}_api_base`)" :spec="musicSpec(`${platform.key}_api_base`)!" :form="settingsForm" />
-                </details>
-              </div>
-            </li>
-          </ul>
-        </section>
-        <section class="music-proxy">
-          <h3>网络代理</h3>
-          <p class="hint">部署机在海外时，QQ 音乐 CDN 会拒绝下载音频（403），要经中国大陆出口。代理在<a href="#" @click.prevent="openNetworkProxySettings">设置 → 网络代理</a>里配置，所有功能共用；让代理软件对 qq.com 走中国大陆节点。点上方「测试全部」会实测下载每家开头一小段音频。</p>
-          <p v-if="musicProxyStatus" class="music-source-detail" :class="musicProxyStatus.ok ? '' : 'err'" role="status">{{ musicProxyStatus.message }}</p>
+                  <details v-if="musicSpec(`${platform.key}_api_base`)" class="music-advanced" :open="musicAPIConfigured(platform.key)">
+                    <summary>自建 API 地址</summary>
+                    <PluginSettingField :spec="musicSpec(`${platform.key}_api_base`)!" :form="settingsForm" />
+                  </details>
+                  <p class="music-source-detail">点「完成」返回设置，再点「保存」生效。</p>
+                </div>
+                <template #footer>
+                  <button class="btn" type="button" :disabled="musicResults[platform.key]?.pending" @click="musicChecks.test([platform.key])">
+                    {{ musicResults[platform.key]?.pending ? "检测中…" : "检测登录和播放" }}
+                  </button>
+                  <button class="btn primary" type="button" @click="editingMusicPlatform = ''">完成</button>
+                </template>
+              </Modal>
+            </section>
+          </div>
+          <div v-if="musicEnabledSources.length > 1" class="music-priority">
+            <span>点歌首选</span>
+            <div class="segmented" role="group" aria-label="点歌首选">
+              <button v-for="option in musicPriorityOptions" :key="option.key" type="button"
+                :aria-pressed="settingsForm.preferred_source === option.key" :class="{ active: settingsForm.preferred_source === option.key }"
+                @click="settingsForm.preferred_source = option.key">{{ option.label }}</button>
+            </div>
+          </div>
+          <p v-else class="music-source-detail">至少启用一个曲库。要切换曲库，请先启用另一个。</p>
+          <div class="music-network">
+            <a href="#" @click.prevent="openNetworkProxySettings">网络代理 <ArrowRight :size="13" aria-hidden="true" /></a>
+            <span v-if="musicProxyStatus" :class="{ 'err-text': !musicProxyStatus.ok }" :title="musicProxyStatus.message">
+              {{ musicProxyStatus.ok ? musicProxyStatus.address || "直连" : musicProxyStatus.message }}
+            </span>
+          </div>
+          <p v-if="musicResults.qq?.result?.playable && !musicResults.qq.result.downloadable" class="music-source-detail warn">
+            如果 QQ 音乐下载返回 403，请检查代理规则，让 qq.com 走中国大陆出口。
+          </p>
         </section>
         <section class="music-playback">
           <h3>播放</h3>
           <div class="stack plugin-settings-form">
-            <div class="field">
-              <div class="plugin-setting-switch">
-                <div class="plugin-setting-switch-text">
-                  <label for="setting-music-auto-order">按会员状态自动排序</label>
-                  <span class="hint">{{ musicAutoOrder ? "会员有效的先问，登录但不是会员的其次，没填或失效的最后。" : "关掉后按上面列表的顺序问，用箭头调整。" }}</span>
-                </div>
-                <label class="switch">
-                  <input id="setting-music-auto-order" type="checkbox" :checked="musicAutoOrder" @change="setMusicAutoOrder(($event.target as HTMLInputElement).checked)" />
-                  <span class="track" aria-hidden="true"></span>
-                </label>
-              </div>
-            </div>
             <PluginSettingField v-for="spec in musicPlaybackSpecs.lead" :key="spec.key" :spec="spec" :form="settingsForm" />
             <div v-if="musicPlaybackSpecs.numbers.length" class="music-number-grid">
               <PluginSettingField v-for="spec in musicPlaybackSpecs.numbers" :key="spec.key" :spec="spec" :form="settingsForm" />
@@ -961,7 +939,7 @@ async function changeExtensionTab(value:ExtensionTab) {
   if (settingsTarget.value) { await closeSettings(); if (settingsTarget.value) return; }
   extensionTab.value=value;
 }
-import { ArrowRight, ArrowUp, ChevronDown, Download, LayoutGrid, RefreshCw, Rows3, Search, SlidersHorizontal } from "@lucide/vue";
+import { ArrowRight, ChevronDown, Download, LayoutGrid, RefreshCw, Rows3, Search, SlidersHorizontal } from "@lucide/vue";
 import {
   installPlugin,
   installRepoPlugin,
@@ -985,8 +963,6 @@ import {
   type RepoPluginPreview,
   type ResolverDependency,
   type BotGroupSummary,
-  type MusicConnectionStatus,
-  type MusicProxyStatus,
   type CredentialCheck,
 } from "../api";
 import { askConfirm } from "../lib/confirm";
@@ -1012,6 +988,7 @@ import { extensionLayout, setExtensionLayout } from "../lib/extension-layout";
 import { pluginForBot, pluginSettingsForm, pluginSettingsPayload } from "../lib/plugin-settings";
 import ResolverCookieField from "../components/ResolverCookieField.vue";
 import ResolverPlatformChip from "../components/ResolverPlatformChip.vue";
+import { createMusicChecks, musicPlatforms, musicStatus } from "../lib/music-checks";
 import ResolverLoginStatus from "../components/ResolverLoginStatus.vue";
 import { createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, type ResolverCredentialKey, type ResolverLoginStatus as LoginStatus } from "../lib/resolver-credentials";
 
@@ -1149,13 +1126,10 @@ const isMusicSettings = computed(() => settingsTarget.value?.manifest.id === mus
 const isStickerSettings = computed(() => settingsTarget.value?.manifest.id === stickerPluginID);
 // 表情包池内容多，和发送设置挤在一页会被埋在底下，分成两个标签页。
 const stickerSettingsTab = ref<"config" | "library">("config");
-const testingMusic = ref(false);
-const musicTestResults = ref<Record<string, MusicConnectionStatus>>({});
-const musicProxyStatus = ref<MusicProxyStatus | null>(null);
-const musicPlatforms = [
-  { key: "netease", label: "网易云音乐", guide: "不填也能放可试听的歌；要放会员歌曲，在浏览器登录网易云后复制 Cookie 里 MUSIC_U 的值，并建议配一个自建 NeteaseCloudMusicApi。" },
-  { key: "qq", label: "QQ 音乐", guide: "在浏览器登录 QQ 音乐后，把完整 Cookie 复制进来即可；也可以填 QQMusicApi 导出的 musicid/musickey。自建 API 可不填。" },
-] as const;
+const editingMusicPlatform = ref("");
+const musicChecks = createMusicChecks(() => settingsForm.value, () => clearSecrets.value, testMusicConnections);
+const { testing: testingMusic, proxy: musicProxyStatus, checks: musicResults } = musicChecks;
+const musicPriorityOptions = [{ key: "", label: "自动（会员优先）" }, ...musicPlatforms];
 const musicCredentialKeys = new Set(musicPlatforms.flatMap((item) => [`${item.key}_api_base`, `${item.key}_cookie`]));
 // 启用和顺序放在曲库列表上，不再在下方「播放」里重复一份。
 const musicListOwnedKeys = new Set([...musicCredentialKeys, "enabled_sources", "preferred_source"]);
@@ -1171,13 +1145,11 @@ const musicPlaybackSpecs = computed(() => {
     advanced: rest.filter((spec) => musicAdvancedKeys.has(spec.key)),
   };
 });
-const musicAutoOrder = computed(() => String(settingsForm.value.preferred_source ?? "") === "");
-const musicExpanded = ref("");
 const musicEnabledSources = computed<string[]>(() => {
   const raw = settingsForm.value.enabled_sources;
-  return Array.isArray(raw) ? raw.map(String) : musicPlatforms.map((item) => item.key);
+  return musicPlatforms.map(item => item.key).filter(key => !Array.isArray(raw) || raw.includes(key));
 });
-const musicEnabledCount = computed(() => musicPlatforms.filter((item) => musicEnabledSources.value.includes(item.key)).length);
+
 // 和后端 musicLoginRank 同一套档位：会员有效的先问，登录但不是会员（含问不到）的其次，游客和失效的最后。
 const musicTierRank: Record<string, number> = { member: 0, expired: 1, not_member: 1, unknown: 1, invalid: 2, guest: 2 };
 // 列表顺序就是点歌时的问询顺序：停用的沉底；自动按测试出的档位排，没测过的保持登记顺序；手动时首选那家在最前。
@@ -1185,37 +1157,20 @@ const orderedMusicPlatforms = computed(() => {
   const preferred = String(settingsForm.value.preferred_source ?? "");
   const weight = (key: string): number => {
     if (preferred) return key === preferred ? 0 : 1;
-    const tier = musicTestResults.value[key]?.tier;
+    const tier = musicResults[key]?.result?.tier;
     return tier ? musicTierRank[tier] ?? 1 : 1;
   };
   return [...musicPlatforms].sort((a, b) =>
     Number(!musicSourceEnabled(a.key)) - Number(!musicSourceEnabled(b.key)) || weight(a.key) - weight(b.key));
 });
-const musicListHint = computed(() => {
-  if (!musicAutoOrder.value) return "按这个顺序问，一家放不出来就换下一家。";
-  if (!Object.keys(musicTestResults.value).length) return "按会员状态自动排序，测试后显示实际顺序；一家放不出来就换下一家。";
-  return "按这个顺序问，一家放不出来就换下一家。登录态每 30 分钟重新确认一次。";
-});
-
-// 打开音乐设置时：没填 Cookie 的那家默认展开，最该填的东西不用找；顺手静默测一遍，列表直接排出实际顺序。
 watch(settingsTarget, (target) => {
-  musicExpanded.value = "";
-  if (target?.manifest.id !== musicPluginID) return;
-  musicExpanded.value = musicPlatforms.find((item) => musicSourceEnabled(item.key) && !musicCookieConfigured(item.key))?.key ?? "";
-  void testMusicSettings(true);
+  editingMusicPlatform.value = "";
+  musicChecks.reset();
+  if (target?.manifest.id === musicPluginID) void musicChecks.test(musicEnabledSources.value);
 });
 
 function musicSourceEnabled(source: string): boolean {
   return musicEnabledSources.value.includes(source);
-}
-
-function musicEnabledRank(source: string): number {
-  return orderedMusicPlatforms.value.filter((item) => musicSourceEnabled(item.key)).findIndex((item) => item.key === source) + 1;
-}
-
-function musicSourceToggleTitle(source: string): string {
-  if (musicSourceEnabled(source) && musicEnabledCount.value <= 1) return "至少保留一家曲库；不想点歌请关掉整个插件";
-  return musicSourceEnabled(source) ? "点歌和链接解析会问这家" : "已停用";
 }
 
 function toggleMusicSource(source: string, event: Event): void {
@@ -1227,15 +1182,7 @@ function toggleMusicSource(source: string, event: Event): void {
   settingsForm.value.enabled_sources = musicPlatforms.map((item) => item.key).filter((key) => next.has(key));
   // 首选那家被停用就退回自动，免得手动顺序指向一家不会被问的曲库。
   if (!enabled && settingsForm.value.preferred_source === source) settingsForm.value.preferred_source = "";
-}
-
-// 关掉自动时把当前看到的第一家定为首选，列表顺序不跳。
-function setMusicAutoOrder(auto: boolean): void {
-  if (auto) {
-    settingsForm.value.preferred_source = "";
-    return;
-  }
-  settingsForm.value.preferred_source = orderedMusicPlatforms.value.find((item) => musicSourceEnabled(item.key))?.key ?? musicPlatforms[0].key;
+  if (enabled && !musicResults[source]) void musicChecks.test([source]);
 }
 
 function musicSpec(key: string): PluginSettingSpec | undefined {
@@ -1246,77 +1193,18 @@ function musicAPIConfigured(source: string): boolean {
   return String(settingsForm.value[`${source}_api_base`] ?? "").trim() !== "";
 }
 
-function musicCookieConfigured(source: string): boolean {
-  const key = `${source}_cookie`;
-  return !clearSecrets.value.includes(key) && (secretConfigured(key) || String(settingsForm.value[key] ?? "").trim() !== "");
+function musicRowStatus(source: string): LoginStatus {
+  const check = musicResults[source];
+  if (!musicSourceEnabled(source) && editingMusicPlatform.value !== source) return { label: "已停用", color: "none" };
+  return musicStatus(check);
 }
 
-function musicCredentialHint(source: string): string {
-  const raw = String(settingsForm.value[`${source}_cookie`] ?? "").trim().toLowerCase();
-  if (!raw) return "";
-  if (source === "qq" && !(raw.includes("uin=") || raw.includes("musicid="))) return "当前输入中未发现 uin、qqmusic_uin 或 musicid，QQ 会员请求可能无法识别账号。";
-  if (source === "qq" && !(raw.includes("qm_keyst=") || raw.includes("qqmusic_key=") || raw.includes("musickey="))) return "当前输入中未发现 qm_keyst、qqmusic_key 或 musickey，登录态可能不完整。";
-  return "凭据格式包含所需字段；仍建议点击下方按钮实际测试。";
-}
-
-function musicStatusClass(source: string): string {
-  const result = musicTestResults.value[source];
-  if (!musicSourceEnabled(source) || !result) return "";
-  if (!result.search_ok || (result.playable && !result.downloadable)) return "err";
-  switch (result.tier) {
-    case "member": return result.playable ? "accent" : "warn";
-    case "invalid": return "err";
-    case "guest": return result.playable ? "" : "warn";
-    default: return "warn";
-  }
-}
-
-function musicStatusLabel(source: string): string {
-  if (!musicSourceEnabled(source)) return "已停用";
-  const result = musicTestResults.value[source];
-  if (!result) {
-    if (testingMusic.value) return "测试中";
-    return musicCookieConfigured(source) ? "已填 Cookie · 未测试" : "游客 · 未填 Cookie";
-  }
-  if (!result.search_ok) return "连不上";
-  // 地址拿到了但 CDN 不给下，多半是出口 IP 被拒，和账号无关，别再显示会员状态。
-  if (result.playable && !result.downloadable) return result.proxied ? "经代理仍下载失败" : "下载被拒";
-  switch (result.tier) {
-    case "member": return "会员有效";
-    case "expired": return result.membership_end ? `会员 ${result.membership_end} 到期` : "会员已到期";
-    case "not_member": return "已登录 · 非会员";
-    case "unknown": return "登录态未确认";
-    case "invalid": return "Cookie 失效";
-    case "guest": return "游客 · 未填 Cookie";
-  }
-  return result.message;
-}
-
-// 展开后在 Cookie 下面写清楚这家测出来什么样，标签只放一个词。
 function musicResultDetail(source: string): string {
-  const result = musicTestResults.value[source];
-  if (!musicSourceEnabled(source) || !result) return "";
-  const login = result.login?.message ? `${result.login.message}。` : "";
-  return `${login}${result.message}`.replace(/。。/g, "。");
-}
-
-// quiet 是打开弹窗时的自动检测：只为排出实际顺序，不弹提示。
-async function testMusicSettings(quiet = false): Promise<void> {
-  testingMusic.value = true;
-  const target = settingsTarget.value;
-  try {
-    const response = await testMusicConnections(buildSettingsPayload(), clearSecrets.value);
-    if (settingsTarget.value !== target) return;
-    musicTestResults.value = Object.fromEntries(response.sources.map((item) => [item.source, item]));
-    musicProxyStatus.value = response.proxy ?? null;
-    if (quiet) return;
-    const playable = response.sources.filter((item) => item.playable && item.downloadable).length;
-    playable > 0 ? toastSuccess(`${playable} 家曲库能正常下载音频`) : toastError("没有曲库能下载音频，展开各家看具体原因");
-  } catch (error) {
-    if (!quiet) toastError(error instanceof Error ? error.message : "音乐连接测试失败");
-  } finally {
-    testingMusic.value = false;
-  }
+  const check = musicResults[source];
+  if (!check?.result) return check?.error ?? "";
+  const { login, message } = check.result;
+  const detail = login?.account ? login.message.replace(/^已登录，?/, "") : login?.message;
+  return [detail, message].filter(Boolean).join("。").replace(/。。/g, "。");
 }
 
 const isResolverSettings = computed(() => settingsTarget.value?.manifest.id === resolverPluginID);
@@ -1799,7 +1687,6 @@ function openSettings(plugin: PluginState): void {
   clearSecrets.value = [];
   credentialTokenDrafts.value = {};
   settingsTarget.value = plugin;
-  musicTestResults.value = {};
   resolverChecks.open();
   githubSettingsTab.value = "config";
   stickerSettingsTab.value = "config";
