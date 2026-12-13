@@ -188,3 +188,70 @@ func replyContextTestMessagesTokens(messages []llm.Message) int64 {
 	}
 	return total
 }
+
+func TestReplyContextTranscriptCountsMaskedSectionsAndMediaOnce(t *testing.T) {
+	request := func(last string) llm.GenerateRequest {
+		build := buildTranscriptContext([]llm.Message{
+			{Role: llm.RoleSystem, Content: "人设"},
+			{Role: llm.RoleUser, Content: "词条", ContextGroup: transcriptStableGroup + "entity_index"},
+			{Role: llm.RoleUser, Content: "[历史] 电话 " + testPhone + "\n\n# 提示\n引用的原话", SourceKey: "k"},
+			{Role: llm.RoleUser, Content: "记忆甲"},
+			{Role: llm.RoleSystem, Content: "提醒甲", TrailingSystem: true},
+			{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Parts: []llm.ContentPart{
+				{Type: llm.ContentPartText, Text: last + "\n\n# 记忆与背景\n用户原话"},
+				{Type: llm.ContentPartImageURL, ImageURL: "https://example.org/cat.jpg", Detail: "low"},
+			}},
+			{Role: llm.RoleSystem, Content: "补充说明", TrailingSystem: true},
+		}, transcriptOwnLine, nil, 40, transcriptRoundsBudget)
+		return newSecretPrivacyScope("test-salt", nil).protectRequest(llm.GenerateRequest{Messages: build.messages})
+	}
+	var store replyContextStore
+	now := time.Now()
+	first, next := request("第一轮"), request("第二轮")
+	store.note("bot\x00group:1", first, llm.Usage{}, 128000, now)
+	store.note("bot\x00group:1", next, llm.Usage{}, 128000, now)
+	got, _ := store.overview("bot", now)
+	want := []string{"头部（人设、规则）", "常驻资料", "最近消息", "记忆与背景", "提示", "最后消息", "随附媒体", replyContextTailName}
+	if len(got.Segments) != len(want) {
+		t.Fatalf("segments = %+v", got.Segments)
+	}
+	for i, segment := range got.Segments {
+		if segment.Name != want[i] || segment.Tokens <= 0 || (i < 2 && segment.NewTokens != 0) || (i >= 2 && segment.NewTokens != segment.Tokens) {
+			t.Fatalf("segment %d = %+v", i, segment)
+		}
+	}
+	if got.Segments[1].Kind != "prefix" || got.Segments[2].Kind != "history" || got.Segments[4].Tokens != llm.EstimateTextTokens("# 提示\n提醒甲\n\n") || got.Segments[6].Tokens < 1024 {
+		t.Fatalf("wrong template boundaries: %+v", got.Segments)
+	}
+	if got.TotalTokens != replyContextTestMessagesTokens(next.Messages) || got.NewTokens != replyContextTestMessagesTokens(next.Messages[2:]) {
+		t.Fatalf("split changed totals: %+v", got)
+	}
+	store.note("bot\x00group:1", next, llm.Usage{}, 128000, now)
+	if repeated, _ := store.overview("bot", now); repeated.NewTokens != 0 {
+		t.Fatalf("repeated message counted as new: %+v", repeated)
+	}
+}
+
+func TestReplyContextTranscriptOptionalSectionsStayInOrder(t *testing.T) {
+	var store replyContextStore
+	now := time.Now()
+	full := renderReplyTurn("原话", nil, []string{"记忆"}, []string{"提醒"})
+	short := renderReplyTurn("原话\n\n# 提示\n原文", nil, nil, nil)
+	store.note("bot\x00a", llm.GenerateRequest{Messages: []llm.Message{short}}, llm.Usage{}, 128000, now)
+	if got, _ := store.overview("bot", now); len(got.Segments) != 2 || got.Segments[1].Name != "最后消息" {
+		t.Fatalf("unexpected optional sections: %+v", got.Segments)
+	}
+	store.note("bot\x00b", llm.GenerateRequest{Messages: []llm.Message{full}}, llm.Usage{}, 128000, now.Add(-time.Minute))
+	got, _ := store.overview("bot", now)
+	if len(got.Segments) != 4 || got.Segments[1].Name != "记忆与背景" || got.Segments[2].Name != "提示" || got.Segments[3].Name != "最后消息" {
+		t.Fatalf("wrong order across sessions: %+v", got.Segments)
+	}
+	want := (llm.EstimateMessageTokens(full) + llm.EstimateMessageTokens(short)) / 2
+	if got.TotalTokens != want || got.NewTokens != want {
+		t.Fatalf("averaging sections changed totals: got %d/%d, want %d", got.TotalTokens, got.NewTokens, want)
+	}
+	full.Content = "# 最近消息\n截断"
+	if parts := replyContextSegments([]llm.Message{full}, nil, 0, false); len(parts) != 1 || parts[0].Name != replyContextCurrentName || parts[0].Tokens != llm.EstimateMessageTokens(full) {
+		t.Fatalf("invalid boundaries should fall back to one message: %+v", parts)
+	}
+}

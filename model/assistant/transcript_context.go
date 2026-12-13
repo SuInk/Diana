@@ -385,7 +385,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 		delta := renderReplyTurn(lastText, raw, append(updates, background...), hints)
 		if previous.count+len(fresh) <= recentLimit &&
-			transcriptRoundsTokens(previous.rounds)+llm.EstimateTextTokens(delta) <= budget {
+			transcriptRoundsTokens(previous.rounds)+llm.EstimateTextTokens(delta.Content) <= budget {
 			continued = true
 			count = previous.count
 			rounds = append(rounds, previous.rounds...)
@@ -473,8 +473,7 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		}
 	}
 	lines = append(lines, shownLines...)
-	human := llm.Message{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent}
-	human.Content = renderReplyTurn(lastText, lines, append(shownBackground, recalled...), shownHints)
+	human := renderReplyTurn(lastText, lines, append(shownBackground, recalled...), shownHints)
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
 	}

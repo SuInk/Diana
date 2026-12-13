@@ -108,29 +108,45 @@ func assembleReplyTranscript(head, stable []llm.Message, transient []llm.Message
 		out = append(out, llm.Message{Role: llm.RoleSystem, Content: strings.Join(stableSystem, "\n\n"), Priority: llm.MessagePrioritySystem})
 	}
 	if len(stableData) > 0 {
-		out = append(out, llm.Message{Role: llm.RoleUser, Content: "# 常驻资料\n" + strings.Join(stableData, "\n\n"), Priority: llm.MessagePriorityMemory, AtomicText: true})
+		out = append(out, llm.Message{Role: llm.RoleUser, Content: "# " + replyStableTitle + "\n" + strings.Join(stableData, "\n\n"), Priority: llm.MessagePriorityMemory, AtomicText: true})
 	}
 	out = append(out, transient...)
 	out = append(out, human)
 	return append(out, tail...)
 }
 
-// renderReplyTurn 统一排版本轮的 user 正文。预算估算、实际请求和下一轮续接都用同一格式。
-func renderReplyTurn(lastText string, lines, background, hints []string) string {
+const (
+	replyStableTitle     = "常驻资料"
+	replyRecentTitle     = "最近消息"
+	replyBackgroundTitle = "记忆与背景"
+	replyHintsTitle      = "提示"
+	replyLastTitle       = "最后消息"
+)
+
+// renderReplyTurn 统一排版本轮的 user 正文。只记录模板生成的标题，聊天正文也可能有同名标题。
+func renderReplyTurn(lastText string, lines, background, hints []string) llm.Message {
 	var b strings.Builder
-	b.WriteString("# 最近消息\n")
-	b.WriteString(strings.Join(lines, "\n\n"))
+	sections := make([]llm.TextSection, 0, 4)
+	line := 0
+	write := func(title, body string) {
+		if b.Len() > 0 {
+			b.WriteString("\n\n")
+			line += 2
+		}
+		sections = append(sections, llm.TextSection{Title: title, Line: line})
+		b.WriteString("# " + title + "\n")
+		b.WriteString(body)
+		line += 1 + strings.Count(body, "\n")
+	}
+	write(replyRecentTitle, strings.Join(lines, "\n\n"))
 	if len(background) > 0 {
-		b.WriteString("\n\n# 记忆与背景\n")
-		b.WriteString(strings.Join(background, "\n\n"))
+		write(replyBackgroundTitle, strings.Join(background, "\n\n"))
 	}
 	if len(hints) > 0 {
-		b.WriteString("\n\n# 提示\n")
-		b.WriteString(strings.Join(hints, "\n\n"))
+		write(replyHintsTitle, strings.Join(hints, "\n\n"))
 	}
-	b.WriteString("\n\n# 最后消息\n")
-	b.WriteString(lastText)
-	return b.String()
+	write(replyLastTitle, lastText)
+	return llm.Message{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: b.String(), TextSections: sections}
 }
 
 type replyContextInput struct {

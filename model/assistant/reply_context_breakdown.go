@@ -23,7 +23,7 @@ import (
 // token，各会话平均成一次。只存每块的 token 数和每条消息的指纹，不存正文。
 
 // ReplyContextSegment 是请求里的一块。Kind 只分三类，前端按它上色：
-//   - prefix：工具定义和开头的 system 消息（Runner 系统提示、人设、规则）；
+//   - prefix：工具定义、开头的 system 消息和常驻资料；
 //   - history：群消息行和机器人的历史发言；
 //   - changing：其余每轮或按人变化的段（尾部的状态段、记忆、当前消息……）。
 //
@@ -61,6 +61,7 @@ const (
 	replyContextToolsName   = "工具定义"
 	replyContextHistoryName = "聊天历史"
 	replyContextCurrentName = "当前消息"
+	replyContextMediaName   = "随附媒体"
 	// replyContextMaxAge 之前的记录不进图：设置页看的是最近的样子。
 	replyContextMaxAge = 24 * time.Hour
 )
@@ -109,7 +110,9 @@ func replyContextBlock(index, last int, message llm.Message, headEnd int) (name,
 			return "Runner 系统提示", "prefix"
 		}
 		return "头部（人设、规则）", "prefix"
-	case index == last:
+	case message.Role == llm.RoleUser && message.Priority == llm.MessagePriorityMemory && strings.HasPrefix(content, "# "+replyStableTitle+"\n"):
+		return replyStableTitle, "prefix"
+	case index == last && message.Role == llm.RoleUser:
 		return replyContextCurrentName, "changing"
 	case isHistoryLine(content), replyContextPastCurrentLine.MatchString(content), llm.IsHistoryReplyMessage(message), llm.IsHistoryToolMessage(message), message.Priority == llm.MessagePriorityHistory:
 		return replyContextHistoryName, "history"
@@ -133,6 +136,56 @@ func replyContextBlock(index, last int, message llm.Message, headEnd int) (name,
 		return "工具调用与结果", "changing"
 	}
 	return "其他段落", "changing"
+}
+
+// replyContextTurn 按编排记录的行号切分脱敏后的正文。标题缺失或位置变化时整条统计，
+// 不从用户原话里猜边界。图片等附加分段单列，消息本身的固定开销和取整差额留在最后一段。
+func replyContextTurn(message llm.Message, tokens int64, fresh bool, add func(string, string, int64, bool)) bool {
+	sections := message.TextSections
+	if len(sections) == 0 || sections[0].Title != replyRecentTitle {
+		return false
+	}
+	text := message.Content
+	var media int64
+	if len(message.Parts) > 0 {
+		if message.Parts[0].Type != llm.ContentPartText {
+			return false
+		}
+		text = message.Parts[0].Text
+		message.Parts = message.Parts[:1]
+		media = tokens - llm.EstimateMessageTokens(message)
+		tokens -= media
+	}
+	starts := make([]int, 0, len(sections))
+	line, offset := 0, 0
+	for _, section := range sections {
+		for line < section.Line {
+			end := strings.IndexByte(text[offset:], '\n')
+			if end < 0 {
+				return false
+			}
+			offset += end + 1
+			line++
+		}
+		if !strings.HasPrefix(text[offset:], "# "+section.Title+"\n") {
+			return false
+		}
+		starts = append(starts, offset)
+	}
+	for i, section := range sections {
+		kind := "changing"
+		if section.Title == replyRecentTitle {
+			kind = "history"
+		}
+		part := tokens
+		if i+1 < len(starts) {
+			part = llm.EstimateTextTokens(text[starts[i]:starts[i+1]])
+		}
+		add(section.Title, kind, part, fresh)
+		tokens -= part
+	}
+	add(replyContextMediaName, "changing", media, fresh)
+	return true
 }
 
 // replyContextSegments 按请求顺序分块：同名同类的块并到第一次出现的位置。reused 是从头
@@ -159,8 +212,12 @@ func replyContextSegments(messages []llm.Message, tools []llm.ToolDefinition, re
 	}
 	add(replyContextToolsName, "prefix", llm.EstimateToolDefinitionsTokens(tools), !sameTools)
 	for index, message := range messages {
+		tokens, fresh := llm.EstimateMessageTokens(message), !sameTools || index >= reused
+		if replyContextTurn(message, tokens, fresh, add) {
+			continue
+		}
 		name, kind := replyContextBlock(index, len(messages)-1, message, headEnd)
-		add(name, kind, llm.EstimateMessageTokens(message), !sameTools || index >= reused)
+		add(name, kind, tokens, fresh)
 	}
 	return segments
 }
@@ -342,11 +399,32 @@ func (s *replyContextStore) overview(profileID string, now time.Time) (ReplyCont
 	}
 	overview.InputTokens /= sessions
 	overview.CachedTokens /= sessions
+	// 逐块丢弃余数会让同一条消息拆得越细，平均总量越小。累计后再取差值，
+	// 保证各块之和等于整份请求的平均数。新发量单独按续接会话数算。
+	var total, fresh int64
 	for index := range overview.Segments {
-		overview.Segments[index].Tokens /= sessions
-		overview.Segments[index].NewTokens = freshSum[index] / freshSessions
-		overview.TotalTokens += overview.Segments[index].Tokens
-		overview.NewTokens += overview.Segments[index].NewTokens
+		total += overview.Segments[index].Tokens
+		fresh += freshSum[index]
+		overview.Segments[index].Tokens = total/sessions - overview.TotalTokens
+		overview.Segments[index].NewTokens = fresh/freshSessions - overview.NewTokens
+		overview.TotalTokens = total / sessions
+		overview.NewTokens = fresh / freshSessions
+	}
+	// 最新会话可能没有常驻资料、记忆或提示。只调整这些块的相对顺序，保留其他块的位置。
+	var slots []int
+	var turn []ReplyContextSegment
+	for _, key := range []string{
+		"prefix\x00" + replyStableTitle, "history\x00" + replyRecentTitle, "changing\x00" + replyBackgroundTitle,
+		"changing\x00" + replyHintsTitle, "changing\x00" + replyLastTitle, "changing\x00" + replyContextMediaName,
+	} {
+		if index, ok := at[key]; ok {
+			slots = append(slots, index)
+			turn = append(turn, overview.Segments[index])
+		}
+	}
+	sort.Ints(slots)
+	for i, slot := range slots {
+		overview.Segments[slot] = turn[i]
 	}
 	return overview, true
 }
