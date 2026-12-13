@@ -121,8 +121,8 @@ func TestSecretPrivacyFindsPersonalDataAndSkipsLookalikes(t *testing.T) {
 		"电话 " + testPhone,
 		"邮箱 alice.w@mail.test.cn",
 		// 下面这些不该换。
-		"订单 110105199003071230",    // 校验位不对
-		"卡 6222021000000006",       // Luhn 不过
+		"订单 110105199003071230",   // 校验位不对
+		"卡 6222021000000006",      // Luhn 不过
 		"单号 " + testNonBINOrder16, // 过 Luhn 但非卡组织 BIN
 		"max_tokens: 4096",
 		"git@github.com:SuInk/diana.git",
