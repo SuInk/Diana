@@ -62,7 +62,7 @@ type Config struct {
 	SystemPrompt string
 	// FinalizationPrompt 替换预算耗尽或收尾预留时的默认收尾指令；留空用面向普通对话的默认文案。
 	FinalizationPrompt string
-	// ResearchDetailReview 在群聊收尾前核对工具证据，或检查无工具的较长点名回复。
+	// ResearchDetailReview 在群聊收尾前核对工具证据，或检查无工具的较长点名回复和主动插话。
 	// 每轮最多打回一次，见 research_review.go。
 	ResearchDetailReview bool
 	WorkDir              string
@@ -219,6 +219,8 @@ type Request struct {
 	// Directed 表示对方点名要机器人做事（群里 @ 或回复机器人、私聊）。这样的轮次里
 	// 工具失败后的提示会讲明不能静默收尾，见 directedToolFailureNoticeText。
 	Directed bool
+	// Proactive 是路由已决定参与的群聊。允许事实核对，不改变点名和静默语义。
+	Proactive bool
 	// CallerClock 表示调用方已经在当前消息里带了可信的当前时间，Runner 不再另插一条
 	// 运行时钟。时钟是 system 消息，续接时会留在前缀里：每轮一条，十几轮后历史里夹着
 	// 十几条过期时钟（12-05 生产一份续接请求里 15 条）。时间跟着当前消息走，换轮后就是

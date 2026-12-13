@@ -538,8 +538,9 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 	c := "[12-10 09:33:30 #e3] 甲（50001）: 吊不进去"
 	rounds := [][]llm.Message{
 		{recall(a, b)},
-		{recall(a, b, c)},
+		{recall(a, b), recall(b, c)},
 		{recall(b, c)},
+		nil,
 	}
 	var state *transcriptTurn
 	var got []string
@@ -548,6 +549,14 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 		messages = append(messages, extra...)
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[12-10 16:5" + string(rune('0'+index)) + ":00 #c" + string(rune('0'+index)) + "] 甲（50001）: 扛上来了", Priority: llm.MessagePriorityCurrent})
 		build := buildTranscriptContext(messages, transcriptOwnLine, state, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+		for _, message := range build.messages[:len(build.messages)-1] {
+			if strings.Contains(message.Content, earlierRecallPromptPrefix) {
+				t.Fatal("旧召回不应随历史带入下一轮")
+			}
+		}
+		if build.turn.ids["e1"] || build.turn.ids["e2"] {
+			t.Fatal("召回消息不能标记为会话常驻")
+		}
 		got = append(got, build.messages[len(build.messages)-1].Content)
 		build.turn.setReply("好")
 		state = &build.turn
@@ -555,11 +564,11 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 	if !strings.Contains(got[0], a) || !strings.Contains(got[0], b) {
 		t.Fatalf("first round should carry the whole recall:\n%s", got[0])
 	}
-	if strings.Contains(got[1], "#e1") || strings.Contains(got[1], "#e2") || !strings.Contains(got[1], c) {
-		t.Fatalf("second round should only add the new message:\n%s", got[1])
+	if !strings.Contains(got[1], a) || strings.Count(got[1], b) != 1 || !strings.Contains(got[1], c) {
+		t.Fatalf("同轮重复片段应合并：%s", got[1])
 	}
-	if strings.Contains(got[2], "earlier_messages") {
-		t.Fatalf("third round has nothing new and should skip the block:\n%s", got[2])
+	if strings.Contains(got[2], a) || !strings.Contains(got[2], b) || !strings.Contains(got[2], c) || strings.Contains(got[3], "earlier_messages") {
+		t.Fatalf("只保留当前重新命中的片段：%v", got)
 	}
 }
 

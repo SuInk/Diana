@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"maps"
 	"regexp"
 	"sort"
 	"strings"
@@ -501,13 +502,17 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		ids[id] = true
 		lastIDs[id] = true
 	}
-	var shownBackground []string
+	var shownBackground, recalled []string
+	var recallIDs map[string]bool
 	for _, block := range background {
 		if strings.HasPrefix(block, earlierRecallPromptPrefix) {
-			// 召回的更早原话按条去重：相邻几轮召回的片段常常只差一两条，整块比对
-			// 次次都算新的，同一段对话会一轮轮重发。
-			if block = transcriptEarlierRecallFresh(block, ids); block != "" {
-				shownBackground = append(shownBackground, block)
+			// 召回只对当前问题有效。去重时不能污染持久 ID 集合，否则后续
+			// 真正引用这条消息时，原文已经不在窗口里却仍会被折叠。
+			if recallIDs == nil {
+				recallIDs = maps.Clone(ids)
+			}
+			if block = transcriptEarlierRecallFresh(block, recallIDs); block != "" {
+				recalled = append(recalled, block)
 			}
 			continue
 		}
@@ -519,6 +524,9 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 	human := full
 	human.Content = render(shownLines, shownBackground, shownHints)
 	sentHuman := human
+	if len(recalled) > 0 {
+		human.Content = render(shownLines, append(shownBackground, recalled...), shownHints)
+	}
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
 	}
@@ -660,7 +668,7 @@ func transcriptBody(line string) string {
 var transcriptLineIDPattern = regexp.MustCompile(`^\[[^\]\n]*#([^\s\]]+)\]`)
 
 // transcriptEarlierRecallFresh 去掉召回块里已经在上下文里的消息（前面各轮的聊天记录、
-// 最后消息、召回过的），剩下的消息 ID 记进 ids；一条不剩时返回空。每条消息以带时间的
+// 最后消息、本轮已召回的），剩下的消息 ID 记进 ids；一条不剩时返回空。每条消息以带时间的
 // 行首开头，正文里的换行和引用跟着它走；没有消息 ID 的认不出发没发过，照留。
 func transcriptEarlierRecallFresh(block string, ids map[string]bool) string {
 	body := strings.TrimSuffix(strings.TrimPrefix(block, earlierRecallPromptPrefix), earlierRecallPromptSuffix)

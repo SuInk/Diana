@@ -571,3 +571,28 @@ func TestReviewSeparatesSearchSnippetsFromPageText(t *testing.T) {
 		t.Fatal(evidence)
 	}
 }
+
+func TestProactiveReplyReviewsSubstantiveClaimsWithoutForcingChat(t *testing.T) {
+	for _, tc := range []struct {
+		draft     string
+		wantCalls int
+	}{
+		{"好呀", 1},
+		{"大概只有受邀用户可以参加，你再等几天就行", 5},
+	} {
+		web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"已开放报名"}]}`}
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+			{Text: tc.draft}, {Text: `{"needs_search":true}`},
+			{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放报名"}}}},
+			{Text: "公告说已开放报名"}, {Text: `{"unsupported":[]}`},
+		}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(web))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Proactive: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "开放了吗"}}})
+		if err != nil || len(client.requests) != tc.wantCalls || (tc.wantCalls == 5 && (web.calls != 1 || resp.Text != "公告说已开放报名")) {
+			t.Fatalf("reply=%v err=%v calls=%d", resp, err, len(client.requests))
+		}
+	}
+}

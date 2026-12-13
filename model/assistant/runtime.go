@@ -5061,6 +5061,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		Interjections: interjections,
 		Redo:          redoTools.previous(),
 		Directed:      event.ToMe || event.Kind == EventKindPrivate,
+		Proactive:     unpromptedReplyTurn(ctx, event),
 		CallerClock:   gatewayMode,
 	})
 	if err == nil && gatewayMode {
