@@ -581,7 +581,7 @@ func HiddenOutput(ctx context.Context) bool {
 
 type callPurposeKey struct{}
 
-// WithCallPurpose 为单次底层模型调用打上更具体的用途标签（例如 Agent 内部的联网细节复核），
+// WithCallPurpose 为单次底层模型调用打上更具体的用途标签，
 // 供记账、缓存探针和路由键把这次调用与外层主对话区分开。
 func WithCallPurpose(ctx context.Context, purpose string) context.Context {
 	purpose = strings.TrimSpace(purpose)

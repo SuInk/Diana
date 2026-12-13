@@ -8,7 +8,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -262,7 +261,7 @@ func TestUsesGeminiImplicitCache(t *testing.T) {
 	}
 }
 
-// 旁路静态前缀调用（审核、记忆抽取、联网细节复核等）应跨群共享路由键，
+// 旁路静态前缀调用（审核、记忆抽取等）应跨群共享路由键，
 // 且不写会话分叉日志；系统提示词或工具集变化时自动切槽。
 func TestPromptCacheSharedPrefixPurposesShareKeyAndSkipDivergence(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -285,9 +284,9 @@ func TestPromptCacheSharedPrefixPurposesShareKeyAndSkipDivergence(t *testing.T) 
 		{groupA, withLLMUsagePurpose(context.Background(), PurposeReplySendAudit), "固定审核规则", "消息 A"},
 		{groupB, withLLMUsagePurpose(context.Background(), PurposeReplySendAudit), "固定审核规则", "消息 B"},
 		{groupB, withLLMUsagePurpose(context.Background(), PurposeReplySendAudit), "自定义审核规则", "消息 C"},
-		// 外层是 reply，但内层用 llm.WithCallPurpose 标成 research_detail_review 时必须走共享槽且不记分叉。
-		{groupA, llm.WithCallPurpose(withLLMUsagePurpose(context.Background(), PurposeReply), agent.ResearchDetailReviewPurpose), "复核规则", "草稿 A"},
-		{groupB, llm.WithCallPurpose(withLLMUsagePurpose(context.Background(), PurposeReply), agent.ResearchDetailReviewPurpose), "复核规则", "草稿 B"},
+		// 外层是 reply，但内层用 llm.WithCallPurpose 标成 memory_extract 时必须走共享槽且不记分叉。
+		{groupA, llm.WithCallPurpose(withLLMUsagePurpose(context.Background(), PurposeReply), PurposeMemoryExtract), "记忆提取规则", "草稿 A"},
+		{groupB, llm.WithCallPurpose(withLLMUsagePurpose(context.Background(), PurposeReply), PurposeMemoryExtract), "记忆提取规则", "草稿 B"},
 	} {
 		p := &promptCacheProbeLLMProvider{runtime: runtime, event: tc.event, provider: base}
 		if _, err := p.Generate(tc.ctx, promptCacheRequest(tc.system, nil, tc.user)); err != nil {
@@ -302,10 +301,10 @@ func TestPromptCacheSharedPrefixPurposesShareKeyAndSkipDivergence(t *testing.T) 
 		t.Fatalf("系统提示词覆写后应落到不同共享槽: %q", keys[2])
 	}
 	if keys[3] == "" || keys[3] != keys[4] {
-		t.Fatalf("联网细节复核应跨群共享 PromptCacheKey: %q vs %q", keys[3], keys[4])
+		t.Fatalf("记忆提取应跨群共享 PromptCacheKey: %q vs %q", keys[3], keys[4])
 	}
 	if keys[3] == promptCacheRoutingKey(groupA, PurposeReply) {
-		t.Fatalf("联网细节复核不该与主回复共用路由键: %q", keys[3])
+		t.Fatalf("记忆提取不该与主回复共用路由键: %q", keys[3])
 	}
 	for _, entry := range logs.entries {
 		if entry.Action == "prompt_cache_divergence" {

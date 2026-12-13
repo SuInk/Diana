@@ -137,10 +137,14 @@ func generateWithTransientRetryTimeout(ctx context.Context, provider LLMProvider
 	return generateWithTransientRetryPolicy(ctx, provider, req, enabled, requestTimeout, llmTransientMaxRetries, llmTransientRetryDelay)
 }
 
+func generateWithTransientRetryPolicy(ctx context.Context, provider LLMProvider, req llm.GenerateRequest, enabled bool, requestTimeout time.Duration, maxRetries int, retryDelay time.Duration) (*llm.GenerateResponse, error) {
+	return generateWithCandidateRetry(ctx, provider, req, enabled, requestTimeout, maxRetries, retryDelay, false)
+}
+
 // Non-streaming providers keep the configured per-request timeout. Providers
 // with activity-aware timeouts manage their own attempts. All attempts still
 // share the caller deadline, so cancellation is respected and never reset.
-func generateWithTransientRetryPolicy(ctx context.Context, provider LLMProvider, req llm.GenerateRequest, enabled bool, requestTimeout time.Duration, maxRetries int, retryDelay time.Duration) (*llm.GenerateResponse, error) {
+func generateWithCandidateRetry(ctx context.Context, provider LLMProvider, req llm.GenerateRequest, enabled bool, requestTimeout time.Duration, maxRetries int, retryDelay time.Duration, hasNext bool) (*llm.GenerateResponse, error) {
 	if provider == nil {
 		return nil, fmt.Errorf("diana: llm provider is not configured")
 	}
@@ -220,6 +224,11 @@ func generateWithTransientRetryPolicy(ctx context.Context, provider LLMProvider,
 		}
 		retryLimit := maxRetries
 		if maxRetries > 0 && isLLMConcurrencyLimitError(err) {
+			// 聊天已有可用后备时，立即交给外层切换，避免占住会话等六轮退避。
+			// 最后一个候选和后台任务仍给正在运行的请求留出释放名额的时间。
+			if hasNext && llmCallPurpose(ctx) == PurposeReply && shouldFailoverLLMError(err) {
+				return resp, err
+			}
 			retryLimit = max(maxRetries, llmConcurrencyLimitMaxRetries)
 		}
 		if attempt >= retryLimit {
@@ -415,7 +424,7 @@ func (p *registryFailoverLLMProvider) Generate(ctx context.Context, req llm.Gene
 			client = &streamingLLMProvider{provider: client}
 		}
 		attemptStarted := time.Now()
-		resp, err := generateWithTransientRetryPolicy(ctx, client, candidateReasoningRequest(req, candidate.profile), p.retryTransient, candidate.profile.Config.Timeout, p.recoveryPolicy.transientRetries, p.recoveryPolicy.retryDelay)
+		resp, err := generateWithCandidateRetry(ctx, client, candidateReasoningRequest(req, candidate.profile), p.retryTransient, candidate.profile.Config.Timeout, p.recoveryPolicy.transientRetries, p.recoveryPolicy.retryDelay, position+1 < len(order))
 		if err == nil {
 			p.current = index
 			p.cooldowns.noteCall(candidate.profile, true)
@@ -519,7 +528,7 @@ func (p *profileFailoverLLMProvider) Generate(ctx context.Context, req llm.Gener
 			if streamingRequested(ctx) {
 				client = &streamingLLMProvider{provider: client}
 			}
-			resp, err = generateWithTransientRetryPolicy(ctx, client, req, p.retryTransient, p.profiles[index].Config.Timeout, p.recoveryPolicy.transientRetries, p.recoveryPolicy.retryDelay)
+			resp, err = generateWithCandidateRetry(ctx, client, req, p.retryTransient, p.profiles[index].Config.Timeout, p.recoveryPolicy.transientRetries, p.recoveryPolicy.retryDelay, position+1 < len(order))
 			if err == nil {
 				p.current = index
 				p.cooldowns.noteCall(p.profiles[index], true)

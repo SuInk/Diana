@@ -419,7 +419,6 @@ func isSharedPrefixPromptCachePurpose(purpose string) bool {
 		PurposeProactiveReplyRouter,
 		PurposeProactiveReplyQuality,
 		PurposeReplyAccountSafety,
-		PurposeResearchDetailReview,
 		PurposeMemoryExtract,
 		PurposeMemorySummary,
 		PurposeMemoryDream,

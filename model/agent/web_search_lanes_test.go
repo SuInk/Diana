@@ -149,3 +149,27 @@ func TestSpeculativeQueryGetsEntityOnlyCompanion(t *testing.T) {
 		t.Fatalf("empty remainder kept: %q", got)
 	}
 }
+
+func TestImageNameCompanionRequiresExactSelectedWords(t *testing.T) {
+	const notes = "有一行小字“无关文字”，横幅上写着「示例牌」。"
+	for _, tc := range []struct {
+		query       string
+		limit, want int
+	}{
+		{"示例牌 竞速游戏", 3, 2},
+		{"示例牌 竞速游戏", 1, 1},
+		{"示例牌", 3, 1},
+		{"示例牌子", 3, 1},
+		{"竞速游戏", 3, 1},
+		{"site:example.org 示例牌", 3, 1},
+	} {
+		got, err := webSearchCandidatesWithImage(map[string]any{"query": tc.query, "domains": []string{"example.org"}}, tc.limit, notes)
+		if err != nil || len(got) != tc.want {
+			t.Errorf("query=%q candidates=%v err=%v", tc.query, got, err)
+			continue
+		}
+		if tc.want == 2 && (got[1].Query != "示例牌 site:example.org" || got[1].Strategy != "entity_only") {
+			t.Errorf("unexpected companion %v", got)
+		}
+	}
+}

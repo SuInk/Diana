@@ -183,7 +183,7 @@ func TestSendFinishesInSingleModelCall(t *testing.T) {
 	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
 		{ToolCalls: []llm.ToolCall{{ID: "s1", Name: finalizeToolName, Arguments: map[string]any{"text": "好呀，晚上见"}}}},
 	}}
-	runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextNotSent: true, ResearchDetailReview: true}, NewToolRegistry(&recordingSearchTool{}))
+	runner, err := NewRunner(client, Config{MaxSteps: 4, PlainTextNotSent: true}, NewToolRegistry(&recordingSearchTool{}))
 	if err != nil {
 		t.Fatal(err)
 	}

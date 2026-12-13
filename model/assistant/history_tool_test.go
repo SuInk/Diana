@@ -287,7 +287,7 @@ func TestDianaChatHistoryToolCrossGroupSearchRequiresOptInAndKeepsNamespace(t *t
 }
 
 func TestRuntimeAgentCanQueryHistoryAroundCurrentQuote(t *testing.T) {
-	const draft = "这里的“这个”指项目版本也可以在设置页查看。"
+	const answer = "这里的“这个”指项目版本也可以在设置页查看。"
 	provider := &privacyAwareTestProvider{}
 	provider.generate = func(call int, req llm.GenerateRequest) (string, error) {
 		switch call {
@@ -304,12 +304,7 @@ func TestRuntimeAgentCanQueryHistoryAroundCurrentQuote(t *testing.T) {
 			if !requestMessagesContain(req.Messages, "项目版本可以在设置页查看") {
 				return "", fmt.Errorf("history tool result missing from Agent follow-up")
 			}
-			return draft, nil
-		case 3:
-			if len(req.Tools) != 0 || !requestMessagesContain(req.Messages, draft) || !requestMessagesContain(req.Messages, "unsupported") {
-				t.Error("第三次请求应只复核回复草稿，不再提供工具")
-			}
-			return `{"unsupported":[]}`, nil
+			return answer, nil
 		default:
 			return "", fmt.Errorf("unexpected LLM call %d", call)
 		}
@@ -355,7 +350,7 @@ func TestRuntimeAgentCanQueryHistoryAroundCurrentQuote(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(reply, "项目版本") || len(provider.requests) != 3 {
+	if strings.TrimSuffix(reply, "。") != strings.TrimSuffix(answer, "。") || len(provider.requests) != 2 {
 		t.Fatalf("reply = %q requests = %d", reply, len(provider.requests))
 	}
 }

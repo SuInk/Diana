@@ -226,13 +226,40 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 	latestEvent.replyHistoryLoaded = false
 	latestHistory, _ := r.sessionContextHistory(latestEvent)
 	dependencyHistory := mergeMessageHistory(replyHistory, latestHistory, len(replyHistory)+len(latestHistory))
-	if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))); len(images) > 0 {
-		dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil}
-		// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
-		r.supersedeDependencyImageTurns(ctx, event, images)
-	}
 	stableHistory := r.stableGroupHistory(ctx, event, cfg, chatHistory, true, r.withLaterSenderMessages(turnMessageIDs, chatHistory, event))
-
+	// 模型实际可见的历史里只有占位时，不能指望后台识图刚好赶在本轮前完成。
+	// 用渲染后的来源键限定补图范围，不从长时记忆或别的会话取图。
+	pending := make(map[string]bool)
+	visible := stableHistory
+	if gateway {
+		visible = visible[max(0, len(visible)-transcriptRecentLimit(cfg)):]
+	}
+	for _, message := range visible {
+		if message.SourceKey != "" && strings.Contains(message.Content, ">"+historyImageDescriptionPending+"</image>") {
+			pending[message.SourceKey] = true
+		}
+	}
+	botID := firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))
+	if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, botID, pending); len(images) > 0 {
+		dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil}
+		// 只修改本次发送的副本。稳定缓存仍保留占位，等真正的描述写好后照常刷新。
+		attached := make(map[string]int)
+		for _, image := range images {
+			key := messageHistoryDedupeKey(image.Source)
+			attached[key]++
+		}
+		for i, m := range visible {
+			if count := attached[m.SourceKey]; count > 0 && count == strings.Count(m.Content, "<image message_id=") {
+				visible[i].Content = strings.ReplaceAll(m.Content, ">"+historyImageDescriptionPending+"</image>", "/>")
+			}
+		}
+		// 仅合并短时间内的追发。补看历史图片不能取消原消息的回复。
+		recent := images
+		for len(recent) > 0 && recent[0].Source.Time < event.Time-int64(recentSenderImageWindow/time.Second) {
+			recent = recent[1:]
+		}
+		r.supersedeDependencyImageTurns(ctx, event, recent)
+	}
 	return append(history, stableHistory...), dependency
 }
 
@@ -335,6 +362,13 @@ func (r *Runtime) replyTurnMessages(ctx context.Context, event MessageEvent, in 
 		skippedImages := unavailableImageSegmentCount(candidateEvent.Segments)
 		candidateEvent = eventWithAvailableImages(candidateEvent)
 		candidateText := proactiveTurnPromptText(candidateEvent, candidate.Text, chatIn, cfg.PromptOverrides)
+		if imageTextModeFromContext(ctx) == nil && hasImageSegment(candidateEvent.Segments) {
+			if description := r.messageImageDescriptionText(ctx, candidateEvent); description != "" {
+				candidateText += "\n" + cfg.prompt(promptImageGroundingSpec) + "\n" + description
+			} else {
+				r.enqueueHistoryImageDescriptionsWithPolicy(candidateEvent, true, true)
+			}
+		}
 		if skippedImages > 0 {
 			candidateText += fmt.Sprintf("\n【图片读取提示】该条历史补充中有 %d 张图片已失效并被单独跳过，不要推测其内容。", skippedImages)
 		}
@@ -553,4 +587,19 @@ func (out *replyContext) turnHint(gateway bool, history []MessageEvent) string {
 		return chatInTurnStatus
 	}
 	return ""
+}
+
+// 开始搜索时，拼消息时还在排队的图片可能已有识图结果。只取本轮的图，
+// 不等待、不重新识图，也不把聊天记录或先前猜测交给搜索工具。
+func (r *Runtime) lookupImageNotes(ctx context.Context, event MessageEvent) func(context.Context) string {
+	if imageTextModeFromContext(ctx) != nil || r.recallImageDescriptionStore() == nil {
+		return nil
+	}
+	media := attachInboundTurnMedia(event, directReplySupplementEvents(r.replyTurnCandidates(ctx)))
+	if !hasImageSegment(media.Segments) {
+		return nil
+	}
+	return func(callCtx context.Context) string {
+		return r.messageImageDescriptionText(callCtx, media)
+	}
 }

@@ -5,7 +5,7 @@ package agent
 
 import "github.com/SuInk/diana/model/llm"
 
-// appendFinishFeedback 把收尾退回（纯文本没走 send、空 send、联网细节缺出处）接进对话。
+// appendFinishFeedback 把收尾退回（纯文本没走 send、空 send）接进对话。
 // 退回不是工具失败：send 的结果不标 ToolError，withToolResultReminder 也就不会再补
 // 「工具调用失败」那段提醒，退回话术只说观察到的事实。
 func appendFinishFeedback(messages []llm.Message, resp *llm.GenerateResponse, text, feedback string) []llm.Message {

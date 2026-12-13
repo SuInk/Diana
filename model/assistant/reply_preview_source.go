@@ -17,12 +17,11 @@ import (
 // 那句话」该推出去：
 //   - 带着 send 工具的请求，话在 send 的 text 参数里；这时的普通文本不会发出（Runner
 //     会退回去让模型改用 send），推出去对方只会看到一段话露出来又消失。
-//   - 不带 send 的请求只在不走 Agent 的回复里才是正文；复核、审核、识图这类旁路调用
+//   - 不带 send 的请求只在不走 Agent 的回复里才是正文；审核、识图这类旁路调用
 //     的输出只给程序读，用 llm.WithHiddenOutput 或各自的用途标签排除。
 //
-// send 的正文要等「说了却没做」复核、联网细节复核放行才算数，被打回就换一版。Telegram
-// 草稿只是预览，换一版就是替换掉；QQ 私聊流式的帧发出去就是正式消息，没过复核的话
-// 不能流，带 send 的请求在 QQ 上一律不推。
+// Telegram 草稿可以随最终内容更新。QQ 私聊流式的帧发出去就是正式消息，
+// 带 send 的请求在 QQ 上等工具调用结束再投递，避免提前发出不完整的正文。
 type replyPreviewSource struct {
 	observer textDeltaObserver
 	// speech 为真表示请求带着 send：只认 send 参数里的 text，不认普通文本。
