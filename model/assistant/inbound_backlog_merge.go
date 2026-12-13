@@ -20,13 +20,13 @@ import (
 // 主动接话的候选一起交给主动回复路由挑。直接触发的消息自己不进积压包，各回各的
 // （见 prepareMessageEvent）。
 //
-// 只有一条挨一条、相隔不超过 backlogMergeWindow 的消息才合并，和接话评分的合并窗口是
-// 同一个数。隔得更远的不是同一句话的连发，各回各的：11-10 断网恢复后，有人问「你们不用
+// 只有一条挨一条、相隔不超过 backlogMergeWindow 的消息才合并。
+// 隔得更远的不是同一句话的连发，各回各的：11-10 断网恢复后，有人问「你们不用
 // 宽带吗」，积压包里带着 2.9 小时前的一句「吃了普瑞就有动力了 为什么」，模型丢下眼前的
 // 问题去讲普瑞巴林的药理。
 const (
 	inboundBacklogHandoverWait = 30 * time.Second
-	backlogMergeWindow         = defaultProactiveRouteDebounce
+	backlogMergeWindow         = 3 * time.Second
 	// 积压包在会话没有新消息被处理时不会被取走；超过这个时长的就只留在历史里，不再合并作答。
 	backlogMessageRetention = 10 * time.Minute
 	backlogMessageMaxItems  = 20

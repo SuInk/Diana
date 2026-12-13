@@ -785,7 +785,7 @@ type Runtime struct {
 	liveSteers map[string]*steeredMessage
 	// sessionTurnDetachAfter 是一轮占着回复权多久后交出去转后台，0 用 sessionTurnDetachAfterDefault。
 	sessionTurnDetachAfter time.Duration
-	// proactiveRouteDebounce 是接话评分前的防抖窗口，见 proactive_route_debounce.go。
+	// proactiveRouteDebounce 是接话评分的默认合并时间，见 proactive_route_debounce.go。
 	proactiveRouteDebounce time.Duration
 	// 连续失败时的错误提示节流状态，见 error_notice_burst.go。
 	errorNoticeMu          sync.Mutex
@@ -2395,6 +2395,20 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		r.enqueueEventMemory(event, memoryEventText(event))
 	}
 	handled := r.shouldHandle(event, text)
+	if event.Kind == EventKindGroup && event.backlogProbe != nil && event.mutedJudgeOnly == "" {
+		if wake := r.takeBareWake(event, handled); wake != nil {
+			event.ToMe, handled = true, true
+			event.backlogTurn = mergeProactiveRouteCandidates(wake, event.backlogTurn)
+			r.recordProactiveBatchJoined(wake, event)
+		} else if handled && r.parkBareWake(event, text) {
+			r.updateUserMemory(event)
+			event.routingReason = "只叫了机器人，等同一人补充消息"
+			record := r.decisionEventRecord(event, text, "merged_into_backlog_turn")
+			record.Decision = "pending"
+			r.record(record)
+			return finishWithoutReply("merged_into_backlog_turn")
+		}
+	}
 	if handled {
 		markReplyStage(ctx, replyStageDecided, time.Now())
 	}
@@ -2437,7 +2451,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 			var parked bool
 			if parked, proactiveCandidates = r.parkProactiveRoute(event, proactiveCandidates); parked {
 				r.updateUserMemory(event)
-				event.routingReason = "排队等接话判断：等群里安静下来，和前后几条一起判断一次要不要接话。评完这里会换成结论"
+				event.routingReason = "排队等接话判断：等待合并条件满足后一起判断要不要接话。评完这里会换成结论"
 				// 还没评、也没开始生成，事件页显示「等待处理」；评中后由
 				// recordProactiveReplyProcessing 换成「处理中」。
 				record := r.decisionEventRecord(event, text, "merged_into_backlog_turn")

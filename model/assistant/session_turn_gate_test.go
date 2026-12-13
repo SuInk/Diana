@@ -258,7 +258,7 @@ func TestProactiveFlushWaitsForRunningTurn(t *testing.T) {
 	key := proactiveRouteParkKey(event)
 	_, release, _ := r.acquireSessionTurn(context.Background(), event)
 	r.routeParks = map[string]*proactiveRoutePark{key: {items: []proactiveReplyCandidate{{Event: gateTestEvent("2", "b"), Text: "哈"}}, generation: 1}}
-	r.flushProactiveRoutePark(context.Background(), key, 1)
+	r.flushProactiveRoutePark(context.Background(), key, r.routeParks[key], 1)
 	park := r.routeParks[key]
 	if park == nil || !park.awaitingTurn || len(park.items) != 1 {
 		t.Fatalf("park = %+v, want it waiting for the turn", park)

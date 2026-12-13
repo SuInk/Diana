@@ -33,8 +33,9 @@ type ParticipationPreferences struct {
 	Restraint       int    `json:"restraint"`
 	Information     int    `json:"information"`
 	CooldownSeconds int    `json:"cooldown_seconds"`
-	// MergeWindowSeconds、MergeMaxMessages 控制没人叫机器人的消息攒多久、攒几条再做
-	// 一次接话评分，见 proactive_route_debounce.go。0 表示默认值。
+	// 语义判断默认按时间或条数合并，关闭时保留两个阈值。
+	MergeDisabled      bool `json:"merge_disabled,omitempty"`
+	MergeCountOnly     bool `json:"merge_count_only,omitempty"`
 	MergeWindowSeconds int  `json:"merge_window_seconds,omitempty"`
 	MergeMaxMessages   int  `json:"merge_max_messages,omitempty"`
 	RelevanceThreshold *int `json:"relevance_threshold,omitempty"`
