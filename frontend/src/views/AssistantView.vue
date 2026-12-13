@@ -1997,41 +1997,56 @@
             <div class="card-body form-grid">
               <div class="field wide">
                 <label class="switch">
-                  <input v-model="form.llm_identity_masking_enabled" type="checkbox" />
+                  <input v-model="form.llm_identity_masking_enabled" type="checkbox" aria-describedby="bot-identity-hint" />
                   <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏账号、群号和消息 ID</span>
+                  <span class="switch-label">对模型隐藏账号 ID（默认开启）</span>
                 </label>
-                <div v-if="form.llm_identity_masking_enabled" class="privacy-options">
-                  <label class="check-item">
-                    <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" />
-                    同时隐藏正文中的群成员 QQ 号
-                  </label>
-                </div>
+                <span id="bot-identity-hint" class="hint">
+                  开启时，账号、群号和消息 ID 在发给模型前换成 u_xxxxx 这类别名，调用工具或发消息时再自动换回真实 ID。
+                  关闭后模型直接看到真实 ID，适合需要按原始账号查人、对账的场景。
+                </span>
+                <template v-if="form.llm_identity_masking_enabled">
+                  <div class="privacy-options">
+                    <label class="check-item">
+                      <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" aria-describedby="bot-body-account-hint" />
+                      正文里的账号也换成别名（默认开启）
+                    </label>
+                  </div>
+                  <span id="bot-body-account-hint" class="hint">
+                    有人在消息里直接写 QQ 号时，先向平台核实是不是本群成员。是的话就换成同一个别名，模型能认出是谁，也能拿去查。
+                    订单号等其他数字原样保留，手机号由下面的开关处理。
+                  </span>
+                </template>
               </div>
               <div class="field wide">
                 <label class="switch">
-                  <input v-model="form.llm_secret_masking_enabled" type="checkbox" />
+                  <input v-model="form.llm_secret_masking_enabled" type="checkbox" :aria-describedby="form.llm_secret_masking_enabled ? 'bot-secret-hint' : undefined" />
                   <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏密钥和凭据</span>
+                  <span class="switch-label">对模型隐藏密钥和凭据（默认开启）</span>
                 </label>
-                <span v-if="form.llm_secret_masking_enabled" class="hint">工具执行时还原密钥、令牌和密码，回复中只显示掩码。</span>
+                <span v-if="form.llm_secret_masking_enabled" id="bot-secret-hint" class="hint">
+                  消息和工具结果里的密钥、令牌、私钥和密码在发给模型前换成 pv_api_key_xxx 这类占位符，执行命令或调用工具时再换回原值。
+                  模型不用逐字重抄长串，也拿不到原文。回复里密钥只显示掩码。
+                </span>
               </div>
               <div class="field wide">
                 <label class="switch">
                   <input v-model="form.llm_personal_info_masking_enabled" type="checkbox" />
                   <span class="track" aria-hidden="true"></span>
-                  <span id="bot-personal-label" class="switch-label">对模型隐藏个人号码和邮箱</span>
+                  <span id="bot-personal-label" class="switch-label">对模型隐藏个人号码和邮箱（默认开启）</span>
                 </label>
                 <template v-if="form.llm_personal_info_masking_enabled">
-                  <div class="privacy-options" role="group" aria-labelledby="bot-personal-label">
+                  <span v-if="privacy.personalCount" id="bot-personal-hint" class="hint">
+                    下方勾选的个人号码和邮箱在发给模型前换成 pv_phone_xxx 这类占位符，工具参数和回复里再自动换回原文。
+                    未勾选的内容会按原文发给模型。
+                  </span>
+                  <span v-else id="bot-personal-hint" class="hint">未勾选任何类别，模型可看到原文。</span>
+                  <div class="privacy-options" role="group" aria-labelledby="bot-personal-label" aria-describedby="bot-personal-hint">
                     <label v-for="field in personalPrivacyFields" :key="field.key" class="check-item">
                       <input v-model="form[field.key]" type="checkbox" />
                       {{ field.label }}
                     </label>
                   </div>
-                  <span class="hint">{{ privacy.personalCount
-                    ? "仅勾选项对模型隐藏，回复中会还原为原文。"
-                    : "未勾选任何类别，模型可看到原文。" }}</span>
                 </template>
               </div>
             </div>
