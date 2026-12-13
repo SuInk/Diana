@@ -92,7 +92,15 @@ const (
 	RoleTool      Role = "tool"
 )
 
+// TextSection 记录编排时插入的标题和起始行（从 0 开始）。隐私替换会改变字节偏移。
+type TextSection struct {
+	Title string
+	Line  int
+}
+
 type Message struct {
+	// TextSections 只供本地请求统计使用，不发送给供应商。
+	TextSections []TextSection `json:"-"`
 	// ContinuationScope binds opaque reasoning state to its originating endpoint and model.
 	ContinuationScope string            `json:"-"`
 	AnthropicThinking []json.RawMessage `json:"-"`

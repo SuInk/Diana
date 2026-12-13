@@ -2659,17 +2659,17 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     // 示意数据：块的种类和先后照后端 replyContextSegments 的分法，大小是演示用的量级。
     const segments = [
       {name: "工具定义", kind: "prefix", tokens: 1254, new_tokens: 0},
+      {name: "头部（人设、规则）", kind: "prefix", tokens: 9210, new_tokens: 0},
       {name: "Runner 系统提示", kind: "prefix", tokens: 6701, new_tokens: 0},
-      {name: "头部（人设、规则）", kind: "prefix", tokens: 10851, new_tokens: 0},
-      {name: "聊天历史", kind: "history", tokens: 14620, new_tokens: 2310},
-      {name: "【关系、权限与分层长期记忆】", kind: "changing", tokens: 1830, new_tokens: 1830},
-      {name: "【当前消息的对话对象】", kind: "changing", tokens: 205, new_tokens: 205},
-      {name: "尾部与运行时提示", kind: "changing", tokens: 312, new_tokens: 312},
-      {name: "当前消息", kind: "changing", tokens: 96, new_tokens: 96}
+      {name: "常驻资料", kind: "prefix", tokens: 1641, new_tokens: 0},
+      {name: "最近消息", kind: "history", tokens: 12840, new_tokens: 12840},
+      {name: "记忆与背景", kind: "changing", tokens: 2035, new_tokens: 2035},
+      {name: "提示", kind: "changing", tokens: 312, new_tokens: 312},
+      {name: "最后消息", kind: "changing", tokens: 96, new_tokens: 96}
     ];
     const total = segments.reduce((sum, segment) => sum + segment.tokens, 0);
     const fresh = segments.reduce((sum, segment) => sum + segment.new_tokens, 0);
-    return json({ breakdown: { sessions: 3, rebuilt_sessions: 1, saved_at: new Date(Date.now() - 3 * 60_000).toISOString(), total_tokens: total, new_tokens: fresh, input_tokens: 37420, cached_tokens: 31744, segments, context_window: 128000 } });
+    return json({ breakdown: { sessions: 3, rebuilt_sessions: 1, saved_at: new Date(Date.now() - 3 * 60_000).toISOString(), total_tokens: total, new_tokens: fresh, input_tokens: 35120, cached_tokens: 17920, segments, context_window: 128000 } });
   }
   if (path === "/api/assistant/agent-residency") {
     if (method === "POST") {
