@@ -116,12 +116,17 @@ func TestReplyContextPendingHistoryPhoto(t *testing.T) {
 			cfg.AutoImageDescription = boolPointer(tc.always)
 			provider := &scriptedReplyProvider{description: "绿色界面上写着示例标题"}
 			r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-			r.SetMessageHistoryStore(newRecallImageTestStore())
+			// 缺描述的用例不接缓存库，避免后台识图抢在渲染历史前写入描述。
+			// 文字模式仍要在本轮拿到描述，视觉模式仍要把原图交给主模型。
 			path, hash := writeRecallImageFixture(t)
 			photo := photoEvent("m_photo", "1001", 1000)
 			photo.Segments[0].Data = map[string]string{"cached_file": path, imageContentSHA256Key: hash}
 			if tc.cached {
-				photo.Segments[0].Data[recallImageDescriptionKey] = "已有描述"
+				store := newRecallImageTestStore()
+				if err := store.SaveImageDescription(context.Background(), ImageDescriptionRecord{ContentSHA256: hash, Description: "已有描述", Version: recallImageDescriptionVersion}); err != nil {
+					t.Fatal(err)
+				}
+				r.SetMessageHistoryStore(store)
 			}
 			event := textEvent("m_current", "1002", "那个是什么", 1216)
 			h := []MessageEvent{photo, textEvent("m_other", "1001", "这个功能好用", 1100)}
@@ -138,6 +143,9 @@ func TestReplyContextPendingHistoryPhoto(t *testing.T) {
 			out, err := r.buildReplyContext(ctx, event, &in)
 			if err != nil {
 				t.Fatal(err)
+			}
+			if tc.cached && !requestMessagesContain(out.messages, "已有描述") {
+				t.Fatal("未复用已有的图片描述")
 			}
 			if tc.hidden || tc.cached {
 				if out.dependency != nil {
