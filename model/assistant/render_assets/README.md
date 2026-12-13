@@ -21,3 +21,11 @@
 1. 末尾仍然把 mermaid 挂到 `globalThis`（换成纯 ESM 的话要改引入方式）
 2. `TestBuildRenderPageIsSelfContained` 仍然通过 —— 它会检查页面里没有外链、
    并且 `securityLevel` 确实是 strict
+
+## KaTeX
+
+纯文本聊天气泡的公式截图使用前端锁文件里的 KaTeX 0.18.10（MIT，见
+`KaTeX-LICENSE.txt`）。`katex.min.js` 来自 npm 包的 `dist/`，
+`katex-inline.min.css` 来自同目录的 `katex.min.css`。更新时把每个
+`@font-face` 的 src 换成对应 woff2 文件的 `data:font/woff2;base64,…`，
+去掉 woff、ttf 备用地址。截图不依赖外网或系统数学字体。

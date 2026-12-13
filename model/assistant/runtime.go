@@ -6939,16 +6939,23 @@ func (r *Runtime) sendDecorated(ctx context.Context, event MessageEvent, reply s
 	event.Platform = platform
 	reply, event = prepareReplyDelivery(reply, event)
 	cfg := r.effectiveConfigForEvent(event)
-	chunks := splitEventChatReply(reply, cfg, event)
-	if decoration.Verbatim {
-		chunks = splitVerbatimReply(reply)
-	}
+	cfg.Platform = platform
 	if strings.TrimSpace(reply) != "" {
 		typingIndicatorFromContext(ctx).resume()
 	}
+	reply, decoration.mathPages = r.prepareMathReply(ctx, event, cfg, reply, decoration)
 	releaseBatch := r.lockReplyBatch(event)
 	defer releaseBatch()
 
+	if len(decoration.mathPages) > 0 {
+		return r.deliverChunks(ctx, event, []string{reply}, cfg, decoration)
+	}
+	var chunks []string
+	if decoration.Verbatim {
+		chunks = splitVerbatimReply(reply)
+	} else {
+		chunks = splitEventChatReply(reply, cfg, event)
+	}
 	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage &&
 		!r.replyWantsQuoteOrMention(ctx, event, cfg, reply, decoration) && shouldUseForwardReplyFor(cfg, reply, chunks) {
 		split := forwardSplitChat
@@ -7001,6 +7008,8 @@ func (r *Runtime) sendNotificationWithIDs(ctx context.Context, event MessageEven
 // 找某个人（提醒到点了、定时查询有结果），正文是模板或后台任务生成的，没有模型
 // 帮它写 @，被那个开关连坐的结果就是被提醒的人在群里永远收不到点名。
 type outboundDecoration struct {
+	// mathPages 作为一条回复按页附图，沿用原消息的引用、提及和图片审核。
+	mathPages []string
 	// ReplyMessageID 是程序从同一投递目标的已保存锚点取得的引用，不经过模型标记解析。
 	ReplyMessageID string
 	// MentionUserID 是要 @ 的人，空表示不 @。私聊投递永远用不上。
@@ -8978,7 +8987,7 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	}
 	preserveBlank := limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
 	if limits.SingleMessage {
-		body := strings.Join(singleChatReply(reply, 0, preserveBlank), "\n")
+		body := singleChatReply(reply, preserveBlank, limits.PlainText)
 		return chunkTextByLength(formatReplyLineBreaks(body, limits.LineBreakMode), limits.ChunkSize)
 	}
 	reply = normalizeExplicitReplyLayoutForLimits(applyReplySplitRules(limits.SplitRules, reply), preserveBlank)
@@ -9143,6 +9152,8 @@ type chatSplitLimits struct {
 	// PreserveBlankLines keeps Markdown paragraph spacing on rich-text
 	// transports. Plain-text chat bubbles collapse repeated blank lines.
 	PreserveBlankLines bool
+	// PlainText 仅指实际按纯文本投递的聊天。单条 Markdown 原文里的换行标记仍需保留。
+	PlainText bool
 	// KeepMarkdownDocument 在 QQ 官方机器人上避免「换行分条」把整篇带标题/表格的
 	// Markdown 报告拆成大量碎气泡（且在纯文本与 Markdown 气泡样式之间反复横跳）。
 	KeepMarkdownDocument bool
@@ -9159,13 +9170,16 @@ type chatSplitLimits struct {
 
 func chatSplitLimitsFrom(cfg BotConfig) chatSplitLimits {
 	natural := boolValue(cfg.NaturalReplySplitEnabled, true)
+	rich := PlatformSupportsRichText(cfg.Platform)
+	plain := !rich && markdownToPlainForConfig(cfg)
 	return chatSplitLimits{
 		// 旧配置中的分条数和分段长度不再限制聊天回复。
 		MarkerOnly:           !natural,
 		SingleMessage:        !natural,
-		LineBreakMode:        configuredReplyLineBreakMode(cfg),
+		LineBreakMode:        configuredReplyLineBreakMode(cfg, plain),
 		PreserveSoftNewlines: !natural,
-		PreserveBlankLines:   PlatformSupportsRichText(cfg.Platform),
+		PreserveBlankLines:   rich,
+		PlainText:            plain,
 		KeepMarkdownDocument: NormalizePlatformID(cfg.Platform) == PlatformQQOfficial,
 		LineSplit:            boolValue(cfg.ReplyLineSplitEnabled, true),
 		MaxBubbles:           cfg.ReplyMaxBubbles,

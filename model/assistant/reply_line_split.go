@@ -98,6 +98,11 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			number, numbered := orderedReplyItemNumber(trimmed)
 			continues := numbered && listNumber > 0 && number == listNumber+1
 			switch {
+			case !preserveBlankLines && inBlock && continues && i+1 < len(lines) &&
+				replyBulletMarker(group[len(group)-1]) != 0 && replyBulletMarker(lines[i+1]) != 0:
+				// 纯文本里两节各有自己的子项，按节发。普通连续编号仍整组一条。
+				flush()
+				listOut = len(out)
 			case !inBlock && continues && listOut >= 0:
 				flush()
 				group = []string{strings.Join(out[listOut:], separator)}
@@ -191,6 +196,13 @@ func replyPartsBelongTogether(previous, next string) bool {
 		return true
 	}
 	if isReplyBlockLeadIn(tail) && isMarkdownBlockEdge(head) {
+		// 「区别在这里：⏎⏎日票：…⏎⏎月票：…」已经分好段。
+		// 只把第一段接回引导语会破坏并列关系。同段内的紧凑清单仍按行分组。
+		// 只在识别时去掉加粗，避免把 **日票** 的星号当成项目符号。
+		label := mdBoldPattern.ReplaceAllString(head, "$1$2")
+		if isLabeledReplyLine(label) && !isListReplyLine(label) && !isReplyQuoteLine(label) {
+			return false
+		}
 		return true
 	}
 	return continuesReplyList(previous, head)

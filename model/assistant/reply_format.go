@@ -24,6 +24,7 @@ var (
 	mdBulletPattern         = regexp.MustCompile(`(?m)^(\s*)[-*+]\s+`)
 	mdQuotePattern          = regexp.MustCompile(`(?m)^\s*>\s?`)
 	mdRulePattern           = regexp.MustCompile(`(?m)^\s*(?:-{3,}|\*{3,}|_{3,})\s*$\n?`)
+	mdNumberedLinePattern   = regexp.MustCompile(`^[0-9]{1,3}(?:\.[ \t]+|[、)）][ \t]*)\S`)
 	mdExtraBlankPattern     = regexp.MustCompile(`\n{3,}`)
 )
 
@@ -41,7 +42,14 @@ func markdownToPlain(text string) string {
 		text = strings.ReplaceAll(text, notificationSplitMarker, "\n"+notificationSplitMarker+"\n")
 	}
 	text, fences := maskFencedCodeBlocks(text)
-	text = markdownProseToPlain(text)
+	// 公式里的下划线、星号和反斜杠是 LaTeX 语法，不交给 Markdown 降级。
+	var maths []telegramRichMath
+	if hasMathDelimiter(text) {
+		if masked, found, ok := extractReplyMath(text, false); ok {
+			text, maths = masked, found
+		}
+	}
+	text = telegramRichRestoreMath(markdownProseToPlain(text), maths)
 	for index, block := range fences {
 		text = strings.Replace(text, codeFencePlaceholder(index), block, 1)
 	}
@@ -52,7 +60,7 @@ func markdownToPlain(text string) string {
 }
 
 func markdownProseToPlain(text string) string {
-	if !strings.ContainsAny(text, "*#`[]_->") {
+	if !strings.ContainsAny(text, "*#`[]_->") && !strings.Contains(text, "\n1. ") {
 		return text
 	}
 	// 分隔线要在列表符号之前处理，避免 "---" 被当成列表项。
@@ -60,6 +68,12 @@ func markdownProseToPlain(text string) string {
 	// 含控制标签的示例要保留反引号，否则出站清理会把示例当成泄漏的指令。
 	text = mdInlineCodePattern.ReplaceAllStringFunc(text, func(span string) string {
 		body := strings.Trim(span, "`")
+		// 保留带美元符的代码边界，避免把命令示例当成公式触发整篇出图。
+		if hasMathDelimiter(body) {
+			if _, expressions, _ := extractReplyMath(body, false); len(expressions) > 0 {
+				return span
+			}
+		}
 		if strings.Contains(body, "<") {
 			if clean, _ := extractChatGatewayExpressions(body); clean != body || stripQuoteResidue(body) != body || normalizeDianaMarkup(body) != body || strings.Contains(body, replyMarkerPrefix) {
 				return span
@@ -91,21 +105,31 @@ func markdownProseToPlain(text string) string {
 
 // plainMarkdownBullets 把无序列表换成纯文本里读得顺的写法：顶层连续的项目编成
 // 1. 2. 3.，项目本身以「第 N 代/步」开头的只去掉符号，不再叠一层编号；缩进的
-// 子项保留缩进和短横线。QQ 里「•」又小又不对齐，气泡里一排圆点很难看。
+// 子项和编号标题下的项目用短横线，避免「1. 标题、1. 内容、2. 内容」混成同一级。
+// QQ 里「•」又小又不对齐，气泡里一排圆点很难看。
 func plainMarkdownBullets(text string) string {
 	lines := strings.Split(text, "\n")
 	number := 0
+	underNumber := false
 	for i, line := range lines {
 		match := mdBulletPattern.FindStringSubmatchIndex(line)
 		if match == nil {
 			// 列表项下的缩进续行不打断编号，其余行（含空行）都算列表结束。
-			if strings.TrimSpace(line) == "" || line == strings.TrimLeft(line, " \t") {
+			if strings.TrimSpace(line) == "" {
 				number = 0
+				continue
+			}
+			if line == strings.TrimLeft(line, " \t") {
+				number = 0
+				underNumber = mdNumberedLinePattern.MatchString(line)
+				if underNumber && (i == 0 || !mdNumberedLinePattern.MatchString(lines[i-1])) {
+					flattenRestartedSublist(lines[i+1:])
+				}
 			}
 			continue
 		}
 		indent, item := line[match[2]:match[3]], line[match[1]:]
-		if indent != "" {
+		if indent != "" || underNumber {
 			lines[i] = indent + "- " + item
 			continue
 		}
@@ -117,6 +141,21 @@ func plainMarkdownBullets(text string) string {
 		lines[i] = strconv.Itoa(number) + ". " + item
 	}
 	return strings.Join(lines, "\n")
+}
+
+// 模型有时自己把标题下的列表重新编号。只有紧跟的两项明确从 1.、2. 重排，
+// 才把这一串连续子项换成短横线。普通步骤、版本号和小数不改。
+func flattenRestartedSublist(lines []string) {
+	if len(lines) < 2 || !strings.HasPrefix(lines[0], "1. ") || !strings.HasPrefix(lines[1], "2. ") {
+		return
+	}
+	for i, line := range lines {
+		item, ok := strings.CutPrefix(line, strconv.Itoa(i+1)+". ")
+		if !ok || strings.TrimSpace(item) == "" {
+			break
+		}
+		lines[i] = "- " + item
+	}
 }
 
 // deliveredReplyText 是一条回复在这台机器人上实际发出去的样子，算长度用：纯文本平台的

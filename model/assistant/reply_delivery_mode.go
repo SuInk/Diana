@@ -128,14 +128,17 @@ func replyDeliveryLimits(limits chatSplitLimits, mode replyDeliveryMode) chatSpl
 	return limits
 }
 
-func singleChatReply(reply string, chunkSize int, preserveBlankLines bool) []string {
+func singleChatReply(reply string, preserveBlankLines, plain bool) string {
 	reply = normalizeExplicitReplyLayoutForLimits(reply, preserveBlankLines)
 	reply = strings.ReplaceAll(reply, notificationSplitMarker, notificationLineMarker)
 	reply = strings.TrimSpace(restoreExplicitReplyLines(reply))
 	if preserveBlankLines {
 		reply = mdExtraBlankPattern.ReplaceAllString(reply, "\n\n")
+	} else if plain {
+		// 连续的换行标记和合并消息时产生的空行，直到还原后才看得见。
+		reply = collapseReplyBlankLinesOutsideCode(reply)
 	}
-	return chunkTextByLength(reply, chunkSize)
+	return reply
 }
 
 func prepareReplyDelivery(reply string, event MessageEvent) (string, MessageEvent) {
