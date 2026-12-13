@@ -1,0 +1,81 @@
+// Copyright (c) 2025-now SuInk.
+// Licensed under the Limited Redistribution License in the repository root.
+
+import test from "node:test";
+import assert from "node:assert/strict";
+import { appendActions, inboundMessage, newSandbox, observationSteps, replyStages, replayOptions, textMessages } from "./observation.ts";
+
+test("草稿只保留文字，工具历史降为文本，编辑不影响原轨迹", () => {
+  const request = { messages: [
+    { role: "system", content: "规则" },
+    { role: "user", parts: [{ type: "text", text: "正文" }, { type: "image", image_url: "file:///x" }] },
+    { role: "assistant", tool_calls: [{ name: "send" }] },
+    { role: "tool", content: "结果" }
+  ] };
+  const draft = textMessages(request);
+  assert.equal(draft[1].content, "正文");
+  assert.match(draft[2].content, /send/);
+  assert.equal(draft[3].role, "user");
+  assert.doesNotMatch(JSON.stringify(draft), /file:|tool_calls/);
+  draft[0].content = "修改";
+  assert.equal(request.messages[0].content, "规则");
+});
+
+test("只提供启用的文本模型，保留手填默认值并尊重能力覆盖", () => {
+  const options = replayOptions([
+    { id: "chat", model: "disabled", models: [{ id: "disabled", disabled: true }, { id: "image", output_modalities: ["image"] },
+      { id: "custom", output_modalities: ["image"], capabilities_override: { output_modalities: ["text"] } }] },
+    { id: "manual", model: "legacy" }, { id: "embedding", group: "embedding", model: "vector" }
+  ]);
+  assert.deepEqual(options.map(o => o.model), ["custom", "legacy"]);
+});
+
+test("并行步骤按开始时间排列，图片请求不能作为文本回放", () => {
+  const rows = observationSteps([
+    { created_at: "2026-01-01T00:00:01Z", metadata: { phase: "model_request", request: { prompt: "image" } } },
+    { created_at: "2026-01-01T00:00:02Z", metadata: { phase: "model_request", duration_ms: 2000,
+      request: { messages: [{ role: "user", content: "hi" }] }, response: { text: "reply", usage: { input_tokens: 6, output_tokens: 4 } } } }
+  ]);
+  assert.equal(rows[0].tokens, 10);
+  assert.equal(rows[0].width, 100);
+  assert.equal(rows[0].replayable, true);
+  assert.equal(rows[1].offset, 50);
+  assert.equal(rows[1].replayable, false);
+});
+
+test("沙盒引用和表情留在当前会话，动作按返回的消息编号渲染", () => {
+  const rooms = newSandbox();
+  rooms.group.messages.push({ id: 10001, reactions: [] });
+  appendActions(rooms.group.messages, [
+    { action: "set_msg_emoji_like", params: { message_id: 10001, emoji_id: "76" } },
+    { action: "send_group_msg", params: { message: [
+      { type: "reply", data: { id: "10001" } }, { type: "text", data: { text: "收到" } }
+    ] }, result: { data: { message_id: 10002 } } }
+  ]);
+  assert.deepEqual(rooms.group.messages[0].reactions, ["76"]);
+  assert.equal(rooms.group.messages[1].reply, "10001");
+  assert.equal(rooms.group.messages[1].text, "收到");
+  assert.equal(rooms.private.messages.length + rooms.trace.messages.length, 0);
+});
+
+test("投递里程碑按相对时间排序，不把缺失的阶段当成零耗时", () => {
+  assert.deepEqual(replyStages({ first_sent_ms: 2320, agent_started_ms: 0, audit_done_ms: null, unknown: 3 }), [
+    { name: "Agent 启动", ms: 0 }, { name: "首条发出", ms: 2320 }
+  ]);
+});
+
+test("完成事件按结束时刻显示，不会排在启动之前", () => {
+  const steps = observationSteps([
+    { created_at: "2026-01-01T00:00:01Z", metadata: { phase: "agent_started" } },
+    { created_at: "2026-01-01T00:00:02Z", metadata: { phase: "agent_completed", duration_ms: 1100 } }
+  ]);
+  assert.equal(steps[1].meta.phase, "agent_completed");
+});
+
+test("模拟私聊上报不含群号，群聊上报保留测试身份和文本段", () => {
+  const group = inboundMessage(10001, "20002", "小鱼", "你好", false);
+  assert.equal(group.group_id, 90001);
+  assert.equal(group.sender.user_id, 20002);
+  assert.equal(group.message[0].data.text, "你好");
+  assert.equal("group_id" in inboundMessage(10001, "20001", "青禾", "你好", true), false);
+});

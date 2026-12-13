@@ -69,6 +69,7 @@ const purposeLabels: Record<string, string> = {
   error_notice: "错误提示",
   provider_test: "模型测试",
   persona_generate: "AI 生成人设",
+  webui_replay: "控制台单步回放",
   webui_provider_test: "控制台提供商测试",
   webui_llm_test: "控制台模型测试",
   webui_image_test: "控制台生图测试",

@@ -5424,3 +5424,47 @@ export const getTrustedLoginSettings = () => requestJSON<TrustedLoginSettings>('
 export const setTrustedLoginEnabled = (enabled: boolean) => requestJSON('/api/auth/apps/settings', {method: 'PUT', body: JSON.stringify({enabled})});
 export const saveTrustedLoginApp = (app: Pick<TrustedLoginApp,'id'|'name'|'profile_id'|'disabled'>, create: boolean) => requestJSON<{id:string;secret:string}>(`/api/auth/apps/settings/apps${create ? '' : '/' + encodeURIComponent(app.id)}`, {method:create ? 'POST' : 'PATCH',body:JSON.stringify(app)});
 export const rotateTrustedLoginSecret = (id: string) => requestJSON<{id:string;secret:string}>(`/api/auth/apps/settings/apps/${encodeURIComponent(id)}/rotate`, {method:'POST',body:'{}'});
+
+export interface ReplayMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface ReplayRequest {
+  profile_id: string;
+  model: string;
+  messages: ReplayMessage[];
+  temperature?: number;
+  max_output_tokens?: number;
+}
+
+export interface ReplayResult {
+  text: string;
+  model: string;
+  duration_ms: number;
+  usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+}
+
+export function replayModel(draft: ReplayRequest): Promise<ReplayResult> {
+  return requestJSON("/api/llm/replay", { method: "POST", body: JSON.stringify(draft) });
+}
+
+export interface SandboxAction {
+  action: string;
+  params: {
+    message?: { type: string; data: Record<string, string> }[];
+    message_id?: number;
+    emoji_id?: string;
+  };
+  result: { status: string; retcode: number; data: { message_id?: number } };
+}
+
+export function previewOneBot(input: {
+  kind: "group" | "private";
+  user_id: string;
+  message_ids: number[];
+  text: string;
+  alias: string;
+}): Promise<{ actions: SandboxAction[]; warnings: string[] }> {
+  return requestJSON("/api/assistant/onebot-sandbox", { method: "POST", body: JSON.stringify(input) });
+}

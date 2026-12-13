@@ -937,7 +937,27 @@ const trace: AppLogEntry[] = [
   { id: "trace-1", kind: "debug", level: "info", action: "agent_trace", message: "模型请求", created_at: before(2), metadata: { phase: "model_request", purpose: "intent", provider: "openai_compatible", model: "gpt-5.6-terra", duration_ms: 640, request: { messages: [{ role: "system", content: "判断消息是否明确指向机器人" }, { role: "user", content: "@Diana 帮我总结一下今天的发布变更" }] }, response: { directed_at_bot: true, answerable: true, confidence: 0.99 } } },
   { id: "trace-2", kind: "debug", level: "info", action: "agent_trace", message: "Agent 启动", created_at: before(2), metadata: { phase: "agent_started", model: "gpt-6-sol", available_tools: ["repository_history", "web_search", "memory_search", "message_send"] } },
   { id: "trace-3", kind: "debug", level: "info", action: "agent_trace", message: "仓库工具完成", created_at: before(2), metadata: { phase: "agent_tool_completed", tool: "repository_history", duration_ms: 920, tool_input: { repository: "SuInk/Diana", range: "today" }, tool_output: "读取到 6 条提交和 1 个 Release（模拟数据）" } },
-  { id: "trace-4", kind: "debug", level: "info", action: "agent_trace", message: "Agent 完成", created_at: before(1), metadata: { phase: "agent_completed", finish_reason: "stop", duration_ms: 6800 } }
+  {
+    id: "trace-reply", kind: "debug", level: "info", action: "agent_trace", message: "主对话回复", created_at: before(1.9),
+    metadata: {
+      phase: "model_request", purpose: "reply", provider: "openai_compatible", model: "gpt-6-sol", duration_ms: 3180, ttft_ms: 680,
+      request: {
+        messages: [
+          { role: "system", content: "你是 Diana，用简短的中文总结发布变更。" },
+          { role: "user", content: "青禾 (m_demo1) 帮我总结一下今天的发布变更" }
+        ],
+        temperature: 0.6, max_output_tokens: 1024
+      },
+      response: { text: '<react emoji="76"/><quote id="m_demo1">今天的更新重点是事件原因审计、仓库动态订阅和多通道会话隔离。</quote>' },
+      usage: { input_tokens: 2110, output_tokens: 306, total_tokens: 2416 }
+    }
+  },
+  {
+    id: "trace-delivery", kind: "debug", level: "info", action: "debug_trace", message: "回复时间线", created_at: before(1.886),
+    metadata: { phase: "reply_timeline", stages: { reply_decided_ms: 640, agent_started_ms: 710, reply_request_started_ms: 2820,
+      reply_first_token_ms: 3500, agent_done_ms: 6000, audit_started_ms: 6020, audit_done_ms: 6320, first_sent_ms: 6800 } }
+  },
+  { id: "trace-4", kind: "debug", level: "info", action: "agent_trace", message: "Agent 完成", created_at: before(1.89), metadata: { phase: "agent_completed", finish_reason: "stop", duration_ms: 6800 } }
 ];
 
 export const demoStats: StatsSnapshot = {
@@ -2377,6 +2397,43 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     });
   }
   if (path === "/api/llm/config/export") return json(llmConfig);
+  if (path === "/api/llm/replay" && method === "POST") {
+    return json({ model: body.model, text: "（演示）今天更新了事件记录、仓库订阅和会话隔离。", duration_ms: 1240, usage: { total_tokens: 186 } });
+  }
+  if (path === "/api/assistant/onebot-sandbox" && method === "POST") {
+    const group = body.kind === "group";
+    const ids = body.message_ids as number[];
+    const last = ids[ids.length - 1];
+    const actions = [];
+    const warnings = [];
+    const source = body.alias ? String(body.text).split(String(body.alias)).join(String(last)) : String(body.text);
+    const react = source.match(/<react\b([^>]*)>/i);
+    if (react) {
+      const target = Number(react[1].match(/id="(\d+)"/)?.[1] ?? last);
+      if (group && ids.includes(target)) {
+        actions.push({
+          action: "set_msg_emoji_like", params: { message_id: target, emoji_id: react[1].match(/emoji="(\d+)"/)?.[1], set: true },
+          result: { status: "ok", retcode: 0, data: {} }
+        });
+      } else warnings.push(group ? "找不到贴表情的目标消息" : "OneBot 私聊不支持贴表情");
+    }
+    let next = (last ?? 10000) + 1;
+    for (const part of source.split(/<\/message>|\n\n/i)) {
+      const quote = part.match(/<(?:diana-)?quote id="(\d+)"/i)?.[1];
+      const text = part.replace(/<\/?(?:react|message|(?:diana-)?quote|silent)\b[^>]*>/gi, "").trim();
+      if (!text) continue;
+      const message = [];
+      if (quote && ids.includes(Number(quote))) message.push({ type: "reply", data: { id: quote } });
+      message.push({ type: "text", data: { text } });
+      actions.push({
+        action: group ? "send_group_msg" : "send_private_msg",
+        params: group ? { group_id: 90001, message } : { user_id: Number(body.user_id), message },
+        result: { status: "ok", retcode: 0, data: { message_id: next++ } }
+      });
+    }
+    if (!actions.length && !warnings.length) warnings.push("没有可发送的文字或表情回应");
+    return json({ actions, warnings });
+  }
   if (path === "/api/llm/config" && method === "GET") return json(llmConfig);
   if (path === "/api/llm/builtin-embedding") return json({ state: "downloading", downloaded: 41_000_000, total: 95_827_648 });
   if (path === "/api/llm/config" && method === "POST") {

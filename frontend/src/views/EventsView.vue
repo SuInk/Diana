@@ -4,7 +4,12 @@
 <template>
   <div>
     <!-- 刷新放最右，跟其他记录页的刷新同一个位置。刷新和回补是整页的动作，不是筛选条件：teleport 到页头那排标签的右边去。 -->
+    <ObservationLab :key="botScope" :open="observing" :event="observedEvent"
+      :steps="observedEvent ? traceSteps[observedEvent.id] ?? [] : []"
+      :loading="observedEvent && traceLoading[observedEvent.id]"
+      :reason="observedEvent && traceEmptyReason[observedEvent.id]" @close="closeObservation" />
     <Teleport v-if="actionsHost" :to="actionsHost">
+      <button class="btn" type="button" @click="observe()">OneBot 沙盒</button>
       <!-- 回补原来在机器人配置的页头。但发现「有消息漏了」是在这一页：翻记录时
            看见某段时间一条都没有，手要伸的地方就该在手边，而不是跳去配置页。 -->
       <button
@@ -432,6 +437,7 @@
                   <RotateCcw v-else :size="14" aria-hidden="true" />
                   重试
                 </button>
+                <button class="btn" type="button" @click="observe(event)"><Activity :size="14" aria-hidden="true" />观测</button>
                 <button class="btn event-debug-toggle" type="button" :disabled="traceLoading[event.id]" :aria-expanded="!!traceOpen[event.id]" @click="toggleTrace(event)">
                   <span>调试信息</span>
                   <LoaderCircle v-if="traceLoading[event.id]" :size="14" class="spin" aria-hidden="true" />
@@ -717,6 +723,7 @@
 
 <script setup lang="ts">
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import ObservationLab from "../components/ObservationLab.vue";
 import { botScope } from "../lib/bot-scope";
 import type { Component } from "vue";
 import {
@@ -823,6 +830,7 @@ const searchTerm = ref("");
 
 // 换了机器人就重新拉：事件按 profile 在服务端过滤，前端筛没有意义（分页会漏）。
 watch(botScope, () => {
+  closeObservation();
   if (currentView.value === "events") void load(true);
 });
 const events = ref<AssistantEventDetail[]>([]);
@@ -878,6 +886,17 @@ function formatMemoryScore(value: number): string {
 // 记忆块默认收起：一条消息动辄召回十来条长期记忆，全展开会把事件本身挤出屏幕。
 const memoriesOpen = ref<Record<string, boolean>>({});
 const temporaryMemoriesOpen = ref<Record<string, boolean>>({});
+const observing = ref(false);
+const observedEvent = ref<AssistantEventDetail>();
+function closeObservation() {
+  observing.value = false;
+  observedEvent.value = undefined;
+}
+function observe(event?: AssistantEventDetail) {
+  observedEvent.value = event;
+  observing.value = true;
+  if (event && !traceLoading.value[event.id]) void fetchTrace(event);
+}
 const traceOpen = ref<Record<string, boolean>>({});
 const subtaskTraceOpen = ref<Record<string, boolean>>({});
 const traceLoading = ref<Record<string, boolean>>({});
@@ -2380,6 +2399,7 @@ onActivated(() => {
   }
 });
 onDeactivated(() => {
+  closeObservation();
   stopElapsedTimer();
   // Ignore requests started before leaving this cached view.
   loadGeneration++;
