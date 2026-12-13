@@ -50,8 +50,7 @@ func (t *BrowserUploadTool) Name() string { return t.base.toolPrefix + "browser_
 func (t *BrowserUploadTool) RepeatableCalls() bool { return true }
 
 func (t *BrowserUploadTool) Description() string {
-	return `把聊天里的一张图片放进当前页的文件上传框（等同于用户选好了文件），用于以图搜图这类要先传图的网站，如 SauceNAO、Yandex 图片。` +
-		`先 open 打开网站再调它；不用先点上传按钮。传完有的站会自动开始搜，没有的再点搜索按钮。`
+	return "先 open 目标页，再把聊天图片放入上传框，无需先点上传。未自动搜图时再点搜索。"
 }
 
 func (t *BrowserUploadTool) InputSchema() map[string]any {

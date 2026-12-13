@@ -163,6 +163,31 @@ func (r *Runtime) promptContextHistory(event MessageEvent, cfg BotConfig) []Mess
 	return selected
 }
 
+// 群聊安静几小时后，上一段对话不再整段当成刚刚发生的消息。
+// 只收窄提供给主回复的顺序历史。引用、指代解析以及更早消息检索仍可找回旧话。
+const groupChatPauseSeconds = int64(4 * time.Hour / time.Second)
+
+func activeGroupHistory(event MessageEvent, history []MessageEvent) []MessageEvent {
+	if event.Kind != EventKindGroup || event.Time <= 0 {
+		return history
+	}
+	next := event.Time
+	for i := len(history) - 1; i >= 0; i-- {
+		at := history[i].Time
+		if at > event.Time {
+			continue
+		}
+		if at <= 0 || at > next {
+			return history
+		}
+		if next-at >= groupChatPauseSeconds {
+			return history[i+1:]
+		}
+		next = at
+	}
+	return history
+}
+
 // historyWindowLowWatermarkPercent 是重新锚定时窗口占预算的比例。窗口从这里开始
 // 逐轮长到预算上限，再一次性回落，中间这段时间前缀逐字节不变。取 75%：留下的
 // 历史平均约占预算的 87%、最少约 75%，和预裁剪那边成段丢历史的保留量对齐；

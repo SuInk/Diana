@@ -653,3 +653,26 @@ func TestContextSummaryDoesNotCompactOnEveryMessage(t *testing.T) {
 		t.Fatalf("压缩触发 %d 次，超过间隔允许的 %d 次：压缩量又退化了", compactions, maximum)
 	}
 }
+
+func TestActiveGroupHistoryUsesGapsNotMessageAge(t *testing.T) {
+	old := semanticTestEvent(100, "old", "上一次聊天")
+	start := semanticTestEvent(100+groupChatPauseSeconds, "start", "新话题")
+	mid := semanticTestEvent(start.Time+groupChatPauseSeconds-1, "mid", "还在继续")
+	current := semanticTestEvent(mid.Time+10, "current", "现在呢")
+	history := []MessageEvent{old, start, mid}
+	if got := activeGroupHistory(current, history); len(got) != 2 || got[0].MessageID != "start" {
+		t.Fatal(got)
+	}
+	if got := activeGroupHistory(start, history[:1]); len(got) != 0 {
+		t.Fatal(got)
+	}
+	current.Kind = EventKindPrivate
+	if got := activeGroupHistory(current, history); len(got) != 3 {
+		t.Fatal(got)
+	}
+	current.Kind = EventKindGroup
+	mid.Time = 0
+	if got := activeGroupHistory(current, []MessageEvent{old, mid}); len(got) != 2 {
+		t.Fatal(got)
+	}
+}

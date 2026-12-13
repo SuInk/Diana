@@ -3978,11 +3978,15 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	summaryRecompressed := false
 	var threadUsage contextLayerUsage
 	var contextPreload *promptContextPreload
+	chatHistory := replyHistory
+	if chatGatewayActive(ctx) {
+		chatHistory = activeGroupHistory(event, replyHistory)
+	}
 	var threadState string
 	if !authoritativePluginContext {
 		// event 到这里已经不会再被改写，三层要查存储层的只读上下文可以并发预取；
 		// 下面建工具表的时间正好用来等它们。
-		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, replyHistory, agentCanFetchMedia)
+		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, chatHistory, agentCanFetchMedia)
 	}
 	var agentRegistry *agent.ToolRegistry
 	if !authoritativePluginContext {
@@ -4229,7 +4233,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
 			r.supersedeDependencyImageTurns(ctx, event, images)
 		}
-		stableHistory := r.stableGroupHistory(ctx, event, cfg, replyHistory, true, r.withLaterSenderMessages(turnMessageIDs, replyHistory, event))
+		stableHistory := r.stableGroupHistory(ctx, event, cfg, chatHistory, true, r.withLaterSenderMessages(turnMessageIDs, chatHistory, event))
 		if entityIndexMessage != nil {
 			messages = append(messages, *entityIndexMessage)
 		}
@@ -4370,7 +4374,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	currentText = backlogReplyRequestText(currentText, event, unrenderedBacklog)
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
 	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
-	if reference := r.agentCurrentHistoricalImageReference(ctx, event, appendUniqueStrings(attachedImageSources, contextImageURLs...)); reference != "" {
+	if reference := r.agentCurrentHistoricalImageReference(ctx, event, replyImageSources(ctx, messageEvent, attachedImageSources, contextImageURLs)); reference != "" {
 		currentText += "\n\n" + reference
 	}
 	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {
@@ -4899,9 +4903,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	// model call from its actual message content so that a text-only planner can
 	// hand the next turn to the configured vision profile.
 	agentCfg := agent.Config{
-		// 主回复链路关闭联网收尾细节复核：该复核每次额外发起 0% 缓存命中的模型调用，
-		// 且在部分响应接口上容易触发 400。
-		ResearchDetailReview:       false,
 		WorkDir:                    AgentWorkspaceDir(),
 		SkillRoots:                 cfg.AgentSkillRoots,
 		MCPConfigPath:              cfg.AgentMCPConfigPath,
@@ -5001,6 +5002,8 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if transcriptKey != "" {
 		transcript = r.transcriptContext(transcriptKey, event, cfg, messages)
 		messages = transcript.messages
+		// 仅复核群聊主回复。私聊可能已开始流式投递。
+		runCfg.ResearchDetailReview = event.Kind == EventKindGroup
 	}
 	agentRunner, err := agent.NewRunner(agentClient, runCfg, registry)
 	if err != nil {
@@ -5062,6 +5065,7 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		Interjections: interjections,
 		Redo:          redoTools.previous(),
 		Directed:      event.ToMe || event.Kind == EventKindPrivate,
+		Proactive:     unpromptedReplyTurn(ctx, event),
 		CallerClock:   gatewayMode,
 	})
 	if err == nil && gatewayMode {

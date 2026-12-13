@@ -325,6 +325,49 @@ func TestChatGatewaySilentDirective(t *testing.T) {
 	}
 }
 
+func TestChatGatewayReviewsGroupSourcesBeforeReturningText(t *testing.T) {
+	for _, kind := range []EventKind{EventKindGroup, EventKindPrivate} {
+		t.Run(string(kind), func(t *testing.T) {
+			cfg := DefaultBotConfig()
+			tool := &chatGatewayStubTool{name: dianaGitHubReadFileToolName, output: "仅限测试版"}
+			provider := &chatGatewayScriptProvider{handler: func(ctx context.Context, index int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				switch index {
+				case 0:
+					return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "a", Name: tool.name, Arguments: map[string]any{}}}}, nil
+				case 1:
+					return &llm.GenerateResponse{Text: "正式版也能用"}, nil
+				case 2:
+					if !llm.HiddenOutput(ctx) || len(req.Tools) != 0 || !requestMessagesContain(req.Messages, "仅限测试版") {
+						t.Fatal("复核应为不带工具的隐藏请求，并包含实际读取的内容")
+					}
+					return &llm.GenerateResponse{Text: `{"unsupported":["正式版也能用"]}`}, nil
+				case 3:
+					return &llm.GenerateResponse{Text: "目前仅限测试版"}, nil
+				default:
+					t.Fatal("重复复核")
+					return nil, nil
+				}
+			}}
+			rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			e := MessageEvent{Kind: kind, UserID: "21", MessageID: "22", ToMe: true}
+			if kind == EventKindGroup {
+				e.GroupID = "23"
+			}
+			ctx, _ := withTranscriptUndo(context.Background())
+			reply, err := rt.generateReply(ctx, cfg, e, RelationshipPolicy{}, []llm.Message{
+				{Role: llm.RoleUser, Content: "哪些版本能用", Priority: llm.MessagePriorityCurrent},
+			}, agent.NewToolRegistry(tool))
+			want, calls := "正式版也能用", 2
+			if kind == EventKindGroup {
+				want, calls = "目前仅限测试版", 4
+			}
+			if err != nil || reply != want || len(provider.calls) != calls || tool.called != 1 {
+				t.Fatalf("reply=%q calls=%d tool=%d err=%v", reply, len(provider.calls), tool.called, err)
+			}
+		})
+	}
+}
+
 func TestChatGatewayCallsNativeToolDirectly(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
@@ -927,7 +970,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		}
 		// 分条跟着平台写在 <platform>；不加客服式结尾是说话习惯，在人设里（movedPersonaHabits）。
 		platform := head[strings.Index(head, "<platform>"):]
-		if !strings.Contains(platform, "一行一句话") || strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "一行一句话") {
+		if strings.Contains(platform, "不超过 30 字") || strings.Contains(platform, "一行一句话") || !strings.Contains(platform, "闲聊换行会分条发送。") || strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "闲聊换行会分条发送。") {
 			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
 		if !strings.Contains(rules, "<at name='昵称'>USER_ID</at>") || !strings.Contains(rules, "旁观者") {

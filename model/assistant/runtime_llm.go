@@ -1296,8 +1296,8 @@ var (
 		Key:     "reply.note.captioned_image",
 		Group:   PromptGroupReplyRules,
 		Title:   "当前消息注解 · 图片配文",
-		Usage:   "同一条消息里有文字和普通图片时，提醒模型结合截图里的细节理解配文。",
-		Default: "如果截图里的内容能解释配文，就挑一个相关的具体细节接话，别只泛泛附和或追问图里已经说清的事。",
+		Usage:   "图文消息先回应配文，图片只补充相关依据。",
+		Default: "先回应配文里的问题或看法。图中细节只用来解释你的回答，别另挑话题。",
 	})
 	promptNoteLongImageSpec = registerPrompt(PromptSpec{
 		Key:     "reply.note.long_image",

@@ -70,7 +70,7 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 	if !ok {
 		return nil
 	}
-	query := earlierRecallQuery(event, queryText, history)
+	query := earlierRecallQuery(event, queryText, history, cfg)
 	if query == "" {
 		return nil
 	}
@@ -113,34 +113,30 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 	r.mu.RLock()
 	timeline, _ := r.messageStore.(MessageTimelineStore)
 	r.mu.RUnlock()
-	return earlierRecallWithNeighbors(ctx, timeline, session, anchors, through)
+	return earlierRecallWithNeighbors(ctx, timeline, session, anchors, through, current, query)
 }
 
 // earlierRecallQuery 是拿去查的文本：当前这条（带引用），前面接上同一个人刚连发的几条。
-func earlierRecallQuery(event MessageEvent, queryText string, history []MessageEvent) string {
+func earlierRecallQuery(event MessageEvent, queryText string, history []MessageEvent, configs ...BotConfig) string {
 	if isPokeHistoryEvent(event) {
 		return ""
 	}
 	var parts []string
-	sender := strings.TrimSpace(event.UserID)
-	if sender != "" && event.Time > 0 {
-		earliest := event.Time - int64(earlierRecallBurstWindow/time.Second)
-		for index := len(history) - 1; index >= 0 && len(parts) < earlierRecallBurstMax; index-- {
-			item := history[index]
-			if item.Time > 0 && item.Time < earliest {
-				break
-			}
-			if item.Outbound || isPokeHistoryEvent(item) || strings.TrimSpace(item.UserID) != sender || item.MessageID == event.MessageID {
+	// 引用已明确了指代。其余情况只接上这一轮尚未回复的连续发言。
+	if event.Quoted == nil && strings.TrimSpace(event.UserID) != "" && event.Time > 0 {
+		earlier := event.carryOver
+		if !event.carryOverSet {
+			earlier = pendingEarlierMessages(history, event, earlierRecallBurstMax, configs...)
+		}
+		for _, item := range earlier[max(0, len(earlier)-earlierRecallBurstMax):] {
+			if item.Time <= 0 || item.Time > event.Time || event.Time-item.Time > int64(earlierRecallBurstWindow/time.Second) || item.MessageThreadID != event.MessageThreadID {
+				parts = nil
 				continue
 			}
-			if text := strings.TrimSpace(historyPlainText(item)); text != "" {
+			if text := strings.TrimSpace(memoryRetrievalText(item, historyPlainText(item))); text != "" {
 				parts = append(parts, text)
 			}
 		}
-	}
-	// 收集时是倒序，翻回时间顺序。
-	for left, right := 0, len(parts)-1; left < right; left, right = left+1, right-1 {
-		parts[left], parts[right] = parts[right], parts[left]
 	}
 	if current := strings.TrimSpace(memoryRetrievalText(event, queryText)); current != "" {
 		parts = append(parts, current)
@@ -192,7 +188,7 @@ func earlierRecallHasContent(event MessageEvent) bool {
 
 // earlierRecallWithNeighbors 给每处命中带上前后几条，去重后按时间排好。拿不到时间线
 // 时只放命中本身。through 之后的是最近消息窗口里的，不重复带。
-func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineStore, session string, anchors []MessageVectorHit, through int64) []MessageEvent {
+func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineStore, session string, anchors []MessageVectorHit, through, current int64, query string) []MessageEvent {
 	seen := map[string]bool{}
 	var out []MessageEvent
 	add := func(item MessageEvent) {
@@ -203,6 +199,7 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 		seen[key] = true
 		out = append(out, item)
 	}
+	terms := analyzeStructuredMemoryQuery(earlierRecallNoisePattern.ReplaceAllString(query, " "))
 	span := int64(earlierRecallNeighborSpan / time.Second)
 	for _, anchor := range anchors {
 		var around []MessageEvent
@@ -219,13 +216,18 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 				break
 			}
 		}
-		if position < 0 {
-			add(anchor.Event)
+		block := []MessageEvent{anchor.Event}
+		if position >= 0 {
+			start := max(0, position-earlierRecallNeighbors)
+			end := min(len(around), position+earlierRecallNeighbors+1)
+			block = around[start:end]
+		}
+		// 隔日的向量近邻容易只撞上说话习惯。按片段核对话题，允许关键词在
+		// 相邻消息中；当天的语义续接和没有可比词的短句仍按向量判断。
+		if current-anchor.Event.Time > int64(24*time.Hour/time.Second) && terms.hasWord && !earlierRecallSharesTerm(terms, block) {
 			continue
 		}
-		start := max(0, position-earlierRecallNeighbors)
-		end := min(len(around), position+earlierRecallNeighbors+1)
-		for _, item := range around[start:end] {
+		for _, item := range block {
 			add(item)
 		}
 	}
@@ -234,6 +236,19 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 		out = out[len(out)-earlierRecallMaxLines:]
 	}
 	return out
+}
+
+func earlierRecallSharesTerm(query structuredMemoryQueryAnalysis, block []MessageEvent) bool {
+	for _, event := range block {
+		text := earlierRecallNoisePattern.ReplaceAllString(historyPlainText(event), " ")
+		text = memoryRetrievalMarkerPattern.ReplaceAllString(text, " ")
+		for term := range structuredMemoryMatchedTerms(text, query.terms) {
+			if !structuredMemorySingleRuneTerm(term) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // renderEarlierHistoryRecall 把召回的原话写成和最近消息同样格式的行。每条消息都在身份

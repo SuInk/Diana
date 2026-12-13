@@ -538,8 +538,9 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 	c := "[12-10 09:33:30 #e3] 甲（50001）: 吊不进去"
 	rounds := [][]llm.Message{
 		{recall(a, b)},
-		{recall(a, b, c)},
+		{recall(a, b), recall(b, c)},
 		{recall(b, c)},
+		nil,
 	}
 	var state *transcriptTurn
 	var got []string
@@ -548,6 +549,14 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 		messages = append(messages, extra...)
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[12-10 16:5" + string(rune('0'+index)) + ":00 #c" + string(rune('0'+index)) + "] 甲（50001）: 扛上来了", Priority: llm.MessagePriorityCurrent})
 		build := buildTranscriptContext(messages, transcriptOwnLine, state, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
+		for _, message := range build.messages[:len(build.messages)-1] {
+			if strings.Contains(message.Content, earlierRecallPromptPrefix) {
+				t.Fatal("旧召回不应随历史带入下一轮")
+			}
+		}
+		if build.turn.ids["e1"] || build.turn.ids["e2"] {
+			t.Fatal("召回消息不能标记为会话常驻")
+		}
 		got = append(got, build.messages[len(build.messages)-1].Content)
 		build.turn.setReply("好")
 		state = &build.turn
@@ -555,11 +564,11 @@ func TestBuildTranscriptContextDedupesEarlierRecallByMessage(t *testing.T) {
 	if !strings.Contains(got[0], a) || !strings.Contains(got[0], b) {
 		t.Fatalf("first round should carry the whole recall:\n%s", got[0])
 	}
-	if strings.Contains(got[1], "#e1") || strings.Contains(got[1], "#e2") || !strings.Contains(got[1], c) {
-		t.Fatalf("second round should only add the new message:\n%s", got[1])
+	if !strings.Contains(got[1], a) || strings.Count(got[1], b) != 1 || !strings.Contains(got[1], c) {
+		t.Fatalf("同轮重复片段应合并：%s", got[1])
 	}
-	if strings.Contains(got[2], "earlier_messages") {
-		t.Fatalf("third round has nothing new and should skip the block:\n%s", got[2])
+	if strings.Contains(got[2], a) || !strings.Contains(got[2], b) || !strings.Contains(got[2], c) || strings.Contains(got[3], "earlier_messages") {
+		t.Fatalf("只保留当前重新命中的片段：%v", got)
 	}
 }
 
@@ -730,5 +739,68 @@ func TestTranscriptDropsReplacedEntityIndex(t *testing.T) {
 		if text != "" && !strings.Contains(next.messages[0].Content, text) {
 			t.Fatal(next.messages)
 		}
+	}
+}
+
+func TestTranscriptCompactsRepeatedDescriptionsButKeepsTurns(t *testing.T) {
+	const desc = "一只橘猫趴在窗台打瞌睡，旁边的花盆里开着花"
+	line := func(id string) string {
+		return "[12-12 11:00:00 #" + id + "] 甲: <sticker message_id=" + id + ">" + desc + "</sticker>"
+	}
+	data := llm.Message{Role: llm.RoleUser, Content: "常驻资料原文", ContextGroup: transcriptStableGroup}
+	hint := llm.Message{Role: llm.RoleSystem, Content: "提示原文", TrailingSystem: true}
+	messages := []llm.Message{data, data, hint, hint,
+		{Role: llm.RoleUser, SourceKey: "a", Content: line("a")},
+		{Role: llm.RoleUser, SourceKey: "b", Content: line("b")},
+		{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: line("c")}}
+	build := buildTranscriptContext(messages, transcriptOwnLine, nil, 40, transcriptRoundsBudget)
+	got := build.messages[len(build.messages)-1].Content
+	if !strings.Contains(got, line("a")) || !strings.Contains(got, "<sticker message_id=b>描述同 #a</sticker>") || !strings.Contains(got, line("c")) || strings.Count(got, "提示原文") != 1 || strings.Count(build.messages[0].Content, "常驻资料原文") != 1 {
+		t.Fatal(build.messages)
+	}
+	fresh := buildTranscriptContext(messages, transcriptOwnLine, nil, 2, transcriptRoundsBudget)
+	if !strings.Contains(fresh.messages[len(fresh.messages)-1].Content, line("b")) {
+		t.Fatal("first visible description must survive window trimming")
+	}
+}
+
+func TestTranscriptSpeakerAndCarryHintsExpireAfterTurn(t *testing.T) {
+	first := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleSystem, TrailingSystem: true, Content: speakerIdentityLine("管理员")},
+		{Role: llm.RoleSystem, TrailingSystem: true, Content: "<burst_carry>上句没回</burst_carry>"},
+		{Role: llm.RoleUser, Content: "甲之前的话", Priority: llm.MessagePriorityCurrent},
+	}, transcriptOwnLine, nil, 40, transcriptRoundsBudget)
+	if text := first.messages[1].Content; !strings.Contains(text, "管理员") || !strings.Contains(text, "上句没回") {
+		t.Fatal(text)
+	}
+	first.turn.setReply("收到了")
+	second := buildTranscriptContext([]llm.Message{
+		{Role: llm.RoleSystem, Content: "人设"},
+		{Role: llm.RoleUser, Content: "乙的新话", Priority: llm.MessagePriorityCurrent},
+	}, transcriptOwnLine, &first.turn, 40, transcriptRoundsBudget)
+	if len(second.messages) != 4 || !strings.Contains(second.messages[1].Content, "甲之前的话") {
+		t.Fatal(second.messages)
+	}
+	for _, msg := range second.messages {
+		if strings.Contains(msg.Content, "管理员") || strings.Contains(msg.Content, "上句没回") {
+			t.Fatal(msg.Content)
+		}
+	}
+}
+
+func TestTranscriptGroupPauseDropsCachedRounds(t *testing.T) {
+	cfg := DefaultBotConfig()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	e := semanticTestEvent(200, "first", "上个话题")
+	key := replySessionKey(e)
+	prev := oneRound("旧消息", "旧回复")
+	prev.latest = e.Time
+	r.transcriptTurns.putUndoable(nil, key, 0, prev)
+	e.Time += groupChatPauseSeconds
+	e.MessageID = "next"
+	b := r.transcriptContext(key, e, cfg, []llm.Message{{Role: llm.RoleUser, Content: "新消息", Priority: llm.MessagePriorityCurrent}})
+	if len(b.turn.rounds) != 1 || len(b.messages) != 1 || !strings.Contains(b.messages[0].Content, "新消息") {
+		t.Fatal(b.messages)
 	}
 }

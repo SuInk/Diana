@@ -302,8 +302,11 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// formatRejected 是格式退回（纯文本没走 send、空 send）的预算，一轮一次。
 	formatRejected := false
 	lookupRetried := false
-	// detailReviewed 保证联网收尾的细节复核只跑一次，见 reviewUnsupportedDetails。
+	// 补查后若被要求改写，最后再核对一次，避免改写又编出新细节。
 	detailReviewed := false
+	needsEvidence := false
+	verifyRewrite := false
+	requestSearch := false
 	lastToolSignature := ""
 	imageTaskQueued := false
 	nativeProtocol := false
@@ -427,12 +430,25 @@ run:
 		// calling 的供应商仍可使用兼容的 JSON 动作协议。
 		if req.Interjections != nil {
 			taken := req.Interjections.Take()
+			if len(taken) > 0 {
+				needsEvidence = false
+				verifyRewrite = false
+				detailReviewed = false
+				requestSearch = false
+			}
 			messages = append(messages, taken...)
 		}
 		definitions := r.turnDefinitions(imageTaskQueued)
 		markLoopCacheBreakpoint(messages, stableCacheIndex)
 		modelStartedAt := time.Now()
-		planningRequest, prepareErr := hooks.prepare(planningCtx, llm.GenerateRequest{Messages: withToolResultReminder(messages, r.toolResultReminder(steps), req.Directed), Tools: definitions})
+		plan := llm.GenerateRequest{Messages: withToolResultReminder(messages, r.toolResultReminder(steps), req.Directed), Tools: definitions}
+		lookupOnly := requestSearch
+		requestSearch = false
+		if lookupOnly && !r.prepareLookup(&plan, messages) {
+			cancel()
+			return finish(unverifiedReply, "plain_text")
+		}
+		planningRequest, prepareErr := hooks.prepare(planningCtx, plan)
 		if prepareErr != nil {
 			cancel()
 			return fail(prepareErr)
@@ -491,6 +507,9 @@ run:
 			interjectionRedos++
 			continue
 		}
+		if lookupOnly && !r.isWebLookup(resp.ToolCalls) {
+			return finish(unverifiedReply, "plain_text")
+		}
 		var action llmAction
 		nativeToolCall := len(resp.ToolCalls) > 0
 		var nativeCall llm.ToolCall
@@ -539,6 +558,71 @@ run:
 			emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "只说要查询，未调用工具")
 			messages = appendFinishFeedback(messages, resp, lastText, pendingLookupFeedback)
 			continue
+		}
+		// 已经判为缺证据的草稿，不能只换个说法当作核实过。新的补充消息可改变问题。
+		// 纯文本和 send 共用证据核对。放在纯文本快速返回之前，
+		// 不把静默、工具中途消息或空正文送审。
+		reviewPlain := plainReply && (req.Directed || req.Proactive)
+		if r.cfg.ResearchDetailReview && !detailReviewed && action.Action == "final" &&
+			!action.Silent && action.Content != "" && (needsEvidence || len(steps) > 0 || reviewPlain) {
+			var verdict detailReview
+			sources := researchSteps(steps)
+			if needsEvidence && len(sources) == 0 {
+				return finish(unverifiedReply, "plain_text")
+			}
+			// 翻过群聊只能帮助理解语境，不能当作外部事实的出处。
+			// 不把历史工具查回的成员信息转交给复核模型。
+			direct := reviewPlain && len(sources) == 0 && !slices.ContainsFunc(steps, func(s Step) bool {
+				return s.Tool != "chat_history" && s.Tool != webSearchToolName && s.Tool != browserRenderToolName
+			})
+			if len(sources) > 0 || direct {
+				detailReviewed = true
+				verdict = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)
+			}
+			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
+				interjectionRedos++
+				continue
+			}
+			// 首次复核不可用时保护可联网的群聊。补查后只允许改写一次，不能反复带着新猜测重试。
+			failedRewrite := verifyRewrite && (verdict.unavailable || verdict.unsupported != "" || verdict.needsSearch)
+			if _, canSearch := r.registry.Get(webSearchToolName); failedRewrite || (verdict.unavailable && direct && canSearch) {
+				if req.Proactive && !req.Directed {
+					return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: "回复缺乏可核实依据"}, "silent")
+				}
+				return finish(unverifiedReply, "plain_text")
+			}
+			// 只有搜索候选时，复核缺失不等于已经核对过正文。
+			if verdict.unavailable && len(sources) > 0 && !slices.ContainsFunc(sources, func(s Step) bool {
+				return s.Tool != webSearchToolName
+			}) {
+				return finish(unverifiedReply, "plain_text")
+			}
+			if verdict.unsupported != "" || verdict.needsSearch {
+				// 尚无外部资料的群聊回复允许澄清。查到资料则按证据改写。
+				if direct && verdict.clarification != "" {
+					return finish(verdict.clarification, "plain_text")
+				}
+				protocolRepairs++
+				emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "收尾含未核实的细节")
+				if direct {
+					// 未发出的推测不要作为 assistant 历史回显，否则模型会把它当成已经说过的事实。
+					needsEvidence = true
+					requestSearch = verdict.needsSearch
+					detailReviewed = false
+					messages = append(messages, llm.Message{Role: llm.RoleUser, Content: directReviewFeedback, Transient: true})
+				} else {
+					if needsEvidence {
+						verifyRewrite = true
+						detailReviewed = false
+					}
+					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(verdict.unsupported, r.researchToolNames()))
+				}
+				if protocolRepairs >= r.cfg.ProtocolRepairLimit {
+					finishReason = "protocol_repair_exhausted"
+					break
+				}
+				continue
+			}
 		}
 		if plainReply {
 			return finish(action.Content, "plain_text")
@@ -758,19 +842,6 @@ run:
 				// 空收尾可校验——那几项校验的对象都是「要发出去的那句话」。
 				return finishSilent(action, "silent")
 			}
-			if r.cfg.ResearchDetailReview && !detailReviewed && researchedThisRun(steps) {
-				detailReviewed = true
-				if unsupported := r.reviewUnsupportedDetails(ctx, messages, action.Content, steps); unsupported != "" {
-					protocolRepairs++
-					emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "联网收尾含工具结果未覆盖的细节")
-					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(unsupported, r.researchToolNames()))
-					if protocolRepairs >= r.cfg.ProtocolRepairLimit {
-						finishReason = "protocol_repair_exhausted"
-						break
-					}
-					continue
-				}
-			}
 			// 空收尾是协议错误：既没有 content，工具调用之外也没有正文。直接按
 			// final 结束会让下游把空回复兜底成无意义文案发出去，必须让模型重试。
 			// 图片任务 pending 的空收尾除外——运行时会用图片开场白兜底。
@@ -786,8 +857,7 @@ run:
 				}
 				continue
 			}
-			// 上面的联网细节复核可能耗时几秒，期间别的来源（同群前一轮定稿的回复）可能刚到：
-			// 收尾前再看一眼，有就带着它重做这一步。
+			// 收尾钩子执行期间也可能收到补充。
 			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
 				interjectionRedos++
 				continue

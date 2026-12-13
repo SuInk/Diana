@@ -16,11 +16,9 @@ import (
 // BoxCommandDescription 是 run_command 在 work box 里的说明，对所有人同一份。工具目录里
 // 只放得下开头一百来字，所以「当前目录就是工作区、存的文件就在这里」写在最前面：模型
 // 常在同一段脚本里先存附件再跑命令，还没看到保存结果就要写路径。
-const BoxCommandDescription = `在本会话的工作区目录里用 bash 运行命令（工作区容器，Linux，可联网）；files(action=save)、write 存的文件就在这里，路径写相对路径（如 downloads/a.mp4）。` +
-	`分析公开仓库的整体实现、跨文件搜索或改代码时，优先用 git clone --depth 1 克隆到工作区新目录，再用 rg 查本地文件。勿覆盖已有改动、传入凭据、克隆私有仓库或运行未经审查的仓库脚本。curl 下载、rg/grep 检索、python3/node 跑脚本、ffmpeg/imagemagick 处理文件都在这里做；Python 临时依赖直接用 uv run --no-project --with <包名> python（如 gmpy2、numpy、pillow），项目用 uv add / uv run，独立 CLI 用 uvx。` +
-	`遇到大数计算、代码验证、给公开仓库打补丁（git format-patch）或处理文件，直接动手跑并把产物路径交给 send_file、render_media 交付实际文件，别把几百行刷进正文；给人看、要复制的文本产物写成 .md、正文放进 Markdown 代码块，不必是 .txt。` +
-	`目录持久保存但有大小上限（结果里的 cwd），别的会话看不到；pip/npm/uv/pixi 装的包落在 .home；系统目录只读、没有 root，apt 用不了，gcc、make 这类系统工具用 pixi global install 装。` +
-	`容器连不到本机和内网，只能访问公网；里面没有任何凭据。不用于网页搜索、计时、提醒和后台驻留，这些有专用工具；job 脚本轮询外部状态时，两次查询之间用 sleep 等待是例外。`
+const BoxCommandDescription = `会话专属 Linux 容器 bash，只通公网，无凭据、root 或 apt。cwd 持久且限容量，files(action=save) 和 write 共用相对路径。系统只读，依赖装在 .home，系统工具用 pixi global install，临时 Python 包用 uv run --no-project --with 包名 python，项目用 uv add/uv run，CLI 用 uvx。
+公开仓库跨文件分析或修改优先 git clone --depth 1 到新目录再 rg。勿覆盖已有改动、传凭据、克隆私库或运行未审脚本。可用 curl、python3、node、ffmpeg、imagemagick。计算、验证、打补丁和处理文件直接执行，产物交 send_file/render_media，长文本存 .md，代码用围栏。
+不用来搜网页、计时、提醒或后台驻留；job 轮询外部状态可用 sleep 等待。`
 
 // BoxCommandSchema 是 run_command 的参数，照 Pi bash：command + timeout（秒）。
 func BoxCommandSchema() map[string]any {

@@ -344,7 +344,9 @@ func optionalChatIn(event MessageEvent, cfg BotConfig, supplements []proactiveRe
 }
 
 const chatInTurnStatus = `<chat_in>
-群里大家互相接话，你也可以搭一句。按时间读图和连发，先弄清他们在讨论什么。有人拿实际结果回应前面的说法时，想想这个结果对那句话意味着什么。要吐槽就贴着眼前这件事说，点到就收，别另外编个场景打比方。分清事实和猜测。只有复述、泛夸或硬凑的梗就用 <silent reason="..."/>。直接问你的正常答。
+并非每一条消息都需要回复。这轮是你在旁听，先按时间看图和连发，弄清谁在跟谁说话。
+别人之间的问答、截图里的题目，留给他们。你刚说过而大家没接你的话，也别追着补。只有复述、泛夸或硬凑的梗就用 <silent reason="..."/>。
+真想插一句，就抓住眼前一个细节，说一句自己的反应。有人拿实际结果回应前面的说法时，留意两者的反差。直接问你的正常答。
 </chat_in>`
 
 // turnCarryOverNote 仅在同人连发未回或对方刚在和别人对话时给出承接提醒，不再逐轮下发引用/@ 教学块。
@@ -398,16 +400,12 @@ func pendingEarlierMessagesPrompt(cfg BotConfig, event MessageEvent, history []M
 	default:
 		builder.WriteString("发送者刚连发了多条消息,前面的" + strings.Join(quoted, "、") + "你都还没有回复。")
 	}
-	if len(earlier) == 1 {
+	if event.Kind != EventKindPrivate {
+		builder.WriteString("先看引用和对话对象，判断前面的消息和当前这条是否相关。同一话题的补充、发给你的问题合在一条里回。指代不明或跟别人聊的只当背景，不要替对方补全意思或纠正猜测。")
+	} else if len(earlier) == 1 {
 		builder.WriteString("这一轮把它们一起接住:先明确回应那一条,再回应当前这条,别让对方觉得前一条被跳过。")
-		if event.Kind != EventKindPrivate {
-			builder.WriteString("如果那一条明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
-		}
 	} else {
 		builder.WriteString("这一轮只发一份回复,把它们一起接住:前面几条和当前这条合起来理解,别让对方觉得有哪条被跳过。")
-		if event.Kind != EventKindPrivate {
-			builder.WriteString("其中明显是在跟别人聊、不是对你说的,只当背景理解,不用专门回应。")
-		}
 	}
 	return builder.String()
 }

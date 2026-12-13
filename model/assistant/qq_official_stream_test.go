@@ -353,3 +353,53 @@ func TestTelegramDraftRendersLayoutMarkersAsLineBreaks(t *testing.T) {
 		t.Fatalf("draft calls = %#v", calls)
 	}
 }
+
+func TestQQReplyDraftSplitRulesFollowSavedConfig(t *testing.T) {
+	first, second := "我想……还是先睡一觉", "醒了再看看情况吧"
+	for _, tc := range []struct {
+		name, sep string
+		rules     []string
+		count     int
+	}{
+		{"自然换行", "\n", defaultReplySplitRules(), 2},
+		{"句中停顿", "……", defaultReplySplitRules(), 1},
+		{"自定义分隔", "//", []string{"//"}, 2},
+		{"清空规则", "//", []string{}, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newQQStreamFakeAPI(t)
+			channel := api.channel()
+			runtime := &Runtime{channel: channel}
+			event := MessageEvent{Platform: PlatformQQOfficial, Kind: EventKindPrivate, UserID: "U2345", MessageID: "in1"}
+			cfg := BotConfig{Platform: PlatformQQOfficial, ReplySafetyPrivateEnabled: boolPointer(false), BotReplyLoopDetectionEnabled: boolPointer(false), ReplyLineSplitEnabled: boolPointer(true), ReplySplitRules: tc.rules}.WithDefaults()
+			draft := runtime.replyDraft(event, cfg)
+			if draft == nil {
+				t.Fatal("missing draft")
+			}
+			ctx := t.Context()
+			full := first + tc.sep + second
+			for _, text := range []string{first, first + tc.sep, first + tc.sep + "醒了", full} {
+				draft.ObserveTextDelta(ctx, text)
+			}
+			chunks := splitEventChatReply(full, cfg, event)
+			if len(chunks) != tc.count || strings.Join(chunks, "") != map[int]string{1: full, 2: first + second}[tc.count] {
+				t.Fatalf("chunks: %q", chunks)
+			}
+			for _, text := range chunks {
+				if _, err := channel.SendWithResult(ctx, OutgoingMessage{UserID: event.UserID, PassiveReplyMessageID: event.MessageID, Text: text}); err != nil {
+					t.Fatal(err)
+				}
+			}
+			runtime.abandonReplyStream(ctx, event)
+			var done []string
+			for _, f := range api.frames {
+				if f["input_state"] == float64(qqStreamStateDone) {
+					done = append(done, f["content_raw"].(string))
+				}
+			}
+			if len(api.deletes)+len(api.messages) != 0 || len(done) != len(chunks) || strings.Join(done, "|") != strings.Join(chunks, "|") {
+				t.Fatalf("done=%q frames=%v deletes=%v messages=%v", done, api.frames, api.deletes, api.messages)
+			}
+		})
+	}
+}

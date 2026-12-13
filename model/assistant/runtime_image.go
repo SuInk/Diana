@@ -232,6 +232,18 @@ func recentHistoryImageIndexes(history []MessageEvent, currentMessageID, senderI
 	return selected
 }
 
+// 原图模式还会直接从当轮消息及其引用加载图片，加载失败时当前轮会在请求前返回错误。
+// 描述模式不保证附图，不能把仅有来源地址的图片当成模型已经看到了。
+func replyImageSources(ctx context.Context, event MessageEvent, loaded, extra []string) []string {
+	urls := appendUniqueStrings(loaded, extra...)
+	if imageTextModeFromContext(ctx) == nil {
+		for _, source := range currentImageSources(event, nil) {
+			urls = appendUniqueStrings(urls, source.url)
+		}
+	}
+	return urls
+}
+
 // sourceImagesAllAttached 判断某个引用来源的图片是否都已经以原图形式附给模型。
 // 取不到 URL 的分片按「没附上」处理，宁可多给一句摘要，也不要让模型对着空手猜。
 func sourceImagesAllAttached(source MessageEvent, attached map[string]bool) bool {

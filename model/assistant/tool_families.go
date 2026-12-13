@@ -176,12 +176,12 @@ func assistantSearchToolFamily() agent.ToolFamily {
 			{
 				Action:  "chat",
 				Tool:    dianaChatHistoryToolName,
-				Summary: "翻聊天记录：陌生人名、外号、梗或以前聊过的事拿不准先用 query 查，别凭读音或印象猜（结果附相关记忆、画像、笔记本）；按消息 ID 翻前后文 around、时间窗筛选或统计群发言；主人可用 sessions 列出会话，指定 profile_id 读取其他机器人的记录",
+				Summary: "群聊人名、外号、梗或旧事先用 query 查，附相关记忆、画像、笔记；around 查前后文，支持时间窗和统计。主人可用 sessions 列会话、profile_id 跨机器人查。",
 			},
 			{
 				Action:  "image",
 				Tool:    dianaImageSearchToolName,
-				Summary: "自动通用识图与溯源（App/商品/地标/人物/梗图/番剧/画师）；看不懂或不知出处的图先用这个，别把截图里的界面碎字拿去 web 搜",
+				Summary: "看不懂图或要查出处时先识图溯源，别用界面碎字搜 web",
 			},
 		},
 		// 老对话和 codemode 脚本里的 search.read、search.recall 仍然可用。

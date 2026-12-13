@@ -8,6 +8,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/SuInk/diana/model/llm"
 )
@@ -71,19 +72,286 @@ func TestResearchDetailReviewPassesSupportedOrUnresearchedDrafts(t *testing.T) {
 	}
 }
 
+func TestPlainTextResearchReview(t *testing.T) {
+	for _, tc := range []struct {
+		name, verdict, want string
+		rewrite             bool
+	}{
+		{"unsupported", `{"unsupported":["所有地区"]}`, "目前只看到三个城市试点", true},
+		{"supported", `{"unsupported":[]}`, "所有地区都已开放", false},
+		{"malformed", "invalid", unverifiedReply, false},
+		{"missing", "{}", unverifiedReply, false},
+		{"empty", "", unverifiedReply, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &recordingSearchTool{output: `{"results":[{"title":"试点通知","snippet":"本月仅在三个城市试点"}]}`}
+			client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+				{ToolCalls: []llm.ToolCall{{ID: "t1", Name: WebSearchToolName, Arguments: map[string]any{"query": "范围"}}}},
+				{Text: "所有地区都已开放"},
+				{Text: tc.verdict},
+				{Text: "目前只看到三个城市试点"},
+			}}
+			r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(tool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := r.Run(context.Background(), Request{Messages: []llm.Message{
+				{Role: llm.RoleUser, Content: "# 最近消息\n...\n\n# 最后消息\n开放范围呢\n\n# 记忆与背景\n不相干的记忆"},
+				{Role: llm.RoleUser, Content: "旁听提示", Transient: true},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, count := tc.want, 3
+			if tc.rewrite {
+				count = 4
+			}
+			if resp.Text != want || len(client.requests) != count || tool.calls != 1 {
+				t.Fatalf("text=%q calls=%d tools=%d", resp.Text, len(client.requests), tool.calls)
+			}
+			check := requestContent(client.requests[2])
+			if !strings.Contains(check, "开放范围呢") || !strings.Contains(check, "三个城市") || strings.Contains(check, "不相干的记忆") || strings.Contains(check, "旁听提示") {
+				t.Fatalf("unexpected review context: %s", check)
+			}
+			if tc.rewrite && !strings.Contains(requestContent(client.requests[3]), "找不到原文：所有地区") {
+				t.Fatal("missing feedback")
+			}
+		})
+	}
+}
+
+func TestDirectDraftReview(t *testing.T) {
+	const draft = "当然得先去窗口登记，所有地区都必须在三天内完成这一步"
+	for _, tc := range []struct {
+		name, question, draft string
+		directed, rewrite     bool
+	}{
+		{"advice", "我该怎么办", draft, true, true},
+		{"shortExplanation", "续费怎么算", "得补差价，优惠已结束", true, true},
+		{"punctuation", "好久不见", "你来啦！！", true, false},
+		{"ambient", "我该怎么办", draft, false, false},
+		{"chat", "好久不见", "你来啦", true, false},
+		{"decorated", "好久不见", "<message>好久不见</message><sticker>s_abcde</sticker>", true, false},
+		{"mentions", "提醒大家", "[CQ:at,qq=u_test] [CQ:at,qq=u_peer] 看一下", true, false},
+		{"quote", "没懂\n<quoted_message>刚才的说法</quoted_message>", "怎么啦", true, true},
+		{"oldQuote", "在吗\n\n# 记忆与背景\n<quoted_message>别的事</quoted_message>", "在啊", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+				{Text: tc.draft}, {Text: `{"unsupported":["未经核实"]}`}, {Text: "改写"},
+			}}
+			r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true}, NewToolRegistry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := r.Run(context.Background(), Request{Directed: tc.directed, Messages: []llm.Message{
+				{Role: llm.RoleUser, Content: "# 最近消息\n<quoted_message>旧引用</quoted_message>\n\n# 最后消息\n" + tc.question},
+				{Role: llm.RoleUser, Content: "状态", Transient: true},
+			}})
+			want, count := tc.draft, 1
+			if tc.rewrite {
+				want, count = unverifiedReply, 3
+				if len(client.requests) == count && strings.Contains(requestContent(client.requests[2]), tc.draft) {
+					t.Fatal("不应把未发送的答案当成上文")
+				}
+			}
+			if err != nil || len(client.requests) != count || resp.Text != want {
+				t.Fatalf("resp=%v requests=%d err=%v", resp, len(client.requests), err)
+			}
+		})
+	}
+}
+
+func TestDirectReviewClarificationIsPlainTextOnly(t *testing.T) {
+	for _, tc := range []struct {
+		verdict string
+		want    string
+	}{
+		{`{"unsupported":["一定要续费"],"clarification":"你用的哪个方案？"}`, "你用的哪个方案？"},
+		{`{"unsupported":["一定要续费"],"clarification":"<silent/>"}`, unverifiedReply},
+		{`{"unsupported":["一定要续费"],"clarification":"看看 u_12345"}`, unverifiedReply},
+		{`{"unsupported":[],"clarification":"多余的追问"}`, "一定要续费，所有地区都涨价了"},
+	} {
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+			{Text: "一定要续费，所有地区都涨价了"}, {Text: tc.verdict}, {Text: "重新核实"},
+		}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true}, NewToolRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "能继续用吗"}}})
+		if err != nil || resp.Text != tc.want || (tc.want != unverifiedReply && len(client.requests) != 2) {
+			t.Fatalf("verdict=%s resp=%v err=%v requests=%d", tc.verdict, resp, err, len(client.requests))
+		}
+	}
+}
+
+func TestDirectReviewDistinguishesSentHistoryFromDraft(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		previous llm.Message
+		sent     bool
+	}{
+		{"transcript", llm.Message{Role: llm.RoleAssistant, Content: "以前的回答", Priority: llm.MessagePriorityHistory}, true},
+		{"draft", llm.Message{Role: llm.RoleAssistant, Content: "以前的回答"}, false},
+		{"temporary", llm.Message{Role: llm.RoleAssistant, Content: "以前的回答", Priority: llm.MessagePriorityHistory, Transient: true}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &purposeCapturingReviewClient{}
+			r, err := NewRunner(client, Config{ResearchDetailReview: true}, NewToolRegistry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			r.reviewUnsupportedDetails(context.Background(), []llm.Message{tc.previous, {Role: llm.RoleUser, Content: "何时开放"}}, "已经开放，马上就能用", nil)
+			if len(client.requests) != 1 {
+				t.Fatalf("requests=%d", len(client.requests))
+			}
+			check := requestContent(client.requests[0])
+			if strings.Contains(check, "以前的回答") != tc.sent || strings.Contains(check, reviewPreviousReply) != tc.sent {
+				t.Fatalf("review context = %s", check)
+			}
+		})
+	}
+}
+
+func TestDirectReviewAcceptsNewEvidence(t *testing.T) {
+	tool := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"下周开始试点"}]}`}
+	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+		{Text: "已经全部开放了，可以直接用"},
+		{Text: `{"needs_search":true,"clarification":"你问的是哪天？"}`},
+		{ToolCalls: []llm.ToolCall{{ID: "s", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放时间"}}}},
+		{Text: "公告写的是下周开始试点"},
+		{Text: `{"unsupported":[]}`},
+	}}
+	r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "开放了吗"}}})
+	if err != nil || resp.Text != "公告写的是下周开始试点" || tool.calls != 1 || len(client.requests) != 5 {
+		t.Fatalf("resp=%v err=%v tools=%d requests=%d", resp, err, tool.calls, len(client.requests))
+	}
+	if !strings.Contains(requestContent(client.requests[1]), "needs_search") || !strings.Contains(requestContent(client.requests[4]), "下周开始试点") {
+		t.Fatal("补查前应判断是否需要搜索，补查后应按实际材料核对")
+	}
+	lookup := client.requests[2]
+	if lookup.ToolChoice != "" || len(lookup.Tools) != 1 || lookup.Tools[0].Name != WebSearchToolName ||
+		!strings.Contains(requestContent(lookup), "开放了吗") || strings.Contains(requestContent(lookup), "全部开放") {
+		t.Fatal("补查应只提供网页检索和原问题，不强制 tool_choice 或重复草稿")
+	}
+}
+
+func TestDirectReviewHistoryIsNotExternalEvidence(t *testing.T) {
+	history := &familyTestTool{name: "chat_history", schema: toolObjectSchema([]string{"query"}, map[string]any{"query": toolStringParam("关键词")})}
+	web := &recordingSearchTool{output: `{"results":[{"title":"文档","snippet":"面向试用用户"}]}`}
+	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+		{ToolCalls: []llm.ToolCall{{ID: "h", Name: history.name, Arguments: map[string]any{"query": "试用"}}}},
+		{Text: "大家说行，那肯定都开放了"},
+		{Text: `{"needs_search":true}`},
+		{ToolCalls: []llm.ToolCall{{ID: "w", Name: WebSearchToolName, Arguments: map[string]any{"query": "试用范围"}}}},
+		{Text: "文档写的是试用用户"},
+		{Text: `{"unsupported":[]}`},
+	}}
+	r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 5}, NewToolRegistry(history, web))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "这个项目的试用有条件吗"}}})
+	if err != nil || len(history.inputs) != 1 || web.calls != 1 || len(client.requests) != 6 || resp.Text != "文档写的是试用用户" {
+		t.Fatalf("resp=%v err=%v history=%d web=%d requests=%d", resp, err, len(history.inputs), web.calls, len(client.requests))
+	}
+	if len(client.requests[3].Tools) != 1 || len(client.requests[4].Tools) != 2 || strings.Contains(requestContent(client.requests[3]), history.name) {
+		t.Fatal("补查应隔离历史工具，下一步应恢复正常工具")
+	}
+	if strings.Contains(requestContent(client.requests[2]), history.name) || strings.Contains(requestContent(client.requests[5]), history.name) {
+		t.Fatal("不应把群聊检索交给外部证据复核")
+	}
+}
+
+func TestDirectReviewEmptySearchCannotSupportReply(t *testing.T) {
+	tool := &familyTestTool{name: WebSearchToolName, schema: WebSearchInputSchema()}
+	registry := NewToolRegistry(tool)
+	registry.RegisterFamily(SearchToolFamily())
+	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+		{Text: "没问题，最新版已经支持了"},
+		{Text: `{"needs_search":true}`},
+		{ToolCalls: []llm.ToolCall{{ID: "lookup", Name: SearchFamilyName, Arguments: map[string]any{"action": "web", "query": "支持范围"}}}},
+		{Text: "我查过了，最新版支持"},
+	}}
+	r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "现在支持了吗"}}})
+	if err != nil || resp.Text != unverifiedReply || len(tool.inputs) != 1 || len(client.requests) != 4 {
+		t.Fatalf("resp=%v err=%v tools=%d requests=%d", resp, err, len(tool.inputs), len(client.requests))
+	}
+	if got := client.requests[2]; len(got.Tools) != 1 || got.Tools[0].Name != SearchFamilyName || got.ToolChoice != "" {
+		t.Fatal("合并工具只在补查步指定搜索族")
+	}
+}
+
+func TestLookupRejectsOtherActionsAndUnverifiedText(t *testing.T) {
+	for _, reply := range []*llm.GenerateResponse{
+		{Text: "我已经查到，支持了"},
+		{ToolCalls: []llm.ToolCall{
+			{ID: "a", Name: SearchFamilyName, Arguments: map[string]any{"action": "web", "query": "发布说明"}},
+			{ID: "b", Name: SearchFamilyName, Arguments: map[string]any{"action": "chat", "query": "成员"}},
+		}},
+	} {
+		web := &recordingSearchTool{}
+		history := &familyTestTool{name: "chat_history", schema: toolObjectSchema([]string{"query"}, map[string]any{"query": toolStringParam("关键词")})}
+		registry := NewToolRegistry(web, history)
+		registry.RegisterFamily(ToolFamily{Name: SearchFamilyName, Members: []ToolFamilyMember{
+			{Action: "web", Tool: WebSearchToolName}, {Action: "chat", Tool: history.name},
+		}})
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+			{Text: "我记得，最新版本支持了"}, {Text: `{"needs_search":true}`}, reply,
+		}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, registry)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "新版支持吗"}}})
+		if err != nil || resp.Text != unverifiedReply || web.calls != 0 || len(history.inputs) != 0 || len(client.requests) != 3 {
+			t.Fatalf("补查不能混入其他操作或无依据断言：%v %v", resp, err)
+		}
+	}
+}
+
+func TestResearchStepsFilterByExecutionAndSource(t *testing.T) {
+	steps := []Step{
+		{Tool: "browser_render", Skipped: true, Output: "skipped"},
+		{Tool: "read", Error: "missing", Output: "failed"},
+		{Tool: "bash", Output: `{"exit_code":1,"output":"failed"}`},
+		{Tool: "bash", Output: `{"exit_code":0,"output":" "}`},
+		{Tool: "bash", Output: `{"exit_code":0,"output":"data","cwd":"private"}`},
+		{Tool: "github_read_file", Output: "source"},
+		{Tool: "memory", Output: "private"},
+		{Tool: "send", Output: "sent"},
+		{Tool: "bash", Output: `{"output":"still running"}`},
+		{Tool: WebSearchToolName, Output: `{"status":"no_results","results":[]}`},
+	}
+	got := researchSteps(steps)
+	if len(got) != 2 || got[0].Output != "data" || got[1].Output != "source" || !strings.Contains(steps[4].Output, "cwd") {
+		t.Fatalf("sources = %#v", got)
+	}
+}
+
 func TestParseUnsupportedDetails(t *testing.T) {
 	for text, want := range map[string]string{
 		"```json\n{\"unsupported\":[\"传送花\",\" \",\"兵线对齐\"]}\n```": "传送花、兵线对齐",
 		`{"unsupported":[]}`: "",
 		"看不懂":                "",
 	} {
-		if got := parseUnsupportedDetails(text); got != want {
+		if got := parseUnsupportedDetails(text).unsupported; got != want {
 			t.Errorf("parse(%q) = %q, want %q", text, got, want)
 		}
 	}
 }
 
 type purposeCapturingReviewClient struct {
+	deadline  time.Time
 	hidden    bool
 	purpose   string
 	fallbacks []string
@@ -92,6 +360,7 @@ type purposeCapturingReviewClient struct {
 }
 
 func (c *purposeCapturingReviewClient) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	c.deadline, _ = ctx.Deadline()
 	c.hidden = llm.HiddenOutput(ctx)
 	c.purpose = llm.CallPurpose(ctx)
 	c.fallbacks = append(c.fallbacks, req.ReasoningEffortFallback)
@@ -102,6 +371,37 @@ func (c *purposeCapturingReviewClient) Generate(ctx context.Context, req llm.Gen
 	return &llm.GenerateResponse{Text: `{"unsupported":[]}`}, nil
 }
 
+func TestLookupReviewDeadline(t *testing.T) {
+	client := &purposeCapturingReviewClient{}
+	runner, err := NewRunner(client, Config{MaxSteps: 2, ResearchDetailReview: true}, NewToolRegistry(&recordingSearchTool{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	review := func(ctx context.Context, steps []Step) {
+		t.Helper()
+		client.deadline = time.Time{}
+		runner.reviewUnsupportedDetails(ctx, []llm.Message{{Role: llm.RoleUser, Content: "申请有条件吗"}}, "可以直接报名，所有人都参加得了", steps)
+		if client.deadline.IsZero() {
+			t.Fatal("复核须有截止时间")
+		}
+	}
+	start := time.Now()
+	review(context.Background(), nil)
+	if !client.deadline.After(start.Add(15*time.Second)) || client.deadline.After(time.Now().Add(30*time.Second)) {
+		t.Fatalf("补查判断截止时间 %v", client.deadline)
+	}
+	review(context.Background(), []Step{{Tool: WebSearchToolName, Output: "有年龄限制"}})
+	if client.deadline.After(time.Now().Add(15 * time.Second)) {
+		t.Fatal("已有资料的复核不延长")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	review(ctx, nil)
+	if limit, _ := ctx.Deadline(); !client.deadline.Equal(limit) {
+		t.Fatal("补查判断应遵守本轮截止时间")
+	}
+}
+
 func TestResearchDetailReviewTagsCallPurpose(t *testing.T) {
 	client := &purposeCapturingReviewClient{}
 	runner, err := NewRunner(client, Config{MaxSteps: 2, ResearchDetailReview: true}, NewToolRegistry(&recordingSearchTool{}))
@@ -109,7 +409,7 @@ func TestResearchDetailReviewTagsCallPurpose(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := []Step{{Tool: WebSearchToolName, Output: `{"results":[{"title":"t","snippet":"王维上线"}]}`}}
-	if got := runner.reviewUnsupportedDetails(context.Background(), []llm.Message{{Role: llm.RoleUser, Content: "更新了啥"}}, "王维上线", steps); got != "" {
+	if got := runner.reviewUnsupportedDetails(context.Background(), []llm.Message{{Role: llm.RoleUser, Content: "更新了啥"}}, "王维上线", steps).unsupported; got != "" {
 		t.Fatalf("unexpected unsupported details: %q", got)
 	}
 	if !client.hidden || client.purpose != ResearchDetailReviewPurpose {
@@ -163,7 +463,7 @@ func TestResearchDetailReviewPreservesRecentHistoryPartsAndImagesOverMemoryNoise
 		t.Fatal(err)
 	}
 	steps := []Step{{Tool: WebSearchToolName, Output: `{"results":[{"title":"t","snippet":"s"}]}`}}
-	_ = runner.reviewUnsupportedDetails(context.Background(), history, `<diana-quote id="im_message_123"/>就选 18 块的<diana-message/>补充一句`, steps)
+	runner.reviewUnsupportedDetails(context.Background(), history, `<diana-quote id="im_message_123"/>就选 18 块的<diana-message/>补充一句`, steps)
 	if len(client.requests) != 2 || len(client.requests[0].Messages[1].Parts) == 0 || len(client.requests[1].Messages[1].Parts) != 0 {
 		t.Fatalf("expected multimodal attempt then text fallback, requests = %#v", client.requests)
 	}
@@ -209,7 +509,7 @@ func TestResearchReviewEvidencePrioritizesRecentStepsAndCompactChatHistory(t *te
 
 func TestParseUnsupportedDetailsSkipsInternalAliasesAndTags(t *testing.T) {
 	raw := `{"unsupported":["im_message_f4dc16875641","im_user_3bc0ac665dc3","<diana-quote id=\"im_message_1\"/>","<diana-message/>","2027年1月8日"]}`
-	if got := parseUnsupportedDetails(raw); got != "2027年1月8日" {
+	if got := parseUnsupportedDetails(raw).unsupported; got != "2027年1月8日" {
 		t.Fatalf("parseUnsupportedDetails = %q, want %q", got, "2027年1月8日")
 	}
 }
@@ -260,4 +560,82 @@ func (c *interjectionCheckingReviewClient) Generate(ctx context.Context, req llm
 		c.onTurn(c.turn, req)
 	}
 	return c.inner.Generate(ctx, req)
+}
+
+func TestReviewSeparatesSearchSnippetsFromPageText(t *testing.T) {
+	evidence := researchReviewEvidence([]Step{
+		{Tool: WebSearchToolName, Output: `{"results":[{"title":"全线提速","snippet":"部分线路试点"}]}`},
+		{Tool: browserRenderToolName, Output: `{"url":"https://example.org","text":"东线试运行"}`},
+	})
+	if strings.Count(evidence, "未核对正文") != 1 || !strings.Contains(evidence, "部分线路试点") || !strings.Contains(evidence, "东线试运行") {
+		t.Fatal(evidence)
+	}
+}
+
+func TestProactiveReplyReviewsSubstantiveClaimsWithoutForcingChat(t *testing.T) {
+	for _, tc := range []struct {
+		draft     string
+		wantCalls int
+	}{
+		{"好呀", 1},
+		{"大概只有受邀用户可以参加，你再等几天就行", 5},
+	} {
+		web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"已开放报名"}]}`}
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+			{Text: tc.draft}, {Text: `{"needs_search":true}`},
+			{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放报名"}}}},
+			{Text: "公告说已开放报名"}, {Text: `{"unsupported":[]}`},
+		}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(web))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Proactive: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "开放了吗"}}})
+		if err != nil || len(client.requests) != tc.wantCalls || (tc.wantCalls == 5 && (web.calls != 1 || resp.Text != "公告说已开放报名")) {
+			t.Fatalf("reply=%v err=%v calls=%d", resp, err, len(client.requests))
+		}
+	}
+}
+
+func TestDirectReplyUnavailableReviewDoesNotPublishGuess(t *testing.T) {
+	for _, proactive := range []bool{true, false} {
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{{Text: "大概是这里还没有开放预约，你下个月再来就行了"}, {Text: "invalid"}}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(&recordingSearchTool{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Directed: !proactive, Proactive: proactive, Messages: []llm.Message{{Role: llm.RoleUser, Content: "能约了吗"}}})
+		if err != nil || len(client.requests) != 2 || resp.Silent != proactive || (!proactive && resp.Text != unverifiedReply) || (proactive && resp.Text != "") {
+			t.Fatalf("reply=%v err=%v calls=%d", resp, err, len(client.requests))
+		}
+	}
+}
+
+func TestDirectLookupChecksRewrittenClaimOnce(t *testing.T) {
+	for _, verdict := range []string{`{"unsupported":["设备太旧"]}`, `{"unsupported":[]}`, "invalid"} {
+		web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"需要更新客户端"}]}`}
+		rewritten := "设备太旧了，换一台吧"
+		if verdict == `{"unsupported":[]}` {
+			rewritten = "公告说要更新客户端"
+		}
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+			{Text: "看来是账号还没开通，等一天再试试"},
+			{Text: `{"needs_search":true}`},
+			{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "故障公告"}}}},
+			{Text: "服务器维护中"}, {Text: `{"unsupported":["服务器维护"]}`},
+			{Text: rewritten}, {Text: verdict},
+		}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 5, ProtocolRepairLimit: 3}, NewToolRegistry(web))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "怎么连不上了"}}})
+		want := unverifiedReply
+		if verdict == `{"unsupported":[]}` {
+			want = rewritten
+		}
+		if err != nil || resp.Text != want || len(client.requests) != 7 || web.calls != 1 {
+			t.Fatalf("reply=%v err=%v requests=%d", resp, err, len(client.requests))
+		}
+	}
 }
