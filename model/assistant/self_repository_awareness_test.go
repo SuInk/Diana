@@ -34,6 +34,11 @@ func TestChatGatewayHeadHasNameRuleWithoutRepository(t *testing.T) {
 	if start < 0 || end < start || !strings.Contains(headMember[start:end], `你叫 "Diana"`) {
 		t.Fatalf("<rules> 没带上名字: %q", headMember)
 	}
+	for _, hint := range []string{`info(action="version")`, "返回的公开仓库", "别把默认值当成当前配置", "127.0.0.1 指向容器自己"} {
+		if !strings.Contains(headMember[start:end], hint) {
+			t.Errorf("自查规则缺少 %q", hint)
+		}
+	}
 }
 
 // 收进 info 族后模型只看得到族描述这一行，得在这里说明 version 能查项目地址。
