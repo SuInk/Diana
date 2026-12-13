@@ -450,7 +450,7 @@ func backupReleaseDatabase(databasePath, backupRoot string) (string, error) {
 		return "", fmt.Errorf("database %s does not exist", databasePath)
 	}
 	mainBackup := filepath.Join(backupDir, filepath.Base(databasePath))
-	if err := snapshotReleaseDatabase(databasePath, mainBackup); err == nil {
+	if err := SnapshotDatabase(context.Background(), databasePath, mainBackup); err == nil {
 		return mainBackup, nil
 	} else {
 		// 快照做不出来（库损坏、只读打开失败等）时退回逐文件复制，备份能力不比

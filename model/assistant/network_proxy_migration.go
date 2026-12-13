@@ -68,9 +68,9 @@ func MigrateLegacyNetworkProxy(states map[string]PersistedPluginState, profiles 
 		}
 		others = append(others, fmt.Sprintf("%s（%s）", source.label, address))
 	}
-	notice := fmt.Sprintf("已把%s的代理地址迁成网络代理。现在 Diana 的所有对外请求都经它出站，本机和局域网地址直连；哪些站点走代理由代理软件的规则决定。", chosen.label)
+	notice := fmt.Sprintf("已沿用%s的代理地址。", chosen.label)
 	if len(others) > 0 {
-		notice += "这些旧地址没有保留：" + strings.Join(others, "、") + "。需要不同出口的，请在代理软件里按域名配规则。"
+		notice += "未保留的旧代理有" + strings.Join(others, "、") + "。"
 	}
 	return netproxy.Settings{URL: chosen.url, Notice: notice}, true
 }

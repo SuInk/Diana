@@ -13,8 +13,15 @@
          侧栏分组，正文一次只显示选中的一项，长页不用来回滚。 -->
     <div class="settings-layout">
       <aside class="settings-side">
+        <AppSelect
+          class="settings-page-picker"
+          aria-label="设置分类"
+          :model-value="activePage"
+          :options="settingsOptions"
+          @update:model-value="(value) => { activePage = value as SettingsPageKey; }"
+        />
         <nav class="settings-side-nav" aria-label="设置分类">
-          <div v-for="group in settingsGroups" :key="group.label" class="settings-side-group">
+          <div v-for="group in settingsGroups" :key="group.label" class="settings-side-group" role="group" :aria-label="group.label">
             <span class="settings-side-group-label">{{ group.label }}</span>
             <button
               v-for="page in group.pages"
@@ -41,10 +48,10 @@
       <TrustedLoginSettings v-if="activePage === 'app-login'" />
       <DesktopControlSettings v-if="activePage === 'desktop'" />
       <RuntimeConfigSettings v-if="activePage === 'runtime'" />
+      <DataBackupSettings v-show="activePage === 'backup'" :active="activePage === 'backup'" :restarting="restarting" @restart="doRestart" />
       <NetworkProxySettings v-if="activePage === 'network'" />
       <div v-show="activePage === 'security'" class="settings-section-body">
-          <!-- 访问安全 -->
-          <section class="card">
+        <section class="card">
           <div class="card-header">
             <SkeletonBlock v-if="authLoading" width="120px" height="21px" />
             <span v-else class="badge" :class="authRequired ? 'ok' : 'warn'">{{ authRequired ? "已开启密码保护" : "未设置密码" }}</span>
@@ -87,7 +94,6 @@
             </div>
           </div>
         </section>
-
       </div>
 
       <div v-show="activePage === 'sessions'" class="settings-section-body">
@@ -439,7 +445,7 @@
 
       </div>
 
-      <div v-show="activePage === 'status'" class="settings-section-body">
+      <div v-if="activePage === 'status'" class="stack">
         <!-- 运行状态：版本号只在「系统更新」显示一次，这里放进程的运行期信息和重启。
              重启放在同一张卡的底部动作区：看完跑了多久再决定要不要重启，重启过程
              也直接反映在卡头的状态上。 -->
@@ -475,6 +481,7 @@
             </button>
           </div>
         </section>
+        <AccessAddresses />
       </div>
 
       <div v-show="activePage === 'theme'" class="settings-section-body">
@@ -526,6 +533,7 @@
 import { computed, onActivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AppSelect, { type AppSelectOption } from "../components/AppSelect.vue";
 import TrustedLoginSettings from "../components/TrustedLoginSettings.vue";
+import AccessAddresses from "../components/AccessAddresses.vue";
 import RuntimeConfigSettings from "../components/RuntimeConfigSettings.vue";
 import NetworkProxySettings from "../components/NetworkProxySettings.vue";
 import DesktopControlSettings from "../components/DesktopControlSettings.vue";
@@ -535,8 +543,9 @@ import SkeletonBlock from "../components/SkeletonBlock.vue";
 import CapacityInput from "../components/CapacityInput.vue";
 import StorageCleanupDialog from "../components/StorageCleanupDialog.vue";
 import { navigate, viewQuery } from "../router";
+import DataBackupSettings from "../components/DataBackupSettings.vue";
 import StorageDonut from "../components/StorageDonut.vue";
-import { Activity, Download, Eye, EyeOff, Globe, HardDriveDownload, Images, KeyRound, LogOut, MonitorSmartphone, Network, Palette, PieChart, RefreshCw, RotateCw, Save, ShieldCheck } from "@lucide/vue";
+import { Activity, ArchiveRestore, Download, Eye, EyeOff, Globe, HardDriveDownload, Images, KeyRound, LogOut, MonitorCog, MonitorSmartphone, SlidersHorizontal, Palette, PieChart, RefreshCw, RotateCw, Save, ShieldCheck } from "@lucide/vue";
 import {
   changeCredentials,
   getAuthStatus,
@@ -576,36 +585,50 @@ import { storageCategorySegments, storageDirectories, storageDiskSegments, stora
 import { toastError, toastSuccess } from "../lib/toast";
 import { SECRET_INPUT_ATTRS } from "../lib/secret-input";
 
-// 侧栏菜单按「改的是谁的」分组：账号与安全决定谁能进来，系统是这台服务本身，
-// 个性化只影响当前浏览器。正文一次只显示选中的一项。
-const settingsPages = [
-  { key: "desktop", label: "桌面控制", hint: "连接本机 macOS 桌面，管理操作权限与电脑任务。", icon: MonitorSmartphone },
-  { key: "security", label: "访问安全", hint: "谁能打开这个控制台：管理账号与密码保护。", icon: ShieldCheck },
-  { key: "app-login", label: "第三方授权", hint: "管理通过 Diana 私聊确认身份的受信应用。", icon: KeyRound },
-  { key: "sessions", label: "登录会话", hint: "机器人发来异常登录提醒时，在这里把对应设备踢下线。", icon: MonitorSmartphone },
-  { key: "storage", label: "存储空间", hint: "这台机器的磁盘还剩多少，以及 Diana 的数据目录被哪类文件占掉了。", icon: PieChart },
-  { key: "cache", label: "下载缓存", hint: "控制下载的媒体缓存按闲置天数或容量清理。", icon: HardDriveDownload },
-  { key: "media", label: "媒体与文件", hint: "历史媒体原件的保留策略。", icon: Images },
-  { key: "update", label: "系统更新", hint: "检查、下载并安装新版本。", icon: Download },
-  { key: "network", label: "网络代理", hint: "Diana 对外请求统一使用的代理。分流规则交给代理软件。", icon: Globe },
-  { key: "runtime", label: "启动配置", hint: "本机访问地址与端口、配置文件里的基础设施项、环境变量和启动参数。", icon: Network },
-  { key: "status", label: "运行状态", hint: "当前服务的启动时间与运行时长，以及原地重启服务。", icon: Activity },
-  { key: "theme", label: "界面主题", hint: "只存在你当前这个浏览器里，不会同步到其它设备，也不影响别的登录用户。", icon: Palette }
+// 侧栏与窄屏下拉菜单共用分组，页面键也用于 ?page= 深链接。
+const settingsGroups = [
+  {
+    label: "控制台",
+    pages: [
+      { key: "theme", label: "界面主题", hint: "只存在你当前这个浏览器里，不会同步到其它设备，也不影响别的登录用户。", icon: Palette },
+      { key: "security", label: "访问安全", hint: "管理控制台登录账号和密码。", icon: ShieldCheck },
+      { key: "sessions", label: "登录会话", hint: "机器人发来异常登录提醒时，在这里把对应设备踢下线。", icon: MonitorSmartphone }
+    ]
+  },
+  {
+    label: "应用权限",
+    pages: [
+      { key: "app-login", label: "第三方授权", hint: "管理通过 Diana 私聊确认身份的受信应用。", icon: KeyRound },
+      { key: "desktop", label: "桌面控制", hint: "连接本机 macOS 桌面，管理操作权限与电脑任务。", icon: MonitorCog }
+    ]
+  },
+  {
+    label: "数据与存储",
+    pages: [
+      { key: "storage", label: "存储空间", hint: "这台机器的磁盘还剩多少，以及 Diana 的数据目录被哪类文件占掉了。", icon: PieChart },
+      { key: "backup", label: "备份与恢复", hint: "导出整套数据，或从 Diana 备份恢复到这台设备。恢复会替换现有数据。", icon: ArchiveRestore },
+      { key: "media", label: "媒体与文件", hint: "设置聊天图片、语音、视频和附件原件的保留天数与容量上限。", icon: Images },
+      { key: "cache", label: "下载缓存", hint: "控制下载的媒体缓存按闲置天数或容量清理。", icon: HardDriveDownload }
+    ]
+  },
+  {
+    label: "系统与网络",
+    pages: [
+      { key: "status", label: "运行状态", hint: "查看服务运行时长、启动时间和访问地址，也可以在这里重启服务。", icon: Activity },
+      { key: "runtime", label: "启动配置", hint: "修改监听地址、端口和存储路径，查看环境变量和启动参数。", icon: SlidersHorizontal },
+      { key: "network", label: "网络代理", hint: "外网请求共用此代理，本机和局域网直连。留空关闭代理。", icon: Globe },
+      { key: "update", label: "系统更新", hint: "检查、下载并安装新版本。", icon: Download }
+    ]
+  }
 ] as const;
 
-// 按 key 组装而不是按下标：调顺序、插新页时不用跟着数数组下标。
-const settingsGroups = (
-  [
-    { label: "个性化", keys: ["theme"] },
-    { label: "账号与安全", keys: ["security", "sessions", "app-login"] },
-    { label: "系统", keys: ["storage", "cache", "media", "desktop", "update", "network", "runtime", "status"] }
-  ] as const
-).map((group) => ({
-  label: group.label,
-  pages: group.keys.map((key) => settingsPages.find((page) => page.key === key)!)
-}));
+type SettingsPage = (typeof settingsGroups)[number]["pages"][number];
+type SettingsPageKey = SettingsPage["key"];
+const settingsPages = settingsGroups.flatMap<SettingsPage>((group) => group.pages);
+const settingsOptions = settingsGroups.flatMap(({ label: group, pages }) =>
+  pages.map(({ key, label }) => ({ group, value: key, label }))
+);
 
-type SettingsPageKey = (typeof settingsPages)[number]["key"];
 // 别的页面可以用 ?page=network 这类地址直接打开某一项，例如插件里的「去设置网络代理」。
 function requestedPage(): SettingsPageKey | null {
   const key = viewQuery().get("page");
@@ -1350,8 +1373,7 @@ onBeforeUnmount(() => {
   max-width: 100%;
 }
 
-/* 左侧分组菜单 + 右侧内容：和 anime-rss 设置页同一套两栏结构。窄屏收成单栏，
-   菜单横排换行，不占纵向空间。 */
+/* 窄屏改用同一份分组选项，避免多行菜单挤占正文。 */
 .settings-layout {
   display: grid;
   grid-template-columns: 190px minmax(0, 1fr);
@@ -1363,7 +1385,12 @@ onBeforeUnmount(() => {
   position: sticky;
   /* 页头吸顶，菜单跟着停在其下方。 */
   top: calc(var(--topbar-height) + 84px);
+  max-height: calc(100dvh - var(--topbar-height) - 100px);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
+
+.settings-page-picker { display: none; }
 
 .settings-side-nav {
   display: grid;
@@ -1377,7 +1404,8 @@ onBeforeUnmount(() => {
 
 .settings-side-group-label {
   padding: 0 10px 5px;
-  font-size: 11.5px;
+  font-size: 12px;
+  font-weight: 600;
   color: var(--muted);
 }
 
@@ -1424,13 +1452,18 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 
+@media (min-width: 641px) and (max-height: 840px) {
+  .settings-side-nav { gap: 10px; }
+  .settings-side-group { gap: 0; }
+  .settings-side-link { padding-block: 5px; }
+  .settings-side-group-label { padding-bottom: 2px; }
+}
+
 @media (max-width: 640px) {
   .settings-layout { grid-template-columns: minmax(0, 1fr); }
-  .settings-side { position: static; }
-  .settings-side-nav { display: flex; flex-wrap: wrap; gap: 6px; }
-  .settings-side-group { display: contents; }
-  .settings-side-group-label { display: none; }
-  .settings-side-link { width: auto; }
+  .settings-side { position: static; max-height: none; overflow: visible; }
+  .settings-side-nav { display: none; }
+  .settings-page-picker { display: block; }
 }
 
 /* auto-fit 让只有一张卡的分区自己占满整行，右边不留空位；

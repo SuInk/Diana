@@ -29,6 +29,7 @@ import (
 	// 回复时段整体偏移几个小时。
 	_ "time/tzdata"
 
+	"github.com/SuInk/diana/internal/backup"
 	"github.com/SuInk/diana/internal/dlog"
 	"github.com/SuInk/diana/internal/localembed"
 	"github.com/SuInk/diana/internal/termux"
@@ -330,6 +331,16 @@ func main() {
 	llmSeed, llmSeeded, err := appCfg.llmSeedConfig()
 	if err != nil {
 		log.Fatal(err)
+	}
+
+	mediaStore := assistant.NewMediaStore(strings.TrimSpace(appCfg.Storage.MediaDir))
+	backupStore := backup.Store{DB: dbPath, Version: runtimeVersion, MediaDir: mediaStore.Dir()}
+	if previous, err := backupStore.Apply(); errors.Is(err, backup.ErrDeferred) {
+		log.Printf("恢复待处理：%v", err)
+	} else if err != nil {
+		log.Fatalf("应用 Diana 备份失败：%v", err)
+	} else if previous != "" {
+		log.Printf("已恢复 Diana 备份，原数据保存在 %s", previous)
 	}
 
 	// Docker 拉新镜像、源码重新构建时没有更新器替换前的那次备份，版本一变就在
@@ -634,7 +645,6 @@ func main() {
 	botRuntime.SetLocalMediaSharer(localMediaStore)
 	// 入站图片下载后持久化，识图一律用本地文件的 base64，不依赖模型服务商
 	// 能否访问聊天平台那些短时效地址。
-	mediaStore := assistant.NewMediaStore(strings.TrimSpace(appCfg.Storage.MediaDir))
 	mediaStore.SetLimits(
 		int64(appCfg.Storage.MediaMaxMB)<<20,
 		int64(appCfg.Storage.MediaCacheMB)<<20,
@@ -787,6 +797,7 @@ func main() {
 	authHandler := webui.NewAuthHandler(authManager)
 	authHandler.SetLogStore(sqliteStore)
 	authHandler.Register(router)
+	webui.RegisterDataBackup(router, backupStore, sqliteStore)
 	// ownerLoginHandler 在 botRuntime 创建后注册（见下方）。
 	// 默认谁都不信：ClientIP() 直接取 TCP 对端地址，伪造 X-Forwarded-For 无效。
 	// 但套上反向代理之后所有请求的对端地址都是代理自己，按来源计数的限流会退化
@@ -1040,11 +1051,15 @@ func limitRequestBody(maxBytes int64) gin.HandlerFunc {
 			c.Next()
 			return
 		}
-		if c.Request.ContentLength > maxBytes {
+		limit := maxBytes
+		if c.Request.Method == http.MethodPost && c.Request.URL.Path == webui.BackupUploadPath {
+			limit = backup.MaxUpload
+		}
+		if c.Request.ContentLength > limit {
 			c.AbortWithStatusJSON(http.StatusRequestEntityTooLarge, gin.H{"error": "request body is too large"})
 			return
 		}
-		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, maxBytes)
+		c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, limit)
 		c.Next()
 	}
 }

@@ -7,9 +7,9 @@
 #
 # 这份文件分两层，边界是「这项能不能在 WebUI 里改」：
 #
-#   server / storage / admin / update / llm_runtime —— 基础设施，WebUI 里没有入口，
-#     这里是唯一来源，每次启动都读。
-#     例外：storage.download_cache_* 可在「设置 → 系统 → 下载缓存」修改；
+#   server / storage / admin / update / llm_runtime —— 基础设施，每次启动都读。
+#     在「设置 → 系统与网络 → 启动配置」查看和修改可编辑项，重启后生效。
+#     例外：storage.download_cache_* 可在「设置 → 数据与存储 → 下载缓存」修改；
 #     WebUI 保存后数据库优先于 YAML，保存立即生效。
 #
 #   bot / llm —— 业务配置，唯一真相源是数据库，WebUI 随时可改。这两段只在数据库
@@ -20,7 +20,7 @@
 # 别把填好的这份文件提交进版本库，里面有 API Key 和 access token。
 
 server:
-  # 监听地址。要从别的机器访问就填 0.0.0.0，只本机用就留 127.0.0.1。
+  # 一键安装和本示例默认只监听本机。省略或清空 host 会监听所有地址。
   host: 127.0.0.1
   port: "18080"
   # 反向代理的可信来源，留空表示不信任任何代理转发的客户端 IP。
@@ -32,7 +32,8 @@ storage:
   # 留空表示只写标准输出（Docker 镜像默认写 data/logs/diana.log）。
   # 文件每 20 MiB 轮转，保留 5 份备份。放在 data 下，Docker 只挂 data 一个目录也能保留。
   log_path: data/logs/diana.log
-  # 数据库日志在启动后及每 24 小时分批清理。0 使用默认值，-1 永久保留。
+  # 数据库日志在启动后及每 24 小时分批清理。0 使用内置值，-1 永久保留。
+  # 调试日志默认 7 天，操作与错误日志默认 365 天，本示例将后者设为 30 天。
   # 用量统计日志不删除；聊天记录、长期记忆、配置和历史媒体不受影响。
   debug_log_retention_days: 7
   log_retention_days: 30
@@ -45,9 +46,9 @@ storage:
   # 可选容量限制，单位 MiB；0 不限制容量，默认只按天数清理。
   download_cache_max_mb: 0
   # 永不清理：download_cache_retention_days 设为 -1，download_cache_max_mb 保持 0。
-  # 入站图片落盘目录，留空则跟随数据库所在目录。
+  # 入站图片落盘目录，留空使用 data/media。
   media_dir: ""
-  # 0 表示用内置默认值。
+  # 0 使用内置上限，单个媒体 10 MB，磁盘缓存 512 MB。
   media_max_mb: 0
   media_cache_mb: 0
   # 媒体回源基址。留空时按接入端反连握手用的地址动态推断——桥在容器或别的机器

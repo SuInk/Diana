@@ -59,7 +59,7 @@ func protectRuntimeSecrets(appCfg appConfig, dbPath, dataDir string) {
 	var dirs []string
 	if dataDir = strings.TrimSpace(dataDir); dataDir != "" && dataDir != "." {
 		// 与 browserbox.Manager 的 profilesDir / legacyProfileDir 一致。
-		dirs = append(dirs, filepath.Join(dataDir, "browser-box", "profiles"), filepath.Join(dataDir, "browser-box", "profile"))
+		dirs = append(dirs, filepath.Join(dataDir, ".diana-backup"), filepath.Join(dataDir, "browser-box", "profiles"), filepath.Join(dataDir, "browser-box", "profile"))
 	}
 	dirs = append(dirs, assistant.CodingAgentCredentialDirs()...)
 	agent.ProtectRuntimeDirs(dirs...)

@@ -349,6 +349,7 @@ var storageDirectoryLabels = map[string]string{
 	"download-cache":  "下载缓存",
 	"media":           "媒体文件",
 	"manual-backups":  "手动备份",
+	".diana-backup":   "备份与恢复",
 	"browser-box":     "内置浏览器",
 	"browser":         "浏览器数据",
 	"voice-engines":   "本地语音引擎",
