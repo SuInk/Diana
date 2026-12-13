@@ -302,8 +302,9 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// formatRejected 是格式退回（纯文本没走 send、空 send）的预算，一轮一次。
 	formatRejected := false
 	lookupRetried := false
-	// detailReviewed 保证联网收尾的细节复核只跑一次，见 reviewUnsupportedDetails。
+	// detailReviewed 保证收尾的细节复核只跑一次，见 reviewUnsupportedDetails。
 	detailReviewed := false
+	needsEvidence := false
 	lastToolSignature := ""
 	imageTaskQueued := false
 	nativeProtocol := false
@@ -427,6 +428,9 @@ run:
 		// calling 的供应商仍可使用兼容的 JSON 动作协议。
 		if req.Interjections != nil {
 			taken := req.Interjections.Take()
+			if len(taken) > 0 {
+				needsEvidence = false
+			}
 			messages = append(messages, taken...)
 		}
 		definitions := r.turnDefinitions(imageTaskQueued)
@@ -540,28 +544,37 @@ run:
 			messages = appendFinishFeedback(messages, resp, lastText, pendingLookupFeedback)
 			continue
 		}
+		// 已经判为缺证据的草稿，不能只换个说法当作核实过。新的补充消息可改变问题。
+		if needsEvidence && action.Action == "final" && !action.Silent && len(researchSteps(steps)) == 0 {
+			return finish(unverifiedReply, "plain_text")
+		}
 		// 纯文本和 send 共用一次证据核对。放在纯文本快速返回之前，
 		// 不把静默、工具中途消息或空正文送审。
 		if r.cfg.ResearchDetailReview && !detailReviewed && action.Action == "final" &&
 			!action.Silent && action.Content != "" && (len(steps) > 0 || (plainReply && req.Directed)) {
-			var unsupported string
+			var unsupported, clarification string
 			if sources := researchSteps(steps); len(sources) > 0 || len(steps) == 0 {
 				detailReviewed = true
-				unsupported = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)
+				unsupported, clarification = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)
 			}
 			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
 				interjectionRedos++
 				continue
 			}
 			if unsupported != "" {
+				// 只有无工具的点名直出才允许直接澄清。工具回复仍交回主模型按证据改写。
+				if len(steps) == 0 && clarification != "" {
+					return finish(clarification, "plain_text")
+				}
 				protocolRepairs++
 				emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "收尾含未核实的细节")
-				feedback := unsupportedDetailsRepair(unsupported, r.researchToolNames())
 				if len(steps) == 0 {
-					feedback = "草稿没发出。这些片段缺少依据或回避了对方的疑点：" + unsupported +
-						"。不要沿用未经证实的结论，也别替它补理由。对方在质疑你之前的回答时，具体指出自己刚才哪句话说错或没依据。缺少会改变答案的条件，就只问最关键的一处。能确定的照常答。"
+					// 未发出的推测不要作为 assistant 历史回显，否则模型会把它当成已经说过的事实。
+					needsEvidence = true
+					messages = append(messages, llm.Message{Role: llm.RoleUser, Content: directReviewFeedback})
+				} else {
+					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(unsupported, r.researchToolNames()))
 				}
-				messages = appendFinishFeedback(messages, resp, lastText, feedback)
 				if protocolRepairs >= r.cfg.ProtocolRepairLimit {
 					finishReason = "protocol_repair_exhausted"
 					break

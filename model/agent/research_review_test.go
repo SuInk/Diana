@@ -124,8 +124,12 @@ func TestDirectDraftReview(t *testing.T) {
 		directed, rewrite     bool
 	}{
 		{"advice", "我该怎么办", draft, true, true},
+		{"shortExplanation", "续费怎么算", "得补差价，优惠已结束", true, true},
+		{"punctuation", "好久不见", "你来啦！！", true, false},
 		{"ambient", "我该怎么办", draft, false, false},
 		{"chat", "好久不见", "你来啦", true, false},
+		{"decorated", "好久不见", "<message>好久不见</message><sticker>s_abcde</sticker>", true, false},
+		{"mentions", "提醒大家", "[CQ:at,qq=u_test] [CQ:at,qq=u_peer] 看一下", true, false},
 		{"quote", "没懂\n<quoted_message>刚才的说法</quoted_message>", "怎么啦", true, true},
 		{"oldQuote", "在吗\n\n# 记忆与背景\n<quoted_message>别的事</quoted_message>", "在啊", true, false},
 	} {
@@ -143,12 +147,57 @@ func TestDirectDraftReview(t *testing.T) {
 			}})
 			want, count := tc.draft, 1
 			if tc.rewrite {
-				want, count = "改写", 3
+				want, count = unverifiedReply, 3
+				if len(client.requests) == count && strings.Contains(requestContent(client.requests[2]), tc.draft) {
+					t.Fatal("不应把未发送的答案当成上文")
+				}
 			}
 			if err != nil || len(client.requests) != count || resp.Text != want {
 				t.Fatalf("resp=%v requests=%d err=%v", resp, len(client.requests), err)
 			}
 		})
+	}
+}
+
+func TestDirectReviewClarificationIsPlainTextOnly(t *testing.T) {
+	for _, tc := range []struct {
+		verdict string
+		want    string
+	}{
+		{`{"unsupported":["一定要续费"],"clarification":"你用的哪个方案？"}`, "你用的哪个方案？"},
+		{`{"unsupported":["一定要续费"],"clarification":"<silent/>"}`, unverifiedReply},
+		{`{"unsupported":["一定要续费"],"clarification":"看看 u_12345"}`, unverifiedReply},
+		{`{"unsupported":[],"clarification":"多余的追问"}`, "一定要续费，所有地区都涨价了"},
+	} {
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+			{Text: "一定要续费，所有地区都涨价了"}, {Text: tc.verdict}, {Text: "重新核实"},
+		}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true}, NewToolRegistry())
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "能继续用吗"}}})
+		if err != nil || resp.Text != tc.want || (tc.want != unverifiedReply && len(client.requests) != 2) {
+			t.Fatalf("verdict=%s resp=%v err=%v requests=%d", tc.verdict, resp, err, len(client.requests))
+		}
+	}
+}
+
+func TestDirectReviewAcceptsNewEvidence(t *testing.T) {
+	tool := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"下周开始试点"}]}`}
+	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+		{Text: "已经全部开放了，可以直接用"},
+		{Text: `{"unsupported":["全部开放"]}`},
+		{ToolCalls: []llm.ToolCall{{ID: "s", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放时间"}}}},
+		{Text: "公告写的是下周开始试点"},
+	}}
+	r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "开放了吗"}}})
+	if err != nil || resp.Text != "公告写的是下周开始试点" || tool.calls != 1 || len(client.requests) != 4 {
+		t.Fatalf("resp=%v err=%v tools=%d requests=%d", resp, err, tool.calls, len(client.requests))
 	}
 }
 
@@ -176,7 +225,7 @@ func TestParseUnsupportedDetails(t *testing.T) {
 		`{"unsupported":[]}`: "",
 		"看不懂":                "",
 	} {
-		if got := parseUnsupportedDetails(text); got != want {
+		if got, _ := parseUnsupportedDetails(text); got != want {
 			t.Errorf("parse(%q) = %q, want %q", text, got, want)
 		}
 	}
@@ -208,7 +257,7 @@ func TestResearchDetailReviewTagsCallPurpose(t *testing.T) {
 		t.Fatal(err)
 	}
 	steps := []Step{{Tool: WebSearchToolName, Output: `{"results":[{"title":"t","snippet":"王维上线"}]}`}}
-	if got := runner.reviewUnsupportedDetails(context.Background(), []llm.Message{{Role: llm.RoleUser, Content: "更新了啥"}}, "王维上线", steps); got != "" {
+	if got, _ := runner.reviewUnsupportedDetails(context.Background(), []llm.Message{{Role: llm.RoleUser, Content: "更新了啥"}}, "王维上线", steps); got != "" {
 		t.Fatalf("unexpected unsupported details: %q", got)
 	}
 	if !client.hidden || client.purpose != ResearchDetailReviewPurpose {
@@ -262,7 +311,7 @@ func TestResearchDetailReviewPreservesRecentHistoryPartsAndImagesOverMemoryNoise
 		t.Fatal(err)
 	}
 	steps := []Step{{Tool: WebSearchToolName, Output: `{"results":[{"title":"t","snippet":"s"}]}`}}
-	_ = runner.reviewUnsupportedDetails(context.Background(), history, `<diana-quote id="im_message_123"/>就选 18 块的<diana-message/>补充一句`, steps)
+	_, _ = runner.reviewUnsupportedDetails(context.Background(), history, `<diana-quote id="im_message_123"/>就选 18 块的<diana-message/>补充一句`, steps)
 	if len(client.requests) != 2 || len(client.requests[0].Messages[1].Parts) == 0 || len(client.requests[1].Messages[1].Parts) != 0 {
 		t.Fatalf("expected multimodal attempt then text fallback, requests = %#v", client.requests)
 	}
@@ -308,7 +357,7 @@ func TestResearchReviewEvidencePrioritizesRecentStepsAndCompactChatHistory(t *te
 
 func TestParseUnsupportedDetailsSkipsInternalAliasesAndTags(t *testing.T) {
 	raw := `{"unsupported":["im_message_f4dc16875641","im_user_3bc0ac665dc3","<diana-quote id=\"im_message_1\"/>","<diana-message/>","2027年1月8日"]}`
-	if got := parseUnsupportedDetails(raw); got != "2027年1月8日" {
+	if got, _ := parseUnsupportedDetails(raw); got != "2027年1月8日" {
 		t.Fatalf("parseUnsupportedDetails = %q, want %q", got, "2027年1月8日")
 	}
 }
