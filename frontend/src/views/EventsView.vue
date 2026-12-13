@@ -4,8 +4,8 @@
 <template>
   <div>
     <ObservationLab v-if="observing && (!observedID || observedEvent)" :key="observedID || botScope"
-      :event="observedEvent" :task-id="observedTaskID" :trace="trace" :loading="traceLoading"
-      :error="observationError" :reason="traceReason" @close="closeObservation" @retry="fetchTrace">
+      :event="observedEvent" :task-id="observedTaskID" :trace="observedTrace?.data" :loading="observedTrace?.loading"
+      :error="observedTrace?.error" :reason="traceReason" @close="closeObservation" @retry="fetchTrace(observedID)">
       <div v-if="observedTask" class="observation-summary">
         <div class="event-actions">
           <span class="badge" :class="subtaskClass(observedTask)">{{ subtaskPhaseLabel(observedTask) }}</span>
@@ -357,10 +357,21 @@
                     <span class="muted mono">{{ task.task_id }}</span>
                     <p v-if="task.error" class="event-error">{{ task.error }}</p>
                     <p v-else-if="task.detail" class="muted">{{ task.detail }}</p>
-                    <button v-if="task.kind === 'subtask' || task.kind === 'image'" class="btn event-action"
-                      type="button" @click="observe(event, task)">
-                      <Activity :size="14" aria-hidden="true" />观测子任务
-                    </button>
+                    <template v-if="task.kind === 'subtask' || task.kind === 'image'">
+                      <div class="event-actions subtask-actions">
+                        <button class="btn event-action" type="button" @click="observe(event, task)">
+                          <Activity :size="14" aria-hidden="true" />观测子任务
+                        </button>
+                        <button class="btn event-action event-debug-toggle" type="button"
+                          :aria-expanded="debugOpen(event.id, task.task_id)" @click="toggleDebug(event, task.task_id)">
+                          调试信息<ChevronDown :size="14" aria-hidden="true" />
+                        </button>
+                      </div>
+                      <EventDebugTrace v-if="debugOpen(event.id, task.task_id)" class="subtask-debug-panel"
+                        :trace="traces.get(event.id)?.data" :loading="traces.get(event.id)?.loading" :task-id="task.task_id"
+                        :error="traces.get(event.id)?.error" :reason="subtaskTraceEmptyMessage(event.id, task)"
+                        @retry="fetchTrace(event.id)" />
+                    </template>
                   </li>
                 </ul>
               </div>
@@ -407,7 +418,14 @@
                     重试
                   </button>
                   <button class="btn event-action" type="button" @click="observe(event)"><Activity :size="14" aria-hidden="true" />观测</button>
+                  <button class="btn event-action event-debug-toggle" type="button"
+                    :aria-expanded="debugOpen(event.id)" @click="toggleDebug(event)">
+                    调试信息<ChevronDown :size="14" aria-hidden="true" />
+                  </button>
                 </div>
+                <EventDebugTrace v-if="debugOpen(event.id)" :trace="traces.get(event.id)?.data"
+                  :loading="traces.get(event.id)?.loading" :error="traces.get(event.id)?.error"
+                  :reason="traces.get(event.id)?.data?.empty_reason" @retry="fetchTrace(event.id)" />
               </div>
             </div>
             </article>
@@ -436,7 +454,7 @@
               </div>
               <div v-if="n % 2" class="event-delivery quiet"><SkeletonBlock width="14px" height="14px" /><SkeletonBlock width="100px" height="18px" /></div>
               <div class="event-technical"><SkeletonBlock v-for="item in 3" :key="item" width="120px" height="17px" /></div>
-              <div class="event-controls"><SkeletonBlock width="76px" height="32px" /></div>
+              <div class="event-controls"><SkeletonBlock width="180px" height="32px" /></div>
             </div>
           </article>
         </div>
@@ -576,8 +594,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
 import { simulationPlatform, simulationPlatforms } from "../lib/observation";
+import EventDebugTrace from "../components/EventDebugTrace.vue";
 import ObservationLab from "../components/ObservationLab.vue";
 import { botScope } from "../lib/bot-scope";
 import type { Component } from "vue";
@@ -716,43 +735,71 @@ const observedID = ref("");
 const observedTaskID = ref("");
 const observedEvent = computed(() => events.value.find(event => event.id === observedID.value));
 const observedTask = computed(() => observedEvent.value?.subtasks?.find(task => task.task_id === observedTaskID.value));
-const trace = ref<AssistantEventTraceResponse>();
-const traceLoading = ref(false);
-const observationError = ref("");
-const traceReason = computed(() => observedTask.value ? subtaskTraceEmptyMessage(observedTask.value) : trace.value?.empty_reason);
-let traceGeneration = 0;
+// 同一事件共用一次读取，原地展开的主消息和子任务各自保留开合状态。
+interface EventTraceState {
+  data?: AssistantEventTraceResponse;
+  loading: boolean;
+  error?: string;
+  request?: symbol;
+  expanded: Set<string>;
+}
+const traces = reactive(new Map<string, EventTraceState>());
+const observedTrace = computed(() => traces.get(observedID.value));
+const traceReason = computed(() => observedTask.value
+  ? subtaskTraceEmptyMessage(observedID.value, observedTask.value)
+  : observedTrace.value?.data?.empty_reason);
 
 function closeObservation() {
-  traceGeneration++;
   observing.value = false;
   observedID.value = "";
   observedTaskID.value = "";
-  trace.value = undefined;
-  traceLoading.value = false;
-  observationError.value = "";
 }
 
 function observe(event?: AssistantEventDetail, task?: AssistantEventSubtask) {
   observedID.value = event?.id ?? "";
   observedTaskID.value = task?.task_id ?? "";
   observing.value = true;
-  if (event) void fetchTrace();
+  if (event && !observedTrace.value?.request) void fetchTrace(event.id);
 }
 
-// 只保留当前弹窗的记录。推送、关闭或切换事件后，旧请求不能覆盖较新的结果。
-async function fetchTrace() {
-  const id = observedID.value;
+function traceState(id: string) {
+  if (!traces.has(id)) traces.set(id, { loading: false, expanded: new Set() });
+  return traces.get(id)!;
+}
+
+function debugOpen(id: string, taskID = "") {
+  return traces.get(id)?.expanded.has(taskID) ?? false;
+}
+
+function toggleDebug(event: AssistantEventDetail, taskID = "") {
+  const state = traceState(event.id);
+  if (state.expanded.delete(taskID)) return;
+  state.expanded.add(taskID);
+  if (!state.request && (!state.data || state.error || taskID || isInFlightEvent(event))) void fetchTrace(event.id);
+}
+
+function traceExpanded(event: AssistantEventDetail) {
+  return observedID.value === event.id || !!traces.get(event.id)?.expanded.size;
+}
+
+// 推送刷新时保留已展示的内容，过期的响应不能覆盖后续请求。
+async function fetchTrace(id: string) {
   if (!id) return;
-  const generation = ++traceGeneration;
-  traceLoading.value = !trace.value;
-  observationError.value = "";
+  const state = traceState(id);
+  const request = Symbol();
+  state.request = request;
+  state.loading = !state.data;
+  state.error = undefined;
   try {
     const result = await getAssistantEventTrace(id);
-    if (generation === traceGeneration) trace.value = result;
+    if (state.request === request) state.data = result;
   } catch (error) {
-    if (generation === traceGeneration) observationError.value = error instanceof Error ? error.message : "读取调用记录失败";
+    if (state.request === request) state.error = error instanceof Error ? error.message : "读取调用记录失败";
   } finally {
-    if (generation === traceGeneration) traceLoading.value = false;
+    if (state.request === request) {
+      state.request = undefined;
+      state.loading = false;
+    }
   }
 }
 
@@ -1194,6 +1241,7 @@ async function load(reset: boolean): Promise<void> {
     summaryResponse.value = null;
     summaryLoading.value = true;
     if (observedID.value) closeObservation();
+    traces.clear();
   } else {
     loadingMore.value = true;
   }
@@ -1644,14 +1692,14 @@ function subtaskPhaseLabel(task: AssistantEventSubtask): string {
   }
 }
 
-function subtaskTraceEmptyMessage(task: AssistantEventSubtask): string {
+function subtaskTraceEmptyMessage(eventID: string, task: AssistantEventSubtask): string {
   if (task.phase === "queued") {
     return "子任务排队中，开始执行并完成请求后会显示调试记录。";
   }
   if (task.phase === "running") {
     return "子任务正在执行中，等待模型返回后会显示调试记录。";
   }
-  return trace.value?.empty_reason || "此子任务暂无调试记录。需在任务执行前开启调试记录；旧记录无法补回。";
+  return traces.get(eventID)?.data?.empty_reason || "此子任务暂无调试记录。需在任务执行前开启调试记录；旧记录无法补回。";
 }
 
 function subtaskClass(task: AssistantEventSubtask): string {
@@ -1836,10 +1884,10 @@ function listedEventsFor(ref: LiveEventRef): AssistantEventDetail[] {
 const liveSync = createLiveEventSync({
   delayMs: LIVE_EVENT_SYNC_DELAY_MS,
   isListed: (ref) => listedEventsFor(ref).length > 0,
-  isExpanded: (ref) => !!observedEvent.value && isSameLiveEvent(observedEvent.value, ref),
+  isExpanded: (ref) => listedEventsFor(ref).some(traceExpanded),
   refresh: (ref) => void refreshListedEvent(ref),
   refreshTrace: (ref) => {
-    if (observedEvent.value && isSameLiveEvent(observedEvent.value, ref)) void fetchTrace();
+    for (const event of listedEventsFor(ref)) if (traceExpanded(event)) void fetchTrace(event.id);
   },
   checkForNew: () => void checkForNewEvents()
 });
@@ -1862,7 +1910,8 @@ async function refreshListedEvent(ref: LiveEventRef): Promise<void> {
     if (index < 0) continue;
     updatedAny = true;
     events.value[index] = item;
-    if (item.id === observedID.value) void fetchTrace();
+    if (traceExpanded(item)) void fetchTrace(item.id);
+    else traces.delete(item.id);
   }
   if (updatedAny) {
     // 卡片从「等待处理 / 排队等接话判断」落定后，顶部状态计数和 Token 合计同步跟上。
@@ -2554,6 +2603,20 @@ onBeforeUnmount(() => {
   padding: 5px 12px;
   font-size: 12.5px;
   line-height: 18px;
+}
+
+.event-debug-toggle {
+  background: var(--surface-2);
+}
+.event-debug-toggle svg {
+  transition: transform 160ms ease;
+}
+.event-debug-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.subtask-actions, .subtask-debug-panel {
+  flex-basis: 100%;
+  min-width: 0;
 }
 
 .event-action:focus-visible {

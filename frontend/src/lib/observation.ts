@@ -1,7 +1,7 @@
 // Copyright (c) 2025-now SuInk.
 // Licensed under the Limited Redistribution License in the repository root.
 
-import type { AppLogEntry, LLMConfig, ReplayMessage, ReplayRequest, SimulationAction } from "../api";
+import type { AppLogEntry, AssistantEventMemory, LLMConfig, ReplayMessage, ReplayRequest, SimulationAction } from "../api";
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -54,6 +54,15 @@ export function replyStages(raw: unknown) {
     .sort((a, b) => a.ms - b.ms);
 }
 
+export function memoryPeek(memories: AssistantEventMemory[]): string {
+  const titles = memories
+    .map((memory) => (memory.topic || memory.entity || "").trim())
+    .filter((title) => title !== "");
+  if (titles.length === 0) return "";
+  const shown = titles.slice(0, 3).join("、");
+  return titles.length > 3 ? `${shown} 等` : shown;
+}
+
 function traceToolCallKey(step: AppLogEntry): string {
   const metadata = step.metadata ?? {};
   return [metadata.trace_id ?? "", metadata.subtask_id ?? "", metadata.model_turn ?? "", metadata.tool_call ?? "", metadata.tool ?? ""].join("|");
@@ -70,7 +79,7 @@ export function observationDuration(ms: number) {
   return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(2) + " s";
 }
 
-export function traceSummary(step: AppLogEntry): string {
+export function traceSummary(step: AppLogEntry, includeNames = false): string {
   const metadata = step.metadata ?? {};
   if (step.action === "cross_group_context") {
     const parts = [String(metadata.search_range ?? "历史检索")];
@@ -95,7 +104,8 @@ export function traceSummary(step: AppLogEntry): string {
   const parts: string[] = [];
   if (metadata.purpose) parts.push(`用途：${String(metadata.purpose)}`);
   if (metadata.provider) parts.push(`提供商：${String(metadata.provider)}`);
-  if (metadata.model && metadata.phase !== "model_request") parts.push(`模型：${String(metadata.model)}`);
+  if (metadata.model && (includeNames || metadata.phase !== "model_request")) parts.push(`模型：${String(metadata.model)}`);
+  if (includeNames && metadata.tool) parts.push(`工具：${String(metadata.tool)}`);
   const searchAPIs = traceSearchProviders(step)
     .filter((item) => item.attempts > 0)
     .map((item) => item.name);
@@ -179,11 +189,41 @@ const phaseNames: Record<string, string> = {
 };
 
 // 同一次工具调用只展示完成记录，仍在执行的调用保留开始记录。
-export function observationSteps(steps: AppLogEntry[], taskID?: string) {
+function traceSteps(steps: AppLogEntry[], taskID?: string) {
   const scoped = taskID ? steps.filter(step => step.metadata?.subtask_id === taskID) : steps;
   const completed = new Set(scoped.filter(step => step.metadata?.phase === "agent_tool_completed").map(traceToolCallKey));
-  const visible = scoped.filter(step => step.metadata?.phase !== "agent_tool_started" || !completed.has(traceToolCallKey(step)));
-  const rows = visible.map(step => {
+  return scoped.filter(step => step.metadata?.phase !== "agent_tool_started" || !completed.has(traceToolCallKey(step)));
+}
+
+// 原地展开保留日志顺序。启动时的工具清单随同一任务的下一步展示，观测时间线仍单列启动步骤。
+export function debugSteps(steps: AppLogEntry[], taskID?: string) {
+  const pending = new Map<string, number>();
+  const rows = traceSteps(steps, taskID).map(step => {
+    const meta = step.metadata ?? {};
+    const phase = String(meta.phase ?? "");
+    const title = phase === "model_request" ? "模型请求" : phase === "agent_tool_started" ? "工具调用（未完成）"
+      : Object.prototype.hasOwnProperty.call(phaseNames, phase) ? phaseNames[phase] : step.message;
+    return { step, title, tools: toolNamesOf(meta.available_tools), summary: traceSummary(step, true), search: traceSearchAPIs(step) };
+  });
+  const merged = new Set<number>();
+  rows.forEach((row, index) => {
+    const meta = row.step.metadata ?? {};
+    const key = JSON.stringify([meta.subtask_id, meta.trace_id]);
+    if (meta.phase === "agent_started") {
+      pending.set(key, index);
+      return;
+    }
+    const start = pending.get(key);
+    if (start === undefined) return;
+    pending.delete(key);
+    row.tools = [...new Set([...rows[start].tools, ...row.tools])];
+    merged.add(start);
+  });
+  return rows.filter((_, index) => !merged.has(index));
+}
+
+export function observationSteps(steps: AppLogEntry[], taskID?: string) {
+  const rows = traceSteps(steps, taskID).map(step => {
     const meta = step.metadata ?? {};
     const request = object(meta.request);
     const response = object(meta.response);

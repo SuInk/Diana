@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendActions, inboundMessage, newSimulation, observationSteps, replyStages, replayOptions, simulationDraft, simulationPlatform, simulationPlatforms, textMessages, traceSearchAPIs, traceSummary } from "./observation.ts";
+import { appendActions, debugSteps, inboundMessage, memoryPeek, newSimulation, observationSteps, replyStages, replayOptions, simulationDraft, simulationPlatform, simulationPlatforms, textMessages, traceSearchAPIs, traceSummary } from "./observation.ts";
 
 test("草稿只保留文字，工具历史降为文本，编辑不影响原轨迹", () => {
   const request = { messages: [
@@ -175,4 +175,36 @@ test("后端共用调用链标题时按阶段命名，重试后不同调用链�
   const rows = observationSteps(steps);
   assert.deepEqual(rows.map(row => row.title), ["Agent 启动", "Agent 协议修正", "search", "search", "Agent 失败"]);
   assert.equal(rows.at(-1).failed, true);
+});
+
+test("原地调试合并启动清单，观测保留独立启动步骤、回放和完整响应", () => {
+  const steps = [
+    { id: "start", metadata: { phase: "agent_started", available_tools: [{ name: "search" }] } },
+    { id: "sub", metadata: { phase: "agent_tool_completed", subtask_id: "child", tool: "lookup" } },
+    { id: "reply", metadata: { phase: "model_request", model: "chat", purpose: "reply",
+      request: { messages: [{ role: "user", content: "你好" }] }, response: { text: "收到" } } }
+  ];
+  const debug = debugSteps(steps);
+  assert.deepEqual(debug.map(row => row.step.id), ["sub", "reply"]);
+  assert.deepEqual(debug[0].tools, []);
+  assert.deepEqual(debug[1].tools, ["search"]);
+  assert.match(debug[1].summary, /模型：chat/);
+  assert.match(debug[0].summary, /工具：lookup/);
+  assert.deepEqual(debugSteps(steps, "child").map(row => row.step.id), ["sub"]);
+  const observed = observationSteps(steps);
+  assert.deepEqual(observed.map(row => row.step.id), ["start", "sub", "reply"]);
+  assert.deepEqual(observed[0].tools, ["search"]);
+  assert.equal(observed[2].replayable, true);
+  assert.equal(observed[2].output, "收到");
+  assert.deepEqual(observed[2].tools, []);
+});
+
+test("调试保留尚未结束的工具和未被后续步骤接收的启动清单", () => {
+  const rows = debugSteps([
+    { id: "running", metadata: { phase: "agent_tool_started", tool: "search" } },
+    { id: "retry", metadata: { phase: "agent_started", available_tools: ["history"] } }
+  ]);
+  assert.equal(rows[0].title, "工具调用（未完成）");
+  assert.deepEqual(rows[1].tools, ["history"]);
+  assert.equal(memoryPeek([{ topic: "发布" }, { entity: "会话" }, { topic: "" }]), "发布、会话");
 });
