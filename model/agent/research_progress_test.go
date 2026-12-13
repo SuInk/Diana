@@ -114,3 +114,25 @@ func TestResearchProgressRecordsReadsWithoutMinimum(t *testing.T) {
 		}
 	}
 }
+
+func TestChatSearchObservation(t *testing.T) {
+	raw := `{"status":"ok","results":[{"ref":"r123","url":"https://example.com","title":"手册","published_at":"2026-03-04","snippet":"原始摘要"},{"url":"https://example.org","title":"说明","snippet":"第二条","snippet_offset":12,"snippet_chars":42}],"next_offset":37,"searches":[{"query":"other","status":"failed","error":"timeout"}],"content":"补充资料","retrieved_at":"2099-12-12"}`
+	r := &Runner{cfg: Config{PlainTextReplyMode: true}}
+	body := r.searchOutputForModel(raw)
+	for _, v := range []string{"[r123] 手册 · 2026-03-04", "https://example.com", "原始摘要", "说明", "第二条", "offset=37", "12 起，共 42", "other", "timeout", "补充资料"} {
+		if !strings.Contains(body, v) {
+			t.Errorf("missing %q: %s", v, body)
+		}
+	}
+	if strings.Contains(body, "2099") || len(body) >= len(webSearchOutputForModel(raw)) {
+		t.Fatal(body)
+	}
+	for _, text := range []string{"truncated", `{"status":"failed","error":"timeout"}`, `{"status":"ok","sources":["https://example.org"]}`} {
+		if r.searchOutputForModel(text) != webSearchOutputForModel(text) {
+			t.Fatal(text)
+		}
+	}
+	if (&Runner{}).searchOutputForModel(raw) != webSearchOutputForModel(raw) {
+		t.Fatal("non-chat output changed")
+	}
+}
