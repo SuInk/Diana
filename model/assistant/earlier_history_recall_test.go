@@ -175,6 +175,9 @@ func TestEarlierRecallChecksOldBlocksIndependently(t *testing.T) {
 		{"编译器兼容吗", 200000, 0},
 		{"送到哪了", 6000, 3},
 		{"GPU 型号", 200000, 0},
+		{"到", 200000, 0},
+		{"？", 200000, 0},
+		{"到", 6000, 3},
 	} {
 		got := earlierRecallWithNeighbors(context.Background(), store, "group", anchors, 5500, tc.now, tc.query)
 		if len(got) != tc.want {
@@ -206,5 +209,35 @@ func TestEarlierRecallQueryUsesOnlyPendingBurst(t *testing.T) {
 	cur.carryOverSet = true
 	if got := earlierRecallQuery(cur, cur.RawMessage, history); got != cur.RawMessage {
 		t.Fatal(got)
+	}
+}
+
+func TestEarlierRecallConversationEvidence(t *testing.T) {
+	anchor := semanticTestEvent(500, "a", "读书会地点定在东楼")
+	anchor.Quoted = &QuotedMessage{MessageID: "q"}
+	question := semanticTestEvent(498, "q", "地点定了吗")
+	noise := semanticTestEvent(499, "b", "我的快递刚到")
+	update := semanticTestEvent(501, "c", "改了，最后定在西楼")
+	update.Quoted = &QuotedMessage{MessageID: "a"}
+	related := semanticTestEvent(502, "d", "读书会我也参加")
+	thread := semanticTestEvent(503, "e", "读书会取消了")
+	thread.MessageThreadID = "other"
+	for _, m := range []*MessageEvent{&question, &noise, &update, &related} {
+		m.UserID = "u2"
+	}
+	store := &earlierRecallStore{
+		timeline: []MessageEvent{question, noise, anchor, update, related, thread},
+		hits:     append([]MessageVectorHit{{Event: thread, Score: 0.99}, {Event: anchor, Score: 0.86}}, noiseHits(12, 0.62)...),
+	}
+	var embedded []string
+	r := newEarlierRecallRuntime(t, true, store, &embedded)
+	event := semanticTestEvent(200000, "now", "读书会在哪")
+	got := r.earlierHistoryRecall(context.Background(), event, event.RawMessage, nil)
+	var ids []string
+	for _, item := range got {
+		ids = append(ids, item.MessageID)
+	}
+	if strings.Join(ids, ",") != "q,a,c,d" || len(embedded) != 1 || store.calls != 1 {
+		t.Fatalf("证据顺序 %v，向量请求 %d，检索 %d", ids, len(embedded), store.calls)
 	}
 }

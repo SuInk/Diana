@@ -332,8 +332,14 @@ func TestReplyImageInputModeEndToEnd(t *testing.T) {
 		if len(requests) == 0 {
 			t.Fatal("provider was not called")
 		}
-		current := requests[0].Messages
-		if got := llmMessageText(current[len(current)-1]); strings.Count(got, promptNoteCaptionedImageSpec.Default) != 1 || !strings.Contains(got, "这是啥") {
+		// 首轮可能以临时工具提示收尾，配文仍须和触发消息在同一条。
+		var current llm.Message
+		for _, message := range requests[0].Messages {
+			if message.Role == llm.RoleUser && !message.Transient {
+				current = message
+			}
+		}
+		if got := llmMessageText(current); strings.Count(got, promptNoteCaptionedImageSpec.Default) != 1 || !strings.Contains(got, "这是啥") {
 			t.Fatalf("%s: expected the caption and one image note in the current message: %s", mode, got)
 		}
 		return requests

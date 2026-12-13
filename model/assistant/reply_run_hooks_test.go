@@ -13,7 +13,7 @@ import (
 )
 
 func TestReplyRunHooksSkipEmptyLedgerAndAppendAfterTools(t *testing.T) {
-	hooks := newReplyRunHooks(false)
+	hooks := newReplyRunHooks(false, false)
 	ctx := context.Background()
 	request := llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleSystem, Content: "stable", CacheBreakpoint: true}, {Role: llm.RoleUser, Content: "current"}}}
 	first, err := hooks.PrepareRequest(ctx, request)
@@ -88,5 +88,79 @@ func TestHumanlikeNaturalnessPromptContracts(t *testing.T) {
 	}
 	if !strings.Contains(memorySummaryRulesPrompt, "口癖") || !strings.Contains(sessionThreadPromptPrefix, "旧口癖") {
 		t.Fatal("session thread rules must prevent speech quirks from leaking into standing group rules")
+	}
+}
+
+func TestReplyRunHooksFirstLookup(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		web          bool
+		tool, choice string
+		want         bool
+	}{
+		{"available", true, agent.SearchFamilyName, "", true},
+		{"chat only", false, agent.SearchFamilyName, "", false},
+		{"not offered", true, "send", "", false},
+		{"forced", true, agent.SearchFamilyName, "send", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			hooks := newReplyRunHooks(false, tc.web)
+			req := llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "问题"}}, Tools: []llm.ToolDefinition{{Name: tc.tool}}, ToolChoice: tc.choice}
+			for i := 0; i < 2; i++ {
+				got, err := hooks.PrepareRequest(context.Background(), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				last := got.Messages[len(got.Messages)-1]
+				if (last.Content == firstLookupHint) != (i == 0 && tc.want) || last.Content == firstLookupHint && !last.Transient {
+					t.Fatalf("round %d: %+v", i, last)
+				}
+			}
+			if len(req.Messages) != 1 || req.Messages[0].Content != "问题" {
+				t.Fatal("改写了原始消息")
+			}
+		})
+	}
+}
+
+type lookupTestTool struct{ chatGatewayStubTool }
+
+func (*lookupTestTool) InputSchema() map[string]any {
+	return map[string]any{"type": "object", "properties": map[string]any{"query": map[string]any{"type": "string"}}, "required": []string{"query"}}
+}
+
+func TestChatGatewayFirstLookupDoesNotAddModelTurn(t *testing.T) {
+	cfg := DefaultBotConfig()
+	for _, lookup := range []bool{false, true} {
+		tool := &lookupTestTool{chatGatewayStubTool{name: agent.WebSearchToolName, output: `{"total_results":1,"results":[{"title":"查到的公开资料","url":"https://example.org"}]}`}}
+		reg := agent.NewToolRegistry(tool)
+		reg.RegisterFamily(assistantSearchToolFamily())
+		provider := &chatGatewayScriptProvider{handler: func(_ context.Context, index int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+			if index > 1 || index == 1 && !lookup {
+				t.Fatal("多余的模型调用")
+			}
+			if requestMessagesContain(req.Messages, firstLookupHint) != (index == 0) {
+				t.Fatalf("第 %d 步首轮提示异常", index)
+			}
+			if lookup && index == 0 {
+				return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "a", Name: agent.SearchFamilyName, Arguments: map[string]any{"action": "web", "query": "公开资料"}}}}, nil
+			}
+			if lookup && !requestMessagesContain(req.Messages, "查到的公开资料") {
+				for _, m := range req.Messages {
+					if m.Role == llm.RoleTool {
+						t.Log(m.Content)
+					}
+				}
+				t.Fatalf("未收到工具结果 called=%d", tool.called)
+			}
+			return &llm.GenerateResponse{Text: "完成"}, nil
+		}}
+		rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+		ctx, _ := withTranscriptUndo(context.Background())
+		event := MessageEvent{Kind: EventKindGroup, UserID: "111", GroupID: "222", MessageID: "333", ToMe: true}
+		text, err := rt.generateReply(ctx, cfg, event, RelationshipPolicy{}, []llm.Message{{Role: llm.RoleUser, Content: "问题", Priority: llm.MessagePriorityCurrent}}, reg)
+		if err != nil || text != "完成" || len(provider.calls) != 1+tool.called || (tool.called == 1) != lookup {
+			t.Fatalf("lookup=%v reply=%q err=%v calls=%d tool=%d", lookup, text, err, len(provider.calls), tool.called)
+		}
 	}
 }

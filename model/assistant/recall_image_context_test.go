@@ -430,3 +430,55 @@ func writeRecallImageFixture(t *testing.T) (string, string) {
 	}
 	return path, imageBytesSHA256(body)
 }
+
+func TestReplyImageGroundingUsesOriginalWhenComplete(t *testing.T) {
+	path, _ := writeRecallImageFixture(t)
+	image := MessageSegment{Type: "image", Data: map[string]string{"cached_file": path}}
+	missing := MessageSegment{Type: "image", Data: map[string]string{imageUnavailableKey: "true"}}
+	const desc = "缓存的独立描述"
+	for _, tc := range []struct {
+		name            string
+		segments        []MessageSegment
+		quoted          *QuotedMessage
+		wantDescription bool
+	}{
+		{"原图", []MessageSegment{image}, nil, false},
+		{"缺少原图", []MessageSegment{missing}, nil, true},
+		{"只有引用图片", []MessageSegment{missing}, &QuotedMessage{Segments: []MessageSegment{image}}, true},
+		{"引用图片缺失", []MessageSegment{image}, &QuotedMessage{Segments: []MessageSegment{missing}}, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			event := MessageEvent{Kind: EventKindGroup, MessageID: "1", Segments: tc.segments, Quoted: tc.quoted}
+			ctx := context.Background()
+			msg, failures := llmMessageFromEventWithImagesForContextDiagnostics(ctx, event, "配文", nil)
+			if len(failures) != 0 {
+				t.Fatal(failures)
+			}
+			ch := make(chan asyncImageGrounding, 1)
+			ch <- asyncImageGrounding{segments: event.Segments, description: desc}
+			in := replyContextInput{cfg: DefaultBotConfig(), groundingCh: ch}
+			got := in.appendImageGrounding(ctx, &event, msg)
+			if event.replyAuditImageContext != desc {
+				t.Fatal("审核缺少独立描述")
+			}
+			if strings.Contains(got.Content, desc) != tc.wantDescription || !strings.Contains(got.Content, "配文") {
+				t.Fatalf("正文 %q", got.Content)
+			}
+			if !tc.wantDescription && !llmMessageHasImagePart(got) {
+				t.Fatal("原图被丢弃")
+			}
+		})
+	}
+}
+
+func TestReplyImageGroundingKeepsDescriptionForPartialAttachment(t *testing.T) {
+	event := MessageEvent{Segments: []MessageSegment{
+		{Type: "image", Data: map[string]string{"url": "https://example.org/1.png"}},
+		{Type: "image", Data: map[string]string{"url": "https://example.org/2.png"}},
+	}}
+	in := replyContextInput{cfg: DefaultBotConfig(), grounding: "两张图片的描述"}
+	msg := llm.Message{Parts: []llm.ContentPart{{Type: llm.ContentPartImageURL, ImageURL: "https://example.org/1.png"}}}
+	if got := in.appendImageGrounding(context.Background(), &event, msg); !strings.Contains(got.Content, in.grounding) {
+		t.Fatal("仅附了一张图时丢失描述")
+	}
+}

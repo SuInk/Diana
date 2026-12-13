@@ -232,10 +232,15 @@ func imageFailureSpec(key, title, usage, text string) *PromptSpec {
 }
 
 func llmMessageHasImagePart(message llm.Message) bool {
+	return llmMessageImagePartCount(message) > 0
+}
+
+func llmMessageImagePartCount(message llm.Message) int {
+	count := 0
 	for _, part := range message.Parts {
 		if part.Type == llm.ContentPartImageURL && strings.TrimSpace(part.ImageURL) != "" {
-			return true
+			count++
 		}
 	}
-	return false
+	return count
 }

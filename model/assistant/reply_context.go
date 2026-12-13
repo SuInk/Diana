@@ -92,12 +92,12 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 
 // assembleReplyTranscript 是主聊天网关实际发送的消息顺序。transcript_context.go
 // 负责算出能续接哪些轮次、哪些资料要更新，以及失败时回滚到哪里。
-func assembleReplyTranscript(head, frozen []llm.Message, rounds []transcriptRound, transient []llm.Message, human llm.Message, tail []llm.Message) []llm.Message {
+func assembleReplyTranscript(head, stable []llm.Message, transient []llm.Message, human llm.Message, tail []llm.Message) []llm.Message {
 	out := append([]llm.Message(nil), head...)
 	// 常驻块紧跟 system：系统那几段并成一条接在开头的 system 后面，资料那几段并成一条
 	// user（来自群聊记忆，只当资料，不升成 system）。
 	var stableSystem, stableData []string
-	for _, message := range frozen {
+	for _, message := range stable {
 		if message.Role == llm.RoleSystem {
 			stableSystem = append(stableSystem, message.Content)
 		} else {
@@ -110,12 +110,6 @@ func assembleReplyTranscript(head, frozen []llm.Message, rounds []transcriptRoun
 	if len(stableData) > 0 {
 		out = append(out, llm.Message{Role: llm.RoleUser, Content: "# 常驻资料\n" + strings.Join(stableData, "\n\n"), Priority: llm.MessagePriorityMemory, AtomicText: true})
 	}
-	for _, round := range rounds {
-		if strings.TrimSpace(round.reply) == "" {
-			continue
-		}
-		out = append(out, round.human, llm.Message{Role: llm.RoleAssistant, Content: round.reply, Priority: llm.MessagePriorityHistory})
-	}
 	out = append(out, transient...)
 	out = append(out, human)
 	return append(out, tail...)
@@ -126,8 +120,6 @@ func renderReplyTurn(lastText string, lines, background, hints []string) string 
 	var b strings.Builder
 	b.WriteString("# 最近消息\n")
 	b.WriteString(strings.Join(lines, "\n\n"))
-	b.WriteString("\n\n# 最后消息\n")
-	b.WriteString(lastText)
 	if len(background) > 0 {
 		b.WriteString("\n\n# 记忆与背景\n")
 		b.WriteString(strings.Join(background, "\n\n"))
@@ -136,6 +128,8 @@ func renderReplyTurn(lastText string, lines, background, hints []string) string 
 		b.WriteString("\n\n# 提示\n")
 		b.WriteString(strings.Join(hints, "\n\n"))
 	}
+	b.WriteString("\n\n# 最后消息\n")
+	b.WriteString(lastText)
 	return b.String()
 }
 
@@ -564,6 +558,12 @@ func (in *replyContextInput) appendImageGrounding(ctx context.Context, event *Me
 		}
 	}
 	if currentImageGrounding != "" {
+		// 审核仍用上面收集的描述。原图齐全时让主回复直接看图，避免重复注入视觉模型的措辞。
+		// 引用图和补充媒体也可能占用图片段，不能仅凭有附件就丢掉缺图的描述。
+		images := historicalStillImageSegments(*event)
+		if len(images) > 0 && llmMessageImagePartCount(currentMessage) >= len(images) && len(availableImageURLs(images)) == len(images) {
+			return currentMessage
+		}
 		return appendLLMMessageText(currentMessage, in.cfg.prompt(promptImageGroundingSpec)+"\n"+currentImageGrounding)
 	}
 	if notice := imageFailureNotice(*event, llmMessageHasImagePart(currentMessage), in.cfg); notice != "" {

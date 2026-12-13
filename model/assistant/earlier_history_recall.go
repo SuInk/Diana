@@ -106,7 +106,7 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 	if err != nil {
 		return nil
 	}
-	anchors := earlierRecallAnchorHits(hits)
+	anchors := earlierRecallAnchorHits(hits, event.MessageThreadID)
 	if len(anchors) == 0 {
 		return nil
 	}
@@ -146,10 +146,10 @@ func earlierRecallQuery(event MessageEvent, queryText string, history []MessageE
 
 // earlierRecallAnchorHits 挑出明显高出噪声的命中：先剔掉没有实际内容的（纯表情、纯链接、
 // 一两个字），用剩下的中位数当噪声水平，高出 earlierRecallMargin 的取前几个。
-func earlierRecallAnchorHits(hits []MessageVectorHit) []MessageVectorHit {
+func earlierRecallAnchorHits(hits []MessageVectorHit, thread string) []MessageVectorHit {
 	content := make([]MessageVectorHit, 0, len(hits))
 	for _, hit := range hits {
-		if earlierRecallHasContent(hit.Event) {
+		if hit.Event.MessageThreadID == thread && earlierRecallHasContent(hit.Event) {
 			content = append(content, hit)
 		}
 	}
@@ -222,12 +222,27 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 			end := min(len(around), position+earlierRecallNeighbors+1)
 			block = around[start:end]
 		}
-		// 隔日的向量近邻容易只撞上说话习惯。按片段核对话题，允许关键词在
-		// 相邻消息中；当天的语义续接和没有可比词的短句仍按向量判断。
-		if current-anchor.Event.Time > int64(24*time.Hour/time.Second) && terms.hasWord && !earlierRecallSharesTerm(terms, block) {
+		// 时间相邻不代表在聊同一件事。先隔离话题串，再保留命中、同人补充、
+		// 直接引用以及和查询有共同词的发言。隔日片段仍需有文字证据。
+		var related []MessageEvent
+		matched := false
+		for _, item := range block {
+			if item.MessageThreadID != anchor.Event.MessageThreadID {
+				continue
+			}
+			topic := earlierRecallSharesTerm(terms, item)
+			matched = matched || topic
+			if topic || messageHistoryDedupeKey(item) == anchorKey ||
+				(item.UserID != "" && item.UserID == anchor.Event.UserID) ||
+				(item.MessageID != "" && item.MessageID == quotedMessageID(anchor.Event.Quoted)) ||
+				(anchor.Event.MessageID != "" && anchor.Event.MessageID == quotedMessageID(item.Quoted)) {
+				related = append(related, item)
+			}
+		}
+		if current-anchor.Event.Time > int64(24*time.Hour/time.Second) && !matched {
 			continue
 		}
-		for _, item := range block {
+		for _, item := range related {
 			add(item)
 		}
 	}
@@ -238,14 +253,12 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 	return out
 }
 
-func earlierRecallSharesTerm(query structuredMemoryQueryAnalysis, block []MessageEvent) bool {
-	for _, event := range block {
-		text := earlierRecallNoisePattern.ReplaceAllString(historyPlainText(event), " ")
-		text = memoryRetrievalMarkerPattern.ReplaceAllString(text, " ")
-		for term := range structuredMemoryMatchedTerms(text, query.terms) {
-			if !structuredMemorySingleRuneTerm(term) {
-				return true
-			}
+func earlierRecallSharesTerm(query structuredMemoryQueryAnalysis, event MessageEvent) bool {
+	text := earlierRecallNoisePattern.ReplaceAllString(historyPlainText(event), " ")
+	text = memoryRetrievalMarkerPattern.ReplaceAllString(text, " ")
+	for term := range structuredMemoryMatchedTerms(text, query.terms) {
+		if !structuredMemorySingleRuneTerm(term) {
+			return true
 		}
 	}
 	return false
