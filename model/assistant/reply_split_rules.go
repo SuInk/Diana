@@ -27,8 +27,6 @@ const (
 )
 
 // 未闭合的左括号也常引出短语气尾巴。至少有四个非空白字符才另起一条。
-const previousParenSplitRule = `（([ \t\x{3000}]*)[^）\n]{2,}$`
-
 func defaultReplySplitRules() []string {
 	return []string{
 		`（([ \t\x{3000}]*)(?:[^\s\x{3000}）][ \t\x{3000}]*){4,}$`,

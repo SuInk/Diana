@@ -2446,8 +2446,8 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 		cfg.ReplyComposer = ""
 	}
 	cfg.MaiBotReplyStyle = strings.TrimSpace(cfg.MaiBotReplyStyle)
-	// 只升级完整的旧默认值，保留清空、修改和追加过的规则。
-	if cfg.ReplySplitRules == nil || (len(cfg.ReplySplitRules) == 1 && cfg.ReplySplitRules[0] == previousParenSplitRule) {
+	// 用户可以保存任意合法规则，包括旧默认规则。只有未配置时才填入当前默认值。
+	if cfg.ReplySplitRules == nil {
 		cfg.ReplySplitRules = defaults.ReplySplitRules
 	} else {
 		cfg.ReplySplitRules = cleanStrings(cfg.ReplySplitRules)

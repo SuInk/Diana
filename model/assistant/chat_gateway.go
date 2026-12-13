@@ -608,7 +608,7 @@ func chatGatewayPlatformPrompt(cfg BotConfig) string {
 	if limits := chatSplitLimitsFrom(cfg); limits.SingleMessage {
 		lines = append(lines, "整条回复作为一条消息发出。")
 	} else if newlineSplitsProse(limits) {
-		lines = append(lines, "每次换行会单独发成一条，超过 "+strconv.Itoa(limits.lineSplitMaxBubbles())+" 行时相邻几行会合并进同一条：闲聊一行一句话，按意思自然换行，不为分条把一句话拆开。")
+		lines = append(lines, "每次换行会单独发成一条，超过 "+strconv.Itoa(limits.lineSplitMaxBubbles())+" 行时相邻几行会合并进同一条：闲聊一行一句话，随口接话通常发一条。先回答再单独补个反应或调侃时，在补充前换行。句中停顿、犹豫或同一个意思留在一行，不凑条数。")
 	} else {
 		lines = append(lines, "长回复用空行或 <message>...</message> 分成两三条短消息。")
 	}

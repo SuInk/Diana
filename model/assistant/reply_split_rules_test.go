@@ -71,13 +71,13 @@ func TestReplySplitRulesConfigDefaults(t *testing.T) {
 	}
 }
 
-func TestReplySplitRulesUpgradeOnlyOldDefault(t *testing.T) {
-	old := BotConfig{ReplySplitRules: []string{previousParenSplitRule}}.WithDefaults()
-	if !reflect.DeepEqual(old.ReplySplitRules, defaultReplySplitRules()) {
-		t.Fatal(old.ReplySplitRules)
-	}
-	custom := []string{previousParenSplitRule, "//"}
-	if !reflect.DeepEqual((BotConfig{ReplySplitRules: custom}).WithDefaults().ReplySplitRules, custom) {
-		t.Fatal("custom rules changed")
+const previousParenSplitRule = `（([ \t\x{3000}]*)[^）\n]{2,}$`
+
+func TestReplySplitRulesPreserveExplicitSettings(t *testing.T) {
+	for _, rules := range [][]string{{previousParenSplitRule}, {previousParenSplitRule, "//"}, {}} {
+		cfg := BotConfig{ReplySplitRules: rules}.WithDefaults()
+		if !reflect.DeepEqual(cfg.ReplySplitRules, rules) {
+			t.Fatalf("saved %q got %q", rules, cfg.ReplySplitRules)
+		}
 	}
 }
