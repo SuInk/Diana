@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -353,5 +354,27 @@ func TestManagerVoicesWhisperAndSynthesisIntegration(t *testing.T) {
 	}
 	if mgr.SeedVCInstalled() {
 		t.Fatal("SeedVC should not report installed after Uninstall")
+	}
+}
+
+func TestSeedVCEmbeddedScripts(t *testing.T) {
+	python, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("python3 unavailable")
+	}
+	dir := t.TempDir()
+	for name, body := range map[string][]byte{"model_fetch.py": modelFetchScript, "seedvc_worker.py": seedVCWorkerScript} {
+		if _, err := writeEmbeddedScript(dir, name, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	script, err := filepath.Abs("seedvc_test.py")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command(python, "-I", "-B", script)
+	cmd.Dir = dir
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("Seed-VC offline checks failed: %v\n%s", err, out)
 	}
 }

@@ -4,6 +4,7 @@
 import argparse
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -16,6 +17,100 @@ from pathlib import Path
 import numpy as np
 import torch
 import torchaudio
+
+
+CHECKPOINT = "DiT_seed_v2_uvit_whisper_base_f0_44k_bigvgan_pruned_ft_ema_v2.pth"
+CONFIG = "config_dit_mel_seed_uvit_whisper_base_f0_44k.yml"
+
+
+def prepare_models(weights: Path, endpoint: str) -> None:
+    # 与 inference.py 的缓存目录保持一致，避免第一次点歌时才下载辅助模型。
+    cache = weights.parent
+    repo = cache.parent / "repo"
+    os.environ["TORCH_HOME"] = str(cache / "torch")
+    sys.path.insert(0, str(repo))
+    from demucs.pretrained import get_model
+    from huggingface_hub import hf_hub_download
+    # 安装完成前检查原先会在翻唱中途报错的原生依赖和 dac。
+    import modules.length_regulator
+    import modules.rmvpe
+
+    for name in (CHECKPOINT, CONFIG):
+        hf_hub_download("Plachta/Seed-VC", name, local_dir=weights, endpoint=endpoint)
+    checkpoints = repo / "checkpoints"
+    for model_id, files, directory in [
+        ("lj1995/VoiceConversionWebUI", ["rmvpe.pt"], checkpoints),
+        ("funasr/campplus", ["campplus_cn_common.bin"], checkpoints),
+        ("nvidia/bigvgan_v2_44khz_128band_512x", ["config.json", "bigvgan_generator.pt"], checkpoints / "hf_cache"),
+        ("openai/whisper-small", ["config.json", "preprocessor_config.json", "generation_config.json", "model.safetensors"], checkpoints / "hf_cache"),
+    ]:
+        for name in files:
+            hf_hub_download(model_id, name, cache_dir=directory, endpoint=endpoint)
+    get_model("htdemucs")
+
+
+def mps_steps(requested: int, source_seconds: float, reference_seconds: float) -> int:
+    # Seed-VC 44.1 kHz 每窗 30 秒，包含参考音和 16 帧重叠。给整曲约 60 步，
+    # 为六分钟限时内的人声分离、加载与混音留出时间，短片段仍用请求的步数。
+    frames_per_second = 44100 / 512
+    frames = int(source_seconds * frames_per_second)
+    prompt = int(min(reference_seconds, 25) * frames_per_second)
+    stride = 30 * int(frames_per_second) - prompt - 16
+    windows = max(1, (frames - 16 + stride - 1) // stride)
+    return min(requested, max(4, 60 // windows))
+
+
+def run_mps_inference() -> None:
+    # 仅在单次推理的子进程里适配 RMVPE。上游用 from_numpy 直接把音高
+    # 送到 MPS，必须先转成 float32，原唱和参考音都要处理。
+    sys.path.insert(0, os.getcwd())
+    from modules.rmvpe import RMVPE
+
+    infer = RMVPE.infer_from_audio
+
+    def infer_float32(*args, **kwargs):
+        pitch = infer(*args, **kwargs)
+        torch.mps.empty_cache()
+        return pitch.astype(np.float32, copy=False)
+
+    RMVPE.infer_from_audio = infer_float32
+    sys.argv = sys.argv[2:]
+    runpy.run_path(sys.argv[0], run_name="__main__")
+
+
+def inference_command(
+    device: str, repo_dir: Path, cache_dir: Path, source_vocal: str, target_voice: str,
+    out_dir: Path, pitch_shift: int, steps: int,
+) -> list[str]:
+    cmd = [sys.executable]
+    if device == "mps":
+        import soundfile as sf
+
+        steps = mps_steps(steps, sf.info(source_vocal).duration, sf.info(target_voice).duration)
+        cmd.extend([str(Path(__file__).resolve()), "--mps-inference"])
+    cmd.extend([
+        str(repo_dir / "inference.py"),
+        "--source",
+        source_vocal,
+        "--target",
+        target_voice,
+        "--output",
+        str(out_dir),
+        "--f0-condition",
+        "True",
+        "--auto-f0-adjust",
+        "True",
+        "--semi-tone-shift",
+        str(pitch_shift),
+        "--diffusion-steps",
+        str(steps),
+    ])
+    weights = cache_dir / "seedvc-weights"
+    if (weights / CHECKPOINT).is_file() and (weights / CONFIG).is_file():
+        cmd.extend(["--checkpoint", str(weights / CHECKPOINT), "--config", str(weights / CONFIG)])
+    if device == "cpu":
+        cmd.extend(["--fp16", "False"])
+    return cmd
 
 
 def detect_device() -> str:
@@ -112,26 +207,7 @@ def main() -> int:
         return vocal_wav, accompaniment, sr
 
     def run_seedvc_cli(source_vocal: str, target_voice: str, out_dir: Path, pitch_shift: int, steps: int) -> str:
-        cmd = [
-            sys.executable,
-            str(repo_dir / "inference.py"),
-            "--source",
-            source_vocal,
-            "--target",
-            target_voice,
-            "--output",
-            str(out_dir),
-            "--diffusion-steps",
-            str(steps),
-            "--f0-condition",
-            "True",
-            "--auto-f0-adjust",
-            "True",
-            "--semi-tone-shift",
-            str(pitch_shift),
-        ]
-        if device == "cpu":
-            cmd.extend(["--fp16", "False"])
+        cmd = inference_command(device, repo_dir, cache_dir, source_vocal, target_voice, out_dir, pitch_shift, steps)
         subprocess.run(cmd, cwd=str(repo_dir), check=True)
         candidates = sorted(out_dir.glob("*.wav"), key=lambda p: p.stat().st_mtime, reverse=True)
         if not candidates:
@@ -216,4 +292,7 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    if sys.argv[1:2] == ["--mps-inference"]:
+        run_mps_inference()
+    else:
+        raise SystemExit(main())

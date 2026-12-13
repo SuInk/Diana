@@ -30,7 +30,7 @@ import (
 
 const (
 	cosyVoiceApproxBytes = 2200 << 20
-	seedVCApproxBytes    = 1600 << 20
+	seedVCApproxBytes    = 2500 << 20
 	maxVoiceUploadBytes  = 32 << 20
 )
 
@@ -646,14 +646,19 @@ func hasNvidiaGPU() bool {
 	return procgroup.CommandContext(ctx, nvidia, "-L").Run() == nil
 }
 
-func (m *Manager) installTorchInVenv(ctx context.Context, uvBin, venvDir string, mode MirrorMode) error {
+func (m *Manager) installTorchInVenv(ctx context.Context, uvBin, venvDir string, mode MirrorMode, engine EngineID) error {
+	torch, audio := "torch", "torchaudio"
+	if engine == EngineSeedVC {
+		// Seed-VC 直接用 torchaudio.save 写 WAV。2.9 起需要额外的 TorchCodec。
+		torch, audio = "torch<2.9", "torchaudio<2.9"
+	}
 	if hasNvidiaGPU() && mode != MirrorCN {
-		err := m.uvPipInstall(ctx, uvBin, venvDir, mode, "--extra-index-url", "https://download.pytorch.org/whl/cu124", "torch", "torchaudio")
+		err := m.uvPipInstall(ctx, uvBin, venvDir, mode, "--extra-index-url", "https://download.pytorch.org/whl/cu124", torch, audio)
 		if err == nil {
 			return nil
 		}
 	}
-	return m.uvPipInstall(ctx, uvBin, venvDir, mode, "torch", "torchaudio")
+	return m.uvPipInstall(ctx, uvBin, venvDir, mode, torch, audio)
 }
 
 func (m *Manager) installCosyVoice(ctx context.Context, mode MirrorMode) error {
@@ -703,7 +708,7 @@ func (m *Manager) installCosyVoice(ctx context.Context, mode MirrorMode) error {
 	}
 
 	m.updateTaskProgress(EngineCosyVoice, "正在安装 PyTorch 加速后端（MPS / CUDA）", 200<<20, cosyVoiceApproxBytes)
-	if err := m.installTorchInVenv(ctx, uvBin, venvDir, mode); err != nil {
+	if err := m.installTorchInVenv(ctx, uvBin, venvDir, mode, EngineCosyVoice); err != nil {
 		return fmt.Errorf("安装 PyTorch 失败：%w", err)
 	}
 
@@ -727,7 +732,7 @@ func (m *Manager) installCosyVoice(ctx context.Context, mode MirrorMode) error {
 
 	modelDir := filepath.Join(baseDir, "models", "CosyVoice2-0.5B")
 	if err := m.runPythonModelFetch(ctx, EngineCosyVoice, m.venvPythonPath(EngineCosyVoice), fetchPy,
-		"FunAudioLLM/CosyVoice2-0.5B", "iic/CosyVoice2-0.5B", modelDir, mode, cosyVoiceApproxBytes, "CosyVoice2-0.5B 权重", nil); err != nil {
+		"FunAudioLLM/CosyVoice2-0.5B", "iic/CosyVoice2-0.5B", modelDir, mode, cosyVoiceApproxBytes, "CosyVoice2-0.5B 权重"); err != nil {
 		return err
 	}
 
@@ -769,15 +774,17 @@ func (m *Manager) installSeedVC(ctx context.Context, mode MirrorMode) error {
 	}
 
 	m.updateTaskProgress(EngineSeedVC, "正在安装 PyTorch 加速后端（MPS / CUDA）", 180<<20, seedVCApproxBytes)
-	if err := m.installTorchInVenv(ctx, uvBin, venvDir, mode); err != nil {
+	if err := m.installTorchInVenv(ctx, uvBin, venvDir, mode, EngineSeedVC); err != nil {
 		return fmt.Errorf("安装 PyTorch 失败：%w", err)
 	}
 
 	m.updateTaskProgress(EngineSeedVC, "正在安装 Demucs 伴奏分离与 Seed-VC 依赖", 450<<20, seedVCApproxBytes)
+	// length_regulator 导入 dac，只有 descript-audiotools 不够。
+	// 按上游的 Mac 依赖固定 SciPy，避免新版 macOS 拒绝加载 _spropack。
 	pkgs := []string{
-		"numpy<2", "scipy", "librosa", "soundfile", "demucs", "transformers",
-		"einops", "munch", "pyyaml", "huggingface_hub", "modelscope",
-		"descript-audiotools", "accelerate", "jiwer",
+		"numpy<2", "scipy==1.13.1", "librosa==0.10.2", "soundfile", "demucs",
+		"transformers==4.46.3", "huggingface_hub==0.36.0", "setuptools<81",
+		"einops", "munch", "pyyaml", "descript-audio-codec==1.0.0", "accelerate", "jiwer",
 	}
 	if err := m.uvPipInstall(ctx, uvBin, venvDir, mode, pkgs...); err != nil {
 		return fmt.Errorf("安装 Seed-VC 依赖包失败：%w", err)
@@ -793,8 +800,7 @@ func (m *Manager) installSeedVC(ctx context.Context, mode MirrorMode) error {
 
 	cacheDir := filepath.Join(baseDir, "cache")
 	if err := m.runPythonModelFetch(ctx, EngineSeedVC, m.venvPythonPath(EngineSeedVC), fetchPy,
-		"Plachta/Seed-VC", "", filepath.Join(cacheDir, "seedvc-weights"), mode, seedVCApproxBytes, "Seed-VC F0 唱歌模型",
-		[]string{"*f0_44k*", "*.yml", "*.yaml"}); err != nil {
+		"Plachta/Seed-VC", "", filepath.Join(cacheDir, "seedvc-weights"), mode, seedVCApproxBytes, "Seed-VC F0 唱歌模型"); err != nil {
 		return err
 	}
 
@@ -804,7 +810,7 @@ func (m *Manager) installSeedVC(ctx context.Context, mode MirrorMode) error {
 	})
 }
 
-func (m *Manager) runPythonModelFetch(ctx context.Context, engine EngineID, pythonBin, scriptPath, hfRepo, msRepo, localDir string, mode MirrorMode, approxBytes int64, label string, patterns []string) error {
+func (m *Manager) runPythonModelFetch(ctx context.Context, engine EngineID, pythonBin, scriptPath, hfRepo, msRepo, localDir string, mode MirrorMode, approxBytes int64, label string) error {
 	args := []string{
 		scriptPath,
 		"--hf-repo", hfRepo,
@@ -813,9 +819,6 @@ func (m *Manager) runPythonModelFetch(ctx context.Context, engine EngineID, pyth
 		"--mirror-mode", string(mode),
 		"--approx-bytes", fmt.Sprintf("%d", approxBytes),
 		"--label", label,
-	}
-	for _, pat := range patterns {
-		args = append(args, "--allow-pattern", pat)
 	}
 	cmd := procgroup.CommandContext(ctx, pythonBin, args...)
 	stdout, err := cmd.StdoutPipe()
