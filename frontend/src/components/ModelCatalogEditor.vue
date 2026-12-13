@@ -273,18 +273,6 @@ async function remove(model: LLMModelInfo) {
 .model-catalog-tools > .btn { flex: none; }
 /* 沿用设置向导里的 .model-chip 小标签：等宽小字、细边框，前面加启用勾选，后面编辑和移除。 */
 .model-catalog-list { max-height: 264px; overflow: auto; scrollbar-width: thin; }
-.model-catalog-chip { background: transparent; cursor: pointer; }
-.model-catalog-label { position: relative; display: inline-flex; align-items: center; gap: 4px; min-width: 0; cursor: pointer; }
-/* 勾选框不画方框：原生 checkbox 只留给读屏和键盘，启用时名字前显示主题色对勾，未启用时名字变灰。 */
-.model-catalog-toggle { position: absolute; width: 1px; height: 1px; margin: 0; opacity: 0; pointer-events: none; }
-.model-catalog-label:has(.model-catalog-toggle:focus-visible) { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 4px; }
-.model-catalog-check { flex: none; color: var(--accent); }
-.model-catalog-chip.is-off .model-chip-id { color: var(--muted); }
-/* 测试和编辑按钮弱化：比移除的 × 小一号、灰色，悬停才用强调色。 */
-.model-catalog-edit { color: var(--muted); }
-.model-catalog-edit > svg { width: 12px; height: 12px; }
-.model-catalog-edit:hover { background: var(--accent-soft); color: var(--accent); }
-.model-catalog-chip button:disabled { opacity: .4; cursor: default; }
 .model-editor-body { display: grid; gap: 18px; }
 .model-editor-body .hint { margin: 0; font-size: 11.5px; color: var(--muted); }
 .model-smart { display: grid; gap: 4px; }

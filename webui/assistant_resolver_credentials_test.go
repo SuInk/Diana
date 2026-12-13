@@ -135,3 +135,20 @@ func TestResolverCredentialsHTTPFilteringAndDrafts(t *testing.T) {
 		t.Fatalf("credential tests persisted settings: err=%v", err)
 	}
 }
+
+func TestRevealResolverCookie(t *testing.T) {
+	manager := assistant.NewPluginManager(assistant.NewResolverPlugin(nil))
+	if _, err := manager.UpdateSettings(assistant.ResolverPluginID, map[string]any{"zhihu_cookie": "saved-value", "bili_sessdata": "other-secret", "ytdlp_cookies_path": "private-path"}); err != nil {
+		t.Fatal(err)
+	}
+	runtime := assistant.NewRuntime(assistant.BotConfig{ID: "test"}, fakeChannel{}, manager, nil, nil, nil, nil)
+	router := botTestRouter(NewBotHandler(context.Background(), runtime))
+	for key, status := range map[string]int{"zhihu_cookie": 200, "douyin_cookie": 404, "ytdlp_cookies_path": 400, "proxy_url": 400, "": 400} {
+		r := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/api/assistant/plugins/resolver/cookie/reveal", strings.NewReader(`{"key":"`+key+`"}`))
+		router.ServeHTTP(r, req)
+		if r.Code != status || r.Header().Get("Cache-Control") != "no-store" || strings.Contains(r.Body.String(), "other-secret") || strings.Contains(r.Body.String(), "private-path") || (status == 200) != (r.Body.String() == `{"value":"saved-value"}`) {
+			t.Fatalf("key %q: status %d, unexpected response", key, r.Code)
+		}
+	}
+}

@@ -5397,6 +5397,12 @@ export function lookupGitHubUser(login: string): Promise<{ user?: GitHubUserIden
   return requestJSON(`/api/assistant/plugins/github/user?login=${encodeURIComponent(login)}`);
 }
 
+export function revealResolverCookie(key: string, signal: AbortSignal): Promise<{ value: string }> {
+  return requestJSON("/api/assistant/plugins/resolver/cookie/reveal", {
+    method: "POST", body: JSON.stringify({ key }), cache: "no-store", signal,
+  });
+}
+
 export function readResolverCookieFile(): Promise<{ content: string; configured: boolean }> {
  return requestJSON("/api/assistant/plugins/resolver/cookie-file/read", { method: "POST", body: "{}" });
 }
@@ -5408,7 +5414,7 @@ export function checkResolverCookieFile(content: string, format = false): Promis
  return requestJSON("/api/assistant/plugins/resolver/cookie-file/check", { method: "POST", body: JSON.stringify({ content, format }) });
 }
 
-export function testResolverCookieLogin(content: string): Promise<{ state: "valid" | "invalid" | "unknown"; message: string }> {
+export function testResolverCookieLogin(content: string): Promise<{ account?: string; state: "valid" | "invalid" | "unknown"; message: string }> {
  return requestJSON("/api/assistant/plugins/resolver/cookie-file/login", { method: "POST", body: JSON.stringify({ content }) });
 }
 

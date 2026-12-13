@@ -78,7 +78,7 @@ test("YouTube detection skips empty content and overlapping requests", async () 
   const component = parse(readFileSync(new URL("../components/ResolverCookieEditor.vue", import.meta.url), "utf8")).descriptor.scriptSetup.content;
   const componentAST = ts.createSourceFile("cookie.ts", component, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
   let requests = 0, finish;
-  const c = vm.createContext({ disposed: false, busy: ref(false), loaded: ref(true), hasYouTube: ref(false), props: {}, content: ref("synthetic"), loginState: ref(""), message: ref(""),
+  const c = vm.createContext({ disposed: false, busy: ref(false), loaded: ref(true), hasYouTube: ref(false), props: {}, content: ref("synthetic"), loginState: ref(""), account: ref(""), message: ref(""),
     testResolverCookieLogin: () => { requests++; return new Promise(resolve => { finish = resolve; }); } });
   runFunction("testLogin", c, componentAST);
   await c.testLogin();
@@ -88,9 +88,10 @@ test("YouTube detection skips empty content and overlapping requests", async () 
   await c.testLogin();
   assert.equal(requests, 1);
   assert.equal(c.loginState.value, "checking");
-  finish({ state: "valid", message: "synthetic" });
+  finish({ state: "valid", account: "@channel", message: "synthetic" });
   await pending;
   assert.equal(c.loginState.value, "valid");
+  assert.equal(c.account.value, "@channel");
   assert.equal(c.busy.value, false);
 });
 
@@ -448,5 +449,16 @@ test("credential row colors reflect health and never keep success on an untested
   assert.equal(c.resolverRowStatus(key).color, "warn");
   state.phase = "pending";
   assert.equal(c.resolverRowStatus(key).color, "");
+  c.resolverChecks.dispose();
+});
+
+test("login details show the verified name only for the current draft", async () => {
+  const { context: c, checks } = editor();
+  await tick();
+  checks[0].resolve({ ...result, account: "  测试账号  " });
+  await c.resolverChecks.test(key);
+  assert.equal(c.resolverRowStatus(key).account, "测试账号");
+  c.settingsForm.value[key] = "replacement";
+  assert.equal(c.resolverRowStatus(key).account, undefined);
   c.resolverChecks.dispose();
 });

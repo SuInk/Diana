@@ -18,6 +18,7 @@ import (
 type youtubeCookieLogin struct {
 	State   string `json:"state"`
 	Message string `json:"message"`
+	Account string `json:"account,omitempty"`
 }
 
 func (h *BotHandler) testResolverCookieLogin(c *gin.Context) {
@@ -41,7 +42,7 @@ func (h *BotHandler) testResolverCookieLogin(c *gin.Context) {
 }
 
 func probeYouTubeCookieLogin(ctx context.Context, content string, client *http.Client) youtubeCookieLogin {
-	unknown := youtubeCookieLogin{"unknown", "无法确认登录状态：网络、代理、风控或页面变化可能影响检测，请稍后重试。"}
+	unknown := youtubeCookieLogin{State: "unknown", Message: "无法确认登录状态：网络、代理、风控或页面变化可能影响检测，请稍后重试。"}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, _ := http.NewRequestWithContext(ctx, http.MethodGet, "https://www.youtube.com/feed/library?hl=en", nil)
@@ -71,13 +72,13 @@ func probeYouTubeCookieLogin(ctx context.Context, content string, client *http.C
 		}
 		cookie := &http.Cookie{Name: fields[5], Value: fields[6]}
 		if cookie.Valid() != nil {
-			return youtubeCookieLogin{"unknown", "Cookie 含有不能用于 HTTP 请求的名称或值，请重新导出。"}
+			return youtubeCookieLogin{State: "unknown", Message: "Cookie 含有不能用于 HTTP 请求的名称或值，请重新导出。"}
 		}
 		req.AddCookie(cookie)
 		count++
 	}
 	if count == 0 {
-		return youtubeCookieLogin{"invalid", "没有适用于 YouTube 的未过期 Cookie，请登录 YouTube 后重新导出。"}
+		return youtubeCookieLogin{State: "invalid", Message: "没有适用于 YouTube 的未过期 Cookie，请登录 YouTube 后重新导出。"}
 	}
 	safeClient := *client
 	safeClient.Jar = nil
@@ -95,20 +96,60 @@ func probeYouTubeCookieLogin(ctx context.Context, content string, client *http.C
 	if err != nil || len(body) > 4*1024*1024 {
 		return unknown
 	}
-	state, found := youtubeLoggedInConfig(string(body))
+	state, found, account := youtubeLoggedInConfig(string(body))
 	if !found {
 		return unknown
 	}
 	if state {
-		return youtubeCookieLogin{"valid", "YouTube 已确认登录。此结果不保证所有视频均可下载。"}
+		return youtubeCookieLogin{State: "valid", Account: account, Message: "YouTube 已确认登录。此结果不保证所有视频均可下载。"}
 	}
-	return youtubeCookieLogin{"invalid", "YouTube 返回未登录状态，这份 Cookie 未能登录，请重新导出。"}
+	return youtubeCookieLogin{State: "invalid", Message: "YouTube 返回未登录状态，这份 Cookie 未能登录，请重新导出。"}
+}
+
+// 只读取个人资料库页头的账号名，视频作者、推荐频道等不代表当前用户。
+var youtubeInitialData = regexp.MustCompile(`\bytInitialData\s*=\s*`)
+
+func youtubeLibraryAccount(script string) string {
+	match := youtubeInitialData.FindStringIndex(script)
+	if match == nil {
+		return ""
+	}
+	var data struct {
+		Header struct {
+			PageHeaderRenderer struct {
+				Content struct {
+					PageHeaderViewModel struct {
+						Metadata struct {
+							ContentMetadataViewModel struct {
+								MetadataRows []struct {
+									MetadataParts []struct{ Text struct{ Content string } }
+								}
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	if json.NewDecoder(strings.NewReader(script[match[1]:])).Decode(&data) != nil {
+		return ""
+	}
+	header := data.Header.PageHeaderRenderer.Content.PageHeaderViewModel
+	for _, row := range header.Metadata.ContentMetadataViewModel.MetadataRows {
+		for _, part := range row.MetadataParts {
+			if handle := strings.TrimSpace(part.Text.Content); strings.HasPrefix(handle, "@") && len(handle) > 1 {
+				return handle
+			}
+		}
+	}
+	return ""
 }
 
 var youtubeConfigSet = regexp.MustCompile(`\bytcfg\s*\.\s*set\s*\(\s*`)
 
 // YouTube's own ytcfg boolean is evidence of login; HTTP 200 or cookie names are not.
-func youtubeLoggedInConfig(page string) (bool, bool) {
+func youtubeLoggedInConfig(page string) (bool, bool, string) {
+	var account string
 	tokenizer := html.NewTokenizer(strings.NewReader(page))
 	inScript := false
 	var logged *bool
@@ -116,9 +157,9 @@ func youtubeLoggedInConfig(page string) (bool, bool) {
 		switch tokenizer.Next() {
 		case html.ErrorToken:
 			if logged == nil {
-				return false, false
+				return false, false, ""
 			}
-			return *logged, true
+			return *logged, true, account
 		case html.StartTagToken:
 			name, _ := tokenizer.TagName()
 			inScript = string(name) == "script"
@@ -129,13 +170,26 @@ func youtubeLoggedInConfig(page string) (bool, bool) {
 				continue
 			}
 			script := string(tokenizer.Text())
+			if account == "" {
+				account = youtubeLibraryAccount(script)
+			}
 			for _, match := range youtubeConfigSet.FindAllStringIndex(script, -1) {
 				var cfg struct {
-					LoggedIn *bool `json:"LOGGED_IN"`
+					LoggedIn    *bool           `json:"LOGGED_IN"`
+					AccountName json.RawMessage `json:"ACCOUNT_NAME"`
 				}
-				if json.NewDecoder(strings.NewReader(script[match[1]:])).Decode(&cfg) == nil && cfg.LoggedIn != nil {
+				if json.NewDecoder(strings.NewReader(script[match[1]:])).Decode(&cfg) != nil {
+					continue
+				}
+				if len(cfg.AccountName) > 0 {
+					var name string
+					if json.Unmarshal(cfg.AccountName, &name) == nil {
+						account = strings.TrimSpace(name)
+					}
+				}
+				if cfg.LoggedIn != nil {
 					if logged != nil && *logged != *cfg.LoggedIn {
-						return false, false
+						return false, false, ""
 					}
 					logged = cfg.LoggedIn
 				}

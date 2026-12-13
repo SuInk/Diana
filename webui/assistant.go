@@ -471,6 +471,7 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.POST(base+"/plugins/repo/update/:id", h.updateRepoPlugin)
 	router.POST(base+"/plugins/music/test", h.testMusicConnections)
 	router.POST(base+"/plugins/resolver/test", h.testResolverCredentials)
+	router.POST(base+"/plugins/resolver/cookie/reveal", h.revealResolverCookie)
 	router.POST(base+"/plugins/resolver/cookie-file/read", h.readResolverCookieFile)
 	router.POST(base+"/plugins/resolver/cookie-file/check", h.checkResolverCookieFile)
 	router.POST(base+"/plugins/resolver/cookie-file/login", h.testResolverCookieLogin)
