@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendActions, inboundMessage, newSandbox, observationSteps, replyStages, replayOptions, textMessages } from "./observation.ts";
+import { appendActions, inboundMessage, newSimulation, observationSteps, replyStages, replayOptions, simulationDraft, simulationPlatform, simulationPlatforms, textMessages } from "./observation.ts";
 
 test("草稿只保留文字，工具历史降为文本，编辑不影响原轨迹", () => {
   const request = { messages: [
@@ -43,8 +43,8 @@ test("并行步骤按开始时间排列，图片请求不能作为文本回放",
   assert.equal(rows[1].replayable, false);
 });
 
-test("沙盒引用和表情留在当前会话，动作按返回的消息编号渲染", () => {
-  const rooms = newSandbox();
+test("模拟引用和表情留在当前会话，动作按返回的消息编号渲染", () => {
+  const rooms = newSimulation();
   rooms.group.messages.push({ id: 10001, reactions: [] });
   appendActions(rooms.group.messages, [
     { action: "set_msg_emoji_like", params: { message_id: 10001, emoji_id: "76" } },
@@ -78,4 +78,40 @@ test("模拟私聊上报不含群号，群聊上报保留测试身份和文本�
   assert.equal(group.sender.user_id, 20002);
   assert.equal(group.message[0].data.text, "你好");
   assert.equal("group_id" in inboundMessage(10001, "20001", "青禾", "你好", true), false);
+});
+
+test("模拟起草保留原调用上下文和参数，触发消息只出现一次", () => {
+  const messages = [{ sender: "青禾", id: 10001, text: "原始提问" }, { bot: true, text: "答复" }];
+  const source = { messages: [{ role: "system", content: "原群人设" }, { role: "user", content: "原始提问" }], temperature: 0, max_output_tokens: 120 };
+  const draft = simulationDraft(messages, "当前人设", source);
+  assert.deepEqual(draft.messages.map(m => m.content), ["原群人设", "原始提问", "答复"]);
+  assert.equal(draft.temperature, 0);
+  assert.equal(draft.max_output_tokens, 120);
+  assert.equal(simulationDraft(messages, "当前人设").messages[0].content, "当前人设");
+});
+
+test("Telegram 的模拟引用和表情使用平台动作，入站记录不带 QQ 协议字段", () => {
+  const inbound = inboundMessage(10001, "20001", "青禾", "你好", false, "telegram");
+  assert.equal(inbound.platform, "telegram");
+  assert.equal("post_type" in inbound, false);
+  const messages = [{ id: 10001, reactions: [] }];
+  appendActions(messages, [
+    { action: "setMessageReaction", params: { message_id: 10001 }, reaction: "👍" },
+    { action: "sendMessage", params: { text: "你好" }, display_text: "你好", reply_id: "10001", result: { data: { message_id: 10002 } } }
+  ], "小鱼");
+  assert.deepEqual(messages[0].reactions, ["👍"]);
+  assert.equal(messages[1].sender, "小鱼");
+  assert.equal(messages[1].reply, "10001");
+});
+
+test("旧 OneBot 事件使用统一平台名，其他平台保留各自的入站格式", () => {
+  for (const alias of ["onebot", "lagrange", "go-cqhttp"]) {
+    assert.equal(simulationPlatform(alias), "onebot-v11");
+  }
+  for (const platform of Object.keys(simulationPlatforms)) {
+    assert.equal(simulationPlatform(platform), platform);
+    const inbound = inboundMessage(10001, "20001", "青禾", "你好", true, platform);
+    assert.equal("group_id" in inbound, false);
+    assert.equal("post_type" in inbound, platform === "onebot-v11");
+  }
 });

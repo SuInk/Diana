@@ -1,7 +1,7 @@
 // Copyright (c) 2025-now SuInk.
 // Licensed under the Limited Redistribution License in the repository root.
 
-import type { AppLogEntry, LLMConfig, ReplayMessage, SandboxAction } from "../api";
+import type { AppLogEntry, LLMConfig, ReplayMessage, ReplayRequest, SimulationAction } from "../api";
 
 function object(value: unknown): Record<string, unknown> {
   return value && typeof value === "object" ? value as Record<string, unknown> : {};
@@ -79,7 +79,7 @@ export function observationSteps(steps: AppLogEntry[]) {
   return rows.map(row => ({ ...row, offset: 100 * (row.start - start) / span, width: 100 * (row.end - row.start) / span }));
 }
 
-export interface SandboxMessage {
+export interface SimulationMessage {
   id: number;
   sender: string;
   bot?: boolean;
@@ -89,7 +89,23 @@ export interface SandboxMessage {
   reactions: string[];
 }
 
-export function inboundMessage(id: number, user: string, sender: string, text: string, privateChat: boolean) {
+export const simulationPlatforms: Record<string, string> = {
+  "onebot-v11": "OneBot v11", telegram: "Telegram", "qq-official": "QQ 官方机器人",
+  weixin: "微信", imessage: "iMessage", local: "内置机器人"
+};
+
+export function simulationPlatform(value: string) {
+  return ["onebot", "lagrange", "go-cqhttp"].includes(value) ? "onebot-v11" : value;
+}
+
+export function inboundMessage(id: number, user: string, sender: string, text: string, privateChat: boolean, platform = "onebot-v11") {
+  if (platform !== "onebot-v11") {
+    return {
+      platform, kind: privateChat ? "private" : "group", message_id: String(id),
+      ...(privateChat ? {} : { group_id: platform === "telegram" ? "-10020090001" : "90001" }),
+      user_id: user, sender_name: sender, raw_message: text
+    };
+  }
   return {
     time: Math.floor(Date.now() / 1000), self_id: 30001, post_type: "message",
     message_type: privateChat ? "private" : "group", sub_type: privateChat ? "friend" : "normal",
@@ -99,37 +115,55 @@ export function inboundMessage(id: number, user: string, sender: string, text: s
   };
 }
 
-export function appendActions(messages: SandboxMessage[], actions: SandboxAction[]) {
-  for (const { action, params, result } of actions) {
-    if (action === "set_msg_emoji_like") {
+export function appendActions(messages: SimulationMessage[], actions: SimulationAction[], botName = "Diana") {
+  for (const { action, params, result, display_text, reply_id, reaction } of actions) {
+    if (action === "set_msg_emoji_like" || action === "setMessageReaction") {
       const target = messages.find(m => m.id === Number(params.message_id));
-      if (target && params.emoji_id && !target.reactions.includes(params.emoji_id)) target.reactions.push(params.emoji_id);
-    } else if (params.message && result.data.message_id) {
+      const emoji = reaction || params.emoji_id;
+      if (target && emoji && !target.reactions.includes(emoji)) target.reactions.push(emoji);
+    } else if (display_text !== undefined && result.data.message_id) {
+      messages.push({ id: result.data.message_id, sender: botName, bot: true, text: display_text, reply: reply_id, reactions: [] });
+    } else if (Array.isArray(params.message) && result.data.message_id) {
       const reply = params.message.find(s => s.type === "reply")?.data.id;
       const text = params.message.map(({ type, data }) => {
         if (type === "reply") return "";
         if (type === "at") return "@" + data.qq;
         return type === "text" ? data.text : "[" + type + "]";
       }).join("");
-      messages.push({ id: result.data.message_id, sender: "Diana", bot: true, text, reply, reactions: [] });
+      messages.push({ id: result.data.message_id, sender: botName, bot: true, text, reply, reactions: [] });
     }
   }
 }
 
-export function sandboxRoom() {
+export function simulationDraft(messages: SimulationMessage[], prompt: string, source?: Partial<ReplayRequest>) {
+  // 事件的原始请求已经包含触发消息，只追加之后在模拟会话里产生的消息。
+  const saved = source?.messages?.length ? source.messages : undefined;
+  const turns = messages.slice(saved ? 1 : 0).map((m): ReplayMessage => ({
+    role: m.bot ? "assistant" : "user",
+    content: m.bot ? m.text : m.sender + (m.inbound ? "（" + m.inbound.user_id + "）" : "") + " #" + m.id + " " + m.text
+  }));
   return {
-    messages: [] as SandboxMessage[], actions: [] as SandboxAction[],
+    temperature: source?.temperature, max_output_tokens: source?.max_output_tokens,
+    messages: [...(saved ?? [{ role: "system", content: prompt }]), ...turns]
+  };
+}
+
+export function simulationRoom() {
+  return {
+    source: undefined as Partial<ReplayRequest> | undefined,
+    messages: [] as SimulationMessage[], actions: [] as SimulationAction[],
     input: "", reply: "", warnings: [] as string[], alias: ""
   };
 }
 
-export function newSandbox() {
+export function newSimulation() {
   return {
+    destination: "",
     room: "group" as "group" | "private" | "trace",
     user: "20001",
-    group: sandboxRoom(),
-    private: sandboxRoom(),
-    trace: sandboxRoom(),
+    group: simulationRoom(),
+    private: simulationRoom(),
+    trace: simulationRoom(),
     tracePrivate: false
   };
 }

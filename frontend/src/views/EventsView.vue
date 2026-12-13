@@ -4,12 +4,12 @@
 <template>
   <div>
     <!-- 刷新放最右，跟其他记录页的刷新同一个位置。刷新和回补是整页的动作，不是筛选条件：teleport 到页头那排标签的右边去。 -->
-    <ObservationLab :key="botScope" :open="observing" :event="observedEvent"
+    <ObservationLab :key="observedEvent?.id || botScope" :open="observing" :event="observedEvent"
       :steps="observedEvent ? traceSteps[observedEvent.id] ?? [] : []"
       :loading="observedEvent && traceLoading[observedEvent.id]"
       :reason="observedEvent && traceEmptyReason[observedEvent.id]" @close="closeObservation" />
     <Teleport v-if="actionsHost" :to="actionsHost">
-      <button class="btn" type="button" @click="observe()">OneBot 沙盒</button>
+      <button class="btn" type="button" @click="observe()">模拟</button>
       <!-- 回补原来在机器人配置的页头。但发现「有消息漏了」是在这一页：翻记录时
            看见某段时间一条都没有，手要伸的地方就该在手边，而不是跳去配置页。 -->
       <button
@@ -425,25 +425,26 @@
               </div>
 
               <div v-if="!isNoticeEvent(event)" class="event-debug-trace">
-                <button
-                  v-if="event.decision === 'error' && stream.status?.running"
-                  class="btn event-retry"
-                  type="button"
-                  :disabled="retrying[event.id]"
-                  title="把这条消息重新处理一遍"
-                  @click="retryEvent(event)"
-                >
-                  <LoaderCircle v-if="retrying[event.id]" :size="14" class="spin" aria-hidden="true" />
-                  <RotateCcw v-else :size="14" aria-hidden="true" />
-                  重试
-                </button>
-                <button class="btn" type="button" @click="observe(event)"><Activity :size="14" aria-hidden="true" />观测</button>
-                <button class="btn event-debug-toggle" type="button" :disabled="traceLoading[event.id]" :aria-expanded="!!traceOpen[event.id]" @click="toggleTrace(event)">
-                  <span>调试信息</span>
-                  <LoaderCircle v-if="traceLoading[event.id]" :size="14" class="spin" aria-hidden="true" />
-                  <ChevronDown v-else :size="14" :class="{ 'trace-chevron-open': traceOpen[event.id] }" aria-hidden="true" />
-
-                </button>
+                <div class="event-actions">
+                  <button
+                    v-if="event.decision === 'error' && stream.status?.running"
+                    class="btn event-action"
+                    type="button"
+                    :disabled="retrying[event.id]"
+                    title="把这条消息重新处理一遍"
+                    @click="retryEvent(event)"
+                  >
+                    <LoaderCircle v-if="retrying[event.id]" :size="14" class="spin" aria-hidden="true" />
+                    <RotateCcw v-else :size="14" aria-hidden="true" />
+                    重试
+                  </button>
+                  <button class="btn event-action" type="button" @click="observe(event)"><Activity :size="14" aria-hidden="true" />观测</button>
+                  <button class="btn event-action event-debug-toggle" type="button" :disabled="traceLoading[event.id]" :aria-expanded="!!traceOpen[event.id]" @click="toggleTrace(event)">
+                    <span>调试信息</span>
+                    <LoaderCircle v-if="traceLoading[event.id]" :size="14" class="spin" aria-hidden="true" />
+                    <ChevronDown v-else :size="14" :class="{ 'trace-chevron-open': traceOpen[event.id] }" aria-hidden="true" />
+                  </button>
+                </div>
 
                 <div v-if="traceOpen[event.id]" class="debug-trace-panel">
                   <section v-if="event.memories?.length" class="event-memories" aria-label="本轮调用的长期记忆">
@@ -723,6 +724,7 @@
 
 <script setup lang="ts">
 import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { simulationPlatform, simulationPlatforms } from "../lib/observation";
 import ObservationLab from "../components/ObservationLab.vue";
 import { botScope } from "../lib/bot-scope";
 import type { Component } from "vue";
@@ -1053,10 +1055,7 @@ function eventCacheHitText(event: AssistantEventDetail): string {
 }
 
 function platformLabel(platform: string): string {
-  if (platform === "telegram") return "Telegram";
-  if (platform === "qq-official") return "QQ 官方";
-  if (["onebot-v11", "onebot", "lagrange", "go-cqhttp"].includes(platform)) return "OneBot v11";
-  return platform;
+  return simulationPlatforms[simulationPlatform(platform)] || platform;
 }
 
 function imageKey(event: AssistantEventDetail, imageIndex: number): string {
@@ -2958,19 +2957,26 @@ onBeforeUnmount(() => {
   margin-top: 4px;
 }
 
-.event-retry {
-  min-height: 34px;
-  margin-right: 8px;
-  font-size: 12px;
+.event-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
+.event-action,
 .event-debug-toggle {
   min-height: 32px;
   padding: 5px 12px;
   font-size: 12.5px;
+  line-height: 18px;
+}
+
+.event-debug-toggle {
   background: var(--surface-2);
 }
 
+.event-action:focus-visible,
 .event-debug-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -2981,6 +2987,7 @@ onBeforeUnmount(() => {
   opacity: 0.65;
 }
 
+.event-action svg,
 .event-debug-toggle svg {
   width: 15px;
   height: 15px;

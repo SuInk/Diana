@@ -2,21 +2,15 @@
      Licensed under the Limited Redistribution License in the repository root. -->
 
 <template>
-  <Modal v-if="open" :title="event ? '事件观测' : 'OneBot 沙盒'" wide fixed-height @close="close">
+  <Modal v-if="open" :title="event ? '事件观测' : '模拟'" wide fixed-height @close="close">
     <div class="lab">
       <template v-if="event">
         <div class="view-tabs">
           <nav class="segmented" aria-label="观测视图">
             <button type="button" :class="{active: view === 'timeline'}" @click="view = 'timeline'">时间线回放</button>
-            <button v-if="draft" type="button" :class="{active: view === 'draft'}" @click="view = 'draft'">单步草稿</button>
-            <button type="button" :class="{active: view === 'sandbox'}" @click="view = 'sandbox'">OneBot 沙盒</button>
+            <button type="button" :class="{active: view === 'simulation'}" @click="showSimulation">模拟</button>
           </nav>
         </div>
-        <section v-if="draft" v-show="view === 'draft'" class="trace">
-          <div class="summary"><strong>{{ draft.title }}</strong><span>原始结果</span></div>
-          <pre>{{ draft.output || format(draft.meta.response ?? draft.meta.error) }}</pre>
-          <ReplayDraft :key="draft.step.id" :request="draft.request" :model="draft.model" :provider="String(draft.meta.provider ?? '')" @use="sendToSandbox" />
-        </section>
         <div v-show="view === 'timeline'" class="trace">
           <div class="summary">
             <strong>{{ event.sender_name || '收到消息' }}</strong>
@@ -62,8 +56,10 @@
                 <pre>{{ selected.output || format(selected.meta.tool_output ?? selected.meta.response) }}</pre>
               </template>
               <div class="actions">
-                <button v-if="selected.replayable" class="btn primary small" @click="draft = selected; view = 'draft'">作为草稿重新调用</button>
-                <button v-if="selected.output" class="btn small" @click="sendToSandbox(selected.output)">送入沙盒</button>
+                <ReplayDraft v-if="selected.replayable" :request="selected.request" :model="selected.model"
+                  :provider="String(selected.meta.provider ?? '')" :original="selected.output || format(selected.meta.response ?? selected.meta.error)"
+                  @use="sendToSimulation" />
+                <button v-if="selected.output" class="btn small" @click="sendToSimulation(selected.output, savedRequest(selected))">放入模拟</button>
               </div>
               <details v-if="selected.meta.request || selected.meta.tool_input">
                 <summary>{{ selected.kind === '工具' ? '工具参数' : '原始请求' }}</summary>
@@ -78,37 +74,45 @@
           <div class="delivery">
             <div class="line">
               <strong>{{ event.error ? '处理失败' : event.reply ? '实际回复' : '处理结果' }}</strong>
-              <button v-if="event.reply" class="btn small" @click="sendToSandbox(event.reply)">送入沙盒</button>
+              <button v-if="event.reply" class="btn small" @click="sendToSimulation(event.reply, savedRequest(replyStep))">放入模拟</button>
             </div>
             <div>{{ event.error || event.reply || event.reason || event.decision || '暂无结果' }}</div>
           </div>
         </div>
       </template>
-      <OneBotSandbox v-if="view === 'sandbox' || !event" :state="state" />
+      <ChatSimulation v-if="view === 'simulation' || !event" :state="state" :event="event" />
     </div>
   </Modal>
 </template>
 
 <script setup lang="ts">
-import { computed, ref, shallowRef, watch } from "vue";
-import type { AppLogEntry, AssistantEventDetail } from "../api";
-import { newSandbox, observationSteps, replyStages, sandboxRoom } from "../lib/observation";
+import { computed, ref, watch } from "vue";
+import type { AppLogEntry, AssistantEventDetail, ReplayRequest } from "../api";
+import { newSimulation, observationSteps, replyStages, simulationRoom, textMessages } from "../lib/observation";
 import Modal from "./Modal.vue";
-import OneBotSandbox from "./OneBotSandbox.vue";
+import ChatSimulation from "./ChatSimulation.vue";
 import ReplayDraft from "./ReplayDraft.vue";
 
 const props = defineProps<{ event?: AssistantEventDetail; steps: AppLogEntry[]; loading?: boolean; reason?: string; open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
-const state = ref(newSandbox());
-const view = ref<"timeline" | "draft" | "sandbox">("timeline");
+const state = ref(newSimulation());
+const view = ref<"timeline" | "simulation">("timeline");
 const timeline = ref<HTMLElement>();
-const draft = shallowRef<ReturnType<typeof observationSteps>[number]>();
 const selectedID = ref("");
 const rows = computed(() => observationSteps(props.steps));
 const stages = computed(() => replyStages(rows.value.find(row => row.meta.phase === "reply_timeline")?.meta.stages));
+const replyStep = computed(() => [...rows.value].reverse().find(row => row.replayable && row.meta.purpose === "reply" && !row.meta.subtask_id));
 const selected = computed(() => rows.value.find(row => row.step.id === selectedID.value)
-  ?? [...rows.value].reverse().find(row => row.replayable && !row.meta.subtask_id)
-  ?? rows.value[0]);
+  ?? replyStep.value ?? rows.value.find(row => row.replayable) ?? rows.value[0]);
+
+function savedRequest(row?: ReturnType<typeof observationSteps>[number]): Partial<ReplayRequest> | undefined {
+  if (!row?.replayable) return;
+  return {
+    messages: textMessages(row.request), model: row.model,
+    temperature: typeof row.request.temperature === "number" ? row.request.temperature : undefined,
+    max_output_tokens: Number(row.request.max_output_tokens) || undefined
+  };
+}
 
 watch([timeline, view], () => {
   if (view.value === "timeline") {
@@ -117,21 +121,30 @@ watch([timeline, view], () => {
 }, { flush: "post" });
 
 function close() {
-  draft.value = undefined;
+  state.value.trace = simulationRoom();
+  if (state.value.room === "trace") state.value.room = "group";
   selectedID.value = "";
   view.value = "timeline";
   emit("close");
 }
-function sendToSandbox(text: string) {
+function showSimulation() {
+  if (state.value.trace.messages.length || !props.event?.text) {
+    view.value = "simulation";
+    return;
+  }
+  sendToSimulation("", savedRequest(replyStep.value));
+}
+function sendToSimulation(text: string, source?: Partial<ReplayRequest>) {
   const s = state.value;
-  s.trace = sandboxRoom();
+  s.trace = simulationRoom();
+  s.trace.source = source;
   s.tracePrivate = props.event?.kind === "private";
   s.room = "trace";
   s.trace.messages.push({ id: 10001, sender: props.event?.sender_name || "测试用户", text: props.event?.text || "测试消息", reactions: [] });
   s.trace.reply = text;
   const aliases = [...new Set(text.match(/\bm_[0-9a-z]{5,}\b/g))];
   if (aliases.length === 1) s.trace.alias = aliases[0];
-  view.value = "sandbox";
+  view.value = "simulation";
 }
 function duration(value?: number) {
   return !value ? "—" : value < 1000 ? value + " ms" : (value / 1000).toFixed(2) + " s";

@@ -345,6 +345,8 @@ func (h *BotHandler) Register(router gin.IRouter) {
 
 func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.GET(base+"/config", h.getConfig)
+	router.POST(base+"/simulation/context", h.chatSimulationContext)
+	router.POST(base+"/simulation", h.chatSimulation)
 	router.GET(base+"/model-health", h.modelHealth)
 	router.POST(base+"/model-health/reset", h.resetModelHealth)
 	router.GET(base+"/config/defaults", h.newProfileDefaults)

@@ -1923,7 +1923,12 @@ func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
 	if !ok {
 		return cfg
 	}
-	groupCfg = groupCfg.WithDefaults(event.GroupID, cfg)
+	return cfg.WithGroupOverrides(event.GroupID, groupCfg)
+}
+
+// WithGroupOverrides applies the same group settings for live delivery and simulation.
+func (cfg BotConfig) WithGroupOverrides(groupID string, groupCfg GroupConfig) BotConfig {
+	groupCfg = groupCfg.WithDefaults(groupID, cfg)
 	if model := groupCfg.ChatModel; model != nil && (model.Route != nil || model.ProfileID != "" && model.Model != "") {
 		roles := normalizeModelRoles(cfg.ModelRoles)
 		if roles == nil {

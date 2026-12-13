@@ -355,6 +355,36 @@ func (c *TelegramChannel) dispatch(ctx context.Context, update telegramUpdate) e
 	return nil
 }
 
+func telegramTextParams(msg OutgoingMessage, chatID, text string) (map[string]any, error) {
+	var entities []telegramEntitySpec
+	if !msg.LiteralText {
+		text = telegramPrependMention(text, msg.MentionUserID)
+		// 有可信用户名时用 @username，否则以昵称和用户 ID 提及；Markdown 和
+		// 提及共用 UTF-16 实体坐标，不依赖 parse_mode 或把昵称当成格式解析。
+		text, entities = renderTelegramOutgoingText(text, msg.MentionNames, msg.MentionUsernames)
+	} else {
+		entities = telegramLiteralCodeEntities(text, msg.LiteralCode)
+	}
+	if utf16Length(text) > telegramTextLimit {
+		return nil, fmt.Errorf("telegram: 文本超过单条消息上限，请降低回复字符上限或允许分条")
+	}
+	// 不关链接预览：RSS 推送和回复里的链接照 Telegram 默认出摘要卡片。
+	params := map[string]any{
+		"chat_id": chatID,
+		"text":    text,
+	}
+	if threadID := strings.TrimSpace(msg.MessageThreadID); threadID != "" {
+		params["message_thread_id"] = threadID
+	}
+	if params2 := telegramEntityParams(entities); len(params2) > 0 {
+		params["entities"] = params2
+	}
+	if reply := telegramReplyParameters(msg.ReplyMessageID); reply != nil {
+		params["reply_parameters"] = reply
+	}
+	return params, nil
+}
+
 // Send 把统一的出站消息翻译成 Bot API 调用。
 func (c *TelegramChannel) Send(ctx context.Context, msg OutgoingMessage) error {
 	_, err := c.SendWithResult(ctx, msg)
@@ -396,31 +426,9 @@ func (c *TelegramChannel) SendWithResult(ctx context.Context, msg OutgoingMessag
 	}
 
 	if text := strings.TrimSpace(msg.Text); text != "" {
-		var entities []telegramEntitySpec
-		if !msg.LiteralText {
-			text = telegramPrependMention(text, msg.MentionUserID)
-			// 有可信用户名时用 @username，否则以昵称和用户 ID 提及；Markdown 和
-			// 提及共用 UTF-16 实体坐标，不依赖 parse_mode 或把昵称当成格式解析。
-			text, entities = renderTelegramOutgoingText(text, msg.MentionNames, msg.MentionUsernames)
-		} else {
-			entities = telegramLiteralCodeEntities(text, msg.LiteralCode)
-		}
-		if utf16Length(text) > telegramTextLimit {
-			return nil, fmt.Errorf("telegram: 文本超过单条消息上限，请降低回复字符上限或允许分条")
-		}
-		// 不关链接预览：RSS 推送和回复里的链接照 Telegram 默认出摘要卡片。
-		params := map[string]any{
-			"chat_id": chatID,
-			"text":    text,
-		}
-		if threadID := strings.TrimSpace(msg.MessageThreadID); threadID != "" {
-			params["message_thread_id"] = threadID
-		}
-		if params2 := telegramEntityParams(entities); len(params2) > 0 {
-			params["entities"] = params2
-		}
-		if reply := telegramReplyParameters(msg.ReplyMessageID); reply != nil {
-			params["reply_parameters"] = reply
+		params, err := telegramTextParams(msg, chatID, text)
+		if err != nil {
+			return nil, err
 		}
 		result, err := c.sendTextWithRichFallback(ctx, msg, params)
 		if err != nil {

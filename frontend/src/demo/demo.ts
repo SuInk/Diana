@@ -2400,7 +2400,17 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (path === "/api/llm/replay" && method === "POST") {
     return json({ model: body.model, text: "（演示）今天更新了事件记录、仓库订阅和会话隔离。", duration_ms: 1240, usage: { total_tokens: 186 } });
   }
-  if (path === "/api/assistant/onebot-sandbox" && method === "POST") {
+  if (path === "/api/assistant/simulation/context" && method === "POST") {
+    const bot = body.profile_id ? assistantConfig.profiles?.find(p => p.id === body.profile_id) : undefined;
+    return json({
+      platform: body.platform, name: bot?.name || "Diana", group_applied: false, prompt: bot?.system_prompt || "你是 Diana，请自然地参与对话。",
+      model: bot?.model_roles?.chat?.model, provider_profile_id: bot?.model_roles?.chat?.profile_id
+    });
+  }
+  if (path === "/api/assistant/simulation" && method === "POST") {
+    const platform = String(body.platform);
+    const telegram = platform === "telegram";
+    const onebot = platform === "onebot-v11";
     const group = body.kind === "group";
     const ids = body.message_ids as number[];
     const last = ids[ids.length - 1];
@@ -2410,18 +2420,41 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const react = source.match(/<react\b([^>]*)>/i);
     if (react) {
       const target = Number(react[1].match(/id="(\d+)"/)?.[1] ?? last);
-      if (group && ids.includes(target)) {
+      if (telegram && ids.includes(target)) {
+        const emoji = react[1].match(/emoji="([^"]+)"/)?.[1] || "👍";
+        actions.push({
+          action: "setMessageReaction", reaction: emoji,
+          params: { chat_id: group ? "-10020090001" : body.user_id, message_id: target, reaction: [{ type: "emoji", emoji }] },
+          result: { status: "ok", simulated: true, data: {} }
+        });
+      } else if (onebot && group && ids.includes(target)) {
         actions.push({
           action: "set_msg_emoji_like", params: { message_id: target, emoji_id: react[1].match(/emoji="(\d+)"/)?.[1], set: true },
           result: { status: "ok", retcode: 0, data: {} }
         });
-      } else warnings.push(group ? "找不到贴表情的目标消息" : "OneBot 私聊不支持贴表情");
+      } else warnings.push("当前会话不支持这个表情或找不到对应消息");
     }
     let next = (last ?? 10000) + 1;
     for (const part of source.split(/<\/message>|\n\n/i)) {
       const quote = part.match(/<(?:diana-)?quote id="(\d+)"/i)?.[1];
       const text = part.replace(/<\/?(?:react|message|(?:diana-)?quote|silent)\b[^>]*>/gi, "").trim();
       if (!text) continue;
+      if (!onebot) {
+        const reply = quote && ids.includes(Number(quote)) ? quote : undefined;
+        const requests: Record<string, [string, Record<string, unknown>]> = {
+          telegram: ["sendMessage", { chat_id: group ? "-10020090001" : body.user_id, text, reply_parameters: reply ? { message_id: Number(reply) } : undefined }],
+          "qq-official": [group ? "/v2/groups/90001/messages" : "/v2/users/20001/messages", { msg_id: last, content: text, msg_type: 0 }],
+          weixin: ["ilink/bot/sendmessage", { msg: { to_user_id: body.user_id, item_list: [{ text_item: { text } }] } }],
+          imessage: ["/api/v1/message/text", { message: text, method: "apple-script" }],
+          local: ["本地消息", { text, reply_id: reply }]
+        };
+        const [action, params] = requests[platform] ?? ["模拟文字", { text }];
+        actions.push({
+          action, params, display_text: text, reply_id: telegram || platform === "local" ? reply : undefined,
+          result: { status: "ok", simulated: true, data: { message_id: next++ } }
+        });
+        continue;
+      }
       const message = [];
       if (quote && ids.includes(Number(quote))) message.push({ type: "reply", data: { id: quote } });
       message.push({ type: "text", data: { text } });
@@ -3074,7 +3107,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const group_names: Record<string, string> = {
       "100200301": "核心研发群",
       "100200519": "创作水群",
-      "100200418": "测试沙盒群",
+      "100200418": "测试模拟群",
       "-100200620": "Telegram 频道群"
     };
     return json({ records, summary, group_names, next_before_id });

@@ -5449,22 +5449,44 @@ export function replayModel(draft: ReplayRequest): Promise<ReplayResult> {
   return requestJSON("/api/llm/replay", { method: "POST", body: JSON.stringify(draft) });
 }
 
-export interface SandboxAction {
+export interface SimulationAction {
+  display_text?: string;
+  reply_id?: string;
+  reaction?: string;
   action: string;
   params: {
     message?: { type: string; data: Record<string, string> }[];
     message_id?: number;
     emoji_id?: string;
   };
-  result: { status: string; retcode: number; data: { message_id?: number } };
+  result: { status: string; simulated?: boolean; data: { message_id?: number } };
 }
 
-export function previewOneBot(input: {
+export interface SimulationScope {
+  platform: string;
   kind: "group" | "private";
+  profile_id?: string;
+  group_id?: string;
+}
+
+export interface SimulationContext {
+  platform: string;
+  name: string;
+  group_applied: boolean;
+  prompt: string;
+  model: string;
+  provider_profile_id: string;
+}
+
+export function getSimulationContext(input: SimulationScope): Promise<SimulationContext> {
+  return requestJSON("/api/assistant/simulation/context", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function previewChatReply(input: SimulationScope & {
   user_id: string;
   message_ids: number[];
   text: string;
   alias: string;
-}): Promise<{ actions: SandboxAction[]; warnings: string[] }> {
-  return requestJSON("/api/assistant/onebot-sandbox", { method: "POST", body: JSON.stringify(input) });
+}): Promise<{ actions: SimulationAction[]; warnings: string[] }> {
+  return requestJSON("/api/assistant/simulation", { method: "POST", body: JSON.stringify(input) });
 }

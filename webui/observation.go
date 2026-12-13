@@ -91,14 +91,74 @@ func (h *LLMConfigHandler) replay(c *gin.Context) {
 	c.JSON(200, gin.H{"text": resp.Text, "model": model, "usage": resp.Usage, "duration_ms": duration.Milliseconds()})
 }
 
-func oneBotSandbox(c *gin.Context) {
-	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
-	var req assistant.OneBotSandboxRequest
-	if c.ShouldBindJSON(&req) != nil {
-		writeError(c, 400, errors.New("请检查沙盒消息内容和长度"))
+type chatSimulationScope struct {
+	Platform  string `json:"platform"`
+	ProfileID string `json:"profile_id"`
+	GroupID   string `json:"group_id"`
+}
+
+// 配置作用域仅用于读设置，模拟消息的接收方始终是虚拟账号。
+func (h *BotHandler) simulationConfig(scope chatSimulationScope, kind string) (assistant.BotConfig, bool, error) {
+	cfg := assistant.DefaultBotConfig()
+	if scope.ProfileID != "" {
+		var ok bool
+		cfg, ok = h.profiles.Profiles().ConfigForProfile(scope.ProfileID)
+		if !ok {
+			return assistant.BotConfig{}, false, errors.New("机器人配置不存在，请重新选择")
+		}
+	} else if scope.GroupID != "" {
+		return assistant.BotConfig{}, false, errors.New("请先选择机器人")
+	}
+	cfg.Platform = assistant.NormalizePlatformID(firstNonEmpty(scope.Platform, cfg.Platform))
+	if err := assistant.ValidatePlatform(cfg.Platform); err != nil {
+		return assistant.BotConfig{}, false, err
+	}
+	if kind == "group" && scope.GroupID != "" {
+		if group, found := h.groupConfigs.ConfigForGroup(cfg.ID, scope.GroupID); found {
+			return cfg.WithGroupOverrides(scope.GroupID, group), true, nil
+		}
+	}
+	return cfg, false, nil
+}
+
+func (h *BotHandler) chatSimulationContext(c *gin.Context) {
+	var input struct {
+		chatSimulationScope
+		Kind string `json:"kind"`
+	}
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 4096)
+	if c.ShouldBindJSON(&input) != nil || (input.Kind != "group" && input.Kind != "private") {
+		writeError(c, 400, errors.New("请检查模拟会话类型"))
 		return
 	}
-	result, err := assistant.PreviewOneBotReply(c.Request.Context(), req)
+	cfg, group, err := h.simulationConfig(input.chatSimulationScope, input.Kind)
+	if err != nil {
+		writeError(c, 400, err)
+		return
+	}
+	prompt, role := assistant.SimulationPrompt(cfg, input.Kind == "private")
+	c.JSON(200, gin.H{
+		"platform": cfg.Platform, "name": cfg.Name, "group_applied": group, "prompt": prompt,
+		"model": firstNonEmpty(role.ModelID, role.Model), "provider_profile_id": firstNonEmpty(role.ProviderID, role.ProfileID),
+	})
+}
+
+func (h *BotHandler) chatSimulation(c *gin.Context) {
+	c.Request.Body = http.MaxBytesReader(c.Writer, c.Request.Body, 256<<10)
+	var req struct {
+		chatSimulationScope
+		assistant.SimulationRequest
+	}
+	if c.ShouldBindJSON(&req) != nil {
+		writeError(c, 400, errors.New("请检查模拟消息内容和长度"))
+		return
+	}
+	cfg, _, err := h.simulationConfig(req.chatSimulationScope, req.Kind)
+	if err != nil {
+		writeError(c, 400, err)
+		return
+	}
+	result, err := assistant.PreviewChatReply(c.Request.Context(), cfg, req.SimulationRequest)
 	if err != nil {
 		writeError(c, 400, err)
 		return
