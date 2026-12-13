@@ -96,23 +96,36 @@ func TestRepositoryWatchFollowUpUsesExplicitChatSegmentation(t *testing.T) {
 	}
 }
 
-func TestRepositoryWatchReleaseFollowUpIsOneMessage(t *testing.T) {
-	// v0.9.9 推送后的版本介绍被拆成四个气泡，读起来像播报更新日志。
+func TestRepositoryWatchReleaseFollowUpUsesGroupSplitSettings(t *testing.T) {
 	withFastSendTiming(t)
-	reply := "生图能出竖版和横版了" + notificationSplitMarker + "主动开口现在所有群都跟随\n日志页也能翻页搜索了"
-	runtime, channel, _ := repositoryWatchFollowUpRuntime(reply)
-	item := Reminder{Kind: ReminderKindRepositoryWatch, GroupID: "g1", UserID: "u1"}
+	const first = "生图能出竖版和横版了"
+	const second = "日志页也能翻页搜索了"
+	for _, tc := range []struct {
+		name           string
+		reply          string
+		natural, lines bool
+		want           []string
+	}{
+		{"换行分条", first + "\n" + second, true, true, []string{first, second}},
+		{"仅显式分条", first + notificationSplitMarker + second, true, false, []string{first, second}},
+		{"关闭多条发送", first + "\n" + second, false, true, []string{first + "\n" + second}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			runtime, channel, _ := repositoryWatchFollowUpRuntime(tc.reply)
+			runtime.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{
+				"g1": {GroupID: "g1", Enabled: true, NaturalReplySplitEnabled: boolPointer(tc.natural), ReplyLineSplitEnabled: boolPointer(tc.lines)},
+			}})
+			item := Reminder{Kind: ReminderKindRepositoryWatch, GroupID: "g1", UserID: "u1"}
+			runtime.maybeSendRepositoryWatchFollowUp(context.Background(), item, "GitHub 动态：SuInk/Diana\nRelease v0.9.9", "Release v0.9.9 更新说明：\n- 生图支持竖版和横版\n- 日志页支持翻页搜索")
 
-	runtime.maybeSendRepositoryWatchFollowUp(context.Background(), item, "GitHub 动态：SuInk/Diana\nRelease v0.9.9", "Release v0.9.9 更新说明：\n- 生图支持竖版和横版")
-
-	sent := channel.sentSnapshot()
-	if len(sent) != 1 {
-		t.Fatalf("版本介绍应一条发完：%#v", sent)
-	}
-	for _, part := range []string{"生图能出竖版和横版了", "主动开口现在所有群都跟随", "日志页也能翻页搜索了"} {
-		if !strings.Contains(sent[0].Text, part) {
-			t.Fatalf("合成一条时丢了内容 %q：%q", part, sent[0].Text)
-		}
+			var got []string
+			for _, msg := range channel.sentSnapshot() {
+				got = append(got, msg.Text)
+			}
+			if !reflect.DeepEqual(got, tc.want) {
+				t.Fatalf("版本跟评分条 = %q，期望 %q", got, tc.want)
+			}
+		})
 	}
 }
 
