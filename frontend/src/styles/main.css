@@ -5262,52 +5262,6 @@ a.nav-action {
   flex: 1;
 }
 
-.self-notes-block {
-  border-top: 1px solid var(--border);
-  padding-top: 14px;
-}
-
-.self-note-list {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  margin: 6px 0 8px;
-  padding: 0;
-  list-style: none;
-}
-
-.self-note-item {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  padding: 8px 10px;
-  border: 1px solid var(--border);
-  border-radius: 10px;
-}
-
-.self-note-main {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
-}
-
-.self-note-topic {
-  font-weight: 600;
-  font-size: 12px;
-}
-
-.self-note-content {
-  word-break: break-word;
-}
-
-.self-note-source {
-  flex: none;
-  font-size: 12px;
-}
-
 @media (max-width: 720px) {
   .soul-row {
     flex-wrap: wrap;
@@ -5316,10 +5270,6 @@ a.nav-action {
   .soul-row .input:first-child,
   .soul-row .input:nth-child(2) {
     flex: 1 1 100%;
-  }
-
-  .self-note-source {
-    display: none;
   }
 }
 
@@ -7380,15 +7330,13 @@ a.nav-action {
 /* SOUL.md 编辑器：人设库排成一行标签放在正文上面，正文占满整张卡片。宽屏也不分
    左右两栏：左边一列人设名字占掉两百多像素，正文反而被挤窄，而人设库只是套用来源，
    不值得常驻一整列。 */
-.soul-editor > .card-header,
-.self-notes-card > .card-header {
+.soul-editor > .card-header {
   justify-content: space-between;
   align-items: flex-start;
   flex-wrap: wrap;
   gap: 10px;
 }
-.soul-editor > .card-header > div:first-child,
-.self-notes-card > .card-header > div:first-child { flex: 1 1 260px; min-width: 0; }
+.soul-editor > .card-header > div:first-child { flex: 1 1 260px; min-width: 0; }
 
 .soul-editor-body {
   display: grid;

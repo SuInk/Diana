@@ -18,7 +18,6 @@ export type ViewID =
   | "world-book"
   | "feed"
   | "space"
-  | "self-notes"
   | "plugins"
   | "browser"
   | "workspace"
@@ -69,7 +68,7 @@ export const navItems: NavItem[] = [
   { id: "browser", label: "浏览器", hint: "浏览器管理与网页渲染", group: "capabilities" },
   { id: "chat", label: "聊天", hint: "和机器人私聊、语音通话", group: "operate" },
   { id: "users", label: "记忆", hint: "人员、笔记本与世界书", group: "operate", covers: ["notebook", "world-book"] },
-  { id: "space", label: "小窝", hint: "机器人的房间、钱包、自述与动态", group: "operate", covers: ["self-notes", "feed"] },
+  { id: "space", label: "小窝", hint: "机器人的房间、钱包与动态", group: "operate", covers: ["feed"] },
   { id: "events", label: "记录", hint: "消息处理、回复决策、运行日志与记忆账本", group: "operate", covers: ["logs", "ledger"] },
   { id: "billing", label: "用量", hint: "模型调用次数、花费统计与单价", group: "operate" },
   { id: "settings", label: "设置", hint: "主题与系统更新", group: "system" }
@@ -100,7 +99,7 @@ export function navSections(): { group?: NavGroup; items: NavItem[] }[] {
   return sections;
 }
 
-const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "notebook", "world-book", "feed", "space", "self-notes", "plugins", "browser", "workspace", "logs", "ledger", "billing", "settings"]);
+const validViews = new Set<ViewID>(["dashboard", "admin-chat", "chat", "events", "tasks", "setup", "provider", "bot", "groups", "users", "notebook", "world-book", "feed", "space", "plugins", "browser", "workspace", "logs", "ledger", "billing", "settings"]);
 
 // 首页：地址栏里是根路径，也是所有认不出来的地址的落点。
 const homeView: ViewID = "dashboard";

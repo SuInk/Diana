@@ -131,7 +131,7 @@ test("memory and home routes belong to separate navigation entries", async () =>
   for (const view of ["users", "notebook", "world-book"]) {
     assert.equal(router.navItemForView(view), "users");
   }
-  for (const view of ["space", "self-notes", "feed"]) {
+  for (const view of ["space", "feed"]) {
     router.navigate(view);
     assert.equal(router.currentView.value, view);
     assert.equal(router.navItemForView(view), "space");

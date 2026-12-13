@@ -50,7 +50,7 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 		"reminder", "subscription", "event_trigger",
 		"list_files", "find_files", "grep", "manage_files", "extract_archive", "save_to_workspace",
 		"list_capabilities", "mcp_install", "mcp_uninstall", "mcp_set_enabled", "install_skill", "uninstall_skill", "extension_access",
-		"memory", "notebook", "self_note", "thread_state",
+		"memory", "notebook", "thread_state",
 		"history_media", "plugin_media", "mcp_media", "telegram_images",
 		"relationship", "poke", "group_wordcloud", "feed_post",
 		"subtask", "task", "job", "tasks",

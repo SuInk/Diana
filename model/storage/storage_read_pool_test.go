@@ -74,7 +74,6 @@ func TestReadOnlyQueriesDoNotQueueBehindWriter(t *testing.T) {
 			_, err := store.GroupSeqGap(ctx, assistant.GroupSeqGapQuery{GroupID: "g1", SelfID: "bot", Seq: 10, EventTime: 200})
 			return err
 		},
-		"ListSelfNotes": func(ctx context.Context) error { _, err := store.ListSelfNotes(ctx, "bot", false, 5); return err },
 		"GetImageDescription": func(ctx context.Context) error {
 			_, _, err := store.GetImageDescription(ctx, "abc")
 			return err

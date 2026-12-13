@@ -300,7 +300,6 @@ const viewComponents: Record<ViewID, Component> = {
   "world-book": MemoryView,
   feed: HomeView,
   space: HomeView,
-  "self-notes": HomeView,
   browser: BrowserBoxView,
   workspace: WorkspaceView,
   logs: RecordsView,
@@ -424,7 +423,6 @@ const viewTitles: Record<ViewID, string> = {
   "world-book": "记忆",
   feed: "小窝",
   space: "小窝",
-  "self-notes": "小窝",
   logs: "运行记录",
   ledger: "运行记录",
   billing: "用量",
@@ -688,7 +686,7 @@ function onLoginSuccess(): void {
 // 进了小窝的任一档就算看过；离开时不清，免得刚产生的新动静被吞掉。
 watch([currentView, botScope, scopeReady, locked, backendDown], ([view, scope]) => {
   if (booting.value || locked.value || backendDown.value || !scopeReady.value) return;
-  if (view === "space" || view === "feed" || view === "self-notes") markSpaceSeen(scope);
+  if (view === "space" || view === "feed") markSpaceSeen(scope);
   else void refreshSpaceUnread(scope).catch(() => undefined);
 }, { immediate: true });
 

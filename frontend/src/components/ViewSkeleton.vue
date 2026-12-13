@@ -138,8 +138,7 @@ const kinds: Partial<Record<ViewID, SkeletonKind>> = {
   chat: "sessions",
   "admin-chat": "sessions",
   feed: "feed",
-  space: "feed",
-  "self-notes": "feed"
+  space: "feed"
 };
 
 // 卡片网格本身就是页面的外框，不再套一层 card。

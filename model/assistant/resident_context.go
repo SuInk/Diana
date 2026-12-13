@@ -25,7 +25,6 @@ const (
 	ResidentBlockPersona     = "persona"
 	ResidentBlockPromptRules = "prompt_rules"
 	ResidentBlockWorldBook   = "world_book"
-	ResidentBlockSelfNotes   = "self_notes"
 	ResidentBlockWallet      = "wallet"
 	ResidentBlockSessionNote = "session_thread"
 	ResidentBlockAgentPrompt = "agent_protocol"
@@ -95,11 +94,6 @@ func (r *Runtime) ResidentContextForGroup(ctx context.Context, profileID, groupI
 		Key: ResidentBlockWorldBook, Label: "世界书常驻设定", Content: r.worldBookContext(ctx, event, ""),
 		Budget: worldBookContextTokenBudget,
 		Note:   "只含标了常驻的节点；按关键词触发的设定要命中才进。",
-	})
-	selfNotes, _ := r.selfNoteContext(ctx, event)
-	snapshot.appendBlock(ResidentContextBlock{
-		Key: ResidentBlockSelfNotes, Label: "自述", Content: selfNotes, Budget: selfNoteBudget(window),
-		Note: "机器人自己写的自我认知，默认关闭。",
 	})
 	snapshot.appendBlock(ResidentContextBlock{
 		Key: ResidentBlockWallet, Label: "零花钱", Content: r.walletContext(ctx, event),

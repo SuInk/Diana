@@ -143,7 +143,7 @@ func (r *Runtime) walletStore() WalletSummaryStore {
 }
 
 // walletContext 渲染本轮要注入的零花钱段落。只在开了小窝时注入；拿不到机器人
-// 身份时不注入，理由同自述：没有 profile_id 就读不到属于这台机器人的那本账。
+// 身份时不注入，没有 profile_id 就读不到属于这台机器人的那本账。
 // 一笔账都没有时也不注入，免得没发过零花钱的机器人每轮都被告知「余额 0 元」。
 func (r *Runtime) walletContext(ctx context.Context, event MessageEvent) string {
 	store := r.walletStore()
