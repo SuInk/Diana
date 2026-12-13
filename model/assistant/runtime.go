@@ -211,6 +211,7 @@ type MessageSearchExtraStore interface {
 }
 
 type MessageHistoryVectorQuery struct {
+	Sessions       []string // 非空时，向量排序前只保留已核实可见的会话。
 	ExcludeSession string
 	MinSimilarity  float64
 	Session        string

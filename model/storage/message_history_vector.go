@@ -204,6 +204,12 @@ AND e.event_time BETWEEN ? AND ?`
 			args = append(args, query.Session)
 		}
 		where += ` AND (` + strings.Join(parts, ` OR `) + `)`
+		if len(query.Sessions) > 0 {
+			where += ` AND e.session IN (` + placeholders(len(query.Sessions)) + `)`
+			for _, session := range query.Sessions {
+				args = append(args, session)
+			}
+		}
 	} else {
 		where += ` AND e.session = ?`
 		args = append(args, query.Session)

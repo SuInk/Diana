@@ -128,7 +128,9 @@ func (r *Runtime) memoryContextWithProfile(ctx context.Context, event MessageEve
 		}
 	}
 	markLinkedMemorySubjects(query, items)
-	ranked := rankStructuredMemories(items, event, queryText, time.Now())
+	rank := injectionMemoryRank
+	rank.mixGroups = crossGroup && event.Kind == EventKindGroup
+	ranked := rankStructuredMemoriesWith(items, event, queryText, time.Now(), rank)
 	r.touchRetrievedMemories(ctx, store, ranked)
 	text, usage, selected := formatStructuredMemoryContextWithTokenBudgetDetailed(profile, ranked, memoryBudget)
 	r.recordRetrievedMemoryContext(ctx, event, selected)
@@ -244,6 +246,7 @@ type memoryRankOptions struct {
 	maxCore     int
 	maxSelected int
 	stable      bool
+	mixGroups   bool
 }
 
 var (
@@ -409,12 +412,16 @@ func rankStructuredMemoriesWith(items []StructuredMemoryItem, event MessageEvent
 		}
 	}
 	for len(candidates) > 0 && len(selected) < options.maxSelected+len(core) {
-		bestIndex := 0
+		// 常驻档独立于比例。只在通过原有门槛的候选中，优先从本位置应取的来源选 MMR 最高分。
+		wantOther := otherGroupSlot(len(selected) - len(core))
+		bestIndex, preferred := 0, false
 		bestScore := math.Inf(-1)
 		for index, candidate := range candidates {
+			other := candidate.item.SourceGroupID != "" && candidate.item.SourceGroupID != event.GroupID
+			prefer := options.mixGroups && other == wantOther
 			adjusted := candidate.item.RetrievalScore - maxSimilarity[index]*0.18
-			if adjusted > bestScore {
-				bestIndex, bestScore = index, adjusted
+			if prefer && !preferred || prefer == preferred && adjusted > bestScore {
+				bestIndex, bestScore, preferred = index, adjusted, prefer
 			}
 		}
 		chosen := candidates[bestIndex]

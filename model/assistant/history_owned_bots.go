@@ -474,6 +474,8 @@ func (t *dianaChatHistoryTool) runOnOwnedBot(ctx context.Context, operation stri
 		}
 		forwarded[key] = value
 	}
+	// 已定位到另一台机器人的单个会话，不能再套用群聊默认混排。
+	forwarded["scope"] = "current"
 	scoped := newDianaChatHistoryTool(t.runtime, target.event)
 	result, err := scoped.runOperation(ctx, operation, ids, forwarded)
 	if err != nil {

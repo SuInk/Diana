@@ -28,8 +28,9 @@ const (
 
 // historyRelatedLookup 按关键词和人查记忆、画像和笔记本。
 type historyRelatedLookup struct {
-	runtime *Runtime
-	event   MessageEvent
+	runtime            *Runtime
+	event              MessageEvent
+	mixed, currentOnly bool
 }
 
 type recallMemoryHit struct {
@@ -141,6 +142,9 @@ func (t *historyRelatedLookup) recallMemories(ctx context.Context, query, user s
 		return nil
 	}
 	q := t.runtime.memoryQueryForEvent(ctx, t.event, combined, recallMemoryCandidates)
+	if t.currentOnly {
+		q.CurrentSessionOnly, q.CrossGroup, q.CrossPlatformGroupPrefixes = true, false, nil
+	}
 	q.ExcludeKinds = nil
 	q.IncludeCrossGroupThread = true
 	if terms := structuredMemorySearchTerms(combined, 16); len(terms) > 0 {
@@ -226,9 +230,13 @@ func (t *historyRelatedLookup) recallMemories(ctx context.Context, query, user s
 			Time:    ts,
 			Content: content,
 		})
-		if len(out) >= limit {
+		if !t.mixed && len(out) >= limit {
 			break
 		}
+	}
+	if t.mixed {
+		local, other := splitGroupResults(out, func(hit recallMemoryHit) bool { return hit.Scope == "other_group" })
+		return mixGroupResults(local, other, 0, limit)
 	}
 	return out
 }

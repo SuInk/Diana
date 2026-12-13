@@ -499,7 +499,7 @@ func (r *Runtime) embedTextsFunc() func(context.Context, llm.ProviderConfig, []s
 
 // semanticSearchEvents 把查询转成向量后按相似度召回历史消息。
 // 任一环节失败都返回 nil,调用方只用词面结果。
-func (r *Runtime) semanticSearchEvents(ctx context.Context, event MessageEvent, query string, fromTime, throughTime int64, crossSession bool, extraPrefixes []string) []MessageEvent {
+func (r *Runtime) semanticSearchEvents(ctx context.Context, event MessageEvent, query string, q MessageHistoryVectorQuery) []MessageEvent {
 	botConfig := r.effectiveConfigForEvent(event)
 	if !r.semanticSearchActive(botConfig) {
 		return nil
@@ -523,17 +523,9 @@ func (r *Runtime) semanticSearchEvents(ctx context.Context, event MessageEvent, 
 	if err != nil {
 		return nil
 	}
-	matched, err := store.SearchMessageEventsByVector(ctx, MessageHistoryVectorQuery{
-		Session:              sessionKey(event),
-		SessionPrefix:        groupHistorySessionPrefix(event),
-		Vector:               vector,
-		Model:                cfg.Model,
-		FromTime:             fromTime,
-		ThroughTime:          throughTime,
-		Limit:                semanticSearchOverfetch,
-		CrossSession:         crossSession,
-		ExtraSessionPrefixes: extraPrefixes,
-	})
+	q.Session, q.SessionPrefix = sessionKey(event), groupHistorySessionPrefix(event)
+	q.Vector, q.Model, q.Limit = vector, cfg.Model, semanticSearchOverfetch
+	matched, err := store.SearchMessageEventsByVector(ctx, q)
 	if err != nil {
 		return nil
 	}
