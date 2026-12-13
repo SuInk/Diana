@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -47,7 +48,7 @@ func (p *recordingSecretProvider) Generate(_ context.Context, req llm.GenerateRe
 }
 
 func newTestSecretPrivacyProvider(inner LLMProvider) *secretPrivacyProvider {
-	return &secretPrivacyProvider{provider: inner, salt: "test-salt", known: &secretContextRegistry{}}
+	return &secretPrivacyProvider{provider: inner, salt: "test-salt", known: &secretContextRegistry{}, policy: defaultSecretPrivacyPolicy()}
 }
 
 // 线上：模型第二次重抄 164 位密钥时漏了一个字符，接口回 401。换成占位符后模型只抄
@@ -403,11 +404,10 @@ func TestSecretPrivacyPolicySplitsSecretsAndPersonalInfoSwitches(t *testing.T) {
 
 	t.Run("granular personal info toggles", func(t *testing.T) {
 		cases := []struct {
-			name    string
-			mutate  func(*BotConfig)
-			kept    string
-			masked  []string
-			kindTag string
+			name   string
+			mutate func(*BotConfig)
+			kept   string
+			masked []string
 		}{
 			{
 				name:   "disable id_card only",
@@ -482,36 +482,66 @@ func TestSecretPrivacyPolicySplitsSecretsAndPersonalInfoSwitches(t *testing.T) {
 		if sent.Messages[1].Content != sample {
 			t.Fatalf("message should pass through untouched when all switches are effectively off")
 		}
-		inMap, outStr := runtime.maskSecretsForTrace(context.Background(), map[string]any{"body": sample}, sample)
-		if inMap["body"] != sample || outStr != sample {
-			t.Fatalf("trace masking should pass through when all switches are effectively off")
-		}
 	})
 }
 
-func TestSecretPrivacyTraceRespectsPolicyAndConfigCompatibility(t *testing.T) {
-	// 1. maskSecretsForTrace 仅保留启用项脱敏
-	runtime := NewRuntime(
-		BotConfig{
-			LLMSecretMaskingEnabled:       boolPointer(false),
-			LLMPersonalInfoMaskingEnabled: boolPointer(true),
-			LLMEmailMaskingEnabled:        boolPointer(false),
-		},
-		nilChannel{}, NewPluginManager(), nil, nil, nil, nil,
-	)
-	traceIn, traceOut := runtime.maskSecretsForTrace(
-		context.Background(),
-		map[string]any{"key": testSecretKey, "phone": testPhone, "email": "alice.w@mail.test.cn"},
-		testSecretKey+" "+testPhone+" alice.w@mail.test.cn",
-	)
-	if traceIn["key"] != testSecretKey || traceIn["email"] != "alice.w@mail.test.cn" {
-		t.Fatalf("disabled categories should remain plain in trace: %#v", traceIn)
+func TestSecretPrivacyPartialNotice(t *testing.T) {
+	scope := newSecretPrivacyScopeWithPolicy("test", nil, secretPrivacyPolicy{phone: true})
+	for _, compact := range []bool{true, false} {
+		scope.compactNotice = compact
+		scope.overrides = nil
+		notice := scope.privacyNotice()
+		if !strings.Contains(notice, "手机号") || strings.Contains(notice, "邮箱") || strings.Contains(notice, "密钥") {
+			t.Fatalf("wrong categories for compact=%v: %s", compact, notice)
+		}
+		scope.overrides = PromptOverrides{"reply.secret_privacy.format": "自定义格式"}
+		if got := scope.privacyNotice(); !strings.Contains(got, "手机号") || !strings.HasSuffix(got, "自定义格式") {
+			t.Fatalf("format override lost: %s", got)
+		}
+		scope.overrides = PromptOverrides{"reply.secret_privacy": "自定义正文"}
+		if got := scope.privacyNotice(); got != "自定义正文"+llmSecretPrivacyToolRule {
+			t.Fatalf("unexpected contract: %s", got)
+		}
 	}
-	if traceIn["phone"] == testPhone || strings.Contains(traceOut, testPhone) {
-		t.Fatalf("enabled phone category should be masked in trace: %#v / %q", traceIn, traceOut)
-	}
+}
 
-	// 2. 旧配置兼容：llm_secret_masking_enabled=false 且未设新键时，个人信息总开关跟随为 false
+func TestSecretPrivacyToolHistoryAlwaysMasked(t *testing.T) {
+	for _, cfg := range []BotConfig{
+		{LLMPhoneMaskingEnabled: boolPointer(false), LLMEmailMaskingEnabled: boolPointer(false)},
+		{LLMSecretMaskingEnabled: boolPointer(false), LLMPersonalInfoMaskingEnabled: boolPointer(false)},
+	} {
+		r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+		logs := &captureAppLogs{}
+		r.SetAppLogWriter(logs)
+		store := &taskLookupStore{}
+		r.SetMessageHistoryStore(store)
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "101", UserID: "201", MessageID: "m1"}
+		ctx := r.withDebugTraceContext(t.Context(), event)
+		email := "alice@mail.test.cn"
+		input := map[string]any{"prompt": strings.Join([]string{testPhone, email, testSecretKey}, " ")}
+		r.agentRunObserver(event)(ctx, agent.RunEvent{
+			Phase: agent.RunPhaseToolCompleted, Tool: dianaImageToolName,
+			ToolInput: input, ToolOutput: email, Error: "error " + testPhone,
+		})
+		event.UserID = "202"
+		result := listTasks(t, r, event, map[string]any{"kind": "tool_calls"})
+		if len(result.ToolCalls) != 1 || !strings.Contains(string(result.ToolCalls[0].Input), "pv_phone_") {
+			t.Fatalf("expected masked history: %#v", result.ToolCalls)
+		}
+		data, err := json.Marshal([]any{store.calls, logs.entriesSnapshot(), result})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, raw := range []string{testPhone, email, testSecretKey} {
+			if strings.Contains(string(data), raw) {
+				t.Fatal("sensitive value in tool history or logs")
+			}
+		}
+	}
+}
+
+func TestSecretPrivacyConfigCompatibility(t *testing.T) {
+	// 旧配置关闭密钥脱敏时，未指定的个人信息开关也默认关闭。
 	legacyOff := BotConfig{LLMSecretMaskingEnabled: boolPointer(false)}.WithDefaults()
 	if boolValue(legacyOff.LLMPersonalInfoMaskingEnabled, true) {
 		t.Fatalf("legacy disabled secret masking should default personal info masking to false")
@@ -523,7 +553,7 @@ func TestSecretPrivacyTraceRespectsPolicyAndConfigCompatibility(t *testing.T) {
 		t.Fatalf("snapshot should reflect disabled personal info sub-fields when master is off: %+v", snapLegacy)
 	}
 
-	// 3. 显式打开个人信息并关闭部分子项，经 Payload 往返不丢失
+	// 显式打开个人信息并关闭部分子项，经 Payload 往返不丢失
 	payload := ConfigPayload{
 		LLMSecretMaskingEnabled:       boolPointer(false),
 		LLMPersonalInfoMaskingEnabled: boolPointer(true),

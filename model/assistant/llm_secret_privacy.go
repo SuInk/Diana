@@ -50,17 +50,21 @@ var secretPrivacySecretKinds = map[string]bool{"api_key": true, "private_key": t
 var (
 	llmSecretPrivacyIntro = "【敏感信息隐私代理】消息和工具结果里的密钥、令牌、密码、身份证号、银行卡号、手机号和邮箱，已由本地代理换成 " +
 		secretmask.PlaceholderPrefix + "api_key_…、" + secretmask.PlaceholderPrefix + "phone_… 这类占位符。相同占位符始终代表同一个值，它就是那个值本身，不是拿不到。"
-	llmSecretPrivacyContract = "命令、请求头和工具参数要用这些值时，必须逐字照抄占位符，不要改写、截断、拼接或猜测原文；本地代理会在执行前换回原值。" +
+	llmSecretPrivacyToolRule = "命令、请求头和工具参数要用这些值时，必须逐字照抄占位符，不要改写、截断、拼接或猜测原文；本地代理会在执行前换回原值。"
+	llmSecretPrivacyContract = llmSecretPrivacyToolRule +
 		"回复里写出占位符时，密钥只会显示成掩码，不要为了让对方看到原文而拆开或转述占位符。"
-	// 精简版只在极简主聊天和插话路由里用，那里各段用 XML 标签分隔。
-	llmSecretPrivacyCompactNotice = "<privacy_proxy>\n隐私代理：密钥和个人信息已换成 " + secretmask.PlaceholderPrefix + "* 占位符；工具参数里逐字照抄（本地会换回原值）。\n</privacy_proxy>"
 )
+
+// 精简版只在极简主聊天和插话路由里用，那里各段用 XML 标签分隔。
+func llmSecretPrivacyCompactNotice(label string) string {
+	return "<privacy_proxy>\n隐私代理：" + label + "已换成 " + secretmask.PlaceholderPrefix + "* 占位符；工具参数里逐字照抄（本地会换回原值）。\n</privacy_proxy>"
+}
 
 var promptSecretPrivacySpec = registerPrompt(PromptSpec{
 	Key:      "reply.secret_privacy",
 	Group:    PromptGroupReplyRules,
 	Title:    "敏感信息隐私代理",
-	Usage:    "开启对模型隐藏密钥或个人号码/邮箱时，加在每次请求第一条 system 消息最前面，说明已启用保护的类别已换成占位符。末尾逐字照抄占位符那句是锁定的，代理靠它把占位符换回原值。",
+	Usage:    "启用密钥、个人号码或邮箱保护时，向模型说明哪些内容已替换为占位符。默认文案随开关调整。自定义时请保留逐字照抄占位符的要求，以便工具执行前还原原值。",
 	Default:  llmSecretPrivacyIntro,
 	Contract: llmSecretPrivacyContract,
 })
@@ -223,11 +227,7 @@ func plausiblePersonalEmail(value string) bool {
 
 // findSecretSpans 按形态找出正文里的敏感值，重叠时取起点靠前、更长的那段；同一段
 // 被几条规则认出时取排在前面的规则，类别每次都一样，占位符才不会变。
-func findSecretSpans(text string) []secretSpan {
-	return findSecretSpansWithPolicy(text, defaultSecretPrivacyPolicy())
-}
-
-func findSecretSpansWithPolicy(text string, policy secretPrivacyPolicy) []secretSpan {
+func findSecretSpans(text string, policy secretPrivacyPolicy) []secretSpan {
 	if strings.TrimSpace(text) == "" || !policy.enabled() {
 		return nil
 	}
@@ -387,7 +387,7 @@ func (s *secretPrivacyScope) shapeSpans(text string) []secretSpan {
 	if ok {
 		return spans
 	}
-	spans = findSecretSpansWithPolicy(text, s.policy)
+	spans = findSecretSpans(text, s.policy)
 	s.mu.Lock()
 	s.spans[text] = spans
 	s.mu.Unlock()
@@ -513,30 +513,20 @@ func (s *secretPrivacyScope) protectRequest(req llm.GenerateRequest) llm.Generat
 }
 
 func (s *secretPrivacyScope) privacyNotice() string {
-	if strings.TrimSpace(s.overrides[promptSecretPrivacySpec.Key]) != "" {
-		return s.overrides.text(promptSecretPrivacySpec)
-	}
+	compact := s.compactNotice && !s.overrides.isCustomized(promptSecretPrivacySpec)
 	if s.policy.allEnabled() {
-		if s.compactNotice {
-			return llmSecretPrivacyCompactNotice
+		if compact {
+			return llmSecretPrivacyCompactNotice("密钥和个人信息")
 		}
 		return s.overrides.text(promptSecretPrivacySpec)
-	}
-	if s.compactNotice {
-		label := "密钥和个人信息"
-		switch {
-		case s.policy.secrets && !s.policy.anyPersonal():
-			label = "密钥和凭据"
-		case !s.policy.secrets && s.policy.anyPersonal():
-			label = "个人号码和邮箱"
-		}
-		return "<privacy_proxy>\n隐私代理：" + label + "已换成 " + secretmask.PlaceholderPrefix + "* 占位符；工具参数里逐字照抄（本地会换回原值）。\n</privacy_proxy>"
 	}
 	var items []string
-	var examples []string
 	if s.policy.secrets {
-		items = append(items, "密钥、令牌、密码")
-		examples = append(examples, secretmask.PlaceholderPrefix+"api_key_…")
+		if compact && !s.policy.anyPersonal() {
+			items = append(items, "密钥和凭据")
+		} else {
+			items = append(items, "密钥、令牌、密码")
+		}
 	}
 	if s.policy.idCard {
 		items = append(items, "身份证号")
@@ -550,6 +540,14 @@ func (s *secretPrivacyScope) privacyNotice() string {
 	if s.policy.email {
 		items = append(items, "邮箱")
 	}
+	label := joinChineseLabels(items)
+	if compact {
+		return llmSecretPrivacyCompactNotice(label)
+	}
+	var examples []string
+	if s.policy.secrets {
+		examples = append(examples, secretmask.PlaceholderPrefix+"api_key_…")
+	}
 	switch {
 	case s.policy.phone:
 		examples = append(examples, secretmask.PlaceholderPrefix+"phone_…")
@@ -560,13 +558,14 @@ func (s *secretPrivacyScope) privacyNotice() string {
 	case s.policy.email:
 		examples = append(examples, secretmask.PlaceholderPrefix+"email_…")
 	}
-	intro := "【敏感信息隐私代理】消息和工具结果里的" + joinChineseLabels(items) + "，已由本地代理换成 " +
+	// 仅替换本次请求的默认文案，正文和输出格式仍可分别覆盖。
+	spec := *promptSecretPrivacySpec
+	spec.Default = "【敏感信息隐私代理】消息和工具结果里的" + label + "，已由本地代理换成 " +
 		strings.Join(examples, "、") + " 这类占位符。相同占位符始终代表同一个值，它就是那个值本身，不是拿不到。"
-	contract := "命令、请求头和工具参数要用这些值时，必须逐字照抄占位符，不要改写、截断、拼接或猜测原文；本地代理会在执行前换回原值。"
-	if s.policy.secrets {
-		contract += "回复里写出占位符时，密钥只会显示成掩码，不要为了让对方看到原文而拆开或转述占位符。"
+	if !s.policy.secrets {
+		spec.Contract = llmSecretPrivacyToolRule
 	}
-	return intro + contract
+	return s.overrides.text(&spec)
 }
 
 func joinChineseLabels(items []string) string {
@@ -739,7 +738,6 @@ type secretPrivacyProvider struct {
 	compactNotice bool
 	known         *secretContextRegistry
 	policy        secretPrivacyPolicy
-	policySet     bool
 }
 
 func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRunFunc) llmProviderRunFunc {
@@ -761,7 +759,6 @@ func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRu
 			compactNotice: compactNotice,
 			known:         &r.secretContextValues,
 			policy:        policy,
-			policySet:     true,
 		})
 	}
 }
@@ -770,16 +767,12 @@ func (p *secretPrivacyProvider) Generate(ctx context.Context, req llm.GenerateRe
 	if p == nil || p.provider == nil {
 		return nil, errors.New("diana: secret privacy provider is not configured")
 	}
-	policy := p.policy
-	if !p.policySet && !policy.enabled() {
-		policy = defaultSecretPrivacyPolicy()
-	}
-	if !policy.enabled() {
+	if !p.policy.enabled() {
 		return p.provider.Generate(ctx, req)
 	}
 	// 每次调用一张对照表就够：模型只能引用这次请求里给过它的占位符，而历史每次都
 	// 从原文重新换一遍，同一个值得到同一个占位符。
-	scope := newSecretPrivacyScopeWithPolicy(p.salt, p.known, policy)
+	scope := newSecretPrivacyScopeWithPolicy(p.salt, p.known, p.policy)
 	scope.overrides = p.overrides
 	purpose := llmUsagePurposeFromContext(ctx)
 	scope.compactNotice = purpose == PurposeProactiveReplyRouter || (p.compactNotice && (purpose == "" || purpose == PurposeReply))
@@ -797,17 +790,13 @@ func (p *secretPrivacyProvider) Generate(ctx context.Context, req llm.GenerateRe
 	return &restored, nil
 }
 
-// maskSecretsForTrace 把要写进调试记录和运行日志的工具入参、输出里的敏感值换成
-// 和发给模型时一样的占位符：记录里看到的就是模型看到的，原文不落进调试记录。
+// 工具历史可能由同一会话的其他成员查阅。允许模型读取原文不代表允许
+// 把原文存进工具历史或调试记录，因此这里始终使用完整的脱敏规则。
 func (r *Runtime) maskSecretsForTrace(ctx context.Context, input map[string]any, output string) (map[string]any, string) {
 	if r == nil {
 		return input, output
 	}
-	policy := llmSecretPrivacyPolicy(r.configForContext(ctx))
-	if !policy.enabled() {
-		return input, output
-	}
-	scope := newSecretPrivacyScopeWithPolicy(r.identityAliasSalt(ctx), &r.secretContextValues, policy)
+	scope := newSecretPrivacyScope(r.identityAliasSalt(ctx), &r.secretContextValues)
 	walkStrings(input, scope.discover)
 	scope.discover(output)
 	return mapStrings(input, scope.protectText), scope.protectText(output)
