@@ -573,27 +573,50 @@ func TestReviewSeparatesSearchSnippetsFromPageText(t *testing.T) {
 	}
 }
 
-func TestProactiveReplyReviewsSubstantiveClaimsWithoutForcingChat(t *testing.T) {
+func TestChatReviewDecidesByEvidenceNotLengthOrEnvelope(t *testing.T) {
 	for _, tc := range []struct {
-		draft     string
-		wantCalls int
+		name, question, draft   string
+		proactive, send, search bool
 	}{
-		{"好呀", 1},
-		{"大概只有受邀用户可以参加，你再等几天就行", 5},
+		{"casual", "一起玩吗", "好呀", true, false, false},
+		{"calculation", "三加四", "七", false, false, false},
+		{"shortFact", "报名开放了吗", "开放了", false, false, true},
+		{"proactiveFact", "报名开放了吗", "大概只有受邀用户可以参加，你再等几天就行", true, false, true},
+		{"sendFact", "报名开放了吗", "没开放", false, true, true},
 	} {
-		web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"已开放报名"}]}`}
-		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
-			{Text: tc.draft}, {Text: `{"needs_search":true}`},
-			{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放报名"}}}},
-			{Text: "公告说已开放报名"}, {Text: `{"unsupported":[]}`},
-		}}
-		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(web))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := r.Run(context.Background(), Request{Proactive: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "开放了吗"}}})
-		if err != nil || len(client.requests) != tc.wantCalls || (tc.wantCalls == 5 && (web.calls != 1 || resp.Text != "公告说已开放报名")) {
-			t.Fatalf("reply=%v err=%v calls=%d", resp, err, len(client.requests))
+		t.Run(tc.name, func(t *testing.T) {
+			draft := &llm.GenerateResponse{Text: tc.draft}
+			if tc.send {
+				draft = &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "s", Name: finalizeToolName, Arguments: map[string]any{"messages": []any{tc.draft}}}}}
+			}
+			verdict, want, calls, searches := `{"unsupported":[]}`, tc.draft, 2, 0
+			if tc.search {
+				verdict, want, calls, searches = `{"needs_search":true}`, "公告说已开放报名", 5, 1
+			}
+			web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"已开放报名"}]}`}
+			client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+				draft, {Text: verdict},
+				{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放报名"}}}},
+				{Text: "公告说已开放报名"}, {Text: `{"unsupported":[]}`},
+			}}
+			r, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(web))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			resp, err := r.Run(context.Background(), Request{Directed: !tc.proactive, Proactive: tc.proactive, Messages: []llm.Message{{Role: llm.RoleUser, Content: tc.question}}})
+			if err != nil || len(client.requests) != calls || web.calls != searches || resp.Text != want {
+				t.Fatalf("reply=%v err=%v calls=%d searches=%d", resp, err, len(client.requests), web.calls)
+			}
+		})
+	}
+}
+
+func TestReviewOnlyUsesReadOnlyConversationTools(t *testing.T) {
+	for _, op := range []string{"search", "read", "forget", ""} {
+		steps := []Step{{Tool: "memory", Input: map[string]any{"operation": op}}, {Tool: finalizeToolName}}
+		if canReviewWithoutSources(steps) != (op == "search" || op == "read") {
+			t.Fatalf("unexpected review for memory %q", op)
 		}
 	}
 }
