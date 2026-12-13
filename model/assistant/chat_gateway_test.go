@@ -970,7 +970,7 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 		}
 		// 分条跟着平台写在 <platform>；不加客服式结尾是说话习惯，在人设里（movedPersonaHabits）。
 		platform := head[strings.Index(head, "<platform>"):]
-		if strings.Contains(platform, "不超过 30 字") || !strings.Contains(platform, "一行一句话") || strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "一行一句话") {
+		if strings.Contains(platform, "不超过 30 字") || strings.Contains(platform, "一行一句话") || !strings.Contains(platform, "闲聊换行会分条发送。") || strings.Contains(platform, "客服式结尾") || strings.Contains(head[:strings.Index(head, "<platform>")], "闲聊换行会分条发送。") {
 			t.Fatalf("%s platform section missing line-split guidance: %q", tc.platform, head)
 		}
 		if !strings.Contains(rules, "<at name='昵称'>USER_ID</at>") || !strings.Contains(rules, "旁观者") {
