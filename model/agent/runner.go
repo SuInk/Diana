@@ -562,9 +562,9 @@ run:
 		// 已经判为缺证据的草稿，不能只换个说法当作核实过。新的补充消息可改变问题。
 		// 纯文本和 send 共用证据核对。放在纯文本快速返回之前，
 		// 不把静默、工具中途消息或空正文送审。
-		reviewPlain := plainReply && (req.Directed || req.Proactive)
+		reviewChat := r.cfg.PlainTextReplyMode && (req.Directed || req.Proactive)
 		if r.cfg.ResearchDetailReview && !detailReviewed && action.Action == "final" &&
-			!action.Silent && action.Content != "" && (needsEvidence || len(steps) > 0 || reviewPlain) {
+			!action.Silent && action.Content != "" && (needsEvidence || len(steps) > 0 || reviewChat) {
 			var verdict detailReview
 			sources := researchSteps(steps)
 			if needsEvidence && len(sources) == 0 {
@@ -572,9 +572,7 @@ run:
 			}
 			// 翻过群聊只能帮助理解语境，不能当作外部事实的出处。
 			// 不把历史工具查回的成员信息转交给复核模型。
-			direct := reviewPlain && len(sources) == 0 && !slices.ContainsFunc(steps, func(s Step) bool {
-				return s.Tool != "chat_history" && s.Tool != webSearchToolName && s.Tool != browserRenderToolName
-			})
+			direct := reviewChat && len(sources) == 0 && canReviewWithoutSources(steps)
 			if len(sources) > 0 || direct {
 				detailReviewed = true
 				verdict = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)

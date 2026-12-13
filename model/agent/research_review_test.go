@@ -134,6 +134,7 @@ func TestDirectDraftReview(t *testing.T) {
 		{"decorated", "好久不见", "<message>好久不见</message><sticker>s_abcde</sticker>", true, false},
 		{"mentions", "提醒大家", "[CQ:at,qq=u_test] [CQ:at,qq=u_peer] 看一下", true, false},
 		{"quote", "没懂\n<quoted_message>刚才的说法</quoted_message>", "怎么啦", true, true},
+		{"collapsedQuote", "<quote id='m_demo'/>这个功能真发布了？", "这版本是虚构的", true, true},
 		{"oldQuote", "在吗\n\n# 记忆与背景\n<quoted_message>别的事</quoted_message>", "在啊", true, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -572,27 +573,50 @@ func TestReviewSeparatesSearchSnippetsFromPageText(t *testing.T) {
 	}
 }
 
-func TestProactiveReplyReviewsSubstantiveClaimsWithoutForcingChat(t *testing.T) {
+func TestChatReviewDecidesByEvidenceNotLengthOrEnvelope(t *testing.T) {
 	for _, tc := range []struct {
-		draft     string
-		wantCalls int
+		name, question, draft   string
+		proactive, send, search bool
 	}{
-		{"好呀", 1},
-		{"大概只有受邀用户可以参加，你再等几天就行", 5},
+		{"casual", "一起玩吗", "好呀", true, false, false},
+		{"calculation", "三加四", "七", false, false, false},
+		{"shortFact", "报名开放了吗", "开放了", false, false, true},
+		{"proactiveFact", "报名开放了吗", "大概只有受邀用户可以参加，你再等几天就行", true, false, true},
+		{"sendFact", "报名开放了吗", "没开放", false, true, true},
 	} {
-		web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"已开放报名"}]}`}
-		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
-			{Text: tc.draft}, {Text: `{"needs_search":true}`},
-			{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放报名"}}}},
-			{Text: "公告说已开放报名"}, {Text: `{"unsupported":[]}`},
-		}}
-		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(web))
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp, err := r.Run(context.Background(), Request{Proactive: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "开放了吗"}}})
-		if err != nil || len(client.requests) != tc.wantCalls || (tc.wantCalls == 5 && (web.calls != 1 || resp.Text != "公告说已开放报名")) {
-			t.Fatalf("reply=%v err=%v calls=%d", resp, err, len(client.requests))
+		t.Run(tc.name, func(t *testing.T) {
+			draft := &llm.GenerateResponse{Text: tc.draft}
+			if tc.send {
+				draft = &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "s", Name: finalizeToolName, Arguments: map[string]any{"messages": []any{tc.draft}}}}}
+			}
+			verdict, want, calls, searches := `{"unsupported":[]}`, tc.draft, 2, 0
+			if tc.search {
+				verdict, want, calls, searches = `{"needs_search":true}`, "公告说已开放报名", 5, 1
+			}
+			web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"已开放报名"}]}`}
+			client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+				draft, {Text: verdict},
+				{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "开放报名"}}}},
+				{Text: "公告说已开放报名"}, {Text: `{"unsupported":[]}`},
+			}}
+			r, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(web))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Close()
+			resp, err := r.Run(context.Background(), Request{Directed: !tc.proactive, Proactive: tc.proactive, Messages: []llm.Message{{Role: llm.RoleUser, Content: tc.question}}})
+			if err != nil || len(client.requests) != calls || web.calls != searches || resp.Text != want {
+				t.Fatalf("reply=%v err=%v calls=%d searches=%d", resp, err, len(client.requests), web.calls)
+			}
+		})
+	}
+}
+
+func TestReviewOnlyUsesReadOnlyConversationTools(t *testing.T) {
+	for _, op := range []string{"search", "read", "forget", ""} {
+		steps := []Step{{Tool: "memory", Input: map[string]any{"operation": op}}, {Tool: finalizeToolName}}
+		if canReviewWithoutSources(steps) != (op == "search" || op == "read") {
+			t.Fatalf("unexpected review for memory %q", op)
 		}
 	}
 }
@@ -637,5 +661,66 @@ func TestDirectLookupChecksRewrittenClaimOnce(t *testing.T) {
 		if err != nil || resp.Text != want || len(client.requests) != 7 || web.calls != 1 {
 			t.Fatalf("reply=%v err=%v requests=%d", resp, err, len(client.requests))
 		}
+	}
+}
+
+func TestDirectLookupFocusesOnReferencedImage(t *testing.T) {
+	r, err := NewRunner(&mixedReplyClient{}, Config{}, NewToolRegistry(&recordingSearchTool{}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	const history = "# 最近消息\n旁人在聊旅行计划\n\n# 最后消息\n"
+	const image = "<quote id='m_demo'/>这是什么\n【当前消息引用的历史图片仍未附加原图】\n<image message_id=m_demo>圈出 Example Pro 2</image>"
+	for _, tc := range []struct {
+		question    string
+		keepHistory bool
+	}{
+		{image, false},
+		{"这个计划还有哪些条件？", true},
+		{image + "\n# 最后消息\n那旅行计划呢？", true},
+	} {
+		req := llm.GenerateRequest{Tools: []llm.ToolDefinition{{Name: WebSearchToolName}}}
+		if !r.prepareLookup(&req, []llm.Message{{Role: llm.RoleUser, Content: history + tc.question}}) {
+			t.Fatal("未生成补查请求")
+		}
+		got := req.Messages[1].Content
+		if strings.Contains(got, "旁人在聊") != tc.keepHistory || !strings.Contains(got, tc.question) {
+			t.Fatalf("补查上下文不匹配 %q", got)
+		}
+	}
+}
+
+func TestDirectReviewAfterProgressAndChatSearch(t *testing.T) {
+	history := &familyTestTool{name: "chat_history", schema: toolObjectSchema([]string{"query"}, map[string]any{"query": toolStringParam("关键词")})}
+	web := &recordingSearchTool{output: `{"results":[{"title":"项目说明","snippet":"本地网关，可以接入已有订阅"}]}`}
+	registry := NewToolRegistry(web, history)
+	registry.RegisterFamily(ToolFamily{Name: SearchFamilyName, Members: []ToolFamilyMember{
+		{Action: "web", Tool: WebSearchToolName}, {Action: "chat", Tool: history.name},
+	}})
+	client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+		{Text: "我去翻翻之前的记录", ToolCalls: []llm.ToolCall{{ID: "h", Name: SearchFamilyName, Arguments: map[string]any{"action": "chat", "query": "Example"}}}},
+		{Text: "Example 是个中转站，按月订阅的那种"},
+		{Text: `{"needs_search":true}`},
+		{ToolCalls: []llm.ToolCall{{ID: "w", Name: SearchFamilyName, Arguments: map[string]any{"action": "web", "query": "Example 网关"}}}},
+		{Text: "项目说明写的是本地网关，可以接入已有订阅"},
+		{Text: `{"unsupported":[]}`},
+	}}
+	sends := 0
+	r, err := NewRunner(client, Config{
+		PlainTextReplyMode: true, PlainTextAllowSendTool: true, PlainTextSendToolCallText: true,
+		ResearchDetailReview: true, MaxSteps: 5,
+		MidTurnSend: func(context.Context, MidTurnSendInput) (string, error) {
+			sends++
+			return "进度已发送", nil
+		},
+	}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "Example 是什么"}}})
+	if err != nil || sends != 1 || len(history.inputs) != 1 || web.calls != 1 || resp.Text != "项目说明写的是本地网关，可以接入已有订阅" {
+		t.Fatalf("resp=%v err=%v sends=%d chat=%d web=%d", resp, err, sends, len(history.inputs), web.calls)
 	}
 }

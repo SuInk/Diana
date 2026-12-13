@@ -76,16 +76,21 @@ var pendingLookupPattern = regexp.MustCompile(
 // 避开「你查了吗」「他查了」「上次我查了」和带引号的转述。
 var lookupClaimPattern = regexp.MustCompile(
 	`(?:^|[\n。！!…，,]|<diana-message/>|<(?:message|react|diana-quote)\b[^>]*>)\s*` +
-		`(?:我|刚刚?|刚才|这次|现在|已经|又|重新|帮你|给你|特意|认真|真的?|去|也|在网上|上网){0,5}` +
+		`(?:我|刚刚?|刚才|这次|现在|已经|又|重新|帮你|给你|特意|专门|认真|真的?|去|也|在网上|上网){0,5}` +
 		`(?:查|搜|查询|搜索|核实|核对)(?:到了|到的|了下|了一下|过了|过|了|到啦|完了)` +
 		`(?:$|[\s，,。！!：:、…—～~]|官网|公告|资料|记录|发现|结果|确实|是)`)
+
+// 发进度、回应和贴表情只负责投递，既不提供事实依据，也不能让收尾跳过复核。
+func isReplyDeliveryTool(name string) bool {
+	return name == finalizeToolName || name == "react" || name == "sticker"
+}
 
 // 群里喊名字不一定带 @。对已经声称查过的回复同样核对；仅想去查的短句
 // 仍只在点名且没有另附交付内容时补查。
 func unstartedLookup(text string, steps []Step, checkPromise bool) bool {
 	for _, step := range steps {
 		// 跳过的调用、发消息和表情都不算查过。实际执行后即使失败也允许如实报错。
-		if !step.Skipped && step.Tool != finalizeToolName && step.Tool != "react" && step.Tool != "sticker" {
+		if !step.Skipped && !isReplyDeliveryTool(step.Tool) {
 			return false
 		}
 	}

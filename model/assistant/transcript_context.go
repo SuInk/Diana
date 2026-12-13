@@ -405,27 +405,11 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		lastText += "\n\n" + historyChatlunaTags(text)
 	}
 
-	render := func(lines, background, hints []string) string {
-		var b strings.Builder
-		b.WriteString("# 最近消息\n")
-		b.WriteString(strings.Join(lines, "\n\n"))
-		b.WriteString("\n\n# 最后消息\n")
-		b.WriteString(lastText)
-		if len(background) > 0 {
-			b.WriteString("\n\n# 记忆与背景\n")
-			b.WriteString(strings.Join(background, "\n\n"))
-		}
-		if len(hints) > 0 {
-			b.WriteString("\n\n# 提示\n")
-			b.WriteString(strings.Join(hints, "\n\n"))
-		}
-		return b.String()
-	}
 	var raw []string
 	for _, line := range recent {
 		raw = append(raw, line.text)
 	}
-	full := llm.Message{Role: llm.RoleUser, Content: render(raw, background, hints), Priority: llm.MessagePriorityCurrent}
+	full := llm.Message{Role: llm.RoleUser, Content: renderReplyTurn(lastText, raw, background, hints), Priority: llm.MessagePriorityCurrent}
 
 	// 接着上文累积：前面各轮发过的聊天记录不再发，只发新的和变了的（图片描述补上了、
 	// 引用内容变了）。以前照 chatluna 只折「上一轮末尾 = 本轮开头」的连续一段，中间
@@ -540,41 +524,16 @@ func buildTranscriptContext(messages []llm.Message, ownLine func(llm.Message, st
 		sent[block] = true
 	}
 	human := full
-	human.Content = render(shownLines, shownBackground, retainedHints)
+	human.Content = renderReplyTurn(lastText, shownLines, shownBackground, retainedHints)
 	sentHuman := human
 	if len(recalled) > 0 || len(retainedHints) != len(shownHints) {
-		human.Content = render(shownLines, append(shownBackground, recalled...), shownHints)
+		human.Content = renderReplyTurn(lastText, shownLines, append(shownBackground, recalled...), shownHints)
 	}
 	if len(images) > 0 {
 		human.Parts = append([]llm.ContentPart{{Type: llm.ContentPartText, Text: human.Content}}, images...)
 	}
 
-	out := append([]llm.Message(nil), messages[:head]...)
-	// 常驻块紧跟 system：系统那几段并成一条接在开头的 system 后面，资料那几段并成一条
-	// user（来自群聊记忆，只当资料，不升成 system）。
-	var stableSystem, stableData []string
-	for _, message := range frozen {
-		if message.Role == llm.RoleSystem {
-			stableSystem = append(stableSystem, message.Content)
-		} else {
-			stableData = append(stableData, message.Content)
-		}
-	}
-	if len(stableSystem) > 0 {
-		out = append(out, llm.Message{Role: llm.RoleSystem, Content: strings.Join(stableSystem, "\n\n"), Priority: llm.MessagePrioritySystem})
-	}
-	if len(stableData) > 0 {
-		out = append(out, llm.Message{Role: llm.RoleUser, Content: "# 常驻资料\n" + strings.Join(stableData, "\n\n"), Priority: llm.MessagePriorityMemory, AtomicText: true})
-	}
-	for _, round := range rounds {
-		if strings.TrimSpace(round.reply) == "" {
-			continue
-		}
-		out = append(out, round.human, llm.Message{Role: llm.RoleAssistant, Content: round.reply, Priority: llm.MessagePriorityHistory})
-	}
-	out = append(out, transient...)
-	out = append(out, human)
-	out = append(out, messages[current+1:]...)
+	out := assembleReplyTranscript(messages[:head], frozen, rounds, transient, human, messages[current+1:])
 	next := transcriptTurn{
 		rounds:     append(rounds, transcriptRound{human: sentHuman}),
 		seen:       seen,

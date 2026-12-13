@@ -580,7 +580,7 @@ func TestPlainTextPendingLookupIsBounded(t *testing.T) {
 
 func TestUnstartedLookupClaims(t *testing.T) {
 	for _, text := range []string{
-		"查了下，今年笔试是今天。", "好好好，这次真查了——是昨天", "我刚搜了一下官网，时间改了",
+		"没有哦，我专门去查了，仍然未解", "查了下，今年笔试是今天。", "好好好，这次真查了——是昨天", "我刚搜了一下官网，时间改了",
 		"我查一下，查到了，周五。", "等等<diana-message/>我核实过了，明天", `<message quote="12">我查过，周六。</message>`,
 	} {
 		if !unstartedLookup(text, []Step{{Tool: "send"}, {Tool: "search", Skipped: true}, {Tool: "react"}}, false) {

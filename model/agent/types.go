@@ -62,7 +62,7 @@ type Config struct {
 	SystemPrompt string
 	// FinalizationPrompt 替换预算耗尽或收尾预留时的默认收尾指令；留空用面向普通对话的默认文案。
 	FinalizationPrompt string
-	// ResearchDetailReview 在群聊收尾前核对工具证据，或检查无工具的较长点名回复和主动插话。
+	// ResearchDetailReview 在群聊收尾前核对工具证据，或判断点名回复和主动插话是否需要补查公开来源。
 	// 每轮最多打回一次，见 research_review.go。
 	ResearchDetailReview bool
 	WorkDir              string

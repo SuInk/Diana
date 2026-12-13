@@ -3802,10 +3802,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		event = r.prepareCurrentEventImages(ctx, event)
 	}
 	currentImageGrounding := strings.TrimSpace(event.replyAuditImageContext)
-	type asyncImageGrounding struct {
-		segments    []MessageSegment
-		description string
-	}
 	var (
 		groundingCh       chan asyncImageGrounding
 		groundingDeadline time.Time
@@ -3987,47 +3983,28 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 	}
 	r.openDirectReply(ctx)
-	olderSummary := ""
-	sessionThread := ""
-	summaryRecompressed := false
-	var threadUsage contextLayerUsage
-	var contextPreload *promptContextPreload
-	chatHistory := replyHistory
-	if chatGatewayActive(ctx) {
-		chatHistory = activeGroupHistory(event, replyHistory)
+	in := replyContextInput{
+		cfg: cfg, text: cleanText, relationship: relationship, proactive: proactiveTriggered,
+		history: replyHistory, chatHistory: replyHistory, plugins: pluginResponses,
+		grounding: currentImageGrounding, groundingCh: groundingCh, groundingDeadline: groundingDeadline,
 	}
-	var threadState string
-	if !authoritativePluginContext {
-		// event 到这里已经不会再被改写，三层要查存储层的只读上下文可以并发预取；
-		// 下面建工具表的时间正好用来等它们。
-		contextPreload = r.startPromptContextPreload(ctx, event, cleanText, chatHistory, agentCanFetchMedia)
+	if hasPreviousTurn {
+		in.previous = &previousTurn
 	}
-	var agentRegistry *agent.ToolRegistry
 	if !authoritativePluginContext {
-		var err error
-		agentRegistry, err = r.newReplyAgentRegistry(ctx, cfg, event, relationship, recallSink)
+		if chatGatewayActive(ctx) {
+			in.chatHistory = activeGroupHistory(event, replyHistory)
+		}
+		// 建工具表时并行读取背景，消息顺序统一由 buildReplyContext 决定。
+		in.preload = r.startPromptContextPreload(ctx, event, cleanText, in.chatHistory, agentCanFetchMedia)
+		in.registry, err = r.newReplyAgentRegistry(ctx, cfg, event, relationship, recallSink)
 		if err != nil {
 			return "", err
 		}
 		markReplyStage(ctx, replyStageToolsReady, time.Now())
-	}
-	if agentRegistry != nil {
-		defer agentRegistry.Close()
-	}
-	agentActive := agentRegistry != nil
-	gatewayMode := agentActive && chatGatewayActive(ctx)
-	var systemHead, systemTail string
-	// stableTail 是尾部里很少变、也不跟着发言者变的那几段（表情包目录、主人账号），
-	// 单独一条消息并标成常驻块，主回复把它挪到累积的各轮前面，见 transcriptStableGroup。
-	var stableTail string
-	if gatewayMode {
-		systemHead, systemTail = r.chatGatewaySystemPromptParts(event, pluginResponses, cfg, relationship)
-		stableTail = r.chatGatewayStableTail(event, cfg, replyHistory)
-	} else {
-		systemHead, systemTail = r.buildSystemPromptParts(event, pluginResponses, proactiveTriggered, relationship, agentActive, agentRegistry, false)
-		// 可提及成员名单随这条消息变：并进尾部那条 system 消息。
-		// <owner> 只在主人出现在这一轮的历史或当前消息里时才有，排在候选名单前面。
-		systemTail = joinPromptSections(systemTail, ownerAccountPrompt(cfg, event, replyHistory), r.replyMentionPrompt(cfg, event, replyHistory))
+		if in.registry != nil {
+			defer in.registry.Close()
+		}
 	}
 	ruleDecision, ruleMatched := r.evaluateReplyRules(ctx, event, cleanText, replyHistory, cfg)
 	if ruleMatched && strings.TrimSpace(ruleDecision.Rule.LLMProfileID) != "" {
@@ -4038,467 +4015,12 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			ctx = withImageTextMode(ctx, r, event)
 		}
 	}
-	// 请求按「稳定前缀在前、逐条消息变化的内容在后」排列：
-	//
-	//   system 头部 → 历史 → [缓存断点] → 逐消息上下文（含最新摘要）→ 同轮补充
-	//   → system 尾部（发言者）→ 时钟 → 装饰 → 当前消息
-	//
-	// 记忆检索、笔记本命中、指代解析、插件事实这些块每条消息都不一样，以前排在
-	// 历史前面：历史本身没变，但它前面的字节变了，供应商的前缀缓存到那里就断，
-	// 几千 token 的历史每轮都要重新 prefill。它们先攒在 volatile 里，等历史追加完
-	// 再统一放到后面——语义上它们就是「理解当前消息所需的背景」，离当前消息更近
-	// 反而更合适。预算裁剪按 Priority 走，不看位置，各层的让位顺序不受影响。
-	messages := []llm.Message{{Role: llm.RoleSystem, Content: systemHead, Priority: llm.MessagePrioritySystem}}
-	var dependency *senderDependencyContext
-	dependencyIndex := -1
-	renderedTurnIDs := map[string]bool{}
-	chatIn := gatewayMode && len(backlogReplyTurnFromContext(ctx)) == 0 && event.chatInReply
-	volatile := pluginContextMessages(ctx, pluginResponses)
-	semanticReferenceContext := r.semanticReferenceContextBlock(ctx, event)
-	if semanticReferenceContext.Block != "" {
-		volatile = append(volatile, llm.Message{
-			Role:     llm.RoleUser,
-			Content:  semanticReferenceContext.Block,
-			Priority: llm.MessagePriorityPlugin,
-		})
+
+	prompt, err := r.buildReplyContext(ctx, event, &in)
+	if err != nil {
+		return "", err
 	}
-	if !authoritativePluginContext {
-		contextPreload.wait()
-		threadState = contextPreload.threadState
-		// 结构化记忆接管后 contextSummary 恒为空，这条通道一直空转。改由会话线程
-		// 便签填上：被裁掉的历史不该只剩离散事实点，叙事线索也要有人接。两者互斥，
-		// 没有存储层的部署仍然走旧的流水摘要。
-		sessionThread = contextPreload.sessionThread
-		// 「刚答过同一个人」跟当前消息同级，不跟着历史让位：它约束的是这一轮怎么说，
-		// 被预算挤掉就等于没写——而它要防的恰恰是把上一轮内容重说一遍。
-		if hasPreviousTurn && !gatewayMode {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    consecutiveReplyContext(previousTurn, event, r.messageSentAt(event)),
-				Priority:   llm.MessagePriorityPlugin,
-				AtomicText: true,
-			})
-		}
-		// 世界观设定和长期记忆同级：都是「理解这条消息所需的背景」。常驻设定在
-		// 同一棵树不变时逐轮稳定，触发式设定随消息变化，和检索记忆的易变程度一致。
-		if worldBookContext := contextPreload.worldBookContext; worldBookContext != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    worldBookContext,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
-		// 关于自己的事实和世界书同级：都是回答这条消息要用的背景，按记忆优先级让位。
-		if selfFactContext := contextPreload.selfFactContext; selfFactContext != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    selfFactContext,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
-		// 零花钱在开启 Agent 且注册了 wallet 工具时改为按需调用工具查余额/账目，
-		// 不再每轮塞进上下文夹心墙；非 Agent 模式保留自动注入。
-		hasWalletTool := false
-		if agentRegistry != nil {
-			_, hasWalletTool = agentRegistry.Get(dianaWalletToolName)
-		}
-		if walletContext := contextPreload.walletContext; walletContext != "" && (!agentActive || !hasWalletTool) {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    walletContext,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
-		// 笔记本和长期记忆同级：两者都是「理解这条消息所需的背景」，预算紧张时该
-		// 一起让位给当前消息，而不是互相挤。
-		if notebookContext := contextPreload.notebookContext; notebookContext != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    notebookContext,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
-		// 记忆线索和会话便签每轮从当前有效版本读取，不随旧对话冻结。
-		// 即使本轮没命中或条目被撤销，也不会回放上一轮的截断旧文。
-		if memoryCueContext := contextPreload.memoryCueContext; memoryCueContext != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    memoryCueContext,
-				Transient:  true,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
-		// 跨群核对结果只对当前发言者有效，不能随本群聊天记录续接给下一位。
-		if opinion := contextPreload.forwardedOpinion; opinion != "" {
-			volatile = append(volatile, llm.Message{
-				Role: llm.RoleUser, Content: opinion, Priority: llm.MessagePriorityMemory,
-				AtomicText: true, Transient: true,
-			})
-		}
-		if earlier := renderEarlierHistoryRecall(ctx, event, cfg, contextPreload.earlierHistory); earlier != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    earlier,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
-		// 轻量常驻实体索引缓存 10 分钟稳定不变，放在历史之前跟着前缀缓存走。
-		var entityIndexMessage *llm.Message
-		if entityIndex := contextPreload.memoryEntityIndex; entityIndex != "" {
-			entityIndexMessage = &llm.Message{
-				Role:         llm.RoleUser,
-				Content:      entityIndex,
-				Priority:     llm.MessagePriorityMemory,
-				AtomicText:   true,
-				ContextGroup: transcriptStableGroup + "entity_index",
-			}
-		}
-		// 掉出历史窗口的媒体索引只在窗口往前滑时才变，放在历史之前跟着前缀缓存走；
-		// 挂在历史优先级上，预算紧张时跟着旧历史一起让位。
-		var mediaIndexMessage *llm.Message
-		if agentCanFetchMedia && !gatewayMode {
-			if mediaIndex := renderDurableMediaIndex(ctx, contextPreload.mediaIndex, replyHistory); mediaIndex != "" {
-				mediaIndexMessage = &llm.Message{
-					Role:       llm.RoleUser,
-					Content:    mediaIndex,
-					Priority:   llm.MessagePriorityHistory,
-					AtomicText: true,
-				}
-			}
-		}
-		if thread := strings.TrimSpace(sessionThread); thread != "" {
-			threadBudget := sessionThreadBudget(r.promptContextWindowTokens(event, cfg)) - llm.EstimateTextTokens(sessionThreadPromptPrefix)
-			// 便签只有一条，没有排序阶段：候选就是它本身，装不下只会被截短。
-			threadUsage = contextLayerUsage{
-				Layer:           "session_thread",
-				Budget:          threadBudget,
-				CandidateItems:  1,
-				CandidateTokens: llm.EstimateTextTokens(thread),
-				RankedItems:     1,
-				RankedTokens:    llm.EstimateTextTokens(thread),
-				Reason:          contextLayerReasonFits,
-			}
-			if thread = fitSessionThreadToBudget(thread, threadBudget); thread != "" {
-				threadUsage.SelectedItems = 1
-				threadUsage.SelectedTokens = llm.EstimateTextTokens(thread)
-				if threadUsage.SelectedTokens < threadUsage.CandidateTokens {
-					threadUsage.Reason = contextLayerReasonBudget
-				}
-				volatile = append(volatile, llm.Message{
-					Role:       llm.RoleUser,
-					Content:    sessionThreadPromptPrefix + thread + sessionThreadPromptSuffix,
-					Transient:  true,
-					Priority:   llm.MessagePrioritySummary,
-					AtomicText: true,
-				})
-			}
-		}
-		if linkPolicy := r.replyLinkPolicyContext(event); linkPolicy != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    linkPolicy,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
-		if sources := r.claimSourceContext(event); sources != "" {
-			volatile = append(volatile, llm.Message{
-				Role:         llm.RoleUser,
-				Content:      sources,
-				Priority:     llm.MessagePriorityMemory,
-				AtomicText:   true,
-				ContextGroup: transcriptStableGroup + "claim_sources",
-			})
-		}
-		const summaryPrefix = "<earlier_summary>\n较早上下文压缩摘要，仅用于理解背景，不要直接回复摘要。\n"
-		summaryBudget := contextShareBudget(r.promptContextWindowTokens(event, cfg), compressedSummaryTokenShare) - llm.EstimateTextTokens(summaryPrefix)
-		olderSummary, summaryRecompressed = r.promptContextSummary(event, sessionThread, summaryBudget)
-		if olderSummary != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    summaryPrefix + olderSummary + "\n</earlier_summary>",
-				Priority:   llm.MessagePrioritySummary,
-				AtomicText: true,
-			})
-		}
-		turnCandidates := r.replyTurnCandidates(ctx)
-		chatIn = chatIn && optionalChatIn(event, cfg, turnCandidates)
-		turnMessageIDs := make(map[string]bool, len(turnCandidates))
-		for _, candidate := range turnCandidates {
-			if messageID := strings.TrimSpace(candidate.Event.MessageID); messageID != "" && messageID != event.MessageID {
-				turnMessageIDs[messageID] = true
-			}
-		}
-		// 已触发回复就先加载最近上下文里的普通图片，不限发送者；
-		// 逐张标明来源作为候选（agent 和非 agent 都一样）。
-		// 接话判断和回复准备期间可能又收到补图，不能沿用入站时的旧快照。
-		latestEvent := event
-		latestEvent.replyHistoryLoaded = false
-		latestHistory, _ := r.sessionContextHistory(latestEvent)
-		dependencyHistory := mergeMessageHistory(replyHistory, latestHistory, len(replyHistory)+len(latestHistory))
-		if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))); len(images) > 0 {
-			dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil}
-			// 这一轮已经带着那几张图在答了，纯图那条自己的回复就不必再发。
-			r.supersedeDependencyImageTurns(ctx, event, images)
-		}
-		stableHistory := r.stableGroupHistory(ctx, event, cfg, chatHistory, true, r.withLaterSenderMessages(turnMessageIDs, chatHistory, event))
-		if entityIndexMessage != nil {
-			messages = append(messages, *entityIndexMessage)
-		}
-		if mediaIndexMessage != nil {
-			messages = append(messages, *mediaIndexMessage)
-		}
-		messages = append(messages, stableHistory...)
-		// 历史到此结束：这是本轮请求里最后一段逐轮稳定的内容，缓存断点打在这里。
-		// 显式缓存的供应商（Anthropic）按它写入和读取，自动前缀缓存的供应商忽略。
-		messages = markStablePromptPrefix(messages)
-		messages = append(messages, volatile...)
-		volatile = nil
-		// 尾部系统状态（说话风格、工具规则、群约定等）放在本轮补充消息、候选图片和语义指代之前，
-		// 避免把本轮的同轮追发、刚发的图片与当前 @ 消息硬生生隔开。
-		messages = appendStableTail(messages, stableTail)
-		stableTail = ""
-		if systemTail != "" {
-			messages = append(messages, llm.Message{
-				Role:           llm.RoleSystem,
-				Content:        systemTail,
-				Priority:       llm.MessagePrioritySystem,
-				TrailingSystem: true,
-			})
-			systemTail = ""
-		}
-		for _, candidate := range turnCandidates {
-			mid := strings.TrimSpace(candidate.Event.MessageID)
-			if mid == "" || mid == event.MessageID || renderedTurnIDs[mid] {
-				continue
-			}
-			candidateEvent := r.prepareHistoricalEventImages(ctx, candidate.Event)
-			candidateEvent = r.enrichAtMentionNames(ctx, candidateEvent, replyHistory...)
-			// Supplements can fall outside replyHistory or arrive after its
-			// privacy scope was created. Register the actual rendered event
-			// before exposing its sender identity to the provider.
-			if scope := identityPrivacyScopeFromContext(ctx); scope != nil {
-				scope.registerEvent(candidateEvent)
-			}
-			skippedImages := unavailableImageSegmentCount(candidateEvent.Segments)
-			candidateEvent = eventWithAvailableImages(candidateEvent)
-			candidateText := proactiveTurnPromptText(candidateEvent, candidate.Text, chatIn, cfg.PromptOverrides)
-			if skippedImages > 0 {
-				candidateText += fmt.Sprintf("\n【图片读取提示】该条历史补充中有 %d 张图片已失效并被单独跳过，不要推测其内容。", skippedImages)
-			}
-			turnMessage, turnImagesComplete := llmMessageFromEventWithImagesForContextDetailed(
-				withPromptOverrides(ctx, cfg.PromptOverrides),
-				candidateEvent,
-				candidateText,
-				nil,
-			)
-			if !turnImagesComplete {
-				continue
-			}
-			turnMessage.Priority = llm.MessagePriorityCurrent
-			turnMessage.ContextGroup = transcriptTurnGroup
-			if runtimeLLMMessageEmpty(turnMessage) {
-				continue
-			}
-			messages = append(messages, turnMessage)
-			renderedTurnIDs[mid] = true
-		}
-		// 候选依赖图每轮都不一样，放在缓存断点之后、紧挨着同轮补充。
-		if dependencyMessage := r.senderDependencyMessage(ctx, event, dependency); !runtimeLLMMessageEmpty(dependencyMessage) {
-			dependencyIndex = len(messages)
-			messages = append(messages, dependencyMessage)
-		}
-	}
-	// 插件事实占据权威地位时没有历史那一段，攒下的块直接跟在 system 头部后面。
-	messages = append(messages, volatile...)
-	messages = appendStableTail(messages, stableTail)
-	if systemTail != "" {
-		messages = append(messages, llm.Message{
-			Role:           llm.RoleSystem,
-			Content:        systemTail,
-			Priority:       llm.MessagePrioritySystem,
-			TrailingSystem: true,
-		})
-		systemTail = ""
-	}
-	semanticContext := r.semanticReferenceContext(ctx, event)
-	if sourceMessage := semanticReferenceContextMessage(semanticContext); !runtimeLLMMessageEmpty(sourceMessage) {
-		messages = append(messages, sourceMessage)
-	}
-	// 用户此刻正在指向的那些图（显式引用 + 语义引用）两种模式下都要取原图。
-	//
-	// Agent 模式以前只给一句文字摘要，可摘要是后台异步识图算出来的：用户刚发完图就
-	// 追问时往往还没算完，甚至识图超时，摘要就成了「尚无缓存描述」。原图又已经被抽掉，
-	// 模型手里一张图都没有，只能回答「图片没加载到」。摘要是给没人在问的旧图做上下文
-	// 压缩用的，不能替代当前被问到的原图。
-	semanticImages, skippedSemanticImages, semanticImageErr := r.semanticReferenceImageURLsDetailed(ctx, event)
-	if semanticImageErr != nil {
-		return "", semanticImageErr
-	}
-	contextImageURLs := semanticImages
-	semanticContext.AttachedImageCount = len(semanticImages)
-	if skippedSemanticImages > 0 {
-		event.imageContextNotice = fmt.Sprintf("有 %d 张历史来源图片已失效并被跳过；不要推测这些图片的内容。", skippedSemanticImages)
-	}
-	contextImageURLs = appendUniqueStrings(contextImageURLs, pluginImageURLs(pluginResponses)...)
-	var attachedImageSources []string
-	var contextImagesComplete bool
-	contextImageURLs, attachedImageSources, contextImagesComplete = loadLLMImageURLsWithSources(ctx, contextImageURLs)
-	if !contextImagesComplete {
-		event.imageContextNotice = "有历史或插件来源图片已失效并被单独跳过；不要推测这些图片的内容。"
-	}
-	contextImageURLs = withoutMessageImageURLs(contextImageURLs, messages)
-	// 追发合并进来的那几条，图片也要一起带上。
-	//
-	// 下面 updatedReplyRequestText 只把补充消息的「文字」并进当前问题，图片段一直
-	// 留在各自的事件里没人取。于是「先发一张图、再补一张图问哪个好」这种一轮两图
-	// 的场景，模型只收到根消息那一张，而正文里明明写着两张——它既答不准，也说不清
-	// 该处理哪一张。媒体按 segmentMediaTurnKey 去重，来源消息号照样标在段上。
-	var replyNow time.Time
-	if boolValue(cfg.PromptInjectTime, true) {
-		replyNow = r.replyClockNow(cfg, event)
-	}
-	// 只取一次快照：媒体和文字用同一批补充，且读到的这批记成本版已覆盖。
-	promptSupplements := r.directReplySupplementsForPrompt(ctx)
-	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(append(append([]proactiveReplyCandidate(nil), promptSupplements...), backlogReplyTurnFromContext(ctx)...)))
-	currentAnnotation := promptAnnotation{
-		BotID:        firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
-		WakeGuidance: cfg.prompt(promptWakeOnlySpec),
-		TriggerWords: cfg.GroupTriggers,
-		Overrides:    cfg.PromptOverrides,
-		Now:          replyNow,
-	}
-	var currentText string
-	if gatewayMode {
-		if !replyNow.IsZero() {
-			messages = append(messages, chatGatewayCalendar(chatGatewayMessageTime(event, replyNow)))
-		}
-		currentText = chatGatewayCurrentMessageText(event, cleanText, semanticContext, currentAnnotation)
-	} else {
-		currentText = currentPromptTextWithSemanticContext(event, cleanText, semanticContext, currentAnnotation)
-	}
-	unrenderedSupplements := filterUnrenderedTurnCandidates(promptSupplements, renderedTurnIDs)
-	unrenderedBacklog := filterUnrenderedTurnCandidates(backlogReplyTurnFromContext(ctx), renderedTurnIDs)
-	// 拼独立消息之后还可能收到直接找机器人的补充。
-	chatIn = chatIn && optionalChatIn(event, cfg, promptSupplements)
-	currentText = updatedReplyRequestText(currentText, r.pendingReplyRequestContexts(unrenderedSupplements, event), chatIn)
-	currentText = backlogReplyRequestText(currentText, event, unrenderedBacklog)
-	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
-	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
-	if reference := r.agentCurrentHistoricalImageReference(ctx, event, replyImageSources(ctx, messageEvent, attachedImageSources, contextImageURLs)); reference != "" {
-		currentText += "\n\n" + reference
-	}
-	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {
-		currentText += "\n\n【图片上下文提示】" + notice
-	}
-	if annotation := r.avatarMatchAnnotation(ctx, event); annotation != "" {
-		currentText += "\n\n" + annotation
-	}
-	if hasCaptionedImage(event.Segments) {
-		currentText += "\n\n" + cfg.prompt(promptNoteCaptionedImageSpec)
-	}
-	currentMessage, currentImageFailures := llmMessageFromEventWithVideoFramesDiagnostics(withPromptOverrides(ctx, cfg.PromptOverrides), messageEvent, currentText, contextImageURLs)
-	if len(currentImageFailures) > 0 {
-		return "", newImageMediaUnavailableError(currentImageFailures)
-	}
-	if voiceCfg, enabled := r.voiceSTTConfigForEvent(ctx, event); enabled {
-		voiceParts, notice := r.voiceSourceAnalysisParts(ctx, messageEvent, cleanText, voiceCfg)
-		if notice != "" {
-			currentMessage = appendLLMMessageText(currentMessage, notice)
-		}
-		if len(voiceParts) > 0 {
-			if len(currentMessage.Parts) == 0 && strings.TrimSpace(currentMessage.Content) != "" {
-				currentMessage.Parts = append(currentMessage.Parts, llm.ContentPart{Type: llm.ContentPartText, Text: currentMessage.Content})
-			}
-			currentMessage.Parts = append(currentMessage.Parts, voiceParts...)
-		}
-	}
-	if imageTextModeFromContext(ctx) == nil && currentImageGrounding == "" && groundingCh != nil {
-		if wait := time.Until(groundingDeadline); wait <= 0 {
-			select {
-			case res := <-groundingCh:
-				event.Segments = res.segments
-				currentImageGrounding = strings.TrimSpace(res.description)
-				if currentImageGrounding != "" {
-					event.replyAuditImageContext = currentImageGrounding
-				}
-			default:
-			}
-		} else {
-			timer := time.NewTimer(wait)
-			select {
-			case res := <-groundingCh:
-				event.Segments = res.segments
-				currentImageGrounding = strings.TrimSpace(res.description)
-				if currentImageGrounding != "" {
-					event.replyAuditImageContext = currentImageGrounding
-				}
-			case <-timer.C:
-			case <-ctx.Done():
-			}
-			timer.Stop()
-		}
-	}
-	if imageTextModeFromContext(ctx) != nil {
-		// 仅摘要模式下描述已经替换原图写进消息里了，不再附一遍，也不报「没收到图」。
-	} else if currentImageGrounding != "" {
-		// The raw image is still attached. The independent description anchors
-		// small-text screenshots so the chat model cannot silently replace their
-		// topic with an unrelated but searchable hypothesis.
-		currentMessage = appendLLMMessageText(currentMessage, cfg.prompt(promptImageGroundingSpec)+"\n"+currentImageGrounding)
-	} else if notice := imageFailureNotice(event, llmMessageHasImagePart(currentMessage), cfg); notice != "" {
-		// 描述拿不到时这一段不能就这么空着：模型只看到一句「这张图什么意思」而没有
-		// 任何说明，会自己推断成「用户没发图」，把我们的故障说成对方的问题。
-		currentMessage = appendLLMMessageText(currentMessage, notice)
-	}
-	currentMessage.Priority = llm.MessagePriorityCurrent
-	// 戳一戳没有正文，不能接管上一条消息，也不能按被戳时的历史把排队期间
-	// 已经答完的问题再标成待答。普通连发点名的和接管的仍是同一批。
-	poke := isPokeHistoryEvent(event)
-	var carryNote string
-	if !poke {
-		event.carryOver, event.carryOverSet = r.claimCarryOver(ctx, event, replyHistory), true
-		// 旁听时连发原话已经在最近消息里，不再列成待答问题。
-		chatIn = chatIn && optionalChatIn(event, cfg, nil)
-		if !chatIn {
-			carryNote = turnCarryOverNote(cfg, event, replyHistory)
-		}
-	}
-	event.replyQuoteCandidates = r.replyQuoteCandidates(ctx, event)
-	if carryNote != "" {
-		messages = append(messages, llm.Message{
-			Role:           llm.RoleSystem,
-			Content:        "<burst_carry>\n" + carryNote + "\n</burst_carry>",
-			Priority:       llm.MessagePrioritySystem,
-			TrailingSystem: true,
-		})
-	}
-	moodStatus := r.moodStatusForConfig(cfg, event.ProfileID)
-	if status := turnStatusMessage(ctx, agentRegistry, moodStatus, threadState, retiredSocialFeatureStatus(cleanText)); status.Content != "" {
-		messages = append(messages, status)
-	}
-	messages = append(messages, currentMessage)
-	// 图片和补充都读完再决定是否参与。临时提示不进入下一轮续接。
-	var turnHint string
-	if poke && gatewayMode {
-		turnHint = pokeTurnHint(event, replyHistory)
-	} else if chatIn {
-		turnHint = chatInTurnStatus
-	}
-	if turnHint != "" {
-		messages = append(messages, llm.Message{
-			Role: llm.RoleUser, Content: turnHint, Priority: llm.MessagePriorityCurrent,
-			Transient: true, AtomicText: true,
-		})
-	}
-	r.recordTemporaryMemoryContext(ctx, event, cfg, messages, contextPreload)
-	r.recordPromptContextBudget(ctx, event, cfg, messages, replyHistory, semanticReferenceContext, semanticContext, summaryRecompressed, []contextLayerUsage{threadUsage})
+	event = prompt.event
 
 	// 图片开场白攒在这一轮里：模型自己说了就用模型那句，什么都没说才拿它兜底，
 	// 保证发图前只出现一条文字（见 image_announcement.go）。
@@ -4527,18 +4049,18 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	runReply := func() (string, error) {
 		if authoritativePluginContext {
-			return r.generatePlainReply(ctx, cfg, event, messages)
+			return r.generatePlainReply(ctx, cfg, event, prompt.messages)
 		}
-		return r.generateReply(ctx, cfg, event, relationship, messages, agentRegistry)
+		return r.generateReply(ctx, cfg, event, relationship, prompt.messages, in.registry)
 	}
 	reply, err = runReply()
-	if err == nil && dependencyIndex >= 0 && dependency.pixels && VisionDescriptionRefused(reply) && !hasExternalSideEffect(ctx) {
+	if err == nil && prompt.dependencyIndex >= 0 && prompt.dependency.pixels && VisionDescriptionRefused(reply) && !hasExternalSideEffect(ctx) {
 		// 附了原图，模型却回「没收到图片」：这条视觉链路送不进图（模型不支持、网关把
 		// 图段丢了）。别把这句发出去，换成识图描述重来一次。
 		log.Printf("diana reply refused attached dependency images, retrying with descriptions: message_id=%s", event.MessageID)
-		dependency.pixels = false
-		if fallback := r.senderDependencyMessage(ctx, event, dependency); !runtimeLLMMessageEmpty(fallback) {
-			messages[dependencyIndex] = fallback
+		prompt.dependency.pixels = false
+		if fallback := r.senderDependencyMessage(ctx, event, prompt.dependency); !runtimeLLMMessageEmpty(fallback) {
+			prompt.messages[prompt.dependencyIndex] = fallback
 			// 「没收到图片」那版没发出去，别让重来的这一版续接在它后面。
 			r.rollbackTranscriptTurn(transcriptUndoFromContext(ctx))
 			reply, err = runReply()
@@ -4562,11 +4084,11 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			pendingFiles := finalizeFiles.take()
 			// 用表情包、贴表情或发文件（中途或收尾）接了话时不算机器人沉默收尾，不能把私聊收尾计数顶满。
 			if stickerQuery == "" && reactionEmoji == "" && len(pendingFiles) == 0 && !finalizeReaction.hadMidTurn() {
-				if chatIn && silentFinish.chatInRead != nil {
-					r.noteSilentChatIn(event, promptSupplements, silentFinish.chatInRead)
+				if prompt.chatIn && silentFinish.chatInRead != nil {
+					r.noteSilentChatIn(event, prompt.supplements, silentFinish.chatInRead)
 				}
 				// 戳回去或忽略一次戳一戳都不表示私聊已经道别。
-				if !poke {
+				if !prompt.poke {
 					r.notePrivateClosingSilence(event, cfg, time.Now())
 				}
 			}
@@ -9865,18 +9387,4 @@ func isClauseBreak(r rune) bool {
 		return true
 	}
 	return false
-}
-
-// appendStableTail 把尾部的常驻段作为单独一条 system 消息接上，见 stableTail。
-func appendStableTail(messages []llm.Message, stableTail string) []llm.Message {
-	if strings.TrimSpace(stableTail) == "" {
-		return messages
-	}
-	return append(messages, llm.Message{
-		Role:           llm.RoleSystem,
-		Content:        stableTail,
-		Priority:       llm.MessagePrioritySystem,
-		TrailingSystem: true,
-		ContextGroup:   transcriptStableGroup + "tail",
-	})
 }
