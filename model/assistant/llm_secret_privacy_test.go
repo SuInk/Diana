@@ -19,6 +19,14 @@ var (
 	testSecretKey = "sk-" + "proj-" + strings.Repeat("Ab3_xY9-", 19) + "upkA"
 	testIDCard    = "110105199003071239"
 	testPhone     = "13912340000"
+	// 以下银行卡号均按 BIN 与 Luhn 规则算法合成，不对应任何真实卡片。
+	testMastercard2Series = "2221000000000009"
+	testAmexGrouped       = "3782 820000 00008"
+	testUnionPay19Grouped = "6222 0200 0000 0000 000"
+	testUnionPay81        = "8100000000000002"
+	testDiners14          = "36000000000008"
+	testMaestro16         = "5018000000000009"
+	testNonBINOrder16     = "5900000000000000" // 满足 Luhn 但不属于任何卡组织 BIN
 )
 
 // recordingSecretProvider 记下发给模型的请求，并把请求里的第一个占位符抄进回复，
@@ -102,12 +110,20 @@ func TestSecretPrivacyFindsPersonalDataAndSkipsLookalikes(t *testing.T) {
 	scope := newSecretPrivacyScope("test-salt", nil)
 	text := strings.Join([]string{
 		"身份证 " + testIDCard,
+		"身份证4开头 440304200111294567",
 		"卡号 6222 0210 0000 0005",
+		"万事达2段 " + testMastercard2Series,
+		"运通 " + testAmexGrouped,
+		"银联19 " + testUnionPay19Grouped,
+		"银联81 " + testUnionPay81,
+		"大来 " + testDiners14,
+		"Maestro " + testMaestro16,
 		"电话 " + testPhone,
 		"邮箱 alice.w@mail.test.cn",
 		// 下面这些不该换。
-		"订单 110105199003071230", // 校验位不对
-		"卡 6222021000000006",    // Luhn 不过
+		"订单 110105199003071230",    // 校验位不对
+		"卡 6222021000000006",       // Luhn 不过
+		"单号 " + testNonBINOrder16, // 过 Luhn 但非卡组织 BIN
 		"max_tokens: 4096",
 		"git@github.com:SuInk/diana.git",
 		"群 1234567890",
@@ -118,7 +134,20 @@ func TestSecretPrivacyFindsPersonalDataAndSkipsLookalikes(t *testing.T) {
 			t.Errorf("%s not masked:\n%s", kind, protected)
 		}
 	}
-	for _, keep := range []string{"110105199003071230", "6222021000000006", "max_tokens: 4096", "git@github.com", "1234567890"} {
+	for _, hidden := range []string{
+		testIDCard, "440304200111294567",
+		"6222 0210 0000 0005", testMastercard2Series, testAmexGrouped,
+		testUnionPay19Grouped, testUnionPay81, testDiners14, testMaestro16,
+		testPhone, "alice.w@mail.test.cn",
+	} {
+		if strings.Contains(protected, hidden) {
+			t.Errorf("%q should be masked:\n%s", hidden, protected)
+		}
+	}
+	if restored := scope.restoreForReply(protected); restored != text {
+		t.Errorf("personal data should round-trip in reply:\ngot:\n%s\nwant:\n%s", restored, text)
+	}
+	for _, keep := range []string{"110105199003071230", "6222021000000006", testNonBINOrder16, "max_tokens: 4096", "git@github.com", "1234567890"} {
 		if !strings.Contains(protected, keep) {
 			t.Errorf("%q should stay as written:\n%s", keep, protected)
 		}

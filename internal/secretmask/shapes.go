@@ -51,14 +51,9 @@ var (
 	// IDCardPattern 认出 18 位居民身份证号的形态：地区码、出生日期、顺序码和校验位。
 	// 只看形态会把同样长的订单号也认进来，用的时候再过一遍 ValidIDCard。
 	//
-	// 下面两条都不带边界：前后紧挨字母数字的是更长编号里的一段，由调用方核对。
+	// 下面这条不带边界：前后紧挨字母数字的是更长编号里的一段，由调用方核对。
 	// 把边界字符写进正则会吃掉它，逗号隔开的第二个号就认不出来了。
 	IDCardPattern = regexp.MustCompile(`[1-9][0-9]{5}(?:18|19|20)[0-9]{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12][0-9]|3[01])[0-9]{3}[0-9Xx]`)
-
-	// BankCardPattern 认出 16 到 19 位的银行卡号，允许每四位一组用空格或横杠隔开。
-	// 随便一串长数字也长这样，用的时候再过一遍 ValidLuhn。末尾不足四位的那截不许再
-	// 隔开：「6222 … 0005 12 元」会把金额并进卡号，校验不过，整张卡就漏了。
-	BankCardPattern = regexp.MustCompile(`[3-6][0-9]{3}(?:[ -]?[0-9]{4}){2,3}[0-9]{0,3}`)
 
 	// ConnectionPasswordPattern 认出连接串里的密码：postgres://user:pass@host。
 	// 第 1 组是密码。用户名不算秘密，留着便于认出连的是哪个账号。
@@ -110,7 +105,7 @@ func atoi(value string) int {
 	return n
 }
 
-// ValidLuhn 用 Luhn 校验核对银行卡号，分隔用的空格和横杠先去掉。
+// ValidLuhn 用 Luhn 校验核对银行卡号（14–19 位），分隔用的空格和横杠先去掉。
 func ValidLuhn(value string) bool {
 	digits := make([]byte, 0, len(value))
 	for i := 0; i < len(value); i++ {
@@ -122,9 +117,13 @@ func ValidLuhn(value string) bool {
 			return false
 		}
 	}
-	if len(digits) < 16 || len(digits) > 19 {
+	if len(digits) < 14 || len(digits) > 19 {
 		return false
 	}
+	return luhnChecksumValid(digits)
+}
+
+func luhnChecksumValid(digits []byte) bool {
 	sum := 0
 	for i := len(digits) - 1; i >= 0; i-- {
 		d := int(digits[i] - '0')

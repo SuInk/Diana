@@ -76,10 +76,12 @@ type secretSpan struct {
 	kind       string
 }
 
-// secretRule 是一条按形态认的规则。group 为 0 取整段匹配，否则取那一组。
+// secretRule 是一条按形态认的规则。group 为 0 取整段匹配，否则取那一组；
+// 若设置了 find，则直接由自定义扫描函数返回区间。
 type secretRule struct {
 	kind  string
 	re    *regexp.Regexp
+	find  func(string) [][2]int
 	group int
 	ok    func(value string) bool
 	// key 是规则里键名所在的组，非 0 时键名要过 secretmask.SensitiveName。
@@ -110,7 +112,7 @@ var secretRules = []secretRule{
 	{kind: "secret", re: secretmask.CredentialPattern, group: 3, key: 1, ok: plausibleSecretValue},
 	{kind: "secret", re: secretCJKPattern, group: 1, ok: plausibleSecretValue},
 	{kind: "id_card", re: secretmask.IDCardPattern, bounded: true, ok: secretmask.ValidIDCard},
-	{kind: "bank_card", re: secretmask.BankCardPattern, bounded: true, ok: secretmask.ValidLuhn},
+	{kind: "bank_card", find: secretmask.FindBankCardSpans},
 	{kind: "phone", re: secretmask.PhonePattern},
 	{kind: "email", re: secretmask.EmailPattern, ok: plausiblePersonalEmail},
 }
@@ -172,6 +174,12 @@ func findSecretSpans(text string) []secretSpan {
 	}
 	var spans []secretSpan
 	for _, rule := range secretRules {
+		if rule.find != nil {
+			for _, span := range rule.find(text) {
+				spans = append(spans, secretSpan{start: span[0], end: span[1], kind: rule.kind})
+			}
+			continue
+		}
 		for _, match := range rule.re.FindAllStringSubmatchIndex(text, -1) {
 			start, end := match[0], match[1]
 			if rule.group > 0 {
