@@ -286,7 +286,7 @@ let plugins: PluginState[] = [
         { key: "silk_encoder_path", label: "Silk 编码器路径", type: "string", default: "", description: "填了就把音频转成 Tencent Silk 再发，只适合自己不做转码的 OneBot 客户端；SnowLuma 请留空。" }
       ]
     },
-    installed: true, enabled: true
+    installed: true, enabled: true, settings: { netease_cookie: "demo-netease", qq_cookie: "demo-qq" }
   },
   { manifest: { id: "official.onebot-v11", name: "OneBot 协议", version: "0.1.0", description: "提供 OneBot v11 事件、消息发送、群组列表和协议扩展动作。", official: true, built_in: true, permissions: ["OneBot 读取", "OneBot 写入"] }, installed: true, enabled: true },
   {
@@ -2855,6 +2855,9 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     });
   }
   if (path === "/api/assistant/plugins/music/test" && method === "POST") {
+    const saved = plugins.find(plugin => plugin.manifest.id === "official.music")?.settings;
+    const draft = body.settings as Record<string, unknown>;
+    const cleared = new Set((body.clear_secrets as string[]) ?? []);
     return json({
       sources: [
         {
@@ -2865,12 +2868,17 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
         },
         {
           source: "qq", label: "QQ 音乐", search_ok: true, playable: false, downloadable: false, proxied: false, api_configured: false, cookie_configured: true,
-          login: { key: "qq_cookie", label: "QQ 音乐 Cookie", configured: true, state: "valid", message: "已登录，绿钻已于 2026-05-02 到期" },
+          login: { key: "qq_cookie", label: "QQ 音乐 Cookie", configured: true, state: "valid", account: "企鹅听歌", message: "已登录，绿钻已于 2026-05-02 到期" },
           tier: "expired",
           membership_end: "2026-05-02",
           message: "能搜到歌，但测试曲取不到播放地址，多半是会员已到期"
         }
-      ],
+      ].map(result => {
+        const key = result.login.key;
+        if (!cleared.has(key) && (draft?.[key] || saved?.[key])) return result;
+        return { ...result, login: undefined, tier: "guest", membership_end: undefined, cookie_configured: false,
+          message: result.playable ? "试听正常" : "测试曲需要登录" };
+      }),
       proxy: demoMusicProxyStatus()
     });
   }
