@@ -57,7 +57,8 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 	loneHeading := func() bool {
 		return !inBlock && !inQuote && len(group) == 1 && isDocumentSectionLabel(group[0])
 	}
-	for _, line := range strings.Split(masked, "\n") {
+	lines := strings.Split(masked, "\n")
+	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
 		if trimmed == "" {
 			if preserveBlankLines && len(group) > 0 {
@@ -118,7 +119,7 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			pendingBlank = false
 			group = append(group, line)
 			inBlock = true
-		case inBlock && !pendingBlank && isTitledListItem(group[len(group)-1]):
+		case inBlock && !pendingBlank && (isTitledListItem(group[len(group)-1]) || !preserveBlankLines && continuesNumberedSections(lines, i-1)):
 			// 「1. **标题**」下面紧跟的一行是这一项的正文，不缩进也跟着它走。
 			group = append(group, line)
 		case inBlock && line != trimmed:
@@ -223,6 +224,23 @@ func replyBulletMarker(line string) rune {
 		}
 	}
 	return 0
+}
+
+// 纯文本会去掉整行加粗。连续的「编号标题、正文、下一编号标题」中，
+// 最后一项没有后续编号帮它收回正文，按前一项的排版保留紧跟的一行。
+func continuesNumberedSections(lines []string, i int) bool {
+	if i < 2 || lines[i-1] != strings.TrimSpace(lines[i-1]) || lines[i-1] == "" {
+		return false
+	}
+	if _, numbered := orderedReplyItemNumber(lines[i-1]); numbered {
+		return false
+	}
+	n, ok := orderedReplyItemNumber(lines[i])
+	if !ok {
+		return false
+	}
+	prev, ok := orderedReplyItemNumber(lines[i-2])
+	return ok && n == prev+1
 }
 
 // isTitledListItem 认出整项只是一个加粗小标题的编号行（「1. **能力确实跨过了门槛**」）：

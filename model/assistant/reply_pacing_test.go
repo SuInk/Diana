@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestCasualReplyWithoutMarkersUsesOneBubbleWithoutLosingText(t *testing.T) {
+func TestCasualReplyWithoutMarkersSplitsWithoutLosingText(t *testing.T) {
 	cfg := BotConfig{DirectReplyChunkSize: 8, ReplyMaxBubbles: 4}.WithDefaults()
 	text := "第一句回应。第二句补充。第三句。第四句。"
 	for _, event := range []MessageEvent{
@@ -13,15 +13,16 @@ func TestCasualReplyWithoutMarkersUsesOneBubbleWithoutLosingText(t *testing.T) {
 		{Kind: EventKindGroup, chatInReply: true},
 	} {
 		got := splitEventChatReply(text, cfg, event)
-		if len(got) != 1 {
+		if len(got) != 2 {
 			t.Fatalf("proactive bubbles: %q", got)
 		}
+		joined := strings.Join(got, "")
 		for _, want := range []string{"第一句回应", "第二句补充", "第三句", "第四句"} {
-			if !strings.Contains(got[0], want) {
+			if !strings.Contains(joined, want) {
 				t.Fatalf("lost %q: %q", want, got)
 			}
 		}
-		if strings.Contains(got[0], "br>") {
+		if strings.Contains(joined, "br>") {
 			t.Fatalf("marker leaked: %q", got)
 		}
 	}
