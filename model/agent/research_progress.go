@@ -215,3 +215,41 @@ func researchShort(value string, limit int) string {
 	}
 	return string(runes[:limit]) + "…"
 }
+
+// chatSearchResults 仅改变主聊天给模型看的格式。工具记录和分页缓存仍用原始 JSON。
+func (r *Runner) searchOutputForModel(output string) string {
+	if !r.cfg.PlainTextReplyMode {
+		return webSearchOutputForModel(output)
+	}
+	var result webSearchResult
+	if json.Unmarshal([]byte(output), &result) != nil || result.Status != "ok" {
+		return output
+	}
+	if len(result.Results) == 0 {
+		return webSearchOutputForModel(output)
+	}
+	var b strings.Builder
+	if result.NextOffset > 0 {
+		fmt.Fprintf(&b, "未完，原查询传 offset=%d 续读。\n", result.NextOffset)
+	}
+	for _, search := range result.Searches {
+		if search.Error != "" || search.Status != "ok" {
+			fmt.Fprintf(&b, "%s [%s] %s\n", search.Query, search.Status, search.Error)
+		}
+	}
+	for _, hit := range result.Results {
+		if hit.Ref != "" {
+			fmt.Fprintf(&b, "[%s] ", hit.Ref)
+		}
+		b.WriteString(hit.Title)
+		if hit.PublishedAt != "" {
+			b.WriteString(" · " + hit.PublishedAt)
+		}
+		if hit.SnippetChars > 0 {
+			fmt.Fprintf(&b, "（摘要从 %d 起，共 %d 字）", hit.SnippetOffset, hit.SnippetChars)
+		}
+		fmt.Fprintf(&b, "\n%s\n%s\n\n", hit.URL, hit.Snippet)
+	}
+	b.WriteString(result.Content)
+	return strings.TrimSpace(b.String())
+}

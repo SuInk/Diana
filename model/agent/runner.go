@@ -634,7 +634,7 @@ run:
 					case executed:
 						modelOutput := read.output
 						if read.err == nil && read.action.Tool == WebSearchToolName {
-							modelOutput = webSearchOutputForModel(read.output)
+							modelOutput = r.searchOutputForModel(read.output)
 						}
 						content = toolObservationMessage(read.action.Tool, modelOutput, read.err == nil, r.remainingToolCalls(toolCalls))
 					case call.Name == finalizeToolName:
@@ -1069,7 +1069,7 @@ run:
 			// 把上一轮 assistant JSON 和工具输出一起回填，模型据此决定下一步或 final。
 			modelOutput := output
 			if err == nil && action.Tool == WebSearchToolName {
-				modelOutput = webSearchOutputForModel(output)
+				modelOutput = r.searchOutputForModel(output)
 			}
 			observationText := toolObservationMessage(action.Tool, modelOutput, err == nil, r.remainingToolCalls(toolCalls))
 			observation := llm.Message{Role: llm.RoleUser, Content: observationText}

@@ -1295,3 +1295,64 @@ func TestChatGatewayGroupOwnerHandleAndLinkedSpeaker(t *testing.T) {
 		t.Fatalf("关联账号本人应按本轮核验结果识别：%q", got)
 	}
 }
+
+func TestChatGatewayGroupHistoryStaysInTranscriptAcrossToolTurns(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, Name: "Diana", BotAccount: "10000"}.WithDefaults()
+	tool := &chatGatewayStubTool{name: "demo_lookup", output: "来自本轮的结果"}
+	reg := agent.NewToolRegistry(tool)
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, i int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		var calls, results, history int
+		for _, msg := range req.Messages {
+			switch msg.Role {
+			case llm.RoleAssistant:
+				if len(msg.ToolCalls) != 1 || msg.ToolCalls[0].ID != "current-call" {
+					t.Fatalf("第 %d 次请求将旧回复单独发给了模型: %+v", i, msg)
+				}
+				calls++
+			case llm.RoleTool:
+				if msg.ToolCallID != "current-call" || !strings.Contains(msg.Content, tool.output) {
+					t.Fatalf("工具结果与本轮不匹配: %+v", msg)
+				}
+				results++
+			case llm.RoleUser:
+				if !strings.Contains(msg.Content, "上一轮的答复") {
+					continue
+				}
+				history++
+				if !strings.Contains(msg.Content, "# 最近消息") || !strings.Contains(msg.Content, "Diana") || strings.Count(msg.Content, "上一轮的答复") != 1 || strings.Index(msg.Content, "前一个问题") < 0 || strings.Index(msg.Content, "前一个问题") > strings.Index(msg.Content, "上一轮的答复") {
+					t.Fatal(msg.Content)
+				}
+			}
+		}
+		if (i > 0 && history != 1) || (i == 2 && (calls != 1 || results != 1)) || (i != 2 && (calls != 0 || results != 0)) {
+			t.Fatalf("请求 %d，历史块 %d，调用 %d，结果 %d", i, history, calls, results)
+		}
+		switch i {
+		case 0:
+			return &llm.GenerateResponse{Text: "上一轮的答复"}, nil
+		case 1:
+			return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "current-call", Name: tool.name, Arguments: map[string]any{}}}}, nil
+		case 2:
+			return &llm.GenerateResponse{Text: "查到了"}, nil
+		default:
+			t.Fatalf("多余请求 %d", i)
+			return nil, nil
+		}
+	}}
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	ev := MessageEvent{Kind: EventKindGroup, SelfID: "10000", GroupID: "20000", UserID: "30000", MessageID: "501", Time: 100, ToMe: true}
+	for i, question := range []string{"前一个问题", "再核实一下"} {
+		ctx, _ := withTranscriptUndo(context.Background())
+		if i == 1 {
+			ev.MessageID = "502"
+			ev.Time++
+		}
+		_, err := rt.generateReply(ctx, cfg, ev, RelationshipPolicy{}, []llm.Message{{Role: llm.RoleUser, Priority: llm.MessagePriorityCurrent, Content: question}}, reg)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(provider.calls) != 3 || tool.called != 1 {
+		t.Fatal(len(provider.calls), tool.called)
+	}
+}
