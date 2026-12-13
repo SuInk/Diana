@@ -49,8 +49,6 @@ irm https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | sh
 ```
 
-The native installer needs no administrator privileges. **To upgrade, rerun the same command**; if you installed with sudo before, the script picks up that installation automatically. More install options are in the [deployment guide](https://suink.github.io/Diana/en/deploy.html).
-
 **Or install with a skill.** Paste this into an AI assistant that can run commands on the target machine; full instructions live in the [install skill](skills/diana-install/SKILL.md) and stay in sync with each release:
 
 ```text

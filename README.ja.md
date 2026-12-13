@@ -49,8 +49,6 @@ irm https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | sh
 ```
 
-ネイティブインストーラーは管理者権限不要です。**アップグレードも同じコマンドを再実行するだけ**です。詳しい導入手順は[デプロイガイド](https://suink.github.io/Diana/en/deploy.html)をご覧ください。
-
 **または AI アシスタントに Skill で導入を任せる。** コマンド実行可能な AI に以下を貼り付けてください（詳細手順は[インストール Skill](skills/diana-install/SKILL.md)でリリースと同期管理されています）：
 
 ```text
