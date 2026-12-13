@@ -1125,3 +1125,48 @@ func TestChatGatewayMarkupCodeAndHistory(t *testing.T) {
 		t.Fatalf("history = %+v", history)
 	}
 }
+
+func TestChatGatewayCalendarIsLocalAndTransient(t *testing.T) {
+	const id = "calendar-test"
+	registerProfileTimezone(BotConfig{ID: id, Timezone: "America/New_York"})
+	t.Cleanup(func() { profileTimezones.Delete(id) })
+	// 纽约 3 月 8 日 23:30 往前减 24 小时仍是当天。
+	now := time.Date(2026, 1, 1, 0, 30, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		ts   int64
+		want string
+	}{
+		{0, "今年是 2025 年。今天 2025-12-31 星期三，昨天 2025-12-30 星期二，明天 2026-01-01 星期四"},
+		{time.Date(2026, 3, 9, 3, 30, 0, 0, time.UTC).Unix(), "今年是 2026 年。今天 2026-03-08 星期日，昨天 2026-03-07 星期六，明天 2026-03-09 星期一"},
+		{time.Date(2026, 12, 13, 7, 0, 0, 0, time.UTC).Unix(), "今年是 2026 年。今天 2026-12-13 星期日，昨天 2026-12-12 星期六，明天 2026-12-14 星期一"},
+	} {
+		calendar := chatGatewayCalendar(chatGatewayMessageTime(MessageEvent{ProfileID: id, Time: tc.ts}, now))
+		if !strings.Contains(calendar.Content, tc.want) || !calendar.Transient {
+			t.Fatalf("calendar = %#v", calendar)
+		}
+		build := buildTranscriptContext([]llm.Message{calendar, {Role: llm.RoleUser, Content: "哪天？"}}, nil, nil, 10, 10000)
+		if len(build.messages) != 2 || build.messages[0].Content != calendar.Content || strings.Contains(build.turn.last().human.Content, "<calendar>") {
+			t.Fatalf("日历只应出现在本轮请求里: %#v", build.messages)
+		}
+	}
+}
+
+func TestChatGatewayDistinguishesGroupOwnerFromBotOwner(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Platform, cfg.OwnerID = PlatformOneBotV11, "10001"
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	owner := MessageEvent{Kind: EventKindGroup, Platform: cfg.Platform, UserID: cfg.OwnerID, GroupID: "20001", SenderRole: "group_owner"}
+	other := owner
+	other.UserID = "10002"
+	if chatGatewayOwnerHint(cfg, other, []MessageEvent{owner}) == "" {
+		t.Fatal("群里有机器人主人时应保留主人账号提示")
+	}
+	head, tail := rt.chatGatewaySystemPromptParts(other, nil, cfg, relationshipPolicyForEvent(cfg, other))
+	if !strings.Contains(tail, "不是机器人主人") || !strings.Contains(tail, "不要叫主人") {
+		t.Fatalf("群主身份提示 = %q", tail)
+	}
+	bothHead, bothTail := rt.chatGatewaySystemPromptParts(owner, nil, cfg, relationshipPolicyForEvent(cfg, owner))
+	if bothHead != head || !strings.Contains(bothTail, "<speaker_identity>主人") || strings.Contains(bothTail, "不要叫主人") {
+		t.Fatalf("群主兼任主人身份提示 = %q", bothTail)
+	}
+}

@@ -547,15 +547,15 @@ run:
 		} else {
 			action, ok = parseAction(lastText)
 		}
-		// 单独的 send 和直出正文都会结束本轮。只拦截点名回复中尚未发起的查询，
-		// 不重跑已执行的工具，也不干预工具同一步的中途消息。
-		if r.cfg.PlainTextReplyMode && req.Directed && action.Action == "final" &&
-			!action.Silent && len(action.Files) == 0 && !r.deliversFinalizeField(action.Fields) && pendingLookup(action.Content, steps) {
+		// 单独的 send 和直出正文都会结束本轮。只补查一次，不干预工具同一步的中途消息。
+		checkPromise := req.Directed && len(action.Files) == 0 && !r.deliversFinalizeField(action.Fields)
+		if r.cfg.PlainTextReplyMode && action.Action == "final" && !action.Silent &&
+			unstartedLookup(action.Content, steps, checkPromise) {
 			if lookupRetried {
 				return finish("这次没能发起查询，暂时没有结果。", "lookup_not_started")
 			}
 			lookupRetried = true
-			emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "只说要查询，未调用工具")
+			emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "声称查询或承诺查询，未调用工具")
 			messages = appendFinishFeedback(messages, resp, lastText, pendingLookupFeedback)
 			continue
 		}

@@ -63,24 +63,40 @@ func parsePlainTextReplyOutput(raw string) (text string, silent bool, silentReas
 	return cleaned, false, ""
 }
 
-const pendingLookupFeedback = "<system_note>上一条没有发出，本轮还没调用查询工具。先看本轮状态，功能已下线或工具不支持就如实说明，不要说已经查过。能查询就现在调用对应工具，得到结果再完整回答，不要让对方继续等。</system_note>"
+const pendingLookupFeedback = "<system_note>上一条没有发出，本轮还没调用查询工具。先看本轮状态，功能已下线或工具不支持就如实说明，不要说已经查过。需要查外部事实就调用 search 的 web 动作，其他查询选对应工具。请发起真实工具调用，不要把调用写成正文。得到结果再完整回答。上一条里猜的内容不能当作依据，查不到就直说，别换个答案猜。</system_note>"
 
-// 只匹配最后一句明确表示自己马上要查、让对方等的短句。单独的「稍等」、
-// 转述、问句和后面已经给出结果的回复不算。具体调用哪个工具仍由模型决定。
+// 匹配独立一条里最后一句明确表示自己马上要查、让对方等的短句。单独的「稍等」、
+// 转述和问句不算。同一轮后面另发一条结论也不能代替调用。
 var pendingLookupPattern = regexp.MustCompile(
-	`(?:^|[\s，,。！!…])(?:(?:稍等|等我|等一下)[啊哈下]?[，,\s]*我?|我)` +
-		`(?:这就|现在|先|再|来|去|帮你|给你){0,3}(?:查查|翻翻|搜搜|找找|查一查|翻一翻|搜一搜|找一找|[查翻搜找](?:一下|下)?)` +
-		`(?:记录|历史|资料|聊天记录)?[啊哦哈呀]?(?:[，,\s]*(?:稍等|等我|等一下)[啊哈下]?)?[。！!…~～.\s]*$`)
+	`(?:^|[\s，,。！!…]|<diana-message/>)(?:(?:稍等|等我|等一下)[啊哈下]?[，,\s]*我?|我|这就)` +
+		`(?:这就|现在|先|再|来|去|帮你|给你|认真){0,3}(?:查查|翻翻|搜搜|找找|查一查|翻一翻|搜一搜|找一找|[查翻搜找](?:一下|下)?)` +
+		`(?:记录|历史|资料|聊天记录)?[啊哦哈呀]?(?:[，,\s]*(?:稍等|等我|等一下)[啊哈下]?)?[。！!…~～.\s]*(?:$|<diana-message/>)`)
 
-func pendingLookup(text string, steps []Step) bool {
-	// 参数校验失败会留下跳过的步骤，同一步发出的进度消息也会占一条。
-	// 只有真正执行了其他工具才能说明已经开始做事。
+// 自述已经查过，即使后面跟着结论也要核对。限制在句首和明确的第一人称，
+// 避开「你查了吗」「他查了」「上次我查了」和带引号的转述。
+var lookupClaimPattern = regexp.MustCompile(
+	`(?:^|[\n。！!…，,]|<diana-message/>|<(?:message|react|diana-quote)\b[^>]*>)\s*` +
+		`(?:我|刚刚?|刚才|这次|现在|已经|又|重新|帮你|给你|特意|认真|真的?|去|也|在网上|上网){0,5}` +
+		`(?:查|搜|查询|搜索|核实|核对)(?:到了|到的|了下|了一下|过了|过|了|到啦|完了)` +
+		`(?:$|[\s，,。！!：:、…—～~]|官网|公告|资料|记录|发现|结果|确实|是)`)
+
+// 群里喊名字不一定带 @。对已经声称查过的回复同样核对；仅想去查的短句
+// 仍只在点名且没有另附交付内容时补查。
+func unstartedLookup(text string, steps []Step, checkPromise bool) bool {
 	for _, step := range steps {
-		if !step.Skipped && step.Tool != finalizeToolName {
+		// 跳过的调用、发消息和表情都不算查过。实际执行后即使失败也允许如实报错。
+		if !step.Skipped && step.Tool != finalizeToolName && step.Tool != "react" && step.Tool != "sticker" {
 			return false
 		}
 	}
-	text = strings.ReplaceAll(text, "<diana-message/>", "\n")
+	// 模型偶尔把整个搜索写成正文。只退回，不解析执行正文里的参数。
+	text = strings.TrimSpace(text)
+	if strings.HasPrefix(text, "<web_search>") && strings.Contains(text, "<query>") {
+		return true
+	}
 	text = strings.ReplaceAll(text, "<diana-br/>", "\n")
-	return pendingLookupPattern.MatchString(text)
+	if checkPromise && pendingLookupPattern.MatchString(text) {
+		return true
+	}
+	return lookupClaimPattern.MatchString(text)
 }
