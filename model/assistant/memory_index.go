@@ -374,20 +374,34 @@ func (r *Runtime) memoryCueContext(ctx context.Context, event MessageEvent, quer
 		return matched[i].item.SourceEventTime.After(matched[j].item.SourceEventTime)
 	})
 
-	var builder strings.Builder
-	builder.WriteString(memoryCuePromptPrefix)
-	usedRunes := len([]rune(memoryCuePromptPrefix))
+	// 先去掉重复摘要，再分配名额，避免相同内容占掉其他群的份额。
 	seenContent := map[string]bool{}
-	written := 0
+	unique := matched[:0]
 	for _, m := range matched {
-		if written >= memoryCueMaxEntries {
-			break
-		}
 		summary := TruncateNotebookText(strings.TrimSpace(m.item.Content), memoryCueLineMaxRunes)
 		if summary == "" || seenContent[summary] {
 			continue
 		}
 		seenContent[summary] = true
+		m.item.Content = summary
+		unique = append(unique, m)
+	}
+	matched = unique
+	if query.CrossGroup && event.Kind == EventKindGroup {
+		local, other := splitGroupResults(matched, func(c scoredCue) bool {
+			return c.item.SourceGroupID != "" && c.item.SourceGroupID != event.GroupID
+		})
+		matched = mixGroupResults(local, other, 0, memoryCueMaxEntries)
+	}
+	var builder strings.Builder
+	builder.WriteString(memoryCuePromptPrefix)
+	usedRunes := len([]rune(memoryCuePromptPrefix))
+	written := 0
+	for _, m := range matched {
+		if written >= memoryCueMaxEntries {
+			break
+		}
+		summary := m.item.Content
 		label := strings.TrimSpace(m.hit)
 		if label == "" {
 			label = firstNonEmpty(strings.TrimSpace(m.item.Entity), strings.TrimSpace(m.item.Topic), strings.TrimSpace(m.item.SubjectName))

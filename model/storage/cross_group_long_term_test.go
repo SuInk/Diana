@@ -58,8 +58,14 @@ func TestVectorThresholdAndSessionExclusion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	got, err := s.SearchMessageEventsByVector(ctx, assistant.MessageHistoryVectorQuery{Session: "bot:group:current", SessionPrefix: "bot:group:", ExcludeSession: "bot:group:current", CrossSession: true, Model: "embed", Vector: []float32{1, 0}, MinSimilarity: 0.65, ThroughTime: 100, Limit: 4})
+	q := assistant.MessageHistoryVectorQuery{Session: "bot:group:current", SessionPrefix: "bot:group:", ExcludeSession: "bot:group:current", CrossSession: true, Model: "embed", Vector: []float32{1, 0}, MinSimilarity: 0.65, ThroughTime: 100, Limit: 4}
+	got, err := s.SearchMessageEventsByVector(ctx, q)
 	if err != nil || len(got) != 1 || got[0].MessageID != "strong" {
 		t.Fatalf("vector boundaries: %v err=%v", got, err)
+	}
+	q.Sessions = []string{"bot:group:current", "bot:group:unrelated"}
+	got, err = s.SearchMessageEventsByVector(ctx, q)
+	if err != nil || len(got) != 0 {
+		t.Fatalf("不可见的群参与了向量排序：%v err=%v", got, err)
 	}
 }

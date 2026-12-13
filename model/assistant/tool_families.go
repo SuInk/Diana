@@ -176,7 +176,7 @@ func assistantSearchToolFamily() agent.ToolFamily {
 			{
 				Action:  "chat",
 				Tool:    dianaChatHistoryToolName,
-				Summary: "群聊人名、外号、梗或旧事先用 query 查，附相关记忆、画像、笔记；around 查前后文，支持时间窗和统计。主人可用 sessions 列会话、profile_id 跨机器人查。",
+				Summary: "群聊人名、外号、梗或旧事先用 query 查，默认省略 scope，开启跨群记忆时会自动混入可见群的记录。只有明确限定本群才传 current。附相关记忆、画像、笔记；around 查前后文，支持时间窗和统计。主人可用 sessions 列会话、profile_id 跨机器人查。",
 			},
 			{
 				Action:  "image",

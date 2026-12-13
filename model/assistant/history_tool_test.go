@@ -1030,8 +1030,8 @@ func TestDianaChatHistoryToolZeroHitCrossGroupGuidance(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &got); err != nil {
 		t.Fatalf("unmarshal failed: %v", err)
 	}
-	if !strings.Contains(got.Guidance, `scope="all"`) {
-		t.Fatalf("expected cross-group retry hint in Guidance when current group has 0 hits, got: %q", got.Guidance)
+	if got.Scope != chatHistoryScopeMixed || strings.Contains(got.Guidance, `scope="all"`) {
+		t.Fatalf("默认已检索可见群，不应提示重试 all：%+v", got)
 	}
 
 	disabled := NewRuntime(BotConfig{CrossGroupMemoryEnabled: boolPointer(false)}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)

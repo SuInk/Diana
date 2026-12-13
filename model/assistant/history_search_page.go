@@ -17,11 +17,12 @@ import (
 )
 
 type historySearchCursor struct {
-	Version int    `json:"v"`
-	Scope   string `json:"s"`
-	From    int64  `json:"f"`
-	Through int64  `json:"t"`
-	Offset  int    `json:"o"`
+	Version     int    `json:"v"`
+	Scope       string `json:"s"`
+	From        int64  `json:"f"`
+	Through     int64  `json:"t"`
+	Offset      int    `json:"o"`
+	OtherOffset int    `json:"g,omitempty"`
 }
 
 func historySearchScope(session, query, scope, order string) string {
@@ -41,7 +42,7 @@ func decodeHistorySearchCursor(token string) (historySearchCursor, error) {
 	if err := json.Unmarshal(body, &page); err != nil {
 		return page, err
 	}
-	if page.Version != 1 || len(page.Scope) != 64 || page.Offset < 0 || page.From < 0 || page.Through < page.From {
+	if page.Version != 1 || len(page.Scope) != 64 || page.Offset < 0 || page.OtherOffset < 0 || page.OtherOffset > page.Offset || page.From < 0 || page.Through < page.From {
 		return page, fmt.Errorf("invalid cursor")
 	}
 	return page, nil
@@ -164,6 +165,13 @@ func historyResultPage(result dianaChatHistoryResult, all []dianaChatHistoryItem
 		result.SearchComplete = !result.HasMore
 		result.Limited = result.Limited || result.HasMore
 		if result.HasMore && len(slice) > 0 {
+			if result.Scope == chatHistoryScopeMixed {
+				for _, item := range slice {
+					if item.GroupID != "" && item.GroupID != result.currentGroupID {
+						page.OtherOffset++
+					}
+				}
+			}
 			page.Offset += len(slice)
 			result.NextCursor = page.encode()
 			if result.Action == "range" {
@@ -181,7 +189,7 @@ func historyResultPage(result dianaChatHistoryResult, all []dianaChatHistoryItem
 		result.RemainingCount = max(len(result.UnreturnedIDs), result.Total-len(slice))
 		result.HasMore = result.Limited || result.RemainingCount > 0
 	}
-	if result.HasMore && len(slice) > 0 {
+	if result.HasMore && len(slice) > 0 && result.Scope != chatHistoryScopeMixed {
 		first, last := slice[0].LocalTime, slice[len(slice)-1].LocalTime
 		if first != "" && last != "" {
 			result.PageWindow = first + " ~ " + last
