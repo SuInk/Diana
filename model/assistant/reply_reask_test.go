@@ -5,7 +5,6 @@ package assistant
 
 import (
 	"context"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -105,11 +104,18 @@ func runReaskFrom(t *testing.T, relation, reaskUser string) (*reaskProvider, []s
 	// 慢调查跑了一阵才追问，不算紧接着说，合不合并只看判断器。
 	reask := directedGroupMessage("20002", reaskUser, "在吗")
 	reask.Time = 1_800_000_000 + int64(senderQuickFollowUpWindow/time.Second) + 30
-	_ = runtime.HandleEvent(withOutboundTurn(context.Background(), "turn-2"), reask)
-	if sent := channel.sentSnapshot(); reaskUser == "10001" && len(sent) != 0 {
+	// HandleEvent 只负责启动后台回复。不同人时先等第二条发出，保证两轮确实重叠。
+	release := sync.OnceFunc(func() { close(provider.release) })
+	defer release()
+	if err := runtime.HandleEvent(withOutboundTurn(context.Background(), "turn-2"), reask); err != nil {
+		t.Fatal(err)
+	}
+	if reaskUser != "10001" {
+		waitForCondition(t, 5*time.Second, func() bool { return len(channel.sentSnapshot()) > 0 })
+	} else if sent := channel.sentSnapshot(); len(sent) != 0 {
 		t.Fatalf("reask sent its own reply while the first turn was running: %+v", sent)
 	}
-	close(provider.release)
+	release()
 	<-done
 	texts := func() []string {
 		out := []string{}
@@ -119,7 +125,7 @@ func runReaskFrom(t *testing.T, relation, reaskUser string) (*reaskProvider, []s
 		return out
 	}
 	deadline := time.Now().Add(5 * time.Second)
-	for !strings.Contains(strings.Join(texts(), "\n"), "调查结果") || (reaskUser != "10001" && len(texts()) < 2) {
+	for !strings.Contains(strings.Join(texts(), "\n"), "调查结果") {
 		if time.Now().After(deadline) {
 			t.Fatalf("调查结果没发出来: %q", texts())
 		}
@@ -152,15 +158,15 @@ func TestIndependentReaskSteersIntoRunningTurn(t *testing.T) {
 	}
 }
 
-// 不同发言人的请求各自答复，完成顺序不限。
+// 第一轮还在等工具时，另一位群友可以先收到自己的回复。
 func TestOtherSenderGetsIndependentReply(t *testing.T) {
 	provider, texts := runReaskFrom(t, "independent", "10002")
-	if len(texts) != 2 || !slices.Contains(texts, "调查结果：确有其事") || !slices.Contains(texts, "还在查") {
+	if strings.Join(texts, "|") != "还在查|调查结果：确有其事" {
 		t.Fatalf("sent = %q", texts)
 	}
 	provider.mu.Lock()
 	defer provider.mu.Unlock()
-	if provider.steered || provider.reaskPrompt == "" {
+	if provider.steered || !strings.Contains(provider.reaskPrompt, "【同群其他人的独立请求】") {
 		t.Fatal("other sender's mention did not get its own turn")
 	}
 }
