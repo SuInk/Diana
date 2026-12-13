@@ -13,7 +13,6 @@ import (
 // README 改了这里忘了改会直接测试失败。
 const (
 	manualInstallShellCommand      = "curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.sh | sh"
-	manualInstallTermuxCommand     = "pkg install -y curl tar coreutils && " + manualInstallShellCommand
 	manualInstallPowerShellCommand = "irm https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.ps1 | iex"
 	manualInstallDockerCommand     = "curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | sh"
 
@@ -63,7 +62,6 @@ func manualUpdateFor(docker bool, goos, channel, currentImage string) *manualUpd
 		command.Command = manualInstallPowerShellCommand
 		command.Note = "在这台机器上打开 PowerShell 运行，会沿用原安装目录、配置和数据。"
 	case "android":
-		command.Command = manualInstallTermuxCommand
 		command.Note = "在 Termux 终端里运行，会沿用原安装目录、配置和数据。"
 	default:
 		command.Note = "在这台机器的终端里运行，会沿用原安装目录、配置和数据；以前用 sudo 装过的，脚本会自动接着用原来的安装。"
