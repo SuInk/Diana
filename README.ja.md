@@ -14,10 +14,9 @@
 [![Release](https://img.shields.io/github/v/release/SuInk/Diana?color=159f6c)](https://github.com/SuInk/Diana/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 [公式サイト](https://suink.github.io/Diana/ja/) · [ドキュメント（英語）](https://suink.github.io/Diana/en/deploy.html) · [オンラインデモ](https://suink.github.io/Diana/demo/) · [最新リリース](https://github.com/SuInk/Diana/releases/latest)
-
-[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 </div>
 
@@ -179,11 +178,15 @@ PR 歓迎です。詳細は [CONTRIBUTING.md](./CONTRIBUTING.md) および [AGEN
 | [運用](https://suink.github.io/Diana/en/operations.html) | アップデートとロールバック・バックアップ・トラブルシューティング |
 | [オンラインデモ](https://suink.github.io/Diana/demo/) | モックデータ入りの実コンソールをブラウザで体験 |
 
+## コミュニティ
+
+質問やアイデア、自慢のボットがあれば [QQ グループ 1127671893](https://qm.qq.com/q/4o6zEBs4h2) へどうぞ。[Issue](https://github.com/SuInk/Diana/issues) でも受け付けています。
+
 ## 謝辞
 
 以下のオープンソースプロジェクトに感謝します。
 
-- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent)
 - [MaiBot](https://github.com/Mai-with-u/MaiBot)
 - [ChatLuna](https://github.com/ChatLunaLab/chatluna)
 - [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)

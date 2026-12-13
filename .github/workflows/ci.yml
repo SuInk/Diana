@@ -572,8 +572,8 @@ jobs:
       # Release 页面自带安装指令：从这里进来的人手上通常只有一个版本号，
       # 不该再跳回 README 才知道怎么装。每条都是能整条复制的完整命令，
       # 分开放在各自的代码块里——并排写一行复制时会把两条粘在一起。
-      # 改动列表自己调 API 生成并写在安装说明前面：交给 action 的
-      # generate_release_notes 只会追加到正文末尾，升级的人得先翻过一屏安装命令。
+      # 安装说明放最前面，改动列表自己调 API 生成并接在后面（不用 action 的
+      # generate_release_notes，它只列合并的 PR）。
       - name: Write release notes
         env:
           IS_CANARY: ${{ needs.build-version.outputs.canary }}
@@ -626,59 +626,44 @@ jobs:
               echo "Canary 预览版：main 每次合并自动构建，未经人工验证，发正式版时删除。"
               echo
             fi
-            if [ -s release/CHANGELOG.md ]; then
-              cat release/CHANGELOG.md
-              echo
-            fi
             echo "## 安装与下载"
             echo
-            echo "**Prompt 安装（交给能在目标机器执行命令的 AI 助手）**"
-            echo
-            echo '```text'
-            echo "请帮我在当前机器安装 Diana ${RELEASE_TAG}。先阅读 https://github.com/${RELEASE_REPOSITORY}/tree/${RELEASE_TAG} 的 README 和仓库里的 scripts/install.sh（Linux/macOS）或 scripts/install.ps1（Windows），识别系统与架构，使用官方一键安装脚本，显式指定版本 ${RELEASE_TAG}（Shell 使用 --version，PowerShell 使用 -Version）。默认使用当前用户权限、仅监听 127.0.0.1；如果已有安装，保留现有配置和数据，先检查版本，若目标版本更旧则先向我确认降级。完成后运行 diana doctor 检查健康状态，告诉我控制台地址、管理员账号和安装时首次生成的密码，并提醒我妥善保存；如果是已有安装且没有生成新密码，说明继续使用原密码，不要自动重置。需要我提供的模型 API Key 和机器人凭据，等我在控制台填写。"
-            echo '```'
-            echo
-            echo "**Linux / macOS**"
-            echo
             echo '```sh'
+            echo '# Linux / macOS / 安卓（在 Termux App 里运行）'
             echo 'curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.sh | sh'
             echo '```'
             echo
-            echo "**Windows PowerShell**"
-            echo
             echo '```powershell'
+            echo '# Windows PowerShell'
             echo 'irm https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.ps1 | iex'
             echo '```'
             echo
-            echo "**Docker**"
-            echo
             echo '```sh'
+            echo '# Docker（在想放数据的目录里运行）'
             echo 'curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | sh'
             echo '```'
             echo
-            echo "**Docker slim（不含浏览器与多媒体依赖）**"
+            echo "安装和升级用同一条命令，默认装稳定版，预发布见[更新通道说明](https://suink.github.io/Diana/update-channels)。装完浏览器打开 \`http://127.0.0.1:18080\`，管理员密码只在终端显示一次。"
             echo
-            echo '```sh'
-            echo 'curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | DIANA_VARIANT=slim sh'
+            echo "也可以把这句话发给能在这台机器上执行命令的 AI（如 Claude Code、Codex）："
+            echo
+            echo '```text'
+            echo "请帮我在当前机器安装 Diana ${RELEASE_TAG}。先阅读 https://github.com/${RELEASE_REPOSITORY}/tree/${RELEASE_TAG} 的 README 和 scripts/install.sh（Linux/macOS）或 scripts/install.ps1（Windows），用官方一键安装脚本并显式指定版本 ${RELEASE_TAG}（Shell 用 --version，PowerShell 用 -Version）。保留已有配置和数据，目标版本更旧时先问我；完成后运行 diana doctor，告诉我控制台地址、管理员账号和首次生成的密码；不要重置已有密码，API Key 和机器人凭据等我在控制台填。"
             echo '```'
             echo
-            echo "安装和升级使用同一条命令；Docker 在原部署目录执行。脚本默认安装稳定版，预发布通道见[更新通道说明](https://suink.github.io/Diana/update-channels)。"
-            echo
             download="https://github.com/${RELEASE_REPOSITORY}/releases/download/${RELEASE_TAG}"
-            echo "**手动下载**"
+            echo "**手动下载 ${RELEASE_TAG}**（Windows 双击运行，其他平台 \`chmod +x\` 后运行）"
             echo
-            echo "| 平台 | 文件 | 用法 |"
-            echo "| --- | --- | --- |"
-            echo "| Windows x64 | [diana-windows-amd64.exe](${download}/diana-windows-amd64.exe) | 放进单独的文件夹后双击运行，数据存在旁边的 \`data\` 目录 |"
-            echo "| macOS Apple 芯片 | [diana-macos-arm64](${download}/diana-macos-arm64) | 放进单独的文件夹，在里面 \`chmod +x diana-macos-arm64\` 后运行 \`./diana-macos-arm64\`；浏览器下载的先 \`xattr -d com.apple.quarantine diana-macos-arm64\` |"
-            echo "| macOS Intel | [diana-macos-amd64](${download}/diana-macos-amd64) | 放进单独的文件夹，在里面 \`chmod +x diana-macos-amd64\` 后运行 \`./diana-macos-amd64\`；浏览器下载的先 \`xattr -d com.apple.quarantine diana-macos-amd64\` |"
-            echo "| Linux x64 | [diana-linux-amd64](${download}/diana-linux-amd64) | 放进单独的文件夹，在里面 \`chmod +x diana-linux-amd64\` 后运行 \`./diana-linux-amd64\` |"
-            echo "| Linux ARM64 | [diana-linux-arm64](${download}/diana-linux-arm64) | 放进单独的文件夹，在里面 \`chmod +x diana-linux-arm64\` 后运行 \`./diana-linux-arm64\` |"
-            echo "| 安卓（Termux） | [diana-android-arm64](${download}/diana-android-arm64) | 放进 Termux 主目录下单独的文件夹，在里面 \`chmod +x diana-android-arm64\` 后运行 \`./diana-android-arm64\`，不是安卓 App |"
-            echo
-            echo "WebUI 已编进程序，不需要安装 Node.js。启动后浏览器打开 \`http://127.0.0.1:18080\`，首次启动时终端会打印管理员账号密码，只显示一次。每个文件的 SHA-256 写在 [latest.json](${download}/latest.json) 里，本页下方每个文件旁也有显示。"
-            echo
-            echo "自定义目录、权限、源码部署及旧版迁移见[部署文档](https://suink.github.io/Diana/deploy.html)。"
+            echo "| 平台 | 下载 |"
+            echo "| --- | --- |"
+            echo "| Windows | [x64](${download}/diana-windows-amd64.exe) |"
+            echo "| macOS | [Apple 芯片](${download}/diana-macos-arm64) · [Intel](${download}/diana-macos-amd64) |"
+            echo "| Linux | [x64](${download}/diana-linux-amd64) · [ARM64](${download}/diana-linux-arm64) |"
+            echo "| 安卓 | [Termux ARM64](${download}/diana-android-arm64)（Termux 里跑的服务端，不是 App） |"
+            if [ -s release/CHANGELOG.md ]; then
+              echo
+              cat release/CHANGELOG.md
+            fi
             if [ -n "${previous_tag}" ]; then
               echo
               echo "**完整对比**：https://github.com/${RELEASE_REPOSITORY}/compare/${previous_tag}...${RELEASE_TAG}"

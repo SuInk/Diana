@@ -14,10 +14,9 @@ Een zelfgehoste single-binary AI-agent — weet in groepschats vanzelf wanneer m
 [![Release](https://img.shields.io/github/v/release/SuInk/Diana?color=159f6c)](https://github.com/SuInk/Diana/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 [Website](https://suink.github.io/Diana/nl/) · [Documentatie (EN)](https://suink.github.io/Diana/en/deploy.html) · [Live demo](https://suink.github.io/Diana/demo/) · [Nieuwste release](https://github.com/SuInk/Diana/releases/latest)
-
-[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 </div>
 
@@ -179,11 +178,15 @@ PR's zijn van harte welkom! Zie [CONTRIBUTING.md](./CONTRIBUTING.md) en [AGENTS.
 | [Beheer](https://suink.github.io/Diana/en/operations.html) | Updates, back-ups, probleemoplossing |
 | [Live demo](https://suink.github.io/Diana/demo/) | De echte console met voorbeelddata |
 
+## Community
+
+Vragen, ideeën of een bot om te laten zien? Word lid van de [QQ-groep 1127671893](https://qm.qq.com/q/4o6zEBs4h2) of open een [issue](https://github.com/SuInk/Diana/issues).
+
 ## Dankwoord
 
 Met dank aan de volgende opensourceprojecten.
 
-- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent)
 - [MaiBot](https://github.com/Mai-with-u/MaiBot)
 - [ChatLuna](https://github.com/ChatLunaLab/chatluna)
 - [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)

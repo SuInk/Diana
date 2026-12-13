@@ -24,7 +24,7 @@ func TestManualUpdateForHostPlatforms(t *testing.T) {
 	}{
 		{goos: "darwin", shell: "sh", command: manualInstallShellCommand},
 		{goos: "linux", shell: "sh", command: manualInstallShellCommand},
-		{goos: "android", shell: "sh", command: manualInstallTermuxCommand},
+		{goos: "android", shell: "sh", command: manualInstallShellCommand},
 		{goos: "windows", shell: "powershell", command: manualInstallPowerShellCommand},
 	}
 	for _, tt := range tests {
@@ -85,7 +85,7 @@ func TestManualUpdateCommandsMatchREADME(t *testing.T) {
 	for _, line := range strings.Split(string(readme), "\n") {
 		lines[strings.TrimSpace(line)] = true
 	}
-	for _, command := range []string{manualInstallShellCommand, manualInstallTermuxCommand, manualInstallPowerShellCommand, manualInstallDockerCommand} {
+	for _, command := range []string{manualInstallShellCommand, manualInstallPowerShellCommand, manualInstallDockerCommand} {
 		if !lines[command] {
 			t.Errorf("README 里没有这一整行命令：%s", command)
 		}

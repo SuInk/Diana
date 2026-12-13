@@ -14,10 +14,9 @@ Un agent IA auto-hébergé en un seul binaire — il sait quand intervenir dans 
 [![Release](https://img.shields.io/github/v/release/SuInk/Diana?color=159f6c)](https://github.com/SuInk/Diana/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 [Site officiel](https://suink.github.io/Diana/fr/) · [Documentation (EN)](https://suink.github.io/Diana/en/deploy.html) · [Démo en ligne](https://suink.github.io/Diana/demo/) · [Dernière version](https://github.com/SuInk/Diana/releases/latest)
-
-[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 </div>
 
@@ -179,11 +178,15 @@ Les PR sont les bienvenues ! Consultez [CONTRIBUTING.md](./CONTRIBUTING.md) et [
 | [Exploitation](https://suink.github.io/Diana/en/operations.html) | Mises à jour, sauvegardes, dépannage |
 | [Démo en ligne](https://suink.github.io/Diana/demo/) | La vraie console avec des données simulées |
 
+## Communauté
+
+Une question, une idée ou un bot à montrer ? Rejoignez le [groupe QQ 1127671893](https://qm.qq.com/q/4o6zEBs4h2) ou ouvrez une [issue](https://github.com/SuInk/Diana/issues).
+
 ## Remerciements
 
 Merci aux projets open source suivants.
 
-- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent)
 - [MaiBot](https://github.com/Mai-with-u/MaiBot)
 - [ChatLuna](https://github.com/ChatLunaLab/chatluna)
 - [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)

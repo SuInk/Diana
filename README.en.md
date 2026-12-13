@@ -14,10 +14,9 @@ A self-hosted, single-binary AI agent — knows when to chime in and when to sta
 [![Release](https://img.shields.io/github/v/release/SuInk/Diana?color=159f6c)](https://github.com/SuInk/Diana/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 [Website & Docs](https://suink.github.io/Diana/en/) · [Live Demo](https://suink.github.io/Diana/demo/) · [Latest Release](https://github.com/SuInk/Diana/releases/latest)
-
-[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 </div>
 
@@ -80,7 +79,6 @@ That's it. No reply? The event center tells you why; `diana doctor` checks servi
 
 > [!TIP]
 > **Can't open the console from another computer?** By default only this machine can connect. Rerun the install command with `-s -- --host 0.0.0.0` appended (Windows: `-BindHost 0.0.0.0`); see the [deployment guide](https://suink.github.io/Diana/en/deploy.html). Once exposed, put an HTTPS reverse proxy in front; don't leave the console open on the public internet.
-
 
 ## Supported platforms
 
@@ -197,11 +195,15 @@ PRs are very welcome! Bug fixes, docs, and features are all fair game; for large
 | [Operations](https://suink.github.io/Diana/operations.html) | Updates and rollback, log backup, troubleshooting |
 | [Live Demo](https://suink.github.io/Diana/demo/) | The real console with simulated data — click around |
 
+## Community
+
+Questions, ideas, or a bot you want to show off? Join the [QQ group 1127671893](https://qm.qq.com/q/4o6zEBs4h2) or open an [issue](https://github.com/SuInk/Diana/issues).
+
 ## Acknowledgments
 
 Thanks to these open-source projects.
 
-- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent)
 - [MaiBot](https://github.com/Mai-with-u/MaiBot)
 - [ChatLuna](https://github.com/ChatLunaLab/chatluna)
 - [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)

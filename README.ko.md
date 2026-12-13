@@ -14,10 +14,9 @@
 [![Release](https://img.shields.io/github/v/release/SuInk/Diana?color=159f6c)](https://github.com/SuInk/Diana/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 [공식 사이트](https://suink.github.io/Diana/ko/) · [문서(영문)](https://suink.github.io/Diana/en/deploy.html) · [라이브 데모](https://suink.github.io/Diana/demo/) · [최신 릴리스](https://github.com/SuInk/Diana/releases/latest)
-
-[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 </div>
 
@@ -179,11 +178,15 @@ PR을 환영합니다. 자세한 개발 규칙은 [CONTRIBUTING.md](./CONTRIBUTI
 | [운영](https://suink.github.io/Diana/en/operations.html) | 업데이트 및 롤백, 로그 백업, 문제 해결 |
 | [라이브 데모](https://suink.github.io/Diana/demo/) | 샘플 데이터가 담긴 실제 콘솔 미리보기 |
 
+## 커뮤니티
+
+질문이나 아이디어, 자랑하고 싶은 봇이 있다면 [QQ 그룹 1127671893](https://qm.qq.com/q/4o6zEBs4h2)에 참여하거나 [Issue](https://github.com/SuInk/Diana/issues)를 남겨 주세요.
+
 ## 감사의 글
 
 다음 오픈 소스 프로젝트에 감사드립니다.
 
-- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent)
 - [MaiBot](https://github.com/Mai-with-u/MaiBot)
 - [ChatLuna](https://github.com/ChatLunaLab/chatluna)
 - [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
