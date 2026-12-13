@@ -269,11 +269,11 @@ func (t *dianaChatHistoryTool) Description() string {
 	// 「对方说了时间才加」：11-20 生产 56 次检索里模型自己加了 19 次 days/hours，「你在
 	// 雨夹雪群里找找」照着参数说明里的「默认 24 小时」填了 hours=24，用户追问「查久一点」
 	// 才放宽；以前示例里的 "days":3 也在教它限时。
-	return `查聊天记录和群统计。引用指代、上文不够或问长期历史时先查，别说看不到；近期消息不用重读。` +
+	return `读取本地聊天记录，或做群发言/表情统计。引用指代、上文不够或问长期历史时先查，别说看不到；最近几十条已在上下文，不用重读。` +
 		`陌生人名、外号、梗拿不准先用 query 查，别凭读音或印象猜；带 query 的结果附 related（相关记忆、画像、笔记本）。` +
 		`查消息不用选 operation：sender_user_id/sender_name、query、from_time/through_time、hours/days、ids 叠加取交集。` +
 		`对方说了时间才加时间条件，不加查全部历史。` +
-		`例：某人提某词 {"sender_user_id":"…","query":"部署"}；开跨群记忆后群聊默认七三混排。限定本群用 scope=current，跨对话统一排序用 scope=all；` +
+		`例：某人发言 {"sender_name":"小明","limit":20}；某人提某词 {"sender_user_id":"…","query":"部署"}；跨群开启时默认混排，统一排序用 scope=all；` +
 		`查黑话/老梗或来龙去脉：先升序找最早出处 {"query":"词","order":"oldest","limit":10}，再用 {"from_message_id":"最早ID","order":"oldest"} 或 around 往后读，或用 {"query":"描述","order":"relevance"} 按对话窗口召回；` +
 		`读原文 {"ids":["…"]}；看前后文 {"operation":"around","message_id":"…"}。` +
 		`翻页传结果里的 cursor=next_cursor；跨时段或上百条总结用 codemode 按 cursor 循环或并行调 tools.chat_history（limit:500）。` +
