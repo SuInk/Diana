@@ -227,3 +227,22 @@ func formatResolverCookies(content string) string {
 	}
 	return strings.Join(out, "\n") + "\n"
 }
+
+// 仅在管理端主动查看时读取单个平台的已保存凭据。插件列表和检测接口始终脱敏。
+func (h *BotHandler) revealResolverCookie(c *gin.Context) {
+	c.Header("Cache-Control", "no-store")
+	var payload struct {
+		Key string `json:"key"`
+	}
+	if c.ShouldBindJSON(&payload) != nil || !assistant.IsResolverCredentialKey(payload.Key) || payload.Key == "ytdlp_cookies_path" {
+		c.JSON(400, gin.H{"error": "无效的解析平台凭据"})
+		return
+	}
+	_, settings, ok := h.runtime.Plugins().PluginForConfiguration(assistant.ResolverPluginID, "")
+	if !ok || settings.String(payload.Key, "") == "" {
+		c.JSON(404, gin.H{"error": "此平台没有已保存的凭据"})
+		return
+	}
+	recordRequestOperation(c, h.logs, "resolver_cookie_reveal", "已查看链接解析凭据原文", payload.Key, nil)
+	c.JSON(200, gin.H{"value": settings.String(payload.Key, "")})
+}

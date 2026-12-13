@@ -37,6 +37,12 @@ export function groupResolverSettings(specs: PluginSettingSpec[]) {
   };
 }
 
+export interface ResolverLoginStatus {
+  label: string;
+  color: string;
+  account?: string;
+}
+
 export interface ResolverCredentialInput {
   value: string;
   configured: boolean;

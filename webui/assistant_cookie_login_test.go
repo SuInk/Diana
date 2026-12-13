@@ -27,7 +27,9 @@ func TestYouTubeCookieLoginStatesAndScope(t *testing.T) {
 		fail              bool
 	}{
 		{"logged in", `<script>ytcfg.set({"LOGGED_IN":true});</script>`, "valid", 200, false},
-		{"logged out", `<script>ytcfg.set({"LOGGED_IN":false});</script>`, "invalid", 200, false},
+		{"named", `<script>ytcfg.set({"LOGGED_IN":true,"ACCOUNT_NAME":"测试频道"});</script>`, "valid", 200, false},
+		{"handle", `<script>ytcfg.set({"LOGGED_IN":true});var ytInitialData={"header":{"pageHeaderRenderer":{"content":{"pageHeaderViewModel":{"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"@channel"}}]}]}}}}}}};</script>`, "valid", 200, false},
+		{"logged out", `<script>ytcfg.set({"LOGGED_IN":false,"ACCOUNT_NAME":"旧账号"});</script>`, "invalid", 200, false},
 		{"plain marker", `"LOGGED_IN":true`, "unknown", 200, false},
 		{"consent", `<html>Consent required</html>`, "unknown", 200, false},
 		{"conflicting", `<script>ytcfg.set({"LOGGED_IN":true});ytcfg.set({"LOGGED_IN":false});</script>`, "unknown", 200, false},
@@ -50,7 +52,8 @@ func TestYouTubeCookieLoginStatesAndScope(t *testing.T) {
 				return &http.Response{StatusCode: tc.status, Header: http.Header{"Location": []string{"https://evil.example/"}}, Body: io.NopCloser(strings.NewReader(tc.body)), Request: req}, nil
 			})}
 			result := probeYouTubeCookieLogin(context.Background(), content, client)
-			if result.State != tc.state || calls != 1 || strings.Contains(result.Message, "secret") {
+			wantAccount := map[string]string{"named": "测试频道", "handle": "@channel"}[tc.name]
+			if result.Account != wantAccount || result.State != tc.state || calls != 1 || strings.Contains(result.Message, "secret") {
 				t.Fatalf("result=%+v calls=%d", result, calls)
 			}
 		})

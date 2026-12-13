@@ -8,7 +8,7 @@
     <div class="modal-backdrop">
       <div ref="modalRef" class="modal" :class="{ wide, 'fixed-height': fixedHeight }" role="dialog" aria-modal="true" :aria-label="title" @pointerdown.capture="emit('pointerdown', $event)">
         <header class="modal-header">
-          <h2>{{ title }}</h2>
+          <slot name="heading"><h2>{{ title }}</h2></slot>
           <button class="btn ghost icon-only small" type="button" aria-label="关闭" @click="emit('close')">
             <X :size="16" aria-hidden="true" />
           </button>

@@ -268,7 +268,7 @@
       @pointerdown="onSettingsPointerDown"
       @close="closeSettings"
     >
-      <p v-if="settingsSpecs.length" class="hint">这些设置所有机器人共用，保存或恢复默认会影响每个用到这个插件的机器人。</p>
+      <p v-if="settingsSpecs.length && !isResolverSettings" class="hint">这些设置所有机器人共用，保存或恢复默认会影响每个用到这个插件的机器人。</p>
       <section v-if="settingsTarget.runtime_status" class="plugin-settings-section-head plugin-runtime-status" data-runtime-status-detail>
         <div class="cluster">
           <h3>运行状态</h3>
@@ -485,37 +485,30 @@
           <div class="resolver-platform-heading"><h3>解析平台与 Cookie</h3>
           <button class="btn small" type="button" data-settings-action :disabled="savingSettings || resolverTesting" @click="testAllResolverCredentials">{{ resolverTesting ? "检测中…" : "一键检测" }}</button>
           </div>
-          <p class="hint">点平台名开关解析，点铅笔填 Cookie，圆点颜色表示登录状态。改完点底部「保存」。</p>
-          <p class="hint">打开设置时会自动检测已填的 Cookie，也可以点「一键检测」重查；不用登录的平台无需检测。</p>
-        <div class="resolver-platform-list">
+          <p class="hint">点平台名开关解析，点插头检测登录，点铅笔查看账号或编辑 Cookie。</p>
+        <div class="model-chips resolver-platform-list">
           <template v-for="platform in resolverPlatformRows" :key="platform.value">
-            <ResolverCookieEditor v-if="platform.value === 'youtube'" :ref="setResolverCookieEditor" :path="String(settingsForm.ytdlp_cookies_path || '')" :disabled="savingSettings" :enabled="resolverPlatformEnabled(platform.value)" @saved="settingsForm.ytdlp_cookies_path = $event">
-              <template #platform>
-                <label class="resolver-platform-name">
-                  <input type="checkbox" :checked="resolverPlatformEnabled(platform.value)" :disabled="savingSettings" @change="toggleResolverPlatform(platform.value, $event)" />
-                  <span>{{ platform.name }}</span>
-                </label>
-              </template>
-            </ResolverCookieEditor>
-            <section v-else class="resolver-platform-row"  :aria-label="platform.name">
-              <div class="model-chip resolver-chip" @click="toggleResolverChip" :class="[platform.credential ? `resolver-status-${resolverRowStatus(platform.credential.key).color || 'neutral'}` : '', { 'is-enabled': resolverPlatformEnabled(platform.value) }]">
-                <label class="resolver-platform-name">
-                  <input type="checkbox" :checked="resolverPlatformEnabled(platform.value)" :disabled="savingSettings" @change="toggleResolverPlatform(platform.value, $event)" />
-                  <span>{{ platform.name }}</span>
-                </label>
-                <template v-if="platform.credential">
-                  <span class="resolver-health-dot" :class="resolverRowStatus(platform.credential.key).color" :title="resolverRowStatus(platform.credential.key).label" :aria-label="resolverRowStatus(platform.credential.key).label" role="status"></span>
-                  <button class="resolver-chip-edit" type="button" data-settings-action :disabled="savingSettings" :aria-label="`编辑 ${platform.name} Cookie`" title="编辑 Cookie" aria-haspopup="dialog" @click="editingResolverPlatform = platform.value"><Pencil :size="13" aria-hidden="true" /></button>
+            <ResolverCookieEditor v-if="platform.value === 'youtube'" :ref="setResolverCookieEditor" :path="String(settingsForm.ytdlp_cookies_path || '')" :disabled="savingSettings" :enabled="resolverPlatformEnabled(platform.value)" @toggle="toggleResolverPlatform(platform.value, $event)" @saved="settingsForm.ytdlp_cookies_path = $event" />
+            <section v-else class="resolver-platform-row" :aria-label="platform.name">
+              <ResolverPlatformChip
+                :name="platform.name" :enabled="resolverPlatformEnabled(platform.value)" :disabled="savingSettings"
+                :status="platform.credential && resolverRowStatus(platform.credential.key)"
+                :can-test="platform.credential && resolverCanTest(platform.credential.key)"
+                @toggle="toggleResolverPlatform(platform.value, $event)" @edit="editingResolverPlatform = platform.value"
+                @test="platform.credential && resolverChecks.test(platform.credential.key)"
+              />
+              <Modal v-if="platform.credential && editingResolverPlatform === platform.value" :title="`${platform.name} · Cookie`" initial-focus=".modal-header > button" @pointerdown="onSettingsPointerDown" @close="editingResolverPlatform = ''">
+                <template #heading>
+                  <ResolverLoginStatus :name="platform.name" :status="resolverRowStatus(platform.credential.key)" />
                 </template>
-                <template v-else>
-                  <span class="resolver-health-dot" title="公开解析，无需单独配置 Cookie" aria-label="公开解析，无需单独配置 Cookie" role="status"></span>
-                </template>
-              </div>
-              <Modal v-if="platform.credential && editingResolverPlatform === platform.value" :title="`${platform.name} · Cookie`" :initial-focus="`#setting-${platform.credential.key}`" @pointerdown="onSettingsPointerDown" @close="editingResolverPlatform = ''">
-                <p class="hint">完成后回到设置，点击底部「保存」统一生效。</p>
-                <PluginSettingField :spec="platform.credential.spec" :form="settingsForm" :clearing="clearSecrets.includes(platform.credential.key)" :secret-configured="secretConfigured(platform.credential.key)" :secret-placeholder="secretPlaceholder(platform.credential.key)" @toggle-clear="toggleClearSecret" @blur="onResolverBlur" />
-                <p v-if="String(settingsForm[platform.credential.key] || '').trim()" class="hint">还没保存，检测通过后也要点底部「保存」。</p>
                 <p v-if="resolverCheckMessage(platform.credential.key)" class="hint" role="status">{{ resolverCheckMessage(platform.credential.key) }}</p>
+                <ResolverCookieField
+                  :key="platform.credential.key" v-model="settingsForm[platform.credential.key]"
+                  :credential-key="platform.credential.key" :label="platform.credential.spec.label"
+                  :description="platform.credential.spec.description" :configured="secretConfigured(platform.credential.key)"
+                  :clearing="clearSecrets.includes(platform.credential.key)" @toggle-clear="toggleClearSecret" @blur="onResolverBlur"
+                />
+                <p v-if="String(settingsForm[platform.credential.key] || '').trim()" class="hint">点「完成」返回设置后，再点「保存」生效。</p>
                 <template #footer>
                   <button class="btn" type="button" :data-resolver-test="platform.credential.key" :disabled="!resolverCanTest(platform.credential.key)" @click="resolverChecks.test(platform.credential.key)">检测登录</button>
                   <button class="btn primary" type="button" data-settings-action @click="editingResolverPlatform = ''">完成</button>
@@ -524,7 +517,7 @@
             </section>
           </template>
         </div>
-        <p class="hint resolver-status-legend"><span class="badge ok">登录有效</span><span class="badge err">失效 / 检测失败</span><span class="badge warn">检测中 / 无法确认</span><span class="badge">未配置 / 未检测 / 公开解析</span></p>
+        <p class="hint resolver-status-legend"><span class="badge ok">登录有效</span><span class="badge err">失效或失败</span><span class="badge warn">检测中或待确认</span><span class="badge">未配置 / 未检测</span></p>
         </section>
         <section class="plugin-settings-section-head plugin-settings-subsection">
           <h3>媒体与发送</h3>
@@ -968,7 +961,7 @@ async function changeExtensionTab(value:ExtensionTab) {
   if (settingsTarget.value) { await closeSettings(); if (settingsTarget.value) return; }
   extensionTab.value=value;
 }
-import { ArrowRight, ArrowUp, ChevronDown, Download, LayoutGrid, Pencil, RefreshCw, Rows3, Search, SlidersHorizontal } from "@lucide/vue";
+import { ArrowRight, ArrowUp, ChevronDown, Download, LayoutGrid, RefreshCw, Rows3, Search, SlidersHorizontal } from "@lucide/vue";
 import {
   installPlugin,
   installRepoPlugin,
@@ -995,7 +988,6 @@ import {
   type MusicConnectionStatus,
   type MusicProxyStatus,
   type CredentialCheck,
-  type CredentialState
 } from "../api";
 import { askConfirm } from "../lib/confirm";
 import { toastError, toastSuccess } from "../lib/toast";
@@ -1018,7 +1010,10 @@ import { navigate, viewQuery } from "../router";
 import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { extensionLayout, setExtensionLayout } from "../lib/extension-layout";
 import { pluginForBot, pluginSettingsForm, pluginSettingsPayload } from "../lib/plugin-settings";
-import { toggleResolverChip, createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, type ResolverCredentialKey } from "../lib/resolver-credentials";
+import ResolverCookieField from "../components/ResolverCookieField.vue";
+import ResolverPlatformChip from "../components/ResolverPlatformChip.vue";
+import ResolverLoginStatus from "../components/ResolverLoginStatus.vue";
+import { createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, type ResolverCredentialKey, type ResolverLoginStatus as LoginStatus } from "../lib/resolver-credentials";
 
 const webSearchPluginID = "official.web-search";
 const plugins = ref<PluginState[]>([]);
@@ -1329,7 +1324,7 @@ const resolverGroups = computed(() => groupResolverSettings(settingsSpecs.value)
 const editingResolverPlatform = ref("");
 watch(editingResolverPlatform, platform => {
   const credential = resolverGroups.value.credentials.find(item => item.platform === platform);
-  if (credential) void resolverChecks.test(credential.key);
+  if (credential && resolverChecks.states[credential.key].phase !== "done") void resolverChecks.test(credential.key);
 });
 const resolverTesting = computed(() => resolverGroups.value.credentials.some(({ key }) => resolverChecks.states[key].phase === "checking") || Boolean(resolverCookieEditor.value?.isBusy()));
 async function testAllResolverCredentials(): Promise<void> {
@@ -1340,7 +1335,7 @@ async function testAllResolverCredentials(): Promise<void> {
 }
 const resolverPlatformRows = computed(() => (resolverGroups.value.platforms[0]?.options ?? []).map(option => ({
   ...option,
-  name: option.label.replace("（可下载媒体）", ""),
+  name: option.label.replace(/（(?:可下载媒体|解析正文)）$/, ""),
   credential: resolverGroups.value.credentials.find(item => item.platform === option.value),
 })));
 function setResolverCookieEditor(instance: unknown) {
@@ -1351,7 +1346,7 @@ function toggleResolverPlatform(platform: string, event: Event) {
   const enabled = (event.target as HTMLInputElement).checked;
   settingsForm.value.enabled_platforms = enabled ? [...new Set([...values, platform])] : values.filter(value => value !== platform);
 }
-function resolverRowStatus(key: ResolverCredentialKey): { label: string; color: string } {
+function resolverRowStatus(key: ResolverCredentialKey): LoginStatus {
   const input = resolverInput(key);
   if (input.clearing) return { label: "待清除", color: "warn" };
   if (!input.value.trim() && !input.configured) return { label: "未配置", color: "" };
@@ -1364,7 +1359,7 @@ function resolverRowStatus(key: ResolverCredentialKey): { label: string; color: 
     else if (state.check?.state === "invalid" || state.check?.state === "error") color = "err";
     else if (state.check?.state === "unverified") color = "warn";
   }
-  return { label: resolverCheckLabel(state), color };
+  return { label: resolverCheckLabel(state), color, account: state.phase === "done" && state.check?.state === "valid" ? state.check.account?.trim() : undefined };
 }
 function resolverInput(key: ResolverCredentialKey) {
   const file = key === "ytdlp_cookies_path";
@@ -1389,12 +1384,9 @@ function resolverCanTest(key: ResolverCredentialKey): boolean {
   const input = resolverInput(key);
   return !input.clearing && resolverChecks.states[key].phase !== "checking" && Boolean(input.value.trim() || input.configured);
 }
-function resolverBadgeClass(key: ResolverCredentialKey): string {
-  const status = resolverChecks.states[key];
-  return status.phase === "failed" ? "warn" : status.check ? credentialBadgeClass(status.check.state) : "";
-}
 function resolverCheckMessage(key: ResolverCredentialKey): string {
   const status = resolverChecks.states[key];
+  if (status.check?.state === "valid") return status.check.message === "已登录，大会员" ? "大会员" : "";
   return status.error ?? status.check?.message ?? "";
 }
 let settingsPointerTarget: Element | null = null;
@@ -1418,33 +1410,6 @@ function onResolverBlur(key: string, event: FocusEvent): void {
   // 操作按钮会先让输入失焦；清除、关闭和保存不能顺带发出检测请求。
   if (next instanceof Element && (next.closest('[data-secret-clear], [data-settings-action], .modal-header button') || next.closest(`[data-resolver-test="${key}"]`))) return;
   void resolverChecks.test(key as ResolverCredentialKey, "blur");
-}
-
-const credentialBadgeClasses: Record<CredentialState, string> = {
-  valid: "ok",
-  invalid: "err",
-  unverified: "warn",
-  error: "warn",
-  unconfigured: ""
-};
-
-function credentialBadgeClass(state: CredentialState): string {
-  return credentialBadgeClasses[state] ?? "";
-}
-
-function credentialStateLabel(check: CredentialCheck): string {
-  switch (check.state) {
-    case "valid":
-      return check.account ? `已登录 · ${check.account}` : "已登录";
-    case "invalid":
-      return "未登录或已失效";
-    case "unverified":
-      return "无法实测";
-    case "error":
-      return "暂时测不了";
-    default:
-      return "未填写";
-  }
 }
 
 const testingGitHubCredentials = ref(false);
@@ -2258,11 +2223,14 @@ useConfigurationRefresh(["bot"], reload);
 .resolver-platform-section { width:100%; }
 .resolver-platform-heading { display:flex; align-items:center; justify-content:space-between; gap:12px; }
 .resolver-platform-heading .btn:focus-visible { outline-color:var(--text-secondary); outline-offset:2px; }
-.resolver-platform-list { display:flex; flex-wrap:wrap; gap:8px; align-items:flex-start; }
+.resolver-platform-list { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 .resolver-platform-section > .hint { margin:6px 0 12px; }
 .resolver-platform-row { min-width:0; max-width:100%; }
-.resolver-platform-name { display:inline-flex; align-items:center; gap:6px; cursor:pointer; font-weight:500; font-size:13px; position:relative; }
-.resolver-platform-name input { width:15px; height:15px; margin:0; flex:0 0 15px; accent-color:var(--err); cursor:pointer; }
-.resolver-platform-name input:focus-visible { outline:2px solid var(--text-secondary); outline-offset:3px; }
 .resolver-status-legend { display:flex; gap:8px; flex-wrap:wrap; margin-top:10px; }
+@media (max-width: 640px) {
+  .resolver-platform-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .resolver-platform-list > section { border-top: 1px solid var(--border); }
+  .resolver-status-legend { display: none; }
+  .resolver-platform-heading .btn { min-height: 40px; flex: none; }
+}
 </style>

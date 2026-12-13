@@ -2809,6 +2809,20 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     if (!body.accept_risk) return json({ error: "未确认安装风险" }, 400);
     return json(demoPluginForProfile(plugin, ""));
   }
+  if (path === "/api/assistant/plugins/resolver/cookie/reveal" && method === "POST") {
+    const key = String(body.key);
+    const plugin = plugins.find(item => item.manifest.id === resolverDemoManifest.id);
+    const value = plugin?.manifest.settings?.some(spec => spec.key === key && spec.secret) && plugin.settings?.[key];
+    return value ? json({ value }) : json({ error: "此平台没有已保存的凭据" }, 404);
+  }
+  if (path === "/api/assistant/plugins/resolver/cookie-file/read" && method === "POST") {
+    return json({ configured: false, content: "" });
+  }
+  if (path === "/api/assistant/plugins/resolver/cookie-file/login" && method === "POST") {
+    return body.content === ".youtube.com\tTRUE\t/\tTRUE\t0\tSID\tdemo-valid"
+      ? json({ state: "valid", account: "@demo", message: "演示账号，未访问 YouTube。" })
+      : json({ state: "unknown", message: "演示模式不检测真实 Cookie。" });
+  }
   if (path === "/api/assistant/plugins/resolver/test" && method === "POST") {
     const plugin = plugins.find(item => item.manifest.id === resolverDemoManifest.id);
     return resolverDemoTestResponse(plugin?.settings ?? {}, body, url.searchParams.getAll("credential_key"), init?.signal ?? (input instanceof Request ? input.signal : undefined));
