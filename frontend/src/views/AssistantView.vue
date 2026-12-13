@@ -2047,28 +2047,28 @@
                     <label class="switch">
                       <input v-model="form.llm_id_card_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
                       <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">身份证号（默认开启）</span>
+                      <span class="switch-label">身份证号</span>
                     </label>
                   </div>
                   <div class="field">
                     <label class="switch">
                       <input v-model="form.llm_bank_card_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
                       <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">银行卡号（默认开启）</span>
+                      <span class="switch-label">银行卡号</span>
                     </label>
                   </div>
                   <div class="field">
                     <label class="switch">
                       <input v-model="form.llm_phone_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
                       <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">手机号（默认开启）</span>
+                      <span class="switch-label">手机号</span>
                     </label>
                   </div>
                   <div class="field">
                     <label class="switch">
                       <input v-model="form.llm_email_masking_enabled" type="checkbox" :disabled="!form.llm_personal_info_masking_enabled" />
                       <span class="track" aria-hidden="true"></span>
-                      <span class="switch-label">邮箱（默认开启）</span>
+                      <span class="switch-label">邮箱</span>
                     </label>
                   </div>
                 </div>
