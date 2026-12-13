@@ -2014,9 +2014,7 @@
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">对模型隐藏密钥和凭据</span>
                 </label>
-                <span class="hint">{{ form.llm_secret_masking_enabled
-                  ? "工具执行时还原密钥、令牌和密码，回复中只显示掩码。"
-                  : "模型可读取密钥、令牌和密码原文。" }}</span>
+                <span v-if="form.llm_secret_masking_enabled" class="hint">工具执行时还原密钥、令牌和密码，回复中只显示掩码。</span>
               </div>
               <div class="field wide">
                 <label class="switch">
