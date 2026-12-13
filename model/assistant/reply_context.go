@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -383,6 +384,7 @@ func (r *Runtime) replyTurnMessages(ctx context.Context, event MessageEvent, in 
 		}
 		turnMessage.Priority = llm.MessagePriorityCurrent
 		turnMessage.ContextGroup = transcriptTurnGroup
+		turnMessage.HistoryTime = candidateEvent.Time
 		if runtimeLLMMessageEmpty(turnMessage) {
 			continue
 		}
@@ -421,7 +423,17 @@ func (r *Runtime) currentReplyMessage(ctx context.Context, in *replyContextInput
 	out.supplements = r.directReplySupplementsForPrompt(ctx)
 	backlog := backlogReplyTurnFromContext(ctx)
 	media := append(append([]proactiveReplyCandidate(nil), out.supplements...), backlog...)
-	messageEvent := attachInboundTurnMedia(event, directReplySupplementEvents(media))
+	sourcesForMedia := directReplySupplementEvents(media)
+	if gatewayMode {
+		// 已经单独渲染的图片跟随各自的消息排序，别再按补充到达顺序挂到触发图后面。
+		// 视频、语音等仍需当前消息处理，迟到或没有单独渲染的图片也在这里兜底。
+		for i, source := range sourcesForMedia {
+			if renderedTurnIDs[strings.TrimSpace(source.MessageID)] {
+				sourcesForMedia[i].Segments = slices.DeleteFunc(slices.Clone(source.Segments), func(s MessageSegment) bool { return s.Type == "image" })
+			}
+		}
+	}
+	messageEvent := attachInboundTurnMedia(event, sourcesForMedia)
 	currentAnnotation := promptAnnotation{
 		BotID:        firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
 		WakeGuidance: cfg.prompt(promptWakeOnlySpec),
@@ -474,6 +486,7 @@ func (r *Runtime) currentReplyMessage(ctx context.Context, in *replyContextInput
 
 	currentMessage = in.appendImageGrounding(ctx, &event, currentMessage)
 	currentMessage.Priority = llm.MessagePriorityCurrent
+	currentMessage.HistoryTime = event.Time
 	out.event = event
 	return currentMessage, calendar, nil
 }

@@ -100,3 +100,29 @@ func TestMaiBotPauseThresholds(t *testing.T) {
 		t.Fatalf("short name isolated: %q", got)
 	}
 }
+
+func TestLongChatLinesAfterExplicitSplit(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, MaxReplyChars: 48}.WithDefaults()
+	ev := MessageEvent{Kind: EventKindGroup, Platform: cfg.Platform}
+	const a = "我可以给你重新画一张同样风格的插画"
+	const b = "但是配色这个……你先说清楚要什么样的再说，嗯？"
+	const line = a + "，" + b
+	const split = a + "|" + b
+	for _, tc := range []struct {
+		limit       int
+		input, want string
+	}{
+		{3, "我先看一下" + notificationSplitMarker + line, "我先看一下|" + split},
+		{2, "我先看一下" + notificationSplitMarker + line, "我先看一下|" + line},
+		{4, line + notificationSplitMarker + line, split + "|" + split},
+		{3, line + notificationSplitMarker + line, split + "|" + line},
+		{3, line + notificationSplitMarker + "早上\n晚上", line + "|早上|晚上"},
+		{4, "好的" + notificationSplitMarker + "1. " + line, "好的|1. " + line},
+		{4, "好的" + notificationSplitMarker + replyMarkerFor("23") + line, "好的|" + replyMarkerFor("23") + split},
+	} {
+		cfg.ReplyMaxBubbles = tc.limit
+		if got := strings.Join(splitEventChatReply(tc.input, cfg, ev), "|"); got != tc.want {
+			t.Errorf("limit=%d: got %q want %q", tc.limit, got, tc.want)
+		}
+	}
+}

@@ -2889,7 +2889,9 @@ func TestRuntimeProactiveReplySplitsBeforeCompression(t *testing.T) {
 		}
 		delivered = append(delivered, message.Text)
 	}
-	if len(delivered) < 2 || strings.NewReplacer("。", "", " ", "").Replace(strings.Join(delivered, "")) != strings.NewReplacer("。", "", " ", "").Replace(completeReply) {
+	// 短气泡中两个完整句子之间的句号会换成逗号，只规范化句间标点，句内逗号仍要保留。
+	normalize := strings.NewReplacer("日志，先检查", "日志先检查", "。", "", " ", "")
+	if len(delivered) < 2 || len(delivered) > replyMaxChatBubbles || normalize.Replace(strings.Join(delivered, "")) != normalize.Replace(completeReply) {
 		t.Fatalf("proactive answer lost content: reply=%q sent=%q", reply, delivered)
 	}
 }
