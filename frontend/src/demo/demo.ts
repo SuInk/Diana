@@ -1,6 +1,7 @@
 // Copyright (c) 2025-now SuInk.
 // Licensed under the Limited Redistribution License in the repository root.
 
+import { archiveName, market } from "../market/catalog";
 import { trustedLoginDemoResponse } from './trusted-login-demo';
 import { extensionDemoResponse } from './extension-demo';
 import { adminChatDemoResponse } from './admin-chat-demo';
@@ -2867,6 +2868,38 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       ok: true, outcome: "created", repository, message: "GitHub 已创建 Issue。",
       issue: { number: 49, title, state: "open", url: "https://github.com/SuInk/Diana/issues/49" }
     }, 201);
+  }
+  // 模拟市场的安装流程，手动上传和粘贴链接沿用下方的演示仓库。
+  const marketRoute = path.match(/^\/api\/assistant\/plugins\/repo\/(archive\/)?(preview|install)$/);
+  if (marketRoute && method === "POST") {
+    const archive = url.searchParams.get("filename") ?? "";
+    const entry = market.find(item => marketRoute[1] ? !item.repository && archiveName(item) === archive : item.repository && item.repository === body.url);
+    if (entry) {
+      const { id, name, description, version, permissions } = entry;
+      const manifest = { id, name, description, version, permissions, official: false, built_in: false };
+      const existing = plugins.find(p => p.manifest.id === id && p.installed);
+      const [, , , owner = "", repo = "", , ref = ""] = (entry.repository ?? "").split("/");
+      const commit = ref || "d".repeat(64);
+      if (marketRoute[2] === "preview") {
+        return json({
+          manifest, archive, commit, source: { owner, repo, ref },
+          permissions: permissions.map(id => demoRepoPluginPreview.permissions.find(p => p.id === id) ?? { id, label: id === "llm:generate" ? "调用模型生成内容" : id }),
+          files: ["diana.plugin.json", "SKILL.md"], risk: demoRepoPluginPreview.risk,
+          installed: existing && { version: existing.manifest.version, built_in: existing.manifest.built_in }
+        });
+      }
+      const param = (key: string) => marketRoute[1] ? url.searchParams.get(key) : String(body[key]);
+      if (param("accept_risk") !== "true" || param("commit") !== commit || (existing && param("replace") !== "true")) {
+        return json({ error: "请重新预览并确认安装" }, 400);
+      }
+      const plugin: PluginState = {
+        enabled: true, ...existing, installed: true, manifest,
+        repo_source: { id, owner, repo, ref, archive, commit, version, url: owner ? "https://github.com/" + owner + "/" + repo : "", installed_at: before(0) }
+      };
+      plugins = [...plugins.filter(p => p.manifest.id !== id), plugin];
+      demoStatus.plugins = plugins;
+      return json(demoPluginForProfile(plugin, ""));
+    }
   }
   if (path === "/api/assistant/plugins/repo/preview" && method === "POST") {
     if (!String(body.url ?? "").includes("github.com")) return json({ error: "只支持 github.com 仓库链接" }, 400);

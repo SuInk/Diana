@@ -6,6 +6,8 @@
     <div class="segmented extension-tabs" role="tablist" aria-label="插件类型">
       <button v-for="tab in extensionTabs" :key="tab.value" type="button" role="tab" :aria-selected="extensionTab === tab.value" :class="{active:extensionTab === tab.value}" @click="changeExtensionTab(tab.value)">{{ tab.label }}</button>
     </div>
+    <PluginMarket v-if="extensionTab === 'market'" :plugins="plugins" :loading="loading" :error="loadError"
+      @preview="openMarketPreview" @manage="manageMarketPlugin" @reload="reload" />
     <ExtensionManager v-if="(extensionTab === 'skill' || extensionTab === 'mcp')" ref="extensionManager" :key="extensionTab" :kind="extensionTab" />
   <div v-show="extensionTab === 'plugins'" class="plugins-view">
     <header class="view-header plugins-view-header">
@@ -225,7 +227,7 @@
                 class="btn small"
                 type="button"
                 :disabled="busyID === plugin.manifest.id"
-                @click="openRepoInstall(repoInstallLink(plugin), plugin.repo_source.archive ? 'archive' : 'url')"
+                @click="openPluginUpdate(plugin)"
               >
                 <RefreshCw :size="14" aria-hidden="true" />
                 更新
@@ -678,11 +680,16 @@
 
     <Modal v-if="repoInstallOpen" title="安装第三方插件" @close="closeRepoInstall">
       <div class="repo-install">
-        <div v-if="!repoPreview" class="segmented repo-install-tabs" role="tablist" aria-label="安装方式">
+        <div v-if="!marketEntry && !repoPreview" class="segmented repo-install-tabs" role="tablist" aria-label="安装方式">
           <button type="button" role="tab" :aria-selected="repoInstallMode === 'url'" :class="{ active: repoInstallMode === 'url' }" :disabled="repoCheckBusy" @click="setRepoInstallMode('url')">GitHub 链接</button>
           <button type="button" role="tab" :aria-selected="repoInstallMode === 'archive'" :class="{ active: repoInstallMode === 'archive' }" :disabled="repoCheckBusy" @click="setRepoInstallMode('archive')">上传压缩包</button>
         </div>
-        <div v-if="repoInstallMode === 'archive'" class="field">
+        <div v-if="marketEntry">
+          <span v-if="repoCheckBusy" role="status">正在检查「{{ marketEntry.name }}」的来源和权限…</span>
+          <p v-else class="hint">插件市场 · {{ marketEntry.author }} · {{ marketEntry.id }}</p>
+          <p v-if="repoPreview && !repoPreview.installed" class="hint">安装后默认对所有机器人启用，可在插件页单独关闭。</p>
+        </div>
+        <div v-else-if="repoInstallMode === 'archive'" class="field">
           <label for="repo-plugin-archive">插件压缩包</label>
           <input
             id="repo-plugin-archive"
@@ -769,14 +776,14 @@
       </div>
       <template #footer>
         <template v-if="repoPreview">
-          <button class="btn" type="button" :disabled="repoInstallBusy" @click="resetRepoPreview">返回</button>
+          <button class="btn" type="button" :disabled="repoInstallBusy" @click="marketEntry ? closeRepoInstall() : resetRepoPreview()">返回</button>
           <button class="btn primary" type="button" :disabled="!repoRiskAccepted || repoInstallBlocked || repoInstallBusy" @click="confirmRepoInstall">
             {{ repoInstallBusy ? "安装中…" : "确认安装" }}
           </button>
         </template>
         <template v-else>
           <button class="btn" type="button" :disabled="repoCheckBusy" @click="closeRepoInstall">取消</button>
-          <button class="btn primary" type="button" :disabled="repoCheckBusy || !repoInstallReady" @click="checkRepoPlugin">
+          <button class="btn primary" type="button" :disabled="repoCheckBusy || (!marketEntry && !repoInstallReady)" @click="checkRepoPlugin">
             {{ repoCheckBusy ? "检查中…" : "检查" }}
           </button>
         </template>
@@ -929,7 +936,9 @@
 import { useConfigurationRefresh } from "../lib/configuration-sync";
 import { computed, onActivated, onDeactivated, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import ExtensionManager from "../components/ExtensionManager.vue";
-const extensionTabs = [{value:'plugins' as const,label:'插件'},{value:'skill' as const,label:'Skills'},{value:'mcp' as const,label:'MCP'}];
+import PluginMarket from "../components/PluginMarket.vue";
+import { market, matchesMarketSource, packageEntry, verifyListing, type MarketEntry } from "../market/catalog";
+const extensionTabs = [{value:'plugins' as const,label:'插件'},{value:'market' as const,label:'市场'},{value:'skill' as const,label:'Skills'},{value:'mcp' as const,label:'MCP'}];
 type ExtensionTab = typeof extensionTabs[number]['value'];
 const extensionTab = ref<ExtensionTab>('plugins');
 const extensionManager = ref<InstanceType<typeof ExtensionManager> | null>(null);
@@ -1548,6 +1557,7 @@ async function uninstall(plugin: PluginState): Promise<void> {
 
 // 从 GitHub 安装第三方插件：粘贴链接 → 检查（拉清单渲染权限与风险）→
 // 勾选「我已了解风险」→ 确认安装。风险勾选框默认不勾，确认按钮随勾选状态解锁。
+const marketEntry = ref<MarketEntry | null>(null);
 const repoInstallOpen = ref(false);
 const repoInstallMode = ref<"url" | "archive">("url");
 const repoInstallURL = ref("");
@@ -1592,11 +1602,24 @@ const repoInstallReady = computed(() =>
 );
 
 function openRepoInstall(url = "", mode: "url" | "archive" = "url"): void {
+  marketEntry.value = null;
   repoInstallOpen.value = true;
   repoInstallMode.value = mode;
   repoInstallURL.value = url;
   repoInstallFile.value = null;
   resetRepoPreview();
+}
+
+function openMarketPreview(entry: MarketEntry): void {
+  openRepoInstall(entry.repository, entry.repository ? "url" : "archive");
+  marketEntry.value = entry;
+  void checkRepoPlugin();
+}
+
+function manageMarketPlugin(entry: MarketEntry): void {
+  query.value = entry.id;
+  status.value = "all";
+  void changeExtensionTab("plugins");
 }
 
 function setRepoInstallMode(mode: "url" | "archive"): void {
@@ -1607,6 +1630,12 @@ function setRepoInstallMode(mode: "url" | "archive"): void {
 function pickRepoArchive(event: Event): void {
   repoInstallFile.value = (event.target as HTMLInputElement).files?.[0] ?? null;
   repoInstallError.value = "";
+}
+
+function openPluginUpdate(plugin: PluginState): void {
+  const entry = market.find(item => matchesMarketSource(item, plugin.repo_source));
+  if (entry) openMarketPreview(entry);
+  else openRepoInstall(repoInstallLink(plugin), plugin.repo_source?.archive ? "archive" : "url");
 }
 
 // 第三方插件的更新链接：固定 ref 拼回安装时的形态，复现安装。
@@ -1633,14 +1662,16 @@ function resetRepoPreview(): void {
 }
 
 async function checkRepoPlugin(): Promise<void> {
-  if (!repoInstallReady.value) {
-    return;
-  }
-  const file = repoInstallMode.value === "archive" ? repoInstallFile.value : null;
+  const entry = marketEntry.value;
+  if (repoCheckBusy.value || (!entry && !repoInstallReady.value)) return;
   repoCheckBusy.value = true;
   repoInstallError.value = "";
   try {
-    repoPreview.value = file ? await previewRepoPluginArchive(file) : await previewRepoPlugin(repoInstallURL.value.trim());
+    if (entry && !entry.repository) repoInstallFile.value = await packageEntry(entry);
+    const file = repoInstallMode.value === "archive" ? repoInstallFile.value : null;
+    const preview = file ? await previewRepoPluginArchive(file) : await previewRepoPlugin(repoInstallURL.value.trim());
+    if (entry) verifyListing(entry, preview);
+    repoPreview.value = preview;
     repoRiskAccepted.value = false;
     repoReplaceAccepted.value = false;
   } catch (error) {
@@ -1655,7 +1686,7 @@ async function confirmRepoInstall(): Promise<void> {
   const url = repoInstallURL.value.trim();
   const file = repoInstallMode.value === "archive" ? repoInstallFile.value : null;
   const preview = repoPreview.value;
-  if ((!url && !file) || !preview || !repoRiskAccepted.value) {
+  if (repoInstallBusy.value || repoInstallBlocked.value || (!url && !file) || !preview || !repoRiskAccepted.value) {
     return;
   }
   repoInstallBusy.value = true;
@@ -1720,7 +1751,7 @@ const visiblePlugins = computed(() => {
     if (status.value === "off" && on) return false;
     if (keyword === "") return true;
     const m = plugin.manifest;
-    const haystack = [pluginDisplayName(plugin), pluginDisplayDescription(plugin), m.name, m.description, ...(m.permissions ?? []), ...(m.commands ?? []).map((command) => command.usage)].join(" ").toLowerCase();
+    const haystack = [m.id, pluginDisplayName(plugin), pluginDisplayDescription(plugin), m.name, m.description, ...(m.permissions ?? []), ...(m.commands ?? []).map((command) => command.usage)].join(" ").toLowerCase();
     return haystack.includes(keyword);
   });
 });
