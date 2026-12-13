@@ -23,6 +23,7 @@ import (
 	"time"
 	"unicode/utf16"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -4575,9 +4576,9 @@ type sequenceLLMProvider struct {
 }
 
 func (p *sequenceLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	// 终稿复核一律放行，
-	// 不消耗 replies，也不记进 requests。
-	switch llmUsagePurposeFromContext(ctx) {
+	// 独立的事实复核不消耗主回复、路由或压缩用的脚本。
+	if llm.CallPurpose(ctx) == agent.ResearchDetailReviewPurpose {
+		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"unsupported":[]}`}, nil
 	}
 	p.mu.Lock()
 	defer p.mu.Unlock()

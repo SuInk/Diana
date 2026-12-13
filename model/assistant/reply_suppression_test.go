@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -411,7 +412,11 @@ type refusalLLMProvider struct {
 	mainRequests int
 }
 
-func (p *refusalLLMProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+func (p *refusalLLMProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	// 复核输入也会出现拒答标记，不能把它当作下一条主回复。
+	if llm.CallPurpose(ctx) == agent.ResearchDetailReviewPurpose {
+		return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"unsupported":[]}`}, nil
+	}
 	p.requests = append(p.requests, req)
 	if len(req.Tools) > 0 || requestMessagesContain(req.Messages, replyRefusalMarker) {
 		p.mainRequests++
