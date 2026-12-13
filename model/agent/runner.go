@@ -540,6 +540,35 @@ run:
 			messages = appendFinishFeedback(messages, resp, lastText, pendingLookupFeedback)
 			continue
 		}
+		// 纯文本和 send 共用一次证据核对。放在纯文本快速返回之前，
+		// 不把静默、工具中途消息或空正文送审。
+		if r.cfg.ResearchDetailReview && !detailReviewed && action.Action == "final" &&
+			!action.Silent && action.Content != "" && (len(steps) > 0 || (plainReply && req.Directed)) {
+			var unsupported string
+			if sources := researchSteps(steps); len(sources) > 0 || len(steps) == 0 {
+				detailReviewed = true
+				unsupported = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)
+			}
+			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
+				interjectionRedos++
+				continue
+			}
+			if unsupported != "" {
+				protocolRepairs++
+				emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "收尾含未核实的细节")
+				feedback := unsupportedDetailsRepair(unsupported, r.researchToolNames())
+				if len(steps) == 0 {
+					feedback = "草稿没发出。这些片段缺少依据或回避了对方的疑点：" + unsupported +
+						"。不要沿用未经证实的结论，也别替它补理由。对方在质疑你之前的回答时，具体指出自己刚才哪句话说错或没依据。缺少会改变答案的条件，就只问最关键的一处。能确定的照常答。"
+				}
+				messages = appendFinishFeedback(messages, resp, lastText, feedback)
+				if protocolRepairs >= r.cfg.ProtocolRepairLimit {
+					finishReason = "protocol_repair_exhausted"
+					break
+				}
+				continue
+			}
+		}
 		if plainReply {
 			return finish(action.Content, "plain_text")
 		}
@@ -758,19 +787,6 @@ run:
 				// 空收尾可校验——那几项校验的对象都是「要发出去的那句话」。
 				return finishSilent(action, "silent")
 			}
-			if r.cfg.ResearchDetailReview && !detailReviewed && researchedThisRun(steps) {
-				detailReviewed = true
-				if unsupported := r.reviewUnsupportedDetails(ctx, messages, action.Content, steps); unsupported != "" {
-					protocolRepairs++
-					emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "联网收尾含工具结果未覆盖的细节")
-					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(unsupported, r.researchToolNames()))
-					if protocolRepairs >= r.cfg.ProtocolRepairLimit {
-						finishReason = "protocol_repair_exhausted"
-						break
-					}
-					continue
-				}
-			}
 			// 空收尾是协议错误：既没有 content，工具调用之外也没有正文。直接按
 			// final 结束会让下游把空回复兜底成无意义文案发出去，必须让模型重试。
 			// 图片任务 pending 的空收尾除外——运行时会用图片开场白兜底。
@@ -786,8 +802,7 @@ run:
 				}
 				continue
 			}
-			// 上面的联网细节复核可能耗时几秒，期间别的来源（同群前一轮定稿的回复）可能刚到：
-			// 收尾前再看一眼，有就带着它重做这一步。
+			// 收尾钩子执行期间也可能收到补充。
 			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
 				interjectionRedos++
 				continue

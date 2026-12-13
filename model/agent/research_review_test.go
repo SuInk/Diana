@@ -71,6 +71,105 @@ func TestResearchDetailReviewPassesSupportedOrUnresearchedDrafts(t *testing.T) {
 	}
 }
 
+func TestPlainTextResearchReview(t *testing.T) {
+	for _, tc := range []struct {
+		name, verdict string
+		rewrite       bool
+	}{
+		{"unsupported", `{"unsupported":["所有地区"]}`, true},
+		{"supported", `{"unsupported":[]}`, false},
+		{"malformed", "invalid", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &recordingSearchTool{output: `{"results":[{"title":"试点通知","snippet":"本月仅在三个城市试点"}]}`}
+			client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+				{ToolCalls: []llm.ToolCall{{ID: "t1", Name: WebSearchToolName, Arguments: map[string]any{"query": "范围"}}}},
+				{Text: "所有地区都已开放"},
+				{Text: tc.verdict},
+				{Text: "目前只看到三个城市试点"},
+			}}
+			r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(tool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := r.Run(context.Background(), Request{Messages: []llm.Message{
+				{Role: llm.RoleUser, Content: "# 最近消息\n...\n\n# 最后消息\n开放范围呢\n\n# 记忆与背景\n不相干的记忆"},
+				{Role: llm.RoleUser, Content: "旁听提示", Transient: true},
+			}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			want, count := "所有地区都已开放", 3
+			if tc.rewrite {
+				want, count = "目前只看到三个城市试点", 4
+			}
+			if resp.Text != want || len(client.requests) != count || tool.calls != 1 {
+				t.Fatalf("text=%q calls=%d tools=%d", resp.Text, len(client.requests), tool.calls)
+			}
+			check := requestContent(client.requests[2])
+			if !strings.Contains(check, "开放范围呢") || !strings.Contains(check, "三个城市") || strings.Contains(check, "不相干的记忆") || strings.Contains(check, "旁听提示") {
+				t.Fatalf("unexpected review context: %s", check)
+			}
+			if tc.rewrite && !strings.Contains(requestContent(client.requests[3]), "找不到原文：所有地区") {
+				t.Fatal("missing feedback")
+			}
+		})
+	}
+}
+
+func TestDirectDraftReview(t *testing.T) {
+	const draft = "当然得先去窗口登记，所有地区都必须在三天内完成这一步"
+	for _, tc := range []struct {
+		name, question, draft string
+		directed, rewrite     bool
+	}{
+		{"advice", "我该怎么办", draft, true, true},
+		{"ambient", "我该怎么办", draft, false, false},
+		{"chat", "好久不见", "你来啦", true, false},
+		{"quote", "没懂\n<quoted_message>刚才的说法</quoted_message>", "怎么啦", true, true},
+		{"oldQuote", "在吗\n\n# 记忆与背景\n<quoted_message>别的事</quoted_message>", "在啊", true, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+				{Text: tc.draft}, {Text: `{"unsupported":["未经核实"]}`}, {Text: "改写"},
+			}}
+			r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true}, NewToolRegistry())
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp, err := r.Run(context.Background(), Request{Directed: tc.directed, Messages: []llm.Message{
+				{Role: llm.RoleUser, Content: "# 最近消息\n<quoted_message>旧引用</quoted_message>\n\n# 最后消息\n" + tc.question},
+				{Role: llm.RoleUser, Content: "状态", Transient: true},
+			}})
+			want, count := tc.draft, 1
+			if tc.rewrite {
+				want, count = "改写", 3
+			}
+			if err != nil || len(client.requests) != count || resp.Text != want {
+				t.Fatalf("resp=%v requests=%d err=%v", resp, len(client.requests), err)
+			}
+		})
+	}
+}
+
+func TestResearchStepsFilterByExecutionAndSource(t *testing.T) {
+	steps := []Step{
+		{Tool: "browser_render", Skipped: true, Output: "skipped"},
+		{Tool: "read", Error: "missing", Output: "failed"},
+		{Tool: "bash", Output: `{"exit_code":1,"output":"failed"}`},
+		{Tool: "bash", Output: `{"exit_code":0,"output":" "}`},
+		{Tool: "bash", Output: `{"exit_code":0,"output":"data","cwd":"private"}`},
+		{Tool: "github_read_file", Output: "source"},
+		{Tool: "memory", Output: "private"},
+		{Tool: "send", Output: "sent"},
+		{Tool: "bash", Output: `{"output":"still running"}`},
+	}
+	got := researchSteps(steps)
+	if len(got) != 2 || got[0].Output != "data" || got[1].Output != "source" || !strings.Contains(steps[4].Output, "cwd") {
+		t.Fatalf("sources = %#v", got)
+	}
+}
+
 func TestParseUnsupportedDetails(t *testing.T) {
 	for text, want := range map[string]string{
 		"```json\n{\"unsupported\":[\"传送花\",\" \",\"兵线对齐\"]}\n```": "传送花、兵线对齐",

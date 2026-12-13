@@ -325,6 +325,49 @@ func TestChatGatewaySilentDirective(t *testing.T) {
 	}
 }
 
+func TestChatGatewayReviewsGroupSourcesBeforeReturningText(t *testing.T) {
+	for _, kind := range []EventKind{EventKindGroup, EventKindPrivate} {
+		t.Run(string(kind), func(t *testing.T) {
+			cfg := DefaultBotConfig()
+			tool := &chatGatewayStubTool{name: dianaGitHubReadFileToolName, output: "仅限测试版"}
+			provider := &chatGatewayScriptProvider{handler: func(ctx context.Context, index int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				switch index {
+				case 0:
+					return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "a", Name: tool.name, Arguments: map[string]any{}}}}, nil
+				case 1:
+					return &llm.GenerateResponse{Text: "正式版也能用"}, nil
+				case 2:
+					if !llm.HiddenOutput(ctx) || len(req.Tools) != 0 || !requestMessagesContain(req.Messages, "仅限测试版") {
+						t.Fatal("复核应为不带工具的隐藏请求，并包含实际读取的内容")
+					}
+					return &llm.GenerateResponse{Text: `{"unsupported":["正式版也能用"]}`}, nil
+				case 3:
+					return &llm.GenerateResponse{Text: "目前仅限测试版"}, nil
+				default:
+					t.Fatal("重复复核")
+					return nil, nil
+				}
+			}}
+			rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			e := MessageEvent{Kind: kind, UserID: "21", MessageID: "22", ToMe: true}
+			if kind == EventKindGroup {
+				e.GroupID = "23"
+			}
+			ctx, _ := withTranscriptUndo(context.Background())
+			reply, err := rt.generateReply(ctx, cfg, e, RelationshipPolicy{}, []llm.Message{
+				{Role: llm.RoleUser, Content: "哪些版本能用", Priority: llm.MessagePriorityCurrent},
+			}, agent.NewToolRegistry(tool))
+			want, calls := "正式版也能用", 2
+			if kind == EventKindGroup {
+				want, calls = "目前仅限测试版", 4
+			}
+			if err != nil || reply != want || len(provider.calls) != calls || tool.called != 1 {
+				t.Fatalf("reply=%q calls=%d tool=%d err=%v", reply, len(provider.calls), tool.called, err)
+			}
+		})
+	}
+}
+
 func TestChatGatewayCallsNativeToolDirectly(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11

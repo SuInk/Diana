@@ -62,8 +62,8 @@ type Config struct {
 	SystemPrompt string
 	// FinalizationPrompt 替换预算耗尽或收尾预留时的默认收尾指令；留空用面向普通对话的默认文案。
 	FinalizationPrompt string
-	// ResearchDetailReview 开启联网收尾前的细节复核（见 research_review.go），
-	// 每轮联网回复多一次模型调用；只给群聊主回复开。
+	// ResearchDetailReview 在群聊收尾前核对工具证据，或检查无工具的较长点名回复。
+	// 每轮最多打回一次，见 research_review.go。
 	ResearchDetailReview bool
 	WorkDir              string
 	// MaxSteps is an optional budget for isolated evaluations; zero means unlimited.
