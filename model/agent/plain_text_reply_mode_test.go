@@ -485,6 +485,9 @@ func TestPlainTextPendingLookupRetriesBeforeSending(t *testing.T) {
 		name  string
 		first *llm.GenerateResponse
 	}{
+		{"claim", &llm.GenerateResponse{Text: "查了下，今年笔试是今天。"}},
+		{"promise_before_answer", &llm.GenerateResponse{Text: "好，这就认真查<diana-message/>考试是下周。"}},
+		{"xml", &llm.GenerateResponse{Text: "<web_search><queries><query>考试时间</query></queries></web_search>"}},
 		{"plain", &llm.GenerateResponse{Text: "哦哦，我刚才理解错了\n稍等翻翻<diana-message/>"}},
 		{"send", &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: "s1", Name: "send", Arguments: map[string]any{"messages": []any{"明白了", "我去查一下。"}}}}}},
 	} {
@@ -543,7 +546,7 @@ func TestPlainTextPendingLookupAfterRejectedCall(t *testing.T) {
 	if resp.Text != "在杭州" || len(client.requests) != 4 || tool.calls != 1 || sends != 1 || len(resp.Steps) != 3 || !resp.Steps[1].Skipped {
 		t.Fatalf("reply=%q requests=%d calls=%d sends=%d steps=%#v", resp.Text, len(client.requests), tool.calls, sends, resp.Steps)
 	}
-	if pendingLookup("稍等翻翻", resp.Steps) {
+	if unstartedLookup("稍等翻翻", resp.Steps, true) {
 		t.Fatal("a completed lookup must not trigger another retry")
 	}
 }
@@ -568,9 +571,50 @@ func TestPlainTextPendingLookupIsBounded(t *testing.T) {
 			t.Fatalf("reply %q, requests=%d", resp.Text, len(client.requests))
 		}
 	}
-	for _, s := range []string{"我查一下，查到了，周五。", "你让我去查一下？", "他说「我去查查」", "稍等", "你自己翻翻", "查不到，我没法查"} {
-		if pendingLookup(s, nil) {
+	for _, s := range []string{"你让我去查一下？", "他说「我去查查」", "稍等", "你自己翻翻", "查不到，我没法查"} {
+		if unstartedLookup(s, nil, true) {
 			t.Errorf("误拦 %q", s)
 		}
+	}
+}
+
+func TestUnstartedLookupClaims(t *testing.T) {
+	for _, text := range []string{
+		"查了下，今年笔试是今天。", "好好好，这次真查了——是昨天", "我刚搜了一下官网，时间改了",
+		"我查一下，查到了，周五。", "等等<diana-message/>我核实过了，明天", `<message quote="12">我查过，周六。</message>`,
+	} {
+		if !unstartedLookup(text, []Step{{Tool: "send"}, {Tool: "search", Skipped: true}, {Tool: "react"}}, false) {
+			t.Errorf("漏拦 %q", text)
+		}
+		if unstartedLookup(text, []Step{{Tool: "search", Output: "周六"}}, true) {
+			t.Errorf("已经查过却又要求查 %q", text)
+		}
+	}
+	for _, text := range []string{
+		"你查了吗？", "他查了下，是周五", "他说「我查了下，是周五」", "你又没查", "我没查过，不确定",
+		"上次我查了，是周五", "查到了吗", "查了也没用", "比如 <web_search><query>示例</query></web_search>", "我去查一下", "查了就知道了", "查不了，抱歉",
+	} {
+		if unstartedLookup(text, nil, false) {
+			t.Errorf("误拦 %q", text)
+		}
+	}
+}
+
+func TestPlainTextLookupClaimWithoutMentionIsBounded(t *testing.T) {
+	client := &plainTextModeClient{responses: []*llm.GenerateResponse{
+		{ToolCalls: []llm.ToolCall{{ID: "s1", Name: "send", Arguments: map[string]any{"messages": []any{"我查过了，今天。"}}}}},
+		{Text: `<react emoji="1" id="12"/>查了下，是昨天。`},
+	}}
+	runner, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true}, NewToolRegistry(&plainTextModeStubTool{name: "search"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "小助理帮我查查"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.FinishReason != "lookup_not_started" || len(client.requests) != 2 || strings.Contains(resp.Text, "昨天") {
+		t.Fatalf("reply %q, reason=%q, requests=%d", resp.Text, resp.FinishReason, len(client.requests))
 	}
 }

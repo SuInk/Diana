@@ -4362,6 +4362,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	}
 	var currentText string
 	if gatewayMode {
+		if !replyNow.IsZero() {
+			messages = append(messages, chatGatewayCalendar(chatGatewayMessageTime(event, replyNow)))
+		}
 		currentText = chatGatewayCurrentMessageText(event, cleanText, semanticContext, currentAnnotation)
 	} else {
 		currentText = currentPromptTextWithSemanticContext(event, cleanText, semanticContext, currentAnnotation)
