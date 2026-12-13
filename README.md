@@ -125,9 +125,10 @@ Docker 部署在命令前加 `docker exec diana`，例如 `docker exec diana dia
 
 **升级**：重跑安装命令，或在控制台点升级，失败会自动回滚。Docker 拉新镜像重建容器即可。
 
-**聊天指令**（群里要 @ 机器人，`#diana` 除外；`/help` 看全部）：
+**聊天指令**（群里要 @ 机器人，`#diana` 除外）：
 
 ```text
+/help       列出当前可用的全部指令
 #diana      运行状态卡片，不用 @
 /status     状态、当前模型、缓存命中率、上下文占用
 /model      查看或切换模型
