@@ -22,6 +22,16 @@ export function modelRequestTimeoutMilliseconds(seconds: number | string): numbe
   return milliseconds;
 }
 
+// 与 BotConfig.WithDefaults 一致。只用于机器人表单，群设置留空仍表示继承。
+export function botContextLimits(config: { max_context_tokens?: number | string; recent_message_limit?: number | string }) {
+  const tokens = Math.round(Number(config.max_context_tokens));
+  const messages = Math.round(Number(config.recent_message_limit));
+  return {
+    max_context_tokens: Number.isSafeInteger(tokens) && tokens > 0 ? tokens : 128_000,
+    recent_message_limit: messages > 0 ? Math.min(200, Math.max(5, messages)) : 40
+  };
+}
+
 export type ConfigurationKind = "bot" | "llm" | "search";
 const revisions = reactive<Record<ConfigurationKind, number>>({ bot: 0, llm: 0, search: 0 });
 

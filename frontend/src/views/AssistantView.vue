@@ -1974,13 +1974,13 @@
               </div>
               <div class="field">
                 <label for="bot-maxcontext">单次请求上下文上限</label>
-                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" placeholder="默认 128000" />
-                <span class="hint">一次调用最多带多少 token 上下文进去。留空按 128000；超过模型窗口时按模型窗口算，只会收紧不会放宽。</span>
+                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" />
+                <span class="hint">每次请求最多带入的 token 数，不能超过模型窗口。清空后保存恢复默认值。</span>
               </div>
               <div class="field">
                 <label for="bot-recentmessages">最近消息条数</label>
-                <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" placeholder="40" />
-                <span class="hint">每次回复带上最近几条聊天记录，含触发这一轮的那条，5–200，默认 40。条数再多，总量也不超过上面的上下文上限。</span>
+                <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" />
+                <span class="hint">可填 5–200 条，包含触发本轮回复的消息。总量仍受上下文上限约束。</span>
               </div>
               <div class="field wide">
                 <ReplyContextChart :profile="form.id || ''" />
@@ -2417,7 +2417,7 @@ import { currentView, navigate, viewPath, viewQuery } from "../router";
 import { ALL_PROFILES, botCreateRequested, botScope, setBotScope, setScopeLeaveGuard } from "../lib/bot-scope";
 import { copyBotConfiguration } from "../lib/bot-config-copy";
 import { findWebSocketConnectionConflict } from "../lib/bot-connection-conflicts";
-import { maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, useConfigurationRefresh } from "../lib/configuration-sync";
+import { botContextLimits, maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, useConfigurationRefresh } from "../lib/configuration-sync";
 import { mergeModelMetadata, effectiveModelInfo, imageModelSupportsAnimation } from "../lib/model-metadata";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Ref } from "vue";
 import { useSectionOutline } from "../lib/section-outline";
@@ -5098,6 +5098,7 @@ function setForm(config: BotProfileConfig): void {
   const personalInfoMaskingEnabled = config.llm_personal_info_masking_enabled ?? secretMaskingEnabled;
   form.value = {
     ...config,
+    ...botContextLimits(config),
     participation: participationFromConfig(config),
     proactive_messaging: proactiveFormValue(config.proactive_messaging),
     profiles: undefined,
@@ -5551,8 +5552,7 @@ async function save(): Promise<void> {
       forward_reply_threshold: Number(current.forward_reply_threshold) || 0,
       // 数字框清空后 v-model.number 给的是空串，后端按整数解析会整份拒收。
       model_call_quota: Math.max(0, Math.round(Number(current.model_call_quota) || 0)),
-      // 留空发 0，后端按默认 40 条。
-      recent_message_limit: Math.max(0, Math.round(Number(current.recent_message_limit) || 0)),
+      ...botContextLimits(current),
       ...botImageGenerationLimitsPayload(current),
       ...botVideoGenerationLimitsPayload(current),
       ...mediaGenerationCooldownPayload(current),
