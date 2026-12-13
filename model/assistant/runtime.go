@@ -1923,7 +1923,12 @@ func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
 	if !ok {
 		return cfg
 	}
-	groupCfg = groupCfg.WithDefaults(event.GroupID, cfg)
+	return cfg.WithGroupOverrides(event.GroupID, groupCfg)
+}
+
+// WithGroupOverrides applies the same group settings for live delivery and simulation.
+func (cfg BotConfig) WithGroupOverrides(groupID string, groupCfg GroupConfig) BotConfig {
+	groupCfg = groupCfg.WithDefaults(groupID, cfg)
 	if model := groupCfg.ChatModel; model != nil && (model.Route != nil || model.ProfileID != "" && model.Model != "") {
 		roles := normalizeModelRoles(cfg.ModelRoles)
 		if roles == nil {
@@ -4951,9 +4956,6 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if offersReplyToFinalizeField(cfg, event) {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, replyToFinalizeField())
 	}
-	if finalizeReactionFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
-		agentCfg.MidTurnSend = r.makeMidTurnSendFunc(ctx, cfg, event, relationship.toolScope().Owner)
-	}
 	if offersButtonsFinalizeField(cfg, event) {
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, buttonsFinalizeField(), messageStyleFinalizeField(), cardFinalizeField())
 		if event.Kind == EventKindPrivate {
@@ -4969,6 +4971,13 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		registry.Register(newDianaRuntimeModelTool(agentClient, event))
 	}
 	gatewayMode := chatGatewayActive(ctx)
+	var parser *chatGatewayReplyParser
+	if gatewayMode {
+		parser = &chatGatewayReplyParser{offered: agentCfg.FinalizeFields, stickers: stickerTool}
+	}
+	if finalizeReactionFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
+		agentCfg.MidTurnSend = r.makeMidTurnSendFunc(ctx, cfg, event, relationship.toolScope().Owner, parser)
+	}
 	runCfg := agentCfg
 	if gatewayMode {
 		// 机器人自己以前发过的 emoji 留在历史里，模型会照着学：k3 回放里只加规则 38→28 条带 emoji，
@@ -5056,14 +5065,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		CallerClock:   gatewayMode,
 	})
 	if err == nil && gatewayMode {
-		// 纯文本里的 <sticker>/<react> 先摘成收尾字段，后面的播报、续接记录和静默判断都只看正文。
-		var shown map[string]bool
-		if stickerTool != nil && strings.Contains(strings.ToLower(resp.Text), stickerShortIDPrefix) {
-			shown = stickerShortIDs(stickerTool.shownStickerHashes())
-		}
-		resp = applyChatGatewayExpressions(resp, agentCfg.FinalizeFields, shown)
+		resp, err = parser.parse(resp, false)
 	} else if err == nil {
-		resp.Text = r.cleanOutgoingStickers(event, resp.Text)
+		resp.Text = r.cleanOutgoingExpressions(event, resp.Text)
 	}
 	if err == nil {
 		redoTools.remember(resp.Executed)
@@ -5080,10 +5084,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		// 照 chatluna：发出了回复才记进累积的各轮；静默的一轮不记，下一轮仍接着更早那一轮。
 		// 记在 Agent 跑完时，回复还没过审核、也没发出；这一版最后被丢掉的话由
 		// rollbackTranscriptTurn 撤回。
-		silentTurn := resp.Silent || (!isChatGatewayTruncatedMarkupOnly(resp.Text) && chatGatewayNormalizeReply(resp.Text) == "")
-		silentWithoutDelivery := silentTurn && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
-		if reply := chatGatewayNormalizeReply(resp.Text); !silentWithoutDelivery && reply != "" {
-			transcript.turn.setReply(reply)
+		silentWithoutDelivery := resp.Silent && len(resp.FinalizeFiles) == 0 && len(resp.FinalizeFields) == 0
+		if !silentWithoutDelivery && resp.Text != "" {
+			transcript.turn.setReply(resp.Text)
 			r.transcriptTurns.putUndoable(transcriptUndoFromContext(ctx), transcriptKey, transcript.generation, transcript.turn)
 		}
 	}
@@ -5110,14 +5113,8 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		return "", silent
 	}
 	text := resp.Text
-	if gatewayMode {
-		if isChatGatewayTruncatedMarkupOnly(text) {
-			return "", fmt.Errorf("chat gateway model returned truncated markup: %q", strings.TrimSpace(text))
-		}
-		text = chatGatewayNormalizeReply(text)
-		if text == "" {
-			return "", newModelSilentFinishError("极简聊天回复正文为空")
-		}
+	if gatewayMode && text == "" {
+		return "", newModelSilentFinishError("极简聊天回复正文为空")
 	}
 	if subtaskAgentRawResult(ctx) {
 		return text, nil
@@ -7259,7 +7256,7 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	text := r.canonicalizeMentions(event, msg.Text)
 	text = dropResidualDianaReplyMarkers(text)
 	text = stripLeakedControlMarkers(text)
-	text = r.cleanOutgoingStickers(event, text)
+	text = r.cleanOutgoingExpressions(event, text)
 	if text == msg.Text {
 		return msg
 	}

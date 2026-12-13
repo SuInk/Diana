@@ -18,7 +18,9 @@ import (
 var (
 	chatGatewayMessageTagPattern = regexp.MustCompile(`(?is)<message\b[^>]*>(.*?)</message>`)
 	// chatluna 的引用写法：<message quote="MSG_ID">正文</message>，引号可单可双。
-	chatGatewayMessageQuotePattern   = regexp.MustCompile(`(?i)<message\s+quote\s*=\s*["']([^"'\s<>]{1,200})["']\s*>`)
+	chatGatewayMessageQuotePattern = regexp.MustCompile(chatGatewayCodePattern + `(?i)<message\s+quote\s*=\s*["']([^"'\s<>]{1,200})["']\s*>`)
+	// k3 会把引用写成 <quote id="…">正文</quote>，也会给自闭合引用补上结束标签。
+	chatGatewayQuoteResiduePattern   = regexp.MustCompile(chatGatewayCodePattern + `(?i)<\s*/\s*(?:diana-)?(?:quote|reply)\s*>|<(?:diana-)?(?:quote|reply)\s*/>`)
 	chatGatewaySendTagPattern        = regexp.MustCompile(`(?is)<send\b[^>]*>(.*?)</send>`)
 	chatGatewayStrayEnvelopeTagRegex = regexp.MustCompile(`(?is)</?(?:send|message)(?:\s+[^>]*)?>`)
 	// 模型偶尔在 <silent/> 后面补一句给自己的理由（生产 2026-12-06：「<silent/>图还在画，
@@ -366,6 +368,18 @@ func isChatGatewayTruncatedMarkupOnly(text string) bool {
 	return chatGatewayTruncatedTagPattern.MatchString(trimmed)
 }
 
+func stripQuoteResidue(text string) string {
+	if !strings.Contains(text, "<") {
+		return text
+	}
+	return chatGatewayQuoteResiduePattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		return ""
+	})
+}
+
 // chatGatewayNormalizeReply 将极简聊天模式下模型输出的 <reply id="..."/>、
 // <message>...</message>（及误用旧协议产出的 <send>...</send> / 残留闭合标签）
 // 或普通非代码块文本中的空行分段转换为 Diana 统一的多气泡与引用投递标记；普通单段文本原样保留。
@@ -374,9 +388,13 @@ func chatGatewayNormalizeReply(text string) string {
 	if trimmed == "" || isChatGatewayTruncatedMarkupOnly(trimmed) {
 		return ""
 	}
-	trimmed = strings.TrimSpace(collapseCJKLatinSpaces(normalizeDianaMarkup(trimmed)))
+	trimmed = stripQuoteResidue(normalizeDianaMarkup(trimmed))
+	trimmed = strings.TrimSpace(collapseCJKLatinSpaces(trimmed))
 	// <message quote="ID"> 的引用挪进气泡开头，成为内部引用标记，后面按普通气泡拆。
 	trimmed = chatGatewayMessageQuotePattern.ReplaceAllStringFunc(trimmed, func(tag string) string {
+		if isMentionCodeSpan(tag) {
+			return tag
+		}
 		return "<message>" + replyMarkerFor(chatGatewayMessageQuotePattern.FindStringSubmatch(tag)[1])
 	})
 	leadingQuoteID := ""
@@ -441,13 +459,18 @@ func chatGatewayNormalizeReply(text string) string {
 	return cleaned
 }
 
+func cleanChatGatewayHistoryText(text string) string {
+	text, _ = extractChatGatewayReactions(cleanStickerHistory(text), stickerMarkup{})
+	return stripChatGatewayEnvelopeTagsOutsideCode(stripQuoteResidue(text))
+}
+
 // sanitizeChatGatewayHistoryMessages 在极简聊天模式入口自动清洗历史上下文中的三类旧协议残留
 // （stripEmoji 时另把机器人历史发言里的彩色 emoji 抹掉）：
 //  1. 历史发言调用（llm.IsHistoryReplyMessage，即 renderPromptHistoryEvent 为完整模式拼出的
 //     send 工具调用 + 「已发送」工具结果）压平回纯文本 assistant 消息，避免极简模式下主模型
 //     看到满屏不存在的 send 工具调用而模仿手写 <send> 标签或误把发消息塞给别的工具；
 //  2. 历史工具调用换成当前原生写法，已撤权或不再可用的动作连同对应结果去掉；
-//  3. 机器人历史回复正文中误发残留的 <send> / </send> / <message> / </message> 标签，避免 few-shot 滚雪球。
+//  3. 清掉机器人历史正文里的信封、引用尾标签和表情回应残片，免得模型照抄。
 //
 // 保留代码块与行内代码中的字面示例，并传递被跳过消息上的 CacheBreakpoint。
 func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.ToolRegistry, stripEmoji bool) []llm.Message {
@@ -477,7 +500,7 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.
 				msg.Content = strings.TrimRight(msg.Content, "\n") + "\n" + text
 			}
 			if strings.ContainsAny(msg.Content, "<>") {
-				msg.Content = strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(cleanStickerHistory(msg.Content)))
+				msg.Content = strings.TrimSpace(cleanChatGatewayHistoryText(msg.Content))
 			}
 			if stripEmoji && msg.Role == llm.RoleAssistant {
 				msg.Content = stripColorEmoji(msg.Content)
@@ -518,7 +541,7 @@ func sanitizeChatGatewayHistoryMessages(messages []llm.Message, registry *agent.
 			}
 		}
 		if msg.Role == llm.RoleAssistant && strings.ContainsAny(msg.Content, "<>") {
-			cleaned := strings.TrimSpace(stripChatGatewayEnvelopeTagsOutsideCode(cleanStickerHistory(msg.Content)))
+			cleaned := strings.TrimSpace(cleanChatGatewayHistoryText(msg.Content))
 			if cleaned != msg.Content {
 				msg.Content = cleaned
 				changed = true

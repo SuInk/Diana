@@ -25,17 +25,6 @@ Ein selbstgehosteter Single-Binary-KI-Agent — erkennt in Gruppenchats von selb
 
 <img src="./docs/assets/diana-webui-overview-green.jpg" alt="Diana-Konsolenübersicht: Kanalstatus, Nachrichtenstatistiken, Systemressourcen und Live-Ereignisstrom" width="100%" />
 
-## Warum Diana
-
-Die meisten selbstgehosteten Chatbots landen in einem von zwei Extremen: entweder ein Spielzeug, das ohne `@`-Erwähnung stumm bleibt (oder bei proaktiven Antworten sofort spammt), oder ein Geflecht aus Python-/Node-Umgebungen und YAML-Dateien, das irgendwann einfach nicht mehr antwortet — ohne jede Erklärung.
-
-Diana vereint natürliche Gesprächspräsenz und echte Agenten-Fähigkeiten in einer einzigen Go-Binärdatei: Auf der einen Seite angebunden an gängige LLMs (OpenAI-kompatible APIs, Gemini, Anthropic), auf der anderen Seite gleichzeitig in deinen täglichen Messengern aktiv — gesteuert über eine integrierte Web-Konsole.
-
-- **Weiß, wann es reden — und wann es schweigen sollte** — meldet sich in Gruppen ohne `@` im richtigen Moment zu Wort, merkt sich Regeln und Absprachen über geschichtetes Gedächtnis und ein bearbeitbares Notizbuch und verarbeitet Bilder, Videolinks, Musikwünsche und Sticker.
-- **Erledigt echte Arbeit direkt im Chat** — Websuche, Dokumentenanalyse und gerenderte Diagramme sind ab Werk dabei; der integrierte Agent nutzt Skills, MCP, Browser-Tools und delegiert auf Wunsch an lokales Claude Code / Codex.
-- **In 3 Minuten startklar, keine Blackbox** — ein Befehl zur Installation, ausgehende Verbindungen ohne öffentliche IP, Einrichtung im Browser; im Ereigniscenter siehst du bei jeder Nachricht, warum sie beantwortet oder übersprungen wurde und wie viele Token sie gekostet hat.
-- **Deine Daten, klare Sicherheitsgrenzen** — Konfiguration, Gedächtnis und Logs liegen lokal in SQLite ohne Cloud-Abhängigkeit; der **Sicherheitsmodus** sperrt Host-Befehle, Schreibzugriffe und Coding-Agents mit einem Schalter gegen Prompt-Injection.
-
 ## In drei Minuten einsatzbereit
 
 **① Installieren.** Einen Befehl kopieren und ausführen — das Skript lädt die aktuelle stabile Version herunter, prüft SHA-256 und startet Diana:
@@ -191,6 +180,15 @@ PRs sind herzlich willkommen! Details in [CONTRIBUTING.md](./CONTRIBUTING.md) un
 | [Pipeline](https://suink.github.io/Diana/en/pipeline.html) | Flussdiagramme für Trigger, Agent-Läufe, Browser und Prüfung |
 | [Betrieb](https://suink.github.io/Diana/en/operations.html) | Updates, Backups, Fehlerbehebung |
 | [Live-Demo](https://suink.github.io/Diana/demo/) | Die echte Konsole mit Beispieldaten |
+
+## Danksagung
+
+Vielen Dank an die folgenden Open-Source-Projekte.
+
+- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [MaiBot](https://github.com/Mai-with-u/MaiBot)
+- [ChatLuna](https://github.com/ChatLunaLab/chatluna)
+- [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
 
 ## Lizenz
 

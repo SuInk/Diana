@@ -25,17 +25,6 @@ Een zelfgehoste single-binary AI-agent — weet in groepschats vanzelf wanneer m
 
 <img src="./docs/assets/diana-webui-overview-green.jpg" alt="Diana-consoleoverzicht: kanaalstatus, berichtstatistieken, systeembronnen en realtime gebeurtenissen" width="100%" />
 
-## Waarom Diana
-
-De meeste zelfgehoste chatbots belanden in één van twee uitersten: een speeltje dat stil blijft tot je het `@`-vermeldt (of meteen spamt zodra proactieve antwoorden aanstaan), of een wirwar van Python/Node-omgevingen en YAML-bestanden die zonder uitleg stopt met reageren.
-
-Diana combineert natuurlijke gespreksaanwezigheid en volwaardige agent-mogelijkheden in één Go-binary: aan de ene kant gekoppeld aan grote LLM's (OpenAI-compatibele API's, Gemini, Anthropic), aan de andere kant tegelijk actief in je dagelijkse chatapps — met een ingebouwde webconsole voor het volledige beheer.
-
-- **Weet wanneer te praten — en wanneer te zwijgen** — haakt natuurlijk aan in groepsgesprekken zonder `@`, onthoudt groepsafspraken via gelaagd geheugen en een bewerkbaar notitieboek, en verwerkt afbeeldingen, videolinks, muziekverzoeken en stickers.
-- **Verzet echt werk direct vanuit de chat** — webzoekopdrachten, bestandsanalyse en diagramrendering standaard ingebouwd; de agent laadt Skills, MCP en browsertools en kan opdrachten doorgeven aan lokale Claude Code / Codex.
-- **In 3 minuten actief, geen zwarte doos** — installeren met één commando, uitgaande verbindingen zonder publiek IP-adres, instellen via de browser; het gebeurteniscentrum legt bij elk bericht uit waarom het wel of niet beantwoord is en hoeveel tokens het kostte.
-- **Jouw data, heldere beveiligingsgrenzen** — configuratie, geheugen en logs staan lokaal in SQLite zonder cloudafhankelijkheid; de **Veilige modus** schakelt hostcommando's, bestandsschrijving en coding-agents met één klik uit tegen prompt-injectie.
-
 ## Binnen drie minuten aan de slag
 
 **① Installeren.** Voer één commando uit — het script downloadt de nieuwste stabiele versie, controleert SHA-256 en start Diana:
@@ -191,6 +180,15 @@ PR's zijn van harte welkom! Zie [CONTRIBUTING.md](./CONTRIBUTING.md) en [AGENTS.
 | [Pijplijn](https://suink.github.io/Diana/en/pipeline.html) | Stroomschema's voor triggers, agentruns, browser en controle |
 | [Beheer](https://suink.github.io/Diana/en/operations.html) | Updates, back-ups, probleemoplossing |
 | [Live demo](https://suink.github.io/Diana/demo/) | De echte console met voorbeelddata |
+
+## Dankwoord
+
+Met dank aan de volgende opensourceprojecten.
+
+- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [MaiBot](https://github.com/Mai-with-u/MaiBot)
+- [ChatLuna](https://github.com/ChatLunaLab/chatluna)
+- [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
 
 ## Licentie
 

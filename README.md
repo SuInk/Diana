@@ -26,17 +26,6 @@
 
 <img src="./docs/assets/diana-webui-overview-green.jpg" alt="Diana 控制台总览：通道状态、消息统计、系统资源与实时事件流" width="100%" />
 
-## 为什么是 Diana
-
-市面上的聊天机器人通常只有两个极端：要么不 `@` 就装死、一开主动回复又疯狂刷屏尬聊；要么得配一整套 Python / Node 环境、写满 YAML、坏了还查不出为什么不回。
-
-Diana 把「群聊活人感」和「真能干活的 Agent」塞进一个 Go 单二进制里：一头接主流大模型（OpenAI 兼容接口、Gemini、Anthropic 都行），另一头同时连上你常用的聊天软件，中间自带网页控制台管好一切。
-
-- **像真人一样知进退** —— 群里不用 `@` 也能判断什么时候该插话、什么时候该安静；分层记忆加笔记本记住群里的约定，还会看图、解析视频链接、点歌、发表情包。
-- **聊着聊着就把活干了** —— 联网搜索、文件解析、渲染图表都是开箱即用；内置 Agent 支持 Skills、MCP 和浏览器，甚至能直接给本机 Claude Code / Codex 派编码任务。
-- **装完就能用，坏了查得清** —— 一条命令启动，家庭内网免公网直连，配置全在浏览器点选；每条消息为什么回、为什么没回、调了哪个模型、花了多少 token，事件中心都有完整记录。
-- **数据在手里，权限守边界** —— 配置、记忆、日志全部存在本机 SQLite，没有云端依赖；内置**安全模式**可一键隔离本机命令、写文件与编码代理，放进群聊也不怕提示词注入。
-
 ## 三分钟跑起来
 
 **① 安装。** 复制一条命令运行，脚本会自动下载、校验并启动：
@@ -229,6 +218,15 @@ go test ./...   # 后端测试
 | [插件与订阅](docs/plugin-sharing.md) | 全局共享配置、旧配置迁移与跨机器人多目标通知 |
 | [运维](https://suink.github.io/Diana/operations.html) | 更新回滚、日志备份、故障排查 |
 | [在线演示](https://suink.github.io/Diana/demo/) | 真实控制台 + 模拟数据，随便点 |
+
+## 致谢
+
+感谢以下开源项目。
+
+- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [MaiBot](https://github.com/Mai-with-u/MaiBot)
+- [ChatLuna](https://github.com/ChatLunaLab/chatluna)
+- [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
 
 ## 许可证
 

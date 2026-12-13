@@ -1,6 +1,6 @@
 # 说话与收尾（send）
 
-内置 Agent 的说话出口统一为 `send`：
+主聊天支持直接回复纯文本，也能通过 `send` 发送消息、文件或表情。
 - **单独只调 `send`**：立即发出并结束本轮（all-terminate 规则），保持纯聊天一轮只说一次，不拆句刷屏。
 - **同一步 `send` + 其他工具并发调用，或在 `codemode` 脚本内 `await tools.send({...})`**：在执行其他工具前（或脚本执行中途）立即发出文字、贴表情或贴纸，但**不结束本轮**，适合耗时检索/沙箱操作前先给群友一句进展或贴一个 `👀`；单轮中途发送上限 6 次。
 
@@ -9,14 +9,16 @@
 - 模型说话只有一个工具 `send`（原来的 `say` 和 `agent_finalize` 合并而来）。一步里只调 `send` 就是本轮的回复，本轮结束；一步里调几次 `send` 各成一条消息。
 - 填 `silent=true`、`text` 留空就是这一轮不说话，`silent_reason` 写一句原因（只进日志）；只留空 `text` 没填 `silent` 的先退回一次，再空也按不说话处理（若填了 `sticker`/`reaction` 这类 `Delivers=true` 字段则直接投递）。
 - 主回复开启 `MidTurnSend` 后，同一步 `send` 与其他工具并存或 `codemode` 脚本内调用 `tools.send` 会立即中途发出并继续执行；未开启 `MidTurnSend` 的调用方（如后台子任务、管理会话）仍拒绝混合步 `send` 并提示「看过结果后再 send」。
-- 工具调用旁边写的正文不会发出，要说的话都写进 `send`。
+- 主聊天在调用工具的同一步写了正文时，会先发这段进展。同一步已经调用 `send` 时只发 `send` 里的内容。
+- 进展和定稿共用引用、分条和表情解析。引用写成 `<quote id="42">正文</quote>` 时保留正文和引用目标，末尾多写的 `</quote>` 会被清掉。支持贴表情的会话按原有权限和频率限制处理 `<react emoji="ID"/>`，其他会话只保留正文。代码示例里的标签不触发动作。
+- 中途消息里的内联表情包只认本轮展示过的短 ID。关键词选图留到定稿，显式 `send` 字段优先。
 - 照老历史发来的原生 `agent_finalize`、`say` 调用按 `send` 处理，老收尾的 `silent=true` 照样是不说话。
 
 ## 收尾与单次调用
 
 - 模型只调 `send` 时直接作为本轮终结步骤收尾，不再额外发起一次全量草稿「说了却没做」复核（先前每次纯聊天收尾都要多花一次主模型调用，线上 81.8% 返回空结果、仅 2.7% 命中且存在误打回，徒增中位约 3 秒、均值 5 秒以上的回复延迟）。
-- 模型写纯文本时照旧先退回一次「只有 send 会发」（`agent.Config.PlainTextNotSent`）；第二次还是纯文本就当作 `send` 直接收尾。
-- 仅当本轮实际调用过联网检索/网页读取时，才会运行联网细节复核（`agent.Config.ResearchDetailReview`，见 `model/agent/research_review.go`），纯聊天零额外模型调用。
+- 主聊天可以直接用纯文本收尾。仅启用 `PlainTextNotSent` 的其他调用方会先退回一次「只有 send 会发」（`agent.Config.PlainTextNotSent`）；第二次还是纯文本就当作 `send` 直接收尾。
+- 主聊天关闭联网细节复核。其他启用复核的调用方仅在实际调用过联网检索/网页读取时运行复核（`agent.Config.ResearchDetailReview`，见 `model/agent/research_review.go`），纯聊天零额外模型调用。
 
 ## 为什么
 

@@ -25,17 +25,6 @@ Un agent IA auto-hébergé en un seul binaire — il sait quand intervenir dans 
 
 <img src="./docs/assets/diana-webui-overview-green.jpg" alt="Aperçu de la console Diana : état des canaux, statistiques de messages, ressources système et flux d'événements en direct" width="100%" />
 
-## Pourquoi Diana
-
-La plupart des bots de chat auto-hébergés tombent dans deux extrêmes : soit un gadget muet tant qu'on ne le mentionne pas (ou qui spamme dès qu'on active les réponses proactives), soit un empilement d'environnements Python/Node et de fichiers YAML qui cesse de répondre sans aucune explication.
-
-Diana réunit une vraie présence conversationnelle et de solides capacités d'agent dans un unique binaire Go — connecté d'un côté aux principaux LLM (API compatibles OpenAI, Gemini, Anthropic), de l'autre à vos messageries quotidiennes, avec une console web intégrée pour tout piloter.
-
-- **Sait quand parler — et quand se taire** — intervient naturellement dans les groupes sans `@`, retient les habitudes et accords grâce à une mémoire par couches et un carnet modifiable, et gère images, liens vidéo, musique et stickers.
-- **Accomplit de vraies tâches depuis le chat** — recherche web, analyse de documents et rendu de diagrammes intégrés ; boucle d'agent avec Skills, MCP, navigateur et délégation vers Claude Code / Codex en local.
-- **Opérationnel en 3 minutes, zéro boîte noire** — installation en une commande, connexions sortantes sans IP publique, configuration depuis le navigateur et centre d'événements expliquant pourquoi chaque message a reçu (ou non) une réponse et combien de tokens il a coûté.
-- **Vos données, des limites de sécurité claires** — configuration, mémoire et journaux restent dans un SQLite local sans cloud ; le **Mode sécurisé** isole en un clic les commandes système, l'écriture de fichiers et les agents de code contre l'injection de prompts.
-
 ## Démarrer en trois minutes
 
 **① Installer.** Copiez une commande ; le script télécharge, vérifie le SHA-256 et démarre Diana :
@@ -191,6 +180,15 @@ Les PR sont les bienvenues ! Consultez [CONTRIBUTING.md](./CONTRIBUTING.md) et [
 | [Pipeline](https://suink.github.io/Diana/en/pipeline.html) | Diagrammes des déclencheurs, exécution d'agent, navigateur et revue |
 | [Exploitation](https://suink.github.io/Diana/en/operations.html) | Mises à jour, sauvegardes, dépannage |
 | [Démo en ligne](https://suink.github.io/Diana/demo/) | La vraie console avec des données simulées |
+
+## Remerciements
+
+Merci aux projets open source suivants.
+
+- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [MaiBot](https://github.com/Mai-with-u/MaiBot)
+- [ChatLuna](https://github.com/ChatLunaLab/chatluna)
+- [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
 
 ## Licence
 

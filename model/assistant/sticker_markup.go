@@ -171,12 +171,13 @@ func (m stickerMarkup) warnIfMalformed() {
 	}
 }
 
-func (r *Runtime) cleanOutgoingStickers(event MessageEvent, text string) string {
+func (r *Runtime) cleanOutgoingExpressions(event MessageEvent, text string) string {
 	var shown map[string]bool
 	if strings.Contains(strings.ToLower(text), stickerShortIDPrefix) {
 		shown = stickerShortIDs(r.catalogStickerHashes(event))
 	}
 	clean, found := parseStickerMarkup(text, shown)
 	found.warnIfMalformed()
-	return clean
+	clean, _ = extractChatGatewayReactions(clean, found)
+	return stripQuoteResidue(clean)
 }

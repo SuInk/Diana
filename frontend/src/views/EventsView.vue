@@ -3,8 +3,36 @@
 
 <template>
   <div>
+    <ObservationLab v-if="observing && (!observedID || observedEvent)" :key="observedID || botScope"
+      :event="observedEvent" :task-id="observedTaskID" :trace="observedTrace?.data" :loading="observedTrace?.loading"
+      :error="observedTrace?.error" :reason="traceReason" @close="closeObservation" @retry="fetchTrace(observedID)">
+      <div v-if="observedTask" class="observation-summary">
+        <div class="event-actions">
+          <span class="badge" :class="subtaskClass(observedTask)">{{ subtaskPhaseLabel(observedTask) }}</span>
+          <strong>{{ observedTask.name || observedTask.kind }}</strong>
+          <span class="muted">{{ subtaskDuration(observedTask) }}</span>
+        </div>
+        <p v-if="observedTask.error || observedTask.detail">{{ observedTask.error || observedTask.detail }}</p>
+      </div>
+      <div v-else-if="observedEvent" class="observation-summary">
+        <div class="event-actions">
+          <span class="badge" :class="decisionClass(observedEvent)">{{ decisionLabel(observedEvent) }}</span>
+          <strong>{{ senderDisplayName(observedEvent) }}</strong>
+          <span v-if="observedEvent.duration_ms" class="muted">总耗时 {{ formatDuration(observedEvent.duration_ms) }}</span>
+          <span v-else class="muted">{{ pendingElapsedText(observedEvent) }}</span>
+          <span v-if="observedEvent.total_tokens" class="muted">{{ formatNumber(observedEvent.total_tokens) }} tokens</span>
+        </div>
+        <p>{{ displayMessageText(observedEvent.text) || "无文字内容" }}</p>
+        <p class="muted">{{ observedEvent.reason || fallbackDecisionReason(observedEvent) }}</p>
+        <p v-if="observedEvent.reply || observedEvent.handled || observedEvent.decision === 'replied'" class="observed-reply">{{ replyResultText(observedEvent) }}</p>
+        <span v-if="observedEvent.delivery_stage" class="muted">{{ deliveryLabel(observedEvent) }}</span>
+        <span v-if="observedEvent.error && observedEvent.reason && !observedEvent.reason.includes(observedEvent.error)" class="event-error">{{ observedEvent.error }}</span>
+        <span v-if="observedEvent.delivery_error" class="event-error">{{ observedEvent.delivery_error }}</span>
+      </div>
+    </ObservationLab>
     <!-- 刷新放最右，跟其他记录页的刷新同一个位置。刷新和回补是整页的动作，不是筛选条件：teleport 到页头那排标签的右边去。 -->
     <Teleport v-if="actionsHost" :to="actionsHost">
+      <button class="btn" type="button" @click="observe()">模拟</button>
       <!-- 回补原来在机器人配置的页头。但发现「有消息漏了」是在这一页：翻记录时
            看见某段时间一条都没有，手要伸的地方就该在手边，而不是跳去配置页。 -->
       <button
@@ -329,65 +357,21 @@
                     <span class="muted mono">{{ task.task_id }}</span>
                     <p v-if="task.error" class="event-error">{{ task.error }}</p>
                     <p v-else-if="task.detail" class="muted">{{ task.detail }}</p>
-                    <div v-if="task.kind === 'subtask' || task.kind === 'image'" class="subtask-debug-action">
-                      <button class="btn event-debug-toggle" type="button" :disabled="traceLoading[event.id]" :aria-expanded="!!subtaskTraceOpen[task.task_id]" @click="toggleSubtaskTrace(event, task)">
-                        <span>调试信息</span>
-                        <LoaderCircle v-if="traceLoading[event.id]" :size="14" class="spin" aria-hidden="true" />
-                        <ChevronDown v-else :size="14" :class="{ 'trace-chevron-open': subtaskTraceOpen[task.task_id] }" aria-hidden="true" />
-
-                      </button>
-                    </div>
-                    <div v-if="subtaskTraceOpen[task.task_id]" class="debug-trace-panel subtask-debug-panel">
-                      <div v-if="traceLoading[event.id]" class="debug-trace-empty muted">正在读取调试记录</div>
-                      <div v-else-if="!subtaskTraceSteps(event.id, task.task_id).length" class="debug-trace-empty muted">{{ subtaskTraceEmptyMessage(event, task) }}</div>
-                  <ol v-else class="debug-trace-list">
-                    <li v-for="(step, index) in visibleTraceSteps(subtaskTraceSteps(event.id, task.task_id))" :key="step.id" class="debug-trace-step">
-                      <div class="debug-step-header">
-                        <span class="debug-step-index mono">{{ index + 1 }}</span>
-                        <strong>{{ tracePhaseLabel(step) }}</strong>
-                        <span class="muted mono">{{ formatClock(step.created_at) }}</span>
-                        <span v-if="traceDuration(step)" class="muted">{{ traceDuration(step) }}</span>
+                    <template v-if="task.kind === 'subtask' || task.kind === 'image'">
+                      <div class="event-actions subtask-actions">
+                        <button class="btn event-action" type="button" @click="observe(event, task)">
+                          <Activity :size="14" aria-hidden="true" />观测子任务
+                        </button>
+                        <button class="btn event-action event-debug-toggle" type="button"
+                          :aria-expanded="debugOpen(event.id, task.task_id)" @click="toggleDebug(event, task.task_id)">
+                          调试信息<ChevronDown :size="14" aria-hidden="true" />
+                        </button>
                       </div>
-                      <p v-if="traceSummary(step)" class="debug-step-summary">{{ traceSummary(step) }}</p>
-                      <div v-if="step.action === 'cross_group_context' && traceJSON(step, 'selected_messages')" class="debug-payload">
-                        <span>补入历史的消息</span>
-                        <pre>{{ traceJSON(step, "selected_messages") }}</pre>
-                      </div>
-                      <div v-if="traceJSON(step, 'request')" class="debug-payload">
-                        <span>模型请求上下文</span>
-                        <pre>{{ traceJSON(step, "request") }}</pre>
-                      </div>
-                      <div v-if="traceJSON(step, 'response')" class="debug-payload">
-                        <span>模型响应</span>
-                        <pre>{{ traceJSON(step, "response") }}</pre>
-                      </div>
-                      <details v-if="traceToolNames(step).length" class="debug-payload debug-tools">
-                        <summary>可用工具 {{ traceToolNames(step).length }} 个</summary>
-                        <p class="mono">{{ traceToolNames(step).join("、") }}</p>
-                      </details>
-                      <div v-if="traceText(step, 'notice')" class="debug-payload">
-                        <span>{{ traceMetadata(step).notice_sent ? "发进聊天的提示" : "未发出的提示" }}</span>
-                        <pre>{{ traceText(step, "notice") }}</pre>
-                      </div>
-                      <div v-if="traceSearchAPIs(step)" class="debug-payload">
-                        <span>搜索 API</span>
-                        <pre>{{ traceSearchAPIs(step) }}</pre>
-                      </div>
-                      <div v-if="traceJSON(step, 'tool_input')" class="debug-payload">
-                        <span>工具参数</span>
-                        <pre>{{ traceJSON(step, "tool_input") }}</pre>
-                      </div>
-                      <div v-if="traceText(step, 'tool_output')" class="debug-payload">
-                        <span>工具结果</span>
-                        <pre>{{ traceText(step, "tool_output") }}</pre>
-                      </div>
-                      <div v-if="traceText(step, 'error')" class="debug-payload err">
-                        <span>错误</span>
-                        <pre>{{ traceText(step, "error") }}</pre>
-                      </div>
-                    </li>
-                  </ol>
-                    </div>
+                      <EventDebugTrace v-if="debugOpen(event.id, task.task_id)" class="subtask-debug-panel"
+                        :trace="traces.get(event.id)?.data" :loading="traces.get(event.id)?.loading" :task-id="task.task_id"
+                        :error="traces.get(event.id)?.error" :reason="subtaskTraceEmptyMessage(event.id, task)"
+                        @retry="fetchTrace(event.id)" />
+                    </template>
                   </li>
                 </ul>
               </div>
@@ -419,135 +403,29 @@
                 </span>
               </div>
 
-              <div v-if="!isNoticeEvent(event)" class="event-debug-trace">
-                <button
-                  v-if="event.decision === 'error' && stream.status?.running"
-                  class="btn event-retry"
-                  type="button"
-                  :disabled="retrying[event.id]"
-                  title="把这条消息重新处理一遍"
-                  @click="retryEvent(event)"
-                >
-                  <LoaderCircle v-if="retrying[event.id]" :size="14" class="spin" aria-hidden="true" />
-                  <RotateCcw v-else :size="14" aria-hidden="true" />
-                  重试
-                </button>
-                <button class="btn event-debug-toggle" type="button" :disabled="traceLoading[event.id]" :aria-expanded="!!traceOpen[event.id]" @click="toggleTrace(event)">
-                  <span>调试信息</span>
-                  <LoaderCircle v-if="traceLoading[event.id]" :size="14" class="spin" aria-hidden="true" />
-                  <ChevronDown v-else :size="14" :class="{ 'trace-chevron-open': traceOpen[event.id] }" aria-hidden="true" />
-
-                </button>
-
-                <div v-if="traceOpen[event.id]" class="debug-trace-panel">
-                  <section v-if="event.memories?.length" class="event-memories" aria-label="本轮调用的长期记忆">
-                    <button
-                      class="event-memory-toggle"
-                      type="button"
-                      :aria-expanded="memoriesOpen[event.id] ? 'true' : 'false'"
-                      @click="toggleMemories(event.id)"
-                    >
-                      <ChevronDown :size="13" :class="{ 'trace-chevron-open': memoriesOpen[event.id] }" aria-hidden="true" />
-                      本轮调用的长期记忆（{{ event.memories.length }}）
-                      <span v-if="!memoriesOpen[event.id]" class="event-memory-peek muted">{{ memoryPeek(event.memories) }}</span>
-                    </button>
-                    <div v-if="memoriesOpen[event.id]" class="event-memory-list">
-                      <article v-for="memory in event.memories" :key="memory.id || `${memory.kind}:${memory.content}`" class="event-memory-item">
-                        <div class="event-memory-head">
-                          <span class="badge">{{ memoryKindLabel(memory.kind) }}</span>
-                          <strong>{{ memory.topic || memory.entity || "未命名记忆" }}</strong>
-                          <span v-if="memory.sensitive" class="badge warn">敏感</span>
-                        </div>
-                        <p>{{ memory.content }}</p>
-                        <div class="event-memory-meta muted mono">
-                          <span v-if="memory.source_type">来源 {{ memory.source_type }}</span>
-                          <span v-if="memory.visibility">可见性 {{ memory.visibility }}</span>
-                          <span v-if="memory.source_group_id" :title="memory.source_group_id">来源群 {{ compactID(memory.source_group_id) }}</span>
-                          <span v-if="memory.confidence">置信度 {{ formatMemoryScore(memory.confidence) }}</span>
-                          <span v-if="memory.retrieval_score">召回分 {{ memory.retrieval_score.toFixed(3) }}</span>
-                        </div>
-                      </article>
-                    </div>
-                  </section>
-
-                  <section v-if="event.temporary_memories?.length" class="event-memories temporary" aria-label="本轮调用的临时记忆">
-                    <button
-                      class="event-memory-toggle"
-                      type="button"
-                      :aria-expanded="temporaryMemoriesOpen[event.id] ? 'true' : 'false'"
-                      @click="toggleTemporaryMemories(event.id)"
-                    >
-                      <ChevronDown :size="13" :class="{ 'trace-chevron-open': temporaryMemoriesOpen[event.id] }" aria-hidden="true" />
-                      本轮调用的临时记忆（{{ event.temporary_memories.length }}）
-                    </button>
-                    <div v-if="temporaryMemoriesOpen[event.id]" class="event-memory-list">
-                      <article v-for="memory in event.temporary_memories" :key="memory.id || `${memory.kind}:${memory.task_kind || memory.topic || ''}`" class="event-memory-item">
-                        <div class="event-memory-head">
-                          <span class="badge">{{ temporaryMemoryKindLabel(memory.kind) }}</span>
-                          <span v-if="memory.scope" class="badge">{{ memory.scope === "session" ? "会话共享" : "用户私有" }}</span>
-                          <strong>{{ memory.task_kind || memory.topic || "当前会话状态" }}</strong>
-                          <span v-if="memory.version" class="badge">v{{ memory.version }}</span>
-                        </div>
-                        <pre>{{ temporaryMemoryContent(memory.content) }}</pre>
-                        <div class="event-memory-meta muted mono">
-                          <span v-if="memory.expires_at">到期 {{ formatDate(memory.expires_at) }}</span>
-                          <span v-if="memory.source_message_id" :title="memory.source_message_id">来源消息 {{ compactID(memory.source_message_id) }}</span>
-                        </div>
-                      </article>
-                    </div>
-                  </section>
-                  <div v-if="traceLoading[event.id]" class="debug-trace-empty muted">正在读取调试记录</div>
-                  <div v-else-if="(traceSteps[event.id]?.length ?? 0) === 0" class="debug-trace-empty muted">
-                    {{ traceEmptyReason[event.id] || "这条事件没有调试记录。" }}
-                  </div>
-                  <ol v-else class="debug-trace-list">
-                    <li v-for="(step, index) in visibleTraceSteps(traceSteps[event.id] ?? [])" :key="step.id" class="debug-trace-step">
-                      <div class="debug-step-header">
-                        <span class="debug-step-index mono">{{ index + 1 }}</span>
-                        <strong>{{ tracePhaseLabel(step) }}</strong>
-                        <span class="muted mono">{{ formatClock(step.created_at) }}</span>
-                        <span v-if="traceDuration(step)" class="muted">{{ traceDuration(step) }}</span>
-                      </div>
-                      <p v-if="traceSummary(step)" class="debug-step-summary">{{ traceSummary(step) }}</p>
-                      <div v-if="step.action === 'cross_group_context' && traceJSON(step, 'selected_messages')" class="debug-payload">
-                        <span>补入历史的消息</span>
-                        <pre>{{ traceJSON(step, "selected_messages") }}</pre>
-                      </div>
-                      <div v-if="traceJSON(step, 'request')" class="debug-payload">
-                        <span>模型请求上下文</span>
-                        <pre>{{ traceJSON(step, "request") }}</pre>
-                      </div>
-                      <div v-if="traceJSON(step, 'response')" class="debug-payload">
-                        <span>模型响应</span>
-                        <pre>{{ traceJSON(step, "response") }}</pre>
-                      </div>
-                      <details v-if="traceToolNames(step).length" class="debug-payload debug-tools">
-                        <summary>可用工具 {{ traceToolNames(step).length }} 个</summary>
-                        <p class="mono">{{ traceToolNames(step).join("、") }}</p>
-                      </details>
-                      <div v-if="traceText(step, 'notice')" class="debug-payload">
-                        <span>{{ traceMetadata(step).notice_sent ? "发进聊天的提示" : "未发出的提示" }}</span>
-                        <pre>{{ traceText(step, "notice") }}</pre>
-                      </div>
-                      <div v-if="traceSearchAPIs(step)" class="debug-payload">
-                        <span>搜索 API</span>
-                        <pre>{{ traceSearchAPIs(step) }}</pre>
-                      </div>
-                      <div v-if="traceJSON(step, 'tool_input')" class="debug-payload">
-                        <span>工具参数</span>
-                        <pre>{{ traceJSON(step, "tool_input") }}</pre>
-                      </div>
-                      <div v-if="traceText(step, 'tool_output')" class="debug-payload">
-                        <span>工具结果</span>
-                        <pre>{{ traceText(step, "tool_output") }}</pre>
-                      </div>
-                      <div v-if="traceText(step, 'error')" class="debug-payload err">
-                        <span>错误</span>
-                        <pre>{{ traceText(step, "error") }}</pre>
-                      </div>
-                    </li>
-                  </ol>
+              <div v-if="!isNoticeEvent(event)" class="event-controls">
+                <div class="event-actions">
+                  <button
+                    v-if="event.decision === 'error' && stream.status?.running"
+                    class="btn event-action"
+                    type="button"
+                    :disabled="retrying[event.id]"
+                    title="把这条消息重新处理一遍"
+                    @click="retryEvent(event)"
+                  >
+                    <LoaderCircle v-if="retrying[event.id]" :size="14" class="spin" aria-hidden="true" />
+                    <RotateCcw v-else :size="14" aria-hidden="true" />
+                    重试
+                  </button>
+                  <button class="btn event-action" type="button" @click="observe(event)"><Activity :size="14" aria-hidden="true" />观测</button>
+                  <button class="btn event-action event-debug-toggle" type="button"
+                    :aria-expanded="debugOpen(event.id)" @click="toggleDebug(event)">
+                    调试信息<ChevronDown :size="14" aria-hidden="true" />
+                  </button>
                 </div>
+                <EventDebugTrace v-if="debugOpen(event.id)" :trace="traces.get(event.id)?.data"
+                  :loading="traces.get(event.id)?.loading" :error="traces.get(event.id)?.error"
+                  :reason="traces.get(event.id)?.data?.empty_reason" @retry="fetchTrace(event.id)" />
               </div>
             </div>
             </article>
@@ -576,7 +454,7 @@
               </div>
               <div v-if="n % 2" class="event-delivery quiet"><SkeletonBlock width="14px" height="14px" /><SkeletonBlock width="100px" height="18px" /></div>
               <div class="event-technical"><SkeletonBlock v-for="item in 3" :key="item" width="120px" height="17px" /></div>
-              <div class="event-debug-trace"><SkeletonBlock width="205px" height="36px" /></div>
+              <div class="event-controls"><SkeletonBlock width="180px" height="32px" /></div>
             </div>
           </article>
         </div>
@@ -716,7 +594,10 @@
 </template>
 
 <script setup lang="ts">
-import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, reactive, ref, watch } from "vue";
+import { simulationPlatform, simulationPlatforms } from "../lib/observation";
+import EventDebugTrace from "../components/EventDebugTrace.vue";
+import ObservationLab from "../components/ObservationLab.vue";
 import { botScope } from "../lib/bot-scope";
 import type { Component } from "vue";
 import {
@@ -748,9 +629,8 @@ import {
   requestBotBackfill,
   retryAssistantEvent,
   retryFailedAssistantEvents,
-  type AppLogEntry,
+  type AssistantEventTraceResponse,
   type AssistantEventDetail,
-  type AssistantEventMemory,
   type AssistantEventRecall,
   type AssistantEventDelivery,
   type AssistantEventSubtask,
@@ -823,6 +703,7 @@ const searchTerm = ref("");
 
 // 换了机器人就重新拉：事件按 profile 在服务端过滤，前端筛没有意义（分页会漏）。
 watch(botScope, () => {
+  closeObservation();
   if (currentView.value === "events") void load(true);
 });
 const events = ref<AssistantEventDetail[]>([]);
@@ -849,41 +730,79 @@ const REACTIVATE_REFRESH_INTERVAL_MS = 30_000;
 const LIVE_EVENT_SYNC_DELAY_MS = 800;
 let lastLoadedAt = 0;
 
-function memoryKindLabel(kind?: string): string {
-  const labels: Record<string, string> = {
-    fact: "事实", preference: "偏好", episode: "情景", instruction: "长期要求",
-    summary: "摘要", thread: "会话状态"
-  };
-  return labels[kind ?? ""] ?? kind ?? "记忆";
+const observing = ref(false);
+const observedID = ref("");
+const observedTaskID = ref("");
+const observedEvent = computed(() => events.value.find(event => event.id === observedID.value));
+const observedTask = computed(() => observedEvent.value?.subtasks?.find(task => task.task_id === observedTaskID.value));
+// 同一事件共用一次读取，原地展开的主消息和子任务各自保留开合状态。
+interface EventTraceState {
+  data?: AssistantEventTraceResponse;
+  loading: boolean;
+  error?: string;
+  request?: symbol;
+  expanded: Set<string>;
+}
+const traces = reactive(new Map<string, EventTraceState>());
+const observedTrace = computed(() => traces.get(observedID.value));
+const traceReason = computed(() => observedTask.value
+  ? subtaskTraceEmptyMessage(observedID.value, observedTask.value)
+  : observedTrace.value?.data?.empty_reason);
+
+function closeObservation() {
+  observing.value = false;
+  observedID.value = "";
+  observedTaskID.value = "";
 }
 
-function temporaryMemoryKindLabel(kind?: string): string {
-  if (kind === "private_thread_state") return "私有任务状态";
-  if (kind === "session_thread") return "会话线程便签";
-  return kind || "临时记忆";
+function observe(event?: AssistantEventDetail, task?: AssistantEventSubtask) {
+  observedID.value = event?.id ?? "";
+  observedTaskID.value = task?.task_id ?? "";
+  observing.value = true;
+  if (event && !observedTrace.value?.request) void fetchTrace(event.id);
 }
 
-function temporaryMemoryContent(content: unknown): string {
-  if (typeof content === "string") return content;
+function traceState(id: string) {
+  if (!traces.has(id)) traces.set(id, { loading: false, expanded: new Set() });
+  return traces.get(id)!;
+}
+
+function debugOpen(id: string, taskID = "") {
+  return traces.get(id)?.expanded.has(taskID) ?? false;
+}
+
+function toggleDebug(event: AssistantEventDetail, taskID = "") {
+  const state = traceState(event.id);
+  if (state.expanded.delete(taskID)) return;
+  state.expanded.add(taskID);
+  if (!state.request && (!state.data || state.error || taskID || isInFlightEvent(event))) void fetchTrace(event.id);
+}
+
+function traceExpanded(event: AssistantEventDetail) {
+  return observedID.value === event.id || !!traces.get(event.id)?.expanded.size;
+}
+
+// 推送刷新时保留已展示的内容，过期的响应不能覆盖后续请求。
+async function fetchTrace(id: string) {
+  if (!id) return;
+  const state = traceState(id);
+  const request = Symbol();
+  state.request = request;
+  state.loading = !state.data;
+  state.error = undefined;
   try {
-    return JSON.stringify(content, null, 2);
-  } catch {
-    return String(content ?? "");
+    const result = await getAssistantEventTrace(id);
+    if (state.request === request) state.data = result;
+  } catch (error) {
+    if (state.request === request) state.error = error instanceof Error ? error.message : "读取调用记录失败";
+  } finally {
+    if (state.request === request) {
+      state.request = undefined;
+      state.loading = false;
+    }
   }
 }
 
-function formatMemoryScore(value: number): string {
-  return `${Math.round(value * 100)}%`;
-}
-// 记忆块默认收起：一条消息动辄召回十来条长期记忆，全展开会把事件本身挤出屏幕。
-const memoriesOpen = ref<Record<string, boolean>>({});
-const temporaryMemoriesOpen = ref<Record<string, boolean>>({});
-const traceOpen = ref<Record<string, boolean>>({});
-const subtaskTraceOpen = ref<Record<string, boolean>>({});
-const traceLoading = ref<Record<string, boolean>>({});
-const traceLoaded = ref<Record<string, boolean>>({});
-const traceSteps = ref<Record<string, AppLogEntry[]>>({});
-const traceEmptyReason = ref<Record<string, string>>({});
 const demoImages = import.meta.env.VITE_DEMO_MODE === "true";
 const failedImages = ref<Record<string, boolean>>({});
 const activeImage = ref<{ url: string; alt: string } | null>(null);
@@ -1034,10 +953,7 @@ function eventCacheHitText(event: AssistantEventDetail): string {
 }
 
 function platformLabel(platform: string): string {
-  if (platform === "telegram") return "Telegram";
-  if (platform === "qq-official") return "QQ 官方";
-  if (["onebot-v11", "onebot", "lagrange", "go-cqhttp"].includes(platform)) return "OneBot v11";
-  return platform;
+  return simulationPlatforms[simulationPlatform(platform)] || platform;
 }
 
 function imageKey(event: AssistantEventDetail, imageIndex: number): string {
@@ -1324,9 +1240,8 @@ async function load(reset: boolean): Promise<void> {
     pendingLiveEvents.value = false;
     summaryResponse.value = null;
     summaryLoading.value = true;
-    traceLoaded.value = {};
-    traceOpen.value = {};
-    subtaskTraceOpen.value = {};
+    if (observedID.value) closeObservation();
+    traces.clear();
   } else {
     loadingMore.value = true;
   }
@@ -1777,14 +1692,14 @@ function subtaskPhaseLabel(task: AssistantEventSubtask): string {
   }
 }
 
-function subtaskTraceEmptyMessage(event: AssistantEventDetail, task: AssistantEventSubtask): string {
+function subtaskTraceEmptyMessage(eventID: string, task: AssistantEventSubtask): string {
   if (task.phase === "queued") {
     return "子任务排队中，开始执行并完成请求后会显示调试记录。";
   }
   if (task.phase === "running") {
     return "子任务正在执行中，等待模型返回后会显示调试记录。";
   }
-  return traceEmptyReason.value[event.id] || "此子任务暂无调试记录。需在任务执行前开启调试记录；旧记录无法补回。";
+  return traces.get(eventID)?.data?.empty_reason || "此子任务暂无调试记录。需在任务执行前开启调试记录；旧记录无法补回。";
 }
 
 function subtaskClass(task: AssistantEventSubtask): string {
@@ -1942,63 +1857,6 @@ function formatDuration(durationMS: number): string {
   return `${(durationMS / 1000).toFixed(1)}s`;
 }
 
-function toggleMemories(eventID: string): void {
-  memoriesOpen.value = { ...memoriesOpen.value, [eventID]: !memoriesOpen.value[eventID] };
-}
-
-function toggleTemporaryMemories(eventID: string): void {
-  temporaryMemoriesOpen.value = { ...temporaryMemoriesOpen.value, [eventID]: !temporaryMemoriesOpen.value[eventID] };
-}
-
-// 收起时给一行提要，让人不展开也知道这轮召回的大致是什么。
-function memoryPeek(memories: AssistantEventMemory[]): string {
-  const titles = memories
-    .map((memory) => (memory.topic || memory.entity || "").trim())
-    .filter((title) => title !== "");
-  if (titles.length === 0) return "";
-  const shown = titles.slice(0, 3).join("、");
-  return titles.length > 3 ? `${shown} 等` : shown;
-}
-
-function subtaskTraceSteps(eventID: string, taskID: string): AppLogEntry[] {
-  return (traceSteps.value[eventID] ?? []).filter((step) => traceMetadata(step).subtask_id === taskID);
-}
-
-async function toggleSubtaskTrace(event: AssistantEventDetail, task: AssistantEventSubtask): Promise<void> {
-  const open = !subtaskTraceOpen.value[task.task_id];
-  subtaskTraceOpen.value = { ...subtaskTraceOpen.value, [task.task_id]: open };
-  if (open) await fetchTrace(event);
-}
-
-async function toggleTrace(event: AssistantEventDetail): Promise<void> {
-  if (traceOpen.value[event.id]) {
-    traceOpen.value = { ...traceOpen.value, [event.id]: false };
-    return;
-  }
-  traceOpen.value = { ...traceOpen.value, [event.id]: true };
-  // 还在处理的消息，调用链每跑一步都在变长，收起再展开得重新读，不能拿第一次的缓存。
-  if (traceLoaded.value[event.id] && event.decision !== "pending" && !isProcessingEvent(event)) return;
-  await fetchTrace(event, !traceLoaded.value[event.id]);
-}
-
-// showLoading 为 false 时不切「正在读取」：处理完自动重读时，已经摊开的调用链原地换内容，不闪一下空白。
-async function fetchTrace(event: AssistantEventDetail, showLoading = true): Promise<void> {
-  if (showLoading) traceLoading.value = { ...traceLoading.value, [event.id]: true };
-  try {
-    const result = await getAssistantEventTrace(event.id);
-    event.memories = result.memories ?? [];
-    event.temporary_memories = result.temporary_memories ?? [];
-    traceSteps.value = { ...traceSteps.value, [event.id]: result.steps ?? [] };
-    traceEmptyReason.value = { ...traceEmptyReason.value, [event.id]: result.empty_reason ?? "" };
-    traceLoaded.value = { ...traceLoaded.value, [event.id]: true };
-  } catch (error) {
-    if (showLoading) traceOpen.value = { ...traceOpen.value, [event.id]: false };
-    toastError(error instanceof Error ? error.message : "调试调用链加载失败");
-  } finally {
-    if (showLoading) traceLoading.value = { ...traceLoading.value, [event.id]: false };
-  }
-}
-
 // 主对话模型已经单独列出来了；只有还用到别的模型、或者同一模型调了多次时才值得再列一遍。
 function eventOtherModelsText(event: AssistantEventDetail): string {
   const models = event.models ?? [];
@@ -2006,204 +1864,6 @@ function eventOtherModelsText(event: AssistantEventDetail): string {
   if (models.length === 0) return "";
   if (models.every((item) => replyModels.includes(item.model) && item.calls === 1)) return "";
   return models.map((item) => (item.calls > 1 ? `${item.model} ×${item.calls}` : item.model)).join("、");
-}
-
-function traceMetadata(step: AppLogEntry): Record<string, unknown> {
-  return step.metadata ?? {};
-}
-
-// 调试记录里有两类条目自己不带新信息，单独占一步只会把列表拉长：
-//
-//   - 「Agent 启动」只有一份可用工具清单（带完整说明，一百来个工具时上万字）。并进它
-//     后面那一步，只列工具名；每个工具的说明在模型请求上下文里本来就有。
-//   - 「工具调用开始」和「工具调用完成」说的是同一次调用，参数两边都记了。有完成记录
-//     时只留完成那一条；还没完成（或中途失败没写完成）的才显示开始。
-//
-// agentStartTools 记下并进来的工具名，按接收它的那一步的 id 取。
-const agentStartTools = new Map<string, string[]>();
-
-function visibleTraceSteps(steps: AppLogEntry[]): AppLogEntry[] {
-  const completed = new Set<string>();
-  for (const step of steps) {
-    const metadata = traceMetadata(step);
-    if (metadata.phase === "agent_tool_completed") completed.add(traceToolCallKey(step));
-  }
-  const out: AppLogEntry[] = [];
-  let pendingStart: AppLogEntry | null = null;
-  for (const step of steps) {
-    const metadata = traceMetadata(step);
-    if (metadata.phase === "agent_started") {
-      // 连着两次启动（重试）时，前一次没有后续可并，照原样留下。
-      if (pendingStart) out.push(pendingStart);
-      pendingStart = step;
-      continue;
-    }
-    if (metadata.phase === "agent_tool_started" && completed.has(traceToolCallKey(step))) continue;
-    if (pendingStart) {
-      agentStartTools.set(step.id, toolNamesOf(traceMetadata(pendingStart).available_tools));
-      pendingStart = null;
-    }
-    out.push(step);
-  }
-  // 启动之后什么都没记下来（刚开始跑，或一启动就断了）：这一条就是全部信息，留着。
-  if (pendingStart) out.push(pendingStart);
-  return out;
-}
-
-function traceToolCallKey(step: AppLogEntry): string {
-  const metadata = traceMetadata(step);
-  return [metadata.subtask_id ?? "", metadata.model_turn ?? "", metadata.tool_call ?? "", metadata.tool ?? ""].join("|");
-}
-
-function toolNamesOf(value: unknown): string[] {
-  if (!Array.isArray(value)) return [];
-  return value
-    .map((item) => (typeof item === "string" ? item : String((item as Record<string, unknown> | null)?.name ?? "")))
-    .filter((name) => name !== "");
-}
-
-// traceToolNames 是这一步要显示的可用工具名：并进来的 Agent 启动清单，或它自己带的。
-function traceToolNames(step: AppLogEntry): string[] {
-  return agentStartTools.get(step.id) ?? toolNamesOf(traceMetadata(step).available_tools);
-}
-
-function tracePhaseLabel(step: AppLogEntry): string {
-  const phase = String(traceMetadata(step).phase ?? "");
-  const labels: Record<string, string> = {
-    model_request: "模型请求",
-    agent_started: "Agent 启动",
-    agent_tool_started: "工具调用（未完成）",
-    agent_tool_completed: "工具调用",
-    agent_protocol_repair: "Agent 协议修正",
-    agent_completed: "Agent 完成",
-    agent_failed: "Agent 失败",
-    image_task_failed: "图片任务失败"
-  };
-  return labels[phase] ?? step.message;
-}
-
-function traceSummary(step: AppLogEntry): string {
-  const metadata = traceMetadata(step);
-  if (step.action === "cross_group_context") {
-    const parts = [String(metadata.search_range ?? "历史检索")];
-    if (metadata.skip_reason) parts.push(String(metadata.skip_reason));
-    parts.push(`文字候选 ${Number(metadata.keyword_candidates ?? 0)}`, `语义候选 ${Number(metadata.semantic_candidates ?? 0)}`, `补入历史 ${Number(metadata.selected ?? 0)}`);
-    if (metadata.keyword_status) parts.push(`文字：${String(metadata.keyword_status)}`);
-    if (metadata.semantic_status) parts.push(`语义：${String(metadata.semantic_status)}`);
-    const dropped = metadata.dropped as Record<string, unknown> | undefined;
-    const labels: Record<string, string> = { same_group: "同群或身份不完整", outbound: "机器人发言", platform: "平台不符", topic: "相关性不足", text: "无可用文本", membership: "成员校验未通过", limit: "条数限制", time: "时间无效" };
-    if (dropped) for (const [key, label] of Object.entries(labels)) {
-      if (Number(dropped[key]) > 0) parts.push(`${label} ${Number(dropped[key])}`);
-    }
-    return parts.join(" · ");
-  }
-  if (metadata.phase === "image_task_failed") {
-    // 原因和建议原文在下面「发进聊天的提示」里，这里只放分类、出处和是否发出。
-    const parts = [`分类：${String(metadata.category ?? "unknown")}`];
-    if (metadata.provider_label) parts.push(String(metadata.provider_label));
-    parts.push(metadata.notice_sent ? "已在聊天里说明" : "未发进聊天");
-    return parts.join(" · ");
-  }
-  const parts: string[] = [];
-  if (metadata.purpose) parts.push(`用途：${String(metadata.purpose)}`);
-  if (metadata.provider) parts.push(`提供商：${String(metadata.provider)}`);
-  if (metadata.model) parts.push(`模型：${String(metadata.model)}`);
-  if (metadata.tool) parts.push(`工具：${String(metadata.tool)}`);
-  const searchAPIs = traceSearchProviders(step)
-    .filter((item) => item.attempts > 0)
-    .map((item) => item.name);
-  if (searchAPIs.length) parts.push(`搜索 API：${searchAPIs.join("、")}`);
-  if (metadata.finish_reason) parts.push(`结束原因：${String(metadata.finish_reason)}`);
-  return parts.join(" · ");
-}
-
-interface TraceSearchProvider {
-  name: string;
-  type: string;
-  status: string;
-  outcome: string;
-  reason: string;
-  attempts: number;
-}
-
-// 联网搜索的工具元数据里记着每个搜索 API 的状态和逐次尝试，见 web_search_observability.go。
-function traceSearchProviders(step: AppLogEntry): TraceSearchProvider[] {
-  const toolMetadata = traceMetadata(step).tool_metadata as Record<string, unknown> | undefined;
-  const providers = toolMetadata?.providers;
-  if (!Array.isArray(providers)) return [];
-  return providers.map((raw) => {
-    const item = (raw ?? {}) as Record<string, unknown>;
-    return {
-      name: String(item.provider ?? "未知"),
-      type: String(item.type ?? ""),
-      status: String(item.status ?? ""),
-      outcome: String(item.outcome ?? ""),
-      reason: String(item.reason ?? ""),
-      attempts: Number(item.attempts ?? 0)
-    };
-  });
-}
-
-const searchStatusLabels: Record<string, string> = {
-  attempted: "已调用",
-  skipped: "跳过",
-  not_executed: "未调用",
-  ok: "成功",
-  success: "成功",
-  no_results: "无结果",
-  insufficient_evidence: "证据不足",
-  provider_error: "接口出错",
-  timeout: "超时",
-  budget_exhausted: "预算用完"
-};
-
-function searchStatusLabel(value: string): string {
-  return searchStatusLabels[value] ?? value;
-}
-
-function traceSearchAPIs(step: AppLogEntry): string {
-  const providers = traceSearchProviders(step);
-  if (!providers.length) return "";
-  const toolMetadata = (traceMetadata(step).tool_metadata ?? {}) as Record<string, unknown>;
-  const attempts = Array.isArray(toolMetadata.attempts) ? (toolMetadata.attempts as Record<string, unknown>[]) : [];
-  const lines = providers.map((provider) => {
-    const parts = [`${provider.name}${provider.type ? `（${provider.type}）` : ""}`, searchStatusLabel(provider.outcome || provider.status)];
-    if (provider.attempts > 0) parts.push(`调用 ${provider.attempts} 次`);
-    const own = attempts.filter((item) => String(item.provider ?? "") === provider.name);
-    const results = own.reduce((sum, item) => sum + Number(item.result_count ?? 0), 0);
-    if (own.length) parts.push(`结果 ${results} 条`);
-    const durations = own.map((item) => Number(item.duration_ms ?? 0)).filter((value) => value > 0);
-    if (durations.length) parts.push(`最长 ${formatDuration(Math.max(...durations))}`);
-    const errors = [...new Set(own.map((item) => String(item.error_code ?? "")).filter(Boolean))];
-    if (errors.length) parts.push(`错误：${errors.map(searchStatusLabel).join("、")}`);
-    if (provider.reason) parts.push(provider.reason);
-    return parts.filter(Boolean).join(" · ");
-  });
-  const summary = [toolMetadata.status, toolMetadata.stop_reason].filter(Boolean).map((value) => searchStatusLabel(String(value)));
-  if (summary.length) lines.push(`整体：${summary.join(" · ")}`);
-  return lines.join("\n");
-}
-
-function traceJSON(step: AppLogEntry, key: string): string {
-  const value = traceMetadata(step)[key];
-  if (value === undefined || value === null) return "";
-  if (Array.isArray(value) && value.length === 0) return "";
-  if (typeof value === "object" && !Array.isArray(value) && Object.keys(value as Record<string, unknown>).length === 0) return "";
-  try {
-    return JSON.stringify(value, null, 2);
-  } catch {
-    return String(value);
-  }
-}
-
-function traceText(step: AppLogEntry, key: string): string {
-  const value = traceMetadata(step)[key];
-  return value === undefined || value === null ? "" : String(value);
-}
-
-function traceDuration(step: AppLogEntry): string {
-  const value = Number(traceMetadata(step).duration_ms ?? 0);
-  return value > 0 ? formatDuration(value) : "";
 }
 
 function showLatestEvents(): void {
@@ -2221,17 +1881,13 @@ function listedEventsFor(ref: LiveEventRef): AssistantEventDetail[] {
   return events.value.filter((event) => isSameLiveEvent(event, ref));
 }
 
-function traceExpanded(event: AssistantEventDetail): boolean {
-  return Boolean(traceOpen.value[event.id] || event.subtasks?.some((task) => subtaskTraceOpen.value[task.task_id]));
-}
-
 const liveSync = createLiveEventSync({
   delayMs: LIVE_EVENT_SYNC_DELAY_MS,
   isListed: (ref) => listedEventsFor(ref).length > 0,
   isExpanded: (ref) => listedEventsFor(ref).some(traceExpanded),
   refresh: (ref) => void refreshListedEvent(ref),
   refreshTrace: (ref) => {
-    for (const event of listedEventsFor(ref)) if (traceExpanded(event)) void fetchTrace(event, false);
+    for (const event of listedEventsFor(ref)) if (traceExpanded(event)) void fetchTrace(event.id);
   },
   checkForNew: () => void checkForNewEvents()
 });
@@ -2253,13 +1909,9 @@ async function refreshListedEvent(ref: LiveEventRef): Promise<void> {
     const index = events.value.findIndex((event) => event.id === item.id);
     if (index < 0) continue;
     updatedAny = true;
-    const previous = events.value[index];
-    events.value[index] = { ...item, memories: item.memories ?? previous.memories, temporary_memories: item.temporary_memories ?? previous.temporary_memories };
-    if (traceExpanded(events.value[index])) {
-      void fetchTrace(events.value[index], false);
-    } else {
-      traceLoaded.value = { ...traceLoaded.value, [item.id]: false };
-    }
+    events.value[index] = item;
+    if (traceExpanded(item)) void fetchTrace(item.id);
+    else traces.delete(item.id);
   }
   if (updatedAny) {
     // 卡片从「等待处理 / 排队等接话判断」落定后，顶部状态计数和 Token 合计同步跟上。
@@ -2380,6 +2032,7 @@ onActivated(() => {
   }
 });
 onDeactivated(() => {
+  closeObservation();
   stopElapsedTimer();
   // Ignore requests started before leaving this cached view.
   loadGeneration++;
@@ -2934,136 +2587,46 @@ onBeforeUnmount(() => {
   font-variant-numeric: tabular-nums;
 }
 
-.event-debug-trace {
+.event-controls {
   margin-top: 4px;
 }
 
-.event-retry {
-  min-height: 34px;
-  margin-right: 8px;
-  font-size: 12px;
+.event-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }
 
-.event-debug-toggle {
+.event-action {
   min-height: 32px;
   padding: 5px 12px;
   font-size: 12.5px;
-  background: var(--surface-2);
+  line-height: 18px;
 }
 
-.event-debug-toggle:focus-visible {
+.event-debug-toggle {
+  background: var(--surface-2);
+}
+.event-debug-toggle svg {
+  transition: transform 160ms ease;
+}
+.event-debug-toggle[aria-expanded="true"] svg {
+  transform: rotate(180deg);
+}
+.subtask-actions, .subtask-debug-panel {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.event-action:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
 }
 
-.event-debug-toggle:disabled {
-  cursor: wait;
-  opacity: 0.65;
-}
-
-.event-debug-toggle svg {
-  width: 15px;
-  height: 15px;
-  flex-shrink: 0;
-  transition: transform 160ms ease;
-}
-
-.trace-chevron-open {
-  transform: rotate(180deg);
-}
-
-.debug-trace-panel {
-  margin-top: 4px;
-}
-
-.debug-trace-empty {
-  padding: 18px 0;
-  font-size: 12px;
-}
-
-.debug-trace-list {
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.debug-trace-step {
-  padding: 16px 0;
-  border-bottom: 1px solid var(--border);
-}
-
-.debug-trace-step:last-child {
-  border-bottom: 0;
-}
-
-.debug-step-header {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  font-size: 12px;
-}
-
-.debug-step-index {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 24px;
-  height: 24px;
-  border: 1px solid var(--border-strong);
-  border-radius: 4px;
-  color: var(--muted);
-}
-
-.debug-step-summary {
-  margin: 8px 0 0 36px;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.debug-payload {
-  margin: 12px 0 0 36px;
-}
-
-.debug-payload > span {
-  display: block;
-  margin-bottom: 6px;
-  color: var(--muted);
-  font-size: 11px;
-}
-
-.debug-payload pre {
-  max-height: 520px;
-  margin: 0;
-  padding: 12px;
-  overflow: auto;
-  border: 1px solid var(--border);
-  border-radius: 4px;
-  background: var(--surface-2);
-  color: var(--text);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.debug-tools > summary {
-  cursor: pointer;
-  color: var(--muted);
-  font-size: 12px;
-}
-
-.debug-tools > p {
-  margin: 6px 0 0;
-  font-size: 12px;
-  line-height: 1.7;
-  word-break: break-all;
-}
-
-.debug-payload.err pre {
-  border-color: color-mix(in srgb, var(--err) 36%, var(--border));
-}
+.observation-summary { display: grid; gap: 7px; min-width: 0; }
+.observation-summary p { margin: 0; white-space: pre-wrap; max-height: 145px; overflow: auto; }
+.observed-reply { padding: 10px 12px; background: var(--surface-2); border-radius: 8px; }
 
 .event-detail-message,
 .event-detail-reply p,
@@ -3167,103 +2730,6 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
   gap: 10px;
   margin-top: 12px;
-}
-
-.event-memories {
-  margin-top: 12px;
-  padding: 10px 12px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
-  background: color-mix(in srgb, var(--surface-2) 72%, transparent);
-}
-
-.event-memories > strong {
-  display: block;
-  margin-bottom: 8px;
-  font-size: 12px;
-  color: var(--muted);
-}
-
-/* 收起时整块只占一行；展开后才让出空间给条目。 */
-.event-memory-toggle {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
-  font: inherit;
-  font-size: 12px;
-  text-align: left;
-  cursor: pointer;
-}
-
-.event-memory-toggle:hover {
-  color: var(--text);
-}
-
-.event-memory-peek {
-  overflow: hidden;
-  flex: 1;
-  min-width: 0;
-  font-size: 11px;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.event-memory-list {
-  display: grid;
-  margin-top: 8px;
-  gap: 6px;
-}
-
-.event-memory-item {
-  padding: 7px 9px;
-  border-left: 3px solid var(--accent);
-  border-radius: 4px;
-  background: var(--surface-1);
-}
-
-.event-memory-head,
-.event-memory-meta {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px 10px;
-}
-
-.event-memory-head strong {
-  font-size: 13px;
-}
-
-.event-memory-item p {
-  margin: 5px 0 4px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.event-memory-item pre {
-  margin: 7px 0 6px;
-  padding: 8px;
-  overflow: auto;
-  border-radius: 4px;
-  background: var(--surface-2);
-  font: inherit;
-  font-size: 12px;
-  line-height: 1.55;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-}
-
-.event-memories.temporary .event-memory-item {
-  border-left-color: var(--warn);
-}
-
-.event-memory-meta {
-  font-size: 11px;
 }
 
 .event-image-preview {
@@ -3466,15 +2932,6 @@ onBeforeUnmount(() => {
   font-weight: 500;
 }
 
-.subtask-debug-action {
-  flex-basis: 100%;
-}
-
-.subtask-debug-panel {
-  flex-basis: 100%;
-  min-width: 0;
-}
-
 .event-delivery.quiet {
   margin-top: 8px;
   padding: 0;
@@ -3608,9 +3065,5 @@ onBeforeUnmount(() => {
     padding: 8px;
   }
 
-  .debug-step-summary,
-  .debug-payload {
-    margin-left: 0;
-  }
 }
 </style>

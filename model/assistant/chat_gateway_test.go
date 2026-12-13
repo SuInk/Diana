@@ -992,3 +992,93 @@ func TestChatInBurstCanStaySilent(t *testing.T) {
 		t.Fatal("未收到旁听提示")
 	}
 }
+
+// 生产 k3：同一步调工具的正文带 react，定稿则把 quote 当成包裹正文的双标签。
+func TestChatGatewayToolProgressAndFinalMarkup(t *testing.T) {
+	withFastSendTiming(t)
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformOneBotV11
+	cfg.ReplyReferenceMode = ReplyDecorationAuto
+	cfg.NaturalReplySplitEnabled = boolPointer(false)
+	channel := &recordingChannel{}
+	tool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "找到了"}
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, i int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		if i == 0 {
+			return &llm.GenerateResponse{Text: `<react emoji="128557"/>哼，我不服气！`,
+				ToolCalls: []llm.ToolCall{{ID: "hist", Name: dianaChatHistoryToolName, Arguments: map[string]any{"query": "比赛"}}}}, nil
+		}
+		return &llm.GenerateResponse{Text: `<react emoji="424" id="10001"/><diana-quote id="10001"/>找到了</quote>`}, nil
+	}}
+	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	event := MessageEvent{Kind: EventKindGroup, Platform: cfg.Platform, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "比赛结果", ToMe: true}
+	rt.remember(event)
+	ctx, slot := withFinalizeReaction(context.Background(), false)
+	reply, err := rt.generateReply(ctx, cfg, event, RelationshipPolicy{}, []llm.Message{{Role: llm.RoleUser, Content: event.RawMessage}}, agent.NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := channel.sentSnapshot(); len(got) != 1 || got[0].Text != "哼，我不服气！" {
+		t.Errorf("progress = %+v", got)
+	}
+	if got := recordedCallsByAction(channel.callsSnapshot(), "set_msg_emoji_like"); len(got) != 1 || got[0].params["emoji_id"] != "128557" {
+		t.Errorf("progress reactions = %+v", got)
+	}
+	if emoji, id := slot.take(); emoji != "424" || id != "10001" {
+		t.Errorf("final reaction = %q, %q", emoji, id)
+	}
+	if body, _ := consumeReplyControlIntent(reply); body != replyMarkerFor("10001")+"找到了" {
+		t.Errorf("final reply = %q", reply)
+	}
+}
+
+func TestChatGatewayResidualMarkup(t *testing.T) {
+	for in, want := range map[string]string{
+		`<quote id="42">页面还活着</quote>`:                           replyMarkerFor("42") + "页面还活着",
+		`<message><reply id="42">先说</reply></message>再说</quote>`: replyMarkerFor("42") + "先说" + notificationSplitMarker + "再说",
+		`<diana-quote id="42"/>好</DIANA-QUOTE >`:                 replyMarkerFor("42") + "好",
+		"保留 `</quote>` 和List<String></quote>":                    "保留 `</quote>` 和List<String>",
+		"~~~xml\n</quote>\n~~~":                                  "~~~xml\n</quote>\n~~~",
+	} {
+		if got := chatGatewayNormalizeReply(in); got != want {
+			t.Errorf("normalize %q = %q, want %q", in, got, want)
+		}
+	}
+	rt := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	raw := "<react emoji='1'/>好</quote></react> `</quote>`"
+	if got := rt.normalizeOutgoingMentions(MessageEvent{}, OutgoingMessage{Text: raw}); got.Text != "好 `</quote>`" {
+		t.Errorf("outgoing = %q", got.Text)
+	}
+	if got := stripChatGatewayExpressionsForPreview(raw); got != "好 `</quote>`" {
+		t.Errorf("preview = %q", got)
+	}
+}
+
+func TestChatGatewayMidTurnActionBoundaries(t *testing.T) {
+	p := chatGatewayReplyParser{offered: append(reactionFinalizeFields(PlatformOneBotV11), stickerFinalizeFields(StickerReplyOrderAuto)...)}
+	input := &agent.Response{Text: `<react emoji="424"/><sticker>开心 猫</sticker><message quote="42">我看看</message>`, FinalizeFields: map[string]string{reactionFinalizeFieldName: "264"}}
+	progress, err := p.parse(input, true)
+	if err != nil || progress.Text != replyMarkerFor("42")+"我看看" || progress.FinalizeFields[reactionFinalizeFieldName] != "264" || progress.FinalizeFields[stickerFinalizeFieldName] != "" {
+		t.Fatalf("progress = %+v, err=%v", progress, err)
+	}
+	final, err := p.parse(input, false)
+	if err != nil || final.FinalizeFields[stickerFinalizeFieldName] != "开心 猫" {
+		t.Fatalf("final = %+v, err=%v", final, err)
+	}
+	unsupported, err := (chatGatewayReplyParser{}).parse(&agent.Response{Text: input.Text}, true)
+	if err != nil || len(unsupported.FinalizeFields) != 0 || unsupported.Text != progress.Text {
+		t.Fatalf("unsupported = %+v, err=%v", unsupported, err)
+	}
+}
+
+func TestChatGatewayMarkupCodeAndHistory(t *testing.T) {
+	const example = "写 `<react emoji='1'/>` 和 `<quote id='42'>正文</quote>`"
+	const raw = "<react emoji='1'/>好</quote>"
+	rt := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	if got := rt.normalizeOutgoingMentions(MessageEvent{}, OutgoingMessage{Text: markdownToPlain(example)}); got.Text != example {
+		t.Errorf("code = %q", got.Text)
+	}
+	history := sanitizeChatGatewayHistoryMessages([]llm.Message{{Role: llm.RoleAssistant, Content: raw + example}, {Role: llm.RoleUser, Content: raw}}, nil, false)
+	if len(history) != 2 || history[0].Content != "好"+example || history[1].Content != raw {
+		t.Fatalf("history = %+v", history)
+	}
+}

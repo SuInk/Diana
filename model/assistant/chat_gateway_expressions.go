@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 
@@ -19,7 +20,7 @@ var (
 	chatGatewayStickerOpenTailRegex = regexp.MustCompile(chatGatewayCodePattern + `(?is)<sticker\b[^>]*>[^<]*$`)
 	// 模型偶尔把戳回工具写成 XML。只清掉伪调用，绝不从正文执行动作。
 	chatGatewayPokeTagPattern        = regexp.MustCompile(chatGatewayCodePattern + `(?is)<social\s+[^<>]*\baction\s*=\s*["']?poke\b[^<>]*>(?:\s*</social\s*>)?|<poke\b[^<>]*>(?:\s*</poke\s*>)?`)
-	chatGatewayReactTagPattern       = regexp.MustCompile(chatGatewayCodePattern + `(?is)<react\b([^>]*?)/?>(?:\s*</react\s*>)?`)
+	chatGatewayReactTagPattern       = regexp.MustCompile(chatGatewayCodePattern + `(?is)<react(?:\s+[^<>]*?)?/?>(?:\s*</react\s*>)?|</react\s*>`)
 	chatGatewayExpressionAttrPattern = regexp.MustCompile(`(?i)\b(emoji|id)\s*=\s*["']?([^"'\s/>]+)`)
 	chatGatewayAnyTagPattern         = regexp.MustCompile(`<[^>]*>`)
 )
@@ -87,7 +88,35 @@ func stripChatGatewayExpressionsForPreview(text string) string {
 		return ""
 	})
 	text, _ = extractChatGatewayExpressions(text)
-	return text
+	return stripQuoteResidue(text)
+}
+
+// 工具调用前的进度消息和定稿共用同一轮的能力与贴纸目录。先取出动作，
+// 再解析气泡和引用；否则 <react .../> 会挡住开头的引用或静默标记。
+type chatGatewayReplyParser struct {
+	offered  []agent.FinalizeField
+	stickers *dianaStickerTool
+}
+
+func (p chatGatewayReplyParser) parse(resp *agent.Response, midTurn bool) (*agent.Response, error) {
+	var shown map[string]bool
+	if p.stickers != nil && strings.Contains(strings.ToLower(resp.Text), stickerShortIDPrefix) {
+		shown = stickerShortIDs(p.stickers.shownStickerHashes())
+	}
+	parsed := applyChatGatewayExpressions(resp, p.offered, shown)
+	// 进度消息没有定稿时的关键词选图步骤，只接受模型见过的短 ID。
+	// 显式 send 的贴纸字段已有自己的投递规则，原样保留。
+	if midTurn && resp.FinalizeFields[stickerFinalizeFieldName] == "" {
+		if id := parsed.FinalizeFields[stickerFinalizeFieldName]; id != "" && !shown[strings.ToLower(id)] {
+			delete(parsed.FinalizeFields, stickerFinalizeFieldName)
+			delete(parsed.FinalizeFields, stickerOrderFieldName)
+		}
+	}
+	if isChatGatewayTruncatedMarkupOnly(parsed.Text) {
+		return nil, fmt.Errorf("chat gateway model returned truncated markup: %q", strings.TrimSpace(parsed.Text))
+	}
+	parsed.Text = chatGatewayNormalizeReply(parsed.Text)
+	return parsed, nil
 }
 
 // applyChatGatewayExpressions 把正文里的内联标记转成收尾字段。send 已经填过的字段不覆盖；

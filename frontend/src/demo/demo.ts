@@ -915,7 +915,7 @@ export const demoEvents: AssistantEventDetail[] = [
   { id: "demo-event-proactive-generating", at: before(0.4), kind: "group", platform: "telegram", profile_id: "bot-telegram", group_id: "-100200620", user_id: "880031", sender_name: "Kana", message_id: "demo-tg-140", text: "光顾着睡大觉了", handled: false, status: "done", outcome: "merged_into_backlog_turn", decision: "processing", reason: "已通过接话评分，正在生成回复（在跟机器人说话：是；闲聊适合度 0.53）", llm_calls: 1, input_tokens: 5353, output_tokens: 0, total_tokens: 5353 },
   { id: "demo-event-proactive-queued", at: before(0.2), kind: "group", platform: "telegram", profile_id: "bot-telegram", group_id: "-100200620", user_id: "880032", sender_name: "Rin", message_id: "demo-tg-141", text: "今天群里怎么这么安静", handled: false, status: "done", outcome: "merged_into_backlog_turn", decision: "pending", reason: "排队等接话判断：等群里安静下来，和前后几条一起判断一次要不要接话。评完这里会换成结论" },
   { id: "demo-event-qq-official", at: before(1.5), kind: "group", platform: "qq-official", profile_id: "bot-onebot", group_id: "D7A4E09C3B2F48A1965C0E7B13F2A8D4", group_name: "官方机器人测试群", user_id: "5F1C8E2A9B7D4630A1E2C3D4B5F60718", sender_name: "小满", message_id: "ROBOT1.0_demoXq7Lm2Pz9Rt4Vw8Yb3Nc6Kd1Fg5Hj0Ss.eUoIaQwErTyUiOpAsDfGhJkLzXcVbNm_demoMessageIdFromQQOfficialGateway", text: "@Diana 官方机器人这边也能用吗", reply: "能用的，私聊还会边生成边显示～", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 2100, llm_calls: 1, tool_calls: 0, input_tokens: 1820, output_tokens: 96, total_tokens: 1916, reply_models: ["gpt-5.6-terra"], outbound_message_id: "ROBOT1.0_demoOutboundAb12Cd34Ef56Gh78Ij90Kl12Mn34Op56Qr78St90Uv12Wx34Yz56_demoOutboundMessageId!!,ROBOT1.0_demoOutboundZz98Yy76Xx54Ww32Vv10Uu98Tt76Ss54Rr32Qq10Pp98Oo76_demoSecondOutboundId!!" },
-  { id: "demo-event-1", subtasks: [{ task_id: "demo-research-1", kind: "subtask", name: "子任务调研", phase: "completed", detail: "核实今天的发布变更（演示）", started_at: before(2.1), updated_at: before(2.02), finished_at: before(2.02) }], at: before(2), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7319", text: "@Diana 帮我总结一下今天的发布变更", reply: "今天的更新重点是事件原因审计、仓库动态订阅和多通道会话隔离。引用消息同时 @机器人时也会正确进入主 Agent。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 6800, llm_calls: 2, tool_calls: 1, input_tokens: 2470, output_tokens: 376, total_tokens: 2846, reply_models: ["gpt-5.6-terra"], models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7319", self_echo_at: before(1) },
+  { id: "demo-event-1", subtasks: [{ task_id: "demo-research-1", kind: "subtask", name: "子任务调研", phase: "completed", detail: "核实今天的发布变更（演示）", started_at: before(1.986), updated_at: before(1.959), finished_at: before(1.959) }], at: before(2), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200301", user_id: "100200711", sender_name: "青禾", message_id: "demo-7319", text: "@Diana 帮我总结一下今天的发布变更", reply: "今天的更新重点是事件原因审计、仓库动态订阅和多通道会话隔离。引用消息同时 @机器人时也会正确进入主 Agent。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "群消息显式提及了机器人", duration_ms: 6800, llm_calls: 2, tool_calls: 1, input_tokens: 2470, output_tokens: 376, total_tokens: 2846, reply_models: ["gpt-6-sol"], models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }, { model: "gpt-6-sol", provider: "openai_compatible", calls: 1 }], delivery_stage: "echo_persisted", outbound_message_id: "demo-out-7319", self_echo_at: before(1) },
   { id: "demo-event-2", at: before(9), kind: "group", platform: "onebot-v11", profile_id: "bot-onebot", group_id: "100200418", user_id: "100200812", sender_name: "栖迟", message_id: "demo-7298", text: "[图片]", handled: false, status: "ignored", outcome: "bot_message_ignored", decision: "not_replied", reason: "识别为其他机器人发送的自动消息；“识别机器人后不回复”已启用，因此未启动视觉模型和主 Agent。", duration_ms: 42, llm_calls: 0, input_tokens: 0, output_tokens: 0, total_tokens: 0 },
   { id: "demo-event-image-cache", at: before(12), kind: "group", platform: "telegram", profile_id: "bot-telegram", group_id: "-100200620", user_id: "880031", sender_name: "Kana", message_id: "demo-tg-131", text: "分流出口，指 ai 服务代理到 us（", handled: false, status: "ignored", outcome: "ignored", decision: "not_replied", reason: "规则触发：基础概率 15%，本条 14%（对此人回复疲劳 0.05 ×0.96），命中=false，未调用接话评分", duration_ms: 3000, llm_calls: 1, input_tokens: 1594, output_tokens: 739, total_tokens: 2333, cached_input_tokens: 448, models: [{ model: "gpt-5.6-terra", provider: "openai_compatible", calls: 1 }], purposes: [{ purpose: "image_description_cache", calls: 1, input_tokens: 1594, cached_input_tokens: 448, total_tokens: 2333 }] },
   { id: "demo-event-3", at: before(18), kind: "private", platform: "telegram", profile_id: "bot-telegram", user_id: "880024", sender_name: "Demo User", message_id: "demo-tg-114", text: "Zeabur 最近有什么产品更新？", edited: true, edit_time: before(15), reply: "我检索了官方更新渠道，并按发布时间整理了近期变化；真实服务会在回答中保留来源链接。", handled: true, status: "replied", outcome: "replied", decision: "replied", reason: "此机器人已启用私聊；问题包含时效性要求，Agent 先调用内置联网搜索再组织答案。", duration_ms: 8200, llm_calls: 2, input_tokens: 2844, output_tokens: 387, total_tokens: 3231, reply_models: ["claude-sonnet-5"], models: [{ model: "claude-sonnet-5", provider: "anthropic", calls: 2 }], delivery_stage: "acknowledged", outbound_message_id: "demo-tg-out-114" },
@@ -930,14 +930,34 @@ export const demoEvents: AssistantEventDetail[] = [
 
 const trace: AppLogEntry[] = [
   { id: "trace-image-model", kind: "debug", level: "info", action: "debug_trace", message: "图片模型请求完成", created_at: before(31), metadata: { subtask_id: "demo-image-1", phase: "model_request", purpose: "image_generate", model: "演示图片模型", duration_ms: 18000, request: { prompt: "雨夜城市里的复古电车", size: "1024x1024", n: 1 }, response: { image_count: 1 } } },
-  { id: "trace-subtask-model", kind: "debug", level: "info", action: "debug_trace", message: "子任务模型请求", created_at: before(2.08), metadata: { subtask_id: "demo-research-1", phase: "model_request", purpose: "subtask", duration_ms: 640, request: { messages: [{ role: "user", content: "核实今天的发布变更（演示）" }] }, response: { text: "先查询发布说明。（演示）" } } },
-  { id: "trace-subtask-search", kind: "debug", level: "info", action: "debug_trace", message: "子任务搜索完成", created_at: before(2.04), metadata: { subtask_id: "demo-research-1", phase: "agent_tool_completed", tool: "web_search", duration_ms: 920, tool_input: { query: "Diana 发布说明（演示）" }, tool_output: "已找到发布说明与官方文档。（演示数据）", tool_metadata: { status: "ok", stop_reason: "sufficient_evidence", providers: [{ provider: "tavily", type: "api", status: "attempted", outcome: "success", attempts: 1 }, { provider: "searxng", type: "web", status: "attempted", outcome: "timeout", attempts: 1 }, { provider: "duckduckgo", type: "web", status: "not_executed", attempts: 0 }], attempts: [{ provider: "searxng", query_hash: "demo-a", status: "timeout", error_code: "timeout", duration_ms: 4000 }, { provider: "tavily", query_hash: "demo-a", status: "success", result_count: 6, duration_ms: 860 }] } } },
+  { id: "trace-subtask-model", kind: "debug", level: "info", action: "debug_trace", message: "子任务模型请求", created_at: before(1.975), metadata: { subtask_id: "demo-research-1", phase: "model_request", purpose: "subtask", duration_ms: 640, request: { messages: [{ role: "user", content: "核实今天的发布变更（演示）" }] }, response: { text: "先查询发布说明。（演示）" } } },
+  { id: "trace-subtask-search", kind: "debug", level: "info", action: "debug_trace", message: "子任务搜索完成", created_at: before(1.96), metadata: { subtask_id: "demo-research-1", phase: "agent_tool_completed", tool: "web_search", duration_ms: 920, tool_input: { query: "Diana 发布说明（演示）" }, tool_output: "已找到发布说明与官方文档。（演示数据）", tool_metadata: { status: "ok", stop_reason: "sufficient_evidence", providers: [{ provider: "tavily", type: "api", status: "attempted", outcome: "success", attempts: 1 }, { provider: "searxng", type: "web", status: "attempted", outcome: "timeout", attempts: 1 }, { provider: "duckduckgo", type: "web", status: "not_executed", attempts: 0 }], attempts: [{ provider: "searxng", query_hash: "demo-a", status: "timeout", error_code: "timeout", duration_ms: 4000 }, { provider: "tavily", query_hash: "demo-a", status: "success", result_count: 6, duration_ms: 860 }] } } },
   { id: "trace-image-failed-model", kind: "debug", level: "error", action: "debug_trace", message: "图片模型请求失败", created_at: before(60), metadata: { subtask_id: "demo-image-2", phase: "model_request", purpose: "image_generate", provider: "openai_compatible", model: "演示图片模型", duration_ms: 2100, request: { prompt: "把头像改成赛博朋克风", size: "1024x1024", n: 1 }, error: "llm: openai-compatible request failed: 400 Bad Request: code=moderation_blocked（演示）" } },
   { id: "trace-image-failed", kind: "debug", level: "error", action: "debug_trace", message: "图片任务失败", created_at: before(60), metadata: { subtask_id: "demo-image-2", phase: "image_task_failed", purpose: "图片编辑", category: "content_policy", reason: "图片接口的安全审核拒绝了这次请求（不代表已经确认请求违规）", advice: "换个说法、去掉可能被误判的描述后再试。", provider_label: "openai_compatible · 演示图片模型", notice: "图片编辑失败：图片接口的安全审核拒绝了这次请求（不代表已经确认请求违规）。\n处理建议：换个说法、去掉可能被误判的描述后再试。", notice_sent: true, error: "openai_compatible · 演示图片模型 调用失败：llm: openai-compatible request failed: 400 Bad Request: code=moderation_blocked（演示）" } },
-  { id: "trace-1", kind: "debug", level: "info", action: "agent_trace", message: "模型请求", created_at: before(2), metadata: { phase: "model_request", purpose: "intent", provider: "openai_compatible", model: "gpt-5.6-terra", duration_ms: 640, request: { messages: [{ role: "system", content: "判断消息是否明确指向机器人" }, { role: "user", content: "@Diana 帮我总结一下今天的发布变更" }] }, response: { directed_at_bot: true, answerable: true, confidence: 0.99 } } },
-  { id: "trace-2", kind: "debug", level: "info", action: "agent_trace", message: "Agent 启动", created_at: before(2), metadata: { phase: "agent_started", model: "gpt-6-sol", available_tools: ["repository_history", "web_search", "memory_search", "message_send"] } },
-  { id: "trace-3", kind: "debug", level: "info", action: "agent_trace", message: "仓库工具完成", created_at: before(2), metadata: { phase: "agent_tool_completed", tool: "repository_history", duration_ms: 920, tool_input: { repository: "SuInk/Diana", range: "today" }, tool_output: "读取到 6 条提交和 1 个 Release（模拟数据）" } },
-  { id: "trace-4", kind: "debug", level: "info", action: "agent_trace", message: "Agent 完成", created_at: before(1), metadata: { phase: "agent_completed", finish_reason: "stop", duration_ms: 6800 } }
+  { id: "trace-1", kind: "debug", level: "info", action: "agent_trace", message: "模型请求", created_at: before(1.989), metadata: { phase: "model_request", purpose: "intent", provider: "openai_compatible", model: "gpt-5.6-terra", duration_ms: 640, usage: { total_tokens: 430 }, request: { messages: [{ role: "system", content: "判断消息是否明确指向机器人" }, { role: "user", content: "@Diana 帮我总结一下今天的发布变更" }] }, response: { directed_at_bot: true, answerable: true, confidence: 0.99 } } },
+  { id: "trace-2", kind: "debug", level: "info", action: "agent_trace", message: "Agent 启动", created_at: before(1.988), metadata: { phase: "agent_started", model: "gpt-6-sol", available_tools: ["repository_history", "web_search", "memory_search", "message_send"] } },
+  { id: "trace-3", kind: "debug", level: "info", action: "agent_trace", message: "仓库工具完成", created_at: before(1.955), metadata: { phase: "agent_tool_completed", tool: "repository_history", duration_ms: 920, tool_input: { repository: "SuInk/Diana", range: "today" }, tool_output: "读取到 6 条提交和 1 个 Release（模拟数据）" } },
+  {
+    id: "trace-reply", kind: "debug", level: "info", action: "agent_trace", message: "主对话回复", created_at: before(1.9),
+    metadata: {
+      phase: "model_request", purpose: "reply", provider: "openai_compatible", model: "gpt-6-sol", duration_ms: 3180, ttft_ms: 680,
+      request: {
+        messages: [
+          { role: "system", content: "你是 Diana，用简短的中文总结发布变更。" },
+          { role: "user", content: "青禾 (m_demo1) 帮我总结一下今天的发布变更" }
+        ],
+        temperature: 0.6, max_output_tokens: 1024
+      },
+      response: { text: '<react emoji="76"/><quote id="m_demo1">今天的更新重点是事件原因审计、仓库动态订阅和多通道会话隔离。</quote>' },
+      usage: { input_tokens: 2110, output_tokens: 306, total_tokens: 2416 }
+    }
+  },
+  {
+    id: "trace-delivery", kind: "debug", level: "info", action: "debug_trace", message: "回复时间线", created_at: before(1.886),
+    metadata: { phase: "reply_timeline", stages: { reply_decided_ms: 640, agent_started_ms: 710, reply_request_started_ms: 2820,
+      reply_first_token_ms: 3500, agent_done_ms: 6000, audit_started_ms: 6020, audit_done_ms: 6320, first_sent_ms: 6800 } }
+  },
+  { id: "trace-4", kind: "debug", level: "info", action: "agent_trace", message: "Agent 完成", created_at: before(1.89), metadata: { phase: "agent_completed", finish_reason: "stop", duration_ms: 6800 } }
 ];
 
 export const demoStats: StatsSnapshot = {
@@ -2377,6 +2397,76 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     });
   }
   if (path === "/api/llm/config/export") return json(llmConfig);
+  if (path === "/api/llm/replay" && method === "POST") {
+    return json({ model: body.model, text: "（演示）今天更新了事件记录、仓库订阅和会话隔离。", duration_ms: 1240, usage: { total_tokens: 186 } });
+  }
+  if (path === "/api/assistant/simulation/context" && method === "POST") {
+    const bot = body.profile_id ? assistantConfig.profiles?.find(p => p.id === body.profile_id) : undefined;
+    return json({
+      platform: body.platform, name: bot?.name || "Diana", group_applied: false, prompt: bot?.system_prompt || "你是 Diana，请自然地参与对话。",
+      model: bot?.model_roles?.chat?.model, provider_profile_id: bot?.model_roles?.chat?.profile_id
+    });
+  }
+  if (path === "/api/assistant/simulation" && method === "POST") {
+    const platform = String(body.platform);
+    const telegram = platform === "telegram";
+    const onebot = platform === "onebot-v11";
+    const group = body.kind === "group";
+    const ids = body.message_ids as number[];
+    const last = ids[ids.length - 1];
+    const actions = [];
+    const warnings = [];
+    const source = body.alias ? String(body.text).split(String(body.alias)).join(String(last)) : String(body.text);
+    const react = source.match(/<react\b([^>]*)>/i);
+    if (react) {
+      const target = Number(react[1].match(/id="(\d+)"/)?.[1] ?? last);
+      if (telegram && ids.includes(target)) {
+        const emoji = react[1].match(/emoji="([^"]+)"/)?.[1] || "👍";
+        actions.push({
+          action: "setMessageReaction", reaction: emoji,
+          params: { chat_id: group ? "-10020090001" : body.user_id, message_id: target, reaction: [{ type: "emoji", emoji }] },
+          result: { status: "ok", simulated: true, data: {} }
+        });
+      } else if (onebot && group && ids.includes(target)) {
+        actions.push({
+          action: "set_msg_emoji_like", params: { message_id: target, emoji_id: react[1].match(/emoji="(\d+)"/)?.[1], set: true },
+          result: { status: "ok", retcode: 0, data: {} }
+        });
+      } else warnings.push("当前会话不支持这个表情或找不到对应消息");
+    }
+    let next = (last ?? 10000) + 1;
+    for (const part of source.split(/<\/message>|\n\n/i)) {
+      const quote = part.match(/<(?:diana-)?quote id="(\d+)"/i)?.[1];
+      const text = part.replace(/<\/?(?:react|message|(?:diana-)?quote|silent)\b[^>]*>/gi, "").trim();
+      if (!text) continue;
+      if (!onebot) {
+        const reply = quote && ids.includes(Number(quote)) ? quote : undefined;
+        const requests: Record<string, [string, Record<string, unknown>]> = {
+          telegram: ["sendMessage", { chat_id: group ? "-10020090001" : body.user_id, text, reply_parameters: reply ? { message_id: Number(reply) } : undefined }],
+          "qq-official": [group ? "/v2/groups/90001/messages" : "/v2/users/20001/messages", { msg_id: last, content: text, msg_type: 0 }],
+          weixin: ["ilink/bot/sendmessage", { msg: { to_user_id: body.user_id, item_list: [{ text_item: { text } }] } }],
+          imessage: ["/api/v1/message/text", { message: text, method: "apple-script" }],
+          local: ["本地消息", { text, reply_id: reply }]
+        };
+        const [action, params] = requests[platform] ?? ["模拟文字", { text }];
+        actions.push({
+          action, params, display_text: text, reply_id: telegram || platform === "local" ? reply : undefined,
+          result: { status: "ok", simulated: true, data: { message_id: next++ } }
+        });
+        continue;
+      }
+      const message = [];
+      if (quote && ids.includes(Number(quote))) message.push({ type: "reply", data: { id: quote } });
+      message.push({ type: "text", data: { text } });
+      actions.push({
+        action: group ? "send_group_msg" : "send_private_msg",
+        params: group ? { group_id: 90001, message } : { user_id: Number(body.user_id), message },
+        result: { status: "ok", retcode: 0, data: { message_id: next++ } }
+      });
+    }
+    if (!actions.length && !warnings.length) warnings.push("没有可发送的文字或表情回应");
+    return json({ actions, warnings });
+  }
   if (path === "/api/llm/config" && method === "GET") return json(llmConfig);
   if (path === "/api/llm/builtin-embedding") return json({ state: "downloading", downloaded: 41_000_000, total: 95_827_648 });
   if (path === "/api/llm/config" && method === "POST") {
@@ -3017,7 +3107,7 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const group_names: Record<string, string> = {
       "100200301": "核心研发群",
       "100200519": "创作水群",
-      "100200418": "测试沙盒群",
+      "100200418": "测试模拟群",
       "-100200620": "Telegram 频道群"
     };
     return json({ records, summary, group_names, next_before_id });
@@ -3433,7 +3523,20 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (traceMatch) {
     const eventID = decodeURIComponent(traceMatch[1]);
     const steps = eventID === "demo-event-1" ? trace.filter((step) => !step.id.startsWith("trace-image")) : eventID === "demo-event-4" ? trace.filter((step) => step.id === "trace-image-model") : eventID === "demo-event-image-failed" ? trace.filter((step) => step.id.startsWith("trace-image-failed")) : [];
-    return json({ event_id: eventID, steps, ...(steps.length ? {} : { empty_reason: "处理这条消息时调试模式是开着的，但它在调用模型之前就结束了：未被点名，也不在接话范围内。" }) });
+    if (eventID === "demo-event-1") {
+      return json({
+        event_id: eventID, steps,
+        memories: [{
+          kind: "preference", topic: "发布摘要格式", content: "先列用户能看到的变化，再说明兼容性。",
+          source_type: "group", source_group_id: "100200301", visibility: "group", confidence: 0.92, retrieval_score: 0.864
+        }],
+        temporary_memories: [{
+          kind: "session_thread", scope: "session", topic: "今天的发布变更", content: "正在核对仓库记录和发布说明。",
+          source_message_id: "demo-7319", version: 2
+        }]
+      });
+    }
+    return json({ event_id: eventID, steps, ...(steps.length ? {} : { empty_reason: "这条演示消息没有保存调用详情。" }) });
   }
 
   if (path === "/api/assistant/tasks") return json({ items: tasks });

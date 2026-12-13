@@ -5424,3 +5424,69 @@ export const getTrustedLoginSettings = () => requestJSON<TrustedLoginSettings>('
 export const setTrustedLoginEnabled = (enabled: boolean) => requestJSON('/api/auth/apps/settings', {method: 'PUT', body: JSON.stringify({enabled})});
 export const saveTrustedLoginApp = (app: Pick<TrustedLoginApp,'id'|'name'|'profile_id'|'disabled'>, create: boolean) => requestJSON<{id:string;secret:string}>(`/api/auth/apps/settings/apps${create ? '' : '/' + encodeURIComponent(app.id)}`, {method:create ? 'POST' : 'PATCH',body:JSON.stringify(app)});
 export const rotateTrustedLoginSecret = (id: string) => requestJSON<{id:string;secret:string}>(`/api/auth/apps/settings/apps/${encodeURIComponent(id)}/rotate`, {method:'POST',body:'{}'});
+
+export interface ReplayMessage {
+  role: "system" | "user" | "assistant";
+  content: string;
+}
+
+export interface ReplayRequest {
+  profile_id: string;
+  model: string;
+  messages: ReplayMessage[];
+  temperature?: number;
+  max_output_tokens?: number;
+}
+
+export interface ReplayResult {
+  text: string;
+  model: string;
+  duration_ms: number;
+  usage?: { input_tokens?: number; output_tokens?: number; total_tokens?: number };
+}
+
+export function replayModel(draft: ReplayRequest): Promise<ReplayResult> {
+  return requestJSON("/api/llm/replay", { method: "POST", body: JSON.stringify(draft) });
+}
+
+export interface SimulationAction {
+  display_text?: string;
+  reply_id?: string;
+  reaction?: string;
+  action: string;
+  params: {
+    message?: { type: string; data: Record<string, string> }[];
+    message_id?: number;
+    emoji_id?: string;
+  };
+  result: { status: string; simulated?: boolean; data: { message_id?: number } };
+}
+
+export interface SimulationScope {
+  platform: string;
+  kind: "group" | "private";
+  profile_id?: string;
+  group_id?: string;
+}
+
+export interface SimulationContext {
+  platform: string;
+  name: string;
+  group_applied: boolean;
+  prompt: string;
+  model: string;
+  provider_profile_id: string;
+}
+
+export function getSimulationContext(input: SimulationScope): Promise<SimulationContext> {
+  return requestJSON("/api/assistant/simulation/context", { method: "POST", body: JSON.stringify(input) });
+}
+
+export function previewChatReply(input: SimulationScope & {
+  user_id: string;
+  message_ids: number[];
+  text: string;
+  alias: string;
+}): Promise<{ actions: SimulationAction[]; warnings: string[] }> {
+  return requestJSON("/api/assistant/simulation", { method: "POST", body: JSON.stringify(input) });
+}

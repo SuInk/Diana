@@ -29,10 +29,7 @@ func telegramRichUnsupported(err error) bool {
 		strings.Contains(description, "rich messages are not supported")
 }
 
-func (c *TelegramChannel) sendTextWithRichFallback(ctx context.Context, msg OutgoingMessage, plain map[string]any) (map[string]any, error) {
-	c.mu.RLock()
-	enabled := c.cfg.RichMessages
-	c.mu.RUnlock()
+func telegramRichParams(enabled bool, msg OutgoingMessage, plain map[string]any) map[string]any {
 	if enabled && !msg.LiteralText {
 		if blocks, ok := telegramRichBlocks(msg.Text); ok && telegramRichNeeded(blocks) {
 			params := map[string]any{
@@ -44,10 +41,20 @@ func (c *TelegramChannel) sendTextWithRichFallback(ctx context.Context, msg Outg
 					params[key] = value
 				}
 			}
-			result, err := c.CallAPI(ctx, "sendRichMessage", params)
-			if err == nil || !telegramRichUnsupported(err) {
-				return result, err
-			}
+			return params
+		}
+	}
+	return nil
+}
+
+func (c *TelegramChannel) sendTextWithRichFallback(ctx context.Context, msg OutgoingMessage, plain map[string]any) (map[string]any, error) {
+	c.mu.RLock()
+	enabled := c.cfg.RichMessages
+	c.mu.RUnlock()
+	if params := telegramRichParams(enabled, msg, plain); params != nil {
+		result, err := c.CallAPI(ctx, "sendRichMessage", params)
+		if err == nil || !telegramRichUnsupported(err) {
+			return result, err
 		}
 	}
 	return c.CallAPI(ctx, "sendMessage", plain)
