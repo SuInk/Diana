@@ -55,6 +55,7 @@ type transcriptRound struct {
 
 // transcriptTurn 是一个会话累积到现在的各轮。
 type transcriptTurn struct {
+	epoch  uint64 // 同群并行时按取得回复权的顺序比较，消息时间可能落在同一秒。
 	rounds []transcriptRound
 	// seen 是累积的各轮里已经发过的聊天记录，下一轮里原样再出现的不再发；它的条数
 	// 就是上下文里现有的聊天记录条数。
@@ -108,7 +109,7 @@ func (turn *transcriptTurn) setReply(reply string) {
 }
 
 func (turn transcriptTurn) sameAs(other transcriptTurn) bool {
-	return len(turn.rounds) == len(other.rounds) && turn.last().reply == other.last().reply &&
+	return turn.epoch == other.epoch && len(turn.rounds) == len(other.rounds) && turn.last().reply == other.last().reply &&
 		turn.last().human.Content == other.last().human.Content
 }
 
@@ -136,6 +137,9 @@ func (s *transcriptTurnStore) putUndoable(undo *transcriptUndo, key string, gene
 		return
 	}
 	previous, had := s.turns[key]
+	if had && turn.epoch != 0 && previous.epoch > turn.epoch {
+		return // 先开始的慢请求不能把较新轮次的上下文覆盖掉。
+	}
 	if s.turns == nil {
 		s.turns = map[string]transcriptTurn{}
 	}

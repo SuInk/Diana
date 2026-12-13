@@ -5,11 +5,11 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"path/filepath"
 	"strings"
-	"sync"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -21,8 +21,7 @@ type finalizeFilesKey struct{}
 // finalizeFiles 把模型在 send 的 files 参数里附带的工作区文件/图片列表，
 // 从 generateReply 带回到 replyTo 的统一出站投递阶段。
 type finalizeFiles struct {
-	mu    sync.Mutex
-	items []agent.FinalizeFile
+	prepared preparedFinalizeFiles
 }
 
 func withFinalizeFiles(ctx context.Context) (context.Context, *finalizeFiles) {
@@ -35,28 +34,30 @@ func finalizeFilesFromContext(ctx context.Context) *finalizeFiles {
 	return holder
 }
 
-func (f *finalizeFiles) set(items []agent.FinalizeFile) {
-	if f == nil {
-		return
-	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	if len(items) == 0 {
-		f.items = nil
-		return
-	}
-	f.items = append([]agent.FinalizeFile(nil), items...)
-}
+var errReplyAttachment = errors.New("回复附件未能发送")
 
-func (f *finalizeFiles) take() []agent.FinalizeFile {
-	if f == nil {
-		return nil
+// 在收尾时就校验文件。让模型有机会沿用工具结果修正路径，最终投递只用已校验的
+// 字节，避免同群另一轮写入同名文件后交付了不同的内容。收尾钩子和取用都在主循环串行执行。
+func (r *Runtime) reviewReplyFiles(hooks *agent.RunHooks, event MessageEvent, owner bool, holder *finalizeFiles) {
+	next := hooks.BeforeFinish
+	hooks.BeforeFinish = func(ctx context.Context, c agent.FinishCandidate) (agent.FinishDecision, error) {
+		holder.prepared = preparedFinalizeFiles{}
+		if len(c.FinalizeFiles) > 0 {
+			prepared, err := r.prepareFinalizeFiles(ctx, event, owner, c.FinalizeFiles)
+			if err != nil {
+				log.Printf("diana finalize files prepare failed (platform=%s group=%s message=%s): %v", event.Platform, event.GroupID, event.MessageID, err)
+				if !c.CanContinue {
+					return agent.FinishDecision{}, errReplyAttachment
+				}
+				return agent.FinishDecision{Feedback: "附件无法读取或不符合发送要求，这次文字和文件都没发出。核对本会话工具返回的路径和文件类型，MCP 返回的媒体可用对应的 media_id 发送。不要重复已经执行的操作。无法取得附件时请如实说明，不能声称已发送。"}, nil
+			}
+			holder.prepared = prepared
+		}
+		if next != nil {
+			return next(ctx, c)
+		}
+		return agent.FinishDecision{}, nil
 	}
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	items := f.items
-	f.items = nil
-	return items
 }
 
 type preparedFinalizePhoto struct {
@@ -194,54 +195,50 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 
 // deliverPreparedFinalizeFiles 按分流结果发送图片（单图或多图合发）与文件附件。
 func (r *Runtime) deliverPreparedFinalizeFiles(ctx context.Context, event MessageEvent, prepared preparedFinalizeFiles) error {
-	if prepared.empty() {
-		return nil
-	}
+	return r.deliverReplyWithFiles(ctx, event, prepared, nil)
+}
+
+// 先准备媒体分享地址，成功后再发正文；平台发送失败必须交回外层记录。
+func (r *Runtime) deliverReplyWithFiles(ctx context.Context, event MessageEvent, prepared preparedFinalizeFiles, sendText func() error) error {
+	var shared []string
 	if len(prepared.photos) > 0 {
 		imageURLs := make([]string, 0, len(prepared.photos))
 		for _, photo := range prepared.photos {
 			img, _, err := outgoingLocalImage(event.Platform, photo.data, photo.mediaType)
 			if err != nil {
-				return fmt.Errorf("%s: %w", photo.name, err)
+				return fmt.Errorf("%w: %s: %w", errReplyAttachment, photo.name, err)
 			}
 			imageURLs = append(imageURLs, img)
 		}
-		shared, tempPaths, err := r.shareAgentImages(ctx, event.Platform, imageURLs)
+		var tempPaths []string
+		var err error
+		shared, tempPaths, err = r.shareAgentImages(ctx, event.Platform, imageURLs)
 		if err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errReplyAttachment, err)
 		}
 		defer func() {
 			for _, p := range tempPaths {
 				cleanupLocalMediaFile(p)
 			}
 		}()
+	}
+	if sendText != nil {
+		if err := sendText(); err != nil {
+			return err
+		}
+	}
+	if len(shared) > 0 {
 		if err := r.sendOutgoing(ctx, event, routeOutgoingToEvent(event, OutgoingMessage{
 			ImageURLs:  shared,
 			ImageAlbum: len(shared) > 1,
 		})); err != nil {
-			return err
+			return fmt.Errorf("%w: %w", errReplyAttachment, err)
 		}
 	}
 	for _, doc := range prepared.documents {
 		if err := r.sendFileAttachment(ctx, event, doc.name, doc.data); err != nil {
-			return fmt.Errorf("%s: %w", doc.name, err)
+			return fmt.Errorf("%w: %s: %w", errReplyAttachment, doc.name, err)
 		}
 	}
 	return nil
-}
-
-func (r *Runtime) sendFinalizeFiles(ctx context.Context, event MessageEvent, owner bool, items []agent.FinalizeFile) bool {
-	if len(items) == 0 {
-		return false
-	}
-	prepared, err := r.prepareFinalizeFiles(ctx, event, owner, items)
-	if err != nil {
-		log.Printf("diana finalize files prepare failed (platform=%s group=%s): %v", event.Platform, event.GroupID, err)
-		return false
-	}
-	if err := r.deliverPreparedFinalizeFiles(ctx, event, prepared); err != nil {
-		log.Printf("diana finalize files deliver failed (platform=%s group=%s): %v", event.Platform, event.GroupID, err)
-		return false
-	}
-	return !prepared.empty()
 }

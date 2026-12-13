@@ -6,15 +6,19 @@ package assistant
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 func testTinyPNG(t *testing.T) []byte {
@@ -110,11 +114,15 @@ func TestDeliverPreparedFinalizeFilesAndMidTurnPreflight(t *testing.T) {
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-10020001", UserID: "10001"}
 
 	// 多张图片合在一条 OutgoingMessage{ImageURLs: [...]} 发出。
-	if !rt.sendFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{
+	prepared, err := rt.prepareFinalizeFiles(context.Background(), event, true, []agent.FinalizeFile{
 		{Path: "out/a.png"},
 		{Path: "out/b.png"},
-	}) {
-		t.Fatal("expected sendFinalizeFiles to deliver images")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := rt.deliverPreparedFinalizeFiles(context.Background(), event, prepared); err != nil {
+		t.Fatal(err)
 	}
 	msgs := ch.messages()
 	if len(msgs) != 1 || len(msgs[0].ImageURLs) != 2 {
@@ -133,5 +141,129 @@ func TestDeliverPreparedFinalizeFilesAndMidTurnPreflight(t *testing.T) {
 	}
 	if len(ch.messages()) != beforeCount {
 		t.Fatalf("preflight failure must not send partial text, got %d new messages", len(ch.messages())-beforeCount)
+	}
+}
+
+type groupPhotoProvider struct {
+	capturingLLMProvider
+	paths     []string
+	attempts  int
+	filesOnly bool
+}
+
+func (p *groupPhotoProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	for _, tool := range req.Tools {
+		if tool.Name != "send" {
+			continue
+		}
+		path := p.paths[min(p.attempts, len(p.paths)-1)]
+		p.attempts++
+		args := map[string]any{"files": []any{map[string]any{"as": "photo", "path": path}}}
+		if !p.filesOnly {
+			args["messages"] = []any{"这张图给你"}
+		}
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{ID: fmt.Sprint(p.attempts), Name: "send", Arguments: args}}}, nil
+	}
+	return p.capturingLLMProvider.Generate(ctx, req)
+}
+
+func TestGroupToolPhotoDelivery(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("shell fixture")
+	}
+	withFastSendTiming(t)
+	for _, box := range []bool{false, true} {
+		t.Run(fmt.Sprintf("box=%v", box), func(t *testing.T) {
+			t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+			if box {
+				forceBoxStore(t, t.TempDir())
+			} else {
+				forceBox(t, false)
+			}
+			cfg := BotConfig{ID: "bot", BotAccount: "42", Platform: PlatformOneBotV11, OwnerID: "99999", AgentEnabled: true, AgentMode: AgentModeStandard, AgentBoxAccess: BoxAccessOwner}.WithDefaults()
+			event := MessageEvent{Kind: EventKindGroup, Platform: cfg.Platform, GroupID: "12345", SelfID: "42", UserID: cfg.OwnerID, MessageID: "11112", RawMessage: "给我找张图", ToMe: true}
+			const name = "downloads/iidx-pro-example.png"
+			p := &groupPhotoProvider{paths: []string{"downloads/wrong.png", name}}
+			ch := &recordingChannel{}
+			r := NewRuntime(cfg, ch, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return p, nil })
+			defer r.closeAgentRegistryCache()
+			r.SetLocalMediaSharer(&recordingLocalMediaSharer{url: "http://127.0.0.1:18080/media/token"})
+			ctx := context.Background()
+			root := t.TempDir()
+			if err := os.MkdirAll(AgentWorkspaceDir(), 0700); err != nil {
+				t.Fatal(err)
+			}
+			png := testTinyPNG(t)
+			if err := os.WriteFile(filepath.Join(root, "fixture.png"), png, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(root, "draw.sh"), []byte("set -e\nmkdir -p downloads\ncp \"$1\" \"$2\"\necho \"$2\"\n"), 0600); err != nil {
+				t.Fatal(err)
+			}
+			script := agent.NewPluginScriptTool("photo", root, agent.Config{WorkDir: AgentWorkspaceDir(), CommandSandbox: agent.CommandSandboxOff}, map[string]agent.PluginScript{"draw": {Command: "sh", Entry: "draw.sh", Args: []string{filepath.Join(root, "fixture.png"), name}}})
+			if _, err := script.Run(r.withGroupImageGrants(ctx, event), map[string]any{"script": "draw"}); err != nil {
+				t.Fatal(err)
+			}
+			event.UserID = "10002"
+			if r.relationshipPolicy(ctx, event).Manages() {
+				t.Fatal("expected ordinary member")
+			}
+			if _, err := r.replyTo(ctx, event, event.RawMessage); err != nil {
+				t.Fatal(err)
+			}
+			sent := ch.sentSnapshot()
+			if p.attempts != 2 || len(sent) != 2 || sent[0].Text == "" || len(sent[1].ImageURLs) != 1 {
+				t.Fatalf("attempts=%d sent=%+v", p.attempts, sent)
+			}
+			p.filesOnly = true
+			event.MessageID = "next"
+			if _, err := r.replyTo(ctx, event, event.RawMessage); err != nil {
+				t.Fatal(err)
+			}
+			if sent = ch.sentSnapshot(); len(sent) != 3 || len(sent[2].ImageURLs) != 1 {
+				t.Fatalf("files-only: %+v", sent)
+			}
+			other := event
+			other.GroupID = "999"
+			if _, err := r.replyTo(ctx, other, event.RawMessage); err == nil || len(ch.sentSnapshot()) != 3 {
+				t.Fatalf("other group: %v", err)
+			}
+			if err := os.WriteFile(filepath.Join(AgentWorkspaceDir(), name), workspaceTestPNG(t, 9, 9), 0600); err != nil {
+				t.Fatal(err)
+			}
+			p.filesOnly = false
+			if _, err := r.replyTo(ctx, event, event.RawMessage); err == nil || len(ch.sentSnapshot()) != 3 {
+				t.Fatalf("changed file: %v", err)
+			}
+		})
+	}
+}
+
+func TestReplyAttachmentShareFailureStopsText(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	r := NewRuntime(BotConfig{Platform: PlatformOneBotV11}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "123"}
+	prepared := preparedFinalizeFiles{photos: []preparedFinalizePhoto{{name: "picture.png", data: testTinyPNG(t), mediaType: "image/png"}}}
+	sent := false
+	err := r.deliverReplyWithFiles(context.Background(), event, prepared, func() error { sent = true; return nil })
+	if !errors.Is(err, errReplyAttachment) || sent {
+		t.Fatalf("sent=%v err=%v", sent, err)
+	}
+}
+
+func TestReplyAttachmentPlatformErrorReported(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	withFastSendTiming(t)
+	ch := &failNthSendChannel{recordingChannel: &recordingChannel{}, failAt: 2}
+	r := NewRuntime(BotConfig{Platform: PlatformOneBotV11}, ch, NewPluginManager(), nil, nil, nil, nil)
+	r.SetLocalMediaSharer(&recordingLocalMediaSharer{url: "http://127.0.0.1:18080/media/token"})
+	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "123"}
+	prepared := preparedFinalizeFiles{photos: []preparedFinalizePhoto{{name: "picture.png", data: testTinyPNG(t), mediaType: "image/png"}}}
+	ctx := context.Background()
+	err := r.deliverReplyWithFiles(ctx, event, prepared, func() error {
+		return r.sendOutgoing(ctx, event, routeOutgoingToEvent(event, OutgoingMessage{Text: "进步图"}))
+	})
+	if !errors.Is(err, errReplyAttachment) || len(ch.sentSnapshot()) != 1 || ch.calls != 2 {
+		t.Fatalf("calls=%v err=%v", ch.calls, err)
 	}
 }

@@ -84,7 +84,10 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 				delivered = true
 				stickerQuery = ""
 			}
-			if preparedText != "" {
+			if err := r.deliverReplyWithFiles(sendCtx, event, preparedFiles, func() error {
+				if preparedText == "" {
+					return nil
+				}
 				if err := sendCtx.Err(); err != nil {
 					return err
 				}
@@ -98,11 +101,11 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 					return sendErr
 				}
 				delivered = true
+				return nil
+			}); err != nil {
+				return err
 			}
 			if !preparedFiles.empty() {
-				if fileErr := r.deliverPreparedFinalizeFiles(sendCtx, event, preparedFiles); fileErr != nil {
-					return fileErr
-				}
 				delivered = true
 			}
 			if stickerQuery != "" {

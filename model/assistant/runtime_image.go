@@ -1256,6 +1256,7 @@ func (r *Runtime) recordSentMessage(ctx context.Context, msg OutgoingMessage) {
 	msg = r.unshareOutgoingMedia(msg)
 	msg.Segments = r.unshareImageSegments(msg.Segments)
 	turn.recordSentMessage(msg)
+	r.noteParallelSend(ctx, msg)
 }
 
 // unshareImageSegments 把图片消息段里的分享地址还原成本地路径，换不回的保持原样。

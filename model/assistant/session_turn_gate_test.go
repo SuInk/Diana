@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 )
@@ -14,7 +15,7 @@ func gateTestEvent(messageID, userID string) MessageEvent {
 	return MessageEvent{Kind: EventKindGroup, GroupID: "123456", UserID: userID, MessageID: messageID, ProfileID: "p1"}
 }
 
-// 同一会话的轮次一个接一个跑，按到达先后；排过队的那一轮带着标记，回复前重新取历史。
+// 同一发言人的轮次一个接一个跑，按到达先后；排过队的那一轮带着标记，回复前重新取历史。
 func TestSessionTurnGateRunsOneTurnAtATimeInOrder(t *testing.T) {
 	r := &Runtime{}
 	first := gateTestEvent("1", "a")
@@ -22,8 +23,8 @@ func TestSessionTurnGateRunsOneTurnAtATimeInOrder(t *testing.T) {
 	if err != nil || sessionTurnWaited(ctx) {
 		t.Fatalf("first acquire: err=%v waited=%v", err, sessionTurnWaited(ctx))
 	}
-	// 持有闸门的 ctx 再进来直接放行（接话评分那一批在同一把闸门里一个个回）。
-	if _, release, err := r.acquireSessionTurn(ctx, gateTestEvent("1b", "b")); err != nil {
+	// 同一轮从入站处理进入回复阶段时不重复排队。
+	if _, release, err := r.acquireSessionTurn(ctx, gateTestEvent("1b", "a")); err != nil {
 		t.Fatal(err)
 	} else {
 		release()
@@ -31,7 +32,7 @@ func TestSessionTurnGateRunsOneTurnAtATimeInOrder(t *testing.T) {
 	order := make(chan string, 2)
 	start := func(id string) {
 		go func() {
-			ctx, release, err := r.acquireSessionTurn(context.Background(), gateTestEvent(id, "b"))
+			ctx, release, err := r.acquireSessionTurn(context.Background(), gateTestEvent(id, "a"))
 			if err != nil {
 				order <- "err"
 				return
@@ -87,7 +88,7 @@ func TestSessionTurnGateCancelledWaiterLeavesQueue(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
 	go func() {
-		_, _, err := r.acquireSessionTurn(ctx, gateTestEvent("2", "b"))
+		_, _, err := r.acquireSessionTurn(ctx, gateTestEvent("2", "a"))
 		done <- err
 	}()
 	waitForCondition(t, time.Second, func() bool {
@@ -127,26 +128,29 @@ func TestSessionTurnGateEpochInvalidatesStaleJudgement(t *testing.T) {
 	release()
 }
 
-// 有轮在跑时，直接找机器人的消息接进它；带图的、前面已经有人排着的不接。
+// 同一人有轮在跑时，直接找机器人的消息接进它；带图的、前面已经有人排着的不接。
 func TestSteerIntoRunningTurn(t *testing.T) {
 	r := &Runtime{}
 	root := gateTestEvent("1", "a")
-	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "a"), "在吗") {
 		t.Fatal("nothing is running, nothing to steer into")
 	}
 	ctx, release, _ := r.acquireSessionTurn(withOutboundTurn(context.Background(), "turn-1"), root)
 	defer release()
-	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "a"), "在吗") {
 		t.Fatal("the running turn has not opened its agent yet")
 	}
 	steer, closeSteer := r.openSessionSteer(ctx, root)
 	if steer == nil {
 		t.Fatal("turn holding the gate should open a steer")
 	}
-	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
-		t.Fatal("another sender's mention should be steered in")
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "a"), "在吗") {
+		t.Fatal("same sender should be steered in")
 	}
-	image := gateTestEvent("3", "c")
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("other", "b"), "另一个人的问题") {
+		t.Fatal("cross-sender steer")
+	}
+	image := gateTestEvent("3", "a")
 	image.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"file": "x.png"}}}
 	if r.steerIntoRunningTurn(context.Background(), image, "") {
 		t.Fatal("media must not be steered in")
@@ -158,14 +162,14 @@ func TestSteerIntoRunningTurn(t *testing.T) {
 	if len(taken) != 1 || steer.Pending() {
 		t.Fatalf("take = %d messages", len(taken))
 	}
-	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("4", "d"), "还有我") {
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("4", "a"), "还有我") {
 		t.Fatal("second mention should be steered in")
 	}
 	left := closeSteer()
 	if len(left) != 1 || left[0].candidate.Event.MessageID != "4" {
 		t.Fatalf("leftovers = %+v", left)
 	}
-	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("5", "e"), "晚了") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("5", "a"), "晚了") {
 		t.Fatal("closed steer must not accept messages")
 	}
 }
@@ -179,22 +183,22 @@ func TestSteerIntoRunningTurnDedupesAndCaps(t *testing.T) {
 	steer, closeSteer := r.openSessionSteer(ctx, root)
 	defer closeSteer()
 	for range 3 {
-		if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") {
+		if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "a"), "在吗") {
 			t.Fatal("a message already steered in should still report steered")
 		}
 	}
 	if len(steer.Take()) != 1 {
 		t.Fatal("take should return one prompt")
 	}
-	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "在吗") || steer.Pending() {
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "a"), "在吗") || steer.Pending() {
 		t.Fatal("a message already taken by the turn must not be steered in again")
 	}
 	for i := 1; i < sessionSteerMaxMessages; i++ {
-		if !r.steerIntoRunningTurn(context.Background(), gateTestEvent(fmt.Sprintf("m%d", i), "c"), "还有") {
+		if !r.steerIntoRunningTurn(context.Background(), gateTestEvent(fmt.Sprintf("m%d", i), "a"), "还有") {
 			t.Fatalf("message %d should be steered in", i)
 		}
 	}
-	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("over", "c"), "再来") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("over", "a"), "再来") {
 		t.Fatal("messages beyond the cap must wait for the next turn")
 	}
 	steer.r.turnGateMu.Lock()
@@ -205,49 +209,58 @@ func TestSteerIntoRunningTurnDedupesAndCaps(t *testing.T) {
 	}
 }
 
-// 别人在一轮跑着时 @ 机器人：这条接进那一轮、那一轮回出去了就落定，不能被重新排队。
-// 2026-12-09 生产上接进来的消息被当成连发交接重排，同一条被重排、再接进同一轮几十万次。
-// 没答到时的重排见 session_steer_settle_test.go。
+// 同一人的补充接进正在跑的那一轮，答完后不能再排队。
 func TestSteeredInboundEventSettlesWithoutRequeueWhenAnswered(t *testing.T) {
 	store := newSteerInboundStore()
-	provider := &directReplyMergeProvider{firstStarted: make(chan struct{}), releaseFirst: make(chan struct{})}
+	provider := newSteerSettleProvider(nil, 0)
+	channel := newQueueTestChannel()
+	r := newQueuedTestRuntime(channel, store, provider)
+	startTestRuntime(t, r)
+	item, done := steerIntoRoot(t, r, store, provider, runCtxOf(t, r))
+	close(provider.release)
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if got := store.outcome(item.ID); got != inboundOutcomeSteeredIntoTurn {
+		t.Fatalf("follow outcome = %q", got)
+	}
+	if retries, releases := store.requeues(item.ID); retries != 0 || releases != 0 {
+		t.Fatalf("answered steer was requeued: retries=%d releases=%d", retries, releases)
+	}
+	if channel.sentCount() != 1 || r.liveSteer(item.ID) != nil || provider.takenCallCount() != 1 {
+		t.Fatal("expected a single reply settling both messages")
+	}
+}
+
+// 第一轮卡住时，另一人的请求要能自己跑完并独立结算。
+func TestQueuedGroupRepliesRunIndependently(t *testing.T) {
+	store := newSteerInboundStore()
+	provider := newSteerSettleProvider(nil, 0)
 	channel := newQueueTestChannel()
 	runtime := newQueuedTestRuntime(channel, store, provider)
 	startTestRuntime(t, runtime)
-
 	now := time.Now().Unix()
-	root := queuedDirectTestEvent("root", now)
-	if _, _, err := store.EnqueueInboundEvent(context.Background(), sessionKey(root), root); err != nil {
-		t.Fatal(err)
+	enqueue := func(e MessageEvent) string {
+		id, _, err := store.EnqueueInboundEvent(context.Background(), sessionKey(e), e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		runtime.wakeInboundWorkers()
+		return id
 	}
-	runtime.wakeInboundWorkers()
-	waitForSignal(t, provider.firstStarted)
-
+	rootID := enqueue(queuedDirectTestEvent("root", now))
+	waitForSignal(t, provider.started)
 	follow := steerFollowEvent(now + 1)
-	followID, _, err := store.EnqueueInboundEvent(context.Background(), sessionKey(follow), follow)
-	if err != nil {
-		t.Fatal(err)
+	follow.UserID = "10002"
+	followID := enqueue(follow)
+	waitForCondition(t, 5*time.Second, func() bool { return store.outcome(followID) == "replied" })
+	if store.outcome(rootID) != "" || channel.sentCount() != 1 || provider.takenCallCount() != 0 {
+		t.Fatal("second request did not finish independently")
 	}
-	runtime.wakeInboundWorkers()
-	// 接进去时只是待定：那一轮还没回出去。
-	waitForCondition(t, 3*time.Second, func() bool { return store.outcome(followID) != "" })
-	if got := store.outcome(followID); got != inboundOutcomeSteeredPending {
-		t.Fatalf("follow outcome = %q, want %q", got, inboundOutcomeSteeredPending)
-	}
-	close(provider.releaseFirst)
-	waitForCondition(t, 5*time.Second, func() bool { return store.steerState(followID) == "steer_final" })
-	time.Sleep(200 * time.Millisecond)
-	if got := store.outcome(followID); got != inboundOutcomeSteeredIntoTurn {
-		t.Fatalf("follow outcome = %q, want %q", got, inboundOutcomeSteeredIntoTurn)
-	}
-	if retries, releases := store.requeues(followID); retries != 0 || releases != 0 {
-		t.Fatalf("answered steered event was requeued: retries=%d releases=%d", retries, releases)
-	}
-	if got := channel.sentCount(); got != 1 {
-		t.Fatalf("sent %d replies, want one reply covering both", got)
-	}
-	if live := runtime.liveSteer(followID); live != nil {
-		t.Fatal("settled steer should leave liveSteers")
+	close(provider.release)
+	waitForCondition(t, 5*time.Second, func() bool { return store.outcome(rootID) == "replied" })
+	if channel.sentCount() != 2 || store.steerState(followID) != "" {
+		t.Fatal("expected two independent replies")
 	}
 }
 
@@ -281,18 +294,18 @@ func TestDetachLongTurnHandsSessionToNextTurn(t *testing.T) {
 		t.Fatal(err)
 	}
 	key := sessionTurnKey(first)
-	steer := &sessionSteer{r: r, key: key}
+	steer := &sessionSteer{r: r}
 	r.turnGateMu.Lock()
-	r.turnGates[key].steer = steer
+	r.turnGates[key].active[first.UserID].steer = steer
 	r.turnGateMu.Unlock()
-	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "b"), "早来的") {
+	if !r.steerIntoRunningTurn(context.Background(), gateTestEvent("2", "a"), "早来的") {
 		t.Fatal("running turn should take a direct message before detaching")
 	}
 
-	stop := r.detachLongTurn(ctx, first, steer)
+	stop := r.detachLongTurn(ctx, first)
 	next := make(chan func(), 1)
 	go func() {
-		_, release, err := r.acquireSessionTurn(context.Background(), gateTestEvent("3", "c"))
+		_, release, err := r.acquireSessionTurn(context.Background(), gateTestEvent("3", "a"))
 		if err != nil {
 			next <- nil
 			return
@@ -308,7 +321,7 @@ func TestDetachLongTurnHandsSessionToNextTurn(t *testing.T) {
 	if releaseNext == nil {
 		t.Fatal("next turn acquire failed")
 	}
-	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("4", "d"), "晚来的") {
+	if r.steerIntoRunningTurn(context.Background(), gateTestEvent("4", "a"), "晚来的") {
 		t.Fatal("detached turn must not take new direct messages")
 	}
 	if !steer.Pending() {
@@ -335,7 +348,7 @@ func TestDetachLongTurnStopsBeforeDeadline(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if r.detachLongTurn(ctx, event, nil)() {
+	if r.detachLongTurn(ctx, event)() {
 		t.Fatal("turn finished early should not count as detached")
 	}
 	if _, idle := r.sessionTurnIdleEpoch(sessionTurnKey(event)); idle {
@@ -343,7 +356,78 @@ func TestDetachLongTurnStopsBeforeDeadline(t *testing.T) {
 	}
 	release()
 	// 不持有闸门的 ctx（后台任务之类）不计时。
-	if r.detachLongTurn(context.Background(), event, nil)() {
+	if r.detachLongTurn(context.Background(), event)() {
 		t.Fatal("ctx without the session turn should never detach")
+	}
+}
+
+func TestParallelGroupTurnLimitAndContext(t *testing.T) {
+	r := &Runtime{}
+	root := gateTestEvent("1", "a")
+	root.RawMessage = "找一张游戏截图"
+	ctx, release, err := r.acquireSessionTurn(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	ctxB, releaseB, err := r.acquireSessionTurn(context.Background(), gateTestEvent("2", "b"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseB()
+	_, releaseC, err := r.acquireSessionTurn(context.Background(), gateTestEvent("3", "c"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseC()
+	key := sessionTurnKey(root)
+	if _, idle := r.sessionTurnIdleEpoch(key); idle {
+		t.Fatal("active group reported idle")
+	}
+	if got := r.parallelReplyContext(ctxB); !strings.Contains(got, root.RawMessage) {
+		t.Fatal(got)
+	}
+	if got := r.parallelReplyContext(ctx); got != "" {
+		t.Fatal(got)
+	}
+	r.noteParallelSend(ctx, OutgoingMessage{GroupID: "other", ProfileID: root.ProfileID, Text: "private-photo"})
+	r.noteParallelSend(ctx, OutgoingMessage{GroupID: root.GroupID, ProfileID: root.ProfileID, Text: "游戏截图来了", ImageURLs: []string{"private-photo"}})
+	release()
+	if got := r.parallelReplyContext(ctxB); !strings.Contains(got, "游戏截图来了") || !strings.Contains(got, `"images":1`) || strings.Contains(got, "private-photo") {
+		t.Fatal(got)
+	}
+	_, releaseD, err := r.acquireSessionTurn(context.Background(), gateTestEvent("4", "d"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer releaseD()
+	for _, event := range []MessageEvent{gateTestEvent("5", "e"), gateTestEvent("6", "b")} {
+		deadline, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+		_, done, err := r.acquireSessionTurn(deadline, event)
+		cancel()
+		done()
+		if err != context.DeadlineExceeded {
+			t.Fatalf("should wait, got %v", err)
+		}
+		releaseC()
+	}
+	releaseD()
+	if _, idle := r.sessionTurnIdleEpoch(key); idle {
+		t.Fatal("still serving b")
+	}
+	releaseB()
+	epoch, idle := r.sessionTurnIdleEpoch(key)
+	if !idle {
+		t.Fatal("all released")
+	}
+	_, done, ok := r.tryAcquireSessionTurnAt(context.Background(), key, epoch)
+	if !ok {
+		t.Fatal("expected ambient turn")
+	}
+	defer done()
+	deadline, cancel := context.WithTimeout(context.Background(), 40*time.Millisecond)
+	defer cancel()
+	if _, _, err := r.acquireSessionTurn(deadline, root); err != context.DeadlineExceeded {
+		t.Fatalf("ambient turn not exclusive: %v", err)
 	}
 }

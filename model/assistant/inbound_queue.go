@@ -501,6 +501,9 @@ func (r *Runtime) runInboundCoordinator(ctx context.Context, leaseOwner string, 
 	if baselineErr != nil {
 		log.Printf("diana inbound history baseline snapshot failed: %v", baselineErr)
 	}
+	if target, err := r.soleOneBotTarget(); err == nil {
+		backfillBaseline = oneBotHistorySessions(backfillBaseline, target.ProfileID)
+	}
 	disconnectedAt := inferredInboundDisconnectTime(backfillBaseline, baselineCapturedTime)
 	recoveryStore, recoveryStoreReady := store.(InboundRecoveryCheckpointStore)
 	if recoveryStoreReady {
@@ -1615,18 +1618,29 @@ func (r *Runtime) backfillInboundHistoryFromSessions(ctx context.Context, store 
 	return ordered, err
 }
 
-func (r *Runtime) backfillInboundHistorySessions(ctx context.Context, store InboundEventStore, sessions []HistorySession, fallbackWatermark int64) ([]HistorySession, historyBackfillStats, error) {
-	// This backfill protocol is made of OneBot APIs. Persisted sessions
-	// from Telegram and other transports must keep their own signed/string IDs
-	// and must never be replayed through OneBot's positive numeric group rules.
-	oneBotSessions := sessions[:0]
+// 历史库按档案保存同一个群的多份水位。先选当前连接负责的档案，再按群号或
+// 好友号建索引，避免已移除的档案覆盖当前会话或抬高新会话的起点。
+// 旧库里没有标注档案的会话仍可回补。
+func oneBotHistorySessions(sessions []HistorySession, profileID string) []HistorySession {
+	selected := make([]HistorySession, 0, len(sessions))
 	for _, session := range sessions {
-		platform := NormalizePlatformID(session.Platform)
-		if platform == "" || platform == PlatformOneBotV11 {
-			oneBotSessions = append(oneBotSessions, session)
+		if platform := NormalizePlatformID(session.Platform); platform != "" && platform != PlatformOneBotV11 {
+			continue
 		}
+		if id := strings.TrimSpace(session.ProfileID); id != "" && id != profileID {
+			continue
+		}
+		selected = append(selected, session)
 	}
-	sessions = oneBotSessions
+	return selected
+}
+
+func (r *Runtime) backfillInboundHistorySessions(ctx context.Context, store InboundEventStore, sessions []HistorySession, fallbackWatermark int64) ([]HistorySession, historyBackfillStats, error) {
+	target, err := r.soleOneBotTarget()
+	if err != nil {
+		return nil, historyBackfillStats{}, err
+	}
+	sessions = oneBotHistorySessions(sessions, target.ProfileID)
 	known := make(map[string]HistorySession, len(sessions))
 	byKey := make(map[string]HistorySession, len(sessions))
 	globalWatermark := int64(0)
@@ -1635,7 +1649,12 @@ func (r *Runtime) backfillInboundHistorySessions(ctx context.Context, store Inbo
 			continue
 		}
 		key := historySessionKey(session.Kind, session.ID)
+		if prior, ok := known[key]; ok && prior.ProfileID != "" && session.ProfileID == "" {
+			continue
+		}
 		known[key] = session
+	}
+	for key, session := range known {
 		// Preserve the established group-history behavior. Private contacts are
 		// different because OneBot may permanently lose their UIN-to-UID mapping;
 		// those are admitted later only when current recent contacts still list them.
@@ -1688,6 +1707,7 @@ func (r *Runtime) backfillInboundHistorySessions(ctx context.Context, store Inbo
 
 	ordered := make([]HistorySession, 0, len(byKey))
 	for _, session := range byKey {
+		session.ProfileID = target.ProfileID
 		ordered = append(ordered, session)
 	}
 	sort.Slice(ordered, func(i, j int) bool {

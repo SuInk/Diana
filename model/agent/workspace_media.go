@@ -6,6 +6,7 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -356,4 +357,67 @@ func isTrashPath(rel string) bool {
 
 func errTrashPath(rel string) error {
 	return fmt.Errorf("%s 在回收站 %s/ 里：回收站只由 manage_files delete 往里放，不能直接读写或挪动；要找回文件请让主人在服务器上处理", rel, WorkspaceTrashDir)
+}
+
+type workspaceImageObserverKey struct{}
+
+// WithWorkspaceImageObserver 把本地扩展本次生成并返回的图片交给调用会话。
+// 只挂在调用上下文，不能放在跨群共用的 MCP 客户端或工具实例上。
+func WithWorkspaceImageObserver(ctx context.Context, observe func(string, []byte)) context.Context {
+	return context.WithValue(ctx, workspaceImageObserverKey{}, observe)
+}
+
+// 只认本地工具成功输出中明确列出的、调用开始后写入的图片。既不扫描目录，
+// 也不从模型回复或用户消息推断授权。其他群的分区、软链接和已有文件不能借回显取得授权。
+func observeWorkspaceImages(ctx context.Context, cfg Config, cwd, output string, input map[string]any, started time.Time) {
+	observe, _ := ctx.Value(workspaceImageObserverKey{}).(func(string, []byte))
+	if observe == nil || cwd == "" || cfg.WorkDir == "" {
+		return
+	}
+	// 不凭工具回显的调用参数确权，尤其是跨群同时写入的同名文件。
+	args, err := json.Marshal(input)
+	if err != nil {
+		return
+	}
+	store := HostFileStore(cfg)
+	seen := map[string]bool{}
+	for _, candidate := range mcpPathCandidates(output) {
+		if len(seen) >= mcpMediaPerCallLimit || ctx.Err() != nil {
+			return
+		}
+		if bytes.Contains(args, []byte(filepath.Base(candidate))) {
+			continue
+		}
+		if !filepath.IsAbs(candidate) {
+			candidate = filepath.Join(cwd, candidate)
+		}
+		rel, err := store.Resolve(candidate)
+		if err != nil || seen[rel] || store.Blocked(rel) {
+			continue
+		}
+		dir := path.Dir(rel)
+		if dir != WorkspaceDownloadsDir && dir != WorkspaceOutputsDir {
+			continue
+		}
+		seen[rel] = true
+		parent, err := store.Lstat(ctx, dir)
+		if err != nil || !parent.IsDir() {
+			continue
+		}
+		info, err := store.Lstat(ctx, rel)
+		if err != nil || !info.Mode().IsRegular() || info.ModTime().Before(started) {
+			continue
+		}
+		_, data, err := ReadStoreFile(ctx, store, rel, WorkspaceMediaMaxBytes)
+		if err != nil {
+			continue
+		}
+		current, err := store.Lstat(ctx, rel)
+		if err != nil || !current.Mode().IsRegular() || current.Size() != info.Size() || !current.ModTime().Equal(info.ModTime()) {
+			continue
+		}
+		if _, _, ok := ImageDimensions(data); ok {
+			observe(filepath.FromSlash(rel), data)
+		}
+	}
 }

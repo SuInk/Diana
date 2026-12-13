@@ -37,11 +37,12 @@ type ToolCallContext struct {
 }
 
 type FinishCandidate struct {
-	Text        string
-	Reason      string
-	Steps       []Step
-	ModelTurns  int
-	CanContinue bool
+	FinalizeFiles []FinalizeFile
+	Text          string
+	Reason        string
+	Steps         []Step
+	ModelTurns    int
+	CanContinue   bool
 }
 
 type FinishDecision struct {

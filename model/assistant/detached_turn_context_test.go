@@ -22,13 +22,13 @@ func TestDetachedTurnVisibleToNextTurnUntilItFinishes(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer releaseFirst()
-	stop := r.detachLongTurn(ctx, first, nil)
+	stop := r.detachLongTurn(ctx, first)
 
-	_, releaseNext, err := r.acquireSessionTurn(context.Background(), gateTestEvent("37097200", "a"))
+	_, releaseNext, err := r.acquireSessionTurn(context.Background(), gateTestEvent("37097200", "3083158904"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	next := gateTestEvent("37097200", "a")
+	next := gateTestEvent("37097200", "3083158904")
 	tail := r.detachedTurnsPrompt(next, cfg)
 	for _, want := range []string{"后台还在跑的回复", "message_id=37097168", "嘉然你找找5月份的可能 截图一下", "3083158904"} {
 		if !strings.Contains(tail, want) {

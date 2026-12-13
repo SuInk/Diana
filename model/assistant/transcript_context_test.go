@@ -804,3 +804,14 @@ func TestTranscriptGroupPauseDropsCachedRounds(t *testing.T) {
 		t.Fatal(b.messages)
 	}
 }
+
+func TestParallelGroupTranscriptKeepsNewerTurn(t *testing.T) {
+	var store transcriptTurnStore
+	earlier, later := oneRound("先问", "慢回复"), oneRound("后问", "快回复")
+	earlier.epoch, later.epoch = 1, 2
+	store.putUndoable(nil, "group", 0, later)
+	store.putUndoable(nil, "group", 0, earlier)
+	if got, _, ok := store.get("group"); !ok || !got.sameAs(later) {
+		t.Fatalf("late finish overwrote newer context: %+v", got)
+	}
+}

@@ -643,7 +643,11 @@ func (c *MCPClient) CallTool(ctx context.Context, name string, arguments map[str
 	// 工具结果直接进模型上下文。服务把请求头或环境变量回显出来（调试输出、报错里
 	// 带上配置）时，令牌原文会跟着进去，这里换成掩码。
 	output, err := formatSDKMCPToolResult(result, media)
-	return c.redactor.text(output), c.redactor.error(err)
+	output = c.redactor.text(output)
+	if err == nil {
+		observeWorkspaceImages(ctx, Config{WorkDir: c.workDir}, media.localDir, output, arguments, media.callStart)
+	}
+	return output, c.redactor.error(err)
 }
 
 // mediaCollector 给这次调用准备媒体暂存。只有本机起的 stdio 服务才认本机路径，

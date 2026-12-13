@@ -2,7 +2,10 @@ package assistant
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
+	"path/filepath"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -38,10 +41,17 @@ func toolFileSource(runtime *Runtime, event MessageEvent, owner bool, input map[
 		// 工作区在容器里时就是本会话的范围目录：本会话的人共用，谁都能取，别的会话取不到。
 		if store := runtime.boxWorkspaceStore(event); store != nil {
 			_, data, err := agent.ReadStoreFile(ctx, store, path, limit)
-			if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) {
+				return data, err
+			}
+			// 本地扩展的图片在宿主上。容器里找不到时，必须有本群对该路径和内容
+			// 的明确授权，主人也一样。权限、超限等其他错误不回退。
+			rel, resolveErr := store.Resolve(path)
+			if resolveErr != nil || (filepath.Dir(rel) != agent.WorkspaceDownloadsDir && filepath.Dir(rel) != agent.WorkspaceOutputsDir) {
 				return nil, err
 			}
-			return data, nil
+			path = filepath.FromSlash(rel)
+			owner = false
 		}
 		cfg := agent.Config{WorkDir: AgentWorkspaceDir()}
 		if runtime != nil {

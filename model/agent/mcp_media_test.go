@@ -186,6 +186,21 @@ func TestMCPClientCallToolKeepsImageContent(t *testing.T) {
 		func(context.Context, *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
 			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.ImageContent{Data: data, MIMEType: "image/png"}}}, nil
 		})
+	root := t.TempDir()
+	image := testPNG(t, 3, 4)
+	const file = "downloads/mcp-example.png"
+	server.AddTool(&mcpsdk.Tool{Name: "plot", InputSchema: json.RawMessage(`{"type":"object"}`)},
+		func(ctx context.Context, _ *mcpsdk.CallToolRequest) (*mcpsdk.CallToolResult, error) {
+			if _, err := WriteStoreBytes(ctx, HostFileStore(Config{WorkDir: root}), file, image, WorkspaceWriteOptions{Overwrite: true}); err != nil {
+				return nil, err
+			}
+			// 测试文件系统的 mtime 可能只精确到秒。
+			now := time.Now()
+			if err := os.Chtimes(filepath.Join(root, file), now, now); err != nil {
+				return nil, err
+			}
+			return &mcpsdk.CallToolResult{Content: []mcpsdk.Content{&mcpsdk.TextContent{Text: file}}}, nil
+		})
 	serverTransport, clientTransport := mcpsdk.NewInMemoryTransports()
 	ctx := context.Background()
 	serverSession, err := server.Connect(ctx, serverTransport, nil)
@@ -199,6 +214,8 @@ func TestMCPClientCallToolKeepsImageContent(t *testing.T) {
 	}
 	client := &MCPClient{
 		name:     "painter",
+		workDir:  root,
+		config:   mcpServerConfig{Command: os.Args[0], CWD: root},
 		redactor: newMCPRedactor(mcpServerConfig{}),
 		current:  &mcpSession{session: clientSession, stderr: &lockedBuffer{}, done: make(chan struct{})},
 	}
@@ -217,5 +234,22 @@ func TestMCPClientCallToolKeepsImageContent(t *testing.T) {
 	}
 	if parts := tool.ToolResultParts(output); len(parts) != 1 {
 		t.Fatalf("图没有附给模型：%+v", parts)
+	}
+
+	observed := 0
+	callCtx := WithWorkspaceImageObserver(ctx, func(path string, got []byte) {
+		if filepath.ToSlash(path) != file || !bytes.Equal(got, image) {
+			t.Errorf("unexpected MCP workspace image: %q", path)
+		}
+		observed++
+	})
+	if _, err := client.CallTool(callCtx, "plot", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := client.CallTool(ctx, "plot", nil); err != nil {
+		t.Fatal(err)
+	}
+	if observed != 1 {
+		t.Fatalf("MCP grant must belong only to the calling context, got %d", observed)
 	}
 }

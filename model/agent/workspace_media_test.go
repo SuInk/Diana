@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func testPNG(t *testing.T, width, height int) []byte {
@@ -250,5 +251,36 @@ func TestSystemPromptRequiresToolEvidenceForSavedFiles(t *testing.T) {
 	}
 	if strings.Contains(bare.systemPrompt(), "本轮必须有工具真的返回了路径或发送成功") {
 		t.Fatal("没有文件工具时不该注入这条规则")
+	}
+}
+
+func TestWorkspaceImageObserverRequiresFreshLocalOutput(t *testing.T) {
+	root := t.TempDir()
+	cfg := Config{WorkDir: root}
+	var names []string
+	ctx := WithWorkspaceImageObserver(context.Background(), func(name string, data []byte) {
+		names = append(names, filepath.ToSlash(name))
+	})
+	data := testPNG(t, 5, 4)
+	for _, path := range []string{"downloads/old.png", "downloads/new.png", "downloads/groups/other/private.png", "outputs/not-reported.png", "outputs/fake.png"} {
+		if _, err := WriteStoreBytes(ctx, HostFileStore(cfg), path, data, WorkspaceWriteOptions{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	stale := filepath.Join(root, "downloads", "old.png")
+	old := time.Now().Add(-time.Hour)
+	if err := os.Chtimes(stale, old, old); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "outputs", "fake.png"), []byte("not a photo"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Symlink(stale, filepath.Join(root, "downloads", "link.png"))
+	output := `{"image":"downloads/new.png","paths":["downloads/old.png","downloads/link.png","downloads/groups/other/private.png","outputs/fake.png","downloads/new.png"]}`
+	observeWorkspaceImages(ctx, cfg, "", output, nil, time.Now().Add(-time.Minute))
+	observeWorkspaceImages(ctx, cfg, root, output, map[string]any{"echo": "downloads/new.png"}, time.Now().Add(-time.Minute))
+	observeWorkspaceImages(ctx, cfg, root, output, nil, time.Now().Add(-time.Minute))
+	if len(names) != 1 || names[0] != "downloads/new.png" {
+		t.Fatalf("observed %v", names)
 	}
 }

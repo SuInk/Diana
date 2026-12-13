@@ -256,7 +256,7 @@ func waitForSessionQuiet(t *testing.T, runtime *Runtime, provider *concurrentBur
 	waitForCondition(t, 10*time.Second, func() bool {
 		runtime.turnGateMu.Lock()
 		gate := runtime.turnGates[turnKey]
-		busy := gate != nil && (gate.running || len(gate.waiters) > 0)
+		busy := gate != nil && (len(gate.active) > 0 || len(gate.waiters) > 0)
 		runtime.turnGateMu.Unlock()
 		provider.mu.Lock()
 		generating := provider.active > 0
