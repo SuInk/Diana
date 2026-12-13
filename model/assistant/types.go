@@ -999,10 +999,8 @@ type BotConfig struct {
 	// WorldBookEnabled 控制这台机器人要不要带上世界书（世界观设定库）。树是
 	// 全局一棵，这里只决定用不用；树是空的时候开着也不注入任何内容，所以默认开。
 	WorldBookEnabled *bool `json:"world_book_enabled,omitempty"`
-	// LegacySelfNoteEnabled 仅用于首次迁移旧版人设开关，运行时只读插件状态。
-	LegacySelfNoteEnabled *bool `json:"self_note_enabled,omitempty"`
 	// OwnSpaceEnabled 控制这台机器人有没有「小窝」：零花钱钱包、愿望单和房间。
-	// 默认关闭，理由同自述——升级后她不该突然多出一个会花钱的账本。全是虚拟
+	// 默认关闭，升级后她不该突然多出一个会花钱的账本。全是虚拟
 	// 账本，不接任何真实支付；设计见 docs/wallet.md。
 	OwnSpaceEnabled *bool `json:"own_space_enabled,omitempty"`
 	// WalletQuickApproveCents 是零花钱「点一下就买」的额度（分）。价格不超过它的

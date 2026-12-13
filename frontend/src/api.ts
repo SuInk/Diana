@@ -4371,49 +4371,6 @@ export interface PersonaImportResult {
   unknown_styles?: string[];
 }
 
-/** 机器人自己写下的一条自述。写入只有它自己能做，这里只读、删和清空。 */
-export interface SelfNote {
-  id: string;
-  topic: string;
-  content: string;
-  status: "active" | "superseded" | "deleted";
-  version: number;
-  source_group_id?: string;
-  source_user_id?: string;
-  source_user_name?: string;
-  created_at: string;
-  updated_at: string;
-}
-
-export interface SelfNoteListResult {
-  notes: SelfNote[];
-  /** 这台机器人的自述插件开关。停用后仍可清理已有记录。 */
-  enabled: boolean;
-}
-
-// profile 指这条自述属于哪台机器人。自述按机器人隔离，留空时后端落到当前这台。
-function selfNoteQuery(profile: string, includeInactive = false): string {
-  const params = new URLSearchParams();
-  if (profile) params.set("profile", profile);
-  if (includeInactive) params.set("include_inactive", "true");
-  return params.size > 0 ? `?${params.toString()}` : "";
-}
-
-export function listSelfNotes(profile: string, includeInactive = false): Promise<SelfNoteListResult> {
-  return requestJSON<SelfNoteListResult>(`/api/assistant/self-notes${selfNoteQuery(profile, includeInactive)}`);
-}
-
-export function deleteSelfNote(profile: string, id: string): Promise<SelfNoteListResult> {
-  return requestJSON<SelfNoteListResult>(`/api/assistant/self-notes/delete${selfNoteQuery(profile)}`, {
-    method: "POST",
-    body: JSON.stringify({ id })
-  });
-}
-
-export function purgeSelfNotes(profile: string): Promise<SelfNoteListResult> {
-  return requestJSON<SelfNoteListResult>(`/api/assistant/self-notes/purge${selfNoteQuery(profile)}`, { method: "POST" });
-}
-
 /** 动态页里的一张配图。字节不随列表返回，用 feedImageURL 按 ID 取。 */
 export interface FeedImage {
   id: string;

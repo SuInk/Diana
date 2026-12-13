@@ -62,15 +62,14 @@ const demoContextBudget = {
   context_window: 128_000,
   // 生产里常见：模型配置没填窗口，用的是默认值。
   context_window_fallback: true,
-  allocated: 56_320,
-  headroom: 71_680,
+  allocated: 55_120,
+  headroom: 72_880,
   layers: [
     { key: "recent_history", label: "近期对话", share_percent: 26, ceiling: 40_000, tokens: 33_280, capped_by_ceiling: false },
     { key: "retrieved_memory", label: "检索记忆", share_percent: 8, ceiling: 12_000, tokens: 10_240, capped_by_ceiling: false },
     { key: "core_memory", label: "核心记忆", share_percent: 4, ceiling: 6_000, tokens: 5_120, capped_by_ceiling: false },
     { key: "world_book", label: "世界书", share_percent: 3, ceiling: 4_000, tokens: 3_840, capped_by_ceiling: false },
     { key: "session_thread", label: "会话便签", share_percent: 1, ceiling: 1_200, tokens: 1_200, capped_by_ceiling: true },
-    { key: "self_notes", label: "自述", share_percent: 1, ceiling: 1_200, tokens: 1_200, capped_by_ceiling: true },
     { key: "persona", label: "人设", share_percent: 1, ceiling: 2_000, tokens: 846, capped_by_ceiling: false },
     { key: "prompt_rules", label: "提示词规则", share_percent: 1, ceiling: 9_000, tokens: 594, capped_by_ceiling: false }
   ]
@@ -97,7 +96,6 @@ const demoResidentContext = {
     { key: "persona", label: "人设", tokens: 846, content: "# Diana\n\n## 概述\n\nDiana 是一个聊天机器人……", note: "排在系统提示词最前面，只有人能改；群可以整份覆盖。" },
     { key: "prompt_rules", label: "固定提示词规则", tokens: 8_021, content: "（演示数据：这里是按「全部工具都注册」展开的规则正文。）", note: "按「全部工具都注册」计算，是上限；实际注入哪几条随本轮注册的工具增减。随发言者变化的那段（权限、昵称、语气锚点）在请求尾部，不在这里。" },
     { key: "world_book", label: "世界书常驻设定", tokens: 0, budget: 1_200, note: "只含标了「常驻」的节点；按关键词触发的设定要命中才进。" },
-    { key: "self_notes", label: "自述", tokens: 0, budget: 1_200, note: "机器人自己写的自我认知，默认关闭。" },
     { key: "session_thread", label: "会话便签", tokens: 0, budget: 1_200, note: "这个会话「聊到哪一步」的便签，由后台随对话滚动更新。" },
     { key: "agent_protocol", label: "Agent 补充说明", tokens: 4_310, content: "（演示数据：扩展说明和工具使用规则。）", note: "主聊天直接提供当前可用工具的定义。其他启用延迟加载的任务仍会列出目录。取自这个会话最近一轮回复。" },
     { key: "agent_tools", label: "常驻工具定义", tokens: 5_102, content: "search\nnotes\nsocial\nmedia\ncron\nwork\ninfo\nsend", note: "主聊天每步都带上该发言者可用的全部工具。这里只列工具名，数字按完整定义估算，权限或插件变化会影响开销。" },
@@ -250,17 +248,7 @@ function demoPluginForProfile(plugin: PluginState, profile: string): PluginState
   return { ...plugin, ...counts, enabled: plugin.profile_enabled?.[profile] ?? plugin.enabled, settings, secrets_configured: secrets };
 }
 
-const selfNotesPlugin: PluginState = {
-  manifest: {
-    id: "official.self-notes", name: "自述", version: "0.1.0", official: true, built_in: true, default_disabled: true,
-    permissions: ["llm:tool"],
-    description: "让机器人记下自己的说话习惯、偏好和常犯的毛病，供之后回复时参考。同一机器人的自述跨群共享，不会改写人设或权限。"
-  },
-  installed: true, enabled: false
-};
-
 let plugins: PluginState[] = [
-  selfNotesPlugin,
   { manifest: { id: 'official.web-search', name: '联网搜索', version: '0.3.4', description: '为对话提供实时联网搜索。搜索服务在提供商页统一管理，开关与来源按机器人配置。', official: true, built_in: true, permissions: ['network:http', 'llm:tool'], settings: [{ key: 'max_results', label: '每次结果上限', type: 'number', default: 5 }] }, installed: true, enabled: true },
   { manifest: { id: "official.file-parser-go", name: "文件解析", version: "0.3.5", description: "官方内置文件解析能力；按内容识别文本与编码，支持文本、代码、SVG、PDF、Office、ODF、EPUB 和视频关键帧。", official: true, built_in: true, internal: true, permissions: ["network:http", "message:read", "file:parse", "llm:multiple", "task:notify"], settings: [{ key: "max_file_bytes", label: "文档文件大小上限", description: "超过该大小的文本、PDF、Office、ODF 和 EPUB 不下载、不解析。", type: "size", default: 33554432, min: 65536, max: 268435456 }, { key: "max_video_file_bytes", label: "视频文件抽帧上限", description: "超过该大小的视频文件不下载、不抽取关键帧。", type: "size", default: 209715200, min: 65536, max: 268435456 }, { key: "max_chars", label: "提取文本上限", description: "一条消息里的文件合计提取进 LLM 上下文的最大字符数。", type: "number", default: 24000, min: 500, max: 100000, step: 500, unit: "字符" }, { key: "scanned_ocr_backend", label: "扫描版 PDF 识别方式", description: "DeepSeek OCR 整份上传识别，按页计费、通常比逐页视觉模型快；接口失败时自动退回本机识别。", type: "select", default: "vision", options: [{ value: "vision", label: "本机识别 + 视觉模型逐页转写" }, { value: "deepseek", label: "DeepSeek OCR 接口" }] }, { key: "deepseek_api_key", label: "DeepSeek API Key", description: "选 DeepSeek OCR 时必填，和对话用的是同一个 Key。", type: "string", default: "", secret: true, show_when: { key: "scanned_ocr_backend", values: ["deepseek"] } }] }, installed: true, enabled: true },
   { manifest: resolverDemoManifest, installed: true, enabled: false },
@@ -1223,11 +1211,6 @@ function demoLatency() {
     ]
   };
 }
-
-const demoSelfNotes: import("../api").SelfNote[] = [
-  { id: "sn1", topic: "说话方式", content: "我老把话说太长，先给结论再补理由", source_group_id: "10001", source_user_name: "阿狸", version: 1, status: "active", created_at: new Date(Date.now() - 9 * 86_400_000).toISOString(), updated_at: new Date(Date.now() - 9 * 86_400_000).toISOString() },
-  { id: "sn2", topic: "喜好", content: "聊到画集和手账就会停不下来", source_user_name: "主人", version: 1, status: "active", created_at: new Date(Date.now() - 3 * 86_400_000).toISOString(), updated_at: new Date(Date.now() - 3 * 86_400_000).toISOString() }
-];
 
 const demoWallet: import("../api").OwnSpace["wallet"] = {
   balance_cents: 6_100,
@@ -3375,13 +3358,6 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     return json({ error: "演示模式不写入笔记本；正式部署里这里会新增、修订或作废笔记。" }, 403);
   }
 
-  if (path === "/api/assistant/self-notes" && method === "GET") {
-    const profile = url.searchParams.get("profile") ?? "";
-    return json({ enabled: demoPluginForProfile(selfNotesPlugin, profile).enabled, notes: demoSelfNotes });
-  }
-  if (path.startsWith("/api/assistant/self-notes/") && method !== "GET") {
-    return json({ error: "演示模式不删除自述；正式部署里这里会删掉一条或清空全部。" }, 403);
-  }
   if (path === "/api/assistant/own-space" && method === "GET") {
     const profile = url.searchParams.get("profile") ?? "";
     return json({ enabled: true, wallet: demoWallet, room: {

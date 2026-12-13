@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/SuInk/diana/model/assistant"
@@ -25,7 +26,7 @@ func (h *BotHandler) registerOwnSpaceRoutes(router gin.IRouter, base string) {
 
 type ownSpaceResponse struct {
 	Room *assistant.RoomState `json:"room,omitempty"`
-	// Enabled 和自述一样单独给出：账本空着和小窝没开是两件事。
+	// Enabled 单独给出，账本空着和小窝没开是两件事。
 	Enabled bool                    `json:"enabled"`
 	Wallet  assistant.WalletSummary `json:"wallet"`
 }
@@ -36,8 +37,31 @@ type ownSpaceWalletPayload struct {
 	Reason      string                    `json:"reason"`
 }
 
+func (h *BotHandler) ownSpaceProfileID(c *gin.Context) string {
+	if profileID := botProfileScope(c); strings.TrimSpace(profileID) != "" {
+		return strings.TrimSpace(profileID)
+	}
+	// 没带机器人参数（例如「全部机器人」视图）时落到第一台启用的机器人，避免多机器人部署下
+	// ProfileConfig("") 返回无实例的默认占位 ID 导致小窝接口报 500。
+	if h.runtime != nil {
+		profiles := h.runtime.ProfileConfigs()
+		for _, p := range profiles {
+			if p.Enabled && strings.TrimSpace(p.ID) != "" {
+				return strings.TrimSpace(p.ID)
+			}
+		}
+		for _, p := range profiles {
+			if strings.TrimSpace(p.ID) != "" {
+				return strings.TrimSpace(p.ID)
+			}
+		}
+		return strings.TrimSpace(h.runtime.ProfileConfig("").ID)
+	}
+	return ""
+}
+
 func (h *BotHandler) getOwnSpace(c *gin.Context) {
-	profileID := h.selfNoteProfileID(c)
+	profileID := h.ownSpaceProfileID(c)
 	if profileID == "" || h.runtime == nil || h.runtime.ProfileConfig(profileID).ID != profileID {
 		c.JSON(http.StatusOK, ownSpaceResponse{Enabled: false})
 		return
@@ -76,7 +100,7 @@ func (h *BotHandler) recordOwnSpaceWallet(c *gin.Context) {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "零花钱必须是正数，扣钱请用调账"})
 		return
 	}
-	profileID := h.selfNoteProfileID(c)
+	profileID := h.ownSpaceProfileID(c)
 	entry, err := h.sqlite.RecordWalletEntry(c.Request.Context(), assistant.WalletWriteRequest{
 		ProfileID:   profileID,
 		Kind:        payload.Kind,

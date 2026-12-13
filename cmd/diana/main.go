@@ -587,7 +587,6 @@ func main() {
 	botRuntime.SetPendingDirectMessageStore(sqliteStore)
 	botRuntime.SetNotebookStore(sqliteStore)
 	botRuntime.SetWorldBookStore(sqliteStore)
-	botRuntime.SetSelfNoteStore(sqliteStore)
 	botRuntime.SetWalletStore(sqliteStore)
 	botRuntime.SetRoomStore(sqliteStore)
 	botRuntime.SetFeedStore(sqliteStore)

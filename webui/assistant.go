@@ -399,7 +399,6 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.GET(base+"/users/:id/memories/:memory/source", h.getAssistantUserMemorySource)
 	h.registerPersonaRoutes(router, base)
 	h.registerReplyToneRoutes(router, base)
-	h.registerSelfNoteRoutes(router, base)
 	h.registerOwnSpaceRoutes(router, base)
 	h.registerFeedRoutes(router, base)
 	h.registerCharacterCardRoutes(router, base)

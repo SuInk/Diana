@@ -21,21 +21,20 @@ func residentBlock(snapshot ResidentContextSnapshot, key string) ResidentContext
 	return ResidentContextBlock{}
 }
 
-// 快照要能回答「它每轮到底被灌了些什么」：人设正文、固定规则、世界书常驻设定和
-// 自述都要给原文，token 用的是编排请求时同一个估算函数，数字对得上。
+// 快照要能回答「它每轮到底被灌了些什么」：人设正文、固定规则、世界书常驻设定
+// 都要给原文，token 用的是编排请求时同一个估算函数，数字对得上。
 func TestResidentContextSnapshotCarriesEveryAlwaysOnBlock(t *testing.T) {
-	runtime := selfNoteTestRuntime(t, true, nil)
+	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.SetProfiles(ProfileSet{Profiles: []BotConfig{{
-		ID: "bot-1", Enabled: true, Platform: PlatformOneBotV11, BotAccount: "42",
+		ID: "bot-a", Platform: PlatformOneBotV11, BotAccount: "42",
 		SystemPrompt: "你叫甲，说话简短。",
 	}}})
 	runtime.SetWorldBookStore(stubWorldBookStore{ok: true, tree: WorldBook{Nodes: []WorldBookNode{
 		{ID: "world", Title: "世界", Content: "故事发生在虚构城市枝江。", AlwaysOn: true},
 		{ID: "street", Title: "长江路", Content: "长江路上有家糖水铺。", Keywords: []string{"长江路"}},
 	}}.WithDefaults()})
-	runtime.SetSelfNoteStore(&stubSelfNoteStore{notes: []SelfNote{{ID: "n1", Topic: "说话方式", Content: "一句说完就不铺三句"}}})
 
-	snapshot := runtime.ResidentContextForGroup(context.Background(), "bot-1", "123456")
+	snapshot := runtime.ResidentContextForGroup(context.Background(), "bot-a", "123456")
 	if snapshot.GroupID != "123456" || snapshot.ContextWindow <= 0 {
 		t.Fatalf("snapshot = %#v", snapshot)
 	}
@@ -57,10 +56,6 @@ func TestResidentContextSnapshotCarriesEveryAlwaysOnBlock(t *testing.T) {
 	// 触发式设定不是常驻，不该出现在快照里，否则会让人以为每轮都在付这笔钱。
 	if strings.Contains(world.Content, "糖水铺") {
 		t.Fatalf("keyword-triggered node leaked into the resident snapshot: %q", world.Content)
-	}
-	notes := residentBlock(snapshot, ResidentBlockSelfNotes)
-	if !strings.Contains(notes.Content, "一句说完就不铺三句") || notes.Budget <= 0 {
-		t.Fatalf("self notes = %#v", notes)
 	}
 
 	var sum int64
@@ -84,13 +79,10 @@ func TestResidentContextKeepsEmptyBlocksVisible(t *testing.T) {
 	for _, block := range snapshot.Blocks {
 		keys[block.Key] = true
 	}
-	for _, key := range []string{ResidentBlockPersona, ResidentBlockPromptRules, ResidentBlockWorldBook, ResidentBlockSelfNotes, ResidentBlockSessionNote} {
+	for _, key := range []string{ResidentBlockPersona, ResidentBlockPromptRules, ResidentBlockWorldBook, ResidentBlockSessionNote} {
 		if !keys[key] {
 			t.Fatalf("block %q missing: %#v", key, snapshot.Blocks)
 		}
-	}
-	if notes := residentBlock(snapshot, ResidentBlockSelfNotes); notes.Content != "" || notes.Note == "" {
-		t.Fatalf("self notes without a store = %#v", notes)
 	}
 	// 没选群时按私聊场景取，会话便签自然是空的。
 	if note := residentBlock(snapshot, ResidentBlockSessionNote); note.Content != "" {

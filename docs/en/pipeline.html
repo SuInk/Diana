@@ -165,7 +165,7 @@
           <li class="end"><div class="flow-node"><strong>Record</strong><p>History, message IDs, delivery stages, outcome; chat cooldown starts.</p></div></li>
         </ol>
         <h3>Prompt order</h3>
-        <p>System head (SOUL.md, fixed rules, tool rules) → summary checkpoint → stable history → <strong>cache breakpoint</strong> → per-turn blocks (plugin context, session state, memory, notebook, world book, self-notes, media index, recent sources, recent tool calls) → same-turn candidates → dependency images → system tail (speaker) → clock → decoration rules → current message. Everything before the breakpoint stays the same between turns in a group, so upstream prefix caches hit. Real user IDs and group numbers are replaced by aliases in model requests and restored in replies and tool calls.</p>
+        <p>System head (SOUL.md, fixed rules, tool rules) → summary checkpoint → stable history → <strong>cache breakpoint</strong> → per-turn blocks (plugin context, session state, memory, notebook, world book, media index, recent sources, recent tool calls) → same-turn candidates → dependency images → system tail (speaker) → clock → decoration rules → current message. Everything before the breakpoint stays the same between turns in a group, so upstream prefix caches hit. Real user IDs and group numbers are replaced by aliases in model requests and restored in replies and tool calls.</p>
         <p>When generation comes back empty, markers decide the fallback: a pause sends one in-character line and goes quiet; a refusal sends fixed text; a queued image job turns "started generating" into the reply; if an interim <code>send</code> already spoke this turn it stays silent; otherwise "I didn't produce a usable reply."</p>
       </section>
 

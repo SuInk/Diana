@@ -8,7 +8,7 @@ import (
 	"sync"
 )
 
-// promptContextPreload 是提示词三个只读上下文层的并发预取结果。
+// promptContextPreload 保存提示词各只读上下文层的并发预取结果。
 //
 // 会话线程便签、长期记忆检索、笔记本命中和窗口外媒体索引都要各自查一次存储层（每次各带 2 秒
 // 超时），彼此没有依赖，却一直是串行执行的。它们全部发生在 event 被改写完之后，
@@ -25,7 +25,6 @@ type promptContextPreload struct {
 	threadStates        []ThreadState
 	notebookContext     string
 	worldBookContext    string
-	selfNoteContext     string
 	walletContext       string
 	memoryEntityIndex   string
 	memoryCueContext    string
@@ -34,9 +33,7 @@ type promptContextPreload struct {
 	earlierHistory []MessageEvent
 	// selfFactContext 是按触发词带上的「关于自己的事实」，纯本地匹配，不需要并发。
 	selfFactContext string
-	// selfNoteUsage 是自述层进入全局预算之前的自有账。
-	selfNoteUsage contextLayerUsage
-	mediaIndex    []durableMediaIndexEntry
+	mediaIndex      []durableMediaIndexEntry
 }
 
 // startPromptContextPreload 并发预取几层只读上下文。调用方必须在使用结果前调用
@@ -53,7 +50,7 @@ func (r *Runtime) startPromptContextPreload(
 		selfFactContext: capabilitySelfFactContext(memoryRetrievalText(event, queryText)),
 	}
 
-	preload.wg.Add(9)
+	preload.wg.Add(8)
 	go func() {
 		defer recoverGoroutinePanic("prompt_context_preload.go:48")
 		defer preload.wg.Done()
@@ -73,11 +70,6 @@ func (r *Runtime) startPromptContextPreload(
 		defer recoverGoroutinePanic("prompt_context_preload.go:64")
 		defer preload.wg.Done()
 		preload.worldBookContext = r.worldBookContext(ctx, event, queryText)
-	}()
-	go func() {
-		defer recoverGoroutinePanic("prompt_context_preload.go:72")
-		defer preload.wg.Done()
-		preload.selfNoteContext, preload.selfNoteUsage = r.selfNoteContext(ctx, event)
 	}()
 	go func() {
 		defer recoverGoroutinePanic("prompt_context_preload.go:wallet")
@@ -116,19 +108,4 @@ func (p *promptContextPreload) wait() {
 		return
 	}
 	p.wg.Wait()
-}
-
-// layerUsage 汇总各层的自有账。authoritativePluginContext 那条路径上 preload 为
-// nil，此时只有便签那份（也多半是零值），照样要能取。
-func (p *promptContextPreload) layerUsage(extra ...contextLayerUsage) []contextLayerUsage {
-	layers := make([]contextLayerUsage, 0, len(extra)+1)
-	for _, usage := range extra {
-		if usage.Layer != "" {
-			layers = append(layers, usage)
-		}
-	}
-	if p != nil && p.selfNoteUsage.Layer != "" {
-		layers = append(layers, p.selfNoteUsage)
-	}
-	return layers
 }

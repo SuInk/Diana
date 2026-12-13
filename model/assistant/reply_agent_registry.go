@@ -116,11 +116,6 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		if r.threadStateStore() != nil {
 			extraTools = append(extraTools, newDianaThreadStateTool(r, event))
 		}
-		// 自述插件默认关闭：工具和注入层要同时受它约束，否则
-		// 模型会写进一个不会被读出来的地方。
-		if r.selfNoteEnabled(event) {
-			extraTools = append(extraTools, newDianaSelfNoteTool(r, event, relationship))
-		}
 		// 钱包挂在小窝开关下。成员也能用：查余额、发提议都不动钱，花钱要主人回码。
 		if r.walletEnabled(event) && r.walletProposalStore() != nil {
 			extraTools = append(extraTools, newDianaWalletTool(r, event))

@@ -33,15 +33,14 @@ func cronToolFamily() agent.ToolFamily {
 	}
 }
 
-// notesToolFamily 把长期记忆、世界书/黑话本、随手自述与会话进行状态收成一个 notes 族。
+// notesToolFamily 把长期记忆、世界书/黑话本与会话进行状态收成一个 notes 族。
 func notesToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaNotesFamilyName,
-		Description: "查询或维护长期记忆、世界书/黑话本、机器人自述与当前会话进行状态。",
+		Description: "查询或维护长期记忆、世界书/黑话本与当前会话进行状态。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "memory", Tool: dianaMemoryToolName, Summary: "搜索、读取或遗忘长期记忆与历史摘要"},
 			{Action: "notebook", Tool: dianaNotebookToolName, Summary: "查写世界书、黑话梗、群规约定或待办条目"},
-			{Action: "self_note", Tool: dianaSelfNoteToolName, Summary: "读写机器人自己的随手笔记与自述"},
 			{Action: "thread", Tool: dianaThreadStateToolName, Summary: "读写当前会话进行中的状态便签"},
 		},
 	}

@@ -2493,8 +2493,7 @@ onBeforeUnmount(() => {
 
 /* 各层是同一份窗口切出来的有序片段，不是互不相干的分类，所以用主题色的一条
    明度梯度，而不是几种色相：既表达了「同一个整体」，也不会跟四套可选主题色
-   里的任何一种撞车。留白用中性色，它不属于任何一层。层是会增减的（自述就是
-   后加的），新层在梯度末尾续一档即可。 */
+   里的任何一种撞车。留白用中性色，它不属于任何一层。新层在梯度末尾续一档即可。 */
 .budget-bar {
   display: flex;
   width: 100%;
@@ -2529,10 +2528,6 @@ onBeforeUnmount(() => {
 
 .budget-slice-wallet {
   background: color-mix(in srgb, var(--accent) 22%, var(--surface-2));
-}
-
-.budget-slice-self_notes {
-  background: color-mix(in srgb, var(--accent) 16%, var(--border-strong));
 }
 
 /* 人设、固定规则、世界书和 Agent 的工具与 Skill 不在比例条的分层里（系统提示和

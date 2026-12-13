@@ -507,7 +507,6 @@ type Runtime struct {
 	pendingDirect    PendingDirectMessageStore
 	notebook         NotebookStore
 	worldBook        WorldBookStore
-	selfNotes        SelfNoteStore
 	wallet           WalletSummaryStore
 	feed             FeedStore
 	feedReply        feedReplyState
@@ -4076,16 +4075,6 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 				AtomicText: true,
 			})
 		}
-		// 自述和世界书同级：世界书是「我活在什么世界里」，自述是「我注意到的我自己」。
-		// 两者都是理解这条消息所需的背景，都在尾部按记忆优先级让位，都不得覆盖人设。
-		if selfNoteContext := contextPreload.selfNoteContext; selfNoteContext != "" {
-			volatile = append(volatile, llm.Message{
-				Role:       llm.RoleUser,
-				Content:    selfNoteContext,
-				Priority:   llm.MessagePriorityMemory,
-				AtomicText: true,
-			})
-		}
 		// 零花钱在开启 Agent 且注册了 wallet 工具时改为按需调用工具查余额/账目，
 		// 不再每轮塞进上下文夹心墙；非 Agent 模式保留自动注入。
 		hasWalletTool := false
@@ -4483,7 +4472,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		})
 	}
 	r.recordTemporaryMemoryContext(ctx, event, cfg, messages, contextPreload)
-	r.recordPromptContextBudget(ctx, event, cfg, messages, replyHistory, semanticReferenceContext, semanticContext, summaryRecompressed, contextPreload.layerUsage(threadUsage))
+	r.recordPromptContextBudget(ctx, event, cfg, messages, replyHistory, semanticReferenceContext, semanticContext, summaryRecompressed, []contextLayerUsage{threadUsage})
 
 	// 图片开场白攒在这一轮里：模型自己说了就用模型那句，什么都没说才拿它兜底，
 	// 保证发图前只出现一条文字（见 image_announcement.go）。
