@@ -131,24 +131,33 @@ func TestPlainReplyKeepsLinesWithoutParagraphGaps(t *testing.T) {
 	}
 }
 
-func TestPlainReplyKeepsParagraphsAfterColon(t *testing.T) {
-	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
-	for _, kind := range []EventKind{EventKindPrivate, EventKindGroup} {
-		event := MessageEvent{Platform: cfg.Platform, Kind: kind}
-		for _, sep := range []string{"\n\n", notificationSplitMarker} {
-			raw := strings.Join([]string{"这两种票都是地铁站里能买到的通票，主要区别在有效期和使用次数上：", "**日票**：当天有效", "**月票**：当月有效"}, sep)
-			want := []string{"这两种票都是地铁站里能买到的通票，主要区别在有效期和使用次数上：", "日票：当天有效", "月票：当月有效"}
-			text := chatGatewayNormalizeReply(raw)
-			body, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, text, event)
-			if err != nil {
-				t.Fatal(err)
+func TestReplyKeepsParagraphsAfterColonAcrossPlatforms(t *testing.T) {
+	const intro = "这两种票都是地铁站里能买到的通票，主要区别在有效期和使用次数上："
+	for _, platform := range SupportedPlatforms() {
+		t.Run(platform.ID, func(t *testing.T) {
+			cfg := BotConfig{Platform: platform.ID, ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
+			for _, kind := range []EventKind{EventKindPrivate, EventKindGroup} {
+				event := MessageEvent{Platform: cfg.Platform, Kind: kind}
+				for _, sep := range []string{"\n\n", notificationSplitMarker} {
+					for _, labels := range [][]string{{"日票：当天有效", "月票：当月有效"}, {"**日票**：当天有效", "**月票**：当月有效"}} {
+						want := []string{intro, labels[0], labels[1]}
+						text := chatGatewayNormalizeReply(strings.Join(want, sep))
+						if !platform.RichText {
+							want = []string{intro, "日票：当天有效", "月票：当月有效"}
+						}
+						body, err := (&Runtime{}).prepareGeneratedReply(t.Context(), cfg, text, event)
+						if err != nil {
+							t.Fatal(err)
+						}
+						if got := splitEventChatReply(body, cfg, event); !reflect.DeepEqual(got, want) {
+							t.Errorf("kind=%s sep=%q got=%q want=%q", kind, sep, got, want)
+						}
+						if got := replyPreviewChunks(cfg, event, text, replyControlIntent{}); !reflect.DeepEqual(got, want) {
+							t.Errorf("preview kind=%s sep=%q got=%q want=%q", kind, sep, got, want)
+						}
+					}
+				}
 			}
-			if got := splitEventChatReply(body, cfg, event); !reflect.DeepEqual(got, want) {
-				t.Errorf("kind=%s sep=%q got=%q want=%q", kind, sep, got, want)
-			}
-			if got := replyPreviewChunks(cfg, event, text, replyControlIntent{}); !reflect.DeepEqual(got, want) {
-				t.Errorf("preview kind=%s sep=%q got=%q want=%q", kind, sep, got, want)
-			}
-		}
+		})
 	}
 }

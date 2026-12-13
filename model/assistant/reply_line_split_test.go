@@ -512,7 +512,7 @@ func TestLineSplitJoinsDanglingReplyParts(t *testing.T) {
 		},
 	}
 	for _, tc := range cases {
-		got := joinDanglingReplyParts(tc.parts, chatSplitLimits{PlainText: true})
+		got := joinDanglingReplyParts(tc.parts, false)
 		if strings.Join(got, "\n---\n") != strings.Join(tc.want, "\n---\n") {
 			t.Fatalf("%s: got %#v, want %#v", tc.name, got, tc.want)
 		}

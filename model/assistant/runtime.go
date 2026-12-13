@@ -8985,7 +8985,7 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	if lines != "" {
 		limits.LineBreakMode = lines
 	}
-	preserveBlank := limits.preserveBlankLines()
+	preserveBlank := limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
 	if limits.SingleMessage {
 		body := singleChatReply(reply, preserveBlank, limits.PlainText)
 		return chunkTextByLength(formatReplyLineBreaks(body, limits.LineBreakMode), limits.ChunkSize)
@@ -8998,7 +8998,7 @@ func splitChatReplyKeepingPeriods(reply string, limits chatSplitLimits) []string
 	for index, part := range parts {
 		parts[index] = strings.TrimSpace(restoreExplicitReplyLines(part))
 	}
-	parts = joinDanglingReplyParts(parts, limits)
+	parts = joinDanglingReplyParts(parts, preserveBlank)
 	groups := lineSplitReplyParts(parts, limits, preserveBlank)
 	if limits.SentenceSplit && !limits.MarkerOnly && !limits.Document {
 		splitPlainChatLines(groups, limits)
@@ -9166,10 +9166,6 @@ type chatSplitLimits struct {
 	KeepPeriods bool
 	// SplitRules 是主人配置的分条正则，命中处另起一条，见 reply_split_rules.go。
 	SplitRules []string
-}
-
-func (limits chatSplitLimits) preserveBlankLines() bool {
-	return limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
 }
 
 func chatSplitLimitsFrom(cfg BotConfig) chatSplitLimits {

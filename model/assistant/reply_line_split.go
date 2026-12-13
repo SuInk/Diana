@@ -167,9 +167,9 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 // 下一条以引用标记开头的是在回另一个人，不并。12-10 Telegram 上「关键内容：」单独一条、
 // 四个编号小节各占一条；同一天「它重而且底子不合适：」后面模型写了分条标记，列表被
 // 拆到下一条。
-func joinDanglingReplyParts(parts []string, limits chatSplitLimits) []string {
+func joinDanglingReplyParts(parts []string, preserveBlank bool) []string {
 	separator := "\n"
-	if limits.preserveBlankLines() {
+	if preserveBlank {
 		separator = "\n\n"
 	}
 	out := make([]string, 0, len(parts))
@@ -177,7 +177,7 @@ func joinDanglingReplyParts(parts []string, limits chatSplitLimits) []string {
 		if part == "" {
 			continue
 		}
-		if n := len(out); n > 0 && replyPartsBelongTogether(out[n-1], part, limits.PlainText) {
+		if n := len(out); n > 0 && replyPartsBelongTogether(out[n-1], part) {
 			out[n-1] += separator + part
 			continue
 		}
@@ -186,7 +186,7 @@ func joinDanglingReplyParts(parts []string, limits chatSplitLimits) []string {
 	return out
 }
 
-func replyPartsBelongTogether(previous, next string, plainText bool) bool {
+func replyPartsBelongTogether(previous, next string) bool {
 	head := strings.TrimSpace(firstLine(next))
 	if strings.HasPrefix(head, replyMarkerPrefix) {
 		return false
@@ -196,9 +196,11 @@ func replyPartsBelongTogether(previous, next string, plainText bool) bool {
 		return true
 	}
 	if isReplyBlockLeadIn(tail) && isMarkdownBlockEdge(head) {
-		// 纯文本里「区别在这里：⏎⏎日票：…⏎⏎月票：…」已经分好段。
+		// 「区别在这里：⏎⏎日票：…⏎⏎月票：…」已经分好段。
 		// 只把第一段接回引导语会破坏并列关系。同段内的紧凑清单仍按行分组。
-		if plainText && isLabeledReplyLine(head) && !isListReplyLine(head) && !isReplyQuoteLine(head) {
+		// 只在识别时去掉加粗，避免把 **日票** 的星号当成项目符号。
+		label := mdBoldPattern.ReplaceAllString(head, "$1$2")
+		if isLabeledReplyLine(label) && !isListReplyLine(label) && !isReplyQuoteLine(label) {
 			return false
 		}
 		return true
