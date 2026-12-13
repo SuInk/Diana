@@ -5,7 +5,7 @@ import { test } from "node:test";
 import vm from "node:vm";
 import ts from "typescript";
 import { parse } from "@vue/compiler-sfc";
-import { modelRequestTimeoutMilliseconds } from "./configuration-sync.ts";
+import { botContextLimits, modelRequestTimeoutMilliseconds } from "./configuration-sync.ts";
 import { effectiveModelInfo, mergeModelMetadata } from "./model-metadata.ts";
 import { FALLBACK_REPLY_TONE, replyToneOverride } from "./reply-tone.ts";
 import { accountSafetyRulesOverride, FALLBACK_ACCOUNT_SAFETY_RULES } from "./account-safety-rules.ts";
@@ -16,6 +16,7 @@ const script = parse(source).descriptor.scriptSetup.content;
 const ast = ts.createSourceFile("view.ts", script, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
 function loadFunction(name, context) {
   if (name === "save") {
+    context.botContextLimits = botContextLimits;
     context.modelRequestTimeoutMilliseconds = modelRequestTimeoutMilliseconds;
     context.modelRequestTimeoutDraft ??= { value: 0 };
     context.replyToneOverride = replyToneOverride;
@@ -343,6 +344,8 @@ test("timeout saves keep newer drafts, failed edits and a different bot intact",
     assert.equal(payload.model_request_timeout_ms, 1250);
     assert.equal(payload.request_timeout_ms, 180000);
     assert.equal(payload.wallet_auto_approve_cents, 20000);
+    assert.equal(payload.max_context_tokens, 128000);
+    assert.equal(payload.recent_message_limit, 40);
     if (outcome === "newer") context.modelRequestTimeoutDraft.value = 8;
     if (outcome === "switch") { context.form.value = { id: "bot-b" }; context.modelRequestTimeoutDraft.value = 9; }
     complete();

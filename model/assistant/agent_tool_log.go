@@ -42,6 +42,9 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 				runError = "[repository issue tool error omitted]"
 			}
 		}
+		if runError != "" {
+			_, runError = r.maskSecretsForTrace(ctx, nil, runError)
+		}
 		kind := applog.KindOperation
 		level := applog.LevelInfo
 		action := "agent_run"
@@ -160,10 +163,7 @@ func (r *Runtime) agentRunObserver(event MessageEvent) agent.RunObserver {
 				toolInput, toolOutput = sanitizeRepositoryIssuesDebugToolCall(toolInput, toolOutput)
 				traceInput = toolInput
 			}
-			// thread_state 的参数和结果照实记下：调用链只在后台可见，而多轮任务出错时（比如
-			// 猜谜游戏中途换了谜底）唯一能核对的就是每一步到底写进了什么。
-			// 报错文本要补在脱敏之后：上面那层挡的是工具载荷，而错误信息不是载荷，
-			// 挡掉它只会让追踪里少一行、多一句「输出已省略」。
+			// 专用工具先清理载荷，再补上已脱敏的错误信息。
 			if runError != "" && strings.TrimSpace(toolOutput) == "" {
 				toolOutput = "ERROR: " + runError
 			}

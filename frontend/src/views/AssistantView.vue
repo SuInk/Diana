@@ -1974,13 +1974,13 @@
               </div>
               <div class="field">
                 <label for="bot-maxcontext">单次请求上下文上限</label>
-                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" placeholder="默认 128000" />
-                <span class="hint">一次调用最多带多少 token 上下文进去。留空按 128000；超过模型窗口时按模型窗口算，只会收紧不会放宽。</span>
+                <input id="bot-maxcontext" v-model.number="form.max_context_tokens" class="input" inputmode="numeric" />
+                <span class="hint">每次请求最多带入的 token 数，不能超过模型窗口。清空后保存恢复默认值。</span>
               </div>
               <div class="field">
                 <label for="bot-recentmessages">最近消息条数</label>
-                <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" placeholder="40" />
-                <span class="hint">每次回复带上最近几条聊天记录，含触发这一轮的那条，5–200，默认 40。条数再多，总量也不超过上面的上下文上限。</span>
+                <input id="bot-recentmessages" v-model.number="form.recent_message_limit" class="input" inputmode="numeric" />
+                <span class="hint">可填 5–200 条，包含触发本轮回复的消息。总量仍受上下文上限约束。</span>
               </div>
               <div class="field wide">
                 <ReplyContextChart :profile="form.id || ''" />
@@ -1989,46 +1989,65 @@
           </section>
 
           <!-- 隐私代理：发给模型的上下文中，账号 ID 换成别名、密钥和个人信息换成占位符。 -->
-          <section class="card">
+          <section class="card privacy-card">
             <div class="card-header">
-              <div>
-                <h2>隐私代理</h2>
-              </div>
-              <span class="badge" :class="form.llm_identity_masking_enabled || form.llm_secret_masking_enabled ? 'accent' : ''">{{ form.llm_identity_masking_enabled || form.llm_secret_masking_enabled ? "已启用" : "已关闭" }}</span>
+              <h2>隐私代理</h2>
+              <span class="badge" :class="{ accent: privacy.full }" role="status">{{ privacy.label }}</span>
             </div>
             <div class="card-body form-grid">
               <div class="field wide">
                 <label class="switch">
-                  <input v-model="form.llm_identity_masking_enabled" type="checkbox" />
+                  <input v-model="form.llm_identity_masking_enabled" type="checkbox" aria-describedby="bot-identity-hint" />
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">对模型隐藏账号 ID（默认开启）</span>
                 </label>
-                <span class="hint">
-                  开启时，账号、群号和消息 ID 在发给模型前换成 im_user_xxx 这类别名，模型调用工具或发消息时再自动换回真实 ID。
-                  关闭后模型直接看到真实 ID，适合需要让模型按原始账号查人、对账的场景。
+                <span id="bot-identity-hint" class="hint">
+                  开启时，账号、群号和消息 ID 在发给模型前换成 u_xxxxx 这类别名，调用工具或发消息时再自动换回真实 ID。
+                  关闭后模型直接看到真实 ID，适合需要按原始账号查人、对账的场景。
+                </span>
+                <template v-if="form.llm_identity_masking_enabled">
+                  <div class="privacy-options">
+                    <label class="check-item">
+                      <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" aria-describedby="bot-body-account-hint" />
+                      正文里的账号也换成别名（默认开启）
+                    </label>
+                  </div>
+                  <span id="bot-body-account-hint" class="hint">
+                    有人在消息里直接写 QQ 号时，先向平台核实是不是本群成员。是的话就换成同一个别名，模型能认出是谁，也能拿去查。
+                    订单号等其他数字原样保留，手机号由下面的开关处理。
+                  </span>
+                </template>
+              </div>
+              <div class="field wide">
+                <label class="switch">
+                  <input v-model="form.llm_secret_masking_enabled" type="checkbox" :aria-describedby="form.llm_secret_masking_enabled ? 'bot-secret-hint' : undefined" />
+                  <span class="track" aria-hidden="true"></span>
+                  <span class="switch-label">对模型隐藏密钥和凭据（默认开启）</span>
+                </label>
+                <span v-if="form.llm_secret_masking_enabled" id="bot-secret-hint" class="hint">
+                  消息和工具结果里的密钥、令牌、私钥和密码在发给模型前换成 pv_api_key_xxx 这类占位符，执行命令或调用工具时再换回原值。
+                  模型不用逐字重抄长串，也拿不到原文。回复里密钥只显示掩码。
                 </span>
               </div>
               <div class="field wide">
                 <label class="switch">
-                  <input v-model="form.llm_identity_body_account_mapping_enabled" type="checkbox" :disabled="!form.llm_identity_masking_enabled" />
+                  <input v-model="form.llm_personal_info_masking_enabled" type="checkbox" />
                   <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">正文里的账号也换成别名（默认开启）</span>
+                  <span id="bot-personal-label" class="switch-label">对模型隐藏个人号码和邮箱（默认开启）</span>
                 </label>
-                <span class="hint">
-                  有人在消息里直接写 QQ 号时，先向平台核实是不是本群成员，是就换成同一个别名，模型能认出是谁、也能拿去查；订单号等其他数字原样保留，手机号由下面的开关处理。
-                  关闭后正文里没在聊天记录中出现过的号码按原样发给模型。只在上面的隐私开关打开时生效。
-                </span>
-              </div>
-              <div class="field wide">
-                <label class="switch">
-                  <input v-model="form.llm_secret_masking_enabled" type="checkbox" />
-                  <span class="track" aria-hidden="true"></span>
-                  <span class="switch-label">对模型隐藏密钥和个人信息（默认开启）</span>
-                </label>
-                <span class="hint">
-                  开启时，消息和工具结果里的密钥、令牌、密码、身份证号、银行卡号、手机号和邮箱在发给模型前换成 pv_api_key_xxx 这类占位符，执行命令或调用工具时再换回原值，模型不用逐字重抄长串，也拿不到原文。
-                  回复里密钥只显示掩码，手机号、身份证号、银行卡号和邮箱显示原文。关闭后模型直接看到原文。
-                </span>
+                <template v-if="form.llm_personal_info_masking_enabled">
+                  <span v-if="privacy.personalCount" id="bot-personal-hint" class="hint">
+                    下方勾选的个人号码和邮箱在发给模型前换成 pv_phone_xxx 这类占位符，工具参数和回复里再自动换回原文。
+                    未勾选的内容会按原文发给模型。
+                  </span>
+                  <span v-else id="bot-personal-hint" class="hint">未勾选任何类别，模型可看到原文。</span>
+                  <div class="privacy-options" role="group" aria-labelledby="bot-personal-label" aria-describedby="bot-personal-hint">
+                    <label v-for="field in personalPrivacyFields" :key="field.key" class="check-item">
+                      <input v-model="form[field.key]" type="checkbox" />
+                      {{ field.label }}
+                    </label>
+                  </div>
+                </template>
               </div>
             </div>
           </section>
@@ -2372,9 +2391,10 @@ import { parseTriggerWords, formatTriggerWords } from "../lib/trigger-words";
 import { parseProactiveGroupIDs, proactiveFormValue, proactivePayload } from "../lib/proactive-messaging";
 import { currentView, navigate, viewPath, viewQuery } from "../router";
 import { ALL_PROFILES, botCreateRequested, botScope, setBotScope, setScopeLeaveGuard } from "../lib/bot-scope";
+import { botPrivacyDefaults, botPrivacySummary, personalPrivacyFields } from "../lib/bot-privacy";
 import { copyBotConfiguration } from "../lib/bot-config-copy";
 import { findWebSocketConnectionConflict } from "../lib/bot-connection-conflicts";
-import { maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, useConfigurationRefresh } from "../lib/configuration-sync";
+import { botContextLimits, maximumModelRequestTimeoutSeconds, modelRequestTimeoutMilliseconds, modelRequestTimeoutSeconds, useConfigurationRefresh } from "../lib/configuration-sync";
 import { mergeModelMetadata, effectiveModelInfo, imageModelSupportsAnimation } from "../lib/model-metadata";
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch, type Ref } from "vue";
 import { useSectionOutline } from "../lib/section-outline";
@@ -2556,6 +2576,7 @@ const chatPromptKeys = [
   "routing.participation.chat_in_levels"
 ];
 const promptOverrideCount = computed(() => Object.keys(form.value?.prompt_overrides ?? {}).length);
+const privacy = computed(() => botPrivacySummary(form.value ?? {}));
 
 // 内置提示词 YAML：导出的是编辑器里眼前这一份（可能还没保存），导入只填回编辑器，
 // 保存配置才生效——和改一段提示词是同一个节奏。
@@ -5043,6 +5064,7 @@ function setForm(config: BotProfileConfig): void {
   accountSafetyRulesDraft.value = effectiveAccountSafetyRules(config.reply_account_safety_audit_prompt, accountSafetyRulesDefault.value);
   form.value = {
     ...config,
+    ...botContextLimits(config),
     participation: participationFromConfig(config),
     proactive_messaging: proactiveFormValue(config.proactive_messaging),
     profiles: undefined,
@@ -5111,9 +5133,7 @@ function setForm(config: BotProfileConfig): void {
     auto_video_preprocess: config.auto_video_preprocess ?? true,
     image_input_mode: config.image_input_mode ?? "auto",
     llm_streaming_enabled: config.llm_streaming_enabled ?? true,
-    llm_identity_masking_enabled: config.llm_identity_masking_enabled ?? true,
-    llm_identity_body_account_mapping_enabled: config.llm_identity_body_account_mapping_enabled ?? true,
-    llm_secret_masking_enabled: config.llm_secret_masking_enabled ?? true,
+    ...botPrivacyDefaults(config),
     refusal_strategy: config.refusal_strategy ?? "smart",
     prompt_inject_time: config.prompt_inject_time ?? true,
     prompt_inject_plaintext_rules: config.prompt_inject_plaintext_rules ?? true,
@@ -5491,8 +5511,7 @@ async function save(): Promise<void> {
       forward_reply_threshold: Number(current.forward_reply_threshold) || 0,
       // 数字框清空后 v-model.number 给的是空串，后端按整数解析会整份拒收。
       model_call_quota: Math.max(0, Math.round(Number(current.model_call_quota) || 0)),
-      // 留空发 0，后端按默认 40 条。
-      recent_message_limit: Math.max(0, Math.round(Number(current.recent_message_limit) || 0)),
+      ...botContextLimits(current),
       ...botImageGenerationLimitsPayload(current),
       ...botVideoGenerationLimitsPayload(current),
       ...mediaGenerationCooldownPayload(current),

@@ -946,9 +946,18 @@ type BotConfig struct {
 	// LLMIdentityBodyAccounts 让隐私代理连正文里直接写的账号数字一起换成别名：只换
 	// 核实过是本群成员的号，其余数字原样保留。隐私代理关掉时它不起作用。
 	LLMIdentityBodyAccounts *bool `json:"llm_identity_body_account_mapping_enabled,omitempty"`
-	// LLMSecretMaskingEnabled 让隐私代理把密钥、令牌、密码、身份证号、银行卡号、手机号
-	// 和邮箱换成占位符再发给模型，执行工具时换回原值。见 llm_secret_privacy.go。
+	// LLMSecretMaskingEnabled 让隐私代理把密钥、令牌、私钥和密码换成占位符再发给模型，
+	// 执行工具时换回原值，回复正文只显示掩码。个人号码和邮箱改由下面的开关控制。见 llm_secret_privacy.go。
 	LLMSecretMaskingEnabled *bool `json:"llm_secret_masking_enabled,omitempty"`
+	// LLMPersonalInfoMaskingEnabled 让隐私代理把个人号码和邮箱（身份证号、银行卡号、手机号、
+	// 邮箱）换成占位符再发给模型，工具参数和回复里换回原文。未显式设置时继承 LLMSecretMaskingEnabled，
+	// 保证旧版本关闭过敏感信息代理的配置升级后不会意外重新开启。
+	LLMPersonalInfoMaskingEnabled *bool `json:"llm_personal_info_masking_enabled,omitempty"`
+	// 以下四个细分开关只在 LLMPersonalInfoMaskingEnabled 开启时生效，各自默认开启。
+	LLMIDCardMaskingEnabled   *bool `json:"llm_id_card_masking_enabled,omitempty"`
+	LLMBankCardMaskingEnabled *bool `json:"llm_bank_card_masking_enabled,omitempty"`
+	LLMPhoneMaskingEnabled    *bool `json:"llm_phone_masking_enabled,omitempty"`
+	LLMEmailMaskingEnabled    *bool `json:"llm_email_masking_enabled,omitempty"`
 	// ModelCallQuota 是这台机器人的每群额度默认值：滚动 5 小时窗口内，单个群能
 	// 发起的模型调用次数。群配置里填了就以群为准，留空跟随这里；两边都是 0 表示不限。
 	//
@@ -1682,10 +1691,15 @@ type ConfigPayload struct {
 	// （裁剪版）、/recall、/bind 和 #diana，其它管理指令回权限不足。关掉后普通成员发给本机
 	// 的斜杠指令一律静默忽略（不回复、不进上下文），#diana 当普通聊天，机器人可以装成真人。
 	// 主人和管理员不受影响。
-	MemberCommandsEnabled     *bool `json:"member_commands_enabled,omitempty"`
-	LLMIdentityMaskingEnabled *bool `json:"llm_identity_masking_enabled,omitempty"`
-	LLMIdentityBodyAccounts   *bool `json:"llm_identity_body_account_mapping_enabled,omitempty"`
-	LLMSecretMaskingEnabled   *bool `json:"llm_secret_masking_enabled,omitempty"`
+	MemberCommandsEnabled         *bool `json:"member_commands_enabled,omitempty"`
+	LLMIdentityMaskingEnabled     *bool `json:"llm_identity_masking_enabled,omitempty"`
+	LLMIdentityBodyAccounts       *bool `json:"llm_identity_body_account_mapping_enabled,omitempty"`
+	LLMSecretMaskingEnabled       *bool `json:"llm_secret_masking_enabled,omitempty"`
+	LLMPersonalInfoMaskingEnabled *bool `json:"llm_personal_info_masking_enabled,omitempty"`
+	LLMIDCardMaskingEnabled       *bool `json:"llm_id_card_masking_enabled,omitempty"`
+	LLMBankCardMaskingEnabled     *bool `json:"llm_bank_card_masking_enabled,omitempty"`
+	LLMPhoneMaskingEnabled        *bool `json:"llm_phone_masking_enabled,omitempty"`
+	LLMEmailMaskingEnabled        *bool `json:"llm_email_masking_enabled,omitempty"`
 	// MaxContextTokens 限定这个机器人单次请求最多用掉多少上下文 token，没填按
 	// defaultMaxContextTokens，见 BotConfig.MaxContextTokens。
 	MaxContextTokens                int64                     `json:"max_context_tokens,omitempty"`
@@ -2327,59 +2341,64 @@ func DefaultBotConfig() BotConfig {
 		// 连发间隔和每条长度取的是聊天体量：几百字一坨、300ms 连发怎么看都不像
 		// 真人。这两个数原先是群友风格在 apply 里钳出来的，风格不再改配置之后
 		// 搬到这里当默认值——想要长一点的气泡、快一点的连发就在 WebUI 里改。
-		SendChunkIntervalMS:          chatSendChunkIntervalMS,
-		TypingDelayEnabled:           boolPointer(true),
-		PrivateClosingGrace:          defaultPrivateClosingGrace,
-		InboundGroupConcurrency:      defaultInboundGroupConcurrency,
-		InboundPrivateConcurrency:    defaultInboundPrivateConcurrency,
-		ChatInEnabled:                boolPointer(true),
-		ChatInLevel:                  defaultChatInLevel,
-		NaturalInterjectionEnabled:   boolPointer(false),
-		ReplyMergeConfidencePercent:  defaultReplyMergeConfidencePercent,
-		MaxReplyChars:                3500,
-		ReplyMaxBubbles:              replyMaxChatBubbles,
-		ForwardReplyChunkThreshold:   forwardReplyChunkCountThreshold,
-		ForwardReplyEnabled:          boolPointer(false),
-		DirectReplyChunkSize:         chatReplyChunkSize,
-		ForwardReplyThreshold:        defaultForwardReplyThreshold,
-		RecallReplyMode:              RecallReplyModeOriginalForward,
-		RefusalStrategy:              RefusalStrategySmart,
-		LLMStreamingEnabled:          boolPointer(true),
-		RecallReplyAutoDeleteEnabled: boolPointer(false),
-		RecallReplyTTLSeconds:        defaultRecallReplyTTLSeconds,
-		MemberCommandsEnabled:        boolPointer(true),
-		LLMIdentityMaskingEnabled:    boolPointer(true),
-		LLMIdentityBodyAccounts:      boolPointer(true),
-		LLMSecretMaskingEnabled:      boolPointer(true),
-		BotReplyLoopDetectionEnabled: boolPointer(false),
-		ReplySemanticDedupEnabled:    boolPointer(true),
-		ReplySuppressionEnabled:      boolPointer(true),
-		ReplySuppressionMinMinutes:   defaultReplySuppressionMinMinutes,
-		ReplySuppressionMaxMinutes:   defaultReplySuppressionMaxMinutes,
-		BotReplyLoopThreshold:        defaultBotReplyLoopThreshold,
-		ReplyRefusalThreshold:        defaultReplyRefusalThreshold,
-		ReplySafetyMasterEnabled:     boolPointer(false),
-		TelegramRichMessages:         boolPointer(true),
-		TelegramSuppressBotMessages:  boolPointer(true),
-		QQTypingEnabled:              boolPointer(true),
-		NotebookSharedScopeEnabled:   boolPointer(true),
-		HistoryBackfillMessageLimit:  1,
-		ContextSummaryThreshold:      100,
-		CrossGroupMemoryEnabled:      boolPointer(false),
-		CrossPlatformMemoryEnabled:   boolPointer(false),
-		WorldBookEnabled:             boolPointer(true),
-		OwnSpaceEnabled:              boolPointer(false),
-		FeedAutoReplyEnabled:         boolPointer(false),
-		MoodEnabled:                  boolPointer(false),
-		PokeReplyEnabled:             boolPointer(false),
-		DictSegmentEnabled:           boolPointer(false),
-		SemanticSearchEnabled:        boolPointer(false),
-		ProactiveReplyChance:         defaultProactiveReplyChance,
-		ProactiveReplyThreshold:      defaultProactiveReplyThreshold,
-		ReplyRules:                   []ReplyRule{},
-		MaxBotConcurrency:            8,
-		RequestTimeout:               180 * time.Second,
-		AgentEnabled:                 true,
+		SendChunkIntervalMS:           chatSendChunkIntervalMS,
+		TypingDelayEnabled:            boolPointer(true),
+		PrivateClosingGrace:           defaultPrivateClosingGrace,
+		InboundGroupConcurrency:       defaultInboundGroupConcurrency,
+		InboundPrivateConcurrency:     defaultInboundPrivateConcurrency,
+		ChatInEnabled:                 boolPointer(true),
+		ChatInLevel:                   defaultChatInLevel,
+		NaturalInterjectionEnabled:    boolPointer(false),
+		ReplyMergeConfidencePercent:   defaultReplyMergeConfidencePercent,
+		MaxReplyChars:                 3500,
+		ReplyMaxBubbles:               replyMaxChatBubbles,
+		ForwardReplyChunkThreshold:    forwardReplyChunkCountThreshold,
+		ForwardReplyEnabled:           boolPointer(false),
+		DirectReplyChunkSize:          chatReplyChunkSize,
+		ForwardReplyThreshold:         defaultForwardReplyThreshold,
+		RecallReplyMode:               RecallReplyModeOriginalForward,
+		RefusalStrategy:               RefusalStrategySmart,
+		LLMStreamingEnabled:           boolPointer(true),
+		RecallReplyAutoDeleteEnabled:  boolPointer(false),
+		RecallReplyTTLSeconds:         defaultRecallReplyTTLSeconds,
+		MemberCommandsEnabled:         boolPointer(true),
+		LLMIdentityMaskingEnabled:     boolPointer(true),
+		LLMIdentityBodyAccounts:       boolPointer(true),
+		LLMSecretMaskingEnabled:       boolPointer(true),
+		LLMPersonalInfoMaskingEnabled: boolPointer(true),
+		LLMIDCardMaskingEnabled:       boolPointer(true),
+		LLMBankCardMaskingEnabled:     boolPointer(true),
+		LLMPhoneMaskingEnabled:        boolPointer(true),
+		LLMEmailMaskingEnabled:        boolPointer(true),
+		BotReplyLoopDetectionEnabled:  boolPointer(false),
+		ReplySemanticDedupEnabled:     boolPointer(true),
+		ReplySuppressionEnabled:       boolPointer(true),
+		ReplySuppressionMinMinutes:    defaultReplySuppressionMinMinutes,
+		ReplySuppressionMaxMinutes:    defaultReplySuppressionMaxMinutes,
+		BotReplyLoopThreshold:         defaultBotReplyLoopThreshold,
+		ReplyRefusalThreshold:         defaultReplyRefusalThreshold,
+		ReplySafetyMasterEnabled:      boolPointer(false),
+		TelegramRichMessages:          boolPointer(true),
+		TelegramSuppressBotMessages:   boolPointer(true),
+		QQTypingEnabled:               boolPointer(true),
+		NotebookSharedScopeEnabled:    boolPointer(true),
+		HistoryBackfillMessageLimit:   1,
+		ContextSummaryThreshold:       100,
+		CrossGroupMemoryEnabled:       boolPointer(false),
+		CrossPlatformMemoryEnabled:    boolPointer(false),
+		WorldBookEnabled:              boolPointer(true),
+		OwnSpaceEnabled:               boolPointer(false),
+		FeedAutoReplyEnabled:          boolPointer(false),
+		MoodEnabled:                   boolPointer(false),
+		PokeReplyEnabled:              boolPointer(false),
+		DictSegmentEnabled:            boolPointer(false),
+		SemanticSearchEnabled:         boolPointer(false),
+		ProactiveReplyChance:          defaultProactiveReplyChance,
+		ProactiveReplyThreshold:       defaultProactiveReplyThreshold,
+		ReplyRules:                    []ReplyRule{},
+		MaxBotConcurrency:             8,
+		RequestTimeout:                180 * time.Second,
+		AgentEnabled:                  true,
 		// 新建的机器人默认标准模式，安全模式由主人在设置里明确选择。
 		// 存量机器人不受影响，它们的模式由 migrateAgentMode 按旧开关换算。
 		AgentMode:             AgentModeStandard,
@@ -2598,8 +2617,28 @@ func (cfg BotConfig) WithDefaults() BotConfig {
 	if cfg.LLMIdentityMaskingEnabled == nil {
 		cfg.LLMIdentityMaskingEnabled = boolPointer(true)
 	}
-	if cfg.LLMSecretMaskingEnabled == nil {
+	secretMaskingDefault := true
+	if cfg.LLMSecretMaskingEnabled != nil {
+		secretMaskingDefault = *cfg.LLMSecretMaskingEnabled
+	} else {
 		cfg.LLMSecretMaskingEnabled = boolPointer(true)
+	}
+	// 旧版本由 llm_secret_masking_enabled 一并控制密钥和个人信息；未显式配置新键时继承旧开关状态，
+	// 避免老用户升级后原本关闭的个人信息脱敏突然重新打开。
+	if cfg.LLMPersonalInfoMaskingEnabled == nil {
+		cfg.LLMPersonalInfoMaskingEnabled = boolPointer(secretMaskingDefault)
+	}
+	if cfg.LLMIDCardMaskingEnabled == nil {
+		cfg.LLMIDCardMaskingEnabled = boolPointer(true)
+	}
+	if cfg.LLMBankCardMaskingEnabled == nil {
+		cfg.LLMBankCardMaskingEnabled = boolPointer(true)
+	}
+	if cfg.LLMPhoneMaskingEnabled == nil {
+		cfg.LLMPhoneMaskingEnabled = boolPointer(true)
+	}
+	if cfg.LLMEmailMaskingEnabled == nil {
+		cfg.LLMEmailMaskingEnabled = boolPointer(true)
 	}
 	if cfg.LLMIdentityBodyAccounts == nil {
 		cfg.LLMIdentityBodyAccounts = boolPointer(true)
@@ -3073,6 +3112,11 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		LLMIdentityMaskingEnabled:       copyBoolPointer(cfg.LLMIdentityMaskingEnabled),
 		LLMIdentityBodyAccounts:         copyBoolPointer(cfg.LLMIdentityBodyAccounts),
 		LLMSecretMaskingEnabled:         copyBoolPointer(cfg.LLMSecretMaskingEnabled),
+		LLMPersonalInfoMaskingEnabled:   copyBoolPointer(cfg.LLMPersonalInfoMaskingEnabled),
+		LLMIDCardMaskingEnabled:         copyBoolPointer(cfg.LLMIDCardMaskingEnabled),
+		LLMBankCardMaskingEnabled:       copyBoolPointer(cfg.LLMBankCardMaskingEnabled),
+		LLMPhoneMaskingEnabled:          copyBoolPointer(cfg.LLMPhoneMaskingEnabled),
+		LLMEmailMaskingEnabled:          copyBoolPointer(cfg.LLMEmailMaskingEnabled),
 		MaxContextTokens:                cfg.MaxContextTokens,
 		RecentMessageLimit:              cfg.RecentMessageLimit,
 		HistoryBackfillMessageLimit:     cfg.HistoryBackfillMessageLimit,
@@ -3321,6 +3365,11 @@ func ConfigFromPayload(payload ConfigPayload, existing BotConfig) BotConfig {
 		LLMIdentityMaskingEnabled:       copyBoolPointer(payload.LLMIdentityMaskingEnabled),
 		LLMIdentityBodyAccounts:         copyBoolPointer(payload.LLMIdentityBodyAccounts),
 		LLMSecretMaskingEnabled:         copyBoolPointer(payload.LLMSecretMaskingEnabled),
+		LLMPersonalInfoMaskingEnabled:   copyBoolPointer(payload.LLMPersonalInfoMaskingEnabled),
+		LLMIDCardMaskingEnabled:         copyBoolPointer(payload.LLMIDCardMaskingEnabled),
+		LLMBankCardMaskingEnabled:       copyBoolPointer(payload.LLMBankCardMaskingEnabled),
+		LLMPhoneMaskingEnabled:          copyBoolPointer(payload.LLMPhoneMaskingEnabled),
+		LLMEmailMaskingEnabled:          copyBoolPointer(payload.LLMEmailMaskingEnabled),
 		MaxContextTokens:                payload.MaxContextTokens,
 		RecentMessageLimit:              payload.RecentMessageLimit,
 		HistoryBackfillMessageLimit:     payload.HistoryBackfillMessageLimit,

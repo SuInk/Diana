@@ -2285,6 +2285,33 @@ code {
   font-size: 13.5px;
 }
 
+.privacy-card .hint,
+.privacy-options {
+  margin-inline-start: 48px;
+}
+
+.privacy-options {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 18px;
+}
+
+.privacy-options .check-item {
+  min-height: 26px;
+  color: var(--text-secondary);
+}
+
+.privacy-options input {
+  margin: 0;
+}
+
+@media (max-width: 480px) {
+  .privacy-options[role="group"] {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 /* 徽标 / 状态 */
 .badge {
   display: inline-flex;

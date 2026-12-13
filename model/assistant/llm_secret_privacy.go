@@ -50,24 +50,83 @@ var secretPrivacySecretKinds = map[string]bool{"api_key": true, "private_key": t
 var (
 	llmSecretPrivacyIntro = "【敏感信息隐私代理】消息和工具结果里的密钥、令牌、密码、身份证号、银行卡号、手机号和邮箱，已由本地代理换成 " +
 		secretmask.PlaceholderPrefix + "api_key_…、" + secretmask.PlaceholderPrefix + "phone_… 这类占位符。相同占位符始终代表同一个值，它就是那个值本身，不是拿不到。"
-	llmSecretPrivacyContract = "命令、请求头和工具参数要用这些值时，必须逐字照抄占位符，不要改写、截断、拼接或猜测原文；本地代理会在执行前换回原值。" +
+	llmSecretPrivacyToolRule = "命令、请求头和工具参数要用这些值时，必须逐字照抄占位符，不要改写、截断、拼接或猜测原文；本地代理会在执行前换回原值。"
+	llmSecretPrivacyContract = llmSecretPrivacyToolRule +
 		"回复里写出占位符时，密钥只会显示成掩码，不要为了让对方看到原文而拆开或转述占位符。"
-	// 精简版只在极简主聊天和插话路由里用，那里各段用 XML 标签分隔。
-	llmSecretPrivacyCompactNotice = "<privacy_proxy>\n隐私代理：密钥和个人信息已换成 " + secretmask.PlaceholderPrefix + "* 占位符；工具参数里逐字照抄（本地会换回原值）。\n</privacy_proxy>"
 )
+
+// 精简版只在极简主聊天和插话路由里用，那里各段用 XML 标签分隔。
+func llmSecretPrivacyCompactNotice(label string) string {
+	return "<privacy_proxy>\n隐私代理：" + label + "已换成 " + secretmask.PlaceholderPrefix + "* 占位符；工具参数里逐字照抄（本地会换回原值）。\n</privacy_proxy>"
+}
 
 var promptSecretPrivacySpec = registerPrompt(PromptSpec{
 	Key:      "reply.secret_privacy",
 	Group:    PromptGroupReplyRules,
 	Title:    "敏感信息隐私代理",
-	Usage:    "开启对模型隐藏密钥和个人信息时，加在每次请求第一条 system 消息最前面，说明这些值已换成占位符。末尾逐字照抄占位符那句是锁定的，代理靠它把占位符换回原值。",
+	Usage:    "启用密钥、个人号码或邮箱保护时，向模型说明哪些内容已替换为占位符。默认文案随开关调整。自定义时请保留逐字照抄占位符的要求，以便工具执行前还原原值。",
 	Default:  llmSecretPrivacyIntro,
 	Contract: llmSecretPrivacyContract,
 })
 
-func llmSecretMaskingEnabled(cfg BotConfig) bool {
+// secretPrivacyPolicy 控制敏感信息隐私代理启用的保护类别。
+type secretPrivacyPolicy struct {
+	secrets  bool
+	idCard   bool
+	bankCard bool
+	phone    bool
+	email    bool
+}
+
+func defaultSecretPrivacyPolicy() secretPrivacyPolicy {
+	return secretPrivacyPolicy{
+		secrets:  true,
+		idCard:   true,
+		bankCard: true,
+		phone:    true,
+		email:    true,
+	}
+}
+
+func llmSecretPrivacyPolicy(cfg BotConfig) secretPrivacyPolicy {
 	cfg = cfg.WithDefaults()
-	return cfg.LLMSecretMaskingEnabled != nil && *cfg.LLMSecretMaskingEnabled
+	personal := boolValue(cfg.LLMPersonalInfoMaskingEnabled, true)
+	return secretPrivacyPolicy{
+		secrets:  boolValue(cfg.LLMSecretMaskingEnabled, true),
+		idCard:   personal && boolValue(cfg.LLMIDCardMaskingEnabled, true),
+		bankCard: personal && boolValue(cfg.LLMBankCardMaskingEnabled, true),
+		phone:    personal && boolValue(cfg.LLMPhoneMaskingEnabled, true),
+		email:    personal && boolValue(cfg.LLMEmailMaskingEnabled, true),
+	}
+}
+
+func (p secretPrivacyPolicy) enabled() bool {
+	return p.secrets || p.idCard || p.bankCard || p.phone || p.email
+}
+
+func (p secretPrivacyPolicy) anyPersonal() bool {
+	return p.idCard || p.bankCard || p.phone || p.email
+}
+
+func (p secretPrivacyPolicy) allEnabled() bool {
+	return p.secrets && p.idCard && p.bankCard && p.phone && p.email
+}
+
+func (p secretPrivacyPolicy) allowsKind(kind string) bool {
+	switch kind {
+	case "api_key", "private_key", "secret":
+		return p.secrets
+	case "id_card":
+		return p.idCard
+	case "bank_card":
+		return p.bankCard
+	case "phone":
+		return p.phone
+	case "email":
+		return p.email
+	default:
+		return false
+	}
 }
 
 // secretSpan 是正文里认出来的一段敏感值。
@@ -168,12 +227,15 @@ func plausiblePersonalEmail(value string) bool {
 
 // findSecretSpans 按形态找出正文里的敏感值，重叠时取起点靠前、更长的那段；同一段
 // 被几条规则认出时取排在前面的规则，类别每次都一样，占位符才不会变。
-func findSecretSpans(text string) []secretSpan {
-	if strings.TrimSpace(text) == "" {
+func findSecretSpans(text string, policy secretPrivacyPolicy) []secretSpan {
+	if strings.TrimSpace(text) == "" || !policy.enabled() {
 		return nil
 	}
 	var spans []secretSpan
 	for _, rule := range secretRules {
+		if !policy.allowsKind(rule.kind) {
+			continue
+		}
 		if rule.find != nil {
 			for _, span := range rule.find(text) {
 				spans = append(spans, secretSpan{start: span[0], end: span[1], kind: rule.kind})
@@ -282,6 +344,7 @@ type secretPrivacyScope struct {
 	salt          string
 	overrides     PromptOverrides
 	compactNotice bool
+	policy        secretPrivacyPolicy
 	known         *secretContextRegistry
 	// contextValues 是本次请求里靠上下文认出来的值，正文别处原样出现时一起换掉。
 	contextValues map[string]bool
@@ -292,8 +355,13 @@ type secretPrivacyScope struct {
 }
 
 func newSecretPrivacyScope(salt string, known *secretContextRegistry) *secretPrivacyScope {
+	return newSecretPrivacyScopeWithPolicy(salt, known, defaultSecretPrivacyPolicy())
+}
+
+func newSecretPrivacyScopeWithPolicy(salt string, known *secretContextRegistry, policy secretPrivacyPolicy) *secretPrivacyScope {
 	return &secretPrivacyScope{
 		salt:          salt,
+		policy:        policy,
 		known:         known,
 		contextValues: map[string]bool{},
 		entries:       map[string]secretPrivacyEntry{},
@@ -319,7 +387,7 @@ func (s *secretPrivacyScope) shapeSpans(text string) []secretSpan {
 	if ok {
 		return spans
 	}
-	spans = findSecretSpans(text)
+	spans = findSecretSpans(text, s.policy)
 	s.mu.Lock()
 	s.spans[text] = spans
 	s.mu.Unlock()
@@ -327,6 +395,9 @@ func (s *secretPrivacyScope) shapeSpans(text string) []secretSpan {
 }
 
 func (s *secretPrivacyScope) discover(text string) {
+	if !s.policy.secrets {
+		return
+	}
 	for _, span := range s.shapeSpans(text) {
 		if span.kind != "secret" {
 			continue
@@ -340,7 +411,7 @@ func (s *secretPrivacyScope) discover(text string) {
 }
 
 func (s *secretPrivacyScope) protectText(text string) string {
-	if strings.TrimSpace(text) == "" {
+	if strings.TrimSpace(text) == "" || !s.policy.enabled() {
 		return text
 	}
 	spans := append([]secretSpan(nil), s.shapeSpans(text)...)
@@ -364,6 +435,9 @@ func (s *secretPrivacyScope) protectText(text string) string {
 // 时不算，那多半是更长的一串里碰巧有这一段；长的值碰巧撞上的机会很小，而
 // mysql -pPASSWORD 这种紧贴参数名的写法很常见，照样换。
 func (s *secretPrivacyScope) contextSpans(text string) []secretSpan {
+	if !s.policy.secrets {
+		return nil
+	}
 	s.mu.Lock()
 	values := make([]string, 0, len(s.contextValues))
 	for value := range s.contextValues {
@@ -398,6 +472,9 @@ func secretBoundary(text string, index int) bool {
 }
 
 func (s *secretPrivacyScope) protectRequest(req llm.GenerateRequest) llm.GenerateRequest {
+	if !s.policy.enabled() {
+		return req
+	}
 	for _, message := range req.Messages {
 		s.discover(message.Content)
 		for _, part := range message.Parts {
@@ -431,12 +508,75 @@ func (s *secretPrivacyScope) protectRequest(req llm.GenerateRequest) llm.Generat
 		}
 		protected.Messages[index] = protectedMessage
 	}
-	privacyPrompt := s.overrides.text(promptSecretPrivacySpec)
-	if s.compactNotice && strings.TrimSpace(s.overrides[promptSecretPrivacySpec.Key]) == "" {
-		privacyPrompt = llmSecretPrivacyCompactNotice
-	}
-	protected.Messages = appendLeadingSystemNotice(protected.Messages, privacyPrompt)
+	protected.Messages = appendLeadingSystemNotice(protected.Messages, s.privacyNotice())
 	return protected
+}
+
+func (s *secretPrivacyScope) privacyNotice() string {
+	compact := s.compactNotice && !s.overrides.isCustomized(promptSecretPrivacySpec)
+	if s.policy.allEnabled() {
+		if compact {
+			return llmSecretPrivacyCompactNotice("密钥和个人信息")
+		}
+		return s.overrides.text(promptSecretPrivacySpec)
+	}
+	var items []string
+	if s.policy.secrets {
+		if compact && !s.policy.anyPersonal() {
+			items = append(items, "密钥和凭据")
+		} else {
+			items = append(items, "密钥、令牌、密码")
+		}
+	}
+	if s.policy.idCard {
+		items = append(items, "身份证号")
+	}
+	if s.policy.bankCard {
+		items = append(items, "银行卡号")
+	}
+	if s.policy.phone {
+		items = append(items, "手机号")
+	}
+	if s.policy.email {
+		items = append(items, "邮箱")
+	}
+	label := joinChineseLabels(items)
+	if compact {
+		return llmSecretPrivacyCompactNotice(label)
+	}
+	var examples []string
+	if s.policy.secrets {
+		examples = append(examples, secretmask.PlaceholderPrefix+"api_key_…")
+	}
+	switch {
+	case s.policy.phone:
+		examples = append(examples, secretmask.PlaceholderPrefix+"phone_…")
+	case s.policy.idCard:
+		examples = append(examples, secretmask.PlaceholderPrefix+"id_card_…")
+	case s.policy.bankCard:
+		examples = append(examples, secretmask.PlaceholderPrefix+"bank_card_…")
+	case s.policy.email:
+		examples = append(examples, secretmask.PlaceholderPrefix+"email_…")
+	}
+	// 仅替换本次请求的默认文案，正文和输出格式仍可分别覆盖。
+	spec := *promptSecretPrivacySpec
+	spec.Default = "【敏感信息隐私代理】消息和工具结果里的" + label + "，已由本地代理换成 " +
+		strings.Join(examples, "、") + " 这类占位符。相同占位符始终代表同一个值，它就是那个值本身，不是拿不到。"
+	if !s.policy.secrets {
+		spec.Contract = llmSecretPrivacyToolRule
+	}
+	return s.overrides.text(&spec)
+}
+
+func joinChineseLabels(items []string) string {
+	switch len(items) {
+	case 0:
+		return ""
+	case 1:
+		return items[0]
+	default:
+		return strings.Join(items[:len(items)-1], "、") + "和" + items[len(items)-1]
+	}
 }
 
 // appendLeadingSystemNotice 把隐私占位符规则挂在开头连续 system 消息的最后一条上，
@@ -597,6 +737,7 @@ type secretPrivacyProvider struct {
 	overrides     PromptOverrides
 	compactNotice bool
 	known         *secretContextRegistry
+	policy        secretPrivacyPolicy
 }
 
 func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRunFunc) llmProviderRunFunc {
@@ -604,13 +745,21 @@ func (r *Runtime) withLLMSecretPrivacyRun(ctx context.Context, run llmProviderRu
 		return run
 	}
 	cfg := r.configForContext(ctx)
-	if !llmSecretMaskingEnabled(cfg) {
+	policy := llmSecretPrivacyPolicy(cfg)
+	if !policy.enabled() {
 		return run
 	}
 	salt := r.identityAliasSalt(ctx)
 	compactNotice := chatGatewayActive(ctx)
 	return func(provider LLMProvider) (string, error) {
-		return run(&secretPrivacyProvider{provider: provider, salt: salt, overrides: cfg.PromptOverrides, compactNotice: compactNotice, known: &r.secretContextValues})
+		return run(&secretPrivacyProvider{
+			provider:      provider,
+			salt:          salt,
+			overrides:     cfg.PromptOverrides,
+			compactNotice: compactNotice,
+			known:         &r.secretContextValues,
+			policy:        policy,
+		})
 	}
 }
 
@@ -618,9 +767,12 @@ func (p *secretPrivacyProvider) Generate(ctx context.Context, req llm.GenerateRe
 	if p == nil || p.provider == nil {
 		return nil, errors.New("diana: secret privacy provider is not configured")
 	}
+	if !p.policy.enabled() {
+		return p.provider.Generate(ctx, req)
+	}
 	// 每次调用一张对照表就够：模型只能引用这次请求里给过它的占位符，而历史每次都
 	// 从原文重新换一遍，同一个值得到同一个占位符。
-	scope := newSecretPrivacyScope(p.salt, p.known)
+	scope := newSecretPrivacyScopeWithPolicy(p.salt, p.known, p.policy)
 	scope.overrides = p.overrides
 	purpose := llmUsagePurposeFromContext(ctx)
 	scope.compactNotice = purpose == PurposeProactiveReplyRouter || (p.compactNotice && (purpose == "" || purpose == PurposeReply))
@@ -638,10 +790,10 @@ func (p *secretPrivacyProvider) Generate(ctx context.Context, req llm.GenerateRe
 	return &restored, nil
 }
 
-// maskSecretsForTrace 把要写进调试记录和运行日志的工具入参、输出里的敏感值换成
-// 和发给模型时一样的占位符：记录里看到的就是模型看到的，原文不落进调试记录。
+// 工具历史可能由同一会话的其他成员查阅。允许模型读取原文不代表允许
+// 把原文存进工具历史或调试记录，因此这里始终使用完整的脱敏规则。
 func (r *Runtime) maskSecretsForTrace(ctx context.Context, input map[string]any, output string) (map[string]any, string) {
-	if r == nil || !llmSecretMaskingEnabled(r.configForContext(ctx)) {
+	if r == nil {
 		return input, output
 	}
 	scope := newSecretPrivacyScope(r.identityAliasSalt(ctx), &r.secretContextValues)
