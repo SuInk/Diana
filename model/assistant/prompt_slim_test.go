@@ -21,7 +21,7 @@ func TestPreOutputCheckEliminatedInFavorOfStableHeadRules(t *testing.T) {
 	if !strings.Contains(head, casualVerificationExemptionRule) {
 		t.Fatalf("stable head missing %q", casualVerificationExemptionRule)
 	}
-	hooks := newReplyRunHooks(false)
+	hooks := newReplyRunHooks(false, false)
 	got, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{
 		Messages: []llm.Message{{Role: llm.RoleUser, Content: "音乐节好玩吗"}},
 	})
@@ -145,7 +145,7 @@ func TestPromptSlimmingSizeBudgets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	hooks := newReplyRunHooks(false)
+	hooks := newReplyRunHooks(false, false)
 	_, err = runner.Run(context.Background(), agent.Request{
 		Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: head, Priority: llm.MessagePrioritySystem},

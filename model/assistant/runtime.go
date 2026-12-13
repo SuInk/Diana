@@ -4593,7 +4593,8 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	if replyKey != "" {
 		runCtx, requestRecorder = withReplyRequestRecorder(runCtx)
 	}
-	hooks := newReplyRunHooks(botHasExpertModel(cfg))
+	_, canSearchWeb := registry.Get(agent.WebSearchToolName)
+	hooks := newReplyRunHooks(botHasExpertModel(cfg), transcriptKey != "" && canSearchWeb)
 	prepare := hooks.PrepareRequest
 	hooks.PrepareRequest = func(callCtx context.Context, req llm.GenerateRequest) (llm.GenerateRequest, error) {
 		if note := r.parallelReplyContext(callCtx); note != "" {

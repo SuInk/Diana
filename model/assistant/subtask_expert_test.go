@@ -159,7 +159,7 @@ func TestReplyRunHooksSuggestExpertAfterConsecutiveToolFailures(t *testing.T) {
 			"expert": {ProfileID: "strong", Model: "strong-pro"},
 		},
 	}
-	hooks := newReplyRunHooks(botHasExpertModel(cfgWithExpert))
+	hooks := newReplyRunHooks(botHasExpertModel(cfgWithExpert), false)
 	hooks.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Error: "exit 1"})
 	req1, err := hooks.PrepareRequest(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "修一下"}}})
 	if err != nil {
@@ -187,7 +187,7 @@ func TestReplyRunHooksSuggestExpertAfterConsecutiveToolFailures(t *testing.T) {
 	}
 
 	// 未配置专家模型时不提示。
-	hooksNoExpert := newReplyRunHooks(botHasExpertModel(BotConfig{}))
+	hooksNoExpert := newReplyRunHooks(botHasExpertModel(BotConfig{}), false)
 	hooksNoExpert.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Error: "e1"})
 	hooksNoExpert.AfterToolCall(context.Background(), agent.Step{Tool: "bash", Error: "e2"})
 	reqNoExpert, err := hooksNoExpert.PrepareRequest(context.Background(), llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleUser, Content: "修一下"}}})

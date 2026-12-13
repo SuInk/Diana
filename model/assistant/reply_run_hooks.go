@@ -6,20 +6,16 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
-// Keep execution state separate from the model's account of what it has done.
-// This temporary request context is rebuilt from actual callbacks; it is never
-// saved as user speech, a notebook fact, or committed into Response.Transcript.
-// It is appended strictly after the current messages (and rolling cache
-// breakpoint) only once tools have actually run in this turn, so simple chat
-// turns pay zero overhead and multi-step tool loops keep their prefix cache.
-// expertAvailable 为真时（机器人配了专家推理模型），工具连续失败 2 次起在这条临时
-// 尾部状态里附一句可转交 subtask(mode=expert) 的提示。
-func newReplyRunHooks(expertAvailable bool) agent.RunHooks {
+// 只在能查网页的主回复首轮提示选源。工具调用后改为提供执行记录，两者都不进入历史。
+const firstLookupHint = `<system_note>本轮还没查资料。问题要靠公开事实回答，先调用 search(action="web")，有歧义也先搜对方给的原词，不加猜测。项目实现优先读源码，群内旧事查聊天记录。闲聊、推理或明确不联网时照常直接回应。</system_note>`
+
+func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 	type execution struct {
 		Tool   string            `json:"tool"`
 		Status string            `json:"status"`
@@ -49,7 +45,12 @@ func newReplyRunHooks(expertAvailable bool) agent.RunHooks {
 			records = append(records, execution{Tool: step.Tool, Status: status, Target: target})
 		},
 		PrepareRequest: func(_ context.Context, req llm.GenerateRequest) (llm.GenerateRequest, error) {
+			first := firstLookup
+			firstLookup = false
 			if len(records) == 0 {
+				if first && req.ToolChoice == "" && slices.ContainsFunc(req.Tools, func(tool llm.ToolDefinition) bool { return tool.Name == agent.SearchFamilyName }) {
+					req.Messages = append(req.Messages, llm.Message{Role: llm.RoleUser, Content: firstLookupHint, Transient: true})
+				}
 				return req, nil
 			}
 			start := max(0, len(records)-12)
