@@ -82,7 +82,7 @@ func clearChatInFineTuning(cfg *BotConfig) {
 // (╹◡╹) 这类字符拼的表情，模型不会认为它管得着 😂。
 const replyEmojiRule = "回复里不要用任何彩色 emoji（😂🤣👍✨ 等），用文字表达情绪。"
 
-const replyUnclosedBracketRule = "日常聊天直接说话，不在括号里加内心独白、舞台动作或吐槽，也别拿行尾单独一个左括号当口癖；必要的信息注释、缩写解释、代码、数学表达式和引用原文照常使用括号。"
+const replyUnclosedBracketRule = "日常聊天把想说的话直接说完整。吐槽、玩笑和改口都用正文说，不用括号加旁白，也不跟着群聊在句尾挂半个括号。必要的注释、缩写解释、代码、数学表达式和原文引用照常保留括号。"
 
 const replyBlankLineRule = "自然换行排版，简短回答不凑列表、说清就停；多条气泡按 send 的 messages 数组元素发送。"
 
@@ -112,7 +112,7 @@ var (
 	promptReplyConversationalIntentSpec = styleSpec("conversational_intent", "聊天还是求助", "每轮注入：先分清对方在聊天还是求助，闲聊不自动给建议、不追问。", replyConversationalIntentRule)
 	promptReplyCompactPacingSpec        = styleSpec("compact_pacing", "聊天节奏", "每轮注入：尽量少发几条，按自然停顿分条。", replyCompactPacingRule)
 	promptReplyEmojiSpec                = styleSpec("emoji", "不用 emoji", "每轮注入：回复里不用彩色 emoji。", replyEmojiRule)
-	promptReplyUnclosedBracketSpec      = styleSpec("unclosed_bracket", "括号使用", "每轮注入：闲聊不套用括号吐槽，保留必要注释、明确要求的写法和句尾单独的“（”。", replyUnclosedBracketRule)
+	promptReplyUnclosedBracketSpec      = styleSpec("unclosed_bracket", "括号使用", "每轮注入：闲聊直接说出吐槽，保留必要注释和引用里的括号。", replyUnclosedBracketRule)
 	promptReplyBlankLineSpec            = styleSpec("blank_line", "换行协议", "每轮都注入：自然排版与显式另起消息的标记。"+replyMarkerUsage, replyBlankLineRule)
 	promptReplySegmentationSpec         = styleSpec("segmentation", "自然分条", "开启自然分条时每轮注入：按意群决定在哪里另起一条。"+replyMarkerUsage, replySegmentationRule)
 	promptReplySegmentationOffSpec      = styleSpec("segmentation_off", "关闭多条发送", "关闭自然分条时替代上一条：默认只发一条。"+replyMarkerUsage, replySegmentationMarkerOnlyRule)
