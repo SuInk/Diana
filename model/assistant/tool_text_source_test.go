@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
+	"github.com/SuInk/diana/model/llm"
 )
 
 func TestToolTextSourceWorkspaceBoundaries(t *testing.T) {
@@ -148,4 +149,85 @@ func TestRenderMediaProductionFileReplay(t *testing.T) {
 		}
 	}
 	t.Logf("rendered production HTML: input=%d output=%d size=%+v", len(data), len(png), size)
+}
+
+// 用真实 Runner 和文件交付工具，检查按版本再交付时不重复附图。
+// 第二轮复用同一 Runner，第一轮的编号不能再用。
+func TestRunnerDeliversDraftOnlyWithinRun(t *testing.T) {
+	r, uploads := newFileDeliveryTestRuntime(t)
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "10002"}
+	tool := newDianaFileDeliveryTool(r, event, nil, RelationshipPolicy{})
+	const body = "  标题\n\n正文\n"
+	var id string
+	client := llmClientFunc(func(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		for _, msg := range req.Messages {
+			if msg.Role == llm.RoleTool {
+				return &llm.GenerateResponse{Text: "结束"}, nil
+			}
+		}
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{Name: tool.Name(), ID: "send-1", Arguments: map[string]any{"filename": "report.md", "draft_id": id}}}}, nil
+	})
+	runner, err := agent.NewRunner(client, agent.Config{MaxSteps: 3, PlainTextReplyMode: true}, agent.NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	req := agent.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "请发文件"}}}
+	req.Hooks.PrepareRequest = func(ctx context.Context, request llm.GenerateRequest) (llm.GenerateRequest, error) {
+		if id == "" {
+			id = agent.SaveTextDraft(ctx, map[string]any{"content": body})
+		}
+		return request, nil
+	}
+	first, err := runner.Run(t.Context(), req)
+	if err != nil || len(first.Steps) != 1 || first.Steps[0].Error != "" {
+		t.Fatalf("first run: %+v %v", first, err)
+	}
+	step := first.Steps[0]
+	result := decodeFileDeliveryResult(t, step.Output)
+	if !result.OK || result.DraftID != id || result.Preview != "" || step.Input["content"] != nil {
+		t.Fatalf("unexpected delivery: %+v", step)
+	}
+	second, err := runner.Run(t.Context(), req)
+	if err != nil || len(second.Steps) != 1 || !strings.Contains(second.Steps[0].Error, "draft_id") {
+		t.Fatalf("second run: %+v %v", second, err)
+	}
+	if len(*uploads) != 1 || (*uploads)[0].body != body {
+		t.Fatalf("uploads=%+v", *uploads)
+	}
+}
+
+func TestDeliveryFailureReachesAgent(t *testing.T) {
+	rt, uploads := newFileDeliveryTestRuntime(t)
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "10002"}
+	for _, tc := range []struct {
+		tool agent.Tool
+		args map[string]any
+	}{
+		{newDianaRenderTool(rt, event), map[string]any{"format": "markdown", "preview": true}},
+		{newDianaRenderMediaTool(rt, event, nil, RelationshipPolicy{}), map[string]any{"format": "html", "preview": true}},
+		{newDianaFileDeliveryTool(rt, event, nil, RelationshipPolicy{}), map[string]any{"filename": "report.md"}},
+	} {
+		t.Run(tc.tool.Name(), func(t *testing.T) {
+			var sawFailure bool
+			client := llmClientFunc(func(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				for _, msg := range req.Messages {
+					if msg.Role == llm.RoleTool {
+						sawFailure = msg.ToolError && strings.Contains(msg.Content, "content")
+						return &llm.GenerateResponse{Text: "没有交付"}, nil
+					}
+				}
+				return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{Name: tc.tool.Name(), ID: "bad-input", Arguments: tc.args}}}, nil
+			})
+			runner, err := agent.NewRunner(client, agent.Config{MaxSteps: 2, PlainTextReplyMode: true}, agent.NewToolRegistry(tc.tool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runner.Close()
+			got, err := runner.Run(t.Context(), agent.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "制作文档"}}})
+			if err != nil || !sawFailure || len(got.Steps) != 1 || !strings.Contains(got.Steps[0].Error, "content") || len(*uploads) != 0 {
+				t.Fatalf("failure not reported: %+v %v", got, err)
+			}
+		})
+	}
 }

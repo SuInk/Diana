@@ -18,7 +18,7 @@ fetch 报错（被拦、超时 25 秒、空正文、HTTP 错误）才退回下�
 
 ## 渲染已有文件
 
-要求把有权使用的已保存 HTML/SVG 出图时，`render_media` 可以直接用 `path` 指定工作目录文件；Markdown、Mermaid 和静态 SVG 使用 `render` 的同名参数。`send_file` 也支持从 `path` 读取已有 UTF-8 文本，以 `filename` 指定交付文件名。三个工具都在运行时完整读取文件，`content` 与 `path` 二选一，不需要模型分页读取再复制全文，也不需要打开 `file://` 或启动临时 HTTP 服务。
+要求把有权使用的已保存 HTML/SVG 出图时，`render_media` 可以直接用 `path` 指定工作目录文件；Markdown、Mermaid 和静态 SVG 使用 `render` 的同名参数。`send_file` 也支持从 `path` 读取已有 UTF-8 文本，以 `filename` 指定交付文件名。已有文件用来源路径，本轮生成的正文可用 [`draft_id` 复用](agent-harness.md#本轮正文复用)，一次只选一种来源。运行时完整读取文件，不需要模型分页读取再复制全文，也不需要打开 `file://` 或启动临时 HTTP 服务。
 
 例如：`render_media({"format":"html","path":"downloads/cijian-m3.html"})`。把文件路径或 `file-read-needed` 等非 HTML 文字填进 HTML 的 `content` 会明确报错，不再生成只有这串文字的图片。
 

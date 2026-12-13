@@ -66,6 +66,7 @@ type dianaRenderMediaTool struct {
 	settings SettingValues
 	owner    bool
 
+	deliveryResultChecker
 	*renderPreviewer
 }
 
@@ -80,8 +81,8 @@ func (t *dianaRenderMediaTool) Name() string { return dianaRenderMediaToolName }
 // 动画都按帧推进，从 0 秒录 duration 秒。
 func (t *dianaRenderMediaTool) Description() string {
 	return `把 HTML 或 SVG 渲染成图片、PDF、视频或 GIF 发到会话。` + renderPreviewDescription +
-		`已有文件直接传 path（与 content 二选一）。` +
-		`适用于图片/PDF/视频/GIF 成品、翻译或整理 PDF 后默认交付 PDF（除非要求纯文本），以及复杂图表可视化；普通回复默认文字，不得用效果图代替实际修改。源码用 send_file。` +
+		`已有文件直接传 path（与 content、draft_id 三选一）。` +
+		`适用于图片/PDF/视频/GIF 成品、翻译或整理 PDF 后默认交付 PDF（除非要求纯文本），以及复杂图表可视化；普通回复默认文字，不得用效果图代替实际修改。另要源码时把返回的 draft_id 传给 send_file。` +
 		`离线运行，资源须内联；svg 禁脚本。调用后一句话交代。`
 }
 
@@ -89,7 +90,7 @@ func (t *dianaRenderMediaTool) InputSchema() map[string]any {
 	properties := map[string]any{
 		"format":   map[string]any{"type": "string", "enum": []string{renderMediaFormatHTML, renderMediaFormatSVG}},
 		"content":  toolStringParam("完整 HTML 文档，或以 <svg> 开头的 SVG"),
-		"path":     toolStringParam("工作目录内 HTML/SVG 文件路径，与 content 二选一；群成员仅限本群保存的文件，不是 URL"),
+		"path":     toolStringParam("工作目录内 HTML/SVG 文件路径，与 content、draft_id 三选一；群成员仅限本群保存的文件，不是 URL"),
 		"output":   map[string]any{"type": "string", "enum": []string{renderMediaOutputImage, renderMediaOutputPDF, renderMediaOutputVideo, renderMediaOutputGIF}, "description": "image 为 PNG 整页截图，pdf 为矢量排版 PDF，video 为 MP4；默认 image"},
 		"filename": toolStringParam("output=pdf 时的附件文件名，默认 document.pdf"),
 		"duration": map[string]any{"type": "number", "description": "video/gif 时长（秒），默认 4"},
@@ -114,6 +115,7 @@ type dianaRenderMediaResult struct {
 	Frames   int     `json:"frames,omitempty"`
 	Duration float64 `json:"duration,omitempty"`
 	Bytes    int64   `json:"bytes,omitempty"`
+	DraftID  string  `json:"draft_id,omitempty"`
 	Review   string  `json:"review,omitempty"`
 }
 
@@ -132,6 +134,10 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 	}
 	if !t.settings.Bool(fileDeliverySettingRenderMedia, true) {
 		return t.fail(ctx, dianaRenderMediaResult{Message: "文件交付插件没有开启 HTML/动画渲染。"}, "")
+	}
+	input, err := agent.ResolveTextDraft(ctx, input, wantPreview(input))
+	if err != nil {
+		return "", err
 	}
 	spec, err := t.parse(input)
 	if err != nil {
@@ -165,6 +171,13 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 		return t.fail(ctx, result, "")
 	}
 
+	// 预览和直接交付都保留同一份源文，后续导出其他格式不必重写。
+	success := func() (string, error) {
+		result.DraftID = agent.SaveTextDraft(ctx, input)
+		t.record(ctx, result, "")
+		return marshalRenderMediaResult(result), nil
+	}
+
 	// 预览一律截静帧：视频、GIF、PDF 也先看第一屏画对没有。
 	if wantPreview(input) {
 		png, size, err := agent.CaptureHTMLStill(ctx, request, renderMediaStillAt)
@@ -175,8 +188,7 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 		result.OK = true
 		result.Width, result.Height = size.Width, size.Height
 		result.Review, result.Message = t.preview(ctx, t.runtime, t.event, png, configToolString(input, "expect"))
-		t.record(ctx, result, "")
-		return marshalRenderMediaResult(result), nil
+		return success()
 	}
 
 	if spec.output == renderMediaOutputPDF {
@@ -200,8 +212,7 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 		}
 		result.OK, result.Message = true, "PDF 已经发到会话里了。"
 		result.Bytes = int64(len(pdfBytes))
-		t.record(ctx, result, "")
-		return marshalRenderMediaResult(result), nil
+		return success()
 	}
 
 	if spec.output == renderMediaOutputImage {
@@ -216,8 +227,7 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 		}
 		result.OK, result.Message = true, "图片已经发到会话里了。"
 		result.Width, result.Height, result.Bytes = size.Width, size.Height, int64(len(png))
-		t.record(ctx, result, "")
-		return marshalRenderMediaResult(result), nil
+		return success()
 	}
 
 	outputDir, err := os.MkdirTemp("", renderMediaTempPrefix+"*")
@@ -258,8 +268,7 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 	result.Message = map[string]string{renderMediaOutputVideo: "视频已经发到会话里了。", renderMediaOutputGIF: "GIF 已经发到会话里了。"}[spec.output]
 	result.Width, result.Height, result.Bytes = size.Width, size.Height, info.Size()
 	result.Frames, result.Duration = spec.frames, spec.duration
-	t.record(ctx, result, "")
-	return marshalRenderMediaResult(result), nil
+	return success()
 }
 
 func (t *dianaRenderMediaTool) parse(input map[string]any) (renderMediaSpec, error) {

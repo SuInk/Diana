@@ -10,10 +10,11 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
-// renderPreviewMaxRounds 是带检查的预览轮数上限，到了就照实发出去。回放里检查每轮都
+// renderPreviewMaxRounds 是带检查的预览轮数上限。回放里检查每轮都
 // 能再挑出点毛病，不设上限会一直改下去。
 const renderPreviewMaxRounds = 2
 
@@ -43,40 +44,40 @@ func (p *renderPreviewer) ToolResultParts(string) []llm.ContentPart {
 
 // renderPreviewSchema 是两个渲染工具共用的预览参数。
 func renderPreviewSchema() map[string]any {
-	return map[string]any{
-		"preview": map[string]any{"type": "boolean", "description": "true 时只把渲染结果给你看并请视觉模型挑毛病，不发到会话"},
-		"expect":  toolStringParam("预览时写清这张图应该画成什么样（照用户的要求），会另请视觉模型对照着挑毛病"),
-	}
+	props := agent.TextDraftSchema(true)
+	props["preview"] = toolBoolParam("true 时仅内部预览，不发到会话。不超过 512 KiB 的内联正文成功预览后返回 draft_id")
+	props["expect"] = toolStringParam("按用户要求写明可从预览中核对的内容、关系和呈现效果")
+	return props
 }
 
 // renderPreviewDescription 放在渲染工具说明的最前面：按需目录只带说明的前 120 字。
-const renderPreviewDescription = `画 SVG 图可先传 preview=true 预览：只给你看，另请视觉模型挑毛病，改好再不带 preview 发出去。`
+const renderPreviewDescription = `复杂成品先用 preview=true 预览，仅自己可见。用返回的 draft_id 加 edits 局部修改并复查，改好再不带 preview 发出去。`
 
 // renderPreviewReviewQuestion 是预览时请视觉模型挑毛病的问题。模型看自己画的图会直接
 // 放行：11-20 回放画「狗熊骑自行车」，两次预览一张熊浮在车上只有一条腿、一张脚落在
 // 车轮下面，模型看完都说可以发了。换一个只管挑问题的检查者，逐项点名才改得动。
 func renderPreviewReviewQuestion(expect string) string {
-	lead := "逐条列出画面里画得不对的地方："
+	lead := "检查预览中影响使用或理解的问题："
 	if expect = strings.TrimSpace(expect); expect != "" {
-		lead = "这张图应当是：" + expect + "\n逐条列出画面里和这个要求不符、或者画得不对的地方："
+		lead = "成品应当是：" + expect + "\n对照要求检查预览，指出影响交付的问题："
 	}
-	return lead + "部件没连上或错位，该接触的没接触（比如脚没踩在踏板上、人没坐在座上、手没握住把手），比例失调，互相遮挡，缺了要求里的元素，文字写错。每条写清是哪个部件、错在哪。没有问题就只回答没有问题。"
+	return lead + "先核对关键内容、相互关系和整体效果，再检查错位、遮挡、截断及文字可读性。只报能从画面确认的偏差，按影响排序，写明位置、现状和预期。不臆测画面外的内容或功能。没有问题就只回答没有问题。"
 }
 
-// renderPreviewMessage 是预览结果里告诉模型下一步怎么做的话。结构错误要明说重写那部
-// 分，只挪原坐标改不动姿势；到了轮数上限就别再改，发出去并说清还差在哪，不能说画好了。
+// 预览建议不代替用户要求，检查预算耗尽也不能擅自发送未达标的版本。
 func renderPreviewMessage(review string, round int) string {
-	if review == "" {
-		return "预览图附在后面，没有发到会话。对照要求检查，有问题改了再预览；满意了不带 preview 再调一次发出去。"
-	}
-	if strings.TrimSpace(review) == "没有问题" {
-		return "预览图附在后面，没有发到会话。检查没挑出问题，不带 preview 再调一次发出去。"
+	const prefix = "预览未发送。有 draft_id 时用它代替 content，保留其他参数。"
+	const deliver = "满足要求且用户要交付时，不带 preview 和 edits 再调用发送。"
+	switch strings.TrimSpace(review) {
+	case "":
+		return prefix + "对照用户要求检查实际预览。" + deliver
+	case "没有问题":
+		return prefix + "检查未发现问题。" + deliver
 	}
 	if round >= renderPreviewMaxRounds {
-		return "预览图附在后面，没有发到会话。review 是另一个视觉模型挑出的问题。已经改过 " + strconv.Itoa(round) + " 轮，不要再预览：现在不带 preview 发出去，回复里照实说还有哪些地方没画好，不要说画好了。"
+		return prefix + "已检查 " + strconv.Itoa(round) + " 轮，不要再预览。核实剩余问题，照实说明限制。" + deliver
 	}
-	return "预览图附在后面，没有发到会话。review 是另一个视觉模型挑出的问题，逐条改掉再带 preview 和 expect 预览。" +
-		"姿势、位置、部件连接这类结构问题，先定好关键点的坐标（比如脚踏、车座、把手在哪），再按关键点重写画错的那几个部件，不要只把原坐标挪一点。确实没问题了不带 preview 发出去。"
+	return prefix + "对照原始要求核实 review，修正实际偏差后再用 preview=true 和 expect 复查。" + deliver
 }
 
 // preview 存下预览图并请视觉模型挑毛病，返回检查结果和给模型的话。没写 expect 时只挑
@@ -85,14 +86,16 @@ func (p *renderPreviewer) preview(ctx context.Context, runtime *Runtime, event M
 	image := llm.ContentPart{Type: llm.ContentPartImageURL, ImageURL: "data:image/png;base64," + base64.StdEncoding.EncodeToString(png), Detail: "high"}
 	p.mu.Lock()
 	p.parts = []llm.ContentPart{image}
-	p.mu.Unlock()
-	answer, err := runtime.askImages(ctx, event, []llm.ContentPart{image}, renderPreviewReviewQuestion(expect))
-	if err != nil {
-		return "", renderPreviewMessage("", 0)
+	if p.rounds >= renderPreviewMaxRounds {
+		p.mu.Unlock()
+		return "", "预览未发送。已用完自动检查次数，请自行核对预览，不要再预览。符合要求且需要交付时，有 draft_id 就用它代替 content，保留其他参数，不带 preview 和 edits 发送。"
 	}
-	p.mu.Lock()
 	p.rounds++
 	round := p.rounds
 	p.mu.Unlock()
+	answer, err := runtime.askImages(ctx, event, []llm.ContentPart{image}, renderPreviewReviewQuestion(expect))
+	if err != nil {
+		return "", renderPreviewMessage("", round)
+	}
 	return answer, renderPreviewMessage(answer, round)
 }

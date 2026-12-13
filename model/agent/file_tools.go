@@ -40,13 +40,14 @@ func (t *WriteFileTool) Name() string { return "write" }
 // 分区约定（tmp/outputs/keep 各自的保留期）在 runner 的规则段里；二进制会被代码拒绝并
 // 指向 files(action=save)，这里只留一句防止模型写一份文字描述冒充文件。
 func (t *WriteFileTool) Description() string {
-	return `在工作目录内写文本文件，整体覆盖，父目录自动创建。改其中一段用 edit。只能写文本，二进制用 files(action=save)。`
+	return `在工作目录内写文本文件，整体覆盖，父目录自动创建。保存本轮已有的正文用 draft_id，改已有文件的一段用 edit。只能写文本，二进制用 files(action=save)。`
 }
 
 func (t *WriteFileTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"path", "content"}, map[string]any{
-		"path":    toolStringParam("工作目录内相对路径；用户指定路径或修改项目文件时沿用目标位置；新产物默认放 " + WorkspaceTmpDir + "/、" + WorkspaceOutputsDir + "/ 或 " + WorkspaceKeepDir + "/"),
-		"content": toolStringParam("完整内容"),
+	return toolObjectSchema([]string{"path"}, map[string]any{
+		"path":     toolStringParam("工作目录内相对路径；用户指定路径或修改项目文件时沿用目标位置；新产物默认放 " + WorkspaceTmpDir + "/、" + WorkspaceOutputsDir + "/ 或 " + WorkspaceKeepDir + "/"),
+		"content":  toolStringParam("完整内容，与 draft_id 二选一"),
+		"draft_id": toolStringParam("保存本轮工具返回的正文版本，path 仍为写入目标"),
 	})
 }
 
@@ -60,13 +61,18 @@ func (t *WriteFileTool) Run(ctx context.Context, input map[string]any) (string, 
 	if IsBinaryFileExtension(rel) {
 		return "", fmt.Errorf("write 只能写文本，%s 是二进制格式（图片、音视频、PDF、压缩包之类），写进去只会是一份打不开的文件；要把聊天里的图片或文件、网址上的文件、MCP 产物存进工作目录，请用 files(action=save)", rel)
 	}
-	content, ok := input["content"]
-	if !ok {
-		return "", errors.New("content is required")
-	}
-	text, ok := content.(string)
-	if !ok {
-		return "", errors.New("content must be a string")
+	text, ok := input["content"].(string)
+	if input["draft_id"] != nil {
+		if input["content"] != nil || input["edits"] != nil {
+			return "", errors.New("保存草稿时只传 path 和 draft_id")
+		}
+		var err error
+		text, err = loadTextDraft(ctx, stringFromInput(input, "draft_id"))
+		if err != nil {
+			return "", err
+		}
+	} else if !ok {
+		return "", errors.New("content is required and must be a string, or use draft_id")
 	}
 	if limit := t.writeLimit(); len(text) > limit {
 		return "", fmt.Errorf("content is %d bytes, over the %d byte limit", len(text), limit)
@@ -148,16 +154,20 @@ func (t *EditFileTool) Description() string {
 
 func (t *EditFileTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"path", "edits"}, map[string]any{
-		"path": toolStringParam("相对路径"),
-		"edits": map[string]any{
-			"type":        "array",
-			"description": "替换列表",
-			"items": toolObjectSchema([]string{"old_text", "new_text"}, map[string]any{
-				"old_text": toolStringParam("原文片段，须唯一命中"),
-				"new_text": toolStringParam("新内容，留空即删除"),
-			}),
-		},
+		"path":  toolStringParam("相对路径"),
+		"edits": textEditsSchema(),
 	})
+}
+
+func textEditsSchema() map[string]any {
+	return map[string]any{
+		"type":        "array",
+		"description": "替换列表",
+		"items": toolObjectSchema([]string{"old_text", "new_text"}, map[string]any{
+			"old_text": toolStringParam("原文片段，须唯一命中"),
+			"new_text": toolStringParam("新内容，空字符串即删除"),
+		}),
+	}
 }
 
 type fileEdit struct {
@@ -205,36 +215,10 @@ func (t *EditFileTool) Run(ctx context.Context, input map[string]any) (string, e
 	}
 	original := string(raw)
 
-	// 全部按原文件定位。依次生效会让第二个替换命中第一个替换刚写进去的内容，
-	// 那种改动从调用方的输入上完全看不出来。
-	for i := range edits {
-		count := strings.Count(original, edits[i].oldText)
-		switch count {
-		case 1:
-			edits[i].start = strings.Index(original, edits[i].oldText)
-			edits[i].end = edits[i].start + len(edits[i].oldText)
-		case 0:
-			return "", fmt.Errorf("edit %d: old_text 在 %s 里找不到", i+1, rel)
-		default:
-			return "", fmt.Errorf("edit %d: old_text 在 %s 里命中 %d 处，必须唯一；请带上更多上下文", i+1, rel, count)
-		}
+	updated, err := applyTextEdits(original, rel, edits)
+	if err != nil {
+		return "", err
 	}
-	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
-	for i := 1; i < len(edits); i++ {
-		if edits[i].start < edits[i-1].end {
-			return "", errors.New("edits 互相重叠，请合并成一个替换")
-		}
-	}
-
-	var builder strings.Builder
-	cursor := 0
-	for _, edit := range edits {
-		builder.WriteString(original[cursor:edit.start])
-		builder.WriteString(edit.newText)
-		cursor = edit.end
-	}
-	builder.WriteString(original[cursor:])
-	updated := builder.String()
 
 	if limit := t.writeLimit(); len(updated) > limit {
 		return "", fmt.Errorf("结果是 %d 字节，超过 %d 字节上限", len(updated), limit)
@@ -264,6 +248,39 @@ func (t *EditFileTool) Run(ctx context.Context, input map[string]any) (string, e
 		"bytes_before":       len(original),
 		"bytes_after":        len(updated),
 	})
+}
+
+func applyTextEdits(original, rel string, edits []fileEdit) (string, error) {
+	// 全部按原文定位。依次生效会让第二个替换命中第一个替换刚写进去的内容，
+	// 那种改动从调用方的输入上完全看不出来。
+	for i := range edits {
+		old := edits[i].oldText
+		start := strings.Index(original, old)
+		if start < 0 {
+			return "", fmt.Errorf("edit %d: old_text 在 %s 里找不到", i+1, rel)
+		}
+		// 从下一字节开始找，避免把「aaa」中的「aa」当作唯一命中。
+		if strings.Contains(original[start+1:], old) {
+			return "", fmt.Errorf("edit %d: old_text 在 %s 里至少命中 2 处，必须唯一；请带上更多上下文", i+1, rel)
+		}
+		edits[i].start, edits[i].end = start, start+len(old)
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	for i := 1; i < len(edits); i++ {
+		if edits[i].start < edits[i-1].end {
+			return "", errors.New("edits 互相重叠，请合并成一个替换")
+		}
+	}
+
+	var builder strings.Builder
+	cursor := 0
+	for _, edit := range edits {
+		builder.WriteString(original[cursor:edit.start])
+		builder.WriteString(edit.newText)
+		cursor = edit.end
+	}
+	builder.WriteString(original[cursor:])
+	return builder.String(), nil
 }
 
 func (t *EditFileTool) writeLimit() int {
@@ -296,11 +313,15 @@ func parseFileEdits(raw any) ([]fileEdit, error) {
 		if !ok {
 			return nil, fmt.Errorf("edit %d: 必须是对象", i+1)
 		}
-		oldText := stringFromInput(entry, "old_text")
+		oldText := rawStringFromInput(entry, "old_text")
 		if oldText == "" {
 			return nil, fmt.Errorf("edit %d: old_text 不能为空", i+1)
 		}
-		edits = append(edits, fileEdit{oldText: oldText, newText: stringFromInput(entry, "new_text")})
+		newText, ok := entry["new_text"].(string)
+		if !ok {
+			return nil, fmt.Errorf("edit %d: new_text 必须是字符串，删除请传空字符串", i+1)
+		}
+		edits = append(edits, fileEdit{oldText: oldText, newText: newText})
 	}
 	return edits, nil
 }

@@ -34,6 +34,7 @@ type dianaRenderTool struct {
 	runtime *Runtime
 	event   MessageEvent
 
+	deliveryResultChecker
 	*renderPreviewer
 }
 
@@ -47,14 +48,14 @@ func (t *dianaRenderTool) Name() string { return dianaRenderToolName }
 // 一两句话的内容别用它。
 func (t *dianaRenderTool) Description() string {
 	return `把表格、流程图、结构图或 SVG 渲染成一张图片发到当前会话。` + renderPreviewDescription +
-		`渲染有权使用的工作目录文件时直接传 path，与 content 二选一，不必读取后复制全文。` +
+		`渲染有权使用的工作目录文件时直接传 path，与 content、draft_id 三选一，不必读取后复制全文。` +
 		`适用于用户要求图片、图表、棋盘等画面，以及多列复杂表格、流程图、结构图、公式推导等纯文本难以看清的复杂内容；简单问答和简短列表默认文字，不为普通文字美化排版出图，也不拿效果图冒充改了界面或代码。五子棋盘用 svg。` +
 		`图由运行时发送，调用后一句话交代，不复述图里的内容。`
 }
 
 func (t *dianaRenderTool) InputSchema() map[string]any {
 	properties := map[string]any{
-		"path": toolStringParam("工作目录内 Markdown、Mermaid 或 SVG 文件路径，与 content 二选一；群成员仅限本群保存的文件"),
+		"path": toolStringParam("工作目录内 Markdown、Mermaid 或 SVG 文件路径，与 content、draft_id 三选一；群成员仅限本群保存的文件"),
 		"format": map[string]any{
 			"type": "string",
 			"enum": []string{renderFormatMarkdown, renderFormatMermaid, renderFormatSVG},
@@ -78,10 +79,15 @@ type dianaRenderResult struct {
 	OK      bool   `json:"ok"`
 	Message string `json:"message"`
 	Format  string `json:"format,omitempty"`
+	DraftID string `json:"draft_id,omitempty"`
 	Review  string `json:"review,omitempty"`
 }
 
 func (t *dianaRenderTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	input, err := agent.ResolveTextDraft(ctx, input, wantPreview(input))
+	if err != nil {
+		return "", err
+	}
 	format := strings.ToLower(strings.TrimSpace(configToolString(input, "format")))
 	title := configToolString(input, "title")
 
@@ -128,16 +134,17 @@ func (t *dianaRenderTool) Run(ctx context.Context, input map[string]any) (string
 		return t.fail(ctx, format, "渲染失败："+firstLineOf(err.Error()), err.Error())
 	}
 
+	png := trimRenderScreenshot(shot, renderTrimPadding(format, title))
+	result := dianaRenderResult{OK: true, Format: format}
 	if wantPreview(input) {
-		result := dianaRenderResult{OK: true, Format: format}
-		result.Review, result.Message = t.preview(ctx, t.runtime, t.event, trimRenderScreenshot(shot, renderTrimPadding(format, title)), configToolString(input, "expect"))
-		t.record(ctx, result, "")
-		return marshalRenderResult(result), nil
+		result.Review, result.Message = t.preview(ctx, t.runtime, t.event, png, configToolString(input, "expect"))
+	} else {
+		if err := t.runtime.sendPNGImage(ctx, t.event, png); err != nil {
+			return "", fmt.Errorf("发送图片失败：%w", err)
+		}
+		result.Message = "图片已经发到会话里了。"
 	}
-	if err := t.runtime.sendPNGImage(ctx, t.event, trimRenderScreenshot(shot, renderTrimPadding(format, title))); err != nil {
-		return "", fmt.Errorf("发送图片失败：%w", err)
-	}
-	result := dianaRenderResult{OK: true, Message: "图片已经发到会话里了。", Format: format}
+	result.DraftID = agent.SaveTextDraft(ctx, input)
 	t.record(ctx, result, "")
 	return marshalRenderResult(result), nil
 }
