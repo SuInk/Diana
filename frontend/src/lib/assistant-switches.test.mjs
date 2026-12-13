@@ -94,3 +94,65 @@ test("bot settings checkboxes have a visible switch track", () => {
   visit(descriptor.template.ast);
   assert.ok(checked > 0, "no bot settings switches were checked");
 });
+
+test("privacy proxy switches inherit legacy off and nest four personal info sub-switches", () => {
+  const source = readFileSync(new URL("../views/AssistantView.vue", import.meta.url), "utf8");
+  const secretDefault = source.match(/const secretMaskingEnabled = (config\.llm_secret_masking_enabled \?\? true);/);
+  const personalDefault = source.match(/const personalInfoMaskingEnabled = (config\.llm_personal_info_masking_enabled \?\? secretMaskingEnabled);/);
+  assert.ok(secretDefault && personalDefault, "AssistantView.vue must derive legacy fallback for personal info masking");
+  const resolveDefaults = new Function(
+    "config",
+    `const secretMaskingEnabled = ${secretDefault[1]};
+     const personalInfoMaskingEnabled = ${personalDefault[1]};
+     return {
+       llm_secret_masking_enabled: secretMaskingEnabled,
+       llm_personal_info_masking_enabled: personalInfoMaskingEnabled,
+       llm_id_card_masking_enabled: config.llm_id_card_masking_enabled ?? true,
+       llm_bank_card_masking_enabled: config.llm_bank_card_masking_enabled ?? true,
+       llm_phone_masking_enabled: config.llm_phone_masking_enabled ?? true,
+       llm_email_masking_enabled: config.llm_email_masking_enabled ?? true
+     };`
+  );
+  assert.deepEqual(resolveDefaults({}), {
+    llm_secret_masking_enabled: true,
+    llm_personal_info_masking_enabled: true,
+    llm_id_card_masking_enabled: true,
+    llm_bank_card_masking_enabled: true,
+    llm_phone_masking_enabled: true,
+    llm_email_masking_enabled: true
+  });
+  assert.equal(resolveDefaults({ llm_secret_masking_enabled: false }).llm_personal_info_masking_enabled, false);
+  assert.equal(resolveDefaults({ llm_secret_masking_enabled: false, llm_personal_info_masking_enabled: true }).llm_personal_info_masking_enabled, true);
+  assert.equal(resolveDefaults({ llm_phone_masking_enabled: false }).llm_phone_masking_enabled, false);
+
+  const { descriptor } = parse(source);
+  const directive = (node, name) => node.props?.find(prop => prop.type === NodeTypes.DIRECTIVE && prop.name === name);
+  const privacyModels = [
+    "form.llm_secret_masking_enabled",
+    "form.llm_personal_info_masking_enabled",
+    "form.llm_id_card_masking_enabled",
+    "form.llm_bank_card_masking_enabled",
+    "form.llm_phone_masking_enabled",
+    "form.llm_email_masking_enabled"
+  ];
+  const found = new Map();
+  function visit(node, parents = []) {
+    const model = directive(node, "model")?.exp?.content;
+    if (node.type === NodeTypes.ELEMENT && model && privacyModels.includes(model)) {
+      found.set(model, { node, parents });
+    }
+    for (const child of node.children ?? []) visit(child, [...parents, node]);
+  }
+  visit(descriptor.template.ast);
+  assert.equal(found.size, privacyModels.length);
+  for (const model of privacyModels) {
+    const { node, parents } = found.get(model);
+    const card = parents.findLast(parent => parent.props?.some(prop => prop.name === "class" && prop.value?.content.split(/\s+/).includes("card")));
+    assert.ok(card?.loc.source.includes("<h2>隐私代理</h2>"), `${model} must stay inside the 隐私代理 card`);
+    if (model !== "form.llm_secret_masking_enabled" && model !== "form.llm_personal_info_masking_enabled") {
+      const disabled = directive(node, "bind");
+      assert.equal(disabled?.arg?.content, "disabled", `${model} should bind :disabled`);
+      assert.equal(disabled?.exp?.content, "!form.llm_personal_info_masking_enabled");
+    }
+  }
+});

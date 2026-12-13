@@ -245,7 +245,15 @@ export interface BotProfileConfig extends SendRetrySettings {
   llm_identity_masking_enabled?: boolean;
   /** 隐私代理开着时，正文里直接写的本群成员账号也换成别名；不设等同开启。 */
   llm_identity_body_account_mapping_enabled?: boolean;
+  /** 密钥和凭据隐私代理：发给模型前把密钥、令牌、私钥和密码换成占位符；不设等同开启。 */
   llm_secret_masking_enabled?: boolean;
+  /** 个人号码和邮箱隐私代理总开关：未设时继承 llm_secret_masking_enabled（全空等同开启）。 */
+  llm_personal_info_masking_enabled?: boolean;
+  /** 个人号码与邮箱代理开着时，分别控制身份证号、银行卡号、手机号、邮箱；不设等同开启。 */
+  llm_id_card_masking_enabled?: boolean;
+  llm_bank_card_masking_enabled?: boolean;
+  llm_phone_masking_enabled?: boolean;
+  llm_email_masking_enabled?: boolean;
   disabled_groups?: string[];
   /** 新加入的群默认工不工作；逐群开关在群管理里，一个群一份。 */
   group_admission?: GroupAdmission;

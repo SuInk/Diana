@@ -311,3 +311,245 @@ func TestPrivacyPromptsAppendToLastLeadingSystemKeepingPersonaFirst(t *testing.T
 		t.Fatalf("privacy prompts missing from trailing leading system message: %q", req.Messages[1].Content)
 	}
 }
+
+func TestSecretPrivacyPolicySplitsSecretsAndPersonalInfoSwitches(t *testing.T) {
+	sample := strings.Join([]string{
+		"密钥 " + testSecretKey,
+		"数据库密码是 Hunter2pass",
+		"身份证 " + testIDCard,
+		"银行卡 6222 0210 0000 0005",
+		"手机 " + testPhone,
+		"邮箱 alice.w@mail.test.cn",
+	}, "\n")
+
+	t.Run("only secrets enabled", func(t *testing.T) {
+		cfg := BotConfig{
+			LLMSecretMaskingEnabled:       boolPointer(true),
+			LLMPersonalInfoMaskingEnabled: boolPointer(false),
+		}
+		inner := &recordingSecretProvider{reply: func(request string) *llm.GenerateResponse {
+			return &llm.GenerateResponse{Text: "ok"}
+		}}
+		runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+			return inner, nil
+		})
+		wrapped := runtime.wrapLLMProviderForContext(context.Background(), inner)
+		if _, err := wrapped.Generate(context.Background(), llm.GenerateRequest{Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是助手"},
+			{Role: llm.RoleUser, Content: sample},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		sent := inner.requests[0]
+		sys := sent.Messages[0].Content
+		if !strings.Contains(sys, "密钥和凭据已换成") || strings.Contains(sys, "个人信息") {
+			t.Fatalf("unexpected compact notice for secrets-only mode: %q", sys)
+		}
+		fullScope := newSecretPrivacyScopeWithPolicy("test-salt", nil, llmSecretPrivacyPolicy(cfg))
+		fullProtected := fullScope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是助手"},
+			{Role: llm.RoleUser, Content: sample},
+		}})
+		fullSys := fullProtected.Messages[0].Content
+		if !strings.Contains(fullSys, "密钥、令牌、密码") || strings.Contains(fullSys, "手机号") || strings.Contains(fullSys, "邮箱") {
+			t.Fatalf("unexpected full system notice for secrets-only mode: %q", fullSys)
+		}
+		if !strings.Contains(fullSys, "密钥只会显示成掩码") {
+			t.Fatalf("secrets-only contract should still keep mask warning: %q", fullSys)
+		}
+		userMsg := sent.Messages[1].Content
+		if strings.Contains(userMsg, testSecretKey) || strings.Contains(userMsg, "Hunter2pass") {
+			t.Fatalf("secrets should be masked: %q", userMsg)
+		}
+		for _, kept := range []string{testIDCard, "6222 0210 0000 0005", testPhone, "alice.w@mail.test.cn"} {
+			if !strings.Contains(userMsg, kept) {
+				t.Fatalf("personal info %q should remain plain when personal toggle is off:\n%s", kept, userMsg)
+			}
+		}
+	})
+
+	t.Run("only personal info enabled", func(t *testing.T) {
+		cfg := BotConfig{
+			LLMSecretMaskingEnabled:       boolPointer(false),
+			LLMPersonalInfoMaskingEnabled: boolPointer(true),
+		}
+		registry := &secretContextRegistry{}
+		policy := llmSecretPrivacyPolicy(cfg)
+		scope := newSecretPrivacyScopeWithPolicy("test-salt", registry, policy)
+		protected := scope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是助手"},
+			{Role: llm.RoleUser, Content: sample},
+		}})
+		sys := protected.Messages[0].Content
+		if strings.Contains(sys, "密钥、令牌、密码") || strings.Contains(sys, "密钥只会显示成掩码") {
+			t.Fatalf("personal-only notice should not mention secret masking: %q", sys)
+		}
+		if !strings.Contains(sys, "身份证号、银行卡号、手机号和邮箱") {
+			t.Fatalf("personal-only notice missing expected categories: %q", sys)
+		}
+		userMsg := protected.Messages[1].Content
+		if !strings.Contains(userMsg, testSecretKey) || !strings.Contains(userMsg, "Hunter2pass") {
+			t.Fatalf("secrets should stay plain when secret toggle is off:\n%s", userMsg)
+		}
+		if len(registry.snapshot()) != 0 {
+			t.Fatalf("secret context registry must stay empty when secret toggle is off: %#v", registry.snapshot())
+		}
+		for _, masked := range []string{testIDCard, "6222 0210 0000 0005", testPhone, "alice.w@mail.test.cn"} {
+			if strings.Contains(userMsg, masked) {
+				t.Fatalf("personal info %q should be masked:\n%s", masked, userMsg)
+			}
+		}
+	})
+
+	t.Run("granular personal info toggles", func(t *testing.T) {
+		cases := []struct {
+			name    string
+			mutate  func(*BotConfig)
+			kept    string
+			masked  []string
+			kindTag string
+		}{
+			{
+				name:   "disable id_card only",
+				mutate: func(c *BotConfig) { c.LLMIDCardMaskingEnabled = boolPointer(false) },
+				kept:   testIDCard,
+				masked: []string{"6222 0210 0000 0005", testPhone, "alice.w@mail.test.cn"},
+			},
+			{
+				name:   "disable bank_card only",
+				mutate: func(c *BotConfig) { c.LLMBankCardMaskingEnabled = boolPointer(false) },
+				kept:   "6222 0210 0000 0005",
+				masked: []string{testIDCard, testPhone, "alice.w@mail.test.cn"},
+			},
+			{
+				name:   "disable phone only",
+				mutate: func(c *BotConfig) { c.LLMPhoneMaskingEnabled = boolPointer(false) },
+				kept:   testPhone,
+				masked: []string{testIDCard, "6222 0210 0000 0005", "alice.w@mail.test.cn"},
+			},
+			{
+				name:   "disable email only",
+				mutate: func(c *BotConfig) { c.LLMEmailMaskingEnabled = boolPointer(false) },
+				kept:   "alice.w@mail.test.cn",
+				masked: []string{testIDCard, "6222 0210 0000 0005", testPhone},
+			},
+		}
+		for _, tc := range cases {
+			t.Run(tc.name, func(t *testing.T) {
+				cfg := BotConfig{
+					LLMSecretMaskingEnabled:       boolPointer(false),
+					LLMPersonalInfoMaskingEnabled: boolPointer(true),
+				}
+				tc.mutate(&cfg)
+				out := newSecretPrivacyScopeWithPolicy("test-salt", nil, llmSecretPrivacyPolicy(cfg)).protectText(sample)
+				if !strings.Contains(out, tc.kept) {
+					t.Fatalf("expected %q to stay plain, got:\n%s", tc.kept, out)
+				}
+				for _, item := range tc.masked {
+					if strings.Contains(out, item) {
+						t.Fatalf("expected %q to be masked, got:\n%s", item, out)
+					}
+				}
+			})
+		}
+	})
+
+	t.Run("all sub-toggles off skips privacy proxy", func(t *testing.T) {
+		cfg := BotConfig{
+			LLMIdentityMaskingEnabled:     boolPointer(false),
+			LLMSecretMaskingEnabled:       boolPointer(false),
+			LLMPersonalInfoMaskingEnabled: boolPointer(true),
+			LLMIDCardMaskingEnabled:       boolPointer(false),
+			LLMBankCardMaskingEnabled:     boolPointer(false),
+			LLMPhoneMaskingEnabled:        boolPointer(false),
+			LLMEmailMaskingEnabled:        boolPointer(false),
+		}
+		inner := &recordingSecretProvider{reply: func(request string) *llm.GenerateResponse {
+			return &llm.GenerateResponse{Text: "done"}
+		}}
+		runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+		wrapped := runtime.wrapLLMProviderForContext(context.Background(), inner)
+		if _, err := wrapped.Generate(context.Background(), llm.GenerateRequest{Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "你是助手"},
+			{Role: llm.RoleUser, Content: sample},
+		}}); err != nil {
+			t.Fatal(err)
+		}
+		sent := inner.requests[0]
+		if strings.Contains(sent.Messages[0].Content, "隐私代理") {
+			t.Fatalf("privacy prompt should not be injected when all switches are effectively off: %q", sent.Messages[0].Content)
+		}
+		if sent.Messages[1].Content != sample {
+			t.Fatalf("message should pass through untouched when all switches are effectively off")
+		}
+		inMap, outStr := runtime.maskSecretsForTrace(context.Background(), map[string]any{"body": sample}, sample)
+		if inMap["body"] != sample || outStr != sample {
+			t.Fatalf("trace masking should pass through when all switches are effectively off")
+		}
+	})
+}
+
+func TestSecretPrivacyTraceRespectsPolicyAndConfigCompatibility(t *testing.T) {
+	// 1. maskSecretsForTrace 仅保留启用项脱敏
+	runtime := NewRuntime(
+		BotConfig{
+			LLMSecretMaskingEnabled:       boolPointer(false),
+			LLMPersonalInfoMaskingEnabled: boolPointer(true),
+			LLMEmailMaskingEnabled:        boolPointer(false),
+		},
+		nilChannel{}, NewPluginManager(), nil, nil, nil, nil,
+	)
+	traceIn, traceOut := runtime.maskSecretsForTrace(
+		context.Background(),
+		map[string]any{"key": testSecretKey, "phone": testPhone, "email": "alice.w@mail.test.cn"},
+		testSecretKey+" "+testPhone+" alice.w@mail.test.cn",
+	)
+	if traceIn["key"] != testSecretKey || traceIn["email"] != "alice.w@mail.test.cn" {
+		t.Fatalf("disabled categories should remain plain in trace: %#v", traceIn)
+	}
+	if traceIn["phone"] == testPhone || strings.Contains(traceOut, testPhone) {
+		t.Fatalf("enabled phone category should be masked in trace: %#v / %q", traceIn, traceOut)
+	}
+
+	// 2. 旧配置兼容：llm_secret_masking_enabled=false 且未设新键时，个人信息总开关跟随为 false
+	legacyOff := BotConfig{LLMSecretMaskingEnabled: boolPointer(false)}.WithDefaults()
+	if boolValue(legacyOff.LLMPersonalInfoMaskingEnabled, true) {
+		t.Fatalf("legacy disabled secret masking should default personal info masking to false")
+	}
+	snapLegacy := dianaBotConfigFromConfig(legacyOff)
+	if snapLegacy.LLMSecretMaskingEnabled || snapLegacy.LLMPersonalInfoMaskingEnabled ||
+		snapLegacy.LLMIDCardMaskingEnabled || snapLegacy.LLMBankCardMaskingEnabled ||
+		snapLegacy.LLMPhoneMaskingEnabled || snapLegacy.LLMEmailMaskingEnabled {
+		t.Fatalf("snapshot should reflect disabled personal info sub-fields when master is off: %+v", snapLegacy)
+	}
+
+	// 3. 显式打开个人信息并关闭部分子项，经 Payload 往返不丢失
+	payload := ConfigPayload{
+		LLMSecretMaskingEnabled:       boolPointer(false),
+		LLMPersonalInfoMaskingEnabled: boolPointer(true),
+		LLMIDCardMaskingEnabled:       boolPointer(true),
+		LLMBankCardMaskingEnabled:     boolPointer(false),
+		LLMPhoneMaskingEnabled:        boolPointer(true),
+		LLMEmailMaskingEnabled:        boolPointer(false),
+	}
+	cfg := ConfigFromPayload(payload, BotConfig{})
+	roundTrip := PayloadFromConfig(cfg)
+	if roundTrip.LLMSecretMaskingEnabled == nil || *roundTrip.LLMSecretMaskingEnabled {
+		t.Fatalf("LLMSecretMaskingEnabled explicit false lost: %#v", roundTrip.LLMSecretMaskingEnabled)
+	}
+	if roundTrip.LLMPersonalInfoMaskingEnabled == nil || !*roundTrip.LLMPersonalInfoMaskingEnabled {
+		t.Fatalf("LLMPersonalInfoMaskingEnabled explicit true lost: %#v", roundTrip.LLMPersonalInfoMaskingEnabled)
+	}
+	if roundTrip.LLMBankCardMaskingEnabled == nil || *roundTrip.LLMBankCardMaskingEnabled {
+		t.Fatalf("LLMBankCardMaskingEnabled explicit false lost: %#v", roundTrip.LLMBankCardMaskingEnabled)
+	}
+	if roundTrip.LLMEmailMaskingEnabled == nil || *roundTrip.LLMEmailMaskingEnabled {
+		t.Fatalf("LLMEmailMaskingEnabled explicit false lost: %#v", roundTrip.LLMEmailMaskingEnabled)
+	}
+	snap := dianaBotConfigFromConfig(cfg)
+	if snap.LLMSecretMaskingEnabled || !snap.LLMPersonalInfoMaskingEnabled ||
+		!snap.LLMIDCardMaskingEnabled || snap.LLMBankCardMaskingEnabled ||
+		!snap.LLMPhoneMaskingEnabled || snap.LLMEmailMaskingEnabled {
+		t.Fatalf("unexpected snapshot state: %+v", snap)
+	}
+}

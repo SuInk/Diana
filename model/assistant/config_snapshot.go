@@ -101,29 +101,34 @@ type dianaBotConfigSnapshot struct {
 	ProactiveReplyRouterPromptChars int                  `json:"proactive_reply_router_prompt_chars,omitempty"`
 	ProactiveReplyPromptChars       int                  `json:"proactive_reply_prompt_chars,omitempty"`
 	// CustomizedPrompts 列出在界面上改过的内置提示词键，正文不外露。
-	CustomizedPrompts            []string        `json:"customized_prompts,omitempty"`
-	MaxInputChars                int             `json:"max_input_chars"`
-	MaxReplyChars                int             `json:"max_reply_chars"`
-	DirectReplyChunkSize         int             `json:"direct_reply_chunk_size"`
-	ForwardReplyEnabled          bool            `json:"forward_reply_enabled"`
-	ForwardReplyThreshold        int             `json:"forward_reply_threshold"`
-	RecallReplyMode              RecallReplyMode `json:"recall_reply_mode"`
-	RecallReplyAutoDeleteEnabled bool            `json:"recall_reply_auto_delete_enabled"`
-	RecallReplyTTLSeconds        int             `json:"recall_reply_auto_delete_delay_seconds"`
-	MemberCommandsEnabled        bool            `json:"member_commands_enabled"`
-	OwnerLLMConfigEnabled        bool            `json:"owner_llm_config_enabled"`
-	LLMIdentityMaskingEnabled    bool            `json:"llm_identity_masking_enabled"`
-	LLMIdentityBodyAccounts      bool            `json:"llm_identity_body_account_mapping_enabled"`
-	LLMSecretMaskingEnabled      bool            `json:"llm_secret_masking_enabled"`
-	ContextSummaryThreshold      int             `json:"context_summary_threshold"`
-	CrossGroupMemoryEnabled      bool            `json:"cross_group_memory_enabled"`
-	CrossPlatformMemoryEnabled   bool            `json:"cross_platform_memory_enabled"`
-	WorldBookEnabled             bool            `json:"world_book_enabled"`
-	OwnSpaceEnabled              bool            `json:"own_space_enabled"`
-	MoodEnabled                  bool            `json:"mood_enabled"`
-	PokeReplyEnabled             bool            `json:"poke_reply_enabled"`
-	DictSegmentEnabled           bool            `json:"dict_segment_enabled"`
-	SemanticSearchEnabled        bool            `json:"semantic_search_enabled"`
+	CustomizedPrompts             []string        `json:"customized_prompts,omitempty"`
+	MaxInputChars                 int             `json:"max_input_chars"`
+	MaxReplyChars                 int             `json:"max_reply_chars"`
+	DirectReplyChunkSize          int             `json:"direct_reply_chunk_size"`
+	ForwardReplyEnabled           bool            `json:"forward_reply_enabled"`
+	ForwardReplyThreshold         int             `json:"forward_reply_threshold"`
+	RecallReplyMode               RecallReplyMode `json:"recall_reply_mode"`
+	RecallReplyAutoDeleteEnabled  bool            `json:"recall_reply_auto_delete_enabled"`
+	RecallReplyTTLSeconds         int             `json:"recall_reply_auto_delete_delay_seconds"`
+	MemberCommandsEnabled         bool            `json:"member_commands_enabled"`
+	OwnerLLMConfigEnabled         bool            `json:"owner_llm_config_enabled"`
+	LLMIdentityMaskingEnabled     bool            `json:"llm_identity_masking_enabled"`
+	LLMIdentityBodyAccounts       bool            `json:"llm_identity_body_account_mapping_enabled"`
+	LLMSecretMaskingEnabled       bool            `json:"llm_secret_masking_enabled"`
+	LLMPersonalInfoMaskingEnabled bool            `json:"llm_personal_info_masking_enabled"`
+	LLMIDCardMaskingEnabled       bool            `json:"llm_id_card_masking_enabled"`
+	LLMBankCardMaskingEnabled     bool            `json:"llm_bank_card_masking_enabled"`
+	LLMPhoneMaskingEnabled        bool            `json:"llm_phone_masking_enabled"`
+	LLMEmailMaskingEnabled        bool            `json:"llm_email_masking_enabled"`
+	ContextSummaryThreshold       int             `json:"context_summary_threshold"`
+	CrossGroupMemoryEnabled       bool            `json:"cross_group_memory_enabled"`
+	CrossPlatformMemoryEnabled    bool            `json:"cross_platform_memory_enabled"`
+	WorldBookEnabled              bool            `json:"world_book_enabled"`
+	OwnSpaceEnabled               bool            `json:"own_space_enabled"`
+	MoodEnabled                   bool            `json:"mood_enabled"`
+	PokeReplyEnabled              bool            `json:"poke_reply_enabled"`
+	DictSegmentEnabled            bool            `json:"dict_segment_enabled"`
+	SemanticSearchEnabled         bool            `json:"semantic_search_enabled"`
 	// ProactiveReplyThreshold 只用于主动回复生成后的发送前审核，不决定接不接话。
 	ProactiveReplyThreshold float64             `json:"proactive_reply_quality_threshold"`
 	RandomRepeat            *RandomRepeatConfig `json:"random_repeat"`
@@ -269,6 +274,7 @@ func dianaRuntimeFromStatus(status RuntimeStatus) dianaRuntimeSnapshot {
 }
 
 func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
+	secretPolicy := llmSecretPrivacyPolicy(cfg)
 	return dianaBotConfigSnapshot{
 		ID:                              cfg.ID,
 		Name:                            cfg.Name,
@@ -350,7 +356,12 @@ func dianaBotConfigFromConfig(cfg BotConfig) dianaBotConfigSnapshot {
 		OwnerLLMConfigEnabled:           boolValue(cfg.OwnerLLMConfigEnabled, true),
 		LLMIdentityMaskingEnabled:       llmIdentityMaskingEnabled(cfg),
 		LLMIdentityBodyAccounts:         llmIdentityBodyAccountMappingEnabled(cfg),
-		LLMSecretMaskingEnabled:         llmSecretMaskingEnabled(cfg),
+		LLMSecretMaskingEnabled:         secretPolicy.secrets,
+		LLMPersonalInfoMaskingEnabled:   secretPolicy.anyPersonal(),
+		LLMIDCardMaskingEnabled:         secretPolicy.idCard,
+		LLMBankCardMaskingEnabled:       secretPolicy.bankCard,
+		LLMPhoneMaskingEnabled:          secretPolicy.phone,
+		LLMEmailMaskingEnabled:          secretPolicy.email,
 		ContextSummaryThreshold:         cfg.ContextSummaryThreshold,
 		CrossGroupMemoryEnabled:         boolValue(cfg.CrossGroupMemoryEnabled, false),
 		CrossPlatformMemoryEnabled:      boolValue(cfg.CrossPlatformMemoryEnabled, false),
