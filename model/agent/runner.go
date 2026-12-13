@@ -305,6 +305,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// 无资料的草稿和查到资料后的答复各最多核对一次。
 	detailReviewed := false
 	needsEvidence := false
+	requestSearch := false
 	lastToolSignature := ""
 	imageTaskQueued := false
 	nativeProtocol := false
@@ -430,13 +431,21 @@ run:
 			taken := req.Interjections.Take()
 			if len(taken) > 0 {
 				needsEvidence = false
+				requestSearch = false
 			}
 			messages = append(messages, taken...)
 		}
 		definitions := r.turnDefinitions(imageTaskQueued)
 		markLoopCacheBreakpoint(messages, stableCacheIndex)
 		modelStartedAt := time.Now()
-		planningRequest, prepareErr := hooks.prepare(planningCtx, llm.GenerateRequest{Messages: withToolResultReminder(messages, r.toolResultReminder(steps), req.Directed), Tools: definitions})
+		plan := llm.GenerateRequest{Messages: withToolResultReminder(messages, r.toolResultReminder(steps), req.Directed), Tools: definitions}
+		lookupOnly := requestSearch
+		requestSearch = false
+		if lookupOnly && !r.prepareLookup(&plan, messages) {
+			cancel()
+			return finish(unverifiedReply, "plain_text")
+		}
+		planningRequest, prepareErr := hooks.prepare(planningCtx, plan)
 		if prepareErr != nil {
 			cancel()
 			return fail(prepareErr)
@@ -495,6 +504,9 @@ run:
 			interjectionRedos++
 			continue
 		}
+		if lookupOnly && !r.isWebLookup(resp.ToolCalls) {
+			return finish(unverifiedReply, "plain_text")
+		}
 		var action llmAction
 		nativeToolCall := len(resp.ToolCalls) > 0
 		var nativeCall llm.ToolCall
@@ -549,7 +561,7 @@ run:
 		// 不把静默、工具中途消息或空正文送审。
 		if r.cfg.ResearchDetailReview && !detailReviewed && action.Action == "final" &&
 			!action.Silent && action.Content != "" && (needsEvidence || len(steps) > 0 || (plainReply && req.Directed)) {
-			var unsupported, clarification string
+			var verdict detailReview
 			sources := researchSteps(steps)
 			if needsEvidence && len(sources) == 0 {
 				return finish(unverifiedReply, "plain_text")
@@ -561,26 +573,27 @@ run:
 			})
 			if len(sources) > 0 || direct {
 				detailReviewed = true
-				unsupported, clarification = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)
+				verdict = r.reviewUnsupportedDetails(ctx, messages, action.Content, sources)
 			}
 			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
 				interjectionRedos++
 				continue
 			}
-			if unsupported != "" {
+			if verdict.unsupported != "" || verdict.needsSearch {
 				// 尚无外部资料的点名回复允许澄清。查到资料则按证据改写。
-				if direct && clarification != "" {
-					return finish(clarification, "plain_text")
+				if direct && verdict.clarification != "" {
+					return finish(verdict.clarification, "plain_text")
 				}
 				protocolRepairs++
 				emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, "收尾含未核实的细节")
 				if direct {
 					// 未发出的推测不要作为 assistant 历史回显，否则模型会把它当成已经说过的事实。
 					needsEvidence = true
+					requestSearch = verdict.needsSearch
 					detailReviewed = false
-					messages = append(messages, llm.Message{Role: llm.RoleUser, Content: directReviewFeedback})
+					messages = append(messages, llm.Message{Role: llm.RoleUser, Content: directReviewFeedback, Transient: true})
 				} else {
-					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(unsupported, r.researchToolNames()))
+					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(verdict.unsupported, r.researchToolNames()))
 				}
 				if protocolRepairs >= r.cfg.ProtocolRepairLimit {
 					finishReason = "protocol_repair_exhausted"
