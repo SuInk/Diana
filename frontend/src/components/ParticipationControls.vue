@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
+import AppNumberInput from "./AppNumberInput.vue";
 import AppSelect from "./AppSelect.vue";
 import { shownFallbackText, storedFallbackText, usingFallbackText } from "../lib/fallback-text";
-import { defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeMessages, maxMergeWindowSeconds, participationLevelLabel, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
+import { changeMergeMode, mergeModes, participationMergeMode, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeWindowSeconds, maxMergeMessages, participationLevelLabel, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
 
 // criteriaOptional：机器人页已经能直接改内置判据，补充判据只在留有旧值时露出来，
 // 让人看得见、清得掉——藏起来的旧值照样拼进评分提示词。
@@ -12,20 +13,15 @@ const id = useId();
 const value = computed(() => props.modelValue ?? (props.level ? participationPreset(props.level) : props.inheritedValue ?? participationPreset("low")));
 const inherited = computed(() => props.inheritable && !props.modelValue && !props.level);
 const cooldownSeconds = computed(() => value.value.cooldown_seconds ?? defaultParticipationCooldownSeconds);
-// 规则触发、普通和仅 @ 和提及都不调用接话评分模型；前两种共用概率和冷却两项设置。
-const triggerModes = ["semantic", "rules", "random", "mention"] as const;
-type TriggerMode = typeof triggerModes[number];
-const triggerModeOptions = [
-  { value: "semantic", label: "语义判断（现有模式）" },
-  { value: "rules", label: "规则触发（智能概率，省 Token）" },
-  { value: "random", label: "普通（固定概率，省 Token）" },
-  { value: "mention", label: "仅 @ 和提及（不主动接话）" },
-];
-const triggerMode = computed<TriggerMode>(() => triggerModes.find(mode => mode === value.value.trigger_mode) ?? "semantic");
+const triggerMode = computed(() => displayedTriggerMode(value.value.trigger_mode));
 const semantic = computed(() => triggerMode.value === "semantic");
-const chanceMode = computed(() => triggerMode.value === "rules" || triggerMode.value === "random");
 function setTriggerMode(mode: string) {
-  emit("update:modelValue", { ...value.value, trigger_mode: triggerModes.find(item => item === mode) ?? "semantic" });
+  if (mode === triggerMode.value) return;
+  const selected = triggerModeOptions.find(item => item.value === mode);
+  if (selected) emit("update:modelValue", { ...value.value, trigger_mode: selected.value });
+}
+function setAutoChance(enabled: boolean) {
+  emit("update:modelValue", { ...value.value, trigger_mode: enabled ? "rules" : "random" });
 }
 const preset = computed(() => participationPresetName(value.value));
 
@@ -70,16 +66,22 @@ function updateCooldown(event: Event) {
   input.value = String(next);
   emit("update:modelValue", { ...value.value, cooldown_seconds: next });
 }
-// 合并判断：0 表示默认，界面上显示成默认值，填回默认值就存 0（不写进配置）。
-const mergeWindowSeconds = computed(() => value.value.merge_window_seconds || defaultMergeWindowSeconds);
-const mergeMaxMessages = computed(() => value.value.merge_max_messages || maxMergeMessages);
-function updateMerge(key: "merge_window_seconds" | "merge_max_messages", event: Event) {
-  const input = event.target as HTMLInputElement;
-  if (input.value === "" || !Number.isFinite(input.valueAsNumber)) return;
-  const [low, high, fallback] = key === "merge_window_seconds" ? [1, maxMergeWindowSeconds, defaultMergeWindowSeconds] : [1, maxMergeMessages, maxMergeMessages];
-  const next = Math.max(low, Math.min(high, Math.round(input.valueAsNumber)));
-  input.value = String(next);
-  emit("update:modelValue", { ...value.value, [key]: next === fallback ? 0 : next });
+const mergeWindow = computed(() => value.value.merge_window_seconds || defaultMergeWindowSeconds);
+const messageLimit = computed(() => value.value.merge_max_messages || defaultMergeMessages);
+const mergeMode = computed(() => participationMergeMode(value.value));
+function setMergeMode(mode: string) {
+  const selected = mergeModes.find(item => item.value === mode);
+  if (selected && selected.value !== mergeMode.value) {
+    emit("update:modelValue", changeMergeMode(value.value, selected.value));
+  }
+}
+function updateMessageLimit(count: number) {
+  if (count === messageLimit.value) return;
+  emit("update:modelValue", { ...value.value, merge_max_messages: count });
+}
+function updateMergeWindow(seconds: number) {
+  if (seconds === mergeWindow.value) return;
+  emit("update:modelValue", { ...value.value, merge_window_seconds: seconds === defaultMergeWindowSeconds ? 0 : seconds });
 }
 function updateRuleChance(event: Event) {
   const input = event.target as HTMLInputElement;
@@ -123,22 +125,30 @@ function updateCriteria(event: Event) {
         <section class="participation-setting">
           <div class="setting-copy">
             <label :for="id + '-mode'">触发模式</label>
-            <p v-if="triggerMode === 'mention'" class="setting-help">只回应 @、引用回复和命中的称呼，从不主动接话，也不调用接话评分。</p>
-            <p v-else class="setting-help">规则触发和普通模式省去接话评分调用；回复生成、工具和其他审核仍可能使用模型。</p>
+            <p v-if="semantic" class="setting-help">由模型结合上下文判断是否接话。</p>
+            <p v-else-if="triggerMode === 'rules'" class="setting-help">按概率主动接话，跳过模型评分。生成回复仍可能调用模型。</p>
+            <p v-else class="setting-help">只回应 @、引用回复和点名，不主动接话。</p>
           </div>
           <AppSelect :id="id + '-mode'" aria-label="触发模式" :model-value="triggerMode" :options="triggerModeOptions" @update:model-value="setTriggerMode" />
         </section>
-        <section v-if="chanceMode" class="participation-setting">
+        <section v-if="triggerMode === 'rules'" class="participation-setting">
           <div class="setting-copy">
             <label :for="id + '-chance'">随机接话概率（%）</label>
-            <p v-if="triggerMode === 'rules'" class="setting-help">@、引用回复和命中配置称呼直接进入回复；其他消息以此为基础概率接话，不调用模型：群里聊得快、两人正在对话、内容很少（如「哈哈」、纯表情）时调低；问句、冷场后第一句时调高，最多到两倍；有人接着跟机器人对话时最多到 2.5 倍。默认 30%；填 100 总是接话，填 0 只回应明确触发。称呼仍使用现有匹配档位。</p>
-            <p v-else class="setting-help">@、引用回复和命中配置称呼直接进入回复；其他消息每条都按这个固定概率接话，不看上下文，不调用模型。默认 30%；填 0 只回应明确触发。称呼仍使用现有匹配档位。</p>
+            <p class="setting-help">默认 30%。设为 0 时只回应 @、引用回复和点名。</p>
           </div>
           <input :id="id + '-chance'" class="input" type="number" min="0" max="100" step="1" aria-label="随机接话概率" :value="value.rule_chance ?? defaultRuleTriggerChance" @input="updateRuleChance" @blur="($event.target as HTMLInputElement).value = String(value.rule_chance ?? defaultRuleTriggerChance)" />
+          <div class="field wide">
+            <label class="switch">
+              <input type="checkbox" :checked="value.trigger_mode === 'rules'" @change="setAutoChance(($event.target as HTMLInputElement).checked)" />
+              <span class="track" aria-hidden="true"></span>
+              <span class="switch-label">自动调整概率</span>
+            </label>
+            <span class="hint">开启后，遇到提问或追问会提高概率，群聊活跃时会降低概率。关闭后使用固定概率。</span>
+          </div>
           <div class="field wide cooldown-setting">
             <label :for="id + '-rule-cooldown'">随机接话冷却时间（秒）</label>
             <input :id="id + '-rule-cooldown'" class="input" type="number" min="0" max="3600" step="1" :value="cooldownSeconds" @input="updateCooldown" @blur="restoreCooldown" />
-            <span class="hint">只限制随机接话，不限制 @、引用回复和称呼触发。不做语义判断；其他机器人仅明确 @ 或回复本机时放行。</span>
+            <span class="hint">只限制主动接话，@、引用回复和点名不受影响。</span>
           </div>
         </section>
         <section v-for="setting in semantic ? settings : []" :key="setting.key" class="participation-setting">
@@ -148,22 +158,31 @@ function updateCriteria(event: Event) {
           </div>
           <AppSelect :id="id + '-' + setting.key" :aria-label="setting.label" :model-value="displayedLevel(setting.key)" :options="setting.options" @update:model-value="setRatingLevel(setting.key, $event)" />
         </section>
-        <section v-if="semantic" class="participation-setting merge-setting">
+        <section v-if="semantic" class="participation-setting">
           <div class="setting-copy">
-            <label :for="id + '-merge-window'">合并判断</label>
-            <p class="setting-help">没人叫机器人的消息先等一会儿，期间的群消息合成一次接话评分，逐条判断回哪条，省评分调用。@、引用、点名和私聊不等。</p>
+            <label :for="id + '-merge'">合并判断</label>
+            <p v-if="mergeMode === 'single'" class="setting-help">每条消息单独评分，模型调用次数更多。</p>
+            <p v-else class="setting-help">多条群消息一起评分，减少模型调用和 Token 消耗。</p>
           </div>
-          <div class="merge-fields">
-            <div class="field">
-              <label :for="id + '-merge-window'">最长等待（秒）</label>
-              <input :id="id + '-merge-window'" class="input" type="number" inputmode="numeric" min="1" :max="maxMergeWindowSeconds" step="1" aria-label="合并判断最长等待秒数" :value="mergeWindowSeconds" @input="updateMerge('merge_window_seconds', $event)" @blur="($event.target as HTMLInputElement).value = String(mergeWindowSeconds)" />
+          <AppSelect :id="id + '-merge'" aria-label="合并判断" :model-value="mergeMode" :options="mergeModes" @update:model-value="setMergeMode" />
+        </section>
+        <section v-if="semantic && mergeMode !== 'single'" class="participation-setting">
+          <div class="setting-copy">
+            <label :for="id + (mergeMode === 'either' ? '-wait' : '-limit')">合并阈值</label>
+            <p v-if="messageLimit === 1" class="setting-help">设为 1 条时，每条消息都会立即评分。</p>
+            <p v-else-if="mergeMode === 'count'" class="setting-help">每攒够 {{ messageLimit }} 条判断一次，不设超时。</p>
+            <p v-else class="setting-help">从第一条起计时，满 {{ mergeWindow }} 秒或 {{ messageLimit }} 条就判断，先到为准。</p>
+          </div>
+          <div class="wait-fields">
+            <div v-if="mergeMode === 'either'" class="threshold-input">
+              <AppNumberInput :id="id + '-wait'" label="时间阈值（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="mergeWindow" @update:model-value="updateMergeWindow" />
+              <span aria-hidden="true">秒</span>
             </div>
-            <div class="field">
-              <label :for="id + '-merge-max'">最多攒（条）</label>
-              <input :id="id + '-merge-max'" class="input" type="number" inputmode="numeric" min="1" :max="maxMergeMessages" step="1" aria-label="合并判断最多条数" :value="mergeMaxMessages" @input="updateMerge('merge_max_messages', $event)" @blur="($event.target as HTMLInputElement).value = String(mergeMaxMessages)" />
+            <div class="threshold-input">
+              <AppNumberInput :id="id + '-limit'" label="条数阈值（条）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeMessages" :model-value="messageLimit" @update:model-value="updateMessageLimit" />
+              <span aria-hidden="true">条</span>
             </div>
           </div>
-          <span class="hint">从这批最早那条算起最多等这么久，攒满条数立即判断。默认 3 秒、{{ maxMergeMessages }} 条；调长更省，没人叫时的接话会相应变慢。</span>
         </section>
         <section v-if="semantic && (!criteriaOptional || criteria?.trim())" class="participation-setting criteria-setting">
           <div class="setting-copy">
@@ -183,6 +202,7 @@ function updateCriteria(event: Event) {
         <summary>了解判断逻辑</summary>
         <div class="explanation-body">
           <p>模型认定明确在跟你说话，或满足“主动闲聊”，就进入回复流程。只想回 @ 和提及、不要模型判断时，把触发模式切到“仅 @ 和提及”。</p>
+          <p v-if="!value.merge_disabled">只发 @ 或只叫名字时，等同一个人补充 3 秒。带内容的点名、引用回复和私聊不用等。</p>
           <p>机器人刚插过话时，评分会看到这一点，自己压低闲聊分；不另设固定的冷却时间。</p>
           <p>问某个群友本人才知道的事（去不去、做没做）不算在问你。附和、接梗算正常闲聊；原样复读、给没依据的说法编理由，闲聊分会很低。</p>
           <p>需要搜索或调用工具不代表无法回答。停止请求和重复循环仍保持沉默；已经进入直接回复流程的请求不受这里的路由条件影响。</p>
@@ -207,9 +227,11 @@ function updateCriteria(event: Event) {
 .participation-setting > .app-select, .configuration-source > .app-select { width: 260px; max-width: 100%; min-width: 0; }
 .setting-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .cooldown-setting { margin-top: 8px; }
-.merge-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 260px; max-width: 100%; }
-.merge-fields .field { min-width: 0; }
-.merge-setting > .hint { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; }
+.wait-fields { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.threshold-input { position: relative; min-width: 0; }
+.threshold-input .wait-input { width: 100%; }
+.threshold-input :deep(input) { text-align: left; padding: 0 36px 0 12px; }
+.threshold-input span { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); color: var(--muted); font-size: 13px; pointer-events: none; }
 /* 判据是整段文字，挤在 260px 那一列里只剩十来个字的可视宽度。 */
 .criteria-setting { grid-template-columns: minmax(0, 1fr); }
 .criteria-setting > .textarea { width: 100%; min-width: 0; resize: vertical; }
@@ -224,6 +246,5 @@ function updateCriteria(event: Event) {
 @container (max-width: 520px) {
   .participation-setting, .configuration-source { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .participation-setting > .app-select, .configuration-source > .app-select { width: 100%; }
-  .merge-fields { width: 100%; }
 }
 </style>

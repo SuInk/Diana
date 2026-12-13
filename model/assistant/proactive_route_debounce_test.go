@@ -225,7 +225,7 @@ func routerInput(provider *sequenceLLMProvider, index int) string {
 	return request.Messages[len(request.Messages)-1].Content
 }
 
-// 三个人几秒内连发：每条都登记进等待批、worker 立刻收工，安静下来后只评一次，三条都在评分输入里。
+// 三个人几秒内连发：每条都登记进等待批、worker 立刻收工，到期后只评一次，三条都在评分输入里。
 func TestProactiveRouteParkMergesBurstIntoOneRoute(t *testing.T) {
 	runtime, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8}, quietRoute)
 	runtime.proactiveRouteDebounce = 300 * time.Millisecond
@@ -263,8 +263,8 @@ func TestProactiveRouteParkMergesBurstIntoOneRoute(t *testing.T) {
 	}
 }
 
-// 合并窗口比防抖长：防抖早就过了也继续等，窗口里来的消息并进同一批。
-func TestProactiveRouteParkMergeWindowWaitsPastDebounce(t *testing.T) {
+// 自定义时间阈值从首条入批算起。
+func TestProactiveRouteParkCustomWindow(t *testing.T) {
 	cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
 		Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", MergeWindowSeconds: 2}}
 	runtime, provider, store := parkTestRuntime(t, cfg)
@@ -277,10 +277,10 @@ func TestProactiveRouteParkMergeWindowWaitsPastDebounce(t *testing.T) {
 	runtime.prepareMessageEvent(context.Background(), second)
 	time.Sleep(300 * time.Millisecond)
 	if got := len(provider.requestsSnapshot()); got != 0 {
-		t.Fatalf("合并窗口没到就评分了：%d", got)
+		t.Fatalf("没到时间阈值就评分了：%d", got)
 	}
 	if got := waitRouterCalls(provider, 1, 4*time.Second); got < 1 {
-		t.Fatal("窗口结束后应该评分")
+		t.Fatal("等待结束后应该评分")
 	}
 	input := routerInput(provider, 0)
 	if !strings.Contains(input, "今天吃什么") || !strings.Contains(input, "火锅吧") {
@@ -290,34 +290,44 @@ func TestProactiveRouteParkMergeWindowWaitsPastDebounce(t *testing.T) {
 
 // 攒满条数上限就在当前 worker 里当场评，等着的一起带上。
 func TestProactiveRouteParkMaxMessagesRoutesImmediately(t *testing.T) {
-	cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
-		Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", MergeWindowSeconds: 60, MergeMaxMessages: 3}}
-	runtime, provider, store := parkTestRuntime(t, cfg)
-	runtime.proactiveRouteDebounce = time.Second
-	now := time.Now()
-	texts := []string{"第一条", "第二条", "第三条"}
-	var outcome string
-	for i, text := range texts {
-		event := enqueueParkTestEvent(t, store, debounceTestEvent(fmt.Sprintf("message-%d", i+1), fmt.Sprintf("user-%d", i+1), text, now))
-		_, _, _, outcome = runtime.prepareMessageEvent(context.Background(), event)
-	}
-	if outcome == "merged_into_backlog_turn" {
-		t.Fatal("第三条攒满了，应该当场评分")
-	}
-	if got := len(provider.requestsSnapshot()); got < 1 {
-		t.Fatal("攒满后应该已经评过分")
-	}
-	input := routerInput(provider, 0)
-	for _, want := range texts {
-		if !strings.Contains(input, want) {
-			t.Fatalf("评分输入缺 %q：%q", want, input)
-		}
-	}
-	runtime.routeParkMu.Lock()
-	left := len(runtime.routeParks)
-	runtime.routeParkMu.Unlock()
-	if left != 0 {
-		t.Fatalf("等待批应该清空，还剩 %d", left)
+	for _, tc := range []struct{ limit, want int }{{0, 10}, {1, 1}, {6, 6}, {25, 20}} {
+		t.Run(fmt.Sprintf("limit_%d", tc.limit), func(t *testing.T) {
+			cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
+				Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", MergeWindowSeconds: 15, MergeMaxMessages: tc.limit}}
+			runtime, provider, store := parkTestRuntime(t, cfg)
+			runtime.proactiveRouteDebounce = time.Second
+			now := time.Now()
+			texts := make([]string, tc.want)
+			for i := range texts {
+				texts[i] = fmt.Sprintf("群消息%d。", i+1)
+			}
+			var outcome string
+			for i, text := range texts {
+				event := enqueueParkTestEvent(t, store, debounceTestEvent(fmt.Sprintf("message-%d", i+1), fmt.Sprintf("user-%d", i+1), text, now))
+				_, _, _, outcome = runtime.prepareMessageEvent(context.Background(), event)
+				if i < tc.want-1 && outcome != "merged_into_backlog_turn" {
+					t.Fatalf("过早评分 %d: %s", i+1, outcome)
+				}
+			}
+			if outcome == "merged_into_backlog_turn" {
+				t.Fatal("已达到条数上限，应该当场评分")
+			}
+			if got := len(provider.requestsSnapshot()); got < 1 {
+				t.Fatal("攒满后应该已经评过分")
+			}
+			input := routerInput(provider, 0)
+			for _, want := range texts {
+				if !strings.Contains(input, want) {
+					t.Fatalf("评分输入缺 %q：%q", want, input)
+				}
+			}
+			runtime.routeParkMu.Lock()
+			left := len(runtime.routeParks)
+			runtime.routeParkMu.Unlock()
+			if left != 0 {
+				t.Fatalf("等待批应该清空，还剩 %d", left)
+			}
+		})
 	}
 }
 
@@ -401,25 +411,40 @@ func TestRecordProactiveBatchRoutedSettlesPlaceholders(t *testing.T) {
 	}
 }
 
-func TestProactiveRouteWaitUsesOldestCandidate(t *testing.T) {
-	now := time.Unix(1_000_000, 0)
-	debounce := 3 * time.Second
-	cases := []struct {
-		name   string
-		window time.Duration
-		oldest time.Time
-		want   time.Duration
-	}{
-		{"不设窗口按防抖", 0, now, debounce},
-		{"窗口短于防抖按防抖", 2 * time.Second, now, debounce},
-		{"窗口从最早那条算起", 15 * time.Second, now.Add(-5 * time.Second), 10 * time.Second},
-		{"窗口用完仍等一个防抖", 15 * time.Second, now.Add(-20 * time.Second), debounce},
-	}
-	for _, tc := range cases {
-		if got := proactiveRouteWait(debounce, tc.window, tc.oldest, now); got != tc.want {
-			t.Fatalf("%s: wait=%s, want %s", tc.name, got, tc.want)
+func TestProactiveRouteFixedWindowAndCountOnly(t *testing.T) {
+	for _, only := range []bool{false, true} {
+		cfg := BotConfig{BotAccount: "42", Participation: &ParticipationPreferences{ChatLevel: "low", MergeCountOnly: only, MergeMaxMessages: 3}}
+		r, _, store := parkTestRuntime(t, cfg)
+		for i := 1; i <= 3; i++ {
+			ev := enqueueParkTestEvent(t, store, debounceTestEvent(fmt.Sprint(i), "one", "消息", time.Now()))
+			parked, items := r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: "消息"}})
+			if i == 1 {
+				r.routeParkMu.Lock()
+				p := r.routeParks[proactiveRouteParkKey(ev)]
+				if p != nil {
+					p.started = time.Now().Add(-time.Minute)
+				}
+				valid := p != nil && (p.timer == nil) == only
+				r.routeParkMu.Unlock()
+				if !parked || !valid {
+					t.Fatalf("countOnly=%v timer mismatch", only)
+				}
+			}
+			if !parked {
+				if len(items) != i || (only && i != 3) || (!only && i != 2) {
+					t.Fatalf("countOnly=%v flushed at %d", only, i)
+				}
+				break
+			}
+			if i == 3 {
+				t.Fatal("条数达到阈值仍在等待")
+			}
 		}
 	}
+}
+
+func TestMergeProactiveRouteCandidatesOrder(t *testing.T) {
+	now := time.Now()
 	merged := mergeProactiveRouteCandidates(
 		[]proactiveReplyCandidate{{Event: debounceTestEvent("m2", "u2", "b", now.Add(-3*time.Second))}},
 		[]proactiveReplyCandidate{{Event: debounceTestEvent("m1", "u1", "a", now.Add(-8*time.Second))}, {Event: debounceTestEvent("m2", "u2", "b", now.Add(-3*time.Second))}},
@@ -427,20 +452,74 @@ func TestProactiveRouteWaitUsesOldestCandidate(t *testing.T) {
 	if len(merged) != 2 || merged[0].Event.MessageID != "m1" {
 		t.Fatalf("merged=%+v", merged)
 	}
-	if got := proactiveRouteCandidateTime(merged[0], now); !got.Equal(now.Add(-8 * time.Second)) {
-		t.Fatalf("oldest=%s", got)
+}
+
+func TestParticipationMergeThresholds(t *testing.T) {
+	for _, tc := range []struct {
+		prefs          ParticipationPreferences
+		seconds, limit int
+	}{
+		{ParticipationPreferences{}, 5, 10},
+		{ParticipationPreferences{MergeWindowSeconds: 6, MergeMaxMessages: 5}, 6, 5},
+		{ParticipationPreferences{MergeWindowSeconds: 130}, 120, 10},
+		{ParticipationPreferences{MergeCountOnly: true, MergeWindowSeconds: 6}, 0, 10},
+		{ParticipationPreferences{MergeDisabled: true, MergeCountOnly: true}, 0, 1},
+		{ParticipationPreferences{TriggerMode: "rules", MergeCountOnly: true}, 3, 20},
+	} {
+		tc.prefs.ChatLevel = "low"
+		w, n := proactiveMergeThresholds(BotConfig{Participation: &tc.prefs}, defaultProactiveRouteDebounce)
+		if w != time.Duration(tc.seconds)*time.Second || n != tc.limit {
+			t.Fatalf("%+v got %v %d", tc, w, n)
+		}
 	}
 }
 
-func TestParticipationMergeSettingsClamp(t *testing.T) {
-	p := copyParticipation(&ParticipationPreferences{MergeWindowSeconds: 999, MergeMaxMessages: 99})
-	if p.MergeWindowSeconds != maxProactiveRouteMergeWindowSeconds || p.MergeMaxMessages != backlogMessageMaxItems {
-		t.Fatalf("clamp=%+v", p)
+func TestBareWakeFollowupIsSenderScoped(t *testing.T) {
+	for _, mention := range []bool{true, false} {
+		r, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", GroupTriggers: []string{"Diana"}})
+		now := time.Now()
+		wake := debounceTestEvent("wake", "one", "Diana", now)
+		if mention {
+			wake.Segments = []MessageSegment{{Type: "at", Data: map[string]string{"qq": "42"}}}
+			wake.RawMessage = "[CQ:at,qq=42]"
+		}
+		wake = enqueueParkTestEvent(t, store, wake)
+		if _, _, handled, outcome := r.prepareMessageEvent(context.Background(), wake); handled || outcome != "merged_into_backlog_turn" {
+			t.Fatalf("wake mention=%v handled=%v outcome=%s", mention, handled, outcome)
+		}
+		other := enqueueParkTestEvent(t, store, debounceTestEvent("other", "two", "路过", now))
+		if _, _, handled, _ := r.prepareMessageEvent(context.Background(), other); handled {
+			t.Fatal("其他人不能接走唤醒")
+		}
+		next := enqueueParkTestEvent(t, store, debounceTestEvent("next", "one", "今天星期几", now))
+		got, _, handled, _ := r.prepareMessageEvent(context.Background(), next)
+		if !handled || len(got.backlogTurn) != 1 || got.backlogTurn[0].Event.MessageID != "wake" || len(provider.requestsSnapshot()) != 0 {
+			t.Fatalf("未合并同一人补充 mention=%v handled=%v count=%d", mention, handled, len(got.backlogTurn))
+		}
+		if r.takeBareWake(next, true) != nil {
+			t.Fatal("一次唤醒只能接走一次")
+		}
 	}
-	window, maxMessages := proactiveRouteMergeLimits(BotConfig{Participation: &ParticipationPreferences{MergeWindowSeconds: 15, MergeMaxMessages: 8}})
-	if window != 15*time.Second || maxMessages != 8 {
-		t.Fatalf("limits=%s/%d", window, maxMessages)
+}
+
+func TestBareWakeTimeoutRepliesDirectly(t *testing.T) {
+	r, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", GroupTriggers: []string{"Diana"}}, "咋啦")
+	r.proactiveRouteDebounce = 100 * time.Millisecond
+	wake := enqueueParkTestEvent(t, store, debounceTestEvent("wake", "one", "Diana", time.Now()))
+	if _, _, handled, _ := r.prepareMessageEvent(context.Background(), wake); handled {
+		t.Fatal("不能立即回应")
 	}
+	if waitRouterCalls(provider, 1, 3*time.Second) != 1 || strings.Contains(routerInput(provider, 0), "Intent Recognition") {
+		t.Fatal("超时应走直接回复")
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		if latestEventRecord(r, "wake").Outcome == "replied" {
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timeout outcome=%s", latestEventRecord(r, "wake").Outcome)
 }
 
 // 合并评分把回复对象切到批里更早的 burst 消息时，防抖协程必须把调试轨迹、SSE 进度推送、
@@ -592,8 +671,7 @@ func TestPrepareMessageEventWithContextRebindsOnImmediateBurstRoute(t *testing.T
 			Desire:             25,
 			CooldownSeconds:    30,
 			ChatLevel:          "minimal",
-			MergeWindowSeconds: 60,
-			MergeMaxMessages:   2,
+			MergeWindowSeconds: 3,
 		},
 	}
 	routerReply := `{"relevance":{"directed":false,"reason":"批尾没问机器人"},"chat_in":{"score":0.05,"reason":"不接"},"burst_1":{"reason":"明确在问机器人","directed":true}}`
@@ -605,6 +683,7 @@ func TestPrepareMessageEventWithContextRebindsOnImmediateBurstRoute(t *testing.T
 	now := time.Now()
 	m1 := enqueueParkTestEvent(t, store, debounceTestEvent("m1", "user-1", "帮我看下这个", now.Add(-time.Second)))
 	m2 := enqueueParkTestEvent(t, store, debounceTestEvent("m2", "user-2", "路过", now))
+	m2.backlogProbe.Attempts = 2 // 重试当场评，带上已登记的第一条。
 
 	if _, _, handled, outcome := runtime.prepareMessageEvent(context.Background(), m1); handled || outcome != "merged_into_backlog_turn" {
 		t.Fatalf("m1 handled=%v outcome=%q", handled, outcome)
@@ -774,8 +853,7 @@ func TestPrepareMessageEventWithContextLaunchesCrossSenderPeerIndependently(t *t
 			Desire:             25,
 			CooldownSeconds:    30,
 			ChatLevel:          "minimal",
-			MergeWindowSeconds: 60,
-			MergeMaxMessages:   2,
+			MergeWindowSeconds: 3,
 		},
 	}
 	routerReply := `{"relevance":{"directed":true,"reason":"user-2 在问机器人"},"chat_in":{"score":0.10,"reason":"不闲聊"},"burst_1":{"reason":"user-1 也在问机器人","directed":true}}`
@@ -795,6 +873,7 @@ func TestPrepareMessageEventWithContextLaunchesCrossSenderPeerIndependently(t *t
 	now := time.Now()
 	m1 := enqueueParkTestEvent(t, store, debounceTestEvent("m1", "user-1", "嘉然帮我看下", now.Add(-time.Second)))
 	m2 := enqueueParkTestEvent(t, store, debounceTestEvent("m2", "user-2", "嘉然也回我一下", now))
+	m2.backlogProbe.Attempts = 2 // 重试当场评，带上已登记的第一条。
 	if _, _, handled, outcome := runtime.prepareMessageEvent(context.Background(), m1); handled || outcome != "merged_into_backlog_turn" {
 		t.Fatalf("m1 handled=%v outcome=%q", handled, outcome)
 	}

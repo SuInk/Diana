@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
+import { changeMergeMode, participationMergeMode, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, maxMergeWindowSeconds, maxMergeMessages, participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
 
 test("reply desire offers only four named levels", () => {
   assert.deepEqual(participationLevelOptions.map(option => option.label), ["低", "中", "高", "极高"]);
@@ -91,4 +91,56 @@ test("new rule trigger probability defaults to 0.3 without overwriting zero", ()
   assert.equal(participationFromConfig({}).rule_chance, 30);
   const p = { ...participationPreset("low"), trigger_mode: "rules", rule_chance: 0 };
   assert.equal(participationFromConfig({ participation: p }).rule_chance, 0);
+});
+
+test("时间阈值默认 5 秒，切换档位和读取配置都保留自定义值", () => {
+  assert.equal(defaultMergeWindowSeconds, 5);
+  assert.equal(maxMergeWindowSeconds, 120);
+  for (const seconds of [0, 1, 6, 15, 120]) {
+    const p = { ...participationPreset("low"), merge_window_seconds: seconds };
+    assert.equal(participationFromConfig({ participation: p }).merge_window_seconds, seconds);
+    assert.equal(changeParticipationLevel(p, "high").merge_window_seconds, seconds);
+  }
+});
+
+test("three trigger options keep both probability strategies compatible", () => {
+  assert.deepEqual(triggerModeOptions.map(option => option.value), ["semantic", "rules", "mention"]);
+  assert.equal(displayedTriggerMode(undefined), "semantic");
+  assert.equal(displayedTriggerMode("mention"), "mention");
+  for (const trigger_mode of ["rules", "random"]) {
+    const p = { ...participationPreset("low"), trigger_mode, rule_chance: 0 };
+    assert.equal(displayedTriggerMode(trigger_mode), "rules");
+    assert.deepEqual(participationFromConfig({ participation: p }), p);
+  }
+});
+
+test("条数阈值默认 10 条，读取配置和切换档位保留旧值", () => {
+  assert.equal(defaultMergeMessages, 10);
+  assert.equal(maxMergeMessages, 20);
+  for (const count of [0, 1, 6, 20]) {
+    const p = { ...participationPreset("low"), merge_max_messages: count };
+    assert.equal(participationFromConfig({ participation: p }).merge_max_messages, count);
+    assert.equal(changeParticipationLevel(p, "high").merge_max_messages, count);
+  }
+});
+
+test("关闭合并或仅按条数时保留时间和条数设置", () => {
+  for (const merge_disabled of [false, true]) {
+    const p = { ...participationPreset("low"), merge_disabled, merge_count_only: true, merge_window_seconds: 12, merge_max_messages: 6 };
+    const changed = changeParticipationLevel(participationFromConfig({ participation: p }), "high");
+    for (const key of ["merge_disabled", "merge_count_only", "merge_window_seconds", "merge_max_messages"]) {
+      assert.equal(changed[key], p[key]);
+    }
+  }
+});
+
+test("三种合并方式可直接互切，保留两个阈值", () => {
+  let p = { ...participationPreset("low"), merge_window_seconds: 9, merge_max_messages: 6 };
+  assert.equal(participationMergeMode(p), "either");
+  for (const mode of ["count", "single", "either", "single", "count", "either"]) {
+    p = changeMergeMode(p, mode);
+    assert.equal(participationMergeMode(p), mode);
+    assert.equal(p.merge_window_seconds, 9);
+    assert.equal(p.merge_max_messages, 6);
+  }
 });

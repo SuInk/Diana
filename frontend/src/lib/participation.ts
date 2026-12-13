@@ -8,18 +8,44 @@ export interface ParticipationPreferences {
   restraint: number;
   information: number;
   cooldown_seconds?: number;
-  /** 合并判断窗口（秒）；不填或 0 按 3 秒防抖。见 model/assistant/proactive_route_debounce.go。 */
+  merge_disabled?: boolean;
+  merge_count_only?: boolean;
   merge_window_seconds?: number;
-  /** 合并判断最多攒几条；不填或 0 不限（积压包最多 20 条）。 */
   merge_max_messages?: number;
   relevance_threshold?: number;
   substance_threshold?: number;
 }
 
+export const triggerModeOptions = [
+  { value: "semantic", label: "语义判断" },
+  { value: "rules", label: "概率触发" },
+  { value: "mention", label: "仅 @ 和提及" },
+] satisfies Array<{ value: ParticipationPreferences["trigger_mode"]; label: string }>;
+
+export function displayedTriggerMode(mode: ParticipationPreferences["trigger_mode"]) {
+  if (mode === "random" || mode === "rules") return "rules";
+  return mode === "mention" ? "mention" : "semantic";
+}
+
+export const mergeModes = [
+  { value: "single", label: "逐条判断" },
+  { value: "count", label: "仅按条数" },
+  { value: "either", label: "时间或条数" },
+] satisfies Array<{ value: "single" | "count" | "either"; label: string }>;
+
+export function participationMergeMode(p: ParticipationPreferences) {
+  return p.merge_disabled ? "single" : p.merge_count_only ? "count" : "either";
+}
+
+export function changeMergeMode(p: ParticipationPreferences, mode: typeof mergeModes[number]["value"]): ParticipationPreferences {
+  return { ...p, merge_disabled: mode === "single", merge_count_only: mode === "count" };
+}
+
 export const defaultParticipationCooldownSeconds = 30;
 export const defaultRuleTriggerChance = 30;
-// 镜像 model/assistant 的 defaultProactiveRouteDebounce、maxProactiveRouteMergeWindowSeconds、backlogMessageMaxItems。
-export const defaultMergeWindowSeconds = 3;
+// 对应 proactive_route_debounce.go 的 defaultProactiveRouteDebounce 和 maxProactiveRouteMergeWindowSeconds。
+export const defaultMergeWindowSeconds = 5;
+export const defaultMergeMessages = 10;
 export const maxMergeWindowSeconds = 120;
 export const maxMergeMessages = 20;
 export const defaultParticipationScoreThreshold = 60;

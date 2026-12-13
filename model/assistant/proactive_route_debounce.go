@@ -17,20 +17,9 @@ import (
 // 评分看的上下文几乎一样。生产 7 天回放（2026-10-22～28，24929 次评分）里，同群下一次
 // 评分在 3 秒内开始的占 19.5%，token 占 20%。
 //
-// 要进接话评分的群消息不当场评：登记进会话的等待批（proactiveRoutePark），定时器到点
-// 再把整批一起评一次。等待期间同会话又有候选进来就并进同一批、定时器往后挪；@、引用、
-// 叫名字这些直接触发的消息不等，进来时把等待批整个接走，并进自己那一轮（见
-// takeProactiveRoutePark）。
-//
-// 等待不能放在入站 worker 里睡：群会话默认 3 条并发预处理，后一条多半已经在处理中，
-// 以前那版按「库里还有没有排队的新消息」交接，2026-10-29～11-04 生产上 2 秒内相邻的
-// 候选 7514 对只合并上 1174 对；全局 worker 也只有 MaxBotConcurrency 个，窗口一拉长，
-// 几个活跃群就能把它们占满，@ 消息跟着排队。所以登记完 worker 立刻收工，评分和回复在
-// 定时器的 goroutine 里跑，回复照样占 r.sem 的名额。
-//
-// 默认只等 defaultProactiveRouteDebounce（安静这么久就评）。接话设置里的「合并判断」可以
-// 把等待拉长成窗口：从这一批最早那条算起最多等 merge_window_seconds，攒满 merge_max_messages
-// 条立即评。等待批只在内存里，进程重启时还没评的那几条只留在历史里，不再补评。
+// 语义判断从首条入批起计时，默认到 5 秒或满 10 条就评。仅按条数合并时不启动定时器。
+// 直接触发只接走同一发送者的候选。单独叫名字或 @ 时按发送者另等一次补充。
+// 两种等待都只占内存，不占入站 worker，重启后不补评。
 //
 // 定时器取走一批之后，评分和生成要好几秒到十几秒。会话里同一时刻只跑一轮（见
 // session_turn_gate.go）：评分前会话里有轮在跑，这一批等它结束再评；评分期间别的轮
@@ -42,11 +31,14 @@ import (
 // 「我给你举个例子→攻击面管理」这种接机器人话的句子，被后一条 @ 别人带走。所以评分对
 // burst="k" 那几条逐条判（burst_k），判为在叫机器人的每条各回一次，见 splitBurstReplies。
 const (
-	defaultProactiveRouteDebounce       = 3 * time.Second
+	defaultProactiveRouteDebounce       = 5 * time.Second
+	defaultMergeMessages                = 10
 	maxProactiveRouteMergeWindowSeconds = 120
+	shortMessageWait                    = 3 * time.Second
 )
 
 type proactiveRoutePark struct {
+	started    time.Time
 	items      []proactiveReplyCandidate
 	generation uint64
 	timer      *time.Timer
@@ -68,38 +60,26 @@ func proactiveRouteParkKey(event MessageEvent) string {
 	return key
 }
 
-// proactiveRouteMergeLimits 返回合并判断的窗口和条数上限；maxMessages 为 0 表示不限
-// （一批最多 backlogMessageMaxItems 条）。
-func proactiveRouteMergeLimits(cfg BotConfig) (window time.Duration, maxMessages int) {
-	p := cfg.chatInSettings().Participation
-	if p == nil {
-		return 0, 0
+// 时间为零表示只看条数，条数为 1 表示当场判断。
+func proactiveMergeThresholds(cfg BotConfig, fallback time.Duration) (time.Duration, int) {
+	if cfg.ruleTriggerEnabled() {
+		return min(shortMessageWait, fallback), backlogMessageMaxItems
 	}
-	window = time.Duration(max(0, min(maxProactiveRouteMergeWindowSeconds, p.MergeWindowSeconds))) * time.Second
-	return window, max(0, min(backlogMessageMaxItems, p.MergeMaxMessages))
-}
-
-// proactiveRouteCandidateTime 取候选的平台发送时间，缺了退回登记时间。
-func proactiveRouteCandidateTime(candidate proactiveReplyCandidate, now time.Time) time.Time {
-	if candidate.Event.Time > 0 {
-		if at := time.Unix(candidate.Event.Time, 0); at.Before(now) {
-			return at
-		}
-		return now
+	p := cfg.participationPreferences()
+	if p.MergeDisabled {
+		return 0, 1
 	}
-	if !candidate.QueuedAt.IsZero() && candidate.QueuedAt.Before(now) {
-		return candidate.QueuedAt
+	limit := p.MergeMaxMessages
+	if limit == 0 {
+		limit = defaultMergeMessages
 	}
-	return now
-}
-
-// proactiveRouteWait 是这一批还要等多久：至少一个防抖，合并窗口没用完就等到窗口结束。
-func proactiveRouteWait(debounce, window time.Duration, oldest, now time.Time) time.Duration {
-	wait := debounce
-	if remaining := window - now.Sub(oldest); remaining > wait {
-		wait = remaining
+	if p.MergeCountOnly {
+		return 0, limit
 	}
-	return wait
+	if p.MergeWindowSeconds > 0 {
+		return time.Duration(p.MergeWindowSeconds) * time.Second, limit
+	}
+	return fallback, limit
 }
 
 // mergeProactiveRouteCandidates 把新候选接在等待批后面，同一条消息只留一份，按发送时间排好。
@@ -154,13 +134,10 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	r.mu.RUnlock()
 	cfg := r.effectiveConfigForEvent(event)
 	key := proactiveRouteParkKey(event)
-	now := time.Now()
-	for i := range candidates {
-		if candidates[i].QueuedAt.IsZero() {
-			candidates[i].QueuedAt = now
-		}
-	}
+	window, limit := proactiveMergeThresholds(cfg, debounce)
+	rules := cfg.ruleTriggerEnabled()
 	r.routeParkMu.Lock()
+	now := time.Now()
 	park := r.routeParks[key]
 	var parked []proactiveReplyCandidate
 	if park != nil {
@@ -168,10 +145,13 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	}
 	merged := mergeProactiveRouteCandidates(parked, candidates)
 	evicted := evictedProactiveRouteCandidates(parked, merged)
-	window, maxMessages := proactiveRouteMergeLimits(cfg)
+	wait := window
+	if park != nil && !rules && window > 0 {
+		wait = park.started.Add(window).Sub(now)
+	}
 	// 重试的那条可能已经发出去一半，主人的消息要在自己那一轮生效：都当场评，等着的一起带上。
-	routeNow := debounce <= 0 || !running || runCtx == nil || event.backlogProbe.Attempts > 1 || cfg.IsOwnerEvent(event) ||
-		(maxMessages > 0 && len(merged) >= maxMessages)
+	routeNow := (window > 0 && wait <= 0) || debounce <= 0 || !running || runCtx == nil || event.backlogProbe.Attempts > 1 || cfg.IsOwnerEvent(event) ||
+		len(merged) >= limit
 	if routeNow {
 		if park != nil {
 			if park.timer != nil {
@@ -184,7 +164,7 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 		return false, merged
 	}
 	if park == nil {
-		park = &proactiveRoutePark{}
+		park = &proactiveRoutePark{started: now}
 		if r.routeParks == nil {
 			r.routeParks = map[string]*proactiveRoutePark{}
 		}
@@ -196,11 +176,13 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	if park.timer != nil {
 		park.timer.Stop()
 	}
-	generation := park.generation
-	wait := proactiveRouteWait(debounce, window, proactiveRouteCandidateTime(merged[0], now), now)
-	park.timer = time.AfterFunc(wait, func() {
-		r.flushProactiveRoutePark(runCtx, key, generation)
-	})
+	park.timer = nil
+	if window > 0 {
+		generation := park.generation
+		park.timer = time.AfterFunc(wait, func() {
+			r.flushProactiveRoutePark(runCtx, key, park, generation)
+		})
+	}
 	r.routeParkMu.Unlock()
 	r.recordProactiveBatchEvicted(evicted)
 	return true, nil
@@ -257,11 +239,11 @@ func (r *Runtime) clearProactiveRouteParks() {
 
 // flushProactiveRoutePark 是定时器到点（或会话里那一轮刚结束）后的那一次评分，评中了就在这里回复。
 // 若同一批里多个不同发送者都在找机器人，按发送者拆成各自的回复，一个接一个地回。
-func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, generation uint64) {
+func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, expected *proactiveRoutePark, generation uint64) {
 	defer recoverGoroutinePanic("proactive_route_debounce.flush")
 	r.routeParkMu.Lock()
 	park := r.routeParks[key]
-	if park == nil || park.generation != generation {
+	if park == nil || park != expected || park.generation != generation {
 		r.routeParkMu.Unlock()
 		return
 	}
@@ -336,7 +318,7 @@ func (r *Runtime) deferProactiveRouteUntilTurnEnds(key string, candidates []proa
 	r.routeParkMu.Lock()
 	park := r.routeParks[key]
 	if park == nil {
-		park = &proactiveRoutePark{}
+		park = &proactiveRoutePark{started: time.Now()}
 		if r.routeParks == nil {
 			r.routeParks = map[string]*proactiveRoutePark{}
 		}
@@ -377,7 +359,7 @@ func (r *Runtime) wakeProactiveRouteAwaitingTurn(key string) {
 	}
 	go func() {
 		defer recoverGoroutinePanic("proactive_route_debounce.wake")
-		r.flushProactiveRoutePark(runCtx, key, generation)
+		r.flushProactiveRoutePark(runCtx, key, park, generation)
 	}()
 }
 
@@ -752,4 +734,115 @@ func (r *Runtime) splitBurstReplies(current MessageEvent, currentText string, bu
 		event.burstPeers = append([]proactiveReplyCandidate(nil), groupedTargets[:len(groupedTargets)-1]...)
 	}
 	return event, primary.Text, []proactiveReplyCandidate{{Event: event, Text: primary.Text}}, true
+}
+
+// 单独唤醒已经命中直接触发，不交给闲聊模型。用发送者键隔离同群的不同人，
+// 和评分批共用停止、清上下文时的定时器清理。
+func (r *Runtime) parkBareWake(event MessageEvent, text string) bool {
+	key := directReplyMergeKey(event)
+	if key == "" || event.backlogProbe.Attempts > 1 || event.Quoted != nil || len(event.backlogTurn) > 0 {
+		return false
+	}
+	for _, seg := range event.Segments {
+		if seg.Type != "text" && seg.Type != "at" {
+			return false
+		}
+	}
+	cfg := r.effectiveConfigForEvent(event)
+	if !cfg.ruleTriggerEnabled() && cfg.participationPreferences().MergeDisabled {
+		return false
+	}
+	if !bareWakeMention(event, text, firstNonEmpty(event.SelfID, cfg.BotAccount), cfg.GroupTriggers) ||
+		!r.shouldHandleChatTrigger(event, text) || !r.burstChatMessage(event, text) {
+		return false
+	}
+	r.mu.RLock()
+	ctx, running, fallback := r.runCtx, r.running, r.proactiveRouteDebounce
+	r.mu.RUnlock()
+	if !running || ctx == nil || fallback <= 0 {
+		return false
+	}
+	r.routeParkMu.Lock()
+	defer r.routeParkMu.Unlock()
+	if r.routeParks == nil {
+		r.routeParks = make(map[string]*proactiveRoutePark)
+	}
+	// 同一人前面还有待评的消息，直接把它们接走，避免同时启动两轮。
+	if pending := r.routeParks[proactiveRouteParkKey(event)]; pending != nil {
+		for _, item := range pending.items {
+			if sameProactiveRouteSender(event, item.Event) {
+				return false
+			}
+		}
+	}
+	if r.routeParks[key] != nil {
+		return false
+	}
+	park := &proactiveRoutePark{items: []proactiveReplyCandidate{{Event: event, Text: text}}}
+	r.routeParks[key] = park
+	park.timer = time.AfterFunc(min(shortMessageWait, fallback), func() {
+		defer recoverGoroutinePanic("bare_wake.flush")
+		r.routeParkMu.Lock()
+		if r.routeParks[key] != park {
+			r.routeParkMu.Unlock()
+			return
+		}
+		delete(r.routeParks, key)
+		r.routeParkMu.Unlock()
+		r.replyToBareWake(ctx, event, text)
+	})
+	return true
+}
+
+func (r *Runtime) takeBareWake(event MessageEvent, handled bool) []proactiveReplyCandidate {
+	key := directReplyMergeKey(event)
+	r.routeParkMu.Lock()
+	park := r.routeParks[key]
+	r.routeParkMu.Unlock()
+	if park == nil {
+		return nil
+	}
+	cfg := r.effectiveConfigForEvent(event)
+	if !r.admits(cfg, event) || (!handled && (event.Quoted != nil || eventHasSegmentType(event, "reply") || mentionsSomeoneElseFor(event, firstNonEmpty(event.SelfID, cfg.BotAccount)))) {
+		return nil
+	}
+	wake := park.items[0].Event
+	if event.Time > 0 && event.Time < wake.Time || event.MessageID == wake.MessageID {
+		return nil
+	}
+	r.routeParkMu.Lock()
+	defer r.routeParkMu.Unlock()
+	if r.routeParks[key] != park {
+		return nil
+	}
+	park.timer.Stop()
+	delete(r.routeParks, key)
+	return park.items
+}
+
+func (r *Runtime) replyToBareWake(ctx context.Context, event MessageEvent, text string) {
+	ctx, done := r.trackSessionReplyRun(ctx, sessionKey(event))
+	defer done()
+	ctx, release, err := r.acquireReplyTurn(ctx, event)
+	if err != nil || ctx.Err() != nil {
+		release()
+		return
+	}
+	defer release()
+	_, muted := r.botMutedForReply(event)
+	_, blocked := r.activeReplySuppression(event, time.Now())
+	if muted || blocked || !r.shouldHandle(event, text) || r.groupModelQuotaExceeded(ctx, event).Exceeded {
+		event.routingReason = "等待补充后已不满足回复条件"
+		r.record(r.decisionEventRecord(event, text, "ignored"))
+		return
+	}
+	event.replyHistory, _ = r.sessionContextHistory(event)
+	event.replyHistoryLoaded = true
+	ctx = r.withIdentityPrivacyContext(ctx, event, event.replyHistory)
+	ctx = r.withDebugTraceContext(withLLMUsageContext(ctx, event), event)
+	ctx = withContextBudgetCap(ctx, r.effectiveConfigForEvent(event).MaxContextTokens)
+	ctx = withOutboundTurn(ctx, event.backlogProbe.ID)
+	if _, err := r.replyAndRecord(withInboundReplyTurnContext(ctx, event), event, text, "replied"); err != nil {
+		log.Printf("diana bare wake reply failed: %v", err)
+	}
 }
