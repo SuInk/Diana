@@ -4370,7 +4370,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	currentText = backlogReplyRequestText(currentText, event, unrenderedBacklog)
 	// 只为「确实没取到原图」的引用来源补一句文字摘要；原图已经附上的不再重复描述，
 	// 否则模型会同时看到图和一句「尚无缓存描述」，自相矛盾。
-	if reference := r.agentCurrentHistoricalImageReference(ctx, event, appendUniqueStrings(attachedImageSources, contextImageURLs...)); reference != "" {
+	if reference := r.agentCurrentHistoricalImageReference(ctx, event, replyImageSources(ctx, messageEvent, attachedImageSources, contextImageURLs)); reference != "" {
 		currentText += "\n\n" + reference
 	}
 	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {

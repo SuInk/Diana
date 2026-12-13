@@ -596,3 +596,46 @@ func TestProactiveReplyReviewsSubstantiveClaimsWithoutForcingChat(t *testing.T) 
 		}
 	}
 }
+
+func TestDirectReplyUnavailableReviewDoesNotPublishGuess(t *testing.T) {
+	for _, proactive := range []bool{true, false} {
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{{Text: "大概是这里还没有开放预约，你下个月再来就行了"}, {Text: "invalid"}}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 4}, NewToolRegistry(&recordingSearchTool{}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Directed: !proactive, Proactive: proactive, Messages: []llm.Message{{Role: llm.RoleUser, Content: "能约了吗"}}})
+		if err != nil || len(client.requests) != 2 || resp.Silent != proactive || (!proactive && resp.Text != unverifiedReply) || (proactive && resp.Text != "") {
+			t.Fatalf("reply=%v err=%v calls=%d", resp, err, len(client.requests))
+		}
+	}
+}
+
+func TestDirectLookupChecksRewrittenClaimOnce(t *testing.T) {
+	for _, verdict := range []string{`{"unsupported":["设备太旧"]}`, `{"unsupported":[]}`, "invalid"} {
+		web := &recordingSearchTool{output: `{"results":[{"title":"公告","snippet":"需要更新客户端"}]}`}
+		rewritten := "设备太旧了，换一台吧"
+		if verdict == `{"unsupported":[]}` {
+			rewritten = "公告说要更新客户端"
+		}
+		client := &mixedReplyClient{responses: []*llm.GenerateResponse{
+			{Text: "看来是账号还没开通，等一天再试试"},
+			{Text: `{"needs_search":true}`},
+			{ToolCalls: []llm.ToolCall{{ID: "a", Name: WebSearchToolName, Arguments: map[string]any{"query": "故障公告"}}}},
+			{Text: "服务器维护中"}, {Text: `{"unsupported":["服务器维护"]}`},
+			{Text: rewritten}, {Text: verdict},
+		}}
+		r, err := NewRunner(client, Config{PlainTextReplyMode: true, ResearchDetailReview: true, MaxSteps: 5, ProtocolRepairLimit: 3}, NewToolRegistry(web))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp, err := r.Run(context.Background(), Request{Directed: true, Messages: []llm.Message{{Role: llm.RoleUser, Content: "怎么连不上了"}}})
+		want := unverifiedReply
+		if verdict == `{"unsupported":[]}` {
+			want = rewritten
+		}
+		if err != nil || resp.Text != want || len(client.requests) != 7 || web.calls != 1 {
+			t.Fatalf("reply=%v err=%v requests=%d", resp, err, len(client.requests))
+		}
+	}
+}

@@ -302,9 +302,10 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	// formatRejected 是格式退回（纯文本没走 send、空 send）的预算，一轮一次。
 	formatRejected := false
 	lookupRetried := false
-	// 无资料的草稿和查到资料后的答复各最多核对一次。
+	// 补查后若被要求改写，最后再核对一次，避免改写又编出新细节。
 	detailReviewed := false
 	needsEvidence := false
+	verifyRewrite := false
 	requestSearch := false
 	lastToolSignature := ""
 	imageTaskQueued := false
@@ -431,6 +432,8 @@ run:
 			taken := req.Interjections.Take()
 			if len(taken) > 0 {
 				needsEvidence = false
+				verifyRewrite = false
+				detailReviewed = false
 				requestSearch = false
 			}
 			messages = append(messages, taken...)
@@ -569,8 +572,8 @@ run:
 			}
 			// 翻过群聊只能帮助理解语境，不能当作外部事实的出处。
 			// 不把历史工具查回的成员信息转交给复核模型。
-			direct := reviewPlain && !slices.ContainsFunc(steps, func(s Step) bool {
-				return s.Tool != "chat_history"
+			direct := reviewPlain && len(sources) == 0 && !slices.ContainsFunc(steps, func(s Step) bool {
+				return s.Tool != "chat_history" && s.Tool != webSearchToolName && s.Tool != browserRenderToolName
 			})
 			if len(sources) > 0 || direct {
 				detailReviewed = true
@@ -579,6 +582,14 @@ run:
 			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
 				interjectionRedos++
 				continue
+			}
+			// 首次复核不可用时保护可联网的群聊。补查后只允许改写一次，不能反复带着新猜测重试。
+			failedRewrite := verifyRewrite && (verdict.unavailable || verdict.unsupported != "" || verdict.needsSearch)
+			if _, canSearch := r.registry.Get(webSearchToolName); failedRewrite || (verdict.unavailable && direct && canSearch) {
+				if req.Proactive && !req.Directed {
+					return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: "回复缺乏可核实依据"}, "silent")
+				}
+				return finish(unverifiedReply, "plain_text")
 			}
 			// 只有搜索候选时，复核缺失不等于已经核对过正文。
 			if verdict.unavailable && len(sources) > 0 && !slices.ContainsFunc(sources, func(s Step) bool {
@@ -600,6 +611,10 @@ run:
 					detailReviewed = false
 					messages = append(messages, llm.Message{Role: llm.RoleUser, Content: directReviewFeedback, Transient: true})
 				} else {
+					if needsEvidence {
+						verifyRewrite = true
+						detailReviewed = false
+					}
 					messages = appendFinishFeedback(messages, resp, lastText, unsupportedDetailsRepair(verdict.unsupported, r.researchToolNames()))
 				}
 				if protocolRepairs >= r.cfg.ProtocolRepairLimit {

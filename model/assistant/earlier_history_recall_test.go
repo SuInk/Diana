@@ -186,3 +186,25 @@ func TestEarlierRecallChecksOldBlocksIndependently(t *testing.T) {
 		t.Fatalf("without timeline got %d", len(got))
 	}
 }
+
+func TestEarlierRecallQueryUsesOnlyPendingBurst(t *testing.T) {
+	old := semanticTestEvent(93, "a", "上一件事")
+	boundary := semanticTestEvent(94, "b", "别人的回复")
+	boundary.UserID = "u2"
+	prev := semanticTestEvent(95, "c", "我的新问题")
+	cur := semanticTestEvent(96, "d", "怎么解决")
+	future := semanticTestEvent(97, "e", "后来的补充")
+	history := []MessageEvent{old, boundary, prev, cur, future}
+	if got := earlierRecallQuery(cur, cur.RawMessage, history); got != "我的新问题\n怎么解决" {
+		t.Fatal(got)
+	}
+	cur.Quoted = &QuotedMessage{MessageID: "q", RawMessage: "引用对象"}
+	if got := earlierRecallQuery(cur, cur.RawMessage, history); strings.Contains(got, prev.RawMessage) || !strings.Contains(got, "引用对象") {
+		t.Fatal(got)
+	}
+	cur.Quoted = nil
+	cur.carryOverSet = true
+	if got := earlierRecallQuery(cur, cur.RawMessage, history); got != cur.RawMessage {
+		t.Fatal(got)
+	}
+}

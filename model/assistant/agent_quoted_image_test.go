@@ -71,3 +71,16 @@ func TestAgentQuotedImagesSurviveMissingDescriptions(t *testing.T) {
 		t.Fatalf("attached originals should suppress the description: %q", got)
 	}
 }
+
+func TestReplyImageSourcesIncludeDirectQuoteOnlyInOriginalMode(t *testing.T) {
+	src := quotedImageSource("q", "https://example.test/direct.png")
+	e := MessageEvent{Quoted: &QuotedMessage{MessageID: src.MessageID, Segments: src.Segments}}
+	r := &Runtime{}
+	urls := replyImageSources(t.Context(), e, nil, nil)
+	if ref := r.agentCurrentHistoricalImageReference(t.Context(), e, urls); ref != "" {
+		t.Fatalf("false missing notice: %s", ref)
+	}
+	if urls := replyImageSources(withImageTextMode(t.Context(), r, e), e, nil, nil); len(urls) != 0 {
+		t.Fatal(urls)
+	}
+}

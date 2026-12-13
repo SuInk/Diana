@@ -70,7 +70,7 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 	if !ok {
 		return nil
 	}
-	query := earlierRecallQuery(event, queryText, history)
+	query := earlierRecallQuery(event, queryText, history, cfg)
 	if query == "" {
 		return nil
 	}
@@ -117,30 +117,26 @@ func (r *Runtime) earlierHistoryRecall(ctx context.Context, event MessageEvent, 
 }
 
 // earlierRecallQuery 是拿去查的文本：当前这条（带引用），前面接上同一个人刚连发的几条。
-func earlierRecallQuery(event MessageEvent, queryText string, history []MessageEvent) string {
+func earlierRecallQuery(event MessageEvent, queryText string, history []MessageEvent, configs ...BotConfig) string {
 	if isPokeHistoryEvent(event) {
 		return ""
 	}
 	var parts []string
-	sender := strings.TrimSpace(event.UserID)
-	if sender != "" && event.Time > 0 {
-		earliest := event.Time - int64(earlierRecallBurstWindow/time.Second)
-		for index := len(history) - 1; index >= 0 && len(parts) < earlierRecallBurstMax; index-- {
-			item := history[index]
-			if item.Time > 0 && item.Time < earliest {
-				break
-			}
-			if item.Outbound || isPokeHistoryEvent(item) || strings.TrimSpace(item.UserID) != sender || item.MessageID == event.MessageID {
+	// 引用已明确了指代。其余情况只接上这一轮尚未回复的连续发言。
+	if event.Quoted == nil && strings.TrimSpace(event.UserID) != "" && event.Time > 0 {
+		earlier := event.carryOver
+		if !event.carryOverSet {
+			earlier = pendingEarlierMessages(history, event, earlierRecallBurstMax, configs...)
+		}
+		for _, item := range earlier[max(0, len(earlier)-earlierRecallBurstMax):] {
+			if item.Time <= 0 || item.Time > event.Time || event.Time-item.Time > int64(earlierRecallBurstWindow/time.Second) || item.MessageThreadID != event.MessageThreadID {
+				parts = nil
 				continue
 			}
-			if text := strings.TrimSpace(historyPlainText(item)); text != "" {
+			if text := strings.TrimSpace(memoryRetrievalText(item, historyPlainText(item))); text != "" {
 				parts = append(parts, text)
 			}
 		}
-	}
-	// 收集时是倒序，翻回时间顺序。
-	for left, right := 0, len(parts)-1; left < right; left, right = left+1, right-1 {
-		parts[left], parts[right] = parts[right], parts[left]
 	}
 	if current := strings.TrimSpace(memoryRetrievalText(event, queryText)); current != "" {
 		parts = append(parts, current)

@@ -16,6 +16,8 @@ func TestDefaultReplySplitRuleSplitsAfterDanglingParen(t *testing.T) {
 		want  []string
 	}{
 		{"空格硬接两件事", "10个月7990个commit这还菜？（ 分发卡壳先别怪自己，苹果生态没设备确实玩不转", []string{"10个月7990个commit这还菜？（", "分发卡壳先别怪自己，苹果生态没设备确实玩不转"}},
+		{"两字尾注", "赶完了（大概", []string{"赶完了（大概"}},
+		{"短尾注不计空格", "挺好的（　 也 许吧", []string{"挺好的（　 也 许吧"}},
 		{"全角空格", "会吗（　我觉得会", []string{"会吗（", "我觉得会"}},
 		{"句尾单独的括号不动", "没绷住（", []string{"没绷住（"}},
 		{"收口的括号注释不动", "先装依赖（ 注意要 Node 20 ）再跑", []string{"先装依赖（ 注意要 Node 20 ）再跑"}},
@@ -66,5 +68,16 @@ func TestReplySplitRulesConfigDefaults(t *testing.T) {
 	}
 	if err := validateReplySplitRules(defaultReplySplitRules()); err != nil {
 		t.Fatalf("默认规则应合法：%v", err)
+	}
+}
+
+func TestReplySplitRulesUpgradeOnlyOldDefault(t *testing.T) {
+	old := BotConfig{ReplySplitRules: []string{previousParenSplitRule}}.WithDefaults()
+	if !reflect.DeepEqual(old.ReplySplitRules, defaultReplySplitRules()) {
+		t.Fatal(old.ReplySplitRules)
+	}
+	custom := []string{previousParenSplitRule, "//"}
+	if !reflect.DeepEqual((BotConfig{ReplySplitRules: custom}).WithDefaults().ReplySplitRules, custom) {
+		t.Fatal("custom rules changed")
 	}
 }
