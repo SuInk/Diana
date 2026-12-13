@@ -90,7 +90,7 @@
 ### Release 更新说明
 
 - Release 标题使用 `Diana vX.Y.Z`。
-- Release 正文使用中文：先写一句版本定位和本次更新摘要，再按实际内容分组。
+- Release 正文使用中文：先写一句版本定位和本次更新摘要，紧接着放 `安装与下载`，再按实际内容分组。
 - 不得只保留 GitHub 自动生成的提交或 PR 列表。每一项必须描述用户能感知的行为变化，以及必要的技术边界。
 - 根据版本内容选择以下章节；没有内容的章节可以省略：
   - `新增功能`
@@ -112,15 +112,8 @@
 
 ### 发布验证
 
-- 发布前核对 `skills/diana-install/SKILL.md` 与发布基线的 README、安装脚本一致；安装平台、依赖、权限或升级流程变化时同步更新 Skill。README 和文档首页只保留固定的 Skill 入口，不重复维护长安装 Prompt；安装说明包含 Termux 命令和 ARM64 边界。
-- 发布前至少运行并通过：`gofmt -l .`、`git diff --check`、`scripts/test-serial.sh ./...`（全仓库）、前端依赖安装与生产构建。涉及依赖变化时还要执行安全审计。
-- 发布 PR 的 CI 必须验证 Go 测试、Vue 构建、Linux amd64/arm64、Darwin amd64/arm64、Windows amd64 和 Docker 镜像。
-- 标签构建完成后，确认 GitHub Release 不是 Draft；正式版不得是 Prerelease，Beta/RC 标签必须标记为 Prerelease，并检查所有预期资产均已上传。
-- Release 必须包含各支持平台的下载文件和自更新清单 `latest.json`，新程序和一键安装脚本统一从 `latest.json` 取 SHA-256 与安装名。过渡期另发旧版自更新器用的 `diana-windows-amd64.zip` 和 `SHA256SUMS`，当前 CI 的预期资产数量为 14（5 个 macOS/Linux/Termux 单个程序 `diana-macos-amd64`、`diana-macos-arm64`、`diana-linux-amd64`、`diana-linux-arm64`、`diana-android-arm64`；`diana-windows-amd64.exe`；过渡用的 5 个 `.tar.gz` 完整包、`.zip` 和 `SHA256SUMS`；`latest.json`）；若工作流调整了产物矩阵，应按工作流重新计算。
-- 完整包统一使用 `diana-<系统>-<架构>.tar.gz`，包内只放一个 `diana`，不附带 `diana-webui-<系统>-<架构>` 兼容副本；Windows 直接发布 `diana-windows-amd64.exe`，macOS、Linux、Termux 直接发布不带扩展名的程序本身，卸载脚本都编在程序里（一键安装的 `run.sh` 由安装脚本生成）。`.tar.gz` 完整包现在都是过渡产物：v0.9.19 及更早的更新器只取清单里本平台第一条规则、装程序本身时不补执行位，所以 `latest.json` 里同一平台先列 `.tar.gz`、再列程序本身，新更新器取最后一条认得的规则。过渡期（CI 里标 LEGACY 的部分，几个版本后删）照旧给旧版自更新器发 `diana-windows-amd64.zip`、`SHA256SUMS`，包里保留 `frontend-next/dist`；`v0.9.10` 起的控制台可在 WebUI 里直接自动升级并迁移改名（`diana-webui` → `diana`），`v0.9.9` 及更早版本请重跑一键安装或手动安装。删掉过渡产物的那个版本，发布说明必须写明哪些旧版本要先重跑一键安装。
-- 发布后必须实际下载 `diana-macos-arm64`、`diana-windows-amd64.exe`、`diana-linux-amd64` 及 `latest.json`，独立计算 SHA-256 并与 `latest.json` 和 GitHub Release 页面显示的摘要都一致，并确认 macOS 程序能直接启动（前端已内嵌）。
-- `latest.json` 的 `packages` 必须为每个平台写明更新规则（`asset`、`sha256`、`format`、`binary`、`install_as`），自更新器照它下载和改名，格式见 [docs/update-channels.md](docs/update-channels.md)。改包名或格式时只改 CI 里生成清单的那一段，不在更新器里加兼容分支。程序改名（`install_as` 变化）由更新器统一迁移：新程序换名落地、旧名留兼容软链接、一键安装的启动入口同步改名，失败整体回滚，见 `model/updater/release_rename.go`；发改名版本前，确认用户已经能自动升到带这套迁移的版本，并在发布说明里写明从哪个版本起才能自动升级。
-- 面向用户的 macOS 文件名使用 `macos` 而非 `darwin`，例如 `diana-macos-arm64`；内部 Go 交叉编译继续使用 `GOOS=darwin`。
-- Docker 发布需要确认版本标签成功生成；正式版更新 `latest`，Beta/RC 更新 `beta`，Canary 更新 `canary`，预发布不得覆盖 `latest`（包括对应的 `-slim` 标签）。
-- 在 CI、Release 资产和校验全部完成前，不得向用户宣称版本已经发布成功。
-- 发布结束后清理本地产生的临时说明文件、TypeScript/Vite 构建缓存和临时预览服务，确保 `git status --short` 干净。
+- 发布前：`gofmt -l .`、`git diff --check`、`scripts/test-serial.sh ./...`、前端依赖安装与生产构建都通过；依赖有变时跑安全审计。安装平台、依赖或升级流程变了，同步更新 `skills/diana-install/SKILL.md`。
+- 发布 PR 等 CI 全绿（Go、前端、各平台交叉编译、Docker）再合并打标签。
+- 标签构建后检查：Release 不是 Draft，正式版不是 Prerelease、Beta/RC 是；资产数量与 CI 产物矩阵一致（命名和清单规则见 [docs/update-channels.md](docs/update-channels.md#发布产物)）；Docker 版本标签已生成，预发布不覆盖 `latest`。
+- 实际下载 `diana-macos-arm64`、`diana-windows-amd64.exe`、`diana-linux-amd64` 和 `latest.json`，SHA-256 与清单、Release 页面都一致，macOS 程序能直接启动。
+- 以上全部完成前不说发布成功；结束后清理临时文件和预览服务，`git status --short` 干净。

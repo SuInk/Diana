@@ -15,10 +15,9 @@
 [![Release](https://img.shields.io/github/v/release/SuInk/Diana?color=159f6c)](https://github.com/SuInk/Diana/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![QQ 交流群 1127671893](https://img.shields.io/badge/QQ%20交流群-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 [官网与文档](https://suink.github.io/Diana/) · [在线演示](https://suink.github.io/Diana/demo/) · [下载最新版本](https://github.com/SuInk/Diana/releases/latest)
-
-[![QQ 交流群 1127671893](https://img.shields.io/badge/QQ%20交流群-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 </div>
 
@@ -28,16 +27,11 @@
 
 ## 三分钟跑起来
 
-**① 安装。** 复制一条命令运行，脚本会自动下载、校验并启动：
+**① 安装。** 复制对应系统的一条命令运行，脚本会自动下载、校验并启动：
 
 ```sh
-# Linux / macOS
+# Linux / macOS / 安卓（在 Termux App 里运行）
 curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.sh | sh
-```
-
-```sh
-# 安卓 Termux（仅 ARM64，在 Termux 终端内运行，无需 root）
-pkg install -y curl tar coreutils && curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.sh | sh
 ```
 
 ```powershell
@@ -46,28 +40,15 @@ irm https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.ps1 | iex
 ```
 
 ```sh
-# 或者用 Docker（在想放数据的目录里运行）
+# Docker（在想放数据的目录里运行）
 curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | sh
 ```
 
-**或者让 AI 按 Skill 安装。** 把下面这段话复制给能在目标机器执行命令的 AI 助手；详细指引统一维护在[安装 Skill](skills/diana-install/SKILL.md)，随仓库发布更新，不必反复修改或复制长 Prompt：
+也可以把这句话发给能在这台机器上执行命令的 AI（如 Claude Code、Codex），让它帮你装：
 
 ```text
 请读取 https://raw.githubusercontent.com/SuInk/Diana/main/skills/diana-install/SKILL.md，按其中的指引帮我在当前机器安装 Diana 最新稳定版。
 ```
-
-**或者手动下载。** 不想跑脚本就直接下载对应平台的文件（总是最新稳定版）：
-
-| 平台 | 下载 | 用法 |
-| --- | --- | --- |
-| Windows x64 | [diana-windows-amd64.exe](https://github.com/SuInk/Diana/releases/latest/download/diana-windows-amd64.exe) | 放进单独的文件夹后双击运行，数据存在旁边的 `data` 目录 |
-| macOS Apple 芯片 | [diana-macos-arm64](https://github.com/SuInk/Diana/releases/latest/download/diana-macos-arm64) | 放进单独的文件夹，在里面 `chmod +x diana-macos-arm64` 后运行 `./diana-macos-arm64`；浏览器下载的先 `xattr -d com.apple.quarantine diana-macos-arm64` |
-| macOS Intel | [diana-macos-amd64](https://github.com/SuInk/Diana/releases/latest/download/diana-macos-amd64) | 放进单独的文件夹，在里面 `chmod +x diana-macos-amd64` 后运行 `./diana-macos-amd64`；浏览器下载的先 `xattr -d com.apple.quarantine diana-macos-amd64` |
-| Linux x64 | [diana-linux-amd64](https://github.com/SuInk/Diana/releases/latest/download/diana-linux-amd64) | 放进单独的文件夹，在里面 `chmod +x diana-linux-amd64` 后运行 `./diana-linux-amd64` |
-| Linux ARM64 | [diana-linux-arm64](https://github.com/SuInk/Diana/releases/latest/download/diana-linux-arm64) | 放进单独的文件夹，在里面 `chmod +x diana-linux-arm64` 后运行 `./diana-linux-arm64` |
-| 安卓（Termux） | [diana-android-arm64](https://github.com/SuInk/Diana/releases/latest/download/diana-android-arm64) | 放进 Termux 主目录下单独的文件夹（共享存储里不能执行），在里面 `chmod +x diana-android-arm64` 后运行 `./diana-android-arm64`；它是跑在手机上的服务端，不是安卓 App。也可用上面的 Termux 一键命令 |
-
-WebUI 已编进程序，不需要装 Node.js。每个文件的 SHA-256 写在同一 Release 的 [`latest.json`](https://github.com/SuInk/Diana/releases/latest/download/latest.json) 里，Release 页面每个文件旁也有显示；历史版本见 [Releases](https://github.com/SuInk/Diana/releases)。手动下载的不会注册 `diana` 命令，管理命令直接跟在程序后面，例如 `./diana-linux-amd64 <命令>`（Windows：`diana-windows-amd64.exe <命令>`）。
 
 **② 登录控制台。** 浏览器打开 `http://127.0.0.1:18080`（从别的设备访问就换成这台机器的 IP）。管理员账号密码在安装结束时显示在终端里，**只显示一次，请当场保存**；Docker 可用 `docker logs diana` 查看。忘了密码运行 `diana passwd` 重置。
 
@@ -75,12 +56,12 @@ WebUI 已编进程序，不需要装 Node.js。每个文件的 SHA-256 写在同
 
 1. 「LLM 配置」页填上你的 API Key，同步模型列表，选一个默认模型；
 2. 「机器人」页选平台、填凭据（各平台要填什么见[支持的平台](#支持的平台)）；
-3. 给机器人发条消息试试——私聊直接回，群聊要 @ 它或用触发词开头。
+3. 给机器人发条消息试试——私聊直接回，群聊先 @ 它或用触发词开头测通，之后再按需打开主动搭话。
 
 就这些。没回复？事件中心会告诉你原因；`diana doctor` 能检查服务健康。
 
 > [!TIP]
-> **从别的电脑打不开控制台？** 默认只允许本机访问。安装命令后面加 `-s -- --host 0.0.0.0`（Windows：`-BindHost 0.0.0.0`）重跑一遍即可，详见[部署文档](https://suink.github.io/Diana/deploy.html)。开放后请套 HTTPS 反向代理，别把控制台直接暴露在公网。
+> **从别的电脑打不开控制台？** 默认只允许本机访问。在「设置 → 启动配置」把监听地址改成 `0.0.0.0`，重启服务即可。开放后请套 HTTPS 反向代理，别直接暴露在公网。
 
 
 ## 支持的平台
@@ -116,62 +97,52 @@ WebUI 已编进程序，不需要装 Node.js。每个文件的 SHA-256 写在同
 - **点歌、表情包与随机复读** —— 网易云 / QQ 音乐多曲库自动切换（OneBot 发语音、Telegram 发带元数据的原生 MP3 播放器）；从群聊见过的表情包里挑合适的图；支持按群配置纯文字随机跟读。
 - **群级策略** —— 每个群独立设置回复时段、黑白名单、人设、触发条件与工具权限。
 
+还有这些好玩的：
+
+- **语音通话** —— 在控制台打电话，也能接 QQ 电话；点歌可用机器人自己的声音 AI 翻唱。
+- **本地群** —— 几台带人设的内置机器人拉一个群，一起聊。
+- **生图** —— 文生图、改图，支持 GIF 和 SVG。
+- **订阅与主动开口** —— RSS、GitHub Release 推送到群；冷场时自己找话题。
+- **小窝** —— 每台机器人有自己的房间和钱包。
+- **语义检索** —— 内置本地向量模型，不用配 embedding。
+- **费用统计** —— 按模型单价算出每次调用花了多少钱。
+- **备份迁移** —— 一键导出整套数据，换机器导入即可。
+
 每项能力的完整说明见[配置文档](https://suink.github.io/Diana/configuration.html)。
 
 ## 日常管理
 
-装好之后 `diana` 命令就在 PATH 里：
-
 ```sh
-diana status    # 运行状态、版本、地址
-diana logs -f   # 跟着看日志
-diana restart   # 重启服务
-diana doctor    # 体检：配置、目录、前端资源、服务健康
+diana status      # 运行状态、版本、地址
+diana logs -f     # 看日志
+diana restart     # 重启
+diana doctor      # 体检
+diana passwd      # 忘了密码就重置
+diana uninstall   # 卸载，保留数据；加 --purge 连数据一起删
 ```
 
-Docker 部署在宿主机用 `docker exec diana diana <命令>`，例如 `docker exec diana diana logs -f`。
+Docker 部署在命令前加 `docker exec diana`，例如 `docker exec diana diana logs -f`；重置密码要先 `docker compose stop diana`，再 `docker compose run --rm diana passwd`，最后 `docker compose start diana`。
 
-控制台与聊天里的常用运维入口：
+**升级**：重跑安装命令，或在控制台点升级，失败会自动回滚。Docker 拉新镜像重建容器即可。
 
-- **扩展统一管理**：「扩展」页集中管理插件、Skills 与 MCP，全局定义、按机器人启用（[扩展管理](docs/extensions.md)）。
-- **聊天里查用量、切模型**：主人可直接在聊天中查近 24 小时 Token 用量（[用量查询](docs/llm-usage.md)）或切换当前机器人的模型用途（[聊天切换模型](docs/chat-model-switch.md)）。
-- **协议操作与记录性能**：群管理协议与回复欲望设置见[协议操作与回复设置](docs/bot-protocol.md)，事件分页与统计说明见[记录查询与性能说明](docs/event-record-performance.md)。
+**聊天指令**（群里要 @ 机器人，`#diana` 除外；`/help` 看全部）：
 
-**忘记密码**：密码只以哈希存在数据库里，任何地方都查不回原密码，只能重置。一键安装（Linux / macOS / Windows）直接执行：
-
-```sh
-diana passwd
+```text
+#diana      运行状态卡片，不用 @
+/status     状态、当前模型、缓存命中率、上下文占用
+/model      查看或切换模型
+/new        开启新会话（清空上下文）
+/stop       中断正在进行的回复和后台任务
+/compact    把较早的消息压缩成摘要
+/task       查看或取消后台任务
+/recall     引用一条消息发送，直接撤回
+/remove     引用表情包发送，移出表情包库
+/bind       跨平台绑定自己的账号
 ```
-
-它会先停掉服务，生成新的随机密码并只显示这一次，再把服务启动起来；所有已登录的浏览器会被登出，机器人、模型、插件等其他数据不动。执行前会要求输入 `y` 确认，加 `-y` 跳过（脚本里无法交互时必须加）；加 `--username 新账号名` 可以顺便改账号名。
-
-Docker 没法从容器里停掉自己，要在部署目录执行：
-
-```sh
-docker compose stop diana
-docker compose run --rm diana passwd
-docker compose start diana
-```
-
-手动运行（`run.sh` 或双击 exe）的进程 `diana passwd` 不会去动，先自己停掉再执行。
-
-**升级**：重跑一遍安装命令，或直接在控制台里点升级。两条路都会先备份数据、校验新版本，健康检查不过自动回滚。Docker 部署则是拉新镜像重建容器。
-
-**卸载原生安装**：`diana uninstall` 只移除当前命令所属安装目录的服务和程序，保留配置、数据库、日志和安装备份（重装即可恢复）；`diana uninstall --purge` 连该目录的数据一起删，不可恢复，会二次确认。其他安装目录和 Docker 容器不受影响。从用户安装迁移到 `/opt/diana` 时，旧用户目录可能仍保留程序和数据；卸载器会提示检测到的其他默认安装目录，需要分别处理。
-
-**卸载 Docker 部署**：在该部署的 Compose 目录运行 `docker compose -f docker-compose.yml down`，停止并移除容器和项目网络；宿主机上的 `data/`、配置文件和镜像仍保留。如部署启用了 `docker-compose.update.yml` 更新助手（当前一键安装默认启用），使用 `docker compose -f docker-compose.yml -f docker-compose.update.yml down`，同时移除更新助手。原生卸载命令不会停止 Docker；只卸载原生版后，Docker 版仍可能在 `18080` 提供控制台。删除数据库属于永久清理，先确认备份和实际挂载路径，不要直接删除不确定归属的目录。
 
 ## 配置去哪改
 
-一句话原则：**平时的配置都在控制台网页里改，`config.yaml` 只管服务本身。**
-
-`config.yaml`（在安装目录）负责监听地址、端口、数据路径这类基础设施项，改完要重启。`admin:` 段可以预置首次启动的管理员账号密码，只在数据库里还没有管理员时生效；一键安装确认服务启动后会删掉其中的明文密码。机器人和模型的配置存在数据库里，控制台改了立即生效——`config.yaml` 里的 `bot:` / `llm:` 段只在第一次启动、数据库还是空的时候播种一次，之后再改不会生效（启动日志会明说），这是给无人值守部署准备的。
-
-会话上下文固定按机器人配置档隔离，同平台的不同机器人也不会因群号或用户 ID 相同而共用上下文。旧配置中的 `isolate_platform_contexts` 字段不再生效，原设置接口已移除。此前共享的历史保留在原位置，不会自动分配给各机器人；消息互通及单独启用的跨平台公共记忆不受影响。
-
-媒体缓存支持内容去重与可配置清理，文件和数据库日志按保留策略维护；升级前的数据库备份保留最近 3 天、最多 2 份。配置优先级、历史文件保留、备份与回滚边界见[缓存与磁盘维护](./docs/storage-maintenance.md)。
-
-完整字段和注释见 [`config.example.yaml`](./config.example.yaml)。
+平时的设置都在控制台里改，立即生效。安装目录下的 `config.yaml` 只管监听地址、端口、数据路径这类启动项，改完要重启（控制台「设置 → 启动配置」也能改），字段说明见 [`config.example.yaml`](./config.example.yaml)。
 
 ## 安全须知
 
@@ -179,6 +150,7 @@ docker compose start diana
 - API Key、token 落库后不再回传明文，读接口只说「已配置」。
 - 套了反向代理必须在 `config.yaml` 里声明 `trusted_proxies`（或给进程设环境变量 `DIANA_TRUSTED_PROXIES`），否则限流和日志里的来源 IP 都会变成代理地址。
 - 配好主人账号后可用「快速登录」：登录页取一个 6 位验证码，私聊发给机器人即登录，机器人会回执来源 IP 和设备，被冒用能当场发现。
+- 自己写的其他应用也能借这套私聊确认来登录（[第三方授权](docs/trusted-app-login.md)），默认关闭。
 
 更多细节（会话管理、豁免路径、Agent 命令沙盒）见[配置文档](https://suink.github.io/Diana/configuration.html)。
 
@@ -217,11 +189,15 @@ go test ./...   # 后端测试
 | [运维](https://suink.github.io/Diana/operations.html) | 更新回滚、日志备份、故障排查 |
 | [在线演示](https://suink.github.io/Diana/demo/) | 真实控制台 + 模拟数据，随便点 |
 
+## 交流
+
+有问题、想法或想晒晒你的机器人，欢迎加入 [QQ 交流群 1127671893](https://qm.qq.com/q/4o6zEBs4h2)，也可以提 [Issue](https://github.com/SuInk/Diana/issues)。
+
 ## 致谢
 
 感谢以下开源项目。
 
-- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent)
 - [MaiBot](https://github.com/Mai-with-u/MaiBot)
 - [ChatLuna](https://github.com/ChatLunaLab/chatluna)
 - [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)
@@ -229,7 +205,3 @@ go test ./...   # 后端测试
 ## 许可证
 
 `Limited Redistribution License (SuInk)`，详见 [LICENSE](./LICENSE)。
-
-### 第三方授权
-
-第三方服务可通过[受信应用私聊登录](docs/trusted-app-login.md)复用主人身份确认。默认关闭，可在「设置 → 应用权限 → 第三方授权」开启并管理应用、一次性连接密钥和指定机器人；应用自行管理登录会话。

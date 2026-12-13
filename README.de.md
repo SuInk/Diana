@@ -14,10 +14,9 @@ Ein selbstgehosteter Single-Binary-KI-Agent — erkennt in Gruppenchats von selb
 [![Release](https://img.shields.io/github/v/release/SuInk/Diana?color=159f6c)](https://github.com/SuInk/Diana/releases/latest)
 [![Go](https://img.shields.io/badge/Go-1.25%2B-00ADD8)](https://go.dev/)
 [![License](https://img.shields.io/badge/License-Limited%20Redistribution-informational)](./LICENSE)
+[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 [Website](https://suink.github.io/Diana/de/) · [Dokumentation (EN)](https://suink.github.io/Diana/en/deploy.html) · [Live-Demo](https://suink.github.io/Diana/demo/) · [Neuestes Release](https://github.com/SuInk/Diana/releases/latest)
-
-[![QQ Group 1127671893](https://img.shields.io/badge/QQ%20Group-1127671893-12B7F5?logo=qq&logoColor=white)](https://qm.qq.com/q/4o6zEBs4h2)
 
 </div>
 
@@ -179,11 +178,15 @@ PRs sind herzlich willkommen! Details in [CONTRIBUTING.md](./CONTRIBUTING.md) un
 | [Betrieb](https://suink.github.io/Diana/en/operations.html) | Updates, Backups, Fehlerbehebung |
 | [Live-Demo](https://suink.github.io/Diana/demo/) | Die echte Konsole mit Beispieldaten |
 
+## Community
+
+Fragen, Ideen oder ein Bot zum Vorzeigen? Tritt der [QQ-Gruppe 1127671893](https://qm.qq.com/q/4o6zEBs4h2) bei oder eröffne ein [Issue](https://github.com/SuInk/Diana/issues).
+
 ## Danksagung
 
 Vielen Dank an die folgenden Open-Source-Projekte.
 
-- [雨夹雪](https://github.com/mizorewww/pi-extension-telegram-agent)
+- [pi-extension-telegram-agent](https://github.com/mizorewww/pi-extension-telegram-agent)
 - [MaiBot](https://github.com/Mai-with-u/MaiBot)
 - [ChatLuna](https://github.com/ChatLunaLab/chatluna)
 - [ChatLuna Character](https://github.com/ChatLunaLab/chatluna-character)

@@ -25,7 +25,7 @@ description: 安装或升级 Diana 服务端，支持 Linux、macOS、Windows、
 ## 安卓 Termux
 
 - 在原生 Termux 终端中识别 `TERMUX_VERSION` / `PREFIX` 和 CPU 架构；当前仅发布 ARM64 的 Android 构建。不要把它当作普通 Linux 下载 Linux 包，也不擅自改为 proot 部署。
-- 按 README 先用 `pkg install -y curl tar coreutils` 准备依赖，再执行同一份 `scripts/install.sh`；无需 root 或 sudo。程序安装在 Termux 私有目录，不放到共享存储中执行。
+- 执行与 Linux / macOS 相同的 `scripts/install.sh` 一键命令（Termux 默认环境已带 curl、tar、coreutils；精简过环境缺命令时先 `pkg install -y curl tar coreutils`）；无需 root 或 sudo。程序安装在 Termux 私有目录，不放到共享存储中执行。
 - 说明它是运行在手机上的服务端，不是 APK。安装脚本会尝试获取唤醒锁并生成 Termux:Boot 启动脚本；提醒用户关闭 Android 对 Termux 的电池优化。开机自启需另行安装并打开一次 Termux:Boot，不能仅凭启动脚本存在就声称已启用自启。
 
 ## 交付给用户

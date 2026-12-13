@@ -83,3 +83,12 @@ Docker 保留每个完整版本标签（及对应的 `-slim` 标签）。正式�
 安装脚本 `scripts/docker.sh` 只在完整版和 slim 之间做选择（交互时提问，非交互默认完整版，`DIANA_VARIANT=full|slim` 可预先指定），通道固定为 Release。选定的镜像写进部署目录 `.env` 的 `DIANA_IMAGE=`，脚本重复执行不会覆盖已有取值；换通道同样改这一行，例如 `DIANA_IMAGE=ghcr.io/suink/diana:beta-slim`。
 
 Docker 一键安装脚本默认生成内部令牌并加载 `docker-compose.update.yml`；已有部署须在原目录重跑同一安装命令，手工 Compose 部署须由宿主机配置助手。可用 `DIANA_DOCKER_SELF_UPDATE=0` 省略或关闭助手。助手只监控带标签的 Diana 容器，Docker socket 不挂给主程序，HTTP 接口不映射宿主机端口。WebUI 通道必须与 `DIANA_IMAGE` 的滚动标签一致；`latest` 仅接正式版，`beta` 对应 Beta/RC，`canary` 对应 Canary，`-slim` 同理。固定版本标签不自动前进。若 Beta/Canary 通道当前最新候选是正式版，旧的 `beta`/`canary` 标签并不因此前进，版本面板会拒绝将该候选误报为可安装；要切到正式版需在部署目录改用 `latest` 后重建。Docker 镜像更新不会像完整包更新那样在健康检查失败时自动回退，需在部署主机固定旧版本标签并重建。启用助手会授予它对宿主机 Docker 的控制权，应只在可信部署中使用。
+
+## 发布产物
+
+发版时核对产物用，改产物矩阵时同步更新这里。
+
+- Release 必须包含各支持平台的下载文件和自更新清单 `latest.json`，新程序和一键安装脚本统一从 `latest.json` 取 SHA-256 与安装名。过渡期另发旧版自更新器用的 `diana-windows-amd64.zip` 和 `SHA256SUMS`，当前 CI 的预期资产数量为 14（5 个 macOS/Linux/Termux 单个程序 `diana-macos-amd64`、`diana-macos-arm64`、`diana-linux-amd64`、`diana-linux-arm64`、`diana-android-arm64`；`diana-windows-amd64.exe`；过渡用的 5 个 `.tar.gz` 完整包、`.zip` 和 `SHA256SUMS`；`latest.json`）；若工作流调整了产物矩阵，应按工作流重新计算。
+- 完整包统一使用 `diana-<系统>-<架构>.tar.gz`，包内只放一个 `diana`，不附带 `diana-webui-<系统>-<架构>` 兼容副本；Windows 直接发布 `diana-windows-amd64.exe`，macOS、Linux、Termux 直接发布不带扩展名的程序本身，卸载脚本都编在程序里（一键安装的 `run.sh` 由安装脚本生成）。`.tar.gz` 完整包现在都是过渡产物：v0.9.19 及更早的更新器只取清单里本平台第一条规则、装程序本身时不补执行位，所以 `latest.json` 里同一平台先列 `.tar.gz`、再列程序本身，新更新器取最后一条认得的规则。过渡期（CI 里标 LEGACY 的部分，几个版本后删）照旧给旧版自更新器发 `diana-windows-amd64.zip`、`SHA256SUMS`，包里保留 `frontend-next/dist`；`v0.9.10` 起的控制台可在 WebUI 里直接自动升级并迁移改名（`diana-webui` → `diana`），`v0.9.9` 及更早版本请重跑一键安装或手动安装。删掉过渡产物的那个版本，发布说明必须写明哪些旧版本要先重跑一键安装。
+- `latest.json` 的 `packages` 必须为每个平台写明更新规则（`asset`、`sha256`、`format`、`binary`、`install_as`），自更新器照它下载和改名，格式见上文「latest.json 的平台规则」。改包名或格式时只改 CI 里生成清单的那一段，不在更新器里加兼容分支。程序改名（`install_as` 变化）由更新器统一迁移：新程序换名落地、旧名留兼容软链接、一键安装的启动入口同步改名，失败整体回滚，见 `model/updater/release_rename.go`；发改名版本前，确认用户已经能自动升到带这套迁移的版本，并在发布说明里写明从哪个版本起才能自动升级。
+- 面向用户的 macOS 文件名使用 `macos` 而非 `darwin`，例如 `diana-macos-arm64`；内部 Go 交叉编译继续使用 `GOOS=darwin`。
