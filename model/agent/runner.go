@@ -573,7 +573,7 @@ run:
 			// 翻过群聊只能帮助理解语境，不能当作外部事实的出处。
 			// 不把历史工具查回的成员信息转交给复核模型。
 			direct := reviewPlain && len(sources) == 0 && !slices.ContainsFunc(steps, func(s Step) bool {
-				return s.Tool != "chat_history" && s.Tool != webSearchToolName && s.Tool != browserRenderToolName
+				return !isReplyDeliveryTool(s.Tool) && s.Tool != "chat_history" && s.Tool != webSearchToolName && s.Tool != browserRenderToolName
 			})
 			if len(sources) > 0 || direct {
 				detailReviewed = true

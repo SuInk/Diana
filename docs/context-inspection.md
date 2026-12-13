@@ -1,6 +1,17 @@
 # 怎么看上下文里有什么
 
-两个入口，回答的是三个不同的问题。
+## 从代码看一轮回复
+
+从 [reply_context.go](../model/assistant/reply_context.go) 顶部的 `buildReplyContext` 开始。要改某一层放在哪里，先看这个函数。历史和图片可以提前读取，读取顺序不决定它们在请求里的位置。
+
+| 想看什么 | 同一文件里的函数 |
+| --- | --- |
+| 人设、稳定历史、缓存断点、本轮背景、追发、引用和当前消息怎么拼 | `buildReplyContext` |
+| 网关续接旧对话后，哪些消息按什么顺序发给模型 | `assembleReplyTranscript` |
+| 本轮正文里的「最近消息」「最后消息」「记忆与背景」「提示」怎么排 | `renderReplyTurn` |
+| 当前消息带了哪些图、哪些来源需要退回文字描述 | `currentReplyMessage` |
+
+例如排查一张图为什么出现两遍，先看 `currentReplyMessage` 收到了哪些原图和来源，再看 [transcript_context.go](../model/assistant/transcript_context.go) 的 `buildTranscriptContext` 如何去重和续接。只有当前轮需要的内容要标记为 `Transient`，避免下一轮继续带上。
 
 ## 1. 上下文占比（事件页）
 

@@ -1378,42 +1378,7 @@ func currentPromptTextWithSemanticContext(event MessageEvent, text string, sourc
 		// 只是叫了一声：原话照留，接话方式放在 <system-reminder> 注解里，避免和用户原话混在一起。
 		text += "\n\n<system-reminder>\n" + annotation.wakeGuidance() + "\n</system-reminder>"
 	}
-	if sourceContext.RequestedSourceCount > 1 {
-		overrides := annotation.Overrides
-		counts := map[string]string{
-			"sources":      itoa(sourceContext.RequestedSourceCount),
-			"text_sources": itoa(sourceContext.TextSourceCount),
-			"images":       itoa(sourceContext.AttachedImageCount),
-			"missing":      itoa(sourceContext.MissingSourceCount),
-		}
-		switch {
-		case sourceContext.TextSourceCount > 0 && sourceContext.AttachedImageCount > 0:
-			text += "\n\n" + overrides.render(promptNoteSourcesTextImagesSpec, counts)
-		case sourceContext.AttachedImageCount > 0:
-			text += "\n\n" + overrides.render(promptNoteSourcesImagesSpec, counts)
-		case sourceContext.TextSourceCount > 0:
-			text += "\n\n" + overrides.render(promptNoteSourcesTextSpec, counts)
-		default:
-			text += "\n\n" + overrides.render(promptNoteSourcesRecordsSpec, counts)
-		}
-		if sourceContext.MissingSourceCount > 0 {
-			text += overrides.render(promptNoteSourcesMissingSpec, counts)
-		}
-	}
-	if notice := strings.TrimSpace(event.imageContextNotice); notice != "" {
-		text += "\n\n【媒体状态】" + notice
-	}
-	if notice := strings.TrimSpace(event.retryNotice); notice != "" {
-		text += "\n\n【重试】" + notice
-	}
-	quotedCoveredBySemanticBlock := event.Quoted != nil && event.Quoted.Semantic && len(eventSemanticSourceMessageIDs(event)) > 0
-	if quoted := quotedPromptText(event.Quoted); quoted != "" && !quotedCoveredBySemanticBlock {
-		text += "\n\n" + quoted
-	}
-	if reference := recentTextReferencePrompt(event.recentTextReference); reference != "" {
-		text += "\n\n" + reference
-	}
-	text = segmentAtTags(text, event.Segments)
+	text = annotateReplyMessage(text, event, sourceContext, annotation.Overrides, sourceContext.RequestedSourceCount > 1)
 	return "【当前需要回复的消息】" + currentMessageChatScopeTag(event) + currentMessageTiming(event.Time, annotation.Now, profileLocation(event.ProfileID)) + currentMessageIDTag(event) + "【当前发言者】" + promptSenderIdentity(event) + "\n" + text
 }
 

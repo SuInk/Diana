@@ -31,9 +31,13 @@ func TestPromptNoteOverridesReachCurrentMessage(t *testing.T) {
 		promptNoteSourcesTextSpec.Key:    "共 {sources} 条来源，{text_sources} 条有字。",
 		promptNoteSourcesMissingSpec.Key: "缺 {missing} 条。",
 	}
-	got := currentPromptTextWithSemanticContext(event, "看看这几条", sources, promptAnnotation{Overrides: overrides})
-	if !strings.Contains(got, "\n\n共 3 条来源，2 条有字。缺 1 条。") {
-		t.Fatalf("来源注解的占位符没有渲染：\n%s", got)
+	for _, render := range []func(MessageEvent, string, semanticReferenceContext, promptAnnotation) string{
+		currentPromptTextWithSemanticContext, chatGatewayCurrentMessageText,
+	} {
+		got := render(event, "看看这几条", sources, promptAnnotation{Overrides: overrides})
+		if !strings.Contains(got, "\n\n共 3 条来源，2 条有字。缺 1 条。") {
+			t.Fatalf("来源注解的占位符没有渲染：\n%s", got)
+		}
 	}
 }
 
