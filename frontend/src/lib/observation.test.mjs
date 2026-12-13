@@ -39,7 +39,7 @@ test("并行步骤按开始时间排列，图片请求不能作为文本回放",
   assert.equal(rows[0].tokens, 10);
   assert.equal(rows[0].width, 100);
   assert.equal(rows[0].replayable, true);
-  assert.equal(rows[1].offset, 50);
+  assert.equal(rows[1].width, 0);
   assert.equal(rows[1].replayable, false);
 });
 
@@ -114,4 +114,23 @@ test("旧 OneBot 事件使用统一平台名，其他平台保留各自的入站
     assert.equal("group_id" in inbound, false);
     assert.equal("post_type" in inbound, platform === "onebot-v11");
   }
+});
+
+test("并行调用按开始时间排列，用实际调用耗时比对，不重复计算整轮耗时", () => {
+  const rows = observationSteps([
+    { created_at: "2026-01-01T00:00:01Z", level: "error", metadata: { phase: "agent_tool_completed", duration_ms: 500, tool: "search" } },
+    { created_at: "2026-01-01T00:00:02Z", metadata: { phase: "model_request", duration_ms: 2000,
+      response: { model: "chat", usage: { input_tokens: 6, output_tokens: 4 } } } },
+    { created_at: "2026-01-01T00:00:03Z", metadata: { phase: "agent_completed", duration_ms: 3000 } }
+  ]);
+  assert.deepEqual(rows.map(row => row.width), [100, 25, 0]);
+  assert.equal(rows[0].tokens, 10);
+  assert.equal(rows[0].model, "chat");
+  assert.equal(rows[1].title, "search");
+  assert.equal(rows[1].failed, true);
+});
+
+test("没有耗时的步骤仍可显示，不生成虚假的时间条", () => {
+  assert.deepEqual(observationSteps([]), []);
+  assert.equal(observationSteps([{ metadata: { phase: "agent_started" } }])[0].width, 0);
 });

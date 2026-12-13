@@ -14,9 +14,9 @@
     </div>
     <div v-else-if="context" class="info">
       <strong>{{ platformName }} · {{ scope?.profile_id ? context.name : "平台默认配置" }}{{ context.group_applied ? " · 已应用群配置" : "" }}</strong>
-      <span v-if="room.source" class="muted">起草沿用这一步保存的文字上下文，后续消息追加到末尾。</span>
-      <span v-else class="muted">起草使用{{ scope?.profile_id ? "当前" : "默认" }}人设和模拟对话。</span>
-      <span class="muted">按当前规则过滤、分条和编码。回执为模拟结果，不连接平台，不执行工具、审核或读写真实记忆。</span>
+      <span v-if="room.source" class="muted">沿用已保存的文字上下文。</span>
+      <span v-else class="muted">使用{{ scope?.profile_id ? "当前" : "默认" }}人设。</span>
+      <span class="muted">仅预览，消息不会发到平台。不执行工具、审核或读写真实记忆。</span>
     </div>
     <span v-else class="muted">正在读取机器人配置…</span>
     <div class="conversation" ref="history">
@@ -221,7 +221,7 @@ async function preview() {
 </script>
 
 <style scoped>
-.simulation { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; }
+.simulation { display: grid; grid-template-columns: minmax(0,1fr); gap: 12px; font-size: 13px; overflow-wrap: anywhere; line-height: 1.55; }
 .bar, .tools { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .bar .app-select { width: auto; min-width: 0; max-width: 100%; }
 .info { display: grid; gap: 3px; font-size: 12px; }

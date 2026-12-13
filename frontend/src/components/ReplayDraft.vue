@@ -3,7 +3,7 @@
 
 <template>
   <button type="button" class="btn small" :class="{ primary: !simulation }" :disabled="disabled" @click="show">
-    {{ simulation ? "用模型起草" : "作为草稿重新调用" }}
+    {{ simulation ? "用模型起草" : "重新调用" }}
   </button>
   <Modal v-if="open" :title="simulation ? '用模型起草' : '单步回放'" wide initial-focus=".app-select-trigger" @close="open = false">
     <form :id="formId" class="draft" @submit.prevent="run">

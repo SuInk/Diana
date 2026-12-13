@@ -3,11 +3,26 @@
 
 <template>
   <div>
+    <ObservationLab v-if="observing && (!observedID || observedEvent)" :key="observedID || botScope" :event="observedEvent" :steps="observedSteps"
+      :loading="observedEvent && traceLoading[observedEvent.id]" :error="observationError"
+      :reason="observedEvent && traceEmptyReason[observedEvent.id]" @close="closeObservation" @retry="observe(observedEvent)">
+      <div v-if="observedEvent" class="observation-summary">
+        <div class="event-actions">
+          <span class="badge" :class="decisionClass(observedEvent)">{{ decisionLabel(observedEvent) }}</span>
+          <strong>{{ senderDisplayName(observedEvent) }}</strong>
+          <span v-if="observedEvent.duration_ms" class="muted">总耗时 {{ formatDuration(observedEvent.duration_ms) }}</span>
+          <span v-else class="muted">{{ pendingElapsedText(observedEvent) }}</span>
+          <span v-if="observedEvent.total_tokens" class="muted">{{ formatNumber(observedEvent.total_tokens) }} tokens</span>
+        </div>
+        <p>{{ displayMessageText(observedEvent.text) || "无文字内容" }}</p>
+        <p class="muted">{{ observedEvent.reason || fallbackDecisionReason(observedEvent) }}</p>
+        <p v-if="observedEvent.reply || observedEvent.handled || observedEvent.decision === 'replied'" class="observed-reply">{{ replyResultText(observedEvent) }}</p>
+        <span v-if="observedEvent.delivery_stage" class="muted">{{ deliveryLabel(observedEvent) }}</span>
+        <span v-if="observedEvent.error && observedEvent.reason && !observedEvent.reason.includes(observedEvent.error)" class="event-error">{{ observedEvent.error }}</span>
+        <span v-if="observedEvent.delivery_error" class="event-error">{{ observedEvent.delivery_error }}</span>
+      </div>
+    </ObservationLab>
     <!-- 刷新放最右，跟其他记录页的刷新同一个位置。刷新和回补是整页的动作，不是筛选条件：teleport 到页头那排标签的右边去。 -->
-    <ObservationLab :key="observedEvent?.id || botScope" :open="observing" :event="observedEvent"
-      :steps="observedEvent ? traceSteps[observedEvent.id] ?? [] : []"
-      :loading="observedEvent && traceLoading[observedEvent.id]"
-      :reason="observedEvent && traceEmptyReason[observedEvent.id]" @close="closeObservation" />
     <Teleport v-if="actionsHost" :to="actionsHost">
       <button class="btn" type="button" @click="observe()">模拟</button>
       <!-- 回补原来在机器人配置的页头。但发现「有消息漏了」是在这一页：翻记录时
@@ -889,15 +904,20 @@ function formatMemoryScore(value: number): string {
 const memoriesOpen = ref<Record<string, boolean>>({});
 const temporaryMemoriesOpen = ref<Record<string, boolean>>({});
 const observing = ref(false);
-const observedEvent = ref<AssistantEventDetail>();
+const observedID = ref("");
+const observationError = ref("");
+const observedEvent = computed(() => events.value.find(event => event.id === observedID.value));
+const observedSteps = computed(() => visibleTraceSteps(traceSteps.value[observedID.value] ?? []));
 function closeObservation() {
   observing.value = false;
-  observedEvent.value = undefined;
+  observedID.value = "";
+  observationError.value = "";
 }
 function observe(event?: AssistantEventDetail) {
-  observedEvent.value = event;
+  observedID.value = event?.id ?? "";
+  observationError.value = "";
   observing.value = true;
-  if (event && !traceLoading.value[event.id]) void fetchTrace(event);
+  if (event && !traceLoading.value[event.id]) void fetchTrace(event, !traceLoaded.value[event.id]);
 }
 const traceOpen = ref<Record<string, boolean>>({});
 const subtaskTraceOpen = ref<Record<string, boolean>>({});
@@ -1342,6 +1362,7 @@ async function load(reset: boolean): Promise<void> {
     pendingLiveEvents.value = false;
     summaryResponse.value = null;
     summaryLoading.value = true;
+    if (observedID.value) closeObservation();
     traceLoaded.value = {};
     traceOpen.value = {};
     subtaskTraceOpen.value = {};
@@ -1999,21 +2020,35 @@ async function toggleTrace(event: AssistantEventDetail): Promise<void> {
   await fetchTrace(event, !traceLoaded.value[event.id]);
 }
 
+const traceRequests = new Map<string, symbol>();
 // showLoading 为 false 时不切「正在读取」：处理完自动重读时，已经摊开的调用链原地换内容，不闪一下空白。
 async function fetchTrace(event: AssistantEventDetail, showLoading = true): Promise<void> {
+  const request = Symbol();
+  traceRequests.set(event.id, request);
   if (showLoading) traceLoading.value = { ...traceLoading.value, [event.id]: true };
   try {
     const result = await getAssistantEventTrace(event.id);
-    event.memories = result.memories ?? [];
-    event.temporary_memories = result.temporary_memories ?? [];
+    if (traceRequests.get(event.id) !== request) return;
+    if (observedID.value === event.id) observationError.value = "";
+    const current = events.value.find(item => item.id === event.id) ?? event;
+    current.memories = result.memories ?? [];
+    current.temporary_memories = result.temporary_memories ?? [];
     traceSteps.value = { ...traceSteps.value, [event.id]: result.steps ?? [] };
     traceEmptyReason.value = { ...traceEmptyReason.value, [event.id]: result.empty_reason ?? "" };
     traceLoaded.value = { ...traceLoaded.value, [event.id]: true };
   } catch (error) {
-    if (showLoading) traceOpen.value = { ...traceOpen.value, [event.id]: false };
-    toastError(error instanceof Error ? error.message : "调试调用链加载失败");
+    if (traceRequests.get(event.id) !== request) return;
+    const reason = error instanceof Error ? error.message : "调试调用链加载失败";
+    if (observedID.value === event.id) observationError.value = reason;
+    else {
+      if (showLoading) traceOpen.value = { ...traceOpen.value, [event.id]: false };
+      toastError(reason);
+    }
   } finally {
-    if (showLoading) traceLoading.value = { ...traceLoading.value, [event.id]: false };
+    if (traceRequests.get(event.id) === request) {
+      traceRequests.delete(event.id);
+      traceLoading.value = { ...traceLoading.value, [event.id]: false };
+    }
   }
 }
 
@@ -2240,7 +2275,7 @@ function listedEventsFor(ref: LiveEventRef): AssistantEventDetail[] {
 }
 
 function traceExpanded(event: AssistantEventDetail): boolean {
-  return Boolean(traceOpen.value[event.id] || event.subtasks?.some((task) => subtaskTraceOpen.value[task.task_id]));
+  return Boolean(observedID.value === event.id || traceOpen.value[event.id] || event.subtasks?.some((task) => subtaskTraceOpen.value[task.task_id]));
 }
 
 const liveSync = createLiveEventSync({
@@ -2994,6 +3029,10 @@ onBeforeUnmount(() => {
   flex-shrink: 0;
   transition: transform 160ms ease;
 }
+
+.observation-summary { display: grid; gap: 7px; min-width: 0; }
+.observation-summary p { margin: 0; white-space: pre-wrap; max-height: 145px; overflow: auto; }
+.observed-reply { padding: 10px 12px; background: var(--surface-2); border-radius: 8px; }
 
 .trace-chevron-open {
   transform: rotate(180deg);

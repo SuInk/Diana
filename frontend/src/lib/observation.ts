@@ -65,18 +65,18 @@ export function observationSteps(steps: AppLogEntry[]) {
     const model = String(meta.model || response.model || request.model || "");
     const kind = meta.phase === "reply_timeline" ? "投递" : meta.phase === "model_request" ? "模型" : meta.tool ? "工具" : "事件";
     // 完成事件的 duration_ms 覆盖整个 Agent 生命周期，时间点仍是结束时刻。
-    const start = kind === "模型" || kind === "工具" ? end - duration : end;
+    const callMs = kind === "模型" || meta.phase === "agent_tool_completed" ? duration : 0;
+    const start = end - callMs;
     const output = typeof meta.response === "string" ? meta.response : String(response.text ?? "");
     return {
-      step, meta, request, model, kind, output, duration, end, start,
+      step, meta, request, model, kind, output, duration, callMs, start, failed: step.level === "error" || !!meta.error,
       title: (kind === "模型" ? model : String(meta.tool ?? "")) || step.message,
       tokens: Number(usage.total_tokens) || (Number(usage.input_tokens) || 0) + (Number(usage.output_tokens) || 0),
       replayable: kind === "模型" && textMessages(request).length > 0
     };
   }).sort((a, b) => a.start - b.start);
-  const start = rows[0]?.start ?? 0;
-  const span = rows.reduce((max, row) => Math.max(max, row.end - start), 1);
-  return rows.map(row => ({ ...row, offset: 100 * (row.start - start) / span, width: 100 * (row.end - row.start) / span }));
+  const longest = rows.reduce((max, row) => Math.max(max, row.callMs), 0);
+  return rows.map(row => ({ ...row, width: longest ? 100 * row.callMs / longest : 0 }));
 }
 
 export interface SimulationMessage {
