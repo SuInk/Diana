@@ -49,8 +49,6 @@ irm https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | sh
 ```
 
-L'installeur natif ne requiert aucun droit administrateur. **Pour mettre à jour, relancez la même commande.** Plus d'options dans le [guide de déploiement](https://suink.github.io/Diana/en/deploy.html).
-
 **Ou laissez un assistant IA l'installer via le Skill.** Collez cette instruction dans un assistant capable d'exécuter des commandes (instructions synchronisées avec chaque version dans le [Skill d'installation](skills/diana-install/SKILL.md)) :
 
 ```text

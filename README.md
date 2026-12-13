@@ -50,8 +50,6 @@ irm https://raw.githubusercontent.com/SuInk/Diana/main/scripts/install.ps1 | iex
 curl -fsSL https://raw.githubusercontent.com/SuInk/Diana/main/scripts/docker.sh | sh
 ```
 
-原生安装不需要管理员权限。**升级也是重跑同一条命令**；以前用 sudo 装过的，脚本会自动接着用原来的安装。更多安装方式见[部署文档](https://suink.github.io/Diana/deploy.html)。
-
 **或者让 AI 按 Skill 安装。** 把下面这段话复制给能在目标机器执行命令的 AI 助手；详细指引统一维护在[安装 Skill](skills/diana-install/SKILL.md)，随仓库发布更新，不必反复修改或复制长 Prompt：
 
 ```text
