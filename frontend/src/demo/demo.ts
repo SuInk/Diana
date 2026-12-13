@@ -3523,6 +3523,19 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
   if (traceMatch) {
     const eventID = decodeURIComponent(traceMatch[1]);
     const steps = eventID === "demo-event-1" ? trace.filter((step) => !step.id.startsWith("trace-image")) : eventID === "demo-event-4" ? trace.filter((step) => step.id === "trace-image-model") : eventID === "demo-event-image-failed" ? trace.filter((step) => step.id.startsWith("trace-image-failed")) : [];
+    if (eventID === "demo-event-1") {
+      return json({
+        event_id: eventID, steps,
+        memories: [{
+          kind: "preference", topic: "发布摘要格式", content: "先列用户能看到的变化，再说明兼容性。",
+          source_type: "group", source_group_id: "100200301", visibility: "group", confidence: 0.92, retrieval_score: 0.864
+        }],
+        temporary_memories: [{
+          kind: "session_thread", scope: "session", topic: "今天的发布变更", content: "正在核对仓库记录和发布说明。",
+          source_message_id: "demo-7319", version: 2
+        }]
+      });
+    }
     return json({ event_id: eventID, steps, ...(steps.length ? {} : { empty_reason: "这条演示消息没有保存调用详情。" }) });
   }
 

@@ -54,8 +54,136 @@ export function replyStages(raw: unknown) {
     .sort((a, b) => a.ms - b.ms);
 }
 
-export function observationSteps(steps: AppLogEntry[]) {
-  const rows = steps.map(step => {
+function traceToolCallKey(step: AppLogEntry): string {
+  const metadata = step.metadata ?? {};
+  return [metadata.trace_id ?? "", metadata.subtask_id ?? "", metadata.model_turn ?? "", metadata.tool_call ?? "", metadata.tool ?? ""].join("|");
+}
+
+function toolNamesOf(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .map((item) => (typeof item === "string" ? item : String((item as Record<string, unknown> | null)?.name ?? "")))
+    .filter((name) => name !== "");
+}
+
+export function observationDuration(ms: number) {
+  return ms < 1000 ? ms + " ms" : (ms / 1000).toFixed(2) + " s";
+}
+
+export function traceSummary(step: AppLogEntry): string {
+  const metadata = step.metadata ?? {};
+  if (step.action === "cross_group_context") {
+    const parts = [String(metadata.search_range ?? "历史检索")];
+    if (metadata.skip_reason) parts.push(String(metadata.skip_reason));
+    parts.push(`文字候选 ${Number(metadata.keyword_candidates ?? 0)}`, `语义候选 ${Number(metadata.semantic_candidates ?? 0)}`, `补入历史 ${Number(metadata.selected ?? 0)}`);
+    if (metadata.keyword_status) parts.push(`文字：${String(metadata.keyword_status)}`);
+    if (metadata.semantic_status) parts.push(`语义：${String(metadata.semantic_status)}`);
+    const dropped = metadata.dropped as Record<string, unknown> | undefined;
+    const labels: Record<string, string> = { same_group: "同群或身份不完整", outbound: "机器人发言", platform: "平台不符", topic: "相关性不足", text: "无可用文本", membership: "成员校验未通过", limit: "条数限制", time: "时间无效" };
+    if (dropped) for (const [key, label] of Object.entries(labels)) {
+      if (Number(dropped[key]) > 0) parts.push(`${label} ${Number(dropped[key])}`);
+    }
+    return parts.join(" · ");
+  }
+  if (metadata.phase === "image_task_failed") {
+    // 原因和建议原文在下面「发进聊天的提示」里，这里只放分类、出处和是否发出。
+    const parts = [`分类：${String(metadata.category ?? "unknown")}`];
+    if (metadata.provider_label) parts.push(String(metadata.provider_label));
+    parts.push(metadata.notice_sent ? "已在聊天里说明" : "未发进聊天");
+    return parts.join(" · ");
+  }
+  const parts: string[] = [];
+  if (metadata.purpose) parts.push(`用途：${String(metadata.purpose)}`);
+  if (metadata.provider) parts.push(`提供商：${String(metadata.provider)}`);
+  if (metadata.model && metadata.phase !== "model_request") parts.push(`模型：${String(metadata.model)}`);
+  const searchAPIs = traceSearchProviders(step)
+    .filter((item) => item.attempts > 0)
+    .map((item) => item.name);
+  if (searchAPIs.length) parts.push(`搜索 API：${searchAPIs.join("、")}`);
+  if (metadata.finish_reason) parts.push(`结束原因：${String(metadata.finish_reason)}`);
+  return parts.join(" · ");
+}
+
+interface TraceSearchProvider {
+  name: string;
+  type: string;
+  status: string;
+  outcome: string;
+  reason: string;
+  attempts: number;
+}
+
+// 联网搜索的工具元数据里记着每个搜索 API 的状态和逐次尝试，见 web_search_observability.go。
+function traceSearchProviders(step: AppLogEntry): TraceSearchProvider[] {
+  const toolMetadata = step.metadata?.tool_metadata as Record<string, unknown> | undefined;
+  const providers = toolMetadata?.providers;
+  if (!Array.isArray(providers)) return [];
+  return providers.map((raw) => {
+    const item = (raw ?? {}) as Record<string, unknown>;
+    return {
+      name: String(item.provider ?? "未知"),
+      type: String(item.type ?? ""),
+      status: String(item.status ?? ""),
+      outcome: String(item.outcome ?? ""),
+      reason: String(item.reason ?? ""),
+      attempts: Number(item.attempts ?? 0)
+    };
+  });
+}
+
+const searchStatusLabels: Record<string, string> = {
+  attempted: "已调用",
+  skipped: "跳过",
+  not_executed: "未调用",
+  ok: "成功",
+  success: "成功",
+  no_results: "无结果",
+  insufficient_evidence: "证据不足",
+  provider_error: "接口出错",
+  timeout: "超时",
+  budget_exhausted: "预算用完"
+};
+
+function searchStatusLabel(value: string): string {
+  return searchStatusLabels[value] ?? value;
+}
+
+export function traceSearchAPIs(step: AppLogEntry): string {
+  const providers = traceSearchProviders(step);
+  if (!providers.length) return "";
+  const toolMetadata = (step.metadata?.tool_metadata ?? {}) as Record<string, unknown>;
+  const attempts = Array.isArray(toolMetadata.attempts) ? (toolMetadata.attempts as Record<string, unknown>[]) : [];
+  const lines = providers.map((provider) => {
+    const parts = [`${provider.name}${provider.type ? `（${provider.type}）` : ""}`, searchStatusLabel(provider.outcome || provider.status)];
+    if (provider.attempts > 0) parts.push(`调用 ${provider.attempts} 次`);
+    const own = attempts.filter((item) => String(item.provider ?? "") === provider.name);
+    const results = own.reduce((sum, item) => sum + Number(item.result_count ?? 0), 0);
+    if (own.length) parts.push(`结果 ${results} 条`);
+    const durations = own.map((item) => Number(item.duration_ms ?? 0)).filter((value) => value > 0);
+    if (durations.length) parts.push(`最长 ${observationDuration(Math.max(...durations))}`);
+    const errors = [...new Set(own.map((item) => String(item.error_code ?? "")).filter(Boolean))];
+    if (errors.length) parts.push(`错误：${errors.map(searchStatusLabel).join("、")}`);
+    if (provider.reason) parts.push(provider.reason);
+    return parts.filter(Boolean).join(" · ");
+  });
+  const summary = [toolMetadata.status, toolMetadata.stop_reason].filter(Boolean).map((value) => searchStatusLabel(String(value)));
+  if (summary.length) lines.push(`整体：${summary.join(" · ")}`);
+  return lines.join("\n");
+}
+
+// 后端多个阶段共用「Agent 调用链更新」这条日志文案，按 phase 区分。
+const phaseNames: Record<string, string> = {
+  agent_started: "Agent 启动", agent_model_completed: "模型调用完成", agent_protocol_repair: "Agent 协议修正",
+  agent_tool_started: "工具调用", agent_tool_completed: "工具调用", agent_completed: "Agent 完成",
+  agent_failed: "Agent 失败", image_task_failed: "图片任务失败", reply_timeline: "回复时间线"
+};
+
+// 同一次工具调用只展示完成记录，仍在执行的调用保留开始记录。
+export function observationSteps(steps: AppLogEntry[], taskID?: string) {
+  const scoped = taskID ? steps.filter(step => step.metadata?.subtask_id === taskID) : steps;
+  const completed = new Set(scoped.filter(step => step.metadata?.phase === "agent_tool_completed").map(traceToolCallKey));
+  const visible = scoped.filter(step => step.metadata?.phase !== "agent_tool_started" || !completed.has(traceToolCallKey(step)));
+  const rows = visible.map(step => {
     const meta = step.metadata ?? {};
     const request = object(meta.request);
     const response = object(meta.response);
@@ -63,14 +191,18 @@ export function observationSteps(steps: AppLogEntry[]) {
     const duration = Math.max(0, Number(meta.duration_ms) || 0);
     const end = Date.parse(step.created_at) || 0;
     const model = String(meta.model || response.model || request.model || "");
-    const kind = meta.phase === "reply_timeline" ? "投递" : meta.phase === "model_request" ? "模型" : meta.tool ? "工具" : "事件";
+    const phase = String(meta.phase ?? "");
+    const tool = phase === "agent_tool_started" || phase === "agent_tool_completed" || !!meta.tool;
+    const kind = phase === "reply_timeline" ? "投递" : phase === "model_request" ? "模型" : tool ? "工具" : "事件";
+    const label = Object.prototype.hasOwnProperty.call(phaseNames, phase) ? phaseNames[phase] : step.message;
     // 完成事件的 duration_ms 覆盖整个 Agent 生命周期，时间点仍是结束时刻。
     const callMs = kind === "模型" || meta.phase === "agent_tool_completed" ? duration : 0;
     const start = end - callMs;
     const output = typeof meta.response === "string" ? meta.response : String(response.text ?? "");
     return {
-      step, meta, request, model, kind, output, duration, callMs, start, failed: step.level === "error" || !!meta.error,
-      title: (kind === "模型" ? model : String(meta.tool ?? "")) || step.message,
+      step, meta, request, model, kind, output, duration, callMs, start,
+      tools: toolNamesOf(meta.available_tools), failed: step.level === "error" || !!meta.error || phase.endsWith("_failed"),
+      title: (kind === "模型" ? model : String(meta.tool ?? "")) || label,
       tokens: Number(usage.total_tokens) || (Number(usage.input_tokens) || 0) + (Number(usage.output_tokens) || 0),
       replayable: kind === "模型" && textMessages(request).length > 0
     };

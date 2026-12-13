@@ -3,7 +3,7 @@
 
 import test from "node:test";
 import assert from "node:assert/strict";
-import { appendActions, inboundMessage, newSimulation, observationSteps, replyStages, replayOptions, simulationDraft, simulationPlatform, simulationPlatforms, textMessages } from "./observation.ts";
+import { appendActions, inboundMessage, newSimulation, observationSteps, replyStages, replayOptions, simulationDraft, simulationPlatform, simulationPlatforms, textMessages, traceSearchAPIs, traceSummary } from "./observation.ts";
 
 test("草稿只保留文字，工具历史降为文本，编辑不影响原轨迹", () => {
   const request = { messages: [
@@ -133,4 +133,46 @@ test("并行调用按开始时间排列，用实际调用耗时比对，不重�
 test("没有耗时的步骤仍可显示，不生成虚假的时间条", () => {
   assert.deepEqual(observationSteps([]), []);
   assert.equal(observationSteps([{ metadata: { phase: "agent_started" } }])[0].width, 0);
+});
+
+test("工具开始与完成只合并同一任务的同一次调用，子任务可独立查看", () => {
+  const tool = { tool: "web_search", model_turn: 1, tool_call: 2 };
+  const steps = [
+    { id: "start", metadata: { phase: "agent_started", available_tools: ["search", { name: "history" }] } },
+    { id: "main", metadata: { phase: "agent_tool_started", ...tool } },
+    { id: "child", metadata: { phase: "agent_tool_started", ...tool, subtask_id: "a" } },
+    { id: "other", metadata: { phase: "agent_tool_started", ...tool, subtask_id: "b" } },
+    { id: "done", metadata: { phase: "agent_tool_completed", ...tool, subtask_id: "a" } }
+  ];
+  const rows = observationSteps(steps);
+  assert.deepEqual(rows.map(row => row.step.id), ["start", "main", "other", "done"]);
+  assert.deepEqual(rows[0].tools, ["search", "history"]);
+  assert.deepEqual(observationSteps(steps, "a").map(row => row.step.id), ["done"]);
+  assert.deepEqual(observationSteps(steps, "absent"), []);
+});
+
+test("展开搜索工具可见接口状态、结果条数和失败原因", () => {
+  const step = { metadata: { tool_metadata: {
+    providers: [{ provider: "source", status: "attempted", attempts: 2, outcome: "success" }],
+    attempts: [{ provider: "source", duration_ms: 420, error_code: "timeout" }, { provider: "source", result_count: 3 }]
+  } } };
+  assert.match(traceSearchAPIs(step), /source.*成功.*调用 2 次.*结果 3 条.*最长 420 ms.*超时/);
+  assert.equal(traceSearchAPIs({}), "");
+});
+
+test("观测保留跨群历史筛选原因和图片失败提示的投递状态", () => {
+  assert.match(traceSummary({ action: "cross_group_context", metadata: { selected: 2, dropped: { membership: 1 } } }), /补入历史 2.*成员校验未通过 1/);
+  assert.match(traceSummary({ metadata: { phase: "image_task_failed", category: "timeout", notice_sent: true } }), /timeout.*已在聊天里说明/);
+});
+
+test("后端共用调用链标题时按阶段命名，重试后不同调用链不互相折叠", () => {
+  const steps = [
+    { phase: "agent_started" }, { phase: "agent_protocol_repair" },
+    { phase: "agent_tool_started", trace_id: "first", tool: "search" },
+    { phase: "agent_tool_completed", trace_id: "second", tool: "search" },
+    { phase: "agent_failed" }
+  ].map(metadata => ({ message: "Agent 调用链更新", metadata }));
+  const rows = observationSteps(steps);
+  assert.deepEqual(rows.map(row => row.title), ["Agent 启动", "Agent 协议修正", "search", "search", "Agent 失败"]);
+  assert.equal(rows.at(-1).failed, true);
 });
