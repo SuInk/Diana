@@ -57,7 +57,7 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileDeliveryPluginID,
 		Name:        "文件交付",
-		Version:     "0.1.3",
+		Version:     "0.1.4",
 		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。SVG、Mermaid、Markdown、HTML 和代码可附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
 		Official:    true,
 		BuiltIn:     true,
@@ -77,7 +77,7 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 			{
 				Key:         fileDeliverySettingPreview,
 				Label:       "默认附带预览图",
-				Description: "发送 SVG、Mermaid、Markdown、HTML 或代码文件时，先发一张渲染后的预览图。模型也可以按次关闭。",
+				Description: "发送 SVG、Mermaid、Markdown、HTML 或代码文件时，先发一张渲染后的预览图。模型也可以按次关闭。引用草稿发文件时默认不再附图。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},
@@ -115,7 +115,26 @@ func (p *FileDeliveryPlugin) Handle(context.Context, PluginRequest) (*PluginResp
 	return nil, nil
 }
 
+// 三个交付工具都用 ok/message 表达业务失败。直接调用保留原有结构化回执，
+// 由 Runner 调用时还要同步失败状态，避免模型一边读到失败一边收到成功提示。
+type deliveryResultChecker struct{}
+
+func (deliveryResultChecker) CheckToolResult(output string) error {
+	var result struct {
+		OK      bool   `json:"ok"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal([]byte(output), &result); err != nil {
+		return fmt.Errorf("无法解析交付回执：%w", err)
+	}
+	if !result.OK {
+		return fmt.Errorf("操作未完成：%s", result.Message)
+	}
+	return nil
+}
+
 type dianaFileDeliveryTool struct {
+	deliveryResultChecker
 	runtime  *Runtime
 	event    MessageEvent
 	settings SettingValues
@@ -136,17 +155,21 @@ func (t *dianaFileDeliveryTool) CatalogDescription() string {
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {
 	return `发工作区已有文件或图片优先用 send 的 files 参数一跳发出；翻译或整理 PDF 优先用 render_media(output="pdf") 发 PDF，除非要求文本。` +
-		`本工具用于把内存正文 content 打包成文件（代码/SVG/Markdown/配置/CSV）、合并多个文本文件（paths）或附带代码预览图；给人看、要复制的文本不必用 .txt，发 .md 并把正文放进 Markdown 代码块，客户端打开能渲染、能复制；只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
+		`本工具可传 draft_id 直接交付本轮已有的源码，不重抄；也可把内存正文 content 打包成文件（代码/SVG/Markdown/配置/CSV）、合并多个文本文件（paths）或附带代码预览图；给人看、要复制的文本不必用 .txt，发 .md 并把正文放进 Markdown 代码块，客户端打开能渲染、能复制；只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
 }
 
 func (t *dianaFileDeliveryTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"filename"}, map[string]any{
+	properties := map[string]any{
 		"filename": toolStringParam("带扩展名的文件名，不含目录，如 main.go"),
 		"content":  toolStringParam("完整文件内容，UTF-8 文本"),
-		"path":     toolStringParam("工作目录内已有文件的路径，文本或二进制均可，与 content 二选一；群成员仅限本群保存的文件"),
-		"paths":    toolStringArrayParam("几个文本文件按顺序接成一个发出，路径规则同 path；与 content、path 三选一"),
-		"preview":  toolBoolParam("先发一张渲染预览图，默认按插件设置"),
-	})
+		"path":     toolStringParam("工作目录内已有文件的路径，文本或二进制均可，不可与其他来源混用；群成员仅限本群保存的文件"),
+		"paths":    toolStringArrayParam("几个文本文件按顺序接成一个发出，路径规则同 path；不可与其他来源混用"),
+		"preview":  toolBoolParam("先发一张渲染预览图给用户，用 draft_id 时默认不附图，其他来源按插件设置；无论是否附图都会发文件"),
+	}
+	for name, schema := range agent.TextDraftSchema(false) {
+		properties[name] = schema
+	}
+	return toolObjectSchema([]string{"filename"}, properties)
 }
 
 type dianaFileDeliveryResult struct {
@@ -155,6 +178,7 @@ type dianaFileDeliveryResult struct {
 	Filename string `json:"filename,omitempty"`
 	Bytes    int    `json:"bytes,omitempty"`
 	Preview  string `json:"preview,omitempty"`
+	DraftID  string `json:"draft_id,omitempty"`
 }
 
 func (t *dianaFileDeliveryTool) Run(ctx context.Context, input map[string]any) (string, error) {
@@ -165,11 +189,16 @@ func (t *dianaFileDeliveryTool) Run(ctx context.Context, input map[string]any) (
 	if err != nil {
 		return t.fail(ctx, "", err.Error())
 	}
+	fromDraft := input["draft_id"] != nil
+	input, err = agent.ResolveTextDraft(ctx, input, false)
+	if err != nil {
+		return "", err
+	}
 	data, sourceErr := t.source(input, t.settings.Bytes(fileDeliverySettingMaxFileBytes, defaultFileDeliveryMaxSize))
 	if sourceErr != nil {
 		return t.fail(ctx, name, sourceErr.Error())
 	}
-	preview := t.settings.Bool(fileDeliverySettingPreview, true)
+	preview := !fromDraft && t.settings.Bool(fileDeliverySettingPreview, true)
 	if _, ok := input["preview"]; ok {
 		preview = toolInputBool(input, "preview")
 	}
@@ -184,7 +213,7 @@ func (t *dianaFileDeliveryTool) Run(ctx context.Context, input map[string]any) (
 	if err := t.runtime.sendFileAttachment(ctx, t.event, name, data); err != nil {
 		return t.fail(ctx, name, "文件发送失败："+firstLineOf(err.Error()))
 	}
-	result := dianaFileDeliveryResult{OK: true, Message: "文件已经发到会话里了。", Filename: name, Bytes: len(data), Preview: previewStatus}
+	result := dianaFileDeliveryResult{OK: true, Message: "文件已经发到会话里了。", Filename: name, Bytes: len(data), Preview: previewStatus, DraftID: agent.SaveTextDraft(ctx, input)}
 	t.record(ctx, result, "")
 	return marshalFileDeliveryResult(result), nil
 }

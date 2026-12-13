@@ -187,7 +187,7 @@ func invokeParallelTool(ctx context.Context, tool Tool, input map[string]any) (o
 			err = fmt.Errorf("tool execution panicked: %s", secretmask.Text(fmt.Sprint(value)))
 		}
 	}()
-	return tool.Run(ctx, input)
+	return invokeTool(ctx, tool, input)
 }
 
 // parallelReadGuidance 合并同一批里各检索结果的观察提示，相同的只留一份，进度放最后。

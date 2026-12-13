@@ -33,6 +33,21 @@ type Tool interface {
 	Run(ctx context.Context, input map[string]any) (string, error)
 }
 
+// ToolResultChecker 由工具自己解释业务回执。Runner 不能从任意工具返回的
+// 文档、网页或命令输出里猜执行状态。检查在输出截断前进行，错误沿用统一遮蔽。
+type ToolResultChecker interface {
+	Tool
+	CheckToolResult(output string) error
+}
+
+func invokeTool(ctx context.Context, tool Tool, input map[string]any) (string, error) {
+	output, err := tool.Run(ctx, input)
+	if checker, ok := tool.(ToolResultChecker); ok && err == nil {
+		err = checker.CheckToolResult(output)
+	}
+	return output, err
+}
+
 // IntrospectionTool 由工具自己声明「这次调用只是打听 Diana 自己」。声明了就不占
 // MaxSteps，改走自省配额（见 runner.go 的 maxIntrospectionCallsPerAgentRun）。
 //

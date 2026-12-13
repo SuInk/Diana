@@ -343,3 +343,33 @@ func TestFileWriteToolsAreGatedByConfig(t *testing.T) {
 		}
 	}
 }
+
+func TestWriteDraftKeepsWorkspaceLimits(t *testing.T) {
+	ctx := context.WithValue(t.Context(), textDraftsKey{}, &textDrafts{})
+	const body = "  first\nsecond\n"
+	id := SaveTextDraft(ctx, map[string]any{"content": body})
+	tool := &WriteFileTool{root: t.TempDir(), maxBytes: len(body)}
+	input := map[string]any{"path": "result.md", "draft_id": id}
+	if err := validateToolInput(tool.InputSchema(), input); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tool.Run(ctx, input); err != nil {
+		t.Fatal(err)
+	}
+	tool.maxBytes--
+	for _, args := range []map[string]any{input, {"path": "result.md", "content": "bad", "draft_id": id}, {"path": "result.md", "draft_id": "expired"}} {
+		if _, err := tool.Run(ctx, args); err == nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+	tool.maxBytes = len(body)
+	for _, path := range []string{"../outside.md", "result.png"} {
+		if _, err := tool.Run(ctx, map[string]any{"path": path, "draft_id": id}); err == nil {
+			t.Fatalf("accepted %s", path)
+		}
+	}
+	got, err := os.ReadFile(filepath.Join(tool.root, "result.md"))
+	if err != nil || string(got) != body {
+		t.Fatalf("got %q: %v", got, err)
+	}
+}

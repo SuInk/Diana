@@ -92,6 +92,7 @@ func (r *Runner) Close() error {
 
 // Run 执行 Agent 多步工具调用循环。
 func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
+	ctx = context.WithValue(ctx, textDraftsKey{}, &textDrafts{})
 	if req.LookupImageNotes != nil {
 		ctx = context.WithValue(ctx, searchImageNotesKey{}, req.LookupImageNotes)
 	}
@@ -1005,7 +1006,7 @@ run:
 						}
 					}
 				} else {
-					output, err = tool.Run(toolCtx, action.Input)
+					output, err = invokeTool(toolCtx, tool, action.Input)
 				}
 			}
 			toolCancel()

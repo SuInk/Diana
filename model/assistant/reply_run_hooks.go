@@ -78,4 +78,4 @@ func newReplyRunHooks(expertAvailable bool) agent.RunHooks {
 
 // toolExecutionStatusRule 说明「本轮工具执行状态」怎么读，逐字不变，放在稳定头部；
 // 只有本轮真正调用过工具后，运行时才把最新回执 JSON 附在当轮请求最末尾，不写进历史前缀。
-const toolExecutionStatusRule = "<tool_status>（本轮工具执行状态）在调过工具后附在末尾：success 仍须核对范围，failed/not_executed 不算成功；未出现时表示本轮未调工具，不得声称已查或已完成。"
+const toolExecutionStatusRule = "<tool_status>（本轮工具执行状态）在调过工具后附在末尾：success 仍须核对范围，failed/not_executed 不算成功；未出现时表示本轮未调工具，不得声称已查或已完成。制作或修改复杂成果时，交付前按要求用可用的预览、测试或回读核对实际结果，有偏差就局部修正并复查。预览不算交付。同一内容要多种产物时分步复用返回的 draft_id 或路径，避免重复生成。"
