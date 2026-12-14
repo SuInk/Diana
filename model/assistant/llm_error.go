@@ -117,7 +117,10 @@ func llmErrorPolicy(err error) llmFailurePolicy {
 	}
 	// bad record MAC 是 TLS 记录在路上被改坏（代理出口抽风），HTTP/2 下一条坏记录会打死
 	// 同一连接上所有并发请求；坏连接会被移出连接池，重发走新连接。
-	if isLLMTransportError(err) || containsAnyMarker(text, []string{"bad gateway", "service unavailable", "gateway timeout", "cloudflare", "eof", "connection reset", "connection refused", "connection aborted", "unexpected end of file", "server closed idle connection", "stream ended before completion", "bad record mac"}) {
+	// 「stream error: stream ID 15; INTERNAL_ERROR; received from peer」是服务端用 HTTP/2
+	// RST_STREAM 掐掉了这一个流（2026-12-14 Kimi 第 19.7 秒这样断过）。net/http 的这个
+	// 错误类型不导出，只能认文字；以前认不出，既不重试也不切后备，那一轮直接失败。
+	if isLLMTransportError(err) || containsAnyMarker(text, []string{"bad gateway", "service unavailable", "gateway timeout", "cloudflare", "eof", "connection reset", "connection refused", "connection aborted", "unexpected end of file", "server closed idle connection", "stream ended before completion", "bad record mac", "stream error: stream id"}) {
 		return llmFailurePolicy{retry: true, failover: true, cooldown: llmCooldownTransient}
 	}
 	return llmFailurePolicy{}
