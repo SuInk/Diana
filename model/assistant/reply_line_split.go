@@ -3,6 +3,7 @@ package assistant
 import (
 	"strconv"
 	"strings"
+	"unicode/utf8"
 )
 
 func isReplyQuoteLine(trimmed string) bool {
@@ -126,6 +127,13 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 			inBlock = true
 		case inBlock && !pendingBlank && (isTitledListItem(group[len(group)-1]) || !preserveBlankLines && continuesNumberedSections(lines, i-1)):
 			// 「1. **标题**」下面紧跟的一行是这一项的正文，不缩进也跟着它走。
+			group = append(group, line)
+		case inBlock && isReplyListSubLabel(trimmed) && nextReplyLineIsStructured(lines, i):
+			// 列表里的「Pros：」「缺点：」带出下一组子项，是这一项的小标题，不是列表结束。
+			if pendingBlank {
+				group = append(group, "")
+			}
+			pendingBlank = false
 			group = append(group, line)
 		case inBlock && line != trimmed:
 			// 缩进续行：属于上一个列表项。
@@ -253,6 +261,33 @@ func continuesNumberedSections(lines []string, i int) bool {
 	}
 	prev, ok := orderedReplyItemNumber(lines[i-2])
 	return ok && n == prev+1
+}
+
+// isReplyListSubLabel 认出列表项下面不带编号的短小标题行：「Pros：」「缺点：」。只有
+// 冒号前一个短标签，没有内容，也不是半句话。12-15 一条手柄推荐按「1. 产品⏎Pros：⏎1. …
+// ⏎Cons：⏎1. …⏎2. 下一款」写，每个 Pros/Cons 都被当成列表结束另起一条，再按条数上限
+// 两两硬并，切点落在各款产品中间。
+func isReplyListSubLabel(line string) bool {
+	line = stripLeadingReplyDecorationsForStructure(line)
+	label, ok := strings.CutSuffix(line, "：")
+	if !ok {
+		label, ok = strings.CutSuffix(line, ":")
+	}
+	label = strings.TrimSpace(mdBoldPattern.ReplaceAllString(label, "$1$2"))
+	if !ok || label == "" || utf8.RuneCountInString(label) > structuredReplyLabelMaxRunes {
+		return false
+	}
+	return !strings.ContainsAny(label, replyLabelSentencePunctuation+"：:")
+}
+
+// nextReplyLineIsStructured 报告第 index 行之后的第一个非空行是不是列表项。
+func nextReplyLineIsStructured(lines []string, index int) bool {
+	for _, line := range lines[index+1:] {
+		if trimmed := strings.TrimSpace(line); trimmed != "" {
+			return isStructuredReplyLine(trimmed)
+		}
+	}
+	return false
 }
 
 // isTitledListItem 认出整项只是一个加粗小标题的编号行（「1. **能力确实跨过了门槛**」）：

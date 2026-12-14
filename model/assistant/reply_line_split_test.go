@@ -29,6 +29,45 @@ func TestLineSplitSendsEachLineButKeepsListsWhole(t *testing.T) {
 	}
 }
 
+// 12-15 手柄推荐：编号产品下面用「Pros：」「Cons：」带子项。这些短标签是列表里的
+// 小标题，整份清单一条发；以前每个标签都另起一条，再被条数上限两两硬并，切到各款中间。
+func TestLineSplitKeepsSubLabelsInsideList(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformOneBotV11, ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
+	list := []string{
+		"按这个预算给你挑三款：",
+		"1. 风行者2（约229元）",
+		"Pros：",
+		"1. TMR摇杆不易漂移",
+		"2. 1000Hz回报率",
+		"Cons：",
+		"1. 没有扳机震动",
+		"2. 猎户座2代（约269元）",
+		"Pros：",
+		"1. 246g比较轻巧",
+		"Cons：",
+		"1. 握把偏紧凑",
+		"3. Xbox无线控制器（约398元）",
+		"优点：",
+		"1. 原生扳机震动",
+		"缺点：",
+		"1. 价格高",
+	}
+	reply := strings.Join(append([]string{"PC玩地平线主要看两点"}, list...), notificationLineMarker)
+	got := splitEventChatReply(reply, cfg, MessageEvent{Kind: EventKindPrivate})
+	want := []string{"PC玩地平线主要看两点", strings.Join(list, "\n")}
+	if strings.Join(got, "|") != strings.Join(want, "|") {
+		t.Fatalf("line split = %q, want %q", got, want)
+	}
+	// 冒号收尾的是一句话、或后面不跟子项时，照旧是列表结束。
+	if isReplyListSubLabel("另外，你要是预算再高点：") {
+		t.Fatal("a sentence ending with a colon is not a list sub-label")
+	}
+	got = splitEventChatReply(strings.Join([]string{"1. 检查连接", "2. 重启服务", "弄完说一声："}, notificationLineMarker), cfg, MessageEvent{Kind: EventKindPrivate})
+	if len(got) != 2 {
+		t.Fatalf("trailing label without sub-items should still end the list: %q", got)
+	}
+}
+
 func TestLineSplitKeepsCodeFenceWithItsLeadIn(t *testing.T) {
 	cfg := BotConfig{ReplyLineSplitEnabled: boolPointer(true)}.WithDefaults()
 	reply := strings.Join([]string{"改成这样：", "```go", "a := 1", "", "b := 2", "```", "再跑一次"}, notificationLineMarker)
