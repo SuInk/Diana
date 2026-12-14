@@ -3617,7 +3617,7 @@ const (
 	// 把一段 Surge 配置直接写成正文，被拆成三条。
 	// 「什么时候分成几条消息发」是投递机制，归 replySegmentationRule 这条内置规则，
 	// 不放在这个可编辑文本框里——挂在用户文案上的开关，改一次就再也没人打开了。
-	defaultPromptPlaintextRules      = "当前聊天平台是 {platform}，消息不渲染 Markdown，按纯文本写：不用 **加粗**、# 标题、表格或空行分段。代码、配置、命令照常用 ``` 围起来（发出时去掉围栏并保在一条内）。闲聊照常说，不硬凑列表；有并列要点、步骤或对比项时一项一行，需要序号就写 1. 2. 3.，别挤成一段。"
+	defaultPromptPlaintextRules      = "当前聊天平台是 {platform}，消息不渲染 Markdown，按纯文本写：不用 **加粗**、# 标题、表格或空行分段。公式用纯文本写，如 z(t+1) - z(t)，不用 LaTeX。代码、配置、命令照常用 ``` 围起来（发出时去掉围栏并保在一条内）。闲聊照常说，不硬凑列表；有并列要点、步骤或对比项时一项一行，需要序号就写 1. 2. 3.，别挤成一段。"
 	defaultPromptTimeTemplate        = "当前时间：{datetime} {weekday}"
 	defaultPromptGroupSenderTemplate = "当前是群聊，说话的是“{sender}”。"
 	defaultPromptImageOnly           = "（对方只发了图，没配文字）"

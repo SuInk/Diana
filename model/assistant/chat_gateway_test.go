@@ -1000,6 +1000,17 @@ func TestChatGatewayRulesCarryMarkdownSupportAndMentionSemantics(t *testing.T) {
 	}
 }
 
+func TestFormulaGuidanceFollowsMarkdownSwitch(t *testing.T) {
+	for _, plain := range []bool{true, false} {
+		cfg := BotConfig{Platform: PlatformTelegram, MarkdownToPlain: boolPointer(plain), TelegramRichMessages: boolPointer(true)}
+		for _, prompt := range []string{chatGatewayPlatformPrompt(cfg), platformOutputRulesForConfig(cfg)} {
+			if strings.Contains(prompt, "公式用纯文本写，如 z(t+1) - z(t)，不用 LaTeX") != plain || strings.Contains(prompt, telegramMathPromptNote) == plain {
+				t.Fatalf("MarkdownToPlain=%t, unexpected formula guidance: %s", plain, prompt)
+			}
+		}
+	}
+}
+
 func TestChatGatewayPlaintextRuleFollowsConfig(t *testing.T) {
 	cfg := BotConfig{Platform: PlatformOneBotV11}
 	if got := chatGatewayPlatformPrompt(cfg); !strings.Contains(got, platformOutputRulesForConfig(cfg)) {
