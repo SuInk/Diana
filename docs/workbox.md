@@ -1,13 +1,13 @@
 # 工作区容器（work box）
 
-`run_command` 在一个常驻的 Docker 容器里用 bash 运行命令，主人、管理员和群成员用同一个工具，所有会话共用这一个容器，每个会话在里面有自己的目录和 uid。做法照雨夹雪（mizorewww/pi-extension-telegram-agent）的 `src/sandbox/box.ts`：容器负责隔离，容器里没有任何机密，弄坏了重置即可。
+`bash` 在一个常驻的 Docker 容器里用 bash 运行命令，主人、管理员和群成员用同一个工具，所有会话共用这一个容器，每个会话在里面有自己的目录和 uid。做法照雨夹雪（mizorewww/pi-extension-telegram-agent）的 `src/sandbox/box.ts`：容器负责隔离，容器里没有任何机密，弄坏了重置即可。
 
-机器人设置里的「工作区容器（run_command）」（`agent_box_access`）有三档：**仅主人**（默认，升级后主人原来的 `run_command` 继续可用）、**所有人**（群成员也能用，同一个群共用一个工作区目录）、**关闭**。安全模式下哪一档都不提供；这台机器没有可用的隔离运行时时也不提供，设置页会写明原因。
+机器人设置里的「工作区容器」（`agent_box_access`）有三档：**仅主人**（默认，升级后主人原来的 `bash` 继续可用）、**所有人**（群成员也能用，同一个群共用一个工作区目录）、**关闭**。安全模式下哪一档都不提供；这台机器没有可用的隔离运行时时也不提供，设置页会写明原因。
 
 ## 容器长什么样
 
 - **粒度**：整台机器一个容器 `diana-sandbox`、一个命名卷 `diana-sandbox`，挂在 `/work`。每个会话范围（机器人 × 平台 × 群或私聊对象）在卷里有自己的目录 `/work/s-<哈希>`，归一个专属 uid（从 10000 起分配，一个范围一个、永不复用），权限 `0700`；`/work` 本身归 root、`0711`，各范围进得去自己的目录，列不出、读不到、写不进别人的，也不能在 `/work` 下直接建文件。范围和 uid 的对应记在宿主机工作目录的 `.diana/box-scopes.json` 里，不放卷里：放在容器里的话，任何范围都能改它把自己指到别人的 uid 上。
-- **磁盘上限**：每个范围目录单独有一个大小上限，是机器人设置「工作区磁盘上限」（`agent_box_disk_limit_mb`），默认 5120 MB，最小 100 MB，范围目录里 `.output` 的命令输出也算在内。Docker 的 local 卷驱动没有通用的大小配额，所以由 Diana 在容器里自己管：每条命令开始前用 `du` 看一次，已经超限就不执行；命令运行中每 3 秒 `du` 一次，超限就停掉整条命令；`ulimit -f` 再兜住单个文件；文件工具写入前也先看剩余空间，写入会超限就整次拒绝。超限时工具结果写明用了多少、上限多少，以及可以用 `box_reset`、「清空上下文」或删文件来清理。按间隔检查意味着一条命令在两次检查之间最多能多写几秒钟的量，不是精确到字节的配额。
+- **磁盘上限**：每个范围目录单独有一个大小上限，是机器人设置「工作区磁盘上限」（`agent_box_disk_limit_mb`），默认 5120 MB，最小 100 MB，范围目录里 `.output` 的命令输出也算在内。Docker 的 local 卷驱动没有通用的大小配额，所以由 Diana 在容器里自己管：每条命令开始前用 `du` 看一次，已经超限就不执行；命令运行中每 3 秒 `du` 一次，超限就停掉整条命令；`ulimit -f` 再兜住单个文件；文件工具写入前也先看剩余空间，写入会超限就整次拒绝。超限时工具结果写明用了多少、上限多少，并提醒主人备份后再决定是否清空工作区。按间隔检查意味着一条命令在两次检查之间最多能多写几秒钟的量，不是精确到字节的配额。
 - **资源占用**：所有会话共用一个容器，最多 2 GB 内存、2 核、256 个进程；每个范围的进程数另按 uid 限成容器上限的一半（`ulimit` 的 NPROC），一个范围的失控并发占不满整个容器。代价是资源不再按会话隔开：一个会话跑很重的命令（比如转长视频、装大依赖）会拖慢同时在跑的其他会话，内存超限时容器里的命令会被一起杀掉。卷大小不设总上限，只按范围限。
 - **生命周期**：有人用的时候才启动；所有范围都空闲 15 分钟后删掉容器、保留卷，下次用时重建，各范围目录里的东西还在。每次用之前检查容器在跑、镜像对得上，不对就删掉重建（`docker run --detach … sleep infinity`），先写防火墙，再以 root 把 `/work` 收成 `0711`；一个范围第一次在这个容器里用时，root 只建 `/work/s-<哈希>` 这一层、交给范围 uid，里面的 `.home`、`.output`、`tmp` 由范围 uid 自己建，root 不碰范围 uid 能控制的任何路径。防火墙规则活在容器的网络命名空间里：Diana 记下写规则时容器的 ID 和启动时间，复用前比对，容器被外部重启过或者是上一次运行留下的，就先重写规则再用。网络模式、内存、CPU、进程数和当前配置对不上时也删掉重建。空闲回收在动手前会在锁内再确认一次没有任何范围的命令正在跑。`DIANA_BOX_*` 设置改了要重启 Diana 才生效。
 - **隔离参数**：`--cap-drop ALL --cap-add CHOWN --cap-add DAC_OVERRIDE --cap-add FOWNER --security-opt no-new-privileges --read-only --init`，`/tmp` 是 256 MB tmpfs，内存 2 GB、2 核、256 个进程。留下的三项能力只给 Diana 自己以 root 进容器建范围目录用：命令一律以范围 uid 运行，Docker 不给非 root 用户任何能力，`no-new-privileges` 又挡住 setuid，命令里 `/proc/self/status` 的 `CapEff` 是全 0。不挂任何宿主目录、不挂 docker socket；容器本身不带环境变量，`HOME`、`TMPDIR`、`UV_CACHE_DIR`、`NPM_CONFIG_PREFIX`、`PATH` 在每次 exec 时按范围给，都指向范围自己的目录。`--init` 是 Diana 加的：超时被杀的后台进程要有人回收，否则僵尸会占满进程数。
@@ -22,7 +22,7 @@
 
   批处理、数据计算后绘图、转码和复杂合成优先用可用的 `bash`，按工作区相对路径读写。已生成的图片或文件可用 `send(files=[{"path":"outputs/chart.png","as":"photo"}])` 直接交付。要发原文件用 `as="document"`。数据已知的常规图表直接用 `render`，已有源码文件需要渲染时传 `source_type="path"` 和 `source`。
 
-  「仅主人」和「所有人」只决定谁能跑 `run_command`：群成员不能跑命令时，存的文件也进本群的范围目录，本群的人共用，别的群和私聊看不到，不再需要旧版按文件登记的群访问记录。
+  「仅主人」和「所有人」只决定谁能跑 `bash`：群成员不能跑命令时，存的文件也进本群的范围目录，本群的人共用，别的群和私聊看不到，不再需要旧版按文件登记的群访问记录。
 
   文件工具以范围 uid 在容器里执行，每个目标先取真实路径、确认仍在本范围目录内，指向容器 `/tmp` 或别的范围的软链接读写不了。路径写相对路径或 `/work/...` 都行，老写法 `/work/<文件>`（以前每个会话的根就是 `/work`）按本范围目录下的同名文件算。
 
@@ -33,7 +33,9 @@
   - 容器里各范围的 `downloads/`、`outputs/`、`tmp/` 还没有按天数自动清理，靠每范围的磁盘上限兜住。
   - WebUI 的「文件」页还只显示宿主工作目录。
   - 升级前存在宿主工作目录里的文件不会搬进容器，在宿主上原样保留。
-- **重置**：`box_reset` 以范围 uid 停掉本范围的所有进程、删光本范围目录，共享容器和别的范围不受影响；主人发「清空上下文」（相当于雨夹雪的 `/new`）时连带清空本会话的范围。不再每周自动清空：范围目录现在是会话的持久工作区，磁盘靠每范围上限兜住。
+- **删除和恢复**。在工作区的交互式 `bash` 里直接运行 `rm -- "路径"`，文件会移到 `.trash/`。按输出的路径用 `mv` 恢复。回收站仍占用磁盘空间。直接调用系统删除程序或在其他脚本里删除文件可能永久删除数据。
+- **长期保存**。主人可用 `download(message_id="42", keep=true)` 保存附件。已有文件可用 `mkdir -p "$DIANA_KEEP" && cp -n outputs/poster.png "$DIANA_KEEP/"` 保存。交互式命令执行后会同步本机器人的长期区索引。群内工作区由同群成员共享，请勿在其中存放私密文件。
+- **重置**。只有机器人主人可调用 `sh_reset` 或发送 `/box reset`，这会停止本会话的进程，永久清空本会话的工作区，包括长期区和回收站，其他会话不受影响。主人发送 `/new` 时也会清空工作区，管理员发送 `/new` 时保留文件。
 - **镜像**：`deploy/box/Dockerfile`，编进程序里。第一次使用时 Diana 在本机执行 `docker build`，标签是 `diana-sandbox:<Dockerfile 哈希前 12 位>`，所以 Dockerfile 一改就会重建镜像和容器。镜像约 2 GB：Node 24、uv、Python（含 PIL、numpy、requests）、git、curl、ripgrep、fd、sqlite3、ffmpeg、ImageMagick、poppler、Chromium 和 CJK 字体。`pip`、`npm`、`uv` 装的东西落在范围目录的 `.home` 里，清空该范围时一起删掉。
 
 ## 从旧版升级
@@ -46,11 +48,11 @@
 | --- | --- | --- |
 | macOS 原生 | 能 | Docker Desktop、colima、OrbStack 都行，守护进程在虚拟机里。宿主回环由上面的防火墙挡住。注意虚拟机不是一道完整的墙：Docker Desktop 默认把 `/Users` 共享进虚拟机，容器逃逸到虚拟机后能读写宿主的 `/Users`。box 本身不挂任何宿主目录，这只在出现容器逃逸漏洞时才有影响。 |
 | Linux 原生 | rootless Docker 才能用 | 照雨夹雪，`docker info` 的 SecurityOptions 里必须有 `rootless`。root 守护进程的 socket 等于宿主 root 权限，Diana 不用它。Diana 依次尝试 `DIANA_BOX_DOCKER_HOST`、docker CLI 的默认连接（`DOCKER_HOST`、`DOCKER_CONTEXT` 或当前上下文）和 `$XDG_RUNTIME_DIR/docker.sock`。 |
-| Docker 部署 | 挂上 rootless socket 就能用 | 发布镜像带 docker CLI，默认连 `unix:///run/diana-box/docker.sock`。把宿主机上 rootless Docker 的 socket（一般是 `/run/user/<UID>/docker.sock`）挂到这个路径即可，属主不是 root 时入口脚本会把 socket 的属组加给容器里的 diana 用户，见 `docker-compose.yml` 里的注释。没挂时不提供 `run_command`。**挂上之后，Diana 容器里跑的所有代码（包括插件和编码代理）都能控制那个宿主用户**：rootless Docker 的 socket 等于那个用户的权限，所以要给 rootless Docker 单独建一个不放别的东西的宿主用户。不要挂 Linux 宿主的 `/var/run/docker.sock`：那是 root 守护进程，Diana 会拒绝，入口脚本也不会给它加组。例外是 Docker Desktop：它的 `/var/run/docker.sock` 通往虚拟机里的守护进程，Diana 会接受，这时 Diana 容器能控制整个 Docker Desktop 虚拟机（也就能碰到共享进虚拟机的 `/Users`）。宿主机公网地址不在拒绝名单里，见上面「联网」的限制。 |
-| Termux | 不能 | 没有 Docker，不提供 `run_command`。 |
+| Docker 部署 | 挂上 rootless socket 就能用 | 发布镜像带 docker CLI，默认连 `unix:///run/diana-box/docker.sock`。把宿主机上 rootless Docker 的 socket（一般是 `/run/user/<UID>/docker.sock`）挂到这个路径即可，属主不是 root 时入口脚本会把 socket 的属组加给容器里的 diana 用户，见 `docker-compose.yml` 里的注释。没挂时不提供 `bash`。**挂上之后，Diana 容器里跑的所有代码（包括插件和编码代理）都能控制那个宿主用户**：rootless Docker 的 socket 等于那个用户的权限，所以要给 rootless Docker 单独建一个不放别的东西的宿主用户。不要挂 Linux 宿主的 `/var/run/docker.sock`：那是 root 守护进程，Diana 会拒绝，入口脚本也不会给它加组。例外是 Docker Desktop：它的 `/var/run/docker.sock` 通往虚拟机里的守护进程，Diana 会接受，这时 Diana 容器能控制整个 Docker Desktop 虚拟机（也就能碰到共享进虚拟机的 `/Users`）。宿主机公网地址不在拒绝名单里，见上面「联网」的限制。 |
+| Termux | 不能 | 没有 Docker，不提供 `bash`。 |
 | Windows | 能 | Docker Desktop。 |
 
-用不了时不会退回宿主机执行，`run_command` 直接不提供；启动日志会写明原因。
+用不了时不会退回宿主机执行，`bash` 直接不提供；启动日志会写明原因。
 
 ## 部署方的环境变量
 
