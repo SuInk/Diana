@@ -163,11 +163,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			// 文件交付是内置能力，始终启用，这里只取参数。
 			_, settings, _ := r.pluginWithSettingsForEvent(fileDeliveryPluginID, event)
 			extraTools = append(extraTools, newDianaFileDeliveryTool(r, event, settings, relationship))
-			if settings.Bool(fileDeliverySettingRenderMedia, true) {
-				media := newDianaRenderMediaTool(r, event, settings, relationship)
-				media.renderPreviewer = render.renderPreviewer // 用哪个预览、用哪个发都算数
-				extraTools = append(extraTools, media)
-			}
+			render.withMedia(settings, relationship)
 		}
 		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(repositoryPublishPluginID, event); enabled {
 			if plugin, ok := pluginValue.(*RepositoryPublishPlugin); ok {

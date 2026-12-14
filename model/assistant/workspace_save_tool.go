@@ -57,7 +57,7 @@ func (t *dianaSaveToWorkspaceTool) Name() string { return dianaSaveToWorkspaceTo
 // outputs/ 30 天清理；keep/ 长期区每台机器人上限 2 GB，超了 Run 会拒绝。
 func (t *dianaSaveToWorkspaceTool) Description() string {
 	return "把会话附件或公网文件原样存进 Agent 工作目录，支持 HTML、图片、视频、PDF 等。按内容纠正扩展名，返回实际 path。" +
-		"群成员可保存本群附件或公网文件，本群成员共享使用返回的 path，可直接交给 render_media、render 或 send_file；不能访问其他群或主人私有文件。" +
+		"群成员可保存本群附件或公网文件，本群共享返回的 path。成品可用 send(files) 直接发。渲染源码文件时把路径填入 source 并指定 source_type=path。不能访问其他群或主人私有文件。" +
 		"普通成员仅能指定文件名，不能覆盖、存长期区或读取 MCP 暂存；主人可指定工作目录路径。新写文本用 write，整理用 files。"
 }
 

@@ -6,20 +6,16 @@ package assistant
 import (
 	"context"
 	"encoding/base64"
-	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/SuInk/diana/model/agent"
-	"github.com/SuInk/diana/model/applog"
 )
 
-// 把表格、流程图这类纯文本讲不清的内容渲染成图片发出去。
-//
-// 只有用户明确要求图片交付时调用；普通表格和列表仍以文字回答。
 const dianaRenderToolName = "render"
 
 const (
@@ -31,8 +27,11 @@ const (
 )
 
 type dianaRenderTool struct {
-	runtime *Runtime
-	event   MessageEvent
+	runtime  *Runtime
+	event    MessageEvent
+	media    bool
+	settings SettingValues
+	owner    bool
 
 	deliveryResultChecker
 	*renderPreviewer
@@ -44,98 +43,166 @@ func newDianaRenderTool(runtime *Runtime, event MessageEvent) *dianaRenderTool {
 
 func (t *dianaRenderTool) Name() string { return dianaRenderToolName }
 
-// 「五子棋盘用 svg」来自线上：mermaid/Markdown 画棋盘坐标会错位。出图要起浏览器，
-// 一两句话的内容别用它。
+// 只有支持文件交付的平台才接入 HTML、定尺寸 SVG 和多媒体输出。
+func (t *dianaRenderTool) withMedia(settings SettingValues, relationship RelationshipPolicy) *dianaRenderTool {
+	t.media, t.settings, t.owner = true, settings, relationship.Owner
+	return t
+}
+
+func (t *dianaRenderTool) mediaAvailable() bool {
+	return t.media && t.settings.Bool(fileDeliverySettingRenderMedia, true) &&
+		(t.owner || !t.settings.Bool(fileDeliverySettingOwnerOnly, false))
+}
+
 func (t *dianaRenderTool) Description() string {
-	return `把表格、流程图、结构图或 SVG 渲染成一张图片发到当前会话。` + renderPreviewDescription +
-		`渲染有权使用的工作目录文件时直接传 path，与 content、draft_id 三选一，不必读取后复制全文。` +
-		`适用于用户要求图片、图表、棋盘等画面，以及多列复杂表格、流程图、结构图、公式推导等纯文本难以看清的复杂内容；简单问答和简短列表默认文字，不为普通文字美化排版出图，也不拿效果图冒充改了界面或代码。五子棋盘用 svg。` +
-		`图由运行时发送，调用后一句话交代，不复述图里的内容。`
+	outputs := "Markdown、Mermaid、SVG 出图。"
+	if t.mediaAvailable() {
+		outputs = "Markdown、Mermaid 出图，HTML、SVG 还可导出 PDF、MP4、GIF。"
+	}
+	return "已有数据直接画图表、流程图。" + outputs + "源码填 source。" + renderPreviewDescription +
+		"已有源码文件用 source_type=path，草稿用 source_type=draft_id。五子棋盘用 svg。离线运行，资源须内联，SVG 禁脚本。普通回复用文字，不拿效果图冒充实际修改。交付时自动发送，勿重复发。"
 }
 
 func (t *dianaRenderTool) InputSchema() map[string]any {
-	properties := map[string]any{
-		"path": toolStringParam("工作目录内 Markdown、Mermaid 或 SVG 文件路径，与 content、draft_id 三选一；群成员仅限本群保存的文件"),
-		"format": map[string]any{
-			"type": "string",
-			"enum": []string{renderFormatMarkdown, renderFormatMermaid, renderFormatSVG},
-		},
-		"content": map[string]any{
-			"type":        "string",
-			"description": "GitHub 风格 Markdown、mermaid 源码或以 <svg> 开头的 SVG",
-		},
-		"title": map[string]any{
-			"type":        "string",
-			"description": "图片顶部标题",
-		},
+	formats := []string{renderFormatMarkdown, renderFormatMermaid, renderFormatSVG}
+	props := renderPreviewSchema()
+	props["source"] = map[string]any{"type": "string", "minLength": 1, "description": "必填。直接写完整源码。复用时填工作区文件路径或草稿编号并指定 source_type。"}
+	props["source_type"] = toolEnumParam("默认 content 提供完整源码，path 使用文件（群成员仅限本群保存的文件），draft_id 使用本轮草稿。", "content", "path", "draft_id")
+	props["title"] = toolStringParam("Markdown、Mermaid 或自动尺寸 SVG 图片顶部标题，其他格式直接写入正文")
+	if t.mediaAvailable() {
+		formats = append(formats, renderMediaFormatHTML)
+		for k, v := range renderMediaSchema() {
+			props[k] = v
+		}
 	}
-	for name, schema := range renderPreviewSchema() {
-		properties[name] = schema
-	}
-	return map[string]any{"type": "object", "properties": properties, "required": []string{"format"}}
+	props["format"] = toolEnumParam("输入源码格式", formats...)
+	return toolObjectSchema([]string{"format", "source"}, props)
 }
 
 type dianaRenderResult struct {
-	OK      bool   `json:"ok"`
-	Message string `json:"message"`
-	Format  string `json:"format,omitempty"`
-	DraftID string `json:"draft_id,omitempty"`
-	Review  string `json:"review,omitempty"`
+	OK       bool    `json:"ok"`
+	Message  string  `json:"message"`
+	Format   string  `json:"format,omitempty"`
+	Output   string  `json:"output,omitempty"`
+	Filename string  `json:"filename,omitempty"`
+	Width    int     `json:"width,omitempty"`
+	Height   int     `json:"height,omitempty"`
+	Frames   int     `json:"frames,omitempty"`
+	Duration float64 `json:"duration,omitempty"`
+	Bytes    int64   `json:"bytes,omitempty"`
+	DraftID  string  `json:"draft_id,omitempty"`
+	Review   string  `json:"review,omitempty"`
+}
+
+// NormalizeLegacyInput 让历史调用中的单一来源继续可用。冲突时保留原样，交给校验拒绝。
+func (t *dianaRenderTool) NormalizeLegacyInput(input map[string]any) map[string]any {
+	if input["source"] != nil || input["source_type"] != nil {
+		return input
+	}
+	key := ""
+	for _, name := range []string{"content", "path", "draft_id"} {
+		if input[name] != nil {
+			if key != "" {
+				return input
+			}
+			key = name
+		}
+	}
+	if key == "" {
+		return input
+	}
+	out := maps.Clone(input)
+	out["source_type"], out["source"] = key, out[key]
+	delete(out, key)
+	return out
+}
+
+// 按明确的来源类型展开，绝不根据内容猜路径。只改副本，保留原调用用于审计。
+func renderSourceInput(input map[string]any) (map[string]any, error) {
+	if input["content"] != nil || input["path"] != nil || input["draft_id"] != nil {
+		return nil, fmt.Errorf("渲染来源只能提供一个，请用 source 和 source_type")
+	}
+	source, ok := input["source"].(string)
+	if !ok || strings.TrimSpace(source) == "" {
+		return nil, fmt.Errorf("source 为空。新作请在 source 写完整源码，已有文件或草稿将路径或编号填入 source 并指定 source_type。")
+	}
+	kind := configToolString(input, "source_type")
+	switch kind {
+	case "":
+		kind = "content"
+	case "content", "path", "draft_id":
+	default:
+		return nil, fmt.Errorf("source_type 只支持 content、path 或 draft_id")
+	}
+	out := maps.Clone(input)
+	delete(out, "source_type")
+	delete(out, "source")
+	out[kind] = source
+	return out, nil
 }
 
 func (t *dianaRenderTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	input, err := agent.ResolveTextDraft(ctx, input, wantPreview(input))
+	format := strings.ToLower(strings.TrimSpace(configToolString(input, "format")))
+	output := strings.ToLower(strings.TrimSpace(configToolString(input, "output")))
+	if output == "" {
+		output = renderMediaOutputImage
+	}
+	result := dianaRenderResult{Format: format, Output: output}
+	reject := func(message string) (string, error) {
+		result.Message = message
+		return t.fail(ctx, result, "")
+	}
+	if !renderFormatValid(format) && format != renderMediaFormatHTML {
+		return reject("format 不支持，请从当前 render 的格式列表中选择。")
+	}
+	sized := input["width"] != nil || input["height"] != nil
+	if (format == renderFormatMarkdown || format == renderFormatMermaid) && (output != renderMediaOutputImage || sized) {
+		return reject("Markdown 和 Mermaid 只支持自动尺寸的图片。需要指定尺寸或输出 PDF、视频、GIF 时，请用 HTML 或 SVG。")
+	}
+	media := format == renderMediaFormatHTML || (format == renderFormatSVG && (sized || output != renderMediaOutputImage))
+	if media && !t.mediaAvailable() {
+		if !t.media {
+			return reject("当前平台只支持 Markdown、Mermaid 和静态 SVG 出图。")
+		}
+		if !t.settings.Bool(fileDeliverySettingRenderMedia, true) {
+			return reject("文件交付插件没有开启 HTML/动画渲染。")
+		}
+		return reject("发文件和多媒体渲染目前只对主人开放。")
+	}
+	if media && strings.TrimSpace(configToolString(input, "title")) != "" {
+		return reject("请将标题写进 HTML 或 SVG 正文，去掉 title 后重试。")
+	}
+	input, err := renderSourceInput(t.NormalizeLegacyInput(input))
+	if err != nil {
+		return reject(err.Error())
+	}
+	input, err = agent.ResolveTextDraft(ctx, input, wantPreview(input))
 	if err != nil {
 		return "", err
 	}
-	format := strings.ToLower(strings.TrimSpace(configToolString(input, "format")))
-	title := configToolString(input, "title")
-
-	if !renderFormatValid(format) {
-		return t.fail(ctx, format, "format 只支持 markdown、mermaid 或 svg。", "")
+	if media {
+		return t.renderMedia(ctx, input)
 	}
+	title := configToolString(input, "title")
 	owner := false
 	if strings.TrimSpace(configToolString(input, "path")) != "" && t.runtime != nil {
 		owner = t.runtime.relationshipPolicy(ctx, t.event).Owner
 	}
 	content, sourceErr := toolTextSource(t.runtime, t.event, owner, input, defaultFileDeliveryMaxSize)
 	if sourceErr != nil {
-		return t.fail(ctx, format, sourceErr.Error(), "")
+		return reject(sourceErr.Error())
 	}
 	// 出图使用内置的一次性隔离浏览器。
 	if !t.runtime.sandboxedBrowserEnabled(t.event) {
-		return t.fail(ctx, format, "内置网页渲染不可用，画不了图。", "")
+		return reject("内置网页渲染不可用，画不了图。")
 	}
 
-	page, err := buildRenderPage(format, content, title)
+	png, err := t.runtime.renderContentPNG(ctx, t.event, format, content, title)
 	if err != nil {
-		return t.fail(ctx, format, renderContentErrorMessage(format, err), err.Error())
+		return reject(err.Error())
 	}
-
-	page, fontFiles, err := prepareRenderFontHTML(ctx, page)
-	if err != nil {
-		return t.fail(ctx, format, "字体准备失败："+firstLineOf(err.Error()), err.Error())
-	}
-	cfg := t.runtime.effectiveConfigForEvent(t.event)
-	request := agent.ScreenshotRequest{
-		HTML:              page,
-		WaitForFonts:      len(fontFiles) > 0,
-		FontFiles:         fontFiles,
-		Width:             renderImageWidth,
-		Height:            renderImageMaxHeight,
-		DeviceScaleFactor: 2,
-		Timeout:           time.Duration(cfg.AgentBrowserTimeoutMS) * time.Millisecond,
-	}
-	if format == renderFormatMermaid {
-		request.VirtualTimeBudget = renderMermaidTimeBudget
-	}
-	shot, err := agent.CaptureHTMLScreenshot(ctx, request)
-	if err != nil {
-		return t.fail(ctx, format, "渲染失败："+firstLineOf(err.Error()), err.Error())
-	}
-
-	png := trimRenderScreenshot(shot, renderTrimPadding(format, title))
-	result := dianaRenderResult{OK: true, Format: format}
+	result.OK = true
+	result.Bytes = int64(len(png))
 	if wantPreview(input) {
 		result.Review, result.Message = t.preview(ctx, t.runtime, t.event, png, configToolString(input, "expect"))
 	} else {
@@ -224,44 +291,6 @@ func renderContentErrorMessage(format string, err error) string {
 		return "SVG 不合要求：" + detail + "（只接受静态图形，不能带脚本、事件属性或外链）"
 	}
 	return "内容不合要求：" + detail
-}
-
-func (t *dianaRenderTool) fail(ctx context.Context, format, message, detail string) (string, error) {
-	result := dianaRenderResult{Message: message, Format: format}
-	t.record(ctx, result, detail)
-	return marshalRenderResult(result), nil
-}
-
-func (t *dianaRenderTool) record(ctx context.Context, result dianaRenderResult, detail string) {
-	writer := t.runtime.appLogWriter()
-	if writer == nil {
-		return
-	}
-	kind, level := applog.KindOperation, applog.LevelInfo
-	if !result.OK {
-		kind, level = applog.KindError, applog.LevelError
-	}
-	// 审计不该被上游取消卡住，用自己的短超时。
-	logCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
-	defer cancel()
-	_ = writer.AppendLog(logCtx, applog.Entry{
-		Kind:     kind,
-		Level:    level,
-		Action:   "render",
-		Message:  result.Message,
-		Detail:   detail,
-		Actor:    oneBotEventActor(t.event),
-		Target:   strings.TrimSpace(firstNonEmpty(t.event.GroupID, t.event.UserID)),
-		Metadata: map[string]any{"format": result.Format},
-	})
-}
-
-func marshalRenderResult(result dianaRenderResult) string {
-	encoded, err := json.Marshal(result)
-	if err != nil {
-		return `{"ok":false,"message":"渲染结果无法编码"}`
-	}
-	return string(encoded)
 }
 
 // firstLineOf 只取错误的第一行：浏览器的报错常常拖着一整屏堆栈，群里发不下。

@@ -9,8 +9,10 @@ import (
 	"errors"
 	"slices"
 	"strings"
+	"time"
 	"unicode/utf8"
 
+	"github.com/SuInk/diana/internal/secretmask"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -50,17 +52,25 @@ const maxMidTurnSendsPerRun = 6
 
 // executeMidTurnSend 执行一次中途 send（同一步伴随其他工具，或在 codemode 脚本内调用）。
 // 仅当 Config.MidTurnSend 非空时启用；单独只调 send 仍走终结收尾路径。
-func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, sentCount *int) (string, bool) {
+func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, sentCount *int) (record Step, ok bool) {
+	started := time.Now()
+	record = Step{Tool: finalizeToolName, Input: args}
+	defer func() { record.DurationMS = time.Since(started).Milliseconds() }()
+	reject := func(reason string) (Step, bool) {
+		record.Error = secretmask.Text(reason)
+		record.Skipped = true
+		return record, false
+	}
 	if r == nil || r.cfg.MidTurnSend == nil {
-		return "这次 send 没有发出：同一步还有其他工具。看过结果后再 send。", false
+		return reject("这次 send 没有发出：同一步还有其他工具。看过结果后再 send。")
 	}
 	if silent, _ := args["silent"].(bool); silent {
-		return "这次中途 send 设为 silent=true，未发送。", false
+		return reject("这次中途 send 设为 silent=true，未发送。")
 	}
 	action := finalizeAction([]llm.ToolCall{{Name: finalizeToolName, Arguments: args}}, "")
 	fields := r.finalizeFieldValues(action)
 	if fields["rich"] != "" {
-		return "这次没有发出。请在其他工具完成后单独调用 send(rich=...)。", false
+		return reject("这次没有发出。请在其他工具完成后单独调用 send(rich=...)。")
 	}
 	files := r.finalizeFileValues(action)
 	text := strings.TrimSpace(action.Content)
@@ -69,23 +79,29 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 		if ContainsToolMarkup(text, defs) {
 			text = stripProgressCalls(text, defs)
 			if text == "" || ContainsToolMarkup(text, defs) {
-				return "中途消息含有工具调用，未发送。", false
+				return reject("中途消息含有工具调用，未发送。")
 			}
 		}
 	}
 	if text == "" && !r.deliversFinalizeField(fields) && len(files) == 0 {
-		return "这次中途 send 正文和可投递字段都为空，未发送。", false
+		return reject("这次中途 send 正文和可投递字段都为空，未发送。")
 	}
 	if sentCount != nil && *sentCount >= maxMidTurnSendsPerRun {
-		return "本轮中途发送次数已达上限，请完成剩余工具调用后在最后一步统一 send 收尾。", false
+		return reject("本轮中途发送次数已达上限，请完成剩余工具调用后在最后一步统一 send 收尾。")
 	}
+	var sent []string
 	ack, err := r.cfg.MidTurnSend(ctx, MidTurnSendInput{
+		ReportSentText: func(chunk string) {
+			if text := strings.TrimSpace(chunk); text != "" {
+				sent = append(sent, text)
+			}
+		},
 		Text:           text,
 		FinalizeFields: fields,
 		FinalizeFiles:  files,
 	})
 	if err != nil {
-		return "中途 send 失败：" + err.Error(), false
+		return reject("中途 send 失败：" + err.Error())
 	}
 	if sentCount != nil {
 		*sentCount++
@@ -93,7 +109,9 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 	if strings.TrimSpace(ack) == "" {
 		ack = historyReplyResult
 	}
-	return ack, true
+	record.Output = ack
+	record.SentText = secretmask.Text(strings.Join(sent, "\n"))
+	return record, true
 }
 
 // HistoryReplyMessages 把机器人以前发出去的一句话写成 send 调用加「已发送」结果，
@@ -269,9 +287,10 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	if props == nil {
 		return def
 	}
+	def.Description += " 已知工作区成品路径且只要原样发送时，直接用 send(files)。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
 	props["files"] = map[string]any{
 		"type":        "array",
-		"description": "工作区已生成文件或图片（最多 10 个）",
+		"description": "直接按路径发送最多 10 个成品。图片用 as=photo，原文件用 as=document，无需再渲染或打包",
 		"items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,

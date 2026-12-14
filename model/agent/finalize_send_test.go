@@ -260,3 +260,24 @@ func TestCodeModeSendDeliversWithoutEndingRun(t *testing.T) {
 		t.Fatalf("expected codemode tools.send before lookup, got %q", got)
 	}
 }
+
+func TestMidTurnSendCollectsOnlyConfirmedText(t *testing.T) {
+	r := &Runner{}
+	r.cfg.MidTurnSend = func(_ context.Context, in MidTurnSendInput) (string, error) {
+		in.ReportSentText("已查到")
+		in.ReportSentText("正在核对")
+		return "已发送", nil
+	}
+	args := map[string]any{"messages": []any{"原始草稿"}}
+	step, ok := r.executeMidTurnSend(t.Context(), args, nil)
+	if !ok || step.Output != "已发送" || step.SentText != "已查到\n正在核对" {
+		t.Fatalf("bad receipt: %+v", step)
+	}
+	r.cfg.MidTurnSend = func(_ context.Context, in MidTurnSendInput) (string, error) {
+		in.ReportSentText("不完整")
+		return "", context.Canceled
+	}
+	if step, ok := r.executeMidTurnSend(t.Context(), args, nil); ok || !step.Skipped || step.SentText != "" {
+		t.Fatalf("failed send recorded: %+v", step)
+	}
+}

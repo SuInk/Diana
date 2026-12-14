@@ -63,7 +63,14 @@ func TestBoxToolsFollowAccessLevelAndDocker(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer registry.Close()
-		_, command := registry.Get(boxCommandToolName)
+		cmd, command := registry.Get(boxCommandToolName)
+		if command {
+			for _, hint := range []string{"批处理", "计算后绘图", "send(files)"} {
+				if !strings.Contains(cmd.Description(), hint) {
+					t.Errorf("bash 缺少工作区指引 %q", hint)
+				}
+			}
+		}
 		_, reset := registry.Get(boxResetToolName)
 		if command != reset {
 			t.Fatalf("run_command=%v box_reset=%v", command, reset)

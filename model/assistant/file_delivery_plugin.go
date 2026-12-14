@@ -27,7 +27,7 @@ const (
 	fileDeliverySettingMaxFileBytes = "max_file_bytes"
 	fileDeliverySettingPreview      = "preview"
 	fileDeliverySettingOwnerOnly    = "owner_only"
-	// 下面两项管同插件里的 render_media 工具。
+	// 这两项控制 render 的多媒体能力，沿用原设置键。
 	fileDeliverySettingRenderMedia     = "render_media"
 	fileDeliverySettingMaxVideoSeconds = "max_video_seconds"
 )
@@ -57,8 +57,8 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileDeliveryPluginID,
 		Name:        "文件交付",
-		Version:     "0.1.5",
-		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。SVG、Mermaid、Markdown、HTML 和代码可附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
+		Version:     "0.1.6",
+		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。SVG、Mermaid、Markdown、HTML 和代码可附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、PDF、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
 		Official:    true,
 		BuiltIn:     true,
 		// send_file 和渲染发图是内置 Agent 的基础能力，不再摆成开关；可调参数在机器人页。
@@ -91,7 +91,7 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 			{
 				Key:         fileDeliverySettingRenderMedia,
 				Label:       "HTML/动画渲染",
-				Description: "允许模型把 HTML 页面或 SVG 渲染成图片、视频或 GIF 发出。页面可以运行脚本，但在断网的一次性隔离浏览器里执行，读不到本机文件。",
+				Description: "允许模型把 HTML 页面或 SVG 渲染成图片、PDF、视频或 GIF 发出。页面可以运行脚本，但在断网的一次性隔离浏览器里执行，读不到本机文件。",
 				Type:        PluginSettingTypeBool,
 				Default:     true,
 			},
@@ -115,7 +115,7 @@ func (p *FileDeliveryPlugin) Handle(context.Context, PluginRequest) (*PluginResp
 	return nil, nil
 }
 
-// 三个交付工具都用 ok/message 表达业务失败。直接调用保留原有结构化回执，
+// render 和 send_file 用 ok/message 表达业务失败。直接调用保留原有结构化回执，
 // 由 Runner 调用时还要同步失败状态，避免模型一边读到失败一边收到成功提示。
 type deliveryResultChecker struct{}
 
@@ -154,7 +154,7 @@ func (t *dianaFileDeliveryTool) CatalogDescription() string {
 // 「只发送不留存」来自 #811：模型拿它发完文件就说「存好了」，工作目录里却没有。
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {
-	return `发工作区已有文件或图片优先用 send 的 files 参数一跳发出；翻译或整理 PDF 优先用 render_media(output="pdf") 发 PDF，除非要求文本。` +
+	return `工作区已有成品优先用 send(files) 直接发。翻译或整理 PDF 默认交付 PDF，除非要求文本。需要排版时用 render 的 HTML 转 PDF。` +
 		`聊天文本附件转 MD 和一张预览图直接传 message_id 和 preview=true，保留来源会话参数，无需读正文。可传 draft_id 交付源码、content 打包文件或 paths 合并文本。文章和长文本默认发 .md，文章用标题和段落排版，代码示例用代码块。只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
 }
 

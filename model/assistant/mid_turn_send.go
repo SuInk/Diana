@@ -13,6 +13,15 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
+type midTurnTextKey struct{}
+
+// 只跟踪这一条中途 send 的正文。文件、贴纸和其他并发发送不用这个上下文。
+func reportMidTurnText(ctx context.Context, text string) {
+	if report, _ := ctx.Value(midTurnTextKey{}).(func(string)); report != nil {
+		report(text)
+	}
+}
+
 // makeMidTurnSendFunc 为主回复 Agent 提供中途发送能力（all-terminate 规则）：
 // 同一步把 send 和其他工具并发调用，或在 codemode 脚本内 await tools.send({...}) 时，
 // 立刻把进展文字、贴表情回应或贴纸发到当前会话而不结束本轮；单独只调 send 仍直接收尾。
@@ -96,6 +105,9 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 					var midReplyTo *finalizeReplyTo
 					textCtx, midReplyTo = withFinalizeReplyTo(sendCtx)
 					midReplyTo.set(replyToTarget)
+				}
+				if input.ReportSentText != nil {
+					textCtx = context.WithValue(textCtx, midTurnTextKey{}, input.ReportSentText)
 				}
 				if _, sendErr := r.sendGeneratedReplyWithMessageIDs(textCtx, event, preparedText); sendErr != nil {
 					return sendErr

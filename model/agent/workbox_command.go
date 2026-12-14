@@ -17,7 +17,7 @@ import (
 // 只放得下开头一百来字，所以「当前目录就是工作区、存的文件就在这里」写在最前面：模型
 // 常在同一段脚本里先存附件再跑命令，还没看到保存结果就要写路径。
 const BoxCommandDescription = `会话专属 Linux 容器 bash，只通公网，无凭据、root 或 apt。cwd 持久且限容量，files(action=save) 和 write 共用相对路径。系统只读，依赖装在 .home，系统工具用 pixi global install，临时 Python 包用 uv run --no-project --with 包名 python，项目用 uv add/uv run，CLI 用 uvx。
-公开仓库跨文件分析或修改优先 git clone --depth 1 到新目录再 rg。勿覆盖已有改动、传凭据、克隆私库或运行未审脚本。可用 curl、python3、node、ffmpeg、imagemagick。计算、验证、打补丁和处理文件直接执行，产物交 send_file/render_media，长文本存 .md。
+公开仓库跨文件分析或修改优先 git clone --depth 1 到新目录再 rg。勿覆盖已有改动、传凭据、克隆私库或运行未审脚本。可用 curl、python3、node、chromium、ffmpeg、imagemagick。多文件批处理、数据计算后绘图、转码和复杂合成优先在这里完成并检查结果。长文本存 .md。成品按相对路径用 send(files) 直接发（若可用），无需再渲染。
 不用来搜网页、计时、提醒或后台驻留；job 轮询外部状态可用 sleep 等待。`
 
 // BoxCommandSchema 是 run_command 的参数，照 Pi bash：command + timeout（秒）。

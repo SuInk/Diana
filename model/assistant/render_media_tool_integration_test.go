@@ -23,7 +23,7 @@ requestAnimationFrame(draw);
 </script></body></html>`
 	for _, output := range []string{renderMediaOutputVideo, renderMediaOutputGIF} {
 		t.Run(output, func(t *testing.T) {
-			tool := newDianaRenderMediaTool(nil, MessageEvent{}, nil, RelationshipPolicy{})
+			tool := newDianaRenderTool(nil, MessageEvent{}).withMedia(nil, RelationshipPolicy{})
 			spec, err := tool.parse(map[string]any{"format": "html", "content": html, "output": output, "duration": 1, "width": 321, "height": 181})
 			if err != nil {
 				t.Fatal(err)

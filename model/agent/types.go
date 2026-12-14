@@ -186,6 +186,8 @@ type Config struct {
 
 // MidTurnSendInput 是本轮未结束时通过并发 send 或 codemode 内 tools.send 发出的中途内容。
 type MidTurnSendInput struct {
+	// ReportSentText 仅在成功投递文字后同步调用，每个分段一次。不要传入原始工具参数。
+	ReportSentText func(string) `json:"-"`
 	Text           string
 	FinalizeFields map[string]string
 	FinalizeFiles  []FinalizeFile
@@ -277,6 +279,8 @@ type FinalizeField struct {
 }
 
 type Step struct {
+	// SentText 只供本轮回执使用，不写入工具输出或持久化记录。
+	SentText   string         `json:"-"`
 	CacheHit   bool           `json:"cache_hit,omitempty"`
 	Index      int            `json:"index,omitempty"`
 	Tool       string         `json:"tool"`
