@@ -85,60 +85,6 @@ func TestPrepareByShortIDPrefersShownStickerOnCollision(t *testing.T) {
 	}
 }
 
-func TestStickerCatalogPromptFreezesAndSkipsMissingFiles(t *testing.T) {
-	dir := t.TempDir()
-	happyPath := filepath.Join(dir, "happy.webp")
-	if err := os.WriteFile(happyPath, []byte("happy-webp"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	happyHash := imageBytesSHA256([]byte("happy-webp"))
-	missingHash := imageBytesSHA256([]byte("missing-webp"))
-	event := MessageEvent{
-		ProfileID: "tg-bot",
-		Platform:  PlatformTelegram,
-		Kind:      EventKindGroup,
-		GroupID:   "-100777",
-		UserID:    "42",
-		MessageID: "10",
-	}
-	store := &stickerAssetTestStore{
-		stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
-		assets: []StickerAsset{
-			{
-				Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
-				Path: happyPath, ContentSHA256: happyHash, Tagged: true,
-				Tags: []string{"开心", "得意"}, Gist: "叉腰大笑",
-			},
-			{
-				Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID,
-				Path: filepath.Join(dir, "gone.webp"), ContentSHA256: missingHash, Tagged: true,
-				Tags: []string{"无语"}, Gist: "不存在的文件",
-			},
-		},
-	}
-	cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true}.WithDefaults()
-	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
-	rt.SetMessageHistoryStore(store)
-
-	first := rt.stickerCatalogPrompt(event, cfg)
-	if !strings.Contains(first, stickerShortID(happyHash)) || !strings.Contains(first, "开心/得意") {
-		t.Fatalf("catalog missing valid sticker: %s", first)
-	}
-	if strings.Contains(first, "叉腰大笑") {
-		t.Fatalf("catalog should list only ID and tags, not the picture description: %s", first)
-	}
-	if strings.Contains(first, stickerShortID(missingHash)) {
-		t.Fatalf("catalog should skip missing local file: %s", first)
-	}
-
-	// 改底层资产库后，缓存期内应保持冻结不变以保前缀缓存。
-	store.assets = nil
-	second := rt.stickerCatalogPrompt(event, cfg)
-	if second != first {
-		t.Fatalf("expected cached catalog to stay frozen, got %q != %q", second, first)
-	}
-}
-
 func TestPrepareByShortIDBypassesLLMAndRespectsBotNoRepeat(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "smug.webp")

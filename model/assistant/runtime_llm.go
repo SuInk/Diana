@@ -973,11 +973,6 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 	if scene := strings.TrimSpace(turnScene.String()); scene != "" {
 		appendPromptSection(&tail, "【本轮场景与投递】\n"+scene)
 	}
-	if agentEnabled && hasTool(dianaStickerToolName) {
-		// 贴纸目录会按 TTL 刷新，放进尾部由续接按【可用贴纸目录】标题去重：未变时 0 token，
-		// 刷新时只在尾部追加新目录，不再触发 head_changed 把整份前缀缓存作废。
-		appendPromptSection(&tail, r.stickerCatalogPrompt(event, cfg))
-	}
 	appendPromptSection(&tail, r.failedSubagentTasksPrompt(event, cfg))
 	appendPromptSection(&tail, r.detachedTurnsPrompt(event, cfg))
 	if includeMoodTone {

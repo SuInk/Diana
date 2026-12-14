@@ -70,7 +70,7 @@ func chatGatewayNameRule(cfg BotConfig) string {
 
 // chatGatewaySystemPromptParts 组装极简聊天模式的系统提示词。
 // head 保持对同一群内所有发言者完全稳定（保证前缀缓存高命中），只放人设、身份称呼
-// 与精简聊天/工具委派规则；tail 只放确实随本轮变化的轻量化场景补充和精简贴纸目录，
+// 与精简聊天/工具委派规则；tail 只放确实随本轮变化的轻量化场景补充，
 // 不注入大段工具手册或全量表情包库。
 func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginResponses []PluginResponse, cfg BotConfig, relationship RelationshipPolicy) (string, string) {
 	// 各段用 XML 标签分隔：人设是主人写的 Markdown，紧跟着 <rules>，不包起来
@@ -145,7 +145,6 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	appendPromptSection(&head, rules.String())
 	wrapXMLSection(&head, "platform", chatGatewayPlatformPrompt(cfg))
 
-	// 表情包目录不在这里，见 chatGatewayStableTail。
 	var tail strings.Builder
 	for _, resp := range pluginResponses {
 		if strings.TrimSpace(resp.Context) == "" {
@@ -178,11 +177,10 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 
 // 群聊的主人和本轮发言者一起写进提示，不留在常驻资料里。
 func (r *Runtime) chatGatewayStableTail(event MessageEvent, cfg BotConfig, history []MessageEvent) string {
-	catalog := r.chatGatewayStickerCatalogPrompt(event, cfg)
 	if event.Kind == EventKindGroup {
-		return catalog
+		return ""
 	}
-	return joinPromptSections(catalog, chatGatewayOwnerHint(cfg, event, history))
+	return chatGatewayOwnerHint(cfg, event, history)
 }
 
 func chatGatewayOwnerHint(cfg BotConfig, event MessageEvent, history []MessageEvent) string {

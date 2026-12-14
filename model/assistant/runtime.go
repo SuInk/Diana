@@ -530,12 +530,6 @@ type Runtime struct {
 	reactionMu          sync.Mutex
 	reactionMessageSent map[string]time.Time
 	reactionSessionSent map[string][]time.Time
-	// 按会话冻结的贴纸目录缓存（保前缀缓存稳定），见 sticker_catalog.go。自带锁，不受 mu 保护。
-	stickerCatalogMu    sync.Mutex
-	stickerCatalogCache map[string]stickerCatalogCacheEntry
-	// stickerCatalogEpoch 每作废一次目录缓存加一。重建目录要读库、拼目录，不持锁，
-	// 期间若有判定作废了缓存，重建出来的这份可能还列着刚判不合的图，不能写回缓存。
-	stickerCatalogEpoch uint64
 	// 跨会话发送的限流账本：按「来源会话×目标」记冷却，按来源会话记窗口内总量。
 	// 自带锁，不受 mu 保护。
 	crossSessionMu          sync.Mutex
@@ -4653,10 +4647,6 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 			req.Messages = append(slices.Clip(req.Messages), llm.Message{Role: llm.RoleUser, Content: note})
 		}
 		return prepare(callCtx, req)
-	}
-	if gatewayMode && stickerTool != nil {
-		// 正文里写了关键词贴纸时先给候选让模型挑，见 sticker_choice.go。
-		hooks.BeforeFinish = stickerTool.stickerKeywordChoice()
 	}
 	if agentCfg.FinalizeFilesEnabled {
 		r.reviewReplyFiles(&hooks, event, relationship.toolScope().Owner, finalizeFilesFromContext(ctx))

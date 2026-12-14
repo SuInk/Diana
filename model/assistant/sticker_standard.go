@@ -106,8 +106,7 @@ func parseStickerStandardVerdict(raw string) (bool, string) {
 }
 
 // saveStickerStandardVerdict 存下标注里顺带的判定。开着筛选但模型没写判定时按合标准存，
-// 免得每次拿给模型看都重标一遍。判成不合的，把列着它的常驻目录缓存作废：目录缓存几个
-// 小时，不作废的话模型还会照着目录挑它，到发送时才被拦下。
+// 免得每次拿给模型看都重标一遍。
 func (r *Runtime) saveStickerStandardVerdict(cfg BotConfig, hash string, fit bool, reason string) {
 	store := r.stickerPersonaFitStore()
 	hash = strings.ToLower(hash)
@@ -118,19 +117,7 @@ func (r *Runtime) saveStickerStandardVerdict(cfg BotConfig, hash string, fit boo
 	defer cancel()
 	if err := store.SaveStickerPersonaFit(saveCtx, stickerStandardKey(cfg), hash, fit, reason); err != nil {
 		log.Printf("diana sticker standard save failed: %v", err)
-		return
 	}
-	if fit {
-		return
-	}
-	r.stickerCatalogMu.Lock()
-	r.stickerCatalogEpoch++
-	for session, entry := range r.stickerCatalogCache {
-		if entry.hashes[hash] {
-			delete(r.stickerCatalogCache, session)
-		}
-	}
-	r.stickerCatalogMu.Unlock()
 }
 
 // stickerStandardSubject 是要补判的一张表情包。

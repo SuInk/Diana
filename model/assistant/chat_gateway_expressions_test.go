@@ -154,15 +154,10 @@ func TestChatGatewayHeadAdvertisesInlineExpressions(t *testing.T) {
 	}
 }
 
-// 极简主聊天要带上贴纸目录，模型才有短 ID 可挑：目录放 tail（6 小时刷新不动 head），
-// 用法写成正文里的 <sticker>短ID</sticker>，不是 send.sticker。
-func TestChatGatewayTailCarriesStickerCatalog(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "smug.webp")
-	if err := os.WriteFile(path, []byte("smug-webp"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	hash := imageBytesSHA256([]byte("smug-webp"))
+// 主聊天不列常驻贴纸目录：固定的一批图让模型总挑那几张。图库里有标注好的图，head 和
+// tail 也都不出现短 ID，表情包只按关键词写。
+func TestChatGatewayListsNoStickerCatalog(t *testing.T) {
+	path, hash := writeStickerFixture(t, t.TempDir(), "smug")
 	group := MessageEvent{ProfileID: "bot-1", Kind: EventKindGroup, GroupID: "1001", UserID: "2001", Platform: PlatformOneBotV11}
 	store := &stickerAssetTestStore{
 		stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}},
@@ -174,17 +169,27 @@ func TestChatGatewayTailCarriesStickerCatalog(t *testing.T) {
 	cfg := BotConfig{ID: "bot-1", Platform: PlatformOneBotV11, AgentEnabled: true}.WithDefaults()
 	rt := NewRuntime(cfg, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	rt.SetMessageHistoryStore(store)
-	head, _ := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
-	tail := rt.chatGatewayStableTail(group, cfg, nil)
-	if strings.Contains(head, stickerShortID(hash)) || strings.Contains(head, "<sticker_catalog>\n") {
-		t.Fatalf("贴纸目录不该进 head：%q", head)
+	head, tail := rt.chatGatewaySystemPromptParts(group, nil, cfg, RelationshipPolicy{})
+	stable := rt.chatGatewayStableTail(group, cfg, nil)
+	for _, part := range []string{head, tail, stable} {
+		if strings.Contains(part, stickerShortID(hash)) || strings.Contains(part, "sticker_catalog") {
+			t.Fatalf("主聊天不该列贴纸目录：%q", part)
+		}
 	}
-	if !strings.Contains(tail, "<sticker_catalog>\n") || !strings.Contains(tail, "\n</sticker_catalog>") || !strings.Contains(tail, stickerShortID(hash)) || !strings.Contains(tail, "<sticker>短ID</sticker>") {
-		t.Fatalf("tail 缺少按内联标签写法的贴纸目录：%q", tail)
+	if !strings.Contains(head, "<sticker>2～6 个空格分隔的关键词</sticker>") {
+		t.Fatalf("head 缺少按关键词发表情包的写法：%q", head)
 	}
-	if strings.Contains(tail, "send.sticker") {
-		t.Fatalf("极简主聊天的目录不该教 send.sticker：%q", tail)
+}
+
+// writeStickerFixture 写一张假贴纸图，返回路径和内容哈希。
+func writeStickerFixture(t *testing.T, dir, name string) (string, string) {
+	t.Helper()
+	body := []byte(name + "-bytes")
+	path := filepath.Join(dir, name+".webp")
+	if err := os.WriteFile(path, body, 0o600); err != nil {
+		t.Fatal(err)
 	}
+	return path, imageBytesSHA256(body)
 }
 
 func TestStripColorEmoji(t *testing.T) {
@@ -305,7 +310,7 @@ func TestStickerFragmentsInHistoryAndDelivery(t *testing.T) {
 
 func TestStickerElementDelivery(t *testing.T) {
 	withFastSendTiming(t)
-	path, hash := writeStickerChoiceFixture(t, t.TempDir(), "smile")
+	path, hash := writeStickerFixture(t, t.TempDir(), "smile")
 	id := stickerShortID(hash)
 	for _, tc := range []struct {
 		response string
@@ -313,11 +318,12 @@ func TestStickerElementDelivery(t *testing.T) {
 		sticker  bool
 	}{
 		{"<sticker>" + id + "</sticker>", "", true},
-		{"好呀<span sticker>" + strings.TrimPrefix(id, "s_") + "</span>", "好呀", true},
+		// 畸形标签只恢复模型看过的短 ID；主聊天不列目录，这张图模型没见过，不认。
+		{"好呀<span sticker>" + strings.TrimPrefix(id, "s_") + "</span>", "好呀", false},
 		{"好呀\n<tool_status>\n{\"total\":1,\"recent\":[{\"tool\":\"web_search\"}]}\n</tool_status>", "好呀", false},
-		{`<s sticker="` + id + `"></s>`, "", true},
-		{"<" + id + "></" + id + ">", "", true},
-		{"好呀<" + id + "></" + id + ">", "好呀", true},
+		{`<s sticker="` + id + `"></s>`, "", false},
+		{"<" + id + "></" + id + ">", "", false},
+		{"好呀<" + id + "></" + id + ">", "好呀", false},
 		{"好呀<sticker>开心 笑脸</sticker>", "好呀", true},
 		{"好呀<sticker>开心 笑脸", "好呀", false},
 		{`<s sticker=""></s>`, "", false},
@@ -328,9 +334,6 @@ func TestStickerElementDelivery(t *testing.T) {
 			channel := &recordingChannel{}
 			event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "1", RawMessage: "来个表情包"}
 			provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-				if !strings.Contains(requestText(req), id) {
-					t.Fatal("model did not receive the sticker ID")
-				}
 				return &llm.GenerateResponse{Text: tc.response, Model: "test-chat"}, nil
 			}}
 			rt := NewRuntime(BotConfig{AgentEnabled: true, StickerReplyOrder: StickerReplyOrderAfter}.WithDefaults(), channel, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })

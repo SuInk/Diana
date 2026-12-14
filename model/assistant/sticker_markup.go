@@ -37,7 +37,7 @@ func stickerAttribute(open string) (name, value string, ok bool) {
 	return "", "", false
 }
 
-// 非标准元素只恢复短 ID，交给调用方核对本轮目录，不用正文做关键词搜索。
+// 非标准元素只恢复短 ID，交给调用方核对本轮见过的短 ID，不用正文做关键词搜索。
 func stickerElementID(value string) string {
 	if len(value) == stickerShortIDLen {
 		value = stickerShortIDPrefix + value
