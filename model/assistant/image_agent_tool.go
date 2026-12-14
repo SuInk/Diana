@@ -939,7 +939,7 @@ func (r *Runtime) shareAgentImage(ctx context.Context, platform, image string) (
 
 // persistsToWorkspace 判断这次的成品要不要落进工作目录：工作目录是主人的，只有主人
 // 自己出的图、且开了文件写入时才存，群成员出图不往主人的磁盘上堆东西。群里别人出
-// 的图主人要存，照样能用 save_to_workspace 从聊天记录里取。
+// 的图主人要存，照样能用 download 从聊天记录里取。
 func (t *dianaImageTool) persistsToWorkspace() bool {
 	if t.runtime == nil || !t.relationship.Owner {
 		return false

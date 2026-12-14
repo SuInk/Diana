@@ -72,7 +72,7 @@ MCP 配置里存的是访问令牌原文，所以它默认放在 **Agent 工作�
 
 其余运行时状态收在工作目录的 `.diana/` 目录里：扩展开关 `.diana/extension-overrides.json`、对象名单 `.diana/extension-audience.json`、位置记录 `.diana/extension-paths.json`、隐藏的 MCP 预设 `.diana/mcp-presets-hidden.json`，以及长期保存区的索引 `.diana/keep-index/<机器人>.json`。老版本把前四份直接放在工作目录根下（`.extension-overrides.json` 这类点开头的文件），启动时自动搬进 `.diana/`；搬之前（或搬失败时）照旧读根下那份，下一次保存写到新位置并删掉旧的。两处都有时以 `.diana/` 里的为准。这些文件都不需要手改，改开关走 WebUI 扩展页。
 
-黑名单仍然留着，兜两种情况：路径被显式指回工作目录里，以及 `.diana/` 整个目录和根下尚未迁走的旧文件。它们对 `read`、`grep`、`find_files`、`write`、`edit`、`manage_files`、`save_to_workspace` 一律关闭，`list_files` 里也不出现（返回 `protected_hidden` 计数说明有东西被挡）。指向这些文件的软链接同样挡住。要查看或修改走 WebUI 扩展页。
+黑名单仍然留着，兜两种情况：路径被显式指回工作目录里，以及 `.diana/` 整个目录和根下尚未迁走的旧文件。它们对 `read`、`grep`、`find_files`、`write`、`edit`、`manage_files`、`download` 一律关闭，`list_files` 里也不出现（返回 `protected_hidden` 计数说明有东西被挡）。指向这些文件的软链接同样挡住。要查看或修改走 WebUI 扩展页。
 
 `bash` 不在这一节：它跑在[工作区容器](workbox.md)里，容器里没有宿主文件和环境变量，用不着这些遮挡。
 

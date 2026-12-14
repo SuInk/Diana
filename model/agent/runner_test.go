@@ -1392,18 +1392,14 @@ func TestSplitToolObservationRoundTripsEveryGuidance(t *testing.T) {
 }
 
 func TestChatSaveSkipsPlaceholderRetriesButAcceptsCorrectedID(t *testing.T) {
-	tool := &countingTool{name: "save_to_workspace"}
+	tool := &countingTool{name: DownloadToolName}
 	registry := NewToolRegistry(tool)
-	registry.RegisterFamily(FilesToolFamily())
-	files, ok := registry.familyTool(FilesFamilyName)
-	if !ok || !strings.Contains(files.Description(), "message_id") || !strings.Contains(files.Description(), "bash") {
-		t.Fatal("files 应说明聊天附件的消息 ID 和保存后的处理方式")
-	}
+
 	client := &scriptedClient{responses: []string{
-		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","url":"x"}}`,
-		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","url":"ignore","media_id":"x"}}`,
-		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","message_id":"42"}}`,
-		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","url":"https://example.org/pic.webp"}}`,
+		`{"action":"tool","tool":"download","input":{"url":"x"}}`,
+		`{"action":"tool","tool":"download","input":{"url":"ignore"}}`,
+		`{"action":"tool","tool":"download","input":{"message_id":"42"}}`,
+		`{"action":"tool","tool":"download","input":{"url":"https://example.org/pic.webp"}}`,
 		`{"action":"final","content":"ok"}`,
 	}}
 	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4}, registry)

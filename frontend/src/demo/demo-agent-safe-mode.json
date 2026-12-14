@@ -318,7 +318,7 @@
       },
       {
         "category": "file_write",
-        "tool": "save_to_workspace",
+        "tool": "download",
         "reason": "把文件存进工作区"
       },
       {

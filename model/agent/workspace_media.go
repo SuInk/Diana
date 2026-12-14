@@ -29,7 +29,7 @@ import (
 // write_file，于是存了一份 .md 描述冒充图片，还回一句「存好了」。
 //
 // 这里放的是二进制文件共用的那几件事：按内容认类型、按类型定扩展名、
-// 往工作目录里安全地落一份字节。save_to_workspace、manage_files 和生图落盘都走它，
+// 往工作目录里安全地落一份字节。download、manage_files 和生图落盘都走它，
 // 不各写一套。
 
 const (
@@ -278,7 +278,7 @@ func WriteStoreBytes(ctx context.Context, store FileStore, rel string, data []by
 	keepDir := ""
 	if _, inKeep := keepLocation(rel); inKeep {
 		if opts.Keep == nil || KeepBotDir(opts.Keep.BotID) == "" {
-			return "", fmt.Errorf("%s 在长期保存区 %s/ 里，要用 save_to_workspace 的 keep=true 存进去", rel, WorkspaceKeepDir)
+			return "", fmt.Errorf("%s 在长期保存区 %s/ 里，要用 download 的 keep=true 存进去", rel, WorkspaceKeepDir)
 		}
 		scope := keepScope{botDir: KeepBotDir(opts.Keep.BotID)}
 		normalized, err := scope.normalizeDest(path.Clean(rel))

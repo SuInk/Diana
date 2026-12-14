@@ -1641,12 +1641,12 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	if hasTool("bash") && hasAnyTool("write", "edit") {
 		rules = append(rules, "- 编写或修复代码时须按要求验证真实入口与边界（语法通过不等于行为正确）；测试失败须保留原失败用例查因修复并重跑，不得削弱断言，未验证项须说明。")
 	}
-	if hasAnyTool("write", "save_to_workspace", ManageFilesToolName) {
-		rules = append(rules, "- 声称文件存好了、发过去了前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 files(action=save)，勿用 write 写文字描述冒充。")
+	if hasAnyTool("write", DownloadToolName, ManageFilesToolName) {
+		rules = append(rules, "- 声称文件存好了、发过去了前，本轮必须有工具真的返回了路径或发送成功；二进制/媒体用 download，勿用 write 写文字描述冒充。")
 	}
-	fileToolsCore := r.loader == nil || r.loader.core["write"] || r.loader.core["save_to_workspace"]
-	if fileToolsCore && hasAnyTool("write", "save_to_workspace") {
-		rules = append(rules, "- 工作区产物优先放用户指定路径；未指定时按分区放："+WorkspaceTmpDir+"/（草稿，1天）、"+WorkspaceDownloadsDir+"/（下载/存档，7天）、"+WorkspaceOutputsDir+"/（产出，30天）；"+WorkspaceKeepDir+"/（长期保存，仅主人要求持久化时用 files(action=save, keep=true) 或 files(action=move) 移入并写 description）。")
+	fileToolsCore := r.loader == nil || r.loader.core["write"] || r.loader.core[DownloadToolName]
+	if fileToolsCore && hasAnyTool("write", DownloadToolName) {
+		rules = append(rules, "- 工作区产物优先放用户指定路径；未指定时按分区放："+WorkspaceTmpDir+"/（草稿，1天）、"+WorkspaceDownloadsDir+"/（下载/存档，7天）、"+WorkspaceOutputsDir+"/（产出，30天）；"+WorkspaceKeepDir+"/（长期保存，仅主人要求持久化时用 download(keep=true) 并写 description）。")
 	}
 	rules = append(rules, "- 已经足够回答时只调 send，发出回复并结束本轮。")
 	return rules
@@ -1916,14 +1916,20 @@ func explicitUserRequestKind(tool Tool, input map[string]any) string {
 // 以前只留 query/queries，domains、recency 和翻页用的 offset 都到不了工具：翻页永远
 // 回到第一页，串行路径还会因为签名和上一次相同被当成重复调用跳过。
 func minimalToolInput(toolName string, input map[string]any) map[string]any {
-	// 换无效占位符不算新调用。没有消息 ID 时保留真正的直链，由保存工具结合本轮附件决定。
-	if toolName == "save_to_workspace" && input["source"] == "chat" {
-		clean := cloneToolInput(input)
-		link, err := url.Parse(stringFromInput(input, "url"))
-		if stringFromInput(input, "message_id") != "" || err != nil || link.Host == "" || (link.Scheme != "http" && link.Scheme != "https") {
-			delete(clean, "url")
+	// 不同的无效占位网址不能绕过重复调用检查。有效直链与其他来源同时传入时仍要报冲突。
+	if toolName == DownloadToolName {
+		clean := dropNullInputs(input)
+		for _, key := range []string{"message_id", "media_id", "url"} {
+			if stringFromInput(clean, key) == "" {
+				delete(clean, key)
+			}
 		}
-		delete(clean, "media_id")
+		if raw := stringFromInput(clean, "url"); raw != "" {
+			link, err := url.Parse(raw)
+			if err != nil || link.Host == "" || (link.Scheme != "http" && link.Scheme != "https") {
+				delete(clean, "url")
+			}
+		}
 		return clean
 	}
 	if toolName != webSearchToolName {

@@ -5,7 +5,7 @@ package agent
 
 const (
 	SearchFamilyName     = "search"
-	FilesFamilyName      = "files"
+	DownloadToolName     = "download"
 	ExtensionsFamilyName = "extensions"
 )
 
@@ -18,27 +18,6 @@ func SearchToolFamily() ToolFamily {
 		Members: []ToolFamilyMember{
 			{Action: "web", Tool: WebSearchToolName, Summary: "搜索网页，可一次并行搜多条查询"},
 			{Action: "read", Tool: browserRenderToolName, Summary: "读取网页正文（支持 urls 并行和 find 定位）"},
-		},
-	}
-}
-
-// FilesToolFamily 把 read/write/edit 之外的工作区辅助文件工具收成一个 files 族：
-// 有容器时模型可直接用 bash + read/write/edit；没容器或保存聊天附件时走这里。
-func FilesToolFamily() ToolFamily {
-	return ToolFamily{
-		Name:        FilesFamilyName,
-		Description: "工作区文件检索、目录管理、解压与保存附件（读/写/改文件直接用 read/write/edit）。",
-		Members: []ToolFamilyMember{
-			{Action: "list", Tool: "list_files", Summary: "列出目录内容"},
-			{Action: "find", Tool: "find_files", Summary: "按文件名或通配符查找文件"},
-			{Action: "grep", Tool: "grep", Summary: "按关键词或正则检索文件内容"},
-			{Action: "stat", Tool: ManageFilesToolName, Fixed: map[string]any{"action": "stat"}, Summary: "查看文件大小、类型或图片宽高"},
-			{Action: "mkdir", Tool: ManageFilesToolName, Fixed: map[string]any{"action": "mkdir"}, Summary: "创建目录"},
-			{Action: "move", Tool: ManageFilesToolName, Fixed: map[string]any{"action": "move"}, Summary: "移动或重命名文件"},
-			{Action: "copy", Tool: ManageFilesToolName, Fixed: map[string]any{"action": "copy"}, Summary: "复制文件"},
-			{Action: "delete", Tool: ManageFilesToolName, Fixed: map[string]any{"action": "delete"}, Summary: "移入回收站"},
-			{Action: "extract", Tool: "extract_archive", Summary: "解压 zip/tar 压缩包"},
-			{Action: "save", Tool: "save_to_workspace", Summary: "保存原文件。聊天图片、贴纸或附件用 files(action=save, source=chat, message_id=原消息ID)，从 quote id 或媒体标签取 ID，不填 url。公网直链用 source=url + url，MCP 用 source=mcp + media_id。发原件用 send.files 的 path 和 as=document；有 bash 时可直接按返回的相对路径加工。"},
 		},
 	}
 }
@@ -58,4 +37,12 @@ func ExtensionsToolFamily() ToolFamily {
 			{Action: "access", Tool: "extension_access", Summary: "调整扩展或工具的群友开放名单"},
 		},
 	}
+}
+
+func workspaceShellOperation(name string) bool {
+	switch name {
+	case "list_files", "find_files", "grep", ManageFilesToolName, "extract_archive":
+		return true
+	}
+	return false
 }

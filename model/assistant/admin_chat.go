@@ -103,7 +103,7 @@ var adminChatCoreTools = []string{
 	agent.SearchFamilyName, dianaInfoFamilyName, dianaAdminFamilyName, "read_skill",
 	agent.ExtensionsFamilyName,
 	hostAccessToolName, "bash", "read", "write", "edit",
-	agent.FilesFamilyName,
+	agent.DownloadToolName, "list_files", "find_files", "grep", agent.ManageFilesToolName, "extract_archive",
 }
 
 // adminChatSessionBoundTools 依赖「当前群或私聊」：发消息、读本会话记录或附件、

@@ -7,6 +7,7 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,10 +33,10 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 	for _, name := range reg.PresentedNames() {
 		presented[name] = true
 	}
-	// 核心短名与十个领域工具族呈现给模型。
+	// 核心短名与各领域工具族呈现给模型。
 	for _, want := range []string{
 		"bash", "sh_reset", "read", "write", "edit",
-		agent.SearchFamilyName, dianaCronFamilyName, agent.FilesFamilyName, agent.ExtensionsFamilyName,
+		agent.SearchFamilyName, dianaCronFamilyName, agent.DownloadToolName, agent.ExtensionsFamilyName,
 		dianaNotesFamilyName, dianaMediaFamilyName, dianaSocialFamilyName, dianaWorkFamilyName,
 		dianaInfoFamilyName, dianaAdminFamilyName,
 	} {
@@ -49,7 +50,7 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 		"view_image", "remote_image", "ai_image_detect", "match_avatar",
 		"web_search", "browser_render",
 		"reminder", "subscription", "event_trigger",
-		"list_files", "find_files", "grep", "manage_files", "extract_archive", "save_to_workspace",
+		"files", "list_files", "find_files", "grep", "manage_files", "extract_archive", "save_to_workspace",
 		"list_capabilities", "mcp_install", "mcp_uninstall", "mcp_set_enabled", "install_skill", "uninstall_skill", "extension_access",
 		"memory", "notebook", "thread_state",
 		"history_media", "plugin_media", "mcp_media", "telegram_images",
@@ -62,6 +63,22 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 		if presented[unwanted] {
 			t.Errorf("PresentedNames should not expose %q: %v", unwanted, reg.PresentedNames())
 		}
+	}
+	if _, ok := reg.Get("files"); ok {
+		t.Fatal("files 不应再注册")
+	}
+	download, ok := reg.Get(agent.DownloadToolName)
+	if !ok {
+		t.Fatal("missing download")
+	}
+	fields := download.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
+	for _, key := range []string{"message_id", "url", "media_id", "media_index", "path", "keep", "overwrite", "description"} {
+		if fields[key] == nil {
+			t.Errorf("download 缺少 %s", key)
+		}
+	}
+	if fields["source"] != nil || fields["action"] != nil {
+		t.Fatalf("download 不应要求 action 或 source: %v", fields)
 	}
 	media, ok := reg.Get(dianaMediaFamilyName)
 	if !ok {
@@ -269,5 +286,44 @@ func TestAdminFamilyRedirectsModelToInfoWhenPublic(t *testing.T) {
 	}
 	if adminToolFamily(false).Members[0].Tool != dianaRuntimeModelToolName {
 		t.Fatal("owner-only admin family should keep runtime_model")
+	}
+}
+
+func TestDownloadRegistryRespectsGroupAndWriteAccess(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	forceBox(t, false)
+	for _, tc := range []struct {
+		name string
+		kind EventKind
+		mode string
+		want bool
+	}{
+		{"group", EventKindGroup, AgentModeStandard, true},
+		{"private", EventKindPrivate, AgentModeStandard, false},
+		{"safe", EventKindGroup, AgentModeSafe, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := standardModeBotConfig()
+			cfg.ID, cfg.OwnerID, cfg.AgentMode = "bot-a", "10001", tc.mode
+			rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
+			defer rt.closeAgentRegistryCache()
+			event := MessageEvent{ProfileID: cfg.ID, Kind: tc.kind, UserID: "7", Platform: PlatformTelegram}
+			if tc.kind == EventKindGroup {
+				event.GroupID = "20001"
+			}
+			reg, err := rt.newReplyAgentRegistry(context.Background(), cfg, event, RelationshipPolicy{}, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer reg.Close()
+			_, ok := reg.Get(agent.DownloadToolName)
+			if ok != tc.want {
+				t.Fatalf("download=%v, want %v: %v", ok, tc.want, reg.PresentedNames())
+			}
+			aliases := reg.CallableAliases()
+			if slices.Contains(aliases, "save_to_workspace") || slices.Contains(aliases, "files") {
+				t.Fatalf("已删除的旧入口仍有别名: %v", aliases)
+			}
+		})
 	}
 }

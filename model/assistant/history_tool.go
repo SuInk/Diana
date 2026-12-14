@@ -1648,7 +1648,7 @@ func (r *Runtime) privateChatsContainingMessage(ctx context.Context, event Messa
 // 时找请求者也在的群（主人不限），主人还找别人和机器人的私聊。取媒体、存附件、复用
 // Telegram 原图都只认当前会话的话，scope=all 检索到的群消息能读能引用却拿不到附件：
 // 12-06 生产 Telegram 主人私聊让找群里发过的两份提示词文件，搜到了，media 两种取法和
-// files save 都报「当前会话找不到」。同号消息落在多个会话里时不猜，按没找到处理。
+// download 都报「当前会话找不到」。同号消息落在多个会话里时不猜，按没找到处理。
 func (r *Runtime) findMessageOutsideSession(ctx context.Context, event MessageEvent, messageID string) (MessageEvent, bool) {
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {

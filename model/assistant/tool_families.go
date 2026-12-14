@@ -221,7 +221,6 @@ func registerAssistantToolFamilies(registry *agent.ToolRegistry, cfg BotConfig, 
 		return
 	}
 	registry.RegisterFamily(assistantSearchToolFamily())
-	registry.RegisterFamily(agent.FilesToolFamily())
 	registry.RegisterFamily(agent.ExtensionsToolFamily())
 	registry.RegisterFamily(cronToolFamily())
 	registry.RegisterFamily(notesToolFamily())

@@ -1695,7 +1695,7 @@ func (t *ReadFileTool) Run(ctx context.Context, input map[string]any) (string, e
 		return t.readImageFile(ctx, store, storeRel, rel, mediaType)
 	}
 	if looksBinaryContent(head[:headLen]) {
-		return "", fmt.Errorf("%s 是二进制文件（%s），read 支持文本和位图图片；其他二进制文件用 files(action=stat) 看大小和类型", rel, mediaType)
+		return "", fmt.Errorf("%s 是二进制文件（%s），read 支持文本和位图图片；其他二进制文件用 bash 的 stat 或无容器时的 manage_files 看大小和类型", rel, mediaType)
 	}
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", err
