@@ -213,7 +213,7 @@ func TestPluginMediaMissingSourcePointsToHistory(t *testing.T) {
 		{"action": "view_video", "message_id": "missing"},
 	} {
 		_, err := tool.Run(context.Background(), input)
-		if err == nil || !strings.Contains(err.Error(), "action=history") {
+		if err == nil || !strings.Contains(err.Error(), "chat_history") {
 			t.Fatalf("input=%v err=%v", input, err)
 		}
 	}

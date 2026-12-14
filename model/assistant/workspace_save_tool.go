@@ -405,7 +405,7 @@ func (r *Runtime) workspaceChatMedia(ctx context.Context, event MessageEvent, me
 	if messageID == "" {
 		return workspaceMediaPayload{}, fmt.Errorf("source=chat 需要 message_id")
 	}
-	source, found, _ := newDianaHistoryImagesTool(r, event).findSourceEvent(ctx, messageID)
+	source, found, _ := newDianaChatHistoryTool(r, event).findSourceEvent(ctx, messageID)
 	if !found {
 		return workspaceMediaPayload{}, fmt.Errorf("当前会话和你能读的其他群、私聊里都找不到 message_id=%s", messageID)
 	}

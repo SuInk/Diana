@@ -76,7 +76,7 @@ func (t *dianaImageFixTool) Run(ctx context.Context, input map[string]any) (stri
 	if store == nil {
 		return "", fmt.Errorf("没有图片描述缓存，无需更正")
 	}
-	finder := newDianaHistoryImagesTool(t.runtime, t.event)
+	finder := newDianaChatHistoryTool(t.runtime, t.event)
 	source, found, _ := finder.findSourceEvent(ctx, messageID)
 	if !found || len(historicalStillImageRefs(source)) == 0 {
 		return "", fmt.Errorf("消息 %s 里找不到图片，message_id 照抄那张图所在消息的", messageID)
@@ -90,7 +90,7 @@ func (t *dianaImageFixTool) Run(ctx context.Context, input map[string]any) (stri
 }
 
 func (r *Runtime) rewriteImageDescriptions(ctx context.Context, event MessageEvent, store ImageDescriptionStore, correction, messageID string) int {
-	finder := newDianaHistoryImagesTool(r, event).withImageInput(true, ImageInputModeAuto)
+	finder := newDianaChatHistoryTool(r, event).withImageInput(true, ImageInputModeAuto)
 	source, found, _ := finder.findSourceEvent(ctx, messageID)
 	if !found {
 		return 0

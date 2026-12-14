@@ -148,28 +148,33 @@ func newDianaFileDeliveryTool(runtime *Runtime, event MessageEvent, settings Set
 func (t *dianaFileDeliveryTool) Name() string { return dianaFileDeliveryToolName }
 
 func (t *dianaFileDeliveryTool) CatalogDescription() string {
-	return "把长代码、脚本、SVG、Markdown 或工作区已有文件（path）打包发到当前会话供下载，勿把几百行塞进正文；只发送不留存"
+	return "按 message_id 将聊天文本附件转为 MD 和一张预览图，或打包发送代码、Markdown、工作区文件（path），勿把几百行塞进正文；只发送不留存"
 }
 
 // 「只发送不留存」来自 #811：模型拿它发完文件就说「存好了」，工作目录里却没有。
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {
 	return `发工作区已有文件或图片优先用 send 的 files 参数一跳发出；翻译或整理 PDF 优先用 render_media(output="pdf") 发 PDF，除非要求文本。` +
-		`本工具可传 draft_id 直接交付本轮已有的源码，不重抄；也可把内存正文 content 打包成文件（代码/SVG/Markdown/配置/CSV）、合并多个文本文件（paths）或附带代码预览图；文章和长文本默认发 .md，文章用标题和段落排版，代码示例用代码块；只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
+		`聊天文本附件转 MD 和一张预览图直接传 message_id 和 preview=true，保留来源会话参数，无需读正文。可传 draft_id 交付源码、content 打包文件或 paths 合并文本。文章和长文本默认发 .md，文章用标题和段落排版，代码示例用代码块。只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
 }
 
 func (t *dianaFileDeliveryTool) InputSchema() map[string]any {
 	properties := map[string]any{
-		"filename": toolStringParam("带扩展名的文件名，不含目录，如 main.go"),
-		"content":  toolStringParam("完整文件内容，UTF-8 文本"),
-		"path":     toolStringParam("工作目录内已有文件的路径，文本或二进制均可，不可与其他来源混用；群成员仅限本群保存的文件"),
-		"paths":    toolStringArrayParam("几个文本文件按顺序接成一个发出，路径规则同 path；不可与其他来源混用"),
-		"preview":  toolBoolParam("先发一张渲染预览图给用户，用 draft_id 时默认不附图，其他来源按插件设置；无论是否附图都会发文件"),
+		"filename":             toolStringParam("带扩展名的文件名，不含目录，如 main.go；使用 message_id 时默认 attachment.md，其他来源必填"),
+		"message_id":           toolStringParam("文本文件的消息 ID，直接转成 .md。preview=true 同时发一张开头预览图。与 content、path、paths、draft_id 互斥"),
+		"file_index":           toolIntParam("消息里有多个文件时指定第几个，从 1 起", 1, 1000),
+		"profile_id":           toolStringParam("主人取名下其他机器人的文件时，带上检索结果里的机器人 ID 和目标会话"),
+		"group_id":             toolStringParam("文件所在群的 ID，跨群仅主人可用"),
+		"private_chat_user_id": toolStringParam("文件所在私聊的账号 ID，跨会话仅主人可用"),
+		"content":              toolStringParam("完整文件内容，UTF-8 文本"),
+		"path":                 toolStringParam("工作目录内已有文件的路径，文本或二进制均可，不可与其他来源混用；群成员仅限本群保存的文件"),
+		"paths":                toolStringArrayParam("几个文本文件按顺序接成一个发出，路径规则同 path；不可与其他来源混用"),
+		"preview":              toolBoolParam("先发预览图给用户，message_id 来源长文只发一张开头节选，用 draft_id 时默认不附图，其他来源按插件设置；无论是否附图都会发文件"),
 	}
 	for name, schema := range agent.TextDraftSchema(false) {
 		properties[name] = schema
 	}
-	return toolObjectSchema([]string{"filename"}, properties)
+	return toolObjectSchema(nil, properties)
 }
 
 type dianaFileDeliveryResult struct {
@@ -185,7 +190,12 @@ func (t *dianaFileDeliveryTool) Run(ctx context.Context, input map[string]any) (
 	if t.settings.Bool(fileDeliverySettingOwnerOnly, false) && !t.owner {
 		return t.fail(ctx, "", "发文件目前只对主人开放，这次不能发。")
 	}
-	name, err := fileDeliveryName(configToolString(input, "filename"))
+	fromMessage := strings.TrimSpace(configToolString(input, "message_id")) != ""
+	filename := configToolString(input, "filename")
+	if fromMessage && filename == "" {
+		filename = "attachment.md"
+	}
+	name, err := fileDeliveryName(filename)
 	if err != nil {
 		return t.fail(ctx, "", err.Error())
 	}
@@ -194,7 +204,17 @@ func (t *dianaFileDeliveryTool) Run(ctx context.Context, input map[string]any) (
 	if err != nil {
 		return "", err
 	}
-	data, sourceErr := t.source(input, t.settings.Bytes(fileDeliverySettingMaxFileBytes, defaultFileDeliveryMaxSize))
+	limit := t.settings.Bytes(fileDeliverySettingMaxFileBytes, defaultFileDeliveryMaxSize)
+	var data []byte
+	var sourceErr error
+	if fromMessage {
+		if fileDeliveryExt(name) != "md" && fileDeliveryExt(name) != "markdown" {
+			return t.fail(ctx, name, "消息文本附件请使用 .md 文件名。")
+		}
+		data, sourceErr = t.chatDocument(ctx, input, limit)
+	} else {
+		data, sourceErr = t.source(input, limit)
+	}
 	if sourceErr != nil {
 		return t.fail(ctx, name, sourceErr.Error())
 	}
@@ -204,7 +224,9 @@ func (t *dianaFileDeliveryTool) Run(ctx context.Context, input map[string]any) (
 	}
 	previewStatus := ""
 	if preview {
-		if utf8.Valid(data) {
+		if fromMessage {
+			previewStatus = t.sendDocumentPreview(ctx, string(data))
+		} else if utf8.Valid(data) {
 			previewStatus = t.sendPreview(ctx, name, string(data))
 		} else {
 			previewStatus = "skipped: 二进制文件没有预览"

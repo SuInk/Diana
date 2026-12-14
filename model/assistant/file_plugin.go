@@ -455,7 +455,7 @@ func fileContinuationHint(ref fileRef, window textLineWindow, pdfPages int) stri
 	if ref.MessageID == "" || ref.FileIndex <= 0 {
 		return "这是正文里的链接，没有续读入口；需要后面的内容就请用户把文件直接发上来。"
 	}
-	target := fmt.Sprintf("用 %s 传 message_id=%s、file_index=%d", dianaHistoryImagesToolName, ref.MessageID, ref.FileIndex)
+	target := fmt.Sprintf("保留会话参数，用 %s 传 message_id=%s、file_index=%d", dianaChatHistoryToolName, ref.MessageID, ref.FileIndex)
 	if pdfPages > 0 {
 		return fmt.Sprintf("PDF 共 %d 页，%s、pdf_page=%d 续读，加 pdf_page_end 一次读连续多页。", pdfPages, target, max(window.Start, 1))
 	}

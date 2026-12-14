@@ -159,7 +159,7 @@ func TestAgentVideoHistoryLineCarriesCachedFrameDescriptions(t *testing.T) {
 		}
 	}
 	// 为零的种类和工具调用说明不再逐行重复：那些在 system 头部只说一次。
-	for _, stale := range []string{"语音", "文件", "count=", dianaHistoryImagesToolName, "当前未附加"} {
+	for _, stale := range []string{"语音", "文件", "count=", "operation=media", "当前未附加"} {
 		if strings.Contains(text, stale) {
 			t.Fatalf("video history line carries boilerplate %q: %q", stale, text)
 		}

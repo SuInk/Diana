@@ -86,6 +86,11 @@ func (r *Runner) parallelReadBatch(calls []llm.ToolCall) ([]int, bool) {
 			return nil, false
 		}
 		tool, ok := r.registry.Get(action.Tool)
+		if _, rich := tool.(ToolResultPartsTool); rich {
+			if _, isolated := tool.(IsolatedReadTool); !isolated {
+				return nil, false
+			}
+		}
 		if !ok || r.registry.OperationDisabledError(action.Tool, action.Input) != nil || explicitUserRequestKind(tool, action.Input) != "" {
 			return nil, false
 		}
@@ -106,6 +111,9 @@ func (r *Runner) runParallelReads(ctx context.Context, hooks *runHookState, obse
 	for index, call := range calls {
 		action, _ := r.parallelReadAction(call)
 		tool, _ := r.registry.Get(action.Tool)
+		if provider, ok := tool.(IsolatedReadTool); ok {
+			tool = provider.NewReadTool(false)
+		}
 		input := action.Input
 		if typed, ok := tool.(ToolInputSchema); ok {
 			input = coerceToolInputArrays(typed.InputSchema(), input)

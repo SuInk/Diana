@@ -46,15 +46,14 @@ func notesToolFamily() agent.ToolFamily {
 	}
 }
 
-// mediaToolFamily 把历史媒体读取、插件/MCP 媒体解析与 Telegram 原图复用收成一个 media 族。
+// mediaToolFamily 把插件/MCP 媒体解析与 Telegram 原图复用收成一个 media 族。
 func mediaToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaMediaFamilyName,
-		Description: "读取历史图片/文件、解析链接或 MCP 媒体并复用 Telegram 原图发送。",
+		Description: "解析链接或 MCP 媒体并复用 Telegram 原图发送。",
 		Members: []agent.ToolFamilyMember{
-			{Action: "history", Tool: dianaHistoryImagesToolName, Summary: "按 message_id 查看历史消息里的图片、视频或文件"},
 			{Action: "plugin_resolve", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "resolve"}, Summary: "解析聊天里的视频/帖子链接（只有分享卡片时传该消息 message_id）并读取媒体详情"},
-			{Action: "plugin_video", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "view_video"}, Summary: "查看已解析链接或卡片消息（message_id）的视频画面；历史消息里已有的视频用 history"},
+			{Action: "plugin_video", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "view_video"}, Summary: "查看已解析链接或卡片消息（message_id）的视频画面；历史消息里已有的视频用 search 的 chat 传 message_id"},
 			{Action: "plugin_send", Tool: dianaPluginMediaToolName, Fixed: map[string]any{"action": "send"}, Summary: "把已解析链接的媒体发送到当前会话"},
 			{Action: "mcp", Tool: dianaMCPMediaToolName, Summary: "把 MCP 工具产出的图片/音频/文件发送到当前会话"},
 			{Action: "telegram", Tool: "telegram_images", Summary: "按历史消息 ID 复用 Telegram file_id 发送原图或相册"},
@@ -176,7 +175,7 @@ func assistantSearchToolFamily() agent.ToolFamily {
 			{
 				Action:  "chat",
 				Tool:    dianaChatHistoryToolName,
-				Summary: "群聊人名、外号、梗或旧事先用 query 查，默认省略 scope，开启跨群记忆时会自动混入可见群的记录。只有明确限定本群才传 current。附相关记忆、画像、笔记；around 查前后文，支持时间窗和统计。主人可用 sessions 列会话、profile_id 跨机器人查。",
+				Summary: "群聊人名、外号、梗或旧事先用 query 查，默认省略 scope，开启跨群记忆时会自动混入可见群的记录。只有明确限定本群才传 current。附相关记忆、画像、笔记；around 查前后文，只列附件标记，按消息 ID 看图、视频帧、语音转写或文件摘要；文本文件转图和 MD 用 send_file 传 message_id，支持时间窗和统计。主人用 sessions 列会话，读取其他机器人的附件带 profile_id 和 group_id 或 private_chat_user_id。",
 			},
 			{
 				Action:  "image",

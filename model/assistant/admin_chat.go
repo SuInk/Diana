@@ -112,7 +112,7 @@ var adminChatCoreTools = []string{
 var adminChatSessionBoundTools = []string{
 	dianaRoomToolName,
 	dianaCrossSessionToolName, dianaPokeToolName,
-	dianaPlatformToolName, dianaChatHistoryToolName, dianaHistoryImagesToolName,
+	dianaPlatformToolName, dianaChatHistoryToolName,
 	"telegram_images", dianaFileDeliveryToolName, dianaRenderMediaToolName,
 	dianaStickerToolName, dianaReactionToolName, dianaThreadStateToolName, dianaWalletToolName,
 	dianaBrowserHandoffToolName, "relationship", dianaMemoryToolName,

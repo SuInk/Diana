@@ -7,6 +7,7 @@ import (
 	"context"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
@@ -62,8 +63,15 @@ func TestReplyAgentRegistryUsesSlimAlignedCatalog(t *testing.T) {
 			t.Errorf("PresentedNames should not expose %q: %v", unwanted, reg.PresentedNames())
 		}
 	}
+	media, ok := reg.Get(dianaMediaFamilyName)
+	if !ok {
+		t.Fatal("missing media family")
+	}
+	if _, err := media.Run(context.Background(), map[string]any{"action": "history", "message_id": "42"}); err == nil || !strings.Contains(err.Error(), "没有 action=") {
+		t.Fatalf("media 族不应再路由历史附件: %v", err)
+	}
 	// 下线工具连直接查找也应不存在。
-	for _, removed := range []string{"view_image", "remote_image", "ai_image_detect", "match_avatar", "group_relations"} {
+	for _, removed := range []string{"view_image", "remote_image", "ai_image_detect", "match_avatar", "group_relations", "history_media"} {
 		if _, ok := reg.Get(removed); ok {
 			t.Errorf("removed tool %q should not be registered", removed)
 		}

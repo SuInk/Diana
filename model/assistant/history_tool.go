@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 const (
@@ -33,8 +35,12 @@ const (
 var chatHistorySearchTimeout = 10 * time.Second
 
 type dianaChatHistoryTool struct {
-	runtime *Runtime
-	event   MessageEvent
+	*historyMediaState
+	textOnly         bool // 脚本和跟评只读消息，不触发附件下载。
+	currentDescribed bool // 当前轮的图只在提示词中给了描述，允许按 ID 取回尚未入库的原图。
+	imageMode        ImageInputMode
+	runtime          *Runtime
+	event            MessageEvent
 	// recallSink 收集本轮读到的撤回记录，供回复阶段按既有链路投递转发卡片。
 	recallSink *recallDisclosureSink
 }
@@ -244,7 +250,7 @@ func (t *dianaChatHistoryTool) recalls(ctx context.Context, input map[string]any
 }
 
 func newDianaChatHistoryTool(runtime *Runtime, event MessageEvent) *dianaChatHistoryTool {
-	return &dianaChatHistoryTool{runtime: runtime, event: event}
+	return &dianaChatHistoryTool{runtime: runtime, event: event, historyMediaState: &historyMediaState{}}
 }
 
 func (t *dianaChatHistoryTool) Name() string {
@@ -256,7 +262,7 @@ func (t *dianaChatHistoryTool) CodeModeParallel() bool { return true }
 func (t *dianaChatHistoryTool) CollapseCatalogSignature() bool { return true }
 
 func (t *dianaChatHistoryTool) CatalogDescription() string {
-	return "读取本地聊天记录或群发言/表情/撤回统计，搜关键词时附带相关记忆、画像和笔记本；引用指代、上文不够、拿不准的人名梗或问长期历史时必先查（勿说看不到，最近几十条已在上下文勿重读，对方说时间才限时）"
+	return "读取本地聊天记录、附件或群发言/表情/撤回统计，搜关键词时附带相关记忆、画像和笔记本；引用指代、上文不够、拿不准的人名梗或问长期历史时必先查（勿说看不到，最近几十条已在上下文勿重读，对方说时间才限时）"
 }
 
 func (t *dianaChatHistoryTool) Description() string {
@@ -271,11 +277,11 @@ func (t *dianaChatHistoryTool) Description() string {
 	// 才放宽；以前示例里的 "days":3 也在教它限时。
 	return `读取本地聊天记录，或做群发言/表情统计。引用指代、上文不够或问长期历史时先查，别说看不到；最近几十条已在上下文，不用重读。` +
 		`陌生人名、外号、梗拿不准先用 query 查，别凭读音或印象猜；带 query 的结果附 related（相关记忆、画像、笔记本）。` +
-		`查消息不用选 operation：sender_user_id/sender_name、query、from_time/through_time、hours/days、ids 叠加取交集。` +
+		`查消息可省 operation，发送者、关键词、时间和 ids 取交集。` +
 		`对方说了时间才加时间条件，不加查全部历史。` +
 		`例：某人发言 {"sender_name":"小明","limit":20}；某人提某词 {"sender_user_id":"…","query":"部署"}；跨群开启时默认混排，统一排序用 scope=all；` +
 		`查黑话/老梗或来龙去脉：先升序找最早出处 {"query":"词","order":"oldest","limit":10}，再用 {"from_message_id":"最早ID","order":"oldest"} 或 around 往后读，或用 {"query":"描述","order":"relevance"} 按对话窗口召回；` +
-		`读原文 {"ids":["…"]}；看前后文 {"operation":"around","message_id":"…"}。` +
+		`看图传 message_id 或 ids；文件转图和 MD 用 send_file 传消息 ID；看前后文 {"operation":"around","message_id":"…"}。` +
 		`翻页传结果里的 cursor=next_cursor；跨时段或上百条总结用 codemode 按 cursor 循环或并行调 tools.chat_history（limit:500）。` +
 		`发言排行用 speakers，点赞/表情回应用 reactions，撤回用 recalls。`
 }
@@ -284,10 +290,10 @@ func (t *dianaChatHistoryTool) Description() string {
 // 比在散文里列一遍内联 JSON 更不容易看漏。range 的分页续读提示在结果的
 // Guidance 里给出，这里不重复。
 func (t *dianaChatHistoryTool) InputSchema() map[string]any {
-	return toolObjectSchema(nil, map[string]any{
-		"operation":            toolEnumParam("可省略（有筛选自动 search，有消息范围自动 range）；recalls 近24h撤回；sessions 列主人各平台机器人的群和私聊", "around", "recent", "range", "search", "recalls", "speakers", "reactions", "sessions"),
-		"ids":                  toolStringArrayParam("按消息 ID 读原文（可多条）"),
-		"message_id":           toolStringParam("around 中心消息（默认当前）或 reactions 目标"),
+	properties := map[string]any{
+		"operation":            toolEnumParam("默认按条件查消息，附件只列标记，直接传消息 ID 看图、视频帧、语音转写或文件摘要；recalls 近24h撤回；sessions 列主人各平台会话", "around", "recent", "range", "search", "recalls", "speakers", "reactions", "sessions"),
+		"ids":                  toolStringArrayParam("同一会话的消息 ID，批量读原文和附件"),
+		"message_id":           toolStringParam("直接读这条消息及附件，或指定 around 中心消息、reactions 目标"),
 		"from_message_id":      toolStringParam("起始消息 ID（含）"),
 		"through_message_id":   toolStringParam("结束消息 ID（含）"),
 		"before":               toolCountParam("around 前条数，默认 "+itoa(defaultChatHistoryBefore), 0),
@@ -298,7 +304,7 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 		"order":                toolEnumParam("排序，默认 newest（relevance 不分页）", "newest", "oldest", "relevance"),
 		"cursor":               toolStringParam("翻页 next_cursor"),
 		"group_id":             toolStringParam("目标群 ID"),
-		"private_chat_user_id": toolStringParam("主人读别人和你的私聊：对方账号 ID（检索结果行首 [私聊 …] 里的账号），用于 around 和 ids"),
+		"private_chat_user_id": toolStringParam("主人读别人和你的私聊：对方账号 ID（检索结果行首 [私聊 …] 里的账号），用于 around、ids 和 message_id"),
 		"profile_id":           toolStringParam("主人读其他机器人的会话：填检索结果行首 [机器人 …] 里的第一项，配 group_id 或 private_chat_user_id"),
 		"kind":                 toolEnumParam("sessions：会话类型，默认 all", "all", "group", "private"),
 		"from_time":            toolStringParam(`起始时间（Unix 秒或 "2006-01-02 15:04"）`),
@@ -309,9 +315,14 @@ func (t *dianaChatHistoryTool) InputSchema() map[string]any {
 		"all_time":             toolBoolParam("查全部历史"),
 		"limit":                toolCountParam("返回条数，默认 "+itoa(defaultChatHistoryLimit), 1),
 		"offset":               toolCountParam("speakers/reactions 偏移量（0 起）", 0),
-	})
+	}
+	for key, spec := range t.mediaProperties() {
+		properties[key] = spec
+	}
+	return toolObjectSchema(nil, properties)
 }
 
+// OutputSchema 是供 codemode 使用的紧凑返回签名，脚本内只返回文字。
 func (t *dianaChatHistoryTool) OutputSchema() map[string]any {
 	recall := toolObjectSchema([]string{"sender"}, map[string]any{
 		"message_id":     map[string]any{"type": "string"},
@@ -369,12 +380,33 @@ func hasMessageIDRange(input map[string]any) bool {
 		strings.TrimSpace(configToolString(input, "through_message_id")) != ""
 }
 
+// 并行查询各自持有画面和 PDF 缓存。脚本不能放宽跟评已有的只读文字限制。
+func (t *dianaChatHistoryTool) NewReadTool(textOnly bool) agent.Tool {
+	reader := *t
+	reader.textOnly = t.textOnly || textOnly
+	reader.historyMediaState = &historyMediaState{}
+	return &reader
+}
+
 func (t *dianaChatHistoryTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("diana chat history: runtime is not configured")
 	}
 	operation := strings.ToLower(strings.TrimSpace(configToolString(input, "operation")))
 	ids := configToolStringSlice(input, "ids")
+	t.setResultParts(nil)
+	if operation == "" || operation == "ids" {
+		id := strings.TrimSpace(configToolString(input, "message_id"))
+		if id != "" {
+			ids = append(ids, id)
+		}
+		implicitMedia := len(input) == 0 && (len(eventSemanticSourceMessageIDs(t.event)) > 0 ||
+			(t.currentDescribed && hasImageSegment(t.event.Segments)) ||
+			(t.event.Quoted != nil && hasImageSegment(t.event.Quoted.Segments)))
+		if !t.textOnly && (len(ids) > 0 || historyMediaOptions(input) || implicitMedia) {
+			return t.readMedia(ctx, input)
+		}
+	}
 	if len(ids) > 0 && (operation == "" || operation == "ids") {
 		operation = "ids"
 	}
@@ -512,22 +544,9 @@ func (t *dianaChatHistoryTool) around(ctx context.Context, input map[string]any)
 		}
 		return markPrivateChatResult(result, userID), nil
 	}
-	if groupID := strings.TrimSpace(configToolString(input, "group_id")); groupID != "" && groupID != t.event.GroupID {
-		if err := t.crossGroupSearchError(ctx); err != nil {
-			return dianaChatHistoryResult{}, err
-		}
-		if !newCrossGroupReadGuard(ctx, t).allows(ctx, groupID) {
-			return dianaChatHistoryResult{}, fmt.Errorf("你不在群 %s 里，不能读取那个群的记录", groupID)
-		}
-		scoped := *t
-		// 从私聊跳过去时事件类型也要跟着换成群：会话键由 GroupID 定，但往下读引用、
-		// 回复链时还会看事件类型，留着私聊类型就会按私聊会话去找。
-		scoped.event.Kind = EventKindGroup
-		scoped.event.GroupID = groupID
-		scoped.event.replyHistory = nil
-		scoped.event.replyHistoryLoaded = false
-		scoped.event.Quoted = nil
-		scoped.event.SemanticSourceMessageID = ""
+	if scoped, err := t.groupHistoryScoped(ctx, input); err != nil {
+		return dianaChatHistoryResult{}, err
+	} else if scoped != t {
 		return scoped.around(ctx, input)
 	}
 	messageID := strings.TrimSpace(configToolString(input, "message_id"))
@@ -621,6 +640,31 @@ func (t *dianaChatHistoryTool) around(ctx context.Context, input map[string]any)
 	}, nil
 }
 
+// groupHistoryScoped 给 around、ids 和附件共用同一套跨群权限检查。
+// 目标和当前会话相同时直接返回原工具，保留当前引用。
+func (t *dianaChatHistoryTool) groupHistoryScoped(ctx context.Context, input map[string]any) (*dianaChatHistoryTool, error) {
+	groupID := strings.TrimSpace(configToolString(input, "group_id"))
+	if groupID == "" || groupID == t.event.GroupID {
+		return t, nil
+	}
+	if err := t.crossGroupSearchError(ctx); err != nil {
+		return nil, err
+	}
+	if !newCrossGroupReadGuard(ctx, t).allows(ctx, groupID) {
+		return nil, fmt.Errorf("你不在群 %s 里，不能读取那个群的记录", groupID)
+	}
+	scoped := *t
+	scoped.event.Kind = EventKindGroup
+	scoped.event.GroupID = groupID
+	scoped.event.MessageThreadID = ""
+	scoped.event.tempSessionGroupID = ""
+	scoped.event.replyHistory = nil
+	scoped.event.replyHistoryLoaded = false
+	scoped.event.Quoted = nil
+	scoped.event.SemanticSourceMessageID = ""
+	return &scoped, nil
+}
+
 // messagesByID 一次读出几条指定消息的原文。以前要看几条消息只能逐条 around，
 // 每条一步、每步都要等模型想一遍。找的范围和 around 相同：当前会话，或 group_id
 // 指定的群；当前群找不到时按 around 的规矩去允许的群里找。
@@ -634,22 +678,9 @@ func (t *dianaChatHistoryTool) messagesByID(ctx context.Context, input map[strin
 		}
 		return markPrivateChatResult(result, userID), nil
 	}
-	scoped := t
-	if groupID := strings.TrimSpace(configToolString(input, "group_id")); groupID != "" && groupID != t.event.GroupID {
-		if err := t.crossGroupSearchError(ctx); err != nil {
-			return dianaChatHistoryResult{}, err
-		}
-		if !newCrossGroupReadGuard(ctx, t).allows(ctx, groupID) {
-			return dianaChatHistoryResult{}, fmt.Errorf("你不在群 %s 里，不能读取那个群的记录", groupID)
-		}
-		copy := *t
-		copy.event.Kind = EventKindGroup
-		copy.event.GroupID = groupID
-		copy.event.replyHistory = nil
-		copy.event.replyHistoryLoaded = false
-		copy.event.Quoted = nil
-		copy.event.SemanticSourceMessageID = ""
-		scoped = &copy
+	scoped, err := t.groupHistoryScoped(ctx, input)
+	if err != nil {
+		return dianaChatHistoryResult{}, err
 	}
 	var found []MessageEvent
 	var missing []string
@@ -666,11 +697,15 @@ func (t *dianaChatHistoryTool) messagesByID(ctx context.Context, input map[strin
 		}
 		missing = append(missing, id)
 	}
-	items := scoped.items(ctx, found)
+	return scoped.idsResult(ctx, found, missing), nil
+}
+
+func (t *dianaChatHistoryTool) idsResult(ctx context.Context, found []MessageEvent, missing []string) dianaChatHistoryResult {
+	items := t.items(ctx, found)
 	result := dianaChatHistoryResult{
 		OK:      true,
 		Action:  "ids",
-		GroupID: scoped.event.GroupID,
+		GroupID: t.event.GroupID,
 		Message: "已读取指定消息的原文。",
 		Items:   items,
 		Total:   len(items),
@@ -678,7 +713,7 @@ func (t *dianaChatHistoryTool) messagesByID(ctx context.Context, input map[strin
 	if len(missing) > 0 {
 		result.Message += "当前会话找不到：" + strings.Join(missing, "、") + "；来自跨对话检索的群消息要同时传它的 group_id，别人的私聊传 private_chat_user_id。"
 	}
-	return result, nil
+	return result
 }
 
 func (t *dianaChatHistoryTool) recent(ctx context.Context, input map[string]any) (dianaChatHistoryResult, error) {
@@ -927,7 +962,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		Message: "已在" + label + "内按指定时间顺序进行关键词检索，返回命中消息原文。",
 		Sender:  sender, ResolvedSenders: resolvedSenders,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page,
-		Guidance: "需要原文或前后文时调用 around，传 message_id；行首标了 [群 …] 的是别的群的消息，同时传那个 group_id；标了 [私聊 账号] 的是和该账号的私聊，不在当前对话里，传 private_chat_user_id；标了 [机器人 … ] 的是你名下其他机器人那边的消息，看前后文调用 around 时再传 profile_id（取方括号里的第一项）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
+		Guidance: "看前后文用 around，看图传 message_id；文本文件转图和 MD 直接用 send_file 传 message_id、filename 和 preview=true；行首标了 [群 …] 的是别的群的消息，同时传那个 group_id；标了 [私聊 账号] 的是和该账号的私聊，不在当前对话里，传 private_chat_user_id；标了 [机器人 … ] 的是你名下其他机器人那边的消息，续读时再传 profile_id（取方括号里的第一项）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
 	}
 	if !crossGroup {
 		result.GroupID = t.event.GroupID
@@ -1401,7 +1436,7 @@ func chatHistoryItem(event MessageEvent, configs ...BotConfig) dianaChatHistoryI
 				item.FileCount++
 				item.ContentTypes = appendUniqueStrings(item.ContentTypes, "file")
 				// 只用平台给的文件名：OneBot 的 file 字段常是哈希或文件 ID，拿来顶替会误导模型。
-				// 正文要用 history_media 按 message_id 读，这里只够模型认出是哪个文件。
+				// 转图和交付文件可直接用消息 ID，不把正文送入模型。
 				item.FileNames = append(item.FileNames, firstNonEmpty(strings.TrimSpace(segment.Data["name"]), strings.TrimSpace(segment.Data["filename"]), "未命名文件"))
 			}
 		case "forward":

@@ -129,7 +129,7 @@ var (
 	// 交给模型的聊天记录把引用写成 chatluna 的 <quote id='…'/>（见 historyChatlunaTags），回复里是
 	// <message quote="…">，几种写法都认。
 	identityPrivacyReplyMarkerPattern = regexp.MustCompile(`<(?:diana-quote|reply) id="(-?[0-9]{4,19})"/>|\[回复:(-?[0-9]{4,19})\]|<(?:quote id|message quote)=["'](-?[0-9]{4,19})["']`)
-	// 媒体索引、history_media 结果这类行写的是 message_id=<号>，历史行的媒体标签和当前
+	// 媒体索引、chat_history 结果这类行写的是 message_id=<号>，历史行的媒体标签和当前
 	// 消息写成 <media message_id="<号>" …/>、<message_id value="<号>"/>。只追加续接会把
 	// 前几轮的这些行原样带着走，短号（Telegram 六位递增 ID）不进全局名单，要是只靠本轮
 	// 登记，同一行这次是别名、下次是真号，前缀从那里断开，真号也发给了上游。

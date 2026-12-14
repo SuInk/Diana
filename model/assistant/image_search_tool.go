@@ -136,7 +136,7 @@ func resolveChatImageBytes(ctx context.Context, runtime *Runtime, event MessageE
 		}
 	}
 
-	source, found, persistState := newDianaHistoryImagesTool(runtime, event).findSourceEvent(ctx, messageID)
+	source, found, persistState := newDianaChatHistoryTool(runtime, event).findSourceEvent(ctx, messageID)
 	if !found {
 		return nil, "", fmt.Errorf("当前会话里找不到消息 %s", messageID)
 	}

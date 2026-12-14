@@ -442,27 +442,7 @@ func (t *dianaChatHistoryTool) runOnOwnedBot(ctx context.Context, operation stri
 	default:
 		return "", fmt.Errorf("带 profile_id 读其他机器人只支持 ids、around、recent、range 和 search")
 	}
-	groupID := strings.TrimSpace(configToolString(input, "group_id"))
-	userID := strings.TrimSpace(configToolString(input, "private_chat_user_id"))
-	profileID := strings.TrimSpace(configToolString(input, "profile_id"))
-	var target crossBotTarget
-	var err error
-	switch {
-	case groupID != "" && userID != "":
-		return "", fmt.Errorf("group_id 和 private_chat_user_id 只能传一个")
-	case groupID != "":
-		target, err = t.runtime.ownedCrossBotTarget(t.event, profileID, EventKindGroup, groupID)
-	case userID != "":
-		target, err = t.runtime.ownedCrossBotTarget(t.event, profileID, EventKindPrivate, userID)
-	default:
-		// 真机回放里模型常只传 profile_id 就去搜，报错后再自己调 sessions 找群，白跑两步；
-		// 这里直接把那台机器人的会话附在报错里，下一步就能带上 group_id 重试。
-		listing, listErr := t.ownedBotSessions(ctx, map[string]any{"profile_id": profileID})
-		if listErr != nil {
-			return "", listErr
-		}
-		return "", fmt.Errorf("带 profile_id 时要用 group_id 或 private_chat_user_id 指明那台机器人的哪个会话（关键词跨会话找用 scope=all，不传 profile_id）。这台机器人的会话：%s", listing)
-	}
+	target, err := t.ownedHistoryTarget(ctx, input)
 	if err != nil {
 		return "", err
 	}
@@ -493,6 +473,28 @@ func (t *dianaChatHistoryTool) runOnOwnedBot(ctx context.Context, operation stri
 	}
 	result.Message = strings.TrimSpace(result.Message + " 这是机器人 " + target.profile.ID + "（" + platform + "）那边的会话，不是当前会话。")
 	return t.marshalResult(ctx, result)
+}
+
+func (t *dianaChatHistoryTool) ownedHistoryTarget(ctx context.Context, input map[string]any) (crossBotTarget, error) {
+	groupID := strings.TrimSpace(configToolString(input, "group_id"))
+	userID := strings.TrimSpace(configToolString(input, "private_chat_user_id"))
+	profileID := strings.TrimSpace(configToolString(input, "profile_id"))
+	switch {
+	case groupID != "" && userID != "":
+		return crossBotTarget{}, fmt.Errorf("group_id 和 private_chat_user_id 只能传一个")
+	case groupID != "":
+		return t.runtime.ownedCrossBotTarget(t.event, profileID, EventKindGroup, groupID)
+	case userID != "":
+		return t.runtime.ownedCrossBotTarget(t.event, profileID, EventKindPrivate, userID)
+	default:
+		// 真机回放里模型常只传 profile_id 就去搜，报错后再自己调 sessions 找群，白跑两步；
+		// 这里直接把那台机器人的会话附在报错里，下一步就能带上 group_id 重试。
+		listing, listErr := t.ownedBotSessions(ctx, map[string]any{"profile_id": profileID})
+		if listErr != nil {
+			return crossBotTarget{}, listErr
+		}
+		return crossBotTarget{}, fmt.Errorf("带 profile_id 时要用 group_id 或 private_chat_user_id 指明那台机器人的哪个会话（关键词跨会话找用 scope=all，不传 profile_id）。这台机器人的会话：%s", listing)
+	}
 }
 
 func marshalOwnedBotSessions(payload map[string]any) (string, error) {

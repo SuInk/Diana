@@ -16,18 +16,8 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-const dianaHistoryImagesToolName = "history_media"
-
-type dianaHistoryImagesTool struct {
-	runtime *Runtime
-	event   MessageEvent
-	// currentDescribed 表示这一轮的图在提示词里只有描述：画面不交给对话模型，
-	// 自动档带着 question 交给视觉理解看、只回文字，仅文字描述档只回描述（见
-	// image_input_mode.go）。不传消息 ID 时默认连当前这条一起读，按当前消息 ID
-	// 也读得到——哪怕它还没进历史。
-	currentDescribed bool
-	imageMode        ImageInputMode
-
+// 切到其他会话时会复制聊天记录工具，附件和 PDF 页缓存由本轮调用共享。
+type historyMediaState struct {
 	mu           sync.Mutex
 	resultParts  []llm.ContentPart
 	pdfPageTexts map[string]string
@@ -42,6 +32,10 @@ type historyImageSelector struct {
 }
 
 type dianaHistoryImagesResult struct {
+	Messages string `json:"messages,omitempty"`
+	Action   string `json:"action"`
+	Total    int    `json:"total"`
+
 	OK         bool                      `json:"ok"`
 	Requested  int                       `json:"requested"`
 	Loaded     int                       `json:"loaded"`
@@ -72,62 +66,34 @@ type dianaHistoryImageStatus struct {
 	Error      string `json:"error,omitempty"`
 }
 
-func newDianaHistoryImagesTool(runtime *Runtime, event MessageEvent) *dianaHistoryImagesTool {
-	return &dianaHistoryImagesTool{runtime: runtime, event: event}
-}
-
 // withImageInput 按这一轮的图片交付方式切换工具的形态。
-func (t *dianaHistoryImagesTool) withImageInput(currentDescribed bool, mode ImageInputMode) *dianaHistoryImagesTool {
+func (t *dianaChatHistoryTool) withImageInput(currentDescribed bool, mode ImageInputMode) *dianaChatHistoryTool {
 	t.currentDescribed = currentDescribed
 	t.imageMode = normalizeImageInputMode(mode)
 	return t
 }
 
 // asksVision 是自动档：带着问题让视觉理解看图作答。
-func (t *dianaHistoryImagesTool) asksVision() bool {
+func (t *dianaChatHistoryTool) asksVision() bool {
 	return t.currentDescribed && t.imageMode == ImageInputModeAuto
 }
 
 // describesOnly 是仅文字描述档：只回描述，不再看图。
-func (t *dianaHistoryImagesTool) describesOnly() bool {
+func (t *dianaChatHistoryTool) describesOnly() bool {
 	return t.currentDescribed && t.imageMode == ImageInputModeText
 }
 
-func (t *dianaHistoryImagesTool) Name() string {
-	return dianaHistoryImagesToolName
-}
-
-func (t *dianaHistoryImagesTool) CollapseCatalogSignature() bool { return true }
-
-func (t *dianaHistoryImagesTool) CatalogDescription() string {
-	if t.describesOnly() {
-		return "读取历史消息里图片/视频关键帧的文字描述及文件/PDF 正文；已有描述够用时不调"
-	}
-	return "查看历史消息里的原图/视频关键帧或读取历史文件/PDF 正文；摘要够用时别调，认小字、核对画面视频细节时必调（未调不算看过原图）"
-}
-
-func (t *dianaHistoryImagesTool) Description() string {
-	if t.describesOnly() {
-		return `读取历史消息里图片/视频关键帧的文字描述和文件正文。你看不到原图；消息已带描述就不必调用。PDF 用 pdf_page 按页续读，加 pdf_page_end 一次读连续多页；每次指定一个文件。相关消息一次传齐；一次装不下时按整张分页，把返回的 next_items 原样传给 items 接着读。`
-	}
-	if t.asksVision() {
-		return `让视觉模型看历史消息里的原图/视频关键帧并回答 question，只返回文字。摘要够用时别调；认小字、数数、比较画面、认人或核对摘要时用，没调过不算看过原图。历史消息里的文件也用它读正文；PDF 长文档用 pdf_page 按页续读，加 pdf_page_end 一次读连续多页，不能把截断当成全文。相关消息一次传齐，单项失败别推测它的细节；一次装不下时按整张分页，把返回的 next_items 原样传给 items 接着读。`
-	}
-	return `把历史消息里的原图/视频关键帧作为附件交给下一轮模型。摘要够用时别调；认小字、比较画面、核对视频细节时用，没调过不算看过原图。相关消息一次传齐，单张失效会跳过，别推测它的细节。历史消息里的文件也用它读正文；PDF 长文档用 pdf_page 按页续读，加 pdf_page_end 一次读连续多页，不能把截断当成全文。一次装不下时按整张分页，把返回的 next_items 原样传给 items 接着读。`
-}
-
-func (t *dianaHistoryImagesTool) InputSchema() map[string]any {
+func (t *dianaChatHistoryTool) mediaProperties() map[string]any {
 	properties := map[string]any{
-		"file_index":    toolIntParam("只读消息内第几个文件（配合 pdf_page 或 start_line），默认 1", 1, 1000),
+		"file_index":    toolIntParam("只有确需正文才指定消息内文件序号，从 1 起；只转图和 MD 用 send_file 传 message_id", 1, 1000),
 		"start_line":    toolIntParam("文件正文续读：从第几行起，按返回的续读说明传", 1, 100000000),
 		"pdf_page":      toolIntParam("读取 PDF 指定页，从 1 起；长文档从第 1 页开始，按返回的 next_page 继续", 1, 100000),
 		"pdf_page_end":  toolIntParam("配合 pdf_page：一次连续读到第几页（含），装不下的页按返回的 next_page 继续；省略只读 pdf_page 这一页", 1, 100000),
 		"page_offset":   toolIntParam("页内字符偏移，从 0 起；同一页未读完时用返回的 next_offset 续读", 0, 100000000),
-		"message_id":    toolStringParam("单条消息 ID，不接受路径或 URL"),
 		"media_indexes": map[string]any{"type": "array", "description": "配合 message_id：画面序号，从 1 起，省略为全部", "items": map[string]any{"type": "integer", "minimum": 1}},
-		"message_ids":   toolStringArrayParam("多条消息 ID；三种都省略时用当前引用"),
+
 		// 不设条数上限：一次装不下就按整张分页，结果里的 next_items 和这里同形，原样传回即可。
-		"items": describedParam("逐条指定画面序号，与 message_ids 二选一；续读时传上次返回的 next_items", map[string]any{
+		"items": describedParam("逐条指定画面序号，与批量消息 ID 二选一；续读时保留会话参数，传上次返回的 next_items", map[string]any{
 			"type": "array",
 			"items": toolObjectSchema([]string{"message_id"}, map[string]any{
 				"message_id":    toolStringParam("消息 ID"),
@@ -140,14 +106,55 @@ func (t *dianaHistoryImagesTool) InputSchema() map[string]any {
 	if t.asksVision() {
 		properties["question"] = toolStringParam("要看哪里、问什么，只问画面本身（谁、什么字、什么状态），群聊里在聊什么不用它解读；省略则返回完整描述")
 	}
-	return toolObjectSchema(nil, properties)
+	return properties
 }
 
-func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	if t == nil || t.runtime == nil {
-		return "", fmt.Errorf("diana history images: runtime is not configured")
+// 先用发起人的身份校验，再切换到消息所在的会话。不能用目标私聊的对方充当请求人。
+func (t *dianaChatHistoryTool) mediaScope(ctx context.Context, input map[string]any) (MessageEvent, bool, error) {
+	profile := strings.TrimSpace(configToolString(input, "profile_id"))
+	group := strings.TrimSpace(configToolString(input, "group_id"))
+	user := strings.TrimSpace(configToolString(input, "private_chat_user_id"))
+	if group != "" && user != "" {
+		return MessageEvent{}, false, fmt.Errorf("group_id 和 private_chat_user_id 只能传一个")
 	}
-	t.setResultParts(nil)
+	if profile != "" && profile != strings.TrimSpace(t.event.ProfileID) {
+		if !t.runtime.relationshipPolicy(ctx, t.event).Owner {
+			return MessageEvent{}, false, fmt.Errorf("读其他机器人的会话只有机器人主人能用")
+		}
+		target, err := t.ownedHistoryTarget(ctx, input)
+		return target.event, true, err
+	}
+	var scoped *dianaChatHistoryTool
+	var err error
+	switch {
+	case user != "":
+		scoped, _, err = t.privateChatScoped(ctx, input)
+	case group != "":
+		scoped, err = t.groupHistoryScoped(ctx, input)
+	default:
+		return t.event, profile != "" || configToolString(input, "scope") == "current", nil
+	}
+	if err != nil {
+		return MessageEvent{}, false, err
+	}
+	if scoped == t {
+		return t.event, true, nil
+	}
+	// 切会话时不携带原消息的图片、引用和语义来源。
+	e := scoped.event
+	return MessageEvent{ProfileID: e.ProfileID, ContextNamespace: e.ContextNamespace, Platform: e.Platform, SelfID: e.SelfID, Kind: e.Kind, GroupID: e.GroupID, UserID: e.UserID}, true, nil
+}
+
+func historyMediaOptions(input map[string]any) bool {
+	for _, key := range []string{"items", "media_indexes", "file_index", "pdf_page", "pdf_page_end", "page_offset", "start_line", "detail", "question"} {
+		if input[key] != nil {
+			return true
+		}
+	}
+	return false
+}
+
+func (t *dianaChatHistoryTool) readMedia(ctx context.Context, input map[string]any) (string, error) {
 	if input["pdf_page"] != nil {
 		for _, key := range []string{"pdf_page", "pdf_page_end", "page_offset", "file_index"} {
 			if value, exists := input[key]; exists && (key != "pdf_page_end" || value != nil) {
@@ -170,7 +177,11 @@ func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) 
 			}
 		}
 	}
-	selectors, err := historyImageSelectors(input, t.event, t.currentDescribed)
+	scope, pinned, err := t.mediaScope(ctx, input)
+	if err != nil {
+		return "", err
+	}
+	selectors, err := historyImageSelectors(input, scope, t.currentDescribed)
 	if err != nil {
 		return "", err
 	}
@@ -178,7 +189,7 @@ func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) 
 		return "", fmt.Errorf("pdf_page、file_index、start_line 每次只指定一条消息，再用 file_index 选择文件")
 	}
 	detail := normalizeHistoryImageDetail(configToolString(input, "detail"))
-	result := dianaHistoryImagesResult{Media: make([]dianaHistoryImageStatus, 0)}
+	result := dianaHistoryImagesResult{Action: "ids", Total: len(selectors), Media: make([]dianaHistoryImageStatus, 0)}
 	var loaded []historyLoadedImage
 	// deferred 是这一页装不下、没有下载的画面，原样列进 next_items。
 	var deferred []historyLoadedImage
@@ -194,26 +205,41 @@ func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) 
 	attachedTokens := int64(0)
 	estimate := historyImageTokenCost([]llm.ContentPart{{Type: llm.ContentPartImageURL, ImageURL: "estimate", Detail: detail}})
 
+	var foundEvents []MessageEvent
+	var missing []string
+	direct := !historyMediaOptions(input)
+	originalCount := len(selectors)
 	followed := make(map[string]bool, len(selectors))
 	for _, selector := range selectors {
 		followed[selector.MessageID] = true
 	}
 	for position := 0; position < len(selectors); position++ {
 		selector := selectors[position]
-		source, found, persistState := t.findSourceEvent(ctx, selector.MessageID)
+		source, found, persistState := t.findMediaSource(ctx, scope, selector.MessageID, pinned)
 		if !found {
+			missing = append(missing, selector.MessageID)
+			reason := "当前会话和你能读的其他群、私聊里都找不到这条消息（同一个编号落在多个会话里时也无法确定是哪条）。其他机器人的消息请带 profile_id 和 group_id 或 private_chat_user_id"
+			if pinned {
+				reason = "指定会话里找不到这条消息，请核对机器人、会话和消息 ID"
+			}
 			result.Requested++
 			result.Failed++
 			result.Media = append(result.Media, dianaHistoryImageStatus{
 				MessageID: selector.MessageID,
 				Status:    "failed",
-				Error:     "当前会话和你能读的其他群、私聊里都找不到这条消息（同一个编号落在多个会话里时也无法确定是哪条）",
+				Error:     reason,
 			})
 			continue
 		}
-		original := cloneHistoricalImageEvent(source)
+		if direct && position < originalCount {
+			foundEvents = append(foundEvents, source)
+		}
+		original := source
 		source = cloneHistoricalImageEvent(source)
-		source = t.runtime.prepareRequestedVideoFrames(ctx, source)
+		// 仅按消息 ID 读取视频时才下载并抽帧。
+		if hasVideoSegment(source.Segments) || (source.Quoted != nil && hasVideoSegment(source.Quoted.Segments)) {
+			source = t.runtime.prepareRequestedVideoFrames(ctx, source)
+		}
 		textSegments := append([]MessageSegment(nil), source.Segments...)
 		if source.Quoted != nil {
 			textSegments = append(textSegments, source.Quoted.Segments...)
@@ -233,6 +259,9 @@ func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) 
 				for _, sourceID := range sources {
 					selectors = append(selectors, historyImageSelector{MessageID: sourceID})
 				}
+				continue
+			}
+			if direct && telegramOversizedMediaReason(source) == "" && !hasVideoSegment(source.Segments) {
 				continue
 			}
 			result.Requested++
@@ -326,7 +355,17 @@ func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) 
 		t.runtime.enqueueHistoryImageDescriptionsNow(source)
 	}
 
-	result.Text = append(result.Text, t.historyFileTexts(ctx, files, input)...)
+	if direct && len(foundEvents) > 0 {
+		ids := t.idsResult(ctx, foundEvents, missing)
+		ids.GroupID = scope.GroupID
+		if len(loaded) == 0 && len(files) == 0 && len(result.Text) == 0 && result.Failed == len(missing) {
+			return t.marshalResult(ctx, ids)
+		}
+		ids.currentGroupID = t.event.GroupID
+		result.Messages = chatHistoryLines(ids.Items, ids)
+		ctx = agent.WithToolOutputBudget(ctx, max(1, budget-utf8.RuneCountInString(result.Messages)))
+	}
+	result.Text = append(result.Text, t.historyFileTexts(ctx, scope, files, input)...)
 	if len(loaded) == 0 && len(deferred) == 0 && len(result.Text) == 0 {
 		return "", fmt.Errorf("历史媒体读取失败：请求的媒体均不可用（%s）", historyImageFailureSummary(result.Media))
 	}
@@ -360,7 +399,7 @@ func (t *dianaHistoryImagesTool) Run(ctx context.Context, input map[string]any) 
 // historyImageTokenCost 计入 tokenLimit，结果 JSON 同时不超过 budget 字。
 //
 // 以前一次最多 8 张，第 9 张起标成 skipped 计入失败，模型常把没看到的当成读不出来。
-func (t *dianaHistoryImagesTool) historyMediaPage(ctx context.Context, base dianaHistoryImagesResult, loaded, deferred []historyLoadedImage, budget int, tokenLimit int64) (dianaHistoryImagesResult, []historyLoadedImage) {
+func (t *dianaChatHistoryTool) historyMediaPage(ctx context.Context, base dianaHistoryImagesResult, loaded, deferred []historyLoadedImage, budget int, tokenLimit int64) (dianaHistoryImagesResult, []historyLoadedImage) {
 	var mode *imageTextMode
 	if t.describesOnly() {
 		mode = imageTextModeFromContext(ctx)
@@ -402,7 +441,7 @@ func historyImageTokenCost(parts []llm.ContentPart) int64 {
 }
 
 // historyMediaRender 填好只交回 loaded[:keep] 时的计数、画面状态、续读参数和说明。
-func (t *dianaHistoryImagesTool) historyMediaRender(base dianaHistoryImagesResult, loaded []historyLoadedImage, keep int, descriptions []string) dianaHistoryImagesResult {
+func (t *dianaChatHistoryTool) historyMediaRender(base dianaHistoryImagesResult, loaded []historyLoadedImage, keep int, descriptions []string) dianaHistoryImagesResult {
 	page := base
 	page.OK = true
 	dropped := make(map[int]bool, len(loaded)-keep)
@@ -465,7 +504,7 @@ func historyMediaRemainingNotice(result dianaHistoryImagesResult) string {
 	if !result.HasMore {
 		return ""
 	}
-	return fmt.Sprintf(" 单次结果上限 %d 字，本次按整张交回 %d 张，另有 %d 张没装下（不是读取失败）：把 next_items 原样传给 items 接着读；没读完之前不要说看过了全部。", agent.ToolOutputMaxChars, result.Loaded, result.RemainingCount)
+	return fmt.Sprintf(" 单次结果上限 %d 字，本次按整张交回 %d 张，另有 %d 张没装下（不是读取失败）：保留会话参数，把 next_items 原样传给 items 接着读；没读完之前不要说看过了全部。", agent.ToolOutputMaxChars, result.Loaded, result.RemainingCount)
 }
 
 type historyFileSource struct {
@@ -491,115 +530,63 @@ func historyFileSources(messageID string, event MessageEvent) []historyFileSourc
 	return files
 }
 
-// historyFileTexts 把历史消息里的文件交给文件解析插件读出正文。
-//
-// 解析插件只看当前消息和引用消息，历史里的文件以前只回文件名加「正文尚未解析」，
-// 模型翻到了也读不了。这里按插件的开关走同一套下载与解析。照 Pi 的做法，文件按顺序、
-// 按整行装进这次工具结果的单次上限：前面的给全文，装不下的那个给到最后一个装得下的
-// 整行，后面的只列名字，都写明用 file_index、start_line（PDF 用 pdf_page）续读。
-// 以前按文件数平分预算、每个文件掐头去尾，文件多了干脆不展开。
-func (t *dianaHistoryImagesTool) historyFileTexts(ctx context.Context, files []historyFileSource, options ...map[string]any) []string {
+func historyFileSummaries(files []historyFileSource) []string {
+	lines := make([]string, 0, len(files))
+	for _, file := range files {
+		lines = append(lines, fmt.Sprintf("message_id=%s %s", file.messageID, historicalFileDescription(file.index, file.segment)))
+	}
+	return lines
+}
+
+// 默认只读消息已有的文件摘要。只有明确指定文件、行或页，才交给解析插件。
+func (t *dianaChatHistoryTool) historyFileTexts(ctx context.Context, scope MessageEvent, files []historyFileSource, option map[string]any) []string {
 	if len(files) == 0 {
 		return nil
 	}
-	var option map[string]any
-	if len(options) > 0 {
-		option = options[0]
+	if option["pdf_page"] == nil && option["file_index"] == nil && option["start_line"] == nil {
+		return historyFileSummaries(files)
 	}
-	// 指定了 file_index（PDF 分页或按行续读）时只读那一个文件。
-	if option != nil && (option["pdf_page"] != nil || option["file_index"] != nil || option["start_line"] != nil) {
-		index := 1
-		if option["file_index"] != nil {
-			index = intFromAny(option["file_index"])
-		}
-		selected := make([]historyFileSource, 0, 1)
-		for _, file := range files {
-			if file.index == index {
-				selected = append(selected, file)
-				break
-			}
-		}
-		if len(selected) == 0 {
-			return []string{fmt.Sprintf("没有找到文件序号 %d", index)}
-		}
-		files = selected
+	index := max(1, intFromAny(option["file_index"]))
+	if index > len(files) {
+		return []string{fmt.Sprintf("没有找到文件序号 %d", index)}
 	}
-	var parser *FileParserPlugin
-	var settings SettingValues
-	if plugin, values, enabled := t.runtime.pluginWithSettingsForEvent(fileParserPluginID, t.event); enabled {
-		parser, _ = plugin.(*FileParserPlugin)
-		settings = values
+	file := files[index-1]
+	plugin, settings, enabled := t.runtime.pluginWithSettingsForEvent(fileParserPluginID, scope)
+	parser, _ := plugin.(*FileParserPlugin)
+	if !enabled || parser == nil {
+		return historyFileSummaries(files[index-1 : index])
 	}
-	refs := make([]*fileRef, len(files))
-	parsable := 0
-	if parser != nil {
-		for index, file := range files {
-			found := collectFileRefs(PluginRequest{Event: MessageEvent{ProfileID: t.event.ProfileID, Platform: t.event.Platform, GroupID: file.groupID, Segments: []MessageSegment{file.segment}}})
-			if len(found) == 1 {
-				found[0].MessageID, found[0].FileIndex = file.messageID, file.index
-				refs[index] = &found[0]
-				parsable++
-			}
-		}
+	found := collectFileRefs(PluginRequest{Event: MessageEvent{ProfileID: scope.ProfileID, Platform: scope.Platform, GroupID: file.groupID, Segments: []MessageSegment{file.segment}}})
+	if len(found) != 1 {
+		return historyFileSummaries(files[index-1 : index])
 	}
-	lines := make([]string, 0, len(files)+1)
-	if parsable == 0 {
-		for _, file := range files {
-			lines = append(lines, fmt.Sprintf("message_id=%s %s", file.messageID, historicalFileDescription(file.index, file.segment)))
-		}
-		return lines
-	}
+	ref := found[0]
+	ref.MessageID, ref.FileIndex = file.messageID, file.index
 	maxBytes := settings.Bytes(fileParserSettingMaxFileBytes, parser.maxBytes)
-	channel, _, err := t.runtime.outboundChannelForEvent(t.event)
+	channel, _, err := t.runtime.outboundChannelForEvent(scope)
 	if err != nil {
 		channel = nil
 	}
-	lines = append(lines, strings.TrimSpace(fileContentNotice))
-	startLine := 1
-	if option != nil && option["start_line"] != nil {
-		startLine = max(1, intFromAny(option["start_line"]))
-	}
-	// 给文件正文的预算：单次上限减去说明行和其他结果字段大致占的地方。
 	budget := max(1, toolResultBudget(ctx)-historyFileResultReserve)
-	used := 0
-	for index, file := range files {
-		ref := refs[index]
-		if ref == nil {
-			lines = append(lines, fmt.Sprintf("message_id=%s %s", file.messageID, historicalFileDescription(file.index, file.segment)))
-			continue
+	var body string
+	if option["pdf_page"] != nil {
+		page, offset := intFromAny(option["pdf_page"]), intFromAny(option["page_offset"])
+		if option["pdf_page_end"] != nil {
+			body, err = t.readPDFPages(ctx, parser, channel, ref, maxBytes, page, offset, intFromAny(option["pdf_page_end"]), budget)
+		} else {
+			body, err = t.readPDFPage(ctx, parser, channel, ref, maxBytes, page, offset)
 		}
-		if used >= budget {
-			lines = append(lines, fmt.Sprintf("message_id=%s 文件%d\n- %s\n  状态：这次结果已经装满单次上限，这个文件没有展开。%s", file.messageID, file.index, ref.Name, fileContinuationHint(*ref, textLineWindow{Start: 1}, 0)))
-			continue
+		if err != nil {
+			body = "读取 PDF 页失败：" + err.Error()
 		}
-		if option != nil && option["pdf_page"] != nil {
-			page := intFromAny(option["pdf_page"])
-			offset := intFromAny(option["page_offset"])
-			var body string
-			var err error
-			if option["pdf_page_end"] != nil {
-				body, err = t.readPDFPages(ctx, parser, channel, *ref, maxBytes, page, offset, intFromAny(option["pdf_page_end"]), budget)
-			} else {
-				body, err = t.readPDFPage(ctx, parser, channel, *ref, maxBytes, page, offset)
-			}
-			if err != nil {
-				body = "读取 PDF 页失败：" + err.Error()
-			}
-			lines = append(lines, fmt.Sprintf("message_id=%s 文件%d\n%s", file.messageID, file.index, body))
-			continue
-		}
-		result := parser.parseRefLines(ctx, channel, *ref, maxBytes, startLine, budget-used)
-		used += result.Used
-		if result.Partial {
-			used = budget
-		}
-		body := result.Context
+	} else {
+		result := parser.parseRefLines(ctx, channel, ref, maxBytes, max(1, intFromAny(option["start_line"])), budget)
+		body = result.Context
 		if result.ScannedPDF != nil {
 			body = fmt.Sprintf("- %s\n  状态：扫描版 PDF，没有文字层，这里读不出正文；让用户引用这条文件消息再问，会转成 OCR 子任务识别", ref.Name)
 		}
-		lines = append(lines, fmt.Sprintf("message_id=%s 文件%d\n%s", file.messageID, file.index, body))
 	}
-	return lines
+	return []string{strings.TrimSpace(fileContentNotice), fmt.Sprintf("message_id=%s 文件%d\n%s", file.messageID, file.index, body)}
 }
 
 // historyFileResultReserve 是读文件时给说明行、续读提示和其他结果字段留的字数。
@@ -630,9 +617,16 @@ func unfollowedSemanticSources(event MessageEvent, followed map[string]bool) []s
 	return sources
 }
 
-func (t *dianaHistoryImagesTool) findSourceEvent(ctx context.Context, messageID string) (MessageEvent, bool, bool) {
+func (t *dianaChatHistoryTool) findSourceEvent(ctx context.Context, messageID string) (MessageEvent, bool, bool) {
+	return t.findMediaSource(ctx, t.event, messageID, false)
+}
+
+func (t *dianaChatHistoryTool) findMediaSource(ctx context.Context, scope MessageEvent, messageID string, pinned bool) (MessageEvent, bool, bool) {
 	messageID = strings.TrimSpace(messageID)
-	stored, storedFound := t.runtime.findSemanticReferenceEvent(ctx, t.event, messageID)
+	stored, storedFound := t.runtime.findSemanticReferenceEvent(ctx, scope, messageID)
+	if pinned && (scope.ProfileID != t.event.ProfileID || sessionKey(scope) != sessionKey(t.event)) {
+		return stored, storedFound, false
+	}
 	if t.event.Quoted != nil && strings.TrimSpace(t.event.Quoted.MessageID) == messageID {
 		quoted := t.event.Quoted
 		source := MessageEvent{
@@ -663,6 +657,9 @@ func (t *dianaHistoryImagesTool) findSourceEvent(ctx context.Context, messageID 
 	// 当前这条的图在提示词里只有描述，模型回头要看原图时它可能还没进历史。
 	if t.currentDescribed && strings.TrimSpace(t.event.MessageID) == messageID {
 		return cloneHistoricalImageEvent(t.event), true, false
+	}
+	if pinned {
+		return MessageEvent{}, false, false
 	}
 	// scope=all 检索到的别的群或私聊里的消息：可见性和 around 同一口径。不回写状态，
 	// 免得把那边的媒体状态记到当前会话。
@@ -743,13 +740,13 @@ func historyImageFailureSummary(statuses []dianaHistoryImageStatus) string {
 	return strings.Join(parts, "；")
 }
 
-func (t *dianaHistoryImagesTool) ToolResultParts(string) []llm.ContentPart {
+func (t *dianaChatHistoryTool) ToolResultParts(string) []llm.ContentPart {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return append([]llm.ContentPart(nil), t.resultParts...)
 }
 
-func (t *dianaHistoryImagesTool) setResultParts(parts []llm.ContentPart) {
+func (t *dianaChatHistoryTool) setResultParts(parts []llm.ContentPart) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.resultParts = append([]llm.ContentPart(nil), parts...)
@@ -780,7 +777,7 @@ func historyImageSelectors(input map[string]any, event MessageEvent, includeCurr
 		}
 	}
 	if len(selectors) == 0 {
-		for _, messageID := range stringListFromAny(input["message_ids"]) {
+		for _, messageID := range stringListFromAny(input["ids"]) {
 			selectors = append(selectors, historyImageSelector{MessageID: messageID})
 		}
 		if messageID := strings.TrimSpace(configToolString(input, "message_id")); messageID != "" {
@@ -804,7 +801,7 @@ func historyImageSelectors(input map[string]any, event MessageEvent, includeCurr
 	}
 	selectors = mergeHistoryImageSelectors(selectors)
 	if len(selectors) == 0 {
-		return nil, fmt.Errorf("需要 message_ids 或 items；当前消息也没有可用引用")
+		return nil, fmt.Errorf("需要 message_id、ids 或 items；当前消息也没有可用引用")
 	}
 	return selectors, nil
 }

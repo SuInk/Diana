@@ -156,6 +156,10 @@ func (r *Runtime) renderContentPNG(ctx context.Context, event MessageEvent, form
 	if err != nil {
 		return nil, fmt.Errorf("%s", renderContentErrorMessage(format, err))
 	}
+	return r.renderPagePNG(ctx, event, page, format, title)
+}
+
+func (r *Runtime) renderPagePNG(ctx context.Context, event MessageEvent, page, format, title string) ([]byte, error) {
 	page, fontFiles, err := prepareRenderFontHTML(ctx, page)
 	if err != nil {
 		return nil, fmt.Errorf("字体准备失败：%s", firstLineOf(err.Error()))

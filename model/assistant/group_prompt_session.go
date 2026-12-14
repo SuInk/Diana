@@ -525,7 +525,7 @@ func appendHistoryReplyText(prev llm.Message, nextText string) llm.Message {
 // 可等的代价落在每一轮上：12-09～12-10 生产 QQ 带图的回复调模型前中位多等 21 秒，
 // 等的多是没人在问的图（表情包、几条之前的截图）。用户真在问的那张图走引用和指代
 // 解析，按当前图处理（原图或当场描述），不靠这里兜底；模型要看历史里的图还有
-// history_media。
+// chat_history。
 func (r *Runtime) prioritizePromptHistoryImages(event MessageEvent, history []MessageEvent, rendered map[string]GroupPromptHistoryEntry) {
 	queued := 0
 	for _, item := range history {

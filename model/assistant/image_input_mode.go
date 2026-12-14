@@ -20,10 +20,10 @@ import (
 // 切到视觉理解；视觉理解只做 Hermes 里 auxiliary.vision 那件事：替对话模型看图。
 //
 //   - auto（默认）：对话模型确认能收图时，当前消息和引用的图原样交给它，不等描述；
-//     收不了图时消息里的图只给视觉理解写的描述，要看细节时对话模型调 history_media
+//     收不了图时消息里的图只给视觉理解写的描述，要看细节时对话模型调 chat_history
 //     带上问题，视觉理解看图作答、只回文字（Hermes 的 vision_analyze）。两种情况下
 //     历史优先复用已有描述。仍缺描述的近期普通图按本轮能力补原图或描述。
-//   - text：只给描述，history_media 也只返回描述，不再追问。
+//   - text：只给描述，chat_history 也只返回描述，不再追问。
 //
 // 以前还有一档 off：不经过视觉理解，原图直接交给对话模型，后台描述也停掉。12-09 删掉：
 // 它只顾得上当前这条消息的图，聊天记录里的图既没描述也没原图——Diana 一分钟前转的
@@ -107,7 +107,7 @@ func (r *Runtime) replyModelsAcceptImages(ctx context.Context, store LLMProfileS
 
 // backgroundImageDescriptionEnabled 是后台描述队列的开关（界面上「图片描述：总是」）。
 //
-// 默认按需：只描述真要用的图——要回复时上下文里的图、history_media 和翻聊天记录读到
+// 默认按需：只描述真要用的图——要回复时上下文里的图、chat_history 和翻聊天记录读到
 // 的图、发言人刚发的那张被问到的图（都走 explicit/加急任务，不看这个开关）。以前默认
 // 每张都描述，群里大半的图没人问，视觉理解的额度花在了用不上的地方；当前消息和引用
 // 的图又能直接给原图，不再依赖提前写好的描述。代价是没描述过的图在语义检索、按内容
@@ -151,7 +151,7 @@ func imageTextModeFromContext(ctx context.Context) *imageTextMode {
 	return mode
 }
 
-const imageTextModeHeading = "下面这些图没有附原图，内容由视觉模型描述，可能有误或漏掉细节。描述只用来理解图片，不要原样复述给用户；描述够用就直接答，要确认图里某处细节（小字、数量、位置）再调用 history_media。描述里说的是哪个角色、哪部作品、哪个人，只是视觉模型的猜测，常把同画风的角色认错：回复要点名图里是谁、出自哪里，或者对方在问、在纠正这一点时，先调用 history_media 带着问题看原图；群友说的和描述对不上时以群友为准，别拿描述去反驳。"
+const imageTextModeHeading = "下面这些图没有附原图，内容由视觉模型描述，可能有误或漏掉细节。描述只用来理解图片，不要原样复述给用户；描述够用就直接答，要确认图里某处细节（小字、数量、位置）再调用 chat_history。描述里说的是哪个角色、哪部作品、哪个人，只是视觉模型的猜测，常把同画风的角色认错：回复要点名图里是谁、出自哪里，或者对方在问、在纠正这一点时，先调用 chat_history 带着问题看原图；群友说的和描述对不上时以群友为准，别拿描述去反驳。"
 
 var promptImageTextModeSpec = registerPrompt(PromptSpec{
 	Key:     "media.image_text_mode",
@@ -469,7 +469,7 @@ var promptImageQuestionSystemSpec = registerPrompt(PromptSpec{
 	Key:     "media.image_question.system",
 	Group:   PromptGroupMedia,
 	Title:   "看图问答 · 要求",
-	Usage:   "图片交付方式为自动时，对话模型调 history_media 带着问题来问，视觉理解按这段要求看图作答，回答以文字交回。",
+	Usage:   "图片交付方式为自动时，对话模型调 chat_history 带着问题来问，视觉理解按这段要求看图作答，回答以文字交回。",
 	Default: "你替一个看不到图片的对话模型看图。只根据图片回答它的问题：看得见的直接说，能认出的主体直接点名，拿不准写最可能的判断并注明疑似，看不清的就说看不清，不要编。问题涉及图中文字时完整抄录原文。不要回答图片之外的问题，不要使用 Markdown。",
 })
 

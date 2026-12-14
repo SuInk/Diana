@@ -66,7 +66,7 @@ func TestReadPDFPageTextAndBounds(t *testing.T) {
 		t.Fatal(err)
 	}
 	parser := NewFileParserPlugin(nil)
-	tool := &dianaHistoryImagesTool{}
+	tool := newDianaChatHistoryTool(nil, MessageEvent{})
 	ref := fileRef{Name: "report.pdf", LocalPath: path}
 	raw, err := tool.readPDFPage(context.Background(), parser, nil, ref, 1<<20, 1, 0)
 	if err != nil || !strings.Contains(raw, "Hello PDFium text") || !strings.Contains(raw, `"document_complete":true`) {
@@ -75,7 +75,7 @@ func TestReadPDFPageTextAndBounds(t *testing.T) {
 	if _, err := tool.readPDFPage(context.Background(), parser, nil, ref, 1<<20, 2, 0); err == nil {
 		t.Fatal("out of range page accepted")
 	}
-	tool = &dianaHistoryImagesTool{}
+	tool = newDianaChatHistoryTool(nil, MessageEvent{})
 	parser.pdfRenderer = &fakePDFTextRenderer{texts: []string{"目录", strings.Repeat("测", 9000) + "测评结果"}}
 	raw, err = tool.readPDFPage(context.Background(), parser, nil, ref, 1<<20, 2, 8000)
 	if err != nil || !strings.Contains(raw, "测评结果") || strings.Contains(raw, "目录") {
@@ -89,7 +89,7 @@ func TestPDFProductionReplay(t *testing.T) {
 		t.Skip("DIANA_PDF_REPLAY_PATH required")
 	}
 	parser := NewFileParserPlugin(nil)
-	tool := &dianaHistoryImagesTool{}
+	tool := newDianaChatHistoryTool(nil, MessageEvent{})
 	ref := fileRef{Name: "report.pdf", LocalPath: path}
 	var material string
 	page, offset, total := 1, 0, 0
@@ -131,7 +131,7 @@ func TestHistoryMediaPDFPageSelection(t *testing.T) {
 	parser.pdfRenderer = &fakePDFTextRenderer{texts: []string{"目录", strings.Repeat("甲", 9000) + "尾部结论"}}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(parser), nil, nil, nil, nil)
 	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u", MessageID: "file", Segments: []MessageSegment{{Type: "file", Data: map[string]string{"name": "report.pdf", "file": path}}}})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g", UserID: "u"})
 	raw, err := tool.Run(context.Background(), map[string]any{"message_id": "file", "pdf_page": 2, "page_offset": 8000})
 	if err != nil || !strings.Contains(raw, "尾部结论") || strings.Contains(raw, "目录") {
 		t.Fatalf("%s %v", raw, err)
@@ -156,7 +156,7 @@ func TestReadPDFScannedPageUsesVisionAndCachesContinuation(t *testing.T) {
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	parser := NewFileParserPlugin(nil)
 	parser.pdfRenderer = &fakePDFRenderer{pages: 1}
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "u"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "u"})
 	ref := fileRef{Name: "scan.pdf", LocalPath: path}
 	if _, err := tool.readPDFPage(context.Background(), parser, nil, ref, 1<<20, 1, 0); err != nil {
 		t.Fatal(err)
@@ -180,7 +180,7 @@ func TestReadPDFPagesPacksWholePagesIntoBudget(t *testing.T) {
 	texts := []string{strings.Repeat("一", 10), strings.Repeat("二", 10), strings.Repeat("三", 25), "四"}
 	parser := NewFileParserPlugin(nil)
 	parser.pdfRenderer = &fakePDFTextRenderer{texts: texts}
-	tool := &dianaHistoryImagesTool{}
+	tool := newDianaChatHistoryTool(nil, MessageEvent{})
 	ref := fileRef{Name: "report.pdf", LocalPath: path}
 	read := func(page, offset, end, budget int) pdfPageRangeResult {
 		t.Helper()
