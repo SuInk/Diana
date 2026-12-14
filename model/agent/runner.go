@@ -579,18 +579,14 @@ run:
 		var midTurnResults map[int]midTurnSendOutcome
 		if nativeToolCall && r.cfg.MidTurnSend != nil {
 			sendProgress := func(args map[string]any) midTurnSendOutcome {
-				sendStarted := time.Now()
-				content, sentOK := r.executeMidTurnSend(ctx, args, &midTurnSends)
-				record := Step{Index: len(steps) + 1, Tool: finalizeToolName, Input: args, DurationMS: time.Since(sendStarted).Milliseconds()}
-				if !sentOK {
-					record.Error = secretmask.Text(content)
-					record.Skipped = true
-				} else {
-					record.Output = content
-				}
+				record, sentOK := r.executeMidTurnSend(ctx, args, &midTurnSends)
+				record.Index = len(steps) + 1
 				steps = append(steps, record)
 				hooks.after(ctx, record)
-				return midTurnSendOutcome{content: content, failed: !sentOK}
+				if !sentOK {
+					return midTurnSendOutcome{content: record.Error, failed: true}
+				}
+				return midTurnSendOutcome{content: record.Output}
 			}
 			for index, call := range resp.ToolCalls {
 				if call.Name != finalizeToolName {

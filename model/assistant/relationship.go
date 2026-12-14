@@ -85,11 +85,7 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		dianaRoomToolName:   true,
 		// 只发模型自己写的文本内容，不碰本地文件和命令；「仅主人可用」由插件设置在工具内判断。
 		dianaFileDeliveryToolName: true,
-		// 同插件的渲染：页面在断网的一次性浏览器里跑，碰不到本地文件和命令。
-		dianaRenderMediaToolName: true,
-		// 下面两个出图工具要不要给群里用，都由按群生效的插件开关决定，不必再按
-		// 身份挡一次：render 要「网页渲染」开着才画得出来，和 render_media 共用同一套
-		// 净化与沙盒；词云插件停用时不挂，且只读本群数据。
+		// render 的多媒体输出受文件交付设置限制，静态出图沿用网页渲染权限。
 		dianaRenderToolName:         true,
 		dianaGroupWordCloudToolName: true,
 		// 核实账号身份。只读运行时判定、不改任何状态，而它要挡的恰恰是非主人的

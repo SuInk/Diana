@@ -35,7 +35,7 @@ func TestWorkspaceGroupSaveAndRenderSharedByMembers(t *testing.T) {
 	event.UserID = "bob"
 	// Another member and a fresh runtime must retain access, without in-memory grants.
 	restarted := NewRuntime(r.effectiveConfigForEvent(event), nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	tool := newDianaRenderMediaTool(restarted, event, nil, RelationshipPolicy{})
+	tool := newDianaRenderTool(restarted, event).withMedia(nil, RelationshipPolicy{})
 	spec, err := tool.parse(map[string]any{"format": "html", "path": saved.Path})
 	if err != nil || spec.content != source {
 		t.Fatalf("same-group render failed: %v", err)
@@ -60,7 +60,7 @@ func TestWorkspaceGroupSaveAndRenderSharedByMembers(t *testing.T) {
 	if err != nil || !decodeFileDeliveryResult(t, raw).OK || len(*uploads) != 1 || (*uploads)[0].body != source {
 		t.Fatalf("shared file delivery: %s %v", raw, err)
 	}
-	raw, err = newDianaRenderMediaTool(restarted, event, SettingValues{fileDeliverySettingOwnerOnly: true}, RelationshipPolicy{}).Run(context.Background(), map[string]any{"format": "html", "path": saved.Path})
+	raw, err = newDianaRenderTool(restarted, event).withMedia(SettingValues{fileDeliverySettingOwnerOnly: true}, RelationshipPolicy{}).Run(context.Background(), map[string]any{"format": "html", "path": saved.Path})
 	if err != nil || !strings.Contains(raw, "主人") {
 		t.Fatalf("owner-only setting bypassed: %s %v", raw, err)
 	}

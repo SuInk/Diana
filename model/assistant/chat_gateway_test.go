@@ -786,7 +786,7 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 	fullRegistry := agent.NewToolRegistry(histTool)
 
 	provider := &chatGatewayScriptProvider{
-		handler: func(_ context.Context, callIdx int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		handler: func(_ context.Context, callIdx int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 			if callIdx == 0 {
 				return &llm.GenerateResponse{
 					Model: "k3",
@@ -795,6 +795,9 @@ func TestChatGatewayPrimarySendToolSupportsMidTurnAndFinalizeFields(t *testing.T
 						{ID: "hist-1", Name: dianaChatHistoryToolName, Arguments: map[string]any{"query": "部署"}},
 					},
 				}, nil
+			}
+			if !requestMessagesContain(req.Messages, `"tool":"send","status":"success","text":"等下我翻下记录"`) {
+				t.Error("显式 send 成功后没回填正文")
 			}
 			return &llm.GenerateResponse{
 				Model: "k3",
@@ -1070,10 +1073,13 @@ func TestChatGatewayPlainProgressAndFinalMarkup(t *testing.T) {
 	cfg.NaturalReplySplitEnabled = boolPointer(false)
 	channel := &recordingChannel{}
 	tool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "找到了"}
-	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, i int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, i int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 		if i == 0 {
 			return &llm.GenerateResponse{Text: `<react emoji="128557"/>哼，<tool_call><react emoji="1"/></tool_call>我不服气！`,
 				ToolCalls: []llm.ToolCall{{ID: "hist", Name: dianaChatHistoryToolName, Arguments: map[string]any{"query": "比赛"}}}}, nil
+		}
+		if !requestMessagesContain(req.Messages, `"tool":"send","status":"success","text":"哼，我不服气！"`) {
+			t.Error("下一步没收到清理后实际发出的进度")
 		}
 		return &llm.GenerateResponse{Text: `<react emoji="424" id="10001"/><diana-quote id="10001"/>找到了</quote>`}, nil
 	}}

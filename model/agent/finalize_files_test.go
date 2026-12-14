@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/llm"
@@ -42,8 +43,10 @@ func TestFinalizeFilesRoundTripAndSchemaToggle(t *testing.T) {
 	}
 	enabled := finalizeToolDefinitionForConfig(Config{FinalizeFilesEnabled: true}, false)
 	props, _ := enabled.Parameters["properties"].(map[string]any)
-	if props["files"] == nil {
-		t.Fatal("expected files property present when FinalizeFilesEnabled=true")
+	files, _ := props["files"].(map[string]any)
+	description, _ := files["description"].(string)
+	if strings.Contains(disabled.Description, "send(files)") || !strings.Contains(enabled.Description, "直接用 send(files)") || !strings.Contains(description, "直接按路径发送") || !strings.Contains(description, "as=photo") {
+		t.Fatalf("missing direct file delivery guidance: %q", description)
 	}
 
 	client := &finalizeFilesTestClient{responses: []*llm.GenerateResponse{{

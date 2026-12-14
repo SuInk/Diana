@@ -3,15 +3,16 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/applog"
 )
 
-func decodeRenderMediaResult(t *testing.T, raw string) dianaRenderMediaResult {
+func decodeRenderMediaResult(t *testing.T, raw string) dianaRenderResult {
 	t.Helper()
-	var result dianaRenderMediaResult
+	var result dianaRenderResult
 	if err := json.Unmarshal([]byte(raw), &result); err != nil {
 		t.Fatalf("decode %q: %v", raw, err)
 	}
@@ -29,7 +30,17 @@ func TestRenderMediaRejectsBeforeRendering(t *testing.T) {
 		input    map[string]any
 		want     string
 	}{
-		{"unknown format", nil, map[string]any{"format": "markdown", "content": html}, "format"},
+		{"unknown format", nil, map[string]any{"format": "unknown", "content": html}, "format"},
+		{"no source", nil, map[string]any{"format": "html", "output": "image", "width": 1100}, "source"},
+		{"mixed sources", nil, map[string]any{"format": "html", "source": html, "path": "x.html"}, "只能提供一个"},
+		{"unknown source type", nil, map[string]any{"format": "html", "source": html, "source_type": "url"}, "source_type"},
+		{"explicit path denied", nil, map[string]any{"format": "html", "source": "secret.html", "source_type": "path"}, "本群"},
+		{"multiple sources", nil, map[string]any{"format": "svg", "content": "<svg/>", "path": "example.svg"}, "只能提供一个"},
+		{"markdown pdf", nil, map[string]any{"format": "markdown", "content": "# hello", "output": "pdf"}, "只支持"},
+		{"mermaid video", nil, map[string]any{"format": "mermaid", "content": "graph TD", "output": "video"}, "只支持"},
+		{"sized svg owner only", SettingValues{fileDeliverySettingOwnerOnly: true}, map[string]any{"format": "svg", "content": "<svg/>", "width": 320}, "主人"},
+		{"svg pdf disabled", SettingValues{fileDeliverySettingRenderMedia: false}, map[string]any{"format": "svg", "content": "<svg/>", "output": "pdf"}, "没有开启"},
+		{"static svg remains available", SettingValues{fileDeliverySettingOwnerOnly: true}, map[string]any{"format": "svg", "content": "<svg/>"}, "网页渲染"},
 		{"unknown output", nil, map[string]any{"format": "html", "content": html, "output": "webm"}, "output"},
 		{"empty", nil, map[string]any{"format": "html", "content": "  "}, "空"},
 		{"placeholder", nil, map[string]any{"format": "html", "content": "file-read-needed"}, "HTML 正文"},
@@ -46,7 +57,7 @@ func TestRenderMediaRejectsBeforeRendering(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			tool := newDianaRenderMediaTool(runtime, event, tc.settings, RelationshipPolicy{})
+			tool := newDianaRenderTool(runtime, event).withMedia(tc.settings, RelationshipPolicy{})
 			raw, err := tool.Run(context.Background(), tc.input)
 			if err != nil {
 				t.Fatalf("工具不该抛错：%v", err)
@@ -62,18 +73,18 @@ func TestRenderMediaFailureIsLogged(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	logs := &captureRenderLogs{}
 	runtime.SetAppLogWriter(logs)
-	tool := newDianaRenderMediaTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "555", UserID: "1"}, nil, RelationshipPolicy{})
+	tool := newDianaRenderTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "555", UserID: "1"}).withMedia(nil, RelationshipPolicy{})
 	if _, err := tool.Run(context.Background(), map[string]any{"format": "html", "content": "<p>x</p>"}); err != nil {
 		t.Fatal(err)
 	}
-	entry, ok := logs.find(dianaRenderMediaToolName)
+	entry, ok := logs.find(dianaRenderToolName)
 	if !ok || entry.Level != applog.LevelError {
 		t.Fatalf("失败应当记成 error：%#v", logs.entries)
 	}
 }
 
 func TestRenderMediaDefaults(t *testing.T) {
-	tool := newDianaRenderMediaTool(nil, MessageEvent{}, nil, RelationshipPolicy{})
+	tool := newDianaRenderTool(nil, MessageEvent{}).withMedia(nil, RelationshipPolicy{})
 	spec, err := tool.parse(map[string]any{"format": "HTML", "content": "<p>x</p>", "output": "gif"})
 	if err != nil {
 		t.Fatal(err)
@@ -97,7 +108,7 @@ func TestRenderMediaDefaults(t *testing.T) {
 // SVG 要走 render 同一套净化：脚本和事件属性进不了带脚本执行能力的页面。
 func TestRenderMediaSVGIsSanitizedAndFitted(t *testing.T) {
 	request, err := buildRenderMediaRequest(context.Background(), renderMediaSpec{
-		format: renderMediaFormatSVG, output: renderMediaOutputVideo, width: 1280, height: 720,
+		format: renderFormatSVG, output: renderMediaOutputVideo, width: 1280, height: 720,
 		content: `<svg xmlns="http://www.w3.org/2000/svg" onload="alert(1)"><script>alert(2)</script><circle r="5"><animate attributeName="r" to="9" dur="1s"/></circle></svg>`,
 	})
 	if err != nil {
@@ -112,7 +123,7 @@ func TestRenderMediaSVGIsSanitizedAndFitted(t *testing.T) {
 	if request.FitSelector != "#render-root" || request.Height != 0 {
 		t.Fatalf("svg without explicit size should fit its box: %+v", request)
 	}
-	if _, err := buildRenderMediaRequest(context.Background(), renderMediaSpec{format: renderMediaFormatSVG, content: "<div/>"}); err == nil {
+	if _, err := buildRenderMediaRequest(context.Background(), renderMediaSpec{format: renderFormatSVG, content: "<div/>"}); err == nil {
 		t.Fatal("non-svg content accepted")
 	}
 }
@@ -133,7 +144,74 @@ func TestRenderMediaFFmpegArgs(t *testing.T) {
 }
 
 func TestRenderMediaToolAllowedForNonOwners(t *testing.T) {
-	if !(RelationshipPolicy{}).allowedAgentToolNames()[dianaRenderMediaToolName] {
-		t.Fatal("render_media should be available to non-owners; owner_only is enforced by the plugin setting")
+	if !(RelationshipPolicy{}).allowedAgentToolNames()[dianaRenderToolName] {
+		t.Fatal("render should be available to non-owners; owner_only is enforced by the plugin setting")
+	}
+}
+
+func TestUnifiedRenderRegistry(t *testing.T) {
+	rt, _ := newFileDeliveryTestRuntime(t)
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformTelegram
+	event := MessageEvent{Platform: cfg.Platform, Kind: EventKindGroup, GroupID: "-1001", UserID: "10002"}
+	reg, err := rt.newReplyAgentRegistry(t.Context(), cfg, event, RelationshipPolicy{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reg.Close()
+	if _, ok := reg.Get("render_media"); ok {
+		t.Fatal("legacy tool still registered")
+	}
+	tool, ok := reg.Get("render")
+	if !ok {
+		t.Fatal("missing render")
+	}
+	render, ok := tool.(*dianaRenderTool)
+	if !ok {
+		t.Fatalf("render type=%T", tool)
+	}
+	schema := render.InputSchema()["properties"].(map[string]any)
+	if !strings.Contains(render.Description(), "已有数据直接画图表") || !strings.Contains(render.Description(), "source_type=path") {
+		t.Fatal("缺少直接出图和复用源码文件的指引")
+	}
+	if schema["output"] == nil || schema["source"] == nil || schema["source_type"] == nil || schema["title"] == nil {
+		t.Fatalf("missing parameters: %v", schema)
+	}
+	for _, restricted := range []*dianaRenderTool{
+		newDianaRenderTool(rt, event),
+		newDianaRenderTool(rt, event).withMedia(SettingValues{fileDeliverySettingRenderMedia: false}, RelationshipPolicy{Owner: true}),
+		newDianaRenderTool(rt, event).withMedia(SettingValues{fileDeliverySettingOwnerOnly: true}, RelationshipPolicy{}),
+	} {
+		props := restricted.InputSchema()["properties"].(map[string]any)
+		enum, _ := json.Marshal(props["format"])
+		if strings.Contains(string(enum), "html") || props["output"] != nil || strings.Contains(restricted.Description(), "PDF") {
+			t.Fatal("restricted multimedia advertised")
+		}
+		raw, err := restricted.Run(t.Context(), map[string]any{"format": "html", "content": "<p>x</p>"})
+		if err != nil || decodeRenderMediaResult(t, raw).OK || strings.Contains(raw, "网页渲染") {
+			t.Fatalf("missing runtime gate %q / %v", raw, err)
+		}
+	}
+}
+
+func TestUnifiedRenderTelegramBrowser(t *testing.T) {
+	if os.Getenv("DIANA_TEST_REAL_BROWSER") != "1" {
+		t.Skip("requires local Chrome")
+	}
+	rt, uploads := newFileDeliveryTestRuntime(t)
+	rt.plugins.builtInBrowser = true
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "10002"}
+	render := newDianaRenderTool(rt, event).withMedia(nil, RelationshipPolicy{})
+	for _, tc := range []struct{ format, body, output, method string }{
+		{"markdown", "# Test", "image", "sendPhoto"},
+		{"svg", `<svg xmlns="http://www.w3.org/2000/svg" width="200" height="100"><rect width="120" height="80"/></svg>`, "image", "sendPhoto"},
+		{"html", "<p>Sample</p>", "image", "sendPhoto"},
+		{"html", "<p>Sample</p>", "pdf", "sendDocument"},
+	} {
+		before := len(*uploads)
+		raw, err := render.Run(t.Context(), map[string]any{"format": tc.format, "source": tc.body, "output": tc.output})
+		if err != nil || !decodeRenderMediaResult(t, raw).OK || len(*uploads) != before+1 || (*uploads)[before].method != tc.method {
+			t.Fatalf("%s/%s: %s err=%v uploads=%d", tc.format, tc.output, raw, err, len(*uploads))
+		}
 	}
 }

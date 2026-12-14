@@ -20,17 +20,9 @@ import (
 	"golang.org/x/net/html"
 )
 
-// render_media 把模型写的 HTML 页面或 SVG 渲染成图片、视频或 GIF 发到会话。
-//
-// 和 render 工具分开：render 只收 Markdown/Mermaid/静态 SVG，页面里不许有
-// 脚本；这里的 HTML 要能跑脚本（canvas、动画都靠它），隔离改由
-// agent.CaptureHTMLFrames 的假源 + 全量拦截 + CSP 承担。归在「文件交付」插件
-// 下，开关、仅主人可用和大小上限都跟发文件共用一套。
-const dianaRenderMediaToolName = "render_media"
-
+// HTML 页面允许脚本和动画，只在断网的隔离浏览器中执行。SVG 始终先做静态净化。
 const (
 	renderMediaFormatHTML = "html"
-	renderMediaFormatSVG  = "svg"
 
 	renderMediaOutputImage = "image"
 	renderMediaOutputPDF   = "pdf"
@@ -60,63 +52,15 @@ var renderMediaDefaultSizes = map[string]renderMediaSize{
 	renderMediaOutputGIF:   {640, 360},
 }
 
-type dianaRenderMediaTool struct {
-	runtime  *Runtime
-	event    MessageEvent
-	settings SettingValues
-	owner    bool
-
-	deliveryResultChecker
-	*renderPreviewer
-}
-
-func newDianaRenderMediaTool(runtime *Runtime, event MessageEvent, settings SettingValues, relationship RelationshipPolicy) *dianaRenderMediaTool {
-	return &dianaRenderMediaTool{runtime: runtime, event: event, settings: settings, owner: relationship.Owner, renderPreviewer: &renderPreviewer{}}
-}
-
-func (t *dianaRenderMediaTool) Name() string { return dianaRenderMediaToolName }
-
-// 渲染环境不联网：外链脚本、样式、字体、CDN 库都加载不到，模型常写 <script src=cdn>
-// 导致白屏，所以「资源全内联」必须留在说明里。录制用虚拟时钟，setTimeout/rAF/CSS
-// 动画都按帧推进，从 0 秒录 duration 秒。
-func (t *dianaRenderMediaTool) Description() string {
-	return `把 HTML 或 SVG 渲染成图片、PDF、视频或 GIF 发到会话。` + renderPreviewDescription +
-		`已有文件直接传 path（与 content、draft_id 三选一）。` +
-		`适用于图片/PDF/视频/GIF 成品、翻译或整理 PDF 后默认交付 PDF（除非要求纯文本），以及复杂图表可视化；普通回复默认文字，不得用效果图代替实际修改。另要源码时把返回的 draft_id 传给 send_file。` +
-		`离线运行，资源须内联；svg 禁脚本。调用后一句话交代。`
-}
-
-func (t *dianaRenderMediaTool) InputSchema() map[string]any {
-	properties := map[string]any{
-		"format":   map[string]any{"type": "string", "enum": []string{renderMediaFormatHTML, renderMediaFormatSVG}},
-		"content":  toolStringParam("完整 HTML 文档，或以 <svg> 开头的 SVG"),
-		"path":     toolStringParam("工作目录内 HTML/SVG 文件路径，与 content、draft_id 三选一；群成员仅限本群保存的文件，不是 URL"),
-		"output":   map[string]any{"type": "string", "enum": []string{renderMediaOutputImage, renderMediaOutputPDF, renderMediaOutputVideo, renderMediaOutputGIF}, "description": "image 为 PNG 整页截图，pdf 为矢量排版 PDF，video 为 MP4；默认 image"},
+func renderMediaSchema() map[string]any {
+	return map[string]any{
+		"output":   map[string]any{"type": "string", "enum": []string{renderMediaOutputImage, renderMediaOutputPDF, renderMediaOutputVideo, renderMediaOutputGIF}, "description": "默认 image 截图，仅 html/svg 可选 pdf、video (MP4) 或 gif"},
 		"filename": toolStringParam("output=pdf 时的附件文件名，默认 document.pdf"),
 		"duration": map[string]any{"type": "number", "description": "video/gif 时长（秒），默认 4"},
 		"fps":      map[string]any{"type": "integer", "description": "video/gif 帧率，默认 video 24、gif 12，最高 30"},
-		"width":    map[string]any{"type": "integer", "description": "宽度像素，默认 image 1000、video 1280、gif 640"},
-		"height":   map[string]any{"type": "integer", "description": "高度像素，默认 video 720、gif 360；image 省略截整页"},
+		"width":    map[string]any{"type": "integer", "description": "仅 html/svg，宽度像素，默认 image 1000、video 1280、gif 640"},
+		"height":   map[string]any{"type": "integer", "description": "仅 html/svg，高度像素，默认 video 720、gif 360；image 省略截整页"},
 	}
-	for name, schema := range renderPreviewSchema() {
-		properties[name] = schema
-	}
-	return toolObjectSchema([]string{"format"}, properties)
-}
-
-type dianaRenderMediaResult struct {
-	OK       bool    `json:"ok"`
-	Message  string  `json:"message"`
-	Format   string  `json:"format,omitempty"`
-	Output   string  `json:"output,omitempty"`
-	Filename string  `json:"filename,omitempty"`
-	Width    int     `json:"width,omitempty"`
-	Height   int     `json:"height,omitempty"`
-	Frames   int     `json:"frames,omitempty"`
-	Duration float64 `json:"duration,omitempty"`
-	Bytes    int64   `json:"bytes,omitempty"`
-	DraftID  string  `json:"draft_id,omitempty"`
-	Review   string  `json:"review,omitempty"`
 }
 
 type renderMediaSpec struct {
@@ -128,22 +72,12 @@ type renderMediaSpec struct {
 	duration    float64
 }
 
-func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	if t.settings.Bool(fileDeliverySettingOwnerOnly, false) && !t.owner {
-		return t.fail(ctx, dianaRenderMediaResult{Message: "发文件和渲染目前只对主人开放，这次不能用。"}, "")
-	}
-	if !t.settings.Bool(fileDeliverySettingRenderMedia, true) {
-		return t.fail(ctx, dianaRenderMediaResult{Message: "文件交付插件没有开启 HTML/动画渲染。"}, "")
-	}
-	input, err := agent.ResolveTextDraft(ctx, input, wantPreview(input))
-	if err != nil {
-		return "", err
-	}
+func (t *dianaRenderTool) renderMedia(ctx context.Context, input map[string]any) (string, error) {
 	spec, err := t.parse(input)
 	if err != nil {
-		return t.fail(ctx, dianaRenderMediaResult{Message: err.Error(), Format: spec.format, Output: spec.output}, "")
+		return t.fail(ctx, dianaRenderResult{Message: err.Error(), Format: spec.format, Output: spec.output}, "")
 	}
-	result := dianaRenderMediaResult{Format: spec.format, Output: spec.output}
+	result := dianaRenderResult{Format: spec.format, Output: spec.output}
 	if !t.runtime.sandboxedBrowserEnabled(t.event) {
 		result.Message = "内置网页渲染不可用，渲染不了。"
 		return t.fail(ctx, result, "")
@@ -175,7 +109,7 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 	success := func() (string, error) {
 		result.DraftID = agent.SaveTextDraft(ctx, input)
 		t.record(ctx, result, "")
-		return marshalRenderMediaResult(result), nil
+		return marshalRenderResult(result), nil
 	}
 
 	// 预览一律截静帧：视频、GIF、PDF 也先看第一屏画对没有。
@@ -271,7 +205,7 @@ func (t *dianaRenderMediaTool) Run(ctx context.Context, input map[string]any) (s
 	return success()
 }
 
-func (t *dianaRenderMediaTool) parse(input map[string]any) (renderMediaSpec, error) {
+func (t *dianaRenderTool) parse(input map[string]any) (renderMediaSpec, error) {
 	spec := renderMediaSpec{
 		format:  strings.ToLower(strings.TrimSpace(configToolString(input, "format"))),
 		output:  strings.ToLower(strings.TrimSpace(configToolString(input, "output"))),
@@ -280,7 +214,7 @@ func (t *dianaRenderMediaTool) parse(input map[string]any) (renderMediaSpec, err
 	if spec.output == "" {
 		spec.output = renderMediaOutputImage
 	}
-	if spec.format != renderMediaFormatHTML && spec.format != renderMediaFormatSVG {
+	if spec.format != renderMediaFormatHTML && spec.format != renderFormatSVG {
 		return spec, errors.New("format 只支持 html 或 svg。")
 	}
 	defaults, ok := renderMediaDefaultSizes[spec.output]
@@ -304,7 +238,7 @@ func (t *dianaRenderMediaTool) parse(input map[string]any) (renderMediaSpec, err
 		return spec, err
 	}
 	if spec.format == renderMediaFormatHTML && !renderMediaHasHTML(spec.content) {
-		return spec, errors.New("content 必须是 HTML 正文，不能是文件路径或占位文字；已有文件请用 path 参数，不要把路径写进 content。")
+		return spec, errors.New("source 必须是 HTML 正文，不能是文件路径或占位文字。已有文件请指定 source_type=path 并把路径填入 source。")
 	}
 	_, hasWidth := input["width"]
 	_, hasHeight := input["height"]
@@ -390,7 +324,7 @@ func toolInputNumber(input map[string]any, key string) (float64, bool) {
 func buildRenderMediaRequest(ctx context.Context, spec renderMediaSpec) (agent.HTMLCaptureRequest, error) {
 	request := agent.HTMLCaptureRequest{Width: spec.width, Height: spec.height, MaxHeight: 4000, Timeout: renderMediaCaptureTimeout}
 	page := spec.content
-	if spec.format == renderMediaFormatSVG {
+	if spec.format == renderFormatSVG {
 		built, err := buildRenderPage(renderFormatSVG, spec.content, "")
 		if err != nil {
 			return request, errors.New(renderContentErrorMessage(renderFormatSVG, err))
@@ -405,7 +339,7 @@ func buildRenderMediaRequest(ctx context.Context, spec renderMediaSpec) (agent.H
 		}
 	}
 	prepareFonts := prepareAuthoredHTMLFonts
-	if spec.format == renderMediaFormatSVG {
+	if spec.format == renderFormatSVG {
 		prepareFonts = prepareRenderFontHTML
 	}
 	page, fontFiles, err := prepareFonts(ctx, page)
@@ -475,13 +409,13 @@ func renderMediaGIFArgs(fps int, input, output string) []string {
 
 const renderMediaTempPrefix = "diana-render-media-"
 
-func (t *dianaRenderMediaTool) fail(ctx context.Context, result dianaRenderMediaResult, detail string) (string, error) {
+func (t *dianaRenderTool) fail(ctx context.Context, result dianaRenderResult, detail string) (string, error) {
 	result.OK = false
 	t.record(ctx, result, detail)
-	return marshalRenderMediaResult(result), nil
+	return marshalRenderResult(result), nil
 }
 
-func (t *dianaRenderMediaTool) record(ctx context.Context, result dianaRenderMediaResult, detail string) {
+func (t *dianaRenderTool) record(ctx context.Context, result dianaRenderResult, detail string) {
 	writer := t.runtime.appLogWriter()
 	if writer == nil {
 		return
@@ -495,7 +429,7 @@ func (t *dianaRenderMediaTool) record(ctx context.Context, result dianaRenderMed
 	_ = writer.AppendLog(logCtx, applog.Entry{
 		Kind:    kind,
 		Level:   level,
-		Action:  dianaRenderMediaToolName,
+		Action:  dianaRenderToolName,
 		Message: result.Message,
 		Detail:  detail,
 		Actor:   oneBotEventActor(t.event),
@@ -507,7 +441,7 @@ func (t *dianaRenderMediaTool) record(ctx context.Context, result dianaRenderMed
 	})
 }
 
-func marshalRenderMediaResult(result dianaRenderMediaResult) string {
+func marshalRenderResult(result dianaRenderResult) string {
 	encoded, err := json.Marshal(result)
 	if err != nil {
 		return `{"ok":false,"message":"结果无法编码"}`

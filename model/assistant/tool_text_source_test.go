@@ -84,7 +84,7 @@ func TestFileDeliverySendsWorkspaceTextWithoutTruncation(t *testing.T) {
 	if len(*uploads) != 1 || (*uploads)[0].body != source {
 		t.Fatal("file was truncated or not sent")
 	}
-	media := newDianaRenderMediaTool(nil, MessageEvent{}, nil, RelationshipPolicy{Owner: true})
+	media := newDianaRenderTool(nil, MessageEvent{}).withMedia(nil, RelationshipPolicy{Owner: true})
 	spec, err := media.parse(map[string]any{"format": "html", "path": "page.html"})
 	if err != nil || spec.content != source {
 		t.Fatalf("render source mismatch: %v", err)
@@ -130,7 +130,7 @@ func TestRenderMediaProductionFileReplay(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(AgentWorkspaceDir(), "page.html"), data, 0600); err != nil {
 		t.Fatal(err)
 	}
-	tool := newDianaRenderMediaTool(nil, MessageEvent{}, nil, RelationshipPolicy{Owner: true})
+	tool := newDianaRenderTool(nil, MessageEvent{}).withMedia(nil, RelationshipPolicy{Owner: true})
 	spec, err := tool.parse(map[string]any{"format": "html", "path": "page.html"})
 	if err != nil {
 		t.Fatal(err)
@@ -205,15 +205,19 @@ func TestDeliveryFailureReachesAgent(t *testing.T) {
 		args map[string]any
 	}{
 		{newDianaRenderTool(rt, event), map[string]any{"format": "markdown", "preview": true}},
-		{newDianaRenderMediaTool(rt, event, nil, RelationshipPolicy{}), map[string]any{"format": "html", "preview": true}},
+		{newDianaRenderTool(rt, event).withMedia(nil, RelationshipPolicy{}), map[string]any{"format": "html", "preview": true}},
 		{newDianaFileDeliveryTool(rt, event, nil, RelationshipPolicy{}), map[string]any{"filename": "report.md"}},
 	} {
 		t.Run(tc.tool.Name(), func(t *testing.T) {
+			want := "content"
+			if tc.tool.Name() == dianaRenderToolName {
+				want = "source"
+			}
 			var sawFailure bool
 			client := llmClientFunc(func(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 				for _, msg := range req.Messages {
 					if msg.Role == llm.RoleTool {
-						sawFailure = msg.ToolError && strings.Contains(msg.Content, "content")
+						sawFailure = msg.ToolError && strings.Contains(msg.Content, want)
 						return &llm.GenerateResponse{Text: "没有交付"}, nil
 					}
 				}
@@ -225,8 +229,52 @@ func TestDeliveryFailureReachesAgent(t *testing.T) {
 			}
 			defer runner.Close()
 			got, err := runner.Run(t.Context(), agent.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "制作文档"}}})
-			if err != nil || !sawFailure || len(got.Steps) != 1 || !strings.Contains(got.Steps[0].Error, "content") || len(*uploads) != 0 {
+			if err != nil || !sawFailure || len(got.Steps) != 1 || !strings.Contains(got.Steps[0].Error, want) || len(*uploads) != 0 {
 				t.Fatalf("failure not reported: %+v %v", got, err)
+			}
+		})
+	}
+}
+
+func TestRenderSourceDispatch(t *testing.T) {
+	rt, uploads := newFileDeliveryTestRuntime(t)
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "10002"}
+	tool := newDianaRenderTool(rt, event).withMedia(nil, RelationshipPolicy{})
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+		want string
+	}{
+		{"legacy content", map[string]any{"content": "<p>example</p>"}, "网页渲染"},
+		{"legacy path", map[string]any{"path": "sample.html"}, "本群"},
+		{"legacy conflict", map[string]any{"content": "<p>x</p>", "path": "sample.html"}, "参数"},
+		{"do not guess path", map[string]any{"source": "sample.html"}, "HTML 正文"},
+		{"new path", map[string]any{"source_type": "path", "source": "sample.html"}, "本群"},
+		{"empty source", map[string]any{"source": ""}, "source"},
+		{"mixed input", map[string]any{"source": "<p>example</p>", "content": "other"}, "参数"},
+		{"draft", map[string]any{"source_type": "draft_id"}, "网页渲染"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.args["format"] = "html"
+			client := llmClientFunc(func(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				for _, m := range req.Messages {
+					if m.Role == llm.RoleTool {
+						return &llm.GenerateResponse{Text: "停止"}, nil
+					}
+				}
+				if tc.name == "draft" {
+					tc.args["source"] = agent.SaveTextDraft(ctx, map[string]any{"content": "<p>text</p>"})
+				}
+				return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{Name: "render", ID: "a", Arguments: tc.args}}}, nil
+			})
+			runner, err := agent.NewRunner(client, agent.Config{PlainTextReplyMode: true, MaxSteps: 2}, agent.NewToolRegistry(tool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runner.Close()
+			got, err := runner.Run(t.Context(), agent.Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "画图"}}})
+			if err != nil || len(got.Steps) != 1 || !strings.Contains(got.Steps[0].Error, tc.want) || len(*uploads) != 0 {
+				t.Fatalf("%+v %v", got.Steps, err)
 			}
 		})
 	}

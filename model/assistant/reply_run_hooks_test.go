@@ -196,3 +196,39 @@ func TestChatGatewayFirstLookupDoesNotAddModelTurn(t *testing.T) {
 		}
 	}
 }
+
+func TestReplyRunHooksOnlyShowDeliveredSendText(t *testing.T) {
+	ctx := t.Context()
+	hooks := newReplyRunHooks(false, false)
+	for _, step := range []agent.Step{
+		{Tool: "send", Input: map[string]any{"messages": []string{"未确认的草稿"}}, Output: "已发送"},
+		{Tool: "send", Error: "blocked", SentText: "发送失败"},
+		{Tool: "send", Skipped: true, SentText: "未执行"},
+		{Tool: "lookup", SentText: "其他工具"},
+	} {
+		hooks.AfterToolCall(ctx, step)
+	}
+	note := func() string {
+		req, err := hooks.PrepareRequest(ctx, llm.GenerateRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return req.Messages[0].Content
+	}
+	if got := note(); strings.Contains(got, `"text"`) || strings.Contains(got, "未确认的草稿") || strings.Contains(got, "不要重复") {
+		t.Fatalf("unexpected progress: %s", got)
+	}
+	hooks.AfterToolCall(ctx, agent.Step{Tool: "send", SentText: "先核对来源"})
+	hooks.AfterToolCall(ctx, agent.Step{Tool: "render", Error: "empty"})
+	hooks.AfterToolCall(ctx, agent.Step{Tool: "send", SentText: strings.Repeat("图", 201) + "文末"})
+	got := note()
+	if !strings.Contains(got, `"text":"先核对来源"`) || !strings.Contains(got, strings.Repeat("图", 200)+"...") || strings.Contains(got, "文末") || !strings.Contains(got, "不要重复") {
+		t.Fatalf("bad progress: %s", got)
+	}
+	for range 12 {
+		hooks.AfterToolCall(ctx, agent.Step{Tool: "lookup"})
+	}
+	if got := note(); strings.Contains(got, `"text"`) || strings.Contains(got, "不要重复") {
+		t.Fatalf("stale progress: %s", got)
+	}
+}

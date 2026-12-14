@@ -113,7 +113,7 @@
 
 ### 出图/渲染
 
-- `render` + `render_media` → **`render`**，加 `output=image|video|gif`。两者共用净化和沙箱，`render_media` 是 `render` 的超集，描述也几乎重复。
+- `render` + `render_media` → **`render`**，已合并。`output` 默认 `image`，HTML 和 SVG 还支持 PDF、视频和 GIF。静态渲染与多媒体渲染保留各自的权限检查。
 - `webpage_screenshot`（公网、无登录态）和 `browser_screenshot`（已登录的标签页）**改写第一句**，写清谁该用哪个。回放里有一条从 `browser_render` 改对成了 `webpage_screenshot`。
 - `image`、`image_fix`、`mcp_media`、`plugin_media`、`video` 各有专门的入口，**不动**。
 
@@ -235,7 +235,7 @@
 | `view` | `history_media`、`view_image`、`remote_image` 的 view/view_avatar | 看任意引用的画面。填 `question` 时由视觉模型作答、只返回文字（原 `history_media` 的默认行为）；不填就把画面附给模型。PDF 分页读取用 `pdf_page`，只对 `msg:` 引用生效。「摘要够用时别调」写进 `view` 的描述，作为 `msg:` 引用专用的约束。 |
 | `send` | `send_file`、`send_attachment`、`mcp_media`、`telegram_images`、`remote_image` 的 send/send_album | 发任意引用。多张图自动组成相册，Telegram 复用 file_id 是平台内部的优化。写好的文本用 `content`+`filename` 打包成文件。 |
 | `image_lookup` | `image_source`、`ai_image_detect`、`match_avatar` | 查一张图的出处、是否 AI 生成、是谁的头像。 |
-| `render` | `render`、`render_media` | 加 `output=image\|video\|gif`。 |
+| `render` | `render`、`render_media` | 已合并，支持 `output=image\|pdf\|video\|gif`。 |
 | `files` | `list_files`、`find_files`、`grep`、`read_file` | 只读工作目录。 |
 | `file_edit` | `write_file`、`edit_file`、`manage_files`、`extract_archive`、`save_to_workspace` | 写工作目录。`save` 接受媒体引用，群友只能 `save` 本群附件。 |
 | `browser` | 13 个 `browser_*` 交互工具 | 带登录态的浏览器。`browser_render` 仍单独保留。 |

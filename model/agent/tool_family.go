@@ -711,9 +711,15 @@ func (r *ToolRegistry) normalizeFamilyCall(name string, input map[string]any) (s
 }
 
 // redirectFamilyCall 按族登记的 FormerNames 和 Redirects 把旧叫法改投到现在的工具。
-// 注册表里真有这个名字的工具时不动。
+// 已有同名工具时保留名称，只允许工具自己兼容历史参数。
 func (r *ToolRegistry) redirectFamilyCall(name string, input map[string]any) (string, map[string]any) {
-	if _, registered := r.getRegistered(name); registered {
+	if tool, registered := r.getRegistered(name); registered {
+		// 旧历史里的参数先改写，再和新调用一样做 schema 校验与权限检查。
+		if normalizer, ok := tool.(interface {
+			NormalizeLegacyInput(map[string]any) map[string]any
+		}); ok {
+			input = normalizer.NormalizeLegacyInput(input)
+		}
 		return name, input
 	}
 	rewrite := func(fn func(map[string]any) map[string]any, in map[string]any) map[string]any {

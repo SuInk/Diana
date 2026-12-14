@@ -268,32 +268,25 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 			return deny(err)
 		}
 		if name == finalizeToolName && r.cfg.MidTurnSend != nil {
-			sendStarted := time.Now()
 			// 保持在互斥锁外执行网络投递，但先检查上限并在成功后原子加计数。
 			if midTurnSends != nil && *midTurnSends >= maxMidTurnSendsPerRun {
 				return deny(errors.New("本轮中途发送次数已达上限，请完成剩余工作后在最后一步统一 send 收尾"))
 			}
 			mu.Unlock()
 			var localCount int
-			content, sentOK := r.executeMidTurnSend(callCtx, action.Input, &localCount)
+			record, sentOK := r.executeMidTurnSend(callCtx, action.Input, &localCount)
 			mu.Lock()
 			if sentOK && midTurnSends != nil {
 				*midTurnSends += localCount
 			}
-			record := Step{Index: len(*steps) + 1, Tool: finalizeToolName, Input: action.Input, DurationMS: time.Since(sendStarted).Milliseconds()}
-			if !sentOK {
-				record.Error = secretmask.Text(content)
-				record.Skipped = true
-				*steps = append(*steps, record)
-				mu.Unlock()
-				hooks.after(callCtx, record)
-				return nil, errors.New(record.Error)
-			}
-			record.Output = content
+			record.Index = len(*steps) + 1
 			*steps = append(*steps, record)
 			mu.Unlock()
 			hooks.after(callCtx, record)
-			return map[string]any{"ok": true, "message": content}, nil
+			if !sentOK {
+				return nil, errors.New(record.Error)
+			}
+			return map[string]any{"ok": true, "message": record.Output}, nil
 		}
 		if name == codeModeToolName || name == finalizeToolName || name == ToolsExecuteToolName {
 			return deny(errors.New("nested dispatch and send are not available inside codemode"))

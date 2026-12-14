@@ -18,9 +18,9 @@
 - **工作区就在容器里**：容器可用、这台机器人的「工作区容器」不是「关闭」时，范围目录就是这个会话的工作区：
   - 文件工具（`read_file`、`write_file`、`edit_file`、`list_files`、`grep`、`find_files`、`manage_files`、`extract_archive`）都读写这里。
   - `save_to_workspace` 存下的聊天附件、生图和 SVG 落盘、子任务产物、`browser_screenshot` 截图、代码模式放不下的完整输出也都存在这里。
-  - `send_file`、`render`、`render_media`、`send_attachment`、`view_image`、动态配图从这里取文件。
+  - `send_file`、`render`、`send_attachment`、`view_image`、动态配图从这里取文件。
 
-  所以存下的附件直接在 `run_command` 里按相对路径用，命令产出的文件直接交给 `send_file`，不再有旧版 `inputs` / `inbox/` 那一道中转。
+  批处理、数据计算后绘图、转码和复杂合成优先用可用的 `bash`，按工作区相对路径读写。已生成的图片或文件可用 `send(files=[{"path":"outputs/chart.png","as":"photo"}])` 直接交付。要发原文件用 `as="document"`。数据已知的常规图表直接用 `render`，已有源码文件需要渲染时传 `source_type="path"` 和 `source`。
 
   「仅主人」和「所有人」只决定谁能跑 `run_command`：群成员不能跑命令时，存的文件也进本群的范围目录，本群的人共用，别的群和私聊看不到，不再需要旧版按文件登记的群访问记录。
 

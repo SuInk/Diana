@@ -38,14 +38,12 @@ func TestRenderPreviewReviewsAndStopsAfterMaxRounds(t *testing.T) {
 	}
 }
 
-// 预览是可选的：不传 preview 照常发出，传了才只给模型看；没写 expect 也照样检查。两个
-// 渲染工具共用一份检查轮数。
+// 预览是可选的：不传 preview 照常发出，传了才只给模型看；没写 expect 也照样检查。各种格式共用检查轮数。
 func TestRenderPreviewOnlyWhenRequested(t *testing.T) {
 	provider := &capturingLLMProvider{reply: "1. 车座被身体挡住"}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	render := newDianaRenderTool(runtime, MessageEvent{MessageID: "30005"})
-	media := newDianaRenderMediaTool(runtime, MessageEvent{MessageID: "30005"}, nil, RelationshipPolicy{})
-	media.renderPreviewer = render.renderPreviewer
+	render.withMedia(nil, RelationshipPolicy{})
 
 	if wantPreview(map[string]any{}) || wantPreview(map[string]any{"preview": false}) {
 		t.Fatal("without preview=true the render is sent directly")
@@ -60,19 +58,19 @@ func TestRenderPreviewOnlyWhenRequested(t *testing.T) {
 	if strings.Contains(renderPreviewReviewQuestion(""), "应当是") {
 		t.Fatal("without expect the reviewer only looks for drawing mistakes")
 	}
-	if _, message := media.preview(context.Background(), runtime, media.event, []byte("\x89PNG"), ""); !strings.Contains(message, "不要再预览") {
-		t.Fatalf("both tools share the round count: %q", message)
+	if _, message := render.preview(context.Background(), runtime, render.event, []byte("\x89PNG"), ""); !strings.Contains(message, "不要再预览") {
+		t.Fatalf("all formats share the round count: %q", message)
 	}
 }
 
-// 两个渲染工具都收 preview/expect，按需目录截的说明前 120 字里要看得到预览用法。
+// 两种配置都收 preview/expect，按需目录截的说明前 120 字里要看得到预览用法。
 func TestRenderToolsOfferPreview(t *testing.T) {
 	for _, tool := range []interface {
 		Description() string
 		InputSchema() map[string]any
-	}{&dianaRenderTool{}, &dianaRenderMediaTool{}} {
+	}{&dianaRenderTool{}, newDianaRenderTool(nil, MessageEvent{}).withMedia(nil, RelationshipPolicy{})} {
 		properties := tool.InputSchema()["properties"].(map[string]any)
-		if properties["preview"] == nil || properties["expect"] == nil || properties["edits"] == nil || properties["draft_id"] == nil {
+		if properties["preview"] == nil || properties["expect"] == nil || properties["edits"] == nil || properties["source_type"] == nil {
 			t.Fatalf("%T schema lacks preview or draft parameters", tool)
 		}
 		if head := agent.CompactToolDescription(tool.Description(), agent.SystemPromptToolDescriptionBudget); !strings.Contains(head, "preview=true 预览") || !strings.Contains(head, "改好再不带 preview 发出去") {

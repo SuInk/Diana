@@ -334,6 +334,7 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 	if !telegramMessageNeedsSteps(msg) {
 		r.rememberImageModels(event, msg, messageID)
 	}
+	reportMidTurnText(ctx, msg.Text)
 	r.recordSentMessage(ctx, msg)
 	outboundTurnFromContext(ctx).recordSentMessageID(messageID)
 	r.groupOwnSends.note(event, time.Now())

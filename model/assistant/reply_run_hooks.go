@@ -40,6 +40,7 @@ func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 	type execution struct {
 		Tool   string            `json:"tool"`
 		Status string            `json:"status"`
+		Text   string            `json:"text,omitempty"`
 		Target map[string]string `json:"target,omitempty"`
 	}
 	var records []execution
@@ -63,7 +64,11 @@ func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 					target[key] = truncateChatHistoryText(value, 100)
 				}
 			}
-			records = append(records, execution{Tool: step.Tool, Status: status, Target: target})
+			entry := execution{Tool: step.Tool, Status: status, Target: target}
+			if step.Tool == agent.FinalizeToolName && status == "success" {
+				entry.Text = truncateChatHistoryText(step.SentText, 200)
+			}
+			records = append(records, entry)
 		},
 		PrepareRequest: func(_ context.Context, req llm.GenerateRequest) (llm.GenerateRequest, error) {
 			first := firstLookup
@@ -84,6 +89,9 @@ func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 				return req, err
 			}
 			content := "<tool_status>\n本轮工具执行状态，由运行时生成：\n" + string(data)
+			if slices.ContainsFunc(records[start:], func(e execution) bool { return e.Text != "" }) {
+				content += "\nsend 的 text 是本轮已发给用户的文字（长文只列开头），不要重复播报。进度消息不代表任务完成，按工具结果继续处理未交付的部分。"
+			}
 			if expertAvailable && consecutiveFailures >= 2 {
 				content += "\n（提示：工具已连续失败，若问题复杂或排障卡住，可把报错和精简后的关键代码/线索交给 subtask 的 mode=expert 协助定位）"
 			}

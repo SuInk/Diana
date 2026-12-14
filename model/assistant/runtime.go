@@ -7830,7 +7830,9 @@ func (r *Runtime) sendForwardChunksWithResult(ctx context.Context, event Message
 		r.observePlatformTimestamp(event, sentTime)
 	}
 	r.recordOutboundStep(ctx, stepKey, messageID)
-	r.rememberOutgoingWithMessageIDAndTime(ctx, event, OutgoingMessage{Text: strings.Join(chunks, "\n")}, messageID, sentTime)
+	sentText := strings.Join(chunks, "\n")
+	reportMidTurnText(ctx, sentText)
+	r.rememberOutgoingWithMessageIDAndTime(ctx, event, OutgoingMessage{Text: sentText}, messageID, sentTime)
 	return messageID, nil
 }
 

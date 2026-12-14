@@ -254,7 +254,7 @@ func TestSemanticIndexBreakerExponentialBackoff(t *testing.T) {
 func TestRenderMediaPDFSpecAndChatHistoryParallel(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "999", AgentEnabled: true, Platform: PlatformOneBotV11}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "7001", UserID: "999"}
-	tool := newDianaRenderMediaTool(runtime, event, SettingValues{}, RelationshipPolicy{Owner: true})
+	tool := newDianaRenderTool(runtime, event).withMedia(SettingValues{}, RelationshipPolicy{Owner: true})
 
 	defaultSpec, err := tool.parse(map[string]any{
 		"format":  "html",
@@ -300,7 +300,7 @@ func TestRenderMediaPDFSpecAndChatHistoryParallel(t *testing.T) {
 	// 不支持文件附件的平台应提前友好降级提示改用 output=image，而不白跑浏览器
 	unsupportedRuntime := NewRuntime(BotConfig{OwnerID: "999", AgentEnabled: true, Platform: "discord"}, nilChannel{}, NewDefaultPluginManager(), nil, nil, nil, nil)
 	unsupportedEvent := MessageEvent{Kind: EventKindGroup, Platform: "discord", GroupID: "7001", UserID: "999"}
-	unsupportedTool := newDianaRenderMediaTool(unsupportedRuntime, unsupportedEvent, SettingValues{}, RelationshipPolicy{Owner: true})
+	unsupportedTool := newDianaRenderTool(unsupportedRuntime, unsupportedEvent).withMedia(SettingValues{}, RelationshipPolicy{Owner: true})
 	rawOut, err := unsupportedTool.Run(context.Background(), map[string]any{
 		"format":  "html",
 		"output":  "pdf",
