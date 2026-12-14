@@ -1609,7 +1609,7 @@ func (p *ResolverPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          resolverPluginID,
 		Name:        "链接解析",
-		Version:     "0.3.19",
+		Version:     "0.3.20",
 		Description: "官方内置 Go 社交媒体解析器，可提取并发送 B 站、YouTube、X、小红书、抖音、微博和小黑盒的图片或视频，展开 X 站内长文正文，并读取 GitHub 仓库、Issue 和 PR 的正文摘要，并解析微博和小黑盒帖子的图文与视频；配置知乎 Cookie 后可读取知乎回答、问题、专栏文章和想法，正文过长时排版成 Markdown 文件发出。",
 		Official:    true,
 		BuiltIn:     true,

@@ -106,6 +106,11 @@ func parseZhihuURL(raw string) (zhihuTarget, bool) {
 	return zhihuTarget{}, false
 }
 
+func zhihuNativeEnabled(settings SettingValues) bool {
+	return (settings.Bool(resolverSettingDownloadMedia, true) || settings.Bool(resolverSettingFetchTitle, true)) &&
+		strings.TrimSpace(settings.String(resolverSettingZhihuCookie, "")) != ""
+}
+
 func isZhihuContentURL(raw string) bool {
 	_, ok := parseZhihuURL(raw)
 	return ok

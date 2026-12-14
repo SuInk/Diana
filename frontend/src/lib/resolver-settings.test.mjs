@@ -5,7 +5,7 @@ import vm from "node:vm";
 import ts from "typescript";
 import { parse } from "@vue/compiler-sfc";
 import { computed, ref, watch } from "vue";
-import { createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel } from "./resolver-credentials.ts";
+import { createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, unconfiguredResolverLogin } from "./resolver-credentials.ts";
 import { pluginSettingsForm, pluginSettingsPayload } from "./plugin-settings.ts";
 
 const source = readFileSync(new URL("../views/PluginsView.vue", import.meta.url), "utf8");
@@ -25,7 +25,7 @@ function editor() {
   const notices = [];
   const target = ref(null), form = ref({}), clears = ref([]);
   const context = vm.createContext({
-    resolverCheckLabel, pluginSettingsForm, pluginSettingsPayload, Error, Element: class Element { constructor(selector) { this.selector = selector; } closest(selectors) { return selectors.split(", ").includes(this.selector); } },
+    resolverCheckLabel, unconfiguredResolverLogin, pluginSettingsForm, pluginSettingsPayload, Error, Element: class Element { constructor(selector) { this.selector = selector; } closest(selectors) { return selectors.split(", ").includes(this.selector); } },
     document: new EventTarget(), window: new EventTarget(), settingsPointerTarget: null,
     settingsTarget: target, settingsForm: form, clearSecrets: clears,
     editingResolverPlatform: ref(""), resolverCookieEditor: ref(null),
@@ -438,13 +438,13 @@ test("platform checkbox changes only parsing selection and preserves credential 
 test("credential row colors reflect health and never keep success on an untested draft", () => {
   const { context: c } = editor();
   const state = c.resolverChecks.states[key];
-  for (const [status, color] of [["valid", "ok"], ["invalid", "err"], ["error", "err"], ["unverified", "warn"]]) {
+  for (const [status, color] of [["valid", "ok"], ["invalid", "warn"], ["error", "warn"], ["unverified", "warn"]]) {
     state.phase = "done";
     state.check = { ...result, state: status };
     assert.equal(c.resolverRowStatus(key).color, color);
   }
   state.phase = "failed";
-  assert.equal(c.resolverRowStatus(key).color, "err");
+  assert.equal(c.resolverRowStatus(key).color, "warn");
   state.phase = "checking";
   assert.equal(c.resolverRowStatus(key).color, "warn");
   state.phase = "pending";
@@ -460,5 +460,56 @@ test("login details show the verified name only for the current draft", async ()
   assert.equal(c.resolverRowStatus(key).account, "测试账号");
   c.settingsForm.value[key] = "replacement";
   assert.equal(c.resolverRowStatus(key).account, undefined);
+  c.resolverChecks.dispose();
+});
+
+test("enabled Zhihu without a cookie stays gray and a verified draft is marked unsaved", async () => {
+  const { context: c, checks, saves, plugin } = editor();
+  const zhihu = "zhihu_cookie";
+  plugin.manifest.settings.push({ key: zhihu, type: "string", secret: true, default: "" });
+  plugin.settings.enabled_platforms = ["zhihu"];
+  c.openSettings(plugin);
+  await tick();
+  assert.equal(checks.some(check => check.key === zhihu), false);
+  assert.equal(c.resolverRowStatus(zhihu).label, "未配置");
+  assert.equal(c.resolverRowStatus(zhihu).color, "");
+  c.settingsForm.value[zhihu] = "synthetic-draft";
+  const pending = c.resolverChecks.test(zhihu, "blur");
+  await tick();
+  checks.find(check => check.key === zhihu).resolve({ ...result, key: zhihu, label: "知乎" });
+  await pending;
+  assert.equal(c.resolverRowStatus(zhihu).color, "ok");
+  assert.equal(c.resolverRowStatus(zhihu).unsaved, true);
+  assert.equal(saves.length, 0);
+  c.settingsForm.value[zhihu] = "";
+  assert.equal(c.resolverRowStatus(zhihu).color, "");
+  assert.equal(c.resolverRowStatus(zhihu).label, "未配置");
+  c.resolverChecks.dispose();
+});
+
+test("Bilibili public access and required Zhihu credentials have distinct states", () => {
+  const { context: c } = editor();
+  const zhihu = "zhihu_cookie";
+  c.settingsTarget.value.secrets_configured = {};
+  for (const platform of [key, zhihu, "douyin_cookie", "xhs_cookie"]) {
+    assert.equal(c.resolverRowStatus(platform).label, "未配置");
+    assert.equal(c.resolverRowStatus(platform).color, "");
+    c.settingsTarget.value.secrets_configured[platform] = true;
+    const row = () => c.resolverRowStatus(platform);
+    const finish = state => { c.resolverChecks.states[platform] = { phase: "done", check: { ...result, key: platform, state } }; };
+    finish("unconfigured");
+    assert.equal(row().color, "");
+    assert.equal(row().label, "未配置");
+    finish("invalid");
+    assert.equal(row().color, platform === key ? "warn" : "err");
+    assert.match(row().label, platform === key ? /公开视频/ : platform === zhihu ? /无法读取正文/ : /失效/);
+    finish("error");
+    assert.equal(row().color, "warn");
+    assert.equal(row().label, "请求失败");
+    finish("valid");
+    assert.equal(row().color, "ok");
+    c.resolverChecks.states[platform] = { phase: "idle" };
+    assert.equal(row().color, "");
+  }
   c.resolverChecks.dispose();
 });

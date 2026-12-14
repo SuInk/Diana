@@ -463,7 +463,7 @@
           <div class="resolver-platform-heading"><h3>解析平台与 Cookie</h3>
           <button class="btn small" type="button" data-settings-action :disabled="savingSettings || resolverTesting" @click="testAllResolverCredentials">{{ resolverTesting ? "检测中…" : "一键检测" }}</button>
           </div>
-          <p class="hint">点平台名开关解析，点插头检测登录，点铅笔查看账号或编辑 Cookie。</p>
+          <p class="hint">点平台名开关解析，圆点表示登录状态和解析限制。点插头检测登录，点铅笔查看详情或编辑 Cookie。</p>
         <div class="model-chips resolver-platform-list">
           <template v-for="platform in resolverPlatformRows" :key="platform.value">
             <ResolverCookieEditor v-if="platform.value === 'youtube'" :ref="setResolverCookieEditor" :path="String(settingsForm.ytdlp_cookies_path || '')" :disabled="savingSettings" :enabled="resolverPlatformEnabled(platform.value)" @toggle="toggleResolverPlatform(platform.value, $event)" @saved="settingsForm.ytdlp_cookies_path = $event" />
@@ -495,7 +495,7 @@
             </section>
           </template>
         </div>
-        <p class="hint resolver-status-legend"><span class="badge ok">登录有效</span><span class="badge err">失效或失败</span><span class="badge warn">检测中或待确认</span><span class="badge">未配置 / 未检测</span></p>
+        <p class="hint resolver-status-legend"><span class="badge ok">登录有效</span><span class="badge err">凭据无效</span><span class="badge warn">解析受限或待确认</span><span class="badge">未配置 / 未检测</span></p>
         </section>
         <section class="plugin-settings-section-head plugin-settings-subsection">
           <h3>媒体与发送</h3>
@@ -990,7 +990,7 @@ import ResolverCookieField from "../components/ResolverCookieField.vue";
 import ResolverPlatformChip from "../components/ResolverPlatformChip.vue";
 import { createMusicChecks, musicPlatforms, musicStatus } from "../lib/music-checks";
 import ResolverLoginStatus from "../components/ResolverLoginStatus.vue";
-import { createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, type ResolverCredentialKey, type ResolverLoginStatus as LoginStatus } from "../lib/resolver-credentials";
+import { createResolverCredentialChecks, groupResolverSettings, resolverCheckLabel, unconfiguredResolverLogin, type ResolverCredentialKey, type ResolverLoginStatus as LoginStatus } from "../lib/resolver-credentials";
 
 const webSearchPluginID = "official.web-search";
 const plugins = ref<PluginState[]>([]);
@@ -1237,17 +1237,21 @@ function toggleResolverPlatform(platform: string, event: Event) {
 function resolverRowStatus(key: ResolverCredentialKey): LoginStatus {
   const input = resolverInput(key);
   if (input.clearing) return { label: "待清除", color: "warn" };
-  if (!input.value.trim() && !input.configured) return { label: "未配置", color: "" };
   const state = resolverChecks.states[key];
-  let color = "";
-  if (state.phase === "checking") color = "warn";
-  else if (state.phase === "failed") color = "err";
-  else if (state.phase === "done") {
-    if (state.check?.state === "valid") color = "ok";
-    else if (state.check?.state === "invalid" || state.check?.state === "error") color = "err";
-    else if (state.check?.state === "unverified") color = "warn";
+  const check = state.phase === "done" ? state.check : undefined;
+  const unsaved = !!input.value.trim();
+  if (!unsaved && !input.configured) return unconfiguredResolverLogin;
+  if (check?.state === "unconfigured") return { ...unconfiguredResolverLogin, unsaved };
+  // 只有登录检测明确失败时才区分平台，未配置统一显示灰点。
+  if (check?.state === "invalid") {
+    if (key === "bili_sessdata") return { label: "未登录，可解析公开视频", color: "warn", unsaved };
+    if (key === "zhihu_cookie") return { label: "凭据无效，无法读取正文", color: "err", unsaved };
   }
-  return { label: resolverCheckLabel(state), color, account: state.phase === "done" && state.check?.state === "valid" ? state.check.account?.trim() : undefined };
+  let color = "";
+  if (check?.state === "valid") color = "ok";
+  else if (check?.state === "invalid") color = "err";
+  else if (state.phase === "checking" || state.phase === "failed" || check?.state === "unverified" || check?.state === "error") color = "warn";
+  return { label: resolverCheckLabel(state), color, unsaved, account: check?.state === "valid" ? check.account?.trim() : undefined };
 }
 function resolverInput(key: ResolverCredentialKey) {
   const file = key === "ytdlp_cookies_path";

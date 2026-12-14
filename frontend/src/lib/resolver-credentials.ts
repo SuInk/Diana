@@ -38,10 +38,13 @@ export function groupResolverSettings(specs: PluginSettingSpec[]) {
 }
 
 export interface ResolverLoginStatus {
+  unsaved?: boolean;
   label: string;
   color: string;
   account?: string;
 }
+
+export const unconfiguredResolverLogin: ResolverLoginStatus = { label: "未配置", color: "" };
 
 export interface ResolverCredentialInput {
   value: string;
