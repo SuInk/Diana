@@ -3750,7 +3750,33 @@ func (r *Runtime) shouldHandleResolver(event MessageEvent, text string) bool {
 	if event.Kind == EventKindGroup && r.isGroupDisabled(strings.TrimSpace(event.ProfileID), event.GroupID) {
 		return false
 	}
-	return r.resolverEnabledForEvent(event) && hasKnownResolverPlatformURL(event, text)
+	return r.resolverEnabledForEvent(event) && len(r.resolverDeliveryURLs(event, text)) > 0
+}
+
+// 独立投递和群等级检查共用这份列表。知乎能发正文和文件，但不属于视频下载平台。
+// 只在遇到知乎内容链接时读取会话设置，没配 Cookie 的会话仍走普通网页读取。
+func (r *Runtime) resolverDeliveryURLs(event MessageEvent, text string) []string {
+	urls := extractURLs(resolverSourceText(event, text))
+	out := urls[:0]
+	var checkedZhihu, allowZhihu bool
+	for _, raw := range urls {
+		if isKnownResolverPlatformURL(raw) {
+			out = append(out, raw)
+			continue
+		}
+		if !isZhihuContentURL(raw) {
+			continue
+		}
+		if !checkedZhihu {
+			_, settings, ok := r.pluginWithSettingsForEvent(resolverPluginID, event)
+			allowZhihu = ok && slices.Contains(settings.StringSlice(resolverSettingEnabledPlatforms), "zhihu") && zhihuNativeEnabled(settings)
+			checkedZhihu = true
+		}
+		if allowZhihu {
+			out = append(out, raw)
+		}
+	}
+	return out
 }
 
 func (r *Runtime) resolverEnabledForEvent(event MessageEvent) bool {
@@ -4297,7 +4323,7 @@ func (r *Runtime) resolverShouldFallbackToChat(ctx context.Context, event Messag
 }
 
 func (r *Runtime) resolverBlockedByPlatformLevelRule(ctx context.Context, event MessageEvent, cleanText string) bool {
-	urls := knownResolverPlatformURLs(resolverSourceText(event, cleanText))
+	urls := r.resolverDeliveryURLs(event, cleanText)
 	if len(urls) == 0 {
 		return false
 	}

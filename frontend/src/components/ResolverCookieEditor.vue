@@ -5,6 +5,7 @@ import ResolverPlatformChip from "./ResolverPlatformChip.vue";
 import ResolverLoginStatus from "./ResolverLoginStatus.vue";
 import { Eye, EyeOff } from "@lucide/vue";
 import Modal from "./Modal.vue";
+import { unconfiguredResolverLogin } from "../lib/resolver-credentials";
 import { cookieSites } from "../lib/cookie-sites";
 const props = defineProps<{ path: string; disabled?: boolean; enabled: boolean }>();
 const emit = defineEmits<{ saved: [path: string]; toggle: [event: Event] }>();
@@ -24,10 +25,12 @@ const youtubeStatus = computed(() => {
  if (loginState.value === "checking") return { label: "检测中…", color: "warn" };
  if (loginState.value === "valid") return { label: "已登录", color: "ok", account: account.value };
  if (loginState.value === "invalid") return { label: "登录失效", color: "err" };
- if (loginState.value === "error") return { label: "检测失败", color: "err" };
+ if (loginState.value === "error") return { label: "检测失败", color: "warn" };
  if (loginState.value === "unknown") return { label: "无法确认", color: "warn" };
- if (dirty.value) return { label: "待保存 / 待检测", color: "" };
- if (!hasYouTube.value) return { label: props.path ? "文件待检查" : "未配置", color: "" };
+ if (!hasYouTube.value) {
+  if (!dirty.value && props.path && !props.path.endsWith("/resolver-cookies.txt")) return { label: "文件待检查", color: "" };
+  return unconfiguredResolverLogin;
+ }
  return { label: "待检测", color: "" };
 });
 watch(content, () => { loginState.value = ""; account.value = ""; message.value = ""; }, { flush: "sync" });
@@ -89,7 +92,7 @@ defineExpose({ saveDraft, testLogin, hasUnsavedChanges: () => dirty.value, isBus
 
 <template>
  <section class="cookie-manager" aria-label="YouTube Cookie">
-  <ResolverPlatformChip name="YouTube" :enabled="enabled" :disabled="disabled" :status="youtubeStatus"
+  <ResolverPlatformChip name="YouTube" :enabled="enabled" :disabled="disabled" :status="{ ...youtubeStatus, unsaved: dirty }"
     :can-test="!busy && hasYouTube" @toggle="emit('toggle', $event)" @test="testLogin" @edit="edit" />
   <Modal v-if="editing" title="YouTube · Cookie 文件" initial-focus=".modal-header > button" @close="editing = false">
   <template #heading><ResolverLoginStatus name="YouTube" :status="youtubeStatus" /></template>

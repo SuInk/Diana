@@ -347,3 +347,72 @@ func TestResolverTextFitsOneMessage(t *testing.T) {
 		t.Fatal("Telegram limit should count UTF-16 code units")
 	}
 }
+
+func TestZhihuShareTriggersGroupDelivery(t *testing.T) {
+	plugin, _ := newZhihuTestResolver(t, map[string]func(http.ResponseWriter){
+		"/api/v4/answers/456": zhihuJSON(`{"id":456,"content":"<p>回答正文</p>","question":{"title":"示例问题"}}`),
+	})
+	manager := enableResolverForTest(NewPluginManager(plugin))
+	channel := resolverForwardChannel()
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, manager, nil, nil, nil, nil)
+	event := MessageEvent{
+		Kind: EventKindGroup, Platform: PlatformOneBotV11, GroupID: "20001", UserID: "10001",
+		SelfID: "42", MessageID: "share-1", SenderLevel: 20,
+		RawMessage: "示例问题 - 答主的回答 - 知乎\nhttps://www.zhihu.com/question/123/answer/456",
+	}
+	if runtime.shouldHandleResolver(event, event.RawMessage) {
+		t.Fatal("没有 Cookie 时应保留原来的网页读取流程")
+	}
+	if _, err := manager.UpdateSettings(resolverPluginID, map[string]any{
+		resolverSettingZhihuCookie: zhihuTestCookie, resolverSettingFollowUpComment: false,
+		resolverSettingPlatformLevelRules: []any{map[string]any{"platform": "zhihu", "minimum_level": 20, "unknown_policy": LevelUnknownDeny, "enabled": true}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !runtime.shouldHandleResolver(event, event.RawMessage) {
+		t.Fatal("带分享标题的知乎回答没有触发独立投递")
+	}
+	reply, err := runtime.replyTo(context.Background(), event, event.RawMessage)
+	if err != nil || !strings.Contains(reply, "回答正文") || countRecordingCalls(channel, "send_group_forward_msg") != 1 {
+		t.Fatalf("reply=%q err=%v calls=%v", reply, err, channel.calls)
+	}
+	event.SenderLevel = 19
+	if !runtime.resolverBlockedByPlatformLevelRule(context.Background(), event, event.RawMessage) {
+		t.Fatal("低于知乎群等级要求时不能绕过限制回退到聊天")
+	}
+}
+
+func TestZhihuStandaloneRouting(t *testing.T) {
+	manager := resolverManager(t)
+	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, manager, nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001"}
+	set := func(platforms []any, fetchTitle bool) {
+		t.Helper()
+		if _, err := manager.UpdateSettings(resolverPluginID, map[string]any{
+			resolverSettingZhihuCookie: zhihuTestCookie, resolverSettingEnabledPlatforms: platforms,
+			resolverSettingDownloadMedia: false, resolverSettingFetchTitle: fetchTitle,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	set([]any{"zhihu"}, true)
+	for _, raw := range []string{"https://www.zhihu.com/question/1", "https://zhuanlan.zhihu.com/p/2", "https://www.zhihu.com/pin/3"} {
+		if !runtime.shouldHandleResolver(event, raw) {
+			t.Errorf("应触发知乎正文解析 %s", raw)
+		}
+	}
+	for _, raw := range []string{"https://www.zhihu.com/people/demo", "https://www.zhihu.com/topic/1", "https://github.com/example/repo"} {
+		if runtime.shouldHandleResolver(event, raw) {
+			t.Errorf("不应独立投递 %s", raw)
+		}
+	}
+	const answer = "https://www.zhihu.com/answer/456"
+	set([]any{"zhihu"}, false)
+	if runtime.shouldHandleResolver(event, answer) {
+		t.Fatal("关闭媒体和标题抓取后不应触发")
+	}
+	set([]any{"bilibili"}, true)
+	if runtime.shouldHandleResolver(event, answer) {
+		t.Fatal("停用知乎后不应触发")
+	}
+}

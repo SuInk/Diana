@@ -14,7 +14,8 @@ const props = defineProps<{
 }>();
 defineEmits<{ toggle: [event: Event]; edit: []; test: [] }>();
 const statusTitle = computed(() => props.music && props.status?.account
-  ? `${props.status.account} · ${props.status.label}` : props.status?.label);
+  ? `${props.status.account} · ${props.status.label}`
+  : props.status?.unsaved ? `${props.status.label} · 未保存` : props.status?.label);
 </script>
 
 <template>
@@ -31,9 +32,10 @@ const statusTitle = computed(() => props.music && props.status?.account
         <bdi v-if="status.account">{{ status.account }}</bdi>
         <span>{{ status.label }}</span>
       </button>
-      <span v-else class="resolver-state" role="status" :title="status.label" :aria-label="status.label">
+      <span v-else class="resolver-state" role="status" :title="statusTitle" :aria-label="statusTitle">
         <span class="model-health-dot" :class="status.color"></span>
-        <span class="resolver-state-text">{{ status.account ? "已登录" : status.label }}</span>
+        <span v-if="status.unsaved" class="resolver-unsaved">未保存</span>
+        <span v-else class="resolver-state-text">{{ status.account ? "已登录" : status.label }}</span>
       </span>
       <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled || !canTest" :aria-label="music ? `检测 ${name} 登录和播放` : `检测 ${name} 登录`" :title="music ? '检测登录和播放' : '检测登录'" @click="$emit('test')"><Plug aria-hidden="true" /></button>
       <button class="model-chip-remove model-catalog-edit" type="button" :disabled="disabled" :aria-label="`编辑 ${name} Cookie`" title="编辑 Cookie" aria-haspopup="dialog" @click="$emit('edit')"><Pencil aria-hidden="true" /></button>
@@ -45,6 +47,7 @@ const statusTitle = computed(() => props.music && props.status?.account
 .resolver-chip { min-height: 32px; }
 .resolver-state { display: inline-flex; align-items: center; gap: 4px; }
 .resolver-state-text { display: none; }
+.resolver-unsaved { color: var(--warn); font-size: 12px; white-space: nowrap; }
 .music-state {
   min-width: 0; padding: 2px; border: none; background: transparent; color: var(--text-secondary);
   font: inherit; white-space: nowrap; text-align: left; cursor: pointer;
