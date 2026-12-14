@@ -241,3 +241,38 @@ func TestEarlierRecallConversationEvidence(t *testing.T) {
 		t.Fatalf("证据顺序 %v，向量请求 %d，检索 %d", ids, len(embedded), store.calls)
 	}
 }
+
+// 召回的发言带上机器人当时的回话，机器人的回话带上它接的那句；中间插进来的别人不带。
+func TestEarlierRecallKeepsExchangeWithBot(t *testing.T) {
+	ask := semanticTestEvent(1000, "ask", "我决定了 熬通宵然后去吃早餐接着睡")
+	ask.UserID = "error"
+	noise := semanticTestEvent(1001, "noise", "今天天气不错")
+	noise.UserID = "other"
+	reply := semanticTestEvent(1002, "reply", "都六点半了还通宵呀")
+	reply.UserID, reply.SelfID = "bot", "bot"
+	later := semanticTestEvent(1003, "later", "我先去洗澡")
+	later.UserID = "other"
+	question := semanticTestEvent(1004, "question", "那周末去哪玩")
+	question.UserID = "x"
+	answer := semanticTestEvent(1005, "answer", "去海边吧")
+	answer.UserID, answer.SelfID = "bot", "bot"
+	thread := []MessageEvent{ask, noise, reply, later, question, answer}
+
+	keep := []bool{true, false, false, false, false, true}
+	earlierRecallKeepExchanges(thread, keep)
+	want := []bool{true, false, true, false, true, true}
+	for index := range want {
+		if keep[index] != want[index] {
+			t.Fatalf("keep = %v, want %v", keep, want)
+		}
+	}
+
+	// 那人自己又开口了，后面机器人的话就不一定是在回他。
+	again := semanticTestEvent(1001, "again", "算了还是睡吧")
+	again.UserID = "error"
+	keep = []bool{true, false, false}
+	earlierRecallKeepExchanges([]MessageEvent{ask, again, reply}, keep)
+	if keep[2] {
+		t.Fatalf("bot line after the speaker spoke again must not be paired: %v", keep)
+	}
+}

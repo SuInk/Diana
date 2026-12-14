@@ -1019,7 +1019,7 @@ func historicalNonImageMediaDescriptions(segments []MessageSegment) []string {
 	for _, segment := range segments {
 		if segment.Type == "file" {
 			fileIndex++
-			lines = append(lines, historicalFileDescription(fileIndex, segment))
+			lines = append(lines, historicalFileDescription(fileIndex, segment, false))
 		}
 	}
 	return lines
@@ -1043,7 +1043,10 @@ func historicalAudioDescriptions(segments []MessageSegment) []string {
 	return lines
 }
 
-func historicalFileDescription(index int, segment MessageSegment) string {
+// historicalFileDescription 写一个文件的摘要。历史行正文里已经有「[文件:名字]」，withName
+// 为 false 时不再写名字：12-14 生产里同一个文件名在发送者那行和摘要行各出现一次，名字
+// 里带着别人的昵称，模型把文件认成了那人发的。
+func historicalFileDescription(index int, segment MessageSegment, withName bool) string {
 	name := strings.TrimSpace(firstNonEmpty(segment.Data["name"], segment.Data["filename"], segment.Data["fileName"]))
 	if name == "" {
 		name = "未命名文件"
@@ -1053,7 +1056,10 @@ func historicalFileDescription(index int, segment MessageSegment) string {
 		format = "未知"
 	}
 	description := strings.TrimSpace(firstNonEmpty(segment.Data["summary"], segment.Data["description"]))
-	line := fmt.Sprintf("文件%d摘要=文件名：%s；格式：%s", index, name, format)
+	line := fmt.Sprintf("文件%d摘要=格式：%s", index, format)
+	if withName {
+		line = fmt.Sprintf("文件%d摘要=文件名：%s；格式：%s", index, name, format)
+	}
 	if description != "" {
 		line += "；内容摘要：" + strings.Join(strings.Fields(description), " ")
 	} else if isSupportedFileName(name) || isSniffableFileName(name, segment.Data["size"]) {

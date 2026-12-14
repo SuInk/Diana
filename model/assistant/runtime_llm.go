@@ -1134,6 +1134,12 @@ func historySenderIdentity(event MessageEvent, configs ...BotConfig) string {
 // agentImageHistoryPromptTextWithDescriptions 在媒体计数之外附上已缓存的图片和视频关键帧描述。
 // 只有计数的占位行会让模型在被追问历史媒体时无内容可依，转而编造或退化成寒暄。
 func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime int64, descriptions []string, configs ...BotConfig) string {
+	return historyMediaPromptText(event, descriptions, true, configs...)
+}
+
+// historyMediaPromptText 写带媒体的历史行。withText 为 false 时只写媒体：机器人自己的
+// 回复正文另有一条，这里再抄一遍就重复了。
+func historyMediaPromptText(event MessageEvent, descriptions []string, withText bool, configs ...BotConfig) string {
 	imageCount := historicalStillImageCount(event)
 	videoCount := historicalVideoCount(event)
 	videoFrameCount := historicalVideoFrameCount(event)
@@ -1146,7 +1152,9 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 	if historySenderRole(event, configs...) == "bot" {
 		text = cleanStickerHistory(text)
 	}
-	if quoted := quotedPromptText(event.Quoted); quoted != "" {
+	if !withText {
+		text = ""
+	} else if quoted := quotedPromptText(event.Quoted); quoted != "" {
 		quoted = rawMessageWithoutImagePlaceholders(quoted)
 		if text != "" {
 			text += "\n"
