@@ -1,16 +1,31 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { changeMergeMode, participationMergeMode, quickFollowupHint, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, maxMergeWindowSeconds, maxMergeMessages, participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
+import { changeMergeMode, participationMergeMode, quickFollowupSettings, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, maxMergeWindowSeconds, maxMergeMessages, participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
 
-test("仅在提前判断有作用时显示连续追问提示", () => {
-  const prefs = { ...participationPreset("medium"), merge_window_seconds: 20, merge_max_messages: 6 };
-  assert.match(quickFollowupHint(prefs), /45 秒内.*无人插话.*3 秒.*判断是否接话/);
-  assert.equal(quickFollowupHint({ ...prefs, merge_window_seconds: 0, merge_max_messages: 0 }), quickFollowupHint(prefs));
+test("连续追问默认开启，旧设置和自定义值均可恢复", () => {
+  const prefs = participationPreset("medium");
+  const defaults = quickFollowupSettings(prefs);
+  assert.equal(defaults.enabled, true);
+  assert.match(defaults.hint, /45 秒内.*无人插话.*3 秒.*判断是否接话/);
+  assert.deepEqual(quickFollowupSettings({ ...prefs, quick_followup_window_seconds: 0, quick_followup_wait_seconds: 0 }), defaults);
+  const custom = { ...prefs, quick_followup_disabled: true, quick_followup_window_seconds: 90, quick_followup_wait_seconds: 2 };
+  const saved = changeParticipationLevel(participationFromConfig({ participation: custom }), "high");
+  assert.equal(quickFollowupSettings(saved).enabled, false);
+  assert.match(quickFollowupSettings(saved).hint, /已关闭/);
+  assert.match(quickFollowupSettings({ ...saved, quick_followup_disabled: false }).hint, /90 秒内.*2 秒/);
+});
+
+test("仅带时间阈值的语义判断允许设置追问，等待过长时可直接调短", () => {
+  const prefs = { ...participationPreset("medium"), merge_window_seconds: 3, merge_max_messages: 1 };
+  assert.match(quickFollowupSettings(prefs).hint, /立即判断/);
+  const timed = changeMergeMode(prefs, "time");
+  assert.equal(quickFollowupSettings(timed).available, true);
+  assert.match(quickFollowupSettings(timed).hint, /不会提前/);
+  assert.match(quickFollowupSettings({ ...timed, quick_followup_wait_seconds: 1 }).hint, /最多等 1 秒/);
   for (const override of [
-    { merge_disabled: true }, { merge_count_only: true }, { merge_max_messages: 1 },
-    { merge_window_seconds: 3 }, { merge_window_seconds: 1 },
+    { merge_disabled: true }, { merge_count_only: true },
     { trigger_mode: "mention" }, { trigger_mode: "rules" }, { trigger_mode: "random" },
-  ]) assert.equal(quickFollowupHint({ ...prefs, ...override }), "");
+  ]) assert.equal(quickFollowupSettings({ ...timed, ...override }).available, false);
 });
 
 test("reply desire offers only four named levels", () => {
@@ -145,13 +160,16 @@ test("关闭合并或仅按条数时保留时间和条数设置", () => {
   }
 });
 
-test("三种合并方式可直接互切，保留两个阈值", () => {
-  let p = { ...participationPreset("low"), merge_window_seconds: 9, merge_max_messages: 6 };
+test("四种合并方式可直接互切，保留合并阈值和追问设置", () => {
+  let p = { ...participationPreset("low"), merge_window_seconds: 9, merge_max_messages: 6, quick_followup_disabled: true, quick_followup_wait_seconds: 5 };
   assert.equal(participationMergeMode(p), "either");
-  for (const mode of ["count", "single", "either", "single", "count", "either"]) {
+  for (const mode of ["count", "time", "single", "either", "time", "count", "either"]) {
     p = changeMergeMode(p, mode);
     assert.equal(participationMergeMode(p), mode);
     assert.equal(p.merge_window_seconds, 9);
     assert.equal(p.merge_max_messages, 6);
+    assert.equal(p.quick_followup_disabled, true);
+    assert.equal(p.quick_followup_wait_seconds, 5);
+    assert.equal(p.merge_time_only, mode === "time");
   }
 });

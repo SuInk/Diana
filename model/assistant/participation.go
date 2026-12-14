@@ -36,10 +36,15 @@ type ParticipationPreferences struct {
 	// 语义判断默认按时间或条数合并，关闭时保留两个阈值。
 	MergeDisabled      bool `json:"merge_disabled,omitempty"`
 	MergeCountOnly     bool `json:"merge_count_only,omitempty"`
+	MergeTimeOnly      bool `json:"merge_time_only,omitempty"`
 	MergeWindowSeconds int  `json:"merge_window_seconds,omitempty"`
 	MergeMaxMessages   int  `json:"merge_max_messages,omitempty"`
-	RelevanceThreshold *int `json:"relevance_threshold,omitempty"`
-	SubstanceThreshold *int `json:"substance_threshold,omitempty"`
+	// 连续追问默认开启。关闭和切换合并方式都保留两个时间值。
+	QuickFollowupDisabled      bool `json:"quick_followup_disabled,omitempty"`
+	QuickFollowupWindowSeconds int  `json:"quick_followup_window_seconds,omitempty"`
+	QuickFollowupWaitSeconds   int  `json:"quick_followup_wait_seconds,omitempty"`
+	RelevanceThreshold         *int `json:"relevance_threshold,omitempty"`
+	SubstanceThreshold         *int `json:"substance_threshold,omitempty"`
 	// RelevanceLevel 是已去掉的「回应提问」开关，只在 copyParticipation 里读旧配置。
 	RelevanceLevel string `json:"relevance_level,omitempty"`
 	ChatLevel      string `json:"chat_level,omitempty"`
@@ -82,6 +87,9 @@ func copyParticipation(p *ParticipationPreferences) *ParticipationPreferences {
 	v.CooldownSeconds = max(0, min(3600, v.CooldownSeconds))
 	v.MergeWindowSeconds = max(0, min(maxProactiveRouteMergeWindowSeconds, v.MergeWindowSeconds))
 	v.MergeMaxMessages = max(0, min(backlogMessageMaxItems, v.MergeMaxMessages))
+	v.MergeTimeOnly = v.MergeTimeOnly && !v.MergeCountOnly
+	v.QuickFollowupWindowSeconds = max(0, min(maxQuickFollowupWindowSeconds, v.QuickFollowupWindowSeconds))
+	v.QuickFollowupWaitSeconds = max(0, min(maxProactiveRouteMergeWindowSeconds, v.QuickFollowupWaitSeconds))
 	if p.RelevanceThreshold != nil {
 		value := p.relevanceThreshold()
 		v.RelevanceThreshold = &value

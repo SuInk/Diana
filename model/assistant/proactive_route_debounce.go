@@ -19,7 +19,7 @@ import (
 // 评分在 3 秒内开始的占 19.5%，token 占 20%。
 //
 // 语义判断从首条入批起计时，默认到 15 秒或满 6 条就评。仅按条数合并时不启动定时器。
-// 回复后 45 秒内同一人再发消息，中间没有其他真人插话才提前到最多 3 秒评分。
+// 连续追问默认在回复后 45 秒内生效。同一人再发消息，中间没有其他真人插话才提前到最多 3 秒评分。
 // 直接触发只接走同一发送者的候选。单独叫名字或 @ 时按发送者另等一次补充。
 // 两种等待都只占内存，不占入站 worker，重启后不补评。
 //
@@ -122,12 +122,11 @@ func proactiveRouteParkKey(event MessageEvent) string {
 	return key
 }
 
-// 时间为零表示只看条数，条数为 1 表示当场判断。
-func proactiveMergeThresholds(cfg BotConfig, fallback time.Duration) (time.Duration, int) {
-	if cfg.ruleTriggerEnabled() {
+// 时间为零表示只看条数，条数为零表示只看时间，条数为 1 表示当场判断。
+func proactiveMergeThresholds(p ParticipationPreferences, rules bool, fallback time.Duration) (time.Duration, int) {
+	if rules {
 		return min(shortMessageWait, fallback), backlogMessageMaxItems
 	}
-	p := cfg.participationPreferences()
 	if p.MergeDisabled {
 		return 0, 1
 	}
@@ -137,6 +136,9 @@ func proactiveMergeThresholds(cfg BotConfig, fallback time.Duration) (time.Durat
 	}
 	if p.MergeCountOnly {
 		return 0, limit
+	}
+	if p.MergeTimeOnly {
+		limit = 0
 	}
 	if p.MergeWindowSeconds > 0 {
 		return time.Duration(p.MergeWindowSeconds) * time.Second, limit
@@ -196,10 +198,12 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	r.mu.RUnlock()
 	cfg := r.effectiveConfigForEvent(event)
 	key := proactiveRouteParkKey(event)
-	window, limit := proactiveMergeThresholds(cfg, debounce)
+	prefs := cfg.participationPreferences()
 	rules := cfg.ruleTriggerEnabled()
-	followup := !rules && window > shortMessageWait &&
-		r.recentGroupFollowup(event, firstNonEmpty(event.SelfID, cfg.BotAccount), time.Now())
+	window, limit := proactiveMergeThresholds(prefs, rules, debounce)
+	followupWindow, followupWait := prefs.quickFollowupTimings()
+	followup := !rules && followupWait > 0 && window > followupWait &&
+		r.recentGroupFollowup(event, firstNonEmpty(event.SelfID, cfg.BotAccount), time.Now(), followupWindow)
 	r.routeParkMu.Lock()
 	now := time.Now()
 	park := r.routeParks[key]
@@ -218,7 +222,7 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	}
 	// 重试的那条可能已经发出去一半，主人的消息要在自己那一轮生效：都当场评，等着的一起带上。
 	routeNow := (window > 0 && !deadline.After(now)) || debounce <= 0 || !running || runCtx == nil || event.backlogProbe.Attempts > 1 || cfg.IsOwnerEvent(event) ||
-		len(merged) >= limit
+		(limit > 0 && len(merged) >= limit)
 	if routeNow {
 		if park != nil {
 			if park.timer != nil {
@@ -240,7 +244,7 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	park.items = merged
 	park.deadline = deadline
 	if followup {
-		park.advanceSenderLocked(event, now.Add(shortMessageWait))
+		park.advanceSenderLocked(event, now.Add(followupWait))
 	}
 	park.scheduleLocked(r, runCtx, key)
 	r.routeParkMu.Unlock()

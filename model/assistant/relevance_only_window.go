@@ -24,9 +24,26 @@ const (
 	relevanceOnlyActiveWindow = 30 * time.Minute
 	// relevanceOnlyFollowupMessages 是机器人说话后，不论隔多久都照常评分的群消息条数。
 	relevanceOnlyFollowupMessages = 3
-	// 同一人刚收到回复时，下一条可能是补充或纠正，提前做接话评分。
-	quickFollowupWindow = 45 * time.Second
+	defaultQuickFollowupWindow    = 45 * time.Second
+	defaultQuickFollowupWait      = 3 * time.Second
+	// 按可配置上限记录插话，避免群自定义长窗口内的插话被漏掉。
+	maxQuickFollowupWindowSeconds = 300
+	maxQuickFollowupWindow        = maxQuickFollowupWindowSeconds * time.Second
 )
+
+func (p ParticipationPreferences) quickFollowupTimings() (window, wait time.Duration) {
+	if p.QuickFollowupDisabled {
+		return 0, 0
+	}
+	window, wait = defaultQuickFollowupWindow, defaultQuickFollowupWait
+	if p.QuickFollowupWindowSeconds > 0 {
+		window = time.Duration(p.QuickFollowupWindowSeconds) * time.Second
+	}
+	if p.QuickFollowupWaitSeconds > 0 {
+		wait = time.Duration(p.QuickFollowupWaitSeconds) * time.Second
+	}
+	return window, wait
+}
 
 type groupReplyTimes struct {
 	last     time.Time
@@ -102,7 +119,7 @@ func (r *Runtime) markGroupReplied(event MessageEvent) {
 	replies := r.groupReplies[key]
 	replies.last = time.Now()
 	for sender, followup := range replies.bySender {
-		if replies.last.Sub(followup.repliedAt) > quickFollowupWindow {
+		if replies.last.Sub(followup.repliedAt) > maxQuickFollowupWindow {
 			delete(replies.bySender, sender)
 		}
 	}
@@ -127,7 +144,7 @@ func (r *Runtime) noteGroupInterruption(event MessageEvent) {
 	r.mu.RLock()
 	last := r.groupReplies[key].last
 	r.mu.RUnlock()
-	if last.IsZero() || now.Sub(last) > quickFollowupWindow || r.isSelfMessage(event) || r.senderKnownAsBot(event) {
+	if last.IsZero() || now.Sub(last) > maxQuickFollowupWindow || r.isSelfMessage(event) || r.senderKnownAsBot(event) {
 		return
 	}
 	r.mu.Lock()
@@ -144,7 +161,7 @@ func (r *Runtime) noteGroupInterruption(event MessageEvent) {
 	}
 }
 
-func (r *Runtime) recentGroupFollowup(event MessageEvent, botID string, now time.Time) bool {
+func (r *Runtime) recentGroupFollowup(event MessageEvent, botID string, now time.Time, window time.Duration) bool {
 	if event.Quoted != nil || eventHasSegmentType(event, "reply") || mentionsSomeoneElseFor(event, botID) {
 		return false
 	}
@@ -160,5 +177,5 @@ func (r *Runtime) recentGroupFollowup(event MessageEvent, botID string, now time
 	}
 	// 平台时间精确到秒。排队到回复后才处理的旧消息不算追问。
 	at := followup.repliedAt
-	return (event.Time <= 0 || event.Time >= at.Unix()) && !arrived.Before(at) && arrived.Sub(at) <= quickFollowupWindow
+	return (event.Time <= 0 || event.Time >= at.Unix()) && !arrived.Before(at) && arrived.Sub(at) <= window
 }
