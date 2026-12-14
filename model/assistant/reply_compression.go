@@ -15,9 +15,7 @@ import (
 
 var errReplyCompression = errors.New("reply compression failed")
 
-// errLeakedToolCallReply 标记「回复正文只是一段 XML 写法的工具调用」。Agent 已经在
-// 规划步里把这种正文转成调用执行（见 agent/xml_tool_call.go），这里是最后一道闸：漏网的
-// 路径宁可整轮按失败记账，也不能把 <tool_call><function=…> 这种内部协议原样发给用户。
+// 收尾、压缩和非 Agent 路径都不能把遗留的调用信封拆成消息发出去。
 var errLeakedToolCallReply = errors.New("reply body is a leaked tool call")
 
 const replyCompressionPrompt = replyCompressionPromptBody + replyCompressionContract
@@ -71,6 +69,9 @@ func replyCompressionNonText(reply string) []MessageSegment {
 }
 
 func compressionCandidateIssue(original, candidate string, limit int, markdownPlain ...bool) string {
+	if agent.ContainsToolMarkup(candidate, nil) {
+		return "压缩结果含有工具调用"
+	}
 	if strings.TrimSpace(candidate) == "" {
 		return "压缩结果为空"
 	}
@@ -120,8 +121,8 @@ func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, repl
 		log.Printf("diana reply: silent directive leaked into the reply body (platform=%s profile=%s)", cfg.Platform, cfg.ID)
 		return "", newModelSilentFinishError(reason)
 	}
-	if leaked && strings.TrimSpace(body) == "" {
-		log.Printf("diana reply blocked: reply body was only an XML tool call (platform=%s profile=%s)", cfg.Platform, cfg.ID)
+	if (leaked && strings.TrimSpace(body) == "") || agent.ContainsToolMarkup(body, nil) {
+		log.Printf("diana reply blocked: tool call in reply body (platform=%s profile=%s)", cfg.Platform, cfg.ID)
 		return "", errLeakedToolCallReply
 	}
 	event := MessageEvent{Platform: cfg.Platform, ProfileID: cfg.ID}

@@ -112,10 +112,10 @@ func stripLeakedControlMarkers(text string) string {
 	return strings.TrimSpace(builder.String())
 }
 
-// 只处理运行时注入的块。先于分条和表情解析，防止块内文本被独立发送或触发动作。
+// 隐藏运行时注入和工具调用块。先于分条和表情解析，防止块内文本被独立发送或触发动作。
 // 模型流式输出是累积文本，尚未闭合的块先隐藏，闭合后的正文下一帧就能显示。
 var runtimeBlockToken = regexp.MustCompile(chatGatewayCodePattern +
-	`(?i)<(/?)(tool_status|interjections|image_descriptions|research_guidance)\s*(/?)>`)
+	`(?i)<(/?)(tool_calls?|function_calls|minimax:tool_call|tool_status|interjections|image_descriptions|research_guidance)\s*(/?)>`)
 
 func stripRuntimeBlocks(text string) string {
 	if !strings.Contains(text, "<") {

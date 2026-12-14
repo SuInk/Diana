@@ -303,7 +303,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	var toolsDuration time.Duration
 	protocolRepairs := 0
 	interjectionRedos := 0
-	// formatRejected 是格式退回（纯文本没走 send、空 send）的预算，一轮一次。
+	// formatRejected 是格式退回（纯文本没走 send、空 send、正文夹带调用）的预算，一轮一次。
 	formatRejected := false
 	lookupRetried := false
 	lastToolSignature := ""
@@ -463,7 +463,7 @@ run:
 			return fail(err)
 		}
 		resp.ToolCalls = r.normalizeLegacySendCalls(resp.ToolCalls)
-		stripDuplicateXMLToolCalls(resp)
+		progress := r.prepareToolResponse(resp)
 		lastProvider = resp.Provider
 		lastModel = resp.Model
 		usage = addLLMUsage(usage, resp.Usage)
@@ -504,8 +504,7 @@ run:
 		var callOrder []int
 		if nativeToolCall {
 			nativeProtocol = true
-			// 只调 send 就是收尾；和其他工具一起来时 send 不发，这一步执行真正的工具，
-			// 模型看过结果再 send。
+			// 只调 send 就收尾。和其他工具一起调用的 send 由下面的中途发送逻辑处理。
 			for index, call := range resp.ToolCalls {
 				if call.Name != finalizeToolName {
 					callOrder = append(callOrder, index)
@@ -530,6 +529,18 @@ run:
 			action, ok = llmAction{Action: "final", Content: text}, true
 		} else {
 			action, ok = parseAction(lastText)
+		}
+		// 模型把调用只写在正文或 send 参数里时，不把它当聊天内容，也不猜参数执行。
+		// 不把伪调用回填给模型，避免后续步骤照抄。
+		if r.cfg.PlainTextReplyMode && action.Action == "final" && !action.Silent && ContainsToolMarkup(action.Content, planningRequest.Tools) {
+			const reason = "回复正文含有工具调用"
+			if formatRejected {
+				return finishSilent(llmAction{Silent: true, SilentReason: reason}, "tool_markup_rejected")
+			}
+			formatRejected = true
+			emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, reason)
+			messages = append(messages, llm.Message{Role: llm.RoleUser, Content: toolMarkupFeedback})
+			continue
 		}
 		// 单独的 send 和直出正文都会结束本轮。只补查一次，不干预工具同一步的中途消息。
 		checkPromise := req.Directed && len(action.Files) == 0 && !r.deliversFinalizeField(action.Fields)
@@ -557,6 +568,20 @@ run:
 		}
 		var midTurnResults map[int]midTurnSendOutcome
 		if nativeToolCall && r.cfg.MidTurnSend != nil {
+			sendProgress := func(args map[string]any) midTurnSendOutcome {
+				sendStarted := time.Now()
+				content, sentOK := r.executeMidTurnSend(ctx, args, &midTurnSends)
+				record := Step{Index: len(steps) + 1, Tool: finalizeToolName, Input: args, DurationMS: time.Since(sendStarted).Milliseconds()}
+				if !sentOK {
+					record.Error = secretmask.Text(content)
+					record.Skipped = true
+				} else {
+					record.Output = content
+				}
+				steps = append(steps, record)
+				hooks.after(ctx, record)
+				return midTurnSendOutcome{content: content, failed: !sentOK}
+			}
 			for index, call := range resp.ToolCalls {
 				if call.Name != finalizeToolName {
 					continue
@@ -564,36 +589,11 @@ run:
 				if midTurnResults == nil {
 					midTurnResults = map[int]midTurnSendOutcome{}
 				}
-				sendStarted := time.Now()
-				content, sentOK := r.executeMidTurnSend(ctx, call.Arguments, &midTurnSends)
-				midTurnResults[index] = midTurnSendOutcome{content: content, failed: !sentOK}
-				record := Step{Index: len(steps) + 1, Tool: finalizeToolName, Input: call.Arguments, DurationMS: time.Since(sendStarted).Milliseconds()}
-				if !sentOK {
-					record.Error = secretmask.Text(content)
-					record.Skipped = true
-				} else {
-					record.Output = content
-				}
-				steps = append(steps, record)
-				hooks.after(ctx, record)
+				midTurnResults[index] = sendProgress(call.Arguments)
 			}
-		}
-		// 纯文本直出模式下，和工具调用同一步写的正文本来不发；开了 PlainTextSendToolCallText
-		// 就在跑工具之前先把它当中途消息发出去。同一步已经调了 send 的以 send 为准。
-		if nativeToolCall && midTurnResults == nil && r.cfg.PlainTextReplyMode && r.cfg.PlainTextSendToolCallText && r.cfg.MidTurnSend != nil {
-			if text, silent, _ := parsePlainTextReplyOutput(lastText); !silent && text != "" {
-				sendStarted := time.Now()
-				input := map[string]any{"messages": []any{text}}
-				content, sentOK := r.executeMidTurnSend(ctx, input, &midTurnSends)
-				record := Step{Index: len(steps) + 1, Tool: finalizeToolName, Input: input, DurationMS: time.Since(sendStarted).Milliseconds()}
-				if !sentOK {
-					record.Error = secretmask.Text(content)
-					record.Skipped = true
-				} else {
-					record.Output = content
-				}
-				steps = append(steps, record)
-				hooks.after(ctx, record)
+			// 同一步没有显式 send 时，才发送剥离调用后的进度。
+			if midTurnResults == nil && progress != "" {
+				sendProgress(map[string]any{"messages": []any{progress}})
 			}
 		}
 		// 同一步里的几次只读检索并行执行，见 runner_parallel.go。
@@ -1214,7 +1214,7 @@ run:
 			return fail(errors.New("LLM returned an empty finalization response"))
 		}
 		resp.ToolCalls = r.normalizeLegacySendCalls(resp.ToolCalls)
-		stripDuplicateXMLToolCalls(resp)
+		r.prepareToolResponse(resp)
 		lastProvider = resp.Provider
 		lastModel = resp.Model
 		usage = addLLMUsage(usage, resp.Usage)
@@ -1234,6 +1234,9 @@ run:
 	}
 	if r.cfg.PlainTextReplyMode {
 		text, silent, silentReason := parsePlainTextReplyOutput(finalText)
+		if strings.ContainsAny(text, "<{") && ContainsToolMarkup(text, r.ToolDefinitions()) {
+			return finishSilent(llmAction{Silent: true, SilentReason: "回复正文含有工具调用"}, "tool_markup_rejected")
+		}
 		if silent {
 			return finishSilent(llmAction{Action: "final", Silent: true, SilentReason: silentReason}, finishReason)
 		}

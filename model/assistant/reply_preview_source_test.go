@@ -133,3 +133,22 @@ func TestReplyPreviewSkipsSendTextOnQQStream(t *testing.T) {
 		t.Fatalf("qq stream published %q", channel.texts)
 	}
 }
+
+func TestReplyPreviewWithToolsHidesSideTextAndToolMarkup(t *testing.T) {
+	observer := &recordingDeltaObserver{}
+	ctx := withTextDeltaObserver(t.Context(), observer)
+	lookup := llm.ToolDefinition{Name: "lookup", Parameters: map[string]any{"properties": map[string]any{"task": map[string]any{}}}}
+	source := newReplyPreviewSource(ctx, llm.GenerateRequest{Tools: []llm.ToolDefinition{lookup}})
+	source.text(ctx, "不应预览")
+	source = newReplyPreviewSource(ctx, llm.GenerateRequest{})
+	source.text(ctx, `{"tool_calls":[`)
+	source = newReplyPreviewSource(ctx, llm.GenerateRequest{Tools: []llm.ToolDefinition{lookup, {Name: agent.FinalizeToolName}}})
+	for _, block := range []string{`{\"tool_calls\":[`, "<lookup><task>查询</task></lookup>", "<tool_call><tool_name>lookup</tool_name></tool_call>"} {
+		for i := range block + "!" {
+			source.toolInput(ctx, sendInputProgress("s", `{"messages":["`+block[:i]).ToolInput)
+		}
+	}
+	if len(observer.texts) != 0 {
+		t.Fatalf("leaked %q", observer.texts)
+	}
+}

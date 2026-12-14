@@ -36,7 +36,7 @@ func TestReplyDraftThrottleDiffersByPlatform(t *testing.T) {
 }
 
 func TestDraftInternalMarkup(t *testing.T) {
-	for _, block := range []string{"<span sticker>2vzn4</span>", "<tool_status>\n{\"recent\":[{}]}\n</tool_status>", "<interjections>补充</interjections>", "<image_descriptions>隐私</image_descriptions>"} {
+	for _, block := range []string{"<tool_call>\n<tool_name>lookup</tool_name>\n<args>{}</args></tool_call>", "<span sticker>2vzn4</span>", "<tool_status>\n{\"recent\":[{}]}\n</tool_status>", "<interjections>补充</interjections>", "<image_descriptions>隐私</image_descriptions>"} {
 		for i := range block + "!" {
 			channel := &deliveryDraftChannel{}
 			draft := &replyDraft{channel: channel}

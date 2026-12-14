@@ -61,6 +61,15 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 	fields := r.finalizeFieldValues(action)
 	files := r.finalizeFileValues(action)
 	text := strings.TrimSpace(action.Content)
+	if r.cfg.PlainTextReplyMode && strings.ContainsAny(text, "<{") {
+		defs := r.ToolDefinitions()
+		if ContainsToolMarkup(text, defs) {
+			text = stripProgressCalls(text, defs)
+			if text == "" || ContainsToolMarkup(text, defs) {
+				return "中途消息含有工具调用，未发送。", false
+			}
+		}
+	}
 	if text == "" && !r.deliversFinalizeField(fields) && len(files) == 0 {
 		return "这次中途 send 正文和可投递字段都为空，未发送。", false
 	}

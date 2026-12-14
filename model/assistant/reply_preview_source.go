@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -15,15 +16,15 @@ import (
 //
 // 草稿观察者挂在整轮回复的 ctx 上，这一轮里的每次调用都看得到它，但只有「要说给对方的
 // 那句话」该推出去：
-//   - 带着 send 工具的请求，话在 send 的 text 参数里；这时的普通文本不会发出（Runner
-//     会退回去让模型改用 send），推出去对方只会看到一段话露出来又消失。
-//   - 不带 send 的请求只在不走 Agent 的回复里才是正文；审核、识图这类旁路调用
+//   - 带工具的请求只能预览显式 send 的消息，流结束前无法确定普通文本是否伴随调用。
+//   - 不带工具的普通回复可以预览正文；审核、识图这类旁路调用
 //     的输出只给程序读，用 llm.WithHiddenOutput 或各自的用途标签排除。
 //
 // Telegram 草稿可以随最终内容更新。QQ 私聊流式的帧发出去就是正式消息，
 // 带 send 的请求在 QQ 上等工具调用结束再投递，避免提前发出不完整的正文。
 type replyPreviewSource struct {
 	observer textDeltaObserver
+	tools    []llm.ToolDefinition
 	// speech 为真表示请求带着 send：只认 send 参数里的 text，不认普通文本。
 	speech bool
 	// callID 是这次调用里第一个 send 的 ID，同一步里再出别的 send 不去覆盖它。
@@ -35,7 +36,7 @@ func newReplyPreviewSource(ctx context.Context, req llm.GenerateRequest) replyPr
 	if observer == nil || llm.HiddenOutput(ctx) || !replyPreviewPurpose(llmUsagePurposeFromContext(ctx)) {
 		return replyPreviewSource{}
 	}
-	source := replyPreviewSource{observer: observer}
+	source := replyPreviewSource{observer: observer, tools: req.Tools}
 	for _, tool := range req.Tools {
 		if isSpeechToolName(tool.Name) {
 			source.speech = true
@@ -58,7 +59,8 @@ func replyPreviewPurpose(purpose string) bool {
 }
 
 func (s *replyPreviewSource) text(ctx context.Context, accumulated string) bool {
-	if s.observer == nil || s.speech {
+	// 流式阶段 JSON 的首批字符不足以判断是不是调用，等定稿完整检查。
+	if s.observer == nil || len(s.tools) > 0 || strings.Contains(accumulated, "{") || agent.ContainsToolMarkup(accumulated, nil) {
 		return false
 	}
 	return s.observer.ObserveTextDelta(ctx, accumulated)
@@ -78,6 +80,21 @@ func (s *replyPreviewSource) toolInput(ctx context.Context, input *llm.ToolInput
 		speech, ok = partialJSONStringField(input.Arguments, "text")
 	}
 	if !ok || strings.TrimSpace(speech) == "" {
+		return false
+	}
+	// 刚收完工具名时还没有参数标签。先别把这个前缀推到草稿。
+	if strings.Contains(speech, "<") {
+		if pendingDianaMarkupTail(speech) {
+			return false
+		}
+		tail := strings.TrimSpace(speech)
+		for _, tool := range s.tools {
+			if strings.HasSuffix(tail, "<"+tool.Name+">") {
+				return false
+			}
+		}
+	}
+	if strings.Contains(speech, "{") || agent.ContainsToolMarkup(speech, s.tools) {
 		return false
 	}
 	return s.observer.ObserveTextDelta(ctx, speech)

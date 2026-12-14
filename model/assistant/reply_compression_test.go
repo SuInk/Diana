@@ -62,6 +62,26 @@ func TestXMLToolCallNeverLeavesTheOutboundPath(t *testing.T) {
 	}
 }
 
+func TestOutboundRejectsUnparsedToolEnvelopes(t *testing.T) {
+	rt := compressionTestRuntime(&compressionTestProvider{err: errors.New("must not call")})
+	for _, body := range []string{
+		`<tool_call><tool_name>lookup</tool_name><args>{}</args></tool_call>`,
+		`<tools_execute name="lookup" input='{"task":"示例"}'/>`,
+		`前文<diana-cmd>tools_execute({"name":"lookup","input":{}})</diana-cmd>`,
+		`<send messages={["示例"]}/>`,
+		`我准备查一下 {"name":"lookup","arguments":{"task":"示例"}}`,
+		`{"tool_calls":[{"name":"lookup","args":{}}]}`,
+	} {
+		got, err := rt.prepareGeneratedReply(t.Context(), BotConfig{MaxReplyChars: 8000}, body)
+		if !errors.Is(err, errLeakedToolCallReply) || got != "" {
+			t.Errorf("unexpected outbound %q err=%v", got, err)
+		}
+		if compressionCandidateIssue("原文", body, 0) == "" {
+			t.Error("accepted protocol in compression")
+		}
+	}
+}
+
 // 整段是收尾信封时出站前救回 content，不能把 {"content": 发出去。
 func TestFinalizeEnvelopeUnwrappedOnOutboundPath(t *testing.T) {
 	p := &compressionTestProvider{err: errors.New("must not call")}
