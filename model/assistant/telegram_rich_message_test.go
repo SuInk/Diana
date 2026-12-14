@@ -290,7 +290,7 @@ func TestTelegramRichBlocksFallBackOnUnparsedDelimiters(t *testing.T) {
 }
 
 // 开关打开只表示允许：聊天、短回答照发 sendMessage（列表是顶格文本，单个标题是
-// 加粗行，表格是等宽块），只有分了两节以上的长文和公式才换 sendRichMessage。
+// 加粗行），表格、分了两节以上的长文和公式换 sendRichMessage。
 func TestTelegramRichOnlyWhenStructureNeedsIt(t *testing.T) {
 	for _, tc := range []struct{ text, method string }{
 		{"哈哈好呀", "sendMessage"},
@@ -301,7 +301,7 @@ func TestTelegramRichOnlyWhenStructureNeedsIt(t *testing.T) {
 		{"## 标题\n\n正文", "sendMessage"},
 		{"- 一\n- 二", "sendMessage"},
 		{"填这组就对：\n\n1. Brand：`google`\n2. Model：`Pixel 8`", "sendMessage"},
-		{"| a | b |\n| - | - |\n| 1 | 2 |", "sendMessage"},
+		{"| a | b |\n| - | - |\n| 1 | 2 |", "sendRichMessage"},
 		{"> - 引用里的列表", "sendMessage"},
 		{"## 一\n\n- 甲\n\n## 二\n\n| a | b |\n| - | - |\n| 1 | 2 |", "sendRichMessage"},
 		{"> ## 一\n>\n> ## 二", "sendRichMessage"},

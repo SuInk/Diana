@@ -31,7 +31,7 @@ func telegramRichUnsupported(err error) bool {
 
 func telegramRichParams(enabled bool, msg OutgoingMessage, plain map[string]any) map[string]any {
 	if enabled && !msg.LiteralText {
-		if blocks, ok := telegramRichBlocks(msg.Text); ok && telegramRichNeeded(blocks) {
+		if blocks, ok := telegramRichBlocks(msg.Text); ok && (msg.telegramRichReply || telegramRichNeeded(blocks)) {
 			params := map[string]any{
 				"chat_id":      plain["chat_id"],
 				"rich_message": map[string]any{"blocks": blocks, "skip_entity_detection": true},
@@ -60,16 +60,9 @@ func (c *TelegramChannel) sendTextWithRichFallback(ctx context.Context, msg Outg
 	return c.CallAPI(ctx, "sendMessage", plain)
 }
 
-// 开关只表示允许用富消息，真正换 sendRichMessage 的只有两种：带公式的（entities
-// 路径排不了 LaTeX），和分了两节以上的长文（讲解、报告、教程）。其余回复照发
-// sendMessage：列表是顶格的「•」「1.」文本，单个标题是加粗行，表格是等宽块。
-//
-// 12-09 主人嫌富消息的原生列表左边缩进一大截，要照群里另一个机器人（雨夹雪的小雪，
-// mizorewww/pi-extension-telegram-agent）的做法：聊天、短回答一律普通消息，只有
-// 写长文时才用富消息。以前带一个标题、列表或表格就整条换成富消息，群里一会儿是
-// 普通气泡一会儿是富消息，不支持的客户端还会为一句话显示「不支持的消息」。
+// 模型直接输出 Markdown 时，也保留表格、公式和多节长文。短列表仍用顶格文本。
 func telegramRichNeeded(blocks []any) bool {
-	return telegramRichHeadings(blocks) >= 2 || telegramRichHasMath(blocks)
+	return telegramRichHeadings(blocks) >= 2 || telegramRichContainsType(blocks, "table", "mathematical_expression")
 }
 
 func telegramRichHeadings(blocks []any) int {

@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -246,22 +247,20 @@ func telegramSplitMath(text string, maths []telegramRichMath) []any {
 	return parts
 }
 
-// telegramRichHasMath 判断富消息里有没有公式：有公式就值得走 sendRichMessage，
-// entities 路径只能把 LaTeX 原样摆出来。
-func telegramRichHasMath(value any) bool {
+func telegramRichContainsType(value any, types ...string) bool {
 	switch v := value.(type) {
 	case map[string]any:
-		if v["type"] == "mathematical_expression" {
+		if kind, _ := v["type"].(string); slices.Contains(types, kind) {
 			return true
 		}
 		for _, child := range v {
-			if telegramRichHasMath(child) {
+			if telegramRichContainsType(child, types...) {
 				return true
 			}
 		}
 	case []any:
 		for _, child := range v {
-			if telegramRichHasMath(child) {
+			if telegramRichContainsType(child, types...) {
 				return true
 			}
 		}

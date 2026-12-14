@@ -54,7 +54,7 @@ OneBot v11、微信、iMessage 默认使用纯文本。主聊天开启「注入�
 
 仅 Telegram 机器人在「机器人 → 行为 → 回复怎么发」设置「Rich Messages 富消息」，对应配置键 `telegram_rich_messages`，默认开启（未配置或旧配置缺少此字段时都按开启），显式 `false` 关闭并在保存后重启保持。部分客户端会把富消息显示成「不支持」，服务端无法检测，遇到时由主人手动关闭。以前默认关闭时归一化把 `false` 写进了已存配置，所以升级时会把已存机器人统一改成开启一次（库里记下标记，之后手动关掉不会被改回来）。保存后按通道配置变更重新建立运行通道。关闭时使用 `sendMessage` + entities。
 
-开启只表示允许用富消息：只有回复里含标题、列表或表格（含引用内嵌套的）时才改走 `sendRichMessage`；纯段落、加粗、链接、行内代码、代码块和引用 entities 路径都能原样表达，照常 `sendMessage`，免得不支持富消息的客户端为一句闲聊显示「不支持的消息」。
+开启且保留 Markdown 时，Telegram 主聊天可在最后一步单独调用 `send(rich=...)`，将一篇 Markdown 作为一条富消息交付。不要同时填写 `messages`，也不要重复输出正文。普通回复按气泡检查，含表格、公式或至少两个标题时自动用 `sendRichMessage`。短列表、单个标题和日常聊天仍用 `sendMessage`。
 
 需要时，普通 Markdown 用 Goldmark 解析成 typed blocks，通过 `sendRichMessage` 发送，而不是直接把模型原文交给 Telegram 的富 Markdown 解释器。支持标题、段落、加粗、斜体、删除线、链接、代码、引用、有序/无序列表和不超过 20 列的原生表格；金额 `$400-600K` 仍是文字，不自动解释成公式。
 
@@ -66,7 +66,7 @@ OneBot v11、微信、iMessage 默认使用纯文本。主聊天开启「注入�
 - 仍沿用当前分条和普通消息容量检查，不增加单条容量。媒体及其 caption、私聊流式草稿不切换到富消息，最终正文才尝试新接口。
 - 只有 API 明确拒绝且表示方法/富消息不支持，才回退一次普通消息。限流、权限错误、无效 blocks、5xx 和网络超时不换接口重发，以免重复投递或掩盖格式错误。
 - 服务端接受不代表所有客户端能显示；无法自动检测某位群友客户端的支持情况。遇到“不支持的消息”请手动关闭开关。
-- 目前不包含公式、可折叠详情、富媒体块、原生 checklist 或富消息草稿接口。
+- 目前不包含可折叠详情、富媒体块、原生 checklist 或富消息草稿接口。
 
 实现参考 [Telegram InputRichMessage](https://core.telegram.org/bots/api#inputrichmessage) 和 [OpenClaw 的兼容性说明](https://github.com/openclaw/openclaw/blob/9a0ec72eb9ef2678634240b6437c308c033c16b9/docs/channels/telegram/rich-messages.md)。本地测试使用模拟 Bot API 核验 blocks、回复/话题参数以及安全回退条件；UI 在 demo 模式验证开关与保存。
 

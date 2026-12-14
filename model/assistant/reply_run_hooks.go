@@ -15,6 +15,27 @@ import (
 // 只在能查网页的主回复首轮提示选源。工具调用后改为提供执行记录，两者都不进入历史。
 const firstLookupHint = `<system_note>本轮还没查资料。问题要靠公开事实回答，先调用 search(action="web")，有歧义也先搜对方给的原词，不加猜测。项目实现优先读源码，群内旧事查聊天记录。闲聊、推理或明确不联网时照常直接回应。</system_note>`
 
+// 只给当前请求实际提供了 send.rich 的会话提示投递方式。放在查到的材料和执行状态后，
+// 不改历史、工具选择或模型调用次数。
+const telegramRichDeliveryHint = "本轮通过 Telegram 发送。只有闲聊和简短回答直接写正文。要分段解释、给多项建议、汇总工具结果、做对比或写公式时，最后一步单独调用 send(rich=...)，把完整 Markdown 放进 rich，让对方收到一条排版完整的富消息。"
+
+func withTelegramRichHint(req llm.GenerateRequest) llm.GenerateRequest {
+	if req.ToolChoice != "" {
+		return req
+	}
+	for _, tool := range req.Tools {
+		if tool.Name != agent.FinalizeToolName {
+			continue
+		}
+		props, _ := tool.Parameters["properties"].(map[string]any)
+		if props["rich"] != nil {
+			req.Messages = append(req.Messages, llm.Message{Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, TrailingSystem: true, Transient: true, Content: telegramRichDeliveryHint})
+		}
+		break
+	}
+	return req
+}
+
 func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 	type execution struct {
 		Tool   string            `json:"tool"`
@@ -51,7 +72,7 @@ func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 				if first && req.ToolChoice == "" && slices.ContainsFunc(req.Tools, func(tool llm.ToolDefinition) bool { return tool.Name == agent.SearchFamilyName }) {
 					req.Messages = append(req.Messages, llm.Message{Role: llm.RoleUser, Content: firstLookupHint, Transient: true})
 				}
-				return req, nil
+				return withTelegramRichHint(req), nil
 			}
 			start := max(0, len(records)-12)
 			data, err := json.Marshal(struct {
@@ -72,7 +93,7 @@ func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 			messages = append(messages, req.Messages...)
 			messages = append(messages, note)
 			req.Messages = messages
-			return req, nil
+			return withTelegramRichHint(req), nil
 		},
 	}
 }

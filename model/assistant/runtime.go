@@ -4086,7 +4086,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		if authoritativePluginContext {
 			return r.generatePlainReply(ctx, cfg, event, prompt.messages)
 		}
-		return r.generateReply(ctx, cfg, event, relationship, prompt.messages, in.registry)
+		return r.generateReplyWithFormat(ctx, cfg, event, relationship, prompt.messages, in.registry, &event.telegramRichReply)
 	}
 	reply, err = runReply()
 	if err == nil && prompt.dependencyIndex >= 0 && prompt.dependency.pixels && VisionDescriptionRefused(reply) && !hasExternalSideEffect(ctx) {
@@ -4454,6 +4454,15 @@ func (r *Runtime) deliverResolverMessages(ctx context.Context, event MessageEven
 }
 
 func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event MessageEvent, relationship RelationshipPolicy, messages []llm.Message, preparedRegistry *agent.ToolRegistry, extraTools ...agent.Tool) (replyText string, replyErr error) {
+	return r.generateReplyWithFormat(ctx, cfg, event, relationship, messages, preparedRegistry, nil, extraTools...)
+}
+
+// 只有主聊天投递入口接收富消息选择，后台任务等只取正文。
+func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, event MessageEvent, relationship RelationshipPolicy, messages []llm.Message, preparedRegistry *agent.ToolRegistry, richReply *bool, extraTools ...agent.Tool) (replyText string, replyErr error) {
+	if richReply != nil {
+		*richReply = false
+		event.telegramRichReply = false
+	}
 	ctx, finishRoom := r.beginRoomReply(ctx, cfg, event)
 	defer func() {
 		if p := recover(); p != nil {
@@ -4554,6 +4563,9 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	gatewayMode := chatGatewayActive(ctx)
 	var parser *chatGatewayReplyParser
 	if gatewayMode {
+		if richReply != nil && offersTelegramRichReply(cfg, event) {
+			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, agent.FinalizeField{Name: "rich", Description: "最终回答的完整 Markdown。多段解释、分析建议、查询总结、对比表格、教程和公式都填这里，和 messages 二选一。"})
+		}
 		parser = &chatGatewayReplyParser{offered: agentCfg.FinalizeFields, stickers: stickerTool}
 	}
 	if finalizeReactionFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
@@ -4722,6 +4734,15 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 	}
 	if subtaskAgentRawResult(ctx) {
 		return text, nil
+	}
+	if richReply != nil && resp.FinalizeFields["rich"] != "" {
+		if tone := deferredReplyToneFromContext(replyerCtx); tone != nil {
+			tone.reset()
+		}
+		event.replyDeliveryMode = replyDeliverySingle
+		prepared, err := r.prepareGeneratedReply(replyerCtx, cfg, text, event)
+		*richReply = err == nil && prepared != ""
+		return prepared, err
 	}
 	return r.composeAndPrepareReply(replyerCtx, cfg, event, messages, text)
 }

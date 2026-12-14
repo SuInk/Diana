@@ -54,3 +54,30 @@ func TestFinalizeFieldsDroppedOnExplicitSilentFinish(t *testing.T) {
 		t.Fatalf("resp = %#v", resp)
 	}
 }
+
+func TestRichSendBodyBoundaries(t *testing.T) {
+	r := &Runner{cfg: Config{FinalizeFields: []FinalizeField{{Name: "rich"}}}}
+	call := llm.ToolCall{Name: "send", Arguments: map[string]any{"rich": "正文"}}
+	got, err := r.finalSendAction([]llm.ToolCall{call}, "旁白")
+	if err != nil || got.Content != "正文" || got.Silent {
+		t.Fatalf("unexpected action: %#v %v", got, err)
+	}
+	if _, err = r.finalSendAction([]llm.ToolCall{call, call}, ""); err == nil {
+		t.Fatal("accepted duplicate rich send")
+	}
+	r.cfg.MidTurnSend = func(context.Context, MidTurnSendInput) (string, error) {
+		t.Fatal("rich was sent mid-turn")
+		return "", nil
+	}
+	if _, ok := r.executeMidTurnSend(t.Context(), call.Arguments, nil); ok {
+		t.Fatal("accepted mid-turn rich")
+	}
+	call.Arguments["messages"] = []string{"普通"}
+	if _, err = r.finalSendAction([]llm.ToolCall{call}, ""); err == nil {
+		t.Fatal("accepted mixed rich and ordinary messages")
+	}
+	r.cfg.FinalizeFields = nil
+	if got, err = r.finalSendAction([]llm.ToolCall{call}, ""); err != nil || got.Content != "普通" {
+		t.Fatal("undeclared rich replaced ordinary text")
+	}
+}

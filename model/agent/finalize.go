@@ -59,6 +59,9 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 	}
 	action := finalizeAction([]llm.ToolCall{{Name: finalizeToolName, Arguments: args}}, "")
 	fields := r.finalizeFieldValues(action)
+	if fields["rich"] != "" {
+		return "这次没有发出。请在其他工具完成后单独调用 send(rich=...)。", false
+	}
 	files := r.finalizeFileValues(action)
 	text := strings.TrimSpace(action.Content)
 	if r.cfg.PlainTextReplyMode && strings.ContainsAny(text, "<{") {
@@ -243,14 +246,17 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	def := finalizeToolDefinition(imagePending, cfg.FinalizeFields...)
 	if cfg.PlainTextAllowSendTool {
 		def.Strict = false
-		if props, ok := def.Parameters["properties"].(map[string]any); ok {
+		props, _ := def.Parameters["properties"].(map[string]any)
+		if props != nil {
 			delete(props, "silent")
 			delete(props, "silent_reason")
 			delete(props, "task_state")
 			props["messages"] = toolStringArrayParam("调工具时中途发的消息（可多条）；只发表情包或表情回应时省略。")
 		}
 		delete(def.Parameters, "required")
-		if cfg.MidTurnSend != nil {
+		if props["rich"] != nil {
+			def.Description = "发送最终的 Telegram 详细回答（rich），保留完整排版，避免长文拆条。也可发送进度、文件、表情包或表情回应。"
+		} else if cfg.MidTurnSend != nil {
 			def.Description = "可选：只用于调工具时的中途消息、表情包、表情回应或文件。普通的最终回复直接输出纯文本。"
 		} else {
 			def.Description = "可选：只用于表情包、表情回应或文件。普通的最终回复直接输出纯文本。"
@@ -315,6 +321,20 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 		}
 	}
 	return out
+}
+
+// rich 是可选的另一种正文。只接受调用方声明过的字段，正文照常经过查询检查和收尾审核。
+func (r *Runner) finalSendAction(calls []llm.ToolCall, text string) (llmAction, error) {
+	action := finalizeAction(calls, text)
+	body := action.Fields["rich"]
+	if body == "" || !slices.ContainsFunc(r.cfg.FinalizeFields, func(field FinalizeField) bool { return field.Name == "rich" }) {
+		return action, nil
+	}
+	if len(calls) != 1 || len(SendMessages(calls[0])) > 0 {
+		return llmAction{}, errors.New("这次没有发出。请只调用一次 send，rich 与 messages 只填一个。")
+	}
+	action.Content, action.Silent, action.emptySend = body, false, false
+	return action, nil
 }
 
 // finalizeAction 把一步里的 send 调用合成内部的 final 动作：messages 里的每个元素以及

@@ -909,7 +909,7 @@
                   <span class="track" aria-hidden="true"></span>
                   <span class="switch-label">Rich Messages 富消息</span>
                 </label>
-                <span class="hint">默认开启。每条回复自动选：带标题、列表或表格的用 Telegram 原生富消息，普通聊天照常发。客户端显示「不支持」时关掉。</span>
+                <span class="hint">默认开启。模型可以发送 Telegram 原生富消息。表格、公式和含多个标题的消息也会自动使用富消息。普通聊天照常发。客户端显示「不支持」时可关闭。</span>
               </div>
               <template v-if="currentPlatform === 'qq-official'">
                 <div class="field">
