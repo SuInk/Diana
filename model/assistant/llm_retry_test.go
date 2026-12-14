@@ -1103,6 +1103,8 @@ func TestUnifiedLLMFailurePolicy(t *testing.T) {
 		{"context canceled", false, false, 0}, {"content_policy_violation HTTP 403", false, false, 0},
 		{"diana: llm stream failed: local error: tls: bad record MAC", true, true, llmCooldownTransient},
 		{`Post "https://example.test/v1/responses": local error: tls: bad record MAC`, true, true, llmCooldownTransient},
+		{"diana: llm stream failed: stream error: stream ID 15; INTERNAL_ERROR; received from peer", true, true, llmCooldownTransient},
+		{"stream error: stream ID 3; REFUSED_STREAM; received from peer", true, true, llmCooldownTransient},
 	} {
 		t.Run(tc.text, func(t *testing.T) {
 			err := errors.New(tc.text)
