@@ -171,54 +171,50 @@ function updateCriteria(event: Event) {
           </div>
           <AppSelect :id="id + '-' + setting.key" :aria-label="setting.label" :model-value="displayedLevel(setting.key)" :options="setting.options" @update:model-value="setRatingLevel(setting.key, $event)" />
         </section>
-        <section v-if="semantic" class="participation-setting">
+        <section v-if="semantic" class="participation-setting" :aria-labelledby="id + '-merge-label'">
           <div class="setting-copy">
-            <label :for="id + '-merge'">合并判断</label>
+            <label :id="id + '-merge-label'" :for="id + '-merge'">合并判断</label>
             <p v-if="mergeMode === 'single'" class="setting-help">每条消息单独评分，模型调用次数更多。</p>
-            <p v-else class="setting-help">多条群消息一起评分，减少模型调用和 Token 消耗。</p>
-          </div>
-          <AppSelect :id="id + '-merge'" aria-label="合并判断" :model-value="mergeMode" :options="mergeModes" @update:model-value="setMergeMode" />
-        </section>
-        <section v-if="semantic && mergeMode !== 'single'" class="participation-setting">
-          <div class="setting-copy">
-            <label :for="id + (mergeMode === 'count' ? '-limit' : '-wait')">合并阈值</label>
-            <p v-if="mergeMode === 'time'" class="setting-help">从第一条起等 {{ mergeWindow }} 秒，连发不重置计时。每批最多评最近 {{ maxMergeMessages }} 条。</p>
+            <p v-else-if="mergeMode === 'time'" class="setting-help">从第一条起等 {{ mergeWindow }} 秒，连发不重置计时。每批最多评最近 {{ maxMergeMessages }} 条。</p>
             <p v-else-if="messageLimit === 1" class="setting-help">设为 1 条时，每条消息都会立即评分。</p>
             <p v-else-if="mergeMode === 'count'" class="setting-help">每攒够 {{ messageLimit }} 条判断一次，不设超时。</p>
             <p v-else class="setting-help">从第一条起计时，满 {{ mergeWindow }} 秒或 {{ messageLimit }} 条就判断，先到为准。</p>
           </div>
-          <div class="wait-fields">
-            <div v-if="mergeMode !== 'count'" class="threshold-input">
-              <AppNumberInput :id="id + '-wait'" label="时间阈值（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="mergeWindow" @update:model-value="updateMergeWindow" />
-              <span aria-hidden="true">秒</span>
-            </div>
-            <div v-if="mergeMode !== 'time'" class="threshold-input">
-              <AppNumberInput :id="id + '-limit'" label="条数阈值（条）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeMessages" :model-value="messageLimit" @update:model-value="updateMessageLimit" />
-              <span aria-hidden="true">条</span>
-            </div>
-          </div>
-        </section>
-        <section v-if="followup.available" class="participation-setting">
-          <div class="setting-copy">
-            <AppSwitch class="followup-switch" :model-value="followup.enabled" @update:model-value="updateFollowup({ quick_followup_disabled: !$event })">连续追问</AppSwitch>
-            <p class="setting-help">{{ followup.hint }}</p>
-          </div>
-          <div v-if="followup.enabled" class="wait-fields">
-            <div class="followup-field">
-              <label :for="id + '-followup-window'">追问窗口</label>
-              <div class="threshold-input">
-                <AppNumberInput :id="id + '-followup-window'" label="追问窗口（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxQuickFollowupWindowSeconds" :model-value="followup.windowSeconds" @update:model-value="updateFollowup({ quick_followup_window_seconds: $event })" />
+          <div class="merge-fields" :class="{ 'with-thresholds': mergeMode !== 'single' }">
+            <AppSelect :id="id + '-merge'" aria-label="合并判断" :model-value="mergeMode" :options="mergeModes" @update:model-value="setMergeMode" />
+            <div v-if="mergeMode !== 'single'" class="wait-fields">
+              <div v-if="mergeMode !== 'count'" class="threshold-input">
+                <AppNumberInput :id="id + '-wait'" label="时间阈值（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="mergeWindow" @update:model-value="updateMergeWindow" />
                 <span aria-hidden="true">秒</span>
               </div>
-            </div>
-            <div class="followup-field">
-              <label :for="id + '-followup-wait'">最多等待</label>
-              <div class="threshold-input">
-                <AppNumberInput :id="id + '-followup-wait'" label="追问最多等待（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="followup.waitSeconds" @update:model-value="updateFollowup({ quick_followup_wait_seconds: $event })" />
-                <span aria-hidden="true">秒</span>
+              <div v-if="mergeMode !== 'time'" class="threshold-input">
+                <AppNumberInput :id="id + '-limit'" label="条数阈值（条）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeMessages" :model-value="messageLimit" @update:model-value="updateMessageLimit" />
+                <span aria-hidden="true">条</span>
               </div>
             </div>
           </div>
+          <template v-if="followup.available">
+            <div class="setting-copy">
+              <AppSwitch class="followup-switch" :model-value="followup.enabled" @update:model-value="updateFollowup({ quick_followup_disabled: !$event })">连续追问</AppSwitch>
+              <p class="setting-help">{{ followup.hint }}</p>
+            </div>
+            <div v-if="followup.enabled" class="wait-fields">
+              <div class="followup-field">
+                <label :for="id + '-followup-window'">追问窗口</label>
+                <div class="threshold-input">
+                  <AppNumberInput :id="id + '-followup-window'" label="追问窗口（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxQuickFollowupWindowSeconds" :model-value="followup.windowSeconds" @update:model-value="updateFollowup({ quick_followup_window_seconds: $event })" />
+                  <span aria-hidden="true">秒</span>
+                </div>
+              </div>
+              <div class="followup-field">
+                <label :for="id + '-followup-wait'">最多等待</label>
+                <div class="threshold-input">
+                  <AppNumberInput :id="id + '-followup-wait'" label="追问最多等待（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="followup.waitSeconds" @update:model-value="updateFollowup({ quick_followup_wait_seconds: $event })" />
+                  <span aria-hidden="true">秒</span>
+                </div>
+              </div>
+            </div>
+          </template>
         </section>
         <section v-if="semantic && (!criteriaOptional || criteria?.trim())" class="participation-setting criteria-setting">
           <div class="setting-copy">
@@ -270,7 +266,9 @@ function updateCriteria(event: Event) {
 .followup-field { display: grid; min-width: 0; gap: 6px; }
 .followup-field > label { margin: 0; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
 .cooldown-setting { margin-top: 8px; }
-.wait-fields { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.merge-fields { display: grid; gap: 8px; min-width: 0; }
+.merge-fields > .app-select { width: 100%; min-width: 0; }
+.wait-fields { display: grid; min-width: 0; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .threshold-input { position: relative; min-width: 0; }
 .threshold-input .wait-input { width: 100%; }
 .threshold-input :deep(input) { text-align: left; padding: 0 36px 0 12px; }
@@ -286,6 +284,10 @@ function updateCriteria(event: Event) {
 .participation-explanation summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .explanation-body { max-width: 900px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .explanation-body p { margin: 10px 0 0; }
+/* 单列布局有足够空间时，合并方式与阈值排在同一行。 */
+@container (380px <= width <= 520px) {
+  .merge-fields.with-thresholds { grid-template-columns: 2fr 3fr; gap: 12px; }
+}
 @container (max-width: 520px) {
   .participation-setting, .configuration-source { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .participation-setting > .app-select, .configuration-source > .app-select { width: 100%; }
