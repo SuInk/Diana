@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"reflect"
+	"regexp"
 	"strings"
 
 	"github.com/SuInk/diana/model/agent"
@@ -94,6 +95,24 @@ func compressionCandidateIssue(original, candidate string, limit int, markdownPl
 	return ""
 }
 
+// 只识别正文末尾连在一起的模式声明和第一人称作答指令。单独讨论
+// thinking 参数或思维链不命中。不能要求前面有换行，模型可能直接续在正文后。
+var leakedThinkingTail = regexp.MustCompile(`在\s*thinking\s*=\s*(?i:false)\s*下[，,]\s*助手不应在输出前加上思维链[。.]\s*我需要基于当前讨论继续[，,]\s*直接给出最终回复[。.]?\s*$`)
+
+func stripThinkingTail(body, request string) string {
+	loc := leakedThinkingTail.FindStringIndex(body)
+	if loc == nil || strings.Contains(request, "思维链") || strings.Contains(strings.ToLower(request), "thinking") {
+		return body
+	}
+	prefix := body[:loc[0]]
+	line := strings.TrimSpace(prefix[strings.LastIndexByte(prefix, '\n')+1:])
+	if strings.HasPrefix(line, ">") || strings.HasSuffix(line, "：") || strings.HasSuffix(line, ":") ||
+		strings.Count(prefix, "```")%2 != 0 || strings.Count(prefix, "~~~")%2 != 0 {
+		return body
+	}
+	return strings.TrimRight(prefix, " \r\n\t")
+}
+
 // No hard truncation: plan natural boundaries first, then compress only parts
 // that still exceed their per-message budget. The two-call budget is per reply.
 func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, reply string, events ...MessageEvent) (string, error) {
@@ -133,6 +152,12 @@ func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, repl
 		event = events[0]
 	}
 	event.Platform = firstNonEmpty(event.Platform, cfg.Platform)
+	if clean := stripThinkingTail(body, event.RawMessage); clean != body {
+		if strings.TrimSpace(clean) == "" {
+			return "", newModelSilentFinishError("回复只有模型自我指令，本轮不发送")
+		}
+		body = clean
+	}
 	if len(cfg.ReplyFilterRules) > 0 {
 		filtered := applyReplyFilters(cfg.ReplyFilterRules, body)
 		if filtered == "" && strings.TrimSpace(body) != "" {
