@@ -893,3 +893,14 @@ func TestTranscriptLateMediaPreviewAndQuote(t *testing.T) {
 		t.Fatal("引用视频时缺失帧描述")
 	}
 }
+
+func TestTranscriptChoiceKeepsQuestionWithSpeaker(t *testing.T) {
+	const question = "甲（10001）: 早上跑步还是傍晚散步还是周末爬山？"
+	for _, answer := range []string{"2", "Ｂ", "B", "第二个", "２", "23", "普通回答"} {
+		line := "乙（10002）: <quote id='m1'/>" + answer + "\n<quoted_message>\n" + question + "\n</quoted_message>"
+		got := transcriptCollapseQuote(line, map[string]bool{"m1": true})
+		if strings.Contains(got, question) != (answer != "23" && answer != "普通回答") || !strings.Contains(got, "乙（10002）: <quote id='m1'/>"+answer) {
+			t.Errorf("answer=%s got=%s", answer, got)
+		}
+	}
+}
