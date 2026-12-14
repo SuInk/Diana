@@ -24,7 +24,36 @@ const (
 	relevanceOnlyActiveWindow = 30 * time.Minute
 	// relevanceOnlyFollowupMessages 是机器人说话后，不论隔多久都照常评分的群消息条数。
 	relevanceOnlyFollowupMessages = 3
+	defaultQuickFollowupWindow    = 45 * time.Second
+	defaultQuickFollowupWait      = 3 * time.Second
+	// 按可配置上限记录插话，避免群自定义长窗口内的插话被漏掉。
+	maxQuickFollowupWindowSeconds = 300
+	maxQuickFollowupWindow        = maxQuickFollowupWindowSeconds * time.Second
 )
+
+func (p ParticipationPreferences) quickFollowupTimings() (window, wait time.Duration) {
+	if p.QuickFollowupDisabled {
+		return 0, 0
+	}
+	window, wait = defaultQuickFollowupWindow, defaultQuickFollowupWait
+	if p.QuickFollowupWindowSeconds > 0 {
+		window = time.Duration(p.QuickFollowupWindowSeconds) * time.Second
+	}
+	if p.QuickFollowupWaitSeconds > 0 {
+		wait = time.Duration(p.QuickFollowupWaitSeconds) * time.Second
+	}
+	return window, wait
+}
+
+type groupReplyTimes struct {
+	last     time.Time
+	bySender map[string]groupFollowup
+}
+
+type groupFollowup struct {
+	repliedAt     time.Time
+	interruptedAt time.Time
+}
 
 // relevanceOnlyDormant 报告这条消息该不该因为「闲聊关着、机器人又很久没说话」
 // 跳过接话评分。
@@ -40,9 +69,9 @@ func (r *Runtime) relevanceOnlyDormant(event MessageEvent, cfg BotConfig, now ti
 	// 那句挤出最近历史。内存里没有（刚重启）或已经过期时再从历史里找，提醒这类不走
 	// 回复流程的发言也在里面。
 	r.mu.RLock()
-	last, ok := r.groupLastReplyAt[chatInCooldownKey(event)]
+	last := r.groupReplies[chatInCooldownKey(event)].last
 	r.mu.RUnlock()
-	if ok && now.Sub(last) <= relevanceOnlyActiveWindow {
+	if !last.IsZero() && now.Sub(last) <= relevanceOnlyActiveWindow {
 		return false
 	}
 	last, since, ok := r.lastBotReplyInHistory(event, cfg)
@@ -76,15 +105,77 @@ func (r *Runtime) lastBotReplyInHistory(event MessageEvent, cfg BotConfig) (time
 	return time.Time{}, since, false
 }
 
-// markGroupReplied 在群回复真正发出去后记下时间，供 relevanceOnlyDormant 使用。
+// markGroupReplied 只记录真正发出去的群回复。同群可能同时回复多人，按人保留追问窗口内的回复时间。
 func (r *Runtime) markGroupReplied(event MessageEvent) {
 	if event.Kind != EventKindGroup {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.groupLastReplyAt == nil {
-		r.groupLastReplyAt = map[string]time.Time{}
+	if r.groupReplies == nil {
+		r.groupReplies = make(map[string]groupReplyTimes)
 	}
-	r.groupLastReplyAt[chatInCooldownKey(event)] = time.Now()
+	key := chatInCooldownKey(event)
+	replies := r.groupReplies[key]
+	replies.last = time.Now()
+	for sender, followup := range replies.bySender {
+		if replies.last.Sub(followup.repliedAt) > maxQuickFollowupWindow {
+			delete(replies.bySender, sender)
+		}
+	}
+	if sender := strings.TrimSpace(event.UserID); sender != "" {
+		if replies.bySender == nil {
+			replies.bySender = make(map[string]groupFollowup)
+		}
+		replies.bySender[sender] = groupFollowup{repliedAt: replies.last}
+	}
+	r.groupReplies[key] = replies
+}
+
+// 在入队前记录其他真人首次插话的时间。不能等评分时再看最后发言人：
+// 图片处理等步骤会让先到的消息后进入评分，原发言人再次开口也不能抹掉中间的插话。
+func (r *Runtime) noteGroupInterruption(event MessageEvent) {
+	sender := strings.TrimSpace(event.UserID)
+	if event.Kind != EventKindGroup || sender == "" || event.BackfillHistoryOnly || event.Outbound || event.selfSent {
+		return
+	}
+	now := time.Now()
+	key := chatInCooldownKey(event)
+	r.mu.RLock()
+	last := r.groupReplies[key].last
+	r.mu.RUnlock()
+	if last.IsZero() || now.Sub(last) > maxQuickFollowupWindow || r.isSelfMessage(event) || r.senderKnownAsBot(event) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	bySender := r.groupReplies[key].bySender
+	for user, followup := range bySender {
+		if user == sender || now.Before(followup.repliedAt) || (event.Time > 0 && event.Time < followup.repliedAt.Unix()) {
+			continue
+		}
+		if followup.interruptedAt.IsZero() || now.Before(followup.interruptedAt) {
+			followup.interruptedAt = now
+			bySender[user] = followup
+		}
+	}
+}
+
+func (r *Runtime) recentGroupFollowup(event MessageEvent, botID string, now time.Time, window time.Duration) bool {
+	if event.Quoted != nil || eventHasSegmentType(event, "reply") || mentionsSomeoneElseFor(event, botID) {
+		return false
+	}
+	r.mu.RLock()
+	followup, ok := r.groupReplies[chatInCooldownKey(event)].bySender[strings.TrimSpace(event.UserID)]
+	r.mu.RUnlock()
+	arrived := now
+	if probe := event.backlogProbe; probe != nil && !probe.EnqueuedAt.IsZero() {
+		arrived = probe.EnqueuedAt
+	}
+	if !ok || (!followup.interruptedAt.IsZero() && !arrived.Before(followup.interruptedAt)) {
+		return false
+	}
+	// 平台时间精确到秒。排队到回复后才处理的旧消息不算追问。
+	at := followup.repliedAt
+	return (event.Time <= 0 || event.Time >= at.Unix()) && !arrived.Before(at) && arrived.Sub(at) <= window
 }

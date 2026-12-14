@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
+import { CornerDownRight } from "@lucide/vue";
 import AppNumberInput from "./AppNumberInput.vue";
 import AppSelect from "./AppSelect.vue";
+import AppSwitch from "./AppSwitch.vue";
 import { shownFallbackText, storedFallbackText, usingFallbackText } from "../lib/fallback-text";
-import { changeMergeMode, mergeModes, participationMergeMode, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeWindowSeconds, maxMergeMessages, participationLevelLabel, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
+import { changeMergeMode, mergeModes, participationMergeMode, quickFollowupSettings, maxQuickFollowupWindowSeconds, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeWindowSeconds, maxMergeMessages, participationLevelLabel, participationLevelNote, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
 
 // criteriaOptional：机器人页已经能直接改内置判据，补充判据只在留有旧值时露出来，
 // 让人看得见、清得掉——藏起来的旧值照样拼进评分提示词。
@@ -36,14 +38,14 @@ const settings = [
   {
     key: "chat_level" as const,
     label: "主动闲聊",
-    description: "没人叫你时，多愿意插话。",
+    description: "档位越高，机器人越容易加入闲聊。直接找它说话时，闲聊档位不影响回复。",
     options: levelOptions([
       { value: "off", label: "从不闲聊", hint: "不主动插话，只回 @、引用、点名，以及紧接着问它的话。" },
       { value: "minimal", label: "很少插话", hint: "非常适合参与时才开口。" },
       { value: "low", label: "偶尔接话", hint: "比较适合参与时才接一句。" },
       { value: "medium", label: "适度参与", hint: "有合适的话就自然加入。" },
       { value: "high", label: "积极参与", hint: "更容易参与分享和闲聊。" },
-      { value: "always", label: "完全不限制", hint: "不设闲聊评分门槛和频率控制，不是每条必回。" },
+      { value: "always", label: "完全不限制", hint: "不限制主动闲聊，机器人仍可选择保持沉默。" },
     ]),
   },
 ];
@@ -69,6 +71,11 @@ function updateCooldown(event: Event) {
 const mergeWindow = computed(() => value.value.merge_window_seconds || defaultMergeWindowSeconds);
 const messageLimit = computed(() => value.value.merge_max_messages || defaultMergeMessages);
 const mergeMode = computed(() => participationMergeMode(value.value));
+const followup = computed(() => quickFollowupSettings(value.value));
+const inheritedFollowup = computed(() => inherited.value && props.inheritedValue && followup.value.available);
+function updateFollowup(patch: Partial<ParticipationPreferences>) {
+  emit("update:modelValue", { ...value.value, ...patch });
+}
 function setMergeMode(mode: string) {
   const selected = mergeModes.find(item => item.value === mode);
   if (selected && selected.value !== mergeMode.value) {
@@ -116,10 +123,16 @@ function updateCriteria(event: Event) {
     <div v-if="inheritable" class="configuration-source">
       <div class="setting-copy">
         <label :for="id + '-source'">配置来源</label>
-        <p v-if="inherited" class="setting-help">使用所属机器人的接话设置。</p>
+        <p v-if="inheritedFollowup && mergeMode === 'time'" class="setting-help">跟随机器人，仅按时间合并，从第一条起等 {{ mergeWindow }} 秒。</p>
+        <p v-else-if="inheritedFollowup" class="setting-help">跟随机器人，满 {{ mergeWindow }} 秒或 {{ messageLimit }} 条就判断，先到为准。</p>
+        <p v-else-if="inherited" class="setting-help">使用所属机器人的接话设置。</p>
       </div>
       <AppSelect :id="id + '-source'" aria-label="配置来源" :model-value="inherited ? 'inherit' : 'custom'" :options="[{value:'inherit',label:'跟随机器人'},{value:'custom',label:'本群设置'}]" @update:model-value="selectSource" />
     </div>
+    <p v-if="inheritedFollowup" class="followup-hint">
+      <CornerDownRight :size="15" aria-hidden="true" />
+      <span><strong>连续追问加速{{ followup.enabled ? "" : "已关闭" }}</strong>{{ followup.hint }}</span>
+    </p>
     <template v-if="!inherited">
       <div class="participation-fields">
         <section class="participation-setting">
@@ -158,31 +171,50 @@ function updateCriteria(event: Event) {
           </div>
           <AppSelect :id="id + '-' + setting.key" :aria-label="setting.label" :model-value="displayedLevel(setting.key)" :options="setting.options" @update:model-value="setRatingLevel(setting.key, $event)" />
         </section>
-        <section v-if="semantic" class="participation-setting">
+        <section v-if="semantic" class="participation-setting" :aria-labelledby="id + '-merge-label'">
           <div class="setting-copy">
-            <label :for="id + '-merge'">合并判断</label>
+            <label :id="id + '-merge-label'" :for="id + '-merge'">合并判断</label>
             <p v-if="mergeMode === 'single'" class="setting-help">每条消息单独评分，模型调用次数更多。</p>
-            <p v-else class="setting-help">多条群消息一起评分，减少模型调用和 Token 消耗。</p>
-          </div>
-          <AppSelect :id="id + '-merge'" aria-label="合并判断" :model-value="mergeMode" :options="mergeModes" @update:model-value="setMergeMode" />
-        </section>
-        <section v-if="semantic && mergeMode !== 'single'" class="participation-setting">
-          <div class="setting-copy">
-            <label :for="id + (mergeMode === 'either' ? '-wait' : '-limit')">合并阈值</label>
-            <p v-if="messageLimit === 1" class="setting-help">设为 1 条时，每条消息都会立即评分。</p>
+            <p v-else-if="mergeMode === 'time'" class="setting-help">从第一条起等 {{ mergeWindow }} 秒，连发不重置计时。每批最多评最近 {{ maxMergeMessages }} 条。</p>
+            <p v-else-if="messageLimit === 1" class="setting-help">设为 1 条时，每条消息都会立即评分。</p>
             <p v-else-if="mergeMode === 'count'" class="setting-help">每攒够 {{ messageLimit }} 条判断一次，不设超时。</p>
             <p v-else class="setting-help">从第一条起计时，满 {{ mergeWindow }} 秒或 {{ messageLimit }} 条就判断，先到为准。</p>
           </div>
-          <div class="wait-fields">
-            <div v-if="mergeMode === 'either'" class="threshold-input">
-              <AppNumberInput :id="id + '-wait'" label="时间阈值（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="mergeWindow" @update:model-value="updateMergeWindow" />
-              <span aria-hidden="true">秒</span>
-            </div>
-            <div class="threshold-input">
-              <AppNumberInput :id="id + '-limit'" label="条数阈值（条）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeMessages" :model-value="messageLimit" @update:model-value="updateMessageLimit" />
-              <span aria-hidden="true">条</span>
+          <div class="merge-fields">
+            <AppSelect :id="id + '-merge'" aria-label="合并判断" :model-value="mergeMode" :options="mergeModes" @update:model-value="setMergeMode" />
+            <div v-if="mergeMode !== 'single'" class="wait-fields">
+              <div v-if="mergeMode !== 'count'" class="threshold-input">
+                <AppNumberInput :id="id + '-wait'" label="时间阈值（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="mergeWindow" @update:model-value="updateMergeWindow" />
+                <span aria-hidden="true">秒</span>
+              </div>
+              <div v-if="mergeMode !== 'time'" class="threshold-input">
+                <AppNumberInput :id="id + '-limit'" label="条数阈值（条）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeMessages" :model-value="messageLimit" @update:model-value="updateMessageLimit" />
+                <span aria-hidden="true">条</span>
+              </div>
             </div>
           </div>
+          <template v-if="followup.available">
+            <div class="setting-copy">
+              <AppSwitch class="followup-switch" :model-value="followup.enabled" @update:model-value="updateFollowup({ quick_followup_disabled: !$event })">连续追问加速</AppSwitch>
+              <p class="setting-help">{{ followup.hint }}</p>
+            </div>
+            <div v-if="followup.enabled" class="wait-fields">
+              <div class="followup-field">
+                <label :for="id + '-followup-window'">追问窗口</label>
+                <div class="threshold-input">
+                  <AppNumberInput :id="id + '-followup-window'" label="追问窗口（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxQuickFollowupWindowSeconds" :model-value="followup.windowSeconds" @update:model-value="updateFollowup({ quick_followup_window_seconds: $event })" />
+                  <span aria-hidden="true">秒</span>
+                </div>
+              </div>
+              <div class="followup-field">
+                <label :for="id + '-followup-wait'">最多等待</label>
+                <div class="threshold-input">
+                  <AppNumberInput :id="id + '-followup-wait'" label="追问最多等待（秒）" class="wait-input" :show-controls="false" :min="1" :max="maxMergeWindowSeconds" :model-value="followup.waitSeconds" @update:model-value="updateFollowup({ quick_followup_wait_seconds: $event })" />
+                  <span aria-hidden="true">秒</span>
+                </div>
+              </div>
+            </div>
+          </template>
         </section>
         <section v-if="semantic && (!criteriaOptional || criteria?.trim())" class="participation-setting criteria-setting">
           <div class="setting-copy">
@@ -194,20 +226,16 @@ function updateCriteria(event: Event) {
           <textarea :id="id + '-criteria'" class="textarea" rows="3" :maxlength="proactiveCriteriaMaxLength" :value="criteriaText" placeholder="例：群里叫「鸽子」是催更，不是骂人。不要接和考试答案有关的话题。" @input="updateCriteria"></textarea>
         </section>
       </div>
-      <p v-if="semantic" class="hint participation-gate-hint">
-        闲聊档位括号里是后端的评分门槛：档位越积极，要求的分数越低（“很少插话”最严 ≥0.90，“积极参与”最松 ≥0.18，放宽给主对话自己决定是否静默）。
-        明确在跟它说话的消息总会回应，不看闲聊档位。
-      </p>
       <details v-if="semantic" class="participation-explanation">
         <summary>了解判断逻辑</summary>
         <div class="explanation-body">
-          <p>模型认定明确在跟你说话，或满足“主动闲聊”，就进入回复流程。只想回 @ 和提及、不要模型判断时，把触发模式切到“仅 @ 和提及”。</p>
-          <p v-if="!value.merge_disabled">只发 @ 或只叫名字时，等同一个人补充 3 秒。带内容的点名、引用回复和私聊不用等。</p>
-          <p>机器人刚插过话时，评分会看到这一点，自己压低闲聊分；不另设固定的冷却时间。</p>
-          <p>问某个群友本人才知道的事（去不去、做没做）不算在问你。附和、接梗算正常闲聊；原样复读、给没依据的说法编理由，闲聊分会很低。</p>
-          <p>需要搜索或调用工具不代表无法回答。停止请求和重复循环仍保持沉默；已经进入直接回复流程的请求不受这里的路由条件影响。</p>
-          <p>补充判据只拼在内置评分提示词的尾部，用来读懂本群的称呼、黑话和禁区。它不改评分口径，也不改档位和冷却，改不了的输出格式要求仍然收在最后一句。群里填了就只用群里这份，不和机器人那份叠加。</p>
-          <p>是否在跟你说话只判断是或否：模型认定明确在跟你说话（叫你的名字、接着你的话说），就回应，不打分。只有主动闲聊按分数和档位判断，档位越积极，评分门槛越低。</p>
+          <p><strong>直接对话</strong>　有人 @ 机器人、引用它的回复或叫它的名字时，会直接触发回复。没有点名的追问，机器人会结合上下文判断。只想让它回应明确的点名和引用，可以选择「仅 @ 和提及」。</p>
+          <p><strong>主动闲聊</strong>　群友互相聊天时，机器人会判断此时插话是否合适。档位旁的数字是主动接话所需的最低分，例如「很少插话」{{ participationLevelNote("minimal", true) }}，「积极参与」{{ participationLevelNote("high", true) }}。分数达标后，机器人仍可选择保持沉默。</p>
+          <p>机器人刚发过言时，通常会少插话。语义判断没有固定的闲聊冷却时间。群友问彼此的安排、重复发相同的内容时，机器人也会尽量少打扰。</p>
+          <p v-if="followup.available && followup.enabled"><strong>连续追问加速</strong>　「追问窗口」从机器人回复时算起，「最多等待」从收到追问时算起，不含排队和生成回复的时间。中间有群友插话，或追问时 @、引用了别人，就按普通消息处理。已识别的机器人发言不算插话。</p>
+          <p v-if="!value.merge_disabled"><strong>单独点名</strong>　只发 @ 或只叫名字时，机器人最多等 3 秒，让对方补充问题。点名时带上问题、引用机器人回复或发私聊，都不用等这 3 秒。</p>
+          <p><strong>搜索和工具</strong>　需要搜索或调用工具的问题也可以接话。对方要求停止，或对话陷入重复时，机器人会保持沉默。</p>
+          <p><strong>补充判据</strong>　帮助机器人理解群里的称呼、黑话和约定，不改变闲聊档位、评分规则或冷却时间。本群填写后只用本群的内容，留空则跟随机器人。</p>
         </div>
       </details>
     </template>
@@ -226,8 +254,16 @@ function updateCriteria(event: Event) {
 .setting-copy > label { display: block; margin: 0; color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.5; }
 .participation-setting > .app-select, .configuration-source > .app-select { width: 260px; max-width: 100%; min-width: 0; }
 .setting-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.followup-hint { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 13px; line-height: 1.65; color: var(--text-secondary); }
+.followup-hint svg { flex: none; margin-top: 3px; color: var(--accent-strong); }
+.followup-hint strong { margin-right: 8px; font-weight: 600; color: var(--text); white-space: nowrap; }
+.followup-switch { justify-self: start; font-size: 14px; font-weight: 600; }
+.followup-field { display: grid; min-width: 0; gap: 6px; }
+.followup-field > label { margin: 0; font-size: 12px; font-weight: 500; color: var(--text-secondary); }
 .cooldown-setting { margin-top: 8px; }
-.wait-fields { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
+.merge-fields { display: grid; gap: 8px; min-width: 0; }
+.merge-fields > .app-select { width: 100%; min-width: 0; }
+.wait-fields { display: grid; min-width: 0; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .threshold-input { position: relative; min-width: 0; }
 .threshold-input .wait-input { width: 100%; }
 .threshold-input :deep(input) { text-align: left; padding: 0 36px 0 12px; }
@@ -235,14 +271,13 @@ function updateCriteria(event: Event) {
 /* 判据是整段文字，挤在 260px 那一列里只剩十来个字的可视宽度。 */
 .criteria-setting { grid-template-columns: minmax(0, 1fr); }
 .criteria-setting > .textarea { width: 100%; min-width: 0; resize: vertical; }
-/* .hint 只在 .field 里有样式，这行提示不在表单项内，颜色字号得自己写齐。 */
-.participation-gate-hint { margin: 0; max-width: 900px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .participation-explanation { border-top: 1px solid var(--border); padding-top: 12px; min-width: 0; }
 .participation-explanation summary { width: fit-content; cursor: pointer; color: var(--muted); font-size: 13px; line-height: 1.6; }
 .participation-explanation summary:hover { color: var(--text); }
 .participation-explanation summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .explanation-body { max-width: 900px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .explanation-body p { margin: 10px 0 0; }
+.explanation-body strong { color: var(--text-secondary); font-weight: 600; }
 @container (max-width: 520px) {
   .participation-setting, .configuration-source { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .participation-setting > .app-select, .configuration-source > .app-select { width: 100%; }

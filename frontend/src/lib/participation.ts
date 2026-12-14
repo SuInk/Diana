@@ -10,8 +10,12 @@ export interface ParticipationPreferences {
   cooldown_seconds?: number;
   merge_disabled?: boolean;
   merge_count_only?: boolean;
+  merge_time_only?: boolean;
   merge_window_seconds?: number;
   merge_max_messages?: number;
+  quick_followup_disabled?: boolean;
+  quick_followup_window_seconds?: number;
+  quick_followup_wait_seconds?: number;
   relevance_threshold?: number;
   substance_threshold?: number;
 }
@@ -28,26 +32,55 @@ export function displayedTriggerMode(mode: ParticipationPreferences["trigger_mod
 }
 
 export const mergeModes = [
-  { value: "single", label: "逐条判断" },
+  { value: "either", label: "时间或条数（默认）" },
+  { value: "time", label: "仅按时间" },
   { value: "count", label: "仅按条数" },
-  { value: "either", label: "时间或条数" },
-] satisfies Array<{ value: "single" | "count" | "either"; label: string }>;
+  { value: "single", label: "逐条判断" },
+] satisfies Array<{ value: "single" | "time" | "count" | "either"; label: string }>;
 
 export function participationMergeMode(p: ParticipationPreferences) {
-  return p.merge_disabled ? "single" : p.merge_count_only ? "count" : "either";
+  if (p.merge_disabled) return "single";
+  if (p.merge_count_only) return "count";
+  return p.merge_time_only ? "time" : "either";
 }
 
 export function changeMergeMode(p: ParticipationPreferences, mode: typeof mergeModes[number]["value"]): ParticipationPreferences {
-  return { ...p, merge_disabled: mode === "single", merge_count_only: mode === "count" };
+  return { ...p, merge_disabled: mode === "single", merge_count_only: mode === "count", merge_time_only: mode === "time" };
 }
 
 export const defaultParticipationCooldownSeconds = 30;
 export const defaultRuleTriggerChance = 30;
 // 对应 proactive_route_debounce.go 的 defaultProactiveRouteDebounce 和 maxProactiveRouteMergeWindowSeconds。
-export const defaultMergeWindowSeconds = 5;
-export const defaultMergeMessages = 10;
+export const defaultMergeWindowSeconds = 15;
+export const defaultMergeMessages = 6;
 export const maxMergeWindowSeconds = 120;
 export const maxMergeMessages = 20;
+
+export const maxQuickFollowupWindowSeconds = 300;
+
+// 与后端 quickFollowupTimings 一致。等待值过长时仍可在原处调短。
+export function quickFollowupSettings(p: ParticipationPreferences) {
+  const mode = participationMergeMode(p);
+  const available = displayedTriggerMode(p.trigger_mode) === "semantic" && (mode === "time" || mode === "either");
+  const enabled = !p.quick_followup_disabled;
+  const windowSeconds = p.quick_followup_window_seconds || 45;
+  const waitSeconds = p.quick_followup_wait_seconds || 3;
+  const mergeSeconds = p.merge_window_seconds || defaultMergeWindowSeconds;
+  const limit = p.merge_max_messages || defaultMergeMessages;
+  let hint = `机器人回复后 ${windowSeconds} 秒内，同一人继续发言且中间无人插话，最多等 ${waitSeconds} 秒就判断是否接话。`;
+  if (mode === "either" && limit === 1) {
+    hint = "每条消息都会立即判断，追问也不用等。";
+  } else if (!enabled) {
+    hint = mode === "time"
+      ? `追问和普通消息一起处理，从第一条消息起等 ${mergeSeconds} 秒。`
+      : `追问和普通消息一起处理，满 ${mergeSeconds} 秒或 ${limit} 条就判断是否接话。`;
+  } else if (waitSeconds >= mergeSeconds) {
+    hint = mergeSeconds === 1
+      ? "普通消息最多只等 1 秒，追问也一样。"
+      : `「最多等待」需短于 ${mergeSeconds} 秒，才能提前判断追问。`;
+  }
+  return { available, enabled, windowSeconds, waitSeconds, hint };
+}
 export const defaultParticipationScoreThreshold = 60;
 
 // proactiveCriteriaMaxLength 镜像 model/assistant/router_criteria.go 的

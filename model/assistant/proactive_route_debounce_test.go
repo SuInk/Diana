@@ -5,10 +5,12 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/SuInk/diana/model/llm"
@@ -263,6 +265,350 @@ func TestProactiveRouteParkMergesBurstIntoOneRoute(t *testing.T) {
 	}
 }
 
+func TestQuickFollowupPreservesOrdinaryWindow(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := BotConfig{BotAccount: "42", Participation: &ParticipationPreferences{ChatLevel: "low", MergeWindowSeconds: 20, MergeMaxMessages: 6}}
+		r, provider, store := parkTestRuntime(t, cfg, quietRoute, quietRoute)
+		park := func(id, user, text string) {
+			ev := enqueueParkTestEvent(t, store, debounceTestEvent(id, user, text, time.Now()))
+			r.noteGroupInterruption(ev)
+			if _, _, handled, result := r.prepareMessageEvent(context.Background(), ev); handled || result != "merged_into_backlog_turn" {
+				t.Fatalf("unexpected route for %s: %s", id, result)
+			}
+		}
+		park("other", "two", "今晚去哪里吃饭")
+		time.Sleep(time.Second)
+		r.markGroupReplied(debounceTestEvent("root", "one", "哪款合适", time.Now()))
+		time.Sleep(9 * time.Second)
+		park("correction", "one", "我问的是相机")
+		time.Sleep(2 * time.Second)
+		park("extra", "one", "只看微单")
+		if len(provider.requestsSnapshot()) != 0 {
+			t.Fatal("未留足补充时间")
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if got := len(provider.requestsSnapshot()); got != 1 {
+			t.Fatalf("追问 3 秒后应评分一次，实际 %d", got)
+		}
+		if input := routerInput(provider, 0); !strings.Contains(input, "我问的是相机") || !strings.Contains(input, "只看微单") {
+			t.Fatalf("同一人的补充没一起评：%s", input)
+		}
+		if record := latestEventRecord(r, "other"); record.Decision != "pending" {
+			t.Fatalf("其他群友不应提前评分：%+v", record)
+		}
+		time.Sleep(7 * time.Second)
+		synctest.Wait()
+		if got := len(provider.requestsSnapshot()); got != 2 || !strings.Contains(routerInput(provider, 1), "今晚去哪里吃饭") {
+			t.Fatalf("普通消息应在原来的 20 秒时评分，实际调用 %d 次", got)
+		}
+	})
+}
+
+func TestQuickFollowupInterruptedByGroupMember(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := BotConfig{BotAccount: "42", Participation: &ParticipationPreferences{ChatLevel: "low", MergeWindowSeconds: 20}}
+		r, provider, store := parkTestRuntime(t, cfg, quietRoute)
+		event := func(id, user, text string) MessageEvent {
+			return r.bindInboundEventIdentity(debounceTestEvent(id, user, text, time.Now()))
+		}
+		r.markGroupReplied(event("root", "one", "哪款合适"))
+		time.Sleep(time.Second)
+		if err := r.HandleEvent(context.Background(), event("other", "two", "今晚去哪里吃饭")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		ev := enqueueParkTestEvent(t, store, event("follow", "one", "我问的是镜头"))
+		r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: ev.RawMessage}})
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 0 {
+			t.Fatal("别人插话后不应提前评分")
+		}
+		time.Sleep(17 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 1 {
+			t.Fatal("被打断的追问仍应按普通窗口评分")
+		}
+		r.markGroupReplied(ev)
+		if !r.recentGroupFollowup(event("next", "one", "那另一个呢"), "42", time.Now(), defaultQuickFollowupWindow) {
+			t.Fatal("新回复应重新开启追问窗口")
+		}
+	})
+}
+
+func TestQuickFollowupInterruptionScopeAndOrdering(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, store := parkTestRuntime(t, BotConfig{BotAccount: "42", MarkedBotIDs: []string{"marked"}})
+		r.markGroupReplied(debounceTestEvent("root", "one", "问题", time.Now()))
+		time.Sleep(time.Second)
+		other := debounceTestEvent("other", "two", "群聊", time.Now())
+		for name, change := range map[string]func(*MessageEvent){
+			"same":     func(e *MessageEvent) { e.UserID = "one" },
+			"group":    func(e *MessageEvent) { e.GroupID = "another" },
+			"profile":  func(e *MessageEvent) { e.ProfileID = "another" },
+			"bot":      func(e *MessageEvent) { e.SenderIsBot = true },
+			"marked":   func(e *MessageEvent) { e.UserID = "marked" },
+			"self":     func(e *MessageEvent) { e.UserID = "42" },
+			"old":      func(e *MessageEvent) { e.Time -= 10 },
+			"backfill": func(e *MessageEvent) { e.BackfillHistoryOnly = true },
+		} {
+			ev := other
+			change(&ev)
+			r.noteGroupInterruption(ev)
+			if !r.recentGroupFollowup(debounceTestEvent("check", "one", "追问", time.Now()), "42", time.Now(), defaultQuickFollowupWindow) {
+				t.Fatalf("%s 不应打断同一人的追问", name)
+			}
+		}
+		early := enqueueParkTestEvent(t, store, debounceTestEvent("early", "one", "先到的追问", time.Now()))
+		time.Sleep(200 * time.Millisecond)
+		r.noteGroupInterruption(other)
+		time.Sleep(200 * time.Millisecond)
+		late := enqueueParkTestEvent(t, store, debounceTestEvent("late", "one", "后到的追问", time.Now()))
+		r.noteGroupInterruption(late)
+		if !r.recentGroupFollowup(early, "42", time.Now(), defaultQuickFollowupWindow) || r.recentGroupFollowup(late, "42", time.Now(), defaultQuickFollowupWindow) {
+			t.Fatal("同一秒到达的消息应按入队时间判断，不能看处理先后")
+		}
+	})
+}
+
+func TestQuickFollowupTakenByMention(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := BotConfig{BotAccount: "42", Participation: &ParticipationPreferences{ChatLevel: "low", MergeWindowSeconds: 20}}
+		r, provider, store := parkTestRuntime(t, cfg, quietRoute)
+		r.markGroupReplied(debounceTestEvent("root", "one", "问题", time.Now()))
+		for _, user := range []string{"one", "two"} {
+			ev := enqueueParkTestEvent(t, store, debounceTestEvent(user, user, "再问一下", time.Now()))
+			r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: ev.RawMessage}})
+		}
+		time.Sleep(time.Second)
+		at := debounceTestEvent("at", "one", "", time.Now())
+		at.Segments = []MessageSegment{{Type: "at", Data: map[string]string{"qq": "42"}}}
+		got, _, handled, _ := r.prepareMessageEvent(context.Background(), enqueueParkTestEvent(t, store, at))
+		if !handled || len(got.backlogTurn) != 1 || got.backlogTurn[0].Event.UserID != "one" {
+			t.Fatal("补发 @ 应接走本人的追问")
+		}
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 0 {
+			t.Fatal("已被 @ 接走的追问不应再触发评分")
+		}
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 1 {
+			t.Fatal("其他人的消息仍应按原来的时间评分")
+		}
+	})
+}
+
+func TestQuickFollowupWaitsForBusyGroup(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := BotConfig{BotAccount: "42", Participation: &ParticipationPreferences{ChatLevel: "low", MergeWindowSeconds: 20}}
+		r, provider, store := parkTestRuntime(t, cfg, quietRoute, quietRoute)
+		root := debounceTestEvent("root", "one", "之前的问题", time.Now())
+		r.markGroupReplied(root)
+		_, release, _ := r.acquireSessionTurn(context.Background(), debounceTestEvent("busy", "three", "别的问题", time.Now()))
+		for i, user := range []string{"one", "two"} {
+			ev := enqueueParkTestEvent(t, store, debounceTestEvent(user, user, []string{"我问的是镜头", "晚饭吃什么"}[i], time.Now()))
+			r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: ev.RawMessage}})
+		}
+		time.Sleep(4 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 0 {
+			t.Fatal("会话忙时不应抢先评分")
+		}
+		release()
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 1 || !strings.Contains(routerInput(provider, 0), "我问的是镜头") {
+			t.Fatal("会话空闲后应立即判断追问")
+		}
+		time.Sleep(16 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 2 || !strings.Contains(routerInput(provider, 1), "晚饭吃什么") {
+			t.Fatal("其他群友的消息应保留原来的截止时间")
+		}
+	})
+}
+
+func TestQuickFollowupRespectsMergeSettings(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		prefs ParticipationPreferences
+		want  time.Duration
+	}{
+		{"default", ParticipationPreferences{}, 3 * time.Second},
+		{"off", ParticipationPreferences{QuickFollowupDisabled: true, QuickFollowupWaitSeconds: 1}, 15 * time.Second},
+		{"custom", ParticipationPreferences{QuickFollowupWaitSeconds: 5}, 5 * time.Second},
+		{"time", ParticipationPreferences{MergeTimeOnly: true, MergeMaxMessages: 1, QuickFollowupWaitSeconds: 2}, 2 * time.Second},
+		{"earlier", ParticipationPreferences{MergeWindowSeconds: 4, QuickFollowupWaitSeconds: 7}, 4 * time.Second},
+		{"short", ParticipationPreferences{MergeWindowSeconds: 1}, time.Second},
+		{"count", ParticipationPreferences{MergeCountOnly: true, MergeMaxMessages: 2}, 0},
+		{"disabled", ParticipationPreferences{MergeDisabled: true}, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				tc.prefs.ChatLevel = "low"
+				r, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", Participation: &tc.prefs}, quietRoute)
+				r.markGroupReplied(debounceTestEvent("root", "one", "问题", time.Now()))
+				park := func(id string) bool {
+					ev := enqueueParkTestEvent(t, store, debounceTestEvent(id, "one", "追问", time.Now()))
+					parked, _ := r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: ev.RawMessage}})
+					return parked
+				}
+				if park("first") == tc.prefs.MergeDisabled {
+					t.Fatal("合并开关未生效")
+				}
+				if tc.want == 0 {
+					time.Sleep(time.Minute)
+					synctest.Wait()
+					if len(provider.requestsSnapshot()) != 0 || park("second") {
+						t.Fatal("仅按条数或关闭合并时不应设定追问计时器")
+					}
+					return
+				}
+				time.Sleep(tc.want - time.Millisecond)
+				if len(provider.requestsSnapshot()) != 0 {
+					t.Fatal("过早评分")
+				}
+				time.Sleep(time.Millisecond)
+				synctest.Wait()
+				if len(provider.requestsSnapshot()) != 1 {
+					t.Fatalf("应在 %s 开始评分", tc.want)
+				}
+			})
+		})
+	}
+}
+
+func TestQuickFollowupCustomWindow(t *testing.T) {
+	for _, tc := range []struct {
+		name      string
+		window    int
+		interrupt bool
+		wait      time.Duration
+	}{
+		{"expired", 59, false, 15 * time.Second},
+		{"extended", 60, false, 2 * time.Second},
+		{"interrupted", 90, true, 15 * time.Second},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				prefs := &ParticipationPreferences{ChatLevel: "low", QuickFollowupWindowSeconds: tc.window, QuickFollowupWaitSeconds: 2}
+				r, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", Participation: prefs}, quietRoute)
+				r.markGroupReplied(debounceTestEvent("root", "one", "问题", time.Now()))
+				time.Sleep(55 * time.Second)
+				if tc.interrupt {
+					r.noteGroupInterruption(debounceTestEvent("other", "two", "路过", time.Now()))
+				}
+				time.Sleep(5 * time.Second)
+				ev := enqueueParkTestEvent(t, store, debounceTestEvent("follow", "one", "还有呢", time.Now()))
+				r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: ev.RawMessage}})
+				time.Sleep(tc.wait - time.Millisecond)
+				synctest.Wait()
+				if len(provider.requestsSnapshot()) != 0 {
+					t.Fatal("提前评分")
+				}
+				time.Sleep(time.Millisecond)
+				synctest.Wait()
+				if len(provider.requestsSnapshot()) != 1 {
+					t.Fatalf("应等待 %s 后评分", tc.wait)
+				}
+			})
+		})
+	}
+}
+
+func TestTimeOnlyKeepsFirstDeadline(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		prefs := &ParticipationPreferences{ChatLevel: "low", MergeTimeOnly: true, MergeMaxMessages: 1, MergeWindowSeconds: 8, QuickFollowupDisabled: true}
+		// 满批需要给当前消息之前的每条候选返回结论，否则会触发格式重试。
+		var ratings map[string]any
+		if err := json.Unmarshal([]byte(quietRoute), &ratings); err != nil {
+			t.Fatal(err)
+		}
+		for i := 1; i < backlogMessageMaxItems; i++ {
+			ratings[fmt.Sprintf("burst_%d", i)] = ratings["burst_1"]
+		}
+		reply, err := json.Marshal(ratings)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", Participation: prefs}, string(reply))
+		r.markGroupReplied(debounceTestEvent("root", "one", "问题", time.Now()))
+		for i := 0; i <= backlogMessageMaxItems; i++ {
+			if i == 1 {
+				time.Sleep(4 * time.Second)
+			}
+			ev := enqueueParkTestEvent(t, store, debounceTestEvent(fmt.Sprint(i), "one", fmt.Sprintf("补充%d", i), time.Now()))
+			if parked, _ := r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: ev.RawMessage}}); !parked {
+				t.Fatal("仅按时间不应该因条数提前评分")
+			}
+		}
+		time.Sleep(4*time.Second - time.Millisecond)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 0 {
+			t.Fatal("提前评分")
+		}
+		time.Sleep(time.Millisecond)
+		synctest.Wait()
+		if got := len(provider.requestsSnapshot()); got != 1 {
+			t.Fatalf("应从第一条计时，8 秒时评分一次，实际 %d 次", got)
+		}
+	})
+}
+
+func TestQuickFollowupGroupPreferences(t *testing.T) {
+	bot := BotConfig{Participation: &ParticipationPreferences{ChatLevel: "low", QuickFollowupWindowSeconds: 70, QuickFollowupWaitSeconds: 7}}
+	inherited := bot.WithGroupOverrides("123", GroupConfig{}).participationPreferences()
+	if window, wait := inherited.quickFollowupTimings(); window != 70*time.Second || wait != 7*time.Second {
+		t.Fatalf("群应继承机器人设置: %+v", inherited)
+	}
+	var custom ParticipationPreferences
+	if err := json.Unmarshal([]byte(`{"chat_level":"low","merge_time_only":true,"quick_followup_disabled":true,"quick_followup_window_seconds":600,"quick_followup_wait_seconds":180}`), &custom); err != nil {
+		t.Fatal(err)
+	}
+	group := bot.WithGroupOverrides("123", GroupConfig{Participation: &custom}).participationPreferences()
+	data, err := json.Marshal(group)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var saved ParticipationPreferences
+	if err := json.Unmarshal(data, &saved); err != nil {
+		t.Fatal(err)
+	}
+	if !saved.MergeTimeOnly || !saved.QuickFollowupDisabled || saved.QuickFollowupWindowSeconds != 300 || saved.QuickFollowupWaitSeconds != 120 || bot.Participation.QuickFollowupDisabled {
+		t.Fatalf("群设置保存异常: %s", data)
+	}
+}
+
+func TestRecentGroupFollowupScope(t *testing.T) {
+	r := &Runtime{}
+	ev := debounceTestEvent("reply", "one", "再问一下", time.Now())
+	r.markGroupReplied(ev)
+	at := r.groupReplies[chatInCooldownKey(ev)].last
+	r.markGroupReplied(debounceTestEvent("another", "two", "另一个问题", time.Now()))
+	ev.Time = at.Unix()
+	if !r.recentGroupFollowup(ev, "42", at.Add(45*time.Second), defaultQuickFollowupWindow) || r.recentGroupFollowup(ev, "42", at.Add(45*time.Second+time.Nanosecond), defaultQuickFollowupWindow) {
+		t.Fatal("同一人应保留独立的 45 秒追问窗口")
+	}
+	for name, change := range map[string]func(*MessageEvent){
+		"user":  func(e *MessageEvent) { e.UserID = "three" },
+		"group": func(e *MessageEvent) { e.GroupID = "other" },
+		"bot":   func(e *MessageEvent) { e.ProfileID = "other" },
+		"old":   func(e *MessageEvent) { e.Time-- },
+		"quote": func(e *MessageEvent) { e.Quoted = &QuotedMessage{UserID: "two"} },
+		"mention": func(e *MessageEvent) {
+			e.Segments = []MessageSegment{{Type: "at", Data: map[string]string{"qq": "two"}}}
+		},
+	} {
+		other := ev
+		change(&other)
+		if r.recentGroupFollowup(other, "42", at.Add(time.Second), defaultQuickFollowupWindow) {
+			t.Errorf("%s 不应触发快速判断", name)
+		}
+	}
+}
+
 // 自定义时间阈值从首条入批算起。
 func TestProactiveRouteParkCustomWindow(t *testing.T) {
 	cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
@@ -290,7 +636,7 @@ func TestProactiveRouteParkCustomWindow(t *testing.T) {
 
 // 攒满条数上限就在当前 worker 里当场评，等着的一起带上。
 func TestProactiveRouteParkMaxMessagesRoutesImmediately(t *testing.T) {
-	for _, tc := range []struct{ limit, want int }{{0, 10}, {1, 1}, {6, 6}, {25, 20}} {
+	for _, tc := range []struct{ limit, want int }{{0, 6}, {1, 1}, {10, 10}, {25, 20}} {
 		t.Run(fmt.Sprintf("limit_%d", tc.limit), func(t *testing.T) {
 			cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
 				Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", MergeWindowSeconds: 15, MergeMaxMessages: tc.limit}}
@@ -459,15 +805,20 @@ func TestParticipationMergeThresholds(t *testing.T) {
 		prefs          ParticipationPreferences
 		seconds, limit int
 	}{
-		{ParticipationPreferences{}, 5, 10},
+		{ParticipationPreferences{}, 15, 6},
+		{ParticipationPreferences{MergeWindowSeconds: 5, MergeMaxMessages: 10}, 5, 10},
 		{ParticipationPreferences{MergeWindowSeconds: 6, MergeMaxMessages: 5}, 6, 5},
-		{ParticipationPreferences{MergeWindowSeconds: 130}, 120, 10},
-		{ParticipationPreferences{MergeCountOnly: true, MergeWindowSeconds: 6}, 0, 10},
+		{ParticipationPreferences{MergeTimeOnly: true, MergeMaxMessages: 1}, 15, 0},
+		{ParticipationPreferences{MergeTimeOnly: true, MergeWindowSeconds: 8}, 8, 0},
+		{ParticipationPreferences{MergeTimeOnly: true, MergeCountOnly: true}, 0, 6},
+		{ParticipationPreferences{MergeWindowSeconds: 130}, 120, 6},
+		{ParticipationPreferences{MergeCountOnly: true, MergeWindowSeconds: 6}, 0, 6},
 		{ParticipationPreferences{MergeDisabled: true, MergeCountOnly: true}, 0, 1},
 		{ParticipationPreferences{TriggerMode: "rules", MergeCountOnly: true}, 3, 20},
 	} {
 		tc.prefs.ChatLevel = "low"
-		w, n := proactiveMergeThresholds(BotConfig{Participation: &tc.prefs}, defaultProactiveRouteDebounce)
+		cfg := BotConfig{Participation: &tc.prefs}
+		w, n := proactiveMergeThresholds(cfg.participationPreferences(), cfg.ruleTriggerEnabled(), defaultProactiveRouteDebounce)
 		if w != time.Duration(tc.seconds)*time.Second || n != tc.limit {
 			t.Fatalf("%+v got %v %d", tc, w, n)
 		}

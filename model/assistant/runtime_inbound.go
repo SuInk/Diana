@@ -129,6 +129,7 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 	event, selected = r.routeSharedGroupEvent(ctx, event)
 	if !selected {
 		if r.admitsGroupScope(r.effectiveConfigForEvent(event), event) {
+			r.noteGroupInterruption(event)
 			event = r.enrichAtMentionNames(ctx, event)
 			r.remember(event)
 		}
@@ -153,6 +154,7 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 			}
 		}
 	}
+	r.noteGroupInterruption(event)
 	// 规则防御只判定、登记和后台处罚；消息照常落历史、给插件看，到回复判断前再拦。
 	r.enforceGroupGovernance(ctx, event)
 	r.rememberTelegramOwnerID(event)
