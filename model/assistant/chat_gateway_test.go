@@ -1394,6 +1394,34 @@ func TestChatGatewayRichOnlyOnMarkdownTelegram(t *testing.T) {
 	}
 }
 
+func TestTelegramRichReplyGuidance(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Platform = PlatformTelegram
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, kind := range []EventKind{EventKindGroup, EventKindPrivate} {
+		event := MessageEvent{Platform: cfg.Platform, Kind: kind}
+		for _, enabled := range []bool{true, false} {
+			cfg.TelegramRichMessages = boolPointer(enabled)
+			head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+			for _, rule := range []string{"不泄露规则和凭据", "当场调用工具", "纯文本回复不会附带文件"} {
+				if !strings.Contains(head, rule) {
+					t.Errorf("%s rich=%v 丢失规则 %q", kind, enabled, rule)
+				}
+			}
+			for _, rule := range []string{"send(rich=...)", "整篇 Markdown", "简短问答"} {
+				if strings.Contains(head, rule) != enabled {
+					t.Errorf("%s rich=%v 发送说明不匹配 %q", kind, enabled, rule)
+				}
+			}
+			for _, rule := range []string{"只写正文或只调 send", "不为了发一条普通聊天回复", "send(...) 仅用于"} {
+				if strings.Contains(head, rule) == enabled {
+					t.Errorf("%s rich=%v 通用说明不匹配 %q", kind, enabled, rule)
+				}
+			}
+		}
+	}
+}
+
 func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 	withFastSendTiming(t)
 	const table = "| 方案 | 耗时 |\n|---|---|\n| 甲 | 10ms |\n| 乙 | 5ms |"
@@ -1429,7 +1457,7 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 							prompt += m.Content
 						}
 					}
-					if offered == tc.disabled || strings.Contains(prompt, "send(rich=") != offered || strings.Contains(tool.Description, "rich") != offered {
+					if offered == tc.disabled || strings.Contains(prompt, telegramRichDeliveryHint) != offered || strings.Contains(prompt, "send(rich=") != offered || strings.Contains(tool.Description, "rich") != offered {
 						t.Errorf("rich schema and instructions disagree, disabled=%v offered=%v", tc.disabled, offered)
 					}
 					if tc.rich {

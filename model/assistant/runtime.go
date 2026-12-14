@@ -4564,7 +4564,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	var parser *chatGatewayReplyParser
 	if gatewayMode {
 		if richReply != nil && offersTelegramRichReply(cfg, event) {
-			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, agent.FinalizeField{Name: "rich", Description: "完整的 Markdown 正文，用于有多个要点的详细回答、方案对比、表格和公式。只在最后一步使用，不同时填 messages。"})
+			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, agent.FinalizeField{Name: "rich", Description: "最终回答的完整 Markdown。多段解释、分析建议、查询总结、对比表格、教程和公式都填这里，和 messages 二选一。"})
 		}
 		parser = &chatGatewayReplyParser{offered: agentCfg.FinalizeFields, stickers: stickerTool}
 	}

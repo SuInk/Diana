@@ -246,21 +246,21 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	def := finalizeToolDefinition(imagePending, cfg.FinalizeFields...)
 	if cfg.PlainTextAllowSendTool {
 		def.Strict = false
-		if props, ok := def.Parameters["properties"].(map[string]any); ok {
+		props, _ := def.Parameters["properties"].(map[string]any)
+		if props != nil {
 			delete(props, "silent")
 			delete(props, "silent_reason")
 			delete(props, "task_state")
 			props["messages"] = toolStringArrayParam("调工具时中途发的消息（可多条）；只发表情包或表情回应时省略。")
 		}
 		delete(def.Parameters, "required")
-		if cfg.MidTurnSend != nil {
+		if props["rich"] != nil {
+			def.Description = "发送最终的 Telegram 详细回答（rich），保留完整排版，避免长文拆条。也可发送进度、文件、表情包或表情回应。"
+		} else if cfg.MidTurnSend != nil {
 			def.Description = "可选：只用于调工具时的中途消息、表情包、表情回应或文件。普通的最终回复直接输出纯文本。"
 		} else {
 			def.Description = "可选：只用于表情包、表情回应或文件。普通的最终回复直接输出纯文本。"
 		}
-	}
-	if props, _ := def.Parameters["properties"].(map[string]any); props["rich"] != nil && cfg.PlainTextAllowSendTool {
-		def.Description = "发送 Telegram 消息。分析、报告、教程、表格和公式用 rich 一次发完。中途进度用 messages。也可发表情包、表情回应或文件。普通聊天直接输出正文。"
 	}
 	if !cfg.FinalizeFilesEnabled {
 		return def

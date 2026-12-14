@@ -53,6 +53,38 @@ func TestReplyRunHooksSkipEmptyLedgerAndAppendAfterTools(t *testing.T) {
 	}
 }
 
+func TestReplyRunHooksTelegramRichHint(t *testing.T) {
+	hooks := newReplyRunHooks(false, false)
+	req := llm.GenerateRequest{
+		Messages: []llm.Message{{Role: llm.RoleUser, Content: "讲讲原理"}},
+		Tools:    []llm.ToolDefinition{{Name: agent.FinalizeToolName, Parameters: map[string]any{"properties": map[string]any{"rich": map[string]any{"type": "string"}}}}},
+	}
+	for _, afterTool := range []bool{false, true} {
+		if afterTool {
+			hooks.AfterToolCall(t.Context(), agent.Step{Tool: "lookup"})
+		}
+		got, err := hooks.PrepareRequest(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		last := got.Messages[len(got.Messages)-1]
+		if last.Role != llm.RoleSystem || !last.TrailingSystem || !last.Transient || last.Content != telegramRichDeliveryHint || got.ToolChoice != "" {
+			t.Fatalf("unexpected guidance: %+v", last)
+		}
+		if afterTool && !strings.Contains(got.Messages[len(got.Messages)-2].Content, "</tool_status>") {
+			t.Fatal("missing tool status before guidance")
+		}
+		if len(req.Messages) != 1 {
+			t.Fatal("changed canonical messages")
+		}
+	}
+	req.ToolChoice = "lookup"
+	got, err := hooks.PrepareRequest(t.Context(), req)
+	if err != nil || requestMessagesContain(got.Messages, telegramRichDeliveryHint) {
+		t.Fatal("hint on forced tool call")
+	}
+}
+
 // 富文本排版与群聊/私聊口径现在一次性写在稳定系统头，不再每轮重复塞进尾部检查。
 func TestHeadIncludesPlatformRichTextAndKindSpecificCasualTake(t *testing.T) {
 	for _, tc := range []struct {
