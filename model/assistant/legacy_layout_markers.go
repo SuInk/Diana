@@ -95,12 +95,21 @@ func normalizeDianaMarkup(text string) string {
 	})
 }
 
+// 开标签在下一个分片才可能出现 sticker 属性，先等当前标签写完。
+var pendingElement = regexp.MustCompile(`(?i)^/?[a-z][a-z0-9_.:-]*(?:[ \t][^<>\n]*)?$`)
+
 // pendingDianaMarkupTail 判断流式文本末尾是不是还没写完的标签，是的话预览
 // 先停一下，免得把半截 <diana-at 发出去。
 func pendingDianaMarkupTail(text string) bool {
 	start := strings.LastIndex(text, "<")
 	if start < 0 || strings.Contains(text[start:], ">") {
 		return false
+	}
+	// List<Str 这类泛型前缀不必等右括号。
+	suffix := text[start+1:]
+	generic := start > 0 && isASCIIWordByte(text[start-1]) && len(suffix) > 0 && suffix[0] >= 'A' && suffix[0] <= 'Z' && !strings.ContainsAny(suffix, " \t_")
+	if !generic && pendingElement.MatchString(suffix) {
+		return true
 	}
 	tail := strings.ToLower(strings.TrimLeft(text[start+1:], " \t/"))
 	for _, prefix := range []string{"diana-", "at ", "quote ", "reply ", "react ", "sticker", "s_", "s sticker"} {

@@ -100,7 +100,8 @@ type chatGatewayReplyParser struct {
 
 func (p chatGatewayReplyParser) parse(resp *agent.Response, midTurn bool) (*agent.Response, error) {
 	var shown map[string]bool
-	if p.stickers != nil && strings.Contains(strings.ToLower(resp.Text), stickerShortIDPrefix) {
+	lower := strings.ToLower(resp.Text)
+	if p.stickers != nil && (strings.Contains(lower, stickerShortIDPrefix) || strings.Contains(lower, "sticker")) {
 		shown = stickerShortIDs(p.stickers.shownStickerHashes())
 	}
 	parsed := applyChatGatewayExpressions(resp, p.offered, shown)
