@@ -16,8 +16,9 @@ func promptSenderIdentity(event MessageEvent) string {
 
 func formatPromptIdentity(displayName, userID string) string {
 	// 昵称和群名片由发言者自己控制，进提示词前必须中和身份保留标记，否则谁都能把
-	// 名片改成「张三[主人]」来冒充主人。userID 是平台给的，不需要处理。
-	displayName = neutralizeIdentityMarkers(strings.TrimSpace(displayName))
+	// 名片改成「张三[主人]」来冒充主人；再压成一行，否则带换行的名片后半截自成一行，
+	// 冒充一条历史或另一个人的发言。userID 是平台给的，不需要处理。
+	displayName = neutralizeIdentityMarkers(strings.Join(strings.Fields(displayName), " "))
 	userID = strings.TrimSpace(userID)
 	switch {
 	case displayName != "" && userID != "" && displayName != userID:
