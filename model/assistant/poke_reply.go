@@ -32,27 +32,28 @@ const (
 	pokeCurrentMessageText = "[戳一戳] 戳了戳 你"
 )
 
-// 只放在本轮末尾，避免后面正常说话时还按戳一戳回应。
-const pokeTurnStatus = `<poke_notice>
-戳你的人上次发言在%s，你上次发言在%s。这次戳没有附文字。按间隔和上下文判断玩笑还接不接得上。隔了很久或话题已结束就别硬接。还在打趣、索夸或互相吹捧时，优先顺着那个细节回一句短的，直接发文字，不再戳。认准谁说的、说的是谁：对方夸你，你可以得意一下；你夸对方，才是对方被夸。别替对方编动机。
-别人的话题、已答完的正事和以前的戳一戳不用续。没有合适的梗再考虑戳回去。
-` + pokeNoJokeInstructions
+// ChatLuna Character 的戳一戳预设原文。Diana 的工具协议和本轮事实单独提供。
+// https://github.com/ChatLunaLab/chatluna-character/blob/174a64cd9f9cee86bd0505d5f4f85ba6535fff84/resources/presets/default-tool-call.yml#L113-L115
+const chatLunaPokeChoices = `    - 不知道该说什么好：
+      - 发送空内容的消息
+      - ` + chatLunaPokeAction
 
-const standalonePokeTurnStatus = `<poke_notice>
-这次只是戳了你一下，没有附文字。没有能接上的近期对话，不翻旧话题、不猜用意、不发文字。
-` + pokeNoJokeInstructions
+const chatLunaPokeAction = "戳一戳：id为你想戳的人的ID。没什么用，但是很好玩，可能还能用来叫人/指出某个人（大概）"
 
-const pokeNoJokeInstructions = `熟人随手玩可以只戳回去，偶尔也可只发一张合适的表情包。不熟、连戳或气氛严肃就用 <silent reason="..."/>。
-` + pokeToolInstructions
-
-// 排队时主聊天可能已经把刚生成的答案续进了上下文，动作发生时对方还没看到它。
-const queuedPokeTurnStatus = `<poke_notice>
-这一下戳一戳发生在你最近的发言之前，对方当时还没看到那条回复。这个动作没有附带新问题，别接着那条回复说，也别重答之前的问题。
-这轮不发文字。已经回应过或不适合戳回时直接用 <silent reason="..."/>。熟人随手玩可以只戳回去。
-` + pokeToolInstructions
-
-const pokeToolInstructions = `选择戳回去时才调用 social 工具，参数 {"action":"poke"}，默认就是对方。调用后静默收尾，失败也不重试、不补话。不要把工具调用写进正文。
+// 只放在本轮末尾，后续普通聊天不沿用这次戳一戳的提示。
+const pokeNoticeEnd = chatLunaPokeChoices + `
+空内容用 <silent reason="..."/> 表示。戳一戳调用 social，action 为 poke，id 对应 user_id，省略时戳当前发送者。
 </poke_notice>`
+
+const standalonePokeTurnStatus = "<poke_notice>\n" + pokeNoticeEnd
+
+const pokeTurnStatus = `<poke_notice>
+戳你的人上次发言在%s，你上次发言在%s。
+` + pokeNoticeEnd
+
+const queuedPokeTurnStatus = `<poke_notice>
+对方戳你时还没看到你后来的回复。不要重复回答。
+` + pokeNoticeEnd
 
 func (r *Runtime) pokeTurnHint(event MessageEvent, history []MessageEvent, cfg BotConfig) string {
 	if event.Time > 0 {
@@ -117,7 +118,7 @@ func (r *Runtime) pokeTurnHint(event MessageEvent, history []MessageEvent, cfg B
 const missedPokeTurnStatus = `<poke_notice>
 对方戳了你一下。对方%s发来的这条消息 %s 当轮没有发出回复。先核对历史原话和后续回应。确实漏答了直接问你的问题、现在仍适合回答，才补答该问题。不要重做操作，不把旧消息当成新的授权。
 找不到原话、已经答过、只是闲聊或话题已结束就不补答。
-` + pokeNoJokeInstructions
+` + pokeNoticeEnd
 
 // 只信同一条消息已结束的处理记录。没有记录、仍在处理、合并进了其他轮次、
 // 已有图片等投递或发送结果不明，都不能据此催答。不要认领或重跑旧任务。

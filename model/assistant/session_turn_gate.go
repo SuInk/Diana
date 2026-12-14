@@ -34,6 +34,8 @@ type sessionTurn struct {
 	steer              *sessionSteer
 	progress           *sessionTurnProgress
 	peers              []*sessionTurnProgress
+	bareMention        bool
+	mentionCovered     bool
 }
 
 // 后到的一轮只看先到的请求与已发内容，避免互相让答。只保留本次重叠的摘要，
@@ -72,6 +74,44 @@ func sessionTurnSender(event MessageEvent) string {
 		return ""
 	}
 	return strings.TrimSpace(event.UserID)
+}
+
+// 只认明确发给本机器人的纯 @。引用、附件和同轮补充都可能带来新问题。
+func onlyBotMention(event MessageEvent, botID string) bool {
+	if event.Quoted != nil || len(event.backlogTurn) != 0 || len(event.burstTargets) != 0 || len(event.burstPeers) != 0 ||
+		!mentionsBotSelfFor(event, botID) || mentionsSomeoneElseFor(event, botID) {
+		return false
+	}
+	for _, seg := range event.Segments {
+		if seg.Type != "at" && (seg.Type != "text" || strings.TrimSpace(seg.Data["text"]) != "") {
+			return false
+		}
+	}
+	return eventHasSegmentType(event, "at")
+}
+
+// 只结算答案发出时已经在排队的同一人的纯 @。遇到他的新问题就停，后面的
+// @ 要等那个问题答完再判。写入在 admit 关闭 ready 之前，唤醒后即可读取。
+func (r *Runtime) coverQueuedMentions(ctx context.Context) {
+	t, _ := ctx.Value(sessionTurnHeldKey{}).(*sessionTurn)
+	if t == nil || t.sender == "" || t.progress == nil {
+		return
+	}
+	r.turnGateMu.Lock()
+	defer r.turnGateMu.Unlock()
+	g := r.turnGates[t.key]
+	if g == nil || g.active[t.sender] != t || t.progress.Sent == "" {
+		return
+	}
+	for _, next := range g.waiters {
+		if next.sender != t.sender {
+			continue
+		}
+		if !next.bareMention {
+			break
+		}
+		next.mentionCovered = true
+	}
 }
 
 // 在预取上下文之前登记，后到的轮次才能看到先到的请求。等待同一人的位置时允许
@@ -178,7 +218,9 @@ func (r *Runtime) acquireSessionTurn(ctx context.Context, event MessageEvent) (c
 	t := &sessionTurn{key: key, sender: sessionTurnSender(event), limit: 1, ready: make(chan struct{})}
 	if t.sender != "" {
 		t.groupID, t.profileID = event.GroupID, event.ProfileID
-		t.limit = inboundConcurrencyForConfig(r.effectiveConfigForEvent(event)).Group
+		cfg := r.effectiveConfigForEvent(event)
+		t.limit = inboundConcurrencyForConfig(cfg).Group
+		t.bareMention = onlyBotMention(event, firstNonEmpty(event.SelfID, cfg.BotAccount))
 		request := firstNonEmpty(PlainText(event.Segments), event.RawMessage)
 		t.progress = &sessionTurnProgress{}
 		t.progress.Request = truncateRunes(strings.Join(strings.Fields(request), " "), detachedTurnRequestMaxRunes)

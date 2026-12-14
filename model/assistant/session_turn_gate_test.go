@@ -431,3 +431,112 @@ func TestParallelGroupTurnLimitAndContext(t *testing.T) {
 		t.Fatalf("ambient turn not exclusive: %v", err)
 	}
 }
+
+// 问题已经开始生成才补 @。上一轮等多久都没关系，只要排队期间确实
+// 发出了答案，纯 @ 就不该把同一个问题再交给模型一次。
+func TestQueuedBareMentionAfterAnswer(t *testing.T) {
+	for _, tc := range []struct {
+		name, firstReply, extra, wantOutcome string
+		wantCalls, wantSent                  int
+	}{
+		{"只补一个点名", "一打是十二个", "", "merged_into_reply", 1, 1},
+		{"还有新问题", "一打是十二个", "半打呢", "replied", 2, 2},
+		{"前一轮静默", "<silent/>", "", "ignored_model_silent", 2, 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channel := &recordingChannel{}
+			provider := &capturingLLMProvider{reply: tc.firstReply}
+			r := newQueuedTestRuntime(channel, nil, provider)
+			root := queuedDirectTestEvent("root", time.Now().Unix()-61)
+			root.RawMessage = "Diana 一打有几个"
+			root.Segments[0].Data["text"] = root.RawMessage
+			ctx, release, err := r.acquireSessionTurn(withOutboundTurn(context.Background(), "root"), root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer release()
+			next := queuedDirectTestEvent("wake", root.Time+5)
+			next.Segments = []MessageSegment{
+				{Type: "at", Data: map[string]string{"qq": "42"}},
+				{Type: "text", Data: map[string]string{"text": " " + tc.extra}},
+			}
+			next.RawMessage = "[CQ:at,qq=42] " + tc.extra
+			done := make(chan string, 1)
+			go func() {
+				queued, unlock, err := r.acquireSessionTurn(withOutboundTurn(context.Background(), "wake"), next)
+				if err != nil {
+					done <- err.Error()
+					return
+				}
+				defer unlock()
+				outcome, err := r.replyAndRecord(queued, next, PlainText(next.Segments), "replied")
+				if err != nil {
+					done <- err.Error()
+					return
+				}
+				done <- outcome
+			}()
+			waitForCondition(t, time.Second, func() bool {
+				r.turnGateMu.Lock()
+				defer r.turnGateMu.Unlock()
+				return len(r.turnGates[sessionTurnKey(root)].waiters) == 1
+			})
+			if _, err := r.replyAndRecord(ctx, root, root.RawMessage, "replied"); err != nil {
+				t.Fatal(err)
+			}
+			release()
+			select {
+			case got := <-done:
+				if got != tc.wantOutcome || provider.callCount() != tc.wantCalls || len(channel.sentSnapshot()) != tc.wantSent {
+					t.Fatalf("outcome %q, model calls %d, sent %d", got, provider.callCount(), len(channel.sentSnapshot()))
+				}
+			case <-time.After(3 * time.Second):
+				t.Fatal("补充消息没有结算")
+			}
+		})
+	}
+}
+
+func TestQueuedBareMentionBoundaries(t *testing.T) {
+	event := gateTestEvent("wake", "a")
+	at := MessageSegment{Type: "at", Data: map[string]string{"qq": "42"}}
+	for _, seg := range []MessageSegment{
+		{Type: "at", Data: map[string]string{"qq": "43"}},
+		{Type: "reply", Data: map[string]string{"id": "previous"}},
+		{Type: "image"}, {Type: "file"}, {Type: "record"},
+	} {
+		event.Segments = []MessageSegment{at, seg}
+		if onlyBotMention(event, "42") {
+			t.Fatalf("不应忽略额外的 %s", seg.Type)
+		}
+	}
+	event.Segments = []MessageSegment{at}
+	event.backlogTurn = []proactiveReplyCandidate{{Text: "补充条件"}}
+	if onlyBotMention(event, "42") {
+		t.Fatal("带补充的问题不能合并掉")
+	}
+
+	r := &Runtime{}
+	root := gateTestEvent("root", "a")
+	ctx, release, err := r.acquireSessionTurn(context.Background(), root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	gate := r.turnGates[sessionTurnKey(root)]
+	other := &sessionTurn{sender: "b", bareMention: true}
+	mention := &sessionTurn{sender: "a", bareMention: true}
+	question := &sessionTurn{sender: "a"}
+	later := &sessionTurn{sender: "a", bareMention: true}
+	gate.waiters = []*sessionTurn{other, mention, question, later}
+	defer func() { gate.waiters = nil }()
+	r.coverQueuedMentions(ctx)
+	if mention.mentionCovered {
+		t.Fatal("尚未投递就忽略了点名")
+	}
+	r.noteParallelSend(ctx, OutgoingMessage{ProfileID: root.ProfileID, GroupID: root.GroupID, Text: "已回答"})
+	r.coverQueuedMentions(ctx)
+	if !mention.mentionCovered || other.mentionCovered || question.mentionCovered || later.mentionCovered {
+		t.Fatal("只能合并同一人下一条实质消息之前的纯 @")
+	}
+}

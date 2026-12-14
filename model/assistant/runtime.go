@@ -2640,6 +2640,11 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 	}
 	defer releaseTurn()
 	if sessionTurnWaited(ctx) {
+		if turn, _ := ctx.Value(sessionTurnHeldKey{}).(*sessionTurn); turn != nil && turn.mentionCovered && len(r.replyTurnCandidates(ctx)) == 0 {
+			event.routingReason = "同一人只补了 @，排队期间上一轮已发出答案"
+			r.record(r.decisionEventRecord(event, text, "merged_into_reply"))
+			return "merged_into_reply", nil
+		}
 		// 排在别的轮后面：预处理时取的历史里还没有那一轮的回复，按现在的重新取。
 		history, _ := r.sessionContextHistory(event)
 		event.replyHistory, event.replyHistoryLoaded = history, true
@@ -2916,6 +2921,9 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		setEventRecordOutcome(&record, outcome)
 		r.record(record)
 		return outcome, nil
+	}
+	if (successOutcome == "replied" || successOutcome == "replied_direct_followup") && strings.TrimSpace(reply) != "" {
+		r.coverQueuedMentions(replyCtx)
 	}
 	record.Reply = reply
 	r.setError("")
@@ -4531,6 +4539,11 @@ func (r *Runtime) generateReply(ctx context.Context, cfg BotConfig, event Messag
 		// 再把历史里的抹掉就是 0/185。界面上改过「不用 emoji」的措辞时不动历史，那可能就是想要 emoji。
 		stripEmoji := cfg.prompt(promptReplyEmojiSpec) == promptReplyEmojiSpec.Default
 		runCfg, messages = prepareChatGatewayRun(messages, agentCfg, registry, stripEmoji)
+		// 被戳时，模型有时把动作旁白和回戳放在同一步。别在执行工具前
+		// 就把旁白当成进度发出去。单独的文字回复仍按原路径发送。
+		if isPokeHistoryEvent(event) {
+			runCfg.PlainTextSendToolCallText = false
+		}
 	} else {
 		// 只有按需加载的任务需要读取常驻名单、主人目录和群会话中的已加载工具。
 		runCfg.CoreTools = r.agentCoreTools(event, registry)
