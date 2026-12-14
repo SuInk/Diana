@@ -30,7 +30,12 @@ const (
 
 type groupReplyTimes struct {
 	last     time.Time
-	bySender map[string]time.Time
+	bySender map[string]groupFollowup
+}
+
+type groupFollowup struct {
+	repliedAt     time.Time
+	interruptedAt time.Time
 }
 
 // relevanceOnlyDormant 报告这条消息该不该因为「闲聊关着、机器人又很久没说话」
@@ -96,18 +101,47 @@ func (r *Runtime) markGroupReplied(event MessageEvent) {
 	key := chatInCooldownKey(event)
 	replies := r.groupReplies[key]
 	replies.last = time.Now()
-	for sender, at := range replies.bySender {
-		if replies.last.Sub(at) > quickFollowupWindow {
+	for sender, followup := range replies.bySender {
+		if replies.last.Sub(followup.repliedAt) > quickFollowupWindow {
 			delete(replies.bySender, sender)
 		}
 	}
 	if sender := strings.TrimSpace(event.UserID); sender != "" {
 		if replies.bySender == nil {
-			replies.bySender = make(map[string]time.Time)
+			replies.bySender = make(map[string]groupFollowup)
 		}
-		replies.bySender[sender] = replies.last
+		replies.bySender[sender] = groupFollowup{repliedAt: replies.last}
 	}
 	r.groupReplies[key] = replies
+}
+
+// 在入队前记录其他真人首次插话的时间。不能等评分时再看最后发言人：
+// 图片处理等步骤会让先到的消息后进入评分，原发言人再次开口也不能抹掉中间的插话。
+func (r *Runtime) noteGroupInterruption(event MessageEvent) {
+	sender := strings.TrimSpace(event.UserID)
+	if event.Kind != EventKindGroup || sender == "" || event.BackfillHistoryOnly || event.Outbound || event.selfSent {
+		return
+	}
+	now := time.Now()
+	key := chatInCooldownKey(event)
+	r.mu.RLock()
+	last := r.groupReplies[key].last
+	r.mu.RUnlock()
+	if last.IsZero() || now.Sub(last) > quickFollowupWindow || r.isSelfMessage(event) || r.senderKnownAsBot(event) {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	bySender := r.groupReplies[key].bySender
+	for user, followup := range bySender {
+		if user == sender || now.Before(followup.repliedAt) || (event.Time > 0 && event.Time < followup.repliedAt.Unix()) {
+			continue
+		}
+		if followup.interruptedAt.IsZero() || now.Before(followup.interruptedAt) {
+			followup.interruptedAt = now
+			bySender[user] = followup
+		}
+	}
 }
 
 func (r *Runtime) recentGroupFollowup(event MessageEvent, botID string, now time.Time) bool {
@@ -115,8 +149,16 @@ func (r *Runtime) recentGroupFollowup(event MessageEvent, botID string, now time
 		return false
 	}
 	r.mu.RLock()
-	at, ok := r.groupReplies[chatInCooldownKey(event)].bySender[strings.TrimSpace(event.UserID)]
+	followup, ok := r.groupReplies[chatInCooldownKey(event)].bySender[strings.TrimSpace(event.UserID)]
 	r.mu.RUnlock()
+	arrived := now
+	if probe := event.backlogProbe; probe != nil && !probe.EnqueuedAt.IsZero() {
+		arrived = probe.EnqueuedAt
+	}
+	if !ok || (!followup.interruptedAt.IsZero() && !arrived.Before(followup.interruptedAt)) {
+		return false
+	}
 	// 平台时间精确到秒。排队到回复后才处理的旧消息不算追问。
-	return ok && (event.Time <= 0 || event.Time >= at.Unix()) && !now.Before(at) && now.Sub(at) <= quickFollowupWindow
+	at := followup.repliedAt
+	return (event.Time <= 0 || event.Time >= at.Unix()) && !arrived.Before(at) && arrived.Sub(at) <= quickFollowupWindow
 }

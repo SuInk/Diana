@@ -1,6 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { changeMergeMode, participationMergeMode, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, maxMergeWindowSeconds, maxMergeMessages, participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
+import { changeMergeMode, participationMergeMode, quickFollowupHint, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, maxMergeWindowSeconds, maxMergeMessages, participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
+
+test("仅在提前判断有作用时显示连续追问提示", () => {
+  const prefs = { ...participationPreset("medium"), merge_window_seconds: 20, merge_max_messages: 6 };
+  assert.match(quickFollowupHint(prefs), /30 秒内.*无人插话.*3 秒.*判断是否接话/);
+  assert.equal(quickFollowupHint({ ...prefs, merge_window_seconds: 0, merge_max_messages: 0 }), quickFollowupHint(prefs));
+  for (const override of [
+    { merge_disabled: true }, { merge_count_only: true }, { merge_max_messages: 1 },
+    { merge_window_seconds: 3 }, { merge_window_seconds: 1 },
+    { trigger_mode: "mention" }, { trigger_mode: "rules" }, { trigger_mode: "random" },
+  ]) assert.equal(quickFollowupHint({ ...prefs, ...override }), "");
+});
 
 test("reply desire offers only four named levels", () => {
   assert.deepEqual(participationLevelOptions.map(option => option.label), ["低", "中", "高", "极高"]);

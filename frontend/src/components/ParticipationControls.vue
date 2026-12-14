@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, useId } from "vue";
+import { CornerDownRight } from "@lucide/vue";
 import AppNumberInput from "./AppNumberInput.vue";
 import AppSelect from "./AppSelect.vue";
 import { shownFallbackText, storedFallbackText, usingFallbackText } from "../lib/fallback-text";
-import { changeMergeMode, mergeModes, participationMergeMode, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeWindowSeconds, maxMergeMessages, participationLevelLabel, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
+import { changeMergeMode, mergeModes, participationMergeMode, quickFollowupHint, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeWindowSeconds, maxMergeMessages, participationLevelLabel, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
 
 // criteriaOptional：机器人页已经能直接改内置判据，补充判据只在留有旧值时露出来，
 // 让人看得见、清得掉——藏起来的旧值照样拼进评分提示词。
@@ -69,6 +70,7 @@ function updateCooldown(event: Event) {
 const mergeWindow = computed(() => value.value.merge_window_seconds || defaultMergeWindowSeconds);
 const messageLimit = computed(() => value.value.merge_max_messages || defaultMergeMessages);
 const mergeMode = computed(() => participationMergeMode(value.value));
+const followupHint = computed(() => inherited.value && !props.inheritedValue ? "" : quickFollowupHint(value.value));
 function setMergeMode(mode: string) {
   const selected = mergeModes.find(item => item.value === mode);
   if (selected && selected.value !== mergeMode.value) {
@@ -116,10 +118,15 @@ function updateCriteria(event: Event) {
     <div v-if="inheritable" class="configuration-source">
       <div class="setting-copy">
         <label :for="id + '-source'">配置来源</label>
-        <p v-if="inherited" class="setting-help">使用所属机器人的接话设置。</p>
+        <p v-if="inherited && followupHint" class="setting-help">跟随机器人，满 {{ mergeWindow }} 秒或 {{ messageLimit }} 条就判断，先到为准。</p>
+        <p v-else-if="inherited" class="setting-help">使用所属机器人的接话设置。</p>
       </div>
       <AppSelect :id="id + '-source'" aria-label="配置来源" :model-value="inherited ? 'inherit' : 'custom'" :options="[{value:'inherit',label:'跟随机器人'},{value:'custom',label:'本群设置'}]" @update:model-value="selectSource" />
     </div>
+    <p v-if="inherited && followupHint" class="followup-hint">
+      <CornerDownRight :size="15" aria-hidden="true" />
+      <span><strong>连续追问</strong>{{ followupHint }}</span>
+    </p>
     <template v-if="!inherited">
       <div class="participation-fields">
         <section class="participation-setting">
@@ -183,6 +190,10 @@ function updateCriteria(event: Event) {
               <span aria-hidden="true">条</span>
             </div>
           </div>
+          <p v-if="followupHint" class="followup-hint">
+            <CornerDownRight :size="15" aria-hidden="true" />
+            <span><strong>连续追问</strong>{{ followupHint }}</span>
+          </p>
         </section>
         <section v-if="semantic && (!criteriaOptional || criteria?.trim())" class="participation-setting criteria-setting">
           <div class="setting-copy">
@@ -201,6 +212,7 @@ function updateCriteria(event: Event) {
       <details v-if="semantic" class="participation-explanation">
         <summary>了解判断逻辑</summary>
         <div class="explanation-body">
+          <p v-if="followupHint">如果中间有其他群友发言，或追问时 @、引用了别人，就按普通合并阈值判断。已识别的机器人消息不算插话。3 秒只包括等待补充的时间，排队和生成回复还需要时间。</p>
           <p>模型认定明确在跟你说话，或满足“主动闲聊”，就进入回复流程。只想回 @ 和提及、不要模型判断时，把触发模式切到“仅 @ 和提及”。</p>
           <p v-if="!value.merge_disabled">只发 @ 或只叫名字时，等同一个人补充 3 秒。带内容的点名、引用回复和私聊不用等。</p>
           <p>机器人刚插过话时，评分会看到这一点，自己压低闲聊分；不另设固定的冷却时间。</p>
@@ -226,6 +238,9 @@ function updateCriteria(event: Event) {
 .setting-copy > label { display: block; margin: 0; color: var(--text); font-size: 14px; font-weight: 600; line-height: 1.5; }
 .participation-setting > .app-select, .configuration-source > .app-select { width: 260px; max-width: 100%; min-width: 0; }
 .setting-help { margin: 0; color: var(--muted); font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.followup-hint { grid-column: 1 / -1; display: flex; align-items: flex-start; gap: 7px; margin: 0; font-size: 13px; line-height: 1.65; color: var(--text-secondary); }
+.followup-hint svg { flex: none; margin-top: 3px; color: var(--accent-strong); }
+.followup-hint strong { margin-right: 8px; font-weight: 600; color: var(--text); white-space: nowrap; }
 .cooldown-setting { margin-top: 8px; }
 .wait-fields { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); gap: 12px; }
 .threshold-input { position: relative; min-width: 0; }

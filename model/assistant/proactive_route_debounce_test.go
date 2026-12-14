@@ -268,16 +268,17 @@ func TestQuickFollowupPreservesOrdinaryWindow(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		cfg := BotConfig{BotAccount: "42", Participation: &ParticipationPreferences{ChatLevel: "low", MergeWindowSeconds: 20, MergeMaxMessages: 6}}
 		r, provider, store := parkTestRuntime(t, cfg, quietRoute, quietRoute)
-		r.markGroupReplied(debounceTestEvent("root", "one", "哪款合适", time.Now()))
-		time.Sleep(9 * time.Second)
 		park := func(id, user, text string) {
 			ev := enqueueParkTestEvent(t, store, debounceTestEvent(id, user, text, time.Now()))
+			r.noteGroupInterruption(ev)
 			if _, _, handled, result := r.prepareMessageEvent(context.Background(), ev); handled || result != "merged_into_backlog_turn" {
 				t.Fatalf("unexpected route for %s: %s", id, result)
 			}
 		}
 		park("other", "two", "今晚去哪里吃饭")
 		time.Sleep(time.Second)
+		r.markGroupReplied(debounceTestEvent("root", "one", "哪款合适", time.Now()))
+		time.Sleep(9 * time.Second)
 		park("correction", "one", "我问的是相机")
 		time.Sleep(2 * time.Second)
 		park("extra", "one", "只看微单")
@@ -295,10 +296,77 @@ func TestQuickFollowupPreservesOrdinaryWindow(t *testing.T) {
 		if record := latestEventRecord(r, "other"); record.Decision != "pending" {
 			t.Fatalf("其他群友不应提前评分：%+v", record)
 		}
-		time.Sleep(16 * time.Second)
+		time.Sleep(7 * time.Second)
 		synctest.Wait()
 		if got := len(provider.requestsSnapshot()); got != 2 || !strings.Contains(routerInput(provider, 1), "今晚去哪里吃饭") {
 			t.Fatalf("普通消息应在原来的 20 秒时评分，实际调用 %d 次", got)
+		}
+	})
+}
+
+func TestQuickFollowupInterruptedByGroupMember(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cfg := BotConfig{BotAccount: "42", Participation: &ParticipationPreferences{ChatLevel: "low", MergeWindowSeconds: 20}}
+		r, provider, store := parkTestRuntime(t, cfg, quietRoute)
+		event := func(id, user, text string) MessageEvent {
+			return r.bindInboundEventIdentity(debounceTestEvent(id, user, text, time.Now()))
+		}
+		r.markGroupReplied(event("root", "one", "哪款合适"))
+		time.Sleep(time.Second)
+		if err := r.HandleEvent(context.Background(), event("other", "two", "今晚去哪里吃饭")); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(time.Second)
+		ev := enqueueParkTestEvent(t, store, event("follow", "one", "我问的是镜头"))
+		r.parkProactiveRoute(ev, []proactiveReplyCandidate{{Event: ev, Text: ev.RawMessage}})
+		time.Sleep(3 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 0 {
+			t.Fatal("别人插话后不应提前评分")
+		}
+		time.Sleep(17 * time.Second)
+		synctest.Wait()
+		if len(provider.requestsSnapshot()) != 1 {
+			t.Fatal("被打断的追问仍应按普通窗口评分")
+		}
+		r.markGroupReplied(ev)
+		if !r.recentGroupFollowup(event("next", "one", "那另一个呢"), "42", time.Now()) {
+			t.Fatal("新回复应重新开启追问窗口")
+		}
+	})
+}
+
+func TestQuickFollowupInterruptionScopeAndOrdering(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		r, _, store := parkTestRuntime(t, BotConfig{BotAccount: "42", MarkedBotIDs: []string{"marked"}})
+		r.markGroupReplied(debounceTestEvent("root", "one", "问题", time.Now()))
+		time.Sleep(time.Second)
+		other := debounceTestEvent("other", "two", "群聊", time.Now())
+		for name, change := range map[string]func(*MessageEvent){
+			"same":     func(e *MessageEvent) { e.UserID = "one" },
+			"group":    func(e *MessageEvent) { e.GroupID = "another" },
+			"profile":  func(e *MessageEvent) { e.ProfileID = "another" },
+			"bot":      func(e *MessageEvent) { e.SenderIsBot = true },
+			"marked":   func(e *MessageEvent) { e.UserID = "marked" },
+			"self":     func(e *MessageEvent) { e.UserID = "42" },
+			"old":      func(e *MessageEvent) { e.Time -= 10 },
+			"backfill": func(e *MessageEvent) { e.BackfillHistoryOnly = true },
+		} {
+			ev := other
+			change(&ev)
+			r.noteGroupInterruption(ev)
+			if !r.recentGroupFollowup(debounceTestEvent("check", "one", "追问", time.Now()), "42", time.Now()) {
+				t.Fatalf("%s 不应打断同一人的追问", name)
+			}
+		}
+		early := enqueueParkTestEvent(t, store, debounceTestEvent("early", "one", "先到的追问", time.Now()))
+		time.Sleep(200 * time.Millisecond)
+		r.noteGroupInterruption(other)
+		time.Sleep(200 * time.Millisecond)
+		late := enqueueParkTestEvent(t, store, debounceTestEvent("late", "one", "后到的追问", time.Now()))
+		r.noteGroupInterruption(late)
+		if !r.recentGroupFollowup(early, "42", time.Now()) || r.recentGroupFollowup(late, "42", time.Now()) {
+			t.Fatal("同一秒到达的消息应按入队时间判断，不能看处理先后")
 		}
 	})
 }

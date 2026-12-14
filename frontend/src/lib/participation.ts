@@ -48,6 +48,13 @@ export const defaultMergeWindowSeconds = 5;
 export const defaultMergeMessages = 10;
 export const maxMergeWindowSeconds = 120;
 export const maxMergeMessages = 20;
+
+// 与后端 quickFollowupWindow、shortMessageWait 一致。只有能缩短等待时才显示。
+export function quickFollowupHint(p: ParticipationPreferences): string {
+  if (displayedTriggerMode(p.trigger_mode) !== "semantic" || participationMergeMode(p) !== "either") return "";
+  if ((p.merge_window_seconds || defaultMergeWindowSeconds) <= 3 || p.merge_max_messages === 1) return "";
+  return "机器人回复后 30 秒内，同一人再发言且中间无人插话，最多等 3 秒就判断是否接话。";
+}
 export const defaultParticipationScoreThreshold = 60;
 
 // proactiveCriteriaMaxLength 镜像 model/assistant/router_criteria.go 的
