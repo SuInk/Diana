@@ -11,8 +11,17 @@ test("连续追问默认开启，旧设置和自定义值均可恢复", () => {
   const custom = { ...prefs, quick_followup_disabled: true, quick_followup_window_seconds: 90, quick_followup_wait_seconds: 2 };
   const saved = changeParticipationLevel(participationFromConfig({ participation: custom }), "high");
   assert.equal(quickFollowupSettings(saved).enabled, false);
-  assert.match(quickFollowupSettings(saved).hint, /已关闭/);
+  assert.match(quickFollowupSettings(saved).hint, /追问和普通消息一起处理.*15 秒或 6 条/);
   assert.match(quickFollowupSettings({ ...saved, quick_followup_disabled: false }).hint, /90 秒内.*2 秒/);
+});
+
+test("关闭追问加速后，说明跟随普通消息的合并方式和实际等待时间", () => {
+  const p = { ...participationPreset("low"), quick_followup_disabled: true, merge_window_seconds: 20, merge_max_messages: 8 };
+  assert.match(quickFollowupSettings(p).hint, /20 秒或 8 条/);
+  const timed = quickFollowupSettings(changeMergeMode(p, "time"));
+  assert.match(timed.hint, /从第一条消息起等 20 秒/);
+  assert.doesNotMatch(timed.hint, /8 条/);
+  assert.match(quickFollowupSettings({ ...p, merge_max_messages: 1 }).hint, /立即判断/);
 });
 
 test("仅带时间阈值的语义判断允许设置追问，等待过长时可直接调短", () => {
@@ -20,7 +29,8 @@ test("仅带时间阈值的语义判断允许设置追问，等待过长时可�
   assert.match(quickFollowupSettings(prefs).hint, /立即判断/);
   const timed = changeMergeMode(prefs, "time");
   assert.equal(quickFollowupSettings(timed).available, true);
-  assert.match(quickFollowupSettings(timed).hint, /不会提前/);
+  assert.match(quickFollowupSettings(timed).hint, /最多等待.*3 秒/);
+  assert.match(quickFollowupSettings({ ...timed, merge_window_seconds: 1 }).hint, /最多只等 1 秒/);
   assert.match(quickFollowupSettings({ ...timed, quick_followup_wait_seconds: 1 }).hint, /最多等 1 秒/);
   for (const override of [
     { merge_disabled: true }, { merge_count_only: true },

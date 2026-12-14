@@ -66,10 +66,19 @@ export function quickFollowupSettings(p: ParticipationPreferences) {
   const windowSeconds = p.quick_followup_window_seconds || 45;
   const waitSeconds = p.quick_followup_wait_seconds || 3;
   const mergeSeconds = p.merge_window_seconds || defaultMergeWindowSeconds;
-  let hint = `回复后 ${windowSeconds} 秒内，同一人再发言且中间无人插话，最多等 ${waitSeconds} 秒就判断是否接话。`;
-  if (!enabled) hint = "已关闭，追问按普通合并阈值判断。";
-  else if (mode === "either" && p.merge_max_messages === 1) hint = "合并阈值为 1 条，每条消息都会立即判断。";
-  else if (waitSeconds >= mergeSeconds) hint = `普通消息最多等 ${mergeSeconds} 秒，当前设置不会提前判断追问。`;
+  const limit = p.merge_max_messages || defaultMergeMessages;
+  let hint = `机器人回复后 ${windowSeconds} 秒内，同一人继续发言且中间无人插话，最多等 ${waitSeconds} 秒就判断是否接话。`;
+  if (mode === "either" && limit === 1) {
+    hint = "每条消息都会立即判断，追问也不用等。";
+  } else if (!enabled) {
+    hint = mode === "time"
+      ? `追问和普通消息一起处理，从第一条消息起等 ${mergeSeconds} 秒。`
+      : `追问和普通消息一起处理，满 ${mergeSeconds} 秒或 ${limit} 条就判断是否接话。`;
+  } else if (waitSeconds >= mergeSeconds) {
+    hint = mergeSeconds === 1
+      ? "普通消息最多只等 1 秒，追问也一样。"
+      : `「最多等待」需短于 ${mergeSeconds} 秒，才能提前判断追问。`;
+  }
   return { available, enabled, windowSeconds, waitSeconds, hint };
 }
 export const defaultParticipationScoreThreshold = 60;
