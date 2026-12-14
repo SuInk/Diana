@@ -57,7 +57,7 @@ func (p *FileDeliveryPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileDeliveryPluginID,
 		Name:        "文件交付",
-		Version:     "0.1.4",
+		Version:     "0.1.5",
 		Description: "启用内置 Agent 后，模型可以把写好的代码、SVG、Markdown、配置等文本内容直接打包成文件发到会话供下载，不需要命令工具或工作目录。SVG、Mermaid、Markdown、HTML 和代码可附带一张渲染预览图；HTML 页面和 SVG 还能直接渲染成图片、MP4 视频或 GIF 发出（渲染使用内置浏览器，视频和 GIF 需要 ffmpeg）。",
 		Official:    true,
 		BuiltIn:     true,
@@ -155,7 +155,7 @@ func (t *dianaFileDeliveryTool) CatalogDescription() string {
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {
 	return `发工作区已有文件或图片优先用 send 的 files 参数一跳发出；翻译或整理 PDF 优先用 render_media(output="pdf") 发 PDF，除非要求文本。` +
-		`本工具可传 draft_id 直接交付本轮已有的源码，不重抄；也可把内存正文 content 打包成文件（代码/SVG/Markdown/配置/CSV）、合并多个文本文件（paths）或附带代码预览图；给人看、要复制的文本不必用 .txt，发 .md 并把正文放进 Markdown 代码块，客户端打开能渲染、能复制；只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
+		`本工具可传 draft_id 直接交付本轮已有的源码，不重抄；也可把内存正文 content 打包成文件（代码/SVG/Markdown/配置/CSV）、合并多个文本文件（paths）或附带代码预览图；文章和长文本默认发 .md，文章用标题和段落排版，代码示例用代码块；只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
 }
 
 func (t *dianaFileDeliveryTool) InputSchema() map[string]any {
