@@ -4,6 +4,7 @@
 package agent
 
 import (
+	"encoding/json"
 	"regexp"
 	"sort"
 	"strings"
@@ -20,10 +21,6 @@ import (
 //	<parameter=input>{"action":"web","queries":["…"]}</parameter>
 //	</function>
 //	</tool_call>
-//
-// 线上 2026-12-08：k3 经 openai_responses 网关返回时 tool_calls 已经解析好了，
-// 正文里却还留着上面这整段；PlainTextSendToolCallText 把「调工具同一步写的正文」当中途
-// 消息先发，于是这段 XML 被按行拆成五条发进了群。
 //
 // 这里认三种写法：上面的 <function=名字>/<parameter=键>，<invoke name="名字">/
 // <parameter name="键">（MiniMax、Anthropic 风格），以及 <tool_call>{"name":…,"arguments":…}</tool_call>
@@ -42,7 +39,7 @@ var (
 	xmlInvokeCallPattern    = regexp.MustCompile(`(?s)<invoke\s+name\s*=\s*["']([A-Za-z_][A-Za-z0-9_.\-]{0,63})["']\s*>(.*?)(?:</invoke>|\z)`)
 	xmlInvokeParamPattern   = regexp.MustCompile(`(?s)<parameter\s+name\s*=\s*["']([A-Za-z_][A-Za-z0-9_\-]{0,63})["']\s*>(.*?)(?:</parameter>|\z)`)
 	xmlHermesCallPattern    = regexp.MustCompile(`(?s)<tool_call>\s*(\{.*?\})\s*(?:</tool_call>|\z)`)
-	xmlToolCallWrapperTag   = regexp.MustCompile(`(?i)<\s*/?\s*(?:tool_calls?|function_calls|minimax:tool_call)\s*>`)
+	xmlToolCallWrapperTag   = regexp.MustCompile(toolCodePattern + `|(?i)<\s*/?\s*(?:tool_calls?|function_calls|minimax:tool_call)\s*>`)
 	xmlToolCallBlankLines   = regexp.MustCompile(`\n[ \t]*\n(?:[ \t]*\n)+`)
 	callSyntaxHeadPattern   = regexp.MustCompile(`(?m)^[ \t]*([A-Za-z_][A-Za-z0-9_.\-]{0,63})\(\s*\{`)
 	callSyntaxTailPattern   = regexp.MustCompile(`^\s*\)[ \t;]*(?:\n|\z)`)
@@ -116,7 +113,14 @@ func extractXMLToolCalls(text string) (calls []llm.ToolCall, rest string, found 
 	sort.Slice(spans, func(i, j int) bool { return spans[i].start < spans[j].start })
 	var out strings.Builder
 	last := 0
+	examples := toolExample.FindAllStringIndex(text, -1)
 	for _, s := range spans {
+		for len(examples) > 0 && examples[0][1] <= s.start {
+			examples = examples[1:]
+		}
+		if len(examples) > 0 && examples[0][0] <= s.start {
+			continue
+		}
 		if s.start < last {
 			continue
 		}
@@ -124,8 +128,16 @@ func extractXMLToolCalls(text string) (calls []llm.ToolCall, rest string, found 
 		last = s.end
 		calls = append(calls, s.call)
 	}
+	if len(calls) == 0 {
+		return nil, text, false
+	}
 	out.WriteString(text[last:])
-	rest = xmlToolCallWrapperTag.ReplaceAllString(out.String(), "")
+	rest = xmlToolCallWrapperTag.ReplaceAllStringFunc(out.String(), func(tag string) string {
+		if strings.HasPrefix(tag, "<") {
+			return ""
+		}
+		return tag
+	})
 	rest = strings.TrimSpace(xmlToolCallBlankLines.ReplaceAllString(rest, "\n\n"))
 	return calls, rest, true
 }
@@ -148,16 +160,119 @@ func xmlParameters(pattern *regexp.Regexp, body string) map[string]any {
 	return arguments
 }
 
-// stripDuplicateXMLToolCalls 处理网关已经把 XML 解析成 tool_calls、却把原文留在正文里的
-// 响应：调用以 tool_calls 为准，正文只留调用之外的话。不剥的话这段 XML 会被当成「调工具
-// 同一步写的正文」先发出去，也会原样进下一轮的历史。
-func stripDuplicateXMLToolCalls(resp *llm.GenerateResponse) {
+// 工具调用示例可以放在行内代码或围栏中。
+const toolCodePattern = "(?s:```.*?(?:```|$)|~~~.*?(?:~~~|$))|`[^`\n]*`"
+
+var toolExample = regexp.MustCompile(toolCodePattern)
+
+const toolTagPattern = `(?i)<\s*/?\s*((?:tool_calls?|function_calls|minimax:tool_call|tool_name|tools_execute|diana-cmd)(?:[\s>/]|$)|send\s+(?:messages|text|files)\s*=|function\s*=|invoke\s+name\s*=)`
+
+var toolMarkup = regexp.MustCompile(toolCodePattern + "|" + toolTagPattern +
+	`|<([A-Za-z_][\w.-]*)(?:\s*>|\s+([A-Za-z_][\w.-]*)\s*=)`)
+
+// 工具信封有时没有 XML 外壳。JSON 只做识别，不能把正文里的参数拿去执行。
+var toolJSONEnvelope = regexp.MustCompile(`(?i)\btools_execute\s*\(\s*\{|"(?:tool_calls?|function_call)"\s*:\s*[\[{]|"type"\s*:\s*"(?:function_call|tool_call|tool_use)"|"action"\s*:\s*"tool"`)
+var toolJSONName = regexp.MustCompile(`(?i)"(name|tool|tool_name)"\s*:\s*"([\w.-]+)"`)
+var toolJSONArgs = regexp.MustCompile(`(?i)"(arguments|parameters|input|args)"\s*:`)
+
+func declaredToolParameter(tools []llm.ToolDefinition, name, key string) bool {
+	for _, def := range tools {
+		if def.Name != name {
+			continue
+		}
+		props, _ := def.Parameters["properties"].(map[string]any)
+		if _, ok := props[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// ContainsToolMarkup 只用于拦截，不从疑似调用构造或执行动作。
+// 裸标签必须同时命中本次请求的工具名和参数名，避免拦下普通 HTML。
+func ContainsToolMarkup(text string, tools []llm.ToolDefinition) bool {
+	if strings.Contains(text, "{") {
+		plain := toolExample.ReplaceAllString(text, "")
+		if toolJSONEnvelope.MatchString(plain) {
+			return true
+		}
+		if args := toolJSONArgs.FindStringSubmatch(plain); args != nil {
+			for _, name := range toolJSONName.FindAllStringSubmatch(plain, -1) {
+				if !strings.EqualFold(name[1], "name") || strings.EqualFold(args[1], "arguments") {
+					return true
+				}
+				// name 和 input 也常见于普通数据，需命中当前工具。
+				for _, def := range tools {
+					if def.Name == name[2] {
+						return true
+					}
+				}
+			}
+		}
+	}
+	if !strings.Contains(text, "<") {
+		return false
+	}
+	var name string
+	end := 0
+	for _, m := range toolMarkup.FindAllStringSubmatchIndex(text, -1) {
+		if m[2] >= 0 {
+			return true
+		}
+		if m[4] < 0 {
+			name = ""
+			continue
+		}
+		tag := text[m[4]:m[5]]
+		// 除了 <工具><参数>，模型也会把参数写成 <工具 参数="..."/>。
+		// react 和 sticker 是聊天允许的内联表达，留给出站解析器。
+		if m[6] >= 0 {
+			if tag != "react" && tag != "sticker" && declaredToolParameter(tools, tag, text[m[6]:m[7]]) {
+				return true
+			}
+			name = ""
+			continue
+		}
+		if name != "" && strings.TrimSpace(text[end:m[0]]) == "" && declaredToolParameter(tools, name, tag) {
+			return true
+		}
+		name, end = tag, m[1]
+	}
+	return false
+}
+
+// 自动进度独立返回。原始旁白不混入历史，也不能给空 send 补正文。
+// Responses 续接优先回放原始 output，同步移除消息，保留调用和签名推理的原始字节。
+func (r *Runner) prepareToolResponse(resp *llm.GenerateResponse) string {
 	if resp == nil || len(resp.ToolCalls) == 0 {
-		return
+		return ""
 	}
-	if _, rest, found := extractXMLToolCalls(resp.Text); found {
-		resp.Text = rest
+	if !r.cfg.PlainTextReplyMode {
+		// 其他协议允许正文写在收尾信封之外。
+		if _, rest, found := extractXMLToolCalls(resp.Text); found {
+			resp.Text = rest
+		}
+		return ""
 	}
+	var progress string
+	if r.cfg.PlainTextSendToolCallText && r.cfg.MidTurnSend != nil {
+		progress = plainTextToolProgress(resp.Text, resp.ToolCalls)
+	}
+	resp.Text = ""
+	if len(resp.ResponsesOutput) == 0 {
+		return progress
+	}
+	items := make([]json.RawMessage, 0, len(resp.ResponsesOutput))
+	for _, raw := range resp.ResponsesOutput {
+		var item struct {
+			Type string `json:"type"`
+		}
+		if json.Unmarshal(raw, &item) != nil || item.Type != "message" {
+			items = append(items, raw)
+		}
+	}
+	resp.ResponsesOutput = items
+	return progress
 }
 
 func isFinalizeCallName(name string) bool {

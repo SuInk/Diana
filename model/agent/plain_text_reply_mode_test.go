@@ -334,9 +334,7 @@ func TestPlainTextReplyModeWithCoreToolsShowsOnlyCatalog(t *testing.T) {
 	}
 }
 
-// PlainTextSendToolCallText：调工具同一步写的正文先当中途消息发出去；同一步显式调了 send
-// 的以 send 为准，<silent/> 和空正文不发，开关关着时照旧丢掉。
-func TestPlainTextSendToolCallTextSendsSideTextBeforeTools(t *testing.T) {
+func TestPlainTextToolProgressAndExplicitSend(t *testing.T) {
 	run := func(enabled bool, steps ...*llm.GenerateResponse) ([]string, string, *plainTextModeStubTool) {
 		tool := &plainTextModeStubTool{name: "lookup", output: "ok"}
 		var midSends []string
@@ -370,12 +368,12 @@ func TestPlainTextSendToolCallTextSendsSideTextBeforeTools(t *testing.T) {
 	}
 
 	sends, final, tool := run(true,
-		&llm.GenerateResponse{Text: "<think>先查</think>好嘞，我去翻翻", ToolCalls: []llm.ToolCall{lookup("t1")}},
+		&llm.GenerateResponse{Text: "数据还在加载。", ToolCalls: []llm.ToolCall{lookup("t1")}},
 		&llm.GenerateResponse{Text: "<silent/>", ToolCalls: []llm.ToolCall{lookup("t2")}},
 		&llm.GenerateResponse{ToolCalls: []llm.ToolCall{lookup("t3")}},
 		&llm.GenerateResponse{Text: "查完了，结果正常"},
 	)
-	if strings.Join(sends, "|") != "好嘞，我去翻翻" || final != "查完了，结果正常" || tool.calls != 3 {
+	if strings.Join(sends, "|") != "数据还在加载。" || final != "查完了，结果正常" || tool.calls != 3 {
 		t.Fatalf("sends = %q, final = %q, tool calls = %d", sends, final, tool.calls)
 	}
 
@@ -396,6 +394,76 @@ func TestPlainTextSendToolCallTextSendsSideTextBeforeTools(t *testing.T) {
 	)
 	if len(sends) != 0 {
 		t.Fatalf("side text must stay unsent when the option is off: %q", sends)
+	}
+	sends, final, _ = run(true,
+		&llm.GenerateResponse{Text: "不应用作空消息的正文", ToolCalls: []llm.ToolCall{{ID: "s1", Name: FinalizeToolName, Arguments: map[string]any{}}}},
+		&llm.GenerateResponse{Text: "已补充正文"},
+	)
+	if len(sends) != 0 || final != "已补充正文" {
+		t.Fatalf("empty send exposed side text: %q, %q", sends, final)
+	}
+}
+
+func TestPlainTextToolProgressKeepsPlainText(t *testing.T) {
+	calls := []llm.ToolCall{
+		{ID: "step_42", Name: "search", Arguments: map[string]any{"action": "web", "queries": []string{"蓝色星原"}}},
+		{ID: "job_13", Name: "file_read", Arguments: map[string]any{"path": "说明书"}},
+		{ID: "job_14", Name: "sticker", Arguments: map[string]any{"operation": "find", "query": "开心"}},
+	}
+	for _, text := range []string{
+		"数据还在加载。", "结果（第二页）有了！", "我去查一下蓝色星原", "Google Search 的结果出来了。", "说明书里提到过。", "下载了 100200 字节", "官网是 example.test",
+		"第一步完成。\n第二步还在跑。", "Almost done.", "結果を確認中です。", "🎉 已经找到啦",
+	} {
+		if got := plainTextToolProgress(text, calls); got != text {
+			t.Errorf("lost progress %q -> %q", text, got)
+		}
+	}
+	for _, block := range []string{
+		`<search><action>web</action><queries>["另一个值"]</queries></search>`,
+		`<file_read path="a>b"/>`, `<search-operations/>`, `<sticker operation="find"/>`, `<send messages={["内容"]}/>`,
+		`<tool_call><tool_name>search</tool_name><args>{"q":"词"}</args></tool_call>`,
+		`<tools_execute name="search" input='{"q":"词"}'/>`,
+		`<diana-cmd>tools_execute({"name":"search","input":{}})</diana-cmd>`,
+		`search({"x":{"nested":"}括号"}})`, `{"name":"search","arguments":{"q":"词"}}`,
+		`{"tool":"search","queries":["词"]}`, `[{"name":"search","arguments":{}}]`,
+	} {
+		if got := plainTextToolProgress("前文"+block+"后文", calls); got != "前文后文" {
+			t.Errorf("%q -> %q", block, got)
+		}
+		if got := plainTextToolProgress(block, calls); got != "" {
+			t.Errorf("sent %q", got)
+		}
+	}
+	for in, want := range map[string]string{
+		"[进度]正文<search/>结尾":              "[进度]正文结尾",
+		"正文<sticker><operation>还没结束":     "正文",
+		"正文\nsticker operation find\n后文": "正文\n后文",
+		"开头<search><action>未闭合":          "开头", "甲<search/>乙<file_read/>丙": "甲乙丙",
+		"开头<tool_call>半截": "开头", "开头search({": "开头",
+		"甲\nsearch action web\n乙": "甲\n乙", "先核对 search action web": "先核对", "step_42": "", "<silent/>": "",
+	} {
+		if got := plainTextToolProgress(in, calls); got != want {
+			t.Errorf("%q -> %q want %q", in, got, want)
+		}
+	}
+}
+
+func TestAutomaticProgressDropsAllAngleTags(t *testing.T) {
+	calls := []llm.ToolCall{{Name: "search", ID: "job_1"}}
+	for in, want := range map[string]string{
+		`我去查一下蓝色星原<react emoji="1"/>`:                     "我去查一下蓝色星原",
+		`<diana-quote id="123"/>有新线索`:                     "有新线索",
+		`<sticker>开心</sticker>继续找`:                        "继续找",
+		`前文<unknown attr="x>y"><arg>隐藏</arg></unknown>后文`: "前文后文",
+		`甲<新标记/>乙<>丙`:                                     "甲乙丙",
+		`<react emoji="1"/>`:                              "",
+		`甲<diana-message/>乙<diana-br/>丙`:                  "甲\n乙\n丙",
+		`前文<unknown attr="一半`:                             "前文",
+		`<silent/>继续`:                                     "",
+	} {
+		if got := plainTextToolProgress(in, calls); got != want {
+			t.Errorf("%q -> %q want %q", in, got, want)
+		}
 	}
 }
 

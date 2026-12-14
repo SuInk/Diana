@@ -150,10 +150,8 @@ type Config struct {
 	// 上下文的同时，依然暴露 send 工具以支持中途多次发送（MidTurnSend）以及单步携带
 	// messages[] 气泡、reply_to、sticker、reaction、files 等结构化收尾字段。
 	PlainTextAllowSendTool bool `json:"-"`
-	// PlainTextSendToolCallText 配合 PlainTextReplyMode 和 MidTurnSend：模型在调工具的
-	// 同一步写的那句正文（「我去翻翻他的 repo」「红方上马了，我走这手」）当作中途消息
-	// 立刻发出去，不再丢掉。多步任务常常要几十秒到两三分钟，这句话是对方唯一能先
-	// 看到的东西。同一步已经显式调了 send、或正文是 <silent/> 时不发。
+	// PlainTextSendToolCallText 允许把原生工具步骤中剥离调用副本后的正文作为中途消息发送。
+	// 仅用于纯文本直出模式，同一步显式调用 send 时以 send 为准。
 	PlainTextSendToolCallText bool `json:"-"`
 	// FinalizeFields 给 send 追加可选的字符串字段，模型在收尾时顺手填写，
 	// 值原样出现在 Response.FinalizeFields 里，由调用方决定怎么用（例如按关键词配一张

@@ -35,3 +35,5 @@ func onlySendResults(messages []llm.Message) bool {
 // emptySendFeedback 是 send 了空正文又没填 silent 时退回的话：两种合法写法都是协议本身，
 // 不是退路。
 const emptySendFeedback = "这条没有发出：send 的 text 是空的，没有发出任何消息。要回复就把话写进 text；这一轮不回复就填 silent=true，silent_reason 写一句原因。"
+
+const toolMarkupFeedback = "上次回复正文含有工具调用，未发送。需要执行时请通过原生工具调用，不要把调用写进正文。若已经有结果，直接回答。展示调用示例时请用代码块。"

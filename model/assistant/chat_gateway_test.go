@@ -1016,11 +1016,10 @@ func TestChatGatewayPlaintextRuleFollowsConfig(t *testing.T) {
 	}
 }
 
-// 主聊天把调工具同一步写的那句话当中途消息先发出去。
-func TestPrepareChatGatewayRunSendsToolCallText(t *testing.T) {
-	runCfg, _ := prepareChatGatewayRun(nil, agent.Config{}, agent.NewToolRegistry(), false)
-	if !runCfg.PlainTextSendToolCallText {
-		t.Fatal("chat gateway should send the text written alongside tool calls")
+func TestPrepareChatGatewayRunAllowsToolProgress(t *testing.T) {
+	cfg, _ := prepareChatGatewayRun(nil, agent.Config{}, agent.NewToolRegistry(), false)
+	if !cfg.PlainTextSendToolCallText {
+		t.Fatal("automatic progress disabled")
 	}
 }
 
@@ -1063,7 +1062,7 @@ func TestChatInBurstCanStaySilent(t *testing.T) {
 }
 
 // 生产 k3：同一步调工具的正文带 react，定稿则把 quote 当成包裹正文的双标签。
-func TestChatGatewayToolProgressAndFinalMarkup(t *testing.T) {
+func TestChatGatewayPlainProgressAndFinalMarkup(t *testing.T) {
 	withFastSendTiming(t)
 	cfg := DefaultBotConfig()
 	cfg.Platform = PlatformOneBotV11
@@ -1073,7 +1072,7 @@ func TestChatGatewayToolProgressAndFinalMarkup(t *testing.T) {
 	tool := &chatGatewayStubTool{name: dianaChatHistoryToolName, output: "找到了"}
 	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, i int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
 		if i == 0 {
-			return &llm.GenerateResponse{Text: `<react emoji="128557"/>哼，我不服气！`,
+			return &llm.GenerateResponse{Text: `<react emoji="128557"/>哼，<tool_call><react emoji="1"/></tool_call>我不服气！`,
 				ToolCalls: []llm.ToolCall{{ID: "hist", Name: dianaChatHistoryToolName, Arguments: map[string]any{"query": "比赛"}}}}, nil
 		}
 		return &llm.GenerateResponse{Text: `<react emoji="424" id="10001"/><diana-quote id="10001"/>找到了</quote>`}, nil
@@ -1089,7 +1088,7 @@ func TestChatGatewayToolProgressAndFinalMarkup(t *testing.T) {
 	if got := channel.sentSnapshot(); len(got) != 1 || got[0].Text != "哼，我不服气！" {
 		t.Errorf("progress = %+v", got)
 	}
-	if got := recordedCallsByAction(channel.callsSnapshot(), "set_msg_emoji_like"); len(got) != 1 || got[0].params["emoji_id"] != "128557" {
+	if got := recordedCallsByAction(channel.callsSnapshot(), "set_msg_emoji_like"); len(got) != 0 {
 		t.Errorf("progress reactions = %+v", got)
 	}
 	if emoji, id := slot.take(); emoji != "424" || id != "10001" {

@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 
@@ -117,7 +118,7 @@ func TestSalvageXMLToolCalls(t *testing.T) {
 }
 
 // 线上那次的形状：原生 tool_calls 和正文里的 XML 同时在。调用以 tool_calls 为准，
-// XML 不当成「调工具同一步写的正文」先发出去，也不进下一轮的历史；XML 外的话照发。
+// XML 不当成「调工具同一步写的正文」先发出去，也不进下一轮的历史。
 func TestPlainTextSideTextDropsDuplicateXMLToolCall(t *testing.T) {
 	run := func(text string) ([]string, *plainTextModeClient, *plainTextModeStubTool) {
 		tool := &plainTextModeStubTool{name: "lookup", output: "ok"}
@@ -162,8 +163,58 @@ func TestPlainTextSideTextDropsDuplicateXMLToolCall(t *testing.T) {
 	}
 
 	sends, _, _ = run("我去翻翻\n" + leakedXMLToolCall)
-	if strings.Join(sends, "|") != "我去翻翻" {
+	if len(sends) != 1 || sends[0] != "我去翻翻" {
 		t.Fatalf("sends = %q", sends)
+	}
+}
+
+func TestNativeEchoNotSentOrReplayed(t *testing.T) {
+	const echo = "<lookup>\n<task>额外参数</task>\n</lookup>"
+	for text, want := range map[string]string{
+		echo: "", "我去查一下" + echo: "我去查一下", "我来翻翻原生参数": "我来翻翻原生参数",
+		"前文" + echo + "后文": "前文后文", "<think>过程</think>我去查查": "我去查查",
+		"lookup({})": "", "好啦<lookup><task>半截": "好啦", `{"tool":"lookup","task":"示例"}`: "", "": "",
+	} {
+		tool := &plainTextModeStubTool{name: "lookup", output: "ok"}
+		raw, _ := json.Marshal(map[string]any{"type": "message", "content": []any{map[string]any{"type": "output_text", "text": text}}})
+		const call = `{"type":"function_call","call_id":"c1","name":"lookup","arguments":"{\"task\":\"原生参数\"}"}`
+		const reasoning = `{"type":"reasoning","id":"item"}`
+		client := &plainTextModeClient{responses: []*llm.GenerateResponse{
+			{Text: text, ToolCalls: []llm.ToolCall{{ID: "c1", Name: "lookup", Arguments: map[string]any{"task": "原生参数"}}}, ResponsesOutput: []json.RawMessage{json.RawMessage(reasoning), raw, json.RawMessage(call)}},
+			{Text: "已查到"},
+		}}
+		var sends []string
+		runner, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true, PlainTextSendToolCallText: true, MidTurnSend: func(_ context.Context, input MidTurnSendInput) (string, error) {
+			sends = append(sends, input.Text)
+			return "已发送", nil
+		}}, NewToolRegistry(tool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer runner.Close()
+		resp, err := runner.Run(t.Context(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "查一查"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tool.calls != 1 || resp.Text != "已查到" || strings.Join(sends, "|") != want || (want == "" && len(sends) > 0) {
+			t.Fatalf("calls=%d sends=%q reply=%q", tool.calls, sends, resp.Text)
+		}
+		seen := false
+		for _, m := range client.requests[1].Messages {
+			if m.Role != llm.RoleAssistant || len(m.ToolCalls) == 0 {
+				continue
+			}
+			seen = true
+			if m.Content != "" || len(m.ToolCalls) != 1 || m.ToolCalls[0].Arguments["task"] != "原生参数" {
+				t.Fatalf("unexpected continuation: %+v", m)
+			}
+			if len(m.ResponsesOutput) != 2 || string(m.ResponsesOutput[0]) != reasoning || string(m.ResponsesOutput[len(m.ResponsesOutput)-1]) != call {
+				t.Fatal("lost native continuation")
+			}
+		}
+		if !seen {
+			t.Fatal("missing tool call history")
+		}
 	}
 }
 
@@ -254,5 +305,88 @@ func TestPlainTextModeExecutesCallSyntaxWrittenAsText(t *testing.T) {
 	}
 	if text, silent, _ := parsePlainTextReplyOutput(leakedCallSyntax); silent || text != "懂了，是被降智后呆滞的流口水" {
 		t.Fatalf("text = %q silent = %v", text, silent)
+	}
+}
+
+func TestPlainTextRejectsUnparsedCallsOnce(t *testing.T) {
+	const bare = "<lookup>\n<task>不要执行</task>\n</lookup>"
+	const wrapper = `<tool_call><tool_name>lookup</tool_name><args>{"task":"不要执行"}</args></tool_call>`
+	send := func(body string) *llm.GenerateResponse {
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{Name: FinalizeToolName, ID: "s", Arguments: map[string]any{"messages": []any{body}}}}}
+	}
+	for _, tc := range []struct {
+		name          string
+		first, second *llm.GenerateResponse
+		silent        bool
+	}{
+		{"bare", &llm.GenerateResponse{Text: "我查一下" + bare}, &llm.GenerateResponse{Text: "收到"}, false},
+		{"wrapper", &llm.GenerateResponse{Text: wrapper}, &llm.GenerateResponse{Text: "收到"}, false},
+		{"attribute", &llm.GenerateResponse{Text: `<tools_execute name="lookup" input='{"task":"不要执行"}'/>后文`}, send("收到"), false},
+		{"cmd", &llm.GenerateResponse{Text: `前文<diana-cmd>tools_execute({"name":"lookup","input":{"task":"不要执行"}})</diana-cmd>`}, send("收到"), false},
+		{"pseudo_send", &llm.GenerateResponse{Text: `<send messages={["不要执行"]}/>`}, send("收到"), false},
+		{"tool_attr", &llm.GenerateResponse{Text: `<lookup task="不要执行"/>`}, send("收到"), false},
+		{"send", send(bare), send("收到"), false},
+		{"json", &llm.GenerateResponse{Text: `{"name":"lookup","arguments":{"task":"不要执行"}}`}, send("收到"), false},
+		{"send_json", send(`我去查一下 {"tool_calls":[{"name":"lookup","args":{}}]}`), send("收到"), false},
+		{"repeat", &llm.GenerateResponse{Text: bare}, send(wrapper), true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tool := &plainTextModeStubTool{name: "lookup"}
+			client := &plainTextModeClient{responses: []*llm.GenerateResponse{tc.first, tc.second}}
+			runner, err := NewRunner(client, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true}, NewToolRegistry(tool))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer runner.Close()
+			resp, err := runner.Run(t.Context(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "查一下"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(client.requests) != 2 || tool.calls != 0 || resp.Silent != tc.silent || tc.silent && resp.Text != "" || !tc.silent && resp.Text != "收到" {
+				t.Fatalf("requests=%d calls=%d silent=%t text=%q", len(client.requests), tool.calls, resp.Silent, resp.Text)
+			}
+			for _, m := range client.requests[1].Messages {
+				if strings.Contains(m.Content, "不要执行") || len(m.ToolCalls) > 0 {
+					t.Fatal("replayed rejected markup")
+				}
+			}
+		})
+	}
+}
+
+func TestToolMarkupBoundaries(t *testing.T) {
+	defs := []llm.ToolDefinition{{Name: "lookup", Parameters: (&plainTextModeStubTool{}).InputSchema()}}
+	for _, text := range []string{"<div><lookup><task>未完成", "<tool_calls>", "<TOOL_CALL>", "<function=lookup>", "<lookup task=", "我去查 tools_execute({", "<diana-cmd>", "<tools_execute name="} {
+		if !ContainsToolMarkup(text, defs) {
+			t.Errorf("missed %q", text)
+		}
+	}
+	for _, text := range []string{"<lookup><title>示例</title></lookup>", `<lookup title="说明"/>`, "`<tools_execute name='lookup'/>`", "```xml\n<diana-cmd>tools_execute({})</diana-cmd>\n```", "<div><task>例</task></div>", "`<lookup><task>值</task></lookup>`", "<tool_callback>", `{"name":"示例","status":"ok"}`, `{"name":"data","input":"正常内容"}`, "```json\n" + `{"name":"lookup","arguments":{}}` + "\n```", "~~~xml\n" + leakedXMLToolCall + "\n~~~", "```go\nlookup({})\n```"} {
+		if ContainsToolMarkup(text, defs) {
+			t.Errorf("blocked %q", text)
+		}
+		if _, _, ok := extractXMLToolCalls(text); ok {
+			t.Errorf("executed example %q", text)
+		}
+	}
+}
+
+func TestMidTurnSendRejectsToolMarkup(t *testing.T) {
+	tool := &plainTextModeStubTool{name: "lookup"}
+	runner, err := NewRunner(&plainTextModeClient{}, Config{PlainTextReplyMode: true, PlainTextAllowSendTool: true, MidTurnSend: func(_ context.Context, in MidTurnSendInput) (string, error) {
+		if in.Text != "前文后文" {
+			t.Fatalf("unexpected text %q", in.Text)
+		}
+		return "ok", nil
+	}}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runner.Close()
+	if _, ok := runner.executeMidTurnSend(t.Context(), map[string]any{"messages": []any{"<lookup><task>示例</task></lookup>"}}, nil); ok {
+		t.Fatal("accepted tool markup")
+	}
+	if _, ok := runner.executeMidTurnSend(t.Context(), map[string]any{"messages": []any{"前文<lookup><task>示例</task></lookup>后文"}}, nil); !ok {
+		t.Fatal("dropped text around markup")
 	}
 }
