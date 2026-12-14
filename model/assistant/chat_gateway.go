@@ -46,6 +46,12 @@ func chatGatewayActive(ctx context.Context) bool {
 	return purpose == "" || purpose == PurposeReply
 }
 
+func offersTelegramRichReply(cfg BotConfig, event MessageEvent) bool {
+	return !event.webChat && !event.voiceCall && !event.roomCall &&
+		NormalizePlatformID(firstNonEmpty(event.Platform, cfg.Platform)) == PlatformTelegram &&
+		cfg.TelegramRichMessagesEnabled() && !markdownToPlainForConfig(cfg)
+}
+
 // chatGatewayNameRule 告诉模型自己叫什么、群里喊哪些词是在叫它。这里列的是群聊
 // 触发词，不是名字的别名，照实叫「触发词」。
 func chatGatewayNameRule(cfg BotConfig) string {
@@ -100,7 +106,11 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	var fmtParts []string
 	// 12-07 生产：工作区里已经下好、转好了图，最后一步只写了纯文本「官方立绘在这儿 ↓」就收尾，
 	// 图没发出去。纯文本回复不会附带文件这件事要写明，模型才会用 send(files) 收尾。
-	fmtParts = append(fmtParts, "直接用纯文本回复，不加 <send> 包裹。纯文本回复不会附带文件；send(...) 仅用于中途消息或发文件，交付用 send(files=[...])，配文放 messages，不重复发送")
+	if offersTelegramRichReply(cfg, event) {
+		fmtParts = append(fmtParts, "按回复内容选择发送方式。简短回答和闲聊直接写正文，不加 <send> 包裹。需要展开分析、对比方案、整理实测数据、写教程或推导公式时，最后一步调用 send(rich=...)，把完整 Markdown 放进 rich，表格和说明一起发，不重复输出正文。纯文本回复不会附带文件；中途消息用 send(messages=[...])，交付文件用 send(files=[...])，配文放 messages，不重复发送")
+	} else {
+		fmtParts = append(fmtParts, "直接用纯文本回复，不加 <send> 包裹。纯文本回复不会附带文件；send(...) 仅用于中途消息或发文件，交付用 send(files=[...])，配文放 messages，不重复发送")
+	}
 	if replyReferenceMode(cfg) == ReplyDecorationAuto {
 		fmtParts = append(fmtParts, "要引用更早的某条消息时，把那一条写成 <message quote=\"MSG_ID\">内容</message>")
 	}

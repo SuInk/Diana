@@ -1371,3 +1371,91 @@ func TestChatGatewayDirectPhotoRequests(t *testing.T) {
 		}
 	}
 }
+
+func TestChatGatewayRichOnlyOnMarkdownTelegram(t *testing.T) {
+	cfg := BotConfig{Platform: PlatformTelegram}
+	if !offersTelegramRichReply(cfg, MessageEvent{Kind: EventKindPrivate}) {
+		t.Fatal("Telegram private chats should offer rich by default")
+	}
+	for _, tc := range []struct {
+		cfg   BotConfig
+		event MessageEvent
+	}{
+		{cfg, MessageEvent{webChat: true}},
+		{cfg, MessageEvent{voiceCall: true}},
+		{cfg, MessageEvent{roomCall: true}},
+		{cfg, MessageEvent{Platform: PlatformQQOfficial}},
+		{BotConfig{Platform: PlatformTelegram, MarkdownToPlain: boolPointer(true)}, MessageEvent{}},
+		{BotConfig{Platform: PlatformOneBotV11, MarkdownToPlain: boolPointer(false)}, MessageEvent{}},
+	} {
+		if offersTelegramRichReply(tc.cfg, tc.event) {
+			t.Errorf("unexpected send.rich on %s, web=%v voice=%v room=%v", tc.cfg.Platform, tc.event.webChat, tc.event.voiceCall, tc.event.roomCall)
+		}
+	}
+}
+
+func TestChatGatewayTelegramRichDelivery(t *testing.T) {
+	withFastSendTiming(t)
+	const table = "| 方案 | 耗时 |\n|---|---|\n| 甲 | 10ms |\n| 乙 | 5ms |"
+	for _, tc := range []struct {
+		name, text     string
+		rich, disabled bool
+		wantBlock      string
+	}{
+		{"explicit article", "第一段说明。\n\n第二段说明。", true, false, "paragraph"},
+		{"explicit table", "方案对比\n\n" + table + "\n\n乙更快。", true, false, "table"},
+		{"direct table", table, false, false, "table"},
+		{"chat", "收到", false, false, ""},
+		{"disabled", table, false, true, ""},
+		{"unsupported spoiler", "||结论||", true, false, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true, MaxReplyChars: 8000, TelegramRichMessages: boolPointer(!tc.disabled)}.WithDefaults()
+			api := newFakeTelegramAPI(t, nil)
+			channel := NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.server.URL, RichMessages: !tc.disabled})
+			provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				if purpose != PurposeReply {
+					return &llm.GenerateResponse{Text: "{}", Model: "test-chat"}, nil
+				}
+				for _, tool := range req.Tools {
+					if tool.Name != agent.FinalizeToolName {
+						continue
+					}
+					props, _ := tool.Parameters["properties"].(map[string]any)
+					_, offered := props["rich"]
+					var prompt string
+					for _, m := range req.Messages {
+						if m.Role == llm.RoleSystem {
+							prompt += m.Content
+						}
+					}
+					if offered == tc.disabled || strings.Contains(prompt, "send(rich=") != offered || strings.Contains(tool.Description, "rich") != offered {
+						t.Errorf("rich schema and instructions disagree, disabled=%v offered=%v", tc.disabled, offered)
+					}
+					if tc.rich {
+						return &llm.GenerateResponse{Model: "test-chat", Text: "不应重复发出", ToolCalls: []llm.ToolCall{{ID: "article", Name: tool.Name, Arguments: map[string]any{"rich": tc.text}}}}, nil
+					}
+					return &llm.GenerateResponse{Text: tc.text, Model: "test-chat"}, nil
+				}
+				return nil, errors.New("missing send tool")
+			}}
+			rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindGroup, GroupID: "-123", UserID: "42", MessageID: "9001", RawMessage: "说明一下", ToMe: true}
+			reply, err := rt.replyTo(t.Context(), event, event.RawMessage)
+			if err != nil {
+				t.Fatal(err)
+			}
+			plain, rich := api.callsOf("sendMessage"), api.callsOf("sendRichMessage")
+			if len(plain)+len(rich) != 1 || (tc.wantBlock != "") != (len(rich) == 1) || strings.Contains(reply, "不应重复发出") {
+				t.Fatalf("plain=%d rich=%d reply=%q", len(plain), len(rich), reply)
+			}
+			if len(rich) == 1 {
+				payload, _ := rich[0].Params["rich_message"].(map[string]any)
+				blocks, _ := payload["blocks"].([]any)
+				if !telegramRichContainsType(blocks, tc.wantBlock) {
+					t.Fatalf("missing %s in %#v", tc.wantBlock, blocks)
+				}
+			}
+		})
+	}
+}

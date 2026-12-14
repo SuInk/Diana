@@ -65,7 +65,7 @@ func TestTelegramRichMathLeavesPricesAndCode(t *testing.T) {
 
 func TestTelegramRichMathInsideStructures(t *testing.T) {
 	blocks, ok := telegramRichBlocks("- 概率 $P(A)$\n- 期望 $E[X]$\n\n| 式子 |\n| --- |\n| $x^2$ |")
-	if !ok || !telegramRichHasMath(blocks[0]) || !telegramRichHasMath(blocks[1]) {
+	if !ok || !telegramRichContainsType(blocks[0], "mathematical_expression") || !telegramRichContainsType(blocks[1], "mathematical_expression") {
 		t.Fatalf("blocks=%#v ok=%v", blocks, ok)
 	}
 	if _, ok := telegramRichBlocks("占位 0"); ok {
@@ -110,7 +110,7 @@ func TestStructuredReplyRespectsBubbleCap(t *testing.T) {
 			t.Fatalf("formula split across bubbles: %q", bubble)
 		}
 		blocks, ok := telegramRichBlocks(bubble)
-		if ok && telegramRichHasMath(blocks) {
+		if ok && telegramRichContainsType(blocks, "mathematical_expression") {
 			maths++
 			if !telegramRichNeeded(blocks) {
 				t.Fatalf("formula bubble must use sendRichMessage: %q", bubble)

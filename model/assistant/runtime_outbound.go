@@ -102,6 +102,7 @@ func (r *Runtime) deliverChunks(ctx context.Context, event MessageEvent, chunks 
 			chunk = qqOfficialDropLeadingSenderMention(chunk, event.UserID)
 		}
 		msg := OutgoingMessage{
+			telegramRichReply: event.telegramRichReply,
 			Text:              chunk,
 			LiteralText:       decoration.LiteralText,
 			NoPlainAtMentions: subscriptionPushKindFromContext(ctx) != "",

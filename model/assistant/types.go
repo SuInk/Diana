@@ -304,6 +304,7 @@ type MessageEvent struct {
 	// replyQuoteCandidates 决定；为空时 auto 档只给 MessageID 本身。
 	replyQuoteCandidates   []MessageEvent
 	replyDeliveryMode      replyDeliveryMode
+	telegramRichReply      bool
 	replyLineBreakMode     replyLineBreakMode
 	replyAuditImageContext string
 	imageResolutionRun     bool
@@ -359,6 +360,9 @@ type QuotedMessage struct {
 }
 
 type OutgoingMessage struct {
+	// 主聊天本轮显式选择了 send.rich，最终仍需检查平台能力和 Markdown 结构。
+	telegramRichReply bool
+
 	PlatformScope   string
 	GuildID         string
 	Platform        string
@@ -3548,9 +3552,7 @@ func debugModeEnabled(cfg BotConfig) bool {
 	return cfg.DebugModeEnabled == nil || *cfg.DebugModeEnabled
 }
 
-// TelegramRichMessagesEnabled 未配置时开启：发送层逐条判断，只有标题、列表、表格这些
-// entities 表达不了的回复才走 sendRichMessage，闲聊照发 sendMessage。客户端显示不了
-// 富消息时由主人显式关闭。
+// TelegramRichMessagesEnabled 默认允许主聊天选择富消息，也允许表格、公式和多节长文自动使用富消息。
 func (cfg BotConfig) TelegramRichMessagesEnabled() bool {
 	return boolValue(cfg.TelegramRichMessages, true)
 }

@@ -241,11 +241,11 @@ const telegramMathPromptNote = "公式、算式用 $…$（行内）或单独成
 func platformMarkdownSyntaxNote(cfg BotConfig) string {
 	switch NormalizePlatformID(cfg.Platform) {
 	case PlatformTelegram:
-		note := "加粗、斜体、删除线、行内代码、代码块、链接、引用和列表都能显示；剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；表格会转成等宽块"
+		note := "加粗、斜体、删除线、行内代码、代码块、链接、引用和列表都能显示；剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾"
 		if cfg.TelegramRichMessagesEnabled() {
-			return note + "；" + telegramMathPromptNote
+			return note + "；表格可用 rich 发送为原生表格（最多 20 列）；" + telegramMathPromptNote
 		}
-		return note + "；不渲染 LaTeX，公式用 Unicode 符号写成可读的文字（如 ℙ({ω}) = 1/|Ω|、x² + y²），不要写 $…$ 或反斜杠命令"
+		return note + "；表格会转成等宽块；不渲染 LaTeX，公式用 Unicode 符号写成可读的文字（如 ℙ({ω}) = 1/|Ω|、x² + y²），不要写 $…$ 或反斜杠命令"
 	case PlatformQQOfficial:
 		return "标题、加粗、斜体、删除线、代码块、表格、链接、引用和列表都能显示，公式、算式用 $…$ 或 $$…$$ 写 LaTeX 会排成数学公式；不认行内代码；结构化长文优先放在同一条消息内排版，不要把标题和正文拆成多条"
 	default:

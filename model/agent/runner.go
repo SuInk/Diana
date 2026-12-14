@@ -511,9 +511,19 @@ run:
 				}
 			}
 			if len(callOrder) == 0 {
-				// 结构化收尾不是一次工具执行：正文留在信封之外，只解码元数据。
+				// 先解码收尾正文，和直接回复走相同的检查。
 				nativeCall = resp.ToolCalls[0]
-				action = finalizeAction(resp.ToolCalls, lastText)
+				var sendErr error
+				action, sendErr = r.finalSendAction(resp.ToolCalls, lastText)
+				if sendErr != nil {
+					protocolRepairs++
+					if protocolRepairs >= r.cfg.ProtocolRepairLimit {
+						return fail(sendErr)
+					}
+					emitProtocolRepair(ctx, req.Observer, traceID, modelTurns, toolCalls, r.cfg.MaxSteps, sendErr.Error())
+					messages = appendFinishFeedback(messages, resp, lastText, sendErr.Error())
+					continue
+				}
 				nativeToolCall = false
 			} else {
 				nativeCallIndex = callOrder[0]
@@ -736,6 +746,11 @@ run:
 			return finish(action.Content, "plain_text")
 		}
 		if action.Action == "final" {
+			// 收尾审核期间有新消息时，丢弃草稿，避免 rich 等字段影响下一次回复。
+			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
+				interjectionRedos++
+				continue
+			}
 			finalizeFields = r.finalizeFieldValues(action)
 			finalizeFiles = r.finalizeFileValues(action)
 			if action.Silent {
@@ -777,11 +792,6 @@ run:
 					finishReason = "protocol_repair_exhausted"
 					break
 				}
-				continue
-			}
-			// 收尾钩子执行期间也可能收到补充。
-			if req.Interjections != nil && interjectionRedos < maxInterjectionRedos && req.Interjections.Pending() {
-				interjectionRedos++
 				continue
 			}
 			return finish(action.Content, "final")
@@ -1249,7 +1259,10 @@ run:
 				sends = append(sends, call)
 			}
 		}
-		action := finalizeAction(sends, finalText)
+		action, sendErr := r.finalSendAction(sends, finalText)
+		if sendErr != nil {
+			return fail(sendErr)
+		}
 		finalizeFields = r.finalizeFieldValues(action)
 		finalizeFiles = r.finalizeFileValues(action)
 		if action.Silent && !imageTaskQueued {

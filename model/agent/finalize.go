@@ -59,6 +59,9 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 	}
 	action := finalizeAction([]llm.ToolCall{{Name: finalizeToolName, Arguments: args}}, "")
 	fields := r.finalizeFieldValues(action)
+	if fields["rich"] != "" {
+		return "这次没有发出。请在其他工具完成后单独调用 send(rich=...)。", false
+	}
 	files := r.finalizeFileValues(action)
 	text := strings.TrimSpace(action.Content)
 	if r.cfg.PlainTextReplyMode && strings.ContainsAny(text, "<{") {
@@ -256,6 +259,9 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 			def.Description = "可选：只用于表情包、表情回应或文件。普通的最终回复直接输出纯文本。"
 		}
 	}
+	if props, _ := def.Parameters["properties"].(map[string]any); props["rich"] != nil && cfg.PlainTextAllowSendTool {
+		def.Description = "发送 Telegram 消息。分析、报告、教程、表格和公式用 rich 一次发完。中途进度用 messages。也可发表情包、表情回应或文件。普通聊天直接输出正文。"
+	}
 	if !cfg.FinalizeFilesEnabled {
 		return def
 	}
@@ -315,6 +321,20 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 		}
 	}
 	return out
+}
+
+// rich 是可选的另一种正文。只接受调用方声明过的字段，正文照常经过查询检查和收尾审核。
+func (r *Runner) finalSendAction(calls []llm.ToolCall, text string) (llmAction, error) {
+	action := finalizeAction(calls, text)
+	body := action.Fields["rich"]
+	if body == "" || !slices.ContainsFunc(r.cfg.FinalizeFields, func(field FinalizeField) bool { return field.Name == "rich" }) {
+		return action, nil
+	}
+	if len(calls) != 1 || len(SendMessages(calls[0])) > 0 {
+		return llmAction{}, errors.New("这次没有发出。请只调用一次 send，rich 与 messages 只填一个。")
+	}
+	action.Content, action.Silent, action.emptySend = body, false, false
+	return action, nil
 }
 
 // finalizeAction 把一步里的 send 调用合成内部的 final 动作：messages 里的每个元素以及
