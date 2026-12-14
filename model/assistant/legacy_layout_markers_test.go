@@ -38,6 +38,10 @@ func TestNormalizeDianaMarkupStraightensLooseTags(t *testing.T) {
 		`<quote id="m-9"/>`:        `<diana-quote id="m-9"/>`,
 		`<diana-reply id="m-9"/>`:  `<diana-quote id="m-9"/>`,
 		`<diana-at id=\"1\"/>`:     `<diana-at id="1"/>`,
+		// 2026-12-10 线上：自闭合写法把账号放进了 name。昵称没有账号可 @，写成纯文本。
+		`<at name='380726517'/>Yuki别怕嘛`:                                    `<diana-at id="380726517"/>Yuki别怕嘛`,
+		`<at name="380726517" />`:                                          `<diana-at id="380726517"/>`,
+		`<at name='Yuki'/>别怕`:                                              `@Yuki别怕`,
 		"<diana-message>甲</diana-message><diana-message>乙</diana-message>": "<diana-message/>甲<diana-message/>乙",
 		"<diana-br>":     "<diana-br/>",
 		"<diana-single>": "<diana-single/>",
@@ -55,6 +59,8 @@ func TestNormalizeDianaMarkupLeavesCodeAndForeignTagsAlone(t *testing.T) {
 		"```html\n<diana-br>\n[diana-msg]\n```",
 		"List<String> 和 <br/> 都不是标记",
 		"<diana-unknown/> 认不出的交给发送前清理",
+		"<at name='Ray酱'>867059375</at> 成对的留给后面",
+		"写法是 `<at name='380726517'/>`",
 	} {
 		if got := normalizeDianaMarkup(text); got != text {
 			t.Errorf("normalize %q changed to %q", text, got)
