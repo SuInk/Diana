@@ -47,6 +47,11 @@ var (
 	// 标签的宽松形态：引号可有可无（JSON 里还可能是转义过的 \"），斜杠和空格随意。
 	looseDianaIDTag = regexp.MustCompile(mentionCodeSpanAlternation +
 		`<[ \t]*(?:diana-)?(at|quote|reply)[ \t]+id[ \t]*=[ \t]*(?:\\?["'])?([^"'\\\s/<>]{1,200})(?:\\?["'])?[ \t]*/?[ \t]*>`)
+	// 照聊天记录的 <at name='昵称'>ID</at> 写成自闭合时，账号常被塞进 name：
+	// 2026-12-10 线上原样发出了 <at name='380726517'/>。只认自闭合，成对的照旧留给后面。
+	looseAtNameTag = regexp.MustCompile(mentionCodeSpanAlternation +
+		`<[ \t]*at[ \t]+name[ \t]*=[ \t]*(?:\\?["'])?([^"'\\<>\n/]{1,64}?)(?:\\?["'])?[ \t]*/[ \t]*>`)
+	atNameAccount      = regexp.MustCompile(`^[1-9][0-9]{4,13}$`)
 	looseDianaFixedTag = regexp.MustCompile(mentionCodeSpanAlternation +
 		`<[ \t]*(/?)[ \t]*(diana-(?:message|br|single|auto|lines-preserve|lines-compact|ignore-user|refuse))[ \t]*/?[ \t]*>`)
 )
@@ -70,6 +75,17 @@ func normalizeDianaMarkup(text string) string {
 			return mentionMarkerFor(match[2])
 		}
 		return replyMarkerFor(match[2])
+	})
+	// name 是账号就当 @ 它；是昵称就没有账号可 @，写成纯文本的「@昵称」，不让标签漏出去。
+	text = looseAtNameTag.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		name := strings.TrimSpace(looseAtNameTag.FindStringSubmatch(token)[1])
+		if atNameAccount.MatchString(name) {
+			return mentionMarkerFor(name)
+		}
+		return "@" + name
 	})
 	text = looseDianaIDTag.ReplaceAllStringFunc(text, func(token string) string {
 		if isMentionCodeSpan(token) {
