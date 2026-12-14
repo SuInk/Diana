@@ -6,6 +6,7 @@ package assistant
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -91,7 +92,7 @@ func TestHandlePokeNoticeGoesThroughMainChat(t *testing.T) {
 			prompt.WriteString(message.Content + "\n")
 		}
 		text := prompt.String()
-		for _, want := range []string{"你是猫娘", question.RawMessage, joke, pokeCurrentMessageText, pokeTurnStatus} {
+		for _, want := range []string{"你是猫娘", question.RawMessage, joke, pokeCurrentMessageText, fmt.Sprintf(pokeTurnStatus, "[刚刚] ", "[刚刚] ")} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("user %s main chat prompt missing %q:\n%s", tc.userID, want, text)
 			}
@@ -207,7 +208,7 @@ func TestPokeTurnDoesNotCarryEarlierQuestion(t *testing.T) {
 		t.Fatalf("model calls = %d, want poke then silent", len(provider.calls))
 	}
 	req := provider.calls[0].req
-	if requestMessagesContain(req.Messages, "<burst_carry>") || !requestMessagesContain(req.Messages, queuedPokeTurnStatus) || requestMessagesContain(req.Messages, pokeTurnStatus) {
+	if requestMessagesContain(req.Messages, "<burst_carry>") || !requestMessagesContain(req.Messages, queuedPokeTurnStatus) || requestMessagesContain(req.Messages, "戳你的人上次发言") || requestMessagesContain(req.Messages, "当轮没有发出回复") {
 		t.Fatal("expected only the poke instruction, without a carry-over reminder")
 	}
 	var description string
@@ -255,5 +256,103 @@ func TestPrivatePokeSilenceDoesNotCloseConversation(t *testing.T) {
 	outcome, err := rt.replyAndRecord(context.Background(), event, pokeCurrentMessageText, "replied_poke")
 	if err != nil || outcome != "ignored_model_silent" || len(channel.sentSnapshot()) != 0 || rt.privateClosingCount(event, time.Now()) != 0 {
 		t.Fatalf("private poke outcome = %s, err = %v, sent = %v, closing = %d", outcome, err, channel.sentSnapshot(), rt.privateClosingCount(event, time.Now()))
+	}
+}
+
+func TestPokeTurnConversationTiming(t *testing.T) {
+	rt := &Runtime{}
+	cfg := BotConfig{BotAccount: "10000"}
+	fresh := fmt.Sprintf(pokeTurnStatus, "[刚刚] ", "[刚刚] ")
+	const now = 9000
+	poke := textEvent("poke", "10005", pokeCurrentMessageText, now)
+	poke.SelfID, poke.SubType = "10000", pokeHistorySubType
+	praise := textEvent("one", poke.UserID, "你真厉害", now-15)
+	answer := textEvent("two", poke.SelfID, "嘿嘿，那当然", now-10)
+	answer.Outbound = true
+	old, oldAnswer := praise, answer
+	old.Time, oldAnswer.Time = now-37*60, now-37*60+5
+	other := textEvent("other", "10006", "轮到我了", now-8)
+	toOther := answer
+	toOther.Quoted = &QuotedMessage{UserID: other.UserID}
+	memberToOther := praise
+	memberToOther.MentionTargets = []MessageMention{{UserID: other.UserID}}
+	priorPoke := poke
+	priorPoke.MessageID, priorPoke.Time = "prior", now-3
+	queued := answer
+	queued.Time = now + 1
+	unknown := praise
+	unknown.Time = 0
+	for _, tc := range []struct {
+		name    string
+		history []MessageEvent
+		want    string
+	}{
+		{"刚夸完", []MessageEvent{praise, answer, poke}, fresh},
+		{"刚聊完又发了表情", []MessageEvent{praise, answer, stickerEvent("sticker", poke.SelfID, now-5)}, fresh},
+		{"同一人隔久了仍给出间隔", []MessageEvent{old, oldAnswer}, fmt.Sprintf(pokeTurnStatus, "[37分钟前] ", "[36分钟前] ")},
+		{"两边按各自时间", []MessageEvent{old, answer}, fmt.Sprintf(pokeTurnStatus, "[37分钟前] ", "[刚刚] ")},
+		{"中间已经换人", []MessageEvent{old, oldAnswer, other, toOther}, standalonePokeTurnStatus},
+		{"没有时间戳", []MessageEvent{unknown, answer}, standalonePokeTurnStatus},
+		{"群友换人", []MessageEvent{praise, answer, other}, standalonePokeTurnStatus},
+		{"机器人在回别人", []MessageEvent{praise, toOther}, standalonePokeTurnStatus},
+		{"夸的是别人", []MessageEvent{memberToOther, answer}, standalonePokeTurnStatus},
+		{"上次戳过", []MessageEvent{praise, answer, priorPoke}, standalonePokeTurnStatus},
+		{"排队优先", []MessageEvent{praise, answer, queued}, queuedPokeTurnStatus},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := rt.pokeTurnHint(poke, tc.history, cfg); got != tc.want {
+				t.Fatalf("提示不符：%s", got)
+			}
+		})
+	}
+	// 私聊发出和收到都可能以对方账号存档。
+	poke.Kind, praise.Kind, answer.Kind = EventKindPrivate, EventKindPrivate, EventKindPrivate
+	poke.GroupID, praise.GroupID, answer.GroupID = "", "", ""
+	answer.UserID = poke.UserID
+	if got := rt.pokeTurnHint(poke, []MessageEvent{praise, answer}, cfg); got != fresh {
+		t.Fatalf("私聊误判发言方：%s", got)
+	}
+}
+
+func TestPokeChecksLastDirectMessageBeforeSuggestingAnswer(t *testing.T) {
+	cfg := BotConfig{BotAccount: "10000"}
+	poke := textEvent("poke", "10005", pokeCurrentMessageText, 8000)
+	poke.SelfID, poke.SubType = cfg.BotAccount, pokeHistorySubType
+	question := textEvent("10101", poke.UserID, "怎么算面积？", 7700)
+	question.ToMe = true
+	other := textEvent("10102", "10006", "路过", 7900)
+	card := textEvent("10103", poke.SelfID, "视频简介", 7902)
+	card.Outbound = true
+	answered := textEvent("10104", poke.UserID, "谢谢", 7950)
+	queued := card
+	queued.Time = 8001
+	history := []MessageEvent{question, other, card}
+	for _, tc := range []struct {
+		name, outcome string
+		delivered     OutboundDelivery
+		extra         []MessageEvent
+		want          bool
+	}{
+		{"错误后有其他消息", "error_silent", OutboundDelivery{}, nil, true},
+		{"模型未作答", "ignored_model_silent", OutboundDelivery{}, nil, true},
+		{"已发图", "ignored_model_silent", OutboundDelivery{Images: 1}, nil, false},
+		{"已答", "replied", OutboundDelivery{}, nil, false},
+		{"并入另一轮", "superseded_follow_up", OutboundDelivery{}, nil, false},
+		{"尚在处理", "pending", OutboundDelivery{}, nil, false},
+		{"后来本人已换话题", "error_silent", OutboundDelivery{}, []MessageEvent{answered}, false},
+		{"排队期间已经回答", "error_silent", OutboundDelivery{}, []MessageEvent{queued}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec := EventRecord{Kind: question.Kind, UserID: question.UserID, GroupID: question.GroupID, MessageID: question.MessageID, Outcome: tc.outcome, Delivery: tc.delivered}
+			rt := &Runtime{recent: []EventRecord{rec}}
+			got := rt.pokeTurnHint(poke, append(history, tc.extra...), cfg)
+			if strings.Contains(got, "当轮没有发出回复") != tc.want || (tc.want && (!strings.Contains(got, "10101") || !strings.Contains(got, "5分钟前"))) {
+				t.Fatal(got)
+			}
+			rt.recent[0].GroupID = "99999"
+			if got := rt.pokeTurnHint(poke, history, cfg); got != standalonePokeTurnStatus {
+				t.Fatal("串了其他群的记录", got)
+			}
+		})
 	}
 }

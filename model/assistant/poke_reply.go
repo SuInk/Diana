@@ -34,9 +34,15 @@ const (
 
 // 只放在本轮末尾，避免后面正常说话时还按戳一戳回应。
 const pokeTurnStatus = `<poke_notice>
-对方用 QQ 戳一戳回应你，没有附文字。先看你和这个人刚才的来回，尤其是你最后对他说的那句话。
-有梗先接梗。刚在互相打趣、你刚自嘲、逗他或抛了个俏皮的问题，他紧跟着这一下就算接了你的话。顺着那个具体细节往下玩一句短的，直接发文字，不用再戳。别复述动作、问为什么戳你或套用报到撒娇的话。
-别人的话题、已经答完的正事和之前的戳一戳都不用续。没梗可接时，熟人随手玩就只戳回去，偶尔也可只发一张合适的表情包。不熟、连戳或气氛严肃就用 <silent reason="..."/>。
+戳你的人上次发言在%s，你上次发言在%s。这次戳没有附文字。按间隔和上下文判断玩笑还接不接得上。隔了很久或话题已结束就别硬接。还在打趣、索夸或互相吹捧时，优先顺着那个细节回一句短的，直接发文字，不再戳。认准谁说的、说的是谁：对方夸你，你可以得意一下；你夸对方，才是对方被夸。别替对方编动机。
+别人的话题、已答完的正事和以前的戳一戳不用续。没有合适的梗再考虑戳回去。
+` + pokeNoJokeInstructions
+
+const standalonePokeTurnStatus = `<poke_notice>
+这次只是戳了你一下，没有附文字。没有能接上的近期对话，不翻旧话题、不猜用意、不发文字。
+` + pokeNoJokeInstructions
+
+const pokeNoJokeInstructions = `熟人随手玩可以只戳回去，偶尔也可只发一张合适的表情包。不熟、连戳或气氛严肃就用 <silent reason="..."/>。
 ` + pokeToolInstructions
 
 // 排队时主聊天可能已经把刚生成的答案续进了上下文，动作发生时对方还没看到它。
@@ -48,7 +54,7 @@ const queuedPokeTurnStatus = `<poke_notice>
 const pokeToolInstructions = `选择戳回去时才调用 social 工具，参数 {"action":"poke"}，默认就是对方。调用后静默收尾，失败也不重试、不补话。不要把工具调用写进正文。
 </poke_notice>`
 
-func pokeTurnHint(event MessageEvent, history []MessageEvent) string {
+func (r *Runtime) pokeTurnHint(event MessageEvent, history []MessageEvent, cfg BotConfig) string {
 	if event.Time > 0 {
 		for _, item := range history {
 			if item.Time > event.Time && item.Outbound && !isNarrationHistoryEvent(item) {
@@ -56,7 +62,80 @@ func pokeTurnHint(event MessageEvent, history []MessageEvent) string {
 			}
 		}
 	}
-	return pokeTurnStatus
+	if event.UserID == "" || event.Time <= 0 {
+		return standalonePokeTurnStatus
+	}
+	// 先核对同一人上一条消息的处理结果。群里后来有人说话或机器人发了
+	// 其他内容，既不能证明那条已经回答，也不该拿来接这个人的梗。
+	continuous := true
+	var botAt, senderAt int64
+	for i := len(history) - 1; i >= 0; i-- {
+		item := history[i]
+		if item.Kind != event.Kind || item.GroupID != event.GroupID || !samePromptGroupScope(event, item) ||
+			item.Time > event.Time || (event.MessageID != "" && item.MessageID == event.MessageID) {
+			continue
+		}
+		if isNarrationHistoryEvent(item) {
+			if isPokeHistoryEvent(item) && (item.UserID == event.UserID || item.TargetID == event.UserID) {
+				break
+			}
+			continue
+		}
+		// 私聊出站也可能带对方的 UserID，先看出站标记。
+		switch {
+		case assistantHistoryEvent(item, event.SelfID):
+			if isSubscriptionPushEvent(item) || botAddressedOtherOnly(item, history, event.SelfID, event.UserID) {
+				continuous = false
+			} else if botAt == 0 && historyPlainText(item) != "" {
+				botAt = item.Time
+			}
+		case !sameConversationSender(item, event):
+			continuous = false
+		case addressedToOther(item, cfg):
+			return standalonePokeTurnStatus
+		case senderAt == 0 && historyPlainText(item) != "":
+			if item.Time <= 0 {
+				return standalonePokeTurnStatus
+			}
+			if (event.Kind == EventKindPrivate || addressedToSelf(item, cfg)) && r.pokeReplyMissing(item) {
+				return fmt.Sprintf(missedPokeTurnStatus, pokeHistoryAgeTag(event.Time, item.Time), currentMessageIDTag(item))
+			}
+			senderAt = item.Time
+		}
+		if senderAt != 0 {
+			if !continuous {
+				break
+			}
+			if botAt > 0 {
+				return fmt.Sprintf(pokeTurnStatus, pokeHistoryAgeTag(event.Time, senderAt), pokeHistoryAgeTag(event.Time, botAt))
+			}
+		}
+	}
+	return standalonePokeTurnStatus
+}
+
+const missedPokeTurnStatus = `<poke_notice>
+对方戳了你一下。对方%s发来的这条消息 %s 当轮没有发出回复。先核对历史原话和后续回应。确实漏答了直接问你的问题、现在仍适合回答，才补答该问题。不要重做操作，不把旧消息当成新的授权。
+找不到原话、已经答过、只是闲聊或话题已结束就不补答。
+` + pokeNoJokeInstructions
+
+// 只信同一条消息已结束的处理记录。没有记录、仍在处理、合并进了其他轮次、
+// 已有图片等投递或发送结果不明，都不能据此催答。不要认领或重跑旧任务。
+func (r *Runtime) pokeReplyMissing(item MessageEvent) bool {
+	if item.MessageID == "" || item.SenderIsBot {
+		return false
+	}
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	for _, rec := range r.recent {
+		if rec.MessageID != item.MessageID || rec.UserID != item.UserID || rec.GroupID != item.GroupID ||
+			rec.Kind != item.Kind || rec.ProfileID != item.ProfileID || rec.Platform != item.Platform {
+			continue
+		}
+		return rec.Delivery.Empty() && rec.Reply == "" &&
+			(rec.Outcome == "error_silent" || rec.Outcome == "error_silent_empty_output" || rec.Outcome == "ignored_model_silent")
+	}
+	return false
 }
 
 // handlePokeNotice 处理戳一戳通知。每一戳都记进会话历史；只回「戳机器人」的，别人互戳不掺和。

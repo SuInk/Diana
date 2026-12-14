@@ -77,7 +77,7 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 		messages = append(messages, status)
 	}
 	messages = append(messages, current)
-	if hint := out.turnHint(gateway, in.history); hint != "" {
+	if hint := r.turnHint(out, gateway, in); hint != "" {
 		messages = append(messages, llm.Message{
 			Role: llm.RoleUser, Content: hint, Priority: llm.MessagePriorityCurrent,
 			Transient: true, AtomicText: true,
@@ -611,9 +611,9 @@ func (r *Runtime) replyCarryNote(ctx context.Context, in *replyContextInput, out
 	return carryNote
 }
 
-func (out *replyContext) turnHint(gateway bool, history []MessageEvent) string {
+func (r *Runtime) turnHint(out *replyContext, gateway bool, in *replyContextInput) string {
 	if out.poke && gateway {
-		return pokeTurnHint(out.event, history)
+		return r.pokeTurnHint(out.event, in.history, in.cfg)
 	}
 	if out.chatIn {
 		return chatInTurnStatus
