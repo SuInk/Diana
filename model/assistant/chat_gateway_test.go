@@ -1356,3 +1356,19 @@ func TestChatGatewayGroupHistoryStaysInTranscriptAcrossToolTurns(t *testing.T) {
 		t.Fatal(len(provider.calls), tool.called)
 	}
 }
+
+func TestChatGatewayDirectPhotoRequests(t *testing.T) {
+	cfg := DefaultBotConfig()
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, event := range []MessageEvent{
+		{Kind: EventKindGroup, GroupID: "20002", UserID: "10001", RawMessage: "它长什么样，还有什么品种"},
+		{Kind: EventKindPrivate, UserID: "10001", RawMessage: "图片"},
+	} {
+		head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+		for _, want := range []string{"长什么样", "有没有图", "不先报进度", "只要文字", "不拿生成图冒充", `files(action="save",source="url"`, `"as":"photo"`, "只要图就不配文"} {
+			if !strings.Contains(head, want) {
+				t.Errorf("%s 的发图指引缺少 %q", event.Kind, want)
+			}
+		}
+	}
+}
