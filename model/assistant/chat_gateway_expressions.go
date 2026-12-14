@@ -91,7 +91,7 @@ func stripChatGatewayExpressionsForPreview(text string) string {
 	return stripQuoteResidue(text)
 }
 
-// 工具调用前的进度消息和定稿共用同一轮的能力与贴纸目录。先取出动作，
+// 工具调用前的进度消息和定稿共用同一轮的能力与见过的贴纸。先取出动作，
 // 再解析气泡和引用；否则 <react .../> 会挡住开头的引用或静默标记。
 type chatGatewayReplyParser struct {
 	offered  []agent.FinalizeField
@@ -202,9 +202,11 @@ func (r *Runtime) chatGatewayExpressionRules(event MessageEvent) []string {
 		if _, _, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event); enabled {
 			// 旧写法「rather than emoji…Skip it when nothing fits」偏劝退，又没有目录可挑：
 			// 生产 2026-12-06 主回复 111 次只写了 1 次 <sticker>（12/02 前每天二三十张）。
-			// 改成像群友一样主动用，并指向尾部的 <sticker_catalog>。
+			// 改成像群友一样主动用。
+			// 不再列常驻目录：固定的二十几张让模型总挑那几张，生产 12-07～14 按 ID 发出的
+			// 617 张里六成是这周同群发过的。只写关键词，每次按这句的语气从全库里搜。
 			// 什么时候发、发多勤是说话习惯，在 SOUL.md 里（movedPersonaHabits）；这里只讲写法。
-			rules = append(rules, "发表情包写 <sticker>s_ID</sticker>，ID 取自 <sticker_catalog>；那里没有合适的就写 <sticker>2～6 个空格分隔的关键词</sticker>（不会盲发：会先给你看搜到的表情包和每张实际画的是什么，再按 ID 挑一张）。每轮最多一张。放在最前面就先于文字发出（你对对方的反应），放在最后就在文字之后发出（给自己的话收尾）。")
+			rules = append(rules, "发表情包写 <sticker>2～6 个空格分隔的关键词</sticker>（情绪、动作、场景），按关键词从图库里配一张，没有对得上的就不发。每轮最多一张。放在最前面就先于文字发出（你对对方的反应），放在最后就在文字之后发出（给自己的话收尾）。")
 		}
 	}
 	platform := ""

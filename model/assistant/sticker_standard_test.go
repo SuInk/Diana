@@ -131,7 +131,7 @@ func stickerCandidateHashes(candidates []stickerCandidate) map[string]bool {
 }
 
 // 2026-12-10 一个热闹的群里，同一张表情包 5 分钟发了三次：以前只拦最近 10 条消息里自己发过的，
-// 一分钟就滑出去了。现在本会话 3 小时内发过的不进候选、不进目录，按短 ID 也发不出去。
+// 一分钟就滑出去了。现在本会话 3 小时内发过的不进候选，按短 ID 也发不出去。
 func TestStickerSentWithinWindowIsNotOfferedAgain(t *testing.T) {
 	dir := t.TempDir()
 	justPath, justHash := writeStickerPersonaFixture(t, dir, "just")
@@ -154,10 +154,6 @@ func TestStickerSentWithinWindowIsNotOfferedAgain(t *testing.T) {
 	if got := stickerCandidateHashes(candidates); got[justHash] || !got[earlierHash] {
 		t.Fatalf("candidates = %v, want only the sticker sent 4 hours ago", got)
 	}
-	catalog := rt.stickerCatalogPrompt(event, cfg)
-	if strings.Contains(catalog, stickerShortID(justHash)) || !strings.Contains(catalog, stickerShortID(earlierHash)) {
-		t.Fatalf("catalog should skip the sticker sent half an hour ago:\n%s", catalog)
-	}
 	if candidate, err := tool.prepareBestMatch(context.Background(), stickerShortID(justHash)); err != nil || candidate != nil {
 		t.Fatalf("short ID of a just-sent sticker must not send: %#v %v", candidate, err)
 	}
@@ -179,9 +175,6 @@ func TestStickerStandardFilterOffKeepsEverything(t *testing.T) {
 	rt := NewRuntime(cfg, &recordingChannel{}, NewDefaultPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return vision, nil })
 	rt.SetMessageHistoryStore(store)
 
-	if catalog := rt.stickerCatalogPrompt(event, cfg); !strings.Contains(catalog, stickerShortID(hash)) {
-		t.Fatalf("filter off: catalog should keep the sticker:\n%s", catalog)
-	}
 	candidates, err := newDianaStickerTool(rt, event, nil).candidates(context.Background(), "嘻嘻")
 	if err != nil || !stickerCandidateHashes(candidates)[hash] {
 		t.Fatalf("filter off: candidates = %v err=%v", stickerCandidateHashes(candidates), err)
@@ -196,8 +189,8 @@ func TestStickerStandardFilterOffKeepsEverything(t *testing.T) {
 	}
 }
 
-// 开了按标准筛：标注顺带按标准判，不另开调用；旧图照常给、拿给模型看时在后台补标；
-// 判过不合的之后不进目录和候选，按短 ID 也发不出去；判过的不再补标。
+// 开了按标准筛：标注顺带按标准判，不另开调用；旧图照常给、按关键词命中时在后台补标；
+// 判过不合的之后不进候选，按短 ID 也发不出去；判过的不再补标。
 func TestStickerStandardFilterJudgesWithAnnotation(t *testing.T) {
 	dir := t.TempDir()
 	crudePath, crudeHash := writeStickerPersonaFixture(t, dir, "crude")
@@ -220,11 +213,12 @@ func TestStickerStandardFilterJudgesWithAnnotation(t *testing.T) {
 	rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return vision, nil })
 	rt.SetMessageHistoryStore(store)
 
-	catalog := rt.stickerCatalogPrompt(event, cfg)
-	if !strings.Contains(catalog, stickerShortID(crudeHash)) || !strings.Contains(catalog, stickerShortID(cuteHash)) {
-		t.Fatalf("unjudged stickers are listed as usual:\n%s", catalog)
+	_, settings, _ := rt.pluginWithSettingsForEvent(stickerPluginID, event)
+	tool := newDianaStickerTool(rt, event, settings)
+	if candidate, err := tool.prepareBestMatch(context.Background(), "嘻嘻 偷笑"); err != nil || candidate == nil {
+		t.Fatalf("unjudged stickers are matched as usual: %#v %v", candidate, err)
 	}
-	// 后台补标依次：看图、存判定并作废目录缓存、存标签。等到标签落库，前面两步就都做完了。
+	// 后台补标依次：看图、存判定、存标签。等到标签落库，前面两步就都做完了。
 	waitForCondition(t, 30*time.Second, func() bool {
 		_, saved := store.taggedSnapshot(crudeHash)
 		return saved
@@ -240,8 +234,6 @@ func TestStickerStandardFilterJudgesWithAnnotation(t *testing.T) {
 		t.Fatalf("re-annotation tags = %v saved=%v, the verdict must not leak into tags", tags, ok)
 	}
 
-	_, settings, _ := rt.pluginWithSettingsForEvent(stickerPluginID, event)
-	tool := newDianaStickerTool(rt, event, settings)
 	candidates, err := tool.candidates(context.Background(), "嘻嘻 偷笑")
 	if err != nil {
 		t.Fatal(err)
@@ -252,58 +244,9 @@ func TestStickerStandardFilterJudgesWithAnnotation(t *testing.T) {
 	if candidate, err := tool.prepareBestMatch(context.Background(), stickerShortID(crudeHash)); err != nil || candidate != nil {
 		t.Fatalf("unfit sticker must not send by short ID: %#v %v", candidate, err)
 	}
-	// 上面已等到作废缓存之后；目录重建和作废交错时也不会把过时目录写回缓存。
-	if catalog = rt.stickerCatalogPrompt(event, cfg); strings.Contains(catalog, stickerShortID(crudeHash)) {
-		t.Fatalf("unfit sticker must leave the catalog:\n%s", catalog)
-	}
 	time.Sleep(50 * time.Millisecond)
 	if again, _ := vision.snapshot(); again != calls {
 		t.Fatalf("judged stickers were re-annotated: %d → %d", calls, again)
-	}
-}
-
-// verdictMidRebuildStore 在第一次读判定、交出结果之后，跑一次 onFirstRead：模拟目录
-// 重建刚读完判定，后台补标就判出不合、作废了缓存。
-type verdictMidRebuildStore struct {
-	*stickerPersonaTestStore
-	once        sync.Once
-	onFirstRead func()
-}
-
-func (s *verdictMidRebuildStore) StickerPersonaFit(ctx context.Context, key string, hashes []string) (map[string]bool, error) {
-	verdicts, err := s.stickerPersonaTestStore.StickerPersonaFit(ctx, key, hashes)
-	s.once.Do(s.onFirstRead)
-	return verdicts, err
-}
-
-// 目录重建不持锁：读完判定到写回缓存之间，后台判出不合并作废了缓存，重建出来的这份
-// 还列着那张图，不能写回缓存，否则它顶着不合的图再挂几个小时（CI 上偶发失败的根因）。
-func TestStickerCatalogRebuildDoesNotCacheOverInvalidation(t *testing.T) {
-	dir := t.TempDir()
-	crudePath, crudeHash := writeStickerPersonaFixture(t, dir, "crude")
-	event := MessageEvent{ProfileID: "bot", Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "10090", UserID: "u", MessageID: "m"}
-	store := &verdictMidRebuildStore{stickerPersonaTestStore: &stickerPersonaTestStore{
-		stickerAssetTestStore: stickerAssetTestStore{stickerHistoryStore: stickerHistoryStore{events: map[string][]MessageEvent{}}, assets: []StickerAsset{
-			{Session: sessionKey(event), Kind: EventKindGroup, GroupID: event.GroupID, Path: crudePath, ContentSHA256: crudeHash, Tagged: true, Category: "动物", CategoryKnown: true, Tags: []string{"嘻嘻"}, Gist: "猫咪咧嘴笑"},
-		}},
-		verdicts: map[string]bool{},
-	}}
-	plugins := NewDefaultPluginManager()
-	if _, err := plugins.UpdateSettings(stickerPluginID, map[string]any{stickerSettingStandardFilter: true}); err != nil {
-		t.Fatal(err)
-	}
-	cfg := BotConfig{ID: "bot", Platform: PlatformOneBotV11, AgentEnabled: true}.WithDefaults()
-	vision := &stickerStandardVision{verdict: "否：太糊"}
-	rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return vision, nil })
-	rt.SetMessageHistoryStore(store)
-	store.onFirstRead = func() { rt.saveStickerStandardVerdict(cfg, crudeHash, false, "太糊") }
-
-	// 这一次读到的判定已经过时，照用不怪它。
-	if catalog := rt.stickerCatalogPrompt(event, cfg); !strings.Contains(catalog, stickerShortID(crudeHash)) {
-		t.Fatalf("the rebuild that read verdicts before the save still lists the sticker:\n%s", catalog)
-	}
-	if catalog := rt.stickerCatalogPrompt(event, cfg); strings.Contains(catalog, stickerShortID(crudeHash)) {
-		t.Fatalf("a catalog rebuilt across an invalidation was cached:\n%s", catalog)
 	}
 }
 
@@ -320,7 +263,7 @@ func (v *stickerStyleVision) Generate(context.Context, llm.GenerateRequest) (*ll
 	return &llm.GenerateResponse{Text: "Q 版少女偷笑\n分类：二次元\n标签：嘻嘻、偷笑"}, nil
 }
 
-// 只勾部分画风时，别的画风不进候选和目录；没判过画风的先不给，被关键词搜到的在后台补标一次。
+// 只勾部分画风时，别的画风不进候选；没判过画风的先不给，被关键词搜到的在后台补标一次。
 func TestStickerStylesSettingKeepsSelectedStyles(t *testing.T) {
 	dir := t.TempDir()
 	animePath, animeHash := writeStickerPersonaFixture(t, dir, "anime")
@@ -341,10 +284,6 @@ func TestStickerStylesSettingKeepsSelectedStyles(t *testing.T) {
 	rt := NewRuntime(cfg, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return vision, nil })
 	rt.SetMessageHistoryStore(store)
 
-	catalog := rt.stickerCatalogPrompt(event, cfg)
-	if !strings.Contains(catalog, stickerShortID(animeHash)) || strings.Contains(catalog, stickerShortID(catHash)) || strings.Contains(catalog, stickerShortID(unknownHash)) {
-		t.Fatalf("catalog should list only the anime sticker:\n%s", catalog)
-	}
 	_, settings, _ := rt.pluginWithSettingsForEvent(stickerPluginID, event)
 	candidates, err := newDianaStickerTool(rt, event, settings).candidates(context.Background(), "嘻嘻")
 	if err != nil {
