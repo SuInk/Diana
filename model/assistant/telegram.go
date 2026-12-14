@@ -1213,16 +1213,17 @@ func telegramMessageToEvent(msg *telegramMessage, selfID, botUsername string) Me
 	segments = append(segments, telegramMediaSegments(telegramMediaOf(msg))...)
 
 	event := MessageEvent{
-		Platform:        PlatformTelegram,
-		MentionTargets:  telegramMentionTargets(text, entities, selfID, botUsername),
-		Time:            msg.Date,
-		SelfID:          selfID,
-		SelfUsername:    strings.TrimSpace(botUsername),
-		MessageID:       strconv.FormatInt(msg.MessageID, 10),
-		MessageThreadID: telegramOptionalID(msg.MessageThreadID),
-		RawMessage:      text,
-		Segments:        segments,
-		Quoted:          quoted,
+		Platform:               PlatformTelegram,
+		MentionTargets:         telegramMentionTargets(text, entities, selfID, botUsername),
+		Time:                   msg.Date,
+		SelfID:                 selfID,
+		SelfUsername:           strings.TrimSpace(botUsername),
+		MessageID:              strconv.FormatInt(msg.MessageID, 10),
+		MessageThreadID:        telegramOptionalID(msg.MessageThreadID),
+		TelegramIsTopicMessage: msg.IsTopicMessage,
+		RawMessage:             text,
+		Segments:               segments,
+		Quoted:                 quoted,
 	}
 
 	switch msg.Chat.Type {

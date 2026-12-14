@@ -216,6 +216,14 @@ func TestSaveToWorkspaceURLDownloadsAndCorrectsExtension(t *testing.T) {
 	if again.Path != "downloads/cover-2.jpg" || hits != 1 {
 		t.Fatalf("同一地址应命中下载缓存、不重复下载: %+v hits=%d", again, hits)
 	}
+	mixed := runSaveToWorkspace(t, tool, map[string]any{"source": "chat", "url": server.URL + "/pics/link.jpg"})
+	if mixed.Source != "url" || mixed.Bytes != len(photo) || hits != 2 {
+		t.Fatalf("仅有真实直链时应按网址保存: %+v hits=%d", mixed, hits)
+	}
+	tool.event.Quoted = &QuotedMessage{MessageID: "99"}
+	if _, err := tool.Run(context.Background(), map[string]any{"source": "chat", "url": server.URL + "/wrong.jpg"}); err == nil || hits != 2 {
+		t.Fatalf("引用读取失败不能偷偷换成网址: %v hits=%d", err, hits)
+	}
 }
 
 func TestSaveToWorkspaceToolNotGloballyAllowed(t *testing.T) {
@@ -412,5 +420,88 @@ func TestDianaImageToolPersistsOwnerResultIntoWorkspace(t *testing.T) {
 	}
 	if sent := channel.sentSnapshot(); len(sent) == 0 || len(sent[len(sent)-1].ImageURLs) != 1 {
 		t.Fatalf("落盘不能影响原来的发图: %#v", sent)
+	}
+}
+
+func TestSaveToWorkspaceResolvesOnlyUnambiguousChatMedia(t *testing.T) {
+	forceBox(t, false)
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	r := NewRuntime(BotConfig{ID: "bot", OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	img := workspaceTestPNG(t, 13, 17)
+	file := filepath.Join(t.TempDir(), "sticker.png")
+	if err := os.WriteFile(file, img, 0600); err != nil {
+		t.Fatal(err)
+	}
+	media := MessageSegment{Type: "image", Data: map[string]string{"cached_file": file, "file": file}}
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "group", UserID: "owner", MessageID: "42"}
+	original := event
+	original.MessageID = "41"
+	original.Segments = []MessageSegment{media}
+	r.remember(original)
+	reply := MessageSegment{Type: "reply", Data: map[string]string{"id": "41"}}
+	event.Segments = []MessageSegment{reply}
+	input := map[string]any{"source": "chat", "url": "placeholder"}
+	check := func(e MessageEvent, args map[string]any) {
+		t.Helper()
+		saved := runSaveToWorkspace(t, newDianaSaveToWorkspaceTool(r, e), args)
+		got, err := os.ReadFile(filepath.Join(AgentWorkspaceDir(), filepath.FromSlash(saved.Path)))
+		if err != nil || !bytes.Equal(got, img) {
+			t.Fatalf("保存的原图不一致: %+v %v", saved, err)
+		}
+	}
+	reject := func(e MessageEvent, hint string) {
+		t.Helper()
+		_, err := newDianaSaveToWorkspaceTool(r, e).Run(context.Background(), input)
+		if err == nil || !strings.Contains(err.Error(), hint) {
+			t.Fatalf("期望 %q，得到 %v", hint, err)
+		}
+	}
+	check(event, input)
+	check(original, input)
+	event.Segments = nil
+	reject(event, "source=url")
+	event.Quoted = &QuotedMessage{MessageID: "41", Semantic: true}
+	reject(event, "message_id")
+	event.Quoted = &QuotedMessage{MessageID: "41", GroupID: "other"}
+	reject(event, "当前会话")
+	event.Quoted = &QuotedMessage{MessageID: "44", Segments: []MessageSegment{media}}
+	check(event, input)
+	event.Segments = []MessageSegment{media}
+	reject(event, "多个")
+	check(event, map[string]any{"source": "chat", "message_id": "41"})
+	event.Quoted = nil
+	event.Segments = []MessageSegment{reply, {Type: "reply", Data: map[string]string{"id": "45"}}}
+	reject(event, "多个")
+	event.Segments = []MessageSegment{media, media}
+	reject(event, "media_index")
+	check(event, map[string]any{"source": "chat", "media_index": 2})
+}
+
+func TestQuotedFileSavedToSharedBoxAndSentAsOriginal(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
+	forceBoxStore(t, t.TempDir())
+	r := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentBoxAccess: BoxAccessOwner}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	data := workspaceTestPNG(t, 9, 8)
+	file := filepath.Join(t.TempDir(), "original.png")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	event := MessageEvent{Platform: PlatformTelegram, ProfileID: "bot", Kind: EventKindGroup, GroupID: "20001", UserID: "owner", MessageID: "21",
+		Quoted: &QuotedMessage{MessageID: "20", UserID: "7", Segments: []MessageSegment{{Type: "file", Data: map[string]string{"path": file, "name": "original.png"}}}}}
+	saved := runSaveToWorkspace(t, newDianaSaveToWorkspaceTool(r, event), map[string]any{"source": "chat"})
+	explicit := runSaveToWorkspace(t, newDianaSaveToWorkspaceTool(r, event), map[string]any{"source": "chat", "message_id": "20"})
+	if explicit.Bytes != len(data) {
+		t.Fatal("显式传入引用 ID 也应能保存尚未入库的文件")
+	}
+	if !strings.Contains(saved.Message, "as=document") || !strings.Contains(saved.Message, "bash") {
+		t.Fatal(saved.Message)
+	}
+	ctx := context.Background()
+	if _, err := r.boxWorkspaceStore(event).Stat(ctx, saved.Path); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: saved.Path, As: "document"}})
+	if err != nil || len(prepared.documents) != 1 || !bytes.Equal(prepared.documents[0].data, data) {
+		t.Fatalf("原文件没有从同一工作区原样取回: %v", err)
 	}
 }

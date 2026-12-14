@@ -1369,3 +1369,42 @@ func TestTelegramLiteralCodeSpans(t *testing.T) {
 		t.Fatalf("没有 LiteralCode 的原文不该挂 entity：%#v", calls[1].Params)
 	}
 }
+
+func TestTelegramTypingUsesOnlyForumThread(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		topic bool
+		reply int64
+	}{
+		{"ordinary reply", false, 77},
+		{"nested reply", false, 83},
+		{"forum topic", true, 83},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			api := newFakeTelegramAPI(t, map[string]any{"sendChatAction": true})
+			r := NewRuntime(BotConfig{}, api.channel(), NewPluginManager(), nil, nil, nil, nil)
+			event := telegramMessageToEvent(&telegramMessage{
+				Chat: &telegramChat{ID: -1001, Type: "supergroup"}, From: &telegramUser{ID: 7},
+				MessageID: 91, MessageThreadID: 77, IsTopicMessage: tc.topic, Text: "看图",
+				ReplyTo: &telegramMessage{MessageID: tc.reply, Text: "原文"},
+			}, "8", "bot")
+			typing := r.startTypingIndicator(context.Background(), event, BotConfig{})
+			defer typing.stop()
+			deadline := time.Now().Add(2 * time.Second)
+			for len(api.callsOf("sendChatAction")) == 0 && time.Now().Before(deadline) {
+				time.Sleep(time.Millisecond)
+			}
+			calls := api.callsOf("sendChatAction")
+			if len(calls) == 0 {
+				t.Fatal("没有发送输入状态")
+			}
+			thread, present := calls[0].Params["message_thread_id"]
+			if present != tc.topic || (present && thread != "77") || calls[0].Params["chat_id"] != "-1001" {
+				t.Fatalf("输入状态路由错误：%+v", calls)
+			}
+			if routeOutgoingToEvent(event, OutgoingMessage{}).MessageThreadID != "77" {
+				t.Fatal("普通消息的回复路由不应改变")
+			}
+		})
+	}
+}

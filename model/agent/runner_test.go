@@ -1390,3 +1390,32 @@ func TestSplitToolObservationRoundTripsEveryGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestChatSaveSkipsPlaceholderRetriesButAcceptsCorrectedID(t *testing.T) {
+	tool := &countingTool{name: "save_to_workspace"}
+	registry := NewToolRegistry(tool)
+	registry.RegisterFamily(FilesToolFamily())
+	files, ok := registry.familyTool(FilesFamilyName)
+	if !ok || !strings.Contains(files.Description(), "message_id") || !strings.Contains(files.Description(), "bash") {
+		t.Fatal("files 应说明聊天附件的消息 ID 和保存后的处理方式")
+	}
+	client := &scriptedClient{responses: []string{
+		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","url":"x"}}`,
+		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","url":"ignore","media_id":"x"}}`,
+		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","message_id":"42"}}`,
+		`{"action":"tool","tool":"files","input":{"action":"save","source":"chat","url":"https://example.org/pic.webp"}}`,
+		`{"action":"final","content":"ok"}`,
+	}}
+	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "保存贴纸"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tool.calls != 3 || len(resp.Steps) != 4 || !resp.Steps[1].Skipped || resp.Steps[2].Skipped ||
+		resp.Steps[2].Input["message_id"] != "42" || resp.Steps[3].Input["url"] != "https://example.org/pic.webp" {
+		t.Fatalf("calls=%d steps=%+v", tool.calls, resp.Steps)
+	}
+}

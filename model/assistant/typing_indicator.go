@@ -91,9 +91,13 @@ func (r *Runtime) startTypingIndicatorState(ctx context.Context, event MessageEv
 	if !ok {
 		return nil
 	}
+	msg := routeOutgoingToEvent(event, OutgoingMessage{GroupID: event.GroupID, UserID: event.UserID, MessageThreadID: event.MessageThreadID})
+	if platform == PlatformTelegram && !event.TelegramIsTopicMessage {
+		msg.MessageThreadID = ""
+	}
 	indicator := &typingIndicator{
 		channel:       channel,
-		message:       routeOutgoingToEvent(event, OutgoingMessage{GroupID: event.GroupID, UserID: event.UserID, MessageThreadID: event.MessageThreadID}),
+		message:       msg,
 		interval:      interval,
 		callTimeout:   typingCallTimeout,
 		maxFailures:   maxFailures,

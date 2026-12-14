@@ -38,7 +38,7 @@ func FilesToolFamily() ToolFamily {
 			{Action: "copy", Tool: ManageFilesToolName, Fixed: map[string]any{"action": "copy"}, Summary: "复制文件"},
 			{Action: "delete", Tool: ManageFilesToolName, Fixed: map[string]any{"action": "delete"}, Summary: "移入回收站"},
 			{Action: "extract", Tool: "extract_archive", Summary: "解压 zip/tar 压缩包"},
-			{Action: "save", Tool: "save_to_workspace", Summary: "把聊天附件、公网文件或 MCP 产物保存到工作区"},
+			{Action: "save", Tool: "save_to_workspace", Summary: "保存原文件。聊天图片、贴纸或附件用 files(action=save, source=chat, message_id=原消息ID)，从 quote id 或媒体标签取 ID，不填 url。公网直链用 source=url + url，MCP 用 source=mcp + media_id。发原件用 send.files 的 path 和 as=document；有 bash 时可直接按返回的相对路径加工。"},
 		},
 	}
 }

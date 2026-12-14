@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"sort"
 	"strings"
@@ -1911,10 +1912,20 @@ func explicitUserRequestKind(tool Tool, input map[string]any) string {
 	return ""
 }
 
-// minimalToolInput 只把 web_search 声明过的参数交给工具，模型多填的字段丢掉。
+// minimalToolInput 在去重和执行前丢掉无关参数。web_search 只保留声明过的字段。
 // 以前只留 query/queries，domains、recency 和翻页用的 offset 都到不了工具：翻页永远
 // 回到第一页，串行路径还会因为签名和上一次相同被当成重复调用跳过。
 func minimalToolInput(toolName string, input map[string]any) map[string]any {
+	// 换无效占位符不算新调用。没有消息 ID 时保留真正的直链，由保存工具结合本轮附件决定。
+	if toolName == "save_to_workspace" && input["source"] == "chat" {
+		clean := cloneToolInput(input)
+		link, err := url.Parse(stringFromInput(input, "url"))
+		if stringFromInput(input, "message_id") != "" || err != nil || link.Host == "" || (link.Scheme != "http" && link.Scheme != "https") {
+			delete(clean, "url")
+		}
+		delete(clean, "media_id")
+		return clean
+	}
 	if toolName != webSearchToolName {
 		return input
 	}
