@@ -660,6 +660,20 @@ func TestTranscriptSkipsSplitReplyAlreadyInRounds(t *testing.T) {
 	}
 }
 
+// 回复在逗号处拆成两条气泡发出，群历史里是换行，上一轮记的是逗号。12-14 生产里
+// 同一句因此在上下文里出现了两遍。
+func TestTranscriptSkipsReplySplitAtComma(t *testing.T) {
+	previous := oneRound("你一个汉堡就饱了吗", "一个也就垫个底，十次得分成二十顿吃")
+	messages := []llm.Message{
+		{Role: llm.RoleAssistant, Content: "一个也就垫个底\n十次得分成二十顿吃", SourceKey: "reply", HistoryTime: 1},
+		{Role: llm.RoleUser, Content: "感觉你主人更喜欢肯德基"},
+	}
+	build := buildTranscriptContext(messages, transcriptOwnLine, &previous, 39, transcriptRoundsBudget)
+	if got := build.turn.last().lines; got != "感觉你主人更喜欢肯德基" {
+		t.Fatalf("同一句回复不能再作为新行出现: %s", got)
+	}
+}
+
 func TestTranscriptQuotedSplitReplyUsesHistorySyntax(t *testing.T) {
 	prev := oneRound("问", `<diana-quote id="m1"/>第一句<diana-message/>第二句`)
 	const echo = "<quote id='m1'/>第一句\n第二句"

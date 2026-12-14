@@ -593,12 +593,16 @@ func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item Me
 		return nil
 	}
 	var result []llm.Message
+	mediaOnly := false
 	if assistantHistoryEvent(item, firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(current.SelfID))) {
 		if text := strings.TrimSpace(assistantHistoryPlainText(item)); text != "" {
 			result = append(result, historyReplyMessages(item, text)...)
 			if note, ok := replyToolTraceNote(item.ToolCalls); ok {
 				result = append(result, note)
 			}
+			// 正文已经是上面那条回复，媒体行只列媒体。12-14 生产里一条带视频的回复
+			// 连同七十行文案在上下文里出现了两遍。
+			mediaOnly = true
 		}
 		if !direct || historicalMediaCount(item) == 0 {
 			return result
@@ -615,7 +619,7 @@ func (r *Runtime) renderPromptHistoryEvent(ctx context.Context, current, item Me
 	}
 	text := historyPromptTextAt(item, current.Time, cfg)
 	if direct && historicalMediaCount(item) > 0 {
-		text = agentImageHistoryPromptTextWithDescriptions(item, current.Time, r.historyPromptImageDescriptions(ctx, item), cfg)
+		text = historyMediaPromptText(item, r.historyPromptImageDescriptions(ctx, item), !mediaOnly, cfg)
 	}
 	if strings.TrimSpace(text) != "" {
 		result = append(result, llm.Message{Role: llm.RoleUser, Content: text, Priority: llm.MessagePriorityHistory})

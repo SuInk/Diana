@@ -204,8 +204,8 @@ func TestAgentHistoryLineCarriesVoiceAndSupportedFileDescriptions(t *testing.T) 
 	for _, want := range []string{
 		"<media message_id=\"media-message-1\" summary=\"语音×1、文件×2\"/>",
 		"语音1转写=明天下午三点开会",
-		"文件1摘要=文件名：会议纪要.pdf；格式：pdf；正文尚未解析",
-		"文件2摘要=文件名：数据.csv；格式：csv；内容摘要：本月订单共 42 条",
+		"文件1摘要=格式：pdf；正文尚未解析",
+		"文件2摘要=格式：csv；内容摘要：本月订单共 42 条",
 	} {
 		if !strings.Contains(text, want) {
 			t.Fatalf("history media line missing %q: %q", want, text)
@@ -230,7 +230,7 @@ func TestEverySupportedFileFormatGetsHistoryMetadataDescription(t *testing.T) {
 	for extension := range supportedFileExts {
 		name := "fixture" + extension
 		lines := historicalNonImageMediaDescriptions([]MessageSegment{{Type: "file", Data: map[string]string{"name": name}}})
-		if len(lines) != 1 || !strings.Contains(lines[0], "文件名："+name) || !strings.Contains(lines[0], "正文尚未解析") {
+		if len(lines) != 1 || strings.Contains(lines[0], name) || !strings.Contains(lines[0], "正文尚未解析") {
 			t.Fatalf("supported file %q description = %#v", extension, lines)
 		}
 	}
@@ -377,4 +377,36 @@ func (p *agentRequestRecorder) Generate(_ context.Context, req llm.GenerateReque
 		p.agent = req
 	}
 	return &llm.GenerateResponse{Provider: llm.ProviderOpenAICompatible, Model: "test", Text: `{"action":"final","content":"好"}`}, nil
+}
+
+// 文件名只在发送者那行的「[文件:…]」里出现一次。12-14 生产里文件名带着另一位群友的
+// 昵称，名字在摘要行又写了一遍，模型把文件认成了那人发的。
+func TestHistoryFileNameAppearsOnce(t *testing.T) {
+	event := MessageEvent{
+		MessageID: "m-zip", SenderName: "远野", UserID: "u-tono",
+		Segments: []MessageSegment{{Type: "file", Data: map[string]string{"name": "Yuki-Gemini-20261214.zip"}}},
+	}
+	text := agentImageHistoryPromptTextWithDescriptions(event, 0, historicalNonImageMediaDescriptions(event.Segments))
+	if strings.Count(text, "Yuki-Gemini-20261214.zip") != 1 || !strings.Contains(text, "[文件:Yuki-Gemini-20261214.zip]") {
+		t.Fatalf("file name must appear once, in the sender line: %q", text)
+	}
+	tool := historyFileSummaries([]historyFileSource{{messageID: "m-zip", index: 1, segment: event.Segments[0]}})
+	if len(tool) != 1 || !strings.Contains(tool[0], "文件名：Yuki-Gemini-20261214.zip") {
+		t.Fatalf("chat_history file listing still names the file: %#v", tool)
+	}
+}
+
+// 机器人自己带媒体的回复，正文已经是一条回复，媒体行只列媒体。
+func TestOwnMediaLineDoesNotRepeatReplyText(t *testing.T) {
+	event := MessageEvent{
+		MessageID: "m-video", SenderName: "Diana", UserID: "bot", SelfID: "bot", Outbound: true,
+		Segments: []MessageSegment{
+			{Type: "text", Data: map[string]string{"text": "识别：小蓝鸟学习版\n文案：一大段文案"}},
+			{Type: "video", Data: map[string]string{videoSTTTranscriptKey: "转写内容"}},
+		},
+	}
+	text := historyMediaPromptText(event, []string{"视频关键帧1摘要=访谈画面"}, false)
+	if strings.Contains(text, "文案") || strings.Contains(text, "转写内容") || !strings.Contains(text, "<media message_id=\"m-video\"") || !strings.Contains(text, "视频关键帧1摘要=访谈画面") {
+		t.Fatalf("own media line must list media only: %q", text)
+	}
 }

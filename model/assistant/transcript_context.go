@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"unicode"
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
@@ -598,6 +599,17 @@ func transcriptReplyText(text string) string {
 	return historyChatlunaTags(strings.ReplaceAll(text, notificationSplitMarker, "\n"))
 }
 
+// transcriptReplyKey 认同一句回复：发出去时可能在逗号处拆成几条气泡，群历史里
+// 是换行，上一轮记的是逗号。12-14 生产里同一句因此在上下文里出现了两遍。
+func transcriptReplyKey(text string) string {
+	return strings.Map(func(char rune) rune {
+		if unicode.IsSpace(char) || unicode.IsPunct(char) {
+			return -1
+		}
+		return char
+	}, transcriptReplyText(text))
+}
+
 // 续接时跳过窗口开头未展示的旧记录。已出现过的消息按原始身份识别，
 // 迟到的记录和更新只能补充背景，不能越过上一轮的时间重新成为最近消息。
 func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, lastText string) ([]transcriptLine, []string) {
@@ -611,7 +623,7 @@ func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, las
 	replies := map[string]bool{}
 	for _, round := range previous.rounds {
 		if reply := strings.TrimSpace(round.reply); reply != "" {
-			replies[transcriptReplyText(reply)] = true
+			replies[transcriptReplyKey(reply)] = true
 		}
 	}
 	var fresh []transcriptLine
@@ -633,7 +645,7 @@ func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, las
 			}
 			continue
 		}
-		if ((line.key == "" || previous.sources == nil) && previous.seen[line.text]) || replies[transcriptReplyText(line.own)] {
+		if ((line.key == "" || previous.sources == nil) && previous.seen[line.text]) || (line.own != "" && replies[transcriptReplyKey(line.own)]) {
 			continue
 		}
 		if line.at > 0 && line.at < previous.latest {

@@ -533,7 +533,7 @@ func historyFileSources(messageID string, event MessageEvent) []historyFileSourc
 func historyFileSummaries(files []historyFileSource) []string {
 	lines := make([]string, 0, len(files))
 	for _, file := range files {
-		lines = append(lines, fmt.Sprintf("message_id=%s %s", file.messageID, historicalFileDescription(file.index, file.segment)))
+		lines = append(lines, fmt.Sprintf("message_id=%s %s", file.messageID, historicalFileDescription(file.index, file.segment, true)))
 	}
 	return lines
 }

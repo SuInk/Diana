@@ -224,26 +224,30 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 		}
 		// 时间相邻不代表在聊同一件事。先隔离话题串，再保留命中、同人补充、
 		// 直接引用以及和查询有共同词的发言。隔日片段仍需有文字证据。
-		var related []MessageEvent
-		matched := false
+		thread := block[:0:0]
 		for _, item := range block {
-			if item.MessageThreadID != anchor.Event.MessageThreadID {
-				continue
+			if item.MessageThreadID == anchor.Event.MessageThreadID {
+				thread = append(thread, item)
 			}
+		}
+		keep := make([]bool, len(thread))
+		matched := false
+		for index, item := range thread {
 			topic := earlierRecallSharesTerm(terms, item)
 			matched = matched || topic
-			if topic || messageHistoryDedupeKey(item) == anchorKey ||
+			keep[index] = topic || messageHistoryDedupeKey(item) == anchorKey ||
 				(item.UserID != "" && item.UserID == anchor.Event.UserID) ||
 				(item.MessageID != "" && item.MessageID == quotedMessageID(anchor.Event.Quoted)) ||
-				(anchor.Event.MessageID != "" && anchor.Event.MessageID == quotedMessageID(item.Quoted)) {
-				related = append(related, item)
-			}
+				(anchor.Event.MessageID != "" && anchor.Event.MessageID == quotedMessageID(item.Quoted))
 		}
 		if current-anchor.Event.Time > int64(24*time.Hour/time.Second) && !matched {
 			continue
 		}
-		for _, item := range related {
-			add(item)
+		earlierRecallKeepExchanges(thread, keep)
+		for index, item := range thread {
+			if keep[index] {
+				add(item)
+			}
 		}
 	}
 	sort.SliceStable(out, func(left, right int) bool { return out[left].Time < out[right].Time })
@@ -251,6 +255,34 @@ func earlierRecallWithNeighbors(ctx context.Context, timeline MessageTimelineSto
 		out = out[len(out)-earlierRecallMaxLines:]
 	}
 	return out
+}
+
+// earlierRecallKeepExchanges 把留下的发言和机器人对它的回话配成一来一回：别人的一句
+// 带上机器人随后的第一句回话（中间那人没再开口），机器人的一句带上它前面紧挨着的
+// 别人那句。12-14 生产只召回了「我决定了 熬通宵然后去吃早餐」这一句，机器人当时的回话
+// 没跟着回来，模型把这件事和别处的「你主人…」拼到了主人头上。
+func earlierRecallKeepExchanges(thread []MessageEvent, keep []bool) {
+	picked := append([]bool(nil), keep...)
+	for index, item := range thread {
+		if !picked[index] {
+			continue
+		}
+		if historySenderRole(item) == "bot" {
+			if index > 0 && historySenderRole(thread[index-1]) != "bot" {
+				keep[index-1] = true
+			}
+			continue
+		}
+		for next := index + 1; next < len(thread); next++ {
+			if historySenderRole(thread[next]) == "bot" {
+				keep[next] = true
+				break
+			}
+			if thread[next].UserID == item.UserID {
+				break
+			}
+		}
+	}
 }
 
 func earlierRecallSharesTerm(query structuredMemoryQueryAnalysis, event MessageEvent) bool {
