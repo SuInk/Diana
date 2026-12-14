@@ -180,7 +180,7 @@ function updateCriteria(event: Event) {
             <p v-else-if="mergeMode === 'count'" class="setting-help">每攒够 {{ messageLimit }} 条判断一次，不设超时。</p>
             <p v-else class="setting-help">从第一条起计时，满 {{ mergeWindow }} 秒或 {{ messageLimit }} 条就判断，先到为准。</p>
           </div>
-          <div class="merge-fields" :class="{ 'with-thresholds': mergeMode !== 'single' }">
+          <div class="merge-fields">
             <AppSelect :id="id + '-merge'" aria-label="合并判断" :model-value="mergeMode" :options="mergeModes" @update:model-value="setMergeMode" />
             <div v-if="mergeMode !== 'single'" class="wait-fields">
               <div v-if="mergeMode !== 'count'" class="threshold-input">
@@ -284,10 +284,6 @@ function updateCriteria(event: Event) {
 .participation-explanation summary:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .explanation-body { max-width: 900px; color: var(--muted); font-size: 12px; line-height: 1.7; }
 .explanation-body p { margin: 10px 0 0; }
-/* 单列布局有足够空间时，合并方式与阈值排在同一行。 */
-@container (380px <= width <= 520px) {
-  .merge-fields.with-thresholds { grid-template-columns: 2fr 3fr; gap: 12px; }
-}
 @container (max-width: 520px) {
   .participation-setting, .configuration-source { grid-template-columns: minmax(0, 1fr); gap: 8px; }
   .participation-setting > .app-select, .configuration-source > .app-select { width: 100%; }
