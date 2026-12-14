@@ -24,7 +24,14 @@ const (
 	relevanceOnlyActiveWindow = 30 * time.Minute
 	// relevanceOnlyFollowupMessages 是机器人说话后，不论隔多久都照常评分的群消息条数。
 	relevanceOnlyFollowupMessages = 3
+	// 同一人刚收到回复时，下一条可能是补充或纠正，提前做接话评分。
+	quickFollowupWindow = 30 * time.Second
 )
+
+type groupReplyTimes struct {
+	last     time.Time
+	bySender map[string]time.Time
+}
 
 // relevanceOnlyDormant 报告这条消息该不该因为「闲聊关着、机器人又很久没说话」
 // 跳过接话评分。
@@ -40,9 +47,9 @@ func (r *Runtime) relevanceOnlyDormant(event MessageEvent, cfg BotConfig, now ti
 	// 那句挤出最近历史。内存里没有（刚重启）或已经过期时再从历史里找，提醒这类不走
 	// 回复流程的发言也在里面。
 	r.mu.RLock()
-	last, ok := r.groupLastReplyAt[chatInCooldownKey(event)]
+	last := r.groupReplies[chatInCooldownKey(event)].last
 	r.mu.RUnlock()
-	if ok && now.Sub(last) <= relevanceOnlyActiveWindow {
+	if !last.IsZero() && now.Sub(last) <= relevanceOnlyActiveWindow {
 		return false
 	}
 	last, since, ok := r.lastBotReplyInHistory(event, cfg)
@@ -76,15 +83,40 @@ func (r *Runtime) lastBotReplyInHistory(event MessageEvent, cfg BotConfig) (time
 	return time.Time{}, since, false
 }
 
-// markGroupReplied 在群回复真正发出去后记下时间，供 relevanceOnlyDormant 使用。
+// markGroupReplied 只记录真正发出去的群回复。同群可能同时回复多人，按人保留最近 30 秒。
 func (r *Runtime) markGroupReplied(event MessageEvent) {
 	if event.Kind != EventKindGroup {
 		return
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.groupLastReplyAt == nil {
-		r.groupLastReplyAt = map[string]time.Time{}
+	if r.groupReplies == nil {
+		r.groupReplies = make(map[string]groupReplyTimes)
 	}
-	r.groupLastReplyAt[chatInCooldownKey(event)] = time.Now()
+	key := chatInCooldownKey(event)
+	replies := r.groupReplies[key]
+	replies.last = time.Now()
+	for sender, at := range replies.bySender {
+		if replies.last.Sub(at) > quickFollowupWindow {
+			delete(replies.bySender, sender)
+		}
+	}
+	if sender := strings.TrimSpace(event.UserID); sender != "" {
+		if replies.bySender == nil {
+			replies.bySender = make(map[string]time.Time)
+		}
+		replies.bySender[sender] = replies.last
+	}
+	r.groupReplies[key] = replies
+}
+
+func (r *Runtime) recentGroupFollowup(event MessageEvent, botID string, now time.Time) bool {
+	if event.Quoted != nil || eventHasSegmentType(event, "reply") || mentionsSomeoneElseFor(event, botID) {
+		return false
+	}
+	r.mu.RLock()
+	at, ok := r.groupReplies[chatInCooldownKey(event)].bySender[strings.TrimSpace(event.UserID)]
+	r.mu.RUnlock()
+	// 平台时间精确到秒。排队到回复后才处理的旧消息不算追问。
+	return ok && (event.Time <= 0 || event.Time >= at.Unix()) && !now.Before(at) && now.Sub(at) <= quickFollowupWindow
 }

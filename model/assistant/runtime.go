@@ -689,8 +689,8 @@ type Runtime struct {
 	// semanticIndexBreaker 在 embedding 主机长期下线时对后台向量索引做指数退避，防止队列和日志刷屏。
 	semanticIndexBreaker semanticQueryBreaker
 	chatInLastReplyAt    map[string]time.Time
-	// groupLastReplyAt 记各群机器人最后一次发出回复的时间，见 relevance_only_window.go。
-	groupLastReplyAt map[string]time.Time
+	// groupReplies 记录各群最近发出的回复，见 relevance_only_window.go。
+	groupReplies map[string]groupReplyTimes
 	// recentClaimSources 记录最近几轮联网结论实际引用的来源。人设默认不罗列链接，
 	// 但有人追问「链接呢」时必须能原样给出，而不是重新搜一遍或者编一个。
 	recentClaimSources map[string][]claimSourceRecord
@@ -1087,7 +1087,7 @@ func NewRuntime(cfg BotConfig, channel Channel, plugins *PluginManager, llmStore
 		history:                 map[string][]MessageEvent{},
 		semanticRefCache:        map[string]SemanticReferenceCacheRecord{},
 		chatInLastReplyAt:       map[string]time.Time{},
-		groupLastReplyAt:        map[string]time.Time{},
+		groupReplies:            map[string]groupReplyTimes{},
 		recentClaimSources:      map[string][]claimSourceRecord{},
 		contextSummaries:        map[string]string{},
 		contextSummaryMarks:     map[string]int64{},

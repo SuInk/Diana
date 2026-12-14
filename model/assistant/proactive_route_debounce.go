@@ -7,6 +7,7 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"maps"
 	"sort"
 	"strconv"
 	"strings"
@@ -18,6 +19,7 @@ import (
 // 评分在 3 秒内开始的占 19.5%，token 占 20%。
 //
 // 语义判断从首条入批起计时，默认到 5 秒或满 10 条就评。仅按条数合并时不启动定时器。
+// 刚收到回复的人再发消息，最多等 3 秒就单独评，其他人的合并窗口照旧。
 // 直接触发只接走同一发送者的候选。单独叫名字或 @ 时按发送者另等一次补充。
 // 两种等待都只占内存，不占入站 worker，重启后不补评。
 //
@@ -38,12 +40,72 @@ const (
 )
 
 type proactiveRoutePark struct {
-	started    time.Time
-	items      []proactiveReplyCandidate
-	generation uint64
-	timer      *time.Timer
+	started  time.Time
+	deadline time.Time
+	// 追问和普通消息共用一个定时器，按发送者记录更早的到期时间。
+	senderDeadlines map[string]time.Time
+	items           []proactiveReplyCandidate
+	generation      uint64
+	timer           *time.Timer
 	// awaitingTurn：会话里有轮在跑，这一批不设定时器，等那一轮放开回复权时再评。
 	awaitingTurn bool
+}
+
+// 同一人连发不推迟第一次追问的截止时间。调用方持有 routeParkMu。
+func (p *proactiveRoutePark) advanceSenderLocked(event MessageEvent, due time.Time) {
+	sender := strings.TrimSpace(event.UserID)
+	if sender == "" || !due.Before(p.deadline) {
+		return
+	}
+	if prev, ok := p.senderDeadlines[sender]; ok && !due.Before(prev) {
+		return
+	}
+	if p.senderDeadlines == nil {
+		p.senderDeadlines = make(map[string]time.Time)
+	}
+	p.senderDeadlines[sender] = due
+}
+
+// 普通窗口还没到，只取到期的追问。补发 @ 可能已接走追问，这次唤醒就只重设定时器。
+func (p *proactiveRoutePark) takeDueLocked(now time.Time) []proactiveReplyCandidate {
+	if !now.Before(p.deadline) {
+		all := p.items
+		p.items = nil
+		return all
+	}
+	var due, remaining []proactiveReplyCandidate
+	for _, item := range p.items {
+		if at, ok := p.senderDeadlines[strings.TrimSpace(item.Event.UserID)]; ok && !now.Before(at) {
+			due = append(due, item)
+		} else {
+			remaining = append(remaining, item)
+		}
+	}
+	maps.DeleteFunc(p.senderDeadlines, func(_ string, at time.Time) bool { return !now.Before(at) })
+	p.items = remaining
+	return due
+}
+
+// scheduleLocked 每次只等到最近的截止时间。调用方持有 routeParkMu。
+func (p *proactiveRoutePark) scheduleLocked(r *Runtime, ctx context.Context, key string) {
+	p.generation++
+	if p.timer != nil {
+		p.timer.Stop()
+		p.timer = nil
+	}
+	if p.deadline.IsZero() || p.awaitingTurn {
+		return
+	}
+	next := p.deadline
+	for _, due := range p.senderDeadlines {
+		if due.Before(next) {
+			next = due
+		}
+	}
+	generation := p.generation
+	p.timer = time.AfterFunc(time.Until(next), func() {
+		r.flushProactiveRoutePark(ctx, key, p, generation)
+	})
 }
 
 func sameProactiveRouteSender(a, b MessageEvent) bool {
@@ -136,6 +198,8 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	key := proactiveRouteParkKey(event)
 	window, limit := proactiveMergeThresholds(cfg, debounce)
 	rules := cfg.ruleTriggerEnabled()
+	followup := !rules && window > shortMessageWait &&
+		r.recentGroupFollowup(event, firstNonEmpty(event.SelfID, cfg.BotAccount), time.Now())
 	r.routeParkMu.Lock()
 	now := time.Now()
 	park := r.routeParks[key]
@@ -145,12 +209,15 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 	}
 	merged := mergeProactiveRouteCandidates(parked, candidates)
 	evicted := evictedProactiveRouteCandidates(parked, merged)
-	wait := window
+	var deadline time.Time
+	if window > 0 {
+		deadline = now.Add(window)
+	}
 	if park != nil && !rules && window > 0 {
-		wait = park.started.Add(window).Sub(now)
+		deadline = park.started.Add(window)
 	}
 	// 重试的那条可能已经发出去一半，主人的消息要在自己那一轮生效：都当场评，等着的一起带上。
-	routeNow := (window > 0 && wait <= 0) || debounce <= 0 || !running || runCtx == nil || event.backlogProbe.Attempts > 1 || cfg.IsOwnerEvent(event) ||
+	routeNow := (window > 0 && !deadline.After(now)) || debounce <= 0 || !running || runCtx == nil || event.backlogProbe.Attempts > 1 || cfg.IsOwnerEvent(event) ||
 		len(merged) >= limit
 	if routeNow {
 		if park != nil {
@@ -171,18 +238,11 @@ func (r *Runtime) parkProactiveRoute(event MessageEvent, candidates []proactiveR
 		r.routeParks[key] = park
 	}
 	park.items = merged
-	park.generation++
-	park.awaitingTurn = false
-	if park.timer != nil {
-		park.timer.Stop()
+	park.deadline = deadline
+	if followup {
+		park.advanceSenderLocked(event, now.Add(shortMessageWait))
 	}
-	park.timer = nil
-	if window > 0 {
-		generation := park.generation
-		park.timer = time.AfterFunc(wait, func() {
-			r.flushProactiveRoutePark(runCtx, key, park, generation)
-		})
-	}
+	park.scheduleLocked(r, runCtx, key)
 	r.routeParkMu.Unlock()
 	r.recordProactiveBatchEvicted(evicted)
 	return true, nil
@@ -200,6 +260,7 @@ func (r *Runtime) takeProactiveRoutePark(event MessageEvent) []proactiveReplyCan
 	defer r.routeParkMu.Unlock()
 	var items []proactiveReplyCandidate
 	if park := r.routeParks[key]; park != nil {
+		delete(park.senderDeadlines, strings.TrimSpace(event.UserID))
 		var remaining []proactiveReplyCandidate
 		for _, item := range park.items {
 			if strings.TrimSpace(item.Event.MessageID) == strings.TrimSpace(event.MessageID) {
@@ -247,8 +308,7 @@ func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, expec
 		r.routeParkMu.Unlock()
 		return
 	}
-	candidates := park.items
-	if len(candidates) == 0 || ctx.Err() != nil {
+	if len(park.items) == 0 || ctx.Err() != nil {
 		delete(r.routeParks, key)
 		r.routeParkMu.Unlock()
 		return
@@ -264,8 +324,16 @@ func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, expec
 		r.routeParkMu.Unlock()
 		return
 	}
-	delete(r.routeParks, key)
+	candidates := park.takeDueLocked(time.Now())
+	if len(park.items) == 0 {
+		delete(r.routeParks, key)
+	} else {
+		park.scheduleLocked(r, ctx, key)
+	}
 	r.routeParkMu.Unlock()
+	if len(candidates) == 0 {
+		return
+	}
 	ctx, releaseSessionRun := r.trackSessionReplyRun(ctx, sessionKey(candidates[0].Event))
 	defer releaseSessionRun()
 	// 等的这几秒里，发送者可能刚被叫停。
@@ -325,6 +393,11 @@ func (r *Runtime) deferProactiveRouteUntilTurnEnds(key string, candidates []proa
 		r.routeParks[key] = park
 	}
 	park.items = mergeProactiveRouteCandidates(candidates, park.items)
+	// 如果仍有其他群友在等普通窗口，只让本次被打断的发送者在会话空闲时立即重评。
+	now := time.Now()
+	for _, candidate := range candidates {
+		park.advanceSenderLocked(candidate.Event, now)
+	}
 	park.generation++
 	if park.timer != nil {
 		park.timer.Stop()
