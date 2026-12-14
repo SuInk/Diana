@@ -259,7 +259,7 @@ var AgentSafeModeRules = []AgentSafeModeRule{
 		Reason:     "建、改或立即执行投递到当前会话以外的订阅；当前会话里的订阅照常"},
 
 	// 改动本地文件：写入锁在 workspace 里，但注入能借它留下文件、改掉别的任务的产物。
-	// 长期保存区 keep/ 的写入（save_to_workspace keep=true、write_file/edit_file/manage_files
+	// 长期保存区 keep/ 的写入（download keep=true、write_file/edit_file/manage_files
 	// 落在 keep/ 下）走的是同一组工具，一并关掉；读长期区照常。
 	{Category: safeModeCategoryFileWrite, Tool: "write", Reason: "写入工作区文件"},
 	{Category: safeModeCategoryFileWrite, Tool: "edit", Reason: "修改工作区文件"},

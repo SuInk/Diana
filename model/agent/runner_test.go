@@ -1390,3 +1390,28 @@ func TestSplitToolObservationRoundTripsEveryGuidance(t *testing.T) {
 		}
 	}
 }
+
+func TestChatSaveSkipsPlaceholderRetriesButAcceptsCorrectedID(t *testing.T) {
+	tool := &countingTool{name: DownloadToolName}
+	registry := NewToolRegistry(tool)
+
+	client := &scriptedClient{responses: []string{
+		`{"action":"tool","tool":"download","input":{"url":"x"}}`,
+		`{"action":"tool","tool":"download","input":{"url":"ignore"}}`,
+		`{"action":"tool","tool":"download","input":{"message_id":"42"}}`,
+		`{"action":"tool","tool":"download","input":{"url":"https://example.org/pic.webp"}}`,
+		`{"action":"final","content":"ok"}`,
+	}}
+	runner, err := NewRunner(client, Config{WorkDir: t.TempDir(), MaxSteps: 4}, registry)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "保存贴纸"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if tool.calls != 3 || len(resp.Steps) != 4 || !resp.Steps[1].Skipped || resp.Steps[2].Skipped ||
+		resp.Steps[2].Input["message_id"] != "42" || resp.Steps[3].Input["url"] != "https://example.org/pic.webp" {
+		t.Fatalf("calls=%d steps=%+v", tool.calls, resp.Steps)
+	}
+}

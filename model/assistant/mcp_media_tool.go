@@ -31,7 +31,7 @@ func (t *dianaMCPMediaTool) Name() string { return dianaMCPMediaToolName }
 // 发了就存进工作目录（#811）。media_id 只在内存暂存 30 分钟，过期由 Run 报错。
 func (t *dianaMCPMediaTool) Description() string {
 	return "把 MCP 结果里的图片、音频或文件（media_id=mcpm_…）发到当前会话，不能发本机文件。" +
-		"描述画面前先看结果附图，没附图别编内容。只发送不留存，要存进工作目录用 save_to_workspace source=mcp。"
+		"描述画面前先看结果附图，没附图别编内容。只发送不留存，要存进工作目录用 download(media_id=媒体ID)。"
 }
 
 func (t *dianaMCPMediaTool) InputSchema() map[string]any {

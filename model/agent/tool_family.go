@@ -138,9 +138,6 @@ func (r *ToolRegistry) familyOfMember(tool string) (ToolFamily, string, bool) {
 func (r *ToolRegistry) PresentedNames() []string {
 	names := r.Names()
 	families := r.toolFamilies()
-	if len(families) == 0 {
-		return names
-	}
 	memberOf := map[string]string{}
 	for _, family := range families {
 		for _, member := range family.Members {
@@ -151,9 +148,15 @@ func (r *ToolRegistry) PresentedNames() []string {
 	for _, name := range names {
 		registered[name] = true
 	}
+	shell, _ := r.getRegistered("bash")
+	_, workspaceShell := shell.(interface{ WorkspaceShell() })
 	out := make([]string, 0, len(names))
 	emitted := map[string]bool{}
 	for _, name := range names {
+		// 只有真正的工作区容器能代替文件管理操作。宿主评测工具也叫 bash，但只能运行白名单命令。
+		if workspaceShell && workspaceShellOperation(name) {
+			continue
+		}
 		family, isMember := memberOf[name]
 		// 真有一个工具就叫族名时不折叠，免得两个同名的东西互相顶掉。
 		if !isMember || registered[family] {

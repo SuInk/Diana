@@ -366,3 +366,17 @@ func TestFamilyRedirectsAndFormerNames(t *testing.T) {
 		t.Fatalf("CallableAliases = %v", got)
 	}
 }
+
+func TestDownloadDoesNotAcceptRetiredFileTools(t *testing.T) {
+	r := NewToolRegistry(&countingTool{name: DownloadToolName}, &countingTool{name: "list_files"}, &countingTool{name: ManageFilesToolName})
+	for _, name := range []string{"files", "files.save", "files.list", "save_to_workspace"} {
+		if _, ok := r.Get(name); ok {
+			t.Fatalf("retired tool %q is registered", name)
+		}
+		for _, action := range []string{"list", "save", "delete"} {
+			if _, err := r.nativeAction(llmAction{Tool: name, Input: map[string]any{"action": action, "message_id": "42"}}); err == nil {
+				t.Fatalf("retired call %s %s was redirected", name, action)
+			}
+		}
+	}
+}

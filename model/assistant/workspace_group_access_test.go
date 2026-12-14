@@ -28,7 +28,7 @@ func TestWorkspaceGroupSaveAndRenderSharedByMembers(t *testing.T) {
 	message.MessageID = "attachment-1"
 	message.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": "page.html", "path": attachment}}}
 	r.remember(message)
-	saved := runSaveToWorkspace(t, newDianaSaveToWorkspaceTool(r, event), map[string]any{"source": "chat", "message_id": message.MessageID})
+	saved := runSaveToWorkspace(t, newDianaSaveToWorkspaceTool(r, event), map[string]any{"message_id": message.MessageID})
 	if !strings.HasPrefix(saved.Path, "downloads/groups/"+r.workspaceGroupScope(event)+"/") {
 		t.Fatalf("unscoped save: %+v", saved)
 	}
@@ -120,12 +120,12 @@ func TestWorkspaceGroupSaveRestrictionsAndRegistry(t *testing.T) {
 	r, event := groupWorkspaceTestRuntime(t)
 	tool := newDianaSaveToWorkspaceTool(r, event)
 	for _, input := range []map[string]any{
-		{"source": "mcp", "media_id": "guessed"},
-		{"source": "url", "url": "https://example.com/file", "overwrite": true},
-		{"source": "url", "url": "https://example.com/file", "keep": true},
-		{"source": "url", "url": "https://example.com/file", "path": "../private.html"},
-		{"source": "url", "url": "https://example.com/file", "path": "outputs/file.html"},
-		{"source": "chat", "message_id": "other-group-message"},
+		{"media_id": "guessed"},
+		{"url": "https://example.com/file", "overwrite": true},
+		{"url": "https://example.com/file", "keep": true},
+		{"url": "https://example.com/file", "path": "../private.html"},
+		{"url": "https://example.com/file", "path": "outputs/file.html"},
+		{"message_id": "other-group-message"},
 	} {
 		if _, err := tool.Run(context.Background(), input); err == nil {
 			t.Fatalf("unsafe save allowed: %+v", input)
@@ -139,13 +139,13 @@ func TestWorkspaceGroupSaveRestrictionsAndRegistry(t *testing.T) {
 	if r.allowedAgentToolNamesForEvent(private, RelationshipPolicy{})[dianaSaveToWorkspaceToolName] {
 		t.Fatal("private save tool exposed")
 	}
-	if _, err := newDianaSaveToWorkspaceTool(r, private).Run(context.Background(), map[string]any{"source": "chat"}); err == nil {
+	if _, err := newDianaSaveToWorkspaceTool(r, private).Run(context.Background(), map[string]any{}); err == nil {
 		t.Fatal("private member saved file")
 	}
 	safeCfg := r.effectiveConfigForEvent(event)
 	safeCfg.AgentMode = AgentModeSafe
 	safe := NewRuntime(safeCfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
-	if _, err := newDianaSaveToWorkspaceTool(safe, event).Run(context.Background(), map[string]any{"source": "chat"}); err == nil {
+	if _, err := newDianaSaveToWorkspaceTool(safe, event).Run(context.Background(), map[string]any{}); err == nil {
 		t.Fatal("safe mode write bypassed")
 	}
 	registry, err := r.newReplyAgentRegistry(context.Background(), r.effectiveConfigForEvent(event), event, RelationshipPolicy{}, nil)
@@ -173,7 +173,7 @@ func TestWorkspaceGroupSaveRejectsCrossGroupMessagesAndQuotes(t *testing.T) {
 	quoted.Quoted = &QuotedMessage{GroupID: "group-b", MessageID: other.MessageID, Segments: segments}
 	r.remember(quoted)
 	for _, messageID := range []string{other.MessageID, quoted.MessageID} {
-		if _, err := newDianaSaveToWorkspaceTool(r, event).Run(context.Background(), map[string]any{"source": "chat", "message_id": messageID}); err == nil {
+		if _, err := newDianaSaveToWorkspaceTool(r, event).Run(context.Background(), map[string]any{"message_id": messageID}); err == nil {
 			t.Fatalf("cross-group source %s accepted", messageID)
 		}
 	}

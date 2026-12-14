@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -222,8 +223,13 @@ func updateKeepIndex(stateDir, botDir string, fn func([]KeepEntry) []KeepEntry) 
 		_ = os.Rename(file, file+".broken")
 		entries = nil
 	}
+	// Bash 每次执行后都会核对已有长期区，内容相同时避免重复落盘。
+	before := slices.Clone(entries)
 	entries = fn(entries)
 	sortKeepEntries(entries)
+	if err == nil && slices.Equal(before, entries) {
+		return nil
+	}
 	if entries == nil {
 		entries = []KeepEntry{}
 	}

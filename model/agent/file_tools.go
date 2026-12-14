@@ -38,9 +38,9 @@ type WriteFileTool struct {
 func (t *WriteFileTool) Name() string { return "write" }
 
 // 分区约定（tmp/outputs/keep 各自的保留期）在 runner 的规则段里；二进制会被代码拒绝并
-// 指向 files(action=save)，这里只留一句防止模型写一份文字描述冒充文件。
+// 指向 download，这里只留一句防止模型写一份文字描述冒充文件。
 func (t *WriteFileTool) Description() string {
-	return `在工作目录内写文本文件，整体覆盖，父目录自动创建。保存本轮已有的正文用 draft_id，改已有文件的一段用 edit。只能写文本，二进制用 files(action=save)。`
+	return `在工作目录内写文本文件，整体覆盖，父目录自动创建。保存本轮已有的正文用 draft_id，改已有文件的一段用 edit。只能写文本，二进制用 download。`
 }
 
 func (t *WriteFileTool) InputSchema() map[string]any {
@@ -59,7 +59,7 @@ func (t *WriteFileTool) Run(ctx context.Context, input map[string]any) (string, 
 	// content 只能是字符串，写进 .png 的永远是一段文本：文件建出来了、工具也说成功了，
 	// 可谁都打不开。线上就出过「把图存进工作目录」被存成一份文字描述的事。
 	if IsBinaryFileExtension(rel) {
-		return "", fmt.Errorf("write 只能写文本，%s 是二进制格式（图片、音视频、PDF、压缩包之类），写进去只会是一份打不开的文件；要把聊天里的图片或文件、网址上的文件、MCP 产物存进工作目录，请用 files(action=save)", rel)
+		return "", fmt.Errorf("write 只能写文本，%s 是二进制格式（图片、音视频、PDF、压缩包之类），写进去只会是一份打不开的文件；要把聊天里的图片或文件、网址上的文件、MCP 产物存进工作目录，请用 download", rel)
 	}
 	text, ok := input["content"].(string)
 	if input["draft_id"] != nil {

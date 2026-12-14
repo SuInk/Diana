@@ -46,7 +46,7 @@ func runSaveToWorkspace(t *testing.T, tool *dianaSaveToWorkspaceTool, input map[
 	t.Helper()
 	out, err := tool.Run(context.Background(), input)
 	if err != nil {
-		t.Fatalf("save_to_workspace %v: %v", input, err)
+		t.Fatalf("download %v: %v", input, err)
 	}
 	var result saveToWorkspaceResult
 	if err := json.Unmarshal([]byte(out), &result); err != nil {
@@ -93,42 +93,42 @@ func TestSaveToWorkspaceFromChatMedia(t *testing.T) {
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "owner"})
 	tool.now = func() time.Time { return time.Date(2026, 9, 26, 15, 30, 12, 0, time.UTC) }
 
-	saved := runSaveToWorkspace(t, tool, map[string]any{"source": "chat", "message_id": "user-photo"})
-	if saved.Path != "downloads/image-20260926-153012.jpg" || saved.MIME != "image/jpeg" || saved.Width != 40 || saved.Height != 30 || saved.Bytes != len(photo) {
+	saved := runSaveToWorkspace(t, tool, map[string]any{"message_id": "user-photo"})
+	if saved.Path != "downloads/image-20260926-153012.jpg" || saved.MIME != "image/jpeg" || saved.Width != 40 || saved.Height != 30 || saved.Size != len(photo) {
 		t.Fatalf("用户发的图存得不对: %+v", saved)
 	}
 	if data, _ := os.ReadFile(filepath.Join(AgentWorkspaceDir(), filepath.FromSlash(saved.Path))); !bytes.Equal(data, photo) {
 		t.Fatal("存下来的不是原始字节")
 	}
 
-	own := runSaveToWorkspace(t, tool, map[string]any{"source": "chat", "message_id": "bot-image"})
+	own := runSaveToWorkspace(t, tool, map[string]any{"message_id": "bot-image"})
 	if own.Path != "outputs/image-20260926-153012.png" {
 		t.Fatalf("机器人自己发的生成图应默认进 outputs/: %+v", own)
 	}
 
-	if _, err := tool.Run(context.Background(), map[string]any{"source": "chat", "message_id": "mixed"}); err == nil || !strings.Contains(err.Error(), "media_index") {
+	if _, err := tool.Run(context.Background(), map[string]any{"message_id": "mixed"}); err == nil || !strings.Contains(err.Error(), "media_index") {
 		t.Fatalf("多个媒体时应要求 media_index: %v", err)
 	}
-	file := runSaveToWorkspace(t, tool, map[string]any{"source": "chat", "message_id": "mixed", "media_index": 2, "path": "docs/"})
+	file := runSaveToWorkspace(t, tool, map[string]any{"message_id": "mixed", "media_index": 2, "path": "docs/"})
 	// 平台给的名字带斜杠也只取末段；内容是 PDF，扩展名跟着纠正。
 	if file.Path != "docs/final.pdf" || file.MIME != "application/pdf" {
 		t.Fatalf("文件段存得不对: %+v", file)
 	}
-	renamed := runSaveToWorkspace(t, tool, map[string]any{"source": "chat", "message_id": "user-photo", "path": "keepsake/cat.png"})
+	renamed := runSaveToWorkspace(t, tool, map[string]any{"message_id": "user-photo", "path": "keepsake/cat.png"})
 	if renamed.Path != "keepsake/cat.jpg" || renamed.ExtensionCorrected != "cat.png → cat.jpg" {
 		t.Fatalf("指定文件名时扩展名也要按内容纠正: %+v", renamed)
 	}
-	again := runSaveToWorkspace(t, tool, map[string]any{"source": "chat", "message_id": "user-photo", "path": "keepsake/cat.jpg"})
+	again := runSaveToWorkspace(t, tool, map[string]any{"message_id": "user-photo", "path": "keepsake/cat.jpg"})
 	if again.Path != "keepsake/cat-2.jpg" {
 		t.Fatalf("同名默认不覆盖: %+v", again)
 	}
 	for _, input := range []map[string]any{
-		{"source": "chat", "message_id": "missing"},
-		{"source": "chat", "message_id": "mixed", "media_index": 5},
-		{"source": "chat", "message_id": "user-photo", "path": "../escape.jpg"},
-		{"source": "chat", "message_id": "user-photo", "path": agent.CodingRuntimeDirName + "/auth/token.jpg"},
-		{"source": "chat", "message_id": "user-photo", "path": ".trash/x.jpg"},
-		{"source": "nowhere"},
+		{"message_id": "missing"},
+		{"message_id": "mixed", "media_index": 5},
+		{"message_id": "user-photo", "path": "../escape.jpg"},
+		{"message_id": "user-photo", "path": agent.CodingRuntimeDirName + "/auth/token.jpg"},
+		{"message_id": "user-photo", "path": ".trash/x.jpg"},
+		{"message_id": "42", "media_id": "mixed"},
 	} {
 		if _, err := tool.Run(context.Background(), input); err == nil {
 			t.Fatalf("%v 应被拒绝", input)
@@ -150,7 +150,7 @@ func TestSaveToWorkspaceRefusesRuntimeSecretPaths(t *testing.T) {
 		Segments: []MessageSegment{{Type: "file", Data: map[string]string{"name": "config.yaml", "path": secret}}},
 	})
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "owner"})
-	if out, err := tool.Run(context.Background(), map[string]any{"source": "chat", "message_id": "crafted"}); err == nil {
+	if out, err := tool.Run(context.Background(), map[string]any{"message_id": "crafted"}); err == nil {
 		t.Fatalf("凭据文件被存进了工作目录: %s", out)
 	}
 }
@@ -165,11 +165,11 @@ func TestSaveToWorkspaceFromMCPMedia(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "owner"})
 	tool.now = func() time.Time { return time.Date(2026, 9, 26, 15, 30, 12, 0, time.UTC) }
-	saved := runSaveToWorkspace(t, tool, map[string]any{"source": "mcp", "media_id": id})
+	saved := runSaveToWorkspace(t, tool, map[string]any{"media_id": id})
 	if saved.Path != "outputs/image-20260926-153012.jpg" || saved.Width != 12 || saved.Height != 9 {
 		t.Fatalf("MCP 媒体存得不对: %+v", saved)
 	}
-	if _, err := tool.Run(context.Background(), map[string]any{"source": "mcp", "media_id": "mcpm_000000000000000000000000"}); err == nil {
+	if _, err := tool.Run(context.Background(), map[string]any{"media_id": "mcpm_000000000000000000000000"}); err == nil {
 		t.Fatal("过期的 media_id 应被拒绝")
 	}
 }
@@ -187,7 +187,7 @@ func TestSaveToWorkspaceURLUsesPublicFetcher(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "owner"})
 	for _, raw := range []string{server.URL + "/file.txt", "file:///etc/passwd", "ftp://example.com/a"} {
-		if out, err := tool.Run(context.Background(), map[string]any{"source": "url", "url": raw}); err == nil {
+		if out, err := tool.Run(context.Background(), map[string]any{"url": raw}); err == nil {
 			t.Fatalf("%s 应被拒绝，却得到 %s", raw, out)
 		}
 	}
@@ -208,19 +208,23 @@ func TestSaveToWorkspaceURLDownloadsAndCorrectsExtension(t *testing.T) {
 	defer server.Close()
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "owner"})
-	saved := runSaveToWorkspace(t, tool, map[string]any{"source": "url", "url": server.URL + "/pics/cover.webp?x=1"})
-	if saved.Path != "downloads/cover.jpg" || saved.MIME != "image/jpeg" || saved.Width != 7 {
+	saved := runSaveToWorkspace(t, tool, map[string]any{"url": server.URL + "/pics/cover.webp?x=1"})
+	if saved.Path != "downloads/cover.jpg" || saved.MIME != "image/jpeg" || saved.Width != 7 || saved.Source != "url" || saved.Size != len(photo) {
 		t.Fatalf("网址文件存得不对: %+v", saved)
 	}
-	again := runSaveToWorkspace(t, tool, map[string]any{"source": "url", "url": server.URL + "/pics/cover.webp?x=1"})
+	again := runSaveToWorkspace(t, tool, map[string]any{"url": server.URL + "/pics/cover.webp?x=1"})
 	if again.Path != "downloads/cover-2.jpg" || hits != 1 {
 		t.Fatalf("同一地址应命中下载缓存、不重复下载: %+v hits=%d", again, hits)
+	}
+	tool.event.Quoted = &QuotedMessage{MessageID: "99"}
+	if _, err := tool.Run(context.Background(), map[string]any{"message_id": "99", "url": server.URL + "/wrong.jpg"}); err == nil || hits != 1 || !strings.Contains(err.Error(), "只接受一个来源") {
+		t.Fatalf("同时传消息 ID 和网址应直接报错，不应访问网络: %v hits=%d", err, hits)
 	}
 }
 
 func TestSaveToWorkspaceToolNotGloballyAllowed(t *testing.T) {
 	if (RelationshipPolicy{}).allowedAgentToolNames()[dianaSaveToWorkspaceToolName] {
-		t.Fatal("save_to_workspace 不能在无群作用域时全局放行")
+		t.Fatal("download 不能在无群作用域时全局放行")
 	}
 	if (RelationshipPolicy{}).allowedAgentToolNames()[agent.ManageFilesToolName] {
 		t.Fatal("manage_files 不该给群成员")
@@ -412,5 +416,34 @@ func TestDianaImageToolPersistsOwnerResultIntoWorkspace(t *testing.T) {
 	}
 	if sent := channel.sentSnapshot(); len(sent) == 0 || len(sent[len(sent)-1].ImageURLs) != 1 {
 		t.Fatalf("落盘不能影响原来的发图: %#v", sent)
+	}
+}
+
+func TestQuotedFileSavedToSharedBoxAndSentAsOriginal(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
+	forceBoxStore(t, t.TempDir())
+	r := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard, AgentBoxAccess: BoxAccessOwner}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	data := workspaceTestPNG(t, 9, 8)
+	file := filepath.Join(t.TempDir(), "original.png")
+	if err := os.WriteFile(file, data, 0600); err != nil {
+		t.Fatal(err)
+	}
+	event := MessageEvent{Platform: PlatformTelegram, ProfileID: "bot", Kind: EventKindGroup, GroupID: "20001", UserID: "owner", MessageID: "21",
+		Quoted: &QuotedMessage{MessageID: "20", UserID: "7", Segments: []MessageSegment{{Type: "file", Data: map[string]string{"path": file, "name": "original.png"}}}}}
+	tool := newDianaSaveToWorkspaceTool(r, event)
+	if _, err := tool.Run(context.Background(), map[string]any{}); err == nil || !strings.Contains(err.Error(), "message_id") || !strings.Contains(err.Error(), "quote id") {
+		t.Fatalf("即使有明确引用也要提示模型填入原消息 ID: %v", err)
+	}
+	saved := runSaveToWorkspace(t, tool, map[string]any{"message_id": "20"})
+	if !strings.Contains(saved.Message, "as=document") || !strings.Contains(saved.Message, "bash") {
+		t.Fatal(saved.Message)
+	}
+	ctx := context.Background()
+	if _, err := r.boxWorkspaceStore(event).Stat(ctx, saved.Path); err != nil {
+		t.Fatal(err)
+	}
+	prepared, err := r.prepareFinalizeFiles(ctx, event, true, []agent.FinalizeFile{{Path: saved.Path, As: "document"}})
+	if err != nil || len(prepared.documents) != 1 || !bytes.Equal(prepared.documents[0].data, data) {
+		t.Fatalf("原文件没有从同一工作区原样取回: %v", err)
 	}
 }

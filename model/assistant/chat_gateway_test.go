@@ -1370,7 +1370,7 @@ func TestChatGatewayDirectPhotoRequests(t *testing.T) {
 		{Kind: EventKindPrivate, UserID: "10001", RawMessage: "图片"},
 	} {
 		head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
-		for _, want := range []string{"长什么样", "有没有图", "不先报进度", "只要文字", "不拿生成图冒充", `files(action="save",source="url"`, `"as":"photo"`, "只要图就不配文"} {
+		for _, want := range []string{"长什么样", "有没有图", "不先报进度", "只要文字", "不拿生成图冒充", `download(url=`, `"as":"photo"`, "只要图就不配文"} {
 			if !strings.Contains(head, want) {
 				t.Errorf("%s 的发图指引缺少 %q", event.Kind, want)
 			}

@@ -53,7 +53,7 @@ func (r *Runtime) workspaceGroupFileGrant(event MessageEvent, rel string) (strin
 	}
 	grant, err := os.ReadFile(workspaceGroupGrantPath(scope, rel))
 	if err != nil || len(grant) != sha256.Size*2 {
-		return "", fmt.Errorf("该文件没有本群的访问记录；请先用 save_to_workspace 从本群消息或公网链接保存，再使用返回的 path")
+		return "", fmt.Errorf("该文件没有本群的访问记录；请先用 download 从本群消息或公网链接保存，再使用返回的 path")
 	}
 	return string(grant), nil
 }

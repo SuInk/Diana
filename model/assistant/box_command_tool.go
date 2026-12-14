@@ -100,10 +100,13 @@ type boxCommandTool struct {
 	owner   bool
 }
 
+// WorkspaceShell 区分工作区 Bash 和只允许个别命令的宿主评测工具。
+func (t *boxCommandTool) WorkspaceShell() {}
+
 func (t *boxCommandTool) Name() string        { return boxCommandToolName }
 func (t *boxCommandTool) Description() string { return agent.BoxCommandDescription }
 func (t *boxCommandTool) CatalogDescription() string {
-	return "在隔离工作区执行脚本（Python 临时包可用 uv run --with）。批处理、计算绘图、转码和复杂合成优先用 bash，成品可用 send(files) 直接发"
+	return "在隔离工作区执行脚本（Python 临时包可用 uv run --with）。批处理、计算绘图、转码和复杂合成优先用 bash，成品可用 send(files) 直接发。直接用 rm 自动移入回收站"
 }
 
 func (t *boxCommandTool) InputSchema() map[string]any { return agent.BoxCommandSchema() }
@@ -113,23 +116,26 @@ func (t *boxCommandTool) Run(ctx context.Context, input map[string]any) (string,
 	if err != nil {
 		return "", err
 	}
-	return agent.RunBoxCommand(ctx, workBox, configToolString(input, "command"), time.Duration(intFromAny(input["timeout"]))*time.Second)
+	botID := firstNonEmpty(t.event.ProfileID, t.runtime.effectiveConfigForEvent(t.event).ID)
+	return agent.RunBoxCommandForBot(ctx, workBox, configToolString(input, "command"), time.Duration(intFromAny(input["timeout"]))*time.Second, botID)
 }
 
 type boxResetTool struct {
 	runtime *Runtime
 	event   MessageEvent
-	owner   bool
 }
 
 func (t *boxResetTool) Name() string { return boxResetToolName }
 func (t *boxResetTool) Description() string {
-	return "被要求或工作区坏掉时清空本会话的工作区（停掉本会话的命令、删光本会话目录里的文件）。别的会话不受影响。"
+	return "仅主人明确要求清空时使用。停止本会话所有命令，永久删除工作区全部文件（含 keep 和回收站）。群内共享，其他会话不受影响。"
 }
 func (t *boxResetTool) InputSchema() map[string]any { return toolObjectSchema(nil, map[string]any{}) }
 
 func (t *boxResetTool) Run(ctx context.Context, _ map[string]any) (string, error) {
-	workBox, err := t.runtime.boxForEvent(t.event, t.owner)
+	if !t.runtime.effectiveConfigForEvent(t.event).IsOwnerEvent(t.event) {
+		return "", errors.New("只有机器人主人可以清空本会话的工作区")
+	}
+	workBox, err := t.runtime.boxForEvent(t.event, true)
 	if err != nil {
 		return "", err
 	}

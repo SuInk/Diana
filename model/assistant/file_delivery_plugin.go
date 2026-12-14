@@ -155,7 +155,7 @@ func (t *dianaFileDeliveryTool) CatalogDescription() string {
 // 文件由运行时发，正文再贴一遍内容会刷屏（#603）。
 func (t *dianaFileDeliveryTool) Description() string {
 	return `工作区已有成品优先用 send(files) 直接发。翻译或整理 PDF 默认交付 PDF，除非要求文本。需要排版时用 render 的 HTML 转 PDF。` +
-		`聊天文本附件转 MD 和一张预览图直接传 message_id 和 preview=true，保留来源会话参数，无需读正文。可传 draft_id 交付源码、content 打包文件或 paths 合并文本。文章和长文本默认发 .md，文章用标题和段落排版，代码示例用代码块。只发送不留存，存文件用 write 或 files(action=save)，调用后一句话交代。`
+		`聊天文本附件转 MD 和一张预览图直接传 message_id 和 preview=true，保留来源会话参数，无需读正文。可传 draft_id 交付源码、content 打包文件或 paths 合并文本。文章和长文本默认发 .md，文章用标题和段落排版，代码示例用代码块。只发送不留存，存文件用 write 或 download，调用后一句话交代。`
 }
 
 func (t *dianaFileDeliveryTool) InputSchema() map[string]any {

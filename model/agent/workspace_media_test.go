@@ -116,8 +116,8 @@ func TestWriteFileRejectsBinaryExtensions(t *testing.T) {
 	tool, _ := registry.Get("write")
 	for _, name := range []string{"image.png", "photo.JPG", "doc.pdf", "clip.mp4", "bundle.zip"} {
 		_, err := tool.Run(context.Background(), map[string]any{"path": name, "content": "一段文字描述"})
-		if err == nil || !strings.Contains(err.Error(), "files(action=save)") {
-			t.Fatalf("write 写 %s 应被拒绝并指向 files(action=save)，得到 %v", name, err)
+		if err == nil || !strings.Contains(err.Error(), "download") {
+			t.Fatalf("write 写 %s 应被拒绝并指向 download，得到 %v", name, err)
 		}
 		if _, statErr := os.Stat(filepath.Join(workDir, name)); statErr == nil {
 			t.Fatalf("%s 被拒绝了却还是建出了文件", name)
@@ -168,10 +168,10 @@ func TestReadLoadsImagesAndRejectsOtherBinary(t *testing.T) {
 	if got, err := tool.Run(cmCtx, map[string]any{"path": "notes.txt", "offset": 2, "limit": 1}); err != nil || !strings.HasSuffix(got, "\n\nb") {
 		t.Fatalf("codemode 内 read 文本失败: got=%q err=%v", got, err)
 	}
-	// 非图片二进制仍被拒绝并提示 files(action=stat)。
+	// 非图片二进制仍被拒绝并提示 bash 的 stat 或无容器时的 manage_files。
 	_, err = tool.Run(context.Background(), map[string]any{"path": "blob.bin"})
-	if err == nil || !strings.Contains(err.Error(), "files(action=stat)") {
-		t.Fatalf("read 读非图片二进制应提示 files(action=stat)，得到 %v", err)
+	if err == nil || !strings.Contains(err.Error(), "stat") {
+		t.Fatalf("read 读非图片二进制应提示 bash 的 stat 或无容器时的 manage_files，得到 %v", err)
 	}
 	out, err = tool.Run(context.Background(), map[string]any{"path": "notes.txt", "offset": 2, "limit": 1})
 	if err != nil {
@@ -190,9 +190,8 @@ func TestBuiltinToolFamiliesAndNoLegacyAliases(t *testing.T) {
 	}
 	registry.Register(&countingTool{name: WebSearchToolName})
 	registry.Register(&countingTool{name: browserRenderToolName})
-	registry.Register(&countingTool{name: "save_to_workspace"})
+	registry.Register(&countingTool{name: DownloadToolName})
 	registry.RegisterFamily(SearchToolFamily())
-	registry.RegisterFamily(FilesToolFamily())
 
 	// 改名前的旧名已经删掉，不再映射到新名。
 	for _, legacy := range []string{"run_command", "box_reset", "read_file", "write_file", "edit_file"} {
@@ -201,17 +200,17 @@ func TestBuiltinToolFamiliesAndNoLegacyAliases(t *testing.T) {
 		}
 	}
 
-	// PresentedNames 把族成员折叠成 search / files，不再平铺旧名。
+	// 没有容器时保留独立文件管理工具，search 仍折叠。
 	presented := map[string]bool{}
 	for _, name := range registry.PresentedNames() {
 		presented[name] = true
 	}
-	for _, want := range []string{"bash", "read", "write", "edit", SearchFamilyName, FilesFamilyName} {
+	for _, want := range []string{"bash", "read", "write", "edit", SearchFamilyName, DownloadToolName, "list_files", "find_files", "grep", "manage_files", "extract_archive"} {
 		if !presented[want] {
 			t.Fatalf("PresentedNames missing %q: %v", want, registry.PresentedNames())
 		}
 	}
-	for _, hidden := range []string{"web_search", "browser_render", "list_files", "find_files", "grep", "manage_files", "extract_archive", "save_to_workspace"} {
+	for _, hidden := range []string{"web_search", "browser_render", "files", "save_to_workspace"} {
 		if presented[hidden] {
 			t.Fatalf("PresentedNames leaked family member %q: %v", hidden, registry.PresentedNames())
 		}
@@ -242,7 +241,7 @@ func TestSystemPromptRequiresToolEvidenceForSavedFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if prompt := runner.systemPrompt(); !strings.Contains(prompt, "本轮必须有工具真的返回了路径或发送成功") || !strings.Contains(prompt, "files(action=save)") {
+	if prompt := runner.systemPrompt(); !strings.Contains(prompt, "本轮必须有工具真的返回了路径或发送成功") || !strings.Contains(prompt, "download") {
 		t.Fatalf("系统提示词缺少文件存发的证据规则:\n%s", prompt)
 	}
 	bare, err := NewRunner(&scriptedClient{}, Config{WorkDir: workDir}, NewToolRegistry())

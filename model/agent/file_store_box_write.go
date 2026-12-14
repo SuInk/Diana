@@ -342,3 +342,61 @@ func (s *boxFileStore) keepStateDir() string {
 }
 
 func (s *boxFileStore) stageDir() string { return "" }
+
+// 每个容器范围只属于一台机器人。兼收直接 mv 到 keep/ 的普通文件，不下探其他子目录。
+// 限制传回的元数据量；扫描失败或截断时保留旧索引，不能把半份清单当作删除。
+const boxKeepScanScript = `[ ! -L keep ] && [ ! -L "$1" ] || exit 4
+{ find keep -maxdepth 1 -type f -printf '%y\t%s\t%T@\t%p\0' || exit 1
+  if [ -d "$1" ]; then
+    find "$1" -mindepth 1 \( -type f -o -type d \) -printf '%y\t%s\t%T@\t%p\0' || exit 1
+  fi
+  printf 'OK\0'
+} | head -c 1048576`
+
+func (s *boxFileStore) syncKeepIndex(ctx context.Context, botID string) error {
+	dir, area, state := KeepBotDir(botID), KeepAreaPath(botID), s.keepStateDir()
+	if dir == "" || state == "" {
+		return nil
+	}
+	lock := keepAreaLock(s, dir)
+	lock.Lock()
+	defer lock.Unlock()
+	res, err := s.runWrite(ctx, "keep", area, boxKeepScanScript, nil, area)
+	if err != nil {
+		return err
+	}
+	records := strings.Split(string(res.stdout), "\x00")
+	if len(records) < 2 || records[len(records)-2] != "OK" || records[len(records)-1] != "" {
+		return errors.New("长期区扫描未完成")
+	}
+	files := make(map[string]KeepEntry)
+	for _, record := range records[:len(records)-2] {
+		fields := strings.SplitN(record, "\t", 4)
+		if len(fields) != 4 || path.Clean(fields[3]) != fields[3] ||
+			!(strings.HasPrefix(fields[3], area+"/") || (fields[0] == "f" && path.Dir(fields[3]) == WorkspaceKeepDir)) {
+			return errors.New("长期区扫描路径无效")
+		}
+		size, err := strconv.ParseInt(fields[1], 10, 64)
+		if err != nil {
+			return err
+		}
+		files[fields[3]] = KeepEntry{Path: fields[3], Size: size, SavedAt: parseBoxTime(fields[2]), IsDir: fields[0] == "d"}
+	}
+	return updateKeepIndex(state, dir, func(old []KeepEntry) []KeepEntry {
+		next := make([]KeepEntry, 0, len(files))
+		for _, entry := range old {
+			if current, ok := files[entry.Path]; ok && current.IsDir == entry.IsDir {
+				entry.Size = current.Size
+				next = append(next, entry)
+				delete(files, entry.Path)
+			}
+		}
+		for _, entry := range files {
+			// 自动生成的父目录不算单独保存的文件。
+			if !entry.IsDir {
+				next = append(next, entry)
+			}
+		}
+		return next
+	})
+}

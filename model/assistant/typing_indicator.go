@@ -6,13 +6,14 @@ package assistant
 import (
 	"context"
 	"errors"
+	"log"
 	"sync"
 	"time"
 )
 
 const (
 	// Telegram 的 chat action 约 5 秒过期；QQ 未公开时长，缩短续刷间隔以减少显示空隙。
-	telegramTypingRenewInterval = 4 * time.Second
+	telegramTypingRenewInterval = 3 * time.Second
 	oneBotTypingRenewInterval   = 500 * time.Millisecond
 	// 单次刷新的超时。状态刷新和消息发送、取历史挤在同一条连接上，没有上限时
 	// 一次慢调用就能把刷新拖过平台的过期窗口，界面上就是「正在输入」一闪一闪。
@@ -30,6 +31,7 @@ type typingIndicatorContextKey struct{}
 // typingIndicator 覆盖准备回复和分条等待，实际发送时暂停，后处理不再点亮。
 // 零值不可用；nil 可以安全调用所有方法。
 type typingIndicator struct {
+	telegram    bool
 	channel     ChatActionChannel
 	message     OutgoingMessage
 	interval    time.Duration
@@ -91,9 +93,14 @@ func (r *Runtime) startTypingIndicatorState(ctx context.Context, event MessageEv
 	if !ok {
 		return nil
 	}
+	msg := routeOutgoingToEvent(event, OutgoingMessage{GroupID: event.GroupID, UserID: event.UserID, MessageThreadID: event.MessageThreadID})
+	if platform == PlatformTelegram && !event.TelegramIsTopicMessage {
+		msg.MessageThreadID = ""
+	}
 	indicator := &typingIndicator{
+		telegram:      platform == PlatformTelegram,
 		channel:       channel,
-		message:       routeOutgoingToEvent(event, OutgoingMessage{GroupID: event.GroupID, UserID: event.UserID, MessageThreadID: event.MessageThreadID}),
+		message:       msg,
 		interval:      interval,
 		callTimeout:   typingCallTimeout,
 		maxFailures:   maxFailures,
@@ -172,6 +179,23 @@ func (t *typingIndicator) run(ctx context.Context) {
 			case err == nil:
 				failures = 0
 				t.cooldown = time.Time{}
+			case t.telegram:
+				// 只记录每轮连续失败的首次错误。网络错误原文可能包含带令牌的 API 地址。
+				failures++
+				var apiErr *telegramAPIError
+				code, retryAfter := 0, 0
+				if errors.As(err, &apiErr) {
+					code, retryAfter = apiErr.Code, apiErr.RetryAfterSeconds
+				}
+				if failures == 1 {
+					log.Printf("diana telegram: 输入状态刷新失败 topic=%t code=%d timeout=%t retry_after=%d", t.message.MessageThreadID != "", code, errors.Is(err, context.DeadlineExceeded), retryAfter)
+				}
+				if retryAfter > 0 {
+					t.cooldown = time.Now().Add(time.Duration(retryAfter) * time.Second)
+				} else if failures == 1 && (code == 0 || code >= 500) {
+					// 首次瞬断尽快补发，持续失败仍按正常周期，避免重试风暴。
+					t.next = time.Now().Add(500 * time.Millisecond)
+				}
 			case errors.Is(err, context.DeadlineExceeded):
 				// 忙连接不代表不支持，也不代表成功，保留之前的失败计数。
 			default:

@@ -26,7 +26,7 @@ func TestSaveToWorkspaceKeepRecordsIndex(t *testing.T) {
 	runtime := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "owner", ProfileID: "bot-a"})
 	tool.now = func() time.Time { return time.Date(2026, 9, 26, 15, 30, 12, 0, time.UTC) }
-	saved := runSaveToWorkspace(t, tool, map[string]any{"source": "mcp", "media_id": id, "keep": true, "description": "头像草稿", "path": "avatars/"})
+	saved := runSaveToWorkspace(t, tool, map[string]any{"media_id": id, "keep": true, "description": "头像草稿", "path": "avatars/"})
 	if saved.Path != "keep/bot-a/avatars/image-20260926-153012.jpg" || saved.Area == "" {
 		t.Fatalf("keep=true 没存进长期区: %+v", saved)
 	}
@@ -38,12 +38,12 @@ func TestSaveToWorkspaceKeepRecordsIndex(t *testing.T) {
 		t.Fatalf("索引条目 = %+v", entries[0])
 	}
 	// 不传 keep 照旧进会自动清理的目录。
-	plain := runSaveToWorkspace(t, tool, map[string]any{"source": "mcp", "media_id": id})
+	plain := runSaveToWorkspace(t, tool, map[string]any{"media_id": id})
 	if !strings.HasPrefix(plain.Path, agent.WorkspaceOutputsDir+"/") || plain.Area != "" {
 		t.Fatalf("默认保存跑进了长期区: %+v", plain)
 	}
 	// path 写在 keep/ 下也按长期区处理。
-	explicit := runSaveToWorkspace(t, tool, map[string]any{"source": "mcp", "media_id": id, "path": "keep/logo.jpg", "description": "logo"})
+	explicit := runSaveToWorkspace(t, tool, map[string]any{"media_id": id, "path": "keep/logo.jpg", "description": "logo"})
 	if explicit.Path != "keep/bot-a/logo.jpg" {
 		t.Fatalf("keep/ 路径没落到本机器人名下: %+v", explicit)
 	}

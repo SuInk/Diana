@@ -206,8 +206,10 @@ type MessageEvent struct {
 	// 只能靠消息自带的标题；控制台的群管理页要靠它显示名字而不是一串 ID。
 	GroupName       string `json:"group_name,omitempty"`
 	MessageThreadID string `json:"message_thread_id,omitempty"`
-	MessageID       string `json:"message_id,omitempty"`
-	MessageSeq      string `json:"message_seq,omitempty"`
+	// 普通 Telegram 回复也可能有线程号，只有真正的话题才按话题显示输入状态。
+	TelegramIsTopicMessage bool   `json:"telegram_is_topic_message,omitempty"`
+	MessageID              string `json:"message_id,omitempty"`
+	MessageSeq             string `json:"message_seq,omitempty"`
 	// Edited marks a platform edit of an existing message. Time remains the
 	// original send time; EditTime is the platform-provided revision time.
 	Edited   bool  `json:"edited,omitempty"`

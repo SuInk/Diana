@@ -22,13 +22,13 @@ import (
 	"github.com/SuInk/diana/model/netguard"
 )
 
-// save_to_workspace 把二进制文件存进 Agent 工作目录：聊天里的图片、视频、语音、文件
+// download 把二进制文件存进 Agent 工作目录：聊天里的图片、视频、语音、文件
 // （包括机器人自己发出去的生成图），网址上的文件，MCP 工具交出来的媒体。
 //
 // 以前工作目录只有文本工具：主人说「把刚才那张图存下来」，模型只能用 write_file
 // 写一份 .md 描述，然后说存好了。这里不重新发明下载：聊天媒体走历史媒体那套解析和
 // 缓存，网址走带 SSRF 防护的下载缓存，MCP 媒体直接从暂存区取字节。
-const dianaSaveToWorkspaceToolName = "save_to_workspace"
+const dianaSaveToWorkspaceToolName = agent.DownloadToolName
 
 const (
 	saveSourceChat = "chat"
@@ -53,21 +53,19 @@ func newDianaSaveToWorkspaceTool(r *Runtime, event MessageEvent) *dianaSaveToWor
 func (t *dianaSaveToWorkspaceTool) Name() string { return dianaSaveToWorkspaceToolName }
 
 // 二进制走这里、文本走 write_file：模型曾用 write_file 写图片字节，存下来是坏文件
-// （#811）。source=chat 也能取机器人自己发出的生成图。默认目录 downloads/ 7 天、
+// （#811）。message_id 也能取机器人自己发出的生成图。默认目录 downloads/ 7 天、
 // outputs/ 30 天清理；keep/ 长期区每台机器人上限 2 GB，超了 Run 会拒绝。
 func (t *dianaSaveToWorkspaceTool) Description() string {
-	return "把会话附件或公网文件原样存进 Agent 工作目录，支持 HTML、图片、视频、PDF 等。按内容纠正扩展名，返回实际 path。" +
-		"群成员可保存本群附件或公网文件，本群共享返回的 path。成品可用 send(files) 直接发。渲染源码文件时把路径填入 source 并指定 source_type=path。不能访问其他群或主人私有文件。" +
-		"普通成员仅能指定文件名，不能覆盖、存长期区或读取 MCP 暂存；主人可指定工作目录路径。新写文本用 write，整理用 files。"
+	return "把原文件保存到工作区，三选一：聊天图片、贴纸或附件用 download(message_id=原消息ID)，公网直链用 download(url=直链)，MCP 产物用 download(media_id=媒体ID)。" +
+		"返回 path、size（字节）、mime。按返回的 path 用 read 查看、bash 加工或 send(files) 发送原件（as=document）。群成员限本群附件和公网直链，文件在本群共享。"
 }
 
 func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"source"}, map[string]any{
-		"source":      toolEnumParam("chat 会话消息媒体（含你发的生成图），url 公网文件，mcp MCP 媒体", saveSourceChat, saveSourceURL, saveSourceMCP),
-		"message_id":  toolStringParam("source=chat，带媒体的消息 ID"),
-		"media_index": toolIntParam("source=chat，消息里第几个媒体，从 1 起，只有一个可省略", 1, 64),
-		"url":         toolStringParam("source=url，公网文件直链"),
-		"media_id":    toolStringParam("source=mcp，MCP 结果里的 media_id"),
+	return toolObjectSchema(nil, map[string]any{
+		"message_id":  toolStringParam("聊天附件的原消息 ID，从 quote id 或媒体标签取，不能用文件名代替"),
+		"media_index": toolIntParam("仅与 message_id 同用，第几个附件，从 1 起，只有一个可省略", 1, 64),
+		"url":         toolStringParam("公开的 HTTP(S) 文件直链"),
+		"media_id":    toolStringParam("仅主人，MCP 结果里的 media_id"),
 		"path":        toolStringParam("群成员可省略或只给文件名，自动存入本群目录。主人可给相对路径，/ 结尾为目录；默认存 downloads/ 或 outputs/，会定期清理"),
 		"overwrite":   toolBoolParam("仅主人：同名时覆盖，默认自动加序号"),
 		"keep":        toolBoolParam("仅主人：存进长期区 " + agent.WorkspaceKeepDir + "/ 不清理"),
@@ -90,7 +88,7 @@ type saveToWorkspaceResult struct {
 	Status             string `json:"status"`
 	Source             string `json:"source"`
 	Path               string `json:"path"`
-	Bytes              int    `json:"bytes"`
+	Size               int    `json:"size"`
 	MIME               string `json:"mime"`
 	Width              int    `json:"width,omitempty"`
 	Height             int    `json:"height,omitempty"`
@@ -101,7 +99,7 @@ type saveToWorkspaceResult struct {
 
 func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
-		return "", fmt.Errorf("save_to_workspace: runtime is not configured")
+		return "", fmt.Errorf("download: runtime is not configured")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -109,7 +107,25 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 	if !t.runtime.effectiveConfigForEvent(t.event).agentFileWriteAllowed() {
 		return "", fmt.Errorf("当前未允许写入工作区（写入开关关闭或处于安全模式）")
 	}
-	source := strings.ToLower(strings.TrimSpace(configToolString(input, "source")))
+	messageID := strings.TrimSpace(configToolString(input, "message_id"))
+	rawURL := strings.TrimSpace(configToolString(input, "url"))
+	mediaID := strings.TrimSpace(configToolString(input, "media_id"))
+	var source string
+	switch {
+	case messageID != "" && (rawURL != "" || mediaID != ""), rawURL != "" && mediaID != "":
+		return "", errors.New("download 只接受一个来源，message_id、url、media_id 请只填一个")
+	case messageID != "":
+		source = saveSourceChat
+	case rawURL != "":
+		source = saveSourceURL
+	case mediaID != "":
+		source = saveSourceMCP
+	default:
+		return "", errors.New(chatSaveIDHint)
+	}
+	if source != saveSourceChat && input["media_index"] != nil {
+		return "", errors.New("media_index 只能和 message_id 一起使用")
+	}
 	owner := t.runtime.relationshipPolicy(ctx, t.event).toolScope().Owner
 	target := configToolString(input, "path")
 	if !owner {
@@ -118,7 +134,7 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 			return "", fmt.Errorf("普通成员只能在群聊中保存本群文件")
 		}
 		if source != saveSourceChat && source != saveSourceURL {
-			return "", fmt.Errorf("群成员只支持 source=chat 或 url，不能读取 MCP 暂存")
+			return "", fmt.Errorf("群成员只能用 message_id 或 url，不能读取 MCP 暂存")
 		}
 		if toolInputBool(input, "overwrite") || toolInputBool(input, "keep") || workspacePathInKeep(target) {
 			return "", fmt.Errorf("群成员不能覆盖文件或写入长期区")
@@ -140,13 +156,11 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 	)
 	switch source {
 	case saveSourceChat:
-		payload, err = t.runtime.workspaceChatMedia(ctx, t.event, configToolString(input, "message_id"), intFromAny(input["media_index"]))
+		payload, err = t.runtime.workspaceChatMedia(ctx, t.event, messageID, intFromAny(input["media_index"]))
 	case saveSourceURL:
-		payload, err = fetchWorkspaceURL(ctx, configToolString(input, "url"))
+		payload, err = fetchWorkspaceURL(ctx, rawURL)
 	case saveSourceMCP:
-		payload, err = workspaceMCPMedia(configToolString(input, "media_id"))
-	default:
-		return "", fmt.Errorf("source 必须是 chat、url 或 mcp")
+		payload, err = workspaceMCPMedia(mediaID)
 	}
 	if err != nil {
 		return "", err
@@ -165,9 +179,9 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 		}
 		switch source {
 		case saveSourceChat:
-			keep.SourceMessageID = strings.TrimSpace(configToolString(input, "message_id"))
+			keep.SourceMessageID = messageID
 		case saveSourceURL:
-			keep.SourceURL = normalizedHTTPURL(configToolString(input, "url"))
+			keep.SourceURL = normalizedHTTPURL(rawURL)
 		}
 	}
 	result, err := t.runtime.saveWorkspacePayloadWith(t.event, payload, target, toolInputBool(input, "overwrite"), now(), keep)
@@ -246,17 +260,18 @@ func (r *Runtime) saveWorkspacePayloadWith(event MessageEvent, payload workspace
 	if err != nil {
 		return saveToWorkspaceResult{}, err
 	}
-	message := "已原样存进工作目录；path 以这里返回的为准。发给用户直接用 send 的 files 参数（图片和文件一跳发出，as=auto 自动分流）；合并多文件或需预览再用 send_file。这一步本身没有发送任何东西。"
+	const delivery = "还没发给用户。用 send 的 files 参数传返回的 path，原图或原文件用 as=document，图片预览用 as=photo。"
+	message := "已原样存进工作目录。" + delivery
 	if box != nil {
 		// 容器里的范围目录只有本会话进得来，用不着另记访问权限。
-		message = "已原样存进本会话的工作区；path 以这里返回的为准，bash 在同一个目录里，命令里直接写这个相对路径。发给用户直接用 send 的 files 参数（图片和文件一跳发出，as=auto 自动分流）；合并多文件或需预览再用 send_file。这一步本身没有发送任何东西。"
+		message = "已原样存进本会话的工作区；path 以这里返回的为准，bash 在同一个目录里，命令里直接写这个相对路径。" + delivery
 	} else if err := r.grantWorkspaceGroupFile(event, filepath.Clean(filepath.FromSlash(saved)), payload.data); err != nil {
 		return saveToWorkspaceResult{}, fmt.Errorf("文件已保存，但登记本群访问权限失败：%w", err)
 	}
 	result := saveToWorkspaceResult{
 		Status:  "saved",
 		Path:    saved,
-		Bytes:   len(payload.data),
+		Size:    len(payload.data),
 		MIME:    mediaType,
 		Message: message,
 	}
@@ -264,7 +279,7 @@ func (r *Runtime) saveWorkspacePayloadWith(event MessageEvent, payload workspace
 		result.ExtensionCorrected = requested + " → " + name
 	}
 	if keep != nil {
-		result.Area = "长期保存区，不会自动清理；删除用 manage_files delete（进回收站）"
+		result.Area = "长期保存区，不会自动清理"
 	}
 	if strings.HasPrefix(mediaType, "image/") {
 		if width, height, ok := agent.ImageDimensions(payload.data); ok {
@@ -398,15 +413,34 @@ func chatMediaRefs(event MessageEvent) []chatMediaRef {
 	return refs
 }
 
+const chatSaveIDHint = "download 需要一个来源。聊天附件用 download(message_id=原消息ID)，从 quote id 或媒体标签取实际 ID；公网直链用 download(url=直链)，MCP 产物用 download(media_id=媒体ID)。不要编造链接或 ID。"
+
 // workspaceChatMedia 取某条消息的第 index 个媒体的原始字节：当前会话，或私聊里 scope=all
 // 检索到、请求者能读的群和私聊（群里仍只能存本群的，见下面的检查）。
 func (r *Runtime) workspaceChatMedia(ctx context.Context, event MessageEvent, messageID string, index int) (workspaceMediaPayload, error) {
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
-		return workspaceMediaPayload{}, fmt.Errorf("source=chat 需要 message_id")
+		return workspaceMediaPayload{}, errors.New(chatSaveIDHint)
 	}
-	source, found, _ := newDianaChatHistoryTool(r, event).findSourceEvent(ctx, messageID)
+	// 显式引用只在本会话取，防止别处的同号消息被误存。
+	quoted := messageID == explicitQuotedMessageID(event)
+	if quoted && event.Quoted != nil && event.Quoted.GroupID != "" && event.Quoted.GroupID != event.GroupID {
+		return workspaceMediaPayload{}, fmt.Errorf("引用的文件不属于当前会话")
+	}
+	source, found, _ := newDianaChatHistoryTool(r, event).findMediaSource(ctx, event, messageID, quoted)
+	if !found && quoted && event.Quoted != nil && !event.Quoted.Semantic && quotedMessageID(event.Quoted) == messageID {
+		// 历史里还没有这条消息时，引用本身也可能携带文件或语音。
+		source = event
+		source.MessageID = messageID
+		source.UserID = event.Quoted.UserID
+		source.Segments = event.Quoted.Segments
+		source.Quoted = nil
+		found = len(chatMediaRefs(source)) != 0
+	}
 	if !found {
+		if quoted {
+			return workspaceMediaPayload{}, fmt.Errorf("本会话找不到引用的原消息。%s", chatSaveIDHint)
+		}
 		return workspaceMediaPayload{}, fmt.Errorf("当前会话和你能读的其他群、私聊里都找不到 message_id=%s", messageID)
 	}
 	if event.Kind == EventKindGroup && r.workspaceGroupScope(source) != r.workspaceGroupScope(event) {

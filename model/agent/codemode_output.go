@@ -76,7 +76,7 @@ func (r *Runner) spillCodeModeOutput(output string) (string, string) {
 		if err := reader.store.WriteFile(context.Background(), rel, []byte(output), true); err != nil {
 			return "", ""
 		}
-		return rel, fmt.Sprintf("用 read path=%s 加 offset/limit 按行读，或用 files(action=grep) 在里面查", rel)
+		return rel, fmt.Sprintf("用 read path=%s 加 offset/limit 按行读，或在可用的 bash 中用 grep 搜索", rel)
 	}
 	if reader.root == "" {
 		return "", ""

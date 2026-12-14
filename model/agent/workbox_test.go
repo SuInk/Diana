@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -1189,5 +1190,96 @@ func TestBoxScopeKeysPersist(t *testing.T) {
 	}
 	if reloaded.keys["s-a"] != "k-a" {
 		t.Fatalf("keys after reload = %v", reloaded.keys)
+	}
+}
+
+func TestBoxShellTrash(t *testing.T) {
+	if _, err := exec.LookPath("bash"); err != nil {
+		t.Skip("需要 bash")
+	}
+	if _, err := os.Stat("/usr/bin/python3"); err != nil {
+		t.Skip("需要 python3")
+	}
+	root := t.TempDir()
+	cmd := exec.Command("bash", "-c", boxShellPrelude+`
+set -eu
+mkdir -p downloads/sub keep/bot-a
+echo original > 'downloads/a b'
+ln -s 'a b' downloads/link
+cd downloads
+rm -- link
+test -f 'a b'
+rm 'a b'
+echo second > 'a b'
+rm -f 'a b' absent
+rm -rf sub
+cd ..
+test ! -e downloads/sub
+test ! -e downloads/link
+test "$(cat .trash/*/downloads/'a b' | sort)" = "$(printf 'original\nsecond')"
+if rm -rf .trash; then exit 21; fi
+if rm -rf keep/bot-a; then exit 22; fi
+if rm -rf .; then exit 23; fi
+mkdir outside
+ln -s .. escape
+if rm -f escape/absent; then exit 24; fi
+mv .trash old
+ln -s outside .trash
+echo safe > original
+if rm original; then exit 25; fi
+test -f original
+`)
+	cmd.Dir = root
+	if out, err := cmd.CombinedOutput(); err != nil || !strings.Contains(string(out), "已移入回收站") {
+		t.Fatalf("回收站: %v\n%s", err, out)
+	}
+}
+
+func TestBoxBashSyncsKeepIndex(t *testing.T) {
+	defer SetBoxStateDir(boxStateDir())
+	SetBoxStateDir(t.TempDir())
+	scan := "f\t3\t90\tkeep/direct.txt\x00d\t4096\t100\tkeep/bot-a/sub\x00f\t12\t100\tkeep/bot-a/sub/new.txt\x00f\t15\t101\tkeep/bot-a/old.txt\x00OK\x00"
+	fake := &fakeDocker{reply: func(args []string, _ []byte) dockerResult {
+		switch {
+		case args[0] == "inspect":
+			return boxInspectReply("x", "c1", "s")
+		case slices.Contains(args, boxExecCleanupScript):
+			return dockerResult{stdout: []byte("K")}
+		case slices.Contains(args, boxKeepScanScript):
+			if args[len(args)-1] != "keep/bot-a" {
+				t.Fatal("扫描到了错误的长期区")
+			}
+			return dockerResult{stdout: []byte(scan)}
+		case slices.Contains(args, boxOutputTailScript):
+			return dockerResult{stdout: []byte("3 1\nok\n")}
+		}
+		return dockerResult{}
+	}}
+	b := fakeTestBox(fake)
+	state := (&boxFileStore{box: b}).keepStateDir()
+	for _, name := range []string{"old.txt", "deleted.txt"} {
+		if err := upsertKeepEntry(state, KeepEntry{Path: "keep/bot-a/" + name, Description: "说明"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(warning bool) {
+		t.Helper()
+		body, err := RunBoxCommandForBot(context.Background(), b, "echo ok", 0, "bot-a")
+		if err != nil || strings.Contains(body, "keep_warning") != warning {
+			t.Fatalf("body=%s err=%v", body, err)
+		}
+		entries, err := loadKeepIndexDir(state, "bot-a")
+		if err != nil || len(entries) != 3 || entries[2].Path != "keep/direct.txt" || entries[0].Description != "说明" || entries[0].Size != 15 || entries[1].Path != "keep/bot-a/sub/new.txt" {
+			t.Fatalf("索引=%+v err=%v", entries, err)
+		}
+	}
+	run(false)
+	scan = "f\t5\t100\tkeep/bot-a/partial"
+	run(true)
+	if err := b.Reset(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if entries, err := loadKeepIndexDir(state, "bot-a"); err != nil || len(entries) != 0 {
+		t.Fatalf("重置后索引=%+v err=%v", entries, err)
 	}
 }
