@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { changeMergeMode, participationMergeMode, quickFollowupSettings, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, maxMergeWindowSeconds, maxMergeMessages, participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
+import { changeMergeMode, mergeModes, participationMergeMode, quickFollowupSettings, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, maxMergeWindowSeconds, maxMergeMessages, participationFromConfig, participationPreset, participationPresetName, participationLevelOptions, changeParticipationLevel, changeParticipationThresholdLevel, participationThresholdLevel, participationThresholdOptions, participationLevelLabel } from "./participation.ts";
 
 test("连续追问默认开启，旧设置和自定义值均可恢复", () => {
   const prefs = participationPreset("medium");
@@ -168,6 +168,11 @@ test("关闭合并或仅按条数时保留时间和条数设置", () => {
       assert.equal(changed[key], p[key]);
     }
   }
+});
+
+test("合并判断默认项排第一，逐条判断排最后", () => {
+  assert.equal(mergeModes[0].value, participationMergeMode(participationFromConfig({})));
+  assert.deepEqual(mergeModes.map(mode => mode.label), ["时间或条数（默认）", "仅按时间", "仅按条数", "逐条判断"]);
 });
 
 test("四种合并方式可直接互切，保留合并阈值和追问设置", () => {

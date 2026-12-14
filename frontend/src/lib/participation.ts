@@ -32,10 +32,10 @@ export function displayedTriggerMode(mode: ParticipationPreferences["trigger_mod
 }
 
 export const mergeModes = [
-  { value: "single", label: "逐条判断" },
+  { value: "either", label: "时间或条数（默认）" },
   { value: "time", label: "仅按时间" },
   { value: "count", label: "仅按条数" },
-  { value: "either", label: "时间或条数" },
+  { value: "single", label: "逐条判断" },
 ] satisfies Array<{ value: "single" | "time" | "count" | "either"; label: string }>;
 
 export function participationMergeMode(p: ParticipationPreferences) {
