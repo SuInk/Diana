@@ -44,8 +44,8 @@ export function changeMergeMode(p: ParticipationPreferences, mode: typeof mergeM
 export const defaultParticipationCooldownSeconds = 30;
 export const defaultRuleTriggerChance = 30;
 // 对应 proactive_route_debounce.go 的 defaultProactiveRouteDebounce 和 maxProactiveRouteMergeWindowSeconds。
-export const defaultMergeWindowSeconds = 5;
-export const defaultMergeMessages = 10;
+export const defaultMergeWindowSeconds = 15;
+export const defaultMergeMessages = 6;
 export const maxMergeWindowSeconds = 120;
 export const maxMergeMessages = 20;
 
@@ -53,7 +53,7 @@ export const maxMergeMessages = 20;
 export function quickFollowupHint(p: ParticipationPreferences): string {
   if (displayedTriggerMode(p.trigger_mode) !== "semantic" || participationMergeMode(p) !== "either") return "";
   if ((p.merge_window_seconds || defaultMergeWindowSeconds) <= 3 || p.merge_max_messages === 1) return "";
-  return "机器人回复后 30 秒内，同一人再发言且中间无人插话，最多等 3 秒就判断是否接话。";
+  return "机器人回复后 45 秒内，同一人再发言且中间无人插话，最多等 3 秒就判断是否接话。";
 }
 export const defaultParticipationScoreThreshold = 60;
 

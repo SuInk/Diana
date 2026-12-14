@@ -4,7 +4,7 @@ import { changeMergeMode, participationMergeMode, quickFollowupHint, displayedTr
 
 test("仅在提前判断有作用时显示连续追问提示", () => {
   const prefs = { ...participationPreset("medium"), merge_window_seconds: 20, merge_max_messages: 6 };
-  assert.match(quickFollowupHint(prefs), /30 秒内.*无人插话.*3 秒.*判断是否接话/);
+  assert.match(quickFollowupHint(prefs), /45 秒内.*无人插话.*3 秒.*判断是否接话/);
   assert.equal(quickFollowupHint({ ...prefs, merge_window_seconds: 0, merge_max_messages: 0 }), quickFollowupHint(prefs));
   for (const override of [
     { merge_disabled: true }, { merge_count_only: true }, { merge_max_messages: 1 },
@@ -104,10 +104,10 @@ test("new rule trigger probability defaults to 0.3 without overwriting zero", ()
   assert.equal(participationFromConfig({ participation: p }).rule_chance, 0);
 });
 
-test("时间阈值默认 5 秒，切换档位和读取配置都保留自定义值", () => {
-  assert.equal(defaultMergeWindowSeconds, 5);
+test("时间阈值默认 15 秒，切换档位和读取配置都保留自定义值", () => {
+  assert.equal(defaultMergeWindowSeconds, 15);
   assert.equal(maxMergeWindowSeconds, 120);
-  for (const seconds of [0, 1, 6, 15, 120]) {
+  for (const seconds of [0, 1, 5, 6, 15, 120]) {
     const p = { ...participationPreset("low"), merge_window_seconds: seconds };
     assert.equal(participationFromConfig({ participation: p }).merge_window_seconds, seconds);
     assert.equal(changeParticipationLevel(p, "high").merge_window_seconds, seconds);
@@ -125,10 +125,10 @@ test("three trigger options keep both probability strategies compatible", () => 
   }
 });
 
-test("条数阈值默认 10 条，读取配置和切换档位保留旧值", () => {
-  assert.equal(defaultMergeMessages, 10);
+test("条数阈值默认 6 条，读取配置和切换档位保留旧值", () => {
+  assert.equal(defaultMergeMessages, 6);
   assert.equal(maxMergeMessages, 20);
-  for (const count of [0, 1, 6, 20]) {
+  for (const count of [0, 1, 6, 10, 20]) {
     const p = { ...participationPreset("low"), merge_max_messages: count };
     assert.equal(participationFromConfig({ participation: p }).merge_max_messages, count);
     assert.equal(changeParticipationLevel(p, "high").merge_max_messages, count);

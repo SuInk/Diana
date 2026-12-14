@@ -18,8 +18,8 @@ import (
 // 评分看的上下文几乎一样。生产 7 天回放（2026-10-22～28，24929 次评分）里，同群下一次
 // 评分在 3 秒内开始的占 19.5%，token 占 20%。
 //
-// 语义判断从首条入批起计时，默认到 5 秒或满 10 条就评。仅按条数合并时不启动定时器。
-// 回复后 30 秒内同一人再发消息，中间没有其他真人插话才提前到最多 3 秒评分。
+// 语义判断从首条入批起计时，默认到 15 秒或满 6 条就评。仅按条数合并时不启动定时器。
+// 回复后 45 秒内同一人再发消息，中间没有其他真人插话才提前到最多 3 秒评分。
 // 直接触发只接走同一发送者的候选。单独叫名字或 @ 时按发送者另等一次补充。
 // 两种等待都只占内存，不占入站 worker，重启后不补评。
 //
@@ -33,8 +33,8 @@ import (
 // 「我给你举个例子→攻击面管理」这种接机器人话的句子，被后一条 @ 别人带走。所以评分对
 // burst="k" 那几条逐条判（burst_k），判为在叫机器人的每条各回一次，见 splitBurstReplies。
 const (
-	defaultProactiveRouteDebounce       = 5 * time.Second
-	defaultMergeMessages                = 10
+	defaultProactiveRouteDebounce       = 15 * time.Second
+	defaultMergeMessages                = 6
 	maxProactiveRouteMergeWindowSeconds = 120
 	shortMessageWait                    = 3 * time.Second
 )

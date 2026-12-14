@@ -25,7 +25,7 @@ const (
 	// relevanceOnlyFollowupMessages 是机器人说话后，不论隔多久都照常评分的群消息条数。
 	relevanceOnlyFollowupMessages = 3
 	// 同一人刚收到回复时，下一条可能是补充或纠正，提前做接话评分。
-	quickFollowupWindow = 30 * time.Second
+	quickFollowupWindow = 45 * time.Second
 )
 
 type groupReplyTimes struct {
@@ -88,7 +88,7 @@ func (r *Runtime) lastBotReplyInHistory(event MessageEvent, cfg BotConfig) (time
 	return time.Time{}, since, false
 }
 
-// markGroupReplied 只记录真正发出去的群回复。同群可能同时回复多人，按人保留最近 30 秒。
+// markGroupReplied 只记录真正发出去的群回复。同群可能同时回复多人，按人保留追问窗口内的回复时间。
 func (r *Runtime) markGroupReplied(event MessageEvent) {
 	if event.Kind != EventKindGroup {
 		return

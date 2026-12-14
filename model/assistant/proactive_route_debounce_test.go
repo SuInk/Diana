@@ -482,8 +482,8 @@ func TestRecentGroupFollowupScope(t *testing.T) {
 	at := r.groupReplies[chatInCooldownKey(ev)].last
 	r.markGroupReplied(debounceTestEvent("another", "two", "另一个问题", time.Now()))
 	ev.Time = at.Unix()
-	if !r.recentGroupFollowup(ev, "42", at.Add(30*time.Second)) || r.recentGroupFollowup(ev, "42", at.Add(31*time.Second)) {
-		t.Fatal("同一人应保留独立的 30 秒追问窗口")
+	if !r.recentGroupFollowup(ev, "42", at.Add(45*time.Second)) || r.recentGroupFollowup(ev, "42", at.Add(45*time.Second+time.Nanosecond)) {
+		t.Fatal("同一人应保留独立的 45 秒追问窗口")
 	}
 	for name, change := range map[string]func(*MessageEvent){
 		"user":  func(e *MessageEvent) { e.UserID = "three" },
@@ -530,7 +530,7 @@ func TestProactiveRouteParkCustomWindow(t *testing.T) {
 
 // 攒满条数上限就在当前 worker 里当场评，等着的一起带上。
 func TestProactiveRouteParkMaxMessagesRoutesImmediately(t *testing.T) {
-	for _, tc := range []struct{ limit, want int }{{0, 10}, {1, 1}, {6, 6}, {25, 20}} {
+	for _, tc := range []struct{ limit, want int }{{0, 6}, {1, 1}, {10, 10}, {25, 20}} {
 		t.Run(fmt.Sprintf("limit_%d", tc.limit), func(t *testing.T) {
 			cfg := BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.8,
 				Participation: &ParticipationPreferences{Desire: 25, CooldownSeconds: 30, ChatLevel: "low", MergeWindowSeconds: 15, MergeMaxMessages: tc.limit}}
@@ -699,10 +699,11 @@ func TestParticipationMergeThresholds(t *testing.T) {
 		prefs          ParticipationPreferences
 		seconds, limit int
 	}{
-		{ParticipationPreferences{}, 5, 10},
+		{ParticipationPreferences{}, 15, 6},
+		{ParticipationPreferences{MergeWindowSeconds: 5, MergeMaxMessages: 10}, 5, 10},
 		{ParticipationPreferences{MergeWindowSeconds: 6, MergeMaxMessages: 5}, 6, 5},
-		{ParticipationPreferences{MergeWindowSeconds: 130}, 120, 10},
-		{ParticipationPreferences{MergeCountOnly: true, MergeWindowSeconds: 6}, 0, 10},
+		{ParticipationPreferences{MergeWindowSeconds: 130}, 120, 6},
+		{ParticipationPreferences{MergeCountOnly: true, MergeWindowSeconds: 6}, 0, 6},
 		{ParticipationPreferences{MergeDisabled: true, MergeCountOnly: true}, 0, 1},
 		{ParticipationPreferences{TriggerMode: "rules", MergeCountOnly: true}, 3, 20},
 	} {
