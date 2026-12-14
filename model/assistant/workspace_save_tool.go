@@ -64,9 +64,9 @@ func (t *dianaSaveToWorkspaceTool) Description() string {
 func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"source"}, map[string]any{
 		"source":      toolEnumParam("chat 会话消息媒体（含你发的生成图），url 公网文件，mcp MCP 媒体", saveSourceChat, saveSourceURL, saveSourceMCP),
-		"message_id":  toolStringParam("source=chat，用引用的 quote id 或媒体标签的 message_id；仅当前消息或明确引用的附件可自动定位时能省略"),
+		"message_id":  toolStringParam("source=chat 必填，取引用的 quote id 或媒体标签的 message_id"),
 		"media_index": toolIntParam("source=chat，消息里第几个媒体，从 1 起，只有一个可省略", 1, 64),
-		"url":         toolStringParam("公网文件直链用 source=url；聊天附件优先传 message_id，不要编造链接"),
+		"url":         toolStringParam("公网文件直链用 source=url；聊天附件必须传 message_id，不要编造链接"),
 		"media_id":    toolStringParam("source=mcp，MCP 结果里的 media_id"),
 		"path":        toolStringParam("群成员可省略或只给文件名，自动存入本群目录。主人可给相对路径，/ 结尾为目录；默认存 downloads/ 或 outputs/，会定期清理"),
 		"overwrite":   toolBoolParam("仅主人：同名时覆盖，默认自动加序号"),
@@ -147,12 +147,7 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 	}
 	switch source {
 	case saveSourceChat:
-		index := intFromAny(input["media_index"])
-		if messageID == "" {
-			messageID, payload, err = t.readCurrentChatMedia(ctx, index)
-		} else {
-			payload, err = t.runtime.workspaceChatMedia(ctx, t.event, messageID, index)
-		}
+		payload, err = t.runtime.workspaceChatMedia(ctx, t.event, messageID, intFromAny(input["media_index"]))
 	case saveSourceURL:
 		payload, err = fetchWorkspaceURL(ctx, rawURL)
 	case saveSourceMCP:
@@ -411,28 +406,6 @@ func chatMediaRefs(event MessageEvent) []chatMediaRef {
 	return refs
 }
 
-// 省略 ID 时只认本轮直接附件或唯一显式引用，不猜历史消息，也不跨会话搜索。
-func (t *dianaSaveToWorkspaceTool) readCurrentChatMedia(ctx context.Context, index int) (string, workspaceMediaPayload, error) {
-	event := t.event
-	id := explicitQuotedMessageID(event)
-	replies := replyReferenceIDs(event.Segments)
-	direct := event
-	direct.Quoted = nil
-	hasDirect := len(chatMediaRefs(direct)) != 0
-	if len(replies) > 1 || (len(replies) == 1 && replies[0] != id) || (hasDirect && id != "") {
-		return "", workspaceMediaPayload{}, fmt.Errorf("有多个可能的来源，请指定要保存的原消息。%s", chatSaveIDHint)
-	}
-	if hasDirect && event.MessageID != "" {
-		payload, err := t.runtime.readWorkspaceChatMedia(ctx, event, direct, index)
-		return event.MessageID, payload, err
-	}
-	if id == "" {
-		return "", workspaceMediaPayload{}, errors.New(chatSaveIDHint)
-	}
-	payload, err := t.runtime.workspaceChatMedia(ctx, event, id, index)
-	return id, payload, err
-}
-
 const chatSaveIDHint = "source=chat 需要 message_id。用 files(action=save, source=chat, message_id=原消息ID)，从 quote id 或图片、贴纸、附件标签取实际 ID，不要填占位 url。只有公网直链时用 files(action=save, source=url, url=文件直链)，否则先查聊天记录。"
 
 // workspaceChatMedia 取某条消息的第 index 个媒体的原始字节：当前会话，或私聊里 scope=all
@@ -440,9 +413,9 @@ const chatSaveIDHint = "source=chat 需要 message_id。用 files(action=save, s
 func (r *Runtime) workspaceChatMedia(ctx context.Context, event MessageEvent, messageID string, index int) (workspaceMediaPayload, error) {
 	messageID = strings.TrimSpace(messageID)
 	if messageID == "" {
-		return workspaceMediaPayload{}, fmt.Errorf("source=chat 需要 message_id")
+		return workspaceMediaPayload{}, errors.New(chatSaveIDHint)
 	}
-	// 显式引用只在本会话取，防止别处的同号消息被误存。传入 ID 和自动补 ID 共用此路径。
+	// 显式引用只在本会话取，防止别处的同号消息被误存。
 	quoted := messageID == explicitQuotedMessageID(event)
 	if quoted && event.Quoted != nil && event.Quoted.GroupID != "" && event.Quoted.GroupID != event.GroupID {
 		return workspaceMediaPayload{}, fmt.Errorf("引用的文件不属于当前会话")
@@ -463,11 +436,6 @@ func (r *Runtime) workspaceChatMedia(ctx context.Context, event MessageEvent, me
 		}
 		return workspaceMediaPayload{}, fmt.Errorf("当前会话和你能读的其他群、私聊里都找不到 message_id=%s", messageID)
 	}
-	return r.readWorkspaceChatMedia(ctx, event, source, index)
-}
-
-func (r *Runtime) readWorkspaceChatMedia(ctx context.Context, event, source MessageEvent, index int) (workspaceMediaPayload, error) {
-	messageID := source.MessageID
 	if event.Kind == EventKindGroup && r.workspaceGroupScope(source) != r.workspaceGroupScope(event) {
 		return workspaceMediaPayload{}, fmt.Errorf("不能从其他群聊或机器人会话保存文件")
 	}
