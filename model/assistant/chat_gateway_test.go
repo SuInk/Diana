@@ -1504,3 +1504,15 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 		})
 	}
 }
+
+func TestGatewayChoiceAndVisibilityRules(t *testing.T) {
+	cfg := DefaultBotConfig()
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, kind := range []EventKind{EventKindGroup, EventKindPrivate} {
+		event := MessageEvent{Kind: kind, UserID: "10001"}
+		head, _ := r.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+		if !strings.Contains(head, userVisibleReplyRule) || strings.Contains(head, groupChoiceReplyRule) != (kind == EventKindGroup) {
+			t.Fatalf("gateway kind=%s", kind)
+		}
+	}
+}

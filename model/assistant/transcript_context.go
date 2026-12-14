@@ -713,6 +713,8 @@ func transcriptLineID(line string) string {
 // transcriptQuotedPattern 匹配引用 <quote id='ID'/> 后面附的那段 <quoted_message>。
 // 指代判断选中的 <resolved_reference> 带着「是哪条」的判断，不折。
 var (
+	// 短选项离开原题就很难理解。只保留短引用，不在这里猜测数字的含义。
+	transcriptChoicePattern  = regexp.MustCompile(`^\s*(?:<at[^>]*>[^<]*</at>\s*)?(?:[1-9１-９]|[a-hA-Hａ-ｈＡ-Ｈ]|第?[一二三四五六七八九]个?)[。.!！]?\s*<quoted_message>`)
 	transcriptQuoteIDPattern = regexp.MustCompile(`<quote id='([^'\n]+)'/>`)
 	transcriptQuotedPattern  = regexp.MustCompile(`(?s)\n?<` + quotedMessageTag + `>\n.*?\n</` + quotedMessageTag + `>`)
 )
@@ -726,6 +728,12 @@ func transcriptCollapseQuote(line string, present map[string]bool) string {
 	match := transcriptQuoteIDPattern.FindStringSubmatch(line)
 	if match == nil || !present[match[1]] {
 		return line
+	}
+	_, after, _ := strings.Cut(line, match[0])
+	if transcriptChoicePattern.MatchString(after) {
+		if quote := transcriptQuotedPattern.FindString(after); len([]rune(quote)) <= 512 {
+			return line
+		}
 	}
 	return transcriptQuotedPattern.ReplaceAllString(line, "")
 }
