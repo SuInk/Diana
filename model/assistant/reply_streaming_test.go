@@ -34,3 +34,21 @@ func TestReplyDraftThrottleDiffersByPlatform(t *testing.T) {
 		t.Fatalf("qq stream frames = %+v, want 1 within %s", qq.messages, qqStreamUpdateInterval)
 	}
 }
+
+func TestDraftInternalMarkup(t *testing.T) {
+	for _, block := range []string{"<span sticker>2vzn4</span>", "<tool_status>\n{\"recent\":[{}]}\n</tool_status>", "<interjections>补充</interjections>", "<image_descriptions>隐私</image_descriptions>"} {
+		for i := range block + "!" {
+			channel := &deliveryDraftChannel{}
+			draft := &replyDraft{channel: channel}
+			draft.ObserveTextDelta(context.Background(), "前面这句正常发出"+block[:i])
+			for _, m := range channel.messages {
+				if m.Text != "前面这句正常发出" {
+					t.Fatalf("prefix %q exposed %q", block[:i], m.Text)
+				}
+			}
+		}
+		if got := stripChatGatewayExpressionsForPreview("前" + block + "后"); got != "前后" {
+			t.Errorf("%q", got)
+		}
+	}
+}

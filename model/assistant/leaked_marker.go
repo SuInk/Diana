@@ -111,3 +111,41 @@ func stripLeakedControlMarkers(text string) string {
 	builder.WriteString(text[last:])
 	return strings.TrimSpace(builder.String())
 }
+
+// 只处理运行时注入的块。先于分条和表情解析，防止块内文本被独立发送或触发动作。
+// 模型流式输出是累积文本，尚未闭合的块先隐藏，闭合后的正文下一帧就能显示。
+var runtimeBlockToken = regexp.MustCompile(chatGatewayCodePattern +
+	`(?i)<(/?)(tool_status|interjections|image_descriptions|research_guidance)\s*(/?)>`)
+
+func stripRuntimeBlocks(text string) string {
+	if !strings.Contains(text, "<") {
+		return text
+	}
+	var b strings.Builder
+	last := 0
+	var stack []string
+	for _, m := range runtimeBlockToken.FindAllStringSubmatchIndex(text, -1) {
+		if m[2] < 0 {
+			continue
+		} // 代码示例
+		if len(stack) == 0 {
+			b.WriteString(text[last:m[0]])
+		}
+		name := text[m[4]:m[5]]
+		if m[2] != m[3] {
+			if n := len(stack); n > 0 && strings.EqualFold(stack[n-1], name) {
+				stack = stack[:n-1]
+			}
+		} else if m[6] == m[7] {
+			stack = append(stack, name)
+		}
+		last = m[1]
+	}
+	if last == 0 {
+		return text
+	}
+	if len(stack) == 0 {
+		b.WriteString(text[last:])
+	}
+	return b.String()
+}

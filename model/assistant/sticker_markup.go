@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
+
+	"golang.org/x/net/html"
 )
 
 // 先认整段标签再找裸 ID。否则 <s_xxxxx></s_xxxxx> 会被挖成 <></s_xxxxx>。
@@ -16,13 +18,34 @@ const chatGatewayCodePattern = "(?s:```.*?(?:```|$)|~~~.*?(?:~~~|$))|`[^`\n]*`|"
 // 先读元素外壳。标签属性和代码中的短 ID 不会再作为独立 token 被解析。
 var stickerTokenPattern = regexp.MustCompile(chatGatewayCodePattern +
 	`(?i)<(?:[/a-z](?:[^<>"'\n]|"[^"\n]*"|'[^'\n]*')*)?>` +
-	`|</?(?:sticker\b|s_[a-z0-9]*\b|s\s+sticker\b)[^<>\n]*$|s_[0-9a-z]{5}`)
+	`|</?(?:sticker\b|s_[a-z0-9]*\b|[a-z][a-z0-9_.:-]*\s+sticker\b)[^<>\n]*$|s_[0-9a-z]{5}`)
 
-var stickerClosingTag = regexp.MustCompile(`(?i)^([^<>]*)</(s|sticker|s_[a-z0-9]+)\s*>`)
-var stickerAttribute = regexp.MustCompile(`(?i)^s\s+sticker\b(?:\s*=\s*["']?(s_[0-9a-z]{5})["']?\s*/?$)?`)
+var stickerClosingTag = regexp.MustCompile(`(?i)^([^<>]*)</([a-z][a-z0-9_.:-]*)\s*>`)
 
-// readStickerElement 返回整个元素的长度。只有标准标签从正文取值。
-// 写歪的标签只从开标签恢复 ID，绝不能从孤立的闭标签推断发送意图。
+// 只认独立的 sticker 属性，不能把 class、title 的值或 data-sticker 当成发送指令。
+func stickerAttribute(open string) (name, value string, ok bool) {
+	z := html.NewTokenizer(strings.NewReader(open))
+	if kind := z.Next(); kind != html.StartTagToken && kind != html.SelfClosingTagToken {
+		return "", "", false
+	}
+	tag := z.Token()
+	for _, attr := range tag.Attr {
+		if attr.Key == "sticker" {
+			return tag.Data, strings.TrimSpace(attr.Val), true
+		}
+	}
+	return "", "", false
+}
+
+// 非标准元素只恢复短 ID，交给调用方核对本轮目录，不用正文做关键词搜索。
+func stickerElementID(value string) string {
+	if len(value) == stickerShortIDLen {
+		value = stickerShortIDPrefix + value
+	}
+	id, _ := parseStickerShortID(value)
+	return id
+}
+
 func readStickerElement(text, open string) (size int, query string, standard bool) {
 	if !strings.HasSuffix(open, ">") {
 		return len(open), "", false // 输出截在表情包标签中间。
@@ -64,12 +87,25 @@ func readStickerElement(text, open string) (size int, query string, standard boo
 			return 0, "", false
 		}
 		return len(open), name, false
-	default:
-		if attr := stickerAttribute.FindStringSubmatch(tag); attr != nil {
-			if (close == "s" || close == "sticker") && body == "" {
-				return pairSize, attr[1], false
+	case strings.Contains(tag, "sticker"):
+		if element, value, ok := stickerAttribute(open); ok {
+			id := stickerElementID(value)
+			if !strings.HasSuffix(tag, "/") {
+				if close == element || close == "sticker" {
+					if value == "" {
+						id = stickerElementID(body)
+					}
+					return pairSize, id, false
+				}
+				if value == "" {
+					// 预览时 ID 可能只到了一半。
+					if end := strings.IndexAny(rest, "<\n"); end >= 0 {
+						rest = rest[:end]
+					}
+					return len(open) + len(rest), "", false
+				}
 			}
-			return len(open), attr[1], false
+			return len(open), id, false
 		}
 	}
 	return 0, "", false
@@ -94,6 +130,7 @@ func cleanStickerHistory(text string) string {
 }
 
 func scanStickerMarkup(text string, shown map[string]bool, history bool) (string, stickerMarkup) {
+	text = stripRuntimeBlocks(text)
 	var found stickerMarkup
 	if !strings.Contains(text, "<") && (len(shown) == 0 || !strings.Contains(strings.ToLower(text), stickerShortIDPrefix)) {
 		return text, found

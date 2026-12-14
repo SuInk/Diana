@@ -221,6 +221,14 @@ func TestStickerMalformedMarkup(t *testing.T) {
 	offered := stickerFinalizeFields(StickerReplyOrderAuto)
 	for _, tc := range []struct{ in, text, id string }{
 		{"<sticker>s_k3f9a</sticker>", "", "s_k3f9a"},
+		{"好<span sticker>k3f9a</span>呀", "好呀", "s_k3f9a"},
+		{"好<em sticker>zzzzz</em>", "好", ""},
+		{`<x-box class="a" sticker="mb36o"></x-box>`, "", "s_mb36o"},
+		{"好<span sticker>开心</span>", "好", ""},
+		{"今天<badge sticker>MB36O</badge>好", "今天好", "s_mb36o"},
+		{"好<span sticker>k3f9a</span><sticker>猫猫</sticker>", "好", "猫猫"},
+		{"好<span sticker>mb36o", "好", ""},
+		{"好<tool_status><sticker>s_mb36o</sticker></tool_status>", "好", ""},
 		{`<s sticker="s_k3f9a"></s>`, "", "s_k3f9a"},
 		{"<s_k3f9a></s_k3f9a>", "", "s_k3f9a"},
 		{`<s sticker=""></s>`, "", ""},
@@ -254,7 +262,7 @@ func TestStickerMalformedMarkup(t *testing.T) {
 		}
 	}
 	for _, in := range []string{
-		"List<String> Foo<>", "a <> b", "<s>删除线</s>", `<img src="s_mb36o">`, "<sticker_catalog>目录</sticker_catalog>",
+		`<span title="a sticker">hello</span>`, `<div data-sticker="mb36o">hi</div>`, "`<span sticker>mb36o</span>`", "List<String> Foo<>", "a <> b", "<s>删除线</s>", `<img src="s_mb36o">`, "<sticker_catalog>目录</sticker_catalog>",
 		"`<s_mb36o></s_mb36o>`", "~~~\n<s sticker=s_mb36o>\n~~~", "```\n<sticker>s_mb36o</sticker>\n```",
 	} {
 		if got, found := parseStickerMarkup(in, shown); got != in || found != (stickerMarkup{}) {
@@ -305,6 +313,8 @@ func TestStickerElementDelivery(t *testing.T) {
 		sticker  bool
 	}{
 		{"<sticker>" + id + "</sticker>", "", true},
+		{"好呀<span sticker>" + strings.TrimPrefix(id, "s_") + "</span>", "好呀", true},
+		{"好呀\n<tool_status>\n{\"total\":1,\"recent\":[{\"tool\":\"web_search\"}]}\n</tool_status>", "好呀", false},
 		{`<s sticker="` + id + `"></s>`, "", true},
 		{"<" + id + "></" + id + ">", "", true},
 		{"好呀<" + id + "></" + id + ">", "好呀", true},

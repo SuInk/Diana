@@ -36,3 +36,20 @@ func TestStripLeakedControlMarkers(t *testing.T) {
 		}
 	}
 }
+
+func TestRuntimeBlockBoundaries(t *testing.T) {
+	for input, want := range map[string]string{
+		"甲<TOOL_STATUS>状态\n{}\n</tool_status>乙":                                           "甲乙",
+		"甲<interjections>\n<image_descriptions>图</image_descriptions>\n</interjections>乙": "甲乙",
+		"甲<tool_status>未闭合":                                                               "甲",
+		"甲</tool_status>乙<research_guidance/>丙":                                           "甲乙丙",
+		"甲<research_guidance>来源</research_guidance>乙":                                     "甲乙",
+		"用 `<tool_status>示例</tool_status>`":                                               "用 `<tool_status>示例</tool_status>`",
+		"~~~xml\n<interjections>示例</interjections>\n~~~":                                  "~~~xml\n<interjections>示例</interjections>\n~~~",
+		"<div>List<T></div>":                                                              "<div>List<T></div>",
+	} {
+		if got := stripRuntimeBlocks(input); got != want {
+			t.Errorf("%q -> %q, want %q", input, got, want)
+		}
+	}
+}
