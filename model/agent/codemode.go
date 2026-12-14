@@ -313,7 +313,9 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 		if _, terminal := child.(TerminalResultTool); terminal {
 			return deny(errors.New("terminal tools must run outside codemode"))
 		}
-		if _, rich := child.(ToolResultPartsTool); rich && child.Name() != "read" {
+		if provider, ok := child.(IsolatedReadTool); ok {
+			child = provider.NewReadTool(true)
+		} else if _, rich := child.(ToolResultPartsTool); rich && child.Name() != "read" {
 			return deny(errors.New("rich-result tools must run outside codemode"))
 		}
 		if typed, ok := child.(ToolInputSchema); ok {

@@ -216,3 +216,97 @@ func TestFileDeliveryJoinsPathsInOrder(t *testing.T) {
 		t.Fatalf("mixed sources accepted: %+v", result)
 	}
 }
+
+func TestFileDeliveryChatDocumentByID(t *testing.T) {
+	r, uploads := newFileDeliveryTestRuntime(t)
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "10002", MessageID: "42"}
+	content := "周四开会\n\n<script>不要执行</script>"
+	path := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	event.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": "note.txt", "cached_file": path}}}
+	r.remember(event)
+	event.Segments = nil
+	event.MessageID = "43"
+	tool := newDianaFileDeliveryTool(r, event, SettingValues{}, RelationshipPolicy{})
+	raw, err := tool.Run(t.Context(), map[string]any{"message_id": "42", "preview": false})
+	if err != nil || !decodeFileDeliveryResult(t, raw).OK || strings.Contains(raw, "周四") || len(*uploads) != 1 || (*uploads)[0].body != content || (*uploads)[0].filename != "attachment.md" {
+		t.Fatalf("交付文本失败: %s %v %+v", raw, err, *uploads)
+	}
+	for _, input := range []map[string]any{
+		{"message_id": "42", "content": "混入正文"}, {"message_id": "42", "filename": "demo.html"}, {"message_id": "42", "group_id": "-1002"}, {"message_id": "42", "file_index": 2}, {"message_id": "44"},
+	} {
+		out, err := tool.Run(t.Context(), input)
+		if err == nil && decodeFileDeliveryResult(t, out).OK || len(*uploads) != 1 {
+			t.Fatalf("无效来源不应发送: %v %s", input, out)
+		}
+	}
+	long := chatDocumentPage(strings.Repeat("中", 900) + "不应进入预览")
+	if strings.Contains(long, "不应进入预览") || !strings.Contains(long, "全文见 MD") {
+		t.Fatal("长文应只展示开头")
+	}
+	page := chatDocumentPage(content)
+	if strings.Contains(page, "<script>不要执行") || !strings.Contains(page, "&lt;script&gt;不要执行") || strings.Contains(page, "window.paginate") {
+		t.Fatal("附件未按纯文本转义")
+	}
+}
+
+func TestFileDeliveryChatDocumentCrossBot(t *testing.T) {
+	r, _, _ := crossPlatformFixture(t)
+	ctx := t.Context()
+	event := qqGroupEvent("owner")
+	path := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(path, []byte("目标群文本"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	tg := MessageEvent{ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "31415", MessageID: "42", Time: 100, Segments: []MessageSegment{{Type: "file", Data: map[string]string{"name": "note.txt", "cached_file": path}}}}
+	r.remember(tg)
+	current := event
+	current.MessageID = "42"
+	current.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": "missing.txt"}}}
+	r.remember(current)
+	input := map[string]any{"message_id": "42", "profile_id": "tg", "group_id": "-1001"}
+	tool := newDianaFileDeliveryTool(r, event, nil, RelationshipPolicy{Owner: true})
+	data, err := tool.chatDocument(ctx, input, 1024)
+	if err != nil || string(data) != "目标群文本" {
+		t.Fatalf("目标会话文本未读取: %s %v", data, err)
+	}
+	if _, err := newDianaFileDeliveryTool(r, qqGroupEvent("50002"), nil, RelationshipPolicy{}).chatDocument(ctx, input, 1024); err == nil {
+		t.Fatal("不允许普通成员跨机器人交付")
+	}
+	input["group_id"] = "-1002"
+	if _, err := tool.chatDocument(ctx, input, 1024); err == nil {
+		t.Fatal("不允许回退到同号消息")
+	}
+}
+
+func TestFileDeliveryChatDocumentSinglePreview(t *testing.T) {
+	if os.Getenv("DIANA_TEST_REAL_BROWSER") != "1" {
+		t.Skip("requires local Chrome")
+	}
+	content := strings.Repeat("Document sample line 1234\n", 105)
+	r, uploads := newFileDeliveryTestRuntime(t)
+	r.plugins.builtInBrowser = true
+	path := filepath.Join(t.TempDir(), "long.txt")
+	if err := os.WriteFile(path, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "10002", MessageID: "42", Segments: []MessageSegment{{Type: "file", Data: map[string]string{"name": "long.txt", "cached_file": path}}}}
+	r.remember(event)
+	event.MessageID = "43"
+	event.Segments = nil
+	tool := newDianaFileDeliveryTool(r, event, nil, RelationshipPolicy{})
+	out, err := tool.Run(t.Context(), map[string]any{"message_id": "42", "preview": true})
+	if err != nil || len(*uploads) != 2 || !strings.Contains(out, "sent") || strings.Contains(out, "Document sample") {
+		t.Fatalf("单张预览交付失败，共 %d 次上传: %s %v", len(*uploads), out, err)
+	}
+	for _, upload := range (*uploads)[:len(*uploads)-1] {
+		if upload.method != "sendPhoto" {
+			t.Fatalf("预览应为图片，得到 %s", upload.method)
+		}
+	}
+	if last := (*uploads)[len(*uploads)-1]; last.method != "sendDocument" || last.body != content {
+		t.Fatal("MD 交付缺内容")
+	}
+}

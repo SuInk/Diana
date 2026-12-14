@@ -267,7 +267,7 @@ func (t *dianaImageTool) InputSchema() map[string]any {
 	}
 	if t.relationship.AllowImageEditing {
 		properties["avatars"] = imageAvatarsParam()
-		properties["source_message_ids"] = toolStringArrayParam(`原图消息 ID，整条的图都用。按用户引用、作者、画面内容和对话关系核对，不能默认选最新或相邻图；有歧义先用 history_media 看图或澄清。替换人物时同时填写底图 ID 和 avatars，重试填最初原图所在消息`)
+		properties["source_message_ids"] = toolStringArrayParam(`原图消息 ID，取整条的图。按引用、作者、画面和上下文核对，不默认选最新或相邻图；有歧义用 chat_history 看图或澄清。换人时填底图 ID 和 avatars，重试填最初原图消息`)
 		properties["source_labels"] = toolStringArrayParam(`与 avatars 一一对应、数量相同，逐张发送时作该图说明`)
 		properties["source_mode"] = toolEnumParam(`多张参考图：combine 合成一张（默认）；each 逐张各出一张`, "combine", "each")
 	}

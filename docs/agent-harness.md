@@ -49,6 +49,10 @@
 
 `chat_history search` 支持 `group_id` 配合 `scope=current`，在跨群开关、私聊主人或共同群成员校验通过后，真正查询目标群。返回值带 `scope` 和单群查询的 `group_id`。分页游标绑定实际目标会话，不能在不同群之间复用。
 
+`chat_history`（`search(action="chat")`）检索时返回消息 ID、附件标记和已有描述，不自动下载附件、抽帧或解析文件。需要看图、视频关键帧、语音转写或文件摘要时直接传 `message_id` 或同会话的 `ids`。文件正文按需指定 `file_index`、`start_line` 或 `pdf_page`。脚本和跟评只读文字。跨机器人读取限两端的同一主人，按检索结果传 `profile_id` 和 `group_id` 或 `private_chat_user_id`。指定会话后只在该会话里取附件，续读时保留这些参数，并按提示传 `items`、`start_line` 或 `pdf_page`。媒体操作需要在 codemode 外直接调用。
+
+用户要求把文本附件转成图片和 Markdown 文件发出时，直接调用 `send_file(message_id="…", preview=true)`，跨会话一并传入检索结果里的会话参数。只要 MD 时传 `preview=false`。默认文件名是 `attachment.md`，可传 `filename` 指定其他 Markdown 文件名。多个附件用 `file_index` 区分。运行时将文本转成 UTF-8，保留文本内容，只将开头最多 22 行、600 字做成一张预览图，长文标明节选，MD 保留全文。图片生成失败时仍会尝试交付 MD，检查 `preview` 字段再确认图片是否发出。模型无需读取文件正文。
+
 指定单群同时使用 `scope=all`（跨对话：全部可见群加当前对话，旧写法 `all_groups` 仍兼容）会报错。其他未支持指定群的操作收到 `group_id` 时也明确报错，避免无声查回当前私聊。跨对话 search 缺少关键词不能悄悄退回当前会话时间线。历史工具另提醒：机器人旧回复只证明它说过那段话，资料与执行结论需要原始证据。
 
 私聊出站记录的 `UserID` 是归档用的聊天对象，不能直接作为发言者。历史工具与结构化摘要现在按出站标记识别机器人，以记录的 `SelfID`（缺失时才使用同平台配置）展示作者账号；无法确认账号则留空，不借用聊天对象的身份。原始归档键和引用消息作者保持不变。

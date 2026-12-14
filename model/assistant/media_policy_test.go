@@ -137,8 +137,8 @@ func TestMediaVideoHistoryToolParsesOnDemandAndReusesFrames(t *testing.T) {
 		t.Fatal("passive ingestion extracted frames")
 	}
 	runtime.remember(passive)
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group", UserID: "reader"})
-	output, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"video"}})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group", UserID: "reader"})
+	output, err := tool.Run(context.Background(), map[string]any{"ids": []any{"video"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -148,7 +148,7 @@ func TestMediaVideoHistoryToolParsesOnDemandAndReusesFrames(t *testing.T) {
 	if err := os.Remove(path); err != nil {
 		t.Fatal(err)
 	}
-	output, err = tool.Run(context.Background(), map[string]any{"message_ids": []any{"video"}})
+	output, err = tool.Run(context.Background(), map[string]any{"ids": []any{"video"}})
 	if err != nil || len(tool.ToolResultParts(output)) == 0 {
 		t.Fatalf("cached frames were not reusable: %v", err)
 	}

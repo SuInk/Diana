@@ -48,7 +48,7 @@ func TestMergedTurnMediaStaysOutOfHistory(t *testing.T) {
 	}
 
 	// 模型拿那句文字的 ID 来取图，顺着找到原来那条媒体消息。
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-2", MessageID: "later"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-2", MessageID: "later"})
 	output, err := tool.Run(context.Background(), map[string]any{"message_id": "question-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -72,8 +72,8 @@ func TestHistoryMediaFollowsSourcesOnlyOnce(t *testing.T) {
 	setEventSemanticSourceMessageIDs(&second, []string{"a"})
 	runtime.remember(first)
 	runtime.remember(second)
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-2"})
-	if _, err := tool.Run(context.Background(), map[string]any{"message_id": "a"}); err == nil || !strings.Contains(err.Error(), "没有原始图片") {
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-2"})
+	if _, err := tool.Run(context.Background(), map[string]any{"message_id": "a", "detail": "auto"}); err == nil || !strings.Contains(err.Error(), "没有原始图片") {
 		t.Fatalf("err = %v", err)
 	}
 }

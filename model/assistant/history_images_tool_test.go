@@ -35,7 +35,7 @@ func TestHistoryImagesToolSelectsExactIndexesInSourceOrder(t *testing.T) {
 			{Type: "image", Data: map[string]string{"url": "data:image/png;base64,Yw=="}},
 		},
 	})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
 	output, err := tool.Run(context.Background(), map[string]any{
 		"items": []any{map[string]any{
 			"message_id":    "images-1",
@@ -78,8 +78,8 @@ func TestHistoryImagesToolLoadsPersistedVideoFrames(t *testing.T) {
 		},
 	})
 
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
-	output, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"video-1"}})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
+	output, err := tool.Run(context.Background(), map[string]any{"ids": []any{"video-1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,8 +105,8 @@ func TestHistoryMediaToolReturnsVoiceAndFileText(t *testing.T) {
 		},
 	})
 
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
-	output, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"documents-1"}})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
+	output, err := tool.Run(context.Background(), map[string]any{"ids": []any{"documents-1"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -129,8 +129,15 @@ func TestHistoryMediaToolParsesHistoricalFileBody(t *testing.T) {
 		Segments:  []MessageSegment{{Type: "file", Data: map[string]string{"name": "作业要求.txt", "file": notePath}}},
 	})
 
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20002"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20002"})
 	output, err := tool.Run(context.Background(), map[string]any{"message_id": "file-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(output, "第三题要写推导过程") || !strings.Contains(output, "作业要求.txt") {
+		t.Fatalf("按 ID 默认只给元数据: %s", output)
+	}
+	output, err = tool.Run(context.Background(), map[string]any{"message_id": "file-1", "file_index": 1})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -152,7 +159,7 @@ func TestHistoryMediaToolKeepsFileSummaryWithoutParser(t *testing.T) {
 		Segments:  []MessageSegment{{Type: "file", Data: map[string]string{"name": "作业要求.txt", "file": notePath}}},
 	})
 
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "20001"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "20001"})
 	output, err := tool.Run(context.Background(), map[string]any{"message_id": "file-1"})
 	if err != nil {
 		t.Fatal(err)
@@ -176,8 +183,8 @@ func TestHistoryImagesToolAddsOverlappingCropsForLargeHighDetailImage(t *testing
 		MessageID: "large-image",
 		Segments:  []MessageSegment{{Type: "image", Data: map[string]string{"url": imageURL}}},
 	})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
-	output, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"large-image"}, "detail": "high"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
+	output, err := tool.Run(context.Background(), map[string]any{"ids": []any{"large-image"}, "detail": "high"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -216,8 +223,8 @@ func TestHistoryImagesToolUsesThreeReadableCropsForLongScreenshot(t *testing.T) 
 		MessageID: "long-screenshot",
 		Segments:  []MessageSegment{{Type: "image", Data: map[string]string{"url": imageURL}}},
 	})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
-	output, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"long-screenshot"}, "detail": "high"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
+	output, err := tool.Run(context.Background(), map[string]any{"ids": []any{"long-screenshot"}, "detail": "high"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -245,8 +252,8 @@ func TestHistoryImagesToolCannotReadAnotherSession(t *testing.T) {
 		MessageID: "secret-image",
 		Segments:  []MessageSegment{{Type: "image", Data: map[string]string{"url": "data:image/png;base64,c2VjcmV0"}}},
 	})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-public", UserID: "reader"})
-	if _, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"secret-image"}}); err == nil || !strings.Contains(err.Error(), "均不可用") {
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-public", UserID: "reader"})
+	if _, err := tool.Run(context.Background(), map[string]any{"ids": []any{"secret-image"}}); err == nil || !strings.Contains(err.Error(), "均不可用") {
 		t.Fatalf("cross-session read error = %v", err)
 	}
 	if parts := tool.ToolResultParts(""); len(parts) != 0 {
@@ -266,8 +273,8 @@ func TestHistoryImagesToolUsesCurrentSemanticSourcesByDefault(t *testing.T) {
 	}
 	event := MessageEvent{Kind: EventKindPrivate, UserID: "user-1"}
 	setEventSemanticSourceMessageIDs(&event, []string{"source-1", "source-2"})
-	tool := newDianaHistoryImagesTool(runtime, event)
-	output, err := tool.Run(context.Background(), nil)
+	tool := newDianaChatHistoryTool(runtime, event)
+	output, err := tool.Run(context.Background(), map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -287,8 +294,8 @@ func TestHistoryImagesToolUsesCurrentQuotedPayloadWithoutStoredEvent(t *testing.
 			Segments:  []MessageSegment{{Type: "image", Data: map[string]string{"url": "data:image/png;base64,cXVvdGVk"}}},
 		},
 	}
-	tool := newDianaHistoryImagesTool(runtime, event)
-	output, err := tool.Run(context.Background(), nil)
+	tool := newDianaChatHistoryTool(runtime, event)
+	output, err := tool.Run(context.Background(), map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -324,8 +331,8 @@ func TestHistoryImagesToolPrefersFreshCurrentQuoteOverBrokenStoredCopy(t *testin
 			}}},
 		},
 	}
-	tool := newDianaHistoryImagesTool(runtime, event)
-	output, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"quoted-image"}})
+	tool := newDianaChatHistoryTool(runtime, event)
+	output, err := tool.Run(context.Background(), map[string]any{"ids": []any{"quoted-image"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -355,8 +362,8 @@ func TestHistoryImagesToolMergesFreshQuoteWithStoredLocalCache(t *testing.T) {
 			Segments:  []MessageSegment{{Type: "image", Data: map[string]string{"file": "fresh-onebot-id", "url": "https://expired.invalid/new.png"}}},
 		},
 	}
-	tool := newDianaHistoryImagesTool(runtime, event)
-	output, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"merged-image"}})
+	tool := newDianaChatHistoryTool(runtime, event)
+	output, err := tool.Run(context.Background(), map[string]any{"ids": []any{"merged-image"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -394,7 +401,7 @@ func TestHistoryImagesToolOnlyResolvesRequestedIndex(t *testing.T) {
 		},
 	}
 	runtime.remember(event)
-	tool := newDianaHistoryImagesTool(runtime, event)
+	tool := newDianaChatHistoryTool(runtime, event)
 	output, err := tool.Run(context.Background(), map[string]any{
 		"items": []any{map[string]any{"message_id": "two-images", "media_indexes": []any{1}}},
 	})
@@ -416,14 +423,14 @@ func TestHistoryImagesToolAllFailedErrorIdentifiesSourceImage(t *testing.T) {
 			imageUnavailableKey: "true",
 		}}},
 	})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
-	_, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"broken-image"}})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "user-1"})
+	_, err := tool.Run(context.Background(), map[string]any{"ids": []any{"broken-image"}})
 	if err == nil || !strings.Contains(err.Error(), "message_id=broken-image media_index=1") || !strings.Contains(err.Error(), "原始图片已失效") {
 		t.Fatalf("all-failed diagnostic = %v", err)
 	}
 }
 
-// 弱模型最常写的单条形式：顶层 message_id，而不是 message_ids 数组。
+// 弱模型最常写的单条形式：顶层 message_id，而不是 ids 数组。
 func TestHistoryImagesToolAcceptsTopLevelMessageID(t *testing.T) {
 	t.Setenv("DIANA_HISTORY_MEDIA_DIR", t.TempDir())
 	t.Setenv("DIANA_ALLOW_PRIVATE_HTTP_FETCHES", "true")
@@ -450,7 +457,7 @@ func TestHistoryImagesToolAcceptsTopLevelMessageID(t *testing.T) {
 		},
 	}
 	runtime.remember(event)
-	tool := newDianaHistoryImagesTool(runtime, event)
+	tool := newDianaChatHistoryTool(runtime, event)
 	properties := tool.InputSchema()["properties"].(map[string]any)
 	if _, ok := properties["message_id"]; !ok {
 		t.Fatalf("schema must declare message_id: %v", properties)
@@ -489,8 +496,8 @@ func TestHistoryMediaToolExplainsOversizedTelegramVideo(t *testing.T) {
 			{Type: "video", Data: map[string]string{"file_id": "BAAC", "file_size": "23227364", "mime": "video/mp4"}},
 		},
 	})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-10012345", UserID: "reader"})
-	_, err := tool.Run(context.Background(), map[string]any{"message_ids": []any{"705"}})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-10012345", UserID: "reader"})
+	_, err := tool.Run(context.Background(), map[string]any{"ids": []any{"705"}})
 	if err == nil || !strings.Contains(err.Error(), "20MB 以内") || !strings.Contains(err.Error(), "22.2MB") {
 		t.Fatalf("err = %v", err)
 	}
@@ -526,12 +533,12 @@ func TestHistoryImagesToolCountsImagesInSingleBudget(t *testing.T) {
 	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "voice-and-images", Segments: append([]MessageSegment{
 		{Type: "record", Data: map[string]string{voiceSTTTranscriptKey: "语音里说的话"}},
 	}, rememberedHistoryImageSegments(12)...)})
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
 	items := tool.InputSchema()["properties"].(map[string]any)["items"].(map[string]any)
 	if _, capped := items["maxItems"]; capped {
 		t.Fatalf("items schema must not cap the count: %#v", items)
 	}
-	input := map[string]any{"message_ids": []any{"voice-and-images"}}
+	input := map[string]any{"ids": []any{"voice-and-images"}}
 	loaded, transcripts := 0, 0
 	for page := 0; ; page++ {
 		if page > 12 {
@@ -591,10 +598,10 @@ func rememberedHistoryImageSegments(count int) []MessageSegment {
 func TestHistoryImagesToolPagesWholeImagesWithinBudget(t *testing.T) {
 	const total = 10
 	runtime := rememberManyHistoryImages(t, total)
-	tool := newDianaHistoryImagesTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
+	tool := newDianaChatHistoryTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "reader"})
 	const budget = 1000
 	ctx := agent.WithToolOutputBudget(context.Background(), budget)
-	input := map[string]any{"message_ids": []any{"many-images"}}
+	input := map[string]any{"ids": []any{"many-images"}}
 	seen := make(map[int]int)
 	for page := 0; ; page++ {
 		if page > total {
@@ -641,5 +648,132 @@ func TestHistoryImagesToolPagesWholeImagesWithinBudget(t *testing.T) {
 		if seen[index] != 1 {
 			t.Fatalf("image %d returned %d times: %v", index, seen[index], seen)
 		}
+	}
+}
+
+// 主人在 QQ 查到了 Telegram 的文件。两个平台、群和私聊里消息编号可以相同。
+func TestChatHistoryMediaAcrossOwnedBots(t *testing.T) {
+	ctx := context.Background()
+	r, _, _ := crossPlatformFixture(t)
+	path := filepath.Join(t.TempDir(), "note.txt")
+	if err := os.WriteFile(path, []byte("会议改到周四"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	owner := qqGroupEvent("owner")
+	owner.Quoted = &QuotedMessage{MessageID: "42", Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "data:image/png;base64,YQ=="}}}}
+	tg := MessageEvent{ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "31415", MessageID: "42", Time: 100,
+		Segments: []MessageSegment{
+			{Type: "file", Data: map[string]string{"name": "note.txt", "file": path, "cached_file": path, "summary": "会议通知", "parsed_text": "原文内容", "content": "完整内容"}},
+			{Type: "image", Data: map[string]string{"url": "data:image/png;base64,Yg=="}},
+		},
+	}
+	r.remember(tg)
+	tg.Kind, tg.GroupID = EventKindPrivate, ""
+	tg.Segments = []MessageSegment{{Type: "record", Data: map[string]string{voiceSTTTranscriptKey: "私人语音"}}}
+	r.remember(tg)
+	history := newDianaChatHistoryTool(r, owner)
+	group := map[string]any{"profile_id": "tg", "group_id": "-1001", "message_id": "42"}
+	out, err := history.Run(ctx, group)
+	if err != nil || !strings.Contains(out, "会议通知") || strings.Contains(out, "周四") || strings.Contains(out, "私人语音") {
+		t.Fatalf("TG 群文件摘要 = %s, %v", out, err)
+	}
+	if parts := history.ToolResultParts(out); len(parts) != 1 || parts[0].ImageURL != "data:image/png;base64,Yg==" {
+		t.Fatalf("应只返回指定 TG 群的图，得到 %#v", parts)
+	}
+	out, err = history.Run(ctx, map[string]any{"operation": "recent", "profile_id": "tg", "group_id": "-1001"})
+	if err != nil || !strings.Contains(out, "note.txt") || strings.Contains(out, "周四") || strings.Contains(out, "原文内容") || len(history.ToolResultParts(out)) != 0 {
+		t.Fatalf("普通查询只应给出消息和附件标记: %s %v", out, err)
+	}
+	out, err = history.Run(ctx, map[string]any{"profile_id": "tg", "private_chat_user_id": "31415", "ids": []any{"42"}})
+	if err != nil || !strings.Contains(out, "私人语音") || strings.Contains(out, "会议改到周四") || len(history.ToolResultParts(out)) != 0 {
+		t.Fatalf("TG 私聊的转写 = %s, %v", out, err)
+	}
+	for _, input := range []map[string]any{
+		{"profile_id": "tg", "group_id": "-1002", "message_id": "42"},
+		{"profile_id": "tg", "group_id": "-1001", "private_chat_user_id": "31415", "message_id": "42"},
+		{"detail": "auto", "profile_id": "tg", "group_id": "-1001"},
+		{"profile_id": "tg", "message_id": "42"},
+	} {
+		if out, err := history.Run(ctx, input); err == nil || len(history.ToolResultParts(out)) != 0 {
+			t.Fatalf("不能回退到同号消息 %v: %s, %v", input, out, err)
+		}
+	}
+	if _, err := newDianaChatHistoryTool(r, qqGroupEvent("50002")).Run(ctx, group); err == nil || !strings.Contains(err.Error(), "只有机器人主人") {
+		t.Fatalf("普通成员不应读其他机器人的附件: %v", err)
+	}
+	unlinked, _, _ := crossPlatformRuntime(t)
+	if _, err := newDianaChatHistoryTool(unlinked, owner).Run(ctx, group); err == nil || !strings.Contains(err.Error(), "不是机器人") {
+		t.Fatalf("未关联的主人不应读其他机器人的附件: %v", err)
+	}
+}
+
+func TestChatHistoryMediaGroupAccessAndTextCalls(t *testing.T) {
+	ctx := context.Background()
+	channel := &crossGroupMembershipChannel{allowed: map[string]bool{"10001|10003": true}}
+	r := NewRuntime(BotConfig{CrossGroupMemoryEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, nil)
+	r.remember(MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "10002", MessageID: "42", Time: 100, Segments: []MessageSegment{{Type: "image", Data: map[string]string{"url": "data:image/png;base64,YQ=="}}}})
+	member := MessageEvent{Kind: EventKindGroup, GroupID: "10004", UserID: "10003", Time: 200}
+	input := map[string]any{"group_id": "10001", "message_id": "42"}
+	tool := newDianaChatHistoryTool(r, member)
+	if out, err := tool.Run(ctx, input); err != nil || len(tool.ToolResultParts(out)) != 1 {
+		t.Fatalf("共同群的图片未读取: %v %s", err, out)
+	}
+	r.remember(MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "10002", MessageID: "43", Time: 101, RawMessage: "纯文字"})
+	if out, err := tool.Run(ctx, map[string]any{"ids": []any{"42", "43"}, "group_id": "10001"}); err != nil || len(tool.ToolResultParts(out)) != 1 || !strings.Contains(out, "纯文字") {
+		t.Fatalf("混合消息缺原文或图: %v %s", err, out)
+	}
+	if out, err := tool.Run(ctx, map[string]any{"ids": []any{"43"}, "group_id": "10001"}); err != nil || len(tool.ToolResultParts(out)) != 0 {
+		t.Fatalf("读原文不应残留上次画面: %v %s", err, out)
+	}
+	member.UserID = "10005"
+	if _, err := newDianaChatHistoryTool(r, member).Run(ctx, input); err == nil || !strings.Contains(err.Error(), "不在群") {
+		t.Fatalf("非成员不应读群附件: %v", err)
+	}
+}
+
+func TestChatHistoryMediaKeptOutOfCodeMode(t *testing.T) {
+	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	e := qqGroupEvent("50002")
+	e.MessageID = "42"
+	e.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"url": "data:image/png;base64,YQ=="}}}
+	r.remember(e)
+	registry := agent.NewToolRegistry(newDianaChatHistoryTool(r, e))
+	defer registry.Close()
+	run := func(code string) (agent.CodeModeScriptResult, error) {
+		return agent.RunCodeModeScript(context.Background(), agent.Config{}, registry, agent.CodeModeScriptRequest{Code: code})
+	}
+	if res, err := run(`return await tools.chat_history({operation:"recent"})`); err != nil || len(res.Steps) != 1 || res.Steps[0].Error != "" {
+		t.Fatalf("文字查询仍应可用: %+v %v", res, err)
+	}
+	if res, err := run(`return await tools.chat_history({message_id:"42"})`); err != nil || len(res.Steps) != 1 || res.Steps[0].Skipped || !strings.Contains(res.Steps[0].Output, "messages") {
+		t.Fatalf("脚本内按 ID 读取应只返回原文: %+v %v", res, err)
+	}
+}
+
+func TestChatHistorySearchOnlyReturnsReferences(t *testing.T) {
+	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	r.SetMessageHistoryStore(newSemanticTimelineStore())
+	for i, id := range []string{"a", "b", "c", "d", "e"} {
+		e := chatHistoryTextEvent(100+int64(i), "50001", "小云", id, "会议安排")
+		e.Segments = append(e.Segments, MessageSegment{Type: "image", Data: map[string]string{"url": "data:image/png;base64," + base64.StdEncoding.EncodeToString([]byte(id))}})
+		r.remember(e)
+	}
+	tool := newDianaChatHistoryTool(r, MessageEvent{Kind: EventKindGroup, GroupID: "group-1"})
+	input := map[string]any{"query": "会议安排", "order": "oldest", "limit": 4}
+	for _, want := range []string{"abcd", "e"} {
+		out, err := tool.Run(context.Background(), input)
+		var result dianaChatHistoryResult
+		if err != nil || json.Unmarshal([]byte(out), &result) != nil || strings.Join(historyLineIDs(result), "") != want || len(tool.ToolResultParts(out)) != 0 {
+			t.Fatalf("只应返回 %s 的消息，无原图: %s %v", want, out, err)
+		}
+		input["cursor"] = result.NextCursor
+	}
+	out, err := tool.Run(context.Background(), map[string]any{"message_id": "d"})
+	if err != nil || len(tool.ToolResultParts(out)) != 1 || tool.ToolResultParts(out)[0].Detail != "auto" {
+		t.Fatalf("直接按 ID 读未预览图片: %v %s", err, out)
+	}
+	out, err = tool.Run(agent.WithToolOutputBudget(context.Background(), 450), map[string]any{"operation": "recent"})
+	if err != nil || len(tool.ToolResultParts(out)) != 0 || !json.Valid([]byte(out)) {
+		t.Fatalf("预算不足时应保留历史分页: %v %s", err, out)
 	}
 }

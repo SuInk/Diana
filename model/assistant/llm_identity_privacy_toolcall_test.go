@@ -131,7 +131,7 @@ func TestIdentityPrivacyMasksMessageIDsRoundTrip(t *testing.T) {
 		`{"message_id":"1145141919","quoted_message_id":"-810975"}`,
 		// 事件里没登记、只在历史文本里出现过的也要认出来。
 		"<diana-quote id=\"2233445566\"/> 旧消息",
-		// 媒体索引和 history_media 结果里的写法，短号也要认。
+		// 媒体索引和 chat_history 结果里的写法，短号也要认。
 		"- message_id=81097<message_time value=\"2026-11-22 00:54:06（UTC+08:00）\"/> Alice · 图片×1",
 		"<media message_id=\"81097\" summary=\"图片×1\"/>",
 		"<message_id value=\"-810975\"/>当前消息",

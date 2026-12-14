@@ -13,7 +13,7 @@ type dianaTelegramImagesTool struct {
 
 func (t *dianaTelegramImagesTool) Name() string { return "telegram_images" }
 func (t *dianaTelegramImagesTool) Description() string {
-	return "按历史消息 ID（当前会话，或 scope=all 检索到的其他群/私聊消息）复用 Telegram 原图 file_id 直接发送，1 条为单图、2～10 条为相册，每条取第一张照片。要判断图片内容先用 history_media 看图。"
+	return "按历史消息 ID（当前会话，或 scope=all 检索到的其他群/私聊消息）复用 Telegram 原图 file_id 直接发送，1 条为单图、2～10 条为相册，每条取第一张照片。要判断图片内容先用 chat_history 看图。"
 }
 
 func (t *dianaTelegramImagesTool) InputSchema() map[string]any {

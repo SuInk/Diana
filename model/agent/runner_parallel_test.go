@@ -279,3 +279,41 @@ func TestParallelReadsResolveSearchToolFamily(t *testing.T) {
 		t.Fatalf("displayTools = %#v, want two %q", displayTools, SearchFamilyName)
 	}
 }
+
+type isolatedHistoryTool struct{ richResultTestTool }
+
+func (*isolatedHistoryTool) Name() string          { return "chat_history" }
+func (*isolatedHistoryTool) NewReadTool(bool) Tool { return &isolatedHistoryTool{} }
+func (t *isolatedHistoryTool) Run(_ context.Context, input map[string]any) (string, error) {
+	t.imageURL = "data:image/png;base64," + stringFromInput(input, "query")
+	return "已读图片", nil
+}
+
+func TestParallelReadsPreserveIndependentImages(t *testing.T) {
+	client := &batchClient{first: []llm.ToolCall{
+		{ID: "c1", Name: "chat_history", Arguments: map[string]any{"query": "YQ=="}},
+		{ID: "c2", Name: "chat_history", Arguments: map[string]any{"query": "Yg=="}},
+	}}
+	tool := &isolatedHistoryTool{}
+	runner, err := NewRunner(client, Config{MaxSteps: 6, PlainTextReplyMode: true}, NewToolRegistry(tool))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := runner.parallelReadBatch(client.first); !ok {
+		t.Fatal("独立的历史查询应保留并行")
+	}
+	if _, err = runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "查两张图"}}}); err != nil || len(client.requests) < 2 {
+		t.Fatalf("缺少第二轮请求: %v", err)
+	}
+	var images []string
+	for _, m := range client.requests[1].Messages {
+		for _, p := range m.Parts {
+			if p.Type == llm.ContentPartImageURL {
+				images = append(images, p.ImageURL)
+			}
+		}
+	}
+	if tool.imageURL != "" || len(images) != 2 || !strings.HasSuffix(images[0], "YQ==") || !strings.HasSuffix(images[1], "Yg==") {
+		t.Fatalf("附件未按调用隔离: %v", images)
+	}
+}

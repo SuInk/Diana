@@ -192,7 +192,7 @@ func TestImageTextModeMessageReplacesImagesWithDescriptions(t *testing.T) {
 	if len(failures) != 0 || llmMessageHasImagePart(message) || len(message.Parts) != 0 {
 		t.Fatalf("descriptions mode must not attach pixels: %+v failures=%v", message, failures)
 	}
-	for _, want := range []string{"这是啥", "图片1：一只橘猫张大嘴在笑", "history_media"} {
+	for _, want := range []string{"这是啥", "图片1：一只橘猫张大嘴在笑", "chat_history"} {
 		if !strings.Contains(message.Content, want) {
 			t.Fatalf("message should contain %q:\n%s", want, message.Content)
 		}
@@ -219,19 +219,19 @@ func TestImageTextModeReplacesLeftoverImageParts(t *testing.T) {
 	}
 }
 
-// 自动档的 history_media 带着问题让视觉理解看图，只回文字；只有自动档才有 question。
+// 自动档的 chat_history 带着问题让视觉理解看图，只回文字；只有自动档才有 question。
 func TestHistoryMediaAutoAsksVisionModel(t *testing.T) {
 	provider := &capturingLLMProvider{reply: "是猫，橘色，张着嘴"}
 	runtime := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-	hasQuestion := func(tool *dianaHistoryImagesTool) bool {
+	hasQuestion := func(tool *dianaChatHistoryTool) bool {
 		_, ok := tool.InputSchema()["properties"].(map[string]any)["question"]
 		return ok
 	}
 	event := MessageEvent{MessageID: "30003"}
-	if hasQuestion(newDianaHistoryImagesTool(runtime, event)) || hasQuestion(newDianaHistoryImagesTool(runtime, event).withImageInput(true, ImageInputModeText)) {
+	if hasQuestion(newDianaChatHistoryTool(runtime, event)) || hasQuestion(newDianaChatHistoryTool(runtime, event).withImageInput(true, ImageInputModeText)) {
 		t.Fatal("only auto mode asks the vision model a question")
 	}
-	if !hasQuestion(newDianaHistoryImagesTool(runtime, event).withImageInput(true, ImageInputModeAuto)) {
+	if !hasQuestion(newDianaChatHistoryTool(runtime, event).withImageInput(true, ImageInputModeAuto)) {
 		t.Fatal("auto mode schema needs a question field")
 	}
 
@@ -256,7 +256,7 @@ func TestHistoryMediaReadsDescribedCurrentImage(t *testing.T) {
 	}
 	ctx := withImageTextMode(context.Background(), runtime, current)
 
-	asking := newDianaHistoryImagesTool(runtime, current).withImageInput(true, ImageInputModeAuto)
+	asking := newDianaChatHistoryTool(runtime, current).withImageInput(true, ImageInputModeAuto)
 	output, err := asking.Run(ctx, map[string]any{"question": "价格是多少"})
 	if err != nil {
 		t.Fatal(err)
@@ -265,7 +265,7 @@ func TestHistoryMediaReadsDescribedCurrentImage(t *testing.T) {
 		t.Fatalf("auto mode should return the vision model's answer, not pixels: %s", output)
 	}
 
-	describing := newDianaHistoryImagesTool(runtime, current).withImageInput(true, ImageInputModeText)
+	describing := newDianaChatHistoryTool(runtime, current).withImageInput(true, ImageInputModeText)
 	output, err = describing.Run(ctx, map[string]any{"message_id": "30005"})
 	if err != nil {
 		t.Fatal(err)
@@ -275,8 +275,8 @@ func TestHistoryMediaReadsDescribedCurrentImage(t *testing.T) {
 	}
 
 	// 没有模型配置库时原图本来就附在当前消息里，不传消息 ID 不再重读当前这条。
-	native := newDianaHistoryImagesTool(runtime, current).withImageInput(false, ImageInputModeAuto)
-	if _, err := native.Run(context.Background(), map[string]any{}); err == nil {
+	native := newDianaChatHistoryTool(runtime, current).withImageInput(false, ImageInputModeAuto)
+	if _, err := native.Run(context.Background(), map[string]any{"detail": "auto"}); err == nil {
 		t.Fatal("attached-pixels mode should not default to re-reading the current message")
 	}
 }

@@ -30,11 +30,11 @@ type dianaPluginMediaTool struct {
 func (t *dianaPluginMediaTool) Name() string { return dianaPluginMediaToolName }
 
 func (t *dianaPluginMediaTool) CatalogDescription() string {
-	return "主动解析社交链接或卡片消息、下载视频/图集、抽帧看视频画面（view_video）或发送解析结果（历史消息里已有的视频用 history_media，勿凭标题猜视频、勿自拼链接）"
+	return "主动解析社交链接或卡片消息、下载视频/图集、抽帧看视频画面（view_video）或发送解析结果（历史消息里已有的视频用 chat_history，勿凭标题猜视频、勿自拼链接）"
 }
 
 func (t *dianaPluginMediaTool) Description() string {
-	return "主动解析社交链接、下载视频或图集、抽帧读取视频、发送解析结果。resolve 下载但不发送，返回 media_id；聊天里只有分享卡片、看不到链接时传那条消息的 message_id，从卡片里取链接解析。view_video 用 media_id、公网视频直链或卡片消息的 message_id 读取真实画面；send 用 ID 发到当前会话。历史消息里已带【媒体】标注的视频用 history_media；获取和发表情包用 sticker。遵守插件开关和大小限制，画面不含音轨，不能凭标题猜视频内容，也不要自己拼 BV 号等链接。"
+	return "主动解析社交链接、下载视频或图集、抽帧读取视频、发送解析结果。resolve 下载但不发送，返回 media_id；聊天里只有分享卡片、看不到链接时传那条消息的 message_id，从卡片里取链接解析。view_video 用 media_id、公网视频直链或卡片消息的 message_id 读取真实画面；send 用 ID 发到当前会话。历史消息里已带【媒体】标注的视频用 chat_history；获取和发表情包用 sticker。遵守插件开关和大小限制，画面不含音轨，不能凭标题猜视频内容，也不要自己拼 BV 号等链接。"
 }
 
 func (t *dianaPluginMediaTool) InputSchema() map[string]any {
@@ -48,7 +48,7 @@ func (t *dianaPluginMediaTool) InputSchema() map[string]any {
 
 // pluginMediaNoSourceHint 是没拿到可解析来源时给模型的去向：历史消息里已经缓存好的视频走
 // history，别凭标题去猜或拼链接。
-const pluginMediaNoSourceHint = "历史消息里已有的视频（含自动解析发出、带【媒体】标注的那条）用 media action=history 传那条的 message_id 查看；不要凭标题猜或自拼链接"
+const pluginMediaNoSourceHint = "历史消息里已有的视频（含自动解析发出、带【媒体】标注的那条）用 chat_history 传那条的 message_id 查看；不要凭标题猜或自拼链接"
 
 func (t *dianaPluginMediaTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	t.mu.Lock()

@@ -95,6 +95,11 @@ type ToolResultPartsTool interface {
 	ToolResultParts(output string) []llm.ContentPart
 }
 
+// IsolatedReadTool 为每次并行读取隔离附件状态。脚本只接收文字，不能触发附件读取。
+type IsolatedReadTool interface {
+	NewReadTool(textOnly bool) Tool
+}
+
 // ToolCatalogDescription 让工具单独给出目录里那一行的说明。完整说明很长、后半段是
 // 逐项用法的工具（工具族）用它，免得目录的字数预算被用法细节占掉。
 type ToolCatalogDescription interface {

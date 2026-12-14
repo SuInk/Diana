@@ -636,6 +636,7 @@ run:
 					ResponsesOutput:   resp.ResponsesOutput,
 					ContinuationScope: resp.ContinuationScope, AnthropicThinking: resp.AnthropicThinking, ReasoningContent: resp.ReasoningContent,
 				})
+				var attachments []llm.Message
 				for index, call := range resp.ToolCalls {
 					read, executed := results[index]
 					var content string
@@ -657,8 +658,13 @@ run:
 					default:
 						content = "本次调用没有执行：本轮工具步数已用完。"
 					}
-					messages = append(messages, llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, ToolError: toolErr})
+					observation := toolResultObservation(read.tool, read.output, content, !toolErr)
+					if len(observation.Parts) > 0 {
+						attachments = append(attachments, observation)
+					}
+					messages = append(messages, llm.Message{Role: llm.RoleTool, Content: content, ToolCallID: call.ID, ToolName: call.Name, ToolError: toolErr, Priority: observation.Priority})
 				}
+				messages = append(messages, attachments...)
 				if guidance := parallelReadGuidance(reads, steps, r.remainingToolCalls(toolCalls)); guidance != "" {
 					messages = append(messages, researchGuidanceMessage(guidance))
 				}
@@ -1082,21 +1088,7 @@ run:
 				modelOutput = r.searchOutputForModel(output)
 			}
 			observationText := toolObservationMessage(action.Tool, modelOutput, err == nil, r.remainingToolCalls(toolCalls))
-			observation := llm.Message{Role: llm.RoleUser, Content: observationText}
-			if err == nil {
-				if rich, ok := tool.(ToolResultPartsTool); ok {
-					for _, part := range rich.ToolResultParts(output) {
-						if part.Type != llm.ContentPartImageURL || strings.TrimSpace(part.ImageURL) == "" {
-							continue
-						}
-						if len(observation.Parts) == 0 {
-							observation.Parts = append(observation.Parts, llm.ContentPart{Type: llm.ContentPartText, Text: observationText})
-							observation.Priority = llm.MessagePriorityPlugin
-						}
-						observation.Parts = append(observation.Parts, part)
-					}
-				}
-			}
+			observation := toolResultObservation(tool, output, observationText, err == nil)
 			result := stepCallResult{observation: observation, failed: err != nil}
 			if err == nil {
 				if guidance := researchObservationGuidance(action.Tool, rawOutput, r.remainingToolCalls(toolCalls)); guidance != "" {
@@ -2399,4 +2391,25 @@ func (r *Runner) normalizeLegacySendCalls(calls []llm.ToolCall) []llm.ToolCall {
 		return calls
 	}
 	return out
+}
+
+// 原生工具结果先按协议成对回填，画面再随同一条观察追加给模型。
+func toolResultObservation(tool Tool, output, observationText string, success bool) llm.Message {
+	observation := llm.Message{Role: llm.RoleUser, Content: observationText}
+	if success {
+		if rich, ok := tool.(ToolResultPartsTool); ok {
+			for _, part := range rich.ToolResultParts(output) {
+				if part.Type != llm.ContentPartImageURL || strings.TrimSpace(part.ImageURL) == "" {
+					continue
+				}
+				if len(observation.Parts) == 0 {
+					observation.Parts = append(observation.Parts, llm.ContentPart{Type: llm.ContentPartText, Text: observationText})
+					observation.Priority = llm.MessagePriorityPlugin
+				}
+				observation.Parts = append(observation.Parts, part)
+			}
+		}
+	}
+
+	return observation
 }

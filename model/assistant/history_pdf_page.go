@@ -15,7 +15,7 @@ import (
 
 // openHistoryPDF 沿用会话内文件的解析和下载上限，打开后可以连续读多页，不必每页
 // 重新下载。key 是文件内容的摘要，拿来给每页正文做缓存。
-func (t *dianaHistoryImagesTool) openHistoryPDF(ctx context.Context, parser *FileParserPlugin, channel Channel, ref fileRef, maxBytes int64) (pdfRenderSession, string, error) {
+func (t *dianaChatHistoryTool) openHistoryPDF(ctx context.Context, parser *FileParserPlugin, channel Channel, ref fileRef, maxBytes int64) (pdfRenderSession, string, error) {
 	ref = parser.resolveOneBotFile(ctx, channel, ref)
 	data, _, contentType, err := parser.readRef(ctx, ref, maxBytes)
 	if err != nil {
@@ -36,7 +36,7 @@ func (t *dianaHistoryImagesTool) openHistoryPDF(ctx context.Context, parser *Fil
 
 // pdfPageText 取一页的完整正文：有文字层直接取，没有就渲染后交给视觉模型识别。
 // 结果按文件摘要和页码缓存，同一页续读不会再识别一遍。
-func (t *dianaHistoryImagesTool) pdfPageText(ctx context.Context, session pdfRenderSession, digest, name string, page int) (string, error) {
+func (t *dianaChatHistoryTool) pdfPageText(ctx context.Context, session pdfRenderSession, digest, name string, page int) (string, error) {
 	if page > session.PageCount() {
 		return "", fmt.Errorf("PDF 共 %d 页，不能读取第 %d 页", session.PageCount(), page)
 	}
@@ -85,7 +85,7 @@ func (t *dianaHistoryImagesTool) pdfPageText(ctx context.Context, session pdfRen
 }
 
 // readPDFPage 读一页里的一段。每次给的量够小，可以原样交给 subtask，不会丢掉页尾。
-func (t *dianaHistoryImagesTool) readPDFPage(ctx context.Context, parser *FileParserPlugin, channel Channel, ref fileRef, maxBytes int64, page, offset int) (string, error) {
+func (t *dianaChatHistoryTool) readPDFPage(ctx context.Context, parser *FileParserPlugin, channel Channel, ref fileRef, maxBytes int64, page, offset int) (string, error) {
 	if page < 1 || offset < 0 {
 		return "", fmt.Errorf("pdf_page 必须大于 0，page_offset 不能为负数")
 	}
@@ -121,7 +121,7 @@ type pdfPageRangeResult struct {
 // readPDFPages 一次读连续多页：从 page（页内 offset）读到 end，按整页装进 budget 字。
 // 装不下的那一页留给下一次，结果里写明从哪一页接着读；第一页自己就超出时给到装得下
 // 的位置，用 next_offset 续读。读到一半某页出错时已读的照给，写明停在哪一页。
-func (t *dianaHistoryImagesTool) readPDFPages(ctx context.Context, parser *FileParserPlugin, channel Channel, ref fileRef, maxBytes int64, page, offset, end, budget int) (string, error) {
+func (t *dianaChatHistoryTool) readPDFPages(ctx context.Context, parser *FileParserPlugin, channel Channel, ref fileRef, maxBytes int64, page, offset, end, budget int) (string, error) {
 	if page < 1 || offset < 0 {
 		return "", fmt.Errorf("pdf_page 必须大于 0，page_offset 不能为负数")
 	}

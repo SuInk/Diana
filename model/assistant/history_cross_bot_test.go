@@ -40,6 +40,7 @@ func (s *crossBotHistoryStore) SearchMessageEvents(_ context.Context, query Mess
 	s.query = query
 	event := chatHistoryTextEvent(100, "31415", "雨天", "m1", "周末去爬山")
 	event.Kind, event.GroupID = EventKindGroup, "-1001"
+	event.Segments = append(event.Segments, MessageSegment{Type: "image", Data: map[string]string{"url": "data:image/png;base64,Yg=="}})
 	event.ProfileID, event.ContextNamespace, event.Platform = "tg", "tg", PlatformTelegram
 	return []MessageEvent{event}, 1, nil
 }
@@ -79,7 +80,11 @@ func qqGroupEvent(userID string) MessageEvent {
 func TestOwnerCrossSessionSearchCoversOwnedOtherBots(t *testing.T) {
 	r, store := crossBotHistoryRuntime(t, true)
 	owner := qqGroupEvent("owner")
-	output, err := newDianaChatHistoryTool(r, owner).Run(context.Background(), map[string]any{"scope": "all", "sender_name": "雨天"})
+	history := newDianaChatHistoryTool(r, owner)
+	output, err := history.Run(context.Background(), map[string]any{"scope": "all", "sender_name": "雨天"})
+	if len(history.ToolResultParts(output)) != 0 {
+		t.Fatal("检索无需带回图片")
+	}
 	if err != nil {
 		t.Fatalf("主人要能按昵称找到 Telegram 群里的人：%v", err)
 	}
@@ -111,8 +116,12 @@ func TestCrossSessionSearchSkipsBotsOwnedBySomeoneElse(t *testing.T) {
 
 	r, store = crossBotHistoryRuntime(t, true)
 	member := qqGroupEvent("50002")
-	if _, err := newDianaChatHistoryTool(r, member).Run(context.Background(), map[string]any{"scope": "all", "query": "爬山"}); err != nil {
+	history := newDianaChatHistoryTool(r, member)
+	if _, err := history.Run(context.Background(), map[string]any{"scope": "all", "query": "爬山"}); err != nil {
 		t.Fatal(err)
+	}
+	if len(history.ToolResultParts("")) != 0 {
+		t.Fatal("非主人不能读取其他机器人的图片")
 	}
 	if len(store.query.ExtraSessionPrefixes) != 0 {
 		t.Fatalf("非主人不搜私聊，也不搜其他机器人：%+v", store.query.ExtraSessionPrefixes)

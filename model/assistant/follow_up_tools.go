@@ -59,6 +59,11 @@ func restrictFollowUpRegistry(registry *agent.ToolRegistry) {
 		allowed[name] = true
 	}
 	registry.Retain(allowed)
+	if tool, ok := registry.Get(dianaChatHistoryToolName); ok {
+		if history, ok := tool.(*dianaChatHistoryTool); ok {
+			history.textOnly = true
+		}
+	}
 	if operations := githubWriteOperations(); len(operations) > 0 {
 		registry.DisableOperations("跟评只能读，不能写仓库", agent.DisabledOperation{Tool: dianaGitHubToolName, Field: "operation", Values: operations})
 	}

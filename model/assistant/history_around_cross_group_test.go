@@ -196,7 +196,7 @@ func TestHistoryMediaFindsMessageOutsideSessionWithAroundVisibility(t *testing.T
 	r.remember(private)
 
 	find := func(event MessageEvent, messageID string) (MessageEvent, bool, bool) {
-		return newDianaHistoryImagesTool(r, event).findSourceEvent(context.Background(), messageID)
+		return newDianaChatHistoryTool(r, event).findSourceEvent(context.Background(), messageID)
 	}
 	owner := MessageEvent{Kind: EventKindPrivate, UserID: "owner", Time: 200}
 	source, found, persist := find(owner, "file-msg")

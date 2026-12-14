@@ -2292,7 +2292,7 @@ func TestRuntimeCarriesRecentImageIntoFollowup(t *testing.T) {
 func TestRuntimeCarriesCrossMessageImagesIntoFollowup(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &sequenceLLMProvider{replies: []string{
-		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"history_media","input":{"message_ids":["img-1","img-2","img-3"]}}}]`,
+		`tool_calls:[{"id":"exec-1","name":"tools_execute","arguments":{"name":"chat_history","input":{"ids":["img-1","img-2","img-3"]}}}]`,
 		`三张图片都已读取。`,
 	}}
 	runtime := NewRuntime(BotConfig{AgentEnabled: true, ReplySafetyMasterEnabled: boolPointer(false)}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {

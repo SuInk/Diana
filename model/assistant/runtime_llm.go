@@ -874,8 +874,8 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 	if agentEnabled && tools.Owner && hasTool(dianaIdentityLinksToolName) {
 		speakerRules.WriteString("\n" + cfg.prompt(promptToolIdentityLinksSpec))
 	}
-	if agentEnabled && hasAnyTool(dianaChatHistoryToolName, dianaHistoryImagesToolName) {
-		dst := placeInto(&toolRulesBuf, dianaChatHistoryToolName, dianaHistoryImagesToolName)
+	if agentEnabled && hasTool(dianaChatHistoryToolName) {
+		dst := placeInto(&toolRulesBuf, dianaChatHistoryToolName)
 		appendPromptSection(dst, cfg.prompt(promptInternalIdentifiersSpec))
 	}
 	if agentEnabled && tools.Owner && hasAnyTool("tasks", "reminder", dianaSubscriptionToolName) {
@@ -1181,7 +1181,7 @@ func agentImageHistoryPromptTextWithDescriptions(event MessageEvent, currentTime
 		line += ": " + text
 	}
 	// 只列有的媒体种类和数量。以前这一行把五种计数（多数是 0）、「当前未附加
-	// 原件」和一整句怎么调用 history_media 都写一遍，每条带图的历史要多付
+	// 原件」和一整句怎么调用 chat_history 都写一遍，每条带图的历史要多付
 	// 近百个 token——群里表情包一条接一条，这笔开销比正文还大。「摘要不等于看过
 	// 原件」和「怎么取原件」在 promptToolHistoryImages 里只说一次就够了。
 	line += "\n<media message_id=\"" + messageID + "\" summary=\"" + historicalMediaSummary(imageCount, videoCount, videoFrameCount, audioCount, fileCount) + "\"/>"

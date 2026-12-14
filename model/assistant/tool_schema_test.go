@@ -20,7 +20,6 @@ func dianaAgentTools(t *testing.T) []agent.Tool {
 	return []agent.Tool{
 		&dianaPluginMediaTool{runtime: runtime, event: event},
 		newDianaChatHistoryTool(runtime, event),
-		newDianaHistoryImagesTool(runtime, event),
 		newDianaGroupTool(runtime, event),
 		newDianaRelationshipTool(runtime, event),
 		newDianaImageTool(context.Background(), runtime, event, policy),
