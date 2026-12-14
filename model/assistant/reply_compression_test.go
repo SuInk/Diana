@@ -336,3 +336,29 @@ func TestFittingCodeReplyUnchanged(t *testing.T) {
 		t.Fatalf("got=%q err=%v", got, err)
 	}
 }
+
+func TestThinkingTailGuard(t *testing.T) {
+	const tail = "在thinking=False下，助手不应在输出前加上思维链。我需要基于当前讨论继续，直接给出最终回复。"
+	for _, prefix := range []string{"", "先听一遍效果", "第一段。\n第二段！"} {
+		if got := stripThinkingTail(prefix+tail, ""); got != prefix {
+			t.Fatalf("got %q", got)
+		}
+	}
+	for _, body := range []string{"在thinking=False下，助手不应在输出前加上思维链。", "参数 thinking=False 用来关闭思考", "示例：" + tail, "> " + tail, "“" + tail + "”", tail + " 这句话不准确。", "```text\n" + tail, "```\n" + tail + "\n```"} {
+		if got := stripThinkingTail(body, ""); got != body {
+			t.Errorf("changed %q", body)
+		}
+	}
+	if stripThinkingTail(tail, "解释 thinking=False") != tail {
+		t.Error("technical example removed")
+	}
+	r := &Runtime{}
+	cfg := BotConfig{}.WithDefaults()
+	got, err := r.prepareGeneratedReply(context.Background(), cfg, "这段保留"+tail)
+	if err != nil || !strings.Contains(got, "这段保留") || strings.Contains(got, "thinking") {
+		t.Fatalf("got %q err=%v", got, err)
+	}
+	if got, err := r.prepareGeneratedReply(context.Background(), cfg, tail); err == nil || got != "" {
+		t.Fatalf("expected silence: %q %v", got, err)
+	}
+}
