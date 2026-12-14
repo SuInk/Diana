@@ -97,6 +97,9 @@ func TestHandlePokeNoticeGoesThroughMainChat(t *testing.T) {
 				t.Fatalf("user %s main chat prompt missing %q:\n%s", tc.userID, want, text)
 			}
 		}
+		if strings.Count(text, chatLunaPokeChoices) != 1 || strings.Contains(text, "可以得意一下") || strings.Contains(text, "按你俩平时") {
+			t.Fatal("戳一戳应只带一份原文，不附加接话脚本")
+		}
 		if got := strings.Contains(text, currentSpeakerIdentityMarker+promptSpeakerOwner); got != tc.owner {
 			t.Fatalf("user %s owner marker = %v, want %v:\n%s", tc.userID, got, tc.owner, text)
 		}
@@ -170,7 +173,7 @@ func TestPokeTurnDoesNotCarryEarlierQuestion(t *testing.T) {
 	channel := &recordingChannel{}
 	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, index int, _ string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 		if index == 0 {
-			return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
+			return &llm.GenerateResponse{Text: "戳回去，顺带说一句上个话题", ToolCalls: []llm.ToolCall{{
 				ID: "back", Name: "social", Arguments: map[string]any{"action": "poke"},
 			}}}, nil
 		}
@@ -204,8 +207,8 @@ func TestPokeTurnDoesNotCarryEarlierQuestion(t *testing.T) {
 	if _, err := rt.replyAndRecord(context.Background(), event, pokeCurrentMessageText, "replied_poke"); err != nil {
 		t.Fatal(err)
 	}
-	if len(provider.calls) != 2 {
-		t.Fatalf("model calls = %d, want poke then silent", len(provider.calls))
+	if len(provider.calls) != 1 || len(channel.sentSnapshot()) != 0 {
+		t.Fatalf("回戳不应附带进度消息或再次调用模型，调用 %d 次，发出 %v", len(provider.calls), channel.sentSnapshot())
 	}
 	req := provider.calls[0].req
 	if requestMessagesContain(req.Messages, "<burst_carry>") || !requestMessagesContain(req.Messages, queuedPokeTurnStatus) || requestMessagesContain(req.Messages, "戳你的人上次发言") || requestMessagesContain(req.Messages, "当轮没有发出回复") {
@@ -217,7 +220,7 @@ func TestPokeTurnDoesNotCarryEarlierQuestion(t *testing.T) {
 			description = tool.Description
 		}
 	}
-	if !strings.Contains(description, "不要在回复里说戳了谁") {
+	if !strings.Contains(description, "user_id 默认为当前发送者") || strings.Contains(description, "顺手用") {
 		t.Fatalf("missing poke rules in social: %s", description)
 	}
 	calls := recordedCallsByAction(channel.callsSnapshot(), "group_poke")
@@ -241,6 +244,42 @@ func TestPokeDoesNotClaimPhotosOrPolluteLaterRecall(t *testing.T) {
 	}
 	if got := earlierRecallQuery(next, next.RawMessage, history); strings.Contains(got, "戳一戳") || !strings.Contains(got, next.RawMessage) {
 		t.Fatalf("unexpected recall query: %q", got)
+	}
+}
+
+// 同样是顺手戳一下，只有被戳时的回戳才算完成回复。
+func TestPrivatePokeBackEndsTurnButOrdinaryPokeDoesNot(t *testing.T) {
+	for _, tc := range []struct {
+		name, subtype, text     string
+		wantCalls, wantMessages int
+	}{
+		{"回戳", pokeHistorySubType, pokeCurrentMessageText, 1, 0},
+		{"普通聊天主动戳人", "normal", "我回来啦", 2, 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			channel := &recordingChannel{}
+			provider := &chatGatewayScriptProvider{handler: func(_ context.Context, index int, _ string, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
+				if index == 0 {
+					return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
+						ID: "poke", Name: "social", Arguments: map[string]any{"action": "poke"},
+					}}}, nil
+				}
+				return &llm.GenerateResponse{Text: "欢迎回来"}, nil
+			}}
+			rt := NewRuntime(BotConfig{BotAccount: "10000", Platform: PlatformOneBotV11}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+				return provider, nil
+			})
+			event := textEvent("123", "555", tc.text, time.Now().Unix())
+			event.Kind, event.GroupID, event.SubType = EventKindPrivate, "", tc.subtype
+			event.Platform, event.SelfID = PlatformOneBotV11, "10000"
+			if _, err := rt.replyAndRecord(context.Background(), event, tc.text, "replied"); err != nil {
+				t.Fatal(err)
+			}
+			calls := recordedCallsByAction(channel.callsSnapshot(), "friend_poke")
+			if len(calls) != 1 || len(provider.calls) != tc.wantCalls || len(channel.sentSnapshot()) != tc.wantMessages {
+				t.Fatalf("戳人 %d 次，调用模型 %d 次，文字 %v", len(calls), len(provider.calls), channel.sentSnapshot())
+			}
+		})
 	}
 }
 

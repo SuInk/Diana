@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/applog"
 )
 
@@ -171,22 +172,31 @@ type dianaPokeTool struct {
 	event   MessageEvent
 }
 
-func newDianaPokeTool(runtime *Runtime, event MessageEvent) *dianaPokeTool {
-	return &dianaPokeTool{runtime: runtime, event: event}
+func newDianaPokeTool(runtime *Runtime, event MessageEvent) agent.Tool {
+	tool := &dianaPokeTool{runtime: runtime, event: event}
+	if isPokeHistoryEvent(event) {
+		return &pokeBackTool{tool}
+	}
+	return tool
 }
+
+// 只在被戳这轮，成功戳回就已经回应完了。普通聊天中顺手戳人仍可继续回答。
+type pokeBackTool struct{ *dianaPokeTool }
+
+func (*pokeBackTool) Description() string {
+	return "戳一戳。user_id 默认为当前发送者。成功后本轮结束，失败不重试。"
+}
+
+func (*pokeBackTool) TerminalResult(string) (string, bool) { return "", true }
 
 func (t *dianaPokeTool) Name() string { return dianaPokeToolName }
 
 func (t *dianaPokeTool) CatalogDescription() string {
-	return "戳一戳（QQ 拍一拍）：日常互动顺手用；严肃/吵架/心情差/不熟/刚戳过勿用，正文不提戳了谁"
+	return "戳一戳，user_id 默认为当前发送者。"
 }
 
 func (t *dianaPokeTool) Description() string {
-	// 关键词由 TestPokeToolDescriptionUsesItNaturally 守护：鼓励自然地用，同时
-	// 列出不该用的场合，且不在正文里描述「我戳了你」。
-	return "戳一戳（QQ 拍一拍），像人一样顺手用：想戳回去、叫人没回、调侃后、对方需要安慰、说晚安或回来了时都可以。" +
-		"不要用的时候：严肃话题或吵架、对方心情差、还不熟、说过别戳、刚戳过或群里正热闹。" +
-		"正文照常写，不要在回复里说戳了谁。超频会被拒，拒了别重试。"
+	return chatLunaPokeAction + "\nid 对应 user_id，默认当前发送者。超频会被拒，拒了别重试。"
 }
 
 func (t *dianaPokeTool) InputSchema() map[string]any {
