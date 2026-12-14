@@ -148,11 +148,13 @@ func (r *ToolRegistry) PresentedNames() []string {
 	for _, name := range names {
 		registered[name] = true
 	}
+	shell, _ := r.getRegistered("bash")
+	_, workspaceShell := shell.(interface{ WorkspaceShell() })
 	out := make([]string, 0, len(names))
 	emitted := map[string]bool{}
 	for _, name := range names {
 		// 只有真正的工作区容器能代替文件管理操作。宿主评测工具也叫 bash，但只能运行白名单命令。
-		if registered["bash"] && registered["sh_reset"] && workspaceShellOperation(name) {
+		if workspaceShell && workspaceShellOperation(name) {
 			continue
 		}
 		family, isMember := memberOf[name]

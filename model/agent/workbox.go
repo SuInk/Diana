@@ -719,6 +719,9 @@ func (b *WorkBox) Reset(ctx context.Context) error {
 		return boxErrorf("工作区清空失败：%s", strings.TrimSpace(res.stderr))
 	}
 	delete(host.scopesReady, b.scope)
+	if dir := (&boxFileStore{box: b}).keepStateDir(); dir != "" {
+		return os.RemoveAll(filepath.Join(dir, keepIndexDirName))
+	}
 	return nil
 }
 
@@ -758,7 +761,8 @@ type BoxExecResult struct {
 	Duration   time.Duration
 	OutputPath string
 	// DiskFull 不为空时，这条命令因为范围目录超过磁盘上限没有运行（Refused）或被停掉。
-	DiskFull *BoxDiskUsage
+	DiskFull    *BoxDiskUsage
+	keepPresent bool
 }
 
 // BoxDiskUsage 是范围目录的占用和上限，字节。
@@ -833,8 +837,9 @@ ulimit -p "$9" 2>/dev/null || ulimit -u "$9" 2>/dev/null
 exec timeout --kill-after=5 "$2" bash -c "$3" > "$4" 2>&1`
 
 // boxExecCleanupScript 删掉 pid 文件（后台检查随之退出），并把磁盘超限标记里的 KiB 数
-// 打出来（没有就什么都不打）。
-const boxExecCleanupScript = `cat "/tmp/.diskfull-$1" 2>/dev/null; rm -f "/tmp/.run-$1" "/tmp/.diskfull-$1"`
+// 打出来。顺带检查长期区，普通工作区不用为索引多跑一次 docker exec。
+const boxExecCleanupScript = `if [ -d keep ]; then printf K; fi
+cat "/tmp/.diskfull-$1" 2>/dev/null; rm -f "/tmp/.run-$1" "/tmp/.diskfull-$1"`
 
 // Exec 以范围 uid、在范围目录里用 bash 跑 command。
 func (b *WorkBox) Exec(ctx context.Context, command string, timeout time.Duration) (BoxExecResult, error) {
@@ -875,7 +880,9 @@ func (b *WorkBox) Exec(ctx context.Context, command string, timeout time.Duratio
 		// 124 是 timeout 到点；137 是被 SIGKILL：到点后 TERM 不理、5 秒后被补杀的也是 137，
 		// 所以耗时到了超时时间的 137 算超时，没到的（比如内存超限被 OOM 杀）不算。
 		result := BoxExecResult{ExitCode: res.code, Duration: duration, OutputPath: outputPath}
-		if usedKiB, err := strconv.ParseInt(strings.TrimSpace(string(cleanup.stdout)), 10, 64); err == nil {
+		usage, hasKeep := strings.CutPrefix(strings.TrimSpace(string(cleanup.stdout)), "K")
+		result.keepPresent = hasKeep
+		if usedKiB, err := strconv.ParseInt(usage, 10, 64); err == nil {
 			result.DiskFull = &BoxDiskUsage{UsedBytes: usedKiB << 10, LimitBytes: limit, Refused: res.code == boxDiskRefusedExit}
 			return result, nil
 		}
@@ -1001,7 +1008,7 @@ func (u BoxDiskUsage) Message() string {
 	if u.Refused {
 		action = "这次没有执行"
 	}
-	return fmt.Sprintf("本会话的工作区%s，上限 %s，%s。可以用 sh_reset（或主人发“/box reset”“/new”）清空工作区，或者先删掉不要的文件（比如 rm -rf 用不上的仓库、.home/.cache）再试。", used, FormatBoxBytes(u.LimitBytes), action)
+	return fmt.Sprintf("本会话的工作区%s，上限 %s，%s。请主人先备份需要的文件，再决定是否用 sh_reset 或 /box reset 清空工作区（含长期区和回收站）。", used, FormatBoxBytes(u.LimitBytes), action)
 }
 
 // FormatBoxBytes 把字节数写成人读的 MB / GB。

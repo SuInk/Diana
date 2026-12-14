@@ -127,11 +127,12 @@ func (r *Runtime) newAgentRegistry(ctx context.Context, cfg BotConfig, event Mes
 	// 所有人都要能用：它的用途就是核实「我是主人」这类声称，只给主人用等于没用。
 	// 它只读运行时判定、不改任何状态，对非主人开放没有额外风险。
 	registry.Register(&dianaIdentityCheckTool{runtime: r, event: event})
-	// 工作区容器的 run_command / box_reset 对所有人同一份（照雨夹雪）；名单由
-	// allowedAgentToolNamesForEvent 按同一个条件放行。
+	// 群内共用工作区。管理员的工具策略也会带 Owner，清空权限单独核对实际身份。
 	if r.boxExposed(event, relationship.Owner) {
 		registry.Register(&boxCommandTool{runtime: r, event: event, owner: relationship.Owner})
-		registry.Register(&boxResetTool{runtime: r, event: event, owner: relationship.Owner})
+		if relationship.Owner && r.effectiveConfigForEvent(event).IsOwnerEvent(event) {
+			registry.Register(&boxResetTool{runtime: r, event: event})
+		}
 	}
 	for _, tool := range extraTools {
 		registry.Register(tool)
@@ -498,7 +499,6 @@ func (r *Runtime) allowedAgentToolNamesForEvent(event MessageEvent, relationship
 	}
 	if allowed != nil && r.boxExposed(event, relationship.Owner) {
 		allowed[boxCommandToolName] = true
-		allowed[boxResetToolName] = true
 	}
 	// 群通话里说话的是群成员（混音里分不出是谁），挂断要照样能用，否则机器人说了
 	// 再见电话还通着。挂断只结束这通电话，不碰别的东西。

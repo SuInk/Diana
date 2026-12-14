@@ -37,10 +37,10 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
 		Commands: []PluginCommandSpec{
-			{Name: "new", Kind: PluginCommandSlash, Usage: "/new", Description: "中断在途任务并开启新会话（清空上下文与工作区容器）"},
+			{Name: "new", Kind: PluginCommandSlash, Usage: "/new", Description: "中断在途任务并清空上下文（主人使用时同时清空工作区）"},
 			{Name: "stop", Kind: PluginCommandSlash, Usage: "/stop", Description: "中断本会话正在进行的回复与后台任务（保留上下文）"},
 			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要"},
-			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅重置本会话工作区容器（保留上下文）"},
+			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅主人可清空本会话工作区（保留上下文）"},
 			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务"},
 			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [序号|配置名/模型|模型]", Description: "不带参数查看当前模型和带编号的配置列表；带参数就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
 				// 换模型前要实测目标模型，图片模型的探测最长 90 秒（modelSwitchImageProbeTimeout）。
@@ -64,7 +64,8 @@ func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatComm
 		if args != "" {
 			return "用法：/new"
 		}
-		code, err := r.resetSession(event, true)
+		owner := r.effectiveConfigForEvent(event).IsOwnerEvent(event)
+		code, err := r.resetSession(event, owner)
 		if err != nil {
 			log.Printf("diana /new session reset failed (code=%s): %v", code, err)
 			switch code {
@@ -75,6 +76,9 @@ func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatComm
 			default:
 				return "开启新会话失败，请稍后重试。"
 			}
+		}
+		if !owner {
+			return "已开启新会话，当前上下文已清空，工作区文件保留。"
 		}
 		return "已开启新会话，当前上下文已清空。"
 	case "stop":
@@ -90,6 +94,9 @@ func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatComm
 	case "box":
 		if !strings.EqualFold(args, "reset") {
 			return "用法：/box reset"
+		}
+		if !r.effectiveConfigForEvent(event).IsOwnerEvent(event) {
+			return "只有机器人主人可以清空本会话的工作区。"
 		}
 		if err := r.resetSessionBox(event); err != nil {
 			log.Printf("diana /box reset failed: %v", err)

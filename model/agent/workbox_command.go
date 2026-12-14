@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -13,11 +14,15 @@ import (
 	"unicode/utf8"
 )
 
+//go:embed workbox_shell.sh
+var boxShellPrelude string
+
 // BoxCommandDescription 是 run_command 在 work box 里的说明，对所有人同一份。工具目录里
 // 只放得下开头一百来字，所以「当前目录就是工作区、存的文件就在这里」写在最前面：模型
 // 常在同一段脚本里先存附件再跑命令，还没看到保存结果就要写路径。
 const BoxCommandDescription = `会话专属 Linux 容器 bash，只通公网，无凭据、root 或 apt。cwd 持久且限容量，和 download、write 共用工作区。处理聊天附件先用 download(message_id=原消息ID)，等返回 path 后再用 bash 转码、裁剪或压缩，路径加引号。系统只读，依赖装在 .home，系统工具用 pixi global install，临时 Python 包用 uv run --no-project --with 包名 python，项目用 uv add/uv run，CLI 用 uvx。
 公开仓库跨文件分析或修改优先 git clone --depth 1 到新目录再 rg。勿覆盖已有改动、传凭据、克隆私库或运行未审脚本。可用 curl、python3、node、chromium、ffmpeg、imagemagick。多文件批处理、数据计算后绘图、转码和复杂合成优先在这里完成并检查结果。长文本存 .md。成品按相对路径用 send(files) 直接发（若可用），无需再渲染。
+群内工作区共享。删除指定文件直接执行 rm -- "路径"。当前 shell 的 rm 已自动移入 .trash 并输出恢复路径，勿自行搬入回收站或用脚本永久删除。主人要长期保存附件用 download(keep=true)，已有文件用 mkdir -p "$DIANA_KEEP" 后 cp -n 到该目录。
 不用来搜网页、计时、提醒或后台驻留；job 轮询外部状态可用 sleep 等待。`
 
 // BoxCommandSchema 是 run_command 的参数，照 Pi bash：command + timeout（秒）。
@@ -32,10 +37,20 @@ func BoxCommandSchema() map[string]any {
 // 写明一共多少行、给了哪几行、怎么续读。完整输出一直留在范围目录的 .output/ 里，
 // 宿主机只读回尾部窗口，命令刷出多少都不落宿主机磁盘。
 func RunBoxCommand(ctx context.Context, b *WorkBox, command string, timeout time.Duration) (string, error) {
+	return RunBoxCommandForBot(ctx, b, command, timeout, "")
+}
+
+// RunBoxCommandForBot 只给交互式命令加回收站保护，不影响后台探测和容器维护。
+func RunBoxCommandForBot(ctx context.Context, b *WorkBox, command string, timeout time.Duration, botID string) (string, error) {
 	if command == "" {
 		return "", errors.New("command is required")
 	}
-	res, err := b.Exec(ctx, scopeLegacyWorkPaths(command, b.Root()), timeout)
+	prelude := boxShellPrelude
+	if area := KeepAreaPath(botID); area != "" {
+		// KeepAreaPath 只含安全的目录字符，不把原始 ID 拼进脚本。
+		prelude += "export DIANA_KEEP=\"$DIANA_ROOT/" + area + "\"\n"
+	}
+	res, err := b.Exec(ctx, prelude+scopeLegacyWorkPaths(command, b.Root()), timeout)
 	if err != nil {
 		return "", err
 	}
@@ -51,6 +66,12 @@ func RunBoxCommand(ctx context.Context, b *WorkBox, command string, timeout time
 		"duration_ms": res.Duration.Milliseconds(),
 		"truncated":   false,
 		"output":      "",
+	}
+	if res.keepPresent && botID != "" {
+		if err := (&boxFileStore{box: b}).syncKeepIndex(ctx, botID); err != nil {
+			// 命令已执行，不让模型因为索引更新失败重跑有副作用的命令。
+			result["keep_warning"] = "长期区索引未同步，请按磁盘实际路径查找文件。"
+		}
 	}
 	skeleton, err := json.MarshalIndent(result, "", "  ")
 	if err != nil {

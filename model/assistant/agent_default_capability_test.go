@@ -48,7 +48,7 @@ func forceBox(t *testing.T, available bool) {
 	t.Cleanup(func() { boxAvailable = previous })
 }
 
-// run_command / box_reset 按三档开关挂：默认仅主人；Docker 不可用或安全模式时哪一档都不挂。
+// Bash 按三档开关开放；清空整个会话工作区只允许主人。
 func TestBoxToolsFollowAccessLevelAndDocker(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
 	member := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "30001", ProfileID: "bot-a"}
@@ -56,9 +56,13 @@ func TestBoxToolsFollowAccessLevelAndDocker(t *testing.T) {
 	registryHas := func(cfg BotConfig, policy RelationshipPolicy) bool {
 		t.Helper()
 		cfg.OwnerID = "owner"
+		event := member
+		if policy.Owner {
+			event.UserID = cfg.OwnerID
+		}
 		runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 		defer runtime.closeAgentRegistryCache()
-		registry, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), member, policy)
+		registry, err := runtime.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, policy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -72,7 +76,7 @@ func TestBoxToolsFollowAccessLevelAndDocker(t *testing.T) {
 			}
 		}
 		_, reset := registry.Get(boxResetToolName)
-		if command != reset {
+		if reset != (command && policy.Owner) {
 			t.Fatalf("run_command=%v box_reset=%v", command, reset)
 		}
 		return command
@@ -88,7 +92,7 @@ func TestBoxToolsFollowAccessLevelAndDocker(t *testing.T) {
 	}
 	on := standardModeBotConfig()
 	on.AgentBoxAccess = BoxAccessAll
-	if !registryHas(on, memberPolicy) || !registryHas(on, owner) {
+	if !registryHas(on, memberPolicy) || !registryHas(on, owner) || !registryHas(on, RelationshipPolicy{Admin: true}) {
 		t.Fatal("所有人：成员和主人都应有 run_command")
 	}
 	off := standardModeBotConfig()
@@ -289,5 +293,30 @@ func TestBoxAllPromotesCommandAndFileDeliveryToCoreTools(t *testing.T) {
 	}
 	if !slicesContains(replyFeaturedTools, boxCommandToolName) {
 		t.Fatalf("replyFeaturedTools 缺少 %s", boxCommandToolName)
+	}
+}
+
+func TestBoxResetRejectsNonOwnerAtExecution(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
+	forceBox(t, true)
+	cfg := standardModeBotConfig()
+	cfg.OwnerID, cfg.AdminIDs, cfg.AgentBoxAccess = "10001", []string{"10002"}, BoxAccessAll
+	r := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	defer r.closeAgentRegistryCache()
+	for _, id := range []string{"10002", "10003"} {
+		event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: id}
+		tool := &boxResetTool{runtime: r, event: event}
+		if _, err := tool.Run(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "只有机器人主人") {
+			t.Fatalf("越权调用未拦截: %v", err)
+		}
+		req := ChatCommandRequest{runtime: r, Event: event, Manager: true, Command: PluginCommandSpec{Name: "box"}, Args: "reset"}
+		if got := (&SessionCommandsPlugin{}).RunChatCommand(context.Background(), req); !strings.Contains(got, "只有机器人主人") {
+			t.Fatalf("/box reset 越权: %s", got)
+		}
+	}
+	forceBox(t, false)
+	req := ChatCommandRequest{runtime: r, Event: MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "10002"}, Manager: true, Command: PluginCommandSpec{Name: "new"}}
+	if got := (&SessionCommandsPlugin{}).RunChatCommand(context.Background(), req); !strings.Contains(got, "工作区文件保留") {
+		t.Fatalf("管理员 /new: %s", got)
 	}
 }

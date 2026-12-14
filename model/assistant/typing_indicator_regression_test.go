@@ -224,3 +224,42 @@ func TestTypingIndicatorDefaultCooldownIndependentOfRetryDelay(t *testing.T) {
 		t.Fatal("QQ renewal interval changed")
 	}
 }
+
+func TestTelegramTypingRetriesTransientFailureAndHonorsRateLimit(t *testing.T) {
+	c := &scriptedTypingChannel{started: make(chan context.Context, 4), result: make(chan error, 4)}
+	indicator := &typingIndicator{telegram: true, channel: c, interval: telegramTypingRenewInterval, kick: make(chan struct{}, 1), done: make(chan struct{})}
+	go indicator.run(context.Background())
+	defer func() { indicator.stop(); c.result <- nil }()
+	next := func() {
+		t.Helper()
+		select {
+		case <-c.started:
+		case <-time.After(2 * time.Second):
+			t.Fatal("没有及时重试输入状态")
+		}
+	}
+	next()
+	c.result <- context.DeadlineExceeded
+	next()
+	c.result <- &telegramAPIError{Code: 429, RetryAfterSeconds: 8}
+	deadline := time.Now().Add(time.Second)
+	for {
+		indicator.mu.Lock()
+		left := time.Until(indicator.cooldown)
+		indicator.mu.Unlock()
+		if left > 6*time.Second {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("忽略了 Telegram 的 retry_after")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	indicator.pause()
+	indicator.resume()
+	select {
+	case <-c.started:
+		t.Fatal("恢复输入状态不应跳过限流")
+	case <-time.After(50 * time.Millisecond):
+	}
+}
