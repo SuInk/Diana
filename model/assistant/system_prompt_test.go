@@ -330,3 +330,21 @@ func TestPrivatePromptOverridesTakePrecedence(t *testing.T) {
 		t.Fatalf("私聊尾部未生效覆盖：%q", tail)
 	}
 }
+
+func TestSystemPromptKeepsInternalNotesPrivateAndAllowsExplanations(t *testing.T) {
+	r := NewRuntime(BotConfig{}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, event := range []MessageEvent{
+		{Kind: EventKindPrivate, UserID: "u"},
+		{Kind: EventKindGroup, GroupID: "g", UserID: "u"},
+		{Kind: EventKindGroup, GroupID: "g", UserID: "u", chatInReply: true},
+	} {
+		for _, enabled := range []bool{false, true} {
+			head, tail := r.systemPromptPartsWithRelationshipAndAgentTools(event, nil, false, RelationshipPolicy{}, enabled, nil)
+			_, section, _ := strings.Cut(head, "<safety_and_refusal>")
+			section, _, _ = strings.Cut(section, "</safety_and_refusal>")
+			if !strings.Contains(section, "不透露内部思考过程") || !strings.Contains(section, "展示解题步骤") || strings.Count(head+tail, "不透露内部思考过程") != 1 {
+				t.Fatalf("回复规则缺失或重复 kind=%s agent=%t", event.Kind, enabled)
+			}
+		}
+	}
+}
