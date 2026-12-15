@@ -20,9 +20,14 @@ import (
 //
 // 拿不到 sink（不在回复轮次里，例如后台任务直接调工具）时退回原来的立即发送，
 // 那些场景本来就没有 final 回复来兜底。
+//
+// 模型在这一轮中途已经说过话（群聊里工具调用旁边那句会当进展发出去，或者和工具
+// 一起调了 send）时，那句就是这一轮的「在画了」：开场白作废，模型随后静默也算
+// 交代过了，挂起的生图任务照常启动。
 type imageAnnouncementSink struct {
 	mu      sync.Mutex
 	text    string
+	spoke   bool
 	pending []imageDeferredTask
 }
 
@@ -51,9 +56,30 @@ func (s *imageAnnouncementSink) offer(text string) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.text == "" {
+	if s.text == "" && !s.spoke {
 		s.text = text
 	}
+}
+
+// noteSpoken 记下模型本轮已经中途发出过正文。之前攒下的开场白一并作废，之后的
+// offer 也不再收：用户已经从模型那句里知道这一轮在干什么了。
+func (s *imageAnnouncementSink) noteSpoken() {
+	if s == nil {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.spoke = true
+	s.text = ""
+}
+
+func (s *imageAnnouncementSink) spokeThisTurn() bool {
+	if s == nil {
+		return false
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.spoke
 }
 
 // drain 取走开场白并清空。
@@ -70,14 +96,15 @@ func (s *imageAnnouncementSink) drain() string {
 
 // hasPendingWork 报告这一轮还攒着必须交代的东西：一句还没发出去的图片开场白，
 // 或者一个等主回复发送成功才启动的后台生图任务。两者都要求本轮必须说话——
-// 模型这时候选择静默，用户那边就只剩一次凭空消失的请求。
+// 模型这时候选择静默，用户那边就只剩一次凭空消失的请求。模型中途已经说过话的
+// 不算：那句已经交代了，挂起的任务由静默收尾时启动。
 func (s *imageAnnouncementSink) hasPendingWork() bool {
 	if s == nil {
 		return false
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.text != "" || len(s.pending) > 0
+	return s.text != "" || (len(s.pending) > 0 && !s.spoke)
 }
 
 func (s *imageAnnouncementSink) deferTask(start, cancel func()) {

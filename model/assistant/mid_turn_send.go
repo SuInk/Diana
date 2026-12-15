@@ -27,6 +27,7 @@ func reportMidTurnText(ctx context.Context, text string) {
 // 立刻把进展文字、贴表情回应或贴纸发到当前会话而不结束本轮；单独只调 send 仍直接收尾。
 func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event MessageEvent, owner bool, parser *chatGatewayReplyParser) func(context.Context, agent.MidTurnSendInput) (string, error) {
 	holder := finalizeReactionFromContext(ctx)
+	images := imageAnnouncementSinkFrom(ctx)
 	return func(callCtx context.Context, input agent.MidTurnSendInput) (string, error) {
 		if r == nil {
 			return "", fmt.Errorf("runtime 未初始化")
@@ -113,6 +114,7 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 					return sendErr
 				}
 				delivered = true
+				images.noteSpoken()
 				return nil
 			}); err != nil {
 				return err
