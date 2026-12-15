@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -366,5 +367,50 @@ func TestSilentFinishRefusedForPluginContextSendsNoPlaceholder(t *testing.T) {
 	}
 	if sent := channel.sentSnapshot(); len(sent) != 0 {
 		t.Fatalf("a silent turn refused only for plugin context still sent %#v", sent)
+	}
+}
+
+// TestImageAnnouncementDroppedAfterMidTurnText 复现 12-15 生产：群聊里模型把「那我再画
+// 一张」写在 image 调用旁边，这句当进展先发了出去；随后模型静默收尾，运行时却以
+// 「本轮已经受理了图片任务」否决静默，把写死的开场白又发一遍。中途说过话以后，
+// 开场白作废、静默放行，挂起的生图任务仍要启动。
+func TestImageAnnouncementDroppedAfterMidTurnText(t *testing.T) {
+	ch := &recordingChannel{}
+	cfg := DefaultBotConfig()
+	cfg.BotAccount = "42"
+	rt := NewRuntime(cfg, ch, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "900", UserID: "30004", MessageID: "g-redraw"}
+
+	ctx, images := withImageAnnouncementSink(context.Background())
+	ctx, _ = withFinalizeReaction(ctx, false)
+	midSend := rt.makeMidTurnSendFunc(ctx, cfg, event, true, nil)
+	if _, err := midSend(ctx, agent.MidTurnSendInput{Text: "那我再画一张更像的"}); err != nil {
+		t.Fatal(err)
+	}
+	if !images.spokeThisTurn() {
+		t.Fatal("a delivered mid-turn text must mark the turn as spoken")
+	}
+
+	// 工具在进展发出之后才受理任务。
+	images.offer("开始生成图片，完成后我会把结果发出来")
+	started := false
+	images.deferTask(func() { started = true }, func() { t.Fatal("task cancelled") })
+	if reason := modelSilenceRefusedReason(context.Background(), nil, images); reason != "" {
+		t.Fatalf("silence refused after the model already spoke: %q", reason)
+	}
+	if text := images.drain(); text != "" {
+		t.Fatalf("announcement survived a mid-turn text: %q", text)
+	}
+	images.startPending()
+	if !started {
+		t.Fatal("queued image task did not start")
+	}
+
+	// 先受理、后中途说话（send 与 image 同一步并发）同样作废开场白。
+	later := &imageAnnouncementSink{}
+	later.offer("开始生成图片，完成后我会把结果发出来")
+	later.noteSpoken()
+	if text := later.drain(); text != "" {
+		t.Fatalf("announcement survived a later mid-turn text: %q", text)
 	}
 }

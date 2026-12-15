@@ -4106,6 +4106,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			log.Printf("diana model silent finish refused: %s", refused)
 			reply, err = "", nil
 		} else {
+			// 静默被放行时还挂着生图任务，只可能是模型中途已经说过「在画了」：任务照常启动。
+			imageAnnouncements.startPending()
 			// 不说话、只回一张表情包、只贴一个 reaction 或只发工作区文件：静默收尾时填了 sticker/reaction/files。
 			// 挑不到、到了上限或者被叫停都不补文字，这一轮就是安静的。
 			stickerQuery, _ := finalizeSticker.take()
@@ -4149,6 +4151,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			} else {
 				imageAnnouncements.startPending()
 			}
+		} else if imageAnnouncements.spokeThisTurn() {
+			// 模型中途已经说过在画了，收尾失败也不影响任务。
+			imageAnnouncements.startPending()
 		}
 		return "", err
 	}
@@ -4190,6 +4195,8 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		} else if silenceRefusedForPlugin && nestedForwardPluginResponse(pluginResponses) == nil {
 			// 插件结果只是给模型的上下文，模型既选了静默又没写出正文，硬补
 			// 「没有生成有效回复」等于把一句系统提示发进群里，什么也没交代。
+			// 中途说过在画了的，挂起的生图任务照常启动。
+			imageAnnouncements.startPending()
 			return "", silentFinish
 		} else {
 			reply = "我这边没有生成有效回复。"
