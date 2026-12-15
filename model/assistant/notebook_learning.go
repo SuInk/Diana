@@ -103,7 +103,7 @@ func (r *Runtime) learnNotebookDefinitions(ctx context.Context, event MessageEve
 		confirmed[key] = true
 		_, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
 			ScopeKey: scope, Kind: NotebookKindTerm, Term: term, Meaning: meaning,
-			CreateOnly: true, GuardScopes: notebookScopeKeys(event),
+			CreateOnly: true, GuardScopes: notebookScopeKeys(event), GuardSharedTerms: true,
 			EditorUserID: SlangAutoEditorID, EditorName: slangAutoEditorName,
 			SourceSession: sessionKey(event), SourceMessageID: confirmation.MessageID,
 			Note: TruncateNotebookText("自动学习：群友明确解释；解释者="+confirmation.UserID+"；确认消息="+confirmation.MessageID+"；依据="+strings.Join(candidate.EvidenceMessageIDs, ","), NotebookNoteMaxRunes),

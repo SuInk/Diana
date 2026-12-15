@@ -212,20 +212,23 @@ type NotebookEntry struct {
 type NotebookUpsertRequest struct {
 	// CreateOnly checks titles and aliases (including deleted entries) atomically.
 	// GuardScopes extends that check to other readable scopes; it never changes the write scope.
-	CreateOnly      bool
-	GuardScopes     []string
-	ScopeKey        string
-	Kind            NotebookKind
-	Term            string
-	Aliases         []string
-	Meaning         string
-	Example         string
-	Note            string
-	EditorUserID    string
-	EditorName      string
-	SourceSession   string
-	SourceMessageID string
-	Now             time.Time
+	CreateOnly  bool
+	GuardScopes []string
+	// GuardSharedTerms 让 CreateOnly 也查其他机器人记下的词条（见 NotebookQuery.SharedTerms）：
+	// 别的机器人已经认得的词，这台不再重复学一遍。
+	GuardSharedTerms bool
+	ScopeKey         string
+	Kind             NotebookKind
+	Term             string
+	Aliases          []string
+	Meaning          string
+	Example          string
+	Note             string
+	EditorUserID     string
+	EditorName       string
+	SourceSession    string
+	SourceMessageID  string
+	Now              time.Time
 }
 
 // NotebookQuery 描述一次检索。ScopeKeys 按优先级从高到低排列（当前会话优先于
@@ -245,6 +248,11 @@ type NotebookQuery struct {
 	ByCreated bool
 	// Before 只在 ByCreated 时有意义：只取严格排在这个位置后面的条目。
 	Before *KeysetCursor
+	// SharedTerms 让查询再读所有机器人全局本里的词条（只限 kind=term）。黑话是全平台
+	// 共享的：QQ 那台学会的梗，Telegram 那台也该认得。只共享读，写入、改、删仍只动
+	// 自己那本；同一个词多处都有时 ScopeKeys 里的排前面，Lookup 和按命中次数的列表
+	// 只留排在最前的那条。群规、约定、人物这类条目不共享，它们只在原来那台成立。
+	SharedTerms bool
 }
 
 // NotebookStore 是笔记本的持久化契约。没有实现时笔记本整体静默失效：查不到、写不了，
@@ -504,10 +512,11 @@ func (r *Runtime) notebookContextMatched(ctx context.Context, event MessageEvent
 	}
 	lookupCtx, cancel := context.WithTimeout(ctx, notebookLookupTimeout)
 	entries, err := store.LookupNotebookEntries(lookupCtx, NotebookQuery{
-		ScopeKeys: notebookScopeKeys(event),
-		Text:      text,
-		Limit:     notebookContextLimit,
-		Now:       time.Now(),
+		ScopeKeys:   notebookScopeKeys(event),
+		Text:        text,
+		Limit:       notebookContextLimit,
+		Now:         time.Now(),
+		SharedTerms: true,
 	})
 	cancel()
 	if err != nil {
@@ -610,6 +619,22 @@ func formatNotebookLine(entry NotebookEntry) string {
 
 // SortNotebookEntriesByScope 给命中结果定序：作用域优先级 > 使用次数 > 更新时间。
 // 存储层已经排过一遍，这里保证纯内存实现（测试用）和 SQLite 表现一致。
+// DedupeNotebookEntriesByTerm 按归一化标题去重，保留排在前面的那条。共享词条时同一个
+// 词可能在自己和别的机器人那里各有一条，先按作用域排好再调它，留下的就是自己的。
+func DedupeNotebookEntriesByTerm(entries []NotebookEntry) []NotebookEntry {
+	seen := make(map[string]bool, len(entries))
+	kept := entries[:0]
+	for _, entry := range entries {
+		key := NormalizeNotebookTitle(entry.Term)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		kept = append(kept, entry)
+	}
+	return kept
+}
+
 func SortNotebookEntriesByScope(entries []NotebookEntry, scopeKeys []string) {
 	priority := make(map[string]int, len(scopeKeys))
 	for index, scope := range scopeKeys {

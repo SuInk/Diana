@@ -163,10 +163,11 @@ func (r *Runtime) slangTermKnown(ctx context.Context, store NotebookStore, event
 	scopes := notebookScopeKeys(event)
 	// 按词查只看生效的条目，但会顺带认别名。
 	entries, err := store.LookupNotebookEntries(lookupCtx, NotebookQuery{
-		ScopeKeys: scopes,
-		Terms:     []string{term},
-		Limit:     1,
-		Now:       time.Now(),
+		ScopeKeys:   scopes,
+		Terms:       []string{term},
+		Limit:       1,
+		Now:         time.Now(),
+		SharedTerms: true,
 	})
 	// 查失败按「已知」处理：宁可这次不攒，也不在笔记本状态不明时去查证写入。
 	if err != nil || len(entries) > 0 {

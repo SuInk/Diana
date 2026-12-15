@@ -366,9 +366,10 @@ func (t *historyRelatedLookup) recallNotebook(ctx context.Context, query, user s
 		return nil
 	}
 	entries, err := store.ListNotebookEntries(ctx, NotebookQuery{
-		ScopeKeys: scopes,
-		Limit:     recallNotebookLimit,
-		Now:       time.Now(),
+		ScopeKeys:   scopes,
+		Limit:       recallNotebookLimit,
+		Now:         time.Now(),
+		SharedTerms: true,
 	})
 	if err != nil || len(entries) == 0 {
 		return nil

@@ -138,6 +138,27 @@ func (t *dianaNotebookTool) get(ctx context.Context, store NotebookStore, input 
 			Entry:  &entry,
 		})
 	}
+	// 自己这本没有时再看别的机器人记下的词条：黑话全平台共享（见 NotebookQuery.SharedTerms）。
+	if !includeDeleted {
+		shared, err := store.LookupNotebookEntries(ctx, NotebookQuery{
+			ScopeKeys:   notebookScopeKeys(t.event),
+			Terms:       []string{term},
+			Limit:       1,
+			Now:         time.Now(),
+			SharedTerms: true,
+		})
+		if err != nil {
+			return "", err
+		}
+		if len(shared) > 0 {
+			return marshalDianaNotebookResult(dianaNotebookResult{
+				OK:     true,
+				Action: "retrieved",
+				Scope:  shared[0].ScopeKey,
+				Entry:  &shared[0],
+			})
+		}
+	}
 	return marshalDianaNotebookResult(dianaNotebookResult{
 		OK:      true,
 		Action:  "missing",
@@ -160,6 +181,7 @@ func (t *dianaNotebookTool) list(ctx context.Context, store NotebookStore, input
 		Now:            time.Now(),
 		ByCreated:      true,
 		Before:         before,
+		SharedTerms:    true,
 	}
 	matched, err := store.CountNotebookEntries(ctx, query)
 	if err != nil {

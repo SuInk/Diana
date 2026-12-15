@@ -146,9 +146,10 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 		scopes := notebookScopeKeys(event)
 		if len(scopes) > 0 {
 			nbItems, err := notebook.ListNotebookEntries(loadCtx, NotebookQuery{
-				ScopeKeys: scopes,
-				Limit:     24,
-				Now:       now,
+				ScopeKeys:   scopes,
+				Limit:       24,
+				Now:         now,
+				SharedTerms: true,
 			})
 			if err == nil {
 				for _, item := range nbItems {
