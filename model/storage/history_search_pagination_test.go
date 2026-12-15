@@ -149,3 +149,50 @@ func TestHistorySearchChronologicalRanksAllWordMatchesFirst(t *testing.T) {
 		}
 	}
 }
+
+// 同档（都只命中一个词）时先给命中稀有词的：生产 2026-12-16 找群友 11/6 发的
+// nhentai 链接，「链接」在截图摘要里命中几百条、比链接那条新，只按时间排时第一页
+// 全是截图，模型据此断定「没发过」。
+func TestHistorySearchChronologicalRanksRareWordWithinTier(t *testing.T) {
+	ctx := context.Background()
+	s, err := NewSQLiteStore(filepath.Join(t.TempDir(), "rarity.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	events := []assistant.MessageEvent{historySearchEvent(10, "one", "target", "rain", "https://nhentai.net/g/361907/")}
+	for i := 0; i < 8; i++ {
+		events = append(events, historySearchEvent(int64(20+i), "one", fmt.Sprint("link-", i), "rain", "截图里有一个下载链接"))
+	}
+	for _, event := range events {
+		if err := s.AppendMessageEvent(ctx, "bot:group:one", event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	ftsAvailable := s.historyFTS
+	s.stopWALMaintenance()
+	for _, useFTS := range []bool{false, true} {
+		if useFTS && !ftsAvailable {
+			continue
+		}
+		s.historyFTS = useFTS
+		for _, order := range []string{"newest", "oldest"} {
+			rows, total, err := s.SearchMessageEvents(ctx, assistant.MessageHistorySearchQuery{
+				Session: "bot:group:one", Text: "链接 nhentai", ThroughTime: 100, Limit: 3, Sort: order,
+			})
+			if err != nil || total != len(events) || len(rows) == 0 || rows[0].MessageID != "target" {
+				t.Fatalf("fts=%v order=%s total=%d rows=%v err=%v, want rare-word match first", useFTS, order, total, rows, err)
+			}
+		}
+	}
+}
+
+func TestHistoryTierRarityWeights(t *testing.T) {
+	got := historyTierRarityWeights([]int{327, 13, 13, 0})
+	want := []int{1, 3, 3, 4}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("weights = %v, want %v", got, want)
+		}
+	}
+}

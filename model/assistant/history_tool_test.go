@@ -1076,3 +1076,17 @@ func TestChatHistoryItemsMarkOtherPrivateChats(t *testing.T) {
 		t.Fatalf("items=%+v", items)
 	}
 }
+
+func TestDropHistorySearchOperators(t *testing.T) {
+	for in, want := range map[string]string{
+		"nhentai OR e-hentai OR exhentai OR 链接": "nhentai e-hentai exhentai 链接",
+		"deepseek | harness":                    "deepseek harness",
+		"rock or roll":                          "rock or roll",
+		"OR":                                    "OR",
+		"本子":                                    "本子",
+	} {
+		if got := dropHistorySearchOperators(in); got != want {
+			t.Errorf("dropHistorySearchOperators(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

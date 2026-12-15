@@ -551,8 +551,21 @@ func (s *SQLiteStore) SearchMessageEvents(ctx context.Context, query assistant.M
 	}
 	where += ` AND (` + strings.Join(matchParts, ` OR `) + `)`
 
+	// 总数和各分档词的命中量一次扫完，命中量用来给同档消息按词的稀有程度排。
+	countSQL := `SELECT COUNT(*)`
+	countArgs := make([]any, 0, len(words)+len(args))
+	for _, word := range words {
+		countSQL += `, COALESCE(SUM(CASE WHEN ` + searchable + ` LIKE ? ESCAPE '\' THEN 1 ELSE 0 END), 0)`
+		countArgs = append(countArgs, "%"+escapeMessageHistoryLike(word)+"%")
+	}
+	countArgs = append(countArgs, args...)
 	var total int
-	if err := s.eventReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM message_events WHERE `+where, args...).Scan(&total); err != nil {
+	wordHits := make([]int, len(words))
+	dest := []any{&total}
+	for index := range wordHits {
+		dest = append(dest, &wordHits[index])
+	}
+	if err := s.eventReader().QueryRowContext(ctx, countSQL+` FROM message_events WHERE `+where, countArgs...).Scan(dest...); err != nil {
 		return nil, 0, err
 	}
 	scoreParts := make([]string, 0, len(terms))
@@ -571,12 +584,19 @@ func (s *SQLiteStore) SearchMessageEvents(ctx context.Context, query assistant.M
 		order = historyChronologicalOrder(query.Sort, "")
 		rowArgs = append([]any(nil), args...)
 		if len(words) > 0 {
+			weights := historyTierRarityWeights(wordHits)
 			tierParts := make([]string, 0, len(words))
-			for _, word := range words {
+			rarityParts := make([]string, 0, len(words))
+			var rarityArgs []any
+			for index, word := range words {
+				like := "%" + escapeMessageHistoryLike(word) + "%"
 				tierParts = append(tierParts, `CASE WHEN `+searchable+` LIKE ? ESCAPE '\' THEN 1 ELSE 0 END`)
-				rowArgs = append(rowArgs, "%"+escapeMessageHistoryLike(word)+"%")
+				rarityParts = append(rarityParts, fmt.Sprintf(`CASE WHEN %s LIKE ? ESCAPE '\' THEN %d ELSE 0 END`, searchable, weights[index]))
+				rowArgs = append(rowArgs, like)
+				rarityArgs = append(rarityArgs, like)
 			}
-			order = `(` + strings.Join(tierParts, ` + `) + `) DESC, ` + order
+			rowArgs = append(rowArgs, rarityArgs...)
+			order = `(` + strings.Join(tierParts, ` + `) + `) DESC, (` + strings.Join(rarityParts, ` + `) + `) DESC, ` + order
 		}
 	}
 	rowArgs = append(rowArgs, limit, max(0, query.Offset))
@@ -692,6 +712,24 @@ func historySearchWords(text string, terms []string) []string {
 		return nil
 	}
 	return words
+}
+
+// historyTierRarityWeights 按各分档词的命中量给权重：命中越少的词权重越高，最少的
+// 那个得 len(hits)，命中量相同的词权重相同。分档先比命中了几个词，同档内再比这个
+// 权重之和：「nhentai 链接」里只带「链接」的几百条截图摘要比只带 nhentai 的那十来
+// 条更新，只按时间排时后者全被压到后几页（生产 2026-12-16 找群友 11/6 发过的本子，
+// 翻了第一页就断定「没发过」）。
+func historyTierRarityWeights(hits []int) []int {
+	weights := make([]int, len(hits))
+	for i, hit := range hits {
+		weights[i] = len(hits)
+		for _, other := range hits {
+			if other < hit {
+				weights[i]--
+			}
+		}
+	}
+	return weights
 }
 
 // maxHistorySearchTierWords 限制参与分档的词数，每个词在 FTS 路径上是一次独立的 MATCH。
@@ -914,14 +952,22 @@ func (s *SQLiteStore) searchMessageEventsFTS(ctx context.Context, where string, 
 
 	// 分档词各自单独 MATCH，只在按时间排序时用上；拼不出 token 的词跳过。
 	var tierMatches []any
+	var tierHits []int
 	if order == "oldest" || order == "newest" {
 		for _, word := range words {
-			if tierMatch := messageHistoryFTSQuery([]string{word}); tierMatch != "" {
-				tierMatches = append(tierMatches, tierMatch)
+			tierMatch := messageHistoryFTSQuery([]string{word})
+			if tierMatch == "" {
+				continue
 			}
+			// 命中量只读倒排表、不回表；封顶数到常见词上限，再多也是最常见的那档。
+			hits := messageHistoryCommonTermLimit + 1
+			_ = s.eventReader().QueryRowContext(ctx, `SELECT COUNT(*) FROM (SELECT 1 FROM `+messageHistoryFTSTable+` WHERE `+messageHistoryFTSTable+` MATCH ? LIMIT ?)`,
+				tierMatch, messageHistoryCommonTermLimit+1).Scan(&hits)
+			tierMatches = append(tierMatches, tierMatch)
+			tierHits = append(tierHits, hits)
 		}
 	}
-	pageSQL, countSQL := messageHistoryFTSStatements(scopedWhere, order, len(tierMatches))
+	pageSQL, countSQL := messageHistoryFTSStatements(scopedWhere, order, historyTierRarityWeights(tierHits))
 	rowArgs := append([]any{match}, tierMatches...)
 	rowArgs = append(rowArgs, args...)
 	rowArgs = append(rowArgs, limit, offset)
@@ -997,9 +1043,10 @@ func (s *SQLiteStore) pruneCommonHistoryTerms(ctx context.Context, terms []strin
 // messageHistoryFTSStatements 拼出 FTS 检索的取页语句和（翻过末尾时用的）计数语句。
 // 参数依次是 MATCH 串、where 的参数，取页语句末尾再加 LIMIT 和 OFFSET。
 //
-// tierWords 大于 0 时，取页语句在 MATCH 串之后还要依次接这么多个分档词的 MATCH 串：
-// 按时间排序时先按命中了几个分档词降序，档内再按时间。计数语句不带分档。
-func messageHistoryFTSStatements(scopedWhere, order string, tierWords int) (pageSQL, countSQL string) {
+// tierWeights 非空时，取页语句在 MATCH 串之后还要依次接这么多个分档词的 MATCH 串：
+// 按时间排序时先按命中了几个分档词降序，同档按命中词的稀有权重（见
+// historyTierRarityWeights）降序，再按时间。计数语句不带分档。
+func messageHistoryFTSStatements(scopedWhere, order string, tierWeights []int) (pageSQL, countSQL string) {
 	// 按时间排序时用不到相关度，省掉逐条命中的 BM25 计算。
 	chronological := order == "oldest" || order == "newest"
 	score := `bm25(` + messageHistoryFTSTable + `)`
@@ -1023,19 +1070,22 @@ func messageHistoryFTSStatements(scopedWhere, order string, tierWords int) (page
 FROM ` + messageHistoryFTSTable + ` WHERE ` + messageHistoryFTSTable + ` MATCH ?)`
 
 	// 分档词各自物化成一张 rowid 表，理由同 hits。
-	tier := `0`
+	tier, rarity := `0`, `0`
 	var tierCTEs string
-	if chronological && tierWords > 0 {
-		tierParts := make([]string, 0, tierWords)
-		for index := 0; index < tierWords; index++ {
+	if chronological && len(tierWeights) > 0 {
+		tierParts := make([]string, 0, len(tierWeights))
+		rarityParts := make([]string, 0, len(tierWeights))
+		for index, weight := range tierWeights {
 			name := fmt.Sprintf("w%d", index)
 			tierCTEs += `,
 ` + name + ` AS MATERIALIZED (SELECT rowid AS rid FROM ` + messageHistoryFTSTable + ` WHERE ` + messageHistoryFTSTable + ` MATCH ?)`
 			tierParts = append(tierParts, `(c.rid IN (SELECT rid FROM `+name+`))`)
+			rarityParts = append(rarityParts, fmt.Sprintf(`%d * (c.rid IN (SELECT rid FROM %s))`, weight, name))
 		}
 		tier = `(` + strings.Join(tierParts, ` + `) + `)`
-		pageOrder = "tier DESC, " + pageOrder
-		outerOrder = "p.tier DESC, " + outerOrder
+		rarity = `(` + strings.Join(rarityParts, ` + `) + `)`
+		pageOrder = "tier DESC, rarity DESC, " + pageOrder
+		outerOrder = "p.tier DESC, p.rarity DESC, " + outerOrder
 	}
 
 	// 候选只从索引里筛，不回正表。原先拿命中的 rowid 逐条回表判会话、时间和
@@ -1066,7 +1116,7 @@ cand AS MATERIALIZED (
 	// 总数用窗口函数和当前页一起算，截出当前页之后再回表取 payload。
 	pageSQL = hits + tierCTEs + noticeCTE + candidates + `,
 page AS (
-  SELECT c.rid AS rid, h.score AS score, ` + tier + ` AS tier, c.event_time AS event_time, c.created_at AS created_at,
+  SELECT c.rid AS rid, h.score AS score, ` + tier + ` AS tier, ` + rarity + ` AS rarity, c.event_time AS event_time, c.created_at AS created_at,
          COUNT(*) OVER () AS total
   ` + from + `
   ORDER BY ` + pageOrder + `
