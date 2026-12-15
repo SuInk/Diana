@@ -42,7 +42,7 @@ func TestBareMentionKeepsOriginalTextAndAppendsWakeGuidance(t *testing.T) {
 		Segments: []MessageSegment{{Type: "at", Data: map[string]string{"qq": "42", "name": "Diana"}}},
 	}
 	clean := runtime.cleanInput(bare, "")
-	if !strings.Contains(clean, "Diana") || !strings.Contains(clean, "@") {
+	if !strings.Contains(clean, "<at name='Diana'>42</at>") {
 		t.Fatalf("原话没有留下来：%q", clean)
 	}
 	if clean == runtime.ProfileConfig("").prompt(promptWakeOnlySpec) {
@@ -217,8 +217,8 @@ func TestWakeGuidanceReplacesGenericMentionOnlyNotice(t *testing.T) {
 
 	quoted := event
 	quoted.Segments = []MessageSegment{{Type: "reply", Data: map[string]string{"id": "abc"}}}
-	got = currentPromptTextWithSemanticContext(quoted, "<diana-quote id=\"abc\"/>", semanticReferenceContext{}, annotation)
-	if !strings.Contains(got, "<diana-quote id=\"abc\"/>") || strings.Contains(got, "主要由 @ 或引用组成") {
+	got = currentPromptTextWithSemanticContext(quoted, "<quote id='abc'/>", semanticReferenceContext{}, annotation)
+	if !strings.Contains(got, "<quote id='abc'/>") || strings.Contains(got, "主要由 @ 或引用组成") {
 		t.Fatalf("纯引用应保留引用标记且不附废话注解：%q", got)
 	}
 }

@@ -11,8 +11,8 @@ import (
 
 func TestNormalizeDianaMarkupUpgradesLegacyBrackets(t *testing.T) {
 	cases := map[string]string{
-		"[diana-at:10002] 早":                   `<diana-at id="10002"/> 早`,
-		"[diana-reply:ROBOT1.0_x.y-z]好":        `<diana-quote id="ROBOT1.0_x.y-z"/>好`,
+		"[diana-at:10002] 早":                   `<at>10002</at> 早`,
+		"[diana-reply:ROBOT1.0_x.y-z]好":        `<quote id='ROBOT1.0_x.y-z'/>好`,
 		"甲[diana-msg]乙[diana-line]丙":           "甲<diana-message/>乙<diana-br/>丙",
 		"[[DIANA_REPLY_SINGLE]]整条":             "<diana-single/>整条",
 		"[[DIANA_REPLY_AUTO]]":                 "<diana-auto/>",
@@ -30,17 +30,18 @@ func TestNormalizeDianaMarkupUpgradesLegacyBrackets(t *testing.T) {
 
 func TestNormalizeDianaMarkupStraightensLooseTags(t *testing.T) {
 	cases := map[string]string{
-		`<diana-at id="1"/>`:       `<diana-at id="1"/>`,
-		`<diana-at id='1' />`:      `<diana-at id="1"/>`,
-		`<diana-at id=1>`:          `<diana-at id="1"/>`,
-		`< diana-at  id = "1" / >`: `<diana-at id="1"/>`,
-		`<at id="1"/>`:             `<diana-at id="1"/>`,
-		`<quote id="m-9"/>`:        `<diana-quote id="m-9"/>`,
-		`<diana-reply id="m-9"/>`:  `<diana-quote id="m-9"/>`,
-		`<diana-at id=\"1\"/>`:     `<diana-at id="1"/>`,
+		`<diana-at id="1"/>`:       `<at>1</at>`,
+		`<diana-at id='1' />`:      `<at>1</at>`,
+		`<diana-at id=1>`:          `<at>1</at>`,
+		`< diana-at  id = "1" / >`: `<at>1</at>`,
+		`<at id="1"/>`:             `<at>1</at>`,
+		`<quote id="m-9"/>`:        `<quote id='m-9'/>`,
+		`<diana-reply id="m-9"/>`:  `<quote id='m-9'/>`,
+		`<diana-quote id="m-9"/>`:  `<quote id='m-9'/>`,
+		`<at>1</at>`:               `<at>1</at>`,
 		// 2026-12-10 线上：自闭合写法把账号放进了 name。昵称没有账号可 @，写成纯文本。
-		`<at name='380726517'/>Yuki别怕嘛`:                                    `<diana-at id="380726517"/>Yuki别怕嘛`,
-		`<at name="380726517" />`:                                          `<diana-at id="380726517"/>`,
+		`<at name='380726517'/>Yuki别怕嘛`:                                    `<at>380726517</at>Yuki别怕嘛`,
+		`<at name="380726517" />`:                                          `<at>380726517</at>`,
 		`<at name='Yuki'/>别怕`:                                              `@Yuki别怕`,
 		"<diana-message>甲</diana-message><diana-message>乙</diana-message>": "<diana-message/>甲<diana-message/>乙",
 		"<diana-br>":     "<diana-br/>",
@@ -70,13 +71,13 @@ func TestNormalizeDianaMarkupLeavesCodeAndForeignTagsAlone(t *testing.T) {
 
 func TestPendingDianaMarkupTail(t *testing.T) {
 	for text, want := range map[string]bool{
-		"你好 <":                    true,
-		"你好 <dia":                 true,
-		"你好 <diana-at id=":        true,
-		"你好 <at id=\"1":           true,
-		"你好 <diana-at id=\"1\"/>": false,
-		"x < y":                   false,
-		"List<Str":                false,
+		"你好 <":             true,
+		"你好 <dia":          true,
+		"你好 <diana-at id=": true,
+		"你好 <at id=\"1":    true,
+		"你好 <at>1</at>":    false,
+		"x < y":            false,
+		"List<Str":         false,
 	} {
 		if got := pendingDianaMarkupTail(text); got != want {
 			t.Errorf("pending(%q) = %v, want %v", text, got, want)
@@ -103,11 +104,11 @@ func TestDianaMarkupProviderNormalizesTextAndToolArguments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if resp.Text != `<diana-quote id="55"/><diana-at id="2"/> 好<diana-message/>第二条` {
+	if resp.Text != `<quote id='55'/><at>2</at> 好<diana-message/>第二条` {
 		t.Fatalf("text = %q", resp.Text)
 	}
 	args := resp.ToolCalls[0].Arguments
-	if args["message"] != `<diana-at id="3"/> 来了<diana-br/>换行` {
+	if args["message"] != `<at>3</at> 来了<diana-br/>换行` {
 		t.Fatalf("message argument = %q", args["message"])
 	}
 	if got := args["nested"].([]any)[0].(map[string]any)["text"]; got != "<diana-single/>" {
@@ -116,11 +117,11 @@ func TestDianaMarkupProviderNormalizesTextAndToolArguments(t *testing.T) {
 }
 
 func TestStripLeakedControlMarkersKeepsConsumableTagsAndForeignBrackets(t *testing.T) {
-	got := stripLeakedControlMarkers(`好的<diana-unknown x="1"/> <diana-at id="1"/> List<String> <br/> 结束<diana-message/>下一条`)
+	got := stripLeakedControlMarkers(`好的<diana-unknown x="1"/> <at>1</at> List<String> <br/> 结束<diana-message/>下一条`)
 	if strings.Contains(got, "diana-unknown") {
 		t.Fatalf("unknown diana tag leaked: %q", got)
 	}
-	for _, keep := range []string{`<diana-at id="1"/>`, "<diana-message/>", "List<String>", "<br/>"} {
+	for _, keep := range []string{`<at>1</at>`, "<diana-message/>", "List<String>", "<br/>"} {
 		if !strings.Contains(got, keep) {
 			t.Fatalf("%s must stay: %q", keep, got)
 		}
@@ -130,7 +131,7 @@ func TestStripLeakedControlMarkersKeepsConsumableTagsAndForeignBrackets(t *testi
 func TestUnescapeJSONHTMLEscapesKeepsJSONValid(t *testing.T) {
 	payload, _ := json.Marshal(map[string]string{"mention": mentionMarkerFor("10002"), "note": `a<b & 字面反斜杠\\u003c`})
 	got := unescapeJSONHTMLEscapes(string(payload))
-	if !strings.Contains(got, `"mention":"<diana-at id=\"10002\"/>"`) {
+	if !strings.Contains(got, `"mention":"<at>10002</at>"`) {
 		t.Fatalf("tag still escaped: %s", got)
 	}
 	var decoded map[string]string
@@ -154,7 +155,7 @@ func TestDianaMarkupProviderUnescapesToolResults(t *testing.T) {
 	inner := &capturingMarkupProvider{}
 	original := []llm.Message{{Role: llm.RoleTool, Content: string(payload)}}
 	_, _ = (&dianaMarkupProvider{provider: inner}).Generate(context.Background(), llm.GenerateRequest{Messages: original})
-	if inner.got.Messages[0].Content != `{"mention":"<diana-at id=\"1\"/>"}` {
+	if inner.got.Messages[0].Content != `{"mention":"<at>1</at>"}` {
 		t.Fatalf("tool result sent = %s", inner.got.Messages[0].Content)
 	}
 	if original[0].Content != string(payload) {

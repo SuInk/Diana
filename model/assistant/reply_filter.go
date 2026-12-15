@@ -147,7 +147,7 @@ func applyReplyFilters(rules []ReplyFilterRule, text string) string {
 // replyFilterProtected 是过滤规则不能碰的片段：代码块、行内代码，以及发送层要认的
 // 分条、换行、引用、@ 标记和 CQ 码。规则匹配跨过它们时，它们的原字节照样留下。
 // 漏进正文的其它 diana 标签和旧方括号控制标记不在其中。
-var replyFilterProtected = regexp.MustCompile("(?s:```.*?(?:```|$))|(?s:~~~.*?(?:~~~|$))|`[^`\n]+`|\\[CQ:[^\\]\\n]+\\]|<diana-(?:message|br|quote id=\"[^\"\\n]+\"|at id=\"[^\"\\n]+\")/>" +
+var replyFilterProtected = regexp.MustCompile("(?s:```.*?(?:```|$))|(?s:~~~.*?(?:~~~|$))|`[^`\n]+`|\\[CQ:[^\\]\\n]+\\]|<diana-(?:message|br)/>|<quote id='[^'\\n]+'/>|<at>[^<\\n]+</at>" +
 	`|\[[ \t]*@?[ \t]*` + dianaMentionVariantCore + `[ \t]*\]|\[[ \t]*` + dianaReplyVariantCore + `[ \t]*\]`)
 
 var replyFilterMessageBreak = regexp.MustCompile(`<diana-(?:message|br)/>`)

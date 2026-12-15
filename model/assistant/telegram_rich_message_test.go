@@ -70,7 +70,7 @@ func TestTelegramRichLiteralMarkers(t *testing.T) {
 }
 
 func TestTelegramRichBlocksUnsupportedKeepsLegacy(t *testing.T) {
-	for _, source := range []string{"<diana-at id=\"12\"/>", "@username", "||隐藏||", "<b>HTML</b>", "![image](https://example.com/a.png)", "[local](file:///tmp/a)", "网址：https://example.com", strings.Repeat("x", 32769)} {
+	for _, source := range []string{"<at>12</at>", "@username", "||隐藏||", "<b>HTML</b>", "![image](https://example.com/a.png)", "[local](file:///tmp/a)", "网址：https://example.com", strings.Repeat("x", 32769)} {
 		if _, ok := telegramRichBlocks(source); ok {
 			t.Errorf("unexpected rich support for %q", source[:min(len(source), 80)])
 		}

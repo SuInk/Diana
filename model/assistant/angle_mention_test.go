@@ -12,7 +12,7 @@ import (
 
 func TestAngleMentionCleanup(t *testing.T) {
 	for _, tc := range []struct{ input, want string }{
-		{`<@10002>你好 <@!10002>`, `<diana-at id="10002"/>你好 <diana-at id="10002"/>`},
+		{`<@10002>你好 <@!10002>`, `<at>10002</at>你好 <at>10002</at>`},
 		{`<@unknown>你好`, `你好`},
 		{"`<@10002>` <b>文字</b> x < y", "`<@10002>` <b>文字</b> x < y"},
 		{"```\n<@unknown>\n```", "```\n<@unknown>\n```"},
@@ -45,7 +45,7 @@ func TestRuntimeAngleMentionsUseSessionParticipants(t *testing.T) {
 	r := &Runtime{}
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, UserID: "10002"}
 	msg := r.normalizeOutgoingMentions(event, OutgoingMessage{Text: `<@10002>你好<@99999><b>普通标签</b>`})
-	if msg.Text != `<diana-at id="10002"/>你好<b>普通标签</b>` {
+	if msg.Text != `<at>10002</at>你好<b>普通标签</b>` {
 		t.Fatalf("message=%q", msg.Text)
 	}
 }
@@ -56,7 +56,7 @@ func TestTelegramMentionAdjacentProseWireTarget(t *testing.T) {
 	for _, suffix := range []string{"你 Plus 快到期了吗", "hello", "_suffix", "😀"} {
 		for _, method := range []string{"sendMessage", "sendMessageDraft"} {
 			api := newFakeTelegramAPI(t, nil)
-			msg := OutgoingMessage{UserID: "10001", Text: "🎉<diana-at id=\"10002\"/>" + suffix, MentionUsernames: map[string]string{"10002": "some_user"}}
+			msg := OutgoingMessage{UserID: "10001", Text: "🎉<at>10002</at>" + suffix, MentionUsernames: map[string]string{"10002": "some_user"}}
 			var err error
 			if method == "sendMessage" {
 				err = api.channel().Send(context.Background(), msg)

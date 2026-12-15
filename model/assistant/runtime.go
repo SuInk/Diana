@@ -2955,7 +2955,7 @@ func (r *Runtime) decisionEventRecord(event MessageEvent, text string, outcome s
 }
 
 // eventRecordDisplayText 把首页实时事件流和状态快照里的正文换成给人看的写法：@ 补
-// 昵称，引用写成「回复 某人：原话」，而不是 <diana-quote id="数字ID"/>。事件页是读的时候
+// 昵称，引用写成「回复 某人：原话」，而不是 <quote id='数字ID'/>。事件页是读的时候
 // 重新渲染的（见 storage.ListInboundEventDetails），首页这两处只有 EventRecord 这
 // 一份文本，所以要在记录的时候就渲染好。
 //
@@ -5137,8 +5137,8 @@ func historyPlainText(event MessageEvent) string {
 // 这一份是以 assistant 身份喂给模型的，模型会把它当成「我上次就是这么写的」照抄。
 // at 段要是按 historyPlainText 渲染成「@10001」，模型下一轮就照着写「@10001」
 // 纯文本——隐私代理把别名还原成真实 ID 后原样发出去，群里看到的是一串数字，
-// 谁也没被提醒到。所以这里把 at 段写回发送时用的 <diana-at id="…"/> 标记，
-// 和引用段写回 <diana-quote/> 是同一个道理。
+// 谁也没被提醒到。所以这里把 at 段写回回复里教给模型的 <at>ID</at>，和引用段
+// 写成 <quote id='…'/> 是同一个道理。
 func assistantHistoryPlainText(event MessageEvent) string {
 	text := strings.TrimSpace(plainTextWithOptions(event.Segments, plainTextOptions{renderAt: mentionMarkerFor}))
 	if hasImageSegment(event.Segments) {
@@ -6703,8 +6703,10 @@ func (r *Runtime) resolveModelReplyTargetID(ctx context.Context, event MessageEv
 	return id
 }
 
-// applyOutgoingReplyMarker 兼容模型在正文开头遗留的 <diana-quote id="ID"/> 写法并剥掉标记。
+// applyOutgoingReplyMarker 取出正文开头的引用标记 <quote id='ID'/> 并剥掉标记。
 func (r *Runtime) applyOutgoingReplyMarker(ctx context.Context, event MessageEvent, msg OutgoingMessage) OutgoingMessage {
+	// 存量的定时任务、续接里可能还存着旧写法，先换成新写法再消费。
+	msg.Text = upgradeLegacyChatMarkers(msg.Text)
 	// 扶正写歪的外壳和分隔符，消费的还是正规标记，见 normalizeDianaReplyVariants。
 	msg.Text = normalizeDianaReplyVariants(msg.Text)
 	id, rest, ok := consumeOutgoingReplyControl(msg.Text)
@@ -6753,7 +6755,7 @@ func routeOutgoingToEvent(event MessageEvent, msg OutgoingMessage) OutgoingMessa
 	return msg
 }
 
-// resolveOutgoingMentionNames 给正文里的 <diana-at id="ID"/> 标记配上显示用的昵称。
+// resolveOutgoingMentionNames 给正文里的 <at>ID</at> 标记配上显示用的昵称。
 //
 // 标记里只有 id——昵称会改、会重名，不能当标识。但 Telegram 的 text_mention 需要
 // 一段可见文字，所以在这里按 id 查一次昵称。先查本会话内存里的近期消息加当前
@@ -6853,10 +6855,13 @@ func (r *Runtime) fillTelegramMentionsFromDirectory(event MessageEvent, ids []st
 // 只按标准标记记下并还原 @，没扶正的写法会在改写时丢掉。
 func (r *Runtime) canonicalizeMentions(event MessageEvent, text string) string {
 	acceptable := func(id string) bool { return mentionIDAcceptable(event.Platform, id) }
+	// 标准的 <at> 先过一遍：id 里带 diana-at 字样的（旧标记升级上来的）要整块丢掉，
+	// 不能让下面的残骸清理只挖走中间那段、剩下一个空的 <at></at>。
+	text = normalizeAtTags(upgradeLegacyChatMarkers(text), acceptable)
 	text = dropUnusableDianaMentions(normalizeDianaMentionVariants(text), acceptable)
 	participants := r.recentParticipantIDs(event)
 	known := func(id string) bool { return participants[id] && acceptable(id) }
-	// <at>ID</at> 是教给模型的唯一 @ 写法，和以前的 <diana-at id/> 一样只看 ID 合不合法，
+	// <at>ID</at> 是教给模型的唯一 @ 写法，只看 ID 合不合法，
 	// 不要求对方最近发过言：让它把一年里发过言的人都 @ 一遍时，大半不在内存里的近期名单上，
 	// 只认近期的话这些 @ 都会降级成纯昵称。没还原的别名 mentionIDAcceptable 照旧拒掉。
 	text = normalizeAtTags(normalizeAngleMentions(text, known), acceptable)
@@ -7378,11 +7383,10 @@ func (r *Runtime) outgoingHistoryEvent(source MessageEvent, msg OutgoingMessage)
 		return MessageEvent{}
 	}
 	raw := strings.TrimSpace(msg.Text)
-	// 提及标记不能原样留在历史里。它是给发送层看的中间形式，发出去的那一份已经
-	// 按平台翻译过了（OneBot 是 at 段，Telegram 是 text_mention），历史却还留着
-	// <diana-at id="10002"/> 的话，事件页显示的就不是群里实际看到的样子，模型下一轮读
-	// 自己的发言也会读到一个没渲染的标记。segments 这时已经翻好了，从它取。
-	if raw == "" || strings.Contains(raw, dianaMentionMarkerPrefix) {
+	// 带提及的正文从翻好的 segments 重新渲染：发出去的那一份已经按平台翻译过了
+	// （OneBot 是 at 段，Telegram 是 text_mention），从 segments 取才能带上昵称写成
+	// <at name='昵称'>ID</at>，和入站消息的写法一致。
+	if raw == "" || strings.Contains(raw, mentionMarkerPrefix) {
 		raw = firstNonEmpty(strings.TrimSpace(PlainText(segments)), raw)
 	}
 	if strings.TrimSpace(raw) == "" && len(msg.VideoURLs) > 0 {
@@ -8902,7 +8906,7 @@ const chunkOrphanTolerance = 12
 // notificationSplitMarker 是模型显式要求「这里换一条消息发」的标记。
 //
 // 用方括号而不是尖括号：尖括号标记会把模型带进 HTML 语境，它写到一半常先冒出一个
-// <diana-message/> 再补上标记，或者整个转义成实体。方括号和 <diana-at id="ID"/> 是同一家族的标记，
+// <diana-message/> 再补上标记，或者整个转义成实体。方括号和 [diana-at:ID] 是同一家族的标记，
 // 模型已经在按字面写它们。不兼容更早的写法：旧标记只会原样发出去，不再归一化。
 const (
 	notificationSplitMarker = "<diana-message/>"
@@ -9389,7 +9393,7 @@ func isLabeledReplyLine(line string) bool {
 const replyLabelSentencePunctuation = "，。！？；、…,!?;《》「」『』“”\""
 
 // stripLeadingReplyDecorationsForStructure 去掉行首只负责投递的引用和提及标记。
-// 结构化识别看的是用户最终读到的正文；把 <diana-at id="..."/> 或 [CQ:at,...] 里的冒号
+// 结构化识别看的是用户最终读到的正文；把引用、提及标记或 [CQ:at,...] 里的冒号
 // 当成「短标签：内容」，会让一段普通的多行回复误判成清单，从而堵掉自然分条。
 func stripLeadingReplyDecorationsForStructure(line string) string {
 	for {
@@ -9401,7 +9405,7 @@ func stripLeadingReplyDecorationsForStructure(line string) string {
 			line = rest
 			continue
 		}
-		if bounds := dianaMentionMarkerPattern.FindStringIndex(line); bounds != nil && bounds[0] == 0 {
+		if bounds := mentionMarkerPattern.FindStringIndex(line); bounds != nil && bounds[0] == 0 {
 			line = line[bounds[1]:]
 			continue
 		}

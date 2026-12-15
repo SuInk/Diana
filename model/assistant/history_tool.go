@@ -1757,7 +1757,7 @@ func privateHistorySessionPrefix(event MessageEvent) string {
 }
 
 func historyToolEventText(event MessageEvent) string {
-	text := strings.TrimSpace(promptPlainText(event.Segments))
+	text := strings.TrimSpace(PlainText(event.Segments))
 	if hasImageSegment(event.Segments) {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}
@@ -1788,7 +1788,7 @@ func historyToolQuotedText(quoted *QuotedMessage) string {
 	if quoted == nil {
 		return ""
 	}
-	text := strings.TrimSpace(promptPlainText(quoted.Segments))
+	text := strings.TrimSpace(PlainText(quoted.Segments))
 	if hasImageSegment(quoted.Segments) {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}
@@ -1844,7 +1844,7 @@ const chatHistoryIDNotice = "messages 每行是“[月-日 时:分:秒 #message_
 // 平台只能引用当前会话里的消息：私聊里引用跨对话搜到的群消息，出站时查不到就被丢掉，
 // 用户只看到一段没有引用框的正文（12-05 私聊「引用那条消息」）。所以要写明跨会话
 // 引用不了，改用文字说清。
-const chatHistoryQuoteNotice = "要让用户直接定位到当前会话里的某条消息，在回复最开头写 " + replyMarkerPrefix + "该消息的 message_id" + dianaMarkerIDSuffix + "，客户端会渲染成引用框。只能引用当前会话里的消息：从别的群或私聊查到的消息引用不了，写了也会被丢掉，改用时间、发送者和内容说清是哪条；对方要你引用这种消息时，直说它不在这个会话里、引用不了。"
+const chatHistoryQuoteNotice = "要让用户直接定位到当前会话里的某条消息，在回复最开头写 " + replyMarkerPrefix + "该消息的 message_id" + replyMarkerSuffix + "，客户端会渲染成引用框。只能引用当前会话里的消息：从别的群或私聊查到的消息引用不了，写了也会被丢掉，改用时间、发送者和内容说清是哪条；对方要你引用这种消息时，直说它不在这个会话里、引用不了。"
 
 const chatHistoryEvidenceNotice = " 历史里的机器人回复只证明机器人说过这些话，不是其中人物资料、统计或已执行操作的独立证据；需要回查原始消息或工具结果，不能用旧回答给旧回答作证。"
 

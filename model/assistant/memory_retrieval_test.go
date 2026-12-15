@@ -160,8 +160,13 @@ func TestSingleCharacterQueryStillMatches(t *testing.T) {
 }
 
 func TestMemoryRetrievalTextDropsProtocolMarkers(t *testing.T) {
-	got := memoryRetrievalText(MessageEvent{}, `<diana-quote id="12345"/>你看 所以说是夸你`)
-	if strings.Contains(got, "diana") || strings.Contains(got, "12345") || !strings.Contains(got, "所以说是夸你") {
+	for _, text := range []string{`<quote id='12345'/>你看 所以说是夸你`, `<diana-quote id="12345"/>你看 所以说是夸你`} {
+		got := memoryRetrievalText(MessageEvent{}, text)
+		if strings.Contains(got, "diana") || strings.Contains(got, "quote") || strings.Contains(got, "12345") || !strings.Contains(got, "所以说是夸你") {
+			t.Fatalf("retrieval text = %q", got)
+		}
+	}
+	if got := memoryRetrievalText(MessageEvent{}, `<at name='小明'>10001</at> 夸你`); strings.Contains(got, "10001") || !strings.Contains(got, "小明") {
 		t.Fatalf("retrieval text = %q", got)
 	}
 }

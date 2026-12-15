@@ -99,8 +99,8 @@ func TestChatGatewayGroupHeadTeachesHowToMention(t *testing.T) {
 
 // 交给模型的聊天记录里，内部的 @ 和引用标记换成 chatluna 的 <at>、<quote>；代码里的不动。
 func TestHistoryChatlunaTags(t *testing.T) {
-	in := `[12-08 20:22:16 #m1] Diana（9）: <diana-quote id="m_01q3d"/>好呀 <diana-at id="10002"/> 你看 @小红（10003） ` + "`<diana-at id=\"1\"/>`"
-	want := "[12-08 20:22:16 #m1] Diana（9）: <quote id='m_01q3d'/>好呀 <at>10002</at> 你看 <at name='小红'>10003</at> `<diana-at id=\"1\"/>`"
+	in := `[12-08 20:22:16 #m1] Diana（9）: <quote id='m_01q3d'/>好呀 <at>10002</at> 你看 @小红（10003） ` + "`<at>1</at>`"
+	want := "[12-08 20:22:16 #m1] Diana（9）: <quote id='m_01q3d'/>好呀 <at>10002</at> 你看 <at name='小红'>10003</at> `<at>1</at>`"
 	if got := historyChatlunaTags(in); got != want {
 		t.Fatalf("historyChatlunaTags = %q, want %q", got, want)
 	}

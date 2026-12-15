@@ -314,7 +314,7 @@ func TestDeliverNoticeSkipsCreatorMentionWhenExplicitTargetPresent(t *testing.T)
 		GroupID:  "12345",
 		UserID:   "10002",
 	}
-	_, err := rt.deliverNoticeWithReply(context.Background(), event, "定时订阅结果：\n<diana-at id=\"10003\"/>都两点啦，该睡咯", "")
+	_, err := rt.deliverNoticeWithReply(context.Background(), event, "定时订阅结果：\n<at>10003</at>都两点啦，该睡咯", "")
 	if err != nil {
 		t.Fatalf("deliverNoticeWithReply() error = %v", err)
 	}

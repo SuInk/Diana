@@ -21,9 +21,9 @@ const maxDisplayQuoteBlockRunes = 120
 
 // DisplayEventText 把一条消息渲染成控制台上给人看的一行。
 //
-// 和 PlainText 的区别只在两处标记：at 段没带昵称时向 resolve 要一个，引用段渲染成
-// 「回复 某人：原话」而不是 <diana-quote id="数字ID"/>。那两种写法是给模型和出站适配器看
-// 的中间产物，人翻记录时只会看见一串号码，认不出提到了谁、回的是哪条。
+// 和 PlainText 的区别只在两处标记：at 段写成「@昵称（账号）」，没带昵称时向 resolve
+// 要一个；引用段渲染成「回复 某人：原话」而不是 <quote id='数字ID'/>。标签写法是给
+// 模型和出站适配器看的，人翻记录时只会看见一串号码，认不出提到了谁、回的是哪条。
 func DisplayEventText(event MessageEvent, resolve AtMentionNameResolver) string {
 	text := DisplaySegmentsText(event.Segments, event.Quoted, resolve)
 	if text == "" {
@@ -38,6 +38,7 @@ func DisplayEventText(event MessageEvent, resolve AtMentionNameResolver) string 
 func DisplaySegmentsText(segments []MessageSegment, quoted *QuotedMessage, resolve AtMentionNameResolver) string {
 	text := strings.TrimSpace(plainTextWithOptions(segments, plainTextOptions{
 		resolveName: resolve,
+		readableAt:  true,
 		renderReply: func(messageID string) string {
 			return quotedDisplayLabel(quoted, messageID, resolve)
 		},
@@ -65,6 +66,7 @@ func DisplaySegmentsBody(segments []MessageSegment, quoted *QuotedMessage, resol
 	var quote *DisplayQuote
 	text := strings.TrimSpace(plainTextWithOptions(segments, plainTextOptions{
 		resolveName: resolve,
+		readableAt:  true,
 		renderReply: func(messageID string) string {
 			if quote == nil {
 				sender, preview, matched := quotedDisplayParts(quoted, messageID, resolve, maxDisplayQuoteBlockRunes)
@@ -120,6 +122,7 @@ func quotedDisplayParts(quoted *QuotedMessage, messageID string, resolve AtMenti
 	}
 	preview = strings.TrimSpace(plainTextWithOptions(quoted.Segments, plainTextOptions{
 		resolveName: resolve,
+		readableAt:  true,
 		// 被引用的消息如果自己也是条回复，只写「[回复]」，不再往下展开一层。
 		renderReply:   func(string) string { return "[回复] " },
 		renderForward: forwardDisplayLabel,

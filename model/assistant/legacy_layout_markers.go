@@ -8,8 +8,9 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// Diana 的标记统一写成 <diana-…/> 标签，照 QQ 官方机器人 <qqbot-at-user id="…" />
-// 的路子：diana 打头，后面接用途，单标签自闭合。以前是方括号写法
+// Diana 的控制标记统一写成 <diana-…/> 标签，照 QQ 官方机器人 <qqbot-at-user id="…" />
+// 的路子：diana 打头，后面接用途，单标签自闭合；@ 和引用照 chatluna 写成
+// <at>ID</at>、<quote id='ID'/>。以前是方括号写法
 // （[diana-at:ID]、[diana-msg]、[[DIANA_REPLY_SINGLE]]），旧历史、用户改过的
 // 提示词和模型的老习惯里还会冒出来；写歪的标签（单引号、漏了斜杠、漏了 diana-
 // 前缀写成 Koishi 原生的 <at id/>）也常见。模型的回复一进来就在这里统一扶正，
@@ -115,8 +116,12 @@ func normalizeDianaMarkup(text string) string {
 var pendingElement = regexp.MustCompile(`(?i)^/?[a-z][a-z0-9_.:-]*(?:[ \t][^<>\n]*)?$`)
 
 // pendingDianaMarkupTail 判断流式文本末尾是不是还没写完的标签，是的话预览
-// 先停一下，免得把半截 <diana-at 发出去。
+// 先停一下，免得把半截 <at> 发出去。
 func pendingDianaMarkupTail(text string) bool {
+	// <at>ID</at> 是成对的：开标签写完、闭标签还没到时，ID 还没写全。
+	if open := max(strings.LastIndex(text, "<at>"), strings.LastIndex(text, "<at ")); open >= 0 && !strings.Contains(text[open:], "</at>") {
+		return true
+	}
 	start := strings.LastIndex(text, "<")
 	if start < 0 || strings.Contains(text[start:], ">") {
 		return false
@@ -140,7 +145,7 @@ func pendingDianaMarkupTail(text string) bool {
 //
 // 发出去的请求也要处理一件事：工具返回值和提示词里的 JSON 多半是 json.Marshal
 // 编的，它默认把 < > & 转成 \u003c \u003e \u0026，标签就变成了
-// \u003cdiana-at id=\"1\"/\u003e 交给模型，模型照着抄就成了乱码。这里统一还原，
+// \u003cat\u003e1\u003c/at\u003e 交给模型，模型照着抄就成了乱码。这里统一还原，
 // 结果仍是合法 JSON。
 type dianaMarkupProvider struct {
 	provider LLMProvider

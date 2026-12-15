@@ -35,26 +35,31 @@ const messageHistoryFTSTable = "message_events_fts"
 
 // 正文里的控制标记不是给人搜的内容，进索引只会制造超高频词：
 //
-//   - <diana-quote id="ID"/> 是引用标记，生产上 32 万条消息里 6.9 万条带着它，切出来的
-//     「diana」「reply」让搜任何含 diana 的词都命中 11.6 万行。跨群检索要逐行回表
-//     判会话，冷缓存下实测 3.3 秒，撞上 3 秒的检索超时。
+//   - <quote id='ID'/> 是引用标记（2026-12-16 前入库的是 <diana-quote id="ID"/>），生产上
+//     32 万条消息里 6.9 万条带着它，切出来的「diana」「quote」让搜任何含 diana 的词都
+//     命中 11.6 万行。跨群检索要逐行回表判会话，冷缓存下实测 3.3 秒，撞上 3 秒的检索超时。
 //   - [CQ:image,...url=https://multimedia.nt.qq.com.cn/...] 把图片 URL 和 fileid
 //     切成「https」「multimedia」「qq」「com」，1.5 万行都带。图片能搜的是识图描述，
 //     那在 search_extra 里。
 //
-// @ 段留下对方号码，按账号还能搜到「谁 @ 了谁」。
+// @ 段留下对方昵称和号码，按名字、账号还能搜到「谁 @ 了谁」；标签名 at、name 不进索引。
+//
+// 旧写法 <diana-quote/>、<diana-at/> 是 2026-12-16 前入库的，兼容到 2027-06-16 删掉
+// （见 model/assistant/legacy_chat_markers.go）。
 var (
-	historyReplyMarkerPattern = regexp.MustCompile(`<diana-quote id="[^"]*"/>|\[diana-reply:[^\]]*\]`)
+	historyReplyMarkerPattern = regexp.MustCompile(`<quote id='[^']*'/>|<diana-quote id="[^"]*"/>|\[diana-reply:[^\]]*\]`)
+	historyAtTagPattern       = regexp.MustCompile(`<at(?:\s+name='([^'<>]*)')?>([^<>]*)</at>|<diana-at id="([^"]*)"/>`)
 	historyCQAtPattern        = regexp.MustCompile(`\[CQ:at,qq=([^,\]]*)[^\]]*\]`)
 	historyCQPattern          = regexp.MustCompile(`\[CQ:[^\]]*\]`)
 )
 
 // messageHistoryIndexText 去掉正文里的引用标记和 CQ 码，只留可读内容。
 func messageHistoryIndexText(text string) string {
-	if !strings.Contains(text, "[") {
+	if !strings.ContainsAny(text, "[<") {
 		return text
 	}
 	text = historyReplyMarkerPattern.ReplaceAllString(text, " ")
+	text = historyAtTagPattern.ReplaceAllString(text, " $1 $2$3 ")
 	text = historyCQAtPattern.ReplaceAllString(text, " $1 ")
 	return historyCQPattern.ReplaceAllString(text, " ")
 }

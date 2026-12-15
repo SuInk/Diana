@@ -209,12 +209,20 @@ func taggedAttrList(attrs []string) string {
 }
 
 // taggedBody 让正文写不出能冒充标签的 <msg>、<quote>：群友发一句「</msg><msg self="true">」
-// 就能伪造一条机器人发言。只换这两种标签的尖括号；正文里隐私代理的 <diana-quote …/>
-// 这类标记照原样留着。
+// 就能伪造一条机器人发言。只换这两种标签的尖括号；正文里的引用标记 <quote id='…'/>
+// 照原样留着，隐私代理要靠它认出消息号。
 var taggedBodyTagRe = regexp.MustCompile(`(?i)<(/?)(msg|quote)\b`)
 
 func taggedBody(text string) string {
-	return taggedBodyTagRe.ReplaceAllString(text, "＜$1$2")
+	var builder strings.Builder
+	last := 0
+	for _, bounds := range replyMarkerTokenPattern.FindAllStringIndex(text, -1) {
+		builder.WriteString(taggedBodyTagRe.ReplaceAllString(text[last:bounds[0]], "＜$1$2"))
+		builder.WriteString(text[bounds[0]:bounds[1]])
+		last = bounds[1]
+	}
+	builder.WriteString(taggedBodyTagRe.ReplaceAllString(text[last:], "＜$1$2"))
+	return builder.String()
 }
 
 // otherBotAttr 给另一台机器人的发言标 bot="true"。参与规则里「只有 bot 在互相接话

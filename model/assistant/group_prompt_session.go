@@ -473,14 +473,14 @@ func isPureHistoryReplyPair(assistant, tool llm.Message) bool {
 // 模型容易照着模仿成「这一轮只发开场第一句、等下一轮再说后面的」，同时每条气泡都重复一遍
 // 工具调用壳子浪费上下文。
 //
-// 合并只发生在连续纯发言气泡之间：带前置工具调用、带媒体/旁注、以 <diana-quote 开头开启
+// 合并只发生在连续纯发言气泡之间：带前置工具调用、带媒体/旁注、以引用标记 <quote id/> 开头开启
 // 新回复、主动发言标识变化、或时间间隔超过阈值的条目保持独立。
 func canCoalesceHistoryReplyEntry(prevAssistant, prevTool llm.Message, prevItem MessageEvent, nextMessages []llm.Message, nextItem MessageEvent) bool {
 	if len(nextMessages) != 2 || !isPureHistoryReplyPair(prevAssistant, prevTool) || !isPureHistoryReplyPair(nextMessages[0], nextMessages[1]) {
 		return false
 	}
 	nextText := strings.TrimSpace(llm.HistoryReplyText(nextMessages[0]))
-	if nextText == "" || strings.HasPrefix(nextText, "<diana-quote ") || strings.HasPrefix(nextText, "<diana-quote>") {
+	if nextText == "" || strings.HasPrefix(nextText, replyMarkerPrefix) || strings.HasPrefix(nextText, "<diana-quote ") {
 		return false
 	}
 	if strings.TrimSpace(prevItem.Initiative) != strings.TrimSpace(nextItem.Initiative) {

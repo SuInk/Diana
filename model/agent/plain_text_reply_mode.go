@@ -75,7 +75,7 @@ var pendingLookupPattern = regexp.MustCompile(
 // 自述已经查过，即使后面跟着结论也要核对。限制在句首和明确的第一人称，
 // 避开「你查了吗」「他查了」「上次我查了」和带引号的转述。
 var lookupClaimPattern = regexp.MustCompile(
-	`(?:^|[\n。！!…，,]|<diana-message/>|<(?:message|react|diana-quote)\b[^>]*>)\s*` +
+	`(?:^|[\n。！!…，,]|<diana-message/>|<(?:message|react|quote)\b[^>]*>)\s*` +
 		`(?:我|刚刚?|刚才|这次|现在|已经|又|重新|帮你|给你|特意|专门|认真|真的?|去|也|在网上|上网){0,5}` +
 		`(?:查|搜|查询|搜索|核实|核对)(?:到了|到的|了下|了一下|过了|过|了|到啦|完了)` +
 		`(?:$|[\s，,。！!：:、…—～~]|官网|公告|资料|记录|发现|结果|确实|是)`)

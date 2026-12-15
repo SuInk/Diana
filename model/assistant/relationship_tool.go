@@ -318,7 +318,7 @@ func (t *dianaRelationshipTool) relationshipSnapshot(ctx context.Context, userID
 	return dianaRelationshipSnapshot{
 		UserID:        userID,
 		DisplayName:   profile.DisplayName,
-		Mention:       chatMentionTag(userID),
+		Mention:       mentionMarkerFor(userID),
 		MessageCount:  profile.MessageCount,
 		ScheduleLimit: policy.personalScheduleLimit(),
 		Owner:         policy.Owner,
@@ -342,10 +342,10 @@ func normalizeRelationshipUserID(raw string) string {
 
 // stripAccountIDMarkup 去掉账号 ID 外面的空白、@ 和提及标记，不管 ID 本身长什么样。
 // 参数里带着提及标记照样认。工具返回和聊天记录里给模型的是 <at>ID</at>，它可能原样
-// 抄回来；旧续接里的 <diana-at id="ID"/>、群消息原文里的 CQ 码同样可能被抄进参数。都剥掉。
+// 抄回来；群消息原文里的 CQ 码同样可能被抄进参数。都剥掉。
 func stripAccountIDMarkup(raw string) string {
 	raw = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(raw), "@"))
-	if match := dianaMentionMarkerPattern.FindStringSubmatch(raw); match != nil {
+	if match := mentionMarkerPattern.FindStringSubmatch(raw); match != nil {
 		raw = match[1]
 	}
 	if match := atTagPattern.FindStringSubmatch(raw); match != nil && match[3] != "" {

@@ -31,8 +31,9 @@ func (p *reaskProvider) Generate(ctx context.Context, req llm.GenerateRequest) (
 	// 回复风格提示可能追加在工具结果之后，按最近的业务消息识别测试阶段。
 	for i := len(req.Messages) - 1; i >= 0; i-- {
 		content := req.Messages[i].Content
-		if strings.Contains(content, "【你处理这一轮期间，又有人直接找你") {
-			// 接进来的追问随调查那一轮的下一步一起答，不算追问自己开的一轮。
+		if strings.Contains(content, "【你处理这一轮期间，又有人直接找你") || strings.Contains(content, "【同群其他人的独立请求】") {
+			// 接进来的追问随调查那一轮的下一步一起答，不算追问自己开的一轮；
+			// 别人那一轮的请求只是背景，里面的原话不算这一轮的阶段。
 			continue
 		}
 		if strings.Contains(content, "search 执行成功") || strings.Contains(content, "chat_history 执行成功") || strings.Contains(content, "<at>42</at> 在吗") || strings.Contains(content, "<at>42</at> 查一下") {

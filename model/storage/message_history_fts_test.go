@@ -248,22 +248,31 @@ func TestMessageHistoryFTSKeepsASCIIPrefixRecall(t *testing.T) {
 	}
 }
 
-// 引用标记和 CQ 码不进索引：它们切出来的「diana」「reply」「multimedia」是超高频词，
-// 搜一个 diana 就要回表十几万行。@ 段留号码，正文照常能搜到。
+// 引用标记和 CQ 码不进索引：它们切出来的「diana」「quote」「multimedia」是超高频词，
+// 搜一个 diana 就要回表十几万行。@ 留昵称和号码，正文照常能搜到。新写法和
+// 2026-12-16 前入库的旧写法都要剥。
 func TestMessageHistoryFTSSkipsControlMarkers(t *testing.T) {
-	text := "<diana-quote id=\"12345\"/>[CQ:at,qq=10086] 转发合并修好了 [CQ:image,file=a.png,url=https://multimedia.nt.qq.com.cn/download?appid=1407&amp;fileid=Eh]"
-	got := messageHistoryRowTokens("Alice", "10010", text, "")
-	for _, noise := range []string{"diana", "reply", "12345", "cq", "multimedia", "https", "appid"} {
-		for _, token := range strings.Fields(got) {
-			if token == noise {
-				t.Fatalf("index tokens kept %q: %s", noise, got)
+	for _, text := range []string{
+		"<quote id='12345'/><at name='Bob'>10086</at> 转发合并修好了 [CQ:image,file=a.png,url=https://multimedia.nt.qq.com.cn/download?appid=1407&amp;fileid=Eh]",
+		"<diana-quote id=\"12345\"/>[CQ:at,qq=10086] 转发合并修好了 [CQ:image,file=a.png,url=https://multimedia.nt.qq.com.cn/download?appid=1407&amp;fileid=Eh]",
+		"<diana-quote id=\"12345\"/><diana-at id=\"10086\"/> 转发合并修好了",
+	} {
+		got := messageHistoryRowTokens("Alice", "10010", text, "")
+		for _, noise := range []string{"diana", "quote", "reply", "name", "at", "12345", "cq", "multimedia", "https", "appid"} {
+			for _, token := range strings.Fields(got) {
+				if token == noise {
+					t.Fatalf("index tokens kept %q: %s", noise, got)
+				}
+			}
+		}
+		for _, keep := range []string{"alice", "10010", "10086", "转发", "修好"} {
+			if !strings.Contains(" "+got+" ", " "+keep+" ") {
+				t.Fatalf("index tokens lost %q: %s", keep, got)
 			}
 		}
 	}
-	for _, keep := range []string{"alice", "10010", "10086", "转发", "修好"} {
-		if !strings.Contains(" "+got+" ", " "+keep+" ") {
-			t.Fatalf("index tokens lost %q: %s", keep, got)
-		}
+	if got := messageHistoryRowTokens("Alice", "10010", "<at name='Bob'>10086</at> 在吗", ""); !strings.Contains(" "+got+" ", " bob ") {
+		t.Fatalf("index tokens lost the mentioned name: %s", got)
 	}
 }
 

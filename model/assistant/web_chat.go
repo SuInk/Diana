@@ -7,7 +7,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -225,16 +224,13 @@ func (r *Runtime) WebChatHistory(ctx context.Context, profileID string, limit in
 	return out, nil
 }
 
-// webChatQuoteMarkerPattern 是正文里原样留着的引用标记。平台的引用段由 renderReply
-// 处理；这里接的是已经落成文字的那种，例如机器人回复只存了 botReply。
-var webChatQuoteMarkerPattern = regexp.MustCompile(`<diana-quote id="([^"]*)"\s*/>`)
-
 // webChatDisplayText 渲染聊天页里的一条消息。historyPlainText 是给模型看的，引用段会
-// 写成 <diana-quote id="…"/>，原样显示在页面上就是一串标签；这里把引用拆出来单独返回，
+// 写成 <quote id='…'/>，原样显示在页面上就是一串标签；这里把引用拆出来单独返回，
 // 页面画成引用块。和 DisplaySegmentsBody 不同，正文里的换行要留着。
 func webChatDisplayText(item MessageEvent) (string, *DisplayQuote) {
 	var quote *DisplayQuote
 	text := plainTextWithOptions(item.Segments, plainTextOptions{
+		readableAt: true,
 		renderReply: func(messageID string) string {
 			if quote == nil {
 				quote = &DisplayQuote{MessageID: strings.TrimSpace(messageID)}
@@ -262,14 +258,17 @@ func webChatDisplayText(item MessageEvent) (string, *DisplayQuote) {
 }
 
 // splitWebChatQuoteMarker 去掉正文里落成文字的引用标记，返回第一个引用的消息号。
+// 平台的引用段由 renderReply 处理；这里接的是已经落成文字的那种，例如机器人回复只存
+// 了 botReply。旧记录里是 <diana-quote id="…"/>，一并认。
 func splitWebChatQuoteMarker(text string) (string, *DisplayQuote) {
-	if !strings.Contains(text, "<diana-quote") {
+	if !strings.Contains(text, "quote id=") {
 		return text, nil
 	}
 	var quote *DisplayQuote
-	text = webChatQuoteMarkerPattern.ReplaceAllStringFunc(text, func(marker string) string {
+	text = replyMarkerTokenPattern.ReplaceAllStringFunc(text, func(marker string) string {
 		if quote == nil {
-			quote = &DisplayQuote{MessageID: webChatQuoteMarkerPattern.FindStringSubmatch(marker)[1]}
+			match := replyMarkerTokenPattern.FindStringSubmatch(marker)
+			quote = &DisplayQuote{MessageID: firstNonEmpty(match[1], match[2])}
 		}
 		return ""
 	})

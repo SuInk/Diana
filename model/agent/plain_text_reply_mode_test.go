@@ -453,6 +453,7 @@ func TestAutomaticProgressDropsAllAngleTags(t *testing.T) {
 	for in, want := range map[string]string{
 		`我去查一下蓝色星原<react emoji="1"/>`:                     "我去查一下蓝色星原",
 		`<diana-quote id="123"/>有新线索`:                     "有新线索",
+		`<quote id='123'/>有新线索`:                           "有新线索",
 		`<sticker>开心</sticker>继续找`:                        "继续找",
 		`前文<unknown attr="x>y"><arg>隐藏</arg></unknown>后文`: "前文后文",
 		`甲<新标记/>乙<>丙`:                                     "甲乙丙",

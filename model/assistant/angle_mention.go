@@ -48,7 +48,7 @@ func qqOfficialMentionSegments(text, quotedID string) (string, []MessageSegment)
 	}
 	appendText(text[last:])
 	// RawMessage is display text; the segments retain the actual targets.
-	return strings.TrimSpace(plainTextWithOptions(segments, plainTextOptions{renderReply: func(string) string { return "" }})), segments
+	return strings.TrimSpace(plainTextWithOptions(segments, plainTextOptions{readableAt: true, renderReply: func(string) string { return "" }})), segments
 }
 
 // 聊天记录里的 @ 照 chatluna-character 写成 <at name='昵称'>ID</at>
@@ -85,7 +85,7 @@ func chatAtTag(userID, name string) string {
 	userID = strings.TrimSpace(userID)
 	name = strings.NewReplacer("'", "’", "<", "＜", ">", "＞").Replace(strings.TrimSpace(name))
 	if name == "" {
-		return chatMentionTag(userID)
+		return mentionMarkerFor(userID)
 	}
 	return "<at name='" + name + "'>" + userID + "</at>"
 }
@@ -121,40 +121,11 @@ func segmentAtTags(text string, segments []MessageSegment) string {
 	return text
 }
 
-// chatMentionTag 是给模型看的 @ 写法，和聊天记录、回复里的一致。内部和出站仍用
-// <diana-at id/>，模型那边只见 <at>。
-func chatMentionTag(userID string) string {
-	return "<at>" + strings.TrimSpace(userID) + "</at>"
-}
-
-// chatQuoteTag 是给模型看的引用写法：chatluna-character 出站时把引用写成
-// h('quote', { id })，即 <quote id='…'/>。回复里模型照抄回来时由 normalizeDianaMarkup
-// 的宽松标签规则（looseDianaIDTag）认回内部的 <diana-quote id/>。
-func chatQuoteTag(messageID string) string {
-	return "<quote id='" + strings.TrimSpace(messageID) + "'/>"
-}
-
-// historyDianaMarkerPattern 匹配内部的 @ 和引用标记，代码段里的照字面保留。
-var historyDianaMarkerPattern = regexp.MustCompile(mentionCodeSpanAlternation + `<diana-(at|quote) id="([^"\n]{1,200})"/>`)
-
-// historyChatlunaTags 把交给模型的文字里内部的 <diana-at id/>、<diana-quote id/> 换成
-// chatluna 的 <at>ID</at>、<quote id='ID'/>，再把「@昵称（ID）」写成 <at> 标签。
-// 存储、事件页和出站都还用内部标记，只在给模型看的这一层换写法：模型只见一种 @ 和
-// 一种引用，不会把 <diana-…> 当成另一套语法学去。
+// historyChatlunaTags 整理交给模型的聊天记录文字：入库的旧写法换成新写法（见
+// upgradeLegacyChatMarkers），再把旧记录里的「@昵称（ID）」写成 <at> 标签。模型只见
+// 一种 @ 和一种引用。
 func historyChatlunaTags(text string) string {
-	if strings.Contains(text, "<diana-") {
-		text = historyDianaMarkerPattern.ReplaceAllStringFunc(text, func(token string) string {
-			if isMentionCodeSpan(token) {
-				return token
-			}
-			match := historyDianaMarkerPattern.FindStringSubmatch(token)
-			if match[1] == "at" {
-				return chatMentionTag(match[2])
-			}
-			return chatQuoteTag(match[2])
-		})
-	}
-	return historyAtTags(text)
+	return historyAtTags(upgradeLegacyChatMarkers(text))
 }
 
 // atTagPattern 匹配回复里的 <at>ID</at>、<at name='昵称'>ID</at>（单双引号都认）。
@@ -162,19 +133,37 @@ var atTagPattern = regexp.MustCompile(mentionCodeSpanAlternation +
 	`<at(?:\s+name\s*=\s*(?:'([^'\n]*)'|"([^"\n]*)"))?\s*>\s*([A-Za-z0-9_-]{1,64})\s*</at>`)
 
 // normalizeAtTags 把回复里的 <at> 标签换成提及标记。ID 认不出时不 @，只留下昵称，
-// 免得句子少一截；连昵称也没有就整个丢掉。
+// 免得句子少一截；连昵称也没有就整个丢掉，连同后面给它分隔用的那个空格。
 func normalizeAtTags(text string, acceptable func(string) bool) string {
 	if !strings.Contains(text, "<at") {
 		return text
 	}
-	return atTagPattern.ReplaceAllStringFunc(text, func(token string) string {
+	var builder strings.Builder
+	last, dropped := 0, false
+	for _, bounds := range atTagPattern.FindAllStringSubmatchIndex(text, -1) {
+		token := text[bounds[0]:bounds[1]]
 		if isMentionCodeSpan(token) {
-			return token
+			continue
 		}
 		match := atTagPattern.FindStringSubmatch(token)
+		builder.WriteString(text[last:bounds[0]])
+		last = bounds[1]
 		if acceptable(match[3]) {
-			return mentionMarkerFor(match[3])
+			builder.WriteString(mentionMarkerFor(match[3]))
+			continue
 		}
-		return strings.TrimSpace(firstNonEmpty(match[1], match[2]))
-	})
+		if name := strings.TrimSpace(firstNonEmpty(match[1], match[2])); name != "" {
+			builder.WriteString(name)
+			continue
+		}
+		dropped = true
+		if last < len(text) && text[last] == ' ' {
+			last++
+		}
+	}
+	builder.WriteString(text[last:])
+	if dropped {
+		return strings.TrimSpace(builder.String())
+	}
+	return builder.String()
 }

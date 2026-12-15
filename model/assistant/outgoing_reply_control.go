@@ -12,12 +12,12 @@ func consumeOutgoingReplyControl(text string) (string, string, bool) {
 	var id string
 	count := 0
 	for strings.HasPrefix(rest, replyMarkerPrefix) {
-		end := strings.Index(rest, dianaMarkerIDSuffix)
+		end := strings.Index(rest, replyMarkerSuffix)
 		if end < 0 {
 			break
 		}
 		id = rest[len(replyMarkerPrefix):end]
-		rest = strings.TrimLeft(rest[end+len(dianaMarkerIDSuffix):], " \t\r\n")
+		rest = strings.TrimLeft(rest[end+len(replyMarkerSuffix):], " \t\r\n")
 		count++
 	}
 	if count == 0 {
@@ -46,11 +46,11 @@ var (
 	// 出前几位截断长 ID（「106020oops」被提取成「106020」）。长分支要求至少
 	// 9 个字符，短数字 ID 在它上面匹配不上，会落到第二分支，两边都能取到完整载荷。
 	dianaReplyVariantCore      = `[Dd]iana[-_ ]?reply[ \t]*[:：=][ \t]*([0-9A-Za-z][0-9A-Za-z_.+=/!-]{8,199}|-?[0-9]{1,19})`
-	dianaReplyVariantPattern   = regexp.MustCompile(mentionCodeSpanAlternation + dianaCanonicalIDTagAlternation + `[\[<({【][ \t]*` + dianaReplyVariantCore + `[ \t]*[\]>)}】]`)
+	dianaReplyVariantPattern   = regexp.MustCompile(mentionCodeSpanAlternation + canonicalIDTagAlternation + `[\[<({【][ \t]*` + dianaReplyVariantCore + `[ \t]*[\]>)}】]`)
 	dianaReplyVariantIDPattern = regexp.MustCompile(dianaReplyVariantCore)
 	// 标准引用标签只认开头那一个，正文中间的同样是残留。
 	dianaReplyResiduePattern = regexp.MustCompile(mentionCodeSpanAlternation +
-		`<diana-quote id="[^"\n]{1,200}"/>|` +
+		`<quote id='[^'\n]{1,200}'/>|` +
 		`[\[<({【][^\[\]<>(){}【】\n]{0,80}?[Dd]iana[-_ ]?reply[^\[\]<>(){}【】\n]{0,200}?[\]>)}】]`)
 )
 
@@ -75,7 +75,7 @@ func normalizeDianaReplyVariants(text string) string {
 		return text
 	}
 	return dianaReplyVariantPattern.ReplaceAllStringFunc(text, func(token string) string {
-		if isMentionCodeSpan(token) || isCanonicalDianaIDTag(token) {
+		if isMentionCodeSpan(token) || isCanonicalIDTag(token) {
 			return token
 		}
 		match := dianaReplyVariantIDPattern.FindStringSubmatch(token)
@@ -88,7 +88,7 @@ func normalizeDianaReplyVariants(text string) string {
 
 // dropResidualDianaReplyMarkers 丢掉消费之后还留在正文里的引用标记。
 func dropResidualDianaReplyMarkers(text string) string {
-	if !strings.Contains(strings.ToLower(text), "diana") {
+	if !strings.Contains(text, replyMarkerPrefix) && !strings.Contains(strings.ToLower(text), "diana") {
 		return text
 	}
 	var builder strings.Builder

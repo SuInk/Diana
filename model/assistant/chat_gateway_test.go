@@ -165,22 +165,22 @@ func TestChatGatewayNormalizeReply(t *testing.T) {
 		{
 			name: "reply tag on single plain text",
 			in:   `<reply id="12345"/>收到啦`,
-			want: `<diana-quote id="12345"/>收到啦`,
+			want: `<quote id='12345'/>收到啦`,
 		},
 		{
 			name: "leading reply tag before multiple message tags",
 			in:   `<reply id="12345"/><message>第一句</message><message>第二句</message>`,
-			want: `<diana-quote id="12345"/>第一句` + notificationSplitMarker + "第二句",
+			want: `<quote id='12345'/>第一句` + notificationSplitMarker + "第二句",
 		},
 		{
 			name: "per-message reply tags preserved on each bubble",
 			in:   `<message><reply id="111"/>回第一条</message><message><reply id="222"/>回第二条</message>`,
-			want: `<diana-quote id="111"/>回第一条` + notificationSplitMarker + `<diana-quote id="222"/>回第二条`,
+			want: `<quote id='111'/>回第一条` + notificationSplitMarker + `<quote id='222'/>回第二条`,
 		},
 		{
 			name: "leading reply tag with blank-line split attaches to first bubble",
 			in:   "<reply id=\"12345\"/>第一句\n\n第二句",
-			want: `<diana-quote id="12345"/>第一句` + notificationSplitMarker + "第二句",
+			want: `<quote id='12345'/>第一句` + notificationSplitMarker + "第二句",
 		},
 		{
 			name: "bare reply tag without body collapses to empty",
@@ -1092,7 +1092,7 @@ func TestChatGatewayPlainProgressAndFinalMarkup(t *testing.T) {
 		if !requestMessagesContain(req.Messages, `"tool":"send","status":"success","text":"哼，我不服气！"`) {
 			t.Error("下一步没收到清理后实际发出的进度")
 		}
-		return &llm.GenerateResponse{Text: `<react emoji="424" id="10001"/><diana-quote id="10001"/>找到了</quote>`}, nil
+		return &llm.GenerateResponse{Text: `<react emoji="424" id="10001"/><quote id='10001'/>找到了</quote>`}, nil
 	}}
 	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindGroup, Platform: cfg.Platform, GroupID: "20001", UserID: "10002", MessageID: "10001", RawMessage: "比赛结果", ToMe: true}
@@ -1120,7 +1120,7 @@ func TestChatGatewayResidualMarkup(t *testing.T) {
 	for in, want := range map[string]string{
 		`<quote id="42">页面还活着</quote>`:                           replyMarkerFor("42") + "页面还活着",
 		`<message><reply id="42">先说</reply></message>再说</quote>`: replyMarkerFor("42") + "先说" + notificationSplitMarker + "再说",
-		`<diana-quote id="42"/>好</DIANA-QUOTE >`:                 replyMarkerFor("42") + "好",
+		`<quote id='42'/>好</DIANA-QUOTE >`:                       replyMarkerFor("42") + "好",
 		"保留 `</quote>` 和List<String></quote>":                    "保留 `</quote>` 和List<String>",
 		"~~~xml\n</quote>\n~~~":                                  "~~~xml\n</quote>\n~~~",
 	} {

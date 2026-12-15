@@ -24,8 +24,8 @@ const (
 
 // qqOfficialPlainText 把出站正文压成纯文本，提及只留查得到的昵称。
 func qqOfficialPlainText(msg OutgoingMessage) string {
-	text := dianaMentionMarkerPattern.ReplaceAllStringFunc(msg.Text, func(marker string) string {
-		id := dianaMentionMarkerPattern.FindStringSubmatch(marker)[1]
+	text := mentionMarkerPattern.ReplaceAllStringFunc(msg.Text, func(marker string) string {
+		id := mentionMarkerPattern.FindStringSubmatch(marker)[1]
 		if name := strings.TrimSpace(msg.MentionNames[id]); name != "" {
 			return "@" + name
 		}
@@ -38,8 +38,8 @@ func qqOfficialPlainText(msg OutgoingMessage) string {
 // 顺序与占位符编号一致。没有提及时原样返回、ids 为空。
 func qqOfficialMentionPlaceholders(text string) (string, []string) {
 	var ids []string
-	text = dianaMentionMarkerPattern.ReplaceAllStringFunc(text, func(marker string) string {
-		ids = append(ids, dianaMentionMarkerPattern.FindStringSubmatch(marker)[1])
+	text = mentionMarkerPattern.ReplaceAllStringFunc(text, func(marker string) string {
+		ids = append(ids, mentionMarkerPattern.FindStringSubmatch(marker)[1])
 		return qqMentionPlaceholderOpen + strconv.Itoa(len(ids)-1) + qqMentionPlaceholderClose
 	})
 	return strings.TrimSpace(text), ids
@@ -73,7 +73,7 @@ func qqOfficialDropLeadingSenderMention(text, senderID string) string {
 		rest = body
 	}
 	trimmed := strings.TrimLeft(rest, " \t")
-	match := dianaMentionMarkerPattern.FindStringSubmatchIndex(trimmed)
+	match := mentionMarkerPattern.FindStringSubmatchIndex(trimmed)
 	if match == nil || match[0] != 0 || trimmed[match[2]:match[3]] != senderID {
 		return text
 	}

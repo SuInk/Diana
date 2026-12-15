@@ -116,7 +116,7 @@ func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event M
 	// （<@ID>、「@成员ID」等）先扶正，否则会随改写丢掉。
 	body = r.canonicalizeMentions(event, body)
 	mentionIDs := mentionedIDsInText(body)
-	body = strings.TrimSpace(dianaMentionMarkerPattern.ReplaceAllString(body, ""))
+	body = strings.TrimSpace(mentionMarkerPattern.ReplaceAllString(body, ""))
 	if body == "" {
 		return draft
 	}
@@ -147,7 +147,7 @@ func (r *Runtime) composeMaiBotReply(ctx context.Context, cfg BotConfig, event M
 	// the original draft's reply target, mentions and delivery mode.
 	rendered, _ = consumeReplyControlIntent(rendered)
 	_, rendered, _ = extractOutgoingReplyMarker(rendered)
-	rendered = strings.TrimSpace(dianaMentionMarkerPattern.ReplaceAllString(rendered, ""))
+	rendered = strings.TrimSpace(mentionMarkerPattern.ReplaceAllString(rendered, ""))
 	if rendered == "" {
 		return draft
 	}

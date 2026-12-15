@@ -117,7 +117,7 @@ func TestIdentityPrivacyProtectsReplayedToolCallArguments(t *testing.T) {
 }
 
 // 消息 ID 也要脱敏，否则模型手里握着一批真实 ID。难点在于它可以是负数，而且必须能
-// 原路还原——不然模型写的 <diana-quote id="别名"/> 会因为不是纯数字而被丢弃，引用悄悄失效。
+// 原路还原——不然模型写的 <quote id='别名'/> 会因为不是纯数字而被丢弃，引用悄悄失效。
 func TestIdentityPrivacyMasksMessageIDsRoundTrip(t *testing.T) {
 	scope := newIdentityPrivacyScope()
 	scope.registerEvent(MessageEvent{
@@ -126,11 +126,11 @@ func TestIdentityPrivacyMasksMessageIDsRoundTrip(t *testing.T) {
 	})
 
 	for _, sample := range []string{
-		"<diana-quote id=\"1145141919\"/> 收到",
-		"<diana-quote id=\"-810975\"/> 负数 ID",
+		"<quote id='1145141919'/> 收到",
+		"<quote id='-810975'/> 负数 ID",
 		`{"message_id":"1145141919","quoted_message_id":"-810975"}`,
 		// 事件里没登记、只在历史文本里出现过的也要认出来。
-		"<diana-quote id=\"2233445566\"/> 旧消息",
+		"<quote id='2233445566'/> 旧消息",
 		// 媒体索引和 chat_history 结果里的写法，短号也要认。
 		"- message_id=81097<message_time value=\"2026-11-22 00:54:06（UTC+08:00）\"/> Alice · 图片×1",
 		"<media message_id=\"81097\" summary=\"图片×1\"/>",

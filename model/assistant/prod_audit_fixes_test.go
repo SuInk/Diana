@@ -165,7 +165,7 @@ func TestUnresolvableAliasNeverFallsBackToSpeaker(t *testing.T) {
 }
 
 func TestNoticeTextExplicitMention(t *testing.T) {
-	if !noticeTextHasExplicitMention("<diana-at id=\"20002\"/> 该开会啦") {
+	if !noticeTextHasExplicitMention("<at>20002</at> 该开会啦") {
 		t.Fatal("expected <diana-at> mention to be detected")
 	}
 	if noticeTextHasExplicitMention("普通订阅播报正文") {

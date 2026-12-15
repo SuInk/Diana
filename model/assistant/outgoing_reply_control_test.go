@@ -66,7 +66,7 @@ func TestTelegramPersistedHistoryReply(t *testing.T) {
 				target = scope.registerMessageID(historyLineIDs(result)[0])
 				ctx = withIdentityPrivacyScope(ctx, scope)
 			}
-			_, err = runtime.sendOutgoingWithResult(ctx, event, OutgoingMessage{GroupID: event.GroupID, ReplyMessageID: event.MessageID, Text: fmt.Sprintf("<diana-quote id=\"%s\"/>就是这条", target)})
+			_, err = runtime.sendOutgoingWithResult(ctx, event, OutgoingMessage{GroupID: event.GroupID, ReplyMessageID: event.MessageID, Text: fmt.Sprintf("<quote id='%s'/>就是这条", target)})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -90,15 +90,15 @@ func TestOutgoingReplyControlModesAndInvalidTargets(t *testing.T) {
 		prefix string
 		wantID string
 	}{
-		{"auto historical target", ReplyDecorationAuto, "<diana-quote id=\"106019\"/>", "106019"},
-		{"on ignores historical target", ReplyDecorationOn, "<diana-quote id=\"106019\"/>", "106020"},
-		{"off ignores valid target", ReplyDecorationOff, "<diana-quote id=\"106019\"/>", ""},
-		{"unknown alias", ReplyDecorationAuto, "<diana-quote id=\"im_message_702fc1baad94\"/>", ""},
-		{"missing target", ReplyDecorationAuto, "<diana-quote id=\"999999\"/>", ""},
-		{"cross session target", ReplyDecorationAuto, "<diana-quote id=\"106018\"/>", ""},
-		{"invalid numeric target", ReplyDecorationAuto, "<diana-quote id=\"106020oops\"/>", ""},
-		{"multiple targets", ReplyDecorationAuto, "<diana-quote id=\"106019\"/><diana-quote id=\"106020\"/>", ""},
-		{"whitespace", ReplyDecorationAuto, " \n<diana-quote id=\"106019\"/> ", "106019"},
+		{"auto historical target", ReplyDecorationAuto, "<quote id='106019'/>", "106019"},
+		{"on ignores historical target", ReplyDecorationOn, "<quote id='106019'/>", "106020"},
+		{"off ignores valid target", ReplyDecorationOff, "<quote id='106019'/>", ""},
+		{"unknown alias", ReplyDecorationAuto, "<quote id='im_message_702fc1baad94'/>", ""},
+		{"missing target", ReplyDecorationAuto, "<quote id='999999'/>", ""},
+		{"cross session target", ReplyDecorationAuto, "<quote id='106018'/>", ""},
+		{"invalid numeric target", ReplyDecorationAuto, "<quote id='106020oops'/>", ""},
+		{"multiple targets", ReplyDecorationAuto, "<quote id='106019'/><quote id='106020'/>", ""},
+		{"whitespace", ReplyDecorationAuto, " \n<quote id='106019'/> ", "106019"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			runtime := NewRuntime(BotConfig{ReplyReferenceMode: tc.mode}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
@@ -124,7 +124,7 @@ func TestReplyAliasRestorationRequiresExactIdentifier(t *testing.T) {
 			t.Fatalf("unknown alias partially restored: %q -> %q", input, got)
 		}
 	}
-	if got := scope.restoreText(replyMarkerFor(alias) + "正文"); got != "<diana-quote id=\"106020\"/>正文" {
+	if got := scope.restoreText(replyMarkerFor(alias) + "正文"); got != "<quote id='106020'/>正文" {
 		t.Fatalf("known alias not restored: %q", got)
 	}
 	// A late sending path can still resolve a known alias from the same scope.
@@ -195,7 +195,7 @@ func TestReplyMarkerIDAcceptableKeepsOtherPlatformsNumeric(t *testing.T) {
 			t.Fatalf("platform %q must accept numeric ids as before", platform)
 		}
 	}
-	for _, id := range []string{"im_message_702fc1baad94", "<diana-quote id=\"30006\"/>", "who am i"} {
+	for _, id := range []string{"im_message_702fc1baad94", "<quote id='30006'/>", "who am i"} {
 		if replyMarkerIDAcceptable(PlatformQQOfficial, id) {
 			t.Fatalf("qq official must reject unusable payload %q", id)
 		}
@@ -222,7 +222,7 @@ func TestOutgoingNormalizesQQOfficialReplyMarkerVariants(t *testing.T) {
 	}
 
 	// 数字尾巴不能被截成前几位：长分支在前，纯数字落第二分支，两边都取完整载荷。
-	if id, _, ok := consumeOutgoingReplyControl(normalizeDianaReplyVariants("<diana-quote id=\"106020oops\"/>")); !ok || id != "106020oops" {
+	if id, _, ok := consumeOutgoingReplyControl(normalizeDianaReplyVariants("<quote id='106020oops'/>")); !ok || id != "106020oops" {
 		t.Fatalf("mixed payload must be kept whole, got id=%q ok=%v", id, ok)
 	}
 
@@ -280,7 +280,7 @@ func TestOutgoingReplyDiscardDiagnostics(t *testing.T) {
 func TestNormalizeDianaReplyVariantsBarePrefix(t *testing.T) {
 	cases := map[string]string{
 		"[reply:...] 念旧说的应该是我那句回得慢": "念旧说的应该是我那句回得慢",
-		"[reply:12345]好":        "<diana-quote id=\"12345\"/>好",
+		"[reply:12345]好":        "<quote id='12345'/>好",
 		"【reply：】嗯":             "嗯",
 		"正文里聊 [reply:...] 这种写法": "正文里聊 [reply:...] 这种写法",
 	}
