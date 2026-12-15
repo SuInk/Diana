@@ -988,8 +988,8 @@ func TestDianaNotebookToolIsolatedBotGlobalEntriesNeedOwner(t *testing.T) {
 }
 
 // 12-15 生产：黑话学习把唤醒词「嘉然」当圈内梗入库，常驻索引和笔记命中都把它解释成
-// 第三方虚拟偶像，模型把「嘉然来个图」读成画嘉然。自己的名字和唤醒别名不归笔记本解释。
-func TestNotebookSkipsEntriesNamingTheBotItself(t *testing.T) {
+// 第三方虚拟偶像，模型把「嘉然来个图」读成画嘉然。指向机器人自己的词条一律写成在叫它。
+func TestNotebookRendersBotOwnNamesAsCallingIt(t *testing.T) {
 	store := newMemoryNotebookStore()
 	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "10000", GroupTriggers: []string{"嘉然", "然然", "Diana"}}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	runtime.SetNotebookStore(store)
@@ -1010,14 +1010,17 @@ func TestNotebookSkipsEntriesNamingTheBotItself(t *testing.T) {
 	if !strings.Contains(block, "米8") {
 		t.Fatalf("ordinary term lost: %q", block)
 	}
-	if strings.Contains(block, "A-SOUL") || strings.Contains(block, "然宝") {
-		t.Fatalf("entries naming the bot itself were injected: %q", block)
-	}
-	index := runtime.memoryEntityIndexContext(context.Background(), event)
-	if !strings.Contains(index, "米8") {
-		t.Fatalf("ordinary term missing from entity index: %q", index)
-	}
-	if strings.Contains(index, "A-SOUL") || strings.Contains(index, "然宝") {
-		t.Fatalf("entity index explains the bot's own name: %q", index)
+	for _, got := range []string{block, runtime.memoryEntityIndexContext(context.Background(), event)} {
+		if !strings.Contains(got, "米8") {
+			t.Fatalf("ordinary term lost: %q", got)
+		}
+		if strings.Contains(got, "A-SOUL") || strings.Contains(got, "昵称") {
+			t.Fatalf("the bot's own name kept its third-party meaning: %q", got)
+		}
+		for _, line := range []string{"- 嘉然：" + selfNameMeaning, "- 然宝：" + selfNameMeaning} {
+			if !strings.Contains(got, line) {
+				t.Fatalf("missing %q in %q", line, got)
+			}
+		}
 	}
 }

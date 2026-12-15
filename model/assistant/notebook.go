@@ -514,22 +514,22 @@ func (r *Runtime) notebookContextMatched(ctx context.Context, event MessageEvent
 		log.Printf("diana notebook lookup failed: %v", err)
 		return ""
 	}
-	cfg := r.effectiveConfigForEvent(event)
-	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
-	kept := entries[:0]
-	for _, entry := range entries {
-		if !namesSelf(selfNames, entry.Term, entry.Aliases...) {
-			kept = append(kept, entry)
-		}
-	}
-	entries = kept
 	if len(entries) == 0 {
 		return ""
 	}
 	if recordUsage {
 		r.touchNotebookEntries(ctx, store, entries)
 	}
-	return formatNotebookContext(entries)
+	cfg := r.effectiveConfigForEvent(event)
+	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
+	shown := make([]NotebookEntry, len(entries))
+	for i, entry := range entries {
+		if namesSelf(selfNames, entry.Term, entry.Aliases...) {
+			entry = asSelfNameEntry(entry)
+		}
+		shown[i] = entry
+	}
+	return formatNotebookContext(shown)
 }
 
 func (r *Runtime) notebookStore() NotebookStore {
