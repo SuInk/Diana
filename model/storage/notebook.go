@@ -214,15 +214,15 @@ func (s *SQLiteStore) UpsertNotebookEntry(ctx context.Context, request assistant
 	defer func() { _ = tx.Rollback() }()
 
 	if request.CreateOnly {
-		scopes := append([]string{scope}, request.GuardScopes...)
-		args := make([]any, 0, len(scopes)+2)
-		for _, key := range scopes {
-			args = append(args, key)
+		scopes := make([]any, 0, len(request.GuardScopes)+1)
+		for _, key := range append([]string{scope}, request.GuardScopes...) {
+			scopes = append(scopes, key)
 		}
+		scopeWhere, args := notebookScopeWhere(scopes, request.GuardSharedTerms)
 		args = append(args, normalized, normalized)
 		var existingScope, existingTerm string
 		err := tx.QueryRowContext(ctx, `SELECT e.scope_key, e.normalized_term FROM notebook_entries e
-WHERE e.scope_key IN (`+placeholders(len(scopes))+`) AND (e.normalized_term = ? OR
+WHERE `+scopeWhere+` AND (e.normalized_term = ? OR
 EXISTS (SELECT 1 FROM notebook_aliases a WHERE a.entry_id = e.id AND a.normalized_alias = ?)) LIMIT 1`, args...).Scan(&existingScope, &existingTerm)
 		if err == nil {
 			entry, _, err := notebookEntryByTerm(ctx, tx, existingScope, existingTerm)
@@ -381,7 +381,7 @@ func (s *SQLiteStore) LookupNotebookEntries(ctx context.Context, query assistant
 	}
 
 	conditions := make([]string, 0, 2)
-	args := append([]any{}, scopes...)
+	scopeWhere, args := notebookScopeWhere(scopes, query.SharedTerms)
 	if text != "" {
 		conditions = append(conditions,
 			`instr(?, e.normalized_term) > 0`,
@@ -400,7 +400,7 @@ func (s *SQLiteStore) LookupNotebookEntries(ctx context.Context, query assistant
 	}
 
 	statement := `SELECT ` + notebookEntryColumns + ` FROM notebook_entries e
-WHERE e.scope_key IN (` + placeholders(len(scopes)) + `) AND e.status = 'active'
+WHERE ` + scopeWhere + ` AND e.status = 'active'
   AND (` + strings.Join(conditions, " OR ") + `)
 ORDER BY e.usage_count DESC, e.updated_at DESC
 LIMIT ?`
@@ -410,6 +410,9 @@ LIMIT ?`
 		return nil, err
 	}
 	assistant.SortNotebookEntriesByScope(entries, query.ScopeKeys)
+	if query.SharedTerms {
+		entries = assistant.DedupeNotebookEntriesByTerm(entries)
+	}
 	return entries, nil
 }
 
@@ -437,8 +440,13 @@ func (s *SQLiteStore) ListNotebookEntries(ctx context.Context, query assistant.N
 	if err != nil {
 		return nil, err
 	}
+	// 键集翻页不去重：去掉的条目会让这一页和 CountNotebookEntries 的总数对不上，
+	// 翻页结果里每条都带着自己的作用域，同名的两条模型分得清。
 	if !query.ByCreated {
 		assistant.SortNotebookEntriesByScope(entries, query.ScopeKeys)
+		if query.SharedTerms {
+			entries = assistant.DedupeNotebookEntriesByTerm(entries)
+		}
 	}
 	return entries, nil
 }
@@ -464,8 +472,7 @@ func notebookListWhere(query assistant.NotebookQuery) (string, []any) {
 	if len(scopes) == 0 {
 		return "", nil
 	}
-	where := `e.scope_key IN (` + placeholders(len(scopes)) + `)`
-	args := append([]any{}, scopes...)
+	where, args := notebookScopeWhere(scopes, query.SharedTerms)
 	if !query.IncludeDeleted {
 		where += ` AND e.status = 'active'`
 	}
@@ -682,6 +689,18 @@ func decodeNotebookAliases(raw string) []string {
 		return nil
 	}
 	return aliases
+}
+
+// notebookScopeWhere 是按作用域筛条目的条件。shared 时再放进所有机器人全局本里的
+// 词条（见 assistant.NotebookQuery.SharedTerms），整体加括号，调用方可以直接拼 AND。
+func notebookScopeWhere(scopes []any, shared bool) (string, []any) {
+	where := `e.scope_key IN (` + placeholders(len(scopes)) + `)`
+	args := append([]any{}, scopes...)
+	if shared {
+		where += ` OR (e.kind = ? AND substr(e.scope_key, 1, ?) = ?)`
+		args = append(args, string(assistant.NotebookKindTerm), len(assistant.NotebookScopeBotPrefix), assistant.NotebookScopeBotPrefix)
+	}
+	return `(` + where + `)`, args
 }
 
 func notebookScopeArgs(scopes []string) []any {

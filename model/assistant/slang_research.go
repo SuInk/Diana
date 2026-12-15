@@ -154,19 +154,20 @@ func (r *Runtime) researchSlangCandidateWith(ctx context.Context, event MessageE
 		return err
 	}
 	_, created, err := notebook.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
-		CreateOnly:      true,
-		GuardScopes:     notebookScopeKeys(event),
-		ScopeKey:        scope,
-		Kind:            NotebookKindTerm,
-		Term:            candidate.Term,
-		Meaning:         meaning,
-		Example:         TruncateNotebookText(verdict.Example, NotebookExampleMaxRunes),
-		Note:            TruncateNotebookText(slangLearnedNote(candidate, verdict.Sources), NotebookNoteMaxRunes),
-		EditorUserID:    SlangAutoEditorID,
-		EditorName:      slangAutoEditorName,
-		SourceSession:   sessionKey(event),
-		SourceMessageID: event.MessageID,
-		Now:             now,
+		CreateOnly:       true,
+		GuardScopes:      notebookScopeKeys(event),
+		GuardSharedTerms: true,
+		ScopeKey:         scope,
+		Kind:             NotebookKindTerm,
+		Term:             candidate.Term,
+		Meaning:          meaning,
+		Example:          TruncateNotebookText(verdict.Example, NotebookExampleMaxRunes),
+		Note:             TruncateNotebookText(slangLearnedNote(candidate, verdict.Sources), NotebookNoteMaxRunes),
+		EditorUserID:     SlangAutoEditorID,
+		EditorName:       slangAutoEditorName,
+		SourceSession:    sessionKey(event),
+		SourceMessageID:  event.MessageID,
+		Now:              now,
 	})
 	if err != nil {
 		return fmt.Errorf("write notebook: %w", err)
