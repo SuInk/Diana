@@ -1630,6 +1630,7 @@ function isInFlightEvent(event: AssistantEventDetail): boolean {
 function decisionLabel(event: AssistantEventDetail): string {
   if (isNoticeEvent(event)) return "已记录";
   if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return "已并入";
+  if (echoMissing(event)) return "可能未送达";
   if (event.decision === "replied" || event.handled) return "已回复";
   if (isProcessingEvent(event)) return "处理中";
   if (event.decision === "pending") return "等待处理";
@@ -1640,6 +1641,7 @@ function decisionLabel(event: AssistantEventDetail): string {
 function decisionClass(event: AssistantEventDetail): string {
   if (isNoticeEvent(event)) return "quiet";
   if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return "ok";
+  if (echoMissing(event)) return "warn";
   if (event.decision === "replied" || event.handled) return "ok";
   if (isProcessingEvent(event) || event.decision === "pending") return "warn";
   if (event.decision === "error") return "err";
@@ -1648,6 +1650,7 @@ function decisionClass(event: AssistantEventDetail): string {
 
 function decisionIcon(event: AssistantEventDetail): Component {
   if (event.outcome === "merged_into_reply" || event.outcome === "steered_into_turn") return MessageCircleReply;
+  if (echoMissing(event)) return TriangleAlert;
   if (event.decision === "replied" || event.handled) return CheckCircle2;
   if (isInFlightEvent(event)) return LoaderCircle;
   if (event.decision === "pending") return TimerReset;
@@ -1815,6 +1818,7 @@ function deliveryLabel(event: AssistantEventDetail): string {
     send_attempted: "已发起发送，等待确认",
     acknowledged: `${deliveryPlatformName(event)} 已确认接收`,
     echo_persisted: "已收到回推",
+    echo_missing: "没收到回推，可能未送达",
     failed: "发送失败"
   };
   return labels[stage ?? ""] ?? `发送阶段：${stage}`;
@@ -1822,6 +1826,7 @@ function deliveryLabel(event: AssistantEventDetail): string {
 
 function deliveryDetail(event: AssistantEventDetail): string {
   if (event.delivery_stage === "echo_persisted") return "接入端已把机器人发出的这条消息推回来，确认已送达";
+  if (echoMissing(event)) return "接入端返回了消息 ID，但一直没把这条消息推回来：多半被 QQ 拦下了（比如消息太长或触发风控），会话里看不到";
   if (event.delivery_stage === "acknowledged") return event.outbound_message_id ? `已收到 ACK，消息 ID ${event.outbound_message_id}` : `已收到 ${deliveryPlatformName(event)} API ACK`;
   if (event.delivery_stage === "send_attempted") return "请求已经写入发送链路，但尚无可核验 ACK";
   if (event.delivery_stage === "generated") return "模型或插件已生成回复，尚未发起发送";
@@ -1834,6 +1839,11 @@ function deliverySettled(event: AssistantEventDetail): boolean {
   return event.delivery_stage === "acknowledged" || event.delivery_stage === "echo_persisted";
 }
 
+// 回执有了、回推没来：接入端只是收下了请求，消息多半没发出去。
+function echoMissing(event: AssistantEventDetail): boolean {
+  return event.delivery_stage === "echo_missing";
+}
+
 function deliveryClass(event: AssistantEventDetail): string {
   if (event.delivery_stage === "acknowledged" || event.delivery_stage === "echo_persisted") return "ok";
   if (event.delivery_stage === "failed") return "err";
@@ -1842,7 +1852,7 @@ function deliveryClass(event: AssistantEventDetail): string {
 
 function deliveryIcon(event: AssistantEventDetail): Component {
   if (event.delivery_stage === "acknowledged" || event.delivery_stage === "echo_persisted") return CheckCircle2;
-  if (event.delivery_stage === "failed") return TriangleAlert;
+  if (event.delivery_stage === "failed" || echoMissing(event)) return TriangleAlert;
   return Send;
 }
 

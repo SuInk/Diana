@@ -3551,7 +3551,7 @@ export interface AssistantEventDetail extends BotEvent {
   purposes?: AssistantEventPurposeUsage[];
   decision: "replied" | "not_replied" | "pending" | "error" | string;
   reason: string;
-  delivery_stage?: "generated" | "send_attempted" | "acknowledged" | "echo_persisted" | "failed" | string;
+  delivery_stage?: "generated" | "send_attempted" | "acknowledged" | "echo_persisted" | "echo_missing" | "failed" | string;
   outbound_message_id?: string;
   reply_generated_at?: string;
   send_attempted_at?: string;

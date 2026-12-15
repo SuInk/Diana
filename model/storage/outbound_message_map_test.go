@@ -165,6 +165,34 @@ func TestLateSelfEchoKeepsLaterChunkFailure(t *testing.T) {
 	}
 }
 
+// 「没收到回推」是回执两分钟后才判出来的：同一轮后面分片的回执和别的分片的
+// 回推都不能把它改回已确认，也不能清掉说明。
+func TestEchoMissingSurvivesLaterReceiptsAndEchoes(t *testing.T) {
+	ctx := context.Background()
+	store := openOutboundDeliveryTestStore(t)
+	source := assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "20006", UserID: "10001", MessageID: "in-missing", Time: time.Now().Unix()}
+	id := enqueueAckedInbound(t, store, source, "group:20006", "54600")
+	const detail = "接入端返回了消息 ID 54600，但 2m0s 内没有收到 QQ 回推"
+	if err := store.RecordInboundEventDelivery(ctx, source, assistant.OutboundDeliveryEchoMissing, "", detail); err != nil {
+		t.Fatal(err)
+	}
+	if row := readSelfEchoRow(t, store, id); row.stage != string(assistant.OutboundDeliveryEchoMissing) || row.deliveryError != detail {
+		t.Fatalf("row after echo_missing = %+v", row)
+	}
+	for _, stage := range []assistant.OutboundDeliveryStage{assistant.OutboundDeliverySendAttempted, assistant.OutboundDeliveryAcknowledged} {
+		if err := store.RecordInboundEventDelivery(ctx, source, stage, "54601", ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.RecordInboundEventSelfEcho(ctx, assistant.MessageEvent{Kind: assistant.EventKindGroup, GroupID: "20006", MessageID: "54601"}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	row := readSelfEchoRow(t, store, id)
+	if row.stage != string(assistant.OutboundDeliveryEchoMissing) || row.deliveryError != detail || !row.echoed {
+		t.Fatalf("row after later receipt and echo = %+v", row)
+	}
+}
+
 func explainQueryPlan(t *testing.T, store *SQLiteStore, query string, args ...any) []string {
 	t.Helper()
 	rows, err := store.db.Query("EXPLAIN QUERY PLAN "+query, args...)

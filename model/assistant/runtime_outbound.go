@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/SuInk/diana/internal/secretmask"
+	"github.com/SuInk/diana/model/applog"
 )
 
 func (r *Runtime) prepareResolverVideoDelivery(videoURLs []string) resolverVideoDelivery {
@@ -328,6 +329,8 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 		// 就一直空着；回执记下之后补关联一次。
 		if hasEcho {
 			r.recordInboundSelfEcho(echo)
+		} else {
+			r.watchOutboundEcho(outboundTurnID(ctx), event, action, messageID)
 		}
 	}
 	r.recordOutboundStep(ctx, stepKey, messageID)
@@ -350,6 +353,30 @@ func (r *Runtime) sendOutgoingWithResult(ctx context.Context, event MessageEvent
 		r.markConsumedControlMessageID(sessionKey(event), messageID)
 	}
 	return result, nil
+}
+
+// watchOutboundEcho 在后台等一条已有回执的消息的回推，等不到就把投递阶段改成
+// echo_missing。
+//
+// 接入端回了 message_id 只说明它收下了请求：实测一条约一千字的群回复拿到了
+// message_id，QQ 却始终没推回来，群里也没有，后台照样显示「已确认接收」。
+// 正常上报自身消息的账号，回推一两秒内就到；只认这类账号，没开上报的、
+// Telegram 这类没有回推的平台都不判。
+func (r *Runtime) watchOutboundEcho(turnID string, event MessageEvent, action, messageID string) {
+	if strings.TrimSpace(messageID) == "" || r.currentPlatform(event) != PlatformOneBotV11 {
+		return
+	}
+	// 用定时器而不是挂一个协程干等：回推在追踪器里留五分钟，到点再查一次就够了。
+	echoWait, _ := r.outboundEchoes.timings()
+	time.AfterFunc(echoWait, func() {
+		if _, echoed := r.outboundEchoes.observed(event, messageID); echoed || !r.outboundEchoes.reportsEchoes(event) {
+			return
+		}
+		detail := fmt.Sprintf("接入端返回了消息 ID %s，但 %s 内没有收到 QQ 回推", messageID, echoWait)
+		r.recordInboundDelivery(turnID, event, OutboundDeliveryEchoMissing, "", detail)
+		r.logOutboundOutcome(event, action, applog.LevelError, "outbound_echo_missing", "QQ 没有回推这条消息，可能没送达", detail,
+			map[string]any{"outbound_message_id": messageID})
+	})
 }
 
 func (r *Runtime) outboundResultAcknowledged(event MessageEvent, result map[string]any) bool {

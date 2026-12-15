@@ -505,6 +505,21 @@ type outboundEchoTracker struct {
 	// sendsSinceEcho 按机器人账号记：上一次收到回推之后又确认发出了几条。
 	// 接入端没开自身消息上报时这个数只涨不落，等两分钟回推纯属浪费。
 	sendsSinceEcho map[string]int
+	// echoAccounts 记着本次运行里收到过回推的账号。只有它们的「没回推」才说明
+	// 消息没发出去；从没回推过的账号可能根本没开自身消息上报。
+	echoAccounts map[string]bool
+}
+
+// reportsEchoes 判断这个账号是不是在正常上报自身消息：收到过回推，而且最近
+// 没有连着好几条都没回推。
+func (t *outboundEchoTracker) reportsEchoes(event MessageEvent) bool {
+	account := outboundEchoAccount(event)
+	if account == "" {
+		return false
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.echoAccounts[account] && t.sendsSinceEcho[account] < outboundEchoSilentAfter
 }
 
 // outboundEchoSilentAfter 是「连续这么多条确认发出的消息都没有回推」就认定这个
@@ -555,7 +570,13 @@ func (t *outboundEchoTracker) observe(event MessageEvent) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.pruneLocked(now)
-	delete(t.sendsSinceEcho, outboundEchoAccount(event))
+	if account := outboundEchoAccount(event); account != "" {
+		delete(t.sendsSinceEcho, account)
+		if t.echoAccounts == nil {
+			t.echoAccounts = make(map[string]bool)
+		}
+		t.echoAccounts[account] = true
+	}
 	t.echoes = append(t.echoes, newObservedOutboundMessage(event, now))
 	if len(t.echoes) > outboundEchoMaxEntries {
 		t.echoes = append([]observedOutboundMessage(nil), t.echoes[len(t.echoes)-outboundEchoMaxEntries:]...)
