@@ -986,3 +986,38 @@ func TestDianaNotebookToolIsolatedBotGlobalEntriesNeedOwner(t *testing.T) {
 		t.Fatalf("全局条目被改动: %+v found=%v", entry, found)
 	}
 }
+
+// 12-15 生产：黑话学习把唤醒词「嘉然」当圈内梗入库，常驻索引和笔记命中都把它解释成
+// 第三方虚拟偶像，模型把「嘉然来个图」读成画嘉然。自己的名字和唤醒别名不归笔记本解释。
+func TestNotebookSkipsEntriesNamingTheBotItself(t *testing.T) {
+	store := newMemoryNotebookStore()
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "10000", GroupTriggers: []string{"嘉然", "然然", "Diana"}}, &recordingChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime.SetNotebookStore(store)
+	for _, req := range []NotebookUpsertRequest{
+		{ScopeKey: "group:20002", Term: "嘉然", Meaning: "虚拟偶像嘉然（A-SOUL成员）的名字，常被当作网络梗直接称呼。"},
+		{ScopeKey: "group:20002", Term: "然宝", Aliases: []string{"然然"}, Meaning: "嘉然的昵称。"},
+		{ScopeKey: "group:20002", Term: "米8", Meaning: "小米 8，2018 年的刘海屏手机。"},
+	} {
+		req.Now = time.Now()
+		if _, _, err := store.UpsertNotebookEntry(context.Background(), req); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	text := "嘉然 然然 米8 来个图"
+	event := notebookTestEvent("10005", text)
+	block := runtime.notebookContext(context.Background(), event, text)
+	if !strings.Contains(block, "米8") {
+		t.Fatalf("ordinary term lost: %q", block)
+	}
+	if strings.Contains(block, "A-SOUL") || strings.Contains(block, "然宝") {
+		t.Fatalf("entries naming the bot itself were injected: %q", block)
+	}
+	index := runtime.memoryEntityIndexContext(context.Background(), event)
+	if !strings.Contains(index, "米8") {
+		t.Fatalf("ordinary term missing from entity index: %q", index)
+	}
+	if strings.Contains(index, "A-SOUL") || strings.Contains(index, "然宝") {
+		t.Fatalf("entity index explains the bot's own name: %q", index)
+	}
+}

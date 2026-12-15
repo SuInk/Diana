@@ -118,10 +118,14 @@ func (r *Runtime) observeSlangTerms(ctx context.Context, events []MessageEvent, 
 			}
 			event, text = events[index], texts[index]
 		}
+		cfg := r.effectiveConfigForEvent(event)
+		// 喊机器人的名字不是黑话，见 namesSelf。
+		if namesSelf(memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...), item.Term) {
+			continue
+		}
 		if r.slangTermKnown(ctx, notebook, event, item.Term) {
 			continue
 		}
-		cfg := r.effectiveConfigForEvent(event)
 		candidateGroupID := slangCandidateGroupID(cfg, event)
 		candidate, err := store.ObserveSlangCandidate(ctx, SlangObservation{
 			ProfileID: event.ProfileID,

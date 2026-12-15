@@ -514,6 +514,15 @@ func (r *Runtime) notebookContextMatched(ctx context.Context, event MessageEvent
 		log.Printf("diana notebook lookup failed: %v", err)
 		return ""
 	}
+	cfg := r.effectiveConfigForEvent(event)
+	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
+	kept := entries[:0]
+	for _, entry := range entries {
+		if !namesSelf(selfNames, entry.Term, entry.Aliases...) {
+			kept = append(kept, entry)
+		}
+	}
+	entries = kept
 	if len(entries) == 0 {
 		return ""
 	}
