@@ -66,6 +66,9 @@ LIMIT ?
 		if botID != "" && userID == botID {
 			continue
 		}
+		if assistant.IsWordCloudCommand(text) {
+			continue
+		}
 		cloud.Messages++
 		if userID != "" {
 			speakers[userID] = struct{}{}

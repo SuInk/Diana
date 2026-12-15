@@ -62,6 +62,32 @@ func TestMatchedAliasesInTextRespectsASCIIWordBoundary(t *testing.T) {
 	}
 }
 
+func TestMatchedAliasesInTextIgnoresCase(t *testing.T) {
+	for _, text := range []string{"Diana 在吗", "DIANA，帮我看看", "在吗 dIaNa"} {
+		got := matchedAliasesInText(text, []string{"diana"})
+		if len(got) != 1 || got[0] != "diana" {
+			t.Errorf("称呼应不分大小写命中并返回配置里的写法：%q（命中 %v）", text, got)
+		}
+	}
+	if got := matchedAliasesInText("miku 来一下", []string{"Miku"}); len(got) == 0 {
+		t.Error("配置写大写、消息写小写也应命中")
+	}
+	if got := matchedAliasesInText("DianaBC 是什么", []string{"diana"}); len(got) != 0 {
+		t.Errorf("忽略大小写后仍要守住 ASCII 词边界，命中 %v", got)
+	}
+}
+
+func TestMatchedAliasesInTextSkipsHashTag(t *testing.T) {
+	for _, text := range []string{"#diana", "#Diana", "＃diana 看下状态", "#小D"} {
+		if got := matchedAliasesInText(text, []string{"Diana", "小D"}); len(got) != 0 {
+			t.Errorf("# 后面的称呼是口令或话题标签，不算在叫机器人：%q（命中 %v）", text, got)
+		}
+	}
+	if got := matchedAliasesInText("#diana Diana 在吗", []string{"Diana"}); len(got) != 1 {
+		t.Errorf("同一条消息里另有正常称呼时仍应命中，命中 %v", got)
+	}
+}
+
 func TestMatchedAliasesInTextNonASCIIAliasIgnoresWordBoundary(t *testing.T) {
 	if got := matchedAliasesInText("小满帮我看看", []string{"小满"}); len(got) == 0 {
 		t.Fatal("中文称呼没有词边界概念，应正常命中")

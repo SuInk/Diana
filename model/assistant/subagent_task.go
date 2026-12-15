@@ -362,7 +362,15 @@ func (r *Runtime) runPluginTask(rootCtx context.Context, item reservedSubagentTa
 			return r.sendOutgoing(sendCtx, item.event, message)
 		},
 	}
+	// 画图、生视频要几十秒，用户那边看到的是开场白发完就没了动静。生成期间接着显示
+	// 「正在输入」，结果发出前停掉；逐张发送时由发送链路自己暂停和点亮。
+	var typing *typingIndicator
+	if item.task.Kind == "image" || item.task.Kind == "video" {
+		typing = r.startTypingIndicator(ctx, item.event, r.effectiveConfigForEvent(item.event))
+		ctx = withTypingIndicator(ctx, typing)
+	}
 	result, err := runPluginTaskSafely(ctx, item.task, services)
+	typing.stop()
 	if err != nil {
 		if !r.isSubagentTaskActive(item.key, item.id) {
 			return
