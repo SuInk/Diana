@@ -64,8 +64,10 @@ type SQLiteStore struct {
 	historyFTS bool
 	// historyVectors 表示语义向量表是否可用。
 	historyVectors bool
-	userMemoryMu   sync.Mutex
-	retryMu        sync.Mutex
+	// vectorCache 缓存单会话检索要比的量化向量，见 message_history_vector_cache.go。
+	vectorCache  *messageVectorCache
+	userMemoryMu sync.Mutex
+	retryMu      sync.Mutex
 	// debugTracePruned/debugTraceSinceOnce 服务于调试轨迹文件，见 debug_trace_files.go。
 	debugTracePruned    atomic.Int64
 	debugTraceSinceOnce sync.Once
@@ -172,6 +174,9 @@ func (s *SQLiteStore) Close() error {
 		return nil
 	}
 	s.stopWALMaintenance()
+	if s.vectorCache != nil {
+		s.vectorCache.close()
+	}
 	var readErr error
 	if s.readDB != nil {
 		readErr = s.readDB.Close()
@@ -668,6 +673,9 @@ CREATE INDEX IF NOT EXISTS idx_app_logs_trace_target ON app_logs(kind, action, t
 	s.ensureHotPathIndexes()
 	s.historyFTS = ensureMessageHistoryFTS(s.db)
 	s.historyVectors = ensureMessageHistoryVectors(s.db)
+	if s.historyVectors {
+		s.vectorCache = newMessageVectorCache()
+	}
 	return nil
 }
 

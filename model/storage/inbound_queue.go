@@ -488,7 +488,7 @@ WHERE id = ?
 
 func (s *SQLiteStore) refreshEditedMessageIndexes(ctx context.Context, id, session string, event assistant.MessageEvent) {
 	if s.historyVectors {
-		_, _ = s.db.ExecContext(ctx, `DELETE FROM `+messageHistoryVectorTable+` WHERE id = ?`, id)
+		_ = s.deleteMessageEventVectors(ctx, session, `id = ?`, id)
 	}
 	if err := s.indexStickerAssets(ctx, session, event); err != nil {
 		// The message row is already committed. Sticker indexing is a derived cache
