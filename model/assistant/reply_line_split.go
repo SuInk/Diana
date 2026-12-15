@@ -52,11 +52,11 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 		if len(group) == 1 && isReplyBlockLeadIn(group[0]) {
 			return true
 		}
-		return len(group) == 2 && isDocumentSectionLabel(group[0]) && isReplyBlockLeadIn(group[1])
+		return len(group) == 2 && isReplyHeadingLine(group[0]) && isReplyBlockLeadIn(group[1])
 	}
 	// 当前这组只有一个小节标题时，紧跟它的非标题正文并进来，避免拆出孤零零的光杆标题气泡。
 	loneHeading := func() bool {
-		return !inBlock && !inQuote && len(group) == 1 && isDocumentSectionLabel(group[0])
+		return !inBlock && !inQuote && len(group) == 1 && isReplyHeadingLine(group[0])
 	}
 	lines := strings.Split(masked, "\n")
 	for i, line := range lines {
@@ -128,7 +128,7 @@ func splitReplyLinesKeepingListsWithBlankLines(text string, preserveBlankLines b
 		case inBlock && !pendingBlank && (isTitledListItem(group[len(group)-1]) || !preserveBlankLines && continuesNumberedSections(lines, i-1)):
 			// 「1. **标题**」下面紧跟的一行是这一项的正文，不缩进也跟着它走。
 			group = append(group, line)
-		case inBlock && isReplyListSubLabel(trimmed) && nextReplyLineIsStructured(lines, i):
+		case inBlock && isBareReplyLabel(trimmed) && nextReplyLineIsStructured(lines, i):
 			// 列表里的「Pros：」「缺点：」带出下一组子项，是这一项的小标题，不是列表结束。
 			if pendingBlank {
 				group = append(group, "")
@@ -263,11 +263,11 @@ func continuesNumberedSections(lines []string, i int) bool {
 	return ok && n == prev+1
 }
 
-// isReplyListSubLabel 认出列表项下面不带编号的短小标题行：「Pros：」「缺点：」。只有
-// 冒号前一个短标签，没有内容，也不是半句话。12-15 一条手柄推荐按「1. 产品⏎Pros：⏎1. …
-// ⏎Cons：⏎1. …⏎2. 下一款」写，每个 Pros/Cons 都被当成列表结束另起一条，再按条数上限
-// 两两硬并，切点落在各款产品中间。
-func isReplyListSubLabel(line string) bool {
+// isBareReplyLabel 认出只有冒号前一个短标签、没有内容、也不是半句话的行：「Pros：」
+// 「缺点：」「正文：」。列表里它是不带编号的小标题：12-15 一条手柄推荐按「1. 产品⏎Pros：
+// ⏎1. …⏎Cons：⏎1. …⏎2. 下一款」写，每个 Pros/Cons 都被当成列表结束另起一条，再按条数
+// 上限两两硬并，切点落在各款产品中间。
+func isBareReplyLabel(line string) bool {
 	line = stripLeadingReplyDecorationsForStructure(line)
 	label, ok := strings.CutSuffix(line, "：")
 	if !ok {
@@ -278,6 +278,21 @@ func isReplyListSubLabel(line string) bool {
 		return false
 	}
 	return !strings.ContainsAny(label, replyLabelSentencePunctuation+"：:")
+}
+
+// replyHeadingLabelMaxRunes 限定单独一行就当小标题用的空标签有多长：「正文：」「注意事项：」
+// 是标题，「但它重而且底子不合适：」是一句话，后面的话可以另起一条。
+const replyHeadingLabelMaxRunes = 6
+
+// isReplyHeadingLine 认出带出下文的标题行：Markdown 标题、整行加粗，或「正文：」这种
+// 很短的空标签。12-15 一份 Issue 草稿按「标题：…⏎正文：⏎对…做审阅时…」写，「正文：」
+// 单独发成了一条。
+func isReplyHeadingLine(line string) bool {
+	if isDocumentSectionLabel(line) {
+		return true
+	}
+	label := strings.TrimRight(strings.TrimSpace(line), "：:")
+	return isBareReplyLabel(line) && utf8.RuneCountInString(label) <= replyHeadingLabelMaxRunes
 }
 
 // nextReplyLineIsStructured 报告第 index 行之后的第一个非空行是不是列表项。
