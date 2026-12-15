@@ -460,7 +460,10 @@ const (
 	OutboundDeliverySendAttempted OutboundDeliveryStage = "send_attempted"
 	OutboundDeliveryAcknowledged  OutboundDeliveryStage = "acknowledged"
 	OutboundDeliveryEchoPersisted OutboundDeliveryStage = "echo_persisted"
-	OutboundDeliveryFailed        OutboundDeliveryStage = "failed"
+	// OutboundDeliveryEchoMissing 是接入端回了 message_id、QQ 却一直没把这条推回来：
+	// 接入端只是收下了请求，消息多半被 QQ 静默吞掉（长消息、风控），群里看不到。
+	OutboundDeliveryEchoMissing OutboundDeliveryStage = "echo_missing"
+	OutboundDeliveryFailed      OutboundDeliveryStage = "failed"
 )
 
 // InboundEventDeliveryByIDStore 是可选能力：知道入站事件 id 时按主键推进投递审计。

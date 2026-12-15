@@ -15,11 +15,14 @@ import (
 )
 
 // inboundDeliverySetSQL 是投递阶段的推进规则，两种定位方式共用。
+// echo_missing 是两分钟后才判出来的：同一轮后到的回执不能把它改回已确认、
+// 也不能清掉它的说明。
 const inboundDeliverySetSQL = `
 UPDATE inbound_events
 SET delivery_stage = CASE
       WHEN ? = 'failed' AND COALESCE(delivery_stage, '') IN ('acknowledged', 'echo_persisted') THEN delivery_stage
       WHEN ? = 'send_attempted' AND COALESCE(delivery_stage, '') IN ('acknowledged', 'echo_persisted') THEN delivery_stage
+      WHEN ? IN ('send_attempted', 'acknowledged') AND COALESCE(delivery_stage, '') = 'echo_missing' THEN delivery_stage
       ELSE ?
     END,
     outbound_message_id = CASE
@@ -31,7 +34,11 @@ SET delivery_stage = CASE
     reply_generated_at = CASE WHEN ? = 'generated' AND reply_generated_at IS NULL THEN ? ELSE reply_generated_at END,
     send_attempted_at = CASE WHEN ? = 'send_attempted' AND send_attempted_at IS NULL THEN ? ELSE send_attempted_at END,
     send_acked_at = CASE WHEN ? = 'acknowledged' THEN ? ELSE send_acked_at END,
-    delivery_error = CASE WHEN ? = 'failed' THEN ? WHEN ? IN ('acknowledged', 'echo_persisted') THEN NULL ELSE delivery_error END,
+    delivery_error = CASE
+      WHEN ? IN ('failed', 'echo_missing') THEN ?
+      WHEN ? IN ('acknowledged', 'echo_persisted') AND COALESCE(delivery_stage, '') != 'echo_missing' THEN NULL
+      ELSE delivery_error
+    END,
     updated_at = ?
 `
 
@@ -65,7 +72,7 @@ RETURNING id
 
 func inboundDeliverySetArgs(stage assistant.OutboundDeliveryStage, outboundMessageID, detail string, now int64) []any {
 	return []any{
-		string(stage), string(stage), string(stage),
+		string(stage), string(stage), string(stage), string(stage),
 		outboundMessageID, outboundMessageID, outboundMessageID, outboundMessageID,
 		string(stage), now,
 		string(stage), now,
