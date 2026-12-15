@@ -14,7 +14,7 @@ import (
 )
 
 func TestDianaMentionsToCQ(t *testing.T) {
-	got := dianaMentionsToCQ("<diana-at id=\"10002\"/> 你看下这个，还有 <diana-at id=\"10008\"/>")
+	got := dianaMentionsToCQ("<at>10002</at> 你看下这个，还有 <at>10008</at>")
 	want := "[CQ:at,qq=10002] 你看下这个，还有 [CQ:at,qq=10008]"
 	if got != want {
 		t.Fatalf("got %q, want %q", got, want)
@@ -27,7 +27,7 @@ func TestDianaMentionsToCQ(t *testing.T) {
 
 // OneBot 侧走完整条出站链路：标记必须变成真正的 at 段。
 func TestOneBotSegmentsRenderMentionMarker(t *testing.T) {
-	segments := TextToOneBotSegments("<diana-at id=\"10002\"/> 看下")
+	segments := TextToOneBotSegments("<at>10002</at> 看下")
 	if len(segments) == 0 || segments[0].Type != "at" || segments[0].Data["qq"] != "10002" {
 		t.Fatalf("segments = %#v, want a leading at segment", segments)
 	}
@@ -37,7 +37,7 @@ func TestOneBotSegmentsRenderMentionMarker(t *testing.T) {
 }
 
 func TestRenderDianaMentionsUsesDisplayNamesAndDropsUnknown(t *testing.T) {
-	text, spans := renderDianaMentions("<diana-at id=\"10002\"/> 和 <diana-at id=\"10008\"/> 都看下",
+	text, spans := renderDianaMentions("<at>10002</at> 和 <at>10008</at> 都看下",
 		map[string]string{"10002": "Alice"})
 	// 查不到名字的不再显示成 @10008：群友看到一串数字不知道在叫谁。
 	if text != "@Alice 和 都看下" {
@@ -59,12 +59,12 @@ func TestRenderDianaMentionsUsesDisplayNamesAndDropsUnknown(t *testing.T) {
 func TestDropUnnamedMentionsKeepsSpacingTidy(t *testing.T) {
 	named := func(id string) bool { return id == "10002" }
 	for source, want := range map[string]string{
-		"<diana-at id=\"10009\"/> 你好":                             "你好",
-		"<diana-at id=\"10009\"/>你好":                              "你好",
-		"你好 <diana-at id=\"10009\"/>":                             "你好",
-		"你好 <diana-at id=\"10009\"/>\n下一行":                        "你好\n下一行",
-		"<diana-at id=\"10002\"/> <diana-at id=\"10009\"/> 你俩对一下": "<diana-at id=\"10002\"/> 你俩对一下",
-		"没有提及": "没有提及",
+		"<at>10009</at> 你好":                   "你好",
+		"<at>10009</at>你好":                    "你好",
+		"你好 <at>10009</at>":                   "你好",
+		"你好 <at>10009</at>\n下一行":              "你好\n下一行",
+		"<at>10002</at> <at>10009</at> 你俩对一下": "<at>10002</at> 你俩对一下",
+		"没有提及":                                "没有提及",
 	} {
 		if got := dropUnnamedMentions(source, named); got != want {
 			t.Errorf("%q => %q, want %q", source, got, want)
@@ -74,7 +74,7 @@ func TestDropUnnamedMentionsKeepsSpacingTidy(t *testing.T) {
 
 // Telegram 的偏移量按 UTF-16 码元算：一个 emoji 占两个，按 rune 数会整体错位。
 func TestRenderDianaMentionsCountsUTF16Units(t *testing.T) {
-	text, spans := renderDianaMentions("🎉🎉 <diana-at id=\"10002\"/>", map[string]string{"10002": "Alice"})
+	text, spans := renderDianaMentions("🎉🎉 <at>10002</at>", map[string]string{"10002": "Alice"})
 	if len(spans) != 1 {
 		t.Fatalf("spans = %#v", spans)
 	}
@@ -110,7 +110,7 @@ func TestTelegramMentionEntities(t *testing.T) {
 }
 
 func TestMentionedIDsInText(t *testing.T) {
-	got := mentionedIDsInText("<diana-at id=\"10002\"/> 和 <diana-at id=\"10008\"/>，再叫一次 <diana-at id=\"10002\"/>")
+	got := mentionedIDsInText("<at>10002</at> 和 <at>10008</at>，再叫一次 <at>10002</at>")
 	if !reflect.DeepEqual(got, []string{"10002", "10008"}) {
 		t.Fatalf("got %#v", got)
 	}
@@ -141,7 +141,7 @@ func TestPromptsAndToolsUseNeutralMentionMarker(t *testing.T) {
 			t.Fatalf("mode %s 的提及规则没给出标记写法：%s", mode, prompt)
 		}
 	}
-	if got := mentionMarkerFor("10002"); got != "<diana-at id=\"10002\"/>" {
+	if got := mentionMarkerFor("10002"); got != "<at>10002</at>" {
 		t.Fatalf("mentionMarkerFor = %q", got)
 	}
 }
@@ -170,7 +170,7 @@ func TestRuntimeResolvesMentionDisplayNames(t *testing.T) {
 
 	msg := runtime.resolveOutgoingMentionNames(event, OutgoingMessage{
 		GroupID: "123456",
-		Text:    "<diana-at id=\"10002\"/> 和 <diana-at id=\"10001\"/> 都看下，还有 <diana-at id=\"19999\"/>",
+		Text:    "<at>10002</at> 和 <at>10001</at> 都看下，还有 <at>19999</at>",
 	})
 	if msg.MentionNames["10002"] != "Alice" {
 		t.Fatalf("历史里的昵称没查到：%#v", msg.MentionNames)
@@ -190,21 +190,21 @@ func TestRuntimeResolvesMentionDisplayNames(t *testing.T) {
 	}
 }
 
-// Markdown 降级不能把 Diana 自己的标记吃掉。<diana-at id="10002"/> 后面正好跟一个
+// Markdown 降级不能把 Diana 自己的标记吃掉。<at>10002</at> 后面正好跟一个
 // 半角括号时，链接规则会把它当成 [文字](目标) 拆掉方括号，标记就废了——出站
 // 认不出来，字面量直接发进群。
 func TestMarkdownDowngradeKeepsDianaMarkers(t *testing.T) {
 	cases := []string{
-		"<diana-at id=\"10002\"/> 看下 **这个**",
-		"- <diana-at id=\"10002\"/> 项目",
-		"<diana-at id=\"10002\"/>(顺便说一句)",
-		"<diana-quote id=\"12345\"/>(顺便说一句)",
+		"<at>10002</at> 看下 **这个**",
+		"- <at>10002</at> 项目",
+		"<at>10002</at>(顺便说一句)",
+		"<quote id='12345'/>(顺便说一句)",
 	}
 	for _, input := range cases {
 		got := normalizeReply(input, 3500, true)
-		marker := "<diana-at id=\"10002\"/>"
+		marker := "<at>10002</at>"
 		if strings.HasPrefix(input, replyMarkerPrefix) {
-			marker = "<diana-quote id=\"12345\"/>"
+			marker = "<quote id='12345'/>"
 		}
 		if !strings.Contains(got, marker) {
 			t.Fatalf("normalizeReply(%q) 吃掉了标记：%q", input, got)
@@ -225,10 +225,11 @@ func TestOutgoingHistoryRendersMentionMarker(t *testing.T) {
 	}
 	event := runtime.outgoingHistoryEvent(source, OutgoingMessage{
 		GroupID: "123456",
-		Text:    "<diana-at id=\"10002\"/> 看下这个",
+		Text:    "<at>10002</at> 看下这个",
 	})
-	if strings.Contains(event.RawMessage, dianaMentionMarkerPrefix) {
-		t.Fatalf("历史里留下了未翻译的标记：%q", event.RawMessage)
+	// 历史正文和入站消息同一写法：<at>ID</at>，从翻好的 segments 渲染。
+	if !strings.Contains(event.RawMessage, "<at>10002</at>") {
+		t.Fatalf("历史里的 @ 不是 <at> 写法：%q", event.RawMessage)
 	}
 	if !strings.Contains(event.RawMessage, "10002") || !strings.Contains(event.RawMessage, "看下这个") {
 		t.Fatalf("历史正文丢了内容：%q", event.RawMessage)
@@ -252,23 +253,27 @@ func TestOutgoingHistoryRendersMentionMarker(t *testing.T) {
 }
 
 // 生产库里捞出来的真实样本：9/20 换上 mimo-x-flash-preview 之后，一天里写出六种
-// 形态，dianaMentionMarkerPattern 一个都不认，全部当正文发进了群。id 还认得出来
+// 形态，mentionMarkerPattern 一个都不认，全部当正文发进了群。id 还认得出来
 // 的扶正成真提及，认不出来的丢掉。
 func TestOutgoingNormalizesMentionVariantsFromProduction(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, SelfID: "42", GroupID: "20005", UserID: "30007"}
 	cases := []struct{ in, want string }{
-		{"@diana-at-30007 撤啥呀，那两单早就撤过了", "<diana-at id=\"30007\"/>撤啥呀，那两单早就撤过了"},
-		{"<diana-at:30003>半真半假。官方文档里", "<diana-at id=\"30003\"/>半真半假。官方文档里"},
-		{"(diana-at:1002009005)没事没事，一整杯都糊脸上了", "<diana-at id=\"1002009005\"/>没事没事，一整杯都糊脸上了"},
-		{"[ diana-at:1002009013]（揉了揉眼睛）三天就把 GPT 额度干完了", "<diana-at id=\"1002009013\"/>（揉了揉眼睛）三天就把 GPT 额度干完了"},
-		{"[ diana-at:1002009005 ]嘿嘿，第三分收下", "<diana-at id=\"1002009005\"/>嘿嘿，第三分收下"},
-		{"<diana-at id=\"30007\"/> 撤啥呀", "<diana-at id=\"30007\"/> 撤啥呀"},
+		{"@diana-at-30007 撤啥呀，那两单早就撤过了", "<at>30007</at>撤啥呀，那两单早就撤过了"},
+		{"<diana-at:30003>半真半假。官方文档里", "<at>30003</at>半真半假。官方文档里"},
+		{"(diana-at:1002009005)没事没事，一整杯都糊脸上了", "<at>1002009005</at>没事没事，一整杯都糊脸上了"},
+		{"[ diana-at:1002009013]（揉了揉眼睛）三天就把 GPT 额度干完了", "<at>1002009013</at>（揉了揉眼睛）三天就把 GPT 额度干完了"},
+		{"[ diana-at:1002009005 ]嘿嘿，第三分收下", "<at>1002009005</at>嘿嘿，第三分收下"},
+		{"<at>30007</at> 撤啥呀", "<at>30007</at> 撤啥呀"},
 		// id 认不出来的整个丢掉，不留半个标记，也不降级成纯文本。
 		{"@diana-at 不难，这仓库还没 CONTRIBUTING.md", "不难，这仓库还没 CONTRIBUTING.md"},
-		{"<diana-at id=\"成员user_id\"/> 撤啥呀", "撤啥呀"},
-		{"<diana-at id=\"im_user_abc\"/> 撤啥呀", "撤啥呀"},
-		{"<diana-at id=\"diana-at-30007\"/> 撤啥呀", "撤啥呀"},
+		{`<diana-at id="成员user_id"/> 撤啥呀`, "撤啥呀"},
+		{"<at>im_user_abc</at> 撤啥呀", "撤啥呀"},
+		{"<at>diana-at-30007</at> 撤啥呀", "撤啥呀"},
+		// 2026-12-16 前的旧写法（存量定时任务、续接里还有）照样认。
+		{`<diana-at id="30007"/> 撤啥呀`, "<at>30007</at> 撤啥呀"},
+		{`<diana-at id="diana-at-30007"/> 撤啥呀`, "撤啥呀"},
+		{`<diana-at id="im_user_abc"/> 撤啥呀`, "撤啥呀"},
 	}
 	for _, item := range cases {
 		got := runtime.normalizeOutgoingMentions(event, OutgoingMessage{Text: item.in}).Text
@@ -291,8 +296,8 @@ func TestMentionNormalizationSkipsCodeSpans(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, SelfID: "42", GroupID: "1", UserID: "10001"}
 	for _, text := range []string{
-		"提及写成 `<diana-at id=\"<user_id>\"/>`，发送前再翻译喵",
-		"```\n<diana-at id=\"10001\"/>\n```",
+		"提及写成 `<at><user_id></at>`，发送前再翻译喵",
+		"```\n<at>10001</at>\n```",
 	} {
 		if got := runtime.normalizeOutgoingMentions(event, OutgoingMessage{Text: text}).Text; got != text {
 			t.Fatalf("代码块被改写了：%q -> %q", text, got)
@@ -323,8 +328,8 @@ func TestMentionIDAcceptableByPlatform(t *testing.T) {
 
 // 标记夹在句中时丢掉不能留下两个空格。
 func TestDropUnusableMentionTidiesSpacing(t *testing.T) {
-	got := dropUnusableDianaMentions("那就 <diana-at id=\"成员user_id\"/> 你来说 <diana-at id=\"10002\"/> 呢", numericChatID)
-	if want := "那就 你来说 <diana-at id=\"10002\"/> 呢"; got != want {
+	got := dropUnusableDianaMentions(`那就 <diana-at id="成员user_id"/> 你来说 <at>10002</at> 呢`, numericChatID)
+	if want := "那就 你来说 <at>10002</at> 呢"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
 }
@@ -333,10 +338,10 @@ func TestDropUnusableMentionTidiesSpacing(t *testing.T) {
 // consumeOutgoingReplyControl 要严格前缀，整条标记当正文发进了群。
 func TestOutgoingNormalizesReplyMarkerVariants(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"[ diana-reply : 1447664451 ]喵？这张图这次没送进我眼里", "<diana-quote id=\"1447664451\"/>喵？这张图这次没送进我眼里"},
-		{"<diana-reply:-1687981517>都没分？", "<diana-quote id=\"-1687981517\"/>都没分？"},
-		{"(diana-reply:1231219659)碑先不刻", "<diana-quote id=\"1231219659\"/>碑先不刻"},
-		{"<diana-quote id=\"1231219659\"/>碑先不刻", "<diana-quote id=\"1231219659\"/>碑先不刻"},
+		{"[ diana-reply : 1447664451 ]喵？这张图这次没送进我眼里", "<quote id='1447664451'/>喵？这张图这次没送进我眼里"},
+		{"<diana-reply:-1687981517>都没分？", "<quote id='-1687981517'/>都没分？"},
+		{"(diana-reply:1231219659)碑先不刻", "<quote id='1231219659'/>碑先不刻"},
+		{"<quote id='1231219659'/>碑先不刻", "<quote id='1231219659'/>碑先不刻"},
 	}
 	for _, item := range cases {
 		got := normalizeDianaReplyVariants(item.in)
@@ -353,11 +358,11 @@ func TestOutgoingNormalizesReplyMarkerVariants(t *testing.T) {
 func TestOutgoingDropsResidualReplyMarkers(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, SelfID: "42", GroupID: "1", UserID: "10001"}
-	got := runtime.normalizeOutgoingMentions(event, OutgoingMessage{Text: "这句话里 <diana-quote id=\"123\"/> 混了个引用标记"}).Text
+	got := runtime.normalizeOutgoingMentions(event, OutgoingMessage{Text: "这句话里 <quote id='123'/> 混了个引用标记"}).Text
 	if want := "这句话里 混了个引用标记"; got != want {
 		t.Fatalf("got %q, want %q", got, want)
 	}
-	code := "标记写成 `<diana-quote id=\"123\"/>` 这样喵"
+	code := "标记写成 `<quote id='123'/>` 这样喵"
 	if got := runtime.normalizeOutgoingMentions(event, OutgoingMessage{Text: code}).Text; got != code {
 		t.Fatalf("代码块被改写了：%q", got)
 	}
@@ -368,17 +373,17 @@ func TestOutgoingDropsResidualReplyMarkers(t *testing.T) {
 func TestAssistantHistoryRendersMentionAsMarker(t *testing.T) {
 	runtime := NewRuntime(BotConfig{BotAccount: "42", Name: "Diana"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	source := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, SelfID: "42", GroupID: "-10012345", UserID: "10001", MessageID: "m1"}
-	outbound := runtime.outgoingHistoryEvent(source, OutgoingMessage{GroupID: "-10012345", Text: "<diana-at id=\"10002\"/> 看下这个"})
+	outbound := runtime.outgoingHistoryEvent(source, OutgoingMessage{GroupID: "-10012345", Text: "<at>10002</at> 看下这个"})
 	current := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, SelfID: "42", GroupID: "-10012345", UserID: "10001", Time: outbound.Time + 5}
 	messages := runtime.renderPromptHistoryEvent(context.Background(), current, outbound, BotConfig{BotAccount: "42"}, false)
 	if len(messages) == 0 || !llm.IsHistoryReplyMessage(messages[0]) || messages[0].Role != llm.RoleAssistant {
 		t.Fatalf("机器人发言没有按 send 调用渲染：%#v", messages)
 	}
-	if want := "<diana-at id=\"10002\"/> 看下这个"; llm.HistoryReplyText(messages[0]) != want {
+	if want := "<at>10002</at> 看下这个"; llm.HistoryReplyText(messages[0]) != want {
 		t.Fatalf("got %q, want %q", llm.HistoryReplyText(messages[0]), want)
 	}
-	// 群友消息里的 at 照旧渲染成可读文本，不受影响。
-	if got := historyPlainText(MessageEvent{Segments: []MessageSegment{{Type: "at", Data: map[string]string{"qq": "10002"}}, {Type: "text", Data: map[string]string{"text": "hi"}}}}); got != "@10002 hi" {
+	// 群友消息里的 at 同样写成 <at> 标签。
+	if got := historyPlainText(MessageEvent{Segments: []MessageSegment{{Type: "at", Data: map[string]string{"qq": "10002"}}, {Type: "text", Data: map[string]string{"text": "hi"}}}}); got != "<at>10002</at> hi" {
 		t.Fatalf("群友消息的 at 渲染变了：%q", got)
 	}
 }
@@ -392,8 +397,8 @@ func TestOutgoingPromotesPlainIDMentionsOfKnownMembers(t *testing.T) {
 		{Platform: PlatformTelegram, Kind: EventKindGroup, SelfID: "42", GroupID: "-10012345", UserID: "10002", SenderName: "Bob"},
 	}
 	cases := map[string]string{
-		"@10002 一坨就重来啊":           "<diana-at id=\"10002\"/> 一坨就重来啊",
-		"@10001 @10002 你俩对一下":     "<diana-at id=\"10001\"/> <diana-at id=\"10002\"/> 你俩对一下",
+		"@10002 一坨就重来啊":           "<at>10002</at> 一坨就重来啊",
+		"@10001 @10002 你俩对一下":     "<at>10001</at> <at>10002</at> 你俩对一下",
 		"好的，@10002，回头说":           "好的，@10002，回头说",
 		"@99999 不是群友，原样留着":        "@99999 不是群友，原样留着",
 		"发到 bob@10002.example 就行": "发到 bob@10002.example 就行",
@@ -469,11 +474,11 @@ func TestPromptPlainTextRendersAtTagsFromSegments(t *testing.T) {
 		{Type: "text", Data: map[string]string{"text": "为什么是小狐狸"}},
 		{Type: "at", Data: map[string]string{"qq": "all"}},
 	}
-	if got, want := promptPlainText(segments), "<at name='Diana（bot）'>100200301</at> 为什么是小狐狸"; got != want {
-		t.Fatalf("promptPlainText = %q, want %q", got, want)
+	if got, want := PlainText(segments), "<at name='Diana（bot）'>100200301</at> 为什么是小狐狸"; got != want {
+		t.Fatalf("PlainText = %q, want %q", got, want)
 	}
-	if got := PlainText(segments); got != "@Diana（bot）（100200301） 为什么是小狐狸" {
-		t.Fatalf("PlainText 的写法不变: %q", got)
+	if got := DisplaySegmentsText(segments, nil, nil); got != "@Diana（bot）（100200301） 为什么是小狐狸" {
+		t.Fatalf("给人看的写法不变: %q", got)
 	}
 }
 

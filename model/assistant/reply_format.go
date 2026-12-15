@@ -85,7 +85,7 @@ func markdownProseToPlain(text string) string {
 	text = mdHeadingPattern.ReplaceAllString(text, "")
 	text = mdLinkPattern.ReplaceAllStringFunc(text, func(match string) string {
 		parts := mdLinkPattern.FindStringSubmatch(match)
-		// Diana 自己的标记不是链接标签。<diana-at id="10002"/>（后面正好跟个半角括号）
+		// Diana 自己的方括号标记不是链接标签。[diana-at:10002] 这类旧写法（后面正好跟个半角括号）
 		// 会被这条规则当成 [文字](目标) 拆掉方括号，标记就废了——出站时认不出来，
 		// 字面量直接发进群。
 		if dianaMarkerLabelPattern.MatchString(parts[1]) {

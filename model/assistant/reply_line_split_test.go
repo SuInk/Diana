@@ -477,8 +477,8 @@ func TestLineSplitJoinsDanglingReplyParts(t *testing.T) {
 	}{
 		{
 			name:  "colon sentence keeps the list the model split off",
-			parts: []string{"但雨夹雪说得对，它重而且底子不合适：", "1. x86 优先\n2. 内核差得远\n3. 做不到秒克隆", "<diana-quote id=\"m_1\"/>不过两条路得先选一条"},
-			want:  []string{"但雨夹雪说得对，它重而且底子不合适：\n1. x86 优先\n2. 内核差得远\n3. 做不到秒克隆", "<diana-quote id=\"m_1\"/>不过两条路得先选一条"},
+			parts: []string{"但雨夹雪说得对，它重而且底子不合适：", "1. x86 优先\n2. 内核差得远\n3. 做不到秒克隆", "<quote id='m_1'/>不过两条路得先选一条"},
+			want:  []string{"但雨夹雪说得对，它重而且底子不合适：\n1. x86 优先\n2. 内核差得远\n3. 做不到秒克隆", "<quote id='m_1'/>不过两条路得先选一条"},
 		},
 		{
 			name:  "colon sentence followed by prose stays apart",
@@ -507,8 +507,8 @@ func TestLineSplitJoinsDanglingReplyParts(t *testing.T) {
 		},
 		{
 			name:  "quoted reply never joins the lead-in",
-			parts: []string{"**结论**", "<diana-quote id=\"m_2\"/>- 你说的对"},
-			want:  []string{"**结论**", "<diana-quote id=\"m_2\"/>- 你说的对"},
+			parts: []string{"**结论**", "<quote id='m_2'/>- 你说的对"},
+			want:  []string{"**结论**", "<quote id='m_2'/>- 你说的对"},
 		},
 	}
 	for _, tc := range cases {

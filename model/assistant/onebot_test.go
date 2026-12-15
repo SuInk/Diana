@@ -26,7 +26,7 @@ func TestCQToSegmentsAndPlainText(t *testing.T) {
 	if got[1].Type != "at" || got[1].Data["qq"] != "123" {
 		t.Fatalf("at segment = %#v", got[1])
 	}
-	if text := PlainText(got); text != "hi @123  看图" {
+	if text := PlainText(got); text != "hi <at>123</at>  看图" {
 		t.Fatalf("PlainText = %q", text)
 	}
 }
@@ -661,10 +661,10 @@ func TestExtractOutgoingReplyMarkerParsesLeadingMarker(t *testing.T) {
 		wantID   string
 		wantRest string
 	}{
-		{name: "negative id", input: "<diana-quote id=\"-797497448\"/>就是这张，我喜欢的第 3 个房间。", wantID: "-797497448", wantRest: "就是这张，我喜欢的第 3 个房间。"},
-		{name: "positive id", input: "<diana-quote id=\"30006\"/>收到", wantID: "30006", wantRest: "收到"},
-		{name: "space after marker", input: "<diana-quote id=\"30006\"/>  收到", wantID: "30006", wantRest: "收到"},
-		{name: "marker only", input: "<diana-quote id=\"30006\"/>", wantID: "30006", wantRest: ""},
+		{name: "negative id", input: "<quote id='-797497448'/>就是这张，我喜欢的第 3 个房间。", wantID: "-797497448", wantRest: "就是这张，我喜欢的第 3 个房间。"},
+		{name: "positive id", input: "<quote id='30006'/>收到", wantID: "30006", wantRest: "收到"},
+		{name: "space after marker", input: "<quote id='30006'/>  收到", wantID: "30006", wantRest: "收到"},
+		{name: "marker only", input: "<quote id='30006'/>", wantID: "30006", wantRest: ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			id, rest, ok := extractOutgoingReplyMarker(tc.input)
@@ -678,11 +678,11 @@ func TestExtractOutgoingReplyMarkerParsesLeadingMarker(t *testing.T) {
 func TestExtractOutgoingReplyMarkerKeepsNonMarkerText(t *testing.T) {
 	// 只认开头且 ID 是数字的写法，正文里提到的字样必须原样留在文本里。
 	for _, input := range []string{
-		"我刚才<diana-quote id=\"30006\"/>过了",
-		"<diana-quote id=\"谁\"/>",
+		"我刚才<quote id='30006'/>过了",
+		"<quote id='谁'/>",
 		"[diana-reply:]",
 		"[diana-reply:30006",
-		"<diana-quote id=\"12ab\"/>",
+		"<quote id='12ab'/>",
 		"没有标记",
 	} {
 		id, rest, ok := extractOutgoingReplyMarker(input)
@@ -699,7 +699,7 @@ func TestApplyOutgoingReplyMarkerOverridesDefaultTarget(t *testing.T) {
 	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "-797497448", RawMessage: "第 3 个房间"})
 
 	msg := runtime.applyOutgoingReplyMarker(context.Background(), event, OutgoingMessage{
-		Text:           "<diana-quote id=\"-797497448\"/>就是这张。",
+		Text:           "<quote id='-797497448'/>就是这张。",
 		ReplyMessageID: "current-message",
 	})
 	if msg.ReplyMessageID != "-797497448" {
@@ -724,7 +724,7 @@ func TestApplyOutgoingReplyMarkerIgnoresUnknownMessageID(t *testing.T) {
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "current-message"}
 
 	msg := runtime.applyOutgoingReplyMarker(context.Background(), event, OutgoingMessage{
-		Text:           "<diana-quote id=\"123456\"/>原样发这句",
+		Text:           "<quote id='123456'/>原样发这句",
 		ReplyMessageID: "current-message",
 	})
 	if msg.ReplyMessageID != "" {
@@ -750,12 +750,13 @@ func TestPlainTextRendersNeutralReplyMarker(t *testing.T) {
 		{Type: "reply", Data: map[string]string{"id": "-797497448"}},
 		{Type: "text", Data: map[string]string{"text": "这张不错"}},
 	})
-	if got != "<diana-quote id=\"-797497448\"/>这张不错" {
+	if got != "<quote id='-797497448'/>这张不错" {
 		t.Fatalf("PlainText = %q", got)
 	}
 }
 
-// at 段带昵称时渲染成「@昵称（账号）」，只有号码时退回「@QQ」。
+// at 段带昵称时写成 <at name='昵称'>账号</at>，只有号码时写成 <at>账号</at>；给人看的
+// 显示仍是「@昵称（账号）」。
 func TestPlainTextRendersAtMentionsWithNicknames(t *testing.T) {
 	segments := []MessageSegment{
 		{Type: "at", Data: map[string]string{"qq": "90001", "name": "小满"}},
@@ -765,9 +766,15 @@ func TestPlainTextRendersAtMentionsWithNicknames(t *testing.T) {
 		{Type: "text", Data: map[string]string{"text": "少回复点"}},
 	}
 	got := PlainText(segments)
-	for _, want := range []string{"@小满（90001）", "@群名片（4200000001）", "@9999999999", "少回复点"} {
+	for _, want := range []string{"<at name='小满'>90001</at>", "<at name='群名片'>4200000001</at>", "<at>9999999999</at>", "少回复点"} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("plain text missing %q: %q", want, got)
+		}
+	}
+	display := DisplaySegmentsText(segments, nil, nil)
+	for _, want := range []string{"@小满（90001）", "@群名片（4200000001）", "@9999999999"} {
+		if !strings.Contains(display, want) {
+			t.Fatalf("display text missing %q: %q", want, display)
 		}
 	}
 	// @全体成员没有具体对象，仍旧不渲染出来。
@@ -838,10 +845,10 @@ func TestExtractOutgoingReplyMarkerParsesQQOfficialLongID(t *testing.T) {
 	}
 	// 伪装成标记的字样仍要原样留在文本里。
 	for _, nonMarker := range []string{
-		"<diana-quote id=\"12ab\"/>",
-		"<diana-quote id=\"谁\"/>",
+		"<quote id='12ab'/>",
+		"<quote id='谁'/>",
 		"[diana-reply:]",
-		replyMarkerPrefix + qqOfficialProbeID + " 尾巴带空格" + dianaMarkerIDSuffix,
+		replyMarkerPrefix + qqOfficialProbeID + " 尾巴带空格" + replyMarkerSuffix,
 	} {
 		if _, rest, ok := extractOutgoingReplyMarker(nonMarker); ok || rest != nonMarker {
 			t.Fatalf("extractOutgoingReplyMarker(%q) = (%q, %t), want untouched", nonMarker, rest, ok)

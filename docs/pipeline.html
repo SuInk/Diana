@@ -173,7 +173,7 @@
           <li class="q"><div class="flow-node"><strong>OneBot 且超过合并转发阈值？</strong></div><div class="flow-exits"><span class="flow-exit go"><b>是</b>发合并转发卡片（卡片文字另过账号安全审核）；被审核拦下就不发，其他失败且未超时则退回逐条发送</span></div></li>
           <li><div class="flow-node"><strong>逐条发</strong><p>只有第一条带引用和 @；触发消息被撤回时不引用，回复针对另一位参与者时不引用当前消息。</p></div></li>
           <li><div class="flow-node"><strong>节奏</strong><p>第二条起等 max(分条间隔 300 毫秒, 每字 100 毫秒)，最多 6 秒；等待时保持「正在输入」。</p></div></li>
-          <li><div class="flow-node"><strong>单条出口 sendOutgoingWithResult</strong><p>凭据打码 → 本地图片与语音准备 → 解析 <code>&lt;diana-quote/&gt;</code> / <code>&lt;diana-at/&gt;</code> → 发送时守卫。</p></div></li>
+          <li><div class="flow-node"><strong>单条出口 sendOutgoingWithResult</strong><p>凭据打码 → 本地图片与语音准备 → 解析 <code>&lt;quote/&gt;</code> / <code>&lt;at&gt;</code> → 发送时守卫。</p></div></li>
           <li class="q"><div class="flow-node"><strong>这一步已经发过？</strong><p>按指纹记在本轮的投递账本里。</p></div><div class="flow-exits"><span class="flow-exit go"><b>是</b>跳过，复用原消息 ID</span></div></li>
           <li><div class="flow-node"><strong>租用媒体分享链接</strong><p>每次重试前续期到至少十分钟以后。</p></div></li>
           <li class="q"><div class="flow-node"><strong>executeOutboundCall</strong></div><div class="flow-exits"><span class="flow-exit"><b>被踢 / 被禁言</b>放弃</span><span class="flow-exit loop"><b>连接离线</b>快速失败，入站队列稍后整轮重试</span><span class="flow-exit loop"><b>群发送失败</b>文字、媒体两条通道各自指数退避，窗口用尽后丢弃冷却</span></div></li>
@@ -305,7 +305,7 @@
         <h3>发送时守卫</h3>
         <div class="table-wrap"><table><thead><tr><th>守卫</th><th>条件</th><th>结果</th></tr></thead><tbody>
           <tr><td>凭据打码</td><td>文本里出现已登记的凭据</td><td>替换成打码后的文本</td></tr>
-          <tr><td>提及与引用标记</td><td><code>&lt;diana-at/&gt;</code> / <code>&lt;diana-quote/&gt;</code> 格式不对或指向不存在的消息</td><td>改写或去掉</td></tr>
+          <tr><td>提及与引用标记</td><td><code>&lt;at&gt;</code> / <code>&lt;quote/&gt;</code> 格式不对或指向不存在的消息</td><td>改写或去掉</td></tr>
           <tr><td>群不可用</td><td>已确认退群或群被禁用</td><td><code>ignored_unavailable_group</code></td></tr>
           <tr><td>暂停响应</td><td>对这个人的暂停期内</td><td><code>ignored_response_suppression</code></td></tr>
           <tr><td>补充消息</td><td>同一轮里对方补了一句，被合并进来</td><td>Agent 规划中接进本轮；否则这一版作废，重新生成</td></tr>

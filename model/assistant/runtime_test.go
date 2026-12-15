@@ -41,7 +41,7 @@ func TestRuntimeShouldHandleGroupMentionAndTrigger(t *testing.T) {
 	if !runtime.shouldHandle(MessageEvent{Kind: EventKindGroup}, "Diana 帮我看看") {
 		t.Fatal("group trigger should trigger directly")
 	}
-	if !runtime.shouldHandle(MessageEvent{Kind: EventKindGroup}, "<diana-quote id=\"30006\"/>Diana你怎么看") {
+	if !runtime.shouldHandle(MessageEvent{Kind: EventKindGroup}, "<quote id='30006'/>Diana你怎么看") {
 		t.Fatal("group trigger after reply marker should trigger directly")
 	}
 	if !runtime.shouldHandle(MessageEvent{Kind: EventKindGroup}, "我觉得Diana这事得看上下文") {
@@ -768,7 +768,7 @@ func TestRuntimeEnrichesReplyReferenceFromOneBot(t *testing.T) {
 	if event.Quoted == nil || event.Quoted.RawMessage != "被引用内容" || event.Quoted.SenderName != "Alice" {
 		t.Fatalf("quoted = %#v", event.Quoted)
 	}
-	prompt := currentPromptText(event, "<diana-quote id=\"abc\"/> 这是什么意思")
+	prompt := currentPromptText(event, "<quote id='abc'/> 这是什么意思")
 	if !strings.Contains(prompt, "<quoted_message>\nAlice（20002）: 被引用内容\n</quoted_message>") {
 		t.Fatalf("prompt = %q", prompt)
 	}
@@ -841,7 +841,7 @@ func TestRuntimeEnrichesForwardMessageFromOneBot(t *testing.T) {
 		Segments:  []MessageSegment{{Type: "forward", Data: map[string]string{"id": "forward-1"}}},
 	})
 	text := PlainText(event.Segments)
-	if !strings.Contains(text, "Alice（20002）: 第一条内容") || !strings.Contains(text, "Bob: @42  第二条内容") {
+	if !strings.Contains(text, "Alice（20002）: 第一条内容") || !strings.Contains(text, "Bob: <at>42</at>  第二条内容") {
 		t.Fatalf("forward text = %q", text)
 	}
 	if len(channel.calls) != 1 || channel.calls[0].action != "get_forward_msg" || channel.calls[0].params["id"] != "forward-1" {
@@ -2214,7 +2214,7 @@ func TestRuntimeKeepsReplyAndMentionInCurrentPrompt(t *testing.T) {
 			{Type: "reply", Data: map[string]string{"id": "abc"}},
 			{Type: "at", Data: map[string]string{"qq": "42"}},
 		},
-	}, "<diana-quote id=\"abc\"/>@42")
+	}, "<quote id='abc'/>@42")
 	if err != nil {
 		t.Fatalf("replyTo() error = %v", err)
 	}
@@ -4755,12 +4755,12 @@ func TestReplyMarkerDoesNotTriggerGroupAlias(t *testing.T) {
 
 func TestStripReplyMarkersKeepsSenderText(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"<diana-quote id=\"1244393238\"/>@1002009012 必然不可能", "@1002009012 必然不可能"},
-		{"<diana-quote id=\"-797497448\"/>就是这张", "就是这张"},
-		{"<diana-quote id=\"谁\"/>还在吗", "<diana-quote id=\"谁\"/>还在吗"},
+		{"<quote id='1244393238'/>@1002009012 必然不可能", "@1002009012 必然不可能"},
+		{"<quote id='-797497448'/>就是这张", "就是这张"},
+		{"<quote id='谁'/>还在吗", "<quote id='谁'/>还在吗"},
 		{"[diana-reply:30006", "[diana-reply:30006"},
-		{"我刚才<diana-quote id=\"30006\"/>过了", "我刚才过了"},
-		{"<diana-quote id=\"谁\"/><diana-quote id=\"30006\"/>收到", "<diana-quote id=\"谁\"/>收到"},
+		{"我刚才<quote id='30006'/>过了", "我刚才过了"},
+		{"<quote id='谁'/><quote id='30006'/>收到", "<quote id='谁'/>收到"},
 		{"没有标记", "没有标记"},
 	}
 	for _, item := range cases {

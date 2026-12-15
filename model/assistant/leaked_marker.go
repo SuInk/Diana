@@ -22,11 +22,10 @@ import (
 // [[/DIANA_REPLY_SINGLE]]、[DAIAN_REPLY_SINGLE] 这几种，群友贴进来的还有 [reply:...]，都在
 // 这三类里。[agent_finalize:正文…] 也漏过，括号里是正文，只去外壳，见 unwrapWrappedReply。
 //
-// 标签写法 <diana-…>：@、引用、分条、换行留给后面消费，其余认不出的整个删掉；
-// 不带 diana- 前缀的尖括号（群友贴的 HTML、泛型）不动。
+// 标签写法 <diana-…>：分条、换行留给后面消费，其余认不出的整个删掉；
+// 不带 diana- 前缀的尖括号（群友贴的 HTML、泛型，以及 @ 和引用的 <at>、<quote/>）不动。
 //
-// 全角【】同样处理。这些放过：网址和 Markdown 链接；正规的 <diana-at id="ID"/>（要留给
-// 后面翻译成平台的 @）；OneBot 的 [CQ:…] 段；脱敏占位符 [REDACTED_*]（给人看的）；
+// 全角【】同样处理。这些放过：网址和 Markdown 链接；OneBot 的 [CQ:…] 段；脱敏占位符 [REDACTED_*]（给人看的）；
 // 代码块和行内代码。它只兜底，能解析的标记应该在前面就被消费掉。
 var leakedControlMarkerPattern = regexp.MustCompile(mentionCodeSpanAlternation +
 	`\[\[[^\[\]\n]{1,200}\]\]` +
@@ -56,8 +55,7 @@ func containsHan(text string) bool {
 }
 
 func isConsumableDianaTag(token string) bool {
-	return strings.HasPrefix(token, dianaMentionMarkerPrefix) || strings.HasPrefix(token, replyMarkerPrefix) ||
-		token == notificationSplitMarker || token == notificationLineMarker
+	return token == notificationSplitMarker || token == notificationLineMarker
 }
 
 func stripLeakedControlMarkers(text string) string {

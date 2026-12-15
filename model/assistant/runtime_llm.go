@@ -1109,7 +1109,7 @@ func historyPromptText(event MessageEvent) string {
 }
 
 func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotConfig) string {
-	text := promptPlainText(event.Segments)
+	text := PlainText(event.Segments)
 	if text == "" && !hasImageSegment(event.Segments) {
 		text = event.RawMessage
 	}
@@ -1152,7 +1152,7 @@ func historyMediaPromptText(event MessageEvent, descriptions []string, withText 
 	if imageCount+videoCount+videoFrameCount+audioCount+fileCount == 0 {
 		return ""
 	}
-	text := rawMessageWithoutImagePlaceholders(promptPlainText(event.Segments))
+	text := rawMessageWithoutImagePlaceholders(PlainText(event.Segments))
 	if historySenderRole(event, configs...) == "bot" {
 		text = cleanStickerHistory(text)
 	}
@@ -1339,7 +1339,7 @@ func currentMessageIDTag(event MessageEvent) string {
 }
 
 func proactiveTurnPromptText(event MessageEvent, fallbackText string, chatIn bool, overrides PromptOverrides) string {
-	text := strings.TrimSpace(promptPlainText(event.Segments))
+	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" && !hasImageSegment(event.Segments) {
 		text = strings.TrimSpace(firstNonEmpty(fallbackText, event.RawMessage))
 	}
@@ -1411,7 +1411,7 @@ func quotedPromptText(quoted *QuotedMessage) string {
 	if quoted == nil {
 		return ""
 	}
-	text := promptPlainText(quoted.Segments)
+	text := PlainText(quoted.Segments)
 	if hasImageSegment(quoted.Segments) {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}

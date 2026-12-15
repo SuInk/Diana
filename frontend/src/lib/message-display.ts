@@ -45,10 +45,15 @@ function readableCQ(payload: string): string {
   return `[${cqLabels[type] ?? `消息组件:${type || "未知"}`}]`;
 }
 
-// <diana-quote id="ID"/>（旧写法 [diana-reply:ID]）是入站给模型、出站给适配器用的引用标记，不该出现在界面上。事件
-// 列表的正文由后端渲染成「[回复 某人：原话]」，但实时事件流和早先存下的正文里还会
+// <quote id='ID'/> 是入站给模型、出站给适配器用的引用标记，不该出现在界面上。事件
+// 列表的正文由后端渲染成「[回复 某人：原话]」，但实时事件流和存下的正文里还会
 // 带着它——这里只能退回一个「[回复]」：手上只有一个消息 ID，说不出回的是谁。
-const replyMarkerPattern = /<diana-quote\s+id="([^"]+)"\s*\/>|\[(?:diana-reply|回复):([^\]]+)\]/g;
+// 2026-12-16 前入库的是 <diana-quote id="ID"/>（更早是 [diana-reply:ID]），兼容到 2027-06-16。
+const replyMarkerPattern = /<quote\s+id='([^']+)'\s*\/>|<diana-quote\s+id="([^"]+)"\s*\/>|\[(?:diana-reply|回复):([^\]]+)\]/g;
+
+// @ 标记 <at name='昵称'>ID</at> 显示成「@昵称」，没带昵称时显示「@ID」。
+// 旧写法 <diana-at id="ID"/> 同上兼容到 2027-06-16。
+const atMarkerPattern = /<at(?:\s+name='([^'<>]*)')?>([^<>]*)<\/at>|<diana-at\s+id="([^"]+)"\s*\/>/g;
 
 // 早先存下的正文里，合并转发写成「[合并转发:<一长串 base64 resid>]」。那串东西没有
 // 任何一处会再读它，在列表里只是把正文挤出屏幕。新写入的正文后端已经渲染成「[合并
@@ -60,6 +65,7 @@ export function displayMessageText(value?: string): string {
   const rendered = value
     .replace(/\[CQ:([^\]]+)\]/gi, (_match, payload: string) => readableCQ(payload))
     .replace(replyMarkerPattern, "[回复] ")
+    .replace(atMarkerPattern, (_match, name?: string, id?: string, legacyID?: string) => `@${name || id || legacyID || ""}`)
     .replace(forwardMarkerPattern, "[合并转发]");
   return decodeEntities(rendered)
     .replace(/[ \t]+\n/g, "\n")

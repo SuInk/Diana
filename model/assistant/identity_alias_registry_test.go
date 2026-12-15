@@ -154,9 +154,9 @@ func TestIdentityPrivacyProtectRequestPreScansLaterMessages(t *testing.T) {
 			t.Fatalf("前置消息仍泄漏原始 openid: %s", msg.Content)
 		}
 	}
-	// 系统提示词里的示例占位符 <diana-at id="user_id"/> 绝不能把 "user_id" 登记成账号并改写 JSON 键名。
+	// 系统提示词里的示例占位符 <at>user_id</at> 绝不能把 "user_id" 登记成账号并改写 JSON 键名。
 	placeholderReq := scope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{
-		{Role: llm.RoleSystem, Content: `示例：<diana-at id="user_id"/>`},
+		{Role: llm.RoleSystem, Content: `示例：<at>user_id</at>`},
 		{Role: llm.RoleUser, Content: `{"user_id":"10002","display_name":"Alice"}`},
 	}})
 	if !strings.Contains(placeholderReq.Messages[1].Content, `"user_id":"u_`) {

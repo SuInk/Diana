@@ -113,7 +113,7 @@ func TestDefaultReplyFiltersHandleCurrentTags(t *testing.T) {
 		{"好的<diana-unknown/>继续", "好的继续"},
 		{"好的</diana-single>继续", "好的继续"},
 		{"保留[OTHER_VALUE]和<tag>普通内容</tag>", "保留[OTHER_VALUE]和<tag>普通内容</tag>"},
-		{`<diana-at id="123"/>好<diana-quote id="456"/><diana-message/>再见<diana-br/>`, `<diana-at id="123"/>好<diana-quote id="456"/><diana-message/>再见<diana-br/>`},
+		{`<at>123</at>好<quote id='456'/><diana-message/>再见<diana-br/>`, `<at>123</at>好<quote id='456'/><diana-message/>再见<diana-br/>`},
 		{"示例 `<diana-single/>` 和 <div>正文</div>", "示例 `<diana-single/>` 和 <div>正文</div>"},
 		{"```xml\n<diana-single/>\n```", "```xml\n<diana-single/>\n```"},
 		{"谁说的，这不活得好好的<sticker>st_cc37bf03</sticker>", "谁说的，这不活得好好的"},

@@ -67,8 +67,8 @@ func (p *maiBotStyleTestProvider) Generate(_ context.Context, request llm.Genera
 func TestMaiBotReplyerRunsAfterContentPassAndKeepsDeliveryMarkers(t *testing.T) {
 	cfg := (BotConfig{ReplyComposer: "maibot", SystemPrompt: "身份", BotAccount: "bot"}).WithDefaults()
 	provider := &maiBotStyleTestProvider{responses: []string{
-		"<diana-quote id=\"12345\"/><diana-at id=\"10002\"/> 在海边基站会来回切<diana-message/>别优化我，我少说两句",
-		"<diana-quote id=\"99999\"/><diana-at id=\"99999\"/>别优化我，我少说两句呜呜<diana-message/>",
+		"<quote id='12345'/><at>10002</at> 在海边基站会来回切<diana-message/>别优化我，我少说两句",
+		"<quote id='99999'/><at>99999</at>别优化我，我少说两句呜呜<diana-message/>",
 	}}
 	runtime := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
 	event := MessageEvent{Kind: EventKindGroup, MessageID: "12345", UserID: "10001", SenderName: "群友", RawMessage: "你太啰嗦了"}
@@ -88,7 +88,7 @@ func TestMaiBotReplyerRunsAfterContentPassAndKeepsDeliveryMarkers(t *testing.T) 
 	if len(second.Tools) != 0 || len(second.Messages) == 0 || strings.Contains(second.Messages[0].Content, "content-system-marker") {
 		t.Fatalf("replyer was not isolated: %#v", second)
 	}
-	if !strings.Contains(reply, "<diana-quote id=\"12345\"/>") || !strings.Contains(reply, "<diana-at id=\"10002\"/>") || !strings.Contains(reply, "别优化我，我少说两句呜呜") {
+	if !strings.Contains(reply, "<quote id='12345'/>") || !strings.Contains(reply, "<at>10002</at>") || !strings.Contains(reply, "别优化我，我少说两句呜呜") {
 		t.Fatalf("final reply lost content or delivery markers: %q", reply)
 	}
 	if strings.Contains(reply, "99999") {

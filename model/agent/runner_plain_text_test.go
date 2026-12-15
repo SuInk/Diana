@@ -54,6 +54,7 @@ func TestPlainTextNeedsRepairOnlyForBareActions(t *testing.T) {
 		"腿子不发，想要图自己找去~":          false,
 		"我查一下":                   false,
 		"<diana-quote id=\"im_message_1\"/>好呀": false,
+		"<quote id='im_message_1'/>好呀":         false,
 		"[1] 第一条 [2] 第二条":                      false,
 		"（笑）这个还行":                              false,
 	} {

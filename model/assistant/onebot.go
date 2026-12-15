@@ -952,15 +952,15 @@ func AtMentionText(qq, name string) string {
 // 时不会被调用，查不到名字返回空串即可。
 type AtMentionNameResolver func(userID string) string
 
-// plainTextOptions 调整两处标记的渲染方式。零值等于 PlainText 的原行为：at 段只有
-// 号码时就写号码，引用段写成给模型看的 <diana-quote id="ID"/>。
+// plainTextOptions 调整几处标记的渲染方式。零值等于 PlainText 的原行为：at 段写成
+// <at name='昵称'>账号</at>，引用段写成 <quote id='ID'/>。
 type plainTextOptions struct {
 	// resolveName 只在 at 段自己没带昵称时被调用。
 	resolveName AtMentionNameResolver
 	// renderAt 换掉 at 段的渲染，优先于 resolveName。返回空串表示这一段不写出来。
 	renderAt func(userID string) string
-	// atTags 把 at 段直接写成给模型看的 <at name='昵称'>账号</at>，见 promptPlainText。
-	atTags bool
+	// readableAt 把 at 段写成给人看的「@昵称（账号）」，控制台和网页聊天显示用。
+	readableAt bool
 	// renderReply 换掉引用段的渲染。返回空串表示这一段不写出来。
 	renderReply func(messageID string) string
 	// renderForward 换掉合并转发段的渲染。留空时保持 PlainText 的原行为——正文里
@@ -968,16 +968,13 @@ type plainTextOptions struct {
 	renderForward func(segment MessageSegment) string
 }
 
-// PlainText 将 OneBot segment 列表转换为可读纯文本。
+// PlainText 将 OneBot segment 列表转换为入库和给模型看的纯文本。@ 和引用照
+// chatluna 写成 <at name='昵称'>账号</at>、<quote id='ID'/>：入库、内部和给模型看的
+// 是同一套写法，读的时候不用再来回转换。at 段直接写成标签，不先写成「@昵称（账号）」
+// 再用正则拆回：昵称自带括号（群名片「Diana（bot）」）时拆错，12-10 生产 @ 的对象
+// 成了「bot」。账号和昵称本来就是 at 段里分开的两个字段。
 func PlainText(segments []MessageSegment) string {
 	return plainTextWithOptions(segments, plainTextOptions{})
-}
-
-// promptPlainText 是给模型看的正文：at 段直接写成 <at name='昵称'>账号</at>。
-// 以前先写成「@昵称（账号）」再用正则拆回标签，昵称自带括号（群名片「Diana（bot）」）
-// 时拆错，12-10 生产 @ 的对象成了「bot」。账号和昵称本来就是 at 段里分开的两个字段。
-func promptPlainText(segments []MessageSegment) string {
-	return plainTextWithOptions(segments, plainTextOptions{atTags: true})
 }
 
 func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) string {
@@ -996,10 +993,10 @@ func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) s
 				if name == "" && options.resolveName != nil {
 					name = strings.TrimSpace(options.resolveName(qq))
 				}
-				if options.atTags {
-					builder.WriteString(chatAtTag(qq, name))
-				} else {
+				if options.readableAt {
 					builder.WriteString(AtMentionText(qq, name))
+				} else {
+					builder.WriteString(chatAtTag(qq, name))
 				}
 				builder.WriteString(" ")
 			}
@@ -1116,15 +1113,18 @@ func expandMarkdownImages(segments []MessageSegment) []MessageSegment {
 	return out
 }
 
-// replyMarkerPrefix 是 Diana 自己的引用标记，与具体平台无关：入站把各平台的
-// 回复关系渲染成它交给模型，出站再解析回 OutgoingMessage.ReplyMessageID，由各
-// 平台适配器落成自己的形式（OneBot 的 reply 段、Telegram 的 reply_to_message_id）。
-// 用带前缀的自有词而不是平台原生说法，既跨平台统一，也不会和正文里的自然表达撞车。
-const replyMarkerPrefix = `<diana-quote id="`
+// 引用标记照 chatluna-character 写成 <quote id='ID'/>（出站时它把引用写成
+// h('quote', { id })），与具体平台无关：入站把各平台的回复关系写成它入库、交给模型，
+// 出站再解析回 OutgoingMessage.ReplyMessageID，由各平台适配器落成自己的形式
+// （OneBot 的 reply 段、Telegram 的 reply_to_message_id）。
+const (
+	replyMarkerPrefix = `<quote id='`
+	replyMarkerSuffix = `'/>`
+)
 
 // replyMarkerFor 生成一个引用标记。
 func replyMarkerFor(messageID string) string {
-	return replyMarkerPrefix + strings.TrimSpace(messageID) + dianaMarkerIDSuffix
+	return replyMarkerPrefix + strings.TrimSpace(messageID) + replyMarkerSuffix
 }
 
 // extractOutgoingReplyMarker 解析模型写在正文开头的引用标记。
@@ -1137,48 +1137,37 @@ func extractOutgoingReplyMarker(text string) (string, string, bool) {
 	if !strings.HasPrefix(text, replyMarkerPrefix) {
 		return "", text, false
 	}
-	prefix := replyMarkerPrefix
-	end := strings.Index(text, dianaMarkerIDSuffix)
+	end := strings.Index(text, replyMarkerSuffix)
 	if end < 0 {
 		return "", text, false
 	}
-	id := text[len(prefix):end]
+	id := text[len(replyMarkerPrefix):end]
 	if !validReplyMarkerPayload(id) {
 		return "", text, false
 	}
-	return id, strings.TrimLeft(text[end+len(dianaMarkerIDSuffix):], " \t\r\n"), true
+	return id, strings.TrimLeft(text[end+len(replyMarkerSuffix):], " \t\r\n"), true
 }
 
-// stripReplyMarkers 去掉正文里 Diana 自己渲染的引用标记。标记表达的是回复关系，
-// 不是发送者写下的字：拿它做触发称呼匹配，等于任何人回复任何一条消息都会因为
-// 标记里的 "diana" 命中称呼，从而被当成在叫机器人。
+// stripReplyMarkers 去掉正文里的引用标记。标记表达的是回复关系，不是发送者写下
+// 的字：拿它做触发称呼匹配，旧写法 <diana-quote/> 里的 "diana" 会让任何人回复任何
+// 一条消息都命中称呼，从而被当成在叫机器人。新旧两种写法都去掉。
 func stripReplyMarkers(text string) string {
-	for _, prefix := range []string{replyMarkerPrefix} {
-		offset := 0
-		for {
-			relative := strings.Index(text[offset:], prefix)
-			if relative < 0 {
-				break
-			}
-			start := offset + relative
-			relativeEnd := strings.Index(text[start:], dianaMarkerIDSuffix)
-			if relativeEnd < 0 {
-				break
-			}
-			end := start + relativeEnd
-			// 宽松形态：这里同样拿不到平台上下文，QQ 官方长 ID 要认得出；无法发送
-			// 的目标在消费侧另有校验。
-			if !validReplyMarkerPayload(text[start+len(prefix) : end]) {
-				// 不是真的标记，跳过这次命中继续往后找，别漏掉后面的真标记。
-				offset = start + len(prefix)
-				continue
-			}
-			text = text[:start] + text[end+len(dianaMarkerIDSuffix):]
-			offset = start
-		}
+	if !strings.Contains(text, "quote id=") {
+		return text
 	}
-	return text
+	return replyMarkerTokenPattern.ReplaceAllStringFunc(text, func(token string) string {
+		match := replyMarkerTokenPattern.FindStringSubmatch(token)
+		// 宽松形态：这里拿不到平台上下文，QQ 官方长 ID 要认得出；无法发送的目标在
+		// 消费侧另有校验。认不出的不是真标记，原样留着。
+		if !validReplyMarkerPayload(firstNonEmpty(match[1], match[2])) {
+			return token
+		}
+		return ""
+	})
 }
+
+// replyMarkerTokenPattern 匹配一个引用标记，新写法和入库的旧写法都认。
+var replyMarkerTokenPattern = regexp.MustCompile(`<quote id='([^'\n]{1,200})'/>|<diana-quote id="([^"\n]{1,200})"/>`)
 
 func validOutgoingReplyMessageID(id string) bool {
 	if strings.HasPrefix(id, "-") {
@@ -1328,7 +1317,7 @@ func TextToOneBotSegments(text string) []MessageSegment {
 
 func textToOneBotSegments(text string, allowPlainAt bool) []MessageSegment {
 	// 平台中立的提及标记先翻成 CQ at 码，后面照原路走。模型写的是
-	// <diana-at id="ID"/>，OneBot 这边它就是一个 at 段。
+	// <at>ID</at>，OneBot 这边它就是一个 at 段。
 	parsed := CQToSegments(dianaMentionsToCQ(text))
 	segments := make([]MessageSegment, 0, len(parsed)+2)
 	for index, segment := range parsed {

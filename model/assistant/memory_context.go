@@ -214,8 +214,10 @@ func (r *Runtime) touchRetrievedMemories(ctx context.Context, store StructuredMe
 	}()
 }
 
-// memoryRetrievalMarkerPattern 匹配正文里 Diana 自己的引用、@ 等标记。
-var memoryRetrievalMarkerPattern = regexp.MustCompile(`<diana-[a-z]+(?: id="[^"]*")?/>`)
+// memoryRetrievalMarkerPattern 匹配正文里的引用、@ 等标记：<quote id='…'/>、
+// <at name='昵称'>ID</at>，以及 Diana 自己的 <diana-…/>（含 2026-12-16 前入库的旧 @
+// 和引用写法）。@ 只留下昵称。
+var memoryRetrievalMarkerPattern = regexp.MustCompile(`<diana-[a-z]+(?: id="[^"]*")?/>|<quote id='[^'\n]*'/>|<at(?:\s+name='([^'<>\n]*)')?>[^<>\n]*</at>`)
 
 func memoryRetrievalText(event MessageEvent, current string) string {
 	// 「戳一戳」是事件旁白，拿它当关键词会命中其他群里无关的互动。
@@ -224,7 +226,7 @@ func memoryRetrievalText(event MessageEvent, current string) string {
 	}
 	// 标记是给模型和出站适配器看的协议写法，不是用户说的话。留在检索词里，
 	// 「diana」「id」会对上每一条提到 Diana 的摘要。
-	current = memoryRetrievalMarkerPattern.ReplaceAllString(current, " ")
+	current = memoryRetrievalMarkerPattern.ReplaceAllString(current, " $1 ")
 	parts := []string{strings.TrimSpace(current)}
 	if event.Quoted != nil {
 		parts = append(parts, quotedPromptText(event.Quoted))

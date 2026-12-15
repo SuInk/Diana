@@ -633,7 +633,7 @@ func transcriptFreshLines(recent []transcriptLine, previous *transcriptTurn, las
 		old, seen := previous.sources[line.key]
 		trigger := previous.lastIDs[line.key] || previous.lastIDs[id]
 		if seen || trigger {
-			full := id != "" && strings.Contains(lastText, chatQuoteTag(id))
+			full := id != "" && strings.Contains(lastText, replyMarkerFor(id))
 			if update := transcriptImageUpdate(line.text, id, old, full); update != "" {
 				updates = append(updates, update)
 			} else if seen && old != line.text && transcriptBody(old) != transcriptBody(line.text) {

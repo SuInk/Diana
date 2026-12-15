@@ -164,7 +164,7 @@ func TestOneBotMemberLookupRequiresFreshRoster(t *testing.T) {
 				if toolErr != nil || !strings.Contains(output, `"membership_verified":true`) {
 					t.Fatalf("output=%s err=%v", output, toolErr)
 				}
-			} else if toolErr == nil || strings.Contains(output, dianaMentionMarkerPrefix) {
+			} else if toolErr == nil || strings.Contains(output, mentionMarkerPrefix) {
 				t.Fatalf("unverified member exposed: %s %v", output, toolErr)
 			}
 		})
@@ -230,7 +230,7 @@ func TestOneBotNonMemberFallsBackToAccountProfile(t *testing.T) {
 		output, err := tool.Run(context.Background(), map[string]any{"operation": "member_info", "user_id": "41001"})
 		valid := profile["user_id"] == "41001" && profile["nickname"] == "T"
 		if valid {
-			if err != nil || !strings.Contains(output, `"nickname":"T"`) || !strings.Contains(output, `"membership_verified":false`) || strings.Contains(output, dianaMentionMarkerPrefix) || strings.Contains(output, "must-not-leak") || strings.Contains(output, `"role":"owner"`) {
+			if err != nil || !strings.Contains(output, `"nickname":"T"`) || !strings.Contains(output, `"membership_verified":false`) || strings.Contains(output, mentionMarkerPrefix) || strings.Contains(output, "must-not-leak") || strings.Contains(output, `"role":"owner"`) {
 				t.Fatalf("profile mistaken for membership: %s %v", output, err)
 			}
 		} else if err == nil {

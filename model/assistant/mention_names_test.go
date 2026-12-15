@@ -79,8 +79,8 @@ func TestEnrichAtMentionNamesReachesHistoryAddressingAndPrivacyMask(t *testing.T
 	if AtMentionName(rawSegs[0]) != "" {
 		t.Fatal("enrichAtMentionNames 不应原地改写调用方的 segment map")
 	}
-	if got := PlainText(enriched.Segments); !strings.Contains(got, "@Alice（10001）") {
-		t.Fatalf("补名后的 PlainText = %q，期望包含 @Alice（10001）", got)
+	if got := PlainText(enriched.Segments); !strings.Contains(got, "<at name='Alice'>10001</at>") {
+		t.Fatalf("补名后的 PlainText = %q，期望包含 <at name='Alice'>10001</at>", got)
 	}
 
 	// addressing JSON 同步带上被 @ 成员的昵称。
@@ -261,7 +261,7 @@ func TestEnrichAtMentionNamesSkipsDefaultBotPlaceholderName(t *testing.T) {
 		},
 	}
 	got := PlainText(r.enrichAtMentionNames(context.Background(), event).Segments)
-	if strings.Contains(got, DefaultProfileName) || !strings.Contains(got, "@42") {
+	if strings.Contains(got, DefaultProfileName) || !strings.Contains(got, "<at>42</at>") {
 		t.Fatalf("未命名的默认机器人占位不应写入 @ 昵称：%q", got)
 	}
 }

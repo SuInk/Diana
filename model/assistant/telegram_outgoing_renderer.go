@@ -38,8 +38,8 @@ func renderTelegramOutgoingText(text string, names, usernames map[string]string)
 	renderer := newTelegramOutgoingRenderer(reserved)
 	text = renderer.protectCode(text)
 	text = spaceAfterTelegramMentions(text)
-	text = dianaMentionMarkerPattern.ReplaceAllStringFunc(text, func(marker string) string {
-		id := dianaMentionMarkerPattern.FindStringSubmatch(marker)[1]
+	text = mentionMarkerPattern.ReplaceAllStringFunc(text, func(marker string) string {
+		id := mentionMarkerPattern.FindStringSubmatch(marker)[1]
 		display := mentionDisplayText(names[id])
 		entity := telegramEntitySpec{Type: "text_mention", URL: "diana-mention:" + id}
 		if username := usernames[id]; username != "" && normalizeTelegramMentionUsername(username) == username {
@@ -58,7 +58,7 @@ func renderTelegramOutgoingText(text string, names, usernames map[string]string)
 // 「@alice你好」读起来像一个词，用户名还会和后文粘在一起。紧跟强调符号时
 // 空格补在符号之后，免得「**@a **」让粗体闭合失效；后面是空白、标点或结尾就不补。
 func spaceAfterTelegramMentions(text string) string {
-	matches := dianaMentionMarkerPattern.FindAllStringIndex(text, -1)
+	matches := mentionMarkerPattern.FindAllStringIndex(text, -1)
 	if len(matches) == 0 {
 		return text
 	}
@@ -74,7 +74,7 @@ func spaceAfterTelegramMentions(text string) string {
 		if end == len(text) {
 			continue
 		}
-		if strings.HasPrefix(text[end:], dianaMentionMarkerPrefix) {
+		if strings.HasPrefix(text[end:], mentionMarkerPrefix) {
 			out.WriteByte(' ')
 			continue
 		}

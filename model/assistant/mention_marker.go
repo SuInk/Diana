@@ -9,15 +9,11 @@ import (
 	"unicode/utf16"
 )
 
-// 提及用平台中立的标记，不再让模型直接写 OneBot 的 CQ 码。
+// 提及用平台中立的标记，不让模型直接写 OneBot 的 CQ 码。
 //
-// Diana 自己的另外两个标记早就是中立的：<diana-message/> 在 splitReply 里就消化掉了，
-// <diana-quote id="ID"/> 由 applyOutgoingReplyMarker 抽成 ReplyMessageID，两个平台各自
-// 映射。只有 @ 还在教方言——而 replyMentionPrompt 只看 event.Kind 是不是群聊、
-// 不看平台，于是 Telegram 群里它同样教模型写 [CQ:at,qq=…]，而 TelegramChannel.Send
-// 是把正文原样发出去的：那边的人看到的就是字面量 [CQ:at,qq=10001]。
-//
-// 现在统一成 <diana-at id="<用户ID>"/>，出站时按平台翻译：
+// 标记照 chatluna-character 写成 <at>用户ID</at>：模型在聊天记录里读到的、回复里写
+// 的、入库的和出站前的中间格式都是这一套（聊天记录里带昵称，写成
+// <at name='昵称'>ID</at>，见 chatAtTag），出站时按平台翻译：
 //
 //   - OneBot：换成 CQ at 码，后续照原路进 at 段。
 //   - Telegram：换成「@昵称」文本，同时给 sendMessage 传一条 text_mention entity
@@ -26,14 +22,15 @@ import (
 //
 // 标记里放 id 而不是昵称：昵称会改、会重名，而 id 是 replyMentionCandidates 里
 // 给模型的那份候选名单的键。显示用的昵称在出站时按 id 查（见 MentionNames）。
-const dianaMentionMarkerPrefix = `<diana-at id="`
+const (
+	mentionMarkerPrefix = `<at>`
+	mentionMarkerSuffix = `</at>`
+)
 
-// dianaMarkerIDSuffix 收住带 id 的标记：<diana-at id="…"/>、<diana-quote id="…"/>。
-const dianaMarkerIDSuffix = `"/>`
-
-// dianaMentionMarkerPattern 里的 id 允许字母数字下划线和负号：脱敏开启时模型
-// 复制回来的是 im_user_xxx 这种别名，还原成真实 id 之前也要能匹配上。
-var dianaMentionMarkerPattern = regexp.MustCompile(`<diana-at id="([A-Za-z0-9_-]{1,64})"/>`)
+// mentionMarkerPattern 里的 id 允许字母数字下划线和负号：脱敏开启时模型
+// 复制回来的是 im_user_xxx 这种别名，还原成真实 id 之前也要能匹配上。带昵称的
+// <at name='…'>ID</at> 由 normalizeAtTags 先收成这个形态。
+var mentionMarkerPattern = regexp.MustCompile(`<at>([A-Za-z0-9_-]{1,64})</at>`)
 
 // dianaMentionSpan 是一次提及在渲染结果里的位置，偏移量按 UTF-16 码元计
 // ——Telegram 的 entity 就是这么算的，一个 emoji 占两个。
@@ -46,12 +43,12 @@ type dianaMentionSpan struct {
 
 // mentionMarkerFor 生成一个提及标记。提示词和工具返回值都用它，避免各处手写。
 func mentionMarkerFor(userID string) string {
-	return dianaMentionMarkerPrefix + strings.TrimSpace(userID) + dianaMarkerIDSuffix
+	return mentionMarkerPrefix + strings.TrimSpace(userID) + mentionMarkerSuffix
 }
 
 // mentionedIDsInText 列出正文里被提及的 id，顺序与出现顺序一致，不去重之外的加工。
 func mentionedIDsInText(text string) []string {
-	matches := dianaMentionMarkerPattern.FindAllStringSubmatch(text, -1)
+	matches := mentionMarkerPattern.FindAllStringSubmatch(text, -1)
 	if len(matches) == 0 {
 		return nil
 	}
@@ -70,16 +67,25 @@ func mentionedIDsInText(text string) []string {
 
 // dianaMentionsToCQ 把标记翻成 OneBot 的 CQ at 码。
 func dianaMentionsToCQ(text string) string {
-	if !strings.Contains(text, dianaMentionMarkerPrefix) {
+	text = upgradeLegacyChatMarkers(text)
+	if !strings.Contains(text, mentionMarkerPrefix) {
 		return text
 	}
-	return dianaMentionMarkerPattern.ReplaceAllString(text, "[CQ:at,qq=$1]")
+	// 代码里的 <at> 是在展示写法，照字面留着。
+	return mentionMarkerOutsideCodePattern.ReplaceAllStringFunc(text, func(token string) string {
+		if isMentionCodeSpan(token) {
+			return token
+		}
+		return "[CQ:at,qq=" + mentionMarkerOutsideCodePattern.FindStringSubmatch(token)[1] + "]"
+	})
 }
+
+var mentionMarkerOutsideCodePattern = regexp.MustCompile(mentionCodeSpanAlternation + `<at>([A-Za-z0-9_-]{1,64})</at>`)
 
 // renderDianaMentions 把标记换成可读文本，并给出每个提及在结果里的位置。
 // Telegram 侧用它同时拿到正文和 entity 需要的偏移量。
 func renderDianaMentions(text string, names map[string]string) (string, []dianaMentionSpan) {
-	if !strings.Contains(text, dianaMentionMarkerPrefix) {
+	if !strings.Contains(text, mentionMarkerPrefix) {
 		return text, nil
 	}
 	text = dropUnnamedMentions(text, func(id string) bool { return strings.TrimSpace(names[id]) != "" })
@@ -87,7 +93,7 @@ func renderDianaMentions(text string, names map[string]string) (string, []dianaM
 	var spans []dianaMentionSpan
 	offset := 0
 	last := 0
-	for _, bounds := range dianaMentionMarkerPattern.FindAllStringSubmatchIndex(text, -1) {
+	for _, bounds := range mentionMarkerPattern.FindAllStringSubmatchIndex(text, -1) {
 		plain := text[last:bounds[0]]
 		builder.WriteString(plain)
 		offset += utf16Length(plain)
@@ -114,12 +120,12 @@ func mentionDisplayText(name string) string {
 // dropUnnamedMentions 去掉查不到名字的提及标记，连同它后面跟着的空格；标记在行尾时
 // 去掉前面的空格。named 报告某个 id 有没有可显示的名字。
 func dropUnnamedMentions(text string, named func(id string) bool) string {
-	if !strings.Contains(text, dianaMentionMarkerPrefix) {
+	if !strings.Contains(text, mentionMarkerPrefix) {
 		return text
 	}
 	var out strings.Builder
 	last := 0
-	for _, bounds := range dianaMentionMarkerPattern.FindAllStringSubmatchIndex(text, -1) {
+	for _, bounds := range mentionMarkerPattern.FindAllStringSubmatchIndex(text, -1) {
 		if named(text[bounds[2]:bounds[3]]) {
 			continue
 		}
@@ -152,7 +158,7 @@ func utf16Length(text string) int {
 //
 // 标记的语法是模型手写的，写歪就没人认得出来。线上 9/20 换上 mimo-x-flash-preview
 // 之后一天里写出六种形态：<diana-at:ID>、(diana-at:ID)、[ diana-at:ID ]、
-// @diana-at-ID，以及光秃秃一个 @diana-at。dianaMentionMarkerPattern 一个都不认，
+// @diana-at-ID，以及光秃秃一个 @diana-at。mentionMarkerPattern 一个都不认，
 // 于是它们原样当正文发进群——截图里那句「@diana-at-30007 撤啥呀」就是这么来的。
 //
 // 提示词已经写明唯一合法写法，但小模型记得有这个标记、不记得确切语法是常态，
@@ -168,12 +174,12 @@ func utf16Length(text string) int {
 // 那是在展示写法，不是要提及谁。
 const mentionCodeSpanAlternation = "(?s)```.*?```|~~~.*?~~~|`[^`\n]*`|"
 
-// dianaCanonicalIDTagAlternation 匹配一个完整的标准 @ 或引用标签，接在正则开头的
+// canonicalIDTagAlternation 匹配一个完整的标准 @ 或引用标签，接在正则开头的
 // 分支里，让写歪标记的兜底规则把它当整块跳过。
-const dianaCanonicalIDTagAlternation = `<diana-(?:at|quote) id="[^"\n]{1,200}"/>|`
+const canonicalIDTagAlternation = `<at>[^<\n]{1,200}</at>|<quote id='[^'\n]{1,200}'/>|`
 
-func isCanonicalDianaIDTag(token string) bool {
-	return strings.HasPrefix(token, dianaMentionMarkerPrefix) || strings.HasPrefix(token, replyMarkerPrefix)
+func isCanonicalIDTag(token string) bool {
+	return strings.HasPrefix(token, mentionMarkerPrefix) || strings.HasPrefix(token, replyMarkerPrefix)
 }
 
 var (
@@ -181,7 +187,7 @@ var (
 	dianaMentionVariantCore = `[Dd]iana[-_ ]?at[ \t]*[:：=-][ \t]*([A-Za-z0-9_-]{1,64})`
 	// 连同外壳一起吃掉：方括号、尖括号、圆括号、花括号、中文方括号，或者一个 @。
 	// 标准标签整块先吃掉、原样放回，免得 id 里恰好带着 diana-at 字样时被拆开改写。
-	dianaMentionVariantPattern = regexp.MustCompile(mentionCodeSpanAlternation + dianaCanonicalIDTagAlternation +
+	dianaMentionVariantPattern = regexp.MustCompile(mentionCodeSpanAlternation + canonicalIDTagAlternation +
 		`[\[<({【]?[ \t]*@?[ \t]*` + dianaMentionVariantCore + `[ \t]*[\]>)}】]?`)
 	dianaMentionVariantIDPattern = regexp.MustCompile(dianaMentionVariantCore)
 	// 归一之后还剩下的标记残骸：括号里裹着 diana-at 的任何东西，以及没带 id 的裸写。
@@ -196,7 +202,7 @@ func normalizeDianaMentionVariants(text string) string {
 		return text
 	}
 	return dianaMentionVariantPattern.ReplaceAllStringFunc(text, func(token string) string {
-		if isMentionCodeSpan(token) || isCanonicalDianaIDTag(token) {
+		if isMentionCodeSpan(token) || isCanonicalIDTag(token) {
 			return token
 		}
 		match := dianaMentionVariantIDPattern.FindStringSubmatch(token)
@@ -244,7 +250,7 @@ var namedIDMentionPattern = regexp.MustCompile(mentionCodeSpanAlternation +
 
 // promotePlainIDMentions 把「@<成员 ID>」「@昵称（成员 ID）」纯文本改回提及标记。
 //
-// 模型偶尔不写 <diana-at/>，直接写「@im_user_xxx」：它照抄的是自己历史发言里渲染
+// 模型偶尔不写 <at>ID</at>，直接写「@im_user_xxx」：它照抄的是自己历史发言里渲染
 // 出来的样子（见 assistantHistoryPlainText）。隐私代理把别名还原成真实 ID 之后，
 // 这串数字就当正文发进了群，对方没有提醒，读的人也认不出是谁。模型本意就是 @ 这个
 // 人，所以只要 ID 是本会话里认得的成员，就当成真提及发；认不出的数字原样留着，
@@ -288,7 +294,7 @@ func promotePlainIDMentions(text string, known func(id string) bool) string {
 
 // usableMentionMarker 判断这段残骸是不是一个照常发出去就行的正规标记。
 func usableMentionMarker(token string, acceptable func(id string) bool) bool {
-	match := dianaMentionMarkerPattern.FindStringSubmatch(token)
+	match := mentionMarkerPattern.FindStringSubmatch(token)
 	if match == nil || match[0] != token {
 		return false
 	}

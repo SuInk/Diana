@@ -675,7 +675,7 @@ func TestTranscriptSkipsReplySplitAtComma(t *testing.T) {
 }
 
 func TestTranscriptQuotedSplitReplyUsesHistorySyntax(t *testing.T) {
-	prev := oneRound("问", `<diana-quote id="m1"/>第一句<diana-message/>第二句`)
+	prev := oneRound("问", `<quote id='m1'/>第一句<diana-message/>第二句`)
 	const echo = "<quote id='m1'/>第一句\n第二句"
 	b := buildTranscriptContext([]llm.Message{
 		{Role: llm.RoleAssistant, Content: echo, SourceKey: "out"},
@@ -884,11 +884,11 @@ func TestTranscriptLateMediaPreviewAndQuote(t *testing.T) {
 	if strings.Count(again.messages[0].Content, "画") != strings.Count(got, "画") {
 		t.Fatal("重复注入旧媒体")
 	}
-	quoted := run(&again.turn, chatQuoteTag("11")+"写了什么")
+	quoted := run(&again.turn, replyMarkerFor("11")+"写了什么")
 	if got := quoted.messages[0].Content; strings.Count(got, "图末") != 3 || strings.Contains(got, "最后一帧") {
 		t.Fatal(got)
 	}
-	quotedClip := run(&again.turn, chatQuoteTag("22")+"最后是什么")
+	quotedClip := run(&again.turn, replyMarkerFor("22")+"最后是什么")
 	if !strings.Contains(quotedClip.messages[0].Content, "最后一帧") {
 		t.Fatal("引用视频时缺失帧描述")
 	}

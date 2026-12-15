@@ -132,7 +132,7 @@ func (r *Runtime) rewriteNoticeText(ctx context.Context, event MessageEvent, sou
 		return "", false
 	}
 	lower := strings.ToLower(raw)
-	for _, marker := range []string{"<diana", "[diana", "[[diana", "[cq:"} {
+	for _, marker := range []string{"<diana", "[diana", "[[diana", "[cq:", replyMarkerPrefix, mentionMarkerPrefix} {
 		if strings.Contains(lower, marker) {
 			return "", false
 		}

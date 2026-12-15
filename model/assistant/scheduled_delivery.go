@@ -145,10 +145,16 @@ func (r *Runtime) deliverNotice(ctx context.Context, event MessageEvent, text st
 }
 
 // noticeTextHasExplicitMention 判断通知正文是否已经显式写了 @（例如周期任务里用
-// <diana-at id="…"/> 点名了群里真正要提醒的对象）。有了就不再在开头硬补建任务的人，
+// <at>ID</at> 点名了群里真正要提醒的对象）。有了就不再在开头硬补建任务的人，
 // 避免「A 设任务让机器人提醒 B 睡觉」发出时既 @A 又喊 B。
+// 存量任务正文里可能还是旧写法 <diana-at id/>，也算。
 func noticeTextHasExplicitMention(text string) bool {
-	return strings.Contains(text, dianaMentionMarkerPrefix) || strings.Contains(text, "[CQ:at,")
+	for _, match := range atTagPattern.FindAllStringSubmatch(upgradeLegacyChatMarkers(text), -1) {
+		if match[3] != "" {
+			return true
+		}
+	}
+	return strings.Contains(text, "[CQ:at,")
 }
 
 // outboundDeliveryOutcomeUnconfirmed 判断发送是否已经交给接入端、只是回执超时未确认。

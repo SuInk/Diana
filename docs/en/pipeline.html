@@ -176,7 +176,7 @@
           <li class="q"><div class="flow-node"><strong>OneBot and over the forward threshold?</strong></div><div class="flow-exits"><span class="flow-exit go"><b>Yes</b>send a merged-forward card (its text gets its own account-safety check); if that check stops it nothing is sent, other failures before the timeout fall back to chunks</span></div></li>
           <li><div class="flow-node"><strong>Chunk by chunk</strong><p>Only the first chunk quotes and mentions; no quote if the trigger was recalled or the reply targets another participant.</p></div></li>
           <li><div class="flow-node"><strong>Pacing</strong><p>From the second chunk: max(300 ms interval, 100 ms per character), capped at 6 seconds, with the typing indicator kept on.</p></div></li>
-          <li><div class="flow-node"><strong>Single exit: sendOutgoingWithResult</strong><p>Mask secrets → prepare local images and audio → resolve <code>&lt;diana-quote/&gt;</code> / <code>&lt;diana-at/&gt;</code> → send-time guards.</p></div></li>
+          <li><div class="flow-node"><strong>Single exit: sendOutgoingWithResult</strong><p>Mask secrets → prepare local images and audio → resolve <code>&lt;quote/&gt;</code> / <code>&lt;at&gt;</code> → send-time guards.</p></div></li>
           <li class="q"><div class="flow-node"><strong>Already sent this step?</strong><p>Fingerprints are kept in the turn's delivery ledger.</p></div><div class="flow-exits"><span class="flow-exit go"><b>Yes</b>skip, reuse the message ID</span></div></li>
           <li><div class="flow-node"><strong>Lease the media share link</strong><p>Renewed to at least ten minutes ahead before every retry.</p></div></li>
           <li class="q"><div class="flow-node"><strong>executeOutboundCall</strong></div><div class="flow-exits"><span class="flow-exit"><b>Kicked / muted</b>give up</span><span class="flow-exit loop"><b>Connection offline</b>fail fast; the queue retries the whole turn later</span><span class="flow-exit loop"><b>Group send fails</b>separate text and media lanes back off exponentially, then a drop cooldown</span></div></li>
@@ -308,7 +308,7 @@
         <h3>Send-time guards</h3>
         <div class="table-wrap"><table><thead><tr><th>Guard</th><th>Condition</th><th>Result</th></tr></thead><tbody>
           <tr><td>Secret masking</td><td>A registered credential appears in the text</td><td>Replaced with a masked value</td></tr>
-          <tr><td>Mention and quote markers</td><td><code>&lt;diana-at/&gt;</code> / <code>&lt;diana-quote/&gt;</code> malformed or pointing at a missing message</td><td>Rewritten or removed</td></tr>
+          <tr><td>Mention and quote markers</td><td><code>&lt;at&gt;</code> / <code>&lt;quote/&gt;</code> malformed or pointing at a missing message</td><td>Rewritten or removed</td></tr>
           <tr><td>Group unavailable</td><td>Confirmed left or disabled</td><td><code>ignored_unavailable_group</code></td></tr>
           <tr><td>Paused</td><td>Within a pause for this person</td><td><code>ignored_response_suppression</code></td></tr>
           <tr><td>Supplement</td><td>The person added a message that was merged into this turn</td><td>This draft is discarded and regenerated</td></tr>

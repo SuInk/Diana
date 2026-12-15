@@ -73,7 +73,7 @@ func TestVoiceCallIDFromTurn(t *testing.T) {
 	}
 }
 
-// 聊天页不能把给模型看的 <diana-quote id="…"/> 原样显示出来：引用段拆成 Quote，
+// 聊天页不能把给模型看的 <quote id='…'/> 原样显示出来：引用段拆成 Quote，
 // 原话在记录里就补上。
 func TestWebChatHistoryRendersQuoteInsteadOfMarker(t *testing.T) {
 	runtime, _, _ := newVoiceCallTestRuntime(t, "")
@@ -93,7 +93,7 @@ func TestWebChatHistoryRendersQuoteInsteadOfMarker(t *testing.T) {
 	}
 	literal := base
 	literal.MessageID, literal.Time = "10003", now+1
-	literal.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": `<diana-quote id="10001"/>还是火锅`}}}
+	literal.Segments = []MessageSegment{{Type: "text", Data: map[string]string{"text": `<quote id='10001'/>还是火锅`}}}
 	for _, event := range []MessageEvent{first, reply, literal} {
 		runtime.remember(runtime.bindInboundEventIdentity(event))
 	}

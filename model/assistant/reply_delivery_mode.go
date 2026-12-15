@@ -98,23 +98,16 @@ func consumeReplyFormatting(reply string) (string, replyDeliveryMode, replyLineB
 func leadingAddressMarkersLength(text string) int {
 	offset := 0
 	for {
-		rest := text[offset:]
-		if !strings.HasPrefix(rest, replyMarkerPrefix) && !strings.HasPrefix(rest, dianaMentionMarkerPrefix) {
+		bounds := leadingAddressMarkerPattern.FindStringIndex(text[offset:])
+		if bounds == nil {
 			return offset
 		}
-		prefix := replyMarkerPrefix
-		if strings.HasPrefix(rest, dianaMentionMarkerPrefix) {
-			prefix = dianaMentionMarkerPrefix
-		}
-		end := strings.Index(rest, dianaMarkerIDSuffix)
-		if end < len(prefix) || strings.ContainsAny(rest[len(prefix):end], " \t\r\n<\"") {
-			return offset
-		}
-		end += len(dianaMarkerIDSuffix)
-		offset += end
-		offset += len(rest[end:]) - len(strings.TrimLeft(rest[end:], " \t\r\n"))
+		offset += bounds[1]
 	}
 }
+
+// leadingAddressMarkerPattern 匹配开头的一个引用或 @ 标记及其后的空白。
+var leadingAddressMarkerPattern = regexp.MustCompile(`^(?:<quote id='[^ \t\r\n<"']+'/>|<at>[^ \t\r\n<"']+</at>)[ \t\r\n]*`)
 
 func replyDeliveryLimits(limits chatSplitLimits, mode replyDeliveryMode) chatSplitLimits {
 	switch mode {

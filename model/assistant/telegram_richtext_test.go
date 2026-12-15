@@ -39,7 +39,7 @@ func TestTelegramOutgoingQuotesAndSpoilers(t *testing.T) {
 		{"link destination stays literal", "[链接](https://example.com/||path||)", "链接", map[string][]string{"text_link": {"链接"}}},
 		{"spoiler link label", "[||秘密||](https://example.com/)", "秘密", map[string][]string{"text_link": {"秘密"}, "spoiler": {"秘密"}}},
 		{"empty markers", "||||\n> ", "||||\n", nil},
-		{"quote mention", "> <diana-at id=\"10002\"/> **你好**", "@小😀 你好", map[string][]string{"blockquote": {"@小😀 你好"}, "text_mention": {"@小😀"}, "bold": {"你好"}}},
+		{"quote mention", "> <at>10002</at> **你好**", "@小😀 你好", map[string][]string{"blockquote": {"@小😀 你好"}, "text_mention": {"@小😀"}, "bold": {"你好"}}},
 		{"expandable quote multiline", "前文\n**> 第一行😀\n> 含 **重点** 和 `code`\n> 收尾||\n后文", "前文\n第一行😀\n含 重点 和 code\n收尾\n后文", map[string][]string{"expandable_blockquote": {"第一行😀\n含 重点 和 code\n收尾"}, "bold": {"重点"}, "code": {"code"}}},
 		{"expandable quote single line", "**> 仅一行||", "仅一行", map[string][]string{"expandable_blockquote": {"仅一行"}}},
 		{"expandable quote space before close pipes", "**> 第一行\n> 第二行 ||", "第一行\n第二行", map[string][]string{"expandable_blockquote": {"第一行\n第二行"}}},
@@ -208,15 +208,15 @@ func TestTelegramRichTextLink(t *testing.T) {
 
 // Diana 自己的方括号标记不是链接，被当成链接拆掉的话出站就认不出提及了。
 func TestTelegramRichTextKeepsDianaMarkers(t *testing.T) {
-	text, _ := telegramRichText("<diana-at id=\"10002\"/>(不是链接)", nil)
-	if !strings.Contains(text, "<diana-at id=\"10002\"/>") {
+	text, _ := telegramRichText("<at>10002</at>(不是链接)", nil)
+	if !strings.Contains(text, "<at>10002</at>") {
 		t.Fatalf("Diana 标记被拆掉了：%q", text)
 	}
 }
 
 // 提及和 Markdown 标记混在一起时，删标记会让提及整体前移，两者必须一起算。
 func TestTelegramRichTextKeepsMentionAligned(t *testing.T) {
-	rendered, mentions := renderDianaMentions("**重点**看 <diana-at id=\"10002\"/> 说的", map[string]string{"10002": "沐言"})
+	rendered, mentions := renderDianaMentions("**重点**看 <at>10002</at> 说的", map[string]string{"10002": "沐言"})
 	if len(mentions) != 1 {
 		t.Fatalf("提及解析失败：%#v", mentions)
 	}
@@ -399,7 +399,7 @@ func TestTelegramOutgoingLegacyMarkdownParity(t *testing.T) {
 		{"code block", "看这段：\n```go\nname := *ptr\nvalue := a_b_c\n```\n就这样"},
 		{"inline code", "执行 `go test ./...` 就好"},
 		{"link", "详见[发布说明](https://example.com/rel)最后一段"},
-		{"mention alignment", "**重点**看 <diana-at id=\"10002\"/> 说的"},
+		{"mention alignment", "**重点**看 <at>10002</at> 说的"},
 		{"heading", "## 今日小结\n正文在这里"},
 		{"bullets", "- 第一条\n- 第二条"},
 		{"non-markup symbols", "面积是 a*b*c，变量叫 user_name_id"},
@@ -432,7 +432,7 @@ func TestTelegramOutgoingLegacyMarkdownParity(t *testing.T) {
 	}
 	// The new entry point resolves Diana markers rather than exposing the legacy
 	// Markdown-only stage, but a following non-link must still remain literal.
-	text, entities := renderTelegramOutgoingText("<diana-at id=\"10002\"/>(不是链接)", map[string]string{"10002": "Alice"}, nil)
+	text, entities := renderTelegramOutgoingText("<at>10002</at>(不是链接)", map[string]string{"10002": "Alice"}, nil)
 	if text != "@Alice(不是链接)" || len(entities) != 1 || entities[0].Type != "text_mention" {
 		t.Fatalf("Diana marker followed by non-link = %q %#v", text, entities)
 	}
@@ -442,18 +442,18 @@ func TestTelegramOutgoingMentions(t *testing.T) {
 	for _, tc := range []struct {
 		name, source, username, display, kind string
 	}{
-		{"username", "<diana-at id=\"10002\"/>", "some_user_name", "@some_user_name", "text_mention"},
-		{"short trusted username", "<diana-at id=\"10002\"/>", "a", "@a", "text_mention"},
-		{"numeric trusted username", "<diana-at id=\"10002\"/>", "2_a", "@2_a", "text_mention"},
-		{"all numeric trusted username", "<diana-at id=\"10002\"/>", "12345", "@12345", "text_mention"},
-		{"case preserved", "<diana-at id=\"10002\"/>", "Some_User", "@Some_User", "text_mention"},
-		{"max length", "<diana-at id=\"10002\"/>", strings.Repeat("a", 32), "@" + strings.Repeat("a", 32), "text_mention"},
-		{"too long", "<diana-at id=\"10002\"/>", strings.Repeat("a", 33), "@小😀_*[名]", "text_mention"},
-		{"whitespace", "<diana-at id=\"10002\"/>", " handle ", "@小😀_*[名]", "text_mention"},
-		{"nickname", "<diana-at id=\"10002\"/>", "", "@小😀_*[名]", "text_mention"},
-		{"invalid username", "<diana-at id=\"10002\"/>", "bad.name", "@小😀_*[名]", "text_mention"},
-		{"unicode username", "<diana-at id=\"10002\"/>", "全角", "@小😀_*[名]", "text_mention"},
-		{"at username", "<diana-at id=\"10002\"/>", "@handle", "@小😀_*[名]", "text_mention"},
+		{"username", "<at>10002</at>", "some_user_name", "@some_user_name", "text_mention"},
+		{"short trusted username", "<at>10002</at>", "a", "@a", "text_mention"},
+		{"numeric trusted username", "<at>10002</at>", "2_a", "@2_a", "text_mention"},
+		{"all numeric trusted username", "<at>10002</at>", "12345", "@12345", "text_mention"},
+		{"case preserved", "<at>10002</at>", "Some_User", "@Some_User", "text_mention"},
+		{"max length", "<at>10002</at>", strings.Repeat("a", 32), "@" + strings.Repeat("a", 32), "text_mention"},
+		{"too long", "<at>10002</at>", strings.Repeat("a", 33), "@小😀_*[名]", "text_mention"},
+		{"whitespace", "<at>10002</at>", " handle ", "@小😀_*[名]", "text_mention"},
+		{"nickname", "<at>10002</at>", "", "@小😀_*[名]", "text_mention"},
+		{"invalid username", "<at>10002</at>", "bad.name", "@小😀_*[名]", "text_mention"},
+		{"unicode username", "<at>10002</at>", "全角", "@小😀_*[名]", "text_mention"},
+		{"at username", "<at>10002</at>", "@handle", "@小😀_*[名]", "text_mention"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			text, entities := renderTelegramOutgoingText(tc.source, map[string]string{"10002": "小😀_*[名]"}, map[string]string{"10002": tc.username})
@@ -467,7 +467,7 @@ func TestTelegramOutgoingMentions(t *testing.T) {
 		})
 	}
 	// 昵称和用户名都查不到：不显示成 @10003，这个提及直接去掉，也不留 text_mention。
-	text, entities := renderTelegramOutgoingText("<diana-at id=\"10003\"/> 早", nil, nil)
+	text, entities := renderTelegramOutgoingText("<at>10003</at> 早", nil, nil)
 	if text != "早" || len(entities) != 0 {
 		t.Fatalf("unnamed mention text=%q entities=%#v", text, entities)
 	}
@@ -476,15 +476,15 @@ func TestTelegramOutgoingMentions(t *testing.T) {
 func TestTelegramOutgoingMentionTrailingSpace(t *testing.T) {
 	usernames := map[string]string{"10002": "alice"}
 	for _, tc := range []struct{ source, want string }{
-		{"<diana-at id=\"10002\"/>你好", "@alice 你好"},
-		{"<diana-at id=\"10002\"/>hello", "@alice hello"},
-		{"<diana-at id=\"10002\"/> 你好", "@alice 你好"},
-		{"<diana-at id=\"10002\"/>\n你好", "@alice\n你好"},
-		{"<diana-at id=\"10002\"/>，你好", "@alice，你好"},
-		{"<diana-at id=\"10002\"/>", "@alice"},
-		{"**<diana-at id=\"10002\"/>**你好", "@alice 你好"},
-		{"<diana-at id=\"10002\"/><diana-at id=\"10002\"/>", "@alice @alice"},
-		{"`<diana-at id=\"10002\"/>x`", "<diana-at id=\"10002\"/>x"},
+		{"<at>10002</at>你好", "@alice 你好"},
+		{"<at>10002</at>hello", "@alice hello"},
+		{"<at>10002</at> 你好", "@alice 你好"},
+		{"<at>10002</at>\n你好", "@alice\n你好"},
+		{"<at>10002</at>，你好", "@alice，你好"},
+		{"<at>10002</at>", "@alice"},
+		{"**<at>10002</at>**你好", "@alice 你好"},
+		{"<at>10002</at><at>10002</at>", "@alice @alice"},
+		{"`<at>10002</at>x`", "<at>10002</at>x"},
 	} {
 		text, entities := renderTelegramOutgoingText(tc.source, nil, usernames)
 		if text != tc.want {
@@ -500,13 +500,13 @@ func TestTelegramOutgoingMentionTrailingSpace(t *testing.T) {
 
 func TestTelegramOutgoingMentionPositions(t *testing.T) {
 	for _, tc := range []struct{ source, want, bold string }{
-		{"🎉 **<diana-at id=\"10002\"/>**<diana-at id=\"10002\"/> <diana-at id=\"10003\"/>", "🎉 @a_b_c @a_b_c @小😀", "@a_b_c"},
-		{"**前<diana-at id=\"10002\"/>后**", "前@a_b_c 后", "前@a_b_c 后"},
-		{"**<diana-at id=\"10002\"/>尾**", "@a_b_c 尾", "@a_b_c 尾"},
-		{"**头<diana-at id=\"10002\"/>**", "头@a_b_c", "头@a_b_c"},
-		{"# <diana-at id=\"10002\"/>\n- <diana-at id=\"10003\"/>", "@a_b_c\n• @小😀", "@a_b_c"},
-		{"# **<diana-at id=\"10002\"/>** 标题\n- [x] <diana-at id=\"10003\"/>", "@a_b_c 标题\n☑ @小😀", "@a_b_c 标题"},
-		{"`x_*` **<diana-at id=\"10002\"/>**", "x_* @a_b_c", "@a_b_c"},
+		{"🎉 **<at>10002</at>**<at>10002</at> <at>10003</at>", "🎉 @a_b_c @a_b_c @小😀", "@a_b_c"},
+		{"**前<at>10002</at>后**", "前@a_b_c 后", "前@a_b_c 后"},
+		{"**<at>10002</at>尾**", "@a_b_c 尾", "@a_b_c 尾"},
+		{"**头<at>10002</at>**", "头@a_b_c", "头@a_b_c"},
+		{"# <at>10002</at>\n- <at>10003</at>", "@a_b_c\n• @小😀", "@a_b_c"},
+		{"# **<at>10002</at>** 标题\n- [x] <at>10003</at>", "@a_b_c 标题\n☑ @小😀", "@a_b_c 标题"},
+		{"`x_*` **<at>10002</at>**", "x_* @a_b_c", "@a_b_c"},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
 			text, entities := renderTelegramOutgoingText(tc.source, map[string]string{"10003": "小😀"}, map[string]string{"10002": "a_b_c"})
@@ -526,7 +526,7 @@ func TestTelegramOutgoingMentionPositions(t *testing.T) {
 					}
 				}
 			}
-			if !foundBold || mentions != strings.Count(tc.source, dianaMentionMarkerPrefix) {
+			if !foundBold || mentions != strings.Count(tc.source, mentionMarkerPrefix) {
 				t.Fatalf("entities=%#v", entities)
 			}
 		})
@@ -534,7 +534,7 @@ func TestTelegramOutgoingMentionPositions(t *testing.T) {
 }
 
 func TestTelegramOutgoingCodeMarkersStayLiteral(t *testing.T) {
-	literal := "<diana-at id=\"10002\"/> **literal**"
+	literal := "<at>10002</at> **literal**"
 	for _, tc := range []struct{ source, kind string }{
 		{"`" + literal + "`", "code"},
 		{"``" + literal + "`x``", "code"},
@@ -545,7 +545,7 @@ func TestTelegramOutgoingCodeMarkersStayLiteral(t *testing.T) {
 		{"````text\n```\n" + literal + "\n````", "pre"},
 	} {
 		t.Run(tc.source, func(t *testing.T) {
-			text, entities := renderTelegramOutgoingText("<diana-at id=\"10003\"/>\n"+tc.source, nil, map[string]string{"10002": "some_user", "10003": "other_user"})
+			text, entities := renderTelegramOutgoingText("<at>10003</at>\n"+tc.source, nil, map[string]string{"10002": "some_user", "10003": "other_user"})
 			code, ok := findEntity(entities, tc.kind)
 			if !ok || !strings.Contains(entityAt(t, text, code), literal) {
 				t.Fatalf("text=%q entities=%#v", text, entities)
@@ -568,8 +568,8 @@ func TestTelegramOutgoingCodeMarkersStayLiteral(t *testing.T) {
 
 func TestTelegramOutgoingMentionLinkPriority(t *testing.T) {
 	for _, source := range []string{
-		"[<diana-at id=\"10002\"/>](https://example.com)",
-		"[前 **<diana-at id=\"10002\"/>** 后](https://example.com)",
+		"[<at>10002</at>](https://example.com)",
+		"[前 **<at>10002</at>** 后](https://example.com)",
 	} {
 		text, entities := renderTelegramOutgoingText(source+" [网址](https://example.org)", nil, map[string]string{"10002": "some_user"})
 		mention, ok := findEntity(entities, "text_mention")
@@ -593,13 +593,13 @@ func TestTelegramOutgoingLinkTargetsRestoreOpaqueText(t *testing.T) {
 		wantText string
 		kind     string
 	}{
-		{"username", "<diana-at id=\"10002\"/>", "alice_name", "https://example.com/@alice_name", "个人页 @alice_name", "text_mention"},
-		{"fallback", "<diana-at id=\"10002\"/>", "", "https://example.com/@Alice", "个人页 @Alice", "text_mention"},
-		{"repeated", "<diana-at id=\"10002\"/>/<diana-at id=\"10002\"/>", "alice_name", "https://example.com/@alice_name/@alice_name", "个人页 @alice_name", "text_mention"},
-		{"code", "`<diana-at id=\"10002\"/>`", "alice_name", "https://example.com/<diana-at id=\"10002\"/>", "个人页 @alice_name", "text_mention"},
+		{"username", "<at>10002</at>", "alice_name", "https://example.com/@alice_name", "个人页 @alice_name", "text_mention"},
+		{"fallback", "<at>10002</at>", "", "https://example.com/@Alice", "个人页 @Alice", "text_mention"},
+		{"repeated", "<at>10002</at>/<at>10002</at>", "alice_name", "https://example.com/@alice_name/@alice_name", "个人页 @alice_name", "text_mention"},
+		{"code", "`<at>10002</at>`", "alice_name", "https://example.com/<at>10002</at>", "个人页 @alice_name", "text_mention"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := "[个人页](https://example.com/" + tc.target + ") <diana-at id=\"10002\"/>"
+			source := "[个人页](https://example.com/" + tc.target + ") <at>10002</at>"
 			text, entities := renderTelegramOutgoingText(source, map[string]string{"10002": "Alice"}, map[string]string{"10002": tc.username})
 			link, ok := findEntity(entities, "text_link")
 			if text != tc.wantText || !ok || link.URL != tc.wantURL || entityAt(t, text, link) != "个人页" {
@@ -623,12 +623,12 @@ func TestTelegramOutgoingLinkTargetsValidateRestoredURL(t *testing.T) {
 		name   string
 		target string
 	}{
-		{"nickname", "<diana-at id=\"10002\"/>"},
+		{"nickname", "<at>10002</at>"},
 		{"code", "`Alice%ZZ`"},
-		{"multiple", "<diana-at id=\"10002\"/>/`suffix`"},
+		{"multiple", "<at>10002</at>/`suffix`"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			source := "😀 [主页](https://example.com/" + tc.target + ") [正常](https://example.com/ok) **<diana-at id=\"10002\"/>**"
+			source := "😀 [主页](https://example.com/" + tc.target + ") [正常](https://example.com/ok) **<at>10002</at>**"
 			text, entities := renderTelegramOutgoingText(source, map[string]string{"10002": "Alice%ZZ"}, nil)
 			if text != "😀 主页 正常 @Alice%ZZ" {
 				t.Fatalf("text=%q", text)
@@ -656,7 +656,7 @@ func TestTelegramOutgoingLinkTargetsValidateRestoredURL(t *testing.T) {
 }
 
 func TestTelegramOutgoingMentionTables(t *testing.T) {
-	source := "| 用户 | x |\n|---|---|\n| **<diana-at id=\"10002\"/>** | y |\n| <diana-at id=\"10003\"/> | z |\n\n| 常规 | 表 |\n|---|---|\n| 内容 | 好 |"
+	source := "| 用户 | x |\n|---|---|\n| **<at>10002</at>** | y |\n| <at>10003</at> | z |\n\n| 常规 | 表 |\n|---|---|\n| 内容 | 好 |"
 	text, entities := renderTelegramOutgoingText(source, map[string]string{"10003": "小😀"}, map[string]string{"10002": "some_long_user"})
 	lines := strings.Split(text, "\n")
 	for _, index := range []int{2, 3} {
@@ -680,7 +680,7 @@ func TestTelegramOutgoingMentionTables(t *testing.T) {
 }
 
 func TestTelegramOutgoingOrdinaryCodeTableWidths(t *testing.T) {
-	for _, value := range []string{"x", "汉字😀", "<diana-at id=\"10002\"/>", "a|b", strings.Repeat("long", 10)} {
+	for _, value := range []string{"x", "汉字😀", "<at>10002</at>", "a|b", strings.Repeat("long", 10)} {
 		source := "| 用户 | x |\n|---|---|\n| `" + value + "` | y |"
 		text, entities := renderTelegramOutgoingText(source, nil, map[string]string{"10002": "some_user"})
 		want := renderTableBlock([][]string{{"用户", "x"}, {value, "y"}})
@@ -726,8 +726,8 @@ func TestTelegramOutgoingDoesNotSupportTGUserLinks(t *testing.T) {
 }
 
 func TestTelegramOutgoingOpaqueCollisions(t *testing.T) {
-	name := "**x** _y_ [z](https://example.com) <diana-at id=\"10003\"/> \x000\x00 \x01 T0X0"
-	source := "\x000\x00 \x01 T0X0 `code` <diana-at id=\"10002\"/> <diana-at id=\"10002\"/>"
+	name := "**x** _y_ [z](https://example.com) <at>10003</at> \x000\x00 \x01 T0X0"
+	source := "\x000\x00 \x01 T0X0 `code` <at>10002</at> <at>10002</at>"
 	text, entities := renderTelegramOutgoingText(source, map[string]string{"10002": name}, nil)
 	want := "\x000\x00 \x01 T0X0 code @" + name + " @" + name
 	if text != want {
