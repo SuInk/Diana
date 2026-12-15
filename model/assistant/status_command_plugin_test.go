@@ -40,7 +40,7 @@ func TestStatusCommandMatchesOnlyExactCommand(t *testing.T) {
 // 插件开着的时候，每条消息都会进 Handle 一次。不是口令就必须原样放过，
 // 否则一开插件机器人就对所有消息回状态卡片。
 func TestStatusCommandIgnoresOtherMessages(t *testing.T) {
-	plugin := NewStatusCommandPlugin()
+	plugin := NewSessionCommandsPlugin()
 	resp, err := plugin.Handle(context.Background(), PluginRequest{Text: "今天天气怎么样"})
 	if err != nil {
 		t.Fatal(err)
@@ -51,9 +51,10 @@ func TestStatusCommandIgnoresOtherMessages(t *testing.T) {
 }
 
 func TestStatusCommandReply(t *testing.T) {
-	plugin := NewStatusCommandPlugin()
+	plugin := NewSessionCommandsPlugin()
 	started := time.Now().Add(-(3*24*time.Hour + 11*time.Hour + 51*time.Minute))
 	reply := plugin.RunChatCommand(context.Background(), ChatCommandRequest{
+		Command:   PluginCommandSpec{Name: statusCommandTrigger, Kind: PluginCommandPhrase},
 		BuildInfo: BuildInfo{Version: "v0.8.68", StartedAt: started},
 	})
 	lines := strings.Split(reply, "\n")
@@ -129,7 +130,7 @@ func TestFormatStatusUptime(t *testing.T) {
 // 默认开启；没有历史记录的新安装和旧版本升级都直接可用。
 func TestStatusCommandPluginDefaultsToEnabled(t *testing.T) {
 	manager := NewDefaultPluginManager()
-	state, ok := pluginStateByID(manager.List(), statusCommandPluginID)
+	state, ok := pluginStateByID(manager.List(), sessionCommandsPluginID)
 	if !ok {
 		t.Fatal("插件没有注册进默认插件管理器")
 	}
@@ -145,18 +146,18 @@ func TestStatusCommandPluginDefaultsToEnabled(t *testing.T) {
 
 	// 库里没有它的记录时（老版本升上来就是这样），Restore 使用新的默认值。
 	manager.Restore(map[string]PersistedPluginState{})
-	if state, _ := pluginStateByID(manager.List(), statusCommandPluginID); !state.Enabled {
+	if state, _ := pluginStateByID(manager.List(), sessionCommandsPluginID); !state.Enabled {
 		t.Fatal("没有存过状态时 Restore 没有启用状态查询")
 	}
 
 	// 开关按机器人存：某个机器人明确关掉之后要记住，其他机器人继续用默认值。
 	manager.Restore(map[string]PersistedPluginState{
-		statusCommandPluginID: {Installed: true, ProfileEnabled: map[string]bool{"qq": false}, ProfileConfigMigrated: true},
+		sessionCommandsPluginID: {Installed: true, ProfileEnabled: map[string]bool{"qq": false}, ProfileConfigMigrated: true},
 	})
-	if manager.EnabledWithOverrides(statusCommandPluginID, manager.ProfileOverrides("qq")) {
+	if manager.EnabledWithOverrides(sessionCommandsPluginID, manager.ProfileOverrides("qq")) {
 		t.Fatal("机器人关掉的状态没有被 Restore 保留")
 	}
-	if !manager.EnabledWithOverrides(statusCommandPluginID, manager.ProfileOverrides("tg")) {
+	if !manager.EnabledWithOverrides(sessionCommandsPluginID, manager.ProfileOverrides("tg")) {
 		t.Fatal("一个机器人的开关串到了另一个机器人")
 	}
 }
@@ -182,7 +183,7 @@ func TestStatusCommandNotTriggeredWhileDisabled(t *testing.T) {
 	if !rt.shouldHandlePlugin(event, statusCommandTrigger) {
 		t.Fatal("插件默认开启，口令应当叫醒机器人")
 	}
-	if _, err := rt.plugins.SetEnabledForProfile(statusCommandPluginID, event.ProfileID, false); err != nil {
+	if _, err := rt.plugins.SetEnabledForProfile(sessionCommandsPluginID, event.ProfileID, false); err != nil {
 		t.Fatal(err)
 	}
 	if rt.shouldHandlePlugin(event, statusCommandTrigger) {
@@ -198,10 +199,11 @@ func TestStatusCommandNotTriggeredWhileDisabled(t *testing.T) {
 }
 
 func TestStatusCommandCooldownIsPerConversation(t *testing.T) {
-	plugin := NewStatusCommandPlugin()
+	plugin := NewSessionCommandsPlugin()
 	now := time.Unix(1_700_000_000, 0)
 	plugin.now = func() time.Time { return now }
 	request := ChatCommandRequest{
+		Command:  PluginCommandSpec{Name: statusCommandTrigger, Kind: PluginCommandPhrase},
 		Event:    MessageEvent{Platform: PlatformOneBotV11, ProfileID: "qq", Kind: EventKindGroup, GroupID: "100200401"},
 		Settings: SettingValues{statusCommandCooldownSetting: 5},
 	}
@@ -243,9 +245,9 @@ func pluginStateByID(states []PluginState, id string) (PluginState, bool) {
 // 端到端：群里发一句 #diana，没有触发词也没有 @，机器人照样回一张卡片，
 // 而且完全不喊模型。
 func TestRuntimeStatusCommandRepliesWithoutLLM(t *testing.T) {
-	manager := NewPluginManager(NewStatusCommandPlugin())
+	manager := NewPluginManager(NewSessionCommandsPlugin())
 	openStatusCommandsToAll(t, manager)
-	if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", true); err != nil {
+	if _, err := manager.SetEnabledForProfile(sessionCommandsPluginID, "qq", true); err != nil {
 		t.Fatal(err)
 	}
 	channel := &recordingChannel{}
@@ -304,9 +306,9 @@ func TestRuntimeStatusCommandRepliesWithoutLLM(t *testing.T) {
 
 // 开着「换行分条」时卡片也整条发：标题行「Diana 状态」不像列表项，曾被单独拆成一条。
 func TestRuntimeStatusCommandSendsCardAsOneMessageWithLineSplit(t *testing.T) {
-	manager := NewPluginManager(NewStatusCommandPlugin())
+	manager := NewPluginManager(NewSessionCommandsPlugin())
 	openStatusCommandsToAll(t, manager)
-	if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", true); err != nil {
+	if _, err := manager.SetEnabledForProfile(sessionCommandsPluginID, "qq", true); err != nil {
 		t.Fatal(err)
 	}
 	channel := &recordingChannel{}
@@ -341,9 +343,9 @@ func TestRuntimeStatusCommandSendsCardAsOneMessageWithLineSplit(t *testing.T) {
 // 插件关着时确实什么都没多做。
 func TestRuntimeStatusCommandSilentWhileDisabled(t *testing.T) {
 	run := func(text string) (sent int, llmCalls int32) {
-		manager := NewPluginManager(NewStatusCommandPlugin())
+		manager := NewPluginManager(NewSessionCommandsPlugin())
 		openStatusCommandsToAll(t, manager)
-		if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", false); err != nil {
+		if _, err := manager.SetEnabledForProfile(sessionCommandsPluginID, "qq", false); err != nil {
 			t.Fatal(err)
 		}
 		channel := &recordingChannel{}
@@ -382,9 +384,9 @@ func TestRuntimeStatusCommandSilentWhileDisabled(t *testing.T) {
 // 发送前审核（账号安全、空转、私聊收尾）默认会给每条要发出去的回复过一次模型。
 // #diana 回的是本地拼出来的固定卡片，不该为它付这一次调用。
 func TestRuntimeStatusCommandSkipsReplyAuditModelCall(t *testing.T) {
-	manager := NewPluginManager(NewStatusCommandPlugin())
+	manager := NewPluginManager(NewSessionCommandsPlugin())
 	openStatusCommandsToAll(t, manager)
-	if _, err := manager.SetEnabledForProfile(statusCommandPluginID, "qq", true); err != nil {
+	if _, err := manager.SetEnabledForProfile(sessionCommandsPluginID, "qq", true); err != nil {
 		t.Fatal(err)
 	}
 	channel := &recordingChannel{}
@@ -423,7 +425,7 @@ func TestRuntimeStatusCommandSkipsReplyAuditModelCall(t *testing.T) {
 // 以群成员身份发 #diana、/status 的用例要先调它。
 func openStatusCommandsToAll(t *testing.T, manager *PluginManager) {
 	t.Helper()
-	if _, err := manager.UpdateSettings(statusCommandPluginID, map[string]any{commandAudienceSettingKey: CommandAudienceAll}); err != nil {
+	if _, err := manager.UpdateSettings(sessionCommandsPluginID, map[string]any{commandAudienceSettingKey: CommandAudienceAll}); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -458,7 +460,7 @@ func TestStatusCommandCustomTrigger(t *testing.T) {
 		ev.ProfileID = "onebot-commands"
 		return ev
 	}
-	if _, err := rt.plugins.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandPhraseSetting: " #小D "}); err != nil {
+	if _, err := rt.plugins.UpdateSettings(sessionCommandsPluginID, map[string]any{statusCommandPhraseSetting: " #小D "}); err != nil {
 		t.Fatal(err)
 	}
 	if !rt.phraseCommandActive(event("#小d"), "#小d") {
@@ -475,7 +477,7 @@ func TestStatusCommandCustomTrigger(t *testing.T) {
 		t.Fatalf("/help 应当显示自定义触发词：\n%s", help)
 	}
 
-	if _, err := rt.plugins.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandPhraseSetting: ""}); err != nil {
+	if _, err := rt.plugins.UpdateSettings(sessionCommandsPluginID, map[string]any{statusCommandPhraseSetting: ""}); err != nil {
 		t.Fatal(err)
 	}
 	if !rt.phraseCommandActive(event(statusCommandTrigger), statusCommandTrigger) {
@@ -487,7 +489,7 @@ func TestStatusCommandCustomTrigger(t *testing.T) {
 func TestSlashReplyMarksCommandPhrasesAsCode(t *testing.T) {
 	rt := newChatCommandRuntime(t)
 	channel := rt.channel.(*recordingChannel)
-	if _, err := rt.plugins.UpdateSettings(statusCommandPluginID, map[string]any{statusCommandPhraseSetting: "#小D"}); err != nil {
+	if _, err := rt.plugins.UpdateSettings(sessionCommandsPluginID, map[string]any{statusCommandPhraseSetting: "#小D"}); err != nil {
 		t.Fatal(err)
 	}
 	event := ownerCommandEvent("/help")

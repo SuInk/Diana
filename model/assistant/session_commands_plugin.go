@@ -10,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/SuInk/diana/model/llm"
@@ -17,36 +18,84 @@ import (
 
 const sessionCommandsPluginID = "official.session-commands"
 
-// SessionCommandsPlugin 提供管会话的斜杠指令：/new、/stop、/compact、/box reset、/task、
-// /model。查状态的 /status 和 #diana 在状态查询插件里。指令怎么认、群里要不要点名、谁能用由核心统一管
+// sessionCommandAudienceSetting 管 /new、/stop、/compact、/task 谁能用。查状态的 #diana 和
+// /status 用各插件共用的 commandAudienceSettingKey：这个键是从合并前的状态查询插件沿用下来的，
+// 升级上来的机器人原来怎么设的就还是怎么设。
+const sessionCommandAudienceSetting = "session_audience"
+
+// SessionCommandsPlugin 提供聊天里的会话指令：/new、/stop、/compact、/box reset、/task、
+// /model 管会话，/status 和 #diana 查状态。指令怎么认、群里要不要点名、谁能用由核心统一管
 // （见 chat_command_plugins.go），这里只管执行。默认开启，不需要的机器人或群可以在插件页关掉，
 // 关掉后这些指令按普通消息处理。
-type SessionCommandsPlugin struct{}
+type SessionCommandsPlugin struct {
+	mu        sync.Mutex
+	lastReply map[string]time.Time
+	now       func() time.Time
+}
 
-func NewSessionCommandsPlugin() *SessionCommandsPlugin { return &SessionCommandsPlugin{} }
+func NewSessionCommandsPlugin() *SessionCommandsPlugin {
+	return &SessionCommandsPlugin{lastReply: map[string]time.Time{}, now: time.Now}
+}
 
 func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:      sessionCommandsPluginID,
 		Name:    "会话指令",
-		Version: "0.1.0",
-		Description: "提供 /new、/stop、/compact、/box reset、/task、/model 这组斜杠指令：" +
-			"开新会话、中断任务、压缩上下文、重置工作区、管理后台任务、查看和切换模型。" +
-			"指令不经过模型、不进上下文，仅主人和管理员可用；私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息。",
+		Version: "0.2.0",
+		Description: "聊天里管会话、查状态的一组指令，都不经过模型、不进上下文。" +
+			"/new、/stop、/compact、/box reset、/task、/model：开新会话、中断任务、压缩上下文、重置工作区、管理后台任务、查看和切换模型。" +
+			"/status 和触发词（默认 " + statusCommandTrigger + "，可在设置里改）：查运行状态，触发词不用 @ 也能叫醒，同一会话默认冷却 5 秒。" +
+			"私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息。" +
+			"默认只有主人和管理员能用，查状态和会话管理两组可分别在设置里放开给所有人；/model 和 /box reset 始终仅限主人和管理员。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
 		Commands: []PluginCommandSpec{
-			{Name: "new", Kind: PluginCommandSlash, Usage: "/new", Description: "中断在途任务并清空上下文（主人使用时同时清空工作区）"},
-			{Name: "stop", Kind: PluginCommandSlash, Usage: "/stop", Description: "中断本会话正在进行的回复与后台任务（保留上下文）"},
-			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要"},
+			{Name: "new", Kind: PluginCommandSlash, Usage: "/new", Description: "中断在途任务并清空上下文（主人使用时同时清空工作区）", AudienceSetting: sessionCommandAudienceSetting},
+			{Name: "stop", Kind: PluginCommandSlash, Usage: "/stop", Description: "中断本会话正在进行的回复与后台任务（保留上下文）", AudienceSetting: sessionCommandAudienceSetting},
+			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅主人可清空本会话工作区（保留上下文）"},
-			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务"},
+			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [序号|配置名/模型|模型]", Description: "不带参数查看当前模型和带编号的配置列表；带参数就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
 				// 换模型前要实测目标模型，图片模型的探测最长 90 秒（modelSwitchImageProbeTimeout）。
 				Timeout: 2 * time.Minute},
+			{Name: statusSlashCommand, Kind: PluginCommandSlash, Usage: "/status", Description: "查看运行状态、当前模型、缓存命中率与上下文占用", AudienceSetting: commandAudienceSettingKey},
+			{Name: statusCommandTrigger, Kind: PluginCommandPhrase, Usage: statusCommandTrigger, Description: "回一张运行状态卡片（版本、平台、已运行时长），不用 @ 也能叫醒",
+				AudienceSetting: commandAudienceSettingKey, PhraseSetting: statusCommandPhraseSetting},
+		},
+		Settings: []PluginSettingSpec{
+			withSettingKey(commandAudienceSetting(CommandAudienceManagers,
+				"谁能用触发词和 /status。选「所有人」后群成员也能查，看到的 /status 是不含配置名和供应商的裁剪版；"),
+				commandAudienceSettingKey, "查状态可用范围"),
+			withSettingKey(commandAudienceSetting(CommandAudienceManagers,
+				"谁能用 /new、/stop、/compact、/task。选「所有人」后群成员也能清空本群上下文、打断正在进行的回复、取消本会话的后台任务（成员发 /new 不清空工作区）；"),
+				sessionCommandAudienceSetting, "会话管理可用范围"),
+			{
+				Key:         statusCommandPhraseSetting,
+				Label:       "触发词",
+				Description: "换掉 " + statusCommandTrigger + "，比如「#小D」。整条消息就是这个词才触发，不区分大小写；留空恢复 " + statusCommandTrigger + "。",
+				Type:        PluginSettingTypeString,
+				Default:     statusCommandTrigger,
+			},
+			{
+				Key:         statusCommandCooldownSetting,
+				Label:       "冷却时间",
+				Description: "同一群或私聊两次用触发词查状态之间的最短间隔；设为 0 可关闭冷却。/status 要 @机器人 才响应，不受冷却限制。",
+				Type:        PluginSettingTypeNumber,
+				Default:     int(defaultStatusCommandCooldown / time.Second),
+				Min:         settingRange(0),
+				Max:         settingRange(float64(maximumStatusCommandCooldown / time.Second)),
+				Step:        1,
+				Unit:        "秒",
+			},
 		},
 	}
+}
+
+// withSettingKey 让同一个「可用范围」下拉框换个键和标题复用：一个插件里分组管指令时用。
+func withSettingKey(spec PluginSettingSpec, key, label string) PluginSettingSpec {
+	spec.Key, spec.Label = key, label
+	return spec
 }
 
 // Handle 不参与普通回复链路：指令由核心在进入模型之前派发给 RunChatCommand。
@@ -55,6 +104,9 @@ func (p *SessionCommandsPlugin) Handle(context.Context, PluginRequest) (*PluginR
 }
 
 func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatCommandRequest) string {
+	if name := req.Command.Name; name == statusSlashCommand || name == statusCommandTrigger {
+		return p.runStatusCommand(ctx, req)
+	}
 	r, event, args := req.runtime, req.Event, req.Args
 	if r == nil {
 		return ""
