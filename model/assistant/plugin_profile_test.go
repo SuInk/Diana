@@ -9,7 +9,7 @@ import (
 
 func TestPluginProfileSwitchIsolationAndRestore(t *testing.T) {
 	m := NewDefaultPluginManager()
-	id := statusCommandPluginID
+	id := sessionCommandsPluginID
 	if _, err := m.SetEnabledForProfile(id, "qq-a", false); err != nil {
 		t.Fatal(err)
 	}
@@ -54,13 +54,13 @@ func TestRuntimePluginSwitchUsesEventProfileAndGroupOverride(t *testing.T) {
 		{ID: "tg", Platform: PlatformTelegram, Enabled: true},
 	}})
 	openStatusCommandsToAll(t, m)
-	if _, err := m.SetEnabledForProfile(statusCommandPluginID, "qq-a", false); err != nil {
+	if _, err := m.SetEnabledForProfile(sessionCommandsPluginID, "qq-a", false); err != nil {
 		t.Fatal(err)
 	}
 	for _, profile := range []string{"qq-a", "qq-b", "tg", ""} {
 		for _, kind := range []EventKind{EventKindPrivate, EventKindGroup} {
 			event := MessageEvent{ProfileID: profile, Kind: kind, GroupID: "same-group"}
-			_, _, enabled := r.pluginWithSettingsForEvent(statusCommandPluginID, event)
+			_, _, enabled := r.pluginWithSettingsForEvent(sessionCommandsPluginID, event)
 			// 多台机器人时，没带机器人 ID 的事件不继承任何一台的插件开关。
 			if enabled != (profile != "qq-a") {
 				t.Fatalf("profile %q kind %q enabled = %v", profile, kind, enabled)
@@ -74,9 +74,9 @@ func TestRuntimePluginSwitchUsesEventProfileAndGroupOverride(t *testing.T) {
 		}
 	}
 	r.SetGroupConfigStore(&stubGroupConfigStore{configs: map[string]GroupConfig{
-		"same-group": {GroupID: "same-group", PluginOverrides: map[string]bool{statusCommandPluginID: true}},
+		"same-group": {GroupID: "same-group", PluginOverrides: map[string]bool{sessionCommandsPluginID: true}},
 	}})
-	_, _, enabled := r.pluginWithSettingsForEvent(statusCommandPluginID, MessageEvent{ProfileID: "qq-a", Kind: EventKindGroup, GroupID: "same-group"})
+	_, _, enabled := r.pluginWithSettingsForEvent(sessionCommandsPluginID, MessageEvent{ProfileID: "qq-a", Kind: EventKindGroup, GroupID: "same-group"})
 	if !enabled {
 		t.Fatal("group override must take precedence over the profile")
 	}

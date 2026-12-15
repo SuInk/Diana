@@ -9,10 +9,10 @@ import (
 	"testing"
 )
 
-// newCommandPluginManager 装上提供 /status、/new 等指令和 #diana 的插件。这两个插件不带
+// newCommandPluginManager 装上提供 /status、/new 等指令和 #diana 的插件。这个插件不带
 // Agent 工具，不改变提示词；要 /recall、/remove 的测试自己把对应插件传进来。
 func newCommandPluginManager(extra ...Plugin) *PluginManager {
-	return NewPluginManager(append([]Plugin{NewSessionCommandsPlugin(), NewStatusCommandPlugin()}, extra...)...)
+	return NewPluginManager(append([]Plugin{NewSessionCommandsPlugin()}, extra...)...)
 }
 
 func newChatCommandRuntime(t *testing.T) *Runtime {
@@ -24,7 +24,7 @@ func newChatCommandRuntime(t *testing.T) *Runtime {
 		BotAccount: trailingMentionBotID,
 		OwnerID:    trailingMentionOwnerID,
 	}
-	manager := NewPluginManager(NewSessionCommandsPlugin(), NewStatusCommandPlugin(), NewPlatformInterfacePlugin(), NewStickerPlugin())
+	manager := NewPluginManager(NewSessionCommandsPlugin(), NewPlatformInterfacePlugin(), NewStickerPlugin())
 	rt := NewRuntime(cfg, &recordingChannel{}, manager, nil, nil, nil, nil)
 	rt.SetProfiles(ProfileSet{Profiles: []BotConfig{cfg}})
 	store := &testWritableGroupConfigStore{}
@@ -81,9 +81,11 @@ func TestBuiltInPluginCommandsAreUniqueAndImplemented(t *testing.T) {
 	if _, ok := seen[PluginCommandPhrase+":"+statusCommandTrigger]; !ok {
 		t.Fatal("默认插件里没有提供 #diana")
 	}
-	// 查状态的两条指令在同一个插件里，一个开关管两条。
-	if seen[PluginCommandSlash+":status"] != statusCommandPluginID || seen[PluginCommandPhrase+":"+statusCommandTrigger] != statusCommandPluginID {
-		t.Fatalf("/status 和 #diana 应当都由状态查询插件提供：%v", seen)
+	// 会话和查状态的指令在同一个插件里，一个开关管全部。
+	for _, key := range []string{PluginCommandSlash + ":status", PluginCommandSlash + ":new", PluginCommandPhrase + ":" + statusCommandTrigger} {
+		if seen[key] != sessionCommandsPluginID {
+			t.Fatalf("%s 应当由会话指令插件提供：%v", key, seen)
+		}
 	}
 }
 
@@ -126,27 +128,20 @@ func TestDisabledPluginRemovesItsCommands(t *testing.T) {
 		t.Fatalf("插件关掉后 /new 不该被接管：%q", reply)
 	}
 	after := help()
-	for _, gone := range []string{"/new", "/compact", "/model"} {
+	for _, gone := range []string{"/new", "/compact", "/model", "/status", "#diana"} {
 		if strings.Contains(after, gone) {
 			t.Fatalf("插件关掉后 /help 还列着 %s：\n%s", gone, after)
 		}
 	}
-	// /status 和 #diana 在状态查询插件里，不跟着会话指令走。
-	for _, kept := range []string{"/status", "#diana", "/recall"} {
-		if !strings.Contains(after, kept) {
-			t.Fatalf("别的插件的指令 %s 不受影响：\n%s", kept, after)
-		}
-	}
-
-	if _, err := rt.plugins.SetEnabledForProfile(statusCommandPluginID, "onebot-commands", false); err != nil {
-		t.Fatal(err)
+	if !strings.Contains(after, "/recall") {
+		t.Fatalf("别的插件的指令 /recall 不受影响：\n%s", after)
 	}
 	if rt.isSlashControlCommand(ownerCommandEvent("/status"), "") {
-		t.Fatal("状态查询插件关掉后 /status 应当当普通消息处理")
+		t.Fatal("会话指令插件关掉后 /status 应当当普通消息处理")
 	}
 	phrase := ownerCommandEvent("#diana")
 	if rt.phraseCommandActive(phrase, "#diana") {
-		t.Fatal("状态查询插件关掉后 #diana 应当当普通消息处理")
+		t.Fatal("会话指令插件关掉后 #diana 应当当普通消息处理")
 	}
 
 	if _, err := rt.plugins.SetEnabledForProfile(platformInterfacePluginID, "onebot-commands", false); err != nil {
@@ -181,8 +176,8 @@ func TestPluginCommandAccessFromManifest(t *testing.T) {
 	}
 }
 
-// 平台接口、表情包发送各有一个「可用范围」下拉框，默认值保持升级前的行为。会话指令
-// （含 /model）会清空、中断会话或换模型，没有下拉框，始终只给主人和管理员。
+// 平台接口、表情包发送、会话指令各有「可用范围」下拉框，默认值保持升级前的行为。会话指令
+// 里查状态和管会话分两个下拉框；/model 会换模型、/box reset 会清工作区，没有下拉框，始终只给主人和管理员。
 func TestPluginCommandAudienceDropdowns(t *testing.T) {
 	rt := newChatCommandRuntime(t)
 	member := func(text string) MessageEvent {
@@ -204,6 +199,7 @@ func TestPluginCommandAudienceDropdowns(t *testing.T) {
 	}{
 		{platformInterfacePluginID, []string{"recall"}, true},
 		{stickerPluginID, []string{"remove"}, false},
+		{sessionCommandsPluginID, []string{"status"}, false},
 	} {
 		for _, name := range tt.cmds {
 			if got := allowed("/"+name, name); got != tt.def {
@@ -223,15 +219,31 @@ func TestPluginCommandAudienceDropdowns(t *testing.T) {
 			}
 		}
 	}
-	for _, name := range []string{"new", "stop", "compact", "box", "task", "model"} {
+	// 放开查状态不连带放开管会话。
+	sessionCmds := []string{"new", "stop", "compact", "task"}
+	for _, name := range append(sessionCmds, "box", "model") {
 		if allowed("/"+name, name) {
-			t.Fatalf("会话指令 /%s 应当始终仅限主人和管理员", name)
+			t.Fatalf("会话指令 /%s 默认应当仅限主人和管理员", name)
 		}
 	}
-	if _, err := rt.plugins.UpdateSettings(sessionCommandsPluginID, map[string]any{commandAudienceSettingKey: CommandAudienceAll}); err == nil {
-		t.Fatal("会话指令不该有可用范围设置")
+	if _, err := rt.plugins.UpdateSettings(sessionCommandsPluginID, map[string]any{sessionCommandAudienceSetting: CommandAudienceAll}); err != nil {
+		t.Fatal(err)
 	}
-	reply, handled := rt.handleSlashControlCommand(context.Background(), member("/model"), "")
+	for _, name := range sessionCmds {
+		if !allowed("/"+name, name) {
+			t.Fatalf("会话管理放开给所有人后 /%s 群成员应当可用", name)
+		}
+	}
+	for _, name := range []string{"box", "model"} {
+		if allowed("/"+name, name) {
+			t.Fatalf("/%s 应当始终仅限主人和管理员", name)
+		}
+	}
+	reply, handled := rt.handleSlashControlCommand(context.Background(), member("/stop"), "")
+	if !handled || strings.Contains(reply, "权限不足") {
+		t.Fatalf("放开后 member /stop reply=%q handled=%v", reply, handled)
+	}
+	reply, handled = rt.handleSlashControlCommand(context.Background(), member("/model"), "")
 	if !handled || !strings.Contains(reply, "权限不足") {
 		t.Fatalf("member /model reply=%q handled=%v", reply, handled)
 	}

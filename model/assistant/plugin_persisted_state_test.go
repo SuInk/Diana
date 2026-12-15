@@ -13,7 +13,7 @@ import (
 // 必须保留全局开关。manifest 由代码声明，不落库。
 func TestPersistedPluginStateDropsInvisibleGlobalSwitch(t *testing.T) {
 	m := NewDefaultPluginManager()
-	if _, err := m.SetEnabledForProfile(statusCommandPluginID, "qq", true); err != nil {
+	if _, err := m.SetEnabledForProfile(sessionCommandsPluginID, "qq", true); err != nil {
 		t.Fatal(err)
 	}
 	data, err := json.Marshal(m.Snapshot())
@@ -41,7 +41,7 @@ func TestPersistedPluginStateDropsInvisibleGlobalSwitch(t *testing.T) {
 	}
 
 	// 全局开关也不能再被设置：漏传机器人时要报错，而不是悄悄写一份没人看得见的值。
-	if _, err := m.SetEnabledForProfile(statusCommandPluginID, "", true); err == nil {
+	if _, err := m.SetEnabledForProfile(sessionCommandsPluginID, "", true); err == nil {
 		t.Fatal("没指定机器人时不该允许改开关")
 	}
 }
@@ -51,15 +51,15 @@ func TestLegacyGlobalSwitchStillSeedsProfileSwitches(t *testing.T) {
 	enabled := true
 	m := NewDefaultPluginManager()
 	m.Restore(map[string]PersistedPluginState{
-		statusCommandPluginID: {Installed: true, Enabled: &enabled},
+		sessionCommandsPluginID: {Installed: true, Enabled: &enabled},
 	})
 	if !m.MigrateProfileConfigurations([]BotConfig{{ID: "qq"}}) {
 		t.Fatal("迁移没有执行")
 	}
-	if !m.EnabledWithOverrides(statusCommandPluginID, m.ProfileOverrides("qq")) {
+	if !m.EnabledWithOverrides(sessionCommandsPluginID, m.ProfileOverrides("qq")) {
 		t.Fatal("升级前开着的插件在迁移后被关掉了")
 	}
-	record := m.Snapshot()[statusCommandPluginID]
+	record := m.Snapshot()[sessionCommandsPluginID]
 	if record.Enabled != nil {
 		t.Fatal("迁移之后不该再写全局开关")
 	}
@@ -75,8 +75,8 @@ func TestRestoreIgnoresRetiredPluginRecords(t *testing.T) {
 	enabled := true
 	m := NewDefaultPluginManager()
 	m.Restore(map[string]PersistedPluginState{
-		retiredID:             {Installed: true, Enabled: &enabled, Settings: map[string]any{"rate_limit_per_minute": 60}},
-		statusCommandPluginID: {Installed: true, ProfileEnabled: map[string]bool{"qq": true}, ProfileConfigMigrated: true},
+		retiredID:               {Installed: true, Enabled: &enabled, Settings: map[string]any{"rate_limit_per_minute": 60}},
+		sessionCommandsPluginID: {Installed: true, ProfileEnabled: map[string]bool{"qq": true}, ProfileConfigMigrated: true},
 	})
 	if _, ok := m.Get(retiredID); ok {
 		t.Fatal("已下线的插件不该被恢复出来")
@@ -84,7 +84,7 @@ func TestRestoreIgnoresRetiredPluginRecords(t *testing.T) {
 	if _, ok := m.Snapshot()[retiredID]; ok {
 		t.Fatal("已下线的插件不该再写回库里")
 	}
-	if !m.EnabledWithOverrides(statusCommandPluginID, m.ProfileOverrides("qq")) {
+	if !m.EnabledWithOverrides(sessionCommandsPluginID, m.ProfileOverrides("qq")) {
 		t.Fatal("旧记录影响了其他插件的恢复")
 	}
 	m.MigrateProfileConfigurations([]BotConfig{{ID: "qq"}})

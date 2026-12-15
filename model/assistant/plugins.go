@@ -486,7 +486,6 @@ func NewDefaultPluginManager() *PluginManager {
 		NewQQJoinApprovalPlugin(),
 		NewFileDeliveryPlugin(),
 		NewCodingAgentPlugin(),
-		NewStatusCommandPlugin(),
 		NewSessionCommandsPlugin(),
 		capabilities,
 	)
@@ -775,6 +774,7 @@ func (m *PluginManager) snapshotLocked() map[string]PersistedPluginState {
 // Restore 从持久化状态恢复插件开关。
 func (m *PluginManager) Restore(states map[string]PersistedPluginState) {
 	defer m.notifyAllStateObservers()
+	states = foldLegacyStatusCommandStates(states)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for id, plugin := range m.catalog {

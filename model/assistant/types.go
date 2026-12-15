@@ -1997,6 +1997,7 @@ func (cfg GroupConfig) WithDefaults(groupID string, base BotConfig) GroupConfig 
 	if cfg.PluginSettingOverrides == nil {
 		cfg.PluginSettingOverrides = PluginSettingOverrides{}
 	}
+	cfg.PluginOverrides, cfg.PluginSettingOverrides = foldLegacyStatusCommandGroup(cfg.PluginOverrides, cfg.PluginSettingOverrides)
 	if cfg.ReplyGate != nil {
 		normalized := cfg.ReplyGate.WithDefaults()
 		cfg.ReplyGate = &normalized

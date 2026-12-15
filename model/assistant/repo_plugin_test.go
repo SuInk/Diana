@@ -592,8 +592,8 @@ func TestPluginManagerRegisterPluginRejectsOfficialPrefix(t *testing.T) {
 }
 
 func TestPluginManagerUnregisterPluginKeepsBuiltIn(t *testing.T) {
-	manager := NewPluginManager(NewStatusCommandPlugin())
-	if err := manager.UnregisterPlugin(statusCommandPluginID); err == nil {
+	manager := NewPluginManager(NewSessionCommandsPlugin())
+	if err := manager.UnregisterPlugin(sessionCommandsPluginID); err == nil {
 		t.Fatal("内置插件不能通过 UnregisterPlugin 摘除")
 	}
 }

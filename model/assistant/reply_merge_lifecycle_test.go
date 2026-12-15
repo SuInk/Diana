@@ -22,7 +22,7 @@ func TestReplyMergeAdmissionByCapability(t *testing.T) {
 				p := &topicTestProvider{result: `{"relation":"repeat","confidence":0.99}`}
 				plugins := newCommandPluginManager(prefixCommandPlugin{}, duplicateResolverPlugin{})
 				r := NewRuntime(BotConfig{ID: "merge-test", BotAccount: "42", OwnerID: "user", GroupTriggers: []string{"Diana"}}, &recordingChannel{}, plugins, nil, nil, nil, func() (LLMProvider, error) { return p, nil })
-				if _, err := plugins.SetEnabledForProfile(statusCommandPluginID, r.profileOrder[0], true); err != nil {
+				if _, err := plugins.SetEnabledForProfile(sessionCommandsPluginID, r.profileOrder[0], true); err != nil {
 					t.Fatal(err)
 				}
 				makeEvent := func(id, body string) MessageEvent {
