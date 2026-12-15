@@ -48,7 +48,8 @@ function appHarness(overrides = {}) {
 
 test("auth gates all business calls; only profiles gate content, not background reads", async () => {
   const auth = deferred(), profiles = deferred(), background = deferred();
-  const h = appHarness({ getAuthStatus: () => auth.promise, getBotProfileConfig: () => profiles.promise,
+  const reads = [];
+  const h = appHarness({ getAuthStatus: () => auth.promise, getBotProfileConfig: (...args) => { reads.push(args); return profiles.promise; },
     getHealth: () => background.promise, getSystemVersion: () => background.promise, getConfig: () => background.promise });
   try {
     const boot = h.mount();
@@ -58,6 +59,7 @@ test("auth gates all business calls; only profiles gate content, not background 
     assert.equal(h.booting.value, false);
     assert.equal(h.scopeReady.value, false);
     assert.deepEqual(h.calls, ["stream"]);
+    assert.deepEqual(reads, [[false, 10000]]);
     profiles.resolve({ profiles: [{ id: "bot-a" }] }); await flush();
     assert.equal(h.scopeReady.value, true);
     assert.equal(h.botScope.value, "bot-a");

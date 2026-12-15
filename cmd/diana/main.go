@@ -4,6 +4,7 @@
 package main
 
 import (
+	"compress/gzip"
 	"context"
 	"errors"
 	"fmt"
@@ -1128,35 +1129,41 @@ func spaHandler(root http.FileSystem) gin.HandlerFunc {
 				c.Status(http.StatusNotFound)
 				return
 			}
-			serveFile(c, root, "index.html")
-			return
+			path = "index.html"
+			file, err = root.Open(path)
+			if err != nil {
+				c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+				return
+			}
 		}
-		_ = file.Close()
-		serveFile(c, root, path)
+		serveFile(c, file, path)
 	}
 }
 
-// serveFile 按静态文件路径写出响应内容。
-func serveFile(c *gin.Context, root http.FileSystem, path string) {
-	file, err := root.Open(path)
-	if err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
-		return
+// acceptsGzip 只在客户端明确接受 gzip 时压缩。
+func acceptsGzip(header string) bool {
+	for _, item := range strings.Split(header, ",") {
+		name, param, hasParam := strings.Cut(item, ";")
+		if !strings.EqualFold(strings.TrimSpace(name), "gzip") {
+			continue
+		}
+		if !hasParam {
+			return true
+		}
+		key, value, ok := strings.Cut(param, "=")
+		q, err := strconv.ParseFloat(strings.TrimSpace(value), 64)
+		return ok && strings.EqualFold(strings.TrimSpace(key), "q") && err == nil && q > 0 && q <= 1
 	}
+	return false
+}
+
+// serveFile 按静态文件路径写出响应内容。
+func serveFile(c *gin.Context, file http.File, path string) {
 	defer file.Close()
 
 	contentType := mime.TypeByExtension(filepath.Ext(path))
 	if contentType == "" {
 		contentType = "application/octet-stream"
-	}
-	if stat, statErr := file.Stat(); statErr == nil {
-		// 内嵌文件没有修改时间，拿构建版本区分新旧前端。
-		etag := `"` + strconv.FormatInt(stat.Size(), 16) + "-" + strconv.FormatInt(stat.ModTime().UnixNano(), 16) + "-" + buildVersion + `"`
-		c.Header("ETag", etag)
-		if c.GetHeader("If-None-Match") == etag {
-			c.Status(http.StatusNotModified)
-			return
-		}
 	}
 	if filepath.Base(path) == "index.html" {
 		// SPA 入口只做 ETag 条件校验；未变化返回 304，新构建才重新下载。
@@ -1167,9 +1174,40 @@ func serveFile(c *gin.Context, root http.FileSystem, path string) {
 	} else {
 		c.Header("Cache-Control", "no-cache")
 	}
+	compressed := false
+	if stat, statErr := file.Stat(); statErr == nil {
+		variant := ""
+		switch filepath.Ext(path) {
+		case ".js", ".css", ".html", ".svg":
+			if stat.Size() >= 1024 {
+				c.Writer.Header().Add("Vary", "Accept-Encoding")
+				compressed = acceptsGzip(strings.Join(c.Request.Header.Values("Accept-Encoding"), ","))
+				if compressed {
+					variant = "-gzip"
+					c.Header("Content-Encoding", "gzip")
+				}
+			}
+		}
+		// 内嵌文件没有修改时间，拿构建版本区分新旧前端。
+		etag := `"` + strconv.FormatInt(stat.Size(), 16) + "-" + strconv.FormatInt(stat.ModTime().UnixNano(), 16) + "-" + buildVersion + variant + `"`
+		c.Header("ETag", etag)
+		if c.GetHeader("If-None-Match") == etag {
+			c.Status(http.StatusNotModified)
+			return
+		}
+	}
 	c.Header("Content-Type", contentType)
 	c.Status(http.StatusOK)
-	if _, err := io.Copy(c.Writer, file); err != nil {
+	if c.Request.Method == http.MethodHead {
+		return
+	}
+	var dst io.Writer = c.Writer
+	if compressed {
+		writer, _ := gzip.NewWriterLevel(dst, gzip.BestSpeed)
+		defer writer.Close()
+		dst = writer
+	}
+	if _, err := io.Copy(dst, file); err != nil {
 		log.Printf("serve %s: %v", path, err)
 	}
 }

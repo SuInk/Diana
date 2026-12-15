@@ -4,6 +4,8 @@
 package main
 
 import (
+	"compress/gzip"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -490,5 +492,40 @@ func TestSPAHandlerMissingAssetsDoNotReturnHTML(t *testing.T) {
 		if rec.Header().Get("Cache-Control") != "no-store" {
 			t.Fatalf("%s: missing asset must not be cached", path)
 		}
+	}
+}
+
+func TestSPACompression(t *testing.T) {
+	body := strings.Repeat("console.log('hello');", 200)
+	router := gin.New()
+	router.NoRoute(spaHandler(http.FS(fstest.MapFS{"assets/index.js": {Data: []byte(body)}})))
+	fetch := func(accept, tag string) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", "/assets/index.js", nil)
+		req.Header.Set("Accept-Encoding", accept)
+		req.Header.Set("If-None-Match", tag)
+		rec := httptest.NewRecorder()
+		router.ServeHTTP(rec, req)
+		return rec
+	}
+	plain := fetch("br, gzip;q=0.0", "")
+	if plain.Body.String() != body || plain.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatal("原文或缓存协商错误")
+	}
+	zipped := fetch("br, GZip;q=0.8", plain.Header().Get("ETag"))
+	if zipped.Code != 200 || zipped.Header().Get("Content-Encoding") != "gzip" || zipped.Body.Len() >= len(body) {
+		t.Fatal("未返回压缩版本")
+	}
+	reader, err := gzip.NewReader(zipped.Body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	data, err := io.ReadAll(reader)
+	if err != nil || string(data) != body {
+		t.Fatal("解压后内容不匹配", err)
+	}
+	cached := fetch("gzip", zipped.Header().Get("ETag"))
+	if cached.Code != 304 || cached.Body.Len() != 0 || cached.Header().Get("Vary") != "Accept-Encoding" {
+		t.Fatal("压缩版本缓存未命中")
 	}
 }
