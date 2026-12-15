@@ -446,7 +446,7 @@ const scopeAccount = computed(() => {
   return channel?.self_id || scopeProfile.value?.bot_account;
 });
 
-async function loadBotProfiles(required = false): Promise<void> {
+async function loadBotProfiles(required = false): Promise<BotProfileConfig | undefined> {
   if (locked.value || booting.value) return;
   const generation = sessionGeneration;
   try {
@@ -459,6 +459,7 @@ async function loadBotProfiles(required = false): Promise<void> {
     }
     ensureConcreteGroupScope();
     if (required) scopeReady.value = true;
+    return config;
   } catch (error) {
     if (required && sessionActive(generation)) {
       showBackendDown(error instanceof Error ? error.message : "无法加载机器人配置");
@@ -640,11 +641,11 @@ function bootApp(): void {
   const initialNavigation = navigationGeneration;
   startEventStream();
   refreshRuntimeVersion();
-  void loadBotProfiles(true);
+  const profiles = loadBotProfiles(true);
   // 大模型没配、或首启播种的那个机器人还没启用，都算没走完引导。「看过」的标记
   // 记的是机器人 ID：同一个浏览器换到一台新装的 Diana（新数据库、新 ID）还会再弹。
-  void Promise.all([getConfig(), getBotProfileConfig()]).then(([config, bot]) => {
-    if (!sessionActive(generation) || initialNavigation !== navigationGeneration) return;
+  void Promise.all([getConfig(), profiles]).then(([config, bot]) => {
+    if (!bot || !sessionActive(generation) || initialNavigation !== navigationGeneration) return;
     if (config.api_key_configured && bot.enabled) return;
     const instance = bot.id || "default";
     let seen = "";
@@ -835,7 +836,7 @@ onBeforeUnmount(() => {
   window.clearTimeout(backendRetryTimer);
   window.clearTimeout(navScrollTimer);
 });
-useConfigurationRefresh(["bot"], () => loadBotProfiles());
+useConfigurationRefresh(["bot"], async () => { await loadBotProfiles(); });
 useConfigurationRefresh(["bot", "llm"], async () => {
   if (locked.value || booting.value || !scopeReady.value) return;
   const generation = sessionGeneration;
