@@ -133,6 +133,7 @@ func (c *messageVectorCache) startLoad(s *SQLiteStore, entry *messageVectorCache
 	c.loading.Add(1)
 	go func() {
 		defer c.loading.Done()
+		defer recoverGoroutinePanic("vector_cache_load")
 		c.load(s, entry)
 	}()
 	return true
