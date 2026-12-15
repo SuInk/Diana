@@ -16,8 +16,9 @@ import (
 )
 
 // 语义检索的向量存储。向量在 Go 里暴力算余弦:按会话前缀和时间窗先在 SQL 里
-// 收窄候选,再逐条打分取 top-K。这个量级(万级消息)不需要 HNSW 或向量库——
-// 暴力扫几十毫秒内就能完成,还省掉索引常驻内存和图退化的维护成本。
+// 收窄候选,再逐条打分取 top-K。这个量级(单会话几万条向量)不需要 HNSW 或向量库,
+// 还省掉索引常驻内存和图退化的维护成本。单会话检索每轮都跑,先用内存里的量化向量
+// 初筛、只回表精算排在前面的,见 message_history_vector_cache.go;跨会话检索仍在库里扫。
 //
 // 向量存成 float32 小端 BLOB,入库前归一化,余弦相似度退化成点积。
 // model 一起存:换 embedding 模型后维度和空间都不同,检索时只比对同一模型
@@ -94,16 +95,43 @@ func (s *SQLiteStore) SaveMessageEventVector(ctx context.Context, session string
 	// The revision predicate and vector write are one SQLite statement. If an
 	// older embedding finishes after a known edit, it cannot recreate the stale
 	// vector; if it wins first, the edit transaction's delete runs afterward.
-	_, err := s.db.ExecContext(ctx, `INSERT INTO `+messageHistoryVectorTable+` (id, model, vector)
+	normalized := normalizeMessageVector(vector)
+	cache := s.vectorCache
+	if cache != nil {
+		cache.writeMu.Lock()
+		defer cache.writeMu.Unlock()
+	}
+	var id string
+	err := s.db.QueryRowContext(ctx, `INSERT INTO `+messageHistoryVectorTable+` (id, model, vector)
 SELECT id, ?, ?
 FROM message_events
 WHERE session = ? AND message_id = ?
   AND COALESCE(json_extract(payload, '$.edit_refresh_only'), 0) = 0
 ORDER BY created_at DESC
 LIMIT 1
-ON CONFLICT(id) DO UPDATE SET model=excluded.model, vector=excluded.vector`,
-		model, encodeMessageVector(vector), session, messageID)
-	return err
+ON CONFLICT(id) DO UPDATE SET model=excluded.model, vector=excluded.vector
+RETURNING id`,
+		model, encodeMessageVector(normalized), session, messageID).Scan(&id)
+	if err == sql.ErrNoRows {
+		return nil
+	}
+	if err != nil || cache == nil {
+		return err
+	}
+	// 同一 id 换了模型重写时，旧模型那份缓存里的它也要删掉。
+	cache.deleteIDs(session, []string{id}, model)
+	key := messageVectorCacheKey{model: model, session: session}
+	if !cache.cached(key) {
+		return nil
+	}
+	at, notice, err := vectorCacheEventMeta(ctx, s.db, id)
+	if err != nil {
+		// 向量已经落库，缓存同步不上就丢掉这个会话的缓存，下次检索重新装载。
+		cache.forget(key)
+		return nil
+	}
+	cache.update(key, messageVectorCacheOp{id: id, time: at, notice: notice, vector: normalized})
+	return nil
 }
 
 // DeleteMessageEventVector removes every vector attached to the current
@@ -120,8 +148,34 @@ func (s *SQLiteStore) DeleteMessageEventVector(ctx context.Context, session, mes
 	if session == "" || messageID == "" {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `DELETE FROM `+messageHistoryVectorTable+`
-WHERE id IN (SELECT id FROM message_events WHERE session = ? AND message_id = ?)`, session, messageID)
+	return s.deleteMessageEventVectors(ctx, session, `id IN (SELECT id FROM message_events WHERE session = ? AND message_id = ?)`, session, messageID)
+}
+
+// deleteMessageEventVectors 删掉 session 下满足 where 的向量，并同步缓存。
+func (s *SQLiteStore) deleteMessageEventVectors(ctx context.Context, session, where string, args ...any) error {
+	cache := s.vectorCache
+	if cache != nil {
+		cache.writeMu.Lock()
+		defer cache.writeMu.Unlock()
+	}
+	rows, err := s.db.QueryContext(ctx, `DELETE FROM `+messageHistoryVectorTable+` WHERE `+where+` RETURNING id`, args...)
+	if err != nil {
+		return err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	err = rows.Err()
+	_ = rows.Close()
+	if cache != nil {
+		cache.deleteIDs(session, ids, "")
+	}
 	return err
 }
 
@@ -160,12 +214,28 @@ func (s *SQLiteStore) SearchMessageEventVectorHits(ctx context.Context, query as
 		return nil, nil
 	}
 	limit := normalizeMessageHistoryLimit(query.Limit)
+	if cached := s.cachedVectorHits(query); cached != nil {
+		// 缓存里的时间和类型可能落后于消息行，读 payload 时按库里的再核一遍。列前的
+		// 一元加号让规划器别拿这几列选索引：按会话时间索引会把整个窗口扫一遍，
+		// 这里只该按主键取这一批。
+		return s.loadVectorHitEvents(ctx, cached.take, limit, `+session = ? AND +kind != ? AND +event_time BETWEEN ? AND ?`,
+			query.Session, string(assistant.EventKindNotice), query.FromTime, query.ThroughTime)
+	}
 	hits, err := s.scoreMessageEventVectors(ctx, query)
 	if err != nil {
 		return nil, err
 	}
 	sort.SliceStable(hits, func(left, right int) bool { return hits[left].score > hits[right].score })
-	return s.loadVectorHitEvents(ctx, hits, limit)
+	return s.loadVectorHitEvents(ctx, sliceVectorHits(hits), limit, "")
+}
+
+// sliceVectorHits 把排好序的命中包成按批取的来源。
+func sliceVectorHits(hits []messageVectorHit) func(context.Context, int) ([]messageVectorHit, error) {
+	return func(_ context.Context, n int) ([]messageVectorHit, error) {
+		batch := hits[:min(n, len(hits))]
+		hits = hits[len(batch):]
+		return batch, nil
+	}
 }
 
 type messageVectorHit struct {
@@ -252,19 +322,31 @@ const messageVectorPayloadBatch = 32
 // A known edit marks its row before the best-effort physical vector delete.
 // Filtering the row here closes the commit/crash and delete-failure windows:
 // an old vector can remain on disk temporarily, but it cannot be recalled.
-func (s *SQLiteStore) loadVectorHitEvents(ctx context.Context, hits []messageVectorHit, limit int) ([]assistant.MessageVectorHit, error) {
-	events := make([]assistant.MessageVectorHit, 0, min(limit, len(hits)))
-	for start := 0; start < len(hits) && len(events) < limit; start += messageVectorPayloadBatch {
-		batch := hits[start:min(start+messageVectorPayloadBatch, len(hits))]
-		args := make([]any, len(batch))
-		for index, hit := range batch {
-			args[index] = hit.id
+// next 按分数从高到低每次给出至多 n 条命中，给空表示没有了。verify 非空时是额外的
+// 过滤条件（和 verifyArgs 一起拼进 WHERE）。
+func (s *SQLiteStore) loadVectorHitEvents(ctx context.Context, next func(context.Context, int) ([]messageVectorHit, error), limit int, verify string, verifyArgs ...any) ([]assistant.MessageVectorHit, error) {
+	events := make([]assistant.MessageVectorHit, 0, limit)
+	if verify != "" {
+		verify = "\nAND " + verify
+	}
+	for len(events) < limit {
+		batch, err := next(ctx, messageVectorPayloadBatch)
+		if err != nil {
+			return nil, err
 		}
+		if len(batch) == 0 {
+			break
+		}
+		args := make([]any, 0, len(batch)+len(verifyArgs))
+		for _, hit := range batch {
+			args = append(args, hit.id)
+		}
+		args = append(args, verifyArgs...)
 		rows, err := s.eventReader().QueryContext(ctx, `
 SELECT id, payload
 FROM message_events
 WHERE id IN (?`+strings.Repeat(",?", len(batch)-1)+`)
-AND COALESCE(json_extract(payload, '$.edit_refresh_only'), 0) = 0`, args...)
+AND COALESCE(json_extract(payload, '$.edit_refresh_only'), 0) = 0`+verify, args...)
 		if err != nil {
 			return nil, err
 		}
