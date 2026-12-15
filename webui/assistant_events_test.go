@@ -577,6 +577,85 @@ func TestAssistantEventTraceEndpointReturnsDebugSteps(t *testing.T) {
 	}
 }
 
+// 12-15 一轮回复 250 步、轨迹 16MB，列表接口过隧道 30 多秒。列表里大请求只留字节数，
+// 点开那一步再按 ID 取完整记录；小请求照旧随列表下发。
+func TestAssistantEventTraceOmitsLargeRequestsAndServesStep(t *testing.T) {
+	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "assistant-event-trace-compact.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	ctx := context.Background()
+	event := assistant.MessageEvent{
+		Platform: "onebot-v11", ProfileID: "onebot-main", Kind: assistant.EventKindGroup,
+		GroupID: "100200301", UserID: "10001", MessageID: "message-1", Time: time.Now().Unix(),
+	}
+	eventID, inserted, err := store.EnqueueInboundEvent(ctx, "group:100200301", event)
+	if err != nil || !inserted {
+		t.Fatalf("enqueue inserted=%v err=%v", inserted, err)
+	}
+	big := map[string]any{"messages": []any{map[string]any{"role": "user", "content": strings.Repeat("上下文", 3000)}}}
+	small := map[string]any{"prompt": "雨夜电车"}
+	for index, request := range []map[string]any{big, small} {
+		if err := store.AppendLog(ctx, storage.AppLogEntry{
+			Kind: storage.LogKindDebug, Action: "debug_trace", Target: event.MessageID, Message: "模型请求完成",
+			Metadata: map[string]any{
+				"phase": "model_request", "platform": event.Platform, "profile_id": event.ProfileID,
+				"kind": "group", "group_id": event.GroupID, "user_id": event.UserID, "message_id": event.MessageID,
+				"sequence": index + 1, "request": request, "response": map[string]any{"text": "好"},
+			},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gin.SetMode(gin.TestMode)
+	router := gin.New()
+	handler := &BotHandler{sqlite: store}
+	router.GET("/api/assistant/events/:id/trace", handler.eventTrace)
+	router.GET("/api/assistant/events/:id/trace/steps/:step", handler.eventTraceStep)
+
+	recorder := httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/assistant/events/"+eventID+"/trace", nil))
+	var response assistantEventTraceResponse
+	if err := json.Unmarshal(recorder.Body.Bytes(), &response); err != nil || len(response.Steps) != 2 {
+		t.Fatalf("status=%d err=%v body=%.300s", recorder.Code, err, recorder.Body.String())
+	}
+	var omitted storage.AppLogEntry
+	for _, step := range response.Steps {
+		_, hasRequest := step.Metadata["request"]
+		_, marked := step.Metadata[traceRequestOmittedKey]
+		switch {
+		case step.Metadata["sequence"] == float64(1):
+			if hasRequest || !marked || step.Metadata["response"] == nil {
+				t.Fatalf("large request should be omitted but response kept: %+v", step.Metadata)
+			}
+			omitted = step
+		case !hasRequest || marked:
+			t.Fatalf("small request should stay inline: %+v", step.Metadata)
+		}
+	}
+	if recorder.Body.Len() > 8<<10 {
+		t.Fatalf("trace list still carries the big request: %d bytes", recorder.Body.Len())
+	}
+
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/assistant/events/"+eventID+"/trace/steps/"+omitted.ID, nil))
+	var detail struct {
+		Step storage.AppLogEntry `json:"step"`
+	}
+	if err := json.Unmarshal(recorder.Body.Bytes(), &detail); err != nil || recorder.Code != http.StatusOK {
+		t.Fatalf("status=%d err=%v", recorder.Code, err)
+	}
+	if request, _ := detail.Step.Metadata["request"].(map[string]any); request == nil {
+		t.Fatalf("step endpoint should return the full request: %+v", detail.Step.Metadata)
+	}
+	recorder = httptest.NewRecorder()
+	router.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/api/assistant/events/"+eventID+"/trace/steps/missing", nil))
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("missing step status=%d", recorder.Code)
+	}
+}
+
 // 事件页按群筛选：列表、计数和上下文预算都要跟着这个群走。
 func TestListEventsFiltersByGroupAndReportsContextBudget(t *testing.T) {
 	store, err := storage.NewSQLiteStore(filepath.Join(t.TempDir(), "events-group-filter.db"))

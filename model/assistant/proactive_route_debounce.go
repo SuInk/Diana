@@ -353,6 +353,14 @@ func (r *Runtime) flushProactiveRoutePark(ctx context.Context, key string, expec
 		return
 	}
 	latest := eligible[len(eligible)-1]
+	// 等的这几秒里机器人可能被禁言了：生成出来也发不出去，不评也不生成。
+	if reason, muted := r.botMutedForReply(latest.Event); muted {
+		for _, candidate := range eligible {
+			candidate.Event.routingReason = reason
+			r.record(r.decisionEventRecord(candidate.Event, candidate.Text, "ignored_bot_muted"))
+		}
+		return
+	}
 	ctx = withLLMUsageContext(ctx, latest.Event)
 	ctx = r.withDebugTraceContext(ctx, latest.Event)
 	ctx = withContextBudgetCap(ctx, r.effectiveConfigForEvent(latest.Event).MaxContextTokens)

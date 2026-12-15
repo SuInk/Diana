@@ -358,3 +358,18 @@ func TestRandomRepeatBehaviorConfigRoundTripAndInheritance(t *testing.T) {
 		t.Fatal("repeat should not appear in plugins")
 	}
 }
+
+// 群里刚叫停（「闭嘴」）：复读也是插话，静默窗口里不跟。
+func TestRandomRepeatRespectsGroupStop(t *testing.T) {
+	channel := &recordingChannel{}
+	r := NewRuntime(BotConfig{RandomRepeat: &RandomRepeatConfig{Enabled: true, Threshold: 2, Probability: 100, CooldownSeconds: 60}, ID: "qq", GroupTriggers: []string{"Diana"}, BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, nil)
+	r.noteGroupStop(repeatEvent("0", "a", "安排"), "嫌吵", time.Now())
+	for i, user := range []string{"a", "b", "c"} {
+		if err := r.HandleEvent(context.Background(), repeatEvent(fmt.Sprint(i), user, "安排")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if sent := channel.sentSnapshot(); len(sent) != 0 {
+		t.Fatalf("repeated during group stop: %#v", sent)
+	}
+}

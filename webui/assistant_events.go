@@ -6,6 +6,7 @@ package webui
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"image"
 	_ "image/gif"
 	_ "image/jpeg"
@@ -168,9 +169,65 @@ func (h *BotHandler) eventTrace(c *gin.Context) {
 		TemporaryMemories: memories.TemporaryMemories,
 		EventID:           eventID,
 		MessageID:         trace.MessageID,
-		Steps:             trace.Steps,
+		Steps:             compactTraceSteps(trace.Steps),
 		EmptyReason:       trace.EmptyReason,
 	})
+}
+
+// traceInlineRequestMaxBytes 是调试轨迹列表里直接带上模型请求上下文的上限。每次模型
+// 请求都带着完整上下文和工具定义，一条通常几十 KB；12-15 一轮派了子任务的回复有 250
+// 步、16MB，列表接口过隧道要 30 多秒，界面上一直转圈，等于看不到。超过上限的只留
+// 字节数，点开那一步再按需取（eventTraceStep）。
+const traceInlineRequestMaxBytes = 4 << 10
+
+// traceRequestOmittedKey 标出这一步的 request 没随列表下发，值是它的 JSON 字节数。
+const traceRequestOmittedKey = "request_omitted_bytes"
+
+func compactTraceSteps(steps []storage.AppLogEntry) []storage.AppLogEntry {
+	out := make([]storage.AppLogEntry, len(steps))
+	for index, step := range steps {
+		out[index] = step
+		request, ok := step.Metadata["request"]
+		if !ok || request == nil {
+			continue
+		}
+		body, err := json.Marshal(request)
+		if err != nil || len(body) <= traceInlineRequestMaxBytes {
+			continue
+		}
+		metadata := make(map[string]any, len(step.Metadata))
+		for key, value := range step.Metadata {
+			if key != "request" {
+				metadata[key] = value
+			}
+		}
+		metadata[traceRequestOmittedKey] = len(body)
+		out[index].Metadata = metadata
+	}
+	return out
+}
+
+// eventTraceStep 返回调试轨迹里的一步，带完整的模型请求上下文。
+func (h *BotHandler) eventTraceStep(c *gin.Context) {
+	if h.sqlite == nil {
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "事件存储未配置"})
+		return
+	}
+	trace, found, err := h.sqlite.InboundEventDebugTraceDetail(c.Request.Context(), strings.TrimSpace(c.Param("id")))
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	if found {
+		stepID := strings.TrimSpace(c.Param("step"))
+		for _, step := range trace.Steps {
+			if step.ID == stepID {
+				c.JSON(http.StatusOK, gin.H{"step": step})
+				return
+			}
+		}
+	}
+	c.JSON(http.StatusNotFound, gin.H{"error": "这一步的调试记录不存在，可能已按保留期清理"})
 }
 
 func (h *BotHandler) eventImage(c *gin.Context) {

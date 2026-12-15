@@ -1378,3 +1378,41 @@ func TestCollectProactiveRouteMediaOrderAndCap(t *testing.T) {
 		t.Fatalf("transcript missing route media label mapping:\n%s", transcript)
 	}
 }
+
+const chatInRoute = `{"relevance":{"directed":false,"reason":"群友之间"},"chat_in":{"score":0.95,"reason":"正好能接"}}`
+
+// 12-15 自审：禁言期间照常判断时，不点名的消息进了等待批，到点直接生成回复，生成完才在
+// 发送那步被禁言拦下。现在当场评，评中了也只记「判断该回」，不生成。
+func TestMutedJudgeOnlySkipsRouteParkAndGeneration(t *testing.T) {
+	runtime, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.5, MutedReplyJudgmentEnabled: boolPointer(true)}, chatInRoute, "不该生成的回复")
+	runtime.proactiveRouteDebounce = 300 * time.Millisecond
+	event := enqueueParkTestEvent(t, store, debounceTestEvent("message-1", "user-1", "这个报错应该怎么处理？", time.Now()))
+	runtime.setBotMute(event, botMuteState{PersonalUntil: time.Now().Add(10 * time.Minute), CheckedAt: time.Now()})
+
+	_, _, handled, outcome := runtime.prepareMessageEvent(context.Background(), event)
+	if handled || outcome == "merged_into_backlog_turn" {
+		t.Fatalf("muted judge-only must not park or reply: handled=%v outcome=%q", handled, outcome)
+	}
+	time.Sleep(500 * time.Millisecond)
+	if got := len(provider.requestsSnapshot()); got != 1 {
+		t.Fatalf("only the judgment should call the model, calls=%d", got)
+	}
+}
+
+// 已经在等待批里的消息，等的这几秒机器人被禁言了：到点不评也不生成。
+func TestRouteParkFlushSkipsWhenMuted(t *testing.T) {
+	runtime, provider, store := parkTestRuntime(t, BotConfig{BotAccount: "42", ProactiveReplyChance: 1, ProactiveReplyThreshold: 0.5}, chatInRoute, "不该生成的回复")
+	runtime.proactiveRouteDebounce = 300 * time.Millisecond
+	event := enqueueParkTestEvent(t, store, debounceTestEvent("message-1", "user-1", "这个报错应该怎么处理？", time.Now()))
+	if _, _, _, outcome := runtime.prepareMessageEvent(context.Background(), event); outcome != "merged_into_backlog_turn" {
+		t.Fatalf("outcome=%q", outcome)
+	}
+	runtime.setBotMute(event, botMuteState{PersonalUntil: time.Now().Add(10 * time.Minute), CheckedAt: time.Now()})
+	time.Sleep(700 * time.Millisecond)
+	if got := len(provider.requestsSnapshot()); got != 0 {
+		t.Fatalf("muted park flush still called the model %d times", got)
+	}
+	if record := latestEventRecord(runtime, "message-1"); record.Outcome != "ignored_bot_muted" {
+		t.Fatalf("park placeholder should settle as muted: %+v", record)
+	}
+}
