@@ -712,7 +712,7 @@ func (r *Runtime) describeStickerImage(ctx context.Context, event MessageEvent, 
 	if !found {
 		fit, reason = true, ""
 	}
-	r.saveStickerStandardVerdict(cfg, hash, fit, reason)
+	r.saveStickerStandardVerdict(event, hash, fit, reason)
 	return annotation, nil
 }
 

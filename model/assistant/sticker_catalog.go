@@ -89,7 +89,8 @@ func (r *Runtime) recentPeerStickersPrompt(event MessageEvent, cfg BotConfig) st
 	if r == nil || event.Kind != EventKindGroup {
 		return ""
 	}
-	if _, _, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event); !enabled {
+	// 只发收藏时群友的图发不出去（直发也走候选过滤），不必列给模型。
+	if _, settings, enabled := r.pluginWithSettingsForEvent(stickerPluginID, event); !enabled || settings.Bool(stickerSettingFavoritesOnly, false) {
 		return ""
 	}
 	botID := firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))

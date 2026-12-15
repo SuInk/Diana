@@ -130,3 +130,14 @@ ON CONFLICT(content_sha256) DO NOTHING`, hash, description, now.Unix(), now.Unix
 	}
 	return added > 0, nil
 }
+
+// FavoriteStickerAsset 把主人 /fav 收藏的一张图收进 profileID 的池子，和控制台导入同一处，
+// 「只发收藏」只从这里挑。图片描述和标注按哈希共用，收过的图不用重新识图。
+func (s *SQLiteStore) FavoriteStickerAsset(ctx context.Context, profileID string, favorite assistant.StickerFavorite) (bool, error) {
+	return s.ImportStickerAsset(ctx, profileID, favorite.Path, StickerTransferItem{
+		Hash: favorite.Hash, Summary: favorite.Summary, MIME: favorite.MIME,
+	})
+}
+
+// /fav 和 sticker_favorite 靠类型断言拿到这个能力，接口签名一变就静默失效，这里钉住。
+var _ assistant.StickerAssetFavoriter = (*SQLiteStore)(nil)

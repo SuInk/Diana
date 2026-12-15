@@ -140,6 +140,21 @@ func TestPrepareByShortIDBypassesLLMAndRespectsBotNoRepeat(t *testing.T) {
 		t.Fatalf("expected short ID to echo peer sticker without LLM, got cand=%#v err=%v", cand, err)
 	}
 
+	// 只发收藏时群友的图不在收藏里：不列给模型，按短 ID 也发不出去。
+	if _, err := rt.plugins.UpdateSettings(stickerPluginID, map[string]any{stickerSettingFavoritesOnly: true}); err != nil {
+		t.Fatal(err)
+	}
+	if prompt := rt.recentPeerStickersPrompt(event, cfg); prompt != "" {
+		t.Fatalf("favorites_only should hide peer stickers, got %q", prompt)
+	}
+	favTool := newDianaStickerTool(rt, event, SettingValues{stickerSettingFavoritesOnly: true})
+	if cand, err := favTool.prepareBestMatch(context.Background(), shortID); err != nil || cand != nil {
+		t.Fatalf("favorites_only should not send peer sticker, got cand=%#v err=%v", cand, err)
+	}
+	if _, err := rt.plugins.UpdateSettings(stickerPluginID, map[string]any{stickerSettingFavoritesOnly: false}); err != nil {
+		t.Fatal(err)
+	}
+
 	// 机器人自己刚发过这张贴纸后，短期内不再重复发同一张。
 	botMsg := MessageEvent{
 		ProfileID: "tg-bot", Kind: EventKindGroup, GroupID: event.GroupID,

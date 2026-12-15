@@ -235,6 +235,48 @@ func TestStickerPersonaFitRoundTrip(t *testing.T) {
 	}
 }
 
+// 全量补判按「机器人 + 标准指纹」列出没判过的图：同一张图在几个群只列一次、取最近那次的文件，
+// 新收的在前；判过的、别的机器人的不列，换了标准指纹就都算没判过。
+func TestListUnjudgedStickerAssets(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "sticker-unjudged.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	shared, judged, newest, foreign := strings.Repeat("a", 64), strings.Repeat("b", 64), strings.Repeat("c", 64), strings.Repeat("d", 64)
+	for _, item := range []struct {
+		session string
+		event   assistant.MessageEvent
+	}{
+		{"group:g1", stickerLibraryEvent("bot", "g1", "m1", 100, shared, "[懂了]", "/cache/old.gif")},
+		{"group:g2", stickerLibraryEvent("bot", "g2", "m2", 300, shared, "[懂了]", "/cache/new.gif")},
+		{"group:g1", stickerLibraryEvent("bot", "g1", "m3", 200, judged, "[无语]", "/cache/judged.gif")},
+		{"group:g1", stickerLibraryEvent("bot", "g1", "m4", 400, newest, "[好耶]", "/cache/newest.gif")},
+		{"group:g9", stickerLibraryEvent("other-bot", "g9", "m9", 500, foreign, "[别人的]", "/cache/foreign.gif")},
+	} {
+		if err := store.indexStickerAssets(ctx, item.session, item.event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.SaveStickerPersonaFit(ctx, "std-1", judged, false, "糊"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := store.ListUnjudgedStickerAssets(ctx, "bot", "std-1", 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0].Hash != newest || got[1].Hash != shared || got[1].Path != "/cache/new.gif" {
+		t.Fatalf("unjudged = %#v", got)
+	}
+	if limited, _ := store.ListUnjudgedStickerAssets(ctx, "bot", "std-1", 1); len(limited) != 1 || limited[0].Hash != newest {
+		t.Fatalf("limit not applied: %#v", limited)
+	}
+	if fresh, _ := store.ListUnjudgedStickerAssets(ctx, "bot", "std-2", 10); len(fresh) != 3 {
+		t.Fatalf("a new standard should rejudge everything: %#v", fresh)
+	}
+}
+
 // GIF 以前的标注只看了第一帧：版本不对的 GIF 标签按没标注处理，等检索时重标；静态图的旧标签照用。
 func TestStickerTagsFromBeforeGIFStoryboardAreStaleForGIFsOnly(t *testing.T) {
 	ctx := context.Background()
@@ -520,6 +562,112 @@ func TestDeleteStickerAssetBlocksReindex(t *testing.T) {
 	}
 	if page, err := store.ListStickerLibrary(ctx, StickerLibraryQuery{}); err != nil || page.Total != 0 {
 		t.Fatalf("globally blocked sticker came back = %#v err=%v", page, err)
+	}
+}
+
+// 判过不合标准的图移出池子但不拉黑：收藏那条和别的机器人的不动，之后有人再发照样收录（改了标准要重判）。
+func TestEvictStickerAssetKeepsFavoritesAndDoesNotBlock(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "sticker-evict.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	crude := strings.Repeat("f", 64)
+	for _, item := range []struct {
+		session string
+		event   assistant.MessageEvent
+	}{
+		{"group:g1", stickerLibraryEvent("bot", "g1", "m1", 100, crude, "[糊图]", "/cache/crude.gif")},
+		{"group:g2", stickerLibraryEvent("bot", "g2", "m2", 200, crude, "[糊图]", "/cache/crude.gif")},
+		{"group:g9", stickerLibraryEvent("other-bot", "g9", "m9", 300, crude, "[糊图]", "/cache/crude.gif")},
+	} {
+		if err := store.indexStickerAssets(ctx, item.session, item.event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := store.FavoriteStickerAsset(ctx, "bot", assistant.StickerFavorite{Hash: crude, Path: "/imports/crude.gif", MIME: "image/gif"}); err != nil {
+		t.Fatal(err)
+	}
+
+	removed, err := store.EvictStickerAsset(ctx, crude, "bot")
+	if err != nil || removed != 2 {
+		t.Fatalf("removed = %d err=%v", removed, err)
+	}
+	page, err := store.ListStickerLibrary(ctx, StickerLibraryQuery{ProfileID: "bot", Source: "imported"})
+	if err != nil || page.Total != 1 {
+		t.Fatalf("favorite must stay = %#v err=%v", page, err)
+	}
+	if page, _ := store.ListStickerLibrary(ctx, StickerLibraryQuery{ProfileID: "other-bot"}); page.Total != 1 {
+		t.Fatalf("other bot's library = %#v", page)
+	}
+	if removed, _ := store.EvictStickerAsset(ctx, crude, ""); removed != 0 {
+		t.Fatalf("empty profile must not evict across bots: %d", removed)
+	}
+	if err := store.indexStickerAssets(ctx, "group:g3", stickerLibraryEvent("bot", "g3", "m3", 400, crude, "[糊图]", "/cache/crude.gif")); err != nil {
+		t.Fatal(err)
+	}
+	if page, _ := store.ListStickerLibrary(ctx, StickerLibraryQuery{ProfileID: "bot", Source: "group:g3"}); page.Total != 1 {
+		t.Fatalf("evicted sticker must be collectable again (not blocked): %#v", page)
+	}
+}
+
+// 按机器人总上限修剪：跨群按图片去重计数，最久没用的先走（机器人最近发过的算用到）；
+// 收藏不算数也不删，别的机器人的不动，没超上限不删。
+func TestPruneProfileStickerAssets(t *testing.T) {
+	ctx := context.Background()
+	store, err := NewSQLiteStore(filepath.Join(t.TempDir(), "sticker-profile-prune.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = store.Close() }()
+	oldest, sentLately, middle, newest, foreign := strings.Repeat("1", 64), strings.Repeat("2", 64), strings.Repeat("3", 64), strings.Repeat("4", 64), strings.Repeat("5", 64)
+	for _, item := range []struct {
+		session string
+		event   assistant.MessageEvent
+	}{
+		{"group:g1", stickerLibraryEvent("bot", "g1", "m1", 100, oldest, "[旧]", "/cache/1.gif")},
+		{"group:g1", stickerLibraryEvent("bot", "g1", "m2", 110, sentLately, "[常用]", "/cache/2.gif")},
+		{"group:g2", stickerLibraryEvent("bot", "g2", "m3", 200, middle, "[中]", "/cache/3.gif")},
+		{"group:g1", stickerLibraryEvent("bot", "g1", "m4", 210, middle, "[中]", "/cache/3.gif")},
+		{"group:g2", stickerLibraryEvent("bot", "g2", "m5", 300, newest, "[新]", "/cache/4.gif")},
+		{"group:g9", stickerLibraryEvent("other-bot", "g9", "m9", 50, foreign, "[别人的]", "/cache/5.gif")},
+	} {
+		if err := store.indexStickerAssets(ctx, item.session, item.event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.RecordStickerSent(ctx, "group:g2", sentLately, 400); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.FavoriteStickerAsset(ctx, "bot", assistant.StickerFavorite{Hash: oldest, Path: "/imports/1.gif", MIME: "image/gif"}); err != nil {
+		t.Fatal(err)
+	}
+
+	if removed, err := store.PruneProfileStickerAssets(ctx, "bot", 4); err != nil || removed != 0 {
+		t.Fatalf("under capacity removed = %d err=%v", removed, err)
+	}
+	removed, err := store.PruneProfileStickerAssets(ctx, "bot", 2)
+	// 留下最近用到的两张（机器人刚发过的、最新收的）；淘汰 middle 的两条记录和 oldest 在群里那条，收藏那条不动。
+	if err != nil || removed != 3 {
+		t.Fatalf("removed = %d err=%v", removed, err)
+	}
+	page, err := store.ListStickerLibrary(ctx, StickerLibraryQuery{ProfileID: "bot"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept := map[string]bool{}
+	for _, item := range page.Items {
+		kept[item.Hash] = true
+	}
+	if len(kept) != 3 || !kept[sentLately] || !kept[newest] || !kept[oldest] || kept[middle] {
+		t.Fatalf("kept = %v, want the two most recently used plus the favorite", kept)
+	}
+	if page, _ := store.ListStickerLibrary(ctx, StickerLibraryQuery{ProfileID: "other-bot"}); page.Total != 1 {
+		t.Fatalf("other bot's library = %#v", page)
+	}
+	if removed, _ := store.PruneProfileStickerAssets(ctx, "bot", 0); removed != 0 {
+		t.Fatalf("capacity 0 means unlimited, removed = %d", removed)
 	}
 }
 

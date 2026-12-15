@@ -378,6 +378,11 @@
       },
       {
         "category": "self_modify",
+        "tool": "sticker_favorite",
+        "reason": "收藏表情包（会解除拉黑）"
+      },
+      {
+        "category": "self_modify",
         "tool": "runtime_config",
         "field": "operation",
         "operations": [

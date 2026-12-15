@@ -16,8 +16,17 @@ const (
 	stickerSettingCrossGroup   = "share_groups"
 	stickerSettingCrossPrivate = "share_private"
 	stickerSettingLibraryLimit = "library_capacity"
-	stickerSettingTurnLimit    = "turn_limit"
-	stickerSettingHourlyLimit  = "hourly_limit"
+	// stickerDefaultLibraryCapacity 原来是 1000：线上 4500 多张里四分之三从没被机器人发过，池子越大越杂，
+	// 补判标准的识图调用也跟着涨。保存过设置的实例存着旧值，要在控制台自己改小。
+	stickerDefaultLibraryCapacity = 200
+	// stickerSettingProfileLimit 是一台机器人整个表情包库的总上限：单会话上限管不住群多的机器人，
+	// 开着跨群共享时能挑的池子是各群加起来的。0 表示不限。
+	stickerSettingProfileLimit    = "profile_capacity"
+	stickerDefaultProfileCapacity = 500
+	stickerSettingTurnLimit       = "turn_limit"
+	stickerSettingHourlyLimit     = "hourly_limit"
+	// stickerSettingFavoritesOnly 打开后候选只留收藏：控制台导入的和主人用 /fav、sticker_favorite 收进来的。
+	stickerSettingFavoritesOnly = "favorites_only"
 	// stickerSettingStandardFilter 打开后按主人写的标准筛表情包，见 sticker_standard.go。
 	stickerSettingStandardFilter = "standard_filter"
 	// stickerSettingStyles 是只发哪些画风大类，见 stickerStyleFilter。
@@ -37,8 +46,8 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          stickerPluginID,
 		Name:        "表情包发送",
-		Version:     "0.2.11",
-		Description: "启用内置 Agent 后，从持久表情资产库中按关键词检索候选；当前会话和其他群聊、私聊（默认共享）各有独立配额。Agent 查看候选的名称、标签与简介后选择一张发送，显式搜索时也会把候选预览图带给支持识图的模型；本会话几小时内发过的不再给，更早发过的往后排（在别的群刚发过的也算，一天内逐渐恢复）；可选按自定标准筛掉不合适的表情包、只发某几种画风。",
+		Version:     "0.2.12",
+		Description: "启用内置 Agent 后，从持久表情资产库中按关键词检索候选；当前会话和其他群聊、私聊（默认共享）各有独立配额。Agent 查看候选的名称、标签与简介后选择一张发送，显式搜索时也会把候选预览图带给支持识图的模型；本会话几小时内发过的不再给，更早发过的往后排（在别的群刚发过的也算，一天内逐渐恢复）；可选只发收藏的表情包、按自定标准筛掉不合适的、只发某几种画风。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
@@ -47,6 +56,12 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 			Kind:            PluginCommandSlash,
 			Usage:           "/remove",
 			Description:     "引用表情包图片发送，移出表情包库并拉黑",
+			AudienceSetting: commandAudienceSettingKey,
+		}, {
+			Name:            "fav",
+			Kind:            PluginCommandSlash,
+			Usage:           "/fav",
+			Description:     "引用表情包图片发送，收进收藏",
 			AudienceSetting: commandAudienceSettingKey,
 		}},
 		Settings: []PluginSettingSpec{
@@ -87,9 +102,16 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 				Max:         settingRange(120),
 			},
 			{
+				Key:         stickerSettingFavoritesOnly,
+				Label:       "只发收藏的表情包",
+				Description: "只从收藏里挑：控制台导入的、主人回复一张图发 /fav（或说「收藏这张」）收进来的；同时开着「按标准筛表情包」时，按标准判过合格的也自动算收藏，没判过的先不发，等后台判完。聊天里收到的表情包照常收录，只是不拿来发；收藏为空时不发表情包。默认关闭。",
+				Type:        PluginSettingTypeBool,
+				Default:     false,
+			},
+			{
 				Key:         stickerSettingStandardFilter,
 				Label:       "按标准筛表情包",
-				Description: "开启后，识图模型给表情包做标注时顺带按提示词「表情包标注 · 发送标准」判一句合不合，不另花调用，判过不合的之后不再拿给模型挑。标准可在提示词设置里改，写想要什么样的图，比如“可爱、画面干净，不要实拍糊图”；改了之后旧判定作废。开启前收的旧图没判过，照常给，拿给模型看时每次在后台补标几张（每张一次看图调用）。",
+				Description: "开启后，识图模型给表情包做标注时顺带按提示词「表情包标注 · 发送标准」判一句合不合，不另花调用，判过不合的直接移出表情包池（手动收藏的不动；不拉黑，改了标准后有人再发会重新收录重判），池子只留合格的。标准可在提示词设置里改，写想要什么样的图，比如“可爱、画面干净，不要实拍糊图”；改了之后旧判定作废。库里还没判过的图在后台空闲时挨张补判（每张一次看图调用），判完之前照常给；只发收藏时没判过的先不发。",
 				Type:        PluginSettingTypeBool,
 				Default:     false,
 			},
@@ -104,11 +126,20 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 			{
 				Key:         stickerSettingLibraryLimit,
 				Label:       "每个会话表情包上限",
-				Description: "每个群聊或私聊最多收录多少张不同的表情包。超出后淘汰最久没人发、机器人也最久没用过的；只移出表情包库，聊天记录里的图片不受影响。",
+				Description: "每个群聊或私聊最多收录多少张不同的表情包，默认 200。超出后淘汰最久没人发、机器人也最久没用过的；只移出表情包库，聊天记录里的图片不受影响。",
 				Type:        PluginSettingTypeNumber,
-				Default:     1000,
+				Default:     stickerDefaultLibraryCapacity,
 				Min:         settingRange(50),
 				Max:         settingRange(10000),
+			},
+			{
+				Key:         stickerSettingProfileLimit,
+				Label:       "每台机器人表情包总上限",
+				Description: "这台机器人所有群聊和私聊加起来最多留多少张不同的表情包，默认 500，0 表示不限。超出后在整个库里淘汰最久没人发、机器人也最久没用过的；收藏的不算在内，也不会被淘汰。只移出表情包库，聊天记录里的图片不受影响。",
+				Type:        PluginSettingTypeNumber,
+				Default:     stickerDefaultProfileCapacity,
+				Min:         settingRange(0),
+				Max:         settingRange(20000),
 			},
 			{
 				Key:         stickerSettingCrossGroup,
@@ -149,7 +180,7 @@ func (p *StickerPlugin) Manifest() PluginManifest {
 				Unit:        "像素",
 				ShowWhen:    &PluginSettingCondition{Key: stickerSettingQQOfficialShrink, Values: []string{"true"}},
 			},
-			commandAudienceSetting(CommandAudienceManagers, "谁能用 /remove。选「所有人」后群成员也能把表情包移出库并拉黑；"),
+			commandAudienceSetting(CommandAudienceManagers, "谁能用 /remove 和 /fav。选「所有人」后群成员也能把表情包移出库并拉黑，或收进收藏；"),
 		},
 	}
 }
@@ -189,13 +220,22 @@ func (p *StickerPlugin) Handle(context.Context, PluginRequest) (*PluginResponse,
 	return nil, nil
 }
 
-// RunChatCommand 执行 /remove：引用一张表情包图片，把它移出表情包库并拉黑。
+// RunChatCommand 执行 /remove 和 /fav：引用一张表情包图片，把它移出表情包库并拉黑，或收进收藏。
 func (p *StickerPlugin) RunChatCommand(ctx context.Context, req ChatCommandRequest) string {
-	if req.runtime == nil || req.Command.Name != "remove" {
+	if req.runtime == nil {
 		return ""
 	}
-	if req.Args != "" {
-		return "用法：/remove（请引用要移除的表情包图片发送）"
+	switch req.Command.Name {
+	case "remove":
+		if req.Args != "" {
+			return "用法：/remove（请引用要移除的表情包图片发送）"
+		}
+		return runOwnerStickerRemove(ctx, req.runtime, req.Event)
+	case "fav":
+		if req.Args != "" {
+			return "用法：/fav（请引用要收藏的表情包图片发送）"
+		}
+		return runOwnerStickerFavorite(ctx, req.runtime, req.Event)
 	}
-	return runOwnerStickerRemove(ctx, req.runtime, req.Event)
+	return ""
 }

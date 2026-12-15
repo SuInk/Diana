@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -544,6 +545,47 @@ func StickerImportDir() (string, error) {
 		return "", err
 	}
 	return filepath.Join(dir, stickerImportDirName), nil
+}
+
+// WriteStickerImportFile 按内容寻址落盘，同一张图已经在就不再写。先写临时文件再改名，导到一半断了也不留半张图。
+func WriteStickerImportFile(filePath string, body []byte) error {
+	if existing, err := os.ReadFile(filePath); err == nil && bytes.Equal(existing, body) {
+		return nil
+	}
+	temp, err := os.CreateTemp(filepath.Dir(filePath), ".partial-*")
+	if err != nil {
+		return err
+	}
+	if _, err := temp.Write(body); err != nil {
+		_ = temp.Close()
+		_ = os.Remove(temp.Name())
+		return err
+	}
+	if err := temp.Close(); err != nil {
+		_ = os.Remove(temp.Name())
+		return err
+	}
+	return os.Rename(temp.Name(), filePath)
+}
+
+// StickerImageExtension 按 MIME（缺了就按文件头）给表情包原图挑扩展名。
+func StickerImageExtension(mime string, head []byte) string {
+	if mime == "" || !strings.HasPrefix(mime, "image/") {
+		mime = http.DetectContentType(head)
+	}
+	switch strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0])) {
+	case "image/jpeg":
+		return ".jpg"
+	case "image/png":
+		return ".png"
+	case "image/gif":
+		return ".gif"
+	case "image/webp":
+		return ".webp"
+	case "image/bmp":
+		return ".bmp"
+	}
+	return ".img"
 }
 
 func safeHistoryPart(value string) string {

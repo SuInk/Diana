@@ -5,7 +5,6 @@ package webui
 
 import (
 	"archive/zip"
-	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -114,7 +113,7 @@ func writeStickerPackImage(archive *zip.Writer, item storage.StickerTransferItem
 	if _, err := file.Seek(0, io.SeekStart); err != nil {
 		return "", err
 	}
-	name := "images/" + item.Hash + stickerImageExtension(item.MIME, head[:n])
+	name := "images/" + item.Hash + assistant.StickerImageExtension(item.MIME, head[:n])
 	// 图片本身已经压缩过，原样存进去，省得白算一遍 deflate。
 	writer, err := archive.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: time.Now()})
 	if err != nil {
@@ -253,8 +252,8 @@ func (h *BotHandler) importStickerPack(c *gin.Context, archive *zip.Reader, dir 
 		if looksLikeHash(entry.Summary) {
 			entry.Summary = ""
 		}
-		filePath := filepath.Join(dir, hash+stickerImageExtension(mime, body))
-		if err := writeStickerImportFile(filePath, body); err != nil {
+		filePath := filepath.Join(dir, hash+assistant.StickerImageExtension(mime, body))
+		if err := assistant.WriteStickerImportFile(filePath, body); err != nil {
 			return result, fmt.Errorf("保存表情包失败: %w", err)
 		}
 		result.Images++
@@ -300,46 +299,6 @@ func readStickerPackEntry(file *zip.File, limit int64) ([]byte, error) {
 		return nil, fmt.Errorf("超过 %d MB", limit>>20)
 	}
 	return body, nil
-}
-
-// writeStickerImportFile 按内容寻址落盘，同一张图已经在就不再写。先写临时文件再改名，导到一半断了也不留半张图。
-func writeStickerImportFile(filePath string, body []byte) error {
-	if existing, err := os.ReadFile(filePath); err == nil && bytes.Equal(existing, body) {
-		return nil
-	}
-	temp, err := os.CreateTemp(filepath.Dir(filePath), ".partial-*")
-	if err != nil {
-		return err
-	}
-	if _, err := temp.Write(body); err != nil {
-		_ = temp.Close()
-		_ = os.Remove(temp.Name())
-		return err
-	}
-	if err := temp.Close(); err != nil {
-		_ = os.Remove(temp.Name())
-		return err
-	}
-	return os.Rename(temp.Name(), filePath)
-}
-
-func stickerImageExtension(mime string, head []byte) string {
-	if mime == "" || !strings.HasPrefix(mime, "image/") {
-		mime = http.DetectContentType(head)
-	}
-	switch strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0])) {
-	case "image/jpeg":
-		return ".jpg"
-	case "image/png":
-		return ".png"
-	case "image/gif":
-		return ".gif"
-	case "image/webp":
-		return ".webp"
-	case "image/bmp":
-		return ".bmp"
-	}
-	return ".img"
 }
 
 // looksLikeHash 认出导出包里那种「哈希.png」的文件名，它们当不了表情名。
