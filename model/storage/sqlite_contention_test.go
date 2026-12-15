@@ -170,7 +170,7 @@ func TestMessageHistoryFTSHitsAreMaterialized(t *testing.T) {
 	store := ftsStore(t)
 	where := prefixMessageHistoryColumns(`kind != ? AND event_time BETWEEN ? AND ? AND session = ?`)
 	for _, order := range []string{"", "newest", "oldest"} {
-		pageSQL, countSQL := messageHistoryFTSStatements(where, order, 0)
+		pageSQL, countSQL := messageHistoryFTSStatements(where, order, nil)
 		args := []any{`"凤爪"*`, "notice", 0, 100, "onebot-main:group:one"}
 		for name, query := range map[string]struct {
 			sql  string
@@ -222,7 +222,7 @@ func TestMessageHistoryFTSCandidatesStayInIndex(t *testing.T) {
 		"cross":  {base + ` AND session LIKE ? ESCAPE '\' AND session != ?`, []any{"notice", 0, 100, "onebot-main:group:%", "onebot-main:group:two"}},
 		"sender": {base + ` AND session = ? AND user_id IN (?)`, []any{"notice", 0, 100, "onebot-main:group:one", "Alice"}},
 	} {
-		pageSQL, _ := messageHistoryFTSStatements(prefixMessageHistoryColumns(scope.where), "newest", 0)
+		pageSQL, _ := messageHistoryFTSStatements(prefixMessageHistoryColumns(scope.where), "newest", nil)
 		args := append(append([]any{`"凤爪"*`}, scope.args...), 10, 0)
 		rows, err := store.db.Query("EXPLAIN QUERY PLAN "+pageSQL, args...)
 		if err != nil {

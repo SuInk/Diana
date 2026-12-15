@@ -768,7 +768,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 			return scoped.search(ctx, input)
 		}
 	}
-	query := strings.TrimSpace(configToolString(input, "query"))
+	query := dropHistorySearchOperators(strings.TrimSpace(configToolString(input, "query")))
 	senderInput := t.historySenderFilter(input)
 	senderName := strings.TrimSpace(configToolString(input, "sender_name"))
 	if query == "" && senderInput == "" && senderName == "" {
@@ -1864,6 +1864,27 @@ func (t *dianaChatHistoryTool) idNotice() string {
 func (t *dianaChatHistoryTool) marshalResult(ctx context.Context, result dianaChatHistoryResult) (string, error) {
 	result.currentGroupID = strings.TrimSpace(t.event.GroupID)
 	return marshalHistoryResultPage(ctx, result)
+}
+
+// dropHistorySearchOperators 去掉模型照搜索引擎习惯写进关键词的布尔运算符。检索本来
+// 就是任一词命中、按命中词数分档，运算符只会被当成一个词去匹配：生产 2026-12-16
+// 查「nhentai OR e-hentai OR exhentai OR 链接」，「or」作为子串命中了上千条英文和
+// 截图摘要，真正发过链接的那条被挤出前几页，模型据此回了「没发过」。全是运算符时
+// 原样保留。
+func dropHistorySearchOperators(query string) string {
+	fields := strings.Fields(query)
+	kept := fields[:0:0]
+	for _, field := range fields {
+		switch field {
+		case "OR", "AND", "|", "||", "&&":
+			continue
+		}
+		kept = append(kept, field)
+	}
+	if len(kept) == 0 || len(kept) == len(fields) {
+		return query
+	}
+	return strings.Join(kept, " ")
 }
 
 // uniqueLowerFields 取按空格分开、至少两个字的去重词，和存储层按命中词数分档的口径一致。
