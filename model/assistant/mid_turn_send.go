@@ -137,6 +137,9 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 		if holder != nil {
 			holder.markMidTurn()
 		}
+		// 发送时暂停了「正在输入」，可这一轮还没完：模型接着想、接着调工具。不重新点亮的话，
+		// 用户看到的是第一句发完就没了动静。整轮结束时照常停掉。
+		typingIndicatorFromContext(callCtx).resume()
 		return "已发送", nil
 	}
 }

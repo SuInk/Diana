@@ -45,6 +45,19 @@ func TestWordCloudCounterHeuristic(t *testing.T) {
 	}
 }
 
+func TestIsWordCloudCommand(t *testing.T) {
+	for _, text := range []string{"/reply", "/status @Diana", "#diana", "＃diana", "[CQ:reply,id=1]/reply 好", "<diana-quote id=\"100200\"/>#diana"} {
+		if !IsWordCloudCommand(text) {
+			t.Errorf("%q 是指令，应整条不进词云", text)
+		}
+	}
+	for _, text := range []string{"火锅", "# 标题", "/ 分隔一下", "#", "/", "吃了吗 /reply"} {
+		if IsWordCloudCommand(text) {
+			t.Errorf("%q 不是指令，应照常统计", text)
+		}
+	}
+}
+
 func TestWordCloudCounterDictionary(t *testing.T) {
 	if !awaitCJKSegmenter() {
 		t.Skip("词典加载失败")

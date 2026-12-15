@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 )
 
 // 群聊词云：一段时间内群里说得最多的词。
@@ -47,6 +48,10 @@ var (
 	wordCloudURL     = regexp.MustCompile(`(?i)\b(?:https?://|www\.)\S+`)
 	wordCloudBracket = regexp.MustCompile(`\[[^\[\]]{1,12}\]`)
 	wordCloudMention = regexp.MustCompile(`@\S+`)
+	// 入库的引用和 @ 是标签：<quote id='…'/>、<at name='…'>ID</at>，旧记录里是
+	// <diana-quote id="…"/>、<diana-at id="…"/>。不去掉的话每条回复都给词云数一次
+	// quote、diana、name，比群里任何真聊的词都大。
+	wordCloudMarker = regexp.MustCompile(`<quote\s[^<>]*/>|<at(?:\s[^<>]*)?>[^<]*</at>|<diana-[a-z-]+(?:\s[^<>]*)?/?>`)
 )
 
 // wordCloudStopwords 是统计时丢掉的虚词和群聊口头填充。只收「出现得多但看了
@@ -65,13 +70,27 @@ the a an and or of to in on at for is are was were be been it this that with as 
 	return set
 }()
 
-// CleanWordCloudText 去掉统计时不该算进去的部分：CQ 码、链接、[图片] 这类占位、@ 某人。
+// CleanWordCloudText 去掉统计时不该算进去的部分：CQ 码、Diana 自己的引用标记、链接、
+// [图片] 这类占位、@ 某人。
 func CleanWordCloudText(text string) string {
 	text = wordCloudCQCode.ReplaceAllString(text, " ")
+	text = wordCloudMarker.ReplaceAllString(text, " ")
 	text = wordCloudURL.ReplaceAllString(text, " ")
 	text = wordCloudBracket.ReplaceAllString(text, " ")
 	text = wordCloudMention.ReplaceAllString(text, " ")
 	return text
+}
+
+// IsWordCloudCommand 报告这条消息是不是在使唤机器人：/reply、#diana 这类开头的
+// 是指令和口令，不是群友在聊的内容，整条不进词云。
+func IsWordCloudCommand(text string) bool {
+	text = strings.TrimSpace(CleanWordCloudText(text))
+	first, size := utf8.DecodeRuneInString(text)
+	if first != '/' && first != '#' && first != '＃' {
+		return false
+	}
+	next, _ := utf8.DecodeRuneInString(text[size:])
+	return next != utf8.RuneError && !unicode.IsSpace(next) && !unicode.IsPunct(next)
 }
 
 // WordCloudCounter 累计一批消息的词频。

@@ -37,7 +37,11 @@ VALUES (?, ?, 'group', ?, ?, ?, '', ?, ?, ?, ?)
 	}
 	insert("m1", "g1", "10001", "今晚火锅 https://example.com/a", now, false)
 	insert("m2", "g1", "10002", "火锅[CQ:face,id=1]", now, false)
-	insert("m3", "g1", "10003", "火锅", now, false)
+	insert("m3", "g1", "10003", "<diana-quote id=\"100200\"/>火锅", now, false)
+	insert("m3b", "g1", "10007", "<quote id='100201'/><at name='小D'>10001</at> 火锅", now, false)
+	// 指令和口令是在使唤机器人，不算群友的发言。
+	insert("c1", "g1", "10006", "/reply 火锅", now, false)
+	insert("c2", "g1", "10006", "#diana", now, false)
 	// 撤回通知的重复行、机器人自己说的、别的群、区间外的都不算。
 	insert("m3:notice:recall", "g1", "10003", "火锅", now, false)
 	insert("m4", "g1", "42", "火锅火锅", now, true)
@@ -52,15 +56,16 @@ VALUES (?, ?, 'group', ?, ?, ?, '', ?, ?, ?, ?)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cloud.Messages != 4 || cloud.Speakers != 4 {
-		t.Fatalf("messages=%d speakers=%d, want 4/4", cloud.Messages, cloud.Speakers)
+	if cloud.Messages != 5 || cloud.Speakers != 5 {
+		t.Fatalf("messages=%d speakers=%d, want 5/5", cloud.Messages, cloud.Speakers)
 	}
-	if len(cloud.Words) == 0 || cloud.Words[0].Text != "火锅" || cloud.Words[0].Count != 4 {
-		t.Fatalf("top word = %+v, want 火锅×4", cloud.Words)
+	if len(cloud.Words) == 0 || cloud.Words[0].Text != "火锅" || cloud.Words[0].Count != 5 {
+		t.Fatalf("top word = %+v, want 火锅×5", cloud.Words)
 	}
 	for _, word := range cloud.Words {
-		if word.Text == "https" || word.Text == "example" || word.Text == "face" {
-			t.Fatalf("链接或 CQ 码漏进了词云：%+v", cloud.Words)
+		switch word.Text {
+		case "https", "example", "face", "diana", "quote", "name", "reply":
+			t.Fatalf("链接、CQ 码、引用标记或指令漏进了词云：%+v", cloud.Words)
 		}
 	}
 }

@@ -35,13 +35,15 @@ func matchedAliasesInText(text string, aliases []string) []string {
 	if text == "" {
 		return nil
 	}
+	// 称呼不分大小写：配了 diana，群里喊 Diana、DIANA 也算。返回的仍是配置里的原写法。
+	folded := strings.ToLower(text)
 	matched := make([]string, 0, len(aliases))
 	for _, alias := range aliases {
 		alias = strings.TrimSpace(alias)
 		if alias == "" {
 			continue
 		}
-		if aliasTriggers(text, alias) {
+		if aliasTriggers(folded, strings.ToLower(alias)) {
 			matched = appendUniqueStrings(matched, alias)
 		}
 	}
@@ -68,6 +70,9 @@ func aliasTriggers(text, alias string) bool {
 		if aliasIsQuoted(before, after) {
 			continue
 		}
+		if aliasIsHashTag(before) {
+			continue
+		}
 		return true
 	}
 }
@@ -85,6 +90,12 @@ func aliasHasWordBoundary(alias, before, after string) bool {
 		return false
 	}
 	return true
+}
+
+// aliasIsHashTag 报告这次出现是否紧跟在 # 后面。#diana 是口令或话题标签，不是在叫机器人。
+func aliasIsHashTag(before string) bool {
+	last, size := utf8.DecodeLastRuneInString(before)
+	return size > 0 && (last == '#' || last == '＃')
 }
 
 // aliasIsQuoted 报告这次出现是否被引号整个括起来。
