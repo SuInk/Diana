@@ -231,3 +231,58 @@ func TestPlatformRecallCursorRequiresMessageID(t *testing.T) {
 		t.Fatalf("不该调平台接口：%#v", calls)
 	}
 }
+
+// 12-15 回放：群友引用机器人的表情包说「撤回这个表情」，模型先回一句「好好好，这就撤」
+// 再调 recall 且没填 message_id。以前默认撤最近一条，撤掉的是刚发的那句「这就撤」，
+// 表情包还挂着。省略 message_id 时先看引用，引用的是哪条就撤哪条。
+func TestPlatformRecallDefaultsToQuotedMessage(t *testing.T) {
+	channel := newModerationTestChannel("member")
+	event := recallTestEvent()
+	event.Time = 1000
+	event.Quoted = &QuotedMessage{MessageID: "out-1"}
+	tool, runtime, _ := platformToolFor(t, BotConfig{BotAccount: "10000", Platform: PlatformOneBotV11}, channel, event)
+	seedRecallHistory(runtime, event)
+	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: event.GroupID, SelfID: event.SelfID, Platform: event.Platform, UserID: event.SelfID, MessageID: "out-interim", RawMessage: "好好好，这就撤", Outbound: true, Time: 1005})
+
+	out, err := tool.Run(context.Background(), map[string]any{"operation": "recall"})
+	if err != nil {
+		t.Fatalf("recall error = %v", err)
+	}
+	calls := recordedCallsByAction(channel.callsSnapshot(), "delete_msg")
+	if len(calls) != 1 || fmt.Sprint(calls[0].params["message_id"]) != "out-1" {
+		t.Fatalf("should recall the quoted message, calls = %#v", calls)
+	}
+	// 撤掉的原文要标成原文，不能读起来像工具在汇报（原文里的「撤不动」曾被当成平台结果）。
+	if !strings.Contains(out, "原文：「第一条回复」") {
+		t.Fatalf("recall result = %s", out)
+	}
+
+	// 引用的是别人的消息：照旧拒绝，不退回撤自己最近一条。
+	event.Quoted = &QuotedMessage{MessageID: "inbound-1"}
+	tool.event = event
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "recall"}); err == nil || !strings.Contains(err.Error(), "recall_messages") {
+		t.Fatalf("quoted inbound err = %v", err)
+	}
+	if calls := recordedCallsByAction(channel.callsSnapshot(), "delete_msg"); len(calls) != 1 {
+		t.Fatalf("不该再调平台接口：%#v", calls)
+	}
+}
+
+// 没有引用也没填 message_id 时，撤的是这次请求之前机器人发的最后一条，不是本轮边调
+// 工具边发的那句。
+func TestPlatformRecallDefaultSkipsMessagesSentThisTurn(t *testing.T) {
+	channel := newModerationTestChannel("member")
+	event := recallTestEvent()
+	event.Time = 1000
+	tool, runtime, _ := platformToolFor(t, BotConfig{BotAccount: "10000", Platform: PlatformOneBotV11}, channel, event)
+	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: event.GroupID, SelfID: event.SelfID, Platform: event.Platform, UserID: event.SelfID, MessageID: "out-wrong", RawMessage: "说错了的那条", Outbound: true, Time: 990})
+	runtime.remember(MessageEvent{Kind: EventKindGroup, GroupID: event.GroupID, SelfID: event.SelfID, Platform: event.Platform, UserID: event.SelfID, MessageID: "out-interim", RawMessage: "我撤一下", Outbound: true, Time: 1003})
+
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "recall"}); err != nil {
+		t.Fatalf("recall error = %v", err)
+	}
+	calls := recordedCallsByAction(channel.callsSnapshot(), "delete_msg")
+	if len(calls) != 1 || fmt.Sprint(calls[0].params["message_id"]) != "out-wrong" {
+		t.Fatalf("calls = %#v", calls)
+	}
+}
