@@ -378,3 +378,22 @@ func TestIsNoisyAutoSlangTerm(t *testing.T) {
 		}
 	}
 }
+
+// 群友喊机器人的唤醒词不是黑话，不攒候选也不查证。
+func TestObserveSlangTermsSkipsBotOwnNames(t *testing.T) {
+	store := newSlangNotebookStore()
+	runtime := NewRuntime(BotConfig{SlangLearningEnabled: boolPointer(true), GroupTriggers: []string{"嘉然", "然然"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime.SetNotebookStore(store)
+	event := slangGroupEvent("1", "")
+	text := "嘉然来个图，然然开盒"
+	runtime.observeSlangTerms(context.Background(), []MessageEvent{event}, []string{text},
+		[]slangGateTerm{{Term: "嘉然"}, {Term: "然然"}, {Term: "开盒"}})
+	for _, term := range []string{"嘉然", "然然"} {
+		if got := store.candidate("bot-a", "10001", term); got.Count != 0 {
+			t.Fatalf("bot name %s was observed as slang: %+v", term, got)
+		}
+	}
+	if got := store.candidate("bot-a", "10001", "开盒"); got.Count != 1 {
+		t.Fatalf("开盒 should still be observed, got %+v", got)
+	}
+}

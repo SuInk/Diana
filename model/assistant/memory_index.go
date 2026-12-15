@@ -120,6 +120,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 		now = r.now()
 	}
 	crossGroup := boolValue(cfg.CrossGroupMemoryEnabled, false)
+	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
 	// 群聊的常驻索引不按发言者切换，确保群内换人说话时前缀缓存完全稳定；
 	// 私聊只有单人说话，按发言者缓存并遵守其跨群可见范围。
 	cacheKey := strings.Join([]string{
@@ -160,6 +161,10 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 					meaning := strings.TrimSpace(item.Meaning)
 					if label == "" || meaning == "" {
 						continue
+					}
+					if namesSelf(selfNames, label, item.Aliases...) {
+						item = asSelfNameEntry(item)
+						meaning = item.Meaning
 					}
 					norm := NormalizeNotebookTitle(label)
 					if norm == "" || seen[norm] {
@@ -208,7 +213,7 @@ func (r *Runtime) memoryEntityIndexContext(ctx context.Context, event MessageEve
 					continue
 				}
 				label := strings.TrimSpace(item.Entity)
-				if label == "" || len([]rune(label)) < 2 || len([]rune(label)) > 24 {
+				if label == "" || len([]rune(label)) < 2 || len([]rune(label)) > 24 || namesSelf(selfNames, label) {
 					continue
 				}
 				content := strings.TrimSpace(item.Content)
@@ -498,6 +503,40 @@ func memoryCueSelfNames(botName string, botAliases ...string) map[string]bool {
 		}
 	}
 	return names
+}
+
+// namesSelf 报告一个词条名或它的别名是不是机器人自己的名字/唤醒别名。
+//
+// 群友用唤醒词喊机器人（「嘉然来个图」），黑话学习就把这个词当圈内梗查证入库：
+// 12-15 生产笔记本里「嘉然：虚拟偶像嘉然（A-SOUL成员）的名字，常被当作网络梗
+// 直接称呼」常驻在实体索引里、每轮又作为笔记命中贴在最后消息前，盖过了人设里
+// 「嘉然就是你」，模型把对自己的称呼读成了要画的对象。这类词条先说可能是在叫
+// 机器人，原来的解释退到后面当另一种可能，见 asSelfNameEntry。
+func namesSelf(self map[string]bool, term string, aliases ...string) bool {
+	for _, name := range append([]string{term}, aliases...) {
+		if self[strings.ToLower(strings.TrimSpace(name))] {
+			return true
+		}
+	}
+	return false
+}
+
+// selfNameMeaning 是指向机器人自己的词条给模型看的首要解释。
+const selfNameMeaning = "可能是在叫你（这是你的名字）"
+
+// asSelfNameEntry 把指向机器人自己的笔记改写成先说「可能是在叫你」：同名的人或
+// 角色也确实存在，原解释保留在后面，由模型按语境判断。别名和例句去掉，它们是
+// 按第三方梗学来的。
+func asSelfNameEntry(entry NotebookEntry) NotebookEntry {
+	entry.Kind = NotebookKindTerm
+	if original := strings.TrimSpace(entry.Meaning); original != "" {
+		entry.Meaning = selfNameMeaning + "；也可能指：" + original
+	} else {
+		entry.Meaning = selfNameMeaning
+	}
+	entry.Example = ""
+	entry.Aliases = nil
+	return entry
 }
 
 // 二字片段过滤首尾带虚词的组合。三字片段只在去掉一端的虚词后剩下停用词时过滤，

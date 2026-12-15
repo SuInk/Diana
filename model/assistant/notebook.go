@@ -529,7 +529,16 @@ func (r *Runtime) notebookContextMatched(ctx context.Context, event MessageEvent
 	if recordUsage {
 		r.touchNotebookEntries(ctx, store, entries)
 	}
-	return formatNotebookContext(entries)
+	cfg := r.effectiveConfigForEvent(event)
+	selfNames := memoryCueSelfNames(cfg.Name, cfg.GroupTriggers...)
+	shown := make([]NotebookEntry, len(entries))
+	for i, entry := range entries {
+		if namesSelf(selfNames, entry.Term, entry.Aliases...) {
+			entry = asSelfNameEntry(entry)
+		}
+		shown[i] = entry
+	}
+	return formatNotebookContext(shown)
 }
 
 func (r *Runtime) notebookStore() NotebookStore {
