@@ -31,9 +31,6 @@ type dianaTasksResult struct {
 	Background []dianaBackgroundTaskItem `json:"background,omitempty"`
 	// BackgroundBefore 非零表示还有更早的，下一页带 kind=background、before 填它。
 	BackgroundBefore int64 `json:"background_next_before,omitempty"`
-	// ToolCalls 是当前会话之前实际执行过的工具调用，新的在前。
-	ToolCalls       []dianaToolCallItem `json:"tool_calls,omitempty"`
-	ToolCallsBefore int64               `json:"tool_calls_next_before,omitempty"`
 }
 
 type dianaBackgroundTaskItem struct {
@@ -54,25 +51,10 @@ type dianaBackgroundTaskItem struct {
 	FinishedAt *time.Time `json:"finished_at,omitempty"`
 }
 
-type dianaToolCallItem struct {
-	ID   int64  `json:"id"`
-	Tool string `json:"tool"`
-	// Input 是当时的参数；InputHidden 表示这个工具当前发言者用不了，参数不给看。
-	Input       json.RawMessage `json:"input,omitempty"`
-	InputHidden bool            `json:"input_hidden,omitempty"`
-	Failed      bool            `json:"failed,omitempty"`
-	Error       string          `json:"error,omitempty"`
-	MessageID   string          `json:"message_id,omitempty"`
-	UserID      string          `json:"user_id,omitempty"`
-	DurationMS  int64           `json:"duration_ms"`
-	CreatedAt   time.Time       `json:"created_at"`
-}
-
 const (
 	tasksKindAll        = "all"
 	tasksKindSchedule   = "schedule"
 	tasksKindBackground = "background"
-	tasksKindToolCalls  = "tool_calls"
 	tasksDefaultPage    = 20
 	tasksMaxPage        = 100
 )
@@ -150,22 +132,21 @@ func (t *dianaTasksTool) Name() string {
 // 后台任务和工具调用 11-23 加进来：工具调用不跨轮，下一轮看不到上一轮调过什么，
 // 「图画好没」「刚才按什么画的」「你搜了什么」只能凭回复正文猜。
 func (t *dianaTasksTool) CatalogDescription() string {
-	return "一次查全提醒/订阅、当前会话后台任务（生图/视频/子任务进度与失败原因）及之前执行过的工具调用；问进度或确认上轮搜了/画了什么时先查"
+	return "一次查全提醒/订阅和当前会话后台任务（生图/视频/子任务进度与失败原因）；问进度时先查"
 }
 
 func (t *dianaTasksTool) Description() string {
-	return `查任务和之前做过的事，一次列全：提醒、事件触发任务和周期订阅（含状态和额度占用）；当前会话的后台任务（生图、视频、子任务、后台调研：在跑的、排队的、已结束的，含当时的请求、进度和失败原因）；当前会话之前实际执行过的工具调用（工具名、参数、成败，不含结果）。用户问“我有哪些任务/提醒/订阅”“图画好没”“刚才按什么画的、搜了什么”，或你要接着上一轮的图和查询做、确认上一轮到底调没调时用它，别凭聊天记录猜，也不要分别去查。之前的工具结果不在这里，要现在的数据就重新调。`
+	return `查任务和之前做过的事，一次列全：提醒、事件触发任务和周期订阅（含状态和额度占用）；当前会话的后台任务（生图、视频、子任务、后台调研：在跑的、排队的、已结束的，含当时的请求、进度和失败原因）。用户问“我有哪些任务/提醒/订阅”“图画好没”时用它，不要分别去查。之前调过哪些工具用 search 的 tools 查。`
 }
 
 func (t *dianaTasksTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
 		"operation":      toolEnumParam("固定 list", "list"),
-		"kind":           toolEnumParam("all 全部（默认）；schedule 提醒和订阅；background 后台任务；tool_calls 工具调用", tasksKindAll, tasksKindSchedule, tasksKindBackground, tasksKindToolCalls),
+		"kind":           toolEnumParam("all 全部（默认）；schedule 提醒和订阅；background 后台任务", tasksKindAll, tasksKindSchedule, tasksKindBackground),
 		"scope":          toolEnumParam("提醒和订阅：mine 只看自己（默认）；all 所有用户，仅主人", "mine", "all"),
 		"target_user_id": toolStringParam("提醒和订阅：查指定用户，仅主人"),
-		"tool":           toolStringParam("工具调用：只看这个工具，如 image、web_search"),
-		"limit":          toolIntParam(fmt.Sprintf("后台任务、工具调用每页条数，默认 %d", tasksDefaultPage), 1, tasksMaxPage),
-		"before":         toolIntParam("翻到更早一页：kind 填 background 或 tool_calls，这里填上一页的 background_next_before 或 tool_calls_next_before", 1, math.MaxInt32),
+		"limit":          toolIntParam(fmt.Sprintf("后台任务每页条数，默认 %d", tasksDefaultPage), 1, tasksMaxPage),
+		"before":         toolIntParam("翻到更早一页：kind 填 background，这里填上一页的 background_next_before", 1, math.MaxInt32),
 	})
 }
 
@@ -185,13 +166,16 @@ func (t *dianaTasksTool) Run(ctx context.Context, input map[string]any) (string,
 		kind = tasksKindAll
 	}
 	switch kind {
-	case tasksKindAll, tasksKindSchedule, tasksKindBackground, tasksKindToolCalls:
+	case tasksKindAll, tasksKindSchedule, tasksKindBackground:
+	case dianaToolCallsToolName:
+		// 老对话和 codemode 脚本里还会这么写，指个路。
+		return "", fmt.Errorf("之前调过的工具改用 search 的 tools 查")
 	default:
-		return "", fmt.Errorf("kind 必须是 all、schedule、background 或 tool_calls")
+		return "", fmt.Errorf("kind 必须是 all、schedule 或 background")
 	}
 	before := int64(intFromAny(input["before"]))
-	if before > 0 && kind != tasksKindBackground && kind != tasksKindToolCalls {
-		return "", fmt.Errorf("before 要和 kind=background 或 kind=tool_calls 一起用")
+	if before > 0 && kind != tasksKindBackground {
+		return "", fmt.Errorf("before 要和 kind=background 一起用")
 	}
 	limit := intFromAny(input["limit"])
 	if limit <= 0 {
@@ -200,7 +184,7 @@ func (t *dianaTasksTool) Run(ctx context.Context, input map[string]any) (string,
 	limit = min(limit, tasksMaxPage)
 	result := dianaTasksResult{OK: true, Action: "listed"}
 	var counts []string
-	// kind=all 时没开提醒存储就跳过这一类，后台任务和工具调用照查。
+	// kind=all 时没开提醒存储就跳过这一类，后台任务照查。
 	if kind == tasksKindSchedule || (kind == tasksKindAll && t.runtime.reminders != nil) {
 		scope, items, err := t.listSchedules(ctx, input)
 		if err != nil {
@@ -216,14 +200,6 @@ func (t *dianaTasksTool) Run(ctx context.Context, input map[string]any) (string,
 		}
 		result.Background, result.BackgroundBefore = items, next
 		counts = append(counts, fmt.Sprintf("%d 个后台任务", len(items)))
-	}
-	if kind == tasksKindAll || kind == tasksKindToolCalls {
-		items, next, err := t.listToolCalls(ctx, strings.TrimSpace(configToolString(input, "tool")), before, limit)
-		if err != nil {
-			return "", err
-		}
-		result.ToolCalls, result.ToolCallsBefore = items, next
-		counts = append(counts, fmt.Sprintf("%d 次工具调用", len(items)))
 	}
 	result.Message = "已读取 " + strings.Join(counts, "、") + "。"
 	body, err := json.MarshalIndent(result, "", "  ")

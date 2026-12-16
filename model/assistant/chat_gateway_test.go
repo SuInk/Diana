@@ -1491,6 +1491,8 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 				return nil, errors.New("missing send tool")
 			}}
 			rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+			calls := &taskLookupStore{}
+			rt.SetMessageHistoryStore(calls)
 			event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindGroup, GroupID: "-123", UserID: "42", MessageID: "9001", RawMessage: "说明一下", ToMe: true}
 			reply, err := rt.replyTo(t.Context(), event, event.RawMessage)
 			if err != nil {
@@ -1506,6 +1508,14 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 				if !strings.Contains(markdown, tc.wantRich) || (tc.rich && markdown != tc.text) {
 					t.Fatalf("markdown=%q", markdown)
 				}
+			}
+			// 每次发出都记一条 send，只有发送方式和字数，正文不存。
+			mode := `"mode":"messages"`
+			if tc.rich {
+				mode = `"mode":"rich"`
+			}
+			if len(calls.calls) != 1 || calls.calls[0].Tool != "send" || !strings.Contains(calls.calls[0].Input, mode) || strings.Contains(calls.calls[0].Input, "说明") {
+				t.Fatalf("send records=%#v", calls.calls)
 			}
 		})
 	}

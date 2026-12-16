@@ -78,12 +78,12 @@ func socialToolFamily() agent.ToolFamily {
 func workToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaWorkFamilyName,
-		Description: "派发同步调研子代理、后台长任务/脚本作业（等对面落子、等构建这类外部状态也用 job 轮询，到了自动回流），或查看 schedule 提醒订阅、后台任务与工具调用状态。",
+		Description: "派发同步调研子代理、后台长任务/脚本作业（等对面落子、等构建这类外部状态也用 job 轮询，到了自动回流），或查看 schedule 提醒订阅与后台任务状态。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "subtask", Tool: dianaSubtaskToolName, Summary: "发起同步并行分析、调研或子代理任务"},
 			{Action: "task", Tool: dianaBackgroundTaskToolName, Summary: "启动、查看、消息交互或取消带模型的后台长任务"},
 			{Action: "job", Tool: dianaBackgroundJobToolName, Summary: "启动零模型异步 JavaScript 后台脚本作业；等外部状态时在脚本里循环查询，没到就 tools.bash 跑 sleep 再查"},
-			{Action: "status", Tool: "tasks", Summary: "查看提醒、订阅、后台任务及近期工具调用状态"},
+			{Action: "status", Tool: "tasks", Summary: "查看提醒、订阅和后台任务状态"},
 		},
 	}
 }
@@ -166,7 +166,7 @@ func adminToolFamily(modelPublic bool) agent.ToolFamily {
 func assistantSearchToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        agent.SearchFamilyName,
-		Description: "统一只读检索：联网(web)、翻聊天记录(chat)、识图溯源(image)。",
+		Description: "统一只读检索：联网(web)、翻聊天记录(chat)、识图溯源(image)、之前调过的工具(tools)。",
 		Members: []agent.ToolFamilyMember{
 			{
 				Action:  "web",
@@ -182,6 +182,11 @@ func assistantSearchToolFamily() agent.ToolFamily {
 				Action:  "image",
 				Tool:    dianaImageSearchToolName,
 				Summary: "看不懂图或要查出处时先识图溯源，别用界面碎字搜 web",
+			},
+			{
+				Action:  "tools",
+				Tool:    dianaToolCallsToolName,
+				Summary: "查当前会话之前实际调过的工具（参数、成败，不含结果；send 只记 rich 还是 messages 和字数）；确认上轮搜没搜、画没画、用没用 rich 时先查",
 			},
 		},
 		// 老对话和 codemode 脚本里的 search.read、search.recall 仍然可用。

@@ -524,9 +524,9 @@ func TestSecretPrivacyToolHistoryAlwaysMasked(t *testing.T) {
 			ToolInput: input, ToolOutput: email, Error: "error " + testPhone,
 		})
 		event.UserID = "202"
-		result := listTasks(t, r, event, map[string]any{"kind": "tool_calls"})
-		if len(result.ToolCalls) != 1 || !strings.Contains(string(result.ToolCalls[0].Input), "pv_phone_") {
-			t.Fatalf("expected masked history: %#v", result.ToolCalls)
+		result := listToolCalls(t, r, event, map[string]any{})
+		if len(result.Calls) != 1 || !strings.Contains(string(result.Calls[0].Input), "pv_phone_") {
+			t.Fatalf("expected masked history: %#v", result.Calls)
 		}
 		data, err := json.Marshal([]any{store.calls, logs.entriesSnapshot(), result})
 		if err != nil {

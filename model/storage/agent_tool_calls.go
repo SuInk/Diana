@@ -18,7 +18,7 @@ var (
 	_ assistant.SessionSubtaskStore = (*SQLiteStore)(nil)
 )
 
-// agent_tool_calls 记每一次实际执行过的工具调用，给 tasks 工具按会话查（见
+// agent_tool_calls 记每一次实际执行过的工具调用，给 search 的 tools 按会话查（见
 // model/assistant/tool_call_log.go）。每条回复可能有好几条，和日志一样按天清理。
 const agentToolCallsSchema = `
 CREATE TABLE IF NOT EXISTS agent_tool_calls (
