@@ -85,11 +85,19 @@ ENV DIANA_BOX_DOCKER_HOST=unix:///run/diana-box/docker.sock
 # xvfb 是内置浏览器「有头」那一档的底座：容器里没有显示器，有头的 Chromium 要一块屏
 # 才开得起窗口，Diana 打开有头时自己拉一块（Selenium Grid、Playwright 官方镜像和
 # Steel 的容器都是这个形状）。看画面仍然走 CDP screencast，所以不需要 VNC/noVNC。
+#
+# 装完删掉几样用不到的文件（包是 chromium/ffmpeg/xvfb 的硬依赖，删包会把它们一起带走）：
+# mesa 的 DRI 驱动和它链接的 libLLVM——容器没有 GPU，有头 Chromium 在 Xvfb 上指定
+# 走自带的 SwiftShader（见 agent.VirtualDisplayGLArgs），不经过 mesa；Chromium 的
+# Vulkan 校验层只在调试开关下加载；文档和 man 页。
 FROM runtime-base AS runtime-full
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         chromium fonts-noto-cjk ffmpeg xvfb \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* \
+    && rm -rf /usr/share/doc/* /usr/share/man/* \
+        /usr/lib/chromium/libVkLayer_khronos_validation.so \
+        /usr/lib/*-linux-gnu/dri /usr/lib/*-linux-gnu/libLLVM-15.so*
 COPY --from=yt-dlp /out/yt-dlp /usr/local/bin/yt-dlp
 
 # slim 版运行时：不预装浏览器/字体/媒体/OCR 栈，体积约为完整版的四分之一。
