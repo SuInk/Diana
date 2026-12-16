@@ -56,18 +56,20 @@ OneBot v11、微信、iMessage 默认使用纯文本。主聊天开启「注入�
 
 开启且保留 Markdown 时，Telegram 主聊天可在最后一步单独调用 `send(rich=...)`，将一篇 Markdown 作为一条富消息交付。不要同时填写 `messages`，也不要重复输出正文。普通回复按气泡检查，含表格、公式或至少两个标题时自动用 `sendRichMessage`。短列表、单个标题和日常聊天仍用 `sendMessage`。
 
-需要时，普通 Markdown 用 Goldmark 解析成 typed blocks，通过 `sendRichMessage` 发送，而不是直接把模型原文交给 Telegram 的富 Markdown 解释器。支持标题、段落、加粗、斜体、删除线、链接、代码、引用、有序/无序列表和不超过 20 列的原生表格；金额 `$400-600K` 仍是文字，不自动解释成公式。
+富消息把模型写的 Markdown 原样放进 `rich_message.markdown`，由 Telegram 服务端解析排版，本地不转 blocks。只替换 Diana 自己的标记：提及换成 `[@名字](tg://user?id=…)`（有可信用户名时显示 `@用户名`，查不到名字的提及照普通路径丢掉），被回复人的提及补在开头，显式换行标记换回换行。`skip_entity_detection` 固定为 `true`：开着时紧贴中文的网址会把后面的汉字吞进链接。
 
 兼容边界：
 
-- 中文标点紧贴定界符时（如 `**注意：**别这样`、`机构**备案**（…）`），CommonMark 规则不认这对 `**`；同一文本节点内的成对 `**`、`~~`、`*…*`、`_…_` 会按字面规则补成原生富文本强调节点。若仍有跨节点残留的成对标记（如 `**[链接](url)：**`），整条退回 entities 路径按字面配对，不把星号原样发出。
-- 提及控制标记、剧透、图片 Markdown、原始 HTML、过宽表格或其他未支持结构，整条消息继续走原有普通富文本路径；不会悄悄丢掉节点。
-- 提及和剧透标记只在正文中触发兼容回退；代码中的 `@`、`||` 以及链接目标里的同类字符按字面保留，不会因此禁用原生标题、列表和表格。Diana 控制标记仍整条回退。
-- 仍沿用当前分条和普通消息容量检查，不增加单条容量。媒体及其 caption、私聊流式草稿不切换到富消息，最终正文才尝试新接口。
-- 只有 API 明确拒绝且表示方法/富消息不支持，才回退一次普通消息。限流、权限错误、无效 blocks、5xx 和网络超时不换接口重发，以免重复投递或掩盖格式错误。
+- 语法以 Bot API 的 [Rich Markdown](https://core.telegram.org/bots/api#rich-markdown-style) 为准：标题、表格、`---` 分隔线、`$…$` 和 `$$…$$` 公式、剧透、任务列表、脚注都由 Telegram 解析；金额 `$400-600K` 不被当成公式。Diana 的折叠引用写法（`**>` 开头、末尾 `||`）Rich Markdown 不认，普通回复里含折叠引用时不升级成富消息。
+- 普通回复按气泡检查，含表格、公式或至少两个标题时才升级成富消息；仍沿用普通回复的分条和容量检查。升级后被 Telegram 拒收（400）就退回普通消息。
+- `send(rich=...)` 是一整篇：不按聊天习惯分条、合并空行或删句号，也不走普通消息的单条字数上限和压缩改写；上限是富消息的 32768 字，超了在收尾时作为协议错误交回模型删减重发。
+- `send(rich=...)` 被 Telegram 明确拒收（400）时不退回普通消息：被拒的这次 send 和报错作为工具结果，接在这一版执行过的工具后面，同一轮带着它重来一次（见 [回复发送](reply-send.md)），模型按报错改好再发；只重来一次。
+- 机器人所在环境不支持富消息（方法不存在或明确表示不支持）时总是退回一次普通消息。限流、权限错误、5xx 和网络超时不换接口重发，以免重复投递。
+- 媒体及其 caption、私聊流式草稿不切换到富消息，最终正文才走新接口。
 - 服务端接受不代表所有客户端能显示；无法自动检测某位群友客户端的支持情况。遇到“不支持的消息”请手动关闭开关。
-- 目前不包含可折叠详情、富媒体块、原生 checklist 或富消息草稿接口。
 
-实现参考 [Telegram InputRichMessage](https://core.telegram.org/bots/api#inputrichmessage) 和 [OpenClaw 的兼容性说明](https://github.com/openclaw/openclaw/blob/9a0ec72eb9ef2678634240b6437c308c033c16b9/docs/channels/telegram/rich-messages.md)。本地测试使用模拟 Bot API 核验 blocks、回复/话题参数以及安全回退条件；UI 在 demo 模式验证开关与保存。
+实现参考 [Telegram InputRichMessage](https://core.telegram.org/bots/api#inputrichmessage) 和 [OpenClaw 的兼容性说明](https://github.com/openclaw/openclaw/blob/9a0ec72eb9ef2678634240b6437c308c033c16b9/docs/channels/telegram/rich-messages.md)。本地测试使用模拟 Bot API 核验 Markdown 原样透传、提及替换、回复/话题参数、回退条件和拒收后重来；UI 在 demo 模式验证开关与保存。
 
 2026-11-02 经用户授权，从 miku 直接调用官方 Bot API 发送一条 typed blocks 富消息及一条普通 entities 对照消息；两次 API 均返回成功。在本机 Telegram macOS 原生客户端（`ru.keepcoder.Telegram`）目视确认：标题、有序列表、表格、代码、引用正常显示，金额保留文字，代码中的 `@` 和 `||` 保留字面内容；普通消息的加粗、引用和剧透遮罩正常显示。本次为直接 API / 客户端兼容性验证，不是已部署应用的端到端验收；未部署改动、未开启线上配置，也未验证手机端、Web 或其他客户端版本。
+
+2026-12-17 改为原样交 Markdown 前，同样从 miku 直接调用 Bot API 给主人私聊发 `rich_message.markdown`：中文标点紧贴 `**` 的加粗、`---`、行内与独立公式、表格都由服务端正确解析，金额 `$400-600K` 保持文字，一篇含 4 处分隔线和十几个公式的长文整条发出。
