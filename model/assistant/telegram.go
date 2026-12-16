@@ -426,11 +426,7 @@ func (c *TelegramChannel) SendWithResult(ctx context.Context, msg OutgoingMessag
 	}
 
 	if text := strings.TrimSpace(msg.Text); text != "" {
-		params, err := telegramTextParams(msg, chatID, text)
-		if err != nil {
-			return nil, err
-		}
-		result, err := c.sendTextWithRichFallback(ctx, msg, params)
+		result, err := c.sendText(ctx, msg, chatID, text)
 		if err != nil {
 			return nil, err
 		}

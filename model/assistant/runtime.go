@@ -2680,6 +2680,7 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 	// 重来的那一版带着上一版执行过的工具接着答，见 reply_redo_tools.go。
 	replyCtx = withReplyRedoTools(replyCtx)
 	var reply string
+	richRetried := false
 	for attempt := 0; attempt < 3; attempt++ {
 		// Two regeneration opportunities cover normal typing bursts. Seal before
 		// the final attempt so an endless stream cannot starve this reply forever;
@@ -2700,6 +2701,11 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		var silentFinish *modelSilentFinishError
 		if err != nil && !errors.As(err, &silentFinish) {
 			r.rollbackTranscriptTurn(transcriptUndo)
+		}
+		// send(rich) 被 Telegram 拒收时，报错已经交给下一版的模型，只重来这一次。
+		if errors.Is(err, errRichReplyRejected) && !richRetried {
+			richRetried = true
+			continue
 		}
 		if !directReplyAttemptSupplemented(err) {
 			break
@@ -4305,6 +4311,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		})
 	})
 	if err != nil {
+		if event.telegramRichReply && errors.Is(err, errTelegramRichRejected) {
+			return "", replyRedoToolsFromContext(ctx).richRejectedRedo(reply, err)
+		}
 		return "", err
 	}
 	if prepared.deferred {
@@ -4583,7 +4592,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	var parser *chatGatewayReplyParser
 	if gatewayMode {
 		if richReply != nil && offersTelegramRichReply(cfg, event) {
-			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, agent.FinalizeField{Name: "rich", Description: "最终回答的完整 Markdown。多段解释、分析建议、查询总结、对比表格、教程和公式都填这里，和 messages 二选一。"})
+			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, agent.FinalizeField{Name: "rich", Description: "最终回答的完整 Markdown。多段解释、分析建议、查询总结、对比表格、教程和公式都填这里，和 messages 二选一。", MaxRunes: telegramRichMarkdownLimit})
 		}
 		parser = &chatGatewayReplyParser{offered: agentCfg.FinalizeFields, stickers: stickerTool}
 	}
@@ -4755,6 +4764,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 			tone.reset()
 		}
 		event.replyDeliveryMode = replyDeliverySingle
+		event.telegramRichReply = true
 		prepared, err := r.prepareGeneratedReply(replyerCtx, cfg, text, event)
 		*richReply = err == nil && prepared != ""
 		return prepared, err
@@ -7031,9 +7041,13 @@ func (r *Runtime) sendDecorated(ctx context.Context, event MessageEvent, reply s
 		return r.deliverChunks(ctx, event, []string{reply}, cfg, decoration)
 	}
 	var chunks []string
-	if decoration.Verbatim {
+	switch {
+	case event.telegramRichReply:
+		// send(rich) 是一整篇富消息：不分条、不删句号，原样交给 Telegram 排版。
+		chunks = []string{reply}
+	case decoration.Verbatim:
 		chunks = splitVerbatimReply(reply)
-	} else {
+	default:
 		chunks = splitEventChatReply(reply, cfg, event)
 	}
 	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage &&

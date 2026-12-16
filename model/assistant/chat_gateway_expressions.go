@@ -116,6 +116,11 @@ func (p chatGatewayReplyParser) parse(resp *agent.Response, midTurn bool) (*agen
 	if isChatGatewayTruncatedMarkupOnly(parsed.Text) {
 		return nil, fmt.Errorf("chat gateway model returned truncated markup: %q", strings.TrimSpace(parsed.Text))
 	}
+	// send(rich) 是整篇 Markdown，空行是段落不是分条，原样交给 Telegram 排版。
+	if resp.FinalizeFields["rich"] != "" {
+		parsed.Text = strings.TrimSpace(parsed.Text)
+		return parsed, nil
+	}
 	parsed.Text = chatGatewayNormalizeReply(parsed.Text)
 	return parsed, nil
 }

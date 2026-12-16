@@ -186,14 +186,16 @@ func PreviewChatReply(ctx context.Context, cfg BotConfig, req SimulationRequest)
 func simulationTextParams(cfg BotConfig, msg OutgoingMessage, chatID, target string, seq int) (string, map[string]any, string, error) {
 	switch cfg.Platform {
 	case PlatformTelegram:
+		if rich := telegramRichParams(boolValue(cfg.TelegramRichMessages, true), msg, chatID); rich != nil {
+			payload, _ := rich["rich_message"].(map[string]any)
+			text, _ := payload["markdown"].(string)
+			return "sendRichMessage", rich, text, nil
+		}
 		params, err := telegramTextParams(msg, chatID, msg.Text)
 		if err != nil {
 			return "", nil, "", err
 		}
 		text, _ := params["text"].(string)
-		if rich := telegramRichParams(boolValue(cfg.TelegramRichMessages, true), msg, params); rich != nil {
-			return "sendRichMessage", rich, text, nil
-		}
 		return "sendMessage", params, text, nil
 	case PlatformQQOfficial:
 		text := qqOfficialPlainText(msg)

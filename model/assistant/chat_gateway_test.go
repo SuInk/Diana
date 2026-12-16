@@ -5,7 +5,11 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1445,17 +1449,19 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		name, text     string
 		rich, disabled bool
-		wantBlock      string
+		wantRich       string
 	}{
-		{"explicit article", "第一段说明。\n\n第二段说明。", true, false, "paragraph"},
-		{"explicit table", "方案对比\n\n" + table + "\n\n乙更快。", true, false, "table"},
-		{"direct table", table, false, false, "table"},
+		{"explicit article", "第一段说明。\n\n第二段说明。", true, false, "第二段说明。"},
+		{"explicit table", "方案对比\n\n" + table + "\n\n乙更快。", true, false, table},
+		{"direct table", table, false, false, table},
 		{"chat", "收到", false, false, ""},
 		{"disabled", table, false, true, ""},
-		{"unsupported spoiler", "||结论||", true, false, ""},
+		{"explicit spoiler", "||结论||", true, false, "||结论||"},
+		// 2026-12-16 生产：超过普通单条 3500 字的 rich 长文被压缩改写了 30 秒。
+		{"explicit long article", "## 一\n\n" + strings.Repeat("长文正文。", 1000) + "\n\n---\n\n## 二\n\n收尾", true, false, "收尾"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true, MaxReplyChars: 8000, TelegramRichMessages: boolPointer(!tc.disabled)}.WithDefaults()
+			cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true, MaxReplyChars: 3500, TelegramRichMessages: boolPointer(!tc.disabled)}.WithDefaults()
 			api := newFakeTelegramAPI(t, nil)
 			channel := NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.server.URL, RichMessages: !tc.disabled})
 			provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
@@ -1491,17 +1497,76 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 				t.Fatal(err)
 			}
 			plain, rich := api.callsOf("sendMessage"), api.callsOf("sendRichMessage")
-			if len(plain)+len(rich) != 1 || (tc.wantBlock != "") != (len(rich) == 1) || strings.Contains(reply, "不应重复发出") {
+			if len(plain)+len(rich) != 1 || (tc.wantRich != "") != (len(rich) == 1) || strings.Contains(reply, "不应重复发出") {
 				t.Fatalf("plain=%d rich=%d reply=%q", len(plain), len(rich), reply)
 			}
 			if len(rich) == 1 {
 				payload, _ := rich[0].Params["rich_message"].(map[string]any)
-				blocks, _ := payload["blocks"].([]any)
-				if !telegramRichContainsType(blocks, tc.wantBlock) {
-					t.Fatalf("missing %s in %#v", tc.wantBlock, blocks)
+				markdown, _ := payload["markdown"].(string)
+				if !strings.Contains(markdown, tc.wantRich) || (tc.rich && markdown != tc.text) {
+					t.Fatalf("markdown=%q", markdown)
 				}
 			}
 		})
+	}
+}
+
+// Telegram 拒收 send(rich) 时，报错作为那次 send 的结果交回模型：同一轮带着已执行的
+// 工具重来一次，模型改好重发，不退回排版全糊的普通消息，也不悄悄丢掉。
+func TestChatGatewayTelegramRichRejectionGoesBackToModel(t *testing.T) {
+	withFastSendTiming(t)
+	var mu sync.Mutex
+	var richBodies []string
+	plainCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		var params map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&params)
+		mu.Lock()
+		defer mu.Unlock()
+		switch method {
+		case "sendRichMessage":
+			payload, _ := params["rich_message"].(map[string]any)
+			markdown, _ := payload["markdown"].(string)
+			richBodies = append(richBodies, markdown)
+			if len(richBodies) == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: too many table columns"})
+				return
+			}
+		case "sendMessage":
+			plainCalls++
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 42 + len(richBodies)}})
+	}))
+	defer server.Close()
+	cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true, MaxReplyChars: 3500, TelegramRichMessages: boolPointer(true)}.WithDefaults()
+	channel := NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: server.URL, RichMessages: true})
+	var sawRejection bool
+	calls := 0
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		if purpose != PurposeReply {
+			return &llm.GenerateResponse{Text: "{}", Model: "test-chat"}, nil
+		}
+		calls++
+		body := "## 太宽的表\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+		for _, m := range req.Messages {
+			if m.Role == llm.RoleTool && strings.Contains(m.Content, "too many table columns") {
+				sawRejection = true
+				body = "## 改好的表\n\n| a |\n|---|\n| 1 |"
+			}
+		}
+		return &llm.GenerateResponse{Model: "test-chat", ToolCalls: []llm.ToolCall{{ID: "article" + strconv.Itoa(calls), Name: agent.FinalizeToolName, Arguments: map[string]any{"rich": body}}}}, nil
+	}}
+	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindGroup, GroupID: "-123", UserID: "42", MessageID: "9001", RawMessage: "列个表", ToMe: true}
+	outcome, err := rt.replyAndRecord(t.Context(), event, event.RawMessage, "replied")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawRejection || len(richBodies) != 2 || !strings.Contains(richBodies[1], "改好的表") || plainCalls != 0 || outcome != "replied" {
+		t.Fatalf("outcome=%q sawRejection=%v rich=%q plain=%d", outcome, sawRejection, richBodies, plainCalls)
 	}
 }
 
