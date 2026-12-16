@@ -40,9 +40,10 @@ const (
 	// WorkspaceTrashDir 是 manage_files delete 的去处：删除只是挪进这里，按时间戳分目录，
 	// 误删了还能从这里捞回来。定期清理由维护任务按这个名字找。
 	WorkspaceTrashDir = ".trash"
-	// WorkspaceMediaMaxBytes 是存进工作目录的单个二进制文件上限，和 send_attachment
-	// 发送本地文件、MCP 媒体暂存的上限一致：存得进来就发得出去。
-	WorkspaceMediaMaxBytes = MCPMediaMaxBytes
+	// WorkspaceMediaMaxBytes 是读回工作目录里媒体（认生图产物等）的上限，
+	// WorkspaceFileMaxBytes 是存进工作目录的单个文件上限。都不设上限。
+	WorkspaceMediaMaxBytes = NoSizeLimit
+	WorkspaceFileMaxBytes  = NoSizeLimit
 )
 
 // canonicalMediaExtensions 是类型到扩展名的固定表。不用 mime.ExtensionsByType：
@@ -272,8 +273,8 @@ func WriteStoreBytes(ctx context.Context, store FileStore, rel string, data []by
 	if rel == "" || strings.HasSuffix(rel, "/") {
 		return "", errors.New("需要一个具体的文件路径")
 	}
-	if len(data) > WorkspaceMediaMaxBytes {
-		return "", fmt.Errorf("文件 %d 字节，超过 %d MB 上限", len(data), WorkspaceMediaMaxBytes>>20)
+	if len(data) > WorkspaceFileMaxBytes {
+		return "", fmt.Errorf("文件 %d 字节，超过 %d MB 上限", len(data), WorkspaceFileMaxBytes>>20)
 	}
 	keepDir := ""
 	if _, inKeep := keepLocation(rel); inKeep {

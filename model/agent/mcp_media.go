@@ -28,8 +28,13 @@ import (
 // MCPTool 是几台机器人、所有对话共用的同一个实例，不能像别的工具那样把本次结果挂在
 // 实例上，所以按 id 放进进程级暂存区。id 是随机的，只出现在发起调用的那段对话里。
 
-// MCPMediaMaxBytes 是单个媒体的上限，和 send_attachment 发本地文件的上限一致。
-const MCPMediaMaxBytes = 32 << 20
+// NoSizeLimit 表示文件大小不设上限。仍写成一个数，是为了让 io.LimitReader(limit+1)
+// 这类有界读取的写法不用改；1 PB 实际上碰不到。平台自己的硬限制（Telegram 50 MB、
+// QQ 官方 100 MB）和解压炸弹防线不用它。
+const NoSizeLimit = 1 << 50
+
+// MCPMediaMaxBytes 是单个媒体的上限：不设上限，发送时由平台自己的限制把关。
+const MCPMediaMaxBytes = NoSizeLimit
 
 const (
 	mcpMediaIDPrefix = "mcpm_"

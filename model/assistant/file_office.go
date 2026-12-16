@@ -20,8 +20,8 @@ import (
 // 不引入额外依赖。解压有条目数和总字节上限，避免超高压缩比的压缩炸弹。
 const (
 	maxArchiveEntries    = 4096
-	maxArchiveTotalBytes = 64 << 20
-	maxArchiveEntryBytes = 32 << 20
+	maxArchiveTotalBytes = 256 << 20
+	maxArchiveEntryBytes = 200 << 20
 )
 
 // officeKind 标识一种基于 ZIP 的文档格式。

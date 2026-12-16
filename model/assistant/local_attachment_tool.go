@@ -10,7 +10,28 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-const localAttachmentMaxBytes = 32 << 20
+// noSizeLimit 见 agent.NoSizeLimit：文件大小不设上限。
+const noSizeLimit = agent.NoSizeLimit
+
+// localAttachmentMaxBytes、oneBotFileMaxBytes 是发本地文件时程序自己的上限：不设。
+const localAttachmentMaxBytes = agent.NoSizeLimit
+
+const oneBotFileMaxBytes = agent.NoSizeLimit
+
+// outboundFileMaxBytes 是往这个平台发一个本地文件的上限：只按平台自己的硬限制走
+// （Telegram Bot API 50 MB、QQ 官方 100 MB，超了对方直接拒收），其余不设上限。
+func outboundFileMaxBytes(platform string) int64 {
+	switch NormalizePlatformID(platform) {
+	case PlatformTelegram:
+		return telegramMaxUploadBytes
+	case PlatformQQOfficial:
+		return qqMaxFileBytes
+	}
+	if IsOneBotPlatform(platform) {
+		return oneBotFileMaxBytes
+	}
+	return localAttachmentMaxBytes
+}
 
 // telegramPhotoMaxBytes / telegramPhotoMaxDimensionSum / telegramPhotoMaxAspect 是
 // Bot API sendPhoto 对照片的限制：最大 10MB，宽高之和不超过 10000，长宽比不超过 20。
@@ -35,7 +56,7 @@ func outgoingLocalImage(platform string, data []byte, mediaType string) (string,
 }
 
 // localImageFitsPlatform 按平台的照片限制判断原图能不能直接发。OneBot（QQ）这边没有
-// 比读文件时的 32MB 更严的公开限制，原图照发。
+// 比读文件时的上限更严的公开限制，原图照发。
 func localImageFitsPlatform(platform string, data []byte) bool {
 	if NormalizePlatformID(platform) != PlatformTelegram {
 		return true

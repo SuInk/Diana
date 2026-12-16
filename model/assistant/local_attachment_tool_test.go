@@ -41,7 +41,7 @@ func TestQQOfficialFileDeliveryTools(t *testing.T) {
 				switch entry {
 				case "send_attachment", "near_limit":
 					if entry == "near_limit" {
-						data = bytes.Repeat([]byte("x"), localAttachmentMaxBytes-1)
+						data = bytes.Repeat([]byte("x"), 40<<20)
 					}
 					root := AgentWorkspaceDir()
 					if err := os.MkdirAll(root, 0700); err != nil {
@@ -219,7 +219,7 @@ func TestQQOfficialLocalAttachmentSizeLimit(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(path, localAttachmentMaxBytes+1); err != nil {
+	if err := os.Truncate(path, outboundFileMaxBytes(PlatformQQOfficial)+1); err != nil {
 		t.Fatal(err)
 	}
 	api := newQQFakeAPI(t)
