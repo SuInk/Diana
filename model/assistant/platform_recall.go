@@ -62,21 +62,22 @@ func (r *Runtime) resolveRecallTarget(ctx context.Context, event MessageEvent, m
 	r.mu.RUnlock()
 
 	messageID = strings.TrimSpace(messageID)
+	if messageID == "" && event.Quoted != nil && !event.Quoted.Semantic {
+		// 「撤回这个」引着哪条就是哪条。12-15 群友引用机器人的表情包说「撤回这个表情」，
+		// 模型没填 message_id，撤掉的是它本轮刚发的「好好好，这就撤」。
+		messageID = quotedMessageID(event.Quoted)
+	}
 	if messageID == "" {
-		for i := len(history) - 1; i >= 0; i-- {
-			if recallableOutboundMessageID(history[i]) != "" {
-				return history[i], nil
-			}
+		if latest, ok := latestRecallableBefore(history, event.Time); ok {
+			return latest, nil
 		}
 		if store != nil {
 			loadCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
 			stored, err := store.ListRecentMessageEvents(loadCtx, session, 80)
 			cancel()
 			if err == nil {
-				for i := len(stored) - 1; i >= 0; i-- {
-					if recallableOutboundMessageID(stored[i]) != "" {
-						return stored[i], nil
-					}
+				if latest, ok := latestRecallableBefore(stored, event.Time); ok {
+					return latest, nil
 				}
 			}
 		}
@@ -111,6 +112,27 @@ func (r *Runtime) resolveRecallTarget(ctx context.Context, event MessageEvent, m
 		budget = agent.ToolOutputMaxChars
 	}
 	return MessageEvent{}, errors.New(head + recallCandidateHint(history, strings.TrimSpace(cursor), budget-utf8.RuneCountInString(head)))
+}
+
+// latestRecallableBefore 取机器人最近发出的一条，优先这次请求之前发的：本轮回复里
+// 边调工具边发的那句「这就撤」不是要撤的那条。之前一条都没有时才退回本轮发的。
+func latestRecallableBefore(history []MessageEvent, requestTime int64) (MessageEvent, bool) {
+	var fallback *MessageEvent
+	for i := len(history) - 1; i >= 0; i-- {
+		if recallableOutboundMessageID(history[i]) == "" {
+			continue
+		}
+		if requestTime <= 0 || history[i].Time <= requestTime {
+			return history[i], true
+		}
+		if fallback == nil {
+			fallback = &history[i]
+		}
+	}
+	if fallback != nil {
+		return *fallback, true
+	}
+	return MessageEvent{}, false
 }
 
 // recallCandidateNoteReserve 给候选列表末尾的续读说明留的字数。
@@ -243,6 +265,6 @@ func (t *dianaPlatformTool) runRecall(ctx context.Context, input map[string]any,
 		"message_id":       messageID,
 		"recalled_summary": summary,
 		"data":             data,
-		"message":          fmt.Sprintf("已撤回我自己发出的消息 %s（%s）。接着把更正内容正常发出来。", messageID, summary),
+		"message":          fmt.Sprintf("已撤回我自己发出的消息 %s，原文：「%s」", messageID, summary),
 	})
 }

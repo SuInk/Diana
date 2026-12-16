@@ -232,7 +232,7 @@ func (t *dianaPlatformTool) InputSchema() map[string]any {
 	// 群管操作对谁都列出来，理由见 moderator 字段。
 	operations := append([]string{platformOpGroupInfo, platformOpMemberInfo, platformOpMemberList, platformOpGroupList, platformOpAnnounceList, platformOpFriendList, platformOpRecall}, platformModerationOperations...)
 	properties := map[string]any{
-		"message_id":         toolStringParam("目标消息 ID，取自历史，勿编；recall 默认我最近一条，其余默认被引用消息"),
+		"message_id":         toolStringParam("目标消息 ID，取自历史，勿编；recall 默认被引用的那条、没引用时我最近一条，其余默认被引用消息"),
 		"group_id":           toolStringParam("目标群 ID，默认当前群"),
 		"user_id":            toolStringParam("目标账号，取自 @、引用或成员查询，勿按昵称猜；默认引用消息发送者"),
 		"duration":           toolIntParam("mute：禁言秒数，超平台上限按上限", 1, telegramMaxMuteSeconds),
