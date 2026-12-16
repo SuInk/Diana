@@ -99,7 +99,7 @@ func (t *dianaTTSTool) Name() string {
 func (t *dianaTTSTool) Description() string {
 	// 这个工具没有 InputSchema，参数只能写在说明里。普通聊天、讨论 TTS 功能时
 	// 模型曾误调，所以「只在明确要语音时用」要留。
-	return fmt.Sprintf(`把最终回复合成为%s音色的语音直接发送。只在用户明确要语音回复或朗读时用，普通聊天、讨论语音功能时不用。工具会完成本次回复，不再重复发文字。input: {"text":"要说或清唱的纯文本，不含 Markdown、CQ 码","style":"可选语气或风格，如 唱歌 / 开心 / 温柔"}`, voiceTTSVoiceName())
+	return fmt.Sprintf(`把最终回复合成为%s音色的语音直接发送。只在用户明确要语音回复或朗读时用，普通聊天、讨论语音功能时不用。工具会完成本次回复，不再重复发文字。input: {"text":"要说的纯文本，不含 Markdown、CQ 码","style":"可选语气或风格，如 开心 / 温柔"}`, voiceTTSVoiceName())
 }
 
 func (t *dianaTTSTool) Run(ctx context.Context, input map[string]any) (string, error) {
