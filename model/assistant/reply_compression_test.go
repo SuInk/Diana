@@ -69,6 +69,8 @@ func TestOutboundRejectsUnparsedToolEnvelopes(t *testing.T) {
 		`<tools_execute name="lookup" input='{"task":"示例"}'/>`,
 		`前文<diana-cmd>tools_execute({"name":"lookup","input":{}})</diana-cmd>`,
 		`<send messages={["示例"]}/>`,
+		// 线上 12-16：参数整包写成 JSON 属性，出站拿不到工具列表也要拦住。
+		`<tts input={"text":"唱一下","style":"唱歌 俏皮"} />`,
 		`我准备查一下 {"name":"lookup","arguments":{"task":"示例"}}`,
 		`{"tool_calls":[{"name":"lookup","args":{}}]}`,
 	} {

@@ -227,7 +227,13 @@ func ContainsToolMarkup(text string, tools []llm.ToolDefinition) bool {
 		// 除了 <工具><参数>，模型也会把参数写成 <工具 参数="..."/>。
 		// react 和 sticker 是聊天允许的内联表达，留给出站解析器。
 		if m[6] >= 0 {
-			if tag != "react" && tag != "sticker" && declaredToolParameter(tools, tag, text[m[6]:m[7]]) {
+			// 属性值直接写成不带引号的 JSON 是把参数整包塞进标签，聊天正文不会这么写。
+			// 线上 12-16 k3 发出 <tts input={"text":"…","style":"唱歌 俏皮"} />：input
+			// 不是 tts 的参数名，下面按参数名的判据认不出；出站侧拿不到工具列表，
+			// 只能靠这条不看工具名的判据拦住。
+			value := strings.TrimLeft(text[m[1]:], " \t")
+			jsonValue := strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[")
+			if tag != "react" && tag != "sticker" && (jsonValue || declaredToolParameter(tools, tag, text[m[6]:m[7]])) {
 				return true
 			}
 			name = ""
