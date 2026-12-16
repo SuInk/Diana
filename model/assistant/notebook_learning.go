@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"log"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -101,17 +102,46 @@ func (r *Runtime) learnNotebookDefinitions(ctx context.Context, event MessageEve
 			continue
 		}
 		confirmed[key] = true
-		_, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
+		now := time.Now()
+		existing, created, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
 			ScopeKey: scope, Kind: NotebookKindTerm, Term: term, Meaning: meaning,
 			CreateOnly: true, GuardScopes: notebookScopeKeys(event), GuardSharedTerms: true,
 			EditorUserID: SlangAutoEditorID, EditorName: slangAutoEditorName,
 			SourceSession: sessionKey(event), SourceMessageID: confirmation.MessageID,
 			Note: TruncateNotebookText("自动学习：群友明确解释；解释者="+confirmation.UserID+"；确认消息="+confirmation.MessageID+"；依据="+strings.Join(candidate.EvidenceMessageIDs, ","), NotebookNoteMaxRunes),
-			Now:  time.Now(),
+			Now:  now,
 		})
 		if err != nil {
 			log.Printf("diana notebook learning failed: %v", err)
+			continue
+		}
+		if !created {
+			supplementLearnedMeaning(ctx, store, event, existing, meaning, confirmation, now)
 		}
 	}
 	return confirmed
+}
+
+// supplementLearnedMeaning 处理「词已经记过、群友又明确解释成别的意思」：自动学习不
+// 覆盖已有释义，但把新说法作为补充说法并存，词义跟着群里的用法更新。只动本机自己能写
+// 的条目（自己的全局本或这个会话的本），别的机器人那本只读；已作废的不复活。
+func supplementLearnedMeaning(ctx context.Context, store NotebookStore, event MessageEvent, existing NotebookEntry, meaning string, confirmation memoryGateEvent, now time.Time) {
+	if existing.ID == "" || existing.Status == NotebookStatusDeleted || !slices.Contains(notebookScopeKeys(event), existing.ScopeKey) {
+		return
+	}
+	editor := firstNonEmpty(strings.TrimSpace(confirmation.Sender), strings.TrimSpace(confirmation.UserID), "群友")
+	merged := mergeNotebookSupplement(existing.Meaning, editor, meaning, now)
+	if merged == existing.Meaning {
+		return
+	}
+	if _, _, err := store.UpsertNotebookEntry(ctx, NotebookUpsertRequest{
+		ScopeKey: existing.ScopeKey, Kind: existing.Kind, Term: existing.Term, Aliases: existing.Aliases,
+		Meaning: merged, Example: existing.Example,
+		Note:         TruncateNotebookText(joinPromptSections(existing.Note, "自动学习补充说法：解释者="+confirmation.UserID+"；确认消息="+confirmation.MessageID), NotebookNoteMaxRunes),
+		EditorUserID: SlangAutoEditorID, EditorName: slangAutoEditorName,
+		SourceSession: sessionKey(event), SourceMessageID: confirmation.MessageID,
+		Now: now,
+	}); err != nil {
+		log.Printf("diana notebook learning supplement failed: %v", err)
+	}
 }

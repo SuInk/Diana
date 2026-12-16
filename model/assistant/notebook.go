@@ -630,15 +630,26 @@ func formatNotebookLine(entry NotebookEntry) string {
 // 存储层已经排过一遍，这里保证纯内存实现（测试用）和 SQLite 表现一致。
 // DedupeNotebookEntriesByTerm 按归一化标题去重，保留排在前面的那条。共享词条时同一个
 // 词可能在自己和别的机器人那里各有一条，先按作用域排好再调它，留下的就是自己的。
+//
+// 被去掉的那条意思不同时，并进留下那条的补充说法（只改返回值，不写库）：同一个词在
+// 不同群里常有不同指代。2026-12-16 生产：QQ 这台自动学到「哈基米＝猫的昵称」，TG 那台
+// 有群友手写的「哈基米＝Gemini」，只留自己那条，模型就看不到群里真正的用法。
 func DedupeNotebookEntriesByTerm(entries []NotebookEntry) []NotebookEntry {
-	seen := make(map[string]bool, len(entries))
+	index := make(map[string]int, len(entries))
 	kept := entries[:0]
 	for _, entry := range entries {
 		key := NormalizeNotebookTitle(entry.Term)
-		if seen[key] {
+		if at, seen := index[key]; seen {
+			if entry.ScopeKey != kept[at].ScopeKey && entry.Status != NotebookStatusDeleted {
+				primary, _ := splitNotebookMeaning(entry.Meaning)
+				if primary != "" {
+					editor := firstNonEmpty(strings.TrimSpace(entry.AuthorName), "别处")
+					kept[at].Meaning = mergeNotebookSupplement(kept[at].Meaning, editor, primary, entry.UpdatedAt)
+				}
+			}
 			continue
 		}
-		seen[key] = true
+		index[key] = len(kept)
 		kept = append(kept, entry)
 	}
 	return kept
