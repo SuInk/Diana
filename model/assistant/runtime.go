@@ -2680,6 +2680,7 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 	// 重来的那一版带着上一版执行过的工具接着答，见 reply_redo_tools.go。
 	replyCtx = withReplyRedoTools(replyCtx)
 	var reply string
+	richRetried := false
 	for attempt := 0; attempt < 3; attempt++ {
 		// Two regeneration opportunities cover normal typing bursts. Seal before
 		// the final attempt so an endless stream cannot starve this reply forever;
@@ -2700,6 +2701,11 @@ func (r *Runtime) replyAndRecordTurn(ctx context.Context, event MessageEvent, te
 		var silentFinish *modelSilentFinishError
 		if err != nil && !errors.As(err, &silentFinish) {
 			r.rollbackTranscriptTurn(transcriptUndo)
+		}
+		// send(rich) 被 Telegram 拒收时，报错已经交给下一版的模型，只重来这一次。
+		if errors.Is(err, errRichReplyRejected) && !richRetried {
+			richRetried = true
+			continue
 		}
 		if !directReplyAttemptSupplemented(err) {
 			break
@@ -4305,6 +4311,9 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		})
 	})
 	if err != nil {
+		if event.telegramRichReply && errors.Is(err, errTelegramRichRejected) {
+			return "", replyRedoToolsFromContext(ctx).richRejectedRedo(reply, err)
+		}
 		return "", err
 	}
 	if prepared.deferred {

@@ -3,6 +3,7 @@ package assistant
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"strings"
@@ -14,6 +15,10 @@ import (
 	extast "github.com/yuin/goldmark/extension/ast"
 	"github.com/yuin/goldmark/text"
 )
+
+// errTelegramRichRejected 表示 send(rich) 的整篇 Markdown 被 Telegram 明确拒收。
+// 上层把报错交回模型改写重发，见 richRejectedRedo。
+var errTelegramRichRejected = errors.New("telegram rejected the rich message")
 
 // telegramRichMarkdownLimit 是 Bot API 对一条富消息正文的上限（Rich Message Limits）。
 const telegramRichMarkdownLimit = 32768
@@ -98,8 +103,15 @@ func (c *TelegramChannel) sendText(ctx context.Context, msg OutgoingMessage, cha
 	c.mu.RUnlock()
 	if params := telegramRichParams(enabled, msg, chatID); params != nil {
 		result, err := c.CallAPI(ctx, "sendRichMessage", params)
-		if err == nil || !telegramRichFallbackAllowed(msg, err) {
-			return result, err
+		if err == nil {
+			return result, nil
+		}
+		if !telegramRichFallbackAllowed(msg, err) {
+			var apiErr *telegramAPIError
+			if msg.telegramRichReply && errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest {
+				return nil, fmt.Errorf("%w: %w", errTelegramRichRejected, err)
+			}
+			return nil, err
 		}
 		log.Printf("telegram: sendRichMessage rejected, sending as a plain message: chat_id=%s err=%v", chatID, err)
 	}

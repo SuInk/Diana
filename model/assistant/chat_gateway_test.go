@@ -5,7 +5,11 @@ package assistant
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -1504,6 +1508,65 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Telegram 拒收 send(rich) 时，报错作为那次 send 的结果交回模型：同一轮带着已执行的
+// 工具重来一次，模型改好重发，不退回排版全糊的普通消息，也不悄悄丢掉。
+func TestChatGatewayTelegramRichRejectionGoesBackToModel(t *testing.T) {
+	withFastSendTiming(t)
+	var mu sync.Mutex
+	var richBodies []string
+	plainCalls := 0
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := r.URL.Path[strings.LastIndex(r.URL.Path, "/")+1:]
+		var params map[string]any
+		_ = json.NewDecoder(r.Body).Decode(&params)
+		mu.Lock()
+		defer mu.Unlock()
+		switch method {
+		case "sendRichMessage":
+			payload, _ := params["rich_message"].(map[string]any)
+			markdown, _ := payload["markdown"].(string)
+			richBodies = append(richBodies, markdown)
+			if len(richBodies) == 1 {
+				_ = json.NewEncoder(w).Encode(map[string]any{"ok": false, "error_code": 400, "description": "Bad Request: too many table columns"})
+				return
+			}
+		case "sendMessage":
+			plainCalls++
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"ok": true, "result": map[string]any{"message_id": 42 + len(richBodies)}})
+	}))
+	defer server.Close()
+	cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true, MaxReplyChars: 3500, TelegramRichMessages: boolPointer(true)}.WithDefaults()
+	channel := NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: server.URL, RichMessages: true})
+	var sawRejection bool
+	calls := 0
+	provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+		if purpose != PurposeReply {
+			return &llm.GenerateResponse{Text: "{}", Model: "test-chat"}, nil
+		}
+		calls++
+		body := "## 太宽的表\n\n| a | b |\n|---|---|\n| 1 | 2 |"
+		for _, m := range req.Messages {
+			if m.Role == llm.RoleTool && strings.Contains(m.Content, "too many table columns") {
+				sawRejection = true
+				body = "## 改好的表\n\n| a |\n|---|\n| 1 |"
+			}
+		}
+		return &llm.GenerateResponse{Model: "test-chat", ToolCalls: []llm.ToolCall{{ID: "article" + strconv.Itoa(calls), Name: agent.FinalizeToolName, Arguments: map[string]any{"rich": body}}}}, nil
+	}}
+	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+	event := MessageEvent{ProfileID: cfg.ID, Platform: cfg.Platform, Kind: EventKindGroup, GroupID: "-123", UserID: "42", MessageID: "9001", RawMessage: "列个表", ToMe: true}
+	outcome, err := rt.replyAndRecord(t.Context(), event, event.RawMessage, "replied")
+	if err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !sawRejection || len(richBodies) != 2 || !strings.Contains(richBodies[1], "改好的表") || plainCalls != 0 || outcome != "replied" {
+		t.Fatalf("outcome=%q sawRejection=%v rich=%q plain=%d", outcome, sawRejection, richBodies, plainCalls)
 	}
 }
 
