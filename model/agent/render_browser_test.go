@@ -820,3 +820,36 @@ func TestProbeUpcomingTimeout(t *testing.T) {
 		t.Fatal("没采到信号时不该当成有回调")
 	}
 }
+
+// 自己拉起的 Xvfb 没有 GPU，有头 Chrome 要显式走 SwiftShader 才有 WebGL；
+// 有现成图形会话（环境为空）时不加，免得把真 GPU 换成软件渲染。
+func TestVirtualDisplayLaunchEnablesSoftwareWebGL(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		env  []string
+		want bool
+	}{
+		{"xvfb", []string{"DISPLAY=:99"}, true},
+		{"system display", nil, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			previous := resolveBrowserDisplay
+			resolveBrowserDisplay = func() ([]string, error) { return tc.env, nil }
+			t.Cleanup(func() { resolveBrowserDisplay = previous })
+			dir := t.TempDir()
+			record := filepath.Join(dir, "args")
+			chrome := filepath.Join(dir, "chrome")
+			if err := os.WriteFile(chrome, []byte("#!/bin/sh\necho \"$@\" > "+record+"\n"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			_, _ = launchSandboxedChrome(context.Background(), chrome, dir, dir+"/p", dir+"/c", dir+"/x", SandboxedBrowserConfig{Timeout: 2 * time.Second})
+			args, err := os.ReadFile(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(string(args), "--enable-unsafe-swiftshader"); got != tc.want {
+				t.Fatalf("SwiftShader 参数 = %v，想要 %v：%s", got, tc.want, args)
+			}
+		})
+	}
+}

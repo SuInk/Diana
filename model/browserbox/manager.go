@@ -867,6 +867,9 @@ func (m *Manager) launch(ctx context.Context, inst *instance, settings Settings,
 	}()
 	args := agent.PersistentBrowserArgs(profileDir, cacheDir, crashDir,
 		!settings.Headful, 0, settings.WindowWidth, settings.WindowHeight)
+	if display != nil {
+		args = append(args, agent.VirtualDisplayGLArgs()...)
+	}
 	args = append(args, m.extraArgs...)
 	// root 运行时换成 diana 用户启动：主人的浏览器为了让 Chrome 自己的沙箱开得起来，
 	// args 已经带 --no-sandbox 就不换；群友和个人浏览器套了外层沙箱的一律换，外层里的

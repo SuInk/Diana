@@ -351,12 +351,18 @@ func launchSandboxedChromeWithEnv(ctx context.Context, executable, root, profile
 			env, headless = nil, true
 		}
 	}
+	// resolveBrowserDisplay 只在自己拉起 Xvfb 时返回非空环境；有现成图形会话时为空。
+	var glArgs []string
+	if !headless && len(env) > 0 {
+		glArgs = VirtualDisplayGLArgs()
+	}
 	env = append(env, extraEnv...)
 	launch := func(headlessFlag string) (*sandboxedChromeProcess, error) {
 		args := sandboxedChromeArgsForWindow(profileDir, cacheDir, crashDir, cfg.Window)
 		if headless {
 			args = append([]string{headlessFlag}, args...)
 		}
+		args = append(args, glArgs...)
 		args = append(args, cfg.ExtraArgs...)
 		process, err := launchChromeProcessWithEnv(ctx, executable, root, args, env)
 		// 「自动」档：沙箱起不来就去掉沙箱再试一次，只试一次（见 BrowserSandboxFallback）。
