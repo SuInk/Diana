@@ -300,6 +300,14 @@ func TestHasCaptionedImage(t *testing.T) {
 			t.Errorf("%s: got %v, want %v", tc.name, got, tc.want)
 		}
 	}
+	captioned := MessageEvent{Segments: []MessageSegment{text, image}}
+	if !captionedImageNoteApplies(captioned) {
+		t.Error("a captioned image without a quote should get the caption note")
+	}
+	captioned.Quoted = &QuotedMessage{MessageID: "1", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "被引用的话"}}}}
+	if captionedImageNoteApplies(captioned) {
+		t.Error("a captioned image that also quotes a message should not push the reply onto the caption")
+	}
 	for key, value := range map[string]string{
 		"sub_type": "1", "source_type": "video_frame", imageUnavailableKey: "true",
 		inboundTurnMediaKey: "true", "forward_id": "123",

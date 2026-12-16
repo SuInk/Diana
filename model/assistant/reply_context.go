@@ -477,7 +477,7 @@ func (r *Runtime) currentReplyMessage(ctx context.Context, in *replyContextInput
 	if annotation := r.avatarMatchAnnotation(ctx, event); annotation != "" {
 		currentText += "\n\n" + annotation
 	}
-	if hasCaptionedImage(event.Segments) {
+	if captionedImageNoteApplies(event) {
 		currentText += "\n\n" + cfg.prompt(promptNoteCaptionedImageSpec)
 	}
 	currentMessage, currentImageFailures := llmMessageFromEventWithVideoFramesDiagnostics(withPromptOverrides(ctx, cfg.PromptOverrides), messageEvent, currentText, contextImageURLs)

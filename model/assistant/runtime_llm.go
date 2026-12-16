@@ -1697,6 +1697,16 @@ func currentImagePlaceholders(event MessageEvent) []string {
 }
 
 // 只看这条消息自己带的图文。拼好的正文里即使只有 @ 和图片占位，也已经有字了。
+// captionedImageNoteApplies 判断当前消息要不要挂「先回应配文」那句注解。
+//
+// 带引用的消息不挂：12-16 有人引用 Diana 的一句话，又附一张截图说「解释一下」，
+// 这句注解把图降成「只用来解释你的回答」的配角，「配文」又和引用连在一起，模型就
+// 去解释被引用的那句话，自带的图没人看。引用和自带图哪个才是「解释一下」的对象，
+// 交给模型看完两边自己判断。
+func captionedImageNoteApplies(event MessageEvent) bool {
+	return event.Quoted == nil && hasCaptionedImage(event.Segments)
+}
+
 func hasCaptionedImage(segments []MessageSegment) bool {
 	var caption, image bool
 	for _, segment := range segments {
