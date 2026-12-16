@@ -2453,7 +2453,10 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 		proactiveCandidates = append(proactiveCandidates, proactiveReplyCandidate{Event: event, Text: text})
 	}
 	if !handled && len(proactiveCandidates) > 0 {
-		if considerProactive {
+		// 禁言期间照常判断：当场评完就收住（见 prepareMessageEvent），不进等待批——
+		// 等待批到点会直接生成回复，生成完才在发送那步被禁言拦下，白花一轮 token。
+		mutedJudgeOnly := event.mutedJudgeOnly
+		if considerProactive && mutedJudgeOnly == "" {
 			// 不当场评：登记进等待批，worker 立刻收工，见 proactive_route_debounce.go。
 			var parked bool
 			if parked, proactiveCandidates = r.parkProactiveRoute(event, proactiveCandidates); parked {
@@ -2474,9 +2477,12 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 			r.recordProactiveBatchRoutedTargets(proactiveCandidates, allTargets)
 			extraTargets := routed.burstPeers
 			routed.burstPeers = nil
-			r.launchExtraProactiveRouteTargets(ctx, event, extraTargets, history)
+			if mutedJudgeOnly == "" {
+				r.launchExtraProactiveRouteTargets(ctx, event, extraTargets, history)
+			}
 			ctx = r.rebindProactiveRoutedContext(ctx, event, routed, history)
 			event, text, handled = routed, routedText, true
+			event.mutedJudgeOnly = mutedJudgeOnly
 			successOutcome = "replied_proactive"
 			markReplyStage(ctx, replyStageDecided, time.Now())
 		} else {

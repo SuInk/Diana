@@ -183,6 +183,10 @@ func (r *Runtime) tryRandomRepeat(ctx context.Context, event MessageEvent) strin
 	if event.mutedJudgeOnly != "" || r.accountMarkedAsBot(event) || !r.admits(r.effectiveConfigForEvent(event), event) {
 		return ""
 	}
+	// 群里刚叫停：复读也是插话，和其他接话路径一样等静默窗口过去。
+	if _, stopped := r.activeGroupStop(event, time.Now()); stopped {
+		return ""
+	}
 	settings := r.effectiveConfigForEvent(event).RandomRepeat.normalized()
 	p := r.repeater
 	if !settings.Enabled || p == nil {

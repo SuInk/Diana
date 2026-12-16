@@ -5,7 +5,8 @@
   <div>
     <ObservationLab v-if="observing && (!observedID || observedEvent)" :key="observedID || botScope"
       :event="observedEvent" :task-id="observedTaskID" :trace="observedTrace?.data" :loading="observedTrace?.loading"
-      :error="observedTrace?.error" :reason="traceReason" @close="closeObservation" @retry="fetchTrace(observedID)">
+      :error="observedTrace?.error" :reason="traceReason" :load-step="(stepID: string) => loadTraceStep(observedID, stepID)"
+      @close="closeObservation" @retry="fetchTrace(observedID)">
       <div v-if="observedTask" class="observation-summary">
         <div class="event-actions">
           <span class="badge" :class="subtaskClass(observedTask)">{{ subtaskPhaseLabel(observedTask) }}</span>
@@ -370,7 +371,7 @@
                       <EventDebugTrace v-if="debugOpen(event.id, task.task_id)" class="subtask-debug-panel"
                         :trace="traces.get(event.id)?.data" :loading="traces.get(event.id)?.loading" :task-id="task.task_id"
                         :error="traces.get(event.id)?.error" :reason="subtaskTraceEmptyMessage(event.id, task)"
-                        @retry="fetchTrace(event.id)" />
+                        :load-step="(stepID: string) => loadTraceStep(event.id, stepID)" @retry="fetchTrace(event.id)" />
                     </template>
                   </li>
                 </ul>
@@ -425,7 +426,8 @@
                 </div>
                 <EventDebugTrace v-if="debugOpen(event.id)" :trace="traces.get(event.id)?.data"
                   :loading="traces.get(event.id)?.loading" :error="traces.get(event.id)?.error"
-                  :reason="traces.get(event.id)?.data?.empty_reason" @retry="fetchTrace(event.id)" />
+                  :reason="traces.get(event.id)?.data?.empty_reason"
+                  :load-step="(stepID: string) => loadTraceStep(event.id, stepID)" @retry="fetchTrace(event.id)" />
               </div>
             </div>
             </article>
@@ -625,10 +627,12 @@ import {
 } from "@lucide/vue";
 import {
   getAssistantEventTrace,
+  getAssistantEventTraceStep,
   getAssistantEvents,
   requestBotBackfill,
   retryAssistantEvent,
   retryFailedAssistantEvents,
+  type AppLogEntry,
   type AssistantEventTraceResponse,
   type AssistantEventDetail,
   type AssistantEventRecall,
@@ -742,6 +746,8 @@ interface EventTraceState {
   error?: string;
   request?: symbol;
   expanded: Set<string>;
+  /** 按需取回的完整步骤（带 request）；列表刷新后照样换回去，不用再点一次。 */
+  full?: Map<string, AppLogEntry>;
 }
 const traces = reactive(new Map<string, EventTraceState>());
 const observedTrace = computed(() => traces.get(observedID.value));
@@ -760,6 +766,19 @@ function observe(event?: AssistantEventDetail, task?: AssistantEventSubtask) {
   observedTaskID.value = task?.task_id ?? "";
   observing.value = true;
   if (event && !observedTrace.value?.request) void fetchTrace(event.id);
+}
+
+function withLoadedSteps(state: EventTraceState, data: AssistantEventTraceResponse): AssistantEventTraceResponse {
+  if (!state.full?.size) return data;
+  return { ...data, steps: data.steps.map(step => state.full?.get(step.id) ?? step) };
+}
+
+async function loadTraceStep(eventID: string, stepID: string) {
+  const state = traceState(eventID);
+  if (state.full?.has(stepID)) return;
+  const step = await getAssistantEventTraceStep(eventID, stepID);
+  (state.full ??= new Map()).set(stepID, step);
+  if (state.data) state.data = withLoadedSteps(state, state.data);
 }
 
 function traceState(id: string) {
@@ -792,7 +811,7 @@ async function fetchTrace(id: string) {
   state.error = undefined;
   try {
     const result = await getAssistantEventTrace(id);
-    if (state.request === request) state.data = result;
+    if (state.request === request) state.data = withLoadedSteps(state, result);
   } catch (error) {
     if (state.request === request) state.error = error instanceof Error ? error.message : "读取调用记录失败";
   } finally {

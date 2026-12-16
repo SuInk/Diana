@@ -959,6 +959,17 @@ const trace: AppLogEntry[] = [
   { id: "trace-4", kind: "debug", level: "info", action: "agent_trace", message: "Agent 完成", created_at: before(1.89), metadata: { phase: "agent_completed", finish_reason: "stop", duration_ms: 6800 } }
 ];
 
+// 后端列表接口不下发超大的模型请求（见 webui compactTraceSteps），只留字节数，点开再按步取。
+// 演示里让主回复那一步走这条路，好看出按需加载的样子。
+const demoOmittedRequests: Record<string, number> = { "trace-reply": 68_213 };
+
+function compactDemoTraceStep(step: AppLogEntry): AppLogEntry {
+  const bytes = demoOmittedRequests[step.id];
+  if (!bytes || !step.metadata?.request) return step;
+  const { request: _request, ...metadata } = step.metadata;
+  return { ...step, metadata: { ...metadata, request_omitted_bytes: bytes } };
+}
+
 export const demoStats: StatsSnapshot = {
   started_at: before(3 * 24 * 60 + 8 * 60), uptime_seconds: 288_000, total_events: 12_486, handled_events: 3_218, error_events: 9,
   today_events: 1284, today_handled: 318, today_errors: 0, by_kind: { group: 1108, private: 176 },
@@ -3542,10 +3553,16 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
       recent_requests: url.searchParams.get("group") ? demoRecentRequests : undefined
     });
   }
+  const traceStepMatch = path.match(/^\/api\/assistant\/events\/([^/]+)\/trace\/steps\/([^/]+)$/);
+  if (traceStepMatch) {
+    const step = trace.find((item) => item.id === decodeURIComponent(traceStepMatch[2]));
+    return step ? json({ step }) : json({ error: "这一步的调试记录不存在，可能已按保留期清理" }, 404);
+  }
   const traceMatch = path.match(/^\/api\/assistant\/events\/([^/]+)\/trace$/);
   if (traceMatch) {
     const eventID = decodeURIComponent(traceMatch[1]);
-    const steps = eventID === "demo-event-1" ? trace.filter((step) => !step.id.startsWith("trace-image")) : eventID === "demo-event-4" ? trace.filter((step) => step.id === "trace-image-model") : eventID === "demo-event-image-failed" ? trace.filter((step) => step.id.startsWith("trace-image-failed")) : [];
+    const steps = (eventID === "demo-event-1" ? trace.filter((step) => !step.id.startsWith("trace-image")) : eventID === "demo-event-4" ? trace.filter((step) => step.id === "trace-image-model") : eventID === "demo-event-image-failed" ? trace.filter((step) => step.id.startsWith("trace-image-failed")) : [])
+      .map(compactDemoTraceStep);
     if (eventID === "demo-event-1") {
       return json({
         event_id: eventID, steps,

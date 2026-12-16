@@ -27,7 +27,7 @@
       <ol v-if="rows.length" aria-label="调用时间线">
         <li v-for="row in rows" :key="row.step.id" :class="{failed: row.failed}">
           <button class="step" type="button" :aria-expanded="expanded === row.step.id"
-            @click="expanded = expanded === row.step.id ? '' : row.step.id">
+            @click="toggle(row.step.id)">
             <ChevronDown :size="15" aria-hidden="true" />
             <span class="title">
               <strong>{{ stepName(row) }}</strong>
@@ -75,6 +75,10 @@
             <details v-if="row.meta.request && Object.keys(row.meta.request).length">
               <summary>模型请求上下文</summary><pre>{{ format(row.meta.request) }}</pre>
             </details>
+            <p v-else-if="omitted(row.step)" class="muted" role="status">
+              {{ stepErrors[row.step.id] || "正在加载模型请求上下文…" }}
+              <button v-if="stepErrors[row.step.id]" class="btn small" @click="loadRequest(row.step.id)">重新加载</button>
+            </p>
             <div v-if="row.meta.response">模型响应<pre>{{ format(row.meta.response) }}</pre></div>
             <details><summary>完整记录</summary><pre>{{ format(row.step) }}</pre></details>
           </div>
@@ -92,17 +96,21 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { ChevronDown } from "@lucide/vue";
 import { formatClock, formatTime } from "../lib/format";
 import EventMemoryList from "./EventMemoryList.vue";
-import type { AssistantEventTraceResponse, AssistantEventDetail, ReplayRequest } from "../api";
+import type { AppLogEntry, AssistantEventTraceResponse, AssistantEventDetail, ReplayRequest } from "../api";
 import { memoryPeek, newSimulation, observationDuration as duration, observationSteps, replyStages, simulationRoom, textMessages, traceSearchAPIs, traceSummary } from "../lib/observation";
 import Modal from "./Modal.vue";
 import ChatSimulation from "./ChatSimulation.vue";
 import ReplayDraft from "./ReplayDraft.vue";
 
-const props = defineProps<{ event?: AssistantEventDetail; taskId?: string; trace?: AssistantEventTraceResponse; loading?: boolean; reason?: string; error?: string }>();
+const props = defineProps<{
+  event?: AssistantEventDetail; taskId?: string; trace?: AssistantEventTraceResponse; loading?: boolean; reason?: string; error?: string;
+  /** 列表里超大的 request 没下发，展开那一步或模拟时按步取回。 */
+  loadStep?: (stepID: string) => Promise<void>;
+}>();
 const emit = defineEmits<{ close: []; retry: [] }>();
 const state = ref(newSimulation());
 const simulating = ref(false);
@@ -116,6 +124,31 @@ const summary = computed(() => selected.value && traceSummary(selected.value.ste
 const searchAPIs = computed(() => selected.value && traceSearchAPIs(selected.value.step));
 const stages = computed(() => replyStages(selected.value?.meta.stages));
 const replyStep = computed(() => [...rows.value].reverse().find(row => row.replayable && row.meta.purpose === "reply" && !row.meta.subtask_id));
+const stepErrors = reactive<Record<string, string>>({});
+const stepLoading = new Set<string>();
+
+function omitted(step: AppLogEntry) {
+  return Number(step.metadata?.request_omitted_bytes) > 0 && !step.metadata?.request;
+}
+
+async function loadRequest(stepID: string) {
+  if (!props.loadStep || stepLoading.has(stepID)) return;
+  stepLoading.add(stepID);
+  delete stepErrors[stepID];
+  try {
+    await props.loadStep(stepID);
+  } catch (error) {
+    stepErrors[stepID] = error instanceof Error ? error.message : "读取这一步失败";
+  } finally {
+    stepLoading.delete(stepID);
+  }
+}
+
+function toggle(stepID: string) {
+  expanded.value = expanded.value === stepID ? "" : stepID;
+  const row = rows.value.find(item => item.step.id === stepID);
+  if (expanded.value && row && omitted(row.step)) void loadRequest(stepID);
+}
 function stepName(row: ReturnType<typeof observationSteps>[number]) {
   const prefix = !props.taskId && row.meta.subtask_id ? "子任务 · " : "";
   if (row.kind === "模型") {
@@ -136,9 +169,14 @@ function savedRequest(row?: ReturnType<typeof observationSteps>[number]): Partia
   };
 }
 
-function showSimulation() {
-  if (state.value.trace.messages.length) simulating.value = true;
-  else sendToSimulation(props.event?.reply || "", savedRequest(replyStep.value));
+async function showSimulation() {
+  if (state.value.trace.messages.length) {
+    simulating.value = true;
+    return;
+  }
+  const pending = [...rows.value].reverse().find(row => row.meta.purpose === "reply" && !row.meta.subtask_id);
+  if (!replyStep.value && pending && omitted(pending.step)) await loadRequest(pending.step.id);
+  sendToSimulation(props.event?.reply || "", savedRequest(replyStep.value));
 }
 function sendToSimulation(text: string, source?: Partial<ReplayRequest>) {
   const s = state.value;

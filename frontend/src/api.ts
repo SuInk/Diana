@@ -3922,6 +3922,12 @@ export function getAssistantEventTrace(eventID: string): Promise<AssistantEventT
   return requestJSON<AssistantEventTraceResponse>(`/api/assistant/events/${encodeURIComponent(eventID)}/trace`);
 }
 
+/** 调试轨迹里的一步，带完整模型请求上下文；列表里超大的 request 只给了 request_omitted_bytes。 */
+export async function getAssistantEventTraceStep(eventID: string, stepID: string): Promise<AppLogEntry> {
+  const result = await requestJSON<{ step: AppLogEntry }>(`/api/assistant/events/${encodeURIComponent(eventID)}/trace/steps/${encodeURIComponent(stepID)}`);
+  return result.step;
+}
+
 /**
  * 一条原始发言缓冲。它不是长期记忆：入库时没有模型参与，只按「至少两个字」过滤，
  * 每人只留最近 20 条。控制台按「最近发言」显示，只给排查用。

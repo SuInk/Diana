@@ -55,6 +55,15 @@
           <span>模型请求上下文</span>
           <pre>{{ traceJSON(step, "request") }}</pre>
         </div>
+        <div v-else-if="omittedBytes(step)" class="debug-payload">
+          <span>模型请求上下文</span>
+          <p class="debug-step-summary">
+            <button class="btn small" type="button" :disabled="stepLoading[step.id]" @click="loadRequest(step.id)">
+              {{ stepLoading[step.id] ? "正在加载" : `加载（${formatBytes(omittedBytes(step))}）` }}
+            </button>
+            <span v-if="stepErrors[step.id]" class="debug-step-error">{{ stepErrors[step.id] }}</span>
+          </p>
+        </div>
         <div v-if="traceJSON(step, 'response')" class="debug-payload">
           <span>模型响应</span>
           <pre>{{ traceJSON(step, "response") }}</pre>
@@ -89,7 +98,7 @@
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, reactive, ref } from "vue";
 import { ChevronDown } from "@lucide/vue";
 import type { AppLogEntry, AssistantEventTraceResponse } from "../api";
 import { formatClock } from "../lib/format";
@@ -102,6 +111,8 @@ const props = defineProps<{
   loading?: boolean;
   error?: string;
   reason?: string;
+  /** 列表里超大的 request 没下发，点开时按步取回。 */
+  loadStep?: (stepID: string) => Promise<void>;
 }>();
 defineEmits<{ retry: [] }>();
 const rows = computed(() => debugSteps(props.trace?.steps ?? [], props.taskId));
@@ -109,6 +120,29 @@ const memories = computed(() => props.taskId ? [] : props.trace?.memories ?? [])
 const temporary = computed(() => props.taskId ? [] : props.trace?.temporary_memories ?? []);
 const memoriesOpen = ref(false);
 const temporaryOpen = ref(false);
+const stepLoading = reactive<Record<string, boolean>>({});
+const stepErrors = reactive<Record<string, string>>({});
+
+function omittedBytes(step: AppLogEntry): number {
+  return Number(step.metadata?.request_omitted_bytes) || 0;
+}
+
+function formatBytes(bytes: number): string {
+  return bytes >= 1 << 20 ? `${(bytes / (1 << 20)).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`;
+}
+
+async function loadRequest(stepID: string) {
+  if (!props.loadStep || stepLoading[stepID]) return;
+  stepLoading[stepID] = true;
+  delete stepErrors[stepID];
+  try {
+    await props.loadStep(stepID);
+  } catch (error) {
+    stepErrors[stepID] = error instanceof Error ? error.message : "读取这一步失败";
+  } finally {
+    stepLoading[stepID] = false;
+  }
+}
 
 function traceJSON(step: AppLogEntry, key: string): string {
   const value = step.metadata?.[key];
@@ -225,6 +259,11 @@ function traceText(step: AppLogEntry, key: string): string {
 
 .debug-payload.err pre {
   border-color: color-mix(in srgb, var(--err) 36%, var(--border));
+}
+
+.debug-step-error {
+  margin-left: 8px;
+  color: var(--err);
 }
 
 .event-memories {
