@@ -91,7 +91,13 @@ func isFinalizeAutoPhotoExt(ext string) bool {
 
 func (r *Runtime) finalizeFileDeliveryPolicy(event MessageEvent, owner bool) (ownerOnly bool, maxBytes int64) {
 	if owner {
-		maxBytes = localAttachmentMaxBytes
+		platform := event.Platform
+		if r != nil {
+			if resolved, err := r.outboundPlatformForEvent(event); err == nil {
+				platform = resolved
+			}
+		}
+		maxBytes = outboundFileMaxBytes(platform)
 	} else {
 		maxBytes = defaultFileDeliveryMaxSize
 	}

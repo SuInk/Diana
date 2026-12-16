@@ -219,7 +219,7 @@ func TestQQOfficialLocalAttachmentSizeLimit(t *testing.T) {
 	if err := os.WriteFile(path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Truncate(path, localAttachmentMaxBytes+1); err != nil {
+	if err := os.Truncate(path, outboundFileMaxBytes(PlatformQQOfficial)+1); err != nil {
 		t.Fatal(err)
 	}
 	api := newQQFakeAPI(t)

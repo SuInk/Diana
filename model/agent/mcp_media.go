@@ -28,8 +28,9 @@ import (
 // MCPTool 是几台机器人、所有对话共用的同一个实例，不能像别的工具那样把本次结果挂在
 // 实例上，所以按 id 放进进程级暂存区。id 是随机的，只出现在发起调用的那段对话里。
 
-// MCPMediaMaxBytes 是单个媒体的上限，和 send_attachment 发本地文件的上限一致。
-const MCPMediaMaxBytes = 32 << 20
+// MCPMediaMaxBytes 是单个媒体的上限。暂存的媒体要整份放在内存里等着发出去，取各平台
+// 发送上限里常见的最大值 100 MB（QQ 官方），更小的平台在发送时再拦。
+const MCPMediaMaxBytes = 100 << 20
 
 const (
 	mcpMediaIDPrefix = "mcpm_"

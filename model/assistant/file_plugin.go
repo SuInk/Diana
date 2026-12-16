@@ -28,7 +28,7 @@ import (
 
 const (
 	fileParserPluginID             = "official.file-parser-go"
-	defaultFileParserMaxBytes      = 32 * 1024 * 1024
+	defaultFileParserMaxBytes      = 200 * 1024 * 1024
 	defaultFileParserMaxVideoBytes = 200 * 1024 * 1024
 	defaultFileParserMaxChars      = 24000
 
@@ -91,7 +91,7 @@ func (p *FileParserPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileParserPluginID,
 		Name:        "文件解析",
-		Version:     "0.3.5",
+		Version:     "0.3.6",
 		Description: "官方内置文件解析能力；按内容识别文本与编码（UTF-8/UTF-16/GBK），支持文本、代码、SVG、PDF、Office（docx/xlsx/pptx）、ODF、EPUB 和视频关键帧。PDF 在 macOS 使用 PDFKit/Vision，本地原生路径不可用时回退沙盒 PDFium 和视觉 LLM；扫描件也可以改用 DeepSeek OCR 整份识别。",
 		Official:    true,
 		BuiltIn:     true,
