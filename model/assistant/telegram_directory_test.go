@@ -291,3 +291,27 @@ func TestRuntimeMemberAvatarForProfileFetchesPausedBotSelfAvatar(t *testing.T) {
 		t.Fatalf("wrong profile photo requests: %+v", calls)
 	}
 }
+
+func TestTelegramMemberAvatarPrefersCurrentPhotoFromGetChat(t *testing.T) {
+	png := []byte{0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a}
+	api := newFakeTelegramAPI(t, map[string]any{
+		// 列表第一张是旧照片，当前头像是 getChat 给的那张。
+		"getUserProfilePhotos":        map[string]any{"photos": [][]any{{map[string]any{"file_id": "older-upload", "width": 640, "height": 640}}}},
+		"getChat":                     map[string]any{"id": 22222, "type": "private", "photo": map[string]any{"small_file_id": "current-small", "big_file_id": "current-big"}},
+		"getFile":                     map[string]any{"file_path": "photos/current.png"},
+		"download:photos/current.png": png,
+	})
+	avatar, err := api.channel().MemberAvatar(context.Background(), "22222")
+	if err != nil || !bytes.Equal(avatar.Data, png) {
+		t.Fatalf("avatar=%+v err=%v", avatar, err)
+	}
+	if got := api.callsOf("getFile"); len(got) != 1 || got[0].Params["file_id"] != "current-big" {
+		t.Fatalf("did not use current photo: %+v", got)
+	}
+	if calls := api.callsOf("getChat"); len(calls) != 1 || stringFromAny(calls[0].Params["chat_id"]) != "22222" {
+		t.Fatalf("wrong getChat: %+v", calls)
+	}
+	if calls := api.callsOf("getUserProfilePhotos"); len(calls) != 0 {
+		t.Fatalf("should not fall back: %+v", calls)
+	}
+}

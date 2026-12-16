@@ -79,6 +79,12 @@ func (c *TelegramChannel) MemberAvatar(ctx context.Context, userID string) (Grou
 	if err != nil || id <= 0 {
 		return GroupAvatar{}, fmt.Errorf("telegram: valid user_id is required")
 	}
+	// getUserProfilePhotos 的第一张不一定是当前头像：用户把旧照片设回主头像时，
+	// 列表顺序不变（线上实测当前头像排在第 3 张）。getChat 的 photo 才是别人看到的那张，
+	// 先用它；拿不到（比如服务端不给这个用户的 getChat）再退回列表。
+	if body, err := c.currentUserPhoto(ctx, id); err == nil {
+		return body, nil
+	}
 	raw, err := c.callRaw(ctx, "getUserProfilePhotos", map[string]any{"user_id": id, "limit": 1})
 	if err != nil {
 		return GroupAvatar{}, err
@@ -153,4 +159,30 @@ func (r *Runtime) avatarSourceURL(ctx context.Context, event MessageEvent, id st
 // qqOfficialMemberAvatarURL 按事件所属机器人的 AppID 拼 QQ 官方机器人的成员头像。
 func (r *Runtime) qqOfficialMemberAvatarURL(event MessageEvent, openID string) string {
 	return QQOfficialMemberAvatarURL(r.profileConfig(r.eventProfileID(event)).QQAppID, openID)
+}
+
+// currentUserPhoto 按 getChat 给的当前头像下载大图。
+func (c *TelegramChannel) currentUserPhoto(ctx context.Context, id int64) (GroupAvatar, error) {
+	data, err := c.CallAPI(ctx, "getChat", map[string]any{"chat_id": id})
+	if err != nil {
+		return GroupAvatar{}, err
+	}
+	fields := data
+	if nested, ok := data["result"].(map[string]any); ok {
+		fields = nested
+	}
+	photo, _ := fields["photo"].(map[string]any)
+	fileID := strings.TrimSpace(stringFromAny(photo["big_file_id"]))
+	if fileID == "" {
+		return GroupAvatar{}, fmt.Errorf("telegram: user has no current photo")
+	}
+	body, _, err := c.downloadFileByID(ctx, fileID, telegramGroupAvatarMaxBytes)
+	if err != nil {
+		return GroupAvatar{}, err
+	}
+	mime := http.DetectContentType(body)
+	if !strings.HasPrefix(mime, "image/") {
+		return GroupAvatar{}, fmt.Errorf("telegram: profile photo is not an image")
+	}
+	return GroupAvatar{Data: body, ContentType: mime}, nil
 }
