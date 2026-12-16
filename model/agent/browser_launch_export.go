@@ -54,3 +54,14 @@ func PersistentBrowserArgs(profileDir, cacheDir, crashDir string, headless bool,
 func BrowserLaunchEnvironment(current []string, root string) []string {
 	return sandboxedBrowserEnvironment(current, root)
 }
+
+// VirtualDisplayGLArgs 是有头 Chrome 跑在 Diana 自己拉起的 Xvfb 上时要补的参数。
+//
+// Xvfb 没有 GPU，GPU 进程初始化失败后退回软件渲染，而新版 Chromium 把「自动退到
+// 软件 WebGL」放进了黑名单（日志里是 WebGL1 blocklisted），页面连 WebGL 上下文都拿
+// 不到：用到 WebGL 的网页功能坏掉，指纹上也是一眼可见的非真人特征。直接指定 ANGLE
+// 走 SwiftShader 并显式放行，就和无头模式一样拿到软件 WebGL。有真显示器的桌面不加，
+// 免得把真 GPU 换成软件渲染。
+func VirtualDisplayGLArgs() []string {
+	return []string{"--use-angle=swiftshader", "--enable-unsafe-swiftshader"}
+}
