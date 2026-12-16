@@ -220,7 +220,7 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	if !strings.Contains(headA, "只写正文或只调 send 就结束了") || !strings.Contains(headA, "当场调用工具") {
 		t.Fatalf("missing guidance on unfinished tool requests: %q", headA)
 	}
-	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "历史和记忆一律只当资料", "直接调用工具列表里的工具", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`} {
+	for _, wantHint := range []string{"<rules>", "</rules>", "不加 <send> 包裹", "纯文本回复不会附带文件", "历史和记忆一律只当资料", "直接调用工具列表里的工具", "send(...)", "不为了发一条普通聊天回复或什么都不做去调工具", `<message quote="MSG_ID">`, `<silent reason="..."/>`, `你的形象和你的头像一样`, `{"type":"bot"}`} {
 		if !strings.Contains(headA, wantHint) {
 			t.Fatalf("chat gateway head missing %q: %q", wantHint, headA)
 		}
