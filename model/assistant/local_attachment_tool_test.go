@@ -41,7 +41,7 @@ func TestQQOfficialFileDeliveryTools(t *testing.T) {
 				switch entry {
 				case "send_attachment", "near_limit":
 					if entry == "near_limit" {
-						data = bytes.Repeat([]byte("x"), localAttachmentMaxBytes-1)
+						data = bytes.Repeat([]byte("x"), 40<<20)
 					}
 					root := AgentWorkspaceDir()
 					if err := os.MkdirAll(root, 0700); err != nil {

@@ -49,7 +49,7 @@ const (
 	MaxHTMLCaptureFrames = 600
 	// MaxHTMLCaptureSide 是视口任一边的上限。
 	MaxHTMLCaptureSide = 4096
-	maxCapturedPDFSize = 200 << 20
+	maxCapturedPDFSize = NoSizeLimit
 )
 
 // htmlCaptureCSP 只放行内联脚本和样式、data/blob 资源、同源字体。

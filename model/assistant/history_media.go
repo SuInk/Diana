@@ -22,7 +22,7 @@ import (
 
 const (
 	historyMediaReadyTimeout = 5 * time.Second
-	maxHistoryImageBytes     = 32 << 20
+	maxHistoryImageBytes     = noSizeLimit
 )
 
 const imageContentSHA256Key = "content_sha256"

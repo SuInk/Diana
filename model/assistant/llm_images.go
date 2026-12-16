@@ -36,7 +36,7 @@ var (
 
 const (
 	maxLLMImageBytes           = 8 << 20
-	maxLLMImageSourceBytes     = 32 << 20
+	maxLLMImageSourceBytes     = noSizeLimit
 	maxLLMImageWidth           = 2000
 	maxLLMImageHeight          = 2000
 	maxLLMImageBase64Bytes     = 9 << 19 // 4.5 MiB，给 Anthropic 的 5 MiB 限制留余量。

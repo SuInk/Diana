@@ -1598,7 +1598,7 @@ func commandEnvironmentFor(environ []string, mcpConfigPath string) []string {
 	return environmentWithout(environ, drop)
 }
 
-const readImageMaxBytes = 32 << 20
+const readImageMaxBytes = NoSizeLimit
 
 // Name 返回读文件工具名称。
 func (t *ReadFileTool) Name() string {

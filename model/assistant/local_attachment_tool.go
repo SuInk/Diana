@@ -10,15 +10,16 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// localAttachmentMaxBytes 是不认识的平台发本地文件的兜底上限。
-const localAttachmentMaxBytes = 32 << 20
+// noSizeLimit 见 agent.NoSizeLimit：文件大小不设上限。
+const noSizeLimit = agent.NoSizeLimit
 
-// oneBotFileMaxBytes 是 OneBot（QQ 群文件、私聊文件）发本地文件的上限。QQ 本身能传
-// 几个 GB 的群文件，这里只按整份读进内存能接受的大小截。
-const oneBotFileMaxBytes = 200 << 20
+// localAttachmentMaxBytes、oneBotFileMaxBytes 是发本地文件时程序自己的上限：不设。
+const localAttachmentMaxBytes = agent.NoSizeLimit
 
-// outboundFileMaxBytes 是往这个平台发一个本地文件的上限：平台有硬限制的按平台走
-// （Telegram Bot API 50 MB、QQ 官方 100 MB），不再统一卡 32 MB。
+const oneBotFileMaxBytes = agent.NoSizeLimit
+
+// outboundFileMaxBytes 是往这个平台发一个本地文件的上限：只按平台自己的硬限制走
+// （Telegram Bot API 50 MB、QQ 官方 100 MB，超了对方直接拒收），其余不设上限。
 func outboundFileMaxBytes(platform string) int64 {
 	switch NormalizePlatformID(platform) {
 	case PlatformTelegram:

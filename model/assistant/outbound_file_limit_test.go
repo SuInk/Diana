@@ -12,12 +12,12 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// 主人发本地文件按平台自己的上限走，不再统一卡 32 MB。
+// 主人发本地文件只受平台自己的硬限制，程序不再自设上限。
 func TestOutboundFileLimitFollowsPlatform(t *testing.T) {
 	cases := map[string]int64{
 		PlatformTelegram:   50 << 20,
 		PlatformQQOfficial: 100 << 20,
-		PlatformOneBotV11:  200 << 20,
+		PlatformOneBotV11:  noSizeLimit,
 	}
 	for platform, want := range cases {
 		if got := outboundFileMaxBytes(platform); got != want {

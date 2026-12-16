@@ -214,8 +214,8 @@ func (r *Runtime) saveWorkspacePayloadWith(event MessageEvent, payload workspace
 	if len(payload.data) == 0 {
 		return saveToWorkspaceResult{}, fmt.Errorf("取到的内容是空的，没有可保存的东西")
 	}
-	if len(payload.data) > agent.WorkspaceMediaMaxBytes {
-		return saveToWorkspaceResult{}, fmt.Errorf("文件 %d MB，超过工作目录单文件 %d MB 上限", len(payload.data)>>20, agent.WorkspaceMediaMaxBytes>>20)
+	if len(payload.data) > agent.WorkspaceFileMaxBytes {
+		return saveToWorkspaceResult{}, fmt.Errorf("文件 %d MB，超过工作目录单文件 %d MB 上限", len(payload.data)>>20, agent.WorkspaceFileMaxBytes>>20)
 	}
 	mediaType := agent.SniffMediaType(payload.data)
 	target = strings.TrimSpace(strings.ReplaceAll(target, "\\", "/"))
@@ -357,12 +357,12 @@ func fetchWorkspaceURL(ctx context.Context, raw string) (workspaceMediaPayload, 
 	if parsed != nil {
 		name = path.Base(parsed.Path)
 	}
-	cached, _, release, err := acquireMediaDownload(ctx, netguard.NewPublicDownloadClient(), source, name, "", "public", agent.WorkspaceMediaMaxBytes)
+	cached, _, release, err := acquireMediaDownload(ctx, netguard.NewPublicDownloadClient(), source, name, "", "public", agent.WorkspaceFileMaxBytes)
 	defer release()
 	if err != nil {
-		return workspaceMediaPayload{}, fmt.Errorf("下载失败：%s", describeVideoContextError(err, agent.WorkspaceMediaMaxBytes))
+		return workspaceMediaPayload{}, fmt.Errorf("下载失败：%s", describeVideoContextError(err, agent.WorkspaceFileMaxBytes))
 	}
-	data, err := readBoundedFile(cached, agent.WorkspaceMediaMaxBytes)
+	data, err := readBoundedFile(cached, agent.WorkspaceFileMaxBytes)
 	if err != nil {
 		return workspaceMediaPayload{}, err
 	}
@@ -526,7 +526,7 @@ func (r *Runtime) readChatMediaSources(ctx context.Context, item MessageEvent, s
 		if local == "" || !usableLocalMediaPath(local) || agent.RuntimeSecretPath(cfg, local) {
 			continue
 		}
-		if data, err := readBoundedFile(local, agent.WorkspaceMediaMaxBytes); err == nil {
+		if data, err := readBoundedFile(local, agent.WorkspaceFileMaxBytes); err == nil {
 			return data, nil
 		}
 	}
@@ -548,10 +548,10 @@ func (r *Runtime) readChatMediaSources(ctx context.Context, item MessageEvent, s
 			client, scope = &http.Client{Timeout: saveWorkspaceFetchTimeout}, "adapter"
 			callCtx, cancel = context.WithTimeout(ctx, saveWorkspaceFetchTimeout)
 		}
-		cached, _, release, err := acquireMediaDownload(callCtx, client, source, name, platformMediaMD5(item.Platform, segment), scope, agent.WorkspaceMediaMaxBytes)
+		cached, _, release, err := acquireMediaDownload(callCtx, client, source, name, platformMediaMD5(item.Platform, segment), scope, agent.WorkspaceFileMaxBytes)
 		if err == nil {
 			var data []byte
-			data, err = readBoundedFile(cached, agent.WorkspaceMediaMaxBytes)
+			data, err = readBoundedFile(cached, agent.WorkspaceFileMaxBytes)
 			release()
 			cancel()
 			if err == nil {
@@ -565,7 +565,7 @@ func (r *Runtime) readChatMediaSources(ctx context.Context, item MessageEvent, s
 	}
 	if lastErr != nil {
 		// 下载地址里常带平台的临时凭据，报错只留原因，不带地址。
-		return nil, errors.New(describeVideoContextError(lastErr, agent.WorkspaceMediaMaxBytes))
+		return nil, errors.New(describeVideoContextError(lastErr, agent.WorkspaceFileMaxBytes))
 	}
 	return nil, errors.New("没有可用的本地缓存或下载地址")
 }
