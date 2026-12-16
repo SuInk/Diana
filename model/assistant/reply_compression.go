@@ -178,6 +178,11 @@ func (r *Runtime) prepareGeneratedReply(ctx context.Context, cfg BotConfig, repl
 		intent.DeliveryMode = replyDeliverySingle
 		event.replyDeliveryMode = replyDeliverySingle
 	}
+	// send(rich) 整篇原样交给 Telegram 排版：上限是富消息的 32768 字（收尾时已经卡过），
+	// 不按聊天习惯并空行、删句号，也不按普通消息的单条字数压缩改写。
+	if event.telegramRichReply {
+		return restoreReplyControlIntent(strings.TrimSpace(body), intent), nil
+	}
 	preserveBlank := limits.PreserveBlankLines || limits.LineBreakMode == replyLinesPreserve
 	body = normalizeReply(body, 0)
 	body = normalizeExplicitReplyLayoutForLimits(body, preserveBlank)

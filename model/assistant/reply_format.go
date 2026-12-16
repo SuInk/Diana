@@ -222,7 +222,7 @@ func platformOutputRulesForConfig(cfg BotConfig) string {
 	if ok && def.RichText {
 		features := platformMarkdownSyntaxNote(cfg)
 		if def.ID == PlatformTelegram && cfg.TelegramRichMessagesEnabled() {
-			features = "已开启 Rich Messages：普通 Markdown 的标题、列表、引用、代码和不超过 20 列的表格可作为原生结构发送；" + telegramMathPromptNote + "。仍写普通 Markdown，不写 Telegram 富消息专用语法或 JSON；含提及、剧透、折叠引用或未支持结构的消息会用普通富文本，表格降为等宽块。剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；不用为了富消息额外增加排版"
+			features = "已开启 Rich Messages：普通 Markdown 的标题、列表、引用、代码和不超过 20 列的表格可作为原生结构发送；" + telegramMathPromptNote + "。仍写普通 Markdown，不写 JSON；含折叠引用的消息会用普通富文本，表格降为等宽块。剧透用 ||内容||，引用用行首 >，折叠引用用 **> 开头、> 续行、末尾 || 收尾；不用为了富消息额外增加排版"
 		}
 		return cfg.promptf(promptPlatformRichTextSpec, map[string]string{
 			"platform": def.Name,

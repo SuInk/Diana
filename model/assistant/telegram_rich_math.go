@@ -4,7 +4,6 @@
 package assistant
 
 import (
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -16,15 +15,6 @@ const (
 	tgMathOpen  = ''
 	tgMathClose = ''
 )
-
-// telegramRichExtractMath 把正文里的公式换成占位符，返回替换后的 Markdown 和
-// 每个占位符对应的原文（含定界符，进代码时原样还回去）与公式本体。
-//
-// 单独成行的 $$…$$（可跨行）改写成 ```math 代码块，渲染器把它当公式块；
-// 行内的 $…$、$$…$$ 换成占位符。代码块和行内代码里的美元符号不动。
-func telegramRichExtractMath(markdown string) (string, []telegramRichMath, bool) {
-	return extractReplyMath(markdown, true)
-}
 
 func hasMathDelimiter(text string) bool {
 	return strings.Contains(text, "$") || strings.Contains(text, `\(`) || strings.Contains(text, `\[`)
@@ -245,25 +235,4 @@ func telegramSplitMath(text string, maths []telegramRichMath) []any {
 		parts = append(parts, text)
 	}
 	return parts
-}
-
-func telegramRichContainsType(value any, types ...string) bool {
-	switch v := value.(type) {
-	case map[string]any:
-		if kind, _ := v["type"].(string); slices.Contains(types, kind) {
-			return true
-		}
-		for _, child := range v {
-			if telegramRichContainsType(child, types...) {
-				return true
-			}
-		}
-	case []any:
-		for _, child := range v {
-			if telegramRichContainsType(child, types...) {
-				return true
-			}
-		}
-	}
-	return false
 }

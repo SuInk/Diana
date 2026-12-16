@@ -4583,7 +4583,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	var parser *chatGatewayReplyParser
 	if gatewayMode {
 		if richReply != nil && offersTelegramRichReply(cfg, event) {
-			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, agent.FinalizeField{Name: "rich", Description: "最终回答的完整 Markdown。多段解释、分析建议、查询总结、对比表格、教程和公式都填这里，和 messages 二选一。"})
+			agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, agent.FinalizeField{Name: "rich", Description: "最终回答的完整 Markdown。多段解释、分析建议、查询总结、对比表格、教程和公式都填这里，和 messages 二选一。", MaxRunes: telegramRichMarkdownLimit})
 		}
 		parser = &chatGatewayReplyParser{offered: agentCfg.FinalizeFields, stickers: stickerTool}
 	}
@@ -4755,6 +4755,7 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 			tone.reset()
 		}
 		event.replyDeliveryMode = replyDeliverySingle
+		event.telegramRichReply = true
 		prepared, err := r.prepareGeneratedReply(replyerCtx, cfg, text, event)
 		*richReply = err == nil && prepared != ""
 		return prepared, err
@@ -7031,9 +7032,13 @@ func (r *Runtime) sendDecorated(ctx context.Context, event MessageEvent, reply s
 		return r.deliverChunks(ctx, event, []string{reply}, cfg, decoration)
 	}
 	var chunks []string
-	if decoration.Verbatim {
+	switch {
+	case event.telegramRichReply:
+		// send(rich) 是一整篇富消息：不分条、不删句号，原样交给 Telegram 排版。
+		chunks = []string{reply}
+	case decoration.Verbatim:
 		chunks = splitVerbatimReply(reply)
-	} else {
+	default:
 		chunks = splitEventChatReply(reply, cfg, event)
 	}
 	if !event.webChat && IsOneBotPlatform(platform) && !chatSplitLimitsForEvent(cfg, event).SingleMessage &&

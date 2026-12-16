@@ -1445,17 +1445,19 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 	for _, tc := range []struct {
 		name, text     string
 		rich, disabled bool
-		wantBlock      string
+		wantRich       string
 	}{
-		{"explicit article", "第一段说明。\n\n第二段说明。", true, false, "paragraph"},
-		{"explicit table", "方案对比\n\n" + table + "\n\n乙更快。", true, false, "table"},
-		{"direct table", table, false, false, "table"},
+		{"explicit article", "第一段说明。\n\n第二段说明。", true, false, "第二段说明。"},
+		{"explicit table", "方案对比\n\n" + table + "\n\n乙更快。", true, false, table},
+		{"direct table", table, false, false, table},
 		{"chat", "收到", false, false, ""},
 		{"disabled", table, false, true, ""},
-		{"unsupported spoiler", "||结论||", true, false, ""},
+		{"explicit spoiler", "||结论||", true, false, "||结论||"},
+		// 2026-12-16 生产：超过普通单条 3500 字的 rich 长文被压缩改写了 30 秒。
+		{"explicit long article", "## 一\n\n" + strings.Repeat("长文正文。", 1000) + "\n\n---\n\n## 二\n\n收尾", true, false, "收尾"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true, MaxReplyChars: 8000, TelegramRichMessages: boolPointer(!tc.disabled)}.WithDefaults()
+			cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram, AgentEnabled: true, MaxReplyChars: 3500, TelegramRichMessages: boolPointer(!tc.disabled)}.WithDefaults()
 			api := newFakeTelegramAPI(t, nil)
 			channel := NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.server.URL, RichMessages: !tc.disabled})
 			provider := &chatGatewayScriptProvider{handler: func(_ context.Context, _ int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
@@ -1491,14 +1493,14 @@ func TestChatGatewayTelegramRichDelivery(t *testing.T) {
 				t.Fatal(err)
 			}
 			plain, rich := api.callsOf("sendMessage"), api.callsOf("sendRichMessage")
-			if len(plain)+len(rich) != 1 || (tc.wantBlock != "") != (len(rich) == 1) || strings.Contains(reply, "不应重复发出") {
+			if len(plain)+len(rich) != 1 || (tc.wantRich != "") != (len(rich) == 1) || strings.Contains(reply, "不应重复发出") {
 				t.Fatalf("plain=%d rich=%d reply=%q", len(plain), len(rich), reply)
 			}
 			if len(rich) == 1 {
 				payload, _ := rich[0].Params["rich_message"].(map[string]any)
-				blocks, _ := payload["blocks"].([]any)
-				if !telegramRichContainsType(blocks, tc.wantBlock) {
-					t.Fatalf("missing %s in %#v", tc.wantBlock, blocks)
+				markdown, _ := payload["markdown"].(string)
+				if !strings.Contains(markdown, tc.wantRich) || (tc.rich && markdown != tc.text) {
+					t.Fatalf("markdown=%q", markdown)
 				}
 			}
 		})

@@ -4,72 +4,32 @@
 package assistant
 
 import (
-	"encoding/json"
-	"reflect"
 	"strings"
 	"testing"
 )
 
-func TestTelegramRichBlocksMath(t *testing.T) {
-	source := "所以 $\\mathbb{P}(\\{\\omega\\}) = 1/|\\Omega|$，下标 $a_1 * b_2$ 不算强调。\n\n$$\n\\sum_{i=1}^{n} x_i\n$$\n\n```math\nE = mc^2\n```"
-	blocks, ok := telegramRichBlocks(source)
-	if !ok || len(blocks) != 3 {
-		t.Fatalf("blocks=%#v ok=%v", blocks, ok)
-	}
-	paragraph := blocks[0].(map[string]any)["text"].([]any)
-	want := []any{
-		"所以 ",
-		map[string]any{"type": "mathematical_expression", "expression": "\\mathbb{P}(\\{\\omega\\}) = 1/|\\Omega|"},
-		"，下标 ",
-		map[string]any{"type": "mathematical_expression", "expression": "a_1 * b_2"},
-		" 不算强调。",
-	}
-	if !reflect.DeepEqual(paragraph, want) {
-		t.Fatalf("paragraph=%#v", paragraph)
-	}
-	for i, expr := range map[int]string{1: "\\sum_{i=1}^{n} x_i", 2: "E = mc^2"} {
-		got := blocks[i].(map[string]any)
-		if got["type"] != "mathematical_expression" || got["expression"] != expr {
-			t.Fatalf("block %d = %#v", i, got)
+// 普通回复里有公式就换成富消息；金额和代码里的美元符号不算。
+func TestTelegramRichNeededMath(t *testing.T) {
+	for _, source := range []string{
+		"所以 $\\mathbb{P}(\\{\\omega\\}) = 1/|\\Omega|$。",
+		"$$\n\\sum_{i=1}^{n} x_i\n$$",
+		"```math\nE = mc^2\n```",
+		"- 概率 $P(A)$\n- 期望 $E[X]$",
+	} {
+		if !telegramRichNeeded(source) {
+			t.Errorf("formula not detected: %q", source)
 		}
 	}
-	if !telegramRichNeeded(blocks[:1]) {
-		t.Fatal("inline math alone must use sendRichMessage")
-	}
-}
-
-func TestTelegramRichMathLeavesPricesAndCode(t *testing.T) {
 	for _, source := range []string{
 		"价格 $400-600K",
 		"花了 $5 和 $10",
 		"$5,$10 都行",
 		"写成 \\$x\\$ 就不算",
+		"`echo $HOME$` 和\n\n```sh\necho $$x$$\n```",
 	} {
-		blocks, ok := telegramRichBlocks(source)
-		encoded, _ := json.Marshal(blocks)
-		if !ok || strings.Contains(string(encoded), "mathematical") || telegramRichNeeded(blocks) {
-			t.Errorf("%q treated as math: %s", source, encoded)
+		if telegramRichNeeded(source) {
+			t.Errorf("%q treated as math", source)
 		}
-	}
-	blocks, ok := telegramRichBlocks("`echo $HOME$` 和\n\n```sh\necho $$x$$\n```\n\n    $a_b$")
-	encoded, _ := json.Marshal(blocks)
-	if !ok || strings.Contains(string(encoded), "mathematical") {
-		t.Fatalf("code treated as math: %s", encoded)
-	}
-	for _, literal := range []string{"echo $HOME$", "echo $$x$$", "$a_b$"} {
-		if !strings.Contains(string(encoded), literal) {
-			t.Fatalf("code lost %q: %s", literal, encoded)
-		}
-	}
-}
-
-func TestTelegramRichMathInsideStructures(t *testing.T) {
-	blocks, ok := telegramRichBlocks("- 概率 $P(A)$\n- 期望 $E[X]$\n\n| 式子 |\n| --- |\n| $x^2$ |")
-	if !ok || !telegramRichContainsType(blocks[0], "mathematical_expression") || !telegramRichContainsType(blocks[1], "mathematical_expression") {
-		t.Fatalf("blocks=%#v ok=%v", blocks, ok)
-	}
-	if _, ok := telegramRichBlocks("占位 0"); ok {
-		t.Fatal("text with placeholder runes must use the legacy path")
 	}
 }
 
@@ -109,10 +69,9 @@ func TestStructuredReplyRespectsBubbleCap(t *testing.T) {
 		if strings.Count(bubble, "$$")%2 != 0 {
 			t.Fatalf("formula split across bubbles: %q", bubble)
 		}
-		blocks, ok := telegramRichBlocks(bubble)
-		if ok && telegramRichContainsType(blocks, "mathematical_expression") {
+		if strings.Contains(bubble, "$$") {
 			maths++
-			if !telegramRichNeeded(blocks) {
+			if !telegramRichNeeded(bubble) {
 				t.Fatalf("formula bubble must use sendRichMessage: %q", bubble)
 			}
 		}

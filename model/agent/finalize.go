@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
@@ -351,6 +352,13 @@ func (r *Runner) finalSendAction(calls []llm.ToolCall, text string) (llmAction, 
 	}
 	if len(calls) != 1 || len(SendMessages(calls[0])) > 0 {
 		return llmAction{}, errors.New("这次没有发出。请只调用一次 send，rich 与 messages 只填一个。")
+	}
+	for _, field := range r.cfg.FinalizeFields {
+		if field.Name == "rich" && field.MaxRunes > 0 {
+			if size := utf8.RuneCountInString(body); size > field.MaxRunes {
+				return llmAction{}, fmt.Errorf("这次没有发出：rich 有 %d 字，超过单条 %d 字上限。删减后重新调用一次 send。", size, field.MaxRunes)
+			}
+		}
 	}
 	action.Content, action.Silent, action.emptySend = body, false, false
 	return action, nil

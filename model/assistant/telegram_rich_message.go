@@ -1,19 +1,22 @@
 package assistant
 
 import (
-	"bufio"
 	"context"
 	"errors"
-	"html"
+	"log"
+	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
 	"github.com/yuin/goldmark/extension"
 	extast "github.com/yuin/goldmark/extension/ast"
-	goldhtml "github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/text"
 )
+
+// telegramRichMarkdownLimit 是 Bot API 对一条富消息正文的上限（Rich Message Limits）。
+const telegramRichMarkdownLimit = 32768
 
 // Only an explicit, rejected unsupported-method response is safe to retry via
 // another method. A timeout or 5xx may have already delivered the rich message.
@@ -29,369 +32,138 @@ func telegramRichUnsupported(err error) bool {
 		strings.Contains(description, "rich messages are not supported")
 }
 
-func telegramRichParams(enabled bool, msg OutgoingMessage, plain map[string]any) map[string]any {
-	if enabled && !msg.LiteralText {
-		if blocks, ok := telegramRichBlocks(msg.Text); ok && (msg.telegramRichReply || telegramRichNeeded(blocks)) {
-			params := map[string]any{
-				"chat_id":      plain["chat_id"],
-				"rich_message": map[string]any{"blocks": blocks, "skip_entity_detection": true},
-			}
-			for _, key := range []string{"message_thread_id", "reply_parameters"} {
-				if value, ok := plain[key]; ok {
-					params[key] = value
-				}
-			}
-			return params
-		}
+// telegramRichParams 把 Markdown 原样交给 Telegram 服务端排版，本地不解析语法。
+// send(rich) 的回复一律走富消息；普通回复只在有表格、公式或分了几节时才走。
+func telegramRichParams(enabled bool, msg OutgoingMessage, chatID string) map[string]any {
+	if !enabled || msg.LiteralText {
+		return nil
 	}
-	return nil
+	if !msg.telegramRichReply && !telegramRichNeeded(msg.Text) {
+		return nil
+	}
+	markdown := strings.TrimSpace(telegramRichMarkdown(msg))
+	if markdown == "" || utf8.RuneCountInString(markdown) > telegramRichMarkdownLimit {
+		return nil
+	}
+	// 关掉自动识别：开着时紧贴中文的网址会把后面的汉字一起吞进链接（12-17 miku 实测）。
+	params := map[string]any{
+		"chat_id":      chatID,
+		"rich_message": map[string]any{"markdown": markdown, "skip_entity_detection": true},
+	}
+	if threadID := strings.TrimSpace(msg.MessageThreadID); threadID != "" {
+		params["message_thread_id"] = threadID
+	}
+	if reply := telegramReplyParameters(msg.ReplyMessageID); reply != nil {
+		params["reply_parameters"] = reply
+	}
+	return params
 }
 
-func (c *TelegramChannel) sendTextWithRichFallback(ctx context.Context, msg OutgoingMessage, plain map[string]any) (map[string]any, error) {
+// telegramRichMarkdown 只换掉 Diana 自己的标记：提及换成 tg://user 链接，
+// 显式换行标记换回换行。其余 Markdown 一字不动。
+func telegramRichMarkdown(msg OutgoingMessage) string {
+	text := restoreExplicitReplyLines(strings.ReplaceAll(msg.Text, notificationSplitMarker, "\n"))
+	text = telegramPrependMention(text, msg.MentionUserID)
+	usable := func(id string) string {
+		if username := msg.MentionUsernames[id]; username != "" && normalizeTelegramMentionUsername(username) == username {
+			return "@" + username
+		}
+		if name := strings.TrimSpace(msg.MentionNames[id]); name != "" {
+			return mentionDisplayText(name)
+		}
+		return ""
+	}
+	text = dropUnnamedMentions(text, func(id string) bool { return usable(id) != "" })
+	text = spaceAfterTelegramMentions(text)
+	return mentionMarkerPattern.ReplaceAllStringFunc(text, func(marker string) string {
+		id := mentionMarkerPattern.FindStringSubmatch(marker)[1]
+		return "[" + telegramRichEscapeLinkText(usable(id)) + "](tg://user?id=" + id + ")"
+	})
+}
+
+func telegramRichEscapeLinkText(text string) string {
+	var out strings.Builder
+	for _, r := range text {
+		if strings.ContainsRune(`\[]*_~|=$`+"`", r) {
+			out.WriteByte('\\')
+		}
+		out.WriteRune(r)
+	}
+	return out.String()
+}
+
+func (c *TelegramChannel) sendText(ctx context.Context, msg OutgoingMessage, chatID, text string) (map[string]any, error) {
 	c.mu.RLock()
 	enabled := c.cfg.RichMessages
 	c.mu.RUnlock()
-	if params := telegramRichParams(enabled, msg, plain); params != nil {
+	if params := telegramRichParams(enabled, msg, chatID); params != nil {
 		result, err := c.CallAPI(ctx, "sendRichMessage", params)
-		if err == nil || !telegramRichUnsupported(err) {
+		if err == nil || !telegramRichFallbackAllowed(msg, err) {
 			return result, err
 		}
+		log.Printf("telegram: sendRichMessage rejected, sending as a plain message: chat_id=%s err=%v", chatID, err)
 	}
-	return c.CallAPI(ctx, "sendMessage", plain)
+	params, err := telegramTextParams(msg, chatID, text)
+	if err != nil {
+		return nil, err
+	}
+	return c.CallAPI(ctx, "sendMessage", params)
 }
 
-// 模型直接输出 Markdown 时，也保留表格、公式和多节长文。短列表仍用顶格文本。
-func telegramRichNeeded(blocks []any) bool {
-	return telegramRichHeadings(blocks) >= 2 || telegramRichContainsType(blocks, "table", "mathematical_expression")
+// 机器人所在环境不支持富消息时总能退回。模型点名要 rich 的回复被明确拒收就报错，
+// 不悄悄换成排版全糊的普通消息；只是顺手升级成富消息的普通回复才退回原路。
+func telegramRichFallbackAllowed(msg OutgoingMessage, err error) bool {
+	if telegramRichUnsupported(err) {
+		return true
+	}
+	var apiErr *telegramAPIError
+	return !msg.telegramRichReply && errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest
 }
 
-func telegramRichHeadings(blocks []any) int {
-	count := 0
-	for _, block := range blocks {
-		entry, _ := block.(map[string]any)
-		switch entry["type"] {
-		case "heading":
-			count++
-		case "blockquote":
-			nested, _ := entry["blocks"].([]any)
-			count += telegramRichHeadings(nested)
+var telegramRichDetectParser = goldmark.New(goldmark.WithExtensions(extension.Table)).Parser()
+
+// 普通回复里有表格、公式或两个以上小标题时，普通消息排不好，换成富消息。
+// 含折叠引用的照旧走普通消息：Rich Markdown 没有这种写法。
+func telegramRichNeeded(markdown string) bool {
+	if strings.Contains(markdown, "<diana-") {
+		return false
+	}
+	for _, line := range strings.Split(markdown, "\n") {
+		if _, ok := matchTelegramExpandableQuotePrefix(line); ok {
+			return false
 		}
 	}
-	return count
-}
-
-// Typed blocks avoid Telegram's Markdown escaping rules; $…$ and $$…$$ formulas
-// are extracted up front and sent as typed math nodes.
-// Unsupported constructs use the established entities path, never disappear.
-func telegramRichBlocks(markdown string) ([]any, bool) {
-	if strings.Contains(markdown, "<diana-") || len(markdown) > 32768 {
-		return nil, false
+	// 独立成行的 $$…$$ 会被改写成 ```math 块，行内公式换成占位符。
+	if hasMathDelimiter(markdown) {
+		extracted, maths, ok := extractReplyMath(markdown, true)
+		if ok && len(maths) > 0 {
+			return true
+		}
+		if ok {
+			markdown = extracted
+		}
 	}
-	markdown, maths, ok := telegramRichExtractMath(markdown)
-	if !ok {
-		return nil, false
-	}
+	headings := 0
+	needed := false
 	source := []byte(markdown)
-	parser := goldmark.New(goldmark.WithExtensions(extension.Table, extension.Strikethrough, extension.Linkify)).Parser()
-	document := parser.Parse(text.NewReader(source))
-	r := telegramRichBlockRenderer{source: source, maths: maths, valid: true}
-	blocks := r.blocks(document, 0)
-	return blocks, r.valid && len(blocks) > 0
-}
-
-type telegramRichBlockRenderer struct {
-	source []byte
-	maths  []telegramRichMath
-	valid  bool
-	count  int
-}
-
-func (r *telegramRichBlockRenderer) blocks(parent ast.Node, depth int) []any {
-	if depth > 16 {
-		r.valid = false
-		return nil
-	}
-	var blocks []any
-	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
-		r.count++
-		if r.count > 100 {
-			r.valid = false
-			return nil
+	document := telegramRichDetectParser.Parse(text.NewReader(source))
+	_ = ast.Walk(document, func(node ast.Node, entering bool) (ast.WalkStatus, error) {
+		if !entering {
+			return ast.WalkContinue, nil
 		}
-		var block map[string]any
 		switch n := node.(type) {
-		case *ast.Paragraph, *ast.TextBlock:
-			if lines := node.Lines(); lines != nil {
-				for i := 0; i < lines.Len(); i++ {
-					seg := lines.At(i)
-					if _, ok := matchTelegramExpandableQuotePrefix(string(seg.Value(r.source))); ok {
-						r.valid = false
-						return nil
-					}
-				}
-			}
-			block = map[string]any{"type": "paragraph", "text": r.inline(node)}
-		case *ast.Heading:
-			block = map[string]any{"type": "heading", "size": n.Level, "text": r.inline(node)}
-		case *ast.FencedCodeBlock:
-			body := r.restore(string(n.Lines().Value(r.source)))
-			language := string(n.Language(r.source))
-			if language == "math" {
-				if expr := strings.TrimSpace(body); expr != "" {
-					block = map[string]any{"type": "mathematical_expression", "expression": expr}
-					break
-				}
-			}
-			block = map[string]any{"type": "pre", "text": body}
-			if language != "" {
-				block["language"] = language
-			}
-		case *ast.CodeBlock:
-			block = map[string]any{"type": "pre", "text": r.restore(string(n.Lines().Value(r.source)))}
-		case *ast.Blockquote:
-			block = map[string]any{"type": "blockquote", "blocks": r.blocks(node, depth+1)}
-		case *ast.List:
-			var items []any
-			value := n.Start
-			for item := n.FirstChild(); item != nil; item = item.NextSibling() {
-				entry := map[string]any{"blocks": r.blocks(item, depth+1)}
-				if n.IsOrdered() {
-					entry["value"], entry["type"] = value, "1"
-					value++
-				}
-				items = append(items, entry)
-			}
-			block = map[string]any{"type": "list", "items": items}
 		case *extast.Table:
-			if len(n.Alignments) > 20 {
-				r.valid = false
-				return nil
-			}
-			var rows []any
-			for row := n.FirstChild(); row != nil; row = row.NextSibling() {
-				var cells []any
-				for cell := row.FirstChild(); cell != nil; cell = cell.NextSibling() {
-					align := "left"
-					if c, ok := cell.(*extast.TableCell); ok {
-						if c.Alignment == extast.AlignCenter {
-							align = "center"
-						}
-						if c.Alignment == extast.AlignRight {
-							align = "right"
-						}
-					}
-					entry := map[string]any{"text": r.inline(cell), "align": align, "valign": "top"}
-					if row.Kind() == extast.KindTableHeader {
-						entry["is_header"] = true
-					}
-					cells = append(cells, entry)
-				}
-				rows = append(rows, cells)
-			}
-			block = map[string]any{"type": "table", "cells": rows, "is_bordered": true, "is_compact": true}
-		default:
-			r.valid = false
-			return nil
+			needed = true
+		case *ast.FencedCodeBlock:
+			needed = string(n.Language(source)) == "math"
+		case *ast.Heading:
+			headings++
 		}
-		blocks = append(blocks, block)
-	}
-	return blocks
-}
-
-func (r *telegramRichBlockRenderer) inline(parent ast.Node) []any {
-	raw := make([]any, 0)
-	appendString := func(s string) {
-		if n := len(raw); n > 0 {
-			if prev, ok := raw[n-1].(string); ok {
-				raw[n-1] = prev + s
-				return
-			}
+		if needed || headings >= 2 {
+			needed = true
+			return ast.WalkStop, nil
 		}
-		raw = append(raw, s)
-	}
-	for node := parent.FirstChild(); node != nil; node = node.NextSibling() {
-		switch n := node.(type) {
-		case *ast.Text:
-			value := telegramRichInlineText(n.Value(r.source))
-			// Check only visible prose: code and link destinations keep these
-			// characters literally, without mention or spoiler semantics.
-			if strings.Contains(value, "@") || strings.Contains(value, "||") {
-				r.valid = false
-				return nil
-			}
-			// Goldmark's linkifier needs a boundary before bare URLs. Let the
-			// legacy Telegram path detect CJK-adjacent URLs rather than flattening them.
-			if strings.Contains(value, "https://") || strings.Contains(value, "http://") {
-				r.valid = false
-				return nil
-			}
-			appendString(value)
-			if n.SoftLineBreak() || n.HardLineBreak() {
-				appendString("\n")
-			}
-		case *ast.String:
-			if strings.Contains(string(n.Value), "@") || strings.Contains(string(n.Value), "||") {
-				r.valid = false
-				return nil
-			}
-			appendString(string(n.Value))
-		case *ast.Emphasis:
-			kind := "italic"
-			if n.Level == 2 {
-				kind = "bold"
-			}
-			raw = append(raw, map[string]any{"type": kind, "text": r.inline(node)})
-		case *extast.Strikethrough:
-			raw = append(raw, map[string]any{"type": "strikethrough", "text": r.inline(node)})
-		case *ast.CodeSpan:
-			var body strings.Builder
-			for part := n.FirstChild(); part != nil; part = part.NextSibling() {
-				if t, ok := part.(*ast.Text); ok {
-					body.Write(t.Value(r.source))
-				}
-			}
-			raw = append(raw, map[string]any{"type": "code", "text": r.restore(body.String())})
-		case *ast.Link:
-			url := r.restore(telegramRichInlineText(n.Destination))
-			if normalizedHTTPURL(url) == "" {
-				r.valid = false
-				return nil
-			}
-			raw = append(raw, map[string]any{"type": "url", "url": url, "text": r.inline(node)})
-		case *ast.AutoLink:
-			url := string(n.URL(r.source))
-			if normalizedHTTPURL(url) == "" {
-				r.valid = false
-				return nil
-			}
-			raw = append(raw, map[string]any{"type": "url", "url": url, "text": string(n.Label(r.source))})
-		default:
-			r.valid = false
-			return nil
-		}
-	}
-	// CommonMark 的左右侧定界规则不认中文标点：「**注意：**别这样」里未配对的 ** 会拆成
-	// 相邻文本节点。先合并相邻纯文本并补成富文本节点；若仍有跨非文本节点残留的成对标记
-	// （如 **[链接](url)：**），整条退回 entities 路径，绝不把星号原样发出去。
-	out := make([]any, 0, len(raw))
-	var literal strings.Builder
-	for _, item := range raw {
-		s, ok := item.(string)
-		if !ok {
-			out = append(out, item)
-			continue
-		}
-		if telegramRichLeakedDelimiters(s) {
-			spans, plain := renderTelegramRichFallbackSpans(s)
-			out = append(out, spans...)
-			literal.WriteString(plain)
-		} else {
-			out = append(out, s)
-			literal.WriteString(s)
-		}
-	}
-	if telegramRichLeakedDelimiters(literal.String()) {
-		r.valid = false
-		return nil
-	}
-	return r.mathParts(out)
-}
-
-func (r *telegramRichBlockRenderer) restore(text string) string {
-	return telegramRichRestoreMath(text, r.maths)
-}
-
-// mathParts 在强调配对都处理完以后，把正文里的公式占位符换成行内公式节点；
-// 补救配对生成的加粗、斜体里也可能有公式，一并展开。
-func (r *telegramRichBlockRenderer) mathParts(nodes []any) []any {
-	if len(r.maths) == 0 {
-		return nodes
-	}
-	out := make([]any, 0, len(nodes))
-	for _, node := range nodes {
-		switch v := node.(type) {
-		case string:
-			for _, part := range telegramSplitMath(v, r.maths) {
-				if m, ok := part.(telegramRichMath); ok {
-					part = map[string]any{"type": "mathematical_expression", "expression": m.expression}
-				}
-				out = append(out, part)
-			}
-		case map[string]any:
-			if nested, ok := v["text"].([]any); ok && v["type"] != "code" {
-				v["text"] = r.mathParts(nested)
-			}
-			out = append(out, v)
-		default:
-			out = append(out, node)
-		}
-	}
-	return out
-}
-
-func renderTelegramRichFallbackSpans(text string) ([]any, string) {
-	type spanMatch struct {
-		openStart, openEnd   int
-		closeStart, closeEnd int
-		kind                 string
-	}
-	findEarliest := func(s string) (spanMatch, bool) {
-		var best spanMatch
-		found := false
-		consider := func(cand spanMatch) {
-			if !found || cand.openStart < best.openStart {
-				best = cand
-				found = true
-			}
-		}
-		if m := tgBoldPattern.FindStringSubmatchIndex(s); m != nil {
-			consider(spanMatch{m[0], m[2], m[3], m[1], "bold"})
-		}
-		if m := tgStrikePattern.FindStringSubmatchIndex(s); m != nil {
-			consider(spanMatch{m[0], m[2], m[3], m[1], "strikethrough"})
-		}
-		if m := tgItalicStar.FindStringSubmatchIndex(s); m != nil {
-			consider(spanMatch{m[4] - 1, m[4], m[5], m[5] + 1, "italic"})
-		}
-		if m := tgItalicUnderscore.FindStringSubmatchIndex(s); m != nil {
-			consider(spanMatch{m[4] - 1, m[4], m[5], m[5] + 1, "italic"})
-		}
-		return best, found
-	}
-
-	var out []any
-	var plain strings.Builder
-	for len(text) > 0 {
-		m, ok := findEarliest(text)
-		if !ok {
-			out = append(out, text)
-			plain.WriteString(text)
-			break
-		}
-		if m.openStart > 0 {
-			prefix := text[:m.openStart]
-			out = append(out, prefix)
-			plain.WriteString(prefix)
-		}
-		innerNodes, innerPlain := renderTelegramRichFallbackSpans(text[m.openEnd:m.closeStart])
-		out = append(out, map[string]any{"type": m.kind, "text": innerNodes})
-		plain.WriteString(innerPlain)
-		text = text[m.closeEnd:]
-	}
-	return out, plain.String()
-}
-
-func telegramRichLeakedDelimiters(text string) bool {
-	return tgBoldPattern.MatchString(text) || tgStrikePattern.MatchString(text) ||
-		tgItalicStar.MatchString(text) || tgItalicUnderscore.MatchString(text)
-}
-
-// Use Goldmark's escaping semantics, then remove only its HTML transport
-// escaping. Escaped ampersands must not turn into a second entity decode.
-func telegramRichInlineText(source []byte) string {
-	var output strings.Builder
-	writer := bufio.NewWriter(&output)
-	goldhtml.DefaultWriter.Write(writer, source)
-	_ = writer.Flush()
-	return html.UnescapeString(output.String())
+		return ast.WalkContinue, nil
+	})
+	return needed
 }

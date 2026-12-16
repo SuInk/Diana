@@ -276,6 +276,8 @@ type FinalizeField struct {
 	// Delivers 表示调用方会把这个字段单独发出去（例如表情包）：填了它、正文留空的
 	// send 是「只发这个」，不是忘了写正文，不再退回去要模型补正文或表态。
 	Delivers bool
+	// MaxRunes 大于 0 时，超出的正文不收尾，退回去让模型删减后重发。
+	MaxRunes int
 }
 
 type Step struct {

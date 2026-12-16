@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/llm"
@@ -79,5 +80,17 @@ func TestRichSendBodyBoundaries(t *testing.T) {
 	r.cfg.FinalizeFields = nil
 	if got, err = r.finalSendAction([]llm.ToolCall{call}, ""); err != nil || got.Content != "普通" {
 		t.Fatal("undeclared rich replaced ordinary text")
+	}
+}
+
+// 超出富消息上限的 rich 不收尾，按协议错误退回模型删减重发，不交给下游压缩改写。
+func TestRichSendOverLimitGoesBackToModel(t *testing.T) {
+	r := &Runner{cfg: Config{FinalizeFields: []FinalizeField{{Name: "rich", MaxRunes: 4}}}}
+	if _, err := r.finalSendAction([]llm.ToolCall{{Name: "send", Arguments: map[string]any{"rich": "四个汉字"}}}, ""); err != nil {
+		t.Fatalf("at the limit: %v", err)
+	}
+	_, err := r.finalSendAction([]llm.ToolCall{{Name: "send", Arguments: map[string]any{"rich": "五个汉字呀"}}}, "")
+	if err == nil || !strings.Contains(err.Error(), "5 字") {
+		t.Fatalf("err = %v", err)
 	}
 }
