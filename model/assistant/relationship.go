@@ -112,6 +112,7 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		// 另有自己的授权闸门，不因为这里放行就人人可用。
 		dianaSubscriptionToolName:   true,
 		"tasks":                     true,
+		dianaToolCallsToolName:      true,
 		dianaBackgroundTaskToolName: true,
 		dianaBackgroundJobToolName:  true,
 		"tts":                       true,

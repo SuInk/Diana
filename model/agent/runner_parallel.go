@@ -26,6 +26,7 @@ var parallelReadTools = map[string]bool{
 	browserRenderToolName: true,
 	"chat_history":        true,
 	"image_search":        true,
+	"tool_calls":          true,
 }
 
 type parallelRead struct {

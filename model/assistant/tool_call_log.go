@@ -17,7 +17,7 @@ import (
 // 工具调用不跨轮（续接前缀只留 send，见 append_context.go），模型下一轮看不到自己
 // 上一轮调过什么。群友追问「刚才那张图是按什么画的」「你搜的什么」，或者模型自己要
 // 接着改上一张图时，只能凭回复正文猜。所以每次实际执行的工具调用都按会话落库，
-// 由 tasks 工具按需查：参数和成败照实给，结果不存——要现在的数据就重新调。
+// 由 search 的 tools 按需查（见 tool_calls_tool.go）：参数和成败照实给，结果不存——要现在的数据就重新调。
 
 // AgentToolCallRecord 是一次实际执行过的工具调用。
 type AgentToolCallRecord struct {
@@ -45,7 +45,7 @@ type AgentToolCallQuery struct {
 	Limit     int
 }
 
-// AgentToolCallStore 是可选接口：没实现的存储照常工作，只是 tasks 查不到工具调用。
+// AgentToolCallStore 是可选接口：没实现的存储照常工作，只是查不到工具调用。
 type AgentToolCallStore interface {
 	RecordAgentToolCall(ctx context.Context, record AgentToolCallRecord) error
 	ListAgentToolCalls(ctx context.Context, query AgentToolCallQuery) ([]AgentToolCallRecord, error)
@@ -72,7 +72,8 @@ type SessionSubtaskStore interface {
 	ListSessionSubtasks(ctx context.Context, query SessionSubtaskQuery) ([]SessionSubtask, error)
 }
 
-// toolCallLogSkipped 不落库：send、tool_search、tools_execute 不是「做了什么」，
+// toolCallLogSkipped 不按工具完成事件落库：tool_search、tools_execute 不是「做了什么」，
+// send 发出后另由 recordSend 只记发送方式，
 // codemode 里每个子调用各自记一条，外面这层脚本不再记。
 func toolCallLogSkipped(tool string) bool {
 	switch tool {
@@ -98,6 +99,25 @@ func (r *Runtime) recordAgentToolCall(ctx context.Context, event MessageEvent, r
 	if runEvent.Phase != agent.RunPhaseToolCompleted || toolCallLogSkipped(strings.TrimSpace(runEvent.Tool)) {
 		return
 	}
+	r.storeAgentToolCall(ctx, event, strings.TrimSpace(runEvent.Tool), input, runError, runEvent.DurationMS)
+}
+
+// recordSend 记下一次实际发出的 send。send 不走工具执行，没有完成事件，所以在文字真正
+// 发出后由运行时补记。正文已经在聊天记录里，这里只记发送方式和字数：2026-12-16 有人
+// 追问「再不用 rich」时，模型分不清上一条是怎么发的，顺着认错说没用。
+func (r *Runtime) recordSend(ctx context.Context, event MessageEvent, rich bool, text string) {
+	text = strings.TrimSpace(restoreExplicitReplyLines(text))
+	if text == "" {
+		return
+	}
+	mode := "messages"
+	if rich {
+		mode = "rich"
+	}
+	r.storeAgentToolCall(ctx, event, "send", map[string]any{"mode": mode, "chars": len([]rune(text))}, "", 0)
+}
+
+func (r *Runtime) storeAgentToolCall(ctx context.Context, event MessageEvent, tool string, input map[string]any, runError string, durationMS int64) {
 	store := r.agentToolCallStore()
 	if store == nil {
 		return
@@ -107,9 +127,9 @@ func (r *Runtime) recordAgentToolCall(ctx context.Context, event MessageEvent, r
 		ProfileID:  strings.TrimSpace(event.ProfileID),
 		MessageID:  strings.TrimSpace(event.MessageID),
 		UserID:     strings.TrimSpace(event.UserID),
-		Tool:       strings.TrimSpace(runEvent.Tool),
+		Tool:       tool,
 		Error:      strings.TrimSpace(runError),
-		DurationMS: runEvent.DurationMS,
+		DurationMS: durationMS,
 		CreatedAt:  time.Now(),
 	}
 	if turn := outboundTurnFromContext(ctx); turn != nil {
@@ -189,38 +209,4 @@ func (t *dianaTasksTool) listBackground(ctx context.Context, before int64, limit
 		})
 	}
 	return append(queued, items...), next, nil
-}
-
-// listToolCalls 列当前会话之前执行过的工具调用。当前发言者用不了的工具（主人专属的
-// 命令、文件写入、配置）只给名字和成败，参数不给看。
-func (t *dianaTasksTool) listToolCalls(ctx context.Context, tool string, before int64, limit int) ([]dianaToolCallItem, int64, error) {
-	store := t.runtime.agentToolCallStore()
-	if store == nil {
-		return nil, 0, nil
-	}
-	records, err := store.ListAgentToolCalls(ctx, AgentToolCallQuery{Session: sessionKey(t.event), ProfileID: strings.TrimSpace(t.event.ProfileID), Tool: tool, BeforeID: before, Limit: limit + 1})
-	if err != nil {
-		return nil, 0, err
-	}
-	var next int64
-	if len(records) > limit {
-		records = records[:limit]
-		next = records[len(records)-1].ID
-	}
-	allowed := t.runtime.relationshipPolicy(ctx, t.event).toolScope().allowedAgentToolNames()
-	items := make([]dianaToolCallItem, 0, len(records))
-	for _, record := range records {
-		item := dianaToolCallItem{
-			ID: record.ID, Tool: record.Tool, Failed: record.Error != "", Error: record.Error,
-			MessageID: record.MessageID, UserID: record.UserID, DurationMS: record.DurationMS, CreatedAt: record.CreatedAt,
-		}
-		switch {
-		case allowed != nil && !allowed[record.Tool]:
-			item.InputHidden, item.Error = true, ""
-		case record.Input != "" && json.Valid([]byte(record.Input)):
-			item.Input = json.RawMessage(record.Input)
-		}
-		items = append(items, item)
-	}
-	return items, next, nil
 }

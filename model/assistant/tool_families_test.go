@@ -139,8 +139,8 @@ func TestSearchFamilyFoldsRecallIntoChat(t *testing.T) {
 	}
 	properties, _ := search.(agent.ToolInputSchema).InputSchema()["properties"].(map[string]any)
 	actions, _ := properties["action"].(map[string]any)["enum"].([]any)
-	if !reflect.DeepEqual(actions, []any{"web", "chat", "image"}) {
-		t.Fatalf("search actions = %v, want web/chat/image", actions)
+	if !reflect.DeepEqual(actions, []any{"web", "chat", "image", "tools"}) {
+		t.Fatalf("search actions = %v, want web/chat/image/tools", actions)
 	}
 	if cursor, _ := properties["cursor"].(map[string]any); cursor["type"] != "string" {
 		t.Fatalf("search should expose cursor as string, got %#v", properties["cursor"])

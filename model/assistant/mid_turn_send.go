@@ -114,6 +114,7 @@ func (r *Runtime) makeMidTurnSendFunc(ctx context.Context, cfg BotConfig, event 
 					return sendErr
 				}
 				delivered = true
+				r.recordSend(textCtx, event, false, preparedText)
 				images.noteSpoken()
 				return nil
 			}); err != nil {

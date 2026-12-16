@@ -4316,6 +4316,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 		}
 		return "", err
 	}
+	r.recordSend(ctx, event, event.telegramRichReply, reply)
 	if prepared.deferred {
 		r.runDeferredReplyAudit(ctx, event, cfg, prepared, deferredAuditReply, controlIntent.RefuseCurrent)
 	}

@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"strings"
@@ -75,7 +76,20 @@ func listTasks(t *testing.T, runtime *Runtime, event MessageEvent, input map[str
 	return result
 }
 
-// 工具调用不跨轮，下一轮要靠 tasks 查上一轮实际调过什么：参数照记，send、tools_execute
+func listToolCalls(t *testing.T, runtime *Runtime, event MessageEvent, input map[string]any) dianaToolCallsResult {
+	t.Helper()
+	raw, err := newDianaToolCallsTool(runtime, event).Run(context.Background(), input)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result dianaToolCallsResult
+	if err := json.Unmarshal([]byte(raw), &result); err != nil {
+		t.Fatal(err)
+	}
+	return result
+}
+
+// 工具调用不跨轮，下一轮要靠 search 的 tools 查上一轮实际调过什么：参数照记，tools_execute
 // 这类协议层的不记，codemode 只记里面的子调用。
 func TestAgentToolCallsAreRecordedAndListedPerSession(t *testing.T) {
 	store := &taskLookupStore{}
@@ -94,11 +108,11 @@ func TestAgentToolCallsAreRecordedAndListedPerSession(t *testing.T) {
 	runtime.recordAgentToolCall(ctx, group, completed(agent.WebSearchToolName, map[string]any{"query": "ti-84 evo"}, "timeout"), map[string]any{"query": "ti-84 evo"}, "timeout")
 	runtime.recordAgentToolCall(ctx, other, completed(agent.WebSearchToolName, map[string]any{"query": "别的群"}, ""), map[string]any{"query": "别的群"}, "")
 
-	result := listTasks(t, runtime, group, map[string]any{"kind": "tool_calls"})
-	if len(result.ToolCalls) != 2 || result.Items != nil || result.Background != nil {
+	result := listToolCalls(t, runtime, group, map[string]any{})
+	if len(result.Calls) != 2 {
 		t.Fatalf("result=%#v", result)
 	}
-	search, image := result.ToolCalls[0], result.ToolCalls[1]
+	search, image := result.Calls[0], result.Calls[1]
 	if search.Tool != agent.WebSearchToolName || !search.Failed || search.Error != "timeout" || !strings.Contains(string(search.Input), "ti-84 evo") {
 		t.Fatalf("search=%#v", search)
 	}
@@ -106,17 +120,53 @@ func TestAgentToolCallsAreRecordedAndListedPerSession(t *testing.T) {
 		t.Fatalf("image=%#v", image)
 	}
 
-	page := listTasks(t, runtime, group, map[string]any{"kind": "tool_calls", "limit": 1})
-	if len(page.ToolCalls) != 1 || page.ToolCalls[0].Tool != agent.WebSearchToolName || page.ToolCallsBefore != page.ToolCalls[0].ID {
+	page := listToolCalls(t, runtime, group, map[string]any{"limit": 1})
+	if len(page.Calls) != 1 || page.Calls[0].Tool != agent.WebSearchToolName || page.Before != page.Calls[0].ID {
 		t.Fatalf("first page=%#v", page)
 	}
-	page = listTasks(t, runtime, group, map[string]any{"kind": "tool_calls", "limit": 1, "before": page.ToolCallsBefore})
-	if len(page.ToolCalls) != 1 || page.ToolCalls[0].Tool != dianaImageToolName || page.ToolCallsBefore != 0 {
+	page = listToolCalls(t, runtime, group, map[string]any{"limit": 1, "before": page.Before})
+	if len(page.Calls) != 1 || page.Calls[0].Tool != dianaImageToolName || page.Before != 0 {
 		t.Fatalf("second page=%#v", page)
 	}
-	filtered := listTasks(t, runtime, group, map[string]any{"kind": "tool_calls", "tool": dianaImageToolName})
-	if len(filtered.ToolCalls) != 1 || filtered.ToolCalls[0].Tool != dianaImageToolName {
+	filtered := listToolCalls(t, runtime, group, map[string]any{"tool": dianaImageToolName})
+	if len(filtered.Calls) != 1 || filtered.Calls[0].Tool != dianaImageToolName {
 		t.Fatalf("filtered=%#v", filtered)
+	}
+	// 老脚本还按 work 的 status 查 kind=tool_calls 时，指到新入口。
+	if _, err := newDianaTasksTool(runtime, group).Run(ctx, map[string]any{"operation": "list", "kind": "tool_calls"}); err == nil || !strings.Contains(err.Error(), "search 的 tools") {
+		t.Fatalf("old kind err=%v", err)
+	}
+}
+
+func compactJSON(t *testing.T, raw json.RawMessage) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := json.Compact(&out, raw); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+// send 发出后只记发送方式和字数，不存正文；什么都没发出就不记。
+func TestSendRecordsModeAndLengthOnly(t *testing.T) {
+	store := &taskLookupStore{}
+	runtime := NewRuntime(BotConfig{OwnerID: "owner"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	runtime.SetMessageHistoryStore(store)
+	group := MessageEvent{Kind: EventKindGroup, GroupID: "10001", UserID: "20001", MessageID: "m1"}
+	ctx := context.Background()
+	runtime.recordSend(ctx, group, true, "第一段<diana-br/><diana-br/>第二段")
+	runtime.recordSend(ctx, group, false, "收到")
+	runtime.recordSend(ctx, group, false, "  ")
+
+	sends := listToolCalls(t, runtime, group, map[string]any{"tool": "send"})
+	if len(sends.Calls) != 2 {
+		t.Fatalf("sends=%#v", sends)
+	}
+	if got := compactJSON(t, sends.Calls[0].Input); got != `{"chars":2,"mode":"messages"}` {
+		t.Fatalf("plain=%s", got)
+	}
+	if got := compactJSON(t, sends.Calls[1].Input); got != `{"chars":8,"mode":"rich"}` {
+		t.Fatalf("rich=%s", got)
 	}
 }
 
@@ -130,13 +180,13 @@ func TestToolCallInputHiddenFromSpeakersWhoCannotUseTheTool(t *testing.T) {
 	input := map[string]any{"path": "notes/secret.md", "content": "私人笔记"}
 	runtime.recordAgentToolCall(context.Background(), owner, agent.RunEvent{Phase: agent.RunPhaseToolCompleted, Tool: "write", ToolInput: input}, input, "")
 
-	seen := listTasks(t, runtime, member, map[string]any{"kind": "tool_calls"})
-	if len(seen.ToolCalls) != 1 || !seen.ToolCalls[0].InputHidden || seen.ToolCalls[0].Input != nil {
-		t.Fatalf("member view=%#v", seen.ToolCalls)
+	seen := listToolCalls(t, runtime, member, map[string]any{})
+	if len(seen.Calls) != 1 || !seen.Calls[0].InputHidden || seen.Calls[0].Input != nil {
+		t.Fatalf("member view=%#v", seen.Calls)
 	}
-	seen = listTasks(t, runtime, owner, map[string]any{"kind": "tool_calls"})
-	if len(seen.ToolCalls) != 1 || seen.ToolCalls[0].InputHidden || !strings.Contains(string(seen.ToolCalls[0].Input), "私人笔记") {
-		t.Fatalf("owner view=%#v", seen.ToolCalls)
+	seen = listToolCalls(t, runtime, owner, map[string]any{})
+	if len(seen.Calls) != 1 || seen.Calls[0].InputHidden || !strings.Contains(string(seen.Calls[0].Input), "私人笔记") {
+		t.Fatalf("owner view=%#v", seen.Calls)
 	}
 }
 

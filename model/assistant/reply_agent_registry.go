@@ -76,6 +76,7 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 			newDianaVersionTool(r, repositoryDisclosedTo(cfg, relationship.Owner)),
 			newDianaImageTool(ctx, r, event, relationship),
 			newDianaTasksTool(r, event),
+			newDianaToolCallsTool(r, event),
 			newDianaBotConfigTool(r, event),
 			newDianaReplyBlockTool(r, event),
 			newDianaReminderTool(r, event),
