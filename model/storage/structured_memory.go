@@ -756,62 +756,67 @@ func enforceMemoryCapacity(ctx context.Context, tx *sql.Tx, scope memoryScope, f
 		return nil
 	}
 	rows, err := tx.QueryContext(ctx, `
-SELECT id, importance, last_verified_at, updated_at FROM memory_items
+SELECT id, kind, topic, content, COALESCE(subject_name, ''), importance, last_verified_at, updated_at FROM memory_items
 WHERE scope_key = ? AND subject_user_id = ? AND status = 'active'
   AND kind IN ('fact', 'preference', 'episode', 'instruction')
 `, scope.scopeKey, scope.subjectUserID)
 	if err != nil {
 		return err
 	}
-	type retained struct {
-		id                string
-		score             float64
-		verified, updated int64
-	}
 	protected := make(map[string]bool, len(fresh))
 	for _, id := range fresh {
 		protected[id] = true
 	}
-	var candidates []retained
-	active := 0
+	var items []retainedMemory
 	for rows.Next() {
-		var item retained
+		var item retainedMemory
 		var importance float64
-		if err := rows.Scan(&item.id, &importance, &item.verified, &item.updated); err != nil {
+		if err := rows.Scan(&item.id, &item.kind, &item.topic, &item.content, &item.subjectName, &importance, &item.verified, &item.updated); err != nil {
 			_ = rows.Close()
 			return err
 		}
-		active++
-		if protected[item.id] {
-			continue
-		}
+		item.protected = protected[item.id]
 		item.score = memoryRetentionScore(importance, time.Unix(item.verified, 0), now)
-		candidates = append(candidates, item)
+		items = append(items, item)
 	}
 	if err := rows.Close(); err != nil {
 		return err
 	}
-	overflow := active - maxActiveMemoriesPerSubject
-	if overflow <= 0 {
+	if len(items) <= maxActiveMemoriesPerSubject {
 		return nil
 	}
-	sort.Slice(candidates, func(i, j int) bool {
-		a, b := candidates[i], candidates[j]
-		if a.score != b.score {
-			return a.score < b.score
+	// 先去重再按分淘汰：同一件事被门控换着说法记了好几遍时，名额全被它占着，
+	// 按分淘汰挤掉的却是别的事（生产 2026-12：一个人 20 个名额里有 7 条是同一件事，
+	// 他主要在做的项目反倒被挤没了）。重复的只留保留分最高的那条。
+	kept, duplicates := splitDuplicateMemories(items)
+	var evict []retainedMemory
+	evict = append(evict, duplicates...)
+	if overflow := len(kept) - maxActiveMemoriesPerSubject; overflow > 0 {
+		var candidates []retainedMemory
+		for _, item := range kept {
+			if !item.protected {
+				candidates = append(candidates, item)
+			}
 		}
-		if a.verified != b.verified {
-			return a.verified < b.verified
+		sort.Slice(candidates, func(i, j int) bool {
+			a, b := candidates[i], candidates[j]
+			if a.score != b.score {
+				return a.score < b.score
+			}
+			if a.verified != b.verified {
+				return a.verified < b.verified
+			}
+			if a.updated != b.updated {
+				return a.updated < b.updated
+			}
+			return a.id > b.id
+		})
+		if overflow > len(candidates) {
+			overflow = len(candidates)
 		}
-		if a.updated != b.updated {
-			return a.updated < b.updated
-		}
-		return a.id > b.id
-	})
-	if overflow > len(candidates) {
-		overflow = len(candidates)
+		evict = append(evict, candidates[:overflow]...)
 	}
-	for _, item := range candidates[:overflow] {
+	for _, item := range evict {
 		if _, err := tx.ExecContext(ctx, `
 UPDATE memory_items SET status = 'forgotten', updated_at = ? WHERE id = ? AND status = 'active'
 `, now.Unix(), item.id); err != nil {
@@ -819,6 +824,125 @@ UPDATE memory_items SET status = 'forgotten', updated_at = ? WHERE id = ? AND st
 		}
 	}
 	return nil
+}
+
+type retainedMemory struct {
+	id, kind, topic, content, subjectName string
+	score                                 float64
+	verified, updated                     int64
+	protected                             bool
+}
+
+// splitDuplicateMemories 把同一件事的多条记忆分出来：保留分高的（刚写入的最优先）
+// 留下，其余算重复。
+func splitDuplicateMemories(items []retainedMemory) (kept, duplicates []retainedMemory) {
+	ordered := append([]retainedMemory(nil), items...)
+	sort.SliceStable(ordered, func(i, j int) bool {
+		a, b := ordered[i], ordered[j]
+		if a.protected != b.protected {
+			return a.protected
+		}
+		if a.score != b.score {
+			return a.score > b.score
+		}
+		if a.verified != b.verified {
+			return a.verified > b.verified
+		}
+		return len([]rune(a.content)) > len([]rune(b.content))
+	})
+	for _, item := range ordered {
+		duplicate := false
+		if !item.protected {
+			for _, other := range kept {
+				if duplicateMemory(item, other) {
+					duplicate = true
+					break
+				}
+			}
+		}
+		if duplicate {
+			duplicates = append(duplicates, item)
+		} else {
+			kept = append(kept, item)
+		}
+	}
+	return kept, duplicates
+}
+
+// duplicateMemory 判断两条记忆是不是同一件事换了说法。要同时满足：
+//   - 类型相同、主题（topic）相同且不为空：门控给同一件事起的主题基本一致；
+//   - 正文里的数字（日期、时间、金额）完全一样：同一句话在 12-09 和 12-16 各说一次是两件事；
+//   - 去掉人名后，较短那条的二字片段有 85% 以上出现在另一条里。人名不去掉的话，
+//     「某人不吃芹菜」和「某人喜欢吃辣」光凭名字就重合一大半。
+//
+// 「以后怎么做」的指令不合并：同主题下字面相近的两条往往是两个不同的要求。
+func duplicateMemory(a, b retainedMemory) bool {
+	if a.kind != b.kind || a.kind == string(assistant.MemoryKindInstruction) {
+		return false
+	}
+	topic := normalizeMemoryDedupeText(a.topic)
+	if topic == "" || topic != normalizeMemoryDedupeText(b.topic) {
+		return false
+	}
+	if strings.Join(memoryDigitRuns(a.content), ",") != strings.Join(memoryDigitRuns(b.content), ",") {
+		return false
+	}
+	left, right := a.content, b.content
+	for _, name := range []string{a.subjectName, b.subjectName} {
+		if name = strings.TrimSpace(name); name != "" {
+			left, right = strings.ReplaceAll(left, name, ""), strings.ReplaceAll(right, name, "")
+		}
+	}
+	leftGrams, rightGrams := memoryBigrams(left), memoryBigrams(right)
+	smaller := min(len(leftGrams), len(rightGrams))
+	if smaller < 4 {
+		return false
+	}
+	common := 0
+	for gram := range leftGrams {
+		if rightGrams[gram] {
+			common++
+		}
+	}
+	return float64(common) >= 0.85*float64(smaller)
+}
+
+func normalizeMemoryDedupeText(value string) string {
+	var builder strings.Builder
+	for _, r := range strings.ToLower(value) {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			builder.WriteRune(r)
+		}
+	}
+	return builder.String()
+}
+
+func memoryBigrams(value string) map[string]bool {
+	runes := []rune(normalizeMemoryDedupeText(value))
+	grams := make(map[string]bool, len(runes))
+	for i := 0; i+1 < len(runes); i++ {
+		grams[string(runes[i:i+2])] = true
+	}
+	return grams
+}
+
+func memoryDigitRuns(value string) []string {
+	var runs []string
+	var current strings.Builder
+	for _, r := range value {
+		if r >= '0' && r <= '9' {
+			current.WriteRune(r)
+			continue
+		}
+		if current.Len() > 0 {
+			runs = append(runs, current.String())
+			current.Reset()
+		}
+	}
+	if current.Len() > 0 {
+		runs = append(runs, current.String())
+	}
+	return runs
 }
 
 // memoryRetentionHalfLife 是容量淘汰时重要度的衰减半衰期。30 天下，0.74 的老
