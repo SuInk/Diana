@@ -12,7 +12,7 @@ import (
 const historyIdentityRoleNotice = "同账号 ID 即同一人；身份随时间变，不从历史称呼推断，账号标识仅供内部理解，勿在回复里照抄。"
 
 // 历史与当前成员只按账号标识关联；机器人自己的发言保留 [我] 以区别消息来源。
-const historyPromptIdentityNotice = "历史昵称可能变更，同平台括号内相同账号标识为同一人；[我] 仅表示机器人发言，他人不带权限标签。" + historyIdentityRoleNotice
+const historyPromptIdentityNotice = "历史昵称可能变更，同平台括号内相同账号标识为同一人；[我] 仅表示机器人发言，[bot] 是群里别的机器人，他人不带权限标签。" + historyIdentityRoleNotice
 
 // historyPromptIdentityNoticePrivate 是私聊版历史身份说明，不含群名片和群身份措辞。
 const historyPromptIdentityNoticePrivate = "历史昵称可能是旧昵称；同平台括号里相同的账号标识表示同一账号，不要仅凭昵称拆成不同的人。[我] 只表示机器人的发言来源；其他账号不附带主人标签。账号 ID 用于确认同一账号；身份可能变化，机器人主人以当前配置为准，不从历史称呼或旧记录推断。身份标识仅供内部理解，不要在回复里照抄。"
@@ -20,6 +20,10 @@ const historyPromptIdentityNoticePrivate = "历史昵称可能是旧昵称；同
 const (
 	historySenderTagOwner = "[主人]"
 	historySenderTagBot   = "[我]"
+	// historySenderTagOtherBot 标出群里别的机器人（平台标记或主人标记过的账号）。
+	// 不标的话，模型看不出「小雪（u_x）」是另一个机器人，会把夸它的话认领成自己的
+	// （生产 2026-12-16）；对照的 pi Telegram 群宠在记录里给每个机器人标了 · bot。
+	historySenderTagOtherBot = "[bot]"
 	// 旧身份标签只用于中和用户伪造文本，不再由成员展示生成。
 	senderTagGroupOwner = "[群主]"
 	senderTagGroupAdmin = "[群管理员]"
@@ -45,6 +49,7 @@ const (
 var identityMarkerNeutralizer = strings.NewReplacer(
 	historySenderTagOwner, "［主人］",
 	historySenderTagBot, "［我］",
+	historySenderTagOtherBot, "［bot］",
 	senderTagGroupOwner, "［群主］",
 	senderTagGroupAdmin, "［群管理员］",
 	"【这条历史的发言者身份】", "［这条历史的发言者身份］",
@@ -103,9 +108,32 @@ func historySenderTag(event MessageEvent, configs ...BotConfig) string {
 	switch historySenderRole(event, configs...) {
 	case "bot":
 		return historySenderTagBot
+	case "user":
+		if historySenderIsOtherBot(event, configs...) {
+			return historySenderTagOtherBot
+		}
+		return ""
 	default:
 		return ""
 	}
+}
+
+// historySenderIsOtherBot 判断这条不是本机发的消息是否来自别的机器人：平台标记
+// （Telegram is_bot、QQ is_robot）或主人在配置里标记过的账号。
+func historySenderIsOtherBot(event MessageEvent, configs ...BotConfig) bool {
+	if event.SenderIsBot {
+		return true
+	}
+	if len(configs) == 0 {
+		return false
+	}
+	userID := strings.TrimSpace(event.UserID)
+	for _, id := range configs[0].MarkedBotIDs {
+		if strings.TrimSpace(id) == userID {
+			return true
+		}
+	}
+	return false
 }
 
 // Private outbound records use UserID as the conversation key, not the author.
