@@ -113,6 +113,11 @@ type StickerUsageStore interface {
 	RecordStickerSent(ctx context.Context, session, contentSHA256 string, sentAt int64) error
 }
 
+// StickerProfilePruner 把一台机器人整个表情包库压到上限以内（收藏不算），返回删了几条记录。
+type StickerProfilePruner interface {
+	PruneProfileStickerAssets(ctx context.Context, profileID string, capacity int) (int, error)
+}
+
 // StickerLibraryPruner 把一个会话的表情包库压到上限以内，返回淘汰了几张。
 type StickerLibraryPruner interface {
 	PruneStickerAssets(ctx context.Context, session string, capacity int) (int, error)

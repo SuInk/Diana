@@ -141,6 +141,7 @@ func adminToolFamily(modelPublic bool) agent.ToolFamily {
 			{Action: "markers", Tool: "bot_markers", Summary: "标记或取消标记群内机器人账号"},
 			{Action: "identity_links", Tool: dianaIdentityLinksToolName, Summary: "查看或关联/解除跨平台同一人账号"},
 			{Action: "sticker_remove", Tool: dianaStickerRemoveToolName, Summary: "删除或拉黑指定表情包"},
+			{Action: "sticker_favorite", Tool: dianaStickerFavoriteToolName, Summary: "把引用的表情包收进收藏"},
 			{Action: "feed", Tool: dianaFeedToolName, Summary: "发动态/日记、查看评论、回复或点赞"},
 		},
 	}

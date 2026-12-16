@@ -90,10 +90,10 @@ func (s *stickerHistoryStore) ListRecentStickerEvents(_ context.Context, query S
 
 func TestDefaultPluginManagerIncludesStickerSender(t *testing.T) {
 	state, ok := NewDefaultPluginManager().Get(stickerPluginID)
-	if !ok || !state.Enabled || !state.Manifest.BuiltIn || state.Manifest.Version != "0.2.11" {
+	if !ok || !state.Enabled || !state.Manifest.BuiltIn || state.Manifest.Version != "0.2.12" {
 		t.Fatalf("sticker plugin state=%#v ok=%v", state, ok)
 	}
-	if len(state.Manifest.Settings) != 13 {
+	if len(state.Manifest.Settings) != 15 {
 		t.Fatalf("settings=%#v", state.Manifest.Settings)
 	}
 }
@@ -700,6 +700,9 @@ type stickerPruneTestStore struct {
 	mu       sync.Mutex
 	sessions []string
 	capacity int
+	// profiles/profileCapacity 记下按机器人总上限修剪的调用。
+	profiles        []string
+	profileCapacity int
 }
 
 func (s *stickerPruneTestStore) PruneStickerAssets(_ context.Context, session string, capacity int) (int, error) {
@@ -707,6 +710,14 @@ func (s *stickerPruneTestStore) PruneStickerAssets(_ context.Context, session st
 	defer s.mu.Unlock()
 	s.sessions = append(s.sessions, session)
 	s.capacity = capacity
+	return 0, nil
+}
+
+func (s *stickerPruneTestStore) PruneProfileStickerAssets(_ context.Context, profileID string, capacity int) (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.profiles = append(s.profiles, profileID)
+	s.profileCapacity = capacity
 	return 0, nil
 }
 
@@ -721,8 +732,11 @@ func TestPersistMessageEventPrunesStickerLibrary(t *testing.T) {
 	runtime.persistMessageEvent(sticker)
 	store.mu.Lock()
 	defer store.mu.Unlock()
-	if len(store.sessions) != 1 || store.sessions[0] != sessionKey(sticker) || store.capacity != 1000 {
+	if len(store.sessions) != 1 || store.sessions[0] != sessionKey(sticker) || store.capacity != stickerDefaultLibraryCapacity {
 		t.Fatalf("prune calls = %#v capacity=%d", store.sessions, store.capacity)
+	}
+	if len(store.profiles) != 1 || store.profiles[0] != sticker.ProfileID || store.profileCapacity != stickerDefaultProfileCapacity {
+		t.Fatalf("profile prune calls = %#v capacity=%d", store.profiles, store.profileCapacity)
 	}
 }
 

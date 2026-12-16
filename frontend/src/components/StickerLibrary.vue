@@ -450,13 +450,13 @@ function categoryLabel(value: string): string {
 
 function sourceLabel(value: string): string {
   if (value === "private") return "私聊";
-  if (value === "imported") return "导入";
+  if (value === "imported") return "收藏";
   const groupID = value.replace(/^group:/, "");
   return groupNames.value[groupID] ? `${groupNames.value[groupID]}（${groupID}）` : `群 ${groupID}`;
 }
 
 function origin(item: StickerLibraryItem): string {
-  const where = item.kind === "private" ? "私聊" : item.kind === "imported" ? "导入" : sourceLabel(`group:${item.group_id || ""}`);
+  const where = item.kind === "private" ? "私聊" : item.kind === "imported" ? "收藏" : sourceLabel(`group:${item.group_id || ""}`);
   return item.sessions > 1 ? `${where} 等 ${item.sessions} 个会话` : where;
 }
 

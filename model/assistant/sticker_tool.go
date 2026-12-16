@@ -669,8 +669,12 @@ func stickerFileMatchesHash(path, expected string) bool {
 
 func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stickerCandidate, error) {
 	limit := t.settings.Int(stickerSettingHistoryLimit, 1000)
-	shareGroups := t.settings.Bool(stickerSettingCrossGroup, true)
-	sharePrivate := t.settings.Bool(stickerSettingCrossPrivate, true)
+	favoritesOnly := t.settings.Bool(stickerSettingFavoritesOnly, false)
+	// 开着按标准筛时，判过合标准的图自动算收藏，它们散在各个会话里；只有手动收藏时别的会话用不上，不必去读。
+	autoFavorites := favoritesOnly && t.settings.Bool(stickerSettingStandardFilter, false)
+	readShared := !favoritesOnly || autoFavorites
+	shareGroups := readShared && t.settings.Bool(stickerSettingCrossGroup, true)
+	sharePrivate := readShared && t.settings.Bool(stickerSettingCrossPrivate, true)
 	assetQuery := StickerHistoryQuery{
 		Session:          sessionKey(t.event),
 		ContextNamespace: strings.TrimSpace(t.event.ContextNamespace),
@@ -679,6 +683,8 @@ func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stic
 		SharePrivate:     sharePrivate,
 		Limit:            limit,
 	}
+	// 开着按标准筛时，顺手在后台把库里还没判过的补判完（已经在跑就不重复起）。
+	t.runtime.startStickerStandardSweep(t.event, t.settings)
 	t.runtime.mu.RLock()
 	store := t.runtime.messageStore
 	inMemory := append([]MessageEvent(nil), t.runtime.history[sessionKey(t.event)]...)
@@ -690,8 +696,16 @@ func (t *dianaStickerTool) candidates(ctx context.Context, query string) ([]stic
 		if err != nil {
 			return nil, fmt.Errorf("读取表情包资产失败: %w", err)
 		}
+		if favoritesOnly {
+			var judgedFit map[string]bool
+			if autoFavorites {
+				judgedFit = t.runtime.judgedFitStickers(ctx, t.event, stickerAssetHashes(assets))
+			}
+			assets = favoriteStickerAssets(assets, judgedFit)
+		}
 		candidates = stickerCandidatesFromAssets(assets, assetQuery.Session, includeGeneric)
-	} else {
+	} else if !favoritesOnly {
+		// 没有资产库就没有收藏，只发收藏时没东西可发。
 		events := inMemory
 		if store != nil {
 			var loaded []MessageEvent
@@ -780,15 +794,37 @@ func stickerSentWithin(lastSentAt int64, now time.Time) bool {
 }
 
 // stickerStandardSubjects 把候选换成补判要用的内容。
-func stickerStandardSubjects(candidates []stickerCandidate) []stickerStandardSubject {
-	subjects := make([]stickerStandardSubject, 0, len(candidates))
+func stickerStandardSubjects(candidates []stickerCandidate) []StickerStandardSubject {
+	subjects := make([]StickerStandardSubject, 0, len(candidates))
 	for _, candidate := range candidates {
 		if candidate.Hash == "" {
 			continue
 		}
-		subjects = append(subjects, stickerStandardSubject{Hash: strings.ToLower(candidate.Hash), Path: candidate.Path})
+		subjects = append(subjects, StickerStandardSubject{Hash: strings.ToLower(candidate.Hash), Path: candidate.Path})
 	}
 	return subjects
+}
+
+// favoriteStickerAssets 只留收藏：控制台导入、/fav 收进来的，加上 judgedFit 里按当前标准判过合格的。
+// 没判过的不算，等后台补判。同一张图也在当前会话里时两条都在，先过滤再去重，收藏那条才不会被挤掉。
+func favoriteStickerAssets(assets []StickerAsset, judgedFit map[string]bool) []StickerAsset {
+	kept := assets[:0]
+	for _, asset := range assets {
+		if asset.Kind == StickerImportKind || judgedFit[strings.ToLower(asset.ContentSHA256)] {
+			kept = append(kept, asset)
+		}
+	}
+	return kept
+}
+
+func stickerAssetHashes(assets []StickerAsset) []string {
+	hashes := make([]string, 0, len(assets))
+	for _, asset := range assets {
+		if hash := strings.ToLower(strings.TrimSpace(asset.ContentSHA256)); hash != "" {
+			hashes = append(hashes, hash)
+		}
+	}
+	return hashes
 }
 
 func stickerCandidatesFromAssets(assets []StickerAsset, currentSession string, includeGeneric bool) []stickerCandidate {
@@ -1302,10 +1338,17 @@ func (r *Runtime) pruneStickerLibrary(ctx context.Context, store MessageHistoryS
 	if !enabled {
 		return
 	}
-	capacity := settings.Int(stickerSettingLibraryLimit, 1000)
+	capacity := settings.Int(stickerSettingLibraryLimit, stickerDefaultLibraryCapacity)
 	if _, err := pruner.PruneStickerAssets(ctx, sessionKey(event), capacity); err != nil {
 		log.Printf("diana sticker library prune failed: %v", err)
 	}
+	if profilePruner, ok := store.(StickerProfilePruner); ok {
+		total := settings.Int(stickerSettingProfileLimit, stickerDefaultProfileCapacity)
+		if _, err := profilePruner.PruneProfileStickerAssets(ctx, event.ProfileID, total); err != nil {
+			log.Printf("diana sticker profile prune failed: %v", err)
+		}
+	}
+	r.admitStickersByStandard(ctx, event, settings)
 }
 
 func normalizeStickerSummary(value string) string {

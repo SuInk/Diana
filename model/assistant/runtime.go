@@ -808,6 +808,8 @@ type Runtime struct {
 	platformClock      platformClockTracker
 	// stickerTagging 是正在后台补标签的表情包哈希，同一张图只跑一份。
 	stickerTagging sync.Map
+	// stickerStandardSweeps 是正在跑的按标准全量补判，键是机器人加标准指纹，同一份只跑一个。
+	stickerStandardSweeps sync.Map
 	// stickerSends 记每个会话最近一小时发表情包的时间，用于发送频率上限；重启后清零。
 	stickerSends            stickerSendLimiter
 	historyImageDescMu      sync.Mutex

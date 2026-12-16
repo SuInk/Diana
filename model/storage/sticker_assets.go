@@ -516,6 +516,40 @@ func (s *SQLiteStore) StickerPersonaFit(ctx context.Context, personaKey string, 
 	return result, nil
 }
 
+// ListUnjudgedStickerAssets 列出 profileID 库里按 standardKey 还没判过的表情包，新收的在前，
+// 每张图取最近那条记录的文件。后台全量补判用。
+func (s *SQLiteStore) ListUnjudgedStickerAssets(ctx context.Context, profileID, standardKey string, limit int) ([]assistant.StickerStandardSubject, error) {
+	profileID, standardKey = strings.TrimSpace(profileID), strings.TrimSpace(standardKey)
+	if s == nil || s.db == nil || profileID == "" || standardKey == "" || limit <= 0 {
+		return nil, nil
+	}
+	rows, err := s.eventReader().QueryContext(ctx, `
+SELECT a.content_sha256, a.cached_file, MAX(a.event_time)
+FROM sticker_assets AS a
+WHERE a.profile_id = ? AND a.cached_file <> ''
+  AND NOT EXISTS (SELECT 1 FROM sticker_persona_fit AS f WHERE f.persona_key = ? AND f.content_sha256 = a.content_sha256)
+GROUP BY a.content_sha256
+ORDER BY MAX(a.event_time) DESC, a.content_sha256
+LIMIT ?`, profileID, standardKey, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list unjudged stickers: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var subjects []assistant.StickerStandardSubject
+	for rows.Next() {
+		var subject assistant.StickerStandardSubject
+		var latest int64
+		if err := rows.Scan(&subject.Hash, &subject.Path, &latest); err != nil {
+			return nil, err
+		}
+		subjects = append(subjects, subject)
+	}
+	return subjects, rows.Err()
+}
+
+// 后台全量补判靠类型断言拿到这个能力，接口签名一变就静默失效，这里钉住。
+var _ assistant.StickerStandardBacklog = (*SQLiteStore)(nil)
+
 // SaveStickerPersonaFit 记下一次人设判断。
 func (s *SQLiteStore) SaveStickerPersonaFit(ctx context.Context, personaKey, contentSHA256 string, fit bool, reason string) error {
 	if s == nil || s.db == nil {
@@ -574,6 +608,46 @@ WHERE session IN `+in+` AND content_sha256 IN (
 	removed, _ := result.RowsAffected()
 	return int(removed), nil
 }
+
+// PruneProfileStickerAssets 把一台机器人整个表情包库压到 capacity 张以内（按图片去重）。
+// 收藏（导入、/fav）不算数也不淘汰。按「最后一次用到」淘汰：任何会话里有人发过或机器人发过都算，
+// 最久没用的先走。只删索引，图片文件归聊天记录管。
+func (s *SQLiteStore) PruneProfileStickerAssets(ctx context.Context, profileID string, capacity int) (int, error) {
+	profileID = strings.TrimSpace(profileID)
+	if s == nil || s.db == nil || capacity <= 0 || profileID == "" {
+		return 0, nil
+	}
+	imported := string(assistant.StickerImportKind)
+	// 每条带表情包的消息都会来问一次，没超上限时只读计数，不占写连接。
+	var total int
+	if err := s.eventReader().QueryRowContext(ctx, `SELECT COUNT(DISTINCT content_sha256) FROM sticker_assets WHERE profile_id = ? AND kind <> ?`,
+		profileID, imported).Scan(&total); err != nil {
+		return 0, fmt.Errorf("count profile sticker assets: %w", err)
+	}
+	if total <= capacity {
+		return 0, nil
+	}
+	result, err := s.db.ExecContext(ctx, `
+DELETE FROM sticker_assets
+WHERE profile_id = ? AND kind <> ? AND content_sha256 IN (
+  SELECT a.content_sha256
+  FROM sticker_assets AS a
+  LEFT JOIN (SELECT content_sha256, MAX(last_sent_at) AS last_sent_at FROM sticker_usage GROUP BY content_sha256) AS u
+    ON u.content_sha256 = a.content_sha256
+  WHERE a.profile_id = ? AND a.kind <> ?
+  GROUP BY a.content_sha256
+  ORDER BY MAX(MAX(a.event_time), COALESCE(MAX(u.last_sent_at), 0)) DESC, a.content_sha256
+  LIMIT -1 OFFSET ?
+)`, profileID, imported, profileID, imported, capacity)
+	if err != nil {
+		return 0, fmt.Errorf("prune profile sticker assets: %w", err)
+	}
+	removed, _ := result.RowsAffected()
+	return int(removed), nil
+}
+
+// 收到表情包时的总上限检查靠类型断言拿到这个能力，接口签名一变就静默失效，这里钉住。
+var _ assistant.StickerProfilePruner = (*SQLiteStore)(nil)
 
 // StickerLibraryUncategorized 作为 StickerLibraryQuery.Category 时只列还没判出画风大类的。
 const StickerLibraryUncategorized = "none"
@@ -994,6 +1068,25 @@ ON CONFLICT(profile_id, content_sha256) DO NOTHING`, profileID, hash, time.Now()
 	removed, _ := result.RowsAffected()
 	return int(removed), nil
 }
+
+// EvictStickerAsset 把一张判过不合标准的图移出 profileID 的表情包池，不拉黑：标准改了以后
+// 有人再发还会重新收录、重新判。收藏（导入、/fav）那条不动，主人亲手挑的不被标准推翻。
+func (s *SQLiteStore) EvictStickerAsset(ctx context.Context, hash, profileID string) (int, error) {
+	hash, profileID = strings.ToLower(strings.TrimSpace(hash)), strings.TrimSpace(profileID)
+	if s == nil || s.db == nil || !validStickerAssetHash(hash) || profileID == "" {
+		return 0, nil
+	}
+	result, err := s.db.ExecContext(ctx, `DELETE FROM sticker_assets WHERE content_sha256 = ? AND profile_id = ? AND kind <> ?`,
+		hash, profileID, string(assistant.StickerImportKind))
+	if err != nil {
+		return 0, fmt.Errorf("evict sticker asset: %w", err)
+	}
+	removed, _ := result.RowsAffected()
+	return int(removed), nil
+}
+
+// 判出不合标准时的移出靠类型断言拿到这个能力，接口签名一变就静默失效，这里钉住。
+var _ assistant.StickerAssetEvictor = (*SQLiteStore)(nil)
 
 // 主人的 /remove 指令和 sticker_remove 工具靠类型断言拿到这个能力，接口签名一变就静默失效，这里钉住。
 var _ assistant.StickerAssetRemover = (*SQLiteStore)(nil)
