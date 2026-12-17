@@ -48,7 +48,7 @@ func TestHistoryToolViewsScannedPDFPagesOnDemand(t *testing.T) {
 	if !strings.Contains(output, `"media_type":"pdf_page"`) || !strings.Contains(output, "PDF 共 1 页，没有这一页") {
 		t.Fatalf("应附第 1 页、第 2 页报越界：%s", output)
 	}
-	if strings.Contains(output, "扫描件，共 1 页") {
+	if strings.Contains(output, "扫描件，共 1 页") || strings.Contains(output, "正文尚未解析") {
 		t.Fatalf("看页时不应再附正文说明：%s", output)
 	}
 	if len(tool.resultParts) != 1 || !strings.HasPrefix(tool.resultParts[0].ImageURL, "data:image/jpeg;base64,") {

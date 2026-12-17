@@ -563,8 +563,11 @@ func (t *dianaChatHistoryTool) historyFileTexts(ctx context.Context, scope Messa
 	if len(files) == 0 {
 		return nil
 	}
-	// 配合 media_indexes 指定文件是要看 PDF 的页，不再读正文。
-	if (option["file_index"] == nil || option["media_indexes"] != nil) && option["start_line"] == nil {
+	// file_index 配 media_indexes 是看 PDF 的页，画面已经附上，不再给「正文尚未解析」的摘要。
+	if option["file_index"] != nil && option["media_indexes"] != nil && option["start_line"] == nil {
+		return nil
+	}
+	if option["file_index"] == nil && option["start_line"] == nil {
 		return historyFileSummaries(files)
 	}
 	index := max(1, intFromAny(option["file_index"]))
