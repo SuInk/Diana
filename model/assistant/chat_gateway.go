@@ -52,18 +52,18 @@ func offersTelegramRichReply(cfg BotConfig, event MessageEvent) bool {
 		cfg.TelegramRichMessagesEnabled() && !markdownToPlainForConfig(cfg)
 }
 
-// chatGatewayNameRule 告诉模型自己叫什么、配了哪些群聊触发词。触发词不是名字的
-// 别名，只照实列出来，不说「提到这些都是在说你」，叫的是不是自己由模型看上下文判断。
+// chatGatewayNameRule 告诉模型自己叫什么、配了哪些群聊触发词。名字和触发词分开写：
+// 触发词只是群里叫醒机器人的词，不是名字，不说「提到这些都是在说你」。
 func chatGatewayNameRule(cfg BotConfig) string {
 	name := strings.TrimSpace(cfg.Name)
 	aliases := quotedPromptItems(cfg.GroupTriggers)
 	switch {
 	case name != "" && aliases != "":
-		return fmt.Sprintf("你叫 %q（触发词：%s）。", name, aliases)
+		return fmt.Sprintf("你叫 %q。群聊触发词：%s。", name, aliases)
 	case name != "":
 		return fmt.Sprintf("你叫 %q。", name)
 	case aliases != "":
-		return fmt.Sprintf("触发词：%s。", aliases)
+		return fmt.Sprintf("群聊触发词：%s。", aliases)
 	}
 	return ""
 }
