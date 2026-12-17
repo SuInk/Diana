@@ -17,6 +17,16 @@ export const SECRET_INPUT_ATTRS = {
   "data-form-type": "other",
 } as const;
 
+/**
+ * 凭据框的占位文案：已配置时带上后端给的掩码预览（前几位…后几位），和 API Key 一样
+ * 能认出存的是哪一份；点了「清除」后框仍可填写，填了新值就直接覆盖。
+ */
+export function secretPlaceholder(state: { configured?: boolean; preview?: string; clearing?: boolean }, empty = "尚未配置"): string {
+  if (state.clearing) return "保存后将清除；也可直接填写新值";
+  if (!state.configured) return empty;
+  return state.preview ? `已配置 ${state.preview} — 留空沿用，填写则覆盖` : "已配置 — 留空沿用，填写则覆盖";
+}
+
 const TELEGRAM_BOT_TOKEN_PATTERN = /^\d+:[A-Za-z0-9_-]+$/;
 
 /** 判断字符串是否符合 Telegram @BotFather 下发的「数字ID:密钥」格式。 */

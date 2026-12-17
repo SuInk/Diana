@@ -408,7 +408,7 @@
                     :clearing="clearSecrets.includes(`${platform.key}_cookie`)"
                     :secret-configured="secretConfigured(`${platform.key}_cookie`)"
                     :secret-placeholder="secretPlaceholder(`${platform.key}_cookie`)"
-                    @toggle-clear="toggleClearSecret"
+                    @toggle-clear="toggleClearSecret" @cancel-clear="cancelClearSecret"
                   />
                   <details v-if="musicSpec(`${platform.key}_api_base`)" class="music-advanced" :open="musicAPIConfigured(platform.key)">
                     <summary>自建 API 地址</summary>
@@ -483,8 +483,8 @@
                 <ResolverCookieField
                   :key="platform.credential.key" v-model="settingsForm[platform.credential.key]"
                   :credential-key="platform.credential.key" :label="platform.credential.spec.label"
-                  :description="platform.credential.spec.description" :configured="secretConfigured(platform.credential.key)"
-                  :clearing="clearSecrets.includes(platform.credential.key)" @toggle-clear="toggleClearSecret" @blur="onResolverBlur"
+                  :description="platform.credential.spec.description" :configured="secretConfigured(platform.credential.key)" :placeholder="secretPlaceholder(platform.credential.key)"
+                  :clearing="clearSecrets.includes(platform.credential.key)" @toggle-clear="toggleClearSecret" @cancel-clear="cancelClearSecret" @blur="onResolverBlur"
                 />
                 <p v-if="String(settingsForm[platform.credential.key] || '').trim()" class="hint">点「完成」返回设置后，再点「保存」生效。</p>
                 <template #footer>
@@ -512,7 +512,7 @@
           <div class="stack plugin-settings-form">
             <template v-for="spec in resolverGroups.advanced" :key="spec.key">
               <PluginSettingField v-if="spec.key === 'ytdlp_cookies_path'" :spec="{ ...spec, label: '外部 Cookie 文件路径（可选）', description: '已在本页填了 Cookie 就不用填。' }" :form="settingsForm" />
-              <PluginSettingField v-else :spec="spec" :form="settingsForm" :clearing="clearSecrets.includes(spec.key)" :secret-configured="secretConfigured(spec.key)" :secret-placeholder="secretPlaceholder(spec.key)" @toggle-clear="toggleClearSecret" />
+              <PluginSettingField v-else :spec="spec" :form="settingsForm" :clearing="clearSecrets.includes(spec.key)" :secret-configured="secretConfigured(spec.key)" :secret-placeholder="secretPlaceholder(spec.key)" @toggle-clear="toggleClearSecret" @cancel-clear="cancelClearSecret" />
             </template>
           </div>
         </section>
@@ -532,7 +532,7 @@
             :clearing="clearSecrets.includes(spec.key)"
             :secret-configured="secretConfigured(spec.key)"
             :secret-placeholder="secretPlaceholder(spec.key)"
-            @toggle-clear="toggleClearSecret"
+            @toggle-clear="toggleClearSecret" @cancel-clear="cancelClearSecret"
           />
         </template>
       </div>
@@ -987,6 +987,7 @@ import { botScope, formatBotProfileLabel } from "../lib/bot-scope";
 import { extensionLayout, setExtensionLayout } from "../lib/extension-layout";
 import { pluginForBot, pluginSettingsForm, pluginSettingsPayload } from "../lib/plugin-settings";
 import ResolverCookieField from "../components/ResolverCookieField.vue";
+import { secretPlaceholder as secretInputPlaceholder } from "../lib/secret-input";
 import ResolverPlatformChip from "../components/ResolverPlatformChip.vue";
 import { createMusicChecks, musicPlatforms, musicStatus } from "../lib/music-checks";
 import ResolverLoginStatus from "../components/ResolverLoginStatus.vue";
@@ -1801,11 +1802,18 @@ function secretConfigured(key: string): boolean {
   return settingsTarget.value?.secrets_configured?.[key] === true;
 }
 
+function secretPreview(key: string): string {
+  return settingsTarget.value?.secrets_preview?.[key] || repositoryPublishTarget.value?.secrets_preview?.[key] || "";
+}
+
 function secretPlaceholder(key: string): string {
-  if (clearSecrets.value.includes(key)) {
-    return "保存后将清除";
-  }
-  return secretConfigured(key) ? "已配置 — 留空沿用，填写则覆盖" : "尚未配置";
+  return secretInputPlaceholder({ configured: secretConfigured(key), preview: secretPreview(key), clearing: clearSecrets.value.includes(key) });
+}
+
+// 清除后又填了新值：新值直接覆盖，不再删除。
+function cancelClearSecret(key: string): void {
+  const index = clearSecrets.value.indexOf(key);
+  if (index >= 0) clearSecrets.value.splice(index, 1);
 }
 
 function toggleClearSecret(key: string): void {

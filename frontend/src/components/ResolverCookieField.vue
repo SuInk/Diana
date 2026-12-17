@@ -11,8 +11,9 @@ const props = defineProps<{
   description?: string;
   configured: boolean;
   clearing: boolean;
+  placeholder?: string;
 }>();
-const emit = defineEmits<{ blur: [key: string, event: FocusEvent]; toggleClear: [key: string] }>();
+const emit = defineEmits<{ blur: [key: string, event: FocusEvent]; toggleClear: [key: string]; cancelClear: [key: string] }>();
 const draft = defineModel<string>({ default: "" });
 const revealed = ref(false);
 const value = ref("");
@@ -55,7 +56,10 @@ async function toggle() {
 // 仅用户输入才更新草稿，查看已存值不触发检测，也不把它带入保存请求。
 function edit(event: Event) {
   value.value = "";
-  draft.value = (event.target as HTMLInputElement).value;
+  const next = (event.target as HTMLInputElement).value;
+  draft.value = next;
+  // 清除后直接填新值就是覆盖，不再需要先删。
+  if (props.clearing && next) emit("cancelClear", props.credentialKey);
 }
 
 watch(() => props.clearing, hide);
@@ -74,8 +78,7 @@ onBeforeUnmount(() => {
         <input
           :id="`setting-${credentialKey}`" class="input" type="text" v-bind="SECRET_INPUT_ATTRS"
           :class="{ 'input-secret-masked': !revealed }" :value="value || draft"
-          :disabled="clearing" :readonly="busy"
-          :placeholder="clearing ? '保存后将清除' : configured ? '已配置，留空沿用' : '尚未配置'"
+          :readonly="busy" :placeholder="placeholder"
           @input="edit" @blur="emit('blur', credentialKey, $event)"
         />
         <button type="button" class="btn ghost icon-only" data-settings-action :disabled="busy || clearing"

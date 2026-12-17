@@ -116,8 +116,8 @@ func TestMaskLLMAPIKeyKeepsMiddleHidden(t *testing.T) {
 		"":                    "",
 	}
 	for input, want := range tests {
-		if got := maskLLMAPIKey(input); got != want {
-			t.Fatalf("maskLLMAPIKey(%q) = %q, want %q", input, got, want)
+		if got := assistant.MaskSecretPreview(input); got != want {
+			t.Fatalf("assistant.MaskSecretPreview(%q) = %q, want %q", input, got, want)
 		}
 	}
 }

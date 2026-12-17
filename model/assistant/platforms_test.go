@@ -181,14 +181,14 @@ func TestOneBotTokenPreviewMasked(t *testing.T) {
 	if !payload.OneBotAccessTokenConfigured {
 		t.Fatal("应标记为已配置")
 	}
-	if payload.OneBotAccessTokenPreview != "01…YZ" {
-		t.Fatalf("预览应是前缀 2 + 后缀 2 的掩码，实际 %q", payload.OneBotAccessTokenPreview)
+	if payload.OneBotAccessTokenPreview != "01234…fXYZ" {
+		t.Fatalf("预览应与 API Key 一样是前 5 + 后 4 的掩码，实际 %q", payload.OneBotAccessTokenPreview)
 	}
-	if strings.Contains(payload.OneBotAccessTokenPreview, "234") {
+	if strings.Contains(payload.OneBotAccessTokenPreview, "789") {
 		t.Fatalf("预览不该暴露中间部分，实际 %q", payload.OneBotAccessTokenPreview)
 	}
 
-	short := PayloadFromConfig(BotConfig{Platform: PlatformOneBotV11, OneBotAccessToken: "abc"})
+	short := PayloadFromConfig(BotConfig{Platform: PlatformOneBotV11, OneBotAccessToken: "ab"})
 	if short.OneBotAccessTokenPreview != "••••" {
 		t.Fatalf("过短的 token 不应露出任何片段，实际 %q", short.OneBotAccessTokenPreview)
 	}

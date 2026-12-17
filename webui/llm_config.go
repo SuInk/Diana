@@ -672,7 +672,7 @@ func payloadFromConfig(cfg llm.ProviderConfig) llmConfigPayload {
 		APIStyle:         cfg.APIStyle,
 		APIFormat:        cfg.APIFormatWithDefault(),
 		APIKeyConfigured: cfg.APIKey != "",
-		APIKeyPreview:    maskLLMAPIKey(cfg.APIKey),
+		APIKeyPreview:    assistant.MaskSecretPreview(cfg.APIKey),
 		BaseURL:          cfg.BaseURL,
 		Models:           llm.EnrichReasoningModels(cfg, cfg.Models),
 		Model:            cfg.Model,
@@ -764,23 +764,6 @@ func mergeLLMHeaders(existing, submitted map[string]string) map[string]string {
 		return nil
 	}
 	return merged
-}
-
-func maskLLMAPIKey(value string) string {
-	key := []rune(strings.TrimSpace(value))
-	if len(key) == 0 {
-		return ""
-	}
-	if len(key) < 3 {
-		return "••••"
-	}
-	prefix, suffix := 1, 1
-	if len(key) >= 13 {
-		prefix, suffix = 5, 4
-	} else if len(key) >= 8 {
-		prefix, suffix = 3, 3
-	}
-	return string(key[:prefix]) + "…" + string(key[len(key)-suffix:])
 }
 
 // payloadFromConfigWithSecrets 把提供商配置转换为包含密钥的 payload。

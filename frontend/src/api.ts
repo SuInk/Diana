@@ -664,6 +664,8 @@ export interface PluginState {
   settings?: Record<string, unknown>;
   /** 凭据是否已配置；明文永远不会下发。 */
   secrets_configured?: Record<string, boolean>;
+  /** 已配置凭据的掩码预览（前几位…后几位），不含明文。 */
+  secrets_preview?: Record<string, string>;
   /** 第三方仓库插件的安装来源；有它才显示更新入口。 */
   repo_source?: RepoPluginSource;
   runtime_status?: PluginRuntimeStatus;
