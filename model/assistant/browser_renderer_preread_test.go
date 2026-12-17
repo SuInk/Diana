@@ -23,12 +23,12 @@ func TestRenderedPageContextGivesFirstPageAndContinuation(t *testing.T) {
 		page.PreviousPages = append(page.PreviousPages, agent.RenderedPageSnapshot{URL: fmt.Sprintf("https://example.com/p%d", i), Text: strings.Repeat("跳转前", 1000)})
 	}
 	context := renderedPageContext(page)
-	first, next := agent.FirstTextPage(page.Text, browserPrereadTextChars)
+	first, next, _ := agent.FirstTextPage(page.Text, browserPrereadTextChars)
 	lines := strings.Split(first, "\n")
 	if !strings.Contains(context, lines[0]) || !strings.Contains(context, lines[len(lines)-1]) || strings.Contains(context, "第 1999 行正文") {
 		t.Fatal("context should carry exactly the first page of the text")
 	}
-	if !strings.Contains(context, fmt.Sprintf(`"offset":%d`, next)) || !strings.Contains(context, `调 browser，参数 {"action":"read"`) {
+	if !strings.Contains(context, fmt.Sprintf("offset=%d", next)) || !strings.Contains(context, "browser 的 read 动作") {
 		t.Fatalf("continuation missing: %s", context[len(context)-400:])
 	}
 	if strings.Contains(context, "https://example.com/p3") || !strings.Contains(context, "还有 2 个没列出") {

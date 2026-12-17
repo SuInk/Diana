@@ -5,14 +5,12 @@ package assistant
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
 	"path"
 	"slices"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/applog"
@@ -317,11 +315,11 @@ func renderedPageContext(page agent.RenderedPage) string {
 			builder.WriteString(previous.Description)
 		}
 		if previous.Text != "" {
-			text, next := agent.FirstTextPage(previous.Text, browserPrereadPreviousChars)
+			text, next, total := agent.FirstTextPage(previous.Text, browserPrereadPreviousChars)
 			builder.WriteString("\n    可见正文：\n")
 			builder.WriteString(indentText(text, "    "))
-			if total := utf8.RuneCountInString(previous.Text); next < total {
-				builder.WriteString(fmt.Sprintf("\n    状态：这一页正文共 %d 字，这里只给了前 %d 字；完整内容用 browser 的 read 动作读取 %s，从结果的 previous_pages 查看", total, next, page.RequestedURL))
+			if next < total {
+				builder.WriteString(fmt.Sprintf("\n    状态：这一页正文共 %d 行，这里只给了前 %d 行；完整内容用 browser 的 read 动作读取 %s，从结果的 previous_pages 查看", total, next, page.RequestedURL))
 			}
 		}
 	}
@@ -339,12 +337,11 @@ func renderedPageContext(page agent.RenderedPage) string {
 	}
 	if page.Text != "" {
 		// 正文照 browser_render 的分页给第一页，后面的写明怎么续读，不截断了事。
-		text, next := agent.FirstTextPage(page.Text, browserPrereadTextChars)
+		text, next, total := agent.FirstTextPage(page.Text, browserPrereadTextChars)
 		builder.WriteString("\n  可见正文：\n")
 		builder.WriteString(indentText(text, "  "))
-		if total := utf8.RuneCountInString(page.Text); next < total {
-			call, _ := json.Marshal(map[string]any{"action": "read", "url": page.RequestedURL, "offset": next})
-			builder.WriteString(fmt.Sprintf("\n  状态：正文共 %d 字，这里只给了前 %d 字，后面 %d 字没给；需要就调 browser，参数 %s", total, next, total-next, call))
+		if next < total {
+			builder.WriteString(fmt.Sprintf("\n  状态：正文共 %d 行，这里给了前 %d 行；后面的用 browser 的 read 动作接着读，url=%s offset=%d", total, next, page.RequestedURL, next))
 		}
 	}
 	if page.Truncated {

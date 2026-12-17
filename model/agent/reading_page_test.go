@@ -70,7 +70,7 @@ func TestBrowserRenderPagesAtSharedLimit(t *testing.T) {
 		t.Fatalf("single page has %d runes, want close to %d", n, ToolOutputMaxChars)
 	}
 	pages := browserRenderPages(single)
-	if len(pages) != 1 || pages[0].NextOffset == 0 || !strings.Contains(pages[0].ReadNotice, fmt.Sprintf(`"offset":%d`, pages[0].NextOffset)) {
+	if len(pages) != 1 || pages[0].NextOffset == 0 || !strings.Contains(pages[0].ReadNotice, fmt.Sprintf("offset=%d", pages[0].NextOffset)) {
 		t.Fatalf("single page paging = %.400s", single)
 	}
 	batch, err := tool.Run(ctx, map[string]any{"url": "https://b.example", "urls": []any{"https://c.example"}})
