@@ -46,7 +46,8 @@ func newReplyRunHooks(expertAvailable, firstLookup bool) agent.RunHooks {
 	var records []execution
 	consecutiveFailures := 0
 	return agent.RunHooks{
-		AfterToolCall: func(_ context.Context, step agent.Step) {
+		AfterToolCall: func(ctx context.Context, step agent.Step) {
+			noteSubtaskProgress(ctx)
 			status := "success"
 			if step.Error != "" {
 				status = "failed"

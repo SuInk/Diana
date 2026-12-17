@@ -82,59 +82,6 @@ func TestSubtaskToolRejectsIncompleteInput(t *testing.T) {
 	}
 }
 
-func TestSubtaskToolRejectsOversizedMaterial(t *testing.T) {
-	runtime, provider := subtaskRuntime("ok")
-	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-
-	// 素材大到这个地步说明这件事该留在主回复里，拆出去反而多付一次 prefill。
-	oversized := strings.Repeat("材", maximumSubtaskMaterialRunes+1)
-	if _, err := tool.Run(context.Background(), analyzeSubtaskInput("总结", oversized)); err == nil {
-		t.Fatal("oversized material was accepted")
-	}
-	if len(provider.requests) != 0 {
-		t.Fatalf("oversized material reached the provider: %d calls", len(provider.requests))
-	}
-}
-
-func TestSubtaskToolCapsFanOutPerReply(t *testing.T) {
-	runtime, provider := subtaskRuntime("结论")
-	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	input := analyzeSubtaskInput("总结这段", "一段材料")
-
-	for index := 0; index < subtaskMaxTasks; index++ {
-		if _, err := tool.Run(context.Background(), input); err != nil {
-			t.Fatalf("call %d failed: %v", index+1, err)
-		}
-	}
-	// 子调用是同步的，放开扇出会把一次回复拖成一串串行往返。
-	if _, err := tool.Run(context.Background(), input); err == nil {
-		t.Fatal("fan-out cap was not enforced")
-	}
-	if len(provider.requests) != subtaskMaxTasks {
-		t.Fatalf("provider calls = %d, want %d", len(provider.requests), subtaskMaxTasks)
-	}
-}
-
-func TestSubtaskToolRejectsOversizedBatch(t *testing.T) {
-	provider := &subtaskCaptureProvider{reply: "ok"}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	tasks := make([]any, 0, subtaskMaxTasks+1)
-	for index := 0; index <= subtaskMaxTasks; index++ {
-		id := fmt.Sprintf("t%d", index)
-		tasks = append(tasks, map[string]any{"id": id, "mode": "analyze", "objective": id, "material": id})
-	}
-	_, err := tool.Run(context.Background(), map[string]any{"tasks": tasks})
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("1–%d", subtaskMaxTasks)) {
-		t.Fatalf("%d tasks returned %v", len(tasks), err)
-	}
-	if len(provider.requests) != 0 {
-		t.Fatalf("rejected batch reached provider: %d calls", len(provider.requests))
-	}
-}
-
 func TestSubtaskToolIsAvailableBelowOwnerTier(t *testing.T) {
 	// 它不碰文件、命令和浏览器，只把素材压成一句话，所以普通等级也该有。
 	allowed := RelationshipPolicy{}.allowedAgentToolNames()
@@ -210,20 +157,16 @@ func TestSubtaskToolRunsBatchConcurrentlyAndKeepsOrder(t *testing.T) {
 
 func TestSubtaskRequestCannotRaiseConcurrencyCap(t *testing.T) {
 	provider := &concurrentSubtaskProvider{target: subtaskMaxConcurrency, release: make(chan struct{})}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", MaxBotConcurrency: 8}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	runtime := NewRuntime(BotConfig{BotAccount: "42", MaxBotConcurrency: 64}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	_, err := tool.Run(context.Background(), map[string]any{
-		"max_concurrency": 8,
-		"tasks": []any{
-			map[string]any{"id": "one", "mode": "analyze", "objective": "一", "material": "一"},
-			map[string]any{"id": "two", "mode": "analyze", "objective": "二", "material": "二"},
-			map[string]any{"id": "three", "mode": "analyze", "objective": "三", "material": "三"},
-			map[string]any{"id": "four", "mode": "analyze", "objective": "四", "material": "四"},
-			map[string]any{"id": "five", "mode": "analyze", "objective": "五", "material": "五"},
-		},
-	})
+	tasks := make([]any, 0, subtaskMaxConcurrency+5)
+	for index := range subtaskMaxConcurrency + 5 {
+		id := fmt.Sprintf("t%d", index)
+		tasks = append(tasks, map[string]any{"id": id, "mode": "analyze", "objective": id, "material": id})
+	}
+	_, err := tool.Run(context.Background(), map[string]any{"max_concurrency": subtaskMaxConcurrency * 3, "tasks": tasks})
 	if err != nil {
 		t.Fatal(err)
 	}

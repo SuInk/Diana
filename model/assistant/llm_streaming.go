@@ -279,6 +279,7 @@ readLoop:
 			}
 			started = true
 			event = next
+			noteSubtaskProgress(ctx)
 		}
 		switch event.Type {
 		case llm.ChatEventTextDelta:

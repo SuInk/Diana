@@ -19,16 +19,11 @@ import (
 )
 
 const (
-	dianaSubtaskToolName         = "subtask"
-	subtaskMaxTasks              = 8
-	maximumSubtaskMaterialRunes  = 6000
-	maximumSubtaskObjectiveRunes = 1200
-	maximumExpertObjectiveRunes  = 1500
-	maximumExpertMaterialRunes   = 5000
-	maximumExpertCallsPerTurn    = 2
-	maximumSubtaskQueries        = 4
-	maximumSubtaskQueryRunes     = 512
-	subtaskMaxConcurrency        = 3
+	dianaSubtaskToolName = "subtask"
+	// 照 Claude Code 的子 agent：一轮派几个、写多长都不限，只限同时在跑的个数（它同时至少
+	// 20 个）。不填并发时用 subtaskDefaultConcurrency，免得一批几十个搜索一起撞上游限流。
+	subtaskDefaultConcurrency = 3
+	subtaskMaxConcurrency     = 20
 	// searchSubtaskMaxSteps 给单个 search Worker 设工具调用硬上限（并行调用各算 1 次）。
 	// 1 次 web_search 可并行搜最多 10 条查询，1 次 browser 的 read 动作可用 url+urls 并行读
 	// 最多 3 页；6 次调用足够 2 批检索加 4 批一手正文核对，预算耗尽后 Runner 自动进入禁止
@@ -80,11 +75,9 @@ type subtaskResult struct {
 // dianaSubtaskTool 把相互独立的小任务交给隔离 Worker。analyze 只有一次模型调用；
 // search 使用只注册联网搜索和公网读页的短 Agent loop。两者都看不到聊天历史，也不能写入。
 type dianaSubtaskTool struct {
-	runtime     *Runtime
-	event       MessageEvent
-	mu          sync.Mutex
-	calls       int
-	expertCalls int
+	runtime *Runtime
+	event   MessageEvent
+	mu      sync.Mutex
 	// outputs 按任务 id 存这一轮各子任务的完整结果，一次放不下时用 read_id 续读。
 	// 同一轮里 id 重复时后跑的覆盖先跑的。
 	outputs map[string]string
@@ -94,6 +87,15 @@ type dianaSubtaskTool struct {
 	// handoffFinish 是转到后台后收尾那一步，nil 用 runSubtaskHandoffFinish。都留给测试替换。
 	inlineWait    time.Duration
 	handoffFinish func(ctx context.Context, event MessageEvent, request string) (string, error)
+	// stall 是卡住超时，0 用 subtaskStallTimeout；留给测试缩短。
+	stall time.Duration
+}
+
+func (t *dianaSubtaskTool) stallTimeout() time.Duration {
+	if t.stall > 0 {
+		return t.stall
+	}
+	return subtaskStallTimeout
 }
 
 // 会话里同一时刻只跑一轮回复（session_turn_gate.go），调研和专家求解动辄几十秒到几分钟，
@@ -102,7 +104,6 @@ type dianaSubtaskTool struct {
 // 读结果写回复发回会话（和 mode=agent 的收尾一样）。快的不多发一条「我去查一下」。
 const (
 	subtaskInlineWait      = 20 * time.Second
-	subtaskHandoffLimit    = 20 * time.Minute
 	subtaskHandoffKind     = "subtask_handoff"
 	subtaskHandoffNoteText = "这批子任务超过 %d 秒还没做完，已转到后台接着跑（任务号 %s），做完会自动读结果、接着回复对方。这一轮不要自己再查一遍，也不要编结论，只告诉对方在查、查完发；进度用 tasks 查。"
 )
@@ -152,13 +153,13 @@ func (t *dianaSubtaskTool) InputSchema() map[string]any {
 		"mode":          toolEnumParam(modeDesc, modes...),
 		"objective":     toolStringParam("独立、自足的任务目标。Worker 看不到聊天历史，要写全核心问题、约束和材料在哪（agent 模式写清文件所在消息的 message_id 或工作区路径，以及负责哪一段）。"),
 		"material":      toolStringParam("完成任务必需的精炼背景材料（代码片段、报错日志、搜索摘要等）；search 与 expert 可省略。"),
-		"queries":       toolStringArrayParam("search 可选的起始搜索词，最多 4 个。"),
+		"queries":       toolStringArrayParam("search 可选的起始搜索词。"),
 		"source_policy": toolEnumParam("搜索来源偏好。", "primary", "balanced", "community"),
 	})
 	return toolObjectSchema(nil, map[string]any{
-		"tasks":           map[string]any{"type": "array", "description": fmt.Sprintf("一次提交 1–%d 个任务。", subtaskMaxTasks), "minItems": 1, "maxItems": subtaskMaxTasks, "items": task},
+		"tasks":           map[string]any{"type": "array", "description": "一次提交的任务，至少 1 个。", "minItems": 1, "items": task},
 		"then":            toolStringParam("agent 任务全部结束后的收尾要做什么，例如按顺序合并成一个文件发出、汇总成一条结论；不填就把各部分结果按顺序交付给对方。"),
-		"max_concurrency": toolIntParam(fmt.Sprintf("本批最大并发数，不填时为 %d。", subtaskMaxConcurrency), 1, subtaskMaxConcurrency),
+		"max_concurrency": toolIntParam(fmt.Sprintf("本批同时跑几个，不填时为 %d，最多 %d。", subtaskDefaultConcurrency, subtaskMaxConcurrency), 1, subtaskMaxConcurrency),
 		"read_id":         toolStringParam("续读本轮某个子任务的完整结果：传结果里的 id，配合 start_line；不会重新执行。"),
 		"start_line":      toolIntParam("配合 read_id：从第几行开始读，从 1 起，传上次返回的 next_line。", 1, 100000000),
 	})
@@ -171,17 +172,15 @@ func (t *dianaSubtaskTool) Run(ctx context.Context, input map[string]any) (strin
 	if id := strings.TrimSpace(configToolString(input, "read_id")); id != "" {
 		return t.readOutput(ctx, id, intFromAny(input["start_line"]))
 	}
-	tasks, err := parseSubtaskRequests(input, subtaskMaxTasks)
+	tasks, err := parseSubtaskRequests(input)
 	if err != nil {
 		return "", err
 	}
-	if err := t.reserve(len(tasks)); err != nil {
-		return "", err
-	}
 	concurrency := intFromAny(input["max_concurrency"])
-	if concurrency <= 0 || concurrency > subtaskMaxConcurrency {
-		concurrency = subtaskMaxConcurrency
+	if concurrency <= 0 {
+		concurrency = subtaskDefaultConcurrency
 	}
+	concurrency = min(concurrency, subtaskMaxConcurrency)
 	// agent 任务登记成后台批次马上返回，其余的照旧在这一轮里跑完。
 	var agents, inline []subtaskRequest
 	var agentIndex, inlineIndex []int
@@ -195,9 +194,6 @@ func (t *dianaSubtaskTool) Run(ctx context.Context, input map[string]any) (strin
 	results := make([]subtaskResult, len(tasks))
 	if len(agents) > 0 {
 		then := strings.TrimSpace(configToolString(input, "then"))
-		if utf8.RuneCountInString(then) > subtaskAgentThenRunes {
-			return "", fmt.Errorf("diana subtask: then 超过 %d 字", subtaskAgentThenRunes)
-		}
 		if then == "" {
 			then = subtaskAgentDefaultThen
 		}
@@ -221,7 +217,8 @@ func (t *dianaSubtaskTool) runInlineOrHandOff(ctx context.Context, tasks []subta
 	if len(tasks) == 0 {
 		return nil
 	}
-	batchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subtaskHandoffLimit)
+	// 不设总时限：转到后台后做到完成或被取消（/stop、取消任务）为止。
+	batchCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
 	done := make(chan []subtaskResult, 1)
 	go func() {
 		defer recoverGoroutinePanic("subtask.inline_batch")
@@ -265,7 +262,7 @@ func (t *dianaSubtaskTool) handOffBatch(ctx context.Context, tasks []subtaskRequ
 		Name:        fmt.Sprintf("调研 ×%d：%s", len(tasks), truncateRunes(tasks[0].Objective, 24)),
 		Request:     tasks[0].Objective,
 		Key:         "subtask-handoff-" + uuid.NewString(),
-		Timeout:     subtaskHandoffLimit + 5*time.Minute,
+		Untimed:     true,
 		Unthrottled: true,
 		Run: func(taskCtx context.Context, _ PluginTaskServices) (PluginTaskResult, error) {
 			defer cancel()
@@ -429,7 +426,7 @@ func (t *dianaSubtaskTool) storeOutput(id, output string) {
 	t.outputs[id] = output
 }
 
-func parseSubtaskRequests(input map[string]any, maxTasks int) ([]subtaskRequest, error) {
+func parseSubtaskRequests(input map[string]any) ([]subtaskRequest, error) {
 	raw, exists := input["tasks"]
 	if !exists || raw == nil {
 		return nil, fmt.Errorf("diana subtask: tasks 不能为空，每项写 id、mode、objective")
@@ -438,8 +435,8 @@ func parseSubtaskRequests(input map[string]any, maxTasks int) ([]subtaskRequest,
 	if !ok {
 		return nil, fmt.Errorf("diana subtask: tasks 必须是数组")
 	}
-	if len(items) == 0 || len(items) > maxTasks {
-		return nil, fmt.Errorf("diana subtask: tasks 必须包含 1–%d 个任务", maxTasks)
+	if len(items) == 0 {
+		return nil, fmt.Errorf("diana subtask: tasks 至少要有 1 个任务")
 	}
 	seen := map[string]bool{}
 	tasks := make([]subtaskRequest, 0, len(items))
@@ -491,42 +488,7 @@ func parseBatchSubtask(input map[string]any) (subtaskRequest, error) {
 	if task.SourcePolicy != "primary" && task.SourcePolicy != "balanced" && task.SourcePolicy != "community" {
 		return subtaskRequest{}, fmt.Errorf("source_policy 只支持 primary、balanced 或 community")
 	}
-	if task.Mode == subtaskModeExpert {
-		if err := validateExpertSubtaskText(task.Objective, task.Material); err != nil {
-			return subtaskRequest{}, err
-		}
-	} else if err := validateSubtaskText(task.Objective, task.Material, task.Queries); err != nil {
-		return subtaskRequest{}, err
-	}
 	return task, nil
-}
-
-func validateExpertSubtaskText(objective, material string) error {
-	if len([]rune(objective)) > maximumExpertObjectiveRunes {
-		return fmt.Errorf("diana subtask: expert objective 超过 %d 字，请精简问题与约束", maximumExpertObjectiveRunes)
-	}
-	if len([]rune(material)) > maximumExpertMaterialRunes {
-		return fmt.Errorf("diana subtask: expert material 超过 %d 字，只传必要代码片段/报错/线索，不要粘贴整段聊天流水", maximumExpertMaterialRunes)
-	}
-	return nil
-}
-
-func validateSubtaskText(objective, material string, queries []string) error {
-	if len([]rune(objective)) > maximumSubtaskObjectiveRunes {
-		return fmt.Errorf("diana subtask: objective 超过 %d 字", maximumSubtaskObjectiveRunes)
-	}
-	if len([]rune(material)) > maximumSubtaskMaterialRunes {
-		return fmt.Errorf("diana subtask: material 超过 %d 字", maximumSubtaskMaterialRunes)
-	}
-	if len(queries) > maximumSubtaskQueries {
-		return fmt.Errorf("diana subtask: queries 最多 %d 个", maximumSubtaskQueries)
-	}
-	for _, query := range queries {
-		if len([]rune(query)) > maximumSubtaskQueryRunes {
-			return fmt.Errorf("diana subtask: 单个 query 超过 %d 字", maximumSubtaskQueryRunes)
-		}
-	}
-	return nil
 }
 
 func (t *dianaSubtaskTool) runBatch(ctx context.Context, tasks []subtaskRequest, concurrency int) []subtaskResult {
@@ -540,10 +502,6 @@ func (t *dianaSubtaskTool) runBatch(ctx context.Context, tasks []subtaskRequest,
 		if task.Mode == subtaskModeExpert {
 			if !t.expertAvailable() {
 				results[index] = subtaskResult{ID: task.ID, Status: "failed", Error: "未配置专家推理模型（model_roles.expert），请直接用现有能力回答或改用 analyze/search"}
-				continue
-			}
-			if reserveErr := t.reserveExpert(); reserveErr != nil {
-				results[index] = subtaskResult{ID: task.ID, Status: "failed", Error: reserveErr.Error()}
 				continue
 			}
 		}
@@ -561,7 +519,12 @@ func (t *dianaSubtaskTool) runBatch(ctx context.Context, tasks []subtaskRequest,
 				return
 			}
 			t.runtime.persistSubagentTask(item, "running", PluginTaskProgress{Message: task.Objective}, nil, false)
-			results[index] = t.runBatchTask(withSubtaskDebugTrace(ctx, item.id), task)
+			taskCtx, stop := withSubtaskStallWatch(ctx, t.stallTimeout())
+			results[index] = t.runBatchTask(withSubtaskDebugTrace(taskCtx, item.id), task)
+			if errors.Is(context.Cause(taskCtx), errSubtaskStalled) && results[index].Status != "completed" {
+				results[index].Status, results[index].Error = "failed", errSubtaskStalled.Error()
+			}
+			stop()
 		}()
 	}
 	wg.Wait()
@@ -689,26 +652,6 @@ func subtaskStatus(err error) string {
 	default:
 		return "failed"
 	}
-}
-
-func (t *dianaSubtaskTool) reserve(count int) error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if count <= 0 || t.calls+count > subtaskMaxTasks {
-		return fmt.Errorf("diana subtask: 单轮最多 %d 个子任务，请把剩下的判断合并处理", subtaskMaxTasks)
-	}
-	t.calls += count
-	return nil
-}
-
-func (t *dianaSubtaskTool) reserveExpert() error {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.expertCalls >= maximumExpertCallsPerTurn {
-		return fmt.Errorf("diana subtask: 单轮最多调用 %d 次专家推理，请基于已有结论整理回复", maximumExpertCallsPerTurn)
-	}
-	t.expertCalls++
-	return nil
 }
 
 var promptSubtaskSpec = registerPrompt(PromptSpec{

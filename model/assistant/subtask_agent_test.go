@@ -135,9 +135,6 @@ func TestSubtaskToolStartsAgentsInBackground(t *testing.T) {
 		return "部分结果", nil
 	}
 	task := map[string]any{"id": "p1", "mode": "agent", "objective": "读 message_id=m1 的 PDF 第 1–20 页并译成中文"}
-	if _, err := tool.Run(context.Background(), map[string]any{"tasks": []any{task}, "then": strings.Repeat("长", subtaskAgentThenRunes+1)}); err == nil {
-		t.Fatal("oversized then accepted")
-	}
 	out, err := tool.Run(context.Background(), map[string]any{"tasks": []any{task}, "then": "把译文发成一个 md 文件"})
 	if err != nil || !strings.Contains(out, `"status":"started"`) {
 		t.Fatalf("out=%s err=%v", out, err)
@@ -163,25 +160,5 @@ func TestSubtaskToolStartsAgentsInBackground(t *testing.T) {
 	out, err = nested.Run(context.WithValue(context.Background(), subtaskAgentRunKey{}, true), map[string]any{"tasks": []any{task}, "then": "合并"})
 	if err != nil || !strings.Contains(out, `"status":"failed"`) || !strings.Contains(out, "不能再派子 agent") {
 		t.Fatalf("nested out=%s err=%v", out, err)
-	}
-}
-
-// 同一会话在跑的批次有上限，结束后名额归还。
-func TestSubtaskAgentBatchLimitPerSession(t *testing.T) {
-	runtime, _ := subtaskRuntime("unused")
-	for i := 0; i < subtaskAgentPerSession; i++ {
-		if !runtime.reserveSubtaskAgentBatch("s") {
-			t.Fatalf("reservation %d refused", i)
-		}
-	}
-	if runtime.reserveSubtaskAgentBatch("s") {
-		t.Fatal("limit not enforced")
-	}
-	if !runtime.reserveSubtaskAgentBatch("other") {
-		t.Fatal("other session blocked")
-	}
-	runtime.releaseSubtaskAgentBatch("s")
-	if !runtime.reserveSubtaskAgentBatch("s") {
-		t.Fatal("slot not returned")
 	}
 }
