@@ -238,20 +238,24 @@ function demoSearchConfiguration(): SearchConfiguration {
 
 function demoPluginForProfile(plugin: PluginState, profile: string): PluginState {
   const settings = { ...plugin.settings };
-  const secrets: Record<string, boolean> = {};
+  const secrets: Record<string, boolean> = { ...plugin.secrets_configured };
+  const previews: Record<string, string> = {};
   for (const spec of plugin.manifest.settings ?? []) if (spec.secret) {
-    secrets[spec.key] = Boolean(settings[spec.key]);
+    const value = String(settings[spec.key] ?? "");
+    secrets[spec.key] = secrets[spec.key] || Boolean(value);
+    if (value) previews[spec.key] = value.length >= 13 ? `${value.slice(0, 5)}…${value.slice(-4)}` : "••••";
+    else if (secrets[spec.key]) previews[spec.key] = "demo-…x9Kq";
     delete settings[spec.key];
   }
   const ids = (assistantConfig.profiles ?? []).map((item) => item.id!).filter(Boolean);
   const counts = profile ? {} : { enabled_profiles: ids.filter((id) => plugin.profile_enabled?.[id] ?? plugin.enabled).length, profile_count: ids.length };
-  return { ...plugin, ...counts, enabled: plugin.profile_enabled?.[profile] ?? plugin.enabled, settings, secrets_configured: secrets };
+  return { ...plugin, ...counts, enabled: plugin.profile_enabled?.[profile] ?? plugin.enabled, settings, secrets_configured: secrets, secrets_preview: previews };
 }
 
 let plugins: PluginState[] = [
   { manifest: { id: 'official.web-search', name: '联网搜索', version: '0.3.4', description: '为对话提供实时联网搜索。搜索服务在提供商页统一管理，开关与来源按机器人配置。', official: true, built_in: true, permissions: ['network:http', 'llm:tool'], settings: [{ key: 'max_results', label: '每次结果上限', type: 'number', default: 5 }] }, installed: true, enabled: true },
   { manifest: { id: "official.file-parser-go", name: "文件解析", version: "0.3.7", description: "官方内置文件解析能力；按内容识别文本与编码，支持文本、代码、SVG、PDF、Office、ODF、EPUB 和视频关键帧。", official: true, built_in: true, internal: true, permissions: ["network:http", "message:read", "file:parse", "llm:multiple", "task:notify"], settings: [{ key: "max_file_bytes", label: "文档文件大小上限", description: "超过该大小的文本、PDF、Office、ODF 和 EPUB 不下载、不解析。", type: "size", default: 209715200, min: 65536, max: 268435456 }, { key: "max_video_file_bytes", label: "视频文件抽帧上限", description: "超过该大小的视频文件不下载、不抽取关键帧。", type: "size", default: 209715200, min: 65536, max: 268435456 }, { key: "max_chars", label: "提取文本上限", description: "一条消息里的文件合计提取进 LLM 上下文的最大字符数。", type: "number", default: 24000, min: 500, max: 100000, step: 500, unit: "字符" }] }, installed: true, enabled: true },
-  { manifest: resolverDemoManifest, installed: true, enabled: false },
+  { manifest: resolverDemoManifest, installed: true, enabled: false, settings: { bili_sessdata: "a3f9c1e2%2C1789000000%2Cdemo7Kq" } },
   {
     manifest: {
       id: "group_relations", name: "群聊词云", version: "0.1.5", description: "根据本群已有的消息记录统计高频词，生成词云并发到群里。",

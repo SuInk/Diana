@@ -45,6 +45,9 @@ func TestRedactedHidesSecretValues(t *testing.T) {
 	if !redacted.SecretsConfigured[resolverSettingDouyinCookie] {
 		t.Fatal("已配置的凭据应标记为 true")
 	}
+	if got := redacted.SecretsPreview[resolverSettingDouyinCookie]; got != "sessi…cret" {
+		t.Fatalf("已配置的凭据应带前后几位的掩码预览，实际 %q", got)
+	}
 	if redacted.Settings[resolverSettingMaxImages] != float64(4) {
 		t.Fatal("非凭据设置不该被抹掉")
 	}

@@ -22,6 +22,7 @@ const props = defineProps<{
 
 const emit = defineEmits<{
   (event: "toggle-clear", key: string): void;
+  (event: "cancel-clear", key: string): void;
   (event: "blur", key: string, focusEvent: FocusEvent): void;
 }>();
 
@@ -205,8 +206,8 @@ function toggleMultiSelect(option: string, event: Event): void {
           class="input input-secret-masked"
           type="text"
           v-bind="SECRET_INPUT_ATTRS"
-          :disabled="clearing"
           :placeholder="secretPlaceholder"
+          @input="clearing && ($event.target as HTMLInputElement).value && emit('cancel-clear', spec.key)"
           @blur="emit('blur', spec.key, $event)"
         />
         <button

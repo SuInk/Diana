@@ -2963,18 +2963,24 @@ func isHTTPURL(value string) bool {
 	return parsed.Scheme == "http" || parsed.Scheme == "https"
 }
 
-// maskSecretPreview 把密钥渲染成「前两位…后两位」的掩码预览：只够辨认是不是
-// 自己刚填的那一个，又不泄露多少凭据。太短的 token 一律不露。
-// 只用于展示，回传明文预览等同于泄露凭据。
-func maskSecretPreview(value string) string {
+// MaskSecretPreview 把已存凭据渲染成「前几位…后几位」的掩码预览（LLM API Key、
+// 平台 token、插件 Cookie 共用一套规则）：只够辨认是不是自己填的那一个，又不泄露
+// 多少凭据。越短露得越少，太短一律不露。只用于展示。
+func MaskSecretPreview(value string) string {
 	key := []rune(strings.TrimSpace(value))
 	if len(key) == 0 {
 		return ""
 	}
-	if len(key) < 5 {
+	if len(key) < 3 {
 		return "••••"
 	}
-	return string(key[:2]) + "…" + string(key[len(key)-2:])
+	prefix, suffix := 1, 1
+	if len(key) >= 13 {
+		prefix, suffix = 5, 4
+	} else if len(key) >= 8 {
+		prefix, suffix = 3, 3
+	}
+	return string(key[:prefix]) + "…" + string(key[len(key)-suffix:])
 }
 
 // PayloadFromConfig 把内部机器人配置转换为前端安全 payload。
@@ -3009,7 +3015,7 @@ func PayloadFromConfig(cfg BotConfig) ConfigPayload {
 		OneBotAccessTokenConfigured: cfg.OneBotAccessToken != "",
 		// 只回传掩码预览（前几位 + 后几位），与 LLM API Key 的 api_key_preview
 		// 同一约定：方便用户核对配置的是哪一个 token，又不泄露完整凭据。
-		OneBotAccessTokenPreview:    maskSecretPreview(cfg.OneBotAccessToken),
+		OneBotAccessTokenPreview:    MaskSecretPreview(cfg.OneBotAccessToken),
 		TelegramBotTokenConfigured:  cfg.TelegramBotToken != "",
 		TelegramAPIBaseURL:          cfg.TelegramAPIBaseURL,
 		TelegramRichMessages:        copyBoolPointer(cfg.TelegramRichMessages),

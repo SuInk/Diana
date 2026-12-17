@@ -16,7 +16,7 @@
         :clearing="clearSecrets.includes(spec.key)"
         :secret-configured="secretConfigured(spec.key)"
         :secret-placeholder="secretPlaceholder(spec.key)"
-        @toggle-clear="toggleClearSecret"
+        @toggle-clear="toggleClearSecret" @cancel-clear="cancelClearSecret"
       />
       <details v-if="advancedSpecs.length" class="builtin-plugin-advanced">
         <summary>{{ advancedLabel }}</summary>
@@ -30,7 +30,7 @@
             :clearing="clearSecrets.includes(spec.key)"
             :secret-configured="secretConfigured(spec.key)"
             :secret-placeholder="secretPlaceholder(spec.key)"
-            @toggle-clear="toggleClearSecret"
+            @toggle-clear="toggleClearSecret" @cancel-clear="cancelClearSecret"
           />
         </div>
       </details>
@@ -43,6 +43,7 @@ import { computed, onMounted, ref } from "vue";
 import PluginSettingField from "./PluginSettingField.vue";
 import { listBuiltInPluginSettings, updatePluginSettings, type PluginSettingSpec, type PluginState } from "../api";
 import { pluginSettingsForm, pluginSettingsPayload } from "../lib/plugin-settings";
+import { secretPlaceholder as secretInputPlaceholder } from "../lib/secret-input";
 
 const props = withDefaults(defineProps<{
   pluginId: string;
@@ -89,9 +90,14 @@ function secretConfigured(key: string): boolean {
   return state.value?.secrets_configured?.[key] === true;
 }
 function secretPlaceholder(key: string): string {
-  if (clearSecrets.value.includes(key)) return "保存后将清除";
-  return secretConfigured(key) ? "已配置 — 留空沿用，填写则覆盖" : "尚未配置";
+  return secretInputPlaceholder({ configured: secretConfigured(key), preview: state.value?.secrets_preview?.[key], clearing: clearSecrets.value.includes(key) });
 }
+// 清除后又填了新值：新值直接覆盖，不再删除。
+function cancelClearSecret(key: string): void {
+  const index = clearSecrets.value.indexOf(key);
+  if (index >= 0) clearSecrets.value.splice(index, 1);
+}
+
 function toggleClearSecret(key: string): void {
   const index = clearSecrets.value.indexOf(key);
   if (index >= 0) clearSecrets.value.splice(index, 1);
