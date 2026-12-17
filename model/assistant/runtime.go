@@ -748,10 +748,8 @@ type Runtime struct {
 	// detachedTurns 是交出回复权、还在后台跑的轮次，进回复尾部，见 detached_turn_context.go。
 	detachedTurns detachedTurnLog
 	// backgroundAgents 是后台长任务每轮的记录，status 查询用；归 subagentMu 管。
-	backgroundStartMu sync.Mutex
-	backgroundAgents  map[string]*backgroundAgentState
-	// subtaskAgentBatches 是每个会话在跑的子 agent 批次数；归 subagentMu 管。
-	subtaskAgentBatches map[string]int
+	backgroundStartMu   sync.Mutex
+	backgroundAgents    map[string]*backgroundAgentState
 	subagentSem         chan struct{}
 	subagentLLMSem      chan struct{}
 	replySuppressMu     sync.Mutex

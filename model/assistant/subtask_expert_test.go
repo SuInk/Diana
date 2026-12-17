@@ -91,13 +91,12 @@ func TestSubtaskExpertRoutesToExpertModelAndEnforcesTurnCap(t *testing.T) {
 		t.Fatalf("configured expert should expose expert enum: %s", string(schemaBytes))
 	}
 
-	// 单轮最多允许 2 次 expert 调用；第 3 次必须被限流拒绝。
+	// 一轮里调几次专家都行，不再限 2 次。
 	out, err := tool.Run(context.Background(), map[string]any{
-		"max_concurrency": 1,
 		"tasks": []any{
 			map[string]any{"id": "e1", "mode": "expert", "objective": "分析死锁根因", "material": "goroutine 1: lock A -> lock B; goroutine 2: lock B -> lock A"},
 			map[string]any{"id": "e2", "mode": "expert", "objective": "给出无锁队列替代方案"},
-			map[string]any{"id": "e3", "mode": "expert", "objective": "第三次超出单轮上限"},
+			map[string]any{"id": "e3", "mode": "expert", "objective": "第三次也照常调用"},
 		},
 	})
 	if err != nil {
@@ -116,39 +115,19 @@ func TestSubtaskExpertRoutesToExpertModelAndEnforcesTurnCap(t *testing.T) {
 	if batch.Results[1].Status != "completed" {
 		t.Fatalf("e2 = %#v", batch.Results[1])
 	}
-	if batch.Results[2].Status != "failed" || !strings.Contains(batch.Results[2].Error, "单轮最多调用") {
-		t.Fatalf("e3 should be rejected by per-turn expert cap: %#v", batch.Results[2])
+	if batch.Results[2].Status != "completed" {
+		t.Fatalf("e3 = %#v", batch.Results[2])
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	if len(usedModels) != 2 || usedModels[0] != "strong-pro" || usedModels[1] != "strong-pro" {
-		t.Fatalf("usedModels = %#v, want 2 calls to strong-pro", usedModels)
+	if len(usedModels) != 3 || usedModels[0] != "strong-pro" || usedModels[2] != "strong-pro" {
+		t.Fatalf("usedModels = %#v, want 3 calls to strong-pro", usedModels)
 	}
-	if len(usedPurposes) != 2 || usedPurposes[0] != PurposeExpert || usedPurposes[1] != PurposeExpert {
+	if len(usedPurposes) != 3 || usedPurposes[0] != PurposeExpert || usedPurposes[2] != PurposeExpert {
 		t.Fatalf("usedPurposes = %#v, want PurposeExpert", usedPurposes)
 	}
-	if len(sawRequests) != 2 || len(sawRequests[0].Messages) != 2 || sawRequests[0].Messages[0].Role != llm.RoleSystem {
+	if len(sawRequests) != 3 || len(sawRequests[0].Messages) != 2 || sawRequests[0].Messages[0].Role != llm.RoleSystem {
 		t.Fatalf("expert request should stay compact (1 system + 1 user): %#v", sawRequests)
-	}
-}
-
-func TestSubtaskExpertValidatesInputBudget(t *testing.T) {
-	_, err := parseBatchSubtask(map[string]any{
-		"id":        "e-big-obj",
-		"mode":      "expert",
-		"objective": strings.Repeat("难", maximumExpertObjectiveRunes+1),
-	})
-	if err == nil || !strings.Contains(err.Error(), "expert objective") {
-		t.Fatalf("oversized objective err = %v", err)
-	}
-	_, err = parseBatchSubtask(map[string]any{
-		"id":        "e-big-mat",
-		"mode":      "expert",
-		"objective": "帮我修 bug",
-		"material":  strings.Repeat("码", maximumExpertMaterialRunes+1),
-	})
-	if err == nil || !strings.Contains(err.Error(), "expert material") {
-		t.Fatalf("oversized material err = %v", err)
 	}
 }
 

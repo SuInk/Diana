@@ -1065,10 +1065,11 @@ run:
 				output = toolExecutionErrorForModel(action.Tool, record.Error)
 			} else {
 				record.Output = truncateToolOutput(output, outputLimit)
-				if action.Tool == ToolsLoadToolName || action.Tool == codeModeToolName {
+				if action.Tool == ToolsLoadToolName || action.Tool == codeModeToolName || action.Tool == subtaskToolName {
 					// Loader enforces its own bound atomically; truncating a JSON
 					// contract would mark unseen parameters as loaded. codemode 照 Pi
-					// 有自己的上限，见 codeModeModelOutput。
+					// 有自己的上限，见 codeModeModelOutput；subtask 照 Pi 每个子任务
+					// 各自按单次上限分页（最多 8 个），见 marshalSubtaskBatch。
 					record.Output = output
 				}
 				output = record.Output

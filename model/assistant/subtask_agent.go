@@ -29,10 +29,7 @@ const (
 	subtaskModeAgent = "agent"
 	subtaskAgentKind = "subtask_agent"
 	// 和 Codex 一样只有一层：子 agent 里不能再派子 agent。
-	subtaskAgentWorkerLimit  = 40 * time.Minute
-	subtaskAgentBatchTimeout = 3 * time.Hour
-	subtaskAgentPerSession   = 2
-	subtaskAgentThenRunes    = 1200
+	// 照 Claude Code 的子 agent：不限做多久、一个会话派几批，只能被取消（/stop、取消任务）。
 )
 
 // subtaskAgentDefaultThen 是主回复没写收尾要求时用的那句。
@@ -71,9 +68,18 @@ type subtaskAgentBatch struct {
 	tasks       []subtaskRequest
 	then        string
 	concurrency int
-	run         subtaskAgentRunner
+	// stall 是卡住超时，0 用 subtaskStallTimeout；留给测试缩短。
+	stall time.Duration
+	run   subtaskAgentRunner
 	// save 把一个子 agent 的完整结果存进工作目录，返回路径；存不了返回空。
 	save func(name string, data []byte) string
+}
+
+func (b subtaskAgentBatch) stallTimeout() time.Duration {
+	if b.stall > 0 {
+		return b.stall
+	}
+	return subtaskStallTimeout
 }
 
 type subtaskAgentOutcome struct {
@@ -141,9 +147,10 @@ func runSubtaskAgentBatch(ctx context.Context, batch subtaskAgentBatch, report f
 				outcomes[index].err = ctx.Err()
 				return
 			}
-			workerCtx, cancel := context.WithTimeout(ctx, subtaskAgentWorkerLimit)
+			workerCtx, stop := withSubtaskStallWatch(ctx, batch.stallTimeout())
 			output, err := batch.run(workerCtx, batch.event, false, "【子 agent 任务】\n"+batch.tasks[index].Objective)
-			cancel()
+			err = subtaskStallError(workerCtx, err)
+			stop()
 			// 模型照聊天习惯写了分条标记时还原成换行，文件里不留标记。
 			output = strings.TrimSpace(strings.ReplaceAll(restoreExplicitReplyLines(output), notificationSplitMarker, "\n\n"))
 			if err == nil && output == "" {
@@ -247,13 +254,9 @@ func (t *dianaSubtaskTool) startAgents(ctx context.Context, tasks []subtaskReque
 	if isSubtaskAgentRun(ctx) || isBackgroundAgentRun(ctx) {
 		return fail("子 agent 和后台任务里不能再派子 agent，这部分自己做完")
 	}
-	session := sessionKey(t.event)
-	if !t.runtime.reserveSubtaskAgentBatch(session) {
-		return fail(fmt.Sprintf("这个会话已有 %d 批子 agent 在后台跑，等它们结束再派；进度用 tasks 查", subtaskAgentPerSession))
-	}
 	event := t.event
 	dir := agent.WorkspaceOutputsDir + "/subtask-" + uuid.NewString()[:8]
-	batch := subtaskAgentBatch{event: event, tasks: tasks, then: then, concurrency: subtaskMaxConcurrency, run: t.agentRun}
+	batch := subtaskAgentBatch{event: event, tasks: tasks, then: then, concurrency: subtaskConcurrency, stall: t.stall, run: t.agentRun}
 	if batch.run == nil {
 		batch.run = t.runtime.runSubtaskAgent
 	}
@@ -269,15 +272,13 @@ func (t *dianaSubtaskTool) startAgents(ctx context.Context, tasks []subtaskReque
 		Name:        fmt.Sprintf("子 agent ×%d：%s", len(tasks), truncateRunes(then, 24)),
 		Request:     then,
 		Key:         "subtask-agent-" + uuid.NewString(),
-		Timeout:     subtaskAgentBatchTimeout,
+		Untimed:     true,
 		Unthrottled: true,
 		Run: func(taskCtx context.Context, services PluginTaskServices) (PluginTaskResult, error) {
 			return runSubtaskAgentBatch(taskCtx, batch, services.Report)
 		},
-		Finish: func() { t.runtime.releaseSubtaskAgentBatch(session) },
 	}})
 	if len(reservation.reserved) == 0 {
-		t.runtime.releaseSubtaskAgentBatch(session)
 		return fail("后台任务没能登记")
 	}
 	t.runtime.startPluginTaskReservation(reservation)
@@ -286,27 +287,4 @@ func (t *dianaSubtaskTool) startAgents(ctx context.Context, tasks []subtaskReque
 		results[index] = subtaskResult{ID: task.ID, Status: "started", Output: note}
 	}
 	return results
-}
-
-func (r *Runtime) reserveSubtaskAgentBatch(session string) bool {
-	r.subagentMu.Lock()
-	defer r.subagentMu.Unlock()
-	if r.subtaskAgentBatches[session] >= subtaskAgentPerSession {
-		return false
-	}
-	if r.subtaskAgentBatches == nil {
-		r.subtaskAgentBatches = map[string]int{}
-	}
-	r.subtaskAgentBatches[session]++
-	return true
-}
-
-func (r *Runtime) releaseSubtaskAgentBatch(session string) {
-	r.subagentMu.Lock()
-	defer r.subagentMu.Unlock()
-	if r.subtaskAgentBatches[session] <= 1 {
-		delete(r.subtaskAgentBatches, session)
-		return
-	}
-	r.subtaskAgentBatches[session]--
 }

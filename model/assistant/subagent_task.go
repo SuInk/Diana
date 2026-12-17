@@ -21,7 +21,7 @@ import (
 const (
 	defaultSubagentTaskConcurrency = 2
 	defaultSubagentTaskTimeout     = 20 * time.Minute
-	maxSubagentLLMConcurrency      = 6
+	maxSubagentLLMConcurrency      = 20 // 照 Claude Code 同时至少 20 个子 agent；实际还受机器人并发设置封顶
 	subagentProgressMinRuntime     = 5 * time.Second
 	subagentProgressMinInterval    = 15 * time.Second
 )

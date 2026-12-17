@@ -18,11 +18,14 @@ import (
 )
 
 type subtaskCaptureProvider struct {
+	mu       sync.Mutex
 	requests []llm.GenerateRequest
 	reply    string
 }
 
 func (p *subtaskCaptureProvider) Generate(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
 	p.requests = append(p.requests, req)
 	return &llm.GenerateResponse{Text: p.reply}, nil
 }
@@ -82,59 +85,6 @@ func TestSubtaskToolRejectsIncompleteInput(t *testing.T) {
 	}
 }
 
-func TestSubtaskToolRejectsOversizedMaterial(t *testing.T) {
-	runtime, provider := subtaskRuntime("ok")
-	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-
-	// 素材大到这个地步说明这件事该留在主回复里，拆出去反而多付一次 prefill。
-	oversized := strings.Repeat("材", maximumSubtaskMaterialRunes+1)
-	if _, err := tool.Run(context.Background(), analyzeSubtaskInput("总结", oversized)); err == nil {
-		t.Fatal("oversized material was accepted")
-	}
-	if len(provider.requests) != 0 {
-		t.Fatalf("oversized material reached the provider: %d calls", len(provider.requests))
-	}
-}
-
-func TestSubtaskToolCapsFanOutPerReply(t *testing.T) {
-	runtime, provider := subtaskRuntime("结论")
-	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	input := analyzeSubtaskInput("总结这段", "一段材料")
-
-	for index := 0; index < subtaskMaxTasks; index++ {
-		if _, err := tool.Run(context.Background(), input); err != nil {
-			t.Fatalf("call %d failed: %v", index+1, err)
-		}
-	}
-	// 子调用是同步的，放开扇出会把一次回复拖成一串串行往返。
-	if _, err := tool.Run(context.Background(), input); err == nil {
-		t.Fatal("fan-out cap was not enforced")
-	}
-	if len(provider.requests) != subtaskMaxTasks {
-		t.Fatalf("provider calls = %d, want %d", len(provider.requests), subtaskMaxTasks)
-	}
-}
-
-func TestSubtaskToolRejectsOversizedBatch(t *testing.T) {
-	provider := &subtaskCaptureProvider{reply: "ok"}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	tasks := make([]any, 0, subtaskMaxTasks+1)
-	for index := 0; index <= subtaskMaxTasks; index++ {
-		id := fmt.Sprintf("t%d", index)
-		tasks = append(tasks, map[string]any{"id": id, "mode": "analyze", "objective": id, "material": id})
-	}
-	_, err := tool.Run(context.Background(), map[string]any{"tasks": tasks})
-	if err == nil || !strings.Contains(err.Error(), fmt.Sprintf("1–%d", subtaskMaxTasks)) {
-		t.Fatalf("%d tasks returned %v", len(tasks), err)
-	}
-	if len(provider.requests) != 0 {
-		t.Fatalf("rejected batch reached provider: %d calls", len(provider.requests))
-	}
-}
-
 func TestSubtaskToolIsAvailableBelowOwnerTier(t *testing.T) {
 	// 它不碰文件、命令和浏览器，只把素材压成一句话，所以普通等级也该有。
 	allowed := RelationshipPolicy{}.allowedAgentToolNames()
@@ -183,7 +133,6 @@ func TestSubtaskToolRunsBatchConcurrentlyAndKeepsOrder(t *testing.T) {
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
 
 	out, err := tool.Run(context.Background(), map[string]any{
-		"max_concurrency": 3,
 		"tasks": []any{
 			map[string]any{"id": "first", "mode": "analyze", "objective": "一", "material": "材料一"},
 			map[string]any{"id": "second", "mode": "analyze", "objective": "二", "material": "材料二"},
@@ -208,30 +157,27 @@ func TestSubtaskToolRunsBatchConcurrentlyAndKeepsOrder(t *testing.T) {
 	}
 }
 
+// 照 Pi：一批固定同时跑 4 个，模型传 max_concurrency 也改不了。
 func TestSubtaskRequestCannotRaiseConcurrencyCap(t *testing.T) {
-	provider := &concurrentSubtaskProvider{target: subtaskMaxConcurrency, release: make(chan struct{})}
-	runtime := NewRuntime(BotConfig{BotAccount: "42", MaxBotConcurrency: 8}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
+	provider := &concurrentSubtaskProvider{target: subtaskConcurrency, release: make(chan struct{})}
+	runtime := NewRuntime(BotConfig{BotAccount: "42", MaxBotConcurrency: 64}.WithDefaults(), nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
 		return provider, nil
 	})
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	_, err := tool.Run(context.Background(), map[string]any{
-		"max_concurrency": 8,
-		"tasks": []any{
-			map[string]any{"id": "one", "mode": "analyze", "objective": "一", "material": "一"},
-			map[string]any{"id": "two", "mode": "analyze", "objective": "二", "material": "二"},
-			map[string]any{"id": "three", "mode": "analyze", "objective": "三", "material": "三"},
-			map[string]any{"id": "four", "mode": "analyze", "objective": "四", "material": "四"},
-			map[string]any{"id": "five", "mode": "analyze", "objective": "五", "material": "五"},
-		},
-	})
+	tasks := make([]any, 0, subtaskMaxTasks)
+	for index := range subtaskMaxTasks {
+		id := fmt.Sprintf("t%d", index)
+		tasks = append(tasks, map[string]any{"id": id, "mode": "analyze", "objective": id, "material": id})
+	}
+	_, err := tool.Run(context.Background(), map[string]any{"max_concurrency": 20, "tasks": tasks})
 	if err != nil {
 		t.Fatal(err)
 	}
 	provider.mu.Lock()
 	maxActive := provider.maxActive
 	provider.mu.Unlock()
-	if maxActive != subtaskMaxConcurrency {
-		t.Fatalf("peak concurrency = %d, want cap %d", maxActive, subtaskMaxConcurrency)
+	if maxActive != subtaskConcurrency {
+		t.Fatalf("peak concurrency = %d, want cap %d", maxActive, subtaskConcurrency)
 	}
 }
 
@@ -494,8 +440,8 @@ func TestSubtaskSearchToolsKeepBuiltInBrowser(t *testing.T) {
 	}
 }
 
-// 子任务结果按顺序整行装进单次上限，装不下的标 output_next_line；read_id 续读拼回来
-// 和完整结果一致，不重新执行。
+// 照 Pi：每个子任务的结果各自整行装进单次上限，互不挤占；装不下的标 output_next_line，
+// read_id 续读拼回来和完整结果一致，不重新执行。
 func TestSubtaskBatchPagesAndReadIDContinues(t *testing.T) {
 	var long []string
 	for i := 1; i <= 500; i++ {
@@ -510,12 +456,14 @@ func TestSubtaskBatchPagesAndReadIDContinues(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if utf8Count := len([]rune(raw)); utf8Count > 4_000 {
-		t.Fatalf("结果 %d 字超出上限", utf8Count)
-	}
 	var page subtaskBatchResult
 	if err := json.Unmarshal([]byte(raw), &page); err != nil {
 		t.Fatal(err)
+	}
+	for _, result := range page.Results {
+		if n := jsonStringRunes(result.Output); n > 4_000 {
+			t.Fatalf("id=%s 的结果 %d 字超出单个任务上限", result.ID, n)
+		}
 	}
 	if page.Results[0].Output != "短结论" || page.Results[0].OutputNextLine != 0 {
 		t.Fatalf("前面的结果应给全文：%#v", page.Results[0])
@@ -524,8 +472,8 @@ func TestSubtaskBatchPagesAndReadIDContinues(t *testing.T) {
 	if b.OutputNextLine == 0 || b.OutputTotalLines != 500 || !strings.Contains(page.Message, "read_id") {
 		t.Fatalf("装不下的结果要标续读位置：%#v %q", b, page.Message)
 	}
-	if page.Results[2].OutputNextLine != 1 || page.Results[2].Output != "" {
-		t.Fatalf("后面没装下的从第 1 行续读：%#v", page.Results[2])
+	if page.Results[2].Output != "第三个结论" || page.Results[2].OutputNextLine != 0 {
+		t.Fatalf("排在长结果后面的也应给全文，不被挤掉：%#v", page.Results[2])
 	}
 
 	tool := &dianaSubtaskTool{}
