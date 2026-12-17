@@ -3145,7 +3145,8 @@ const refusalStrategyOptions: AppSelectOption[] = [
   { value: "smart", label: "智能（推荐）", hint: "先试着改写，改不动再按原因性质决定说不说" },
   { value: "rewrite", label: "尽量改写", hint: "优先绕开，实在不行才模糊拒答" },
   { value: "explain", label: "说明原因", hint: "把不能答的原因直接讲清楚" },
-  { value: "vague", label: "模糊拒答", hint: "一律带过，任何情况都不交代原因" }
+  { value: "vague", label: "模糊拒答", hint: "一律带过，任何情况都不交代原因" },
+  { value: "permissive", label: "尽量配合", hint: "能做的事不因内容题材、类别或尺度拒答，做不到才说原因" }
 ];
 
 const stickerReplyOrderOptions: AppSelectOption[] = [

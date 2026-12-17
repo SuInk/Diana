@@ -192,6 +192,8 @@ const (
 
 	promptRefusalVague = "不正面回答时只给一句自然模糊拒答，不交代原因也不复述敏感点。"
 
+	promptRefusalPermissive = "能力范围内的请求直接做，不因内容题材、类别或尺度拒答；做不到时只说清是能力、权限还是工具的问题，不评价题材本身。"
+
 	promptSilentFinish = "并非每条消息都必须开口：无话可说、已道别、被要求别回，或没被直接 @/点名时遇到以下不合时宜的情形（消息在跟别人聊、引用你的消息却其实在跟别人吐槽、问题已被别的 bot 或群友回答、大家已回应过再接像刷屏、只发了表情包或纯附和、梗图或普通截图里自带的问题没人问你、延迟回复后看到的当时催促，或已过去 10 分钟以上错过最佳时机），send 填 silent=true、messages=[] 并写 silent_reason（仅入日志）；合适时也可只贴轻表情不说话。被问或拒答时须说话。"
 
 	promptSilentFinishPrivate = "无话可说、已道别或对方要求别再回时 send 填 silent=true、messages=[] 并写 silent_reason（仅入日志）；被问或拒答时须说话。"
@@ -253,10 +255,11 @@ func refusalStrategySpec(key, title, usage, body string) *PromptSpec {
 }
 
 var (
-	promptRefusalSmartSpec   = refusalStrategySpec("smart", "拒答：智能", "拒答策略选智能时注入：先试着改写，改不动再看原因能不能说。", promptRefusalSmart)
-	promptRefusalRewriteSpec = refusalStrategySpec("rewrite", "拒答：优先改写", "拒答策略选优先改写时注入。", promptRefusalRewrite)
-	promptRefusalExplainSpec = refusalStrategySpec("explain", "拒答：说明原因", "拒答策略选说明原因时注入。", promptRefusalExplain)
-	promptRefusalVagueSpec   = refusalStrategySpec("vague", "拒答：模糊带过", "拒答策略选模糊带过时注入。", promptRefusalVague)
+	promptRefusalSmartSpec      = refusalStrategySpec("smart", "拒答：智能", "拒答策略选智能时注入：先试着改写，改不动再看原因能不能说。", promptRefusalSmart)
+	promptRefusalRewriteSpec    = refusalStrategySpec("rewrite", "拒答：优先改写", "拒答策略选优先改写时注入。", promptRefusalRewrite)
+	promptRefusalExplainSpec    = refusalStrategySpec("explain", "拒答：说明原因", "拒答策略选说明原因时注入。", promptRefusalExplain)
+	promptRefusalVagueSpec      = refusalStrategySpec("vague", "拒答：模糊带过", "拒答策略选模糊带过时注入。", promptRefusalVague)
+	promptRefusalPermissiveSpec = refusalStrategySpec("permissive", "拒答：尽量配合", "拒答策略选尽量配合时注入：能做的事不因内容题材、类别或尺度拒绝。", promptRefusalPermissive)
 )
 
 // promptOverridesOf 取可选配置里的覆盖表。没传配置的旧调用方和测试拿到的是内置默认值。
@@ -278,6 +281,8 @@ func refusalStrategyPrompt(strategy RefusalStrategy, configs ...BotConfig) strin
 		spec = promptRefusalExplainSpec
 	case RefusalStrategyVague:
 		spec = promptRefusalVagueSpec
+	case RefusalStrategyPermissive:
+		spec = promptRefusalPermissiveSpec
 	}
 	return overrides.text(promptRefusalBaseSpec) + overrides.text(spec)
 }

@@ -347,3 +347,20 @@ func TestSystemPromptKeepsInternalNotesPrivateAndAllowsExplanations(t *testing.T
 		}
 	}
 }
+
+// 尽量配合档：能做的事不因内容题材拒答——只在能力、权限、工具做不到时才说原因。
+// 总则「可基于语境拒绝任何消息」照带，题材豁免由档位文案收窄。
+func TestRefusalStrategyPermissivePrompt(t *testing.T) {
+	prompt := refusalStrategyPrompt(RefusalStrategyPermissive)
+	for _, want := range []string{"可基于语境拒绝任何消息", "不因内容题材"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("permissive prompt missing %q: %s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "敏感内容只给一句自然模糊拒答") {
+		t.Fatalf("permissive 不该带智能档的敏感内容拒答话术：%s", prompt)
+	}
+	if got := refusalStrategyPrompt(RefusalStrategy("bogus")); !strings.Contains(got, "敏感内容只给一句自然模糊拒答") {
+		t.Fatal("未知档位应回退到 smart")
+	}
+}

@@ -154,7 +154,7 @@ export interface LLMModelsResponse {
 }
 
 /** 拒答话术：决定机器人不正面回答时说什么。见后端 RefusalStrategy。 */
-export type RefusalStrategy = "smart" | "rewrite" | "explain" | "vague";
+export type RefusalStrategy = "smart" | "rewrite" | "explain" | "vague" | "permissive";
 
 /** 对话模型怎么看图：自动（能看图的对话模型直接看原图，否则描述 + 按需问视觉理解）、仅文字描述。见后端 ImageInputMode。 */
 export type ImageInputMode = "auto" | "text";

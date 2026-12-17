@@ -58,11 +58,14 @@ const (
 	RefusalStrategyExplain RefusalStrategy = "explain"
 	// RefusalStrategyVague 一律模糊带过，任何情况下都不交代原因。
 	RefusalStrategyVague RefusalStrategy = "vague"
+	// RefusalStrategyPermissive 尽量不拒：能力范围内的请求不因内容题材、类别或
+	// 尺度拒答，做不到才说原因——部署明确不要内容层拒答时选这一档。
+	RefusalStrategyPermissive RefusalStrategy = "permissive"
 )
 
 func normalizeRefusalStrategy(strategy RefusalStrategy) RefusalStrategy {
 	switch strategy {
-	case RefusalStrategySmart, RefusalStrategyRewrite, RefusalStrategyExplain, RefusalStrategyVague:
+	case RefusalStrategySmart, RefusalStrategyRewrite, RefusalStrategyExplain, RefusalStrategyVague, RefusalStrategyPermissive:
 		return strategy
 	default:
 		return RefusalStrategySmart
