@@ -291,7 +291,7 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	def.Description += " 已知工作区成品路径且只要原样发送时，直接用 send(files)。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
 	props["files"] = map[string]any{
 		"type":        "array",
-		"description": "直接按路径发送最多 10 个成品。图片用 as=photo，原文件用 as=document，无需再渲染或打包",
+		"description": "直接按路径发送最多 10 个成品，每个单独发一条。图片用 as=photo，原文件用 as=document；多个相关文件先打成一个压缩包再发",
 		"items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
