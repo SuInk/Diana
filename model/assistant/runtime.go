@@ -515,7 +515,8 @@ type Runtime struct {
 	likelyAI         likelyAIState
 	moodMu           sync.Mutex
 	moodPersistMu    sync.Mutex
-	goalPersistMu    sync.Mutex // persistGoals 排队写，最后写进去的总是最新一份
+	goalPersistMu    sync.Mutex           // persistGoals 排队写，最后写进去的总是最新一份
+	goalDrafts       map[string]goalDraft // 已有目标时又发来的新目标，等发起人选怎么处理；subagentMu 保护
 	// localRoomState 是本地群（local_room.go），第一次用到时建。
 	localRoomsOnce sync.Once
 	localRoomState *localRoomHub

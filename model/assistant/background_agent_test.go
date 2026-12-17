@@ -96,7 +96,7 @@ func TestBackgroundAgentStopsAtRoundLimit(t *testing.T) {
 	}
 }
 
-// 取消后交出已有进度；别的会话取消不了；同一会话同时最多两个。
+// 取消后交出已有进度；别的会话取消不了；同一会话同时开几个都行。
 func TestBackgroundAgentCancelAndLimits(t *testing.T) {
 	runtime, channel, event := backgroundTestRuntime()
 	tool := newDianaBackgroundTaskTool(runtime, event)
@@ -107,8 +107,8 @@ func TestBackgroundAgentCancelAndLimits(t *testing.T) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	ids := make([]string, 0, 2)
-	for range 2 {
+	ids := make([]string, 0, 3)
+	for range 3 {
 		out, err := tool.Run(context.Background(), map[string]any{"operation": "start", "goal": "长活"})
 		if err != nil {
 			t.Fatal(err)
@@ -116,9 +116,6 @@ func TestBackgroundAgentCancelAndLimits(t *testing.T) {
 		var started struct{ ID string }
 		_ = json.Unmarshal([]byte(out), &started)
 		ids = append(ids, started.ID)
-	}
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "start", "goal": "第三个"}); err == nil {
-		t.Fatal("同一会话第三个任务没被拦")
 	}
 	other := newDianaBackgroundTaskTool(runtime, MessageEvent{Kind: EventKindPrivate, UserID: "10002"})
 	if _, err := other.Run(context.Background(), map[string]any{"operation": "cancel", "id": ids[0]}); err == nil {
@@ -143,6 +140,7 @@ func TestBackgroundAgentCancelAndLimits(t *testing.T) {
 		t.Fatalf("取消通知 = %q", text)
 	}
 	_, _ = tool.Run(context.Background(), map[string]any{"operation": "cancel", "id": ids[1]})
+	_, _ = tool.Run(context.Background(), map[string]any{"operation": "cancel", "id": ids[2]})
 }
 
 // 长任务不占子任务并发槽：槽被占满时照样能跑。
@@ -172,7 +170,8 @@ func TestParseBackgroundAgentOutput(t *testing.T) {
 	}
 }
 
-func TestBackgroundAgentConcurrentStartHonorsLimit(t *testing.T) {
+// 并发开任务不设个数上限，也不丢登记。
+func TestBackgroundAgentConcurrentStartRegistersAll(t *testing.T) {
 	runtime, _, event := backgroundTestRuntime()
 	release := make(chan struct{})
 	defer close(release)
@@ -195,8 +194,8 @@ func TestBackgroundAgentConcurrentStartHonorsLimit(t *testing.T) {
 			started++
 		}
 	}
-	if started != backgroundAgentPerSession {
-		t.Fatalf("started %d, want %d", started, backgroundAgentPerSession)
+	if started != 20 || len(runtime.backgroundAgentsFor(event)) != 20 {
+		t.Fatalf("started %d, registered %d", started, len(runtime.backgroundAgentsFor(event)))
 	}
 }
 

@@ -31,13 +31,9 @@ const (
 	backgroundJobKind          = "background_job"
 	backgroundKindTask         = "task"
 	backgroundKindJob          = "job"
-	backgroundNeedInputTimeout = 30 * time.Minute
-	backgroundAgentPerSession  = 2
 	backgroundJobPerSession    = 4
 	backgroundAgentKeepDone    = time.Hour
 	backgroundAgentTitleRunes  = 80
-	backgroundAgentGoalRunes   = 4000
-	backgroundAgentMsgRunes    = 4000
 	backgroundReportMaxRunes   = 16000
 	backgroundProgressThrottle = 3 * time.Minute
 	backgroundHandoffTimeout   = 3 * time.Minute
@@ -247,9 +243,6 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 	if goal == "" {
 		return "", errors.New("goal is required")
 	}
-	if utf8.RuneCountInString(goal) > backgroundAgentGoalRunes {
-		return "", fmt.Errorf("goal 超过 %d 字，请写得精炼些，长材料放进文件让任务自己读", backgroundAgentGoalRunes)
-	}
 	title = strings.TrimSpace(title)
 	if title == "" {
 		title = truncateRunes(goal, 28)
@@ -276,9 +269,6 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 	r.subagentMu.Unlock()
 	if opts.IsGoal && goalRunning {
 		return "", errors.New("这个会话已经有一个目标在做，先 /goal clear 再设新的")
-	}
-	if running >= backgroundAgentPerSession {
-		return "", fmt.Errorf("这个会话已有 %d 个后台任务在跑，等它们结束或先取消一个", running)
 	}
 	if run == nil {
 		run = r.runBackgroundAgentRound
@@ -345,9 +335,6 @@ func (r *Runtime) sendBackgroundAgentMessage(actor MessageEvent, id, text string
 	}
 	if text == "" {
 		return backgroundAgentState{}, errors.New("message 需要 text")
-	}
-	if utf8.RuneCountInString(text) > backgroundAgentMsgRunes {
-		return backgroundAgentState{}, fmt.Errorf("补充内容超过 %d 字，请精简后再发", backgroundAgentMsgRunes)
 	}
 	cfg := r.effectiveConfigForEvent(actor)
 	session := sessionKey(actor)
@@ -426,11 +413,7 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 	round, resumedQuestion := state.Round, state.PendingQuestion
 	r.subagentMu.Unlock()
 	if resumedQuestion != "" && !r.waitForBackgroundInput(ctx, state) {
-		if ctx.Err() != nil {
-			reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
-			return PluginTaskResult{Reply: reply}, nil
-		}
-		reply := r.finalizeBackgroundTaskDelivery(ctx, state, "exhausted", "等待发起人补充信息超时，任务已暂停。最后提问："+resumedQuestion, handoff)
+		reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
 		return PluginTaskResult{Reply: reply}, nil
 	}
 	for state.MaxRounds <= 0 || round < state.MaxRounds {
@@ -478,11 +461,8 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 			r.sendBackgroundIntermediateHandoff(ctx, snapshot, "need_input", question, handoff)
 			// 挂起等待主会话通过 message 转交发起人的回答。
 			if !r.waitForBackgroundInput(ctx, state) {
-				if ctx.Err() != nil {
-					reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
-					return PluginTaskResult{Reply: reply}, nil
-				}
-				reply := r.finalizeBackgroundTaskDelivery(ctx, state, "exhausted", "等待发起人补充信息超时，任务已暂停。最后提问："+question, handoff)
+				// 等回答不设时限，只有被取消才走到这里。
+				reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
 				return PluginTaskResult{Reply: reply}, nil
 			}
 			// 收到回答后不白白扣光最后一轮，继续进入下一轮。
@@ -524,6 +504,7 @@ func (r *Runtime) consumePendingMessages(state *backgroundAgentState) {
 	state.PendingMessages = nil
 }
 
+// waitForBackgroundInput 等发起人回答，不设时限；只有任务被取消时返回 false。
 func (r *Runtime) waitForBackgroundInput(ctx context.Context, state *backgroundAgentState) bool {
 	// 已经先一步收到补充消息时立刻继续。
 	r.subagentMu.Lock()
@@ -533,13 +514,10 @@ func (r *Runtime) waitForBackgroundInput(ctx context.Context, state *backgroundA
 	if already {
 		return true
 	}
-	timer := time.NewTimer(backgroundNeedInputTimeout)
-	defer timer.Stop()
+	// 等回答不设时限：等的时候不调模型，目标也扛得过重启。
 	for {
 		select {
 		case <-ctx.Done():
-			return false
-		case <-timer.C:
 			return false
 		case <-wakeCh:
 			r.subagentMu.Lock()

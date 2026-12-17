@@ -190,3 +190,82 @@ func TestSlashGoalEdit(t *testing.T) {
 		t.Fatalf("请求里还是旧目标：%q", request)
 	}
 }
+
+// 照 Codex：已有目标在做时再设新目标，先让人选；replace 换掉从头做，edit 改目标保留进度，
+// keep 保留旧的。
+func TestSlashGoalOffersChoiceWhenGoalRunning(t *testing.T) {
+	runtime, _, event := goalTestRuntime(nil)
+	ctx := context.Background()
+	block := func(ctx context.Context, state backgroundAgentState) (string, error) {
+		if state.Round == 1 {
+			return "【进度】做了一点", nil
+		}
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	first, err := runtime.startGoal(ctx, event, "整理周报", 0, block, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		state, ok := runtime.currentGoal(event)
+		return ok && state.Round == 2
+	})
+	offer := runtime.runSlashGoal(ctx, event, "整理月报")
+	for _, want := range []string{"已经有一个目标在做", "整理周报", "整理月报", "/goal replace", "/goal edit", "/goal keep"} {
+		if !strings.Contains(offer, want) {
+			t.Fatalf("选择提示缺 %q：%q", want, offer)
+		}
+	}
+	if got := runtime.runSlashGoal(ctx, event, "keep"); !strings.Contains(got, "保留当前目标") {
+		t.Fatalf("/goal keep = %q", got)
+	}
+	if got := runtime.runSlashGoal(ctx, event, "replace"); !strings.Contains(got, "没有待选") {
+		t.Fatalf("keep 之后 replace = %q", got)
+	}
+
+	// edit：用暂存的新目标改，进度留着。
+	runtime.runSlashGoal(ctx, event, "整理月报")
+	if got := runtime.runSlashGoal(ctx, event, "edit"); !strings.Contains(got, "已改目标") {
+		t.Fatalf("/goal edit = %q", got)
+	}
+	state, _ := runtime.currentGoal(event)
+	if state.ID != first || state.Goal != "整理月报" || state.Round != 2 {
+		t.Fatalf("edit 后 = %+v", state)
+	}
+
+	// replace：旧目标结束，新目标从头做。
+	runtime.runSlashGoal(ctx, event, "整理年报")
+	if got := runtime.runSlashGoal(ctx, event, "replace"); !strings.Contains(got, "已设目标") {
+		t.Fatalf("/goal replace = %q", got)
+	}
+	current, _ := runtime.currentGoal(event)
+	if current.ID == first || current.Goal != "整理年报" {
+		t.Fatalf("replace 后 = %+v", current)
+	}
+	for _, s := range runtime.backgroundAgentsFor(event) {
+		if s.ID == first && s.Phase != "cancelled" {
+			t.Fatalf("旧目标没结束：%+v", s)
+		}
+	}
+	runtime.runSlashGoal(ctx, event, "clear")
+}
+
+// 等回答不设时限：一直等到回答或被取消。
+func TestBackgroundAgentWaitsForInputWithoutDeadline(t *testing.T) {
+	runtime, _, event := backgroundTestRuntime()
+	state := &backgroundAgentState{wakeCh: make(chan struct{}, 1)}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan bool, 1)
+	go func() { done <- runtime.waitForBackgroundInput(ctx, state) }()
+	select {
+	case <-done:
+		t.Fatal("没回答也没取消就不等了")
+	case <-time.After(100 * time.Millisecond):
+	}
+	cancel()
+	if <-done {
+		t.Fatal("取消后应返回 false")
+	}
+	_ = event
+}

@@ -9,7 +9,6 @@ import (
 	"strconv"
 	"strings"
 	"time"
-	"unicode/utf8"
 )
 
 // /goal 照 Codex 的 goal（developers.openai.com/cookbook/examples/codex/using_goals_in_codex，
@@ -21,6 +20,11 @@ import (
 //	/goal 预算 200k <目标>   同上，用完 20 万 token 就停；预算只在这样写明时才有
 //	/goal                    查看目标进度，同 /goal status
 //	/goal edit <新目标>      改目标，已做的轮次、记录和 token 用量都留着，下一轮按新目标做
+//
+// 已有目标在做时又发 /goal <新目标>，照 Codex 先让人选（它弹「Replace current goal /
+// Cancel」）：新目标先暂存，回 /goal replace 换掉旧目标从头做，/goal edit 改成新目标
+// 并保留进度，/goal keep 保留旧目标。
+//
 //	/goal clear              结束目标，已有进度照旧回流
 const goalCommandUsage = "用法：/goal <目标> 设目标并在后台做到完成；/goal 预算 200k <目标> 限定 token 用量；/goal 查看进度；/goal edit <新目标> 改目标；/goal clear 结束目标"
 
@@ -44,16 +48,44 @@ func (r *Runtime) runSlashGoal(ctx context.Context, event MessageEvent, args str
 	if denied, ok := requireSlashManager(cfg, event); !ok {
 		return denied
 	}
-	if strings.EqualFold(head, "edit") {
+	switch strings.ToLower(head) {
+	case "edit":
 		if rest == "" {
-			return goalCommandUsage
+			draft, ok := r.takeGoalDraft(event)
+			if !ok {
+				return goalCommandUsage
+			}
+			rest = draft.Goal
+		} else {
+			r.takeGoalDraft(event)
 		}
 		return r.editGoal(event, rest)
+	case "replace":
+		if rest != "" {
+			return goalCommandUsage
+		}
+		return r.replaceGoal(ctx, event)
+	case "keep":
+		if rest != "" {
+			return goalCommandUsage
+		}
+		if _, ok := r.takeGoalDraft(event); !ok {
+			return "没有待选的新目标。"
+		}
+		return "好，保留当前目标，新目标不设了。"
 	}
 	goal, budget, ok := parseGoalBudget(args)
 	if !ok || strings.TrimSpace(goal) == "" {
 		return goalCommandUsage
 	}
+	if current, ok := r.currentGoal(event); ok && !backgroundAgentFinished(current.Phase) {
+		return r.offerGoalChoice(event, current, goal, budget)
+	}
+	r.takeGoalDraft(event) // 直接设了新目标，之前没选的就作废
+	return r.launchGoal(ctx, event, goal, budget)
+}
+
+func (r *Runtime) launchGoal(ctx context.Context, event MessageEvent, goal string, budget int64) string {
 	id, err := r.startGoal(ctx, event, goal, budget, nil, nil)
 	if err != nil {
 		return "设目标失败：" + err.Error()
@@ -162,13 +194,55 @@ func (r *Runtime) renderGoalStatus(event MessageEvent) string {
 	return strings.Join(lines, "\n")
 }
 
+// goalDraft 是已有目标时又发来的新目标，留到发起人选了或又发了新目标为止。
+type goalDraft struct {
+	Goal   string
+	Budget int64
+}
+
+// offerGoalChoice 已有目标在做时，把新目标暂存起来，让发起人选怎么处理。
+func (r *Runtime) offerGoalChoice(event MessageEvent, current backgroundAgentState, goal string, budget int64) string {
+	r.subagentMu.Lock()
+	if r.goalDrafts == nil {
+		r.goalDrafts = map[string]goalDraft{}
+	}
+	r.goalDrafts[sessionKey(event)] = goalDraft{Goal: strings.TrimSpace(goal), Budget: budget}
+	r.subagentMu.Unlock()
+	return fmt.Sprintf("这个会话已经有一个目标在做（第 %s 轮）：%s\n要怎么处理新目标「%s」？\n"+
+		"/goal replace：结束当前目标，换成新目标从头做\n"+
+		"/goal edit：把当前目标改成新目标，已做的进度保留\n"+
+		"/goal keep：保留当前目标，不设新目标",
+		backgroundRoundLabel(current.Round, current.MaxRounds), truncateRunes(current.Goal, 60), truncateRunes(goal, 60))
+}
+
+// takeGoalDraft 取走本会话暂存的新目标。
+func (r *Runtime) takeGoalDraft(event MessageEvent) (goalDraft, bool) {
+	session := sessionKey(event)
+	r.subagentMu.Lock()
+	defer r.subagentMu.Unlock()
+	draft, ok := r.goalDrafts[session]
+	delete(r.goalDrafts, session)
+	return draft, ok
+}
+
+// replaceGoal 结束当前目标（已有进度照旧回流），用暂存的新目标从头开始。
+func (r *Runtime) replaceGoal(ctx context.Context, event MessageEvent) string {
+	draft, ok := r.takeGoalDraft(event)
+	if !ok {
+		return "没有待选的新目标；直接 /goal <目标> 设一个。"
+	}
+	if current, ok := r.currentGoal(event); ok && !backgroundAgentFinished(current.Phase) {
+		if r.cancelSessionSubagentTask(event, current.ID) {
+			r.markBackgroundAgentCancelled(event, current.ID)
+		}
+	}
+	return r.launchGoal(ctx, event, draft.Goal, draft.Budget)
+}
+
 // editGoal 照 Codex 的 /goal edit 改目标：已做的轮次、记录、发起人补充和 token 用量都留着，
 // 下一轮请求写明目标已被改过、以新的为准。正在等回答的目标，改完直接按新目标接着做。
 func (r *Runtime) editGoal(event MessageEvent, goal string) string {
 	goal = strings.TrimSpace(goal)
-	if utf8.RuneCountInString(goal) > backgroundAgentGoalRunes {
-		return fmt.Sprintf("目标超过 %d 字，请精简后再改。", backgroundAgentGoalRunes)
-	}
 	current, ok := r.currentGoal(event)
 	if !ok || backgroundAgentFinished(current.Phase) {
 		return "当前没有在做的目标，直接 /goal <目标> 设一个。"
