@@ -480,7 +480,7 @@ func canCoalesceHistoryReplyEntry(prevAssistant, prevTool llm.Message, prevItem 
 		return false
 	}
 	nextText := strings.TrimSpace(llm.HistoryReplyText(nextMessages[0]))
-	if nextText == "" || strings.HasPrefix(nextText, replyMarkerPrefix) || strings.HasPrefix(nextText, "<diana-quote ") {
+	if nextText == "" || strings.HasPrefix(nextText, replyMarkerPrefix) {
 		return false
 	}
 	if strings.TrimSpace(prevItem.Initiative) != strings.TrimSpace(nextItem.Initiative) {
@@ -562,7 +562,7 @@ func historyEntryImagePending(entry GroupPromptHistoryEntry) bool {
 //
 // 这条发言发出前执行成功的工具调用排在它前面，结果是占位（见 replyHistoryToolMessages）。
 func historyReplyMessages(item MessageEvent, text string) []llm.Message {
-	text = cleanStickerHistory(text)
+	text = cleanStickerHistory(upgradeLegacyChatMarkers(text))
 	key := messageHistoryDedupeKey(item)
 	if key == "" {
 		key = strconv.FormatInt(item.Time, 10) + "|" + text
