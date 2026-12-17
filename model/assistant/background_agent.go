@@ -47,6 +47,10 @@ const (
 
 	backgroundAgentProgressRunes = 600
 
+	// /goal 设的目标照 Codex 的 goal：一轮轮做到完成为止，所以比普通后台任务放得更宽。
+	goalAgentMaxRounds = 20
+	goalAgentTimeout   = 4 * time.Hour
+
 	backgroundAgentProgressTag  = "【进度】"
 	backgroundAgentNeedInputTag = "【提问】"
 	backgroundAgentDoneTag      = "【完成】"
@@ -61,6 +65,7 @@ type backgroundAgentState struct {
 	Session         string
 	Event           MessageEvent
 	Goal            string
+	IsGoal          bool // /goal 设的持久目标，见 goal_command.go
 	Round           int
 	MaxRounds       int
 	Notes           []string
@@ -222,6 +227,12 @@ func stripBackgroundSpawnTools(registry *agent.ToolRegistry) {
 
 // startBackgroundAgent 预约并启动一个后台 task，返回任务号。
 func (r *Runtime) startBackgroundAgent(ctx context.Context, event MessageEvent, title, goal string, maxRounds int, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
+	return r.startBackgroundAgentWith(ctx, event, title, goal, maxRounds, false, run, handoff)
+}
+
+// startBackgroundAgentWith 开一个后台 task；isGoal 时是 /goal 设的持久目标，轮数和总时限放宽，
+// 且一个会话同时只留一个。
+func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEvent, title, goal string, maxRounds int, isGoal bool, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
 	goal = strings.TrimSpace(goal)
 	if goal == "" {
 		return "", errors.New("goal is required")
@@ -235,8 +246,12 @@ func (r *Runtime) startBackgroundAgent(ctx context.Context, event MessageEvent, 
 	} else if utf8.RuneCountInString(title) > backgroundAgentTitleRunes {
 		title = truncateRunes(title, backgroundAgentTitleRunes)
 	}
-	if maxRounds <= 0 || maxRounds > backgroundAgentMaxRounds {
-		maxRounds = backgroundAgentMaxRounds
+	roundCap, timeout := backgroundAgentMaxRounds, backgroundAgentTimeout
+	if isGoal {
+		roundCap, timeout = goalAgentMaxRounds, goalAgentTimeout
+	}
+	if maxRounds <= 0 || maxRounds > roundCap {
+		maxRounds = roundCap
 	}
 	// 会话限额检查和登记必须串行；预留插件任务本身也会获取 subagentMu。
 	r.backgroundStartMu.Lock()
@@ -245,13 +260,17 @@ func (r *Runtime) startBackgroundAgent(ctx context.Context, event MessageEvent, 
 	now := time.Now()
 	r.subagentMu.Lock()
 	r.pruneBackgroundAgentsLocked(now)
-	running := 0
+	running, goalRunning := 0, false
 	for _, state := range r.backgroundAgents {
 		if state.Session == session && state.effectiveKind() == backgroundKindTask && !backgroundAgentFinished(state.Phase) {
 			running++
+			goalRunning = goalRunning || state.IsGoal
 		}
 	}
 	r.subagentMu.Unlock()
+	if isGoal && goalRunning {
+		return "", errors.New("这个会话已经有一个目标在做，先 /goal clear 再设新的")
+	}
 	if running >= backgroundAgentPerSession {
 		return "", fmt.Errorf("这个会话已有 %d 个后台任务在跑，等它们结束或先取消一个", running)
 	}
@@ -267,6 +286,7 @@ func (r *Runtime) startBackgroundAgent(ctx context.Context, event MessageEvent, 
 		Session:   session,
 		Event:     event,
 		Goal:      goal,
+		IsGoal:    isGoal,
 		MaxRounds: maxRounds,
 		Phase:     "queued",
 		StartedAt: now,
@@ -278,7 +298,7 @@ func (r *Runtime) startBackgroundAgent(ctx context.Context, event MessageEvent, 
 		Name:        "后台任务：" + truncateRunes(title, 24),
 		Request:     goal,
 		Key:         "bg-" + uuid.NewString(),
-		Timeout:     backgroundAgentTimeout,
+		Timeout:     timeout,
 		Unthrottled: true,
 		Run: func(taskCtx context.Context, services PluginTaskServices) (PluginTaskResult, error) {
 			return r.runBackgroundAgent(taskCtx, state, services, run, handoff)

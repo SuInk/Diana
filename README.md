@@ -136,6 +136,7 @@ Docker 部署在命令前加 `docker exec diana`，例如 `docker exec diana dia
 /stop       中断正在进行的回复和后台任务
 /compact    把较早的消息压缩成摘要
 /task       查看或取消后台任务
+/goal       设一个目标，在后台一轮轮做到完成
 /recall     引用一条消息发送，直接撤回
 /remove     引用表情包发送，移出表情包库
 /bind       跨平台绑定自己的账号
