@@ -44,10 +44,10 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 		Version: "0.2.1",
 		Description: "聊天里管会话、查状态的一组指令，都不经过模型、不进上下文。" +
 			"/new、/stop、/compact、/box reset、/task、/model：开新会话、中断任务、压缩上下文、重置工作区、管理后台任务、查看和切换模型。" +
-			"/goal：设一个目标让机器人在后台一轮轮做到完成，重启后接着做，可中途改目标。" +
+			"/goal：设一个目标在后台做到完成。" +
 			"/status 和触发词（默认 " + statusCommandTrigger + "，可在设置里改）：查运行状态，触发词不用 @ 也能叫醒，同一会话默认冷却 5 秒。" +
 			"私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息。" +
-			"默认只有主人和管理员能用，查状态和会话管理两组可分别在设置里放开给所有人；/model、/box reset 和设目标、改目标始终仅限主人和管理员。",
+			"默认只有主人和管理员能用，查状态和会话管理两组可分别在设置里放开给所有人；/model、/box reset 和设目标始终仅限主人和管理员。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
