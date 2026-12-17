@@ -256,7 +256,7 @@ func (t *dianaSubtaskTool) startAgents(ctx context.Context, tasks []subtaskReque
 	}
 	event := t.event
 	dir := agent.WorkspaceOutputsDir + "/subtask-" + uuid.NewString()[:8]
-	batch := subtaskAgentBatch{event: event, tasks: tasks, then: then, concurrency: subtaskMaxConcurrency, stall: t.stall, run: t.agentRun}
+	batch := subtaskAgentBatch{event: event, tasks: tasks, then: then, concurrency: subtaskConcurrency, stall: t.stall, run: t.agentRun}
 	if batch.run == nil {
 		batch.run = t.runtime.runSubtaskAgent
 	}

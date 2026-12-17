@@ -20,10 +20,10 @@ import (
 
 const (
 	dianaSubtaskToolName = "subtask"
-	// 照 Claude Code 的子 agent：一轮派几个、写多长都不限，只限同时在跑的个数（它同时至少
-	// 20 个）。不填并发时用 subtaskDefaultConcurrency，免得一批几十个搜索一起撞上游限流。
-	subtaskDefaultConcurrency = 3
-	subtaskMaxConcurrency     = 20
+	// 照 Pi 的 subagent 示例扩展（MAX_PARALLEL_TASKS = 8、MAX_CONCURRENCY = 4）：一次最多
+	// 派 8 个，超了整次报错让模型拆开提交；同一批固定 4 个一起跑，后面的排队。
+	subtaskMaxTasks    = 8
+	subtaskConcurrency = 4
 	// searchSubtaskMaxSteps 给单个 search Worker 设工具调用硬上限（并行调用各算 1 次）。
 	// 1 次 web_search 可并行搜最多 10 条查询，1 次 browser 的 read 动作可用 url+urls 并行读
 	// 最多 3 页；6 次调用足够 2 批检索加 4 批一手正文核对，预算耗尽后 Runner 自动进入禁止
@@ -157,11 +157,10 @@ func (t *dianaSubtaskTool) InputSchema() map[string]any {
 		"source_policy": toolEnumParam("搜索来源偏好。", "primary", "balanced", "community"),
 	})
 	return toolObjectSchema(nil, map[string]any{
-		"tasks":           map[string]any{"type": "array", "description": "一次提交的任务，至少 1 个。", "minItems": 1, "items": task},
-		"then":            toolStringParam("agent 任务全部结束后的收尾要做什么，例如按顺序合并成一个文件发出、汇总成一条结论；不填就把各部分结果按顺序交付给对方。"),
-		"max_concurrency": toolIntParam(fmt.Sprintf("本批同时跑几个，不填时为 %d，最多 %d。", subtaskDefaultConcurrency, subtaskMaxConcurrency), 1, subtaskMaxConcurrency),
-		"read_id":         toolStringParam("续读本轮某个子任务的完整结果：传结果里的 id，配合 start_line；不会重新执行。"),
-		"start_line":      toolIntParam("配合 read_id：从第几行开始读，从 1 起，传上次返回的 next_line。", 1, 100000000),
+		"tasks":      map[string]any{"type": "array", "description": fmt.Sprintf("一次提交的任务，1 到 %d 个，同时跑 %d 个。", subtaskMaxTasks, subtaskConcurrency), "minItems": 1, "maxItems": subtaskMaxTasks, "items": task},
+		"then":       toolStringParam("agent 任务全部结束后的收尾要做什么，例如按顺序合并成一个文件发出、汇总成一条结论；不填就把各部分结果按顺序交付给对方。"),
+		"read_id":    toolStringParam("续读本轮某个子任务的完整结果：传结果里的 id，配合 start_line；不会重新执行。"),
+		"start_line": toolIntParam("配合 read_id：从第几行开始读，从 1 起，传上次返回的 next_line。", 1, 100000000),
 	})
 }
 
@@ -176,11 +175,7 @@ func (t *dianaSubtaskTool) Run(ctx context.Context, input map[string]any) (strin
 	if err != nil {
 		return "", err
 	}
-	concurrency := intFromAny(input["max_concurrency"])
-	if concurrency <= 0 {
-		concurrency = subtaskDefaultConcurrency
-	}
-	concurrency = min(concurrency, subtaskMaxConcurrency)
+	concurrency := subtaskConcurrency
 	// agent 任务登记成后台批次马上返回，其余的照旧在这一轮里跑完。
 	var agents, inline []subtaskRequest
 	var agentIndex, inlineIndex []int
@@ -319,47 +314,15 @@ func (r *Runtime) runSubtaskHandoffFinish(ctx context.Context, event MessageEven
 	return r.runBackgroundSubtaskStep(ctx, event, subtaskHandoffFinishPrompt, false, request)
 }
 
-// marshalSubtaskBatch 照 Pi 的做法把各子任务的完整结果按顺序装进单次上限：前面的
-// 给全文，装不下的那个给到最后一个装得下的整行，后面的 output 留空，都标上
-// output_next_line，message 写明怎么用 read_id 续读。以前普通子任务截到 1200 字、
-// 调研截到 4000 字，后面的结论直接没了。
+// marshalSubtaskBatch 照 Pi 的 subagent 示例扩展（并行时每个任务各有自己的 50KB）：
+// 每个子任务的 output 各自最多 budget 字，互不挤占；超出的按整行给到装得下为止，标上
+// output_next_line，message 写明怎么用 read_id 续读。以前整批共用一份 budget，排在前面的
+// 长结果把后面的挤成空。整批结果因此可能超过单次上限，Runner 对 subtask 不再二次截断。
 func marshalSubtaskBatch(results []subtaskResult, budget int) (string, error) {
-	// reserve 是 output 以外的 JSON 骨架和续读说明占的字数：先按去掉 output 的骨架
-	// 估，排完还超就按超出量收紧再排。
-	skeleton := make([]subtaskResult, len(results))
-	for index, result := range results {
-		result.Output, result.OutputNextLine, result.OutputTotalLines = "", 1, 1
-		skeleton[index] = result
-	}
-	raw, err := json.Marshal(subtaskBatchResult{Results: skeleton})
-	if err != nil {
-		return "", fmt.Errorf("diana subtask: encode results: %w", err)
-	}
-	reserve := utf8.RuneCount(raw) + 200 + 40*len(results)
-	for {
-		body, err := json.Marshal(subtaskBatchPage(results, budget, reserve))
-		if err != nil {
-			return "", fmt.Errorf("diana subtask: encode results: %w", err)
-		}
-		over := utf8.RuneCount(body) - budget
-		if over <= 0 || reserve >= budget {
-			return string(body), nil
-		}
-		reserve += over
-	}
-}
-
-func subtaskBatchPage(results []subtaskResult, budget, reserve int) subtaskBatchResult {
 	page := subtaskBatchResult{Results: make([]subtaskResult, len(results))}
-	remaining := max(0, budget-reserve)
 	var incomplete []string
 	for index, result := range results {
-		window := takeTextLines(result.Output, 1, remaining, jsonStringRunes)
-		remaining = max(0, remaining-jsonStringRunes(window.Text))
-		if !window.Whole() {
-			// 照顺序给：这一个没给全，后面的都留到续读，免得顺序乱掉。
-			remaining = 0
-		}
+		window := takeTextLines(result.Output, 1, budget, jsonStringRunes)
 		result.Output = window.Text
 		switch {
 		case !window.Complete():
@@ -371,9 +334,13 @@ func subtaskBatchPage(results []subtaskResult, budget, reserve int) subtaskBatch
 		page.Results[index] = result
 	}
 	if len(incomplete) > 0 {
-		page.Message = fmt.Sprintf("部分结果超出单次上限 %d 字，已按整行给出前面部分，没给出的：%s。用 subtask 传 read_id 和 start_line 续读，不会重新执行；读完之前不要把它当成完整结论。", budget, strings.Join(incomplete, "；"))
+		page.Message = fmt.Sprintf("部分结果超出每个任务的单次上限 %d 字，已按整行给出前面部分，没给出的：%s。用 subtask 传 read_id 和 start_line 续读，不会重新执行；读完之前不要把它当成完整结论。", budget, strings.Join(incomplete, "；"))
 	}
-	return page
+	body, err := json.Marshal(page)
+	if err != nil {
+		return "", fmt.Errorf("diana subtask: encode results: %w", err)
+	}
+	return string(body), nil
 }
 
 // readOutput 续读本轮某个子任务的完整结果。
@@ -437,6 +404,9 @@ func parseSubtaskRequests(input map[string]any) ([]subtaskRequest, error) {
 	}
 	if len(items) == 0 {
 		return nil, fmt.Errorf("diana subtask: tasks 至少要有 1 个任务")
+	}
+	if len(items) > subtaskMaxTasks {
+		return nil, fmt.Errorf("diana subtask: 一次最多 %d 个任务，这次 %d 个；拆成几次提交", subtaskMaxTasks, len(items))
 	}
 	seen := map[string]bool{}
 	tasks := make([]subtaskRequest, 0, len(items))

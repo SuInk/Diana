@@ -93,7 +93,6 @@ func TestSubtaskExpertRoutesToExpertModelAndEnforcesTurnCap(t *testing.T) {
 
 	// 一轮里调几次专家都行，不再限 2 次。
 	out, err := tool.Run(context.Background(), map[string]any{
-		"max_concurrency": 1,
 		"tasks": []any{
 			map[string]any{"id": "e1", "mode": "expert", "objective": "分析死锁根因", "material": "goroutine 1: lock A -> lock B; goroutine 2: lock B -> lock A"},
 			map[string]any{"id": "e2", "mode": "expert", "objective": "给出无锁队列替代方案"},

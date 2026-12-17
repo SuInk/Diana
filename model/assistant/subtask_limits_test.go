@@ -103,22 +103,27 @@ func TestSubtaskAgentBatchesNotCappedPerSession(t *testing.T) {
 	}
 }
 
-// 一轮派几个、材料写多长都不限。
-func TestSubtaskToolAcceptsLargeFanOutAndMaterial(t *testing.T) {
+// 照 Pi：一次最多 8 个，材料写多长不限；超过 8 个整次报错、一个都不跑，让模型拆开提交。
+func TestSubtaskToolCapsTasksPerCallButNotMaterial(t *testing.T) {
 	runtime, provider := subtaskRuntime("结论")
 	tool := newDianaSubtaskTool(runtime, MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1"})
-	tasks := make([]any, 0, 12)
-	for index := range 12 {
+	tasks := make([]any, 0, subtaskMaxTasks+1)
+	for index := range subtaskMaxTasks + 1 {
 		tasks = append(tasks, map[string]any{"id": fmt.Sprint(index), "mode": "analyze", "objective": strings.Repeat("问", 2000), "material": strings.Repeat("材", 10000)})
 	}
-	// 记请求的假 provider 不是并发安全的，这里一个个跑。
-	if _, err := tool.Run(context.Background(), map[string]any{"tasks": tasks, "max_concurrency": 1}); err != nil {
+	if _, err := tool.Run(context.Background(), map[string]any{"tasks": tasks}); err == nil || !strings.Contains(err.Error(), "拆成几次提交") {
+		t.Fatalf("超过 %d 个应报错让模型拆开：%v", subtaskMaxTasks, err)
+	}
+	if len(provider.requests) != 0 {
+		t.Fatalf("超限时不应跑任何任务，实际调用 %d 次", len(provider.requests))
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"tasks": tasks[:subtaskMaxTasks]}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := tool.Run(context.Background(), map[string]any{"tasks": tasks[:1]}); err != nil {
 		t.Fatalf("同一轮再派被拦：%v", err)
 	}
-	if len(provider.requests) != 13 {
+	if len(provider.requests) != subtaskMaxTasks+1 {
 		t.Fatalf("provider calls = %d", len(provider.requests))
 	}
 }

@@ -111,8 +111,7 @@ Worker 输出是调查材料，不是最终回答。嘉然需要负责：
       "id": "tradeoffs",
       "objective": "查找多 Agent 搜索的成本、延迟和质量权衡"
     }
-  ],
-  "max_concurrency": 3
+  ]
 }
 ```
 
@@ -120,13 +119,12 @@ Worker 输出是调查材料，不是最终回答。嘉然需要负责：
 
 | 字段 | 必填 | 说明 |
 | --- | --- | --- |
-| `tasks` | 是 | 一批相互独立的任务；默认单轮最多 8 个，可按机器人配置，硬上限 16 个 |
+| `tasks` | 是 | 一批相互独立的任务，一次最多 8 个（`subtaskMaxTasks`），超过整次报错让模型拆开提交 |
 | `tasks[].id` | 是 | 本批内唯一且稳定，用于匹配返回结果 |
 | `tasks[].objective` | 是 | Worker 的明确目标，不应只是宽泛主题 |
 | `tasks[].queries` | 否 | 主 Agent 已知的起始搜索词，Worker 仍可调整 |
 | `tasks[].material` | 否 | 完成任务必需的背景材料，不传完整聊天历史 |
 | `tasks[].source_policy` | 否 | `primary`、`balanced` 或 `community` |
-| `max_concurrency` | 否 | 调用方期望并发数，只能向下收窄机器人配置，运行时还要应用全局上限 |
 
 `source_policy` 只影响来源偏好，不能伪造来源质量：
 
@@ -208,19 +206,19 @@ Worker 不应只返回自然语言长文。结构化的 `findings` 和 `sources`
 | 项目 | 默认值 | 硬上限建议 |
 | --- | ---: | ---: |
 | 单轮任务总数 | 8 | 16 |
-| 单批并发数 | 3 | 4 |
+| 单批并发数 | 4 | 4 |
 | 每个 Search Worker 工具步骤 | 跟随 Agent 配置 | 跟随 Runner 全局安全上限 |
 | 每个任务超时 | 分析 90 秒 / 搜索 180 秒 | 分析 90 秒 / 搜索 180 秒 |
 | 单任务返回正文 | 分析 1,200 字符 / 搜索 4,000 字符 | 分析 1,200 字符 / 搜索 4,000 字符 |
 | 委派深度 | 1 | 1 |
 
-并发需要同时受三层约束：
+照 Pi 的 subagent 示例扩展（`MAX_PARALLEL_TASKS = 8`、`MAX_CONCURRENCY = 4`）：
 
-1. 请求中的 `max_concurrency`；
-2. 固定的单批并发上限 3（`subtaskMaxConcurrency`）；
-3. Runtime 全局模型并发闸门。
+1. 一次调用最多 8 个任务（`subtaskMaxTasks`），超过时整次报错、一个都不跑；
+2. 同一批固定 4 个一起跑（`subtaskConcurrency`），后面的排队，模型不能调；
+3. 另受 Runtime 全局模型并发闸门约束。
 
-最终并发数取三者中的最小值。单轮任务总数固定为 8（`subtaskMaxTasks`），不可配置；调用参数不能抬高这两个预算，也不能绕过全局模型并发限制。
+每个任务的结果也照 Pi（并行时每个任务各有 50KB）各自最多一次工具结果上限（2 万字），互不挤占，超出的用 `read_id` 续读；Runner 对 `subtask` 不再按单次上限二次截断整批结果。
 
 每个 Worker 独立计时和失败。父调用等待所有 Worker 结束，或在父上下文取消时统一取消仍在运行的 Worker。批内任务完成顺序不影响最终结果顺序。
 
