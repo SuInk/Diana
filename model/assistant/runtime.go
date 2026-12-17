@@ -497,8 +497,6 @@ type Runtime struct {
 	messageStore  MessageHistoryStore
 	// speakerCache 缓存各会话的发言人名录，记忆召回比对昵称用，见 speaker_directory.go。
 	speakerCache speakerDirectoryCache
-	// peerNames 记各群里别人用的昵称，和触发词撞名时那个词在这个群不算叫机器人，见 trigger_name_clash.go。
-	peerNames peerNameIndex
 	// aliasSalt 是脱敏别名的全局盐，进程内只定一次，落库后跨重启不变。
 	aliasSalt        string
 	inboundStore     InboundEventStore
@@ -1914,14 +1912,6 @@ func (r *Runtime) effectiveConfigForEvent(event MessageEvent) BotConfig {
 }
 
 func (r *Runtime) effectiveConfigForEventLocked(event MessageEvent) BotConfig {
-	cfg := r.groupConfigForEventLocked(event)
-	if event.Kind == EventKindGroup || event.Kind == EventKindNotice {
-		cfg.GroupTriggers = r.peerNames.dropClashing(event, cfg.GroupTriggers)
-	}
-	return cfg
-}
-
-func (r *Runtime) groupConfigForEventLocked(event MessageEvent) BotConfig {
 	cfg := r.profileConfigLocked(event.ProfileID)
 	if (event.Kind != EventKindGroup && event.Kind != EventKindNotice) || strings.TrimSpace(event.GroupID) == "" || r.groupConfigs == nil {
 		return cfg
