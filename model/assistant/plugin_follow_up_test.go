@@ -6,176 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/SuInk/diana/model/llm"
 )
-
-func TestPluginFollowUpAddsNaturalComment(t *testing.T) {
-	// 插件把内容发出去之后，机器人应该像群友那样再接一句。
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"这个我看过，确实好笑"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-	if err := runtime.sendDirectPluginResponse(context.Background(), event, "链接解析结果", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "链接解析结果"})
-
-	waitForCondition(t, time.Second, func() bool { return len(channel.sentSnapshot()) == 2 })
-	sent := channel.sentSnapshot()
-	if sent[0].Text != "链接解析结果" || sent[1].Text != "这个我看过，确实好笑" {
-		t.Fatalf("sent = %#v", sent)
-	}
-
-	// 跟评直接携带刚发出的正文，不依赖历史异步写回。
-	requests := provider.requestsSnapshot()
-	if len(requests) == 0 {
-		t.Fatal("follow-up did not reach the model")
-	}
-	var sawSentContent bool
-	for _, msg := range requests[len(requests)-1].Messages {
-		if msg.Role == llm.RoleUser && strings.Contains(msg.Content, "链接解析结果") {
-			sawSentContent = true
-		}
-	}
-	if !sawSentContent {
-		t.Fatalf("follow-up prompt missed the just-sent content: %#v", requests[len(requests)-1].Messages)
-	}
-}
-
-func TestPluginFollowUpUsesExplicitChatSegmentation(t *testing.T) {
-	withFastSendTiming(t)
-	reply := "先核对更新包校验和版本匹配喵" + notificationSplitMarker + "失败时还要确认能够回退到旧版本喵"
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{reply}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "插件事实内容"})
-
-	waitForCondition(t, time.Second, func() bool { return len(channel.sentSnapshot()) == 2 })
-	sent := channel.sentSnapshot()
-	if len(sent) != 2 || sent[0].Text != "先核对更新包校验和版本匹配喵" || sent[1].Text != "失败时还要确认能够回退到旧版本喵" {
-		t.Fatalf("插件跟评没有按自然意群分条：%#v", sent)
-	}
-}
-
-func TestPluginFollowUpNormalizesChatMarkup(t *testing.T) {
-	// 生产 2026-12-06：跟评模型照着主聊天写了 <message>，标记原样发进了群。
-	withFastSendTiming(t)
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"翻译过来就是「联合声明」<message>两家对头突然联手，还挺少见的</message>"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "插件事实内容"})
-
-	waitForCondition(t, time.Second, func() bool { return len(channel.sentSnapshot()) == 2 })
-	sent := channel.sentSnapshot()
-	if len(sent) != 2 || sent[0].Text != "翻译过来就是「联合声明」" || sent[1].Text != "两家对头突然联手，还挺少见的" {
-		t.Fatalf("跟评没有去掉聊天标记：%#v", sent)
-	}
-}
-
-func TestPluginFollowUpStaysQuietOnSilentMarkup(t *testing.T) {
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"<silent reason=\"没什么好说\"/>"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "插件事实内容"})
-
-	waitForCondition(t, time.Second, func() bool { return len(provider.requestsSnapshot()) > 0 })
-	time.Sleep(100 * time.Millisecond)
-	if sent := channel.sentSnapshot(); len(sent) != 0 {
-		t.Fatalf("静默标记不该发出任何消息：%#v", sent)
-	}
-}
-
-func TestPluginFollowUpUsesBilibiliVideoFramesAsFallback(t *testing.T) {
-	if _, err := exec.LookPath("ffmpeg"); err != nil {
-		t.Skip("ffmpeg is not installed")
-	}
-	videoPath := filepath.Join(t.TempDir(), "resolved.mp4")
-	cmd := exec.Command("ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=10:duration=1", "-pix_fmt", "yuv420p", videoPath)
-	if output, err := cmd.CombinedOutput(); err != nil {
-		t.Fatalf("create sample video: %v: %s", err, output)
-	}
-
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"画面里是测试图案。"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{
-		FollowUp:  true,
-		Reply:     "[Bilibili] 示例视频\nUP主：测试用户",
-		VideoURLs: []string{videoPath},
-	})
-
-	waitForCondition(t, 5*time.Second, func() bool { return len(provider.requestsSnapshot()) > 0 })
-	request := provider.requestsSnapshot()[0]
-	if images := requestImageCount(request); images == 0 {
-		t.Fatalf("resolved video frames did not reach follow-up request: %#v", request.Messages)
-	}
-	var mediaPriority bool
-	var fallbackInstruction bool
-	for _, message := range request.Messages {
-		if message.Priority == llm.MessagePriorityPlugin && len(message.Parts) > 1 {
-			mediaPriority = true
-			if strings.Contains(message.Content, "视频抽样帧") && strings.Contains(message.Content, "平台总结为准") {
-				fallbackInstruction = true
-			}
-		}
-	}
-	if !mediaPriority {
-		t.Fatalf("follow-up media was not protected as plugin evidence: %#v", request.Messages)
-	}
-	if !fallbackInstruction {
-		t.Fatalf("Bilibili follow-up did not retain the visual fallback boundary: %#v", request.Messages)
-	}
-}
-
-func TestPluginFollowUpStaysQuietWhenNotRequested(t *testing.T) {
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"不该出现"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: false})
-	if len(channel.sentSnapshot()) != 0 || len(provider.requestsSnapshot()) != 0 {
-		t.Fatal("follow-up ran without the plugin asking for it")
-	}
-}
-
-func TestPluginFollowUpSkipsWhenModelHasNothingToSay(t *testing.T) {
-	// 没什么可说时模型回 SKIP，不该把这个词发到群里。
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"SKIP"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "链接解析结果"})
-	if len(channel.sentSnapshot()) != 0 {
-		t.Fatalf("SKIP was sent to the group: %#v", channel.sentSnapshot())
-	}
-}
 
 func TestResolverReplyDropsModelFacingLabel(t *testing.T) {
 	// Context 的「链接解析结果：」是给模型的来源标签，发到群里就是机器腔。
@@ -282,83 +118,6 @@ func TestResolverDeliveryReservationExpires(t *testing.T) {
 	}
 }
 
-func TestFollowUpPromptUsesGlobalReplyStyleWithoutSkipGate(t *testing.T) {
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"这条确实接上刚才聊的内容了。"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-	if err := runtime.sendDirectPluginResponse(context.Background(), event, "链接解析结果", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true, Reply: "链接解析结果"})
-	waitForCondition(t, time.Second, func() bool { return len(provider.requestsSnapshot()) > 0 })
-
-	prompt := ""
-	for _, message := range provider.requestsSnapshot()[0].Messages {
-		if message.Role == llm.RoleUser && message.Priority == llm.MessagePriorityCurrent {
-			prompt = message.Content
-		}
-	}
-	if prompt == "" {
-		t.Fatal("follow-up prompt not found")
-	}
-	for _, want := range []string{"语气和长度照平时聊天", "拿不准的别说成事实"} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("follow-up prompt missing %q: %s", want, prompt)
-		}
-	}
-	if strings.Contains(prompt, "SKIP") || strings.Contains(prompt, "一句话") {
-		t.Fatalf("follow-up prompt still overrides the global reply style: %s", prompt)
-	}
-	if sent := channel.sentSnapshot(); len(sent) != 2 {
-		t.Fatalf("enabled follow-up was not sent: %#v", sent)
-	}
-}
-
-func TestPluginFollowUpHonorsGlobalReplyLength(t *testing.T) {
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{strings.Repeat("啰", 200), "压缩后的跟评"}}
-	runtime := NewRuntime(
-		BotConfig{BotAccount: "42", MaxReplyChars: 12},
-		channel, NewPluginManager(), nil, nil, nil,
-		func() (LLMProvider, error) { return provider, nil },
-	)
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true})
-
-	waitForCondition(t, time.Second, func() bool { return len(channel.sentSnapshot()) == 1 })
-	sent := channel.sentSnapshot()
-	limit := 12
-	if runes := []rune(sent[0].Text); len(runes) > limit {
-		t.Fatalf("跟评没有按配置压缩，长度 %d：%q", len(runes), sent[0].Text)
-	}
-	if sent[0].Text != "压缩后的跟评" || len(provider.requestsSnapshot()) != 2 {
-		t.Fatal("follow-up did not use the compressed reply")
-	}
-}
-
-// 上游任务的 ctx 被取消（解析慢、轮询这一轮结束）不该顺手把跟评也取消掉：
-// 跟评有自己的预算，否则会毫无规律地时有时无。
-func TestPluginFollowUpSurvivesCancelledUpstreamContext(t *testing.T) {
-	channel := &recordingChannel{}
-	provider := &sequenceLLMProvider{replies: []string{"接一句"}}
-	runtime := NewRuntime(BotConfig{BotAccount: "42"}, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) {
-		return provider, nil
-	})
-	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	cancel() // 上游已经收工
-	runtime.maybeSendPluginFollowUp(ctx, event, PluginResponse{FollowUp: true})
-
-	waitForCondition(t, time.Second, func() bool { return len(channel.sentSnapshot()) == 1 })
-	if got := channel.sentSnapshot(); len(got) != 1 || got[0].Text != "接一句" {
-		t.Fatalf("上游 ctx 取消后跟评没能发出：%#v", got)
-	}
-}
-
 // 跟评脱离上游取消，但不另设总期限：模型请求按单次上限计时。
 func TestFollowUpContextDetachedWithoutDeadline(t *testing.T) {
 	parent, cancelParent := context.WithCancel(context.Background())
@@ -383,7 +142,7 @@ func TestFollowUpFailureIsAudited(t *testing.T) {
 	runtime.SetAppLogWriter(logs)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m1"}
 
-	runtime.maybeSendPluginFollowUp(context.Background(), event, PluginResponse{FollowUp: true})
+	runtime.followUpComment(context.Background(), followUpKindRepositoryWatch, event, "仓库动态正文")
 
 	waitForCondition(t, time.Second, func() bool { return len(logs.entriesSnapshot()) > 0 })
 	entries := logs.entriesSnapshot()
@@ -442,7 +201,7 @@ func TestFollowUpInstructionAnchorsCurrentContent(t *testing.T) {
 }
 
 func TestFollowUpCustomPromptReachesModel(t *testing.T) {
-	for _, kind := range []followUpKind{followUpKindPlugin, followUpKindRepositoryWatch} {
+	for _, kind := range []followUpKind{followUpKindRepositoryWatch} {
 		t.Run(kind.usageTag(), func(t *testing.T) {
 			const custom = "只谈本次推送中最值得注意的变化，用我的自定义语气回复。"
 			provider := &sequenceLLMProvider{replies: []string{"本次变化值得注意。"}}
@@ -474,18 +233,13 @@ func TestFollowUpCustomPromptReachesModel(t *testing.T) {
 }
 
 func TestFollowUpPluginPromptOverrides(t *testing.T) {
-	for _, kind := range []followUpKind{followUpKindPlugin, followUpKindRepositoryWatch} {
+	for _, kind := range []followUpKind{followUpKindRepositoryWatch} {
 		for _, groupValue := range []string{"未覆盖", "群内跟评要求", " "} {
 			t.Run(kind.usageTag()+"/"+groupValue, func(t *testing.T) {
 				manager := enableResolverForTest(NewDefaultPluginManager())
-				for _, id := range []string{resolverPluginID, repositoryWatchPluginID} {
-					if _, err := manager.UpdateSettings(id, map[string]any{pluginSettingFollowUpPrompt: id + "专用跟评"}); err != nil {
-						t.Fatal(err)
-					}
-				}
-				id := resolverPluginID
-				if kind == followUpKindRepositoryWatch {
-					id = repositoryWatchPluginID
+				id := repositoryWatchPluginID
+				if _, err := manager.UpdateSettings(id, map[string]any{pluginSettingFollowUpPrompt: id + "专用跟评"}); err != nil {
+					t.Fatal(err)
 				}
 				cfg := BotConfig{BotAccount: "42", PromptOverrides: PromptOverrides{promptFollowUpSpec.Key: "旧版自定义跟评"}}
 				provider := &sequenceLLMProvider{replies: []string{"点评"}}
@@ -547,7 +301,7 @@ func TestFollowUpTrimsHistoryAndSkipsCrossGroupSearch(t *testing.T) {
 	})
 	runtime.SetMessageHistoryStore(store)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "g1", UserID: "u1", MessageID: "m-cur", Time: 2000}
-	if got := runtime.followUpComment(context.Background(), followUpKindPlugin, event, "【视频】猫猫打滚"); got != "有意思" {
+	if got := runtime.followUpComment(context.Background(), followUpKindRepositoryWatch, event, "【视频】猫猫打滚"); got != "有意思" {
 		t.Fatalf("followUpComment = %q, want 有意思", got)
 	}
 	if store.searches != 0 {
@@ -608,7 +362,9 @@ func (p stubHeyboxResolverPlugin) Handle(_ context.Context, req PluginRequest) (
 	}, nil
 }
 
-func TestResolverFollowUpIncludesSenderAccompanyingRequest(t *testing.T) {
+// 卡片发出后，那句点评就是这一轮主回复：同一套工具，解析结果作为插件上下文交给模型，
+// 发链接时附的话就是当前消息本身，不再另拼一段跟评要求。
+func TestResolverCardThenMainReplyAnswersAccompanyingRequest(t *testing.T) {
 	withFastSendTiming(t)
 	plugin := stubHeyboxResolverPlugin{
 		title:  "Claude被曝破解RSA-2048，真的假的？",
@@ -641,49 +397,43 @@ func TestResolverFollowUpIncludesSenderAccompanyingRequest(t *testing.T) {
 		t.Fatalf("HandleEvent() error = %v", err)
 	}
 	waitForCondition(t, 2*time.Second, func() bool {
-		return len(channel.callsSnapshot()) == 1 && len(channel.sentSnapshot()) == 1
+		return len(channel.callsSnapshot()) >= 1 && len(channel.sentSnapshot()) == 1
 	})
 	if got := channel.sentSnapshot()[0].Text; got != "这明显是标题党谣言喵" {
-		t.Fatalf("follow-up reply = %q", got)
+		t.Fatalf("main reply = %q", got)
 	}
-
-	var currentPrompt string
-	for _, req := range provider.requestsSnapshot() {
-		for _, msg := range req.Messages {
-			if msg.Role == llm.RoleUser && msg.Priority == llm.MessagePriorityCurrent && strings.Contains(msg.Content, "Claude被曝破解RSA-2048") {
-				currentPrompt = msg.Content
-			}
+	forwardCards := 0
+	for _, call := range channel.callsSnapshot() {
+		if call.action == "send_group_forward_msg" {
+			forwardCards++
 		}
 	}
-	for _, want := range []string{
-		"Claude被曝破解RSA-2048",
-		"发送这条链接的用户同时对你说",
-		"然然 锐评一下",
-		"这一轮就是回应它",
-		"标题不算正文",
-	} {
-		if !strings.Contains(currentPrompt, want) {
-			t.Fatalf("follow-up prompt missing %q: %s", want, currentPrompt)
-		}
-	}
-	if strings.Contains(currentPrompt, "SKIP") || strings.Contains(currentPrompt, "一句话") {
-		t.Fatalf("follow-up prompt leaked forbidden gate words: %s", currentPrompt)
+	if forwardCards != 1 {
+		t.Fatalf("card should be sent exactly once, calls = %#v", channel.callsSnapshot())
 	}
 
-	// 纯分享卡片（CQ:json）展开的标题不是用户手打附言，不应被当成用户提问注入。
-	cardOnly := MessageEvent{
-		Kind:       EventKindGroup,
-		SelfID:     "42",
-		GroupID:    "20001",
-		UserID:     "10001",
-		MessageID:  "heybox-card-only",
-		RawMessage: `[CQ:json,data={"app":"com.tencent.mannounce","meta":{"detail_1":{"qqdocurl":"https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=b8fd72e6ecdb"}}}]`,
-		Segments: []MessageSegment{
-			{Type: "json", Data: map[string]string{"data": `{"meta":{"detail_1":{"title":"标题","qqdocurl":"https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?link_id=b8fd72e6ecdb"}}}`}},
-		},
+	requests := provider.requestsSnapshot()
+	if len(requests) == 0 {
+		t.Fatal("main reply did not reach the model")
 	}
-	if got := runtime.pluginFollowUpUserRequest(followUpKindPlugin, cardOnly); got != "" {
-		t.Fatalf("card-only follow-up user request = %q, want empty", got)
+	last := requests[len(requests)-1]
+	var sawFacts, sawRequest bool
+	for _, msg := range last.Messages {
+		if strings.Contains(msg.Content, "<plugin_facts>") && strings.Contains(msg.Content, "Claude被曝破解RSA-2048") {
+			sawFacts = true
+		}
+		if strings.Contains(msg.Content, "锐评一下") {
+			sawRequest = true
+		}
+		if strings.Contains(msg.Content, promptFollowUp) {
+			t.Fatalf("link card comment should not use the follow-up instruction: %s", msg.Content)
+		}
+	}
+	if !sawFacts || !sawRequest {
+		t.Fatalf("main reply missing resolver facts (%v) or the request (%v): %#v", sawFacts, sawRequest, last.Messages)
+	}
+	if len(last.Tools) == 0 {
+		t.Fatal("main reply after the card should carry the normal reply tools")
 	}
 }
 
@@ -835,5 +585,38 @@ func TestResolverLowLevelBlockedPlatformCannotBypassViaReviewPrompt(t *testing.T
 	}
 	if reply != "" || llmCalls != 0 || len(channel.callsSnapshot()) != 0 || len(channel.sentSnapshot()) != 0 {
 		t.Fatalf("low-level member bypassed platform gate: reply=%q llm=%d calls=%#v sent=%#v", reply, llmCalls, channel.callsSnapshot(), channel.sentSnapshot())
+	}
+}
+
+// 只发链接、没叫机器人：卡片发出后同样接着走主回复点评，带的是主回复那套工具。
+func TestResolverBareLinkCardThenMainReply(t *testing.T) {
+	withFastSendTiming(t)
+	plugin := stubHeyboxResolverPlugin{title: "小米蓝牙音箱 Max 开启预售", author: "竹本青青青", body: "150W音效，到手1199元"}
+	manager := enableResolverForTest(NewPluginManager(plugin))
+	channel := &recordingChannel{}
+	provider := &sequenceLLMProvider{replies: []string{"1199有点香"}}
+	runtime := NewRuntime(BotConfig{BotAccount: "42", GroupTriggers: []string{"然然"}}, channel, manager, nil, nil, nil, func() (LLMProvider, error) {
+		return provider, nil
+	})
+	shareURL := "https://api.xiaoheihe.cn/v3/bbs/app/api/web/share?h_camp=link&h_session_id=bare&link_id=5d3c72e6cd93&new_post_share_style_v2=1"
+	event := MessageEvent{
+		Kind:       EventKindGroup,
+		SelfID:     "42",
+		GroupID:    "20001",
+		UserID:     "10001",
+		MessageID:  "bare-link",
+		RawMessage: shareURL,
+		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": shareURL}}},
+	}
+	if err := runtime.HandleEvent(context.Background(), event); err != nil {
+		t.Fatalf("HandleEvent() error = %v", err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool { return len(channel.sentSnapshot()) == 1 })
+	if got := channel.sentSnapshot()[0].Text; got != "1199有点香" {
+		t.Fatalf("comment after card = %q", got)
+	}
+	requests := provider.requestsSnapshot()
+	if len(requests) == 0 || len(requests[len(requests)-1].Tools) == 0 {
+		t.Fatal("comment after the card should be a main reply with its tools")
 	}
 }

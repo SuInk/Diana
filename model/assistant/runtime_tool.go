@@ -147,44 +147,6 @@ func (r *Runtime) shouldHandlePlugin(event MessageEvent, text string) bool {
 	return r.plugins.ShouldHandleWithOverrides(event, text, r.pluginOverridesForEvent(event))
 }
 
-// maybeSendPluginFollowUp 让插件发完内容后，机器人像真人那样再接一句。
-// 插件只发链接解析结果就没下文，真人会顺口评价一句；开关由插件自己声明。
-// 刚发出的内容此时已经写进历史（见 rememberOutgoingWithMessageID），模型从
-// 历史里就能看到自己发了什么，不需要额外把内容再传一份。
-// 跟评失败一律静默跳过：它是锦上添花，不该让已经成功的插件回复变成报错，
-// 但失败会写进运行日志，不是彻底没痕迹。
-func (r *Runtime) maybeSendPluginFollowUp(ctx context.Context, event MessageEvent, resp PluginResponse) {
-	if !resp.FollowUp {
-		return
-	}
-	typingIndicatorFromContext(ctx).pause()
-	// 可选模型跟评遵守追问发送闸门，不能继承插件事实投递的豁免。
-	ctx = withReplyTriggerGate(ctx)
-	ctx = r.withFileParserVideoLimit(ctx, event)
-	// 跟评脱离上游 ctx：跟着上游一起被取消的话，跟评会毫无规律地时有时无。
-	cfg := r.effectiveConfigForEvent(event).WithDefaults()
-	ctx, cancel := detachFollowUpContext(ctx)
-	defer cancel()
-	// 先静音：跟评可能为空，主回复发完后不应再闪一下「正在输入」。
-	typing := r.startTypingIndicatorMuted(ctx, event, cfg)
-	defer typing.stop()
-	ctx = withTypingIndicator(ctx, typing)
-
-	// 历史可能在发送之前就缓存过，这里强制重读，否则看不到自己刚发的那条。
-	source := event
-	source.replyHistoryLoaded = false
-	source.replyHistory = nil
-
-	comment := r.followUpComment(ctx, followUpKindPlugin, source, directPluginReply(resp), resp)
-	if comment == "" {
-		return
-	}
-	typing.resume()
-	if err := r.sendFollowUp(ctx, followUpKindPlugin, event, comment); err != nil {
-		r.recordFollowUpFailure(ctx, followUpKindPlugin, source, "send", err)
-	}
-}
-
 // resolverVisibleReply 是链接解析能发进群的文字。不像 directPluginReply 那样回落到
 // Context：解析的 Context 是给模型的（含抓取失败备注、媒体下载地址），Reply 为空
 // 就表示没有能发的文字。
