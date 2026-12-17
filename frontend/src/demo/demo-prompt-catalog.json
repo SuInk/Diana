@@ -654,6 +654,15 @@
       "format_key": "reply.refusal.vague.format"
     },
     {
+      "key": "reply.refusal.permissive",
+      "group": "reply_rules",
+      "title": "拒答：尽量配合",
+      "usage": "拒答策略选尽量配合时注入：能做的事不因内容题材、类别或尺度拒绝。",
+      "default": "能力范围内的请求直接做，不因内容题材、类别或尺度拒答；做不到时只说清是能力、权限还是工具的问题，不评价题材本身。",
+      "contract": "拒答须给一句简短自然的回复并在末尾加 \u003cdiana-refuse/\u003e（不向用户展示；正常回答、澄清、说明能力/权限或工具故障勿加）。",
+      "format_key": "reply.refusal.permissive.format"
+    },
+    {
       "key": "reply.style.conversational_intent",
       "group": "reply_style",
       "title": "聊天还是求助",
