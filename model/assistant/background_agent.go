@@ -31,9 +31,6 @@ const (
 	backgroundJobKind          = "background_job"
 	backgroundKindTask         = "task"
 	backgroundKindJob          = "job"
-	backgroundAgentMaxRounds   = 6
-	backgroundAgentTimeout     = 90 * time.Minute
-	backgroundAgentRoundLimit  = 15 * time.Minute
 	backgroundNeedInputTimeout = 30 * time.Minute
 	backgroundAgentPerSession  = 2
 	backgroundJobPerSession    = 4
@@ -47,13 +44,10 @@ const (
 
 	backgroundAgentProgressRunes = 600
 
-	// /goal 设的目标照 Codex 的 goal：一轮轮做到完成为止，所以比普通后台任务放得更宽。
-	goalAgentMaxRounds = 20
-	goalAgentTimeout   = 4 * time.Hour
-
 	backgroundAgentProgressTag  = "【进度】"
 	backgroundAgentNeedInputTag = "【提问】"
 	backgroundAgentDoneTag      = "【完成】"
+	backgroundAgentBlockedTag   = "【受阻】"
 
 	backgroundReportToolName = "report"
 )
@@ -65,7 +59,9 @@ type backgroundAgentState struct {
 	Session         string
 	Event           MessageEvent
 	Goal            string
-	IsGoal          bool // /goal 设的持久目标，见 goal_command.go
+	IsGoal          bool  // /goal 设的持久目标，见 goal_command.go
+	TokenBudget     int64 // 0 是不设预算；只有发起人明确给了才有
+	TokensUsed      int64
 	Round           int
 	MaxRounds       int
 	Notes           []string
@@ -117,12 +113,14 @@ func (*backgroundReportTool) Name() string { return backgroundReportToolName }
 
 func (*backgroundReportTool) Description() string {
 	return "向主会话汇报后台任务进展、向发起人提问或提交最终结果（写清工作区中生成的文件路径）。" +
-		"kind=progress 汇报阶段进展并继续执行；kind=need_input 暂停等待发起人补充回答并结束本轮；kind=done 提交最终结果并结束任务。"
+		"kind=progress 汇报阶段进展并继续执行；kind=need_input 暂停等待发起人补充回答并结束本轮；" +
+		"kind=blocked 同一个阻塞连续三轮都没解决、不靠发起人或外部变化就推进不了时，写清卡在哪并结束任务，只是难、慢、没把握或还没做完时不要用；" +
+		"kind=done 提交最终结果并结束任务。"
 }
 
 func (*backgroundReportTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"kind", "text"}, map[string]any{
-		"kind": toolEnumParam("汇报类型。", "progress", "need_input", "done"),
+		"kind": toolEnumParam("汇报类型。", "progress", "need_input", "blocked", "done"),
 		"text": toolStringParam("汇报正文、要向发起人确认的问题，或最终结果（含工作区文件路径）。"),
 	})
 }
@@ -166,10 +164,10 @@ func (t *backgroundReportTool) Run(_ context.Context, input map[string]any) (str
 			}
 		}
 		return marshalBackgroundTool(backgroundReportPayload{OK: true, Kind: kind, Reported: reported})
-	case "need_input", "done":
+	case "need_input", "blocked", "done":
 		return marshalBackgroundTool(backgroundReportPayload{OK: true, Kind: kind, Text: text, Reported: true})
 	default:
-		return "", fmt.Errorf("report: kind 必须是 progress、need_input 或 done，收到 %q", kind)
+		return "", fmt.Errorf("report: kind 必须是 progress、need_input、blocked 或 done，收到 %q", kind)
 	}
 }
 
@@ -183,6 +181,8 @@ func (*backgroundReportTool) TerminalResult(output string) (string, bool) {
 	switch payload.Kind {
 	case "need_input":
 		return backgroundAgentNeedInputTag + strings.TrimSpace(payload.Text), true
+	case "blocked":
+		return backgroundAgentBlockedTag + strings.TrimSpace(payload.Text), true
 	case "done":
 		return backgroundAgentDoneTag + strings.TrimSpace(payload.Text), true
 	default:
@@ -227,12 +227,20 @@ func stripBackgroundSpawnTools(registry *agent.ToolRegistry) {
 
 // startBackgroundAgent 预约并启动一个后台 task，返回任务号。
 func (r *Runtime) startBackgroundAgent(ctx context.Context, event MessageEvent, title, goal string, maxRounds int, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
-	return r.startBackgroundAgentWith(ctx, event, title, goal, maxRounds, false, run, handoff)
+	return r.startBackgroundAgentWith(ctx, event, title, goal, maxRounds, backgroundAgentOptions{}, run, handoff)
 }
 
-// startBackgroundAgentWith 开一个后台 task；isGoal 时是 /goal 设的持久目标，轮数和总时限放宽，
-// 且一个会话同时只留一个。
-func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEvent, title, goal string, maxRounds int, isGoal bool, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
+// backgroundAgentOptions 是 /goal 用的开关：IsGoal 的任务一个会话同时只留一个；
+// TokenBudget 大于 0 时用完就停。
+type backgroundAgentOptions struct {
+	IsGoal      bool
+	TokenBudget int64
+}
+
+// startBackgroundAgentWith 开一个后台 task。照 Codex 的 goal 和 Pi 的子代理，不按轮数、
+// 时长截停：做到交出【完成】、【受阻】，被 /stop、/goal clear 取消，或用完发起人给的
+// token 预算为止。maxRounds 大于 0 只给测试和内部调用卡轮数。
+func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEvent, title, goal string, maxRounds int, opts backgroundAgentOptions, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
 	goal = strings.TrimSpace(goal)
 	if goal == "" {
 		return "", errors.New("goal is required")
@@ -246,12 +254,8 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 	} else if utf8.RuneCountInString(title) > backgroundAgentTitleRunes {
 		title = truncateRunes(title, backgroundAgentTitleRunes)
 	}
-	roundCap, timeout := backgroundAgentMaxRounds, backgroundAgentTimeout
-	if isGoal {
-		roundCap, timeout = goalAgentMaxRounds, goalAgentTimeout
-	}
-	if maxRounds <= 0 || maxRounds > roundCap {
-		maxRounds = roundCap
+	if maxRounds < 0 {
+		maxRounds = 0
 	}
 	// 会话限额检查和登记必须串行；预留插件任务本身也会获取 subagentMu。
 	r.backgroundStartMu.Lock()
@@ -268,7 +272,7 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 		}
 	}
 	r.subagentMu.Unlock()
-	if isGoal && goalRunning {
+	if opts.IsGoal && goalRunning {
 		return "", errors.New("这个会话已经有一个目标在做，先 /goal clear 再设新的")
 	}
 	if running >= backgroundAgentPerSession {
@@ -281,24 +285,25 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 		handoff = r.runBackgroundHandoff
 	}
 	state := &backgroundAgentState{
-		Kind:      backgroundKindTask,
-		Title:     title,
-		Session:   session,
-		Event:     event,
-		Goal:      goal,
-		IsGoal:    isGoal,
-		MaxRounds: maxRounds,
-		Phase:     "queued",
-		StartedAt: now,
-		UpdatedAt: now,
-		wakeCh:    make(chan struct{}, 1),
+		Kind:        backgroundKindTask,
+		Title:       title,
+		Session:     session,
+		Event:       event,
+		Goal:        goal,
+		IsGoal:      opts.IsGoal,
+		TokenBudget: max(opts.TokenBudget, 0),
+		MaxRounds:   maxRounds,
+		Phase:       "queued",
+		StartedAt:   now,
+		UpdatedAt:   now,
+		wakeCh:      make(chan struct{}, 1),
 	}
 	task := PluginTask{
 		Kind:        backgroundAgentKind,
 		Name:        "后台任务：" + truncateRunes(title, 24),
 		Request:     goal,
 		Key:         "bg-" + uuid.NewString(),
-		Timeout:     timeout,
+		Untimed:     true,
 		Unthrottled: true,
 		Run: func(taskCtx context.Context, services PluginTaskServices) (PluginTaskResult, error) {
 			return r.runBackgroundAgent(taskCtx, state, services, run, handoff)
@@ -403,7 +408,7 @@ func (r *Runtime) canControlBackgroundTaskByID(actor MessageEvent, id string) (b
 func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgentState, services PluginTaskServices, run backgroundRoundRunner, handoff backgroundHandoffRunner) (PluginTaskResult, error) {
 	ctx = context.WithValue(ctx, backgroundAgentRunKey{}, true)
 	round := 0
-	for round < state.MaxRounds {
+	for state.MaxRounds <= 0 || round < state.MaxRounds {
 		round++
 		snapshot := r.updateBackgroundAgent(state, func(s *backgroundAgentState) {
 			s.Round = round
@@ -427,6 +432,9 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 		switch kind {
 		case backgroundAgentDoneTag:
 			reply := r.finalizeBackgroundTaskDelivery(ctx, state, "completed", body, handoff)
+			return PluginTaskResult{Reply: reply}, nil
+		case backgroundAgentBlockedTag:
+			reply := r.finalizeBackgroundTaskDelivery(ctx, state, "blocked", body, handoff)
 			return PluginTaskResult{Reply: reply}, nil
 		case backgroundAgentNeedInputTag:
 			question := strings.TrimSpace(body)
@@ -458,19 +466,23 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 			}
 			continue
 		default:
+			note := strings.TrimSpace(body)
+			snapshot := r.updateBackgroundAgent(state, func(s *backgroundAgentState) {
+				s.Notes = append(s.Notes, note)
+				s.LastProgressAt = time.Now()
+			})
+			if snapshot.TokenBudget > 0 && snapshot.TokensUsed >= snapshot.TokenBudget {
+				reply := r.finalizeBackgroundTaskDelivery(ctx, state, "budget_limited", note, handoff)
+				return PluginTaskResult{Reply: reply}, nil
+			}
 			if round == state.MaxRounds {
 				reply := r.finalizeBackgroundTaskDelivery(ctx, state, "exhausted", body, handoff)
 				return PluginTaskResult{Reply: reply}, nil
 			}
-			note := strings.TrimSpace(body)
-			r.updateBackgroundAgent(state, func(s *backgroundAgentState) {
-				s.Notes = append(s.Notes, note)
-				s.LastProgressAt = time.Now()
-			})
 			if services.Report != nil {
 				services.Report(PluginTaskProgress{
 					Phase:     "running",
-					Message:   fmt.Sprintf("🔄 后台任务 %s 第 %d/%d 轮：%s", state.ID, round, state.MaxRounds, truncateRunes(note, backgroundAgentProgressRunes)),
+					Message:   fmt.Sprintf("🔄 后台任务 %s 第 %s 轮：%s", state.ID, backgroundRoundLabel(round, state.MaxRounds), truncateRunes(note, backgroundAgentProgressRunes)),
 					Completed: round,
 					Total:     state.MaxRounds,
 				})
@@ -619,7 +631,7 @@ func backgroundHandoffSystemPrompt(kind, phase string) string {
 	switch phase {
 	case "need_input":
 		return "【后台任务回流·等待补充】你之前派到后台的子任务停下来向发起人确认问题了。用自然口吻转达下面的问题，请对方补充；等对方下一条回复后，再调用 task(operation=\"message\", id=..., text=...) 转交给该任务继续执行。不要在这轮重做任务。"
-	case "failed", "exhausted", "cancelled":
+	case "failed", "exhausted", "cancelled", "blocked", "budget_limited":
 		return fmt.Sprintf("【后台%s回流·未完成】你之前派到后台执行的任务已结束（状态：%s）。用自然口吻如实转告发起人目前进展、遇到的问题或未完成原因，不要编造没做成的结果；若工作区里已经生成了可交付文件，可调用 send_file 一并发出。", backgroundKindLabel(kind), phase)
 	default:
 		return fmt.Sprintf("【后台%s回流·已完成】你之前派到后台执行的任务跑完了，结果在下面。用你平常的人设口吻直接回复发起人，讲清结论和关键产出；如果结果里提到在工作区生成了需要发给对方的文件（如补丁 .patch、代码、报告、图片等），先调用 send_file 把文件发出来，再用 send 写简短自然的回复。不要照抄内部任务标签。", backgroundKindLabel(kind))
@@ -643,7 +655,11 @@ func formatBackgroundFallbackReply(snapshot backgroundAgentState, phase, result 
 	case "need_input":
 		return fmt.Sprintf("❓ %s %s 需要你补充信息才能继续：\n%s", label, snapshot.ID, strings.TrimSpace(result))
 	case "exhausted":
-		return fmt.Sprintf("⏸ %s %s 已到 %d 轮上限，尚未完成（%s）。\n最后进度：%s", label, snapshot.ID, snapshot.MaxRounds, elapsed, strings.TrimSpace(result))
+		return fmt.Sprintf("⏸ %s %s 停下了，尚未完成（%s，做了 %d 轮）。\n最后进度：%s", label, snapshot.ID, elapsed, snapshot.Round, strings.TrimSpace(result))
+	case "blocked":
+		return fmt.Sprintf("🚧 %s %s 卡住了，没法再往下做（%s，做了 %d 轮）：\n%s", label, snapshot.ID, elapsed, snapshot.Round, strings.TrimSpace(result))
+	case "budget_limited":
+		return fmt.Sprintf("⏸ %s %s 用完了 token 预算（%d / %d），尚未完成（%s，做了 %d 轮）。\n最后进度：%s", label, snapshot.ID, snapshot.TokensUsed, snapshot.TokenBudget, elapsed, snapshot.Round, strings.TrimSpace(result))
 	case "cancelled":
 		text := fmt.Sprintf("⏹ %s %s 已停止（%s）。", label, snapshot.ID, elapsed)
 		if snapshot.effectiveKind() == backgroundKindTask {
@@ -722,9 +738,29 @@ func (r *Runtime) backgroundAgentsFor(event MessageEvent) []backgroundAgentState
 	return out
 }
 
+// addBackgroundAgentTokens 把一次模型调用用掉的 token 记到后台任务名下。
+func (r *Runtime) addBackgroundAgentTokens(id string, tokens int64) {
+	if tokens <= 0 {
+		return
+	}
+	r.subagentMu.Lock()
+	defer r.subagentMu.Unlock()
+	if live, ok := r.backgroundAgents[id]; ok {
+		live.TokensUsed += tokens
+	}
+}
+
+// backgroundRoundLabel 是「第几轮」：卡了轮数写成 3/6，不卡就只写 3。
+func backgroundRoundLabel(round, maxRounds int) string {
+	if maxRounds > 0 {
+		return fmt.Sprintf("%d/%d", round, maxRounds)
+	}
+	return fmt.Sprintf("%d", round)
+}
+
 func backgroundAgentFinished(phase string) bool {
 	switch phase {
-	case "completed", "failed", "cancelled", "exhausted":
+	case "completed", "failed", "cancelled", "exhausted", "blocked", "budget_limited":
 		return true
 	}
 	return false
@@ -734,7 +770,7 @@ func backgroundAgentFinished(phase string) bool {
 // 模型直接给了结果却忘了标记，比卡着再跑一轮更常见。
 func parseBackgroundAgentOutput(output string) (string, string) {
 	text := strings.TrimSpace(output)
-	for _, tag := range []string{backgroundAgentDoneTag, backgroundAgentNeedInputTag, backgroundAgentProgressTag} {
+	for _, tag := range []string{backgroundAgentDoneTag, backgroundAgentNeedInputTag, backgroundAgentBlockedTag, backgroundAgentProgressTag} {
 		if index := strings.Index(text, tag); index >= 0 && index < 8 {
 			return tag, strings.TrimSpace(text[index+len(tag):])
 		}
@@ -749,9 +785,8 @@ func (r *Runtime) runBackgroundAgentRound(ctx context.Context, state backgroundA
 	return r.runTaskQueryWithSlot(ctx, func(ctx context.Context) (string, error) {
 		event := state.Event
 		cfg := r.effectiveConfigForEvent(event)
-		roundCtx, cancel := context.WithTimeout(ctx, backgroundAgentRoundLimit)
-		defer cancel()
-		roundCtx = context.WithValue(roundCtx, backgroundAgentRunKey{}, true)
+		roundCtx := context.WithValue(ctx, backgroundAgentRunKey{}, true)
+		roundCtx = withLLMTokenTally(roundCtx, func(tokens int64) { r.addBackgroundAgentTokens(state.ID, tokens) })
 		roundCtx = context.WithValue(roundCtx, subtaskAgentRawResultKey{}, true)
 		roundCtx = withLLMUsageContext(roundCtx, event)
 		roundCtx = withPromptCacheScope(roundCtx, "background-task:"+state.ID)
@@ -805,8 +840,9 @@ const backgroundAgentWorkerPrompt = `【后台任务子会话】你在后台独�
 - 汇报统一调用 report 工具：
   - report(kind="progress", text="...")：阶段进展较长时汇报当前做了什么、发现什么，汇报后会继续本轮执行。
   - report(kind="need_input", text="...")：遇到必须由发起人拍板的歧义或缺少必要输入时提问；调用后会暂停等待对方回复，再把回答转交给你继续。
+  - report(kind="blocked", text="...")：同一个阻塞连续三轮（算上本轮）都没解决、不靠发起人或外部变化就推进不了时，写清卡在哪、试过什么；调用后结束任务。只是难、慢、没把握或还没做完时不要用。
   - report(kind="done", text="...")：任务全部完成时提交最终结果、关键依据与生成的文件路径；调用后立即结束任务。
-- 若本轮没用 report 而直接结束，请用【进度】、【提问】或【完成】开头。不要使用人设口吻或 <diana-message/> 等聊天分条标记。`
+- 若本轮没用 report 而直接结束，请用【进度】、【提问】、【受阻】或【完成】开头。不要使用人设口吻或 <diana-message/> 等聊天分条标记。`
 
 func renderBackgroundAgentRequest(state backgroundAgentState, location *time.Location) string {
 	var builder strings.Builder
@@ -816,8 +852,11 @@ func renderBackgroundAgentRequest(state backgroundAgentState, location *time.Loc
 	}
 	builder.WriteString("目标：")
 	builder.WriteString(state.Goal)
-	fmt.Fprintf(&builder, "\n现在：%s；这是第 %d/%d 轮", formatZonedTime(time.Now().In(location), "2006-01-02 15:04"), state.Round, state.MaxRounds)
-	if state.Round == state.MaxRounds {
+	fmt.Fprintf(&builder, "\n现在：%s；这是第 %s 轮", formatZonedTime(time.Now().In(location), "2006-01-02 15:04"), backgroundRoundLabel(state.Round, state.MaxRounds))
+	if state.TokenBudget > 0 {
+		fmt.Fprintf(&builder, "；token 已用 %d，预算 %d，还剩 %d", state.TokensUsed, state.TokenBudget, max(state.TokenBudget-state.TokensUsed, 0))
+	}
+	if state.MaxRounds > 0 && state.Round == state.MaxRounds {
 		builder.WriteString("，也是最后一轮，必须调用 report(kind=\"done\") 或用【完成】交出结果")
 	}
 	builder.WriteString("。")

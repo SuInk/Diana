@@ -57,7 +57,7 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅主人可清空本会话工作区（保留上下文）"},
 			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务", AudienceSetting: sessionCommandAudienceSetting},
-			{Name: "goal", Kind: PluginCommandSlash, Usage: "/goal <目标> | /goal [status] | /goal clear", Description: "设一个目标在后台做到完成为止（最多 20 轮、4 小时，仅主人和管理员能设）；不带参数看进度，clear 结束", AudienceSetting: sessionCommandAudienceSetting},
+			{Name: "goal", Kind: PluginCommandSlash, Usage: "/goal [预算 200k] <目标> | /goal [status] | /goal clear", Description: "设一个目标在后台做到完成或卡住为止，可选 token 预算（仅主人和管理员能设）；不带参数看进度，clear 结束", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [序号|配置名/模型|模型]", Description: "不带参数查看当前模型和带编号的配置列表；带参数就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
 				// 换模型前要实测目标模型，图片模型的探测最长 90 秒（modelSwitchImageProbeTimeout）。
 				Timeout: 2 * time.Minute},

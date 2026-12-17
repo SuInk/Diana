@@ -6,19 +6,21 @@ package assistant
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
 
-// /goal 照 Codex 的 goal（developers.openai.com/cookbook/examples/codex/using_goals_in_codex）：
-// 给会话设一个持久目标，后台一轮轮往下做，交出【完成】或到了轮数、时限才停。
-// 底下就是 task 后台任务（background_agent.go），只是轮数和时限放宽、一个会话同时只留一个，
-// 进度和结果照旧回流到会话里由主会话自然回复。
+// /goal 照 Codex 的 goal（developers.openai.com/cookbook/examples/codex/using_goals_in_codex，
+// 源码 openai/codex codex-rs/ext/goal）：给会话设一个持久目标，后台一轮轮往下做，不按轮数、
+// 时长截停，交出【完成】、【受阻】，被结束，或用完发起人给的 token 预算才停。底下就是 task
+// 后台任务（background_agent.go），一个会话同时只留一个目标，进度和结果照旧回流到会话里。
 //
-//	/goal <目标>   设目标并开始（仅主人和管理员：会长时间占用模型）
-//	/goal          查看目标进度，同 /goal status
-//	/goal clear    结束目标，已有进度照旧回流
-const goalCommandUsage = "用法：/goal <目标> 设目标并在后台做到完成；/goal 查看进度；/goal clear 结束目标"
+//	/goal <目标>             设目标并开始（仅主人和管理员：会长时间占用模型）
+//	/goal 预算 200k <目标>   同上，用完 20 万 token 就停；预算只在这样写明时才有
+//	/goal                    查看目标进度，同 /goal status
+//	/goal clear              结束目标，已有进度照旧回流
+const goalCommandUsage = "用法：/goal <目标> 设目标并在后台做到完成；/goal 预算 200k <目标> 限定 token 用量；/goal 查看进度；/goal clear 结束目标"
 
 func (r *Runtime) runSlashGoal(ctx context.Context, event MessageEvent, args string) string {
 	head, rest := splitFirstCommandToken(args)
@@ -40,18 +42,68 @@ func (r *Runtime) runSlashGoal(ctx context.Context, event MessageEvent, args str
 	if denied, ok := requireSlashManager(cfg, event); !ok {
 		return denied
 	}
-	id, err := r.startGoal(ctx, event, args, nil, nil)
+	goal, budget, ok := parseGoalBudget(args)
+	if !ok || strings.TrimSpace(goal) == "" {
+		return goalCommandUsage
+	}
+	id, err := r.startGoal(ctx, event, goal, budget, nil, nil)
 	if err != nil {
 		return "设目标失败：" + err.Error()
 	}
-	return fmt.Sprintf("已设目标（%s），在后台做到完成为止，最多 %d 轮、%s；/goal 看进度，/goal clear 结束。",
-		id, goalAgentMaxRounds, formatGoalDuration(goalAgentTimeout))
+	if budget > 0 {
+		return fmt.Sprintf("已设目标（%s），在后台做到完成为止，token 预算 %s；/goal 看进度，/goal clear 结束。", id, formatGoalTokens(budget))
+	}
+	return fmt.Sprintf("已设目标（%s），在后台做到完成或卡住为止；/goal 看进度，/goal clear 结束。", id)
 }
 
-// startGoal 开一个目标；run、handoff 为 nil 时用真模型，测试可替换。
-func (r *Runtime) startGoal(ctx context.Context, event MessageEvent, goal string, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
+// parseGoalBudget 认开头的「预算 200k」「budget 2m」「预算 5万」，返回剩下的目标正文。
+// 开头不是预算就整段当目标；写了预算却认不出数，返回 ok=false。
+func parseGoalBudget(args string) (goal string, budget int64, ok bool) {
+	head, rest := splitFirstCommandToken(args)
+	switch strings.ToLower(head) {
+	case "预算", "budget":
+	default:
+		return strings.TrimSpace(args), 0, true
+	}
+	amount, goal := splitFirstCommandToken(rest)
+	budget, ok = parseTokenAmount(amount)
+	return strings.TrimSpace(goal), budget, ok && budget > 0
+}
+
+func parseTokenAmount(text string) (int64, bool) {
+	text = strings.ToLower(strings.TrimSpace(text))
+	multiplier := int64(1)
+	for _, unit := range []struct {
+		suffix string
+		value  int64
+	}{{"k", 1_000}, {"m", 1_000_000}, {"千", 1_000}, {"万", 10_000}} {
+		if strings.HasSuffix(text, unit.suffix) {
+			text, multiplier = strings.TrimSuffix(text, unit.suffix), unit.value
+			break
+		}
+	}
+	value, err := strconv.ParseFloat(text, 64)
+	if err != nil || value <= 0 || value*float64(multiplier) > 1e15 {
+		return 0, false
+	}
+	return int64(value * float64(multiplier)), true
+}
+
+func formatGoalTokens(tokens int64) string {
+	switch {
+	case tokens >= 1_000_000 && tokens%10_000 == 0:
+		return strconv.FormatFloat(float64(tokens)/1_000_000, 'f', -1, 64) + "M"
+	case tokens >= 1_000 && tokens%100 == 0:
+		return strconv.FormatFloat(float64(tokens)/1_000, 'f', -1, 64) + "k"
+	}
+	return strconv.FormatInt(tokens, 10)
+}
+
+// startGoal 开一个目标；budget 为 0 是不设预算。run、handoff 为 nil 时用真模型，测试可替换。
+func (r *Runtime) startGoal(ctx context.Context, event MessageEvent, goal string, budget int64, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
 	goal = strings.TrimSpace(goal)
-	return r.startBackgroundAgentWith(ctx, event, "目标："+truncateRunes(goal, 24), goal, goalAgentMaxRounds, true, run, handoff)
+	return r.startBackgroundAgentWith(ctx, event, "目标："+truncateRunes(goal, 24), goal, 0,
+		backgroundAgentOptions{IsGoal: true, TokenBudget: budget}, run, handoff)
 }
 
 // currentGoal 找本会话的目标：在做的优先，没有就给最近一个已结束的。
@@ -86,7 +138,10 @@ func (r *Runtime) renderGoalStatus(event MessageEvent) string {
 	}
 	lines := []string{
 		"目标：" + truncateRunes(state.Goal, 200),
-		fmt.Sprintf("状态：%s｜第 %d/%d 轮｜已用 %s｜%s", goalPhaseLabel(state.Phase), state.Round, state.MaxRounds, elapsed, state.ID),
+		fmt.Sprintf("状态：%s｜第 %s 轮｜已用 %s｜%s", goalPhaseLabel(state.Phase), backgroundRoundLabel(state.Round, state.MaxRounds), elapsed, state.ID),
+	}
+	if state.TokenBudget > 0 {
+		lines = append(lines, fmt.Sprintf("token：已用 %s / 预算 %s", formatGoalTokens(state.TokensUsed), formatGoalTokens(state.TokenBudget)))
 	}
 	if state.PendingQuestion != "" {
 		lines = append(lines, "在等回答："+truncateRunes(state.PendingQuestion, 200))
@@ -123,18 +178,15 @@ func goalPhaseLabel(phase string) string {
 	case "completed":
 		return "已完成"
 	case "exhausted":
-		return "轮数或时间用完"
+		return "没做完就停了"
+	case "blocked":
+		return "卡住了"
+	case "budget_limited":
+		return "预算用完"
 	case "failed":
 		return "出错停止"
 	case "cancelled":
 		return "已结束"
 	}
 	return firstNonEmpty(phase, "进行中")
-}
-
-func formatGoalDuration(d time.Duration) string {
-	if d%time.Hour == 0 {
-		return fmt.Sprintf("%d 小时", int(d/time.Hour))
-	}
-	return d.String()
 }

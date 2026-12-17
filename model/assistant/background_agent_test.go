@@ -77,11 +77,11 @@ func TestBackgroundAgentRunsRoundsWithNotes(t *testing.T) {
 	}
 }
 
+// 内部调用卡了轮数时照旧停在上限；模型开的任务不再卡（见 TestBackgroundAgentHasNoRoundOrTimeLimit）。
 func TestBackgroundAgentStopsAtRoundLimit(t *testing.T) {
 	runtime, channel, event := backgroundTestRuntime()
-	tool := newDianaBackgroundTaskTool(runtime, event)
-	tool.run = func(context.Context, backgroundAgentState) (string, error) { return "【进度】还在查", nil }
-	if _, err := tool.Run(context.Background(), map[string]any{"operation": "start", "goal": "查不完的事", "max_rounds": 2}); err != nil {
+	run := func(context.Context, backgroundAgentState) (string, error) { return "【进度】还在查", nil }
+	if _, err := runtime.startBackgroundAgent(context.Background(), event, "", "查不完的事", 2, run, nil); err != nil {
 		t.Fatal(err)
 	}
 	waitForCondition(t, 2*time.Second, func() bool {

@@ -29,7 +29,7 @@ func newDianaBackgroundTaskTool(runtime *Runtime, event MessageEvent) *dianaBack
 func (t *dianaBackgroundTaskTool) Name() string { return dianaBackgroundTaskToolName }
 
 func (t *dianaBackgroundTaskTool) Description() string {
-	return fmt.Sprintf(`后台带模型子会话（调研、clone 改代码出补丁等耗时活，不阻塞群聊，按发起人权限限权）。start 启动（最多 %d 轮，goal 须自包含，启动后先 send 告知）；message 转交补充/回答；status 查本会话 task/job 记录；cancel 停止。完成后回流主会话回复并发文件。纯确定性脚本用 job。`, backgroundAgentMaxRounds)
+	return `后台带模型子会话（调研、clone 改代码出补丁等耗时活，不阻塞群聊，按发起人权限限权）。start 启动（goal 须自包含，启动后先 send 告知），一轮轮做到完成或卡住为止；message 转交补充/回答；status 查本会话 task/job 记录；cancel 停止。完成后回流主会话回复并发文件。纯确定性脚本用 job。`
 }
 
 func (t *dianaBackgroundTaskTool) InputSchema() map[string]any {
@@ -37,7 +37,6 @@ func (t *dianaBackgroundTaskTool) InputSchema() map[string]any {
 		"operation":  toolEnumParam("操作。", "start", "message", "status", "cancel"),
 		"title":      toolStringParam("start：简短标题（可选，最多 80 字）"),
 		"goal":       toolStringParam("start：完整自包含的任务目标，写清要做什么、背景、交付物和限制；后台子会话看不到聊天历史"),
-		"max_rounds": toolIntParam(fmt.Sprintf("start：最多几轮，默认 %d", backgroundAgentMaxRounds), 1, backgroundAgentMaxRounds),
 		"id":         toolStringParam("message/status/cancel：任务号（task-... 或 job-...）"),
 		"text":       toolStringParam("message：要转交给后台任务的发起人补充说明或回答"),
 		"start_line": toolIntParam("status 带 id 时续读记录：从第几行开始，传上次返回的 next_line", 1, 100000000),
@@ -52,7 +51,7 @@ func (t *dianaBackgroundTaskTool) Run(ctx context.Context, input map[string]any)
 			t.event,
 			inputString(input, "title"),
 			inputString(input, "goal"),
-			chatHistoryCount(input, "max_rounds", backgroundAgentMaxRounds),
+			0,
 			t.run,
 			t.handoff,
 		)
@@ -140,7 +139,13 @@ func backgroundAgentStatusItem(state backgroundAgentState) map[string]any {
 	}
 	if state.effectiveKind() == backgroundKindTask {
 		item["round"] = state.Round
-		item["max_rounds"] = state.MaxRounds
+		if state.MaxRounds > 0 {
+			item["max_rounds"] = state.MaxRounds
+		}
+		if state.TokenBudget > 0 {
+			item["tokens_used"] = state.TokensUsed
+			item["token_budget"] = state.TokenBudget
+		}
 	}
 	if origin := strings.TrimSpace(state.Event.MessageID); origin != "" {
 		item["origin_message_id"] = origin

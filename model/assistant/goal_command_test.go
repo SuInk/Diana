@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-// /goal 设的目标轮数和时限比普通后台任务宽，同一会话只留一个，能查看、能结束。
+// /goal 设的目标同一会话只留一个，能查看、能结束。
 func TestSlashGoalLifecycle(t *testing.T) {
 	runtime, channel, event := backgroundTestRuntime()
 	ctx := context.Background()
@@ -24,7 +24,7 @@ func TestSlashGoalLifecycle(t *testing.T) {
 		<-ctx.Done()
 		return "", ctx.Err()
 	}
-	id, err := runtime.startGoal(ctx, event, "把周报整理成表格", run, nil)
+	id, err := runtime.startGoal(ctx, event, "把周报整理成表格", 0, run, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -33,16 +33,16 @@ func TestSlashGoalLifecycle(t *testing.T) {
 		return ok && state.Round == 2
 	})
 	state, _ := runtime.currentGoal(event)
-	if !state.IsGoal || state.MaxRounds != goalAgentMaxRounds || state.ID != id {
+	if !state.IsGoal || state.MaxRounds != 0 || state.ID != id {
 		t.Fatalf("目标状态 = %+v", state)
 	}
 	status := runtime.runSlashGoal(ctx, event, "status")
-	for _, want := range []string{"把周报整理成表格", "进行中", "第 2/20 轮", "列好了待办", id} {
+	for _, want := range []string{"把周报整理成表格", "进行中", "第 2 轮", "列好了待办", id} {
 		if !strings.Contains(status, want) {
 			t.Fatalf("/goal status 缺 %q：%q", want, status)
 		}
 	}
-	if _, err := runtime.startGoal(ctx, event, "第二个目标", run, nil); err == nil || !strings.Contains(err.Error(), "/goal clear") {
+	if _, err := runtime.startGoal(ctx, event, "第二个目标", 0, run, nil); err == nil || !strings.Contains(err.Error(), "/goal clear") {
 		t.Fatalf("同一会话第二个目标没被拦：%v", err)
 	}
 	// 普通后台任务不受「一个目标」的限制。

@@ -136,7 +136,37 @@ func (p *usageAccountingLLMProvider) Generate(ctx context.Context, req llm.Gener
 		return response, err
 	}
 	p.runtime.recordLLMUsage(ctx, p.state.event, response.Provider, response.Model, response.Usage, purpose, elapsed, ttft)
+	if tally := llmTokenTallyFromContext(ctx); tally != nil {
+		tally(usageTokenTotal(response.Usage))
+	}
 	return response, err
+}
+
+type llmTokenTallyKey struct{}
+
+// withLLMTokenTally 让接下来的每次模型调用把用掉的 token 数报给 add：后台任务按它
+// 累计用量，用完发起人给的预算就停。
+func withLLMTokenTally(ctx context.Context, add func(tokens int64)) context.Context {
+	if ctx == nil || add == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, llmTokenTallyKey{}, add)
+}
+
+func llmTokenTallyFromContext(ctx context.Context) func(int64) {
+	if ctx == nil {
+		return nil
+	}
+	add, _ := ctx.Value(llmTokenTallyKey{}).(func(int64))
+	return add
+}
+
+// usageTokenTotal 是一次调用用掉的 token：有总数用总数（含推理），没有就输入加输出。
+func usageTokenTotal(usage llm.Usage) int64 {
+	if usage.TotalTokens > 0 {
+		return usage.TotalTokens
+	}
+	return usage.InputTokens + usage.OutputTokens
 }
 
 // recordFailures 把这次逻辑调用里失败的每一档写进运行日志。降级 provider 会逐档
