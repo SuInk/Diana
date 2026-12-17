@@ -418,6 +418,7 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 		})
 		return nil, err
 	}
+	checkedSteps := len(steps)
 run:
 	for r.cfg.MaxSteps <= 0 || toolCalls < r.cfg.MaxSteps {
 		finalApproved = false
@@ -426,6 +427,30 @@ run:
 		if !ok {
 			finishReason = "finalization_reserved"
 			break
+		}
+		// 在下一次规划前处理刚完成的读取，重用单次工具执行的权限、钩子和审计。
+		// 自动打开也占一步，不向模型请求历史里伪造原生 tool_call。
+		start := checkedSteps
+		checkedSteps = len(steps)
+		if open := r.verificationOpen(steps, start); open != nil && !imageTaskQueued && ctx.Err() == nil &&
+			(req.Interjections == nil || !req.Interjections.Pending()) {
+			cancel()
+			toolCalls++
+			started := time.Now()
+			r.runParallelRead(ctx, hooks, req.Observer, traceID, modelTurns, toolCalls, open)
+			toolsDuration += time.Since(started)
+			open.record.Index = len(steps) + 1
+			steps = append(steps, open.record)
+			content := toolObservationMessage(open.action.Tool, open.output, open.err == nil, r.remainingToolCalls(toolCalls))
+			note := "只读页面遇到人机验证，已尝试自动切换到 " + open.action.DisplayTool + "。打开成功后在这个浏览器的当前页继续核实，只有实际读到正文才能确认内容。"
+			if _, ok := r.registry.Get(strings.TrimSuffix(open.action.Tool, "_open") + "_captcha"); ok {
+				note += "页面仍停在验证时用它的 captcha 动作处理，按返回的指引操作。"
+			}
+			observation := llm.Message{Role: llm.RoleUser, Content: note + "\n" + content}
+			messages = append(messages, observation)
+			executedTools = append(executedTools, observation)
+			lastToolSignature = ""
+			continue
 		}
 		// 每个规划步都带上原生工具定义，包括结构化收尾工具。不支持原生 function
 		// calling 的供应商仍可使用兼容的 JSON 动作协议。
@@ -1607,7 +1632,7 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 		if hasTool(webSearchToolName) {
 			prefix = "- 用浏览器搜索"
 		}
-		rules = append(rules, prefix+"：用 "+browserSearchTool+" 打开 https://www.google.com/search?q=URL编码查询词；遇人机验证页换 https://www.bing.com/search?q=… 或 duckduckgo.com/?q=…（不用 html.duckduckgo.com），别试图过验证，再进来源页核实。")
+		rules = append(rules, prefix+"：用 "+browserSearchTool+" 打开 https://www.google.com/search?q=URL编码查询词；搜索结果页撞人机验证页换 https://www.bing.com/search?q=… 或 duckduckgo.com/?q=…（不用 html.duckduckgo.com），再进来源页核实。")
 	}
 	if hasTool("browser_render") {
 		rules = append(rules, "- 价格、套餐、版本与支持范围以官方定价/文档/更新日志为准；首页/摘要未提或浏览器失败不等于不存在或被拦截。")
@@ -1620,6 +1645,9 @@ func (r *Runner) toolRules(hasTool func(string) bool, withBudget bool) []string 
 	}
 	if hasTool("browser_handoff") {
 		rules = append(rules, "- 登录、扫码、验证码、人机验证先在内置浏览器打开该页再调 browser handoff（task 写清后续步骤），勿让主人在聊天里发密码或验证码。")
+	}
+	if hasTool("browser_captcha") && !hasTool("browser_handoff") {
+		rules = append(rules, "- 网页撞人机验证先调 browser 的 captcha 自动过；过不去它会返回指引，照指引自己 screenshot 截图、click 按 x/y 坐标点着过。验证页不是正文，没读到正文别断言目标内容不存在；确实过不了如实说卡在哪一步，别说自己不被允许。")
 	}
 	if hasTool("browser_tabs") && !hasTool("browser_eval") && len(r.cfg.BrowserOperationHosts) > 0 {
 		rules = append(rules, "- 当前 browser 为个人隔离浏览器，仅限授权域名（含跳转/资源/弹窗），不可绕过白名单；tabs_list 查登录弹窗后用 tab_id 切换；扫码可截图发送，勿索要密码或验证码。")

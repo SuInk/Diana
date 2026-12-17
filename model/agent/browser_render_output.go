@@ -129,6 +129,12 @@ func browserRenderTextLines(text string) (lines []string, starts []int) {
 }
 
 func newBrowserRenderSequence(page RenderedPage, find string) browserRenderSequence {
+	// 验证提示不能作为正文或 find 命中，也不应引导模型反复续读同一张快照。
+	if browserVerificationPage(page) {
+		page.SourceStage = sourceStageVerification
+		page.SourceNotice = "当前是人机验证页，尚未取得目标正文。"
+		return browserRenderSequence{page: page}
+	}
 	terms := browserRenderFindTerms(find)
 	seq := browserRenderSequence{page: page, find: find}
 	if len(terms) > 0 {

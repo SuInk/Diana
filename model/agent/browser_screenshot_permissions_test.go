@@ -47,11 +47,12 @@ func TestBrowserScreenshotCannotOverwriteProtectedConfig(t *testing.T) {
 }
 
 type screenshotCDPOptions struct {
-	beforeURL  string
-	afterURL   string
-	childURL   string
-	navigation bool
-	png        []byte
+	pendingChild bool
+	beforeURL    string
+	afterURL     string
+	childURL     string
+	navigation   bool
+	png          []byte
 }
 
 func screenshotTestPNG(t *testing.T) []byte {
@@ -111,7 +112,9 @@ func screenshotCDPServer(t *testing.T, options screenshotCDPOptions) (*httptest.
 					frameURL = options.afterURL
 				}
 				tree := map[string]any{"frame": map[string]any{"url": frameURL}}
-				if options.childURL != "" {
+				if options.pendingChild && frameCalls == 1 {
+					tree["childFrames"] = []any{map[string]any{"frame": map[string]any{"url": ""}}}
+				} else if options.childURL != "" {
 					tree["childFrames"] = []any{map[string]any{"frame": map[string]any{"url": options.childURL}}}
 				}
 				result["frameTree"] = tree

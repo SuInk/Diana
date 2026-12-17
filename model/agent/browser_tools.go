@@ -96,15 +96,27 @@ func (b browserToolBase) pageAllowed(rawURL string) bool {
 // frameAllowed 是 pageAllowed 套到整棵 frame 树上。沙箱里 about:blank、about:srcdoc
 // 这类空白子 frame 很常见（广告位、懒加载的 iframe），它们不连网，放过。
 func (b browserToolBase) frameAllowed(frame screenshotFrame) bool {
-	if !b.pageAllowed(frame.Frame.URL) && !(b.sandbox && frame.Frame.URL != "" && strings.HasPrefix(frame.Frame.URL, "about:")) {
-		return false
+	allowed, _ := b.frameAccess(frame)
+	return allowed
+}
+
+// Chrome 新建 iframe 到提交导航之间，URL 可能短暂为空。未确定地址时仍然拒绝
+// 读取，只有沙箱可以等地址落定后重查。树里有明确禁止的地址时直接拒绝。
+func (b browserToolBase) frameAccess(frame screenshotFrame) (allowed, pending bool) {
+	raw := frame.Frame.URL
+	if b.sandbox && raw == "" {
+		pending = true
+	} else if !b.pageAllowed(raw) && !(b.sandbox && strings.HasPrefix(raw, "about:")) {
+		return false, false
 	}
 	for _, child := range frame.ChildFrames {
-		if !b.frameAllowed(child) {
-			return false
+		ok, wait := b.frameAccess(child)
+		if !ok && !wait {
+			return false, false
 		}
+		pending = pending || wait
 	}
-	return true
+	return !pending, pending
 }
 
 // defaultScreenshotPath 是没指定 path 时截图落盘的位置，按对话分文件。
@@ -1183,14 +1195,28 @@ func (b browserToolBase) validatePersonalPage(ctx context.Context, client *cdpCl
 	if b.personal == nil {
 		return nil
 	}
-	var frames screenshotFrameTree
-	if err := client.call(ctx, "Page.getFrameTree", nil, &frames); err != nil {
-		return err
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		var frames screenshotFrameTree
+		if err := client.call(ctx, "Page.getFrameTree", nil, &frames); err != nil {
+			return err
+		}
+		allowed, pending := b.frameAccess(frames.FrameTree)
+		if allowed {
+			return nil
+		}
+		if !pending {
+			return errors.New("页面或嵌入页面不在个人浏览器操作白名单内")
+		}
+		if !time.Now().Before(deadline) {
+			return errors.New("沙箱页面或嵌入页面仍在加载，地址尚未确定，暂时不能读取")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(100 * time.Millisecond):
+		}
 	}
-	if !b.frameAllowed(frames.FrameTree) {
-		return errors.New("页面或嵌入页面不在个人浏览器操作白名单内")
-	}
-	return nil
 }
 
 func (b browserToolBase) pickPersonalOrOwnerTarget(ctx context.Context, endpoint, pageURL string, newTab bool, tabID string) (browserTarget, error) {

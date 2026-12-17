@@ -13,6 +13,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/gorilla/websocket"
 )
 
 func TestClassifyCaptchaFrameURL(t *testing.T) {
@@ -55,6 +57,11 @@ func TestBrowserCaptchaToolRegistered(t *testing.T) {
 	sandbox.RegisterBrowserTools(t.TempDir(), Config{PersonalBrowser: &sandboxBrowserStub{}, BrowserScreenshotRestricted: true})
 	if _, ok := sandbox.getRegistered("browser_captcha"); !ok {
 		t.Fatal("沙箱没有 browser_captcha")
+	}
+
+	family, ok = sandbox.Get(BrowserToolFamilyName)
+	if !ok || strings.Contains(family.Description(), "handoff") || !strings.Contains(family.Description(), "attempted") {
+		t.Fatal("沙箱浏览器的工具说明需要区分验证结果，不能建议未授权的接管操作")
 	}
 
 	personal := NewToolRegistry()
@@ -447,5 +454,141 @@ func TestBrowserQRIntegration(t *testing.T) {
 	}
 	if !strings.HasPrefix(qr.Image, "data:image/png;base64,") || len(qr.Image) < 200 {
 		t.Fatalf("二维码截图不对：%.60s", qr.Image)
+	}
+}
+
+func TestSandboxCaptchaResultGuidance(t *testing.T) {
+	sandbox := browserToolBase{sandbox: true}
+	for _, tc := range []struct {
+		result            browserCaptchaOutcome
+		solved, challenge bool
+		blocked, want     string
+	}{
+		{browserCaptchaOutcome{}, false, false, "", "本次未操作"},
+		{browserCaptchaOutcome{found: true, attempted: true}, false, false, "", "尚未确认"},
+		{browserCaptchaOutcome{found: true}, false, true, "", "人工完成"},
+		{browserCaptchaOutcome{found: true}, false, false, captchaKindPuzzle, "人工完成"},
+		{browserCaptchaOutcome{found: true, attempted: true, kind: captchaKindTurnstile}, true, false, "", "已自动通过"},
+	} {
+		got := sandbox.captchaFinish(tc.result, tc.solved, tc.challenge, tc.blocked)
+		if got.found != tc.result.found || got.attempted != tc.result.attempted || got.solved != tc.solved ||
+			!strings.Contains(got.detail, tc.want) || strings.Contains(got.detail, "handoff") {
+			t.Errorf("unexpected sandbox result: %+v", got)
+		}
+	}
+	owner := browserToolBase{}
+	if got := owner.captchaFinish(browserCaptchaOutcome{}, false, false, ""); !strings.Contains(got.detail, "handoff") {
+		t.Errorf("owner guidance changed: %+v", got)
+	}
+}
+
+func TestSandboxCaptchaLLMSolveGuidance(t *testing.T) {
+	tool := &BrowserCaptchaTool{base: browserToolBase{sandbox: true}}
+	guide := tool.llmSolveGuidance()
+	for _, want := range []string{"browser_screenshot", "browser_click", "x/y"} {
+		if !strings.Contains(guide, want) {
+			t.Fatalf("指引缺 %s：%s", want, guide)
+		}
+	}
+	if strings.Contains(guide, "handoff") {
+		t.Fatalf("沙箱没有 handoff：%s", guide)
+	}
+	// 主人浏览器旁挂的沙箱工具带前缀，指引里的名字要跟着前缀走。
+	prefixed := &BrowserCaptchaTool{base: browserToolBase{sandbox: true, toolPrefix: "sandbox_"}}
+	if !strings.Contains(prefixed.llmSolveGuidance(), "sandbox_browser_screenshot") {
+		t.Fatalf("带前缀的沙箱指引没换工具名：%s", prefixed.llmSolveGuidance())
+	}
+
+	if !tool.offerLLMSolve("tab|https://a.example") {
+		t.Fatal("第一次该放指引")
+	}
+	if tool.offerLLMSolve("tab|https://a.example") {
+		t.Fatal("同页短时间内不该重复放指引")
+	}
+	if !tool.offerLLMSolve("tab|https://b.example") {
+		t.Fatal("换页该另放一次")
+	}
+}
+
+// 端到端模拟群友沙箱撞验证页：假 Chrome 返回一棵只有验证页的 frame 树、扫描脚本
+// 什么都认不出来（没渲染组件的环境），browser_captcha 跑完整 Run——第一次该拿到
+// 自己截图操作的指引，第二次该报实底不重复放指引。
+func TestMemberCaptchaRunSimulation(t *testing.T) {
+	upgrader := websocket.Upgrader{}
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/json/list" {
+			_ = json.NewEncoder(w).Encode([]browserTarget{{
+				ID: "t1", Type: "page", URL: "https://victim.example/login",
+				Title: "Just a moment...", WebSocketDebuggerURL: "ws://" + r.Host + "/page",
+			}})
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var request struct {
+				ID     int    `json:"id"`
+				Method string `json:"method"`
+				Params struct {
+					Expression string `json:"expression"`
+				} `json:"params"`
+			}
+			if err := conn.ReadJSON(&request); err != nil {
+				return
+			}
+			result := map[string]any{}
+			switch request.Method {
+			case "Page.enable", "DOM.enable", "Runtime.enable":
+			case "Page.getFrameTree":
+				result["frameTree"] = map[string]any{"frame": map[string]any{
+					"id": "f1", "url": "https://victim.example/login", "mimeType": "text/html",
+				}}
+			case "Page.createIsolatedWorld":
+				result["executionContextId"] = 1
+			case "Runtime.evaluate":
+				// location.href 回字符串；扫描/元素脚本回空对象 = 什么控件都没认出来。
+				if strings.Contains(request.Params.Expression, "location.href") {
+					result["result"] = map[string]any{"type": "string", "value": "https://victim.example/login"}
+				} else {
+					result["result"] = map[string]any{"type": "object", "value": map[string]any{}}
+				}
+			default:
+				// 没桩到的方法回空结果，和「不支持」一样走容错路径。
+			}
+			if err := conn.WriteJSON(map[string]any{"id": request.ID, "result": result}); err != nil {
+				return
+			}
+		}
+	}))
+	defer server.Close()
+	// 把占位 ws 地址换成真实 server 地址：上面 handler 闭包还拿不到自己的 URL，改用
+	// 请求时的 Host 拼。
+	personal := &sandboxBrowserStub{personalBrowserStub{endpoint: server.URL, tab: "t1"}}
+	tool := &BrowserCaptchaTool{base: browserToolBase{
+		sandbox:  true,
+		personal: personal,
+		timeout:  1200 * time.Millisecond,
+		session:  &browserSession{},
+		tabs:     newBrowserTabRegistry(),
+	}}
+	ctx := context.Background()
+	out, err := tool.Run(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"solved":false`, "browser_screenshot", "browser_click", "x/y"} {
+		if !strings.Contains(out, want) {
+			t.Fatalf("第一次调用没给看图操作指引，缺 %q：%s", want, out)
+		}
+	}
+	out2, err := tool.Run(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out2, "browser_screenshot") || !strings.Contains(out2, "没有识别到验证控件") {
+		t.Fatalf("第二次调用该报实底不重复放指引：%s", out2)
 	}
 }

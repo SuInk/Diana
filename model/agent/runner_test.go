@@ -1284,6 +1284,59 @@ func TestRunnerPromptSearchesThroughBrowserWithoutWebSearch(t *testing.T) {
 	}
 }
 
+// 群友的 browser 有 captcha 没有 handoff：提示词得把「验证你来过」授权写清，
+// 不然模型会学旧措辞直接放弃或自称不被允许。
+func TestRunnerPromptSandboxCaptchaSelfSolve(t *testing.T) {
+	member := &Runner{cfg: Config{MaxSteps: 8}.WithDefaults(), registry: NewToolRegistry(&countingTool{name: "browser_captcha"})}
+	prompt := member.systemPrompt()
+	for _, want := range []string{"撞人机验证先调 browser 的 captcha 自动过", "照指引自己 screenshot 截图", "别说自己不被允许"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q: %s", want, prompt)
+		}
+	}
+	owner := &Runner{cfg: Config{MaxSteps: 8}.WithDefaults(), registry: NewToolRegistry(&countingTool{name: "browser_captcha"}, &countingTool{name: "browser_handoff"})}
+	if prompt = owner.systemPrompt(); strings.Contains(prompt, "照指引自己 screenshot") {
+		t.Fatal("主人有 handoff，不该出群友的自助验证规则")
+	}
+}
+
+// 模拟群友发言时的真实上下文：注册表按群友沙箱配置建，runner 不带 handoff。
+func TestMemberContextSimulation(t *testing.T) {
+	reg := NewToolRegistry()
+	reg.RegisterBrowserTools(t.TempDir(), Config{PersonalBrowser: &sandboxBrowserStub{personalBrowserStub{}}, BrowserSessionKey: "m1"})
+	runner := &Runner{cfg: Config{MaxSteps: 8}.WithDefaults(), registry: reg}
+	prompt := runner.systemPrompt()
+
+	// 工具层面：captcha/screenshot/click 在、handoff 不在
+	for _, name := range []string{"browser_captcha", "browser_screenshot", "browser_click"} {
+		if _, ok := reg.getRegistered(name); !ok {
+			t.Fatalf("群友注册表缺 %s", name)
+		}
+	}
+	if _, ok := reg.getRegistered("browser_handoff"); ok {
+		t.Fatal("群友不该有 handoff")
+	}
+
+	// 提示词层面：授权规则在，退缩措辞不在
+	for _, want := range []string{"撞人机验证先调 browser 的 captcha 自动过", "照指引自己 screenshot", "别说自己不被允许"} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("群友提示词缺 %q", want)
+		}
+	}
+	for _, bad := range []string{"别试图过验证"} {
+		if strings.Contains(prompt, bad) {
+			t.Fatalf("提示词还留着退缩措辞 %q", bad)
+		}
+	}
+
+	// 找到规则段打出来人工核对
+	for _, line := range strings.Split(prompt, "\n") {
+		if strings.Contains(line, "人机验证") || strings.Contains(line, "captcha") {
+			t.Logf("规则行: %s", line)
+		}
+	}
+}
+
 // TestAppendToolRepairKeepsContinuationScope 钉住被拒调用回填时也带上作用域。
 // 丢了作用域，这批调用会被当成调用方自拼的原生历史：中途切到 DeepSeek 时不会被
 // 改写成文本，缺思考内容直接 400；切到 Claude 时外来思考也不会被剥掉。

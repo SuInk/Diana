@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -483,15 +484,28 @@ func (b browserToolBase) attemptCaptcha(ctx context.Context, client *cdpClient) 
 	for _, c := range [][]captchaCandidate{provider, generic, sliders} {
 		for _, candidate := range c {
 			if solved, ch := act(candidate); solved || ch {
-				return captchaFinish(outcome, solved, ch, blocked)
+				return b.captchaFinish(outcome, solved, ch, blocked)
 			}
 		}
 	}
-	return captchaFinish(outcome, false, challenge, blocked)
+	return b.captchaFinish(outcome, false, challenge, blocked)
 }
 
 // captchaFinish 给一轮尝试收尾：挑战层浮上来、只认出了拼图、点了没反应，各有各的说法。
-func captchaFinish(outcome browserCaptchaOutcome, solved, challenge bool, blocked string) browserCaptchaOutcome {
+func (b browserToolBase) captchaFinish(outcome browserCaptchaOutcome, solved, challenge bool, blocked string) browserCaptchaOutcome {
+	// 公网沙箱没有接管入口。即使同一用户另有登录浏览器，也不能用它接管沙箱。
+	if b.sandbox && !solved {
+		switch {
+		case challenge || blocked != "":
+			outcome.detail = "当前验证需要人工完成。"
+		case outcome.attempted:
+			outcome.detail = "已尝试操作验证控件，尚未确认验证通过。"
+		default:
+			outcome.detail = "没有识别到验证控件，本次未操作。这不代表页面上没有验证。"
+		}
+		outcome.detail += "如果仍停留在验证页，请说明未读到正文，不要据此判断目标内容不存在。"
+		return outcome
+	}
 	switch {
 	case solved:
 		outcome.solved = true
@@ -512,11 +526,18 @@ func captchaFinish(outcome browserCaptchaOutcome, solved, challenge bool, blocke
 
 type BrowserCaptchaTool struct {
 	base browserToolBase
+	// llmHint 记「这一页已经让模型自己看图操作过一次」：沙箱没有接管入口，自动点
+	// 不掉的让模型截图按坐标点——指引再放第二次就是它也过不去的转圈，照旧报实底。
+	hintMu  sync.Mutex
+	llmHint map[string]time.Time
 }
 
 func (t *BrowserCaptchaTool) Name() string { return t.base.toolPrefix + "browser_captcha" }
 
 func (t *BrowserCaptchaTool) Description() string {
+	if t.base.sandbox {
+		return "检查并尝试处理当前沙箱页的人机验证。found 表示识别到验证，attempted 表示尝试过操作，solved 表示确认通过。自动点不掉时按 detail 里的指引自己截图看图操作。"
+	}
 	return `尝试自动过当前页面的人机验证：reCAPTCHA、Cloudflare Turnstile、hCaptcha 这类勾选框和拖到最右的简单滑块，用真实鼠标点掉或拖过去。图片点选、缺口拼图、短信/邮箱验证码自己做不了，工具会如实说明，那种情况用 handoff 请主人。`
 }
 
@@ -544,6 +565,9 @@ func (t *BrowserCaptchaTool) Run(ctx context.Context, input map[string]any) (out
 		"solved":    result.solved,
 		"detail":    result.detail,
 	}
+	if t.base.sandbox && !result.solved && t.offerLLMSolve(t.llmSolveKey(ctx, client)) {
+		fields["detail"] = result.detail + t.llmSolveGuidance()
+	}
 	if result.kind != "" {
 		fields["kind"] = result.kind
 	}
@@ -551,6 +575,49 @@ func (t *BrowserCaptchaTool) Run(ctx context.Context, input map[string]any) (out
 		return t.base.sandboxState(ctx, client, 0, fields)
 	}
 	return client.pageState(ctx, fields)
+}
+
+// captchaLLMSolveWindow 里同一页只放一次「你自己看图操作」：模型点过一轮回来
+// 再调就是它也过不去，直接报实底，免得指引→重调→指引转圈。
+const captchaLLMSolveWindow = 10 * time.Minute
+
+func (t *BrowserCaptchaTool) offerLLMSolve(key string) bool {
+	t.hintMu.Lock()
+	defer t.hintMu.Unlock()
+	if at, ok := t.llmHint[key]; ok && time.Since(at) < captchaLLMSolveWindow {
+		return false
+	}
+	if t.llmHint == nil {
+		t.llmHint = map[string]time.Time{}
+	}
+	for k, at := range t.llmHint {
+		if time.Since(at) >= captchaLLMSolveWindow {
+			delete(t.llmHint, k)
+		}
+	}
+	t.llmHint[key] = time.Now()
+	return true
+}
+
+// llmSolveKey 按标签页+当前地址记指引：同一页重调不重复放，换页了另算。
+func (t *BrowserCaptchaTool) llmSolveKey(ctx context.Context, client *cdpClient) string {
+	var url string
+	if raw, err := client.evaluate(ctx, `location.href`); err == nil {
+		_ = json.Unmarshal(raw, &url)
+	}
+	return client.targetID + "|" + url
+}
+
+// llmSolveGuidance 把自动点不掉的人机验证交回模型自己操作：沙箱没有人工接管，
+// 截图按坐标点是唯一的兜底——图片点选这类挑战没有 DOM 规则可套。
+func (t *BrowserCaptchaTool) llmSolveGuidance() string {
+	screenshot := t.base.toolPrefix + "browser_screenshot"
+	click := t.base.toolPrefix + "browser_click"
+	return "你可以亲自看图操作这个验证：" +
+		"① " + screenshot + " 截图，看清验证要做什么、控件在哪里；" +
+		"② 按截图上的坐标用 " + click + " 的 x/y 去点（勾选框、每张目标图、确认/验证按钮，一次点不完就分几次点）；" +
+		"③ 每操作一步再 screenshot 确认有没有进展；确认验证过了就直接接着做原任务，不用再调本工具；" +
+		"④ 确实过不了的（滑块拖不动、截图看不到内容、反复两三步没进展）如实说卡在人机验证页，不要声称读到了正文。"
 }
 
 // ---- handoff 之前的自动尝试 ----
