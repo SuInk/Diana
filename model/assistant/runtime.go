@@ -6876,14 +6876,15 @@ func (r *Runtime) canonicalizeMentions(event MessageEvent, text string) string {
 	acceptable := func(id string) bool { return mentionIDAcceptable(event.Platform, id) }
 	// 标准的 <at> 先过一遍：id 里带 diana-at 字样的（旧标记升级上来的）要整块丢掉，
 	// 不能让下面的残骸清理只挖走中间那段、剩下一个空的 <at></at>。
-	text = normalizeAtTags(upgradeLegacyChatMarkers(text), acceptable)
+	byName := r.recentParticipantByName(event)
+	text = normalizeAtTagsWithNames(upgradeLegacyChatMarkers(text), acceptable, byName)
 	text = dropUnusableDianaMentions(normalizeDianaMentionVariants(text), acceptable)
 	participants := r.recentParticipantIDs(event)
 	known := func(id string) bool { return participants[id] && acceptable(id) }
 	// <at>ID</at> 是教给模型的唯一 @ 写法，只看 ID 合不合法，
 	// 不要求对方最近发过言：让它把一年里发过言的人都 @ 一遍时，大半不在内存里的近期名单上，
 	// 只认近期的话这些 @ 都会降级成纯昵称。没还原的别名 mentionIDAcceptable 照旧拒掉。
-	text = normalizeAtTags(normalizeAngleMentions(text, known), acceptable)
+	text = normalizeAtTagsWithNames(normalizeAngleMentions(text, known), acceptable, byName)
 	if event.Kind == EventKindGroup {
 		text = promotePlainIDMentions(text, known)
 	}
@@ -6898,12 +6899,33 @@ func (r *Runtime) normalizeOutgoingMentions(event MessageEvent, msg OutgoingMess
 	text = dropResidualDianaReplyMarkers(text)
 	text = stripLeakedControlMarkers(text)
 	text = r.cleanOutgoingExpressions(event, text)
+	// 最后兜底：前面没消费掉的 Diana 标签一律不外发。
+	text = stripLeakedChatTags(text, func(id string) bool { return mentionIDAcceptable(event.Platform, id) })
 	if text == msg.Text {
 		return msg
 	}
 	log.Printf("diana rewrote mention markers: platform=%s before=%q after=%q", NormalizePlatformID(event.Platform), truncateForError(msg.Text), truncateForError(text))
 	msg.Text = text
 	return msg
+}
+
+// recentParticipantByName 按近期消息里的昵称反查群友账号（不含机器人自己），给写成
+// <at>昵称</at> 的 @ 用。
+func (r *Runtime) recentParticipantByName(event MessageEvent) func(string) (string, bool) {
+	r.mu.RLock()
+	history := append([]MessageEvent(nil), r.history[sessionKey(event)]...)
+	r.mu.RUnlock()
+	events := make([]MessageEvent, 0, len(history)+1)
+	for _, item := range append([]MessageEvent{event}, history...) {
+		if !item.Outbound {
+			events = append(events, item)
+		}
+	}
+	names := messageParticipantDisplayNames(events...)
+	if self := strings.TrimSpace(event.SelfID); self != "" {
+		delete(names, self)
+	}
+	return uniqueParticipantByName(names)
 }
 
 // recentParticipantIDs 列出本会话近期消息里出现过的群友 ID（不含机器人自己）。
