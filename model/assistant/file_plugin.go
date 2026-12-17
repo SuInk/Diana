@@ -6,8 +6,6 @@ package assistant
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"fmt"
 	"io"
 	"math"
@@ -20,7 +18,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/SuInk/diana/model/llm"
 	"github.com/SuInk/diana/model/netguard"
 )
 
@@ -33,12 +30,6 @@ const (
 	fileParserSettingMaxFileBytes      = "max_file_bytes"
 	fileParserSettingMaxVideoFileBytes = "max_video_file_bytes"
 	fileParserSettingMaxChars          = "max_chars"
-	// 扫描版 PDF 的识别方式：vision 是现在的本机 PDFKit + 逐页视觉模型，deepseek 先整份
-	// 交给 DeepSeek OCR，失败再退回 vision。
-	fileParserSettingScannedOCR     = "scanned_ocr_backend"
-	fileParserSettingDeepSeekAPIKey = "deepseek_api_key"
-	fileParserScannedOCRVision      = "vision"
-	fileParserScannedOCRDeepSeek    = "deepseek"
 )
 
 type FileParserPlugin struct {
@@ -47,8 +38,6 @@ type FileParserPlugin struct {
 	maxChars      int
 	pdfRenderer   pdfPageRenderer
 	trustedClient *http.Client
-	// deepSeekBaseURL 只给测试换成假服务，留空走官方地址。
-	deepSeekBaseURL string
 }
 
 type fileRef struct {
@@ -89,8 +78,8 @@ func (p *FileParserPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:          fileParserPluginID,
 		Name:        "文件解析",
-		Version:     "0.3.6",
-		Description: "官方内置文件解析能力；按内容识别文本与编码（UTF-8/UTF-16/GBK），支持文本、代码、SVG、PDF、Office（docx/xlsx/pptx）、ODF、EPUB 和视频关键帧。PDF 在 macOS 使用 PDFKit/Vision，本地原生路径不可用时回退沙盒 PDFium 和视觉 LLM；扫描件也可以改用 DeepSeek OCR 整份识别。",
+		Version:     "0.3.7",
+		Description: "官方内置文件解析能力；按内容识别文本与编码（UTF-8/UTF-16/GBK），支持文本、代码、SVG、PDF、Office（docx/xlsx/pptx）、ODF、EPUB 和视频关键帧。PDF 在 macOS 使用 PDFKit，不可用时回退沙盒 PDFium；扫描件不自动识别，模型按页码把要看的页当图片看。",
 		Official:    true,
 		BuiltIn:     true,
 		// 读群友发来的附件是基础能力，关掉只会让人摸不着头脑；可调参数在机器人页。
@@ -126,52 +115,7 @@ func (p *FileParserPlugin) Manifest() PluginManifest {
 				Step:        500,
 				Unit:        "字符",
 			},
-			{
-				Key:         fileParserSettingScannedOCR,
-				Label:       "扫描版 PDF 识别方式",
-				Description: "DeepSeek OCR 整份上传识别，按页计费、通常比逐页视觉模型快；接口失败时自动退回本机识别。",
-				Type:        PluginSettingTypeSelect,
-				Default:     fileParserScannedOCRVision,
-				Options: []PluginSettingOption{
-					{Value: fileParserScannedOCRVision, Label: "本机识别 + 视觉模型逐页转写"},
-					{Value: fileParserScannedOCRDeepSeek, Label: "DeepSeek OCR 接口"},
-				},
-			},
-			{
-				Key:         fileParserSettingDeepSeekAPIKey,
-				Label:       "DeepSeek API Key",
-				Description: "选 DeepSeek OCR 时必填，和对话用的是同一个 Key。",
-				Type:        PluginSettingTypeString,
-				Default:     "",
-				Secret:      true,
-				ShowWhen:    &PluginSettingCondition{Key: fileParserSettingScannedOCR, Values: []string{fileParserScannedOCRDeepSeek}},
-			},
 		},
-	}
-}
-
-// fileParserRemoteOCR 按设置返回扫描件的外部 OCR；没选 DeepSeek 或没填 Key 时为 nil。
-func (p *FileParserPlugin) fileParserRemoteOCR(settings SettingValues) documentRemoteOCR {
-	key := strings.TrimSpace(settings.String(fileParserSettingDeepSeekAPIKey, ""))
-	if settings.String(fileParserSettingScannedOCR, fileParserScannedOCRVision) != fileParserScannedOCRDeepSeek || key == "" {
-		return nil
-	}
-	baseURL := p.deepSeekBaseURL
-	return func(ctx context.Context, document scannedPDFDocument) ([]string, error) {
-		name := document.Name
-		if !strings.HasSuffix(strings.ToLower(name), ".pdf") {
-			name += ".pdf"
-		}
-		// 不用 trustedClient：它整体 60 秒超时，DeepSeek 识别一份文件最多要 180 秒。
-		pages, err := llm.DeepSeekOCR(ctx, llm.ProviderConfig{APIKey: key, BaseURL: baseURL}, llm.DeepSeekOCRRequest{Data: document.Data, Filename: name})
-		if err != nil {
-			return nil, err
-		}
-		texts := make([]string, len(pages))
-		for i, page := range pages {
-			texts[i] = page.Text
-		}
-		return texts, nil
 	}
 }
 
@@ -193,7 +137,6 @@ func (p *FileParserPlugin) Handle(ctx context.Context, req PluginRequest) (*Plug
 	used := 0
 
 	parts := make([]string, 0, len(refs))
-	scannedDocuments := make([]scannedPDFDocument, 0, len(refs))
 	for _, ref := range refs {
 		if budget > 0 && used >= budget {
 			parts = append(parts, fmt.Sprintf("- %s\n  状态：这一轮的文件正文已经装满 %d 字，这个文件没有展开。%s", ref.Name, budget, fileContinuationHint(ref, textLineWindow{Start: 1})))
@@ -211,21 +154,10 @@ func (p *FileParserPlugin) Handle(ctx context.Context, req PluginRequest) (*Plug
 		if result.Context != "" {
 			parts = append(parts, result.Context)
 		}
-		if result.ScannedPDF != nil {
-			scannedDocuments = append(scannedDocuments, *result.ScannedPDF)
-		}
 	}
 	contextText := ""
 	if len(parts) > 0 {
 		contextText = fileContentNotice + strings.Join(parts, "\n")
-	}
-	if len(scannedDocuments) > 0 {
-		return &PluginResponse{
-			Handled: true,
-			Tasks: []PluginTask{
-				newDocumentOCRTask(p.pdfRenderer, req.Text, scannedDocuments, contextText, p.fileParserRemoteOCR(req.Settings)),
-			},
-		}, nil
 	}
 	return &PluginResponse{
 		Handled: true,
@@ -330,8 +262,7 @@ func collectFileRefs(req PluginRequest) []fileRef {
 }
 
 type parsedFileRef struct {
-	Context    string
-	ScannedPDF *scannedPDFDocument
+	Context string
 	// Used 是这次放进上下文的正文字数，Handle 据此算后面的文件还剩多少预算。
 	Used int
 	// Partial 说明这个文件没给完：后面的文件不再展开，免得续读时顺序乱掉。
@@ -390,13 +321,9 @@ func (p *FileParserPlugin) parseRefLines(ctx context.Context, channel Channel, r
 		}
 		extracted := extractPDFText(ctx, p.pdfRenderer, data, extractLimit)
 		if extracted.NeedsOCR() {
-			hash := sha256.Sum256(data)
-			return parsedFileRef{ScannedPDF: &scannedPDFDocument{
-				Name:   ref.Name,
-				Source: source,
-				Data:   data,
-				Hash:   hex.EncodeToString(hash[:]),
-			}}
+			// 不自动 OCR（整份逐页识别太费 token）：说清是扫描件、共几页，模型要看哪几页
+			// 就把那几页当图片看，看几页花几页。
+			return parsedFileRef{Context: fmt.Sprintf("- %s\n  地址：%s\n  类型：PDF 扫描件，共 %d 页，没有文字层，读不出文字。%s", ref.Name, source, max(extracted.PageCount, 1), scannedPDFViewHint(ref))}
 		}
 		return content("\n  类型：PDF", sanitizeFileTextString(extracted.Text, 0), extracted.Stopped)
 	}
@@ -448,6 +375,14 @@ func fileParserLineBudget(budget int) int {
 		return math.MaxInt
 	}
 	return budget
+}
+
+// scannedPDFViewHint 写明扫描件的页怎么按图片看：消息里的文件用历史媒体工具按页码取。
+func scannedPDFViewHint(ref fileRef) string {
+	if ref.MessageID == "" || ref.FileIndex <= 0 {
+		return "这是正文里的链接，没法按页取图；需要内容就请用户把文件直接发上来。"
+	}
+	return fmt.Sprintf("要看哪几页，就用 %s 传 message_id=%s、file_index=%d、media_indexes=[页码] 把这几页当图片看。", dianaChatHistoryToolName, ref.MessageID, ref.FileIndex)
 }
 
 // fileContinuationHint 写明没放进来的内容怎么接着读：消息里的文件交给历史媒体工具

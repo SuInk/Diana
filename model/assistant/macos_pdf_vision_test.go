@@ -28,10 +28,6 @@ func TestNativeMacPDFResultFormatting(t *testing.T) {
 	if !strings.Contains(formatted, "第 1 页：\n第一页正文") || !strings.Contains(formatted, "第 2 页：\n第二页正文") {
 		t.Fatalf("formatted=%q", formatted)
 	}
-	document, ok := nativeMacDocumentOCRResult(scannedPDFDocument{Name: "test.pdf", Hash: "hash"}, result)
-	if !ok || len(document.Pages) != 3 || document.Pages[0] != "第一页正文" || document.Pages[1] != "第二页正文" || document.Pages[2] != "" {
-		t.Fatalf("document=%#v ok=%v", document, ok)
-	}
 }
 
 func TestDecodeNativeMacPDFOutputIgnoresVisionDiagnostics(t *testing.T) {
