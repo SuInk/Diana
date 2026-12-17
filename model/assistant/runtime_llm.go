@@ -838,7 +838,7 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 	if name := strings.TrimSpace(cfg.Name); name != "" {
 		appendPromptSection(&builder, cfg.promptf(promptBotNameSpec, map[string]string{"name": name}))
 	}
-	// 称呼不分群聊私聊：私聊里没有触发这回事，但「别人怎么叫你」仍然是身份的一部分。
+	// 触发词群聊私聊都列出：私聊里也会有人提到群里叫醒它的词。触发词不是名字，名字在上一段。
 	if aliases := quotedPromptItems(cfg.GroupTriggers); aliases != "" {
 		appendPromptSection(&builder, cfg.promptf(promptAliasSpec, map[string]string{"aliases": aliases}))
 	}

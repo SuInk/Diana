@@ -36,16 +36,10 @@ const (
 	// 取值直接引常量，措辞和 GroupRole、RelationshipOwner 不会各说各的。
 	promptGroupOwnerDistinction = "群身份（" + string(GroupRoleOwner) + " 群主/" + string(GroupRoleAdmin) + " 管理员/" + string(GroupRoleMember) + " 成员）与机器人主人（" + RelationshipOwnerRole + "）独立且可兼任，只按平台账号 ID 分别判定：主人以配置为准，群身份以本群实时核验为准，不得互推或凭历史称呼推断。"
 
-	// promptAliasPrefix 后面接动态拼出的别名列表。
-	//
-	// 这段以前只在群聊注入，措辞也写死成「群聊称呼」。结果是私聊里机器人完全不知道
-	// 自己叫什么：机器人配置上的「名称」字段从不进提示词（它只用于合并转发的显示名
-	// 和事件记录），人设又不一定写了名字，于是私聊里问它「你叫什么」只能靠瞎猜。
-	// 称呼是身份的一部分，不分群聊私聊。
-	promptAliasPrefix = "你的称呼和触发词："
-	// promptAliasRule 解决的是「别名同时是普通词」的歧义，例如有人叫
-	// Diana、也有人在聊叫 Diana 的游戏角色。
-	promptAliasRule = "。按上下文判断：叫你或说你时以第一人称理解和回应，不另造同名第三人；指其他人名、作品、账号或固定词组时保留原义。"
+	// promptAliasPrefix 后面接动态拼出的触发词列表。触发词只是群里叫醒机器人的词，
+	// 不是它的名字（名字单独由 reply.bot_name 给）。以前写成「称呼」并要求「叫你或说你时
+	// 以第一人称理解」，群里有同名成员时，模型把说别人的话认领成自己的（2026-12-16）。
+	promptAliasPrefix = "群聊触发词："
 )
 
 var promptGroupScopeSpec = registerPrompt(PromptSpec{
@@ -90,14 +84,13 @@ var promptBotNameSpec = registerPrompt(PromptSpec{
 	Vars:    []PromptVar{{Name: "name", Description: "机器人配置里的名称"}},
 })
 
-// 别名列表夹在两句中间，合成一段模板，管理员看到的是完整的一句话。
 var promptAliasSpec = registerPrompt(PromptSpec{
 	Key:     "reply.aliases",
 	Group:   PromptGroupReplyRules,
-	Title:   "称呼与触发词",
-	Usage:   "配置了触发词时注入（群聊私聊都有），告诉模型别人怎么叫它，以及别名同时是普通词时怎么判断。",
-	Default: promptAliasPrefix + "{aliases}" + promptAliasRule,
-	Vars:    []PromptVar{{Name: "aliases", Description: "配置的全部别名，带引号、用顿号分隔"}},
+	Title:   "触发词",
+	Usage:   "配置了触发词时注入（群聊私聊都有），只列出触发词；触发词不是机器人的名字。",
+	Default: promptAliasPrefix + "{aliases}。",
+	Vars:    []PromptVar{{Name: "aliases", Description: "配置的全部触发词，带引号、用顿号分隔"}},
 })
 
 // 工具调用规则。每条都只在对应工具真的注册给本轮时才注入，未启用的工具不会

@@ -104,9 +104,6 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 	if event.Kind != EventKindGroup && event.Kind != EventKindPrivate {
 		return nil
 	}
-	if event.Kind == EventKindGroup {
-		r.notePeerName(ctx, event)
-	}
 	// 私聊电话接通时客户端推的空消息：给通话核对身份用，不进聊天。
 	if r.observeCallConnectPush(event) {
 		return nil

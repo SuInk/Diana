@@ -1301,21 +1301,19 @@ func TestPromptChineseSlangKeepsCustomTextAndDefaultsWhenEmpty(t *testing.T) {
 	}
 }
 
-func TestRuntimeSystemPromptExplainsMatchedAliasRoles(t *testing.T) {
+func TestRuntimeSystemPromptListsTriggerWordsApartFromName(t *testing.T) {
 	runtime := NewRuntime(BotConfig{GroupTriggers: []string{"小满", "Diana"}}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
 	prompt := runtime.systemPrompt(MessageEvent{
 		Kind:       EventKindGroup,
 		RawMessage: "小满满月是小满还是满月",
 		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "小满满月是小满还是满月"}}},
 	}, nil)
-	for _, want := range []string{
-		`"小满"、"Diana"`,
-		"以第一人称理解和回应",
-		"固定词组",
-	} {
-		if !strings.Contains(prompt, want) {
-			t.Fatalf("system prompt missing %q: %q", want, prompt)
-		}
+	if !strings.Contains(prompt, `群聊触发词："小满"、"Diana"。`) {
+		t.Fatalf("system prompt should list trigger words: %q", prompt)
+	}
+	// 触发词不是名字，不要求模型把提到触发词当成在说自己。
+	if strings.Contains(prompt, "以第一人称理解和回应") {
+		t.Fatalf("trigger words should not be framed as the bot's name: %q", prompt)
 	}
 	if strings.Contains(prompt, "当前消息命中的配置别名") {
 		t.Fatalf("matched alias should no longer be dynamically injected into tail: %q", prompt)
