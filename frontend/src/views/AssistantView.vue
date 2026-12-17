@@ -1956,7 +1956,7 @@
               <div class="field wide">
                 <span class="plugin-setting-group-label">文件附件</span>
                 <span class="hint">群友发来的文本、代码、PDF、Office、EPUB 等附件会先读出文字再交给模型。下面的参数所有机器人共用。</span>
-                <BuiltInPluginSettings ref="fileParserSettings" plugin-id="official.file-parser-go" :primary="['scanned_ocr_backend', 'deepseek_api_key']" />
+                <BuiltInPluginSettings ref="fileParserSettings" plugin-id="official.file-parser-go" :primary="['max_chars']" />
               </div>
             </div>
           </section>

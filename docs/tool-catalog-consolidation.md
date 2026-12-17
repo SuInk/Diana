@@ -232,7 +232,7 @@
 
 | 通用工具 | 吸收 | 说明 |
 |---|---|---|
-| `view` | `history_media`、`view_image`、`remote_image` 的 view/view_avatar | 看任意引用的画面。填 `question` 时由视觉模型作答、只返回文字（原 `history_media` 的默认行为）；不填就把画面附给模型。PDF 分页读取用 `pdf_page`，只对 `msg:` 引用生效。「摘要够用时别调」写进 `view` 的描述，作为 `msg:` 引用专用的约束。 |
+| `view` | `history_media`、`view_image`、`remote_image` 的 view/view_avatar | 看任意引用的画面。填 `question` 时由视觉模型作答、只返回文字（原 `history_media` 的默认行为）；不填就把画面附给模型。PDF 和其他文件一样按 `start_line` 续读，不再有专门的分页参数。「摘要够用时别调」写进 `view` 的描述，作为 `msg:` 引用专用的约束。 |
 | `send` | `send_file`、`send_attachment`、`mcp_media`、`telegram_images`、`remote_image` 的 send/send_album | 发任意引用。多张图自动组成相册，Telegram 复用 file_id 是平台内部的优化。写好的文本用 `content`+`filename` 打包成文件。 |
 | `image_lookup` | `image_source`、`ai_image_detect`、`match_avatar` | 查一张图的出处、是否 AI 生成、是谁的头像。 |
 | `render` | `render`、`render_media` | 已合并，支持 `output=image\|pdf\|video\|gif`。 |

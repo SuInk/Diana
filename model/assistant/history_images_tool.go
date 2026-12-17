@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -18,9 +19,8 @@ import (
 
 // 切到其他会话时会复制聊天记录工具，附件和 PDF 页缓存由本轮调用共享。
 type historyMediaState struct {
-	mu           sync.Mutex
-	resultParts  []llm.ContentPart
-	pdfPageTexts map[string]string
+	mu          sync.Mutex
+	resultParts []llm.ContentPart
 }
 
 type historyImageSelector struct {
@@ -85,12 +85,9 @@ func (t *dianaChatHistoryTool) describesOnly() bool {
 
 func (t *dianaChatHistoryTool) mediaProperties() map[string]any {
 	properties := map[string]any{
-		"file_index":    toolIntParam("只有确需正文才指定消息内文件序号，从 1 起；只转图和 MD 用 send_file 传 message_id", 1, 1000),
+		"file_index":    toolIntParam("消息内文件序号，从 1 起：读正文，或配合 media_indexes 指定看哪个 PDF；只转图和 MD 用 send_file 传 message_id", 1, 1000),
 		"start_line":    toolIntParam("文件正文续读：从第几行起，按返回的续读说明传", 1, 100000000),
-		"pdf_page":      toolIntParam("读取 PDF 指定页，从 1 起；长文档从第 1 页开始，按返回的 next_page 继续", 1, 100000),
-		"pdf_page_end":  toolIntParam("配合 pdf_page：一次连续读到第几页（含），装不下的页按返回的 next_page 继续；省略只读 pdf_page 这一页", 1, 100000),
-		"page_offset":   toolIntParam("页内字符偏移，从 0 起；同一页未读完时用返回的 next_offset 续读", 0, 100000000),
-		"media_indexes": map[string]any{"type": "array", "description": "配合 message_id：画面序号，从 1 起，省略为全部", "items": map[string]any{"type": "integer", "minimum": 1}},
+		"media_indexes": map[string]any{"type": "array", "description": "配合 message_id：画面序号，从 1 起，省略为全部；没有图片的 PDF 按页码把这几页当图片看", "items": map[string]any{"type": "integer", "minimum": 1}},
 
 		// 不设条数上限：一次装不下就按整张分页，结果里的 next_items 和这里同形，原样传回即可。
 		"items": describedParam("逐条指定画面序号，与批量消息 ID 二选一；续读时保留会话参数，传上次返回的 next_items", map[string]any{
@@ -146,7 +143,7 @@ func (t *dianaChatHistoryTool) mediaScope(ctx context.Context, input map[string]
 }
 
 func historyMediaOptions(input map[string]any) bool {
-	for _, key := range []string{"items", "media_indexes", "file_index", "pdf_page", "pdf_page_end", "page_offset", "start_line", "detail", "question"} {
+	for _, key := range []string{"items", "media_indexes", "file_index", "start_line", "detail", "question"} {
 		if input[key] != nil {
 			return true
 		}
@@ -155,21 +152,6 @@ func historyMediaOptions(input map[string]any) bool {
 }
 
 func (t *dianaChatHistoryTool) readMedia(ctx context.Context, input map[string]any) (string, error) {
-	if input["pdf_page"] != nil {
-		for _, key := range []string{"pdf_page", "pdf_page_end", "page_offset", "file_index"} {
-			if value, exists := input[key]; exists && (key != "pdf_page_end" || value != nil) {
-				n, err := groupToolInteger(value)
-				if err != nil || n < 0 || (key != "page_offset" && n == 0) {
-					return "", fmt.Errorf("%s 不是有效的整数", key)
-				}
-			}
-		}
-		if input["pdf_page_end"] != nil && intFromAny(input["pdf_page_end"]) < intFromAny(input["pdf_page"]) {
-			return "", fmt.Errorf("pdf_page_end 不能小于 pdf_page")
-		}
-	} else if input["page_offset"] != nil || input["pdf_page_end"] != nil {
-		return "", fmt.Errorf("page_offset、pdf_page_end 必须与 pdf_page 一起使用")
-	}
 	for _, key := range []string{"file_index", "start_line"} {
 		if value, exists := input[key]; exists && value != nil {
 			if n, err := groupToolInteger(value); err != nil || n <= 0 {
@@ -185,8 +167,8 @@ func (t *dianaChatHistoryTool) readMedia(ctx context.Context, input map[string]a
 	if err != nil {
 		return "", err
 	}
-	if (input["pdf_page"] != nil || input["file_index"] != nil || input["start_line"] != nil) && len(selectors) != 1 {
-		return "", fmt.Errorf("pdf_page、file_index、start_line 每次只指定一条消息，再用 file_index 选择文件")
+	if (input["file_index"] != nil || input["start_line"] != nil) && len(selectors) != 1 {
+		return "", fmt.Errorf("file_index、start_line 每次只指定一条消息，再用 file_index 选择文件")
 	}
 	detail := normalizeHistoryImageDetail(configToolString(input, "detail"))
 	result := dianaHistoryImagesResult{Action: "ids", Total: len(selectors), Media: make([]dianaHistoryImageStatus, 0)}
@@ -248,10 +230,48 @@ func (t *dianaChatHistoryTool) readMedia(ctx context.Context, input map[string]a
 			result.Text = append(result.Text, historicalAudioDescriptions(textSegments)...)
 			files = append(files, historyFileSources(selector.MessageID, source)...)
 		}
-		if input["pdf_page"] != nil {
-			continue
-		}
 		images := historicalToolImageRefs(source)
+		if len(images) == 0 && len(selector.ImageIndexes) > 0 {
+			// 没有图片、指定了序号：消息里的 PDF 按页码当画面看。
+			session, isPDF, err := t.openMessagePDF(ctx, scope, selector.MessageID, source, intFromAny(input["file_index"]))
+			if isPDF {
+				if err != nil {
+					result.Requested++
+					result.Failed++
+					result.Media = append(result.Media, dianaHistoryImageStatus{MessageID: selector.MessageID, Status: "failed", Error: "PDF 打不开：" + err.Error()})
+					continue
+				}
+				pages := session.PageCount()
+				for _, page := range selector.ImageIndexes {
+					if page < 1 || page > pages {
+						result.Requested++
+						result.Failed++
+						result.Media = append(result.Media, dianaHistoryImageStatus{MessageID: selector.MessageID, ImageIndex: page, MediaType: "pdf_page", Status: "failed", Error: fmt.Sprintf("PDF 共 %d 页，没有这一页", pages)})
+						continue
+					}
+					if countImages && (len(deferred) > 0 || (len(loaded) > 0 && attachedTokens+estimate > tokenLimit)) {
+						deferred = append(deferred, historyLoadedImage{messageID: selector.MessageID, index: page, mediaPos: -1})
+						continue
+					}
+					result.Requested++
+					jpeg, err := session.RenderJPEG(ctx, page-1)
+					if err != nil {
+						result.Failed++
+						result.Media = append(result.Media, dianaHistoryImageStatus{MessageID: selector.MessageID, ImageIndex: page, MediaType: "pdf_page", Status: "failed", Error: "这一页渲染失败：" + err.Error()})
+						continue
+					}
+					imageURL := "data:image/jpeg;base64," + base64.StdEncoding.EncodeToString(jpeg)
+					imageParts := highDetailImageParts(imageURL, detail)
+					if countImages {
+						attachedTokens += historyImageTokenCost(imageParts)
+					}
+					loaded = append(loaded, historyLoadedImage{messageID: selector.MessageID, index: page, segment: MessageSegment{Type: "image", Data: map[string]string{"url": imageURL}}, parts: imageParts, mediaPos: len(result.Media)})
+					result.Media = append(result.Media, dianaHistoryImageStatus{MessageID: selector.MessageID, ImageIndex: page, MediaType: "pdf_page", Status: "loaded"})
+				}
+				_ = session.Close()
+				continue
+			}
+		}
 		if len(images) == 0 && len(historicalNonImageMediaDescriptions(textSegments)) == 0 {
 			// 「发张图，接着问这是什么」那句文字本身不带图，图在它问的那条媒体消息里。
 			// 模型拿这句话的 ID 来取图时，顺着找过去，而不是报没有图。
@@ -538,12 +558,16 @@ func historyFileSummaries(files []historyFileSource) []string {
 	return lines
 }
 
-// 默认只读消息已有的文件摘要。只有明确指定文件、行或页，才交给解析插件。
+// 默认只读消息已有的文件摘要。只有明确指定文件或行，才交给解析插件。
 func (t *dianaChatHistoryTool) historyFileTexts(ctx context.Context, scope MessageEvent, files []historyFileSource, option map[string]any) []string {
 	if len(files) == 0 {
 		return nil
 	}
-	if option["pdf_page"] == nil && option["file_index"] == nil && option["start_line"] == nil {
+	// file_index 配 media_indexes 是看 PDF 的页，画面已经附上，不再给「正文尚未解析」的摘要。
+	if option["file_index"] != nil && option["media_indexes"] != nil && option["start_line"] == nil {
+		return nil
+	}
+	if option["file_index"] == nil && option["start_line"] == nil {
 		return historyFileSummaries(files)
 	}
 	index := max(1, intFromAny(option["file_index"]))
@@ -568,24 +592,8 @@ func (t *dianaChatHistoryTool) historyFileTexts(ctx context.Context, scope Messa
 		channel = nil
 	}
 	budget := max(1, toolResultBudget(ctx)-historyFileResultReserve)
-	var body string
-	if option["pdf_page"] != nil {
-		page, offset := intFromAny(option["pdf_page"]), intFromAny(option["page_offset"])
-		if option["pdf_page_end"] != nil {
-			body, err = t.readPDFPages(ctx, parser, channel, ref, maxBytes, page, offset, intFromAny(option["pdf_page_end"]), budget)
-		} else {
-			body, err = t.readPDFPage(ctx, parser, channel, ref, maxBytes, page, offset)
-		}
-		if err != nil {
-			body = "读取 PDF 页失败：" + err.Error()
-		}
-	} else {
-		result := parser.parseRefLines(ctx, channel, ref, maxBytes, max(1, intFromAny(option["start_line"])), budget)
-		body = result.Context
-		if result.ScannedPDF != nil {
-			body = fmt.Sprintf("- %s\n  状态：扫描版 PDF，没有文字层，这里读不出正文；让用户引用这条文件消息再问，会转成 OCR 子任务识别", ref.Name)
-		}
-	}
+	result := parser.parseRefLines(ctx, channel, ref, maxBytes, max(1, intFromAny(option["start_line"])), budget)
+	body := result.Context
 	return []string{strings.TrimSpace(fileContentNotice), fmt.Sprintf("message_id=%s 文件%d\n%s", file.messageID, file.index, body)}
 }
 

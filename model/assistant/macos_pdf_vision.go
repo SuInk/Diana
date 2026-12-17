@@ -35,6 +35,12 @@ type nativeMacPDFResult struct {
 	Pages          []nativeMacPDFPage `json:"pages"`
 }
 
+const (
+	// defaultOCRMaxPagesPerFile 是第一次读 PDF 时最多提取的页数，续读时整份提取。
+	defaultOCRMaxPagesPerFile = 48
+	defaultOCRPageMaxChars    = 12000
+)
+
 func runNativeMacPDF(ctx context.Context, data []byte, mode string, maxPages int, pageMaxChars int) (nativeMacPDFResult, bool, error) {
 	helper := nativeMacPDFHelperPath()
 	if helper == "" {
@@ -151,25 +157,4 @@ func formatNativeMacPDFText(result nativeMacPDFResult, maxChars int) string {
 		builder.WriteString(fmt.Sprintf("第 %d 页：\n%s", page.Number, text))
 	}
 	return sanitizeFileTextString(builder.String(), maxChars)
-}
-
-func nativeMacDocumentOCRResult(document scannedPDFDocument, result nativeMacPDFResult) (documentOCRResult, bool) {
-	if result.ProcessedPages <= 0 || nativeMacPDFMeaningfulChars(result) == 0 {
-		return documentOCRResult{}, false
-	}
-	pages := make([]string, result.ProcessedPages)
-	for _, page := range result.Pages {
-		if page.Number <= 0 || page.Number > len(pages) {
-			continue
-		}
-		pages[page.Number-1] = sanitizeFileTextString(page.Text, envInt("DIANA_OCR_PAGE_MAX_CHARS", defaultOCRPageMaxChars))
-	}
-	return documentOCRResult{
-		Name:           document.Name,
-		Hash:           document.Hash,
-		TotalPages:     result.TotalPages,
-		ProcessedPages: result.ProcessedPages,
-		Truncated:      result.ProcessedPages < result.TotalPages,
-		Pages:          pages,
-	}, true
 }

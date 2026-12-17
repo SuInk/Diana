@@ -7,8 +7,6 @@ import (
 	"context"
 	"strings"
 	"testing"
-
-	"github.com/SuInk/diana/model/llm"
 )
 
 // 拆出 Contract 的几段，默认正文加 Contract 必须和拆之前的整段常量逐字节相同。
@@ -77,35 +75,5 @@ func TestSummarizeBudgetTextRendersTargetPlaceholder(t *testing.T) {
 	}
 	if got := provider.requests[0].Messages[0].Content; !strings.HasSuffix(got, "\n\n压到 300 以内。") {
 		t.Fatalf("budget summary prompt = %q", got)
-	}
-}
-
-// 文档 OCR 跑在后台任务里拿不到配置，覆盖随 ctx 带进去；没带时走默认值。
-func TestDocumentPageOCRReadsOverridesFromContext(t *testing.T) {
-	var captured llm.GenerateRequest
-	services := PluginTaskServices{Generate: func(_ context.Context, req llm.GenerateRequest) (string, error) {
-		captured = req
-		return "第一行", nil
-	}}
-
-	if _, err := runPageVisionOCR(context.Background(), services, "合同.pdf", 2, 5, []byte{0xff}); err != nil {
-		t.Fatal(err)
-	}
-	if got := captured.Messages[1].Content; got != "文档《合同.pdf》第 2/5 页。请完整转写本页。" {
-		t.Fatalf("default page request = %q", got)
-	}
-
-	ctx := withPromptOverrides(context.Background(), PromptOverrides{
-		promptDocumentPageOCRSpec.Key:     "逐字抄写。",
-		promptDocumentPageRequestSpec.Key: "{name} 的 {page}/{total}",
-	})
-	if _, err := runPageVisionOCR(ctx, services, "合同.pdf", 2, 5, []byte{0xff}); err != nil {
-		t.Fatal(err)
-	}
-	if got := captured.Messages[0].Content; got != "逐字抄写。" {
-		t.Fatalf("page OCR system prompt = %q", got)
-	}
-	if got := captured.Messages[1].Content; got != "合同.pdf 的 2/5" {
-		t.Fatalf("page request = %q", got)
 	}
 }
