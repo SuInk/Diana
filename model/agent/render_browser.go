@@ -88,7 +88,7 @@ type RenderedPageSnapshot struct {
 	URL         string `json:"url"`
 	Title       string `json:"title,omitempty"`
 	Description string `json:"description,omitempty"`
-	// TextOffset 只在 browser_render 分页输出里出现：这一段正文从这一页正文的第几个字起。
+	// TextOffset 只在 browser_render 分页输出里出现：这一段正文从这一页正文的第几行起。
 	TextOffset int    `json:"text_offset,omitempty"`
 	Text       string `json:"text,omitempty"`
 }

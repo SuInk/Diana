@@ -28,38 +28,55 @@ const (
 type browserRenderPayload struct {
 	// 分页字段放在最前面：单条过长被 Runner 硬截时，续读方式也不会被截掉。
 	// Offset 是这一页从哪里开始；TotalPositions 是整页有多少个位置（查找命中、正文
-	// 每个字、每条链接、每张图片、每个跳转前页面各占一个）；NextOffset 非零表示后面
-	// 还有，照抄进 offset 接着读。
+	// 每一行、每张图片、跳转前页面的页头和每一行、每条链接各占一个）；NextOffset 非零
+	// 表示后面还有，照抄进 offset 接着读。
 	Offset         int    `json:"offset,omitempty"`
 	TotalPositions int    `json:"total_positions"`
 	NextOffset     int    `json:"next_offset,omitempty"`
 	ReadNotice     string `json:"read_notice,omitempty"`
 	RenderedPage
-	Links       []string `json:"links,omitempty"`
+	Links []string `json:"links,omitempty"`
+	// LinksTotal 只在带 find 时给：整页一共多少条链接，links 里只列了命中关键词的。
+	LinksTotal  int      `json:"links_total,omitempty"` // 带 find 时 links 只列命中的
 	FindMatches []string `json:"find_matches,omitempty"`
 	// FindOffsets 和 FindMatches 一一对应：命中段落在正文里的位置，填进 offset 就从那里读正文。
 	FindOffsets []int  `json:"find_offsets,omitempty"`
 	FindNote    string `json:"find_note,omitempty"`
+	LinksNote   string `json:"links_note,omitempty"`
 }
 
-// browserRenderSequence 是一页的全部内容，排成一列分段：查找命中、正文、链接、图片，
-// 再是每个跳转前页面（页头一条、正文按字）。照 Pi 的做法分页：每次从 offset 起按整条
+// linksNote 带 find 时说明 links 只列了命中的，要全部链接就不带 find 再读。
+func (s browserRenderSequence) linksNote() string {
+	if s.find == "" || s.linksTotal == 0 {
+		return ""
+	}
+	return fmt.Sprintf("links 只列了命中 find 的链接；整页共 %d 条，要全部就不带 find 再读。", s.linksTotal)
+}
+
+// browserRenderLineChars 是一行最多几个字。照 Pi 的 read 按行计位置；压缩成一行的
+// 正文按这个长度折成几行，每页至少装得下一行，续读一定往前走。
+const browserRenderLineChars = 500
+
+// browserRenderLinkTextChars 是一条链接文字的上限。
+const browserRenderLinkTextChars = 200
+
+// browserRenderSequence 是一页的全部内容，排成一列分段：查找命中、正文、图片、跳转前
+// 页面（页头一条、正文按行），最后是链接。照 Pi 的做法分页：每次从 offset 起按整条
 // 装进单次上限，装不下的留到下一页并写明 next_offset，不缩短、不抽样、不丢。
 //
-// 位置怎么数：查找命中、图片、跳转前页面的页头每条占一个位置；正文、链接（一行一条）、
-// 跳转前页面的正文每个字占一个位置。文字段按整行装，一行比整页还长时才从行内切开，
-// 续读位置就落在这一行中间，下一页从切口接上。查找命中有长度上限（见
-// browserRenderFindMatches），图片只有地址和 alt，都不会单条撑破一页。
-//
-// 以前正文截到 8000 字，JSON 超预算时先砍图片、砍链接再把正文减半；链接只给 40 条、
-// 每条 60 字，find 只给 8 段、每段前后 200 字，跳转前页面只给 3 页、每页 1200 字，
-// 批量读取按页数平分预算。模型看到的是被删过的页面，却不知道少了什么。
+// 位置按行和条数：查找命中、图片、跳转前页面的页头、链接每条一个，正文按行一个。
+// 以前正文和链接按字计位置，链接多的站点（2685 条链接）一页就有十几万个位置，
+// 续读要翻几十页才把链接读完；带 find 时这些链接大多是噪音，现在只列命中关键词的，
+// 其余给条数（links_total），链接排在最后，不挡正文。
 type browserRenderSequence struct {
-	page     RenderedPage
-	matches  []browserFindMatch
-	segments []browserRenderSegment
-	find     string
-	findNote string
+	page       RenderedPage
+	matches    []browserFindMatch
+	segments   []browserRenderSegment
+	find       string
+	findNote   string
+	linksTotal int
+	// textLineStarts 是正文每一行第一个字在正文里的位置，find_offsets 用它把字位置换成行。
+	textLineStarts []int
 }
 
 type browserRenderSegmentKind int
@@ -67,34 +84,49 @@ type browserRenderSegmentKind int
 const (
 	segmentMatches browserRenderSegmentKind = iota
 	segmentText
-	segmentLinks
 	segmentImages
 	segmentPreviousHeader
 	segmentPreviousText
+	segmentLinks
 )
 
-// browserRenderSegment 是序列里的一段。文字段（正文、链接、跳转前页面正文）按字计
-// 位置，其余按条。
+// browserRenderSegment 是序列里的一段。lines 不为空的段（正文、跳转前页面正文、链接）
+// 每行一个位置，其余按 count 条。
 type browserRenderSegment struct {
 	kind  browserRenderSegmentKind
 	start int
-	runes []rune
+	lines []string
 	count int
 	index int // 跳转前页面的下标
 }
 
-func (seg browserRenderSegment) textual() bool {
-	return seg.kind == segmentText || seg.kind == segmentLinks || seg.kind == segmentPreviousText
-}
-
 func (seg browserRenderSegment) size() int {
-	if seg.textual() {
-		return len(seg.runes)
+	if seg.lines != nil {
+		return len(seg.lines)
 	}
 	return seg.count
 }
 
 func (seg browserRenderSegment) end() int { return seg.start + seg.size() }
+
+// browserRenderTextLines 把正文切成行，每行带着原来的换行；超过 browserRenderLineChars
+// 的行折成几段，只有最后一段带换行，拼回去和原文一字不差。starts 是每行在原文里的字位置。
+func browserRenderTextLines(text string) (lines []string, starts []int) {
+	runes := []rune(text)
+	for position := 0; position < len(runes); {
+		end := position
+		for end < len(runes) && runes[end] != '\n' && end-position < browserRenderLineChars {
+			end++
+		}
+		if end < len(runes) && runes[end] == '\n' {
+			end++
+		}
+		lines = append(lines, string(runes[position:end]))
+		starts = append(starts, position)
+		position = end
+	}
+	return lines, starts
+}
 
 func newBrowserRenderSequence(page RenderedPage, find string) browserRenderSequence {
 	terms := browserRenderFindTerms(find)
@@ -102,7 +134,7 @@ func newBrowserRenderSequence(page RenderedPage, find string) browserRenderSeque
 	if len(terms) > 0 {
 		seq.matches = browserRenderFindMatches(page.Text, terms)
 		if len(seq.matches) == 0 {
-			seq.findNote = "整页正文里没找到 " + strings.Join(terms, "、") + "；页面没写不等于没有，可以从 links 打开相关页面接着找。"
+			seq.findNote = "整页正文里没找到 " + strings.Join(terms, "、") + "；页面没写不等于没有，可以不带 find 再读一次拿全部链接，打开相关页面接着找。"
 		}
 	}
 	position := 0
@@ -114,13 +146,27 @@ func newBrowserRenderSequence(page RenderedPage, find string) browserRenderSeque
 		}
 	}
 	add(browserRenderSegment{kind: segmentMatches, count: len(seq.matches)})
-	add(browserRenderSegment{kind: segmentText, runes: []rune(page.Text)})
-	add(browserRenderSegment{kind: segmentLinks, runes: []rune(strings.Join(browserRenderLinks(page, terms), "\n"))})
+	textLines, starts := browserRenderTextLines(page.Text)
+	seq.textLineStarts = starts
+	add(browserRenderSegment{kind: segmentText, lines: textLines})
 	add(browserRenderSegment{kind: segmentImages, count: len(page.Images)})
 	for index, previous := range page.PreviousPages {
 		add(browserRenderSegment{kind: segmentPreviousHeader, count: 1, index: index})
-		add(browserRenderSegment{kind: segmentPreviousText, runes: []rune(previous.Text), index: index})
+		lines, _ := browserRenderTextLines(previous.Text)
+		add(browserRenderSegment{kind: segmentPreviousText, lines: lines, index: index})
 	}
+	links := browserRenderLinks(page, terms)
+	if len(terms) > 0 {
+		seq.linksTotal = len(links)
+		var hits []string
+		for _, link := range links {
+			if containsAnyFold(link, terms) {
+				hits = append(hits, link)
+			}
+		}
+		links = hits
+	}
+	add(browserRenderSegment{kind: segmentLinks, lines: links})
 	return seq
 }
 
@@ -131,7 +177,7 @@ func (s browserRenderSequence) total() int {
 	return s.segments[len(s.segments)-1].end()
 }
 
-// textStart 是正文第一个字的位置，find_offsets 按它换算。
+// textStart 是正文第一行的位置，find_offsets 按它换算。
 func (s browserRenderSequence) textStart() int {
 	for _, seg := range s.segments {
 		if seg.kind == segmentText {
@@ -139,6 +185,11 @@ func (s browserRenderSequence) textStart() int {
 		}
 	}
 	return len(s.matches)
+}
+
+// textLineOf 返回正文第 position 个字所在的行。
+func (s browserRenderSequence) textLineOf(position int) int {
+	return max(sort.SearchInts(s.textLineStarts, position+1)-1, 0)
 }
 
 func browserRenderOutput(page RenderedPage, find string, offset, budget int) (string, error) {
@@ -151,7 +202,7 @@ func (s browserRenderSequence) payload(offset, end int) browserRenderPayload {
 	page.Text = ""
 	page.Images = nil
 	page.PreviousPages = nil
-	out := browserRenderPayload{RenderedPage: page, FindNote: s.findNote, Offset: offset, TotalPositions: s.total()}
+	out := browserRenderPayload{RenderedPage: page, FindNote: s.findNote, LinksNote: s.linksNote(), Offset: offset, TotalPositions: s.total(), LinksTotal: s.linksTotal}
 	textUnfinished := false
 	for _, seg := range s.segments {
 		lo, hi := max(offset, seg.start)-seg.start, min(end, seg.end())-seg.start
@@ -165,23 +216,19 @@ func (s browserRenderSequence) payload(offset, end int) browserRenderPayload {
 		case segmentMatches:
 			for _, match := range s.matches[lo:hi] {
 				out.FindMatches = append(out.FindMatches, match.excerpt)
-				out.FindOffsets = append(out.FindOffsets, s.textStart()+match.start)
+				out.FindOffsets = append(out.FindOffsets, s.textStart()+s.textLineOf(match.start))
 			}
 		case segmentText:
-			out.Text = strings.TrimRight(string(seg.runes[lo:hi]), "\n")
+			out.Text = strings.TrimRight(strings.Join(seg.lines[lo:hi], ""), "\n")
 		case segmentLinks:
-			for _, line := range strings.Split(strings.TrimRight(string(seg.runes[lo:hi]), "\n"), "\n") {
-				if line != "" {
-					out.Links = append(out.Links, line)
-				}
-			}
+			out.Links = seg.lines[lo:hi]
 		case segmentImages:
 			out.Images = s.page.Images[lo:hi]
 		case segmentPreviousHeader:
 			previous := s.page.PreviousPages[seg.index]
 			out.PreviousPages = append(out.PreviousPages, RenderedPageSnapshot{URL: previous.URL, Title: previous.Title, Description: previous.Description})
 		case segmentPreviousText:
-			chunk := strings.TrimRight(string(seg.runes[lo:hi]), "\n")
+			chunk := strings.TrimRight(strings.Join(seg.lines[lo:hi], ""), "\n")
 			last := len(out.PreviousPages) - 1
 			if last >= 0 && out.PreviousPages[last].URL == s.page.PreviousPages[seg.index].URL && lo == 0 {
 				out.PreviousPages[last].Text = chunk
@@ -194,39 +241,22 @@ func (s browserRenderSequence) payload(offset, end int) browserRenderPayload {
 	out.Truncated = s.page.Truncated || textUnfinished
 	if end < s.total() {
 		out.NextOffset = end
-		out.ReadNotice = s.readNotice(end)
+		out.ReadNotice = s.readNotice(offset, end)
 	}
 	out.SourceStage = browserPayloadSourceStage(out)
 	return out
 }
 
-func (s browserRenderSequence) readNotice(next int) string {
-	names := map[browserRenderSegmentKind]string{segmentMatches: "查找命中", segmentText: "正文", segmentLinks: "链接", segmentImages: "图片", segmentPreviousHeader: "跳转前页面", segmentPreviousText: "跳转前页面正文"}
+// readNotice 照 Pi 的写法一句话说清给到哪、还剩什么、怎么接着读。
+func (s browserRenderSequence) readNotice(offset, next int) string {
+	names := map[browserRenderSegmentKind]string{segmentMatches: "查找命中 %d 条", segmentText: "正文 %d 行", segmentImages: "图片 %d 张", segmentPreviousText: "跳转前页面正文 %d 行", segmentLinks: "链接 %d 条"}
 	var left []string
 	for _, seg := range s.segments {
-		rest := seg.end() - max(next, seg.start)
-		if rest <= 0 {
-			continue
-		}
-		switch {
-		case seg.kind == segmentPreviousHeader:
-			continue
-		case seg.kind == segmentLinks:
-			left = append(left, fmt.Sprintf("链接还有 %d 条", strings.Count(string(seg.runes[seg.size()-rest:]), "\n")+1))
-		case seg.textual():
-			left = append(left, fmt.Sprintf("%s还有 %d 字", names[seg.kind], rest))
-		default:
-			left = append(left, fmt.Sprintf("%s还有 %d 条", names[seg.kind], rest))
+		if rest := seg.end() - max(next, seg.start); rest > 0 && names[seg.kind] != "" {
+			left = append(left, fmt.Sprintf(names[seg.kind], rest))
 		}
 	}
-	args := map[string]any{"action": "read", "url": firstNonEmptyString(s.page.RequestedURL, s.page.URL), "offset": next}
-	if s.find != "" {
-		args["find"] = s.find
-	}
-	call, _ := json.Marshal(args)
-	return "这一页没给完：" + strings.Join(left, "，") + "。需要后面的内容就再调一次 browser，参数 " + string(call) + "（find 保持不变，offset 照抄）。" +
-		fmt.Sprintf("%d 分钟内续读用的是这次读到的页面；过了这个时间会重新读取，页面若有变化，位置可能对不上。", int(browserRenderReadTTL.Minutes())) +
-		"没读到的部分不能当成页面没写。"
+	return fmt.Sprintf("给了位置 %d-%d，共 %d；还剩%s。用 offset=%d 接着读，其他参数不变。", offset, next-1, s.total(), strings.Join(left, "、"), next)
 }
 
 func (s browserRenderSequence) fits(offset, end, budget int) (string, bool, error) {
@@ -237,18 +267,7 @@ func (s browserRenderSequence) fits(offset, end, budget int) (string, bool, erro
 	return string(data), utf8.RuneCount(data) <= budget, nil
 }
 
-// segmentAt 返回包含 position 的那一段。
-func (s browserRenderSequence) segmentAt(position int) (browserRenderSegment, bool) {
-	for _, seg := range s.segments {
-		if position >= seg.start && position < seg.end() {
-			return seg, true
-		}
-	}
-	return browserRenderSegment{}, false
-}
-
-// render 从 offset 起尽量多装：按条的段整条装，文字段按整行装；第一条就装不下时，
-// 文字段从行内切开。至少装一个位置，保证续读一定往前走。
+// render 从 offset 起尽量多装整条（行），至少装一条，保证续读一定往前走。
 func (s browserRenderSequence) render(offset, budget int) (string, error) {
 	total := s.total()
 	offset = min(max(offset, 0), total)
@@ -259,61 +278,68 @@ func (s browserRenderSequence) render(offset, budget int) (string, error) {
 		out, _, err := s.fits(offset, offset, budget)
 		return out, err
 	}
-	var bounds []int
-	for position := offset; position < total; {
-		position = s.nextBoundary(position)
-		bounds = append(bounds, position)
+	// 带 find 且有命中时只回命中段：命中段自带上下文，多数时候读一次就能回答，
+	// 不再附正文、也不引着模型往下翻，省掉续读的那几轮。要看某段上下文就把
+	// find_offsets 里的值填进 offset，那时才按整页分页。
+	// 整页一次装得下就整页给，短页不用为了省字而少给。
+	hits := len(s.matches) > 0 && offset < len(s.matches)
+	if hits && offset == 0 {
+		if out, ok, err := s.fits(0, total, budget); err != nil || ok {
+			return out, err
+		}
+	}
+	fits := s.fits
+	if hits {
+		total = len(s.matches)
+		fits = s.fitsHits
 	}
 	// 装得越多输出越长，二分找装得下的最后一条。
-	lo, hi := -1, len(bounds)-1
-	for lo < hi {
-		mid := lo + (hi-lo+1)/2
-		if _, ok, err := s.fits(offset, bounds[mid], budget); err != nil {
+	low, high := offset+1, total
+	for low < high {
+		mid := low + (high-low+1)/2
+		if _, ok, err := fits(offset, mid, budget); err != nil {
 			return "", err
 		} else if ok {
-			lo = mid
+			low = mid
 		} else {
-			hi = mid - 1
+			high = mid - 1
 		}
 	}
-	if lo >= 0 {
-		out, _, err := s.fits(offset, bounds[lo], budget)
-		return out, err
-	}
-	end := bounds[0]
-	if seg, ok := s.segmentAt(offset); ok && seg.textual() {
-		low, high := offset+1, end
-		for low < high {
-			mid := low + (high-low+1)/2
-			if _, ok, err := s.fits(offset, mid, budget); err != nil {
-				return "", err
-			} else if ok {
-				low = mid
-			} else {
-				high = mid - 1
-			}
-		}
-		end = low
-	}
-	out, _, err := s.fits(offset, end, budget)
+	out, _, err := fits(offset, low, budget)
 	return out, err
 }
 
-// nextBoundary 返回从 position 起下一条的结尾：文字段是这一行的末尾（含换行），其余
-// 每条占一个位置。
-func (s browserRenderSequence) nextBoundary(position int) int {
-	seg, ok := s.segmentAt(position)
-	if !ok || !seg.textual() {
-		return position + 1
+// fitsHits 是只装命中段 [offset, end) 时的输出：命中关键词的链接放在第一页，
+// 不附正文、图片和跳转前页面。
+func (s browserRenderSequence) fitsHits(offset, end, budget int) (string, bool, error) {
+	page := s.page
+	page.Text = ""
+	page.Images = nil
+	page.PreviousPages = nil
+	out := browserRenderPayload{RenderedPage: page, Offset: offset, TotalPositions: s.total(), LinksTotal: s.linksTotal, LinksNote: s.linksNote()}
+	for _, match := range s.matches[offset:end] {
+		out.FindMatches = append(out.FindMatches, match.excerpt)
+		out.FindOffsets = append(out.FindOffsets, s.textStart()+s.textLineOf(match.start))
 	}
-	index := position - seg.start
-	for index < len(seg.runes) && seg.runes[index] != '\n' {
-		index++
+	if offset == 0 {
+		for _, seg := range s.segments {
+			if seg.kind == segmentLinks {
+				out.Links = seg.lines
+			}
+		}
 	}
-	if index < len(seg.runes) {
-		index++
+	out.FindNote = "这里只给了命中段；要看某段前后的正文，把它的 find_offsets 填进 offset。"
+	if end < len(s.matches) {
+		out.NextOffset = end
+		out.ReadNotice = fmt.Sprintf("命中共 %d 段，给了第 %d-%d 段。用 offset=%d 看后面的命中，其他参数不变。", len(s.matches), offset+1, end, end)
 	}
-	return seg.start + index
+	out.Truncated = true
+	out.SourceStage = browserPayloadSourceStage(out)
+	data, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return "", false, err
+	}
+	return string(data), utf8.RuneCount(data) <= budget, nil
 }
 
 func browserRenderFindTerms(find string) []string {
@@ -372,7 +398,11 @@ func browserRenderLinks(page RenderedPage, terms []string) []string {
 		if containsAnyFold(link.Text+" "+link.URL, terms) {
 			rank = 0
 		}
+		// 链接每条只占一个位置、不能从中间切，文字截到上限；网址照原样给，打开就能看全。
 		text := strings.Join(strings.Fields(link.Text), " ")
+		if runes := []rune(text); len(runes) > browserRenderLinkTextChars {
+			text = string(runes[:browserRenderLinkTextChars]) + "…"
+		}
 		candidates = append(candidates, candidate{line: text + " | " + key, rank: rank, order: index})
 	}
 	sort.SliceStable(candidates, func(i, j int) bool {
@@ -574,30 +604,20 @@ func pageByLines(text []rune, offset, budget int, build func(chunk string, end i
 	return out, err
 }
 
-// FirstTextPage 按整行取 text 开头不超过 limit 字的一段，第一行就超了才从行内切；返回
-// 这一段和后面的起点（rune 位置，等于 browser_render 不带 find 时的 offset）。给不经过
-// 工具、直接把网页放进上下文的地方用：放第一页，并照这个起点写明怎么续读。
-func FirstTextPage(text string, limit int) (string, int) {
-	runes := []rune(text)
-	if limit <= 0 || len(runes) <= limit {
-		return text, len(runes)
-	}
-	end := 0
-	for end < len(runes) {
-		next := end
-		for next < len(runes) && runes[next] != '\n' {
-			next++
-		}
-		if next < len(runes) {
-			next++
-		}
-		if next > limit {
+// FirstTextPage 按整行取 text 开头不超过 limit 字的一段（至少一行），行的切法和
+// browser_render 相同；返回这一段、后面的起点和总行数。起点是行号，等于 browser_render
+// 不带 find 时的 offset。给不经过工具、直接把网页放进上下文的地方用：放第一页，并照
+// 这个起点写明怎么续读。
+func FirstTextPage(text string, limit int) (string, int, int) {
+	lines, _ := browserRenderTextLines(text)
+	end, chars := 0, 0
+	for end < len(lines) {
+		size := utf8.RuneCountInString(lines[end])
+		if end > 0 && chars+size > limit {
 			break
 		}
-		end = next
+		chars += size
+		end++
 	}
-	if end == 0 {
-		end = limit
-	}
-	return strings.TrimRight(string(runes[:end]), "\n"), end
+	return strings.TrimRight(strings.Join(lines[:end], ""), "\n"), end, len(lines)
 }

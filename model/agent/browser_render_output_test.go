@@ -125,8 +125,8 @@ func TestBrowserRenderFindMatchesStayBounded(t *testing.T) {
 	}
 }
 
-// 跳转前页面的正文和超长链接也按字分页：单条比整页还长时从中间切开，续读落在
-// 条目内部，拼起来不丢字。
+// 跳转前页面的正文按行分页，压成一行的长正文折成几行，拼起来不丢字；超长的链接
+// 文字截短，网址完整保留，单页不超上限。
 func TestBrowserRenderSplitsOversizedPreviousPageAndLink(t *testing.T) {
 	previous := strings.Repeat("跳转前的正文", 2000)
 	link := strings.Repeat("超长链接文字", 600)
@@ -163,8 +163,8 @@ func TestBrowserRenderSplitsOversizedPreviousPageAndLink(t *testing.T) {
 	if gotPrevious.String() != previous {
 		t.Fatalf("previous page text: got %d runes, want %d", len([]rune(gotPrevious.String())), len([]rune(previous)))
 	}
-	if gotLinks.String() != link+" | https://example.com/a" {
-		t.Fatalf("link pages do not add up: %d runes", len([]rune(gotLinks.String())))
+	if got := gotLinks.String(); !strings.HasSuffix(got, "… | https://example.com/a") || len([]rune(got)) > browserRenderLinkTextChars+30 {
+		t.Fatalf("overlong link text should be shortened with its URL kept: %q", got)
 	}
 }
 
@@ -215,7 +215,7 @@ func TestBrowserRenderPagesWholeLinesUntilEverythingIsRead(t *testing.T) {
 			}
 			break
 		}
-		if out.NextOffset <= offset || !strings.Contains(out.ReadNotice, fmt.Sprintf(`"offset":%d`, out.NextOffset)) {
+		if out.NextOffset <= offset || !strings.Contains(out.ReadNotice, fmt.Sprintf("offset=%d", out.NextOffset)) {
 			t.Fatalf("notice does not say how to continue: %s", raw)
 		}
 		offset = out.NextOffset
@@ -260,7 +260,7 @@ func TestBrowserRenderSplitsOverlongLineWithoutLosingText(t *testing.T) {
 	}
 }
 
-// 带 find 时命中排在最前，find_offsets 填进 offset 就能从那段正文读起。
+// 带 find 时只回命中段，不附正文也不给续读；find_offsets 填进 offset 就能从那段正文读起。
 func TestBrowserRenderFindOffsetsJumpIntoText(t *testing.T) {
 	page := RenderedPage{URL: "https://docs.example/architecture", Text: strings.Repeat("正文正文正文\n", 3000) + "sandbox execution 有条件支持\n后文"}
 	raw, err := browserRenderOutput(page, "sandbox", 0, 1500)
@@ -271,7 +271,7 @@ func TestBrowserRenderFindOffsetsJumpIntoText(t *testing.T) {
 	if err := json.Unmarshal([]byte(raw), &out); err != nil {
 		t.Fatal(err)
 	}
-	if len(out.FindMatches) != 1 || !strings.Contains(out.FindMatches[0], "有条件支持") || len(out.FindOffsets) != 1 || !out.Truncated || out.NextOffset == 0 {
+	if len(out.FindMatches) != 1 || !strings.Contains(out.FindMatches[0], "有条件支持") || len(out.FindOffsets) != 1 || !out.Truncated || out.NextOffset != 0 || out.Text != "" || out.ReadNotice != "" {
 		t.Fatalf("find page = %s", raw)
 	}
 	jumped, err := browserRenderOutput(page, "sandbox", out.FindOffsets[0], 1500)
@@ -332,5 +332,71 @@ func TestParseRenderedPageListsDownloadableImages(t *testing.T) {
 	out, err := browserRenderOutput(page, "", 0, ToolOutputMaxChars)
 	if err != nil || !strings.Contains(out, `"images"`) {
 		t.Fatalf("browser_render output should carry images: %v %s", err, out)
+	}
+}
+
+// 带 find 时链接只列命中关键词的，其余给总条数；链接排在正文后面，位置按行计。
+func TestBrowserRenderFindListsOnlyMatchingLinks(t *testing.T) {
+	var text strings.Builder
+	for i := 0; i < 50; i++ {
+		fmt.Fprintf(&text, "第 %d 行\n", i)
+	}
+	text.WriteString("宜山路站点在这里")
+	page := RenderedPage{URL: "https://example.com/sh", Text: text.String(),
+		Links: []RenderedLink{{URL: "https://example.com/a", Text: "宜山路站"}, {URL: "https://example.com/b", Text: "别处"}, {URL: "https://example.com/c", Text: "也是别处"}}}
+	raw, err := browserRenderOutput(page, "宜山路", 0, ToolOutputMaxChars)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out browserRenderPayload
+	if err := json.Unmarshal([]byte(raw), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Links) != 1 || !strings.Contains(out.Links[0], "宜山路站") || out.LinksTotal != 3 {
+		t.Fatalf("links=%v total=%d", out.Links, out.LinksTotal)
+	}
+	// 1 条命中 + 51 行正文 + 1 条链接；命中段带上一行上下文，从第 49 行（位置 50）起。
+	if out.TotalPositions != 53 || len(out.FindOffsets) != 1 || out.FindOffsets[0] != 50 {
+		t.Fatalf("positions=%d find_offsets=%v", out.TotalPositions, out.FindOffsets)
+	}
+	if strings.Index(raw, `"links"`) < strings.Index(raw, `"text"`) {
+		t.Fatalf("links should come after the text: %s", raw)
+	}
+}
+
+// 命中多到一页装不下时只翻命中段，照抄 next_offset 能看完全部命中，每页不超上限。
+func TestBrowserRenderFindPagesOnlyMatches(t *testing.T) {
+	var text strings.Builder
+	for i := 0; i < 300; i++ {
+		fmt.Fprintf(&text, "第 %d 段\n\n\n宜山路 %d 号站点\n\n\n", i, i)
+	}
+	page := RenderedPage{URL: "https://example.com/sh", Text: text.String()}
+	seen := 0
+	for offset, calls := 0, 0; ; calls++ {
+		if calls > 100 {
+			t.Fatal("pagination did not finish")
+		}
+		raw, err := browserRenderOutput(page, "宜山路", offset, 3000)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n := len([]rune(raw)); n > 3000 {
+			t.Fatalf("page has %d runes", n)
+		}
+		var out browserRenderPayload
+		if err := json.Unmarshal([]byte(raw), &out); err != nil {
+			t.Fatal(err)
+		}
+		if out.Text != "" {
+			t.Fatalf("find pages should carry only matches: %s", raw)
+		}
+		seen += len(out.FindMatches)
+		if out.NextOffset == 0 {
+			break
+		}
+		offset = out.NextOffset
+	}
+	if seen != 300 {
+		t.Fatalf("saw %d matches, want 300", seen)
 	}
 }
