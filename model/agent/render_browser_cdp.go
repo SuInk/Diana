@@ -74,7 +74,7 @@ func (p browserDOMProbe) meaningful() bool {
 // 标题跟浏览器语言走，中英文都认。
 func isChallengeInterstitial(title string) bool {
 	switch strings.TrimSpace(title) {
-	case "Just a moment...", "请稍候…", "请稍候...":
+	case "Just a moment...", "Just a moment…", "请稍候…", "请稍候...":
 		return true
 	}
 	return false

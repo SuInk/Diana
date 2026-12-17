@@ -113,3 +113,41 @@ func TestSandboxElementLinesAndStaleIndexes(t *testing.T) {
 		t.Fatal("out of range index accepted")
 	}
 }
+
+func TestSandboxRechecksPendingFrameBeforeReading(t *testing.T) {
+	for _, tc := range []struct {
+		name, child      string
+		sandbox, allowed bool
+	}{
+		{"public after navigation", "https://other.example.org/", true, true},
+		{"forbidden after navigation", "file:///secret", true, false},
+		{"personal still fails immediately", "https://example.com/", false, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server, _ := screenshotCDPServer(t, screenshotCDPOptions{pendingChild: true, childURL: tc.child})
+			ctx := context.Background()
+			client, err := newCDPClient(ctx, "ws"+strings.TrimPrefix(server.URL, "http")+"/page", time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			base := browserToolBase{personal: &personalBrowserStub{}, sandbox: tc.sandbox, allowedHosts: []string{"example.com"}}
+			if err := base.validatePersonalPage(ctx, client); (err == nil) != tc.allowed {
+				t.Fatalf("allowed=%v, err=%v", tc.allowed, err)
+			}
+		})
+	}
+}
+
+func TestSandboxPendingFrameCannotMaskForbiddenSibling(t *testing.T) {
+	base := browserToolBase{sandbox: true}
+	tree := screenshotFrame{ChildFrames: make([]screenshotFrame, 2)}
+	tree.Frame.URL = "https://example.com"
+	if base.frameAllowed(tree) {
+		t.Fatal("blank frame URL allowed")
+	}
+	tree.ChildFrames[1].Frame.URL = "file:///secret"
+	if allowed, pending := base.frameAccess(tree); allowed || pending {
+		t.Fatal("must reject immediately")
+	}
+}

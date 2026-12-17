@@ -648,7 +648,7 @@ func (r *ToolRegistry) registerBrowserTools(root string, cfg Config, prefix stri
 // sandboxBrowserFamilyDescription 是群友拿到的 browser：不带登录态的公网沙箱，同一个
 // 会话里前后几轮共用同一个页面。browser_render 只读一次、不能点，答题、小游戏、翻页
 // 这类要在页面上一步步操作的事要用它。
-const sandboxBrowserFamilyDescription = "无登录态的公网沙箱，同会话保留页面。只读正文用 read；交互按 elements（含 iframe）编号 index 点击或输入，canvas 看截图按 x/y 点。"
+const sandboxBrowserFamilyDescription = "无登录态的公网沙箱，同会话保留页面。只读正文用 read；交互按 elements（含 iframe）编号 index 点击或输入，canvas 看截图按 x/y 点。撞人机验证用 captcha 自动过，过不去按返回指引自己截图点。"
 
 // BrowserToolFamilyName 是浏览器能力对模型呈现的工具名。
 const BrowserToolFamilyName = "browser"

@@ -18,6 +18,7 @@ const (
 	sourceStagePageRead         = "page_read"
 	sourceStagePagePartial      = "page_partial"
 	sourceStagePageEmpty        = "page_empty"
+	sourceStageVerification     = "page_verification"
 )
 
 func searchSourceStage(result webSearchResult) string {
@@ -60,6 +61,8 @@ func researchObservationGuidance(tool, rawOutput string, remaining int) string {
 			guidance = "依据实际可见的页面内容判断；页面读取成功本身不表示所问事实成立。"
 		} else {
 			switch browserPagesSourceStage(pages) {
+			case sourceStageVerification:
+				guidance = "网页只返回了人机验证页，尚未读到正文。不要重复读取同一份验证页快照。"
 			case sourceStagePageEmpty:
 				guidance = "没有读到页面正文，标题或空页面不能确认或否定所问事实。根据错误、跳转和来源地址选择其他原始来源。"
 			case sourceStagePagePartial:
@@ -89,10 +92,12 @@ func browserPagesSourceStage(pages []browserRenderPayload) string {
 	for _, page := range pages {
 		switch stage := browserPayloadSourceStage(page); stage {
 		case sourceStagePageEmpty:
-		case sourceStagePagePartial:
+		case sourceStageVerification:
 			if best == sourceStagePageEmpty {
 				best = stage
 			}
+		case sourceStagePagePartial:
+			best = stage
 		default:
 			return stage
 		}
@@ -101,6 +106,9 @@ func browserPagesSourceStage(pages []browserRenderPayload) string {
 }
 
 func browserPayloadSourceStage(page browserRenderPayload) string {
+	if page.SourceStage == sourceStageVerification {
+		return sourceStageVerification
+	}
 	if strings.TrimSpace(page.Text) == "" && len(page.FindMatches) > 0 {
 		return sourceStagePagePartial
 	}
