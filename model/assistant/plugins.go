@@ -311,6 +311,9 @@ type PluginTask struct {
 	Validate       func(context.Context) error
 	StartedMessage string
 	Timeout        time.Duration
+	// Untimed 的任务不设总时限，只能被取消（/stop、取消任务）停下：后台 task 照 Codex
+	// 的 goal 做到完成或卡住为止，不按时长截停。
+	Untimed bool
 	// Unthrottled 的任务不占子任务并发槽：后台长任务一跑几十分钟，占着槽生图、
 	// OCR 就全得排队。它每一轮自己去抢主回复的并发槽，不会无上限地并发。
 	Unthrottled bool

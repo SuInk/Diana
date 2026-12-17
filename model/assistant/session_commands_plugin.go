@@ -41,12 +41,13 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 	return PluginManifest{
 		ID:      sessionCommandsPluginID,
 		Name:    "会话指令",
-		Version: "0.2.0",
+		Version: "0.2.1",
 		Description: "聊天里管会话、查状态的一组指令，都不经过模型、不进上下文。" +
 			"/new、/stop、/compact、/box reset、/task、/model：开新会话、中断任务、压缩上下文、重置工作区、管理后台任务、查看和切换模型。" +
+			"/goal：设一个目标在后台做到完成。" +
 			"/status 和触发词（默认 " + statusCommandTrigger + "，可在设置里改）：查运行状态，触发词不用 @ 也能叫醒，同一会话默认冷却 5 秒。" +
 			"私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息。" +
-			"默认只有主人和管理员能用，查状态和会话管理两组可分别在设置里放开给所有人；/model 和 /box reset 始终仅限主人和管理员。",
+			"默认只有主人和管理员能用，查状态和会话管理两组可分别在设置里放开给所有人；/model、/box reset 和设目标始终仅限主人和管理员。",
 		Official:    true,
 		BuiltIn:     true,
 		Permissions: []string{"message:read", "message:send"},
@@ -56,6 +57,7 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 			{Name: "compact", Kind: PluginCommandSlash, Usage: "/compact", Description: "将当前会话较早消息压缩为摘要", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "box", Kind: PluginCommandSlash, Usage: "/box reset", Description: "仅主人可清空本会话工作区（保留上下文）"},
 			{Name: "task", Kind: PluginCommandSlash, Usage: "/task [status] | /task cancel <任务ID|all>", Description: "查看或取消后台任务", AudienceSetting: sessionCommandAudienceSetting},
+			{Name: "goal", Kind: PluginCommandSlash, Usage: "/goal [预算 200k] <目标> | /goal [status] | /goal edit <新目标> | /goal clear", Description: "设一个目标在后台做到完成或卡住为止，可选 token 预算，重启后接着做（仅主人和管理员能设、能改）；不带参数看进度，edit 改目标，clear 结束", AudienceSetting: sessionCommandAudienceSetting},
 			{Name: "model", Kind: PluginCommandSlash, Usage: "/model [vision|intent|image|群] [序号|配置名/模型|模型]", Description: "不带参数查看当前模型和带编号的配置列表；带参数就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人",
 				// 换模型前要实测目标模型，图片模型的探测最长 90 秒（modelSwitchImageProbeTimeout）。
 				Timeout: 2 * time.Minute},
@@ -68,7 +70,7 @@ func (p *SessionCommandsPlugin) Manifest() PluginManifest {
 				"谁能用触发词和 /status。选「所有人」后群成员也能查，看到的 /status 是不含配置名和供应商的裁剪版；"),
 				commandAudienceSettingKey, "查状态可用范围"),
 			withSettingKey(commandAudienceSetting(CommandAudienceManagers,
-				"谁能用 /new、/stop、/compact、/task。选「所有人」后群成员也能清空本群上下文、打断正在进行的回复、取消本会话的后台任务（成员发 /new 不清空工作区）；"),
+				"谁能用 /new、/stop、/compact、/task 和查看、结束目标的 /goal。选「所有人」后群成员也能清空本群上下文、打断正在进行的回复、取消本会话的后台任务（成员发 /new 不清空工作区）；"),
 				sessionCommandAudienceSetting, "会话管理可用范围"),
 			{
 				Key:         statusCommandPhraseSetting,
@@ -157,6 +159,8 @@ func (p *SessionCommandsPlugin) RunChatCommand(ctx context.Context, req ChatComm
 		return "已重置当前会话的工作区容器，聊天上下文保留。"
 	case "task":
 		return r.runSlashTask(ctx, event, args)
+	case "goal":
+		return r.runSlashGoal(ctx, event, args)
 	case "model":
 		return r.runSlashModel(ctx, event, args)
 	default:

@@ -328,7 +328,13 @@ func (r *Runtime) runPluginTask(rootCtx context.Context, item reservedSubagentTa
 	if timeout <= 0 {
 		timeout = defaultSubagentTaskTimeout
 	}
-	ctx, cancel := context.WithTimeout(rootCtx, timeout)
+	var ctx context.Context
+	var cancel context.CancelFunc
+	if item.task.Untimed {
+		ctx, cancel = context.WithCancel(rootCtx)
+	} else {
+		ctx, cancel = context.WithTimeout(rootCtx, timeout)
+	}
 	defer cancel()
 	if !r.attachSubagentTaskCancel(item.key, item.id, cancel) {
 		return
