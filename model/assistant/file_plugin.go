@@ -382,7 +382,7 @@ func scannedPDFViewHint(ref fileRef) string {
 	if ref.MessageID == "" || ref.FileIndex <= 0 {
 		return "这是正文里的链接，没法按页取图；需要内容就请用户把文件直接发上来。"
 	}
-	return fmt.Sprintf("要看哪几页，就用 %s 传 message_id=%s、file_index=%d、media_indexes=[页码] 把这几页当图片看。", dianaChatHistoryToolName, ref.MessageID, ref.FileIndex)
+	return fmt.Sprintf("要看哪几页，就用 search 的 chat 传 message_id=%s、file_index=%d、media_indexes=[页码] 把这几页当图片看。", ref.MessageID, ref.FileIndex)
 }
 
 // fileContinuationHint 写明没放进来的内容怎么接着读：消息里的文件交给历史媒体工具
@@ -391,7 +391,7 @@ func fileContinuationHint(ref fileRef, window textLineWindow) string {
 	if ref.MessageID == "" || ref.FileIndex <= 0 {
 		return "这是正文里的链接，没有续读入口；需要后面的内容就请用户把文件直接发上来。"
 	}
-	return fmt.Sprintf("保留会话参数，用 %s 传 message_id=%s、file_index=%d、start_line=%d 续读。", dianaChatHistoryToolName, ref.MessageID, ref.FileIndex, max(window.NextLine(), window.Start))
+	return fmt.Sprintf("保留会话参数，用 search 的 chat 传 message_id=%s、file_index=%d、start_line=%d 续读。", ref.MessageID, ref.FileIndex, max(window.NextLine(), window.Start))
 }
 
 func (p *FileParserPlugin) readRef(ctx context.Context, ref fileRef, maxBytes int64) ([]byte, string, string, error) {
