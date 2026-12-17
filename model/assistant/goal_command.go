@@ -9,6 +9,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // /goal 照 Codex 的 goal（developers.openai.com/cookbook/examples/codex/using_goals_in_codex，
@@ -19,8 +20,9 @@ import (
 //	/goal <目标>             设目标并开始（仅主人和管理员：会长时间占用模型）
 //	/goal 预算 200k <目标>   同上，用完 20 万 token 就停；预算只在这样写明时才有
 //	/goal                    查看目标进度，同 /goal status
+//	/goal edit <新目标>      改目标，已做的轮次、记录和 token 用量都留着，下一轮按新目标做
 //	/goal clear              结束目标，已有进度照旧回流
-const goalCommandUsage = "用法：/goal <目标> 设目标并在后台做到完成；/goal 预算 200k <目标> 限定 token 用量；/goal 查看进度；/goal clear 结束目标"
+const goalCommandUsage = "用法：/goal <目标> 设目标并在后台做到完成；/goal 预算 200k <目标> 限定 token 用量；/goal 查看进度；/goal edit <新目标> 改目标；/goal clear 结束目标"
 
 func (r *Runtime) runSlashGoal(ctx context.Context, event MessageEvent, args string) string {
 	head, rest := splitFirstCommandToken(args)
@@ -41,6 +43,12 @@ func (r *Runtime) runSlashGoal(ctx context.Context, event MessageEvent, args str
 	cfg := r.effectiveConfigForEvent(event)
 	if denied, ok := requireSlashManager(cfg, event); !ok {
 		return denied
+	}
+	if strings.EqualFold(head, "edit") {
+		if rest == "" {
+			return goalCommandUsage
+		}
+		return r.editGoal(event, rest)
 	}
 	goal, budget, ok := parseGoalBudget(args)
 	if !ok || strings.TrimSpace(goal) == "" {
@@ -152,6 +160,48 @@ func (r *Runtime) renderGoalStatus(event MessageEvent) string {
 		lines = append(lines, "结果："+truncateRunes(result, 200))
 	}
 	return strings.Join(lines, "\n")
+}
+
+// editGoal 照 Codex 的 /goal edit 改目标：已做的轮次、记录、发起人补充和 token 用量都留着，
+// 下一轮请求写明目标已被改过、以新的为准。正在等回答的目标，改完直接按新目标接着做。
+func (r *Runtime) editGoal(event MessageEvent, goal string) string {
+	goal = strings.TrimSpace(goal)
+	if utf8.RuneCountInString(goal) > backgroundAgentGoalRunes {
+		return fmt.Sprintf("目标超过 %d 字，请精简后再改。", backgroundAgentGoalRunes)
+	}
+	current, ok := r.currentGoal(event)
+	if !ok || backgroundAgentFinished(current.Phase) {
+		return "当前没有在做的目标，直接 /goal <目标> 设一个。"
+	}
+	r.subagentMu.Lock()
+	state, ok := r.backgroundAgents[current.ID]
+	if !ok || backgroundAgentFinished(state.Phase) {
+		r.subagentMu.Unlock()
+		return "当前没有在做的目标，直接 /goal <目标> 设一个。"
+	}
+	state.Goal = goal
+	state.Title = "目标：" + truncateRunes(goal, 24)
+	state.GoalEditedAfterRound = state.Round // 还没跑过一轮时模型没见过旧目标，不用提示改过
+	var wakeCh chan struct{}
+	if state.Phase == "need_input" {
+		note := "发起人改了目标，按新目标接着做。"
+		state.UserMessages = append(state.UserMessages, note)
+		state.PendingMessages = append(state.PendingMessages, note)
+		state.Phase = "running"
+		state.PendingQuestion = ""
+		wakeCh = state.wakeCh
+	}
+	state.UpdatedAt = time.Now()
+	id := state.ID
+	r.subagentMu.Unlock()
+	if wakeCh != nil {
+		select {
+		case wakeCh <- struct{}{}:
+		default:
+		}
+	}
+	r.persistGoals()
+	return fmt.Sprintf("已改目标（%s），下一轮按新目标做，之前的进度都留着。", id)
 }
 
 func (r *Runtime) clearGoal(event MessageEvent) string {

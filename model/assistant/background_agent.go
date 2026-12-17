@@ -53,27 +53,29 @@ const (
 )
 
 type backgroundAgentState struct {
-	ID              string
-	Kind            string // "task" | "job"
-	Title           string
-	Session         string
-	Event           MessageEvent
-	Goal            string
-	IsGoal          bool  // /goal 设的持久目标，见 goal_command.go
-	TokenBudget     int64 // 0 是不设预算；只有发起人明确给了才有
-	TokensUsed      int64
-	Round           int
-	MaxRounds       int
-	Notes           []string
-	UserMessages    []string
-	PendingMessages []string
-	PendingQuestion string
-	Phase           string // queued / running / need_input / completed / exhausted / failed / cancelled
-	Result          string
-	LastProgressAt  time.Time
-	StartedAt       time.Time
-	UpdatedAt       time.Time
-	wakeCh          chan struct{}
+	ID          string
+	Kind        string // "task" | "job"
+	Title       string
+	Session     string
+	Event       MessageEvent
+	Goal        string
+	IsGoal      bool  // /goal 设的持久目标，见 goal_command.go
+	TokenBudget int64 // 0 是不设预算；只有发起人明确给了才有
+	TokensUsed  int64
+	// GoalEditedAfterRound 是 /goal edit 改目标时已经做完的轮数，0 是没改过。
+	GoalEditedAfterRound int
+	Round                int
+	MaxRounds            int
+	Notes                []string
+	UserMessages         []string
+	PendingMessages      []string
+	PendingQuestion      string
+	Phase                string // queued / running / need_input / completed / exhausted / failed / cancelled
+	Result               string
+	LastProgressAt       time.Time
+	StartedAt            time.Time
+	UpdatedAt            time.Time
+	wakeCh               chan struct{}
 }
 
 // backgroundAgentRunKey 标记「这是后台任务自己的运行」：里面不再挂开任务的工具，
@@ -298,10 +300,16 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 		UpdatedAt:   now,
 		wakeCh:      make(chan struct{}, 1),
 	}
+	return r.launchBackgroundAgent(ctx, state, run, handoff)
+}
+
+// launchBackgroundAgent 登记并起跑一个后台 task；新开的和重启后接着做的目标共用。
+func (r *Runtime) launchBackgroundAgent(ctx context.Context, state *backgroundAgentState, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
+	title, event := state.Title, state.Event
 	task := PluginTask{
 		Kind:        backgroundAgentKind,
 		Name:        "后台任务：" + truncateRunes(title, 24),
-		Request:     goal,
+		Request:     state.Goal,
 		Key:         "bg-" + uuid.NewString(),
 		Untimed:     true,
 		Unthrottled: true,
@@ -321,6 +329,9 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 	}
 	r.backgroundAgents[id] = state
 	r.subagentMu.Unlock()
+	if state.IsGoal {
+		r.persistGoals()
+	}
 	r.startPluginTaskReservation(reservation)
 	return id, nil
 }
@@ -369,6 +380,9 @@ func (r *Runtime) sendBackgroundAgentMessage(actor MessageEvent, id, text string
 	snapshot := cloneBackgroundAgentState(state)
 	wakeCh := state.wakeCh
 	r.subagentMu.Unlock()
+	if snapshot.IsGoal {
+		r.persistGoals()
+	}
 
 	if wakeCh != nil {
 		select {
@@ -407,7 +421,18 @@ func (r *Runtime) canControlBackgroundTaskByID(actor MessageEvent, id string) (b
 
 func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgentState, services PluginTaskServices, run backgroundRoundRunner, handoff backgroundHandoffRunner) (PluginTaskResult, error) {
 	ctx = context.WithValue(ctx, backgroundAgentRunKey{}, true)
-	round := 0
+	// 重启后接着做的目标从存下的轮数往下数；停机前正在等回答的，先接着等。
+	r.subagentMu.Lock()
+	round, resumedQuestion := state.Round, state.PendingQuestion
+	r.subagentMu.Unlock()
+	if resumedQuestion != "" && !r.waitForBackgroundInput(ctx, state) {
+		if ctx.Err() != nil {
+			reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
+			return PluginTaskResult{Reply: reply}, nil
+		}
+		reply := r.finalizeBackgroundTaskDelivery(ctx, state, "exhausted", "等待发起人补充信息超时，任务已暂停。最后提问："+resumedQuestion, handoff)
+		return PluginTaskResult{Reply: reply}, nil
+	}
 	for state.MaxRounds <= 0 || round < state.MaxRounds {
 		round++
 		snapshot := r.updateBackgroundAgent(state, func(s *backgroundAgentState) {
@@ -703,10 +728,15 @@ func cloneBackgroundAgentState(state *backgroundAgentState) backgroundAgentState
 
 func (r *Runtime) updateBackgroundAgent(state *backgroundAgentState, change func(*backgroundAgentState)) backgroundAgentState {
 	r.subagentMu.Lock()
-	defer r.subagentMu.Unlock()
 	change(state)
 	state.UpdatedAt = time.Now()
-	return cloneBackgroundAgentState(state)
+	snapshot := cloneBackgroundAgentState(state)
+	r.subagentMu.Unlock()
+	// 目标要扛过重启：每次状态变化都落一份。
+	if snapshot.IsGoal {
+		r.persistGoals()
+	}
+	return snapshot
 }
 
 func (r *Runtime) pruneBackgroundAgentsLocked(now time.Time) {
@@ -852,6 +882,10 @@ func renderBackgroundAgentRequest(state backgroundAgentState, location *time.Loc
 	}
 	builder.WriteString("目标：")
 	builder.WriteString(state.Goal)
+	if state.GoalEditedAfterRound > 0 {
+		// 照 Codex goal 的 objective_updated：改过的目标取代之前的目标。
+		fmt.Fprintf(&builder, "\n（发起人在第 %d 轮后改了目标，上面的新目标取代之前的目标。）", state.GoalEditedAfterRound)
+	}
 	fmt.Fprintf(&builder, "\n现在：%s；这是第 %s 轮", formatZonedTime(time.Now().In(location), "2006-01-02 15:04"), backgroundRoundLabel(state.Round, state.MaxRounds))
 	if state.TokenBudget > 0 {
 		fmt.Fprintf(&builder, "；token 已用 %d，预算 %d，还剩 %d", state.TokensUsed, state.TokenBudget, max(state.TokenBudget-state.TokensUsed, 0))

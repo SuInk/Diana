@@ -698,6 +698,12 @@ func main() {
 	if err := botRuntime.Start(ctx); err != nil && !errors.Is(err, assistant.ErrBotDisabled) {
 		log.Printf("assistant start skipped: %v", err)
 	}
+	// /goal 设的目标扛过重启：没做完的接着跑。
+	if resumed, err := botRuntime.ResumeGoals(ctx); err != nil {
+		log.Printf("goal resume failed: %v", err)
+	} else if resumed > 0 {
+		log.Printf("resumed %d goal(s)", resumed)
+	}
 	botHandler := webui.NewBotHandlerWithFactory(ctx, botRuntime, func(cfg assistant.BotConfig) assistant.Channel {
 		// 这里必须和 channelSetFactory 用同一个平台判断。以前是「不是 Telegram
 		// 就当 OneBot」,平台字段一旦不是已注册的 OneBot 平台,两边判断就分叉:

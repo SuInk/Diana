@@ -214,11 +214,18 @@ func renderBackgroundAgentRecord(state backgroundAgentState) string {
 func (r *Runtime) markBackgroundAgentCancelled(event MessageEvent, id string) {
 	session := sessionKey(event)
 	r.subagentMu.Lock()
-	defer r.subagentMu.Unlock()
-	if state, ok := r.backgroundAgents[id]; ok && state.Session == session && !backgroundAgentFinished(state.Phase) {
-		state.Phase = "cancelled"
-		state.PendingQuestion = ""
-		state.UpdatedAt = time.Now()
+	state, ok := r.backgroundAgents[id]
+	if !ok || state.Session != session || backgroundAgentFinished(state.Phase) {
+		r.subagentMu.Unlock()
+		return
+	}
+	state.Phase = "cancelled"
+	state.PendingQuestion = ""
+	state.UpdatedAt = time.Now()
+	isGoal := state.IsGoal
+	r.subagentMu.Unlock()
+	if isGoal {
+		r.persistGoals()
 	}
 }
 
