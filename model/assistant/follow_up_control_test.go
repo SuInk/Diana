@@ -27,7 +27,7 @@ func (c *followUpControlChannel) SendWithResult(ctx context.Context, msg Outgoin
 }
 
 func TestFollowUpStripsControlMarkersAndCountsOnlyAcknowledgedRefusal(t *testing.T) {
-	for _, kind := range []followUpKind{followUpKindPlugin, followUpKindRepositoryWatch} {
+	for _, kind := range []followUpKind{followUpKindRepositoryWatch} {
 		for _, mode := range []string{"ack", "failed", "no_ack"} {
 			t.Run(string(kind)+"/"+mode, func(t *testing.T) {
 				channel := &followUpControlChannel{noAck: mode == "no_ack"}
@@ -69,14 +69,14 @@ func TestFollowUpMarkerOnlyAndPlainReply(t *testing.T) {
 	channel := &followUpControlChannel{}
 	r := NewRuntime(BotConfig{BotAccount: "42", OwnerID: "owner"}, channel, NewPluginManager(), nil, nil, nil, nil)
 	event := MessageEvent{Platform: PlatformOneBotV11, Kind: EventKindGroup, GroupID: "g", UserID: "user", MessageID: "plain"}
-	if err := r.sendFollowUp(context.Background(), followUpKindPlugin, event, "正常跟评"); err != nil {
+	if err := r.sendFollowUp(context.Background(), followUpKindRepositoryWatch, event, "正常跟评"); err != nil {
 		t.Fatal(err)
 	}
 	if len(r.replyRefusalByUser["user"].Hits) != 0 {
 		t.Fatal("plain follow-up counted as refusal")
 	}
 	event.MessageID = "marker-only"
-	if err := r.sendFollowUp(context.Background(), followUpKindPlugin, event, replyRefusalMarker); err != nil {
+	if err := r.sendFollowUp(context.Background(), followUpKindRepositoryWatch, event, replyRefusalMarker); err != nil {
 		t.Fatal(err)
 	}
 	sent := channel.sentSnapshot()
@@ -98,7 +98,7 @@ func TestFollowUpKeepsSingleDeliveryAndCleansHistory(t *testing.T) {
 			text = replySingleMarker + text
 			event.replyDeliveryMode = ""
 		}
-		if err := r.sendFollowUp(context.Background(), followUpKindPlugin, event, text); err != nil {
+		if err := r.sendFollowUp(context.Background(), followUpKindRepositoryWatch, event, text); err != nil {
 			t.Fatal(err)
 		}
 		if len(channel.sentSnapshot()) != 1 {

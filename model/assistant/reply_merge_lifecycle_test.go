@@ -636,7 +636,8 @@ type lifecycleFollowUpProvider struct {
 
 func (p *lifecycleFollowUpProvider) Generate(ctx context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 	body := requestText(req)
-	if strings.Contains(body, "你刚刚把下面这条内容发到了这个会话里") {
+	// 卡片发出后接着走的主回复：解析结果以插件上下文出现，还没看到新问题。
+	if strings.Contains(body, "<plugin_facts>") && !strings.Contains(body, "TV 版") {
 		close(p.started)
 		select {
 		case <-p.release:

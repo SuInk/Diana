@@ -29,7 +29,7 @@ func TestPluginFollowUpRefreshesExistingIdentityPrivacyScope(t *testing.T) {
 	source.replyHistory = []MessageEvent{{
 		Kind: EventKindGroup, GroupID: source.GroupID, UserID: "42", MessageID: "816825089", botReply: "解析结果",
 	}}
-	runtime.followUpComment(ctx, followUpKindPlugin, source, "解析结果")
+	runtime.followUpComment(ctx, followUpKindRepositoryWatch, source, "解析结果")
 
 	scope.mu.Lock()
 	alias := scope.realToAlias["816825089"]

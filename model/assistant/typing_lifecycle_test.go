@@ -6,7 +6,6 @@ package assistant
 import (
 	"context"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -241,88 +240,6 @@ func TestTypingLifecycleRetryWaitResumes(t *testing.T) {
 			}
 			if err != nil || attempts != 2 {
 				t.Fatalf("attempts=%d err=%v", attempts, err)
-			}
-		})
-	}
-}
-
-func TestTypingLifecyclePluginFollowUpOwnsIndicator(t *testing.T) {
-	for _, tc := range []struct {
-		name      string
-		cancelled bool
-		disabled  bool
-		reply     string
-	}{
-		{name: "live_parent", reply: "自然跟评"},
-		{name: "cancelled_parent", cancelled: true, reply: "自然跟评"},
-		{name: "disabled_masks_parent", disabled: true, reply: "自然跟评"},
-		{name: "skip_stops_child", reply: "SKIP"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			channel := &typingLifecycleChannel{}
-			parent := newLifecycleTypingIndicator(t, channel)
-			waitForCondition(t, time.Second, func() bool { return typingLifecycleCount(channel) > 0 })
-			parentCtx, cancel := context.WithCancel(withTypingIndicator(t.Context(), parent))
-			defer cancel()
-			if tc.cancelled {
-				cancel()
-				parent.stop()
-			}
-			var owned *typingIndicator
-			calls := 0
-			provider := typingLifecycleProvider(func(ctx context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
-				calls++
-				if err := ctx.Err(); err != nil {
-					t.Fatalf("follow-up inherited parent cancellation: %v", err)
-				}
-				owned = typingIndicatorFromContext(ctx)
-				if tc.disabled {
-					if owned != nil {
-						t.Fatal("disabled follow-up retained parent typing indicator")
-					}
-				} else {
-					if owned == nil || owned == parent {
-						t.Fatal("follow-up did not create its own typing indicator")
-					}
-					before := typingLifecycleCount(channel)
-					owned.pause()
-					owned.resume()
-					waitForCondition(t, time.Second, func() bool { return typingLifecycleCount(channel) > before })
-				}
-				return &llm.GenerateResponse{Text: tc.reply}, nil
-			})
-			enabled := !tc.disabled
-			cfg := BotConfig{QQTypingEnabled: &enabled}
-			runtime := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
-			event := MessageEvent{Kind: EventKindPrivate, Platform: PlatformOneBotV11, UserID: "10001"}
-			runtime.maybeSendPluginFollowUp(parentCtx, event, PluginResponse{FollowUp: true, Reply: "链接解析结果"})
-			if calls != 1 {
-				t.Fatalf("model calls = %d", calls)
-			}
-			if owned != nil {
-				select {
-				case <-owned.done:
-				default:
-					t.Error("follow-up indicator was not stopped")
-				}
-			}
-			before := typingLifecycleCount(channel)
-			time.Sleep(30 * time.Millisecond)
-			if got := typingLifecycleCount(channel); got != before {
-				t.Fatalf("parent or child kept refreshing after follow-up: %d -> %d", before, got)
-			}
-			sends := 0
-			for _, event := range channel.snapshot() {
-				if strings.HasPrefix(event, "send:") {
-					sends++
-				}
-			}
-			want := 1
-			if tc.reply == "SKIP" {
-				want = 0
-			}
-			if sends != want {
-				t.Fatalf("sent %d follow-ups, want %d", sends, want)
 			}
 		})
 	}

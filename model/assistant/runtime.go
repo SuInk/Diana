@@ -3926,15 +3926,38 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 	if event.imageLoadErr != nil && hasImageSegment(event.Segments) {
 		return "", event.imageLoadErr
 	}
+	// 卡片发出后，插件要的那句点评直接接着走这一轮主回复：同一套人设、历史、工具和
+	// 发送链路，不再另起一条只读工具的跟评。解析结果作为插件上下文交给模型，不再重跑解析。
+	var deliveredResolver *PluginResponse
 	if resolverTriggered {
-		reply, delivered, err := r.tryReplyWithResolverOnly(ctx, event, cleanText)
-		if err != nil || delivered || !r.resolverShouldFallbackToChat(ctx, event, text, cleanText) {
+		reply, delivered, resp, err := r.tryReplyWithResolverOnly(ctx, event, cleanText)
+		if err != nil {
 			return reply, err
+		}
+		if delivered {
+			if resp == nil || !resp.FollowUp {
+				return reply, nil
+			}
+			deliveredResolver = resp
+			// 历史里要看得到刚发出的卡片，引用它的消息 ID 也要能换回真实 ID。
+			replyHistory = r.promptContextHistory(event, cfg)
+			ctx = r.withReplyIdentityPrivacyContext(ctx, event, replyHistory)
+		} else if !r.resolverShouldFallbackToChat(ctx, event, text, cleanText) {
+			return reply, nil
 		}
 	}
 	relationship := relationshipPolicyForEvent(cfg, event)
 	event = r.enrichRecentTextReference(ctx, event, cleanText, replyHistory)
 	overrides := r.pluginOverridesForEvent(event)
+	if deliveredResolver != nil {
+		// 解析刚跑过、卡片已经发出，这一轮直接用那次的结果，不再抓一遍链接。
+		copied := make(map[string]bool, len(overrides)+1)
+		for id, enabled := range overrides {
+			copied[id] = enabled
+		}
+		copied[resolverPluginID] = false
+		overrides = copied
+	}
 	settingOverrides := r.pluginSettingOverridesForEvent(event)
 	// 撤回记录以前靠词表判断「用户是不是在问撤回」再预取并劫持回复。现在由模型通过
 	// chat_history 的 recalls 操作按需读取，读到之后仍走原有的转发卡片链路。
@@ -3985,6 +4008,19 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 			}()
 		}
 		pluginResponses = r.plugins.RunWithGroupOverrides(ctx, request, overrides, settingOverrides)
+		if deliveredResolver != nil {
+			resolved := *deliveredResolver
+			resolved.ContextOnlyInChat = true
+			resolved.FollowUp = false
+			if strings.TrimSpace(resolved.Context) == "" {
+				resolved.Context = resolved.Reply
+			}
+			// 卡片里的图和视频抽样帧一并给模型看，评的是实际发出去的内容。
+			frames := followUpPluginMediaFrames(ctx, []PluginResponse{resolved})
+			defer cleanupVideoContextFrames(frames.videoFrames)
+			resolved.ContextImageURLs = append(append(append([]string(nil), resolved.ContextImageURLs...), frames.images...), frames.videoFrames...)
+			pluginResponses = append(pluginResponses, resolved)
+		}
 		if browserResult != nil {
 			if resp := <-browserResult; resp != nil && resp.Handled {
 				pluginResponses = append(pluginResponses, *resp)
@@ -4318,7 +4354,7 @@ func (r *Runtime) replyTo(ctx context.Context, event MessageEvent, text string) 
 }
 
 func (r *Runtime) replyWithResolverOnly(ctx context.Context, event MessageEvent, text string) (string, error) {
-	reply, _, err := r.tryReplyWithResolverOnly(ctx, event, text)
+	reply, _, _, err := r.tryReplyWithResolverOnly(ctx, event, text)
 	return reply, err
 }
 
@@ -4367,9 +4403,11 @@ func (r *Runtime) resolverBlockedByPlatformLevelRule(ctx context.Context, event 
 	return false
 }
 
-func (r *Runtime) tryReplyWithResolverOnly(ctx context.Context, event MessageEvent, text string) (string, bool, error) {
+// tryReplyWithResolverOnly 投递链接解析卡片。delivered 时返回这次的解析结果，调用方
+// 按 FollowUp 决定要不要接着走主回复点评一句。
+func (r *Runtime) tryReplyWithResolverOnly(ctx context.Context, event MessageEvent, text string) (string, bool, *PluginResponse, error) {
 	if r.plugins == nil {
-		return "", false, nil
+		return "", false, nil, nil
 	}
 	// 摘掉回复闸门：那道闸门的含义是「这次发送是模型对这条消息的回复」，
 	// 追发时丢掉回复是安全的——新的一轮会把两条一起答。解析结果不是回复，
@@ -4387,31 +4425,30 @@ func (r *Runtime) tryReplyWithResolverOnly(ctx context.Context, event MessageEve
 		AppLogs:           r.appLogWriter(),
 	}, r.pluginOverridesForEvent(event), r.pluginSettingOverridesForEvent(event))
 	if err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	if resp == nil {
-		return "", false, nil
+		return "", false, nil, nil
 	}
 	reply := resolverVisibleReply(*resp)
 	hasMedia := len(resp.ImageURLs) > 0 || len(resp.VideoURLs) > 0 || len(resp.ForwardMessages) > 0
 	if reply == "" && !hasMedia {
 		// 插件触发了却什么都没提取到，这是诊断信息，不该当成发言播报到群里。
 		log.Printf("diana resolver produced no sendable content: message_id=%s", event.MessageID)
-		return "", false, nil
+		return "", false, nil, nil
 	}
 	reservation, duplicate := r.reserveResolverDelivery(event, resp.ResolverResourceKeys)
 	if duplicate {
 		r.recordResolverDuplicateSuppressed(ctx, event, resp.ResolverResourceKeys)
-		return "", false, nil
+		return "", false, nil, nil
 	}
 	delivered := false
 	defer func() { r.finishResolverDelivery(reservation, delivered) }()
 	if _, err := r.deliverResolverResponse(deliveryCtx, event, *resp); err != nil {
-		return "", false, err
+		return "", false, nil, err
 	}
 	delivered = true
-	r.maybeSendPluginFollowUp(ctx, event, *resp)
-	return reply, true, nil
+	return reply, true, resp, nil
 }
 
 // deliverResolverResponse 按插件声明的形式投递解析结果，再把附带的文件逐个发出。

@@ -65,7 +65,7 @@ func TestReplyGenerationBudgetReachesFirstCallWithoutCompression(t *testing.T) {
 			case "plain":
 				reply, err = rt.generateReply(context.Background(), cfg, event, RelationshipPolicy{}, messages, nil)
 			case "follow_up":
-				reply = rt.followUpComment(context.Background(), followUpKindPlugin, event, "已发送正文")
+				reply = rt.followUpComment(context.Background(), followUpKindRepositoryWatch, event, "已发送正文")
 			}
 			wantCalls := 1
 			if err != nil || reply != "完整简洁的答复" || p.generationCalls != wantCalls || len(p.requests) != 0 {
