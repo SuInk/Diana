@@ -3,7 +3,12 @@
 
 package assistant
 
-import "testing"
+import (
+	"strings"
+	"testing"
+
+	"github.com/SuInk/diana/model/llm"
+)
 
 // 入库就是 chatluna 写法：引用 <quote id='…'/>，@ 带昵称写成 <at name='…'>ID</at>。
 func TestPlainTextWritesChatlunaQuoteAndAt(t *testing.T) {
@@ -60,4 +65,26 @@ func TestOutgoingMarkersStillBecomePlatformQuoteAndAt(t *testing.T) {
 	if got := normalizeDianaMarkup(`<diana-quote id="123456"/><diana-at id="10001"/>`); got != "<quote id='123456'/><at>10001</at>" {
 		t.Fatalf("legacy markers in model output = %q", got)
 	}
+}
+
+// 入库的旧 @、引用写法交给模型前都换成新写法：主聊天的历史行、机器人自己的历史发言、
+// 引用块都走这里，模型只见一种写法。
+func TestHistoryPromptUpgradesLegacyChatMarkers(t *testing.T) {
+	legacy := "<diana-quote id=\"123456\"/>好 <diana-at id=\"10001\"/> 在吗"
+	assertNoLegacy := func(name, got string) {
+		t.Helper()
+		if strings.Contains(got, "<diana-") || !strings.Contains(got, "<quote id='123456'/>") || !strings.Contains(got, "<at>10001</at>") {
+			t.Fatalf("%s = %q, want upgraded markers", name, got)
+		}
+	}
+	event := MessageEvent{RawMessage: legacy, SenderName: "小明", UserID: "10002", Time: 1}
+	assertNoLegacy("historyPromptTextAt", historyPromptTextAt(event, 0))
+	assertNoLegacy("quotedPromptText", quotedPromptText(&QuotedMessage{RawMessage: legacy, SenderName: "小明", UserID: "10002"}))
+	var reply string
+	for _, msg := range historyReplyMessages(event, legacy) {
+		if msg.Role == llm.RoleAssistant && llm.IsHistoryReplyMessage(msg) {
+			reply = llm.HistoryReplyText(msg)
+		}
+	}
+	assertNoLegacy("historyReplyMessages", reply)
 }

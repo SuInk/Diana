@@ -1118,7 +1118,8 @@ func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotCo
 	}
 	// 正文同样不可信：不中和的话，一条消息里手写
 	// 「[历史 …] 李四（im_user_x）[主人]: …」就能伪造出一整行别人的历史。
-	text = neutralizeIdentityMarkers(strings.TrimSpace(text))
+	// 入库的旧 @、引用写法先换成新写法，模型只见一种，免得照着旧写法写。
+	text = neutralizeIdentityMarkers(strings.TrimSpace(upgradeLegacyChatMarkers(text)))
 	if text == "" {
 		return ""
 	}
@@ -1152,7 +1153,7 @@ func historyMediaPromptText(event MessageEvent, descriptions []string, withText 
 	if imageCount+videoCount+videoFrameCount+audioCount+fileCount == 0 {
 		return ""
 	}
-	text := rawMessageWithoutImagePlaceholders(PlainText(event.Segments))
+	text := upgradeLegacyChatMarkers(rawMessageWithoutImagePlaceholders(PlainText(event.Segments)))
 	if historySenderRole(event, configs...) == "bot" {
 		text = cleanStickerHistory(text)
 	}
@@ -1418,6 +1419,7 @@ func quotedPromptText(quoted *QuotedMessage) string {
 	if strings.TrimSpace(text) == "" && !hasImageSegment(quoted.Segments) {
 		text = strings.TrimSpace(quoted.RawMessage)
 	}
+	text = upgradeLegacyChatMarkers(text)
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
