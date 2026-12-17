@@ -16,8 +16,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
-	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -120,7 +118,7 @@ func (p *FileParserPlugin) Manifest() PluginManifest {
 			{
 				Key:         fileParserSettingMaxChars,
 				Label:       "提取文本上限",
-				Description: "一条消息里的文件合计提取进 LLM 上下文的最大字符数。按文件顺序、按整行装满为止，放不下的部分写明从第几行（PDF 是第几页）续读，模型需要时用历史媒体工具接着读。",
+				Description: "一条消息里的文件合计提取进 LLM 上下文的最大字符数。按文件顺序、按整行装满为止，放不下的部分写明从第几行续读，模型需要时用历史媒体工具接着读。",
 				Type:        PluginSettingTypeNumber,
 				Default:     defaultFileParserMaxChars,
 				Min:         settingRange(500),
@@ -198,7 +196,7 @@ func (p *FileParserPlugin) Handle(ctx context.Context, req PluginRequest) (*Plug
 	scannedDocuments := make([]scannedPDFDocument, 0, len(refs))
 	for _, ref := range refs {
 		if budget > 0 && used >= budget {
-			parts = append(parts, fmt.Sprintf("- %s\n  状态：这一轮的文件正文已经装满 %d 字，这个文件没有展开。%s", ref.Name, budget, fileContinuationHint(ref, textLineWindow{Start: 1}, 0)))
+			parts = append(parts, fmt.Sprintf("- %s\n  状态：这一轮的文件正文已经装满 %d 字，这个文件没有展开。%s", ref.Name, budget, fileContinuationHint(ref, textLineWindow{Start: 1})))
 			continue
 		}
 		remaining := 0
@@ -351,34 +349,38 @@ func (p *FileParserPlugin) parseRefLines(ctx context.Context, channel Channel, r
 	if err != nil {
 		return parsedFileRef{Context: fmt.Sprintf("- %s\n  地址：%s\n  状态：%v", ref.Name, source, err)}
 	}
-	// header 是正文前的「类型」「编码」等说明行；pdfPages 不为 0 时续读按页给，
-	// pdfMore 说明 PDF 后面还有页没提取（提取到预算就停了）。
-	content := func(header, text string, pdfPages int, pdfMore bool) parsedFileRef {
+	// header 是正文前的「类型」「编码」等说明行；more 说明后面还有内容没提取（PDF
+	// 从第 1 行读时提取到预算就停了）。PDF 和其他文件一样按行续读，正文里每页前有
+	// 「第 N 页：」，读到哪一页一看便知。
+	content := func(header, text string, more bool) parsedFileRef {
 		window := takeTextLines(text, startLine, fileParserLineBudget(budget), plainRunes)
 		body := fmt.Sprintf("- %s\n  地址：%s%s\n%s", ref.Name, source, header, fileContentBlock(ref.Name, window.Text))
-		complete := window.Complete() && !pdfMore
-		if !complete || !window.Whole() {
-			if window.Complete() && pdfMore {
-				body += fmt.Sprintf("\n  范围：给到第 %d 页为止。", pdfContinuationPage(window, false)-1)
-			} else {
-				body += "\n  范围：" + window.Range() + "。"
-			}
+		complete := window.Complete() && !more
+		switch {
+		case window.Complete() && more:
+			// 提取到的部分都给了，后面还有没提取的：从下一行接着读。
+			body += fmt.Sprintf("\n  范围：第 %d–%d 行，后面还有内容没提取。后面的内容没有放进来，不要把这段当成全文。", window.Start, window.End) +
+				fileContinuationHint(ref, textLineWindow{Start: window.End + 1})
+		case !complete || !window.Whole():
+			body += "\n  范围：" + window.Range() + "。"
 			if !complete {
-				hintWindow := window
-				if pdfPages > 0 {
-					hintWindow.Start = pdfContinuationPage(window, !window.Complete())
-				}
-				body += "后面的内容没有放进来，不要把这段当成全文。" + fileContinuationHint(ref, hintWindow, pdfPages)
+				body += "后面的内容没有放进来，不要把这段当成全文。" + fileContinuationHint(ref, window)
 			}
 		}
 		return parsedFileRef{Context: body, Used: plainRunes(window.Text), Partial: !complete}
 	}
 	if looksPDF(ref.Name, contentType, data) {
-		nativeResult, nativeAvailable, nativeErr := runNativeMacPDF(ctx, data, "text", defaultOCRMaxPagesPerFile, math.MaxInt32)
+		// 从第 1 行读时只提取前面一部分页，免得几百页的 PDF 为一页的上下文全部过一遍；
+		// 续读时整份提取，行号和第一次一致。
+		nativePages := defaultOCRMaxPagesPerFile
+		if startLine > 1 {
+			nativePages = math.MaxInt32
+		}
+		nativeResult, nativeAvailable, nativeErr := runNativeMacPDF(ctx, data, "text", nativePages, math.MaxInt32)
 		if nativeAvailable && nativeErr == nil && nativeMacPDFHasText(nativeResult) {
 			// 每页不按字数截（以前每页截到 12000 字），超出单次上限的按整行分页续读。
 			pages := max(nativeResult.TotalPages, 1)
-			return content("\n  类型：PDF（macOS PDFKit 文本层）", formatNativeMacPDFText(nativeResult, 0), pages, nativeResult.ProcessedPages < pages)
+			return content("\n  类型：PDF（macOS PDFKit 文本层）", formatNativeMacPDFText(nativeResult, 0), nativeResult.ProcessedPages < pages)
 		}
 		// 从第 1 行读时攒够预算就停，免得几百页的 PDF 为一页的上下文全部过一遍；
 		// 续读时要数到起始行，整份读完。
@@ -396,7 +398,7 @@ func (p *FileParserPlugin) parseRefLines(ctx context.Context, channel Channel, r
 				Hash:   hex.EncodeToString(hash[:]),
 			}}
 		}
-		return content("\n  类型：PDF", sanitizeFileTextString(extracted.Text, 0), max(extracted.PageCount, 1), extracted.Stopped)
+		return content("\n  类型：PDF", sanitizeFileTextString(extracted.Text, 0), extracted.Stopped)
 	}
 	if kind := officeKindFromName(ref.Name); kind != "" && looksZipArchive(data) {
 		extracted, err := extractOfficeText(kind, data, 0)
@@ -407,7 +409,7 @@ func (p *FileParserPlugin) parseRefLines(ctx context.Context, channel Channel, r
 		if text == "" {
 			return parsedFileRef{Context: fmt.Sprintf("- %s\n  地址：%s\n  类型：%s\n  状态：未提取到文本", ref.Name, source, officeKindLabel(kind))}
 		}
-		return content("\n  类型："+officeKindLabel(kind), text, 0, false)
+		return content("\n  类型："+officeKindLabel(kind), text, false)
 	}
 	if !looksTextual(ref.Name, contentType, data) {
 		if ref.Sniff {
@@ -426,7 +428,7 @@ func (p *FileParserPlugin) parseRefLines(ctx context.Context, channel Channel, r
 	if looksMarkup(ref.Name, contentType) {
 		// HTML 直接塞原始标签会把上下文撑爆，先抽正文。
 		if text := sanitizeFileTextString(stripMarkupText([]byte(raw), 0), 0); text != "" {
-			return content("\n  类型：网页文本"+encodingNote, text, 0, false)
+			return content("\n  类型：网页文本"+encodingNote, text, false)
 		}
 	}
 	text := sanitizeFileTextString(raw, 0)
@@ -435,9 +437,9 @@ func (p *FileParserPlugin) parseRefLines(ctx context.Context, channel Channel, r
 	}
 	if strings.EqualFold(path.Ext(ref.Name), ".svg") {
 		// 标明是源码：模型拿到的是图形元素而不是画面，要从 path、文字和注释里推断画了什么。
-		return content("\n  类型：SVG 矢量图源码"+encodingNote, text, 0, false)
+		return content("\n  类型：SVG 矢量图源码"+encodingNote, text, false)
 	}
-	return content(encodingNote, text, 0, false)
+	return content(encodingNote, text, false)
 }
 
 // fileParserLineBudget 把「<=0 不限」换成 takeTextLines 认的上限。
@@ -448,38 +450,13 @@ func fileParserLineBudget(budget int) int {
 	return budget
 }
 
-// fileContinuationHint 写明没放进来的内容怎么接着读：消息里的文件交给历史媒体工具，
-// PDF 按页（pdfPages 不为 0 时 window.Start 是续读页）、其余按行；正文里的直链没有
-// 消息可指，只能让用户换种方式发。
-func fileContinuationHint(ref fileRef, window textLineWindow, pdfPages int) string {
+// fileContinuationHint 写明没放进来的内容怎么接着读：消息里的文件交给历史媒体工具
+// 按行续读；正文里的直链没有消息可指，只能让用户换种方式发。
+func fileContinuationHint(ref fileRef, window textLineWindow) string {
 	if ref.MessageID == "" || ref.FileIndex <= 0 {
 		return "这是正文里的链接，没有续读入口；需要后面的内容就请用户把文件直接发上来。"
 	}
-	target := fmt.Sprintf("保留会话参数，用 %s 传 message_id=%s、file_index=%d", dianaChatHistoryToolName, ref.MessageID, ref.FileIndex)
-	if pdfPages > 0 {
-		return fmt.Sprintf("PDF 共 %d 页，%s、pdf_page=%d 续读，加 pdf_page_end 一次读连续多页。", pdfPages, target, max(window.Start, 1))
-	}
-	return fmt.Sprintf("%s、start_line=%d 续读。", target, max(window.NextLine(), window.Start))
-}
-
-var pdfPageHeader = regexp.MustCompile(`(?m)^第 (\d+) 页：$`)
-
-// pdfContinuationPage 是续读应从哪一页开始。partial 表示已给出的最后一页可能只给了
-// 一部分，从它重新读；否则从它的下一页读。一页都没给出就从第 1 页读。
-func pdfContinuationPage(window textLineWindow, partial bool) int {
-	last := 0
-	for _, match := range pdfPageHeader.FindAllStringSubmatch(window.Text, -1) {
-		if n, err := strconv.Atoi(match[1]); err == nil {
-			last = n
-		}
-	}
-	if last == 0 {
-		return 1
-	}
-	if partial {
-		return last
-	}
-	return last + 1
+	return fmt.Sprintf("保留会话参数，用 %s 传 message_id=%s、file_index=%d、start_line=%d 续读。", dianaChatHistoryToolName, ref.MessageID, ref.FileIndex, max(window.NextLine(), window.Start))
 }
 
 func (p *FileParserPlugin) readRef(ctx context.Context, ref fileRef, maxBytes int64) ([]byte, string, string, error) {

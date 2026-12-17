@@ -150,7 +150,7 @@ func (t *dianaSubtaskTool) InputSchema() map[string]any {
 	task := toolObjectSchema([]string{"id", "mode", "objective"}, map[string]any{
 		"id":            toolStringParam("本批任务内唯一的短标识。"),
 		"mode":          toolEnumParam(modeDesc, modes...),
-		"objective":     toolStringParam("独立、自足的任务目标。Worker 看不到聊天历史，要写全核心问题、约束或材料位置（agent 模式写清文件所在消息的 message_id、页码范围、路径）。"),
+		"objective":     toolStringParam("独立、自足的任务目标。Worker 看不到聊天历史，要写全核心问题、约束和材料在哪（agent 模式写清文件所在消息的 message_id 或工作区路径，以及负责哪一段）。"),
 		"material":      toolStringParam("完成任务必需的精炼背景材料（代码片段、报错日志、搜索摘要等）；search 与 expert 可省略。"),
 		"queries":       toolStringArrayParam("search 可选的起始搜索词，最多 4 个。"),
 		"source_policy": toolEnumParam("搜索来源偏好。", "primary", "balanced", "community"),
