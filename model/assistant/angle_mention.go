@@ -129,12 +129,22 @@ func historyChatlunaTags(text string) string {
 }
 
 // atTagPattern 匹配回复里的 <at>ID</at>、<at name='昵称'>ID</at>（单双引号都认）。
+// 标签里不一定是 ID：2026-12-17 线上模型写了 <at>昵称～</at>，只认 ID 的写法匹配不上，
+// 整个标签原样发进了群里。所以标签内容放宽到任意一行文字，再由 normalizeAtTags 分辨。
 var atTagPattern = regexp.MustCompile(mentionCodeSpanAlternation +
-	`<at(?:\s+name\s*=\s*(?:'([^'\n]*)'|"([^"\n]*)"))?\s*>\s*([A-Za-z0-9_-]{1,64})\s*</at>`)
+	`<at(?:\s+name\s*=\s*(?:'([^'\n]*)'|"([^"\n]*)"))?\s*>([^<>\n]{1,64}?)</at>`)
+
+var atTagIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 // normalizeAtTags 把回复里的 <at> 标签换成提及标记。ID 认不出时不 @，只留下昵称，
 // 免得句子少一截；连昵称也没有就整个丢掉，连同后面给它分隔用的那个空格。
 func normalizeAtTags(text string, acceptable func(string) bool) string {
+	return normalizeAtTagsWithNames(text, acceptable, nil)
+}
+
+// normalizeAtTagsWithNames 同 normalizeAtTags，另外认标签里写成昵称的 <at>昵称</at>：
+// byName 能把昵称对上唯一的账号就照样 @，对不上就只留昵称。
+func normalizeAtTagsWithNames(text string, acceptable func(string) bool, byName func(string) (string, bool)) string {
 	if !strings.Contains(text, "<at") {
 		return text
 	}
@@ -148,11 +158,22 @@ func normalizeAtTags(text string, acceptable func(string) bool) string {
 		match := atTagPattern.FindStringSubmatch(token)
 		builder.WriteString(text[last:bounds[0]])
 		last = bounds[1]
-		if acceptable(match[3]) {
-			builder.WriteString(mentionMarkerFor(match[3]))
+		content := strings.TrimSpace(match[3])
+		if acceptable(content) {
+			builder.WriteString(mentionMarkerFor(content))
 			continue
 		}
-		if name := strings.TrimSpace(firstNonEmpty(match[1], match[2])); name != "" {
+		name := strings.TrimSpace(firstNonEmpty(match[1], match[2]))
+		if name == "" && content != "" && !atTagIDPattern.MatchString(content) {
+			name = content // 标签里写的是昵称，不是 ID
+		}
+		if name != "" && byName != nil {
+			if id, ok := byName(name); ok && acceptable(id) {
+				builder.WriteString(mentionMarkerFor(id))
+				continue
+			}
+		}
+		if name != "" {
 			builder.WriteString(name)
 			continue
 		}
@@ -166,4 +187,24 @@ func normalizeAtTags(text string, acceptable func(string) bool) string {
 		return strings.TrimSpace(builder.String())
 	}
 	return builder.String()
+}
+
+// uniqueParticipantByName 按昵称反查账号。昵称撞了的不认，免得 @ 错人。
+func uniqueParticipantByName(names map[string]string) func(string) (string, bool) {
+	byName := make(map[string]string, len(names))
+	for id, name := range names {
+		key := strings.ToLower(strings.TrimSpace(name))
+		if key == "" {
+			continue
+		}
+		if prev, ok := byName[key]; ok && prev != id {
+			byName[key] = ""
+			continue
+		}
+		byName[key] = id
+	}
+	return func(name string) (string, bool) {
+		id := byName[strings.ToLower(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(name), "@")))]
+		return id, id != ""
+	}
 }
