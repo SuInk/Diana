@@ -52,36 +52,19 @@ func fitBudgetText(ctx context.Context, req llm.GenerateRequest, budget int64, c
 	}
 	candidates := make([]budgetTextCandidate, 0, len(req.Messages))
 	for i, message := range req.Messages {
-		if i == current || i == lastUser || message.Role == llm.RoleSystem || message.Priority >= llm.MessagePriorityCurrent || len(message.ToolCalls) > 0 || len(message.ResponsesOutput) > 0 {
+		if i == current || i == lastUser {
 			continue
 		}
-		var pieces []string
-		multimodal := false
-		for _, part := range message.Parts {
-			if part.Type != llm.ContentPartText {
-				multimodal = true
-			}
-			if part.Type == llm.ContentPartText && part.Text != "" {
-				pieces = append(pieces, part.Text)
-			}
-		}
-		if multimodal {
+		text, head, tail, ok := budgetSummarySource(message)
+		if !ok {
 			continue
 		}
-		if len(pieces) == 0 {
-			pieces = []string{message.Content}
-		}
-		text := strings.Join(pieces, "\n")
-		head, output, tail, framed := agent.SplitToolObservation(text)
-		if !framed {
-			head, output, tail = "", text, ""
-		}
-		cost := llm.EstimateTextTokens(output)
+		cost := llm.EstimateTextTokens(text)
 		// 已经是摘要的不再摘要：同一轮描述完图片后的第二遍以前会把它再压一次。
-		if cost <= 256 || isBudgetSummaryText(output) {
+		if cost <= 256 || isBudgetSummaryText(text) {
 			continue
 		}
-		candidates = append(candidates, budgetTextCandidate{index: i, text: output, head: head, tail: tail, cost: cost})
+		candidates = append(candidates, budgetTextCandidate{index: i, text: text, head: head, tail: tail, cost: cost})
 	}
 	// 体积相同的按原顺序，先压更早的那条。
 	sort.SliceStable(candidates, func(a, b int) bool { return candidates[a].cost > candidates[b].cost })
@@ -118,11 +101,76 @@ func fitBudgetText(ctx context.Context, req llm.GenerateRequest, budget int64, c
 		if req.Messages != nil {
 			req.Messages = append([]llm.Message(nil), req.Messages...)
 		}
-		message := req.Messages[candidate.index]
-		message.Content = candidate.head + summary + candidate.tail
-		message.Parts = nil
-		message.AtomicText = true
-		req.Messages[candidate.index] = message
+		req.Messages[candidate.index] = withBudgetSummary(req.Messages[candidate.index], candidate.head, summary, candidate.tail)
+		run.markSummaryApplied(key)
+	}
+	return req
+}
+
+// budgetSummarySource 取出一条消息里可以交给摘要的文字：系统提示、当前输入、带工具
+// 调用的和多模态消息不摘要；Agent 的工具结果只摘中间的输出，开头那行和末尾的续写
+// 指引原样留着（见 agent.SplitToolObservation）。
+func budgetSummarySource(message llm.Message) (text, head, tail string, ok bool) {
+	if message.Role == llm.RoleSystem || message.Priority >= llm.MessagePriorityCurrent || len(message.ToolCalls) > 0 || len(message.ResponsesOutput) > 0 {
+		return "", "", "", false
+	}
+	var pieces []string
+	for _, part := range message.Parts {
+		if part.Type != llm.ContentPartText {
+			return "", "", "", false
+		}
+		if part.Text != "" {
+			pieces = append(pieces, part.Text)
+		}
+	}
+	if len(pieces) == 0 {
+		pieces = []string{message.Content}
+	}
+	full := strings.Join(pieces, "\n")
+	head, output, tail, framed := agent.SplitToolObservation(full)
+	if !framed {
+		return full, "", "", true
+	}
+	return output, head, tail, true
+}
+
+func withBudgetSummary(message llm.Message, head, summary, tail string) llm.Message {
+	message.Content = head + summary + tail
+	message.Parts = nil
+	message.AtomicText = true
+	return message
+}
+
+// reapplyBudgetSummaries 把这一轮里已经换成摘要的消息，在之后每一步都换成同一份摘要。
+//
+// 以前摘要只在「预裁剪之后仍然超」时才套，而且按体积从大到小套到装得下就停：上一步
+// 换成摘要的消息，这一步可能因为刚好装得下、或者排不到它，又以原文发出去，下一步
+// 再换回摘要。最早那几条历史就在原文和摘要之间来回跳，从它往后的前缀缓存每步都断。
+// 线上一轮 Agent 撞线后命中率从九成多掉到四五成，缓存诊断报的分叉点正是历史第 0 条。
+// 和丢过的历史、截过的工具结果一样，换过就一直换，前缀才稳。
+func reapplyBudgetSummaries(req llm.GenerateRequest, run *inputBudgetRun) llm.GenerateRequest {
+	if run == nil || !run.anySummaryApplied() {
+		return req
+	}
+	copied := false
+	for i, message := range req.Messages {
+		text, head, tail, ok := budgetSummarySource(message)
+		if !ok || isBudgetSummaryText(text) {
+			continue
+		}
+		key := budgetSummaryKey(text)
+		if !run.summaryApplied(key) {
+			continue
+		}
+		summary, _ := run.summary(key)
+		if summary == "" {
+			continue
+		}
+		if !copied {
+			req.Messages = append([]llm.Message(nil), req.Messages...)
+			copied = true
+		}
+		req.Messages[i] = withBudgetSummary(message, head, summary, tail)
 	}
 	return req
 }
