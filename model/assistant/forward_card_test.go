@@ -90,3 +90,17 @@ func TestForwardCardShowsPreviewText(t *testing.T) {
 		}
 	}
 }
+
+// 生产原样：合并转发里套的老式 xml 聊天记录卡片，m_resid 为空，只能靠预览行。
+func TestXMLForwardCardShowsPreviewText(t *testing.T) {
+	raw := `<?xml version='1.0' encoding='UTF-8' standalone="yes"?> <msg serviceID="35" templateID="1" action="viewMultiMsg" brief="[聊天记录]" m_fileName="6621fb3d" m_resid="" tSum="139" flag="3"><item layout="1"> <title color="#000000" size="34">群聊的聊天记录</title><title color="#777777" size="26">深淵のチャー: [聊天记录]</title><title color="#777777" size="26">深淵のチャー: 来看野狗兄弟们</title> <hr></hr> <summary color="#808080">查看8条转发消息</summary></item> <source name="群聊的聊天记录"></source> </msg>`
+	segment := MessageSegment{Type: "xml", Data: map[string]string{"data": raw}}
+	got := PlainText([]MessageSegment{segment})
+	want := "[聊天记录·群聊的聊天记录] 深淵のチャー: [聊天记录]；深淵のチャー: 来看野狗兄弟们（查看8条转发消息）"
+	if got != want {
+		t.Fatalf("got %q", got)
+	}
+	if id := segmentForwardID(segment); id != "" {
+		t.Fatalf("空 m_resid 不该当成可展开的转发：%q", id)
+	}
+}
