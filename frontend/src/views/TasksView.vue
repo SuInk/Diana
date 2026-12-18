@@ -31,6 +31,8 @@
         </StatCard>
       </div>
 
+      <GoalPanel :goals="goals" @changed="load({ silent: true })" />
+
       <!-- 后台子任务（生成图片、文档 OCR 等）跑完即消失，不在提醒/订阅这套持久任务
            里，此前 WebUI 完全看不到。跑完之后的记录见事件页对应消息的「触发的后台任务」。 -->
       <section v-if="subagentTasks.length" class="panel" aria-label="运行中的后台任务">
@@ -288,10 +290,12 @@ import {
 import {
   cancelEventTrigger,
   deleteEventTrigger,
+  getAssistantGoals,
   getAssistantTasks,
   getBotStatus,
   resumeSchedule,
   updateScheduleCheckCommand,
+  type AssistantGoal,
   type AssistantTask,
   type AssistantTaskKind,
   type AssistantTaskStatus,
@@ -300,6 +304,7 @@ import {
 import { formatClock, formatNumber, formatTime } from "../lib/format";
 import { navigate } from "../router";
 import { askConfirm } from "../lib/confirm";
+import GoalPanel from "../components/GoalPanel.vue";
 import { toastError, toastSuccess } from "../lib/toast";
 import EmptyState from "../components/EmptyState.vue";
 import Modal from "../components/Modal.vue";
@@ -345,6 +350,7 @@ const lastLoadedAt = ref<string | null>(null);
 let refreshTimer: number | undefined;
 
 const subagentTasks = ref<SubagentTask[]>([]);
+const goals = ref<AssistantGoal[]>([]);
 
 const reminderCount = computed(() => tasks.value.filter((task) => task.kind === "reminder").length);
 const eventTriggerCount = computed(() => tasks.value.filter((task) => task.kind === "event_trigger").length);
@@ -409,13 +415,16 @@ async function load(opts?: { silent?: boolean }): Promise<void> {
   try {
     // 两个数据源：持久任务来自 /api/assistant/tasks，运行中的后台子任务只存在于
     // 运行时状态里。后者拿不到不该拖垮整页。
-    const [response, status] = await Promise.all([
+    // 目标同样只在运行时里，拿不到也不拖垮整页。
+    const [response, status, goalResponse] = await Promise.all([
       getAssistantTasks(),
-      getBotStatus().catch(() => null)
+      getBotStatus().catch(() => null),
+      getAssistantGoals().catch(() => null)
     ]);
     // 任务接口一次返回全部，按当前机器人作用域在前端筛：没有分页，不会漏。
     tasks.value = response.items.filter((task) => (matchesBotScope(task.profile_id) || task.notification_targets?.some(target => matchesBotScope(target.profile_id))));
     subagentTasks.value = status?.subagent_tasks ?? [];
+    goals.value = (goalResponse?.items ?? []).filter((goal) => matchesBotScope(goal.profile_id));
     lastLoadedAt.value = new Date().toISOString();
   } catch (error) {
     if (!silent) {

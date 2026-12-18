@@ -8,13 +8,13 @@ import { botContextLimits, maximumModelRequestTimeoutMS, maximumModelRequestTime
 import { describeServerFailure } from "./gateway-error.ts";
 
 test("bot context fields show and submit numeric defaults while preserving custom limits", () => {
-  const defaults = { max_context_tokens: 128000, recent_message_limit: 40 };
+  const defaults = { max_context_tokens: 256000, recent_message_limit: 40 };
   assert.deepEqual(botContextLimits({}), defaults);
   assert.deepEqual(botContextLimits({ max_context_tokens: 0, recent_message_limit: 0 }), defaults);
   assert.deepEqual(botContextLimits({ max_context_tokens: "", recent_message_limit: "" }), defaults);
   const custom = { max_context_tokens: 64000, recent_message_limit: 65 };
   assert.deepEqual(botContextLimits(custom), custom);
-  assert.deepEqual(botContextLimits({ ...custom, max_context_tokens: "" }), { ...custom, max_context_tokens: 128000 });
+  assert.deepEqual(botContextLimits({ ...custom, max_context_tokens: "" }), { ...custom, max_context_tokens: 256000 });
   assert.equal(botContextLimits({ recent_message_limit: 1 }).recent_message_limit, 5);
   assert.equal(botContextLimits({ recent_message_limit: 300 }).recent_message_limit, 200);
 });

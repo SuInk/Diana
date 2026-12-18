@@ -42,6 +42,7 @@ func (p *imageBudgetProvider) Generate(ctx context.Context, req llm.GenerateRequ
 	// 本轮裁过就每步都跑：这一步装得下也要照搬之前丢过的历史、截过的工具结果，
 	// 否则前缀在「裁过」和「没裁」之间来回跳，供应商的前缀缓存每步都断。
 	req, trim := pretrimBudgetText(req, budget, run)
+	req = reapplyBudgetDecisions(req, run)
 	if !before.OverBudget() {
 		return p.provider.Generate(ctx, req)
 	}
@@ -55,19 +56,24 @@ func (p *imageBudgetProvider) Generate(ctx context.Context, req llm.GenerateRequ
 		req = fitBudgetText(describeCtx, req, budget, &textCalls, run, p.runtime.summarizeBudgetText)
 		if llm.PlanInputBudget(req, budget).ImageExcess > 0 {
 			beforeDescriptions := countBudgetImages(req)
-			req = fitImagesWithDescriptions(describeCtx, req, budget, func(callCtx context.Context, source string) (string, error) {
+			described := fitImagesWithDescriptions(describeCtx, req, budget, func(callCtx context.Context, source string) (string, error) {
 				return p.runtime.budgetImageDescription(callCtx, event, source)
 			})
+			recordBudgetImageChanges(req, described, run)
+			req = described
 			// 图片描述占文字额度。只有真的换了图才再过一遍文字，以前这第二遍无条件跑，
 			// 描述一张没换时它只会把第一遍摘不动的那几条再送去摘一次。
 			if countBudgetImages(req) < beforeDescriptions {
 				var more budgetPretrimStats
 				req, more = pretrimBudgetText(req, budget, run)
+				req = reapplyBudgetDecisions(req, run)
 				trim = trim.add(more)
 				req = fitBudgetText(describeCtx, req, budget, &textCalls, run, p.runtime.summarizeBudgetText)
 			}
 		}
-		req = lowerOverBudgetImageDetail(req, budget)
+		lowered := lowerOverBudgetImageDetail(req, budget)
+		recordBudgetImageChanges(req, lowered, run)
+		req = lowered
 	}
 	retained := countBudgetImages(req)
 	after := llm.PlanInputBudget(req, budget)
@@ -86,7 +92,10 @@ func (p *imageBudgetProvider) Generate(ctx context.Context, req llm.GenerateRequ
 		// 占位，模型知道那里有图没送到，不会假装看过。图丢完还超，剩下的交给供应商
 		// 客户端按上下文上限裁剪（applyContextBudget → fitMessagesToTokenBudget）。
 		var dropped int
-		req, dropped = dropOverBudgetImages(req, budget)
+		var withoutImages llm.GenerateRequest
+		withoutImages, dropped = dropOverBudgetImages(req, budget)
+		recordBudgetImageChanges(req, withoutImages, run)
+		req = withoutImages
 		remaining := llm.PlanInputBudget(req, budget)
 		log.Printf("diana input budget: message_id=%s still over budget after compression: dropped_images=%d budget=%d text=%d images=%d other=%d over=%t, deferring remainder to provider trim", event.MessageID, dropped, budget, remaining.TextTokens, remaining.ImageTokens, remaining.OtherTokens, remaining.OverBudget())
 	}

@@ -19,6 +19,7 @@ import type {
   AgentBrowserSettings,
   AppLogEntry,
   AssistantEventDetail,
+  AssistantGoal,
   AssistantTask,
   IdentityPerson,
   BrowserBoxSettings,
@@ -344,6 +345,18 @@ let plugins: PluginState[] = [
   { manifest: { id: "official.call-plugin", name: "通话插件", version: "0.2.0", description: "主人给机器人打语音电话，机器人自动接听并实时对话，人设、记忆和私聊记录与私聊是同一份。需要在 SnowLuma 容器里运行通话插件，并在模型分配里配好语音识别和语音合成。来电都会接起来，接通后对方账号不是主人就立刻挂断；接不起来时机器人会私聊告诉主人原因。", official: true, built_in: true, default_disabled: true, platforms: ["onebot-v11"], platform_notes: { "onebot-v11": "只支持 SnowLuma 容器里的客户端，需要在容器里部署通话插件（call-agent）。" }, permissions: ["network:websocket", "call:voice"], settings: [{ key: "agent_url", label: "通话插件地址", description: "SnowLuma 容器里通话插件的 WebSocket 地址，例如 ws://127.0.0.1:6190/ws；同一个 compose 里写 ws://snowluma:6190/ws。留空不连接。", type: "string", default: "", global_only: true }, { key: "agent_token", label: "通话插件令牌", description: "和容器里的 CALL_AGENT_TOKEN 环境变量一致。", type: "string", default: "", secret: true, global_only: true }, { key: "profile", label: "接电话的机器人", description: "选容器里登录的那个账号对应的机器人。只有一台 OneBot 机器人时不用选。", type: "bot_profile", default: "", global_only: true, profile_platforms: ["onebot-v11"], options: [{ value: "", label: "自动" }, { value: "bot-onebot", label: "Diana OneBot（演示）" }] }, { key: "answer_delay", label: "响铃多久后接听", type: "number", default: 2, min: 0, max: 20, step: 0.5, unit: "秒", global_only: true }, { key: "max_minutes", label: "单次通话最长", type: "number", default: 30, min: 1, max: 180, unit: "分钟", global_only: true }, { key: "barge_in", label: "允许打断", type: "bool", default: true, global_only: true }] }, installed: true, enabled: true, settings: { agent_url: "ws://snowluma:6190/ws" }, secrets_configured: { agent_token: true }, runtime_status: { summary: "有 1 个问题，电话接不起来", problems: ["连不上通话插件（ws://snowluma:6190/ws）：dial tcp: lookup snowluma: no such host。确认 SnowLuma 容器换成了带语音组件的镜像、设了 CALL_AGENT_TOKEN，端口 6190 Diana 访问得到"], recent: "来电「主人」没接：连不上通话插件", recent_at: Math.floor(Date.now() / 1000) - 600 } },
   { manifest: { id: "official.qq-join-approval", name: "QQ 入群自动审批", version: "0.1.0", description: "自动处理 QQ 群的入群申请：按验证消息、问答答案、昵称等规则直接通过或拒绝，也可以管理 QQ 开放平台的白名单 账号策略。机器人需是群管理员；平台不提供申请人等级。", official: true, built_in: true, platforms: ["qq-official"], permissions: ["qq_official:join_approval_strategy", "qq_official:join_request_approve"], settings: [{ key: "mode", label: "审批方式", description: "关闭时申请只记成待办，由主人处理。机器人账号一律拒绝；拿不准的都留给主人。", type: "select", default: "off", options: [{ value: "off", label: "关闭" }, { value: "keywords", label: "按关键词" }, { value: "llm", label: "交给模型判断" }, { value: "keywords_llm", label: "先按关键词，没命中再交给模型" }] }, { key: "approve_keywords", label: "通过关键词", description: "验证消息、问答答案或昵称含其中任一词就通过，每行一个。", type: "text", default: "", rows: 3, show_when: { key: "mode", values: ["keywords", "keywords_llm"] } }, { key: "reject_keywords", label: "拒绝关键词", description: "含其中任一词就拒绝，优先于通过关键词，每行一个。", type: "text", default: "", rows: 2, show_when: { key: "mode", values: ["keywords", "keywords_llm"] } }, { key: "llm_requirement", label: "入群要求", description: "写给模型看的放行标准，例如「只收本校学生，验证消息要写学院和年级；广告号拒绝」。", type: "text", default: "", fallback: demoJoinRequirementFallback, rows: 3, show_when: { key: "mode", values: ["llm", "keywords_llm"] } }, { key: "llm_model", label: "判断用的模型", type: "llm_profile", default: "", show_when: { key: "mode", values: ["llm", "keywords_llm"] } }, { key: "reject_delay_minutes", label: "拒绝前等待", description: "0 表示立即拒绝；期间有人手动处理过就不再动。", type: "number", default: 0, min: 0, max: 1440, step: 1, unit: "分钟", show_when: { key: "mode", values: ["keywords", "llm", "keywords_llm"] } }] }, installed: true, enabled: true },
   { manifest: { id: "official.session-commands", name: "会话指令", version: "0.2.1", description: "聊天里管会话、查状态的一组指令，都不经过模型、不进上下文。/new、/stop、/compact、/box reset、/task、/model：开新会话、中断任务、压缩上下文、重置工作区、管理后台任务、查看和切换模型。/goal：设一个目标在后台做到完成。/status 和触发词（默认 #diana，可在设置里改）：查运行状态，触发词不用 @ 也能叫醒，同一会话默认冷却 5 秒。私聊直接发，群聊需 @机器人、/指令@机器人 或引用机器人的消息。默认只有主人和管理员能用，查状态和会话管理两组可分别在设置里放开给所有人；/model、/box reset 和设目标始终仅限主人和管理员。", official: true, built_in: true, permissions: ["message:read", "message:send"], commands: [{ name: "new", kind: "slash", usage: "/new", description: "中断在途任务并清空上下文（主人使用时同时清空工作区）", audience_setting: "session_audience" }, { name: "stop", kind: "slash", usage: "/stop", description: "中断本会话正在进行的回复与后台任务（保留上下文）", audience_setting: "session_audience" }, { name: "compact", kind: "slash", usage: "/compact", description: "将当前会话较早消息压缩为摘要", audience_setting: "session_audience" }, { name: "box", kind: "slash", usage: "/box reset", description: "仅主人可清空本会话工作区（保留上下文）" }, { name: "task", kind: "slash", usage: "/task [status] | /task cancel <任务ID|all>", description: "查看或取消后台任务", audience_setting: "session_audience" }, { name: "goal", kind: "slash", usage: "/goal [预算 200k] <目标> | /goal [status] | /goal edit <新目标> | /goal clear", description: "设一个目标在后台做到完成或卡住为止，可选 token 预算，重启后接着做（仅主人和管理员能设、能改）；不带参数看进度，edit 改目标，clear 结束", audience_setting: "session_audience" }, { name: "model", kind: "slash", usage: "/model [vision|intent|image|群] [序号|配置名/模型|模型]", description: "不带参数查看当前模型和带编号的配置列表；带参数就切换本机器人的对话模型（先测试可用再保存）。前面加 vision/intent/image 改对应用途，加「群」只改本群，「/model 群 重置」恢复跟随机器人" }, { name: "status", kind: "slash", usage: "/status", description: "查看运行状态、当前模型、缓存命中率与上下文占用", audience_setting: "audience" }, { name: "#diana", kind: "phrase", usage: "#diana", description: "回一张运行状态卡片（版本、平台、已运行时长），不用 @ 也能叫醒", audience_setting: "audience", phrase_setting: "trigger" }], settings: [{ key: "audience", label: "查状态可用范围", description: "谁能用触发词和 /status。选「所有人」后群成员也能查，看到的 /status 是不含配置名和供应商的裁剪版；仍受机器人设置里「响应普通成员的指令」开关约束。", type: "select", default: "managers", options: [{ value: "managers", label: "仅主人和管理员（默认）" }, { value: "all", label: "所有人" }] }, { key: "session_audience", label: "会话管理可用范围", description: "谁能用 /new、/stop、/compact、/task 和查看、结束目标的 /goal。选「所有人」后群成员也能清空本群上下文、打断正在进行的回复、取消本会话的后台任务（成员发 /new 不清空工作区）；仍受机器人设置里「响应普通成员的指令」开关约束。", type: "select", default: "managers", options: [{ value: "managers", label: "仅主人和管理员（默认）" }, { value: "all", label: "所有人" }] }, { key: "trigger", label: "触发词", description: "换掉 #diana，比如「#小D」。整条消息就是这个词才触发，不区分大小写；留空恢复 #diana。", type: "string", default: "#diana" }, { key: "cooldown_seconds", label: "冷却时间", description: "同一群或私聊两次用触发词查状态之间的最短间隔；设为 0 可关闭冷却。/status 要 @机器人 才响应，不受冷却限制。", type: "number", default: 5, min: 0, max: 3600, step: 1, unit: "秒" }] }, installed: true, enabled: true },
+];
+
+// /goal 设的目标，任务页的「目标」面板用。
+const demoGoals: AssistantGoal[] = [
+  { id: "task-7f3a21c0", goal: "调研三家国产向量数据库的选型，写一份对比报告发到群里", phase: "running", phase_label: "进行中", finished: false, round: 3, token_budget: 200000, tokens_used: 86400, notes: ["第 1 轮：列出候选 Milvus、Qdrant 国内托管版、腾讯云 VectorDB，拿到各自官方文档。", "第 2 轮：整理写入吞吐和延迟的公开压测数据，Milvus 数据最全。", "第 3 轮：在核对计费方式，腾讯云按存储加请求数计费。"], profile_id: "bot-onebot", platform: "onebot-v11", chat_type: "group", group_id: "123456", user_id: "10001", sender_name: "主人", started_at: new Date(Date.now() - 42 * 60_000).toISOString(), updated_at: new Date(Date.now() - 2 * 60_000).toISOString() },
+  { id: "task-1c9e4b72", goal: "把上周的群聊精华整理成周报", phase: "completed", phase_label: "已完成", finished: true, round: 2, tokens_used: 31200, notes: ["第 1 轮：读完上周 1200 条群聊，挑出 8 个话题。", "第 2 轮：写成周报并发到群里。"], result: "周报已发到群里，共 8 个话题，附了 3 张原图。", profile_id: "bot-onebot", platform: "onebot-v11", chat_type: "group", group_id: "123456", user_id: "10001", sender_name: "主人", started_at: new Date(Date.now() - 55 * 60_000).toISOString(), updated_at: new Date(Date.now() - 30 * 60_000).toISOString() },
+];
+
+// 记录页「目标」一档里更早的目标：库里留着，内存里已经清掉。
+const demoGoalHistory: AssistantGoal[] = [
+  { id: "task-5d02e9aa", goal: "调查一款老牌饮料的 logo 演变，写成 PDF", phase: "completed", phase_label: "已完成", finished: true, round: 1, tokens_used: 3_451_000, notes: ["收集历代 logo 图片和年份，主要来自官网和设计博客。", "整理成时间线，写好正文。", "生成 PDF 并核对排版。"], result: "PDF 已发到群里，12 页，覆盖 1950 年至今的 6 次改版。", profile_id: "bot-onebot", platform: "onebot-v11", chat_type: "group", group_id: "100200", user_id: "10002", sender_name: "小冬", started_at: new Date(Date.now() - 26 * 3600_000).toISOString(), updated_at: new Date(Date.now() - 25.5 * 3600_000).toISOString() },
+  { id: "task-9b41c7d3", goal: "每天检查一次仓库的依赖更新，有安全公告就提醒", phase: "blocked", phase_label: "卡住了", finished: true, round: 4, tokens_used: 52_000, token_budget: 100_000, notes: ["第 1 轮：列出依赖清单。", "第 2 轮：查到 2 个有更新的依赖。", "第 3 轮：安全公告页需要登录。", "第 4 轮：同一个阻塞连续三轮没解决。"], result: "安全公告页需要登录才能看，需要主人提供令牌后再设目标。", profile_id: "bot-onebot", platform: "onebot-v11", chat_type: "private", user_id: "10001", sender_name: "主人", started_at: new Date(Date.now() - 3 * 86400_000).toISOString(), updated_at: new Date(Date.now() - 3 * 86400_000 + 40 * 60_000).toISOString() },
 ];
 
 for (const plugin of plugins) {
@@ -2684,6 +2697,24 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const total = segments.reduce((sum, segment) => sum + segment.tokens, 0);
     const fresh = segments.reduce((sum, segment) => sum + segment.new_tokens, 0);
     return json({ breakdown: { sessions: 3, rebuilt_sessions: 1, saved_at: new Date(Date.now() - 3 * 60_000).toISOString(), total_tokens: total, new_tokens: fresh, input_tokens: 35120, cached_tokens: 17920, segments, context_window: 128000 } });
+  }
+  if (path === "/api/assistant/goals/history") {
+    return json({ items: [...demoGoals, ...demoGoalHistory] });
+  }
+  if (path === "/api/assistant/goals") {
+    return json({ items: demoGoals });
+  }
+  const goalAction = path.match(/^\/api\/assistant\/goals\/([^/]+)\/(clear|edit)$/);
+  if (goalAction && method === "POST") {
+    const goal = demoGoals.find((item) => item.id === decodeURIComponent(goalAction[1]) && !item.finished);
+    if (!goal) return json({ error: "目标不存在或已结束" }, 404);
+    if (goalAction[2] === "clear") {
+      Object.assign(goal, { phase: "cancelled", phase_label: "已结束", finished: true, updated_at: new Date().toISOString() });
+    } else {
+      goal.goal = String(body.goal || goal.goal);
+      goal.updated_at = new Date().toISOString();
+    }
+    return json({ ok: true });
   }
   if (path === "/api/assistant/agent-residency") {
     if (method === "POST") {
