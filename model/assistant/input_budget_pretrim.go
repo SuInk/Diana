@@ -77,10 +77,12 @@ type inputBudgetRun struct {
 	summaries map[string]string
 	// applied 是真的换上去过的摘要；之后每一步都照换，见 reapplyBudgetSummaries。
 	applied map[string]bool
+	// images 是换过描述、降过细节或丢掉的图，键见 budgetImageKey；之后每一步都照换。
+	images map[string]llm.ContentPart
 }
 
 func newInputBudgetRun() *inputBudgetRun {
-	return &inputBudgetRun{dropped: map[string]bool{}, clipped: map[string]bool{}, summaries: map[string]string{}, applied: map[string]bool{}}
+	return &inputBudgetRun{dropped: map[string]bool{}, clipped: map[string]bool{}, summaries: map[string]string{}, applied: map[string]bool{}, images: map[string]llm.ContentPart{}}
 }
 
 // withInputBudgetRun 给一次回复挂上预算记录；已经挂过就沿用。
@@ -103,7 +105,7 @@ func inputBudgetRunFromContext(ctx context.Context) *inputBudgetRun {
 func (r *inputBudgetRun) empty() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return len(r.dropped) == 0 && len(r.clipped) == 0 && len(r.applied) == 0
+	return len(r.dropped) == 0 && len(r.clipped) == 0 && len(r.applied) == 0 && len(r.images) == 0
 }
 
 func (r *inputBudgetRun) wasDropped(key string) bool {
