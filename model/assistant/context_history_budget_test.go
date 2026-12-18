@@ -447,7 +447,7 @@ func TestBotContextCapOnlyTightensTheModelWindow(t *testing.T) {
 	runtime.mu.Unlock()
 
 	base := runtime.effectiveConfigForEvent(event)
-	// 没填上限按默认 400K：模型窗口更大也不会每轮塞满。
+	// 没填上限按默认 256K：模型窗口更大也不会每轮塞满。
 	if got := runtime.promptContextWindowTokens(event, base); got != defaultMaxContextTokens {
 		t.Fatalf("default window = %d, want %d", got, defaultMaxContextTokens)
 	}
