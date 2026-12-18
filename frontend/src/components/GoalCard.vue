@@ -6,19 +6,20 @@
   <article class="goal-card" :class="`tone-${tone}`">
     <header class="goal-card-head">
       <span class="goal-state">
-        <LoaderCircle v-if="tone === 'running'" :size="14" class="spin" aria-hidden="true" />
-        <CircleCheck v-else-if="tone === 'ok'" :size="14" aria-hidden="true" />
-        <MessageCircleQuestion v-else-if="tone === 'ask'" :size="14" aria-hidden="true" />
-        <TriangleAlert v-else-if="tone === 'warn'" :size="14" aria-hidden="true" />
-        <CircleSlash v-else :size="14" aria-hidden="true" />
+        <LoaderCircle v-if="tone === 'running'" :size="13" class="spin" aria-hidden="true" />
+        <CircleCheck v-else-if="tone === 'ok'" :size="13" aria-hidden="true" />
+        <MessageCircleQuestion v-else-if="tone === 'ask'" :size="13" aria-hidden="true" />
+        <TriangleAlert v-else-if="tone === 'warn'" :size="13" aria-hidden="true" />
+        <CircleSlash v-else :size="13" aria-hidden="true" />
         {{ goal.phase_label }}
       </span>
+      <h3 v-if="!editing" class="goal-title" :title="goal.id">{{ goal.goal }}</h3>
       <div v-if="!goal.finished && editable && !editing" class="goal-card-actions">
         <button class="icon-btn" type="button" title="改目标，保留进度" aria-label="改目标" :disabled="busy" @click="startEdit">
-          <Pencil :size="15" aria-hidden="true" />
+          <Pencil :size="14" aria-hidden="true" />
         </button>
         <button class="icon-btn danger" type="button" title="结束目标" aria-label="结束目标" :disabled="busy" @click="clear">
-          <Square :size="15" aria-hidden="true" />
+          <Square :size="14" aria-hidden="true" />
         </button>
       </div>
     </header>
@@ -30,7 +31,6 @@
         <button class="btn primary" type="button" :disabled="busy || !draft.trim()" @click="saveEdit">保存，保留进度</button>
       </div>
     </div>
-    <h3 v-else class="goal-title">{{ goal.goal }}</h3>
 
     <dl class="goal-facts">
       <div><dt>来源</dt><dd>{{ where }}</dd></div>
@@ -52,7 +52,7 @@
       <MarkdownText :source="goal.result" />
     </div>
 
-    <section v-if="timeline.length" class="goal-timeline" aria-label="每轮记录">
+    <section v-if="timeline.length" class="goal-timeline" :class="{ collapsed: !expanded }" aria-label="每轮记录">
       <ol>
         <li v-for="item in visibleTimeline" :key="item.key" :class="item.kind">
           <span class="goal-dot" aria-hidden="true" />
@@ -60,12 +60,10 @@
           <MarkdownText class="goal-step-text" :source="item.text" />
         </li>
       </ol>
-      <button v-if="timeline.length > collapsedCount" class="link-btn" type="button" @click="expanded = !expanded">
-        {{ expanded ? "收起" : `展开全部 ${timeline.length} 条记录` }}
+      <button v-if="timeline.length > 1 || !expanded" class="link-btn" type="button" @click="expanded = !expanded">
+        {{ expanded ? "收起记录" : `展开 ${timeline.length} 条记录` }}
       </button>
     </section>
-
-    <footer class="goal-card-foot mono">{{ goal.id }}</footer>
   </article>
 </template>
 
@@ -85,7 +83,6 @@ const busy = ref(false);
 const editing = ref(false);
 const expanded = ref(false);
 const draft = ref("");
-const collapsedCount = 3;
 
 const tone = computed(() => {
   switch (props.goal.phase) {
@@ -135,8 +132,8 @@ const timeline = computed(() => {
   return [...notes, ...messages];
 });
 
-// 默认只看最近几条：长任务一轮轮记下来能有几十条，卡片不该被撑满一屏。
-const visibleTimeline = computed(() => (expanded.value ? timeline.value : timeline.value.slice(-collapsedCount)));
+// 默认只露最近一条、压成一行：长任务一轮轮记下来能有几十条，列表里每张卡都该一眼扫完。
+const visibleTimeline = computed(() => (expanded.value ? timeline.value : timeline.value.slice(-1)));
 
 function formatTokens(value: number): string {
   if (value >= 1_000_000) return `${(value / 1_000_000).toFixed(1)}M`;
@@ -183,8 +180,8 @@ async function clear(): Promise<void> {
   --tone: var(--muted);
   --tone-soft: var(--surface-2);
   display: grid;
-  gap: 12px;
-  padding: 16px 18px;
+  gap: 8px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
   border-radius: 12px;
   background: var(--surface-1);
@@ -194,31 +191,31 @@ async function clear(): Promise<void> {
 .tone-ok { --tone: var(--ok); --tone-soft: var(--ok-soft); }
 .tone-ask, .tone-warn { --tone: var(--warn); --tone-soft: var(--warn-soft); }
 
-.goal-card-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.goal-card-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .goal-state {
   display: inline-flex; align-items: center; gap: 6px;
-  padding: 3px 10px; border-radius: 999px;
+  flex: none; padding: 2px 8px; border-radius: 999px;
   background: var(--tone-soft); color: var(--tone);
   font-size: 12px; font-weight: 600;
 }
-.goal-card-actions { display: flex; gap: 4px; }
+.goal-card-actions { display: flex; gap: 2px; margin-left: auto; flex: none; }
 .icon-btn {
-  display: inline-grid; place-items: center; width: 30px; height: 30px;
+  display: inline-grid; place-items: center; width: 26px; height: 26px;
   border: 1px solid transparent; border-radius: 8px; background: transparent; color: var(--muted); cursor: pointer;
 }
 .icon-btn:hover:not(:disabled) { background: var(--surface-2); color: var(--text); }
 .icon-btn.danger:hover:not(:disabled) { background: var(--err-soft); color: var(--err); }
 
-.goal-title { margin: 0; font-size: 15px; font-weight: 600; line-height: 1.5; overflow-wrap: anywhere; }
+.goal-title { flex: 1; min-width: 0; margin: 0; font-size: 14px; font-weight: 600; line-height: 1.4; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.goal-facts { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 0; font-size: 12.5px; }
+.goal-facts { display: flex; flex-wrap: wrap; gap: 4px 18px; margin: 0; font-size: 12px; }
 .goal-facts > div { display: flex; gap: 6px; align-items: baseline; }
 .goal-facts dt { color: var(--muted); }
 .goal-facts dd { margin: 0; color: var(--text-secondary); display: inline-flex; align-items: center; gap: 8px; }
 .goal-meter { display: inline-block; width: 72px; height: 5px; border-radius: 999px; background: var(--surface-2); overflow: hidden; }
 .goal-meter i { display: block; height: 100%; background: var(--tone); border-radius: inherit; }
 
-.goal-callout { display: grid; gap: 4px; margin: 0; padding: 10px 12px; border-radius: 10px; font-size: 13.5px; overflow-wrap: anywhere; }
+.goal-callout { display: grid; gap: 4px; margin: 0; padding: 8px 10px; border-radius: 8px; font-size: 13px; overflow-wrap: anywhere; }
 .goal-callout strong { font-size: 12px; }
 .goal-callout.ask { background: var(--warn-soft); }
 .goal-callout.ask strong { color: var(--warn); }
@@ -228,7 +225,7 @@ async function clear(): Promise<void> {
 .goal-timeline ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 0; }
 .goal-timeline li {
   position: relative; display: grid; grid-template-columns: 14px 1fr; column-gap: 10px;
-  padding-bottom: 12px; font-size: 13px;
+  padding-bottom: 8px; font-size: 12.5px;
 }
 .goal-timeline li::before {
   content: ""; position: absolute; left: 6px; top: 14px; bottom: 0; width: 2px; background: var(--border);
@@ -239,11 +236,13 @@ async function clear(): Promise<void> {
 .goal-timeline li.user .goal-dot { border-color: var(--warn); }
 .goal-step-label { color: var(--muted); font-size: 12px; }
 .goal-step-text { color: var(--text-secondary); overflow-wrap: anywhere; }
-.link-btn { margin-top: 8px; padding: 0; border: 0; background: none; color: var(--accent-strong); font-size: 12.5px; cursor: pointer; }
+.goal-timeline.collapsed .goal-step-text { display: -webkit-box; -webkit-line-clamp: 1; -webkit-box-orient: vertical; overflow: hidden; }
+.goal-timeline.collapsed li { grid-template-columns: 14px auto 1fr; align-items: baseline; }
+.goal-timeline.collapsed .goal-dot { grid-row: auto; }
+.link-btn { margin-top: 4px; padding: 0; border: 0; background: none; color: var(--accent-strong); font-size: 12.5px; cursor: pointer; }
 
 .goal-edit { display: grid; gap: 8px; }
 .goal-edit textarea { width: 100%; box-sizing: border-box; resize: vertical; }
 .goal-edit-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
-.goal-card-foot { color: var(--muted); font-size: 11.5px; }
 </style>
