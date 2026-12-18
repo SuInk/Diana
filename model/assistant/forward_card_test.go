@@ -80,3 +80,13 @@ func TestCardForwardIDIgnoresOrdinaryCards(t *testing.T) {
 		t.Fatalf("普通 xml 卡片被当成转发：%q", id)
 	}
 }
+
+// 展开失败时，卡片自带的预览原文也要给模型看，不能只剩「[卡片] [聊天记录]」。
+func TestForwardCardShowsPreviewText(t *testing.T) {
+	got := PlainText([]MessageSegment{{Type: "json", Data: map[string]string{"data": multimsgCardJSON}}})
+	for _, want := range []string{"[聊天记录·群聊的聊天记录]", "Alice: 内层", "查看2条转发消息"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("预览缺少 %q：%s", want, got)
+		}
+	}
+}
