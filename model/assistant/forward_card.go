@@ -107,3 +107,52 @@ func rawSegmentForwardID(item map[string]any) string {
 	}
 	return ""
 }
+
+// forwardCardPreview 把聊天记录卡片渲染成「[聊天记录·来源] 预览行；… (共几条)」。
+// 卡片的 meta.detail.news 里是客户端气泡上显示的前几条原文，只给 resid 不给预览
+// 的卡片返回空串，交回普通卡片的渲染。
+func forwardCardPreview(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	var card struct {
+		Meta struct {
+			Detail struct {
+				News []struct {
+					Text string `json:"text"`
+				} `json:"news"`
+				Resid   string `json:"resid"`
+				Source  string `json:"source"`
+				Summary string `json:"summary"`
+			} `json:"detail"`
+		} `json:"meta"`
+	}
+	if err := json.Unmarshal([]byte(raw), &card); err != nil {
+		if err := json.Unmarshal([]byte(html.UnescapeString(raw)), &card); err != nil {
+			return ""
+		}
+	}
+	detail := card.Meta.Detail
+	if strings.TrimSpace(detail.Resid) == "" {
+		return ""
+	}
+	lines := make([]string, 0, len(detail.News))
+	for _, item := range detail.News {
+		if text := strings.Join(strings.Fields(item.Text), " "); text != "" {
+			lines = append(lines, text)
+		}
+	}
+	label := "[聊天记录"
+	if source := strings.TrimSpace(detail.Source); source != "" {
+		label += "·" + source
+	}
+	label += "]"
+	if len(lines) > 0 {
+		label += " " + strings.Join(lines, "；")
+	}
+	if summary := strings.TrimSpace(detail.Summary); summary != "" {
+		label += "（" + summary + "）"
+	}
+	return label + " "
+}
