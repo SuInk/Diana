@@ -70,7 +70,7 @@ func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
 		"media_index": toolIntParam("仅与 message_id 同用，第几个附件，从 1 起，只有一个可省略", 1, 64),
 		"url":         toolStringParam("公开的 HTTP(S) 文件直链"),
 		"media_id":    toolStringParam("仅主人，MCP 结果里的 media_id"),
-		"avatar":      toolStringParam("平台头像：" + avatarSourceBot + `、` + avatarSourceSender + `、` + avatarSourceGroup + `、` + avatarSourceMemberPrefix + `<用户ID>`),
+		"avatar":      toolStringParam("平台头像：" + avatarSourceBot + `、` + avatarSourceSender + `、` + avatarSourceGroup + `（当前群）、` + avatarSourceGroupPrefix + `<群号>、` + avatarSourceMemberPrefix + `<用户ID>`),
 		"path":        toolStringParam("群成员可省略或只给文件名，自动存入本群目录。主人可给相对路径，/ 结尾为目录；默认存 downloads/ 或 outputs/，会定期清理"),
 		"overwrite":   toolBoolParam("仅主人：同名时覆盖，默认自动加序号"),
 		"keep":        toolBoolParam("仅主人：存进长期区 " + agent.WorkspaceKeepDir + "/ 不清理"),
