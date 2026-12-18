@@ -154,8 +154,15 @@ func cardSegmentLabel(segment MessageSegment) string {
 	var summary cardSummary
 	switch segment.Type {
 	case "json":
+		// 聊天记录卡片自带几行预览原文，展开失败时这是模型唯一能看到的内容。
+		if preview := forwardCardPreview(segment.Data["data"]); preview != "" {
+			return preview
+		}
 		summary = jsonCardSummary(segment.Data["data"])
 	case "xml":
+		if preview := xmlForwardCardPreview(segment.Data["data"]); preview != "" {
+			return preview
+		}
 		summary = xmlCardSummary(segment.Data["data"])
 	default:
 		return ""
