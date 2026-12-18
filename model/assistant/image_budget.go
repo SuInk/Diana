@@ -42,6 +42,7 @@ func (p *imageBudgetProvider) Generate(ctx context.Context, req llm.GenerateRequ
 	// 本轮裁过就每步都跑：这一步装得下也要照搬之前丢过的历史、截过的工具结果，
 	// 否则前缀在「裁过」和「没裁」之间来回跳，供应商的前缀缓存每步都断。
 	req, trim := pretrimBudgetText(req, budget, run)
+	req = reapplyBudgetSummaries(req, run)
 	if !before.OverBudget() {
 		return p.provider.Generate(ctx, req)
 	}
@@ -63,6 +64,7 @@ func (p *imageBudgetProvider) Generate(ctx context.Context, req llm.GenerateRequ
 			if countBudgetImages(req) < beforeDescriptions {
 				var more budgetPretrimStats
 				req, more = pretrimBudgetText(req, budget, run)
+				req = reapplyBudgetSummaries(req, run)
 				trim = trim.add(more)
 				req = fitBudgetText(describeCtx, req, budget, &textCalls, run, p.runtime.summarizeBudgetText)
 			}

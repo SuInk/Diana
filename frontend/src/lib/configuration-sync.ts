@@ -27,7 +27,7 @@ export function botContextLimits(config: { max_context_tokens?: number | string;
   const tokens = Math.round(Number(config.max_context_tokens));
   const messages = Math.round(Number(config.recent_message_limit));
   return {
-    max_context_tokens: Number.isSafeInteger(tokens) && tokens > 0 ? tokens : 128_000,
+    max_context_tokens: Number.isSafeInteger(tokens) && tokens > 0 ? tokens : 400_000,
     recent_message_limit: messages > 0 ? Math.min(200, Math.max(5, messages)) : 80
   };
 }

@@ -438,7 +438,7 @@ func TestBotContextCapOnlyTightensTheModelWindow(t *testing.T) {
 		Profiles: []llm.Profile{{
 			ID: "p1", Name: "chat", Group: llm.GroupChat,
 			Config: llm.ProviderConfig{
-				Provider: llm.ProviderOpenAICompatible, Model: "m", APIKey: "k", ContextWindowTokens: 200000,
+				Provider: llm.ProviderOpenAICompatible, Model: "m", APIKey: "k", ContextWindowTokens: 1000000,
 			},
 		}},
 	}}
@@ -447,7 +447,7 @@ func TestBotContextCapOnlyTightensTheModelWindow(t *testing.T) {
 	runtime.mu.Unlock()
 
 	base := runtime.effectiveConfigForEvent(event)
-	// 没填上限按默认 128K：模型窗口更大也不会每轮塞满。
+	// 没填上限按默认 400K：模型窗口更大也不会每轮塞满。
 	if got := runtime.promptContextWindowTokens(event, base); got != defaultMaxContextTokens {
 		t.Fatalf("default window = %d, want %d", got, defaultMaxContextTokens)
 	}
@@ -460,8 +460,8 @@ func TestBotContextCapOnlyTightensTheModelWindow(t *testing.T) {
 
 	// 上限只能收紧：填得比模型窗口还大不会真的放宽。
 	oversized := base
-	oversized.MaxContextTokens = 1000000
-	if got := runtime.promptContextWindowTokens(event, oversized); got != 200000 {
+	oversized.MaxContextTokens = 2000000
+	if got := runtime.promptContextWindowTokens(event, oversized); got != 1000000 {
 		t.Fatalf("oversized cap widened the window to %d", got)
 	}
 }
