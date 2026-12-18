@@ -5588,3 +5588,8 @@ export function clearAssistantGoal(id: string): Promise<{ ok: boolean }> {
 export function editAssistantGoal(id: string, goal: string): Promise<{ ok: boolean }> {
   return requestJSON<{ ok: boolean }>(`/api/assistant/goals/${encodeURIComponent(id)}/edit`, { method: "POST", body: JSON.stringify({ goal }) });
 }
+
+/** 全部目标，含做完的，按开始时间新的在前。 */
+export function getAssistantGoalHistory(limit = 100): Promise<{ items: AssistantGoal[] }> {
+  return requestJSON<{ items: AssistantGoal[] }>(`/api/assistant/goals/history?limit=${limit}`);
+}

@@ -353,6 +353,12 @@ const demoGoals: AssistantGoal[] = [
   { id: "task-1c9e4b72", goal: "把上周的群聊精华整理成周报", phase: "completed", phase_label: "已完成", finished: true, round: 2, tokens_used: 31200, notes: ["第 1 轮：读完上周 1200 条群聊，挑出 8 个话题。", "第 2 轮：写成周报并发到群里。"], result: "周报已发到群里，共 8 个话题，附了 3 张原图。", profile_id: "bot-onebot", platform: "onebot-v11", chat_type: "group", group_id: "123456", user_id: "10001", sender_name: "主人", started_at: new Date(Date.now() - 55 * 60_000).toISOString(), updated_at: new Date(Date.now() - 30 * 60_000).toISOString() },
 ];
 
+// 记录页「目标」一档里更早的目标：库里留着，内存里已经清掉。
+const demoGoalHistory: AssistantGoal[] = [
+  { id: "task-5d02e9aa", goal: "调查一款老牌饮料的 logo 演变，写成 PDF", phase: "completed", phase_label: "已完成", finished: true, round: 1, tokens_used: 3_451_000, notes: ["收集历代 logo 图片和年份，主要来自官网和设计博客。", "整理成时间线，写好正文。", "生成 PDF 并核对排版。"], result: "PDF 已发到群里，12 页，覆盖 1950 年至今的 6 次改版。", profile_id: "bot-onebot", platform: "onebot-v11", chat_type: "group", group_id: "100200", user_id: "10002", sender_name: "小冬", started_at: new Date(Date.now() - 26 * 3600_000).toISOString(), updated_at: new Date(Date.now() - 25.5 * 3600_000).toISOString() },
+  { id: "task-9b41c7d3", goal: "每天检查一次仓库的依赖更新，有安全公告就提醒", phase: "blocked", phase_label: "卡住了", finished: true, round: 4, tokens_used: 52_000, token_budget: 100_000, notes: ["第 1 轮：列出依赖清单。", "第 2 轮：查到 2 个有更新的依赖。", "第 3 轮：安全公告页需要登录。", "第 4 轮：同一个阻塞连续三轮没解决。"], result: "安全公告页需要登录才能看，需要主人提供令牌后再设目标。", profile_id: "bot-onebot", platform: "onebot-v11", chat_type: "private", user_id: "10001", sender_name: "主人", started_at: new Date(Date.now() - 3 * 86400_000).toISOString(), updated_at: new Date(Date.now() - 3 * 86400_000 + 40 * 60_000).toISOString() },
+];
+
 for (const plugin of plugins) {
   plugin.profile_enabled = Object.fromEntries((assistantConfig.profiles ?? []).map((profile) => [profile.id!, plugin.enabled]));
   plugin.enabled = !plugin.manifest.default_disabled;
@@ -2703,6 +2709,9 @@ async function demoFetch(input: RequestInfo | URL, init?: RequestInit): Promise<
     const total = segments.reduce((sum, segment) => sum + segment.tokens, 0);
     const fresh = segments.reduce((sum, segment) => sum + segment.new_tokens, 0);
     return json({ breakdown: { sessions: 3, rebuilt_sessions: 1, saved_at: new Date(Date.now() - 3 * 60_000).toISOString(), total_tokens: total, new_tokens: fresh, input_tokens: 35120, cached_tokens: 17920, segments, context_window: 128000 } });
+  }
+  if (path === "/api/assistant/goals/history") {
+    return json({ items: [...demoGoals, ...demoGoalHistory] });
   }
   if (path === "/api/assistant/goals") {
     return json({ items: demoGoals });

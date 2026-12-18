@@ -453,6 +453,7 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.GET(base+"/agent-residency", h.agentResidency)
 	router.POST(base+"/agent-residency", h.setAgentResidency)
 	router.GET(base+"/goals", h.listGoals)
+	router.GET(base+"/goals/history", h.listGoalHistory)
 	router.POST(base+"/goals/:id/clear", h.clearGoal)
 	router.POST(base+"/goals/:id/edit", h.editGoal)
 	router.GET(base+"/reply-context", h.replyContext)
