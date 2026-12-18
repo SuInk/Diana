@@ -160,6 +160,9 @@ func cardSegmentLabel(segment MessageSegment) string {
 		}
 		summary = jsonCardSummary(segment.Data["data"])
 	case "xml":
+		if preview := xmlForwardCardPreview(segment.Data["data"]); preview != "" {
+			return preview
+		}
 		summary = xmlCardSummary(segment.Data["data"])
 	default:
 		return ""

@@ -156,3 +156,39 @@ func forwardCardPreview(raw string) string {
 	}
 	return label + " "
 }
+
+var (
+	xmlMultiMsgPattern = regexp.MustCompile(`(?i)action\s*=\s*"viewMultiMsg"|serviceID\s*=\s*"35"`)
+	xmlTitlePattern    = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+	xmlSummaryPattern  = regexp.MustCompile(`(?is)<summary[^>]*>(.*?)</summary>`)
+)
+
+// xmlForwardCardPreview 是老式 xml 聊天记录卡片（serviceID=35）的预览。合并转发
+// 里再套的聊天记录常是这种卡片，m_resid 为空，get_forward_msg 取不到内层，卡片上
+// 的几行预览就是全部能拿到的内容：第一个 title 是来源，后面几个是预览原文。
+func xmlForwardCardPreview(raw string) string {
+	if !xmlMultiMsgPattern.MatchString(raw) {
+		return ""
+	}
+	var titles []string
+	for _, match := range xmlTitlePattern.FindAllStringSubmatch(raw, 16) {
+		if text := strings.Join(strings.Fields(html.UnescapeString(match[1])), " "); text != "" {
+			titles = append(titles, text)
+		}
+	}
+	label := "[聊天记录"
+	if len(titles) > 0 {
+		label += "·" + titles[0]
+		titles = titles[1:]
+	}
+	label += "]"
+	if len(titles) > 0 {
+		label += " " + strings.Join(titles, "；")
+	}
+	if match := xmlSummaryPattern.FindStringSubmatch(raw); match != nil {
+		if summary := strings.TrimSpace(html.UnescapeString(match[1])); summary != "" {
+			label += "（" + summary + "）"
+		}
+	}
+	return label + " "
+}
