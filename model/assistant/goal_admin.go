@@ -4,7 +4,9 @@
 package assistant
 
 import (
+	"context"
 	"errors"
+	"log"
 	"sort"
 	"strings"
 	"time"
@@ -41,47 +43,120 @@ type GoalStatus struct {
 // ErrGoalNotFound 表示目标不存在、已做完或已被清理。
 var ErrGoalNotFound = errors.New("目标不存在或已结束")
 
-// Goals 列出所有目标，没做完的在前，各自按开始时间新的在前。
-func (r *Runtime) Goals() []GoalStatus {
-	r.subagentMu.Lock()
-	r.pruneBackgroundAgentsLocked(time.Now())
-	out := make([]GoalStatus, 0)
-	for _, state := range r.backgroundAgents {
-		if !state.IsGoal {
-			continue
-		}
-		event := state.Event
-		out = append(out, GoalStatus{
-			ID:              state.ID,
-			Goal:            state.Goal,
-			Phase:           state.Phase,
-			PhaseLabel:      goalPhaseLabel(state.Phase),
-			Finished:        backgroundAgentFinished(state.Phase),
-			Round:           state.Round,
-			TokenBudget:     state.TokenBudget,
-			TokensUsed:      state.TokensUsed,
-			PendingQuestion: state.PendingQuestion,
-			Notes:           append([]string(nil), state.Notes...),
-			UserMessages:    append([]string(nil), state.UserMessages...),
-			Result:          strings.TrimSpace(state.Result),
-			ProfileID:       event.ProfileID,
-			Platform:        event.Platform,
-			ChatType:        event.MessageType,
-			GroupID:         event.GroupID,
-			UserID:          event.UserID,
-			SenderName:      event.SenderName,
-			StartedAt:       state.StartedAt,
-			UpdatedAt:       state.UpdatedAt,
-		})
+// GoalHistoryStore 记下每个目标的完整经过（含做完的），WebUI 记录页的「目标」一档读它。
+// /goal 是斜杠指令，不进入站事件，事件明细里挂不上它的后台任务，只能单独存一份。
+type GoalHistoryStore interface {
+	SaveGoalHistory(ctx context.Context, goals []GoalStatus) error
+	ListGoalHistory(ctx context.Context, limit int) ([]GoalStatus, error)
+	DeleteGoalHistory(ctx context.Context, id string) error
+}
+
+func goalStatusFromState(state *backgroundAgentState) GoalStatus {
+	event := state.Event
+	return GoalStatus{
+		ID:              state.ID,
+		Goal:            state.Goal,
+		Phase:           state.Phase,
+		PhaseLabel:      goalPhaseLabel(state.Phase),
+		Finished:        backgroundAgentFinished(state.Phase),
+		Round:           state.Round,
+		TokenBudget:     state.TokenBudget,
+		TokensUsed:      state.TokensUsed,
+		PendingQuestion: state.PendingQuestion,
+		Notes:           append([]string(nil), state.Notes...),
+		UserMessages:    append([]string(nil), state.UserMessages...),
+		Result:          strings.TrimSpace(state.Result),
+		ProfileID:       event.ProfileID,
+		Platform:        event.Platform,
+		ChatType:        event.MessageType,
+		GroupID:         event.GroupID,
+		UserID:          event.UserID,
+		SenderName:      event.SenderName,
+		StartedAt:       state.StartedAt,
+		UpdatedAt:       state.UpdatedAt,
 	}
-	r.subagentMu.Unlock()
+}
+
+func sortGoalStatuses(out []GoalStatus) {
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].Finished != out[j].Finished {
 			return !out[i].Finished
 		}
 		return out[i].StartedAt.After(out[j].StartedAt)
 	})
+}
+
+// Goals 列出内存里的目标（做完的保留一小时），没做完的在前，各自按开始时间新的在前。
+func (r *Runtime) Goals() []GoalStatus {
+	r.subagentMu.Lock()
+	r.pruneBackgroundAgentsLocked(time.Now())
+	out := make([]GoalStatus, 0)
+	for _, state := range r.backgroundAgents {
+		if state.IsGoal {
+			out = append(out, goalStatusFromState(state))
+		}
+	}
+	r.subagentMu.Unlock()
+	sortGoalStatuses(out)
 	return out
+}
+
+// GoalHistory 读库里的目标历史，内存里有的以内存为准（更新更及时）。
+func (r *Runtime) GoalHistory(ctx context.Context, limit int) ([]GoalStatus, error) {
+	live := r.Goals()
+	store := r.goalHistoryStore()
+	if store == nil {
+		return live, nil
+	}
+	saved, err := store.ListGoalHistory(ctx, limit)
+	if err != nil {
+		return nil, err
+	}
+	byID := make(map[string]int, len(saved))
+	for i, goal := range saved {
+		byID[goal.ID] = i
+	}
+	for _, goal := range live {
+		if i, ok := byID[goal.ID]; ok {
+			saved[i] = goal
+		} else {
+			saved = append(saved, goal)
+		}
+	}
+	sortGoalStatuses(saved)
+	if limit > 0 && len(saved) > limit {
+		saved = saved[:limit]
+	}
+	return saved, nil
+}
+
+func (r *Runtime) goalHistoryStore() GoalHistoryStore {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	store, _ := r.messageStore.(GoalHistoryStore)
+	return store
+}
+
+// saveGoalHistory 把内存里的目标整份写进历史，persistGoals 每次状态变化时顺带调用。
+func (r *Runtime) saveGoalHistory(ctx context.Context) {
+	store := r.goalHistoryStore()
+	if store == nil {
+		return
+	}
+	r.subagentMu.Lock()
+	goals := make([]GoalStatus, 0)
+	for _, state := range r.backgroundAgents {
+		if state.IsGoal && state.ID != "" {
+			goals = append(goals, goalStatusFromState(state))
+		}
+	}
+	r.subagentMu.Unlock()
+	if len(goals) == 0 {
+		return
+	}
+	if err := store.SaveGoalHistory(ctx, goals); err != nil {
+		log.Printf("diana goal history save failed: %v", err)
+	}
 }
 
 // goalEvent 找到没做完的目标所在会话，WebUI 的改和结束都照聊天指令的路径走。
@@ -124,3 +199,9 @@ func (r *Runtime) EditGoal(id, goal string) error {
 	r.editGoal(event, goal)
 	return nil
 }
+
+// GoalPhaseLabel 是目标状态的中文说法，存储层读历史时也用它。
+func GoalPhaseLabel(phase string) string { return goalPhaseLabel(phase) }
+
+// GoalPhaseFinished 报告这个状态是不是已经结束。
+func GoalPhaseFinished(phase string) bool { return backgroundAgentFinished(phase) }

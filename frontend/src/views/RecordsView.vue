@@ -31,18 +31,20 @@
 
     <EventsView v-if="active === 'events'" />
     <LogsView v-else-if="active === 'logs'" />
-    <LedgerView v-else />
+    <LedgerView v-else-if="active === 'ledger'" />
+    <GoalsView v-else />
   </div>
 </template>
 
 <script setup lang="ts">
 import { computed, provide, ref } from "vue";
-import { Activity, BookOpenCheck, FileClock } from "@lucide/vue";
+import { Activity, BookOpenCheck, FileClock, Target } from "@lucide/vue";
 import { currentView, navigate, type ViewID } from "../router";
 import { recordsActionsHost } from "../lib/records-actions";
 import EventsView from "./EventsView.vue";
 import LogsView from "./LogsView.vue";
 import LedgerView from "./LedgerView.vue";
+import GoalsView from "./GoalsView.vue";
 
 // 各档把自己的页级动作 teleport 到这里：动作属于哪一档只有那一档自己知道，
 // 但位置该是固定的，不能一会儿在页头、一会儿在卡片里。
@@ -52,13 +54,14 @@ provide(recordsActionsHost, actionsHost);
 const tabs = [
   { id: "events" as ViewID, label: "事件明细", icon: Activity },
   { id: "logs" as ViewID, label: "运行日志", icon: FileClock },
-  { id: "ledger" as ViewID, label: "记忆账本", icon: BookOpenCheck }
+  { id: "ledger" as ViewID, label: "记忆账本", icon: BookOpenCheck },
+  { id: "goals" as ViewID, label: "目标", icon: Target }
 ];
 
 // 当前档位直接读路由，不另存一份状态：浏览器前进后退、深链和侧边栏跳转都只有
 // 这一个来源，不会出现「地址是日志、显示的是事件」。
 const active = computed<ViewID>(() =>
-  currentView.value === "logs" || currentView.value === "ledger"
+  currentView.value === "logs" || currentView.value === "ledger" || currentView.value === "goals"
     ? currentView.value
     : "events"
 );

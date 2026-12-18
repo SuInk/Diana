@@ -81,6 +81,7 @@ func (r *Runtime) persistGoals() {
 	if err := store.SaveGoalStates(ctx, goals); err != nil {
 		log.Printf("diana goal persist failed: %v", err)
 	}
+	r.saveGoalHistory(ctx)
 }
 
 // ResumeGoals 启动后把库里没做完的目标接着跑，在 Start 之后调用。返回接上的个数。
@@ -148,6 +149,12 @@ func (r *Runtime) resumeGoals(ctx context.Context, run backgroundRoundRunner, ha
 			continue
 		}
 		log.Printf("diana goal resumed: old_id=%s id=%s round=%d", goal.ID, id, goal.Round)
+		// 接上的目标换了新 ID，旧 ID 那条历史停在「进行中」，删掉免得记录页出现两条。
+		if history := r.goalHistoryStore(); history != nil {
+			if err := history.DeleteGoalHistory(ctx, goal.ID); err != nil {
+				log.Printf("diana goal history delete failed: id=%s err=%v", goal.ID, err)
+			}
+		}
 		resumed++
 	}
 	// 接上的目标换了新 ID，整份重写一遍，旧 ID 从库里去掉。
