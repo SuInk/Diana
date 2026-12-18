@@ -331,7 +331,11 @@ const historyReplyCoalesceMaxGapSeconds int64 = 60
 // The previous ordering wins for surviving entries; late backfills append.
 // Removed/edited events deliberately invalidate the prefix instead of retaining
 // withdrawn content. Memory retrieval is never part of this journal.
-func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cfg BotConfig, history []MessageEvent, direct bool, skip map[string]bool) []llm.Message {
+//
+// 返回值第二项是「历史媒体补充描述」块：条目带着「尚无缓存描述」占位进 journal
+// 后就冻住了，不再因为描述迟到落地而原地重画（每补一张图就在窗口中间断一次前缀
+// 缓存）；补好的描述按 #消息号 收在这个块里，由调用方放到缓存断点之后。
+func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cfg BotConfig, history []MessageEvent, direct bool, skip map[string]bool) ([]llm.Message, string) {
 	s := r.groupPromptSession(event)
 	var previous []GroupPromptHistoryEntry
 	var revision uint64
@@ -382,7 +386,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 		}{withoutReplyRuntimeState(item), item.botReply, direct, cfg.BotAccount, historyRenderVersion})
 		hash := promptCacheHash(string(source))
 		entry, ok := old[key]
-		if !ok || entry.SourceHash != hash || historyEntryImagePending(entry) {
+		if !ok || entry.SourceHash != hash {
 			entry = GroupPromptHistoryEntry{Key: key, SourceHash: hash, Messages: r.renderPromptHistoryEvent(ctx, event, item, cfg, direct, resolveAt)}
 		}
 		if _, exists := entries[key]; !exists {
@@ -447,7 +451,42 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			prevReplyItem = item
 		}
 	}
-	return stable
+	return stable, r.historyLateImageDescriptions(ctx, next, eventsByKey)
+}
+
+// historyLateImageDescriptions 收集仍带「尚无缓存描述」占位的历史条目里、此刻已经
+// 补好的媒体描述，并成一个块按 #消息号 标出来源。占位条目自进 journal 起冻结，
+// 迟到的描述只能走这里给模型——它比埋在几百行历史中段更显眼，也不动前缀。
+func (r *Runtime) historyLateImageDescriptions(ctx context.Context, entries []GroupPromptHistoryEntry, eventsByKey map[string]MessageEvent) string {
+	var blocks []string
+	for _, entry := range entries {
+		if !historyEntryImagePending(entry) {
+			continue
+		}
+		item, ok := eventsByKey[entry.Key]
+		if !ok {
+			continue
+		}
+		var resolved []string
+		for _, line := range r.historyPromptImageDescriptions(ctx, item) {
+			if strings.Contains(line, historyImageDescriptionPending) || historyStickerPendingPattern.MatchString(line) {
+				continue
+			}
+			resolved = append(resolved, line)
+		}
+		if len(resolved) == 0 {
+			continue
+		}
+		id := strings.TrimSpace(item.MessageID)
+		if id == "" {
+			id = "不可用"
+		}
+		blocks = append(blocks, "#"+id+"\n"+strings.Join(resolved, "\n"))
+	}
+	if len(blocks) == 0 {
+		return ""
+	}
+	return "【历史媒体补充描述】上面历史里当时没描述的图，描述已按 #消息号 补在下面：\n" + strings.Join(blocks, "\n")
 }
 
 // isPureHistoryReplyPair 报告这两条消息是不是一对单纯的历史 send 调用加「已发送」结果。

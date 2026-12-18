@@ -34,10 +34,19 @@ func (r *Runtime) buildReplyContext(ctx context.Context, event MessageEvent, in 
 		threadState = in.preload.threadState
 		candidates = r.replyTurnCandidates(ctx)
 		out.chatIn = out.chatIn && optionalChatIn(event, in.cfg, candidates)
-		history, dependency := r.replyHistoryContext(ctx, event, in, gateway, candidates)
+		history, dependency, lateMediaNotes := r.replyHistoryContext(ctx, event, in, gateway, candidates)
 		out.dependency = dependency
 		messages = append(messages, history...)
 		messages = markStablePromptPrefix(messages)
+		if lateMediaNotes != "" {
+			messages = append(messages, llm.Message{
+				Role:       llm.RoleUser,
+				Content:    lateMediaNotes,
+				Priority:   llm.MessagePriorityMemory,
+				AtomicText: true,
+				Transient:  true,
+			})
+		}
 	}
 
 	// 2. 每轮变化的背景和系统尾部。
@@ -210,19 +219,21 @@ func appendStableTail(messages []llm.Message, stableTail string) []llm.Message {
 	})
 }
 
-func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, in *replyContextInput, gateway bool, turnCandidates []proactiveReplyCandidate) ([]llm.Message, *senderDependencyContext) {
+func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, in *replyContextInput, gateway bool, turnCandidates []proactiveReplyCandidate) ([]llm.Message, *senderDependencyContext, string) {
 	cfg, replyHistory, chatHistory := in.cfg, in.history, in.chatHistory
-	var history []llm.Message
 	var dependency *senderDependencyContext
+	// 实体索引和媒体索引排在历史之后、缓存断点之前：它们随窗口滑动才变，放在历史
+	// 前面时一变就从第一条断掉整段历史；挪到尾部，变化只断它们自己这一块。
+	var indexBlocks []llm.Message
 	if index := in.preload.memoryEntityIndex; index != "" {
-		history = append(history, llm.Message{
+		indexBlocks = append(indexBlocks, llm.Message{
 			Role: llm.RoleUser, Content: index, Priority: llm.MessagePriorityMemory,
 			AtomicText: true, ContextGroup: transcriptStableGroup + "entity_index",
 		})
 	}
 	if in.relationship.allowsAgentTools() && !gateway {
 		if index := renderDurableMediaIndex(ctx, in.preload.mediaIndex, replyHistory); index != "" {
-			history = append(history, llm.Message{
+			indexBlocks = append(indexBlocks, llm.Message{
 				Role: llm.RoleUser, Content: index, Priority: llm.MessagePriorityHistory, AtomicText: true,
 			})
 		}
@@ -240,7 +251,7 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 	latestEvent.replyHistoryLoaded = false
 	latestHistory, _ := r.sessionContextHistory(latestEvent)
 	dependencyHistory := mergeMessageHistory(replyHistory, latestHistory, len(replyHistory)+len(latestHistory))
-	stableHistory := r.stableGroupHistory(ctx, event, cfg, chatHistory, true, r.withLaterSenderMessages(turnMessageIDs, chatHistory, event))
+	stableHistory, lateMediaNotes := r.stableGroupHistory(ctx, event, cfg, chatHistory, true, r.withLaterSenderMessages(turnMessageIDs, chatHistory, event))
 	// 模型实际可见的历史里只有占位时，不能指望后台识图刚好赶在本轮前完成。
 	// 用渲染后的来源键限定补图范围，不从长时记忆或别的会话取图。
 	pending := make(map[string]bool)
@@ -256,15 +267,12 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 	botID := firstNonEmpty(strings.TrimSpace(cfg.BotAccount), strings.TrimSpace(event.SelfID))
 	if images := r.replyDependencyImages(dependencyHistory, event, turnMessageIDs, botID, pending); len(images) > 0 {
 		dependency = &senderDependencyContext{images: images, toolHint: true, pixels: imageTextModeFromContext(ctx) == nil}
-		// 只修改本次发送的副本。稳定缓存仍保留占位，等真正的描述写好后照常刷新。
-		attached := make(map[string]int)
+		// 历史行保留占位，不再按轮改写：附了原图还同时看到「尚无缓存描述」的矛盾，
+		// 由依赖图块头一句话解释掉，原地改行会在窗口中间断前缀缓存。
 		for _, image := range images {
-			key := messageHistoryDedupeKey(image.Source)
-			attached[key]++
-		}
-		for i, m := range visible {
-			if count := attached[m.SourceKey]; count > 0 && count == strings.Count(m.Content, "<image message_id=") {
-				visible[i].Content = strings.ReplaceAll(m.Content, ">"+historyImageDescriptionPending+"</image>", "/>")
+			if pending[messageHistoryDedupeKey(image.Source)] {
+				dependency.pendingSources = true
+				break
 			}
 		}
 		// 仅合并短时间内的追发。补看历史图片不能取消原消息的回复。
@@ -274,7 +282,7 @@ func (r *Runtime) replyHistoryContext(ctx context.Context, event MessageEvent, i
 		}
 		r.supersedeDependencyImageTurns(ctx, event, recent)
 	}
-	return append(history, stableHistory...), dependency
+	return append(stableHistory, indexBlocks...), dependency, lateMediaNotes
 }
 
 func (r *Runtime) replyBackground(ctx context.Context, event MessageEvent, in *replyContextInput, gateway bool, reference semanticReferencePromptContext) ([]llm.Message, contextLayerUsage, bool) {

@@ -189,11 +189,11 @@ func activeGroupHistory(event MessageEvent, history []MessageEvent) []MessageEve
 }
 
 // historyWindowLowWatermarkPercent 是重新锚定时窗口占预算的比例。窗口从这里开始
-// 逐轮长到预算上限，再一次性回落，中间这段时间前缀逐字节不变。取 75%：留下的
-// 历史平均约占预算的 87%、最少约 75%，和预裁剪那边成段丢历史的保留量对齐；
-// 近期历史预算 20000 的活跃群里，重锚之间仍隔着八九十条消息。以前取 70%，最少
-// 只留七成。
-const historyWindowLowWatermarkPercent int64 = 75
+// 逐轮长到预算上限，再一次性回落，中间这段时间前缀逐字节不变。取 60%：重锚
+// 之间的增长余量从 25% 提到 40%，在活跃群里重锚次数大约省一半——每次重锚
+// 都从第一条历史起断掉前缀缓存，整段按全价重新 prefill；代价是回落后留下的
+// 历史平均约占预算的 80%（以前 75% 水位时约 87%），靠尾的近期内容不受影响。
+const historyWindowLowWatermarkPercent int64 = 60
 
 // contextSummaryMinIntervalPercent 是两次上下文压缩之间至少要攒下的新消息，按
 // 保留条数（sideHistoryLookback）的百分比算。

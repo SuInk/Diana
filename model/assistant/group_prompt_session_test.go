@@ -67,7 +67,7 @@ func TestGroupPromptRejectsForeignBotWithoutContextNamespace(t *testing.T) {
 	if history := r.promptContextHistory(second, r.effectiveConfigForEvent(second)); len(history) != 0 {
 		t.Fatal("foreign profile leaked through short history fallback")
 	}
-	stable := r.stableGroupHistory(context.Background(), second, r.effectiveConfigForEvent(second), []MessageEvent{first}, true, nil)
+	stable, _ := r.stableGroupHistory(context.Background(), second, r.effectiveConfigForEvent(second), []MessageEvent{first}, true, nil)
 	if len(stable) != 0 {
 		t.Fatal("foreign profile persisted")
 	}
@@ -131,7 +131,7 @@ func TestGroupPromptSurvivesRestart(t *testing.T) {
 	first.MessageID = "old"
 	first.Time = 50
 	first.RawMessage = "共享旧消息"
-	a := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first}, true, nil)
+	a, _ := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first}, true, nil)
 	if len(a) != 1 {
 		t.Fatalf("stable=%v", a)
 	}
@@ -148,7 +148,7 @@ func TestGroupPromptSurvivesRestart(t *testing.T) {
 	second.MessageID = "new"
 	second.Time = 75
 	second.RawMessage = "新增群消息"
-	b := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first, second}, true, nil)
+	b, _ := r.stableGroupHistory(ctx, current, cfg, []MessageEvent{first, second}, true, nil)
 	if len(b) != 2 || promptCacheCanonicalMessage(a[0]) != promptCacheCanonicalMessage(b[0]) {
 		t.Fatalf("prefix changed: %v %v", a, b)
 	}
@@ -179,7 +179,8 @@ func TestGroupPromptLateHistoryAppendsAndDeletedOrEditedHistoryInvalidates(t *te
 	b := makeEvent("b", "second", 60)
 	late := makeEvent("late", "backfill", 40)
 	project := func(items ...MessageEvent) []llm.Message {
-		return r.stableGroupHistory(context.Background(), e, r.effectiveConfigForEvent(e), items, true, nil)
+		stable, _ := r.stableGroupHistory(context.Background(), e, r.effectiveConfigForEvent(e), items, true, nil)
+		return stable
 	}
 	first := project(a, b)
 	next := project(late, a, b)
@@ -237,7 +238,7 @@ func TestTurnHistorySkipsSenderMessagesAfterTrigger(t *testing.T) {
 	if !skip["50004"] || !skip["50009"] || skip["50001"] || skip["50003"] {
 		t.Fatalf("skip = %v", skip)
 	}
-	stable := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
+	stable, _ := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
 	var joined strings.Builder
 	for _, message := range stable {
 		joined.WriteString(message.Content)
@@ -276,7 +277,7 @@ func TestTurnHistoryKeepsSettledLaterSenderMessages(t *testing.T) {
 	if skip["10022"] || skip["10023"] || !skip["10024"] {
 		t.Fatalf("skip = %v", skip)
 	}
-	stable := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
+	stable, _ := r.stableGroupHistory(context.Background(), current, r.effectiveConfigForEvent(current), history, true, skip)
 	var joined strings.Builder
 	for _, message := range stable {
 		joined.WriteString(message.Content)
@@ -354,7 +355,7 @@ func TestStableGroupHistoryCoalescesConsecutiveBotReplies(t *testing.T) {
 	}
 
 	history := []MessageEvent{userMsg, b1, b2, b3, proactive, later, otherQuote}
-	stable := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
+	stable, _ := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
 
 	var sendTexts []string
 	toolCalls := 0
@@ -385,7 +386,7 @@ func TestStableGroupHistoryCoalescesConsecutiveBotReplies(t *testing.T) {
 			}
 		}
 	}
-	again := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
+	again, _ := r.stableGroupHistory(ctx, current, cfg, history, true, nil)
 	if len(again) != len(stable) {
 		t.Fatalf("second render drifted: %d vs %d", len(again), len(stable))
 	}
