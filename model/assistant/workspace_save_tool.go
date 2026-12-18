@@ -5,6 +5,7 @@ package assistant
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +35,9 @@ const (
 	saveSourceChat = "chat"
 	saveSourceURL  = "url"
 	saveSourceMCP  = "mcp"
+	// saveSourceAvatar 按 view_avatar 同一套来源取平台头像。Telegram 的头像地址带
+	// Bot Token，QQ 的头像链接模型又不能自己编，以前想拿头像做视频只能找替代图。
+	saveSourceAvatar = "avatar"
 	// saveWorkspaceFetchTimeout 是网址下载的整体时限，和视频上下文下载同一量级。
 	saveWorkspaceFetchTimeout = 60 * time.Second
 	// saveWorkspaceNameMaxRunes 限制文件名长度：平台给的文件名偶尔是一整句话。
@@ -56,8 +60,8 @@ func (t *dianaSaveToWorkspaceTool) Name() string { return dianaSaveToWorkspaceTo
 // （#811）。message_id 也能取机器人自己发出的生成图。默认目录 downloads/ 7 天、
 // outputs/ 30 天清理；keep/ 长期区每台机器人上限 2 GB，超了 Run 会拒绝。
 func (t *dianaSaveToWorkspaceTool) Description() string {
-	return "把原文件保存到工作区，三选一：聊天图片、贴纸或附件用 download(message_id=原消息ID)，公网直链用 download(url=直链)，MCP 产物用 download(media_id=媒体ID)。" +
-		"返回 path、size（字节）、mime。按返回的 path 用 read 查看、bash 加工或 send(files) 发送原件（as=document）。群成员限本群附件和公网直链，文件在本群共享。"
+	return "把原文件保存到工作区，三选一：聊天图片、贴纸或附件用 download(message_id=原消息ID)，公网直链用 download(url=直链)，MCP 产物用 download(media_id=媒体ID)，平台头像用 download(avatar=来源，写法同 view_avatar 的 avatar_source)。" +
+		"返回 path、size（字节）、mime。按返回的 path 用 read 查看、bash 加工或 send(files) 发送原件（as=document）。群成员限本群附件、公网直链和头像，文件在本群共享。"
 }
 
 func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
@@ -66,6 +70,7 @@ func (t *dianaSaveToWorkspaceTool) InputSchema() map[string]any {
 		"media_index": toolIntParam("仅与 message_id 同用，第几个附件，从 1 起，只有一个可省略", 1, 64),
 		"url":         toolStringParam("公开的 HTTP(S) 文件直链"),
 		"media_id":    toolStringParam("仅主人，MCP 结果里的 media_id"),
+		"avatar":      toolStringParam("平台头像：" + avatarSourceBot + `、` + avatarSourceSender + `、` + avatarSourceGroup + `、` + avatarSourceMemberPrefix + `<用户ID>`),
 		"path":        toolStringParam("群成员可省略或只给文件名，自动存入本群目录。主人可给相对路径，/ 结尾为目录；默认存 downloads/ 或 outputs/，会定期清理"),
 		"overwrite":   toolBoolParam("仅主人：同名时覆盖，默认自动加序号"),
 		"keep":        toolBoolParam("仅主人：存进长期区 " + agent.WorkspaceKeepDir + "/ 不清理"),
@@ -110,16 +115,25 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 	messageID := strings.TrimSpace(configToolString(input, "message_id"))
 	rawURL := strings.TrimSpace(configToolString(input, "url"))
 	mediaID := strings.TrimSpace(configToolString(input, "media_id"))
+	avatar := strings.TrimSpace(configToolString(input, "avatar"))
 	var source string
+	filled := 0
+	for _, value := range []string{messageID, rawURL, mediaID, avatar} {
+		if value != "" {
+			filled++
+		}
+	}
 	switch {
-	case messageID != "" && (rawURL != "" || mediaID != ""), rawURL != "" && mediaID != "":
-		return "", errors.New("download 只接受一个来源，message_id、url、media_id 请只填一个")
+	case filled > 1:
+		return "", errors.New("download 只接受一个来源，message_id、url、media_id、avatar 请只填一个")
 	case messageID != "":
 		source = saveSourceChat
 	case rawURL != "":
 		source = saveSourceURL
 	case mediaID != "":
 		source = saveSourceMCP
+	case avatar != "":
+		source = saveSourceAvatar
 	default:
 		return "", errors.New(chatSaveIDHint)
 	}
@@ -133,8 +147,8 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 		if scope == "" {
 			return "", fmt.Errorf("普通成员只能在群聊中保存本群文件")
 		}
-		if source != saveSourceChat && source != saveSourceURL {
-			return "", fmt.Errorf("群成员只能用 message_id 或 url，不能读取 MCP 暂存")
+		if source == saveSourceMCP {
+			return "", fmt.Errorf("群成员只能用 message_id、url 或 avatar，不能读取 MCP 暂存")
 		}
 		if toolInputBool(input, "overwrite") || toolInputBool(input, "keep") || workspacePathInKeep(target) {
 			return "", fmt.Errorf("群成员不能覆盖文件或写入长期区")
@@ -161,6 +175,8 @@ func (t *dianaSaveToWorkspaceTool) Run(ctx context.Context, input map[string]any
 		payload, err = fetchWorkspaceURL(ctx, rawURL)
 	case saveSourceMCP:
 		payload, err = workspaceMCPMedia(mediaID)
+	case saveSourceAvatar:
+		payload, err = t.runtime.workspaceAvatar(ctx, t.event, avatar)
 	}
 	if err != nil {
 		return "", err
@@ -343,6 +359,35 @@ func workspaceMCPMedia(id string) (workspaceMediaPayload, error) {
 		return workspaceMediaPayload{}, fmt.Errorf("media_id 无效或已过期（只暂存 30 分钟）；重新调用对应的 MCP 工具拿新的 media_id")
 	}
 	return workspaceMediaPayload{data: media.Data, name: media.Name, kind: string(media.Kind), generated: true}, nil
+}
+
+// workspaceAvatar 取一张平台头像的原始字节。来源解析和 view_avatar 共用，
+// 平台差异（OneBot 公开链接、QQ 官方 openid、Telegram 服务端取字节）都在那里。
+func (r *Runtime) workspaceAvatar(ctx context.Context, event MessageEvent, source string) (workspaceMediaPayload, error) {
+	urls := r.avatarIdentityImageURLs(ctx, event, []string{source})
+	if len(urls) == 0 {
+		return workspaceMediaPayload{}, fmt.Errorf("取不到这个头像：来源无效、用户 ID 不对，或对方没有可见头像")
+	}
+	var (
+		data []byte
+		err  error
+	)
+	raw := strings.TrimSpace(urls[0])
+	if prefix, encoded, ok := strings.Cut(raw, ","); ok && strings.HasPrefix(prefix, "data:image/") && strings.HasSuffix(prefix, ";base64") {
+		data, err = base64.StdEncoding.DecodeString(encoded)
+	} else {
+		data, _, err = downloadImageBytesWithLimit(ctx, raw, maxLLMImageSourceBytes)
+	}
+	if err != nil || len(data) == 0 {
+		return workspaceMediaPayload{}, fmt.Errorf("头像下载失败")
+	}
+	return workspaceMediaPayload{data: data, name: "avatar-" + avatarFileLabel(source), kind: "image"}, nil
+}
+
+// avatarFileLabel 把 member_avatar:123 这类来源变成文件名里好认的一段。
+func avatarFileLabel(source string) string {
+	label := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(source), avatarSourceMemberPrefix), "_avatar")
+	return firstNonEmpty(sanitizeWorkspaceFileName(strings.ReplaceAll(label, ":", "-")), "image")
 }
 
 // fetchWorkspaceURL 下载公网文件。复用下载缓存：同一个地址不重复下载，客户端是

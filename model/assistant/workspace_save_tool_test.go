@@ -447,3 +447,23 @@ func TestQuotedFileSavedToSharedBoxAndSentAsOriginal(t *testing.T) {
 		t.Fatalf("原文件没有从同一工作区原样取回: %v", err)
 	}
 }
+
+// avatar 复用 view_avatar 的来源解析：Telegram 交来的是字节，不经过带 Token 的地址。
+func TestSaveToWorkspaceFromAvatar(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	data := workspaceTestPNG(t, 8, 6)
+	api := newFakeTelegramAPI(t, map[string]any{
+		"getChat":               map[string]any{"id": 22222, "photo": map[string]any{"big_file_id": "big"}},
+		"getFile":               map[string]any{"file_path": "photos/a.jpg"},
+		"download:photos/a.jpg": data,
+	})
+	runtime := NewRuntime(BotConfig{Platform: PlatformTelegram, OwnerID: "22222", AgentMode: AgentModeStandard}, api.channel(), NewPluginManager(), nil, nil, nil, nil)
+	tool := newDianaSaveToWorkspaceTool(runtime, MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "22222"})
+	saved := runSaveToWorkspace(t, tool, map[string]any{"avatar": avatarSourceSender})
+	if saved.Source != saveSourceAvatar || saved.Path != "downloads/avatar-sender.png" || saved.Width != 8 || saved.Height != 6 {
+		t.Fatalf("头像存得不对: %+v", saved)
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"avatar": avatarSourceSender, "url": "https://example.com/a.png"}); err == nil {
+		t.Fatal("同时给两个来源应报错")
+	}
+}
