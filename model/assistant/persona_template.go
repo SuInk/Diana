@@ -3,7 +3,18 @@
 
 package assistant
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/SuInk/diana/model/llm"
+)
+
+// personaChatStyleHeading 是 SOUL.md 里写闲聊口吻的二级标题。这一节不放在系统提示词
+// 开头，而是每次请求时接在最末尾（见 chatStyleTailMessage）：人设在三万 token 请求的
+// 最前面，离作答位置太远，句长和口癖拉不回来；2026-12-19 用线上同一模型回放 14 轮
+// 群聊，同一段口吻放在开头时每条中位数 19 字、带 www 三成，挪到末尾后 14 字、不到一成，
+// 长回答仍按人设展开。
+const personaChatStyleHeading = "## 闲聊口吻"
 
 // Expand the supported literal at request time; stored personas stay reusable.
 // Unknown tokens and inserted names are never recursively evaluated.
@@ -12,6 +23,57 @@ import "strings"
 func (cfg BotConfig) personaPrompt() string {
 	text := stripLeadingPersonaTitle(cfg.SystemPrompt)
 	return strings.ReplaceAll(text, "{{name}}", NormalizeProfileName(cfg.Name))
+}
+
+// personaHeadPrompt 是主聊天系统提示词开头的人设：去掉「## 闲聊口吻」一节，
+// 那一节由 personaChatStyle 接到请求末尾。
+func (cfg BotConfig) personaHeadPrompt() string {
+	head, _ := splitPersonaChatStyle(cfg.personaPrompt())
+	return head
+}
+
+// personaChatStyle 返回人设里「## 闲聊口吻」一节的正文，没写就是空。
+func (cfg BotConfig) personaChatStyle() string {
+	_, style := splitPersonaChatStyle(cfg.personaPrompt())
+	return style
+}
+
+// splitPersonaChatStyle 把「## 闲聊口吻」一节（到下一个一、二级标题为止）从人设里拆出来。
+// 标题必须独占一行；正文为空时当作没写，人设原样返回。
+func splitPersonaChatStyle(text string) (head, style string) {
+	lines := strings.Split(text, "\n")
+	start := -1
+	for index, line := range lines {
+		if strings.TrimSpace(line) == personaChatStyleHeading {
+			start = index
+			break
+		}
+	}
+	if start < 0 {
+		return text, ""
+	}
+	end := len(lines)
+	for index := start + 1; index < len(lines); index++ {
+		trimmed := strings.TrimSpace(lines[index])
+		if strings.HasPrefix(trimmed, "# ") || strings.HasPrefix(trimmed, "## ") {
+			end = index
+			break
+		}
+	}
+	style = strings.TrimSpace(strings.Join(lines[start+1:end], "\n"))
+	if style == "" {
+		return text, ""
+	}
+	rest := append(append([]string(nil), lines[:start]...), lines[end:]...)
+	return strings.TrimSpace(strings.Join(rest, "\n")), style
+}
+
+// chatStyleTailMessage 把闲聊口吻作为最后一条系统消息接在请求末尾，不进历史。
+func chatStyleTailMessage(style string) llm.Message {
+	return llm.Message{
+		Role: llm.RoleSystem, Priority: llm.MessagePrioritySystem, TrailingSystem: true, Transient: true,
+		Content: "<chat_style>\n" + style + "\n</chat_style>",
+	}
 }
 
 // stripLeadingPersonaTitle 去掉 SOUL.md 开头用作人设库与文件导入名称的一级 Markdown
