@@ -64,7 +64,10 @@ var identityMarkerNeutralizer = strings.NewReplacer(
 //
 // 这里可以放心整体中和：别名是渲染之后由 protectText 注入的，所以渲染阶段的文本里
 // 出现的任何 im_ token 必然来自用户书写，不会误伤运行时生成的真别名。
-var forgedIdentityAliasPattern = regexp.MustCompile(`\b(?:im_[A-Za-z0-9_]+|[bugm]_[0-9a-z]{5})\b`)
+//
+// 短别名有两种形态：旧版 5 位 base36，现行 7 位数字（shortDigitHash）。两种都要认，
+// 只认 5 位时 \b 卡在第 6 位数字上，现行别名会整个漏过去。
+var forgedIdentityAliasPattern = regexp.MustCompile(`\b(?:im_[A-Za-z0-9_]+|[bugm]_(?:[0-9a-z]{5}|[0-9]{7}))\b`)
 
 func neutralizeIdentityMarkers(text string) string {
 	if text == "" {
