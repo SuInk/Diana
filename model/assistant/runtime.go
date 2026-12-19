@@ -6011,10 +6011,10 @@ func (r *Runtime) enrichForwardSegmentSet(ctx context.Context, event MessageEven
 
 func forwardReferenceExpanded(segments []MessageSegment, id string) bool {
 	for _, segment := range segments {
-		if segment.Type != "forward" || segment.Data["expanded"] != "true" {
+		if segment.Data["expanded"] != "true" {
 			continue
 		}
-		if firstNonEmpty(segment.Data["id"], segment.Data["resid"], segment.Data["forward_id"]) == id {
+		if segmentForwardID(segment) == id {
 			return true
 		}
 	}
@@ -6024,7 +6024,7 @@ func forwardReferenceExpanded(segments []MessageSegment, id string) bool {
 func markForwardReferenceExpanded(segments []MessageSegment, id string) {
 	for index := range segments {
 		segment := segments[index]
-		if segment.Type != "forward" || firstNonEmpty(segment.Data["id"], segment.Data["resid"], segment.Data["forward_id"]) != id {
+		if segmentForwardID(segment) != id {
 			continue
 		}
 		segments[index].Data = cloneSegmentData(segment.Data)
@@ -6120,10 +6120,7 @@ func collectNestedForwardIDs(value any, depth int, out *[]string, seen map[strin
 	}
 	addFromSegments := func(segments []MessageSegment) {
 		for _, segment := range segments {
-			if segment.Type != "forward" {
-				continue
-			}
-			addID(firstNonEmpty(segment.Data["id"], segment.Data["resid"], segment.Data["forward_id"]))
+			addID(segmentForwardID(segment))
 		}
 	}
 	switch item := value.(type) {
@@ -6157,6 +6154,10 @@ func collectNestedForwardIDs(value any, depth int, out *[]string, seen map[strin
 			collectNestedForwardIDs(inline, depth+1, out, seen)
 			return
 		}
+		if id := rawSegmentForwardID(item); id != "" {
+			addID(id)
+			return
+		}
 		// node 段、以及部分实现直接返回的完整消息对象，内容都可能挂在这几个键下。
 		for _, container := range []map[string]any{item, data} {
 			for _, key := range []string{"content", "message", "messages", "forward"} {
@@ -6172,10 +6173,7 @@ func forwardReferenceIDs(segments []MessageSegment) []string {
 	var out []string
 	seen := map[string]struct{}{}
 	for _, segment := range segments {
-		if segment.Type != "forward" {
-			continue
-		}
-		id := firstNonEmpty(segment.Data["id"], segment.Data["resid"], segment.Data["forward_id"])
+		id := segmentForwardID(segment)
 		if id == "" {
 			continue
 		}
