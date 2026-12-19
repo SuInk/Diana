@@ -151,3 +151,72 @@ func TestInboundEventDeliveryOmittedWhenNothingSent(t *testing.T) {
 		t.Fatalf("没发东西却有 delivery：%#v", page.Events)
 	}
 }
+
+// 主回复已经发完、触发的后台任务还在跑：这条消息要出现在「处理中」里，后台任务
+// 结束后再退出来；进程重启后遗留的未完成任务收尾成「已中断」，也不再算处理中。
+func TestInboundEventProcessingIncludesRunningSubtasks(t *testing.T) {
+	store := subtaskStore(t)
+	ctx := context.Background()
+	event := assistant.MessageEvent{
+		Kind: assistant.EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m-bg", Time: time.Now().Unix(),
+	}
+	if _, _, err := store.EnqueueInboundEvent(ctx, "s", event); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.RecordInboundEventAudit(ctx, assistant.EventRecord{
+		Kind: assistant.EventKindGroup, GroupID: "20005", UserID: "10001", MessageID: "m-bg",
+		Decision: "replied", Handled: true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	all, err := store.ListInboundEventDetails(ctx, InboundEventQuery{Limit: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(all.Events) != 1 {
+		t.Fatalf("events = %#v", all.Events)
+	}
+	eventID := all.Events[0].ID
+
+	processing := func() (int64, int) {
+		t.Helper()
+		page, err := store.ListInboundEventDetails(ctx, InboundEventQuery{Limit: 10, Result: InboundEventResultProcessing})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return page.Processing, len(page.Events)
+	}
+	if count, listed := processing(); count != 0 || listed != 0 {
+		t.Fatalf("没有后台任务时不该算处理中：count=%d listed=%d", count, listed)
+	}
+
+	started := time.Now().Add(-time.Minute)
+	if err := store.SaveInboundEventSubtask(ctx, assistant.InboundEventSubtask{
+		EventID: eventID, TaskID: "job-1", Kind: "background_job", Name: "后台脚本：跑评测",
+		Phase: "running", StartedAt: started, UpdatedAt: started,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if count, listed := processing(); count != 1 || listed != 1 {
+		t.Fatalf("后台任务在跑时该算处理中：count=%d listed=%d", count, listed)
+	}
+
+	interrupted, err := store.InterruptUnfinishedInboundEventSubtasks(ctx, time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if interrupted != 1 {
+		t.Fatalf("interrupted = %d", interrupted)
+	}
+	if count, listed := processing(); count != 0 || listed != 0 {
+		t.Fatalf("收尾后不该再算处理中：count=%d listed=%d", count, listed)
+	}
+	loaded, err := store.LoadInboundEventSubtasks(ctx, []string{eventID})
+	if err != nil {
+		t.Fatal(err)
+	}
+	item := loaded[eventID][0]
+	if item.Phase != "interrupted" || item.FinishedAt == nil || item.Error == "" {
+		t.Fatalf("遗留任务没收尾成已中断：%#v", item)
+	}
+}

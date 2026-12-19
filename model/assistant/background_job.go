@@ -105,7 +105,26 @@ func (r *Runtime) runBackgroundJob(ctx context.Context, state *backgroundAgentSt
 	snapshot := r.updateBackgroundAgent(state, func(s *backgroundAgentState) {
 		s.Phase = "running"
 	})
+	startedAt := time.Now()
+	r.recordBackgroundJobTrace(ctx, "后台脚本开始", map[string]any{
+		"phase":      "background_job_started",
+		"tool":       "codemode",
+		"tool_input": map[string]any{"title": snapshot.Title, "code": snapshot.Goal},
+	})
 	output, err := run(ctx, snapshot)
+	finished := map[string]any{
+		"phase":       "background_job_finished",
+		"tool":        "codemode",
+		"tool_output": output,
+		"duration_ms": time.Since(startedAt).Milliseconds(),
+	}
+	switch {
+	case ctx.Err() != nil:
+		finished["error"] = "已取消或超时：" + ctx.Err().Error()
+	case err != nil:
+		finished["error"] = err.Error()
+	}
+	r.recordBackgroundJobTrace(ctx, "后台脚本结束", finished)
 	if ctx.Err() != nil {
 		reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
 		return PluginTaskResult{Reply: reply}, nil
@@ -153,9 +172,32 @@ func (r *Runtime) runBackgroundJobScript(ctx context.Context, state backgroundAg
 		Code:    state.Goal,
 		Timeout: backgroundJobTimeout,
 		TraceID: "bg-job-" + state.ID,
+		// 脚本里每次工具调用都进操作日志和这条消息的调试记录，和后台 agent 一个口径，
+		// 事件页才看得到脚本跑到哪一步、哪次调用出了错。
+		Observer: r.agentRunObserver(event),
 	})
 	if err != nil {
 		return "", err
 	}
 	return strings.TrimSpace(res.Output), nil
+}
+
+// recordBackgroundJobTrace 把脚本的起止写进触发消息的调试记录（带本任务号）。脚本
+// 不调模型，没有这两步的话调试面板里只剩零散的工具调用，看不到跑的是哪段代码、
+// 最后交出了什么。调试模式没开时 ctx 里没有轨迹，什么也不写。
+func (r *Runtime) recordBackgroundJobTrace(ctx context.Context, message string, metadata map[string]any) {
+	state := debugTraceFromContext(ctx)
+	if state == nil {
+		return
+	}
+	input, _ := metadata["tool_input"].(map[string]any)
+	output, _ := metadata["tool_output"].(string)
+	input, output = r.maskSecretsForTrace(ctx, input, output)
+	if input != nil {
+		metadata["tool_input"] = input
+	}
+	if _, ok := metadata["tool_output"]; ok {
+		metadata["tool_output"] = output
+	}
+	r.recordDebugTrace(state, message, metadata)
 }

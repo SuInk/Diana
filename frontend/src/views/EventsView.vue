@@ -358,10 +358,10 @@
                     <span class="muted mono">{{ task.task_id }}</span>
                     <p v-if="task.error" class="event-error">{{ task.error }}</p>
                     <p v-else-if="task.detail" class="muted">{{ task.detail }}</p>
-                    <template v-if="task.kind === 'subtask' || task.kind === 'image'">
+                    <template v-if="subtaskHasTrace(task)">
                       <div class="event-actions subtask-actions">
                         <button class="btn event-action" type="button" @click="observe(event, task)">
-                          <Activity :size="14" aria-hidden="true" />观测子任务
+                          <Activity :size="14" aria-hidden="true" />{{ task.kind.startsWith("background_") ? "观测后台任务" : "观测子任务" }}
                         </button>
                         <button class="btn event-action event-debug-toggle" type="button"
                           :aria-expanded="debugOpen(event.id, task.task_id)" @click="toggleDebug(event, task.task_id)">
@@ -1709,9 +1709,21 @@ function subtaskPhaseLabel(task: AssistantEventSubtask): string {
       return "已取消";
     case "timed_out":
       return "已超时";
+    case "need_input":
+      return "等待回答";
+    case "interrupted":
+      return "已中断";
     default:
       return task.phase || "进行中";
   }
+}
+
+// 子任务、图片和后台任务（后台 agent、后台脚本）都把调用链按任务号写进这条消息的
+// 调试记录；其余插件任务多半只调一次模型，没单独展开的必要。
+const tracedSubtaskKinds = new Set(["subtask", "image", "background_agent", "background_job"]);
+
+function subtaskHasTrace(task: AssistantEventSubtask): boolean {
+  return tracedSubtaskKinds.has(task.kind);
 }
 
 function subtaskTraceEmptyMessage(eventID: string, task: AssistantEventSubtask): string {
@@ -1719,7 +1731,9 @@ function subtaskTraceEmptyMessage(eventID: string, task: AssistantEventSubtask):
     return "子任务排队中，开始执行并完成请求后会显示调试记录。";
   }
   if (task.phase === "running") {
-    return "子任务正在执行中，等待模型返回后会显示调试记录。";
+    return task.kind === "background_job"
+      ? "后台脚本正在执行，脚本开始和每次工具调用都会出现在这里。"
+      : "子任务正在执行中，等待模型返回后会显示调试记录。";
   }
   return traces.get(eventID)?.data?.empty_reason || "此子任务暂无调试记录。需在任务执行前开启调试记录；旧记录无法补回。";
 }
