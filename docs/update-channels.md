@@ -59,11 +59,13 @@ CI 自动将 Beta/RC 标记为 GitHub Prerelease，不设置为最新正式 Rele
  "format": "tar.gz", "binary": "diana-linux-amd64/diana", "install_as": "diana"}
 {"os": "linux", "arch": "amd64", "asset": "diana-linux-amd64", "sha256": "5c2a…91d0",
  "format": "exe", "install_as": "diana"}
+{"os": "darwin", "arch": "arm64", "asset": "diana-macos-arm64.zip", "sha256": "7d41…0b2e",
+ "format": "app.zip", "binary": "Diana.app/Contents/MacOS/diana", "install_as": "diana"}
 ```
 
 - `asset`：要下载的文件，必须出现在同一版本的资产列表里，下载地址取自资产列表，不拿规则拼。
 - `sha256`：包的摘要。新程序和一键安装脚本只从这里取；过渡期另发的 `SHA256SUMS` 只给旧版更新器用；GitHub 的 Release 页面也会给每个文件显示 sha256，手动下载可以对照。较早的版本没有这个字段，更新器退回去读当时发的 `SHA256SUMS`。
-- `format`：`exe` 是程序本身（Windows 的 `.exe`，macOS、Linux、Termux 不带扩展名），下载后补上执行位、改名替换；`tar.gz` 解压后取 `binary` 指的文件，同目录的 `run.sh`、`README.txt` 一并更新。
+- `format`：`exe` 是程序本身（Windows 的 `.exe`，macOS、Linux、Termux 不带扩展名），下载后补上执行位、改名替换；`tar.gz` 解压后取 `binary` 指的文件，同目录的 `run.sh`、`README.txt` 一并更新；`app.zip` 是签好名、公证过的 macOS `Diana.app`，程序装在 `.app` 里时整个 bundle 一起换（只换程序会让签名失效），一键安装目录里旁边那份程序本身也跟着换，`install_as` 不参与改名；程序不在 `.app` 里时只取 `binary` 指的程序本身。Developer ID 签名的 bundle 换好后不再 ad-hoc 重签，更新助手也是整份 bundle 的拷贝，带着同一个 Team 的签名去替换。从「下载」里直接打开、被系统挪到临时位置运行（App Translocation）的 Diana.app 不支持自更新，要先拖进「应用程序」。
 - `install_as`：装好后的程序名。和当前安装的程序名不同时，更新器顺带改名（`model/updater/release_rename.go`）：
   - 新程序装到新名字上，旧程序挪进本次备份；
   - 旧名字的位置留一个指向新程序的软链接，手写的启动脚本、PATH 里的 `diana` 命令照常能用（`.app` 里和 Windows 上不留，见下）；
@@ -74,7 +76,7 @@ CI 自动将 Beta/RC 标记为 GitHub Prerelease，不设置为最新正式 Rele
 
   这套迁移从带它的版本起才有：更早的更新器遇到改名仍会拒绝，所以改名版本必须等用户先自动升到带迁移的版本之后再发。
 
-同一平台可以列多条规则：v0.9.19 及更早的更新器只取第一条，之后的更新器取最后一条格式认得的。换格式时把旧格式排前面、新格式排后面，新旧更新器各取各的。macOS、Linux、Termux 改发程序本身后就是这样过渡的：清单里先列 `tar.gz`、再列程序本身；v0.9.19 及更早的更新器装程序本身时不补执行位，只能继续取 `tar.gz`。等用户都升过带新规则的版本，再删掉 `tar.gz` 和它的规则。
+同一平台可以列多条规则：v0.9.19 及更早的更新器只取第一条，之后的更新器取最后一条格式认得的。换格式时把旧格式排前面、新格式排后面，新旧更新器各取各的。macOS、Linux、Termux 改发程序本身后就是这样过渡的：清单里先列 `tar.gz`、再列程序本身；v0.9.19 及更早的更新器装程序本身时不补执行位，只能继续取 `tar.gz`。等用户都升过带新规则的版本，再删掉 `tar.gz` 和它的规则。macOS 的 `app.zip` 排在程序本身后面：认得它的更新器装在 `.app` 里时整个换，不认得的旧更新器跳过它、照旧取程序本身。
 
 清单没有本平台的规则（较早的版本）时，按 `diana-<系统>-<架构>` 的命名约定找包。以后改包名或格式，只改 CI 里生成清单的那一段，已装好的更新器不用跟着改。
 
@@ -88,7 +90,7 @@ Docker 一键安装脚本默认生成内部令牌并加载 `docker-compose.updat
 
 发版时核对产物用，改产物矩阵时同步更新这里。
 
-- Release 必须包含各支持平台的下载文件和自更新清单 `latest.json`，新程序和一键安装脚本统一从 `latest.json` 取 SHA-256 与安装名。过渡期另发旧版自更新器用的 `diana-windows-amd64.zip` 和 `SHA256SUMS`，当前 CI 的预期资产数量为 14（5 个 macOS/Linux/Termux 单个程序 `diana-macos-amd64`、`diana-macos-arm64`、`diana-linux-amd64`、`diana-linux-arm64`、`diana-android-arm64`；`diana-windows-amd64.exe`；过渡用的 5 个 `.tar.gz` 完整包、`.zip` 和 `SHA256SUMS`；`latest.json`）；若工作流调整了产物矩阵，应按工作流重新计算。
+- Release 必须包含各支持平台的下载文件和自更新清单 `latest.json`，新程序和一键安装脚本统一从 `latest.json` 取 SHA-256 与安装名。过渡期另发旧版自更新器用的 `diana-windows-amd64.zip` 和 `SHA256SUMS`，当前 CI 的预期资产数量为 16（5 个 macOS/Linux/Termux 单个程序 `diana-macos-amd64`、`diana-macos-arm64`、`diana-linux-amd64`、`diana-linux-arm64`、`diana-android-arm64`；2 个 macOS 签名 `Diana.app` 包 `diana-macos-amd64.zip`、`diana-macos-arm64.zip`；`diana-windows-amd64.exe`；过渡用的 5 个 `.tar.gz` 完整包、`.zip` 和 `SHA256SUMS`；`latest.json`）；若工作流调整了产物矩阵，应按工作流重新计算。
 - 完整包统一使用 `diana-<系统>-<架构>.tar.gz`，包内只放一个 `diana`，不附带 `diana-webui-<系统>-<架构>` 兼容副本；Windows 直接发布 `diana-windows-amd64.exe`，macOS、Linux、Termux 直接发布不带扩展名的程序本身，卸载脚本都编在程序里（一键安装的 `run.sh` 由安装脚本生成）。`.tar.gz` 完整包现在都是过渡产物：v0.9.19 及更早的更新器只取清单里本平台第一条规则、装程序本身时不补执行位，所以 `latest.json` 里同一平台先列 `.tar.gz`、再列程序本身，新更新器取最后一条认得的规则。过渡期（CI 里标 LEGACY 的部分，几个版本后删）照旧给旧版自更新器发 `diana-windows-amd64.zip`、`SHA256SUMS`，包里保留 `frontend-next/dist`；`v0.9.10` 起的控制台可在 WebUI 里直接自动升级并迁移改名（`diana-webui` → `diana`），`v0.9.9` 及更早版本请重跑一键安装或手动安装。删掉过渡产物的那个版本，发布说明必须写明哪些旧版本要先重跑一键安装。
 - `latest.json` 的 `packages` 必须为每个平台写明更新规则（`asset`、`sha256`、`format`、`binary`、`install_as`），自更新器照它下载和改名，格式见上文「latest.json 的平台规则」。改包名或格式时只改 CI 里生成清单的那一段，不在更新器里加兼容分支。程序改名（`install_as` 变化）由更新器统一迁移：新程序换名落地、旧名留兼容软链接、一键安装的启动入口同步改名，失败整体回滚，见 `model/updater/release_rename.go`；发改名版本前，确认用户已经能自动升到带这套迁移的版本，并在发布说明里写明从哪个版本起才能自动升级。
 - 面向用户的 macOS 文件名使用 `macos` 而非 `darwin`，例如 `diana-macos-arm64`；内部 Go 交叉编译继续使用 `GOOS=darwin`。

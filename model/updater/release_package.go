@@ -102,7 +102,7 @@ func (u *ReleasePackageUpdater) resolvePackage(release ReleasePackage) (resolved
 // 可以列好几条规则：旧更新器只取第一条，新更新器取最后一条认得的，换格式时旧包
 // 排前面、新包排后面，两边都能升级。
 func SupportedPackageFormat(format string) bool {
-	return format == "exe" || format == "tar.gz"
+	return format == "exe" || format == "tar.gz" || format == formatAppZip
 }
 
 func (u *ReleasePackageUpdater) resolvePackageFormat(release ReleasePackage) (resolvedReleasePackage, error) {
@@ -131,6 +131,18 @@ func (u *ReleasePackageUpdater) resolvePackageFormat(release ReleasePackage) (re
 			return resolvedReleasePackage{}, err
 		}
 		return resolvedReleasePackage{format: "tar.gz", binary: release.Binary, installAs: installAs}, nil
+	case formatAppZip:
+		if _, err := safeArchiveDestination(string(filepath.Separator), release.Binary); err != nil {
+			return resolvedReleasePackage{}, err
+		}
+		if _, err := appZipBundleName(release.Binary); err != nil {
+			return resolvedReleasePackage{}, err
+		}
+		// 整个 .app 一起换时程序名跟着 bundle 走，不需要改名迁移。
+		if u.bundlePath != "" {
+			installAs = ""
+		}
+		return resolvedReleasePackage{format: formatAppZip, binary: release.Binary, installAs: installAs}, nil
 	default:
 		return resolvedReleasePackage{}, fmt.Errorf("%w: unsupported package format %q", ErrInvalidReleaseArchive, release.Format)
 	}
@@ -209,6 +221,9 @@ type ReleasePackageUpdater struct {
 	workingDir     string
 	arguments      []string
 	installRoot    string
+	// bundlePath 不为空表示程序装在 macOS 的 .app 里：app.zip 的更新整个替换它，
+	// installRoot 是它所在的目录。
+	bundlePath     string
 	updatesRoot    string
 	assetName      string
 	binaryName     string
@@ -331,6 +346,10 @@ func NewReleasePackageUpdater(options ReleasePackageOptions) (*ReleasePackageUpd
 	// 路径；按真实文件判定和替换，否则更新会去替换那个链接。
 	absExecutable = resolveRenamedEntry(absExecutable)
 	installRoot := filepath.Dir(absExecutable)
+	bundlePath := macOSBundleOf(goos, absExecutable)
+	if bundlePath != "" {
+		installRoot = filepath.Dir(bundlePath)
+	}
 	binaryName := expectedReleaseBinaryName(goos, goarch)
 	if isAcceptedReleaseBinaryName(filepath.Base(absExecutable), goos) {
 		binaryName = filepath.Base(absExecutable)
@@ -374,6 +393,7 @@ func NewReleasePackageUpdater(options ReleasePackageOptions) (*ReleasePackageUpd
 		workingDir:     workingDir,
 		arguments:      append([]string(nil), options.Arguments...),
 		installRoot:    installRoot,
+		bundlePath:     bundlePath,
 		updatesRoot:    updatesRoot,
 		assetName:      ExpectedReleaseAssetName(goos, goarch),
 		binaryName:     binaryName,
@@ -389,6 +409,8 @@ func NewReleasePackageUpdater(options ReleasePackageOptions) (*ReleasePackageUpd
 		u.unsupportedWhy = "Docker images are updated by pulling a new image"
 	case goos != "darwin" && goos != "linux" && goos != "windows":
 		u.unsupportedWhy = "unsupported operating system " + goos
+	case goos == "darwin" && macOSTranslocated(absExecutable):
+		u.unsupportedWhy = "Diana.app is running from a temporary location macOS uses for apps opened straight from Downloads; move it to the Applications folder and open it again"
 	case !isAcceptedReleaseBinaryName(filepath.Base(absExecutable), goos):
 		u.unsupportedWhy = fmt.Sprintf("running executable %q is not the packaged binary %q", filepath.Base(absExecutable), u.binaryName)
 	case databasePath == "" || !regularFileExists(databasePath):
@@ -605,7 +627,7 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 	if err := os.Mkdir(extractRoot, 0o700); err != nil {
 		return Result{}, err
 	}
-	var stagedExecutable string
+	var stagedExecutable, stagedBundle string
 	if rule.format == "exe" {
 		// 发布的就是程序本身，没有包可解，改名放进暂存目录即可。下载落盘是 0600，
 		// Linux、Termux 上要补执行位，不然新程序起不来。
@@ -616,6 +638,15 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		if err := os.Chmod(stagedExecutable, 0o755); err != nil {
 			return Result{}, err
 		}
+	} else if rule.format == formatAppZip {
+		if err := extractZip(archivePath, extractRoot); err != nil {
+			return Result{}, err
+		}
+		if stagedExecutable, err = safeArchiveDestination(extractRoot, rule.binary); err != nil {
+			return Result{}, err
+		}
+		bundleName, _ := appZipBundleName(rule.binary)
+		stagedBundle = filepath.Join(extractRoot, bundleName)
 	} else {
 		if err := extractTarGZ(archivePath, extractRoot); err != nil {
 			return Result{}, err
@@ -630,18 +661,9 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		return Result{}, fmt.Errorf("%w: expected binary is missing", ErrInvalidReleaseArchive)
 	}
 
-	helperPath := filepath.Join(workRoot, "diana-release-helper")
-	if runtime.GOOS == "windows" {
-		helperPath += ".exe"
-	}
-	if err := copyRegularFile(u.executable, helperPath, 0o700); err != nil {
-		return Result{}, fmt.Errorf("stage update helper: %w", err)
-	}
-	// 助手是当前二进制的一份拷贝，落到临时目录就成了一个全新的 Mach-O：macOS 会
-	// 把它当成另一个程序，替换 .app 内容时还要单独申请「App 管理」权限，隐私列表
-	// 里也会多出一条。用同一个 identifier 重签，让它和 Diana 本体是同一个身份。
-	if err := resignMacOSPath(helperPath); err != nil {
-		log.Printf("updater: sign update helper: %v", err)
+	helperPath, err := u.stageHelper(workRoot)
+	if err != nil {
+		return Result{}, err
 	}
 	backupName := time.Now().UTC().Format(releaseBackupTimeLayout) + "-" + safePathComponent(u.currentVersion)
 	plan := releaseApplyPlan{
@@ -655,6 +677,7 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		BackupRoot:       filepath.Join(updatesRoot, "backups", backupName),
 		ExecutablePath:   u.executable,
 		StagedExecutable: stagedExecutable,
+		HelperPath:       helperPath,
 		DatabasePath:     u.databasePath,
 		HealthURL:        u.healthURL,
 		WorkingDir:       u.workingDir,
@@ -664,7 +687,24 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		Supervisor: detectServiceSupervisor(),
 		LogPath:    filepath.Join(updatesRoot, "last-update.log"),
 	}
-	if rule.installAs != "" {
+	if stagedBundle != "" && u.bundlePath != "" {
+		// 整个 .app 换掉；新 bundle 里程序的位置照新包来，名字变了也跟得上。
+		relative, err := filepath.Rel(stagedBundle, stagedExecutable)
+		if err != nil {
+			return Result{}, err
+		}
+		plan.BundlePath = u.bundlePath
+		plan.StagedBundle = stagedBundle
+		plan.ExecutablePath = filepath.Join(u.bundlePath, relative)
+		// 一键安装在安装目录里还放了一份程序本身（diana 命令和 run.sh 用它），跟着一起换。
+		if sibling := filepath.Join(u.installRoot, u.binaryName); regularFileExists(sibling) {
+			stagedSibling := filepath.Join(workRoot, "sibling", u.binaryName)
+			if err := copyRegularFile(stagedExecutable, stagedSibling, 0o755); err != nil {
+				return Result{}, fmt.Errorf("stage %s: %w", u.binaryName, err)
+			}
+			plan.OptionalFiles = append(plan.OptionalFiles, releaseApplyFile{Target: sibling, Staged: stagedSibling})
+		}
+	} else if rule.installAs != "" {
 		launchers, err := planRenameLaunchers(u.executable)
 		if err != nil {
 			return Result{}, err
@@ -673,6 +713,7 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 		plan.Launchers = launchers
 	}
 	// uninstall.sh 跟着包走：程序改名后，旧的卸载脚本不认识新名字。
+	// app.zip 里只有 Diana.app，这里自然什么都找不到。
 	for _, name := range []string{"run.sh", "uninstall.sh", "README.txt"} {
 		if regularFileExists(filepath.Join(packageRoot, name)) {
 			plan.OptionalFiles = append(plan.OptionalFiles, releaseApplyFile{
@@ -750,9 +791,12 @@ func (u *ReleasePackageUpdater) InstallDownloaded(ctx context.Context) (Result, 
 	if err := writePrivateJSON(pending.PlanPath, plan); err != nil {
 		return Result{}, err
 	}
-	helperPath := filepath.Join(plan.WorkRoot, "diana-release-helper")
-	if runtime.GOOS == "windows" {
-		helperPath += ".exe"
+	helperPath := plan.HelperPath
+	if helperPath == "" {
+		helperPath = filepath.Join(plan.WorkRoot, "diana-release-helper")
+		if runtime.GOOS == "windows" {
+			helperPath += ".exe"
+		}
 	}
 	// 标记先于助手写下：旧进程退出后管理器拉起的新进程要靠它认出安装还没完。
 	if err := beginReleaseHandoff(plan, time.Now()); err != nil {
@@ -772,6 +816,33 @@ func (u *ReleasePackageUpdater) InstallDownloaded(ctx context.Context) (Result, 
 	status.DownloadedAt = time.Time{}
 	status.RestartRequired = true
 	return Result{Status: status, Fetched: true, Updated: true, Downloaded: true, Applied: true, RestartRequired: true, PreviousCommit: u.currentVersion, TargetCommit: plan.TargetVersion, Output: fmt.Sprintf("Scheduled installation of %s with automatic restart and health-check rollback.", plan.TargetVersion), At: time.Now()}, nil
+}
+
+// stageHelper 准备更新助手：当前程序的一份拷贝，旧进程退出后由它替换文件、重启、
+// 体检和回滚。
+func (u *ReleasePackageUpdater) stageHelper(workRoot string) (string, error) {
+	// 开发者签名的 .app 整个复制一份，让助手带着同一个 Team 的签名去替换 bundle。
+	if u.bundlePath != "" && macOSDeveloperSigned(u.bundlePath) {
+		helper, err := stageBundleHelper(u.bundlePath, workRoot, u.executable)
+		if err == nil {
+			return helper, nil
+		}
+		log.Printf("updater: copy %s for the update helper: %v; falling back to a bare copy", filepath.Base(u.bundlePath), err)
+	}
+	helperPath := filepath.Join(workRoot, "diana-release-helper")
+	if runtime.GOOS == "windows" {
+		helperPath += ".exe"
+	}
+	if err := copyRegularFile(u.executable, helperPath, 0o700); err != nil {
+		return "", fmt.Errorf("stage update helper: %w", err)
+	}
+	// 助手是当前二进制的一份拷贝，落到临时目录就成了一个全新的 Mach-O：macOS 会
+	// 把它当成另一个程序，替换 .app 内容时还要单独申请「App 管理」权限，隐私列表
+	// 里也会多出一条。用同一个 identifier 重签，让它和 Diana 本体是同一个身份。
+	if err := resignMacOSPath(helperPath); err != nil {
+		log.Printf("updater: sign update helper: %v", err)
+	}
+	return helperPath, nil
 }
 
 // Install preserves the original one-call behavior for compatibility.

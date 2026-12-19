@@ -115,11 +115,18 @@ class InstallerTests(unittest.TestCase):
         selection = section('manifest_value() {', 'case "$expected" in')
         program = '{"asset":"diana-linux-amd64","sha256":"%s","format":"exe","install_as":"diana"}' % ('b' * 64)
         archive = '{"asset":"diana-linux-amd64.tar.gz","sha256":"%s","format":"tar.gz","install_as":"diana-webui"}' % ('a' * 64)
+        app = ('{"asset":"diana-macos-amd64.zip","sha256":"%s","format":"app.zip",'
+               '"binary":"Diana.app/Contents/MacOS/diana","install_as":"diana"}' % ('c' * 64))
         cases = [
             ('linux', [archive, program], 'program diana-linux-amd64 ' + 'b' * 64 + ' diana'),
             ('linux', [archive], 'tar.gz diana-linux-amd64.tar.gz ' + 'a' * 64 + ' diana-webui'),
             ('macos', [archive.replace('linux', 'macos'), program.replace('linux', 'macos')],
              'program diana-macos-amd64 ' + 'b' * 64 + ' diana'),
+            # macOS 清单里有签好名的 Diana.app 就装它；Linux 不认这条。
+            ('macos', [archive.replace('linux', 'macos'), program.replace('linux', 'macos'), app],
+             'app diana-macos-amd64.zip ' + 'c' * 64 + ' diana'),
+            ('linux', [archive, program, app.replace('macos', 'linux')],
+             'program diana-linux-amd64 ' + 'b' * 64 + ' diana'),
         ]
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

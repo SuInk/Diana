@@ -391,8 +391,18 @@ if [ -n "$expected" ]; then
   package_format=program
   archive_name="$package_name"
 fi
-[ "$package_format" = program ] || expected=$(manifest_value "$archive_name" sha256)
-[ "$package_format" = program ] || need_command tar
+# macOS 有签好名、公证过的 Diana.app 就装它：系统直接认，不用在本机组装、重签。
+if [ "$package_os" = macos ]; then
+  app_expected=$(manifest_value "$package_name.zip" sha256)
+  if [ -n "$app_expected" ]; then
+    package_format=app
+    archive_name="$package_name.zip"
+    expected=$app_expected
+    need_command ditto
+  fi
+fi
+[ "$package_format" = program ] || [ "$package_format" = app ] || expected=$(manifest_value "$archive_name" sha256)
+[ "$package_format" = program ] || [ "$package_format" = app ] || need_command tar
 archive_path="$temp_dir/$archive_name"
 manifest_install_as=$(manifest_value "$archive_name" install_as)
 case "$manifest_install_as" in
@@ -418,17 +428,33 @@ info "SHA-256 verified"
 
 package_dir="$stage_dir/$package_name"
 mkdir -p "$stage_dir"
-if [ "$package_format" = program ]; then
-  # 只有一个程序：改名放好，补上完整包里那份 run.sh。卸载脚本编在程序里。
-  mkdir -p "$package_dir"
-  mv "$archive_path" "$package_dir/$binary_name"
-  chmod +x "$package_dir/$binary_name"
+# 签好名的 Diana.app 暂存在这里，装的时候整个换上去；为空就在本机组装。
+macos_staged_app=""
+
+write_run_script() {
   printf '%s\n' \
     '#!/usr/bin/env sh' \
     'set -eu' \
     'SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)' \
     'export PORT="${PORT:-18080}"' \
     "exec \"\$SCRIPT_DIR/$binary_name\" \"\$@\"" >"$package_dir/run.sh"
+}
+
+if [ "$package_format" = program ]; then
+  # 只有一个程序：改名放好，补上完整包里那份 run.sh。卸载脚本编在程序里。
+  mkdir -p "$package_dir"
+  mv "$archive_path" "$package_dir/$binary_name"
+  chmod +x "$package_dir/$binary_name"
+  write_run_script
+elif [ "$package_format" = app ]; then
+  # zip 里只有 Diana.app。安装目录里另放一份程序本身给 diana 命令和 run.sh 用。
+  ditto -x -k "$archive_path" "$stage_dir/app"
+  macos_staged_app="$stage_dir/app/Diana.app"
+  [ -x "$macos_staged_app/Contents/MacOS/diana" ] || fail "release package does not contain Diana.app"
+  mkdir -p "$package_dir"
+  cp "$macos_staged_app/Contents/MacOS/diana" "$package_dir/$binary_name"
+  chmod +x "$package_dir/$binary_name"
+  write_run_script
 else
   tar -xzf "$archive_path" -C "$stage_dir"
 fi
@@ -525,7 +551,7 @@ backup_dir="$install_dir/.installer/backups/$timestamp"
 mkdir -p "$backup_dir/runtime" "$backup_dir/data"
 
 had_previous=false
-for item in "$binary_name" diana-webui "$compat_binary_name" run.sh uninstall.sh frontend-next desktopctl-helper; do
+for item in "$binary_name" diana-webui "$compat_binary_name" run.sh uninstall.sh frontend-next desktopctl-helper Diana.app; do
   if [ -e "$install_dir/$item" ] || [ -L "$install_dir/$item" ]; then
     had_previous=true
     mv "$install_dir/$item" "$backup_dir/runtime/$item"
@@ -615,6 +641,14 @@ macos_app_identifier='com.suink.diana'
 macos_app_dir="$install_dir/Diana.app"
 macos_app_binary="$macos_app_dir/Contents/MacOS/$binary_name"
 
+# Developer ID 签名的 bundle 身份本来就固定（按 Team 认），不能再 ad-hoc 重签：重签会
+# 抹掉签名和公证票据，Gatekeeper 下次就拦。
+macos_developer_signed() {
+  command -v codesign >/dev/null 2>&1 || return 1
+  codesign --verify --deep --strict "$1" >/dev/null 2>&1 || return 1
+  codesign -dv "$1" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]'
+}
+
 write_macos_app_plist() {
   cat >"$macos_app_dir/Contents/Info.plist" <<PLIST
 <?xml version="1.0" encoding="UTF-8"?>
@@ -640,6 +674,17 @@ PLIST
 
 assemble_macos_app() {
   [ "$os" = "darwin" ] || return 0
+  if [ -n "$macos_staged_app" ]; then
+    # 整个换成发布的 Diana.app。主人放在安装目录里的 gitea-mcp 留在 .app 旁边，
+    # 程序会去那里找；签好名的 bundle 里不能再塞文件。
+    rm -rf -- "$macos_app_dir"
+    ditto "$macos_staged_app" "$macos_app_dir"
+    return 0
+  fi
+  # 回滚时恢复出来的旧 bundle 是签好名的就原样用。
+  if [ -d "$macos_app_dir" ] && macos_developer_signed "$macos_app_dir"; then
+    return 0
+  fi
   # 前端已编进程序，bundle 里放运行时本体即可。
   mkdir -p "$macos_app_dir/Contents/MacOS"
   write_macos_app_plist
@@ -802,6 +847,7 @@ configured_port=$(read_yaml_value "$config_file" server port)
 if [ "$os" = "darwin" ]; then
   # 每次启动先确认 .app 的签名还满足固定 identifier：WebUI 自更新替换了 bundle
   # 里的文件之后签名会失效，这里补签回来，避免下次启动被系统当成新程序登记。
+  # 发布的 Diana.app 签名完好，verify 直接通过，不会被重签。
   cat >"$install_dir/start-installed.sh" <<EOF
 #!/bin/sh
 set -eu
@@ -1080,14 +1126,18 @@ setup_termux_keepalive() {
 restore_previous() {
   [ "$had_previous" = "true" ] || return 0
   stop_service
-  for item in "$binary_name" "$compat_binary_name" run.sh uninstall.sh frontend-next desktopctl-helper; do
+  for item in "$binary_name" "$compat_binary_name" run.sh uninstall.sh frontend-next desktopctl-helper Diana.app; do
     if [ -e "$backup_dir/runtime/$item" ]; then
       rm -rf -- "$install_dir/$item"
       mv "$backup_dir/runtime/$item" "$install_dir/$item"
     fi
   done
   # .app 里装的是同一份运行时，回滚后按恢复出来的旧文件重新组装并重签，
-  # 否则 launchd 下次拉起的还是新版本。
+  # 否则 launchd 下次拉起的还是新版本。恢复出来的是签好名的 Diana.app 就原样用。
+  macos_staged_app=""
+  if [ ! -e "$backup_dir/runtime/Diana.app" ] && [ -d "$macos_app_dir" ]; then
+    rm -rf -- "$macos_app_dir"
+  fi
   assemble_macos_app
   for suffix in "" -wal -shm; do
     if [ -f "$backup_dir/data/diana.db$suffix" ]; then

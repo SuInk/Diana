@@ -555,6 +555,7 @@ func authExemptPath(path string) bool {
 		path == "/api/auth/apps/pair/status",
 		path == "/api/auth/status",
 		path == "/api/auth/login",
+		path == AuthLaunchPath,
 		path == "/api/auth/owner/status",
 		path == "/api/auth/owner/pair",
 		path == "/api/auth/owner/pair/status",

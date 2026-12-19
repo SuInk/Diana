@@ -357,6 +357,55 @@ jobs:
           # 吃 tar.gz；等用户都升过这一版再删，删的时候连同清单里的 tar.gz 规则一起删。
           cp "${package_dir}/diana" "dist/${package_name}"
 
+      # macOS 另发签好名的 Diana.app（zip），双击就能用：菜单栏图标、免密打开控制台、
+      # 登录时自动启动。全在 Linux 上做：rcodesign 签名、提交公证、把公证票据钉进 bundle，
+      # 不需要 macOS 机器。PR 和没配证书时签 ad-hoc，只验证打包流程。
+      - name: Package macOS app
+        if: matrix.goos == 'darwin'
+        env:
+          BUILD_VERSION: ${{ needs.build-version.outputs.value }}
+          RELEASE_BUILD: ${{ startsWith(github.ref, 'refs/tags/v') || needs.build-version.outputs.canary == 'true' }}
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+          APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
+          APPLE_API_KEY_P8: ${{ secrets.APPLE_API_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          package_name="diana-macos-${{ matrix.goarch }}"
+          tools=$(mktemp -d)
+          secrets_dir=$(mktemp -d)
+          trap 'rm -rf "$tools" "$secrets_dir"' EXIT
+
+          # rcodesign 钉死版本和摘要（官方 Release 附带的 .sha256 与此一致）。
+          rcodesign_version=0.29.0
+          rcodesign_sha256=dbe85cedd8ee4217b64e9a0e4c2aef92ab8bcaaa41f20bde99781ff02e600002
+          rcodesign_archive="apple-codesign-${rcodesign_version}-x86_64-unknown-linux-musl"
+          curl -fsSL -o "$tools/rcodesign.tar.gz" \
+            "https://github.com/indygreg/apple-platform-rs/releases/download/apple-codesign/${rcodesign_version}/${rcodesign_archive}.tar.gz"
+          echo "${rcodesign_sha256}  $tools/rcodesign.tar.gz" | sha256sum -c -
+          tar -xzf "$tools/rcodesign.tar.gz" -C "$tools"
+          export RCODESIGN="$tools/${rcodesign_archive}/rcodesign"
+
+          if [[ "$RELEASE_BUILD" == true && -n "$MACOS_CERT_P12" ]]; then
+            printf '%s' "$MACOS_CERT_P12" | base64 -d > "$secrets_dir/cert.p12"
+            printf '%s' "$MACOS_CERT_PASSWORD" > "$secrets_dir/cert-password"
+            export MACOS_CERT_P12_FILE="$secrets_dir/cert.p12"
+            export MACOS_CERT_PASSWORD_FILE="$secrets_dir/cert-password"
+            if [[ -n "$APPLE_API_KEY_P8" ]]; then
+              printf '%s\n' "$APPLE_API_KEY_P8" > "$secrets_dir/key.p8"
+              "$RCODESIGN" encode-app-store-connect-api-key -o "$secrets_dir/key.json" \
+                "$APPLE_API_ISSUER_ID" "$APPLE_API_KEY_ID" "$secrets_dir/key.p8"
+              export APPLE_API_KEY_JSON_FILE="$secrets_dir/key.json"
+            else
+              echo "::warning::APPLE_API_KEY_P8 is not set; Diana.app is signed but not notarized"
+            fi
+          elif [[ "$RELEASE_BUILD" == true ]]; then
+            echo "::warning::MACOS_CERT_P12 is not set; Diana.app is ad-hoc signed and users must right-click Open the first time"
+          fi
+          scripts/package-macos-app.sh "release/package/${package_name}/diana" "$BUILD_VERSION" "dist/${package_name}.zip"
+          unzip -l "dist/${package_name}.zip" | grep -q 'Diana.app/Contents/MacOS/diana'
+
       # 完整包只有 release 作业会下载，条件和 release 保持一致：PR 和不发 Canary 的
       # main 推送只验交叉编译能过，不再把六个平台的安装包存进账号的产物配额。
       - name: Upload release artifacts
@@ -371,6 +420,7 @@ jobs:
             dist/diana-android-arm64
             dist/diana-macos-amd64
             dist/diana-macos-arm64
+            dist/diana-macos-*.zip
             dist/diana-windows-*.exe
             dist/diana-windows-*.zip
           if-no-files-found: error
@@ -529,7 +579,7 @@ jobs:
           RELEASE_REPOSITORY: ${{ github.repository }}
         run: |
           assets='[]'
-          for file in diana-*.tar.gz diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64 diana-windows-*.exe diana-windows-*.zip SHA256SUMS; do
+          for file in diana-*.tar.gz diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64 diana-macos-amd64.zip diana-macos-arm64.zip diana-windows-*.exe diana-windows-*.zip SHA256SUMS; do
             assets=$(jq --arg name "$file" --arg url "https://github.com/${RELEASE_REPOSITORY}/releases/download/${RELEASE_TAG}/${file}" --argjson size "$(stat -c %s "$file")" '. + [{name: $name, url: $url, size: $size}]' <<<"$assets")
           done
           # 每个平台的更新规则：下哪个文件、它的 sha256、包的格式、程序在包里的
@@ -537,10 +587,13 @@ jobs:
           # 摘要只写在这里，不另发校验文件；GitHub 的 Release 页面也会给每个文件显示 sha256。
           # 同一平台列了多条时，旧更新器取第一条、新更新器取最后一条认得的：macOS、
           # Linux、Termux 的程序本身排在过渡期的 tar.gz 后面，所以循环里 tar.gz 必须在前。
+          # macOS 的 Diana.app（app.zip）排在最后：认得它的更新器整个换 .app，不认得的
+          # 旧更新器跳过它，照旧取前面的程序本身。
           packages='[]'
-          for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64; do
+          for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64 diana-macos-amd64.zip diana-macos-arm64.zip; do
             name="${file%.tar.gz}"
             name="${name%.exe}"
+            name="${name%.zip}"
             platform="${name#diana-}"
             os="${platform%-*}"
             arch="${platform##*-}"
@@ -549,6 +602,8 @@ jobs:
               format=exe binary="" install_as=diana.exe
             elif [[ "$file" == *.tar.gz ]]; then
               format=tar.gz binary="${name}/diana" install_as=diana
+            elif [[ "$file" == *.zip ]]; then
+              format=app.zip binary="Diana.app/Contents/MacOS/diana" install_as=diana
             else
               format=exe binary="" install_as=diana
             fi
@@ -657,7 +712,7 @@ jobs:
             echo "| 平台 | 下载 |"
             echo "| --- | --- |"
             echo "| Windows | [x64](${download}/diana-windows-amd64.exe) |"
-            echo "| macOS | [Apple 芯片](${download}/diana-macos-arm64) · [Intel](${download}/diana-macos-amd64) |"
+            echo "| macOS | [Apple 芯片](${download}/diana-macos-arm64.zip) · [Intel](${download}/diana-macos-amd64.zip)（双击解压出 Diana.app，拖进「应用程序」后双击打开）；命令行用的程序本身：[Apple 芯片](${download}/diana-macos-arm64) · [Intel](${download}/diana-macos-amd64) |"
             echo "| Linux | [x64](${download}/diana-linux-amd64) · [ARM64](${download}/diana-linux-arm64) |"
             echo "| 安卓 | [Termux ARM64](${download}/diana-android-arm64)（Termux 里跑的服务端，不是 App） |"
             if [ -s release/CHANGELOG.md ]; then
@@ -687,6 +742,7 @@ jobs:
             release/diana-android-arm64
             release/diana-macos-amd64
             release/diana-macos-arm64
+            release/diana-macos-*.zip
             release/diana-windows-*.exe
             release/diana-windows-*.zip
             release/SHA256SUMS

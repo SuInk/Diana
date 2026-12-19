@@ -14,6 +14,7 @@ func TestReleaseWorkflowPublishesOnlyCompletePackages(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	workflowText := string(data)
 	var workflow struct {
 		Jobs map[string]struct {
 			Strategy struct {
@@ -102,12 +103,22 @@ func TestReleaseWorkflowPublishesOnlyCompletePackages(t *testing.T) {
 	if !strings.Contains(buildScript, `cp "${package_dir}/diana" "dist/${package_name}"`) {
 		t.Error("macOS, Linux and Termux builds must publish the program itself")
 	}
-	if !strings.Contains(manifestScript, "for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64; do") {
-		t.Fatal("update rules must cover only the platform downloads, legacy tar.gz before the bare programs")
+	// macOS 的 Diana.app（app.zip）排在最后：认得它的更新器整个换 .app，不认得的跳过。
+	if !strings.Contains(manifestScript, "for file in diana-*.tar.gz diana-windows-*.exe diana-linux-amd64 diana-linux-arm64 diana-android-arm64 diana-macos-amd64 diana-macos-arm64 diana-macos-amd64.zip diana-macos-arm64.zip; do") {
+		t.Fatal("update rules must cover only the platform downloads: legacy tar.gz, then the bare programs, then the macOS app")
+	}
+	for _, zip := range []string{"diana-macos-amd64.zip", "diana-macos-arm64.zip"} {
+		if !matches(uploadPatterns, "dist/"+zip) || !matches(publishPatterns, "release/"+zip) {
+			t.Errorf("macOS app %s is not published", zip)
+		}
+	}
+	if !strings.Contains(workflowText, `scripts/package-macos-app.sh "release/package/${package_name}/diana" "$BUILD_VERSION" "dist/${package_name}.zip"`) {
+		t.Error("macOS builds must package Diana.app")
 	}
 	for _, fragment := range []string{
 		`install_as=diana.exe`,
 		`binary="${name}/diana" install_as=diana`,
+		`format=app.zip binary="Diana.app/Contents/MacOS/diana" install_as=diana`,
 	} {
 		if !strings.Contains(manifestScript, fragment) {
 			t.Errorf("manifest missing rename target: %s", fragment)
