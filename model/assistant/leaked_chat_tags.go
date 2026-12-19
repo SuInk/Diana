@@ -29,7 +29,7 @@ var leakedChatWrapperTags = map[string]bool{
 var leakedChatBlockTags = map[string]bool{
 	"think": true, "thinking": true, "status": true, "silent": true,
 	"quoted_message": true, "message_id": true, "message_time": true,
-	"persona": true, "rules": true, "platform": true, "privacy_proxy": true, "id_proxy": true,
+	"persona": true, "chat_style": true, "rules": true, "platform": true, "privacy_proxy": true, "id_proxy": true,
 	"skills": true, "entity_index": true, "notebook_hits": true, "owner": true,
 	"speaker_identity": true, "tool_status": true, "system-reminder": true, "system_note": true,
 	"same_turn_supplement": true, "session_state": true, "research_guidance": true,

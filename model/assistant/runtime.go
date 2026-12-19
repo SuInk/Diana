@@ -4734,11 +4734,20 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	_, canSearchWeb := registry.Get(agent.WebSearchToolName)
 	hooks := newReplyRunHooks(botHasExpertModel(cfg), transcriptKey != "" && canSearchWeb)
 	prepare := hooks.PrepareRequest
+	// 极简聊天的人设开头去掉了「## 闲聊口吻」，这里每次请求都把它接在最末尾，见 persona_template.go。
+	chatStyle := ""
+	if chatGatewayActive(ctx) {
+		chatStyle = cfg.personaChatStyle()
+	}
 	hooks.PrepareRequest = func(callCtx context.Context, req llm.GenerateRequest) (llm.GenerateRequest, error) {
 		if note := r.parallelReplyContext(callCtx); note != "" {
 			req.Messages = append(slices.Clip(req.Messages), llm.Message{Role: llm.RoleUser, Content: note})
 		}
-		return prepare(callCtx, req)
+		req, err := prepare(callCtx, req)
+		if err == nil && chatStyle != "" {
+			req.Messages = append(slices.Clip(req.Messages), chatStyleTailMessage(chatStyle))
+		}
+		return req, err
 	}
 	if agentCfg.FinalizeFilesEnabled {
 		r.reviewReplyFiles(&hooks, event, relationship.toolScope().Owner, finalizeFilesFromContext(ctx))

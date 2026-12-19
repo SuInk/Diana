@@ -85,7 +85,7 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	// 各段用 XML 标签分隔：人设是主人写的 Markdown，紧跟着 <rules>，不包起来
 	// 模型分不清人设在哪结束。人设原文一字不动。
 	var head strings.Builder
-	wrapXMLSection(&head, "persona", cfg.personaPrompt())
+	wrapXMLSection(&head, "persona", cfg.personaHeadPrompt())
 	var rules strings.Builder
 	rules.WriteString("<rules>\n- " + userVisibleReplyRule + "\n")
 	// 名字和触发词是规则的一条，不另开 <identity>：单独一段身份事实（以前还带项目
