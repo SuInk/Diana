@@ -557,6 +557,17 @@ func (r *ToolRegistry) Register(tool Tool) {
 	}
 	r.tools[name] = tool
 	delete(r.hidden, name)
+	registeredToolNames.Store(name, struct{}{})
+}
+
+// registeredToolNames 记下进程里注册过的所有工具名，给拿不到本次工具列表的出站兜底用：
+// 模型把调用写成 <工具名>…</工具名> 漏到正文时，按名字认出来。
+var registeredToolNames sync.Map
+
+// IsRegisteredToolName 报告 name 是否曾被注册成工具。
+func IsRegisteredToolName(name string) bool {
+	_, ok := registeredToolNames.Load(name)
+	return ok
 }
 
 // RegisterBrowserTools 登记基于 Chrome DevTools Protocol 的浏览器工具。

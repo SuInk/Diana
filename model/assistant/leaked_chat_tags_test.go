@@ -1,11 +1,23 @@
 package assistant
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
+type stubImageNameTool struct{}
+
+func (*stubImageNameTool) Name() string        { return "image" }
+func (*stubImageNameTool) Description() string { return "画图" }
+func (*stubImageNameTool) Run(context.Context, map[string]any) (string, error) {
+	return "", nil
+}
+
 func TestStripLeakedChatTags(t *testing.T) {
+	agent.NewToolRegistry(&stubImageNameTool{})
 	acceptable := func(id string) bool { return id == "100200301" }
 	cases := map[string]string{
 		// 标准标记照旧放行，后面的发送步骤要用。
@@ -28,6 +40,10 @@ func TestStripLeakedChatTags(t *testing.T) {
 		"<owner>当前发言者就是你的主人。</owner>收到":                      "收到",
 		"<silent/>": "",
 		"<tool_call>{\"name\":\"mute\"}</tool_call>禁好了": "禁好了",
+		// 写成标签的工具调用连内容删，send 只拆包装。
+		`<image>operation=edit prompt="改一下" aspect=square</image>`: "",
+		"好嘞<image>operation=edit</image>":                          "好嘞",
+		"<send>收到</send>":                                          "收到",
 		// 代码块和普通 HTML 不动。
 		"写法是 `<at>ID</at>` 和 ```\n<think>x</think>\n```": "写法是 `<at>ID</at>` 和 ```\n<think>x</think>\n```",
 		"换行用 <br>，加粗用 <b>粗</b>，容器 <div>":                 "换行用 <br>，加粗用 <b>粗</b>，容器 <div>",
