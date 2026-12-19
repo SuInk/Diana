@@ -317,3 +317,31 @@ func TestParallelReadsPreserveIndependentImages(t *testing.T) {
 		t.Fatalf("附件未按调用隔离: %v", images)
 	}
 }
+
+// 工作区只读文件工具同一步发来多个时并行执行，结果仍按调用顺序回填。
+func TestParallelReadsIncludeWorkspaceReadTools(t *testing.T) {
+	var active, peak atomic.Int32
+	delays := map[string]time.Duration{"a": 80 * time.Millisecond, "b": 80 * time.Millisecond, "c": 80 * time.Millisecond}
+	read := &slowReadTool{name: "read", active: &active, peak: &peak, delays: delays}
+	grep := &slowReadTool{name: "grep", active: &active, peak: &peak, delays: delays}
+	list := &slowReadTool{name: "list_files", active: &active, peak: &peak, delays: delays}
+	client := &batchClient{first: []llm.ToolCall{
+		{ID: "c1", Name: "read", Arguments: map[string]any{"query": "a"}},
+		{ID: "c2", Name: "grep", Arguments: map[string]any{"query": "b"}},
+		{ID: "c3", Name: "list_files", Arguments: map[string]any{"query": "c"}},
+	}}
+	runner, err := NewRunner(client, Config{MaxSteps: 6}, NewToolRegistry(read, grep, list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "看看这几个文件"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if peak.Load() < 2 {
+		t.Fatalf("workspace read tools should run concurrently, peak=%d", peak.Load())
+	}
+	results := toolResults(client.requests[1])
+	if len(results) != 3 || !strings.Contains(results[0].Content, "a") || !strings.Contains(results[1].Content, "b") || !strings.Contains(results[2].Content, "c") {
+		t.Fatalf("results must follow call order: %+v", results)
+	}
+}

@@ -21,12 +21,22 @@ import (
 //     退回原来的逐个执行，严格按模型给的顺序，一次一个；
 //   - send 和检索同一步时不发，收尾留到看过结果的下一步；
 //   - 结果按模型的调用顺序回填，不按完成先后；超出步数预算的调用明确标为未执行。
+//
+// 工作区只读文件工具（read/grep/find_files/list_files）、GitHub 读文件和 info 族的只读查询也在内：
+// 它们不写任何状态，模型一次发多个时按并行跑，省掉逐个排队的等待。
 var parallelReadTools = map[string]bool{
 	WebSearchToolName:     true,
 	browserRenderToolName: true,
 	"chat_history":        true,
 	"image_search":        true,
 	"tool_calls":          true,
+	"read":                true,
+	"grep":                true,
+	"find_files":          true,
+	"list_files":          true,
+	"github_read_file":    true,
+	"capabilities":        true,
+	"version":             true,
 }
 
 type parallelRead struct {
