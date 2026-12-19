@@ -482,6 +482,67 @@ func TestPromptHistoryQueuesUndescribedImagesWithoutWaiting(t *testing.T) {
 	}
 }
 
+// 冻结占位只防窗口中间断前缀。窗口前端滑走时前缀本来就从第一条断，这时还挂着
+// 占位的条目顺手按现有描述重画，补充描述块随之清空；只在尾部追加时照旧冻结。
+func TestFrozenImagePlaceholderRedrawsOnceFrontDiverges(t *testing.T) {
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseVision := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseVision()
+	provider := &queueVisionProvider{behave: func(ctx context.Context, _ int) error {
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	runtime, _ := newQueueTestRuntime(t, provider, 5*time.Second, time.Hour)
+	item, _ := multiImageEvent(t, "img-msg", 1)
+	older := MessageEvent{Kind: EventKindGroup, GroupID: item.GroupID, UserID: "user-3", MessageID: "older-msg", Time: item.Time - 10,
+		RawMessage: "早先一句", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "早先一句"}}}}
+	newer := MessageEvent{Kind: EventKindGroup, GroupID: item.GroupID, UserID: "user-3", MessageID: "newer-msg", Time: item.Time + 10,
+		RawMessage: "后来一句", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "后来一句"}}}}
+	current := MessageEvent{Kind: EventKindGroup, GroupID: item.GroupID, UserID: "user-2", MessageID: "ask-text", Time: item.Time + 38}
+
+	runtime.incActive(1)
+	defer runtime.incActive(-1)
+	runtime.beginHistoryImageDescriptionForeground()
+	defer runtime.endHistoryImageDescriptionForeground()
+
+	render := func(history ...MessageEvent) (string, string) {
+		stable, lateNotes := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), history, true, nil)
+		var text strings.Builder
+		for _, message := range stable {
+			text.WriteString(message.Content)
+		}
+		return text.String(), lateNotes
+	}
+	if first, _ := render(older, item); !strings.Contains(first, historyImageDescriptionPending) {
+		t.Fatalf("首次渲染应带占位：%q", first)
+	}
+	releaseVision()
+	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runtime.awaitHistoryImageDescriptions(waitCtx, item)
+
+	appended, appendedNotes := render(older, item, newer)
+	if !strings.Contains(appended, historyImageDescriptionPending) || !strings.Contains(appendedNotes, "#"+item.MessageID) {
+		t.Fatalf("只在尾部追加时占位条目应保持冻结、描述走补充块：%q / %q", appended, appendedNotes)
+	}
+
+	slid, slidNotes := render(item, newer)
+	if strings.Contains(slid, historyImageDescriptionPending) || !strings.Contains(slid, "识图的描述") {
+		t.Fatalf("窗口前端滑走后占位条目应按现有描述重画：%q", slid)
+	}
+	if slidNotes != "" {
+		t.Fatalf("重画后补充描述块应清空：%q", slidNotes)
+	}
+	if again, againNotes := render(item, newer); again != slid || againNotes != "" {
+		t.Fatalf("重画结果应写回 journal、下一轮逐字节不变：%q / %q", again, againNotes)
+	}
+}
+
 // 生产 12-10 19:53：Kimi 并发名额被占满，三张图各被连打三四次后记成「放弃」。上游整体
 // 不可用不算这张图的失败：不计次、整队暂停、图留在队里，恢复后照常做完。
 func TestHistoryImageDescriptionUpstreamOutagePausesWithoutCounting(t *testing.T) {

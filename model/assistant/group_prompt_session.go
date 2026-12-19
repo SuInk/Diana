@@ -363,6 +363,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 	resolveAt := r.atMentionNameResolver(ctx, event, history...)
 	entries := make(map[string]GroupPromptHistoryEntry, len(history))
 	eventsByKey := make(map[string]MessageEvent, len(history))
+	rendered := make(map[string]struct{})
 	var order []string
 	for _, item := range history {
 		if item.MessageID != "" && (item.MessageID == event.MessageID || skip[item.MessageID]) {
@@ -388,6 +389,7 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 		entry, ok := old[key]
 		if !ok || entry.SourceHash != hash {
 			entry = GroupPromptHistoryEntry{Key: key, SourceHash: hash, Messages: r.renderPromptHistoryEvent(ctx, event, item, cfg, direct, resolveAt)}
+			rendered[key] = struct{}{}
 		}
 		if _, exists := entries[key]; !exists {
 			order = append(order, key)
@@ -407,6 +409,15 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 			next = append(next, entry)
 			delete(entries, key)
 		}
+	}
+	// 冻结占位只为不在窗口中间断前缀。窗口前端滑走、某条历史被编辑这类变化会让
+	// 前缀从 diverge 起本来就断，这之后还挂着占位的条目顺手按现有描述重画，不多断
+	// 一次缓存，补充描述块也随之清空，不会一直攒到条目滑出窗口。
+	for i := historyJournalDivergence(previous, next); i < len(next); i++ {
+		if _, fresh := rendered[next[i].Key]; fresh || !historyEntryImagePending(next[i]) {
+			continue
+		}
+		next[i].Messages = r.renderPromptHistoryEvent(ctx, event, eventsByKey[next[i].Key], cfg, direct, resolveAt)
 	}
 	if s != nil {
 		s.mu.Lock()
@@ -452,6 +463,17 @@ func (r *Runtime) stableGroupHistory(ctx context.Context, event MessageEvent, cf
 		}
 	}
 	return stable, r.historyLateImageDescriptions(ctx, next, eventsByKey)
+}
+
+// historyJournalDivergence 返回 next 和上一轮 journal 第一次不一样的位置：此前的
+// 条目逐字节没变，前缀缓存能用到这里。只是在尾部追加时返回 len(previous)。
+func historyJournalDivergence(previous, next []GroupPromptHistoryEntry) int {
+	for i := range next {
+		if i >= len(previous) || previous[i].Key != next[i].Key || previous[i].SourceHash != next[i].SourceHash {
+			return i
+		}
+	}
+	return len(next)
 }
 
 // historyLateImageDescriptions 收集仍带「尚无缓存描述」占位的历史条目里、此刻已经
