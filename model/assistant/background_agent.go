@@ -576,7 +576,11 @@ func (r *Runtime) sendBackgroundIntermediateHandoff(ctx context.Context, snapsho
 func (r *Runtime) deliverBackgroundHandoff(ctx context.Context, snapshot backgroundAgentState, phase, body string, handoff backgroundHandoffRunner) string {
 	if handoff != nil {
 		handoffCtx, cancel := context.WithTimeout(ctx, backgroundHandoffTimeout)
-		reply, err := handoff(handoffCtx, snapshot, phase, body)
+		// 收尾回合是主会话在为发起人生成回复，这时才显示「正在输入」；中途 send_file
+		// 由发送链路自己暂停和点亮，回复交给调用方发送前停掉。
+		typing := r.startTypingIndicator(handoffCtx, snapshot.Event, r.effectiveConfigForEvent(snapshot.Event))
+		reply, err := handoff(withTypingIndicator(handoffCtx, typing), snapshot, phase, body)
+		typing.stop()
 		cancel()
 		if err == nil && strings.TrimSpace(reply) != "" {
 			return strings.TrimSpace(reply)

@@ -47,8 +47,8 @@ func TestMidTurnSendResumesTyping(t *testing.T) {
 	waitForCondition(t, time.Second, func() bool { return typingAfterSend(channel, "好嘞，这就给你安排上") })
 }
 
-// 后台画图期间接着显示「正在输入」，成图发出之前停掉。
-func TestImageTaskShowsTypingUntilResultSent(t *testing.T) {
+// 后台任务运行期间不显示「正在输入」，和雨夹雪一样只在为会话生成回复时亮。
+func TestPluginTaskDoesNotShowTypingWhileRunning(t *testing.T) {
 	channel := &typingLifecycleChannel{}
 	cfg := BotConfig{}.WithDefaults()
 	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
@@ -56,7 +56,7 @@ func TestImageTaskShowsTypingUntilResultSent(t *testing.T) {
 	task := PluginTask{
 		Kind: "image", Name: "图片生成", Key: "typing-image",
 		Run: func(context.Context, PluginTaskServices) (PluginTaskResult, error) {
-			waitForCondition(t, time.Second, func() bool { return typingLifecycleCount(channel) > 0 })
+			time.Sleep(100 * time.Millisecond)
 			return PluginTaskResult{Messages: []OutgoingMessage{{Text: "成图"}}}, nil
 		},
 	}
@@ -68,8 +68,28 @@ func TestImageTaskShowsTypingUntilResultSent(t *testing.T) {
 	waitForCondition(t, 2*time.Second, func() bool {
 		return strings.Contains(strings.Join(channel.snapshot(), "|"), "send:成图")
 	})
-	time.Sleep(50 * time.Millisecond)
-	if typingAfterSend(channel, "成图") {
-		t.Fatalf("typing continued after the image was sent: %v", channel.snapshot())
+	if n := typingLifecycleCount(channel); n != 0 {
+		t.Fatalf("typing shown %d times while the background task ran: %v", n, channel.snapshot())
+	}
+}
+
+// 后台任务的收尾回合是主会话在生成回复：期间显示「正在输入」，回合结束就停。
+func TestBackgroundHandoffShowsTypingOnlyWhileGenerating(t *testing.T) {
+	channel := &typingLifecycleChannel{}
+	cfg := BotConfig{}.WithDefaults()
+	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
+	// OneBot 私聊续刷间隔最短，停没停得住看得最快。
+	snapshot := backgroundAgentState{Event: MessageEvent{Kind: EventKindPrivate, Platform: PlatformOneBotV11, UserID: "30006", MessageID: "p-handoff"}}
+	handoff := func(context.Context, backgroundAgentState, string, string) (string, error) {
+		waitForCondition(t, time.Second, func() bool { return typingLifecycleCount(channel) > 0 })
+		return "跑完了", nil
+	}
+	if reply := rt.deliverBackgroundHandoff(t.Context(), snapshot, "completed", "结果", handoff); reply != "跑完了" {
+		t.Fatalf("reply = %q", reply)
+	}
+	after := typingLifecycleCount(channel)
+	time.Sleep(3 * oneBotTypingRenewInterval)
+	if n := typingLifecycleCount(channel); n != after {
+		t.Fatalf("typing kept renewing after the handoff returned: %d -> %d", after, n)
 	}
 }
