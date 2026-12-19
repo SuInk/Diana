@@ -17,8 +17,7 @@ import (
 )
 
 // transcriptRecentLimit 是「# 最近消息」里最多留几条聊天记录：配置的「最近消息条数」
-// 减去「# 最后消息」那一条。默认共 40 条，和 chatluna-character 的 maxMessages 默认值
-// 一样；机器人和群都能改，见 BotConfig.RecentMessageLimit。
+// 减去「# 最后消息」那一条。默认共 80 条，机器人和群都能改，见 BotConfig.RecentMessageLimit。
 func transcriptRecentLimit(cfg BotConfig) int {
 	return clampRecentMessageLimit(cfg.RecentMessageLimit) - 1
 }

@@ -1002,7 +1002,8 @@ type BotConfig struct {
 	// recent_history_token_budget、recent_context_limit 键照常能读，只是不再生效。
 	MaxContextTokens int64 `json:"max_context_tokens,omitempty"`
 	// RecentMessageLimit 是主回复上下文里带几条聊天记录：「# 最近消息」加上「# 最后消息」
-	// 那一条的总数，默认 40（chatluna-character 的 maxMessages 默认值），群可以单独设。
+	// 那一条的总数，默认 80，群可以单独设。最早照 chatluna-character 的 maxMessages 默认 40，
+	// 2026-12-20 改成 80：重新开始时带 40 条，活跃群里 20 条只够看几分钟。
 	// 总量仍受 MaxContextTokens 约束。不复用旧的 recent_context_limit 键：那个键早已
 	// 不生效，旧配置里残留的值不该突然重新起作用。
 	RecentMessageLimit int `json:"recent_message_limit,omitempty"`
@@ -2421,12 +2422,12 @@ func DefaultBotConfig() BotConfig {
 
 // WithDefaults 补齐 OneBot v11 机器人配置默认值。
 const (
-	defaultRecentMessageLimit = 40
+	defaultRecentMessageLimit = 80
 	minRecentMessageLimit     = 5
 	maxRecentMessageLimit     = 200
 )
 
-// clampRecentMessageLimit 把「最近消息条数」收进 5–200；0 或负数取默认 40。
+// clampRecentMessageLimit 把「最近消息条数」收进 5–200；0 或负数取默认 80。
 func clampRecentMessageLimit(limit int) int {
 	if limit <= 0 {
 		return defaultRecentMessageLimit
