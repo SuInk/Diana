@@ -14,8 +14,6 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-const finalizeFilesMaxCount = 10
-
 type finalizeFilesKey struct{}
 
 // finalizeFiles 把模型在 send 的 files 参数里附带的工作区文件/图片列表，
@@ -122,9 +120,6 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 	var prepared preparedFinalizeFiles
 	if len(items) == 0 {
 		return prepared, nil
-	}
-	if len(items) > finalizeFilesMaxCount {
-		items = items[:finalizeFilesMaxCount]
 	}
 	ownerOnly, maxBytes := r.finalizeFileDeliveryPolicy(event, owner)
 	if ownerOnly && !owner {

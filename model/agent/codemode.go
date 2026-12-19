@@ -133,7 +133,6 @@ func (*codeModeTool) Run(context.Context, map[string]any) (string, error) {
 // pipelines in the background without spending model turns).
 type CodeModeScriptRequest struct {
 	Code            string
-	MaxCalls        int
 	Timeout         time.Duration
 	MaxOutputTokens int
 	Fresh           bool
@@ -167,13 +166,6 @@ func RunCodeModeScript(ctx context.Context, cfg Config, registry *ToolRegistry, 
 	}
 	cfg = cfg.WithDefaults()
 	cfg.MidTurnSend = nil
-	maxCalls := req.MaxCalls
-	if maxCalls <= 0 {
-		maxCalls = 64
-	}
-	if cfg.MaxSteps < maxCalls {
-		cfg.MaxSteps = maxCalls
-	}
 	timeout := req.Timeout
 	if timeout <= 0 {
 		timeout = 120 * time.Second
@@ -187,30 +179,28 @@ func RunCodeModeScript(ctx context.Context, cfg Config, registry *ToolRegistry, 
 		input["max_output_tokens"] = req.MaxOutputTokens
 	}
 	var (
-		toolCalls          int
-		introspectionCalls int
-		loadCalls          int
-		midTurnSends       int
-		lastSignature      string
-		steps              []Step
+		toolCalls     int
+		midTurnSends  int
+		lastSignature string
+		steps         []Step
 	)
 	hooks := &runHookState{hooks: req.Hooks}
 	agentReq := Request{TraceID: req.TraceID, Observer: req.Observer, Hooks: req.Hooks}
 	output, err := runner.runCodeModeWithOptions(
 		ctx, tool, input, agentReq, hooks, req.TraceID, 1,
-		&toolCalls, &introspectionCalls, &loadCalls, &midTurnSends, &lastSignature, &steps,
-		maxCalls, timeout,
+		&toolCalls, &midTurnSends, &lastSignature, &steps,
+		timeout,
 	)
 	return CodeModeScriptResult{Output: output, Steps: steps}, err
 }
 
 // runCodeMode keeps child evidence in Steps, not in model tool messages. State
 // transitions are serialized; only the existing read-only allowlist may overlap.
-func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, introspectionCalls, loadCalls, midTurnSends *int, lastSignature *string, steps *[]Step) (string, error) {
-	return r.runCodeModeWithOptions(ctx, tool, input, req, hooks, traceID, modelTurn, toolCalls, introspectionCalls, loadCalls, midTurnSends, lastSignature, steps, 32, 120*time.Second)
+func (r *Runner) runCodeMode(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, midTurnSends *int, lastSignature *string, steps *[]Step) (string, error) {
+	return r.runCodeModeWithOptions(ctx, tool, input, req, hooks, traceID, modelTurn, toolCalls, midTurnSends, lastSignature, steps, 120*time.Second)
 }
 
-func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, introspectionCalls, loadCalls, midTurnSends *int, lastSignature *string, steps *[]Step, maxCalls int, timeout time.Duration) (string, error) {
+func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool, input map[string]any, req Request, hooks *runHookState, traceID string, modelTurn int, toolCalls, midTurnSends *int, lastSignature *string, steps *[]Step, timeout time.Duration) (string, error) {
 	if err := validateToolInput(tool.InputSchema(), input); err != nil {
 		return "", err
 	}
@@ -250,7 +240,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 	stepsBefore := len(*steps)
 	cacheHits := 0
 	fresh, _ := input["fresh"].(bool)
-	result, err := tool.runtime.Execute(ctx, codemode.Request{Code: input["code"].(string), Store: r.codeModeStore, Tools: names, Aliases: aliases, Descriptions: descriptions, ParallelTools: parallelTools, MaxCalls: maxCalls, Timeout: timeout}, func(callCtx context.Context, name string, raw json.RawMessage) (any, error) {
+	result, err := tool.runtime.Execute(ctx, codemode.Request{Code: input["code"].(string), Store: r.codeModeStore, Tools: names, Aliases: aliases, Descriptions: descriptions, ParallelTools: parallelTools, Timeout: timeout}, func(callCtx context.Context, name string, raw json.RawMessage) (any, error) {
 		mu.Lock()
 		action := llmAction{Action: "tool", Tool: name}
 		if err := json.Unmarshal(raw, &action.Input); err != nil {
@@ -268,10 +258,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 			return deny(err)
 		}
 		if name == finalizeToolName && r.cfg.MidTurnSend != nil {
-			// 保持在互斥锁外执行网络投递，但先检查上限并在成功后原子加计数。
-			if midTurnSends != nil && *midTurnSends >= maxMidTurnSendsPerRun {
-				return deny(errors.New("本轮中途发送次数已达上限，请完成剩余工作后在最后一步统一 send 收尾"))
-			}
+			// 网络投递在互斥锁外执行，成功后再原子加计数。
 			mu.Unlock()
 			var localCount int
 			record, sentOK := r.executeMidTurnSend(callCtx, action.Input, &localCount)
@@ -340,17 +327,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 		if signature != "" && signature == *lastSignature && !cacheHit && !(fresh && action.Tool == browserRenderToolName) {
 			return deny(errors.New("consecutive duplicate tool call skipped; use its previous result"))
 		}
-		if isIntrospectionCall(child, action.Input) {
-			if *introspectionCalls >= maxIntrospectionCallsPerAgentRun {
-				return deny(errors.New("introspection budget exhausted"))
-			}
-			*introspectionCalls++
-		} else if action.Tool == ToolsLoadToolName {
-			if *loadCalls >= maxToolLoadCallsPerAgentRun {
-				return deny(errors.New("tool search budget exhausted"))
-			}
-			*loadCalls++
-		} else {
+		if !isIntrospectionCall(child, action.Input) && action.Tool != ToolsLoadToolName {
 			if r.remainingToolCalls(*toolCalls) == 0 {
 				return deny(errors.New("tool budget exhausted"))
 			}

@@ -6,7 +6,6 @@ package codemode
 import (
 	"context"
 	_ "embed"
-	"errors"
 	"sync"
 	"time"
 
@@ -21,8 +20,6 @@ var preludeSource string
 
 const vmMemoryLimitBytes = 32 * 1024 * 1024
 
-var errBudget = errors.New("codemode: tool-call budget exceeded")
-
 var compilePrelude = sync.OnceValues(func() (*moejs.Script, error) {
 	return moejs.CompileScript("codemode-prelude.js", preludeSource)
 })
@@ -34,10 +31,8 @@ type vm struct {
 	ctx      context.Context
 	err      error
 	deadline time.Time
-	// interrupt is set when the host ends the run itself (the call budget).
-	interrupt bool
-	stops     []func() bool
-	bridge    func(kind string, args []moejs.Value)
+	stops    []func() bool
+	bridge   func(kind string, args []moejs.Value)
 }
 
 func newVM(ctx context.Context, deadline time.Time) *vm {
@@ -56,13 +51,8 @@ func (v *vm) close() {
 	}
 }
 
-func (v *vm) stop() {
-	v.interrupt = true
-	v.rt.Interrupt(errBudget)
-}
-
 func (v *vm) interrupted() bool {
-	return v.interrupt || v.ctx.Err() != nil || !time.Now().Before(v.deadline)
+	return v.ctx.Err() != nil || !time.Now().Before(v.deadline)
 }
 
 // bridgeFunction is the prelude's only way out of the sandbox.

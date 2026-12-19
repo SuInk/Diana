@@ -49,7 +49,7 @@ func invokeTool(ctx context.Context, tool Tool, input map[string]any) (string, e
 }
 
 // IntrospectionTool 由工具自己声明「这次调用只是打听 Diana 自己」。声明了就不占
-// MaxSteps，改走自省配额（见 runner.go 的 maxIntrospectionCallsPerAgentRun）。
+// MaxSteps，也不另设次数上限。
 //
 // 门槛是三条同时成立，不是「跑得快」：
 //   - 只读：不改任何状态，也不对外部世界产生动作；

@@ -234,7 +234,7 @@ func TestReplyFinalizeOneBotReactionWithTextAndTarget(t *testing.T) {
 	}
 }
 
-func TestSendFinalizeReactionRejectsForeignTargetAndRateLimits(t *testing.T) {
+func TestSendFinalizeReactionRejectsForeignTargetAndDedupes(t *testing.T) {
 	channel := &recordingChannel{}
 	cfg := BotConfig{ID: "tg-bot", Platform: PlatformTelegram}.WithDefaults()
 	rt := NewRuntime(cfg, channel, NewPluginManager(), nil, nil, nil, nil)
@@ -259,13 +259,13 @@ func TestSendFinalizeReactionRejectsForeignTargetAndRateLimits(t *testing.T) {
 		t.Fatalf("expected dedupe to allow only 1 call, got %d", got)
 	}
 
-	// 同一会话 10 分钟内最多 reactionSessionLimit(6) 次。
+	// 会话里贴表情不限次数：以前 10 分钟限 6 次，让机器人给一串消息点 🍌 时第 7 条起全被跳过。
 	emojis := []string{"❤️", "🔥", "🤣", "👏", "🎉", "🤯", "👀"}
 	for _, emoji := range emojis {
 		rt.sendFinalizeReaction(context.Background(), event, emoji, "100")
 	}
-	if got := len(recordedCallsByAction(channel.callsSnapshot(), "setMessageReaction")); got != reactionSessionLimit {
-		t.Fatalf("expected session rate limit %d, got %d", reactionSessionLimit, got)
+	if got := len(recordedCallsByAction(channel.callsSnapshot(), "setMessageReaction")); got != 1+len(emojis) {
+		t.Fatalf("expected every distinct reaction to be sent, got %d", got)
 	}
 }
 

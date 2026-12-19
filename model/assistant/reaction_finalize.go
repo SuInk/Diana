@@ -18,7 +18,7 @@ import (
 )
 
 // 贴表情回应（Reaction）：支持 Telegram（setMessageReaction）与 OneBot v11（set_msg_emoji_like）。
-// 提供两条互补路径（共用同一套校验、防重与 10 分钟 6 次限流）：
+// 提供两条互补路径（共用同一套校验与防重；同一条消息同一表情只贴一次，次数不另设上限）：
 // 1. 中途即刻发（react 常驻核心工具）：开始查资料/跑命令前立刻先贴 👀/🫡/🔥，不结束本轮；
 // 2. 收尾一步发（send.reaction 原生字段）：纯聊天只贴表情（text=""）或边回话边贴，0 额外往返。
 // 被 @、点名或直接提问时不能只靠 reaction 代替文字回复。
@@ -26,8 +26,6 @@ const (
 	dianaReactionToolName           = "react"
 	reactionFinalizeFieldName       = "reaction"
 	reactionTargetFinalizeFieldName = "reaction_target"
-	reactionSessionWindow           = 10 * time.Minute
-	reactionSessionLimit            = 6
 )
 
 // Telegram Bot API 官方 ReactionTypeEmoji 73 项白名单（逐字节核对自 core.telegram.org/bots/api）：
@@ -408,24 +406,10 @@ func (r *Runtime) claimReactionSend(event MessageEvent, messageID, normalizedEmo
 	if r.reactionMessageSent == nil {
 		r.reactionMessageSent = map[string]time.Time{}
 	}
-	if r.reactionSessionSent == nil {
-		r.reactionSessionSent = map[string][]time.Time{}
-	}
 	if _, existed := r.reactionMessageSent[dedupeKey]; existed {
 		return false
 	}
-	recent := r.reactionSessionSent[session][:0]
-	for _, at := range r.reactionSessionSent[session] {
-		if now.Sub(at) < reactionSessionWindow {
-			recent = append(recent, at)
-		}
-	}
-	if len(recent) >= reactionSessionLimit {
-		r.reactionSessionSent[session] = recent
-		return false
-	}
 	r.reactionMessageSent[dedupeKey] = now
-	r.reactionSessionSent[session] = append(recent, now)
 	for key, at := range r.reactionMessageSent {
 		if now.Sub(at) > 2*time.Hour {
 			delete(r.reactionMessageSent, key)
@@ -440,9 +424,6 @@ func (r *Runtime) releaseReactionSend(event MessageEvent, messageID, normalizedE
 	r.reactionMu.Lock()
 	defer r.reactionMu.Unlock()
 	delete(r.reactionMessageSent, dedupeKey)
-	if list := r.reactionSessionSent[session]; len(list) > 0 {
-		r.reactionSessionSent[session] = list[:len(list)-1]
-	}
 }
 
 type reactionDeliverResult struct {
@@ -502,7 +483,7 @@ func (r *Runtime) deliverReaction(ctx context.Context, event MessageEvent, rawEm
 		}
 		normalized = emoji
 		if !r.claimReactionSend(event, targetID, normalized, time.Now()) {
-			return reactionDeliverResult{reason: "已贴过相同表情或达到本会话近期贴表情上限"}
+			return reactionDeliverResult{reason: "这条消息已贴过相同表情"}
 		}
 		_, sendErr = channel.CallAPI(callCtx, "setMessageReaction", map[string]any{
 			"chat_id":    chatID,
@@ -516,7 +497,7 @@ func (r *Runtime) deliverReaction(ctx context.Context, event MessageEvent, rawEm
 		}
 		normalized = emojiID
 		if !r.claimReactionSend(event, targetID, normalized, time.Now()) {
-			return reactionDeliverResult{reason: "已贴过相同表情或达到本会话近期贴表情上限"}
+			return reactionDeliverResult{reason: "这条消息已贴过相同表情"}
 		}
 		_, sendErr = channel.CallAPI(callCtx, "set_msg_emoji_like", map[string]any{
 			"message_id": oneBotIDParam(targetID),

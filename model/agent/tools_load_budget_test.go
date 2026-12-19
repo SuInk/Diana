@@ -63,66 +63,6 @@ func TestToolsLoadDoesNotConsumeStepBudget(t *testing.T) {
 	}
 }
 
-// spinningLoadClient 一直加载不同的工具，什么正事都不干。
-type spinningLoadClient struct{ calls int }
-
-func (c *spinningLoadClient) Generate(_ context.Context, _ llm.GenerateRequest) (*llm.GenerateResponse, error) {
-	c.calls++
-	if c.calls > 40 {
-		return &llm.GenerateResponse{Text: `{"action":"final","content":"stopped"}`}, nil
-	}
-	return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{
-		ID:        fmt.Sprintf("load-%d", c.calls),
-		Name:      ToolsLoadToolName,
-		Arguments: map[string]any{"names": []any{fmt.Sprintf("rare%d", c.calls)}},
-	}}}, nil
-}
-
-// 不占 MaxSteps 不等于无限量：交替加载不同工具必须被自己的配额拦住。
-func TestToolsLoadHasItsOwnQuota(t *testing.T) {
-	client := &spinningLoadClient{}
-	tools := []Tool{&countingTool{name: "noop"}}
-	for i := 1; i <= 40; i++ {
-		tools = append(tools, &countingTool{name: fmt.Sprintf("rare%d", i)})
-	}
-	runner, err := NewRunner(client, Config{
-		MaxSteps: 8, CoreTools: []string{"noop"}, ProtocolRepairLimit: 8,
-	}, NewToolRegistry(tools...))
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// 出错时 Run 返回的 response 是 nil，拿不到 Steps，所以用 Observer 数事件。
-	var started, repaired int
-	_, _ = runner.Run(context.Background(), Request{
-		Messages: []llm.Message{{Role: llm.RoleUser, Content: "空转"}},
-		Observer: func(_ context.Context, e RunEvent) {
-			switch e.Phase {
-			case RunPhaseToolStarted:
-				if e.Tool == ToolsLoadToolName {
-					started++
-				}
-			case RunPhaseProtocolRepair:
-				repaired++
-			}
-		},
-	})
-
-	if started > maxToolLoadCallsPerAgentRun {
-		t.Fatalf("tools_load 实际执行 %d 次，超过配额 %d", started, maxToolLoadCallsPerAgentRun)
-	}
-	if started != maxToolLoadCallsPerAgentRun {
-		t.Fatalf("配额应当被用满再拦，实际只执行了 %d 次（配额 %d）", started, maxToolLoadCallsPerAgentRun)
-	}
-	if repaired == 0 {
-		t.Fatal("超出配额后应当走协议修复提示模型，没有观察到")
-	}
-	if client.calls > 20 {
-		t.Fatalf("空转没有被及时拦住，模型被调用了 %d 次", client.calls)
-	}
-	t.Logf("tools_load 执行 %d 次后被拦，协议修复 %d 次，模型调用 %d 次", started, repaired, client.calls)
-}
-
 // probeTool 是声明了自省的测试工具；onlyList 时只认 action=list，模拟一半只读一半动作。
 type probeTool struct {
 	countingTool
@@ -204,24 +144,5 @@ func TestIntrospectionIsDeclaredByTheToolItself(t *testing.T) {
 	}
 	if !isIntrospectionCall(listOnly, map[string]any{"action": "list"}) {
 		t.Fatal("action=list 是只读的，应当放行")
-	}
-}
-
-// 不占预算不等于无限量：反复打听必须被自己的配额拦住。
-func TestIntrospectionQuotaStopsLoop(t *testing.T) {
-	client := &askThenWorkClient{budget: 0}
-	probe := &probeTool{countingTool: countingTool{name: "capabilities"}}
-	runner, err := NewRunner(client, Config{MaxSteps: 2, CoreTools: []string{"capabilities", "identity_check", "extension_access"}}, NewToolRegistry(
-		probe,
-		&probeTool{countingTool: countingTool{name: "identity_check"}},
-		&probeTool{countingTool: countingTool{name: "extension_access"}, onlyList: true},
-	))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := runner.Run(context.Background(), Request{
-		Messages: []llm.Message{{Role: llm.RoleUser, Content: "一直打听"}},
-	}); err != nil {
-		t.Fatal(err)
 	}
 }

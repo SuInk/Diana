@@ -43,10 +43,9 @@ func TestRunCodeModeScriptZeroLLMAndToolCalls(t *testing.T) {
 			return "", nil
 		},
 	}, registry, CodeModeScriptRequest{
-		Code:     `const [a, b] = await Promise.all([tools.fetch_item({id: 1}), tools.fetch_item({id: 2})]); return {ids: [a.id, b.id]};`,
-		MaxCalls: 8,
-		Timeout:  10 * time.Second,
-		TraceID:  "test-job",
+		Code:    `const [a, b] = await Promise.all([tools.fetch_item({id: 1}), tools.fetch_item({id: 2})]); return {ids: [a.id, b.id]};`,
+		Timeout: 10 * time.Second,
+		TraceID: "test-job",
 	})
 	if err != nil {
 		t.Fatalf("RunCodeModeScript failed: %v", err)
