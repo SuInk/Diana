@@ -216,6 +216,11 @@ const (
 	// 「本群上文」或群身份，避免把私聊语境污染成群聊。
 	promptHistoryFormatPrivate = "“[月-日 时:分:秒 #id] 发送者:”是参考历史，勿直接回复。当前消息头的时间即此刻可信实时时间，距今多久据此自算。" + historyPromptIdentityNoticePrivate
 
+	// promptRecallOriginal 补的是 12-19 那一轮：群友问「还记不记得我的三相图」，模型从
+	// 历史搜索里拿到图片摘要就凭摘要复述，既没引用原消息也没发原图；同群的另一个
+	// 机器人引用了原消息、把原图发了出来。
+	promptRecallOriginal = "回答里提到之前的某条消息或某张图时，引用那条原消息；聊的就是那张图时把原图发出来，不只凭摘要复述。"
+
 	promptAdjacentSupplement = "同一发送者紧邻补发的内容合并理解，围绕当前消息发送一条完整回复，不要按历史消息逐条作答。"
 
 	promptPluginAuthority = "收到独立的 <plugin_facts> 消息时，必须拿它的完整内容作为当前问题的权威依据；不要声称插件内容缺失，也不要用无关历史覆盖它。"
@@ -237,6 +242,7 @@ var (
 	promptSelfObservationSpec      = ruleSpec("self_observation", "别人说你变了", "每轮都注入，紧跟别人对你的评价：别人说你头像、名字、资料变了时先查或说不确定，不断然否认，被工具结果推翻就改口。", promptSelfObservation)
 	promptCurrentMessageSpec       = ruleSpec("current_message", "只回当前消息", "每轮都注入：回复目标只看最后那条当前消息，历史只作参考。", promptCurrentMessage)
 	promptHistoryFormatSpec        = ruleSpec("history_format", "历史消息格式", "每轮都注入：说明历史行的写法和发送者角色标记的含义。标记写法和运行时生成的一致，改动时保持原样。", promptHistoryFormat)
+	promptRecallOriginalSpec       = ruleSpec("recall_original", "提到旧消息引用原文", "每轮都注入：提到之前的消息或图片时引用原消息，聊那张图时发原图。", promptRecallOriginal)
 	promptAdjacentSupplementSpec   = ruleSpec("adjacent_supplement", "紧邻补发合并理解", "每轮都注入：同一人紧接着补发的内容合起来理解，但只回一条。", promptAdjacentSupplement)
 	promptPluginAuthoritySpec      = ruleSpec("plugin_authority", "插件结果为准", "本轮有插件返回事实结果时放在尾部：以插件结果为权威依据。", promptPluginAuthority)
 )

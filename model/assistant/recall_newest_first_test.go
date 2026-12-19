@@ -125,3 +125,13 @@ func TestSystemPromptRequiresHonestLookupResults(t *testing.T) {
 		}
 	}
 }
+
+// 提到旧消息、旧图时引用原文、发原图：群聊私聊都在，不只凭摘要复述（12-19 三相图）。
+func TestSystemPromptRecallOriginalRule(t *testing.T) {
+	runtime := NewRuntime(BotConfig{ID: "qq"}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, event := range []MessageEvent{{Kind: EventKindGroup, GroupID: "1", UserID: "2"}, {Kind: EventKindPrivate, UserID: "2"}} {
+		if prompt := runtime.systemPrompt(event, nil); !strings.Contains(prompt, promptRecallOriginal) {
+			t.Fatalf("%s 系统提示词里没有引用原文这条规则", event.Kind)
+		}
+	}
+}

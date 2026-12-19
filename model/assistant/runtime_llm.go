@@ -936,6 +936,7 @@ func (r *Runtime) buildSystemPromptParts(event MessageEvent, pluginResponses []P
 	}
 	appendPromptSection(&historyBuf, cfg.prompt(promptCurrentMessageSpec))
 	appendPromptSection(&historyBuf, historyFormatPrompt(event, cfg))
+	appendPromptSection(&historyBuf, cfg.prompt(promptRecallOriginalSpec))
 	appendPromptSection(&historyBuf, cfg.prompt(promptAdjacentSupplementSpec))
 
 	// <verification> 统一放事实验证与自我核查底线。
