@@ -103,7 +103,7 @@ func (t *dianaCrossSessionTool) InputSchema() map[string]any {
 		"message":       toolStringParam("完整正文，≤" + itoa(crossSessionMaxRunes) + " 字，勿写见私聊占位；分条用 <diana-message/>；只转附件时可留空"),
 		"forward_media": toolBoolParam("把当前消息和它引用的消息里的图片、视频、语音、文件一并发过去"),
 		"message_ids": toolStringArrayParam("要原样转发的消息 ID，按发送顺序，≤" + itoa(crossSessionMaxForwards) +
-			" 条；只能是当前会话里的消息，从上下文逐字复制，勿猜。填了这里就不要再把原文写进 message"),
+			" 条；只能是当前会话里的消息，从上下文逐字复制，勿猜。填了这里就不要再把原文写进 message；带 profile_id 发到别的机器人时只带过去这些消息里的附件，文字写进 message"),
 	}
 	if t.owner {
 		properties["user_id"] = toolStringParam("私聊目标账号，取自 @ 或成员查询，勿按昵称猜；与 group_id 二选一")
@@ -393,6 +393,25 @@ func (m crossSessionMedia) count() int {
 }
 
 func (m crossSessionMedia) empty() bool { return m.count() == 0 }
+
+// merge 按来源去重合并两组附件，m 的排在前面。
+func (m crossSessionMedia) merge(other crossSessionMedia) crossSessionMedia {
+	out := crossSessionMedia{
+		images: dedupeStrings(append(append([]string(nil), m.images...), other.images...)),
+		videos: dedupeStrings(append(append([]string(nil), m.videos...), other.videos...)),
+		audios: dedupeStrings(append(append([]string(nil), m.audios...), other.audios...)),
+	}
+	seen := map[string]struct{}{}
+	for _, file := range append(append([]MessageSegment(nil), m.files...), other.files...) {
+		key := file.Data["file"]
+		if _, dup := seen[key]; dup && key != "" {
+			continue
+		}
+		seen[key] = struct{}{}
+		out.files = append(out.files, file)
+	}
+	return out
+}
 
 // messages 拆成一条条单独发：多数平台一条消息只能带一种媒体，混在一起发会整条被拒。
 func (m crossSessionMedia) messages() []OutgoingMessage {
@@ -1025,9 +1044,6 @@ func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID st
 	if !t.runtime.relationshipPolicy(ctx, t.event).Owner {
 		return "", fmt.Errorf("往其他机器人的会话发消息只有机器人主人能用")
 	}
-	if len(configToolStringSlice(input, "message_ids")) > 0 {
-		return "", fmt.Errorf("发到其他机器人时不能原样转发消息（message_ids）：把要转的内容写进 message，附件用 forward_media")
-	}
 	groupID := strings.TrimSpace(configToolString(input, "group_id"))
 	userID := strings.TrimSpace(configToolString(input, "user_id"))
 	var target crossBotTarget
@@ -1046,9 +1062,23 @@ func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID st
 		return "", err
 	}
 	portable := NormalizePlatformID(target.profile.Platform) != NormalizePlatformID(t.event.Platform)
-	message, media, err := crossSessionSendInput(input, t.event, portable)
+	// 别的机器人没法原样转发这边的消息，message_ids 只取它们的附件：图常在更早那条
+	// 里（引用了引用），forward_media 只看当前消息和它直接引用的那条，够不着。
+	forwards, err := t.runtime.crossSessionForwardsFromInput(ctx, t.event, input)
 	if err != nil {
 		return "", err
+	}
+	var forwardedMedia crossSessionMedia
+	for _, forward := range forwards {
+		forwardedMedia = forwardedMedia.merge(crossSessionMediaFromSegments(forward.segments, portable))
+	}
+	message, media, err := crossSessionSendInputAllowEmpty(input, crossSessionEventWithoutForwarded(t.event, forwards), portable, len(forwards) > 0)
+	if err != nil {
+		return "", err
+	}
+	media = forwardedMedia.merge(media)
+	if len(forwards) > 0 && media.empty() && message == "" {
+		return "", fmt.Errorf("message_ids 指的消息里没有能发过去的图片、视频、语音或文件；文字内容写进 message")
 	}
 	event := target.event
 	if sessionKey(event) == sessionKey(t.event) && event.ProfileID == t.event.ProfileID {
@@ -1089,6 +1119,9 @@ func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID st
 	}
 	if outcome.Pending {
 		result.Message = outcome.Note
+	}
+	if toolInputBool(input, "forward_media") && media.empty() {
+		result.Message += "注意：forward_media 没找到附件，这次只发了正文。图在更早的消息里的话，用 message_ids 指那条再发一次附件。"
 	}
 	body, err := json.Marshal(result)
 	return string(body), err

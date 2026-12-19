@@ -163,8 +163,8 @@ func (t *dianaFileDeliveryTool) InputSchema() map[string]any {
 		"filename":             toolStringParam("带扩展名的文件名，不含目录，如 main.go；使用 message_id 时默认 attachment.md，其他来源必填"),
 		"message_id":           toolStringParam("文本文件的消息 ID，直接转成 .md。preview=true 同时发一张开头预览图。与 content、path、paths、draft_id 互斥"),
 		"file_index":           toolIntParam("消息里有多个文件时指定第几个，从 1 起", 1, 1000),
-		"profile_id":           toolStringParam("主人取名下其他机器人的文件时，带上检索结果里的机器人 ID 和目标会话"),
-		"group_id":             toolStringParam("文件所在群的 ID，跨群仅主人可用"),
+		"profile_id":           toolStringParam("仅主人：用 message_id 时是文件所在的那台机器人；用 content、path、paths、draft_id 时是要发去的那台机器人，配合 group_id"),
+		"group_id":             toolStringParam("仅主人跨群：用 message_id 时是文件所在的群；用 content、path、paths、draft_id 时是要发去的群"),
 		"private_chat_user_id": toolStringParam("文件所在私聊的账号 ID，跨会话仅主人可用"),
 		"content":              toolStringParam("完整文件内容，UTF-8 文本"),
 		"path":                 toolStringParam("工作目录内已有文件的路径，文本或二进制均可，不可与其他来源混用；群成员仅限本群保存的文件"),
@@ -217,6 +217,22 @@ func (t *dianaFileDeliveryTool) Run(ctx context.Context, input map[string]any) (
 	}
 	if sourceErr != nil {
 		return t.fail(ctx, name, sourceErr.Error())
+	}
+	if !fromMessage {
+		// 内容取自本会话（工作区、正文或草稿），group_id/profile_id 只能是发去哪：
+		// 主人「把这个文件发到某群」时，之前这两个参数被当成来源忽略，文件发回了当前会话。
+		if strings.TrimSpace(configToolString(input, "private_chat_user_id")) != "" {
+			return t.fail(ctx, name, "private_chat_user_id 只用于按 message_id 取别处的文件；要发到别人私聊，用 cross_session_message。")
+		}
+		scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input)
+		if err != nil {
+			return t.fail(ctx, name, err.Error())
+		}
+		if moved {
+			scoped := *t
+			scoped.event = scopedEvent
+			t = &scoped
+		}
 	}
 	preview := !fromDraft && t.settings.Bool(fileDeliverySettingPreview, true)
 	if _, ok := input["preview"]; ok {
