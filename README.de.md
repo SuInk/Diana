@@ -2,7 +2,7 @@
 
 # Diana
 
-[简体中文](./README.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Français](./README.fr.md) · **Deutsch** · [Nederlands](./README.nl.md)
+[简体中文](./README.md) · [繁體中文](./README.zh-TW.md) · [English](./README.en.md) · [日本語](./README.ja.md) · [한국어](./README.ko.md) · [Français](./README.fr.md) · **Deutsch** · [Nederlands](./README.nl.md) · [Español](./README.es.md)
 
 **Schreibt wie ein Mensch, arbeitet wie ein Agent.**
 
