@@ -72,9 +72,11 @@ const (
 	// boxBuildTimeout 是首次构建镜像的超时：要装 chromium、ffmpeg 和 CJK 字体。
 	boxBuildTimeout = 30 * time.Minute
 
-	// BoxCommandDefaultTimeout / BoxCommandMaxTimeout 照雨夹雪包 Pi bash 的那一层：默认 60 秒，最多 600 秒。
-	BoxCommandDefaultTimeout = 60 * time.Second
-	BoxCommandMaxTimeout     = 600 * time.Second
+	// BoxCommandDefaultTimeout / BoxCommandMaxTimeout：雨夹雪包 Pi bash 的那一层是默认 60 秒、最多 600 秒，Pi 本身
+	// 默认不设超时。12-19 群里跑小模型实验，没传 timeout 的命令两次在 60 秒处被砍、连带后台进程，所以默认提到
+	// 180 秒、上限放到 30 分钟，几分钟到半小时的实验能前台跑完，不用 nohup/setsid 绕。
+	BoxCommandDefaultTimeout = 180 * time.Second
+	BoxCommandMaxTimeout     = 30 * time.Minute
 
 	// BoxCopyOutMaxBytes 是 send_file 从 box 取文件的上限。
 	BoxCopyOutMaxBytes = 100 << 20
