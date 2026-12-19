@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 	"unicode/utf8"
 
@@ -56,6 +57,7 @@ func (t *WriteFileTool) Run(ctx context.Context, input map[string]any) (string, 
 	if rel == "" {
 		return "", errors.New("path is required")
 	}
+	defer lockFilePath(t.root, rel)()
 	// content 只能是字符串，写进 .png 的永远是一段文本：文件建出来了、工具也说成功了，
 	// 可谁都打不开。线上就出过「把图存进工作目录」被存成一份文字描述的事。
 	if IsBinaryFileExtension(rel) {
@@ -182,6 +184,7 @@ func (t *EditFileTool) Run(ctx context.Context, input map[string]any) (string, e
 	if rel == "" {
 		return "", errors.New("path is required")
 	}
+	defer lockFilePath(t.root, rel)()
 	edits, err := parseFileEdits(input["edits"])
 	if err != nil {
 		return "", err
@@ -750,4 +753,16 @@ func marshalToolResult(result map[string]any) (string, error) {
 		return "", err
 	}
 	return string(body), nil
+}
+
+// fileMutationLocks 照 Pi 的 file-mutation-queue：同一批并行调用里写同一个文件的 write/edit
+// 依次执行，读改写不会互相覆盖；不同文件照样并行。
+var fileMutationLocks sync.Map
+
+func lockFilePath(root, rel string) func() {
+	key := filepath.Clean(filepath.Join(root, rel))
+	value, _ := fileMutationLocks.LoadOrStore(key, &sync.Mutex{})
+	mu := value.(*sync.Mutex)
+	mu.Lock()
+	return mu.Unlock
 }
