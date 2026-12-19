@@ -189,7 +189,7 @@ func declaredToolParameter(tools []llm.ToolDefinition, name, key string) bool {
 }
 
 // ContainsToolMarkup 只用于拦截，不从疑似调用构造或执行动作。
-// 裸标签必须同时命中本次请求的工具名和参数名，避免拦下普通 HTML。
+// 裸标签只认本次请求的工具名（react、sticker、send 除外），普通 HTML 标签名对不上工具，不拦。
 func ContainsToolMarkup(text string, tools []llm.ToolDefinition) bool {
 	if strings.Contains(text, "{") {
 		plain := toolExample.ReplaceAllString(text, "")
@@ -233,7 +233,7 @@ func ContainsToolMarkup(text string, tools []llm.ToolDefinition) bool {
 			// 只能靠这条不看工具名的判据拦住。
 			value := strings.TrimLeft(text[m[1]:], " \t")
 			jsonValue := strings.HasPrefix(value, "{") || strings.HasPrefix(value, "[")
-			if tag != "react" && tag != "sticker" && (jsonValue || declaredToolParameter(tools, tag, text[m[6]:m[7]])) {
+			if tag != "react" && tag != "sticker" && (jsonValue || markupToolName(tools, tag) || declaredToolParameter(tools, tag, text[m[6]:m[7]])) {
 				return true
 			}
 			name = ""
@@ -242,7 +242,29 @@ func ContainsToolMarkup(text string, tools []llm.ToolDefinition) bool {
 		if name != "" && strings.TrimSpace(text[end:m[0]]) == "" && declaredToolParameter(tools, name, tag) {
 			return true
 		}
+		// 标签名就是本次请求的工具名时，不管里面参数怎么写都是伪调用。线上 12-19 swe-2
+		// 发出 <image>operation=edit prompt="…" aspect=square</image>，参数写成标签体里的
+		// 键=值，上面按参数标签认的判据漏了，图没画、整段进了群。参数的写法没法穷举，
+		// 这里只看工具名，不再一种写法补一次。
+		if markupToolName(tools, tag) {
+			return true
+		}
 		name, end = tag, m[1]
+	}
+	return false
+}
+
+// markupToolName 判断标签名是不是本次请求里会被写成伪调用的工具。react、sticker 是聊天
+// 允许的内联表达，send 的正文包装交给出站解析器。
+func markupToolName(tools []llm.ToolDefinition, tag string) bool {
+	switch tag {
+	case "react", "sticker", finalizeToolName, legacyFinalizeToolName:
+		return false
+	}
+	for _, def := range tools {
+		if def.Name == tag {
+			return true
+		}
 	}
 	return false
 }

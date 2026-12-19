@@ -3,6 +3,8 @@ package assistant
 import (
 	"regexp"
 	"strings"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 // 出站兜底：模型在提示词里见过的 Diana 自己的标签，前面的解析不管漏掉哪种写法，
@@ -39,6 +41,13 @@ var leakedChatBlockTags = map[string]bool{
 	"delivery_and_format": true, "speaker_tools": true, "tools_catalog": true,
 	"unfinished_page": true, "chat_in": true, "verification": true,
 	"tool_call": true, "tool_calls": true, "function_calls": true, "invoke": true, "parameter": true,
+}
+
+// leakedToolCallTag 认写成标签的工具调用：标签名是注册过的工具就连内容删掉。2026-12-19
+// 线上模型发出 <image>operation=edit prompt="…"</image>，没真正调用，整段进了群。react、
+// sticker 是聊天允许的内联表达，由前面的表达清理消费；send 在上面按包装拆。
+func leakedToolCallTag(name string) bool {
+	return name != "react" && name != "sticker" && agent.IsRegisteredToolName(name)
 }
 
 var leakedChatTagPattern = regexp.MustCompile(mentionCodeSpanAlternation +
@@ -101,7 +110,7 @@ func stripLeakedChatTags(text string, acceptable func(string) bool) string {
 		case leakedChatWrapperTags[name]:
 			builder.WriteString(text[pos:start])
 			pos, changed = end, true
-		case leakedChatBlockTags[name]:
+		case leakedChatBlockTags[name] || leakedToolCallTag(name):
 			builder.WriteString(text[pos:start])
 			pos, changed = end, true
 			if !closing && !selfClosing {
