@@ -54,6 +54,20 @@ func RunBoxCommandForBot(ctx context.Context, b *WorkBox, command string, timeou
 	if err != nil {
 		return "", err
 	}
+	return formatBoxCommandResult(ctx, b, res, botID)
+}
+
+// AdoptBoxCommand 接上服务关停前脱离的命令，等它跑完后按 RunBoxCommandForBot 的格式
+// 交回结果，见 WorkBox.AdoptRun。
+func AdoptBoxCommand(ctx context.Context, b *WorkBox, run BoxRunDetachedError, botID string) (string, error) {
+	res, err := b.AdoptRun(ctx, run)
+	if err != nil {
+		return "", err
+	}
+	return formatBoxCommandResult(ctx, b, res, botID)
+}
+
+func formatBoxCommandResult(ctx context.Context, b *WorkBox, res BoxExecResult, botID string) (string, error) {
 	if res.DiskFull != nil && res.DiskFull.Refused {
 		body, _ := json.MarshalIndent(map[string]any{"disk_limit_exceeded": boxDiskFields(res.DiskFull), "notice": res.DiskFull.Message()}, "", "  ")
 		return "", errors.New(string(body))

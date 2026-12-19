@@ -6,6 +6,8 @@ services:
     image: ${DIANA_IMAGE:-ghcr.io/suink/diana:latest}
     container_name: diana
     restart: unless-stopped
+    # 停止时等在途对话轮次排空（默认 30 秒宽限），Docker 默认 10 秒就强杀。
+    stop_grace_period: 60s
     security_opt:
       - seccomp=./scripts/docker/chromium-seccomp.json
     ports:

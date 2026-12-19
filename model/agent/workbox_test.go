@@ -831,12 +831,14 @@ func TestStopIdleBoxes(t *testing.T) {
 		wantRemoved    bool
 		wantNotRunning bool
 	}{
-		"registered idle":        {registered: true, lastUsed: 20 * time.Minute, wantRemoved: true},
-		"registered fresh":       {registered: true, lastUsed: time.Minute},
-		"registered busy":        {registered: true, lastUsed: time.Hour, busy: true},
-		"orphan old":             {started: time.Hour, wantRemoved: true},
-		"orphan with a command":  {started: time.Hour, hasRuns: true},
-		"orphan recently booted": {started: time.Minute},
+		"registered idle":  {registered: true, lastUsed: 20 * time.Minute, wantRemoved: true},
+		"registered fresh": {registered: true, lastUsed: time.Minute},
+		"registered busy":  {registered: true, lastUsed: time.Hour, busy: true},
+		// 重启前脱离、留给续跑接上的命令：进程内计数看不到，pid 文件里的进程还活着就不回收。
+		"registered with a detached command": {registered: true, lastUsed: time.Hour, hasRuns: true},
+		"orphan old":                         {started: time.Hour, wantRemoved: true},
+		"orphan with a command":              {started: time.Hour, hasRuns: true},
+		"orphan recently booted":             {started: time.Minute},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var removed []string
@@ -895,6 +897,9 @@ func TestBoxIdleActionsRecheckUnderLock(t *testing.T) {
 	var calls []string
 	fake := &fakeDocker{reply: func(args []string, _ []byte) dockerResult {
 		calls = append(calls, args[0])
+		if slices.Contains(args, boxLiveRunsScript) {
+			return dockerResult{code: 1}
+		}
 		return dockerResult{}
 	}}
 	b := fakeTestBox(fake)

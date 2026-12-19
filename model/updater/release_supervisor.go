@@ -210,11 +210,11 @@ func safeSupervisorToken(value string) bool {
 //
 // 管理器会先停掉在跑的实例再启动新的，这个先后顺序正是我们要的：
 // 端口在同一时刻只被一个实例持有，不会出现两边抢端口。
-func restartSupervisedService(supervisor serviceSupervisor) error {
+func restartSupervisedService(supervisor serviceSupervisor, timeout time.Duration) error {
 	if !supervisor.Managed() {
 		return errors.New("updater: no service manager to restart")
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	var lastErr error
 	for _, args := range supervisorRestartCommands(supervisor) {
