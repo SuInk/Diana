@@ -37,7 +37,7 @@ func SucceededToolCalls(executed []llm.Message) []llm.ToolCall {
 			continue
 		}
 		for _, call := range message.ToolCalls {
-			if call.Name == finalizeToolName || !succeeded[call.ID] {
+			if isReplySend(call) || !succeeded[call.ID] {
 				continue
 			}
 			succeeded[call.ID] = false

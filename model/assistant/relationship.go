@@ -83,8 +83,6 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		// 钱包查余额和发提议都不动钱，成交要主人回确认码。
 		dianaWalletToolName: true,
 		dianaRoomToolName:   true,
-		// 只发模型自己写的文本内容，不碰本地文件和命令；「仅主人可用」由插件设置在工具内判断。
-		dianaFileDeliveryToolName: true,
 		// render 的多媒体输出受文件交付设置限制，静态出图沿用网页渲染权限。
 		dianaRenderToolName:         true,
 		dianaGroupWordCloudToolName: true,

@@ -76,10 +76,8 @@ func TestFileDeliverySendsWorkspaceTextWithoutTruncation(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, uploads := newFileDeliveryTestRuntime(t)
-	tool := newDianaFileDeliveryTool(r, MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}, nil, RelationshipPolicy{Owner: true})
-	raw, err := tool.Run(context.Background(), map[string]any{"filename": "page.html", "path": "page.html", "preview": false})
-	if err != nil || !decodeFileDeliveryResult(t, raw).OK {
-		t.Fatalf("%s %v", raw, err)
+	if err := sendFilesForTest(t, r, MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}, true, map[string]any{"path": "page.html", "as": "document"}); err != nil {
+		t.Fatal(err)
 	}
 	if len(*uploads) != 1 || (*uploads)[0].body != source {
 		t.Fatal("file was truncated or not sent")
@@ -102,11 +100,8 @@ func TestFileDeliverySendsWorkspaceBinary(t *testing.T) {
 		t.Fatal(err)
 	}
 	r, uploads := newFileDeliveryTestRuntime(t)
-	tool := newDianaFileDeliveryTool(r, MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}, nil, RelationshipPolicy{Owner: true})
-	raw, err := tool.Run(context.Background(), map[string]any{"filename": "song.mid", "path": "song.mid"})
-	result := decodeFileDeliveryResult(t, raw)
-	if err != nil || !result.OK || !strings.HasPrefix(result.Preview, "skipped") {
-		t.Fatalf("%s %v", raw, err)
+	if err := sendFilesForTest(t, r, MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}, true, map[string]any{"path": "song.mid"}); err != nil {
+		t.Fatal(err)
 	}
 	if len(*uploads) != 1 || (*uploads)[0].body != source {
 		t.Fatal("binary file changed or not sent")
@@ -151,23 +146,19 @@ func TestRenderMediaProductionFileReplay(t *testing.T) {
 	t.Logf("rendered production HTML: input=%d output=%d size=%+v", len(data), len(png), size)
 }
 
-// 用真实 Runner 和文件交付工具，检查按版本再交付时不重复附图。
-// 第二轮复用同一 Runner，第一轮的编号不能再用。
-func TestRunnerDeliversDraftOnlyWithinRun(t *testing.T) {
+// 用真实 Runner 检查 send(files) 能交付本轮草稿：draft_id 在收尾时展开成正文，默认不附图。
+func TestSendFilesDeliversDraftWithinRun(t *testing.T) {
 	r, uploads := newFileDeliveryTestRuntime(t)
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "10002"}
-	tool := newDianaFileDeliveryTool(r, event, nil, RelationshipPolicy{})
 	const body = "  标题\n\n正文\n"
 	var id string
 	client := llmClientFunc(func(_ context.Context, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
-		for _, msg := range req.Messages {
-			if msg.Role == llm.RoleTool {
-				return &llm.GenerateResponse{Text: "结束"}, nil
-			}
-		}
-		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{Name: tool.Name(), ID: "send-1", Arguments: map[string]any{"filename": "report.md", "draft_id": id}}}}, nil
+		return &llm.GenerateResponse{ToolCalls: []llm.ToolCall{{Name: agent.FinalizeToolName, ID: "send-1", Arguments: map[string]any{
+			"messages": []any{"发你了"},
+			"files":    []any{map[string]any{"filename": "report.md", "draft_id": id}},
+		}}}}, nil
 	})
-	runner, err := agent.NewRunner(client, agent.Config{MaxSteps: 3, PlainTextReplyMode: true}, agent.NewToolRegistry(tool))
+	runner, err := agent.NewRunner(client, agent.Config{MaxSteps: 3, FinalizeFilesEnabled: true}, agent.NewToolRegistry())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -179,20 +170,16 @@ func TestRunnerDeliversDraftOnlyWithinRun(t *testing.T) {
 		}
 		return request, nil
 	}
-	first, err := runner.Run(t.Context(), req)
-	if err != nil || len(first.Steps) != 1 || first.Steps[0].Error != "" {
-		t.Fatalf("first run: %+v %v", first, err)
+	ctx, holder := withFinalizeFiles(t.Context())
+	r.reviewReplyFiles(&req.Hooks, event, false, holder)
+	resp, err := runner.Run(ctx, req)
+	if err != nil || resp.Text != "发你了" {
+		t.Fatalf("run: %+v %v", resp, err)
 	}
-	step := first.Steps[0]
-	result := decodeFileDeliveryResult(t, step.Output)
-	if !result.OK || result.DraftID != id || result.Preview != "" || step.Input["content"] != nil {
-		t.Fatalf("unexpected delivery: %+v", step)
+	if err := r.deliverPreparedFinalizeFiles(t.Context(), event, holder.prepared); err != nil {
+		t.Fatal(err)
 	}
-	second, err := runner.Run(t.Context(), req)
-	if err != nil || len(second.Steps) != 1 || !strings.Contains(second.Steps[0].Error, "draft_id") {
-		t.Fatalf("second run: %+v %v", second, err)
-	}
-	if len(*uploads) != 1 || (*uploads)[0].body != body {
+	if len(*uploads) != 1 || (*uploads)[0].method != "sendDocument" || (*uploads)[0].body != body {
 		t.Fatalf("uploads=%+v", *uploads)
 	}
 }
@@ -206,7 +193,6 @@ func TestDeliveryFailureReachesAgent(t *testing.T) {
 	}{
 		{newDianaRenderTool(rt, event), map[string]any{"format": "markdown", "preview": true}},
 		{newDianaRenderTool(rt, event).withMedia(nil, RelationshipPolicy{}), map[string]any{"format": "html", "preview": true}},
-		{newDianaFileDeliveryTool(rt, event, nil, RelationshipPolicy{}), map[string]any{"filename": "report.md"}},
 	} {
 		t.Run(tc.tool.Name(), func(t *testing.T) {
 			want := "content"

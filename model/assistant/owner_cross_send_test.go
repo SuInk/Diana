@@ -70,14 +70,13 @@ func TestOwnerCrossBotForwardMediaReportsMissingMedia(t *testing.T) {
 	}
 }
 
-// send_file 发工作区或正文里的文件时，主人带的 group_id/profile_id 是发去哪，
-// 不能把文件发回当前会话。
-func TestFileDeliveryOwnerSendsToOtherBotGroup(t *testing.T) {
+// send 带 group_id/profile_id 和 content 打包的文件时发到目标群，不能把文件发回当前会话。
+func TestOwnerSendComposedFileToOtherBotGroup(t *testing.T) {
 	r, qq, tg := crossPlatformFixture(t)
-	owner := newDianaFileDeliveryTool(r, qqOwnerGroupEvent(), nil, RelationshipPolicy{Owner: true})
-	output, err := owner.Run(t.Context(), map[string]any{"filename": "note.txt", "content": "招聘要求", "profile_id": "tg", "group_id": "-1001", "preview": false})
+	owner := newDianaCrossSessionTool(r, qqOwnerGroupEvent(), true)
+	output, err := owner.Run(t.Context(), map[string]any{"files": []any{map[string]any{"filename": "note.txt", "content": "招聘要求", "preview": false}}, "profile_id": "tg", "group_id": "-1001"})
 	if err != nil || !strings.Contains(output, `"ok":true`) {
-		t.Fatalf("send_file output=%s err=%v", output, err)
+		t.Fatalf("send output=%s err=%v", output, err)
 	}
 	if sent := qq.sentSnapshot(); len(sent) != 0 {
 		t.Fatalf("file went back to current QQ group: %#v", sent)
@@ -89,11 +88,58 @@ func TestFileDeliveryOwnerSendsToOtherBotGroup(t *testing.T) {
 
 	member := qqOwnerGroupEvent()
 	member.UserID = "55555"
-	memberTool := newDianaFileDeliveryTool(r, member, nil, RelationshipPolicy{})
-	if output, err := memberTool.Run(t.Context(), map[string]any{"filename": "note.txt", "content": "x", "group_id": "100200999", "preview": false}); err == nil && !strings.Contains(output, "只有机器人主人") {
-		t.Fatalf("member cross-group send_file output=%s err=%v", output, err)
+	memberTool := newDianaCrossSessionTool(r, member, false)
+	if output, err := memberTool.Run(t.Context(), map[string]any{"files": []any{map[string]any{"filename": "note.txt", "content": "x"}}, "group_id": "100200999"}); err == nil && !strings.Contains(output, "主人") {
+		t.Fatalf("member cross-group send output=%s err=%v", output, err)
 	}
 	if got := len(tg.sentSnapshot()); got != 1 {
 		t.Fatalf("member reached telegram: %d", got)
+	}
+}
+
+// send 带 profile_id/group_id 时走这里：messages 是正文，files 的 message_id 取当前
+// 会话那条消息里的原图，一起发到别的平台的群。
+func TestOwnerSendStyleInputDeliversFilesToOtherBot(t *testing.T) {
+	r, _, tg := crossPlatformFixture(t)
+	cached := filepath.Join(t.TempDir(), "media.png")
+	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 64))
+	if err := os.WriteFile(cached, png, 0600); err != nil {
+		t.Fatal(err)
+	}
+	image := qqOwnerGroupEvent()
+	image.MessageID = "m-img"
+	image.UserID = "10086"
+	image.Segments = []MessageSegment{{Type: "image", Data: map[string]string{"file": "ABCD.png", "cached_file": cached}}}
+	r.remember(image)
+
+	tool := newDianaCrossSessionTool(r, qqOwnerGroupEvent(), true)
+	output, err := tool.Run(t.Context(), map[string]any{
+		"messages":   []any{"看这个", "离谱招聘"},
+		"files":      []any{map[string]any{"message_id": "m-img"}},
+		"profile_id": "tg", "group_id": "-1001",
+	})
+	if err != nil || !strings.Contains(output, `"media":1`) {
+		t.Fatalf("send output=%s err=%v", output, err)
+	}
+	var gotImage, gotText bool
+	for _, sent := range tg.sentSnapshot() {
+		gotImage = gotImage || len(sent.ImageURLs) > 0
+		gotText = gotText || strings.Contains(sent.Text, "看这个")
+	}
+	if !gotImage || !gotText {
+		t.Fatalf("telegram got image=%v text=%v: %#v", gotImage, gotText, tg.sentSnapshot())
+	}
+}
+
+// 别名还原不出来时，send 的 user_id / group_id 不能清成空串：那样这次 send 就成了
+// 当前会话的回复，原本给别人的话当众发了出去。
+func TestSendTargetUnresolvableAliasKeepsPlaceholder(t *testing.T) {
+	for _, key := range []string{"user_id", "group_id"} {
+		if !toolDefaultsEmptyIdentityToSpeaker("send", key) {
+			t.Fatalf("send %s must keep a placeholder", key)
+		}
+	}
+	if toolDefaultsEmptyIdentityToSpeaker("send", "message_id") {
+		t.Fatal("only target keys need the placeholder")
 	}
 }

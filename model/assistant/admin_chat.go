@@ -113,7 +113,7 @@ var adminChatSessionBoundTools = []string{
 	dianaRoomToolName,
 	dianaCrossSessionToolName, dianaPokeToolName,
 	dianaPlatformToolName, dianaChatHistoryToolName,
-	"telegram_images", dianaFileDeliveryToolName,
+	"telegram_images",
 	dianaStickerToolName, dianaReactionToolName, dianaThreadStateToolName, dianaWalletToolName,
 	dianaBrowserHandoffToolName, "relationship", dianaMemoryToolName,
 	// 出图的结果要随回复发进会话，WebUI 这边只收文字，生成了也看不到。

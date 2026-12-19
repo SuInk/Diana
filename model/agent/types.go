@@ -182,6 +182,10 @@ type Config struct {
 	// 立即发出而不结束本轮（all-terminate 规则：单独只调 send 仍直接收尾）。
 	// 留空时保持旧行为：混合步里的 send 不发、codemode 内禁用 send。
 	MidTurnSend func(ctx context.Context, input MidTurnSendInput) (string, error) `json:"-"`
+	// SendTargetTool 是带 group_id / user_id / profile_id 的 send 实际交给的工具名。
+	// 那个工具实现 SendTargetTool 接口、不进工具目录；它的参数并进 send 的定义。
+	// 留空时 send 只能发到当前会话。
+	SendTargetTool string
 }
 
 // MidTurnSendInput 是本轮未结束时通过并发 send 或 codemode 内 tools.send 发出的中途内容。
@@ -201,6 +205,19 @@ type FinalizeFile struct {
 	MessageID  string `json:"message_id,omitempty"`
 	MediaIndex int    `json:"media_index,omitempty"`
 	As         string `json:"as,omitempty"`
+	// Content、Paths、DraftID 是另外三种来源，都要带 Filename：把正文直接打包成文件、
+	// 几个工作区文本文件按顺序接成一个、本轮工具返回的正文版本。
+	Content  string   `json:"content,omitempty"`
+	Paths    []string `json:"paths,omitempty"`
+	DraftID  string   `json:"draft_id,omitempty"`
+	Filename string   `json:"filename,omitempty"`
+	// Preview 为 nil 时按插件设置决定要不要先发一张渲染预览图。
+	Preview *bool `json:"preview,omitempty"`
+}
+
+// HasSource 报告这一项有没有可发的来源。
+func (f FinalizeFile) HasSource() bool {
+	return f.Path != "" || f.MessageID != "" || f.Content != "" || len(f.Paths) > 0 || f.DraftID != ""
 }
 
 type Request struct {

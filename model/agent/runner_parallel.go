@@ -26,7 +26,7 @@ import (
 // MCP、插件这类动态工具没有登记的照默认并行，和 Pi 一致：模型很少把有依赖的调用放进同一步。
 var sequentialTools = map[string]bool{
 	// 发消息、互动、语音：先后就是群里看到的顺序。
-	"send_file": true, "react": true, "sticker": true, "sticker_favorite": true, "sticker_remove": true,
+	"react": true, "sticker": true, "sticker_favorite": true, "sticker_remove": true,
 	"poke": true, "tts": true, "music": true, "phone_call": true, "hang_up": true, "call_screen": true,
 	"cross_session_message": true, "telegram_images": true, "plugin_media": true, "mcp_media": true,
 	"group_wordcloud": true, "reply_block": true, "platform": true,
@@ -122,7 +122,7 @@ func (r *Runner) parallelReadBatch(calls []llm.ToolCall) ([]int, bool) {
 	var indices []int
 	seen := map[string]bool{}
 	for index, call := range calls {
-		if call.Name == finalizeToolName {
+		if isReplySend(call) {
 			continue
 		}
 		action, allowed := r.parallelReadAction(call)

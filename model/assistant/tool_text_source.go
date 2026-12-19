@@ -28,7 +28,7 @@ func toolTextSource(runtime *Runtime, event MessageEvent, owner bool, input map[
 }
 
 // toolFileSource 和 toolTextSource 同一套来源规则，但 path 读到的文件不要求是文本，
-// send_file 用它交付 .mid 之类的二进制文件。content 参数本身仍是模型写的文本。
+// send 的 files 用它交付 .mid 之类的二进制文件。content 参数本身仍是模型写的文本。
 func toolFileSource(runtime *Runtime, event MessageEvent, owner bool, input map[string]any, limit int64) ([]byte, error) {
 	content := configToolString(input, "content")
 	path := strings.TrimSpace(configToolString(input, "path"))

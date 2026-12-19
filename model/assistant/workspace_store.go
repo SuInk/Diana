@@ -6,7 +6,7 @@ package assistant
 import "github.com/SuInk/diana/model/agent"
 
 // 工作区放在哪：这台机器能起工作区容器、这台机器人的容器没关（AgentBoxAccess 不是 off）
-// 时，工作区就是容器里本会话的范围目录，文件工具、download、send_file 和
+// 时，工作区就是容器里本会话的范围目录，文件工具、download、send(files) 和
 // run_command 看到的是同一处；否则是宿主工作目录。AgentBoxAccess 的 owner/all 只决定
 // 谁能跑 run_command，群成员不能跑命令时存的文件也进本群的范围目录。
 

@@ -56,11 +56,10 @@ func TestWorkspaceGroupSaveAndRenderSharedByMembers(t *testing.T) {
 		t.Fatalf("render should pass group file auth and reach browser check: %s %v", textResult, err)
 	}
 	sender, uploads := newFileDeliveryTestRuntime(t)
-	raw, err := newDianaFileDeliveryTool(sender, event, nil, RelationshipPolicy{}).Run(context.Background(), map[string]any{"filename": "page.html", "path": saved.Path, "preview": false})
-	if err != nil || !decodeFileDeliveryResult(t, raw).OK || len(*uploads) != 1 || (*uploads)[0].body != source {
-		t.Fatalf("shared file delivery: %s %v", raw, err)
+	if err := sendFilesForTest(t, sender, event, false, map[string]any{"path": saved.Path, "as": "document"}); err != nil || len(*uploads) != 1 || (*uploads)[0].body != source {
+		t.Fatalf("shared file delivery: %v", err)
 	}
-	raw, err = newDianaRenderTool(restarted, event).withMedia(SettingValues{fileDeliverySettingOwnerOnly: true}, RelationshipPolicy{}).Run(context.Background(), map[string]any{"format": "html", "path": saved.Path})
+	raw, err := newDianaRenderTool(restarted, event).withMedia(SettingValues{fileDeliverySettingOwnerOnly: true}, RelationshipPolicy{}).Run(context.Background(), map[string]any{"format": "html", "path": saved.Path})
 	if err != nil || !strings.Contains(raw, "主人") {
 		t.Fatalf("owner-only setting bypassed: %s %v", raw, err)
 	}

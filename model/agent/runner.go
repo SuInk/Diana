@@ -525,7 +525,7 @@ run:
 			nativeProtocol = true
 			// 只调 send 就收尾。和其他工具一起调用的 send 由下面的中途发送逻辑处理。
 			for index, call := range resp.ToolCalls {
-				if call.Name != finalizeToolName {
+				if !isReplySend(call) {
 					callOrder = append(callOrder, index)
 				}
 			}
@@ -608,7 +608,7 @@ run:
 				return midTurnSendOutcome{content: record.Output}
 			}
 			for index, call := range resp.ToolCalls {
-				if call.Name != finalizeToolName {
+				if !isReplySend(call) {
 					continue
 				}
 				if midTurnResults == nil {
@@ -663,7 +663,7 @@ run:
 							modelOutput = r.searchOutputForModel(read.output)
 						}
 						content = toolObservationMessage(read.action.Tool, modelOutput, read.err == nil, r.remainingToolCalls(toolCalls))
-					case call.Name == finalizeToolName:
+					case isReplySend(call):
 						if mr, hasMid := midTurnResults[index]; hasMid {
 							content = mr.content
 							toolErr = mr.failed
@@ -1126,7 +1126,7 @@ run:
 				toolErr := !handled || result.failed
 				switch {
 				case handled:
-				case call.Name == finalizeToolName:
+				case isReplySend(call):
 					if mr, hasMid := midTurnResults[index]; hasMid {
 						content = mr.content
 						toolErr = mr.failed
@@ -1233,7 +1233,7 @@ run:
 	if _, found := findFinalizeCall(resp.ToolCalls); found {
 		var sends []llm.ToolCall
 		for _, call := range resp.ToolCalls {
-			if call.Name == finalizeToolName {
+			if isReplySend(call) {
 				sends = append(sends, call)
 			}
 		}
@@ -1725,6 +1725,17 @@ func (r *Runner) plainTextCatalogPrompt() string {
 // 按已加载的契约校验，再把对工具族的调用换回成员工具和成员自己的参数。
 func (r *Runner) dispatchAction(action llmAction) (llmAction, error) {
 	var err error
+	if action.Tool == finalizeToolName && sendCallTargeted(action.Input) {
+		// 发往别的会话的 send 交给登记的投递工具；记录和展示仍按 send。
+		target := strings.TrimSpace(r.cfg.SendTargetTool)
+		if target == "" {
+			return action, fmt.Errorf("这里的 send 只能发到当前会话，不能带 group_id、user_id 或 profile_id")
+		}
+		action.DisplayTool = finalizeToolName
+		action.DisplayInput = cloneToolInput(action.Input)
+		action.Tool = target
+		return action, nil
+	}
 	if r.loader == nil && r.cfg.PlainTextReplyMode {
 		action, err = r.registry.nativeAction(action)
 	} else {

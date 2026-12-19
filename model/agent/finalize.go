@@ -150,11 +150,38 @@ const plainTextNotSentReason = "退回一次后仍只写了普通文本，没有
 // 上层按运行失败处理：事件中心记 failed，不再发送「没有生成有效回复」类兜底文案。
 var errEmptyFinalize = errors.New("empty_finalize: 模型收尾时未提供任何正文")
 
+// sendTargetKeys 是 send 指向别的会话的参数。带了其中任一个，这次 send 就不是本轮的
+// 回复：它像普通工具一样执行（交给 Config.SendTargetTool），结果回给模型，本轮接着走。
+var sendTargetKeys = []string{"group_id", "user_id", "profile_id"}
+
+// sendCallTargeted 报告一次 send 是否发往别的会话。
+func sendCallTargeted(args map[string]any) bool {
+	for _, key := range sendTargetKeys {
+		switch value := args[key].(type) {
+		case string:
+			if strings.TrimSpace(value) != "" {
+				return true
+			}
+		case nil:
+		default:
+			if strings.TrimSpace(fmt.Sprint(value)) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// isReplySend 报告这次调用是不是对当前会话说话的 send（本轮回复或中途发言）。
+func isReplySend(call llm.ToolCall) bool {
+	return call.Name == finalizeToolName && !sendCallTargeted(call.Arguments)
+}
+
 // findFinalizeCall 在一轮里挑出收尾调用。供应商可能把它和别的调用一起发回来，
 // 位置不保证在最前；只看第一个就会漏掉整轮正文，退到后面的兜底文案上。
 func findFinalizeCall(calls []llm.ToolCall) (llm.ToolCall, bool) {
 	for _, call := range calls {
-		if call.Name == finalizeToolName {
+		if isReplySend(call) {
 			return call, true
 		}
 	}
@@ -164,7 +191,7 @@ func findFinalizeCall(calls []llm.ToolCall) (llm.ToolCall, bool) {
 // onlySendCalls 报告这一步是不是只调了 send：是就收尾；和别的工具同一步的 send 不发。
 func onlySendCalls(calls []llm.ToolCall) bool {
 	for _, call := range calls {
-		if call.Name != finalizeToolName {
+		if !isReplySend(call) {
 			return false
 		}
 	}
@@ -283,10 +310,10 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	if props == nil {
 		return def
 	}
-	def.Description += " 已知工作区成品路径且只要原样发送时，直接用 send(files)。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
+	def.Description += " 已知工作区成品路径且只要原样发送时，直接用 send(files)；几百行的代码、文章、配置用 files 的 content 打包成文件，不塞进 messages。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
 	props["files"] = map[string]any{
 		"type":        "array",
-		"description": "按工作区路径或聊天消息 ID 发送最多 10 个文件或图片，每个单独发一条。图片用 as=photo，原文件用 as=document；多个相关文件先打成一个压缩包再发",
+		"description": "按工作区路径或聊天消息 ID 发送最多 10 个文件或图片，也可用 content、paths、draft_id 加 filename 打包成文件，每项单独一条。图片 as=photo，原文件 as=document；多个相关文件先打包",
 		"items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
@@ -294,7 +321,12 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 				"path":        toolStringParam("工作区相对路径；和 message_id 二选一"),
 				"message_id":  toolStringParam("聊天记录里带图片或文件的消息 ID，直接发出那条里的原件"),
 				"media_index": map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "仅与 message_id 同用，第几个图片或文件，从 1 起，只有一个可省略"},
-				"as":          toolEnumParam("auto（默认）/photo/document", "auto", "photo", "document"),
+				"as":          toolEnumParam("auto（默认）/photo/document；markdown 把 message_id 指的聊天文本附件转成 .md", "auto", "photo", "document", "markdown"),
+				"content":     toolStringParam("完整文件内容（UTF-8 文本），打包成 filename 发出"),
+				"paths":       toolStringArrayParam("几个工作区文本文件按顺序接成一个，以 filename 发出"),
+				"draft_id":    toolStringParam("本轮工具返回的正文版本，替代 content"),
+				"filename":    toolStringParam("content、paths、draft_id 必填：带扩展名、不含目录的文件名，如 main.go；文章和长文本默认 .md"),
+				"preview":     toolBoolParam("先发一张渲染预览图（SVG、Mermaid、Markdown、HTML、代码），不填按设置；草稿默认不附"),
 			},
 		},
 	}
@@ -304,6 +336,11 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 // finalizeBuiltinFields 是信封自带的字段；调用方追加的字段不能和它们重名。text、content、
 // silent、silent_reason 是改名前或兼容字段，老历史和文本信封里还会出现。
 var finalizeBuiltinFields = map[string]struct{}{"messages": {}, "text": {}, "content": {}, "task_state": {}, "silent": {}, "silent_reason": {}, "claims": {}, "files": {}}
+
+// FinalizeFilesFromInput 读出一次 send 调用里的 files 列表，供发往别的会话的投递工具用。
+func FinalizeFilesFromInput(input map[string]any) []FinalizeFile {
+	return parseFinalizeFiles(input["files"])
+}
 
 func parseFinalizeFiles(raw any) []FinalizeFile {
 	items, ok := raw.([]any)
@@ -327,15 +364,31 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 			case float64:
 				messageID = strconv.FormatInt(int64(id), 10)
 			}
-			if path == "" && messageID == "" {
-				continue
-			}
 			if path != "" {
 				messageID = ""
 			}
+			content, _ := typed["content"].(string)
+			draftID, _ := typed["draft_id"].(string)
+			filename, _ := typed["filename"].(string)
+			var paths []string
+			if list, ok := typed["paths"].([]any); ok {
+				for _, entry := range list {
+					if text, ok := entry.(string); ok && strings.TrimSpace(text) != "" {
+						paths = append(paths, strings.TrimSpace(text))
+					}
+				}
+			}
+			var preview *bool
+			if flag, ok := typed["preview"].(bool); ok {
+				preview = &flag
+			}
+			file := FinalizeFile{Path: path, MessageID: messageID, Content: content, Paths: paths, DraftID: strings.TrimSpace(draftID), Filename: strings.TrimSpace(filename), Preview: preview}
+			if !file.HasSource() {
+				continue
+			}
 			as, _ := typed["as"].(string)
 			as = strings.ToLower(strings.TrimSpace(as))
-			if as != "photo" && as != "document" && as != "auto" {
+			if as != "photo" && as != "document" && as != "auto" && as != "markdown" {
 				as = ""
 			}
 			index := 0
@@ -350,7 +403,8 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 					index = 0
 				}
 			}
-			out = append(out, FinalizeFile{Path: path, MessageID: messageID, MediaIndex: index, As: as})
+			file.MediaIndex, file.As = index, as
+			out = append(out, file)
 		}
 	}
 	return out
@@ -468,7 +522,43 @@ func (r *Runner) turnDefinitions(imagePending bool) []llm.ToolDefinition {
 	}
 	// send 由 Runner 解释，注册表同名项不能再给模型第二份相冲突的定义。
 	definitions = slices.DeleteFunc(definitions, func(def llm.ToolDefinition) bool { return def.Name == finalizeToolName })
-	return append(definitions, finalizeToolDefinitionForConfig(r.cfg, imagePending))
+	return append(definitions, r.sendToolDefinition(imagePending))
+}
+
+// SendTargetTool 是 send 带 group_id / user_id / profile_id 时实际执行的工具（见
+// Config.SendTargetTool）。它不进工具目录；SendTargetParams 的参数并进 send 的定义，
+// 必须对所有发言者一样，免得 send 的定义按人分叉、打断前缀缓存。
+type SendTargetTool interface {
+	Tool
+	SendTargetParams() map[string]any
+}
+
+// sendToolDefinition 是本轮给模型的 send 定义：登记了跨会话投递工具时带上它的目标参数。
+func (r *Runner) sendToolDefinition(imagePending bool) llm.ToolDefinition {
+	def := finalizeToolDefinitionForConfig(r.cfg, imagePending)
+	name := strings.TrimSpace(r.cfg.SendTargetTool)
+	if name == "" || r.registry == nil {
+		return def
+	}
+	tool, ok := r.registry.Get(name)
+	if !ok {
+		return def
+	}
+	target, ok := tool.(SendTargetTool)
+	if !ok {
+		return def
+	}
+	props, _ := def.Parameters["properties"].(map[string]any)
+	if props == nil {
+		return def
+	}
+	for key, schema := range target.SendTargetParams() {
+		if _, exists := props[key]; !exists {
+			props[key] = schema
+		}
+	}
+	def.Description += " 带 group_id、user_id 或 profile_id 时发到那个会话，不算本轮回复：发完看结果，再在当前会话回一句。"
+	return def
 }
 
 // finalizeEnvelopeFromText 把「正文位置上的收尾信封」当成收尾动作。

@@ -230,7 +230,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 	}
 	if r.cfg.MidTurnSend != nil {
 		names = append(names, finalizeToolName)
-		sendDef := finalizeToolDefinitionForConfig(r.cfg, false)
+		sendDef := r.sendToolDefinition(false)
 		// 脚本只能发中途消息，rich 留给最终回复。
 		props, _ := sendDef.Parameters["properties"].(map[string]any)
 		delete(props, "rich")
@@ -257,7 +257,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 		if err := callCtx.Err(); err != nil {
 			return deny(err)
 		}
-		if name == finalizeToolName && r.cfg.MidTurnSend != nil {
+		if name == finalizeToolName && r.cfg.MidTurnSend != nil && !sendCallTargeted(action.Input) {
 			// 网络投递在互斥锁外执行，成功后再原子加计数。
 			mu.Unlock()
 			var localCount int
@@ -275,7 +275,7 @@ func (r *Runner) runCodeModeWithOptions(ctx context.Context, tool *codeModeTool,
 			}
 			return map[string]any{"ok": true, "message": record.Output}, nil
 		}
-		if name == codeModeToolName || name == finalizeToolName || name == ToolsExecuteToolName {
+		if name == codeModeToolName || (name == finalizeToolName && !sendCallTargeted(action.Input)) || name == ToolsExecuteToolName {
 			return deny(errors.New("nested dispatch and send are not available inside codemode"))
 		}
 		var err error

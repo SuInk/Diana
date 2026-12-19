@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -79,6 +80,12 @@ func (p preparedFinalizeFiles) empty() bool {
 	return len(p.photos) == 0 && len(p.documents) == 0
 }
 
+// offersFileAttachments 报告这个会话的平台能不能上传文件附件。
+func offersFileAttachments(event MessageEvent) bool {
+	platform := NormalizePlatformID(event.Platform)
+	return platform == PlatformTelegram || IsOneBotPlatform(platform)
+}
+
 func isFinalizeAutoPhotoExt(ext string) bool {
 	switch strings.ToLower(strings.TrimPrefix(ext, ".")) {
 	case "jpg", "jpeg", "jfif", "png", "webp", "gif", "bmp":
@@ -128,6 +135,17 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 	}
 	store := r.workspaceFiles(event)
 	for _, item := range items {
+		if item.Content != "" || len(item.Paths) > 0 || item.DraftID != "" || item.As == "markdown" {
+			doc, preview, err := r.prepareComposedFile(ctx, event, owner, item, maxBytes)
+			if err != nil {
+				return preparedFinalizeFiles{}, err
+			}
+			if preview != nil {
+				prepared.photos = append(prepared.photos, *preview)
+			}
+			prepared.documents = append(prepared.documents, doc)
+			continue
+		}
 		var (
 			rawPath string
 			name    string
@@ -215,6 +233,93 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 		}
 	}
 	return prepared, nil
+}
+
+// prepareComposedFile 取 content、paths、draft_id 打包成的文件，或把 message_id 指的
+// 聊天文本附件转成 .md（as=markdown），按需先渲染一张预览图。预览失败不拦文件。
+func (r *Runtime) prepareComposedFile(ctx context.Context, event MessageEvent, owner bool, item agent.FinalizeFile, limit int64) (preparedFinalizeDoc, *preparedFinalizePhoto, error) {
+	var settings SettingValues
+	if r != nil {
+		_, settings, _ = r.pluginWithSettingsForEvent(fileDeliveryPluginID, event)
+	}
+	source := &fileDeliverySource{runtime: r, event: event, settings: settings, owner: owner}
+	fromMessage := item.As == "markdown"
+	filename := item.Filename
+	label := filename
+	if fromMessage {
+		if strings.TrimSpace(item.MessageID) == "" {
+			return preparedFinalizeDoc{}, nil, fmt.Errorf("as=markdown 要配 message_id，指向带文本附件的消息")
+		}
+		label = "message_id=" + item.MessageID
+		if filename == "" {
+			filename = "attachment.md"
+		}
+	}
+	sources := 0
+	for _, set := range []bool{item.Path != "", item.Content != "", len(item.Paths) > 0, item.DraftID != "", fromMessage} {
+		if set {
+			sources++
+		}
+	}
+	if sources > 1 {
+		return preparedFinalizeDoc{}, nil, fmt.Errorf("%s：每项 files 只填一个来源（path、message_id、content、paths、draft_id）", firstNonEmpty(label, "files"))
+	}
+	name, err := fileDeliveryName(filename)
+	if err != nil {
+		return preparedFinalizeDoc{}, nil, fmt.Errorf("%s：%w", firstNonEmpty(label, "files"), err)
+	}
+	var data []byte
+	if fromMessage {
+		if ext := fileDeliveryExt(name); ext != "md" && ext != "markdown" {
+			return preparedFinalizeDoc{}, nil, fmt.Errorf("%s：聊天文本附件转出来是 Markdown，filename 请用 .md", label)
+		}
+		input := map[string]any{"message_id": item.MessageID}
+		if item.MediaIndex > 0 {
+			input["file_index"] = float64(item.MediaIndex)
+		}
+		data, err = source.chatDocument(ctx, input, limit)
+	} else {
+		input := map[string]any{}
+		if item.Content != "" {
+			input["content"] = item.Content
+		}
+		if len(item.Paths) > 0 {
+			paths := make([]any, 0, len(item.Paths))
+			for _, path := range item.Paths {
+				paths = append(paths, path)
+			}
+			input["paths"] = paths
+		}
+		if item.DraftID != "" {
+			input["draft_id"] = item.DraftID
+		}
+		if input, err = agent.ResolveTextDraft(ctx, input, false); err == nil {
+			data, err = source.source(input, limit)
+		}
+	}
+	if err != nil {
+		return preparedFinalizeDoc{}, nil, fmt.Errorf("%s：%w", name, err)
+	}
+	doc := preparedFinalizeDoc{name: name, data: data}
+	preview := item.DraftID == "" && settings.Bool(fileDeliverySettingPreview, true)
+	if item.Preview != nil {
+		preview = *item.Preview
+	}
+	if !preview || r == nil {
+		return doc, nil, nil
+	}
+	var png []byte
+	status := "skipped: 二进制文件没有预览"
+	if fromMessage {
+		png, status = source.documentPreviewPNG(ctx, string(data))
+	} else if utf8.Valid(data) {
+		png, status = source.previewPNG(ctx, name, string(data))
+	}
+	if len(png) == 0 {
+		log.Printf("diana send files preview %s: %s", name, status)
+		return doc, nil, nil
+	}
+	return doc, &preparedFinalizePhoto{name: strings.TrimSuffix(name, filepath.Ext(name)) + "-preview.png", data: png, mediaType: "image/png"}, nil
 }
 
 // deliverPreparedFinalizeFiles 按分流结果发送图片（单图或多图合发）与文件附件。

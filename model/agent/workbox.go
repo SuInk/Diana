@@ -78,7 +78,7 @@ const (
 	BoxCommandDefaultTimeout = 180 * time.Second
 	BoxCommandMaxTimeout     = 30 * time.Minute
 
-	// BoxCopyOutMaxBytes 是 send_file 从 box 取文件的上限。
+	// BoxCopyOutMaxBytes 是 send(files) 从 box 取文件的上限。
 	BoxCopyOutMaxBytes = 100 << 20
 )
 
@@ -333,7 +333,7 @@ func newBoxContainer(cfg BoxConfig, docker dockerRunner) *boxContainer {
 // WorkBox 是共享容器里的一个会话范围：自己的目录 /work/<scope>、自己的 uid。
 //
 // 同一个容器里，范围之间靠内核权限隔开：目录 0700 归范围 uid，/work 本身 0711 归
-// root（进得去、列不出、建不了东西），命令只以范围 uid 运行。文件工具、send_file
+// root（进得去、列不出、建不了东西），命令只以范围 uid 运行。文件工具、send(files)
 // 也都以这个 uid 读写，所以一个范围看不到另一个范围的任何文件。
 type WorkBox struct {
 	host  *boxContainer

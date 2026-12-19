@@ -1,8 +1,7 @@
 package assistant
 
 import (
-	"context"
-	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 type fileDeliveryUpload struct {
@@ -39,31 +40,33 @@ func newFileDeliveryTestRuntime(t *testing.T) (*Runtime, *[]fileDeliveryUpload) 
 	return r, uploads
 }
 
-func decodeFileDeliveryResult(t *testing.T, raw string) dianaFileDeliveryResult {
+// sendFilesForTest 按 send(files) 的写法发文件：解析、校验、投递三步和真实收尾一样。
+func sendFilesForTest(t *testing.T, r *Runtime, event MessageEvent, owner bool, items ...map[string]any) error {
 	t.Helper()
-	var result dianaFileDeliveryResult
-	if err := json.Unmarshal([]byte(raw), &result); err != nil {
-		t.Fatalf("decode %q: %v", raw, err)
+	raw := make([]any, 0, len(items))
+	for _, item := range items {
+		raw = append(raw, item)
 	}
-	return result
+	files := agent.FinalizeFilesFromInput(map[string]any{"files": raw})
+	if len(files) != len(items) {
+		return errNoSendFiles
+	}
+	prepared, err := r.prepareFinalizeFiles(t.Context(), event, owner, files)
+	if err != nil {
+		return err
+	}
+	return r.deliverPreparedFinalizeFiles(t.Context(), event, prepared)
 }
 
-func TestFileDeliverySendsGeneratedFile(t *testing.T) {
+var errNoSendFiles = errors.New("files 里有一项没有来源")
+
+// content 打包成文件发出；精简运行时没有内置浏览器，预览跳过、文件照发。
+func TestSendFilesContentDelivered(t *testing.T) {
 	r, uploads := newFileDeliveryTestRuntime(t)
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100123", MessageThreadID: "77"}
-	tool := newDianaFileDeliveryTool(r, event, SettingValues{}, RelationshipPolicy{})
 	source := "package main\n\nfunc main() {}\n"
-	raw, err := tool.Run(context.Background(), map[string]any{"filename": "main.go", "content": source})
-	if err != nil {
+	if err := sendFilesForTest(t, r, event, false, map[string]any{"filename": "main.go", "content": source}); err != nil {
 		t.Fatal(err)
-	}
-	result := decodeFileDeliveryResult(t, raw)
-	if !result.OK || result.Filename != "main.go" || result.Bytes != len(source) {
-		t.Fatalf("unexpected result: %+v", result)
-	}
-	// 这个精简测试运行时没有初始化内置浏览器服务，预览应跳过但文件照发。
-	if !strings.HasPrefix(result.Preview, "skipped") {
-		t.Fatalf("preview should be skipped without core browser, got %q", result.Preview)
 	}
 	if len(*uploads) != 1 {
 		t.Fatalf("expected one upload, got %d", len(*uploads))
@@ -74,52 +77,29 @@ func TestFileDeliverySendsGeneratedFile(t *testing.T) {
 	}
 }
 
-func TestFileDeliveryPreviewCanBeDisabled(t *testing.T) {
-	r, _ := newFileDeliveryTestRuntime(t)
-	tool := newDianaFileDeliveryTool(r, MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}, SettingValues{}, RelationshipPolicy{})
-	raw, err := tool.Run(context.Background(), map[string]any{"filename": "logo.svg", "content": `<svg xmlns="http://www.w3.org/2000/svg"/>`, "preview": false})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if result := decodeFileDeliveryResult(t, raw); !result.OK || result.Preview != "" {
-		t.Fatalf("unexpected result: %+v", result)
-	}
-}
-
-func TestFileDeliveryRejectsBadInput(t *testing.T) {
+func TestSendFilesComposedRejectsBadInput(t *testing.T) {
 	r, uploads := newFileDeliveryTestRuntime(t)
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}
-	cases := []struct {
-		name     string
-		settings SettingValues
-		input    map[string]any
-	}{
-		{"path traversal", nil, map[string]any{"filename": "../x.py", "content": "x"}},
-		{"directory", nil, map[string]any{"filename": "src/x.py", "content": "x"}},
-		{"hidden", nil, map[string]any{"filename": ".bashrc", "content": "x"}},
-		{"no extension", nil, map[string]any{"filename": "notes", "content": "x"}},
-		{"executable", nil, map[string]any{"filename": "setup.exe", "content": "x"}},
-		{"empty content", nil, map[string]any{"filename": "a.txt", "content": "  "}},
-		{"too large", SettingValues{fileDeliverySettingMaxFileBytes: 4}, map[string]any{"filename": "a.txt", "content": "hello"}},
-		{"owner only", SettingValues{fileDeliverySettingOwnerOnly: true}, map[string]any{"filename": "a.txt", "content": "hello"}},
-	}
-	for _, tc := range cases {
-		tool := newDianaFileDeliveryTool(r, event, tc.settings, RelationshipPolicy{})
-		raw, err := tool.Run(context.Background(), tc.input)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		if result := decodeFileDeliveryResult(t, raw); result.OK {
-			t.Fatalf("%s: accepted: %+v", tc.name, result)
+	for name, item := range map[string]map[string]any{
+		"path traversal": {"filename": "../x.py", "content": "x"},
+		"directory":      {"filename": "src/x.py", "content": "x"},
+		"hidden":         {"filename": ".bashrc", "content": "x"},
+		"no extension":   {"filename": "notes", "content": "x"},
+		"no filename":    {"content": "x"},
+		"executable":     {"filename": "setup.exe", "content": "x"},
+		"empty content":  {"filename": "a.txt", "content": "  "},
+		"mixed sources":  {"filename": "a.txt", "content": "x", "path": "outputs/a.txt"},
+		"markdown no id": {"as": "markdown", "content": "x"},
+	} {
+		if err := sendFilesForTest(t, r, event, false, item); err == nil {
+			t.Fatalf("%s: accepted", name)
 		}
 	}
 	if len(*uploads) != 0 {
 		t.Fatalf("rejected input reached the platform: %+v", *uploads)
 	}
-	owner := newDianaFileDeliveryTool(r, event, SettingValues{fileDeliverySettingOwnerOnly: true}, RelationshipPolicy{Owner: true})
-	raw, _ := owner.Run(context.Background(), map[string]any{"filename": "a.txt", "content": "hello"})
-	if result := decodeFileDeliveryResult(t, raw); !result.OK {
-		t.Fatalf("owner rejected: %+v", result)
+	if _, _, err := r.prepareComposedFile(t.Context(), event, false, agent.FinalizeFile{Filename: "a.txt", Content: "hello"}, 4); err == nil {
+		t.Fatal("over the size limit accepted")
 	}
 }
 
@@ -147,17 +127,7 @@ func TestFileDeliveryPreviewSource(t *testing.T) {
 	}
 }
 
-func TestFileDeliveryToolAllowedForNonOwners(t *testing.T) {
-	if !(RelationshipPolicy{}).allowedAgentToolNames()[dianaFileDeliveryToolName] {
-		t.Fatal("send_file should be available to non-owners; owner_only is enforced by the plugin setting")
-	}
-	state, ok := NewDefaultPluginManager().Get(fileDeliveryPluginID)
-	if !ok || !state.Enabled {
-		t.Fatalf("file delivery plugin should be registered and enabled by default: %+v", state)
-	}
-}
-
-func TestFileDeliveryResolvesTelegramTransportWithoutEventPlatform(t *testing.T) {
+func TestSendFilesResolvesTelegramTransportWithoutEventPlatform(t *testing.T) {
 	for _, multi := range []bool{false, true} {
 		t.Run(map[bool]string{false: "direct", true: "multi"}[multi], func(t *testing.T) {
 			r, uploads := newFileDeliveryTestRuntime(t)
@@ -166,14 +136,9 @@ func TestFileDeliveryResolvesTelegramTransportWithoutEventPlatform(t *testing.T)
 				r.channel = NewMultiChannel([]ChannelBinding{{ProfileID: "tg", Platform: PlatformTelegram, Channel: r.channel}})
 				event.ProfileID = "tg"
 			}
-			tool := newDianaFileDeliveryTool(r, event, SettingValues{}, RelationshipPolicy{})
 			const content = "# 中文文件\n\n完整内容 😀\n"
-			raw, err := tool.Run(context.Background(), map[string]any{"filename": "说明.md", "content": content, "preview": false})
-			if err != nil {
+			if err := sendFilesForTest(t, r, event, false, map[string]any{"filename": "说明.md", "content": content, "preview": false}); err != nil {
 				t.Fatal(err)
-			}
-			if result := decodeFileDeliveryResult(t, raw); !result.OK {
-				t.Fatalf("delivery failed: %+v", result)
 			}
 			if len(*uploads) != 1 {
 				t.Fatalf("expected one upload: %+v", *uploads)
@@ -187,7 +152,7 @@ func TestFileDeliveryResolvesTelegramTransportWithoutEventPlatform(t *testing.T)
 }
 
 // paths 把几个文本文件按顺序接成一个发出，分段写出来的长产出不用让模型重抄全文。
-func TestFileDeliveryJoinsPathsInOrder(t *testing.T) {
+func TestSendFilesJoinsPathsInOrder(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
 	r, uploads := newFileDeliveryTestRuntime(t)
 	dir := filepath.Join(AgentWorkspaceDir(), "outputs", "job")
@@ -200,24 +165,16 @@ func TestFileDeliveryJoinsPathsInOrder(t *testing.T) {
 		}
 	}
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindPrivate, UserID: "1"}
-	tool := newDianaFileDeliveryTool(r, event, SettingValues{}, RelationshipPolicy{Owner: true})
-	raw, err := tool.Run(context.Background(), map[string]any{"filename": "all.md", "paths": []any{"outputs/job/01.md", "outputs/job/02.md"}, "preview": false})
-	if err != nil {
+	if err := sendFilesForTest(t, r, event, true, map[string]any{"filename": "all.md", "paths": []any{"outputs/job/01.md", "outputs/job/02.md"}, "preview": false}); err != nil {
 		t.Fatal(err)
-	}
-	if result := decodeFileDeliveryResult(t, raw); !result.OK {
-		t.Fatalf("result: %+v", result)
 	}
 	if len(*uploads) != 1 || (*uploads)[0].body != "# 第一部分\n正文一\n\n# 第二部分\n正文二\n" {
 		t.Fatalf("uploads: %+v", *uploads)
 	}
-	raw, _ = tool.Run(context.Background(), map[string]any{"filename": "all.md", "paths": []any{"outputs/job/01.md"}, "content": "x"})
-	if result := decodeFileDeliveryResult(t, raw); result.OK || !strings.Contains(result.Message, "只能提供一个") {
-		t.Fatalf("mixed sources accepted: %+v", result)
-	}
 }
 
-func TestFileDeliveryChatDocumentByID(t *testing.T) {
+// as=markdown 把聊天里的文本附件转成 .md 发出，内容按原文、不进模型。
+func TestSendFilesChatDocumentAsMarkdown(t *testing.T) {
 	r, uploads := newFileDeliveryTestRuntime(t)
 	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "10002", MessageID: "42"}
 	content := "周四开会\n\n<script>不要执行</script>"
@@ -229,17 +186,19 @@ func TestFileDeliveryChatDocumentByID(t *testing.T) {
 	r.remember(event)
 	event.Segments = nil
 	event.MessageID = "43"
-	tool := newDianaFileDeliveryTool(r, event, SettingValues{}, RelationshipPolicy{})
-	raw, err := tool.Run(t.Context(), map[string]any{"message_id": "42", "preview": false})
-	if err != nil || !decodeFileDeliveryResult(t, raw).OK || strings.Contains(raw, "周四") || len(*uploads) != 1 || (*uploads)[0].body != content || (*uploads)[0].filename != "attachment.md" {
-		t.Fatalf("交付文本失败: %s %v %+v", raw, err, *uploads)
+	if err := sendFilesForTest(t, r, event, false, map[string]any{"message_id": "42", "as": "markdown", "preview": false}); err != nil {
+		t.Fatal(err)
 	}
-	for _, input := range []map[string]any{
-		{"message_id": "42", "content": "混入正文"}, {"message_id": "42", "filename": "demo.html"}, {"message_id": "42", "group_id": "-1002"}, {"message_id": "42", "file_index": 2}, {"message_id": "44"},
+	if len(*uploads) != 1 || (*uploads)[0].body != content || (*uploads)[0].filename != "attachment.md" {
+		t.Fatalf("交付文本失败: %+v", *uploads)
+	}
+	for _, item := range []map[string]any{
+		{"message_id": "42", "as": "markdown", "filename": "demo.html"},
+		{"message_id": "42", "as": "markdown", "media_index": float64(2)},
+		{"message_id": "44", "as": "markdown"},
 	} {
-		out, err := tool.Run(t.Context(), input)
-		if err == nil && decodeFileDeliveryResult(t, out).OK || len(*uploads) != 1 {
-			t.Fatalf("无效来源不应发送: %v %s", input, out)
+		if err := sendFilesForTest(t, r, event, false, item); err == nil || len(*uploads) != 1 {
+			t.Fatalf("无效来源不应发送: %v", item)
 		}
 	}
 	long := chatDocumentPage(strings.Repeat("中", 900) + "不应进入预览")
@@ -267,12 +226,12 @@ func TestFileDeliveryChatDocumentCrossBot(t *testing.T) {
 	current.Segments = []MessageSegment{{Type: "file", Data: map[string]string{"name": "missing.txt"}}}
 	r.remember(current)
 	input := map[string]any{"message_id": "42", "profile_id": "tg", "group_id": "-1001"}
-	tool := newDianaFileDeliveryTool(r, event, nil, RelationshipPolicy{Owner: true})
+	tool := &fileDeliverySource{runtime: r, event: event, owner: true}
 	data, err := tool.chatDocument(ctx, input, 1024)
 	if err != nil || string(data) != "目标群文本" {
 		t.Fatalf("目标会话文本未读取: %s %v", data, err)
 	}
-	if _, err := newDianaFileDeliveryTool(r, qqGroupEvent("50002"), nil, RelationshipPolicy{}).chatDocument(ctx, input, 1024); err == nil {
+	if _, err := (&fileDeliverySource{runtime: r, event: qqGroupEvent("50002")}).chatDocument(ctx, input, 1024); err == nil {
 		t.Fatal("不允许普通成员跨机器人交付")
 	}
 	input["group_id"] = "-1002"
@@ -281,7 +240,7 @@ func TestFileDeliveryChatDocumentCrossBot(t *testing.T) {
 	}
 }
 
-func TestFileDeliveryChatDocumentSinglePreview(t *testing.T) {
+func TestSendFilesChatDocumentSinglePreview(t *testing.T) {
 	if os.Getenv("DIANA_TEST_REAL_BROWSER") != "1" {
 		t.Skip("requires local Chrome")
 	}
@@ -296,17 +255,13 @@ func TestFileDeliveryChatDocumentSinglePreview(t *testing.T) {
 	r.remember(event)
 	event.MessageID = "43"
 	event.Segments = nil
-	tool := newDianaFileDeliveryTool(r, event, nil, RelationshipPolicy{})
-	out, err := tool.Run(t.Context(), map[string]any{"message_id": "42", "preview": true})
-	if err != nil || len(*uploads) != 2 || !strings.Contains(out, "sent") || strings.Contains(out, "Document sample") {
-		t.Fatalf("单张预览交付失败，共 %d 次上传: %s %v", len(*uploads), out, err)
+	if err := sendFilesForTest(t, r, event, false, map[string]any{"message_id": "42", "as": "markdown", "preview": true}); err != nil || len(*uploads) != 2 {
+		t.Fatalf("单张预览交付失败，共 %d 次上传: %v", len(*uploads), err)
 	}
-	for _, upload := range (*uploads)[:len(*uploads)-1] {
-		if upload.method != "sendPhoto" {
-			t.Fatalf("预览应为图片，得到 %s", upload.method)
-		}
+	if (*uploads)[0].method != "sendPhoto" {
+		t.Fatalf("预览应为图片，得到 %s", (*uploads)[0].method)
 	}
-	if last := (*uploads)[len(*uploads)-1]; last.method != "sendDocument" || last.body != content {
+	if last := (*uploads)[1]; last.method != "sendDocument" || last.body != content {
 		t.Fatal("MD 交付缺内容")
 	}
 }

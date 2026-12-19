@@ -5,6 +5,7 @@ package agent
 
 import (
 	"context"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -197,7 +198,7 @@ func TestParseFinalizeFilesMessageID(t *testing.T) {
 		t.Fatalf("got %+v", got)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Fatalf("第 %d 项 got %+v want %+v", i, got[i], want[i])
 		}
 	}

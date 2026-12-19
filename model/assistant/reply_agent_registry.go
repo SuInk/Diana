@@ -160,10 +160,9 @@ func (r *Runtime) newReplyAgentRegistry(ctx context.Context, cfg BotConfig, even
 		// 文件解析是内置能力，读历史附件的工具始终挂上。
 		extraTools = append(extraTools, &dianaPluginMediaTool{runtime: r, event: event})
 		// 只有能上传文件的平台才挂：其他平台模型看得到也只能失败。
-		if platform := NormalizePlatformID(event.Platform); platform == PlatformTelegram || IsOneBotPlatform(platform) {
-			// 文件交付是内置能力，始终启用，这里只取参数。
+		if offersFileAttachments(event) {
+			// 文件交付是内置能力，始终启用，这里只取参数。发文件走 send(files)。
 			_, settings, _ := r.pluginWithSettingsForEvent(fileDeliveryPluginID, event)
-			extraTools = append(extraTools, newDianaFileDeliveryTool(r, event, settings, relationship))
 			render.withMedia(settings, relationship)
 		}
 		if pluginValue, settings, enabled := r.pluginWithSettingsForEvent(repositoryPublishPluginID, event); enabled {
