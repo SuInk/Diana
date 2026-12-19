@@ -35,7 +35,7 @@ func proactiveReplyDecisionSystemInput(cfg BotConfig) string {
 	if extra := strings.TrimSpace(cfg.ProactiveReplyExtraCriteria); extra != "" {
 		parts = append(parts, "额外接话条件："+extra)
 	}
-	parts = append(parts, "“本人”“我”“机器人”只指当前角色（对话中标了 [我] 的是本人，认人只看账号，其余为他人）；隐私占位符 pv_* 与 ID 别名 u_/g_/m_* 均为本地代理映射，按相同标识关联即可。")
+	parts = append(parts, "“本人”“我”“机器人”只指当前角色（对话中标了 [you] 的是本人，认人只看账号，其余为他人）；隐私占位符 pv_* 与 ID 别名 u_/g_/m_* 均为本地代理映射，按相同标识关联即可。")
 	return strings.Join(parts, "\n")
 }
 

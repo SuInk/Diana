@@ -42,12 +42,12 @@ func TestProactiveReplyTranscriptNumbersBurst(t *testing.T) {
 	}
 	got := proactiveReplyTranscript(payload)
 	for _, want := range []string{
-		`[12秒前 #m1] Alice（u1）[burst=1][已回过]: 我给你举个例子`,
+		`[12秒前 #m1] Alice（u1）[burst=1][replied]: 我给你举个例子`,
 		`[8秒前 #m2] Bob（u2）[burst=2]: 那你帮我看看` + "\n",
 		`[刚刚] Carol[current]: 重启试试`,
 		`burst_k: {"reason":`,
 		`是不是在跟本人（嘉然）说话`,
-		`只标了 [回复 某人]、[@ 某人] 而没有 [回复我]、[@我] 的是在找别人`,
+		`只标了 [reply:某人]、[at:某人] 而没有 [reply:you]、[at:you] 的是在找别人`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("对话稿缺 %q：\n%s", want, got)

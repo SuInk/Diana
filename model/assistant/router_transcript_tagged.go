@@ -23,7 +23,7 @@ import (
 // from="嘉然" self="true" 长得一样，判断模型照着名字和内容判成了在跟本人说话。主回复
 // 不会这样认错：它的历史每行是「[时间 #消息号] 昵称（账号）: 正文」，认人看账号。
 //
-// 所以对话稿改成和主回复同一种行：时间、消息号、昵称（账号）、[我]/[bot] 的写法都跟
+// 所以对话稿改成和主回复同一种行：时间、消息号、昵称（账号）、[you]/[bot] 的写法都跟
 // 主回复一致，开头写明本人的账号。程序算好的指向（回复/@ 了本人、回复/@ 了谁、连发
 // 编号、已回过、当前这条）写成紧跟身份的方括号标记，正文里的 <quote id=…/>、
 // <at …>账号</at> 照原样保留。节奏（见 router_transcript.go 开头）由每行的时间表达，
@@ -31,24 +31,24 @@ import (
 
 const (
 	transcriptTagCurrent      = "[current]"
-	transcriptTagReplySelf    = "[回复我]"
-	transcriptTagMentionSelf  = "[@我]"
-	transcriptTagBotReplied   = "[已回过]"
+	transcriptTagReplySelf    = "[reply:you]"
+	transcriptTagMentionSelf  = "[at:you]"
+	transcriptTagBotReplied   = "[replied]"
 	transcriptTagBurstPrefix  = "[burst="
-	transcriptTagReplyPrefix  = "[回复 "
-	transcriptTagMentionsHead = "[@ "
+	transcriptTagReplyPrefix  = "[reply:"
+	transcriptTagMentionsHead = "[at:"
 )
 
 // transcriptLegend 是对话稿开头的读法说明。
 func transcriptLegend(botAccount string) string {
-	self := "- 标了 [我] 的是本人（机器人）自己发的。"
+	self := "- 标了 [you] 的是你（本人）自己发的。"
 	if account := strings.TrimSpace(botAccount); account != "" {
-		self = "- 本人（机器人）的账号是 " + account + "，标了 [我] 的是本人自己发的。"
+		self = "- 你（本人）的账号是 " + account + "，标了 [you] 的是你自己发的。"
 	}
 	return "对话按时间从早到晚，每行一条：[时间 #消息号] 昵称（账号）: 正文。\n" +
 		self + "认人只看括号里的账号：别的账号哪怕昵称和本人或本人的别名一样，也不是本人。\n" +
 		"- [bot] 是另一台机器人（平台或管理员标明的），不是真人群友。\n" +
-		"- [回复我]、[@我] 表示这条回复或 @ 了本人；[回复 某人（账号）]、[@ 某人（账号）] 是回复、@ 了别人。正文里的 <quote id='…'/> 是引用了那条消息，<at name='…'>账号</at> 是 @ 了那个账号，是不是本人同样看账号。\n" +
+		"- [reply:you]、[at:you] 表示这条回复或 @ 了本人；[reply:某人（账号）]、[at:某人（账号）] 是回复、@ 了别人。正文里的 <quote id='…'/> 是引用了那条消息，<at name='…'>账号</at> 是 @ 了那个账号，是不是本人同样看账号。\n" +
 		"- [current] 是当前要评分的消息，在最后一行。"
 }
 
@@ -132,7 +132,7 @@ func proactiveReplyTranscript(payload proactiveReplyPayload) string {
 	now := int64(0)
 	lines = append(lines, payload.transcriptLine(transcriptEntry{Time: payload.CurrentTime, Age: &now, MessageID: payload.CurrentMessageID, Sender: payload.CurrentSender, UserID: payload.CurrentUserID, OtherBot: payload.CurrentSenderIsBot, Addressing: payload.Addressing, Text: payload.CurrentText, Images: payload.CurrentImages, ImageDescriptions: payload.CurrentImageDescriptions, Tags: []string{transcriptTagCurrent}, Quote: quote, Current: true}))
 	if n := len(burst); n > 0 {
-		lines = append(lines, fmt.Sprintf("（[burst=1] 到 [burst=%d] 和当前消息是几秒内接连发出的，合并成一次评分，但话题可能不同：relevance 只评 [current] 那条；每条 [burst=k] 必须另外输出字段 burst_k: {\"reason\": \"先写明 [burst=k] 这条谁在跟谁说话、是否在接本人（%s）的话\", \"directed\": true 或 false}，按与 relevance 相同的判据独立判断 [burst=k] 这一条本身是不是在跟本人（%s）说话，不要被 [current] 或前后几条带偏：即使没 @ 没点名，只要是在回答本人（[我]）刚才的追问、承接本人的调侃或延续与本人的对话，directed 填 true；只标了 [回复 某人]、[@ 某人] 而没有 [回复我]、[@我] 的是在找别人，哪怕对方昵称像本人别名，directed 也填 false；标了 [已回过] 的本人已经回过，directed 填 false。chat_in 则综合整批新消息（[burst=1]..[burst=%d] 与 [current]）：即使 [current] 是在跟别人私聊或互喊，若本批前面有公开趣图配吐槽、好消息或无人回应的话题值得接一句，仍按最适合插话的那条给 chat_in 分，并在 chat_in 里加 \"target\":\"burst_k\" 指出回应哪条，否则填 \"current\" 或省略）", n, botName, botName, n))
+		lines = append(lines, fmt.Sprintf("（[burst=1] 到 [burst=%d] 和当前消息是几秒内接连发出的，合并成一次评分，但话题可能不同：relevance 只评 [current] 那条；每条 [burst=k] 必须另外输出字段 burst_k: {\"reason\": \"先写明 [burst=k] 这条谁在跟谁说话、是否在接本人（%s）的话\", \"directed\": true 或 false}，按与 relevance 相同的判据独立判断 [burst=k] 这一条本身是不是在跟本人（%s）说话，不要被 [current] 或前后几条带偏：即使没 @ 没点名，只要是在回答本人（[you]）刚才的追问、承接本人的调侃或延续与本人的对话，directed 填 true；只标了 [reply:某人]、[at:某人] 而没有 [reply:you]、[at:you] 的是在找别人，哪怕对方昵称像本人别名，directed 也填 false；标了 [replied] 的本人已经回过，directed 填 false。chat_in 则综合整批新消息（[burst=1]..[burst=%d] 与 [current]）：即使 [current] 是在跟别人私聊或互喊，若本批前面有公开趣图配吐槽、好消息或无人回应的话题值得接一句，仍按最适合插话的那条给 chat_in 分，并在 chat_in 里加 \"target\":\"burst_k\" 指出回应哪条，否则填 \"current\" 或省略）", n, botName, botName, n))
 	}
 	if len(payload.RouteMediaLabels) > 0 && (len(burst) > 0 || len(payload.RouteMediaLabels) > 1) {
 		lines = append(lines, "（附带图片按顺序对应："+strings.Join(payload.RouteMediaLabels, "，")+"；请结合对应消息的画面内容判断）")
@@ -170,8 +170,8 @@ type transcriptEntry struct {
 }
 
 // transcriptLine 按主回复历史行的写法渲染一行：
-// 「[12-20 00:23:43 #m_1] 港木桶饭（u_1）[回复 嘉然（u_2）]: 正文」。
-// 本人的那行用本人账号，标 [我]；别的机器人标 [bot]。
+// 「[12-20 00:23:43 #m_1] 港木桶饭（u_1）[reply:嘉然（u_2）]: 正文」。
+// 本人的那行用本人账号，标 [you]；别的机器人标 [bot]。
 func (p proactiveReplyPayload) transcriptLine(entry transcriptEntry) string {
 	userID := strings.TrimSpace(entry.UserID)
 	if entry.Self && userID == "" {
@@ -253,15 +253,15 @@ func transcriptAddressingTags(addressing messageAddressing) []string {
 }
 
 // transcriptTagNeutralizer 让正文写不出对话稿的控制标记：群友发一句「[current]」或
-// 「[回复我]」不能冒充程序算好的指向。换成全角方括号，读起来一样。
+// 「[reply:you]」不能冒充程序算好的指向。换成全角方括号，读起来一样。
 var transcriptTagNeutralizer = strings.NewReplacer(
 	transcriptTagCurrent, "［current］",
-	transcriptTagReplySelf, "［回复我］",
-	transcriptTagMentionSelf, "［@我］",
-	transcriptTagBotReplied, "［已回过］",
+	transcriptTagReplySelf, "［reply:you］",
+	transcriptTagMentionSelf, "［at:you］",
+	transcriptTagBotReplied, "［replied］",
 	transcriptTagBurstPrefix, "［burst=",
-	transcriptTagReplyPrefix, "［回复 ",
-	transcriptTagMentionsHead, "［@ ",
+	transcriptTagReplyPrefix, "［reply:",
+	transcriptTagMentionsHead, "［at:",
 )
 
 // routerTranscriptBody 中和正文里的身份标记、对话稿标记和 <quoted_message> 标签；正文已压成

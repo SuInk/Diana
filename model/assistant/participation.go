@@ -298,7 +298,7 @@ const participationScoreContract = `
 // 会各自演化，同一个群的判断口径就跟着绑的模型变了。覆盖也按块登记而不是整段：
 // 管理员改的是判据本身，两个消费者读到的就还是同一份。
 
-const participationRelevanceTrue = `@ 或引用当前角色本人；叫本人的名字或称呼；承接本人之前的话，冲着本人回应、追问、反驳或调侃（中间有人插话也没关系，只要对话对象仍明确是本人）；话里的“你”明确指本人。称呼和指代须结合当前角色身份与消息对象核对，找其他机器人不算找本人。判为 true 时 reason 写出依据是哪一种；说在接本人的话，对话里得找得到本人标了 [我] 的那句发言。`
+const participationRelevanceTrue = `@ 或引用当前角色本人；叫本人的名字或称呼；承接本人之前的话，冲着本人回应、追问、反驳或调侃（中间有人插话也没关系，只要对话对象仍明确是本人）；话里的“你”明确指本人。称呼和指代须结合当前角色身份与消息对象核对，找其他机器人不算找本人。判为 true 时 reason 写出依据是哪一种；说在接本人的话，对话里得找得到本人标了 [you] 的那句发言。`
 
 var promptParticipationRelevanceTrueSpec = registerPrompt(PromptSpec{
 	Key:     "routing.participation.relevance_true",

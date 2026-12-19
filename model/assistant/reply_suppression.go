@@ -474,7 +474,7 @@ func (r *Runtime) collectBotReplyLoopEvidence(event MessageEvent, history []Mess
 	}
 	senderID := strings.TrimSpace(event.UserID)
 	none := messageAddressing{ReplyTarget: "none"}
-	// 行的写法和接话评分的对话稿、主回复的历史一致：「[时间 #消息号] 昵称（账号）[我]: 正文」。
+	// 行的写法和接话评分的对话稿、主回复的历史一致：「[时间 #消息号] 昵称（账号）[you]: 正文」。
 	render := proactiveReplyPayload{BotAccount: botID, CurrentTime: event.Time, Location: profileLocation(event.ProfileID), Platform: event.Platform}
 	var lines []string
 	for i := len(history) - 1; i >= 0 && len(lines) < botReplyLoopExchangeLimit; i-- {

@@ -132,7 +132,7 @@ func TestProactiveReplyTranscriptMarksOtherBots(t *testing.T) {
 	for _, want := range []string{
 		`[1分钟前] Alice: 早`,
 		`[40秒前] 小鲸[bot]: 你猜我在想什么`,
-		`[20秒前] 嘉然[我]: 我才不说`,
+		`[20秒前] 嘉然[you]: 我才不说`,
 		`[刚刚] 小鲸[bot][current]: 那你说说看嘛`,
 	} {
 		if !strings.Contains(got, want) {
