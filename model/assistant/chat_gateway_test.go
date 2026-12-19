@@ -261,6 +261,34 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	}
 }
 
+// 主聊天只报名字，不列群聊触发词：把群里另一台机器人的名字配成触发词时，列出来会让
+// 模型以为那也是自己。触发词照常在代码里叫醒，见 chatGatewayNameRule。
+func TestChatGatewayHeadNamesBotWithoutTriggerWords(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Name = "Diana"
+	cfg.GroupTriggers = []string{"小满", "嘉然", "Diana"}
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "100200", UserID: "10002", SenderName: "甲", RawMessage: "小满小满帮我看看"}
+
+	head, tail := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+	if !strings.Contains(head, "- 你叫 \"Diana\"。\n") {
+		t.Fatalf("chat gateway head should still state the bot's name as its own rule: %q", head)
+	}
+	for _, leaked := range []string{"群聊触发词", "小满"} {
+		if strings.Contains(head+tail, leaked) {
+			t.Fatalf("chat gateway prompt should not list trigger words (%q): head=%q tail=%q", leaked, head, tail)
+		}
+	}
+	if got := len(matchedGroupAliases(event, cfg, event.RawMessage)); got == 0 {
+		t.Fatalf("trigger word should still wake the bot in code")
+	}
+
+	cfg.Name = ""
+	if line := chatGatewayNameRule(cfg); line != "" {
+		t.Fatalf("without a name there is nothing to state, got %q", line)
+	}
+}
+
 func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Name = "走丢了"

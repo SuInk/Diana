@@ -52,18 +52,17 @@ func offersTelegramRichReply(cfg BotConfig, event MessageEvent) bool {
 		cfg.TelegramRichMessagesEnabled() && !markdownToPlainForConfig(cfg)
 }
 
-// chatGatewayNameRule 告诉模型自己叫什么、配了哪些群聊触发词。名字和触发词分开写：
-// 触发词只是群里叫醒机器人的词，不是名字，不说「提到这些都是在说你」。
+// chatGatewayNameRule 只告诉模型自己叫什么，不列群聊触发词。
+//
+// 叫醒全在代码里判断（matchedGroupAliases 等），模型不需要知道触发词就能接话。列出来
+// 反而成了「这些也是你」：2026-12-19 有个群把群里另一台机器人的名字配成了触发词，
+// 规则行写成「你叫 "Diana"。群聊触发词："小满"…」，那台机器人近期又没说话，模型就把
+// 自己当成了它，被问「你是什么种类的李鬼」时坚称是本尊。带工具原样回放 8 次全部
+// 自称是它；只去掉触发词那半句，同一轮里自称的降到 2 次，被它的名字叫醒的那轮照样
+// 接活。「嘉然」这类中文名走笔记，和名字重复的英文写法本就不用列。
 func chatGatewayNameRule(cfg BotConfig) string {
-	name := strings.TrimSpace(cfg.Name)
-	aliases := quotedPromptItems(cfg.GroupTriggers)
-	switch {
-	case name != "" && aliases != "":
-		return fmt.Sprintf("你叫 %q。群聊触发词：%s。", name, aliases)
-	case name != "":
+	if name := strings.TrimSpace(cfg.Name); name != "" {
 		return fmt.Sprintf("你叫 %q。", name)
-	case aliases != "":
-		return fmt.Sprintf("群聊触发词：%s。", aliases)
 	}
 	return ""
 }
@@ -88,7 +87,7 @@ func (r *Runtime) chatGatewaySystemPromptParts(event MessageEvent, pluginRespons
 	wrapXMLSection(&head, "persona", cfg.personaHeadPrompt())
 	var rules strings.Builder
 	rules.WriteString("<rules>\n- " + userVisibleReplyRule + "\n")
-	// 名字和触发词是规则的一条，不另开 <identity>：单独一段身份事实（以前还带项目
+	// 名字是规则的一条，不另开 <identity>：单独一段身份事实（以前还带项目
 	// 仓库地址）只会让模型把自己往「一个开源程序」上想，和人设抢自我认知。
 	if line := chatGatewayNameRule(cfg); line != "" {
 		rules.WriteString("- " + line + "\n")
