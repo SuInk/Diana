@@ -47,9 +47,8 @@ type Request struct {
 	ParallelTools []string
 	// Aliases are extra names a script may call (former or member names the host
 	// maps onto a listed tool). They are callable on tools but not listed in ALL_TOOLS.
-	Aliases  []string
-	MaxCalls int
-	Timeout  time.Duration
+	Aliases []string
+	Timeout time.Duration
 }
 
 type Result struct {
@@ -123,13 +122,12 @@ type toolReply struct {
 	payload *string
 }
 
-const (
-	maxCodeModeCalls   = 128
-	maxCodeModeTimeout = 60 * time.Minute
-)
+// 脚本里的工具调用不限次数，失控的脚本由 Timeout 兜住：以前每个脚本限 32 次，
+// 生产上给 37 条消息逐条贴表情在第 33 次被掐断。
+const maxCodeModeTimeout = 60 * time.Minute
 
 func (r Runtime) Execute(ctx context.Context, req Request, call Call) (Result, error) {
-	if len(req.Code) > 64*1024 || req.MaxCalls < 0 || req.MaxCalls > maxCodeModeCalls || call == nil || !validTools(req.Tools) {
+	if len(req.Code) > 64*1024 || call == nil || !validTools(req.Tools) {
 		return Result{}, errors.New("invalid codemode configuration")
 	}
 	if req.Timeout <= 0 || req.Timeout > maxCodeModeTimeout {
@@ -186,7 +184,7 @@ func (r Runtime) Execute(ctx context.Context, req Request, call Call) (Result, e
 		stopTools()
 		workers.Wait()
 	}()
-	replies := make(chan toolReply, req.MaxCalls)
+	replies := make(chan toolReply)
 	pending := map[int]bool{}
 	var execution sync.RWMutex
 	previous := make(chan struct{})
@@ -256,11 +254,6 @@ func (r Runtime) Execute(ctx context.Context, req Request, call Call) (Result, e
 			}
 			id := int(args[0].AsNumber())
 			name := machine.toString(args[1])
-			if id > req.MaxCalls {
-				stopReason = "script tool-call budget exceeded"
-				machine.stop()
-				return
-			}
 			var input string
 			if len(args) > 2 && !args[2].IsUndefined() {
 				input = machine.toString(args[2])

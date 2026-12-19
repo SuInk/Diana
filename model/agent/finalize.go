@@ -48,9 +48,6 @@ const FinalizeToolName = finalizeToolName
 // historyReplyResult 是历史发言调用的工具结果，和续接记录里真实 send 的结果一致。
 const historyReplyResult = "已发送"
 
-// maxMidTurnSendsPerRun 限制单轮内通过并发 send 或 codemode 触发的中途发送次数，防止脚本循环刷屏。
-const maxMidTurnSendsPerRun = 6
-
 // executeMidTurnSend 执行一次中途 send（同一步伴随其他工具，或在 codemode 脚本内调用）。
 // 仅当 Config.MidTurnSend 非空时启用；单独只调 send 仍走终结收尾路径。
 func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, sentCount *int) (record Step, ok bool) {
@@ -86,9 +83,6 @@ func (r *Runner) executeMidTurnSend(ctx context.Context, args map[string]any, se
 	}
 	if text == "" && !r.deliversFinalizeField(fields) && len(files) == 0 {
 		return reject("这次中途 send 正文和可投递字段都为空，未发送。")
-	}
-	if sentCount != nil && *sentCount >= maxMidTurnSendsPerRun {
-		return reject("本轮中途发送次数已达上限，请完成剩余工具调用后在最后一步统一 send 收尾。")
 	}
 	var sent []string
 	ack, err := r.cfg.MidTurnSend(ctx, MidTurnSendInput{
@@ -309,8 +303,6 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 // silent、silent_reason 是改名前或兼容字段，老历史和文本信封里还会出现。
 var finalizeBuiltinFields = map[string]struct{}{"messages": {}, "text": {}, "content": {}, "task_state": {}, "silent": {}, "silent_reason": {}, "claims": {}, "files": {}}
 
-const maxFinalizeFilesPerSend = 10
-
 func parseFinalizeFiles(raw any) []FinalizeFile {
 	items, ok := raw.([]any)
 	if !ok || len(items) == 0 {
@@ -318,9 +310,6 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 	}
 	var out []FinalizeFile
 	for _, item := range items {
-		if len(out) >= maxFinalizeFilesPerSend {
-			break
-		}
 		switch typed := item.(type) {
 		case string:
 			if path := strings.TrimSpace(typed); path != "" {
@@ -394,12 +383,7 @@ func finalizeAction(calls []llm.ToolCall, text string) llmAction {
 			action.SilentReason = strings.TrimSpace(reason)
 		}
 		if files := parseFinalizeFiles(call.Arguments["files"]); len(files) > 0 {
-			for _, f := range files {
-				if len(action.Files) >= maxFinalizeFilesPerSend {
-					break
-				}
-				action.Files = append(action.Files, f)
-			}
+			action.Files = append(action.Files, files...)
 		}
 		for key, value := range call.Arguments {
 			value, isString := value.(string)

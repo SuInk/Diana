@@ -29,7 +29,7 @@ func TestRuntimeConcurrentRPC(t *testing.T) {
 	ready := make(chan struct{})
 	result, err := r.Execute(t.Context(), Request{
 		Code:  `return await Promise.all([1,2].map(id => tools.read({id})));`,
-		Tools: []string{"read"}, ParallelTools: []string{"read"}, MaxCalls: 2, Timeout: 2 * time.Second,
+		Tools: []string{"read"}, ParallelTools: []string{"read"}, Timeout: 2 * time.Second,
 	}, func(ctx context.Context, name string, input json.RawMessage) (any, error) {
 		if started.Add(1) == 2 {
 			close(ready)
@@ -54,7 +54,7 @@ func TestRuntimeCancellationWaitsForTools(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	defer cancel()
 	var stopped atomic.Bool
-	_, err := r.Execute(ctx, Request{Code: `await tools.wait({});`, Tools: []string{"wait"}, MaxCalls: 1, Timeout: 2 * time.Second},
+	_, err := r.Execute(ctx, Request{Code: `await tools.wait({});`, Tools: []string{"wait"}, Timeout: 2 * time.Second},
 		func(ctx context.Context, _ string, _ json.RawMessage) (any, error) {
 			cancel()
 			<-ctx.Done()
@@ -74,7 +74,6 @@ func TestRuntimeLimits(t *testing.T) {
 	for _, tc := range []struct{ name, code, kind string }{
 		{"timeout", `while (true) {}`, "timeout"},
 		{"output", `const chunk='x'.repeat(900000); for (let i=0;i<20;i++) text(chunk); return 1`, "script"},
-		{"budget", `try { await tools.read({}); } catch {} return 1`, "host_limit"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			// output 要写满 1600 万字才触发上限，-race 下解释器慢好几倍，2 秒会先超时。
@@ -113,7 +112,7 @@ func TestRuntimeAllowsLargeOutput(t *testing.T) {
 func TestRuntimeCallbackPanicCancelsExecution(t *testing.T) {
 	r := testRuntime(t)
 	_, err := r.Execute(t.Context(), Request{
-		Code: `return await tools.read({});`, Tools: []string{"read"}, MaxCalls: 1, Timeout: 2 * time.Second,
+		Code: `return await tools.read({});`, Tools: []string{"read"}, Timeout: 2 * time.Second,
 	}, func(context.Context, string, json.RawMessage) (any, error) {
 		panic("callback failure")
 	})
@@ -126,7 +125,7 @@ func TestRuntimeOversizedReply(t *testing.T) {
 	r := testRuntime(t)
 	result, err := r.Execute(t.Context(), Request{
 		Code:  `try { await tools.read({}); } catch (e) { return e.message; }`,
-		Tools: []string{"read"}, MaxCalls: 1, Timeout: time.Second,
+		Tools: []string{"read"}, Timeout: time.Second,
 	}, func(context.Context, string, json.RawMessage) (any, error) {
 		return strings.Repeat("x", maxFrameBytes+1), nil
 	})
@@ -141,7 +140,7 @@ func TestRuntimeOversizedReply(t *testing.T) {
 func TestRuntimeSerialCallsKeepRPCOrder(t *testing.T) {
 	r := testRuntime(t)
 	var order []int
-	result, err := r.Execute(t.Context(), Request{Code: `return await Promise.all([1,2,3,4].map(id => tools.write({id})));`, Tools: []string{"write"}, MaxCalls: 4, Timeout: time.Second}, func(ctx context.Context, _ string, input json.RawMessage) (any, error) {
+	result, err := r.Execute(t.Context(), Request{Code: `return await Promise.all([1,2,3,4].map(id => tools.write({id})));`, Tools: []string{"write"}, Timeout: time.Second}, func(ctx context.Context, _ string, input json.RawMessage) (any, error) {
 		var args struct {
 			ID int `json:"id"`
 		}
@@ -223,7 +222,7 @@ func TestRuntimeToolErrorsAndArguments(t *testing.T) {
 	r := testRuntime(t)
 	result, err := r.Execute(t.Context(), Request{
 		Code:  `const out = []; try { await tools.read({fail: true}) } catch (e) { out.push(e.message) } try { await tools.read("x") } catch (e) { out.push(e.message) } out.push((await tools.read({id: 7})).id); return out`,
-		Tools: []string{"read"}, MaxCalls: 3, Timeout: 2 * time.Second,
+		Tools: []string{"read"}, Timeout: 2 * time.Second,
 	}, func(_ context.Context, _ string, input json.RawMessage) (any, error) {
 		if strings.Contains(string(input), "fail") {
 			return nil, errors.New("tool exploded")
@@ -261,7 +260,7 @@ func TestRuntimeExposesToolDescriptions(t *testing.T) {
 		Code:         `return ALL_TOOLS.map(t => t.name + " => " + t.description);`,
 		Tools:        []string{"web_search", "render"},
 		Descriptions: map[string]string{"web_search": "web_search(query: string): 搜索"},
-		MaxCalls:     1, Timeout: 2 * time.Second,
+		Timeout:      2 * time.Second,
 	}, func(context.Context, string, json.RawMessage) (any, error) { return nil, nil })
 	if err != nil {
 		t.Fatal(err)
@@ -270,7 +269,7 @@ func TestRuntimeExposesToolDescriptions(t *testing.T) {
 		t.Fatalf("result: %+v value=%s", result, result.Value)
 	}
 	result, err = r.Execute(t.Context(), Request{
-		Code: `try { await tools.websearch({}); } catch (e) { return String(e); }`, Tools: []string{"web_search"}, MaxCalls: 1, Timeout: 2 * time.Second,
+		Code: `try { await tools.websearch({}); } catch (e) { return String(e); }`, Tools: []string{"web_search"}, Timeout: 2 * time.Second,
 	}, func(context.Context, string, json.RawMessage) (any, error) { return nil, nil })
 	if err != nil {
 		t.Fatal(err)
@@ -287,10 +286,10 @@ func TestRuntimeAliasesAreCallableButUnlisted(t *testing.T) {
 	run := func(code string) Result {
 		t.Helper()
 		result, err := r.Execute(t.Context(), Request{
-			Code:     code,
-			Tools:    []string{"search"},
-			Aliases:  []string{"chat_history", "recall", "search"},
-			MaxCalls: 2, Timeout: 2 * time.Second,
+			Code:    code,
+			Tools:   []string{"search"},
+			Aliases: []string{"chat_history", "recall", "search"},
+			Timeout: 2 * time.Second,
 		}, func(_ context.Context, name string, _ json.RawMessage) (any, error) {
 			called = append(called, name)
 			return map[string]any{"ok": true}, nil
@@ -303,5 +302,25 @@ func TestRuntimeAliasesAreCallableButUnlisted(t *testing.T) {
 	result := run(`await tools.chat_history({query: "x"}); return ALL_TOOLS.map(t => t.name);`)
 	if !result.OK || string(result.Value) != `["search"]` || len(called) != 1 || called[0] != "chat_history" {
 		t.Fatalf("result: %+v value=%s called=%v", result, result.Value, called)
+	}
+}
+
+// 脚本里的工具调用不限次数：生产上给 37 条消息逐条贴表情曾在第 33 次被掐断。
+// 失控的脚本由 Timeout 兜住。
+func TestRuntimeManySequentialCalls(t *testing.T) {
+	r := testRuntime(t)
+	var calls atomic.Int32
+	result, err := r.Execute(t.Context(), Request{
+		Code:  `let n = 0; for (let i = 0; i < 200; i++) { await tools.react({id: i}); n++; } return n;`,
+		Tools: []string{"react"}, Timeout: 30 * time.Second,
+	}, func(context.Context, string, json.RawMessage) (any, error) {
+		calls.Add(1)
+		return "ok", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.OK || string(result.Value) != "200" || calls.Load() != 200 {
+		t.Fatalf("ok=%v value=%s calls=%d error=%+v", result.OK, result.Value, calls.Load(), result.Error)
 	}
 }

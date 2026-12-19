@@ -17,7 +17,6 @@ import (
 
 const (
 	backgroundJobTimeout   = 60 * time.Minute
-	backgroundJobMaxCalls  = 128
 	backgroundJobCodeRunes = 20000
 )
 
@@ -151,10 +150,9 @@ func (r *Runtime) runBackgroundJobScript(ctx context.Context, state backgroundAg
 		BrowserToolsDisabled:       r.browserToolsDisabledFor(cfg),
 	})
 	res, err := agent.RunCodeModeScript(jobCtx, agentCfg, registry, agent.CodeModeScriptRequest{
-		Code:     state.Goal,
-		MaxCalls: backgroundJobMaxCalls,
-		Timeout:  backgroundJobTimeout,
-		TraceID:  "bg-job-" + state.ID,
+		Code:    state.Goal,
+		Timeout: backgroundJobTimeout,
+		TraceID: "bg-job-" + state.ID,
 	})
 	if err != nil {
 		return "", err

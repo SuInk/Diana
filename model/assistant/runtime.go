@@ -528,10 +528,9 @@ type Runtime struct {
 	qqFeedbackLastReply map[string]time.Time
 	pokeLastSent        map[string]time.Time
 	pokeSessionSent     map[string][]time.Time
-	// 贴表情回应（reaction）的防重与限流账本，见 reaction_finalize.go。自带锁，不受 mu 保护。
+	// 贴表情回应（reaction）的防重账本，见 reaction_finalize.go。自带锁，不受 mu 保护。
 	reactionMu          sync.Mutex
 	reactionMessageSent map[string]time.Time
-	reactionSessionSent map[string][]time.Time
 	// 跨会话发送的限流账本：按「来源会话×目标」记冷却，按来源会话记窗口内总量。
 	// 自带锁，不受 mu 保护。
 	crossSessionMu          sync.Mutex
