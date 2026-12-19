@@ -102,7 +102,7 @@
 
 不新增 `sleep(ms)` 原语，照雨夹雪的做法来。
 
-- Diana 工作区容器里的 `bash` 默认超时 60 秒、最长 600 秒（`BoxCommandDefaultTimeout` / `BoxCommandMaxTimeout`），已经和雨夹雪一致。
+- Diana 工作区容器里的 `bash` 默认超时 180 秒、最长 600 秒（`BoxCommandDefaultTimeout` / `BoxCommandMaxTimeout`）；上限和雨夹雪一致，默认比雨夹雪的 60 秒长（Pi 本身默认不设超时）。
 - job 脚本用的是和主回复相同的工具注册表（`runBackgroundJobScript` → `newReplyAgentRegistry`），工作区容器对当前发言者开放时就能调用 `bash`。job 总时长 60 分钟，工具调用不限次数。
 - 需要改的只是 `job` 的描述：写清楚「循环查状态 → 没轮到就 `bash sleep` → 轮到了 return，return 的内容回流给主会话」这个用法。
 - 等得更久、或者不想占着一个 job 名额时，用 `cron` 族的定时唤醒。现有的 `reminder` 和 `event_agent` 哪个能「到点交给主模型执行一段指令」，要在实现前核实。
