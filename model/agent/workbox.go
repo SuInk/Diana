@@ -751,6 +751,10 @@ func (b *boxContainer) StopIfIdle(ctx context.Context, now time.Time, idle time.
 	if !b.idleLocked(now, idle) {
 		return false
 	}
+	// 进程内计数只管这个进程发起的命令；重启前脱离、留给续跑接上的命令还在跑时不回收。
+	if boxContainerHasRuns(ctx, b.docker, b.container) {
+		return false
+	}
 	_ = b.call(ctx, boxControlTimeout, "rm", "--force", b.container)
 	b.firewalledFor, b.identity, b.scopesReady = "", "", map[string]string{}
 	return true
@@ -808,6 +812,9 @@ const boxOutputKeep = 20
 // 客户端被杀并不会结束容器里的进程，这一步对应雨夹雪里 pi-env 的取消。输出直接写进
 // 容器里的文件，宿主机这边事后只读尾部窗口。
 //
+// 退出码另写进 <输出>.exit：服务关停时 Diana 不杀命令（见 BoxRunDetachedError），重启后
+// 续跑的那一轮靠 pid 文件和这个文件知道它跑完没有、退出码是多少，见 AdoptRun。
+//
 // 输出文件名以 runID 结尾；轮转时跳过 /tmp/.run-<runID> 还在的那些，正在跑的命令的
 // 日志不会被删。
 //
@@ -820,7 +827,7 @@ const boxOutputKeep = 20
 const boxExecScript = `mkdir -p "$8/.output"
 ls -1t "$8"/.output/*.log 2>/dev/null | tail -n +$5 | while IFS= read -r f; do
   id=${f##*-}; id=${id%.log}
-  [ -e "/tmp/.run-$id" ] || rm -f -- "$f"
+  [ -e "/tmp/.run-$id" ] || rm -f -- "$f" "$f.exit"
 done
 used=$(du -sxk "$8" 2>/dev/null | cut -f1)
 if [ "${used:-0}" -ge "$6" ]; then echo "$used" > "/tmp/.diskfull-$1"; exit 75; fi
@@ -836,7 +843,13 @@ echo $$ > "/tmp/.run-$1" || exit 1
   done ) </dev/null >/dev/null 2>&1 &
 ulimit -f $(( $6 * 2 ))
 ulimit -p "$9" 2>/dev/null || ulimit -u "$9" 2>/dev/null
-exec timeout --kill-after=5 "$2" bash -c "$3" > "$4" 2>&1`
+timeout --kill-after=5 "$2" bash -c "$3" > "$4" 2>&1 </dev/null &
+p=$!
+echo $p > "/tmp/.run-$1"
+wait $p
+c=$?
+echo $c > "$4.exit"
+exit $c`
 
 // boxExecCleanupScript 删掉 pid 文件（后台检查随之退出），并把磁盘超限标记里的 KiB 数
 // 打出来。顺带检查长期区，普通工作区不用为索引多跑一次 docker exec。
@@ -865,6 +878,11 @@ func (b *WorkBox) Exec(ctx context.Context, command string, timeout time.Duratio
 			timeout: timeout + 15*time.Second,
 		})
 		duration := time.Since(start)
+		if ShuttingDown(ctx) {
+			// 服务关停：命令留在容器里接着跑，pid 文件也留着（空闲回收看到它就不删容器），
+			// 下次启动续跑的那一轮用 AdoptRun 接上。
+			return BoxExecResult{}, &BoxRunDetachedError{RunID: runID, OutputPath: outputPath, StartedAt: start, Timeout: timeout}
+		}
 		if ctx.Err() != nil || res.timedOut {
 			b.killRun(runID)
 		}
@@ -891,6 +909,119 @@ func (b *WorkBox) Exec(ctx context.Context, command string, timeout time.Duratio
 		result.TimedOut = res.code == 124 || res.timedOut || (res.code == 137 && duration >= timeout)
 		return result, nil
 	}
+}
+
+// BoxRunDetachedError 是服务关停时还没跑完、留在容器里接着跑的命令。
+type BoxRunDetachedError struct {
+	RunID      string
+	OutputPath string
+	StartedAt  time.Time
+	Timeout    time.Duration
+}
+
+func (e *BoxRunDetachedError) Error() string {
+	return "服务正在重启，命令留在工作区里继续运行，输出写在 " + e.OutputPath
+}
+
+// Is 让 errors.Is(err, ErrShutdown) 认得它。
+func (e *BoxRunDetachedError) Is(target error) bool { return target == ErrShutdown }
+
+// boxAdoptPollInterval 是续跑时查一次脱离命令状态的间隔（测试会调小）。
+var boxAdoptPollInterval = 2 * time.Second
+
+// boxAdoptGrace 是过了命令自己的超时还要再等多久：timeout 到点后 TERM 不理、5 秒后
+// 才被补杀，补杀后还要写退出码。
+const boxAdoptGrace = 30 * time.Second
+
+// boxAdoptStatusScript 打印 done <退出码>、running 或 gone。
+const boxAdoptStatusScript = `if [ -e "$2.exit" ]; then printf 'done %s' "$(cat "$2.exit")"
+elif p=$(cat "/tmp/.run-$1" 2>/dev/null) && kill -0 "$p" 2>/dev/null; then printf running
+else printf gone; fi`
+
+// ErrBoxRunLost 是脱离的命令在重启期间没了：容器被重建或进程被杀，没有退出码。
+var ErrBoxRunLost = errors.New("box run lost")
+
+// AdoptRun 接上服务关停前脱离的那条命令：等它跑完，像 Exec 一样交回退出码和输出位置。
+// 命令已经没了（容器被重建）返回 ErrBoxRunLost；又遇到关停时再交回 BoxRunDetachedError。
+func (b *WorkBox) AdoptRun(ctx context.Context, run BoxRunDetachedError) (BoxExecResult, error) {
+	if !validBoxRunID(run.RunID) {
+		return BoxExecResult{}, fmt.Errorf("%w: invalid run id", ErrBoxRunLost)
+	}
+	if _, err := b.ResolvePath(run.OutputPath); err != nil {
+		return BoxExecResult{}, fmt.Errorf("%w: %v", ErrBoxRunLost, err)
+	}
+	timeout := run.Timeout
+	if timeout <= 0 {
+		timeout = BoxCommandDefaultTimeout
+	}
+	deadline := run.StartedAt.Add(min(timeout, BoxCommandMaxTimeout) + boxAdoptGrace)
+	defer b.use()()
+	for {
+		res := b.host.call(ctx, boxControlTimeout, append(b.execArgs(false), "/bin/sh", "-c", boxAdoptStatusScript, "sh", run.RunID, run.OutputPath)...)
+		if ctx.Err() != nil {
+			if ShuttingDown(ctx) {
+				detached := run
+				return BoxExecResult{}, &detached
+			}
+			b.killRun(run.RunID)
+			return BoxExecResult{}, ctx.Err()
+		}
+		status := strings.TrimSpace(string(res.stdout))
+		switch {
+		case res.code != 0 && boxExecInfraFailure(res.stderr):
+			return BoxExecResult{}, fmt.Errorf("%w: %s", ErrBoxRunLost, strings.TrimSpace(res.stderr))
+		case strings.HasPrefix(status, "done "):
+			code, err := strconv.Atoi(strings.TrimSpace(strings.TrimPrefix(status, "done ")))
+			if err != nil {
+				code = -1
+			}
+			return b.finishAdoptedRun(run, code, timeout), nil
+		case status == "gone":
+			_ = b.host.call(context.Background(), boxControlTimeout, append(b.execArgs(false), "/bin/sh", "-c", boxExecCleanupScript, "sh", run.RunID)...)
+			return BoxExecResult{}, ErrBoxRunLost
+		}
+		if time.Now().After(deadline) {
+			// 容器里的 timeout 本该已经收掉它，还在就是卡死了，按超时收尾。
+			b.killRun(run.RunID)
+			result := b.finishAdoptedRun(run, 124, timeout)
+			result.TimedOut = true
+			return result, nil
+		}
+		timer := time.NewTimer(boxAdoptPollInterval)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+func (b *WorkBox) finishAdoptedRun(run BoxRunDetachedError, code int, timeout time.Duration) BoxExecResult {
+	duration := time.Since(run.StartedAt)
+	cleanup := b.host.call(context.Background(), boxControlTimeout, append(b.execArgs(false), "/bin/sh", "-c", boxExecCleanupScript, "sh", run.RunID)...)
+	result := BoxExecResult{ExitCode: code, Duration: duration, OutputPath: run.OutputPath}
+	usage, hasKeep := strings.CutPrefix(strings.TrimSpace(string(cleanup.stdout)), "K")
+	result.keepPresent = hasKeep
+	if usedKiB, err := strconv.ParseInt(usage, 10, 64); err == nil {
+		limit := b.diskLimitBytes()
+		result.DiskFull = &BoxDiskUsage{UsedBytes: usedKiB << 10, LimitBytes: limit, Refused: code == boxDiskRefusedExit}
+		return result
+	}
+	result.TimedOut = code == 124 || (code == 137 && duration >= timeout)
+	return result
+}
+
+// validBoxRunID 只认 randomBoxRunID 生成的样子：它要拼进容器里的路径。
+func validBoxRunID(id string) bool {
+	if id == "" || len(id) > 32 {
+		return false
+	}
+	for _, c := range id {
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z') {
+			return false
+		}
+	}
+	return true
 }
 
 // boxOutputTailScript 输出「总字节 总行数」一行，再输出文件末尾最多 $2 字节。行数照
@@ -1543,8 +1674,17 @@ func stopIdleBoxes(ctx context.Context, docker dockerRunner, now time.Time, idle
 	_ = docker(ctx, dockerCall{args: []string{"rm", "--force", boxContainerName}, timeout: boxControlTimeout})
 }
 
+// boxLiveRunsScript 有 pid 文件、且文件里的进程还活着时退出 0。用 /proc 判断而不是
+// kill -0：检查不以范围 uid 运行，对别的 uid 的进程 kill -0 会被拒。
+const boxLiveRunsScript = `for f in /tmp/.run-*; do
+  p=$(cat "$f" 2>/dev/null) && [ -n "$p" ] && [ -d "/proc/$p" ] && exit 0
+done
+exit 1`
+
+// boxContainerHasRuns 报告容器里有没有还在跑的命令。服务重启时留在容器里接着跑的命令
+// （BoxRunDetachedError）只有 pid 文件记着，进程内的使用计数看不到它们。
 func boxContainerHasRuns(ctx context.Context, docker dockerRunner, name string) bool {
-	return docker(ctx, dockerCall{args: []string{"exec", name, "/bin/sh", "-c", `ls /tmp/.run-* >/dev/null 2>&1`}, timeout: boxControlTimeout}).code == 0
+	return docker(ctx, dockerCall{args: []string{"exec", name, "/bin/sh", "-c", boxLiveRunsScript}, timeout: boxControlTimeout}).code == 0
 }
 
 // ---- 旧版每会话容器的迁移 ----------------------------------------------------------

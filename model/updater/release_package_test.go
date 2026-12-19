@@ -769,18 +769,29 @@ func assertUpdaterTestContent(t *testing.T, path, expected string) {
 func TestApplyReleasePlanDelegatesRestartToServiceManager(t *testing.T) {
 	plan := releaseApplyFixture(t)
 	plan.Supervisor = serviceSupervisor{Kind: supervisorLaunchd, Label: "com.suink.diana", Domain: "gui/501"}
+	plan.ParentGraceMS = 30_000
 	var restarted []serviceSupervisor
+	var restartTimeout time.Duration
 	err := applyReleasePlan(plan, releaseApplyHooks{
 		waitForParent: func(int, time.Duration) error { return nil },
 		launch: func(releaseApplyPlan) (releaseManagedProcess, error) {
 			t.Fatal("updater launched its own instance while the service manager owns the restart")
 			return nil, nil
 		},
-		health:         func(context.Context, string) error { return nil },
-		restartService: func(s serviceSupervisor) error { restarted = append(restarted, s); return nil },
+		health: func(context.Context, string) error { return nil },
+		restartService: func(s serviceSupervisor, timeout time.Duration) error {
+			restarted = append(restarted, s)
+			restartTimeout = timeout
+			return nil
+		},
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+	// kickstart -k 要等管理器拉起的实例排空退出：超时得盖过排空宽限（12-19 miku 上固定
+	// 30 秒正好撞上 30 秒宽限，更新被判失败回滚）。
+	if restartTimeout != 60*time.Second {
+		t.Fatalf("restart timeout = %v, want grace 30s + 30s", restartTimeout)
 	}
 	if len(restarted) != 1 || restarted[0].Label != "com.suink.diana" || restarted[0].Domain != "gui/501" {
 		t.Fatalf("restarted = %#v, want one kickstart of the launchd job", restarted)
@@ -813,7 +824,7 @@ func TestApplyReleasePlanRollsBackThroughServiceManager(t *testing.T) {
 			}
 			return nil
 		},
-		restartService: func(serviceSupervisor) error { restarts++; return nil },
+		restartService: func(serviceSupervisor, time.Duration) error { restarts++; return nil },
 	})
 	if !errors.Is(err, errReleaseUpdateRolledBack) {
 		t.Fatalf("applyReleasePlan() error = %v, want rollback", err)
@@ -837,7 +848,7 @@ func TestApplyReleasePlanStillLaunchesWhenUnmanaged(t *testing.T) {
 		waitForParent: func(int, time.Duration) error { return nil },
 		launch:        func(releaseApplyPlan) (releaseManagedProcess, error) { launches++; return process, nil },
 		health:        func(context.Context, string) error { return nil },
-		restartService: func(serviceSupervisor) error {
+		restartService: func(serviceSupervisor, time.Duration) error {
 			t.Fatal("asked the service manager to restart an unmanaged install")
 			return nil
 		},

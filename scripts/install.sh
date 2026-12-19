@@ -1033,6 +1033,8 @@ EOF
   <key>WorkingDirectory</key><string>$install_dir</string>
   <key>RunAtLoad</key><true/>
   <key>KeepAlive</key><true/>
+  <!-- 停止时等在途对话轮次排空（默认 30 秒宽限），launchd 默认 20 秒就强杀。 -->
+  <key>ExitTimeOut</key><integer>60</integer>
   <!-- 让自更新器知道重启由 launchd 负责：两边都去启动新实例会抢同一个监听端口。 -->
   <key>EnvironmentVariables</key><dict>
     <key>DIANA_SERVICE_MANAGER</key><string>launchd</string>

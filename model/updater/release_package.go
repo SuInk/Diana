@@ -177,7 +177,9 @@ type ReleasePackageOptions struct {
 	// 只读根文件系统或数据目录不可写的部署可以用它指到别处。
 	UpdatesDir string
 	Shutdown   func()
-	Disable    bool
+	// ShutdownGrace 是旧进程关停时等在途对话轮次的时间；辅助进程据此多等一会儿再强杀。
+	ShutdownGrace time.Duration
+	Disable       bool
 	// Container 表示运行在 Docker 镜像里。镜像的目录布局和完整包一样，但 /app
 	// 对运行用户只读、重建容器也会丢掉替换结果，升级只能靠拉新镜像。
 	Container bool
@@ -215,6 +217,7 @@ type ReleasePackageUpdater struct {
 	httpClient     *http.Client
 	mirror         MirrorResolver
 	shutdown       func()
+	shutdownGrace  time.Duration
 	startHelper    func(executable, planPath, logPath string) error
 	supported      bool
 	unsupportedWhy string
@@ -380,6 +383,7 @@ func NewReleasePackageUpdater(options ReleasePackageOptions) (*ReleasePackageUpd
 		httpClient:     client,
 		mirror:         options.Mirror,
 		shutdown:       options.Shutdown,
+		shutdownGrace:  options.ShutdownGrace,
 		startHelper:    starter,
 	}
 	switch {
@@ -647,6 +651,7 @@ func (u *ReleasePackageUpdater) Download(ctx context.Context, release ReleasePac
 	plan := releaseApplyPlan{
 		Schema:           1,
 		ParentPID:        os.Getpid(),
+		ParentGraceMS:    u.shutdownGrace.Milliseconds(),
 		CurrentVersion:   u.currentVersion,
 		TargetVersion:    release.Tag,
 		InstallRoot:      u.installRoot,
@@ -738,6 +743,7 @@ func (u *ReleasePackageUpdater) InstallDownloaded(ctx context.Context) (Result, 
 		return Result{}, fmt.Errorf("read downloaded release plan: %w", err)
 	}
 	plan.ParentPID = os.Getpid()
+	plan.ParentGraceMS = u.shutdownGrace.Milliseconds()
 	// 下载和安装之间可能隔了一次重启，托管方式也可能变了（比如中途装了
 	// launchd 服务），按安装这一刻的实际情况重新判定。
 	plan.Supervisor = detectServiceSupervisor()

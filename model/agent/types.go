@@ -219,6 +219,11 @@ type Request struct {
 	// Redo 不为空时，这一版是同一轮的重新生成（对方在上一版发出前又补了话），带着
 	// 上一版已经执行过的工具调用和结果接着答，不用重查，见 ExecutedTools。
 	Redo *ExecutedTools
+	// OnExecuted 不为空时，每完成一批工具调用（结果已经进了消息历史）就把到目前为止
+	// 执行过的全部工具交换交给它，含 Redo 带进来的。调用方据此写检查点：服务中途重启，
+	// 下次启动把它当 Redo 传回来接着跑，见 assistant/turn_checkpoint.go。同步调用，
+	// 拿到的切片归调用方。
+	OnExecuted func(ExecutedTools)
 	// Directed 表示对方点名要机器人做事（群里 @ 或回复机器人、私聊）。这样的轮次里
 	// 工具失败后的提示会讲明不能静默收尾，见 directedToolFailureNoticeText。
 	Directed bool
@@ -295,6 +300,9 @@ type Step struct {
 	Error      string         `json:"error,omitempty"`
 	Skipped    bool           `json:"skipped,omitempty"`
 	DurationMS int64          `json:"duration_ms,omitempty"`
+	// Interrupted 表示这次调用被服务关停打断，Error 是 ShutdownInterruptedToolError 开头
+	// 的说明。续跑时工作区命令的这一步会换成命令的真结果。
+	Interrupted bool `json:"interrupted,omitempty"`
 }
 
 type RunPhase string
