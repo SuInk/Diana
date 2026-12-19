@@ -326,6 +326,7 @@ func TestPlainTextRejectsUnparsedCallsOnce(t *testing.T) {
 		{"pseudo_send", &llm.GenerateResponse{Text: `<send messages={["不要执行"]}/>`}, send("收到"), false},
 		{"tool_attr", &llm.GenerateResponse{Text: `<lookup task="不要执行"/>`}, send("收到"), false},
 		{"json_attr", &llm.GenerateResponse{Text: `<lookup input={"task":"不要执行"} />`}, send("收到"), false},
+		{"body_assign", &llm.GenerateResponse{Text: `<lookup>task="不要执行" aspect=square</lookup>`}, send("收到"), false},
 		{"send", send(bare), send("收到"), false},
 		{"json", &llm.GenerateResponse{Text: `{"name":"lookup","arguments":{"task":"不要执行"}}`}, send("收到"), false},
 		{"send_json", send(`我去查一下 {"tool_calls":[{"name":"lookup","args":{}}]}`), send("收到"), false},
@@ -357,12 +358,12 @@ func TestPlainTextRejectsUnparsedCallsOnce(t *testing.T) {
 
 func TestToolMarkupBoundaries(t *testing.T) {
 	defs := []llm.ToolDefinition{{Name: "lookup", Parameters: (&plainTextModeStubTool{}).InputSchema()}}
-	for _, text := range []string{"<div><lookup><task>未完成", "<tool_calls>", "<TOOL_CALL>", "<function=lookup>", "<lookup task=", "我去查 tools_execute({", "<diana-cmd>", "<tools_execute name=", `<tts input={"text":"唱一下","style":"唱歌 俏皮"} />`, `<lookup args=[1]/>`} {
+	for _, text := range []string{"<div><lookup><task>未完成", "<tool_calls>", "<TOOL_CALL>", "<function=lookup>", "<lookup task=", "我去查 tools_execute({", "<diana-cmd>", "<tools_execute name=", `<tts input={"text":"唱一下","style":"唱歌 俏皮"} />`, `<lookup args=[1]/>`, `<lookup>task="不要执行" aspect=square</lookup>`, "<lookup>\n今天的", "<lookup><title>示例</title></lookup>", `<lookup title="说明"/>`} {
 		if !ContainsToolMarkup(text, defs) {
 			t.Errorf("missed %q", text)
 		}
 	}
-	for _, text := range []string{"<lookup><title>示例</title></lookup>", `<lookup title="说明"/>`, `<react emoji="76"/>`, "<sticker>开心 得意</sticker>", `<quote id='1062048998'/>好厉害`, "`<tools_execute name='lookup'/>`", "```xml\n<diana-cmd>tools_execute({})</diana-cmd>\n```", "<div><task>例</task></div>", "`<lookup><task>值</task></lookup>`", "<tool_callback>", `{"name":"示例","status":"ok"}`, `{"name":"data","input":"正常内容"}`, "```json\n" + `{"name":"lookup","arguments":{}}` + "\n```", "~~~xml\n" + leakedXMLToolCall + "\n~~~", "```go\nlookup({})\n```"} {
+	for _, text := range []string{`<react emoji="76"/>`, "<sticker>开心 得意</sticker>", `<quote id='1062048998'/>好厉害`, "`<tools_execute name='lookup'/>`", "```xml\n<diana-cmd>tools_execute({})</diana-cmd>\n```", "<div><task>例</task></div>", "`<lookup><task>值</task></lookup>`", "<tool_callback>", `{"name":"示例","status":"ok"}`, `{"name":"data","input":"正常内容"}`, "```json\n" + `{"name":"lookup","arguments":{}}` + "\n```", "~~~xml\n" + leakedXMLToolCall + "\n~~~", "```go\nlookup({})\n```", "<div>task=1</div>", "<lookups>例</lookups>", "`<lookup>task=1</lookup>`", "<send>好的</send>"} {
 		if ContainsToolMarkup(text, defs) {
 			t.Errorf("blocked %q", text)
 		}
