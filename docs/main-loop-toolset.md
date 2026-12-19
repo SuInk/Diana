@@ -32,7 +32,7 @@
 - **系统提示的顺序是：群聊协议 → 工具规则 → 人设。** 工具规则只有几行，开头写明 schema 负责解释参数，这里只写 Telegram 相关的规则。
 - **只有 `send` 会公开。** 普通 Assistant 文字和工具结果只有模型自己能看到。直接调用 `send` 结束本轮，在 codemode 脚本里调用 `send` 不结束本轮，提示词里写了「codemode 里的 send 可先报进展再继续做事」。
 - **提醒写在工具里。** `job` 的描述写「启动后先用 send 告知」，`job` 和 `task` 的返回结果是 `started tN; tell the requester now`。
-- **等待也不靠专门的原语。** codemode 脚本里没有定时器；job 脚本调用 `tools.bash({command: "sleep …"})`，bash 默认超时 60 秒、最长 600 秒，job 总时长 1 小时，结果以 `[job jN]` 回流唤醒主模型。`cron` 支持 `15m` 这样的相对时长，到点以 `[cron cN]` 唤醒主模型。
+- **等待也不靠专门的原语。** codemode 脚本里没有定时器；job 脚本调用 `tools.bash({command: "sleep …"})`，bash 默认超时 180 秒、最长 30 分钟，job 总时长 1 小时，结果以 `[job jN]` 回流唤醒主模型。`cron` 支持 `15m` 这样的相对时长，到点以 `[cron cN]` 唤醒主模型。
 
 ## 目标
 
@@ -102,7 +102,7 @@
 
 不新增 `sleep(ms)` 原语，照雨夹雪的做法来。
 
-- Diana 工作区容器里的 `bash` 默认超时 180 秒、最长 600 秒（`BoxCommandDefaultTimeout` / `BoxCommandMaxTimeout`）；上限和雨夹雪一致，默认比雨夹雪的 60 秒长（Pi 本身默认不设超时）。
+- Diana 工作区容器里的 `bash` 默认超时 180 秒、最长 30 分钟（`BoxCommandDefaultTimeout` / `BoxCommandMaxTimeout`），都比雨夹雪的 60 秒、600 秒长（Pi 本身默认不设超时）。
 - job 脚本用的是和主回复相同的工具注册表（`runBackgroundJobScript` → `newReplyAgentRegistry`），工作区容器对当前发言者开放时就能调用 `bash`。job 总时长 60 分钟，工具调用不限次数。
 - 需要改的只是 `job` 的描述：写清楚「循环查状态 → 没轮到就 `bash sleep` → 轮到了 return，return 的内容回流给主会话」这个用法。
 - 等得更久、或者不想占着一个 job 名额时，用 `cron` 族的定时唤醒。现有的 `reminder` 和 `event_agent` 哪个能「到点交给主模型执行一段指令」，要在实现前核实。
