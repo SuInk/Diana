@@ -2132,6 +2132,11 @@ export function retryAssistantEvent(eventID: string): Promise<{ requeued: number
   return requestJSON<{ requeued: number }>(`/api/assistant/events/${encodeURIComponent(eventID)}/retry`, { method: "POST" });
 }
 
+/** 把事件页上一个已结束的后台任务按原来的目标或代码再跑一遍，返回新任务号。 */
+export function retryAssistantBackgroundTask(eventID: string, taskID: string): Promise<{ task_id: string }> {
+  return requestJSON<{ task_id: string }>(`/api/assistant/events/${encodeURIComponent(eventID)}/subtasks/${encodeURIComponent(taskID)}/retry`, { method: "POST" });
+}
+
 /** 把最近 24 小时处理失败的消息放回队列重跑，每个会话最多「回补 / 重试条数」条。profile 为空时不按机器人过滤。 */
 export function retryFailedAssistantEvents(profile = ""): Promise<{ requeued: number }> {
   return requestJSON<{ requeued: number }>(`/api/assistant/events/retry-failed?profile=${encodeURIComponent(profile)}`, { method: "POST" });
@@ -3632,6 +3637,10 @@ export interface AssistantEventSubtask {
   started_at: string;
   updated_at: string;
   finished_at?: string;
+  /** 后台 task / job 自己的 token 消耗；job 不调模型，恒为 0。 */
+  tokens?: number;
+  /** 后台 task 的各轮记录；job 是脚本里每次工具调用的摘要（只留最近 30 条）。 */
+  progress?: string[];
 }
 
 export interface AssistantEventsResponse {

@@ -52,6 +52,21 @@ func (s *SQLiteStore) migrateAgentToolCalls() error {
 			return fmt.Errorf("add inbound event subtask request: %w", err)
 		}
 	}
+	// 2026-12 加：后台任务自己的 token 消耗和逐轮进展，事件页按任务单独显示。
+	for _, column := range []struct{ name, ddl string }{
+		{"tokens", `ALTER TABLE inbound_event_subtasks ADD COLUMN tokens INTEGER NOT NULL DEFAULT 0`},
+		{"progress", `ALTER TABLE inbound_event_subtasks ADD COLUMN progress TEXT`},
+	} {
+		has, err := s.hasColumn("inbound_event_subtasks", column.name)
+		if err != nil {
+			return err
+		}
+		if !has {
+			if _, err := s.db.Exec(column.ddl); err != nil {
+				return fmt.Errorf("add inbound event subtask %s: %w", column.name, err)
+			}
+		}
+	}
 	return nil
 }
 

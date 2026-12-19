@@ -109,6 +109,10 @@ type failedEventRetryRuntime interface {
 	RetryFailedEvents(context.Context, string) (int, error)
 }
 
+type backgroundTaskRetryRuntime interface {
+	RetryBackgroundTask(ctx context.Context, eventID, taskID string) (string, error)
+}
+
 type rssWatchRuntime interface {
 	CreateRSSWatch(context.Context, assistant.RSSWatchCreateInput) (assistant.Reminder, error)
 	UpdateRSSWatch(context.Context, string, string, assistant.RSSWatchUpdateInput) (assistant.Reminder, error)
@@ -374,6 +378,7 @@ func (h *BotHandler) registerRoutes(router gin.IRouter, base string) {
 	router.GET(base+"/events/:id/trace", h.eventTrace)
 	router.GET(base+"/events/:id/trace/steps/:step", h.eventTraceStep)
 	router.POST(base+"/events/:id/retry", h.retryFailedEvent)
+	router.POST(base+"/events/:id/subtasks/:task/retry", h.retryBackgroundTask)
 	router.POST(base+"/events/retry-failed", h.retryFailedEvents)
 	router.GET(base+"/events/:id/images/:index", h.eventImage)
 	router.GET(base+"/events/:id/outbound-images/:index", h.eventOutboundImage)
@@ -1075,6 +1080,27 @@ func (h *BotHandler) retryFailedEvent(c *gin.Context) {
 	}
 	recordRequestOperation(c, h.logs, "retry_event", "已重试消息 "+id, "", h.runtimeLogMetadata())
 	c.JSON(http.StatusOK, gin.H{"requeued": 1})
+}
+
+// retryBackgroundTask 把事件页上一个已结束的后台任务按原来的目标或代码再跑一遍。
+func (h *BotHandler) retryBackgroundTask(c *gin.Context) {
+	runtime, ok := h.runtime.(backgroundTaskRetryRuntime)
+	if !ok {
+		h.writeError(c, http.StatusNotImplemented, "retry_background_task", fmt.Errorf("runtime does not support retrying background tasks"), "", h.runtimeLogMetadata())
+		return
+	}
+	eventID, taskID := strings.TrimSpace(c.Param("id")), strings.TrimSpace(c.Param("task"))
+	id, err := runtime.RetryBackgroundTask(c.Request.Context(), eventID, taskID)
+	if err != nil {
+		status := http.StatusConflict
+		if errors.Is(err, storage.ErrInboundEventSubtaskNotFound) {
+			status = http.StatusNotFound
+		}
+		h.writeError(c, status, "retry_background_task", err, "", h.runtimeLogMetadata())
+		return
+	}
+	recordRequestOperation(c, h.logs, "retry_background_task", fmt.Sprintf("已重试后台任务 %s（新任务 %s）", taskID, id), "", h.runtimeLogMetadata())
+	c.JSON(http.StatusOK, gin.H{"task_id": id})
 }
 
 // retryFailedEvents 把最近 24 小时内所有处理失败的消息放回队列重跑。

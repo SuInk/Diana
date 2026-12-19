@@ -6,6 +6,8 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -82,8 +84,7 @@ func (s *SQLiteStore) LoadInboundEventSubtasks(ctx context.Context, eventIDs []s
 		return nil, nil
 	}
 	rows, err := s.eventReader().QueryContext(ctx, `
-SELECT event_id, task_id, kind, name, COALESCE(request, ''), phase, completed, total,
-       COALESCE(detail, ''), COALESCE(error, ''), started_at, updated_at, finished_at
+SELECT `+inboundEventSubtaskColumns+`
 FROM inbound_event_subtasks
 WHERE event_id IN (`+strings.Join(placeholders, ",")+`)
 ORDER BY started_at ASC, task_id ASC
@@ -95,21 +96,9 @@ ORDER BY started_at ASC, task_id ASC
 
 	out := make(map[string][]assistant.InboundEventSubtask)
 	for rows.Next() {
-		var item assistant.InboundEventSubtask
-		var startedAt, updatedAt int64
-		var finishedAt sql.NullInt64
-		if err := rows.Scan(
-			&item.EventID, &item.TaskID, &item.Kind, &item.Name, &item.Request, &item.Phase,
-			&item.Completed, &item.Total, &item.Detail, &item.Error,
-			&startedAt, &updatedAt, &finishedAt,
-		); err != nil {
-			return nil, fmt.Errorf("scan inbound event subtask: %w", err)
-		}
-		item.StartedAt = time.Unix(startedAt, 0)
-		item.UpdatedAt = time.Unix(updatedAt, 0)
-		if finishedAt.Valid {
-			finished := time.Unix(finishedAt.Int64, 0)
-			item.FinishedAt = &finished
+		item, err := scanInboundEventSubtask(rows)
+		if err != nil {
+			return nil, err
 		}
 		out[item.EventID] = append(out[item.EventID], item)
 	}
@@ -153,4 +142,104 @@ WHERE finished_at IS NULL`
 		return 0, fmt.Errorf("interrupt unfinished inbound event subtasks: %w", err)
 	}
 	return result.RowsAffected()
+}
+
+const inboundEventSubtaskColumns = `event_id, task_id, kind, name, COALESCE(request, ''), phase, completed, total,
+       COALESCE(detail, ''), COALESCE(error, ''), started_at, updated_at, finished_at,
+       COALESCE(tokens, 0), COALESCE(progress, '')`
+
+type subtaskScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanInboundEventSubtask(row subtaskScanner) (assistant.InboundEventSubtask, error) {
+	var item assistant.InboundEventSubtask
+	var startedAt, updatedAt int64
+	var finishedAt sql.NullInt64
+	var progress string
+	if err := row.Scan(
+		&item.EventID, &item.TaskID, &item.Kind, &item.Name, &item.Request, &item.Phase,
+		&item.Completed, &item.Total, &item.Detail, &item.Error,
+		&startedAt, &updatedAt, &finishedAt, &item.Tokens, &progress,
+	); err != nil {
+		return assistant.InboundEventSubtask{}, fmt.Errorf("scan inbound event subtask: %w", err)
+	}
+	item.StartedAt = time.Unix(startedAt, 0)
+	item.UpdatedAt = time.Unix(updatedAt, 0)
+	if finishedAt.Valid {
+		finished := time.Unix(finishedAt.Int64, 0)
+		item.FinishedAt = &finished
+	}
+	if progress != "" {
+		_ = json.Unmarshal([]byte(progress), &item.Progress)
+	}
+	return item, nil
+}
+
+// SaveInboundEventSubtaskProgress 记下后台任务自己的 token 消耗和逐轮进展。和生命周期
+// 分开写：生命周期由任务调度那边落，进展和消耗只有后台任务自己知道。行还没写出来时
+// 什么也不做，等下一次更新再补上。
+func (s *SQLiteStore) SaveInboundEventSubtaskProgress(ctx context.Context, eventID, taskID string, tokens int64, progress []string) error {
+	if s == nil || s.db == nil {
+		return nil
+	}
+	eventID, taskID = strings.TrimSpace(eventID), strings.TrimSpace(taskID)
+	if eventID == "" || taskID == "" {
+		return nil
+	}
+	var encoded any
+	if len(progress) > 0 {
+		raw, err := json.Marshal(progress)
+		if err != nil {
+			return err
+		}
+		encoded = string(raw)
+	}
+	if _, err := s.db.ExecContext(ctx, `
+UPDATE inbound_event_subtasks
+SET tokens = MAX(COALESCE(tokens, 0), ?), progress = COALESCE(?, progress)
+WHERE event_id = ? AND task_id = ?
+`, tokens, encoded, eventID, taskID); err != nil {
+		return fmt.Errorf("save inbound event subtask progress: %w", err)
+	}
+	return nil
+}
+
+// ErrInboundEventSubtaskNotFound 是要找的后台任务记录不存在。
+var ErrInboundEventSubtaskNotFound = errors.New("后台任务记录不存在")
+
+// LoadInboundEventSubtask 取一条后台任务记录，重试时要用它的种类、标题和代码。
+func (s *SQLiteStore) LoadInboundEventSubtask(ctx context.Context, eventID, taskID string) (assistant.InboundEventSubtask, error) {
+	if s == nil || s.db == nil {
+		return assistant.InboundEventSubtask{}, ErrInboundEventSubtaskNotFound
+	}
+	item, err := scanInboundEventSubtask(s.eventReader().QueryRowContext(ctx, `
+SELECT `+inboundEventSubtaskColumns+`
+FROM inbound_event_subtasks
+WHERE event_id = ? AND task_id = ?
+`, strings.TrimSpace(eventID), strings.TrimSpace(taskID)))
+	if err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return assistant.InboundEventSubtask{}, ErrInboundEventSubtaskNotFound
+		}
+		return assistant.InboundEventSubtask{}, err
+	}
+	return item, nil
+}
+
+// LoadInboundEventMessage 读回入站事件原样的消息，重试后台任务要拿它找回会话和发起人。
+// 过了保留期、正文被压缩掉的旧消息返回错误。
+func (s *SQLiteStore) LoadInboundEventMessage(ctx context.Context, eventID string) (assistant.MessageEvent, error) {
+	var payload string
+	if err := s.eventReader().QueryRowContext(ctx, `SELECT COALESCE(payload, '') FROM inbound_events WHERE id = ?`, strings.TrimSpace(eventID)).Scan(&payload); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return assistant.MessageEvent{}, fmt.Errorf("消息 %s 不存在", eventID)
+		}
+		return assistant.MessageEvent{}, err
+	}
+	var event assistant.MessageEvent
+	if err := json.Unmarshal([]byte(payload), &event); err != nil || (strings.TrimSpace(event.UserID) == "" && strings.TrimSpace(event.GroupID) == "") {
+		return assistant.MessageEvent{}, errors.New("这条消息的原文已过保留期，没法再找回会话")
+	}
+	return event, nil
 }

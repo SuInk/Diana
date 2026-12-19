@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -731,6 +732,7 @@ func (r *Runtime) updateBackgroundAgent(state *backgroundAgentState, change func
 	r.subagentMu.Unlock()
 	// 后台任务要扛过重启：每次状态变化都落一份。
 	r.persistGoals()
+	r.persistBackgroundTaskProgress(snapshot)
 	return snapshot
 }
 
@@ -921,4 +923,28 @@ func (r *Runtime) suspendBackgroundOnStop(ctx context.Context, state *background
 	}
 	state.suspended = true
 	return true
+}
+
+// InboundEventSubtaskProgressStore 记下后台任务自己的 token 消耗和逐轮进展。可选接口。
+type InboundEventSubtaskProgressStore interface {
+	SaveInboundEventSubtaskProgress(ctx context.Context, eventID, taskID string, tokens int64, progress []string) error
+}
+
+// persistBackgroundTaskProgress 把后台任务的消耗和进展写到事件页那一行上：task 是各轮
+// 记录，job 是脚本里每次工具调用的摘要。
+func (r *Runtime) persistBackgroundTaskProgress(snapshot backgroundAgentState) {
+	if strings.TrimSpace(snapshot.EventID) == "" || strings.TrimSpace(snapshot.ID) == "" {
+		return
+	}
+	r.mu.RLock()
+	store, _ := r.messageStore.(InboundEventSubtaskProgressStore)
+	r.mu.RUnlock()
+	if store == nil {
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := store.SaveInboundEventSubtaskProgress(ctx, snapshot.EventID, snapshot.ID, snapshot.TokensUsed, snapshot.Notes); err != nil {
+		log.Printf("diana background task progress persist failed: %v", err)
+	}
 }
