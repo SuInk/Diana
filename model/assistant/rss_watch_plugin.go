@@ -176,7 +176,7 @@ func (p *RSSWatchPlugin) Manifest() PluginManifest {
 			{
 				Key:         rssWatchSettingXBearerToken,
 				Label:       "X API Bearer Token",
-				Description: "填了就优先用 X 官方 API 读 X 账号的时间线，按量计费（每条推文约 0.005 美元，同一条一天只计一次）。没填时读 x.com 公开主页（不用登录，只有最近几条原创和引用，不含纯转推），读不到再退回 FxTwitter 公共接口。",
+				Description: "填了就优先用 X 官方 API 读 X 账号的时间线，按量计费（每条推文约 0.005 美元，同一条一天只计一次）。没填或读不到时用有头浏览器打开 x.com 公开主页读时间线（不用登录，只有最近几条原创和引用，不含纯转推；需要本机装有 Chrome/Chromium），再读不到才退回 FxTwitter 公共接口。",
 				Type:        PluginSettingTypeString,
 				Default:     "",
 				Secret:      true,

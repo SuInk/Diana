@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -49,6 +50,10 @@ func TestMain(m *testing.M) {
 	if os.Getenv("DIANA_TEST_REAL_BROWSER") == "" {
 		missing := filepath.Join(workspaceRoot, "no-browser-in-tests")
 		browserPoolExecutable = func() string { return missing }
+	}
+	// X 订阅的浏览器读取同理：默认不起 Chrome，要测这一步的用例自己换成假的。
+	captureXOriginalsTimeline = func(context.Context, string) ([]byte, error) {
+		return nil, errors.New("tests: no browser for x.com")
 	}
 	// 分词词典是后台异步加载的,不等它就绪的话,选词结果会随测试时序漂移:
 	// 同一条用例可能这次用上词典词、下次只有 n-gram。统一开启并等到就绪,
