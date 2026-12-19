@@ -125,9 +125,9 @@ func testParallelReadsRunConcurrentlyAndKeepCallOrder(t *testing.T, wrapped bool
 func TestParallelReadsFallBackToSequentialWithSideEffects(t *testing.T) {
 	var active, peak atomic.Int32
 	search := &slowReadTool{name: WebSearchToolName, active: &active, peak: &peak, delays: map[string]time.Duration{}}
-	writer := &countingTool{name: "memory_write"}
+	writer := &countingTool{name: "memory"}
 	client := &batchClient{first: []llm.ToolCall{
-		{ID: "c1", Name: "memory_write", Arguments: map[string]any{"query": "先写"}},
+		{ID: "c1", Name: "memory", Arguments: map[string]any{"query": "先写"}},
 		{ID: "c2", Name: WebSearchToolName, Arguments: map[string]any{"query": "再搜"}},
 	}}
 	runner, err := NewRunner(client, Config{MaxSteps: 4}, NewToolRegistry(search, writer))
@@ -204,10 +204,10 @@ func TestParallelReadsRespectDeferredContracts(t *testing.T) {
 }
 
 func TestParallelWrappedReadsPreserveGuards(t *testing.T) {
-	for _, kind := range []string{"valid", "invalid", "missing", "disabled", "write", "no-loader", "string-input"} {
+	for _, kind := range []string{"valid", "invalid", "missing", "disabled", "sequential", "no-loader", "string-input"} {
 		t.Run(kind, func(t *testing.T) {
 			search := &schemaDispatchTool{countingTool: countingTool{name: WebSearchToolName}, schema: toolObjectSchema([]string{"query"}, map[string]any{"query": toolStringParam("query")})}
-			registry := NewToolRegistry(search, &countingTool{name: "write"})
+			registry := NewToolRegistry(search, &countingTool{name: "memory"})
 			runner, err := NewRunner(&batchClient{}, Config{CoreTools: []string{"common"}}, registry)
 			if err != nil {
 				t.Fatal(err)
@@ -222,15 +222,26 @@ func TestParallelWrappedReadsPreserveGuards(t *testing.T) {
 				registry.Remove(name)
 			case "disabled":
 				registry.DisableOperations("blocked", DisabledOperation{Tool: name, Field: "query", Values: []string{"news"}})
-			case "write":
-				name = "write"
+			case "sequential":
+				name = "memory"
 			case "no-loader":
 				runner.loader = nil
 			case "string-input":
 				input = `{"query":"news"}`
 			}
 			call := llm.ToolCall{Name: ToolsExecuteToolName, Arguments: map[string]any{"name": name, "input": input}}
-			_, ok := runner.parallelReadBatch([]llm.ToolCall{call, call})
+			// 第二个调用换一个查询词：同批完全相同的调用本来就退回逐个执行。
+			other := input
+			switch typed := input.(type) {
+			case map[string]any:
+				if _, isString := typed["query"].(string); isString {
+					other = map[string]any{"query": "weather"}
+				}
+			case string:
+				other = `{"query":"weather"}`
+			}
+			second := llm.ToolCall{Name: ToolsExecuteToolName, Arguments: map[string]any{"name": name, "input": other}}
+			_, ok := runner.parallelReadBatch([]llm.ToolCall{call, second})
 			want := kind == "valid" || kind == "string-input"
 			if ok != want {
 				t.Fatalf("parallel=%v, want %v", ok, want)
@@ -315,5 +326,90 @@ func TestParallelReadsPreserveIndependentImages(t *testing.T) {
 	}
 	if tool.imageURL != "" || len(images) != 2 || !strings.HasSuffix(images[0], "YQ==") || !strings.HasSuffix(images[1], "Yg==") {
 		t.Fatalf("附件未按调用隔离: %v", images)
+	}
+}
+
+// 工作区只读文件工具同一步发来多个时并行执行，结果仍按调用顺序回填。
+func TestParallelReadsIncludeWorkspaceReadTools(t *testing.T) {
+	var active, peak atomic.Int32
+	delays := map[string]time.Duration{"a": 80 * time.Millisecond, "b": 80 * time.Millisecond, "c": 80 * time.Millisecond}
+	read := &slowReadTool{name: "read", active: &active, peak: &peak, delays: delays}
+	grep := &slowReadTool{name: "grep", active: &active, peak: &peak, delays: delays}
+	list := &slowReadTool{name: "list_files", active: &active, peak: &peak, delays: delays}
+	client := &batchClient{first: []llm.ToolCall{
+		{ID: "c1", Name: "read", Arguments: map[string]any{"query": "a"}},
+		{ID: "c2", Name: "grep", Arguments: map[string]any{"query": "b"}},
+		{ID: "c3", Name: "list_files", Arguments: map[string]any{"query": "c"}},
+	}}
+	runner, err := NewRunner(client, Config{MaxSteps: 6}, NewToolRegistry(read, grep, list))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runner.Run(context.Background(), Request{Messages: []llm.Message{{Role: llm.RoleUser, Content: "看看这几个文件"}}}); err != nil {
+		t.Fatal(err)
+	}
+	if peak.Load() < 2 {
+		t.Fatalf("workspace read tools should run concurrently, peak=%d", peak.Load())
+	}
+	results := toolResults(client.requests[1])
+	if len(results) != 3 || !strings.Contains(results[0].Content, "a") || !strings.Contains(results[1].Content, "b") || !strings.Contains(results[2].Content, "c") {
+		t.Fatalf("results must follow call order: %+v", results)
+	}
+}
+
+// 默认并行：没登记成顺序的工具（这里模拟 bash）和只读工具同批并行；同批完全相同的调用和
+// 登记为顺序的工具都退回逐个执行。
+func TestParallelByDefaultExceptSequentialAndDuplicates(t *testing.T) {
+	var active, peak atomic.Int32
+	delays := map[string]time.Duration{"a": 80 * time.Millisecond, "b": 80 * time.Millisecond}
+	bash := &slowReadTool{name: "bash", active: &active, peak: &peak, delays: delays}
+	read := &slowReadTool{name: "read", active: &active, peak: &peak, delays: delays}
+	runner, err := NewRunner(&batchClient{}, Config{MaxSteps: 6}, NewToolRegistry(bash, read, &countingTool{name: "memory"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(name, query string) llm.ToolCall {
+		return llm.ToolCall{Name: name, Arguments: map[string]any{"query": query}}
+	}
+	if _, ok := runner.parallelReadBatch([]llm.ToolCall{call("bash", "a"), call("read", "b")}); !ok {
+		t.Fatal("unregistered tools should run in parallel by default")
+	}
+	if _, ok := runner.parallelReadBatch([]llm.ToolCall{call("bash", "a"), call("memory", "b")}); ok {
+		t.Fatal("a sequential tool must make the whole batch sequential")
+	}
+	if _, ok := runner.parallelReadBatch([]llm.ToolCall{call("bash", "a"), call("bash", "a")}); ok {
+		t.Fatal("identical calls must fall back to sequential duplicate handling")
+	}
+}
+
+// 照 Pi 的 file-mutation-queue：同一路径的写入互斥，不同路径不互相等待。
+func TestLockFilePathSerializesSamePath(t *testing.T) {
+	root := t.TempDir()
+	unlock := lockFilePath(root, "a.txt")
+	acquired := make(chan struct{})
+	go func() {
+		defer lockFilePath(root, "./a.txt")()
+		close(acquired)
+	}()
+	otherDone := make(chan struct{})
+	go func() {
+		defer lockFilePath(root, "b.txt")()
+		close(otherDone)
+	}()
+	select {
+	case <-otherDone:
+	case <-time.After(time.Second):
+		t.Fatal("a different path must not wait")
+	}
+	select {
+	case <-acquired:
+		t.Fatal("the same path must wait for the first writer")
+	case <-time.After(50 * time.Millisecond):
+	}
+	unlock()
+	select {
+	case <-acquired:
+	case <-time.After(time.Second):
+		t.Fatal("the second writer must proceed after unlock")
 	}
 }
