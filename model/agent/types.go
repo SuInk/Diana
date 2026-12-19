@@ -195,8 +195,12 @@ type MidTurnSendInput struct {
 
 // FinalizeFile 是模型在 send 的 files 数组里附带的工作区文件或图片。
 type FinalizeFile struct {
-	Path string `json:"path"`
-	As   string `json:"as,omitempty"`
+	Path string `json:"path,omitempty"`
+	// MessageID 指向聊天记录里带图片或文件的消息，和 Path 二选一：直接发出那条里的原件，
+	// 不必先 download 进工作区再发。
+	MessageID  string `json:"message_id,omitempty"`
+	MediaIndex int    `json:"media_index,omitempty"`
+	As         string `json:"as,omitempty"`
 }
 
 type Request struct {
