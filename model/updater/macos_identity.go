@@ -107,6 +107,11 @@ func restoreMacOSIdentity(executable string) error {
 		return nil
 	}
 	if bundle := enclosingMacOSAppBundle(executable); bundle != "" {
+		// Developer ID 签名、公证过的 bundle 身份本来就固定，重签反而把签名和
+		// 公证票据抹掉，Gatekeeper 下次就拦。
+		if macOSDeveloperSigned(bundle) {
+			return nil
+		}
 		return resignMacOSPath(bundle)
 	}
 	return resignMacOSPath(executable)

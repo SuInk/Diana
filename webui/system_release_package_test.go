@@ -64,6 +64,15 @@ func TestPlatformPackageRuleTakesLastSupportedRule(t *testing.T) {
 	if rule, ok := platformPackageRule(rules, "darwin", "arm64"); !ok || rule.Asset != "diana-macos-arm64.tar.gz" {
 		t.Fatalf("darwin rule = %#v, %v", rule, ok)
 	}
+	// macOS 的签名 .app 排在最后：新更新器取它，旧更新器还是取第一条 tar.gz。
+	macRules := []ReleasePackageRule{
+		{OS: "darwin", Arch: "arm64", Asset: "diana-macos-arm64.tar.gz", Format: "tar.gz"},
+		{OS: "darwin", Arch: "arm64", Asset: "diana-macos-arm64", Format: "exe"},
+		{OS: "darwin", Arch: "arm64", Asset: "diana-macos-arm64.zip", Format: "app.zip"},
+	}
+	if rule, ok := platformPackageRule(macRules, "darwin", "arm64"); !ok || rule.Asset != "diana-macos-arm64.zip" {
+		t.Fatalf("darwin app rule = %#v, %v", rule, ok)
+	}
 	if _, ok := platformPackageRule(rules, "windows", "amd64"); ok {
 		t.Fatal("windows has no rule")
 	}

@@ -150,6 +150,38 @@ func TestBundledGiteaMCPCommandPrefersNeighbourBinary(t *testing.T) {
 	}
 }
 
+// 主程序在签好名的 Diana.app 里时，bundle 里放不了别的文件，gitea-mcp 只会放在 .app 旁边。
+func TestBundledCommandLooksBesideMacOSAppBundle(t *testing.T) {
+	name := bundledGiteaMCPName()
+	root := t.TempDir()
+	macOSDir := filepath.Join(root, "Diana.app", "Contents", "MacOS")
+	if err := os.MkdirAll(macOSDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	beside := filepath.Join(root, name)
+	if err := os.WriteFile(beside, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := bundledCommandIn(macOSDir, name); got != beside {
+		t.Fatalf("没找到 .app 旁边那份：%q", got)
+	}
+	inside := filepath.Join(macOSDir, name)
+	if err := os.WriteFile(inside, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := bundledCommandIn(macOSDir, name); got != inside {
+		t.Fatalf("bundle 里有一份时应当优先用它：%q", got)
+	}
+	// 不是 .app 的普通目录只看自己。
+	plain := filepath.Join(root, "plain", "Contents", "MacOS")
+	if err := os.MkdirAll(plain, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got := bundledCommandIn(plain, name); got != name {
+		t.Fatalf("普通目录不该往上找：%q", got)
+	}
+}
+
 // giteaAPIStub 扮演一个 Gitea 实例：只认一个令牌，其余一律 401。
 func giteaAPIStub(t *testing.T, validToken string) *httptest.Server {
 	t.Helper()

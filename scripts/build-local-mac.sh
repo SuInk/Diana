@@ -36,10 +36,15 @@ if [[ "$OUTPUT" == *.app ]]; then
 	TEMP_APP="$APP_PARENT/.$APP_NAME.new.$$"
 	APP_BINARY="$TEMP_APP/Contents/MacOS/diana"
 	PDF_HELPER="$TEMP_APP/Contents/MacOS/diana-pdf-vision"
-	mkdir -p "$TEMP_APP/Contents/MacOS"
+	mkdir -p "$TEMP_APP/Contents/MacOS" "$TEMP_APP/Contents/Resources"
 	trap 'rm -rf "$TEMP_APP"' EXIT
 
-	cp "$ROOT/packaging/macos/Info.plist" "$TEMP_APP/Contents/Info.plist"
+	# Info.plist 里的版本号是占位符；开发版写 0.0.0，免得 Finder 显示 __VERSION__。
+	PLIST_VERSION="${BUILD_VERSION#v}"
+	PLIST_VERSION="${PLIST_VERSION%%[-+]*}"
+	[[ "$PLIST_VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || PLIST_VERSION="0.0.0"
+	sed "s/__VERSION__/$PLIST_VERSION/g" "$ROOT/packaging/macos/Info.plist" >"$TEMP_APP/Contents/Info.plist"
+	cp "$ROOT/packaging/macos/Diana.icns" "$ROOT/packaging/macos/MenuBarIcon.png" "$ROOT/packaging/macos/MenuBarIcon@2x.png" "$TEMP_APP/Contents/Resources/"
 	"$GO_BIN" build -trimpath -ldflags "$BUILD_LDFLAGS" -o "$APP_BINARY" ./cmd/diana
 	MACOS_ARCH="$(uname -m)"
 	xcrun swiftc -O -target "${MACOS_ARCH}-apple-macos12.0" \

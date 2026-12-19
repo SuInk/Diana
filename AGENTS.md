@@ -106,7 +106,7 @@
 - 如果存在升级前置条件或首次手动升级边界，必须明确说明。例如旧版本尚未包含 Release 自更新器时，不能暗示它可以通过 WebUI 自更新。
 - 升级指南必须分别覆盖适用的部署方式：完整 Release 包、Docker、源码部署。
 - Release 的 `安装与下载` 和 `升级指南` 必须以发布基线的 README 为准，直接提供与 README 一致、可执行的一键安装命令（macOS/Linux Shell、Windows PowerShell），并保持 Docker 命令、权限要求及升级方式一致。发布前逐项核对，不得只写手动下载解压步骤或仅放 README 链接代替命令；README 没有提供的一键方式不得自行编造。
-- 手动下载：Windows 是单个 `diana-windows-amd64.exe`，双击运行；macOS、Linux、Termux 是单个程序 `diana-macos-<架构>`、`diana-linux-<架构>`、`diana-android-arm64`，`chmod +x` 后在所在文件夹里运行（macOS 浏览器下载的要先去掉隔离标记）。都无需单独部署 WebUI 或安装 Node.js。`安装与下载` 必须给出按平台的下载直链表，并写明安卓包是 Termux 里跑的服务端、不是 App。不修改历史 Release 资产。发布前以实际产物核对这些说明。
+- 手动下载：Windows 是单个 `diana-windows-amd64.exe`，双击运行；macOS 主推 `diana-macos-<架构>.zip`，双击解压出 Diana.app、拖进「应用程序」后双击打开（菜单栏图标、免密打开控制台、登录时自动启动）；命令行用的 macOS、Linux、Termux 是单个程序 `diana-macos-<架构>`、`diana-linux-<架构>`、`diana-android-arm64`，`chmod +x` 后在所在文件夹里运行（macOS 浏览器下载的要先去掉隔离标记）。都无需单独部署 WebUI 或安装 Node.js。`安装与下载` 必须给出按平台的下载直链表，并写明安卓包是 Termux 里跑的服务端、不是 App。不修改历史 Release 资产。发布前以实际产物核对这些说明。
 - PR 链接只能作为补充，不能代替更新点；引用时必须带标题或摘要，不能在相关链接中只写裸 PR 编号。
 - Release 正文末尾应提供完整版本对比链接，例如 `vX.Y.Z...vA.B.C`。
 
@@ -115,5 +115,6 @@
 - 发布前：`gofmt -l .`、`git diff --check`、`scripts/test-serial.sh ./...`、前端依赖安装与生产构建都通过；依赖有变时跑安全审计。安装平台、依赖或升级流程变了，同步更新 `skills/diana-install/SKILL.md`。
 - 发布 PR 等 CI 全绿（Go、前端、各平台交叉编译、Docker）再合并打标签。
 - 标签构建后检查：Release 不是 Draft，正式版不是 Prerelease、Beta/RC 是；资产数量与 CI 产物矩阵一致（命名和清单规则见 [docs/update-channels.md](docs/update-channels.md#发布产物)）；Docker 版本标签已生成，预发布不覆盖 `latest`。
-- 实际下载 `diana-macos-arm64`、`diana-windows-amd64.exe`、`diana-linux-amd64` 和 `latest.json`，SHA-256 与清单、Release 页面都一致，macOS 程序能直接启动。
+- 实际下载 `diana-macos-arm64`、`diana-macos-arm64.zip`、`diana-windows-amd64.exe`、`diana-linux-amd64` 和 `latest.json`，SHA-256 与清单、Release 页面都一致，macOS 程序能直接启动；`Diana.app` 过 `spctl -a -vv`（显示 Notarized Developer ID），浏览器下载后双击能打开。
+- macOS `Diana.app` 在 CI 的 Linux 机器上用 rcodesign 签名、公证，凭据在仓库 Secrets（`MACOS_CERT_P12`、`MACOS_CERT_PASSWORD`、`APPLE_API_KEY_P8`、`APPLE_API_KEY_ID`、`APPLE_API_ISSUER_ID`），用 `scripts/setup-macos-signing.sh` 写入。缺 Secrets 时 CI 照样出包，但只是 ad-hoc 签名并告警，正式版发布前确认没有这条告警。
 - 以上全部完成前不说发布成功；结束后清理临时文件和预览服务，`git status --short` 干净。

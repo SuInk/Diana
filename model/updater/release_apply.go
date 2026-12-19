@@ -54,6 +54,12 @@ type releaseApplyPlan struct {
 	// 兼容软链接，Launchers 里的启动入口把旧名字换成新名字。见 release_rename.go。
 	RenamedExecutable string   `json:"renamed_executable,omitempty"`
 	Launchers         []string `json:"launchers,omitempty"`
+	// BundlePath 不为空时整个 macOS .app 换成 StagedBundle（app.zip 的更新）。
+	// ExecutablePath 指向换好之后 bundle 里的程序。
+	BundlePath   string `json:"bundle_path,omitempty"`
+	StagedBundle string `json:"staged_bundle,omitempty"`
+	// HelperPath 是更新助手的位置。旧计划没有这个字段，助手在 WorkRoot 下的固定名字。
+	HelperPath string `json:"helper_path,omitempty"`
 }
 
 type releaseUpdateState struct {
@@ -240,6 +246,23 @@ func validateReleaseApplyPlan(plan releaseApplyPlan) error {
 			return errors.New("updater: optional package file escapes an allowed root")
 		}
 	}
+	if plan.HelperPath != "" && !pathWithin(plan.WorkRoot, plan.HelperPath) {
+		return errors.New("updater: update helper escapes the update workspace")
+	}
+	if plan.BundlePath != "" || plan.StagedBundle != "" {
+		if !strings.EqualFold(filepath.Ext(plan.BundlePath), ".app") || !pathWithin(plan.InstallRoot, plan.BundlePath) {
+			return errors.New("updater: app bundle escapes the install root")
+		}
+		if !pathWithin(plan.BundlePath, plan.ExecutablePath) {
+			return errors.New("updater: executable is not inside the app bundle")
+		}
+		if !pathWithin(plan.WorkRoot, plan.StagedBundle) || !pathWithin(plan.StagedBundle, plan.StagedExecutable) {
+			return errors.New("updater: staged app bundle escapes the update workspace")
+		}
+		if plan.RenamedExecutable != "" {
+			return errors.New("updater: app bundle updates do not rename the program")
+		}
+	}
 	if err := validateServiceSupervisor(plan.Supervisor); err != nil {
 		return err
 	}
@@ -278,6 +301,10 @@ func applyReleasePlan(plan releaseApplyPlan, hooks releaseApplyHooks) error {
 	}
 	files := []releaseApplyFile{
 		{Target: launchPlan.ExecutablePath, Staged: plan.StagedExecutable},
+	}
+	if plan.BundlePath != "" {
+		// 整个 .app 换：签名封印的是整个 bundle，只换程序会让签名失效。
+		files[0] = releaseApplyFile{Target: plan.BundlePath, Staged: plan.StagedBundle}
 	}
 	files = append(files, plan.OptionalFiles...)
 	switched, err := switchReleaseFiles(plan.InstallRoot, plan.BackupRoot, files)

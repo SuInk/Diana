@@ -441,11 +441,21 @@ func bundledCommandIn(dir, name string) string {
 	return name
 }
 
-// bundledCommandPath 判断这个目录里到底有没有这份二进制。
+// bundledCommandPath 判断这个目录里到底有没有这份二进制。主程序装在 macOS 的
+// .app 里（dir 是 Diana.app/Contents/MacOS）时也看 .app 所在的目录：签好名的 bundle
+// 里不能再放别的文件，主人的 gitea-mcp 这类二进制只会放在 .app 旁边。
 func bundledCommandPath(dir, name string) (string, bool) {
-	path := filepath.Join(dir, name)
-	if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
-		return path, true
+	dirs := []string{dir}
+	if contents := filepath.Dir(dir); strings.EqualFold(filepath.Base(dir), "MacOS") && strings.EqualFold(filepath.Base(contents), "Contents") {
+		if bundle := filepath.Dir(contents); strings.EqualFold(filepath.Ext(bundle), ".app") {
+			dirs = append(dirs, filepath.Dir(bundle))
+		}
+	}
+	for _, candidate := range dirs {
+		path := filepath.Join(candidate, name)
+		if info, err := os.Stat(path); err == nil && info.Mode().IsRegular() {
+			return path, true
+		}
 	}
 	return "", false
 }

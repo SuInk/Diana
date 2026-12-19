@@ -33,6 +33,7 @@ import (
 	"github.com/SuInk/diana/internal/backup"
 	"github.com/SuInk/diana/internal/dlog"
 	"github.com/SuInk/diana/internal/localembed"
+	"github.com/SuInk/diana/internal/macmenubar"
 	"github.com/SuInk/diana/internal/termux"
 	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/assistant"
@@ -285,6 +286,9 @@ func main() {
 		}
 		return
 	}
+	// Finder 双击的 Diana.app 要先换到它自己的数据目录，子命令（diana passwd 之类）
+	// 也得找得到同一份数据，所以赶在 handleCLI 之前。
+	launch := prepareMacAppLaunch()
 	if handled, err := handleCLI(os.Args[1:]); handled {
 		if err != nil {
 			_, _ = fmt.Fprintf(os.Stderr, "diana: %v\n", err)
@@ -292,6 +296,15 @@ func main() {
 		}
 		return
 	}
+	if launch == macmenubar.LaunchMenuBar {
+		runWithMenuBar()
+		return
+	}
+	runServer()
+}
+
+// runServer 跑 Diana 服务直到收到退出信号。
+func runServer() {
 	appCfg, err := loadAppConfig(resolveConfigPath(os.Args[1:]))
 	if err != nil {
 		_, _ = fmt.Fprintf(os.Stderr, "%v\n", err)
@@ -805,6 +818,20 @@ func main() {
 	authHandler.SetLogStore(sqliteStore)
 	authHandler.Register(router)
 	webui.RegisterDataBackup(router, backupStore, sqliteStore)
+	if macmenubar.Active() {
+		// 双击打开的 Diana.app：菜单栏「打开控制台」用一次性链接直接登录，
+		// 用户不需要知道那个随机生成的管理员密码。
+		launchLogin := webui.NewLaunchLogin(authManager)
+		launchLogin.Register(router)
+		consoleURL := webuiAddress(appCfg)
+		macmenubar.SetConsoleLink(func() string {
+			token, err := launchLogin.Issue()
+			if err != nil {
+				return consoleURL
+			}
+			return consoleURL + webui.AuthLaunchPath + "?token=" + token
+		})
+	}
 	// ownerLoginHandler 在 botRuntime 创建后注册（见下方）。
 	// 默认谁都不信：ClientIP() 直接取 TCP 对端地址，伪造 X-Forwarded-For 无效。
 	// 但套上反向代理之后所有请求的对端地址都是代理自己，按来源计数的限流会退化
@@ -965,6 +992,11 @@ func main() {
 
 	log.Printf("webui listening on http://%s (监听地址；Docker 请使用宿主机地址和映射端口访问)", listener.Addr())
 	logStartupDone()
+	macmenubar.SetStatus("运行中 · " + strings.TrimPrefix(webuiAddress(appCfg), "http://"))
+	if macAppFreshDataDir {
+		// 第一次双击打开：直接把控制台开出来（已经登录好），不然用户只看到菜单栏多了个图标。
+		macmenubar.OpenConsole()
+	}
 	server := &http.Server{
 		Handler:           router,
 		ReadHeaderTimeout: 10 * time.Second,
