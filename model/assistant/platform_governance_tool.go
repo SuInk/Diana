@@ -95,9 +95,6 @@ func (t *dianaPlatformTool) runGovernance(ctx context.Context, input map[string]
 		t.runtime.recordPlatformInterfaceOperation(t.event, operation, access, owner, target, platformRefusal(err))
 		return "", err
 	}
-	if t.event.Kind != EventKindGroup || strings.TrimSpace(t.event.GroupID) == "" {
-		return "", fmt.Errorf("群管理操作只能在群里执行")
-	}
 	groupID := t.resolveGroupID(input)
 	actor, authErr := t.authorizeModeration(ctx, groupID)
 	var preParsedReq *governanceRequest
