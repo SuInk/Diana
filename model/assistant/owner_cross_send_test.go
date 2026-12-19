@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/SuInk/diana/model/agent"
 )
 
 func qqOwnerGroupEvent() MessageEvent {
@@ -141,5 +143,28 @@ func TestSendTargetUnresolvableAliasKeepsPlaceholder(t *testing.T) {
 	}
 	if toolDefaultsEmptyIdentityToSpeaker("send", "message_id") {
 		t.Fatal("only target keys need the placeholder")
+	}
+}
+
+// files 项带 from_profile_id/from_group_id 时从那个会话按 message_id 取附件；非主人不能跨会话取。
+func TestSendFilesFromOtherSessionOwnerOnly(t *testing.T) {
+	r, _, _ := crossPlatformFixture(t)
+	cached := filepath.Join(t.TempDir(), "media.png")
+	png := []byte("\x89PNG\r\n\x1a\n" + strings.Repeat("\x00", 64))
+	if err := os.WriteFile(cached, png, 0600); err != nil {
+		t.Fatal(err)
+	}
+	tg := MessageEvent{ProfileID: "tg", ContextNamespace: "tg", Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-1001", UserID: "31415", MessageID: "77", Time: 100,
+		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"file": "a.png", "cached_file": cached}}}}
+	r.remember(tg)
+	item := agent.FinalizeFile{MessageID: "77", FromProfileID: "tg", FromGroupID: "-1001"}
+	prepared, err := r.prepareFinalizeFiles(t.Context(), qqOwnerGroupEvent(), true, []agent.FinalizeFile{item})
+	if err != nil || len(prepared.photos) != 1 {
+		t.Fatalf("owner prepared=%+v err=%v", prepared, err)
+	}
+	member := qqOwnerGroupEvent()
+	member.UserID = "55555"
+	if _, err := r.prepareFinalizeFiles(t.Context(), member, false, []agent.FinalizeFile{item}); err == nil {
+		t.Fatal("non-owner read another bot's attachment")
 	}
 }

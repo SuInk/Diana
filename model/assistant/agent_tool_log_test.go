@@ -150,8 +150,8 @@ func TestAgentRunObserverRedactsGitHubFile(t *testing.T) {
 	ctx := runtime.withDebugTraceContext(t.Context(), event)
 	runtime.agentRunObserver(event)(ctx, agent.RunEvent{
 		Phase:      agent.RunPhaseToolCompleted,
-		Tool:       dianaGitHubReadFileToolName,
-		ToolInput:  map[string]any{"repository": "acme/demo", "path": "private-path"},
+		Tool:       dianaGitHubToolName,
+		ToolInput:  map[string]any{"operation": "read_file", "repository": "acme/demo", "path": "private-path"},
 		ToolOutput: `{"ok":true,"operation":"read_file","file":{"content":"private-source"}}`,
 		Error:      "GitHub rejected private-token",
 	})

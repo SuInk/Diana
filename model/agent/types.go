@@ -213,6 +213,11 @@ type FinalizeFile struct {
 	Filename string   `json:"filename,omitempty"`
 	// Preview 为 nil 时按插件设置决定要不要先发一张渲染预览图。
 	Preview *bool `json:"preview,omitempty"`
+	// FromGroupID、FromProfileID、FromUserID 指 message_id 所在的别的会话（群、名下另一台
+	// 机器人、私聊），照抄检索结果里的会话参数；只有主人能从别的会话取。
+	FromGroupID   string `json:"from_group_id,omitempty"`
+	FromProfileID string `json:"from_profile_id,omitempty"`
+	FromUserID    string `json:"from_user_id,omitempty"`
 }
 
 // HasSource 报告这一项有没有可发的来源。

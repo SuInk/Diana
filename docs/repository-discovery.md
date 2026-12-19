@@ -19,7 +19,7 @@
 
 ## 阅读仓库内容
 
-只看 README 或单个文件时，用 `github_read_file` 传入 `repository` 和 `path`（如 `README.md`）。路径不确定时先用 `github` 的 `list_files` 列目录。可指定分支、标签、提交或 PR 编号，长文件按返回的行号续读。
+只看 README 或单个文件时，用 `github` 的 `read_file` 传入 `repository` 和 `path`（如 `README.md`）。路径不确定时先用 `github` 的 `list_files` 列目录。可指定分支、标签、提交或 PR 编号，长文件按返回的行号续读。
 
 需要分析公开仓库整体实现、跨文件检索或修改代码时，优先用 `bash` 在当前会话的工作区容器里执行 `git clone --depth 1`，再在本地检索。没有容器权限或克隆失败时，可以按目录和文件读取。私有仓库沿用 GitHub 工具的授权检查，不把凭据或私有源码放进群共享工作区。
 
@@ -29,5 +29,5 @@
 - **不返回 `watchers_count`。** GitHub 在这个字段上回填的是 star 数而不是订阅人数，一起返回只会让模型以为拿到了第三个独立指标。真正的订阅数是 `subscribers_count`，而仓库搜索接口不提供，两个操作的字段无法对齐。
 - **`repo_search` 只搜公开仓库。** 它走的是公共凭据，带 Token 时 GitHub 会把这个 Token 看得见的私有仓库一并搜出来。查询里固定拼上 `is:public`，返回结果再按 `private` 过一遍，两道都不省。
 - **限定符由后端拼。** `query` 只收普通关键词，`language:`、`sort:` 这类限定符和布尔操作一律拒绝，和 Issue 搜索同一套校验；按语言筛选走 `language` 参数，换排序走 `sort`。校验不碰网络，注入类输入零请求被拒。
-- **`repo` 按仓库可见性分流。** 它和 `get`、`pull_files`、`commit_files`、`compare_files`、`github_read_file`、`list_files` 走同一套读 ACL：公开仓库全员可读，私有仓库允许主人和该仓库的授权管理人员读取（含群聊）；单独的「私有仓库源码读取授权」仅在私聊生效，不能靠「只看 star 数」绕过授权。
+- **`repo` 按仓库可见性分流。** 它和 `get`、`pull_files`、`commit_files`、`compare_files`、`read_file`、`list_files` 走同一套读 ACL：公开仓库全员可读，私有仓库允许主人和该仓库的授权管理人员读取（含群聊）；单独的「私有仓库源码读取授权」仅在私聊生效，不能靠「只看 star 数」绕过授权。
 - **两者都不进操作审计。** 纯查询不写 GitHub，也不把这一轮回复标成有外部副作用。

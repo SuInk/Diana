@@ -77,6 +77,8 @@ func (p RelationshipPolicy) allowedAgentToolNames() map[string]bool {
 		dianaNotebookToolName:    true,
 		dianaVersionToolName:     true,
 		dianaThreadStateToolName: true,
+		// 更正认错的图片摘要，群友谁都能指出；有没有可改的缓存在注册时判断，见 image_fix_tool.go。
+		dianaImageFixToolName:    true,
 		dianaStickerToolName:     true,
 		dianaReactionToolName:    true,
 		dianaPluginMediaToolName: true,

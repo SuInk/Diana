@@ -33,15 +33,17 @@ func cronToolFamily() agent.ToolFamily {
 	}
 }
 
-// notesToolFamily 把长期记忆、世界书/黑话本与会话进行状态收成一个 notes 族。
+// notesToolFamily 把长期记忆、世界书/黑话本、会话进行状态和图片摘要更正收成一个 notes 族。
+// image_fix 不写 Summary：它的描述里「什么时候必须调、什么不算」是触发条件，压成一句会漏调。
 func notesToolFamily() agent.ToolFamily {
 	return agent.ToolFamily{
 		Name:        dianaNotesFamilyName,
-		Description: "查询或维护长期记忆、世界书/黑话本与当前会话进行状态。",
+		Description: "查询或维护长期记忆、世界书/黑话本、当前会话进行状态，更正认错的图片摘要。",
 		Members: []agent.ToolFamilyMember{
 			{Action: "memory", Tool: dianaMemoryToolName, Summary: "搜索、读取或遗忘长期记忆与历史摘要"},
 			{Action: "notebook", Tool: dianaNotebookToolName, Summary: "查写世界书、黑话梗、群规约定或待办条目"},
 			{Action: "thread", Tool: dianaThreadStateToolName, Summary: "读写当前会话进行中的状态便签"},
+			{Action: "image_fix", Tool: dianaImageFixToolName},
 		},
 	}
 }

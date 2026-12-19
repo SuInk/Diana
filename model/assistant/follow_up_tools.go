@@ -26,7 +26,6 @@ var followUpReadOnlyTools = []string{
 	sandboxedBrowserToolName,
 	dianaChatHistoryToolName,
 	dianaGitHubToolName,
-	dianaGitHubReadFileToolName,
 	dianaVersionToolName,
 }
 

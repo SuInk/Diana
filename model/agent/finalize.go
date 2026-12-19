@@ -318,15 +318,18 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"path":        toolStringParam("工作区相对路径；和 message_id 二选一"),
-				"message_id":  toolStringParam("聊天记录里带图片或文件的消息 ID，直接发出那条里的原件"),
-				"media_index": map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "仅与 message_id 同用，第几个图片或文件，从 1 起，只有一个可省略"},
-				"as":          toolEnumParam("auto（默认）/photo/document；markdown 把 message_id 指的聊天文本附件转成 .md", "auto", "photo", "document", "markdown"),
-				"content":     toolStringParam("完整文件内容（UTF-8 文本），打包成 filename 发出"),
-				"paths":       toolStringArrayParam("几个工作区文本文件按顺序接成一个，以 filename 发出"),
-				"draft_id":    toolStringParam("本轮工具返回的正文版本，替代 content"),
-				"filename":    toolStringParam("content、paths、draft_id 必填：带扩展名、不含目录的文件名，如 main.go；文章和长文本默认 .md"),
-				"preview":     toolBoolParam("先发一张渲染预览图（SVG、Mermaid、Markdown、HTML、代码），不填按设置；草稿默认不附"),
+				"path":            toolStringParam("工作区相对路径；和 message_id 二选一"),
+				"message_id":      toolStringParam("聊天记录里带图片或文件的消息 ID，直接发出那条里的原件"),
+				"media_index":     map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "仅与 message_id 同用，第几个图片或文件，从 1 起，只有一个可省略"},
+				"as":              toolEnumParam("auto（默认）/photo/document；markdown 把 message_id 指的聊天文本附件转成 .md", "auto", "photo", "document", "markdown"),
+				"content":         toolStringParam("完整文件内容（UTF-8 文本），打包成 filename 发出"),
+				"paths":           toolStringArrayParam("几个工作区文本文件按顺序接成一个，以 filename 发出"),
+				"draft_id":        toolStringParam("本轮工具返回的正文版本，替代 content"),
+				"filename":        toolStringParam("content、paths、draft_id 必填：带扩展名、不含目录的文件名，如 main.go；文章和长文本默认 .md"),
+				"preview":         toolBoolParam("先发一张渲染预览图（SVG、Mermaid、Markdown、HTML、代码），不填按设置；草稿默认不附"),
+				"from_group_id":   toolStringParam("仅主人：message_id 在别的群时填那个群，照抄检索结果"),
+				"from_profile_id": toolStringParam("仅主人：message_id 在名下另一台机器人那边时填它的机器人 ID"),
+				"from_user_id":    toolStringParam("仅主人：message_id 在某人的私聊里时填那个账号"),
 			},
 		},
 	}
@@ -382,7 +385,11 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 			if flag, ok := typed["preview"].(bool); ok {
 				preview = &flag
 			}
-			file := FinalizeFile{Path: path, MessageID: messageID, Content: content, Paths: paths, DraftID: strings.TrimSpace(draftID), Filename: strings.TrimSpace(filename), Preview: preview}
+			fromGroup, _ := typed["from_group_id"].(string)
+			fromProfile, _ := typed["from_profile_id"].(string)
+			fromUser, _ := typed["from_user_id"].(string)
+			file := FinalizeFile{Path: path, MessageID: messageID, Content: content, Paths: paths, DraftID: strings.TrimSpace(draftID), Filename: strings.TrimSpace(filename), Preview: preview,
+				FromGroupID: strings.TrimSpace(fromGroup), FromProfileID: strings.TrimSpace(fromProfile), FromUserID: strings.TrimSpace(fromUser)}
 			if !file.HasSource() {
 				continue
 			}

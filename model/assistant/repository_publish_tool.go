@@ -37,10 +37,9 @@ const (
 	// diana_x2e_repository_issues，是模型照着上下文里的旧名字调的。所以这个名字
 	// 一旦定下就不再改：历史里所有该工具的调用都按这个名字记，换名字会让它们失去
 	// 定义，还要清一次前缀缓存。
-	dianaGitHubToolName         = "github"
-	dianaGitHubReadFileToolName = "github_read_file"
-	repositoryIssueBodyLimit    = 60_000
-	repositoryIssueTitleLimit   = 256
+	dianaGitHubToolName       = "github"
+	repositoryIssueBodyLimit  = 60_000
+	repositoryIssueTitleLimit = 256
 	// repositoryIssueConfirmationCodeLength 是确认码取草稿 ID 前缀的长度。
 	// 6 位十六进制既短到能手打，又不可能在正常聊天里被无意打出来。
 	repositoryIssueConfirmationCodeLength = 6
@@ -345,7 +344,7 @@ func (t *dianaGitHubTool) Description() string {
 		head = "找仓库、点 Star、读代码，搜索管理 Issues，评论和 review PR"
 	}
 	description := head + `；具体做什么由 operation 决定。授权管理人员对该仓库的读写权限在私聊和群聊均生效；写入仍需白名单、有效凭据和后续用户文字确认（主人点 Star 除外）。单独源码读取授权仅限私聊，群聊结果会展示在当前群。
-推荐仓库用 repo_search/repo 查 star 和推送时间，不靠网页搜索。读 README 或 /blob 文件用 github_read_file，列目录用 list_files。看 /pull、/commit、/compare 的 diff 分别用 pull_files、commit_files、compare_files。review 前先 pull_files；review 只评论，不批准不合并。update/close/reopen 仅 Issue，改前先 get。`
+推荐仓库用 repo_search/repo 查 star 和推送时间，不靠网页搜索。读 README 或 /blob 文件用 read_file（必填 path），列目录用 list_files。看 /pull、/commit、/compare 的 diff 分别用 pull_files、commit_files、compare_files。review 前先 pull_files；review 只评论，不批准不合并。update/close/reopen 仅 Issue，改前先 get。`
 	if t == nil || t.runtime == nil {
 		return description
 	}
@@ -397,7 +396,7 @@ func (t *dianaGitHubTool) accessPrompt() string {
 func (t *dianaGitHubTool) InputSchema() map[string]any {
 	return toolObjectSchema([]string{"operation"}, map[string]any{
 		"operation": toolEnumParam("要执行的操作，分工见工具描述。",
-			"repo_search", "repo", "search", "get", "pull_files", "commit_files", "compare_files", "list_files", "create", "update", "comment", "review", "close", "reopen", "star", "approve", "cancel_draft", "list_drafts"),
+			"repo_search", "repo", "search", "get", "read_file", "pull_files", "commit_files", "compare_files", "list_files", "create", "update", "comment", "review", "close", "reopen", "star", "approve", "cancel_draft", "list_drafts"),
 		"repository": toolStringParam("owner/repo；repo_search 与草稿类操作不需要。"),
 		"number":     toolIntParam("Issue 或 PR 编号。", 1, 1_000_000),
 		"numbers":    toolIntArrayParam("多个 Issue 做同样改动，合成一份草稿；最多 "+itoa(repositoryIssueBatchLimit)+" 个。", 1, 1_000_000),
@@ -407,7 +406,7 @@ func (t *dianaGitHubTool) InputSchema() map[string]any {
 		"sort": toolEnumParam("repo_search 排序，默认 best_match。",
 			"best_match", "stars", "forks", "updated"),
 		"limit":         toolIntParam("repo_search 返回个数，默认 "+itoa(repositoryDiscoveryDefaultLimit)+"。", 1, repositoryDiscoveryMaxLimit),
-		"path":          toolStringParam("list_files 的目录，默认根目录。"),
+		"path":          toolStringParam("read_file 必填的文件路径，如 README.md；list_files 的目录，默认根目录。"),
 		"ref":           toolStringParam("分支/标签/SHA，commit_files 必填；默认为默认分支，带 number 时为 PR head。"),
 		"base":          toolStringParam("compare_files 起点。"),
 		"head":          toolStringParam("compare_files 终点。"),
@@ -416,7 +415,8 @@ func (t *dianaGitHubTool) InputSchema() map[string]any {
 		"patch_line":    toolIntParam("续读：按上次 message 给的值传。", 1, 10_000_000),
 		"item_offset":   toolIntParam("get、repo_search 续读：按上次 message 给的值传。", 0, 1_000_000),
 		"commit_offset": toolIntParam("compare_files 续读：按上次 message 给的值传。", 0, 1_000_000),
-		"start_line":    toolIntParam("get 续读时按 message 给的值传。", 1, 10_000_000),
+		"start_line":    toolIntParam("get、read_file 续读时按 message 给的值传；read_file 默认 1。", 1, 10_000_000),
+		"end_line":      toolIntParam("read_file 结束行，一次最多 "+itoa(repositoryFileMaxLines)+" 行。", 1, 10_000_000),
 		"paths":         toolStringArrayParam("只读这些文件或目录的 diff；默认全部，按整个文件分页。"),
 		"comments": map[string]any{
 			"type":        "array",
@@ -448,7 +448,7 @@ func (t *dianaGitHubTool) Run(ctx context.Context, input map[string]any) (string
 func (t *dianaGitHubTool) runOperation(ctx context.Context, operation string, input map[string]any) (string, error) {
 	result := repositoryIssueResult{Operation: operation, Message: "GitHub Issue 操作未执行。"}
 	if operation == "" {
-		return t.finish(ctx, result.fail("invalid_operation", "operation 必须是 repo_search、repo、search、get、pull_files、commit_files、compare_files、list_files、create、update、comment、review、close、reopen、star、approve、cancel_draft 或 list_drafts。"))
+		return t.finish(ctx, result.fail("invalid_operation", "operation 必须是 repo_search、repo、search、get、read_file、pull_files、commit_files、compare_files、list_files、create、update、comment、review、close、reopen、star、approve、cancel_draft 或 list_drafts。"))
 	}
 	if t == nil || t.runtime == nil || t.plugin == nil || t.plugin.client == nil {
 		return t.finish(ctx, result.fail("plugin_unavailable", "GitHub Issue 与 PR 插件未正确配置。"))
@@ -486,7 +486,7 @@ func (t *dianaGitHubTool) runOperation(ctx context.Context, operation string, in
 			filePath = strings.Trim(strings.TrimSpace(configToolString(input, "path")), "/")
 			if filePath == "" || strings.Contains(filePath, "..") {
 				// 参数错误可以自行纠正，无须先探测仓库或让用户处理权限问题。
-				result = result.fail("invalid_input", "请用 github_read_file 传入 repository 和仓库内的文件 path，例如 README.md。")
+				result = result.fail("invalid_input", "read_file 要传 repository 和仓库内的文件 path，例如 README.md。")
 				result.RelayHint = "按已知文件路径重试，路径不确定时先用 github 的 list_files 查目录。"
 				return t.finish(ctx, result)
 			}
