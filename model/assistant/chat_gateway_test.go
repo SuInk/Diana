@@ -261,6 +261,29 @@ func TestChatGatewaySystemPromptSlimAndStableHead(t *testing.T) {
 	}
 }
 
+// 主聊天规则行群聊私聊都注入，触发词按「唤醒词」列出，不再叫「群聊触发词」。
+func TestChatGatewayNameRuleListsWakeWords(t *testing.T) {
+	cfg := DefaultBotConfig()
+	cfg.Name = "Diana"
+	cfg.GroupTriggers = []string{"小满", "嘉然"}
+	rt := NewRuntime(cfg, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	for _, event := range []MessageEvent{
+		{Kind: EventKindGroup, GroupID: "100200", UserID: "10002"},
+		{Kind: EventKindPrivate, UserID: "10002"},
+	} {
+		head, _ := rt.chatGatewaySystemPromptParts(event, nil, cfg, RelationshipPolicy{})
+		if !strings.Contains(head, "- 你叫 \"Diana\"。唤醒词：\"小满\"、\"嘉然\"。\n") {
+			t.Fatalf("%s head should list wake words next to the name: %q", event.Kind, head)
+		}
+		if strings.Contains(head, "群聊触发词") {
+			t.Fatalf("%s head should not call them group-chat trigger words: %q", event.Kind, head)
+		}
+	}
+	if got := chatGatewayNameRule(BotConfig{GroupTriggers: []string{"小满"}}); got != "唤醒词：\"小满\"。" {
+		t.Fatalf("wake words without a name = %q", got)
+	}
+}
+
 func TestChatGatewayCasualReplySingleTurnPlainText(t *testing.T) {
 	cfg := DefaultBotConfig()
 	cfg.Name = "走丢了"
