@@ -344,7 +344,7 @@ func TestChatGatewayReturnsMainAnswerWithoutReview(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfg := DefaultBotConfig()
-			tool := &chatGatewayStubTool{name: dianaGitHubReadFileToolName, output: "仅限测试版"}
+			tool := &chatGatewayStubTool{name: dianaGitHubToolName, output: "仅限测试版"}
 			const answer = "这里写的是仅限测试版"
 			provider := &chatGatewayScriptProvider{handler: func(ctx context.Context, index int, purpose string, req llm.GenerateRequest) (*llm.GenerateResponse, error) {
 				if purpose != PurposeReply || llm.HiddenOutput(ctx) || index > tc.reads {

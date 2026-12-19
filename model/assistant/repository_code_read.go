@@ -18,33 +18,6 @@ import (
 	"github.com/SuInk/diana/model/agent"
 )
 
-// 单独声明读文件，让模型在选工具时就能看到必填的 path。旧会话里的
-// github(operation=read_file) 仍可执行，两条入口共用仓库授权和分页逻辑。
-type dianaGitHubReadFileTool struct {
-	github *dianaGitHubTool
-}
-
-func (*dianaGitHubReadFileTool) Name() string { return dianaGitHubReadFileToolName }
-
-func (*dianaGitHubReadFileTool) Description() string {
-	return "读取 GitHub 仓库的 README 或单个文件。路径不确定时先用 github 的 list_files 查目录。分析公开仓库整体实现、跨文件检索或修改时，有 bash 就优先在工作区浅克隆；没有 bash 或仓库私有时按授权逐文件读取。"
-}
-
-func (*dianaGitHubReadFileTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"repository", "path"}, map[string]any{
-		"repository": toolStringParam("仓库名，格式为 owner/repo。"),
-		"path":       toolStringParam("仓库内的相对文件路径，例如 README.md。"),
-		"ref":        toolStringParam("分支、标签或 SHA，默认读默认分支；带 number 时默认读 PR head。"),
-		"number":     toolIntParam("PR 编号。", 1, 1_000_000),
-		"start_line": toolIntParam("起始行，默认 1，续读时按 message 给的值传。", 1, 10_000_000),
-		"end_line":   toolIntParam("结束行，一次最多 "+itoa(repositoryFileMaxLines)+" 行。", 1, 10_000_000),
-	})
-}
-
-func (t *dianaGitHubReadFileTool) Run(ctx context.Context, input map[string]any) (string, error) {
-	return t.github.runOperation(ctx, "read_file", input)
-}
-
 // 读长代码、长 diff 和目录树。
 //
 // github 工具的结果回到模型之前会被 Runner 截到单次上限。以前这里各算各的：read_file
@@ -584,7 +557,7 @@ func (t *dianaGitHubTool) listFiles(ctx context.Context, repository string, inpu
 	}
 	if len(entries) == 0 {
 		if isFile {
-			return result.fail("invalid_input", "path 指向的是文件，不是目录；用 github_read_file 读它。")
+			return result.fail("invalid_input", "path 指向的是文件，不是目录；用 operation=read_file 读它。")
 		}
 		if dir != "" {
 			return result.fail("not_found", "这个版本里没有该目录。先不传 path 列出根目录，再按列出的路径往下找。")
@@ -626,7 +599,7 @@ func (t *dianaGitHubTool) listFiles(ctx context.Context, repository string, inpu
 	if tree.Truncated {
 		result.Message += " 仓库太大，GitHub 只返回了一部分目录树，这里可能不全；按子目录传 path 缩小范围。"
 	}
-	result.Message += " 读文件用 github_read_file，path 填列出的路径（前面拼上当前目录）。"
+	result.Message += " 读文件用 operation=read_file，path 填列出的路径（前面拼上当前目录）。"
 	return result
 }
 

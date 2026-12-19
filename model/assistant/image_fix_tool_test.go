@@ -70,10 +70,16 @@ func TestImageFixToolRejectsMessagesWithoutImages(t *testing.T) {
 	}
 }
 
-// 要在模型口头认错的同一步被调用，所以和收尾一起常驻，不进按需目录。
+// 要在模型口头认错的同一步被调用，所以所在的 notes 族和收尾一起常驻，不进按需目录；
+// 成员不写 Summary，完整的触发条件留在族描述里。
 func TestImageFixToolIsResident(t *testing.T) {
-	if !slices.Contains(replyAgentCoreTools, dianaImageFixToolName) {
+	if !slices.Contains(replyAgentCoreTools, dianaNotesFamilyName) {
 		t.Fatalf("replyAgentCoreTools = %v", replyAgentCoreTools)
+	}
+	if !slices.ContainsFunc(notesToolFamily().Members, func(m agent.ToolFamilyMember) bool {
+		return m.Tool == dianaImageFixToolName && m.Summary == ""
+	}) {
+		t.Fatal("image_fix 应在 notes 族里并保留完整描述")
 	}
 }
 

@@ -154,7 +154,11 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 		if messageID := strings.TrimSpace(item.MessageID); messageID != "" && strings.TrimSpace(item.Path) == "" {
 			// 聊天记录里的原件直接发：取法和 download 相同（同一套群隔离），不经工作区。
 			rawPath = "message_id=" + messageID
-			payload, err := r.workspaceChatMedia(ctx, event, messageID, item.MediaIndex)
+			source, err := r.finalizeFileSourceEvent(ctx, event, owner, item)
+			if err != nil {
+				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+			}
+			payload, err := r.workspaceChatMedia(ctx, source, messageID, item.MediaIndex)
 			if err != nil {
 				return preparedFinalizeFiles{}, err
 			}
@@ -235,6 +239,38 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 	return prepared, nil
 }
 
+// finalizeFileSourceInput 把 files 项里指向别的会话的参数换成历史工具认的写法。
+func finalizeFileSourceInput(item agent.FinalizeFile) map[string]any {
+	input := map[string]any{}
+	if item.FromGroupID != "" {
+		input["group_id"] = item.FromGroupID
+	}
+	if item.FromProfileID != "" {
+		input["profile_id"] = item.FromProfileID
+	}
+	if item.FromUserID != "" {
+		input["private_chat_user_id"] = item.FromUserID
+	}
+	return input
+}
+
+// finalizeFileSourceEvent 定出 message_id 从哪个会话取：没指定就是当前会话；指定了别的
+// 会话只有主人能用，取法和读历史附件同一套校验（跨机器人限同一主人）。
+func (r *Runtime) finalizeFileSourceEvent(ctx context.Context, event MessageEvent, owner bool, item agent.FinalizeFile) (MessageEvent, error) {
+	input := finalizeFileSourceInput(item)
+	if len(input) == 0 {
+		return event, nil
+	}
+	scope, _, err := newDianaChatHistoryTool(r, event).mediaScope(ctx, input)
+	if err != nil {
+		return MessageEvent{}, err
+	}
+	if (sessionKey(scope) != sessionKey(event) || scope.ProfileID != event.ProfileID) && (!owner || !r.relationshipPolicy(ctx, event).Owner) {
+		return MessageEvent{}, fmt.Errorf("只有主人能从别的会话取附件发出")
+	}
+	return scope, nil
+}
+
 // prepareComposedFile 取 content、paths、draft_id 打包成的文件，或把 message_id 指的
 // 聊天文本附件转成 .md（as=markdown），按需先渲染一张预览图。预览失败不拦文件。
 func (r *Runtime) prepareComposedFile(ctx context.Context, event MessageEvent, owner bool, item agent.FinalizeFile, limit int64) (preparedFinalizeDoc, *preparedFinalizePhoto, error) {
@@ -274,6 +310,9 @@ func (r *Runtime) prepareComposedFile(ctx context.Context, event MessageEvent, o
 			return preparedFinalizeDoc{}, nil, fmt.Errorf("%s：聊天文本附件转出来是 Markdown，filename 请用 .md", label)
 		}
 		input := map[string]any{"message_id": item.MessageID}
+		for key, value := range finalizeFileSourceInput(item) {
+			input[key] = value
+		}
 		if item.MediaIndex > 0 {
 			input["file_index"] = float64(item.MediaIndex)
 		}

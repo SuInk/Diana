@@ -4942,7 +4942,7 @@ func (p *runtimeAgentLLMProvider) Generate(ctx context.Context, req llm.Generate
 
 // replyAgentCoreTools 是启用延迟加载的任务默认采用的常驻名单。主聊天在
 // prepareChatGatewayRun 里清空名单，每步都用当前发言者的全部原生工具。
-var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.SearchFamilyName, dianaImageFixToolName, dianaReactionToolName, dianaStickerToolName, agent.CodeModeToolName}
+var replyAgentCoreTools = []string{agent.FinalizeToolName, agent.SearchFamilyName, dianaNotesFamilyName, dianaReactionToolName, dianaStickerToolName, agent.CodeModeToolName}
 
 // replyFeaturedTools 在按需目录里写完整描述，见 replyAgentCoreTools。
 var replyFeaturedTools = []string{
