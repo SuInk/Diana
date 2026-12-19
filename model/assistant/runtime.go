@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -7287,6 +7288,23 @@ func telegramMessageNeedsSteps(msg OutgoingMessage) bool {
 	return NormalizePlatformID(msg.Platform) == PlatformTelegram && (strings.TrimSpace(msg.Text) != "" || len(msg.ImageURLs)+len(msg.VideoURLs)+len(msg.AudioURLs) > 1) && len(msg.ImageURLs)+len(msg.VideoURLs)+len(msg.AudioURLs) > 0
 }
 
+// telegramPhotoAlbumEligible 判断一条消息里的多张图能否合成一个相册（sendMediaGroup）。
+// 只收 2–10 张普通照片：贴纸、动图和超限转文件发送的图各有专门的发送方法，不进相册。
+func telegramPhotoAlbumEligible(msg OutgoingMessage) bool {
+	if n := len(msg.ImageURLs); n < 2 || n > 10 || msg.ImagesAsStickers {
+		return false
+	}
+	for _, image := range msg.ImageURLs {
+		if strings.TrimSpace(image) == "" || strings.TrimSpace(msg.StickerFileIDs[image]) != "" {
+			return false
+		}
+		if method, _, err := telegramImageMethod(image); err != nil || method != "sendPhoto" {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Runtime) sendChannelWithRetry(ctx context.Context, msg OutgoingMessage, attempts int, events ...MessageEvent) (map[string]any, error) {
 	if telegramMessageNeedsSteps(msg) {
 		return r.sendTelegramStepsWithRetry(ctx, msg, attempts, events...)
@@ -7297,7 +7315,10 @@ func (r *Runtime) sendChannelWithRetry(ctx context.Context, msg OutgoingMessage,
 func (r *Runtime) sendTelegramStepsWithRetry(ctx context.Context, msg OutgoingMessage, attempts int, events ...MessageEvent) (map[string]any, error) {
 	// 每一步都经 deliveryProgressStep：订阅补投时已经送达的文字或图片不再发第二遍。
 	var result map[string]any
-	if strings.TrimSpace(msg.Text) != "" {
+	sendText := func() error {
+		if strings.TrimSpace(msg.Text) == "" {
+			return nil
+		}
 		text := msg
 		text.ImageURLs = nil
 		text.VideoURLs = nil
@@ -7306,11 +7327,59 @@ func (r *Runtime) sendTelegramStepsWithRetry(ctx context.Context, msg OutgoingMe
 		result, err = deliveryProgressStep(ctx, "text", func() (map[string]any, error) {
 			return r.sendChannelPayloadWithRetry(ctx, text, attempts)
 		})
-		if err != nil {
+		return err
+	}
+	images := msg.ImageURLs
+	textPending := true
+	if telegramPhotoAlbumEligible(msg) {
+		album := msg
+		album.AudioURLs, album.VideoURLs = nil, nil
+		album.ImageAlbum = true
+		// 正文放得进说明就和相册合成一条；放不下的长正文仍单独在前面发。
+		_, _, fits := telegramAlbumCaption(r.sharedReplyPrefix(album))
+		captioned := strings.TrimSpace(msg.Text) != "" && fits
+		if !captioned {
+			if err := sendText(); err != nil {
+				return nil, err
+			}
+			textPending = false
+			album.Text, album.ReplyMessageID, album.MentionUserID = "", "", ""
+		}
+		albumResult, err := deliveryProgressStep(ctx, "images:album", func() (map[string]any, error) {
+			return r.sendChannelPayloadWithRetry(ctx, album, attempts)
+		})
+		var apiErr *telegramAPIError
+		switch {
+		case err == nil:
+			images = nil
+			if captioned {
+				result, textPending = albumResult, false
+			}
+			if len(events) > 0 {
+				albumMessages, _ := albumResult["album_messages"].([]map[string]any)
+				for index, sent := range albumMessages {
+					if index < len(msg.GeneratedImageModels) {
+						part := album
+						part.ImageURLs = msg.ImageURLs[index : index+1]
+						part.GeneratedImageModels = msg.GeneratedImageModels[index : index+1]
+						r.rememberImageModels(events[0], part, apiMessageID(sent))
+					}
+				}
+			}
+		case errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest:
+			// 相册整组被拒时一张也没发出去，退回正文加逐张发送：单张路径还能在
+			// Telegram 拉不到图片地址时改为上传本地副本。
+			log.Printf("telegram: photo album rejected, sending images one by one: err=%v", err)
+		default:
+			return result, err
+		}
+	}
+	if textPending {
+		if err := sendText(); err != nil {
 			return nil, err
 		}
 	}
-	for index, image := range msg.ImageURLs {
+	for index, image := range images {
 		part := msg
 		part.AudioURLs = nil
 		part.Text = ""

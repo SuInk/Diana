@@ -35,28 +35,36 @@ type imageProvenanceChannel struct {
 	failAt int
 }
 
-func (c *imageProvenanceChannel) SendWithResult(_ context.Context, _ OutgoingMessage) (map[string]any, error) {
+func (c *imageProvenanceChannel) SendWithResult(_ context.Context, msg OutgoingMessage) (map[string]any, error) {
 	c.calls++
 	if c.calls == c.failAt {
 		return nil, fmt.Errorf("test send failed")
+	}
+	if msg.ImageAlbum {
+		messages := make([]map[string]any, len(msg.ImageURLs))
+		for i := range messages {
+			messages[i] = map[string]any{"message_id": fmt.Sprintf("%d-%d", c.calls, i)}
+		}
+		return map[string]any{"message_id": messages[0]["message_id"], "album_messages": messages}, nil
 	}
 	return map[string]any{"message_id": fmt.Sprint(c.calls)}, nil
 }
 
 func TestImageModelsFollowTelegramImageReceiptsAndIgnoreFailedSends(t *testing.T) {
 	store := &imageProvenanceTestStore{records: map[string]ImageModelRecord{}}
-	channel := &imageProvenanceChannel{failAt: 4}
+	channel := &imageProvenanceChannel{}
 	r := NewRuntime(BotConfig{}, channel, NewPluginManager(), nil, nil, nil, nil)
 	r.SetMessageHistoryStore(store)
 	event := MessageEvent{Platform: PlatformTelegram, ProfileID: "bot-a", Kind: EventKindGroup, GroupID: "same", UserID: "user"}
-	msg := OutgoingMessage{Platform: PlatformTelegram, Text: "caption", ImageURLs: []string{"a", "b", "c"}, GeneratedImageModels: []GeneratedImageModel{{ModelID: "first"}, {ModelID: "fallback"}, {ModelID: "never-sent"}}}
-	if _, err := r.sendChannelWithRetry(context.Background(), msg, 1, event); err == nil {
-		t.Fatal("expected third image send failure")
+	msg := OutgoingMessage{Platform: PlatformTelegram, Text: "caption", ImageURLs: []string{"a", "b"}, GeneratedImageModels: []GeneratedImageModel{{ModelID: "first"}, {ModelID: "fallback"}}}
+	// 正文作为说明和照片合成一个相册，每张的生成模型记到相册里各自那条消息上。
+	if _, err := r.sendChannelWithRetry(context.Background(), msg, 1, event); err != nil {
+		t.Fatal(err)
 	}
 	if len(store.records) != 2 {
-		t.Fatalf("caption or failed image was attributed: %+v", store.records)
+		t.Fatalf("album was attributed wrongly: %+v", store.records)
 	}
-	for id, want := range map[string]string{"2": "first", "3": "fallback"} {
+	for id, want := range map[string]string{"1-0": "first", "1-1": "fallback"} {
 		event.Quoted = &QuotedMessage{MessageID: id}
 		tool := newDianaRuntimeModelTool(newRuntimeAgentLLMProvider(r, context.Background()), event)
 		body, err := tool.Run(context.Background(), map[string]any{"group": "history"})
@@ -65,9 +73,20 @@ func TestImageModelsFollowTelegramImageReceiptsAndIgnoreFailedSends(t *testing.T
 		}
 	}
 	event.ProfileID = "bot-b"
-	body, err := newDianaRuntimeModelTool(newRuntimeAgentLLMProvider(r, context.Background()), event).Run(context.Background(), map[string]any{"group": "history", "message_id": "2"})
+	body, err := newDianaRuntimeModelTool(newRuntimeAgentLLMProvider(r, context.Background()), event).Run(context.Background(), map[string]any{"group": "history", "message_id": "1-0"})
 	if err != nil || !strings.Contains(body, `"found":false`) {
 		t.Fatalf("cross-bot provenance leak: %s %v", body, err)
+	}
+
+	// 相册发送失败时一张也不记。
+	failed := &imageProvenanceTestStore{records: map[string]ImageModelRecord{}}
+	r = NewRuntime(BotConfig{}, &imageProvenanceChannel{failAt: 1}, NewPluginManager(), nil, nil, nil, nil)
+	r.SetMessageHistoryStore(failed)
+	if _, err := r.sendChannelWithRetry(context.Background(), msg, 1, event); err == nil {
+		t.Fatal("expected album send failure")
+	}
+	if len(failed.records) != 0 {
+		t.Fatalf("failed album was attributed: %+v", failed.records)
 	}
 }
 

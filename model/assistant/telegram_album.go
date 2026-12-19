@@ -13,22 +13,48 @@ import (
 	"strings"
 )
 
+// Bot API 对图片说明（caption）的上限，按 UTF-16 计。
+const telegramCaptionLimit = 1024
+
+// telegramAlbumCaption 渲染相册说明；正文为空时返回空说明，超出上限时 ok 为 false。
+func telegramAlbumCaption(msg OutgoingMessage) (caption string, entities []map[string]any, ok bool) {
+	if strings.TrimSpace(msg.Text) == "" {
+		return "", nil, true
+	}
+	text, specs := telegramRenderText(msg, strings.TrimSpace(msg.Text))
+	if utf16Length(text) > telegramCaptionLimit {
+		return "", nil, false
+	}
+	return text, telegramEntityParams(specs), true
+}
+
 func (c *TelegramChannel) sendPhotoAlbum(ctx context.Context, msg OutgoingMessage, chatID string) (map[string]any, error) {
 	if len(msg.ImageURLs) < 2 || len(msg.ImageURLs) > 10 {
 		return nil, fmt.Errorf("telegram: photo album requires 2 to 10 images")
 	}
-	if msg.Text != "" || len(msg.VideoURLs)+len(msg.AudioURLs)+len(msg.Segments) > 0 {
-		return nil, fmt.Errorf("telegram: photo albums must not mix separate text or other media")
+	if len(msg.VideoURLs)+len(msg.AudioURLs)+len(msg.Segments) > 0 {
+		return nil, fmt.Errorf("telegram: photo albums must not mix other media")
+	}
+	caption, captionEntities, ok := telegramAlbumCaption(msg)
+	if !ok {
+		return nil, fmt.Errorf("telegram: 相册说明超过 %d 字上限", telegramCaptionLimit)
 	}
 	var body bytes.Buffer
 	writer := multipart.NewWriter(&body)
-	media := make([]map[string]string, 0, len(msg.ImageURLs))
+	media := make([]map[string]any, 0, len(msg.ImageURLs))
 	var total int64
 	for index, source := range msg.ImageURLs {
 		if source == "" {
 			return nil, fmt.Errorf("telegram: empty album image")
 		}
-		item := map[string]string{"type": "photo", "media": source}
+		item := map[string]any{"type": "photo", "media": source}
+		if index == 0 && caption != "" {
+			// 正文作为第一张图的说明，Telegram 把它显示在整个相册下面。
+			item["caption"] = caption
+			if len(captionEntities) > 0 {
+				item["caption_entities"] = captionEntities
+			}
+		}
 		if path := telegramLocalPath(source); path != "" {
 			file, err := os.Open(path)
 			if err != nil {
