@@ -272,7 +272,7 @@ func finalizeToolDefinition(imagePending bool, extra ...FinalizeField) llm.ToolD
 	}
 	return llm.ToolDefinition{
 		Name:        finalizeToolName,
-		Description: "发消息给对方，发完本轮即结束，一轮只发这一次；按气泡把内容放进 messages 数组（每项一条消息，项内换行不拆），一次写全、勿只发开场一句。要查、要做的先调工具再 send；同一步有其他工具时 send 不会发，调用旁的正文不会发出。",
+		Description: "发消息给对方。不带目标参数时这就是本轮回复，发完本轮结束、只发这一次；按气泡把内容放进 messages 数组（每项一条消息，项内换行不拆），一次写全、勿只发开场一句。要查、要做的先调工具再 send；同一步有其他工具时 send 不会发，调用旁的正文不会发出。",
 		Parameters:  toolObjectSchema(required, properties),
 		// 畸形的收尾是唯一一种必然要花掉一整轮修复的协议错误，值得在解码层约束。
 		Strict: true,
@@ -310,7 +310,7 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	if props == nil {
 		return def
 	}
-	def.Description += " 已知工作区成品路径且只要原样发送时，直接用 send(files)；几百行的代码、文章、配置用 files 的 content 打包成文件，不塞进 messages。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
+	def.Description += "已知工作区成品路径且只要原样发送时，直接用 send(files)；几百行的代码、文章、配置用 files 的 content 打包成文件，不塞进 messages。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
 	props["files"] = map[string]any{
 		"type":        "array",
 		"description": "按工作区路径或聊天消息 ID 发送最多 10 个文件或图片，也可用 content、paths、draft_id 加 filename 打包成文件，每项单独一条。图片 as=photo，原文件 as=document；多个相关文件先打包",
@@ -318,7 +318,7 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 			"type":                 "object",
 			"additionalProperties": false,
 			"properties": map[string]any{
-				"path":            toolStringParam("工作区相对路径；和 message_id 二选一"),
+				"path":            toolStringParam("工作区相对路径；每项只填 path、message_id、content、paths、draft_id 之一"),
 				"message_id":      toolStringParam("聊天记录里带图片或文件的消息 ID，直接发出那条里的原件"),
 				"media_index":     map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "仅与 message_id 同用，第几个图片或文件，从 1 起，只有一个可省略"},
 				"as":              toolEnumParam("auto（默认）/photo/document；markdown 把 message_id 指的聊天文本附件转成 .md", "auto", "photo", "document", "markdown"),
@@ -327,9 +327,9 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 				"draft_id":        toolStringParam("本轮工具返回的正文版本，替代 content"),
 				"filename":        toolStringParam("content、paths、draft_id 必填：带扩展名、不含目录的文件名，如 main.go；文章和长文本默认 .md"),
 				"preview":         toolBoolParam("先发一张渲染预览图（SVG、Mermaid、Markdown、HTML、代码），不填按设置；草稿默认不附"),
-				"from_group_id":   toolStringParam("仅主人：message_id 在别的群时填那个群，照抄检索结果"),
-				"from_profile_id": toolStringParam("仅主人：message_id 在名下另一台机器人那边时填它的机器人 ID"),
-				"from_user_id":    toolStringParam("仅主人：message_id 在某人的私聊里时填那个账号"),
+				"from_group_id":   toolStringParam("仅主人：附件来源（不是发送目标）。message_id 在别的群时填那个群，照抄检索结果"),
+				"from_profile_id": toolStringParam("仅主人：附件来源（不是发送目标）。message_id 在名下另一台机器人那边时填它的机器人 ID"),
+				"from_user_id":    toolStringParam("仅主人：附件来源（不是发送目标）。message_id 在某人的私聊里时填那个账号"),
 			},
 		},
 	}
@@ -564,7 +564,7 @@ func (r *Runner) sendToolDefinition(imagePending bool) llm.ToolDefinition {
 			props[key] = schema
 		}
 	}
-	def.Description += " 带 group_id、user_id 或 profile_id 时发到那个会话，不算本轮回复：发完看结果，再在当前会话回一句。"
+	def.Description += "带 group_id、user_id 或 profile_id 时发到那个会话，不算本轮回复：发完看结果，再在当前会话回一句。"
 	return def
 }
 

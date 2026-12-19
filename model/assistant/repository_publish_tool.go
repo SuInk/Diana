@@ -343,7 +343,7 @@ func (t *dianaGitHubTool) Description() string {
 	if starEnabled {
 		head = "找仓库、点 Star、读代码，搜索管理 Issues，评论和 review PR"
 	}
-	description := head + `；具体做什么由 operation 决定。授权管理人员对该仓库的读写权限在私聊和群聊均生效；写入仍需白名单、有效凭据和后续用户文字确认（主人点 Star 除外）。单独源码读取授权仅限私聊，群聊结果会展示在当前群。
+	description := head + `；具体做什么由 operation 决定。
 推荐仓库用 repo_search/repo 查 star 和推送时间，不靠网页搜索。读 README 或 /blob 文件用 read_file（必填 path），列目录用 list_files。看 /pull、/commit、/compare 的 diff 分别用 pull_files、commit_files、compare_files。review 前先 pull_files；review 只评论，不批准不合并。update/close/reopen 仅 Issue，改前先 get。`
 	if t == nil || t.runtime == nil {
 		return description
