@@ -518,7 +518,7 @@
       "group": "reply_rules",
       "title": "触发词",
       "usage": "配置了触发词时注入（群聊私聊都有），只列出触发词；触发词不是机器人的名字。",
-      "default": "群聊触发词：{aliases}。",
+      "default": "唤醒词：{aliases}。",
       "vars": [
         {
           "name": "aliases",

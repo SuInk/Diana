@@ -39,7 +39,8 @@ const (
 	// promptAliasPrefix 后面接动态拼出的触发词列表。触发词只是群里叫醒机器人的词，
 	// 不是它的名字（名字单独由 reply.bot_name 给）。以前写成「称呼」并要求「叫你或说你时
 	// 以第一人称理解」，群里有同名成员时，模型把说别人的话认领成自己的（2026-12-16）。
-	promptAliasPrefix = "群聊触发词："
+	// 这行群聊私聊都注入，所以不叫「群聊触发词」，改叫「唤醒词」（2026-12-20）。
+	promptAliasPrefix = "唤醒词："
 )
 
 var promptGroupScopeSpec = registerPrompt(PromptSpec{

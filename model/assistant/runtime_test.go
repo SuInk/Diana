@@ -1308,7 +1308,7 @@ func TestRuntimeSystemPromptListsTriggerWordsApartFromName(t *testing.T) {
 		RawMessage: "小满满月是小满还是满月",
 		Segments:   []MessageSegment{{Type: "text", Data: map[string]string{"text": "小满满月是小满还是满月"}}},
 	}, nil)
-	if !strings.Contains(prompt, `群聊触发词："小满"、"Diana"。`) {
+	if !strings.Contains(prompt, `唤醒词："小满"、"Diana"。`) {
 		t.Fatalf("system prompt should list trigger words: %q", prompt)
 	}
 	// 触发词不是名字，不要求模型把提到触发词当成在说自己。
