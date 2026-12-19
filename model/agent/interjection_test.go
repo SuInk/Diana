@@ -200,20 +200,20 @@ func (c *steerTestClient) Generate(_ context.Context, req llm.GenerateRequest) (
 func TestRunnerSteerSkipsRemainingSerialTools(t *testing.T) {
 	q := &queuedInterjections{}
 	first := &steerSerialTool{
-		name:   "step_one",
+		name:   "memory",
 		output: `{"ok":true}`,
 		onRun: func() {
 			q.push("别查第二个了，直接按第一个回答")
 		},
 	}
 	second := &steerSerialTool{
-		name:   "step_two",
+		name:   "reminder",
 		output: `{"ok":true}`,
 	}
 	client := &steerTestClient{responses: []*llm.GenerateResponse{
 		{ToolCalls: []llm.ToolCall{
-			{ID: "c1", Name: "step_one", Arguments: map[string]any{}},
-			{ID: "c2", Name: "step_two", Arguments: map[string]any{}},
+			{ID: "c1", Name: "memory", Arguments: map[string]any{}},
+			{ID: "c2", Name: "reminder", Arguments: map[string]any{}},
 		}},
 		{ToolCalls: []llm.ToolCall{{ID: "s1", Name: finalizeToolName, Arguments: map[string]any{"text": "好的，直接按第一个回答"}}}},
 	}}
