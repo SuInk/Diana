@@ -3276,8 +3276,13 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 	event, text := latest.Event, latest.Text
 	ctx = withLLMUsageContext(ctx, event)
 	cfg := r.effectiveConfigForEvent(event)
+	mentionFollowupReason := ""
 	if cfg.ruleTriggerEnabled() {
-		return r.routeRuleReply(candidates, cfg)
+		followupCfg, reason, ok := r.mentionFollowupRouting(event, cfg, time.Now())
+		if !ok {
+			return r.routeRuleReply(candidates, cfg)
+		}
+		cfg, mentionFollowupReason = followupCfg, reason
 	}
 	select {
 	case r.proactiveRouteSem <- struct{}{}:
@@ -3287,7 +3292,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		return event, text, nil, false
 	}
 	chatIn := cfg.chatInSettings()
-	if r.relevanceOnlyDormant(event, cfg, time.Now()) {
+	if mentionFollowupReason == "" && r.relevanceOnlyDormant(event, cfg, time.Now()) {
 		event.routingReason = "闲聊已关闭，机器人上次在这里说话已超过 30 分钟、之后也过了 3 条消息，只等 @、引用或点名，未调用接话评分"
 		return event, text, nil, false
 	}
@@ -3406,6 +3411,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 		}
 		event.routingReason = fmt.Sprintf("在跟机器人说话：%s，%s；闲聊 %.2f：%s", directed, ratings.Relevance.Reason, *ratings.ChatIn.Score, ratings.ChatIn.Reason)
 	}
+	event.routingReason = mentionFollowupReason + event.routingReason
 	r.recordParticipationRatings(ctx, event, ratings, parseErr == nil, allowed, retried, cfg, raw)
 	if parseErr == nil && burstCount > 0 {
 		return r.splitBurstReplies(event, text, candidates[:burstCount], ratings, allowed)
