@@ -87,6 +87,7 @@ func (s *gracefulShutdown) drain() {
 	ctx, cancel := context.WithTimeout(context.Background(), s.grace)
 	defer cancel()
 	go func() {
+		defer recoverGoroutinePanic("shutdown.abort")
 		select {
 		case <-s.abort:
 			cancel()

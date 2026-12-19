@@ -332,7 +332,10 @@ func main() {
 	shutdown := newGracefulShutdown(cancel, shutdownGrace(appCfg.Server.ShutdownGraceSeconds))
 	stopSignals := make(chan os.Signal, 2)
 	signal.Notify(stopSignals, os.Interrupt, syscall.SIGTERM)
-	go shutdown.watchSignals(stopSignals)
+	go func() {
+		defer recoverGoroutinePanic("shutdown.signals")
+		shutdown.watchSignals(stopSignals)
+	}()
 	hostinfo.StartMemoryHistory(ctx)
 
 	llmSeed, llmSeeded, err := appCfg.llmSeedConfig()
