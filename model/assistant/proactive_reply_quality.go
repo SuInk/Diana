@@ -179,7 +179,7 @@ var promptReplyAuditLoopSpec = registerPrompt(PromptSpec{
 	Group: PromptGroupAudit,
 	Title: "发送前审核 · 空转",
 	Usage: "这条消息够得上空转候选时接在审核请求后面：判断机器人是不是在为没内容的消息反复接茬。",
-	Default: `空转（loop_check）：机器人是不是在为没有内容的消息反复接茬。recent_exchange 是机器人（self="true"）和这个人最近的来回，从早到晚，age 是离现在多久，只用来判这一项。
+	Default: `空转（loop_check）：机器人是不是在为没有内容的消息反复接茬。recent_exchange 是机器人（标了 [我]）和这个人最近的来回，从早到晚，每行开头是发送时间，只用来判这一项。
 reply_loop_meaningless=true 必须同时满足：当前消息没有实质内容（纯附和、复读、只有称呼或标点、机械重复上一条），候选回复也只是接了句同样没内容的话，近期消息显示这个模式已重复好几轮。只重复一两次、对方在提问、给信息、表达情绪、玩梗、闲聊有来有回，都是 false。答案发出后同一人追问、反驳、换个说法再问，是在要求重答，不算空转。拿不准一律 false：判 true 会暂停响应这个账号。
 original_request_context 是当前请求及其引用，只用来理解在追问哪条答案。
 输出 "reply_loop_meaningless" 和 "reply_loop_confidence"（0 到 1；没有空转时表示这是正常对话的把握）；判 true 时加一句 "reply_loop_reason"。`,

@@ -28,7 +28,7 @@ type participationRelevance struct {
 type participationRatings struct {
 	Relevance participationRelevance `json:"relevance"`
 	ChatIn    participationRating    `json:"chat_in"`
-	// Burst 是合并评分时对 burst="k" 那几条逐条的判断，键是 k（见 proactiveReplyTranscript）。
+	// Burst 是合并评分时对 [burst=k] 那几条逐条的判断，键是 k（见 proactiveReplyTranscript）。
 	Burst map[int]participationRelevance `json:"-"`
 }
 

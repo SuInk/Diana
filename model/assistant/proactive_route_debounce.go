@@ -31,7 +31,7 @@ import (
 // 合并评分里几条话题可能各不相同，整组只给一个结论时，最后那条在跟谁说话会把前面的
 // 一起带偏：回放 66 条前一条在叫机器人的连发，整组判最好也只认出 58 条，漏的多是「是的」
 // 「我给你举个例子→攻击面管理」这种接机器人话的句子，被后一条 @ 别人带走。所以评分对
-// burst="k" 那几条逐条判（burst_k），判为在叫机器人的每条各回一次，见 splitBurstReplies。
+// [burst=k] 那几条逐条判（burst_k），判为在叫机器人的每条各回一次，见 splitBurstReplies。
 const (
 	defaultProactiveRouteDebounce       = 15 * time.Second
 	defaultMergeMessages                = 6
@@ -561,14 +561,17 @@ func batchVerdictSuffix(recorded MessageEvent, messageID string) string {
 }
 
 // burstVerdictText 把逐条判断写成和整批结论同一种口径。判断模型给的理由带着题目里的
-// 「burst="k" 那条」，去掉以后读起来就是这条自己的结论。
+// 「[burst=k] 那条」，去掉以后读起来就是这条自己的结论。
 func burstVerdictText(k int, directed bool, reason string) string {
 	answer := "否"
 	if directed {
 		answer = "是"
 	}
 	text := "在跟机器人说话：" + answer
-	reason = strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(reason), fmt.Sprintf("burst=\"%d\" 那条", k)))
+	reason = strings.TrimSpace(reason)
+	for _, prefix := range []string{fmt.Sprintf("[burst=%d] 那条", k), fmt.Sprintf("[burst=%d]那条", k), fmt.Sprintf("burst=\"%d\" 那条", k)} {
+		reason = strings.TrimSpace(strings.TrimPrefix(reason, prefix))
+	}
 	if reason != "" {
 		text += "，" + reason
 	}
@@ -645,7 +648,7 @@ func proactiveRoutedTargets(primary MessageEvent, primaryText string) []proactiv
 const maxProactiveRouteBatchImages = 4
 
 // collectProactiveRouteMedia 按 llmMessageFromEventWithImageDetail 的实际顺序（current 自身图片 →
-// current 引用图 → burst="1".."k" 的图片）收集本批附加图片 URL 与对应标注，最多保留最近的 4 张，
+// current 引用图 → [burst=1]..[burst=k] 的图片）收集本批附加图片 URL 与对应标注，最多保留最近的 4 张，
 // 避免群里连刷十几张图拖慢路由评分。
 func collectProactiveRouteMedia(candidates []proactiveReplyCandidate) ([]string, []string) {
 	if len(candidates) == 0 {
@@ -655,11 +658,11 @@ func collectProactiveRouteMedia(candidates []proactiveReplyCandidate) ([]string,
 	var labels []string
 	currentURLs := availableImageURLs(latest.Segments)
 	for range currentURLs {
-		labels = append(labels, fmt.Sprintf("图%d=current 的图片", len(labels)+1))
+		labels = append(labels, fmt.Sprintf("图%d=[current] 的图片", len(labels)+1))
 	}
 	if latest.Quoted != nil {
 		for range availableImageURLs(latest.Quoted.Segments) {
-			labels = append(labels, fmt.Sprintf("图%d=current 引用消息的图片", len(labels)+1))
+			labels = append(labels, fmt.Sprintf("图%d=[current] 引用消息的图片", len(labels)+1))
 		}
 	}
 	remaining := maxProactiveRouteBatchImages - len(labels)
@@ -682,7 +685,7 @@ func collectProactiveRouteMedia(candidates []proactiveReplyCandidate) ([]string,
 	extraURLs := make([]string, 0, len(burstItems))
 	for _, item := range burstItems {
 		extraURLs = append(extraURLs, item.url)
-		labels = append(labels, fmt.Sprintf("图%d=burst=%q 的图片", len(labels)+1, fmt.Sprint(item.burstIndex)))
+		labels = append(labels, fmt.Sprintf("图%d=[burst=%d] 的图片", len(labels)+1, item.burstIndex))
 	}
 	return extraURLs, labels
 }
@@ -694,7 +697,7 @@ func resolveChatInTargetIndex(target string, burst []proactiveReplyCandidate, cu
 	if raw == "" || strings.EqualFold(raw, "current") || raw == strings.TrimSpace(current.MessageID) {
 		return -1
 	}
-	normalized := strings.ToLower(strings.TrimPrefix(raw, "#"))
+	normalized := strings.ToLower(strings.Trim(strings.TrimPrefix(raw, "#"), "[]"))
 	for _, prefix := range []string{"burst_", "burst=", "burst "} {
 		if strings.HasPrefix(normalized, prefix) {
 			normalized = strings.Trim(strings.TrimPrefix(normalized, prefix), `"' `)
@@ -712,8 +715,8 @@ func resolveChatInTargetIndex(target string, burst []proactiveReplyCandidate, cu
 	return -1
 }
 
-// splitBurstReplies 按逐条判断挑出这一轮要回的消息：burst="k" 那几条判为在跟机器人说话的，加上
-// 当前消息放行的（若仅因闲聊分放行且 chat_in.target 指向前面某条 burst="k"，则以该条为闲聊插话目标，
+// splitBurstReplies 按逐条判断挑出这一轮要回的消息：[burst=k] 那几条判为在跟机器人说话的，加上
+// 当前消息放行的（若仅因闲聊分放行且 chat_in.target 指向前面某条 [burst=k]，则以该条为闲聊插话目标，
 // 不被后面插进来的无关尾条带偏）。同一个发送者的多条连发合为一轮（以该发送者最新那条为回复对象、
 // 其余挂在 burstTargets）；不同发送者的命中消息拆成各自独立的回复目标（挂在 burstPeers），避免在一轮里
 // 靠模型手写拆条和引用 ID 导致回错人或迹线混在一起。判否的不跟进来。

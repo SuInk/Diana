@@ -3338,6 +3338,7 @@ func (r *Runtime) routeProactiveReplyBatch(ctx context.Context, candidates []pro
 			ImageDescriptions: r.historyImageCachedSegmentDescriptions(ctx, candidate.Event.Segments),
 			AgeSeconds:        proactiveReplyMessageAge(latest.Event.Time, candidate.Event.Time),
 			OtherBot:          r.senderKnownAsBot(candidate.Event),
+			Time:              candidate.Event.Time,
 		}
 		// 最后一条候选就是当前消息，评分契约里它的正文和图数已经在 current_text、
 		// current_images 里了，候选里再抄一遍，同一句话就进了两次提示词。这里只留
@@ -3468,7 +3469,15 @@ type proactiveReplyPayload struct {
 	CurrentText   string            `json:"current_text"`
 	CurrentSender string            `json:"current_sender,omitempty"`
 	// CurrentSenderIsBot 和历史、候选里的 OtherBot 一样，只给对话稿标 bot="true"。
-	CurrentSenderIsBot            bool                       `json:"-"`
+	CurrentSenderIsBot bool `json:"-"`
+	// CurrentTime、CurrentMessageID、CurrentUserID、QuotedUserID、Location、Platform 只给
+	// 对话稿用：每行照主回复写成「[时间 #消息号] 昵称（账号）」，见 proactiveReplyTranscript。
+	CurrentTime                   int64                      `json:"-"`
+	CurrentMessageID              string                     `json:"-"`
+	CurrentUserID                 string                     `json:"-"`
+	QuotedUserID                  string                     `json:"-"`
+	Location                      *time.Location             `json:"-"`
+	Platform                      string                     `json:"-"`
 	CurrentImages                 int                        `json:"current_images"`
 	CurrentImageDescriptions      []string                   `json:"current_image_descriptions,omitempty"`
 	BotAccount                    string                     `json:"bot_account,omitempty"`
@@ -3491,7 +3500,7 @@ type proactiveReplyPayload struct {
 	ElsewherePartner string `json:"-"`
 	// MentionNames 是会话历史里的账号→昵称，用来给 @ 别人的提及补名，见 fillMentionNames。
 	MentionNames map[string]string `json:"-"`
-	// RouteMediaLabels 按顺序标注路由用户消息附带的每张图片属于哪条消息（current / burst="k"）。
+	// RouteMediaLabels 按顺序标注路由用户消息附带的每张图片属于哪条消息（current / [burst=k]）。
 	RouteMediaLabels    []string                         `json:"-"`
 	RecentImageCount    int                              `json:"recent_image_count"`
 	RecentMessages      []proactiveReplyHistoryItem      `json:"recent_messages,omitempty"`
@@ -3511,6 +3520,8 @@ type proactiveReplyCandidatePayload struct {
 	AgeSeconds        *int64            `json:"age_seconds,omitempty"`
 	// OtherBot 表示发这条的是另一台机器人（平台标记或管理员标记），见 senderKnownAsBot。
 	OtherBot bool `json:"-"`
+	// Time 是这条的发送时间（Unix 秒），只给对话稿写时间。
+	Time int64 `json:"-"`
 	// IsCurrent 表示这条就是 current_text 那条当前消息，正文不再重复一遍。
 	IsCurrent bool `json:"is_current,omitempty"`
 }
@@ -3525,9 +3536,11 @@ type proactiveReplyHistoryItem struct {
 	// OtherBot 表示这条是另一台机器人发的（IsBot 是本人自己），只给对话稿标 bot="true"。
 	OtherBot   bool   `json:"-"`
 	AgeSeconds *int64 `json:"age_seconds,omitempty"`
-	// UserID 只给程序侧数「窗口里有几个人在说话」用，不进路由提示词：模型按 sender
-	// 称呼理解对话，多一个数字账号只会让它把 ID 当成正文的一部分复述出去。
+	// UserID 给程序侧数「窗口里有几个人在说话」用，也写进对话稿「昵称（账号）」：
+	// 只看昵称时，群友昵称和本人同名就会被认成本人（2026-12-20）。
 	UserID string `json:"-"`
+	// Time 是这条的发送时间（Unix 秒），只给对话稿写时间。
+	Time int64 `json:"-"`
 	// MessageID 同样只给程序侧用：接话评分的对话稿按它认出同一批里哪些消息已经在历史里，
 	// 没在的补到当前消息前面（见 proactiveReplyTranscript）。
 	MessageID string `json:"-"`
@@ -3561,6 +3574,11 @@ func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proacti
 		BotAccount:         firstNonEmpty(strings.TrimSpace(event.SelfID), strings.TrimSpace(cfg.BotAccount)),
 		BotAliases:         botAliasesForEvent(event, cfg),
 		RecentImageCount:   len(r.localImageEditSourceImages(event)),
+		CurrentTime:        event.Time,
+		CurrentMessageID:   strings.TrimSpace(event.MessageID),
+		CurrentUserID:      strings.TrimSpace(event.UserID),
+		Location:           profileLocation(event.ProfileID),
+		Platform:           event.Platform,
 	}
 	if event.Kind == EventKindGroup {
 		payload.AvailableReplyTools = append(payload.AvailableReplyTools,
@@ -3578,6 +3596,7 @@ func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proacti
 	if event.Quoted != nil {
 		payload.QuotedText = quotedPlainText(event.Quoted)
 		payload.QuotedSender = strings.TrimSpace(firstNonEmpty(event.Quoted.SenderName, event.Quoted.UserID))
+		payload.QuotedUserID = strings.TrimSpace(event.Quoted.UserID)
 		payload.QuotedImages = imageSegmentCount(event.Quoted.Segments)
 		payload.QuotedIsBot = payload.Addressing.ReplyTarget == "self"
 	}
@@ -3606,6 +3625,7 @@ func (r *Runtime) proactiveReplyPayload(event MessageEvent, text string) proacti
 			AgeSeconds: ageSeconds,
 			UserID:     strings.TrimSpace(item.UserID),
 			MessageID:  strings.TrimSpace(item.MessageID),
+			Time:       item.Time,
 		}
 		historyItem.OtherBot = !historyItem.IsBot && r.senderKnownAsBot(item)
 		if historyItem.IsBot && payload.LastBotMessage == nil {

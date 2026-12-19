@@ -122,14 +122,13 @@ func (r *Runtime) telegramBotMessageMentionsSelf(ctx context.Context, event Mess
 	if len(matchedGroupAliases(event, cfg, text)) == 0 && !routePayload.LastBotAddressedCurrentSender {
 		return false
 	}
-	payload, err := json.Marshal(routePayload)
-	if err != nil {
-		return false
-	}
+	// 和接话评分同一份对话稿：每行「[时间 #消息号] 昵称（账号）: 正文」，开头写明本人账号。
+	// 以前这里是整份 payload 的 JSON，只有昵称没有账号，本人和同名群友分不开。
+	transcript := proactiveReplyTranscript(routePayload)
 	raw, err := r.runLLMRouterProviderOnce(ctx, func(client LLMProvider) (string, error) {
 		resp, err := client.Generate(ctx, llm.GenerateRequest{Messages: []llm.Message{
 			{Role: llm.RoleSystem, Content: cfg.prompt(promptMarkedBotMentionSpec)},
-			{Role: llm.RoleUser, Content: string(payload)},
+			{Role: llm.RoleUser, Content: transcript},
 		}})
 		if err != nil {
 			return "", err

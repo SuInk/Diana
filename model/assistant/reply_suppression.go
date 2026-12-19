@@ -451,8 +451,8 @@ func (r *Runtime) botReplyLoopCandidate(event MessageEvent, text string) (botRep
 // botReplyLoopEvidence 是判断空转要用的近期上下文。它跟着发送前审核一起发出去，
 // 不再单独占一次模型调用（见 auditReplyBeforeSend）。
 type botReplyLoopEvidence struct {
-	// RecentExchange 是机器人和当前发送者最近的来回，从早到晚一条一个 <msg>，带
-	// 离现在多久。以前拆成「对方最近几句」「机器人最近几句」两张清单，谁接了谁、
+	// RecentExchange 是机器人和当前发送者最近的来回，从早到晚一行一条，写法同主回复
+	// 历史（时间、消息号、昵称（账号））。以前拆成「对方最近几句」「机器人最近几句」两张清单，谁接了谁、
 	// 隔多久、来回了几轮都看不出来：2026-12-10 早上和另一台机器人四十秒一来一回接了
 	// 二十分钟，审核每次只看得出「这一句还有内容」，二十四次判中一次。
 	RecentExchange []string
@@ -474,6 +474,8 @@ func (r *Runtime) collectBotReplyLoopEvidence(event MessageEvent, history []Mess
 	}
 	senderID := strings.TrimSpace(event.UserID)
 	none := messageAddressing{ReplyTarget: "none"}
+	// 行的写法和接话评分的对话稿、主回复的历史一致：「[时间 #消息号] 昵称（账号）[我]: 正文」。
+	render := proactiveReplyPayload{BotAccount: botID, CurrentTime: event.Time, Location: profileLocation(event.ProfileID), Platform: event.Platform}
 	var lines []string
 	for i := len(history) - 1; i >= 0 && len(lines) < botReplyLoopExchangeLimit; i-- {
 		item := history[i]
@@ -484,11 +486,11 @@ func (r *Runtime) collectBotReplyLoopEvidence(event MessageEvent, history []Mess
 		switch {
 		case strings.TrimSpace(item.botReply) != "" || assistantHistoryEvent(item, botID):
 			if text := strings.TrimSpace(firstNonEmpty(item.botReply, historyPlainText(item))); text != "" {
-				lines = append(lines, taggedMessage(age, "", true, none, truncateRunesFromStart(text, 300), 0, nil, nil, "", botName))
+				lines = append(lines, render.transcriptLine(transcriptEntry{Time: item.Time, Age: age, MessageID: item.MessageID, Sender: firstNonEmpty(strings.TrimSpace(item.SenderName), botName), Self: true, Addressing: none, Text: truncateRunesFromStart(text, 300)}))
 			}
 		case strings.TrimSpace(item.UserID) == senderID:
 			if text := strings.TrimSpace(historyPlainText(item)); text != "" {
-				lines = append(lines, taggedMessage(age, item.SenderNameOrID(), false, none, truncateRunesFromStart(text, 400), 0, nil, otherBotAttr(r.senderKnownAsBot(item)), "", botName))
+				lines = append(lines, render.transcriptLine(transcriptEntry{Time: item.Time, Age: age, MessageID: item.MessageID, Sender: item.SenderNameOrID(), UserID: item.UserID, OtherBot: r.senderKnownAsBot(item), Addressing: none, Text: truncateRunesFromStart(text, 400)}))
 			}
 		}
 	}

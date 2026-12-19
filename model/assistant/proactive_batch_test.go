@@ -46,16 +46,18 @@ func TestProactiveReplyBatchRoutesOnceAndSelectsTarget(t *testing.T) {
 	}
 	requestText := provider.requests[0].Messages[len(provider.requests[0].Messages)-1].Content
 	// 评分喂的是对话稿：两条候选按发送者和正文各占一行，不带账号。
-	for _, want := range []string{`from="Alice" burst="1">这个报错应该怎么处理</msg>`, `<msg age="刚刚" from="Bob" current="true">我先去吃饭了</msg>`} {
+	for _, want := range []string{`Alice（user-1）[burst=1]: 这个报错应该怎么处理`, `Bob（user-2）[current]: 我先去吃饭了`} {
 		if !strings.Contains(requestText, want) {
 			t.Fatalf("batch transcript missing %s: %s", want, requestText)
 		}
 	}
-	if strings.Contains(requestText, "user-1") || strings.Contains(requestText, "user-2") {
-		t.Fatalf("batch payload leaked candidate identities: %s", requestText)
+	// 账号照主回复写进「昵称（账号）」：认人只看账号。真实号码由隐私代理换成别名，这里的
+	// 假 provider 不经过代理，所以看得到原样的账号。
+	if strings.Count(requestText, "user-1") != 1 || strings.Count(requestText, "user-2") != 1 {
+		t.Fatalf("each candidate account should appear once beside its name: %s", requestText)
 	}
 	routePrompt := provider.requests[0].Messages[0].Content
-	for _, want := range []string{"relevance 只评估 current=\"true\" 的那一条", "chat_in 综合评估整批新消息", "标了 burst=\"k\" 的连发消息", "其余未标记的历史消息仅作上下文，不作为回复目标", "同一内容已经回答"} {
+	for _, want := range []string{"relevance 只评估标了 [current] 的那一条", "chat_in 综合评估整批新消息", "标了 [burst=k] 的连发消息", "其余未标记的历史消息仅作上下文，不作为回复目标", "同一内容已经回答"} {
 		if !strings.Contains(routePrompt, want) {
 			t.Fatalf("batch route prompt missing %q: %s", want, routePrompt)
 		}

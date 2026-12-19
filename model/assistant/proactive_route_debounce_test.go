@@ -42,12 +42,12 @@ func TestProactiveReplyTranscriptNumbersBurst(t *testing.T) {
 	}
 	got := proactiveReplyTranscript(payload)
 	for _, want := range []string{
-		`<msg age="12秒前" from="Alice" burst="1" bot_replied="true">我给你举个例子</msg>`,
-		`<msg age="8秒前" from="Bob" burst="2">那你帮我看看</msg>` + "\n",
-		`<msg age="刚刚" from="Carol" current="true">重启试试</msg>`,
+		`[12秒前 #m1] Alice（u1）[burst=1][已回过]: 我给你举个例子`,
+		`[8秒前 #m2] Bob（u2）[burst=2]: 那你帮我看看` + "\n",
+		`[刚刚] Carol[current]: 重启试试`,
 		`burst_k: {"reason":`,
 		`是不是在跟本人（嘉然）说话`,
-		`若只标了 at/reply_to 而没标 at_self/reply_self`,
+		`只标了 [回复 某人]、[@ 某人] 而没有 [回复我]、[@我] 的是在找别人`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("对话稿缺 %q：\n%s", want, got)
@@ -1353,10 +1353,10 @@ func TestCollectProactiveRouteMediaOrderAndCap(t *testing.T) {
 		t.Fatalf("extraURLs = %#v, want [2.png, 3.png]", extraURLs)
 	}
 	wantLabels := []string{
-		"图1=current 的图片",
-		"图2=current 引用消息的图片",
-		`图3=burst="2" 的图片`,
-		`图4=burst="3" 的图片`,
+		"图1=[current] 的图片",
+		"图2=[current] 引用消息的图片",
+		"图3=[burst=2] 的图片",
+		"图4=[burst=3] 的图片",
 	}
 	if strings.Join(labels, "|") != strings.Join(wantLabels, "|") {
 		t.Fatalf("labels = %#v, want %#v", labels, wantLabels)
@@ -1374,7 +1374,7 @@ func TestCollectProactiveRouteMediaOrderAndCap(t *testing.T) {
 		},
 	}
 	transcript := proactiveReplyTranscript(payload)
-	if !strings.Contains(transcript, `附带图片按顺序对应：图1=current 的图片，图2=current 引用消息的图片，图3=burst="2" 的图片，图4=burst="3" 的图片`) {
+	if !strings.Contains(transcript, `附带图片按顺序对应：图1=[current] 的图片，图2=[current] 引用消息的图片，图3=[burst=2] 的图片，图4=[burst=3] 的图片`) {
 		t.Fatalf("transcript missing route media label mapping:\n%s", transcript)
 	}
 }
