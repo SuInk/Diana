@@ -35,12 +35,24 @@ export function workspaceAreaTarget(area: Pick<WorkspaceArea, "path">): string {
 
 /**
  * 工作区容器里一个范围的卡片文字：title 是会话（「群 123」），sub 是哪台机器人、哪个平台。
+ * 左上角已经选定机器人（scoped）时 sub 只写平台，机器人名不再每张卡片重复一遍。
  * 还没认出是哪个会话的范围只有哈希目录名，标成「未认出的会话」。
  */
-export function workspaceBoxScopeLabel(scope: WorkspaceBoxScope): { title: string; sub: string } {
+export function workspaceBoxScopeLabel(scope: WorkspaceBoxScope, scoped = false): { title: string; sub: string } {
   if (!scope.session) return { title: "未认出的会话", sub: scope.scope };
+  const title = scope.session_label || scope.session;
+  if (scoped) return { title, sub: scope.platform || "未知平台" };
   const bot = scope.bot_name || scope.bot_id || "未知机器人";
-  return { title: scope.session_label || scope.session, sub: scope.platform ? `${bot} · ${scope.platform}` : bot };
+  return { title, sub: scope.platform ? `${bot} · ${scope.platform}` : bot };
+}
+
+/**
+ * 跟左上角的机器人切换走：选了某台机器人只列它的范围；认不出会话的旧范围不知道属于谁，
+ * 只在「全部机器人」下出现。profileID 为空串表示全部。
+ */
+export function workspaceBoxScopesFor(scopes: WorkspaceBoxScope[] | null | undefined, profileID: string): WorkspaceBoxScope[] {
+  const list = scopes ?? [];
+  return profileID ? list.filter((scope) => scope.bot_id === profileID) : list;
 }
 
 const TRASH_DIR = ".trash";

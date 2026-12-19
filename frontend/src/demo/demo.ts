@@ -1463,6 +1463,8 @@ let demoWorkspaceNodes: DemoWorkspaceNode[] = [
 const demoBoxScopes = [
   { scope: "s-5f1c2a9be03d7714", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "group:100200001", session_label: "群 100200001" },
   { scope: "s-a07e44c1d9b2f630", bot_id: "bot-onebot", bot_name: "Diana OneBot（演示）", platform: "qq", session: "private:10086", session_label: "私聊 10086" },
+  // 另一台机器人的范围：左上角切到 Telegram 时只剩这一张。
+  { scope: "s-9d4e7b2a61c05f38", bot_id: "bot-telegram", bot_name: "Diana Telegram（演示）", platform: "telegram", session: "group:-1001002003", session_label: "群 -1001002003" },
   { scope: "s-00000000c0ffee01" }
 ];
 const demoBoxNodes: DemoWorkspaceNode[] = [
