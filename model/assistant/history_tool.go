@@ -288,7 +288,7 @@ func (t *dianaChatHistoryTool) Description() string {
 		`对方说了时间才加时间条件，不加查全部历史。` +
 		`例：某人发言 {"sender_name":"小明","limit":20}；某人提某词 {"sender_user_id":"…","query":"部署"}；跨群开启时默认混排，统一排序用 scope=all；` +
 		`查黑话/老梗或来龙去脉：先升序找最早出处 {"query":"词","order":"oldest","limit":10}，再用 {"from_message_id":"最早ID","order":"oldest"} 或 around 往后读，或用 {"query":"描述","order":"relevance"} 按对话窗口召回；` +
-		`看图传 message_id 或 ids；文件转图和 MD 用 send_file 传消息 ID；看前后文 {"operation":"around","message_id":"…"}。` +
+		`看图传 message_id 或 ids；文本文件转 MD 加预览图用 send 的 files 传 message_id 和 as=markdown；看前后文 {"operation":"around","message_id":"…"}。` +
 		`翻页传结果里的 cursor=next_cursor；跨时段或上百条总结用 codemode 按 cursor 循环或并行调 tools.chat_history（limit:500）。` +
 		`发言排行用 speakers，点赞/表情回应用 reactions，撤回用 recalls。`
 }
@@ -969,7 +969,7 @@ func (t *dianaChatHistoryTool) search(ctx context.Context, input map[string]any)
 		Message: "已在" + label + "内按指定时间顺序进行关键词检索，返回命中消息原文。",
 		Sender:  sender, ResolvedSenders: resolvedSenders,
 		Window: chatHistoryWindowLabel(page.From, page.Through, profileLocation(t.event.ProfileID)), searchPage: &page,
-		Guidance: "看前后文用 around，看图传 message_id；文本文件转图和 MD 直接用 send_file 传 message_id、filename 和 preview=true；行首标了 [群 …] 的是别的群的消息，同时传那个 group_id；标了 [私聊 账号] 的是和该账号的私聊，不在当前对话里，传 private_chat_user_id；标了 [机器人 … ] 的是你名下其他机器人那边的消息，续读时再传 profile_id（取方括号里的第一项）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
+		Guidance: "看前后文用 around，看图传 message_id；文本文件转 MD 加预览图直接用 send 的 files 传 message_id、as=markdown 和 preview=true；行首标了 [群 …] 的是别的群的消息，同时传那个 group_id；标了 [私聊 账号] 的是和该账号的私聊，不在当前对话里，传 private_chat_user_id；标了 [机器人 … ] 的是你名下其他机器人那边的消息，续读时再传 profile_id（取方括号里的第一项）。has_more=true 时继续使用 next_cursor，保持 query、scope、order 相同。search_complete 仅表示当前关键词与范围已枚举完，不等于事件事实完整；未核对原文和完整范围时只能说目前查到最早，不能断言最早就是。时间分页采用关键词匹配，不混入不具备完整总数的语义候选。",
 	}
 	if !crossGroup {
 		result.GroupID = t.event.GroupID

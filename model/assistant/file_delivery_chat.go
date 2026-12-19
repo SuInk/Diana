@@ -11,7 +11,7 @@ import (
 )
 
 // 文件只在运行时解码，既不放进模型上下文，也不写入当前群共享的工作目录。
-func (t *dianaFileDeliveryTool) chatDocument(ctx context.Context, input map[string]any, limit int64) ([]byte, error) {
+func (t *fileDeliverySource) chatDocument(ctx context.Context, input map[string]any, limit int64) ([]byte, error) {
 	for _, key := range []string{"content", "path", "paths", "draft_id"} {
 		if input[key] != nil {
 			return nil, fmt.Errorf("message_id 不能与 %s 同时使用", key)
@@ -97,16 +97,13 @@ article {white-space:pre-wrap;overflow-wrap:anywhere;tab-size:4}
 	return fmt.Sprintf(renderPageTemplate, css, "document", "<h1>"+label+"</h1>", "<article>"+html.EscapeString(preview.String())+"</article>", "")
 }
 
-func (t *dianaFileDeliveryTool) sendDocumentPreview(ctx context.Context, content string) string {
+func (t *fileDeliverySource) documentPreviewPNG(ctx context.Context, content string) ([]byte, string) {
 	if !t.runtime.sandboxedBrowserEnabled(t.event) {
-		return "skipped: 内置网页渲染不可用"
+		return nil, "skipped: 内置网页渲染不可用"
 	}
 	png, err := t.runtime.renderPagePNG(ctx, t.event, chatDocumentPage(content), renderFormatMarkdown, "")
 	if err != nil {
-		return "failed: " + firstLineOf(err.Error())
+		return nil, "failed: " + firstLineOf(err.Error())
 	}
-	if err := t.runtime.sendPNGImage(ctx, t.event, png); err != nil {
-		return "failed: " + firstLineOf(err.Error())
-	}
-	return "sent"
+	return png, ""
 }

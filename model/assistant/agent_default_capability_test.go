@@ -256,9 +256,9 @@ func TestBoxDiskLimitDefaults(t *testing.T) {
 	}
 }
 
-// 工作区容器对所有人开放时，run_command 与 send_file 直接晋升本轮常驻工具；仅主人模式
+// 工作区容器对所有人开放时，run_command 直接晋升本轮常驻工具；仅主人模式
 // 不晋升以免前缀按发言者分叉，但 run_command 仍在 replyFeaturedTools 展示完整说明。
-func TestBoxAllPromotesCommandAndFileDeliveryToCoreTools(t *testing.T) {
+func TestBoxAllPromotesCommandToCoreTools(t *testing.T) {
 	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "app.db"))
 	forceBox(t, true)
 	event := MessageEvent{Kind: EventKindGroup, GroupID: "20001", UserID: "30001", ProfileID: "bot-a"}
@@ -272,7 +272,7 @@ func TestBoxAllPromotesCommandAndFileDeliveryToCoreTools(t *testing.T) {
 		rt := NewRuntime(cfg, nilChannel{}, plugins, nil, nil, nil, nil)
 		defer rt.closeAgentRegistryCache()
 		policy := RelationshipPolicy{Owner: owner}
-		reg, err := rt.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, policy, newDianaFileDeliveryTool(rt, event, nil, policy))
+		reg, err := rt.newAgentRegistry(context.Background(), cfg.WithDefaults(), event, policy)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -282,7 +282,7 @@ func TestBoxAllPromotesCommandAndFileDeliveryToCoreTools(t *testing.T) {
 
 	allMember := makeCore(BoxAccessAll, false)
 	allOwner := makeCore(BoxAccessAll, true)
-	for _, tool := range []string{boxCommandToolName, dianaFileDeliveryToolName} {
+	for _, tool := range []string{boxCommandToolName} {
 		if !slicesContains(allMember, tool) || !slicesContains(allOwner, tool) {
 			t.Fatalf("BoxAccessAll 缺少常驻工具 %s: member=%v owner=%v", tool, allMember, allOwner)
 		}

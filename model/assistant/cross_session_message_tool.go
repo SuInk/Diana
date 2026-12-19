@@ -9,13 +9,16 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"os"
 	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/applog"
+	"github.com/SuInk/diana/model/llm"
 )
 
 // 跨会话发送：把这一轮的内容送进另一条会话，而不是发在当前这条里。
@@ -115,6 +118,66 @@ func (t *dianaCrossSessionTool) InputSchema() map[string]any {
 	return toolObjectSchema(nil, properties)
 }
 
+// SendTargetParams 是并进 send 定义的目标参数：send 带了其中的 group_id、user_id 或
+// profile_id 就交给这个工具发到那条会话。对谁都是同一份（权限在 Run 里判），免得
+// send 的定义按发言者分叉。
+func (t *dianaCrossSessionTool) SendTargetParams() map[string]any {
+	return map[string]any{
+		"user_id":    toolStringParam("发到某人的私聊：有人要求私聊发他、别发群里时填他的账号（非主人只能填当前说话人）；主人可填任何人。取自 @ 或成员查询，勿按昵称猜"),
+		"group_id":   toolStringParam("仅主人：发到机器人在的另一个群，与 user_id 二选一"),
+		"profile_id": toolStringParam("仅主人：发到名下另一台机器人（别的平台）的群或私聊，配合 group_id 或 user_id；机器人 ID 取自 search 的 chat（operation=sessions）"),
+		"message_ids": toolStringArrayParam("仅带目标时用：要原样转过去的当前会话消息 ID（≤" + itoa(crossSessionMaxForwards) +
+			" 条，从上下文逐字复制）；发到别的机器人时只带过去其中的附件。只转附件用 files 的 message_id"),
+	}
+}
+
+// fromSendInput 把 send 的写法（messages 数组、files 列表）换成这里的 message 和附件。
+// files 按 send 收尾时同一套规则从当前会话取（工作区路径或消息里的原件），存成本机
+// 文件后随正文发过去：私聊没加好友时内容会存下来晚点再发，所以不能用发完就删的临时文件。
+func (t *dianaCrossSessionTool) fromSendInput(ctx context.Context, input map[string]any) (map[string]any, crossSessionMedia, error) {
+	var media crossSessionMedia
+	if _, ok := input["messages"]; !ok && input["files"] == nil {
+		return input, media, nil
+	}
+	out := make(map[string]any, len(input))
+	for key, value := range input {
+		out[key] = value
+	}
+	if strings.TrimSpace(configToolString(out, "message")) == "" {
+		if parts := agent.SendMessages(llm.ToolCall{Name: agent.FinalizeToolName, Arguments: out}); len(parts) > 0 {
+			out["message"] = strings.Join(parts, "<diana-message/>")
+		}
+	}
+	items := agent.FinalizeFilesFromInput(out)
+	delete(out, "files")
+	if len(items) == 0 {
+		return out, media, nil
+	}
+	prepared, err := t.runtime.prepareFinalizeFiles(ctx, t.event, t.owner, items)
+	if err != nil {
+		return nil, media, fmt.Errorf("files：%w", err)
+	}
+	for _, photo := range prepared.photos {
+		path, _, err := t.runtime.cacheAgentImage(photo.data, photo.mediaType, filepath.Ext(photo.name))
+		if err != nil {
+			return nil, media, fmt.Errorf("files：缓存 %s 失败：%w", photo.name, err)
+		}
+		media.images = append(media.images, path)
+	}
+	for _, doc := range prepared.documents {
+		dir, err := os.MkdirTemp("", "diana-cross-file-*")
+		if err != nil {
+			return nil, media, err
+		}
+		path := filepath.Join(dir, doc.name)
+		if err := os.WriteFile(path, doc.data, 0o600); err != nil {
+			return nil, media, err
+		}
+		media.files = append(media.files, MessageSegment{Type: "file", Data: map[string]string{"file": path, "name": doc.name}})
+	}
+	return out, media, nil
+}
+
 type dianaCrossSessionResult struct {
 	OK bool `json:"ok"`
 	// Delivered 区分「已经送到」和「存下了等加好友」。模型必须据此说不同的话，
@@ -145,17 +208,22 @@ func (t *dianaCrossSessionTool) Run(ctx context.Context, input map[string]any) (
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("跨会话发送：运行时不可用")
 	}
+	input, files, err := t.fromSendInput(ctx, input)
+	if err != nil {
+		return "", err
+	}
 	if profileID := strings.TrimSpace(configToolString(input, "profile_id")); profileID != "" && profileID != strings.TrimSpace(t.event.ProfileID) {
-		return t.sendToOwnedBot(ctx, profileID, input)
+		return t.sendToOwnedBot(ctx, profileID, input, files)
 	}
 	forwards, err := t.runtime.crossSessionForwardsFromInput(ctx, t.event, input)
 	if err != nil {
 		return "", err
 	}
-	message, media, err := crossSessionSendInputAllowEmpty(input, crossSessionEventWithoutForwarded(t.event, forwards), false, len(forwards) > 0)
+	message, media, err := crossSessionSendInputAllowEmpty(input, crossSessionEventWithoutForwarded(t.event, forwards), false, len(forwards) > 0 || !files.empty())
 	if err != nil {
 		return "", err
 	}
+	media = files.merge(media)
 	target, err := t.resolveTarget(ctx, input)
 	if err != nil {
 		return "", err
@@ -1040,7 +1108,7 @@ func (r *Runtime) recordCrossSessionSent(ctx context.Context, source, event Mess
 // sendToOwnedBot 是主人带 profile_id 时的发送：发到他名下另一台机器人（多半是别的平台）
 // 的群或私聊，投递链路和本机一样。目的地的准入、群开关、屏蔽名单按那台机器人的配置判，
 // 不因为是主人从别处要求就绕过。跨平台没法原样转发消息，只发正文和附件。
-func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID string, input map[string]any) (string, error) {
+func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID string, input map[string]any, files crossSessionMedia) (string, error) {
 	if !t.runtime.relationshipPolicy(ctx, t.event).Owner {
 		return "", fmt.Errorf("往其他机器人的会话发消息只有机器人主人能用")
 	}
@@ -1068,16 +1136,16 @@ func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID st
 	if err != nil {
 		return "", err
 	}
-	var forwardedMedia crossSessionMedia
+	forwardedMedia := files
 	for _, forward := range forwards {
 		forwardedMedia = forwardedMedia.merge(crossSessionMediaFromSegments(forward.segments, portable))
 	}
-	message, media, err := crossSessionSendInputAllowEmpty(input, crossSessionEventWithoutForwarded(t.event, forwards), portable, len(forwards) > 0)
+	message, media, err := crossSessionSendInputAllowEmpty(input, crossSessionEventWithoutForwarded(t.event, forwards), portable, len(forwards) > 0 || !files.empty())
 	if err != nil {
 		return "", err
 	}
 	media = forwardedMedia.merge(media)
-	if len(forwards) > 0 && media.empty() && message == "" {
+	if (len(forwards) > 0 || !files.empty()) && media.empty() && message == "" {
 		return "", fmt.Errorf("message_ids 指的消息里没有能发过去的图片、视频、语音或文件；文字内容写进 message")
 	}
 	event := target.event
@@ -1115,13 +1183,13 @@ func (t *dianaCrossSessionTool) sendToOwnedBot(ctx context.Context, profileID st
 	result := dianaCrossSessionResult{
 		OK: true, Delivered: !outcome.Pending, Pending: outcome.Pending,
 		Target: label, Runes: len([]rune(message)), Media: media.count(),
-		Message: "已经发到" + label + "了。在当前会话里只说一句交代，不要把正文复述出来，也不要再调一次这个工具。",
+		Message: "已经发到" + label + "了。在当前会话里只说一句交代，不要把正文复述出来，也不要再发一次。",
 	}
 	if outcome.Pending {
 		result.Message = outcome.Note
 	}
 	if toolInputBool(input, "forward_media") && media.empty() {
-		result.Message += "注意：forward_media 没找到附件，这次只发了正文。图在更早的消息里的话，用 message_ids 指那条再发一次附件。"
+		result.Message += "注意：forward_media 没找到附件，这次只发了正文。图在更早的消息里的话，用 files 的 message_id 指那条再发一次附件。"
 	}
 	body, err := json.Marshal(result)
 	return string(body), err

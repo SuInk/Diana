@@ -85,7 +85,7 @@ func (t *dianaChatHistoryTool) describesOnly() bool {
 
 func (t *dianaChatHistoryTool) mediaProperties() map[string]any {
 	properties := map[string]any{
-		"file_index":    toolIntParam("消息内文件序号，从 1 起：读正文，或配合 media_indexes 指定看哪个 PDF；只转图和 MD 用 send_file 传 message_id", 1, 1000),
+		"file_index":    toolIntParam("消息内文件序号，从 1 起：读正文，或配合 media_indexes 指定看哪个 PDF；只转 MD 加预览图用 send 的 files 传 message_id 和 as=markdown", 1, 1000),
 		"start_line":    toolIntParam("文件正文续读：从第几行起，按返回的续读说明传", 1, 100000000),
 		"media_indexes": map[string]any{"type": "array", "description": "配合 message_id：画面序号，从 1 起，省略为全部；没有图片的 PDF 按页码把这几页当图片看", "items": map[string]any{"type": "integer", "minimum": 1}},
 

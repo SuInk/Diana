@@ -23,7 +23,7 @@ import (
 // 三个文件入口都经过真实 Runtime 和 QQ 适配器，仅开放平台请求由测试服务接收。
 func TestQQOfficialFileDeliveryTools(t *testing.T) {
 	for _, group := range []bool{true, false} {
-		for _, entry := range []string{"send_attachment", "send_file", "mcp_media", "near_limit"} {
+		for _, entry := range []string{"send_attachment", "send_content", "mcp_media", "near_limit"} {
 			t.Run(fmt.Sprintf("group=%t/%s", group, entry), func(t *testing.T) {
 				t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
 				api := newQQFakeAPI(t)
@@ -55,10 +55,9 @@ func TestQQOfficialFileDeliveryTools(t *testing.T) {
 					if err == nil {
 						err = r.deliverPreparedFinalizeFiles(context.Background(), event, prepared)
 					}
-				case "send_file":
+				case "send_content":
 					name = "main.go"
-					tool := newDianaFileDeliveryTool(r, event, SettingValues{}, RelationshipPolicy{Owner: true})
-					result, err = tool.Run(context.Background(), map[string]any{"filename": name, "content": string(data), "preview": false})
+					err = sendFilesForTest(t, r, event, true, map[string]any{"filename": name, "content": string(data), "preview": false})
 				case "mcp_media":
 					media := agent.MCPMedia{Kind: agent.MCPMediaAudio, MIMEType: "audio/wav", Data: data}
 					id, storeErr := agent.StoreMCPMedia(media)
@@ -72,9 +71,7 @@ func TestQQOfficialFileDeliveryTools(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				if entry == "send_file" && !decodeFileDeliveryResult(t, result).OK {
-					t.Fatalf("send_file failed: %s", result)
-				}
+				_ = result
 				if !bytes.Equal(api.put, data) || len(api.prepares) != 1 || len(api.messages) != 1 {
 					t.Fatalf("uploaded %d/%d bytes, prepares=%d, messages=%d", len(api.put), len(data), len(api.prepares), len(api.messages))
 				}

@@ -262,10 +262,10 @@ func (r *Runtime) agentCoreTools(event MessageEvent, registry *agent.ToolRegistr
 		if _, ok := registry.Get(backgroundReportToolName); ok && !slicesContains(core, backgroundReportToolName) {
 			promoted = append(promoted, backgroundReportToolName)
 		}
-		// 工作区容器对所有人开放时，run_command 与 send_file 对同一会话里所有发言者都可用且
+		// 工作区容器对所有人开放时，run_command 对同一会话里所有发言者都可用且
 		// 定义完全一致，直接放进常驻工具一跳直调（零 tools_execute 摩擦），不破坏前缀缓存。
 		if r != nil && NormalizeBoxAccess(r.effectiveConfigForEvent(event).AgentBoxAccess) == BoxAccessAll {
-			for _, name := range []string{boxCommandToolName, dianaFileDeliveryToolName} {
+			for _, name := range []string{boxCommandToolName} {
 				if _, ok := registry.Get(name); ok && !slicesContains(core, name) {
 					promoted = append(promoted, name)
 				}

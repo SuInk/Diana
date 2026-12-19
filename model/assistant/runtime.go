@@ -4619,7 +4619,8 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 		agentCfg.FinalizeFields = append(agentCfg.FinalizeFields, reactionFinalizeFields(platform)...)
 	}
 	if finalizeFilesFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
-		if _, ok := registry.Get(dianaFileDeliveryToolName); ok || relationship.toolScope().Owner {
+		// 只有能上传文件的平台才给 files：其他平台模型看得到也只能失败。
+		if offersFileAttachments(event) || relationship.toolScope().Owner {
 			agentCfg.FinalizeFilesEnabled = true
 		}
 	}
@@ -4650,6 +4651,10 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 	}
 	if finalizeReactionFromContext(ctx) != nil && !subtaskAgentRawResult(ctx) && !isAdminChatRun(ctx) {
 		agentCfg.MidTurnSend = r.makeMidTurnSendFunc(ctx, cfg, event, relationship.toolScope().Owner, parser)
+	}
+	// 发到别的会话也走 send：带 group_id / user_id / profile_id 时交给跨会话投递。
+	if _, ok := registry.Get(dianaCrossSessionToolName); ok {
+		agentCfg.SendTargetTool = dianaCrossSessionToolName
 	}
 	runCfg := agentCfg
 	if gatewayMode {
@@ -4939,9 +4944,6 @@ var replyFeaturedTools = []string{
 	dianaSocialFamilyName,
 	dianaNotesFamilyName,
 	dianaPlatformToolName,
-	// send_file 只列名字时，swe-2 把 6K 字的 SVG 源码直接贴进正文（11-19 QQ 群拆成 57 条刷屏），
-	// 之后又不调工具就说「文件发好了」。描述里「长代码、SVG 别塞进正文」得让它看得到。
-	dianaFileDeliveryToolName,
 	// bash 在仅主人模式下放按需目录时也要写完整描述（含 uv 临时依赖与产物交付）。
 	boxCommandToolName,
 	// tts 描述很短，但第二句「只在用户明确要语音回复或朗读时用」是防误触红线，不能裁掉。

@@ -19,6 +19,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/llm"
 )
 
@@ -417,6 +418,14 @@ func (p *identityPrivacyProvider) Generate(ctx context.Context, req llm.Generate
 const unresolvableIdentityPlaceholder = "im_unresolvable"
 
 func toolDefaultsEmptyIdentityToSpeaker(toolName, key string) bool {
+	// send 带 user_id / group_id 时发往那条会话；还原不出来清成空串，这次 send 就成了
+	// 发在当前会话的回复，原本给别人的话当众发了出去。
+	if strings.TrimSpace(toolName) == agent.FinalizeToolName {
+		switch strings.ToLower(strings.TrimSpace(key)) {
+		case "user_id", "group_id":
+			return true
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(key)) {
 	case "user_id", "target_user_id":
 	default:

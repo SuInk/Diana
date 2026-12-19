@@ -18,7 +18,7 @@
 - **工作区就在容器里**：容器可用、这台机器人的「工作区容器」不是「关闭」时，范围目录就是这个会话的工作区：
   - `read`、`write`、`edit` 读写这里。能用工作区 `bash` 时，列目录、搜索、整理和解压交给它。没有工作区命令权限时，按原权限提供 `list_files`、`grep`、`find_files`、`manage_files` 和 `extract_archive`。
   - 下载只选一个来源。聊天附件用 `download(message_id="42")`，公网文件用 `download(url="https://example.org/image.webp")`，MCP 产物用 `download(media_id="…")`。等返回 `path`、`size`（字节）、`mime` 后，按实际路径使用文件。下载的附件、生图和 SVG 落盘、子任务产物、`browser_screenshot` 截图、代码模式放不下的完整输出也都存在这里。
-  - `send_file`、`render`、`send_attachment`、`view_image`、动态配图从这里取文件。
+  - `send` 的 `files`、`render`、`send_attachment`、`view_image`、动态配图从这里取文件。
 
   批处理、数据计算后绘图、转码和复杂合成优先用可用的 `bash`，按工作区相对路径读写。已生成的图片或文件可用 `send(files=[{"path":"outputs/chart.png","as":"photo"}])` 直接交付。要发原文件用 `as="document"`。数据已知的常规图表直接用 `render`，已有源码文件需要渲染时传 `source_type="path"` 和 `source`。
 

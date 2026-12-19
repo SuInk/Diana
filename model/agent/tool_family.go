@@ -153,6 +153,12 @@ func (r *ToolRegistry) PresentedNames() []string {
 	out := make([]string, 0, len(names))
 	emitted := map[string]bool{}
 	for _, name := range names {
+		// 跨会话投递只经 send 的目标参数调到，不单独列。
+		if tool, ok := r.getRegistered(name); ok {
+			if _, viaSend := tool.(SendTargetTool); viaSend {
+				continue
+			}
+		}
 		// 只有真正的工作区容器能代替文件管理操作。宿主评测工具也叫 bash，但只能运行白名单命令。
 		if workspaceShell && workspaceShellOperation(name) {
 			continue

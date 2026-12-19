@@ -26,7 +26,7 @@ import (
 //
 // 两者都不直接往聊天里发消息或文件；到达 need_input / done / failed / exhausted 时，
 // 统一以 `[task <id> <status> ↪ #<origin>]` 或 `[job <id> <status> ↪ #<origin>]`
-// 回流给主会话，由主会话带着完整人设自然回复发起人并调用 send_file 交付工作区产物。
+// 回流给主会话，由主会话带着完整人设自然回复发起人并用 send(files) 交付工作区产物。
 const (
 	backgroundAgentKind        = "background_agent"
 	backgroundJobKind          = "background_job"
@@ -199,7 +199,6 @@ var backgroundWorkerDisallowedTools = []string{
 	dianaBackgroundTaskToolName,
 	dianaBackgroundJobToolName,
 	dianaSubtaskToolName,
-	dianaFileDeliveryToolName,
 	"send_attachment",
 	dianaCrossSessionToolName,
 	dianaPokeToolName,
@@ -572,7 +571,7 @@ func (r *Runtime) sendBackgroundIntermediateHandoff(ctx context.Context, snapsho
 	_ = r.sendSubagentFollowup(notifyCtx, snapshot.Event, reply)
 }
 
-// deliverBackgroundHandoff 尝试通过主会话收尾回合自然回复发起人（并由主会话调 send_file
+// deliverBackgroundHandoff 尝试通过主会话收尾回合自然回复发起人（并由主会话用 send(files)
 // 交付产物）；无模型或收尾失败时自动回退到清晰的兜底文本，保证结果绝不丢失。
 func (r *Runtime) deliverBackgroundHandoff(ctx context.Context, snapshot backgroundAgentState, phase, body string, handoff backgroundHandoffRunner) string {
 	if handoff != nil {
@@ -596,7 +595,7 @@ func (r *Runtime) hasBackgroundHandoffModel() bool {
 }
 
 // runBackgroundHandoff 是默认的主会话回流执行器：构造 `[task/job id status ↪ #origin]`
-// 请求，带着完整人设和交付工具（如 send_file）跑一次主会话收尾。
+// 请求，带着完整人设和交付能力（send 的 files）跑一次主会话收尾。
 func (r *Runtime) runBackgroundHandoff(ctx context.Context, state backgroundAgentState, phase, body string) (string, error) {
 	if !r.hasBackgroundHandoffModel() {
 		return "", errors.New("no llm configured for background handoff")
@@ -655,9 +654,9 @@ func backgroundHandoffSystemPrompt(kind, phase string) string {
 	case "need_input":
 		return "【后台任务回流·等待补充】你之前派到后台的子任务停下来向发起人确认问题了。用自然口吻转达下面的问题，请对方补充；等对方下一条回复后，再调用 task(operation=\"message\", id=..., text=...) 转交给该任务继续执行。不要在这轮重做任务。"
 	case "failed", "exhausted", "cancelled", "blocked", "budget_limited":
-		return fmt.Sprintf("【后台%s回流·未完成】你之前派到后台执行的任务已结束（状态：%s）。用自然口吻如实转告发起人目前进展、遇到的问题或未完成原因，不要编造没做成的结果；若工作区里已经生成了可交付文件，可调用 send_file 一并发出。", backgroundKindLabel(kind), phase)
+		return fmt.Sprintf("【后台%s回流·未完成】你之前派到后台执行的任务已结束（状态：%s）。用自然口吻如实转告发起人目前进展、遇到的问题或未完成原因，不要编造没做成的结果；若工作区里已经生成了可交付文件，用 send 的 files 按路径一并发出。", backgroundKindLabel(kind), phase)
 	default:
-		return fmt.Sprintf("【后台%s回流·已完成】你之前派到后台执行的任务跑完了，结果在下面。用你平常的人设口吻直接回复发起人，讲清结论和关键产出；如果结果里提到在工作区生成了需要发给对方的文件（如补丁 .patch、代码、报告、图片等），先调用 send_file 把文件发出来，再用 send 写简短自然的回复。不要照抄内部任务标签。", backgroundKindLabel(kind))
+		return fmt.Sprintf("【后台%s回流·已完成】你之前派到后台执行的任务跑完了，结果在下面。用你平常的人设口吻直接回复发起人，讲清结论和关键产出；如果结果里提到在工作区生成了需要发给对方的文件（如补丁 .patch、代码、报告、图片等），在 send 的 files 里按路径带上文件，同时写简短自然的回复。不要照抄内部任务标签。", backgroundKindLabel(kind))
 	}
 }
 
