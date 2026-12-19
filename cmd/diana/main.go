@@ -694,6 +694,12 @@ func main() {
 		eventHub.PublishBotEvent(event)
 	})
 	botRuntime.SetEventProgressListener(eventHub.PublishEventProgress)
+	// 上次运行没跑完的后台任务不会再有人更新，先收尾成「已中断」，免得一直挂在处理中。
+	if interrupted, err := sqliteStore.InterruptUnfinishedInboundEventSubtasks(ctx, time.Now()); err != nil {
+		log.Printf("interrupt unfinished subtasks failed: %v", err)
+	} else if interrupted > 0 {
+		log.Printf("marked %d unfinished subtask(s) from the previous run as interrupted", interrupted)
+	}
 	// 没有启用的机器人时 Start 返回 ErrBotDisabled，不算错误。
 	if err := botRuntime.Start(ctx); err != nil && !errors.Is(err, assistant.ErrBotDisabled) {
 		log.Printf("assistant start skipped: %v", err)

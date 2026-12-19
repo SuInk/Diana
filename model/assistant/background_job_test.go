@@ -156,3 +156,53 @@ func TestBackgroundJobDescriptionTeachesPollingWithBashSleep(t *testing.T) {
 		}
 	}
 }
+
+// 后台脚本也要留调试记录：起止两步带上任务号、脚本代码和交出的结果，事件页的
+// 「调试信息」按任务号筛出来就是这个 job 的全过程。
+func TestBackgroundJobRecordsDebugTraceUnderTaskID(t *testing.T) {
+	channel := &concurrentRecordingChannel{}
+	runtime := NewRuntime(BotConfig{BotAccount: "42", DebugModeEnabled: boolPointer(true)}, channel, NewPluginManager(), nil, nil, nil, nil)
+	logs := &captureAppLogs{}
+	runtime.SetAppLogWriter(logs)
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "10001", MessageID: "message-job-trace"}
+
+	jobTool := newDianaBackgroundJobTool(runtime, event)
+	jobTool.handoff = func(_ context.Context, _ backgroundAgentState, _ string, body string) (string, error) {
+		return "跑完了：" + body, nil
+	}
+	ctx := runtime.withDebugTraceContext(context.Background(), event)
+	out, err := jobTool.Run(ctx, map[string]any{
+		"title": "算个和",
+		"code":  `return {sum: 1 + 2};`,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var started struct {
+		ID string `json:"id"`
+	}
+	_ = json.Unmarshal([]byte(out), &started)
+
+	phaseOf := func(phase string) map[string]any {
+		for _, entry := range logs.entriesSnapshot() {
+			if entry.Action == "debug_trace" && entry.Metadata["subtask_id"] == started.ID && entry.Metadata["phase"] == phase {
+				return entry.Metadata
+			}
+		}
+		return nil
+	}
+	waitForCondition(t, 5*time.Second, func() bool { return phaseOf("background_job_finished") != nil })
+
+	begin := phaseOf("background_job_started")
+	if begin == nil {
+		t.Fatal("缺少后台脚本开始的调试记录")
+	}
+	input, _ := begin["tool_input"].(map[string]any)
+	if !strings.Contains(fmt.Sprint(input["code"]), "1 + 2") {
+		t.Fatalf("开始记录没带脚本代码：%#v", begin)
+	}
+	end := phaseOf("background_job_finished")
+	if !strings.Contains(fmt.Sprint(end["tool_output"]), `"sum":3`) || end["error"] != nil {
+		t.Fatalf("结束记录没带结果：%#v", end)
+	}
+}
