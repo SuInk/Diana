@@ -10,6 +10,7 @@ import (
 	"log"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/SuInk/diana/model/agent"
 )
@@ -127,28 +128,50 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 	}
 	store := r.workspaceFiles(event)
 	for _, item := range items {
-		rawPath := strings.TrimSpace(item.Path)
-		if rawPath == "" {
-			continue
-		}
-		resolvedPath, err := store.Resolve(rawPath)
-		if err != nil {
-			return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
-		}
-		if store.Blocked(resolvedPath) {
-			return preparedFinalizeFiles{}, fmt.Errorf("%s 是 Diana 的运行时配置，里面可能有 MCP 或编码代理的访问令牌，不能作为附件发送", resolvedPath)
-		}
-		name, err := fileDeliveryName(filepath.Base(resolvedPath))
-		if err != nil {
-			return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+		var (
+			rawPath string
+			name    string
+			data    []byte
+		)
+		if messageID := strings.TrimSpace(item.MessageID); messageID != "" && strings.TrimSpace(item.Path) == "" {
+			// 聊天记录里的原件直接发：取法和 download 相同（同一套群隔离），不经工作区。
+			rawPath = "message_id=" + messageID
+			payload, err := r.workspaceChatMedia(ctx, event, messageID, item.MediaIndex)
+			if err != nil {
+				return preparedFinalizeFiles{}, err
+			}
+			if int64(len(payload.data)) > maxBytes {
+				return preparedFinalizeFiles{}, fmt.Errorf("%s 的文件 %d MB，超过发送上限 %d MB", rawPath, len(payload.data)>>20, maxBytes>>20)
+			}
+			name, err = fileDeliveryName(agent.CorrectFileExtension(workspaceFileName(payload, time.Now()), agent.SniffMediaType(payload.data)))
+			if err != nil {
+				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+			}
+			data = payload.data
+		} else {
+			rawPath = strings.TrimSpace(item.Path)
+			if rawPath == "" {
+				continue
+			}
+			resolvedPath, err := store.Resolve(rawPath)
+			if err != nil {
+				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+			}
+			if store.Blocked(resolvedPath) {
+				return preparedFinalizeFiles{}, fmt.Errorf("%s 是 Diana 的运行时配置，里面可能有 MCP 或编码代理的访问令牌，不能作为附件发送", resolvedPath)
+			}
+			name, err = fileDeliveryName(filepath.Base(resolvedPath))
+			if err != nil {
+				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+			}
+			data, err = toolFileSource(r, event, owner, map[string]any{"path": resolvedPath}, maxBytes)
+			if err != nil {
+				return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
+			}
 		}
 		ext := strings.ToLower(strings.TrimPrefix(filepath.Ext(name), "."))
 		if _, blocked := fileDeliveryBlockedExts[ext]; blocked {
 			return preparedFinalizeFiles{}, fmt.Errorf("不发送 .%s 这类可执行或安装文件", ext)
-		}
-		data, err := toolFileSource(r, event, owner, map[string]any{"path": resolvedPath}, maxBytes)
-		if err != nil {
-			return preparedFinalizeFiles{}, fmt.Errorf("%s: %w", rawPath, err)
 		}
 		mediaType := agent.SniffMediaType(data)
 		isSVG := mediaType == "image/svg+xml" || ext == "svg"

@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -285,14 +286,15 @@ func finalizeToolDefinitionForConfig(cfg Config, imagePending bool) llm.ToolDefi
 	def.Description += " 已知工作区成品路径且只要原样发送时，直接用 send(files)。发送前自动检查文件、权限、大小和类型，无需先运行命令确认。"
 	props["files"] = map[string]any{
 		"type":        "array",
-		"description": "直接按路径发送最多 10 个成品，每个单独发一条。图片用 as=photo，原文件用 as=document；多个相关文件先打成一个压缩包再发",
+		"description": "按工作区路径或聊天消息 ID 发送最多 10 个文件或图片，每个单独发一条。图片用 as=photo，原文件用 as=document；多个相关文件先打成一个压缩包再发",
 		"items": map[string]any{
 			"type":                 "object",
 			"additionalProperties": false,
-			"required":             []string{"path"},
 			"properties": map[string]any{
-				"path": toolStringParam("工作区相对路径"),
-				"as":   toolEnumParam("auto（默认）/photo/document", "auto", "photo", "document"),
+				"path":        toolStringParam("工作区相对路径；和 message_id 二选一"),
+				"message_id":  toolStringParam("聊天记录里带图片或文件的消息 ID，直接发出那条里的原件"),
+				"media_index": map[string]any{"type": "integer", "minimum": 1, "maximum": 64, "description": "仅与 message_id 同用，第几个图片或文件，从 1 起，只有一个可省略"},
+				"as":          toolEnumParam("auto（默认）/photo/document", "auto", "photo", "document"),
 			},
 		},
 	}
@@ -318,15 +320,37 @@ func parseFinalizeFiles(raw any) []FinalizeFile {
 		case map[string]any:
 			path, _ := typed["path"].(string)
 			path = strings.TrimSpace(path)
-			if path == "" {
+			var messageID string
+			switch id := typed["message_id"].(type) {
+			case string:
+				messageID = strings.TrimSpace(id)
+			case float64:
+				messageID = strconv.FormatInt(int64(id), 10)
+			}
+			if path == "" && messageID == "" {
 				continue
+			}
+			if path != "" {
+				messageID = ""
 			}
 			as, _ := typed["as"].(string)
 			as = strings.ToLower(strings.TrimSpace(as))
 			if as != "photo" && as != "document" && as != "auto" {
 				as = ""
 			}
-			out = append(out, FinalizeFile{Path: path, As: as})
+			index := 0
+			if messageID != "" {
+				switch n := typed["media_index"].(type) {
+				case float64:
+					index = int(n)
+				case int:
+					index = n
+				}
+				if index < 1 {
+					index = 0
+				}
+			}
+			out = append(out, FinalizeFile{Path: path, MessageID: messageID, MediaIndex: index, As: as})
 		}
 	}
 	return out

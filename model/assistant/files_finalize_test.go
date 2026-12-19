@@ -267,3 +267,33 @@ func TestReplyAttachmentPlatformErrorReported(t *testing.T) {
 		t.Fatalf("calls=%v err=%v", ch.calls, err)
 	}
 }
+
+// send(files=[{message_id}]) 直接发出聊天记录里的原图，不经工作区；别的群的消息取不到。
+func TestPrepareFinalizeFilesFromMessageID(t *testing.T) {
+	t.Setenv("APP_DB_PATH", filepath.Join(t.TempDir(), "diana.db"))
+	photo := testTinyPNG(t)
+	photoPath := filepath.Join(t.TempDir(), "cached.image")
+	if err := os.WriteFile(photoPath, photo, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	rt := NewRuntime(BotConfig{OwnerID: "owner", AgentMode: AgentModeStandard}, nilChannel{}, NewPluginManager(), nil, nil, nil, nil)
+	rt.remember(MessageEvent{
+		Kind: EventKindGroup, GroupID: "group-1", UserID: "user-1", MessageID: "chart",
+		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"cached_file": photoPath}}},
+	})
+	rt.remember(MessageEvent{
+		Kind: EventKindGroup, GroupID: "group-2", UserID: "user-1", MessageID: "other-group",
+		Segments: []MessageSegment{{Type: "image", Data: map[string]string{"cached_file": photoPath}}},
+	})
+	event := MessageEvent{Kind: EventKindGroup, GroupID: "group-1", UserID: "user-2", MessageID: "ask"}
+	prepared, err := rt.prepareFinalizeFiles(context.Background(), event, false, []agent.FinalizeFile{{MessageID: "chart"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prepared.photos) != 1 || !bytes.Equal(prepared.photos[0].data, photo) || !strings.HasSuffix(prepared.photos[0].name, ".png") {
+		t.Fatalf("原图没按图片发出: %+v", prepared)
+	}
+	if _, err := rt.prepareFinalizeFiles(context.Background(), event, false, []agent.FinalizeFile{{MessageID: "other-group"}}); err == nil {
+		t.Fatal("别的群的消息不应能发出")
+	}
+}

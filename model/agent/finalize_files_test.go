@@ -45,7 +45,7 @@ func TestFinalizeFilesRoundTripAndSchemaToggle(t *testing.T) {
 	props, _ := enabled.Parameters["properties"].(map[string]any)
 	files, _ := props["files"].(map[string]any)
 	description, _ := files["description"].(string)
-	if strings.Contains(disabled.Description, "send(files)") || !strings.Contains(enabled.Description, "直接用 send(files)") || !strings.Contains(description, "直接按路径发送") || !strings.Contains(description, "as=photo") {
+	if strings.Contains(disabled.Description, "send(files)") || !strings.Contains(enabled.Description, "直接用 send(files)") || !strings.Contains(description, "按工作区路径或聊天消息 ID 发送") || !strings.Contains(description, "as=photo") {
 		t.Fatalf("missing direct file delivery guidance: %q", description)
 	}
 
@@ -177,5 +177,28 @@ func TestMidTurnSendForwardsFinalizeFiles(t *testing.T) {
 	}
 	if resp.Text != "都发完啦" || len(captured) != 1 || captured[0].Path != "outputs/step1.png" || captured[0].As != "photo" {
 		t.Fatalf("text=%q captured=%#v", resp.Text, captured)
+	}
+}
+
+// files 里每项可以是工作区路径，也可以是聊天消息 ID；同时给时以路径为准，数字 ID 照原样转成字符串。
+func TestParseFinalizeFilesMessageID(t *testing.T) {
+	got := parseFinalizeFiles([]any{
+		map[string]any{"message_id": "379082", "media_index": float64(2), "as": "photo"},
+		map[string]any{"message_id": float64(381325)},
+		map[string]any{"path": "outputs/a.png", "message_id": "1"},
+		map[string]any{"as": "photo"},
+	})
+	want := []FinalizeFile{
+		{MessageID: "379082", MediaIndex: 2, As: "photo"},
+		{MessageID: "381325"},
+		{Path: "outputs/a.png"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("got %+v", got)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("第 %d 项 got %+v want %+v", i, got[i], want[i])
+		}
 	}
 }
