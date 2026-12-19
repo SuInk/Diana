@@ -739,9 +739,15 @@ type Runtime struct {
 	inboundReady        bool
 	inboundReplayCutoff time.Time
 	inboundInit         bool
-	subagentMu          sync.Mutex
-	subagentTasks       map[string]activeSubagentTask
-	subagentRecent      map[string]SubagentTaskStatus
+	// inboundDraining 为真时 worker 不再认领新事件，inboundInFlight 是正在处理的条数，
+	// 见 runtime_drain.go。
+	inboundDraining atomic.Bool
+	inboundInFlight atomic.Int64
+	// adoptBoxRun 不为空时替代续跑时接上工作区命令的那一步，测试用，见 turn_checkpoint.go。
+	adoptBoxRun    adoptBoxRunFunc
+	subagentMu     sync.Mutex
+	subagentTasks  map[string]activeSubagentTask
+	subagentRecent map[string]SubagentTaskStatus
 	// failedTasks 是近期失败的后台任务，进回复尾部，见 subagent_failure_context.go。
 	failedTasks failedSubagentTaskLog
 	// detachedTurns 是交出回复权、还在后台跑的轮次，进回复尾部，见 detached_turn_context.go。
@@ -1260,10 +1266,12 @@ func (r *Runtime) Start(parent context.Context) error {
 		}
 		concurrency = max(concurrency, profile.MaxBotConcurrency)
 	}
-	ctx, cancel := context.WithCancel(parent)
-	r.cancel = cancel
+	// 取消原因标成关停：在途轮次留着检查点、工作区命令不杀，见 runtime_drain.go。
+	ctx, cancelCause := context.WithCancelCause(parent)
+	r.cancel = func() { cancelCause(agent.ErrShutdown) }
 	r.runCtx = ctx
 	r.running = true
+	r.inboundDraining.Store(false)
 	r.runGeneration++
 	runGeneration := r.runGeneration
 	leaseOwner := fmt.Sprintf("runtime-%d-%s", runGeneration, uuid.NewString())
@@ -4732,6 +4740,26 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 			runCtx = r.withGroupImageGrants(runCtx, event)
 		}
 	}
+	redo := redoTools.previous()
+	var checkpoint *turnCheckpointer
+	if redoTools != nil {
+		// 只有主回复写检查点、从检查点续跑，见 turn_checkpoint.go。
+		checkpoint = turnCheckpointFromContext(ctx)
+	}
+	if saved := checkpoint.takeResume(); saved != nil && redo == nil {
+		resumed, resumeErr := r.resumeTurnCheckpoint(ctx, checkpoint, saved)
+		if resumeErr != nil {
+			stopDetach()
+			stopInterjections()
+			r.replySteerLeftovers(closeSteer())
+			return "", resumeErr
+		}
+		redo = resumed
+	}
+	var onExecuted func(agent.ExecutedTools)
+	if checkpoint != nil {
+		onExecuted = checkpoint.saveExecuted
+	}
 	resp, err := agentRunner.Run(agent.WithCallerIdentity(runCtx, identity), agent.Request{
 		Hooks:            hooks,
 		LookupImageNotes: r.lookupImageNotes(ctx, event),
@@ -4741,7 +4769,8 @@ func (r *Runtime) generateReplyWithFormat(ctx context.Context, cfg BotConfig, ev
 		LoadedTools:      promptSession.loadedTools(),
 		ToolsLoaded:      promptSession.rememberTools,
 		Interjections:    interjections,
-		Redo:             redoTools.previous(),
+		Redo:             redo,
+		OnExecuted:       onExecuted,
 		Directed:         event.ToMe || event.Kind == EventKindPrivate,
 		Proactive:        unpromptedReplyTurn(ctx, event),
 		CallerClock:      gatewayMode,

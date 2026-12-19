@@ -471,6 +471,8 @@ func (r *Runtime) clearOutboundSteps(turnID string) {
 	if turnID == "" {
 		return
 	}
+	// 不再重跑的事件也不再续跑：检查点和账本同生命周期，见 turn_checkpoint.go。
+	r.clearTurnCheckpoint(turnID)
 	ledger := r.outboundStepLedger()
 	if ledger == nil {
 		return

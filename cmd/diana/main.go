@@ -324,9 +324,15 @@ func main() {
 		log.Fatal(err)
 	}
 
-	// 所有后台 goroutine 共用这个根 context，收到 Ctrl+C 或 SIGTERM 时统一退出。
-	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	// 所有后台 goroutine 共用这个根 context。收到 Ctrl+C 或 SIGTERM、WebUI 重启、完整包
+	// 更新时都走 shutdown：先排空在途对话轮次，再以 agent.ErrShutdown 为原因取消它。
+	ctx, cancelCause := context.WithCancelCause(context.Background())
+	cancel := func() { cancelCause(agent.ErrShutdown) }
 	defer cancel()
+	shutdown := newGracefulShutdown(cancel, shutdownGrace(appCfg.Server.ShutdownGraceSeconds))
+	stopSignals := make(chan os.Signal, 2)
+	signal.Notify(stopSignals, os.Interrupt, syscall.SIGTERM)
+	go shutdown.watchSignals(stopSignals)
 	hostinfo.StartMemoryHistory(ctx)
 
 	llmSeed, llmSeeded, err := appCfg.llmSeedConfig()
@@ -494,7 +500,8 @@ func main() {
 		DatabasePath:   sqliteStore.Path(),
 		HealthURL:      "http://" + net.JoinHostPort(displayHost(host), port) + "/api/health",
 		Arguments:      os.Args[1:],
-		Shutdown:       cancel,
+		Shutdown:       shutdown.Request,
+		ShutdownGrace:  shutdownGrace(appCfg.Server.ShutdownGraceSeconds),
 		UpdatesDir:     appCfg.Update.WorkDir,
 		Disable:        !boolOr(appCfg.Update.ReleaseEnabled, true),
 		Container:      dockerDeployment(),
@@ -694,6 +701,7 @@ func main() {
 		eventHub.PublishBotEvent(event)
 	})
 	botRuntime.SetEventProgressListener(eventHub.PublishEventProgress)
+	shutdown.SetDrainer(botRuntime)
 	// 没有启用的机器人时 Start 返回 ErrBotDisabled，不算错误。
 	if err := botRuntime.Start(ctx); err != nil && !errors.Is(err, assistant.ErrBotDisabled) {
 		log.Printf("assistant start skipped: %v", err)
@@ -928,7 +936,7 @@ func main() {
 	var restartRequested atomic.Bool
 	restartHandler := webui.NewRestartHandler(func() {
 		if restartRequested.CompareAndSwap(false, true) {
-			cancel()
+			shutdown.Request()
 		}
 	})
 	restartHandler.SetLogStore(sqliteStore)

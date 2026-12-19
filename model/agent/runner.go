@@ -263,6 +263,22 @@ func (r *Runner) Run(ctx context.Context, req Request) (*Response, error) {
 	}
 
 	var steps []Step
+	// checkpoint 把执行过的工具交换交给 Request.OnExecuted。
+	//
+	// interruptMarked 表示这批里被关停打断的调用已经换成 ShutdownInterruptedToolError：
+	// 那样的一批照样写进去，同一批里已经做完的（尤其中途 send）续跑时不会再做一遍。
+	// 没换过的路径（并行读取、自动打开验证页）关停时的结果是「context canceled」之类，
+	// 不是真结果，不能写进去，检查点停在上一批。
+	checkpoint := func(interruptMarked bool) {
+		// 普通取消（/stop、超时）后的这批也不写：那一轮不会再续跑。
+		if req.OnExecuted == nil || (ctx.Err() != nil && !(interruptMarked && ShuttingDown(ctx))) {
+			return
+		}
+		req.OnExecuted(ExecutedTools{
+			Messages: append([]llm.Message(nil), executedTools...),
+			Steps:    append([]Step(nil), steps...),
+		})
+	}
 	if req.Redo != nil {
 		// 上一版的步骤照样算本轮已做：来源和「本轮工具执行状态」都看得到。
 		// 工具预算不扣，重来的这一版另有一份。
@@ -425,6 +441,7 @@ run:
 			observation := llm.Message{Role: llm.RoleUser, Content: note + "\n" + content}
 			messages = append(messages, observation)
 			executedTools = append(executedTools, observation)
+			checkpoint(false)
 			lastToolSignature = ""
 			continue
 		}
@@ -667,6 +684,7 @@ run:
 					messages = append(messages, researchGuidanceMessage(guidance))
 				}
 				executedTools = append(executedTools, messages[exchangeStart:]...)
+				checkpoint(false)
 				continue
 			}
 		}
@@ -1002,6 +1020,10 @@ run:
 			rawOutput := output
 			if err != nil {
 				record.Error = secretmask.Text(normalizeToolError(err, toolCtx, ctx, int(toolTimeout/time.Millisecond)))
+				if ShuttingDown(ctx) {
+					record.Error = shutdownInterruptedToolError(err)
+					record.Interrupted = true
+				}
 				output = toolExecutionErrorForModel(action.Tool, record.Error)
 			} else {
 				record.Output = truncateToolOutput(output, outputLimit)
@@ -1133,6 +1155,7 @@ run:
 			}
 		}
 		executedTools = append(executedTools, messages[exchangeStart:]...)
+		checkpoint(true)
 		if stopReason != "" && protocolRepairs >= r.cfg.ProtocolRepairLimit {
 			finishReason = "protocol_repair_exhausted"
 			break

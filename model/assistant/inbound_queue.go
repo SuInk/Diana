@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/SuInk/diana/model/agent"
 	"github.com/SuInk/diana/model/applog"
 )
 
@@ -871,6 +872,7 @@ func (r *Runtime) runInboundWorker(ctx context.Context, leaseOwner string, store
 			// 自己领到了活，说明队列里可能还有：叫醒一个同伴一起干。没有这一下，
 			// 退避期间的突发消息会被一个 worker 串行地慢慢消化。
 			r.wakeInboundWorkers()
+			r.inboundInFlight.Add(1)
 			processCtx, lease, stopLease := holdInboundLease(ctx, store, item.ID, leaseOwner, leaseUntil)
 			outcome, processErr := r.processInboundQueueItem(processCtx, item)
 			stopLease()
@@ -918,9 +920,14 @@ func (r *Runtime) runInboundWorker(ctx context.Context, leaseOwner string, store
 				if ctx.Err() == nil {
 					nextAttempt = nextAttempt.Add(inboundRetryDelay(item.Attempts))
 				}
+				if !agent.ShuttingDown(ctx) {
+					// 不是关停打断的失败：重试从头来，不带着可能就是失败原因的半截历史。
+					r.clearTurnCheckpoint(item.ID)
+				}
 				err = store.RetryInboundEvent(commitCtx, item.ID, leaseOwner, nextAttempt, processErr.Error())
 			}
 			commitCancel()
+			r.inboundInFlight.Add(-1)
 			if err != nil {
 				log.Printf("diana inbound state update failed: %v", err)
 			}
@@ -982,6 +989,8 @@ func (r *Runtime) processInboundQueueItem(ctx context.Context, item InboundQueue
 	// 出站幂等账本按入站事件 ID 记账：失败重跑时已经送达的分片和媒体会被跳过。
 	ctx = withOutboundTurn(ctx, item.ID)
 	ctx = withInboundQueueItemID(ctx, item.ID)
+	// 主回复每做完一批工具调用写一份检查点，服务重启后接着跑，见 turn_checkpoint.go。
+	ctx = r.withTurnCheckpoint(ctx, item.ID)
 	// 同一个人先发图、隔几秒再发字，两条各走各的：以前这里会把图并进那句话（先问
 	// 一次模型「这句话指的是不是那张图」，再把图那条的任务注销），判错了收不回来，
 	// 而且图被当成这句话自带的，改图时连模型点名的头像都盖过去了。现在图那条是一条
@@ -1497,6 +1506,9 @@ func (r *Runtime) inboundReplayCutoffAt(now time.Time) time.Time {
 }
 
 func (r *Runtime) inboundClaimOptions() (InboundClaimOptions, bool) {
+	if r.inboundDraining.Load() {
+		return InboundClaimOptions{}, false
+	}
 	r.inboundReadyMu.RLock()
 	oneBotReady := r.inboundReady
 	r.inboundReadyMu.RUnlock()

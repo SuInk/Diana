@@ -207,6 +207,12 @@ CREATE TABLE IF NOT EXISTS outbound_delivery_steps (
   PRIMARY KEY (turn_id, step_key)
 );
 
+CREATE TABLE IF NOT EXISTS inbound_turn_checkpoints (
+  inbound_event_id TEXT PRIMARY KEY,
+  payload BLOB NOT NULL,
+  updated_at INTEGER NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS inbound_event_subtasks (
   event_id TEXT NOT NULL,
   task_id TEXT NOT NULL,
