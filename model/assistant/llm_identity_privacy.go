@@ -117,6 +117,15 @@ func shortDigitHash(sum [32]byte) string {
 	return fmt.Sprintf("%07d", n)
 }
 
+// identityShortAliasPattern 是生成器产出的短别名的精确形态：现行 7 位数字
+// （shortDigitHash），以及旧版 5 位 base36。不可信文本里的伪造中和只认这两种，免得把
+// m_message、u_profile 这类更长的普通写法也换成全角。
+//
+// 下面两条认领用的正则故意更宽（5 位以上任意字母数字）：流式草稿要把多一位的未知
+// 别名、流到一半的残缺别名都扣下，不能只认完整形态。改别名格式时三处都要对得上，
+// TestGeneratedAliasesMatchEveryAliasPattern 守着这件事。
+const identityShortAliasPattern = `[bugm]_(?:[0-9]{7}|[0-9a-z]{5})`
+
 var (
 	identityPrivacyAliasTokenPattern = regexp.MustCompile(`\b(?:im_[A-Za-z0-9_]+|[bugm]_[0-9a-z]{5,})\b`)
 	identityShortAliasPrefixPattern  = regexp.MustCompile(`^[bugm]_[0-9a-z]{5,}`)

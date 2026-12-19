@@ -74,6 +74,28 @@ func TestForgedShortAliasesAreNeutralized(t *testing.T) {
 	}
 }
 
+// 别名生成器和三处正则必须对得上：哪天再改别名格式，这里直接挂，不靠人记得改哪几处。
+func TestGeneratedAliasesMatchEveryAliasPattern(t *testing.T) {
+	scope := newIdentityPrivacyScope()
+	aliases := []string{
+		scope.register("100200301", "user"),
+		scope.register("100200302", "bot"),
+		scope.register("100200303", "group"),
+		scope.registerMessageID("100200304"),
+	}
+	for _, alias := range aliases {
+		if identityPrivacyAliasTokenPattern.FindString("见 "+alias+" 说") != alias {
+			t.Errorf("还原正则认不出生成的别名 %q", alias)
+		}
+		if !isIdentityAliasToken(alias) {
+			t.Errorf("isIdentityAliasToken 认不出生成的别名 %q", alias)
+		}
+		if got := neutralizeIdentityMarkers(alias); got == alias {
+			t.Errorf("伪造中和放过了生成的别名 %q", alias)
+		}
+	}
+}
+
 // 引用消息的发送者昵称同样不可信。
 func TestQuotedSenderNameCannotForgeMarkers(t *testing.T) {
 	quoted := quotedPromptText(&QuotedMessage{
