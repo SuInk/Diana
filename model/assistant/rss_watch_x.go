@@ -19,14 +19,17 @@ import (
 	"time"
 
 	"github.com/SuInk/diana/internal/secretmask"
+	"github.com/SuInk/diana/model/agent"
 )
 
 // X 时间线有三个来源，按顺序试，前一个拿不到就换下一个：
 //
 //  1. X 官方 API：填了 Bearer Token 才用。按量计费，同一条推文在一个 UTC 自然日里
 //     只计一次费，所以每次直接取最新几条，不靠 since_id 省钱。
-//  2. x.com 公开主页：不用登录也不用浏览器。页面是服务端渲染的，最近几条原创（含引用）
-//     连同完整数据一起嵌在 HTML 里；纯转推不在其中。
+//  2. 有头浏览器开 x.com 公开主页：不用登录。2026-12 起 X 对未登录请求只下发不含
+//     数据的前端空壳，时间线是页面 JS 调 UserOriginalsTimeline 取的，所以起一次性
+//     有头浏览器（隐藏窗口、全新 Profile）打开主页，截下这个响应。只有最近几条原创
+//     （含引用），纯转推不在其中。
 //  3. FxTwitter 公共接口：什么都不用配，但不稳定，同一个账号也时好时坏。
 //
 // 订阅里存的仍是 FxTwitter 地址，它只用来认出「这是一个 X 账号」；换来源不改订阅。
@@ -57,11 +60,11 @@ func (p *RSSWatchPlugin) fetchTwitterTimeline(ctx context.Context, feedURL, hand
 		}
 		failures = append(failures, "X 官方 API: "+err.Error())
 	}
-	feed, err := p.fetchTwitterProfilePage(ctx, handle)
+	feed, err := fetchTwitterProfileByBrowser(ctx, handle)
 	if err == nil {
 		return titledTwitterFeed(feed, handle), nil
 	}
-	failures = append(failures, "x.com 主页: "+err.Error())
+	failures = append(failures, "x.com 浏览器: "+err.Error())
 	feed, err = p.fetchHTTPFeed(ctx, feedURL)
 	if err == nil {
 		return feed, nil
@@ -176,109 +179,68 @@ func sortTwitterPosts(posts []xTimelinePost) []xTimelinePost {
 	return out
 }
 
-// ---- x.com 公开主页 ----
+// ---- x.com 公开主页（有头浏览器） ----
 
-// fetchTwitterProfilePage 取 x.com/<账号> 的 HTML，从里面嵌着的查询结果里读时间线。
-func (p *RSSWatchPlugin) fetchTwitterProfilePage(ctx context.Context, handle string) (parsedFeed, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://x.com/"+url.PathEscape(handle), nil)
+const (
+	// xTimelineBrowserTimeout 是一次浏览器读取的总时长：起 Chrome、打开主页、等时间线
+	// 接口回来。正常十秒内，留足慢代理的余量。
+	xTimelineBrowserTimeout = 45 * time.Second
+	// xOriginalsTimelineOperation 是主页「帖子」标签页取时间线的 GraphQL 操作名。
+	xOriginalsTimelineOperation = "/UserOriginalsTimeline"
+)
+
+// captureXOriginalsTimeline 是实际用的读取函数，用例在 TestMain 里换掉它，不真起浏览器。
+var captureXOriginalsTimeline = browserCaptureXOriginalsTimeline
+
+// browserCaptureXOriginalsTimeline 打开 x.com/<账号>，交出 UserOriginalsTimeline 的响应正文。
+func browserCaptureXOriginalsTimeline(ctx context.Context, handle string) ([]byte, error) {
+	browser := agent.NewSandboxedBrowser(agent.SandboxedBrowserConfig{Window: agent.BrowserWindowHidden, Timeout: xTimelineBrowserTimeout})
+	return browser.CaptureResponse(ctx, "https://x.com/"+url.PathEscape(handle), func(requestURL string) bool {
+		parsed, err := url.Parse(requestURL)
+		return err == nil && strings.HasSuffix(parsed.Path, xOriginalsTimelineOperation)
+	})
+}
+
+func fetchTwitterProfileByBrowser(ctx context.Context, handle string) (parsedFeed, error) {
+	body, err := captureXOriginalsTimeline(ctx, handle)
 	if err != nil {
 		return parsedFeed{}, err
 	}
-	req.Header.Set("Accept", "text/html")
-	req.Header.Set("User-Agent", "Diana-RSS/0.1")
-	resp, err := p.client.Do(req)
-	if err != nil {
-		return parsedFeed{}, fmt.Errorf("请求失败: %w", err)
-	}
-	defer resp.Body.Close()
-	// 账号不存在时是 404。措辞避开「HTTP 404」，理由同 feedFetchStatusError：后面还有
-	// FxTwitter 兜底，这一步的状态码不代表整个源失效。
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return parsedFeed{}, fmt.Errorf("返回状态 %d", resp.StatusCode)
-	}
-	body, err := io.ReadAll(io.LimitReader(resp.Body, maximumRSSBodyBytes))
-	if err != nil {
-		return parsedFeed{}, fmt.Errorf("读取页面失败: %w", err)
-	}
-	return parseXProfilePage(body, handle)
+	return parseXOriginalsTimeline(body, handle)
 }
 
-// xPageQueryValue 匹配页面里随 HTML 流式下发的查询结果：形如 value:"{\"data\":...}" 的
-// JS 字符串字面量。
-var xPageQueryValue = regexp.MustCompile(`value:"((?:[^"\\]|\\.)*)"`)
-
-// parseXProfilePage 在页面里找主页时间线那份查询结果。页面里同时嵌着资料卡等别的
-// 查询，按内容认，不按出现顺序。
-func parseXProfilePage(body []byte, handle string) (parsedFeed, error) {
-	for _, match := range xPageQueryValue.FindAllSubmatch(body, -1) {
-		document, ok := decodeJSStringLiteral(match[1])
-		if !ok || !strings.Contains(document, "profile_user_originals_timeline") {
+// parseXOriginalsTimeline 把 UserOriginalsTimeline 的响应转成 feed。
+func parseXOriginalsTimeline(body []byte, handle string) (parsedFeed, error) {
+	var payload xPageResponse
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return parsedFeed{}, fmt.Errorf("解析时间线失败: %w", err)
+	}
+	timeline := payload.Data.User.Result.Timeline
+	if timeline == nil {
+		return parsedFeed{}, errors.New("时间线接口没有返回时间线（账号不存在、受保护或被封）")
+	}
+	var posts []xTimelinePost
+	for _, instruction := range timeline.Timeline.Instructions {
+		// 置顶在单独的指令里，常常是很久以前的推，排进来会打乱游标。
+		if instruction.Typename != "TimelineAddEntries" {
 			continue
 		}
-		var payload xPageResponse
-		if err := json.Unmarshal([]byte(document), &payload); err != nil {
-			return parsedFeed{}, fmt.Errorf("解析时间线失败: %w", err)
-		}
-		timeline := payload.Data.User.Result.Timeline
-		if timeline == nil {
-			continue
-		}
-		var posts []xTimelinePost
-		for _, instruction := range timeline.Timeline.Instructions {
-			// 置顶在单独的指令里，常常是很久以前的推，排进来会打乱游标。
-			if instruction.Typename != "TimelineAddEntries" {
+		for _, entry := range instruction.Entries {
+			if strings.HasPrefix(entry.EntryID, "promoted") {
 				continue
 			}
-			for _, entry := range instruction.Entries {
-				if strings.HasPrefix(entry.EntryID, "promoted") {
-					continue
-				}
-				post, ok := xPageTweetPost(entry.Content.Content.TweetResults.Result, true)
-				if ok && strings.EqualFold(post.AuthorHandle, handle) {
-					posts = append(posts, post)
-				}
+			post, ok := xPageTweetPost(entry.Content.ItemContent.TweetResults.Result, true)
+			if ok && strings.EqualFold(post.AuthorHandle, handle) {
+				posts = append(posts, post)
 			}
 		}
-		// 空时间线当失败交给下一个来源：没发过原创的账号很少见，更可能是 X 对未登录
-		// 访客收紧了，静默返回空会让订阅一直「没有新内容」。
-		if len(posts) == 0 {
-			return parsedFeed{}, errors.New("页面里的时间线是空的")
-		}
-		return twitterPostsFeed(sortTwitterPosts(posts)), nil
 	}
-	return parsedFeed{}, errors.New("页面里没有时间线（账号受保护、被封，或 X 改了页面结构）")
-}
-
-// decodeJSStringLiteral 把 JS 双引号字符串的内容还原成文本。和 JSON 字符串只差
-// \xHH 与 \' 两种转义，先换成 JSON 认的写法再交给 encoding/json。
-func decodeJSStringLiteral(raw []byte) (string, bool) {
-	var normalized strings.Builder
-	normalized.Grow(len(raw) + 2)
-	normalized.WriteByte('"')
-	for index := 0; index < len(raw); index++ {
-		if raw[index] != '\\' || index+1 >= len(raw) {
-			normalized.WriteByte(raw[index])
-			continue
-		}
-		switch next := raw[index+1]; {
-		case next == '\'':
-			normalized.WriteByte('\'')
-		case next == 'x' && index+3 < len(raw):
-			normalized.WriteString(`\u00`)
-			normalized.Write(raw[index+2 : index+4])
-			index += 2
-		default:
-			normalized.WriteByte('\\')
-			normalized.WriteByte(next)
-		}
-		index++
+	// 空时间线当失败交给下一个来源：没发过原创的账号很少见，更可能是 X 对未登录
+	// 访客收紧了，静默返回空会让订阅一直「没有新内容」。
+	if len(posts) == 0 {
+		return parsedFeed{}, errors.New("时间线是空的")
 	}
-	normalized.WriteByte('"')
-	var text string
-	if err := json.Unmarshal([]byte(normalized.String()), &text); err != nil {
-		return "", false
-	}
-	return text, true
+	return twitterPostsFeed(sortTwitterPosts(posts)), nil
 }
 
 type xPageResponse struct {
@@ -292,11 +254,11 @@ type xPageResponse struct {
 							Entries  []struct {
 								EntryID string `json:"entry_id"`
 								Content struct {
-									Content struct {
+									ItemContent struct {
 										TweetResults struct {
 											Result *xPageTweet `json:"result"`
 										} `json:"tweet_results"`
-									} `json:"content"`
+									} `json:"itemContent"`
 								} `json:"content"`
 							} `json:"entries"`
 						} `json:"instructions"`
