@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"context"
 	"fmt"
 	"strings"
 )
@@ -83,4 +84,37 @@ func ownerTargetParams(properties map[string]any) map[string]any {
 	properties["group_id"] = toolStringParam("仅主人：在另一个群里执行时填目标群 ID，留空为当前会话")
 	properties["profile_id"] = toolStringParam("仅主人：目标群在另一台机器人（另一个平台）上时填它的 profile_id")
 	return properties
+}
+
+// withOwnerTargetParams 给已经拼好的 schema 补上 ownerTargetParams 两个参数，
+// 用在 schema 不是一个字面量 map 拼出来的工具上。
+func withOwnerTargetParams(schema map[string]any) map[string]any {
+	properties, ok := schema["properties"].(map[string]any)
+	if !ok {
+		properties = map[string]any{}
+		schema["properties"] = properties
+	}
+	ownerTargetParams(properties)
+	return schema
+}
+
+type ownerDeliveryKey struct{}
+
+// ownerDeliveryContext 给带本轮状态（搜过的候选、解析结果、截图）的发送类工具用：这类
+// 工具不能整个换成目标群的实例，否则本轮状态丢了，所以只把「发到哪」挂在 ctx 上，
+// 真正发出去那一步用 ownerDeliveryEvent 取。放行规则和 ownerTargetEvent 一样。
+func (r *Runtime) ownerDeliveryContext(ctx context.Context, event MessageEvent, input map[string]any) (context.Context, error) {
+	target, moved, err := r.ownerTargetEvent(event, input)
+	if err != nil || !moved {
+		return ctx, err
+	}
+	return context.WithValue(ctx, ownerDeliveryKey{}, target), nil
+}
+
+// ownerDeliveryEvent 返回这次发送该落到的会话：主人指定了别的群就是那个群，否则是 fallback。
+func ownerDeliveryEvent(ctx context.Context, fallback MessageEvent) MessageEvent {
+	if target, ok := ctx.Value(ownerDeliveryKey{}).(MessageEvent); ok {
+		return target
+	}
+	return fallback
 }

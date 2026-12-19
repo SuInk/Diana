@@ -35,13 +35,20 @@ func (t *dianaMCPMediaTool) Description() string {
 }
 
 func (t *dianaMCPMediaTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"media_id"}, map[string]any{
+	return withOwnerTargetParams(toolObjectSchema([]string{"media_id"}, map[string]any{
 		"media_id": toolStringParam("MCP 结果里的 media_id，原样填"),
 		"as":       toolEnumParam("auto 按类型（默认，音频按文件发）；file 强制按原文件发", "auto", "image", "file"),
-	})
+	}))
 }
 
 func (t *dianaMCPMediaTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
+	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}

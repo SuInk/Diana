@@ -157,12 +157,12 @@ func (t *dianaStickerTool) Description() string {
 }
 
 func (t *dianaStickerTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"operation"}, map[string]any{
+	return withOwnerTargetParams(toolObjectSchema([]string{"operation"}, map[string]any{
 		"operation":  toolEnumParam("search 只返回候选；send 立刻发送一张（不结束本轮）", "search", "send"),
 		"query":      toolStringParam("2～6 个空格分隔的短关键词（情绪、动作、场景、同义词），不写整句；留空随机"),
 		"more":       toolBoolParam("search 时 true 只给本轮还没给过的候选；结果 has_more 时用同样的 query 加 more=true 接着看剩下的命中"),
 		"sticker_id": toolStringParam("【近期群友贴纸】里的短 ID（如 s_k3f9a，免 search 直接发），或本轮 search 返回过的候选 id"),
-	})
+	}))
 }
 
 func (t *dianaStickerTool) ToolResultParts(_ string) []llm.ContentPart {
@@ -186,6 +186,10 @@ func (t *dianaStickerTool) setPreviewParts(parts []llm.ContentPart) {
 func (t *dianaStickerTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("sticker tool: runtime is not configured")
+	}
+	ctx, deliveryErr := t.runtime.ownerDeliveryContext(ctx, t.event, input)
+	if deliveryErr != nil {
+		return "", deliveryErr
 	}
 	t.setPreviewParts(nil)
 	operation := strings.ToLower(strings.TrimSpace(configToolString(input, "operation")))
@@ -382,11 +386,12 @@ func (t *dianaStickerTool) deliver(ctx context.Context, selected stickerCandidat
 	if reason != "" {
 		return reason, nil
 	}
-	platform := t.runtime.currentPlatform(t.event)
+	dest := ownerDeliveryEvent(ctx, t.event)
+	platform := t.runtime.currentPlatform(dest)
 	if platform == PlatformQQOfficial && t.settings.Bool(stickerSettingQQOfficialShrink, true) {
 		selected.SendPath = stickerSendPath(selected.Path, selected.Hash, t.settings.Int(stickerSettingQQOfficialLongEdge, stickerSendDefaultLongEdge))
 	}
-	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, stickerOutgoingMessage(platform, t.event.ProfileID, selected))); err != nil {
+	if err := t.runtime.sendOutgoing(ctx, dest, routeOutgoingToEvent(dest, stickerOutgoingMessage(platform, dest.ProfileID, selected))); err != nil {
 		if !errors.Is(err, ErrOutboundOutcomeUnknown) && !errors.Is(err, errOutboundOutcomeUnconfirmed) {
 			release()
 		}

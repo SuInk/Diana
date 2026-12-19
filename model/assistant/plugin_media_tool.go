@@ -38,12 +38,12 @@ func (t *dianaPluginMediaTool) Description() string {
 }
 
 func (t *dianaPluginMediaTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"action"}, map[string]any{
+	return withOwnerTargetParams(toolObjectSchema([]string{"action"}, map[string]any{
 		"action":     toolEnumParam("先解析，再按需读取或发送", "resolve", "view_video", "send"),
 		"url":        toolStringParam("resolve 的社交网页链接，或 view_video 的公网视频直链；只填聊天里原样出现或查到的链接，勿自拼 BV 号等；不接受本地路径"),
 		"media_id":   toolStringParam("本轮 resolve 返回的 ID；send 必填，view_video 与 url、message_id 三选一"),
 		"message_id": toolStringParam("resolve/view_video：聊天里分享卡片或带链接那条消息的 ID，从中取链接解析；与 url 二选一"),
-	})
+	}))
 }
 
 // pluginMediaNoSourceHint 是没拿到可解析来源时给模型的去向：历史消息里已经缓存好的视频走
@@ -56,6 +56,10 @@ func (t *dianaPluginMediaTool) Run(ctx context.Context, input map[string]any) (s
 	t.parts = nil
 	if t.runtime == nil {
 		return "", fmt.Errorf("媒体工具未配置")
+	}
+	ctx, deliveryErr := t.runtime.ownerDeliveryContext(ctx, t.event, input)
+	if deliveryErr != nil {
+		return "", deliveryErr
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
@@ -105,9 +109,10 @@ func (t *dianaPluginMediaTool) Run(ctx context.Context, input map[string]any) (s
 		if t.sent[id] {
 			return encode(map[string]any{"ok": true, "message": "该结果已发送，不再重复发送。"})
 		}
-		reservation, duplicate := t.runtime.reserveResolverDelivery(t.event, resp.ResolverResourceKeys)
+		dest := ownerDeliveryEvent(ctx, t.event)
+		reservation, duplicate := t.runtime.reserveResolverDelivery(dest, resp.ResolverResourceKeys)
 		if duplicate {
-			t.runtime.recordResolverDuplicateSuppressed(ctx, t.event, resp.ResolverResourceKeys)
+			t.runtime.recordResolverDuplicateSuppressed(ctx, dest, resp.ResolverResourceKeys)
 			if t.sent == nil {
 				t.sent = map[string]bool{}
 			}
@@ -116,7 +121,7 @@ func (t *dianaPluginMediaTool) Run(ctx context.Context, input map[string]any) (s
 		}
 		delivered := false
 		defer func() { t.runtime.finishResolverDelivery(reservation, delivered) }()
-		if _, err := t.runtime.deliverResolverResponse(ctx, t.event, resp); err != nil {
+		if _, err := t.runtime.deliverResolverResponse(ctx, dest, resp); err != nil {
 			return "", err
 		}
 		delivered = true

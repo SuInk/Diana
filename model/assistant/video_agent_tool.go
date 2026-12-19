@@ -74,19 +74,26 @@ func (t *dianaVideoTool) Description() string {
 }
 
 func (t *dianaVideoTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"prompt"}, map[string]any{
+	return withOwnerTargetParams(toolObjectSchema([]string{"prompt"}, map[string]any{
 		"prompt":             toolStringParam("给视频模型的完整自包含画面描述（主体、动作、镜头、风格），不用上下文指代"),
 		"caption":            toolStringParam("随视频发送的一句短文字"),
 		"use_image":          map[string]any{"type": "boolean", "description": "用当前或引用消息里的图作首帧"},
 		"source_message_ids": toolStringArrayParam("首帧图所在消息的 message_id，只取第一张"),
 		"seconds":            map[string]any{"type": "integer", "description": "时长（秒），默认按模型分配", "minimum": 1, "maximum": dianaVideoMaxSeconds},
 		"size":               toolStringParam("分辨率，如 1280x720，默认按模型分配"),
-	})
+	}))
 }
 
 func (t *dianaVideoTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("视频工具未配置")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err

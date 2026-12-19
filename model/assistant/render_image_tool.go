@@ -76,7 +76,7 @@ func (t *dianaRenderTool) InputSchema() map[string]any {
 		}
 	}
 	props["format"] = toolEnumParam("输入源码格式", formats...)
-	return toolObjectSchema([]string{"format", "source"}, props)
+	return withOwnerTargetParams(toolObjectSchema([]string{"format", "source"}, props))
 }
 
 type dianaRenderResult struct {
@@ -142,6 +142,13 @@ func renderSourceInput(input map[string]any) (map[string]any, error) {
 }
 
 func (t *dianaRenderTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
+	}
 	format := strings.ToLower(strings.TrimSpace(configToolString(input, "format")))
 	output := strings.ToLower(strings.TrimSpace(configToolString(input, "output")))
 	if output == "" {

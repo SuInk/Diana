@@ -271,12 +271,19 @@ func (t *dianaImageTool) InputSchema() map[string]any {
 		properties["source_labels"] = toolStringArrayParam(`与 avatars 一一对应、数量相同，逐张发送时作该图说明`)
 		properties["source_mode"] = toolEnumParam(`多张参考图：combine 合成一张（默认）；each 逐张各出一张`, "combine", "each")
 	}
-	return toolObjectSchema([]string{"prompt"}, properties)
+	return withOwnerTargetParams(toolObjectSchema([]string{"prompt"}, properties))
 }
 
 func (t *dianaImageTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("图片工具未配置")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
