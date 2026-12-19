@@ -52,6 +52,9 @@ type serverConfig struct {
 	Host           string   `yaml:"host"`
 	Port           string   `yaml:"port"`
 	TrustedProxies []string `yaml:"trusted_proxies"`
+	// ShutdownGraceSeconds 是重启、更新、退出时等在途对话轮次跑完的秒数：0 用默认
+	// 30 秒，负数不等。没等完的轮次下次启动从检查点接着跑。
+	ShutdownGraceSeconds int `yaml:"shutdown_grace_seconds"`
 }
 
 type storageConfig struct {

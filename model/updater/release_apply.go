@@ -29,8 +29,11 @@ type releaseApplyFile struct {
 }
 
 type releaseApplyPlan struct {
-	Schema         int    `json:"schema"`
-	ParentPID      int    `json:"parent_pid"`
+	Schema    int `json:"schema"`
+	ParentPID int `json:"parent_pid"`
+	// ParentGraceMS 是旧进程关停时排空在途对话轮次的宽限。辅助进程在原来 15 秒的退出
+	// 等待上再加这么久才强杀；旧版本写的计划没有这个字段，照旧等 15 秒。
+	ParentGraceMS  int64  `json:"parent_grace_ms,omitempty"`
 	CurrentVersion string `json:"current_version"`
 	TargetVersion  string `json:"target_version"`
 	InstallRoot    string `json:"install_root"`
@@ -106,7 +109,7 @@ type releaseApplyHooks struct {
 	waitForParent  func(pid int, timeout time.Duration) error
 	launch         func(releaseApplyPlan) (releaseManagedProcess, error)
 	health         func(context.Context, string) error
-	restartService func(serviceSupervisor) error
+	restartService func(serviceSupervisor, time.Duration) error
 }
 
 func defaultReleaseApplyHooks() releaseApplyHooks {
@@ -131,7 +134,8 @@ func startReleaseInstance(plan releaseApplyPlan, hooks releaseApplyHooks) (relea
 	if hooks.restartService == nil {
 		return nil, errors.New("updater: missing service restart hook")
 	}
-	if err := hooks.restartService(plan.Supervisor); err != nil {
+	// 管理器重启要等它拉起来的那个实例退出，而那个实例也会先排空在途轮次。
+	if err := hooks.restartService(plan.Supervisor, releaseServiceRestartTimeout(plan)); err != nil {
 		return nil, fmt.Errorf("restart %s service: %w", plan.Supervisor, err)
 	}
 	return supervisedProcess{}, nil
@@ -250,7 +254,7 @@ func applyReleasePlan(plan releaseApplyPlan, hooks releaseApplyHooks) error {
 	if hooks.waitForParent == nil || hooks.launch == nil || hooks.health == nil {
 		return errors.New("updater: incomplete release apply hooks")
 	}
-	if err := hooks.waitForParent(plan.ParentPID, 15*time.Second); err != nil {
+	if err := hooks.waitForParent(plan.ParentPID, releaseParentExitTimeout(plan)); err != nil {
 		return fmt.Errorf("wait for old Diana process: %w", err)
 	}
 	backupsRoot := filepath.Dir(plan.BackupRoot)
@@ -695,4 +699,28 @@ func releaseBackupTime(name string) (time.Time, bool) {
 	}
 	createdAt, err := time.Parse(releaseBackupTimeLayout, name[:len(releaseBackupTimeLayout)])
 	return createdAt, err == nil
+}
+
+// releaseParentExitBase 是旧进程排空以外的退出时间：停运行时、关库、释放端口。
+const releaseParentExitBase = 15 * time.Second
+
+// releaseParentExitTimeout 是强杀旧进程前最多等多久：排空宽限加上原来的 15 秒。宽限
+// 封顶 10 分钟，计划文件写坏了也不至于一直等下去。
+func releaseParentExitTimeout(plan releaseApplyPlan) time.Duration {
+	return releaseParentExitBase + releaseParentGrace(plan)
+}
+
+// releaseServiceRestartBase 是管理器停旧起新本身要的时间，不含排空。
+const releaseServiceRestartBase = 30 * time.Second
+
+// releaseServiceRestartTimeout 是 launchctl kickstart -k / systemctl restart 最多等多久。
+// 它们要等正在跑的实例退出才返回；只给固定 30 秒的话，排空宽限一到 30 秒就超时，
+// 更新被判失败回滚。
+func releaseServiceRestartTimeout(plan releaseApplyPlan) time.Duration {
+	return releaseServiceRestartBase + releaseParentGrace(plan)
+}
+
+func releaseParentGrace(plan releaseApplyPlan) time.Duration {
+	grace := time.Duration(max(plan.ParentGraceMS, 0)) * time.Millisecond
+	return min(grace, 10*time.Minute)
 }

@@ -25,6 +25,9 @@ server:
   port: "18080"
   # 反向代理的可信来源，留空表示不信任任何代理转发的客户端 IP。
   trusted_proxies: []
+  # 重启、更新、退出时等在途对话轮次跑完的秒数：0 用默认 30 秒，负数不等。
+  # 没等完的轮次下次启动从检查点接着跑，见 docs/restart-in-flight-turns.md。
+  shutdown_grace_seconds: 0
 
 storage:
   # 相对路径按进程工作目录解析（不是按本文件所在目录）。留空则放在默认数据目录。
