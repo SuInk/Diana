@@ -185,6 +185,43 @@ func TestBuildTranscriptContextKeepsTransientStatusOutOfLaterTurns(t *testing.T)
 	}
 }
 
+// 生产 12-19：本轮状态、会话便签每轮都变，以前排在聊天记录那条 user 前面，主回复
+// 每轮只命中人设和工具，历史全按未缓存计费。「# 最近消息」应单独在前，本轮块接在
+// 它后面，当前消息仍是最后一条；上一轮发过的聊天记录原样留在前缀里。
+func TestBuildTranscriptContextKeepsTransientAfterRounds(t *testing.T) {
+	turnMessages := func(index int) []llm.Message {
+		return []llm.Message{
+			{Role: llm.RoleSystem, Content: "人设"},
+			{Role: llm.RoleUser, Content: "【圈内实体与术语索引】小橘=猫", ContextGroup: transcriptStableGroup + "entity_index"},
+			{Role: llm.RoleUser, Content: "[历史] 晴天（50001）: 第" + itoa(index) + "句", SourceKey: "k" + itoa(index)},
+			{Role: llm.RoleUser, Content: "<calendar>今天</calendar>", Transient: true},
+			{Role: llm.RoleUser, Content: "<status>心情第" + itoa(index) + "轮</status>", Transient: true},
+			{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 问" + itoa(index), Priority: llm.MessagePriorityCurrent},
+		}
+	}
+	limit := transcriptRecentLimit(BotConfig{})
+	check := func(build transcriptBuild, index int) {
+		t.Helper()
+		messages := build.messages
+		if len(messages) != 6 || !strings.HasPrefix(messages[2].Content, "# 最近消息\n") || strings.Contains(messages[2].Content, "# 最后消息") ||
+			messages[3].Content != "<calendar>今天</calendar>" || messages[4].Content != "<status>心情第"+itoa(index)+"轮</status>" ||
+			!strings.HasPrefix(messages[5].Content, "# 最后消息\n") || !strings.HasSuffix(messages[5].Content, "问"+itoa(index)) {
+			t.Fatalf("第 %d 轮顺序不对: %#v", index, messages)
+		}
+		if len(messages[5].TextSections) != 1 || messages[5].TextSections[0].Line != 0 || messages[2].Transient || !messages[3].Transient {
+			t.Fatalf("拆开后的分节或临时标记不对: %#v", messages)
+		}
+	}
+	first := buildTranscriptContext(turnMessages(1), transcriptOwnLine, nil, limit, transcriptRoundsBudget)
+	check(first, 1)
+	first.turn.setReply("在")
+	second := buildTranscriptContext(turnMessages(2), transcriptOwnLine, &first.turn, limit, transcriptRoundsBudget)
+	check(second, 2)
+	if !reflect.DeepEqual(second.messages[:2], first.messages[:2]) || !strings.HasPrefix(second.messages[2].Content, first.messages[2].Content) {
+		t.Fatalf("上一轮发过的聊天记录应原样留在前缀里:\n%s\n---prev---\n%s", second.messages[2].Content, first.messages[2].Content)
+	}
+}
+
 // 生产 12-08：窗口中间一条聊天记录变了（图片描述后来补上），按连续一段折叠就整段重发。
 // 逐条判断：没变的不发，变了的那条照发。
 func TestBuildTranscriptContextSkipsSeenLinesAroundChangedOne(t *testing.T) {
