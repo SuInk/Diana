@@ -101,6 +101,7 @@ func (r *Runtime) persistGoals() {
 	if err := store.SaveGoalStates(ctx, goals); err != nil {
 		log.Printf("diana goal persist failed: %v", err)
 	}
+	r.saveGoalHistory(ctx)
 }
 
 // ResumeGoals 启动后把库里没做完的后台任务接着跑，在 Start 之后调用。返回接上的个数。

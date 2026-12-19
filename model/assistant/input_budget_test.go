@@ -205,3 +205,40 @@ func TestBudgetSummaryAcceptedWhenItHalvesTheMessage(t *testing.T) {
 		})
 	}
 }
+
+// 线上一轮 Agent 撞线后，摘要过的历史在下一步装得下时又以原文发出，再下一步换回摘要，
+// 前缀在历史第 0 条处来回分叉。换过一次摘要的消息，之后每一步都得是同一份摘要。
+func TestAppliedBudgetSummaryStaysForLaterSteps(t *testing.T) {
+	old := strings.Repeat("old", 21000)
+	step := func(extra string) llm.GenerateRequest {
+		return llm.GenerateRequest{Messages: []llm.Message{
+			{Role: llm.RoleSystem, Content: "system rules"},
+			{Role: llm.RoleUser, Content: old},
+			{Role: llm.RoleUser, Content: "current question" + extra},
+		}}
+	}
+	run := newInputBudgetRun()
+	calls := 0
+	first := fitBudgetText(context.Background(), step(""), 20000, &calls, run, func(context.Context, string, int64) (string, error) {
+		return "older facts", nil
+	})
+	summarized := first.Messages[1].Content
+	if !strings.Contains(summarized, "older facts") {
+		t.Fatalf("first step was not summarized: %q", summarized)
+	}
+	if run.empty() {
+		t.Fatal("an applied summary must keep later steps on the budget path")
+	}
+	// 下一步装得下（预算放宽），不会再走 fitBudgetText，但前缀必须和上一步一样。
+	next := reapplyBudgetSummaries(step(" more"), run)
+	if next.Messages[1].Content != summarized {
+		t.Fatalf("summary flipped back to original: %.40q", next.Messages[1].Content)
+	}
+	if next.Messages[2].Content != "current question more" {
+		t.Fatal("current input changed")
+	}
+	// 摘要失败或没换上去的不回放。
+	if got := reapplyBudgetSummaries(step(""), newInputBudgetRun()); got.Messages[1].Content != old {
+		t.Fatal("unrelated run rewrote history")
+	}
+}

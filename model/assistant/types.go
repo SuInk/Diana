@@ -994,7 +994,7 @@ type BotConfig struct {
 	Timezone string `json:"timezone,omitempty"`
 
 	// MaxContextTokens 限定这个机器人单次请求最多用掉多少上下文 token。
-	// 没填按 defaultMaxContextTokens（128K）：百万窗口的模型也不该每轮把窗口塞满，
+	// 没填按 defaultMaxContextTokens（256K）：百万窗口的模型也不该每轮把窗口塞满，
 	// 一轮带几十万 token 又慢又贵。它只能收紧不能放宽：配置档说模型只有 32K，这里
 	// 填 200K 也不会真的发出 200K 的请求；要更大的上下文就填更大的数。
 	// 上下文大小只留这一个设置：聊天历史的预算是固定值（见 recentHistoryBudget），
@@ -2319,7 +2319,7 @@ func (s ProfileSet) WithDefaults() ProfileSet {
 
 // DefaultBotConfig 返回 OneBot v11 机器人默认配置。
 // defaultMaxContextTokens 是没填「单次请求上下文上限」时的上限，见 BotConfig.MaxContextTokens。
-const defaultMaxContextTokens = 128_000
+const defaultMaxContextTokens = 256_000
 
 func DefaultBotConfig() BotConfig {
 	// 默认不开启机器人，避免首次启动服务就暴露 OneBot 连接面。

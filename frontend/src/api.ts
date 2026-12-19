@@ -5550,3 +5550,46 @@ export function previewChatReply(input: SimulationScope & {
 }): Promise<{ actions: SimulationAction[]; warnings: string[] }> {
   return requestJSON("/api/assistant/simulation", { method: "POST", body: JSON.stringify(input) });
 }
+
+/** /goal 设的目标。没做完的会重启续跑；做完的在后端保留一小时。 */
+export interface AssistantGoal {
+  id: string;
+  goal: string;
+  phase: string;
+  phase_label: string;
+  finished: boolean;
+  round: number;
+  token_budget?: number;
+  tokens_used?: number;
+  pending_question?: string;
+  /** 每轮的记录，按轮次顺序。 */
+  notes?: string[];
+  /** 发起人中途补充的话。 */
+  user_messages?: string[];
+  result?: string;
+  profile_id?: string;
+  platform?: string;
+  chat_type?: string;
+  group_id?: string;
+  user_id?: string;
+  sender_name?: string;
+  started_at: string;
+  updated_at: string;
+}
+
+export function getAssistantGoals(): Promise<{ items: AssistantGoal[] }> {
+  return requestJSON<{ items: AssistantGoal[] }>("/api/assistant/goals");
+}
+
+export function clearAssistantGoal(id: string): Promise<{ ok: boolean }> {
+  return requestJSON<{ ok: boolean }>(`/api/assistant/goals/${encodeURIComponent(id)}/clear`, { method: "POST" });
+}
+
+export function editAssistantGoal(id: string, goal: string): Promise<{ ok: boolean }> {
+  return requestJSON<{ ok: boolean }>(`/api/assistant/goals/${encodeURIComponent(id)}/edit`, { method: "POST", body: JSON.stringify({ goal }) });
+}
+
+/** 全部目标，含做完的，按开始时间新的在前。 */
+export function getAssistantGoalHistory(limit = 100): Promise<{ items: AssistantGoal[] }> {
+  return requestJSON<{ items: AssistantGoal[] }>(`/api/assistant/goals/history?limit=${limit}`);
+}
