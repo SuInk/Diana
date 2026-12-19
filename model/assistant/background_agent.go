@@ -71,7 +71,11 @@ type backgroundAgentState struct {
 	LastProgressAt       time.Time
 	StartedAt            time.Time
 	UpdatedAt            time.Time
-	wakeCh               chan struct{}
+	// EventID 是触发任务的那条入站事件，重启后接着跑时靠它挂回事件页原来那一行。
+	EventID string
+	// suspended 是运行时停了、任务没跑完就被打断：不算取消，库里留着，下次启动接着跑。
+	suspended bool
+	wakeCh    chan struct{}
 }
 
 // backgroundAgentRunKey 标记「这是后台任务自己的运行」：里面不再挂开任务的工具，
@@ -293,9 +297,9 @@ func (r *Runtime) startBackgroundAgentWith(ctx context.Context, event MessageEve
 	return r.launchBackgroundAgent(ctx, state, run, handoff)
 }
 
-// launchBackgroundAgent 登记并起跑一个后台 task；新开的和重启后接着做的目标共用。
+// launchBackgroundAgent 登记并起跑一个后台 task；新开的和重启后接着做的共用。
 func (r *Runtime) launchBackgroundAgent(ctx context.Context, state *backgroundAgentState, run backgroundRoundRunner, handoff backgroundHandoffRunner) (string, error) {
-	title, event := state.Title, state.Event
+	title := state.Title
 	task := PluginTask{
 		Kind:        backgroundAgentKind,
 		Name:        "后台任务：" + truncateRunes(title, 24),
@@ -306,24 +310,32 @@ func (r *Runtime) launchBackgroundAgent(ctx context.Context, state *backgroundAg
 		Run: func(taskCtx context.Context, services PluginTaskServices) (PluginTaskResult, error) {
 			return r.runBackgroundAgent(taskCtx, state, services, run, handoff)
 		},
+		resumeID:      state.ID,
+		resumeEventID: state.EventID,
 	}
-	reservation := r.reservePluginTasksForTurn(ctx, event, []PluginTask{task})
+	return r.registerBackgroundTask(ctx, state, task)
+}
+
+// registerBackgroundTask 预约任务、登记状态并落库后起跑；新开的和重启后接着跑的共用。
+// state.ID 非空就是接着跑，沿用原来的任务号。
+func (r *Runtime) registerBackgroundTask(ctx context.Context, state *backgroundAgentState, task PluginTask) (string, error) {
+	reservation := r.reservePluginTasksForTurn(ctx, state.Event, []PluginTask{task})
 	if len(reservation.reserved) == 0 {
 		return "", errors.New("后台任务没能登记")
 	}
-	id := reservation.reserved[0].id
+	reserved := reservation.reserved[0]
 	r.subagentMu.Lock()
-	state.ID = id
+	state.ID = reserved.id
+	state.EventID = reserved.eventID
+	state.suspended = false
 	if r.backgroundAgents == nil {
 		r.backgroundAgents = map[string]*backgroundAgentState{}
 	}
-	r.backgroundAgents[id] = state
+	r.backgroundAgents[reserved.id] = state
 	r.subagentMu.Unlock()
-	if state.IsGoal {
-		r.persistGoals()
-	}
+	r.persistGoals()
 	r.startPluginTaskReservation(reservation)
-	return id, nil
+	return reserved.id, nil
 }
 
 // sendBackgroundAgentMessage 向正在运行或等待输入的后台 task 转交发起人的补充说明或回答。
@@ -367,9 +379,7 @@ func (r *Runtime) sendBackgroundAgentMessage(actor MessageEvent, id, text string
 	snapshot := cloneBackgroundAgentState(state)
 	wakeCh := state.wakeCh
 	r.subagentMu.Unlock()
-	if snapshot.IsGoal {
-		r.persistGoals()
-	}
+	r.persistGoals()
 
 	if wakeCh != nil {
 		select {
@@ -413,6 +423,9 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 	round, resumedQuestion := state.Round, state.PendingQuestion
 	r.subagentMu.Unlock()
 	if resumedQuestion != "" && !r.waitForBackgroundInput(ctx, state) {
+		if r.suspendBackgroundOnStop(ctx, state) {
+			return PluginTaskResult{}, errBackgroundSuspended
+		}
 		reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
 		return PluginTaskResult{Reply: reply}, nil
 	}
@@ -427,6 +440,9 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 		r.consumePendingMessages(state)
 		output, err := run(ctx, snapshot)
 		if ctx.Err() != nil {
+			if r.suspendBackgroundOnStop(ctx, state) {
+				return PluginTaskResult{}, errBackgroundSuspended
+			}
 			// 取消或到了总时限：交出已有进度，不当失败报。
 			reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
 			return PluginTaskResult{Reply: reply}, nil
@@ -461,6 +477,9 @@ func (r *Runtime) runBackgroundAgent(ctx context.Context, state *backgroundAgent
 			r.sendBackgroundIntermediateHandoff(ctx, snapshot, "need_input", question, handoff)
 			// 挂起等待主会话通过 message 转交发起人的回答。
 			if !r.waitForBackgroundInput(ctx, state) {
+				if r.suspendBackgroundOnStop(ctx, state) {
+					return PluginTaskResult{}, errBackgroundSuspended
+				}
 				// 等回答不设时限，只有被取消才走到这里。
 				reply := r.finalizeBackgroundTaskDelivery(context.Background(), state, "cancelled", "", handoff)
 				return PluginTaskResult{Reply: reply}, nil
@@ -710,10 +729,8 @@ func (r *Runtime) updateBackgroundAgent(state *backgroundAgentState, change func
 	state.UpdatedAt = time.Now()
 	snapshot := cloneBackgroundAgentState(state)
 	r.subagentMu.Unlock()
-	// 目标要扛过重启：每次状态变化都落一份。
-	if snapshot.IsGoal {
-		r.persistGoals()
-	}
+	// 后台任务要扛过重启：每次状态变化都落一份。
+	r.persistGoals()
 	return snapshot
 }
 
@@ -885,4 +902,23 @@ func renderBackgroundAgentRequest(state backgroundAgentState, location *time.Loc
 		}
 	}
 	return builder.String()
+}
+
+// errBackgroundSuspended 是后台任务因运行时停止而挂起：不收尾、不回报，任务留在库里，
+// 下次启动接着跑。runPluginTask 见到运行时根 ctx 已结束，不会把它记成失败。
+var errBackgroundSuspended = errors.New("后台任务随运行时停止而挂起，启动后接着跑")
+
+// suspendBackgroundOnStop 判断任务这次结束是不是运行时停了；是的话标成挂起并返回 true。
+// 发起人已经取消的任务照常收尾，不挂起。
+func (r *Runtime) suspendBackgroundOnStop(ctx context.Context, state *backgroundAgentState) bool {
+	if !pluginTaskRuntimeStopped(ctx) {
+		return false
+	}
+	r.subagentMu.Lock()
+	defer r.subagentMu.Unlock()
+	if backgroundAgentFinished(state.Phase) {
+		return false
+	}
+	state.suspended = true
+	return true
 }

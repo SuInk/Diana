@@ -100,11 +100,12 @@ func TestGoalSurvivesRestartWhileWaitingForInput(t *testing.T) {
 		t.Fatalf("resumed=%d err=%v", resumed, err)
 	}
 	goal, ok := runtimeB.currentGoal(event)
-	if !ok || goal.Phase != "need_input" || goal.Round != 1 || goal.ID == saved.ID {
+	// 接着做的目标沿用原任务号，事件页上还是原来那一行。
+	if !ok || goal.Phase != "need_input" || goal.Round != 1 || goal.ID != saved.ID {
 		t.Fatalf("接上的目标 = %+v", goal)
 	}
-	if got := after.only(t); got.ID != goal.ID {
-		t.Fatalf("库里没换成新 ID：%+v", got)
+	if got := after.only(t); got.ID != saved.ID || got.Kind != persistedKindGoal {
+		t.Fatalf("库里的目标 = %+v", got)
 	}
 	if _, err := runtimeB.sendBackgroundAgentMessage(event, goal.ID, "在 docs/weekly 下"); err != nil {
 		t.Fatal(err)
@@ -268,4 +269,100 @@ func TestBackgroundAgentWaitsForInputWithoutDeadline(t *testing.T) {
 		t.Fatal("取消后应返回 false")
 	}
 	_ = event
+}
+
+// 运行时停了（重启、改连接参数）不算取消：后台脚本挂起、不回报，库里留着；新进程用
+// 同一个任务号、同一条触发消息把脚本整段重跑，跑完照常回报。
+func TestBackgroundJobSuspendsOnStopAndResumesWithSameID(t *testing.T) {
+	before := &goalMemoryStore{}
+	runtimeA, channelA, event := goalTestRuntime(before)
+	rootCtx, stop := context.WithCancel(context.Background())
+	runtimeA.mu.Lock()
+	runtimeA.runCtx = rootCtx
+	runtimeA.mu.Unlock()
+
+	started := make(chan struct{})
+	blocking := func(ctx context.Context, _ backgroundAgentState) (string, error) {
+		close(started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	handoff := func(_ context.Context, _ backgroundAgentState, phase, body string) (string, error) {
+		return "回报：" + phase + " " + body, nil
+	}
+	id, err := runtimeA.startBackgroundJob(context.Background(), event, "等实验跑完", `return 1;`, blocking, handoff)
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	saved := before.only(t)
+	if saved.ID != id || saved.Kind != persistedKindJob || saved.Goal != `return 1;` {
+		t.Fatalf("落库的 job = %+v", saved)
+	}
+
+	stop()
+	waitForCondition(t, 2*time.Second, func() bool {
+		runtimeA.subagentMu.Lock()
+		defer runtimeA.subagentMu.Unlock()
+		return runtimeA.backgroundAgents[id].suspended
+	})
+	if got := before.only(t); got.ID != id || backgroundAgentFinished(got.Phase) {
+		t.Fatalf("停机后 job 不该收尾：%+v", got)
+	}
+	if text := sentText(channelA); text != "" {
+		t.Fatalf("停机不该回报：%q", text)
+	}
+
+	after := &goalMemoryStore{goals: map[string]GoalSnapshot{saved.ID: saved}}
+	runtimeB, channelB, _ := goalTestRuntime(after)
+	var reran string
+	done := func(_ context.Context, state backgroundAgentState) (string, error) {
+		reran = state.Goal
+		return "42", nil
+	}
+	resumed, err := runtimeB.resumeBackgroundTasks(context.Background(), nil, done, handoff)
+	if err != nil || resumed != 1 {
+		t.Fatalf("resumed=%d err=%v", resumed, err)
+	}
+	waitForCondition(t, 2*time.Second, func() bool { return strings.Contains(sentText(channelB), "回报：completed 42") })
+	if reran != `return 1;` {
+		t.Fatalf("重跑的脚本 = %q", reran)
+	}
+	runtimeB.subagentMu.Lock()
+	state, ok := runtimeB.backgroundAgents[id]
+	runtimeB.subagentMu.Unlock()
+	if !ok || state.ID != id {
+		t.Fatalf("接着跑的 job 没沿用任务号 %s", id)
+	}
+	waitForCondition(t, 2*time.Second, func() bool {
+		after.mu.Lock()
+		defer after.mu.Unlock()
+		return len(after.goals) == 0
+	})
+}
+
+// 发起人主动取消照常收尾：回报已停止，库里去掉，重启后不再接。
+func TestBackgroundJobCancelledByUserIsNotResumed(t *testing.T) {
+	store := &goalMemoryStore{}
+	runtime, channel, event := goalTestRuntime(store)
+	started := make(chan struct{})
+	blocking := func(ctx context.Context, _ backgroundAgentState) (string, error) {
+		close(started)
+		<-ctx.Done()
+		return "", ctx.Err()
+	}
+	id, err := runtime.startBackgroundJob(context.Background(), event, "等实验跑完", `return 1;`, blocking, func(context.Context, backgroundAgentState, string, string) (string, error) {
+		return "", nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	<-started
+	runtime.cancelSessionSubagentTask(event, id)
+	waitForCondition(t, 2*time.Second, func() bool { return strings.Contains(sentText(channel), "已停止") })
+	waitForCondition(t, 2*time.Second, func() bool {
+		store.mu.Lock()
+		defer store.mu.Unlock()
+		return len(store.goals) == 0
+	})
 }
