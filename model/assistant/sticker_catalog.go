@@ -19,9 +19,8 @@ const (
 	stickerPeerMaxEntries      = 6
 )
 
-// stickerShortID 是给模型看的贴纸 ID：s_ 加图片 SHA-256 压成的 5 位 base36，和隐私代理的
-// u_/m_/g_ 别名同一种长短（shortBase36Hash）。贴纸哈希本身不涉隐私，不加盐，同一张图在
-// 哪个会话都是同一个 ID。
+// stickerShortID 是给模型看的贴纸 ID：s_ 加图片 SHA-256 压成的 5 位 base36（shortBase36Hash）。
+// 贴纸哈希本身不涉隐私，不加盐，同一张图在哪个会话都是同一个 ID。
 //
 // 6046 万的空间对几千张的图库会偶尔撞名，命中时按「这一轮给模型看过的」消歧。
 func stickerShortID(hash string) string {
@@ -118,7 +117,7 @@ func (r *Runtime) recentPeerStickersPrompt(event MessageEvent, cfg BotConfig) st
 			seen[hash] = true
 			desc := strings.TrimSpace(seg.Data["description"])
 			if desc == "" {
-				desc = strings.TrimSpace(item.RawMessage)
+				desc = rawMessagePlainText(item.RawMessage)
 			}
 			line := stickerBriefLine(hash, nil, desc, summary)
 			if line != "" {

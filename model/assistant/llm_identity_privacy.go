@@ -7,8 +7,10 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"encoding/binary"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"log"
 	"regexp"
 	"sort"
@@ -105,6 +107,14 @@ func shortBase36Hash(sum [32]byte) string {
 		n /= 36
 	}
 	return string(out[:])
+}
+
+// shortDigitHash 把 32 位哈希压缩成固定 7 位十进制（容量 1000 万）。身份别名只用
+// 数字：视觉上和真实账号同类，模型会按「照抄号码」处理而不是普通字符串——线上
+// 出现过名字写对、别名串抄错成别人的号，数字形态把这个抄写环节压到最熟。
+func shortDigitHash(sum [32]byte) string {
+	n := binary.BigEndian.Uint64(sum[:8]) % 10000000
+	return fmt.Sprintf("%07d", n)
 }
 
 var (
@@ -546,12 +556,23 @@ func (s *identityPrivacyScope) register(realID string, role string) string {
 	if alias := s.realToAlias[realID]; alias != "" {
 		return alias
 	}
-	sum := sha256.Sum256([]byte(s.salt + "\x00" + role + "\x00" + realID))
-	alias := identityAlias(role) + shortBase36Hash(sum)
+	alias := s.digitAlias(realID, role)
 	s.realToAlias[realID] = alias
 	s.aliasToReal[alias] = realID
 	s.known.remember(realID, role)
 	return alias
+}
+
+// digitAlias 生成 role 前缀 + 7 位数字的别名；撞车（两个不同号码压出同一段数字）
+// 时给输入追加计数器重哈希。调用者必须持有 s.mu。
+func (s *identityPrivacyScope) digitAlias(realID, role string) string {
+	for retry := 0; ; retry++ {
+		sum := sha256.Sum256([]byte(fmt.Sprintf("%s\x00%s\x00%s\x00%d", s.salt, role, realID, retry)))
+		alias := identityAlias(role) + shortDigitHash(sum)
+		if other, taken := s.aliasToReal[alias]; !taken || other == realID {
+			return alias
+		}
+	}
 }
 
 func normalizeIdentityPrivacyRole(role string) string {
@@ -595,8 +616,7 @@ func (s *identityPrivacyScope) registerMessageID(realID string) string {
 	if alias := s.realToAlias[realID]; alias != "" {
 		return alias
 	}
-	sum := sha256.Sum256([]byte(s.salt + "\x00message\x00" + realID))
-	alias := identityAlias("message") + shortBase36Hash(sum)
+	alias := s.digitAlias(realID, "message")
 	s.realToAlias[realID] = alias
 	s.aliasToReal[alias] = realID
 	s.known.remember(realID, "message")
