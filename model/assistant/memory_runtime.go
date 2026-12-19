@@ -1690,7 +1690,7 @@ func memoryEventText(event MessageEvent) string {
 	}
 	text := strings.TrimSpace(builder.String())
 	if text == "" && len(event.Segments) == 0 {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	return strings.Join(strings.Fields(text), " ")
 }

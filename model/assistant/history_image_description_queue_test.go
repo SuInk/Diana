@@ -428,7 +428,8 @@ func TestHistoryImageDescriptionKeepsGenericPromptWithoutSticker(t *testing.T) {
 }
 
 // 渲染历史不等识图：还没描述的图带占位先渲染，同时加急排进队列（群里正忙、普通
-// 任务不开工时也照做），描述写好后下一轮重画。
+// 任务不开工时也照做）。条目一旦进 journal 就冻结，描述写好后不再原地重画——
+// 那是窗口中间的前缀断点——而是收进断点后的「历史媒体补充描述」块。
 func TestPromptHistoryQueuesUndescribedImagesWithoutWaiting(t *testing.T) {
 	// 识图先卡住，等第一次渲染看完占位再放行：不然加急任务在 CI 上可能抢在第一次
 	// 渲染之前就写好描述，占位断言随机失败。
@@ -453,23 +454,92 @@ func TestPromptHistoryQueuesUndescribedImagesWithoutWaiting(t *testing.T) {
 	runtime.beginHistoryImageDescriptionForeground()
 	defer runtime.endHistoryImageDescriptionForeground()
 
-	render := func() string {
-		stable := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), []MessageEvent{item}, true, nil)
+	render := func() (string, string) {
+		stable, lateNotes := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), []MessageEvent{item}, true, nil)
 		var text strings.Builder
 		for _, message := range stable {
 			text.WriteString(message.Content)
 		}
-		return text.String()
+		return text.String(), lateNotes
 	}
-	if first := render(); !strings.Contains(first, historyImageDescriptionPending) {
+	first, firstNotes := render()
+	if !strings.Contains(first, historyImageDescriptionPending) {
 		t.Fatalf("history should render with a placeholder instead of waiting: %q", first)
+	}
+	if firstNotes != "" {
+		t.Fatalf("描述还没补上时不该有补充描述块：%q", firstNotes)
 	}
 	releaseVision()
 	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	runtime.awaitHistoryImageDescriptions(waitCtx, item)
-	if second := render(); strings.Contains(second, historyImageDescriptionPending) || !strings.Contains(second, "识图的描述") {
-		t.Fatalf("the urgent job should describe the image while foreground is busy and the next render should pick it up: %q", second)
+	second, lateNotes := render()
+	if !strings.Contains(second, historyImageDescriptionPending) {
+		t.Fatalf("冻结的占位条目不该被迟到的描述原地重画：%q", second)
+	}
+	if !strings.Contains(lateNotes, "识图的描述") || !strings.Contains(lateNotes, "#"+item.MessageID) {
+		t.Fatalf("描述写好后应进入补充描述块：%q", lateNotes)
+	}
+}
+
+// 冻结占位只防窗口中间断前缀。窗口前端滑走时前缀本来就从第一条断，这时还挂着
+// 占位的条目顺手按现有描述重画，补充描述块随之清空；只在尾部追加时照旧冻结。
+func TestFrozenImagePlaceholderRedrawsOnceFrontDiverges(t *testing.T) {
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseVision := func() { releaseOnce.Do(func() { close(release) }) }
+	defer releaseVision()
+	provider := &queueVisionProvider{behave: func(ctx context.Context, _ int) error {
+		select {
+		case <-release:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}}
+	runtime, _ := newQueueTestRuntime(t, provider, 5*time.Second, time.Hour)
+	item, _ := multiImageEvent(t, "img-msg", 1)
+	older := MessageEvent{Kind: EventKindGroup, GroupID: item.GroupID, UserID: "user-3", MessageID: "older-msg", Time: item.Time - 10,
+		RawMessage: "早先一句", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "早先一句"}}}}
+	newer := MessageEvent{Kind: EventKindGroup, GroupID: item.GroupID, UserID: "user-3", MessageID: "newer-msg", Time: item.Time + 10,
+		RawMessage: "后来一句", Segments: []MessageSegment{{Type: "text", Data: map[string]string{"text": "后来一句"}}}}
+	current := MessageEvent{Kind: EventKindGroup, GroupID: item.GroupID, UserID: "user-2", MessageID: "ask-text", Time: item.Time + 38}
+
+	runtime.incActive(1)
+	defer runtime.incActive(-1)
+	runtime.beginHistoryImageDescriptionForeground()
+	defer runtime.endHistoryImageDescriptionForeground()
+
+	render := func(history ...MessageEvent) (string, string) {
+		stable, lateNotes := runtime.stableGroupHistory(context.Background(), current, runtime.effectiveConfigForEvent(current), history, true, nil)
+		var text strings.Builder
+		for _, message := range stable {
+			text.WriteString(message.Content)
+		}
+		return text.String(), lateNotes
+	}
+	if first, _ := render(older, item); !strings.Contains(first, historyImageDescriptionPending) {
+		t.Fatalf("首次渲染应带占位：%q", first)
+	}
+	releaseVision()
+	waitCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	runtime.awaitHistoryImageDescriptions(waitCtx, item)
+
+	appended, appendedNotes := render(older, item, newer)
+	if !strings.Contains(appended, historyImageDescriptionPending) || !strings.Contains(appendedNotes, "#"+item.MessageID) {
+		t.Fatalf("只在尾部追加时占位条目应保持冻结、描述走补充块：%q / %q", appended, appendedNotes)
+	}
+
+	slid, slidNotes := render(item, newer)
+	if strings.Contains(slid, historyImageDescriptionPending) || !strings.Contains(slid, "识图的描述") {
+		t.Fatalf("窗口前端滑走后占位条目应按现有描述重画：%q", slid)
+	}
+	if slidNotes != "" {
+		t.Fatalf("重画后补充描述块应清空：%q", slidNotes)
+	}
+	if again, againNotes := render(item, newer); again != slid || againNotes != "" {
+		t.Fatalf("重画结果应写回 journal、下一轮逐字节不变：%q / %q", again, againNotes)
 	}
 }
 

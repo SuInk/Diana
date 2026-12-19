@@ -628,7 +628,7 @@ func TestTranscriptKeepsReplyPrefixOutsideSideHistory(t *testing.T) {
 	history := []MessageEvent{anchor, guess, second}
 	key := replySessionKey(event)
 	build := func(current string) transcriptBuild {
-		stable := r.stableGroupHistory(context.Background(), event, cfg, history, true, nil)
+		stable, _ := r.stableGroupHistory(context.Background(), event, cfg, history, true, nil)
 		messages := sanitizeChatGatewayHistoryMessages(stable, nil, false)
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: current, Priority: llm.MessagePriorityCurrent})
 		return r.transcriptContext(key, event, cfg, messages)

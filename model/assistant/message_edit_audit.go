@@ -126,7 +126,7 @@ func (r *Runtime) auditMessageEdit(ctx context.Context, event MessageEvent, befo
 func messageEditAuditText(event MessageEvent) string {
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	return text
 }

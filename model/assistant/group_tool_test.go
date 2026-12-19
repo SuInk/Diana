@@ -72,7 +72,7 @@ func TestRuntimeAgentUsesOneBotGroupToolToMentionOtherMembers(t *testing.T) {
 		case 1:
 			return `tool_calls:[{"id":"exec-grp","name":"tools_execute","arguments":{"name":"platform","input":{"operation":"member_list"}}}]`, nil
 		case 2:
-			match := regexp.MustCompile(`"user_id"\s*:\s*"(u_[0-9a-z]{5})"\s*,\s*"display_name"\s*:\s*"Alice"`).FindStringSubmatch(requestTextForPrivacyTest(req))
+			match := regexp.MustCompile(`"user_id"\s*:\s*"(u_[0-9]{7})"\s*,\s*"display_name"\s*:\s*"Alice"`).FindStringSubmatch(requestTextForPrivacyTest(req))
 			if len(match) > 1 {
 				targetAlias = match[1]
 			}

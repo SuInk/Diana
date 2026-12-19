@@ -37,7 +37,7 @@ func TestBuildReplyContextOrder(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"测试人设", "测试实体索引", "先前发言", "测试插件内容", "测试世界书", "临时记忆线索", "临时核对结果", "测试会话便签", "<calendar>", event.RawMessage}
+	want := []string{"测试人设", "先前发言", "测试实体索引", "测试插件内容", "测试世界书", "临时记忆线索", "临时核对结果", "测试会话便签", "<calendar>", event.RawMessage}
 	var got []string
 	breakpoints := 0
 	for _, m := range out.messages {
@@ -46,8 +46,9 @@ func TestBuildReplyContextOrder(t *testing.T) {
 		}
 		if m.CacheBreakpoint {
 			breakpoints++
-			if !strings.Contains(m.Content, history[0].RawMessage) {
-				t.Errorf("cache breakpoint outside history: %q", m.Content)
+			// 索引块排在历史之后、断点之前：断点标在稳定区最后一条上。
+			if !strings.Contains(m.Content, "测试实体索引") {
+				t.Errorf("cache breakpoint outside stable region: %q", m.Content)
 			}
 		}
 		for _, part := range want {
@@ -158,8 +159,13 @@ func TestReplyContextPendingHistoryPhoto(t *testing.T) {
 			}
 			turn := r.transcriptContext("test", out.event, cfg, out.messages)
 			body := requestText(llm.GenerateRequest{Messages: turn.messages})
-			if strings.Contains(body, historyImageDescriptionPending) || !strings.Contains(body, recentContextImagesTag) || !strings.Contains(body, "message_id=m_photo") {
+			if !strings.Contains(body, recentContextImagesTag) || !strings.Contains(body, "message_id=m_photo") {
 				t.Fatal("缺少图片来源")
+			}
+			// 历史行保留「尚无缓存描述」占位，但依赖图块必须说明以附图为准，
+			// 否则模型同时看到图和占位会自相矛盾。
+			if strings.Contains(body, historyImageDescriptionPending) && !strings.Contains(body, "以这里附上的为准") {
+				t.Fatal("历史行挂着占位却没人解释以附图为准")
 			}
 			if slices.ContainsFunc(turn.messages, llmMessageHasImagePart) == tc.text || strings.Contains(body, provider.description) != tc.text {
 				t.Fatalf("图片交付方式错误 text=%t", tc.text)

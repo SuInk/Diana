@@ -420,7 +420,7 @@ func formatRecallTime(timestamp int64, location *time.Location) string {
 func recallForwardMessages(recalls []MessageEvent) []OutgoingMessage {
 	messages := make([]OutgoingMessage, 0, len(recalls))
 	for _, record := range recalls {
-		text := strings.TrimSpace(record.RawMessage)
+		text := rawMessagePlainText(record.RawMessage)
 		segments := append([]MessageSegment(nil), record.Segments...)
 		if len(segments) == 0 {
 			text = firstNonEmpty(text, "[已撤回消息]")

@@ -342,6 +342,9 @@ type senderDependencyContext struct {
 	toolHint bool
 	// pixels 表示这一轮附的是原图。
 	pixels bool
+	// pendingSources 表示来源里还有历史行挂着「尚无缓存描述」占位，
+	// 块头会写明以这里附上的为准。
+	pendingSources bool
 }
 
 // senderDependencyMessage 按 pixels 生成那段上下文。原图模式下载失败的图单独说明；文字模式
@@ -352,7 +355,7 @@ func (r *Runtime) senderDependencyMessage(ctx context.Context, current MessageEv
 	}
 	images := r.prepareSenderDependencyImages(ctx, dependency.images)
 	dependency.images = images
-	header := senderDependencyHeader(current, dependency.toolHint)
+	header := senderDependencyHeader(current, dependency.toolHint, dependency.pendingSources)
 	for _, image := range images {
 		if image.Source.Time >= current.Time || image.Source.UserID != current.UserID {
 			header = strings.Replace(header, senderDependencyTag, recentContextImagesTag, 1)
@@ -411,12 +414,15 @@ func senderDependencyClosing(header string) string {
 	return "</sender_earlier_images>"
 }
 
-func senderDependencyHeader(current MessageEvent, toolHint bool) string {
+func senderDependencyHeader(current MessageEvent, toolHint, pendingSources bool) string {
 	header := senderDependencyTag + "\n同一发言者稍早发的图（候选，不是本条消息自带的）。\n" +
 		promptSenderIdentity(current) + " 在这条消息之前单独发了下面这些图。本条消息可能在说其中某张，也可能跟它们无关——结合正文和上下文判断；" +
 		"拿不准指的是哪张，就问一句，或在回复里说明你按哪张理解。"
 	if toolHint {
 		header += "它们不会自动当作改图原图：要改、要当素材，把对应的 message_id 填进 image 工具的 source_message_ids；用户说的是某个人的头像时用 avatars，别拿这些图顶替。"
+	}
+	if pendingSources {
+		header += "它们在之前的历史行里可能标着「尚无缓存描述」，那只是渲染时的占位，以这里附上的为准。"
 	}
 	return header
 }

@@ -33,7 +33,7 @@ type detachedTurnLog struct {
 func (l *detachedTurnLog) add(event MessageEvent, since time.Time) func() {
 	request := strings.TrimSpace(PlainText(event.Segments))
 	if request == "" {
-		request = strings.TrimSpace(event.RawMessage)
+		request = rawMessagePlainText(event.RawMessage)
 	}
 	turn := detachedTurn{
 		messageID: strings.TrimSpace(event.MessageID),

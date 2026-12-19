@@ -1788,7 +1788,7 @@ func historyToolEventText(event MessageEvent) string {
 	if hasImageSegment(event.Segments) {
 		return ""
 	}
-	return strings.TrimSpace(event.RawMessage)
+	return rawMessagePlainText(event.RawMessage)
 }
 
 func historyToolQuotedText(quoted *QuotedMessage) string {
@@ -1815,7 +1815,7 @@ func historyToolQuotedText(quoted *QuotedMessage) string {
 	if hasImageSegment(quoted.Segments) {
 		return ""
 	}
-	return strings.TrimSpace(quoted.RawMessage)
+	return rawMessagePlainText(quoted.RawMessage)
 }
 
 func truncateChatHistoryText(text string, limit int) string {

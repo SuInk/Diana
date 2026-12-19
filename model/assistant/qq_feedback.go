@@ -187,7 +187,7 @@ func (r *Runtime) qqFeedbackExcerpt(ctx context.Context, chatEvent MessageEvent)
 	}
 	text := strings.TrimSpace(PlainText(quoted.Segments))
 	if text == "" {
-		text = strings.TrimSpace(quoted.RawMessage)
+		text = rawMessagePlainText(quoted.RawMessage)
 	}
 	return truncateRunes(strings.Join(strings.Fields(text), " "), qqFeedbackExcerptRunes)
 }

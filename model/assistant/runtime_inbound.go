@@ -170,7 +170,7 @@ func (r *Runtime) HandleEvent(ctx context.Context, event MessageEvent) error {
 	if event.Kind == EventKindPrivate {
 		text := PlainText(event.Segments)
 		if text == "" {
-			text = event.RawMessage
+			text = rawMessagePlainText(event.RawMessage)
 		}
 		r.mu.RLock()
 		interceptor := r.privateMessageInterceptor

@@ -2183,7 +2183,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	if r.ignoreUnavailableGroupEvent(event) {
 		text := PlainText(event.Segments)
 		if text == "" {
-			text = event.RawMessage
+			text = rawMessagePlainText(event.RawMessage)
 		}
 		r.record(r.decisionEventRecord(event, text, "ignored_unavailable_group"))
 		return ctx, event, text, false, "ignored_unavailable_group"
@@ -2216,7 +2216,7 @@ func (r *Runtime) routeMessageEvent(ctx context.Context, event MessageEvent) (co
 	}
 	text := PlainText(event.Segments)
 	if text == "" {
-		text = event.RawMessage
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	if r.isIgnoredSlashCommand(event, text) {
 		return ctx, event, text, false, "ignored"
@@ -5171,7 +5171,7 @@ func quotedPlainText(quoted *QuotedMessage) string {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}
 	if text == "" && !hasImageSegment(quoted.Segments) {
-		text = strings.TrimSpace(quoted.RawMessage)
+		text = rawMessagePlainText(quoted.RawMessage)
 	}
 	return text
 }
@@ -5182,7 +5182,7 @@ func historyPlainText(event MessageEvent) string {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}
 	if text == "" && !hasImageSegment(event.Segments) {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	return text
 }
@@ -5200,7 +5200,7 @@ func assistantHistoryPlainText(event MessageEvent) string {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}
 	if text == "" && !hasImageSegment(event.Segments) {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	return text
 }
@@ -6352,7 +6352,7 @@ func mergeContextSummary(existing string, events []MessageEvent) string {
 func compactContextEvent(event MessageEvent) string {
 	text := PlainText(event.Segments)
 	if strings.TrimSpace(text) == "" && !hasImageSegment(event.Segments) {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	if strings.TrimSpace(text) == "" {
 		return ""

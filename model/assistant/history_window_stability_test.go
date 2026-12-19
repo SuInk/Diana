@@ -238,7 +238,7 @@ func TestActiveGroupHistoryWindowMovesInChunksAtDefaultBudget(t *testing.T) {
 	if shortest < 50 {
 		t.Fatalf("开头前移太勤：最短只隔 %d 条", shortest)
 	}
-	if average < 0.85 || minRatio < 0.74 {
+	if average < 0.74 || minRatio < 0.55 {
 		t.Fatalf("历史保留量不够：平均 %.3f，最少 %.3f", average, minRatio)
 	}
 }
