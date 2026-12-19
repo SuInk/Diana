@@ -5,7 +5,7 @@ import AppNumberInput from "./AppNumberInput.vue";
 import AppSelect from "./AppSelect.vue";
 import AppSwitch from "./AppSwitch.vue";
 import { shownFallbackText, storedFallbackText, usingFallbackText } from "../lib/fallback-text";
-import { changeMergeMode, mergeModes, participationMergeMode, quickFollowupSettings, maxQuickFollowupWindowSeconds, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeWindowSeconds, maxMergeMessages, participationLevelLabel, participationLevelNote, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
+import { changeMergeMode, mergeModes, participationMergeMode, quickFollowupSettings, maxQuickFollowupWindowSeconds, mentionFollowupSettings, maxMentionFollowupMinutes, maxMentionFollowupMessages, displayedTriggerMode, triggerModeOptions, defaultMergeMessages, defaultMergeWindowSeconds, defaultRuleTriggerChance, defaultParticipationCooldownSeconds, maxMergeWindowSeconds, maxMergeMessages, participationLevelLabel, participationLevelNote, participationPreset, participationPresetName, proactiveCriteriaMaxLength, type ParticipationPreferences } from "../lib/participation";
 
 // criteriaOptional：机器人页已经能直接改内置判据，补充判据只在留有旧值时露出来，
 // 让人看得见、清得掉——藏起来的旧值照样拼进评分提示词。
@@ -73,6 +73,11 @@ const messageLimit = computed(() => value.value.merge_max_messages || defaultMer
 const mergeMode = computed(() => participationMergeMode(value.value));
 const followup = computed(() => quickFollowupSettings(value.value));
 const inheritedFollowup = computed(() => inherited.value && props.inheritedValue && followup.value.available);
+const mentionFollowup = computed(() => mentionFollowupSettings(value.value));
+// 只改一项时把另一项的当前值一起写下，免得两项都为 0 时又被当成默认值。
+function updateMentionFollowup(patch: Partial<ParticipationPreferences>) {
+  emit("update:modelValue", { ...value.value, mention_followup_minutes: mentionFollowup.value.minutes, mention_followup_messages: mentionFollowup.value.messages, ...patch });
+}
 function updateFollowup(patch: Partial<ParticipationPreferences>) {
   emit("update:modelValue", { ...value.value, ...patch });
 }
@@ -162,6 +167,28 @@ function updateCriteria(event: Event) {
             <label :for="id + '-rule-cooldown'">随机接话冷却时间（秒）</label>
             <input :id="id + '-rule-cooldown'" class="input" type="number" min="0" max="3600" step="1" :value="cooldownSeconds" @input="updateCooldown" @blur="restoreCooldown" />
             <span class="hint">只限制主动接话，@、引用回复和点名不受影响。</span>
+          </div>
+        </section>
+        <section v-if="triggerMode === 'mention'" class="participation-setting">
+          <div class="setting-copy">
+            <AppSwitch class="followup-switch" :model-value="mentionFollowup.enabled" @update:model-value="updateFollowup({ mention_followup_enabled: $event })">回复后继续判断</AppSwitch>
+            <p class="setting-help">{{ mentionFollowup.enabled ? mentionFollowup.hint : "开启后，机器人说话后的一段时间或几条消息里，没点名的追问也会调用模型判断。" }}</p>
+          </div>
+          <div v-if="mentionFollowup.enabled" class="wait-fields">
+            <div class="followup-field">
+              <label :for="id + '-mention-minutes'">时长</label>
+              <div class="threshold-input">
+                <AppNumberInput :id="id + '-mention-minutes'" label="回复后继续判断（分钟）" class="wait-input" :show-controls="false" :min="0" :max="maxMentionFollowupMinutes" :model-value="mentionFollowup.minutes" @update:model-value="updateMentionFollowup({ mention_followup_minutes: $event })" />
+                <span aria-hidden="true">分钟</span>
+              </div>
+            </div>
+            <div class="followup-field">
+              <label :for="id + '-mention-messages'">条数</label>
+              <div class="threshold-input">
+                <AppNumberInput :id="id + '-mention-messages'" label="回复后继续判断（条）" class="wait-input" :show-controls="false" :min="0" :max="maxMentionFollowupMessages" :model-value="mentionFollowup.messages" @update:model-value="updateMentionFollowup({ mention_followup_messages: $event })" />
+                <span aria-hidden="true">条</span>
+              </div>
+            </div>
           </div>
         </section>
         <section v-for="setting in semantic ? settings : []" :key="setting.key" class="participation-setting">

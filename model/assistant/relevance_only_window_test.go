@@ -83,3 +83,62 @@ func TestChatEnabledRoutingIgnoresReplyWindow(t *testing.T) {
 		t.Fatal("chat is on: the router must run even though the bot has been quiet")
 	}
 }
+
+func newMentionFollowupRuntime(provider *privateClosingProvider, prefs ParticipationPreferences) *Runtime {
+	prefs.TriggerMode = triggerModeMention
+	return NewRuntime(BotConfig{
+		BotAccount: "42", OwnerID: "owner", BotReplyLoopDetectionEnabled: boolPointer(false),
+		Participation: &prefs,
+	}, nilChannel{}, NewPluginManager(), nil, nil, nil, func() (LLMProvider, error) { return provider, nil })
+}
+
+// TestMentionOnlyWithoutFollowupNeverRates 仅 @ 和提及没开「回复后继续判断」时，
+// 机器人刚说过话也不调接话评分。
+func TestMentionOnlyWithoutFollowupNeverRates(t *testing.T) {
+	provider := &privateClosingProvider{}
+	runtime := newMentionFollowupRuntime(provider, ParticipationPreferences{})
+	runtime.markGroupReplied(groupPlainEvent("30001", "asked", "在吗"))
+	if calls, reason := routeCalls(t, runtime, provider, "m1"); calls != 0 || !strings.Contains(reason, "仅 @ 和提及") {
+		t.Fatalf("calls=%d reason=%q, want no model call", calls, reason)
+	}
+}
+
+// TestMentionOnlyFollowupRatesWithinWindow 开了之后，机器人说话后设定的分钟数内、
+// 或之后头几条消息里照常评分，两个都过了就不调模型；评分只看是不是在跟它说话。
+func TestMentionOnlyFollowupRatesWithinWindow(t *testing.T) {
+	provider := &privateClosingProvider{}
+	runtime := newMentionFollowupRuntime(provider, ParticipationPreferences{MentionFollowupEnabled: true, MentionFollowupMinutes: 5, MentionFollowupMessages: 2})
+	if calls, _ := routeCalls(t, runtime, provider, "m1"); calls != 0 {
+		t.Fatalf("bot never spoke: calls=%d, want no model call", calls)
+	}
+
+	rememberGroupBotReply(runtime, "bot-old", time.Now().Add(-time.Hour))
+	for i, id := range []string{"q1", "q2"} {
+		calls, reason := routeCalls(t, runtime, provider, id)
+		if calls == 0 || !strings.Contains(reason, "继续判断") {
+			t.Fatalf("message %d after the bot spoke: calls=%d reason=%q, want rated", i+1, calls, reason)
+		}
+		runtime.remember(groupPlainEvent("30001", id, "那这个怎么弄"))
+	}
+	if calls, _ := routeCalls(t, runtime, provider, "q3"); calls != 0 {
+		t.Fatalf("over 5 minutes and 2 messages: calls=%d, want no model call", calls)
+	}
+
+	rememberGroupBotReply(runtime, "bot-recent", time.Now().Add(-3*time.Minute))
+	for _, id := range []string{"r1", "r2", "r3"} {
+		runtime.remember(groupPlainEvent("30001", id, "聊别的"))
+	}
+	if calls, _ := routeCalls(t, runtime, provider, "r4"); calls == 0 {
+		t.Fatal("bot spoke 3 minutes ago: the router must still judge")
+	}
+}
+
+func TestMentionFollowupWindowDefaults(t *testing.T) {
+	window, messages, ok := ParticipationPreferences{TriggerMode: triggerModeMention, MentionFollowupEnabled: true}.mentionFollowupWindow()
+	if !ok || window != relevanceOnlyActiveWindow || messages != relevanceOnlyFollowupMessages {
+		t.Fatalf("defaults = %v/%d/%t", window, messages, ok)
+	}
+	if _, _, ok := (ParticipationPreferences{TriggerMode: triggerModeSemantic, MentionFollowupEnabled: true}).mentionFollowupWindow(); ok {
+		t.Fatal("only mention mode uses the follow-up window")
+	}
+}

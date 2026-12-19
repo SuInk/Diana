@@ -493,6 +493,10 @@ func (*dianaBotConfigTool) CanonicalOperation(input map[string]any) string {
 // 群设置里的触发词档位，把它当成全部的「触发模式」。
 func proactiveModeView(p ParticipationPreferences) map[string]any {
 	if p.TriggerMode == triggerModeMention {
+		if window, messages, ok := p.mentionFollowupWindow(); ok {
+			return map[string]any{"mode": triggerModeMention, "label": "仅 @ 和提及", "followup_minutes": int(window / time.Minute), "followup_messages": messages,
+				"note": "只回应 @、引用回复和命中的称呼，不主动闲聊；机器人说话后 followup_minutes 分钟内或之后头 followup_messages 条消息里（0 表示该项不算），没点名的消息调用接话评分模型判断是不是在跟它说话；chat_level、rule_chance 不生效"}
+		}
 		return map[string]any{"mode": triggerModeMention, "label": "仅 @ 和提及", "note": "只回应 @、引用回复和命中的称呼，从不主动接话，不调用接话评分模型；chat_level、rule_chance 不生效"}
 	}
 	if p.TriggerMode == triggerModeRandom {

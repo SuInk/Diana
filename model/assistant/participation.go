@@ -43,8 +43,13 @@ type ParticipationPreferences struct {
 	QuickFollowupDisabled      bool `json:"quick_followup_disabled,omitempty"`
 	QuickFollowupWindowSeconds int  `json:"quick_followup_window_seconds,omitempty"`
 	QuickFollowupWaitSeconds   int  `json:"quick_followup_wait_seconds,omitempty"`
-	RelevanceThreshold         *int `json:"relevance_threshold,omitempty"`
-	SubstanceThreshold         *int `json:"substance_threshold,omitempty"`
+	// 仅 @ 和提及模式下的「回复后继续判断」：机器人说话后若干分钟内、或之后头几条消息里，
+	// 没点名的消息也调用接话评分判断是不是在跟它说话。关闭时保留两个值；两个都是 0 按默认。
+	MentionFollowupEnabled  bool `json:"mention_followup_enabled,omitempty"`
+	MentionFollowupMinutes  int  `json:"mention_followup_minutes,omitempty"`
+	MentionFollowupMessages int  `json:"mention_followup_messages,omitempty"`
+	RelevanceThreshold      *int `json:"relevance_threshold,omitempty"`
+	SubstanceThreshold      *int `json:"substance_threshold,omitempty"`
 	// RelevanceLevel 是已去掉的「回应提问」开关，只在 copyParticipation 里读旧配置。
 	RelevanceLevel string `json:"relevance_level,omitempty"`
 	ChatLevel      string `json:"chat_level,omitempty"`
@@ -90,6 +95,8 @@ func copyParticipation(p *ParticipationPreferences) *ParticipationPreferences {
 	v.MergeTimeOnly = v.MergeTimeOnly && !v.MergeCountOnly
 	v.QuickFollowupWindowSeconds = max(0, min(maxQuickFollowupWindowSeconds, v.QuickFollowupWindowSeconds))
 	v.QuickFollowupWaitSeconds = max(0, min(maxProactiveRouteMergeWindowSeconds, v.QuickFollowupWaitSeconds))
+	v.MentionFollowupMinutes = max(0, min(maxMentionFollowupMinutes, v.MentionFollowupMinutes))
+	v.MentionFollowupMessages = max(0, min(maxMentionFollowupMessages, v.MentionFollowupMessages))
 	if p.RelevanceThreshold != nil {
 		value := p.relevanceThreshold()
 		v.RelevanceThreshold = &value
