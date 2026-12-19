@@ -168,3 +168,13 @@ func TestSendFilesFromOtherSessionOwnerOnly(t *testing.T) {
 		t.Fatal("non-owner read another bot's attachment")
 	}
 }
+
+// 同一项填了两个来源（模型常在 message_id 旁边编一个 path）时直接说只能填一个，不去按 path 取。
+func TestSendFilesRejectsItemWithTwoSources(t *testing.T) {
+	r, _, _ := crossPlatformFixture(t)
+	item := agent.FinalizeFile{MessageID: "77", Path: "image.png"}
+	_, err := r.prepareFinalizeFiles(t.Context(), qqOwnerGroupEvent(), true, []agent.FinalizeFile{item})
+	if err == nil || !strings.Contains(err.Error(), "同时填了 path、message_id") || strings.Contains(err.Error(), "不存在") {
+		t.Fatalf("err = %v", err)
+	}
+}

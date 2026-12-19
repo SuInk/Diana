@@ -134,7 +134,10 @@ func (r *Runtime) prepareFinalizeFiles(ctx context.Context, event MessageEvent, 
 		return prepared, fmt.Errorf("发文件目前只对主人开放")
 	}
 	store := r.workspaceFiles(event)
-	for _, item := range items {
+	for index, item := range items {
+		if sources := item.Sources(); len(sources) > 1 {
+			return preparedFinalizeFiles{}, fmt.Errorf("files 第 %d 项同时填了 %s：每项只填 path、message_id、content、paths、draft_id 之一；发聊天记录里的原件只填 message_id，不要再填 path", index+1, strings.Join(sources, "、"))
+		}
 		if item.Content != "" || len(item.Paths) > 0 || item.DraftID != "" || item.As == "markdown" {
 			doc, preview, err := r.prepareComposedFile(ctx, event, owner, item, maxBytes)
 			if err != nil {

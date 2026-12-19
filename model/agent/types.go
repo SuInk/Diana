@@ -222,7 +222,29 @@ type FinalizeFile struct {
 
 // HasSource 报告这一项有没有可发的来源。
 func (f FinalizeFile) HasSource() bool {
-	return f.Path != "" || f.MessageID != "" || f.Content != "" || len(f.Paths) > 0 || f.DraftID != ""
+	return len(f.Sources()) > 0
+}
+
+// Sources 列出这一项填了哪些来源字段。每项只该有一个：模型常在 message_id 旁边顺手编一个
+// path，那样按 path 取会报「文件不存在」，看不出真正的错在哪。
+func (f FinalizeFile) Sources() []string {
+	var sources []string
+	if strings.TrimSpace(f.Path) != "" {
+		sources = append(sources, "path")
+	}
+	if strings.TrimSpace(f.MessageID) != "" {
+		sources = append(sources, "message_id")
+	}
+	if f.Content != "" {
+		sources = append(sources, "content")
+	}
+	if len(f.Paths) > 0 {
+		sources = append(sources, "paths")
+	}
+	if strings.TrimSpace(f.DraftID) != "" {
+		sources = append(sources, "draft_id")
+	}
+	return sources
 }
 
 type Request struct {
