@@ -258,15 +258,22 @@ func (t *dianaReactionTool) InputSchema() map[string]any {
 	if t != nil && IsOneBotPlatform(t.platform) {
 		emojiDesc = "QQ 表情数字 ID（见工具说明里的推荐表态，如 10068/265/424/76/123/128557/49/66/124/282）"
 	}
-	return toolObjectSchema([]string{"emoji"}, map[string]any{
+	return withOwnerTargetParams(toolObjectSchema([]string{"emoji"}, map[string]any{
 		"emoji":      toolStringParam(emojiDesc),
 		"message_id": toolStringParam("要贴表情的本会话消息 message_id（原样复制上文标识）；留空默认贴给当前触发消息"),
-	})
+	}))
 }
 
 func (t *dianaReactionTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("react tool: runtime is not configured")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	emoji := strings.TrimSpace(configToolString(input, "emoji"))
 	targetID := strings.TrimSpace(configToolString(input, "message_id"))

@@ -107,7 +107,11 @@ func TestScreenshotViewAndTelegramDeliveryStayInCurrentReply(t *testing.T) {
 	if _, err := newTool(event).Run(ctx, map[string]any{"action": "send", "image_id": result.ImageID}); err == nil {
 		t.Fatal("another reply reused screenshot ID")
 	}
-	if _, err := tool.Run(ctx, map[string]any{"action": "send", "image_id": result.ImageID, "user_id": "other", "group_id": "other"}); err != nil {
+	// 非主人想改投到别的群会被拒绝，截图留在本轮，照常还能发回当前会话。
+	if _, err := tool.Run(ctx, map[string]any{"action": "send", "image_id": result.ImageID, "user_id": "other", "group_id": "other"}); err == nil || uploaded != nil {
+		t.Fatalf("non-owner redirect err=%v uploaded=%d", err, len(uploaded))
+	}
+	if _, err := tool.Run(ctx, map[string]any{"action": "send", "image_id": result.ImageID, "user_id": "other"}); err != nil {
 		t.Fatal(err)
 	}
 	if !bytes.Equal(uploaded, data) || chatID != event.GroupID || threadID != event.MessageThreadID {

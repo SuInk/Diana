@@ -113,3 +113,22 @@ func TestPokeToolUsesChatLunaWording(t *testing.T) {
 		t.Fatalf("普通聊天的戳一戳工具缺少原文或参数说明：%s", description)
 	}
 }
+
+// 主人在私聊里带 group_id 让机器人去那个群戳人：发到目标群，不受「当前消息里出现过」的限制；
+// 别人这样带 group_id 直接拒绝。
+func TestPokeToolOwnerTargetsAnotherGroup(t *testing.T) {
+	channel := &recordingChannel{}
+	runtime := NewRuntime(BotConfig{OwnerID: "10001", BotAccount: "10000", Platform: PlatformOneBotV11}, channel, NewPluginManager(), nil, nil, nil, nil)
+	private := MessageEvent{Kind: EventKindPrivate, UserID: "10001", SelfID: "10000", Platform: PlatformOneBotV11}
+	if _, err := newDianaPokeTool(runtime, private).Run(context.Background(), map[string]any{"group_id": "100200301", "user_id": "100200555"}); err != nil {
+		t.Fatal(err)
+	}
+	calls := recordedCallsByAction(channel.callsSnapshot(), "group_poke")
+	if len(calls) != 1 || stringFromAny(calls[0].params["group_id"]) != "100200301" || stringFromAny(calls[0].params["user_id"]) != "100200555" {
+		t.Fatalf("group_poke calls = %#v", calls)
+	}
+	stranger := MessageEvent{Kind: EventKindPrivate, UserID: "100200999", SelfID: "10000", Platform: PlatformOneBotV11}
+	if _, err := newDianaPokeTool(runtime, stranger).Run(context.Background(), map[string]any{"group_id": "100200301", "user_id": "100200555"}); err == nil || !strings.Contains(err.Error(), "只有机器人主人能用") {
+		t.Fatalf("non-owner err = %v", err)
+	}
+}

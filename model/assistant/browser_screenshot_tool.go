@@ -68,11 +68,15 @@ func (t *dianaScreenshotTool) InputSchema() map[string]any {
 	properties["action"] = toolEnumParam("capture 查看新截图；send 发送本轮已查看的截图", "capture", "send")
 	properties["image_id"] = toolStringParam("send 必填：本轮 capture 返回的图片 ID")
 	delete(base, "required") // Capture-specific requirements are enforced by the source.
-	return base
+	return withOwnerTargetParams(base)
 }
 func (t *dianaScreenshotTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	action := configToolString(input, "action")
 	if action == "send" {
+		ctx, err := t.runtime.ownerDeliveryContext(ctx, t.event, input)
+		if err != nil {
+			return "", err
+		}
 		return sendScreenshot(ctx, configToolString(input, "image_id"), t)
 	}
 	t.mu.Lock()
@@ -127,11 +131,17 @@ func (t *dianaSendScreenshotTool) Description() string {
 	return "按 image_id 把本轮截图发到当前会话。返回 status=sent 后再确认已发送。"
 }
 func (t *dianaSendScreenshotTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"image_id"}, map[string]any{
+	return withOwnerTargetParams(toolObjectSchema([]string{"image_id"}, map[string]any{
 		"image_id": toolStringParam("本轮 screenshot 或 screenshot_url 返回的图片 ID"),
-	})
+	}))
 }
 func (t *dianaSendScreenshotTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	if len(t.sources) > 0 {
+		var err error
+		if ctx, err = t.sources[0].runtime.ownerDeliveryContext(ctx, t.sources[0].event, input); err != nil {
+			return "", err
+		}
+	}
 	return sendScreenshot(ctx, configToolString(input, "image_id"), t.sources...)
 }
 
@@ -152,7 +162,8 @@ func (t *dianaScreenshotTool) send(ctx context.Context, id string) (string, erro
 	if !ok {
 		return "", nil
 	}
-	shared, paths, err := t.runtime.shareAgentImages(ctx, t.event.Platform, []string{image})
+	dest := ownerDeliveryEvent(ctx, t.event)
+	shared, paths, err := t.runtime.shareAgentImages(ctx, dest.Platform, []string{image})
 	if err != nil {
 		return "", err
 	}
@@ -161,7 +172,7 @@ func (t *dianaScreenshotTool) send(ctx context.Context, id string) (string, erro
 			cleanupLocalMediaFile(path)
 		}
 	}()
-	if err := t.runtime.sendOutgoing(ctx, t.event, routeOutgoingToEvent(t.event, OutgoingMessage{ImageURLs: shared})); err != nil {
+	if err := t.runtime.sendOutgoing(ctx, dest, routeOutgoingToEvent(dest, OutgoingMessage{ImageURLs: shared})); err != nil {
 		return "", fmt.Errorf("发送截图失败：%w", err)
 	}
 	delete(t.images, id)

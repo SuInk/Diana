@@ -200,20 +200,30 @@ func (t *dianaPokeTool) Description() string {
 }
 
 func (t *dianaPokeTool) InputSchema() map[string]any {
-	return toolObjectSchema(nil, map[string]any{
+	return withOwnerTargetParams(toolObjectSchema(nil, map[string]any{
 		"user_id": toolStringParam("发送者、被引用或被 @ 者的账号，默认发送者"),
-	})
+	}))
 }
 
 func (t *dianaPokeTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("戳一戳：运行时不可用")
 	}
+	scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input)
+	if err != nil {
+		return "", err
+	}
+	if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
+	}
 	target := strings.TrimSpace(configToolString(input, "user_id"))
 	if target == "" {
 		target = strings.TrimSpace(t.event.UserID)
 	}
-	if !pokeTargetInEvent(t.event, target) {
+	// 主人指定别的群时没有「当前消息」可对照，戳谁由主人点名。
+	if !moved && !pokeTargetInEvent(t.event, target) {
 		return "", fmt.Errorf("只能戳当前消息的发送者、被引用的人或被 @ 的人")
 	}
 	scene := pokeSceneChat
