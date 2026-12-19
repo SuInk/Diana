@@ -16,6 +16,9 @@ export interface ParticipationPreferences {
   quick_followup_disabled?: boolean;
   quick_followup_window_seconds?: number;
   quick_followup_wait_seconds?: number;
+  mention_followup_enabled?: boolean;
+  mention_followup_minutes?: number;
+  mention_followup_messages?: number;
   relevance_threshold?: number;
   substance_threshold?: number;
 }
@@ -57,6 +60,20 @@ export const maxMergeWindowSeconds = 120;
 export const maxMergeMessages = 20;
 
 export const maxQuickFollowupWindowSeconds = 300;
+
+// 与后端 mentionFollowupWindow 一致：两项都没填时按 30 分钟、3 条。
+export const defaultMentionFollowupMinutes = 30;
+export const defaultMentionFollowupMessages = 3;
+export const maxMentionFollowupMinutes = 1440;
+export const maxMentionFollowupMessages = 50;
+
+export function mentionFollowupSettings(p: ParticipationPreferences) {
+  const unset = !p.mention_followup_minutes && !p.mention_followup_messages;
+  const minutes = unset ? defaultMentionFollowupMinutes : p.mention_followup_minutes ?? 0;
+  const messages = unset ? defaultMentionFollowupMessages : p.mention_followup_messages ?? 0;
+  const parts = [minutes > 0 ? `${minutes} 分钟内` : "", messages > 0 ? `之后头 ${messages} 条消息里` : ""].filter(Boolean);
+  return { enabled: !!p.mention_followup_enabled, minutes, messages, hint: `机器人说话后 ${parts.join("或")}，没点名的消息也会调用模型判断是不是在跟它说话，不主动闲聊。填 0 表示该项不算。` };
+}
 
 // 与后端 quickFollowupTimings 一致。等待值过长时仍可在原处调短。
 export function quickFollowupSettings(p: ParticipationPreferences) {

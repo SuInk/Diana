@@ -4,6 +4,7 @@
 package assistant
 
 import (
+	"fmt"
 	"strings"
 	"time"
 )
@@ -26,6 +27,9 @@ const (
 	relevanceOnlyFollowupMessages = 3
 	defaultQuickFollowupWindow    = 45 * time.Second
 	defaultQuickFollowupWait      = 3 * time.Second
+	// 仅 @ 和提及模式「回复后继续判断」的默认值和上限，默认沿用上面闲聊关闭时的口径。
+	maxMentionFollowupMinutes  = 24 * 60
+	maxMentionFollowupMessages = 50
 	// 按可配置上限记录插话，避免群自定义长窗口内的插话被漏掉。
 	maxQuickFollowupWindowSeconds = 300
 	maxQuickFollowupWindow        = maxQuickFollowupWindowSeconds * time.Second
@@ -65,20 +69,60 @@ func (r *Runtime) relevanceOnlyDormant(event MessageEvent, cfg BotConfig, now ti
 	if participation.chatLevel() != "off" {
 		return false
 	}
+	return !r.botSpokeRecently(event, cfg, now, relevanceOnlyActiveWindow, relevanceOnlyFollowupMessages)
+}
+
+// mentionFollowupWindow 返回仅 @ 和提及模式下「回复后继续判断」的时长和条数；
+// 没开时 ok 为 false。两个值都没填按闲聊关闭时的默认口径（30 分钟、3 条）。
+func (p ParticipationPreferences) mentionFollowupWindow() (window time.Duration, messages int, ok bool) {
+	if p.TriggerMode != triggerModeMention || !p.MentionFollowupEnabled {
+		return 0, 0, false
+	}
+	if p.MentionFollowupMinutes == 0 && p.MentionFollowupMessages == 0 {
+		return relevanceOnlyActiveWindow, relevanceOnlyFollowupMessages, true
+	}
+	return time.Duration(p.MentionFollowupMinutes) * time.Minute, p.MentionFollowupMessages, true
+}
+
+// mentionFollowupRouting 报告仅 @ 和提及模式下这条消息是否还在机器人说话后的
+// 判断窗口里。在的话返回一份改成语义判断、闲聊关闭的配置：只评是不是在跟机器人说话。
+func (r *Runtime) mentionFollowupRouting(event MessageEvent, cfg BotConfig, now time.Time) (BotConfig, string, bool) {
+	p := cfg.participationPreferences()
+	window, messages, ok := p.mentionFollowupWindow()
+	if !ok || event.Kind != EventKindGroup || !r.hasProactiveReplyRouter() || !r.botSpokeRecently(event, cfg, now, window, messages) {
+		return cfg, "", false
+	}
+	p.TriggerMode, p.ChatLevel = triggerModeSemantic, "off"
+	cfg.Participation = &p
+	var parts []string
+	if window > 0 {
+		parts = append(parts, fmt.Sprintf("%d 分钟内", int(window/time.Minute)))
+	}
+	if messages > 0 {
+		parts = append(parts, fmt.Sprintf("之后头 %d 条", messages))
+	}
+	return cfg, "仅 @ 和提及：机器人说话后" + strings.Join(parts, "或") + "，继续判断是不是在跟它说话；", true
+}
+
+// botSpokeRecently 报告机器人上次在本会话说话是否在 window 以内，或者之后还没过
+// messages 条消息（当前这条不算）。两个值为 0 的那一项不算。
+func (r *Runtime) botSpokeRecently(event MessageEvent, cfg BotConfig, now time.Time, window time.Duration, messages int) bool {
 	// 先看回复发出时记下的时间，它不受上下文条数限制：热闹的群里几分钟就能把机器人
 	// 那句挤出最近历史。内存里没有（刚重启）或已经过期时再从历史里找，提醒这类不走
 	// 回复流程的发言也在里面。
-	r.mu.RLock()
-	last := r.groupReplies[chatInCooldownKey(event)].last
-	r.mu.RUnlock()
-	if !last.IsZero() && now.Sub(last) <= relevanceOnlyActiveWindow {
-		return false
+	if window > 0 {
+		r.mu.RLock()
+		last := r.groupReplies[chatInCooldownKey(event)].last
+		r.mu.RUnlock()
+		if !last.IsZero() && now.Sub(last) <= window {
+			return true
+		}
 	}
 	last, since, ok := r.lastBotReplyInHistory(event, cfg)
 	if !ok {
-		return true
+		return false
 	}
-	return since >= relevanceOnlyFollowupMessages && (last.IsZero() || now.Sub(last) > relevanceOnlyActiveWindow)
+	return messages > 0 && since < messages || window > 0 && !last.IsZero() && now.Sub(last) <= window
 }
 
 // lastBotReplyInHistory 在本会话最近历史里找机器人最后一句话，返回它的时间（历史
