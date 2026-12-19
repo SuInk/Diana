@@ -166,7 +166,7 @@ func messageRelayTargets(pairs []MessageRelayPair, event MessageEvent) []Message
 func messageRelayText(event MessageEvent, portable bool) (text string, media crossSessionMedia) {
 	text = strings.TrimSpace(PlainText(event.Segments))
 	if text == "" {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	media = crossSessionMediaFromSegments(event.Segments, portable)
 	if text == "" && media.empty() {

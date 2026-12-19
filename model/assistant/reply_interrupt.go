@@ -219,7 +219,7 @@ func directedInboundText(event MessageEvent) string {
 	if text := PlainText(event.Segments); text != "" {
 		return text
 	}
-	return event.RawMessage
+	return rawMessagePlainText(event.RawMessage)
 }
 
 func pruneRecalledInbound(entries map[string]time.Time, now time.Time) {

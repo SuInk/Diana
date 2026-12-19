@@ -195,7 +195,7 @@ func recallCandidateHint(history []MessageEvent, cursor string, budget int) stri
 func summarizeRecallCandidate(event MessageEvent) string {
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	text = strings.Join(strings.Fields(text), " ")
 	if text == "" {

@@ -349,7 +349,7 @@ func (r *Runtime) registerBodyAccounts(ctx context.Context, cfg BotConfig, scope
 func bodyAccountTexts(event MessageEvent) []string {
 	texts := []string{historyPlainText(event)}
 	if event.Quoted != nil {
-		texts = append(texts, firstNonEmpty(strings.TrimSpace(PlainText(event.Quoted.Segments)), event.Quoted.RawMessage))
+		texts = append(texts, firstNonEmpty(strings.TrimSpace(PlainText(event.Quoted.Segments)), rawMessagePlainText(event.Quoted.RawMessage)))
 	}
 	return texts
 }

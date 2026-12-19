@@ -250,7 +250,7 @@ func (t *dianaSubtaskTool) handOffBatch(ctx context.Context, tasks []subtaskRequ
 	}
 	question := strings.TrimSpace(PlainText(event.Segments))
 	if question == "" {
-		question = strings.TrimSpace(event.RawMessage)
+		question = rawMessagePlainText(event.RawMessage)
 	}
 	reservation := t.runtime.reservePluginTasksForTurn(ctx, event, []PluginTask{{
 		Kind:        subtaskHandoffKind,

@@ -27,8 +27,8 @@ const maxDisplayQuoteBlockRunes = 120
 func DisplayEventText(event MessageEvent, resolve AtMentionNameResolver) string {
 	text := DisplaySegmentsText(event.Segments, event.Quoted, resolve)
 	if text == "" {
-		// RawMessage 是平台原样给的串，可能还带着 CQ 码，但总比空行强。
-		text = strings.Join(strings.Fields(strings.TrimSpace(event.RawMessage)), " ")
+		// RawMessage 是平台原样给的串，可能还带着 CQ 码，先展开成段再渲染。
+		text = strings.Join(strings.Fields(rawMessagePlainText(event.RawMessage)), " ")
 	}
 	return text
 }
@@ -128,7 +128,7 @@ func quotedDisplayParts(quoted *QuotedMessage, messageID string, resolve AtMenti
 		renderForward: forwardDisplayLabel,
 	}))
 	if preview == "" {
-		preview = strings.TrimSpace(quoted.RawMessage)
+		preview = rawMessagePlainText(quoted.RawMessage)
 	}
 	preview = truncateDisplayRunes(strings.Join(strings.Fields(preview), " "), maxRunes)
 	return sender, preview, true

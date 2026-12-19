@@ -1111,7 +1111,7 @@ func historyPromptText(event MessageEvent) string {
 func historyPromptTextAt(event MessageEvent, currentTime int64, configs ...BotConfig) string {
 	text := PlainText(event.Segments)
 	if text == "" && !hasImageSegment(event.Segments) {
-		text = event.RawMessage
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	if historySenderRole(event, configs...) == "bot" {
 		text = cleanStickerHistory(text)
@@ -1342,7 +1342,7 @@ func currentMessageIDTag(event MessageEvent) string {
 func proactiveTurnPromptText(event MessageEvent, fallbackText string, chatIn bool, overrides PromptOverrides) string {
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" && !hasImageSegment(event.Segments) {
-		text = strings.TrimSpace(firstNonEmpty(fallbackText, event.RawMessage))
+		text = strings.TrimSpace(firstNonEmpty(fallbackText, rawMessagePlainText(event.RawMessage)))
 	}
 	// 图在正文里占位，和触发消息一样标明是哪条消息的：只发一张图的补充以前没有
 	// 文字，只剩一张不知道排在哪儿的图。
@@ -1417,7 +1417,7 @@ func quotedPromptText(quoted *QuotedMessage) string {
 		text = rawMessageWithoutImagePlaceholders(text)
 	}
 	if strings.TrimSpace(text) == "" && !hasImageSegment(quoted.Segments) {
-		text = strings.TrimSpace(quoted.RawMessage)
+		text = rawMessagePlainText(quoted.RawMessage)
 	}
 	text = upgradeLegacyChatMarkers(text)
 	if strings.TrimSpace(text) == "" {
@@ -1885,7 +1885,7 @@ func messageHistoryDedupeKey(event MessageEvent) string {
 		}
 		return key
 	}
-	text := firstNonEmpty(strings.TrimSpace(PlainText(event.Segments)), strings.TrimSpace(event.RawMessage))
+	text := firstNonEmpty(strings.TrimSpace(PlainText(event.Segments)), rawMessagePlainText(event.RawMessage))
 	if text == "" {
 		return ""
 	}

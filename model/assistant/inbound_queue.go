@@ -1059,7 +1059,7 @@ func inboundEventPlainText(event MessageEvent) string {
 	if text := strings.TrimSpace(builder.String()); text != "" {
 		return text
 	}
-	return strings.TrimSpace(event.RawMessage)
+	return rawMessagePlainText(event.RawMessage)
 }
 
 // inboundTurnMediaKey 标记从并进这一轮的其他消息（追发合并、积压合并）借过来的
@@ -1159,7 +1159,7 @@ func (r *Runtime) recordInboundTurnSupersededBeforeSend(ctx context.Context, eve
 func (r *Runtime) inboundPriority(event MessageEvent) int {
 	text := PlainText(event.Segments)
 	if text == "" {
-		text = event.RawMessage
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	if r.shouldHandleChat(event, text) {
 		return InboundPriorityTriggered

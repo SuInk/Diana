@@ -977,6 +977,17 @@ func PlainText(segments []MessageSegment) string {
 	return plainTextWithOptions(segments, plainTextOptions{})
 }
 
+// rawMessagePlainText 渲染可能带着原始 CQ 码的 RawMessage：先过 CQ 解析再走
+// PlainText——模型看到的始终是消解过的形态（「@某人」「回复某条」），不给它
+// 裸 [CQ:at,qq=…]、[CQ:reply,id=…] 这种串去对着里面的号码归因。
+func rawMessagePlainText(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return ""
+	}
+	return PlainText(CQToSegments(raw))
+}
+
 func plainTextWithOptions(segments []MessageSegment, options plainTextOptions) string {
 	var builder strings.Builder
 	for _, segment := range segments {

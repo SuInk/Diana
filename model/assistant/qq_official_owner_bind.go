@@ -95,7 +95,7 @@ func (r *Runtime) handleOwnerBind(ctx context.Context, event MessageEvent) bool 
 	}
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	if !ownerBindCommandPattern.MatchString(text) {
 		if r.markOwnerBindReminded(profileID, event) {

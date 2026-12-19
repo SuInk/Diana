@@ -120,7 +120,7 @@ func (t *dianaBrowserHandoffTool) Run(ctx context.Context, input map[string]any)
 	if !ok {
 		return "", fmt.Errorf("内置浏览器没有打开，没法请主人在里面操作；可以直接在对话里告诉主人要他做什么")
 	}
-	original := firstNonEmpty(strings.TrimSpace(PlainText(t.event.Segments)), strings.TrimSpace(t.event.RawMessage))
+	original := firstNonEmpty(strings.TrimSpace(PlainText(t.event.Segments)), rawMessagePlainText(t.event.RawMessage))
 	// 能在对话里办的先办：扫码私发码、验证码私聊问、人机验证先自己点，都成了就
 	// 不用去控制台请人。详见 browser_handoff_conversation.go。
 	if output, handled := t.tryConversationalHandoff(ctx, requester, reason, task, original, minutes); handled {

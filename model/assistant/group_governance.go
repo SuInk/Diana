@@ -449,7 +449,7 @@ func (r *Runtime) enforceGroupGovernance(ctx context.Context, event MessageEvent
 	}
 	text := strings.TrimSpace(PlainText(event.Segments))
 	if text == "" {
-		text = strings.TrimSpace(event.RawMessage)
+		text = rawMessagePlainText(event.RawMessage)
 	}
 	key := strings.Join([]string{event.ProfileID, event.GroupID, event.UserID}, "|")
 	verdict, violated := r.governance.detect(key, now, text, event.MessageID, gov)
