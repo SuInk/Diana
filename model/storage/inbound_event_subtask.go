@@ -119,25 +119,36 @@ ORDER BY started_at ASC, task_id ASC
 	return out, nil
 }
 
-// InterruptUnfinishedInboundEventSubtasks 在进程启动、还没接上任何任务前，把上一次
-// 运行留下的未完成子任务收尾成「已中断」。子任务只活在进程里，重启后不会再有人
-// 更新这些行；不收尾的话它们会一直挂在事件页的「处理中」里。重启后接着做的目标
-// 会另起新的任务号，不复用这里的行。
-func (s *SQLiteStore) InterruptUnfinishedInboundEventSubtasks(ctx context.Context, at time.Time) (int64, error) {
+// InterruptUnfinishedInboundEventSubtasks 在进程启动、接上能续跑的后台任务之后，把
+// 上一次运行留下的其余未完成子任务收尾成「已中断」。生图、OCR 这类任务只活在进程里，
+// 重启后不会再有人更新这些行；不收尾的话它们会一直挂在事件页的「处理中」里。keep 是
+// 已经接着跑起来的任务号，它们沿用原来那一行，不能动。
+func (s *SQLiteStore) InterruptUnfinishedInboundEventSubtasks(ctx context.Context, at time.Time, keep []string) (int64, error) {
 	if s == nil || s.db == nil {
 		return 0, nil
 	}
 	if at.IsZero() {
 		at = time.Now()
 	}
-	result, err := s.db.ExecContext(ctx, `
+	query := `
 UPDATE inbound_event_subtasks
 SET phase = 'interrupted',
     error = CASE WHEN TRIM(COALESCE(error, '')) = '' THEN '服务重启，任务没有跑完' ELSE error END,
     updated_at = ?,
     finished_at = ?
-WHERE finished_at IS NULL
-`, at.Unix(), at.Unix())
+WHERE finished_at IS NULL`
+	args := []any{at.Unix(), at.Unix()}
+	placeholders := make([]string, 0, len(keep))
+	for _, id := range keep {
+		if id = strings.TrimSpace(id); id != "" {
+			placeholders = append(placeholders, "?")
+			args = append(args, id)
+		}
+	}
+	if len(placeholders) > 0 {
+		query += ` AND task_id NOT IN (` + strings.Join(placeholders, ",") + `)`
+	}
+	result, err := s.db.ExecContext(ctx, query, args...)
 	if err != nil {
 		return 0, fmt.Errorf("interrupt unfinished inbound event subtasks: %w", err)
 	}

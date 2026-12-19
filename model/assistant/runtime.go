@@ -1432,7 +1432,18 @@ func (r *Runtime) ApplyProfiles(ctx context.Context, set ProfileSet, channel Cha
 	if !wasRunning || !hasEnabled {
 		return nil
 	}
-	return r.Start(ctx)
+	// Stop 会把在跑的后台任务一起打断（挂起，不收尾）。等它们退干净再启动，然后接着跑，
+	// 不然改个连接参数就把跑了半小时的任务丢了。
+	r.waitBackgroundTasksSuspended(5 * time.Second)
+	if err := r.Start(ctx); err != nil {
+		return err
+	}
+	if resumed, err := r.ResumeGoals(ctx); err != nil {
+		log.Printf("diana background task resume after restart failed: %v", err)
+	} else if resumed > 0 {
+		log.Printf("diana resumed %d background task(s) after restart", resumed)
+	}
+	return nil
 }
 
 // validateEnabledProfiles 检查每台启用、能建连的机器人配置都有效。

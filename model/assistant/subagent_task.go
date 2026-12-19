@@ -171,6 +171,12 @@ func (r *Runtime) reservePluginTasksForTurn(ctx context.Context, event MessageEv
 			}
 		}
 		id := shortSubagentTaskID(task.Kind)
+		eventID, debugTrace := turnID, debugTraceFromContext(ctx)
+		if task.resumeID != "" {
+			id = task.resumeID
+			eventID = task.resumeEventID
+			debugTrace = r.resumedTaskDebugTrace(event, eventID)
+		}
 		status := SubagentTaskStatus{
 			ID:        id,
 			Kind:      task.Kind,
@@ -181,7 +187,7 @@ func (r *Runtime) reservePluginTasksForTurn(ctx context.Context, event MessageEv
 			UpdatedAt: now,
 		}
 		r.subagentTasks[key] = activeSubagentTask{status: status, supersedeKey: supersedeKey}
-		reserved = append(reserved, reservedSubagentTask{id: id, key: key, task: task, event: event, eventID: turnID, debugTrace: debugTraceFromContext(ctx)})
+		reserved = append(reserved, reservedSubagentTask{id: id, key: key, task: task, event: event, eventID: eventID, debugTrace: debugTrace})
 	}
 	r.subagentMu.Unlock()
 
@@ -304,6 +310,8 @@ func (r *Runtime) runPluginTask(rootCtx context.Context, item reservedSubagentTa
 	if item.task.Finish != nil {
 		defer item.task.Finish()
 	}
+	// 任务里面要分得清「自己被取消」和「运行时停了」，见 pluginTaskRuntimeStopped。
+	rootCtx = context.WithValue(rootCtx, pluginTaskRootKey{}, rootCtx)
 	// withLLMUsageContext 同时挂上模型配置事件；少了用量这一半，后台任务（文档 OCR、
 	// 图片描述）的调用就归不到触发它的那条消息名下。
 	rootCtx = withLLMUsageContext(rootCtx, item.event)
@@ -749,4 +757,23 @@ func (r *Runtime) recordSubagentTaskLog(ctx context.Context, item reservedSubage
 			"user_id":  item.event.UserID,
 		},
 	})
+}
+
+type pluginTaskRootKey struct{}
+
+// pluginTaskRuntimeStopped 说明任务的 ctx 结束是因为运行时停了（重启、改连接参数），
+// 而不是任务自己被取消或超时：用户取消和任务时限只结束任务自己的 ctx，运行时根
+// ctx 还活着。
+func pluginTaskRuntimeStopped(ctx context.Context) bool {
+	root, _ := ctx.Value(pluginTaskRootKey{}).(context.Context)
+	return root != nil && root.Err() != nil
+}
+
+// resumedTaskDebugTrace 给重启后接着跑的任务接上原消息的调试记录。不再写「收到消息」
+// 那一步：消息早就收过了，这里只续写任务自己的步骤。
+func (r *Runtime) resumedTaskDebugTrace(event MessageEvent, eventID string) *debugTraceState {
+	if strings.TrimSpace(eventID) == "" || strings.TrimSpace(event.MessageID) == "" || !debugModeEnabled(r.effectiveConfigForEvent(event)) {
+		return nil
+	}
+	return &debugTraceState{event: event}
 }

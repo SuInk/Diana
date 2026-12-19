@@ -56,13 +56,6 @@ func (r *Runtime) startBackgroundJob(ctx context.Context, event MessageEvent, ti
 	if running >= backgroundJobPerSession {
 		return "", fmt.Errorf("这个会话已有 %d 个后台脚本 job 在跑，等它们结束或先取消一个", running)
 	}
-	if run == nil {
-		run = r.runBackgroundJobScript
-	}
-	if handoff == nil {
-		handoff = r.runBackgroundHandoff
-	}
-
 	state := &backgroundAgentState{
 		Kind:      backgroundKindJob,
 		Title:     title,
@@ -73,31 +66,36 @@ func (r *Runtime) startBackgroundJob(ctx context.Context, event MessageEvent, ti
 		StartedAt: now,
 		UpdatedAt: now,
 	}
+	id, err := r.launchBackgroundJob(ctx, state, run, handoff)
+	if err != nil {
+		return "", errors.New("后台脚本 job 没能登记")
+	}
+	return id, nil
+}
+
+// launchBackgroundJob 登记并起跑一个后台脚本；新开的和重启后接着跑的共用。接着跑时
+// 脚本从头再跑一遍：codemode 脚本没有中途存档，只能整段重来。
+func (r *Runtime) launchBackgroundJob(ctx context.Context, state *backgroundAgentState, run backgroundJobRunner, handoff backgroundHandoffRunner) (string, error) {
+	if run == nil {
+		run = r.runBackgroundJobScript
+	}
+	if handoff == nil {
+		handoff = r.runBackgroundHandoff
+	}
 	task := PluginTask{
 		Kind:        backgroundJobKind,
-		Name:        "后台脚本：" + truncateRunes(title, 24),
-		Request:     title,
+		Name:        "后台脚本：" + truncateRunes(state.Title, 24),
+		Request:     state.Title,
 		Key:         "bg-job-" + uuid.NewString(),
 		Timeout:     backgroundJobTimeout,
 		Unthrottled: true,
 		Run: func(taskCtx context.Context, _ PluginTaskServices) (PluginTaskResult, error) {
 			return r.runBackgroundJob(taskCtx, state, run, handoff)
 		},
+		resumeID:      state.ID,
+		resumeEventID: state.EventID,
 	}
-	reservation := r.reservePluginTasksForTurn(ctx, event, []PluginTask{task})
-	if len(reservation.reserved) == 0 {
-		return "", errors.New("后台脚本 job 没能登记")
-	}
-	id := reservation.reserved[0].id
-	r.subagentMu.Lock()
-	state.ID = id
-	if r.backgroundAgents == nil {
-		r.backgroundAgents = map[string]*backgroundAgentState{}
-	}
-	r.backgroundAgents[id] = state
-	r.subagentMu.Unlock()
-	r.startPluginTaskReservation(reservation)
-	return id, nil
+	return r.registerBackgroundTask(ctx, state, task)
 }
 
 func (r *Runtime) runBackgroundJob(ctx context.Context, state *backgroundAgentState, run backgroundJobRunner, handoff backgroundHandoffRunner) (PluginTaskResult, error) {
@@ -112,6 +110,15 @@ func (r *Runtime) runBackgroundJob(ctx context.Context, state *backgroundAgentSt
 		"tool_input": map[string]any{"title": snapshot.Title, "code": snapshot.Goal},
 	})
 	output, err := run(ctx, snapshot)
+	if ctx.Err() != nil && r.suspendBackgroundOnStop(ctx, state) {
+		// 运行时停了：不收尾、不回报，下次启动整段重跑。
+		r.recordBackgroundJobTrace(ctx, "后台脚本随服务停止挂起", map[string]any{
+			"phase":       "background_job_suspended",
+			"tool":        "codemode",
+			"duration_ms": time.Since(startedAt).Milliseconds(),
+		})
+		return PluginTaskResult{}, errBackgroundSuspended
+	}
 	finished := map[string]any{
 		"phase":       "background_job_finished",
 		"tool":        "codemode",

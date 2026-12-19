@@ -322,6 +322,11 @@ type PluginTask struct {
 	// 没跑起来（取消预约、关停时还在排队）。任务占着的外部资源（如每日生图次数的
 	// 预占）靠它归还，不能只指望 Run 走到结尾。
 	Finish func()
+
+	// resumeID / resumeEventID 只给重启后接着跑的后台任务用：沿用原来的任务号和
+	// 触发消息，事件页上还是原来那一行接着走，不另起一行。
+	resumeID      string
+	resumeEventID string
 }
 
 type PluginTaskResult struct {

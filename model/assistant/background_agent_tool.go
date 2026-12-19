@@ -222,11 +222,8 @@ func (r *Runtime) markBackgroundAgentCancelled(event MessageEvent, id string) {
 	state.Phase = "cancelled"
 	state.PendingQuestion = ""
 	state.UpdatedAt = time.Now()
-	isGoal := state.IsGoal
 	r.subagentMu.Unlock()
-	if isGoal {
-		r.persistGoals()
-	}
+	r.persistGoals()
 }
 
 func marshalBackgroundTool(value any) (string, error) {

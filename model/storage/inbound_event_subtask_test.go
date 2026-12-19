@@ -201,7 +201,14 @@ func TestInboundEventProcessingIncludesRunningSubtasks(t *testing.T) {
 		t.Fatalf("后台任务在跑时该算处理中：count=%d listed=%d", count, listed)
 	}
 
-	interrupted, err := store.InterruptUnfinishedInboundEventSubtasks(ctx, time.Now())
+	// 已经接着跑起来的任务沿用原来那一行，收尾时要跳过。
+	if interrupted, err := store.InterruptUnfinishedInboundEventSubtasks(ctx, time.Now(), []string{"job-1"}); err != nil || interrupted != 0 {
+		t.Fatalf("接着跑的任务被收尾了：interrupted=%d err=%v", interrupted, err)
+	}
+	if count, listed := processing(); count != 1 || listed != 1 {
+		t.Fatalf("接着跑的任务该还在处理中：count=%d listed=%d", count, listed)
+	}
+	interrupted, err := store.InterruptUnfinishedInboundEventSubtasks(ctx, time.Now(), nil)
 	if err != nil {
 		t.Fatal(err)
 	}

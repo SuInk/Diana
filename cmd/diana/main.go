@@ -694,21 +694,22 @@ func main() {
 		eventHub.PublishBotEvent(event)
 	})
 	botRuntime.SetEventProgressListener(eventHub.PublishEventProgress)
-	// 上次运行没跑完的后台任务不会再有人更新，先收尾成「已中断」，免得一直挂在处理中。
-	if interrupted, err := sqliteStore.InterruptUnfinishedInboundEventSubtasks(ctx, time.Now()); err != nil {
-		log.Printf("interrupt unfinished subtasks failed: %v", err)
-	} else if interrupted > 0 {
-		log.Printf("marked %d unfinished subtask(s) from the previous run as interrupted", interrupted)
-	}
 	// 没有启用的机器人时 Start 返回 ErrBotDisabled，不算错误。
 	if err := botRuntime.Start(ctx); err != nil && !errors.Is(err, assistant.ErrBotDisabled) {
 		log.Printf("assistant start skipped: %v", err)
 	}
-	// /goal 设的目标扛过重启：没做完的接着跑。
+	// 后台任务扛过重启：/goal 目标、后台 task 和脚本 job 没做完的接着跑，沿用原任务号。
 	if resumed, err := botRuntime.ResumeGoals(ctx); err != nil {
-		log.Printf("goal resume failed: %v", err)
+		log.Printf("background task resume failed: %v", err)
 	} else if resumed > 0 {
-		log.Printf("resumed %d goal(s)", resumed)
+		log.Printf("resumed %d background task(s)", resumed)
+	}
+	// 剩下没接上的未完成任务（生图、OCR 这类不落库的，或接续失败的）不会再有人更新，
+	// 收尾成「已中断」，免得一直挂在处理中。
+	if interrupted, err := sqliteStore.InterruptUnfinishedInboundEventSubtasks(ctx, time.Now(), botRuntime.ActiveSubagentTaskIDs()); err != nil {
+		log.Printf("interrupt unfinished subtasks failed: %v", err)
+	} else if interrupted > 0 {
+		log.Printf("marked %d unfinished subtask(s) from the previous run as interrupted", interrupted)
 	}
 	botHandler := webui.NewBotHandlerWithFactory(ctx, botRuntime, func(cfg assistant.BotConfig) assistant.Channel {
 		// 这里必须和 channelSetFactory 用同一个平台判断。以前是「不是 Telegram
