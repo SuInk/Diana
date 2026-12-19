@@ -14,29 +14,56 @@ import (
 	"github.com/SuInk/diana/model/llm"
 )
 
-// 一步只执行一个工具时，模型并行发来的几次检索只跑第一个，读完一页就收尾很常见。
-// 通用 agent（opencode、Codex）的做法是同一条回复里的独立调用并行执行。这里只对
-// 只读检索放开并行，顺序规则：
-//   - 批里全是 parallelReadTools 才并行；混进任何别的工具（发消息、写记忆、生图…）
-//     退回原来的逐个执行，严格按模型给的顺序，一次一个；
-//   - send 和检索同一步时不发，收尾留到看过结果的下一步；
-//   - 结果按模型的调用顺序回填，不按完成先后；超出步数预算的调用明确标为未执行。
+// 同一条回复里的多个工具调用默认并行执行，照 Pi（雨夹雪用的 agent 内核）：工具默认
+// 并行，有副作用或依赖先后的工具声明为顺序执行，一批里只要有一个顺序工具，整批退回
+// 原来的逐个执行，严格按模型给的顺序。规则：
+//   - 顺序工具见 sequentialTools，另外终止型工具、codemode、带图片结果却不能隔离读取的
+//     工具、需要用户明确要求的调用、生图（排队状态只在逐个执行里跟踪）也一律逐个执行；
+//   - send 和其他工具同一步时不发，收尾留到看过结果的下一步；
+//   - 结果按模型的调用顺序回填，不按完成先后；超出步数预算的调用明确标为未执行；
+//   - 写文件和改文件照 Pi 按路径排队（见 file_tools.go 的 lockFilePath），不同文件照样并行。
 //
-// 工作区只读文件工具（read/grep/find_files/list_files）、GitHub 读文件和 info 族的只读查询也在内：
-// 它们不写任何状态，模型一次发多个时按并行跑，省掉逐个排队的等待。
-var parallelReadTools = map[string]bool{
-	WebSearchToolName:     true,
-	browserRenderToolName: true,
-	"chat_history":        true,
-	"image_search":        true,
-	"tool_calls":          true,
-	"read":                true,
-	"grep":                true,
-	"find_files":          true,
-	"list_files":          true,
-	"github_read_file":    true,
-	"capabilities":        true,
-	"version":             true,
+// MCP、插件这类动态工具没有登记的照默认并行，和 Pi 一致：模型很少把有依赖的调用放进同一步。
+var sequentialTools = map[string]bool{
+	// 发消息、互动、语音：先后就是群里看到的顺序。
+	"send_file": true, "react": true, "sticker": true, "sticker_favorite": true, "sticker_remove": true,
+	"poke": true, "tts": true, "music": true, "phone_call": true, "hang_up": true, "call_screen": true,
+	"cross_session_message": true, "telegram_images": true, "plugin_media": true, "mcp_media": true,
+	"group_wordcloud": true, "reply_block": true, "platform": true,
+	// 记忆、笔记、画像、提醒、订阅、事件：同一工具既查又改。
+	"memory": true, "notebook": true, "thread_state": true, "relationship": true, "reminder": true,
+	"subscription": true, "event_trigger": true, "github": true, "github_watch": true,
+	// 后台任务、子代理、编码代理。
+	"job": true, "task": true, "tasks": true, "subtask": true, "coding": true,
+	// 工作区整体操作和生图。
+	"sh_reset": true, "manage_files": true, "extract_archive": true, "image": true, "image_fix": true, "video": true,
+	// 配置、安装、权限。
+	"bot_config": true, "bot_admins": true, "plugin_manage": true, "llm_config": true, "runtime_config": true,
+	"mcp_install": true, "mcp_set_enabled": true, "mcp_uninstall": true, "install_skill": true, "uninstall_skill": true,
+	"install_package": true, "extension_access": true, "host_access": true, "identity_links": true, "platform_requests": true, "feed_post": true,
+	// 浏览器和桌面：共用同一个页面或屏幕状态（browser_render 每次开独立页面，不在此列）。
+	"browser_open": true, "browser_navigate": true, "browser_click": true, "browser_type": true, "browser_press_key": true,
+	"browser_scroll": true, "browser_select": true, "browser_upload": true, "browser_wait": true, "browser_eval": true,
+	"browser_tabs": true, "browser_text": true, "browser_screenshot": true, "browser_send_screenshot": true,
+	"browser_captcha": true, "browser_handoff": true,
+	"browser_ext_open": true, "browser_ext_click": true, "browser_ext_type": true, "browser_ext_read": true, "browser_ext_tabs": true,
+	"desktop_click": true, "desktop_type": true, "desktop_key": true, "desktop_scroll": true, "desktop_screenshot": true,
+	"desktop_elements": true, "desktop_windows": true, "desktop_job_create": true, "desktop_job_status": true,
+	"desktop_job_pause": true, "desktop_job_resume": true, "desktop_job_cancel": true, "desktop_job_finish": true,
+	"desktop_job_wait_confirm": true,
+	// 按需加载工具会改本轮工具表。
+	ToolsLoadToolName: true,
+}
+
+// parallelTool 报告一个已解析的调用能否和同批其他调用并行。
+func parallelTool(name string, tool Tool) bool {
+	if sequentialTools[name] || name == codeModeToolName || name == finalizeToolName {
+		return false
+	}
+	if _, terminal := tool.(TerminalResultTool); terminal {
+		return false
+	}
+	return true
 }
 
 type parallelRead struct {
@@ -58,7 +85,11 @@ func (r *Runner) parallelReadAction(call llm.ToolCall) (llmAction, bool) {
 	action := llmAction{Action: "tool", Tool: call.Name, Input: cloneToolInput(call.Arguments)}
 	if r.loader == nil && r.cfg.PlainTextReplyMode {
 		action, err := r.dispatchAction(action)
-		return action, err == nil && parallelReadTools[action.Tool]
+		if err != nil {
+			return action, false
+		}
+		tool, ok := r.registry.Get(action.Tool)
+		return action, ok && parallelTool(action.Tool, tool)
 	}
 	if call.Name == ToolsExecuteToolName {
 		var err error
@@ -82,12 +113,14 @@ func (r *Runner) parallelReadAction(call llm.ToolCall) (llmAction, bool) {
 		action.DisplayTool = origTool
 		action.DisplayInput = origInput
 	}
-	return action, parallelReadTools[action.Tool]
+	tool, ok := r.registry.Get(action.Tool)
+	return action, ok && parallelTool(action.Tool, tool)
 }
 
 // parallelReadBatch 判断这一批原生调用能否并行执行，能则返回要执行的调用下标（不含收尾）。
 func (r *Runner) parallelReadBatch(calls []llm.ToolCall) ([]int, bool) {
 	var indices []int
+	seen := map[string]bool{}
 	for index, call := range calls {
 		if call.Name == finalizeToolName {
 			continue
@@ -96,6 +129,12 @@ func (r *Runner) parallelReadBatch(calls []llm.ToolCall) ([]int, bool) {
 		if !allowed {
 			return nil, false
 		}
+		// 同一批里一模一样的调用交给逐个执行，那里按连续重复拒绝，不重复跑。
+		signature := toolCallSignature(action.Tool, action.Input)
+		if seen[signature] {
+			return nil, false
+		}
+		seen[signature] = true
 		tool, ok := r.registry.Get(action.Tool)
 		if _, rich := tool.(ToolResultPartsTool); rich {
 			if _, isolated := tool.(IsolatedReadTool); !isolated {
