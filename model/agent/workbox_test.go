@@ -422,8 +422,8 @@ func TestBoxExecTimeoutCapAndExitCodes(t *testing.T) {
 		case "exec":
 			if slices.Contains(args, boxExecScript) {
 				n := len(args)
-				if args[n-7] == "sleep 9999" && args[n-8] != "600" {
-					t.Errorf("timeout must be capped at 600s, got %s", args[n-8])
+				if want := strconv.Itoa(int(BoxCommandMaxTimeout / time.Second)); args[n-7] == "sleep 9999" && args[n-8] != want {
+					t.Errorf("timeout must be capped at %ss, got %s", want, args[n-8])
 				}
 				if out := args[n-6]; !strings.HasPrefix(out, args[n-2]+"/"+boxOutputDir+"/") || !strings.HasSuffix(out, ".log") {
 					t.Errorf("full output must stay in the scope directory, got %s", out)
