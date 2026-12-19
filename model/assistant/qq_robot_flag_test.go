@@ -130,16 +130,16 @@ func TestProactiveReplyTranscriptMarksOtherBots(t *testing.T) {
 	}
 	got := proactiveReplyTranscript(payload)
 	for _, want := range []string{
-		`<msg age="1分钟前" from="Alice">早</msg>`,
-		`<msg age="40秒前" from="小鲸" bot="true">你猜我在想什么</msg>`,
-		`<msg age="20秒前" from="嘉然" self="true">我才不说</msg>`,
-		`<msg age="刚刚" from="小鲸" bot="true" current="true">那你说说看嘛</msg>`,
+		`[1分钟前] Alice: 早`,
+		`[40秒前] 小鲸[bot]: 你猜我在想什么`,
+		`[20秒前] 嘉然[you]: 我才不说`,
+		`[刚刚] 小鲸[bot][current]: 那你说说看嘛`,
 	} {
 		if !strings.Contains(got, want) {
 			t.Fatalf("对话稿缺少 %s：\n%s", want, got)
 		}
 	}
-	if !strings.Contains(got, `bot="true" 的是另一台机器人`) {
+	if !strings.Contains(got, `[bot] 是另一台机器人`) {
 		t.Fatal("图例应说明 bot 属性")
 	}
 }

@@ -19,7 +19,7 @@ func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.Decisi
 	chatInLevels, chatInLevelValues := participationChatInLevelsFor(overrides)
 	chatInIntro := "没人找机器人时，机器人现在开口是否自然。开口不只是回答问题和闲聊，也包括短评、锐评吐槽、表态、夸奖安慰或贴表情回应。"
 	if burst > 0 {
-		chatInIntro = "没人找机器人时，读完这批新消息（burst=\"1\" 到 current=\"true\"）后，机器人现在开口（回答、接话、短评、吐槽、表态或贴表情）是否自然。即使最后一条是群友私下对话，只要本批前面有没人回应的公开话题、晒图分享、趣图配吐槽或求助，仍按最适合插话的那条给分。"
+		chatInIntro = "没人找机器人时，读完这批新消息（[burst=1] 到 [current]）后，机器人现在开口（回答、接话、短评、吐槽、表态或贴表情）是否自然。即使最后一条是群友私下对话，只要本批前面有没人回应的公开话题、晒图分享、趣图配吐槽或求助，仍按最适合插话的那条给分。"
 	}
 	spec := &llm.DecisionSpec{Questions: []llm.DecisionQuestion{
 		{
@@ -48,13 +48,13 @@ func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.Decisi
 			ReasonPath:   "chat_in.reason",
 		},
 	}}
-	// 合并评分时 burst="k" 那几条逐条一道是非题，和 relevance 同一套判据，见 proactiveReplyTranscript。
+	// 合并评分时 [burst=k] 那几条逐条一道是非题，和 relevance 同一套判据，见 proactiveReplyTranscript。
 	for k := 1; k <= burst; k++ {
 		spec.Questions = append(spec.Questions, llm.DecisionQuestion{
 			Key:           fmt.Sprintf("burst_%d", k),
 			Kind:          llm.DecisionNoul,
-			Label:         fmt.Sprintf("burst=\"%d\" 那条在跟本人说话", k),
-			Instructions:  fmt.Sprintf("只看对话稿里 burst=\"%d\" 的那一条，判断它是不是明确在跟当前角色本人说话；不看当前消息和其它连发。@ 或回复别人（只标了 at/reply_to 而没有 at_self/reply_self）是在找别人，哪怕对方昵称和本人别名相同也填否；标了 bot_replied=\"true\" 的填否。\n", k) + overrides.text(promptParticipationRelevanceIntroSpec),
+			Label:         fmt.Sprintf("[burst=%d] 那条在跟本人说话", k),
+			Instructions:  fmt.Sprintf("只看对话稿里标了 [burst=%d] 的那一条，判断它是不是明确在跟当前角色本人说话；不看当前消息和其它连发。@ 或回复别人（只标了 [reply:某人]、[at:某人] 而没有 [reply:you]、[at:you]）是在找别人，认人只看账号，哪怕对方昵称和本人别名相同也填否；标了 [replied] 的填否。\n", k) + overrides.text(promptParticipationRelevanceIntroSpec),
 			TrueCriteria:  overrides.text(promptParticipationRelevanceTrueSpec),
 			FalseCriteria: overrides.text(promptParticipationRelevanceFalseSpec),
 			Path:          fmt.Sprintf("burst_%d.directed", k),
@@ -62,11 +62,11 @@ func participationDecisionSpec(overrides PromptOverrides, burst int) *llm.Decisi
 		})
 	}
 	if burst > 0 {
-		options := []llm.DecisionOption{{Value: "current", Description: "最适合闲聊插话的是 current=\"true\" 这一条（或不插话时的默认项）"}}
+		options := []llm.DecisionOption{{Value: "current", Description: "最适合闲聊插话的是标了 [current] 的这一条（或不插话时的默认项）"}}
 		for k := 1; k <= burst; k++ {
 			options = append(options, llm.DecisionOption{
 				Value:       fmt.Sprintf("burst_%d", k),
-				Description: fmt.Sprintf("最适合闲聊插话的是 burst=\"%d\" 这一条", k),
+				Description: fmt.Sprintf("最适合闲聊插话的是标了 [burst=%d] 的这一条", k),
 			})
 		}
 		spec.Questions = append(spec.Questions, llm.DecisionQuestion{

@@ -11,15 +11,15 @@ import (
 
 const historyIdentityRoleNotice = "同账号 ID 即同一人；身份随时间变，不从历史称呼推断，账号标识仅供内部理解，勿在回复里照抄。"
 
-// 历史与当前成员只按账号标识关联；机器人自己的发言保留 [我] 以区别消息来源。
-const historyPromptIdentityNotice = "历史昵称可能变更，同平台括号内相同账号标识为同一人；[我] 仅表示机器人发言，[bot] 是群里别的机器人，他人不带权限标签。" + historyIdentityRoleNotice
+// 历史与当前成员只按账号标识关联；机器人自己的每条发言都标 [you]（对模型说「这是你发的」）。
+const historyPromptIdentityNotice = "历史昵称可能变更，同平台括号内相同账号标识为同一人；标了 [you] 的是你自己发的，[bot] 是群里别的机器人，他人不带权限标签。" + historyIdentityRoleNotice
 
 // historyPromptIdentityNoticePrivate 是私聊版历史身份说明，不含群名片和群身份措辞。
-const historyPromptIdentityNoticePrivate = "历史昵称可能是旧昵称；同平台括号里相同的账号标识表示同一账号，不要仅凭昵称拆成不同的人。[我] 只表示机器人的发言来源；其他账号不附带主人标签。账号 ID 用于确认同一账号；身份可能变化，机器人主人以当前配置为准，不从历史称呼或旧记录推断。身份标识仅供内部理解，不要在回复里照抄。"
+const historyPromptIdentityNoticePrivate = "历史昵称可能是旧昵称；同平台括号里相同的账号标识表示同一账号，不要仅凭昵称拆成不同的人。标了 [you] 的是你自己发的；其他账号不附带主人标签。账号 ID 用于确认同一账号；身份可能变化，机器人主人以当前配置为准，不从历史称呼或旧记录推断。身份标识仅供内部理解，不要在回复里照抄。"
 
 const (
 	historySenderTagOwner = "[主人]"
-	historySenderTagBot   = "[我]"
+	historySenderTagBot   = "[you]"
 	// historySenderTagOtherBot 标出群里别的机器人（平台标记或主人标记过的账号）。
 	// 不标的话，模型看不出「小雪（u_x）」是另一个机器人，会把夸它的话认领成自己的
 	// （生产 2026-12-16）；对照的 pi Telegram 群宠在记录里给每个机器人标了 · bot。
@@ -48,7 +48,8 @@ const (
 // 这次改出来的，这里一并中和。
 var identityMarkerNeutralizer = strings.NewReplacer(
 	historySenderTagOwner, "［主人］",
-	historySenderTagBot, "［我］",
+	historySenderTagBot, "［you］",
+	"[我]", "［我］",
 	historySenderTagOtherBot, "［bot］",
 	senderTagGroupOwner, "［群主］",
 	senderTagGroupAdmin, "［群管理员］",

@@ -672,7 +672,7 @@ func TestTranscriptKeepsReplyPrefixOutsideSideHistory(t *testing.T) {
 	}
 	event.replyHistory = history
 	first := build("猜错了")
-	if got := first.turn.last().lines; !strings.Contains(got, historyLinePrefix(guess)+"Diana（10000）: 我猜是甲\n甲的结局") {
+	if got := first.turn.last().lines; !strings.Contains(got, historyLinePrefix(guess)+"Diana（10000）[you]: 我猜是甲\n甲的结局") {
 		t.Fatalf("合并气泡要沿用首条的时间和消息号: %s", got)
 	}
 	first.turn.setReply("认错了")

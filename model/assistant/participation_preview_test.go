@@ -29,7 +29,7 @@ func TestParticipationPreviewCarriesUnsavedOverrides(t *testing.T) {
 			t.Fatalf("system prompt is missing %q", want)
 		}
 	}
-	if !strings.HasPrefix(preview.User, "先读上下文再评分。") || !strings.Contains(preview.User, `<msg age="刚刚" from="小林" current="true">有人知道改到哪天了吗</msg>`) {
+	if !strings.HasPrefix(preview.User, "先读上下文再评分。") || !strings.Contains(preview.User, `[刚刚] 小林[current]: 有人知道改到哪天了吗`) {
 		t.Fatalf("user message is not instruction + payload: %s", preview.User)
 	}
 	if preview.Retry != cfg.prompt(promptParticipationRetrySpec) {
