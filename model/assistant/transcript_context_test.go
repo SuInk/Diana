@@ -59,18 +59,24 @@ func TestBuildTranscriptContextMergesIntoOneUserMessage(t *testing.T) {
 	}
 }
 
-// 重新开始时「# 最近消息」只带最近一半（39 条里的 19 条），留出往后追加的余量。
+// 重新开始时「# 最近消息」只带最近一半（默认 79 条里的 39 条），留出往后追加的余量。
 func TestBuildTranscriptContextStartsWithHalfWindow(t *testing.T) {
+	const history = 100
+	half := transcriptRecentLimit(BotConfig{}) / 2
+	if half != 39 {
+		t.Fatalf("默认 80 条：最近消息上限 79 条，重新开始带 39 条，实际 %d", half)
+	}
 	messages := []llm.Message{{Role: llm.RoleSystem, Content: "人设"}}
-	for index := 0; index < 50; index++ {
+	for index := 0; index < history; index++ {
 		messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 晴天（50001）: 第" + string(rune('A'+index%26)) + string(rune('a'+index/26)), SourceKey: "k"})
 	}
 	messages = append(messages, llm.Message{Role: llm.RoleUser, Content: "[历史] 雨天（50002）: 当前"})
 	build := buildTranscriptContext(messages, transcriptOwnLine, nil, transcriptRecentLimit(BotConfig{}), transcriptRoundsBudget)
-	if len(build.turn.seen) != 19 || !build.turn.seen[messages[50].Content] || build.turn.seen[messages[31].Content] {
-		t.Fatalf("应只带最近 19 条: %d 条", len(build.turn.seen))
+	first := history - half + 1 // messages[0] 是人设，聊天记录从 1 开始，messages[history] 是最后一条
+	if len(build.turn.seen) != half || !build.turn.seen[messages[history].Content] || build.turn.seen[messages[first-1].Content] {
+		t.Fatalf("应只带最近 %d 条: %d 条", half, len(build.turn.seen))
 	}
-	if got := build.messages[1].Content; !strings.HasPrefix(got, "# 最近消息\n"+messages[32].Content+"\n\n") {
+	if got := build.messages[1].Content; !strings.HasPrefix(got, "# 最近消息\n"+messages[first].Content+"\n\n") {
 		t.Fatalf("从最近一半开始: %q", got[:80])
 	}
 }
@@ -422,7 +428,7 @@ func TestTranscriptRecentLimitFollowsConfig(t *testing.T) {
 	if got := group.RecentMessageLimit; got != 20 {
 		t.Fatalf("群单独设的条数被改成 %d", got)
 	}
-	for _, c := range []struct{ in, want int }{{0, 40}, {-1, 40}, {1, 5}, {500, 200}} {
+	for _, c := range []struct{ in, want int }{{0, 80}, {-1, 80}, {1, 5}, {500, 200}} {
 		if got := clampRecentMessageLimit(c.in); got != c.want {
 			t.Errorf("clampRecentMessageLimit(%d) = %d, want %d", c.in, got, c.want)
 		}
