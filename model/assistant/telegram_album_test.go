@@ -125,3 +125,77 @@ func TestTelegramAlbumAPIErrorIsNotSuccess(t *testing.T) {
 		t.Fatal("send failure was reported as success")
 	}
 }
+
+// 订阅推送这类「正文 + 多张图」的消息：正文单独一条，照片合成一个相册。
+func TestTelegramStepsSendMultiplePhotosAsAlbum(t *testing.T) {
+	var methods []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := filepath.Base(r.URL.Path)
+		methods = append(methods, method)
+		w.Header().Set("Content-Type", "application/json")
+		if method == "sendMediaGroup" {
+			_, _ = w.Write([]byte(`{"ok":true,"result":[{"message_id":31},{"message_id":32}]}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":30}}`))
+	}))
+	defer api.Close()
+	r := NewRuntime(BotConfig{Platform: PlatformTelegram, BotAccount: "bot"}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100200", UserID: "1", SelfID: "bot", MessageID: "request"}
+	msg := OutgoingMessage{Text: "推文正文", ImageURLs: []string{"https://example.com/a.jpg", "https://example.com/b.jpg"}}
+	if err := r.sendOutgoing(context.Background(), event, msg); err != nil {
+		t.Fatal(err)
+	}
+	if len(methods) != 2 || methods[0] != "sendMessage" || methods[1] != "sendMediaGroup" {
+		t.Fatalf("methods=%v", methods)
+	}
+}
+
+// 相册整组被拒（400）时什么都没发出去，退回逐张发送。
+func TestTelegramStepsFallBackToSinglePhotosWhenAlbumRejected(t *testing.T) {
+	var methods []string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		method := filepath.Base(r.URL.Path)
+		methods = append(methods, method)
+		w.Header().Set("Content-Type", "application/json")
+		if method == "sendMediaGroup" {
+			_, _ = w.Write([]byte(`{"ok":false,"error_code":400,"description":"Bad Request: wrong file identifier/HTTP URL specified"}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"ok":true,"result":{"message_id":40}}`))
+	}))
+	defer api.Close()
+	r := NewRuntime(BotConfig{Platform: PlatformTelegram, BotAccount: "bot"}, NewTelegramChannel(TelegramConfig{BotToken: "test", APIBaseURL: api.URL}), NewPluginManager(), nil, nil, nil, nil)
+	event := MessageEvent{Platform: PlatformTelegram, Kind: EventKindGroup, GroupID: "-100200", UserID: "1", SelfID: "bot", MessageID: "request"}
+	msg := OutgoingMessage{ImageURLs: []string{"file-id-one", "file-id-two"}}
+	if err := r.sendOutgoing(context.Background(), event, msg); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"sendMediaGroup", "sendPhoto", "sendPhoto"}
+	if len(methods) != len(want) {
+		t.Fatalf("methods=%v", methods)
+	}
+	for i := range want {
+		if methods[i] != want[i] {
+			t.Fatalf("methods=%v", methods)
+		}
+	}
+}
+
+func TestTelegramPhotoAlbumEligibility(t *testing.T) {
+	gif := "https://example.com/a.gif"
+	for name, msg := range map[string]OutgoingMessage{
+		"single":   {ImageURLs: []string{"https://example.com/a.jpg"}},
+		"stickers": {ImageURLs: []string{"a", "b"}, ImagesAsStickers: true},
+		"gif":      {ImageURLs: []string{gif, "https://example.com/b.jpg"}},
+		"sticker":  {ImageURLs: []string{"a", "b"}, StickerFileIDs: map[string]string{"a": "sticker-id"}},
+		"too many": {ImageURLs: make([]string, 11)},
+	} {
+		if telegramPhotoAlbumEligible(msg) {
+			t.Errorf("%s: should not become an album", name)
+		}
+	}
+	if !telegramPhotoAlbumEligible(OutgoingMessage{ImageURLs: []string{"https://example.com/a.jpg", "file-id"}}) {
+		t.Error("two photos should become an album")
+	}
+}

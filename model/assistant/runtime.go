@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"regexp"
@@ -7287,6 +7288,23 @@ func telegramMessageNeedsSteps(msg OutgoingMessage) bool {
 	return NormalizePlatformID(msg.Platform) == PlatformTelegram && (strings.TrimSpace(msg.Text) != "" || len(msg.ImageURLs)+len(msg.VideoURLs)+len(msg.AudioURLs) > 1) && len(msg.ImageURLs)+len(msg.VideoURLs)+len(msg.AudioURLs) > 0
 }
 
+// telegramPhotoAlbumEligible 判断一条消息里的多张图能否合成一个相册（sendMediaGroup）。
+// 只收 2–10 张普通照片：贴纸、动图和超限转文件发送的图各有专门的发送方法，不进相册。
+func telegramPhotoAlbumEligible(msg OutgoingMessage) bool {
+	if n := len(msg.ImageURLs); n < 2 || n > 10 || msg.ImagesAsStickers {
+		return false
+	}
+	for _, image := range msg.ImageURLs {
+		if strings.TrimSpace(image) == "" || strings.TrimSpace(msg.StickerFileIDs[image]) != "" {
+			return false
+		}
+		if method, _, err := telegramImageMethod(image); err != nil || method != "sendPhoto" {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Runtime) sendChannelWithRetry(ctx context.Context, msg OutgoingMessage, attempts int, events ...MessageEvent) (map[string]any, error) {
 	if telegramMessageNeedsSteps(msg) {
 		return r.sendTelegramStepsWithRetry(ctx, msg, attempts, events...)
@@ -7310,7 +7328,39 @@ func (r *Runtime) sendTelegramStepsWithRetry(ctx context.Context, msg OutgoingMe
 			return nil, err
 		}
 	}
-	for index, image := range msg.ImageURLs {
+	images := msg.ImageURLs
+	if telegramPhotoAlbumEligible(msg) {
+		album := msg
+		album.AudioURLs, album.VideoURLs = nil, nil
+		album.Text, album.ReplyMessageID, album.MentionUserID = "", "", ""
+		album.ImageAlbum = true
+		albumResult, err := deliveryProgressStep(ctx, "images:album", func() (map[string]any, error) {
+			return r.sendChannelPayloadWithRetry(ctx, album, attempts)
+		})
+		var apiErr *telegramAPIError
+		switch {
+		case err == nil:
+			images = nil
+			if len(events) > 0 {
+				albumMessages, _ := albumResult["album_messages"].([]map[string]any)
+				for index, sent := range albumMessages {
+					if index < len(msg.GeneratedImageModels) {
+						part := album
+						part.ImageURLs = msg.ImageURLs[index : index+1]
+						part.GeneratedImageModels = msg.GeneratedImageModels[index : index+1]
+						r.rememberImageModels(events[0], part, apiMessageID(sent))
+					}
+				}
+			}
+		case errors.As(err, &apiErr) && apiErr.Code == http.StatusBadRequest:
+			// 相册整组被拒时一张也没发出去，退回逐张发送：单张路径还能在 Telegram
+			// 拉不到图片地址时改为上传本地副本。
+			log.Printf("telegram: photo album rejected, sending images one by one: err=%v", err)
+		default:
+			return result, err
+		}
+	}
+	for index, image := range images {
 		part := msg
 		part.AudioURLs = nil
 		part.Text = ""
