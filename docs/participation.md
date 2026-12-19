@@ -2,7 +2,7 @@
 
 机器人设置的「接话设置」和群管理里有三项，决定没被直接叫到时机器人开不开口。完整的判断流程和流程图见文档站[链路 · 主动接话](https://suink.github.io/Diana/pipeline#proactive)。
 
-- **触发模式**（`participation.trigger_mode`）：`semantic` 语义判断走下面的接话评分；[概率触发](rule-trigger.md)可自动调整概率（`rules`）或使用固定概率（`random`）；`mention` 仅 @ 和提及，只回应 @、引用回复和命中的称呼，从不主动接话，也不调用接话模型。
+- **触发模式**（`participation.trigger_mode`）：`semantic` 语义判断走下面的接话评分；[概率触发](rule-trigger.md)可自动调整概率（`rules`）或使用固定概率（`random`）；`mention` 仅 @ 和提及，只回应 @、引用回复和命中的称呼，从不主动闲聊，默认也不调用接话模型；开了「回复后继续判断」（`mention_followup_enabled`）后，机器人在本群说话后 `mention_followup_minutes` 分钟内、或之后头 `mention_followup_messages` 条消息里（填 0 的那项不算，两项都没填按 30 分钟、3 条），没点名的消息按闲聊关闭的语义判断评一次，判为在跟机器人说话才回。
 - **主动闲聊**（六档，`participation.chat_level`）：没人叫它时多愿意插话。
 - **合并判断** 在语义判断模式下将多条群消息一起评分，减少模型调用和 Token 消耗。
 
