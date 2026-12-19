@@ -58,7 +58,7 @@ func TestHistoryIdentityToolContextAndQuotesSurvivePrivacy(t *testing.T) {
 	protected := scope.protectRequest(llm.GenerateRequest{Messages: []llm.Message{{Role: llm.RoleTool, Content: string(body)}}})
 	text := protected.Messages[len(protected.Messages)-1].Content
 	for _, realID := range []string{"100001", "200002", "500005", "700007", "800008"} {
-		if strings.Contains(text, realID) {
+		if containsRealIDForPrivacyTest(text, realID) {
 			t.Fatalf("raw ID leaked: %s", text)
 		}
 	}

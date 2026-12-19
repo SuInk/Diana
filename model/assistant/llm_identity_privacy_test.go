@@ -73,7 +73,7 @@ func TestIdentityPrivacyProviderMasksRequestsAndRestoresReplies(t *testing.T) {
 	}
 	protected := requestTextForPrivacyTest(provider.request)
 	for _, realID := range []string{"10001", "10002", "20001"} {
-		if strings.Contains(protected, realID) {
+		if containsRealIDForPrivacyTest(protected, realID) {
 			t.Fatalf("protected request leaked %s: %s", realID, protected)
 		}
 	}
@@ -125,7 +125,7 @@ func (p *privacyRoundTripProvider) Generate(_ context.Context, req llm.GenerateR
 	p.calls++
 	p.requests = append(p.requests, req)
 	requestText := requestTextForPrivacyTest(req)
-	if strings.Contains(requestText, p.realID) {
+	if containsRealIDForPrivacyTest(requestText, p.realID) {
 		p.leakedReal = true
 	}
 	switch p.calls {
@@ -219,6 +219,23 @@ func TestIdentityPrivacyDoesNotMutateCachedPrefixFromSuffix(t *testing.T) {
 	}
 }
 
+// containsRealIDForPrivacyTest 判断 text 里是否出现了完整的真实号码：前后不能紧挨数字。
+// 别名是前缀加 7 位随机数字，直接用 strings.Contains 会把 u_3720001 当成泄露了 20001。
+func containsRealIDForPrivacyTest(text, realID string) bool {
+	isDigit := func(b byte) bool { return b >= '0' && b <= '9' }
+	for start := 0; ; {
+		index := strings.Index(text[start:], realID)
+		if index < 0 {
+			return false
+		}
+		begin, end := start+index, start+index+len(realID)
+		if (begin == 0 || !isDigit(text[begin-1])) && (end == len(text) || !isDigit(text[end])) {
+			return true
+		}
+		start = begin + 1
+	}
+}
+
 func requestTextForPrivacyTest(req llm.GenerateRequest) string {
 	var chunks []string
 	for _, message := range req.Messages {
@@ -241,4 +258,24 @@ func privacyAliasForDisplayName(req llm.GenerateRequest, displayName string) str
 		return match[1]
 	}
 	return ""
+}
+
+// 生产 CI 2026-12-20：随机盐给另一个号码压出别名 u_3720001，旧检查把它当成泄露了 20001。
+func TestContainsRealIDForPrivacyTestIgnoresAliasDigits(t *testing.T) {
+	for _, c := range []struct {
+		text string
+		want bool
+	}{
+		{"u_3720001 已处理", false},
+		{"g_2000193", false},
+		{"[CQ:at,qq=20001]", true},
+		{`"target_group_id":"20001"`, true},
+		{"20001", true},
+		{"u_3720001 和 20001", true},
+		{"-20001", true},
+	} {
+		if got := containsRealIDForPrivacyTest(c.text, "20001"); got != c.want {
+			t.Errorf("containsRealIDForPrivacyTest(%q) = %t, want %t", c.text, got, c.want)
+		}
+	}
 }

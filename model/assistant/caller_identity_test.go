@@ -6,7 +6,6 @@ package assistant
 import (
 	"context"
 	"fmt"
-	"strings"
 	"testing"
 
 	"github.com/SuInk/diana/model/agent"
@@ -60,7 +59,7 @@ func TestAgentToolsReceiveRealCallerWhileModelSeesAliases(t *testing.T) {
 	for _, req := range provider.requests {
 		text := requestTextForPrivacyTest(req)
 		for _, realID := range []string{"10001", "20001", "30001"} {
-			if strings.Contains(text, realID) {
+			if containsRealIDForPrivacyTest(text, realID) {
 				t.Fatalf("model request leaked %s: %s", realID, text)
 			}
 		}

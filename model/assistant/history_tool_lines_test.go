@@ -132,7 +132,7 @@ func TestChatHistoryLinesRegisterAccountsForPrivacyProxy(t *testing.T) {
 	}
 	protected := scope.protectText(raw)
 	for _, real := range []string{"100200222", "100200111", "100200334", "-100200001"} {
-		if strings.Contains(protected, real) {
+		if containsRealIDForPrivacyTest(protected, real) {
 			t.Fatalf("real id %s reached the model: %s", real, protected)
 		}
 	}

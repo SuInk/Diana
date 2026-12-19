@@ -2021,7 +2021,7 @@ func TestRuntimeGroupLLMCanChooseMultipleMentionTargets(t *testing.T) {
 	for _, req := range provider.requests {
 		protected := requestTextForPrivacyTest(req)
 		for _, realID := range []string{"10002", "10008", "123456"} {
-			if strings.Contains(protected, realID) {
+			if containsRealIDForPrivacyTest(protected, realID) {
 				t.Fatalf("provider request leaked QQ ID %s: %s", realID, protected)
 			}
 		}

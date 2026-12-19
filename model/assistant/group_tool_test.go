@@ -115,7 +115,7 @@ func TestRuntimeAgentUsesOneBotGroupToolToMentionOtherMembers(t *testing.T) {
 	for _, req := range provider.requests {
 		protected := requestTextForPrivacyTest(req)
 		for _, realID := range []string{"10000", "20001", "10001", "10002"} {
-			if strings.Contains(protected, realID) {
+			if containsRealIDForPrivacyTest(protected, realID) {
 				t.Fatalf("provider request leaked QQ ID %s: %s", realID, protected)
 			}
 		}
