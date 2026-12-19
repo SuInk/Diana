@@ -4,6 +4,7 @@ import {
   sortWorkspaceAreas,
   workspaceAreaTarget,
   workspaceBoxScopeLabel,
+  workspaceBoxScopesFor,
   workspaceCanDelete,
   workspaceInTrash,
   workspacePreviewKind,
@@ -97,4 +98,16 @@ test("容器范围卡片：认出的写会话和机器人，认不出的给目�
   );
   assert.deepEqual(workspaceBoxScopeLabel({ scope: "s-2", bot_id: "b9", session: "private:7" }), { title: "private:7", sub: "b9" });
   assert.deepEqual(workspaceBoxScopeLabel({ scope: "s-3" }), { title: "未认出的会话", sub: "s-3" });
+  // 左上角选定机器人后，副标题只写平台。
+  assert.deepEqual(
+    workspaceBoxScopeLabel({ scope: "s-1", bot_id: "b1", bot_name: "阿一", platform: "qq", session: "group:123", session_label: "群 123" }, true),
+    { title: "群 123", sub: "qq" }
+  );
+});
+
+test("容器范围跟左上角的机器人走：选了机器人只留它的，认不出的旧范围只在全部下出现", () => {
+  const scopes = [{ scope: "s-1", bot_id: "b1", session: "group:1" }, { scope: "s-2", bot_id: "b2", session: "group:2" }, { scope: "s-3" }];
+  assert.deepEqual(workspaceBoxScopesFor(scopes, "").map((s) => s.scope), ["s-1", "s-2", "s-3"]);
+  assert.deepEqual(workspaceBoxScopesFor(scopes, "b2").map((s) => s.scope), ["s-2"]);
+  assert.deepEqual(workspaceBoxScopesFor(null, "b1"), []);
 });

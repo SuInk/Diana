@@ -48,6 +48,8 @@ func TestAgentWorkspaceBoxOverviewNamesSessions(t *testing.T) {
 		"s-old":   "",
 		"s-group": `["bot-a","qq","group:123"]`,
 		"s-dm":    `["bot-a","qq","ns:private:9"]`,
+		// 多机器人时命名空间就是机器人 ID，副标题已经有机器人名，标题不再重复它。
+		"s-multi": `["bot-a","qq","bot-a:group:5"]`,
 	})
 	recorder := serveWorkspace(router, http.MethodGet, "/api/workspace/box", "")
 	if recorder.Code != http.StatusOK {
@@ -61,7 +63,7 @@ func TestAgentWorkspaceBoxOverviewNamesSessions(t *testing.T) {
 	for _, scope := range overview.Scopes {
 		got = append(got, scope.Scope+"|"+scope.BotName+"|"+scope.Platform+"|"+scope.SessionLabel)
 	}
-	want := []string{"s-group|小 A|qq|群 123", "s-dm|小 A|qq|ns · 私聊 9", "s-old|||"}
+	want := []string{"s-multi|小 A|qq|群 5", "s-group|小 A|qq|群 123", "s-dm|小 A|qq|ns · 私聊 9", "s-old|||"}
 	if strings.Join(got, ",") != strings.Join(want, ",") {
 		t.Fatalf("scopes = %v, want %v", got, want)
 	}

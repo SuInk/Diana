@@ -119,12 +119,13 @@ func describeBoxScope(scope agent.BoxScope, names map[string]string) AgentWorksp
 	}
 	out.BotID, out.Platform, out.Session = parts[0], parts[1], parts[2]
 	out.BotName = names[out.BotID]
-	out.SessionLabel = boxSessionLabel(out.Session)
+	out.SessionLabel = boxSessionLabel(out.Session, out.BotID)
 	return out
 }
 
 // boxSessionLabel 把 sessionKey 的写法变成「群 123」「私聊 456」；带命名空间前缀的保留前缀。
-func boxSessionLabel(session string) string {
+// 多机器人时命名空间就是机器人 ID，卡片副标题已经写了是哪台机器人，这时前缀不再重复。
+func boxSessionLabel(session, botID string) string {
 	prefix := ""
 	rest := session
 	for _, kind := range []string{"group:", "private:"} {
@@ -139,7 +140,7 @@ func boxSessionLabel(session string) string {
 	} else if id, ok := strings.CutPrefix(rest, "private:"); ok {
 		label = "私聊 " + id
 	}
-	if prefix != "" {
+	if prefix != "" && prefix != botID {
 		label = prefix + " · " + label
 	}
 	return label

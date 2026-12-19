@@ -84,14 +84,14 @@
           能起工作区容器的机器上，Agent 的文件都在容器的卷里、每个会话一个目录，宿主工作目录
           里看不到。这里按会话列出来，点进去在下面浏览；只读，清空让机器人 sh_reset。
         -->
-        <div v-if="box && box.scopes.length > 0" class="workspace-box">
+        <div v-if="box && boxScopes.length > 0" class="workspace-box">
           <p class="workspace-box-head">
             <strong>工作区容器</strong>
             <span class="muted">Agent 写的文件、截图和命令产物存在容器里，每个群或私聊一个目录；这里能看和下载，不能删</span>
           </p>
           <p v-if="!box.available" class="workspace-area-hint muted">容器现在不可用：{{ box.reason || "Docker 没有响应" }}</p>
           <ul class="workspace-areas">
-            <li v-for="scope in box.scopes" :key="scope.scope">
+            <li v-for="scope in boxScopes" :key="scope.scope">
               <button
                 type="button"
                 class="workspace-area"
@@ -101,9 +101,9 @@
                 @click="openBox(scope)"
               >
                 <span class="workspace-area-title">
-                  <strong>{{ workspaceBoxScopeLabel(scope).title }}</strong>
+                  <strong class="workspace-box-title" :title="workspaceBoxScopeLabel(scope, !!botScope).title">{{ workspaceBoxScopeLabel(scope, !!botScope).title }}</strong>
                 </span>
-                <span class="workspace-area-meta" :class="{ mono: !scope.session }" :title="scope.session ? scope.scope : undefined">{{ workspaceBoxScopeLabel(scope).sub }}</span>
+                <span class="workspace-area-meta workspace-box-sub" :class="{ mono: !scope.session }" :title="scope.session ? scope.scope : undefined">{{ workspaceBoxScopeLabel(scope, !!botScope).sub }}</span>
               </button>
             </li>
           </ul>
@@ -320,6 +320,7 @@ import {
   type WorkspaceListing,
   type WorkspaceOverview
 } from "../api";
+import { botScope } from "../lib/bot-scope";
 import { askConfirm } from "../lib/confirm";
 import { formatBytes, formatNumber, formatRelative, formatTime } from "../lib/format";
 import { toastError, toastSuccess } from "../lib/toast";
@@ -327,6 +328,7 @@ import {
   sortWorkspaceAreas,
   workspaceAreaTarget,
   workspaceBoxScopeLabel,
+  workspaceBoxScopesFor,
   workspaceCanDelete,
   workspaceExtension,
   workspaceInTrash,
@@ -362,6 +364,7 @@ const box = ref<WorkspaceBoxOverview | null>(null);
 const boxError = ref("");
 // 正在浏览的容器范围目录名；空串是宿主工作目录。
 const currentBox = ref("");
+const boxScopes = computed(() => workspaceBoxScopesFor(box.value?.scopes, botScope.value));
 
 const areas = computed(() => sortWorkspaceAreas(overview.value?.areas));
 const rootPath = computed(() => listing.value?.root || overview.value?.root || "");
@@ -686,6 +689,16 @@ onActivated(() => {
 
 .workspace-area-title strong {
   flex: none;
+  white-space: nowrap;
+}
+
+/* 会话标签（长 openid 这类）和机器人名可能很长，截在卡片里，完整的看悬停提示。 */
+.workspace-area-title strong.workspace-box-title,
+.workspace-box-sub {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   white-space: nowrap;
 }
 
