@@ -119,9 +119,55 @@ func assembleReplyTranscript(head, stable []llm.Message, transient []llm.Message
 	if len(stableData) > 0 {
 		out = append(out, llm.Message{Role: llm.RoleUser, Content: "# " + replyStableTitle + "\n" + strings.Join(stableData, "\n\n"), Priority: llm.MessagePriorityMemory, AtomicText: true})
 	}
+	// 本轮才有的块（日历、本轮状态、会话便签、记忆线索）每轮都变。「# 最近消息」逐轮只往
+	// 后追加，是整条请求里最长的可复用前缀，所以先单独发一条，本轮块接在它后面，当前消息
+	// 仍是最后一条 user。12-19 生产上本轮块夹在常驻资料和聊天记录之间，主回复每轮只
+	// 命中人设和工具那 12K，聊天记录全按未缓存计费。
+	if len(transient) > 0 {
+		if recent, rest, ok := splitReplyRecent(human); ok {
+			out = append(out, recent)
+			human = rest
+		}
+	}
 	out = append(out, transient...)
 	out = append(out, human)
 	return append(out, tail...)
+}
+
+// splitReplyRecent 把 renderReplyTurn 排好的正文拆成「# 最近消息」和其余部分。图片留在
+// 后一条，和拆之前一样排在全部文字后面。
+func splitReplyRecent(human llm.Message) (llm.Message, llm.Message, bool) {
+	sections := human.TextSections
+	if len(sections) < 2 || sections[0].Title != replyRecentTitle || sections[0].Line != 0 {
+		return llm.Message{}, human, false
+	}
+	cut := sections[1].Line
+	lines := strings.SplitAfter(human.Content, "\n")
+	if cut <= 0 || cut >= len(lines) {
+		return llm.Message{}, human, false
+	}
+	recent := llm.Message{
+		Role: llm.RoleUser, Priority: llm.MessagePriorityRecentHistory, AtomicText: true,
+		Content:      strings.TrimRight(strings.Join(lines[:cut], ""), "\n"),
+		TextSections: []llm.TextSection{sections[0]},
+	}
+	if recent.Content == "# "+replyRecentTitle {
+		return llm.Message{}, human, false // 还没有聊天记录，拆出来也没有可复用的前缀
+	}
+	rest := human
+	rest.Content = strings.Join(lines[cut:], "")
+	rest.TextSections = make([]llm.TextSection, 0, len(sections)-1)
+	for _, section := range sections[1:] {
+		section.Line -= cut
+		rest.TextSections = append(rest.TextSections, section)
+	}
+	if len(rest.Parts) > 0 {
+		rest.Parts = append([]llm.ContentPart(nil), rest.Parts...)
+		if rest.Parts[0].Type == llm.ContentPartText {
+			rest.Parts[0].Text = rest.Content
+		}
+	}
+	return recent, rest, true
 }
 
 const (
