@@ -382,15 +382,10 @@ func (r *Runtime) runPluginTask(rootCtx context.Context, item reservedSubagentTa
 			return r.sendOutgoing(sendCtx, item.event, message)
 		},
 	}
-	// 画图、生视频要几十秒，用户那边看到的是开场白发完就没了动静。生成期间接着显示
-	// 「正在输入」，结果发出前停掉；逐张发送时由发送链路自己暂停和点亮。
-	var typing *typingIndicator
-	if item.task.Kind == "image" || item.task.Kind == "video" {
-		typing = r.startTypingIndicator(ctx, item.event, r.effectiveConfigForEvent(item.event))
-		ctx = withTypingIndicator(ctx, typing)
-	}
+	// 后台任务运行期间不显示「正在输入」：它表示「马上就回你」，任务一跑几分钟到几十分钟，
+	// 一直亮着像卡住了，私聊里还会盖住主聊天自己的输入状态。只在为会话生成回复时亮，
+	// 收尾回合见 deliverBackgroundHandoff。
 	result, err := runPluginTaskSafely(ctx, item.task, services)
-	typing.stop()
 	if err != nil {
 		if !r.isSubagentTaskActive(item.key, item.id) {
 			return
