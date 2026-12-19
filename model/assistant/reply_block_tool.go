@@ -37,16 +37,23 @@ func (*dianaReplyBlockTool) Description() string {
 }
 
 func (*dianaReplyBlockTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"operation"}, map[string]any{
+	return toolObjectSchema([]string{"operation"}, ownerTargetParams(map[string]any{
 		"operation": toolEnumParam("list 只读名单；保存成功才算生效", "block", "unblock", "list"),
 		"scope":     toolEnumParam("群聊默认 group（仅当前群），私聊默认 bot", "group", "bot"),
 		"user_id":   toolStringParam("目标账号，取自 @、引用或成员查询，勿按昵称猜；默认引用消息发送者"),
-	})
+	}))
 }
 
 func (t *dianaReplyBlockTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("机器人运行时不可用")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	op := t.CanonicalOperation(input)
 	if op != "block" && op != "unblock" && op != "list" {

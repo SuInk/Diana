@@ -146,6 +146,13 @@ func (t *dianaChatHistoryTool) withRecallSink(sink *recallDisclosureSink) *diana
 // 这条路以前不是工具：插件用词表扫消息里有没有「撤回」加「谁/什么/看看」，命中就
 // 劫持整条回复。判断用户想不想看撤回记录是语义问题，本项目一律交给模型。
 func (t *dianaChatHistoryTool) recalls(ctx context.Context, input map[string]any) (dianaChatHistoryResult, error) {
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return dianaChatHistoryResult{}, err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
+	}
 	if t.event.Kind != EventKindGroup || strings.TrimSpace(t.event.GroupID) == "" {
 		return dianaChatHistoryResult{}, fmt.Errorf("撤回记录只在群聊中可用")
 	}

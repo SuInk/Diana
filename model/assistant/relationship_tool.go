@@ -54,17 +54,24 @@ func (t *dianaRelationshipTool) Description() string {
 }
 
 func (t *dianaRelationshipTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"operation"}, map[string]any{
+	return toolObjectSchema([]string{"operation"}, ownerTargetParams(map[string]any{
 		"operation":      toolEnumParam("get 查看，portrait_set 记入，portrait_forget 忘掉", "get", "portrait_set", "portrait_forget"),
 		"target_user_id": toolStringParam("查询默认被 @ 者或发言者。修改默认本人，只有主人能改别人的画像"),
 		"portrait_field": toolEnumParam("画像栏目；residence 只记城市，timezone 填 IANA 名，城市能定时区就一并记", PortraitFieldIDs()...),
 		"portrait_value": toolStringParam("portrait_set：≤30 字第三人称短语；portrait_forget：要删的那一条，省略则清空整栏"),
-	})
+	}))
 }
 
 func (t *dianaRelationshipTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("diana relationship: runtime is not configured")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	operation := strings.ToLower(strings.TrimSpace(configToolString(input, "operation")))
 	if operation == "" {

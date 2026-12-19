@@ -42,11 +42,11 @@ func (t *dianaGroupWordCloudTool) Description() string {
 }
 
 func (t *dianaGroupWordCloudTool) InputSchema() map[string]any {
-	return toolObjectSchema(nil, map[string]any{
+	return toolObjectSchema(nil, ownerTargetParams(map[string]any{
 		"range":  toolEnumParam("统计区间，默认按插件设置", "24h", "7d", "30d", "all"),
 		"limit":  toolCountParam("top_words 词数，默认 "+itoa(defaultGroupWordCloudTopWords)+"，不设上限；超出单次结果上限时按整条分页", 1),
 		"offset": toolCountParam("从第几个词起（0 起），续读时填上次的 next_offset；大于 0 时只给词频，不再画图发送", 0),
-	})
+	}))
 }
 
 type dianaGroupWordCloudResult struct {
@@ -60,6 +60,13 @@ type dianaGroupWordCloudResult struct {
 }
 
 func (t *dianaGroupWordCloudTool) Run(ctx context.Context, input map[string]any) (string, error) {
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
+	}
 	if t.event.Kind != EventKindGroup || strings.TrimSpace(t.event.GroupID) == "" {
 		return marshalWordCloudResult(dianaGroupWordCloudResult{Message: "词云只能在群聊里画。"}), nil
 	}

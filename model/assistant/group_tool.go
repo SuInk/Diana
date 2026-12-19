@@ -68,7 +68,7 @@ func (t *dianaGroupTool) Description() string {
 
 // InputSchema 声明参数契约。取值范围引用与校验同一份常量。
 func (t *dianaGroupTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"operation"}, map[string]any{
+	return toolObjectSchema([]string{"operation"}, ownerTargetParams(map[string]any{
 		"operation": toolEnumParam("info 群资料；members 检索成员；member 实时核验",
 			"info", "members", "member"),
 		"user_id":                toolStringParam("member：要核验的账号，勿凭昵称猜"),
@@ -77,12 +77,19 @@ func (t *dianaGroupTool) InputSchema() map[string]any {
 		"exclude_user_ids":       toolStringArrayParam("members：排除这些账号"),
 		"limit":                  toolCountParam("members 条数，默认 "+itoa(defaultGroupMemberLimit)+"，不设上限；超出单次结果上限时按整条分页", 1),
 		"offset":                 toolCountParam("members 从第几人起（0 起），续读时填上次的 next_offset", 0),
-	})
+	}))
 }
 
 func (t *dianaGroupTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("diana qq group: runtime is not configured")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	if t.event.Kind != EventKindGroup || strings.TrimSpace(t.event.GroupID) == "" {
 		return "", fmt.Errorf("群信息工具只能在 群聊中使用")

@@ -22,15 +22,22 @@ func (t *dianaBotMarkersTool) Description() string {
 	return "主人管理手动机器人名单（QQ/Telegram），仅在主人明确要求标记、取消或查询时调用，不要自行给人贴机器人标签。标记后默认抑制其群消息，向本机接话时仍可回应。"
 }
 func (t *dianaBotMarkersTool) InputSchema() map[string]any {
-	return toolObjectSchema([]string{"operation", "scope"}, map[string]any{
+	return toolObjectSchema([]string{"operation", "scope"}, ownerTargetParams(map[string]any{
 		"operation": toolEnumParam("", "mark", "unmark", "list"),
 		"scope":     toolEnumParam("bot 本机所有群，group 仅当前群。", "bot", "group"),
 		"user_id":   toolStringParam("目标账号 ID，默认被引用消息的发送者；不按昵称猜。"),
-	})
+	}))
 }
 func (t *dianaBotMarkersTool) Run(ctx context.Context, input map[string]any) (string, error) {
 	if t == nil || t.runtime == nil {
 		return "", fmt.Errorf("机器人运行时不可用")
+	}
+	if scopedEvent, moved, err := t.runtime.ownerTargetEvent(t.event, input); err != nil {
+		return "", err
+	} else if moved {
+		scoped := *t
+		scoped.event = scopedEvent
+		t = &scoped
 	}
 	r := t.runtime
 	baseEvent := t.event
