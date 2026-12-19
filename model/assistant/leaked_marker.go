@@ -58,10 +58,52 @@ func isConsumableDianaTag(token string) bool {
 	return token == notificationSplitMarker || token == notificationLineMarker
 }
 
+// 历史行前缀「[12-19 20:59:53 #381722]」和当前消息头「[2026-12-19 20:59:53（UTC+08:00）
+// 星期六 #m_…]」是运行时给模型看的，聊天正文里不会有人这么写。2026-12-19 线上漏过一次：
+// 模型在正文末尾自己补了一行「[12-19 20:59:53 #m_…] 对应的回复已完成。」，像是给这一轮
+// 写的完成记录，别名还原后连真实消息号一起发进了群。
+var leakedHistoryPrefixPattern = regexp.MustCompile(mentionCodeSpanAlternation +
+	`\[(?:\d{4}-)?\d{2}-\d{2} \d{2}:\d{2}:\d{2}(?:[ \t（(][^\]\n]{0,60})?\]`)
+
+// stripLeakedHistoryPrefixes 去掉模型写进正文的历史行前缀。行首的是模型照历史格式起头，
+// 后面还是正文，只删前缀；跟在正文后面的是它自己补的记录行，连同到行尾的内容一起删。
+func stripLeakedHistoryPrefixes(text string) string {
+	if !strings.Contains(text, "[") {
+		return text
+	}
+	var builder strings.Builder
+	last := 0
+	for _, bounds := range leakedHistoryPrefixPattern.FindAllStringIndex(text, -1) {
+		if bounds[0] < last || isMentionCodeSpan(text[bounds[0]:bounds[1]]) {
+			continue
+		}
+		lineStart := strings.LastIndexByte(text[:bounds[0]], '\n') + 1
+		end := bounds[1]
+		if strings.TrimSpace(text[lineStart:bounds[0]]) != "" {
+			if newline := strings.IndexByte(text[end:], '\n'); newline >= 0 {
+				end += newline
+			} else {
+				end = len(text)
+			}
+		}
+		builder.WriteString(strings.TrimRight(text[last:bounds[0]], " \t"))
+		last = end
+		if lineStart == bounds[0] {
+			last += len(text[last:]) - len(strings.TrimLeft(text[last:], " \t"))
+		}
+	}
+	if last == 0 {
+		return text
+	}
+	builder.WriteString(text[last:])
+	return strings.TrimSpace(builder.String())
+}
+
 func stripLeakedControlMarkers(text string) string {
 	if !strings.ContainsAny(text, "[【<") {
 		return text
 	}
+	text = stripLeakedHistoryPrefixes(text)
 	text = unwrapWrappedReply(text)
 	var builder strings.Builder
 	last := 0
