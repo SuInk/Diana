@@ -187,8 +187,8 @@ type dianaPlatformTool struct {
 	// schema 和描述不看它：工具定义排在请求最前面，按发言者身份增删群管操作，
 	// 同一个群里管理员和成员交替说话时整段前缀缓存（连同后面的历史）每次都作废。
 	moderator bool
-	// crossProfileOwner 标记这是主人从另一台机器人发起的跨机器人操作。event 已经换成
-	// 目标机器人上的会话，发言人在那边没有账号，主人身份只能由发起侧核验后带过来。
+	// crossProfileOwner 标记 event 已被换成主人指定的目标群（另一台机器人上的群，或本机器人
+	// 的另一个群，见 scopeOwnerToTargetGroup）。主人身份在发起侧核验后带过来，不在目标会话里重算。
 	crossProfileOwner bool
 	// listCtx、listInput 是这次调用的上下文和参数，Run 开头在副本上填好，供
 	// member_list / group_list / friend_list 按整条分页（读 offset、limit 和单次上限）。
@@ -222,7 +222,7 @@ func (t *dianaPlatformTool) Description() string {
 		"结果里的 requester_access 是请求人的权限，不是机器人的。"
 	base += "OneBot 的 member_info 在当前群未查到成员时继续查 QQ 个人资料；profile 只说明账号资料，不能据此断言在群或自动 @。"
 	base += "group_list 查机器人加了几个群，明细只有主人能看，别人问只报群数。"
-	base += "群管操作仅主人、群主、群管理员可用（实时核验），但普通群成员也可调 recall_messages 撤回自己在当前群发的消息（均需机器人是管理员）；不能对主人或机器人下手，管理员不能动群主和其他管理员。私聊里不替群管执行。"
+	base += "群管操作仅主人、群主、群管理员可用（实时核验），但普通群成员也可调 recall_messages 撤回自己在当前群发的消息（均需机器人是管理员）；不能对主人或机器人下手，管理员不能动群主和其他管理员。群主和管理员只能管当前群、私聊里不替他们执行；主人在私聊或别的群里带 group_id 就能操作那个群。"
 	base += "set_admin/unset_admin 仅主人和群主；leave_group 让机器人退群、friend_list 看好友列表，仅主人。"
 	base += "主人可带 profile_id 操作另一台机器人（另一个平台）上的群。"
 	return base
@@ -264,6 +264,9 @@ func (t *dianaPlatformTool) Run(ctx context.Context, input map[string]any) (stri
 	scoped.listCtx, scoped.listInput = ctx, input
 	t = &scoped
 	owner := t.isOwner(ctx)
+	if owner {
+		t.scopeOwnerToTargetGroup(input)
+	}
 	// 只读操作也按发言人的群身份标：以前群主查成员也被标成 member_read_only，模型把它
 	// 读成「机器人自己没权限」，明明是管理员却拒绝禁言。群管操作在下面按实时核验改写。
 	access := platformActor{owner: owner}.access()
@@ -497,9 +500,6 @@ func (t *dianaPlatformTool) marshalGroupList(operation, access string, owner boo
 }
 
 func (t *dianaPlatformTool) runModeration(ctx context.Context, input map[string]any, operation string, owner bool, access string) (string, error) {
-	if t.event.Kind != EventKindGroup || strings.TrimSpace(t.event.GroupID) == "" {
-		return "", fmt.Errorf("群管理操作只能在群里执行")
-	}
 	groupID := t.resolveGroupID(input)
 	// 身份门禁在 Run 里强制，不靠提示词或工具作用域：主人直接放行，其余人实时查群身份。
 	actor, err := t.authorizeModeration(ctx, groupID)
@@ -665,6 +665,30 @@ func (t *dianaPlatformTool) requesterMayReadGroup(ctx context.Context, groupID s
 	}
 	member, err := t.runtime.getGroupMemberInfoForEvent(ctx, t.event, groupID, requester)
 	return err == nil && strings.TrimSpace(member.UserID) == requester
+}
+
+// scopeOwnerToTargetGroup 是主人放行的统一入口：主人带 group_id 指向另一个群（包括在
+// 私聊里）时，把工具的当前会话换成本机器人上的那个群，和跨机器人操作同一个做法。之后
+// 群管、读资料等各操作看到的都是目标群，不再各自判断「是不是在群里」；机器人在目标群
+// 有没有管理权、不能对主人和机器人自己下手这些门禁照常走。
+func (t *dianaPlatformTool) scopeOwnerToTargetGroup(input map[string]any) {
+	groupID := strings.TrimSpace(configToolString(input, "group_id"))
+	if groupID == "" || (t.event.Kind == EventKindGroup && groupID == strings.TrimSpace(t.event.GroupID)) {
+		return
+	}
+	// recall 撤回的是当前会话里机器人刚发的消息，跟着当前会话走。
+	if platformSelfOperations[t.CanonicalOperation(input)] {
+		return
+	}
+	// QQ 官方频道按 guild_id 寻址，子频道到频道的映射只有当前消息带着，换不了目标群。
+	if NormalizePlatformID(t.runtime.currentPlatform(t.event)) == PlatformQQOfficial {
+		return
+	}
+	event := t.event
+	event.Kind, event.GroupID = EventKindGroup, groupID
+	event.Quoted = nil
+	t.event = event
+	t.crossProfileOwner = true
 }
 
 func (t *dianaPlatformTool) resolveGroupID(input map[string]any) string {

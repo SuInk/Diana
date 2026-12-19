@@ -377,3 +377,38 @@ func TestTelegramUnmuteAllRestoresSnapshot(t *testing.T) {
 		t.Fatalf("fallback unmute_all = %s, %v", again, err)
 	}
 }
+
+// 生产里主人在私聊说「去某群发个公告」，announce 被「只能在群里执行」挡掉，模型只好改发普通消息。
+// 主人带 group_id 时应当像在那个群里一样执行，非主人私聊照旧拒绝。
+func TestPlatformToolOwnerRunsGroupOpsFromPrivateChat(t *testing.T) {
+	channel := newModerationTestChannel("admin")
+	event := MessageEvent{Kind: EventKindPrivate, UserID: "owner", SelfID: "10000", Platform: PlatformOneBotV11}
+	tool, _, _ := platformToolFor(t, BotConfig{OwnerID: "owner", BotAccount: "10000", Platform: PlatformOneBotV11}, channel, event)
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "announce", "group_id": "100200301", "content": "今晚八点开会"}); err != nil {
+		t.Fatalf("owner private announce error = %v", err)
+	}
+	if _, err := tool.Run(context.Background(), map[string]any{"operation": "mute", "group_id": "100200301", "user_id": "100200555", "duration": 60}); err != nil {
+		t.Fatalf("owner private mute error = %v", err)
+	}
+	calls := channel.callsSnapshot()
+	notices := recordedCallsByAction(calls, "_send_group_notice")
+	if len(notices) != 1 || fmt.Sprint(notices[0].params["group_id"]) != "100200301" {
+		t.Fatalf("notice calls = %#v", notices)
+	}
+	if bans := recordedCallsByAction(calls, "set_group_ban"); len(bans) != 1 || fmt.Sprint(bans[0].params["group_id"]) != "100200301" {
+		t.Fatalf("ban calls = %#v", bans)
+	}
+	if tool.event.Kind != EventKindPrivate {
+		t.Fatal("scoping must not leak into the shared tool instance")
+	}
+
+	strangerChannel := newModerationTestChannel("admin")
+	stranger := MessageEvent{Kind: EventKindPrivate, UserID: "100200999", SelfID: "10000", Platform: PlatformOneBotV11}
+	other, _, _ := platformToolFor(t, BotConfig{OwnerID: "owner", BotAccount: "10000", Platform: PlatformOneBotV11}, strangerChannel, stranger)
+	if _, err := other.Run(context.Background(), map[string]any{"operation": "announce", "group_id": "100200301", "content": "x"}); err == nil || !strings.Contains(err.Error(), "只能在群里执行") {
+		t.Fatalf("non-owner private announce error = %v", err)
+	}
+	if len(recordedCallsByAction(strangerChannel.callsSnapshot(), "_send_group_notice")) != 0 {
+		t.Fatal("non-owner private announce must not reach the platform API")
+	}
+}
